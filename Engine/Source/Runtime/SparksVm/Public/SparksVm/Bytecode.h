@@ -288,6 +288,8 @@ struct BytecodeHandler {
 struct BytecodeEvent {
     uint32 name = NoBytecodeIndex;
     uint32 arguments = NoBytecodeIndex; // 인자 서술자(피연산자 부분), 인자가 없으면 NoIndex
+    // 형식 15: 엔진 이벤트 필드로 노출할 때의 FieldId(manifest — 발급 대기면 0).
+    BytecodeStableId id{};
 };
 
 struct BytecodeFunction {

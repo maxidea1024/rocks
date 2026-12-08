@@ -2,10 +2,15 @@
 // PostProcessAmbientOcclusion.usf MainSetupPS를 compute로). 출력 픽셀 p(출력 사각형 기준)의 입력 UV는 UE 화면 pass 보간과
 // 같은 (입력 min + (p + 0.5) × 입력 크기 ÷ 출력 크기) ÷ 입력 extent다. ± ½ 입력 texel 넷(뒤 셋은 장면 사각형 끝으로
 // 자름)에서 GBuffer A 법선(정규화)·깊이를 장면 텍스처에서 읽고(둘째 setup도 장면 텍스처 — UE와 같다), 최대 깊이와 깊이
-// 비슷함 가중 평균 법선을 RGBA16Float(법선 × 0.5 + 0.5, 최대 깊이 ÷ 131072)에 쓴다.
+// 비슷함 가중 평균 법선을 RGBA16Float(법선 × 0.5 + 0.5, min(최대 깊이 ÷ 131072, 65504))에 쓴다. 입력·출력 비율은 CPU가
+// 넘긴다(bufferUv.zw — GPU 나눗셈 근사를 피한다). Rocks 차이: 알파를 half 최대 유한값으로 자른다(UE는 backend마다 65504·inf —
+// 30.4절 개정 121).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/AmbientOcclusionSetupConstants.rsh"
 #include "/Engine/Private/AmbientOcclusion/AmbientOcclusionCommon.rsh"
+
+// setup 알파 상한(half 최대 유한값)이다.
+static const float AoSetupDepthMax = 65504.0;
 
 [numthreads(AO_GROUP_SIDE, AO_GROUP_SIDE, 1)]
 void AmbientOcclusionSetupCompute(uint3 id : SV_DispatchThreadID) {
@@ -17,7 +22,7 @@ void AmbientOcclusionSetupCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     const float2 extentInverse = AmbientOcclusionSetup.extents.xy;
-    const float2 ratio = float2(inputRect.zw) / float2(outputRect.zw);
+    const float2 ratio = AmbientOcclusionSetup.bufferUv.zw;
     const float2 uv = (float2(inputRect.xy) + (float2(p) + 0.5) * ratio) * extentInverse;
     const float2 uvMax = AmbientOcclusionSetup.bufferUv.xy;
     float2 taps[4];
@@ -40,5 +45,5 @@ void AmbientOcclusionSetupCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     average.rgb /= average.w;
-    setupTarget[outputRect.xy + p] = float4(average.rgb, maxZ / AoDepthScale);
+    setupTarget[outputRect.xy + p] = float4(average.rgb, min(maxZ * AoInverseDepthScale, AoSetupDepthMax));
 }

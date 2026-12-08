@@ -5,6 +5,9 @@
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <ToolElements/Colors/ColorSquare.h>
 #include <UiFramework/Application/Application.h>
 #include <ToolElements/Colors/ColorArea.h>
 #include <ToolElements/Colors/ColorPicker.h>
@@ -121,7 +124,7 @@ TEST(ToolElements_ColorPickerShowsTheInitialColor) {
     CHECK(bench.picker->ComputeDesiredSize(1).x ==
           462 + window.borderPadding.x + window.borderPadding.z);
     CHECK(bench.picker->ActiveArea()->GetGeometry().render.Apply({}).y ==
-          window.borderPadding.y + window.buttonSize.y + ColorPickerPadding);
+          window.borderPadding.y + window.buttonSize.y + DefaultColorPickerStyle().padding);
     CHECK(bench.picker->CurrentColor() == LinearColor(1, 0, 0, 0.5f));
     CHECK(PickerNear(bench.picker->CurrentHsv().g, 1) &&
           PickerNear(bench.picker->CurrentHsv().b, 1));
@@ -386,7 +389,8 @@ TEST(ToolElements_ColorPickerTogglesThemesAndRecordsInlineRecents) {
         CHECK(!bench.picker->Settings().showThemes && bench.settingsChanges == 1);
         // 막대 한 줄(24) + 바탕 여백 8·8 + 행 간격 16이 빠진다.
         CHECK(bench.picker->ComputeDesiredSize(1).y ==
-              shown - (ThemeBarCellSize + ColorPickerThemePadding * 2 + ColorPickerRowGap));
+              shown - (ThemeBarCellSize + DefaultColorPickerStyle().themePadding * 2 +
+                       DefaultColorPickerStyle().rowGap));
         bench.app.Shutdown();
     }
 
@@ -409,6 +413,74 @@ TEST(ToolElements_ColorPickerTogglesThemesAndRecordsInlineRecents) {
         CHECK(themes.Revision() == revision);
         bench.app.Shutdown();
     }
+}
+
+// 선택기 배치 여백은 활성 "ColorPicker" 항목을 따른다(Docs/Design/UiToolkit 42.7절 UWS4a): 바탕
+// 여백·행 간격·열 간격을 늘리면 원하는 크기와 색 영역 자리가 따르고, 막대 레이블 간격과 사각형 막대
+// 간격도 같은 항목을 읽는다.
+TEST(ToolElements_ColorPickerLayoutFollowsTheme) {
+    SystemAllocator allocator;
+    auto registry = CreateStandardStyleRegistry(allocator);
+    REQUIRE(registry);
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core && core->Find<ColorPickerStyle>(ColorPickerStyleName));
+    PickerBench bench(allocator);
+    bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.app.SetAppStyle(CoreStyleName));
+    REQUIRE(bench.Build(allocator, ColorPickerArgs{}));
+    const Vec2 before = bench.picker->ComputeDesiredSize(1);
+    const WindowStyle& window = DefaultWindowStyle();
+    const float top = window.borderPadding.y + window.buttonSize.y;
+    REQUIRE(bench.picker->ActiveArea() && bench.picker->Slider(ColorPickerChannel::Red));
+    CHECK(bench.picker->ActiveArea()->GetGeometry().render.Apply({}).y ==
+          top + DefaultColorPickerStyle().padding);
+
+    ColorPickerStyle wide = *core->Find<ColorPickerStyle>(ColorPickerStyleName);
+    wide.padding += 4;
+    wide.rowGap += 6;
+    wide.columnGap += 10;
+    wide.sliderLabelGap = 12;
+    wide.sliderGap += 2;
+    REQUIRE(core->Set<ColorPickerStyle>(ColorPickerStyleName, wide));
+    REQUIRE(bench.Relayout());
+    REQUIRE(bench.Relayout());
+    // 폭: 바탕 여백 둘 + 열 간격, 높이: 바탕 여백 둘 + 행 간격 둘(테마 막대 없음).
+    const Vec2 after = bench.picker->ComputeDesiredSize(1);
+    CHECK(after.x == before.x + 4 * 2 + 10);
+    CHECK(after.y == before.y + 4 * 2 + 6 * 2 + 2 * 3);
+    CHECK(bench.picker->ActiveArea()->GetGeometry().render.Apply({}).y == top + wide.padding);
+    CHECK(bench.picker->Slider(ColorPickerChannel::Red)->BarBounds().min.x ==
+          ColorSliderLabelWidth + 12);
+    // 2행 막대 사이, 오른쪽 열 끝 = 견본 열 끝(내용 폭), 16진 상자는 열 오른쪽 끝이다.
+    const auto left = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({}).x;
+    };
+    const auto topOf = [](const Element& element) noexcept {
+        return element.GetGeometry().render.Apply({}).y;
+    };
+    const ColorSlider& red = *bench.picker->Slider(ColorPickerChannel::Red);
+    const ColorSlider& green = *bench.picker->Slider(ColorPickerChannel::Green);
+    const ColorSlider& hue = *bench.picker->Slider(ColorPickerChannel::Hue);
+    CHECK(topOf(green) - topOf(red) == ColorSliderHorizontalSize.y + wide.sliderGap);
+    const float areaLeft = left(*bench.picker->ActiveArea());
+    const float contentRight =
+        areaLeft + ColorPickerAreaSize.x + wide.columnGap + ColorPickerPreviewSize.x;
+    CHECK(left(hue) + hue.GetGeometry().size.x == contentRight);
+    CHECK(red.GetGeometry().size.x == hue.GetGeometry().size.x);
+    CHECK(left(hue) - (left(red) + red.GetGeometry().size.x) == wide.rowGap);
+    REQUIRE(bench.picker->HexBox());
+    CHECK(left(*bench.picker->HexBox()) + bench.picker->HexBox()->GetGeometry().size.x ==
+          contentRight);
+    bench.app.Shutdown();
+
+    // 사각형 모드의 막대 간격은 열 간격이다.
+    auto square = SharedPtr<ColorSquare>::TryMake(allocator, allocator);
+    REQUIRE(square);
+    CHECK(square.Value()->ComputeDesiredSize(1).x ==
+          ColorSquareSide + DefaultColorPickerStyle().columnGap + ColorSquareBarWidth);
+    square.Value()->SetColorPickerStyle(wide);
+    CHECK(square.Value()->ComputeDesiredSize(1).x ==
+          ColorSquareSide + wide.columnGap + ColorSquareBarWidth);
 }
 
 } // namespace rocks::ui

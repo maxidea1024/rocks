@@ -436,6 +436,20 @@ void TypeChecker::CheckPackageIds(uint32 package, Span<const uint8> unstable,
                     continue;
                 }
 
+                // class 이벤트는 엔진 이벤트 필드로 노출되므로 FieldId를 받는다(필드와 같은
+                // 이름 공간 — ScriptRuntime 13장 d2-D1).
+                if (entry.kind == SyntaxKind::Event && kind == SyntaxKind::Class) {
+                    const uint32 name = tree.Child(member, 2);
+                    // 심볼이 없는 이벤트는 선언 단계가 이미 진단했다(중복 이름 등 — 필드와 같다).
+                    const uint32 symbol = c.NodeSymbol(module, name);
+                    if (symbol != NoSymbol) {
+                        want(FieldKind, module, name, owner, c.symbols_[symbol].name,
+                             formerly(module, member));
+                    }
+
+                    continue;
+                }
+
                 if (entry.kind == SyntaxKind::Handler) {
                     // `on(<경로>)`.
                     StringBuilder<KeyInlineBytes> name(allocator_);
@@ -728,8 +742,8 @@ void TypeChecker::CheckPackageIds(uint32 package, Span<const uint8> unstable,
     }
 
     // 이은 선언(type·field·subobject·enumCase)의 안정 ID를 심볼에 남긴다(bytecode 형식 8 CLAS —
-    // ScriptRuntime SR-D3, 형식 12 TYPE enum case — EI2f8e1). manifest의 `id`는 형식 검사를 마친
-    // 32자리 소문자 hex다(앞 16자리 high).
+    // ScriptRuntime SR-D3, 형식 12 TYPE enum case — EI2f8e1, 형식 15 CLAS 이벤트 — EI3d2).
+    // manifest의 `id`는 형식 검사를 마친 32자리 소문자 hex다(앞 16자리 high).
     if (manifestValid) {
         const JsonValue items = document.Root().Find("entries");
         for (const WantedId& entry : wanted) {

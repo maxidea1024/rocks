@@ -10,10 +10,25 @@ namespace rocks::soundgraph {
 namespace {
 
 // 핀 타입 표다(색인 = SoundPinType 값).
-constexpr nodegraph::PinTypeInfo SoundPinTypeInfos[SoundPinTypeCount] = {
-    {"Audio"},     {"Trigger"},   {"Float"},       {"Int"},        {"Bool"},
-    {"Time"},      {"Clip"},      {"String"},      {"FloatArray"}, {"IntArray"},
-    {"BoolArray"}, {"ClipArray"}, {"StringArray"}, {"TimeArray"}};
+constexpr nodegraph::PinTypeInfo SoundPinTypeInfos[] = {{"Audio"},
+                                                        {"Trigger"},
+                                                        {"Float"},
+                                                        {"Int"},
+                                                        {"Bool"},
+                                                        {"Time"},
+                                                        {"Clip"},
+                                                        {"String"},
+                                                        {"FloatArray"},
+                                                        {"IntArray"},
+                                                        {"BoolArray"},
+                                                        {"ClipArray"},
+                                                        {"StringArray"},
+                                                        {"TimeArray"},
+                                                        {"WaveTable"},
+                                                        {"WaveTableBank"},
+                                                        {"WaveTableBankArray"}};
+static_assert(sizeof(SoundPinTypeInfos) / sizeof(SoundPinTypeInfos[0]) == SoundPinTypeCount,
+              "every sound pin type needs a name");
 
 const nodegraph::PinTypeTable SoundPinTypeTable{
     Span<const nodegraph::PinTypeInfo>(SoundPinTypeInfos)};

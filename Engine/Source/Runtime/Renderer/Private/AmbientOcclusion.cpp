@@ -21,11 +21,11 @@ constexpr uint32 QualitySteps[AmbientOcclusionShaderQualityCount] = {1, 1, 2, 3,
 constexpr bool QualityQuadBlur[AmbientOcclusionShaderQualityCount] = {false, true, true, false,
                                                                       false};
 // final upsample 4점(UE AO_UPSAMPLE_QUALITY 0)·step 9점(1) offset이다.
-constexpr Vec2 FinalUpsampleOffsets[4] = {Vec2(-0.5f, 0.5f), Vec2(0.5f, 0.5f), Vec2(-0.5f, -0.5f),
-                                          Vec2(0.5f, -0.5f)};
-constexpr Vec2 StepUpsampleOffsets[9] = {Vec2(-1.0f, -1.0f), Vec2(0.0f, -1.0f), Vec2(1.0f, -1.0f),
-                                         Vec2(-1.0f, 0.0f),  Vec2(0.0f, 0.0f),  Vec2(1.0f, 0.0f),
-                                         Vec2(-1.0f, 1.0f),  Vec2(0.0f, 1.0f),  Vec2(1.0f, 1.0f)};
+constexpr Vec2 FinalUpsampleOffsets[AmbientOcclusionFinalUpsampleTaps] = {
+    Vec2(-0.5f, 0.5f), Vec2(0.5f, 0.5f), Vec2(-0.5f, -0.5f), Vec2(0.5f, -0.5f)};
+constexpr Vec2 StepUpsampleOffsets[AmbientOcclusionStepUpsampleTaps] = {
+    Vec2(-1.0f, -1.0f), Vec2(0.0f, -1.0f), Vec2(1.0f, -1.0f), Vec2(-1.0f, 0.0f), Vec2(0.0f, 0.0f),
+    Vec2(1.0f, 0.0f),   Vec2(-1.0f, 1.0f), Vec2(0.0f, 1.0f),  Vec2(1.0f, 1.0f)};
 // setup tap 넷(UE MainSetupPS — 뒤 셋은 view 끝으로 자른다)이다.
 constexpr Vec2 SetupTapOffsets[4] = {Vec2(-0.5f, -0.5f), Vec2(0.5f, -0.5f), Vec2(-0.5f, 0.5f),
                                      Vec2(0.5f, 0.5f)};
@@ -192,12 +192,11 @@ float UpsampleContribution(const AmbientOcclusionPassParameters& parameters,
 // step·final 픽셀 하나(blur 앞)다(UE MainPSandCS).
 CenterPixel ComputeCenterPixel(const AmbientOcclusionReferenceInputs& inputs,
                                const AmbientOcclusionPassParameters& parameters,
-                               const AmbientOcclusionPassImages& images, IntVec2 extent,
-                               IntVec2 pixel) noexcept {
+                               const AmbientOcclusionPassImages& images, IntVec2 pixel) noexcept {
     CenterPixel result;
     bool& uncertain = result.uncertain;
-    const Vec2 uv((static_cast<float>(pixel.x) + 0.5f) * (1.0f / static_cast<float>(extent.x)),
-                  (static_cast<float>(pixel.y) + 0.5f) * (1.0f / static_cast<float>(extent.y)));
+    const Vec2 uv((static_cast<float>(pixel.x) + 0.5f) * parameters.extentInverse.x,
+                  (static_cast<float>(pixel.y) + 0.5f) * parameters.extentInverse.y);
     const Vec2 screenPos((static_cast<float>(pixel.x - parameters.rectMin.x) + 0.5f) /
                                  static_cast<float>(parameters.rectSize.x) * 2.0f -
                              1.0f,
@@ -445,6 +444,10 @@ AmbientOcclusionSetupParameters ComputeAmbientOcclusionSetupParameters(
     parameters.bufferUvMax =
         Vec2((static_cast<float>(scene.rectMax.x) - 0.5f) / static_cast<float>(scene.extent.x),
              (static_cast<float>(scene.rectMax.y) - 0.5f) / static_cast<float>(scene.extent.y));
+    parameters.ratio = Vec2(static_cast<float>(parameters.inputRectSize.x) /
+                                static_cast<float>(parameters.outputRectSize.x),
+                            static_cast<float>(parameters.inputRectSize.y) /
+                                static_cast<float>(parameters.outputRectSize.y));
     return parameters;
 }
 
@@ -512,6 +515,8 @@ AmbientOcclusionPassParameters ComputeAmbientOcclusionPassParameters(
     parameters.rectMin = viewport.rectMin;
     parameters.rectSize =
         IntVec2(viewport.rectMax.x - viewport.rectMin.x, viewport.rectMax.y - viewport.rectMin.y);
+    parameters.extentInverse = Vec2(1.0f / static_cast<float>(viewport.extent.x),
+                                    1.0f / static_cast<float>(viewport.extent.y));
     if (downsampled != nullptr) {
         parameters.downsampledMin = downsampled->rectMin;
         parameters.downsampledMax = downsampled->rectMax;
@@ -547,7 +552,7 @@ void ComputeAmbientOcclusionRandomBases(uint8 (&out)[AmbientOcclusionRandomBaseC
 bool FillAmbientOcclusionRandomTexture(Span<uint8> out) noexcept {
     constexpr usize TexelCount =
         static_cast<usize>(AmbientOcclusionRandomSize) * AmbientOcclusionRandomSize;
-    if (out.Size() < TexelCount * 2) {
+    if (out.Size() < TexelCount * AmbientOcclusionRandomTexelBytes) {
         return false;
     }
 
@@ -559,7 +564,8 @@ bool FillAmbientOcclusionRandomTexture(Span<uint8> out) noexcept {
                                  static_cast<uint32>(y % AmbientOcclusionRandomRepeat) *
                                      static_cast<uint32>(AmbientOcclusionRandomRepeat);
             const usize offset =
-                (static_cast<usize>(y) * AmbientOcclusionRandomSize + static_cast<usize>(x)) * 2;
+                (static_cast<usize>(y) * AmbientOcclusionRandomSize + static_cast<usize>(x)) *
+                AmbientOcclusionRandomTexelBytes;
             out[offset] = bases[index][0];
             out[offset + 1] = bases[index][1];
         }
@@ -577,10 +583,7 @@ bool ComputeAmbientOcclusionSetupReference(const AmbientOcclusionReferenceInputs
         return false;
     }
 
-    const Vec2 ratio(static_cast<float>(parameters.inputRectSize.x) /
-                         static_cast<float>(parameters.outputRectSize.x),
-                     static_cast<float>(parameters.inputRectSize.y) /
-                         static_cast<float>(parameters.outputRectSize.y));
+    const Vec2 ratio = parameters.ratio;
     for (int32 y = 0; y < parameters.outputRectSize.y; ++y) {
         for (int32 x = 0; x < parameters.outputRectSize.x; ++x) {
             bool unsure = false;
@@ -632,11 +635,15 @@ bool ComputeAmbientOcclusionSetupReference(const AmbientOcclusionReferenceInputs
                 average[3] += weight;
             }
 
+            // Rocks 차이: half 범위 안으로 자른다(30.4절 개정 121).
+            const float scaled = maxZ * AmbientOcclusionInverseDepthScale;
+            const float alpha =
+                scaled < AmbientOcclusionSetupDepthMax ? scaled : AmbientOcclusionSetupDepthMax;
             const usize index = static_cast<usize>(parameters.outputRectMin.y + y) *
                                     static_cast<usize>(outputExtent.x) +
                                 static_cast<usize>(parameters.outputRectMin.x + x);
             out[index] = Vec4(average[0] / average[3], average[1] / average[3],
-                              average[2] / average[3], maxZ / AmbientOcclusionDepthScale);
+                              average[2] / average[3], alpha);
             uncertain[index] = unsure ? 1 : 0;
         }
     }
@@ -666,7 +673,7 @@ bool ComputeAmbientOcclusionPassReference(const AmbientOcclusionReferenceInputs&
             CenterPixel quad[QuadSide][QuadSide];
             for (int32 j = 0; j < QuadSide; ++j) {
                 for (int32 i = 0; i < QuadSide; ++i) {
-                    quad[j][i] = ComputeCenterPixel(inputs, parameters, images, extent,
+                    quad[j][i] = ComputeCenterPixel(inputs, parameters, images,
                                                     IntVec2(quadX + i, quadY + j));
                 }
             }
@@ -717,7 +724,7 @@ bool ComputeAmbientOcclusionPassReference(const AmbientOcclusionReferenceInputs&
                     if (parameters.depthBounds) {
                         const float deviceZ = FetchImage(inputs.sceneDepth, pixel.x, pixel.y, 0);
                         if (math::Abs(deviceZ - parameters.depthFar) <=
-                            AmbientOcclusionTieTolerance * 1.0e-3f) {
+                            AmbientOcclusionDepthBoundsTieTolerance) {
                             unsure = true;
                         }
 

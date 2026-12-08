@@ -15,8 +15,8 @@ namespace sandbox {
 // AO 프레임 하나의 readback이다(view bufferSize·계획 extent 그대로).
 struct AmbientOcclusionFrameReadback {
     explicit AmbientOcclusionFrameReadback(rocks::Allocator& allocator) noexcept
-        : depth(allocator), gbufferA(allocator), color(allocator), screen(allocator),
-          hzb(allocator),
+        : depth(allocator), gbufferA(allocator), gbufferC(allocator), color(allocator),
+          screen(allocator), hzb(allocator),
           setup{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
           step{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
     }
@@ -29,6 +29,8 @@ struct AmbientOcclusionFrameReadback {
     // 깊이(D32Float), GBuffer A(RGB10A2Unorm), 장면 색(RGBA16Float), 화면 AO(RGBA8Unorm)다.
     rocks::Array<rocks::uint8> depth;
     rocks::Array<rocks::uint8> gbufferA;
+    // GBuffer C(RGBA8UnormSrgb — a가 머티리얼 AO, 선형)다.
+    rocks::Array<rocks::uint8> gbufferC;
     rocks::Array<rocks::uint8> color;
     rocks::Array<rocks::uint8> screen;
     // furthest HZB mip 사슬(mip 0부터 이어 붙인 float)과 mip 0 크기다.
@@ -48,8 +50,12 @@ bool ReadAmbientOcclusionHzb(rocks::graphics::Device& device,
 using AmbientOcclusionCheck = void (*)(bool condition, const char* what) noexcept;
 
 // AO 프레임 하나를 대조한다. baselineColor는 AO를 끈 같은 장면 Deferred 장면 색(RGBA16Float)이다.
+// materialOcclusion이면 장면에 머티리얼 AO < 1(specular 0)인 표면이 있어 min(GBuffer AO, 화면 AO)를
+// 확인한다: 화면 AO ≥ GBuffer AO인 픽셀은 기준과 bit 단위로 같다(곱이면 어두워진다 — 30.4절 개정
+// 121).
 void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameReadback& frame,
                                 const rocks::Array<rocks::uint8>& baselineColor,
-                                rocks::Allocator& allocator, AmbientOcclusionCheck check) noexcept;
+                                bool materialOcclusion, rocks::Allocator& allocator,
+                                AmbientOcclusionCheck check) noexcept;
 
 } // namespace sandbox

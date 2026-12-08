@@ -95,10 +95,15 @@ enum class SoundGraphDiagnosticCode : uint32 {
     PatchPinNameClash = 1042,
     // 원본(Source) 전용 노드가 Patch 안에 있다(OnPlay·StartTime·출력 On Finished 연결).
     SourceOnlyNode = 1043,
-    // Patch 전용 노드가 Source 문서에 있다(Audio 입력·입력 형식·Audio·Clip·배열 값 출력).
+    // Patch 전용 노드가 Source 문서에 있다(Audio 입력·입력 형식·Audio·Clip·배열·WaveTable·bank 값
+    // 출력).
     PatchOnlyNode = 1044,
     // Patch 문서에 입력 형식 노드가 둘 이상이다.
-    DuplicateInputFormat = 1045
+    DuplicateInputFormat = 1045,
+    // WaveTableBank 값의 에셋이 bank 표(에셋 `waveTableBanks`)에 없다(3.57.47절 f10d2).
+    UnresolvedWaveTableBank = 1046,
+    // bank 표가 칸 한도(MaxSoundGraphWaveTableBanks)를 넘는다.
+    TooManyWaveTableBanks = 1047
 };
 
 } // namespace rocks::soundgraph

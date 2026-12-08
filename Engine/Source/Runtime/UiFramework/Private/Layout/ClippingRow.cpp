@@ -47,11 +47,20 @@ Result<void> ClippingRow::TryAddChild(const SharedPtr<Element>& child) noexcept 
 
 Result<void> ClippingRow::SetOverflowButton(const SharedPtr<Element>& button, Vec4 padding,
                                             const SharedPtr<Element>& focusTarget) noexcept {
-    overflowFocus_ = focusTarget ? focusTarget : button;
     if (overflow_ == button) {
+        overflowFocus_ = focusTarget ? focusTarget : button;
         overflowPadding_ = padding;
         InvalidateLayout();
         return Result<void>::Success();
+    }
+
+    // 새 버튼을 먼저 넣는다 — 넣기가 실패하면 옛 버튼·초점 대상·여백이 그대로다. 넣은 뒤 옛 버튼을
+    // 떼면 새 버튼이 마지막 자식이 된다.
+    if (button) {
+        auto inserted = TryInsertChild(ChildCount(), button);
+        if (!inserted) {
+            return inserted;
+        }
     }
 
     if (overflow_) {
@@ -59,15 +68,8 @@ Result<void> ClippingRow::SetOverflowButton(const SharedPtr<Element>& button, Ve
         (void)Element::RemoveChild(*old);
     }
 
-    if (button) {
-        auto inserted = TryInsertChild(ChildCount(), button);
-        if (!inserted) {
-            return inserted;
-        }
-
-        overflow_ = button;
-    }
-
+    overflow_ = button;
+    overflowFocus_ = button ? (focusTarget ? focusTarget : button) : SharedPtr<Element>{};
     overflowPadding_ = padding;
     auto rebuilt = RebuildActive();
     InvalidateLayout();
@@ -336,6 +338,11 @@ Result<void> ClippingRow::RebuildActive() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void ClippingRow::OnUiHostServicesChanged() noexcept {
+    cleanup_.Reset();
+    Element::OnUiHostServicesChanged();
 }
 
 void ClippingRow::ScheduleCleanup() noexcept {

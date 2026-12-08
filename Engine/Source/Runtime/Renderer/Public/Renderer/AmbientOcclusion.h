@@ -43,6 +43,8 @@ inline constexpr uint32 AmbientOcclusionShaderQualityCount = 5;
 inline constexpr float AmbientOcclusionMipLevelFactor = 0.5f;
 // 무작위 텍스처 한 변(UE SSAORandomization 64)과 기저 수(4×4 반복)·반복 한 변이다.
 inline constexpr int32 AmbientOcclusionRandomSize = 64;
+// 무작위 텍스처 texel byte(RG8)다.
+inline constexpr usize AmbientOcclusionRandomTexelBytes = 2;
 inline constexpr uint32 AmbientOcclusionRandomBaseCount = 16;
 inline constexpr int32 AmbientOcclusionRandomRepeat = 4;
 // 무작위 기저 순서(UE SystemTextures.cpp:803 Reorder)다.
@@ -54,6 +56,10 @@ inline constexpr float AmbientOcclusionRandomLengthFrequency = 1.98f;
 inline constexpr float AmbientOcclusionRandomLengthScale = 0.23f;
 // setup 깊이 배율(UE Constant_Float16F_Scale 4096 × 32 — fp16 이음매 방지)이다.
 inline constexpr float AmbientOcclusionDepthScale = 131072.0f;
+inline constexpr float AmbientOcclusionInverseDepthScale = 1.0f / AmbientOcclusionDepthScale;
+// setup 알파 상한(half 최대 유한값 — Rocks 차이, 30.4절 개정 121: 하늘 깊이가 backend마다 같은
+// 유한값)이다.
+inline constexpr float AmbientOcclusionSetupDepthMax = 65504.0f;
 // 화면 공간 반경 단위(UE ÷ 400)와 level 반경 보정(UE ÷ 4)·bias 단위(UE ÷ 1000)다.
 inline constexpr float AmbientOcclusionScreenRadiusUnits = 400.0f;
 inline constexpr float AmbientOcclusionRadiusMipAdjust = 4.0f;
@@ -73,9 +79,14 @@ inline constexpr float AmbientOcclusionQuadNormalPower = 4.0f;
 // 표본 집합 크기(UE USE_SAMPLESET 1 — 3점, 3 — 6점)다.
 inline constexpr uint32 AmbientOcclusionSmallSampleCount = 3;
 inline constexpr uint32 AmbientOcclusionLargeSampleCount = 6;
+// upsample 표본 수(final UE AO_UPSAMPLE_QUALITY 0 — 4점, step 1 — 9점)다.
+inline constexpr uint32 AmbientOcclusionFinalUpsampleTaps = 4;
+inline constexpr uint32 AmbientOcclusionStepUpsampleTaps = 9;
 // point 표본 위치가 texel 경계에서 이만큼(texel) 안이면 CPU 참조가 그 픽셀을 불확실로 둔다(GPU와
 // float 반올림이 달라 다른 texel을 고를 수 있다 — 30.4절 시험).
 inline constexpr float AmbientOcclusionTieTolerance = 1.0e-3f;
+// 깊이 경계 시험에서 device Z가 하한에서 이만큼 안이면 불확실이다(reversed-Z 먼 깊이의 float 차이).
+inline constexpr float AmbientOcclusionDepthBoundsTieTolerance = 1.0e-6f;
 
 // level 수와 셰이더 품질이다.
 struct AmbientOcclusionConfig {
@@ -139,12 +150,14 @@ ROCKS_RENDERER_API bool PlanAmbientOcclusion(const PostSettings& post, IntVec2 b
 
 // setup pass 상수다(UE AddAmbientOcclusionSetupPass — PAO:547–600).
 struct AmbientOcclusionSetupParameters {
-    // 입력·출력 사각형(min, 크기)이다. 출력 픽셀 p의 입력 UV는 (입력 min + (p + 0.5) × 입력 크기 ÷
-    // 출력 크기) × inputExtentInverse다(UE DrawScreenPass 보간).
+    // 입력·출력 사각형(min, 크기)이다. 출력 픽셀 p의 입력 UV는 (입력 min + (p + 0.5) × ratio) ×
+    // inputExtentInverse다(UE DrawScreenPass 보간).
     IntVec2 inputRectMin;
     IntVec2 inputRectSize;
     IntVec2 outputRectMin;
     IntVec2 outputRectSize;
+    // 입력 크기 ÷ 출력 크기(CPU가 계산해 셰이더에 넘긴다 — GPU 나눗셈 근사를 피한다)다.
+    Vec2 ratio;
     // 1 / 입력 extent(UE InputExtentInverse)다.
     Vec2 inputExtentInverse;
     // MipThreshold × 출력 extent.x ÷ 장면 extent.x(UE ThresholdInverse)다.
@@ -204,6 +217,8 @@ struct AmbientOcclusionPassParameters {
     // pass 사각형(min, 크기)과 upsample 원본 사각형(min, max)이다.
     IntVec2 rectMin;
     IntVec2 rectSize;
+    // 1 / pass extent다(픽셀 UV = (pix + 0.5) × 이 값 — CPU가 계산해 넘긴다).
+    Vec2 extentInverse;
     IntVec2 downsampledMin;
     IntVec2 downsampledMax;
     uint32 shaderQuality = 0;
