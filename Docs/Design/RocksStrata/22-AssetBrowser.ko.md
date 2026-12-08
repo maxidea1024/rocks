@@ -1,6 +1,6 @@
 ## 22. Asset Browser(ST8a 상세 설계)
 
-ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 9(2026-12-08 — ST8a3 리뷰 반영). 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
+ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 10(2026-12-08 — ST8a4 설계 교차검증 반영). 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
 
 ### 22.1 확인한 사실
 
@@ -110,23 +110,26 @@ public:
 ### 22.5 화면 모델 `AssetBrowserModel`(AssetBrowser 비공개)
 
 - 입력: 세션 색인(`ListUnder`)과 revision. revision이 바뀌면 폴더 표·지금 보기를 다시 만들고, 고른 항목·지금 폴더는 논리 경로로 다시 찾는다(사라졌으면 가장 가까운 남은 부모 폴더).
-- 항목 키: 논리 경로 키(`LogicalPath::Key`)의 64비트 해시(`HashStringBytes`) + 충돌 시 순번(0은 쓰지 않는다). 목록 부품의 key로 쓴다(포인터를 프레임 너머로 쥐지 않는다). 폴더 키(`AssetBrowserFolder::viewKey`)는 ST8a3 리뷰에서 먼저 넣었다 — 모델 `FindFolderByViewKey`로 역조회하고 다시 만들어도 같은 폴더는 같은 키다(트리 펼침·선택 유지).
+- 항목 키: 논리 경로 키(`LogicalPath::Key`)의 64비트 해시(`HashStringBytes`) + 충돌 시 순번(0은 쓰지 않는다). 목록 부품의 key로 쓴다(포인터를 프레임 너머로 쥐지 않는다). 폴더 키(`AssetBrowserFolder::viewKey`)는 ST8a3 리뷰에서 먼저 넣었다 — 모델 `FindFolderByViewKey`로 역조회하고 다시 만들어도 같은 폴더는 같은 키다(트리 펼침·선택 유지). 충돌 순번은 넣는 순서 기준이다(폴더는 뿌리 다음 색인 항목 순 — 충돌한 두 항목이 다시 만들 때 키를 맞바꿀 수 있으나 64비트라 받아들인다).
 - 색인 계약: 항목의 첫 구성 요소가 배치의 마운트 뿌리가 아니면 새 뿌리를 만들지 않고 그 항목을 빼고 Error다(조용히 다른 뿌리로 보이지 않는다).
 - 폴더: 마운트 뿌리와 에셋이 있는 논리 디렉터리(빈 폴더는 보이지 않는다 — 22.8절 한계).
 - 형식 이름: 대표 타입 id를 `TypeRegistry`에서 이름으로 푼다(못 풀면 "Unknown" 표시와 형식 필터 "Unknown" 묶음). 아이콘은 형식별 표(ST8d 종류별 동작 등록 전까지 AssetBrowser 안 표 — 모르는 형식은 일반 아이콘).
 - 검색: 이름 부분 일치(대소문자 무시) — 지금 폴더 아래 전부(견본과 같다).
 
-**ST8a4 화면(견본 이전)** — UiDemo 견본(`Programs/UiDemo/Private/Gallery/ContentBrowser`, UI 툴킷 26.12절)의 보기 부분을 AssetBrowser 비공개로 옮긴다. 견본은 ST8a6까지 그대로 둔다(UI 세션 갤러리가 쓴다 — 옮긴 쪽만 고친다).
+**ST8a4 화면(견본 이전)** — UiDemo 견본(`Programs/UiDemo/Private/Gallery/ContentBrowser`, UI 툴킷 26.12절)의 보기 부분을 AssetBrowser 비공개로 옮긴다. 견본은 ST8a6까지 그대로 둔다(UI 세션 갤러리가 쓴다 — 옮긴 쪽만 고친다). 개정 10에서 교차검증(필수 1·권장 4)을 반영했다.
 
-1. 옮기는 것: 본체 `AssetBrowserView`(견본 `BrowserView` — 도구 막대·분할 막대·폴더 트리·자산 보기), 타일·목록 행(`BrowserAssetRow`), 폴더 행(`BrowserFolderRow`), 행 원본, 스크롤 판(`BrowserScrollPanel`), 보기 방식·정렬 열 열거. 도구 막대는 뒤로·앞으로·경로(Breadcrumb)·Settings(Tiles·List, Show Engine Content), 자산 보기 위는 Filters·검색, 아래는 바닥 줄("N items", 고르면 "(M selected)")이다. ST8a3 뼈대 행·원본(`AssetBrowserRow`·`AssetFolderSource`·`AssetListSource`)은 옮긴 것으로 바꾼다.
-2. 옮기지 않는 것(그 단계에서 붙인다): Add·Import·Save All 단추(ST8d·ST8c·저장 명령 — 자리도 두지 않는다, 안 되는 단추를 보이지 않는다), 이름 편집·F2·Delete·문맥 메뉴·끌기(ST8a5), OS 파일 놓기(ST8c), 견본 Details 패널(견본 전용 — Strata 상세 패널은 별도 단계).
-3. 모델(`AssetBrowserModel` 확장): 자산 보기 목록은 지금 폴더의 하위 폴더(먼저)와 바로 아래 에셋이다. 검색어나 형식 필터가 있으면 지금 폴더 아래 모든 에셋 중 맞는 것만이다(견본과 같다 — 폴더는 빠진다). 정렬은 Name·Type·Path(오름·내림, 폴더 먼저 유지). 항목 키는 비교 키의 64비트 해시(공용 해시 — 자체 구현 금지) + 충돌 시 순번이다. 항목 값은 표시에 쓰는 값만 복사한다(이름·경로·형식 이름·아이콘 — 색인 포인터를 쥐지 않는다).
-4. 형식: `PanelContext`·`PanelServices`에 `TypeRegistry* types`(셸 타입 세션)를 더한다. 형식 이름은 대표 타입 id를 `Acquire`해 도구 이름으로 푼다(못 풀면 "Unknown" — 형식 필터 "Unknown" 묶음, 원인은 Warning 한 번). 아이콘은 도구 이름 → 아이콘·색 표(AssetBrowser 비공개 `AssetTypeIcons` — ST8d 종류별 동작 등록 전까지)이고 모르는 형식은 일반 아이콘이다. Filters 메뉴는 지금 색인에 있는 형식 이름만 보인다(견본의 고정 목록 대신).
-5. 아이콘 자리: 견본 아이콘(30개)을 `Engine/Content/Editor/Icons/AssetBrowser/`로 복사한다(키 `AssetBrowser/<이름>`). 에디터 그림은 엔진 UI 그림(`Content/Ui/Icons` — 게임도 쓴다)과 나눈다(UE `Engine/Content/Editor/Slate`). 셸이 `RegisterEngineUiImages` 뒤에 `Content/Editor/Icons`를 `VectorImageAtlas::RegisterDirectory`로 더한다(못 찾으면 Warning — 아이콘 없이 연다). 견본 사본은 ST8a6에서 지운다.
-6. 문구: 패널 문구는 `LocalizedTextDesc` 표(namespace `Strata.AssetBrowser`)로 두고 `PanelContext::texts`로 푼다(현지화 6.2절 — 원문 + 안정 키).
-7. Show Engine Content: 프로젝트가 열려 있으면 기본은 끔이다(UE와 같다 — `/Engine` 뿌리를 숨긴다). 엔진 전용이면 늘 켬이고 메뉴 항목은 체크된 채 비활성이다. 설정 저장은 셸 설정 문맥이 붙을 때(지금은 실행마다 기본값).
-8. revision 갱신: 지금 폴더는 비교 키로 다시 찾고(사라졌으면 남은 가장 가까운 부모), 고른 항목은 키로 다시 고르고(사라진 것은 빠진다), 이력은 사라진 폴더를 빼고 이웃한 같은 폴더를 합친다(견본 `PruneHistory`). 스크롤 위치는 목록 부품이 키로 유지한다.
-9. self-test(엔진 전용 콘텐츠로): 뷰 전환(Tiles·List) 뒤 보이는 수가 같다, `/Engine/Materials`로 가면 `M_DefaultSurface`가 보이고 형식 이름이 "Unknown"이 아니다, 검색어 "DefaultSurface"는 `/Engine`에서 1개·없는 이름은 0개, 형식 필터 하나를 켜면 그 형식만, Name 내림 정렬이 순서를 뒤집는다, 뒤로·앞으로가 폴더를 되돌린다, 바닥 줄이 보이는 수를 말한다. 끝나면 처음 상태로 돌린다.
+1. 옮기는 것: 본체 `AssetBrowserView`(견본 `BrowserView` — 도구 막대·분할 막대·폴더 트리·자산 보기), 타일·목록 행(`AssetBrowserAssetRow` ← `BrowserAssetRow`), 폴더 트리 행(`AssetBrowserFolderRow` ← `BrowserFolderRow`), 행 원본 둘, 스크롤 판(`AssetBrowserScrollPanel` ← `BrowserScrollPanel`, OS 파일 끌기 부분 뺌), 보기 방식·정렬 열 열거. 도구 막대는 뒤로·앞으로·경로(Breadcrumb)·Settings(Tiles·List, Show Engine Content), 자산 보기 위는 Filters·검색, 아래는 바닥 줄이다. ST8a3 뼈대(`AssetBrowserPanel`·`AssetBrowserRow`·`AssetFolderSource`·`AssetListSource`)는 옮긴 것으로 바꾼다. 견본의 `GalleryContext`(갤러리 `FontText`·글꼴 상수)는 `PanelContext::shaper`와 Localization 묶음(`MakePlainLabel`·`BindPlainLabel` — 언어가 바뀌면 레이블이 스스로 다시 푼다)으로, 줄무늬·올림 불투명도는 AssetBrowser 이름 있는 상수로(견본과 같은 값 — 테마 키는 UI 세션이 목록 공용 값을 정할 때) 바꾼다.
+2. 옮기지 않는 것(그 단계에서 붙인다): Add·Import·Save All 단추(ST8d·ST8c·저장 명령 — 자리도 두지 않는다, 안 되는 단추를 보이지 않는다), 이름 편집·F2·Delete·문맥 메뉴·끌기(ST8a5), OS 파일 놓기(ST8c), 견본 Details 패널(견본 전용 — Strata 상세 패널은 별도 단계). 이름 레이블은 `InlineEditableText`를 읽기 전용으로 둔다(ST8a5가 켠다).
+3. 상태는 키다(교차검증 필수 1 — 모델 번호는 다시 만들 때마다 바뀐다): 지금 폴더와 이력은 폴더 비교 키 문자열이고 쓸 때 `FindFolderByPath`(키 역조회)로 번호를 얻는다(이력 정리 `PruneHistory`의 "살아 있음"도 역조회). 보이는 목록·행 묶기·선택은 항목 키(`viewKey`)이고 모델 `FindEntryByViewKey`로 항목을 찾는다. 형식 필터는 켜진 형식 이름의 집합이다(상한 없음, 의미는 OR — 견본·UE와 같다). revision 뒤 색인에서 사라진 형식이 켜져 있으면 켠 채 둔다(UE처럼 필터 유지 — 결과에 기여하지 않는다). Filters 메뉴는 색인에 있는 형식과 켜 둔 형식을 보인다(켠 것을 끌 수 있게).
+4. 모델(`AssetBrowserModel` 확장): Rebuild가 모든 색인 항목을 에셋 표(이름·경로·폴더 번호·형식 칸·키)로 들고, `Collect(folder, query, typeFilter, sort, ascending, out)`가 메모리에서 모은다. 자산 보기 목록은 지금 폴더의 하위 폴더(먼저)와 바로 아래 에셋이다. 검색어나 형식 필터가 있으면 지금 폴더 아래 모든 에셋 중 맞는 것만이다(폴더는 빠진다 — UE `SAssetView` `bUsingFolders = IsShowingFolders() && !bRecurse`와 같다). 정렬은 Name·Type·Path(오름·내림, 폴더 먼저 유지, 같은 값의 2차 키는 경로 비교 키 오름). 항목 키 공간은 둘이다(교차검증 권장 1): 폴더 카드는 트리와 같은 폴더 `viewKey`, 에셋은 비교 키 해시에 에셋 종류 값을 섞은 것(같은 비교 키의 폴더 `/Game/Props/`와 에셋 `/Game/Props`가 순번으로 갈리지 않는다)이고 두 공간을 한 역조회 표가 겹침 없이 쥔다. 항목 값은 표시에 쓰는 값만 복사한다(색인 포인터를 쥐지 않는다).
+5. 형식: `PanelContext`·`PanelServices`에 `TypeRegistry* types`(셸 타입 세션)를 더한다. 형식 이름은 대표 타입 id를 `Acquire`해 도구 이름(없으면 C++ 이름)으로 푼다. 타입 id → 형식 칸(이름·아이콘) 캐시를 모델이 쥐어 다시 만들 때 같은 id를 다시 열지 않는다. 못 풀면 "Unknown"(형식 필터 "Unknown" 묶음)이고 원인 Warning은 캐시가 id마다 한 번 남긴다. 아이콘은 도구 이름 → 아이콘·색 표(AssetBrowser 비공개 `AssetTypeIcons` — ST8d 종류별 동작 등록 전까지)이고 모르는 형식은 일반 아이콘(`Common/File`)이다.
+6. 아이콘 자리: 견본 아이콘(30개)을 `Engine/Content/Editor/Icons/AssetBrowser/`로 복사한다(키 `AssetBrowser/<이름>` — 콘텐츠 경로는 `/Engine/Editor/`라 에디터 전용 키 접두 `engine/editor/`와 맞다). 에디터 그림은 엔진 UI 그림(`Content/Ui/Icons` — 게임도 쓴다)과 나눈다(UE `Engine/Content/Editor/Slate`). 셸이 `RegisterEngineUiImages` 뒤에 `RegisterEditorImages`(EditorFramework 비공개 — `Content/Editor/Icons`를 `VectorImageAtlas::RegisterDirectory`로)를 부른다(실패하면 Warning — 아이콘 없이 연다). 견본 사본은 ST8a6에서 지운다.
+7. 문구: 패널 문구는 `Loc("AssetBrowser.<키>", "원문")`이다(현지화 방향 — 원문 + 안정 키, 표시 문구는 전부 Text). 바닥 줄은 `{Count, plural, one {# item} other {# items}}` 꼴 서식 문구다(선택이 있으면 `({Selected} selected)`를 붙인 다른 문구 — UE `SAssetView::GetAssetCountText`와 같은 글). 마운트 뿌리 표시 이름은 `/Game` "Content", `/Engine` "Engine"이다(UE와 같다).
+8. All 뿌리(교차검증 권장 4 — UE 5.8 기본 `bShowAllFolder = true`): 트리 맨 위에 가상 폴더 "All"을 두고 그 아래 마운트 뿌리다. All은 모델 폴더 표에 없는 보기 전용 항목이다(고정 키 `AssetBrowserAllViewKey` — 해시가 이 값이면 순번으로 비킨다). All을 고르면 자산 보기는 보이는 마운트 뿌리 카드이고, All에서 검색·필터는 보이는 모든 마운트를 본다. 경로 막대 첫 칸은 All이다. 처음 폴더는 프로젝트가 열려 있으면 `/Game`, 엔진 전용이면 `/Engine`이다.
+9. Show Engine Content: 프로젝트가 열려 있으면 기본은 끔이다(UE와 같다 — `/Engine` 뿌리를 숨긴다). 엔진 전용이면 늘 켬이고 메뉴 항목은 체크된 채 비활성이다. 끌 때 지금 폴더가 `/Engine` 아래면 `/Game`으로 가고(이력에 넣는다), 이력의 `/Engine` 항목은 이력 정리로 빠지고, 고른 `/Engine` 항목은 선택에서 빠진다. 설정 저장은 셸 설정 문맥이 붙을 때(지금은 실행마다 기본값).
+10. revision 갱신: 지금 폴더는 비교 키로 다시 찾고(사라졌으면 남은 가장 가까운 부모, 뿌리까지 없으면 All), 고른 항목은 키로 다시 고르고(사라진 것은 빠진다), 이력은 사라진 폴더를 빼고 이웃한 같은 폴더를 합친다(견본 `PruneHistory`). 스크롤 위치(교차검증 권장 2 — ListView 키 고정은 Measured 높이 방식만이고 Asset Browser 행은 Fixed라 픽셀 offset이 남는다): 다시 채우기 전에 보기가 맨 위 항목 키와 그 안 거리를 적어 두고, 채운 뒤 그 항목이 남아 있으면 그 자리로 offset을 되돌린다(없으면 offset을 범위 안으로 자르기만).
+11. 미룬 일 없음: ST8a4에는 다음 프레임으로 미루는 일(견본 `ScheduleDeferred` — 이름 편집·확정 뒤 보이기)이 없다. 이동·필터·정렬은 그 자리에서 다시 채우고 `ScrollIndexIntoView`한다. ST8a5가 미룬 일을 붙일 때 타이머는 첫 Arrange 뒤에만 건다(만들 때는 창에 붙기 전이라 `Application::Find`가 null).
+12. self-test(엔진 전용 콘텐츠로 — 기대값은 색인에서 따로 센다, 교차검증 권장 3): 처음 상태(보기 방식·정렬·검색어·필터·지금 폴더·이력·고른 항목)를 적어 두고 끝에 되돌린다. 검사: Tiles·List 전환 뒤 항목 수(원본 RootCount·바닥 줄 — 만든 행 수가 아니다)가 같다, 형식을 푼 첫 색인 항목의 폴더로 가면 그 항목이 보이고 형식 이름이 "Unknown"이 아니며 아이콘이 일반 아이콘이 아니다, All에서 그 이름으로 검색한 수가 색인을 대소문자 무시 부분 일치로 직접 센 수와 같고 없는 이름은 0개, Filters 메뉴 첫 형식을 켜면 보이는 항목이 모두 그 형식이고 수가 색인에서 센 것과 같다, Name 내림 정렬은 폴더 묶음·에셋 묶음 안에서 각각 오름의 역순이다(2차 키 경로), 뒤로·앞으로가 폴더를 되돌린다, 바닥 줄이 보이는 수를 말한다. 미룬 일이 없어 검사 사이에 프레임을 돌리지 않는다(행 묶기를 보는 검사는 배치를 한 번 돌린다).
 
 ### 22.6 되돌리기 `AssetOperationHistory`와 휴지통
 
@@ -157,6 +160,7 @@ public:
 - 썸네일은 ST8b(SP-RN4), 임포트·재임포트는 ST8c, 에셋 선택기·종류별 동작·참조 찾기는 ST8d.
 - 조작 직전 `Pump`로도 아직 오지 않은 외부 변경(이벤트 지연)은 서비스 자체 검사(디스크 점유 확인)에 맡긴다. 다른 프로세스가 막 만든 참조자는 삭제 확인 목록에 없을 수 있다.
 - 감시 `Start`는 마운트마다 `RebuildMount`라 `Initialize`의 열거·Stat을 한 번 더 한다(바뀌지 않은 파일은 Open이 쓴 캐시로 다시 읽지 않는다). 지금 색인을 지문 원천으로 쓰는 감시 시작(디스크 캐시 없이)은 큰 프로젝트에서 열기 시간을 재고 정한다(ST8a2 리뷰 권장 5).
+- Filters 메뉴는 색인에 있는 형식(과 켜 둔 형식)만 보인다(UE는 등록된 형식 범주 전부 — 종류별 동작 등록 ST8d 때 범주 메뉴로). 이력은 폴더만 되돌린다(UE `FHistoryData`는 선택도 되돌린다 — ST8a5 뒤 후속).
 - 닫은 뒤 서비스가 실패하는 `/Engine` 엔진 잠금 `Busy`는 세션이 미리 볼 수 없다(잠금을 잡아야 안다) — 보고 `closedPackage`로만 알린다.
 - 확장 lease는 `ShellExtensions` 항목이 쥔다. 실행 중 기능 모듈 내리기를 더하면 패널 내용 Element(띄운 창에 남을 수 있다)도 lease 사본을 쥐어야 한다(ST8a3 리뷰 — 지금은 모듈을 셸이 끝난 뒤에만 내린다).
 - 의존 방향: EditorShellApi `EditorShell::Extensions()`가 EditorFramework 형식(`ShellExtensions`)을 앞 선언으로 돌려준다(STD46 — 기능 모듈은 두 모듈에 모두 의존한다). 확장 등록 면을 EditorShellApi 쪽 인터페이스로 옮길지는 두 번째 기능 모듈 때 정한다.
@@ -178,6 +182,7 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 10 | 2026-12-08 | ST8a4 설계 교차검증 반영(22.5절): 상태는 키(지금 폴더·이력 = 폴더 비교 키, 목록·선택 = 항목 키, 형식 필터 = 켜진 형식 이름 집합 OR·사라진 형식 유지), 에셋 키 공간 분리, 스크롤 위치는 맨 위 항목 키로 되돌림, self-test 기대값은 색인에서 셈·처음 상태 되돌림, All 뿌리(UE `bShowAllFolder`), Show Engine Content 끌 때 이동·이력·선택, 글자는 shaper·`Loc`, 형식 칸 캐시, 미룬 일 없음, 한계(Filters 범위·이력 선택) |
 | 9 | 2026-12-08 | ST8a3 리뷰 반영: 폴더 목록 부품 키를 모델 `viewKey`(해시 + 순번, 역조회)로, 마운트 밖 색인 항목은 Error와 뺌, 확장 `published` 표지(빠진 확장 토큰이 같은 id 셸 패널을 빼던 결함), self-test가 선택 통지 경로·목록 줄·확장 자리를 실제로 봄, `ShellProjectOpenFailedExitCode` 공유, 시험(22.7절 — 셸 알림·확장·모델, 세션 장면 공용 헤더), 한계(22.8절 — lease 자리·의존 방향·띄운 창·확장자 대소문자·Mac `-psn_`) |
 | 8 | 2026-12-08 | ST8a4 설계(22.5절): 견본 보기 이전 범위·미루는 것, 모델 목록 규칙·해시 키, `PanelContext::types`와 형식 이름·아이콘 표·Filters는 색인 형식만, 에디터 아이콘 `Engine/Content/Editor/Icons`, 문구 표, Show Engine Content 기본, revision 갱신 규칙, self-test 항목 |
 | 7 | 2026-12-08 | ST8a3 구현: 호스트 위치 인자를 HostConfig `ResolveProjectArgument`로(위로 올라가지 않음), 호스트 종료 코드 24·25, 기능 모듈은 셸 뒤·`Freeze` 앞 적재, `ShellAssets`를 독 영역보다 먼저(탭 내용이 세션을 쥔다), 사람 없는 실행은 프로젝트 인자 무시, Tick은 창 집합 background update와 `ShellAssetEvents`, `PanelPlacement`·`PanelSelfCheck`·`PanelServices`, 같은 id 재등록은 spawner 재사용, AssetBrowser 뼈대 검사(폴더마다 `ListUnder` 수) |

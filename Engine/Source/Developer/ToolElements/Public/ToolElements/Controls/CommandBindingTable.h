@@ -88,8 +88,9 @@ public:
 
 protected:
     // 행·머리 여백, 묶음 들여쓰기, chord 칸 사이, 위 줄 간격을 테마 키("CommandBindingTable.*" —
-    // Docs/Design/UiToolkit 42.7절 UWS3a2)로 받는다. 바뀌면 행을 다음 프레임에 다시 짓는다. 확인
-    // 팝업은 열 때 키를 읽는다.
+    // Docs/Design/UiToolkit 42.7절 UWS3a2)로 받는다. 위 줄 간격은 바로 넣고, 행 값이 바뀌면 행을
+    // 다음 프레임에 다시 짓는다(Application 트리 밖 host면 바로 — ScheduleRebuild). 확인 팝업은 열
+    // 때 키를 읽는다.
     void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:

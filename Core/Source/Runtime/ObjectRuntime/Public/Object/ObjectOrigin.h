@@ -14,11 +14,17 @@ namespace rocks {
 //   PrefabNode     — prefab 원형 노드에서 만든 객체(spawn·프리팹 편집 열기 —
 //                    ConstructionContext::SetCreationOrigin, Docs/Design/Prefab 12.3절). graph
 //                    저장은 Default와 같이 일반 객체 노드로 쓴다.
-// InstanceAdded·Runtime은 prefab 단계(PF4·PF5)에서 더한다.
+//   InstanceAdded  — prefab 인스턴스 override의 추가 노드로 만든 객체(spawn — Docs/Design/
+//                    Prefab 14.4절 PF5b). 수집은 Default와 같이 추가 노드로 본다.
+//   Runtime        — 게임 실행 중(hook·Tick 안, Playing·EndingPlay) World::SpawnActor·
+//                    AddComponent로 만든 객체(14.4절). 패키지·레벨·원형 저장(graph Exclude 정책
+//                    — IsUnsaveableObject)이 부분 트리째 뺀다.
 enum class ObjectOrigin : uint8 {
     Default,
     ClassSubobject,
-    PrefabNode
+    PrefabNode,
+    InstanceAdded,
+    Runtime
 };
 
 } // namespace rocks

@@ -1409,7 +1409,18 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
         auto type = registry.AcquireType(access, inner);
         ROCKS_ASSERT(type.IsOk());
 
-        const bool excluded = parent.excluded || IsUnsaveableType(type.Value(), unsaveableMask);
+        // 저장 불가 클래스·Runtime 출처 객체와 그 부분 트리를 뺀다(Docs/Design/Prefab 14.4절).
+        bool excluded = parent.excluded;
+        if (!excluded) {
+            auto unsaveable =
+                IsUnsaveableObject(registry, access, inner, type.Value(), unsaveableMask);
+            if (!unsaveable) {
+                return Result<Out>::Failure(unsaveable.Error());
+            }
+
+            excluded = unsaveable.Value();
+        }
+
         Frame frame{inner, 0, excluded};
         if (!excluded) {
             if (exports.Size() >= PackageMaxExports) {

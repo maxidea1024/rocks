@@ -67,6 +67,8 @@ public:
     Button* OverrideButton() const noexcept;
     // 지우기 버튼이다(시험 접근자).
     Button* ClearButton() const noexcept;
+    // 칸 바탕이다(시험 접근자 — 테마 여백·반경 확인).
+    Frame* BoxFrame() const noexcept;
 
     Text DefaultAccessibleText() const noexcept override;
     bool OnPreviewKeyChord(uint32 user, const input::InputEvent& event,

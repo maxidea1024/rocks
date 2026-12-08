@@ -253,8 +253,24 @@ Result<bool> GraphEncodeContext::WriteUnsaveable(ArchiveWriter& out, ObjectHandl
         return Result<bool>::Success(false);
     }
 
+    // 대상과 Outer 사슬(집합 노드에 닿기 전까지)에서 저장 불가 클래스·Runtime 출처를 찾는다
+    // (Docs/Design/Prefab 14.4절 — 클래스 이유가 같은 객체의 출처보다 앞선다).
     uint32 flags = actual.Schema().flags & unsaveableMask_;
-    for (ObjectHandle current = target; flags == 0;) {
+    bool runtime = false;
+    for (ObjectHandle current = target;;) {
+        if (flags == 0) {
+            auto origin = registry_.GetOrigin(access_, current);
+            if (!origin) {
+                return Result<bool>::Failure(origin.Error());
+            }
+
+            runtime = origin.Value() == ObjectOrigin::Runtime;
+        }
+
+        if (flags != 0 || runtime) {
+            break;
+        }
+
         auto outer = registry_.GetOuter(access_, current);
         if (!outer) {
             return Result<bool>::Failure(outer.Error());
@@ -277,11 +293,12 @@ Result<bool> GraphEncodeContext::WriteUnsaveable(ArchiveWriter& out, ObjectHandl
         flags = type.Value().Schema().flags & unsaveableMask_;
     }
 
-    if (flags == 0) {
+    if (flags == 0 && !runtime) {
         return Result<bool>::Success(false);
     }
 
-    const int64 reason = (flags & static_cast<uint32>(TypeFlags::Transient)) != 0    ? 3
+    const int64 reason = flags == 0 ? RuntimeOriginReason
+                         : (flags & static_cast<uint32>(TypeFlags::Transient)) != 0  ? 3
                          : (flags & static_cast<uint32>(TypeFlags::Deprecated)) != 0 ? 4
                                                                                      : 5;
     if (auto reported = Report(FieldDiagnosticKind::ExternalReference, reason); !reported) {
@@ -950,11 +967,18 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
             return Output::Failure(layout.Error());
         }
 
-        // 패키지 저장(Exclude)의 집합은 저장 불가 객체를 담지 않는다(호출자가 미리 거른다 — root
-        // 포함, 리플렉션 B9h2).
-        if (options.unsaveable == UnsaveablePolicy::Exclude &&
-            IsUnsaveableType(nodes[index].lease, options.unsaveableTypeFlags)) {
-            return Output::Failure(ErrorCode::InvalidArgument);
+        // 패키지 저장(Exclude)의 집합은 저장 불가 객체(클래스·Runtime 출처)를 담지 않는다(호출자가
+        // 미리 거른다 — root 포함, 리플렉션 B9h2, Docs/Design/Prefab 14.4절).
+        if (options.unsaveable == UnsaveablePolicy::Exclude) {
+            auto unsaveable = IsUnsaveableObject(registry, access, nodes[index].handle,
+                                                 nodes[index].lease, options.unsaveableTypeFlags);
+            if (!unsaveable) {
+                return Output::Failure(unsaveable.Error());
+            }
+
+            if (unsaveable.Value()) {
+                return Output::Failure(ErrorCode::InvalidArgument);
+            }
         }
     }
 

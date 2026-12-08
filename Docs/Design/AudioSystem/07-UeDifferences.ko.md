@@ -176,6 +176,7 @@
 | SoundGraph 공간·음악 | ITD 지연 ease 안 씀·엇갈린 변경 판정·굳는 왼쪽 이득, Mid-Side Side 페이드 건너뜀·클래스 이름 뒤바뀜, MIDI To Frequency Int 결과 정수 Hz, Linear To Log Frequency 범위 핀 변경 놓침, Note Quantizer 꼭대기 후보 늘 12 | τ 0.1 s ease·늘 선형 페이드, 따로 페이드·Rocks id는 표시 이름대로, float, 블록마다, 범위(3.57.43절) | UE 결함 |
 | SoundGraph Patch | 참조 Patch를 재생 때 하위 그래프 operator로 빌드(Patch 에셋을 런타임에 올림) | 쿠킹 컴파일 때 펼침(프로그램에 Patch 없음, Patch는 Build 의존 — 3.57.46절) | 쿠킹 때 컴파일(3.57.4절) |
 | SoundGraph Random Get SameNode(Patch 안) | 그 Patch를 쓰는 모든 소리가 한 상태(전역 관리자) | 같은 그래프 에셋·장치 안(묶음 키는 UE와 같은 (노드, Patch 에셋 사슬) — 3.57.46절 f9b) | 공유 표가 팩토리·장치 범위(3.57.32절) |
+| SoundGraph 형식 잇기(편집) | 결합 표(`TryGetInterfaceBoundEdges`)는 노드 출력 형식 → 노드 입력 형식에만, 그래프 입력·출력 쪽은 같은 interface끼리 이름으로만 잇는다(DocumentBuilder) | 입력 형식 노드·문서 출력 노드에도 결합 표를 써서 형식이 달라도 잇는다(예: Stereo Patch → Mono 출력은 왼쪽만 — 3.57.46절 f9b2) | 확장(같은 규칙 하나) |
 | SoundGraph 재생 중 고치기 | live update(노드 상태를 이음) | `ReplaceGraph` 새 인스턴스 + 교차 페이드, 제자리 고치기는 AU10h(3.57.10절) | 단순·꼬리 보존 |
 | 절차 PCM 큐 | `QueueAudio` 무한 큐, 언더플로 delegate | `SoundPcmQueue` 고정 용량(CapacityExceeded), 굶음 이벤트(3.57.11절) | 무할당 |
 | IR 임포트 고르기 | SoundWave에서 IR 팩토리(사운드 에셋을 거침) | 오디오 원본 파일에서 `impulse_response` 임포터, 기본 확장자 없음(`--importer=` — 3.56.10절) | 확장자마다 기본 임포터 하나(결정적) |
