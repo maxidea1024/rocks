@@ -81,10 +81,11 @@ inline constexpr MetricKey<Vec4> MenuLabelContentPaddingMetric{
     }};
 
 // UiFramework 입력 부품 키다(42.7 UWS2a). 단계 밖 UE 값은 이름 있는 상수로 둔다.
-// - 오류 글자 여백 (3, 0, 3, 0)·반경 3: UE SErrorText·SErrorHint·SEditableTextBox 오류 팝업이 같은
-//   값을 쓴다(InlineErrorText·ErrorHint·EditableTextBox 오류 팝업 — 한 키).
-// - 검색 상자: 아이콘 앞 4, 결과 글자 (5, 0, 2, 0)·위/아래 단추 내용 좌우 5(UE SSearchBox 62·85·
-//   109행).
+// - 오류 글자 여백 (3, 0, 3, 0): UE SErrorText·SErrorHint·SEditableTextBox 오류 팝업이 같은 값을
+//   쓴다(InlineErrorText·ErrorHint·EditableTextBox 오류 팝업 — 한 키). 반경 3은 InlineErrorText
+//   바탕만이다(오류 팝업 바탕은 EditableTextBoxStyle.errorMarker).
+// - 검색 상자: 결과 글자 (5, 0, 2, 0)·위/아래 단추 내용 좌우 5(UE SSearchBox 62·85·109행 — 위젯
+//   코드 값). 아이콘 칸 여백은 SearchBoxStyle.imagePadding이다(UE FSearchBoxStyle::ImagePadding).
 // - 숫자 칸: 바깥 레이블 여백 (3, 0, 3, 0), 활성 토글 좌우 1, 좁은 색 레이블 글자 (1, 0, 6, 0)·
 //   바탕 반경 3(UE SNumericEntryBox BuildLabel), 벡터 칸 색 막대 여백 3.
 // - 제안 상자: 목록 판 여백 2·행 내용 (4, 1). 편집 콤보: 아이콘 단추 내용 2·칸 여백 1.
@@ -94,23 +95,20 @@ inline constexpr float NumericLabelTextTrailingPadding = 6.0f;
 inline constexpr MetricKey<float> ErrorTextCornerRadiusMetric{
     "ErrorText.CornerRadius", 11, MetricOwner::CoreStyle,
     [](const StyleMetrics& m) noexcept { return m.radius.medium; }};
-inline constexpr MetricKey<float> SearchBoxIconPaddingMetric{
-    "SearchBox.IconPadding", 12, MetricOwner::CoreStyle,
-    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
 inline constexpr MetricKey<float> SearchBoxResultButtonPaddingMetric{
-    "SearchBox.ResultButtonPadding", 13, MetricOwner::CoreStyle,
+    "SearchBox.ResultButtonPadding", 12, MetricOwner::CoreStyle,
     [](const StyleMetrics&) noexcept { return SearchResultButtonPadding; }};
 inline constexpr MetricKey<float> NumericEntryLabelCornerRadiusMetric{
-    "NumericEntry.LabelCornerRadius", 14, MetricOwner::CoreStyle,
+    "NumericEntry.LabelCornerRadius", 13, MetricOwner::CoreStyle,
     [](const StyleMetrics& m) noexcept { return m.radius.medium; }};
 inline constexpr MetricKey<float> SuggestionPopupPaddingMetric{
-    "SuggestionTextBox.PopupPadding", 15, MetricOwner::CoreStyle,
+    "SuggestionTextBox.PopupPadding", 14, MetricOwner::CoreStyle,
     [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
 inline constexpr MetricKey<float> EditableComboButtonPaddingMetric{
-    "EditableComboBox.ButtonPadding", 16, MetricOwner::CoreStyle,
+    "EditableComboBox.ButtonPadding", 15, MetricOwner::CoreStyle,
     [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
 inline constexpr MetricKey<float> EditableComboSlotPaddingMetric{
-    "EditableComboBox.SlotPadding", 17, MetricOwner::CoreStyle,
+    "EditableComboBox.SlotPadding", 16, MetricOwner::CoreStyle,
     [](const StyleMetrics& m) noexcept { return m.spacing.hairline; }};
 inline constexpr MetricKey<Vec4> ErrorTextPaddingMetric{
     "ErrorText.Padding", 2, MetricOwner::CoreStyle,
@@ -139,6 +137,86 @@ inline constexpr MetricKey<Vec4> SuggestionRowPaddingMetric{
         return Vec4{m.spacing.small, m.spacing.hairline, m.spacing.small, m.spacing.hairline};
     }};
 
+// UWS2b 팝업·알림·표시 부품 값이다(Docs/Design/UiToolkit 42.7절 UWS2b).
+// - 알림 상자(UE SNotificationItemImpl::ConstructInternals·SNotificationBackground): 바탕 여백
+//   (16, 8), 반경 5, 아이콘 칸 뒤 10, 보조 줄 위 10·아래 2, 단추 줄 위 5, 단추마다 오른쪽 4.
+// - 알림 목록(UE NotificationManagerConstants::NotificationOffset): 오른쪽 15, 아래·알림 사이 20.
+// - 머리글(UE SHeader): 내용 좌우 5. 글자 입력 팝업(UE STextEntryPopup): 판 여백 10·레이블 뒤 4.
+// - 끌기 장식(UE FDecoratedDragDropOp): 아이콘 칸 여백 3.
+inline constexpr float NotificationCornerRadius = 5.0f;
+inline constexpr float NotificationColumnGap = 10.0f;
+inline constexpr float NotificationRowGap = 10.0f;
+inline constexpr float NotificationButtonRowGap = 5.0f;
+inline constexpr float NotificationListRightOffset = 15.0f;
+inline constexpr float NotificationListBottomOffset = 20.0f;
+inline constexpr float SectionHeaderContentPadding = 5.0f;
+inline constexpr float TextEntryPopupPadding = 10.0f;
+inline constexpr MetricKey<float> NotificationCornerRadiusMetric{
+    "Notification.CornerRadius", 17, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return NotificationCornerRadius; }};
+inline constexpr MetricKey<float> NotificationColumnGapMetric{
+    "Notification.ColumnGap", 18, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return NotificationColumnGap; }};
+inline constexpr MetricKey<float> NotificationRowGapMetric{
+    "Notification.RowGap", 19, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return NotificationRowGap; }};
+inline constexpr MetricKey<float> NotificationRowBottomPaddingMetric{
+    "Notification.RowBottomPadding", 20, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+inline constexpr MetricKey<float> NotificationButtonRowGapMetric{
+    "Notification.ButtonRowGap", 21, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return NotificationButtonRowGap; }};
+inline constexpr MetricKey<float> NotificationButtonGapMetric{
+    "Notification.ButtonGap", 22, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+inline constexpr MetricKey<float> NotificationListRightOffsetMetric{
+    "NotificationList.RightOffset", 23, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return NotificationListRightOffset; }};
+inline constexpr MetricKey<float> NotificationListBottomOffsetMetric{
+    "NotificationList.BottomOffset", 24, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return NotificationListBottomOffset; }};
+inline constexpr MetricKey<float> SectionHeaderContentPaddingMetric{
+    "SectionHeader.ContentPadding", 25, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return SectionHeaderContentPadding; }};
+inline constexpr MetricKey<float> TextEntryPopupPaddingMetric{
+    "TextEntryPopup.Padding", 26, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return TextEntryPopupPadding; }};
+inline constexpr MetricKey<float> TextEntryPopupLabelGapMetric{
+    "TextEntryPopup.LabelGap", 27, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+inline constexpr MetricKey<float> DragDecoratorIconGapMetric{
+    "DragDecorator.IconGap", 28, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xSmall; }};
+inline constexpr MetricKey<Vec4> NotificationPaddingMetric{
+    "Notification.Padding", 9, MetricOwner::CoreStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.xLarge, m.spacing.medium, m.spacing.xLarge, m.spacing.medium};
+    }};
+
+// UWS2c 공개 API 기본값이다(Docs/Design/UiToolkit 42.7절 UWS2c).
+// - 스크롤 막대 둘레 여백 2(UE SScrollBox·SListView ScrollBarPadding 기본 FMargin(2)) — ScrollView·
+//   ListView가 함께 쓴다.
+// - 펼침 화살표 들여쓰기 10(UE SExpanderArrow IndentAmount 기본).
+// - 툴팁: 커서 기준 (12, 16)(이전 Rocks 값 — UE ToolTipOffsetFromMouse는 5.8에서 쓰이지 않는다),
+//   소유자 아래 간격 2.
+inline constexpr float ExpanderDefaultIndent = 10.0f;
+inline constexpr float ToolTipCursorOffsetX = 12.0f;
+inline constexpr float ToolTipCursorOffsetY = 16.0f;
+inline constexpr MetricKey<float> ScrollBarPaddingMetric{
+    "ScrollBar.Padding", 29, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+inline constexpr MetricKey<float> ExpanderArrowIndentMetric{
+    "ExpanderArrow.Indent", 30, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return ExpanderDefaultIndent; }};
+inline constexpr MetricKey<float> ToolTipCursorOffsetXMetric{
+    "ToolTip.CursorOffsetX", 31, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return ToolTipCursorOffsetX; }};
+inline constexpr MetricKey<float> ToolTipCursorOffsetYMetric{
+    "ToolTip.CursorOffsetY", 32, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return ToolTipCursorOffsetY; }};
+inline constexpr MetricKey<float> ToolTipOwnerGapMetric{
+    "ToolTip.OwnerGap", 33, MetricOwner::CoreStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+
 // 형식별 키 표다. 새 키는 끝에 더하고 index를 표 위치로 둔다.
 inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &SpacingHairlineMetric,
@@ -154,12 +232,30 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &RadiusLargeMetric,
     // UWS2a 입력 부품.
     &ErrorTextCornerRadiusMetric,
-    &SearchBoxIconPaddingMetric,
     &SearchBoxResultButtonPaddingMetric,
     &NumericEntryLabelCornerRadiusMetric,
     &SuggestionPopupPaddingMetric,
     &EditableComboButtonPaddingMetric,
     &EditableComboSlotPaddingMetric,
+    // UWS2b 팝업·알림·표시 부품.
+    &NotificationCornerRadiusMetric,
+    &NotificationColumnGapMetric,
+    &NotificationRowGapMetric,
+    &NotificationRowBottomPaddingMetric,
+    &NotificationButtonRowGapMetric,
+    &NotificationButtonGapMetric,
+    &NotificationListRightOffsetMetric,
+    &NotificationListBottomOffsetMetric,
+    &SectionHeaderContentPaddingMetric,
+    &TextEntryPopupPaddingMetric,
+    &TextEntryPopupLabelGapMetric,
+    &DragDecoratorIconGapMetric,
+    // UWS2c 공개 API 기본값.
+    &ScrollBarPaddingMetric,
+    &ExpanderArrowIndentMetric,
+    &ToolTipCursorOffsetXMetric,
+    &ToolTipCursorOffsetYMetric,
+    &ToolTipOwnerGapMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,
@@ -172,6 +268,8 @@ inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &NumericEntryLabelTextPaddingMetric,
     &VectorInputLabelPaddingMetric,
     &SuggestionRowPaddingMetric,
+    // UWS2b 팝업·알림·표시 부품.
+    &NotificationPaddingMetric,
 };
 
 inline constexpr usize FloatMetricKeyCount =
@@ -220,6 +318,17 @@ constexpr bool MetricKeyTableConsistent() noexcept {
 static_assert(MetricKeyTableConsistent<float>() && MetricKeyTableConsistent<Vec4>());
 
 // 기본 단계에서의 키 값이다(등록부 없는 부품·시험의 기준값).
+// 네 변이 같은 여백이다(float 키를 여백 칸에 넣는 부품).
+constexpr Vec4 UniformMetricPadding(float value) noexcept {
+    return {value, value, value, value};
+}
+
+// 네 변 모두 유한한 0 이상이면 true다(공개 API의 명시 여백 검사).
+inline bool IsValidMetricPadding(const Vec4& padding) noexcept {
+    return padding.IsFinite() && padding.x >= 0 && padding.y >= 0 && padding.z >= 0 &&
+           padding.w >= 0;
+}
+
 template <typename T>
 T DefaultMetricValue(const MetricKey<T>& key) noexcept {
     return key.defaultValue(DefaultStyleMetrics());

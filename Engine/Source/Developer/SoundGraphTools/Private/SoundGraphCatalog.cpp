@@ -1,6 +1,8 @@
 #include <Core/Assert.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Meta/GeneratedType.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <SoundGraph/SoundGraphRecords.generated.h>
 #include <SoundGraph/SoundGraphRecords.h>
 #include <SoundGraphTools/SoundGraphCatalog.h>
@@ -69,6 +71,19 @@ Result<void> BuildCatalogPins(const SoundDocumentNodeType& type, NamePool& names
 
         return add(true, SoundOutputFinishedPinName, SoundPinType::Trigger);
     }
+    case SoundDocumentRole::InputFormat: {
+        for (uint32 channel = 0; channel < audio::ChannelCount(type.format); ++channel) {
+            if (auto added = add(false, SoundInputChannelPinNames[channel], SoundPinType::Audio);
+                !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+    case SoundDocumentRole::Patch:
+        // 핀은 interface 사본의 동적 핀이다(PatchDynamicPins).
+        return Result<void>::Success();
     case SoundDocumentRole::Runtime:
         break;
     }
@@ -88,6 +103,69 @@ Result<void> BuildCatalogPins(const SoundDocumentNodeType& type, NamePool& names
     for (uint32 pin = 0; pin < layout.outputCount; ++pin) {
         if (auto added = add(false, layout.outputs[pin].name, layout.outputs[pin].type); !added) {
             return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// Patch 호출 노드의 핀을 interface 사본(SoundPatchProperties inputs·outputs)에서 만든다(3.57.46절 —
+// 입력 다음 출력, 사본 순서, 키 = 이름, Audio·Trigger 입력은 값 편집 숨김). 표시 이름은 노드 속성
+// byte 안 이름이다. 속성이 없으면 핀도 없다. 이름이 비었거나 겹침·모르는 타입·읽을 수 없는 속성은
+// InvalidArgument다.
+Result<void> PatchDynamicPins(const nodegraph::DynamicPinsInput& input,
+                              nodegraph::PinList& out) noexcept {
+    const Span<const uint8> bytes = input.node.properties.bytes.View();
+    if (bytes.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    SystemAllocator scratch;
+    auto reader = nodegraph::NodePropertyReader::Open(
+        scratch, bytes, GeneratedType<SoundPatchProperties>::Schema());
+    if (!reader) {
+        return Result<void>::Failure(reader.Error() == ErrorCode::OutOfMemory
+                                         ? ErrorCode::OutOfMemory
+                                         : ErrorCode::InvalidArgument);
+    }
+
+    constexpr StringView Lists[] = {"inputs", "outputs"};
+    for (usize list = 0; list < 2; ++list) {
+        const bool inputs = list == 0;
+        auto pins =
+            reader.Value().OpenStructArray(Lists[list], GeneratedType<SoundPatchPin>::Schema());
+        if (!pins) {
+            return Result<void>::Failure(pins.Error());
+        }
+
+        for (usize index = 0; index < pins.Value().Count(); ++index) {
+            auto element = pins.Value().Element(index);
+            if (!element) {
+                return Result<void>::Failure(element.Error());
+            }
+
+            auto name = element.Value().ReadText("name");
+            auto type = element.Value().ReadInteger("type", 0);
+            if (!name || !type) {
+                return Result<void>::Failure(!name ? name.Error() : type.Error());
+            }
+
+            if (name.Value().IsEmpty() || type.Value() < 0 ||
+                type.Value() >= static_cast<int64>(SoundPinTypeCount)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            auto key = input.names.TryIntern(name.Value());
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            const auto pinType = static_cast<SoundPinType>(type.Value());
+            if (auto added = out.Add(inputs ? CatalogInputPin(key.Value(), pinType, name.Value())
+                                            : CatalogOutputPin(key.Value(), pinType, name.Value()));
+                !added) {
+                return added;
+            }
         }
     }
 
@@ -136,6 +214,8 @@ Guid CatalogPropertiesStruct(const SoundDocumentNodeType& type) noexcept {
     }
 
     switch (type.role) {
+    case SoundDocumentRole::Patch:
+        return GeneratedType<SoundPatchProperties>::Id();
     case SoundDocumentRole::Constant:
         return GeneratedType<SoundConstantProperties>::Id();
     case SoundDocumentRole::Input:
@@ -216,9 +296,13 @@ Result<void> SoundGraphCatalog::RegisterTypes(nodegraph::NodeTypeRegistry& regis
         descriptor.staticPins = pins.View();
         descriptor.menu.displayName = type.displayName;
         descriptor.menu.category = type.category;
-        if (type.role == SoundDocumentRole::Output) {
+        if (type.role == SoundDocumentRole::Output || type.role == SoundDocumentRole::InputFormat) {
             descriptor.capabilities = nodegraph::NodeCapabilities::CanDelete |
                                       nodegraph::NodeCapabilities::SinglePerDocument;
+        }
+
+        if (type.role == SoundDocumentRole::Patch) {
+            descriptor.dynamicPins = &PatchDynamicPins;
         }
 
         auto registered = registry.RegisterNodeType(domain_, descriptor, lease);

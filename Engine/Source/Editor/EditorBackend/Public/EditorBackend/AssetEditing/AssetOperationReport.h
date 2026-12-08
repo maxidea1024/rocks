@@ -1,0 +1,84 @@
+#pragma once
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
+
+// 에디터 에셋 조작(이름 바꾸기·이동·삭제·복제 — Docs/Design/RocksStrata/22-AssetBrowser.ko.md
+// 22.3절 STD48)의 결과 보고와 삭제 방식이다. 화면은 보고로 문구(오류 대화상자·삭제 확인)를 만든다.
+//
+// 사용 예:
+//   AssetOperationReport report(allocator);
+//   if (auto deleted = session.Delete("/Game/Rock", AssetDeleteMode::Normal, report); !deleted) {
+//       if (report.unsavedEdits) { /* "저장하지 않은 편집을 버릴까요?" → DiscardChanges로 다시 */ }
+//       else if (report.diagnostic.code == AssetDiagnosticCode::ReferencedBy) {
+//           /* report.referencerPaths를 보이고 Force를 묻는다 */
+//       }
+//   }
+namespace rocks::editor {
+
+// 삭제 방식이다: 저장하지 않은 편집을 버릴지(DiscardChanges)와 디스크 참조자를 무시할지(Force)의
+// 조합이다. Normal은 열린 패키지가 dirty면 Busy로 거부한다(report.unsavedEdits).
+enum class AssetDeleteMode : uint8 {
+    Normal,
+    DiscardChanges,
+    Force,
+    ForceDiscardChanges
+};
+
+// mode가 저장하지 않은 편집을 버리는지다.
+constexpr bool DiscardsChanges(AssetDeleteMode mode) noexcept {
+    return mode == AssetDeleteMode::DiscardChanges || mode == AssetDeleteMode::ForceDiscardChanges;
+}
+
+// mode가 디스크 참조자를 무시하는지다.
+constexpr bool ForcesDelete(AssetDeleteMode mode) noexcept {
+    return mode == AssetDeleteMode::Force || mode == AssetDeleteMode::ForceDiscardChanges;
+}
+
+// 조작 하나의 결과다. 조작마다 처음에 비운다(Clear). 실패해도 그때까지 안 것(진단·참조자)을 담는다.
+struct AssetOperationReport {
+    explicit AssetOperationReport(Allocator& allocator) noexcept
+        : warnings(allocator), path(allocator), referencerPaths(allocator), trashFile(allocator) {
+    }
+
+    AssetOperationReport(AssetOperationReport&&) noexcept = default;
+    AssetOperationReport& operator=(AssetOperationReport&&) noexcept = default;
+
+    void Clear() noexcept {
+        diagnostic = AssetDiagnostic{};
+        warnings.Clear();
+        path.Clear();
+        id = AssetId{};
+        referencerPaths.Clear();
+        trashFile.Clear();
+        closedPackage = false;
+        discardedEdits = false;
+        unsavedEdits = false;
+    }
+
+    // 서비스·집합의 실패 진단이다(성공이면 code None).
+    AssetDiagnostic diagnostic;
+    // 서비스 경고다(별칭 지움·NotDurable 등).
+    Array<EditorWarning> warnings;
+    // 결과 경로다: 이름 바꾸기·이동은 새 경로, 복제는 사본 경로, 삭제는 지운 경로(정규화한 논리
+    // 경로).
+    String path;
+    // 대상 패키지 id다(이동한 것이 패키지면 그 id, 삭제·복제는 지운 것·사본 — 디렉터리 이동은
+    // null).
+    AssetId id{};
+    // 삭제의 디스크 참조자 경로다(거부·force 모두 — 확인 대화상자 목록).
+    Array<String> referencerPaths;
+    // 삭제가 파일을 옮긴 휴지통 경로다(비면 되살릴 파일이 없다 — 저장하지 않은 새 패키지, 파일 없는
+    // missing 패키지, 이미 디스크에 없던 파일).
+    String trashFile;
+    // 삭제가 열린 대상 패키지를 닫았다(실패한 삭제에서도 참일 수 있다 — 닫은 뒤 서비스가
+    // 실패하면, 예: `/Engine` 엔진 잠금 Busy. 화면은 닫힌 문서를 알린다).
+    bool closedPackage = false;
+    // 삭제가 열린 패키지의 저장하지 않은 편집을 버렸다.
+    bool discardedEdits = false;
+    // Normal·Force 삭제가 열린 dirty 패키지라 거부했다(Busy — 화면은 버리기를 묻는다).
+    bool unsavedEdits = false;
+};
+
+} // namespace rocks::editor

@@ -13,6 +13,7 @@
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -50,10 +51,10 @@ Result<SharedPtr<Button>> EditableComboBox::MakeIconButton(VectorImageKey icon, 
     if (built) {
         image.Value()->SetDesiredSize(size);
         image.Value()->SetVisibility(Visibility::HitTestInvisible);
-        built = button.Value()->Construct({.content = image.Value(),
-                                           .style = NoBorderButtonStyle(),
-                                           .contentPadding = UniformPadding(DefaultMetricValue(
-                                               EditableComboButtonPaddingMetric))});
+        built = button.Value()->Construct(
+            {.content = image.Value(),
+             .style = NoBorderButtonStyle(),
+             .contentPadding = UniformPadding(FindMetric(EditableComboButtonPaddingMetric))});
     }
 
     if (built && !toolTip.IsEmpty()) {
@@ -61,7 +62,7 @@ Result<SharedPtr<Button>> EditableComboBox::MakeIconButton(VectorImageKey icon, 
         built = button.Value()->SetToolTipFactory(
             ToolTipFactory::CreateLambda([this, tip]() noexcept -> Result<SharedPtr<Element>> {
                 auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(tip->View()),
-                                            DefaultToolTipStyle().text.font.size);
+                                            ToolTipTextSize(*this));
                 auto made = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
                 if (!label || !made) {
                     return Result<SharedPtr<Element>>::Failure(!label ? label.Error()
@@ -134,9 +135,9 @@ Result<void> EditableComboBox::Initialize(Args&& args) noexcept {
         built = Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 콤보·편집 상자가 같은 자리(채움 칸)를 번갈아 쓴다. 칸 여백은 기본 단계 값으로 만들고 붙은 뒤
-    // ApplyStyles가 테마 값으로 맞춘다.
-    const float slotPadding = DefaultMetricValue(EditableComboSlotPaddingMetric);
+    // 콤보·편집 상자가 같은 자리(채움 칸)를 번갈아 쓴다. 칸 여백은 지금 테마 값(붙기 전이면 기본
+    // 단계 값)으로 만들고 이후 바뀌면 ApplyStyles가 맞춘다.
+    const float slotPadding = FindMetric(EditableComboSlotPaddingMetric);
     const StackPanel::SlotArgs slots[] = {
         {.size = Fill(1), .padding = slotPadding, .content = combo.Value()},
         {.size = Fill(1), .padding = slotPadding, .content = box.Value()},

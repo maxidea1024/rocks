@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -7,6 +8,8 @@
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogToolTip{"UiFramework.ToolTip"};
 
 bool IsValidMargin(Vec4 padding) noexcept {
     return padding.IsFinite() && padding.x >= 0 && padding.y >= 0 && padding.z >= 0 &&
@@ -23,6 +26,22 @@ bool IsValidStyle(const ToolTipStyle& style) noexcept {
            IsValidLength(style.lineGap);
 }
 
+// 칸의 앞 간격만 바꾸고 나머지 칸 값은 그대로 다시 넣는다.
+Result<void> SetSlotBefore(StackPanel& panel, const Element& child, float before) noexcept {
+    const StackSlot* slot = panel.FindSlotLayout(child);
+    if (!slot) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (slot->before == before) {
+        return Result<void>::Success();
+    }
+
+    StackSlot next = *slot;
+    next.before = before;
+    return panel.SetSlotLayout(child, next);
+}
+
 } // namespace
 
 ToolTip::ToolTip(Allocator& allocator) noexcept : Frame(allocator), allocator_(allocator) {
@@ -35,7 +54,8 @@ Result<void> ToolTip::Construct(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const ToolTipStyle& style = args.style ? *args.style : DefaultToolTipStyle();
+    const ToolTipStyle& style =
+        args.style ? *args.style : FindStyle<ToolTipStyle>(ToolTipStyleName, DefaultToolTipStyle());
     if (!IsValidStyle(style)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -61,7 +81,12 @@ Result<void> ToolTip::Construct(Args&& args) noexcept {
     title_ = Move(args.title);
     description_ = Move(args.description);
     shortcutText_ = Move(args.shortcut);
-    return SetStyle(style);
+    auto applied = ApplyStyleValue(style);
+    if (applied) {
+        styleExplicit_ = args.style != nullptr;
+    }
+
+    return applied;
 }
 
 Result<SharedPtr<Element>> ToolTip::BuildParts(const Args& args,
@@ -113,17 +138,55 @@ Result<SharedPtr<Element>> ToolTip::BuildParts(const Args& args,
         return Result<SharedPtr<Element>>::Failure(status.Error());
     }
 
+    column_ = column.Value().Get();
+    header_ = header.Value().Get();
     return Result<SharedPtr<Element>>::Success(column.Value());
 }
 
 Result<void> ToolTip::SetStyle(const ToolTipStyle& style) noexcept {
+    auto applied = ApplyStyleValue(style);
+    if (applied) {
+        styleExplicit_ = true;
+    }
+
+    return applied;
+}
+
+void ToolTip::ApplyStyles(const UiHostServices& host) noexcept {
+    Frame::ApplyStyles(host);
+    if (styleExplicit_) {
+        return;
+    }
+
+    const ToolTipStyle* found = host.FindStyle<ToolTipStyle>(ToolTipStyleName);
+    const ToolTipStyle& style = found ? *found : DefaultToolTipStyle();
+    if (style == style_) {
+        return;
+    }
+
+    if (auto applied = ApplyStyleValue(style); !applied) {
+        Log::Warning(LogToolTip, "The tooltip theme style could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+}
+
+Result<void> ToolTip::ApplyStyleValue(const ToolTipStyle& style) noexcept {
     if (!IsValidStyle(style)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto padded = SetPadding(style.padding);
-    if (!padded) {
-        return padded;
+    auto applied = SetPadding(style.padding);
+    // 짠 툴팁의 설명 앞 줄 간격과 단축키 표지 앞 간격도 스타일 값이다.
+    if (applied && column_ && description_ && (title_ || shortcut_)) {
+        applied = SetSlotBefore(*column_, *description_.Get(), style.lineGap);
+    }
+
+    if (applied && header_ && title_ && shortcut_) {
+        applied = SetSlotBefore(*header_, *shortcut_.Get(), style.shortcutGap);
+    }
+
+    if (!applied) {
+        return applied;
     }
 
     style_ = style;

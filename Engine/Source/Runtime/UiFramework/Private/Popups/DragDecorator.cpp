@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/Image.h>
@@ -7,6 +8,12 @@
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogDragDecorator{"UiFramework.DragDecorator"};
+
+} // namespace
 
 DragDecorator::DragDecorator(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Frame(allocator), allocator_(allocator), shaper_(Move(shaper)) {
@@ -28,11 +35,17 @@ Result<void> DragDecorator::Initialize(const Args& args) noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 아이콘 칸은 오른쪽만 띄운다(UE FDecoratedDragDropOp 아이콘 칸 Padding(0, 0, 3, 0) —
+    // DecoratedDragDropOp.h 61행).
     const StackPanel::SlotArgs slots[] = {
-        {.padding = DragDecoratorIconGap, .align = StackAlignment::Center, .content = icon.Value()},
+        {.size = StackSlot{.after = FindMetric(DragDecoratorIconGapMetric)},
+         .align = StackAlignment::Center,
+         .content = icon.Value()},
         {.align = StackAlignment::Center, .content = label.Value()}};
-    // 바탕은 메뉴 테두리다(UE Graph.ConnectorFeedback.Border — 메뉴 바탕 상자).
-    const ComboButtonStyle& style = DefaultComboButtonStyle();
+    // 바탕은 메뉴 테두리다(UE Graph.ConnectorFeedback.Border — 메뉴 바탕 상자). 활성 앱 스타일의
+    // "ComboButton"을 따르고 바뀌면 ApplyStyles가 다시 넣는다.
+    const ComboButtonStyle& style =
+        FindStyle<ComboButtonStyle>(ComboButtonStyleName, DefaultComboButtonStyle());
     auto built = row.Value()->Construct({.slots = slots});
     if (built) {
         built = SetStyleBrush(style.menuBorder);
@@ -52,6 +65,7 @@ Result<void> DragDecorator::Initialize(const Args& args) noexcept {
 
     fontSize_ = args.fontSize;
     icon_ = icon.Value();
+    row_ = row.Value();
     label_ = label.Value();
     auto ready = SetIcon(args.icon);
     if (ready) {
@@ -59,6 +73,38 @@ Result<void> DragDecorator::Initialize(const Args& args) noexcept {
     }
 
     return ready;
+}
+
+void DragDecorator::ApplyStyles(const UiHostServices& host) noexcept {
+    Frame::ApplyStyles(host);
+    if (!row_ || !icon_) {
+        return;
+    }
+
+    const ComboButtonStyle* found = host.FindStyle<ComboButtonStyle>(ComboButtonStyleName);
+    const ComboButtonStyle& style = found ? *found : DefaultComboButtonStyle();
+    auto applied = SetStyleBrush(style.menuBorder);
+    if (applied) {
+        applied = SetPadding(style.menuBorderPadding);
+    }
+
+    const StackSlot* slot = applied ? row_->FindSlotLayout(*icon_) : nullptr;
+    const float gap = host.Metric(DragDecoratorIconGapMetric);
+    if (applied && !slot) {
+        applied = Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (applied && slot->after != gap) {
+        StackSlot next = *slot;
+        next.after = gap;
+        applied = row_->SetSlotLayout(*icon_, next);
+    }
+
+    if (!applied) {
+        Log::Warning(LogDragDecorator,
+                     "The drag decorator theme values could not be applied: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
 }
 
 Result<void> DragDecorator::SetText(StringView text) noexcept {

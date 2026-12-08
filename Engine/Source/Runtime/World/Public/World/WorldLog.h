@@ -37,6 +37,9 @@ inline constexpr char DiagStaticComponentDataChanged[] = "StaticComponentDataCha
 // - ComponentDataLockedInGame: 게임 World에서 초기화 뒤에는 바꿀 수 없는 데이터(광원
 //   affectsWorld)를 바꾸려 해 거부했다(Warning — 24.2.3절).
 inline constexpr char DiagComponentDataLockedInGame[] = "ComponentDataLockedInGame";
+
+// 스크립트의 RequestDestroy가 거부됐다(World 장부 밖 객체 등 — 반환 값이 없어 Warning으로 알린다).
+inline constexpr char DiagRequestDestroyFailed[] = "RequestDestroyFailed";
 // - CollisionProfileEntryDropped: 충돌 profile 설정의 의미 오류 항목을 빼고 표를 만들었다(Warning —
 //   CollisionData 4절, UE도 로그 뒤 지운다).
 inline constexpr char DiagCollisionProfileEntryDropped[] = "CollisionProfileEntryDropped";

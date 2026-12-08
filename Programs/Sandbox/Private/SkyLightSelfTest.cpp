@@ -105,6 +105,8 @@ constexpr float SkySourceFaceColors[6][3] = {{1.0f, 0.1f, 0.1f}, {-1.0f, -0.5f, 
                                              {0.1f, 1.0f, 0.1f}, {0.1f, 0.1f, 1.0f},
                                              {2.0f, 2.0f, 0.5f}, {0.5f, 0.25f, 4.0f}};
 constexpr float SkySourceMipColor = 5.0f;
+// slot 시험(h)의 배열 cube 수다(slot 0 지우기·slot 1 쓰기).
+constexpr uint32 SkySlotTestCubes = 2;
 
 // cube 한 벌(mip마다 6면 × size² × RGBA float — readback 순서)이다.
 struct SkyCube {
@@ -868,6 +870,160 @@ render::RenderHandle CreateSkySourceCube(SkyRig& rig) noexcept {
     return handle.Value();
 }
 
+// 지정 cube 반사 capture(g — 30.3절 RS7b5c)를 돌려 slot 0 mip 0을 읽는다. 필터 mip 0이 복사
+// 경로가 되는 1024 cube(roughness < 0.01)로 원본 색을 그대로 본다. 공유 상수는 빈
+// 묶음이다(복사·축소· 필터는 읽지 않는다 — RendererGpu와 같다).
+bool RunCaptureCubemap(SkyRig& rig, render::ShaderSet& set, render::RenderHandle source,
+                       float angleDegrees, SkyCube& out) noexcept {
+    const render::SharedConstantBindings bindings(shaders::Host().SharedConstantSlots());
+    (void)rig.arena.Reset();
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &rig.device;
+    graphDesc.handles = &rig.handles;
+    graphDesc.pool = &rig.pool;
+    graphDesc.arena = &rig.arena;
+    graphDesc.frame = ++rig.frame;
+    render::RenderHandle arrayHandle;
+    bool ok = false;
+    {
+        render::RenderGraph graph(graphDesc);
+        auto imported = render::ImportSkyLightSpecifiedCubemap(
+            graph, render::RenderTextureRef{source.slot}, SkySourceMips);
+        auto array = graph.CreateTexture(render::ReflectionCaptureArrayDesc(SkyCopyTestSize, 1),
+                                         "SkyTestCaptureArray");
+        ok = imported && array &&
+             render::AddReflectionCaptureCubemapPasses(graph, rig.cache, set, rig.sky, bindings,
+                                                       imported.Value(), angleDegrees,
+                                                       SkyCopyTestSize, array.Value(), 0)
+                 .IsOk();
+        SkyCheck(ok, "(g) the specified reflection capture passes are added");
+        if (ok) {
+            auto exported =
+                graph.ExportTexture(array.Value(), graphics::ResourceAccess::SrvCompute);
+            ok = exported.IsOk();
+            arrayHandle = exported ? exported.Value() : render::RenderHandle{};
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            SkyCheck(executed.IsOk(), "(g) the specified reflection capture graph executes");
+            ok = executed.IsOk();
+        }
+    }
+
+    SkyCheck(rig.device.WaitIdle().IsOk(), "the device finishes the specified reflection capture");
+    ok = ok && ReadCube(rig, arrayHandle, SkyCopyTestSize, 1, out);
+    SkyCheck(ok, "(g) the specified reflection capture reads back");
+    rig.Retire(arrayHandle);
+    return ok;
+}
+
+// 반사 capture 배열 mip 하나(cubes × 6면 × s² × RGBA float)를 읽는다.
+bool ReadArrayMip(SkyRig& rig, render::RenderHandle handle, uint32 size, uint32 cubes, uint32 mip,
+                  Array<float>& out) noexcept {
+    auto texture = rig.handles.Texture(handle);
+    const uint32 s = size >> mip;
+    const usize count = usize{cubes} * 6 * s * s * 4;
+    Array<uint16> halves(rig.allocator);
+    if (!texture || !halves.TryResize(count) || !out.TryResize(count) ||
+        !rig.device
+             .ReadTexture(texture.Value(), mip, 0,
+                          Span<uint8>(reinterpret_cast<uint8*>(halves.Data()),
+                                      halves.Size() * sizeof(uint16)))
+             .IsOk()) {
+        return false;
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        out[index] = platform::PlatformMath::HalfToFloat(halves[index]);
+    }
+
+    return true;
+}
+
+// (h) 배열 slot 둘(30.3절 RS7b5c): 지정 cube를 slot 0·1에 쓰고 slot 0을 지운다. mip 0·1을 읽는다.
+bool RunCaptureSlots(SkyRig& rig, render::ShaderSet& set, render::RenderHandle source,
+                     Array<float>& mip0, Array<float>& mip1) noexcept {
+    const render::SharedConstantBindings bindings(shaders::Host().SharedConstantSlots());
+    (void)rig.arena.Reset();
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &rig.device;
+    graphDesc.handles = &rig.handles;
+    graphDesc.pool = &rig.pool;
+    graphDesc.arena = &rig.arena;
+    graphDesc.frame = ++rig.frame;
+    render::RenderHandle arrayHandle;
+    bool ok = false;
+    {
+        render::RenderGraph graph(graphDesc);
+        auto imported = render::ImportSkyLightSpecifiedCubemap(
+            graph, render::RenderTextureRef{source.slot}, SkySourceMips);
+        auto array = graph.CreateTexture(
+            render::ReflectionCaptureArrayDesc(SkySpecifiedSize, SkySlotTestCubes),
+            "SkyTestCaptureSlots");
+        ok = imported && array;
+        for (uint32 slot = 0; ok && slot < SkySlotTestCubes; ++slot) {
+            ok = render::AddReflectionCaptureCubemapPasses(graph, rig.cache, set, rig.sky, bindings,
+                                                           imported.Value(), 0.0f, SkySpecifiedSize,
+                                                           array.Value(), slot)
+                     .IsOk();
+        }
+
+        ok = ok && render::AddReflectionCaptureClearPasses(graph, rig.cache, set, rig.sky, bindings,
+                                                           SkySpecifiedSize, array.Value(), 0)
+                       .IsOk();
+        SkyCheck(ok, "(h) the reflection capture slot passes are added");
+        if (ok) {
+            auto exported =
+                graph.ExportTexture(array.Value(), graphics::ResourceAccess::SrvCompute);
+            ok = exported.IsOk();
+            arrayHandle = exported ? exported.Value() : render::RenderHandle{};
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            SkyCheck(executed.IsOk(), "(h) the reflection capture slot graph executes");
+            ok = executed.IsOk();
+        }
+    }
+
+    SkyCheck(rig.device.WaitIdle().IsOk(), "the device finishes the reflection capture slots");
+    ok = ok && ReadArrayMip(rig, arrayHandle, SkySpecifiedSize, SkySlotTestCubes, 0, mip0) &&
+         ReadArrayMip(rig, arrayHandle, SkySpecifiedSize, SkySlotTestCubes, 1, mip1);
+    SkyCheck(ok, "(h) the reflection capture slots read back");
+    rig.Retire(arrayHandle);
+    return ok;
+}
+
+// (h) 대조: 지운 slot 0은 모든 값이 0이고, slot 1(첫 층 6 — slot 0이 아닌 층 쓰기)은 모든 texel이
+// α 1·face 색 최댓값 이하이며 밝다(축소·필터가 빈 공유 상수 묶음으로 돌았다).
+void CheckCaptureSlots(const Array<float>& texels, uint32 size, const char* what) noexcept {
+    float largest = 0.0f;
+    for (const auto& color : SkySourceFaceColors) {
+        for (const float value : color) {
+            largest = value > largest ? value : largest;
+        }
+    }
+
+    const usize perCube = usize{6} * size * size * 4;
+    bool cleared = true;
+    bool written = true;
+    float brightest = 0.0f;
+    for (usize index = 0; index < perCube; ++index) {
+        cleared = cleared && texels[index] == 0.0f;
+        const float value = texels[perCube + index];
+        // 필터 mip(≥ 1)의 α는 가중 평균이라 장치(WARP)에 따라 1에서 반올림만큼 벗어난다.
+        written =
+            written &&
+            (index % 4 == 3 ? SkyNear(value, 1.0f)
+                            : value >= 0.0f && value <= largest * (1.0f + SkyRelativeTolerance));
+        brightest = index % 4 != 3 && value > brightest ? value : brightest;
+    }
+
+    if (!cleared || !written || brightest <= 0.0f) {
+        printf("    %s: cleared %d written %d brightest %.6f\n", what, cleared ? 1 : 0,
+               written ? 1 : 0, brightest);
+    }
+
+    SkyCheck(cleared && written && brightest > 0.0f, what);
+}
+
 // 지정 cube 복사 대조(f): face가 분명한 capture texel은 돌린 방향의 원본 face 색(아래 반구 lerp,
 // 음수 0)이고, 모든 texel은 α 1이며 mip 1 색이 섞이지 않는다(face 색 최댓값 이하).
 void CheckSpecifiedCopy(const SkyCube& capture, float angleDegrees, bool lower,
@@ -1244,6 +1400,31 @@ uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                 if (RunSkyCapture(rig, *set, covered, lowered)) {
                     CheckSpecifiedCopy(lowered.capture, 0.0f, true,
                                        "(f) the specified cubemap covers the lower hemisphere");
+                }
+
+                // (g) 지정 cube 반사 capture(30.3절 RS7b5c): 같은 원본을 90° 돌려 slot에
+                // 복사·필터한다(아래 반구 없음).
+                SkyCube slot(allocator);
+                if (RunCaptureCubemap(rig, *set, source, SkySpecifiedAngle, slot)) {
+                    CheckSpecifiedCopy(slot, SkySpecifiedAngle, false,
+                                       "(g) the specified reflection capture slot holds the "
+                                       "rotated face colours");
+                }
+
+                // (h) 배열 slot 둘(30.3절 RS7b5c): slot 1 쓰기(0이 아닌 층)·축소, slot 0 지우기.
+                // 범위 view가 없는 장치(OpenGL ES)는 첫 cube가 아닌 slot 쓰기 view를 만들 수 없다
+                // (30.3절 RS-T21 — 반사 capture 배열 전체의 한계).
+                Array<float> slotMip0(allocator);
+                Array<float> slotMip1(allocator);
+                if (!device.Caps().features.textureViewRanges) {
+                    printf("  [SKIP] %s: (h) reflection capture slots above 0 need texture view "
+                           "ranges\n",
+                           name);
+                } else if (RunCaptureSlots(rig, *set, source, slotMip0, slotMip1)) {
+                    CheckCaptureSlots(slotMip0, SkySpecifiedSize,
+                                      "(h) slot 0 is cleared and slot 1 holds the cube at mip 0");
+                    CheckCaptureSlots(slotMip1, SkySpecifiedSize / 2,
+                                      "(h) slot 0 is cleared and slot 1 holds the cube at mip 1");
                 }
 
                 rig.Retire(source);

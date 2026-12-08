@@ -586,13 +586,14 @@ TEST(UiFramework_ListScrollBarFollowsOverflowAndScrolls) {
     ScrollBar& bar = *view.GetScrollBar();
     // 막대 칸은 두께 + 기본 여백 2·2다(UE SScrollBar DefaultUniformPadding).
     const float thickness = bar.GetStyle().thickness;
-    const float slot = thickness + ListScrollBarDefaultPadding * 2;
+    const float slot = thickness + DefaultMetricValue(ScrollBarPaddingMetric) * 2;
     CHECK(view.IsScrollbarVisible() && bar.GetVisibility() == Visibility::Visible);
     CHECK(view.RowAreaWidth() == 100.0f - slot);
     CHECK(view.ChildAt(0)->GetGeometry().size.x == 100.0f - slot);
-    CHECK(bar.GetGeometry().layout.tx == 100.0f - ListScrollBarDefaultPadding - thickness);
-    CHECK(bar.GetGeometry().layout.ty == ListScrollBarDefaultPadding);
-    CHECK(bar.GetGeometry().size.y == 50.0f - ListScrollBarDefaultPadding * 2);
+    CHECK(bar.GetGeometry().layout.tx ==
+          100.0f - DefaultMetricValue(ScrollBarPaddingMetric) - thickness);
+    CHECK(bar.GetGeometry().layout.ty == DefaultMetricValue(ScrollBarPaddingMetric));
+    CHECK(bar.GetGeometry().size.y == 50.0f - DefaultMetricValue(ScrollBarPaddingMetric) * 2);
     // 손잡이: 50 / 200 = 0.25, 맨 위.
     CHECK(bar.ThumbSize() == 0.25f && bar.Offset() == 0.0f);
     // 목록을 끝으로 옮기면 배치 때 손잡이가 따라온다.
@@ -687,7 +688,7 @@ TEST(UiFramework_ListScrollBarThicknessAndPadding) {
     ListView& view = *list.Value();
     REQUIRE(view.SetRowHeight(10));
     REQUIRE(view.SetScrollbarThickness(6));
-    REQUIRE(view.SetScrollbarPadding({3, 2, 5, 4}));
+    REQUIRE(view.SetScrollbarPadding(Vec4(3, 2, 5, 4)));
     app.SetRoot(list.Value());
     const auto area = Geometry::Root({100, 50}, {});
     REQUIRE(app.UpdatePaintCache(area, 1));
@@ -698,7 +699,7 @@ TEST(UiFramework_ListScrollBarThicknessAndPadding) {
     CHECK(bar.GetGeometry().size.x == 6.0f && bar.GetGeometry().size.y == 44.0f);
     CHECK(bar.GetGeometry().layout.tx == 89.0f && bar.GetGeometry().layout.ty == 2.0f);
     CHECK(view.SetScrollbarThickness(-1).Error() == ErrorCode::InvalidArgument);
-    CHECK(view.SetScrollbarPadding({-1, 0, 0, 0}).Error() == ErrorCode::InvalidArgument);
+    CHECK(view.SetScrollbarPadding(Vec4(-1, 0, 0, 0)).Error() == ErrorCode::InvalidArgument);
     CHECK(view.SetScrollbarThickness(platform::PlatformMath::Infinity<float>()).Error() ==
           ErrorCode::InvalidArgument);
     app.SetRoot({});

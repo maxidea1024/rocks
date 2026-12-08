@@ -11,10 +11,15 @@
 #include <UiFramework/Controls/EditableComboBox.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/ErrorHint.h>
+#include <UiFramework/Controls/InlineErrorText.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Controls/SuggestionTextBox.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/RolloutBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Controls/VectorInputBox.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 #include "BasicsBench.h"
 
@@ -75,16 +80,18 @@ TEST(UiFramework_SearchBoxPaddingFollowsTheme) {
     const auto left = [&](const Element& element) noexcept {
         return element.GetGeometry().render.Apply({}).x - search.GetGeometry().render.Apply({}).x;
     };
-    const float iconPadding = DefaultMetricValue(SearchBoxIconPaddingMetric);
+    const float iconPadding = DefaultSearchBoxStyle().imagePadding.x;
     const float buttonPadding = DefaultMetricValue(SearchBoxResultButtonPaddingMetric);
     const float before = left(*search.ResultButton(true)) - left(*search.ResultButton(false));
     CHECK(before == iconPadding + 2 * buttonPadding + SearchBoxIconSize);
-    // 아이콘 앞 여백과 단추 내용 여백을 바꾸면 결과 단추 간격이 따른다.
-    REQUIRE(metric.core->Set<float>(SearchBoxIconPaddingMetric.name, 6.0f));
+    // 아이콘 칸 여백(스타일 칸)과 단추 내용 여백(키)을 바꾸면 결과 단추 간격이 따른다.
+    SearchBoxStyle wide = DefaultSearchBoxStyle();
+    wide.imagePadding = {6, 0, 1, 0};
+    REQUIRE(metric.core->Set<SearchBoxStyle>(SearchBoxStyleName, wide));
     REQUIRE(metric.core->Set<float>(SearchBoxResultButtonPaddingMetric.name, 7.0f));
     REQUIRE(metric.bench.Frame());
     const float after = left(*search.ResultButton(true)) - left(*search.ResultButton(false));
-    CHECK(after == 6.0f + 2 * 7.0f + SearchBoxIconSize);
+    CHECK(after == 6.0f + 2 * 7.0f + SearchBoxIconSize + 1.0f);
     // 결과 글자 앞 여백도 테마 값이다.
     REQUIRE(metric.core->Set<Vec4>(SearchBoxResultTextPaddingMetric.name, Vec4(11, 0, 2, 0)));
     REQUIRE(metric.bench.Frame());
@@ -133,6 +140,16 @@ TEST(UiFramework_NumericEntryPaddingFollowsThemeUnlessExplicit) {
     REQUIRE(metric.bench.Frame());
     CHECK(x(*label.Value()) == 9.0f);
     CHECK(entry.Value()->SetLabelPadding(Vec4(-1, 0, 0, 0)).Error() == ErrorCode::InvalidArgument);
+    // 활성 토글 칸 여백도 테마 값이다.
+    REQUIRE(entry.Value()->SetToggle(true, true));
+    REQUIRE(metric.bench.Frame());
+    REQUIRE(entry.Value()->Toggle());
+    const float toggleX = x(*entry.Value()->Toggle());
+    const Vec4 toggle = DefaultMetricValue(NumericEntryTogglePaddingMetric);
+    REQUIRE(metric.core->Set<Vec4>(NumericEntryTogglePaddingMetric.name,
+                                   Vec4(toggle.x + 3, 0, toggle.z + 3, 0)));
+    REQUIRE(metric.bench.Frame());
+    CHECK(x(*entry.Value()->Toggle()) == toggleX + 3);
 }
 
 TEST(UiFramework_VectorInputLabelPaddingFollowsTheme) {
@@ -189,6 +206,142 @@ TEST(UiFramework_EditableComboPaddingFollowsTheme) {
                                     DefaultMetricValue(EditableComboSlotPaddingMetric) + 1));
     REQUIRE(metric.bench.Frame());
     CHECK(combo.Value()->GetDesiredSize().x == buttonsOnly + 4 * 2);
+}
+
+TEST(UiFramework_InlineErrorTextFollowsTheme) {
+    MetricBench metric;
+    REQUIRE(metric.Attach());
+    Allocator& allocator = metric.bench.allocator;
+    auto error = SharedPtr<InlineErrorText>::TryMake(allocator, allocator, metric.bench.shaper);
+    REQUIRE(error && error.Value()->Initialize(MetricTestFontSize));
+    REQUIRE(metric.bench.Make(error.Value()));
+    REQUIRE(error.Value()->SetError(Text::FromValue("Required")));
+    REQUIRE(metric.bench.Frame());
+    REQUIRE(metric.bench.Frame(ErrorRolloutSeconds));
+    auto* frame = static_cast<Frame*>(error.Value()->Rollout()->ChildAt(0));
+    REQUIRE(frame && frame->GetStyleBrush());
+    CHECK(frame->GetPadding() == DefaultMetricValue(ErrorTextPaddingMetric));
+    const float radius = DefaultMetricValue(ErrorTextCornerRadiusMetric);
+    CHECK(frame->GetStyleBrush()->cornerRadii == Vec4(radius, radius, radius, radius));
+    REQUIRE(metric.core->Set<Vec4>(ErrorTextPaddingMetric.name, Vec4(6, 1, 6, 1)));
+    REQUIRE(metric.core->Set<float>(ErrorTextCornerRadiusMetric.name, 7.0f));
+    REQUIRE(metric.bench.Frame());
+    CHECK(frame->GetPadding() == Vec4(6, 1, 6, 1));
+    CHECK(frame->GetStyleBrush()->cornerRadii == Vec4(7, 7, 7, 7));
+}
+
+TEST(UiFramework_EditableTextErrorPopupPaddingFollowsTheme) {
+    MetricBench metric;
+    REQUIRE(metric.Attach());
+    Allocator& allocator = metric.bench.allocator;
+    auto box = SharedPtr<EditableTextBox>::TryMake(allocator, allocator, metric.bench.shaper,
+                                                   Platform{}, false);
+    REQUIRE(box && box.Value()->Initialize("abc", MetricTestFontSize));
+    REQUIRE(metric.bench.Make(box.Value()));
+    // 팝업은 열 때 만들므로 테마 값은 다음에 열 때 따른다.
+    const auto openWidth = [&]() noexcept {
+        Text message = Text::FromValue("Required");
+        if (!box.Value()->SetError({}) || !metric.bench.Frame() ||
+            !box.Value()->SetError(message) || !metric.bench.Frame() || !metric.bench.Frame()) {
+            return -1.0f;
+        }
+
+        MenuAnchor* marker = box.Value()->ErrorMarker();
+        Element* popup = marker ? marker->MenuContent() : nullptr;
+        return popup ? popup->GetDesiredSize().x : -1.0f;
+    };
+    const float before = openWidth();
+    REQUIRE(before > 0);
+    const Vec4 padding = DefaultMetricValue(ErrorTextPaddingMetric);
+    REQUIRE(metric.core->Set<Vec4>(ErrorTextPaddingMetric.name,
+                                   Vec4(padding.x + 4, padding.y, padding.z + 4, padding.w)));
+    CHECK(openWidth() == before + 8);
+}
+
+TEST(UiFramework_SuggestionPopupPaddingFollowsTheme) {
+    MetricBench metric;
+    REQUIRE(metric.Attach());
+    Allocator& allocator = metric.bench.allocator;
+    auto box = SharedPtr<SuggestionTextBox>::TryMake(allocator, allocator, metric.bench.shaper,
+                                                     Platform{});
+    REQUIRE(box);
+    REQUIRE(box.Value()->Initialize(
+        {.fontSize = MetricTestFontSize,
+         .onShowingSuggestions = SuggestionTextBox::SuggestionFactory::CreateLambda(
+             [&allocator](StringView, Array<String>& out) noexcept {
+                 String word(allocator);
+                 if (word.TryAssign("apple")) {
+                     (void)out.TryPushBack(Move(word));
+                 }
+             })}));
+    REQUIRE(metric.bench.Make(box.Value()));
+    REQUIRE(metric.bench.app.SetFocus(0, *box.Value()->Box()));
+    // 목록은 열 때 만들므로 닫았다 다시 연다(글자 하나를 지우고 친다).
+    const auto open = [&]() noexcept {
+        return metric.bench.app.RouteKey(0, input::InputEvent::Text('a')) && metric.bench.Frame() &&
+               metric.bench.Frame() && box.Value()->SuggestionRow(0);
+    };
+    const auto close = [&]() noexcept {
+        return metric.bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)) &&
+               metric.bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Escape)) &&
+               metric.bench.Frame();
+    };
+    REQUIRE(open());
+    const Element* row = box.Value()->SuggestionRow(0);
+    const float rowHeight = row->GetDesiredSize().y;
+    const float rowTop = row->GetGeometry().render.Apply({}).y;
+    REQUIRE(close());
+    // 판 여백 +3은 행을 3 내리고, 행 내용 위·아래 +1은 행 높이 +2다.
+    REQUIRE(metric.core->Set<float>(SuggestionPopupPaddingMetric.name,
+                                    DefaultMetricValue(SuggestionPopupPaddingMetric) + 3));
+    const Vec4 rowPadding = DefaultMetricValue(SuggestionRowPaddingMetric);
+    REQUIRE(metric.core->Set<Vec4>(
+        SuggestionRowPaddingMetric.name,
+        Vec4(rowPadding.x, rowPadding.y + 1, rowPadding.z, rowPadding.w + 1)));
+    REQUIRE(open());
+    row = box.Value()->SuggestionRow(0);
+    CHECK(row->GetDesiredSize().y == rowHeight + 2);
+    CHECK(row->GetGeometry().render.Apply({}).y == rowTop + 3);
+}
+
+TEST(UiFramework_SpinBoxStyleNameFollowsThemeUnlessExplicit) {
+    MetricBench metric;
+    REQUIRE(metric.Attach());
+    Allocator& allocator = metric.bench.allocator;
+    auto spin = SharedPtr<SpinBox>::TryMake(allocator, allocator, metric.bench.shaper, Platform{});
+    REQUIRE(spin && spin.Value()->Initialize(MetricTestFontSize));
+    REQUIRE(metric.bench.Make(spin.Value()));
+    CHECK(spin.Value()->GetSpinBoxStyle() == DefaultSpinBoxStyle());
+    // 기본 이름 "SpinBox"를 따른다.
+    SpinBoxStyle plain = DefaultSpinBoxStyle();
+    plain.contentPadding = {6, 2, 6, 2};
+    REQUIRE(metric.core->Set<SpinBoxStyle>(SpinBoxStyleName, plain));
+    REQUIRE(metric.bench.Frame());
+    CHECK(spin.Value()->GetSpinBoxStyle().contentPadding == Vec4(6, 2, 6, 2));
+    // 떼어 둔 동안 이름을 바꾸고 다시 붙여도(같은 host·revision) 새 이름으로 찾는다.
+    SpinBoxStyle entry = DefaultSpinBoxStyle();
+    entry.contentPadding = {9, 1, 9, 1};
+    REQUIRE(metric.core->Set<SpinBoxStyle>(NumericEntrySpinBoxStyleName, entry));
+    REQUIRE(metric.bench.Frame());
+    REQUIRE(metric.bench.host->RemoveChild(*spin.Value()));
+    String name(allocator);
+    REQUIRE(name.TryAssign(NumericEntrySpinBoxStyleName));
+    REQUIRE(spin.Value()->SetSpinBoxStyleName(name.View()));
+    name.Clear();
+    REQUIRE(metric.bench.host->TryAddChild(spin.Value()));
+    REQUIRE(metric.bench.Frame());
+    CHECK(spin.Value()->GetSpinBoxStyle().contentPadding == Vec4(9, 1, 9, 1));
+    // 붙은 채로 이름만 바꿔도(같은 host·revision) 다음 프레임에 새 이름으로 찾는다.
+    REQUIRE(spin.Value()->SetSpinBoxStyleName(SpinBoxStyleName));
+    REQUIRE(metric.bench.Frame());
+    CHECK(spin.Value()->GetSpinBoxStyle().contentPadding == Vec4(6, 2, 6, 2));
+    // 명시 스타일은 이름이 덮지 않는다.
+    SpinBoxStyle fixed = DefaultSpinBoxStyle();
+    fixed.contentPadding = {3, 3, 3, 3};
+    spin.Value()->SetSpinBoxStyle(fixed);
+    REQUIRE(spin.Value()->SetSpinBoxStyleName(SpinBoxStyleName));
+    REQUIRE(metric.bench.Frame());
+    CHECK(spin.Value()->GetSpinBoxStyle().contentPadding == Vec4(3, 3, 3, 3));
 }
 
 } // namespace rocks::ui

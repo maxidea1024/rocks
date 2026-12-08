@@ -16,6 +16,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Notifications/NotificationList.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -30,20 +31,13 @@ namespace {
 constexpr LogCategory LogNotification{"UiFramework.Notification"};
 
 // 배치 값이다(UE SNotificationItemImpl::ConstructInternals·SNotificationBackground — 41.2절).
-constexpr Vec2 NotificationPadding{16.0f, 8.0f};
-constexpr float NotificationCornerRadius = 5.0f;
+// 바탕 여백·반경·칸 사이 간격은 테마 키("Notification.*" — Docs/Design/UiToolkit 42.7절 UWS2b)다.
 constexpr float NotificationOutlineWidth = 1.0f;
 constexpr Vec2 NotificationIconSize{32.0f, 32.0f};
 // throbber는 아이콘을 둘러싼 40×40 고리다(UE NotificationList.Throbber 40×40).
 constexpr Vec2 NotificationThrobberSize{40.0f, 40.0f};
 constexpr Vec2 NotificationCopyIconSize{16.0f, 16.0f};
-constexpr float NotificationColumnGap = 10.0f;
-// 보조 글자·하이퍼링크·체크 상자 칸 여백이다(UE FMargin(0, 10, 0, 2)).
-constexpr float NotificationRowGap = 10.0f;
-constexpr float NotificationRowBottom = 2.0f;
-constexpr float NotificationButtonRowGap = 5.0f;
-// 단추마다 오른쪽 4다(UE Padding(0, 0, 4, 0) — 마지막 단추도).
-constexpr float NotificationButtonGap = 4.0f;
+// 줄바꿈 폭은 폭 지정에서 이만큼 뺀다(UE WrapTextAt — 알고리즘 값이라 남긴다).
 constexpr float NotificationWrapMargin = 50.0f;
 constexpr float NotificationTextFontSize = 12.0f;
 // 워터마크다: 크기 = clamp(높이 × 2.5, 130, 220), 자리 (4, 4), 안쪽 2 잘라내기, 색 Notifications
@@ -244,7 +238,7 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
         if (built) {
             built = copy.Value()->Construct(
                 {.content = glyph.Value(),
-                 .style = SimpleButtonStyle(),
+                 .style = FindStyle<ButtonStyle>(SimpleButtonStyleName, SimpleButtonStyle()),
                  .onClicked = Delegate<void()>::CreateLambda([this]() noexcept {
                      if (auto copied = CopyToClipboard(); !copied) {
                          Log::Warning(LogNotification,
@@ -274,7 +268,7 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
 
     if (built) {
         built = column.Value()->TryAddSlot(
-            subText_, {.before = NotificationRowGap, .after = NotificationRowBottom});
+            subText_, {.before = spacing_.rowGap, .after = spacing_.rowBottom});
     }
 
     // 하이퍼링크(콜백이 있을 때만 보인다 — 기본 글자 "Show Log", 툴팁은 같은 글자).
@@ -300,8 +294,8 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
             hyperlink_ = link.Value();
             hyperlink_->SetVisibility(hyperlinkAction_.IsBound() ? Visibility::Visible
                                                                  : Visibility::Collapsed);
-            built = column.Value()->TryAddSlot(hyperlink_, {.before = NotificationRowGap,
-                                                            .after = NotificationRowBottom,
+            built = column.Value()->TryAddSlot(hyperlink_, {.before = spacing_.rowGap,
+                                                            .after = spacing_.rowBottom,
                                                             .alignment = StackAlignment::Start});
         }
     }
@@ -326,8 +320,8 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
 
         if (built) {
             check.Value()->SetOnChanged(Move(info.onCheckBoxChanged));
-            built = column.Value()->TryAddSlot(check.Value(), {.before = NotificationRowGap,
-                                                               .after = NotificationRowBottom,
+            built = column.Value()->TryAddSlot(check.Value(), {.before = spacing_.rowGap,
+                                                               .after = spacing_.rowBottom,
                                                                .alignment = StackAlignment::Start});
         }
 
@@ -351,7 +345,7 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
         }
 
         if (built) {
-            built = buttonRow.Value()->TryAddSlot(button.Value(), {.after = NotificationButtonGap});
+            built = buttonRow.Value()->TryAddSlot(button.Value(), {.after = spacing_.buttonGap});
         }
 
         if (built) {
@@ -363,8 +357,8 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
     }
 
     if (built) {
-        built = column.Value()->TryAddSlot(buttonRow.Value(), {.before = NotificationButtonRowGap,
-                                                               .alignment = StackAlignment::End});
+        built = column.Value()->TryAddSlot(
+            buttonRow.Value(), {.before = spacing_.buttonRowGap, .alignment = StackAlignment::End});
     }
 
     if (built) {
@@ -373,7 +367,7 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
 
     if (built) {
         built = row.Value()->TryAddSlot(
-            column.Value(), {.rule = StackSizeRule::Fill, .before = NotificationColumnGap});
+            column.Value(), {.rule = StackSizeRule::Fill, .before = spacing_.columnGap});
     }
 
     if (built && widthOverride_ > 0) {
@@ -390,6 +384,9 @@ Result<SharedPtr<Element>> NotificationItem::BuildContent(NotificationInfo& info
 
     throbber_ = throbber.Value();
     icon_ = icon.Value();
+    row_ = row.Value().Get();
+    column_ = column.Value().Get();
+    buttonRow_ = buttonRow.Value().Get();
     return Result<SharedPtr<Element>>::Success(width.Value());
 }
 
@@ -834,13 +831,74 @@ void NotificationItem::FinishFadeOut() noexcept {
     fadedOut.ExecuteIfBound();
 }
 
+void NotificationItem::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (copy_) {
+        const ButtonStyle* simple = host.FindStyle<ButtonStyle>(SimpleButtonStyleName);
+        if (auto styled = copy_->SetStyle(simple ? *simple : SimpleButtonStyle()); !styled) {
+            Log::Warning(LogNotification, "The copy button style could not be applied: {Error}",
+                         ErrorCodeName(styled.Error()));
+        }
+    }
+
+    const Spacing next{.padding = host.Metric(NotificationPaddingMetric),
+                       .cornerRadius = host.Metric(NotificationCornerRadiusMetric),
+                       .columnGap = host.Metric(NotificationColumnGapMetric),
+                       .rowGap = host.Metric(NotificationRowGapMetric),
+                       .rowBottom = host.Metric(NotificationRowBottomPaddingMetric),
+                       .buttonRowGap = host.Metric(NotificationButtonRowGapMetric),
+                       .buttonGap = host.Metric(NotificationButtonGapMetric)};
+    if (next == spacing_) {
+        return;
+    }
+
+    spacing_ = next;
+    ApplySpacing();
+    InvalidateLayout();
+    InvalidatePaint();
+}
+
+void NotificationItem::ApplySpacing() noexcept {
+    // 한 변만 바꾸고 나머지 칸 값(규칙·정렬)은 그대로 다시 넣는다.
+    const auto respace = [](StackPanel* panel, const Element* child, float before,
+                            float after) noexcept {
+        if (!panel || !child) {
+            return;
+        }
+
+        const StackSlot* slot = panel->FindSlotLayout(*child);
+        if (!slot) {
+            Log::Error(LogNotification, "A notification part is missing from its row");
+            return;
+        }
+
+        StackSlot next = *slot;
+        next.before = before;
+        next.after = after;
+        if (auto set = panel->SetSlotLayout(*child, next); !set) {
+            Log::Warning(LogNotification, "The notification spacing could not be applied: {Error}",
+                         ErrorCodeName(set.Error()));
+        }
+    };
+    respace(column_, subText_.Get(), spacing_.rowGap, spacing_.rowBottom);
+    respace(column_, hyperlink_.Get(), spacing_.rowGap, spacing_.rowBottom);
+    respace(column_, checkBox_.Get(), spacing_.rowGap, spacing_.rowBottom);
+    respace(column_, buttonRow_, spacing_.buttonRowGap, 0.0f);
+    respace(row_, column_, spacing_.columnGap, 0.0f);
+    for (const ButtonEntry& entry : buttons_) {
+        respace(buttonRow_, entry.button.Get(), 0.0f, spacing_.buttonGap);
+    }
+}
+
 Vec2 NotificationItem::ComputeDesiredSize(float) const noexcept {
     if (!content_) {
         return {};
     }
 
     // 원하는 크기만 배율로 줄인다(UE SBorder DesiredSizeScale — 내용은 제 크기이고 잘려 드러난다).
-    const Vec2 full = content_->GetDesiredSize() + NotificationPadding * 2.0f;
+    const Vec4& padding = spacing_.padding;
+    const Vec2 full =
+        content_->GetDesiredSize() + Vec2{padding.x + padding.z, padding.y + padding.w};
     const Vec2 scale = Scale();
     return {full.x * scale.x, full.y * scale.y};
 }
@@ -851,9 +909,8 @@ Result<void> NotificationItem::Arrange(const Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    return content_->ArrangeIfNeeded(
-        geometry.MakeChild(content_->GetDesiredSize(),
-                           {1, 0, 0, 1, NotificationPadding.x, NotificationPadding.y}, {}, {}));
+    return content_->ArrangeIfNeeded(geometry.MakeChild(
+        content_->GetDesiredSize(), {1, 0, 0, 1, spacing_.padding.x, spacing_.padding.y}, {}, {}));
 }
 
 Result<void> NotificationItem::OnPaint(PaintList& list, int32 layer) const noexcept {
@@ -868,7 +925,7 @@ Result<void> NotificationItem::OnPaint(PaintList& list, int32 layer) const noexc
     const LinearColor glowColor = GlowColor();
     const LinearColor outline{glowColor.r * glow, glowColor.g * glow, glowColor.b * glow, 1.0f};
     const Brush box =
-        StyleBrush::RoundedBox(fill, NotificationCornerRadius, outline, NotificationOutlineWidth)
+        StyleBrush::RoundedBox(fill, spacing_.cornerRadius, outline, NotificationOutlineWidth)
             .Resolve(list.Theme(), list.ColorContext());
     auto painted = list.TryAddBrush(geometry, box, LinearColor{1, 1, 1, 1}, layer);
     if (!painted) {

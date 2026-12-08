@@ -57,7 +57,8 @@ double GridSnap(double value, double grid) noexcept {
 } // namespace
 
 SpinBox::SpinBox(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform) {
+    : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
+      styleName_(allocator) {
     (void)SetForegroundColor(style_.foreground);
 }
 
@@ -286,17 +287,18 @@ void SpinBox::SetSpinBoxStyle(const SpinBoxStyle& style) noexcept {
     ApplyStyle(style);
 }
 
-void SpinBox::SetSpinBoxStyleName(StringView name) noexcept {
-    const StringView next = name.IsEmpty() ? SpinBoxStyleName : name;
-    if (next.ByteCount() == styleName_.ByteCount() && next.StartsWith(styleName_)) {
-        return;
+Result<void> SpinBox::SetSpinBoxStyleName(StringView name) noexcept {
+    const StringView next = name == SpinBoxStyleName ? StringView() : name;
+    if (styleName_.View() == next) {
+        return Result<void>::Success();
     }
 
-    styleName_ = next;
-    // 다음 측정에서 새 이름으로 다시 찾는다(붙어 있으면 지금 찾는다).
-    if (const UiHostServices* host = FindUiHostServices(); host && !styleExplicit_) {
-        ApplyStyles(*host);
+    if (auto assigned = styleName_.TryAssign(next); !assigned) {
+        return assigned;
     }
+
+    InvalidateStyles();
+    return Result<void>::Success();
 }
 
 const SpinBoxStyle& SpinBox::GetSpinBoxStyle() const noexcept {
@@ -314,7 +316,8 @@ void SpinBox::ApplyStyles(const UiHostServices& host) noexcept {
         return;
     }
 
-    const SpinBoxStyle* style = host.FindStyle<SpinBoxStyle>(styleName_);
+    const SpinBoxStyle* style =
+        host.FindStyle<SpinBoxStyle>(styleName_.IsEmpty() ? SpinBoxStyleName : styleName_.View());
     const SpinBoxStyle& next = style ? *style : DefaultSpinBoxStyle();
     if (!(next == style_)) {
         ApplyStyle(next);

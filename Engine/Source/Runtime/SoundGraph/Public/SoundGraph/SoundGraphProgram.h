@@ -321,6 +321,12 @@ public:
     Result<SharedPtr<const SoundGraphProgram>> Build(Allocator& allocator,
                                                      SoundGraphBuildError& error) noexcept;
 
+    // 프로그램을 만들지 않고 검사만 한다(Patch 검사 — Docs/Design/AudioSystem 3.57.46절): 앞
+    // 함수들의 첫 오류와 위상 정렬(순환)을 Build와 같은 정렬 함수로 본다. 출력 형식·출력 채널·값
+    // 출력 연결은 요구하지 않는다(칸 배정은 할당 밖에서 실패하지 않는다). 오류: 첫 오류·순환
+    // InvalidArgument(error에 위치), 할당 실패.
+    Result<void> Check(SoundGraphBuildError& error) const noexcept;
+
     // 처음 생긴 오류다(없으면 None).
     const SoundGraphBuildError& FirstError() const noexcept {
         return firstError_;
@@ -335,6 +341,9 @@ private:
         uint32 firstOutput = 0;
         uint32 outputCount = 0;
     };
+
+    Result<void> SortNodes(Array<uint32>& order, Array<uint32>& position,
+                           SoundGraphBuildError& error) const noexcept;
 
     // 입력 핀 하나의 원천이다(노드 출력·그래프 입력·기본값).
     struct InputSource {

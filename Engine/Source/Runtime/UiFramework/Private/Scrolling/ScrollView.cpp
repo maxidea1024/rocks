@@ -423,6 +423,13 @@ Result<void> ScrollView::OnPaintOverlay(PaintList& list, int32 layer) const noex
 void ScrollView::ApplyStyles(const UiHostServices& host) noexcept {
     const ScrollBarStyle* style = host.FindStyle<ScrollBarStyle>("Scrollbar");
     barStyle_ = style ? *style : DefaultScrollBarStyle();
+    if (!barPaddingExplicit_) {
+        const Vec4 padding = UniformMetricPadding(host.Metric(ScrollBarPaddingMetric));
+        if (padding != barPadding_) {
+            barPadding_ = padding;
+            InvalidateLayout();
+        }
+    }
 }
 
 bool ScrollView::GetTrack(Vec2& position, Vec2& size) const noexcept {

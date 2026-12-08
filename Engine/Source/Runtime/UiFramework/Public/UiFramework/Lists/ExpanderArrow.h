@@ -5,10 +5,10 @@
 
 namespace rocks::ui {
 
-// 펼침 화살표 값이다(UE SExpanderArrow — SExpanderArrow.cpp: 들여쓰기 기본 10, 화살표 TreeArrow 16
+// 펼침 화살표 값이다(UE SExpanderArrow — SExpanderArrow.cpp: 들여쓰기 기본 10(테마 키
+// "ExpanderArrow.Indent" — Docs/Design/UiToolkit 42.7절), 화살표 TreeArrow 16
 // (caret-right/down — StarshipCoreStyle.cpp 2248–2251행), 선 두께 2·x = 깊이 × 들여쓰기 − 3·알파
 // 0.15, 자식이 있는 항목의 가로선은 끝을 10 줄인다(140행)).
-inline constexpr float ExpanderDefaultIndent = 10;
 inline constexpr float ExpanderArrowSize = 16;
 inline constexpr float ExpanderWireThickness = 2;
 inline constexpr float ExpanderWireOffset = 3;
@@ -33,8 +33,9 @@ public:
 
     void Bind(const TableItem& item) noexcept;
     const TableItem& Item() const noexcept;
-    // 들여쓰기 양은 유한한 0 이상이어야 한다(아니면 InvalidArgument — 앞 값을 둔다).
-    Result<void> SetIndentAmount(float indent) noexcept;
+    // 들여쓰기 양은 유한한 0 이상이어야 한다(아니면 InvalidArgument — 앞 값을 둔다). 비우면 테마
+    // 키 "ExpanderArrow.Indent"를 따른다.
+    Result<void> SetIndentAmount(Optional<float> indent) noexcept;
     float IndentAmount() const noexcept;
     void SetBaseIndentLevel(uint32 level) noexcept;
     void SetDrawWires(bool enabled) noexcept;
@@ -51,11 +52,15 @@ public:
     AccessibleRole GetAccessibleRole() const noexcept override;
     AccessibleState GetAccessibleState() const noexcept override;
 
+protected:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     Result<void> PaintWires(PaintList& list, int32 layer) const noexcept;
 
     TableItem item_{};
-    float indent_ = ExpanderDefaultIndent;
+    float indent_ = DefaultMetricValue(ExpanderArrowIndentMetric);
+    bool indentExplicit_ = false;
     uint32 baseLevel_ = 0;
     bool wires_ = false;
     bool hovered_ = false;

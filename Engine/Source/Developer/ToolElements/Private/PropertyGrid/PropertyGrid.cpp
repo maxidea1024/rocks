@@ -1402,7 +1402,7 @@ void PropertyGrid::ApplyStyles(const UiHostServices& host) noexcept {
     const ScrollBarStyle* style = host.FindStyle<ScrollBarStyle>("Scrollbar");
     const float thickness = (style ? *style : DefaultScrollBarStyle()).thickness;
     const float side = math::Max(0.0f, (PropertyGridScrollBarWidth - thickness) * 0.5f);
-    WarnGridFailure(tree_->SetScrollbarPadding({side, 0, side, 0}), "place the scroll bar");
+    WarnGridFailure(tree_->SetScrollbarPadding(Vec4(side, 0, side, 0)), "place the scroll bar");
 }
 
 ScrollBar* PropertyGrid::VerticalScrollBar() const noexcept {

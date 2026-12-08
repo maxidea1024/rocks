@@ -197,6 +197,11 @@ internal static partial class SparksBinding
                 json.WriteBoolean("oneShot", true);
             }
 
+            if (function.Spec.ScriptStageDeferred)
+            {
+                json.WriteBoolean("deferred", true);
+            }
+
             json.WriteEndObject();
         }
 

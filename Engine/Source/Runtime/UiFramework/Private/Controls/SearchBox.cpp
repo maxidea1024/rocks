@@ -18,12 +18,12 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogSearchBox{"UiFramework.SearchBox"};
-constexpr StringView SearchBoxStyleKey = "SearchBox";
 // 왼쪽 칸 여백이다: 결과 글자 여백(UE 왼쪽 정렬 SearchResultPadding (5, 0, 2, 0) — SSearchBox.cpp
-// 62행), 위·아래 단추 내용 좌우 여백(UE ContentPadding (5, 0) — 85·109행), 단추 칸·아이콘 앞 여백
-// 4. 값은 테마 키에서 받는다(Docs/Design/UiToolkit 42장).
+// 62행), 위·아래 단추 내용 좌우 여백(UE ContentPadding (5, 0) — 85·109행), 단추 칸·아이콘 칸 둘레
+// 여백(UE ImagePadding (4, 0, 0, 0) — 80·103·138행). 앞 둘은 테마 키, 뒤는 SearchBoxStyle 칸이다
+// (Docs/Design/UiToolkit 42장).
 struct SearchLeftPadding {
-    float icon = 0.0f;
+    Vec4 image{};
     Vec4 resultText{};
     float resultButton = 0.0f;
 };
@@ -46,14 +46,14 @@ SearchLeftCells ComputeSearchLeftCells(bool hasResult, float resultLabelWidth,
         const float buttonCell = padding.resultButton * 2 + SearchBoxIconSize;
         cells.resultLabel = x + padding.resultText.x;
         x = cells.resultLabel + resultLabelWidth + padding.resultText.z;
-        cells.previous = x + padding.icon + padding.resultButton;
-        x += padding.icon + buttonCell;
-        cells.next = x + padding.icon + padding.resultButton;
-        x += padding.icon + buttonCell;
+        cells.previous = x + padding.image.x + padding.resultButton;
+        x += padding.image.x + buttonCell + padding.image.z;
+        cells.next = x + padding.image.x + padding.resultButton;
+        x += padding.image.x + buttonCell + padding.image.z;
     }
 
-    cells.icon = x + padding.icon;
-    cells.textStart = cells.icon + SearchBoxIconSize;
+    cells.icon = x + padding.image.x;
+    cells.textStart = cells.icon + SearchBoxIconSize + padding.image.z;
     return cells;
 }
 
@@ -339,15 +339,13 @@ void SearchBox::RefreshIcons() noexcept {
 }
 
 void SearchBox::ApplyStyles(const UiHostServices& host) noexcept {
-    const EditableTextBoxStyle* style = host.FindStyle<EditableTextBoxStyle>(SearchBoxStyleKey);
-    const EditableTextBoxStyle& next = style ? *style : DefaultSearchBoxStyle();
-    const float icon = host.Metric(SearchBoxIconPaddingMetric);
+    const SearchBoxStyle* style = host.FindStyle<SearchBoxStyle>(SearchBoxStyleName);
+    const SearchBoxStyle& next = style ? *style : DefaultSearchBoxStyle();
     const Vec4 resultText = host.Metric(SearchBoxResultTextPaddingMetric);
     const float resultButton = host.Metric(SearchBoxResultButtonPaddingMetric);
-    if (!(next == style_) || icon != iconPadding_ || resultText != resultTextPadding_ ||
+    if (!(next == style_) || resultText != resultTextPadding_ ||
         resultButton != resultButtonPadding_) {
         style_ = next;
-        iconPadding_ = icon;
         resultTextPadding_ = resultText;
         resultButtonPadding_ = resultButton;
         ApplyBoxStyle();
@@ -367,8 +365,8 @@ void SearchBox::ApplyBoxStyle() noexcept {
     const bool hasResult = result_ && resultLabel_;
     const SearchLeftCells cells = ComputeSearchLeftCells(
         hasResult, hasResult ? resultLabel_->ComputeDesiredSize(1.0f).x : 0.0f,
-        {iconPadding_, resultTextPadding_, resultButtonPadding_});
-    EditableTextBoxStyle style = style_;
+        {style_.imagePadding, resultTextPadding_, resultButtonPadding_});
+    EditableTextBoxStyle style = style_.textBox;
     style.padding.x += cells.textStart;
 
     if (auto applied = box_->SetStyle(style); !applied) {
@@ -401,7 +399,7 @@ Result<void> SearchBox::Arrange(const Geometry& geometry) noexcept {
     const bool hasResult = result_ && resultLabel_;
     const Vec2 label = hasResult ? resultLabel_->GetDesiredSize() : Vec2{};
     const SearchLeftCells cells = ComputeSearchLeftCells(
-        hasResult, label.x, {iconPadding_, resultTextPadding_, resultButtonPadding_});
+        hasResult, label.x, {style_.imagePadding, resultTextPadding_, resultButtonPadding_});
     const Vec2 icon{SearchBoxIconSize, SearchBoxIconSize};
     const float top = (geometry.size.y - SearchBoxIconSize) * 0.5f;
     const Vec2 left{cells.icon, top};

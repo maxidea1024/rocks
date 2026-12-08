@@ -44,10 +44,11 @@ Result<void> InlineErrorText::Initialize(float fontSize) noexcept {
 
     label.Value()->SetColor(ErrorTextForeground);
     auto built = frame.Value()->Construct({.content = label.Value(),
-                                           .padding = DefaultMetricValue(ErrorTextPaddingMetric),
+                                           .padding = FindMetric(ErrorTextPaddingMetric),
                                            .horizontalAlignment = StackAlignment::Center,
                                            .verticalAlignment = StackAlignment::Center});
     if (built) {
+        cornerRadius_ = FindMetric(ErrorTextCornerRadiusMetric);
         built = frame.Value()->SetStyleBrush(
             StyleBrush::RoundedBox(background_, cornerRadius_, background_, 0));
     }
@@ -132,11 +133,12 @@ Result<void> InlineErrorText::ApplyBackground() noexcept {
 
 void InlineErrorText::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
+    cornerRadius_ = host.Metric(ErrorTextCornerRadiusMetric);
     if (!frame_) {
         return;
     }
 
-    cornerRadius_ = host.Metric(ErrorTextCornerRadiusMetric);
+    // 두 setter는 같은 값이면 무효화하지 않는다(바뀐 값만 다시 잰다·그린다).
     auto applied = frame_->SetPadding(host.Metric(ErrorTextPaddingMetric));
     if (applied) {
         applied = ApplyBackground();
