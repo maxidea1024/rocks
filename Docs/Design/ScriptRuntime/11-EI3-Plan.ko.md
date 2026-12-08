@@ -185,3 +185,65 @@
     - `ActivateActor`는 `Result<void>`를 돌려준다(spawning Enable Faulted → 그 Actor 정리와 `DependencyFailed`). `FinishSpawning`이 그 결과를 돌려주고, Actor 편입 구간은 켜기 실패도 깨우기 실패처럼 구간 전체를 정리한다.
     - `EnableComponent`는 spawning Enable Faulted로 그 Component를 제거했을 때만 거짓을 돌려준다(`AdvanceComponent`가 `DependencyFailed`로 옮긴다).
     - Awake·spawning Enable의 Faulted 오류 코드는 `DependencyFailed`다.
+
+- **EI3b1b 설계(개정 87, 교차 검토 반영):** ScriptRuntime이 Sparks 클래스 등록 때 b1a 수명 칸을 채운다. World·ScriptWorld 없이 ReflectionTestFixtures로 시험한다(통로 함수를 직접 부른다).
+  - **b1a 보강(같은 단계에서 고친다):**
+    - Core `ExternalLifecycleCall`에 `frameIndex`(World 프레임 번호)·`phase`(엔진 계층 단계 번호 — World `TickPhase` 값, Core는 해석하지 않는다)·`paused`(그 프레임이 pause인지 — 디버그 단일 스텝은 pause 아님)를 더한다. World가 Tick 계열은 Tick 문맥에서, Start는 시작 처리의 프레임(`clock_.IsPaused() && !singleStep`, BeginPlay 안은 시계 pause)에서 채운다. 통로가 단계를 나누고 pause를 판단하는 데 호출 순서에 기대지 않게 한다(리뷰 rec 1·3).
+    - 통로 Enable이 Result 오류면(중첩 거부 등) Enable이 전달되지 않은 것이다: `externalEnabled`를 세우지 않는다(뒤에 짝 없는 Disable이 없다 — 리뷰 must 4). 생성 Enable이면 지금처럼 실패다.
+  - **hook 비트(등록 때 — 기반 Sparks 사슬 누적):**
+    - Awake·Enable·Disable·Destroy는 늘 싣는다. hook 함수가 없어도 통로가 할 일이 있다: Awake는 `Initialize`(NeedsInit), Enable·Disable은 VM의 연결 켜기·끄기와 정지 실행 취소(`RunHook`이 hook 함수 없이도 한다), Destroy는 `Detach`.
+    - Start·Tick·FixedTick·LateTick은 사슬에 그 hook을 선언한 클래스만 싣는다(빈 Tick 등록·빈 Start 보류 없음).
+    - 물리 hook·Validate는 수명 칸이 아니다(EI3f·EI6).
+  - **통로 동작(hook별):**
+
+    | hook | 동작 | 결과 |
+    |---|---|---|
+    | Awake | `fresh`면 `Initialize`(NeedsInit 클래스의 `RunInit`) → `RunLifecycleHook(Awake, spawning)` | fault → `Detach` 뒤 `Faulted` |
+    | Enable | `RunLifecycleHook(Enable, spawning)`. Start가 `Wanted`면 이어서 Start를 다시 돌린다(아래) | `spawning` fault → `Detach` 뒤 `Faulted`, 재활성화 fault → `Done`(VM이 격리) |
+    | Start | Start 상태 기계 | 즉시 끝 → `Done`, 정지·pause → `Pending` |
+    | Tick·FixedTick·LateTick | `RunLifecycleHook(kind, dt)` | fault → `Done`(VM Tick 중지) |
+    | Disable | `RunLifecycleHook(Disable)`(VM이 정지 실행 취소·유지 자원 해제·연결 끄기) | fault → `Done`(기록만) |
+    | Destroy | `RunLifecycleHook(Destroy)` → `Detach`(SL 5.1절 "반환한 직후 Detach"). 뒤의 release는 instance가 없어 할 일이 없다 | fault → `Done` |
+
+    - **spawn 실패의 Detach(리뷰 must 2):** Awake·spawning Enable이 fault면 `Faulted`를 돌려주기 전에 그 instance를 Detach한다(SL 8.3절 spawn 행 — rollback·발행 폐기·Detach). World 정리가 부르는 통로 Destroy는 instance가 없어 hook을 돌리지 않는다. 같은 묶음에서 Awake·Enable이 성공한 다른 객체는 C++ `OnDestroy`와 같은 규칙으로 Destroy hook을 받는다(깨어난 객체 — World 묶음 실패 정리).
+    - **Detach 뒤의 접근(리뷰 must 3):** Destroy 뒤 객체가 회수될 때까지 instance가 없다. 엔진 경로의 읽기·쓰기·subobject 칸 비우기·encode는 `Destroyed`이고, trace는 간선이 없다(VM 저장소가 없다). World의 Component 필드 비우기는 `Destroyed`를 경고하지 않는다(지금 규칙). 저장은 파괴된 객체를 싣지 않는다.
+    - `endReason`은 지금 쓰지 않는다(SL `on Destroy()`는 인자가 없다 — 종료 경로별 예산은 EI3b2).
+    - `RunLifecycleHook`의 Result 오류(할당 등)는 그대로 돌려준다(World가 Warning·계수, 생성 hook이면 실패 — b1a).
+  - **진입 규칙:**
+    - **중첩 거부(리뷰 must 4·rec 8):** ScriptRuntime이 먼저 `VmSession::Running()`으로 걸러 실행 중이면 `WrongContext`를 돌려준다(VM `RunHook`을 직접 실행 중 부르면 지금처럼 `InvalidArgument` — host 계약 위반). World는 Warning·계수하고, 생성 hook이면 생성 실패, Enable이면 전달 안 됨이다(위 b1a 보강). SL은 `World.Spawn`의 Awake·Enable만 호출자 조각 안 중첩을 허용하는데 Spawn은 EI4이고 VM 중첩 진입도 그때 정한다. 지금 엔진의 활성 전환·파괴는 스크립트에 노출돼 있지 않다(`enabled`는 ScriptReadOnly, `SetEnabled`·`Destroy`는 ScriptCallable이 아니다) — 스크립트 요청은 EI3b2의 지연 적용으로 간다(SD25).
+    - **스크립트 단계(리뷰 rec 1·2):** SL 5.4절의 단계는 World phase 단위다. ScriptRuntime은 "지금 연 단계" 키 하나를 둔다. 통로는 Start·Tick·LateTick 진입의 (`frameIndex`, `phase`, hook 종류)가 그 키와 다를 때만 `OpenPhase`를 부르고 키를 바꾼다. 객체마다 열면 단계당 전달 상한과 이월 반복 판정(연속 60 단계)이 객체 수만큼 어긋나므로 그렇게 하지 않는다.
+      - ScriptRuntime의 단계 진입 `OpenStage()`·`Advance(…)`·`FixedStep()`(b1c가 EI3a 자리에서 부른다 — VM 같은 이름의 진입을 감싼다)은 키를 "단계 밖이 연 단계"로 바꾼다. 그래서 그 사이에 낀 Tick·LateTick 진입은 단계를 다시 연다.
+      - FixedTick은 열지 않는다. 고정 재개·FixedTick·고정 물리가 한 단계이고(SL 5.4절 4행) `FixedStep`이 연다.
+      - Awake·Enable·Disable·Destroy와 Start 다시 돌리기(Enable·`RunWantedStarts` 안)는 단계를 열지 않는다 — 바깥 단계에 속하고 그 진입의 발행은 진입 안에서 전달된다(지금 `RunHook` 규칙).
+      - SL 5.1절 "엔진이 연 진입" 문장을 이 규칙으로 고친다(spec first).
+    - 진입 끝에 `FlushFieldWrites`(VM 쓰기의 엔진 통지 — EI2d2b)를 부르고, 그다음 완료 관찰자 대기열을 비운다(아래).
+    - `ApplyRequests`는 b1b에서 부르지 않는다. 요청을 내는 native가 없고, 요청을 World에 잇는 일과 시점(단계 끝)은 EI3b2다. VM 자체 정리 경로(`RequestDestroy`·`EndFrame`의 Disable → Destroy → Detach)는 World 통로 Destroy와 겹치면 Destroy가 두 번 돌 수 있다 — b1c가 `EndFrame`을 부르더라도 그 경로는 비어 있어야 하고, EI3b2가 요청을 World 경로로 바꾼다(리뷰 rec 7).
+  - **Start 상태 기계(instance별):**
+    - 상태: 없음 → `Wanted`(돌려야 함) → `Running`(Start에서 시작한 정지 실행이 남음) → `Done`.
+    - World Start 진입: `paused`면 `Wanted`·`Pending`(SL 5.4절 — pause 중 Start 없음). 아니면 `RunLifecycleHook(Start)` 뒤 Start 실행 수가 0이면 `Done`·`Done` 결과, 아니면 `Running`·`Pending`.
+    - Disable 진입: `Running`이면 `Wanted`(VM이 실행을 취소했다 — SL "완료 전에 비활성화되면 취소되고 다시 활성화될 때 처음부터"). 이전 실행이 바꾼 필드는 되돌리지 않는다(SD24).
+    - Enable 진입(재활성화): `Wanted`이고 `paused`가 아니면 Start를 다시 돈다(위와 같은 판정). Enable 진입의 `paused`는 Start 진입과 같이 World가 채운다.
+    - **`RunWantedStarts(frameIndex, paused)`(리뷰 rec 4):** b1c가 `ScriptInput`(시작 처리 앞 — SL 5.4절 Start 행 자리)에서 부른다. pause가 아니면 `Wanted`이고 활성인 instance의 Start를 돈다. pause가 풀린 뒤 첫 프레임의 Start 자리에서 미룬 Start가 돈다.
+    - **`SettleStarts()`:** `Running` instance 중 Start 실행 수가 0이 된 것을 `Done`으로 둔다. b1c는 VM 재개 진입(`Advance`·`FixedStep`·`OpenStage`) 뒤에 부른다.
+    - 작업 목록(리뷰 rec 5): `Wanted`·`Running` instance만 담은 목록을 두고 그것만 훑는다(1M+ 객체 — 전체 instance를 훑지 않는다). Detach가 목록에서 뺀다.
+    - **완료 관찰자(리뷰 rec 6):** World가 `Pending`을 받은 instance가 `Done`이 되면(재개로 끝남, fault로 격리, 다시 돌린 Start가 바로 끝남) handle을 관찰자 대기열에 넣는다. 대기열은 바깥 진입(통로 진입·`RunWantedStarts`·`SettleStarts`)의 끝, VM 실행 밖에서 `SetStartObserver(fn, user)`로 받은 콜백에 넘긴다. b1c는 그 콜백에서 `World::CompleteExternalStart`를 부른다 — Enable 진입 끝이면 World `EnableActor`·`EnableComponent` 안이므로 b1c가 그 재진입을 World 시험으로 확인한다. World Start 진입이 바로 `Done`이면 넣지 않는다(보류가 없다).
+    - fault: Start fault는 VM이 격리하므로 `Done`이다(보류를 풀어 C++ 기반 Tick은 돈다 — 스크립트 Tick은 VM이 격리 instance에 돌리지 않는다).
+    - Detach(Destroy·release·spawn 실패)는 상태와 대기열 항목을 지운다. reload의 Start 취소·다시 부르기와의 관계는 EI6다.
+  - **VM 변경:**
+    - **fault 문맥 통일(리뷰 must 1):** `RunLifecycleHook(instance, kind, spawning, scalars…)`을 더한다. spawn 경로 판정은 VM의 `!enabledOnce && !nested_` 대신 넘긴 `spawning`이다(꺼진 채 Spawn한 객체를 나중에 켜는 Enable은 World가 재활성화로 본다 — VM도 격리). 기존 `RunHook`(SparksTestHost·VM 자체 적용 루프)은 지금 판정 그대로다.
+    - hook 인자 맞춤: 사슬의 hook 함수마다 선언한 Scalar 매개변수 수만큼만 앞에서 넘긴다(`on Tick()`과 `on Tick(dt: float)`가 한 사슬에 섞일 수 있다). 넘긴 인자가 선언보다 적으면 지금처럼 거부한다.
+    - Start 실행 수: 맨 아래 frame이 그 instance 클래스 사슬의 Start hook 함수인 정지 실행(하위 실행 제외)을 instance마다 센다(정지 때 +1, 끝·fault·취소로 놓을 때 -1 — 재개 뒤 다시 정지하면 같은 실행). `StartExecutions(instance)`로 읽는다(O(1)). reload가 쓰는 판정(`VmHookOf(…, Start) == bottom.function`)과 같다.
+    - 실행 중 조회 `Running()`.
+  - **시험(ReflectionTestFixtures — 통로 함수를 직접 부른다):**
+    - 비트: hook 없는 클래스는 Awake·Enable·Disable·Destroy만, 선언한 Start·Tick 계열이 더해짐, Sparks 기반 사슬 누적.
+    - Awake: NeedsInit 클래스의 `fresh`면 `RunInit`이 Awake hook 앞, `fresh` 거짓이면 없음, Awake fault → `Faulted`·instance 없음(그 진입 발행 없음), 뒤 Destroy 통로는 hook 없음.
+    - Enable: `spawning` fault → `Faulted`·Detach·뒤 Destroy hook 없음, 첫 Enable이지만 `spawning` 거짓(꺼진 채 Spawn 뒤 켜기) fault → `Done`·격리.
+    - Detach 뒤 엔진 경로 읽기·쓰기·subobject 칸 비우기가 `Destroyed`(Sparks 클래스와 그 Sparks component subobject).
+    - Start: 즉시 끝 `Done`(관찰자 없음), `await NextTick` → `Pending` → `Advance` 뒤 `SettleStarts`에서 관찰자 한 번, `paused` → `Pending`·hook 안 돎 → `RunWantedStarts(…, false)`가 돌림, pause 중 단일 스텝(`paused` 거짓)은 바로 돎, 정지 중 Disable → 재활성화 Enable이 Start를 처음부터 다시 돌림(바로 끝나면 관찰자가 진입 끝에 한 번), 기반·파생 Start 중 하나만 정지했을 때 실행 수와 완료, Start fault → `Done`.
+    - Tick: dt 전달, 한 사슬에 dt 있는·없는 hook, Tick fault 뒤 다음 Tick은 돌지 않음.
+    - Destroy: hook 뒤 instance 없음(`Find`), 뒤 release 성공.
+    - 단계: 같은 (프레임, phase, 종류) 진입 여럿에 `OpenPhase` 한 번(진단 계수), 프레임·phase가 바뀌면 다시, 사이에 `Advance`가 끼면 다시, FixedTick·Awake·Start 다시 돌리기는 열지 않음.
+    - 진입 끝 `FlushFieldWrites`: Tick의 SETF가 엔진 통지로 나감.
+    - 중첩: native 호출 안에서 통로 진입 → `WrongContext`.
+    - World(b1a 보강): Enable 통로가 오류면 뒤 Disable 통로 없음, 호출 인자 `frameIndex`·`phase`·`paused`(단일 스텝 포함).
+    - VM: `RunLifecycleHook` spawning 판정, hook 인자 맞춤, Start 실행 수(정지·재개 뒤 재정지·끝·취소·fault).
