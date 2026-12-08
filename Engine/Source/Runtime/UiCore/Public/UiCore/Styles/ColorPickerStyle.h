@@ -12,6 +12,9 @@ inline constexpr StringView ColorPickerStyleName = "ColorPicker";
 // 280행 모드 버튼과 스포이드 사이 10). 밀도를 바꿔도 그대로다(42.2절).
 inline constexpr float ColorPickerColumnGap = 20.0f;
 inline constexpr float ColorPickerToolButtonGap = 10.0f;
+// 단계 밖 Rocks 팔레트 값이다(25.9·25.11절 — 묶음 사이 6, 콤보 견본·이름·화살표 사이 6).
+inline constexpr float ColorPaletteSectionGap = 6.0f;
+inline constexpr float ColorPaletteComboGap = 6.0f;
 
 // 색 선택 부품 모양이다(Docs/Design/UiToolkit 25.2절 — UE StarshipCoreStyle SetupColorPickerStyles
 // 2040–2159행의 "ColorPicker.*"·"ColorSlider.SpinBox" 키를 한 묶음으로).
@@ -66,6 +69,15 @@ struct ColorPickerStyle {
     // 견본·막대 모서리 반경이다(4).
     float previewRadius = 4.0f;
     float sliderBarRadius = 4.0f;
+    // 정해진 색 격자·콤보다(42.7절 UWS4b1 — Rocks 25.9·25.11절). 격자 바깥 여백(8)·견본 사이(4 —
+    // 칸 = 견본 20 + 사이)·머리글 아래와 "More..." 왼쪽(4)·묶음 사이(6)다.
+    float palettePadding = 8.0f;
+    float paletteSwatchGap = 4.0f;
+    float paletteHeaderGap = 4.0f;
+    float paletteSectionGap = ColorPaletteSectionGap;
+    // 콤보 버튼 안 견본·이름·화살표 사이(6)와 격자·콤보 견본 반경(2)이다.
+    float paletteComboGap = ColorPaletteComboGap;
+    float paletteSwatchRadius = 2.0f;
     bool operator==(const ColorPickerStyle&) const noexcept = default;
 };
 

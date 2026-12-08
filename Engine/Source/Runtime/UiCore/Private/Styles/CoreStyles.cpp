@@ -528,6 +528,14 @@ ColorPickerStyle MakeColorPickerStyle(const StyleMetrics& metrics) noexcept {
     picker.sliderLabelGap = metrics.spacing.medium;
     picker.previewRadius = radius;
     picker.sliderBarRadius = radius;
+    // 정해진 색 격자·콤보(42.7절 UWS4b1): 8 medium, 4 small, 반경 2 radius.small. 6은 단계 밖
+    // 값이다.
+    picker.palettePadding = metrics.spacing.medium;
+    picker.paletteSwatchGap = metrics.spacing.small;
+    picker.paletteHeaderGap = metrics.spacing.small;
+    picker.paletteSectionGap = ColorPaletteSectionGap;
+    picker.paletteComboGap = ColorPaletteComboGap;
+    picker.paletteSwatchRadius = metrics.radius.small;
     return picker;
 }
 

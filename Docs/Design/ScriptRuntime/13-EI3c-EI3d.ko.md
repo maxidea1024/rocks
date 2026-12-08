@@ -133,5 +133,8 @@
 - bytecode 형식 15: CLAS 이벤트 항목에 FieldId(u64 high·low — 발급 대기면 0)를 더한다. verifier의 모듈 안 ID 유일성 검사가 클래스·필드·이벤트를 함께 본다. 덤프는 0이 아닌 ` id <hex>`.
 - 시험: `SparksStableIds_ClassEventsAreFields`(발급 대기, manifest로 푼 ID와 rename, 덤프, 파일 왕복, 이벤트 ID가 클래스·필드·다른 이벤트와 겹치면 거부, S1005·S1007·S1008, 확장 이벤트 `@formerly` 거부).
 - 재쿠킹: 필요 없다(Sandbox TestContent에 Sparks bytecode가 없다).
+- 리뷰 반영: 시험 보강(클래스 둘 — 뒤 클래스 이벤트 ID가 앞 클래스의 클래스·필드·이벤트 ID와 겹침, 같은 클래스에서 앞선 쪽이 필드, 발급 대기 0 둘은 겹치지 않음).
+  - 필드와 이벤트 사이의 `@formerly` 승계는 컴파일러가 막지 않는다. manifest 종류가 둘 다 `field`이기 때문이다(C++ 이벤트 필드도 `field`로 발급한다 — 종류를 나누면 C++·Sparks의 ID 종류 공간이 갈라진다). 이것이 조용히 넘어가지는 않는다: 그래프 로드는 schema의 필드 종류로 기록을 읽는다(이벤트면 바인딩 기록 — EventReflection ED21). 그래서 다른 종류로 저장된 기록은 해독이 실패해 로드가 거부된다. 종류를 바꾸는 rename 대신 은퇴(`rocks ids retire`)와 새 발급을 쓴다(SparksBytecode 6.1절 "ID의 kind는 바뀌지 않는다"와 같은 취지).
+  - verifier 유일성 검사는 모듈 안 ID 수에 대해 이차다. 모듈은 원문 파일 하나라 ID 수가 작으므로 그대로 둔다(큰 모듈이 생기면 공용 HashSet으로 바꾼다).
 - **다음:** d2b(Core).
 

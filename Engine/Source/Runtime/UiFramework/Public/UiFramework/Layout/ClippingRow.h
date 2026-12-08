@@ -65,6 +65,10 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Span<const SharedPtr<Element>> ActiveChildren() const noexcept override;
 
+protected:
+    // 다른 앱으로 옮겨지면 옛 앱에 건 정리 예약을 버린다(다음 배치가 다시 예약한다).
+    void OnUiHostServicesChanged() noexcept override;
+
 private:
     // 잘림 경계(firstClipped_)로 활성 자식 목록을 다시 만든다.
     Result<void> RebuildActive() noexcept;

@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -16,6 +17,8 @@
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogColorPaletteCombo{"ToolElements.ColorPaletteCombo"};
 
 constexpr StringView PaletteComboBoxStyleKey = "ComboBox";
 constexpr Vec2 PaletteComboArrowSize{16.0f, 16.0f};
@@ -56,7 +59,8 @@ Result<void> ColorPaletteCombo::Initialize(float fontSize) noexcept {
     block.SetAlphaMode(ColorBlockAlphaMode::SeparateReverse);
     auto ready = block.SetSize(ColorPaletteComboSwatchSize);
     if (ready) {
-        ready = block.SetCornerRadius(ColorPaletteComboSwatchRadius);
+        const float radius = DefaultColorPickerStyle().paletteSwatchRadius;
+        ready = block.SetCornerRadius({radius, radius, radius, radius});
     }
 
     Brush chevron;
@@ -77,7 +81,7 @@ Result<void> ColorPaletteCombo::Initialize(float fontSize) noexcept {
     }
 
     if (ready) {
-        ready = row.Value()->SetSpacing(ColorPaletteComboGap);
+        ready = row.Value()->SetSpacing(DefaultColorPickerStyle().paletteComboGap);
     }
 
     if (ready) {
@@ -93,6 +97,7 @@ Result<void> ColorPaletteCombo::Initialize(float fontSize) noexcept {
 
     swatch_ = swatch.Value();
     nameLabel_ = label.Value();
+    row_ = row.Value();
     // 닫히면 선택기에 알리고(닫기 규칙) 다음 펼침은 다시 격자다.
     SetOnOpenChanged(Delegate<void(bool)>::CreateLambda([this](bool open) noexcept {
         if (open) {
@@ -118,6 +123,22 @@ void ColorPaletteCombo::ApplyStyles(const UiHostServices& host) noexcept {
     comboStyle_ = style ? *style : DefaultComboBoxStyle();
     (void)SetStyle(comboStyle_.comboButton.button);
     (void)SetContentPadding(comboStyle_.contentPadding);
+    // 견본 반경·칸 사이는 색 선택 스타일이다(42.7절 UWS4b1).
+    const ColorPickerStyle* picker = host.FindStyle<ColorPickerStyle>(ColorPickerStyleName);
+    const ColorPickerStyle& look = picker ? *picker : DefaultColorPickerStyle();
+    if (row_ && row_->GetSpacing() != look.paletteComboGap) {
+        (void)row_->SetSpacing(look.paletteComboGap);
+    }
+
+    if (swatch_) {
+        const float radius = look.paletteSwatchRadius;
+        if (auto rounded = swatch_->SetCornerRadius({radius, radius, radius, radius}); !rounded) {
+            Log::Warning(LogColorPaletteCombo,
+                         "The palette combo swatch could not take the theme radius: {Error}",
+                         ErrorCodeName(rounded.Error()));
+        }
+    }
+
     // 테마 slot 값은 지금 테마로 다시 칠한다.
     RefreshDisplay();
 }
