@@ -240,6 +240,69 @@ TEST(Transaction_ValueEditsUndoAndRedoRoundTrip) {
     CHECK(ErrorOf(history.Redo()) == ErrorCode::NotFound);
 }
 
+namespace {
+
+// 적용 통지(OnUndoApplied)의 객체 순서를 모은다.
+class OrderProbe final : public EditObserver {
+public:
+    void OnBeforeEdit(const EditBatch&) noexcept override {
+    }
+
+    void OnAfterEdit(const EditBatch&) noexcept override {
+    }
+
+    void OnEditCancelled(const EditBatch&) noexcept override {
+    }
+
+    void OnUndoApplied(const EditBatch& batch) noexcept override {
+        for (const ObjectHandle object : batch.objects) {
+            if (count < MaxObjects) {
+                objects[count++] = object;
+            }
+        }
+    }
+
+    static constexpr usize MaxObjects = 8;
+    ObjectHandle objects[MaxObjects] = {};
+    usize count = 0;
+};
+
+} // namespace
+
+// 한 값 단계 안에서 Outer가 깊은 대상을 owner보다 먼저 적용한다(15.4절 대상 순서 — UE
+// ChangedObjects.KeyStableSort). 같은 깊이는 기록 순이다.
+TEST(Transaction_TargetsApplyDeepestOuterFirst) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto owner = fixture.Make(1);
+    auto other = fixture.Make(2);
+    REQUIRE(!owner.Handle().IsNull() && !other.Handle().IsNull());
+    auto child = fixture.registry.NewObject<EditTarget>(fixture.access, TypeIdOf<EditTarget>(),
+                                                        owner.Handle(), "Child");
+    REQUIRE(child);
+    auto grand = fixture.registry.NewObject<EditTarget>(fixture.access, TypeIdOf<EditTarget>(),
+                                                        child.Value().Handle(), "Grand");
+    REQUIRE(grand);
+    TransactionHistory& history = fixture.History();
+    {
+        TransactionScope scope(history, "Levels");
+        const ObjectHandle objects[] = {owner.Handle(), child.Value().Handle(),
+                                        grand.Value().Handle(), other.Handle()};
+        REQUIRE(fixture.SetLevel(objects, 5));
+    }
+
+    OrderProbe probe;
+    REQUIRE(fixture.editing.Observers().Add(probe));
+    REQUIRE(history.Undo());
+    fixture.editing.Observers().Remove(probe);
+    REQUIRE(probe.count == 4);
+    CHECK(probe.objects[0] == grand.Value().Handle());
+    CHECK(probe.objects[1] == child.Value().Handle());
+    CHECK(probe.objects[2] == owner.Handle() && probe.objects[3] == other.Handle());
+    CHECK(fixture.Level(owner.Handle()) == 1 && fixture.Level(other.Handle()) == 2);
+}
+
 // drag(Begin → Update × N → Commit)는 undo 하나이고 시작 값으로 돌아간다.
 TEST(Transaction_InteractiveDragIsOneUndo) {
     SystemAllocator allocator;

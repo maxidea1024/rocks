@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 18(2026-12-08 — ST4c3c c3 리뷰 반영: 통지 없는 부착 되쓰기·형제 순서·살아 있지 않은 대상, 17.11절).
+상태: 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -431,6 +431,15 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 - **부모 없는 비루트 Component(하 5):** UE는 부모 없는 비루트 Component 삭제를 ensure 실패로 보고 승격하지 않는다(`ChildToPromote`가 null — 모든 자식을 `KeepWorld`로 떼기만 한다). Rocks도 그렇게 한다.
 - 시험: `RestoreAttachment`·직접 setter는 열린 Transaction에 기록을 남기지 않음, Component 삭제 승격의 형제 순서(부모 [a, X, b] → [a, c1, b], undo → [a, X, b]·X [c1, c2, c3], redo), 바깥 부모 목록 가운데 붙은 Actor 삭제 undo의 순서, 되살린 부분 트리 안 자식 순서, 잃은 Actor의 부착 항목을 건너뛰는 redo·undo, 기록 밖에서 지운 child의 `AttachRecorded` undo, 부모 없는 비루트 Component 삭제의 떼기만.
 
+**ST4c3c c3 재확인 반영(개정 19)**
+
+- **되돌린 실패는 쓴 것이 아니다:** `Detach`가 노드 목록·스냅샷 실패로 부착을 되돌린 뒤 옮긴 수를 0으로 둔다(`AttachRecord::ResetMoved`). 순변경이 없는데 `AppendChanged`가 0보다 커 쓴 뒤 실패로 세던 문제다(c2 재검토 "바꾼 것 없는 결과는 쓴 것이 아님").
+- **승격 자리를 못 찾으면 실패다:** 지울 Component가 부모 자식 목록에 없으면 World 계층이 어긋난 것이다. 끝에 붙이지 않고 `Log::Error` 뒤 `InvalidArgument`다(조용한 대체 금지).
+- **알려진 한계 — 건너뛴 항목 뒤 형제 순서:** 부착 항목이 살아 있지 않은 대상으로 건너뛰면(되살리기 실패 등), 같은 부모 목록을 쓰는 뒤 항목의 색인은 건너뛴 항목의 효과를 전제로 기록된 것이라 한 칸씩 어긋날 수 있다. `ReorderChild`가 범위를 고정하므로 계층은 맞고 순서만 다르다. 실패 경로에서만 생긴다.
+- 시험: World `SceneFoundation_RestoreAttachmentAndReorderChild`(socket만 바뀜·떼기·부모 바꾸기 뒤 자리·순환·자기 자신·무효 relative 거부·게임 World Static 루트 되쓰기·ReorderChild 끝 고정과 자식 아님).
+
+**15.4절 대상 순서(개정 19):** 값 단계 하나의 대상을 적용 전에 Outer 사슬이 깊은 것부터 둔다(같은 깊이는 기록 순 — 안정). 하위 객체·Component가 owner보다 먼저 `AfterUndo`를 받는다(UE `ChangedObjects.KeyStableSort`가 Component를 먼저 두는 것과 같은 효과 — EditorBackend는 World를 모르므로 Outer 깊이로 정한다). 깊이는 `ObjectRegistry::GetOuter`로 세고 상한 `MaxOuterDepth`(1024)다. 정렬 작업 배열은 다른 작업 배열과 함께 첫 단계를 쓰기 전에 확보한다. 시험: `Transaction_TargetsApplyDeepestOuterFirst`.
+
 **ST4c3d — 비용 측정**
 
 1M 객체 편집 World에서 Actor 하나 삭제의 구간을 잰다. 구간은 참조 훑기, 스냅샷, 파괴, `Settle`, 동기 `Collect`, 되살리기다. 결과는 이 절에 숫자로 남긴다. 의미 있게 크면(사람이 느끼는 지연 — 100 ms 이상) Actor 부분 트리만 보는 회수 경로를 코어에 더하는 후속 단계를 연다(17.3절 6).
@@ -462,6 +471,7 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 19 | 2026-12-08 | ST4c3c c3 재확인(17.11절): 되돌린 `Detach` 실패의 옮긴 수 0, 승격 자리 없음 `InvalidArgument`, 건너뛴 항목 뒤 형제 순서 한계, World 시험. 15.4절 대상 순서(값 단계 대상을 Outer 깊이 순으로 안정 정렬) 구현 |
 | 18 | 2026-12-08 | ST4c3c c3 리뷰(17.11절): 부착 옮기기는 World `SceneComponent::RestoreAttachment`(생성 setter를 지나지 않는 되쓰기 — 직접 setter도 값 기록을 남기지 않음을 확인), 부착 상태의 형제 색인·`ReorderChild`·UE 승격 색인 넣기, 부분 트리 안 자식 순서 기록, 살아 있지 않은 대상 항목 건너뜀, `Detach` 스냅샷 실패 때 부착 되돌림, 부모 없는 비루트 Component는 떼기만 |
 | 17 | 2026-12-07 | ST4c3d 측정(17.11절): 1M 객체 편집 World에서 기록 삭제 33–40 ms(거의 모두 `CollectStrongReferrers` 선형 훑기), 회수 0.2 ms 아래라 부분 트리 회수 후속은 열지 않음, undo·redo 1 ms 아래, 가득 찬 기록부의 `RefreshAllPins` 비용 보이지 않음, 측정 도구 `Programs/StrataBench` |
 | 16 | 2026-12-07 | ST4c3c c3 설계(17.11절): `AddComponentRecorded`·`DestroyComponentsRecorded`·`AttachRecorded`·`DetachRecorded`, `AttachRecord`(항목별 전·뒤 부착 상태), 부분 트리 기록의 Component 항목·안에 쥔 부착 기록, Actor 삭제의 기록된 떼기(UE `UWorld::DestroyActor`), Component 삭제의 UE 승격(`DestroyComponent(true)` 비루트 경로), 루트·선언 subobject `Unsupported`, c2 부착 검사 없앰 |
