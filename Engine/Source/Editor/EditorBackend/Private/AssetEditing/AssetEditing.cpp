@@ -292,7 +292,8 @@ Result<void> AssetEditing::Reload(AssetId id, bool discard, Array<EditorWarning>
 
     for (const AssetId each : closing) {
         const EditorPackageInfo* member = set_.Find(each);
-        if (member->dirty && !discard) {
+        // ClosePackage와 같은 식이다(새 패키지는 늘 dirty지만 그 불변식에 기대지 않는다).
+        if ((member->dirty || member->unsaved) && !discard) {
             return fail(ErrorCode::InvalidArgument, each);
         }
 

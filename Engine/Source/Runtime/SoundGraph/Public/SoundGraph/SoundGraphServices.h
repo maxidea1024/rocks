@@ -118,6 +118,83 @@ public:
     virtual void Release(audio::AudioSignalPatchRing* ring) noexcept = 0;
 };
 
+// Wave Writer 사건 링 칸 수와 prefix 사본 byte 상한이다(3.57.44절 f7f).
+inline constexpr uint32 SoundGraphWaveEventCapacity = 16;
+inline constexpr uint32 SoundGraphWavePrefixBytes = 64;
+
+enum class SoundGraphWaveEventKind : uint8 {
+    // 새 파일을 연다(열린 파일이 있으면 먼저 닫는다).
+    Open,
+    // 열린 파일을 닫는다.
+    Close
+};
+
+// Wave Writer 사건이다. frameMark는 이 사건 앞까지 링에 넣은 frame 누계다 — 제어 쪽은 거기까지
+// 꺼내 앞 파일에 쓴 뒤 사건을 적용한다. prefix는 Open 때의 Filename Prefix 사본(UTF-8, 잘림 —
+// 글자 중간에서 자르지 않는다)이다.
+struct SoundGraphWaveEvent {
+    SoundGraphWaveEventKind kind = SoundGraphWaveEventKind::Open;
+    uint32 prefixBytes = 0;
+    uint64 frameMark = 0;
+    char prefix[SoundGraphWavePrefixBytes] = {};
+};
+
+// Wave Writer 노드 하나의 쓰기 칸이다(3.57.44절 f7f — 엔진 소유, 노드 자원이 생성 때 받는다).
+// ring은 AudioRT가 쓰고 제어 쪽이 읽는다(채널 수는 노드 채널). 사건 링은 쓰는 쪽 AudioRT 하나,
+// 읽는 쪽 제어 쪽 하나다(eventWrite는 AudioRT, eventRead는 제어 쪽이 올린다 — 누계). framesWritten·
+// open은 AudioRT 전용이다(Reset을 넘어 남는다 — 열린 파일을 Reset 뒤에도 닫는다).
+struct SoundGraphWaveWriterLink {
+    audio::AudioSignalPatchRing* ring = nullptr;
+    SoundGraphWaveEvent events[SoundGraphWaveEventCapacity];
+    uint64 eventWrite = 0;
+    uint64 eventRead = 0;
+    uint64 framesWritten = 0;
+    bool open = false;
+};
+
+// 엔진이 구현하는 Wave Writer 쓰기 칸 공급자다(3.57.44절 f7f — 장치에 하나). 노드 자원이 생성
+// 때(제어 쪽 createResource) 칸을 받고 소멸 때 놓는다(둘 다 제어 쪽 — 할당 가능). 놓은 칸은
+// 제어 쪽이 남은 표본을 쓰고 파일을 닫은 뒤 지운다.
+class SoundGraphWaveWriterHost {
+public:
+    virtual ~SoundGraphWaveWriterHost() noexcept = default;
+
+    // channels 채널·sampleRate의 쓰기 칸을 잡는다. 오류: 채널 0·8 초과 InvalidArgument, 종료 중
+    // ShuttingDown, 할당 실패.
+    virtual Result<SoundGraphWaveWriterLink*> Acquire(uint32 channels,
+                                                      uint32 sampleRate) noexcept = 0;
+    // Acquire로 받은 칸을 놓는다.
+    virtual void Release(SoundGraphWaveWriterLink* link) noexcept = 0;
+};
+
+// Wave Writer 사건을 넣는다(AudioRT). 가득 차면 거짓이다(노드는 다음 블록에 다시 넣는다).
+inline bool TryPushSoundGraphWaveEvent(SoundGraphWaveWriterLink& link,
+                                       const SoundGraphWaveEvent& event) noexcept {
+    const uint64 write = link.eventWrite;
+    const uint64 read = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&link.eventRead);
+    if (write - read >= SoundGraphWaveEventCapacity) {
+        return false;
+    }
+
+    link.events[write % SoundGraphWaveEventCapacity] = event;
+    platform::AtomicStore<platform::MemoryOrder::Release>(&link.eventWrite, write + 1);
+    return true;
+}
+
+// 가장 오래된 Wave Writer 사건을 꺼낸다(제어 쪽). 비었으면 거짓이다.
+inline bool TryPopSoundGraphWaveEvent(SoundGraphWaveWriterLink& link,
+                                      SoundGraphWaveEvent& out) noexcept {
+    const uint64 read = link.eventRead;
+    const uint64 write = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&link.eventWrite);
+    if (read == write) {
+        return false;
+    }
+
+    out = link.events[read % SoundGraphWaveEventCapacity];
+    platform::AtomicStore<platform::MemoryOrder::Release>(&link.eventRead, read + 1);
+    return true;
+}
+
 struct SoundGraphServices {
     SoundGraphWatchCell watches[MaxSoundGraphValueOutputs];
     // Send·Receive 채널 표다(없으면 null — 그래프 사이 전송 없음, f7b).
@@ -132,6 +209,9 @@ struct SoundGraphServices {
     SharedPtr<SoundGraphBeatClocks> beatClocks;
     uint32 beatScene = 0;
     uint32 beatSceneEpoch = 0;
+    // Wave Writer 쓰기 칸 공급자다(없으면 null — Wave Writer는 아무것도 쓰지 않는다, f7f). 엔진은
+    // 인스턴스를 만들기 전에 넣는다.
+    SharedPtr<SoundGraphWaveWriterHost> waveWriters;
     // 로그 링이다(logWrite는 AudioRT, logRead는 제어 쪽이 올린다 — 누계).
     SoundGraphLogRecord logs[SoundGraphLogCapacity];
     uint64 logWrite = 0;

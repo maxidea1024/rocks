@@ -399,4 +399,43 @@ TEST(ExternalInstance_ReplaceRevisionRejectsNewAttachment) {
     }
 }
 
+// 수명 통로 칸(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1a): hook 비트는 통로 함수와
+// attach·release가 함께여야 한다. 범위 밖 비트·비트 없는 통로 함수·통로 함수 없는 비트·instance
+// hook 없는 비트는 InvalidArgument이고, 다 갖춘 표는 받는다.
+Result<ExternalLifecycleOutcome> NoopLifecycle(const RuntimeExternalInstanceOps&, ObjectHandle,
+                                               const ExternalLifecycleCall&) noexcept {
+    return Result<ExternalLifecycleOutcome>::Success(ExternalLifecycleOutcome::Done);
+}
+
+TEST(ExternalInstance_LifecycleSlotRegistration) {
+    SystemAllocator allocator;
+    HostLog log;
+    TypeRegistry types(allocator);
+    auto attempt = [&](uint32 hooks, bool lifecycle, bool instance) noexcept {
+        RuntimeTypeOps ops = LifeOps(instance ? &log : nullptr);
+        ops.externalInstance.lifecycleHooks = hooks;
+        ops.externalInstance.lifecycle = lifecycle ? &NoopLifecycle : nullptr;
+        return types.Register(LifeSchema(), Move(ops));
+    };
+
+    const uint32 awake = ExternalLifecycleHookBit(ExternalLifecycleHook::Awake);
+    const uint32 outside = ExternalLifecycleAllHooks + 1;
+    CHECK((outside & ExternalLifecycleAllHooks) != outside);
+    CHECK(attempt(awake | outside, true, true).Error() == ErrorCode::InvalidArgument);
+    CHECK(attempt(0, true, true).Error() == ErrorCode::InvalidArgument);
+    CHECK(attempt(awake, false, true).Error() == ErrorCode::InvalidArgument);
+    CHECK(attempt(awake, true, false).Error() == ErrorCode::InvalidArgument);
+    auto accepted = attempt(ExternalLifecycleAllHooks, true, true);
+    REQUIRE(accepted);
+    {
+        auto lease = types.Acquire(LifeHostType);
+        REQUIRE(lease);
+        CHECK(lease.Value().Ops().externalInstance.lifecycleHooks == ExternalLifecycleAllHooks);
+        CHECK(lease.Value().Ops().externalInstance.lifecycle == &NoopLifecycle);
+    }
+
+    REQUIRE(types.Unregister(accepted.Value()));
+    REQUIRE(types.Shutdown());
+}
+
 } // namespace external_instance_lifecycle_tests_file

@@ -45,16 +45,8 @@ void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                                 bool ownerDestroyed) noexcept {
     if (!ownerDestroyed) {
         EnableComponent(component, false);
-        auto destroying = With<Component>(component, [](Component& value) noexcept {
-            const bool awake = value.awake_;
-            value.awake_ = false;
-            return awake;
-        });
-        if (destroying && destroying.Value()) {
-            auto called = With<Component>(
-                component, [](Component& value) noexcept { value.OnDestroy(value.endReason_); });
-            (void)called;
-        }
+        // 외부 통로 Destroy(파생) → C++ OnDestroy(기반) 순이다(EI3b1a).
+        RunComponentDestroyHooks(component);
     }
 
     auto unregistering = With<Component>(component, [this](Component& value) noexcept {
@@ -164,17 +156,24 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
             continue;
         }
 
-        auto destroying = With<Component>(component, [](Component& value) noexcept {
-            const bool awake = value.awake_;
-            value.awake_ = false;
-            return awake;
+        // Actor와 함께 정리되면 Actor 이유가 Component에 적혀 있다(먼저 단독 파괴된 것은 그
+        // 이유). 외부 통로 Destroy(파생) → C++ OnDestroy(기반) 순이다(EI3b1a).
+        RunComponentDestroyHooks(component);
+    }
+
+    // Actor도 외부 통로 Destroy가 C++ OnDestroy 앞이다. 통로 Awake가 끝난 Actor만 받는다.
+    record = FindActorRecord(actor);
+    if (record != nullptr && record->externalAwake) {
+        record->externalAwake = false;
+        const RuntimeExternalInstanceOps* ops = nullptr;
+        auto read = With<Actor>(actor, [&](Actor& value) noexcept {
+            ops = ExternalLifecycleOf(value, ExternalLifecycleHook::Destroy);
         });
-        if (destroying && destroying.Value()) {
-            // Actor와 함께 정리되면 Actor 이유가 Component에 적혀 있다(먼저 단독 파괴된 것은 그
-            // 이유).
-            auto called = With<Component>(
-                component, [](Component& value) noexcept { value.OnDestroy(value.endReason_); });
-            (void)called;
+        if (read && ops != nullptr) {
+            ExternalLifecycleCall call;
+            call.hook = ExternalLifecycleHook::Destroy;
+            call.endReason = ToExternalEndReason(reason);
+            (void)RunExternalLifecycle(actor, *ops, call);
         }
     }
 

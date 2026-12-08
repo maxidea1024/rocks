@@ -3,6 +3,7 @@
 #include <Audio/AudioOutputDevice.h>
 #include <Core/Module/HostServiceKey.h>
 #include <Core/Optional.h>
+#include <Core/Text/StringView.h>
 #include <EngineAudio/AudioRunTraits.h>
 
 // 호스트가 고르는 오디오 엔진 실행 방식이다(Docs/Design/AudioSystem 3.35.9절). HostServices에
@@ -51,6 +52,9 @@ struct AudioEngineHostOptions {
     // 부족(deferredFrames)을 재현한다. 보통은 nullptr이다.
     void (*beforeControlBatch)(void* context) noexcept = nullptr;
     void* beforeControlBatchContext = nullptr;
+    // SoundGraph Wave Writer 파일 폴더다(3.57.44절 f7f — 비면 Saved/AudioCaptures, 엔진이 장치를
+    // 만들 때 복사한다).
+    StringView graphCaptureDirectory{};
 };
 
 } // namespace rocks
