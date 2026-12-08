@@ -17,7 +17,8 @@ namespace rocks::editor {
 // 셸 배치의 이름과 판이다(Docs/Design/RocksStrata 20.2절 STD32 — 기본 패널 집합이나 기본 배치를
 // 바꾸면 판을 올린다).
 inline constexpr StringView ShellLayoutName = "StrataShell";
-inline constexpr uint32 ShellLayoutVersion = 1;
+// 2: Output Log를 아래 따로(21장).
+inline constexpr uint32 ShellLayoutVersion = 2;
 
 // 셸 주 독 영역의 배치 저장·복원·되돌리기다(20.4절). 기본 배치 사본(CaptureDefault)을 쥐어 Reset이
 // 되돌리고, 저장이 켜져 있으면(사람 있는 실행 — STD36) 사용자 파일을 읽고 쓴다. 소유 스레드에서만

@@ -28,6 +28,7 @@
 #include <UiWindowHost/Rendering/WindowRasterImages.h>
 #include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
 #include <UiWindowHost/Text/FontText.h>
+#include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
 namespace rocks::editor {
@@ -276,7 +277,21 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    if (auto registered = RegisterShellPanels(panels, makeLabel, resources); !registered) {
+    // Output Log 패널 재료다(21.3절 — 호스트가 준 고리, 셸 글꼴 셰이퍼). 등록부보다 오래 산다.
+    ShellOutputLog outputLog{.sink = args.logSink, .shaper = {}, .view = {}};
+    if (outputLog.sink) {
+        auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
+        if (!shaper) {
+            Log::Error(LogEditorFramework, "The Output Log text shaper could not be made ({Error})",
+                       ErrorCodeName(shaper.Error()));
+            return ExitCode(ShellExit::WindowFailed);
+        }
+
+        outputLog.shaper = shaper.Value();
+    }
+
+    if (auto registered = RegisterShellPanels(panels, makeLabel, resources, outputLog);
+        !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }
 
@@ -296,7 +311,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
 
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
-                                layout, menu.Get());
+                                layout, outputLog, args.logs, menu.Get());
     }
 
     if (args.snapshot) {
@@ -344,6 +359,14 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         Log::Error(LogEditorFramework,
                    "The shell was started with an incomplete splash handoff (splash, canHide and "
                    "hide must be given together)");
+        return ExitCode(ShellExit::InvalidArguments);
+    }
+
+    // 로그 칸은 함께 있거나 함께 없다(21.3절 1).
+    if ((args.logs != nullptr) != static_cast<bool>(args.logSink)) {
+        Log::Error(LogEditorFramework,
+                   "The shell was started with an incomplete log handoff (logs and logSink must be "
+                   "given together)");
         return ExitCode(ShellExit::InvalidArguments);
     }
 

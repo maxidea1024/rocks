@@ -38,7 +38,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 1. 렌더: D3D11 장치(self-test·snapshot은 WARP) → `RenderLane` + `StandaloneUiLaneProcessor` → `LaneUiRenderer`. 셰이더 호스트는 호스트가 미리 붙이고 Freeze했다(16.5절). 장면이 붙는 ST9b에서 엔진 lane의 `UiLaneRenderer`로 바꾼다(UI 툴킷 33.7절).
 2. 글꼴: `ToolFontSet`(16.4절)으로 조합 글꼴을 만들고 `FontText`에 넘긴다.
 3. 창: `UiWindowSet`(앱 스타일 `EditorStyleName`) + `DockWindowController`. 주 창은 숨긴 채 만들고 첫 프레임을 그린 뒤 보인다. 시작 화면은 `UiWindowSetListener::OnWindowFrame`에서 프레임마다 `CanHide`를 물어 닫는다(최소 표시 시간 — `SplashScreen.h:96-104`).
-4. 셸 화면: 제목 막대 왼쪽 주 메뉴(`MenuBar` — 고정 항목 File·Edit·Window·Help, Edit은 Transaction 연결 전이라 비활성), 주 독 영역, 상태 표시줄(아래 한 줄 — 상태 문구. 진행 자리는 진행 표시 SP-AP3과 함께 ST5f), 패널 둘(Log 자리·부품 갤러리 자리 — 빈 내용과 안내 문구).
+4. 셸 화면: 제목 막대 왼쪽 주 메뉴(`MenuBar` — 고정 항목 File·Edit·Window·Help, Edit은 Transaction 연결 전이라 비활성), 주 독 영역, 상태 표시줄(아래 한 줄 — 상태 문구. 진행 자리는 진행 표시 SP-AP3과 함께 ST5f), 패널 둘(Log 자리·부품 갤러리 자리 — 빈 내용과 안내 문구. Output Log는 ST5b에서 실제 로그 보기로 바꾸고 아래 따로 둔다 — 21장).
 5. 패널 등록 `PanelRegistry`(`EditorFramework` 공개 — 4.2절): 항목 = id·표시 이름·만드는 함수·소유 모듈 이름(ST3b는 문자열 — 지역화 `Text`는 ST3c). Window 메뉴가 등록 목록으로 패널을 연다. `CloseOwner`는 소유 모듈의 열린 패널을 닫는다. **ST3b 한계(ST5c에서 푼다):** 독 영역에 등록 해제가 없어 spawner 항목이 남는다(모듈 Shutdown 연결도 그때), 창 밖으로 띄운 패널은 등록째 그 창 영역으로 옮겨 가 Window 메뉴로 다시 열 수 없다(`Open`이 NotFound — 경고 로그).
 6. 배치: ST3은 기본 배치만 만든다. 저장·복원·Reset Layout과 Window 메뉴 패널 체크 표시는 ST5a(20장)다.
 7. 창 아이콘·스포이드 커서 그림(SVG 래스터화 — UiDemo `DemoRasterImages`)은 16.10절 O2에서 공용 자리를 정한다.

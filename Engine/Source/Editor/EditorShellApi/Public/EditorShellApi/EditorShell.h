@@ -1,12 +1,15 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Module/ModuleImplementation.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 
 namespace rocks {
 
+class LogSystem;
 class ModuleLoader;
 
 } // namespace rocks
@@ -35,6 +38,11 @@ struct EditorShellArgs {
     bool (*canHideSplash)(void* splash) noexcept = nullptr;
     void (*hideSplash)(void* splash) noexcept = nullptr;
     void* splash = nullptr;
+    // Output Log 패널이 읽는 최근 로그 고리와 그것을 단 로그 시스템이다(21장 STD38). 호스트가 Run
+    // 맨 앞에 달고 RunShell이 끝난 뒤 뗀다. 둘은 함께 있거나 함께 없다(일부만이면 RunShell이
+    // InvalidArguments). 없으면 셸은 Warning을 남기고 Output Log 패널을 안내 글자로 연다(STD40).
+    LogSystem* logs = nullptr;
+    SharedPtr<RingLogSink> logSink{};
 };
 
 // Rocks Strata 셸의 공개 interface다(Docs/Design/RocksStrata 16.2절 — UE IMainFrameModule 대응). 셸

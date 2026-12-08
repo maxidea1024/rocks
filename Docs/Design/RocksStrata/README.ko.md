@@ -44,3 +44,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [18. 선택 집합·편집 명령·검증기(ST4d 상세 설계)](18-SelectionAndCommands/README.ko.md)
 - [19. 편집 문서: 수정 표시·저장·외부 변경·자동 저장(ST4e 상세 설계)](19-EditDocuments.ko.md)
 - [20. 배치 저장·복원과 패널 메뉴(ST5a 상세 설계)](20-ShellLayout.ko.md)
+- [21. 로그 패널(ST5b 상세 설계)](21-OutputLogPanel.ko.md)
