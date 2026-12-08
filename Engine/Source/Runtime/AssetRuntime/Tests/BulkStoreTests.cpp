@@ -408,6 +408,42 @@ TEST(FilePackageBulkStore_UnsavedAndCopy) {
     CHECK(failures > 0);
 }
 
+// 저장하지 않은 bulk 떼기(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.9절 8): RemoveUnsaved는
+// 저장하지 않은 ref를 표에서 빼고(Read NotFound, 다시 떼기 NotFound) 그 id를 다시 주지 않는다. 파일
+// entry는 NotFound, 내용이 다른 ref는 TypeMismatch, 빈 ref는 InvalidArgument이고 저장소를 바꾸지
+// 않는다.
+TEST(FilePackageBulkStore_RemoveUnsaved) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StoreScene scene(env.allocator);
+    REQUIRE(MakeStoreScene(env, scene, 2505));
+    AttachedStore attached(env, scene.zstd.View());
+    REQUIRE(attached.ready);
+    FilePackageBulkStore& store = attached.store;
+    const usize fileCount = store.Count();
+    auto added = store.AddUnsaved(Copy(env.allocator, scene.data.View()));
+    REQUIRE(added);
+    CHECK(store.Count() == fileCount + 1);
+
+    CHECK(store.RemoveUnsaved(RefOf(attached.bulk.entries[0])).Error() == ErrorCode::NotFound);
+    BulkDataRef wrong = added.Value();
+    wrong.rawBytes += 1;
+    CHECK(store.RemoveUnsaved(wrong).Error() == ErrorCode::TypeMismatch);
+    CHECK(store.RemoveUnsaved(BulkDataRef{}).Error() == ErrorCode::InvalidArgument);
+    CHECK(store.Count() == fileCount + 1);
+
+    REQUIRE(store.RemoveUnsaved(added.Value()));
+    CHECK(store.Count() == fileCount);
+    CHECK(store.Read(added.Value()).Error() == ErrorCode::NotFound);
+    CHECK(store.RemoveUnsaved(added.Value()).Error() == ErrorCode::NotFound);
+    // 파일 entry는 그대로 읽힌다.
+    auto bytes = store.Read(RefOf(attached.bulk.entries[0]));
+    CHECK(bytes && bytes.Value().Size() == attached.bulk.entries[0].rawBytes);
+    auto next = store.AddUnsaved(Copy(env.allocator, scene.pixels.View()));
+    REQUIRE(next);
+    CHECK(next.Value().bulkId != added.Value().bulkId);
+}
+
 // 저장 뒤 다시 잇기(5.5절 7, 7.1절 15): 저장소를 bulk source로 새 파일을 쓰고 재매핑 표로
 // Rebind하면 옛 ref(파일 id·저장하지 않은 id 모두)가 새 파일 entry를 읽고(FileBulkId가 새 id), 저장
 // 결과에 없는 id는 표에서 빠지지만(NotFound) 이미 준 span은 유효하다. 잘못된 표(없는 옛 id·0·범위

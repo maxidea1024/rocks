@@ -6,6 +6,8 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Time/TimeSpan.h>
+#include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
@@ -32,6 +34,10 @@ namespace world_document_level_tests_file {
 using namespace rocks::asset_test;
 using namespace rocks::asset_database_test;
 using namespace rocks::editor_set_test;
+using editor::AutosaveEntry;
+using editor::AutosaveService;
+using editor::AutosaveSettings;
+using editor::AutosaveTickState;
 using editor::SpawnActorRecorded;
 using editor::TransactionScope;
 using editor::WorldDocument;
@@ -41,6 +47,14 @@ namespace {
 
 constexpr uint64 MainLevelId = 5601;
 constexpr uint64 UnknownLevelId = 5699;
+// 자동 저장 주기(초)와 시험 시작 시각(Unix 초 — 2026-12-08T00:00:00Z)이다.
+constexpr uint32 TestIntervalSeconds = 60;
+constexpr int64 TestStartUnixSeconds = 1796688000;
+
+DateTime TestAt(int64 seconds) noexcept {
+    return DateTime::TryFromUnixSeconds(TestStartUnixSeconds).Value() +
+           TimeSpan::FromTicks(seconds * TimeSpan::TicksPerSecond);
+}
 
 // 레벨 패키지 장면이다: 디스크 임시 루트(잠금), 메모리 파일 시스템, LevelAsset hook을 건 편집 집합,
 // 새 레벨 Main을 편입한 편집 World와 그 문서(TrackLevels 전 — 시험이 건다). 소멸: 문서 → World →
@@ -174,6 +188,75 @@ TEST(WorldDocument_TrackAndSaveLevel) {
     auto third = document.SaveLevel(FixedId(MainLevelId), scene.lock, &failure);
     REQUIRE(third);
     CHECK(third.Value().actors == 0 && !scene.Main()->dirty);
+}
+
+// 자동 저장 참여(19.7절·19.5절 ST4e5b): World 문서를 참여자로 걸면 dirty 레벨 패키지의 사본을
+// 문서가 SaveLevelCopy로 쓰고(집합 dirty·세대·저장 수 그대로), 같은 세대는 다시 쓰지 않는다. World
+// 기록부의 열린 Transaction은 그 Tick을 미룬다. 참여자를 떼면 레벨은 쓰는 참여자가 없어 빠진다.
+TEST(WorldDocument_AutosavesLevelCopies) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    WorldDocument& document = *scene.document;
+    REQUIRE(document.TrackLevels(*scene.set));
+    REQUIRE(document.Start());
+    REQUIRE(document.SaveLevel(FixedId(MainLevelId), scene.lock));
+
+    AutosaveSettings settings;
+    settings.intervalSeconds = TestIntervalSeconds;
+    auto made =
+        UniquePtr<AutosaveService>::TryMake(scene.allocator, scene.allocator, *scene.set,
+                                            scene.project.files, scene.project.layout, settings);
+    REQUIRE(made);
+    AutosaveService& autosave = *made.Value();
+    REQUIRE(autosave.AddParticipant(document.Autosave()));
+    REQUIRE(autosave.Start(TestAt(0)));
+
+    SpawnParams params;
+    params.level = scene.level;
+    {
+        TransactionScope scope(document.History(), "Add Actor");
+        REQUIRE(SpawnActorRecorded<SaveActor>(document.History(), *scene.world, params));
+        // 열린 Transaction은 미룬다.
+        auto deferred = autosave.Tick(TestAt(TestIntervalSeconds));
+        REQUIRE(deferred);
+        CHECK(deferred.Value().state == AutosaveTickState::DeferredBusy);
+    }
+
+    REQUIRE(scene.Main() != nullptr && scene.Main()->dirty);
+    const uint64 generation = scene.Main()->generation;
+    const uint64 saves = scene.Main()->saves;
+    auto ticked = autosave.Tick(TestAt(TestIntervalSeconds + 1));
+    REQUIRE(ticked);
+    CHECK(ticked.Value().state == AutosaveTickState::Ran && ticked.Value().written == 1 &&
+          ticked.Value().failed == 0);
+    const AutosaveEntry* entry = autosave.FindEntry(FixedId(MainLevelId));
+    REQUIRE(entry != nullptr);
+    CHECK(entry->generation == generation);
+    String copyPath(scene.allocator);
+    REQUIRE(copyPath.TryAssign(scene.project.layout.SavedDirectory()) && copyPath.TryAppend("/") &&
+            copyPath.TryAppend(entry->autosaveFile.View()));
+    CHECK(scene.project.files.Has(copyPath.View()));
+    CHECK(scene.Main()->dirty && scene.Main()->generation == generation &&
+          scene.Main()->saves == saves);
+
+    // 같은 세대는 다시 쓰지 않는다.
+    auto again = autosave.Tick(TestAt(2 * TestIntervalSeconds + 2));
+    REQUIRE(again);
+    CHECK(again.Value().written == 0);
+
+    // 참여자를 떼고 다시 고치면 레벨을 쓰는 참여자가 없어 빠진다.
+    autosave.RemoveParticipant(document.Autosave());
+    {
+        TransactionScope scope(document.History(), "Add Actor");
+        REQUIRE(SpawnActorRecorded<SaveActor>(document.History(), *scene.world, params));
+    }
+
+    auto skipped = autosave.Tick(TestAt(3 * TestIntervalSeconds + 3));
+    REQUIRE(skipped);
+    CHECK(skipped.Value().written == 0);
+    REQUIRE(autosave.Shutdown(true));
 }
 
 } // namespace world_document_level_tests_file

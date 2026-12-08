@@ -46,6 +46,30 @@ Result<LevelSaveResult> WorldDocument::SaveLevel(AssetId level, AssetDatabaseLoc
     return rocks::SaveLevel(allocator_, *levels_, lock, world_, handle, level, failure);
 }
 
+bool WorldDocument::AutosaveBlocked() noexcept {
+    if (!editing_.IsStarted()) {
+        return false;
+    }
+
+    return !editing_.History().CheckIdle() || OpenDrags() != 0 || !world_.IsSettled();
+}
+
+bool WorldDocument::OwnsLevel(AssetId id) const noexcept {
+    ObjectHandle level;
+    return levels_ != nullptr && FindLevel(id, level);
+}
+
+Result<void> WorldDocument::WriteLevelCopy(AssetId id, StringView path,
+                                           AssetDiagnostic* failure) noexcept {
+    ObjectHandle level;
+    if (levels_ == nullptr || !FindLevel(id, level)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto copied = SaveLevelCopy(allocator_, *levels_, world_, level, id, path, failure);
+    return copied ? Result<void>::Success() : Result<void>::Failure(copied.Error());
+}
+
 bool WorldDocument::FindLevel(AssetId id, ObjectHandle& level) const noexcept {
     if (id.IsNull()) {
         return false;
