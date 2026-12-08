@@ -20,7 +20,7 @@ class World;
 
 // 카메라 결과다(UE FMinimalViewInfo의 일부, Docs/Design/EngineRuntime 20.6절·37.2절). 위치는 cm,
 // 회전은 도, fov는 수평 도(UE DefaultFOV 90).
-struct CameraView {
+struct ROCKS_GAMEPLAY_API CameraView {
     static constexpr double DefaultFov = 90.0;
 
     Vec3d location;
@@ -34,10 +34,15 @@ struct CameraView {
     bool constrainAspectRatio = false;
     // 이 view가 이전 view와 이어지지 않는다(렌더러는 시간 누적을 버린다 — 37.6절).
     bool cameraCut = false;
+    // view target CameraComponent의 off-center 투영 오프셋·near clip(0 이하면 전역)·렌즈 값이다
+    // (37.11.5절).
+    Vec2d offCenterProjectionOffset;
+    double perspectiveNearClipPlane = CameraViewInfo::DefaultPerspectiveNearClipPlane;
+    CameraLensView lens;
 
-    // other 쪽으로 weight만큼 섞는다(UE BlendViewInfo — 37.2절): 위치·fov·직교 폭·종횡비는 선형,
-    // 회전은 성분마다 짧은 쪽(결과는 감지 않는다), constrainAspectRatio는 OR,
-    // projection·cameraCut은 그대로다.
+    // other 쪽으로 weight만큼 섞는다(UE BlendViewInfo — 37.2절): 위치·fov·직교 폭·종횡비·
+    // off-center 오프셋·near clip은 선형, 회전은 성분마다 짧은 쪽(결과는 감지 않는다),
+    // constrainAspectRatio는 OR, projection·cameraCut·lens는 그대로다(37.7절 26항).
     void Blend(const CameraView& other, double weight) noexcept;
 };
 
@@ -52,7 +57,7 @@ enum class ViewTargetBlendFunction : uint8 {
 };
 
 // view target 전환 인자다(UE FViewTargetTransitionParams — 37.3절).
-struct ViewTargetBlend {
+struct ROCKS_GAMEPLAY_API ViewTargetBlend {
     static constexpr double DefaultBlendExp = 2.0;
 
     // 초. 0 이하(비유한 포함)면 바로 바꾼다.
@@ -208,6 +213,13 @@ public:
     void StopAllInstancesOfCameraShake(const CameraShakeDefinition& definition,
                                        bool immediately = true) noexcept;
     void StopAllCameraShakes(bool immediately = true) noexcept;
+    // 원천 Component가 source인 shake만 멈춘다(UE StopAllInstancesOfCameraShakeFromSource·
+    // StopAllCameraShakesFromSource — 37.12.3절, 기본 바로). source가 null이면 아무것도 하지
+    // 않는다.
+    void StopAllInstancesOfCameraShakeFromSource(const CameraShakeDefinition& definition,
+                                                 ObjectHandle source,
+                                                 bool immediately = true) noexcept;
+    void StopAllCameraShakesFromSource(ObjectHandle source, bool immediately = true) noexcept;
 
     // 재생 중인지다(blend out 중은 참, 즉시 정지해 정리를 기다리면 거짓).
     bool IsCameraShakeActive(CameraShakeHandle handle) const noexcept;

@@ -8,18 +8,22 @@ ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> LightGridCountsOut;
 
 [numthreads(64, 1, 1)]
 void LightGridCountCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
-    const uint cell = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
-    if (cell >= LightGrid.counts.z) {
+    const uint virtualCell = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (virtualCell >= LightGridVirtualCellCount()) {
         return;
     }
 
+    uint first;
+    uint entries;
+    LightGridVirtualCellEntries(virtualCell, first, entries);
+    const uint cell = virtualCell % LightGrid.counts.z;
     const LightGridCellBounds bounds = LightGridComputeCellBounds(LightGridCellCoordinate(cell));
     uint count = 0u;
-    for (uint light = 0u; light < LightGrid.counts.x; ++light) {
-        if (LightGridOverlapsLight(bounds, light)) {
+    for (uint entry = 0u; entry < entries; ++entry) {
+        if (LightGridOverlapsLight(bounds, first + entry)) {
             ++count;
         }
     }
 
-    LightGridCountsOut[cell] = count;
+    LightGridCountsOut[virtualCell] = count;
 }

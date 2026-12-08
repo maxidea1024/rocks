@@ -1,0 +1,95 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/StringBuilder.h>
+#include <Core/TypeKey.h>
+#include <ScriptRuntime/ScriptRuntime.h>
+
+namespace rocks {
+
+class World;
+
+// 소유 계층(게임·Tryout session)의 Sparks 묶음이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절
+// EI3b1c): 더한 bytecode 모듈 목록과, World 하나에 묶였을 때 그 World Registry의 ScriptRuntime을
+// 가진다. World 서비스(ScriptWorldSubsystem)가 바깥 계층 창의 키
+// `SubsystemKeyOf<ScriptSession>()`로 이 객체를 찾아 묶는다 — 창은 그 키에 `ScriptSession*`을
+// 돌려준다(이 키의 계약).
+//
+// 소유 순서(계약): session 생성 → World 생성(서비스·창) → World Initialize(묶음) →
+// AddModule(언제든, 수명 진입 밖) → … → World::Shutdown → EndWorld(world) → World 소멸 → session
+// 소멸. World Initialize가 실패해도(묶음이 남을 수 있다) Shutdown → EndWorld를 밟는다. World를 넘는
+// 유지 (travel)는 EI3g다 — 그때까지 session 하나가 World 하나에 묶이고 VM session도 그 World와 같이
+// 끝난다.
+//
+// 사용 예:
+//   ScriptSession session(allocator);
+//   (void)session.AddModule(bytecode, reason);   // bytecode는 session보다 오래 산다
+//   // World desc: subsystems에 ScriptWorldSubsystem::Type(), outerSubsystems 창이 &session을
+//   돌려줌 (void)world.Initialize();                    // 서비스가 BindWorld
+//   ...
+//   (void)world.Shutdown();
+//   (void)session.EndWorld(world);
+//
+// 스레드: 묶인 World의 게임 스레드 전용이다.
+class ROCKS_SCRIPTWORLD_API ScriptSession final {
+public:
+    explicit ScriptSession(Allocator& allocator) noexcept;
+    // 묶인 runtime이 남아 있으면 Fatal이다(종료 순서 위반 — EndWorld를 부르지 않았다).
+    ~ScriptSession() noexcept;
+
+    ScriptSession(const ScriptSession&) = delete;
+    ScriptSession& operator=(const ScriptSession&) = delete;
+
+    // module(session보다 오래 산다)을 더한다: 묶였으면 바로 runtime에 링크·클래스 등록하고, 아니면
+    // 목록에만 넣는다(묶을 때 넣은 순서로 등록한다). 실패하면 목록에 남기지 않는다. 실패: 수명 진입
+    // 안(VM 실행 중, 자리 콜백·관찰자·통지 안) WrongContext, 링크·등록 거부는 그 오류와 reason(영어
+    // 한 줄 — ScriptRuntime::AddModule·RegisterClasses), 할당 실패 OutOfMemory.
+    Result<void> AddModule(const sparks::BytecodeModule& module,
+                           StringBuilderBase& reason) noexcept;
+
+    // world의 Registry로 runtime을 만들고 목록의 모듈을 등록한 뒤 Start 완료 관찰자를
+    // World::CompleteExternalStart에 잇는다(World 서비스 Initialize가 부른다). 실패하면 만든 것을
+    // 되돌린다. 실패: 이미 묶임 InvalidArgument(원인 로그 — 여러 World는 EI3g), 등록 실패는 그
+    // 오류와 reason, 할당 실패 OutOfMemory.
+    Result<void> BindWorld(World& world, StringBuilderBase& reason) noexcept;
+
+    // 묶음을 푼다: 클래스 등록을 풀고 runtime을 소멸한다(SR-D2 종료 순서). 소유 계층이 그 World의
+    // Shutdown이 성공한 뒤, World 소멸 전에 부른다 — Shutdown은 정리 hook(통로 Disable·Destroy —
+    // runtime이 살아 있어야 한다) 뒤 GC 회수(release가 Detach)와 Registry 닫기를 하므로 World
+    // 서비스 정리 안에서는 할 수 없다. 실패(모두 원인 로그 — 상태는 그대로라 다시 부를 수 있다):
+    // 묶인 World가 아님 InvalidArgument, World가 Destroyed가 아님(Shutdown 전·중간 실패 —
+    // Registry가 열려 있다) WrongContext, 등록 해제 Busy.
+    Result<void> EndWorld(World& world) noexcept;
+
+    // 묶인 runtime이다(묶이지 않았으면 nullptr).
+    ScriptRuntime* Runtime() noexcept {
+        return runtime_.Get();
+    }
+
+    // 묶인 World다(묶이지 않았으면 nullptr).
+    World* BoundWorld() const noexcept {
+        return world_;
+    }
+
+    // 더한 모듈 수다.
+    usize ModuleCount() const noexcept {
+        return modules_.Size();
+    }
+
+private:
+    // Start 완료 관찰자다(user는 묶인 World).
+    static void OnStartCompleted(void* user, ObjectHandle handle) noexcept;
+    // runtime에 module을 링크하고 클래스를 등록한다.
+    Result<void> Register(const sparks::BytecodeModule& module, StringBuilderBase& reason) noexcept;
+
+    Allocator* allocator_;
+    Array<const sparks::BytecodeModule*> modules_;
+    UniquePtr<ScriptRuntime> runtime_;
+    World* world_ = nullptr;
+};
+
+} // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::ScriptSession, ROCKS_SCRIPTWORLD_API)

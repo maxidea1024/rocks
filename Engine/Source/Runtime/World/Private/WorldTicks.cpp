@@ -42,7 +42,8 @@ bool HookWanted(uint8 hook, const TickSettings& settings) noexcept {
 // --- Tick 등록 ---
 
 void World::RegisterTicks(ObjectHandle object, uint8 kind, const TickSettings& settings,
-                          bool enabled, TickHandle (&handles)[detail::TickHookCount]) noexcept {
+                          bool enabled, TickHandle (&handles)[detail::TickHookCount],
+                          uint8 externalOnly) noexcept {
     for (uint8 hook = 0; hook < detail::TickHookCount; ++hook) {
         if (!handles[hook].IsNull() || !HookWanted(hook, settings)) {
             continue;
@@ -53,7 +54,7 @@ void World::RegisterTicks(ObjectHandle object, uint8 kind, const TickSettings& s
         registration.phase = HookPhase(hook, settings);
         registration.priority = settings.priority;
         registration.intervalSeconds = settings.intervalSeconds;
-        registration.tickWhenPaused = settings.tickWhenPaused;
+        registration.tickWhenPaused = settings.tickWhenPaused && ((externalOnly >> hook) & 1) == 0;
         registration.enabled = enabled;
         // 설정은 FinishSpawning·AddComponent에서 검증했다. 할당 실패만 남으며 그 hook은 Tick 없이
         // 동작한다.
@@ -94,8 +95,10 @@ void World::RefreshTicks(ObjectHandle object) noexcept {
 
         TickSettings settings;
         bool tickEnabled = false;
+        uint8 externalOnly = 0;
+        const uint16 hooks = record->externalHooks;
         auto read = With<Actor>(object, [&](Actor& value) noexcept {
-            settings = value.tickSettings_;
+            settings = EffectiveTickSettings(hooks, value.tickSettings_, externalOnly);
             tickEnabled = value.tickEnabled_;
         });
         record = FindActorRecord(object);
@@ -104,17 +107,18 @@ void World::RefreshTicks(ObjectHandle object) noexcept {
         }
 
         RefreshTickHandles(object, detail::TickKindActor, settings,
-                           record->enabledApplied && tickEnabled, record->ticks);
+                           TicksActive(*record, tickEnabled), record->ticks, externalOnly);
         return;
     }
 
     TickSettings settings;
     bool enabled = false;
+    uint8 externalOnly = 0;
     ObjectHandle owner;
     TickHandle handles[detail::TickHookCount];
     auto read = With<Component>(object, [&](Component& value) noexcept {
-        settings = value.tickSettings_;
-        enabled = value.enabledApplied_ && value.tickEnabled_;
+        settings = EffectiveTickSettings(value.externalHooks_, value.tickSettings_, externalOnly);
+        enabled = TicksActive(value);
         owner = value.owner_;
         for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
             handles[hook] = value.ticks_[hook];
@@ -128,7 +132,7 @@ void World::RefreshTicks(ObjectHandle object) noexcept {
         return;
     }
 
-    RefreshTickHandles(object, detail::TickKindComponent, settings, enabled, handles);
+    RefreshTickHandles(object, detail::TickKindComponent, settings, enabled, handles, externalOnly);
     auto stored = With<Component>(object, [&](Component& value) noexcept {
         for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
             value.ticks_[hook] = handles[hook];
@@ -140,8 +144,8 @@ void World::RefreshTicks(ObjectHandle object) noexcept {
 }
 
 void World::RefreshTickHandles(ObjectHandle object, uint8 kind, const TickSettings& settings,
-                               bool enabled,
-                               TickHandle (&handles)[detail::TickHookCount]) noexcept {
+                               bool enabled, TickHandle (&handles)[detail::TickHookCount],
+                               uint8 externalOnly) noexcept {
     for (uint8 hook = 0; hook < detail::TickHookCount; ++hook) {
         TickHandle& handle = handles[hook];
         if (handle.IsNull()) {
@@ -150,8 +154,9 @@ void World::RefreshTickHandles(ObjectHandle object, uint8 kind, const TickSettin
 
         auto current = ticks_.RegistrationOf(handle);
         // 꺼진 hook과 제자리에서 바꿀 수 없는 tickWhenPaused 변경은 풀고 아래에서 다시 등록한다.
+        const bool whenPaused = settings.tickWhenPaused && ((externalOnly >> hook) & 1) == 0;
         if (!current || !HookWanted(hook, settings) ||
-            current.Value().tickWhenPaused != settings.tickWhenPaused) {
+            current.Value().tickWhenPaused != whenPaused) {
             (void)ticks_.Unregister(handle);
             handle = {};
             continue;
@@ -178,17 +183,18 @@ void World::RefreshTickHandles(ObjectHandle object, uint8 kind, const TickSettin
         }
     }
 
-    RegisterTicks(object, kind, settings, enabled, handles);
+    RegisterTicks(object, kind, settings, enabled, handles, externalOnly);
 }
 
 void World::RegisterComponentTicks(ObjectHandle component) noexcept {
     TickSettings settings;
     bool enabled = false;
+    uint8 externalOnly = 0;
     ObjectHandle owner;
     TickHandle handles[detail::TickHookCount];
     auto read = With<Component>(component, [&](Component& value) noexcept {
-        settings = value.tickSettings_;
-        enabled = value.enabledApplied_ && value.tickEnabled_;
+        settings = EffectiveTickSettings(value.externalHooks_, value.tickSettings_, externalOnly);
+        enabled = TicksActive(value);
         owner = value.owner_;
         for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
             handles[hook] = value.ticks_[hook];
@@ -203,7 +209,7 @@ void World::RegisterComponentTicks(ObjectHandle component) noexcept {
 
     // 소유 Actor 뒤에 두는 자동 간선은 없다(UE에 Actor → Component 기본 의존이 없다 — 15.3절 ERD1).
     // Actor Tick이 먼저 등록되므로 같은 priority면 등록 순서로 Actor가 먼저다.
-    RegisterTicks(component, detail::TickKindComponent, settings, enabled, handles);
+    RegisterTicks(component, detail::TickKindComponent, settings, enabled, handles, externalOnly);
 
     auto stored = With<Component>(component, [&](Component& value) noexcept {
         for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
@@ -234,7 +240,20 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
             return;
         }
 
+        // 외부 통로 Tick은 C++ hook 뒤, Borrow 밖이다(EI3b1a). pause 중에는 없다.
+        const bool external =
+            (record->externalHooks & ExternalTickBit(target.hook)) != 0 && !context.paused;
+        const RuntimeExternalInstanceOps* ops = nullptr;
         auto called = With<Actor>(target.object, [&](Actor& actor) noexcept {
+            if (external) {
+                ops = ExternalLifecycleOf(actor, ExternalTickHookOf(target.hook));
+            }
+
+            // 통로만 원한 hook이면 C++ 가상 함수를 부르지 않는다.
+            if (!HookWanted(target.hook, actor.tickSettings_)) {
+                return;
+            }
+
             switch (target.hook) {
             case detail::TickHookFixed:
                 actor.OnFixedTick(context);
@@ -247,6 +266,19 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
                 break;
             }
         });
+        if (called && ops != nullptr) {
+            // C++ hook이 자기를 파괴·비활성화했으면 통로를 부르지 않는다.
+            const ActorRecord* after = FindActorRecord(target.object);
+            if (after != nullptr && after->state == ActorState::Playing && after->enabledApplied) {
+                ExternalLifecycleCall call = ExternalCall(ExternalTickHookOf(target.hook));
+                call.deltaSeconds = context.deltaSeconds;
+                call.paused = context.paused;
+                call.phase = static_cast<uint8>(context.phase);
+                call.frameIndex = context.frameIndex;
+                (void)RunExternalLifecycle(target.object, *ops, call);
+            }
+        }
+
         if (!called) {
             // Registry를 직접 조작해 우회 파괴된 Actor다. 레코드를 정리 대기로 돌린다(hook은 받지
             // 못한다).
@@ -261,12 +293,23 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
         return;
     }
 
+    const RuntimeExternalInstanceOps* ops = nullptr;
     auto called = With<Component>(target.object, [&](Component& component) noexcept {
         // 파괴 대기·비활성 Component와 소유 Actor가 활성 Playing이 아닌 경우는 건너뛴다.
         const ActorRecord* owner = FindActorRecord(component.owner_);
         if (component.state_ != ComponentState::Playing || !component.enabledApplied_ ||
             owner == nullptr || owner->state != ActorState::Playing || !owner->enabledApplied) {
             return false;
+        }
+
+        // 외부 통로 Tick은 C++ hook 뒤, Borrow 밖이다(EI3b1a). pause 중에는 없다.
+        if ((component.externalHooks_ & ExternalTickBit(target.hook)) != 0 && !context.paused) {
+            ops = ExternalLifecycleOf(component, ExternalTickHookOf(target.hook));
+        }
+
+        // 통로만 원한 hook이면 C++ 가상 함수를 부르지 않는다.
+        if (!HookWanted(target.hook, component.tickSettings_)) {
+            return true;
         }
 
         switch (target.hook) {
@@ -283,6 +326,23 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
 
         return true;
     });
+    if (called && called.Value() && ops != nullptr) {
+        // C++ hook이 자기(또는 소유 Actor)를 파괴·비활성화했으면 통로를 부르지 않는다.
+        auto live = With<Component>(target.object, [this](Component& component) noexcept {
+            const ActorRecord* owner = FindActorRecord(component.owner_);
+            return component.state_ == ComponentState::Playing && component.enabledApplied_ &&
+                   owner != nullptr && owner->state == ActorState::Playing && owner->enabledApplied;
+        });
+        if (live && live.Value()) {
+            ExternalLifecycleCall call = ExternalCall(ExternalTickHookOf(target.hook));
+            call.deltaSeconds = context.deltaSeconds;
+            call.paused = context.paused;
+            call.phase = static_cast<uint8>(context.phase);
+            call.frameIndex = context.frameIndex;
+            (void)RunExternalLifecycle(target.object, *ops, call);
+        }
+    }
+
     if (!called) {
         // 우회 파괴된 Component다. 등록을 해제하고 소유 Actor의 간선 정리를 예약한다(복구와 같은
         // 큐 — 한 번만 넣는다).
@@ -340,8 +400,8 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     frame.frameIndex = lastStep_.frameIndex;
     // 디버그 단일 스텝 프레임은 pause가 아닌 것처럼 실행한다(일반 게임플레이 Tick도 돈다).
     frame.paused = clock_.IsPaused() && !lastStep_.singleStep;
-    // 스크립트 입력 batch(15.4절 ERD102): 시작 처리 앞이라 여기서 Spawn한 Actor는 이번 시작 처리에서
-    // 시작한다.
+    // 스크립트 입력 batch(15.4절 ERD102): 시작 처리 앞이라 여기서 Spawn한 Actor는 이번 시작
+    // 처리에서 시작한다.
     if (auto input = RunEngineStage(EngineStage::ScriptInput, TickPhase::PrePhysics, frame);
         !input) {
         outcome = Move(input);

@@ -795,6 +795,7 @@ WorldStats World::Stats() const noexcept {
     stats.skippedTicks = skippedTicks_;
     stats.repairedBypasses = repairedBypasses_;
     stats.deferredDestroyFrames = deferredDestroyFrames_;
+    stats.externalLifecycleFailures = externalLifecycleFailures_;
     stats.externalBorrows = objects_.Stats().borrows;
     return stats;
 }

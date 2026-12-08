@@ -194,7 +194,8 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
     return Result<ObjectHandle>::Success(handle);
 }
 
-Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component) noexcept {
+Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
+                                     bool* externalFault) noexcept {
     // 1) 엔진 등록.
     auto needsRegister = With<Component>(component, [](Component& value) noexcept {
         return !value.registered_ && value.state_ == ComponentState::Constructed;
@@ -240,8 +241,11 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component)
         return Result<void>::Success();
     }
 
-    auto awoke =
-        With<Component>(component, [](Component& value) noexcept { return value.OnAwake(); });
+    // 외부 수명 통로 hook 비트를 C++ OnAwake 앞에 담는다(Actor와 같다 — EI3b1a).
+    auto awoke = With<Component>(component, [](Component& value) noexcept {
+        value.externalHooks_ = ExternalHooksOf(value);
+        return value.OnAwake();
+    });
     if (!awoke) {
         auto destroyed = DestroyComponent(component);
         (void)destroyed;
@@ -267,10 +271,56 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component)
         return Result<void>::Failure(initialized.Error());
     }
 
-    // 3) 소유 Actor가 활성이면 OnEnable, Playing이면 다음 프레임 시작에 OnStart.
+    // 외부 instance 수명 통로 Awake(C++ OnAwake 뒤 — ScriptRuntime 11장 14절 EI3b1a). Faulted면
+    // C++ OnAwake 실패와 같이 그 Component를 제거한다(C++ OnAwake는 끝났으므로 C++ OnDestroy만
+    // 받는다).
+    const RuntimeExternalInstanceOps* awakeOps = nullptr;
+    bool fresh = true;
+    auto hooks = With<Component>(component, [&](Component& value) noexcept {
+        awakeOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Awake);
+        fresh = !value.externalDecoded_;
+        return value.externalHooks_ != 0 && value.state_ != ComponentState::PendingDestroy;
+    });
+    if (hooks && hooks.Value()) {
+        ExternalLifecycleOutcome outcome = ExternalLifecycleOutcome::Done;
+        if (awakeOps != nullptr) {
+            ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Awake);
+            call.fresh = fresh;
+            call.spawning = true;
+            outcome = RunExternalLifecycle(component, *awakeOps, call);
+        }
+
+        if (outcome == ExternalLifecycleOutcome::Faulted) {
+            auto destroyed = DestroyComponent(component);
+            (void)destroyed;
+            if (externalFault != nullptr) {
+                *externalFault = true;
+            }
+
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        auto marked = With<Component>(component, [](Component& value) noexcept {
+            value.externalAwake_ = true;
+            return value.state_ != ComponentState::PendingDestroy && value.enabled_;
+        });
+        if (!marked) {
+            return Result<void>::Failure(marked.Error());
+        }
+
+        initialized = Result<bool>::Success(initialized.Value() && marked.Value());
+    }
+
+    // 3) 소유 Actor가 활성이면 OnEnable, Playing이면 다음 프레임 시작에 OnStart. 생성 중
+    //    Enable이므로 외부 통로 Faulted면 EnableComponent가 그 Component를 제거한다.
     const ActorRecord* owner = FindActorRecord(actor);
-    if (owner != nullptr && owner->enabledApplied && !owner->transitioning && initialized.Value()) {
-        EnableComponent(component, true);
+    if (owner != nullptr && owner->enabledApplied && !owner->transitioning && initialized.Value() &&
+        !EnableComponent(component, true, true)) {
+        if (externalFault != nullptr) {
+            *externalFault = true;
+        }
+
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
     owner = FindActorRecord(actor);
@@ -281,25 +331,29 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component)
     return Result<void>::Success();
 }
 
-void World::AdvanceComponents(ObjectHandle actor) noexcept {
+bool World::AdvanceComponents(ObjectHandle actor) noexcept {
     // hook이 Component를 추가하면 배열이 길어지므로 크기를 매번 다시 읽는다. null 원소는 건너뛴다.
     for (usize index = 0;; ++index) {
         const ActorRecord* record = FindActorRecord(actor);
         if (record == nullptr || record->state == ActorState::PendingDestroy) {
-            return;
+            return false;
         }
 
         const ComponentSlot slot = ComponentSlotAt(actor, index);
         if (index >= slot.count) {
-            return;
+            return false;
         }
 
         if (slot.component.IsNull()) {
             continue;
         }
 
-        auto advanced = AdvanceComponent(actor, slot.component);
+        bool externalFault = false;
+        auto advanced = AdvanceComponent(actor, slot.component, &externalFault);
         (void)advanced;
+        if (externalFault) {
+            return true;
+        }
     }
 }
 

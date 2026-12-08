@@ -128,7 +128,8 @@ Result<SharedPtr<Button>> PropertyGridPropertyRow::MakeIconButton(PropertyGrid& 
     }
 
     if (built) {
-        built = SetTextToolTip(*button.Value(), allocator, grid.SharedShaper(), toolTip);
+        built = SetTextToolTip(*button.Value(), allocator, grid.SharedShaper(),
+                               Text::FromValue(toolTip));
     }
 
     return built ? Result<SharedPtr<Button>>::Success(button.Value())
@@ -686,7 +687,7 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
         // 툴팁은 서술마다 다시 단다(글자는 Element가 복사한다 — 원본 글자 수명과 무관).
         if (grid_) {
             if (auto tip = SetTextToolTip(*nameElement_, grid_->GridAllocator(),
-                                          grid_->SharedShaper(), data.toolTip);
+                                          grid_->SharedShaper(), Text::FromValue(data.toolTip));
                 !tip) {
                 return tip;
             }
@@ -767,8 +768,8 @@ AccessibleState PropertyGridPropertyRow::GetAccessibleState() const noexcept {
     return hasChildren_ ? AccessibleState{.expanded = expanded_} : AccessibleState{};
 }
 
-StringView PropertyGridPropertyRow::DefaultAccessibleText() const noexcept {
-    return accessibleName_.View();
+Text PropertyGridPropertyRow::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(accessibleName_.View());
 }
 
 } // namespace rocks::ui

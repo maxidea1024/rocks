@@ -45,6 +45,19 @@ float2 LightGridNdcToView(float2 ndc, float depth) {
     return ndc * (depth * a + b) + (depth * c + d);
 }
 
+// 머리 수다(반사 capture가 있으면 셀 × 2 — Renderer 30.3절 RS7b3).
+uint LightGridVirtualCellCount() {
+    return LightGrid.counts.z * (LightGrid.counts.w > 0u ? 2u : 1u);
+}
+
+// 가상 셀 c가 덮는 항목 범위(culling 항목 번호 [first, first + count))다: c < 셀 수면 local 광원, 그
+// 밖은 반사 capture(local 뒤)다.
+void LightGridVirtualCellEntries(uint virtualCell, out uint first, out uint count) {
+    const bool captures = virtualCell >= LightGrid.counts.z;
+    first = captures ? LightGrid.counts.x : 0u;
+    count = captures ? LightGrid.counts.w : LightGrid.counts.x;
+}
+
 // 셀 view 공간 bounds다: 타일 ndc 네 모서리 × 가까운·먼 깊이의 view xy 범위, z는 단 깊이.
 LightGridCellBounds LightGridComputeCellBounds(uint3 coordinate) {
     const float2 tileMin = float2(coordinate.xy) * LightGrid.tile.xy + float2(-1.0, 1.0);

@@ -35,47 +35,62 @@ public:
     }
 
     // [0, MaxVoiceGain]다.
-    ROCKS_PROPERTY() float volume = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Sound", Min = 0, Max = 4) float volume = 1.0f;
     // [MinPitch, MaxPitch]다.
-    ROCKS_PROPERTY() float pitch = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Sound", Min = 0.4, Max = 2) float pitch = 1.0f;
     // 비었으면 2D다. 같은 에셋 Registry 안의 간선이다(값은 ObjectRegistry::SetReference로 바꾼다).
-    ROCKS_PROPERTY() ObjectRef<AttenuationSettings> attenuation;
+    ROCKS_PROPERTY(Edit, Category = "Sound", DisplayName = "Attenuation Settings")
+    ObjectRef<AttenuationSettings> attenuation;
     // 분류다(UE SoundClassObject — 3.43.1절). 비었으면 엔진 기본 분류나 분류 없음이다.
-    ROCKS_PROPERTY() ObjectRef<SoundCategory> category;
+    ROCKS_PROPERTY(Edit, Category = "Sound") ObjectRef<SoundCategory> category;
     // 켜면 2채널 원본의 볼륨이 ×0.5다(UE bApplyNormalizationToStereoSounds — 3.43.1절).
-    ROCKS_PROPERTY() bool normalizeStereo = false;
+    ROCKS_PROPERTY(Edit, Category = "Sound") bool normalizeStereo = false;
     // 재생 우선순위다([MinSoundPriority, MaxSoundPriority], UE Priority 기본 1). voice 상한을
     // 넘으면 들리는 크기 × 우선순위가 낮은 재생부터 voice를 잃는다(3.41.1절).
-    ROCKS_PROPERTY() float priority = DefaultSoundPriority;
+    ROCKS_PROPERTY(Edit, Category = "Voice Management", Min = 0, Max = 100)
+    float priority = DefaultSoundPriority;
     // 켜면 voice 배정에서 들리는 크기를 곱하지 않고 우선순위만 본다(UE
     // bBypassVolumeScaleForPriority).
-    ROCKS_PROPERTY() bool bypassVolumeScaleForPriority = false;
+    ROCKS_PROPERTY(Edit, Category = "Voice Management") bool bypassVolumeScaleForPriority = false;
     // loop 재생의 가상화 모드다(UE VirtualizationMode 기본 Restart — 3.41.3절).
-    ROCKS_PROPERTY() SoundVirtualizationMode virtualizationMode = SoundVirtualizationMode::Restart;
+    ROCKS_PROPERTY(Edit, Category = "Voice Management")
+    SoundVirtualizationMode virtualizationMode = SoundVirtualizationMode::Restart;
     // 동시 발음 그룹이다(UE ConcurrencySet — 최대 MaxConcurrencyGroups, 같은 에셋 Registry 안
     // 간선). overrideConcurrency면 이것 대신 concurrencyOverrides 하나를 이 사운드만의 그룹으로
     // 쓴다(UE bOverrideConcurrency·ConcurrencyOverrides). 둘 다 없으면 동시 발음 제한이
     // 없다(3.41.2절).
-    ROCKS_PROPERTY() ObjectRefArray<ConcurrencyGroup> concurrency;
-    ROCKS_PROPERTY() bool overrideConcurrency = false;
-    ROCKS_PROPERTY() SoundConcurrencySettings concurrencyOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Voice Management", DisplayName = "Concurrency Set",
+                   EnableIf = "!overrideConcurrency")
+    ObjectRefArray<ConcurrencyGroup> concurrency;
+    ROCKS_PROPERTY(Edit, Category = "Voice Management", InlineToggle)
+    bool overrideConcurrency = false;
+    ROCKS_PROPERTY(Edit, Category = "Voice Management", EnableIf = "overrideConcurrency")
+    SoundConcurrencySettings concurrencyOverrides;
     // 기본 출력 버스다(UE SoundSubmixObject — 3.45.7절). 비었으면 분류의 defaultBus, 엔진
     // BaseDefaultBus, Master 순이다. enableBaseBus를 끄면 기본 버스 send level이 0이다(UE
     // bEnableBaseSubmix).
-    ROCKS_PROPERTY() ObjectRef<MixBus> bus;
-    ROCKS_PROPERTY() bool enableBaseBus = true;
+    ROCKS_PROPERTY(Edit, Category = "Routing", DisplayName = "Base Bus", EnableIf = "enableBaseBus")
+    ObjectRef<MixBus> bus;
+    ROCKS_PROPERTY(Edit, Category = "Routing", InlineToggle) bool enableBaseBus = true;
     // 버스 send다(UE SoundSubmixSends·bEnableSubmixSends — 최대 MaxMixBusSends).
-    ROCKS_PROPERTY() StructRefArray<MixBusSend> busSends;
-    ROCKS_PROPERTY() bool enableBusSends = true;
+    ROCKS_PROPERTY(Edit, Category = "Routing", EnableIf = "enableBusSends")
+    StructRefArray<MixBusSend> busSends;
+    ROCKS_PROPERTY(Edit, Category = "Routing", InlineToggle) bool enableBusSends = true;
     // 볼륨·pitch·LPF·HPF 모듈레이션 대상과 routing이다(UE USoundWave::ModulationSettings — 3.53절).
-    ROCKS_PROPERTY() SoundModulationSettings modulation;
+    ROCKS_PROPERTY(Edit, Category = "Modulation") SoundModulationSettings modulation;
     // 신호 버스 send 세 지점이다(UE PreEffectBusSends·BusSends(post-effect)·PostAttenuationBusSends
     // — 3.54.2절, 합해서 최대 MaxSoundSignalBusSends 값). enableSignalBusSends를 끄면 level이
     // 0이다(UE bEnableBusSends).
-    ROCKS_PROPERTY() StructRefArray<SignalBusSend> preEffectSignalBusSends;
-    ROCKS_PROPERTY() StructRefArray<SignalBusSend> signalBusSends;
-    ROCKS_PROPERTY() StructRefArray<SignalBusSend> postAttenuationSignalBusSends;
-    ROCKS_PROPERTY() bool enableSignalBusSends = true;
+    ROCKS_PROPERTY(Edit, Category = "Routing", DisplayName = "Pre-Effect Signal Bus Sends",
+                   EnableIf = "enableSignalBusSends")
+    StructRefArray<SignalBusSend> preEffectSignalBusSends;
+    ROCKS_PROPERTY(Edit, Category = "Routing", DisplayName = "Post-Effect Signal Bus Sends",
+                   EnableIf = "enableSignalBusSends")
+    StructRefArray<SignalBusSend> signalBusSends;
+    ROCKS_PROPERTY(Edit, Category = "Routing", DisplayName = "Post-Attenuation Signal Bus Sends",
+                   EnableIf = "enableSignalBusSends")
+    StructRefArray<SignalBusSend> postAttenuationSignalBusSends;
+    ROCKS_PROPERTY(Edit, Category = "Routing", InlineToggle) bool enableSignalBusSends = true;
 
     // 재생 스냅숏을 만든다(3.35.3절): 파생 클래스의 PCM·loop와 이 클래스의 volume·pitch, 감쇠
     // 참조·동시 발음 그룹이 가리키는 값을 복사한다. registry·access는 이 객체와 감쇠·그룹 객체를

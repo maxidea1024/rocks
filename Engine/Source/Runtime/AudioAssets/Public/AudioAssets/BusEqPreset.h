@@ -17,7 +17,7 @@ public:
     }
 
     // EQ 밴드다(UE EQBands — 켠 밴드만 건다, audio::MaxEqBands 이하).
-    ROCKS_PROPERTY() Array<BusEqBand> bands;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect|Preset") Array<BusEqBand> bands;
 
     Result<void> MakeEffectValue(BusEffectValue& out, ObjectRegistry& registry,
                                  const ObjectAccessContext& access) const noexcept override;

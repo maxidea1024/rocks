@@ -170,6 +170,10 @@ public:
     // ref가 가리키는 현재 파일 entry의 id다(메모리에만 있으면 0 — 진단용). 오류: 없는 id NotFound.
     Result<uint32> FileBulkId(const BulkDataRef& ref) const noexcept;
 
+    // 아직 읽지 않은 파일 entry 수다(Detach가 읽을 것 — 파일이 사라지거나 바뀐 패키지의 저장 판정,
+    // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.6절). 연결이 없으면 0이다.
+    usize UnloadedCount() const noexcept;
+
     // 파일에 이어져 있는지다(Detach 뒤 거짓).
     bool IsAttached() const noexcept {
         return !path_.IsEmpty();

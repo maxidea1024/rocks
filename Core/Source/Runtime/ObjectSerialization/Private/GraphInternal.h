@@ -318,6 +318,8 @@ struct Envelope {
 
     uint32 flags = 0;
     uint32 externalCount = 0;
+    // 삭제 건너뛰기(skipNodes)로 removed 표지한 노드가 있다(노드 요약의 삭제 참조 집계 여부).
+    bool anyRemoved = false;
     Array<LoadNode> nodes;
 };
 

@@ -172,6 +172,21 @@ public:
     // 모든 기록과 장벽을 비운다(15.7절). 열린 Transaction이 있거나 적용 중·통지 발행 중이면 Busy.
     Result<void> Reset() noexcept;
 
+    // selection(닫는 문서의 선택 집합)을 가리키는 선택 단계를 모든 기록(닫힌 것·redo 목록·열린
+    // Transaction·열린 동안 떼어 둔 것)에서 뗀다(Docs/Design/RocksStrata/19-EditDocuments.ko.md
+    // 19.5절 문서 닫기 2). 열린 Transaction이 없으면 그 결과 효과 있는 단계가 하나도 없는 닫힌
+    // Transaction을 목록에서 빼고(장벽은 15.7절 버리기처럼 보정한다) HistoryChanged를 알린다. 열려
+    // 있으면 떼기만 한다(열린 동안 떼어 둔 목록·장벽과 섞이지 않게 — 빈 기록은 남는다). 오류: 적용
+    // 중·통지 발행 중·추적기 콜백 안 Busy(아무것도 바꾸지 않는다).
+    //
+    // 사용 예(문서 소멸 전):
+    //   if (auto detached = history.DetachSelection(document.Selection()); !detached) { ... }
+    Result<void> DetachSelection(const SelectionSet& selection) noexcept;
+
+    // 지금 기록부가 쉬는지다(19.5절 저장·닫기 앞검사): 열린 Transaction, 적용 중(기록부·Registry
+    // undo), 통지 발행 중, 추적기 콜백 안이면 Busy다.
+    Result<void> CheckIdle() const noexcept;
+
     // undo 장벽이다(에셋 편집기를 연 동안 — 장벽 시점보다 앞으로는 undo하지 않는다, 중첩). 오류:
     // 적용 중·열린 Transaction이 있으면 Busy(닫힐 때 되살리는 장벽과 섞이지 않게), 할당 실패
     // OutOfMemory, 장벽 없는 Pop InvalidArgument.
@@ -415,6 +430,16 @@ private:
     // 확정 기록 0건으로 버리는 Transaction의 패키지 dirty를 기록 때로 되돌린다(19.3절 빈
     // Transaction — 저장 수가 같고 기록 실패가 없을 때만).
     void RestorePackagesOnDiscard(const Transaction& transaction) noexcept;
+    // 단계가 있고 그 모두가 효과 없는 Transaction인지다(뗀 선택 단계·대상 없는 값 단계 — 19.5절).
+    static bool HasNoEffect(const Transaction& transaction) noexcept;
+    // 적용된 transactions_[at]을 빼기 전에 그 패키지 기록을 뒤의 적용된 Transaction 중 같은
+    // 패키지를 기록한 첫 것에 넘긴다(그 기록의 wasDirty·saves를 앞 것으로 — 둘을 차례로 undo한 것과
+    // 같게). 넘길 곳이 없으면 dirty를 그대로 둔다(사이의 기록 밖 변경을 모르므로 보수적으로).
+    void HandOverPackages(usize at) noexcept;
+    // 깊이 0에서 효과 없는 닫힌 Transaction을 뒤에서부터 뺀다(DetachSelection, 그리고 End·Cancel이
+    // 깊이 0으로 돌아온 모든 경로 — 열린 동안 뗀 기록을 남기지 않는다)(적용된 것은 HandOverPackages
+    // 뒤 장벽을 내리고, redo 목록의 것은 redo 수를 줄인다). 뺀 수를 낸다(통지는 부른 쪽이 한다).
+    usize DropNoEffect() noexcept;
     TransactionAvailability Availability(bool undo) const noexcept;
 
     Allocator& allocator_;

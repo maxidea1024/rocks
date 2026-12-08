@@ -28,11 +28,20 @@ bool Near(float actual, float expected) noexcept {
     return math::Abs(actual - expected) <= Tolerance;
 }
 
+// Started 호출 기록이다(3.57.44절 f7e — 횟수, 마지막 인자, 그때 생성 누계).
+struct StartRecord {
+    uint32 count = 0;
+    uint64 mixFrame = 0;
+    uint64 sourceFrame = 0;
+    uint64 generatedAtStart = 0;
+};
+
 // frame 번호 × RampStep을 내고 endFrame(없으면 무한)에서 끝나는 mono 생성기다.
 class RampGenerator final : public AudioGenerator {
 public:
-    explicit RampGenerator(uint64 end, uint32* resets = nullptr) noexcept
-        : end_(end), resets_(resets) {
+    explicit RampGenerator(uint64 end, uint32* resets = nullptr,
+                           StartRecord* starts = nullptr) noexcept
+        : end_(end), resets_(resets), starts_(starts) {
     }
 
     uint32 Channels() const noexcept override {
@@ -67,11 +76,21 @@ public:
         }
     }
 
+    void Started(uint64 mixFrame, uint64 sourceFrame) noexcept override {
+        if (starts_ != nullptr) {
+            ++starts_->count;
+            starts_->mixFrame = mixFrame;
+            starts_->sourceFrame = sourceFrame;
+            starts_->generatedAtStart = generated_;
+        }
+    }
+
 private:
     uint64 end_ = NoGeneratorEndFrame;
     uint64 generated_ = 0;
     uint64 known_ = NoGeneratorEndFrame;
     uint32* resets_ = nullptr;
+    StartRecord* starts_ = nullptr;
 };
 
 OfflineAudioRender MakeRig(Allocator& allocator) noexcept {
@@ -90,8 +109,8 @@ OfflineAudioRender MakeRig(Allocator& allocator) noexcept {
 }
 
 AudioClipId RegisterRamp(AudioMixer& mixer, uint64 end, Allocator& allocator,
-                         uint32* resets = nullptr) noexcept {
-    auto made = UniquePtr<RampGenerator>::TryMake(allocator, end, resets);
+                         uint32* resets = nullptr, StartRecord* starts = nullptr) noexcept {
+    auto made = UniquePtr<RampGenerator>::TryMake(allocator, end, resets, starts);
     if (!made) {
         platform::Fatal("Generator test generator was not allocated");
     }
@@ -222,6 +241,38 @@ TEST(Audio_GeneratorOutputAndEnd) {
     REQUIRE(Finished(mixer, terminal));
     CHECK(terminal.reason == AudioVoiceEndReason::NaturalEnd);
     CHECK(terminal.endMixFrame == start + End / 2);
+    REQUIRE(mixer.ReleaseVoice(second));
+}
+
+// voice 시작 알림(3.57.44절 f7e): 첫 재생은 그 블록의 믹스 frame·생성 frame 0으로, 다시 재생은
+// Reset 뒤(생성 누계 0) 새 시작 frame으로 Started를 한 번씩 받는다.
+TEST(Audio_GeneratorStartedFrame) {
+    SystemAllocator allocator;
+    constexpr uint64 End = 600;
+    StartRecord starts;
+    OfflineAudioRender rig = MakeRig(allocator);
+    AudioMixer& mixer = rig.Mixer();
+    const AudioClipId clip = RegisterRamp(mixer, End, allocator, nullptr, &starts);
+    (void)RenderLeft(rig, 2, allocator);
+    CHECK(starts.count == 0);
+    const uint64 firstStart = mixer.CompletedMixFrame();
+    const AudioVoiceHandle first = Play(rig, clip);
+    (void)RenderLeft(rig, 4, allocator);
+    CHECK(starts.count == 1);
+    CHECK(starts.mixFrame == firstStart);
+    CHECK(starts.sourceFrame == 0);
+    CHECK(starts.generatedAtStart == 0);
+    AudioVoiceTerminal terminal;
+    REQUIRE(Finished(mixer, terminal));
+    REQUIRE(mixer.ReleaseVoice(first));
+
+    const uint64 secondStart = mixer.CompletedMixFrame();
+    const AudioVoiceHandle second = Play(rig, clip);
+    (void)RenderLeft(rig, 4, allocator);
+    CHECK(starts.count == 2);
+    CHECK(starts.mixFrame == secondStart);
+    CHECK(starts.generatedAtStart == 0);
+    REQUIRE(Finished(mixer, terminal));
     REQUIRE(mixer.ReleaseVoice(second));
 }
 

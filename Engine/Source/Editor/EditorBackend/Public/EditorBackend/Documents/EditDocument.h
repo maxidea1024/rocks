@@ -63,7 +63,9 @@ public:
         return revision_;
     }
 
-    bool IsReadOnly() const noexcept {
+    // 읽기 전용인지다(SetReadOnly 값 — 파생 문서가 원본 상태를 더할 수 있다: 에셋 문서는 패키지의
+    // 읽기 전용을 매번 본다).
+    virtual bool IsReadOnly() const noexcept {
         return readOnly_;
     }
 
@@ -118,6 +120,11 @@ public:
     // 이 문서에 걸린 끝나지 않은 명령 끌기 수를 바꾼다(EditCommands만 부른다). 끌기가 남은 채
     // 문서를 부수면 Fatal이다(끌기가 문서의 기록부·Registry를 쥔다 — 먼저 Commit·Cancel한다).
     void AdjustOpenDrags(int32 delta) noexcept;
+
+    // 이 문서에 걸린 끝나지 않은 명령 끌기 수다(저장·닫기 앞검사 — 19장 19.5절).
+    uint32 OpenDrags() const noexcept {
+        return openDrags_;
+    }
 
     // 문서 고유 편집 검증이다(18.6절 7단계 — 명령의 다른 검증을 모두 통과한 뒤, 쓰기 전). 실패하면
     // 명령이 DocumentRule로 거부하고 그 오류를 결과에 싣는다. value는 사용자 출처면 범위로 자른

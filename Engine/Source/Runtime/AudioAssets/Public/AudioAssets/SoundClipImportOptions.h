@@ -25,12 +25,15 @@ ROCKS_STRUCT()
 struct SoundClipImportOptions {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() SoundImportChannelHandling channelHandling = SoundImportChannelHandling::Keep;
+    ROCKS_PROPERTY(Edit, Category = "Import")
+    SoundImportChannelHandling channelHandling = SoundImportChannelHandling::Keep;
     // 파일 `smpl` loop·`cue `를 쓸지다.
-    ROCKS_PROPERTY() bool loopFromFile = true;
+    ROCKS_PROPERTY(Edit, Category = "Import") bool loopFromFile = true;
     // 모든 채널 공통 peak를 normalizePeakDb([MinNormalizePeakDb, MaxNormalizePeakDb])로 맞춘다.
-    ROCKS_PROPERTY() bool normalize = false;
-    ROCKS_PROPERTY() float normalizePeakDb = -1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Import") bool normalize = false;
+    ROCKS_PROPERTY(Edit, Category = "Import", DisplayName = "Normalize Peak (dB)", Min = -96,
+                   Max = 0, EnableIf = "normalize")
+    float normalizePeakDb = -1.0f;
 };
 
 } // namespace rocks

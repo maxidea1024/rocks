@@ -17,10 +17,11 @@ ROCKS_STRUCT()
 struct SoundCategoryPassiveMix {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() ObjectRef<MixSnapshot> mix;
+    ROCKS_PROPERTY(Edit, Category = "Passive Mix") ObjectRef<MixSnapshot> mix;
     // ≥ 0이고 min ≤ max다.
-    ROCKS_PROPERTY() float minVolumeThreshold = 0.0f;
-    ROCKS_PROPERTY() float maxVolumeThreshold = DefaultPassiveMaxVolumeThreshold;
+    ROCKS_PROPERTY(Edit, Category = "Passive Mix", Min = 0) float minVolumeThreshold = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Passive Mix", Min = 0)
+    float maxVolumeThreshold = DefaultPassiveMaxVolumeThreshold;
 };
 
 } // namespace rocks

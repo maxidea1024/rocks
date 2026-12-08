@@ -15,6 +15,8 @@ struct ScriptStructRecord;
 struct ScriptClassOps;
 } // namespace detail
 
+struct ScriptLifecycleEntry;
+
 // Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·4절 EI2b·10절 EI2d2): host
 // (ScriptHost), 링크한 모듈들, VM session, 등록한 Sparks 클래스 타입을 가진다. ObjectRegistry
 // 하나에 묶이고 Registry 소유 스레드에서만 쓴다. 편집기 World와 Tryout World는 이 묶음을 공유하지
@@ -105,19 +107,114 @@ public:
     // 진입이 끝날 때마다 부른다).
     void FlushFieldWrites() noexcept;
 
+    // ---- 엔진 수명 통로(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1b) ----
+    //
+    // RegisterClasses가 Sparks 클래스의 수명 칸(RuntimeExternalInstanceOps lifecycle)을 채우고,
+    // 엔진 수명 dispatch(World)가 그 칸으로 Awake·Enable·Start·Tick 계열·Disable·Destroy hook을
+    // 부른다. 아래 진입은 World 단계 자리(EI3a — ScriptWorld가 부른다)의 몫이다. 모두 소유
+    // 스레드에서 VM 실행 밖에서 부른다 — VM 실행 중(native 호출 안)이면 WrongContext다.
+    //
+    // 사용 예(ScriptWorld — 한 프레임):
+    //   runtime.SetStartObserver(&OnStartDone, &world);   // 정지했던 Start가 끝나면 알림
+    //   (void)runtime.RunWantedStarts(paused);              // ScriptInput — 미룬 Start
+    //   (void)runtime.Advance(gameDelta, uiDelta, paused);  // 정지 실행 재개 단계
+    //   runtime.SettleStarts();                             // 재개로 끝난 Start를 알린다
+
+    // 호스트 프레임의 경계를 연다(VM BeginFrame — World 프레임의 첫 스크립트 단계 ScriptInput
+    // 첫머리): 그 프레임의 재개 단계 앞에서 등록한 NextTick 대기는 다음 프레임 재개 단계에서
+    // 풀린다(SL 6.1절). 실패: VM 실행 중 WrongContext, 닫힌 session InvalidArgument.
+    Result<void> BeginFrame() noexcept;
+
+    // 스크립트 단계를 연다(VM OpenPhase — 단계당 전달 수, 이월 항목 전달). 수명 통로가 연 단계 키를
+    // 지운다(뒤의 Tick·LateTick 진입이 단계를 다시 연다). 실패는 VM OpenPhase와 같고, VM 실행
+    // 중이면 WrongContext다.
+    Result<void> OpenStage() noexcept;
+
+    // 정지 실행 재개 단계다(VM Advance — 같은 인자). 단계 키는 OpenStage와 같이 지운다.
+    Result<void> Advance(double gameDelta, double uiDelta, bool paused = false) noexcept;
+
+    // 고정 step 재개 단계다(VM FixedStep — FixedTick 진입은 이 단계에 속한다). 단계 키는
+    // OpenStage와 같이 지운다.
+    Result<void> FixedStep() noexcept;
+
+    // 미룬 Start(pause 중 Start 진입, 정지 중 비활성화)를 돌린다: paused가 아니면 Start를 원하고
+    // 활성인 instance마다 Start hook을 처음부터 부른다. 단계를 열지 않는다(바깥 단계 —
+    // ScriptInput). 실패: VM 실행 중 WrongContext, VM 오류는 그 오류(남은 instance는 다음 호출이
+    // 잇는다).
+    Result<void> RunWantedStarts(bool paused) noexcept;
+
+    // 재개로 정지 실행이 모두 끝난 Start를 끝난 것으로 두고 관찰자에 알린다(VM 재개 진입 뒤에
+    // 부른다). VM 실행 중이면 할 일이 없다.
+    void SettleStarts() noexcept;
+
+    // 엔진이 보류 중인(통로가 Pending을 돌려준) Start가 끝났을 때 불릴 콜백이다(끝남·fault
+    // 격리·다시 돌린 Start의 즉시 끝). 바깥 진입이 끝날 때 VM 실행 밖에서 handle마다 한 번 부른다 —
+    // World가 CompleteExternalStart로 보류를 푼다. user는 콜백의 문맥이다(observer가 null이면
+    // 알리지 않는다).
+    using StartObserver = void (*)(void* user, ObjectHandle handle) noexcept;
+    void SetStartObserver(StartObserver observer, void* user) noexcept {
+        startObserver_ = observer;
+        startObserverUser_ = user;
+    }
+
+    // 수명 진입 안인지다: VM 실행 중이거나 바깥 진입(자리 콜백·통로 진입과 그 끝의 통지·관찰자)이
+    // 아직 끝나지 않았다. 그 안에서는 모듈 더하기·클래스 등록을 하지 않는다(ScriptWorld가 거부한다
+    // — 등록이 공유 실행 문맥을 쓴다).
+    bool InEntry() const noexcept {
+        return lifecycleDepth_ != 0 || session_.Running();
+    }
+
+    // 수명 통로가 연 스크립트 단계 수다(진단 — 같은 프레임·phase·hook 종류의 진입은 한 단계다).
+    uint64 LifecycleStagesOpened() const noexcept {
+        return stagesOpened_;
+    }
+
 private:
     friend struct detail::ScriptClassOps;
+    friend struct ScriptLifecycleEntry;
 
     // 붙은 instance의 host 상태다(VM Ref 값으로 찾는다): 클래스 기록, 바뀐 필드(attach 때 그 클래스
     // 사슬의 필드 수만큼 잡는다 — hook은 할당하지 않는다), 대기열에 있는지.
+    // Start 상태(14절 EI3b1b): 없음 → Wanted(돌려야 함) → Running(Start의 정지 실행이 남음) → Done.
+    enum class StartState : uint8 {
+        None,
+        Wanted,
+        Running,
+        Done
+    };
+
     struct InstanceState {
         explicit InstanceState(Allocator& allocator) noexcept : dirty(allocator) {
         }
 
         detail::ScriptClassRecord* record = nullptr;
+        ObjectHandle object;
         Array<Guid> dirty;
         bool queued = false;
+        // 수명 통로(14절 EI3b1b): Start 상태, 엔진이 Start를 보류 중인지(Pending을 받았다), 통로
+        // Enable이 끝났고 Disable 전인지, Start 작업 목록 자리(없으면 NoStartSlot).
+        StartState start = StartState::None;
+        bool startHeld = false;
+        bool enabled = false;
+        uint32 startSlot = NoStartSlot;
     };
+
+    static constexpr uint32 NoStartSlot = ~uint32{0};
+
+    // 수명 통로(ScriptRuntimeLifecycle.cpp — 등록이 lifecycle 칸에 싣는다).
+    Result<ExternalLifecycleOutcome> RunLifecycle(ObjectHandle handle,
+                                                  const ExternalLifecycleCall& call) noexcept;
+    // Start hook을 처음부터 돌리고 Start 상태를 정한다(끝났고 엔진이 보류 중이면 관찰자 대기열).
+    Result<void> RunStart(uint64 vm, uint32 instance, InstanceState& state) noexcept;
+    // Start 상태를 바꾸고 작업 목록(Wanted·Running만)을 맞춘다.
+    void SetStart(uint64 vm, InstanceState& state, StartState next) noexcept;
+    // 수명 통로가 연 단계 키와 다르면 단계를 연다(Start·Tick·LateTick 진입).
+    Result<void> OpenLifecycleStage(const ExternalLifecycleCall& call) noexcept;
+    // instance의 host 상태(대기열·작업 목록·관찰자 대기열)를 지우고 VM instance를
+    // 뗀다(Destroy·spawn 실패·release).
+    void ForgetInstance(uint64 vm) noexcept;
+    // 바깥 진입 끝: 필드 통지(FlushFieldWrites) 뒤 관찰자 대기열을 비운다.
+    void EndLifecycleEntry() noexcept;
 
     static void OnScriptFieldWritten(void* context, uint64 handle, Guid fieldId) noexcept;
     // 레코드 대조(SR-D13 — 11절): handle의 스크립트 필드가 레코드와 다른지(필드 원인 로그)와,
@@ -143,8 +240,29 @@ private:
     // 클래스 뒤·enum 앞 역순).
     Array<UniquePtr<detail::ScriptStructRecord>> structs_;
     HashMap<uint64, InstanceState> instances_;
-    // 바뀐 필드가 있는 instance(VM Ref 값 — attach가 자리를 잡는다).
+    // 바뀐 필드가 있는 instance(VM Ref 값 — attach가 자리를 잡는다), Flush가 꺼낸 묶음, 통지 중인
+    // 한 instance의 필드 목록(Flush가 instance 목록과 바꿔 쓴다), Flush 중인지.
     Array<uint64> dirty_;
+    Array<uint64> flushing_;
+    Array<Guid> notifying_;
+    bool flushingWrites_ = false;
+    // Flush·바깥 진입 끝의 반복 상한(통지가 쓰기를 계속 낳는 순환 — 남은 것은 다음 Flush로).
+    static constexpr uint32 MaxFlushRounds = 64;
+    // 수명 통로(14절 EI3b1b): Start가 Wanted·Running인 instance(VM Ref 값 — 1M+ 객체를 훑지
+    // 않는다), 관찰자에 알릴 객체, 관찰자, 진입 깊이, 연 단계 키·수.
+    Array<uint64> starts_;
+    Array<ObjectHandle> startsDone_;
+    StartObserver startObserver_ = nullptr;
+    void* startObserverUser_ = nullptr;
+    uint32 lifecycleDepth_ = 0;
+    struct StageKey {
+        uint64 frameIndex = 0;
+        uint8 phase = 0;
+        uint8 hook = 0;
+        bool open = false;
+    };
+    StageKey stage_;
+    uint64 stagesOpened_ = 0;
     // 마지막 멤버라 먼저 소멸한다(모듈·host보다 먼저 — instance가 모듈을 가리킨다).
     sparks::VmSession session_;
 };

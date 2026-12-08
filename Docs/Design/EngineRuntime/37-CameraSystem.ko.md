@@ -17,9 +17,10 @@ UE 기준은 5.8.4다. 경로 약어: `PCM` = `Engine/Source/Runtime/Engine/Priv
 | CR29a | `CameraDirector` 핵심: view target 전환 blend, camera modifier, 시점 입력·시점 제한, 화면 fade, camera cut, 직전 프레임 view | 20.6절 |
 | CR29b | camera shake: shake 패턴(Wave oscillator·Perlin noise·Composite), shake 인스턴스(blend in/out·재생 공간·배율), shake modifier, `StartCameraShake`·`StopCameraShake`·월드 위치 shake(거리 감쇠) | CR29a |
 | CR29c | 시네마틱 렌즈 데이터: 필름백·렌즈·초점 설정, 센서와 초점 거리에서 시야각, view의 DOF 값(그리기는 렌더러 A24) | CR29a |
-| CM15 | `CameraShakeSourceComponent`(CR29b 위)·`CinematicCameraComponent`(CR29c 위) | CR29b·CR29c |
+| CM15a | `CameraShakeSourceComponent`(CR29b 위 — 원천 거리 감쇠·원천별 정지, 37.12절) | CR29b |
+| CM15b | `CinematicCameraComponent`(CR29c 위 — 37.11.4절 계약) | CR29c |
 
-CR29b 상세는 37.8절이다. CR29c 상세는 단계 시작 때 이 장에 더한다(37.8.10 개요).
+CR29b 상세는 37.8절, CR29c 상세는 37.11절, CM15a는 37.12절, CM15b는 37.13절이다.
 
 ### 37.2 view 결과(`CameraView`)와 기본값
 
@@ -163,6 +164,18 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 20. shake 갱신 중 시작·즉시 정지가 정해져 있다: 새 shake는 다음 프레임부터 갱신되고 즉시 정지한 것은 갱신 뒤 정리된다. 사용자 패턴 Start·Stop·Teardown 안 재진입도 같다 — 즉시 정지한 것은 가장 바깥 호출이 끝날 때 정리되고, 그 안에서 shake modifier를 지우면 파괴는 실행 중인 호출이 끝난 뒤다(`CameraModifier::IsInUse` — Director API 호출 끝이나 다음 갱신 정리 때, shake modifier를 직접 불러도 같다). UE는 범위 순회 중 배열을 바꿔 정하지 않는다.
 21. 사용자 패턴(`StartCameraShakePattern`)은 single instance를 보지 않는다. UE는 single instance 클래스를 사용자 초기화로 시작하면 재생 중인 것을 즉시 멈추고 새로 만든다(사용자 패턴에 종류가 없다).
 22. 분할 화면 배율(UE `SplitScreenShakeScale` 0.5)은 없다 — 분할 화면이 생길 때 더한다.
+23. 렌즈 값은 double이다(UE float). 센서 종횡비는 저장하지 않고 계산한다(UE `SensorAspectRatio`는 저장된 파생 값 — `RecalcSensorAspectRatio`).
+24. 렌즈 계산에 overscan(UE `Overscan`·`AsymmetricOverscan`·`bCropOverscan`)이 없다 — `CameraComponent`에 overscan이 생길 때 더한다(지금은 배율 1과 같다).
+25. mm → cm는 0.1 고정이다(Rocks 단위는 cm 고정 — UE는 WorldSettings `WorldToMeters`로 바꿀 수 있다). 프리셋에 표시 이름(UE `FNamedFilmbackPreset::DisplayName`)이 없다 — 편집기 프리셋 고르기(Strata)가 생길 때 `Text`로 더한다. 추적 초점 대상은 같은 World의 `WeakObjectRef<Actor>`다(UE `TSoftObjectPtr`). 초점 디버그 그리기(초점 면·추적 점)는 디버그 그리기 때다.
+26. 전환 blend는 렌즈 값을 섞지 않는다(나가는 쪽 값 — 2항 후처리 blend와 함께 더한다). 렌즈 값의 후처리 가중치(UE Manual·Tracking 분기의 `PostProcessBlendWeight` — `CCC:720`)도 그때 더한다(지금은 늘 1). UE는 렌즈 값이 후처리 설정이라 캐시된 후처리 blend 목록으로 섞인다(`PCM:954`).
+27. 초점 보간 재설정의 처음 값은 참이다(생성·로드 모두 첫 view에서 바로 맞춘다). UE는 실행 중 생성한 카메라만 0에서 보간해 끌려온다.
+28. shake 원천에 single instance 정의를 넣어도 거부하지 않는다(재시작이 원천을 옮긴다 — UE 실행 중과 같다). UE 편집기는 넣는 순간 되돌린다(`PostEditChangeProperty`) — 편집 검사는 Strata 편집 메타 때.
+29. shake 원천의 정의는 Component 안 값이다(종류 = 그 Component 필드 주소 — ERD102). UE는 shake 클래스라 원천 둘이 같은 클래스면 같은 종류다. 에셋 형식이 생기면 에셋 참조로 바꾼다.
+30. 원천을 잃은 shake(원천이 사라졌거나 다른 종류)는 그 프레임에 갱신하지 않고 Stop 없이 정리된다(Teardown만). UE는 원천이 무효인 프레임에 감쇠 없이 한 번 더 갱신한 뒤 삭제 단계에서 지운다(`CMS:96–101·129` — 마지막 한 프레임이 전체 세기다). 원천 Component가 정리될 때는 그 전에 즉시 정지가 간다(UE `EndPlay`).
+31. 시네마틱 카메라의 생성 값은 코드 기본값(UE `BaseEngine.ini` 기본 프리셋 값 — 16:9 Digital Film·Universal Zoom·No Crop·35 mm·f/2.8)이다. 프로젝트가 기본 프리셋 이름을 바꿔도 생성자에는 걸리지 않는다(Component 생성자는 설정을 읽을 수 없다 — 읽은 값이 저장 값을 덮지 않게) — `ApplyDefaultPresets()`를 부르는 쪽(편집기 배치·스폰 코드)이 건다. UE는 생성자가 `UCineCameraSettings`를 읽는다.
+32. 시네마틱 카메라의 렌즈 시야각·종횡비는 view에만 쓰고 저장된 `fieldOfView`·`aspectRatio`는 그대로다(`fieldOfView` 속성 범위 [5, 170] 밖 값이 생긴다 — 1000 mm면 약 1.4도). 렌즈 값은 `HorizontalFieldOfView()`·`LensAspectRatio()`로 읽는다. UE `RecalcDerivedData`는 둘 다 저장 필드에 넣는다(`CCC:537–539`).
+33. 시네마틱 카메라의 `SetFieldOfView` 재정의는 (0, 180)을 받아 `FocalLengthForFieldOfView`로 초점 거리를 바꾸고 바로 렌즈 범위로 자른다(다른 setter와 같다). UE 재정의(`CCC:258–273`)는 자르지 않아 다음 view에서야 잘린다.
+34. 시네마틱 카메라 setter·프리셋 걸기·`SetCustomNearClippingPlane`은 잘못된 값을 InvalidArgument로 거부하고, `GetCameraView`는 속성으로 들어온 잘못된 값이면 Error 로그와 함께 기본 view만 낸다. UE는 검사 없이 받는다(`CCC:645–679`).
 
 ### 37.8 camera shake(CR29b)
 
@@ -222,7 +235,7 @@ UE `UCameraShakeBase`(`CSB` = `Engine/Source/Runtime/Engine/Private/Camera/Camer
 
 #### 37.8.8 뒤 단계
 
-- shake 원천(`CameraShakeSourceComponent` — 거리 감쇠 `GetAttenuationFactor`, 원천별 정지)은 CM15에서 활성 항목에 원천 handle을 더한다(UE `FActiveCameraShakeInfo::ShakeSource`).
+- shake 원천은 CM15a(37.12절)다.
 - shake 결과의 후처리 값(UE `PostProcessSettings`·`PostProcessBlendWeight`)은 view 후처리가 들어올 때(37.7절 2항).
 - 시퀀스 shake(UE `UCameraAnimationCameraShakePattern`·`USequenceCameraShakePattern` — Sequencer)와 옛 Matinee shake(`UMatineeCameraShake`·`ULegacyCameraShake`)는 Sequencer 도입 때. 디버그 그래프(`r.CameraShakeDebug`)는 디버그 그리기 때.
 - shake 정의 에셋 형식은 정의 struct를 에셋으로 감쌀 때 정하고, 그때 종류 비교를 에셋 참조로 바꾼다(ERD102). 그 전에는 정의가 먼저 사라지고 같은 주소에 다른 정의가 생기면 옛 shake가 새 정의의 종류로 비교된다(계약 위반 — 알아챌 수단이 없다).
@@ -230,10 +243,6 @@ UE `UCameraShakeBase`(`CSB` = `Engine/Source/Runtime/Engine/Private/Camera/Camer
 #### 37.8.9 시험
 
 37.10절 CR29b 항목.
-
-#### 37.8.10 CR29c 개요
-
-- **CR29c 렌즈 데이터**(UE `UCineCameraComponent`·`UCineCameraSettings`): 필름백(센서 폭·높이), 렌즈(초점 거리·조리개 한계·최소 초점), 초점(수동·추적·없음, 초점 거리), 시야각 = `2·atan(센서 폭 / (2·초점 거리))`, view에 초점 거리·조리개·초점 거리 값을 더한다(DOF 그리기는 A24).
 
 ### 37.9 결정
 
@@ -243,6 +252,7 @@ UE `UCameraShakeBase`(`CSB` = `Engine/Source/Runtime/Engine/Private/Camera/Camer
 | ERD99 | camera cut 표지는 다음 `UpdateCamera`가 view의 `cameraCut`으로 옮기고 내린다 | 렌더러가 프레임마다 view 하나를 읽으면 같은 프레임의 결정이 그 view에 붙어 있다. 내리는 시점을 렌더러에 맡기지 않아 렌더 없이도 결정적이다 |
 | ERD100 | 시점 입력·무시 수는 PlayerController·Controller에 둔다(UE와 같은 위치) | UE `AddYawInput`·`IgnoreLookInput`. 입력 액션 콜백이 부른다 |
 | ERD101 | view target hook `OnBecomeViewTarget`·`OnEndViewTarget(controller)`는 Actor 사용자 hook이고 짝을 보장한다(받은 목록을 대상 집합에 맞춤, World·Level이 끝나는 EndPlay만 예외) | UE `AActor::BecomeViewTarget`·`EndViewTarget`. World는 PlayerController를 모르므로 인자는 `ObjectHandle`이다. UE의 짝 어긋남(차이 8항)은 자원을 잡고 놓는 hook에서 새는 원인이라 따르지 않는다 |
+| ERD103 | 렌즈 데이터·계산·프리셋 설정은 World 모듈(`World/Camera/Lens/`)이다. 계산은 상태 없는 정적 함수(`CinematicLens`)와 초점 상태 struct로, `CinematicCameraComponent`(CM15)가 쓴다 | `CinematicCameraComponent`는 `CameraComponent`(World) 파생이라 Gameplay에 둘 수 없다. 계산을 Component 밖에 두면 Component 없이 시험하고 다른 카메라(시퀀스 등)가 같이 쓴다 |
 | ERD102 | shake 종류는 정의(`CameraShakeDefinition`) 주소로 비교한다. 정의는 그 shake가 끝날 때까지 살아 있어야 한다 — 에셋 형식이 생기면 에셋 참조로 바꾼다 | UE는 shake 클래스로 single instance·종류별 정지를 한다. 에셋 전에는 정적·소유 정의 객체가 클래스 기본 객체 역할을 한다. 이름·번호 등록부를 따로 두지 않는다 |
 
 ### 37.10 시험(CR29a·CR29b)
@@ -269,3 +279,139 @@ CR29b(단위는 `Gameplay/Tests/CameraShakeTests.cpp`, Director 연결은 `Camer
 - Director: 기본 shake modifier(priority 127, 뒤에 더한 사용자 modifier 127이 그 앞), 시작·끝나면 제거(`IsCameraShakeActive` 거짓), single instance 재시작이 같은 handle·길이 덮어쓰기 버림, 정의별 정지는 같은 값의 다른 정의를 멈추지 않음, 전체·handle 정지(즉시·blend out — blend out 중 `IsCameraShakeActive` 참), 낡은 handle 무시·`SetCameraShakeScale` StaleHandle, 배율 바꾸기, 빈 정의·null 사용자 패턴·비유한 값 거부, modifier를 지우면 WrongContext, modifier 끄기(alpha 0)면 shake가 멈춘다, 갱신 중 사용자 패턴이 시작·정지해도 안전(즉시 정지는 `IsCameraShakeActive` 거짓), view target 전환 중 시간이 두 번 간다(`lockOutgoing`이면 한 번).
 - `CalcRadialShakeScale`: inner 100·outer 300·falloff 1 — 거리 50 → 1, 200 → 0.5, 400 → 0, falloff 2 → 0.25, inner ≥ outer면 절벽(경계 0). `PlayWorldCameraShake`: PlayerController의 Director에 배율대로 시작, `orientTowardsEpicenter`면 Pawn이 있을 때만 UserDefined.
 - `PerlinNoise1D` 이동: Core 시험(정수 점 0, 범위 (−1, 1), 손 계산 기준값), 오디오 잡음 시험은 그대로 통과.
+
+### 37.11 시네마틱 렌즈(CR29c)
+
+UE `CineCameraSettings.h`·`CineCameraComponent.cpp`(`CCC`)·`BaseEngine.ini [/Script/CinematicCamera.CineCameraSettings]`다. CR29c는 데이터·계산·프리셋 설정·view 값까지이고, Component(`CinematicCameraComponent` — 필드 보관·프리셋 이름으로 고르기·`GetCameraView` 재정의·camera cut 때 보간 재설정)는 CM15다(계약은 37.11.4절). 헤더는 `World/Camera/Lens/`(클래스당 파일)다.
+
+#### 37.11.1 데이터(리플렉션 struct·enum)
+
+길이 단위: 센서·초점 거리(focal length)·최소 초점 거리는 mm, 초점 거리(focus distance)·추적 오프셋은 cm(UE와 같다).
+
+| struct | 필드(기본 — UE 생성자 값) |
+|---|---|
+| `CameraFilmbackSettings` | `sensorWidth`(24.89), `sensorHeight`(18.67), `sensorHorizontalOffset`(0), `sensorVerticalOffset`(0). `SensorAspectRatio()` = 높이 > 0이면 폭 / 높이, 아니면 0 |
+| `CameraLensSettings` | `minFocalLength`(50), `maxFocalLength`(50), `minFStop`(2), `maxFStop`(2), `minimumFocusDistance`(15), `squeezeFactor`(1), `diaphragmBladeCount`(5 — UE `kDefaultDepthOfFieldBladeCount`) |
+| `PlateCropSettings` | `aspectRatio`(0 = 자르지 않음) |
+| `CameraTrackingFocusSettings` | `actorToTrack`(`WeakObjectRef<Actor>`), `relativeOffset`(0 — 대상이 있으면 대상 Transform 안, 없으면 월드 점) |
+| `CameraFocusSettings` | `focusMethod`(Manual), `manualFocusDistance`(100000), `trackingFocusSettings`, `smoothFocusChanges`(거짓), `focusSmoothingInterpSpeed`(8), `focusOffset`(0) |
+
+enum `CameraFocusMethod`: `DoNotOverride`(덮지 않음 — 장면 후처리 값 유지), `Manual`, `Tracking`, `Disable`(DOF 끔 — 초점 거리 0으로 덮음). enum `CameraExposureMethod`: `DoNotOverride`, `Enabled`(렌즈·필름백에서 노출 — 조리개 값을 덮는다).
+
+프리셋 struct: `NamedFilmbackPreset{name, filmbackSettings}`, `NamedLensPreset{name, lensSettings}`, `NamedPlateCropPreset{name, cropSettings}`.
+
+#### 37.11.2 프리셋 설정(`CinematicCameraSettings` — UE `UCineCameraSettings`)
+
+`ROCKS_STRUCT(Settings(Branch = "Engine", Section = "CinematicCamera"))`: `filmbackPresets`, `defaultFilmbackPreset`, `lensPresets`, `defaultLensPresetName`, `cropPresets`, `defaultCropPresetName`, `defaultLensFocalLength`(35), `defaultLensFStop`(2.8). 값은 `Engine/Config/Engine.json5`의 `CinematicCamera` 섹션이고 UE `BaseEngine.ini`와 같은 프리셋이다(필름백 13 — 기본 "16:9 Digital Film", 렌즈 9 — 기본 "Universal Zoom", 크롭 4 — 기본 "No Crop"). 코드 기본값은 빈 목록·빈 이름·35·2.8이다. World 모듈 진입점의 `RegisterSettings`가 등록한다(Collision과 같은 방식).
+
+찾기(UE `SetFilmbackPresetByNameInternal`·`GetFilmbackPresetName`): `FindFilmbackPreset(settings, name)`·`FindLensPreset`·`FindCropPreset` → 없으면 null(호출자가 Warning — CM15), `FilmbackPresetNameOf(settings, filmback)`·`LensPresetNameOf`·`CropPresetNameOf` → 값이 같은 첫 프리셋 이름, 없으면 빈 뷰(UE는 같은 값을 `==`로 찾는다 — 필름백은 네 필드, 렌즈는 일곱 필드).
+
+#### 37.11.3 계산(`CinematicLens` — 정적 함수, UE `CCC` 함수에서 Component 상태를 인자로)
+
+`CinematicLensSetup`(리플렉션 아님 — Component가 매 프레임 채운다): `filmback`, `lens`, `crop`, `focus`, `exposureMethod`(Enabled — UE Component 생성자), `focalLength`(35), `aperture`(2.8).
+
+- 잘린 센서 폭(UE `GetHorizontalFieldOfViewInternal`): `w = 센서 폭 × squeeze`. 크롭 > 0이고 크롭 < 펼친 종횡비(`센서 폭 × squeeze / 센서 높이`)면 `w ×= 크롭 / 펼친 종횡비`. 잘린 높이: `h = 센서 높이`, 펼친 종횡비 < 크롭이면 `h ×= 펼친 종횡비 / 크롭`.
+- `HorizontalFieldOfView(setup)` = 초점 거리 > 0이면 `2·atan(w / (2·초점 거리))`(도), 아니면 0. `VerticalFieldOfView`는 h로 같다.
+- `FocalLengthForFieldOfView(setup, fov)` = `(w / 2) / tan(fov / 2)`(UE `SetFieldOfView` — 편집기 전용이지만 Rocks는 늘). fov가 (0, 180) 밖이면 InvalidArgument.
+- `HorizontalProjectionOffset(setup)` = `2 · 수평 센서 오프셋 / w`, `VerticalProjectionOffset` = `2 · 수직 센서 오프셋 / h`(UE `GetHorizontalProjectionOffset` — overscan 1).
+- `AspectRatio(setup)` = 크롭 > 0이면 크롭, 아니면 `SensorAspectRatio() × squeeze`.
+- `MinimumFocusDistance(lens)` = `minimumFocusDistance × 0.1`(mm → cm — UE `WorldToMeters / 1000`, Rocks 1 m = 100 cm).
+- `ClampToLens(setup)`(UE `RecalcDerivedData`의 검사 부분): `maxFocalLength = max(min, max)`, 초점 거리를 [min, max]로, 조리개를 [minFStop, maxFStop]로(UE `Clamp` 식 그대로 — min > max면 값 < min일 때 min, 아니면 max), `manualFocusDistance = max(그것, MinimumFocusDistance)`.
+- `DesiredFocusDistance(setup, viewLocation, forward, trackedActor)`(UE `GetDesiredFocusDistance`): Manual이면 수동 값, Tracking이면 초점 점(`trackedActor`가 있으면 그 Transform으로 `relativeOffset`을 옮긴 점, null이면 `relativeOffset` 그대로)이 카메라 뒤(`dot(forward, 점 − 위치) < 0`)면 0, 아니면 앞 방향 직선 위 가장 가까운 점까지 거리(`dot`). 나머지 방법은 0. 끝에 `focusOffset`을 더한다. `trackedActor`는 호출자가 `actorToTrack`을 풀어 넘긴다(없거나 파괴 대기면 null — UE `Get()`이 null인 경우와 같다).
+- `UpdateLensView(setup, focusState, deltaSeconds, viewLocation, forward, trackedActor, CameraLensView& out)`(UE `UpdateCameraLens`):
+  - 노출·초점 둘 다 DoNotOverride면 조리개 덮기 끔, 아니면 `fstop = aperture`로 덮는다.
+  - 초점 DoNotOverride면 나머지 덮기를 끈다. Disable이면 초점 거리를 0으로 덮는다(나머지는 그대로).
+  - 그 밖(Manual·Tracking)이면 `minFstop = minFStop`, `bladeCount = diaphragmBladeCount`, 초점 거리 = `max(DesiredFocusDistance, MinimumFocusDistance)`. `smoothFocusChanges`이고 `resetInterpolation`이 거짓이면 `FInterpTo(last, 그것, dt, focusSmoothingInterpSpeed)`. `last = current = 그 값`. `sensorWidth = 센서 폭`, `squeezeFactor = squeeze`, `aspectRatioScalar = 1`을 덮는다(overscan 1).
+  - `resetInterpolation`은 내리지 않는다 — 내리는 것은 Component의 `GetCameraView` 끝이다(UE `CCC:606`).
+- `CinematicFocusState`: `currentFocusDistance`, `lastFocusDistance`(0), `resetInterpolation`(참 — 첫 view는 보간 없이 맞춘다). camera cut 때 `resetInterpolation = true`(UE `NotifyCameraCut`). UE는 로드(`PostLoad` — `CCC:147`)·편집 변경(`CCC:239`) 때 참이고 실행 중 생성은 0 초기화(거짓 — 첫 보간이 0에서 시작)라, Rocks는 생성·로드를 가리지 않고 참이다(37.7절 27항).
+- `Validate(setup)` → 오류 InvalidArgument: 센서 폭·높이·초점 거리 한계(min·max)가 양의 유한 값이 아님, squeeze가 [1, 2] 밖, 날 수가 [4, 16] 밖, 크롭이 음수·비유한, 초점 거리·조리개·수동 초점 거리·오프셋·보간 속도가 비유한(UE는 편집기 `ClampMin`만 — `CineCameraSettings.h:20·24·105·109·125·129`). 계산 함수는 검사를 통과한 setup을 전제한다(높이 0이면 투영 오프셋이 비유한이 된다). CM15 setter·프리셋 적용이 부르고 거부한다.
+
+#### 37.11.4 CM15 몫(이 API를 쓰는 Component의 계약)
+
+- `CameraComponent::GetCameraView`를 const가 아니게 바꾼다(UE도 non-const). 시네마틱 카메라는 그 안에서 UE `GetCameraView`(`CCC:593–607`) 순서로: setup을 자기 필드로 채움 → `ClampToLens` 결과를 저장 필드(초점 거리·조리개·수동 초점·최대 초점 거리)에 되씀 → 기본 view → `fieldOfView = HorizontalFieldOfView`·`aspectRatio = AspectRatio`를 view에 바로 쓴다(`SetFieldOfView`의 [5, 170] 검사를 거치지 않는다 — 1000 mm면 약 1.4도. 저장된 `fieldOfView`·`aspectRatio`는 바꾸지 않는다 — 37.7절 32항) → `UpdateLensView` → near clip(덮기 켜면 `customNearClippingPlane`, 아니면 −1) → 투영 오프셋 → `resetInterpolation = false`.
+- `forward`는 기본 view 회전의 앞 방향이다. UE는 Component `GetForwardVector`지만, `UCameraComponent::GetCameraView`가 `bUsePawnControlRotation`이면 먼저 Component를 control rotation으로 돌리므로 결국 view 회전과 같다(37.13.1절 — Rocks는 Component를 돌리지 않고 control rotation을 view 입력으로 받는다). 위치는 기본 view 위치다.
+- `CameraComponent`에 가상 `NotifyCameraCut()`를 더하고 시네마틱 카메라가 `resetInterpolation`을 세운다(UE `CameraComponent.cpp:530`, 부르는 쪽은 Sequencer camera cut 트랙).
+- 생성자 값: `constrainAspectRatio` 참(`CCC:45`), 노출 Enabled, 필름백·렌즈·크롭·초점 거리·조리개는 코드 기본값(37.7절 31항 — 설정의 기본 프리셋은 `ApplyDefaultPresets()`), `customNearClippingPlane` 10(UE `GNearClippingPlane` 기본)·`overrideCustomNearClippingPlane` 거짓. 세부는 37.13절이다.
+
+#### 37.11.5 view 값
+
+`CameraLensView`(UE `FPostProcessSettings`의 DOF 덮기 일곱): `overrideFstop`·`fstop`, `overrideMinFstop`·`minFstop`, `overrideBladeCount`·`bladeCount`, `overrideFocalDistance`·`focalDistance`, `overrideSensorWidth`·`sensorWidth`, `overrideSqueezeFactor`·`squeezeFactor`, `overrideAspectRatioScalar`·`aspectRatioScalar`(덮기는 모두 거짓). `CameraViewInfo`(World)와 `CameraView`(Gameplay)에 `lens`, `offCenterProjectionOffset`(Vec2d, 0 — UE `OffCenterProjectionOffset`), `perspectiveNearClipPlane`(−1 = 전역 값 — UE `PerspectiveNearClipPlane`)을 더한다. `CameraDirector`가 `CameraViewInfo`에서 옮긴다. `CameraView::Blend`는 오프셋·near clip을 선형 보간하고(UE `BlendViewInfo`) `lens`는 바꾸지 않는다(37.7절 26항). 렌더러가 읽는 것(off-center 투영·near clip·DOF 그리기 A24)은 렌더 세션 몫이다.
+
+#### 37.11.6 시험(`World/Tests/CinematicLensTests.cpp`, CameraView는 `CameraDirectorTests.cpp`)
+
+- 기본값이 UE와 같다(필름백·렌즈·크롭·초점·설정 struct·Setup).
+- 시야각: 16:9 Digital Film(23.76 × 13.365)·35 mm → `2·atan(23.76 / 70)`, 수직 `2·atan(13.365 / 70)`, 초점 거리 0이면 0, squeeze 2면 폭 두 배, 크롭 2.39(펼친 1.78보다 넓음)면 수직이 잘림, 크롭 1.33(좁음)이면 수평이 잘림. `FocalLengthForFieldOfView`가 역함수이고 0·180은 InvalidArgument.
+- 투영 오프셋(수평 2.376 / 23.76 → 0.2, 수직 같은 식), 종횡비(크롭 우선, 아니면 센서 × squeeze, 높이 0이면 0).
+- `Validate`: 높이 0·비유한 초점 거리·squeeze 3·날 3 거부, 기본·프리셋 값 통과.
+- `ClampToLens`: max < min 고침, 초점 거리·조리개 자르기, 수동 초점 하한 15 mm → 1.5 cm.
+- `DesiredFocusDistance`: 수동 + 오프셋, 추적(대상 Transform 안 오프셋, 앞 방향 투영 거리 — 옆으로 비킨 점도 앞 성분만), 카메라 뒤 → 0 + 오프셋, 대상 null → 월드 점, Disable·DoNotOverride → 오프셋만.
+- `UpdateLensView`: 둘 다 DoNotOverride → 덮기 없음, 노출만 → 조리개만, Disable → 초점 거리 0만(+조리개), Manual → 일곱 값, 최소 초점 하한, 보간(`FInterpTo` 값), `resetInterpolation`이면 보간 없음.
+- 설정: `Engine.json5`의 `CinematicCamera` 섹션을 읽어 프리셋 수·기본 이름·값(Universal Zoom 4–1000 mm), 찾기·이름 찾기(없으면 null·빈 뷰).
+- `CameraView`: 새 필드 기본값(오프셋 0·near clip −1·덮기 없음), Blend가 오프셋·near clip을 보간하고 lens는 나가는 쪽. `CameraViewInfo` → `CameraView` 옮김은 CM15 시네마틱 카메라 시험이 본다.
+
+### 37.12 shake 원천(CM15a — `CameraShakeSourceComponent`)
+
+UE `UCameraShakeSourceComponent`(`CSS` = `Engine/Source/Runtime/Engine/Private/Camera/CameraShakeSourceComponent.cpp`)와 `CMS`의 원천 처리다. Gameplay 모듈 `Gameplay/Camera/CameraShakeSourceComponent.h`(SceneComponent 파생 — shake 정의가 Gameplay에 있다).
+
+#### 37.12.1 데이터
+
+enum `CameraShakeAttenuation`: `Linear`(지수 1), `Quadratic`(지수 2). 편집 속성(UE 생성자 값 — `CSS:22–27`): `attenuation`(Quadratic), `innerAttenuationRadius`(100), `outerAttenuationRadius`(1000), `cameraShake`(`CameraShakeDefinition` — Component 안 값, 37.7절 29항), `autoStart`(거짓). 반지름 setter는 비유한을 InvalidArgument로 거부한다(UE는 검사 없음 — 음수는 그대로 받는다).
+
+#### 37.12.2 Component API
+
+- `GetAttenuationFactor(location)`(UE `CSS:185–207`): 거리 = |Component 월드 위치 − location|. inner < outer면 `(1 − clamp((거리 − inner) / (outer − inner), 0, 1))^지수`, 아니면 outer > 0이면 거리² < outer²일 때 1·아니면 0, 아니면 1. (`CalcRadialShakeScale`과 다르다 — 그쪽은 inner 기준 절벽, 이쪽은 outer 기준.)
+- `StartCameraShake(definition, params = {})`(UE `CSS:98–118`): World의 PlayerController마다 Director가 있으면 `params.source = 이 Component`로 `StartCameraShake`. 시작하지 못한 Director는 Warning(37.8.5절 `PlayWorldCameraShake`와 같다). 끝난 Component(정리 중·정리 뒤)면 아무것도 하지 않는다.
+- `Start()`(UE `CSS:76–86`): `cameraShake`에 패턴이 없으면 Error 로그, 아니면 `StartCameraShake(cameraShake)`.
+- `StopAllCameraShakesOfType(definition, immediately = true)`·`StopAllCameraShakes(immediately = true)`(UE `CSS:120–150`): PlayerController마다 Director의 원천별 정지.
+- 수명: `OnStart`에 `autoStart`면 `Start()`(UE `BeginPlay`), `OnDestroy`에 `StopAllCameraShakes(true)`(UE `EndPlay`).
+
+#### 37.12.3 Director·modifier 쪽
+
+- `CameraShakeStartParams.source`(`ObjectHandle`, 기본 null — UE `FAddCameraShakeParams::SourceComponent`). shake 인스턴스가 지닌다(`CameraShake::Source()`). single instance 재시작은 원천을 새 값으로 바꾼다(UE `CMS:245`).
+- `StopAllInstancesOfCameraShakeFromSource(definition, source, immediately = true)`·`StopAllCameraShakesFromSource(source, immediately = true)`(UE `PCM` 같은 이름 — 기본 즉시). 원천이 null이면 아무것도 하지 않는다.
+- 갱신(UE `CMS:96–101`): 원천이 있는 shake는 원천 Component를 Director의 World에서 풀어 `alpha × GetAttenuationFactor(작업 view 위치)`로 갱신한다(앞 shake가 고친 위치 — UE와 같다). 원천이 사라졌거나(StaleHandle·NotFound·Destroyed) 다른 종류(TypeMismatch)면 그 shake는 갱신하지 않고 버림 표지를 세워 끝난 것으로 정리된다(Stop 없이 Teardown — 37.7절 30항). 그 밖의 오류는 원천이 살아 있을 수 있어 Error 로그를 남기고 이번 갱신만 감쇠 없이 한다. 정리 대기 중인 원천도 풀리면 감쇠를 쓴다. 재시작(single instance)은 버림 표지를 내린다 — 정리 전 같은 갱신 안 재시작은 새 원천으로 산다(UE와 같다). `Stop…FromSource`도 다른 shake API처럼 modifier 깊이(Enter·Leave) 안에서 멈추고 호출 끝에 Director 정리를 한다(37.8.4절).
+
+#### 37.12.4 시험(`Gameplay/Tests/CameraDirectorTests.cpp`)
+
+- `GetAttenuationFactor`: inner 100·outer 1000 — 거리 50 → 1, 550 → 0.5²(Quadratic)·0.5(Linear), 2000 → 0, inner ≥ outer면 outer 안 1·밖 0(경계 0), outer 0이면 1.
+- 원천 시작: PlayerController의 Director에 원천이 붙은 shake가 하나, 갱신 결과가 감쇠만큼 줄어든다(Wave 진폭·원천 거리), 원천을 옮기면 다음 갱신에 감쇠가 바뀐다, single instance 재시작이 원천을 옮긴다.
+- 원천별 정지: 같은 정의라도 다른 원천의 shake는 남는다, 원천 없는 shake는 남는다, null 원천은 아무것도 멈추지 않는다.
+- `autoStart`: 시작 프레임에 shake 시작, 패턴 없는 정의면 Error 로그·시작 없음. 원천 Actor 파괴: 즉시 정지·정리. 원천을 잃은 shake(파괴된 Component handle을 원천으로 시작): 다음 갱신에 Stop 없이 Teardown·제거. Component `StopAllCameraShakesOfType`: 정의·원천이 둘 다 맞아야 멈춘다(같은 원천의 다른 정의는 남는다). 원천 A→B로 옮긴 single instance는 A 정지로 멈추지 않는다. 원천 정지 blend out(즉시 아님) 동안 감쇠가 계속 걸린다. PlayerController 둘의 Director별 감쇠는 분할 화면이 생길 때 시험한다.
+
+### 37.13 시네마틱 카메라(CM15b — `CinematicCameraComponent`)
+
+UE `UCineCameraComponent`(`CCC`)다. World 모듈 `World/Camera/CinematicCameraComponent.h`(`CameraComponent` 파생 — ERD103). 계산은 37.11.3절 `CinematicLens`, 계약은 37.11.4절이다.
+
+#### 37.13.1 `CameraComponent` 바꿈
+
+- `GetCameraView(deltaSeconds, out)`를 const가 아니게 한다(UE도 non-const — 파생이 상태를 고친다).
+- control rotation 입력: `CameraViewInfo`에 `hasControlRotation`(거짓)·`controlRotation`(quaternion)을 더한다. `CameraDirector`는 view target이 Pawn이면 Camera 탐색 전에 `GetControlRotation`을 풀어 넣는다. 기본 `GetCameraView`는 `usePawnControlRotation`이고 입력이 있으면 `out.rotation`을 그 값으로 한다(UE `CameraComponent.cpp` 앞부분 `SetWorldRotation(PawnViewRotation)` — Rocks는 Component 회전을 바꾸지 않는다). Director는 지금처럼 그 경우 view 회전을 Rotator로 바로 쓴다(quaternion 왕복 없이 — 결과 같음).
+- `SetFieldOfView`를 가상으로 한다(UE `UCameraComponent::SetFieldOfView` virtual).
+- 가상 `NotifyCameraCut()`(기본 아무것도 안 함 — UE `UCameraComponent::NotifyCameraCut`). 부르는 쪽은 Sequencer camera cut 트랙이 생길 때다(지금은 사용자 코드).
+
+#### 37.13.2 데이터(편집 속성)
+
+`filmback`(`CameraFilmbackSettings`), `lensSettings`, `focusSettings`, `cropSettings`, `currentFocalLength`(mm), `currentAperture`, `exposureMethod`(Enabled), `overrideCustomNearClippingPlane`(거짓), `customNearClippingPlane`(cm, 기본 10 — UE `GNearClippingPlane` 기본). 생성 값은 37.7절 31항 코드 기본값과 `constrainAspectRatio` 참(UE `CCC:45`). 실행 상태(속성 아님): 초점 상태(`CinematicFocusState`), `CurrentFocusDistance()`(UE `CurrentFocusDistance` — 마지막 view의 초점 거리).
+
+#### 37.13.3 API
+
+- 검사 조각: `CinematicLens`에 `ValidateFilmback`·`ValidateLensSettings`·`ValidateFocusSettings`·`ValidateCrop`을 더하고 `Validate`는 그 넷과 초점 거리·조리개 유한 검사의 합이다.
+- setter(UE `SetFilmback`·`SetLensSettings`·`SetFocusSettings`·`SetCropSettings`·`SetCurrentFocalLength`·`SetCurrentAperture` — 각자 `RecalcDerivedData`): 바꾸는 칸만 검사한다(조각 검사, 초점 거리·조리개는 유한). 실패면 InvalidArgument·값 그대로. 받은 뒤 setup 전체가 `Validate`를 통과하면 `ClampToLens` 결과를 필드에 되쓴다(바뀐 칸만, 변경 통지 없음 — UE도 직접 쓴다; 다른 칸이 이미 잘못됐으면 자르지 않고 받기만 한다 — 그 칸을 고치는 setter가 자른다). 예: 35 mm에서 렌즈를 12 mm 단렌즈로 바꾸면 초점 거리 12, 최소 초점 거리가 커지면 수동 초점이 끌어올려진다.
+- `SetFieldOfView(degrees)` 재정의: (0, 180) 밖이거나 지금 값이 잘못돼 계산할 수 없으면 InvalidArgument, 아니면 `SetCurrentFocalLength(FocalLengthForFieldOfView(...))`(37.7절 33항). 기본 `fieldOfView`는 바꾸지 않는다. `SetCustomNearClippingPlane(cm)`(양의 유한 값 — 아니면 InvalidArgument)·`SetOverrideCustomNearClippingPlane(bool)`·`SetExposureMethod`.
+- 읽기: 위 값과 `HorizontalFieldOfView()`·`VerticalFieldOfView()`·`LensAspectRatio()`(기본 `AspectRatio()`는 저장 값이라 이름을 나눈다)·`HorizontalProjectionOffset()`·`VerticalProjectionOffset()`(`CinematicLens`에 지금 setup — UE 같은 이름, 값이 잘못돼 있으면 0), `LensSetup()`(지금 값의 setup 사본).
+- 프리셋(UE `SetFilmbackPresetByName`·`SetLensPresetByName`·`SetCropPresetByName`·`Get…PresetName`·`GetDefaultFilmbackPresetName`): World 설정 문맥의 `CinematicCameraSettings`(37.11.2절)에서 찾는다. 이름이 없으면 NotFound, 설정 문맥이 없으면 WrongContext(호출자에게 돌려준다 — UE는 조용히 무시). 이름 읽기는 값이 같은 첫 프리셋 이름(없거나 문맥 없으면 빈 뷰). 프리셋 걸기는 그 칸의 setter와 같은 경로다(조각 검사 — 프로젝트가 고친 잘못된 프리셋이면 InvalidArgument, 받은 뒤 되쓰기 — UE `CCC:393–397·431–435·469–473`의 `RecalcDerivedData`). `ApplyDefaultPresets()`: UE 생성자 순서대로 기본 필름백·렌즈·크롭 프리셋과 기본 초점 거리·조리개를 넣고 마지막에 한 번만 되쓴다(칸마다 자르면 결과가 다르다). 없는 이름·잘못된 프리셋 값은 Warning으로 알리고 그 칸만 그대로, 문맥이 없으면 WrongContext(아무것도 바꾸지 않음).
+- 로드 뒤 되쓰기: `OnAwake`에서 setup이 `Validate`를 통과하면 `ClampToLens`를 되쓴다(UE `PostLoad`·`PostInitProperties`의 `RecalcDerivedData` — `CCC:130–147`). 잘못된 값이면 손대지 않는다(첫 view가 Error를 낸다). UE `PostLoad`의 `FocusMethod >= MAX` 고침은 필요 없다(리플렉션 로드가 모르는 enum 값을 거부한다).
+- `GetCameraView`(UE `CCC:593–607`): setup을 필드로 → `Validate` 실패면 Error 로그(잘못된 동안 한 번 — 정상 view가 한 번 나면 다시 낼 수 있다)와 함께 기본 `CameraComponent` view만 → `ClampToLens` 되쓰기 → 기본 view → `fieldOfView`·`aspectRatio`를 렌즈 값으로 → `UpdateLensView`(forward = 기본 view 회전의 앞 방향, 추적 대상은 `actorToTrack`을 풀어 root 월드 Transform — 없거나 풀리지 않거나 파괴 대기면 null. 대상이 자기 Actor여도 된다 — Director가 쥔 Actor borrow와 겹치는 읽기 borrow) → `perspectiveNearClipPlane`(덮기면 custom, 아니면 −1) → 투영 오프셋 → 초점 보간 재설정 내림.
+- `NotifyCameraCut()`: 초점 보간 재설정을 세운다(UE `CCC:768–774`).
+
+#### 37.13.4 시험(`World/Tests/CinematicCameraComponentTests.cpp`, 코드 기본값 비교는 `CinematicLensTests.cpp`, Director는 `Gameplay/Tests/ControllerPawnTests.cpp`)
+
+잘못된 저장값은 시험 전용 friend(`CinematicCameraComponentTestAccess`)가 넣는다(리플렉션 로드·편집기 쓰기 대신 — `ReadOnly` 속성은 경로 쓰기가 막힌다).
+
+- 생성 값(코드 기본 프리셋·constrain 참·near clip 10)이 `Engine/Config/Engine.json5` 기본 프리셋 값과 같다(설정 문맥으로 읽어 비교 — 31항의 두 곳이 어긋나지 않게).
+- setter 검사(잘못된 값 거부·값 그대로)와 되쓰기(초점 거리 1000 mm 초과 → 1000, 조리개 하한, 12 mm 단렌즈로 바꾸면 35 → 12, 최소 초점 거리 상향이 수동 초점을 끌어올림). 저장값이 이미 잘못된 상태(필름백 높이 0)에서 `SetCurrentFocalLength(50)`은 받되 자르지 않고, `SetFilmback`으로 고치면 그때 자른다.
+- `SetFieldOfView` 재정의: 초점 거리가 역함수 값으로 바뀐다(렌즈 범위로 자름), 0·180 거부, `fieldOfView` 그대로. `OnAwake` 되쓰기(범위 밖 초점 거리를 넣은 뒤 Awake).
+- `GetCameraView`: 16:9 Digital Film·35 mm의 fov·종횡비, 투영 오프셋, near clip 덮기, 렌즈 값(수동 초점), 추적 초점(대상 Actor root 위치 — 앞 성분), 자기 Actor 추적, 보간과 `NotifyCameraCut`(재설정 뒤 바로 맞춤), 잘못된 값이 속성으로 들어오면 Error 한 번·기본 view, 고치면 정상 view, 다시 잘못되면 Error 한 번 더.
+- control rotation: `usePawnControlRotation` 카메라에 입력이 있으면 view 회전이 그 값이고, 시네마틱 추적 초점의 앞 방향도 그 값이다(Component 회전과 다르게 둔다).
+- 프리셋: 설정 문맥이 있으면 이름으로 걸기·이름 읽기, 걸기 뒤 되쓰기(렌즈 프리셋 12 mm Prime → 초점 거리 12), 없는 이름 NotFound, 문맥 없으면 WrongContext, `ApplyDefaultPresets`(바꾼 기본 이름이 걸림, 없는 이름은 Warning·그 칸 그대로).
+- Director: view target의 시네마틱 카메라 값이 `CameraView`로 옮겨진다(fov·종횡비·오프셋·near clip·lens). Pawn view target의 `usePawnControlRotation` 시네마틱 카메라가 control rotation 기준으로 추적 초점을 잰다.

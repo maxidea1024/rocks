@@ -47,7 +47,7 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), primitives_(allocator), freePrimitives_(allocator),
       instanceGenerations_(allocator), freeInstances_(allocator), removes_(allocator),
       lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
-      freeLightIds_(allocator), lightRemoves_(allocator) {
+      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -603,7 +603,12 @@ void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
         Log::Fatal(LogRenderScene, "A render light was removed between BuildFrame and Commit");
     }
 
-    if (light->addSent && !lightRemoves_.TryPushBack(light->id)) {
+    if (light->addSent && light->role == static_cast<uint8>(RenderLightRole::ReflectionCapture)) {
+        if (!captureRemoves_.TryPushBack(render::RenderReflectionCaptureId{light->id.slot})) {
+            // 제거를 잃으면 렌더러에 capture가 남는다 — 계약을 지킬 수 없다.
+            Log::Fatal(LogRenderScene, "Render scene could not queue a reflection capture removal");
+        }
+    } else if (light->addSent && !lightRemoves_.TryPushBack(light->id)) {
         // 제거를 잃으면 렌더러에 광원이 남는다 — 계약을 지킬 수 없다.
         Log::Fatal(LogRenderScene, "Render scene could not queue a light removal");
     }
@@ -687,10 +692,8 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
                 fogDirty_ = true;
             } else if (read.role == RenderLightRole::SkyAtmosphere) {
                 atmosphereDirty_ = true;
-            } else if (read.role == RenderLightRole::Unsupported && !rectReported_) {
-                rectReported_ = true;
-                Log::Info(LogRenderScene,
-                          "Rect lights are not rendered yet; they are ignored by the render scene");
+            } else if (read.role == RenderLightRole::Unsupported) {
+                ReportUnsupported(read);
             }
         }
 
@@ -703,6 +706,89 @@ void RenderSceneSubsystem::ResolveLights() noexcept {
                      "World has {Count} sky lights; the most recently added one is used",
                      static_cast<uint64>(skies));
     }
+}
+
+void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexcept {
+    const bool plane = read.planeReflectionCapture;
+    if (plane && !planeCaptureReported_) {
+        planeCaptureReported_ = true;
+        Log::Warning(LogRenderScene, "Plane reflection captures are not rendered yet (RS-T18); "
+                                     "they are ignored by the render scene");
+    } else if (!plane && !rectReported_) {
+        rectReported_ = true;
+        Log::Info(LogRenderScene,
+                  "Rect lights are not rendered yet; they are ignored by the render scene");
+    }
+}
+
+Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
+                                                       render::SceneChangeList& out) noexcept {
+    constexpr uint8 CaptureRole = static_cast<uint8>(RenderLightRole::ReflectionCapture);
+    usize addCount = 0;
+    usize updateCount = 0;
+    for (const Light& light : lights_) {
+        if (!light.live || light.role != CaptureRole) {
+            continue;
+        }
+
+        addCount += light.addSent ? 0u : 1u;
+        updateCount += light.addSent && (light.valuesDirty || light.transformDirty) ? 1u : 0u;
+    }
+
+    auto adds = arena.TryNewArray<render::RenderReflectionCaptureAdd>(addCount);
+    auto updates = arena.TryNewArray<render::RenderReflectionCaptureUpdate>(updateCount);
+    auto removes = CopyToArena<render::RenderReflectionCaptureId>(arena, captureRemoves_.View());
+    if (!adds || !updates || !removes) {
+        return Result<void>::Failure(!adds      ? adds.Error()
+                                     : !updates ? updates.Error()
+                                                : removes.Error());
+    }
+
+    usize add = 0;
+    usize update = 0;
+    for (Light& light : lights_) {
+        if (!light.live || light.role != CaptureRole) {
+            continue;
+        }
+
+        const bool needsAdd = !light.addSent;
+        const bool needsUpdate = light.addSent && (light.valuesDirty || light.transformDirty);
+        if (!needsAdd && !needsUpdate) {
+            continue;
+        }
+
+        const RenderLightRead read = ReadRenderLight(*world_, light.component);
+        if (read.role != RenderLightRole::ReflectionCapture) {
+            if (!light.readReported) {
+                light.readReported = true;
+                Log::Warning(LogRenderScene, "A reflection capture component could not be read; "
+                                             "the capture is not sent");
+            }
+
+            continue;
+        }
+
+        const render::RenderReflectionCaptureId id{light.id.slot};
+        if (needsAdd) {
+            adds.Value()[add++] = render::RenderReflectionCaptureAdd{id, read.capture};
+            light.addInFlight = true;
+        } else {
+            updates.Value()[update++] = render::RenderReflectionCaptureUpdate{id, read.capture};
+            light.valuesInFlight = light.valuesDirty;
+            light.transformInFlight = light.transformDirty;
+        }
+
+        light.valuesDirty = false;
+        light.transformDirty = false;
+    }
+
+    captureRemovesInFlight_ = captureRemoves_.Size();
+    out.reflectionCaptureAdds =
+        Span<const render::RenderReflectionCaptureAdd>(adds.Value().Data(), add);
+    out.reflectionCaptureUpdates =
+        Span<const render::RenderReflectionCaptureUpdate>(updates.Value().Data(), update);
+    out.reflectionCaptureRemoves = removes.Value();
+    return Result<void>::Success();
 }
 
 Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
@@ -789,6 +875,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
     auto removes = CopyToArena<render::RenderLightId>(arena, lightRemoves_.View());
     if (!removes) {
         return Result<void>::Failure(removes.Error());
+    }
+
+    if (auto captures = BuildCaptureChanges(arena, out); !captures) {
+        return captures;
     }
 
     lightRemovesInFlight_ = lightRemoves_.Size();
@@ -900,7 +990,17 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         atmosphereDirty_ = atmosphereDirty_ || atmosphereInFlight_;
     }
 
+    if (accepted) {
+        Array<render::RenderReflectionCaptureId> keptCaptures(allocator_);
+        for (usize index = captureRemovesInFlight_; index < captureRemoves_.Size(); ++index) {
+            (void)keptCaptures.TryPushBack(captureRemoves_[index]);
+        }
+
+        captureRemoves_ = Move(keptCaptures);
+    }
+
     lightRemovesInFlight_ = 0;
+    captureRemovesInFlight_ = 0;
     skyInFlight_ = false;
     fogInFlight_ = false;
     atmosphereInFlight_ = false;
@@ -919,6 +1019,8 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     freeLightIds_.Clear();
     lightRemoves_.Clear();
     lightRemovesInFlight_ = 0;
+    captureRemoves_.Clear();
+    captureRemovesInFlight_ = 0;
     skyDirty_ = false;
     skyInFlight_ = false;
     fogDirty_ = false;

@@ -256,8 +256,8 @@ TEST(ToolElements_FlameChartValidates) {
     const Span<const FlameEvent> worse[] = {Span<const FlameEvent>(reversed)};
     CHECK(bench.chart->SetTrack(0, worse, 4).Error() == ErrorCode::InvalidArgument);
     CHECK(bench.chart->EventCount() == 8);
-    CHECK(bench.chart->DefaultAccessibleText().Contains("1 tracks, 8 events",
-                                                        StringComparison::CaseSensitive));
+    CHECK(bench.chart->DefaultAccessibleText().SourcePattern().Contains(
+        "1 tracks, 8 events", StringComparison::CaseSensitive));
 }
 
 // UE SelectUp·DownTimingEvent: ↓는 겹치는 자식 중 가장 긴 구간, ↑는 겹치는 첫 구간, 겹치는 구간이

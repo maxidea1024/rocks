@@ -27,12 +27,16 @@ public:
     }
 
     // 최대 MaxControlMixStages, 같은 버스 둘은 거부한다.
-    ROCKS_PROPERTY() StructRefArray<ControlMixStage> stages;
+    ROCKS_PROPERTY(Edit, Category = "Stages", DisplayName = "Mix Stages")
+    StructRefArray<ControlMixStage> stages;
     // 초(음수 = 무한, attack 포함·release 제외, 0 = 켜자마자 끔 — UE Duration)다.
-    ROCKS_PROPERTY() float duration = -1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Config", Units = "Seconds",
+                   Help = "How long the mix stays active, including attack. Negative keeps it "
+                          "active until deactivated; zero deactivates it right away.")
+    float duration = -1.0f;
     // 다시 활성화하면 모든 단계를 버스 기본값에서 attack으로 다시 시작한다(UE
     // bRetriggerOnActivation).
-    ROCKS_PROPERTY() bool retriggerOnActivation = false;
+    ROCKS_PROPERTY(Edit, Category = "Config") bool retriggerOnActivation = false;
 
     // 값 스냅숏이다(단계 버스는 MakeRef로 평탄화, 빈 버스 단계는 Warning과 함께 건너뛴다 — UE).
     // allocator는 스레드 안전하고 엔진(제어 쪽)보다 오래 살아야 한다(스냅숏은 제어 표가 쥔다).

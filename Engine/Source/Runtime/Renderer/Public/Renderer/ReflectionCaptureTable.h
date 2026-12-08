@@ -1,0 +1,151 @@
+#pragma once
+
+#include <Base/NumericLimits.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderData/RenderReflectionCaptureDesc.h>
+#include <RenderData/SceneChangeList.h>
+
+namespace rocks::render {
+
+// slot이 없음을 뜻하는 값이다.
+inline constexpr uint32 ReflectionCaptureNoSlot = NumericLimits<uint32>::Max();
+
+// 이번 프레임에 찍을 capture 하나다(행과 cube array slot).
+struct ReflectionCaptureJob {
+    uint32 row = 0;
+    uint32 slot = ReflectionCaptureNoSlot;
+};
+
+// 프레임 capture 계획이다(30.3절 RS7b2 — ReflectionCaptureTable::PlanCaptures).
+struct ReflectionCapturePlan {
+    explicit ReflectionCapturePlan(Allocator& allocator) noexcept
+        : shadingRows(allocator), captures(allocator) {
+    }
+
+    // 셰이딩 순서(정렬 — 먼저가 위) 행이다. 이번 프레임에 찍는 것과 이미 찍힌 것만(slot 있음 — 다시
+    // 찍기 대기 중인 행은 옛 cube로 남는다).
+    Array<uint32> shadingRows;
+    // 이번 프레임에 찍을 capture(대기 순서 — 내용 판 오름차순)다.
+    Array<ReflectionCaptureJob> captures;
+    // 필요한 cube 수(가장 큰 slot + 1, 없으면 0)다.
+    uint32 slotCount = 0;
+    // 한도 때문에 뺀 capture 수와 sky light 변화로 모두 다시 찍는가다(진단·시험).
+    uint32 dropped = 0;
+    bool recaptureAll = false;
+};
+
+// 장면 반사 capture 표다(Docs/Design/Renderer 30.3절 RS7b — UE FReflectionEnvironmentSceneData의
+// 등록 목록 몫). 광원 표(RenderLightTable)와 같은 slot handle 규칙으로 SceneChangeList의 capture
+// 제거 → 추가 → 값 교체를 적용한다. 계약 위반 명령(죽은 id·오래된 generation·잘못된 값)은 Error
+// 로그 뒤 무시하고 센다.
+//
+// 행마다 등록 순서(추가 때 늘어나는 번호 — UE RegisteredReflectionCaptures 순서)와 내용 판(추가·값
+// 교체 때마다 늘어남 — 다시 찍을지 판정)을 둔다. 셰이딩 순서는 BuildSortedRows가 정한다.
+//
+// 스레드: 렌더러 lane 전용이다.
+//
+// 예:
+//   ReflectionCaptureTable table(allocator);
+//   if (auto reserved = table.Reserve(changes); reserved) {
+//       table.Apply(changes);
+//   }
+//   Array<uint32> rows(allocator);
+//   (void)table.BuildSortedRows(DefaultMaxReflectionCaptures, rows);
+class ROCKS_RENDERER_API ReflectionCaptureTable {
+public:
+    explicit ReflectionCaptureTable(Allocator& allocator) noexcept;
+
+    ReflectionCaptureTable(const ReflectionCaptureTable&) = delete;
+    ReflectionCaptureTable& operator=(const ReflectionCaptureTable&) = delete;
+
+    // 추가 id의 행까지 열 용량을 확보한다(Apply 전에 부른다 — 실패는 OutOfMemory, 표는 그대로).
+    Result<void> Reserve(const SceneChangeList& changes) noexcept;
+
+    // 제거 → 추가 → 값 교체 순으로 적용한다(Reserve가 성공한 뒤에만 부른다).
+    void Apply(const SceneChangeList& changes) noexcept;
+
+    uint32 RowCount() const noexcept {
+        return static_cast<uint32>(alive_.Size());
+    }
+
+    bool IsRowAlive(uint32 row) const noexcept {
+        return row < alive_.Size() && alive_[row];
+    }
+
+    const RenderReflectionCaptureDesc& Desc(uint32 row) const noexcept {
+        return descs_[row];
+    }
+
+    RenderReflectionCaptureId IdOf(uint32 row) const noexcept {
+        return RenderReflectionCaptureId{SlotHandle{row, generations_[row]}};
+    }
+
+    // 행의 등록 순서(작을수록 먼저)와 내용 판이다(살아 있는 행만 의미 있다).
+    uint64 RegistrationOrder(uint32 row) const noexcept {
+        return orders_[row];
+    }
+
+    uint64 ContentVersion(uint32 row) const noexcept {
+        return versions_[row];
+    }
+
+    const RenderReflectionCaptureDesc* Find(RenderReflectionCaptureId id) const noexcept;
+
+    uint32 LiveCount() const noexcept {
+        return liveCount_;
+    }
+
+    uint64 ContractViolations() const noexcept {
+        return contractViolations_;
+    }
+
+    // 셰이딩 순서 행 목록이다(30.3절 정렬·한도 — UE UpdateReflectionSceneData): 등록 순서로
+    // limit개까지 담은 뒤 영향 반경 오름차순(같으면 id 행 번호 오름차순)으로 정렬한다. 작은
+    // capture가 먼저(위)다. 반환은 한도 때문에 뺀 수다. 실패는 out의 OutOfMemory뿐이다.
+    Result<uint32> BuildSortedRows(uint32 limit, Array<uint32>& out) const noexcept;
+
+    // 프레임 capture 계획을 세우고 찍을 capture를 찍은 것으로 표시한다(30.3절 찍는 시점·예산). sky
+    // light가 생기거나 없어지거나 문턱이 바뀌면 모두 다시 찍는다(capture α가 달라진다). 한도 밖으로
+    // 밀린 capture는 slot을 놓고 다시 들어오면 다시 찍는다. capturesPerFrame 0은 대기 전부다.
+    // 실패는 out의 OutOfMemory뿐이다(그때 표의 capture 상태는 바뀌지 않는다).
+    Result<void> PlanCaptures(bool skyLightPresent, double skyDistanceThreshold, uint32 limit,
+                              uint32 capturesPerFrame, ReflectionCapturePlan& out) noexcept;
+
+    // 행의 cube array slot(없으면 ReflectionCaptureNoSlot)이다.
+    uint32 Slot(uint32 row) const noexcept {
+        return slots_[row];
+    }
+
+    // desc가 렌더러 계약에 맞는지 본다(맞으면 null, 아니면 이유 문자열 — 영어 상수).
+    static const char* ValidateDesc(const RenderReflectionCaptureDesc& desc) noexcept;
+
+private:
+    bool IsLive(RenderReflectionCaptureId id) const noexcept;
+    void Violation(const char* command, RenderReflectionCaptureId id, const char* reason) noexcept;
+    void ReleaseSlot(uint32 row) noexcept;
+    Result<uint32> AcquireSlot() noexcept;
+
+    Array<uint32> generations_;
+    Array<bool> alive_;
+    Array<RenderReflectionCaptureDesc> descs_;
+    Array<uint64> orders_;
+    Array<uint64> versions_;
+    // 찍은 내용 판(0이면 아직 — 셰이딩에서 빠진다)과 cube array slot이다.
+    Array<uint64> capturedVersions_;
+    Array<uint32> slots_;
+    // slot 사용 표지(index = slot)다.
+    Array<bool> slotUsed_;
+    bool skyKnown_ = false;
+    bool skyPresent_ = false;
+    double skyThreshold_ = 0.0;
+    uint64 nextOrder_ = 0;
+    uint64 nextVersion_ = 0;
+    uint32 liveCount_ = 0;
+    uint64 contractViolations_ = 0;
+};
+
+} // namespace rocks::render

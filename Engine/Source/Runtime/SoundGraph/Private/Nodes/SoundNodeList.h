@@ -127,5 +127,7 @@ extern const SoundNodeType MixModulatorsNode;
 // f7d 신호 버스(3.57.44절).
 extern const SoundNodeType SignalBusReadNode;
 extern const SoundNodeType SignalBusWriteNode;
+extern const SoundNodeType BeatClockNode;
+extern const SoundNodeType WaveWriterNode;
 
 } // namespace rocks::soundgraph::nodes

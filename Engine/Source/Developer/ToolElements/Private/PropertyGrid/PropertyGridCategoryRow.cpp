@@ -107,8 +107,8 @@ AccessibleState PropertyGridCategoryRow::GetAccessibleState() const noexcept {
     return {.expanded = expanded_};
 }
 
-StringView PropertyGridCategoryRow::DefaultAccessibleText() const noexcept {
-    return name_ ? name_->GetText() : StringView{};
+Text PropertyGridCategoryRow::DefaultAccessibleText() const noexcept {
+    return Text::FromValue(name_ ? name_->GetText() : StringView{});
 }
 
 } // namespace rocks::ui

@@ -32,16 +32,20 @@ public:
 
     // 정규화 값(dB, [MinImpulseNormalizationDb, MaxImpulseNormalizationDb])이다(UE
     // NormalizationVolumeDb — 자동 정규화는 없다).
-    ROCKS_PROPERTY() float normalizationVolumeDb = DefaultImpulseNormalizationDb;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset", DisplayName = "Normalization Volume (dB)",
+                   Min = -60, Max = 15)
+    float normalizationVolumeDb = DefaultImpulseNormalizationDb;
     // true stereo IR이다(2채널 = mono→true stereo, 4 = 출력 2, 8 = 출력 4 — 그 밖 채널에서는
     // 스냅숏이 InvalidArgument, UE bTrueStereo).
-    ROCKS_PROPERTY() bool trueStereo = false;
+    ROCKS_PROPERTY(Edit, Category = "Bus Effect Preset",
+                   EnableIf = "channelCount == 2 || channelCount == 4 || channelCount == 8")
+    bool trueStereo = false;
 
     // --- 임포트 결과 ---
 
-    ROCKS_PROPERTY() uint32 channelCount = 0;
-    ROCKS_PROPERTY() uint32 sampleRate = 0;
-    ROCKS_PROPERTY() uint32 frameCount = 0;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info") uint32 channelCount = 0;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info") uint32 sampleRate = 0;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Info") uint32 frameCount = 0;
     // float32 planar LE 표본 bulk다(에디터·쿠킹이 같다).
     ROCKS_PROPERTY() BulkDataRef samples;
 

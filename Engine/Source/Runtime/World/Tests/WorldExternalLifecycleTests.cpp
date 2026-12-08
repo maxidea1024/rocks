@@ -1,0 +1,1123 @@
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Object/ConstructionContext.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/Level.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <World/WorldCreationPermit.h>
+#include <World/WorldLog.h>
+#include <World/WorldTypes.h>
+#include <stdio.h>
+#include <string.h>
+
+// 외부 instance 수명 통로 시험이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1a): 손으로
+// 채운 수명 칸을 가진 파생 타입(native C++ 시험 타입 위 — Sparks 클래스와 같은 모양)으로 hook 순서·
+// Tick 등록·pause·짝·경로별 실패·편집 World·Start 보류·끝 이유·계약 위반을 본다.
+using namespace rocks;
+namespace world_external_lifecycle_tests_file {
+
+namespace {
+
+// 실행 기록은 "<표지><종류>" 두 글자다. C++ hook은 소문자(a = OnAwake, e = OnEnable, s = OnStart,
+// u = OnTick, f = OnFixedTick, l = OnLateTick, x = OnDisable, d = OnDestroy), 수명 통로는 같은
+// 글자의 대문자다.
+constexpr uint32 MaxLog = 96;
+char logText[MaxLog * 2 + 1] = {};
+uint32 logCount = 0;
+
+void Record(char tag, char kind) noexcept {
+    if (logCount < MaxLog) {
+        logText[logCount * 2] = tag;
+        logText[logCount * 2 + 1] = kind;
+        ++logCount;
+        logText[logCount * 2] = '\0';
+    }
+}
+
+void ResetLog() noexcept {
+    logCount = 0;
+    logText[0] = '\0';
+}
+
+bool LogIs(const char* expected) noexcept {
+    const bool same = strcmp(logText, expected) == 0;
+    if (!same) {
+        printf("  log = \"%s\", expected \"%s\"\n", logText, expected);
+    }
+
+    return same;
+}
+
+// 기록에 두 글자 항목이 있는지 본다.
+bool Logged(char tag, char kind) noexcept {
+    for (uint32 index = 0; index < logCount; ++index) {
+        if (logText[index * 2] == tag && logText[index * 2 + 1] == kind) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 대문자(통로) 항목이 하나라도 있는지 본다.
+bool AnyPathLogged() noexcept {
+    for (uint32 index = 0; index < logCount; ++index) {
+        const char kind = logText[index * 2 + 1];
+        if (kind >= 'A' && kind <= 'Z') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+constexpr double Frame = 1.0 / 60.0;
+
+// 다음에 만드는 시험 객체의 표지다(생성자가 가져간다 — 편입은 Awake 전에 값을 넣을 수 없다).
+char nextTag = 'a';
+
+// 시험마다 바꾸는 동작이다(표지 '\0'이면 없음).
+struct Control {
+    World* world = nullptr;
+    // 통로 동작.
+    char faultAwake = '\0';
+    char errorAwake = '\0';
+    char faultEnable = '\0';
+    char errorEnable = '\0';
+    char pendStart = '\0';
+    char errorTick = '\0';
+    char pendTick = '\0';
+    // C++ hook 동작.
+    char disableInEnable = '\0';
+    char destroyInTick = '\0';
+    // C++ OnTick이 이 객체의 Start 보류를 푼다(같은 프레임 다음 단계 시험).
+    char completeInTick = '\0';
+    ObjectHandle completeTarget = {};
+    Result<void> completeResult = Result<void>::Success();
+    // 마지막 통로 호출의 인자다.
+    bool lastAwakeFresh = false;
+    bool lastAwakeSpawning = false;
+    bool lastEnableSpawning = false;
+    ExternalEndReason lastEndReason = ExternalEndReason::Quit;
+    double lastTickDelta = 0.0;
+    // 마지막 Start·Tick 호출의 프레임 인자다.
+    ExternalLifecycleCall lastStart;
+    ExternalLifecycleCall lastTick;
+};
+
+Control control;
+
+class LifeActor final : public Actor {
+    ROCKS_NATIVE_TYPE(LifeActor, Actor, 0x3c81e5a07d29b4f6ull, 0x9a4f0d2c71e6b358ull)
+
+public:
+    explicit LifeActor(Allocator& allocator) noexcept : Actor(allocator), tag(nextTag) {
+    }
+
+    Result<void> OnAwake() noexcept override {
+        Record(tag, 'a');
+        return Result<void>::Success();
+    }
+
+    void OnEnable() noexcept override {
+        Record(tag, 'e');
+        if (control.disableInEnable == tag) {
+            CHECK(SetEnabled(false).IsOk());
+        }
+    }
+
+    void OnStart() noexcept override {
+        Record(tag, 's');
+    }
+
+    void OnTick(const TickContext&) noexcept override {
+        Record(tag, 'u');
+        if (control.destroyInTick == tag) {
+            CHECK(GetWorld().DestroyActor(Handle()).IsOk());
+        }
+
+        if (control.completeInTick == tag) {
+            control.completeResult = GetWorld().CompleteExternalStart(control.completeTarget);
+        }
+    }
+
+    void OnFixedTick(const TickContext&) noexcept override {
+        Record(tag, 'f');
+    }
+
+    void OnLateTick(const TickContext&) noexcept override {
+        Record(tag, 'l');
+    }
+
+    void OnDisable() noexcept override {
+        Record(tag, 'x');
+    }
+
+    void OnDestroy(EndPlayReason) noexcept override {
+        Record(tag, 'd');
+    }
+
+    TickSettings& Ticks() noexcept {
+        return PrimaryTick();
+    }
+
+    char tag;
+};
+
+class LifeComponent final : public Component {
+    ROCKS_NATIVE_TYPE(LifeComponent, Component, 0xe2057a9b3c4d1f68ull, 0x41b8c6f0a3d97e25ull)
+
+public:
+    explicit LifeComponent(Allocator& allocator) noexcept : Component(allocator), tag(nextTag) {
+    }
+
+    Result<void> OnAwake() noexcept override {
+        Record(tag, 'a');
+        return Result<void>::Success();
+    }
+
+    void OnEnable() noexcept override {
+        Record(tag, 'e');
+        if (control.disableInEnable == tag) {
+            CHECK(SetEnabled(false).IsOk());
+        }
+    }
+
+    void OnStart() noexcept override {
+        Record(tag, 's');
+    }
+
+    void OnTick(const TickContext&) noexcept override {
+        Record(tag, 'u');
+    }
+
+    void OnDisable() noexcept override {
+        Record(tag, 'x');
+    }
+
+    void OnDestroy(EndPlayReason) noexcept override {
+        Record(tag, 'd');
+    }
+
+    TickSettings& Ticks() noexcept {
+        return PrimaryTick();
+    }
+
+    char tag;
+};
+
+char TagOf(ObjectHandle handle) noexcept {
+    auto actor =
+        control.world->With<LifeActor>(handle, [](LifeActor& value) noexcept { return value.tag; });
+    if (actor) {
+        return actor.Value();
+    }
+
+    auto component = control.world->With<LifeComponent>(
+        handle, [](LifeComponent& value) noexcept { return value.tag; });
+    return component ? component.Value() : '?';
+}
+
+Result<void> Attach(const RuntimeExternalInstanceOps&, ObjectHandle, Object&) noexcept {
+    return Result<void>::Success();
+}
+
+void Release(const RuntimeExternalInstanceOps&, ObjectHandle) noexcept {
+}
+
+// 손으로 채운 수명 통로다: 기록하고 Control에 따라 Faulted·Pending·오류를 돌려준다.
+Result<ExternalLifecycleOutcome> Lifecycle(const RuntimeExternalInstanceOps&, ObjectHandle handle,
+                                           const ExternalLifecycleCall& call) noexcept {
+    const char tag = TagOf(handle);
+    using Outcome = ExternalLifecycleOutcome;
+    switch (call.hook) {
+    case ExternalLifecycleHook::Awake:
+        Record(tag, 'A');
+        control.lastAwakeFresh = call.fresh;
+        control.lastAwakeSpawning = call.spawning;
+        if (control.errorAwake == tag) {
+            return Result<Outcome>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<Outcome>::Success(control.faultAwake == tag ? Outcome::Faulted
+                                                                  : Outcome::Done);
+    case ExternalLifecycleHook::Enable:
+        Record(tag, 'E');
+        control.lastEnableSpawning = call.spawning;
+        if (control.errorEnable == tag) {
+            return Result<Outcome>::Failure(ErrorCode::WrongContext);
+        }
+
+        return Result<Outcome>::Success(control.faultEnable == tag ? Outcome::Faulted
+                                                                   : Outcome::Done);
+    case ExternalLifecycleHook::Start:
+        Record(tag, 'S');
+        control.lastStart = call;
+        return Result<Outcome>::Success(control.pendStart == tag ? Outcome::Pending
+                                                                 : Outcome::Done);
+    case ExternalLifecycleHook::Tick:
+        Record(tag, 'U');
+        control.lastTickDelta = call.deltaSeconds;
+        control.lastTick = call;
+        if (control.errorTick == tag) {
+            return Result<Outcome>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Result<Outcome>::Success(control.pendTick == tag ? Outcome::Pending : Outcome::Done);
+    case ExternalLifecycleHook::FixedTick:
+        Record(tag, 'F');
+        return Result<Outcome>::Success(Outcome::Done);
+    case ExternalLifecycleHook::LateTick:
+        Record(tag, 'L');
+        return Result<Outcome>::Success(Outcome::Done);
+    case ExternalLifecycleHook::Disable:
+        Record(tag, 'X');
+        return Result<Outcome>::Success(Outcome::Done);
+    case ExternalLifecycleHook::Destroy:
+        Record(tag, 'D');
+        control.lastEndReason = call.endReason;
+        return Result<Outcome>::Success(Outcome::Done);
+    case ExternalLifecycleHook::Count:
+        break;
+    }
+
+    return Result<Outcome>::Failure(ErrorCode::InvalidArgument);
+}
+
+constexpr uint32 Bit(ExternalLifecycleHook hook) noexcept {
+    return ExternalLifecycleHookBit(hook);
+}
+
+// 생성·정리 hook(Tick 계열 없음)이다.
+constexpr uint32 SetupHooks =
+    Bit(ExternalLifecycleHook::Awake) | Bit(ExternalLifecycleHook::Enable) |
+    Bit(ExternalLifecycleHook::Start) | Bit(ExternalLifecycleHook::Disable) |
+    Bit(ExternalLifecycleHook::Destroy);
+
+// 시험 파생 타입(통로 비트 조합마다 하나)의 ID다.
+enum class Kind : uint8 {
+    ActorSetup,     // 생성·정리 hook
+    ActorTick,      // + Tick
+    ActorLate,      // + LateTick
+    ActorAll,       // 모든 hook
+    ComponentSetup, // 생성·정리 hook
+    ComponentTick,  // + Tick
+    Count
+};
+
+constexpr uint32 KindCount = static_cast<uint32>(Kind::Count);
+
+TypeId KindId(Kind kind) noexcept {
+    return TypeId{0x45585446c0de0000ull + static_cast<uint64>(kind), 0x4c49464543594331ull};
+}
+
+// 기록·경고를 센다(Manual 모드 LogSystem에 붙여 Pump로 받는다).
+class LifecycleLogCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning &&
+            Contains(event.message, DiagExternalLifecycleFailed)) {
+            ++failures;
+        } else if (event.level == LogLevel::Error &&
+                   Contains(event.message, DiagExternalLifecycleContract)) {
+            ++contracts;
+        }
+
+        return Result<void>::Success();
+    }
+
+    static bool Contains(StringView text, const char* needle) noexcept {
+        const usize length = strlen(needle);
+        for (usize start = 0; start + length <= text.ByteCount(); ++start) {
+            if (memcmp(text.Data() + start, needle, length) == 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    uint32 failures = 0;
+    uint32 contracts = 0;
+};
+
+struct Fixture {
+    explicit Fixture(WorldKind kind = WorldKind::Game) noexcept
+        : types(allocator), modules(types, allocator) {
+        control = {};
+        nextTag = 'a';
+        ResetLog();
+        registered =
+            RegisterWorldTypes(modules).IsOk() && RegisterNative<LifeActor>() &&
+            RegisterNative<LifeComponent>() &&
+            Derive(Kind::ActorSetup, ObjectTypeIdOf<LifeActor>(), SetupHooks) &&
+            Derive(Kind::ActorTick, ObjectTypeIdOf<LifeActor>(),
+                   SetupHooks | Bit(ExternalLifecycleHook::Tick)) &&
+            Derive(Kind::ActorLate, ObjectTypeIdOf<LifeActor>(),
+                   SetupHooks | Bit(ExternalLifecycleHook::LateTick)) &&
+            Derive(Kind::ActorAll, ObjectTypeIdOf<LifeActor>(), ExternalLifecycleAllHooks) &&
+            Derive(Kind::ComponentSetup, ObjectTypeIdOf<LifeComponent>(), SetupHooks) &&
+            Derive(Kind::ComponentTick, ObjectTypeIdOf<LifeComponent>(),
+                   SetupHooks | Bit(ExternalLifecycleHook::Tick));
+        WorldDesc desc;
+        desc.name = "ExternalLifecycle";
+        desc.context = {0x4558544cull, 1};
+        desc.timeStep = {Frame, 0.25, 8};
+        desc.kind = kind;
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = Move(created.Value());
+            control.world = world.Get();
+        }
+    }
+
+    ~Fixture() {
+        world.Reset();
+        control.world = nullptr;
+        while (tokenCount != 0) {
+            CHECK(types.Unregister(tokens[--tokenCount]).IsOk());
+        }
+
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    template <class T>
+    bool RegisterNative() noexcept {
+        auto token = RegisterNativeClass<T>(types);
+        return token && Keep(token.Value());
+    }
+
+    bool Keep(TypeRegistrationToken token) noexcept {
+        if (tokenCount == MaxTokens) {
+            return false;
+        }
+
+        tokens[tokenCount++] = token;
+        return true;
+    }
+
+    // native 기반 위에 수명 칸을 채운 파생 타입을 등록한다(ScriptRuntime의 Sparks 클래스 등록과
+    // 같은 모양 — 같은 C++ 객체, 기반 필드·subobject 표, 바뀐 instance hook).
+    bool Derive(Kind kind, TypeId base, uint32 hooks) noexcept {
+        auto lease = types.Acquire(base);
+        if (!lease) {
+            return false;
+        }
+
+        const TypeSchema& baseSchema = lease.Value().Schema();
+        const RuntimeTypeOps& baseOps = lease.Value().Ops();
+        const uint32 index = static_cast<uint32>(kind);
+        snprintf(names[index], sizeof(names[index]), "ExternalLife%u", index);
+        TypeSchema schema = baseSchema;
+        schema.id = KindId(kind);
+        schema.version = 1;
+        schema.name = Span<const char>(names[index], strlen(names[index]));
+        schema.baseType = base;
+        schema.flags = baseSchema.flags & ~static_cast<uint32>(TypeFlags::Abstract);
+        schema.toolName = {};
+        schema.functions = {};
+        RuntimeTypeOps ops;
+        ops.size = baseOps.size;
+        ops.alignment = baseOps.alignment;
+        ops.nativeType = baseOps.nativeType;
+        ops.construct = baseOps.construct;
+        ops.destroy = baseOps.destroy;
+        ops.trace = baseOps.trace;
+        ops.fields = baseOps.fields;
+        ops.nativeBaseType = baseOps.nativeType;
+        ops.parallelTraceSafe = baseOps.parallelTraceSafe;
+        ops.referenceSlotCount = baseOps.referenceSlotCount;
+        ops.hasStrongReferences = baseOps.hasStrongReferences;
+        ops.completeFieldLayout = baseOps.completeFieldLayout;
+        ops.ancestorFieldLayout = baseOps.ancestorFieldLayout;
+        ops.generatedFieldCodecs = baseOps.generatedFieldCodecs;
+        ops.referenceLayout = baseOps.referenceLayout;
+        ops.events = baseOps.events;
+        ops.subobjects = baseOps.subobjects;
+        ops.subobjectListAccess = baseOps.subobjectListAccess;
+        ops.subobjectRootAccess = baseOps.subobjectRootAccess;
+        ops.subobjectAttachAccess = baseOps.subobjectAttachAccess;
+        ops.editHooks = baseOps.editHooks;
+        ops.externalInstance.attach = &Attach;
+        ops.externalInstance.release = &Release;
+        ops.externalInstance.lifecycleHooks = hooks;
+        ops.externalInstance.lifecycle = &Lifecycle;
+        auto token = types.Register(schema, Move(ops));
+        return token && Keep(token.Value());
+    }
+
+    bool Start() noexcept {
+        return world->Initialize().IsOk() && world->BeginPlay().IsOk();
+    }
+
+    bool Tick() noexcept {
+        return world->Tick(Frame).IsOk();
+    }
+
+    // kind 타입 Actor를 표지 tag로 만든다. configure는 FinishSpawning 전에 C++ Tick 설정을 고친다.
+    template <class Configure>
+    Result<ObjectHandle> SpawnWith(Kind kind, char tag, Configure&& configure,
+                                   const SpawnParams& params = {}) noexcept {
+        nextTag = tag;
+        auto actor = world->SpawnActorDeferred(KindId(kind), params);
+        if (!actor) {
+            return actor;
+        }
+
+        auto configured = world->With<LifeActor>(
+            actor.Value(), [&](LifeActor& value) noexcept { configure(value.Ticks()); });
+        if (!configured) {
+            return Result<ObjectHandle>::Failure(configured.Error());
+        }
+
+        if (auto finished = world->FinishSpawning(actor.Value()); !finished) {
+            return Result<ObjectHandle>::Failure(finished.Error());
+        }
+
+        return actor;
+    }
+
+    Result<ObjectHandle> Spawn(Kind kind, char tag) noexcept {
+        return SpawnWith(kind, tag, [](TickSettings&) noexcept {});
+    }
+
+    Result<ObjectHandle> AddComponent(ObjectHandle actor, Kind kind, char tag) noexcept {
+        nextTag = tag;
+        return world->AddComponent(actor, KindId(kind));
+    }
+
+    bool SetEnabled(ObjectHandle object, bool enabled) noexcept {
+        if (world->GetActorState(object)) {
+            return world
+                ->With<Actor>(
+                    object, [enabled](Actor& value) noexcept { return value.SetEnabled(enabled); })
+                .IsOk();
+        }
+
+        return world
+            ->With<Component>(
+                object, [enabled](Component& value) noexcept { return value.SetEnabled(enabled); })
+            .IsOk();
+    }
+
+    static constexpr uint32 MaxTokens = 2 + KindCount;
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    TypeRegistrationToken tokens[MaxTokens];
+    uint32 tokenCount = 0;
+    char names[KindCount][24] = {};
+    bool registered = false;
+    UniquePtr<World> world;
+};
+
+void WantTick(TickSettings& settings) noexcept {
+    settings.tick = true;
+}
+
+} // namespace
+
+// 순서: 준비 hook(Awake·Enable·Start·Tick)은 C++ 뒤 통로, 정리 hook(Disable·Destroy)은 통로 뒤
+// C++다. Component는 Actor의 Awake 뒤 깨고, 켜기·시작·정리 순서는 기존 World 규칙(Component →
+// Actor 시작, 정리는 Component 역순 → Actor)을 따른다.
+TEST(ExternalLifecycle_HookOrder) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    nextTag = 'a';
+    auto actor = world.SpawnActorDeferred(KindId(Kind::ActorTick));
+    REQUIRE(actor);
+    REQUIRE(world.With<LifeActor>(actor.Value(),
+                                  [](LifeActor& value) noexcept { WantTick(value.Ticks()); }));
+    REQUIRE(fixture.AddComponent(actor.Value(), Kind::ComponentSetup, 'c'));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    CHECK(LogIs("aaaAcacAaeaEcecE"));
+    CHECK(control.lastAwakeFresh && control.lastAwakeSpawning && control.lastEnableSpawning);
+    ResetLog();
+    REQUIRE(world.BeginPlay());
+    CHECK(LogIs("cscSasaS"));
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("auaU"));
+    CHECK(control.lastTickDelta == Frame);
+    ResetLog();
+    REQUIRE(world.DestroyActor(actor.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("cXcxaXaxcDcdaDad"));
+    CHECK(control.lastEndReason == ExternalEndReason::Destroyed);
+    REQUIRE(world.Shutdown());
+}
+
+// Level unload·종료(EndPlay)의 정리도 같은 순서이고 끝 이유를 옮긴다(RemovedFromWorld·Quit).
+TEST(ExternalLifecycle_UnloadAndShutdownOrder) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto level = world.CreateLevel("Streamed");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto actor = fixture.SpawnWith(Kind::ActorSetup, 'a', [](TickSettings&) noexcept {}, params);
+    REQUIRE(actor);
+    REQUIRE(fixture.AddComponent(actor.Value(), Kind::ComponentSetup, 'c'));
+    REQUIRE(fixture.Tick());
+    ResetLog();
+    REQUIRE(world.DestroyLevel(level.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("cXcxaXaxcDcdaDad"));
+    CHECK(control.lastEndReason == ExternalEndReason::RemovedFromWorld);
+
+    REQUIRE(fixture.Spawn(Kind::ActorSetup, 'b'));
+    REQUIRE(fixture.Tick());
+    ResetLog();
+    REQUIRE(world.Shutdown());
+    CHECK(LogIs("bXbxbDbd"));
+    CHECK(control.lastEndReason == ExternalEndReason::Quit);
+}
+
+// Tick 등록: 선언하지 않은 Tick 계열은 등록하지 않는다. C++ 설정만 있는 hook은 통로를, 비트만 있는
+// hook은 C++ 가상 함수를 부르지 않는다. 둘 다 있는 hook은 등록 하나를 같이 쓰고 C++ interval을
+// 따른다.
+TEST(ExternalLifecycle_TickRegistration) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    const uint32 base = world.Stats().ticks.registered;
+
+    // 비트도 C++ 설정도 없다 — 등록 0.
+    REQUIRE(fixture.Spawn(Kind::ActorSetup, 'a'));
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base);
+
+    // C++ OnTick만 — 통로 Tick 없음.
+    REQUIRE(fixture.SpawnWith(Kind::ActorSetup, 'b', WantTick));
+    // LateTick 비트만 — C++ OnLateTick 없음.
+    REQUIRE(fixture.Spawn(Kind::ActorLate, 'c'));
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base + 2);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("bucL"));
+
+    // 둘 다: 등록 하나, C++ interval(프레임보다 길다 — 매 프레임은 아니다)을 같이 따른다.
+    REQUIRE(fixture.SpawnWith(Kind::ActorTick, 'd', [](TickSettings& settings) noexcept {
+        settings.tick = true;
+        settings.intervalSeconds = Frame * 1.5;
+    }));
+    REQUIRE(fixture.Tick());
+    CHECK(world.Stats().ticks.registered == base + 3);
+    uint32 both = 0;
+    uint32 cppOnly = 0;
+    uint32 pathOnly = 0;
+    for (uint32 frame = 0; frame < 6; ++frame) {
+        ResetLog();
+        REQUIRE(fixture.Tick());
+        const bool cpp = Logged('d', 'u');
+        const bool path = Logged('d', 'U');
+        both += cpp && path ? 1u : 0u;
+        cppOnly += cpp && !path ? 1u : 0u;
+        pathOnly += path && !cpp ? 1u : 0u;
+    }
+
+    CHECK(both > 0 && both < 6 && cppOnly == 0 && pathOnly == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// pause 중 통로 Tick은 없다(C++가 tickWhenPaused여도). 비트만 있는 등록은 pause 중 돌지 않는다.
+TEST(ExternalLifecycle_NoPathTickWhilePaused) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.SpawnWith(Kind::ActorTick, 'a', [](TickSettings& settings) noexcept {
+        settings.tick = true;
+        settings.tickWhenPaused = true;
+    }));
+    REQUIRE(fixture.Spawn(Kind::ActorLate, 'b'));
+    REQUIRE(fixture.Tick());
+    world.SetPaused(true);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("au"));
+    world.SetPaused(false);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("auaUbL"));
+    REQUIRE(world.Shutdown());
+}
+
+// 짝: C++ OnEnable 안 자기 비활성화면 통로 Enable·Disable이 둘 다 없다. C++ OnTick 안 자기 파괴면
+// 통로 Tick이 없다.
+TEST(ExternalLifecycle_PairsAfterCppHooks) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto owner = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(owner);
+    REQUIRE(fixture.Tick());
+    control.disableInEnable = 'c';
+    ResetLog();
+    auto component = fixture.AddComponent(owner.Value(), Kind::ComponentSetup, 'c');
+    REQUIRE(component);
+    CHECK(LogIs("cacAcecx"));
+    control.disableInEnable = '\0';
+
+    control.destroyInTick = 'b';
+    auto doomed = fixture.SpawnWith(Kind::ActorTick, 'b', WantTick);
+    REQUIRE(doomed);
+    ResetLog();
+    // 다음 프레임 시작에 시작하고 같은 프레임에 Tick한다 — 그 C++ OnTick이 파괴를 요청한다.
+    REQUIRE(fixture.Tick());
+    CHECK(Logged('b', 'u') && !Logged('b', 'U'));
+    // 파괴 정리는 통로 Disable·Destroy를 받는다(통로 Enable·Awake가 Done이었다).
+    CHECK(Logged('b', 'X') && Logged('b', 'D'));
+    REQUIRE(world.Shutdown());
+}
+
+// Spawn 경로: 통로 Awake Faulted는 Spawn 실패이고 정리에서 C++ OnDestroy만 돈다. spawning Enable
+// Faulted도 Spawn 실패이고 통로 Disable 없이 Destroy만 받는다.
+TEST(ExternalLifecycle_SpawnFaults) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    control.faultAwake = 'a';
+    auto awake = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(!awake);
+    CHECK(awake.Error() == ErrorCode::DependencyFailed);
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("aaaAad"));
+
+    control.faultEnable = 'b';
+    ResetLog();
+    auto enable = fixture.Spawn(Kind::ActorSetup, 'b');
+    REQUIRE(!enable);
+    CHECK(enable.Error() == ErrorCode::DependencyFailed);
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("babAbebEbxbDbd"));
+    CHECK(world.Stats().actors == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// spawn 묶음 안 Component(Spawn 전 추가)의 통로 Awake·spawning Enable fault는 Spawn 실패다(SL 5.1절
+// SD43 — 묶음 graph 전체). 통로 Enable이 끝난 Actor는 정리에서 통로 Disable을 받는다.
+TEST(ExternalLifecycle_SpawnBundleComponentFaults) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto spawnWithComponent = [&](char actorTag, char componentTag) noexcept {
+        nextTag = actorTag;
+        auto actor = world.SpawnActorDeferred(KindId(Kind::ActorSetup));
+        if (!actor || !fixture.AddComponent(actor.Value(), Kind::ComponentSetup, componentTag)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return world.FinishSpawning(actor.Value());
+    };
+
+    control.faultAwake = 'c';
+    auto awake = spawnWithComponent('a', 'c');
+    REQUIRE(!awake);
+    CHECK(awake.Error() == ErrorCode::DependencyFailed);
+    REQUIRE(fixture.Tick());
+    CHECK(Logged('c', 'A') && Logged('c', 'd') && !Logged('c', 'D'));
+    CHECK(!Logged('a', 'e') && Logged('a', 'D') && Logged('a', 'd'));
+    CHECK(world.Stats().actors == 0);
+
+    control.faultEnable = 'e';
+    ResetLog();
+    auto enable = spawnWithComponent('b', 'e');
+    REQUIRE(!enable);
+    CHECK(enable.Error() == ErrorCode::DependencyFailed);
+    REQUIRE(fixture.Tick());
+    CHECK(Logged('e', 'E') && Logged('e', 'd') && !Logged('e', 'X'));
+    CHECK(Logged('b', 'E') && Logged('b', 'X') && Logged('b', 'D'));
+    CHECK(world.Stats().actors == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 생성 hook의 기반 오류(Result 실패)는 세고 나서 Spawn 실패다.
+TEST(ExternalLifecycle_CreationErrorCounts) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    const uint32 before = world.Stats().externalLifecycleFailures;
+    control.errorAwake = 'a';
+    auto spawned = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(!spawned);
+    CHECK(spawned.Error() == ErrorCode::DependencyFailed);
+    CHECK(world.Stats().externalLifecycleFailures == before + 1);
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("aaaAad"));
+    REQUIRE(world.Shutdown());
+}
+
+// Tick 의존 선언도 실효 설정으로 판정한다: 비트만 있는 LateTick에도 의존을 걸 수 있고, 어느 쪽도
+// 원하지 않는 hook은 InvalidArgument다.
+TEST(ExternalLifecycle_PrerequisiteUsesEffectiveSettings) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto late = fixture.Spawn(Kind::ActorLate, 'a');
+    REQUIRE(late);
+    auto cppLate = fixture.SpawnWith(
+        Kind::ActorSetup, 'b', [](TickSettings& settings) noexcept { settings.lateTick = true; });
+    REQUIRE(cppLate);
+    auto none = fixture.Spawn(Kind::ActorSetup, 'c');
+    REQUIRE(none);
+    CHECK(
+        world.AddTickPrerequisite({late.Value(), TickHook::Late}, {cppLate.Value(), TickHook::Late})
+            .IsOk());
+    CHECK(world.AddTickPrerequisite({none.Value(), TickHook::Late}, {late.Value(), TickHook::Late})
+              .Error() == ErrorCode::InvalidArgument);
+    REQUIRE(fixture.Tick());
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("blaL"));
+    REQUIRE(world.Shutdown());
+}
+
+// 통로 Enable이 오류면 Enable이 전달되지 않았다: 뒤의 비활성화는 통로 Disable을 부르지 않는다
+// (ScriptRuntime 11장 14절 EI3b1b — 짝).
+TEST(ExternalLifecycle_EnableErrorIsNotDelivered) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto actor = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(actor);
+    auto component = fixture.AddComponent(actor.Value(), Kind::ComponentSetup, 'c');
+    REQUIRE(component);
+    REQUIRE(fixture.SetEnabled(actor.Value(), false));
+    control.errorEnable = 'a';
+    ResetLog();
+    REQUIRE(fixture.SetEnabled(actor.Value(), true));
+    CHECK(LogIs("aeaEcecE"));
+    ResetLog();
+    REQUIRE(fixture.SetEnabled(actor.Value(), false));
+    CHECK(LogIs("cXcxax"));
+    control.errorEnable = '\0';
+    REQUIRE(world.Shutdown());
+}
+
+// 호출 인자의 프레임 번호·단계·pause: Tick은 Tick 문맥, Start는 시작 처리의 프레임(디버그 단일 스텝
+// 프레임은 pause가 아니다).
+TEST(ExternalLifecycle_CallCarriesFrame) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.SpawnWith(Kind::ActorTick, 'a', [](TickSettings& settings) noexcept {
+        settings.tick = true;
+        settings.phase = TickPhase::PostPhysics;
+    }));
+    REQUIRE(fixture.Tick());
+    CHECK(control.lastStart.frameIndex == world.LastStep().frameIndex);
+    CHECK(!control.lastStart.paused);
+    CHECK(control.lastTick.frameIndex == world.LastStep().frameIndex);
+    CHECK(control.lastTick.phase == static_cast<uint8>(TickPhase::PostPhysics));
+    CHECK(!control.lastTick.paused);
+
+    world.SetPaused(true);
+    REQUIRE(fixture.Spawn(Kind::ActorTick, 'b'));
+    REQUIRE(fixture.Tick());
+    CHECK(control.lastStart.paused);
+    REQUIRE(world.Clock().RequestSingleStep());
+    REQUIRE(fixture.Spawn(Kind::ActorTick, 'c'));
+    REQUIRE(fixture.Tick());
+    CHECK(!control.lastStart.paused);
+    CHECK(control.lastStart.frameIndex == world.LastStep().frameIndex);
+    REQUIRE(world.Shutdown());
+}
+
+// 실행 중 AddComponent의 통로 Awake·spawning Enable Faulted는 그 Component 제거다(C++ OnAwake
+// 실패와 같다).
+TEST(ExternalLifecycle_AddComponentFaults) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto owner = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(owner);
+    REQUIRE(fixture.Tick());
+    control.faultAwake = 'c';
+    ResetLog();
+    auto awake = fixture.AddComponent(owner.Value(), Kind::ComponentSetup, 'c');
+    REQUIRE(!awake);
+    CHECK(awake.Error() == ErrorCode::DependencyFailed);
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("cacAcd"));
+    CHECK(control.lastAwakeFresh);
+
+    control.faultEnable = 'e';
+    ResetLog();
+    auto enable = fixture.AddComponent(owner.Value(), Kind::ComponentSetup, 'e');
+    REQUIRE(!enable);
+    CHECK(enable.Error() == ErrorCode::DependencyFailed);
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("eaeAeeeEexeDed"));
+    // 소유 Actor는 그대로다.
+    CHECK(world.GetActorState(owner.Value()).Value() == ActorState::Playing);
+    REQUIRE(world.Shutdown());
+}
+
+// 재활성화의 Enable은 spawning 거짓이고, 그 실패(Faulted로 돌려도)는 생성 실패가 아니다(계약 위반 —
+// Done으로 다룬다).
+TEST(ExternalLifecycle_ReenableIsNotSpawning) {
+    LifecycleLogCounter counter;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto actor = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(actor);
+    CHECK(control.lastEnableSpawning);
+    REQUIRE(fixture.SetEnabled(actor.Value(), false));
+    control.faultEnable = 'a';
+    ResetLog();
+    REQUIRE(fixture.SetEnabled(actor.Value(), true));
+    CHECK(LogIs("aeaE"));
+    CHECK(!control.lastEnableSpawning);
+    (void)logs.Pump();
+    CHECK(counter.contracts == 1);
+    // Done으로 다뤘으므로 다음 비활성화는 통로 Disable을 받는다.
+    ResetLog();
+    REQUIRE(fixture.SetEnabled(actor.Value(), false));
+    CHECK(LogIs("aXax"));
+    CHECK(world.GetActorState(actor.Value()).Value() != ActorState::PendingDestroy);
+    REQUIRE(world.Shutdown());
+}
+
+// Actor 편입(prefab instantiate 포함)은 값을 decode한 객체라 fresh 거짓이고, spawning Enable
+// Faulted는 그 묶음 실패다.
+TEST(ExternalLifecycle_AdoptActors) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto build = [&](char tag, RootRef<Object>& out) noexcept {
+        auto permit = world.BeginExternalCreation();
+        if (!permit) {
+            return false;
+        }
+
+        auto context = permit.Value().CreateContext(fixture.allocator);
+        if (!context) {
+            return false;
+        }
+
+        nextTag = tag;
+        auto actor = context.Value()->Create<Actor>(KindId(Kind::ActorSetup));
+        if (!actor) {
+            return false;
+        }
+
+        const ObjectHandle roots[] = {actor.Value()};
+        return context.Value()
+            ->Commit(Span<const ObjectHandle>(roots, 1), Span<RootRef<Object>>(&out, 1))
+            .IsOk();
+    };
+
+    RootRef<Object> held[1];
+    REQUIRE(build('a', held[0]));
+    const Guid ids[] = {Guid{0xE1, 1}};
+    ActorAdoptGroup group;
+    group.actorCount = 1;
+    const ActorAdoptGroup groups[] = {group};
+    ActorAdoptOptions options;
+    options.entityIds = ids;
+    options.groups = groups;
+    ResetLog();
+    auto adopted = world.AdoptActors(held, options);
+    REQUIRE(adopted);
+    CHECK(adopted.Value().failedGroups == 0);
+    CHECK(LogIs("aaaAaeaE"));
+    CHECK(!control.lastAwakeFresh && control.lastAwakeSpawning && control.lastEnableSpawning);
+    REQUIRE(fixture.Tick());
+
+    RootRef<Object> failing[1];
+    REQUIRE(build('b', failing[0]));
+    const Guid failingIds[] = {Guid{0xE1, 2}};
+    options.entityIds = failingIds;
+    control.faultEnable = 'b';
+    ResetLog();
+    auto failed = world.AdoptActors(failing, options);
+    REQUIRE(failed);
+    CHECK(failed.Value().failedGroups == 1);
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("babAbebEbxbDbd"));
+    REQUIRE(world.Shutdown());
+}
+
+// 편집 World는 C++ 게임 hook과 같이 통로도 부르지 않는다.
+TEST(ExternalLifecycle_EditorWorldSkipsPath) {
+    Fixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = fixture.Spawn(Kind::ActorTick, 'a');
+    REQUIRE(actor);
+    REQUIRE(fixture.AddComponent(actor.Value(), Kind::ComponentSetup, 'c'));
+    REQUIRE(world.DestroyActor(actor.Value()));
+    REQUIRE(fixture.Tick());
+    CHECK(!AnyPathLogged());
+    REQUIRE(world.Shutdown());
+    CHECK(!AnyPathLogged());
+}
+
+// Start 보류: 통로 Start가 Pending이면 Tick(C++·통로 모두 — 등록 하나)을 켜지 않는다. 활성 전환·
+// SetTickEnabled(true)를 거쳐도 보류이고, CompleteExternalStart 뒤 다음 Tick부터 돈다. 표지 없는
+// 객체·중복 완료는 InvalidArgument다.
+TEST(ExternalLifecycle_StartHoldActor) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    control.pendStart = 'a';
+    auto actor = fixture.SpawnWith(Kind::ActorTick, 'a', WantTick);
+    REQUIRE(actor);
+    auto plain = fixture.Spawn(Kind::ActorSetup, 'b');
+    REQUIRE(plain);
+    REQUIRE(fixture.Tick());
+    CHECK(Logged('a', 'S') && !Logged('a', 'u') && !Logged('a', 'U'));
+
+    auto tickOn = world.With<Actor>(
+        actor.Value(), [](Actor& value) noexcept { return value.SetTickEnabled(true); });
+    REQUIRE(tickOn);
+    // Tick 설정 다시 맞추기(편집 효과 — RefreshTicks)도 보류를 지킨다.
+    REQUIRE(world.SetTickPhase(actor.Value(), TickPhase::PostPhysics));
+    REQUIRE(fixture.SetEnabled(actor.Value(), false));
+    REQUIRE(fixture.SetEnabled(actor.Value(), true));
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(!Logged('a', 'u') && !Logged('a', 'U'));
+
+    CHECK(world.CompleteExternalStart(plain.Value()).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(world.CompleteExternalStart(actor.Value()));
+    CHECK(world.CompleteExternalStart(actor.Value()).Error() == ErrorCode::InvalidArgument);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("auaU"));
+    REQUIRE(world.Shutdown());
+}
+
+// 완료는 같은 프레임의 다음 해당 단계부터 돈다(PrePhysics에서 풀면 그 프레임 LateTick).
+TEST(ExternalLifecycle_StartHoldCompletesSameFrame) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    control.pendStart = 'a';
+    auto held = fixture.Spawn(Kind::ActorLate, 'a');
+    REQUIRE(held);
+    auto helper = fixture.SpawnWith(Kind::ActorSetup, 'b', WantTick);
+    REQUIRE(helper);
+    REQUIRE(fixture.Tick());
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("bu"));
+    control.completeInTick = 'b';
+    control.completeTarget = held.Value();
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(control.completeResult.IsOk());
+    CHECK(LogIs("buaL"));
+    control.completeInTick = '\0';
+    REQUIRE(world.Shutdown());
+}
+
+// Component의 Start 보류: SetTickEnabled(true)로도 켜지 않고 완료 뒤 돈다. 보류 중 파괴 뒤 완료는
+// 할 일 없는 성공이다(정리 전·회수 뒤 모두).
+TEST(ExternalLifecycle_StartHoldComponentAndDestroy) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto owner = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(owner);
+    REQUIRE(fixture.Tick());
+    control.pendStart = 'c';
+    auto component = fixture.AddComponent(owner.Value(), Kind::ComponentTick, 'c');
+    REQUIRE(component);
+    REQUIRE(world.With<LifeComponent>(
+        component.Value(), [](LifeComponent& value) noexcept { WantTick(value.Ticks()); }));
+    REQUIRE(fixture.Tick());
+    CHECK(Logged('c', 'S'));
+    auto tickOn = world.With<Component>(
+        component.Value(), [](Component& value) noexcept { return value.SetTickEnabled(true); });
+    REQUIRE(tickOn);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(!Logged('c', 'u') && !Logged('c', 'U'));
+    REQUIRE(world.CompleteExternalStart(component.Value()));
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(LogIs("cucU"));
+
+    // 보류 중 파괴.
+    control.pendStart = 'h';
+    auto doomed = fixture.Spawn(Kind::ActorSetup, 'h');
+    REQUIRE(doomed);
+    REQUIRE(fixture.Tick());
+    REQUIRE(world.DestroyActor(doomed.Value()));
+    CHECK(world.CompleteExternalStart(doomed.Value()).IsOk());
+    REQUIRE(fixture.Tick());
+    CHECK(world.CompleteExternalStart(doomed.Value()).IsOk());
+    REQUIRE(world.Shutdown());
+}
+
+// 계약 위반과 실패: Start 밖의 Pending은 Error 로그와 Done이다. 통로 오류(Awake·spawning Enable
+// 밖)는 Warning과 WorldStats::externalLifecycleFailures다.
+TEST(ExternalLifecycle_ContractAndFailures) {
+    LifecycleLogCounter counter;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    control.pendTick = 'a';
+    control.errorTick = 'b';
+    REQUIRE(fixture.SpawnWith(Kind::ActorTick, 'a', WantTick));
+    REQUIRE(fixture.SpawnWith(Kind::ActorTick, 'b', WantTick));
+    REQUIRE(fixture.Tick());
+    const uint32 before = world.Stats().externalLifecycleFailures;
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    (void)logs.Pump();
+    CHECK(Logged('a', 'U') && Logged('b', 'U'));
+    CHECK(counter.contracts >= 1 && counter.failures >= 1);
+    CHECK(world.Stats().externalLifecycleFailures == before + 1);
+    // 계속 돈다(Done으로 다뤘다).
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(Logged('a', 'U') && Logged('b', 'U'));
+    REQUIRE(world.Shutdown());
+}
+
+} // namespace world_external_lifecycle_tests_file

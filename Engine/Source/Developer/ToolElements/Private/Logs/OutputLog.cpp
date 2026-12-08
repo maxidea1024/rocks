@@ -295,7 +295,8 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     }
 
     if (built) {
-        built = SetTextToolTip(*filters_, allocator_, shaper_, OutputLogFiltersToolTip);
+        built = SetTextToolTip(*filters_, allocator_, shaper_,
+                               Text::FromValue(OutputLogFiltersToolTip));
     }
 
     if (built) {

@@ -8,6 +8,8 @@
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
+#include <Renderer/ReflectionCapture.h>
+#include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/GpuScene.h>
@@ -64,6 +66,33 @@ struct SkyLightFrame {
     float colorScale = 1.0f;
 };
 
+// 이번 프레임에 찍을 반사 capture 하나다(30.3절 RS7b2 — face view 6개가 Views()의 firstView부터).
+struct ReflectionCaptureFrameJob {
+    uint32 row = 0;
+    uint32 slot = 0;
+    // capture 시점(world cm — position + captureOffset)이다.
+    Vec3d capturePosition;
+    uint32 firstView = 0;
+};
+
+// 마지막 ApplyFrame 장면의 반사 capture 프레임 값이다(30.3절 RS7b2·RS7b3).
+struct ReflectionCaptureFrame {
+    explicit ReflectionCaptureFrame(Allocator& allocator) noexcept
+        : shadingDescs(allocator), shadingSlots(allocator), jobs(allocator) {
+    }
+
+    // 셰이딩 순서(정렬 — 먼저가 위) capture 값과 cube array slot이다(찍힌 것만).
+    Array<RenderReflectionCaptureDesc> shadingDescs;
+    Array<uint32> shadingSlots;
+    Array<ReflectionCaptureFrameJob> jobs;
+    // 필요한 cube 수(가장 큰 slot + 1)와 cube 크기(RendererDesc 값을 맞춘 것)다.
+    uint32 slotCount = 0;
+    uint32 resolution = 0;
+    // capture α(30.3절 — sky light가 있으면 문턱 거리에서 0으로)다.
+    bool skyLightPresent = false;
+    double skyDistanceThreshold = 0.0;
+};
+
 // InstanceIndices 상한 기본값이다(장치 texel buffer 원소 최소 보장).
 inline constexpr uint32 DefaultMaxInstanceIndices = 65536;
 
@@ -84,6 +113,11 @@ struct RendererDesc {
     ShadowSettings shadows{};
     // HZB occlusion culling(27.5절 — render.occlusion, UE r.HZBOcclusion)을 쓰는가다.
     bool occlusion = true;
+    // 반사 capture(30.3절 RS7b2): 장면 상한(UE 341), cube 크기(2의 거듭제곱으로 올림, [16, 1024] —
+    // 벗어나면 Warning 한 번), 프레임마다 찍는 수(0 = 대기 전부)다.
+    uint32 maxReflectionCaptures = DefaultMaxReflectionCaptures;
+    uint32 reflectionCaptureResolution = DefaultReflectionCaptureResolution;
+    uint32 reflectionCapturesPerFrame = DefaultReflectionCapturesPerFrame;
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다.
@@ -152,6 +186,11 @@ struct RenderViewResult {
     Array<InstanceBatch> translucentBatches;
     // 굴절 누적 묶음(28.4절 RS5c — 투명과 같은 규칙)이다.
     Array<InstanceBatch> distortionBatches;
+    // 반사 capture face view인가와 그 job 번호·face다(30.3절 RS7b2 — packet view 뒤에 붙는다.
+    // 후처리· 이력·출력이 없고 장면 색을 capture cube로 옮긴다).
+    bool reflectionCapture = false;
+    uint32 captureJob = 0;
+    uint32 captureFace = 0;
     // 가시 광원(장면 광원 표 행 — 24.2절)이다.
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
@@ -257,7 +296,13 @@ public:
         return skyLight_;
     }
 
-    // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효).
+    // 마지막 ApplyFrame 장면의 반사 capture 값이다(30.3절 RS7b2 — 다음 ApplyFrame 전까지 유효).
+    const ReflectionCaptureFrame& ReflectionCaptures() const noexcept {
+        return reflectionCaptures_;
+    }
+
+    // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효). packet view 다음에 반사 capture
+    // face view가 온다(RenderViewResult::reflectionCapture).
     Span<const RenderViewResult> Views() const noexcept {
         return Span<const RenderViewResult>(views_.Data(), viewCount_);
     }
@@ -314,6 +359,17 @@ private:
     // 그림자 프레임을 만든다(26.2–26.5절 — RendererShadows.cpp).
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
+    // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
+    // 같이 쓴다. capture view(reflectionCapture)는 반사 capture를 셰이딩하지 않는다(30.3절).
+    Result<void> AddViewResult(const RenderScene& scene, const GpuScene& gpuScene, uint64 frame,
+                               const RenderView& view, bool historyReset,
+                               const RenderView& previous, bool reflectionCapture,
+                               uint32& skipped) noexcept;
+    // 반사 capture 계획과 프레임 값(30.3절 RS7b2)이다.
+    Result<void> PlanReflectionCaptures(RenderScene& scene) noexcept;
+    // 계획의 capture마다 face view 6개를 덧붙인다.
+    Result<void> AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
+                                           uint64 frame, uint32& skipped) noexcept;
     bool CheckView(const RendererFramePacket& packet, usize index) noexcept;
     ViewHistoryEntry* FindHistory(RenderSceneId scene, ViewId view) noexcept;
     void PruneHistory(const RenderScene& scene) noexcept;
@@ -358,6 +414,13 @@ private:
     uint32 shadowAtlasMaxSize_ = 0;
     ShadowFrame shadows_;
     SkyLightFrame skyLight_;
+    ReflectionCapturePlan capturePlan_;
+    ReflectionCaptureFrame reflectionCaptures_;
+    uint32 maxReflectionCaptures_;
+    uint32 reflectionCaptureResolution_;
+    uint32 reflectionCapturesPerFrame_;
+    // capture 한도 넘침을 알린 직전 수(바뀔 때 Warning 한 번)다.
+    uint32 lastCapturesDropped_ = 0;
     // sky light 알림의 직전 값이다(바뀔 때 한 번 — cube 크기 자름, SpecifiedCubemap 미지원).
     uint32 skyLightClampedResolution_ = 0;
     bool skyLightSpecifiedReported_ = false;

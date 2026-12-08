@@ -114,6 +114,11 @@ struct alignas(16) ViewConstants {
     shader::ShaderUint4 lightGridSize;
     // light grid Z 분포 b·o·s와 예약 0이다(UE LightGridZParams).
     shader::ShaderFloat4 lightGridZParams;
+    // 반사 capture(Renderer 30.3절 RS7b): x = 이 view가 capture face view인가(1이면 표면
+    // fully-rough· 하늘 원반 끔 — UE RenderingReflectionCaptureMask), y = 셰이딩 capture 수, z =
+    // capture 데이터의 광원 데이터 버퍼 float4 시작, w = capture cube 최대 mip(log₂N — UE
+    // ReflectionCubemapMaxMip)이다.
+    shader::ShaderUint4 reflectionCaptureParameters;
 };
 
 // 장면 상수 slot `Scene`이다(RenderBase 9.5절 표, 수명 PerFrame, ViewSet마다).
@@ -291,7 +296,8 @@ struct alignas(16) LightGridConstants {
     shader::ShaderFloat4 projectionY;
     // 타일 ndc 크기 x(2·pixel/폭)·y(−2·pixel/높이), 마지막 단 깊이(cm), 예약 0이다.
     shader::ShaderFloat4 tile;
-    // local 광원 수, 목록 용량, 셀 수, 예약 0이다.
+    // local 광원 수, 목록 용량, 셀 수, 반사 capture 수(30.3절 RS7b3 — 0보다 크면 머리가 두 벌: 가상
+    // 셀 c ≥ 셀 수는 셀 c − 셀 수의 capture 목록, culling 항목은 local 뒤)다.
     shader::ShaderUint4 counts;
 };
 
@@ -387,8 +393,11 @@ struct alignas(16) SkyLightPassConstants {
     // capture: 아래 반구 색(rgb — 노출 전)과 덮는 비율(a — 음수면 덮지 않는다)이다.
     shader::ShaderFloat4 lowerHemisphere;
     // 축소·필터·SH: (쓰는 mip, cube mip 수, 쓰는 mip 크기, 원본 view의 기준 mip —
-    // TextureViewBaseMip)다. SH는 x가 읽는 mip이다.
+    // TextureViewBaseMip)다. SH는 x가 읽는 mip이다. 반사 capture 배열 복사는 z가 mip 크기다.
     shader::ShaderUint4 mip;
+    // 반사 capture face 옮기기(30.3절 RS7b2): (face, capture view near(cm), sky light 있음 1·0, sky
+    // 문턱 거리(cm))다.
+    shader::ShaderFloat4 reflection;
 };
 
 // sky light capture·축소·필터·SH CS의 자원이다(한 원문이라 구조체 하나 — CS마다 쓰는 멤버만
@@ -410,6 +419,11 @@ struct alignas(16) SkyLightParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
         irradianceTarget;
+    // 반사 capture face view의 장면 색·깊이(30.3절 RS7b2 — Load, 깊이는 reversed-Z)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> captureSceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> captureSceneDepth;
+    // 반사 capture 배열 확장 복사의 원본(옛 cube array의 mip 하나 — 2D 배열 view)이다.
+    GraphTextureSrvParameter<shader::ShaderTexture2DArray<>> copySource;
 };
 
 // 하늘 pass 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입 SkyAtmospherePixel). 모두 Load로

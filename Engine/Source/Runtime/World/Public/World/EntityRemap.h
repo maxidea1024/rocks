@@ -39,9 +39,16 @@ struct EntityRemapCallbacks {
     // Actor entityGuid·프리팹 배치 instanceGuid의 새 값을 고른다(빈 Guid면 InvalidArgument).
     Result<Guid> (*issue)(void* user, Guid old) noexcept = nullptr;
     // 배치 대응표(옛 instanceGuid → 새 값)를 받아 펼친 프리팹 노드의 파생 값 대응표(4.2절 4단계)를
-    // out에 더한다. null이면 더하지 않는다(프리팹 배치가 없는 그래프).
+    // out에 더한다. null이면 더하지 않는다(프리팹 배치가 없는 그래프). to가 빈 Guid인 항목은 "그
+    // 값을 지운다"다(프리팹 spawn의 삭제 Actor — Docs/Design/Prefab/10-Pf4Override.ko.md 13.6.2절):
+    // 대상 유일 검사에서 빠지고 SoftEntityId 값을 빈 Guid로 쓴다.
     Result<void> (*deriveExpanded)(void* user, Span<const EntityRemap> placements,
                                    Array<EntityRemap>& out) noexcept = nullptr;
+    // SoftEntityId 값 하나를 빈 Guid로 썼다(to가 빈 Guid인 대응 — node는 그 값을 담은 객체의
+    // nodes 위치, object는 그 객체, from은 옛 값). null이면 부르지 않는다. 실패하면 그 오류로
+    // 끝난다.
+    Result<void> (*cleared)(void* user, usize node, ObjectHandle object,
+                            Guid from) noexcept = nullptr;
     void* user = nullptr;
 };
 
@@ -49,7 +56,8 @@ struct EntityRemapCallbacks {
 // entityGuid를 새 값으로 바꾸고, 대응표(Actor·배치·펼친 노드 파생 값)로 같은 그래프 값인
 // SoftEntityId 필드를 고친다(struct 멤버·배열·StaticArray·Map 값·Optional·InstancedStruct 안 포함 —
 // 리플렉션 경로로 찾는다). 대응표에 없는 값(다른 Level의 Entity ID)은 그대로다. issued에 대응표를
-// 담는다(from Guid 정렬). 빈 entityGuid의 Actor는 바꾸지 않는다.
+// 담는다(from Guid 정렬). 빈 entityGuid의 Actor는 바꾸지 않는다. nodes의 null 자리(그래프가
+// 건너뛴 노드)는 건너뛴다.
 //
 // 오류: World에 편입한 Actor가 nodes에 있음 InvalidArgument(World 색인이 낡는다), issue 없음·새
 // 값이 빈 Guid·대응표 안 from 또는 to 겹침 InvalidArgument(그때는 아무것도 바꾸지 않는다), 경로

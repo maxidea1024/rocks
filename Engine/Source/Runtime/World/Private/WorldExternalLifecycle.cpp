@@ -1,0 +1,250 @@
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/Level.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <World/WorldLog.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogContext.h>
+
+// 외부 instance 수명 통로(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1a): 타입 함수표의
+// 수명 칸을 World 수명 dispatch에 잇는 공용 도우미다. 통로는 Sparks를 모른다.
+
+namespace rocks {
+
+namespace {
+
+const char* ExternalHookName(ExternalLifecycleHook hook) noexcept {
+    switch (hook) {
+    case ExternalLifecycleHook::Awake:
+        return "Awake";
+    case ExternalLifecycleHook::Enable:
+        return "Enable";
+    case ExternalLifecycleHook::Start:
+        return "Start";
+    case ExternalLifecycleHook::Tick:
+        return "Tick";
+    case ExternalLifecycleHook::FixedTick:
+        return "FixedTick";
+    case ExternalLifecycleHook::LateTick:
+        return "LateTick";
+    case ExternalLifecycleHook::Disable:
+        return "Disable";
+    case ExternalLifecycleHook::Destroy:
+        return "Destroy";
+    case ExternalLifecycleHook::Count:
+        break;
+    }
+
+    return "Unknown";
+}
+
+} // namespace
+
+ExternalLifecycleHook World::ExternalTickHookOf(uint8 hook) noexcept {
+    switch (hook) {
+    case detail::TickHookFixed:
+        return ExternalLifecycleHook::FixedTick;
+    case detail::TickHookLate:
+        return ExternalLifecycleHook::LateTick;
+    default:
+        return ExternalLifecycleHook::Tick;
+    }
+}
+
+ExternalEndReason World::ToExternalEndReason(EndPlayReason reason) noexcept {
+    switch (reason) {
+    case EndPlayReason::Destroyed:
+        return ExternalEndReason::Destroyed;
+    case EndPlayReason::LevelTransition:
+        return ExternalEndReason::LevelTransition;
+    case EndPlayReason::RemovedFromWorld:
+        return ExternalEndReason::RemovedFromWorld;
+    case EndPlayReason::Quit:
+        return ExternalEndReason::Quit;
+    case EndPlayReason::TryoutEnded:
+        return ExternalEndReason::TryoutEnded;
+    }
+
+    platform::Fatal("World could not map an end-play reason for an external lifecycle hook");
+}
+
+uint16 World::ExternalTickBit(uint8 hook) noexcept {
+    return static_cast<uint16>(ExternalLifecycleHookBit(ExternalTickHookOf(hook)));
+}
+
+uint16 World::ExternalHooksOf(const Object& value) noexcept {
+    const TypeLease type = value.GetType();
+    const RuntimeExternalInstanceOps& ops = type.Ops().externalInstance;
+    return ops.lifecycle != nullptr ? static_cast<uint16>(ops.lifecycleHooks) : uint16{0};
+}
+
+const RuntimeExternalInstanceOps* World::ExternalLifecycleOf(const Object& value,
+                                                             ExternalLifecycleHook hook) noexcept {
+    // 함수표는 타입 레코드에 있고 그 타입의 객체가 사는 동안 해제되지 않는다(TypeRegistry가 객체가
+    // 남은 타입의 해제를 Busy로 거부한다).
+    const TypeLease type = value.GetType();
+    const RuntimeExternalInstanceOps& ops = type.Ops().externalInstance;
+    if (ops.lifecycle == nullptr || (ops.lifecycleHooks & ExternalLifecycleHookBit(hook)) == 0) {
+        return nullptr;
+    }
+
+    return &ops;
+}
+
+ExternalLifecycleCall World::ExternalCall(ExternalLifecycleHook hook) const noexcept {
+    ExternalLifecycleCall call;
+    call.hook = hook;
+    // Tick 프레임(WorldTicks.cpp)과 같은 판정이다: 디버그 단일 스텝 프레임은 pause가 아니다.
+    call.paused = clock_.IsPaused() && !lastStep_.singleStep;
+    call.phase = static_cast<uint8>(TickPhase::PrePhysics);
+    call.frameIndex = lastStep_.frameIndex;
+    return call;
+}
+
+ExternalLifecycleOutcome World::RunExternalLifecycle(ObjectHandle object,
+                                                     const RuntimeExternalInstanceOps& ops,
+                                                     const ExternalLifecycleCall& call,
+                                                     bool* failed) noexcept {
+    // 생성의 실패가 되는 hook이다(SL 5.1절 SD43 — Awake와 생성 중 Enable).
+    const bool creation = call.hook == ExternalLifecycleHook::Awake ||
+                          (call.hook == ExternalLifecycleHook::Enable && call.spawning);
+    auto result = ops.lifecycle(ops, object, call);
+    if (!result) {
+        // 기반 오류는 문맥과 무관하게 센다. 생성 hook이면 그 생성의 실패다.
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "External lifecycle hook {Hook} of object #{Slot} failed: {Error} ({Code})",
+                     ExternalHookName(call.hook), object.slot, ErrorCodeName(result.Error()),
+                     DiagExternalLifecycleFailed);
+        ++externalLifecycleFailures_;
+        if (failed != nullptr) {
+            *failed = true;
+        }
+
+        return creation ? ExternalLifecycleOutcome::Faulted : ExternalLifecycleOutcome::Done;
+    }
+
+    const ExternalLifecycleOutcome outcome = result.Value();
+    const bool allowed = outcome == ExternalLifecycleOutcome::Done ||
+                         (outcome == ExternalLifecycleOutcome::Pending &&
+                          call.hook == ExternalLifecycleHook::Start) ||
+                         (outcome == ExternalLifecycleOutcome::Faulted && creation);
+    if (!allowed) {
+        LogContextScope context("World", Name());
+        Log::Error(LogWorld,
+                   "External lifecycle hook {Hook} of object #{Slot} returned {Outcome}, which "
+                   "only {Allowed} may return; treating it as done ({Code})",
+                   ExternalHookName(call.hook), object.slot,
+                   outcome == ExternalLifecycleOutcome::Pending ? "Pending" : "Faulted",
+                   outcome == ExternalLifecycleOutcome::Pending ? "Start"
+                                                                : "Awake and spawning Enable",
+                   DiagExternalLifecycleContract);
+        return ExternalLifecycleOutcome::Done;
+    }
+
+    return outcome;
+}
+
+TickSettings World::EffectiveTickSettings(uint16 hooks, const TickSettings& settings,
+                                          uint8& externalOnly) noexcept {
+    TickSettings effective = settings;
+    externalOnly = 0;
+    bool* wanted[detail::TickHookCount] = {&effective.tick, &effective.fixedTick,
+                                           &effective.lateTick};
+    for (uint8 hook = 0; hook < detail::TickHookCount; ++hook) {
+        if ((hooks & ExternalTickBit(hook)) != 0 && !*wanted[hook]) {
+            *wanted[hook] = true;
+            externalOnly = static_cast<uint8>(externalOnly | (1u << hook));
+        }
+    }
+
+    return effective;
+}
+
+bool World::TicksActive(const Component& component) noexcept {
+    return component.enabledApplied_ && component.tickEnabled_ && !component.externalStartHeld_;
+}
+
+void World::RunComponentDestroyHooks(ObjectHandle component) noexcept {
+    bool awake = false;
+    const RuntimeExternalInstanceOps* ops = nullptr;
+    EndPlayReason reason = EndPlayReason::Destroyed;
+    auto read = With<Component>(component, [&](Component& value) noexcept {
+        awake = value.awake_;
+        value.awake_ = false;
+        if (value.externalAwake_) {
+            value.externalAwake_ = false;
+            ops = ExternalLifecycleOf(value, ExternalLifecycleHook::Destroy);
+        }
+
+        reason = value.endReason_;
+    });
+    if (!read) {
+        return;
+    }
+
+    // 정리 hook은 통로(파생) → C++(기반) 순이다.
+    if (ops != nullptr) {
+        ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Destroy);
+        call.endReason = ToExternalEndReason(reason);
+        (void)RunExternalLifecycle(component, *ops, call);
+    }
+
+    if (awake) {
+        auto called = With<Component>(
+            component, [](Component& value) noexcept { value.OnDestroy(value.endReason_); });
+        (void)called;
+    }
+}
+
+Result<void> World::CompleteExternalStart(ObjectHandle object) noexcept {
+    ObjectAccessScope scope(Access());
+    if (ActorRecord* record = FindActorRecord(object)) {
+        if (record->state == ActorState::PendingDestroy) {
+            return Result<void>::Success();
+        }
+
+        if (!record->startHeld) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        record->startHeld = false;
+        auto wanted = With<Actor>(object, [](Actor& value) noexcept { return value.tickEnabled_; });
+        record = FindActorRecord(object);
+        if (record != nullptr) {
+            SetTicksEnabled(record->ticks, TicksActive(*record, wanted && wanted.Value()));
+        }
+
+        return Result<void>::Success();
+    }
+
+    auto completed = With<Component>(object, [this](Component& value) noexcept {
+        if (value.world_ != this) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        if (value.state_ == ComponentState::PendingDestroy) {
+            return Result<void>::Success();
+        }
+
+        if (!value.externalStartHeld_) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        value.externalStartHeld_ = false;
+        SetTicksEnabled(value.ticks_, TicksActive(value));
+        return Result<void>::Success();
+    });
+    if (!completed && completed.Error() == ErrorCode::Destroyed) {
+        return Result<void>::Success();
+    }
+
+    if (!completed && completed.Error() != ErrorCode::InvalidArgument) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return completed;
+}
+
+} // namespace rocks
