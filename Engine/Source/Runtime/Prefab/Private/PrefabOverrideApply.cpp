@@ -264,6 +264,17 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
             }
         }
 
+        // Record 버전이 다르면 검토다(P4-D4). 선언 subobject는 소유 객체가 늘 만들어 따로 뺄 수
+        // 없으므로 소유 추가 Object도 만들지 않는다(Record 없이 생성자 값만 둔 객체가 Required를
+        // 어기지 않게 — 13.6.3절).
+        if (plan.known && !node.record.IsEmpty() &&
+            node.schemaVersion != plan.lease.Schema().version) {
+            plan.reviewed = true;
+            if (node.kind == PrefabAddedNodeKind::DeclaredSubobject) {
+                out.added[node.parent - set.archetypeNodes - 1].reviewed = true;
+            }
+        }
+
         // Cooked의 EditorOnly 타입 노드와 걷어 낸 노드의 자손은 걷어 낸다(13.6.4절 — 부모는 앞
         // 주소라 이미 정했다).
         if (cooked) {
@@ -287,7 +298,7 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
 
     for (uint32 index = 0; index < set.added.Size(); ++index) {
         if (set.added[index].kind == PrefabAddedNodeKind::Object && set.added[index].parent == 0 &&
-            out.added[index].known && !out.added[index].stripped) {
+            out.added[index].known && !out.added[index].stripped && !out.added[index].reviewed) {
             (void)out.roots.TryPushBack(out.archetypeCount + index);
             (void)out.rootGuids.TryPushBack(set.addresses[set.archetypeNodes + index].node);
         }
@@ -591,6 +602,18 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
             continue;
         }
 
+        // 검토 노드는 만들지 않는다(대응이 정했다 — 원형 노드와 달리 남기지 않는다, 자손은 부모
+        // 없음).
+        if (plan.reviewed) {
+            if (auto added =
+                    AddIssue(AssetDiagnosticCode::PrefabOverrideNeedsReview, entry, address);
+                !added) {
+                return added;
+            }
+
+            continue;
+        }
+
         // 부모가 사라졌거나 지웠거나 만들지 않았으면 만들지 않는다(그 자손도 같다).
         const ObjectHandle parent = node.parent == 0 ? ObjectHandle{} : HandleOf(node.parent);
         if (node.parent != 0 && parent.IsNull()) {
@@ -605,18 +628,6 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
 
         if (!plan.known) {
             if (auto added = AddIssue(AssetDiagnosticCode::PrefabOverrideOrphaned, entry, address);
-                !added) {
-                return added;
-            }
-
-            continue;
-        }
-
-        // 기록 뒤 타입 버전이 바뀌었으면 검토다(P4-D4). 원형 노드와 달리 노드를 만들지 않는다 —
-        // Record 없이 생성자 값만 둔 객체는 Required를 어길 수 있다(자손은 부모 없음).
-        if (!node.record.IsEmpty() && node.schemaVersion != plan.lease.Schema().version) {
-            if (auto added =
-                    AddIssue(AssetDiagnosticCode::PrefabOverrideNeedsReview, entry, address);
                 !added) {
                 return added;
             }
