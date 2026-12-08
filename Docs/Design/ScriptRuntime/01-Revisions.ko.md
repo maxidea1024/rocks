@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 84(2026-12-08): EI3 계획(11장 14절, 교차 검토 반영) — 새 모듈 ScriptWorld, session은 World 위 `ScriptSession`이 소유, World 수명 dispatch의 일반 외부 instance 수명 통로(엔진 기반 무관), 하위 단계 EI3a 엔진 단계 경계·b1 통로·단계·b2 지연 적용·격리·종료·c Delegate C1–C4·d1 native 이벤트·d2 Sparks 이벤트 엔진 노출·e 엔진 변경 Changed(EI2f11 이동)·f 그 밖의 수명 타입·g 공유 등록·추적.
 - 개정 83(2026-12-08): EI2g 설계(10장 — 런타임 노출 표지 FieldFlags·FunctionFlags, Sparks 등록 타입 표지, host 링크 검사와 쓰기·생성 쓰기 참조 표지 — 교차 검토 반영).
 - 개정 82(2026-12-08): EI2f10 구현(09장 "구현에서 정한 점" — 참조 기대 전용 획득, 사전 거부 helper, 시험 위치·한계).
 - 개정 81(2026-12-08): EI2f10 설계(09장 — Core 참조 기대 판정 `SatisfiesReference`, 쓰기 검증의 interface 기대 칸, 스크립트 interface 대상 필드·원소).
