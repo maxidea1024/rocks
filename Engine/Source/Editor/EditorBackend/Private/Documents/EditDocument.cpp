@@ -127,7 +127,8 @@ void EditDocument::OnUndoApplied(const EditBatch& batch) noexcept {
 }
 
 void EditDocument::OnTransactionEvent(const TransactionEvent& event) noexcept {
-    if (event.contentChanged) {
+    // 기록부를 나눠 쓰는 문서는 자기 패키지의 변경만 센다(19.3절 — 빈 목록은 모름이라 센다).
+    if (event.contentChanged && ConcernsPackages(event.packages)) {
         Bump();
     }
 

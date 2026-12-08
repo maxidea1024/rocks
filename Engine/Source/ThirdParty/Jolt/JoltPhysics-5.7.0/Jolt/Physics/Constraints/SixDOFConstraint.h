@@ -155,6 +155,12 @@ public:
 	const SpringSettings &		GetLimitsSpringSettings(EAxis inAxis) const					{ JPH_ASSERT(inAxis < EAxis::NumTranslation); return mLimitsSpringSettings[inAxis]; }
 	void						SetLimitsSpringSettings(EAxis inAxis, const SpringSettings& inLimitsSpringSettings) { JPH_ASSERT(inAxis < EAxis::NumTranslation); mLimitsSpringSettings[inAxis] = inLimitsSpringSettings; CacheHasSpringLimits(); }
 
+	/// Rocks modification: spring settings that turn the swing (rotation Y and Z) and twist (rotation X) limits into soft limits (no stiffness and no damping = hard limit, locked axis and springs too stiff for the time step stay hard, see SwingTwistConstraintPart::IsSoftLimit).
+	/// Not part of SixDOFConstraintSettings (GetConstraintSettings doesn't return them).
+	void						SetRotationLimitsSpringSettings(const SpringSettings &inSwingSpringSettings, const SpringSettings &inTwistSpringSettings) { mSwingTwistConstraintPart.SetLimitsSpringSettings(inSwingSpringSettings, inTwistSpringSettings); }
+	const SpringSettings &		GetSwingLimitsSpringSettings() const						{ return mSwingTwistConstraintPart.GetSwingLimitsSpringSettings(); }
+	const SpringSettings &		GetTwistLimitsSpringSettings() const						{ return mSwingTwistConstraintPart.GetTwistLimitsSpringSettings(); }
+
 	/// Set the max friction for each axis
 	void						SetMaxFriction(EAxis inAxis, float inFriction);
 	float						GetMaxFriction(EAxis inAxis) const							{ return mMaxFriction[inAxis]; }

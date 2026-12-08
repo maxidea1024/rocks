@@ -21,6 +21,8 @@
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
+#include "PackageTrackerTestSupport.h"
+
 // World 구조 기록 시험이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3c c2·
 // c2 리뷰): SpawnActorRecorded·DestroyActorsRecorded의 undo·redo 왕복(같은 handle·Level 순서·Entity
 // ID), 들어오는 강한 참조와 루트 사이 참조 끊기, 부착 규칙, 통지 목록, 스냅샷 예산, 기록부 전체
@@ -511,6 +513,103 @@ TEST(StructuralEdit_CutsReferencesBetweenRoots) {
         REQUIRE(history.Redo());
         CHECK(fixture.ActorsAre({}));
     }
+}
+
+// 패키지 dirty(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절): 두 Level의 Actor를 함께
+// 지우면 두 Level 패키지와 참조를 끊은 owner(바깥 probe)의 패키지가 기록되어 dirty이고, undo가
+// 깨끗하게·redo가 다시 dirty로 둔다. 기록 없는 삭제는 지운 Actor의 패키지만 dirty로 둔다.
+TEST(StructuralEdit_DirtyMarksCutOwnersAndLevels) {
+    editor::package_tracker_test::TestPackageTracker tracker;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto sub = world.CreateLevel("Sub");
+    REQUIRE(sub);
+    SpawnParams inSub;
+    inSub.level = sub.Value();
+    auto keeper = world.SpawnActor<EditActor>();
+    auto doomed = world.SpawnActor<EditActor>();
+    auto distant = world.SpawnActor<EditActor>(inSub);
+    REQUIRE(keeper && doomed && distant);
+    auto outside = world.AddComponent<ReferenceProbeComponent>(keeper.Value());
+    REQUIRE(outside);
+    REQUIRE(fixture.Point(outside.Value(), doomed.Value()));
+    const AssetId persistentPackage = editor::package_tracker_test::TestPackageId(1);
+    const AssetId subPackage = editor::package_tracker_test::TestPackageId(2);
+    const AssetId ownerPackage = editor::package_tracker_test::TestPackageId(3);
+    REQUIRE(tracker.Open(persistentPackage) && tracker.Open(subPackage) &&
+            tracker.Open(ownerPackage));
+    REQUIRE(tracker.Assign(world.PersistentLevel(), persistentPackage) &&
+            tracker.Assign(sub.Value(), subPackage) &&
+            tracker.Assign(outside.Value(), ownerPackage));
+    history.SetPackageTracker(&tracker);
+    const auto all = [&](bool dirty) noexcept {
+        return tracker.Dirty(persistentPackage) == dirty && tracker.Dirty(subPackage) == dirty &&
+               tracker.Dirty(ownerPackage) == dirty;
+    };
+
+    {
+        TransactionScope scope(history, "Delete Across Levels");
+        const ObjectHandle roots[] = {doomed.Value(), distant.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    CHECK(all(true));
+    REQUIRE(history.Undo());
+    CHECK(all(false));
+    CHECK(fixture.Pointed(outside.Value()) == doomed.Value());
+    REQUIRE(history.Redo());
+    CHECK(all(true));
+    REQUIRE(history.Undo());
+    CHECK(all(false));
+
+    // 기록 없는 삭제는 지우기 전에 Actor의 패키지를 찾아 dirty로 둔다(실제 추적기는 Actor의
+    // outermost — Level 패키지로 찾는다. 시험 추적기는 handle로 정해 둔다).
+    REQUIRE(tracker.Assign(keeper.Value(), subPackage));
+    const ObjectHandle unrecorded[] = {keeper.Value()};
+    REQUIRE(DestroyActorsRecorded(history, world, unrecorded));
+    CHECK(history.UndoCount() == 0 && history.RedoCount() == 1);
+    CHECK(tracker.Dirty(subPackage) && !tracker.Dirty(persistentPackage) &&
+          !tracker.Dirty(ownerPackage));
+    history.SetPackageTracker(nullptr);
+}
+
+// 기록 밖 삭제의 이웃 표시(19.3절): 기록 밖 Actor 삭제는 지울 Actor에 붙은 다른 Actor의 Component
+// 패키지를, 기록 밖 Component 삭제는 승격한 자식의 패키지를 dirty로 둔다.
+TEST(StructuralEdit_UnrecordedDeleteMarksNeighbours) {
+    editor::package_tracker_test::TestPackageTracker tracker;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto keeper = world.SpawnActor<EditActor>();
+    auto doomed = world.SpawnActor<EditActor>();
+    auto owner = world.SpawnActor<EditActor>();
+    REQUIRE(keeper && doomed && owner);
+    const ObjectHandle doomedRoot = fixture.MakeScene(doomed.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    REQUIRE(!doomedRoot.IsNull() && fixture.SetRoot(doomed.Value(), doomedRoot));
+    const ObjectHandle attached =
+        fixture.MakeScene(keeper.Value(), doomedRoot, Vec3d(1.0, 0.0, 0.0));
+    const ObjectHandle ownerRoot = fixture.MakeScene(owner.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle middle = fixture.MakeScene(owner.Value(), ownerRoot, Vec3d(0.0, 1.0, 0.0));
+    const ObjectHandle promoted = fixture.MakeScene(owner.Value(), middle, Vec3d(0.0, 0.0, 1.0));
+    REQUIRE(!attached.IsNull() && !ownerRoot.IsNull() && !middle.IsNull() && !promoted.IsNull());
+    REQUIRE(fixture.SetRoot(owner.Value(), ownerRoot));
+    const AssetId attachedPackage = editor::package_tracker_test::TestPackageId(1);
+    const AssetId promotedPackage = editor::package_tracker_test::TestPackageId(2);
+    REQUIRE(tracker.Open(attachedPackage) && tracker.Open(promotedPackage));
+    REQUIRE(tracker.Assign(attached, attachedPackage) && tracker.Assign(promoted, promotedPackage));
+    history.SetPackageTracker(&tracker);
+
+    const ObjectHandle actors[] = {doomed.Value()};
+    REQUIRE(DestroyActorsRecorded(history, world, actors));
+    CHECK(tracker.Dirty(attachedPackage) && !tracker.Dirty(promotedPackage));
+
+    const ObjectHandle components[] = {middle};
+    REQUIRE(DestroyComponentsRecorded(history, world, components));
+    CHECK(tracker.Dirty(promotedPackage) && fixture.ParentOf(promoted) == ownerRoot);
+    history.SetPackageTracker(nullptr);
 }
 
 // 부착: 바깥 부모에 붙은 Actor는 지우고 되살리면 다시 붙는다. 바깥 SceneComponent가 붙어 있는

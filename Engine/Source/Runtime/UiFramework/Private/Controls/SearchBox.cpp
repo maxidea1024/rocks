@@ -20,7 +20,38 @@ namespace {
 constexpr LogCategory LogSearchBox{"UiFramework.SearchBox"};
 constexpr StringView SearchBoxStyleKey = "SearchBox";
 // 결과 표시("n / m")와 이전·다음 화살표 사이 간격이다.
-constexpr float SearchResultGap = 4.0f;
+// 결과 글자 여백(UE 왼쪽 정렬 SearchResultPadding (5, 0, 2, 0) — SSearchBox.cpp 62행)과 위·아래
+// 단추 내용 좌우 여백(UE ContentPadding (5, 0) — 85·109행)이다. 단추 칸 왼쪽은 아이콘 여백 4다.
+constexpr Vec4 SearchResultTextPadding{5.0f, 0.0f, 2.0f, 0.0f};
+constexpr float SearchResultButtonContentPadding = 5.0f;
+
+// 상자 왼쪽 칸 배치다(UE "SearchBox" — 결과 글자 → 위 → 아래 → 돋보기·X → 글자 칸, 26.6절). x는
+// 상자 왼쪽 끝 기준이고, textStart는 글자 칸 앞까지의 폭이다(상자 글자 여백은 그 뒤에 더한다).
+struct SearchLeftCells {
+    float resultLabel = 0.0f;
+    float previous = 0.0f;
+    float next = 0.0f;
+    float icon = 0.0f;
+    float textStart = 0.0f;
+};
+
+SearchLeftCells ComputeSearchLeftCells(bool hasResult, float resultLabelWidth) noexcept {
+    SearchLeftCells cells;
+    float x = 0.0f;
+    if (hasResult) {
+        constexpr float buttonCell = SearchResultButtonContentPadding * 2 + SearchBoxIconSize;
+        cells.resultLabel = x + SearchResultTextPadding.x;
+        x = cells.resultLabel + resultLabelWidth + SearchResultTextPadding.z;
+        cells.previous = x + SearchBoxIconPadding + SearchResultButtonContentPadding;
+        x += SearchBoxIconPadding + buttonCell;
+        cells.next = x + SearchBoxIconPadding + SearchResultButtonContentPadding;
+        x += SearchBoxIconPadding + buttonCell;
+    }
+
+    cells.icon = x + SearchBoxIconPadding;
+    cells.textStart = cells.icon + SearchBoxIconSize;
+    return cells;
+}
 
 Brush SearchIconBrush(VectorImageKey icon) noexcept {
     Brush brush;
@@ -317,14 +348,16 @@ void SearchBox::ApplyBoxStyle() noexcept {
         return;
     }
 
-    // 왼쪽 아이콘 칸(여백 4 + 아이콘 14)과 결과 표시 칸(보일 때)만큼 글자 여백을 넓힌다. 아이콘은
-    // 상자 왼쪽 끝에 붙으므로 글자는 아이콘 뒤에 상자 글자 여백만큼 떨어진다(UE SSearchBox).
+    // 왼쪽 칸(결과 표시가 보이면 결과 글자·위·아래 단추, 그 뒤 여백 4 + 아이콘 14)만큼 글자 여백을
+    // 넓힌다. 칸은 상자 왼쪽 끝부터이므로 글자는 아이콘 뒤에 상자 글자 여백만큼 떨어진다(UE
+    // SSearchBox — 26.6절).
+    // 결과 글자는 방금 셰이핑해 배치 전이라 캐시된 원하는 크기가 낡았다 — 직접 잰다(낡은 0이면 글자
+    // 칸이 결과 칸 밑으로 들어갔다).
+    const bool hasResult = result_ && resultLabel_;
+    const SearchLeftCells cells = ComputeSearchLeftCells(
+        hasResult, hasResult ? resultLabel_->ComputeDesiredSize(1.0f).x : 0.0f);
     EditableTextBoxStyle style = style_;
-    style.padding.x += SearchBoxIconPadding + SearchBoxIconSize;
-    if (result_ && resultLabel_) {
-        style.padding.z += resultLabel_->GetDesiredSize().x + SearchResultGap +
-                           2 * (SearchBoxIconSize + SearchResultGap);
-    }
+    style.padding.x += cells.textStart;
 
     if (auto applied = box_->SetStyle(style); !applied) {
         Log::Warning(LogSearchBox, "The search box style could not be applied: {Error}",
@@ -352,10 +385,13 @@ Result<void> SearchBox::Arrange(const Geometry& geometry) noexcept {
         return child.ArrangeIfNeeded(geometry.MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {}));
     };
     Result<void> arranged = place(*box_, {}, geometry.size);
-    // 돋보기·X는 같은 자리(상자 왼쪽 끝 + 4, 세로 가운데 — 글자 여백 앞 칸, 26.6절)다.
+    // 돋보기·X는 같은 자리(결과 칸 뒤 + 4, 세로 가운데 — 글자 여백 앞 칸, 26.6절)다.
+    const bool hasResult = result_ && resultLabel_;
+    const Vec2 label = hasResult ? resultLabel_->GetDesiredSize() : Vec2{};
+    const SearchLeftCells cells = ComputeSearchLeftCells(hasResult, label.x);
     const Vec2 icon{SearchBoxIconSize, SearchBoxIconSize};
     const float top = (geometry.size.y - SearchBoxIconSize) * 0.5f;
-    const Vec2 left{SearchBoxIconPadding, top};
+    const Vec2 left{cells.icon, top};
     if (arranged) {
         arranged = place(*glass_, left, icon);
     }
@@ -364,20 +400,16 @@ Result<void> SearchBox::Arrange(const Geometry& geometry) noexcept {
         arranged = place(*clear_, left, icon);
     }
 
-    // 결과 표시는 오른쪽: "n / m" + 위 + 아래 화살표.
-    if (arranged && result_) {
-        float x = geometry.size.x - style_.padding.z;
-        x -= SearchBoxIconSize;
-        arranged = place(*next_, {x, top}, icon);
-        x -= SearchResultGap + SearchBoxIconSize;
+    // 결과 표시는 왼쪽 앞: "n / m" + 위 + 아래 화살표(UE 왼쪽 정렬).
+    if (arranged && hasResult) {
+        arranged =
+            place(*resultLabel_, {cells.resultLabel, (geometry.size.y - label.y) * 0.5f}, label);
         if (arranged) {
-            arranged = place(*previous_, {x, top}, icon);
+            arranged = place(*previous_, {cells.previous, top}, icon);
         }
 
-        const Vec2 label = resultLabel_->GetDesiredSize();
-        x -= SearchResultGap + label.x;
         if (arranged) {
-            arranged = place(*resultLabel_, {x, (geometry.size.y - label.y) * 0.5f}, label);
+            arranged = place(*next_, {cells.next, top}, icon);
         }
     }
 
