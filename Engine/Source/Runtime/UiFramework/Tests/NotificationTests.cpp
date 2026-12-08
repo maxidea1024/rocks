@@ -5,6 +5,9 @@
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -158,8 +161,8 @@ TEST(UiFramework_NotificationListStacksNewestAtBottomRight) {
     // 나타남이 끝나면 오른쪽 아래(15, 20 떨어져)에 놓인다.
     REQUIRE(bench.Run(1.2));
     Box2<float> box = NotificationBench::Bounds(*a.Value());
-    CHECK(NearlyEqual(box.max.x, 800 - NotificationListOffset.x) &&
-          NearlyEqual(box.max.y, 600 - NotificationListOffset.y));
+    CHECK(NearlyEqual(box.max.x, 800 - NotificationListRightOffset) &&
+          NearlyEqual(box.max.y, 600 - NotificationListBottomOffset));
     // 폭은 widthOverride + 안 여백(16 × 2)이다.
     CHECK(NearlyEqual(box.max.x - box.min.x, NotificationDefaultWidth + 32));
     // 새 알림이 맨 아래이고 앞의 것은 그 위 20 떨어진다.
@@ -171,14 +174,14 @@ TEST(UiFramework_NotificationListStacksNewestAtBottomRight) {
     CHECK(list.Count() == 2 && list.Item(0) == a.Value().Get() && list.Item(1) == b.Value().Get());
     const Box2<float> lower = NotificationBench::Bounds(*b.Value());
     box = NotificationBench::Bounds(*a.Value());
-    CHECK(NearlyEqual(lower.max.y, 600 - NotificationListOffset.y));
-    CHECK(NearlyEqual(box.max.y, lower.min.y - NotificationListOffset.y));
+    CHECK(NearlyEqual(lower.max.y, 600 - NotificationListBottomOffset));
+    CHECK(NearlyEqual(box.max.y, lower.min.y - NotificationListBottomOffset));
     // 창 크기가 바뀌면 다시 놓인다.
     bench.area = {1000, 700};
     REQUIRE(bench.Frame(NotificationTestFrame));
     const Box2<float> moved = NotificationBench::Bounds(*b.Value());
-    CHECK(NearlyEqual(moved.max.x, 1000 - NotificationListOffset.x) &&
-          NearlyEqual(moved.max.y, 700 - NotificationListOffset.y));
+    CHECK(NearlyEqual(moved.max.x, 1000 - NotificationListRightOffset) &&
+          NearlyEqual(moved.max.y, 700 - NotificationListBottomOffset));
     // 잘못된 시간·폭은 InvalidArgument다.
     NotificationInfo bad = bench.Info("Bad");
     bad.fadeInDuration = -1;
@@ -499,6 +502,63 @@ TEST(UiFramework_NotificationWidthWrapCopyAndLifetime) {
                                                       bench.shaper, Platform{});
     REQUIRE(twice && twice.Value()->Construct(bench.Info("Once")));
     CHECK(twice.Value()->Construct(bench.Info("Twice")).Error() == ErrorCode::AlreadyExists);
+}
+
+// 칸 테마 값(Docs/Design/UiToolkit 42.7절 UWS2b): "Notification.*" 키를 바꾸면 바탕 여백·칸 간격·
+// 단추 간격이, "NotificationList.*"는 쌓기 자리가, "SimpleButton"은 복사 단추 스타일이 따른다.
+TEST(UiFramework_NotificationSpacingFollowsTheme) {
+    NotificationBench bench;
+    REQUIRE(bench.Build());
+    auto registry = CreateStandardStyleRegistry(bench.allocator);
+    REQUIRE(registry);
+    bench.app.SetStyleRegistry(registry.Value());
+    StyleSet* core = registry.Value()->FindSet(CoreStyleName).Get();
+    REQUIRE(core);
+    NotificationInfo info = bench.Info("Building lighting");
+    info.subText = Text::FromValue("Step 2");
+    info.fireAndForget = false;
+    // 상태 단추(visibleIn 없음)는 Pending에서 보인다.
+    info.defaultState = NotificationCompletionState::Pending;
+    info.useCopyToClipboard = true;
+    REQUIRE(info.buttons.TryPushBack({.text = Text::FromValue("Cancel")}));
+    REQUIRE(info.buttons.TryPushBack({.text = Text::FromValue("Retry")}));
+    auto item = bench.list->AddNotification(Move(info));
+    REQUIRE(item);
+    NotificationItem& note = *item.Value();
+    REQUIRE(bench.Run(0.6));
+    const auto measure = [&]() noexcept {
+        const Box2<float> box = NotificationBench::Bounds(note);
+        return Vec4{NotificationBench::Bounds(*note.TextElement()).min.x - box.min.x,
+                    NotificationBench::Bounds(*note.SubTextLabel()).min.y -
+                        NotificationBench::Bounds(*note.TextElement()).min.y,
+                    NotificationBench::Bounds(*note.ButtonAt(1)).min.x -
+                        NotificationBench::Bounds(*note.ButtonAt(0)).min.x,
+                    box.max.x};
+    };
+    const Vec4 before = measure();
+    CHECK(NearlyEqual(before.w, 800 - NotificationListRightOffset) && before.z > 0);
+    CHECK(note.CopyButton()->GetStyle() == SimpleButtonStyle());
+    const Vec4 padding = DefaultMetricValue(NotificationPaddingMetric);
+    REQUIRE(core->Set<Vec4>(NotificationPaddingMetric.name,
+                            Vec4(padding.x + 4, padding.y + 1, padding.z + 4, padding.w + 1)));
+    REQUIRE(core->Set<float>(NotificationColumnGapMetric.name, NotificationColumnGap + 3));
+    REQUIRE(core->Set<float>(NotificationRowGapMetric.name, NotificationRowGap + 2));
+    REQUIRE(core->Set<float>(NotificationButtonGapMetric.name,
+                             DefaultMetricValue(NotificationButtonGapMetric) + 2));
+    REQUIRE(core->Set<float>(NotificationListRightOffsetMetric.name, 25.0f));
+    REQUIRE(bench.Frame(0));
+    const Vec4 after = measure();
+    // 글자 칸 = 바탕 왼쪽 여백 + 아이콘 칸 + 칸 간격이라 +4 +3이다.
+    CHECK(NearlyEqual(after.x, before.x + 7));
+    CHECK(NearlyEqual(after.y, before.y + 2));
+    CHECK(NearlyEqual(after.z, before.z + 2));
+    CHECK(NearlyEqual(after.w, 800 - 25.0f));
+    // 복사 단추는 활성 "SimpleButton"을 따른다(제목 줄 높이가 바뀌므로 따로 본다).
+    ButtonStyle simple = SimpleButtonStyle();
+    simple.normalPadding = {7, 7, 7, 7};
+    REQUIRE(core->Set<ButtonStyle>(SimpleButtonStyleName, simple));
+    REQUIRE(bench.Frame(0));
+    CHECK(note.CopyButton()->GetStyle().normalPadding == Vec4(7, 7, 7, 7));
 }
 
 } // namespace rocks::ui

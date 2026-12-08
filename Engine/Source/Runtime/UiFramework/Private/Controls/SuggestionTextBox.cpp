@@ -357,7 +357,9 @@ Result<SharedPtr<Element>> SuggestionTextBox::MakeList() noexcept {
     }
 
     if (built) {
-        built = border.Value()->SetStyleBrush(DefaultComboButtonStyle().menuBorder);
+        built = border.Value()->SetStyleBrush(
+            FindStyle<ComboButtonStyle>(ComboButtonStyleName, DefaultComboButtonStyle())
+                .menuBorder);
     }
 
     if (!built) {

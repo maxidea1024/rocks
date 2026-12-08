@@ -105,6 +105,17 @@ NotificationList* NotificationList::Find(const Element& element) noexcept {
     return app ? app->GetNotificationList() : nullptr;
 }
 
+void NotificationList::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    const float right = host.Metric(NotificationListRightOffsetMetric);
+    const float bottom = host.Metric(NotificationListBottomOffsetMetric);
+    if (right != rightOffset_ || bottom != bottomOffset_) {
+        rightOffset_ = right;
+        bottomOffset_ = bottom;
+        InvalidateArrangement();
+    }
+}
+
 Vec2 NotificationList::ComputeDesiredSize(float) const noexcept {
     // 창을 채우는 층이다(원하는 크기 없음 — 부모 Overlay가 창 크기를 준다).
     return {};
@@ -115,8 +126,7 @@ Result<void> NotificationList::Arrange(const Geometry& geometry) noexcept {
     // 오른쪽 아래 모서리에서 위로 쌓는다. 새 알림(끝)이 맨 아래이고 알림 사이는 20이다(UE
     // FRegionalNotificationList::Arrange — StackOffset은 크기와 상관없이 알림마다 20). 창 위로
     // 넘친 알림은 숨긴다(UE: 자리가 작업 영역 밖이면 HideWindow).
-    Vec2 anchor{geometry.size.x - NotificationListOffset.x,
-                geometry.size.y - NotificationListOffset.y};
+    Vec2 anchor{geometry.size.x - rightOffset_, geometry.size.y - bottomOffset_};
     for (usize i = items_.Size(); i > 0; --i) {
         NotificationItem& item = *items_[i - 1];
         const Vec2 size = item.GetDesiredSize();
@@ -128,7 +138,7 @@ Result<void> NotificationList::Arrange(const Geometry& geometry) noexcept {
             return arranged;
         }
 
-        anchor.y -= size.y + NotificationListOffset.y;
+        anchor.y -= size.y + bottomOffset_;
     }
 
     return Result<void>::Success();

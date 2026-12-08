@@ -3979,6 +3979,34 @@
     },
     {
       "kind": "function",
+      "name": "rocks::Actor::RequestDestroy",
+      "id": "68359cc00eb444f6b73ebc0ff2c5e993",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::SetEnabled",
+      "id": "b56eab3fddca400f83c396858c89a8c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Component::RequestDestroy",
+      "id": "0b58c3ca6bc14af29353ebff50d70bc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Component::SetEnabled",
+      "id": "b2c4e7b691b8439790e658ccf83053f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::SceneComponent::IsVisible",
       "id": "1e2167151a074a73a87fe910147c1195",
       "aliases": [],

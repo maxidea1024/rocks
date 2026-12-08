@@ -4,7 +4,7 @@ using Rocks.Tooling.Common;
 namespace Rocks.ToolTests;
 
 // meta 시험 중 Sparks binding schema의 함수(Docs/Design/SparksBinding.ko.md EI1b B11–B16) 시험이다: ScriptCallable 함수의 schema 항목(이름·
-// TryX → X·ScriptName·static·매개변수 표기·perSecond·반환·효과 정규화·pure·oneShot·선언 순서), descriptor schema 6의 노출 flag·scriptName,
+// TryX → X·ScriptName·static·매개변수 표기·perSecond·반환·효과 정규화·pure·oneShot·deferred·선언 순서), descriptor schema 6의 노출 flag·scriptName,
 // 거부 사례마다 RMC2601–RMC2608.
 internal static partial class MetaTests
 {
@@ -19,7 +19,7 @@ internal static partial class MetaTests
         {
             using Probe probe = new(options, actualEnvironment, generator, compiler);
             await probe.GenerateAsync(SparksFunctionThing(
-                "ROCKS_FUNCTION(ScriptCallable) void Jump() noexcept;\n" +
+                "ROCKS_FUNCTION(ScriptCallable, ScriptStageDeferred) void Jump() noexcept;\n" +
                 "ROCKS_FUNCTION(ScriptCallable, ScriptEffects = \"io, spawn\", ScriptPerSecond = \"speed\") rocks::Result<void> TryMove(float speed, rocks::int32 steps) noexcept;\n" +
                 "ROCKS_FUNCTION(Pure, ScriptCallable) rocks::Result<rocks::int32> TryCount() const noexcept;\n" +
                 "ROCKS_FUNCTION(ScriptCallable, ScriptName = \"Spawn\", ScriptOneShot) static rocks::String Make(const rocks::Array<rocks::String>& names, " +
@@ -40,7 +40,7 @@ internal static partial class MetaTests
                 string[] shapes = [.. functions.Select(Shape)];
                 string[] expected =
                 [
-                    "name=\"Jump\"",
+                    "name=\"Jump\",deferred=true",
                     "name=\"Move\",parameters=[{\"name\":\"speed\",\"type\":\"float32\",\"perSecond\":true},{\"name\":\"steps\",\"type\":\"int32\"}]," +
                         "returns=\"Result<void>\",effects=[\"spawn\",\"io\"]",
                     "name=\"Count\",returns=\"Result<int32>\",pure=true",
@@ -71,6 +71,8 @@ internal static partial class MetaTests
             SparksFunctionThing("ROCKS_FUNCTION(ScriptName = \"Go\") void Act() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptEffects = \"io\") void Act() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptOneShot) void Act() noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptStageDeferred) void Act() noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(Pure, ScriptCallable, ScriptStageDeferred) rocks::int32 Act() const noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(Pure, ScriptCallable, ScriptEffects = \"io\") rocks::int32 Act() const noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(Pure, ScriptCallable, ScriptOneShot) rocks::int32 Act() const noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable, ScriptEffects = \"io, io\") void Act() noexcept;"),

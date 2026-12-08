@@ -557,54 +557,20 @@ Result<void> SoundGraphBuilder::ConnectValueOutput(uint32 output, uint32 fromNod
     return Result<void>::Success();
 }
 
-Result<SharedPtr<const SoundGraphProgram>>
-SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noexcept {
-    using Built = Result<SharedPtr<const SoundGraphProgram>>;
-    error = firstError_;
-    if (firstError_.code != SoundGraphBuildCode::None) {
-        return Built::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const uint32 outputChannels = formatSet_ ? audio::ChannelCount(outputFormat_) : 0u;
-    for (uint32 channel = 0; channel < outputChannels; ++channel) {
-        if (!outputConnected_[channel]) {
-            error = SoundGraphBuildError{SoundGraphBuildCode::MissingOutput, NoSoundSlot, channel};
-            return Built::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
-    for (usize index = 0; index < valueOutputs_.Size(); ++index) {
-        if (valueOutputNodes_[index] == NoSoundSlot) {
-            error = SoundGraphBuildError{SoundGraphBuildCode::MissingValueOutput, NoSoundSlot,
-                                         static_cast<uint32>(index)};
-            return Built::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
-    if (!formatSet_) {
-        error = SoundGraphBuildError{SoundGraphBuildCode::MissingOutput, NoSoundSlot, NoSoundSlot};
-        return Built::Failure(ErrorCode::InvalidArgument);
-    }
-
-    auto made = SharedPtr<SoundGraphProgram>::TryMake(allocator, allocator);
-    if (!made) {
-        return Built::Failure(made.Error());
-    }
-
-    SoundGraphProgram& program = *made.Value().Get();
+// 노드를 위상 정렬한다(깊이 단위, 같은 깊이는 노드 번호 순 — 결정적). 지연 연결은 거꾸로(받는 노드
+// → 원천 노드) 센다 — 받는 노드가 먼저 돌아 직전 블록 값을 읽는다. order는 실행 순서, position은
+// 노드의 실행 위치다. 오류: 순환(error에 위치) InvalidArgument, 할당 실패.
+Result<void> SoundGraphBuilder::SortNodes(Array<uint32>& order, Array<uint32>& position,
+                                          SoundGraphBuildError& error) const noexcept {
     const uint32 nodeCount = static_cast<uint32>(nodes_.Size());
-
-    // 1. 위상 정렬(깊이 단위, 같은 깊이는 노드 번호 순 — 결정적). 지연 연결은 거꾸로(받는 노드 →
-    // 원천 노드) 센다 — 받는 노드가 먼저 돌아 직전 블록 값을 읽는다.
     Array<uint32> indegree(allocator_);
-    Array<uint32> order(allocator_);
-    Array<uint32> position(allocator_);
     Array<uint8> placed(allocator_);
     Array<uint32> level(allocator_);
+    order.Clear();
     if (!indegree.TryResize(nodeCount) || !order.TryReserve(nodeCount) ||
         !position.TryResize(nodeCount) || !placed.TryResize(nodeCount) ||
         !level.TryReserve(nodeCount)) {
-        return Built::Failure(ErrorCode::OutOfMemory);
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     for (uint32 node = 0; node < nodeCount; ++node) {
@@ -643,7 +609,7 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             }
 
             error = SoundGraphBuildError{SoundGraphBuildCode::Cycle, first, NoSoundSlot};
-            return Built::Failure(ErrorCode::InvalidArgument);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         for (const uint32 node : level) {
@@ -677,6 +643,64 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
                 }
             }
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraphBuilder::Check(SoundGraphBuildError& error) const noexcept {
+    error = firstError_;
+    if (firstError_.code != SoundGraphBuildCode::None) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<uint32> order(allocator_);
+    Array<uint32> position(allocator_);
+    return SortNodes(order, position, error);
+}
+
+Result<SharedPtr<const SoundGraphProgram>>
+SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noexcept {
+    using Built = Result<SharedPtr<const SoundGraphProgram>>;
+    error = firstError_;
+    if (firstError_.code != SoundGraphBuildCode::None) {
+        return Built::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 outputChannels = formatSet_ ? audio::ChannelCount(outputFormat_) : 0u;
+    for (uint32 channel = 0; channel < outputChannels; ++channel) {
+        if (!outputConnected_[channel]) {
+            error = SoundGraphBuildError{SoundGraphBuildCode::MissingOutput, NoSoundSlot, channel};
+            return Built::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    for (usize index = 0; index < valueOutputs_.Size(); ++index) {
+        if (valueOutputNodes_[index] == NoSoundSlot) {
+            error = SoundGraphBuildError{SoundGraphBuildCode::MissingValueOutput, NoSoundSlot,
+                                         static_cast<uint32>(index)};
+            return Built::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (!formatSet_) {
+        error = SoundGraphBuildError{SoundGraphBuildCode::MissingOutput, NoSoundSlot, NoSoundSlot};
+        return Built::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto made = SharedPtr<SoundGraphProgram>::TryMake(allocator, allocator);
+    if (!made) {
+        return Built::Failure(made.Error());
+    }
+
+    SoundGraphProgram& program = *made.Value().Get();
+    const uint32 nodeCount = static_cast<uint32>(nodes_.Size());
+
+    // 1. 위상 정렬(SortNodes).
+    Array<uint32> order(allocator_);
+    Array<uint32> position(allocator_);
+    if (auto sorted = SortNodes(order, position, error); !sorted) {
+        return Built::Failure(sorted.Error());
     }
 
     // 2. 출력 칸의 마지막 사용(실행 위치)이다.

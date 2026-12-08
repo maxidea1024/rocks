@@ -15,6 +15,7 @@ class CheckBox;
 class Frame;
 class Hyperlink;
 class NotificationList;
+class StackPanel;
 class TextLabel;
 class TextShaper;
 class UiTimer;
@@ -107,8 +108,24 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
+protected:
+    // 칸 테마 값("Notification.*")과 복사 단추 스타일("SimpleButton")을 다시 넣는다.
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
 private:
     friend class NotificationList;
+
+    // 칸 테마 값이다(Docs/Design/UiToolkit 42.7절 UWS2b — 붙기 전은 기본 단계 값).
+    struct Spacing {
+        Vec4 padding = DefaultMetricValue(NotificationPaddingMetric);
+        float cornerRadius = DefaultMetricValue(NotificationCornerRadiusMetric);
+        float columnGap = DefaultMetricValue(NotificationColumnGapMetric);
+        float rowGap = DefaultMetricValue(NotificationRowGapMetric);
+        float rowBottom = DefaultMetricValue(NotificationRowBottomPaddingMetric);
+        float buttonRowGap = DefaultMetricValue(NotificationButtonRowGapMetric);
+        float buttonGap = DefaultMetricValue(NotificationButtonGapMetric);
+        bool operator==(const Spacing&) const noexcept = default;
+    };
 
     struct ButtonEntry {
         SharedPtr<Button> button;
@@ -135,6 +152,8 @@ private:
     void UpdateTicking() noexcept;
     void FinishFadeOut() noexcept;
     SharedPtr<Element> Self() const noexcept;
+    // spacing_을 칸 배치에 다시 넣는다(만든 뒤 테마가 바뀌었을 때).
+    void ApplySpacing() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -148,6 +167,11 @@ private:
     SharedPtr<Button> copy_;
     SharedPtr<Frame> icon_;
     SharedPtr<Frame> throbber_;
+    // 칸 여백을 다시 넣을 묶음이다(content_ 트리가 소유 — 알림과 수명이 같다).
+    StackPanel* row_ = nullptr;
+    StackPanel* column_ = nullptr;
+    StackPanel* buttonRow_ = nullptr;
+    Spacing spacing_;
     Array<ButtonEntry> buttons_;
     SharedPtr<UiTimer> timer_;
     Delegate<void()> hyperlinkAction_;

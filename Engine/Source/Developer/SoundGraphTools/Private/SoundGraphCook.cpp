@@ -3,6 +3,7 @@
 #include <Object/ObjectRegistry.h>
 #include <SoundGraph/SoundGraph.generated.h>
 #include <SoundGraph/SoundGraph.h>
+#include <SoundGraph/SoundGraphAssetHooks.h>
 #include <SoundGraphTools/SoundGraphAssetTools.h>
 #include <SoundGraphTools/SoundGraphCook.h>
 
@@ -108,6 +109,32 @@ Result<void> SoundGraphCookProcessor::Cook(CookContext& context) const noexcept 
         return GraphCookFail(context, AssetDiagnosticCode::None, nodes.Error());
     }
 
+    // 문서가 부르는 Patch를 의존 패키지로 열어 모은다(중첩 포함 — 3.57.46절). 여는 동안 다른 객체를
+    // 빌리지 않도록 id만 먼저 읽는다.
+    soundgraph::SoundGraphPatchSources patches(allocator);
+    {
+        Array<Guid> roots(allocator);
+        {
+            auto borrowed = registry.Resolve<SoundGraph>(access, asset.Value());
+            if (!borrowed || !borrowed.Value().Get()) {
+                return GraphCookFail(context, AssetDiagnosticCode::None,
+                                     ErrorCode::InvalidArgument);
+            }
+
+            if (auto collected = CollectSoundGraphPatchIds(borrowed.Value().Get().Value()->document,
+                                                           allocator, roots);
+                !collected) {
+                return GraphCookFail(context, AssetDiagnosticCode::None, collected.Error());
+            }
+        }
+
+        if (auto gathered = patches.Gather(roots.View(), registry, access, context.dependencies,
+                                           context.index, context.failure);
+            !gathered) {
+            return Result<void>::Failure(gathered.Error());
+        }
+    }
+
     // 문서를 clips 표로 다시 컴파일한다.
     Array<uint8> bytes(allocator);
     bool oneShot = true;
@@ -122,8 +149,8 @@ Result<void> SoundGraphCookProcessor::Cook(CookContext& context) const noexcept 
         oneShot = graph.oneShot;
         nodegraph::GraphDiagnosticList diagnostics(allocator);
         // 쿠킹 결과에는 에디터 전용 노드(Debug Log)가 없다(3.57.44절 f7a2).
-        auto compiled = soundgraph::CompileSoundGraphAsset(graph, registry, access, *nodes.Value(),
-                                                           allocator, diagnostics, bytes, true);
+        auto compiled = soundgraph::CompileSoundGraphAsset(
+            graph, registry, access, *nodes.Value(), allocator, diagnostics, bytes, true, &patches);
         if (!compiled) {
             uint64 detail = 0;
             for (const nodegraph::GraphDiagnostic& diagnostic : diagnostics.items) {

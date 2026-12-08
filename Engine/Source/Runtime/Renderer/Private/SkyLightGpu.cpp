@@ -832,6 +832,64 @@ Result<void> AddReflectionCaptureFilterPasses(RenderGraph& graph, PipelineCache&
     return Result<void>::Success();
 }
 
+Result<void> AddReflectionCaptureCubemapPasses(RenderGraph& graph, PipelineCache& cache,
+                                               ShaderSet& shaders, const SkyLightShaders& opened,
+                                               const SharedConstantBindings& bindings,
+                                               GraphTexture cubemap, float angleDegrees,
+                                               uint32 size, GraphTexture cubeArray,
+                                               uint32 slot) noexcept {
+    // 아래 반구 비율은 기본값(음수 — 덮지 않음)이다.
+    SkyLightCaptureInputs inputs;
+    inputs.bindings = &bindings;
+    inputs.size = size;
+    inputs.exposure = 1.0f;
+    inputs.atmosphere = false;
+    inputs.specifiedCubemap = cubemap;
+    inputs.sourceCubemapAngle = angleDegrees;
+    auto scratch = AddSkyCubemapCopyPass(graph, cache, shaders, opened, inputs);
+    if (!scratch) {
+        return Result<void>::Failure(scratch.Error());
+    }
+
+    if (auto downsampled =
+            AddSkyCubeDownsamplePasses(graph, cache, shaders, opened, bindings, scratch.Value(),
+                                       size, graphics::Filter::Bilinear);
+        !downsampled) {
+        return downsampled;
+    }
+
+    return AddReflectionCaptureFilterPasses(graph, cache, shaders, opened, bindings,
+                                            scratch.Value(), size, cubeArray, slot);
+}
+
+Result<void> AddReflectionCaptureClearPasses(RenderGraph& graph, PipelineCache& cache,
+                                             ShaderSet& shaders, const SkyLightShaders& opened,
+                                             const SharedConstantBindings& bindings, uint32 size,
+                                             GraphTexture cubeArray, uint32 slot) noexcept {
+    // 필터의 표본은 모두 SampleLevel이라 1×1 mip 하나 cube는 어느 방향·lod에서도 0이다.
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::TextureCube;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto black = graph.CreateTexture(desc, "ReflectionCaptureClearCube");
+    if (!black) {
+        return SkyGraphFailure<void>("reflection clear", black.Error());
+    }
+
+    const uint16 zeros[CubeFaceCount * 4] = {};
+    if (auto uploaded = graph.UploadTexture(
+            black.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(zeros), sizeof(zeros)));
+        !uploaded) {
+        return SkyGraphFailure<void>("reflection clear", uploaded.Error());
+    }
+
+    return AddReflectionCaptureFilterPasses(graph, cache, shaders, opened, bindings, black.Value(),
+                                            size, cubeArray, slot);
+}
+
 Result<void> AddReflectionCaptureArrayCopyPasses(RenderGraph& graph, PipelineCache& cache,
                                                  ShaderSet& shaders, const SkyLightShaders& opened,
                                                  const SharedConstantBindings& bindings,

@@ -176,7 +176,8 @@ struct DeviceFeatures {
     // 텍스처 view의 mip·slice 범위(TextureViewDesc::firstMip 등)를 셰이더 읽기 view에 반영한다.
     // D3D12·D3D11·Vulkan은 참이다. OpenGL ES는 texture view가 없어(ES 3.2 core 밖) 거짓이고 Read
     // view는 텍스처 전체를 묶는다: 셰이더는 TextureViewBaseMip을 기준 mip으로 받아 명시 LOD로
-    // 읽는다(RenderBase 7.5절). 쓰기 view(level 하나)는 모든 장치에서 범위를 따른다.
+    // 읽는다(RenderBase 7.5절). 쓰기 view(level 하나)는 모든 장치에서 mip 범위를 따르고, slice는
+    // 전체·하나는 모든 장치, 일부(둘 이상 — cube 배열의 cube 하나 등)는 이 값이 참일 때만이다.
     bool textureViewRanges = false;
     // 이방성 + 최근접 mip 필터(Filter::AnisotropicPoint)다. D3D12는 OPTIONS19
     // AnisoFilterWithPointMipSupported(D3D12_FILTER_MIN_MAG_ANISOTROPIC_MIP_POINT)일 때다. Vulkan·

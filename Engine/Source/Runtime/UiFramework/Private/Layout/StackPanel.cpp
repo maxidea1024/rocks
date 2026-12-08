@@ -83,6 +83,16 @@ Result<void> StackPanel::SetSlotPadding(const Element& child, float padding) noe
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+const StackSlot* StackPanel::FindSlotLayout(const Element& child) const noexcept {
+    for (usize index = 0; index < slots_.Size(); ++index) {
+        if (ChildAt(index) == &child) {
+            return &slots_[index];
+        }
+    }
+
+    return nullptr;
+}
+
 Result<void> StackPanel::SetSlotLayout(const Element& child, const StackSlot& slot) noexcept {
     StackPlacement placement;
     auto valid = ArrangeStack({&slot, 1}, {&placement, 1}, 0);

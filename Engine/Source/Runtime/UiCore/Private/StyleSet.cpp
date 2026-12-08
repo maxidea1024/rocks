@@ -11,13 +11,14 @@ namespace rocks::ui {
 StyleSet::StyleSet(Allocator& allocator) noexcept
     : allocator_(allocator), parent_(allocator), buttons_(allocator), checkBoxes_(allocator),
       comboButtons_(allocator), comboBoxes_(allocator), dockTabs_(allocator),
-      editableTexts_(allocator), editableTextBoxes_(allocator), menuBars_(allocator),
-      menus_(allocator), progressBars_(allocator), scrollBars_(allocator), hyperlinks_(allocator),
-      expandableAreas_(allocator), noticeBoxes_(allocator), dropTargets_(allocator),
-      outputLogs_(allocator), sliders_(allocator), spinBoxes_(allocator), colorPickers_(allocator),
-      headerRows_(allocator), splitters_(allocator), tableRows_(allocator), texts_(allocator),
-      markdowns_(allocator), toolTips_(allocator), windows_(allocator), brushes_(allocator),
-      colors_(allocator), floats_(allocator), margins_(allocator) {
+      editableTexts_(allocator), editableTextBoxes_(allocator), searchBoxes_(allocator),
+      menuBars_(allocator), menus_(allocator), progressBars_(allocator), scrollBars_(allocator),
+      hyperlinks_(allocator), expandableAreas_(allocator), noticeBoxes_(allocator),
+      dropTargets_(allocator), outputLogs_(allocator), sliders_(allocator), spinBoxes_(allocator),
+      colorPickers_(allocator), headerRows_(allocator), splitters_(allocator),
+      tableRows_(allocator), texts_(allocator), markdowns_(allocator), toolTips_(allocator),
+      windows_(allocator), brushes_(allocator), colors_(allocator), floats_(allocator),
+      margins_(allocator) {
 }
 
 template <typename T>
@@ -180,6 +181,14 @@ Result<void> StyleSet::SetValue(StringView name, const EditableTextBoxStyle& val
 const EditableTextBoxStyle* StyleSet::FindValue(StringView name,
                                                 const EditableTextBoxStyle*) const noexcept {
     return Lookup(editableTextBoxes_, name);
+}
+
+Result<void> StyleSet::SetValue(StringView name, const SearchBoxStyle& value) noexcept {
+    return Store(searchBoxes_, name, value);
+}
+
+const SearchBoxStyle* StyleSet::FindValue(StringView name, const SearchBoxStyle*) const noexcept {
+    return Lookup(searchBoxes_, name);
 }
 
 Result<void> StyleSet::SetValue(StringView name, const ProgressBarStyle& value) noexcept {
@@ -360,7 +369,8 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<ButtonStyle>("SimpleButton", detail::MakeSimpleButtonStyle(metrics));
+        added =
+            styles.Set<ButtonStyle>(SimpleButtonStyleName, detail::MakeSimpleButtonStyle(metrics));
     }
 
     if (added) {
@@ -459,7 +469,8 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<ComboButtonStyle>("ComboButton", detail::MakeComboButtonStyle(metrics));
+        added = styles.Set<ComboButtonStyle>(ComboButtonStyleName,
+                                             detail::MakeComboButtonStyle(metrics));
     }
 
     if (added) {
@@ -508,7 +519,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
 
     // 검색 상자(UE "SearchBox" — 26.6절).
     if (added) {
-        added = styles.Set<EditableTextBoxStyle>("SearchBox", detail::MakeSearchBoxStyle(metrics));
+        added = styles.Set<SearchBoxStyle>(SearchBoxStyleName, detail::MakeSearchBoxStyle(metrics));
     }
 
     // 분할 막대(UE "Splitter"·"SplitterPanel" — 26.4절).
@@ -526,7 +537,7 @@ Result<void> AddCoreStyles(StyleSet& styles, const StyleMetrics& metrics) noexce
     }
 
     if (added) {
-        added = styles.Set<ToolTipStyle>("ToolTip", detail::MakeToolTipStyle(metrics));
+        added = styles.Set<ToolTipStyle>(ToolTipStyleName, detail::MakeToolTipStyle(metrics));
     }
 
     // 마크다운 뷰(Docs/Design/UiToolkit 28.3절 — UE에 없음, GitHub 기본 모양).
