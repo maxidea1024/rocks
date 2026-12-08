@@ -640,6 +640,10 @@ private:
         // 로그 링에서 이미 센 버린 기록 수(graphLogDropped 증분)와 로그 줄의 재생 id다(f7a2).
         uint64 graphLogDroppedSeen = 0;
         uint64 graphPlaybackId = 0;
+        // 모듈레이터 칸(graphServices->modulation)마다 잡은 ModulationSystem 칸이다(3.57.44절 f7c —
+        // clip 칸을 놓을 때 놓는다).
+        uint32 graphModulatorCount = 0;
+        uint32 graphModulatorEntries[soundgraph::MaxSoundGraphModulators] = {};
     };
 
     // 신호 버스 칸(3.54.4절): 키·채널·믹서 handle·참조 수(send voice·원본 clip·follower·수동)·수동
@@ -974,6 +978,14 @@ private:
     void FillGraphWatches(ControlBatch& batch) noexcept;
     // Debug Log 링을 비워 로그로 쓴다(3.57.44절 f7a2 — 묶음마다·clip 칸을 놓기 직전).
     void DrainGraphLogs(ClipEntry& entry) noexcept;
+    // SoundGraph 모듈레이터(3.57.44절 f7c — AudioSoundGraph.cpp): 재생 스냅숏의 표로 칸을 만들고
+    // ModulationSystem 칸을 잡는다(표가 없으면 null), 잡은 칸을 놓는다, 묶음마다 값을 쓴다.
+    Result<SharedPtr<soundgraph::SoundGraphModulation>>
+    AcquireGraphModulation(const SoundPlayable& playable,
+                           uint32 (&entries)[soundgraph::MaxSoundGraphModulators],
+                           uint32& count) noexcept;
+    void ReleaseGraphModulators(const uint32* entries, uint32 count) noexcept;
+    void UpdateGraphModulation() noexcept;
     void UpdateBuses() noexcept;
     void PublishRoutes() noexcept;
 

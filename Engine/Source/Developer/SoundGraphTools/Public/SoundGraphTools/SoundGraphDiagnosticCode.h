@@ -68,7 +68,11 @@ enum class SoundGraphDiagnosticCode : uint32 {
     // Send·Receive 주소 이름이 비었다(3.57.44절 f7b).
     EmptyAddress = 1029,
     // Send·Receive 주소 수 한도(MaxSoundGraphAddresses)를 넘는다.
-    TooManyAddresses = 1030
+    TooManyAddresses = 1030,
+    // 모듈레이션 노드의 에셋이 모듈레이터·매개변수 표에 없다(3.57.44절 f7c).
+    UnresolvedModulator = 1031,
+    // 모듈레이터·매개변수 표가 칸 한도(MaxSoundGraphModulators)를 넘는다.
+    TooManyModulators = 1032
 };
 
 } // namespace rocks::soundgraph

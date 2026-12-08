@@ -26,6 +26,9 @@ constexpr StringView CategoryVariables = "Variables";
 constexpr StringView CategoryArrays = "Array";
 constexpr StringView CategoryDebug = "Debug";
 constexpr StringView CategoryTransmission = "Transmission";
+constexpr StringView CategoryModulation = "Modulation";
+// 모듈레이션 노드 칸 번호의 "없음"이다(3.57.44절 f7c).
+constexpr int32 NoModulationSlot = -1;
 
 // Mixer 설정의 채널 수(mono 1, stereo 2)다.
 constexpr int32 MixerMono = 1;
@@ -1064,6 +1067,16 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     TransmitType("Sound.Receive.Time", "Sound.Receive", SoundPinType::Time, "Receive (Time)"),
     TransmitType("Sound.Receive.Trigger", "Sound.Receive", SoundPinType::Trigger,
                  "Receive (Trigger)"),
+    // f7c 모듈레이션(3.57.44절)
+    WithProperties(RuntimeType("Sound.ModulatorValue", "Sound.ModulatorValue",
+                               DocumentSettings(NoModulationSlot, 0), "Modulator Value",
+                               CategoryModulation),
+                   SoundDocumentProperties::Modulator),
+    WithProperties(
+        RuntimeType("Sound.MixModulators", "Sound.MixModulators",
+                    DocumentSettings3(NoModulationSlot, NoModulationSlot, NoModulationSlot),
+                    "Mix Modulators", CategoryModulation),
+        SoundDocumentProperties::MixModulators),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

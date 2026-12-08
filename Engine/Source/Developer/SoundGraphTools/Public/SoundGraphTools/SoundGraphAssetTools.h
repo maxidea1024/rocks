@@ -44,6 +44,21 @@ ROCKS_SOUNDGRAPHTOOLS_API Result<void> SoundGraphClipTableIds(const SoundGraph& 
                                                               const ObjectAccessContext& access,
                                                               Array<Guid>& out) noexcept;
 
+// 문서가 쓰는 ControlModulator 에셋 id 집합과 ControlParameter 에셋 id 집합(각각 id 순, 중복 없음,
+// 0 제외)을 채운다(둘 다 먼저 비운다 — 3.57.44절 f7c). 편집 도구는 이 집합으로 modulators·
+// modulationParameters를 맞춘다. 값은 SoundModulatorProperties·SoundMixModulatorsProperties다.
+// 오류: Record 손상, 할당 실패.
+ROCKS_SOUNDGRAPHTOOLS_API Result<void>
+CollectSoundGraphModulationIds(const nodegraph::GraphDocument& document, Allocator& allocator,
+                               Array<Guid>& modulators, Array<Guid>& parameters) noexcept;
+
+// asset.modulators·modulationParameters가 가리키는 에셋 id를 그 순서로 채운다(둘 다 먼저 비운다).
+// 오류: 객체를 찾지 못함·대표 에셋이 아님(id 0) InvalidArgument, 할당 실패.
+ROCKS_SOUNDGRAPHTOOLS_API Result<void>
+SoundGraphModulationTableIds(const SoundGraph& asset, ObjectRegistry& registry,
+                             const ObjectAccessContext& access, Array<Guid>& modulators,
+                             Array<Guid>& parameters) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
 
 // asset 문서를 clips 표로 컴파일해 프로그램 byte를 bytes에 쓴다(bytes는 먼저 비운다). 진단은
