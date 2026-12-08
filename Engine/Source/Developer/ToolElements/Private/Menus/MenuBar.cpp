@@ -1,3 +1,4 @@
+#include <Localization/Loc.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/ClippingRow.h>
 #include <ToolElements/Menus/MenuBar.h>
@@ -10,8 +11,8 @@ namespace {
 // 막대와 겹쳐도 충돌하지 않는다.
 constexpr uint64 MenuAcceleratorDomain = 0x4D454E5542415221ull;
 constexpr uint64 FocusMenuBarIndex = 0;
-// 넘침 버튼 글자다(UE 툴바 넘침 표시처럼 오른쪽 겹화살괄호).
-constexpr StringView OverflowLabel = "\xC2\xBB";
+// 넘침 버튼 글자다(UE 툴바 넘침 표시처럼 오른쪽 겹화살괄호 — 번역하지 않는 기호).
+constexpr TextLiteral OverflowLabel = Invariant("\xC2\xBB");
 
 } // namespace
 
@@ -95,13 +96,8 @@ Result<void> MenuBar::EnsureOverflow() noexcept {
         return Result<void>::Failure(!text ? text.Error() : button.Error());
     }
 
-    String copy(allocator_);
-    auto stored = copy.TryAssign(OverflowLabel);
-    if (stored) {
-        stored = button.Value()->TryAddChild(text.Value());
-    }
-
-    if (!stored) {
+    Text copy = OverflowLabel;
+    if (auto stored = button.Value()->TryAddChild(text.Value()); !stored) {
         return stored;
     }
 
@@ -142,11 +138,10 @@ Result<void> MenuBar::FillOverflow(MenuBuilder& menu) const noexcept {
             continue;
         }
 
-        menu.AddSubMenu(labels_[i].View(),
-                        MenuFill::CreateLambda([fill = fills_[i]](MenuBuilder& sub) noexcept {
-                            return fill && fill->IsBound() ? fill->Execute(sub)
-                                                           : Result<void>::Success();
-                        }));
+        menu.AddSubMenu(
+            labels_[i], MenuFill::CreateLambda([fill = fills_[i]](MenuBuilder& sub) noexcept {
+                return fill && fill->IsBound() ? fill->Execute(sub) : Result<void>::Success();
+            }));
     }
 
     return Result<void>::Success();
@@ -164,9 +159,13 @@ bool MenuBar::IsOverflowing() const noexcept {
     return row_ && row_->IsOverflowing();
 }
 
-Result<void> MenuBar::AddMenu(StringView label, MenuFill fill) noexcept {
+Result<void> MenuBar::AddMenu(const Text& label, MenuFill fill) noexcept {
     if (!context_) {
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (label.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto overflow = EnsureOverflow();
@@ -185,13 +184,8 @@ Result<void> MenuBar::AddMenu(StringView label, MenuFill fill) noexcept {
         return Result<void>::Failure(!text ? text.Error() : button.Error());
     }
 
-    String copy(allocator_);
-    auto stored = copy.TryAssign(label);
-    if (stored) {
-        stored = button.Value()->TryAddChild(text.Value());
-    }
-
-    if (!stored) {
+    Text copy = label.Clone();
+    if (auto stored = button.Value()->TryAddChild(text.Value()); !stored) {
         return stored;
     }
 
@@ -506,9 +500,11 @@ Result<void> MenuBar::RegisterAccelerators() noexcept {
                                                 [this]() noexcept { ToggleMenuMode(); })});
     }
 
-    // Alt+글자는 그 글자로 시작하는 메뉴를 연다(첫 항목에 초점). 넘침 버튼은 가속키가 없다.
+    // Alt+글자는 그 글자로 시작하는 메뉴를 연다(첫 항목에 초점). 넘침 버튼은 가속키가 없다. 글자는
+    // 원문의 첫 글자라 언어가 바뀌어도 같은 키다(Docs/Design/Localization 9.2b절 LZ2b3 — 숫자
+    // 이력처럼 원문이 없으면 가속키가 없다).
     for (usize i = 0; added && i < MenuCount(); ++i) {
-        const StringView label = labels_[i].View();
+        const StringView label = labels_[i].SourcePattern();
         if (label.IsEmpty()) {
             continue;
         }

@@ -7,6 +7,8 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
+#include <AssetTestFixtures/TestAssets.generated.h>
+#include <AssetTestFixtures/TestAssets.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Json.h>
@@ -37,6 +39,7 @@ using namespace rocks::asset_test;
 using namespace rocks::asset_database_test;
 using namespace rocks::editor_set_test;
 using asset_fixture::EditableAsset;
+using asset_fixture::TestAsset;
 using editor::AnyRevision;
 using editor::AssetDocument;
 using editor::AssetEditing;
@@ -59,6 +62,10 @@ constexpr uint64 HeroAutosaveId = 2960;
 constexpr uint64 OtherAutosaveId = 2961;
 constexpr uint64 FreshAutosaveId = 2962;
 constexpr uint64 LevelAutosaveId = 2963;
+// 다시 열기 사슬(ChainA → ChainB → ChainC Hard 참조, id 순)이다.
+constexpr uint64 ChainAAutosaveId = 2964;
+constexpr uint64 ChainBAutosaveId = 2965;
+constexpr uint64 ChainCAutosaveId = 2966;
 // 시험 주기·미룸(초)이다.
 constexpr uint32 TestIntervalSeconds = 60;
 constexpr uint32 TestDelaySeconds = 15;
@@ -671,7 +678,9 @@ TEST(AutosaveService_RestoreStaleAndDiscard) {
     CHECK(scene.autosave->FindEntry(FixedId(OtherAutosaveId))->carried);
 
     const AssetId both[] = {FixedId(HeroAutosaveId), FixedId(OtherAutosaveId)};
-    REQUIRE(scene.autosave->Discard(Span<const AssetId>(both, 2)));
+    auto discarded = scene.autosave->Discard(Span<const AssetId>(both, 2));
+    REQUIRE(discarded);
+    CHECK(discarded.Value() == 0);
     CHECK(scene.autosave->EntryCount() == 0 && !scene.Exists(scene.heroCopy.View()) &&
           !scene.Exists(scene.otherCopy.View()));
     // 버린 뒤에는 Other를 쓴다.
@@ -679,7 +688,8 @@ TEST(AutosaveService_RestoreStaleAndDiscard) {
 }
 
 // 표 읽기: 없으면 거짓, 정상 종료 표는 사본을 지우고 빈 표를 쓰고 거짓, 모양·값이 어긋나거나
-// Autosaves 밖 경로를 가리키면 CorruptData(항목 없음, 파일 그대로), Start 뒤는 InvalidArgument다.
+// Autosaves 밖·제어 문자 경로를 가리키거나 pending 표지가 없거나 두 항목이 같은 사본을 가리키면
+// CorruptData(항목 없음, 파일 그대로), Start 뒤는 InvalidArgument다.
 TEST(AutosaveService_LoadRestoreTableRules) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -697,7 +707,7 @@ TEST(AutosaveService_LoadRestoreTableRules) {
                             "\"/Game/Auto/Hero\", \"autosaveFile\": \"") &&
             clean.TryAppend(cleanName.View()) &&
             clean.TryAppend("\", \"originalFingerprint\": \"\", \"savedAt\": "
-                            "\"2026-12-08T00:00:00Z\"}]}\n"));
+                            "\"2026-12-08T00:00:00Z\", \"pending\": false}]}\n"));
     REQUIRE(PutSaved(scene, RestoreTable, clean.View()));
     REQUIRE(scene.MakeService());
     auto cleaned = scene.autosave->LoadRestoreTable();
@@ -714,15 +724,33 @@ TEST(AutosaveService_LoadRestoreTableRules) {
         "{\"restoreEnabled\": true}",
         "{\"restoreEnabled\": true, \"items\": [{\"asset\": \"x\", \"logicalPath\": "
         "\"/Game/A\", \"autosaveFile\": \"Autosaves/Game/A.rasset\", \"originalFingerprint\": "
-        "\"\", \"savedAt\": \"2026-12-08T00:00:00Z\"}]}",
+        "\"\", \"savedAt\": \"2026-12-08T00:00:00Z\", \"pending\": false}]}",
         "{\"restoreEnabled\": true, \"items\": [{\"asset\": "
         "\"5e570000-a55e-7000-0000-000000000b90\", \"logicalPath\": \"/Game/A\", "
         "\"autosaveFile\": \"Autosaves/../Config/A.rasset\", \"originalFingerprint\": \"\", "
-        "\"savedAt\": \"2026-12-08T00:00:00Z\"}]}",
+        "\"savedAt\": \"2026-12-08T00:00:00Z\", \"pending\": false}]}",
         "{\"restoreEnabled\": true, \"items\": [{\"asset\": "
         "\"5e570000-a55e-7000-0000-000000000b90\", \"logicalPath\": \"/Game/A\", "
         "\"autosaveFile\": \"Autosaves/Game/A.rasset\", \"originalFingerprint\": \"abc\", "
+        "\"savedAt\": \"2026-12-08T00:00:00Z\", \"pending\": false}]}",
+        // pending 표지가 없다.
+        "{\"restoreEnabled\": true, \"items\": [{\"asset\": "
+        "\"5e570000-a55e-7000-0000-000000000b90\", \"logicalPath\": \"/Game/A\", "
+        "\"autosaveFile\": \"Autosaves/Game/A.rasset\", \"originalFingerprint\": \"\", "
         "\"savedAt\": \"2026-12-08T00:00:00Z\"}]}",
+        // 사본 경로에 제어 문자가 있다.
+        "{\"restoreEnabled\": true, \"items\": [{\"asset\": "
+        "\"5e570000-a55e-7000-0000-000000000b90\", \"logicalPath\": \"/Game/A\", "
+        "\"autosaveFile\": \"Autosaves/Game/\\u0001A.rasset\", \"originalFingerprint\": \"\", "
+        "\"savedAt\": \"2026-12-08T00:00:00Z\", \"pending\": false}]}",
+        // 서로 다른 두 항목이 같은 사본을 가리킨다.
+        "{\"restoreEnabled\": true, \"items\": [{\"asset\": "
+        "\"5e570000-a55e-7000-0000-000000000b90\", \"logicalPath\": \"/Game/A\", "
+        "\"autosaveFile\": \"Autosaves/Game/A.rasset\", \"originalFingerprint\": \"\", "
+        "\"savedAt\": \"2026-12-08T00:00:00Z\", \"pending\": false}, {\"asset\": "
+        "\"5e570000-a55e-7000-0000-000000000b91\", \"logicalPath\": \"/Game/B\", "
+        "\"autosaveFile\": \"Autosaves/Game/A.rasset\", \"originalFingerprint\": \"\", "
+        "\"savedAt\": \"2026-12-08T00:00:00Z\", \"pending\": false}]}",
     };
     for (StringView text : corrupt) {
         REQUIRE(PutSaved(scene, RestoreTable, text));
@@ -736,6 +764,153 @@ TEST(AutosaveService_LoadRestoreTableRules) {
     REQUIRE(scene.MakeService());
     REQUIRE(scene.autosave->Start(scene.start));
     CHECK(scene.autosave->LoadRestoreTable().Error() == ErrorCode::InvalidArgument);
+}
+
+// 사슬 복구 장면: 새 패키지 ChainA·ChainB·ChainC(TestAsset)를 만들어 links(from, to — Hard
+// 참조)로 잇고 자동 저장한 뒤 비정상 종료·버리고 닫기(참조하는 쪽부터)를 거쳐 새 서비스로 셋을 모두
+// 복구한다. 모든 항목이 열리고 미해결 import가 없고 참조가 대상의 새 대표 에셋을 가리켜야 한다.
+void CheckRestoredChain(AssetEnv& env, Span<const uint64> links) noexcept {
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    const uint64 chain[] = {ChainAAutosaveId, ChainBAutosaveId, ChainCAutosaveId};
+    const StringView paths[] = {"/Game/Auto/ChainA", "/Game/Auto/ChainB", "/Game/Auto/ChainC"};
+    for (usize index = 0; index < 3; ++index) {
+        auto path = ParseLogicalPath(env.allocator, paths[index]);
+        REQUIRE(path);
+        REQUIRE(
+            scene.set->Create(path.Value(), GeneratedType<TestAsset>::Id(), FixedId(chain[index])));
+    }
+
+    ObjectRegistry& registry = scene.set->Registry();
+    const ObjectAccessContext access = scene.set->Access();
+    for (usize index = 0; index + 1 < links.Size(); index += 2) {
+        const ObjectHandle from = scene.Representative(links[index]);
+        const ObjectHandle to = scene.Representative(links[index + 1]);
+        REQUIRE(WithBorrow<TestAsset>(registry, from, [&](TestAsset& asset) noexcept {
+            return static_cast<bool>(registry.SetReference(access, from, asset.hard, to));
+        }));
+    }
+
+    CHECK(scene.Tick(TestIntervalSeconds).written == 3);
+    REQUIRE(scene.autosave->Shutdown(false));
+    // 참조하는 쪽부터 닫는다(참조받는 패키지의 닫기는 막힌다 — 막히면 다음 회차).
+    for (usize round = 0; round < 3; ++round) {
+        for (uint64 id : chain) {
+            if (scene.set->Find(FixedId(id)) != nullptr) {
+                (void)scene.editing->ClosePackage(FixedId(id), true);
+            }
+        }
+    }
+
+    for (uint64 id : chain) {
+        REQUIRE(scene.set->Find(FixedId(id)) == nullptr);
+    }
+
+    REQUIRE(scene.MakeService());
+    auto pending = scene.autosave->LoadRestoreTable();
+    REQUIRE(pending && pending.Value());
+    const AssetId ids[] = {FixedId(ChainAAutosaveId), FixedId(ChainBAutosaveId),
+                           FixedId(ChainCAutosaveId)};
+    Array<AutosaveRestoreOutcome> outcomes(env.allocator);
+    REQUIRE(scene.autosave->Restore(Span<const AssetId>(ids, 3), outcomes));
+    REQUIRE(outcomes.Size() == 3);
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(outcomes[index].error == ErrorCode::None);
+        const EditorPackageInfo* info = scene.set->Find(FixedId(chain[index]));
+        REQUIRE(info != nullptr);
+        CHECK(info->unresolved.IsEmpty());
+        CHECK(!scene.autosave->FindEntry(FixedId(chain[index]))->carried);
+    }
+
+    for (usize index = 0; index + 1 < links.Size(); index += 2) {
+        ObjectHandle target{};
+        (void)WithBorrow<TestAsset>(registry, scene.Representative(links[index]),
+                                    [&](TestAsset& asset) noexcept {
+                                        target = asset.hard.Handle();
+                                        return true;
+                                    });
+        CHECK(target == scene.Representative(links[index + 1]));
+    }
+}
+
+// 다시 열기 사슬(id 순): A → B → C를 모두 복구하면 처음 열 때 A·B의 import가 미해결이고, 다시
+// 열기가 대상 먼저(C, B, A) 연다.
+TEST(AutosaveService_RestoreReopensChain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    const uint64 links[] = {ChainAAutosaveId, ChainBAutosaveId, ChainBAutosaveId, ChainCAutosaveId};
+    CheckRestoredChain(env, Span<const uint64>(links, 4));
+}
+
+// 다시 열기 사슬(머리가 중간을 먼저 해석): B → A → C(id A < B < C)면 처음 열 때 B는 이미 연 A를
+// 해석해 참조하고 A만 C를 기다린다 — A의 닫기가 B 때문에 막히므로 B까지 닫고 대상 먼저 다시 연다
+// (리뷰 필수 1의 둘째 장면).
+TEST(AutosaveService_RestoreReopensReferencedChain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    const uint64 links[] = {ChainBAutosaveId, ChainAAutosaveId, ChainAAutosaveId, ChainCAutosaveId};
+    CheckRestoredChain(env, Span<const uint64>(links, 4));
+}
+
+// 결정 미룸: 고르지 않은 이어받은 항목은 ForgetPackage가 지우지 않고(Discard만), 정상 종료 표에
+// pending: true로 남아 다음 세션이 다시 이어받는다. 그 세션에서 쓴 보통 항목의 사본은 정상 종료
+// 뒤 다음 세션 표 읽기가 지운다.
+TEST(AutosaveService_PendingSurvivesCleanShutdown) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    AssetDocument* hero = scene.Open(HeroAutosaveId);
+    AssetDocument* other = scene.Open(OtherAutosaveId);
+    REQUIRE(hero != nullptr && other != nullptr);
+    REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 4));
+    REQUIRE(scene.SetLevel(*other, OtherAutosaveId, 8));
+    CHECK(scene.Tick(TestIntervalSeconds).written == 2);
+    REQUIRE(scene.autosave->Shutdown(false));
+
+    // 둘째 세션: 고르지 않고 시작한다. Hero를 버리고 닫아 ForgetPackage를 불러도 남는다.
+    REQUIRE(scene.MakeService());
+    auto pending = scene.autosave->LoadRestoreTable();
+    REQUIRE(pending && pending.Value());
+    REQUIRE(scene.autosave->Start(scene.At(0)));
+    REQUIRE(scene.editing->ClosePackage(FixedId(HeroAutosaveId), true));
+    REQUIRE(scene.autosave->ForgetPackage(FixedId(HeroAutosaveId)));
+    const AutosaveEntry* kept = scene.autosave->FindEntry(FixedId(HeroAutosaveId));
+    CHECK(kept != nullptr && kept->carried && scene.Exists(scene.heroCopy.View()));
+    auto freshPath = ParseLogicalPath(env.allocator, "/Game/Auto/Fresh");
+    REQUIRE(freshPath);
+    REQUIRE(scene.set->Create(freshPath.Value(), GeneratedType<EditableAsset>::Id(),
+                              FixedId(FreshAutosaveId)));
+    CHECK(scene.Tick(TestIntervalSeconds).written == 1);
+    const String freshCopy = scene.CopyName("/Game/Auto/Fresh", FreshAutosaveId);
+    REQUIRE(scene.Exists(freshCopy.View()));
+    REQUIRE(scene.autosave->Shutdown(true));
+    {
+        TableView table(env.allocator);
+        ReadTable(scene, table);
+        REQUIRE(table.parsed);
+        const JsonValue items = table.document.Root().Find("items");
+        REQUIRE(items.Size() == 3);
+        uint32 marked = 0;
+        for (usize index = 0; index < items.Size(); ++index) {
+            marked += items.At(index).Find("pending").GetBool() ? 1u : 0u;
+        }
+
+        CHECK(marked == 2 && !table.document.Root().Find("restoreEnabled").GetBool());
+    }
+
+    // 셋째 세션: pending 둘을 다시 이어받고 Fresh 사본은 지운다.
+    REQUIRE(scene.MakeService());
+    auto again = scene.autosave->LoadRestoreTable();
+    REQUIRE(again && again.Value());
+    REQUIRE(scene.autosave->EntryCount() == 2);
+    CHECK(scene.autosave->EntryAt(0).carried && scene.autosave->EntryAt(1).carried);
+    CHECK(scene.Exists(scene.heroCopy.View()) && scene.Exists(scene.otherCopy.View()) &&
+          !scene.Exists(freshCopy.View()));
+    const AssetId both[] = {FixedId(HeroAutosaveId), FixedId(OtherAutosaveId)};
+    auto discarded = scene.autosave->Discard(Span<const AssetId>(both, 2));
+    REQUIRE(discarded);
+    CHECK(discarded.Value() == 0 && scene.autosave->EntryCount() == 0);
 }
 
 } // namespace autosave_service_tests_file

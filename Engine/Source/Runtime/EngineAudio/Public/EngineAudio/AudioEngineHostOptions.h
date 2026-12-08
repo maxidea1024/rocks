@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Audio/AudioCapture.h>
 #include <Audio/AudioOutputDevice.h>
 #include <Core/Module/HostServiceKey.h>
 #include <Core/Optional.h>
@@ -52,6 +53,9 @@ struct AudioEngineHostOptions {
     // 부족(deferredFrames)을 재현한다. 보통은 nullptr이다.
     void (*beforeControlBatch)(void* context) noexcept = nullptr;
     void* beforeControlBatchContext = nullptr;
+    // 시험: 있으면 HostServices 등록부 대신 이것으로 마이크 입력 backend·권한을 쓴다(3.57.45.6절 —
+    // Null capture). 엔진보다 오래 살아야 한다.
+    const audio::AudioCaptureBackendRegistry* captureRegistry = nullptr;
     // SoundGraph Wave Writer 파일 폴더다(3.57.44절 f7f — 비면 Saved/AudioCaptures, 엔진이 장치를
     // 만들 때 복사한다).
     StringView graphCaptureDirectory{};

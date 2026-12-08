@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Menus/MakeCommandAction.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuHeading.h>
@@ -6,6 +7,12 @@
 #include <UiFramework/Menus/MenuSeparator.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogMenuBuilder{"UiFramework.MenuBuilder"};
+
+} // namespace
 
 MenuBuilder::MenuBuilder(const SharedPtr<MenuContext>& context, MenuAnchor* owner) noexcept
     : context_(context) {
@@ -37,7 +44,7 @@ void MenuBuilder::FlushSeparator() noexcept {
         separator ? panel_->AddItem(separator.Value()) : Result<void>::Failure(separator.Error());
 }
 
-Result<void> MenuBuilder::AddRow(StringView label, MenuAction&& action, KeyChord shortcut,
+Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChord shortcut,
                                  MenuAnchor::MenuFactory&& subMenu) noexcept {
     const MenuStyle& style = context_->Style();
     auto text = context_->MakeLabel(label, style.label.font);
@@ -46,12 +53,13 @@ Result<void> MenuBuilder::AddRow(StringView label, MenuAction&& action, KeyChord
     }
 
     SharedPtr<TextLabel> keys;
-    // 단축키가 없으면(빈 KeyChord) 칸을 비운다.
+    // 단축키가 없으면(빈 KeyChord) 칸을 비운다. 단축키 표시는 실행 중 값이다(FromValue).
     if (shortcut.IsValid() && shortcut != KeyChord{}) {
         String chord(context_->GetAllocator());
         auto formatted = FormatKeyChord(shortcut, chord);
-        auto made = formatted ? context_->MakeLabel(chord.View(), style.keybinding.font)
-                              : Result<SharedPtr<TextLabel>>::Failure(formatted.Error());
+        auto made = formatted
+                        ? context_->MakeLabel(Text::FromValue(chord.View()), style.keybinding.font)
+                        : Result<SharedPtr<TextLabel>>::Failure(formatted.Error());
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
@@ -73,7 +81,7 @@ Result<void> MenuBuilder::AddRow(StringView label, MenuAction&& action, KeyChord
                                          .execute = Move(action.execute),
                                          .subMenu = Move(subMenu),
                                          .icon = action.icon,
-                                         .toolTip = action.toolTip});
+                                         .toolTip = Move(action.toolTip)});
     if (!built) {
         return built;
     }
@@ -82,7 +90,7 @@ Result<void> MenuBuilder::AddRow(StringView label, MenuAction&& action, KeyChord
     return panel_->AddRow(row.Value());
 }
 
-void MenuBuilder::AddEntry(StringView label, MenuAction action, KeyChord shortcut) noexcept {
+void MenuBuilder::AddEntry(const Text& label, MenuAction action, KeyChord shortcut) noexcept {
     FlushSeparator();
     if (status_) {
         status_ = AddRow(label, Move(action), shortcut, {});
@@ -100,18 +108,20 @@ void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind
         return;
     }
 
-    // 명령 목록은 메뉴보다 오래 산다(문서 계약). 실행·사용 가능·체크는 그때그때 묻는다.
+    // 명령 목록은 메뉴보다 오래 산다(문서 계약). 실행·사용 가능·체크는 그때그때 묻는다. 명령
+    // 정의 문구는 아직 String이다(Localization 9.2b절 — LZ2c에서 Text).
     CommandDelegates delegates = MakeCommandAction(commands, id);
     MenuAction action{.execute = Move(delegates.execute),
                       .canExecute = Move(delegates.canExecute),
                       .isChecked = Move(delegates.isChecked),
                       .check = check,
                       .icon = icon,
-                      .toolTip = info->description.View()};
-    AddEntry(info->label.View(), Move(action), FirstValidChord(commands.Bindings().Chords(*info)));
+                      .toolTip = Text::FromValue(info->description.View())};
+    AddEntry(Text::FromValue(info->label.View()), Move(action),
+             FirstValidChord(commands.Bindings().Chords(*info)));
 }
 
-void MenuBuilder::AddWidget(StringView label, const SharedPtr<Element>& widget) noexcept {
+void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget) noexcept {
     FlushSeparator();
     if (!status_) {
         return;
@@ -186,7 +196,7 @@ void MenuBuilder::AddSeparator() noexcept {
     pendingSeparator_ = hasItems_;
 }
 
-void MenuBuilder::BeginSection(StringView heading) noexcept {
+void MenuBuilder::BeginSection(const Text& heading) noexcept {
     AddSeparator();
     if (heading.IsEmpty() || !status_) {
         return;
@@ -199,35 +209,32 @@ void MenuBuilder::BeginSection(StringView heading) noexcept {
 
     const MenuStyle& style = context_->Style();
     Allocator& allocator = context_->GetAllocator();
-    // 묶음 제목은 대문자로 보인다(UE SHeadingBlock — ASCII만 바꾸고 다른 글자는 그대로).
-    String upper(allocator);
-    for (usize i = 0; status_ && i < heading.ByteCount(); ++i) {
-        char c = heading.Data()[i];
-        if (c >= 'a' && c <= 'z') {
-            c = static_cast<char>(c - 'a' + 'A');
-        }
-
-        status_ = upper.TryAppend(StringView(&c, 1));
-    }
-
-    if (!status_) {
-        return;
-    }
-
-    auto text = context_->MakeLabel(upper.View(), style.heading.font);
+    auto text = context_->MakeLabel(heading, style.heading.font);
     auto title = SharedPtr<MenuHeading>::TryMake(allocator, allocator, style);
     if (!text || !title) {
         status_ = Result<void>::Failure(!text ? text.Error() : title.Error());
         return;
     }
 
-    status_ = title.Value()->SetLabel(text.Value());
+    // 묶음 제목은 대문자로 보인다(UE SHeadingBlock — ASCII만 바꾸고 다른 글자는 그대로). 레이블의
+    // 변환 정책이라 언어가 바뀌어 다시 풀어도 대문자다. 묶이지 않은 레이블(레이블 factory 계약
+    // 위반 — LZ2c까지의 셸 다리)에는 정책이 닿지 않으므로 원인을 남긴다.
+    if (!text.Value()->IsTextBound()) {
+        Log::Error(LogMenuBuilder, "A menu heading label is not bound to its text, so it is not "
+                                   "shown in upper case (the menu label factory must bind it)");
+    }
+
+    status_ = text.Value()->SetTransformPolicy(TextTransformPolicy::ToUpper);
+    if (status_) {
+        status_ = title.Value()->SetLabel(text.Value());
+    }
+
     if (status_) {
         status_ = panel_->AddItem(title.Value());
     }
 }
 
-void MenuBuilder::AddSubMenu(StringView label, MenuFill fill) noexcept {
+void MenuBuilder::AddSubMenu(const Text& label, MenuFill fill) noexcept {
     FlushSeparator();
     if (!status_) {
         return;

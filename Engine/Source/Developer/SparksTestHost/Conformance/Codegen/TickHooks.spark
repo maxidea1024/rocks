@@ -1,0 +1,20 @@
+const Gap: float = 0.25;
+
+open class Pacer : ScriptableComponent {
+    @tick(Phase: PostPhysics, Priority: -3)
+    on Tick() {
+    }
+}
+
+class Paced : Pacer {
+    @tick(Interval: Gap)
+    on Tick() {
+    }
+
+    @tick(Interval: Gap, Priority: -3)
+    on FixedTick() {
+    }
+
+    on LateTick() {
+    }
+}

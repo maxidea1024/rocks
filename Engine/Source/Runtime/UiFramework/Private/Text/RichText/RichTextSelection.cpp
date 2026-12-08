@@ -472,11 +472,11 @@ Result<SharedPtr<Element>> RichText::MakeContextMenu() noexcept {
     GetSelection(begin, end);
     MenuBuilder menu(context.Value(), contextAnchor_.Get());
     menu.AddEntry(
-        RichTextCopyLabel,
+        Text::FromValue(RichTextCopyLabel),
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept { (void)CopySelection(); }),
          .canExecute = RichTextMenuEnabled(begin != end)},
         RichTextCommandChord(input::Key::C, platform_.commandIsSuper));
-    menu.AddEntry(RichTextSelectAllLabel,
+    menu.AddEntry(Text::FromValue(RichTextSelectAllLabel),
                   {.execute = Delegate<void()>::CreateRaw(this, &RichText::SelectAll)},
                   RichTextCommandChord(input::Key::A, platform_.commandIsSuper));
     auto panel = menu.MakePanel();

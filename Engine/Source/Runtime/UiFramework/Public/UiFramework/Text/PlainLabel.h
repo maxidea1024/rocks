@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Localization/Text.h>
+#include <UiCore/Styles/FontStyle.h>
 
 namespace rocks::ui {
 
@@ -27,5 +28,15 @@ ROCKS_UIFRAMEWORK_API Result<void> BindPlainLabel(TextLabel& label,
 ROCKS_UIFRAMEWORK_API Result<SharedPtr<TextLabel>>
 MakePlainLabel(Allocator& allocator, const SharedPtr<TextShaper>& shaper, const Text& text,
                float fontSize) noexcept;
+// 새 레이블을 만들어 style(글꼴·크기·자간)로 묶는다(메뉴 레이블 factory 등 양식을 받는 곳 —
+// Localization 9.2b절 LZ2b3). MakePlainLabel은 보통 양식의 크기만 쓰는 꼴이다. 오류는 BindText와
+// 같다. allocator는 레이블보다 오래 살아야 한다.
+//
+// 사용 예:
+//   MenuLabelFactory::CreateLambda([&allocator, shaper](const Text& text, const FontStyle& font)
+//       noexcept { return MakeStyledLabel(allocator, shaper, text, font); });
+ROCKS_UIFRAMEWORK_API Result<SharedPtr<TextLabel>>
+MakeStyledLabel(Allocator& allocator, const SharedPtr<TextShaper>& shaper, const Text& text,
+                const FontStyle& style) noexcept;
 
 } // namespace rocks::ui

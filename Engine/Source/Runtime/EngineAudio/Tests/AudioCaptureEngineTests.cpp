@@ -1,0 +1,228 @@
+#include "AudioEngineTestSupport.h"
+
+#include <Audio/NullAudioCapture.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Text/StringBuilder.h>
+#include <Core/Text/StringView.h>
+#include <TestSupport/Test.h>
+
+// AU10f8a 마이크 입력 엔진 시험이다(Docs/Design/AudioSystem 3.57.45.6절): Null capture(16 kHz mono)
+// → 생성기 재생 → Null 출력(48 kHz)의 진폭(rate 변환), 고정 rate(pitch 2 요청에도 1배속 — 소비가
+// 늘지 않아 모자람 없음), 소비자 하나, backend 없음, 권한 판정·요청, MaxCaptureStreams·계수,
+// audio.inputs 설명, 장치 사라짐 Update, Deinitialize가 stream을 닫음.
+// mono 원본의 Direct 패닝은 양쪽 0.5다.
+using namespace rocks;
+namespace audio_capture_engine_tests_file {
+
+using namespace rocks::engine_audio_test;
+
+namespace {
+
+constexpr uint32 CaptureRate = 16000;
+constexpr uint32 CaptureJitter = 256;
+// 엔진 프레임마다 넣는 capture frame이다. 1배속 소비(512 × 16/48 ≈ 171)보다 많고 2배속
+// 소비(≈ 342)보다 적다.
+constexpr uint32 PushPerFrame = 250;
+constexpr uint32 WarmupFrames = 6;
+constexpr uint32 RunFrames = 24;
+constexpr float InputLevel = 0.4f;
+constexpr float DirectGain = 0.5f;
+constexpr float LevelTolerance = 1.0e-3f;
+
+bool Near(float actual, float expected) noexcept {
+    return math::Abs(actual - expected) <= LevelTolerance;
+}
+
+bool Contains(StringView text, StringView needle) noexcept {
+    return text.Find(needle, StringComparison::CaseSensitive) != IndexNone;
+}
+
+// Null 권한·호스트·registry다(엔진보다 먼저 만들고 늦게 놓는다). 권한은 기본 Granted다.
+struct CaptureRig {
+    // 엔진보다 오래 사는 stream의 allocator다(Deinitialize 시험 — stream은 엔진 allocator로
+    // 만든다).
+    SystemAllocator allocator;
+    audio::NullAudioCapturePermission permission;
+    audio::NullAudioCaptureHost host{permission};
+    audio::AudioCaptureBackendRegistry registry;
+    float level[PushPerFrame];
+
+    CaptureRig() noexcept {
+        permission.SetState(audio::AudioCapturePermission::Granted);
+        host.Register(registry);
+        for (float& sample : level) {
+            sample = InputLevel;
+        }
+    }
+
+    AudioEngineHostOptions Options() const noexcept {
+        AudioEngineHostOptions options = DeterministicOptions(true);
+        options.captureRegistry = &registry;
+        return options;
+    }
+};
+
+audio::AudioCaptureRequest MonoRequest() noexcept {
+    audio::AudioCaptureRequest request;
+    request.sampleRate = CaptureRate;
+    request.channels = 1;
+    request.callbackFrames = 160;
+    return request;
+}
+
+audio::AudioCaptureOptions SmallJitter() noexcept {
+    audio::AudioCaptureOptions options;
+    options.jitterFrames = CaptureJitter;
+    return options;
+}
+
+SoundSourceRef CaptureSound(Allocator& allocator,
+                            const SharedPtr<audio::AudioCaptureStream>& stream) noexcept {
+    auto factory = MakeCaptureFactory(stream, allocator);
+    if (!factory) {
+        return SoundSourceRef{};
+    }
+
+    SoundPlayable playable;
+    playable.generator = factory.Value();
+    auto sound = SoundSourceRef::TryCreate(allocator, playable);
+    return sound ? sound.Value() : SoundSourceRef{};
+}
+
+// 프레임마다 capture를 넣고 돌린다. 마지막 프레임의 왼쪽 최대를 돌려준다.
+float RunPushing(AudioEngine& fixture, CaptureRig& rig, uint32 frames) noexcept {
+    Array<float> chunk(fixture.allocator);
+    if (!chunk.TryResize(static_cast<usize>(PumpFrames) * 2)) {
+        return -1.0f;
+    }
+
+    float peak = 0.0f;
+    for (uint32 frame = 0; frame < frames; ++frame) {
+        if (!rig.host.LastBackend()->Push(rig.level, PushPerFrame)) {
+            return -1.0f;
+        }
+
+        peak = CapturePeak(fixture, chunk).left;
+    }
+
+    return peak;
+}
+
+} // namespace
+
+// 마이크 PCM이 rate 변환을 거쳐 출력에 나온다(진폭 = 입력 × Direct). 재생 중에는 stream의 소비자
+// 자리가 차 있다.
+TEST(EngineAudio_CapturePlayback) {
+    CaptureRig rig;
+    AudioEngine fixture(rig.Options());
+    REQUIRE(fixture.initialized);
+    auto stream = fixture.audio->OpenCapture(MonoRequest(), SmallJitter());
+    REQUIRE(stream);
+    CHECK(fixture.audio->Stats().captureStreams == 1);
+    const SoundSourceRef sound = CaptureSound(fixture.allocator, stream.Value());
+    REQUIRE(sound.IsValid());
+    REQUIRE(fixture.audio->Play2D(sound));
+    (void)RunPushing(fixture, rig, WarmupFrames);
+    CHECK(stream.Value()->CreateGenerator(fixture.allocator).Error() == ErrorCode::Busy);
+    const uint64 underruns = stream.Value()->Stats().underrunFrames;
+    const float peak = RunPushing(fixture, rig, RunFrames);
+    CHECK(Near(peak, InputLevel * DirectGain));
+    CHECK(stream.Value()->Stats().underrunFrames == underruns);
+    CHECK(stream.Value()->Stats().driftDiscardFrames > 0);
+}
+
+// 고정 rate: pitch 2를 요청해도 1배속으로 소비한다(2배속이면 프레임마다 넣는 양보다 많이 먹어
+// 모자람이 생긴다).
+TEST(EngineAudio_CaptureIgnoresPitch) {
+    CaptureRig rig;
+    AudioEngine fixture(rig.Options());
+    REQUIRE(fixture.initialized);
+    auto stream = fixture.audio->OpenCapture(MonoRequest(), SmallJitter());
+    REQUIRE(stream);
+    const SoundSourceRef sound = CaptureSound(fixture.allocator, stream.Value());
+    REQUIRE(sound.IsValid());
+    PlayOptions options;
+    options.pitch = 2.0f;
+    REQUIRE(fixture.audio->Play2D(sound, Move(options)));
+    (void)RunPushing(fixture, rig, WarmupFrames);
+    const uint64 underruns = stream.Value()->Stats().underrunFrames;
+    const float peak = RunPushing(fixture, rig, RunFrames);
+    CHECK(Near(peak, InputLevel * DirectGain));
+    CHECK(stream.Value()->Stats().underrunFrames == underruns);
+}
+
+// backend가 없으면(전용 서버·backend 모듈 없음) 열기·요청이 Unsupported다.
+TEST(EngineAudio_CaptureWithoutBackend) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    CHECK(fixture.audio->OpenCapture(MonoRequest(), SmallJitter()).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(fixture.audio->RequestMicrophonePermission().Error() == ErrorCode::Unsupported);
+    CHECK(fixture.audio->MicrophonePermission() == audio::AudioCapturePermission::NotDetermined);
+    StringBuilder<> text(fixture.allocator);
+    REQUIRE(fixture.audio->DescribeCaptures(text));
+    CHECK(Contains(text.View(), "capture backend=none"));
+}
+
+// 권한: 미정이면 NotReady, 요청 → Pending → 허용 뒤 열린다. 열린 수는 MaxCaptureStreams까지이고,
+// 놓은 stream 자리는 다음 열기가 비운다.
+TEST(EngineAudio_CapturePermissionAndLimit) {
+    CaptureRig rig;
+    rig.permission.SetState(audio::AudioCapturePermission::NotDetermined);
+    AudioEngine fixture(rig.Options());
+    REQUIRE(fixture.initialized);
+    CHECK(fixture.audio->OpenCapture(MonoRequest(), SmallJitter()).Error() == ErrorCode::NotReady);
+    REQUIRE(fixture.audio->RequestMicrophonePermission());
+    CHECK(fixture.audio->MicrophonePermission() == audio::AudioCapturePermission::Pending);
+    rig.permission.Resolve(true);
+    CHECK(fixture.audio->MicrophonePermission() == audio::AudioCapturePermission::Granted);
+
+    SharedPtr<audio::AudioCaptureStream> streams[MaxCaptureStreams];
+    for (SharedPtr<audio::AudioCaptureStream>& stream : streams) {
+        auto opened = fixture.audio->OpenCapture(MonoRequest(), SmallJitter());
+        REQUIRE(opened);
+        stream = Move(opened.Value());
+    }
+
+    CHECK(fixture.audio->Stats().captureStreams == MaxCaptureStreams);
+    CHECK(fixture.audio->OpenCapture(MonoRequest(), SmallJitter()).Error() ==
+          ErrorCode::CapacityExceeded);
+    StringBuilder<> text(fixture.allocator);
+    REQUIRE(fixture.audio->DescribeCaptures(text));
+    CHECK(Contains(text.View(), "permission=Granted streams=8"));
+    CHECK(Contains(text.View(), "[7] Null state=Running 1ch 16000Hz"));
+
+    streams[3] = SharedPtr<audio::AudioCaptureStream>();
+    CHECK(fixture.audio->Stats().captureStreams == MaxCaptureStreams - 1);
+    auto reopened = fixture.audio->OpenCapture(MonoRequest(), SmallJitter());
+    CHECK(static_cast<bool>(reopened));
+
+    rig.permission.SetState(audio::AudioCapturePermission::Denied);
+    streams[4].Reset();
+    CHECK(fixture.audio->OpenCapture(MonoRequest(), SmallJitter()).Error() ==
+          ErrorCode::PermissionDenied);
+}
+
+// 장치가 사라지면 엔진 프레임의 Update가 Lost로 바꾼다. Deinitialize는 게임이 쥔 stream을 닫는다.
+TEST(EngineAudio_CaptureLostAndShutdown) {
+    CaptureRig rig;
+    SharedPtr<audio::AudioCaptureStream> kept;
+    {
+        AudioEngine fixture(rig.Options(), nullptr, &rig.allocator);
+        REQUIRE(fixture.initialized);
+        auto lost = fixture.audio->OpenCapture(MonoRequest(), SmallJitter());
+        REQUIRE(lost);
+        rig.host.LastBackend()->SignalLost();
+        REQUIRE(fixture.Frame());
+        CHECK(lost.Value()->State() == audio::AudioCaptureState::Lost);
+
+        auto opened = fixture.audio->OpenCapture(MonoRequest(), SmallJitter());
+        REQUIRE(opened);
+        kept = Move(opened.Value());
+        CHECK(kept->State() == audio::AudioCaptureState::Running);
+    }
+
+    CHECK(kept->State() == audio::AudioCaptureState::Closed);
+}
+
+} // namespace audio_capture_engine_tests_file

@@ -135,13 +135,26 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
         return Result<ObjectHandle>::Failure(error);
     };
 
-    auto attached = With<Actor>(handle, [this, level, entityGuid](Actor& actor) noexcept {
+    // 클래스 Tick 기본값(EI3b1d)은 공개 직후, 호출자와 hook 앞에 쓴다 — 지연 Spawn 중 호출자 변경과
+    // OnAwake가 이긴다.
+    auto attached = With<Actor>(handle, [this, level, entityGuid, handle](Actor& actor) noexcept {
         actor.world_ = this;
         actor.level_ = level;
         actor.entityGuid_ = entityGuid;
+        ApplyExternalTickDefaults(actor, handle, actor.tickSettings_);
     });
     if (!attached) {
         return rollback(attached.Error());
+    }
+
+    for (usize index = 0; index < subobjectCount; ++index) {
+        const ObjectHandle part = subobjects[index];
+        auto defaulted = With<Component>(part, [this, part](Component& component) noexcept {
+            ApplyExternalTickDefaults(component, part, component.tickSettings_);
+        });
+        if (!defaulted) {
+            return rollback(defaulted.Error());
+        }
     }
 
     auto slot = actors_.TryEmplace(allocator_);

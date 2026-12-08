@@ -489,7 +489,7 @@ Result<SharedPtr<Element>> HeaderRow::MakeColumnMenu() noexcept {
     // 열마다 보이기 체크(숨길 수 없는 열은 쓸 수 없음).
     MenuBuilder menu(context.Value(), columnMenu_.Get());
     menu.AddEntry(
-        AreAllColumnsVisible() ? SelectNoColumnsLabel : SelectAllColumnsLabel,
+        Text::FromValue(AreAllColumnsVisible() ? SelectNoColumnsLabel : SelectAllColumnsLabel),
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept { ToggleAllColumns(); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([this]() noexcept { return HasHideableColumn(); }),
@@ -498,19 +498,20 @@ Result<SharedPtr<Element>> HeaderRow::MakeColumnMenu() noexcept {
          .check = MenuCheckKind::Check});
     for (usize i = 0; i < columns_.Size(); ++i) {
         const Column& column = columns_[i];
-        menu.AddEntry(column.label.IsEmpty() ? column.id.View() : column.label.View(),
-                      {.execute = Delegate<void()>::CreateLambda([this, i]() noexcept {
-                           if (auto set = SetColumnVisible(i, !IsColumnVisible(i)); !set) {
-                               Log::Warning(LogHeaderRow,
-                                            "Column {Column} visibility could not change: {Error}",
-                                            i, ErrorCodeName(set.Error()));
-                           }
-                       }),
-                       .canExecute = Delegate<bool()>::CreateLambda(
-                           [this, i]() noexcept { return IsColumnHideable(i); }),
-                       .isChecked = Delegate<bool()>::CreateLambda(
-                           [this, i]() noexcept { return IsColumnVisible(i); }),
-                       .check = MenuCheckKind::Check});
+        menu.AddEntry(
+            Text::FromValue(column.label.IsEmpty() ? column.id.View() : column.label.View()),
+            {.execute = Delegate<void()>::CreateLambda([this, i]() noexcept {
+                 if (auto set = SetColumnVisible(i, !IsColumnVisible(i)); !set) {
+                     Log::Warning(LogHeaderRow,
+                                  "Column {Column} visibility could not change: {Error}", i,
+                                  ErrorCodeName(set.Error()));
+                 }
+             }),
+             .canExecute = Delegate<bool()>::CreateLambda(
+                 [this, i]() noexcept { return IsColumnHideable(i); }),
+             .isChecked = Delegate<bool()>::CreateLambda(
+                 [this, i]() noexcept { return IsColumnVisible(i); }),
+             .check = MenuCheckKind::Check});
     }
 
     auto panel = menu.MakePanel();

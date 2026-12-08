@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Audio/AudioCaptureStream.h>
 #include <Audio/AudioDecoder.h>
 #include <Audio/AudioOutputDevice.h>
 #include <Audio/AudioStreamService.h>
@@ -96,7 +97,12 @@ struct AudioEngineStats {
     uint64 mergedParameters = 0;
     // 지금 살아 있는 재생 handle 수.
     uint32 livePlaybacks = 0;
+    // 엔진이 연 마이크 입력 중 아직 열린(Closed가 아닌) 수(3.57.45.6절).
+    uint32 captureStreams = 0;
 };
+
+// 엔진이 지키는 마이크 입력 stream 상한이다(3.57.45.6절).
+inline constexpr uint32 MaxCaptureStreams = 8;
 
 class ROCKS_ENGINEAUDIO_API AudioEngineSubsystem final : public EngineSubsystem {
 public:
@@ -371,6 +377,25 @@ public:
 
     Result<void> StopOutputCapture() noexcept;
     bool IsOutputCaptureActive() const noexcept;
+
+    // 마이크 입력(3.57.45.6절 — UE AudioCapture). 게임 스레드 전용이다.
+    // - MicrophonePermission: 지금 권한 상태다(backend가 없으면 Denied가 아니라 NotDetermined —
+    //   열기가 Unsupported로 알린다).
+    // - RequestMicrophonePermission: 권한 창을 요청한다(답은 뒤에 MicrophonePermission으로 본다).
+    //   오류: backend 없음 Unsupported, 플랫폼 오류 그대로(Android 액티비티가 resumed가 아님
+    //   NotReady).
+    // - OpenCapture: 입력을 열어 stream을 돌려준다(재생은 MakeCaptureFactory, 직접 읽기는
+    //   AcquireReader). 엔진이 묶음마다 Update하고 Deinitialize에서 Shutdown한다(그 뒤 게임이 쥔
+    //   stream은 Closed). 오류: backend 없음(전용 서버·backend 모듈 없음) Unsupported·Warning,
+    //   열린 수 MaxCaptureStreams CapacityExceeded, 그 밖 AudioCaptureStream::TryOpen과 같다(권한
+    //   미정 NotReady, 거부 PermissionDenied 등).
+    // - DescribeCaptures: stream마다 backend·형식·상태·계수와 권한(콘솔 audio.inputs).
+    audio::AudioCapturePermission MicrophonePermission() const noexcept;
+    Result<void> RequestMicrophonePermission() noexcept;
+    Result<SharedPtr<audio::AudioCaptureStream>>
+    OpenCapture(const audio::AudioCaptureRequest& request,
+                const audio::AudioCaptureOptions& options) noexcept;
+    Result<void> DescribeCaptures(StringBuilderBase& out) const noexcept;
 
     // 장치 교체(3.50.8절 AU9b): device(비면 기본 장치)로 출력 장치를 바꾼다(UE
     // SwapAudioOutputDevice). 믹서·재생은 그대로이고 교체는 장치 작업 스레드가 한다(이 프레임은
@@ -936,6 +961,9 @@ private:
     void CollectDiagnostics(const ControlBatch& batch) noexcept;
     // 장치 교체 계기를 보고 교체를 시작하거나 끝난 교체를 거둔다(OnFrameBegin — 3.50.8절).
     void UpdateDeviceSwap(Engine& engine) noexcept;
+    // 마이크 입력: 묶음마다 stream Update(장치 사라짐), 종료 때 Shutdown(3.57.45.6절).
+    void UpdateCaptures() noexcept;
+    void ShutdownCaptures() noexcept;
     // 장치가 멈춰 끝나지 않을 캡처를 버리고 Warning을 남긴다(Drain).
     void DiscardOutputCapture() noexcept;
     // 완료한 캡처에서 파일로 쓸 표본이다(쓴 수를 버퍼·frame 경계로 자른다).
@@ -980,6 +1008,9 @@ private:
     BoundedSpscQueue<ControlBatch*> returned_;
     uint64 batchSerial_ = 1;
     AudioControlStats lastControlStats_;
+    // 마이크 입력 registry(호스트 옵션 또는 HostServices — 없으면 null)와 엔진이 연 stream이다.
+    const audio::AudioCaptureBackendRegistry* captureRegistry_ = nullptr;
+    Array<WeakPtr<audio::AudioCaptureStream>> captures_;
     // 앞 프레임의 렌더 시간 스냅숏이다(trace 구간 최대 — 3.50.10절).
     audio::AudioTimingHistogram lastRenderTiming_;
     bool foreground_ = true;
