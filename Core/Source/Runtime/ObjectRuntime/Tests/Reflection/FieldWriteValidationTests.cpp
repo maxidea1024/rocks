@@ -85,14 +85,7 @@ TEST(FieldWriteValidation_ReferenceRules) {
     value.kind = ValueKind::ObjectReference;
     CHECK(detail::ValidateFieldWrite(binding, target, value));
 
-    // 원본·대상 기대 타입의 native가 다르면 TypeMismatch다(별칭은 같은 native).
-    static uint8 sourceKey = 0;
-    static uint8 otherKey = 0;
-    target.sourceExpectedNative = &sourceKey;
-    target.targetExpectedNative = &otherKey;
-    CHECK(detail::ValidateFieldWrite(binding, target, value).Error() == ErrorCode::TypeMismatch);
-    target.targetExpectedNative = &sourceKey;
-    CHECK(detail::ValidateFieldWrite(binding, target, value));
+    // 원본·대상 기대 타입(lease)의 사전 거부와 값마다의 판정은 InterfaceReferenceTests가 본다.
 
     // non-null 참조인데 대상 lease가 없으면 TypeMismatch다.
     value.reference = ObjectHandle{1, 1, 1};

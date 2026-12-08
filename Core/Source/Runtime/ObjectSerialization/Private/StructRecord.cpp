@@ -130,12 +130,12 @@ protected:
         }
 
         if (expectation.schemaType != Guid{}) {
-            auto expected = registry_.AcquireRegisteredType(access_, expectation.schemaType);
+            auto expected = registry_.AcquireReferenceTargetType(access_, expectation.schemaType);
             if (!expected) {
                 return Result<void>::Failure(expected.Error());
             }
 
-            if (!actual.Value().IsNativeA(expected.Value().Ops().nativeType)) {
+            if (!actual.Value().SatisfiesReference(expected.Value())) {
                 return Result<void>::Failure(ErrorCode::TypeMismatch);
             }
         }

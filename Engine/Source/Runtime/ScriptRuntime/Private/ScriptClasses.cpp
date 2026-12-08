@@ -156,6 +156,17 @@ constexpr const char* UnregisteredSparksStruct =
     "the Sparks struct is not registered (its manifest ids are pending, it holds a pending struct "
     "or enum, or its declaring module is not registered yet - register modules in import order)";
 
+// interface를 대상으로 하는 Soft 필드·원소·키의 거부 사유다(12절 EI2f10 f10-D5 — 소프트 참조는
+// 에셋 객체 경로다, UE에도 interface 소프트 참조가 없다).
+constexpr const char* SoftInterfaceTarget =
+    "a Soft reference cannot target an interface (soft references name asset objects)";
+
+// target이 등록된 엔진 interface인지다(EI2f10 — interface 대상 weak 참조는 받고 Soft는 거부한다).
+bool IsInterfaceTarget(TypeRegistry& types, TypeId target) noexcept {
+    return target != TypeId{} &&
+           static_cast<bool>(types.AcquireValueType(target, TypeKind::Interface));
+}
+
 // 등록하지 않은 이 모듈 Sparks struct와 그 사유·오류다(12절 EI2f8e3d — 발급 대기, 아직 엔진 대응이
 // 없는 멤버 형식, 그런 struct·enum을 담은 멤버). 그 struct를 쓰는 필드·원소·Map 값·멤버가 이
 // 사유와 오류로 거부된다(VM 안에서만 쓰는 struct는 모듈 등록을 막지 않는다).
@@ -3041,6 +3052,10 @@ struct ScriptClassOps {
                                   "entry is still pending)");
                 }
 
+                if (IsInterfaceTarget(types, target)) {
+                    return Refuse(ErrorCode::Unsupported, SoftInterfaceTarget);
+                }
+
                 if (target != self && !host.IsScriptClass(target) && !types.Acquire(target)) {
                     return Refuse(ErrorCode::NotFound,
                                   "a set element's or map key's target type is not registered");
@@ -3136,12 +3151,14 @@ struct ScriptClassOps {
                 return Refuse(ErrorCode::InvalidArgument,
                               "a container element has no target TypeId (the manifest entry is "
                               "still pending)");
-            } else if (types.AcquireValueType(target, TypeKind::Interface)) {
-                // 단일 객체 필드와 같다 — 엔진 참조 쓰기·로드가 interface 기대 타입을 아직
-                // 대조하지 못한다(EI2f10).
-                return Refuse(ErrorCode::Unsupported,
-                              "interface-typed container elements arrive in EI2f10 (engine "
-                              "reference checks for interface targets)");
+            } else if (IsInterfaceTarget(types, target)) {
+                // interface 대상 원소·멤버는 weak 참조다(12절 EI2f10 — Core 참조 검사가 구현 표로
+                // 본다), Soft는 받지 않는다.
+                if (inner.StartsWith("Soft<")) {
+                    return Refuse(ErrorCode::Unsupported, SoftInterfaceTarget);
+                }
+
+                out = ValueType{ValueKind::WeakObjectReference, target};
             } else if (target != self && !host.IsScriptClass(target) && !types.Acquire(target)) {
                 return Refuse(ErrorCode::NotFound,
                               "a container element's target type is not registered");
@@ -4597,17 +4614,10 @@ struct ScriptClassOps {
                 // 자기 자신·이 runtime의 Sparks 클래스는 등록 전이어도 받는다(자기 참조·같은 모듈
                 // 뒤 클래스·상호 참조 — weak 대상은 등록을 요구하지 않는다), 엔진 타입은 등록돼
                 // 있어야 한다.
+                // 대상이 엔진 interface여도 같다(12절 EI2f10 — Core 참조 검사가 구현 표로 본다).
                 const TypeId target = GuidOf(field.targetId);
-                if (types.AcquireValueType(target, TypeKind::Interface)) {
-                    // 엔진 참조 쓰기·로드는 기대 타입을 클래스(native 키)로만 대조한다 — interface
-                    // 대상은 엔진 경로가 쓸 수 없어 반쪽 동작이 된다(EI2f).
-                    return refuse(ErrorCode::Unsupported,
-                                  "interface-typed object fields arrive in EI2f (engine reference "
-                                  "checks for interface targets)");
-                }
-
                 if (target != record.id && !runtime.host_.IsScriptClass(target) &&
-                    !types.Acquire(target)) {
+                    !IsInterfaceTarget(types, target) && !types.Acquire(target)) {
                     return refuse(ErrorCode::NotFound,
                                   "an object field's target type is not registered");
                 }
@@ -4627,6 +4637,10 @@ struct ScriptClassOps {
                     return refuse(ErrorCode::InvalidArgument,
                                   "a Soft field has no target TypeId (the manifest entry is "
                                   "still pending)");
+                }
+
+                if (IsInterfaceTarget(types, target)) {
+                    return refuse(ErrorCode::Unsupported, SoftInterfaceTarget);
                 }
 
                 if (target != record.id && !runtime.host_.IsScriptClass(target) &&

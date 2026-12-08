@@ -902,6 +902,9 @@ public:
     // 참조 필드의 선언 타입을 이 저장소의 등록 타입에서 조회한다. 객체를 생성하거나 pin하지 않는다.
     // owner/context/종료/재진입 규약은 AcquireType과 같고 미등록 ID는 NotFound다.
     Result<TypeLease> AcquireRegisteredType(const ObjectAccessContext&, TypeId) noexcept;
+    // 참조 필드의 기대 타입(클래스 또는 interface — TypeRegistry::AcquireReferenceTarget)을 연다.
+    // 규약은 AcquireRegisteredType과 같고 클래스·interface가 아닌 레코드는 TypeMismatch다.
+    Result<TypeLease> AcquireReferenceTargetType(const ObjectAccessContext&, TypeId) noexcept;
     // 소유 스레드 full STW 수집. Borrow/생성 트랜잭션/재진입 중에는 Busy다.
     // 작업 큐 할당이나 Trace 간선 검증 실패 시 부분 표식으로 sweep하지 않는다.
     // scheduler를 주면 표식을 병렬로 한다(StepCollection의 scheduler 규칙과 같다 — 소유 스레드도

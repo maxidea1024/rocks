@@ -1265,7 +1265,9 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
             }
 
             auto lease = registry_->AcquireType(access_, FromVm(handle));
-            if (!lease || !lease.Value().IsA(member.value.type)) {
+            // interface 대상은 구현 표다(12절 EI2f10 f10-D6).
+            if (!lease || (!lease.Value().IsA(member.value.type) &&
+                           !lease.Value().Implements(member.value.type))) {
                 Log::Error(LogScriptHostStruct,
                            "Script struct member {Field} references an object that is not of the "
                            "member's class",
