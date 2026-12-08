@@ -2,6 +2,7 @@
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/EditorPackageCloseGuard.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/FilePackageBulkStore.h>
@@ -561,6 +562,22 @@ public:
     // 참조는 Discard된 객체를 가리킨다(Resolve는 Destroyed) — 같은 before로 다시 부르면 남은 것을
     // 닫는다). 닫을 것이 없으면 성공이다.
     Result<void> CloseOpened(Span<const AssetId> before) noexcept;
+
+    // 공개 닫기(Close·CloseOpened)가 닫기 전에 묻고 닫은 뒤 알릴 guard를 건다(null이면 뗀다 —
+    // Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.5절, AssetEditing이 건다). guard가 실패를
+    // 돌려주면 그 닫기는 아무것도 닫지 않고 그 오류다(진단 None). 한 호출 안에서 연 패키지의
+    // 되돌리기 닫기는 묻지 않는다. 하나만 건다(덮어쓴다 — 거는 쪽이 지금 값을 확인한다).
+    //
+    // 사용 예:
+    //   if (set.CloseGuard() != nullptr) { return Result<void>::Failure(ErrorCode::Busy); }
+    //   set.SetCloseGuard(&editing);
+    void SetCloseGuard(EditorPackageCloseGuard* guard) noexcept {
+        closeGuard_ = guard;
+    }
+
+    EditorPackageCloseGuard* CloseGuard() const noexcept {
+        return closeGuard_;
+    }
     // 사용 예(서비스 — 일 전에 열린 id를 적어 두고 실패하면 그 뒤에 연 것을 닫는다):
     //   Array<AssetId> before(allocator);   // set.At(i).id를 차례로
     //   if (!done) { (void)set.CloseOpened(before.View()); }
@@ -611,6 +628,9 @@ private:
     // 열린 저장된 패키지의 캐시 핸들 경로(Content/fileName — 저장하지 않은 새 패키지는 빈
     // 문자열)다.
     Result<void> OpenCachePath(const EditorPackageInfo& info, String& out) const noexcept;
+    // before에 없는 열린 패키지를 모두 닫는다(CloseOpened 본문). guarded면 닫기 guard에 묻고
+    // 알린다(공개 경로) — 한 호출 안의 되돌리기 닫기는 묻지 않는다.
+    Result<void> CloseNotIn(Span<const AssetId> before, bool guarded) noexcept;
     // 열린 패키지 at을 Discard하고 캐시 핸들(cachePath — 비면 없음)을 닫고 표에서 뺀다.
     Result<void> DiscardOpen(usize at, StringView cachePath) noexcept;
     // before(id 순)에 없는 열린 패키지마다 원본 재구성 hook을 까닭 Open으로 부른다(A5j2c — Open의
@@ -667,6 +687,8 @@ private:
     Array<ReferenceEdgeDelta> pendingEdges_;
     // Create가 초기화를 부르는 동안이다(그 안의 Create·Save는 Busy).
     bool creating_ = false;
+    // 공개 닫기의 guard다(SetCloseGuard — 없으면 null).
+    EditorPackageCloseGuard* closeGuard_ = nullptr;
 };
 
 // `/Engine` 쓰기 구간이다(EditorPackageSet::BeginEngineWrite·EndEngineWrite 짝 — 4.7절 5). Begin이
