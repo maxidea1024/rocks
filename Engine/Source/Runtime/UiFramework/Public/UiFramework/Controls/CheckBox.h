@@ -16,6 +16,9 @@ namespace rocks::ui {
 //   auto check = SharedPtr<CheckBox>::TryMake(allocator, allocator);
 //   check.Value()->TryAddChild(label);                 // 상자 오른쪽 레이블
 //   check.Value()->SetOnChanged(Delegate<void(CheckState)>::CreateLambda(...));
+// SetThemeCheckBoxStyle 대체 스타일을 내주는 함수다(ButtonStyleSource와 같은 규칙).
+using CheckBoxStyleSource = const CheckBoxStyle& (*)() noexcept;
+
 class ROCKS_UIFRAMEWORK_API CheckBox : public Button {
     ROCKS_UI_ELEMENT(CheckBox, Button)
 
@@ -27,6 +30,13 @@ public:
     // 상자 크기·여백이 음수·비유한이거나 색이 잘못되면 InvalidArgument다. 명시 스타일이다 —
     // 부르지 않으면 활성 앱 스타일의 "Checkbox"(없으면 DefaultCheckBoxStyle)다(20.11절).
     Result<void> SetCheckBoxStyle(const CheckBoxStyle& style) noexcept;
+    // 활성 앱 스타일의 name 체크 상자 항목을 따르게 한다(Button::SetThemeStyle과 같은 규칙 —
+    // Docs/Design/UiToolkit 42.7절 UWS3c2, 예: SetThemeCheckBoxStyle(TransparentCheckBoxStyleName,
+    // DefaultTransparentCheckBoxStyle)). 붙지 않았거나 활성 집합에 없으면 fallback()이다. name은
+    // 복사한다. SetCheckBoxStyle을 부르면 이름을 지운다.
+    // 오류: name이 비거나 fallback이 null이거나 찾은 값이 그릴 수 없으면 InvalidArgument, 이름 복사
+    // 실패는 그 오류 — 실패하면 아무것도 바뀌지 않는다.
+    Result<void> SetThemeCheckBoxStyle(StringView name, CheckBoxStyleSource fallback) noexcept;
     const CheckBoxStyle& GetCheckBoxStyle() const noexcept;
     ColorRef GetForegroundColor() const noexcept override;
 
@@ -60,6 +70,10 @@ private:
 
     CheckBoxStyle checkStyle_ = DefaultCheckBoxStyle();
     bool checkStyleExplicit_ = false;
+    // SetThemeCheckBoxStyle 이름(복사본)과 대체 스타일이다(대체가 null이면 "Checkbox"·명시 규칙).
+    Allocator& checkThemeAllocator_;
+    String checkThemeName_;
+    CheckBoxStyleSource checkThemeFallback_ = nullptr;
     // 묶음 getter 값을 거른다(잘못된 값은 Indeterminate, 처음 한 번 Error 로그).
     CheckState EvaluateBoundState() noexcept;
 

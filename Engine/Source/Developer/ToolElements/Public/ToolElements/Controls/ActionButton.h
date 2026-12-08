@@ -57,6 +57,9 @@ public:
 
 protected:
     void OnActivated() noexcept override;
+    // Simple 콤보·글자 없는 Simple의 테마 단추 스타일과 내림 화살표를 다시 고른다(Docs/Design/
+    // UiToolkit 42.7절 UWS3c2).
+    void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
     // 글자 유무·아이콘·콤보에 맞춰 버튼 스타일·여백·간격을 고른다(UE MakeButtonContent는 여백을
@@ -68,6 +71,8 @@ private:
     SharedPtr<Frame> icon_;
     SharedPtr<TextLabel> label_;
     SharedPtr<Element> gap_;
+    // 콤보 내림 화살표다(없을 수 있다 — 활성 "ComboButton" 화살표 brush).
+    SharedPtr<Frame> arrow_;
     Vec4 padding_{};
     Delegate<void()> onClicked_;
     ActionButtonKind kind_ = ActionButtonKind::Default;

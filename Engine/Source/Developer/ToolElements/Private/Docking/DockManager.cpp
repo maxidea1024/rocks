@@ -131,7 +131,8 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
 
     // 패널이 자기 영역 밖에 그리더라도 이웃 탭의 헤더나 입력 영역을 덮지 않게 한다. 머리는 UE
     // SDockTab처럼 탭 여백·상태별 brush·전경색을 맡는 DockTabHeader로 감싼다(스스로 자른다).
-    auto header = SharedPtr<DockTabHeader>::TryMake(allocator_, allocator_, DefaultDockTabStyle());
+    // 머리는 관리자의 탭 스타일(활성 "Docking.Tab" — ApplyStyles가 고친다)을 가리킨다.
+    auto header = SharedPtr<DockTabHeader>::TryMake(allocator_, allocator_, tabStyle_);
     auto body = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto title = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     if (!header) {
