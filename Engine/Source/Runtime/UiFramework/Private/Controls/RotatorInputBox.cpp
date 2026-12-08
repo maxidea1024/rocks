@@ -5,7 +5,10 @@ namespace rocks::ui {
 namespace {
 
 // 성분 이름이다(UE AxisDisplayInfo::GetRotationAxisNameShort — 툴팁 접두 "Roll: 값").
-constexpr StringView RotatorComponentNames[RotatorComponentCount] = {"Roll", "Pitch", "Yaw"};
+constexpr TextLiteral RotatorComponentNames[RotatorComponentCount] = {
+    Loc("UiFramework.RotatorInputBox.Roll", "Roll"),
+    Loc("UiFramework.RotatorInputBox.Pitch", "Pitch"),
+    Loc("UiFramework.RotatorInputBox.Yaw", "Yaw")};
 
 // 각도 단위다(저장·표시 모두 도).
 NumericUnitOptions DegreeUnits(bool display) noexcept {

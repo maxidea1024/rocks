@@ -41,11 +41,11 @@ Transform3f ExtractRootMotion(const ClipBinding& binding, const ClipPlayback& pl
 
 ## 6.3 누적 `RootMotionAccumulator`
 
-UE `FRootMotionMovementParams`의 `Set`·`Accumulate`·`GetRootMotionTransform`이다(가중 누적 `AccumulateWithBlend`·`MakeUpToFullWeight`는 섞기와 함께 AR4).
+UE `FRootMotionMovementParams`의 `Set`·`Accumulate`·`GetRootMotionTransform`이다. 가중 누적(`AccumulateWithBlend`·`MakeUpToFullWeight`)·부분 꺼내기(`Consume`)·이동 배율은 7.8절(AR4d)이다.
 
 - 상태: `HasRootMotion()`, `Transform()`(없으면 항등).
 - `Accumulate(t)`: 처음이면 t, 아니면 `MultiplyDiscardShear(t, 누적)`(UE `InTransform * RootMotionTransform` — 새 조각을 먼저, 이전 누적을 나중에). 매번 scale을 1로 둔다(UE `RootMotionScale` = (1, 1, 1)).
-- `Reset()`.
+- `Reset()`: 조각 없음·가중 0·변환 항등으로 되돌린다(UE `Clear()`는 변환을 지우지 않는다 — Rocks는 지운 뒤 읽어도 항등이다).
 
 ## 6.4 시험
 

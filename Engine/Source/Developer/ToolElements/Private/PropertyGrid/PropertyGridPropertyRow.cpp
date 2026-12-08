@@ -29,8 +29,6 @@ constexpr usize NameSlot = 0;
 constexpr usize ValueSlot = 1;
 // 배열 머리 버튼 아이콘·원소 메뉴 화살표 크기다(UE PropertyWindow 버튼 12).
 constexpr Vec2 RowIconSize{12, 12};
-// 원소 메뉴 여백이다(UE SimpleComboButton 여백 2).
-constexpr float ElementMenuPadding = 2.0f;
 // 비활성 이름·값의 흐림이다(UE 비활성 전경 — 편집 조건 끔·enabled 거짓).
 constexpr float DisabledOpacity = 0.45f;
 
@@ -167,7 +165,7 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
         name_ = word.Value();
         auto built = stack.Value()->TryAddSlot(word.Value(), {.alignment = StackAlignment::Center});
         if (built) {
-            built = stack.Value()->TryAddSlot(open.Value(), {.before = PropertyGridIndexGap,
+            built = stack.Value()->TryAddSlot(open.Value(), {.before = grid.Spacing().indexGap,
                                                              .alignment = StackAlignment::Center});
         }
 
@@ -389,16 +387,16 @@ PropertyGridPropertyRow::MakeValue(PropertyGrid& grid, const PropertyGridItem& i
     auto built = stack.Value()->TryAddSlot(content, slot);
     if (built && item.kind == PropertyGridItemKind::ArrayElement) {
         auto menu = MakeElementMenu(grid);
-        built = menu
-                    ? stack.Value()->TryAddSlot(menu.Value(), {.before = ElementMenuPadding,
-                                                               .alignment = StackAlignment::Center})
-                    : Result<void>::Failure(menu.Error());
+        built =
+            menu ? stack.Value()->TryAddSlot(menu.Value(), {.before = grid.Spacing().elementMenuGap,
+                                                            .alignment = StackAlignment::Center})
+                 : Result<void>::Failure(menu.Error());
     }
 
     if (built) {
         built = padded.Value()->Construct({.content = stack.Value(),
                                            .brush = TransparentBrush(),
-                                           .padding = PropertyGridValuePadding});
+                                           .padding = grid.Spacing().valuePadding});
     }
 
     // 값 칸은 자기 칸 밖에 그리지 않는다(UE 값 칸 Clipping OnDemand — 584행).
@@ -496,7 +494,7 @@ Result<void> PropertyGridPropertyRow::AddLead(PropertyGrid& grid, const Property
 
     if (built) {
         built = target.TryAddSlot(arrow_, {.minSize = PropertyGridExpanderWidth,
-                                           .before = PropertyGridExpanderPadding,
+                                           .before = grid.Spacing().expanderPadding,
                                            .alignment = StackAlignment::Center});
     }
 
@@ -517,7 +515,7 @@ Result<void> PropertyGridPropertyRow::AddLead(PropertyGrid& grid, const Property
             // 섞임에서 누르면 켜짐이다(CheckBox가 미정 → Checked로 바꾼다 — 35.12절).
             source->OnEditConditionChanged(key, state == CheckState::Checked);
         }));
-    return target.TryAddSlot(editCondition_, {.before = PropertyGridExpanderPadding,
+    return target.TryAddSlot(editCondition_, {.before = grid.Spacing().expanderPadding,
                                               .alignment = StackAlignment::Center});
 }
 
@@ -557,7 +555,7 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
         auto built = AddLead(grid, data, item, *stack_);
         if (built) {
             built = stack_->TryAddSlot(value_, {.rule = StackSizeRule::Fill,
-                                                .before = PropertyGridNamePadding,
+                                                .before = grid.Spacing().namePadding,
                                                 .alignment = StackAlignment::Center});
         }
 
@@ -599,13 +597,14 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
         built = nameCell.TryAddSlot(
             name.Value(), {.rule = extended ? StackSizeRule::FillContent : StackSizeRule::Fill,
                            .weight = extended ? 0.0f : 1.0f,
-                           .before = PropertyGridNamePadding,
+                           .before = grid.Spacing().namePadding,
                            .alignment = StackAlignment::Center});
     }
 
     if (built && extension.Value()) {
-        built = nameCell.TryAddSlot(extension.Value(), {.before = PropertyGridNameExtensionPadding,
-                                                        .alignment = StackAlignment::Center});
+        built =
+            nameCell.TryAddSlot(extension.Value(), {.before = grid.Spacing().nameExtensionPadding,
+                                                    .alignment = StackAlignment::Center});
     }
 
     reset_ = reset.Value();
@@ -623,7 +622,7 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
         built = right.Value()->Construct(
             {.content = reset_,
              .brush = TransparentBrush(),
-             .padding = PropertyGridRightPadding,
+             .padding = grid.Spacing().rightPadding,
              .desiredSize = Bindable<Vec2>(Delegate<Vec2()>::CreateLambda(
                  [columns]() noexcept { return Vec2{columns->RightWidth(), 0}; })),
              // 오른쪽 열 내용은 오른쪽 끝이다(UE SDetailSingleItemRow 773–786행 HAlign_Right).

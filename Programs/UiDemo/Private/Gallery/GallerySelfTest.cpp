@@ -27,6 +27,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
+#include <Localization/TextContext.h>
 #include <Platform/Clock.h>
 #include <Platform/Path.h>
 #include <PlatformWindow/Clipboard.h>
@@ -2246,8 +2247,11 @@ int VerifyEditorInputs(Application& app, DockManager& area, EditorPartsPage& pag
     SpinBox* roll = rollEntry ? rollEntry->Spin() : nullptr;
     const double rollBefore = rotator.GetComponent(RotatorRollComponent).ValueOr(0.0);
     // 이름은 툴팁 앞말("Roll: "), 칸 글자는 ° 단위다.
-    if (!rollEntry || rollEntry->ToolTipPrefix() != "Roll: " || !rollEntry->TextBox() ||
-        !rollEntry->TextBox()->Editor().GetText().Contains("\xC2\xB0")) {
+    auto rollPrefix = rollEntry
+                          ? ResolveText(rollEntry->ToolTipPrefix(), TextContextSnapshot::Source())
+                          : Result<ResolvedText>::Failure(ErrorCode::NotFound);
+    if (!rollEntry || !rollPrefix || rollPrefix.Value().value.View() != "Roll: " ||
+        !rollEntry->TextBox() || !rollEntry->TextBox()->Editor().GetText().Contains("\xC2\xB0")) {
         rotator.SetOnRotatorCommitted({});
         return RotatorInputFailed;
     }

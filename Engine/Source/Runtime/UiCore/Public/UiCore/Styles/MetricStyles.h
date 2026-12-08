@@ -358,7 +358,9 @@ inline constexpr MetricKey<Vec4> TransformInputBoxNamePaddingMetric{
     [](const StyleMetrics& m) noexcept { return Vec4{0.0f, 0.0f, m.spacing.xxSmall, 0.0f}; }};
 
 // UWS3b1 필터 막대다(Docs/Design/UiToolkit 42.7절 UWS3b1 — EditorStyle 몫).
-// - 칩·줄 사이 4(UE SBasicFilterBar 960행 Basic 칩 칸 네 변 2 — 칩 사이 4, 가로·세로 같다).
+// - 칩·줄 사이 4(small — Rocks 값, 가로·세로 같다. UE 기본 칩 모양 Default는 칸 네 변 3이라 칩
+//   사이 6이고 바깥에도 3이 붙는다 — SBasicFilterBar.h 961–963행. Rocks는 칩 사이에만 두고 단계
+//   값으로 맞춘다).
 // - 띠와 글자 사이 4(UE SFilter GetFilterNamePadding (4, 1, 4, 1)의 왼쪽).
 // - 칩 안 여백 (1, 1, 4, 1)(UE 칩 바탕 SBorder Padding 1에 글자 오른쪽 4 — 띠는 바탕 안쪽 1에
 //   붙는다).
@@ -368,6 +370,57 @@ inline constexpr MetricKey<float> FilterBarSpacingMetric{
 inline constexpr MetricKey<float> FilterBarChipLabelGapMetric{
     "FilterBar.ChipLabelGap", 48, MetricOwner::EditorStyle,
     [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+// UWS3b2 디테일 격자다(Docs/Design/UiToolkit 42.7절 UWS3b2 — EditorStyle 몫, 35.3절 표).
+// - 화살표 왼쪽 2·이름 왼쪽 2·이름 뒤 확장 왼쪽 4(UE ComponentTransformDetails 253행)·범주 이름
+//   왼쪽 4·범주 행 아래 1·원소 이름 "Index"와 "[n]" 사이 3·원소 메뉴 단추 앞 2(UE SimpleComboButton
+//   여백 2).
+// - 검색 줄 네 변 6(UE SDetailsView.cpp 314행 Padding(6) — 단계 밖 값).
+// - 값 칸 (12, 0, 2, 0)·오른쪽 열 단추 (2, 0, 2, 0)(UE DetailsView.ExtensionToolBar.Button
+//   NormalPadding 2)·표 (0, 0, 0, 1)(UE DetailsViewStyle.h 311행 TablePaddingWithNoScrollbar)·빈
+//   결과 문구 (2, 24, 2, 2)(UE SDetailsView.cpp 490행 — 위 24는 단계 밖 값).
+inline constexpr float PropertyGridSearchPaddingValue = 6.0f;
+inline constexpr float PropertyGridEmptyMessageTop = 24.0f;
+inline constexpr MetricKey<float> PropertyGridExpanderPaddingMetric{
+    "PropertyGrid.ExpanderPadding", 49, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+inline constexpr MetricKey<float> PropertyGridNamePaddingMetric{
+    "PropertyGrid.NamePadding", 50, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+inline constexpr MetricKey<float> PropertyGridNameExtensionPaddingMetric{
+    "PropertyGrid.NameExtensionPadding", 51, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+inline constexpr MetricKey<float> PropertyGridCategoryNamePaddingMetric{
+    "PropertyGrid.CategoryNamePadding", 52, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
+inline constexpr MetricKey<float> PropertyGridCategoryBottomPaddingMetric{
+    "PropertyGrid.CategoryBottomPadding", 53, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.hairline; }};
+inline constexpr MetricKey<float> PropertyGridSearchPaddingMetric{
+    "PropertyGrid.SearchPadding", 54, MetricOwner::EditorStyle,
+    [](const StyleMetrics&) noexcept { return PropertyGridSearchPaddingValue; }};
+inline constexpr MetricKey<float> PropertyGridIndexGapMetric{
+    "PropertyGrid.IndexGap", 55, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xSmall; }};
+inline constexpr MetricKey<float> PropertyGridElementMenuGapMetric{
+    "PropertyGrid.ElementMenuGap", 56, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+inline constexpr MetricKey<Vec4> PropertyGridValuePaddingMetric{
+    "PropertyGrid.ValuePadding", 26, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.large, 0.0f, m.spacing.xxSmall, 0.0f};
+    }};
+inline constexpr MetricKey<Vec4> PropertyGridRightPaddingMetric{
+    "PropertyGrid.RightPadding", 27, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.xxSmall, 0.0f, m.spacing.xxSmall, 0.0f};
+    }};
+inline constexpr MetricKey<Vec4> PropertyGridTablePaddingMetric{
+    "PropertyGrid.TablePadding", 28, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept { return Vec4{0.0f, 0.0f, 0.0f, m.spacing.hairline}; }};
+inline constexpr MetricKey<Vec4> PropertyGridEmptyMessagePaddingMetric{
+    "PropertyGrid.EmptyMessagePadding", 29, MetricOwner::EditorStyle,
+    [](const StyleMetrics& m) noexcept {
+        return Vec4{m.spacing.xxSmall, PropertyGridEmptyMessageTop, m.spacing.xxSmall,
+                    m.spacing.xxSmall};
+    }};
 inline constexpr MetricKey<Vec4> FilterBarChipPaddingMetric{
     "FilterBar.ChipPadding", 25, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
         return Vec4{m.spacing.hairline, m.spacing.hairline, m.spacing.small, m.spacing.hairline};
@@ -431,6 +484,15 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     // UWS3b1 필터 막대.
     &FilterBarSpacingMetric,
     &FilterBarChipLabelGapMetric,
+    // UWS3b2 디테일 격자.
+    &PropertyGridExpanderPaddingMetric,
+    &PropertyGridNamePaddingMetric,
+    &PropertyGridNameExtensionPaddingMetric,
+    &PropertyGridCategoryNamePaddingMetric,
+    &PropertyGridCategoryBottomPaddingMetric,
+    &PropertyGridSearchPaddingMetric,
+    &PropertyGridIndexGapMetric,
+    &PropertyGridElementMenuGapMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,
@@ -465,6 +527,11 @@ inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &TransformInputBoxNamePaddingMetric,
     // UWS3b1 필터 막대.
     &FilterBarChipPaddingMetric,
+    // UWS3b2 디테일 격자.
+    &PropertyGridValuePaddingMetric,
+    &PropertyGridRightPaddingMetric,
+    &PropertyGridTablePaddingMetric,
+    &PropertyGridEmptyMessagePaddingMetric,
 };
 
 inline constexpr usize FloatMetricKeyCount =

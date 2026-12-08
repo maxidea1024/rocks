@@ -97,14 +97,16 @@ Result<void> HookActor::OnAwake() noexcept {
 struct LedgerLog {
     ObjectHandle actors[16];
     uint32 entries[16] = {};
+    uint32 instances[16] = {};
     uint32 count = 0;
 };
 
-void OnLedgerRelease(ObjectHandle actor, uint32 entry, void* user) noexcept {
+void OnLedgerRelease(ObjectHandle actor, uint32 entry, uint32 instance, void* user) noexcept {
     auto* log = static_cast<LedgerLog*>(user);
     if (log->count < 16) {
         log->actors[log->count] = actor;
         log->entries[log->count] = entry;
+        log->instances[log->count] = instance;
         ++log->count;
     }
 }
@@ -391,6 +393,11 @@ TEST(World_AdoptActorsRejectsWithoutChange) {
                   [&](Guid& id, ActorAdoptGroup&, ActorAdoptOptions&) { id = taken; }));
     CHECK(attempt(ErrorCode::InvalidArgument, [](Guid&, ActorAdoptGroup& group,
                                                  ActorAdoptOptions&) { group.ledgerEntry = 3; }));
+    // 둘째 칸만 있는 구간(첫 칸 0)은 InvalidArgument다(Docs/Design/Prefab 14.5절).
+    CHECK(
+        attempt(ErrorCode::InvalidArgument, [](Guid&, ActorAdoptGroup& group, ActorAdoptOptions&) {
+            group.ledgerInstance = 3;
+        }));
     CHECK(attempt(ErrorCode::StaleHandle, [&](Guid&, ActorAdoptGroup& group, ActorAdoptOptions&) {
         group.owner = existingRoot;
     }));
@@ -530,8 +537,8 @@ TEST(World_AdoptActorsJoinsLevelCluster) {
     REQUIRE(world.Shutdown());
 }
 
-// 외부 장부 칸: 레코드를 지울 때 한 번 통지한다(파괴·구간 실패·Shutdown). 묶기는 하나만이고,
-// 풀면 칸이 0이 되어 통지가 없다.
+// 외부 장부 칸: 레코드를 지울 때 한 번 통지한다(파괴·구간 실패·Shutdown — 둘째 칸 instance도
+// 함께, Docs/Design/Prefab 14.5절). 묶기는 하나만이고, 풀면 칸이 0이 되어 통지가 없다.
 TEST(World_ActorLedgerReleasedOnRecordRemoval) {
     AdoptWorld env(7);
     REQUIRE(env.Ready());
@@ -550,6 +557,7 @@ TEST(World_ActorLedgerReleasedOnRecordRemoval) {
     const Guid ids[] = {Guid{0x1E, 1}, Guid{0x1E, 2}, Guid{0x1E, 3}};
     ActorAdoptGroup survivors = Group(2);
     survivors.ledgerEntry = 5;
+    survivors.ledgerInstance = 9;
     ActorAdoptGroup broken = Group(1);
     broken.ledgerEntry = 6;
     const ActorAdoptGroup groups[] = {survivors, broken};
@@ -557,17 +565,19 @@ TEST(World_ActorLedgerReleasedOnRecordRemoval) {
     REQUIRE(world.AdoptActors(held, Options(ids, groups)));
     CHECK(world.GetActorLedgerEntry(kept) == 5);
     CHECK(world.GetActorLedgerEntry(dropped) == 5);
+    CHECK(world.GetActorLedgerInstance(kept) == 9);
+    CHECK(world.GetActorLedgerInstance(failing) == 0);
     // 구간 실패로 정리된 Actor는 레코드를 지울 때 통지한다(파괴 요청 때가 아니다).
     CHECK(log.count == 0);
     REQUIRE(env.Frame());
     REQUIRE(log.count == 1);
-    CHECK(log.actors[0] == failing && log.entries[0] == 6);
+    CHECK(log.actors[0] == failing && log.entries[0] == 6 && log.instances[0] == 0);
 
     REQUIRE(world.DestroyActor(dropped));
     CHECK(log.count == 1);
     REQUIRE(env.Frame());
     REQUIRE(log.count == 2);
-    CHECK(log.actors[1] == dropped && log.entries[1] == 5);
+    CHECK(log.actors[1] == dropped && log.entries[1] == 5 && log.instances[1] == 9);
 
     // 칸 없는 Actor는 통지하지 않는다.
     auto plain = world.SpawnActor<SubobjectActor>();
@@ -576,7 +586,7 @@ TEST(World_ActorLedgerReleasedOnRecordRemoval) {
     REQUIRE(world.Shutdown());
     // Shutdown의 전체 파괴도 통지한다.
     REQUIRE(log.count == 3);
-    CHECK(log.actors[2] == kept && log.entries[2] == 5);
+    CHECK(log.actors[2] == kept && log.entries[2] == 5 && log.instances[2] == 9);
 }
 
 // 장부를 풀면 칸이 0이 되어 통지가 없다.
@@ -592,10 +602,13 @@ TEST(World_ActorLedgerUnbindClearsEntries) {
     const Guid ids[] = {Guid{0x2E, 1}};
     ActorAdoptGroup group = Group(1);
     group.ledgerEntry = 2;
+    group.ledgerInstance = 4;
     const ActorAdoptGroup groups[] = {group};
     REQUIRE(world.AdoptActors(held, Options(ids, groups)));
+    CHECK(world.GetActorLedgerInstance(actor) == 4);
     world.UnbindActorLedger();
     CHECK(world.GetActorLedgerEntry(actor) == 0);
+    CHECK(world.GetActorLedgerInstance(actor) == 0);
     REQUIRE(world.DestroyActor(actor));
     REQUIRE(env.Frame());
     CHECK(log.count == 0);

@@ -104,6 +104,7 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     usize grouped = 0;
     for (const ActorAdoptGroup& group : options.groups) {
         if (group.actorCount == 0 || (group.ledgerEntry != 0 && ledgerRelease_ == nullptr) ||
+            (group.ledgerEntry == 0 && group.ledgerInstance != 0) ||
             (group.hasTransform && !group.transform.IsValid())) {
             return discardAll(ErrorCode::InvalidArgument);
         }
@@ -224,6 +225,7 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
             const ObjectHandle handle = batch.actors[index].handle;
             if (ActorRecord* record = FindActorRecord(handle)) {
                 record->ledgerEntry = group.ledgerEntry;
+                record->ledgerInstance = group.ledgerInstance;
             }
 
             // 저장 값 entityGuid도 World 안 Entity ID로 둔다(SpawnActorDeferred의 불변식 —
@@ -522,6 +524,7 @@ void World::UnbindActorLedger() noexcept {
 
     for (ActorRecord& record : actors_) {
         record.ledgerEntry = 0;
+        record.ledgerInstance = 0;
     }
 
     ledgerRelease_ = nullptr;
@@ -531,6 +534,11 @@ void World::UnbindActorLedger() noexcept {
 uint32 World::GetActorLedgerEntry(ObjectHandle actor) const noexcept {
     const ActorRecord* record = FindActorRecord(actor);
     return record != nullptr ? record->ledgerEntry : 0;
+}
+
+uint32 World::GetActorLedgerInstance(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr ? record->ledgerInstance : 0;
 }
 
 } // namespace rocks
