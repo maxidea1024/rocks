@@ -2846,5 +2846,120 @@ TEST(LodSync_UpdatesSyncedLods) {
     REQUIRE(world.Shutdown());
 }
 
+// 38.14절 9(리뷰 반영): 등록 뒤 붙는 메시 사본(LOD 수를 UpdateLod마다 센다), 같은 대상 두 번(해제
+// 때 두 번째는 조용히 NotFound), 없는 대응 이름, 파괴된 대상(해제 StaleHandle·다시 찾기 Warning),
+// 대상이 남은 채 World 종료.
+TEST(LodSync_LateMeshAndTargetChanges) {
+    using rocks::LodSyncComponent;
+    using rocks::LodSyncMapping;
+    using rocks::LodSyncOption;
+    using rocks::LodSyncTarget;
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    // UpdateLod가 render.force_lod를 읽는다(이 스레드에 설정 문맥이 묶여야 한다).
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    rocks::Allocator& allocator = fixture.allocator;
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<EmptyActor>(rocks::SpawnParams{});
+    REQUIRE(actor);
+    auto body = world.AddComponent<SkeletalMeshComponent>(actor.Value());
+    auto cloth = world.AddComponent<SkeletalMeshComponent>(actor.Value());
+    auto sync = world.AddComponent<LodSyncComponent>(actor.Value());
+    REQUIRE(body && cloth && sync);
+    auto nameOf = [&](ObjectHandle handle) noexcept {
+        rocks::String name(allocator);
+        CHECK(world.Objects().GetName(world.Access(), handle, name));
+        return name;
+    };
+    const rocks::String bodyName = nameOf(body.Value());
+    const rocks::String clothName = nameOf(cloth.Value());
+    auto target = [&](const rocks::String& name, LodSyncOption option) noexcept {
+        LodSyncTarget value(allocator);
+        CHECK(value.component.TryAssign(name.View()));
+        value.option = option;
+        return value;
+    };
+    auto rendered = [&](ObjectHandle handle) noexcept {
+        auto lod = world.With<SkeletalMeshComponent>(
+            handle, [](SkeletalMeshComponent& c) noexcept { return c.ForceRenderedSyncLod(); });
+        return lod ? lod.Value() : -100;
+    };
+    // 메시 사본 전: 대상은 찾지만 LOD 수는 0이다. 같은 대상을 두 번 둘 수 있다(UE와 같다).
+    {
+        const LodSyncTarget targets[] = {target(bodyName, LodSyncOption::Drive),
+                                         target(bodyName, LodSyncOption::Drive),
+                                         target(clothName, LodSyncOption::Passive)};
+        CHECK(world.With<LodSyncComponent>(sync.Value(), [&](LodSyncComponent& c) noexcept {
+            REQUIRE(c.SetComponentsToSync(rocks::Span<const LodSyncTarget>(targets, 3)));
+            CHECK(c.SyncedComponents().Size() == 3 && c.DriveComponents().Size() == 2);
+            CHECK(c.CurrentNumLods() == 0);
+        }));
+    }
+    // 사본이 붙은 뒤 UpdateLod가 LOD 수를 다시 센다(몸 3, 옷 2).
+    auto apply = [&](ObjectHandle handle, uint32 lodCount) noexcept {
+        auto shared = assets.ReadWithLods(allocator, lodCount);
+        return shared && world
+                             .With<SkeletalMeshComponent>(
+                                 handle,
+                                 [&](SkeletalMeshComponent& c) noexcept -> rocks::Result<void> {
+                                     SoftObjectRef<SkinnedAsset> hero(allocator);
+                                     if (auto assigned = hero.TryAssign(HeroAsset, {}); !assigned) {
+                                         return assigned;
+                                     }
+
+                                     if (auto set = c.SetSkinnedAsset(hero); !set) {
+                                         return set;
+                                     }
+
+                                     return c.ApplyLoadedSkinnedMesh(HeroAsset, shared);
+                                 })
+                             .IsOk();
+    };
+    REQUIRE(apply(body.Value(), 3) && apply(cloth.Value(), 2));
+    CHECK(world.With<SkeletalMeshComponent>(
+        body.Value(), [](SkeletalMeshComponent& c) noexcept { c.SetDesiredLodFromRender(2); }));
+    CHECK(world.With<LodSyncComponent>(sync.Value(), [](LodSyncComponent& c) noexcept {
+        c.UpdateLod();
+        CHECK(c.CurrentNumLods() == 3);
+    }));
+    CHECK(rendered(body.Value()) == 2 && rendered(cloth.Value()) == 1);
+    // 범위 밖 streaming 요청은 자기 LOD 수로 잘린다(UE SetForceStreamedLOD).
+    CHECK(world.With<SkeletalMeshComponent>(cloth.Value(), [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.SyncStreamedLod() == 1);
+        c.SetSyncStreamedLod(9);
+        CHECK(c.SyncStreamedLod() == 1);
+        c.SetSyncStreamedLod(-5);
+        CHECK(c.SyncStreamedLod() == -1);
+    }));
+    // 없는 이름의 대응은 Warning 뒤 쓰지 않는다.
+    {
+        LodSyncMapping mapping(allocator);
+        REQUIRE(mapping.component.TryAssign("NoSuchComponent"));
+        REQUIRE(mapping.mapping.TryPushBack(1));
+        CHECK(world.With<LodSyncComponent>(sync.Value(), [&](LodSyncComponent& c) noexcept {
+            REQUIRE(c.SetCustomLodMapping(rocks::Span<const LodSyncMapping>(&mapping, 1)));
+            c.UpdateLod();
+        }));
+        CHECK(rendered(body.Value()) == 2 && rendered(cloth.Value()) == 1);
+    }
+    // 대상 파괴: 다시 찾으면 그 이름은 Warning 뒤 빠지고, 떼는 간선은 StaleHandle로 조용히 넘긴다.
+    REQUIRE(world.DestroyComponent(cloth.Value()));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    {
+        const LodSyncTarget targets[] = {target(bodyName, LodSyncOption::Drive),
+                                         target(clothName, LodSyncOption::Passive)};
+        CHECK(world.With<LodSyncComponent>(sync.Value(), [&](LodSyncComponent& c) noexcept {
+            REQUIRE(c.SetComponentsToSync(rocks::Span<const LodSyncTarget>(targets, 2)));
+            CHECK(c.SyncedComponents().Size() == 1 && c.SyncedComponents()[0] == body.Value());
+        }));
+    }
+    // 대상이 남은 채 World를 끝낸다(철거 중 해제는 간선을 떼지 않는다).
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace skinned_mesh_component_tests_file
 } // namespace rocks::test

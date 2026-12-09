@@ -71,8 +71,7 @@ Result<void> LodSyncComponent::SetNumLods(int32 count) noexcept {
     }
 
     numLods_ = count;
-    RefreshSyncComponents();
-    return Result<void>::Success();
+    return RefreshSyncComponents();
 }
 
 Result<void> LodSyncComponent::SetForcedLod(int32 lod) noexcept {
@@ -109,8 +108,7 @@ Result<void> LodSyncComponent::SetComponentsToSync(Span<const LodSyncTarget> tar
     }
 
     componentsToSync_ = Move(copy);
-    RefreshSyncComponents();
-    return Result<void>::Success();
+    return RefreshSyncComponents();
 }
 
 Result<void> LodSyncComponent::SetCustomLodMapping(Span<const LodSyncMapping> mappings) noexcept {
@@ -137,8 +135,7 @@ Result<void> LodSyncComponent::SetCustomLodMapping(Span<const LodSyncMapping> ma
     }
 
     customLodMapping_ = Move(copy);
-    RefreshSyncComponents();
-    return Result<void>::Success();
+    return RefreshSyncComponents();
 }
 
 // --- 등록(UE OnRegister·OnUnregister·InitializeSyncComponents :22–151) ---
@@ -148,7 +145,14 @@ Result<void> LodSyncComponent::OnRegister() noexcept {
         return registered;
     }
 
-    InitializeSyncComponents();
+    // 할당 실패는 맞추지 않을 뿐 등록은 이어간다(UE 등록은 실패하지 않는다 — 원인은 Error).
+    if (auto initialized = InitializeSyncComponents(); !initialized) {
+        Log::Error(LogLodSync,
+                   "LOD sync could not initialize its components; nothing is synced: "
+                   "{Error}",
+                   ErrorCodeName(initialized.Error()));
+    }
+
     return Result<void>::Success();
 }
 
@@ -157,16 +161,16 @@ void LodSyncComponent::OnUnregister() noexcept {
     Component::OnUnregister();
 }
 
-void LodSyncComponent::RefreshSyncComponents() noexcept {
+Result<void> LodSyncComponent::RefreshSyncComponents() noexcept {
     if (!IsRegistered()) {
-        return;
+        return Result<void>::Success();
     }
 
     UninitializeSyncComponents();
-    InitializeSyncComponents();
+    return InitializeSyncComponents();
 }
 
-void LodSyncComponent::InitializeSyncComponents() noexcept {
+Result<void> LodSyncComponent::InitializeSyncComponents() noexcept {
     subComponents_.Clear();
     subMappings_.Clear();
     driveComponents_.Clear();
@@ -182,17 +186,36 @@ void LodSyncComponent::InitializeSyncComponents() noexcept {
         !driveComponents_.TryReserve(targetCount) || !driveMappings_.TryReserve(targetCount) ||
         !subLods_.TryResize(targetCount) ||
         !mappingComponents_.TryResize(customLodMapping_.Size())) {
-        Log::Error(LogLodSync,
-                   "LOD sync could not allocate its component lists; nothing is synced");
-        return;
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     // 대응 대상을 찾는다(UE는 FName 키 — 같은 대상이 둘이면 앞 것).
     for (usize index = 0; index < customLodMapping_.Size(); ++index) {
         const LodSyncMapping& mapping = customLodMapping_[index];
         auto found = world.Objects().FindChild(world.Access(), owner, mapping.component.View());
-        mappingComponents_[index] = found ? found.Value() : ObjectHandle{};
-        if (found && FindMapping(found.Value()) != static_cast<int32>(index)) {
+        if (!found) {
+            Log::Warning(LogLodSync,
+                         "LOD sync mapping for {Component} names no component in the owner: "
+                         "{Error}",
+                         mapping.component.View(), ErrorCodeName(found.Error()));
+            continue;
+        }
+
+        // 저장 값은 setter 검증을 지나지 않는다(로드한 음수 대응은 쓰지 않는다).
+        bool negative = false;
+        for (int32 lod : mapping.mapping) {
+            negative = negative || lod < 0;
+        }
+
+        if (negative) {
+            Log::Warning(LogLodSync,
+                         "LOD sync mapping for {Component} has a negative LOD and is ignored",
+                         mapping.component.View());
+            continue;
+        }
+
+        mappingComponents_[index] = found.Value();
+        if (FindMapping(found.Value()) != static_cast<int32>(index)) {
             Log::Warning(LogLodSync,
                          "LOD sync mapping for {Component} is listed more than once; the first one "
                          "is used",
@@ -200,7 +223,6 @@ void LodSyncComponent::InitializeSyncComponents() noexcept {
         }
     }
 
-    const bool findMaxLod = numLods_ == LodCountFromDrivers;
     for (const LodSyncTarget& target : componentsToSync_) {
         if (target.option == LodSyncOption::Disabled) {
             continue;
@@ -241,19 +263,29 @@ void LodSyncComponent::InitializeSyncComponents() noexcept {
         if (target.option == LodSyncOption::Drive) {
             (void)driveComponents_.TryPushBack(component);
             (void)driveMappings_.TryPushBack(mapping);
-            if (findMaxLod && lodCount.Value() > currentNumLods_) {
-                currentNumLods_ = lodCount.Value();
-            }
         }
     }
 
     if (auto rebuilt = RebuildInverseMappings(); !rebuilt) {
-        Log::Error(LogLodSync, "LOD sync could not build its inverse LOD mappings: {Error}",
-                   ErrorCodeName(rebuilt.Error()));
+        // 대응 없이 쓰지 않게 대응 대상도 비운다(대상 LOD는 묶음 LOD 그대로).
+        for (ObjectHandle& component : mappingComponents_) {
+            component = ObjectHandle{};
+        }
+
+        for (int32& mapping : subMappings_) {
+            mapping = -1;
+        }
+
+        for (int32& mapping : driveMappings_) {
+            mapping = -1;
+        }
+
+        return rebuilt;
     }
 
-    // 등록 직후 LOD를 한 번 정한다(UE — 초기화가 새 LOD로 일어나게).
+    // 등록 직후 LOD를 한 번 정한다(UE — 초기화가 새 LOD로 일어나게). LOD 수도 여기서 센다.
     UpdateLod();
+    return Result<void>::Success();
 }
 
 void LodSyncComponent::UninitializeSyncComponents() noexcept {
@@ -289,6 +321,7 @@ Result<void> LodSyncComponent::RebuildInverseMappings() noexcept {
     (void)inverseStart_.TryPushBack(0);
     for (const LodSyncMapping& mapping : customLodMapping_) {
         // UE :117–145: 값 → 마지막 번호(같은 값이면 뒤 — 낮은 품질), 빈 칸은 앞 값으로 채운다.
+        // 음수 대응(로드한 값)은 등록이 쓰지 않으므로 세지 않는다.
         int32 maxLod = 0;
         for (int32 lod : mapping.mapping) {
             maxLod = lod > maxLod ? lod : maxLod;
@@ -355,11 +388,25 @@ void LodSyncComponent::OnTick(const TickContext&) noexcept {
 }
 
 void LodSyncComponent::UpdateLod() noexcept {
-    if (driveComponents_.IsEmpty() || !IsRegistered()) {
+    // 등록 중(OnRegister 안 — 아직 IsRegistered 전)에도 돈다.
+    if (driveComponents_.IsEmpty()) {
         return;
     }
 
     World& world = GetWorld();
+    // numLods −1이면 Drive 대상 LOD 수 최대다(UE는 등록 때 한 번 — Rocks는 메시 사본이 비동기로
+    // 붙고 바뀌므로 매번 센다).
+    if (numLods_ == LodCountFromDrivers) {
+        currentNumLods_ = LodCountFromDrivers;
+        for (const ObjectHandle component : driveComponents_) {
+            auto count = world.With<SkinnedMeshComponent>(
+                component, [](SkinnedMeshComponent& mesh) noexcept { return mesh.NumSyncLods(); });
+            if (count && count.Value() > currentNumLods_) {
+                currentNumLods_ = count.Value();
+            }
+        }
+    }
+
     int32 highestPriorityLod = UnsetSyncLod;
     bool haveValidSetting = false;
     const int32 forcedByCvar = render_lod_settings::ForceLodVar.Get();

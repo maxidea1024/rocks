@@ -559,6 +559,10 @@ void SkinnedMeshComponent::SetSyncLod(int32 lod) noexcept {
     forcedLodModel_ = ClampLodIndex(lod + 1, 0, NumLods());
 }
 
+void SkinnedMeshComponent::SetSyncStreamedLod(int32 lod) noexcept {
+    syncStreamedLodModel_ = ClampLodIndex(lod + 1, 0, NumLods());
+}
+
 float SkinnedMeshComponent::MaxMorphBlendWeight() noexcept {
     return skinned_mesh_settings::MorphTargetMaxBlendWeightVar.Get();
 }

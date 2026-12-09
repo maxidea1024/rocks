@@ -211,11 +211,12 @@ SkeletalMeshComponent::ApplyLoadedClip(AssetId requested,
     if (loadedClip_ != shared) {
         EndClipEvents(true);
         if (!singleNodeActive_ || currentClip_.asset != requested) {
+            // 정상 경합이라 성공(무동작)이다 — 부르는 쪽이 계약 위반 Error를 다시 남기지 않게.
             Log::Warning(LogSkeletalMeshSingleNode,
                          "Animation {Asset} copy was dropped because an event handler changed the "
                          "clip while the previous clip ended",
                          requested);
-            return component_checks::Invalid();
+            return Result<void>::Success();
         }
     }
 
@@ -300,6 +301,11 @@ void SkeletalMeshComponent::RefreshSingleNode() noexcept {
     if (!IsRegistered() || animationMode_ != rocks::AnimationMode::AnimationSingleNode) {
         if (singleNodeActive_) {
             StopSingleNode(true);
+            // Ended 처리기가 모드를 단일 노드로 되돌렸으면(그때는 아직 활성이라 무동작) 다시
+            // 시작한다.
+            if (IsRegistered() && WantsSingleNode() && !singleNodeActive_) {
+                StartSingleNode();
+            }
         }
 
         return;
