@@ -39,7 +39,7 @@
 #include <math.h>
 #include <string.h>
 
-// skinned 메시 컴포넌트 CM7a·CM7b 시험이다(Docs/Design/EngineRuntime 38.13절 1·2): 기본값, setter
+// skinned 메시 컴포넌트 CM7a·CM7b 시험이다(Docs/Design/EngineRuntime 38.14절 1·2): 기본값, setter
 // 검증, 리플렉션 형태와 저장 왕복, 공유 로드 사본·넣기·bounds·슬롯 머티리얼.
 namespace rocks::test {
 namespace skinned_mesh_component_tests_file {
@@ -1624,7 +1624,7 @@ TEST(SkeletalMesh_MorphOverrides) {
 
 // 38.9절 SkeletalMeshActor: 선언 root·profile "PhysicsActor"·pose Tick AlwaysTickPose·
 // shouldDoAnimNotifies 기본 참.
-// 단일 클립 로드·binding 시험이다(38.10절 CM7e1 — 38.13절 5): 단일 노드 시작·끝 조건, 사본 넣기
+// 단일 클립 로드·binding 시험이다(38.10절 CM7e1 — 38.14절 5): 단일 노드 시작·끝 조건, 사본 넣기
 // 대조, 메시·클립 어느 쪽이 바뀌어도 binding 다시 만들기, 스켈레톤 불일치·id 없음·가산 거부.
 TEST(SkeletalMesh_SingleNodeClipBinding) {
     Fixture fixture;
@@ -1721,7 +1721,7 @@ TEST(SkeletalMesh_SingleNodeClipBinding) {
     }));
 }
 
-// 단일 클립 재생 시험이다(38.10절 CM7e2 — 38.13절 6): 저장 값 시작, 시간 진행(rate·RateScale·
+// 단일 클립 재생 시험이다(38.10절 CM7e2 — 38.14절 6): 저장 값 시작, 시간 진행(rate·RateScale·
 // 전역 배율·loop 감기·끝 정지·역재생), 일시정지·뼈대 갱신 건너뜀·끈 애니메이션, 위치 자르기, pose
 // (평가·참조 pose·forceRefPose), 커브 → morph(override가 덮음), API 조건, SetAnimation·
 // PlayAnimation·OverrideAnimationData.
@@ -2213,7 +2213,7 @@ TEST(SkeletalMesh_SingleNodeEvents) {
           last().instanceId == destroyedId);
 }
 
-// PoseableMeshComponent 시험이다(38.11절 CM7f — 38.13절 8): 쓰기·읽기(component·world 공간, 부모
+// PoseableMeshComponent 시험이다(38.11절 CM7f — 38.14절 8): 쓰기·읽기(component·world 공간, 부모
 // 기준 상대, 성분 쓰기), Tick 전 합성 읽기·Tick 뒤 component 공간, 되돌리기, 오류, 메시 교체(같은
 // 본 수는 pose 유지, 다른 본 수는 참조 local).
 TEST(PoseableMesh_SetAndGet) {
