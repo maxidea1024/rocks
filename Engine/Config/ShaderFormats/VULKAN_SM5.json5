@@ -26,7 +26,7 @@
     "interStageVectors": 16,
     "rootConstantBytes": 128
   },
-  "features": ["compute", "vertexViewportLayerOutput", "debugPixelUav"],
+  "features": ["compute", "vertexViewportLayerOutput", "debugPixelUav", "sampleRateShading"],
   "deviceRequirements": ["VULKAN_1_1"],
   "platformClass": ["Pc"],
   "capabilityTier": "Sm5",

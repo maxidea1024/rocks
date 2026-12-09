@@ -27,6 +27,7 @@ namespace {
 #define SANDBOX_VERTEX_IF(Variable, File, Entry, Filter) &Variable,
 #define SANDBOX_PIXEL_IF(Variable, File, Entry, Filter) &Variable,
 #define SANDBOX_PIXEL_DEV_IF(Variable, File, Entry, Filter) &Variable,
+#define SANDBOX_PIXEL_REQUIRES(Variable, File, Entry, Features) &Variable,
 const ShaderTypeDesc* const Types[] = {
 #include "SandboxShaderTypes.inl"
     &MathFloatProbe,       &MathUintProbe,         &ColorFloatProbe,
@@ -40,6 +41,7 @@ const ShaderTypeDesc* const Types[] = {
 #undef SANDBOX_VERTEX_IF
 #undef SANDBOX_PIXEL_IF
 #undef SANDBOX_PIXEL_DEV_IF
+#undef SANDBOX_PIXEL_REQUIRES
 
 // 경로 버퍼 byte 수다.
 constexpr usize PathBytes = 1024;

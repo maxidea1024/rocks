@@ -223,6 +223,31 @@ constexpr shader::ShaderTypeDesc CopyDepthPixelDesc = shader::MakeShaderTypeDesc
     CopyDepthPixelType, "/Engine/Private/Utility/CopyDepth.rsf", "CopyDepthPixel",
     shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
 
+// MSAA resolve·펼치기는 표본 수 퍼뮤테이션 하나다(Docs/Design/Renderer 31.4절 RS8a).
+constexpr shader::ShaderPermutationDimension MsaaSampleCountDimensions[] = {
+    shader::ShaderPermutationDimension::SparseInt("MSAA_SAMPLE_COUNT", MsaaShaderSampleCounts)};
+
+constexpr shader::ShaderTypeDesc MakeMsaaPixel(shader::ShaderTypeName name, StringView path,
+                                               StringView entry) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, path, entry, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.permutation.dimensions = MsaaSampleCountDimensions;
+    return desc;
+}
+
+constexpr char MsaaResolvePath[] = "/Engine/Private/Utility/MsaaResolve.rsf";
+constexpr char MsaaUnpackPath[] = "/Engine/Private/Utility/MsaaUnpack.rsf";
+constexpr shader::ShaderTypeDesc MsaaResolveColorPixelDesc =
+    MakeMsaaPixel(MsaaResolveColorPixelType, MsaaResolvePath, "MsaaResolveColorPixel");
+constexpr shader::ShaderTypeDesc MsaaResolveDepthPixelDesc =
+    MakeMsaaPixel(MsaaResolveDepthPixelType, MsaaResolvePath, "MsaaResolveDepthPixel");
+constexpr shader::ShaderTypeDesc MsaaResolveDepthVelocityPixelDesc = MakeMsaaPixel(
+    MsaaResolveDepthVelocityPixelType, MsaaResolvePath, "MsaaResolveDepthVelocityPixel");
+constexpr shader::ShaderTypeDesc MsaaUnpackColorPixelDesc =
+    MakeMsaaPixel(MsaaUnpackColorPixelType, MsaaUnpackPath, "MsaaUnpackColorPixel");
+constexpr shader::ShaderTypeDesc MsaaUnpackDepthPixelDesc =
+    MakeMsaaPixel(MsaaUnpackDepthPixelType, MsaaUnpackPath, "MsaaUnpackDepthPixel");
+
 // 자리표시 셋은 같은 생성 원문을 include한다(쓰지 않는 엔트리는 컴파일러가 상수를 버린다).
 constexpr shader::ShaderParameterLayout SolidColorLayouts[] = {
     shader::ShaderParameterLayoutOf<SolidColorConstants>()};
@@ -278,6 +303,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&FullscreenTriangleVertexDesc
                                                    &InitializeDispatchArgumentsDesc,
                                                    &CopyDepthToColorPixelDesc,
                                                    &CopyDepthPixelDesc,
+                                                   &MsaaResolveColorPixelDesc,
+                                                   &MsaaResolveDepthPixelDesc,
+                                                   &MsaaResolveDepthVelocityPixelDesc,
+                                                   &MsaaUnpackColorPixelDesc,
+                                                   &MsaaUnpackDepthPixelDesc,
                                                    &SolidColorPixelDesc,
                                                    &DepthOnlyPixelDesc,
                                                    &MissingShaderPixelDesc};

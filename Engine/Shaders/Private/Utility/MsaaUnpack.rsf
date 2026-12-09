@@ -1,0 +1,27 @@
+// MSAA 표본 펼치기 PS다(Docs/Design/Renderer 31.4절 RS8a — 진단·시험). D3D12·Vulkan은 MSAA 텍스처를 버퍼로 바로
+// 복사할 수 없으므로 표본 i를 폭 N배 1표본 대상의 (x·N + i, y)로 옮겨 읽는다. FullscreenTriangleVertex와 짝이고
+// 대상 크기는 (원본 폭 × N, 원본 높이)다. 표본 수는 퍼뮤테이션 MSAA_SAMPLE_COUNT(2·4)다. 값은 그대로 옮긴다
+// (RGBA16Float·RG16Float → 같은 형식, 깊이 → R32Float는 bit 그대로).
+// - MsaaUnpackColorPixel: 색(float4 — RG 형식은 (r, g, 0, 1))이다.
+// - MsaaUnpackDepthPixel: 깊이 → (d, 0, 0, 1)이다.
+// 텍스처 이름은 C++ RenderBase/UtilityShaderTypes.h MsaaUnpackColorName·MsaaUnpackDepthName이다.
+
+Texture2DMS<float4, MSAA_SAMPLE_COUNT> MsaaUnpackColor;
+Texture2DMS<float, MSAA_SAMPLE_COUNT> MsaaUnpackDepth;
+
+// 대상 픽셀의 원본 픽셀(xy)과 표본 번호(z)다.
+int3 MsaaUnpackSource(float4 position) {
+    const uint2 target = uint2(position.xy);
+    const uint samples = uint(MSAA_SAMPLE_COUNT);
+    return int3(int(target.x / samples), int(target.y), int(target.x % samples));
+}
+
+float4 MsaaUnpackColorPixel(float4 position : SV_Position) : SV_Target0 {
+    const int3 source = MsaaUnpackSource(position);
+    return MsaaUnpackColor.Load(source.xy, source.z);
+}
+
+float4 MsaaUnpackDepthPixel(float4 position : SV_Position) : SV_Target0 {
+    const int3 source = MsaaUnpackSource(position);
+    return float4(MsaaUnpackDepth.Load(source.xy, source.z), 0.0, 0.0, 1.0);
+}

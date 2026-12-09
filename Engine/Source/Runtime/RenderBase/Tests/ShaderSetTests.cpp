@@ -402,6 +402,23 @@ TEST(ShaderSet_RuntimeFeaturesAndRetireRefuseNewShaders) {
     set.ReleaseLease();
 }
 
+// PS 표본 번호 입력(ShaderSystem 7.2절 7항 개정 77)을 쓰는 셰이더는 표본 빈도 shading이 없는
+// 장치에서 Unsupported다.
+TEST(ShaderSet_SampleRateShadingNeedsTheDeviceFeature) {
+    Registry types;
+    REQUIRE(types.registered);
+    RecordingDevice device(Allocator_());
+    LibraryOptions options;
+    options.pixelRuntimeFeatures = ShaderFeatureSampleRateShading;
+    ShaderSet set(SetDesc(device, types));
+    REQUIRE(OpenWith(set, types, options));
+    REQUIRE(!device.Caps().features.sampleRateShading);
+    auto pixel = set.FindEntry(SetPixelName.hash);
+    REQUIRE(pixel);
+    CHECK(set.DeviceShader(pixel.Value()).Error() == ErrorCode::Unsupported);
+    CHECK(device.CreatedShaders() == 0);
+}
+
 TEST(ShaderSet_ProviderPathWaitsThenChecks) {
     Registry types;
     REQUIRE(types.registered);

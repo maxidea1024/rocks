@@ -27,7 +27,7 @@
     "interStageVectors": 16,
     "rootConstantBytes": 128
   },
-  "features": ["compute", "vertexViewportLayerOutput"],
+  "features": ["compute", "vertexViewportLayerOutput", "sampleRateShading"],
   "deviceRequirements": ["D3D_FEATURE_LEVEL_11_0"],
   "platformClass": ["Pc"],
   "capabilityTier": "Sm5",

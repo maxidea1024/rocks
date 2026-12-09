@@ -6,7 +6,8 @@
 #include <ShaderCore/ShaderType.h>
 
 // 엔진 셰이더 SL1 유틸리티 셰이더 타입이다(Docs/Design/EngineShaders 14.4절, RenderBase RR17).
-// 원문은 /Engine/Private/Utility/{GenerateMips,ClearResources,CopyDepth,PlaceholderShaders}.rsf다.
+// 원문은 /Engine/Private/Utility/{GenerateMips,ClearResources,CopyDepth,MsaaResolve,MsaaUnpack,
+// PlaceholderShaders}.rsf다.
 // 등록은 EngineShaderTypes()(RenderBase/EngineShaderTypes.h)가 함께 한다. 그리기·dispatch 도우미는
 // RenderBase/GenerateMips.h·RenderBase/ClearResources.h다.
 //
@@ -195,6 +196,44 @@ ROCKS_SHADER_TYPE_NAME(CopyDepthToColorPixelType, "CopyDepthToColorPixel");
 ROCKS_SHADER_TYPE_NAME(CopyDepthPixelType, "CopyDepthPixel");
 
 inline constexpr char CopyDepthSourceName[] = "SourceDepth";
+
+// --- MSAA resolve·펼치기(MsaaResolve.rsf·MsaaUnpack.rsf — Docs/Design/Renderer 31.4절 RS8a) ---
+
+// 휘도 가중 색 resolve·깊이 resolve(SV_Depth)·깊이와 같은 표본의 velocity resolve PS다
+// (FullscreenTriangleVertex와 짝, 퍼뮤테이션 MSAA_SAMPLE_COUNT — MsaaSampleCountPermutation).
+// 텍스처 이름은 MsaaResolveColorName·MsaaResolveDepthName·MsaaResolveVelocityName이다.
+ROCKS_SHADER_TYPE_NAME(MsaaResolveColorPixelType, "MsaaResolveColorPixel");
+ROCKS_SHADER_TYPE_NAME(MsaaResolveDepthPixelType, "MsaaResolveDepthPixel");
+ROCKS_SHADER_TYPE_NAME(MsaaResolveDepthVelocityPixelType, "MsaaResolveDepthVelocityPixel");
+// MSAA 색·깊이의 표본 i를 폭 N배 대상의 (x·N + i, y)로 옮기는 PS다(진단·시험). 텍스처 이름은
+// MsaaUnpackColorName·MsaaUnpackDepthName이다.
+ROCKS_SHADER_TYPE_NAME(MsaaUnpackColorPixelType, "MsaaUnpackColorPixel");
+ROCKS_SHADER_TYPE_NAME(MsaaUnpackDepthPixelType, "MsaaUnpackDepthPixel");
+
+inline constexpr char MsaaResolveColorName[] = "MsaaResolveColor";
+inline constexpr char MsaaResolveDepthName[] = "MsaaResolveDepth";
+inline constexpr char MsaaResolveVelocityName[] = "MsaaResolveVelocity";
+inline constexpr char MsaaUnpackColorName[] = "MsaaUnpackColor";
+inline constexpr char MsaaUnpackDepthName[] = "MsaaUnpackDepth";
+
+// MSAA_SAMPLE_COUNT 퍼뮤테이션 값(희소 정수 — 첫 값이 가장 큰 번호)과 그 수다.
+inline constexpr int32 MsaaShaderSampleCounts[] = {4, 2};
+inline constexpr uint32 MsaaShaderSampleCountCount =
+    static_cast<uint32>(sizeof(MsaaShaderSampleCounts) / sizeof(MsaaShaderSampleCounts[0]));
+
+// MSAA_SAMPLE_COUNT의 퍼뮤테이션 번호다(SparseInt는 앞 값이 큰 번호 — 4 → 1, 2 → 0). samples는
+// MsaaShaderSampleCounts 가운데 하나다(그 밖은 호출자가 먼저 거른다 — 1표본은 resolve하지 않는다).
+constexpr uint32 MsaaSampleCountPermutation(uint32 samples) noexcept {
+    for (uint32 index = 0; index < MsaaShaderSampleCountCount; ++index) {
+        if (static_cast<uint32>(MsaaShaderSampleCounts[index]) == samples) {
+            return MsaaShaderSampleCountCount - 1u - index;
+        }
+    }
+
+    return 0u;
+}
+
+static_assert(MsaaSampleCountPermutation(4) == 1u && MsaaSampleCountPermutation(2) == 0u);
 
 // --- 자리표시(PlaceholderShaders.rsf) ---
 

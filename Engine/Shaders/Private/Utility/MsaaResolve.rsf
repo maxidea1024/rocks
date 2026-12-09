@@ -1,0 +1,73 @@
+// MSAA resolve PS다(Docs/Design/Renderer 31.4절 RS8a, RenderBase 11.2절 "MSAA resolve"). FullscreenTriangleVertex와
+// 짝이고 원본(MSAA)·대상(1표본) 크기가 같다(픽셀 좌표로 Load한다). 표본 수는 퍼뮤테이션 MSAA_SAMPLE_COUNT(2·4 —
+// UE FResolveDepth2XPS·4XPS처럼 반복 상한이 상수)다. CPU 참조는 C++ Renderer/MsaaResolve.h다.
+// - MsaaResolveColorPixel: 휘도 가중 평균이다(UE HdrCustomResolveShaders.usf Encode·Decode — 표본마다
+//   c / (1 + luma(c))에 1/N을 곱해 더하고 합을 c / (1 − luma(합))로 되돌린다. luma는 Rec.601, alpha는 단순
+//   평균).
+// - MsaaResolveDepthPixel: reversed-Z 깊이 최댓값 표본(가장 가까운 표면, 같으면 번호가 작은 표본)을 SV_Depth로
+//   쓴다(파이프라인 깊이 비교 Always·쓰기, 스텐실 Always·Zero — UE SceneRendering.cpp ResolveSceneDepth).
+// - MsaaResolveDepthVelocityPixel: 같은 표본의 깊이(SV_Depth)와 velocity(SV_Target0 — RG16Float)다.
+// 텍스처 이름은 C++ RenderBase/UtilityShaderTypes.h MsaaResolveColorName·MsaaResolveDepthName·
+// MsaaResolveVelocityName이다.
+
+#define MSAA_RESOLVE_LUMA_WEIGHTS float3(0.299, 0.587, 0.114)
+
+Texture2DMS<float4, MSAA_SAMPLE_COUNT> MsaaResolveColor;
+Texture2DMS<float, MSAA_SAMPLE_COUNT> MsaaResolveDepth;
+Texture2DMS<float4, MSAA_SAMPLE_COUNT> MsaaResolveVelocity;
+
+float MsaaResolveLuma(float3 color) {
+    return color.r * MSAA_RESOLVE_LUMA_WEIGHTS.r + color.g * MSAA_RESOLVE_LUMA_WEIGHTS.g +
+           color.b * MSAA_RESOLVE_LUMA_WEIGHTS.b;
+}
+
+float4 MsaaResolveColorPixel(float4 position : SV_Position) : SV_Target0 {
+    const int2 pixel = int2(position.xy);
+    const float weight = 1.0 / float(MSAA_SAMPLE_COUNT);
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll]
+    for (int index = 0; index < MSAA_SAMPLE_COUNT; ++index) {
+        const float4 color = MsaaResolveColor.Load(pixel, index);
+        const float scale = 1.0 / (MsaaResolveLuma(color.rgb) + 1.0);
+        sum.rgb += color.rgb * scale * weight;
+        sum.a += color.a * weight;
+    }
+
+    const float restore = 1.0 / (1.0 - MsaaResolveLuma(sum.rgb));
+    return float4(sum.rgb * restore, sum.a);
+}
+
+// 깊이가 가장 큰 표본 번호다(같으면 번호가 작은 표본). depth에 그 깊이를 둔다.
+int MsaaNearestSample(int2 pixel, out float depth) {
+    depth = MsaaResolveDepth.Load(pixel, 0);
+    int nearest = 0;
+    [unroll]
+    for (int index = 1; index < MSAA_SAMPLE_COUNT; ++index) {
+        const float sampleDepth = MsaaResolveDepth.Load(pixel, index);
+        if (sampleDepth > depth) {
+            depth = sampleDepth;
+            nearest = index;
+        }
+    }
+
+    return nearest;
+}
+
+float MsaaResolveDepthPixel(float4 position : SV_Position) : SV_Depth {
+    float depth;
+    MsaaNearestSample(int2(position.xy), depth);
+    return depth;
+}
+
+struct MsaaDepthVelocityOutput {
+    float4 velocity : SV_Target0;
+    float depth : SV_Depth;
+};
+
+MsaaDepthVelocityOutput MsaaResolveDepthVelocityPixel(float4 position : SV_Position) {
+    const int2 pixel = int2(position.xy);
+    MsaaDepthVelocityOutput output;
+    const int nearest = MsaaNearestSample(pixel, output.depth);
+    output.velocity = MsaaResolveVelocity.Load(pixel, nearest);
+    return output;
+}

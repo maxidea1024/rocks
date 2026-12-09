@@ -1,0 +1,34 @@
+// MSAA resolve self-test 패턴 PS다(Docs/Design/Renderer 31.7절 RS8a). 표본마다(SV_SampleIndex — 표본 빈도
+// shading) 알려진 색·velocity·깊이를 쓴다. 값은 half·float에 정확한 분수다(깊이는 k/128). C++ 거울은
+// MsaaResolveSelfTest.cpp PatternSample이다.
+// - 종류 0(모든 표본 같음 — 내부), 1(짝수 표본이 앞 — 가장자리), 2(표본마다 다름), 3(표본 0·1이 같은
+//   가장 가까운 깊이 — 2x에도 있는 번호가 작은 표본 규칙, velocity가 표본마다 달라 고른 표본이 드러난다).
+
+struct MsaaPatternOutput {
+    float4 color : SV_Target0;
+    float4 velocity : SV_Target1;
+    float depth : SV_Depth;
+};
+
+MsaaPatternOutput PatternPS(float4 position : SV_Position, uint sampleIndex : SV_SampleIndex) {
+    const uint2 pixel = uint2(position.xy);
+    const uint base = (pixel.x % 8u) + 8u * (pixel.y % 8u);
+    const uint kind = (pixel.x + pixel.y) % 4u;
+    const uint key = kind == 0u ? 0u : sampleIndex;
+    uint depthStep = base + 1u;
+    if (kind == 1u) {
+        depthStep = (sampleIndex & 1u) == 0u ? base + 64u : base + 1u;
+    } else if (kind == 2u) {
+        depthStep = base + 1u + 16u * sampleIndex;
+    } else if (kind == 3u) {
+        depthStep = sampleIndex < 2u ? base + 40u : base + 2u;
+    }
+
+    MsaaPatternOutput output;
+    output.color = float4(float(base + 16u * key) / 16.0, float(63u - base + 8u * key) / 32.0,
+                          float(key * key + 1u) / 4.0, float(key + 1u) / 8.0);
+    output.velocity =
+        float4((float(base) - 32.0 + 4.0 * float(key)) / 64.0, (float(key) - 2.0) / 32.0, 0.0, 0.0);
+    output.depth = float(depthStep) / 128.0;
+    return output;
+}

@@ -81,7 +81,8 @@ constexpr NameEntry<uint32> FeatureNames[] = {
     {"waveOperations", ShaderFeatureWaveOperations},
     {"vertexViewportLayerOutput", ShaderFeatureVertexViewportLayerOutput},
     {"typedUavLoad", ShaderFeatureTypedUavLoad},
-    {"debugPixelUav", ShaderFeatureDebugPixelUav}};
+    {"debugPixelUav", ShaderFeatureDebugPixelUav},
+    {"sampleRateShading", ShaderFeatureSampleRateShading}};
 
 // 플랫폼 분류("platformClass" — 16.5절 SSD89, UE DDSPI bIsMobile·bIsPC·bIsConsole)다.
 constexpr NameEntry<uint32> PlatformClassNames[] = {{"Mobile", ShaderPlatformClassMobile},

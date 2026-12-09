@@ -57,18 +57,22 @@ enum ShaderFeatureBits : uint32 {
     ShaderFeatureTypedUavLoad = 1u << 3,
     // 개발 전용 PS 진단 버퍼(7.2절 12항, 16.1절 SSD34). 런타임 확인 기능이다(Vulkan PS 쓰기가 선택
     // 기능 fragmentStoresAndAtomics다).
-    ShaderFeatureDebugPixelUav = 1u << 4
+    ShaderFeatureDebugPixelUav = 1u << 4,
+    // PS 입력 SV_SampleIndex(표본 빈도 shading, 7.2절 7항 개정 77). 런타임 확인 기능이다(Vulkan
+    // 선택 기능 sampleRateShading). 장치 쪽 값은 DeviceCaps의 sampleRateShading이다.
+    ShaderFeatureSampleRateShading = 1u << 5
 };
 
 // 모든 기능 비트다(SC10이 기능마다 ROCKS_FEATURE_<이름>을 정의한다 — 어휘를 더하면 이 값도 바꾼다).
-inline constexpr uint32 AllShaderFeatures = ShaderFeatureCompute | ShaderFeatureWaveOperations |
-                                            ShaderFeatureVertexViewportLayerOutput |
-                                            ShaderFeatureTypedUavLoad | ShaderFeatureDebugPixelUav;
+inline constexpr uint32 AllShaderFeatures =
+    ShaderFeatureCompute | ShaderFeatureWaveOperations | ShaderFeatureVertexViewportLayerOutput |
+    ShaderFeatureTypedUavLoad | ShaderFeatureDebugPixelUav | ShaderFeatureSampleRateShading;
 
 // 런타임 확인 기능 비트 묶음이다. 나머지 기능은 장치 보장 기능이다. 셰이더 라이브러리 항목은
 // 요구 기능 가운데 이 비트만 담는다(12.2절).
-inline constexpr uint32 RuntimeCheckedShaderFeatures =
-    ShaderFeatureVertexViewportLayerOutput | ShaderFeatureDebugPixelUav;
+inline constexpr uint32 RuntimeCheckedShaderFeatures = ShaderFeatureVertexViewportLayerOutput |
+                                                       ShaderFeatureDebugPixelUav |
+                                                       ShaderFeatureSampleRateShading;
 
 // feature 비트 하나가 런타임 확인 기능인가.
 constexpr bool IsRuntimeCheckedShaderFeature(uint32 feature) noexcept {

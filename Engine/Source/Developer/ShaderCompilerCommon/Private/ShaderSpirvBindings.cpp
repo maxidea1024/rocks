@@ -69,6 +69,8 @@ StringView BuiltInSemantic(int builtIn) noexcept {
         return "SV_IsFrontFace";
     case SpvBuiltInFragDepth:
         return "SV_Depth";
+    case SpvBuiltInSampleId:
+        return "SV_SampleIndex";
     case SpvBuiltInGlobalInvocationId:
         return "SV_DispatchThreadID";
     case SpvBuiltInWorkgroupId:

@@ -396,6 +396,11 @@ bool ShaderSet::RuntimeFeaturesSupported(uint32 features) const noexcept {
         return false;
     }
 
+    // PS 표본 번호 입력은 표본 빈도 shading이 되는 장치만 받는다(ShaderSystem 7.2절 7항 개정 77).
+    if ((features & shader::ShaderFeatureSampleRateShading) != 0 && !device.sampleRateShading) {
+        return false;
+    }
+
     // PS 진단 버퍼는 그 자리를 묶는 장치만 받는다(RenderBase 9.11절 6항 — 읽기·비우기는 엔진 셰이더
     // SL2).
     return (features & shader::ShaderFeatureDebugPixelUav) == 0 || device.pixelDebugBuffer;

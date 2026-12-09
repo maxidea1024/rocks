@@ -262,6 +262,13 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
     CHECK((pc->features & ShaderFeatureVertexViewportLayerOutput) == 0);
     CHECK((android->features & ShaderFeatureVertexViewportLayerOutput) == 0);
     CHECK(IsRuntimeCheckedShaderFeature(ShaderFeatureVertexViewportLayerOutput));
+    // 개정 77: PS 표본 번호 입력(표본 빈도 shading)은 모든 형식에 런타임 확인 기능으로 있다.
+    const ShaderFormatDefinition* const all[] = {d3d12, vulkan, d3d11, pc, android};
+    for (const ShaderFormatDefinition* format : all) {
+        CHECK((format->features & ShaderFeatureSampleRateShading) != 0);
+    }
+
+    CHECK(IsRuntimeCheckedShaderFeature(ShaderFeatureSampleRateShading));
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureCompute));
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureWaveOperations));
 }

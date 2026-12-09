@@ -86,3 +86,19 @@
 | RS8c | masked coverage(머티리얼 정의·depth·base·velocity PS), TestContent 시험 머티리얼, GLES 측정과 tiled attachment resolve·메모리 없는 attachment 결정 | coverage 표 단위 시험(mask → `(1 << N) − 1`로 가린 bit 수, N = 1·2·4), self-test masked 판 가장자리의 coverage 단계(1표본 clip과 다름), GLES MSAA 장면 실행 |
 
 - 시험 장면은 큐브 그대로다(사용자 지시). 사람 확인은 마지막에 한꺼번에다.
+
+### 31.8 RS8a 구현 기록
+
+- **RS8a1(설정·판정·CPU 참조).** `render.msaa_count`(Boot, 범위 1–4에 검증 — 1·2·4만, 사유 "MSAA sample count must be 1, 2 or 4")·`MsaaCountSetting()`·`RendererGpuDesc::msaaSampleCount`다. `Renderer/MsaaResolve.h`:
+  - `ChooseMsaaSampleCount(requested, formats, sampleRateShading)` — 요청 이하 가운데 모든 형식의 표본 수 bit에 있는 가장 큰 수, 막은 첫 형식(`limitingFormat`), 표본 빈도 없음이면 1(`sampleRateShadingMissing`). 장치 없이 시험한다.
+  - `SelectMsaaSampleCount(device, sceneDepthFormat, requested)` — 장면 색·깊이·velocity·굴절 형식의 `GetPixelFormatSampleCounts`로 위를 부르고, 낮추면 Warning(요청 수·쓰는 수·막은 형식 또는 표본 빈도 없음), 잘못된 요청은 Error 뒤 1이다.
+  - `ResolveMsaaColor`(휘도 가중, alpha 단순 평균)·`ResolveMsaaDepthVelocity`(깊이 최댓값 `>` 비교 — 같으면 번호가 작은 표본, 같은 표본의 velocity, 개수가 다르면 velocity 0)다.
+  - `DeviceFeatures::sampleRateShading` — D3D11·D3D12·GLES·Metal 참, Vulkan은 물리 장치가 지원하면 켜고 참이다.
+- **RS8a2(셰이더·그래프·self-test).**
+  - 셰이더 타입: `MsaaResolveColorPixel`·`MsaaResolveDepthPixel`·`MsaaResolveDepthVelocityPixel`(`Utility/MsaaResolve.rsf`)과 `MsaaUnpackColorPixel`·`MsaaUnpackDepthPixel`(`Utility/MsaaUnpack.rsf`)이다. 31.4절의 `…Ps` 이름은 엔진 PS 이름 규칙(`…Pixel`)으로 바꿨다. 퍼뮤테이션 `MSAA_SAMPLE_COUNT`는 SparseInt {4, 2}(번호 4 → 1, 2 → 0 — `MsaaSampleCountPermutation`)다.
+  - 깊이 resolve의 스텐실은 Always·Zero 파이프라인 대신 대상 clear 0이 남는 것으로 같은 결과를 낸다(깊이는 Always·쓰기). 원본이 빈 갈래(색·velocity)는 pass를 넣지 않는다. 입력 계약 위반(표본 수·사각형·빠진 대상·열지 않은 집합)은 원인을 Error로 남기고 `InvalidArgument`다. 퍼뮤테이션 번호는 `MsaaShaderSampleCounts` 배열에서 유도한다. velocity 대상은 표지 clear(`RendererVelocityNotWrittenMarker`) 뒤 rect만 쓴다.
+  - unpack은 MSAA 텍스처를 폭 N배 1표본 텍스처로 옮기고 깊이는 `R32Float`로 낸다. 좌표 나눗셈은 uint다(FXC가 부호 있는 정수 `/`·`%`를 경고 X3556으로 내고 엔진 셰이더는 경고를 오류로 한다).
+  - **표본 빈도 PS는 셰이더 시스템 런타임 확인 기능 `sampleRateShading`이다**(ShaderSystem 개정 77). 바인딩 규칙이 PS 입력 `SV_SampleIndex`를 막고 있어 self-test 패턴 PS가 컴파일되지 않았다. 셰이더 타입이 기능을 요구하고 셰이더 집합이 `DeviceFeatures::sampleRateShading`으로 장치를 확인한다. **RS8b 주의**: 요구 기능은 타입 단위라 하늘·안개·굴절 적용의 표본별 퍼뮤테이션은 같은 타입의 퍼뮤테이션이 아니라 기능을 요구하는 별도 MSAA 타입이어야 한다(1표본 타입이 기능 없는 장치에서 막히지 않게).
+  - 셰이더 golden: `EngineShaders_CompileMatrix`가 모든 형식(Metal은 Windows에서 제외)에서 resolve 셋·unpack 둘을 퍼뮤테이션 둘로 컴파일한다. 31.4절 미확인 가운데 FXC·SPIRV-Cross ESSL의 `SV_SampleIndex` 변환은 컴파일로 확인했다(GLES MSAA 깊이 읽기 실행은 아래 self-test 결과).
+  - self-test(Sandbox `MsaaResolveSelfTest`, 렌더러 묶음): 16×8 MSAA 텍스처(색 `RendererSceneColorFormat`·velocity·장면 깊이)를 표본 빈도 패턴 PS로 채운다. 픽셀 종류 넷 — 모든 표본 같음, 짝·홀 표본 깊이 다름, 표본마다 깊이 다름, 표본 0·1이 같은 최댓값 깊이(2x에도 — 번호 규칙, velocity가 표본마다 달라 고른 표본이 드러남). rect (2,1) 크기 12×6만 resolve하고, unpack 셋과 resolve된 깊이의 색 사본을 내보내 읽는다. 단언: unpack이 패턴 그대로(색·velocity bit, D24 깊이는 1/16777215 안), resolve 깊이·velocity가 CPU 참조와 bit, 색은 상대 1e-3, rect 밖은 clear 값, 섞인 픽셀과 같은 최댓값 깊이를 velocity가 다른 표본 둘 이상이 가진 픽셀(펼친 표본으로 셈)이 있음, 4x가 돌았으면 `SelectMsaaSampleCount(4)`가 4. 표본 수 2·4, 장치가 형식·표본 빈도를 못 하면 사유를 찍고 건너뛴다.
+  - 결과(2026-12-10): D3D12·D3D12 WARP·D3D11·D3D11 WARP·OpenGL ES·OpenGL ES on GL core·Vulkan은 2x·4x 모두, Vulkan software(lavapipe)는 4x만(`RGBA16Float` 2표본 미지원 — 사유 출력 뒤 건너뜀) PASS다. unpack·깊이·velocity 불일치 0, 색 최대 상대 오차 9.19e-4(D3D12)·9.09e-4(그 밖 4x), rect 밖 0, 섞인 픽셀 96·같은 깊이 픽셀 32(2x)·64(4x), 모든 장치 `SelectMsaaSampleCount(4)` = 4(표본 빈도 있음). GLES MSAA 깊이 SRV 읽기(31.4절 미확인)도 이 실행으로 확인했다. 엔진 셰이더 타입이 늘어 TestContent 재쿠킹(`asset-cook --engine`·`--project=Programs/Sandbox/TestContent`)이 필요했다(옛 쿠킹은 `TypeSetMismatch`).
