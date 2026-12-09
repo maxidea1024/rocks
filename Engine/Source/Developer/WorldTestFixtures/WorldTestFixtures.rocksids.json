@@ -572,6 +572,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::SavePlacement::instance",
+      "id": "21fecd9c5aa24b758d3fb2938e761b63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SavePlacement::target",
+      "id": "575f488c2b2e4b7996591bbf0e045f3a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SavePlacement::value",
       "id": "f3313b2cdecc41e5a5e203a7362c3732",
       "aliases": [],
@@ -777,6 +791,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::PrefabHookActor",
       "id": "1eae732f85dd4eccbcfc834949d9f65b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabLifecycleComponent",
+      "id": "a4b1be30ff2345828e70ed89517327c7",
       "aliases": [],
       "retired": false
     },

@@ -18,7 +18,7 @@
 
 **UE 5.8 근거.** 방식 선택은 view마다 한 번(`R/IndirectLightRendering.cpp:570–645`, 호출 `DSR:1403`)이고 선택 결과로 HZB 요구(furthest·closest)를 정한다(`DSR:1411–1433`). Lumen 진입점: 장면 갱신(`DSR:1967, 2895`), 장면 조명(`DSR:3042`, base pass 전), 간접광 계산·합성(`DSR:3430, 3519`, `R/IndirectLightRendering.cpp:1073–1262`), 투명 앞층(`DSR:3497, 3996`). 소비 자원: scene textures(GBuffer·깊이), HZB, velocity, distance field 또는 RT TLAS. 외부 GI plugin hook은 GBuffer A·B·C·깊이·SceneColor를 넘기는 delegate다(`R/DeferredShadingRenderer.h:225–255`, broadcast `R/IndirectLightRendering.cpp:1249–1262`). Lumen은 forward를 지원하지 않는다(`RU:2622`).
 
-**Rocks 간접광 입력 계약.** 모든 동적 GI 방식(VoxelConeTracing·DynamicGI·RayTraced)은 아래 두 제품 가운데 하나 이상을 낸다. 두 경로가 같은 제품을 같은 함수로 소비한다(계획 14.3절 "모든 방식은 Forward+와 Deferred가 같은 GI 결과를 조명 입력으로 소비").
+**Rocks 간접광 입력 계약.** 모든 동적 GI 방식(VoxelConeTracing·Radia·RayTraced)은 아래 두 제품 가운데 하나 이상을 낸다. 두 경로가 같은 제품을 같은 함수로 소비한다(계획 14.3절 "모든 방식은 Forward+와 Deferred가 같은 GI 결과를 조명 입력으로 소비").
 
 | 제품 | 뜻 | 생성 시점 | 소비(Forward+) | 소비(Deferred) |
 |---|---|---|---|---|

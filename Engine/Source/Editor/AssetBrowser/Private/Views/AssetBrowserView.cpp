@@ -1268,6 +1268,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckTree() && passed;
     passed = CheckViewFeatures() && passed;
     passed = CheckActions() && passed;
+    passed = CheckContextMenus() && passed;
     if (context.scratchProject) {
         passed = CheckImport() && passed;
         passed = CheckNewLevel() && passed;

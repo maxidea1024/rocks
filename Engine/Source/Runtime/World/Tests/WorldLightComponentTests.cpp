@@ -896,7 +896,7 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 49, false},
         {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 46, false},
         {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 55, false},
-        {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 33, false},
+        {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 34, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 10 + ActorEditorFields, false},
         {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 10 + ActorEditorFields, false},

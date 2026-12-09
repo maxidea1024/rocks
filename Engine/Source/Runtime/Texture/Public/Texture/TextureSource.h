@@ -53,17 +53,25 @@ ROCKS_STRUCT()
 struct TextureSourceColorSettings {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Color Management")
     TextureSourceEncoding encodingOverride = TextureSourceEncoding::None;
-    ROCKS_PROPERTY() TextureColorSpace colorSpace = TextureColorSpace::None;
-    ROCKS_PROPERTY() Vec2d redChromaticityCoordinate { 0.0, 0.0 };
-    ROCKS_PROPERTY()
-    Vec2d greenChromaticityCoordinate{0.0, 0.0};
-    ROCKS_PROPERTY()
-    Vec2d blueChromaticityCoordinate{0.0, 0.0};
-    ROCKS_PROPERTY()
-    Vec2d whiteChromaticityCoordinate{0.0, 0.0};
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Color Management")
+    TextureColorSpace colorSpace = TextureColorSpace::None;
+    ROCKS_PROPERTY(Edit, Category = "Color Management",
+                   ShowIf = "colorSpace == TextureColorSpace::Custom")
+    Vec2d redChromaticityCoordinate = Vec2d{0.0, 0.0};
+    ROCKS_PROPERTY(Edit, Category = "Color Management",
+                   ShowIf = "colorSpace == TextureColorSpace::Custom")
+    Vec2d greenChromaticityCoordinate = Vec2d{0.0, 0.0};
+    ROCKS_PROPERTY(Edit, Category = "Color Management",
+                   ShowIf = "colorSpace == TextureColorSpace::Custom")
+    Vec2d blueChromaticityCoordinate = Vec2d{0.0, 0.0};
+    ROCKS_PROPERTY(Edit, Category = "Color Management",
+                   ShowIf = "colorSpace == TextureColorSpace::Custom")
+    Vec2d whiteChromaticityCoordinate = Vec2d{0.0, 0.0};
+    ROCKS_PROPERTY(
+        Edit, Category = "Color Management",
+        EnableIf = "colorSpace != TextureColorSpace::None && colorSpace != TextureColorSpace::sRGB")
     TextureChromaticAdaptationMethod chromaticAdaptationMethod =
         TextureChromaticAdaptationMethod::Bradford;
 };

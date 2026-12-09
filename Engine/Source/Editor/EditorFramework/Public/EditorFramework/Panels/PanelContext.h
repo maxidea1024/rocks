@@ -21,6 +21,7 @@ namespace rocks::editor {
 class AssetOpenRegistry;
 class EditorAssetSession;
 class EditorLevelSession;
+class MenuRegistry;
 class ShellAssetEvents;
 
 // 패널 내용 함수가 받는 셸 재료다(Docs/Design/RocksStrata 22.2절 STD46). 탭을 열 때마다 셸이
@@ -45,6 +46,9 @@ struct PanelContext {
     AssetOpenRegistry* openers = nullptr;
     // 셸 편집 레벨 세션이다(Outliner 등 — 24.5절 세부 9, assets가 있으면 있다). 패널보다 오래 산다.
     EditorLevelSession* levels = nullptr;
+    // 셸 메뉴 등록부다(문맥 메뉴 채우기 — 25장 STD82, 셸 모듈 수명). 패널보다 오래 산다. 없을 수
+    // 있다.
+    MenuRegistry* menus = nullptr;
 };
 
 } // namespace rocks::editor

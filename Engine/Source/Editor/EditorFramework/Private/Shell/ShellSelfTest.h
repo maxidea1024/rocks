@@ -2,7 +2,9 @@
 
 #include "ShellAssets.h"
 #include "ShellContent.h"
+#include "ShellMenuBar.h"
 
+#include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 
 #include <UiWindowHost/Window/UiWindowSet.h>
@@ -25,11 +27,15 @@ class ShellLevels;
 // 검사(22.4절 6)는 self-test 프로젝트 세션(프로젝트·/Engine 마운트·revision·레벨·프리팹 타입)과
 // 확장 패널 selfCheck다. scratchProject는 열린 프로젝트를 self-test가 만들었는지다(23장 STD58 —
 // 확장 검사가 콘텐츠를 바꿔도 된다). 레벨 검사(24.5절 세부 9)는 레벨 없는 메뉴 상태와 창 제목이다.
+// 메뉴 검사(25장 STD83)는 menuBar가 menus의 `Shell.MainMenu`와 같은지, 시험 소유자의 항목·최상위
+// 메뉴가 자리에 놓였다가 놓으면 빠지는지다. 명령 검사(26장 STD91)는 commands의 셸 셋, 막대 채우기
+// 문맥의 창 명령 목록, File Save Current Level 명령 항목과 그 단축키다.
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        const ShellContent& content, const PanelRegistry& panels,
                        ShellLayout& layout, const ShellOutputLog& outputLog, LogSystem* logs,
-                       const ui::MenuBar* menu, ShellExtensions& extensions, ShellAssets& assets,
-                       ShellLevels& levels, bool scratchProject) noexcept;
+                       ShellMenuBar& menuBar, MenuRegistry& menus, ShellExtensions& extensions,
+                       ShellAssets& assets, ShellLevels& levels, EditorCommands& commands,
+                       bool scratchProject) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.

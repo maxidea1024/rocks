@@ -16,4 +16,7 @@ public sealed class PrefabEditor : EngineModuleRules
     // Prefab: PrefabAsset and the body encode. AssetDatabase: the editor package set. AssetCooker: the PrefabAsset cook processor.
     // WorldBodyEditor: the shared dependency classification and reference array replacement. World: the edit world save checks.
     protected override string[] PublicDependencies => ["Core", "Prefab", "AssetDatabase", "AssetRuntime", "AssetCooker", "World", "WorldBodyEditor"];
+
+    // LevelAssetsEditor: the level duplicate's placement remap registration (RegisterLevelPlacementRemap — Docs/Design/Prefab section 14.9).
+    protected override string[] PrivateDependencies => ["LevelAssetsEditor"];
 }

@@ -52,9 +52,15 @@ public:
         return host_;
     }
 
-    // 쿠킹에 backend의 형식이 있는가(Windows 엔진 쿠킹에는 OpenGL이 없다 — GLES31_PC는 쿠킹하지
-    // 않는다). 준비되지 않았으면 false다.
+    // 쿠킹에 backend의 형식이 있는가(출시·미리보기 backend — Windows 엔진 쿠킹에는 OpenGL이 없고,
+    // 시험 콘텐츠 쿠킹은 OpenGL을 미리보기 backend로 둔다, Renderer 31.10절 RS8c2). 준비되지
+    // 않았으면 false다.
     bool Cooks(rocks::graphics::Backend backend) const noexcept;
+
+    // 출시 backend 표(순서와 backend마다 형식 목록)가 other와 같은가(시험 콘텐츠 프로필의
+    // shaderFormats 복사본이 엔진 Windows 프로필과 어긋나지 않았는지 — Renderer 31.10절 RS8c2).
+    // 둘 중 하나라도 준비되지 않았으면 false다.
+    bool SameShippingBackends(const CookedSelfTestShaders& other) const noexcept;
 
 private:
     explicit CookedSelfTestShaders(rocks::Allocator& allocator) noexcept;

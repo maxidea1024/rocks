@@ -201,6 +201,13 @@ struct AssetTypeHooks {
     // 대표 에셋뿐이라 객체 경로가 있는 Soft 참조는 풀리지 않으므로 저장이
     // WorldObjectSoftReference로 거부한다(경로가 빈 값 — 에셋 자체 — 은 정상이다).
     bool valueGraphRepresentative = false;
+    // 타입별 확장이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절 — 레벨 복제가 배치 원소
+    // 타입의 다시 매기기 hook을 찾는다). 형식은 extensionKind(그 형식의 이름 Guid — 읽는 모듈이
+    // 정한다)가 정하고, 등록·조회는 그 모듈의 typed API로 감싼다. 확장 항목은 hook 칸·표지를 둘 수
+    // 없다. 표의 열쇠는 (타입, extensionKind)다(hook 항목은 종류 0 — 같은 타입에 hook 항목 하나와
+    // 종류마다 확장 항목 하나씩). extension은 등록보다 오래 산다.
+    const void* extension = nullptr;
+    Guid extensionKind{};
 };
 
 // 등록 handle이다. 소멸하거나 Release하면 표에서 그 항목을 지운다(모듈 등록 수명에 묶는다).
@@ -224,6 +231,7 @@ private:
 
     AssetTypeHookTable* table_ = nullptr;
     TypeId type{};
+    Guid kind{};
 };
 
 class ROCKS_ASSETRUNTIME_API AssetTypeHookTable {
@@ -234,9 +242,19 @@ public:
     AssetTypeHookTable(const AssetTypeHookTable&) = delete;
     AssetTypeHookTable& operator=(const AssetTypeHookTable&) = delete;
 
-    // type의 hook을 등록한다. 오류: 0 type·모두 null이고 표지도 없는 hooks InvalidArgument, 이미
-    // 등록한 type AlreadyExists, 할당 실패. 표는 등록 handle보다 오래 살아야 한다.
+    // type의 hook(또는 확장 — extension·extensionKind)을 등록한다. 오류: 0 type·모두 null이고
+    // 표지도 확장도 없는 hooks InvalidArgument, 확장과 종류 중 하나만 있음·확장 항목에 hook 칸·표지
+    // InvalidArgument, 같은 (type, 종류) AlreadyExists, 할당 실패. 표는 등록 handle보다 오래 살아야
+    // 한다.
     Result<AssetTypeHookRegistration> Register(TypeId type, AssetTypeHooks hooks) noexcept;
+
+    // (type, kind)로 등록한 확장이다(정확히 그 타입 — base 사슬을 보지 않는다). 없으면 null.
+    // kind 0이면 null이다. 할당하지 않는다.
+    //
+    // 사용 예:
+    //   const auto* hook = static_cast<const EntityRemapPlacementHook*>(
+    //       table.FindExtension(elementType, LevelPlacementRemapExtension));
+    const void* FindExtension(TypeId type, Guid kind) const noexcept;
 
     // object(대표 에셋 — 타입 type)의 태그·Build 의존을 sink에 모은다. type에서 base 사슬로 가장
     // 가까운 hook 하나를 부른다(없으면 아무것도 하지 않고 성공). 오류: hook의 오류, 타입 조회
@@ -299,7 +317,7 @@ private:
     // start부터(skipStart면 start의 base부터) base 사슬로 kind hook이 있는 가장 가까운 항목을
     // 찾는다(없으면 null). 오류: 사슬의 타입 조회 오류.
     Result<const Entry*> Find(TypeId start, HookKind kind, bool skipStart) const noexcept;
-    void Remove(TypeId type) noexcept;
+    void Remove(TypeId type, Guid kind) noexcept;
 
     TypeRegistry* types_;
     Array<Entry> entries_;

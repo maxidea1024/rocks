@@ -1,5 +1,6 @@
 #include "OutlinerView.h"
 
+#include "OutlinerMenus.h"
 #include "OutlinerRow.h"
 #include "OutlinerViewWarnings.h"
 
@@ -11,6 +12,7 @@
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <LevelEditor/LevelEditorIds.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -301,32 +303,62 @@ void OutlinerView::Step(bool undo) noexcept {
 }
 
 Result<SharedPtr<ui::Element>> OutlinerView::MakeContextMenu() noexcept {
+    if (menus_ == nullptr) {
+        Log::Warning(LogLevelEditor, "The Outliner context menu needs the shell menu registry");
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    }
+
     auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *contextMenu_);
     if (!context) {
         return Result<SharedPtr<ui::Element>>::Failure(context.Error());
     }
 
+    // 등록부의 Outliner 문맥 메뉴를 이 본체를 문맥 객체로 채운다(25장 STD82).
     ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
+    MenuFillContext fill;
+    Result<void> filled = fill.Add(*this);
+    if (filled) {
+        filled = menus_->Fill(OutlinerContextMenuName, menu, fill);
+    }
+
+    if (!filled) {
+        Log::Warning(LogLevelEditor, "The Outliner context menu could not be filled ({Error})",
+                     ErrorCodeName(filled.Error()));
+        return Result<SharedPtr<ui::Element>>::Failure(filled.Error());
+    }
+
+    auto panel = menu.MakePanel();
+    if (!panel) {
+        return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success(panel.Value());
+}
+
+void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder& menu) noexcept {
     OutlinerView* self = this;
-    const uint32 user = menuUser_;
+    if (section == OutlinerMenuSection::ActorEdit) {
+        const uint32 user = menuUser_;
+        menu.AddEntry(RenameText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, user]() noexcept { self->BeginRename(user, true); }),
+                       .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                           return self->tree_ && self->tree_->SelectedKeys().Size() == 1;
+                       })},
+                      ui::KeyChord{input::Key::F2});
+        menu.AddEntry(DeleteText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self]() noexcept { self->DeleteSelection(); }),
+                       .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                           return self->tree_ && !self->tree_->SelectedKeys().IsEmpty();
+                       })},
+                      ui::KeyChord{input::Key::Delete});
+        return;
+    }
+
     const WorldDocument* document = session_.Document();
     const StringView undoTitle = document != nullptr ? document->History().NextUndoTitle() : "";
     const StringView redoTitle = document != nullptr ? document->History().NextRedoTitle() : "";
-    menu.BeginSection();
-    menu.AddEntry(RenameText,
-                  {.execute = Delegate<void()>::CreateLambda(
-                       [self, user]() noexcept { self->BeginRename(user, true); }),
-                   .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                       return self->tree_ && self->tree_->SelectedKeys().Size() == 1;
-                   })},
-                  ui::KeyChord{input::Key::F2});
-    menu.AddEntry(
-        DeleteText,
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->DeleteSelection(); }),
-         .canExecute = Delegate<bool()>::CreateLambda(
-             [self]() noexcept { return self->tree_ && !self->tree_->SelectedKeys().IsEmpty(); })},
-        ui::KeyChord{input::Key::Delete});
-    menu.AddSeparator();
     menu.AddEntry(
         OutlinerStepText(UndoText, UndoTitleText, undoTitle),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Step(true); }),
@@ -337,12 +369,6 @@ Result<SharedPtr<ui::Element>> OutlinerView::MakeContextMenu() noexcept {
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Step(false); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStep(false); })});
-    auto panel = menu.MakePanel();
-    if (!panel) {
-        return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
-    }
-
-    return Result<SharedPtr<ui::Element>>::Success(panel.Value());
 }
 
 ui::KeyReply OutlinerView::OnKeyEvent(const ui::KeyEvent& key) noexcept {

@@ -8,5 +8,10 @@ namespace rocks::editor {
 inline constexpr StringView AssetBrowserModuleName = "AssetBrowser";
 // Asset Browser 패널 ID다(배치 저장·다른 패널의 PanelPlacement::relativeTo — 표시 이름과 분리).
 inline constexpr StringView AssetBrowserPanelId = "AssetBrowser";
+// Asset Browser 문맥 메뉴 이름이다(메뉴 등록부 — Docs/Design/RocksStrata 25장 STD82, UE
+// ContentBrowser.AssetContextMenu·ContentBrowser.AddNewContextMenu). 항목(카드·행) 메뉴와 빈 자리
+// 메뉴다. 다른 모듈이 이 이름에 묶음·항목을 더한다.
+inline constexpr StringView AssetBrowserItemContextMenuName = "AssetBrowser.ItemContextMenu";
+inline constexpr StringView AssetBrowserAreaContextMenuName = "AssetBrowser.AreaContextMenu";
 
 } // namespace rocks::editor

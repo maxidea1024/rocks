@@ -21,6 +21,7 @@
 #include <World/Physics/BodyMotion.h>
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/BodyWeldDesc.h>
+#include <World/Physics/HitResult.h>
 
 // Jolt.h가 Jolt의 모든 헤더보다 먼저 와야 한다(Core.h의 설정).
 // clang-format off
@@ -276,6 +277,11 @@ struct ShapePart {
     // 삼각형 슬롯별 재질 표다(7.1.32절 PH7b2 — 없으면 모든 삼각형이 material). 만든 뒤 바꾸지
     // 않는다 (바꿀 때는 새 표로 갈아 끼운다 — 부분 값을 복사해도 나눠 쥔다).
     SharedPtr<const TriangleMaterialTable> triangleMaterials;
+    // physics asset body 번호·뼈 이름·body별 overlap이다(PhysicsModule 9.4절 — 루트 부분은
+    // BodyCreateDesc 값, weld 자식은 컴포넌트 body라 NoBodyIndex·None).
+    int32 bodyIndex = NoBodyIndex;
+    Name boneName;
+    bool multiBodyOverlap = false;
 };
 
 // body 형상이다: inner는 원소 묶음(질량 중심 감싸기 전), mixedCollision은 잎의 충돌 켬이 서로

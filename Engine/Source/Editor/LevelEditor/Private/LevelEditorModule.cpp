@@ -1,4 +1,5 @@
 #include "LevelEditorLog.h"
+#include "Outliner/OutlinerMenus.h"
 #include "Outliner/OutlinerView.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -10,8 +11,9 @@
 #include <ModuleLoader/ModuleStartContext.h>
 
 // LevelEditor 모듈의 수명 객체다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63): Startup이
-// 셸 확장 등록부에 Outliner 패널을 등록하고(주 영역 오른쪽 — UE 기본 오른쪽 위) Shutdown이 토큰을
-// 놓는다. 레벨 열기는 셸(ShellLevels) 몫이다(STD62).
+// 셸 확장 등록부에 Outliner 패널을 등록하고(주 영역 오른쪽 — UE 기본 오른쪽 위) 메뉴 등록부에
+// Outliner 문맥 메뉴를 올리며(25장 STD82) Shutdown이 토큰을 놓는다. 레벨 열기는 셸(ShellLevels)
+// 몫이다(STD62).
 namespace rocks::editor {
 
 namespace {
@@ -35,6 +37,7 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) no
         return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
     }
 
+    panel.Value()->SetMenus(context.menus);
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogLevelEditor, "The Outliner panel could not be built ({Error})",
                    ErrorCodeName(ready.Error()));
@@ -80,16 +83,28 @@ public:
             return Result<void>::Failure(token.Error());
         }
 
+        auto menus = RegisterOutlinerMenus(shell->Menus(), context.Lease());
+        if (!menus) {
+            Log::Error(LogLevelEditor,
+                       "The Outliner context menu could not be registered ({Error})",
+                       ErrorCodeName(menus.Error()));
+            token.Value().Reset();
+            return Result<void>::Failure(menus.Error());
+        }
+
         token_ = Move(token.Value());
+        menus_ = Move(menus.Value());
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
+        menus_.Reset();
         token_.Reset();
     }
 
 private:
     ShellExtensionToken token_;
+    MenuOwnerToken menus_;
 };
 
 } // namespace

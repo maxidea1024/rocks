@@ -493,6 +493,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkinnedMeshComponent::physicsAssetOverride_",
+      "id": "4584ca52fedb45a98483fd270d5a32fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkinnedMeshComponent::renderStatic_",
       "id": "8f9119db801b4001a697b1cf1b360de6",
       "aliases": [],

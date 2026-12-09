@@ -70,7 +70,9 @@ struct CookedManifestShaderLibraries::State {
 
     Allocator& allocator;
     String root;
+    // 매니페스트 순서(출시 뒤 미리보기)다. 앞 shipped개가 출시 backend다.
     Array<graphics::Backend> backends;
+    usize shipped = 0;
     Array<cooked_manifest_detail::BackendFormats> formats;
     Array<CookedManifestArtifact> artifacts;
 };
@@ -104,6 +106,9 @@ CookedManifestShaderLibraries::TryCreate(Allocator& allocator, platform::FileSys
         if (!state.backends.TryPushBack(parsed) || !state.formats.TryEmplaceBack(allocator)) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
+
+        // 검증한 매니페스트는 미리보기 backend를 출시 backend 뒤에만 둔다.
+        state.shipped += backend.preview ? 0u : 1u;
 
         BackendFormats& formats = state.formats[state.formats.Size() - 1];
         for (const String& format : backend.formats) {
@@ -152,7 +157,12 @@ CookedManifestShaderLibraries::CookedManifestShaderLibraries(platform::FileSyste
 CookedManifestShaderLibraries::~CookedManifestShaderLibraries() noexcept = default;
 
 Span<const graphics::Backend> CookedManifestShaderLibraries::Backends() const noexcept {
-    return state_->backends.View();
+    return Span<const graphics::Backend>(state_->backends.Data(), state_->shipped);
+}
+
+Span<const graphics::Backend> CookedManifestShaderLibraries::PreviewBackends() const noexcept {
+    return Span<const graphics::Backend>(state_->backends.Data() + state_->shipped,
+                                         state_->backends.Size() - state_->shipped);
 }
 
 Span<const StringView>

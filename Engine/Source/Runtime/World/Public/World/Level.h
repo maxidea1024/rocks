@@ -11,6 +11,7 @@
 namespace rocks {
 
 namespace detail {
+struct EntityRemapAccess;
 struct LevelGraphTestAccess;
 struct LevelStripAccess;
 } // namespace detail
@@ -106,6 +107,9 @@ private:
     friend struct detail::LevelStripAccess;
     // 레벨 인코딩이 저장 검증의 행을 잠시 넣는다(World/LevelExpandedReference.h).
     friend class LevelExpandedReferenceSwap;
+    // Entity ID 다시 매기기가 편입하지 않은 사본의 배치 원소를 고친다(World/EntityRemap.h —
+    // Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절).
+    friend struct detail::EntityRemapAccess;
 
     ROCKS_NATIVE() World* world_ = nullptr;
     ROCKS_PROPERTY(ReadOnly, Required, Name = "actors", MaxElements = 1048576)

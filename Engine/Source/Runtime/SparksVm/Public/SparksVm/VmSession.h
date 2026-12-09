@@ -428,6 +428,18 @@ public:
     Result<void> PostNative(uint64 publisher, const VmEventKey& key, Span<const uint64> scalars,
                             Span<const uint64> refs, Span<VmBuffer* const> buffers) noexcept;
 
+    // 엔진 경로(host 필드 연산 prepare — Registry 경로 쓰기·편집·직렬화 적용)로 instance 필드를 곧
+    // 바꿀 것을 기록한다(ScriptRuntime 18절 e2-D1). SETF 기록과 같다: 판정 구간(조각 — 실행 밖이면
+    // 다음 Drain까지)에서 처음이면 지금 값을 시작 값으로 두고, 활성 instance이고 억제 문맥이 아니면
+    // Changed 자리를 확보한다. 판정은 실행 중이면 그 조각 끝, 실행 밖이면 다음 Drain 첫머리다(값이
+    // 같으면 자리 취소, 바뀌면 그 필드를 원천으로 쓰는 연결을 다시 푼다). key는 필드의 정규
+    // key({모듈 경로, `클래스.필드`} — 링크의 Field 참조 key와 같은 글자)이고 글자는 판정까지 살아
+    // 있어야 한다. bank·at·slots는 instance 저장소 위치다(FieldLocation). 큐·연쇄 상한이면
+    // Changed만 버리고 DroppedNativeEvents에 센다(e2-D3). 실패: 닫힌 session·붙지 않은
+    // instance·범위 밖 위치(InvalidArgument), 할당 실패(OutOfMemory — 기록 없음).
+    Result<void> NoteExternalWrite(uint32 instance, const VmEventKey& key, uint32 bank, uint32 at,
+                                   uint32 slots) noexcept;
+
     // 상한으로 버린 native 발행 수다(누적).
     uint64 DroppedNativeEvents() const noexcept {
         return droppedNativeEvents_;
@@ -907,11 +919,10 @@ private:
         bool native = false; // host 엔진 Event 발행(스크립트 큐 상한에 세지 않는다 — d1-D5)
     };
 
-    // 조각 안에서 처음 쓴 필드(Changed — SL 5.3절)다.
+    // 조각 안에서 처음 쓴 필드(Changed — SL 5.3절)다. 엔진 경로 쓰기도 같다(18절 e2-D1).
     struct Write {
         uint32 instance = NoBytecodeIndex;
-        const VmLinkedModule* module = nullptr;
-        uint32 fieldRef = NoBytecodeIndex;
+        VmEventKey key; // 필드 정규 key(원천 다시 연결 대조 — e2-D2)
         uint32 bank = 0;
         uint32 at = 0; // instance 저장소 위치
         uint32 slots = 0;
@@ -951,6 +962,10 @@ private:
     // 명령의 fault(Changed 자리의 BudgetExceeded·CascadeLimit), 할당 실패는 error.
     VmFaultKind NoteWrite(uint32 instance, const VmLinkedModule& module, uint32 fieldRef,
                           uint32 bank, uint32 at, uint32 slots, ErrorCode& error) noexcept;
+    // NoteWrite·NoteExternalWrite의 공통 기록이다. 반환은 Changed 자리의 상한 fault(자리는 없고
+    // 시작 값은 기록했다), 할당 실패는 error(기록 없음).
+    VmFaultKind RecordWrite(uint32 instance, const VmEventKey& key, uint32 bank, uint32 at,
+                            uint32 slots, ErrorCode& error) noexcept;
     // 조각 끝: Changed 자리 확정·취소, 원천 필드가 바뀐 연결 다시 풀기. 실패는 할당자 오류.
     Result<void> EndFragment() noexcept;
     // instance의 쓰기 기록을 지운다(시작 값을 놓고 확보한 Changed 자리를 취소 — Detach).

@@ -21,6 +21,7 @@
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/MsaaResolve.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyLight.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -281,7 +282,11 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             continue;
         }
 
-        const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, 0, 0};
+        // 수신 flag는 base pass 묶음의 스텐실 기준 값과 같은 조건이다(30.5절 RS7d3).
+        const uint32 drawFlags = (draw.stencilReference & RendererStencilReceiveDecal) != 0
+                                     ? MeshDrawFlagReceivesDecals
+                                     : 0u;
+        const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags, 0};
         (void)commands.SetDrawConstants(
             Span<const uint8>(reinterpret_cast<const uint8*>(&constants), sizeof(constants)));
         graphics::VertexBufferBinding streams[graphics::MaxVertexStreams];
@@ -367,8 +372,8 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
-    : allocator_(&allocator), renderer_(&renderer), desc_(desc), aoRandom_(allocator),
-      preintegratedGf_(allocator), scenes_(allocator), pipelines_(allocator),
+    : allocator_(&allocator), renderer_(&renderer), desc_(desc), decalSkipReports_(allocator),
+      aoRandom_(allocator), preintegratedGf_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator) {
 }
 
@@ -450,7 +455,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     // Deferred view를 만날 때 알린다).
     DeferredLightingShaders deferred;
     bool deferredOpen = false;
-    if (auto opened = OpenDeferredLighting(*allocator_, shaders, slots, deferred); opened) {
+    if (auto opened = OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                           deferred);
+        opened) {
         deferredOpen = true;
     } else if (opened.Error() != ErrorCode::NotFound) {
         return opened;
@@ -498,23 +505,27 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
-    if (preintegratedGf_.IsEmpty()) {
-        if (auto sized =
-                preintegratedGf_.TryResize(usize{PreintegratedGfWidth} * PreintegratedGfHeight * 2);
-            !sized || !BuildPreintegratedGf(preintegratedGf_.View())) {
-            Log::Error(LogRenderer, "Renderer could not build the PreintegratedGF table");
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
     // 굴절 적용 pass(28.4절 RS5c)다.
     DistortionShaders distortion;
     if (auto opened = OpenDistortion(*allocator_, shaders, slots, distortion); !opened) {
         return opened;
     }
 
+    // MSAA resolve(31.9절 RS8b2): 요청이 2 이상이면 연다. 열리지 않으면(옛 쿠킹 — 원인은
+    // OpenMsaaResolve가 Error로 남긴다) 표본 수 판정이 1과 Warning이다.
+    MsaaResolveShaders msaaResolve;
+    bool msaaResolveOpen = false;
+    if (desc_.msaaSampleCount > 1) {
+        msaaResolveOpen = OpenMsaaResolve(shaders, msaaResolve).IsOk();
+    }
+
     shaders_ = &shaders;
     project_ = projectShaders;
+    msaaResolve_ = msaaResolve;
+    msaaResolveOpen_ = msaaResolveOpen;
+    msaaSamples_ = 1;
+    msaaDecided_ = false;
+    msaaDeferredReported_ = false;
     heightFog_ = Move(fog);
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
@@ -542,6 +553,12 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     if (project_ == nullptr) {
         Log::Info(LogRenderer, "Renderer has no project shader set: the base pass and material "
                                "depth passes are not drawn");
+    } else if (!desc_.depthPrepass && desc_.dbufferDecals) {
+        // DBuffer 허용이면 Forward+ view는 늘 prepass다(30.5절 개정 148 — 정적 결정이라 여기서
+        // 한 번 알린다).
+        Log::Info(LogRenderer,
+                  "Renderer depth prepass is off: the base pass writes depth in Deferred views; "
+                  "Forward+ views draw the prepass because DBuffer decals are on (render.dbuffer)");
     } else if (!desc_.depthPrepass) {
         Log::Info(LogRenderer, "Renderer depth prepass is off: the base pass writes depth");
     }
@@ -1042,6 +1059,9 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     ambientOcclusionOpen_ = false;
     heightFog_ = HeightFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
+    // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
+    preintegratedGf_.Clear();
+    preintegratedGfFormat_ = graphics::PixelFormat::Unknown;
     post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
     shaders_ = nullptr;
@@ -1050,6 +1070,16 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
 
 void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
                               Array<RenderHandle>& retired) noexcept {
+    // 그 장면의 decal 건너뛰기 항목도 지운다(RS7d3 리뷰 반영 — 놓인 장면 항목이 남지 않게).
+    usize kept = 0;
+    for (usize index = 0; index < decalSkipReports_.Size(); ++index) {
+        if (!(decalSkipReports_[index].scene == scene)) {
+            decalSkipReports_[kept++] = decalSkipReports_[index];
+        }
+    }
+
+    // 줄이기만 하므로 실패하지 않는다.
+    (void)decalSkipReports_.TryResize(kept);
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->scene == scene) {
             ReleaseScene(device, *scenes_[index], retired);
@@ -1352,11 +1382,55 @@ Result<ConstantBlock*> RendererGpu::SkyAtmosphereConstantBlock(SceneBuffers& sce
     return Result<ConstantBlock*>::Success(scene.skyAtmosphereConstants[index].Get());
 }
 
+void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept {
+    if (msaaDecided_) {
+        return;
+    }
+
+    msaaDecided_ = true;
+    msaaSamples_ = 1;
+    if (desc_.msaaSampleCount <= 1) {
+        return;
+    }
+
+    // 장치·형식 판정(낮추면 SelectMsaaSampleCount가 이유와 함께 Warning을 남긴다)이다.
+    const uint32 selected = SelectMsaaSampleCount(device, sceneDepthFormat_, desc_.msaaSampleCount);
+    if (selected <= 1) {
+        return;
+    }
+
+    // 그 수의 resolve·표본별 PS가 엔진 집합에 있어야 한다(조용히 다른 수로 그리지 않는다). 2·4
+    // 퍼뮤테이션은 함께 쿠킹되므로 더 낮은 수는 시도하지 않고 1이다.
+    const char* missing = !msaaResolveOpen_                           ? "MSAA resolve"
+                          : heightFog_.pixel.For(selected) == nullptr ? "height fog sample rate"
+                          : skyAtmosphere_.pass.For(selected) == nullptr
+                              ? "sky atmosphere sample rate"
+                          : distortion_.pixel.For(selected) == nullptr ? "distortion sample rate"
+                                                                       : nullptr;
+    if (missing != nullptr) {
+        Log::Warning(LogRenderer,
+                     "Renderer MSAA {Samples}x falls back to 1 sample: the {Shader} shaders are "
+                     "not open (recook the engine shaders or the device lacks sample rate "
+                     "shading)",
+                     selected, StringView(missing));
+        return;
+    }
+
+    msaaSamples_ = selected;
+    if (!desc_.depthPrepass) {
+        Log::Info(LogRenderer,
+                  "Renderer MSAA {Samples}x: Forward+ views draw the depth prepass although "
+                  "render.depth_prepass is off",
+                  selected);
+    }
+}
+
 Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass,
-                                                          graphics::CullMode cull,
-                                                          uint32 stride) noexcept {
+                                                          graphics::CullMode cull, uint32 stride,
+                                                          uint32 sampleCount) noexcept {
     for (const PipelineKey& key : pipelines_) {
-        if (key.pass == pass && key.cull == cull && key.stride == stride) {
+        if (key.pass == pass && key.cull == cull && key.stride == stride &&
+            key.sampleCount == sampleCount) {
             return Result<graphics::PipelineHandle>::Success(key.pipeline);
         }
     }
@@ -1395,6 +1469,7 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
     }
 
     request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : sceneDepthFormat_;
+    request.state.sampleCount = sampleCount;
     request.state.raster = RasterFor(cull);
     request.state.drawConstantBytes = sizeof(MeshDrawConstants);
     request.state.bindings = MeshPassBindingNames();
@@ -1408,7 +1483,8 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
         return pipeline;
     }
 
-    if (auto pushed = pipelines_.TryPushBack(PipelineKey{pass, cull, stride, pipeline.Value()});
+    if (auto pushed =
+            pipelines_.TryPushBack(PipelineKey{pass, cull, stride, sampleCount, pipeline.Value()});
         !pushed) {
         return Result<graphics::PipelineHandle>::Failure(pushed.Error());
     }
@@ -1518,6 +1594,7 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     out.pixelSet = &pixelSet;
     out.pixelEntry = pixelEntry;
     out.attributeMask = stages[0]->attributeMask;
+    out.pixelRenderTargetMask = stages[1]->renderTargetMask;
     out.slotMap = slotMap.Value();
     out.resourceMap = Move(map.Value());
     out.ready = true;
@@ -1634,6 +1711,16 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         return nullptr;
     };
 
+    // ClearCoat 아래 법선 설정이 렌더러와 다르면 그리지 않는다(32.4절 RS9a2 — 예: /Engine ClearCoat
+    // 머티리얼은 늘 끔으로 쿠킹된다).
+    if (ClearCoatBottomNormalMismatch(found->traits, desc_.clearCoatBottomNormal)) {
+        return fail(desc_.clearCoatBottomNormal
+                        ? "it was compiled without the ClearCoat bottom normal setting the "
+                          "renderer uses"
+                        : "it was compiled with the ClearCoat bottom normal setting the renderer "
+                          "does not use");
+    }
+
     const material::MaterialArtifact& artifact = *found->artifact;
     const uint32 textureCount = static_cast<uint32>(artifact.textures.Size());
     // 경로별 base pass(25.4절 RS2b): Project 라이브러리의 쿠킹 렌더 경로마다 연다(묶음 판정이 경로
@@ -1658,8 +1745,16 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         return nullptr;
     };
 
+    // DeferredDecal 머티리얼은 decal PS만 연다(30.5절 RS7d2 — 메시 pass 타입이 없다).
+    const bool decal = found->traits.domain == MaterialDomain::DeferredDecal;
+    if (decal) {
+        if (const char* reason = PrepareDecalPasses(*found, textureCount, renderPaths, *entry)) {
+            return fail(reason);
+        }
+    }
+
     // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
-    const bool translucent = TranslucentPassNeeded(found->traits);
+    const bool translucent = !decal && TranslucentPassNeeded(found->traits);
     if (translucent) {
         if (const char* reason =
                 openBase(TranslucentVertexType, TranslucentPixelType, entry->translucent)) {
@@ -1678,22 +1773,27 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
     }
 
-    if (!translucent && (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
+    if (!decal && !translucent && (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
         if (const char* reason =
                 openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, entry->base)) {
             return fail(reason);
         }
     }
 
-    if (!translucent && (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
-        if (const char* reason = openBase(GBufferVertexType, GBufferPixelType, entry->gbuffer)) {
+    if (!decal && !translucent && (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+        // GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없다(32.3절 RS9a1 — 결정 RN4:
+        // Forward+ view에서만 그리고 Deferred view는 기록 때 Error와 함께 뺀다).
+        if (!GBufferPassFitsFormat(found->traits, project_->Library().Facts())) {
+            entry->gbufferUnsupported = true;
+        } else if (const char* reason =
+                       openBase(GBufferVertexType, GBufferPixelType, entry->gbuffer)) {
             return fail(reason);
         }
     }
 
     // 머티리얼 depth(21.4절): WPO·마스크·PDO면 머티리얼 VS, 마스크·PDO면 머티리얼 PS, 아니면 엔진
     // DepthOnlyPixel(엔진 집합 — 파이프라인 요청의 pixelSet)이다.
-    if (DepthPassVertexNeeded(found->traits)) {
+    if (!decal && DepthPassVertexNeeded(found->traits)) {
         auto depthVertex = project_->FindMaterialEntry(found->bundleId, DepthPassVertexType.hash,
                                                        StaticMeshVertexInputName.hash);
         const bool materialPixel = DepthPassPixelNeeded(found->traits);
@@ -1715,7 +1815,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     }
 
     // 머티리얼 그림자 depth(26.5절): WPO·마스크와 엔진 기본 머티리얼이다(VS·PS 모두 Project 집합).
-    if (found->traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(found->traits)) {
+    if (!decal &&
+        (found->traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(found->traits))) {
         auto shadowVertex = project_->FindMaterialEntry(found->bundleId, ShadowDepthVertexType.hash,
                                                         StaticMeshVertexInputName.hash);
         auto shadowPixel = project_->FindMaterialEntry(found->bundleId, ShadowDepthPixelType.hash,
@@ -1906,11 +2007,31 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // PreintegratedGF(Deferred EnvBRDF — 16 KB, 그래프 pool 텍스처)다.
+    // PreintegratedGF(Deferred EnvBRDF — 16 KB 이하, 그래프 pool 텍스처)다. 형식은 장치 능력으로
+    // 고르므로(30.2절) 처음 준비할 때 표를 만든다.
+    if (preintegratedGf_.IsEmpty()) {
+        const graphics::PixelFormat format =
+            PreintegratedGfFormat(device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm));
+        const usize bytes = usize{PreintegratedGfWidth} * PreintegratedGfHeight *
+                            graphics::GetPixelFormatInfo(format).blockBytes;
+        if (auto sized = preintegratedGf_.TryResize(bytes);
+            !sized || !BuildPreintegratedGf(format, preintegratedGf_.View())) {
+            preintegratedGf_.Clear();
+            Log::Error(LogRenderer, "Renderer could not build the PreintegratedGF table");
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        preintegratedGfFormat_ = format;
+        if (format != graphics::PixelFormat::RG16Unorm) {
+            Log::Info(LogRenderer, "Renderer PreintegratedGF uses RG8Unorm: RG16Unorm is not "
+                                   "filterable on this device");
+        }
+    }
+
     graphics::TextureDesc gfDesc;
     gfDesc.width = PreintegratedGfWidth;
     gfDesc.height = PreintegratedGfHeight;
-    gfDesc.format = graphics::PixelFormat::RG16Unorm;
+    gfDesc.format = preintegratedGfFormat_;
     gfDesc.usage = graphics::TextureUsage::Sampled;
     auto gf = graph.CreateTexture(gfDesc, "PreintegratedGF");
     if (!gf) {
@@ -1918,9 +2039,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     }
 
     if (auto uploaded = graph.UploadTexture(
-            gf.Value(), 0,
-            Span<const uint8>(reinterpret_cast<const uint8*>(preintegratedGf_.Data()),
-                              preintegratedGf_.Size() * sizeof(uint16)));
+            gf.Value(), 0, Span<const uint8>(preintegratedGf_.Data(), preintegratedGf_.Size()));
         !uploaded) {
         return uploaded;
     }
@@ -2182,6 +2301,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    DecideMsaaSampleCount(device);
     if (auto prepared = PrepareHzb(device, cache); !prepared) {
         return prepared;
     }
@@ -2375,6 +2495,42 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const bool materials = project_ != nullptr;
     // view마다 정한다(아래 — 머티리얼 pass를 그리지 않는 view는 prepass가 깊이를 만든다).
     bool prepass = desc_.depthPrepass || !materials;
+    // view MSAA 표본 수다(view마다 정한다 — 31.9절 RS8b2, 그림자 pass는 늘 1).
+    uint32 viewSamples = 1;
+    // 지금 묶인 View 블록의 msaaSampleCount다(31.10절 RS8c1 — coverage를 내는 머티리얼 pass의 대상
+    // 표본 수와 같아야 한다, 14장 계약).
+    uint32 viewConstantSamples = 1;
+    // view의 렌더 경로를 쿠킹했는가와 Deferred 조명 블렌드가 되는가다(25.4절 RS2b — 둘 다 참이고
+    // 머티리얼 집합이 있으면 머티리얼 pass를 그린다).
+    struct ViewMaterialSupport {
+        bool pathCooked = false;
+        bool deferredSupported = true;
+    };
+
+    const auto viewMaterialSupport = [&](const RenderViewResult& view) noexcept {
+        ViewMaterialSupport support;
+        const bool deferred = view.view.renderPath == RenderPath::Deferred;
+        const uint32 pathBit =
+            deferred ? shader::ShaderRenderPathDeferred : shader::ShaderRenderPathForwardPlus;
+        support.pathCooked = materials &&
+                             (project_->Library().Facts().renderPaths & pathBit) != 0 &&
+                             (!deferred || deferredLightingOpen_);
+        support.deferredSupported =
+            !deferred ||
+            graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RendererSceneColorFormat),
+                                         graphics::PixelFormatCaps::Blendable);
+        return support;
+    };
+
+    // view MSAA 표본 수다(31.9절 RS8b2 — Forward+ 주 view만 렌더러 수). View 상수 msaaSampleCount도
+    // 이 값이다(31.10절 RS8c1).
+    const auto viewSampleCount = [&](const RenderViewResult& view) noexcept {
+        const ViewMaterialSupport support = viewMaterialSupport(view);
+        return RendererViewMsaaSampleCount(
+            msaaSamples_, view.view.renderPath == RenderPath::Deferred,
+            view.skyLightCapture || view.reflectionCapture,
+            materials && support.pathCooked && support.deferredSupported);
+    };
     // 앞 프레임에 놓기로 한 머티리얼 자원을 놓고(그 그래프는 실행됐다), 표에서 빠진 머티리얼을 놓을
     // 목록으로 옮긴다.
     FlushRetiringMaterials(device, false);
@@ -2391,9 +2547,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             captureDrawsPending = true;
         }
     };
+    // Deferred view에서 GBuffer base pass가 거부하는 머티리얼(형식에 GBuffer pass 없음·타깃별 mask
+    // 없음 — 32.3.1절)은 그 view의 깊이·velocity에서도 뺀다(깊이만 남아 검은 실루엣이 뒤를 가리지
+    // 않게 — 원인 Error는 base pass가 한 번 낸다). 그림자는 view와 무관하므로 그대로 그린다.
+    const auto rejectedInDeferredView = [&](RenderMaterialId id) noexcept {
+        if (!materials) {
+            return false;
+        }
+
+        const MaterialGpu* material = PrepareMaterial(device, id);
+        return material != nullptr &&
+               GBufferDrawFailure(*material, true, device.Caps().features) != 0;
+    };
     const auto recordDraws =
-        [&](MeshPass pass, Span<const InstanceBatch> batches,
-            GraphPassAccesses& accesses) noexcept -> Result<Span<const DrawBatch>> {
+        [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
+            bool deferredView = false) noexcept -> Result<Span<const DrawBatch>> {
         auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
         if (!draws) {
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
@@ -2402,6 +2570,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
+            if (deferredView && rejectedInDeferredView(batch.material)) {
+                continue;
+            }
+
             const RenderMesh* mesh = meshes.Find(batch.mesh);
             const RenderVertexStreamDesc* position = nullptr;
             for (const RenderVertexStreamDesc& stream : mesh->streams) {
@@ -2426,7 +2598,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             auto vertices = ImportOnce(graph, imported, vertexHandle, "MeshVertices");
             auto indexBuffer = ImportOnce(graph, imported, indexHandle, "MeshIndices");
-            auto pipeline = PipelineFor(cache, pass, batch.cull, position->stride);
+            auto pipeline = PipelineFor(cache, pass, batch.cull, position->stride,
+                                        pass == MeshPass::ShadowDepth ? 1u : viewSamples);
             // 묶음은 메시 section 하나다(23.4절 개정 32 — section 단위 항목).
             auto sections = graph.Arena().TryNewArray<RenderMeshSection>(1);
             if (!vertices || !indexBuffer || !pipeline || !sections) {
@@ -2462,10 +2635,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // location으로 정점 배치를 만들고(없는 색·UV는 공용 기본 stream), 머티리얼 텍스처를 import해
     // 자리마다 묶는다. 그리지 못하는 묶음은 건너뛴다(머티리얼 실패는 PrepareMaterial이, 배치
     // 실패는 메시마다 한 번 로그한다).
-    // gbuffer면 base pass를 GBuffer 셰이더·색 타깃 넷으로 그린다(25.4절 RS2b).
+    // gbuffer면 base pass를 GBuffer 셰이더·색 타깃 넷으로 그린다(25.4절 RS2b). gbufferD면 다섯째
+    // 타깃 GBuffer D가 붙는다(32.3절 RS9a1 — D를 쓰는 PS만 그 타깃 쓰기 mask가 켜진다). 머티리얼
+    // depth에서 gbuffer는 Deferred view라는 뜻이다(거부된 머티리얼을 뺀다).
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
-            bool gbuffer = false) noexcept -> Result<Span<const DrawBatch>> {
+            bool gbuffer = false, bool gbufferD = false) noexcept -> Result<Span<const DrawBatch>> {
         auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
         if (!draws) {
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
@@ -2483,6 +2658,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 (pass == MeshPass::Translucent && !material->hasTranslucent) ||
                 (pass == MeshPass::Distortion && !material->hasDistortion)) {
                 continue;
+            }
+
+            // GBuffer D 그리기 거부(32.3절 RS9a1 — 조용히 대체하지 않는다, 원인마다 revision마다
+            // Error 한 번). Deferred view의 머티리얼 depth(gbuffer = Deferred view)도 같이 뺀다.
+            bool writesGBufferD = false;
+            if (pass == MeshPass::MaterialDepth && gbuffer &&
+                GBufferDrawFailure(*material, true, device.Caps().features) != 0) {
+                continue;
+            }
+
+            if (pass == MeshPass::BasePass && gbuffer) {
+                const uint8 failure =
+                    GBufferDrawFailure(*material, gbufferD, device.Caps().features);
+                writesGBufferD = WritesGBufferD(material->gbuffer);
+                if (failure != 0) {
+                    ReportGBufferDrawFailure(*material, failure);
+                    continue;
+                }
             }
 
             const MaterialPassShaders& shaders =
@@ -2569,14 +2762,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             request.state.layout.streams =
                 Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
             if (pass == MeshPass::BasePass) {
-                request.state.colorTargetCount = gbuffer ? 4 : 1;
-                request.state.colorFormats[0] = RendererSceneColorFormat;
-                if (gbuffer) {
-                    request.state.colorFormats[1] = RendererGBufferAFormat;
-                    request.state.colorFormats[2] = RendererGBufferBFormat;
-                    request.state.colorFormats[3] = RendererGBufferCFormat;
-                }
-
+                SetBasePassColorTargets(request.state, gbuffer, gbufferD, writesGBufferD);
                 // prepass 켬: 깊이 쓰기 없이 GreaterEqual, early pass에서 마스크한 머티리얼만
                 // Equal(UE MaskedInEarlyPass — 결정 RB3). 끔: 쓰기와 함께 GreaterEqual.
                 graphics::DepthStencilState depth = prepass ? DepthRead() : DepthReadWrite();
@@ -2621,6 +2807,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         : pass == MeshPass::Distortion
                                             ? graphics::PixelFormat::Unknown
                                             : sceneDepthFormat_;
+            request.state.sampleCount = pass == MeshPass::ShadowMaterial ? 1u : viewSamples;
             request.state.raster = RasterFor(batch.cull);
             request.state.drawConstantBytes = sizeof(MeshDrawConstants);
             request.state.bindings = MeshPassBindingNames();
@@ -2638,6 +2825,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ErrorCode failedError = !pipeline      ? pipeline.Error()
                                     : !indexBuffer ? indexBuffer.Error()
                                                    : ErrorCode::OutOfMemory;
+            // View 상수 표본 수가 대상 표본 수와 다르면 masked coverage가 틀린다(31.10절 RS8c1 —
+            // 14장 계약 위반, 그림자 depth는 clip만 쓰고 view 0 View 블록을 함께 쓴다).
+            if (recorded && pass != MeshPass::ShadowMaterial &&
+                viewConstantSamples != request.state.sampleCount) {
+                recorded = false;
+                failedStep = "View msaaSampleCount differs from the target sample count";
+                failedError = ErrorCode::InvalidArgument;
+            }
+
             DrawBatch& draw = draws.Value()[drawCount];
             for (uint32 index = 0; recorded && index < layout.streamCount; ++index) {
                 auto buffer = ImportOnce(graph, imported, streamHandles[index], "MeshVertices");
@@ -2742,6 +2938,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 그림자 pass가 view 0 View 블록을 이미 채웠는가(PerFrame 블록을 한 프레임에 두 번 Commit하지
     // 않는다)다.
     bool viewZeroCommitted = false;
+    // 그때 채운 view 0 View 블록의 msaaSampleCount다.
+    uint32 viewZeroSamples = 1;
     const ShadowFrame& shadowFrame = renderer_->Shadows();
     bool anyShadow = false;
     for (const ShadowViewSetup& setup : shadowFrame.views) {
@@ -2776,7 +2974,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         viewZeroCommitted = true;
-        if (auto set = shadowViewBlock.Value()->SetStruct(views[0].constants); !set) {
+        // view 0 pass도 이 블록을 쓰므로 표본 수는 view 0 값이다(그림자 depth는 읽지 않는다).
+        ViewConstants viewZero = views[0].constants;
+        viewZero.msaaSampleCount = viewSampleCount(views[0]);
+        viewZeroSamples = viewZero.msaaSampleCount;
+        viewConstantSamples = viewZeroSamples;
+        if (auto set = shadowViewBlock.Value()->SetStruct(viewZero); !set) {
             return set;
         }
 
@@ -2982,6 +3185,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // AO·쓰지 않는 자원 자리)과 무작위 기저다.
     GraphTexture aoWhite{};
     GraphTexture aoRandom{};
+    // DBuffer decal이 없는 Forward+ view의 DBuffer 기본 셋(30.5절 RS7d3 — 처음 쓰는 view가
+    // 만든다)이다.
+    GraphTexture dbufferDefaults[3] = {};
+    // GBuffer D가 없는 Deferred view의 조명 pass 입력(1×1 0 — 32.3절 RS9a1, 처음 쓰는 view가
+    // 만든다)이다.
+    GraphTexture gbufferDEmpty{};
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -3012,8 +3221,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(viewBlock.Error());
         }
 
-        if (!(viewIndex == 0 && viewZeroCommitted)) {
-            if (auto set = viewBlock.Value()->SetStruct(view.constants); !set) {
+        if (viewIndex == 0 && viewZeroCommitted) {
+            viewConstantSamples = viewZeroSamples;
+        } else {
+            ViewConstants constants = view.constants;
+            constants.msaaSampleCount = viewSampleCount(view);
+            viewConstantSamples = constants.msaaSampleCount;
+            if (auto set = viewBlock.Value()->SetStruct(constants); !set) {
                 return set;
             }
 
@@ -3034,11 +3248,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 없이(sceneColor 없음) 렌더러마다 경로별 Error 한 번이다(조용히 다른 경로로 바꾸지
         // 않는다).
         const bool deferred = view.view.renderPath == RenderPath::Deferred;
-        const uint32 pathBit =
-            deferred ? shader::ShaderRenderPathDeferred : shader::ShaderRenderPathForwardPlus;
-        const bool pathCooked = materials &&
-                                (project_->Library().Facts().renderPaths & pathBit) != 0 &&
-                                (!deferred || deferredLightingOpen_);
+        const ViewMaterialSupport support = viewMaterialSupport(view);
+        const bool pathCooked = support.pathCooked;
         if (materials && !pathCooked && !renderPathMissingReported_[deferred ? 1 : 0]) {
             Log::Error(LogRenderer,
                        "A view uses the {Path} render path, but the cooked shaders do not include "
@@ -3050,10 +3261,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Deferred 조명은 SceneColor 가산 블렌드가 필요하다(25.4절 — 형식 능력 Blendable, GLES는 ES
         // 3.2 core가 RGBA16F 블렌드를 준다). 없으면 그 장치에서 Deferred view는 머티리얼 pass 없이
         // 렌더러마다 Error 한 번이다(Unsupported — 장면 전체를 실패시키지 않는다).
-        const bool deferredSupported =
-            !deferred ||
-            graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RendererSceneColorFormat),
-                                         graphics::PixelFormatCaps::Blendable);
+        const bool deferredSupported = support.deferredSupported;
         if (pathCooked && !deferredSupported && !deferredBlendMissingReported_) {
             Log::Error(LogRenderer,
                        "A view uses the Deferred render path, but this device cannot blend the "
@@ -3062,7 +3270,51 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         const bool drawMaterials = materials && pathCooked && deferredSupported;
-        prepass = desc_.depthPrepass || !drawMaterials;
+        // view decal 목록(30.5절 RS7d2·RS7d3 — 렌더 lane, 그리지 않는 원인은 decal마다 바뀔 때
+        // 로그)이다. capture face view(반사·sky)도 그린다(RS7d5 — UE CaptureSceneToScratchCubemap은
+        // decal을 끄지 않는다). 감김 반전은 UE bReverseCulling 식이다(cube face는 반전 아님).
+        Array<ViewDecal> viewDecals(*allocator_);
+        const bool decalView = drawMaterials;
+        if (decalView) {
+            Array<DecalSkip> skipped(*allocator_);
+            if (auto built =
+                    BuildViewDecals(renderScene->Decals(), renderer_->Materials(), view.view,
+                                    ViewReverseCulling(view.view), viewDecals, skipped);
+                !built) {
+                return built;
+            }
+
+            ReportDecalSkips(scene, renderScene->Decals(), skipped.View(), viewDecals.View());
+        }
+
+        // Forward+ DBuffer(30.5절 RS7d3·개정 148)는 render.dbuffer가 켜졌고 이 view에 그릴
+        // BeforeBasePass decal이 있을 때만 만든다(없으면 base pass가 clear 값 1×1 셋을 읽는다).
+        // 끔이면 그런 decal을 그리지 않는다(UE r.DBuffer 0 — Warning 한 번).
+        const bool viewDBufferDecals =
+            decalView && !deferred &&
+            ViewHasDecalStage(viewDecals.View(), DecalRenderStage::BeforeBasePass);
+        const bool dbufferDecals = viewDBufferDecals && desc_.dbufferDecals;
+        if (viewDBufferDecals && !desc_.dbufferDecals && !dbufferDecalsOffReported_) {
+            Log::Warning(LogRenderer,
+                         "DBuffer decals are off (render.dbuffer 0): decals that write base "
+                         "color, normal or roughness are not drawn in Forward+ views");
+            dbufferDecalsOffReported_ = true;
+        }
+
+        // DBuffer를 허용하면 Forward+ view는 늘 depth prepass를 그린다(UE ShouldForceFullDepthPass
+        // — 설정의 정적 결정이라 decal이 생기고 사라져도 prepass와 그것에 매인 Forward+ 화면
+        // AO·occlusion culling이 바뀌지 않는다, 알림은 Open에서 한 번).
+        const bool dbufferForcesPrepass = drawMaterials && !deferred && desc_.dbufferDecals;
+
+        // view MSAA 표본 수(31.9절 RS8b2): Forward+ 주 view만 렌더러 수, MSAA view는 늘 prepass다.
+        viewSamples = viewSampleCount(view);
+        if (deferred && drawMaterials && msaaSamples_ > 1 && !msaaDeferredReported_) {
+            Log::Info(LogRenderer, "Renderer MSAA applies to Forward+ views only; Deferred views "
+                                   "are drawn with 1 sample");
+            msaaDeferredReported_ = true;
+        }
+
+        prepass = desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass || viewSamples > 1;
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
@@ -3091,6 +3343,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!depth) {
             return Result<void>::Failure(depth.Error());
         }
+
+        // 깊이 attachment다(31.9절 RS8b2): MSAA view는 MSAA 깊이이고 SceneDepth는 resolve
+        // 결과(SRV·HZB·출력)다. 1표본 view는 SceneDepth가 둘을 겸한다.
+        GraphTexture depthAttachment = depth.Value();
+        if (viewSamples > 1) {
+            graphics::TextureDesc msaaDepthDesc = depthDesc;
+            msaaDepthDesc.sampleCount = viewSamples;
+            auto msaaDepth = graph.CreateTexture(msaaDepthDesc, "SceneDepthMsaa");
+            if (!msaaDepth) {
+                return Result<void>::Failure(msaaDepth.Error());
+            }
+
+            depthAttachment = msaaDepth.Value();
+        }
+
+        // MSAA 깊이(·velocity)를 SceneDepth(·1표본 velocity)로 resolve한다(31.3절 resolve A·B).
+        const auto resolveDepth = [&](GraphTexture velocitySource,
+                                      GraphTexture velocityTarget) noexcept -> Result<void> {
+            MsaaResolveInputs resolve;
+            resolve.sampleCount = viewSamples;
+            resolve.viewRectMin = view.view.viewRectMin;
+            resolve.renderSize = view.view.renderSize;
+            resolve.depthSource = depthAttachment;
+            resolve.depthTarget = depth.Value();
+            resolve.depthFormat = sceneDepthFormat_;
+            resolve.velocitySource = velocitySource;
+            resolve.velocityTarget = velocityTarget;
+            resolve.velocityFormat = RendererSceneVelocityFormat;
+            return AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
+        };
 
         // HZB 생성(22.9.1절): 장면 깊이(view 사각형)에서 두 피라미드의 mip을 차례로 만든다. RS4는
         // 1차 깊이로 한 번(V3 — 2차 판정)과 최종 깊이로 한 번(다음 프레임 직전 HZB) 부른다(27.4절).
@@ -3447,15 +3729,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                          bool load) noexcept -> Result<void> {
             GraphPassAccesses depthAccesses(graph);
             auto positionDraws =
-                recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses);
+                recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses, deferred);
             if (!positionDraws) {
                 return Result<void>::Failure(positionDraws.Error());
             }
 
             Span<const DrawBatch> materialDepthDraws;
             if (materials) {
-                auto made = recordMaterialDraws(MeshPass::MaterialDepth,
-                                                view.materialDepthBatches.View(), depthAccesses);
+                auto made =
+                    recordMaterialDraws(MeshPass::MaterialDepth, view.materialDepthBatches.View(),
+                                        depthAccesses, deferred);
                 if (!made) {
                     return Result<void>::Failure(made.Error());
                 }
@@ -3487,7 +3770,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             *depthParameters = *parameters;
             depthParameters->sceneResources.instanceIndices.view = list.listRead;
             GraphDepthTarget depthTarget;
-            depthTarget.texture = depth.Value();
+            depthTarget.texture = depthAttachment;
             if (load) {
                 depthTarget.depthLoad = GraphLoadAction::Load;
                 depthTarget.stencilLoad = GraphLoadAction::Load;
@@ -3532,6 +3815,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         GraphTexture occlusionHzb;
         if (occlusion) {
+            // MSAA view는 1차 깊이를 먼저 resolve한다(resolve A — HZB CS는 1표본 깊이를 읽는다).
+            if (viewSamples > 1) {
+                if (auto resolved = resolveDepth(GraphTexture{}, GraphTexture{}); !resolved) {
+                    return resolved;
+                }
+            }
+
             // V3: 1차 깊이의 현재 HZB, 2차(V4): 1차에서 가린 후보를 현재 HZB·현재 변환으로 다시
             // 본다.
             auto current = buildHzb("HzbOcclusionFurthest", "HzbOcclusionClosest");
@@ -3578,6 +3868,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         RendererSceneOutput output{view.view.id,   depth.Value(),  GraphTexture{},
                                    GraphTexture{}, GraphTexture{}, GraphTexture{}};
         output.shadowAtlas = shadowAtlas;
+        output.sampleCount = viewSamples;
+        if (viewSamples > 1) {
+            output.depthMsaa = depthAttachment;
+        }
+
         output.cullingFlags = culling.flags.buffer;
         output.occlusion = occlusion;
         output.occlusionHzb = occlusionHzb;
@@ -3608,6 +3903,68 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 화면 AO pass 사슬이다(30.4절 RS7c1·RS7c2). 꺼졌거나(capture face view 포함) 그리지 못하면
         // screen을 건드리지 않는다(호출자가 흰 1×1로 둔다). gbufferA는 Deferred만(Forward+는 깊이
         // 재구성 법선)이다.
+        // Forward+ base pass가 읽는 DBuffer A·B·C다(30.5절 RS7d3). DBuffer decal이 없으면 clear
+        // 값의 1×1 기본 셋(그래프마다 한 번 — UE GetDBufferTextures의 시스템 기본 텍스처)이고,
+        // 있으면 DBuffer pass가 만든 view 크기 셋이다.
+        GraphTexture dbuffer[3] = {};
+        if (drawMaterials && !deferred) {
+            if (dbufferDefaults[0].IsNull()) {
+                const graphics::PixelFormat formats[] = {
+                    RendererDBufferAFormat, RendererDBufferBFormat, RendererDBufferCFormat};
+                const uint8 normalZero = 128;
+                const uint8 texels[3][4] = {
+                    {0, 0, 0, 255}, {normalZero, normalZero, normalZero, 255}, {0, 0, 0, 255}};
+                for (usize index = 0; index < 3; ++index) {
+                    graphics::TextureDesc defaultDesc;
+                    defaultDesc.width = 1;
+                    defaultDesc.height = 1;
+                    defaultDesc.format = formats[index];
+                    defaultDesc.usage = graphics::TextureUsage::Sampled;
+                    auto texture = graph.CreateTexture(defaultDesc, "DBufferDefault");
+                    if (!texture) {
+                        return Result<void>::Failure(texture.Error());
+                    }
+
+                    if (auto uploaded = graph.UploadTexture(texture.Value(), 0,
+                                                            Span<const uint8>(texels[index], 4));
+                        !uploaded) {
+                        return uploaded;
+                    }
+
+                    dbufferDefaults[index] = texture.Value();
+                }
+            }
+
+            for (usize index = 0; index < 3; ++index) {
+                dbuffer[index] = dbufferDefaults[index];
+            }
+        }
+
+        // screenAmbientOcclusion은 AmbientOcclusion stage만 쓴다.
+        const auto addDecals =
+            [&](DecalRenderStage stage,
+                GraphTexture screenAmbientOcclusion = {}) noexcept -> Result<void> {
+            DecalStageInputs decalInputs;
+            decalInputs.stage = stage;
+            decalInputs.decals = viewDecals.View();
+            decalInputs.view = &view.view;
+            decalInputs.bindings = &bindings;
+            decalInputs.sceneParameters = parameters;
+            decalInputs.sceneColor = output.sceneColor;
+            decalInputs.gbufferA = output.gbufferA;
+            decalInputs.gbufferB = output.gbufferB;
+            decalInputs.gbufferC = output.gbufferC;
+            decalInputs.dbufferA = dbuffer[0];
+            decalInputs.dbufferB = dbuffer[1];
+            decalInputs.dbufferC = dbuffer[2];
+            decalInputs.screenAmbientOcclusion = screenAmbientOcclusion;
+            // DBuffer는 1표본 대상이라 resolve된 깊이를 attachment로도 쓴다(UE도 resolve 깊이).
+            const bool singleSample = stage == DecalRenderStage::BeforeBasePass;
+            decalInputs.depthTarget = singleSample ? depth.Value() : depthAttachment;
+            decalInputs.depthRead = depth.Value();
+            decalInputs.sampleCount = singleSample ? 1u : viewSamples;
+            return AddDecalStage(device, handles, graph, cache, importedTextures, decalInputs);
+        };
         const auto addScreenAo = [&](GraphTexture gbufferA,
                                      GraphTexture& screen) noexcept -> Result<void> {
             AmbientOcclusionPlan aoPlan;
@@ -3742,8 +4099,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Deferred면 GBuffer base pass다(25.4절 — 색 타깃 SceneColor·A·B·C를 모두 0으로 지운다).
         const auto addBasePass = [&]() noexcept -> Result<void> {
             GraphPassAccesses baseAccesses(graph);
+            // GBuffer D는 이 view의 GBuffer PS 가운데 D를 쓰는 것이 있을 때만 붙인다(32.3절 RS9a1).
+            const bool gbufferD = deferred && ViewNeedsGBufferD(device, view.baseBatches.View());
             auto baseDraws = recordMaterialDraws(MeshPass::BasePass, view.baseBatches.View(),
-                                                 baseAccesses, deferred);
+                                                 baseAccesses, deferred, gbufferD);
             if (!baseDraws) {
                 return Result<void>::Failure(baseDraws.Error());
             }
@@ -3764,21 +4123,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             colorDesc.height = depthDesc.height;
             colorDesc.format = RendererSceneColorFormat;
             colorDesc.usage = graphics::TextureUsage::RenderTarget;
-            auto sceneColor = graph.CreateTexture(colorDesc, "SceneColor");
+            colorDesc.sampleCount = viewSamples;
+            auto sceneColor =
+                graph.CreateTexture(colorDesc, viewSamples > 1 ? "SceneColorMsaa" : "SceneColor");
             if (!sceneColor) {
                 return Result<void>::Failure(sceneColor.Error());
             }
 
             GraphColorTarget colorTarget;
             colorTarget.texture = sceneColor.Value();
-            colorTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+            colorTarget.clear = RendererSceneColorClear;
             baseAccesses.ColorTarget(colorTarget);
             if (deferred) {
                 const graphics::PixelFormat formats[] = {
-                    RendererGBufferAFormat, RendererGBufferBFormat, RendererGBufferCFormat};
-                const char* names[] = {"GBufferA", "GBufferB", "GBufferC"};
-                GraphTexture* outputsOf[] = {&output.gbufferA, &output.gbufferB, &output.gbufferC};
-                for (usize index = 0; index < 3; ++index) {
+                    RendererGBufferAFormat, RendererGBufferBFormat, RendererGBufferCFormat,
+                    RendererGBufferDFormat};
+                const char* names[] = {"GBufferA", "GBufferB", "GBufferC", "GBufferD"};
+                GraphTexture* outputsOf[] = {&output.gbufferA, &output.gbufferB, &output.gbufferC,
+                                             &output.gbufferD};
+                const usize gbufferTargets = gbufferD ? 4 : 3;
+                for (usize index = 0; index < gbufferTargets; ++index) {
                     graphics::TextureDesc gbufferDesc = colorDesc;
                     gbufferDesc.format = formats[index];
                     auto texture = graph.CreateTexture(gbufferDesc, names[index]);
@@ -3795,7 +4159,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             GraphDepthTarget depthTarget;
-            depthTarget.texture = depth.Value();
+            depthTarget.texture = depthAttachment;
             if (prepass) {
                 // 깊이는 읽기만 하지만 decal 수신 스텐실을 쓰므로 attachment는 쓰기 가능이다(UE
                 // DepthRead_StencilWrite — 장치에 깊이만 읽기 전용인 attachment가 없다,
@@ -3829,6 +4193,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
                 .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics);
+            if (!deferred) {
+                // DBuffer(30.5절 RS7d3 — decal에 응답하는 머티리얼만 읽는다)다.
+                baseParameters->dbufferA.texture = dbuffer[0];
+                baseParameters->dbufferB.texture = dbuffer[1];
+                baseParameters->dbufferC.texture = dbuffer[2];
+                for (const GraphTexture& texture : dbuffer) {
+                    baseAccesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
+                }
+            }
+
             baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
@@ -3868,8 +4242,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // RA8). 표지로 지우고 움직인 인스턴스만 장면 깊이와 같은 표본에 쓴다.
         if (!view.historyReset) {
             GraphPassAccesses velocityAccesses(graph);
-            auto velocityDraws =
-                recordDraws(MeshPass::Velocity, view.velocityBatches.View(), velocityAccesses);
+            auto velocityDraws = recordDraws(MeshPass::Velocity, view.velocityBatches.View(),
+                                             velocityAccesses, deferred);
             if (!velocityDraws) {
                 return Result<void>::Failure(velocityDraws.Error());
             }
@@ -3900,12 +4274,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(velocity.Error());
             }
 
+            // MSAA view는 MSAA velocity에 그리고 resolve B가 SceneVelocity를 쓴다.
+            GraphTexture velocityTarget = velocity.Value();
+            if (viewSamples > 1) {
+                graphics::TextureDesc msaaVelocityDesc = velocityDesc;
+                msaaVelocityDesc.sampleCount = viewSamples;
+                auto msaaVelocity = graph.CreateTexture(msaaVelocityDesc, "SceneVelocityMsaa");
+                if (!msaaVelocity) {
+                    return Result<void>::Failure(msaaVelocity.Error());
+                }
+
+                velocityTarget = msaaVelocity.Value();
+                output.velocityMsaa = velocityTarget;
+            }
+
             GraphColorTarget colorTarget;
-            colorTarget.texture = velocity.Value();
+            colorTarget.texture = velocityTarget;
             colorTarget.clear =
                 graphics::ClearColor{RendererVelocityNotWrittenMarker, 0.0f, 0.0f, 0.0f};
             GraphDepthTarget readDepth;
-            readDepth.texture = depth.Value();
+            readDepth.texture = depthAttachment;
             readDepth.depthLoad = GraphLoadAction::Load;
             readDepth.stencilLoad = GraphLoadAction::Load;
             readDepth.readOnly = true;
@@ -3956,10 +4344,50 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             finalHzb = built.Value();
             return Result<void>::Success();
         };
+        // MSAA view: 깊이·velocity resolve B(31.3절 — velocity가 없으면 깊이만)다. 최종 HZB·화면
+        // AO·DBuffer decal·후처리가 resolve 결과를 읽는다. MSAA view는 늘 prepass다.
+        if (viewSamples > 1) {
+            if (auto resolved =
+                    resolveDepth(output.velocityMsaa,
+                                 output.velocityMsaa.IsNull() ? GraphTexture{} : output.velocity);
+                !resolved) {
+                return resolved;
+            }
+        }
+
         if (prepass) {
             if (auto added = addFinalHzb(); !added) {
                 return added;
             }
+        }
+
+        // Forward+ DBuffer decal(30.5절 RS7d3 — UE ProcessBeforeBasePass: prepass·HZB 뒤, 화면 AO
+        // 앞)이다. DBuffer decal이 있으면 prepass가 켜져 있다(위 강제).
+        if (dbufferDecals) {
+            const graphics::PixelFormat formats[] = {RendererDBufferAFormat, RendererDBufferBFormat,
+                                                     RendererDBufferCFormat};
+            const char* names[] = {"DBufferA", "DBufferB", "DBufferC"};
+            for (usize index = 0; index < 3; ++index) {
+                graphics::TextureDesc dbufferDesc;
+                dbufferDesc.width = depthDesc.width;
+                dbufferDesc.height = depthDesc.height;
+                dbufferDesc.format = formats[index];
+                dbufferDesc.usage = graphics::TextureUsage::RenderTarget;
+                auto texture = graph.CreateTexture(dbufferDesc, names[index]);
+                if (!texture) {
+                    return Result<void>::Failure(texture.Error());
+                }
+
+                dbuffer[index] = texture.Value();
+            }
+
+            if (auto added = addDecals(DecalRenderStage::BeforeBasePass); !added) {
+                return added;
+            }
+
+            output.dbufferA = dbuffer[0];
+            output.dbufferB = dbuffer[1];
+            output.dbufferC = dbuffer[2];
         }
 
         // Forward+ 화면 AO(30.4절 RS7c2 — HZB 뒤·base pass 앞, prepass 끔이면 없음)다.
@@ -3985,6 +4413,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // Forward+ Emissive decal(30.5절 RS7d3 — UE ProcessAfterBasePass: base pass 뒤 장면 색,
+        // 수신 스텐실)이다.
+        if (decalView && !deferred) {
+            if (auto added = addDecals(DecalRenderStage::Emissive); !added) {
+                return added;
+            }
+        }
+
+        // Deferred GBuffer decal(30.5절 RS7d2 — UE BeforeLighting: base pass·HZB 뒤, 화면 AO 앞 —
+        // AO가 decal 법선을 읽는다).
+        if (decalView && deferred) {
+            if (auto added = addDecals(DecalRenderStage::BeforeLighting); !added) {
+                return added;
+            }
+        }
+
         // Deferred 화면 AO(30.4절 RS7c1 — UE ProcessAfterBasePass: base pass·HZB 뒤, 조명 앞)다.
         // 꺼졌거나 AO 셰이더가 없으면 1×1 흰 텍스처다(UE GetScreenSpaceAOFallback).
         GraphTexture screenAo{};
@@ -3997,6 +4441,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.screenAmbientOcclusion = screenAo;
         }
 
+        // Deferred AO decal(30.5절 RS7d4 — UE ProcessAfterBasePass의 Levels > 0 갈래: 화면 AO가
+        // 만들어졌을 때만 그 최종 출력에 곱한다. 흰 대체·GTAO 이력에는 쓰지 않는다).
+        if (decalView && deferred && screenAo != aoWhite) {
+            if (auto added = addDecals(DecalRenderStage::AmbientOcclusion, screenAo); !added) {
+                return added;
+            }
+        }
+
         // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB·화면 AO 뒤)이다.
         if (drawMaterials && deferred) {
             DeferredLightingInputs lighting;
@@ -4006,6 +4458,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.gbufferA = output.gbufferA;
             lighting.gbufferB = output.gbufferB;
             lighting.gbufferC = output.gbufferC;
+            // D가 없는 view는 1×1 0 텍스처다(셰이더는 D 모델 픽셀만 읽는다 — 32.3절 RS9a1).
+            if (output.gbufferD.IsNull() && gbufferDEmpty.IsNull()) {
+                auto empty = CreateGBufferDEmptyTexture(graph);
+                if (!empty) {
+                    return Result<void>::Failure(empty.Error());
+                }
+
+                gbufferDEmpty = empty.Value();
+            }
+
+            lighting.gbufferD = output.gbufferD.IsNull() ? gbufferDEmpty : output.gbufferD;
             lighting.lightData = lightGridOutput.lightDataView;
             lighting.lightGrid = lightGridOutput.gridView;
             lighting.shadowAtlas = sampledAtlas;
@@ -4082,7 +4545,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (view.skyAtmosphereMainPass) {
                 SkyAtmospherePassInputs skyInputs;
                 skyInputs.sceneColor = output.sceneColor;
-                skyInputs.depth = depth.Value();
+                skyInputs.depth = depthAttachment;
+                skyInputs.sampleCount = viewSamples;
                 skyInputs.sceneLuts = skySceneLuts;
                 skyInputs.viewLuts = viewLuts.Value();
                 skyInputs.viewRectMin = view.view.viewRectMin;
@@ -4139,7 +4603,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (drawMaterials && view.fog) {
             HeightFogInputs fogInputs;
             fogInputs.sceneColor = output.sceneColor;
-            fogInputs.depth = depth.Value();
+            fogInputs.depth = depthAttachment;
+            fogInputs.sampleCount = viewSamples;
             fogInputs.viewRectMin = view.view.viewRectMin;
             fogInputs.renderSize = view.view.renderSize;
             fogInputs.bindings = fogBindings;
@@ -4179,7 +4644,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentColor.texture = output.sceneColor;
             translucentColor.load = GraphLoadAction::Load;
             GraphDepthTarget translucentDepth;
-            translucentDepth.texture = depth.Value();
+            translucentDepth.texture = depthAttachment;
             translucentDepth.depthLoad = GraphLoadAction::Load;
             translucentDepth.stencilLoad = GraphLoadAction::Load;
             translucentDepth.readOnly = true;
@@ -4220,6 +4685,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             distortionDesc.height = depthDesc.height;
             distortionDesc.format = RendererDistortionFormat;
             distortionDesc.usage = graphics::TextureUsage::RenderTarget;
+            distortionDesc.sampleCount = viewSamples;
             auto distortionTexture = graph.CreateTexture(distortionDesc, "Distortion");
             if (!distortionTexture) {
                 return Result<void>::Failure(distortionTexture.Error());
@@ -4267,10 +4733,42 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             apply.viewRectMin = view.view.viewRectMin;
             apply.renderSize = view.view.renderSize;
             apply.bindings = &record.bindings;
+            apply.sampleCount = viewSamples;
             if (auto added = AddDistortionApplyPasses(graph, cache, *shaders_, distortion_, apply);
                 !added) {
                 return added;
             }
+        }
+
+        // MSAA view: 색 resolve(31.3절 13 — 휘도 가중, 한 번)다. 뒤(후처리)는 1표본 장면 색을
+        // 읽는다.
+        if (viewSamples > 1 && !output.sceneColor.IsNull()) {
+            graphics::TextureDesc resolvedDesc;
+            resolvedDesc.width = depthDesc.width;
+            resolvedDesc.height = depthDesc.height;
+            resolvedDesc.format = RendererSceneColorFormat;
+            resolvedDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto resolvedColor = graph.CreateTexture(resolvedDesc, "SceneColor");
+            if (!resolvedColor) {
+                return Result<void>::Failure(resolvedColor.Error());
+            }
+
+            MsaaResolveInputs resolve;
+            resolve.sampleCount = viewSamples;
+            resolve.viewRectMin = view.view.viewRectMin;
+            resolve.renderSize = view.view.renderSize;
+            resolve.colorSource = output.sceneColor;
+            resolve.colorTarget = resolvedColor.Value();
+            resolve.colorFormat = RendererSceneColorFormat;
+            resolve.colorClear = RendererSceneColorClear;
+            if (auto resolved =
+                    AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
+                !resolved) {
+                return resolved;
+            }
+
+            output.sceneColorMsaa = output.sceneColor;
+            output.sceneColor = resolvedColor.Value();
         }
 
         // 장면 capture sky face view(30.3절 RS7b5c2)는 장면 색을 sky capture cube로 옮기고

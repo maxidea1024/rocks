@@ -47,6 +47,9 @@ struct MaterialTranslation {
     // DeferredDecal 영역이 쓰는 속성(MaterialDecalWrite* 비트 — 연결 출력, Renderer 30.5절 개정
     // 133)이다. 다른 영역은 0이다.
     uint8 decalWrites = 0;
+    // ClearCoat 아래 법선으로 번역했다(Renderer 32.4절 RS9a2 — ClearCoat를 내면 번역 대상 값,
+    // 아니면 false). 생성 원문 CLEAR_COAT_BOTTOM_NORMAL·traits와 같은 값이다.
+    bool clearCoatBottomNormal = false;
     // 번역이 읽은 snapshot이다(6.12절 MS2e2 — 처음 읽은 순, 중복 없음).
     Array<MaterialTranslationDependency> dependencies;
     // 도달 판정 모드(입력 allStaticBranches)에서 결과에 닿는 자리 노드다(5.4절 V12 개정 65 — 값

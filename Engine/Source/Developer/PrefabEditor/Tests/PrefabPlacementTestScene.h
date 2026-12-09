@@ -20,6 +20,7 @@
 #include <PrefabEditor/PrefabEditing.h>
 #include <PrefabEditor/PrefabEditorArchetypes.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
+#include <PrefabEditor/PrefabPlacementRemap.h>
 #include <PrefabEditor/PrefabPlacementSync.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -94,13 +95,16 @@ struct PlacementScene {
 
         auto prefabHooks = RegisterPrefabAssetHooks(hooks);
         auto levelHooks = RegisterLevelAssetHooks(hooks);
-        ready = prefabHooks.IsOk() && levelHooks.IsOk();
+        // 레벨 복제의 배치 다시 매기기 hook이다(14.9절 PF5g1 — 제품 등록과 같다).
+        auto remapHooks = RegisterPrefabPlacementRemap(hooks);
+        ready = prefabHooks.IsOk() && levelHooks.IsOk() && remapHooks.IsOk();
         if (!ready) {
             return;
         }
 
         prefabRegistration = Move(prefabHooks.Value());
         levelRegistration = Move(levelHooks.Value());
+        remapRegistration = Move(remapHooks.Value());
         EditorPackageSetConfig config = Config(env, project);
         config.hooks = &hooks;
         auto made = UniquePtr<EditorPackageSet>::TryMake(env.allocator, env.allocator, config);
@@ -123,10 +127,11 @@ struct PlacementScene {
         CHECK(names.Shutdown());
     }
 
-    UniquePtr<World> MakeWorld(const char* name, uint64 salt) noexcept {
+    UniquePtr<World> MakeWorld(const char* name, uint64 salt,
+                               WorldKind kind = WorldKind::Editor) noexcept {
         WorldDesc desc;
         desc.name = name;
-        desc.kind = WorldKind::Editor;
+        desc.kind = kind;
         desc.context = {0x504c4357ull, salt};
         // 추가 노드 이름을 수집한다(이름 풀 필요 — 편집기 World와 같다).
         desc.objects.names = &names;
@@ -206,6 +211,7 @@ struct PlacementScene {
     AssetTypeHookTable hooks;
     AssetTypeHookRegistration prefabRegistration;
     AssetTypeHookRegistration levelRegistration;
+    AssetTypeHookRegistration remapRegistration;
     UniquePtr<EditorPackageSet> set;
     AssetDatabaseLock lock;
     NamePool names;
@@ -339,8 +345,9 @@ struct EditorSide {
         }
     }
 
-    bool Start(uint64 salt, bool withSync = true) noexcept {
-        world = scene.MakeWorld("PlacementEditor", salt);
+    // kind는 Tryout World 모의에 쓴다(편집기 구성 PrefabWorld를 묶는 것은 같다 — 14.9절).
+    bool Start(uint64 salt, bool withSync = true, WorldKind kind = WorldKind::Editor) noexcept {
+        world = scene.MakeWorld("PlacementEditor", salt, kind);
         if (world.Get() == nullptr) {
             return false;
         }

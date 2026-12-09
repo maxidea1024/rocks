@@ -1,0 +1,114 @@
+#pragma once
+
+#include <EditorFramework/Menus/MenuEntryDesc.h>
+#include <EditorFramework/Menus/MenuKind.h>
+#include <EditorFramework/Menus/MenuSectionFill.h>
+
+#include <Core/Containers/Array.h>
+#include <Core/Lifetime/ModuleLease.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
+
+namespace rocks::editor::detail {
+
+// 등록부가 복사해 쥔 자리 지정이다.
+struct StoredInsert {
+    explicit StoredInsert(Allocator& allocator) noexcept : target(allocator) {
+    }
+
+    MenuInsertPosition position = MenuInsertPosition::Default;
+    String target;
+};
+
+// 항목 기록이다. 채울 때 동작은 이 기록을 약하게 가리키는 전달 delegate로 넘긴다(Delegate는 복사할
+// 수 없고, 소유자를 놓아 기록이 사라지면 열린 메뉴의 전달은 풀린다).
+struct MenuEntryRecord {
+    explicit MenuEntryRecord(Allocator& allocator) noexcept
+        : name(allocator), subMenu(allocator), insert(allocator) {
+    }
+
+    void Execute() noexcept {
+        action.execute.ExecuteIfBound();
+    }
+
+    bool CanExecute() noexcept {
+        return !action.canExecute.IsBound() || action.canExecute.Execute();
+    }
+
+    bool IsChecked() noexcept {
+        return action.isChecked.IsBound() && action.isChecked.Execute();
+    }
+
+    uint64 owner = 0;
+    String name;
+    MenuEntryKind kind = MenuEntryKind::Action;
+    Text label{};
+    ui::MenuAction action{};
+    ui::KeyChord shortcut{};
+    Guid command{};
+    String subMenu;
+    StoredInsert insert;
+};
+
+// 묶음 기록이다(메뉴 기록 하나 안 같은 이름 묶음은 하나다).
+struct MenuSectionRecord {
+    MenuSectionRecord(Allocator& allocator) noexcept
+        : name(allocator), insert(allocator), entries(allocator) {
+    }
+
+    uint64 owner = 0;
+    String name;
+    Text heading{};
+    StoredInsert insert;
+    MenuSectionFill fill{};
+    // 동적 채우기를 더한 소유자다(0이면 없음).
+    uint64 fillOwner = 0;
+    Array<SharedPtr<MenuEntryRecord>> entries;
+};
+
+// 메뉴 기록이다. owner가 0이면 등록 전 확장만 받은 자리 메뉴다.
+struct MenuRecord {
+    explicit MenuRecord(Allocator& allocator) noexcept
+        : name(allocator), parent(allocator), sections(allocator) {
+    }
+
+    String name;
+    uint64 owner = 0;
+    MenuKind kind = MenuKind::Menu;
+    String parent;
+    Array<UniquePtr<MenuSectionRecord>> sections;
+};
+
+struct MenuOwnerRecord {
+    explicit MenuOwnerRecord(Allocator& allocator) noexcept : name(allocator) {
+    }
+
+    uint64 handle = 0;
+    String name;
+    ModuleLease lease{};
+};
+
+// 채울 묶음 하나다(부모 사슬을 합치고 자리를 푼 결과 — 기록을 가리킨다, 채우는 동안만 산다).
+struct MenuGeneratedSection {
+    explicit MenuGeneratedSection(Allocator& allocator) noexcept
+        : entries(allocator), fills(allocator) {
+    }
+
+    StringView name{};
+    const Text* heading = nullptr;
+    const StoredInsert* insert = nullptr;
+    Array<SharedPtr<MenuEntryRecord>> entries;
+    Array<const MenuSectionRecord*> fills;
+};
+
+struct MenuGenerated {
+    explicit MenuGenerated(Allocator& allocator) noexcept : sections(allocator) {
+    }
+
+    StringView name{};
+    MenuKind kind = MenuKind::Menu;
+    Array<MenuGeneratedSection> sections;
+};
+
+} // namespace rocks::editor::detail

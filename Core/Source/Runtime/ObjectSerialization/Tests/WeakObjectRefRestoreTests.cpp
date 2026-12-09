@@ -117,6 +117,115 @@ TEST(WeakObjectRefRestore_SkipsReadOnlySetterAndNotification) {
     CHECK(types.Shutdown());
 }
 
+// path의 Guid 값이다(읽지 못하면 시험 중단).
+Guid ReadGuidAt(ObjectRegistry& objects, ObjectHandle holder, PropertyPath path) noexcept {
+    FieldValue value(objects.ObjectAllocator());
+    if (!PathRead(objects, objects.OwnerAccess(), holder, path, value) ||
+        value.kind != ValueKind::Guid) {
+        platform::Fatal("guid field read failed");
+    }
+
+    return value.guid;
+}
+
+FieldValue GuidValue(Allocator& allocator, Guid guid) noexcept {
+    FieldValue value(allocator);
+    value.kind = ValueKind::Guid;
+    value.guid = guid;
+    return value;
+}
+
+// 값 복원 쓰기(PathRestoreValue — 14.9절): ReadOnly Guid 필드·ReadOnly 배열 원소는 PathWrite가
+// 거부하지만 복원 쓰기는 쓴다. setter·Apply가 있는 Notify 필드는 Apply·통지 없이 쓴다. 참조·묶음
+// 값은 InvalidArgument, 자리와 다른 값 종류는 TypeMismatch이고 값은 그대로다.
+TEST(PathRestoreValue_WritesReadOnlyWithoutNotify) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry objects(allocator, types, {0x575252, 9});
+        const auto access = objects.OwnerAccess();
+        {
+            auto lease = types.Acquire(TypeIdOf<WeakRestoreHolder>());
+            REQUIRE(lease);
+            RootRef<WeakRestoreHolder> holder = New<WeakRestoreHolder>(objects);
+            RootRef<WeakHolder> door = New<WeakHolder>(objects);
+            const ObjectHandle handle = holder.Handle();
+            ChangeLog changes;
+            REQUIRE(objects.TrySubscribeAll(
+                access, handle,
+                FieldChangeDelegate::CreateLambda(
+                    [&changes](ObjectHandle, Guid id) noexcept { changes.Add(id); })));
+            const Guid first{0x1d, 1};
+            const Guid second{0x1d, 2};
+
+            PropertyPathBuffer locked;
+            REQUIRE(ParsePropertyPath(lease.Value(), StringView("lockedId"), locked));
+            CHECK(ErrorOf(PathWrite(objects, access, handle, locked.View(),
+                                    GuidValue(allocator, first))) == ErrorCode::Unsupported);
+            REQUIRE(PathRestoreValue(objects, access, handle, locked.View(),
+                                     GuidValue(allocator, first)));
+            CHECK(ReadGuidAt(objects, handle, locked.View()) == first);
+
+            {
+                auto borrowed = objects.ResolveForWrite<WeakRestoreHolder>(access, handle);
+                REQUIRE(borrowed);
+                auto value = borrowed.Value().Get();
+                REQUIRE(value);
+                REQUIRE(value.Value()->lockedIds.TryPushBack(Guid{}));
+            }
+
+            PropertyPathBuffer element;
+            REQUIRE(ParsePropertyPath(lease.Value(), StringView("lockedIds[0]"), element));
+            CHECK(ErrorOf(PathWrite(objects, access, handle, element.View(),
+                                    GuidValue(allocator, second))) == ErrorCode::Unsupported);
+            REQUIRE(PathRestoreValue(objects, access, handle, element.View(),
+                                     GuidValue(allocator, second)));
+            CHECK(ReadGuidAt(objects, handle, element.View()) == second);
+
+            PropertyPathBuffer watched;
+            REQUIRE(ParsePropertyPath(lease.Value(), StringView("watchedId"), watched));
+            REQUIRE(PathRestoreValue(objects, access, handle, watched.View(),
+                                     GuidValue(allocator, first)));
+            CHECK(ReadGuidAt(objects, handle, watched.View()) == first);
+            CHECK(ApplyCalls(objects, handle) == 0);
+            CHECK(changes.count == 0);
+            REQUIRE(
+                PathWrite(objects, access, handle, watched.View(), GuidValue(allocator, second)));
+            CHECK(ApplyCalls(objects, handle) == 1);
+            CHECK(changes.count == 1);
+
+            // 참조 값(weak·강한)과 묶음 값은 받지 않는다.
+            CHECK(ErrorOf(PathRestoreValue(objects, access, handle, locked.View(),
+                                           WeakValue(allocator, door.Handle()))) ==
+                  ErrorCode::InvalidArgument);
+            FieldValue strong(allocator);
+            strong.kind = ValueKind::ObjectReference;
+            strong.reference = door.Handle();
+            CHECK(ErrorOf(PathRestoreValue(objects, access, handle, locked.View(), strong)) ==
+                  ErrorCode::InvalidArgument);
+            FieldValue aggregate(allocator);
+            aggregate.kind = ValueKind::Struct;
+            CHECK(ErrorOf(PathRestoreValue(objects, access, handle, locked.View(), aggregate)) ==
+                  ErrorCode::InvalidArgument);
+
+            // 자리와 다른 값 종류는 PathWrite와 같은 TypeMismatch이고 값은 그대로다.
+            FieldValue number(allocator);
+            number.kind = ValueKind::UInt32;
+            number.unsignedInteger = 3;
+            CHECK(ErrorOf(PathRestoreValue(objects, access, handle, locked.View(), number)) ==
+                  ErrorCode::TypeMismatch);
+            CHECK(ReadGuidAt(objects, handle, locked.View()) == first);
+            CHECK(ApplyCalls(objects, handle) == 1);
+            CHECK(changes.count == 1);
+        }
+
+        REQUIRE(objects.Shutdown(objects.OwnerAccess()));
+    }
+
+    CHECK(types.Shutdown());
+}
+
 // 배열 원소 struct의 weak 멤버 자리도 쓴다. 없는 원소는 InvalidArgument(IndexOutOfRange)다.
 TEST(WeakObjectRefRestore_WritesArrayElementMember) {
     SystemAllocator allocator;

@@ -1,17 +1,14 @@
 #include "ShellContent.h"
-#include "ShellLevels.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Localization/TextContext.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/VerticalStack.h>
-#include <UiFramework/Menus/MenuContext.h>
 
 namespace rocks::editor {
 
@@ -208,141 +205,6 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
     }
 
     return placed;
-}
-
-Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Application& app,
-                                              platform::Window& window, PanelRegistry& panels,
-                                              ShellLayout& layout, const ShellLevels& levels,
-                                              const PanelLabelFactory& makeLabel,
-                                              const ShellTexts& texts) noexcept {
-    const PanelLabelFactory* labels = &makeLabel;
-    auto context = SharedPtr<ui::MenuContext>::TryMake(
-        allocator, allocator, app,
-        // 셸 레이블 factory는 아직 StringView를 받는다(Docs/Design/Localization 9.2b절 LZ2b3 —
-        // LZ2c에서 Text). 넘기는 셸 문구는 셸 문맥으로 이미 푼 FromValue라 원문 문맥으로 풀어도
-        // 같은 글자다.
-        ui::MenuLabelFactory::CreateLambda(
-            [labels](const Text& text,
-                     const ui::FontStyle& font) noexcept -> Result<SharedPtr<ui::TextLabel>> {
-                auto resolved = ResolveText(text, TextContextSnapshot::Source());
-                if (!resolved) {
-                    Log::Error(LogEditorFramework, "Shell menu text could not be resolved: {Error}",
-                               ErrorCodeName(resolved.Error()));
-                    return Result<SharedPtr<ui::TextLabel>>::Failure(resolved.Error());
-                }
-
-                return labels->Execute(resolved.Value().value.View(), font);
-            }));
-    if (!context) {
-        return Result<SharedPtr<ui::MenuBar>>::Failure(context.Error());
-    }
-
-    auto bar = SharedPtr<ui::MenuBar>::TryMake(allocator, allocator, context.Value());
-    if (!bar) {
-        return bar;
-    }
-
-    platform::Window* owner = &window;
-    PanelRegistry* registry = &panels;
-    ShellLayout* layouts = &layout;
-    const ShellTexts* strings = &texts;
-    const ShellLevels* level = &levels;
-    // File은 Save Current Level·구분선·Exit, Edit은 레벨 Undo·Redo다(24.5절 세부 9).
-    auto added = bar.Value()->AddMenu(
-        Text::FromValue(texts.Get(ShellText::MenuFile)),
-        ui::MenuFill::CreateLambda([owner, strings,
-                                    level](ui::MenuBuilder& menu) noexcept -> Result<void> {
-            level->AddFileEntries(menu);
-            menu.AddSeparator();
-            menu.AddEntry(Text::FromValue(strings->Get(ShellText::FileExit)),
-                          {.execute = Delegate<void()>::CreateLambda(
-                               [owner]() noexcept { owner->RequestClose(); }),
-                           .toolTip = Text::FromValue(strings->Get(ShellText::FileExitToolTip))},
-                          {.key = input::Key::F4, .alt = true});
-            return Result<void>::Success();
-        }));
-    if (added) {
-        added = bar.Value()->AddMenu(
-            Text::FromValue(texts.Get(ShellText::MenuEdit)),
-            ui::MenuFill::CreateLambda([level](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                level->AddEditEntries(menu);
-                return Result<void>::Success();
-            }));
-    }
-
-    if (added) {
-        added = bar.Value()->AddMenu(
-            Text::FromValue(texts.Get(ShellText::MenuWindow)),
-            ui::MenuFill::CreateLambda([registry, layouts,
-                                        strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                // 패널 목록이다(열려 있으면 체크 표시 — UE Window 메뉴처럼 누르면 열고 앞으로).
-                for (usize index = 0; index < registry->Count(); ++index) {
-                    const StringView id = registry->IdAt(index);
-                    menu.AddEntry(
-                        Text::FromValue(registry->DisplayNameAt(index)),
-                        {.execute = Delegate<void()>::CreateLambda([registry, id]() noexcept {
-                             if (auto opened = registry->Open(id); !opened) {
-                                 Log::Warning(LogEditorFramework,
-                                              "Panel '{Panel}' could not be opened ({Error})", id,
-                                              ErrorCodeName(opened.Error()));
-                             }
-                         }),
-                         .isChecked = Delegate<bool()>::CreateLambda(
-                             [registry, id]() noexcept { return registry->IsOpen(id); }),
-                         .check = ui::MenuCheckKind::Check});
-                }
-
-                // 배치 저장·되돌리기다(20.4절 4 — 실패는 Warning, 실행을 멈추지 않는다).
-                menu.AddSeparator();
-                menu.AddEntry(
-                    Text::FromValue(strings->Get(ShellText::WindowSaveLayout)),
-                    {.execute = Delegate<void()>::CreateLambda([layouts]() noexcept {
-                         if (auto saved = layouts->Save(); !saved) {
-                             Log::Warning(LogEditorFramework,
-                                          "The panel layout could not be saved ({Error})",
-                                          ErrorCodeName(saved.Error()));
-                         }
-                     }),
-                     .canExecute = Delegate<bool()>::CreateLambda(
-                         [layouts]() noexcept { return layouts->CanSave(); }),
-                     .toolTip = Text::FromValue(strings->Get(ShellText::WindowSaveLayoutToolTip))});
-                menu.AddEntry(Text::FromValue(strings->Get(ShellText::WindowResetLayout)),
-                              {.execute = Delegate<void()>::CreateLambda([layouts]() noexcept {
-                                   if (auto reset = layouts->Reset(); !reset) {
-                                       Log::Warning(LogEditorFramework,
-                                                    "The panel layout could not be reset ({Error})",
-                                                    ErrorCodeName(reset.Error()));
-                                   }
-                               }),
-                               .canExecute = Delegate<bool()>::CreateLambda(
-                                   [layouts]() noexcept { return layouts->HasDefault(); }),
-                               .toolTip = Text::FromValue(
-                                   strings->Get(ShellText::WindowResetLayoutToolTip))});
-                return Result<void>::Success();
-            }));
-    }
-
-    if (added) {
-        added = bar.Value()->AddMenu(
-            Text::FromValue(texts.Get(ShellText::MenuHelp)),
-            ui::MenuFill::CreateLambda([strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                menu.AddEntry(Text::FromValue(strings->Get(ShellText::HelpAbout)),
-                              {.execute = Delegate<void()>::CreateLambda([]() noexcept {
-                                   Log::Info(LogEditorFramework, "Rocks Strata (editor shell)");
-                               })});
-                return Result<void>::Success();
-            }));
-    }
-
-    if (added) {
-        added = bar.Value()->RegisterAccelerators();
-    }
-
-    if (!added) {
-        return Result<SharedPtr<ui::MenuBar>>::Failure(added.Error());
-    }
-
-    return bar;
 }
 
 } // namespace rocks::editor

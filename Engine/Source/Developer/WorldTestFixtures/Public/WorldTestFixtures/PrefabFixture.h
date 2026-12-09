@@ -112,4 +112,38 @@ public:
     ROCKS_PROPERTY() bool failAwake = false;
 };
 
+// PrefabLifecycleComponent의 hook 호출 수다(모든 인스턴스 합).
+struct PrefabLifecycleCounts {
+    uint32 registered = 0;
+    uint32 awake = 0;
+    uint32 enabled = 0;
+    uint32 started = 0;
+    uint32 ticked = 0;
+};
+
+// 생명 hook을 세는 Component다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절 PF5g2 — 편집
+// World에서 연 레벨의 배치 펼치기가 등록만 하고 게임 hook을 부르지 않는지). Tick을 켜 둔다(게임
+// World라면 OnTick이 불린다). 계수는 시험 스레드 전용 전역이다(PrefabFixture.cpp).
+ROCKS_CLASS()
+class PrefabLifecycleComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit PrefabLifecycleComponent(Allocator& allocator) noexcept : Component(allocator) {
+        PrimaryTick().tick = true;
+    }
+
+    // 지금까지의 호출 수다(ResetCounts로 비운다).
+    ROCKS_WORLDTESTFIXTURES_API static PrefabLifecycleCounts Counts() noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void ResetCounts() noexcept;
+
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API void OnEnable() noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API void OnStart() noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API void OnTick(const TickContext& context) noexcept override;
+
+protected:
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnRegister() noexcept override;
+};
+
 } // namespace rocks::world_fixture

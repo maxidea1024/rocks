@@ -75,12 +75,17 @@ struct ShaderPreparationProgress {
 // 렌더 lane 스레드(또는 장치 소유 스레드) 하나에서 차례로 온다.
 class CookedShaderLibrarySource {
 public:
-    // 쿠킹한 backend 순서(매니페스트 머리 graphicsBackends)다. 빈 목록이면 셰이더 없는 쿠킹이다.
-    // 원천이 사는 동안 유효하다.
+    // 쿠킹한 출시 backend 순서(매니페스트 머리 graphicsBackends — 런타임 장치 시도 순서)다. 빈
+    // 목록이면 셰이더 없는 쿠킹이다. 원천이 사는 동안 유효하다.
     virtual Span<const graphics::Backend> Backends() const noexcept = 0;
 
-    // backend의 선호 순서 형식 id(매니페스트 머리 shaderFormats)다. 쿠킹에 그 backend가 없으면 빈
-    // 목록이다. 원천이 사는 동안 유효하다.
+    // 쿠킹한 개발 미리보기 backend(매니페스트 v7 preview 표시 — Docs/Design/Renderer 31.10절
+    // RS8c2)다. 장치 시도 순서에는 들지 않고, 그 backend 장치를 직접 고른 실행만 쓴다. 원천이 사는
+    // 동안 유효하다.
+    virtual Span<const graphics::Backend> PreviewBackends() const noexcept = 0;
+
+    // backend(출시·미리보기)의 선호 순서 형식 id(매니페스트 머리 shaderFormats)다. 쿠킹에 그
+    // backend가 없으면 빈 목록이다. 원천이 사는 동안 유효하다.
     virtual Span<const StringView> Formats(graphics::Backend backend) const noexcept = 0;
 
     // formatId·library의 라이브러리 byte를 out에 담는다. 그 항목이 없으면 NotFound(형식 선택이 다음

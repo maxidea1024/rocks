@@ -102,6 +102,8 @@ ROCKS_WORLD_API bool OverlapAny(const World& world, const Vec3d& position, const
                                 const QueryParams& params) noexcept;
 
 // overlaps를 비우고 겹친 컴포넌트를 body handle 순으로 채운다(같은 컴포넌트는 하나 — 막음은 OR).
+// multiBodyOverlap 컴포넌트는 (컴포넌트, body 번호 item)마다 하나다(PhysicsModule 9.4절) — 컴포넌트
+// 단위로 다루는 쪽은 component로 거른다.
 // 반환 값은 막는 겹침이 있는지다(ObjectTypes는 맞힌 것이 모두 막음이다). 오류: overlaps 할당
 // 실패(overlaps는 비어 있다).
 ROCKS_WORLD_API Result<bool> OverlapAll(const World& world, const Vec3d& position,
@@ -120,9 +122,10 @@ ROCKS_WORLD_API Result<bool> ComponentTraceAll(World& world, ObjectHandle compon
                                                const Quatd& rotation, const QueryParams& params,
                                                Array<HitResult>& hits) noexcept;
 
-// 컴포넌트 자기 형상의 overlap이다(UE ComponentOverlapMulti). 채널·응답은 ComponentTraceAll과 같고
-// 자기 컴포넌트만 뺀다(같은 Actor의 다른 컴포넌트는 맞는다). 반환 값은 겹침이 하나라도 있는지다(UE
-// — object query처럼). body가 없는 컴포넌트는 겹침 없음이다. 오류: overlaps 할당 실패.
+// 컴포넌트 자기 형상의 overlap이다(UE ComponentOverlapMulti). 결과 단위는 OverlapAll과
+// 같다(multiBodyOverlap 컴포넌트는 body마다). 채널·응답은 ComponentTraceAll과 같고 자기 컴포넌트만
+// 뺀다(같은 Actor의 다른 컴포넌트는 맞는다). 반환 값은 겹침이 하나라도 있는지다(UE — object
+// query처럼). body가 없는 컴포넌트는 겹침 없음이다. 오류: overlaps 할당 실패.
 ROCKS_WORLD_API Result<bool> ComponentOverlapAll(World& world, ObjectHandle component,
                                                  const Vec3d& position, const Quatd& rotation,
                                                  const QueryParams& params,

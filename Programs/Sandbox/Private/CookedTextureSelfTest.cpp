@@ -428,8 +428,9 @@ uint32 RunCookedTextureChecks(const char* name, graphics::Device& device, Alloca
     }
 
     if (device.Info().backend == graphics::Backend::OpenGL) {
-        // Windows 쿠킹 프로필의 graphicsBackends에 OpenGL이 없다 — 형식이 맞는 텍스처는 그대로
-        // 대조하고, 못 올린 텍스처는 실패가 아니라 사유를 남긴다(아래 Failed 단언 대신).
+        // Windows 쿠킹 프로필의 graphicsBackends에 OpenGL이 없다(시험 콘텐츠는 미리보기 backend로만
+        // 둔다 — 텍스처 형식은 출시 backend 기준, Renderer 31.10절 RS8c2) — 형식이 맞는 텍스처는
+        // 그대로 대조하고, 못 올린 텍스처는 실패가 아니라 사유를 남긴다(아래 Failed 단언 대신).
         printf(
             "  %s cooked textures: OpenGL ES is not a graphics backend of the %.*s cook; textures "
             "are drawn where the device supports their formats\n",

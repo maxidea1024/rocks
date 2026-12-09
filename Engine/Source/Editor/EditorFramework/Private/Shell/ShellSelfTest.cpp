@@ -1,15 +1,19 @@
 #include "ShellSelfTest.h"
 
+#include "ShellCommandSets.h"
 #include "ShellExit.h"
 #include "ShellLevels.h"
+#include "ShellMenus.h"
 #include "ShellPixelChecks.h"
 
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
+#include <ToolElements/Menus/MenuBar.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
@@ -33,6 +37,11 @@ constexpr StringView OutputLogMarker = "Shell self-test log marker";
 // 셸 타입 세션에 있어야 하는 레벨·프리팹 패키지 타입의 도구 이름이다(22.4절 6 — STD42 확인).
 constexpr StringView LevelAssetToolName = "LevelAsset";
 constexpr StringView PrefabAssetToolName = "PrefabAsset";
+// 메뉴 등록부 검사의 시험 소유자·묶음·항목·최상위 메뉴 이름이다(25장 STD83).
+constexpr StringView MenuSelfTestOwner = "ShellSelfTest";
+constexpr StringView MenuSelfTestSection = "SelfTestSection";
+constexpr StringView MenuSelfTestEntry = "SelfTest";
+constexpr StringView MenuSelfTestMenuName = "Shell.MainMenu.SelfTest";
 
 // 캡처한 주 창이다.
 struct ShellImage {
@@ -92,13 +101,13 @@ bool Capture(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellImage& image)
     }
 }
 
-// 구조 검사다(16.6절): 메뉴 수, 기본 패널 둘이 열리고 탭 머리가 있음, 독 영역이 상태 표시줄 위에
+// 구조 검사다(16.6절): 메뉴 막대, 기본 패널 둘이 열리고 탭 머리가 있음, 독 영역이 상태 표시줄 위에
 // 있고 둘 다 크기가 있다, 상태 표시줄 바탕이 스타일에서 왔다. 픽셀 검사를 해도 되면 참이다.
 bool CheckStructure(const ShellContent& content, const ui::MenuBar* menu,
                     const auto& expect) noexcept {
     const bool headers = content.area->TabHeader(LogPanelId) != nullptr &&
                          content.area->TabHeader(PartsPanelId) != nullptr;
-    expect(menu != nullptr && menu->MenuCount() == ShellMenuCount, "main menu has the fixed menus");
+    expect(menu != nullptr, "the main menu bar is built");
     expect(content.statusBar->GetStyleBrush().HasValue(),
            "the status bar background comes from StrataStyle");
     expect(content.area->IsOpen(LogPanelId) && content.area->IsOpen(PartsPanelId),
@@ -193,6 +202,165 @@ void CheckOutputLog(const ShellContent& content, const ShellOutputLog& outputLog
     expect(shown, "the Output Log panel shows the marker line at Info");
 }
 
+// 메뉴 등록부 검사다(25장 STD83). 막대 메뉴가 등록부 `Shell.MainMenu`의 셸 메뉴 넷과 같은
+// 순서다. 시험 소유자가 File에 묶음을 Before `Exit`로 더하면 그 항목이 Exit 묶음 앞에 놓이고,
+// File을 실제로 열 수 있으며(동적 묶음·동작 항목 채우기), 소유자를 놓으면 빠진다. 최상위 메뉴를
+// 더하면 다음 프레임 막대가 하나 늘고 놓으면 돌아온다.
+void CheckMenuRegistry(ui::UiWindowSet& windows, ShellMenuBar& menuBar, MenuRegistry& menus,
+                       Allocator& allocator, const auto& expect) noexcept {
+    const StringView shellBar[] = {ShellFileMenuName, ShellEditMenuName, ShellWindowMenuName,
+                                   ShellHelpMenuName};
+    Array<MenuBarItem> items(allocator);
+    const bool collected = static_cast<bool>(menus.CollectBarMenus(ShellMainMenuName, items));
+    bool sameBar = collected && items.Size() == sizeof(shellBar) / sizeof(shellBar[0]);
+    for (usize index = 0; sameBar && index < items.Size(); ++index) {
+        sameBar = items[index].menu == shellBar[index];
+    }
+
+    expect(sameBar, "the registry main menu has File, Edit, Window and Help in order");
+    const usize barCount = items.Size();
+    ui::MenuBar* bar = menuBar.Current();
+    expect(bar != nullptr && bar->MenuCount() == barCount,
+           "the menu bar has the registry main menus");
+    if (bar == nullptr || !collected) {
+        return;
+    }
+
+    // File을 열면 등록부에서 채운다(레벨 동적 묶음 + Exit 동작).
+    expect(static_cast<bool>(bar->OpenMenu(0, false)) && bar->OpenIndex() == 0,
+           "the File menu opens from the registry");
+    bar->LeaveMenuMode();
+    auto owner = menus.CreateOwner(MenuSelfTestOwner);
+    if (!owner) {
+        expect(false, "a self-test menu owner can be made");
+        return;
+    }
+
+    auto added = menus.AddSection(
+        owner.Value(), ShellFileMenuName,
+        {.name = MenuSelfTestSection,
+         .insert = {.position = MenuInsertPosition::Before, .target = ShellExitSection}});
+    if (added) {
+        added = menus.AddEntry(
+            owner.Value(), ShellFileMenuName, MenuSelfTestSection,
+            {.kind = MenuEntryKind::Action,
+             .name = MenuSelfTestEntry,
+             .label = Text::FromValue(MenuSelfTestEntry),
+             .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}});
+    }
+
+    expect(static_cast<bool>(added), "a self-test entry can be added to File");
+    // File 목록에서 Exit 묶음 앞에 시험 항목이 있는지다(목록을 못 얻으면 거짓).
+    const auto entryBeforeExit = [&menus, &allocator]() noexcept {
+        Array<MenuOutlineItem> outline(allocator);
+        if (!menus.Outline(ShellFileMenuName, outline)) {
+            return false;
+        }
+
+        bool entry = false;
+        for (const MenuOutlineItem& item : outline) {
+            if (item.kind == MenuOutlineKind::Section && item.name == ShellExitSection) {
+                return entry;
+            }
+
+            entry =
+                entry || (item.kind == MenuOutlineKind::Entry && item.name == MenuSelfTestEntry);
+        }
+
+        return false;
+    };
+    const auto exitSectionPresent = [&menus, &allocator]() noexcept {
+        Array<MenuOutlineItem> outline(allocator);
+        if (!menus.Outline(ShellFileMenuName, outline)) {
+            return false;
+        }
+
+        for (const MenuOutlineItem& item : outline) {
+            if (item.kind == MenuOutlineKind::Section && item.name == ShellExitSection) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    expect(entryBeforeExit(), "the self-test entry is placed before the Exit section");
+    expect(static_cast<bool>(bar->OpenMenu(0, false)) && bar->OpenIndex() == 0,
+           "the File menu opens with the self-test entry");
+    bar->LeaveMenuMode();
+    owner.Value().Reset();
+    expect(!entryBeforeExit() && exitSectionPresent(),
+           "releasing the owner removes the self-test entry");
+
+    // 최상위 메뉴는 다음 프레임에 막대를 다시 짓는다(STD80).
+    auto topOwner = menus.CreateOwner(MenuSelfTestOwner);
+    Result<void> topAdded =
+        topOwner ? Result<void>::Success() : Result<void>::Failure(topOwner.Error());
+    if (topAdded) {
+        topAdded = menus.AddEntry(topOwner.Value(), ShellMainMenuName, {},
+                                  {.kind = MenuEntryKind::SubMenu,
+                                   .name = MenuSelfTestEntry,
+                                   .label = Text::FromValue(MenuSelfTestEntry),
+                                   .subMenu = MenuSelfTestMenuName});
+    }
+
+    expect(static_cast<bool>(topAdded) && menuBar.IsRebuildPending(),
+           "adding a top-level menu schedules a menu bar rebuild");
+    const bool drawn = DrawShellFrames(windows);
+    bar = menuBar.Current();
+    expect(drawn && !menuBar.IsRebuildPending() && bar != nullptr &&
+               bar->MenuCount() == barCount + 1,
+           "the rebuilt menu bar has the added top-level menu");
+    if (topOwner) {
+        topOwner.Value().Reset();
+    }
+
+    const bool redrawn = DrawShellFrames(windows);
+    bar = menuBar.Current();
+    expect(redrawn && bar != nullptr && bar->MenuCount() == barCount,
+           "releasing the owner removes the top-level menu");
+}
+
+// 명령 검사다(26장 STD91 중 ST5d1 몫). 셸 셋 둘만 등록됐고(패널 모듈은 Generic을 쓴다), 사람
+// 없는 실행은 사용자 단축키 파일을 켜지 않으며(STD87), 막대 채우기 문맥이 창 명령 목록 둘로 Save·
+// Undo를 찾고, File의 Save Current Level이 명령 항목이며 그 단축키가 바인딩(기본 Ctrl+S)이다.
+void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRegistry& menus,
+                   const ShellLevels& levels, Allocator& allocator, const auto& expect) noexcept {
+    const ui::CommandSet* generic = commands.FindSet(GenericCommandSetName);
+    const ui::CommandSet* mainFrame = commands.FindSet(MainFrameCommandSetName);
+    expect(commands.SetCount() == ShellCommandSetCount && generic != nullptr &&
+               mainFrame != nullptr,
+           "the command registry has the Generic and MainFrame sets only");
+    expect(!commands.IsFileEnabled(), "a headless run does not use the key bindings file");
+    const MenuFillContext& fill = menuBar.FillContext();
+    expect(levels.MainFrameCommands() != nullptr &&
+               fill.FindCommands(MainFrameSaveLevelCommand) == levels.MainFrameCommands(),
+           "the menu bar finds Save Current Level in the MainFrame window commands");
+    expect(levels.GenericCommands() != nullptr &&
+               fill.FindCommands(GenericUndoCommand) == levels.GenericCommands(),
+           "the menu bar finds Undo in the Generic window commands");
+
+    Array<MenuOutlineItem> outline(allocator);
+    bool saveEntry = false;
+    if (menus.Outline(ShellFileMenuName, outline)) {
+        for (const MenuOutlineItem& item : outline) {
+            saveEntry = saveEntry ||
+                        (item.kind == MenuOutlineKind::Entry && item.name == ShellSaveLevelEntry &&
+                         item.entry == MenuEntryKind::Command);
+        }
+    }
+
+    expect(saveEntry, "the File menu has Save Current Level as a command entry");
+    const ui::CommandInfo* save =
+        mainFrame != nullptr ? mainFrame->Find(MainFrameSaveLevelCommand) : nullptr;
+    expect(save != nullptr && commands.Bindings().Chords(*save).primary == SaveLevelChord,
+           "Save Current Level is bound to its default chord");
+    const auto match = mainFrame != nullptr
+                           ? commands.Bindings().FindByChord(SaveLevelChord, *mainFrame)
+                           : Optional<ui::CommandChordMatch>();
+    expect(match.HasValue() && match.Value().command == MainFrameSaveLevelCommand,
+           "the Save Current Level chord finds that command");
+}
+
 // 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
 // (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
@@ -220,8 +388,9 @@ void CheckAssets(const ShellContent& content, ShellExtensions& extensions, Shell
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        const ShellContent& content, const PanelRegistry& panels,
                        ShellLayout& layout, const ShellOutputLog& outputLog, LogSystem* logs,
-                       const ui::MenuBar* menu, ShellExtensions& extensions, ShellAssets& assets,
-                       ShellLevels& levels, bool scratchProject) noexcept {
+                       ShellMenuBar& menuBar, MenuRegistry& menus, ShellExtensions& extensions,
+                       ShellAssets& assets, ShellLevels& levels, EditorCommands& commands,
+                       bool scratchProject) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -233,6 +402,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
             passed = false;
         }
     };
+    const ui::MenuBar* menu = menuBar.Current();
     if (!CheckStructure(content, menu, expect)) {
         return ExitCode(ShellExit::SelfTestFailed);
     }
@@ -248,6 +418,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, outputLog, logs, expect);
     CheckAssets(content, extensions, assets, scratchProject, expect);
+    CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
+    CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");

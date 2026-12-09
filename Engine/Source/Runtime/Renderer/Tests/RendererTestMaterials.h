@@ -26,6 +26,8 @@ inline constexpr StringView TestFormatId = "TEST_SM6";
 
 struct TestMaterialOptions {
     MaterialDomain domain = MaterialDomain::Surface;
+    // decal 쓰기 비트(MaterialDecalWrite* — DeferredDecal 영역 시험)다.
+    uint8 decalWrites = 0;
     BlendMode blendMode = BlendMode::Opaque;
     bool twoSided = false;
     bool usesOpacityMask = false;
@@ -53,6 +55,7 @@ struct TestMaterial {
           textures(allocator) {
         material::MaterialShaderTraits traits(allocator);
         traits.domain = options.domain;
+        traits.decalWrites = options.decalWrites;
         traits.blendMode = options.blendMode;
         traits.twoSided = options.twoSided;
         traits.shadingModels = options.shadingModels;

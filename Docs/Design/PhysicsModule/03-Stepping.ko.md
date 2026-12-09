@@ -31,12 +31,14 @@ UE `SetBodyTransform`(`E/Private/PhysicsEngine/BodyInstance.cpp:2767–2839`)을
 
 | body | `TeleportMode::None` | `TeleportPhysics`·`ResetPhysics` |
 |---|---|---|
-| Kinematic | **즉시** 새 위치로 옮기고(질의가 바로 본다 — UE도 GT 위치·가속 구조를 바로 바꾼다, `PC/Private/ChaosEngineInterface.cpp:2603–2611`) step 시작 자세를 따로 기록한다. PhysicsSimulate에서 기록한 시작 자세로 되돌린 뒤 `MoveKinematic(target, fixedStep)`(속도 = 위치 차이 / 스텝) | 즉시 옮기고(`SetPositionAndRotation`) 속도 0, 시작 자세 기록을 지운다(UE `ChaosEngineInterface.cpp:2550–2556`) |
+| Kinematic | **즉시** 새 위치로 옮기고(질의가 바로 본다 — UE도 GT 위치·가속 구조를 바로 바꾼다, `PC/Private/ChaosEngineInterface.cpp:2603–2611`) step 시작 자세를 따로 기록한다. PhysicsSimulate에서 기록한 시작 자세로 되돌린 뒤 이번 프레임에 남은 스텝 수 r에 나눈 중간 목표로 `MoveKinematic(lerp·slerp(시작, 목표, 1/r), fixedStep)`한다(PMD34 — 속도 = 이동량 / 프레임 시간) | 즉시 옮기고(`SetPositionAndRotation`) 속도 0, 시작 자세 기록을 지운다(UE `ChaosEngineInterface.cpp:2550–2556`) |
 | Dynamic | 즉시 옮기고 속도는 그대로(UE `SetGlobalPose` — `:2544–2560`) | 같다(UE 단일 body는 `ResetPhysics`도 `TeleportPhysics`와 같은 경로) |
 | Static | 즉시 옮긴다(broadphase 갱신) | 같다 |
 
-- **PH9c에서 바뀜(PMD34 — 9.4절).** 목표를 프레임의 고정 스텝 수에 나눠 준다(k번째 스텝 목표 = 시작과 목표 사이 k/N). 아래 "첫 스텝 도달·나머지 정지"는 PH9c 전 규칙이다.
-- **목표 없는 스텝의 Kinematic 정지.** Jolt `MoveKinematic`은 위치가 아니라 **속도**를 정하고, 그 속도는 다음 스텝에도 남는다(`Physics/Body/Body.h:221`). 그래서 PhysicsSimulate는 이번 스텝에 목표가 없는 Kinematic body의 선·각속도를 0으로 둔다(`SetLinearAndAngularVelocity(0)` — 현재 자세로 `MoveKinematic`하는 것과 같은 결과). 같은 프레임의 고정 스텝 여러 번에서 목표는 첫 스텝이 쓰고(도달), 나머지 스텝은 정지다. 이동이 부드러워야 하는 Kinematic(움직이는 발판)은 Fixed hook에서 스텝마다 옮긴다. UE는 프레임당 물리 step이 기본 한 번이라 이 문제가 없다(3.5절). `MoveKinematic` 대신 teleport로만 옮기면 밀린 Dynamic body가 이동 속도를 받지 못한다(UnrealJolt가 그렇다 — 어댑터 경계 11.5절).
+- **목표를 프레임 스텝에 나눔(PMD34 — 9.4절, PH9c).** 목표를 그 프레임의 고정 스텝 수 N에 나눠 준다. k번째 스텝의 목표는 시작 자세와 목표 사이 k/N 지점이다(위치 lerp, 회전 slerp). 구현은 스텝마다 남은 스텝 수 r(= N − 지난 스텝 수)로 남은 이동의 1/r을 주고, r = 1인 스텝이 목표에 닿는다. 스텝 수는 Physics 단계 `TickContext::fixedStepCount`다(`PhysicsWorldSubsystem::SimulateStep`이 프레임 안 스텝 수를 세고 PhysicsResults에서 0으로 돌린다). 프레임 중간 스텝(Fixed hook)에서 목표를 새로 주면 그 스텝부터 남은 스텝에 나눈다. 스텝 수를 모르는 호출(`SimulateStep(seconds)`)은 그 스텝에 닿는다.
+- **목표 없는 스텝의 Kinematic 정지.** Jolt `MoveKinematic`은 위치가 아니라 **속도**를 정하고, 그 속도는 다음 스텝에도 남는다(`Physics/Body/Body.h:221`). 그래서 PhysicsSimulate는 이번 스텝에 목표가 없는 Kinematic body의 선·각속도를 0으로 둔다(`SetLinearAndAngularVelocity(0)` — 현재 자세로 `MoveKinematic`하는 것과 같은 결과). 목표가 프레임 스텝에 나뉘므로 정지는 목표에 닿은 다음 프레임의 스텝부터다. UE는 프레임당 물리 step이 기본 한 번이라 속도 = 이동량 / 프레임 시간이고, 나눔이 같은 속도를 낸다(3.5절). `MoveKinematic` 대신 teleport로만 옮기면 밀린 Dynamic body가 이동 속도를 받지 못한다(UnrealJolt가 그렇다 — 어댑터 경계 11.5절).
+- **나눔과 Fixed hook.** 나누는 것은 고정 스텝 루프 밖(PrePhysics Tick·애니메이션 등)에서 준 목표다. 사용자 Fixed hook이 고정 스텝마다 준 목표는 그 스텝에 닿는다(World가 루프 출입을 장면 `SetFixedStepLoop`로 알린다 — 스텝마다 조금씩 옮기는 스크립트·서버 이동이 그대로 고른 속도를 낸다). 같은 body에 둘 다 주면 마지막에 준 쪽을 따른다.
+- **나뉜 목표와 질의.** 목표를 준 순간 body는 목표 자세에 있어 질의가 바로 본다. 첫 스텝 뒤에는 그 스텝의 중간 자세에 있으므로, 다음 스텝의 Fixed hook과 프레임 끝까지의 질의는 목표가 아니라 지나온 중간 자세를 본다.
 - **Editor·Preview World**는 Kinematic 이동도 언제나 teleport다(UE `BodyInstance.cpp:2796–2802` — `bEditorWorld`).
 - 컴포넌트 이동 경로: `SceneComponent` transform이 바뀌면(부착 전파 포함) `PrimitiveComponent::OnTransformUpdated` 가상 hook이 body가 있으면 `SetBodyTransform`을 부른다(UE `OnUpdateTransform` → `SendPhysicsTransform` — `E/Private/Components/PrimitiveComponent.cpp:1061–1083`). 결과 반영(3.4절)이 부른 이동은 `skipPhysics` 표지로 body에 되돌려 보내지 않는다(UE `MOVECOMP_SkipPhysicsMove`).
 - teleport 표지는 `SceneComponent`의 이동 API 인자(`TeleportMode`)로 전한다. D2·D4의 이동 API에 인자를 더하는 일은 7.4절 요청이다.
@@ -54,6 +56,6 @@ UE `SetBodyTransform`(`E/Private/PhysicsEngine/BodyInstance.cpp:2767–2839`)을
 | 항목 | UE | Rocks | 이유 |
 |---|---|---|---|
 | step dt | 기본 가변(프레임 dt, 상한 1/30 s), substepping 끔(`E/Private/PhysicsEngine/PhysicsSettings.cpp:21–27`, `ChaosScene.cpp:338–357`) | 고정 스텝(엔진 시간 정책), 프레임당 0–상한 회 | 계획 16.1절·엔진 런타임 5절의 결정성·서버 tick. UE async 모드(`bTickPhysicsAsync`, 고정 1/30)와 가깝다 |
-| Kinematic 목표 | 프레임당 한 번(한 step) | 프레임의 첫 고정 스텝, 나머지 스텝 정지 | 위와 같다 |
+| Kinematic 목표 | 프레임당 한 번(한 step) | 프레임의 고정 스텝 수에 나눔(k번째 = k/N — PMD34) | 고정 스텝(위와 같다). 속도는 UE와 같다 |
 | 명령 전달 | GT 쓰기를 다음 `AdvanceAndDispatch`가 넘긴다 | step 밖 즉시 쓰기(PMD6) | 동기 step(3.2절) |
 | 결과 반영 대상 | dirty proxy | 스텝별 활성·잠든 body 합(정렬) | Jolt 활성 목록, 결정적 순서 |

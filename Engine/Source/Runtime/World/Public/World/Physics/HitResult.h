@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/Vector3.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -10,8 +11,11 @@ namespace rocks {
 // complex 형상 삼각형 번호가 없음이다(UE INDEX_NONE).
 inline constexpr int32 NoHitFaceIndex = -1;
 
+// physics asset body 번호가 없음이다(UE INDEX_NONE — 컴포넌트 body, PhysicsModule 9.4절).
+inline constexpr int32 NoBodyIndex = -1;
+
 // 장면 질의 hit 하나다(Docs/Design/PhysicsModule 4.5절 — UE FHitResult). 위치는 월드 좌표 cm다.
-// item·boneName은 instanced·skeletal 단계에서 더한다. 리플렉션
+// item·boneName은 articulated body(physics asset 뼈 body — 9.4절)의 body 번호·뼈 이름이다. 리플렉션
 // struct다(이벤트 인자 — 7.1.14절). component·actor는 ObjectHandle이라 NATIVE다(스크립트는 이벤트의
 // otherActor·otherComponent 인자로 받는다). 이벤트를 발행하는 파일은
 // World/Physics/HitResult.generated.h를 include한다.
@@ -49,6 +53,14 @@ struct HitResult {
     ROCKS_PROPERTY() AssetId physicalMaterial {};
     // 그 재질의 표면 종류다(Rocks 추가 — UE는 GetSurfaceType(Hit)로 재질에서 읽는다, 0 = Default).
     ROCKS_PROPERTY() uint8 surfaceType = 0;
+    // 맞은 body의 physics asset body 번호와 뼈 이름이다(UE Item·BoneName — PhysicsModule 9.4절).
+    // articulated body가 아니면 NoBodyIndex·None이다.
+    ROCKS_PROPERTY() int32 item = NoBodyIndex;
+    ROCKS_PROPERTY() Name boneName;
+    // 시뮬레이션 접촉 hit의 자기 쪽 body 번호와 뼈 이름이다(UE MyItem·MyBoneName). 질의 hit는
+    // NoBodyIndex·None이다.
+    ROCKS_PROPERTY() int32 myItem = NoBodyIndex;
+    ROCKS_PROPERTY() Name myBoneName;
     // 막음 여부·시작 겹침 여부다.
     ROCKS_PROPERTY() bool blockingHit = false;
     ROCKS_PROPERTY() bool startPenetrating = false;

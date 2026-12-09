@@ -38,15 +38,31 @@ ROCKS_STRUCT()
 struct MeshReductionSettings {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float percentTriangles = 1.0f;
-    ROCKS_PROPERTY() uint32 maxTriangles = NumericLimits<uint32>::Max();
-    ROCKS_PROPERTY() float percentVertices = 1.0f;
-    ROCKS_PROPERTY() uint32 maxVertices = NumericLimits<uint32>::Max();
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", Min = 0, Max = 1,
+                   ShowIf = "terminationCriterion == MeshReductionTermination::Triangles || "
+                            "terminationCriterion == MeshReductionTermination::Any")
+    float percentTriangles = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Max Triangles Count",
+                   Min = 2,
+                   ShowIf = "terminationCriterion == MeshReductionTermination::Triangles || "
+                            "terminationCriterion == MeshReductionTermination::Any")
+    uint32 maxTriangles = NumericLimits<uint32>::Max();
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", Min = 0, Max = 1,
+                   ShowIf = "terminationCriterion == MeshReductionTermination::Vertices || "
+                            "terminationCriterion == MeshReductionTermination::Any")
+    float percentVertices = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Max Vertices Count",
+                   Min = 2,
+                   ShowIf = "terminationCriterion == MeshReductionTermination::Vertices || "
+                            "terminationCriterion == MeshReductionTermination::Any")
+    uint32 maxVertices = NumericLimits<uint32>::Max();
     ROCKS_PROPERTY() float maxDeviation = 0.0f;
     ROCKS_PROPERTY() float pixelError = 8.0f;
-    ROCKS_PROPERTY() float weldingThreshold = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", Min = 0, Max = 10)
+    float weldingThreshold = 0.0f;
     ROCKS_PROPERTY() float hardAngleThreshold = 80.0f;
-    ROCKS_PROPERTY() int32 baseLod = 0;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Base LOD", Min = 0)
+    int32 baseLod = 0;
     ROCKS_PROPERTY()
     MeshFeatureImportance silhouetteImportance = MeshFeatureImportance::Normal;
     ROCKS_PROPERTY() MeshFeatureImportance textureImportance = MeshFeatureImportance::Normal;
@@ -56,7 +72,7 @@ struct MeshReductionSettings {
     ROCKS_PROPERTY() bool keepSymmetry = false;
     ROCKS_PROPERTY() bool visibilityAided = false;
     ROCKS_PROPERTY() bool cullOccluded = false;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Termination")
     MeshReductionTermination terminationCriterion = MeshReductionTermination::Triangles;
     ROCKS_PROPERTY()
     MeshFeatureImportance visibilityAggressiveness = MeshFeatureImportance::Lowest;

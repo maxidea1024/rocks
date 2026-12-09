@@ -93,4 +93,20 @@ ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
 OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
           AssetDiagnostic* failure = nullptr) noexcept;
 
+// Tryout 복제 전에 편집 World의 Level마다 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/
+// Prefab/11-Pf5Placement.ko.md 14.9절 PF5g2 — 저장 길의 World::SyncLevelPlacements와 같다). 미룬
+// 일이 남았으면 먼저 Settle하고, 그 뒤 ForEachLevel 순으로 Level마다 sync한다(배치 hook 없는 World·
+// 배치 없는 Level도 성공). World 복제(Strata ST10)는 이 뒤에 Level을 복제한다 — 복제한 배치 기록이
+// 편집 중 옮긴 transform·override를 담는다.
+//
+// 사용 예(Tryout 시작 — 성공 뒤 편집 World를 Tick·편집하지 않고 곧바로 복제한다. 사이에 바뀐
+// 상태는 복제한 기록에 들지 않는다):
+//   if (auto synced = SyncLevelsForTryout(editWorld); !synced) { return synced; }
+//   ... Level 복제 → Tryout World 편입 ...
+//
+// 오류: 편집 World가 아님 InvalidArgument(Error 로그), Settle의 오류(Error 로그 — Tick·hook 안
+// Busy 등), Level sync의 첫 오류(Error 로그 — 앞 Level의 sync는 남는다: sync는 추적 상태에서
+// 기록을 다시 만들 뿐이라 되돌릴 것이 없다).
+ROCKS_LEVELASSETSEDITOR_API Result<void> SyncLevelsForTryout(World& edit) noexcept;
+
 } // namespace rocks

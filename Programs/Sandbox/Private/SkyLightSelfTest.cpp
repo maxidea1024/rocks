@@ -1412,15 +1412,11 @@ uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                 }
 
                 // (h) 배열 slot 둘(30.3절 RS7b5c): slot 1 쓰기(0이 아닌 층)·축소, slot 0 지우기.
-                // 범위 view가 없는 장치(OpenGL ES)는 첫 cube가 아닌 slot 쓰기 view를 만들 수 없다
-                // (30.3절 RS-T21 — 반사 capture 배열 전체의 한계).
+                // 범위 view가 없는 장치(OpenGL ES 확장 없음)는 쓰기 view 기준 slice로 쓴다(30.3절
+                // RS-T21 해결).
                 Array<float> slotMip0(allocator);
                 Array<float> slotMip1(allocator);
-                if (!device.Caps().features.textureViewRanges) {
-                    printf("  [SKIP] %s: (h) reflection capture slots above 0 need texture view "
-                           "ranges\n",
-                           name);
-                } else if (RunCaptureSlots(rig, *set, source, slotMip0, slotMip1)) {
+                if (RunCaptureSlots(rig, *set, source, slotMip0, slotMip1)) {
                     CheckCaptureSlots(slotMip0, SkySpecifiedSize,
                                       "(h) slot 0 is cleared and slot 1 holds the cube at mip 0");
                     CheckCaptureSlots(slotMip1, SkySpecifiedSize / 2,

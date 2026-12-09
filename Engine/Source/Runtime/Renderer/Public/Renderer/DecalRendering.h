@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
@@ -9,6 +10,7 @@
 #include <Graphics/PipelineState.h>
 #include <RenderData/MaterialEnums.h>
 #include <RenderData/RenderDecalDesc.h>
+#include <RenderData/RenderIds.h>
 #include <RenderData/ViewDesc.h>
 
 // decal 그리기 규칙과 CPU 참조다(Docs/Design/Renderer 30.5절 — UE DecalRenderingCommon.cpp(DRC)·
@@ -208,7 +210,12 @@ struct DecalRasterState {
     bool depthTest = true;
 };
 
-// viewReverseCulling은 view의 감김 반전(capture face view — RS7d5)이다.
+// view의 감김 반전이다(UE FViewInfo::bReverseCulling = WorldToView 행렬식 < 0 — SceneView.cpp:1000,
+// 30.5절 개정 148). translated world → view의 행렬식을 본다(평행이동은 행렬식을 바꾸지 않는다).
+// cube face view(UE CalcCubeFaceViewRotationMatrix — right = up × dir)는 양수라 거짓이다.
+ROCKS_RENDERER_API bool ViewReverseCulling(const RenderView& view) noexcept;
+
+// viewReverseCulling은 view의 감김 반전(ViewReverseCulling)이다.
 ROCKS_RENDERER_API DecalRasterState ComputeDecalRasterState(const Mat4d& decalToWorld,
                                                             double conservativeRadius,
                                                             const RenderView& view,
@@ -260,5 +267,74 @@ struct DBufferSurface {
 
 ROCKS_RENDERER_API void ApplyDBuffer(const DBufferTexels& dbuffer, uint8 response,
                                      DBufferSurface& surface) noexcept;
+
+// view에서 그릴 decal 하나다(30.5절 RS7d2 — BuildViewDecals가 채운다).
+struct ViewDecal {
+    RenderDecalId id;
+    RenderMaterialId material;
+    DecalBlendDesc desc;
+    int32 sortOrder = 0;
+    float fadeAlpha = 1.0f;
+    float lifetimeAlpha = 1.0f;
+    Vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    DecalTransforms transforms;
+    DecalRasterState raster;
+};
+
+// 그리지 않는 decal의 원인이다(렌더러가 decal마다 원인이 바뀔 때 로그 — 30.5절 RS7d2).
+enum class DecalSkipReason : uint8 {
+    // 머티리얼이 없거나 표에 없다(Error — 계약 위반).
+    MissingMaterial,
+    // 머티리얼이 DeferredDecal 영역이 아니다(Error — 계약 위반).
+    NotDecalMaterial,
+    // 머티리얼을 그릴 수 없다(Skip — 미지원·묶음 불완전·자원 실패, Warning).
+    MaterialNotDrawable,
+    // 머티리얼이 아직 준비 중이다(Wait — 로그 없음, 준비되면 그린다).
+    MaterialPending,
+    // decal 행렬이 역행렬을 갖지 않는다(Warning).
+    DegenerateTransform
+};
+
+ROCKS_RENDERER_API const char* DecalSkipReasonName(DecalSkipReason reason) noexcept;
+
+struct DecalSkip {
+    RenderDecalId id;
+    DecalSkipReason reason = DecalSkipReason::MissingMaterial;
+};
+
+class RenderDecalTable;
+class RenderMaterialTable;
+
+// view에서 그릴 decal 목록을 만든다(30.5절 RS7d2 — 표시·frustum·fade로 거른 뒤 머티리얼·행렬을
+// 본다. 보이지 않는 decal은 out에도 skipped에도 없다). 순서는 표 행 순서다(stage마다 정렬은
+// SortStageDecals). 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void> BuildViewDecals(const RenderDecalTable& decals,
+                                                const RenderMaterialTable& materials,
+                                                const RenderView& view, bool viewReverseCulling,
+                                                Array<ViewDecal>& out,
+                                                Array<DecalSkip>& skipped) noexcept;
+
+// stage에 맞는 decal의 번호를 UE 정렬 순서로 order에 채운다(DecalSortsBefore — 머티리얼·decal
+// 비교는 slot index). 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void> SortStageDecals(Span<const ViewDecal> decals,
+                                                DecalRenderStage stage,
+                                                Array<uint32>& order) noexcept;
+
+// 정렬 목록을 같은 대상 모드의 연속 구간으로 나눌 때 다음 구간의 끝(제외)이다(UE PDD:806–830 —
+// 구간 안 decal 수가 DecalMaxBatch를 넘으면 끊는다). begin < order 크기여야 한다.
+inline constexpr uint32 DecalMaxBatch = 128;
+ROCKS_RENDERER_API uint32 DecalBatchEnd(Span<const ViewDecal> decals, Span<const uint32> order,
+                                        DecalRenderStage stage, uint32 begin) noexcept;
+
+// view decal 가운데 stage에 맞는 것이 하나라도 있는가다(30.5절 RS7d3 — Forward+ view에
+// BeforeBasePass decal이 있으면 DBuffer를 만든다. depth prepass 강제는 설정 render.dbuffer의 정적
+// 결정이다 — 개정 148).
+ROCKS_RENDERER_API bool ViewHasDecalStage(Span<const ViewDecal> decals,
+                                          DecalRenderStage stage) noexcept;
+
+// 대상 블렌드 상태가 모두 같은가다(30.5절 RS7d3). 다르면 장치의 독립 블렌드가 있어야 그릴 수
+// 있다. 빈 목록·대상 하나는 참이다.
+ROCKS_RENDERER_API bool
+DecalBlendStatesUniform(Span<const graphics::ColorTargetBlend> blends) noexcept;
 
 } // namespace rocks::render

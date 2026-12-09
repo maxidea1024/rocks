@@ -24,7 +24,9 @@ enum class MaterialTargetField : uint8 {
     // 표면 예산이다(6.11절 LS-G3 — 표면 번역은 늘 저장 방식을 읽고, Adaptive면 byte·closure도).
     SurfaceStorage = 13,
     SurfaceBytesPerPixel = 14,
-    SurfaceClosuresPerPixel = 15
+    SurfaceClosuresPerPixel = 15,
+    // ClearCoat 아래 법선이다(Renderer 32.4절 RS9a2 — ClearCoat를 내는 번역만 읽는다).
+    ClearCoatBottomNormal = 16
 };
 
 // 항목 비트 집합이다(비트 i = 항목 i).

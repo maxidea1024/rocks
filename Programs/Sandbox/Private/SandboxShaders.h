@@ -64,6 +64,12 @@ constexpr ShaderTypeDesc Filtered(ShaderTypeDesc desc,
     return desc;
 }
 
+// 요구 기능을 적은 타입이다(런타임 확인 기능 — 장치에 없으면 셰이더 생성이 Unsupported).
+constexpr ShaderTypeDesc Requiring(ShaderTypeDesc desc, uint32 features) noexcept {
+    desc.requiredFeatures |= features;
+    return desc;
+}
+
 // 개발 전용 타입이다(Development 공급자만 만든다 — PS면 진단 버퍼가 붙는다).
 constexpr ShaderTypeDesc DevelopmentOnly(ShaderTypeDesc desc) noexcept {
     desc.flags |= rocks::shader::ShaderTypeDevelopmentOnly;
@@ -90,6 +96,11 @@ constexpr ShaderTypeDesc DevelopmentOnly(ShaderTypeDesc desc) noexcept {
         Filtered(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,                  \
                              ::rocks::shader::ShaderStagePixel),                                   \
                  Filter);
+#define SANDBOX_PIXEL_REQUIRES(Variable, File, Entry, Features)                                    \
+    inline constexpr ::rocks::shader::ShaderTypeDesc Variable =                                    \
+        Requiring(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,                 \
+                              ::rocks::shader::ShaderStagePixel),                                  \
+                  Features);
 #define SANDBOX_PIXEL_DEV_IF(Variable, File, Entry, Filter)                                        \
     inline constexpr ::rocks::shader::ShaderTypeDesc Variable =                                    \
         DevelopmentOnly(Filtered(SandboxType("Sandbox" #Variable, "/Plugin/Sandbox/" File, Entry,  \
@@ -104,6 +115,7 @@ constexpr ShaderTypeDesc DevelopmentOnly(ShaderTypeDesc desc) noexcept {
 #undef SANDBOX_VERTEX_IF
 #undef SANDBOX_PIXEL_IF
 #undef SANDBOX_PIXEL_DEV_IF
+#undef SANDBOX_PIXEL_REQUIRES
 
 // 생성 셰이더 파라미터 구조체 self-test 타입이다(Docs/Design/ShaderSystem 16.2절 SSD58 3). 두
 // 단계가 같은 원문을 include하므로 둘 다 표를 가진다(VS에는 쓰는 버퍼가 없어 대조하지 않는다).

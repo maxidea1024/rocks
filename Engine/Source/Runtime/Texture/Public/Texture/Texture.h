@@ -34,86 +34,136 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     ROCKS_PROPERTY(EditorOnly) TextureSource source;
     // 색 보정(12.18 TP2b — UE AdjustColorsNew·Old).
-    ROCKS_PROPERTY(EditorOnly) float adjustBrightness = 1.0f;
-    ROCKS_PROPERTY(EditorOnly) float adjustBrightnessCurve = 1.0f;
-    ROCKS_PROPERTY(EditorOnly) float adjustVibrance = 0.0f;
-    ROCKS_PROPERTY(EditorOnly) float adjustSaturation = 1.0f;
-    ROCKS_PROPERTY(EditorOnly) float adjustRGBCurve = 1.0f;
-    ROCKS_PROPERTY(EditorOnly) float adjustHue = 0.0f;
-    ROCKS_PROPERTY(EditorOnly) float adjustMinAlpha = 0.0f;
-    ROCKS_PROPERTY(EditorOnly) float adjustMaxAlpha = 1.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments", DisplayName = "Brightness")
+    float adjustBrightness = 1.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments", DisplayName = "Brightness Curve")
+    float adjustBrightnessCurve = 1.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments", DisplayName = "Vibrance", Min = 0,
+                   Max = 1)
+    float adjustVibrance = 0.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments", DisplayName = "Saturation")
+    float adjustSaturation = 1.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments", DisplayName = "RGBCurve")
+    float adjustRGBCurve = 1.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments", DisplayName = "Hue", Min = 0,
+                   Max = 360)
+    float adjustHue = 0.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments", DisplayName = "Min Alpha")
+    float adjustMinAlpha = 0.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments", DisplayName = "Max Alpha")
+    float adjustMaxAlpha = 1.0f;
     // 압축(비압축 쿠킹에서는 결과를 바꾸지 않는다).
-    ROCKS_PROPERTY(EditorOnly) uint32 compressionNoAlpha : 1 = 0;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Compression",
+                   DisplayName = "Compress Without Alpha")
+    uint32 compressionNoAlpha : 1 = 0;
     ROCKS_PROPERTY(EditorOnly) uint32 compressionForceAlpha : 1 = 0;
     ROCKS_PROPERTY(EditorOnly) uint32 compressionNone : 1 = 0;
     // Oodle 인코더 전용이라 기록만 한다(12.18 TP7 — Rocks는 Oodle을 쓰지 않는다, 12.17절).
-    ROCKS_PROPERTY(EditorOnly)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Compression", Advanced)
     TextureLossyCompressionAmount lossyCompressionAmount = TextureLossyCompressionAmount::Default;
     // Rocks는 Oodle을 쓰지 않는다 — 기록만(UE가 새 텍스처에 최신 버전을 쓴다).
-    ROCKS_PROPERTY(EditorOnly) Name oodleTextureSdkVersion;
-    ROCKS_PROPERTY(EditorOnly) int32 maxTextureSize = 0;
-    ROCKS_PROPERTY(EditorOnly)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Compression", Advanced, NoReset)
+    Name oodleTextureSdkVersion;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Compression", Advanced,
+                   DisplayName = "Maximum Texture Size", Min = 0)
+    int32 maxTextureSize = 0;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Compression", Advanced,
+                   DisplayName = "ASTC Compression Quality")
     TextureCompressionQuality compressionQuality = TextureCompressionQuality::Default;
-    ROCKS_PROPERTY(EditorOnly) Guid compressionCacheId;
-    ROCKS_PROPERTY(EditorOnly)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Compression", Advanced, NoReset,
+                   DisplayName = "Compression Cache ID")
+    Guid compressionCacheId;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture", Advanced)
     bool doScaleMipsForAlphaCoverage = false;
-    ROCKS_PROPERTY(EditorOnly)
-    Vec4d alphaCoverageThresholds{0.0, 0.0, 0.0, 0.0};
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture", Advanced, Min = 0, Max = 1,
+                   EnableIf = "doScaleMipsForAlphaCoverage")
+    Vec4d alphaCoverageThresholds = Vec4d{0.0, 0.0, 0.0, 0.0};
     // 기록만(빌드 결과에 영향 없음 — 12.4.1절).
-    ROCKS_PROPERTY(EditorOnly) bool useNewMipFilter = false;
-    ROCKS_PROPERTY(EditorOnly) uint32 preserveBorder : 1 = 0;
-    ROCKS_PROPERTY(EditorOnly) uint32 flipGreenChannel : 1 = 0;
-    ROCKS_PROPERTY(EditorOnly)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture", Advanced,
+                   DisplayName = "Use Improved Image Processing")
+    bool useNewMipFilter = false;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Level Of Detail", Advanced)
+    uint32 preserveBorder : 1 = 0;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture", Advanced)
+    uint32 flipGreenChannel : 1 = 0;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture", DisplayName = "Padding and Resizing")
     TexturePowerOfTwoSetting powerOfTwoMode = TexturePowerOfTwoSetting::None;
-    ROCKS_PROPERTY(EditorOnly) Color paddingColor { 0, 0, 0, 255 };
-    ROCKS_PROPERTY(EditorOnly) bool padWithBorderColor = false;
-    ROCKS_PROPERTY(EditorOnly) int32 resizeDuringBuildX = 0;
-    ROCKS_PROPERTY(EditorOnly) int32 resizeDuringBuildY = 0;
-    ROCKS_PROPERTY(EditorOnly) bool chromaKeyTexture = false;
-    ROCKS_PROPERTY(EditorOnly)
+    ROCKS_PROPERTY(
+        EditorOnly, Edit, Category = "Texture",
+        ShowIf = "(powerOfTwoMode == TexturePowerOfTwoSetting::PadToPowerOfTwo || powerOfTwoMode "
+                 "== TexturePowerOfTwoSetting::PadToSquarePowerOfTwo) && !padWithBorderColor")
+    Color paddingColor = Color{0, 0, 0, 255};
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture",
+                   ShowIf = "powerOfTwoMode == TexturePowerOfTwoSetting::PadToPowerOfTwo || "
+                            "powerOfTwoMode == TexturePowerOfTwoSetting::PadToSquarePowerOfTwo")
+    bool padWithBorderColor = false;
+    ROCKS_PROPERTY(
+        EditorOnly, Edit, Category = "Texture",
+        ShowIf = "powerOfTwoMode == TexturePowerOfTwoSetting::ResizeToSpecificResolution")
+    int32 resizeDuringBuildX = 0;
+    ROCKS_PROPERTY(
+        EditorOnly, Edit, Category = "Texture",
+        ShowIf = "powerOfTwoMode == TexturePowerOfTwoSetting::ResizeToSpecificResolution")
+    int32 resizeDuringBuildY = 0;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments") bool chromaKeyTexture = false;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments", Min = 0,
+                   EnableIf = "chromaKeyTexture")
     float chromaKeyThreshold = 1.0f / 255.0f;
-    ROCKS_PROPERTY(EditorOnly) Color chromaKeyColor { 255, 0, 255, 255 };
-    ROCKS_PROPERTY(EditorOnly)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Adjustments", EnableIf = "chromaKeyTexture")
+    Color chromaKeyColor = Color{255, 0, 255, 255};
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Level Of Detail")
     TextureMipGenSettings mipGenSettings = TextureMipGenSettings::FromTextureGroup;
-    ROCKS_PROPERTY(EditorOnly) ObjectRef<Texture> compositeTexture;
-    ROCKS_PROPERTY(EditorOnly)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Compositing") ObjectRef<Texture> compositeTexture;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Compositing", Advanced)
     TextureCompositeMode compositeTextureMode = TextureCompositeMode::NormalRoughnessToAlpha;
-    ROCKS_PROPERTY(EditorOnly) float compositePower = 1.0f;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Compositing", Advanced)
+    float compositePower = 1.0f;
     ROCKS_PROPERTY(EditorOnly)
     Array<TextureFormatSettings> layerFormatSettings;
-    ROCKS_PROPERTY(EditorOnly) uint8 normalizeNormals : 1 = 0;
-    ROCKS_PROPERTY(EditorOnly) uint8 useLegacyGamma : 1 = 0;
-    ROCKS_PROPERTY(EditorOnly)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture", Advanced,
+                   DisplayName = "Normalize after making mips",
+                   EnableIf = "compressionSettings == TextureCompressionSettings::Normalmap")
+    uint8 normalizeNormals : 1 = 0;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture", Advanced,
+                   DisplayName = "sRGB Use Legacy Gamma", EnableIf = "srgb")
+    uint8 useLegacyGamma : 1 = 0;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture", Advanced)
     TextureSourceColorSettings sourceColorSettings;
 #endif
 
     // ---- 저장(런타임) ----
-    ROCKS_PROPERTY() int32 lodBias = 0;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Level Of Detail", DisplayName = "LOD Bias") int32 lodBias = 0;
+    ROCKS_PROPERTY(Edit, Category = "Compression")
     TextureCompressionSettings compressionSettings = TextureCompressionSettings::Default;
-    ROCKS_PROPERTY() TextureFilter filter = TextureFilter::Default;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Texture", Advanced)
+    TextureFilter filter = TextureFilter::Default;
+    ROCKS_PROPERTY(Edit, Category = "Texture", Advanced)
     TextureMipLoadOptions mipLoadOptions = TextureMipLoadOptions::Default;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Texture", Advanced,
+                   EnableIf = "useVirtualTextureStreamingPriority")
     VirtualTextureProducerPriority virtualTextureStreamingPriority =
         VirtualTextureProducerPriority::Normal;
-    ROCKS_PROPERTY() uint8 virtualTexturePrefetchMips = 0;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Texture", Advanced, EnableIf = "virtualTextureStreaming")
+    uint8 virtualTexturePrefetchMips = 0;
+    ROCKS_PROPERTY(Edit, Category = "Compression", Advanced)
     TextureCookPlatformTilingSettings cookPlatformTilingSettings =
         TextureCookPlatformTilingSettings::FromTextureGroup;
     // Oodle 인코더 전용이라 기록만 한다(12.18 TP7).
-    ROCKS_PROPERTY() bool oodlePreserveExtremes = false;
-    ROCKS_PROPERTY() TextureGroup lodGroup = TextureGroup::World;
+    ROCKS_PROPERTY(Edit, Category = "Compression", Advanced,
+                   DisplayName = "Preserve Extremes When Compressing With Oodle")
+    bool oodlePreserveExtremes = false;
+    ROCKS_PROPERTY(Edit, Category = "Level Of Detail", DisplayName = "Texture Group")
+    TextureGroup lodGroup = TextureGroup::World;
     // 플랫폼별 축소 비율이다(UE FPerPlatformFloat Downscale — 12.18 TP3, 키는 TargetProfile id).
-    ROCKS_PROPERTY() PerPlatformFloat downscale;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Level Of Detail", Advanced) PerPlatformFloat downscale;
+    ROCKS_PROPERTY(Edit, Category = "Level Of Detail", Advanced)
     TextureDownscaleOptions downscaleOptions = TextureDownscaleOptions::Default;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Texture")
     TextureAvailability availability = TextureAvailability::GPU;
-    ROCKS_PROPERTY() uint8 srgb : 1 = 1;
+    ROCKS_PROPERTY(Edit, Category = "Texture", DisplayName = "sRGB") uint8 srgb : 1 = 1;
     ROCKS_PROPERTY() uint8 noTiling : 1 = 0;
-    ROCKS_PROPERTY() uint8 virtualTextureStreaming : 1 = 0;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Texture", Advanced) uint8 virtualTextureStreaming : 1 = 0;
+    ROCKS_PROPERTY(Edit, Category = "Level Of Detail", Advanced, InlineToggle)
     uint32 useVirtualTextureStreamingPriority : 1 = 0;
     // YCoCg 블록 스케일을 켠다(12.18 TP7 — UE는 RVT만 켜는 편집 불가 칸, 빌드가 4×4 블록 배율을
     // B에 쓴다).
@@ -131,9 +181,13 @@ class ROCKS_TEXTURE_API Texture2D : public Texture {
 public:
     using Texture::Texture;
 
-    ROCKS_PROPERTY() TextureAddress addressX = TextureAddress::Wrap;
-    ROCKS_PROPERTY() TextureAddress addressY = TextureAddress::Wrap;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Texture", Advanced, DisplayName = "X-axis Tiling Method")
+    TextureAddress addressX = TextureAddress::Wrap;
+    ROCKS_PROPERTY(Edit, Category = "Texture", Advanced, DisplayName = "Y-axis Tiling Method")
+    TextureAddress addressY = TextureAddress::Wrap;
+    ROCKS_PROPERTY(
+        Edit, Category = "Texture", Advanced,
+        EnableIf = "addressX == TextureAddress::Border || addressY == TextureAddress::Border")
     TextureBorderColor borderColor = TextureBorderColor::TransparentBlack;
 };
 
@@ -161,13 +215,16 @@ public:
     {
     }
 
-    ROCKS_PROPERTY() TextureAddress addressX = TextureAddress::Wrap;
-    ROCKS_PROPERTY() TextureAddress addressY = TextureAddress::Wrap;
-    ROCKS_PROPERTY() TextureAddress addressZ = TextureAddress::Wrap;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Source 2D") TextureAddress addressX = TextureAddress::Wrap;
+    ROCKS_PROPERTY(Edit, Category = "Source 2D") TextureAddress addressY = TextureAddress::Wrap;
+    ROCKS_PROPERTY(Edit, Category = "Source 2D") TextureAddress addressZ = TextureAddress::Wrap;
+    ROCKS_PROPERTY(Edit, Category = "Source 2D",
+                   EnableIf = "addressX == TextureAddress::Border || addressY == "
+                              "TextureAddress::Border || addressZ == TextureAddress::Border")
     TextureBorderColor borderColor = TextureBorderColor::TransparentBlack;
 #if ROCKS_WITH_EDITOR_DATA
-    ROCKS_PROPERTY(EditorOnly) ObjectRefArray<Texture2D> sourceTextures;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Source 2D")
+    ObjectRefArray<Texture2D> sourceTextures;
 #endif
 };
 
@@ -187,7 +244,8 @@ public:
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    ROCKS_PROPERTY(EditorOnly) ObjectRefArray<TextureCube> sourceTextures;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Source Cube")
+    ObjectRefArray<TextureCube> sourceTextures;
 #endif
 };
 
@@ -199,13 +257,18 @@ class ROCKS_TEXTURE_API VolumeTexture final : public Texture {
 public:
     using Texture::Texture;
 
-    ROCKS_PROPERTY() TextureAddress addressMode = TextureAddress::Wrap;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Texture", Advanced, DisplayName = "Tiling Method")
+    TextureAddress addressMode = TextureAddress::Wrap;
+    ROCKS_PROPERTY(Edit, Category = "Texture", Advanced,
+                   EnableIf = "addressMode == TextureAddress::Border")
     TextureBorderColor borderColor = TextureBorderColor::TransparentBlack;
 #if ROCKS_WITH_EDITOR_DATA
-    ROCKS_PROPERTY(EditorOnly) ObjectRef<Texture2D> source2DTexture;
-    ROCKS_PROPERTY(EditorOnly) int32 source2DTileSizeX = 0;
-    ROCKS_PROPERTY(EditorOnly) int32 source2DTileSizeY = 0;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Source 2D", DisplayName = "Source Texture")
+    ObjectRef<Texture2D> source2DTexture;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Source 2D", DisplayName = "Tile Size X")
+    int32 source2DTileSizeX = 0;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Source 2D", DisplayName = "Tile Size Y")
+    int32 source2DTileSizeY = 0;
 #endif
 };
 

@@ -3,6 +3,8 @@
 #include <Core/Math/IntersectionContainment.h>
 #include <Core/Math/MathUtility.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
+#include <Renderer/RenderDecalTable.h>
+#include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderView.h>
 #include <Shared/DecalDefinitions.h>
 
@@ -436,6 +438,10 @@ Result<DecalTransforms> ComputeDecalTransforms(const Mat4d& decalToWorld,
     return Result<DecalTransforms>::Success(out);
 }
 
+bool ViewReverseCulling(const RenderView& view) noexcept {
+    return view.translatedWorldToView.Determinant() < 0.0;
+}
+
 DecalRasterState ComputeDecalRasterState(const Mat4d& decalToWorld, double conservativeRadius,
                                          const RenderView& view, bool viewReverseCulling) noexcept {
     DecalRasterState state;
@@ -518,6 +524,184 @@ void ApplyDBuffer(const DBufferTexels& dbuffer, uint8 response, DBufferSurface& 
         surface.metallic = surface.metallic * dbuffer.c.w + dbuffer.c.x;
         surface.specular = surface.specular * dbuffer.c.w + dbuffer.c.y;
     }
+}
+
+const char* DecalSkipReasonName(DecalSkipReason reason) noexcept {
+    switch (reason) {
+    case DecalSkipReason::MissingMaterial:
+        return "MissingMaterial";
+    case DecalSkipReason::NotDecalMaterial:
+        return "NotDecalMaterial";
+    case DecalSkipReason::MaterialNotDrawable:
+        return "MaterialNotDrawable";
+    case DecalSkipReason::MaterialPending:
+        return "MaterialPending";
+    case DecalSkipReason::DegenerateTransform:
+        return "DegenerateTransform";
+    }
+
+    return "Unknown";
+}
+
+Result<void> BuildViewDecals(const RenderDecalTable& decals, const RenderMaterialTable& materials,
+                             const RenderView& view, bool viewReverseCulling, Array<ViewDecal>& out,
+                             Array<DecalSkip>& skipped) noexcept {
+    out.Clear();
+    skipped.Clear();
+    for (uint32 row = 0; row < decals.RowCount(); ++row) {
+        if (!decals.IsRowAlive(row)) {
+            continue;
+        }
+
+        const RenderDecalDesc& desc = decals.Desc(row);
+        const DecalVisibility visibility = ComputeDecalVisibility(desc, view);
+        if (!visibility.visible) {
+            continue;
+        }
+
+        const RenderDecalId id = decals.IdOf(row);
+        const auto skip = [&](DecalSkipReason reason) noexcept {
+            return skipped.TryPushBack(DecalSkip{id, reason});
+        };
+        const RenderMaterial* material =
+            desc.material.IsNull() ? nullptr : materials.Find(desc.material);
+        if (material == nullptr) {
+            if (auto pushed = skip(DecalSkipReason::MissingMaterial); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        // 판정을 먼저 본다(손상·실패한 머티리얼은 traits를 읽지 못해 영역이 기본값이다).
+        if (material->verdict != RenderMaterialVerdict::Draw) {
+            const DecalSkipReason reason = material->verdict == RenderMaterialVerdict::Wait
+                                               ? DecalSkipReason::MaterialPending
+                                               : DecalSkipReason::MaterialNotDrawable;
+            if (auto pushed = skip(reason); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        if (material->traits.domain != MaterialDomain::DeferredDecal) {
+            if (auto pushed = skip(DecalSkipReason::NotDecalMaterial); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        auto transforms = ComputeDecalTransforms(desc.decalToWorld, view);
+        if (!transforms) {
+            if (auto pushed = skip(DecalSkipReason::DegenerateTransform); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        ViewDecal decal;
+        decal.id = id;
+        decal.material = desc.material;
+        decal.desc = ComputeDecalBlendDesc(material->traits.blendMode, material->traits.decalWrites,
+                                           view.renderPath);
+        decal.sortOrder = desc.sortOrder;
+        decal.fadeAlpha = visibility.fadeAlpha;
+        decal.lifetimeAlpha =
+            ComputeDecalLifetimeAlpha(ComputeDecalFadeParameters(desc), view.time);
+        decal.color = desc.decalColor;
+        decal.transforms = transforms.Value();
+        decal.raster = ComputeDecalRasterState(desc.decalToWorld, visibility.conservativeRadius,
+                                               view, viewReverseCulling);
+        if (auto pushed = out.TryPushBack(decal); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SortStageDecals(Span<const ViewDecal> decals, DecalRenderStage stage,
+                             Array<uint32>& order) noexcept {
+    order.Clear();
+    for (uint32 index = 0; index < decals.Size(); ++index) {
+        if (!DecalStageCompatible(decals[index].desc, stage)) {
+            continue;
+        }
+
+        if (auto pushed = order.TryPushBack(index); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 삽입 정렬(decal 수는 작고 비교가 strict weak ordering이라 결과가 하나다).
+    const auto key = [&](uint32 index) noexcept {
+        const ViewDecal& decal = decals[index];
+        DecalSortKey sort;
+        sort.sortOrder = decal.sortOrder;
+        sort.desc = decal.desc;
+        sort.material = decal.material.slot.index;
+        sort.decal = decal.id.slot.index;
+        return sort;
+    };
+    for (usize at = 1; at < order.Size(); ++at) {
+        const uint32 moving = order[at];
+        const DecalSortKey movingKey = key(moving);
+        usize hole = at;
+        while (hole > 0 && DecalSortsBefore(movingKey, key(order[hole - 1]))) {
+            order[hole] = order[hole - 1];
+            --hole;
+        }
+
+        order[hole] = moving;
+    }
+
+    return Result<void>::Success();
+}
+
+uint32 DecalBatchEnd(Span<const ViewDecal> decals, Span<const uint32> order, DecalRenderStage stage,
+                     uint32 begin) noexcept {
+    const DecalRenderTargetMode mode = DecalRenderTargetModeOf(decals[order[begin]].desc, stage);
+    uint32 count = 0;
+    uint32 end = begin + 1;
+    // UE: 다음 decal의 모드가 다르거나 앞서 센 수가 MaxNumDecals를 넘으면 끊는다.
+    for (; end < order.Size(); ++end, ++count) {
+        if (DecalRenderTargetModeOf(decals[order[end]].desc, stage) != mode ||
+            count > DecalMaxBatch) {
+            break;
+        }
+    }
+
+    return end;
+}
+
+bool ViewHasDecalStage(Span<const ViewDecal> decals, DecalRenderStage stage) noexcept {
+    for (const ViewDecal& decal : decals) {
+        if (DecalStageCompatible(decal.desc, stage)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool DecalBlendStatesUniform(Span<const graphics::ColorTargetBlend> blends) noexcept {
+    for (usize index = 1; index < blends.Size(); ++index) {
+        const graphics::ColorTargetBlend& first = blends[0];
+        const graphics::ColorTargetBlend& other = blends[index];
+        if (first.enable != other.enable || first.sourceColor != other.sourceColor ||
+            first.destinationColor != other.destinationColor ||
+            first.colorOperation != other.colorOperation ||
+            first.sourceAlpha != other.sourceAlpha ||
+            first.destinationAlpha != other.destinationAlpha ||
+            first.alphaOperation != other.alphaOperation || first.writeMask != other.writeMask) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace rocks::render

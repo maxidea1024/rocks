@@ -16,6 +16,7 @@
 namespace rocks::ui {
 class HeaderRow;
 class MenuAnchor;
+class MenuBuilder;
 class SearchBox;
 class TextLabel;
 class TextShaper;
@@ -30,9 +31,11 @@ namespace rocks::editor {
 class EditDocument;
 class EditorAssetSession;
 class EditorLevelSession;
+class MenuRegistry;
 class OutlinerRow;
 class OutlinerRowSource;
 struct PanelSelfCheckContext;
+enum class OutlinerMenuSection : uint8;
 
 // 열 머리의 열 번호다(STD63 — Item Label, Type. 보이기 눈은 viewport 뒤).
 inline constexpr usize OutlinerLabelColumn = 0;
@@ -48,6 +51,8 @@ inline constexpr usize OutlinerTypeColumn = 1;
 // 편집(세부 11 화면): 트리 선택은 문서 선택 집합과 맞춘다(사용자가 바꾸면 Select, 집합이 바뀌면
 // 트리를 맞춘다). 이름 바꾸기(F2·메뉴·다시 누름)·지우기(Delete·메뉴)·끌어 부모 바꾸기(행에 놓기
 // Attach, 트리 빈 자리 Detach)·문맥 메뉴 Undo·Redo는 OutlinerActions와 레벨 세션 명령으로 한다.
+// 문맥 메뉴는 메뉴 등록부의 `LevelEditor.Outliner.ContextMenu`를 이 본체를 문맥 객체로 채운다
+// (Docs/Design/RocksStrata 25장 STD82 — 묶음은 FillMenuSection).
 //
 // 수명: session은 이 본체보다 오래 산다(셸이 독 영역보다 먼저 만든다 — PanelContext::levels).
 // 소멸자가 구독을 푼다. UI 스레드 전용이다.
@@ -58,6 +63,9 @@ class OutlinerView final : public ui::Element,
     ROCKS_UI_ELEMENT(OutlinerView, ui::Element)
 
 public:
+    // 메뉴 채우기 문맥 객체 형식 표지다(MenuFillContext::Find<OutlinerView>).
+    static constexpr StringView MenuContextName = "OutlinerView";
+
     // assets는 STD70 self-test가 레벨을 만들 때만 쓴다(없어도 된다 — 그때 그 검사가 실패한다).
     OutlinerView(Allocator& allocator, EditorLevelSession& session,
                  SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets = nullptr) noexcept;
@@ -67,6 +75,16 @@ public:
     // InvalidArgument, 두 번 부르면 AlreadyExists(모델 만들기 실패는 Warning — 빈 트리로 남고 다음
     // 변경에 다시 한다).
     Result<void> Initialize() noexcept;
+
+    // 문맥 메뉴를 채울 메뉴 등록부다(셸 PanelContext::menus — 이 부품보다 오래 산다). null이면 문맥
+    // 메뉴가 열리지 않는다(Warning).
+    void SetMenus(MenuRegistry* menus) noexcept {
+        menus_ = menus;
+    }
+
+    // 문맥 메뉴 묶음 하나를 채운다(등록부 동적 묶음이 부른다 — 25장 STD82). 메뉴를 연 사용자·
+    // 지금 선택·기록 제목을 따른다.
+    void FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder& menu) noexcept;
 
     // 셸 self-test 검사다(24.5절 세부 7). 실패한 검사마다 Error 로그다. 레벨이 없으면 안내 글만
     // 보이는지, 있으면 모델 뿌리가 모두 트리에 있는지·바닥 줄 수가 맞는지·트리 선택이 문서 선택과
@@ -171,6 +189,8 @@ private:
 
     // STD70 레벨 흐름 self-test다(self-test 프로젝트에서만 — OutlinerViewSelfTest.cpp).
     bool CheckLevelFlow() noexcept;
+    // 문맥 메뉴 등록부 검사다(25장 25.6절 — OutlinerViewMenuSelfTest.cpp).
+    bool CheckContextMenu() noexcept;
 
     Allocator& allocator_;
     EditorLevelSession& session_;
@@ -185,6 +205,7 @@ private:
     SharedPtr<ui::TextLabel> footer_;
     SharedPtr<ui::TextLabel> empty_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
+    MenuRegistry* menus_ = nullptr;
     // 트리 빈 자리 놓기 표시다(행 위로 가면 지운다 — 활성 강조는 하나).
     EditorDropHint areaHint_;
     // 구독 중인 레벨 문서다(레벨이 없으면 null).

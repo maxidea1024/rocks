@@ -151,10 +151,11 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(MeshComponent 70). SkinnedMeshComponent가 31(에디터 데이터
-    // 빌드는 displayBones 하나 더), SkeletalMeshComponent가 27(38.9절)을 더한다.
+    // 필드 수는 상속분을 포함한다(MeshComponent 71). SkinnedMeshComponent가 32(physicsAssetOverride
+    // 포함 — PhysicsModule 9.5절, 에디터 데이터 빌드는 displayBones 하나 더),
+    // SkeletalMeshComponent가 28(38.9절)을 더한다.
     constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
-    constexpr usize SkinnedFields = 70 + 31 + SkinnedEditorFields;
+    constexpr usize SkinnedFields = 71 + 32 + SkinnedEditorFields;
     constexpr usize SkeletalFields = SkinnedFields + 28;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),

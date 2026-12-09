@@ -691,4 +691,48 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     return Result<Out>::Success(result);
 }
 
+Result<void> SyncLevelsForTryout(World& edit) noexcept {
+    if (edit.Kind() != WorldKind::Editor) {
+        Log::Error(LogLevelEditing,
+                   "Tryout placement sync needs an editor world; world kind {Kind} has no editor "
+                   "placement records to carry",
+                   static_cast<uint32>(edit.Kind()));
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 파괴 대기 Actor·Level이 남은 채로 sync하지 않는다(저장 길의 안전 지점과 같다 — 여기서는
+    // 거부하지 않고 정리한다. Tryout 시작은 편집기가 부르는 한 번의 동작이다).
+    if (!edit.IsSettled()) {
+        if (auto settled = edit.Settle(); !settled) {
+            Log::Error(LogLevelEditing,
+                       "Editor world could not settle pending work before tryout placement sync: "
+                       "{Error}",
+                       ErrorCodeName(settled.Error()));
+            return settled;
+        }
+    }
+
+    // sync가 Level 목록을 바꾸지 않지만 순회 중 hook이 무엇을 요청해도 안전하게 handle을 먼저
+    // 모은다.
+    Array<ObjectHandle> levels(edit.Objects().ObjectAllocator());
+    bool listed = true;
+    edit.ForEachLevel(
+        [&](ObjectHandle level) noexcept { listed = listed && levels.TryPushBack(level).IsOk(); });
+    if (!listed) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const ObjectHandle level : levels) {
+        if (auto synced = edit.SyncLevelPlacements(level); !synced) {
+            auto asset = edit.GetLevelAsset(level);
+            Log::Error(LogLevelEditing,
+                       "Level {Level} placements could not be synchronized for tryout: {Error}",
+                       asset ? asset.Value().value : Guid{}, ErrorCodeName(synced.Error()));
+            return synced;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks

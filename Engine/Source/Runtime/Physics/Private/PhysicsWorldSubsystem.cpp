@@ -34,12 +34,13 @@ physics::JoltPhysicsScene& JoltScene(PhysicsScene& scene) noexcept {
 
 // 엔진 자리 PhysicsSimulate 콜백이다(고정 스텝마다 — 문맥의 delta가 고정 스텝 길이다, 3.1절).
 Result<void> SimulateFixedStep(World&, const TickContext& context, void* user) noexcept {
-    return static_cast<PhysicsWorldSubsystem*>(user)->SimulateStep(context.deltaSeconds);
+    return static_cast<PhysicsWorldSubsystem*>(user)->SimulateStep(context.deltaSeconds,
+                                                                   context.fixedStepCount);
 }
 
 // 엔진 자리 PhysicsResults 콜백이다(Physics 단계 끝, 프레임에 한 번 — 3.1·3.4절).
-Result<void> ApplyFrameResults(World& world, const TickContext&, void* user) noexcept {
-    return static_cast<PhysicsWorldSubsystem*>(user)->ApplyResults(world);
+Result<void> ApplyFrameResults(World& world, const TickContext& context, void* user) noexcept {
+    return static_cast<PhysicsWorldSubsystem*>(user)->ApplyResults(world, context.paused);
 }
 
 } // namespace
@@ -129,7 +130,7 @@ void PhysicsWorldSubsystem::Deinitialize(World& world) noexcept {
     simulates_ = false;
 }
 
-Result<void> PhysicsWorldSubsystem::ApplyResults(World& world) noexcept {
+Result<void> PhysicsWorldSubsystem::ApplyResults(World& world, bool paused) noexcept {
     if (!scene_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -137,6 +138,7 @@ Result<void> PhysicsWorldSubsystem::ApplyResults(World& world) noexcept {
     physics::JoltPhysicsScene& scene = JoltScene(*scene_);
     // 이번 프레임의 고정 스텝이 끝났다(프레임 힘 — 7.1.17절).
     scene.EndFrame();
+    stepsThisFrame_ = 0;
     // 끊김 통지를 자세 반영 전에 스텝 순서대로 낸다(UE OnSyncBodies — joint proxy를 당기며 끊김
     // 위임을 부르고 이동·깨움은 그 뒤, PhysicsModule 8.5절). 꺼낸 목록은 통지가 장면을 바꿔도
     // 그대로고, 앞 통지가 지운 constraint는 건너뛴다.
@@ -188,10 +190,41 @@ Result<void> PhysicsWorldSubsystem::ApplyResults(World& world) noexcept {
         PrimitiveComponent::DispatchPhysicsHit(world, hit);
     }
 
+    // 맨 끝에 end physics 콜백을 등록 순서대로 부른다(UE TG_EndPhysics 컴포넌트 tick — 9.4절).
+    // 복사한 목록을 돌아 콜백 안의 등록·해제는 다음 프레임부터다. hit hook이 장면을 지웠으면
+    // 부르지 않는다. pause 중에는 부르지 않는다(UE EndPhysicsTickFunction bTickEvenWhenPaused 기본
+    // 거짓).
+    if (!paused && scene_ && &JoltScene(*scene_) == &scene &&
+        !scene.EndPhysicsComponents().IsEmpty()) {
+        Array<ObjectHandle> callbacks(allocator_);
+        if (auto copied = callbacks.TryAppend(scene.EndPhysicsComponents()); !copied) {
+            Log::Error(physics::LogPhysics,
+                       "Physics end-of-frame callbacks were skipped this frame: copying the "
+                       "callback list failed ({Error})",
+                       ErrorCodeName(copied.Error()));
+            if (failure == ErrorCode::None) {
+                failure = copied.Error();
+            }
+        }
+
+        for (const ObjectHandle component : callbacks) {
+            auto called = world.With<PrimitiveComponent>(
+                component,
+                [](PrimitiveComponent& primitive) noexcept { primitive.OnEndPhysics(); });
+            // 사라진 컴포넌트는 목록에서 지운다(장면이 그대로일 때만).
+            if (!called &&
+                (called.Error() == ErrorCode::StaleHandle ||
+                 called.Error() == ErrorCode::NotFound) &&
+                scene_ && &JoltScene(*scene_) == &scene) {
+                (void)scene.SetEndPhysicsCallback(component, false);
+            }
+        }
+    }
+
     return failure == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failure);
 }
 
-Result<void> PhysicsWorldSubsystem::SimulateStep(double seconds) noexcept {
+Result<void> PhysicsWorldSubsystem::SimulateStep(double seconds, uint32 frameStepCount) noexcept {
     if (!scene_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -204,7 +237,14 @@ Result<void> PhysicsWorldSubsystem::SimulateStep(double seconds) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return JoltScene(*scene_).Step(static_cast<float>(seconds));
+    // 이 step을 포함해 이번 프레임에 남은 스텝 수다(모르면 1 — 목표에 닿는다). 스텝 수를 모르는
+    // 직접 호출은 세지 않는다(다음 Tick 프레임의 나눔을 틀지 않게).
+    uint32 remaining = 1;
+    if (frameStepCount > 0) {
+        remaining = frameStepCount > stepsThisFrame_ ? frameStepCount - stepsThisFrame_ : 1;
+        ++stepsThisFrame_;
+    }
+    return JoltScene(*scene_).Step(static_cast<float>(seconds), remaining);
 }
 
 } // namespace rocks

@@ -1,0 +1,246 @@
+#include "PrefabPlacementTestScene.h"
+
+#include <ContentHashing/DeriveGuid.h>
+
+// 레벨 복제의 프리팹 배치 다시 매기기 시험이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절
+// PF5g1): 원형은 SubobjectActor·SaveActor 두 root다. 배치 A·B와 레벨 Actor(keeper)를 둔다 — A의
+// SaveActor는 B의 펼친 SaveActor를, B의 SaveActor는 keeper를 SoftEntityId override로, keeper는 A의
+// 펼친 SaveActor를 SoftEntityId로·A의 펼친 Actor와 part를 weak(행)로 가리킨다. 저장 뒤 복제하면
+// 사본 instanceGuid는 DeriveGuid(DuplicatedPlacementDomain, 사본 id, 옛 값), 사본 펼친 Actor ID는
+// DerivePrefabEntityId(새 값, NodeGuid)이고 값마다 사본 쪽 객체를 가리킨다. 원본과 사본을 한 편집
+// World에 열어도 부딪치지 않고, 같은 사본 id로 다시 부르면 같은 byte이며 미해결 경고가 없다. 추가
+// Actor는 시험 장면에서 만들 수 없어(14.7절 한계) 그 몫은 단위 시험(derive의 주소 대응)이 맡는다.
+
+namespace rocks::prefab_placement_duplicate_tests_file {
+
+using namespace prefab_placement_test;
+
+namespace {
+
+constexpr uint64 CopyId = 5711;
+constexpr const char* CopyPath = "/Game/Maps/PlacedCopy";
+
+// 복제 hook 결과를 담는 sink다(결정성 — 같은 입력이면 같은 byte).
+class CaptureDuplicate final : public AssetDuplicateSink {
+public:
+    CaptureDuplicate(Allocator& allocator, PackageBulkSource& source) noexcept
+        : source_(source), bytes(allocator) {
+    }
+
+    Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept override {
+        return source_.ReadBulk(ref);
+    }
+
+    Result<void> ReplaceBulk(const BulkDataRef&, Array<uint8>&& raw) noexcept override {
+        bytes = Move(raw);
+        return Result<void>::Success();
+    }
+
+    Result<void> Warn(AssetDiagnosticCode code, uint64) noexcept override {
+        warned = code;
+        return Result<void>::Success();
+    }
+
+private:
+    PackageBulkSource& source_;
+
+public:
+    Array<uint8> bytes;
+    AssetDiagnosticCode warned = AssetDiagnosticCode::None;
+};
+
+// 인스턴스 하나의 펼친 Actor 둘이다(SubobjectActor·SaveActor).
+struct ExpandedPair {
+    ObjectHandle subobject{};
+    ObjectHandle save{};
+};
+
+ExpandedPair PairOf(EditorSide& side, PrefabInstanceId id) noexcept {
+    ExpandedPair pair;
+    const PrefabInstanceRecord* record = side.prefabs->FindInstance(id);
+    if (record == nullptr) {
+        return pair;
+    }
+
+    for (const ObjectHandle actor : record->actors) {
+        if (side.world->With<SaveActor>(actor, [](SaveActor&) noexcept {})) {
+            pair.save = actor;
+        } else if (side.world->With<SubobjectActor>(actor, [](SubobjectActor&) noexcept {})) {
+            pair.subobject = actor;
+        }
+    }
+
+    return pair;
+}
+
+bool SetTarget(World& world, ObjectHandle actor, Guid entity) noexcept {
+    return world
+        .With<SaveActor>(actor,
+                         [entity](SaveActor& value) noexcept { value.target.entity = entity; })
+        .IsOk();
+}
+
+Guid TargetOf(World& world, ObjectHandle actor) noexcept {
+    auto target =
+        world.With<SaveActor>(actor, [](SaveActor& value) noexcept { return value.target.entity; });
+    return target ? target.Value() : Guid{};
+}
+
+// 인스턴스 instance의 펼친 Actor ID가 모두 DerivePrefabEntityId(instance, 원형 노드)인지다.
+bool EntitiesDerivedFrom(EditorSide& side, PrefabInstanceId id, Guid instance) noexcept {
+    const PrefabInstanceRecord* record = side.prefabs->FindInstance(id);
+    const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(side.source);
+    auto archetype = archetypes.resolve(FixedId(PrefabId), nullptr, archetypes.user);
+    if (record == nullptr || record->actors.IsEmpty() || !archetype) {
+        return false;
+    }
+
+    const Span<const PrefabNodeInfo> nodes = archetype.Value().archetype->NodeInfo();
+    for (const ObjectHandle actor : record->actors) {
+        const Guid entity = EntityOf(*side.world, actor);
+        bool derived = false;
+        for (const PrefabNodeInfo& node : nodes) {
+            derived = derived || entity == DerivePrefabEntityId(instance, node.node);
+        }
+
+        if (!derived) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+TEST(PrefabPlacement_DuplicateReissuesInstanceAndDerivedIds) {
+    PlacementScene scene("prefab-placement-duplicate");
+    REQUIRE(scene.ready);
+    // 원형을 SubobjectActor·SaveActor 두 root로 다시 저장한다.
+    {
+        auto level = scene.author->GetActorLevel(scene.authored);
+        REQUIRE(level);
+        SpawnParams params;
+        params.level = level.Value();
+        auto save = scene.author->SpawnActor<SaveActor>(params);
+        REQUIRE(save);
+        const ObjectHandle roots[] = {scene.authored, save.Value()};
+        REQUIRE(SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.author, roots,
+                           PrefabNodeGuids{}, FixedId(PrefabId)));
+    }
+
+    Guid keeperEntity;
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(21));
+        REQUIRE(side.Open());
+        auto a = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+        auto b = side.Place(SecondInstance, At(0.0, SecondY, 0.0));
+        REQUIRE(a && b);
+        const ExpandedPair pairA = PairOf(side, a.Value());
+        const ExpandedPair pairB = PairOf(side, b.Value());
+        REQUIRE(!pairA.save.IsNull() && !pairA.subobject.IsNull() && !pairB.save.IsNull());
+        SpawnParams params;
+        params.level = side.level;
+        auto keeper = side.world->SpawnActor<SaveActor>(params);
+        REQUIRE(keeper);
+        keeperEntity = side.world->GetEntityId(keeper.Value());
+        auto probe = side.world->AddComponent<ExpandedReferenceProbe>(keeper.Value());
+        REQUIRE(probe);
+        const ObjectHandle partA = PartOf(*side.world, pairA.subobject);
+        REQUIRE(!partA.IsNull());
+        REQUIRE(side.world->With<ExpandedReferenceProbe>(
+            probe.Value(), [&](ExpandedReferenceProbe& value) noexcept {
+                value.single = WeakObjectRef<Object>(pairA.subobject);
+                value.link.target = WeakObjectRef<Object>(partA);
+            }));
+        REQUIRE(SetTarget(*side.world, keeper.Value(), EntityOf(*side.world, pairA.save)));
+        REQUIRE(SetTarget(*side.world, pairA.save, EntityOf(*side.world, pairB.save)));
+        REQUIRE(SetTarget(*side.world, pairB.save, keeperEntity));
+        REQUIRE(side.Save());
+    }
+
+    // 결정성: 같은 사본 id로 복제 hook을 두 번 부르면 byte가 같고 미해결 경고가 없다.
+    {
+        ObjectRegistry& registry = scene.set->Registry();
+        const ObjectAccessContext access = scene.set->Access();
+        auto package = scene.set->Open(FixedId(LevelId));
+        REQUIRE(package);
+        auto representative = registry.FindChild(access, package.Value(), StringView());
+        REQUIRE(representative);
+        const EditorPackageInfo* info = scene.set->Find(FixedId(LevelId));
+        REQUIRE(info != nullptr && info->store != nullptr);
+        auto type = registry.AcquireType(access, representative.Value());
+        REQUIRE(type);
+        CaptureDuplicate once(scene.env.allocator, *info->store);
+        CaptureDuplicate twice(scene.env.allocator, *info->store);
+        REQUIRE(scene.hooks.PrepareDuplicate(registry, access, representative.Value(),
+                                             type.Value().Id(), FixedId(CopyId), once));
+        REQUIRE(scene.hooks.PrepareDuplicate(registry, access, representative.Value(),
+                                             type.Value().Id(), FixedId(CopyId), twice));
+        bool same = !once.bytes.IsEmpty() && once.bytes.Size() == twice.bytes.Size();
+        for (usize index = 0; same && index < once.bytes.Size(); ++index) {
+            same = once.bytes[index] == twice.bytes[index];
+        }
+
+        CHECK(same);
+        CHECK(once.warned == AssetDiagnosticCode::None);
+    }
+
+    auto copyPath = ParseLogicalPath(scene.env.allocator, CopyPath);
+    REQUIRE(copyPath);
+    Array<EditorWarning> warnings(scene.env.allocator);
+    REQUIRE(scene.set->Duplicate(FixedId(LevelId), copyPath.Value(), FixedId(CopyId), scene.lock,
+                                 &warnings));
+    for (const EditorWarning& warning : warnings) {
+        CHECK(warning.kind != EditorWarningKind::DuplicateWarning);
+    }
+
+    EditorSide side(scene);
+    REQUIRE(side.Start(22));
+    auto original = side.Open();
+    auto copy = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(CopyId));
+    REQUIRE(original && copy);
+    CHECK(copy.Value().failedPlacements == 0 && copy.Value().orphanedReferences == 0 &&
+          !copy.Value().readOnly);
+    CHECK(side.prefabs->InstanceCount() == 4);
+
+    const Guid copyValue = FixedId(CopyId).value;
+    const Guid newA = DeriveGuid(World::DuplicatedPlacementDomain, copyValue, FirstInstance);
+    const Guid newB = DeriveGuid(World::DuplicatedPlacementDomain, copyValue, SecondInstance);
+    const PrefabInstanceId copyA = side.prefabs->FindInstanceByGuid(newA);
+    const PrefabInstanceId copyB = side.prefabs->FindInstanceByGuid(newB);
+    REQUIRE(side.prefabs->FindInstance(copyA) != nullptr &&
+            side.prefabs->FindInstance(copyB) != nullptr);
+    CHECK(EntitiesDerivedFrom(side, copyA, newA));
+    CHECK(EntitiesDerivedFrom(side, copyB, newB));
+    const ExpandedPair pairA = PairOf(side, copyA);
+    const ExpandedPair pairB = PairOf(side, copyB);
+    REQUIRE(!pairA.save.IsNull() && !pairA.subobject.IsNull() && !pairB.save.IsNull());
+
+    // 사본 keeper는 사본 펼친 객체를, 사본 override는 사본 B·사본 keeper를 가리킨다.
+    const Guid copyKeeperEntity =
+        DeriveGuid(World::DuplicatedEntityDomain, copyValue, keeperEntity);
+    const ObjectHandle copyKeeper = side.world->FindActorByEntityId(copyKeeperEntity);
+    REQUIRE(!copyKeeper.IsNull());
+    auto keeperLevel = side.world->GetActorLevel(copyKeeper);
+    CHECK(keeperLevel && keeperLevel.Value() == copy.Value().level);
+    CHECK(TargetOf(*side.world, copyKeeper) == EntityOf(*side.world, pairA.save));
+    CHECK(TargetOf(*side.world, pairA.save) == EntityOf(*side.world, pairB.save));
+    CHECK(TargetOf(*side.world, pairB.save) == copyKeeperEntity);
+    const ObjectHandle copyProbe = FindProbe(*side.world, copy.Value().level);
+    REQUIRE(!copyProbe.IsNull());
+    const ProbeView view = ReadProbe(*side.world, copyProbe);
+    CHECK(view.single == pairA.subobject);
+    CHECK(view.link == PartOf(*side.world, pairA.subobject));
+
+    // 원본은 옛 값 그대로다.
+    const ExpandedPair originalA = PairOf(side, side.prefabs->FindInstanceByGuid(FirstInstance));
+    const ExpandedPair originalB = PairOf(side, side.prefabs->FindInstanceByGuid(SecondInstance));
+    REQUIRE(!originalA.save.IsNull() && !originalB.save.IsNull());
+    CHECK(TargetOf(*side.world, originalA.save) == EntityOf(*side.world, originalB.save));
+    CHECK(TargetOf(*side.world, originalB.save) == keeperEntity);
+    CHECK(EntityOf(*side.world, originalA.save) != EntityOf(*side.world, pairA.save));
+}
+
+} // namespace rocks::prefab_placement_duplicate_tests_file

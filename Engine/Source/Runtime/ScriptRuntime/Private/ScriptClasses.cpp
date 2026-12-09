@@ -398,6 +398,27 @@ struct ScriptClassOps {
         }
     }
 
+    // 준비를 마친다(18절 e2-D1): 준비 칸을 쓰고 VM 쓰기 기록(시작 값 — commit 전 값, Changed
+    // 자리)에 넣는다. 기록이 실패하면 준비한 값을 거두고 그 실패를 돌려준다.
+    static Result<void> FinishPrepare(const RuntimeExternalFieldOps& self,
+                                      const ScriptFieldRecord& field, const PreparedSlot& slot,
+                                      PreparedExternalStore& prepared) noexcept {
+        WritePrepared(prepared, slot);
+        auto noted = field.runtime->session_.NoteExternalWrite(
+            slot.instance, sparks::VmEventKey{field.keyPath, field.keyName}, slot.bank, slot.at,
+            slot.count);
+        if (!noted) {
+            Log::Error(LogScriptClass,
+                       "Engine write to script field {Field} of {Class} could not be recorded "
+                       "for Changed: {Error}",
+                       field.name, field.ownerName, StringView(ErrorCodeName(noted.Error())));
+            self.discardStore(self, prepared);
+            return noted;
+        }
+
+        return Result<void>::Success();
+    }
+
     template <class T>
     static Result<void> Prepare(const RuntimeExternalFieldOps& self,
                                 const ExternalFieldTarget& target, void* box,
@@ -484,8 +505,7 @@ struct ScriptClassOps {
             slot.values[0] = ToScalar(value);
         }
 
-        WritePrepared(prepared, slot);
-        return Result<void>::Success();
+        return FinishPrepare(self, field, slot, prepared);
     }
 
     static void Commit(const RuntimeExternalFieldOps& self,
@@ -616,8 +636,7 @@ struct ScriptClassOps {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        WritePrepared(prepared, slot);
-        return Result<void>::Success();
+        return FinishPrepare(self, field, slot, prepared);
     }
 
     template <class T>
@@ -747,8 +766,7 @@ struct ScriptClassOps {
         }
 
         slot.owned = made.Value();
-        WritePrepared(prepared, slot);
-        return Result<void>::Success();
+        return FinishPrepare(self, field, slot, prepared);
     }
 
     // ---- 배열 필드(12절 EI2f8d1a — 고정 원소 형식, 상자 Array<T>) ----
@@ -1077,8 +1095,7 @@ struct ScriptClassOps {
         }
 
         slot.owned = made.Value();
-        WritePrepared(prepared, slot);
-        return Result<void>::Success();
+        return FinishPrepare(self, field, slot, prepared);
     }
 
     // ---- enum·struct 원소 배열(12절 EI2f8d1b — 형식 지움 배열 상자, ExternalFieldStorage XF-D18)
@@ -1291,8 +1308,7 @@ struct ScriptClassOps {
         }
 
         slot.owned = made.Value();
-        WritePrepared(prepared, slot);
-        return Result<void>::Success();
+        return FinishPrepare(self, field, slot, prepared);
     }
 
     static RuntimeExternalFieldOps ErasedArrayOps(const ScriptFieldRecord& field,
@@ -1713,8 +1729,7 @@ struct ScriptClassOps {
         }
 
         slot.owned = made.Value();
-        WritePrepared(prepared, slot);
-        return Result<void>::Success();
+        return FinishPrepare(self, field, slot, prepared);
     }
 
     static RuntimeExternalFieldOps ErasedMapOps(const ScriptFieldRecord& field,
@@ -1985,8 +2000,7 @@ struct ScriptClassOps {
             slot.owned = converted;
         }
 
-        WritePrepared(prepared, slot);
-        return Result<void>::Success();
+        return FinishPrepare(self, field, slot, prepared);
     }
 
     static RuntimeExternalFieldOps OptionalStructOps(const ScriptFieldRecord& field) noexcept {
@@ -2122,8 +2136,7 @@ struct ScriptClassOps {
             }
         }
 
-        WritePrepared(prepared, slot);
-        return Result<void>::Success();
+        return FinishPrepare(self, field, slot, prepared);
     }
 
     static RuntimeExternalFieldOps EnumOps(bool optional) noexcept {
@@ -2299,8 +2312,7 @@ struct ScriptClassOps {
             }
         }
 
-        WritePrepared(prepared, slot);
-        return Result<void>::Success();
+        return FinishPrepare(self, field, slot, prepared);
     }
 
     template <class U, bool Math = false>
@@ -4866,6 +4878,15 @@ struct ScriptClassOps {
             script.kind = value.kind;
             script.value = value;
             script.name = bytecode.String(field.name);
+            script.keyPath = bytecode.path == sparks::NoBytecodeIndex
+                                 ? StringView()
+                                 : bytecode.String(bytecode.path);
+            auto keyName = InternScriptKeyName(runtime, record.name.View(), script.name);
+            if (!keyName) {
+                return Result<void>::Failure(keyName.Error());
+            }
+
+            script.keyName = keyName.Value();
             script.element = element;
             script.key = key;
             if (structLease.IsValid()) {

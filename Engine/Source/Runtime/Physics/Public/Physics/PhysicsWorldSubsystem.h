@@ -49,18 +49,23 @@ public:
     // 고정 스텝 하나만큼 시뮬레이션한다(PhysicsSimulate 엔진 자리가 부른다 — 3.1절). seconds는 고정
     // 스텝 길이(초)다. 오류: 장면 없음(NotReady), step하지 않는 World(WrongContext), seconds가 양의
     // 유한값이 아님(InvalidArgument), Jolt 용량 초과(CapacityExceeded — 그 step은 진행했지만 일부
-    // 쌍·접촉을 놓쳤다, 경고 로그).
-    Result<void> SimulateStep(double seconds) noexcept;
+    // 쌍·접촉을 놓쳤다, 경고 로그). frameStepCount는 이번 프레임의 고정 스텝 수다(TickContext::
+    // fixedStepCount — Kinematic 목표를 스텝에 나눈다, PMD34). 0이면 모른다는 뜻이고 목표는 이
+    // step에 닿는다.
+    Result<void> SimulateStep(double seconds, uint32 frameStepCount = 0) noexcept;
 
     // 지난 반영 뒤 움직인 Dynamic body의 위치·회전을 컴포넌트에 쓴다(엔진 자리 PhysicsResults가
     // 부른다 — 3.4절). 칸 번호 순이다. 순서는 UE OnSyncBodies와 같다: constraint 끊김 통지(8.5절) →
-    // 자세 반영 → 깨움·잠듦 → 접촉 hit. 오류: 장면 없음(NotReady), 할당 실패. 컴포넌트 이동 실패는
-    // 그 컴포넌트만 건너뛰고 첫 오류를 돌려준다.
-    Result<void> ApplyResults(World& world) noexcept;
+    // 자세 반영(articulated body 제외 — 9.4절) → 깨움·잠듦 → 접촉 hit → end physics 콜백(등록
+    // 순서 — 9.4절). 오류: 장면 없음(NotReady), 할당 실패. 컴포넌트 이동 실패는 그 컴포넌트만
+    // 건너뛰고 첫 오류를 돌려준다.
+    Result<void> ApplyResults(World& world, bool paused = false) noexcept;
 
 private:
     Allocator& allocator_;
     UniquePtr<PhysicsScene> scene_;
+    // 지난 ApplyResults 뒤 진행한 고정 스텝 수다(남은 스텝 = 프레임 스텝 수 − 이 값 — PMD34).
+    uint32 stepsThisFrame_ = 0;
     bool simulates_ = false;
 };
 

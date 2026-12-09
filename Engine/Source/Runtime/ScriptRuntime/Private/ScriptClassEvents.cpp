@@ -786,6 +786,11 @@ Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::Bytecode
     return ScriptEventOps::Build(record, bytecode, entry, baseEvents, reason);
 }
 
+Result<StringView> InternScriptKeyName(ScriptRuntime& runtime, StringView owner,
+                                       StringView member) noexcept {
+    return ScriptEventOps::InternKeyName(runtime, owner, member);
+}
+
 } // namespace detail
 
 void ScriptRuntime::ForgetInstanceEvents(InstanceState& state) noexcept {

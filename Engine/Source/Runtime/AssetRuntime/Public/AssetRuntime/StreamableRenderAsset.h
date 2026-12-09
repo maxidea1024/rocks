@@ -20,13 +20,14 @@ public:
     static constexpr uint32 NoStreamingHandle = NumericLimits<uint32>::Max();
 
     // 스트리밍하지 않는다(모든 mip 상주).
-    ROCKS_PROPERTY() uint8 neverStream : 1 = 0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Level Of Detail") uint8 neverStream : 1 = 0;
     // 모든 mip을 강제로 상주시킨다(전역 강제 — 저장 설정).
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Level Of Detail",
+                   DisplayName = "Global Force Resident Mip Levels")
     uint8 globalForceMipLevelsToBeResident : 1 = 0;
     // 시네마틱 mip 수다(쿠킹 편향에 넣지 않고 런타임이 비시네마틱일 때 뺀다 — AssetSystem 12.5.1절
     // 4·7번, OnlyFirstMip이 남길 mip도 정한다).
-    ROCKS_PROPERTY() int32 numCinematicMipLevels = 0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Level Of Detail") int32 numCinematicMipLevels = 0;
 
     // TextureStreaming 표 handle이다(게임 lane 전용, 저장하지 않음).
     ROCKS_NATIVE() uint32 streamingHandle = NoStreamingHandle;

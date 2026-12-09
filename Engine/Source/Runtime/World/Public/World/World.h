@@ -761,6 +761,11 @@ public:
     // 이름을 쓴다 — WE-D18).
     static constexpr StringView DuplicatedEntityDomain = "Rocks.World.DuplicatedEntity.v1";
 
+    // 레벨 에셋 복제의 배치 인스턴스 Guid 다시 발급 도메인이다(Docs/Design/Prefab/
+    // 11-Pf5Placement.ko.md 14.9절 — DeriveGuid(DuplicatedPlacementDomain, 새 AssetId, 옛 값),
+    // Entity ID와 다른 공간). 형식을 바꾸면 새 판 이름을 쓴다.
+    static constexpr StringView DuplicatedPlacementDomain = "Rocks.World.DuplicatedPlacement.v1";
+
     // EntityRef subPath의 이름 구분자와 Actor 아래 경로의 최대 깊이다(MakeEntityRef — 더 깊으면
     // InvalidArgument).
     static constexpr StringView EntityRefPathSeparator = ".";

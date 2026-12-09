@@ -305,6 +305,31 @@ public:
     virtual Result<PhysicsBodyHandle>
     CreateAnchorBody(const Transform& worldTransform) noexcept = 0;
 
+    // 두 body 사이 충돌을 끈다·켠다(UE AddDisabledCollisionsFor·RemoveDisabledCollisionsFor —
+    // PhysicsModule 9.4절, 래그돌의 physics asset 충돌 끔 쌍). constraint의 충돌 끔(8.4절)과 따로
+    // 세므로 같은 쌍을 두 번 끄거나 끄지 않은 쌍을 켜는 것은 무동작이고 constraint 몫은 줄지
+    // 않는다. DestroyBody가 그 body의 쌍을 모두 뺀다. Disable 오류: 없는 handle(StaleHandle), 같은
+    // body(InvalidArgument), 할당 실패. Enable은 없는 handle·쌍을 무시한다.
+    //
+    // 사용 예(physics asset 쌍):
+    //   scene.DisableBodyPairCollision(bodies[pair.first], bodies[pair.second]);
+    virtual Result<void> DisableBodyPairCollision(PhysicsBodyHandle first,
+                                                  PhysicsBodyHandle second) noexcept = 0;
+    virtual void EnableBodyPairCollision(PhysicsBodyHandle first,
+                                         PhysicsBodyHandle second) noexcept = 0;
+
+    // 컴포넌트를 end physics 콜백에 등록·해제한다(UE TG_EndPhysics 컴포넌트 tick — PhysicsModule
+    // 9.4절 PMD31). 등록한 컴포넌트는 PhysicsResults 맨 끝(끊김 → 결과 반영 → 깨움·잠듦 → hit 뒤)에
+    // PrimitiveComponent::OnEndPhysics를 등록 순서대로 받는다. 이미 등록한 컴포넌트를 다시 등록하면
+    // 자리를 지킨다. 콜백 안의 등록·해제는 다음 프레임부터다. 사라진 컴포넌트는 건너뛰고 목록에서
+    // 지운다. 물리 상태를 지울 때 해제한다. 오류: null handle(InvalidArgument), 할당 실패.
+    virtual Result<void> SetEndPhysicsCallback(ObjectHandle component, bool enabled) noexcept = 0;
+
+    // World가 Physics 단계 고정 스텝 루프(사용자 Fixed hook·PhysicsSimulate)에 들어가고 나올 때
+    // 부른다(PhysicsModule 3.3절 PMD34). 루프 안에서 준 Kinematic 목표는 그 스텝에 닿고, 루프
+    // 밖(PrePhysics Tick 등)에서 준 목표는 프레임의 남은 고정 스텝에 나뉜다.
+    virtual void SetFixedStepLoop(bool inside) noexcept = 0;
+
 protected:
     PhysicsScene() noexcept = default;
     PhysicsScene(const PhysicsScene&) = delete;

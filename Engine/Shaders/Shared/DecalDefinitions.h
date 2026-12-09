@@ -15,3 +15,7 @@
 #define DECAL_RENDERTARGETMODE_GBUFFER_NONORMAL 3
 #define DECAL_RENDERTARGETMODE_SCENECOLOR 4
 #define DECAL_RENDERTARGETMODE_AO 5
+
+// MeshDraw.drawFlags bit(C++ MeshDrawFlagReceivesDecals — 30.5절 RS7d3): 이 base pass 묶음의
+// 인스턴스가 decal을 받는다.
+#define MESH_DRAW_FLAG_RECEIVES_DECALS 1

@@ -7,6 +7,7 @@
 #include <Object/TypeRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/EntityRemap.h>
+#include <World/Level.generated.h>
 #include <World/SoftEntityId.generated.h>
 
 // Entity ID 다시 매기기다(Docs/Design/LevelPackage/06-World.ko.md 6.10절 LP7w).
@@ -27,6 +28,11 @@ struct EntityRemapAccess {
     static bool IsAdopted(const Actor& actor) noexcept {
         return actor.world_ != nullptr;
     }
+
+    // Level의 배치 원소 배열이다(ReadOnly 필드 — 편입하지 않은 사본에서만 바꾼다, 14.9절).
+    static Array<InstancedStruct<>>& Placements(Level& level) noexcept {
+        return level.placements_;
+    }
 };
 
 } // namespace detail
@@ -38,6 +44,14 @@ constexpr LogCategory LogEntityRemap{"World"};
 bool RemapGuidLess(const Guid& left, const Guid& right) noexcept {
     return left.high != right.high ? left.high < right.high : left.low < right.low;
 }
+
+// 배치 원소 하나의 다시 매기기 계획이다(검사 뒤 apply로 쓴다).
+struct PlacementPlan {
+    ObjectHandle level;
+    uint32 element = 0;
+    const EntityRemapPlacementHook* hook = nullptr;
+    Guid fresh;
+};
 
 // 대응표(from 정렬)에서 value의 새 값을 찾는다(없으면 null).
 const EntityRemap* FindRemap(Span<const EntityRemap> table, const Guid& value) noexcept {
@@ -94,7 +108,10 @@ private:
             const FieldSchema& field = schema.fields[index];
             const ValueKind kind = field.value.kind;
             const bool structValue = kind == ValueKind::Struct;
-            const bool structElement = field.element.kind == ValueKind::Struct;
+            // 컨테이너 원소가 struct·InstancedStruct인지다(배치 기록 Array<InstancedStruct<>> 등 —
+            // Prefab 14.9절).
+            const bool instancedElement = field.element.kind == ValueKind::InstancedStruct;
+            const bool structElement = field.element.kind == ValueKind::Struct || instancedElement;
             if (!structValue && kind != ValueKind::InstancedStruct &&
                 !((kind == ValueKind::Array || kind == ValueKind::StaticArray ||
                    kind == ValueKind::Map || kind == ValueKind::Optional) &&
@@ -106,7 +123,7 @@ private:
             const TypeId innerType = structValue ? field.value.type : field.element.type;
             steps_[depth] = PathStep{field.id, 0, PathSelector::None};
             if (structValue) {
-                if (auto visited = Enter(inner, innerType, depth); !visited) {
+                if (auto visited = Enter(inner, innerType, depth, false); !visited) {
                     return visited;
                 }
 
@@ -120,7 +137,7 @@ private:
                 }
 
                 if (set.Value()) {
-                    if (auto visited = Enter(inner, innerType, depth); !visited) {
+                    if (auto visited = Enter(inner, innerType, depth, instancedElement); !visited) {
                         return visited;
                     }
                 }
@@ -129,25 +146,7 @@ private:
             }
 
             if (kind == ValueKind::InstancedStruct) {
-                auto content = PathReadInstancedType(registry_, access_, object_, Path(depth + 1));
-                if (!content) {
-                    // 비어 있는 InstancedStruct다.
-                    if (content.Error() == ErrorCode::NotFound) {
-                        continue;
-                    }
-
-                    return Result<void>::Failure(content.Error());
-                }
-
-                if (!content.Value().IsValid()) {
-                    continue;
-                }
-
-                if (content.Value().Id() == softEntityType_) {
-                    if (auto leaf = Leaf(depth); !leaf) {
-                        return leaf;
-                    }
-                } else if (auto visited = Visit(content.Value().Struct(), depth + 1); !visited) {
+                if (auto visited = EnterInstanced(depth); !visited) {
                     return visited;
                 }
 
@@ -171,7 +170,7 @@ private:
             for (usize element = 0; element < count.Value(); ++element) {
                 steps_[depth] =
                     PathStep{field.id, static_cast<uint32>(element), PathSelector::Index};
-                if (auto visited = Enter(inner, innerType, depth); !visited) {
+                if (auto visited = Enter(inner, innerType, depth, instancedElement); !visited) {
                     return visited;
                 }
             }
@@ -180,13 +179,42 @@ private:
         return Result<void>::Success();
     }
 
-    // steps_[depth]가 가리키는 struct 값으로 들어간다(SoftEntityId면 고친다).
-    Result<void> Enter(const StructView& inner, TypeId innerType, uint32 depth) noexcept {
+    // steps_[depth]가 가리키는 struct 값으로 들어간다(SoftEntityId면 고친다). instanced면 그 자리는
+    // InstancedStruct라 담긴 타입을 읽어 들어간다.
+    Result<void> Enter(const StructView& inner, TypeId innerType, uint32 depth,
+                       bool instanced) noexcept {
+        if (instanced) {
+            return EnterInstanced(depth);
+        }
+
         if (innerType == softEntityType_) {
             return Leaf(depth);
         }
 
         return inner.IsEmpty() ? Result<void>::Success() : Visit(inner, depth + 1);
+    }
+
+    // steps_[0..depth]가 가리키는 InstancedStruct 값의 내용으로 들어간다(비어 있으면 건너뛴다).
+    Result<void> EnterInstanced(uint32 depth) noexcept {
+        auto content = PathReadInstancedType(registry_, access_, object_, Path(depth + 1));
+        if (!content) {
+            // 비어 있는 InstancedStruct다.
+            if (content.Error() == ErrorCode::NotFound) {
+                return Result<void>::Success();
+            }
+
+            return Result<void>::Failure(content.Error());
+        }
+
+        if (!content.Value().IsValid()) {
+            return Result<void>::Success();
+        }
+
+        if (content.Value().Id() == softEntityType_) {
+            return Leaf(depth);
+        }
+
+        return Visit(content.Value().Struct(), depth + 1);
     }
 
     Result<void> VisitMap(const FieldSchema& field, const StructView& inner, TypeId innerType,
@@ -231,7 +259,9 @@ private:
 
             steps_[depth] =
                 PathStep{field.id, static_cast<uint32>(keys_.Size() - 1), PathSelector::Key};
-            if (auto visited = Enter(inner, innerType, depth); !visited) {
+            if (auto visited = Enter(inner, innerType, depth,
+                                     field.element.kind == ValueKind::InstancedStruct);
+                !visited) {
                 return visited;
             }
 
@@ -261,7 +291,8 @@ private:
         }
 
         value.guid = remap->to;
-        if (auto written = PathWrite(registry_, access_, object_, Path(depth + 2), value);
+        // 편입 전 사본의 로드 fixup이라 ReadOnly 자리도 쓰고 setter·통지를 부르지 않는다(14.9절).
+        if (auto written = PathRestoreValue(registry_, access_, object_, Path(depth + 2), value);
             !written) {
             return written;
         }
@@ -306,7 +337,10 @@ bool MayHold(const Source& source, TypeId softEntityType, uint32 depth) noexcept
     for (usize index = 0; index < schema.fields.Size(); ++index) {
         const FieldSchema& field = schema.fields[index];
         const ValueKind kind = field.value.kind;
-        if (kind == ValueKind::InstancedStruct) {
+        const bool container = kind == ValueKind::Array || kind == ValueKind::StaticArray ||
+                               kind == ValueKind::Map || kind == ValueKind::Optional;
+        if (kind == ValueKind::InstancedStruct ||
+            (container && field.element.kind == ValueKind::InstancedStruct)) {
             return true;
         }
 
@@ -395,9 +429,124 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
         }
     }
 
-    // 2. 프리팹 배치·펼친 노드 파생 값(배치가 없으면 비어 있다 — 배치 형식은 Prefab PF5).
+    // 2. Level 노드의 배치 원소: 인스턴스 Guid 새 값(배치 대응표 — Entity 표와 따로)과 펼친 노드
+    // 파생 값(원소 타입 hook — 14.9절).
+    Array<PlacementPlan> plans(allocator);
+    Array<EntityRemap> instances(allocator);
+    for (const ObjectHandle node : nodes) {
+        if (node.IsNull()) {
+            continue;
+        }
+
+        auto level = registry.Resolve<Level>(access, node);
+        if (!level) {
+            if (level.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            return Result<void>::Failure(level.Error());
+        }
+
+        auto pointer = level.Value().Get();
+        if (!pointer) {
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        if (pointer.Value()->IsAdopted()) {
+            Log::Error(LogEntityRemap,
+                       "Entity remap was given a level that is adopted by a world; remap only "
+                       "copies that are not in a world");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const Span<const InstancedStruct<>> elements = pointer.Value()->Placements();
+        for (usize index = 0; index < elements.Size(); ++index) {
+            const InstancedStruct<>& element = elements[index];
+            if (element.IsEmpty()) {
+                continue;
+            }
+
+            const TypeId type = element.Type().Id();
+            const EntityRemapPlacementHook* hook = callbacks.placement != nullptr
+                                                       ? callbacks.placement(callbacks.user, type)
+                                                       : nullptr;
+            if (hook == nullptr || hook->instance == nullptr || hook->derive == nullptr ||
+                hook->apply == nullptr) {
+                Log::Error(LogEntityRemap,
+                           "Level placement element type {TypeHigh}:{TypeLow} has no remap hook; "
+                           "the copy would keep its instance ids (LevelPlacementRemapMissing)",
+                           type.high, type.low);
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            auto old = hook->instance(element);
+            if (!old) {
+                return Result<void>::Failure(old.Error());
+            }
+
+            if (old.Value() == Guid{}) {
+                continue;
+            }
+
+            auto fresh = callbacks.issueInstance != nullptr
+                             ? callbacks.issueInstance(callbacks.user, old.Value())
+                             : callbacks.issue(callbacks.user, old.Value());
+            if (!fresh) {
+                return Result<void>::Failure(fresh.Error());
+            }
+
+            if (fresh.Value() == Guid{}) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (auto derived = hook->derive(callbacks.assets, element, fresh.Value(), issued);
+                !derived) {
+                return derived;
+            }
+
+            if (!instances.TryPushBack(EntityRemap{old.Value(), fresh.Value()}) ||
+                !plans.TryPushBack(
+                    PlacementPlan{node, static_cast<uint32>(index), hook, fresh.Value()})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    // 배치 인스턴스 Guid 겹침(본문에 같은 instanceGuid 둘 — 사본에서 같은 새 값이 된다).
+    algo::Sort(instances.View(), [](const EntityRemap& left, const EntityRemap& right) noexcept {
+        return RemapGuidLess(left.from, right.from);
+    });
+    for (usize index = 1; index < instances.Size(); ++index) {
+        if (instances[index - 1].from == instances[index].from) {
+            Log::Error(LogEntityRemap,
+                       "Level placements hold instance id {High}:{Low} twice; the copy cannot give "
+                       "them distinct ids",
+                       instances[index].from.high, instances[index].from.low);
+            issued.Clear();
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    algo::Sort(instances.View(), [](const EntityRemap& left, const EntityRemap& right) noexcept {
+        return RemapGuidLess(left.to, right.to);
+    });
+    for (usize index = 1; index < instances.Size(); ++index) {
+        if (instances[index - 1].to == instances[index].to) {
+            Log::Error(LogEntityRemap,
+                       "Level placement instance ids {FirstHigh}:{FirstLow} and {SecondHigh}:"
+                       "{SecondLow} were issued the same new id {High}:{Low}; the copy cannot keep "
+                       "them distinct",
+                       instances[index - 1].from.high, instances[index - 1].from.low,
+                       instances[index].from.high, instances[index].from.low,
+                       instances[index].to.high, instances[index].to.low);
+            issued.Clear();
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 2b. 더할 대응(프리팹 spawn의 삭제 노드 지우기 등).
     if (callbacks.deriveExpanded != nullptr) {
-        if (auto derived = callbacks.deriveExpanded(callbacks.user, {}, issued); !derived) {
+        if (auto derived = callbacks.deriveExpanded(callbacks.user, issued); !derived) {
             return derived;
         }
     }
@@ -446,6 +595,26 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
             FindRemap(issued.View(), detail::EntityRemapAccess::EntityGuid(*pointer.Value()));
         if (remap != nullptr) {
             detail::EntityRemapAccess::SetEntityGuid(*pointer.Value(), remap->to);
+        }
+    }
+
+    // 4b. 배치 원소의 인스턴스 Guid와 리플렉션 밖 Entity ID(apply — 원소 타입 hook).
+    for (const PlacementPlan& plan : plans) {
+        auto level = registry.ResolveForWrite<Level>(access, plan.level);
+        if (!level) {
+            return Result<void>::Failure(level.Error());
+        }
+
+        auto pointer = level.Value().Get();
+        if (!pointer) {
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        InstancedStruct<>& element =
+            detail::EntityRemapAccess::Placements(*pointer.Value())[plan.element];
+        if (auto applied = plan.hook->apply(allocator, element, plan.fresh, issued.View());
+            !applied) {
+            return applied;
         }
     }
 

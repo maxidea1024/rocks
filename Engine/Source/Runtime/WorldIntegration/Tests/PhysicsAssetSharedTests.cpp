@@ -180,12 +180,16 @@ struct SharedRig {
 
                 ConstraintProfile loose;
                 loose.profileName = Intern("Loose");
-                PhysicsAssetBodyPair pair;
-                pair.first = 0;
-                pair.second = 2;
+                PhysicsAssetBodyPair first;
+                first.first = 0;
+                first.second = 2;
+                PhysicsAssetBodyPair second;
+                second.first = 1;
+                second.second = 2;
                 asset.notForDedicatedServer = true;
                 return asset.constraints[1].profiles.TryPushBack(loose).IsOk() &&
-                       asset.collisionDisabledPairs.TryPushBack(pair).IsOk();
+                       asset.collisionDisabledPairs.TryPushBack(first).IsOk() &&
+                       asset.collisionDisabledPairs.TryPushBack(second).IsOk();
             });
     }
 
@@ -247,10 +251,6 @@ struct SharedRig {
     ObjectHandle loadedMaterial;
 };
 
-} // namespace physics_asset_shared_tests_file
-
-using namespace physics_asset_shared_tests_file;
-
 // 읽은 사본: body 값·형상(캡슐 반높이 = length/2 + 반경, 중심·질의 전용 플래그, convex 점 넷 —
 // Release는 미룸), BodySettings·프로필 복사, 재질(원천 = 재질 에셋 id·마찰), 형상 없는 body는 원소
 // 0, constraint 값·프로필, 쌍·이름 표, 에셋 id·notForDedicatedServer. Warning 없음.
@@ -299,10 +299,17 @@ TEST(PhysicsAssetShared_ReadCopiesValues) {
     CHECK(shared.constraints[1].profiles[0].profileName == rig.Intern("Loose"));
     CHECK(shared.FindBodyIndex(rig.Intern("head")) == 2);
     CHECK(shared.FindBodyIndex(rig.Intern("tail")) == -1);
+    // 이름 표는 대소문자를 가리지 않는다(Name 비교).
+    CHECK(shared.FindBodyIndex(rig.Intern("PELVIS")) == 0);
     CHECK(shared.FindConstraintIndex(rig.Intern("head")) == 1);
     CHECK(shared.FindConstraintIndex(rig.Intern("pelvis")) == -1);
+    // 정렬 표의 앞·끝 쌍(이분 탐색 양쪽 갈래), 없는 쌍, 같은 번호, 범위 밖 번호(UE — 표에 없으면
+    // 참).
+    REQUIRE(shared.collisionDisabledPairs.Size() == 2);
     CHECK(!shared.IsCollisionEnabled(0, 2) && !shared.IsCollisionEnabled(2, 0));
+    CHECK(!shared.IsCollisionEnabled(1, 2) && !shared.IsCollisionEnabled(2, 1));
     CHECK(shared.IsCollisionEnabled(0, 1) && !shared.IsCollisionEnabled(1, 1));
+    CHECK(shared.IsCollisionEnabled(-1, 0) && shared.IsCollisionEnabled(0, 3));
     CHECK(logs.Pumped().count == 0);
 }
 
@@ -336,3 +343,19 @@ TEST(PhysicsAssetShared_RejectsInvalidAssetAndOtherClass) {
     auto wrong = ReadPhysicsAssetShared(target, target.OwnerAccess(), rig.loadedMaterial, other);
     CHECK(!wrong && wrong.Error() == ErrorCode::TypeMismatch);
 }
+
+// 비어 있지 않은 out은 InvalidArgument다(번호 표가 어긋나지 않게 — 받은 값은 그대로).
+TEST(PhysicsAssetShared_RejectsNonEmptyOutput) {
+    Logs logs;
+    LogInstallScope installed(logs.logs);
+    SharedRig rig;
+    REQUIRE(rig.ready && rig.MakeMaterial(true) && rig.MakeAsset() && rig.Load());
+    PhysicsAssetShared shared(rig.env.allocator);
+    REQUIRE(rig.Read(shared));
+    auto again = rig.Read(shared);
+    CHECK(!again && again.Error() == ErrorCode::InvalidArgument);
+    CHECK(shared.bodies.Size() == 3 && shared.constraints.Size() == 2);
+    CHECK(logs.Pumped().count == 0);
+}
+
+} // namespace physics_asset_shared_tests_file

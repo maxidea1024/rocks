@@ -9,7 +9,6 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
-#include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
@@ -17,8 +16,6 @@
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TileView.h>
-#include <UiFramework/Menus/MenuBuilder.h>
-#include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 // Asset Browser 본체의 조작 부분이다(Docs/Design/RocksStrata 22.5절 ST8a5b 2·3·4·5·7·8): 단축키,
@@ -27,18 +24,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr TextLiteral RenameMenuText = Loc("AssetBrowser.Menu.Rename", "Rename");
-constexpr TextLiteral DuplicateMenuText = Loc("AssetBrowser.Menu.Duplicate", "Duplicate");
-constexpr TextLiteral DeleteMenuText = Loc("AssetBrowser.Menu.Delete", "Delete");
-constexpr TextLiteral ShowInFolderMenuText =
-    Loc("AssetBrowser.Menu.ShowInFolder", "Show in Folder");
-constexpr TextLiteral CopyPathMenuText = Loc("AssetBrowser.Menu.CopyPath", "Copy Path");
-constexpr TextLiteral ImportToMenuText =
-    Loc("AssetBrowser.Menu.ImportTo", "Import to ''{Folder}''...");
-constexpr TextLiteral ReimportMenuText = Loc("AssetBrowser.Menu.Reimport", "Reimport");
-constexpr TextLiteral NewLevelMenuText = Loc("AssetBrowser.Menu.NewLevel", "New Level");
-constexpr TextLiteral ReimportWithNewFileMenuText =
-    Loc("AssetBrowser.Menu.ReimportWithNewFile", "Reimport with New File...");
 // 배치되지 않은 본체를 self-test가 배치할 크기다(행이 생기게).
 constexpr Vec2 SelfTestArrangeSize{960, 640};
 
@@ -48,10 +33,6 @@ void WarnStart(const Result<void>& started, StringView action) noexcept {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not start to {Action} ({Error})",
                      action, ErrorCodeName(started.Error()));
     }
-}
-
-Delegate<bool()> Enabled(bool enabled) noexcept {
-    return Delegate<bool()>::CreateLambda([enabled]() noexcept { return enabled; });
 }
 
 } // namespace
@@ -437,89 +418,6 @@ void AssetBrowserView::CopyPath(uint64 key) noexcept {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not copy '{Path}' ({Error})", path,
                      ErrorCodeName(written.Error()));
     }
-}
-
-Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
-    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *contextMenu_);
-    if (!context) {
-        return Result<SharedPtr<ui::Element>>::Failure(context.Error());
-    }
-
-    AssetBrowserView* self = this;
-    const uint32 user = menuUser_;
-    const uint64 key = menuKey_;
-    const bool idle = actions_ && !actions_->IsBusy();
-    ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
-    menu.BeginSection();
-    if (key == 0) {
-        // 빈 자리: 되돌리기 두 항목이다(대상 기록 이름 — 22.5절 ST8a5b 5).
-        const AssetOperationHistory& history = session_.History();
-        menu.AddEntry(
-            AssetBrowserActions::HistoryLabel(allocator_, history.PeekUndo(), true),
-            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->UndoChange(); }),
-             .canExecute = Enabled(idle && history.CanUndo())},
-            ui::KeyChord{.key = input::Key::Z, .control = true});
-        menu.AddEntry(
-            AssetBrowserActions::HistoryLabel(allocator_, history.PeekRedo(), false),
-            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RedoChange(); }),
-             .canExecute = Enabled(idle && history.CanRedo())},
-            ui::KeyChord{.key = input::Key::Y, .control = true});
-        menu.AddSeparator();
-        menu.AddEntry(
-            Text::Format(ImportToMenuText, {{"Folder", Text::FromValue(ImportFolderPath())}}),
-            {.execute =
-                 Delegate<void()>::CreateLambda([self]() noexcept { self->OpenImportDialog(); }),
-             .canExecute = Enabled(CanImportHere())});
-        menu.AddEntry(NewLevelMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, user]() noexcept { self->CreateLevelAt(0, user); }),
-                       .canExecute = Enabled(CanCreateLevelAt(0))});
-    } else {
-        const AssetBrowserMenuState state = MenuState();
-        // 폴더 카드면 그 폴더 안에 새 레벨을 만든다(24장 STD68).
-        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
-        if (entry.IsValid() && entry.folder) {
-            menu.AddEntry(NewLevelMenuText,
-                          {.execute = Delegate<void()>::CreateLambda(
-                               [self, key, user]() noexcept { self->CreateLevelAt(key, user); }),
-                           .canExecute = Enabled(CanCreateLevelAt(key))});
-            menu.AddSeparator();
-        }
-
-        menu.AddEntry(RenameMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, user]() noexcept { self->BeginRename(user); }),
-                       .canExecute = Enabled(state.rename)},
-                      ui::KeyChord{.key = input::Key::F2});
-        menu.AddEntry(DuplicateMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, user]() noexcept { self->DuplicateSelection(user); }),
-                       .canExecute = Enabled(state.duplicate)},
-                      ui::KeyChord{.key = input::Key::D, .control = true});
-        menu.AddEntry(DeleteMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self]() noexcept { self->DeleteSelection(); }),
-                       .canExecute = Enabled(state.remove)},
-                      ui::KeyChord{.key = input::Key::Delete});
-        menu.AddSeparator();
-        menu.AddEntry(ReimportMenuText, {.execute = Delegate<void()>::CreateLambda(
-                                             [self]() noexcept { self->ReimportSelection(); }),
-                                         .canExecute = Enabled(state.reimport)});
-        menu.AddEntry(ReimportWithNewFileMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self]() noexcept { self->ReimportSelectionWithNewFile(); }),
-                       .canExecute = Enabled(state.reimportWithFile && idle)});
-        menu.AddSeparator();
-        menu.AddEntry(ShowInFolderMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, key]() noexcept { self->ShowInFolder(key); })});
-        menu.AddEntry(CopyPathMenuText, {.execute = Delegate<void()>::CreateLambda(
-                                             [self, key]() noexcept { self->CopyPath(key); })});
-    }
-
-    auto panel = menu.MakePanel();
-    return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
-                 : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
 }
 
 Result<void> AssetBrowserView::OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept {

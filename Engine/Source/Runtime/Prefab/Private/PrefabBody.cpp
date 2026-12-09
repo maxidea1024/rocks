@@ -431,6 +431,10 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
             info.node = entities[index];
         } else {
             if (guids.nodeGuid == nullptr) {
+                Log::Error(LogPrefab,
+                           "Prefab body node {Index} is neither an actor nor a class subobject and "
+                           "no NodeGuid source was given; pass PrefabNodeGuids for added nodes",
+                           index);
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 

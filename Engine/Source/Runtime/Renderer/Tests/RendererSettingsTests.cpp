@@ -1,6 +1,7 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
 
@@ -58,6 +59,85 @@ TEST(RendererSettings_DepthPrepassDefaultsOnAndCanBeTurnedOff) {
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     CHECK(!render::DepthPrepassSetting());
+}
+
+// DBuffer decal 허용은 기본 켬이고 0을 주면 끈다(UE r.DBuffer).
+TEST(RendererSettings_DBufferDecalsDefaultOnAndCanBeTurnedOff) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::DBufferDecalsSetting());
+        CHECK(render::RendererGpuDesc{}.dbufferDecals);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "render.dbuffer", "0"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(!render::DBufferDecalsSetting());
+}
+
+// Subsurface 투과 기준 거리는 기본 0.15 m이고 [0.05, 1] 밖 값은 받지 않는다(32.3절 RS9a1).
+TEST(RendererSettings_SubsurfaceTransmittanceDistanceDefaultAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::SubsurfaceTransmittanceDistanceSetting() ==
+              render::DefaultSubsurfaceTransmittanceDistance);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.subsurface.transmittance_distance", "0.5"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::SubsurfaceTransmittanceDistanceSetting() == 0.5f);
+}
+
+// MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
+TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::MsaaCountSetting() == 1);
+        CHECK(render::RendererGpuDesc{}.msaaSampleCount == 1);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(
+            context.AddAssignment(config::ConfigLayer::Session, "test", "render.msaa_count", "4"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::MsaaCountSetting() == 4);
+    }
+
+    const char* const rejected[] = {"3", "0", "8"};
+    for (const char* value : rejected) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.msaa_count",
+                                     value));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::MsaaCountSetting() == 1);
+    }
 }
 
 } // namespace renderer_settings_tests_file

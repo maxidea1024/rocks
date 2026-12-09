@@ -39,7 +39,8 @@ ROCKS_STRUCT()
 struct TextureImportOptions {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Import Settings",
+                   DisplayName = "When to infill RGB in transparent white PNG")
     TextureImportPngInfill pngInfill = TextureImportPngInfill::OnlyOnBinaryTransparency;
 };
 
@@ -48,8 +49,11 @@ ROCKS_STRUCT()
 struct TextureCubeFileOptions {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() TextureCubeLayout cubeLayout = TextureCubeLayout::None;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Import Settings",
+                   Help = "Face layout of the image. None reads a DDS cube.")
+    TextureCubeLayout cubeLayout = TextureCubeLayout::None;
+    ROCKS_PROPERTY(Edit, Category = "Import Settings",
+                   DisplayName = "When to infill RGB in transparent white PNG")
     TextureImportPngInfill pngInfill = TextureImportPngInfill::OnlyOnBinaryTransparency;
 };
 
@@ -59,9 +63,16 @@ ROCKS_STRUCT()
 struct TextureVolumeFileOptions {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() uint32 volumeTileX = 0;
-    ROCKS_PROPERTY() uint32 volumeTileY = 0;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Import Settings",
+                   Help = "Tile width in texels. 0 x 0 reads a DDS volume; otherwise the image is "
+                          "split into tiles of this size.")
+    uint32 volumeTileX = 0;
+    ROCKS_PROPERTY(Edit, Category = "Import Settings",
+                   Help = "Tile height in texels. 0 x 0 reads a DDS volume; otherwise the image is "
+                          "split into tiles of this size.")
+    uint32 volumeTileY = 0;
+    ROCKS_PROPERTY(Edit, Category = "Import Settings",
+                   DisplayName = "When to infill RGB in transparent white PNG")
     TextureImportPngInfill pngInfill = TextureImportPngInfill::OnlyOnBinaryTransparency;
 };
 

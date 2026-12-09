@@ -201,4 +201,22 @@ ROCKS_OBJECTSERIALIZATION_API Result<usize>
 RewriteRecordGuids(Allocator& scratch, Span<uint8> record, TypeId structType, Guid field,
                    Result<Guid> (*map)(Guid value, void* user) noexcept, void* user) noexcept;
 
+// RewriteRecordGuids의 값 단위 입구다: wireType 값 하나의 payload(쓰기 가능한 byte — Record 필드
+// 단위 값·Map 값 조각 등) 안에서 같은 위치(Record·InstancedStruct·Record 목록 항목·Optional 안
+// Record·Map 값 Record·ValueArray의 InstancedStruct 원소)를 내려가 바꾼다. Record가 없는 wire(Guid
+// 등 단일 값)는 0을 돌려준다 — 단위 끝이 struct 멤버 Guid 자체인 값은 호출자가 그 Guid를 직접
+// 본다. 프리팹 배치 override payload의 SoftEntityId를 레벨 복제가 다시 매길 때 쓴다(Docs/Design/
+// Prefab/11-Pf5Placement.ko.md 14.9절).
+//
+// 사용 예:
+//   auto changed = RewriteWireValueGuids(allocator, value.wireType,
+//                                        Span<uint8>(value.payload.Data(), value.payload.Size()),
+//                                        softEntityType, entityField, remap, &table);
+//
+// 오류: RewriteRecordGuids와 같다.
+ROCKS_OBJECTSERIALIZATION_API Result<usize>
+RewriteWireValueGuids(Allocator& scratch, uint32 wireType, Span<uint8> payload, TypeId structType,
+                      Guid field, Result<Guid> (*map)(Guid value, void* user) noexcept,
+                      void* user) noexcept;
+
 } // namespace rocks

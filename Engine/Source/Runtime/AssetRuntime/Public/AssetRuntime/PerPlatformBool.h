@@ -30,11 +30,13 @@ struct ROCKS_ASSETRUNTIME_API PerPlatformBool {
         (void)allocator;
     }
 
-    ROCKS_PROPERTY() bool defaultValue = false;
+    ROCKS_PROPERTY(Edit, Category = "Per Platform", DisplayName = "Default")
+    bool defaultValue = false;
 #if ROCKS_WITH_EDITOR_DATA
     // 프로파일별 덮어쓰기다(EditorOnly — 쿠킹 패키지에는 defaultValue만 남는다, UE PerPlatform 맵과
     // 같다).
-    ROCKS_PROPERTY(EditorOnly) OrderedMap<Name, bool> perPlatform;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Per Platform")
+    OrderedMap<Name, bool> perPlatform;
 #endif
 
     // profile의 값이다(덮어쓰기 표에 없거나 None이면 기본값 — 에디터 데이터가 없는 빌드는 늘

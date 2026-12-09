@@ -25,6 +25,7 @@ class Button;
 class HeaderRow;
 class ListView;
 class MenuAnchor;
+class MenuBuilder;
 class OsFileDragOperation;
 class ScrollView;
 class SearchBox;
@@ -48,6 +49,8 @@ class AssetBrowserImportDialog;
 class AssetBrowserScrollPanel;
 class AssetOpenRegistry;
 class EditorAssetSession;
+class MenuRegistry;
+enum class AssetBrowserMenuSection : uint8;
 class ShellAssetEvents;
 struct AssetBrowserActionResult;
 
@@ -83,6 +86,9 @@ class AssetBrowserView final : public ui::Element {
     ROCKS_UI_ELEMENT(AssetBrowserView, ui::Element)
 
 public:
+    // 메뉴 채우기 문맥 객체 형식 표지다(MenuFillContext::Find<AssetBrowserView>).
+    static constexpr StringView MenuContextName = "AssetBrowserView";
+
     // texts는 문구를 푸는 셸 문맥이다(사본을 쥔다 — 경로 막대처럼 글자를 받는 부품용).
     AssetBrowserView(Allocator& allocator, EditorAssetSession& session, ShellAssetEvents& events,
                      TypeRegistry* types, SharedPtr<ui::TextShaper> shaper,
@@ -94,6 +100,16 @@ public:
     void SetOpeners(AssetOpenRegistry* openers) noexcept {
         openers_ = openers;
     }
+
+    // 문맥 메뉴를 채울 메뉴 등록부다(셸 PanelContext::menus — 이 부품보다 오래 산다). null이면 문맥
+    // 메뉴가 열리지 않는다(Warning).
+    void SetMenus(MenuRegistry* menus) noexcept {
+        menus_ = menus;
+    }
+
+    // 문맥 메뉴 묶음 하나를 채운다(등록부 동적 묶음이 부른다 — 25장 STD82). 메뉴를 연 항목·
+    // 사용자·지금 고른 것·기록을 따른다.
+    void FillMenuSection(AssetBrowserMenuSection section, ui::MenuBuilder& menu) noexcept;
 
     // 에셋 하나를 그 타입의 여는 쪽으로 연다(두 번 누르기 — 24.5절 세부 9). 여는 쪽이 없으면 Info
     // "No editor is registered for '<타입>'"이고, 여는 쪽의 실패는 여는 쪽이 알린다(Info로 남긴다).
@@ -251,6 +267,8 @@ private:
     void ShowInFolder(uint64 key) noexcept;
     void CopyPath(uint64 key) noexcept;
     bool CheckActions() noexcept;
+    // 문맥 메뉴 등록부 검사다(25장 25.6절 — 묶음 순서).
+    bool CheckContextMenus() noexcept;
     // self-test 임포트 검사다(23.5절 세부 6 — self-test 프로젝트의 /Game을 바꾼다): 켜짐, 원본 TGA,
     // OS 끌기 판정·놓기, undo·redo·reimport.
     bool CheckImport() noexcept;
@@ -340,6 +358,7 @@ private:
     SharedPtr<ui::ListView> list_;
     SharedPtr<ui::TextLabel> footer_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
+    MenuRegistry* menus_ = nullptr;
     SharedPtr<AssetBrowserDialogPrompter> prompter_;
     SharedPtr<AssetBrowserActions> actions_;
     // 파일 열기 대화상자다(시스템 모달 task가 약하게 잡는다).

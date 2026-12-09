@@ -178,6 +178,40 @@ TEST(MaterialSourceWriter_MathGolden) {
     CHECK(Contains(generated.source.text.View(), "#define MATERIAL_USES_OPACITY_MASK 1\n"));
 }
 
+// Renderer 31.10절 RS8c1: MATERIAL_USE_ALPHA_TO_COVERAGE는 alphaToCoverage·Surface·Masked일 때만
+// 1이다 (UE IsUsingAlphaToCoverage).
+TEST(MaterialSourceWriter_AlphaToCoverageDefine) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    BuildMathGraph(fixture);
+    constexpr StringView On = "#define MATERIAL_USE_ALPHA_TO_COVERAGE 1\n";
+    constexpr StringView Off = "#define MATERIAL_USE_ALPHA_TO_COVERAGE 0\n";
+    const struct {
+        BlendMode blend;
+        bool alphaToCoverage;
+        bool expected;
+    } rows[] = {{BlendMode::Masked, true, true},
+                {BlendMode::Masked, false, false},
+                {BlendMode::Opaque, true, false},
+                {BlendMode::Translucent, true, false}};
+    for (const auto& row : rows) {
+        MaterialTraitsDesc traits = Traits(row.blend);
+        traits.alphaToCoverage = row.alphaToCoverage;
+        Generated generated(env.allocator);
+        REQUIRE(Generate(fixture, traits, generated));
+        CHECK(Contains(generated.source.text.View(), row.expected ? On : Off));
+    }
+
+    // Surface가 아닌 영역은 Masked·켬이어도 0이다(출력 노드만 있는 그래프 — UI는 WPO가 없다).
+    GraphFixture plain(env);
+    MaterialTraitsDesc userInterface = Traits(BlendMode::Masked, MaterialDomain::UserInterface);
+    userInterface.alphaToCoverage = true;
+    Generated generated(env.allocator);
+    REQUIRE(Generate(plain, userInterface, generated));
+    CHECK(Contains(generated.source.text.View(), Off));
+}
+
 // MS-T1 (a)(b)·MS-T2(생성 원문): 같은 그래프 두 번, 노드 저장 순서만 섞은 그래프, 재경유를 더한
 // 그래프가 같은 byte다.
 TEST(MaterialSourceWriter_SameBytes) {

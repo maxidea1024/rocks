@@ -297,6 +297,44 @@ VmFaultKind VmSession::EnqueueFromScript(const VmLinkedModule& module, uint32 ev
 
 VmFaultKind VmSession::NoteWrite(uint32 instance, const VmLinkedModule& module, uint32 fieldRef,
                                  uint32 bank, uint32 at, uint32 slots, ErrorCode& error) noexcept {
+    return RecordWrite(instance, module.keys_[fieldRef], bank, at, slots, error);
+}
+
+Result<void> VmSession::NoteExternalWrite(uint32 instance, const VmEventKey& key, uint32 bank,
+                                          uint32 at, uint32 slots) noexcept {
+    if (closed_ || instance >= instances_.Size() || !instances_[instance].attached) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Instance& entry = instances_[instance];
+    const usize size = bank == VmEventScalarBank ? entry.scalars.Size()
+                       : bank == VmEventRefBank  ? entry.refs.Size()
+                       : bank == VmEventBufBank  ? entry.buffers.Size()
+                                                 : 0;
+    const uint32 count = bank == VmEventBufBank ? 1 : slots;
+    if (count == 0 || at > size || count > size - at) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 실행 밖이면 새 루트다(RecordWrite가 지금 루트를 쓰므로 판정 구간 밖에 두지 않는다).
+    const uint64 outerRoot = currentRoot_;
+    ErrorCode error = ErrorCode::None;
+    const VmFaultKind fault = RecordWrite(instance, key, bank, at, count, error);
+    if (!execution_.running_) {
+        currentRoot_ = outerRoot;
+    }
+
+    if (error != ErrorCode::None) {
+        return Result<void>::Failure(error);
+    }
+
+    // 엔진발 쓰기의 상한 fault는 낼 명령이 없다: Changed만 버리고 센다(e2-D3).
+    droppedNativeEvents_ += fault != VmFaultKind::None ? 1 : 0;
+    return Result<void>::Success();
+}
+
+VmFaultKind VmSession::RecordWrite(uint32 instance, const VmEventKey& key, uint32 bank, uint32 at,
+                                   uint32 slots, ErrorCode& error) noexcept {
     for (const Write& write : writes_) {
         if (write.instance == instance && write.bank == bank && write.at == at) {
             return VmFaultKind::None; // 조각에서 처음 쓴 것만(시작 값)
@@ -304,21 +342,23 @@ VmFaultKind VmSession::NoteWrite(uint32 instance, const VmLinkedModule& module, 
     }
 
     Write write;
+    VmFaultKind fault = VmFaultKind::None;
     // Changed 자리를 첫 쓰기에서 확보한다(SL 5.3절 — 순서는 첫 쓰기 시점, 큐 상한·연쇄 상한은 이
     // 쓰기의 fault). 활성 instance이고 억제 문맥(초기화·Awake·Enable·Disable·Destroy)이 아닐 때만.
+    // 상한 fault여도 시작 값은 기록한다(원천 다시 연결은 상한과 상관없다 — 18절 e2-D3; SETF는
+    // fault로 조각이 끝나고 기록은 그 끝에서 판정된다).
     if (!suppressChanged_ && instances_[instance].enabled) {
         const uint64 root = currentRoot_ == 0 ? nextRoot_++ : currentRoot_;
         currentRoot_ = root;
-        const VmFaultKind fault =
-            Enqueue(instances_[instance].handle, module.keys_[fieldRef], &module, NoBytecodeIndex,
-                    currentDepth_ + 1, root, Span<const uint64>(), Span<const uint64>(),
-                    Span<VmBuffer* const>(), error);
-        if (fault != VmFaultKind::None || error != ErrorCode::None) {
+        fault = Enqueue(instances_[instance].handle, key, nullptr, NoBytecodeIndex,
+                        currentDepth_ + 1, root, Span<const uint64>(), Span<const uint64>(),
+                        Span<VmBuffer* const>(), error);
+        if (error != ErrorCode::None) {
             return fault;
         }
 
-        write.reserved = true;
-        write.item = queue_.Size() - 1;
+        write.reserved = fault == VmFaultKind::None;
+        write.item = write.reserved ? queue_.Size() - 1 : 0;
     }
 
     // 자리를 확보했으면 시작 값 기록 실패는 할당 오류다(자리를 취소한다).
@@ -332,8 +372,7 @@ VmFaultKind VmSession::NoteWrite(uint32 instance, const VmLinkedModule& module, 
     };
     Instance& entry = instances_[instance];
     write.instance = instance;
-    write.module = &module;
-    write.fieldRef = fieldRef;
+    write.key = key;
     write.bank = bank;
     write.at = at;
     write.slots = slots;
@@ -362,7 +401,7 @@ VmFaultKind VmSession::NoteWrite(uint32 instance, const VmLinkedModule& module, 
         return unreserve();
     }
 
-    return VmFaultKind::None;
+    return fault;
 }
 
 void VmSession::DropWrites(uint32 instance) noexcept {
@@ -498,7 +537,7 @@ Result<void> VmSession::EndFragment() noexcept {
             const Write& write = writes_[index];
             if (write.changed && write.instance < instances_.Size() &&
                 instances_[write.instance].attached && instances_[write.instance].enabled) {
-                status = Reconnect(write.instance, write.module->keys_[write.fieldRef], phase);
+                status = Reconnect(write.instance, write.key, phase);
             }
         }
     }

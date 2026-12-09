@@ -1,4 +1,6 @@
+#include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
+#include <Core/Algorithms.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
@@ -159,10 +161,67 @@ bool SameTables(const WorldBodyDescription& description, Span<const WorldBodyTyp
     return true;
 }
 
+// 원본 레벨이 연 Hard 의존 대표 객체 하나다(배치 hook의 원형 조회 — Prefab 14.9절).
+struct DuplicateAsset {
+    AssetId id;
+    ObjectHandle object;
+};
+
+bool DuplicateAssetLess(const DuplicateAsset& left, const DuplicateAsset& right) noexcept {
+    return level_entity_order::Less(left.id.value, right.id.value);
+}
+
+// 레벨 복제 다시 매기기의 user다(issue·issueInstance·placement·assets.find가 같이 쓴다).
+struct DuplicateRemap {
+    explicit DuplicateRemap(Allocator& allocator) noexcept : assets(allocator) {
+    }
+
+    AssetId fresh;
+    const AssetTypeHookTable* table = nullptr;
+    // AssetId 순이다.
+    Array<DuplicateAsset> assets;
+};
+
 // 복제의 Entity ID 새 값이다(4.2절 — DeriveGuid(DuplicatedEntityDomain, 사본 id, 옛 값), 결정적).
 Result<Guid> IssueDuplicatedEntity(void* user, Guid old) noexcept {
-    return Result<Guid>::Success(
-        DeriveGuid(World::DuplicatedEntityDomain, static_cast<const AssetId*>(user)->value, old));
+    return Result<Guid>::Success(DeriveGuid(
+        World::DuplicatedEntityDomain, static_cast<const DuplicateRemap*>(user)->fresh.value, old));
+}
+
+// 복제의 배치 인스턴스 Guid 새 값이다(Prefab 14.9절 — Entity ID와 다른 도메인).
+Result<Guid> IssueDuplicatedPlacement(void* user, Guid old) noexcept {
+    return Result<Guid>::Success(DeriveGuid(World::DuplicatedPlacementDomain,
+                                            static_cast<const DuplicateRemap*>(user)->fresh.value,
+                                            old));
+}
+
+// 배치 원소 타입의 다시 매기기 hook이다(타입별 확장 — 없으면 null).
+const EntityRemapPlacementHook* FindPlacementRemap(void* user, TypeId type) noexcept {
+    const auto* remap = static_cast<const DuplicateRemap*>(user);
+    return static_cast<const EntityRemapPlacementHook*>(
+        remap->table->FindExtension(type, LevelPlacementRemapExtension));
+}
+
+// 원본 레벨이 연 Hard 의존 대표 객체를 AssetId로 찾는다(없으면 NotFound).
+Result<ObjectHandle> FindDuplicateAsset(void* user, AssetId asset) noexcept {
+    const auto* remap = static_cast<const DuplicateRemap*>(user);
+    const Span<const DuplicateAsset> assets = remap->assets.View();
+    usize low = 0;
+    usize high = assets.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (level_entity_order::Less(assets[middle].id.value, asset.value)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    if (low < assets.Size() && assets[low].id == asset) {
+        return Result<ObjectHandle>::Success(assets[low].object);
+    }
+
+    return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
 }
 
 // LevelAsset 복제 hook이다(4.2절 LP7): 원본 본문을 정책 없는 임시 Registry로 해석해 Entity ID를
@@ -178,6 +237,7 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     Array<WorldBodyType> types(allocator);
     Array<WorldBodySubobject> subobjects(allocator);
     Array<Guid> rowEntities(allocator);
+    Array<ObjectHandle> references(allocator);
     uint32 objectCount = 0;
     {
         auto asset = registry.Resolve<LevelAsset>(context.access, context.object);
@@ -207,7 +267,48 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
         for (const LevelEntityLevel& row : value.Value()->entityLevels) {
             (void)rowEntities.TryPushBack(row.entity);
         }
+
+        if (!references.TryAppend(value.Value()->assetReferences.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
     }
+
+    // 배치 hook의 원형 조회 표(Prefab 14.9절): 원본 레벨이 연 Hard 의존 대표 객체(못 연 의존은 null
+    // 칸 — 표에 없다).
+    DuplicateRemap remap(allocator);
+    remap.fresh = context.asset;
+    remap.table = &context.table;
+    for (const ObjectHandle reference : references) {
+        if (reference.IsNull()) {
+            continue;
+        }
+
+        auto asset = registry.Resolve<Asset>(context.access, reference);
+        if (!asset) {
+            // 대표 에셋이 아닌 import(있을 수 없다)는 표에 넣지 않는다.
+            if (asset.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            return Result<void>::Failure(asset.Error());
+        }
+
+        auto pointer = asset.Value().Get();
+        if (!pointer) {
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        if (!remap.assets.TryPushBack(DuplicateAsset{pointer.Value()->Id(), reference})) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    algo::Sort(remap.assets.View(), &DuplicateAssetLess);
+    EntityRemapAssets assets;
+    assets.registry = &registry;
+    assets.access = &context.access;
+    assets.find = &FindDuplicateAsset;
+    assets.user = &remap;
 
     auto bytes = sink.ReadBulk(body);
     if (!bytes) {
@@ -215,6 +316,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     }
 
     LevelBodyEncodeResult encoded(allocator);
+    // 다시 매긴 Entity 대응표다(미해결 경고에서 펼친 노드 파생 값을 같은 Level 값으로 센다).
+    Array<EntityRemap> issued(allocator);
     ErrorCode error = ErrorCode::None;
     {
         RegistryOptions options;
@@ -234,21 +337,22 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
             } else {
                 ConstructionContext transaction(temporary, access);
                 auto root = CommitLevelBody(*stage.Value(), transaction, {});
-                AssetId fresh = context.asset;
                 EntityRemapCallbacks callbacks;
                 callbacks.issue = &IssueDuplicatedEntity;
-                callbacks.user = &fresh;
-                Array<EntityRemap> issued(allocator);
+                callbacks.issueInstance = &IssueDuplicatedPlacement;
+                callbacks.placement = &FindPlacementRemap;
+                callbacks.assets = &assets;
+                callbacks.user = &remap;
                 if (!root) {
                     error = root.Error();
                 } else if (auto remapped = RemapEntities(temporary, context.types, access,
                                                          stage.Value()->Nodes(), callbacks, issued);
                            !remapped) {
                     error = remapped.Error();
-                } else if (auto made =
-                               EncodeLevelBody(allocator, temporary, context.types, access,
-                                               root.Value().Handle(), LevelSaveConfig::Editor,
-                                               encoded, WorldBodySoftRewrite{original, fresh});
+                } else if (auto made = EncodeLevelBody(allocator, temporary, context.types, access,
+                                                       root.Value().Handle(),
+                                                       LevelSaveConfig::Editor, encoded,
+                                                       WorldBodySoftRewrite{original, remap.fresh});
                            !made) {
                     error = made.Error();
                 }
@@ -275,10 +379,22 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     }
 
     // 사본 Actor도 아니고 entityLevels 행도 없는 값(지워진 같은 Level Actor·대상 레벨을 모르는 다른
-    // Level 값)은 옛 값으로 남는다 — 경고(값 수, 4.2절 한계).
+    // Level 값)은 옛 값으로 남는다 — 경고(값 수, 4.2절 한계). 다시 매긴 값(펼친 노드 파생 값 —
+    // 임시 Registry에는 펼친 Actor가 없어 인코딩이 다른 Level 값으로 낸다)은 같은 Level 값이다.
+    Array<Guid> remapped(allocator);
+    if (!remapped.TryReserve(issued.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const EntityRemap& entry : issued) {
+        (void)remapped.TryPushBack(entry.to);
+    }
+
+    algo::Sort(remapped.View(), &level_entity_order::Less);
     uint64 unresolved = 0;
     for (const Guid& entity : encoded.crossLevelEntities) {
-        if (!level_entity_order::Contains(rowEntities.View(), entity)) {
+        if (!level_entity_order::Contains(rowEntities.View(), entity) &&
+            !level_entity_order::Contains(remapped.View(), entity)) {
             ++unresolved;
         }
     }
@@ -300,6 +416,20 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
 }
 
 } // namespace
+
+Result<AssetTypeHookRegistration>
+RegisterLevelPlacementRemap(AssetTypeHookTable& table, TypeId elementType,
+                            const EntityRemapPlacementHook& hook) noexcept {
+    if (elementType == TypeId{} || hook.instance == nullptr || hook.derive == nullptr ||
+        hook.apply == nullptr) {
+        return Result<AssetTypeHookRegistration>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    AssetTypeHooks hooks;
+    hooks.extension = &hook;
+    hooks.extensionKind = LevelPlacementRemapExtension;
+    return table.Register(elementType, hooks);
+}
 
 Result<AssetTypeHookRegistration> RegisterLevelAssetHooks(AssetTypeHookTable& table) noexcept {
     AssetTypeHooks hooks;

@@ -32,3 +32,6 @@
 - [5.26 AudioAssets — 다이나믹스·리버브·컨볼루션 프리셋](5.26-AudioEffectPresets.ko.md)
 - [5.27 AudioAssets — 모듈레이션](5.27-AudioModulation.ko.md)
 - [5.28 SoundGraph — 에셋·노드 속성](5.28-SoundGraph.ko.md)
+- [5.29 에셋 공용 — AssetRuntime·CurveAtlas·LevelAssets·MeshSource](5.29-AssetRuntimeSmall.ko.md)
+- [5.30 Texture — 텍스처 에셋·색 설정·임포트 옵션](5.30-Texture.ko.md)
+- [5.31 Mesh — StaticMesh·빌드·축소·Nanite·머티리얼 슬롯](5.31-MeshStatic.ko.md)
