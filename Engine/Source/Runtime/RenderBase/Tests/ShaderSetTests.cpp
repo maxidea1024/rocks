@@ -414,7 +414,12 @@ TEST(ShaderSet_SampleRateShadingNeedsTheDeviceFeature) {
     REQUIRE(OpenWith(set, types, options));
     REQUIRE(!device.Caps().features.sampleRateShading);
     auto pixel = set.FindEntry(SetPixelName.hash);
-    REQUIRE(pixel);
+    auto vertex = set.FindEntry(SetVertexName.hash);
+    REQUIRE(pixel && vertex);
+    // 여는 쪽이 먼저 고를 수 있게 기능 여부를 항목마다 알린다(기능 없는 VS는 참, 범위 밖은 거짓).
+    CHECK(!set.EntryFeaturesSupported(pixel.Value()));
+    CHECK(set.EntryFeaturesSupported(vertex.Value()));
+    CHECK(!set.EntryFeaturesSupported(set.EntryCount()));
     CHECK(set.DeviceShader(pixel.Value()).Error() == ErrorCode::Unsupported);
     CHECK(device.CreatedShaders() == 0);
 }

@@ -2,6 +2,7 @@
 #include "SandboxShaders.h"
 
 #include <Core/Containers/Array.h>
+#include <Graphics/DeviceCaps.h>
 #include <Platform/Memory.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <stdio.h>
@@ -707,6 +708,21 @@ void RunCopies(Bench& bench) noexcept {
     smallDesc.usage = TextureUsage::RenderTarget;
     auto small = device.CreateTexture(smallDesc, {});
     auto history = bench.Texture(PixelFormat::RGBA8Unorm, TextureUsage::RenderTarget);
+    // 4x MSAA 대상이다(표본 수가 다른 복사 거부 — 장치가 4x RGBA8을 받을 때만).
+    constexpr uint32 MsaaCopySamples = 4;
+    Result<TextureHandle> msaa = Result<TextureHandle>::Failure(ErrorCode::Unsupported);
+    if ((device.GetPixelFormatSampleCounts(PixelFormat::RGBA8Unorm) &
+         SampleCountBit(MsaaCopySamples)) != 0) {
+        TextureDesc msaaDesc;
+        msaaDesc.width = TargetSize;
+        msaaDesc.height = TargetSize;
+        msaaDesc.format = PixelFormat::RGBA8Unorm;
+        msaaDesc.usage = TextureUsage::RenderTarget;
+        msaaDesc.sampleCount = MsaaCopySamples;
+        msaa = device.CreateTexture(msaaDesc, {});
+        Check(msaa.IsOk(), "a 4x MSAA RGBA8 texture for the copy checks");
+    }
+
     Check(source && destination && raw && typed && structured && floats && textureSource &&
               textureDestination && small && history,
           "copy buffers and textures");
@@ -780,6 +796,14 @@ void RunCopies(Bench& bench) noexcept {
                   commands.CopyTexture(small.Value(), history.Value()).Error() ==
                       ErrorCode::InvalidArgument,
               "texture copies onto itself or of another size are rejected");
+        if (msaa) {
+            Check(commands.CopyTexture(msaa.Value(), history.Value()).Error() ==
+                          ErrorCode::InvalidArgument &&
+                      commands.CopyTexture(history.Value(), msaa.Value()).Error() ==
+                          ErrorCode::InvalidArgument,
+                  "texture copies between different sample counts are rejected");
+        }
+
         // attachment 없는 패스의 그리기는 무시된다.
         if (fill) {
             commands.SetPipeline(fill.Value());
@@ -848,6 +872,10 @@ void RunCopies(Bench& bench) noexcept {
                                       small.Value(), history.Value()};
     for (TextureHandle texture : textures) {
         device.Retire(texture);
+    }
+
+    if (msaa) {
+        device.Retire(msaa.Value());
     }
 
     if (fill) {

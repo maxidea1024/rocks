@@ -4,6 +4,7 @@
 #include <MaterialRuntime/MaterialFormatTier.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <RenderBase/ShaderSet.h>
+#include <RenderBase/UtilityShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatTypes.h>
@@ -585,6 +586,45 @@ constexpr shader::ShaderTypeDesc MakeSkyAtmospherePixel() noexcept {
 
 constexpr shader::ShaderTypeDesc SkyAtmospherePixelDesc = MakeSkyAtmospherePixel();
 
+// 표본별 판(31.9절 RS8b1 — 하늘·안개·굴절 적용, 정점 입력 축 없음, 두 렌더 경로)이다. 1표본 판과
+// 같은 원문이고 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}(RenderBase MSAA resolve와 같은 번호), 요구 기능
+// sampleRateShading(SV_SampleIndex — ShaderSystem 7.2절 7항), 렌더 경로 Forward+만(MSAA는 Forward+
+// 경로 — Deferred는 1표본으로 강제한다, 31.3절·UE도 같다)이다.
+constexpr shader::ShaderPermutationDimension MsaaSampleCountDimensions[] = {
+    shader::ShaderPermutationDimension::SparseInt("MSAA_SAMPLE_COUNT", MsaaShaderSampleCounts)};
+constexpr shader::ShaderParameterLayout HeightFogMsaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogMsaaParameters>()};
+constexpr shader::ShaderParameterLayout SkyAtmospherePassMsaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmospherePassMsaaParameters>()};
+constexpr shader::ShaderParameterLayout DistortionApplyMsaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<DistortionApplyMsaaParameters>()};
+
+constexpr shader::ShaderTypeDesc
+MakeMsaaPassPixel(shader::ShaderTypeName name, StringView source, StringView entry,
+                  Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, source, entry, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = layouts;
+    desc.permutation.dimensions = MsaaSampleCountDimensions;
+    desc.requiredFeatures = shader::ShaderFeatureSampleRateShading;
+    desc.renderPaths = shader::ShaderRenderPathForwardPlus;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeightFogMsaaPixelDesc = MakeMsaaPassPixel(
+    HeightFogMsaaPixelType, HeightFogSource, "HeightFogMsaaPixel", HeightFogMsaaLayouts);
+constexpr shader::ShaderTypeDesc SkyAtmosphereMsaaPixelDesc =
+    MakeMsaaPassPixel(SkyAtmosphereMsaaPixelType, SkyAtmospherePassSource, "SkyAtmosphereMsaaPixel",
+                      SkyAtmospherePassMsaaLayouts);
+constexpr shader::ShaderTypeDesc DistortionApplyMsaaPixelDesc =
+    MakeMsaaPassPixel(DistortionApplyMsaaPixelType, DistortionApplySource,
+                      "DistortionApplyMsaaPixel", DistortionApplyMsaaLayouts);
+
 // 후처리 사슬(29장 RS6a — 퍼뮤테이션 없음, 모든 형식)이다.
 constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
@@ -681,6 +721,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SkyViewLutComputeDesc,
                                                    &SkyAerialPerspectiveVolumeComputeDesc,
                                                    &SkyAtmospherePixelDesc,
+                                                   &HeightFogMsaaPixelDesc,
+                                                   &SkyAtmosphereMsaaPixelDesc,
+                                                   &DistortionApplyMsaaPixelDesc,
                                                    &SkyCaptureComputeDesc,
                                                    &SkyCubeDownsampleComputeDesc,
                                                    &SkyCubeFilterComputeDesc,

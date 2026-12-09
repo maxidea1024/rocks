@@ -697,13 +697,13 @@ Result<void> D3D12Device::CopyTexture(TextureHandle destination, TextureHandle s
     };
     if (destination == source || to->view || from->view || to->width != from->width ||
         to->height != from->height || to->format != from->format || to->devicePlanes != 1 ||
-        to->sampleCount > 1 || from->sampleCount > 1 ||
-        to->dimension != TextureDimension::Texture2D ||
+        to->sampleCount != from->sampleCount || to->dimension != TextureDimension::Texture2D ||
         from->dimension != TextureDimension::Texture2D || attached(destination) ||
         attached(source)) {
         return FailCode<void>(ErrorCode::InvalidArgument,
                               "texture copy needs two distinct non-view single-plane 2D textures "
-                              "of the same size and format outside the current pass");
+                              "of the same size, format and sample count outside the current "
+                              "pass");
     }
 
     const ResolvedSubresourceRange top{0, 1, 0, 1};

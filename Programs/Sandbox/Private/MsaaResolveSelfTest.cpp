@@ -57,6 +57,7 @@ constexpr uint32 PatternTieSampleCount = 2;
 
 TraceScopeName PatternPassName("SelfTest.MsaaPattern");
 TraceScopeName DepthCopyPassName("SelfTest.MsaaDepthCopy");
+TraceScopeName ColorCopyPassName("SelfTest.MsaaColorCopy");
 
 // 표본 하나의 패턴 값이다(MsaaPattern.rsf PatternPS 거울).
 struct PatternSample {
@@ -221,6 +222,8 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
         desc.sampleCount = samples;
         desc.format = render::RendererSceneColorFormat;
         auto color = graph.CreateTexture(desc, "MsaaPatternColor");
+        // 색 MSAA 복사본이다(Device::CopyTexture 표본별 복사 — 펼치기는 이것을 읽는다).
+        auto colorCopy = graph.CreateTexture(desc, "MsaaPatternColorCopy");
         desc.format = render::RendererSceneVelocityFormat;
         auto velocity = graph.CreateTexture(desc, "MsaaPatternVelocity");
         desc.format = depthFormat;
@@ -235,8 +238,8 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
         auto velocityResolved = graph.CreateTexture(desc, "MsaaResolvedVelocity");
         desc.format = graphics::PixelFormat::R32Float;
         auto depthCopy = graph.CreateTexture(desc, "MsaaResolvedDepthCopy");
-        ok = color && velocity && depth && depthResolved && colorResolved && velocityResolved &&
-             depthCopy;
+        ok = color && colorCopy && velocity && depth && depthResolved && colorResolved &&
+             velocityResolved && depthCopy;
         if (ok) {
             render::GraphPassAccesses accesses(graph);
             render::GraphColorTarget colorTarget;
@@ -253,6 +256,27 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
                               [pipeline](render::GraphPassContext& pass) noexcept {
                                   pass.Commands().SetPipeline(pipeline);
                                   render::DrawFullscreenTriangle(pass.Commands());
+                              })
+                     .IsOk();
+        }
+
+        // 기록 함수가 복사 결과를 남기는 자리다(그래프 arena — Execute 뒤에 읽는다).
+        auto copiedSlot = graph.Arena().TryNew<bool>(false);
+        bool* const copied = copiedSlot ? copiedSlot.Value() : nullptr;
+        ok = ok && copied != nullptr;
+        if (ok) {
+            render::GraphPassAccesses accesses(graph);
+            const render::GraphTexture from = color.Value();
+            const render::GraphTexture to = colorCopy.Value();
+            accesses.Texture(from, graphics::ResourceAccess::CopySource)
+                .Texture(to, graphics::ResourceAccess::CopyDestination);
+            ok = graph
+                     .AddPass(ColorCopyPassName, render::GraphPassKind::Copy,
+                              render::GraphPassFlags::None, accesses,
+                              [from, to, copied](render::GraphPassContext& pass) noexcept {
+                                  *copied = pass.Commands()
+                                                .CopyTexture(pass.Texture(to), pass.Texture(from))
+                                                .IsOk();
                               })
                      .IsOk();
         }
@@ -274,7 +298,7 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
         }
 
         render::GraphTexture unpacked[3] = {};
-        const render::GraphTexture sources[3] = {ok ? color.Value() : render::GraphTexture{},
+        const render::GraphTexture sources[3] = {ok ? colorCopy.Value() : render::GraphTexture{},
                                                  ok ? velocity.Value() : render::GraphTexture{},
                                                  ok ? depth.Value() : render::GraphTexture{}};
         const graphics::PixelFormat unpackFormats[3] = {render::RendererSceneColorFormat,
@@ -333,6 +357,8 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
         }
 
         ok = executed.IsOk();
+        MsaaCheck(!ok || (copied != nullptr && *copied),
+                  "the MSAA color copies sample by sample (same sample count)");
     }
 
     MsaaCheck(device.WaitIdle().IsOk(), "the device finishes the MSAA resolve graph");
@@ -468,7 +494,8 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
         }
     }
 
-    MsaaCheck(unpackMismatches == 0, "unpacked samples equal the pattern values");
+    MsaaCheck(unpackMismatches == 0,
+              "unpacked samples (color through the MSAA copy) equal the pattern values");
     MsaaCheck(depthMismatches == 0,
               "resolved depth is the nearest sample of the CPU reference (bit exact)");
     MsaaCheck(velocityMismatches == 0,

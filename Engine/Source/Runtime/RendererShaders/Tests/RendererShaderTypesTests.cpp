@@ -13,11 +13,13 @@
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Platform/File.h>
+#include <RenderBase/UtilityShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
 #include <ShaderCompiler/ShaderPreprocessor.h>
 #include <ShaderCompilerCommon/ShaderFormatDefinition.h>
+#include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderPermutation.h>
 #include <ShaderCore/ShaderType.h>
@@ -81,7 +83,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 62);
+    REQUIRE(types.Size() == 65);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -130,6 +132,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 
         return false;
     };
+    // 하늘·안개·굴절 적용 표본별 PS는 Forward+만이다(31.9절 RS8b1 — Deferred view는 1표본).
+    const auto forwardPlusOnly = [&](const shader::ShaderTypeDesc* type) noexcept {
+        return type->name == StringView("HeightFogMsaaPixel") ||
+               type->name == StringView("SkyAtmosphereMsaaPixel") ||
+               type->name == StringView("DistortionApplyMsaaPixel");
+    };
     for (const StringView name : ambientOcclusionTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -141,7 +149,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 
     for (const shader::ShaderTypeDesc* type : types) {
         if ((type->flags & shader::ShaderTypeMaterialShader) == 0 && !deferredOnly(type)) {
-            CHECK(type->renderPaths == 0);
+            CHECK(type->renderPaths ==
+                  (forwardPlusOnly(type) ? shader::ShaderRenderPathForwardPlus : 0u));
         }
     }
     const StringView engineTypes[] = {"DepthPositionOnlyVertex", "VelocityPositionOnlyVertex",
@@ -239,11 +248,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // deferred decal VS 하나(30.5절 개정 136 — 두 경로, 정점 입력 축 없음)다. decal PS는
         // 머티리얼 타입이라 엔진 열거에 없다.
         constexpr usize DecalVertexTypeCount = 1;
+        // 하늘·안개·굴절 적용 표본별 PS 셋 × 표본 수 퍼뮤테이션 둘(31.9절 RS8b1 — 두 형식 모두
+        // sampleRateShading, 기본 경로 Forward+)이다.
+        constexpr usize MsaaPassCombinationCount = 3 * 2;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() ==
-                5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
-                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount);
+        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
+                                           InstanceCullTypeCount + HeightFogTypeCount +
+                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+                                           PostChainTypeCount + SkyLightCaptureTypeCount +
+                                           DecalVertexTypeCount + MsaaPassCombinationCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -255,6 +268,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("DistortionApplyPixel") ||
                        combination.type == FindType("DeferredDecalVertex") ||
                        combination.type == FindType("SkyAtmospherePixel") ||
+                       combination.type == FindType("HeightFogMsaaPixel") ||
+                       combination.type == FindType("SkyAtmosphereMsaaPixel") ||
+                       combination.type == FindType("DistortionApplyMsaaPixel") ||
                        combination.type == FindType("PostTonemapPixel") ||
                        combination.type == FindType("PostFxaaPixel") ||
                        combination.type == FindType("PostUpscalePixel")) {
@@ -283,6 +299,79 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         CHECK(type->shouldCompile(render::StaticMeshVertexInputName.hash, 0, d3d12));
         CHECK(!type->shouldCompile(shader::ShaderTypeNameHash("SkinnedMesh"), 0, d3d12));
+    }
+}
+
+TEST(RendererShaders_SampleRatePassTypes) {
+    // 하늘·안개·굴절 적용 표본별 PS(Renderer 31.9절 RS8b1): 1표본 판과 같은 원문, 진입점
+    // …MsaaPixel, 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}(RenderBase MSAA resolve와 같은 번호), 요구
+    // 기능 sampleRateShading, 정점 입력 축 없음, 렌더 경로 Forward+만(Deferred는 1표본), 파라미터는
+    // 1표본 판과 수가 같다.
+    const struct {
+        const char* msaa;
+        const char* single;
+        shader::ShaderTypeName name;
+    } pairs[] = {
+        {"HeightFogMsaaPixel", "HeightFogPixel", render::HeightFogMsaaPixelType},
+        {"SkyAtmosphereMsaaPixel", "SkyAtmospherePixel", render::SkyAtmosphereMsaaPixelType},
+        {"DistortionApplyMsaaPixel", "DistortionApplyPixel", render::DistortionApplyMsaaPixelType}};
+    for (const auto& pair : pairs) {
+        const shader::ShaderTypeDesc* msaa = FindType(pair.msaa);
+        const shader::ShaderTypeDesc* single = FindType(pair.single);
+        REQUIRE(msaa != nullptr && single != nullptr);
+        CHECK(msaa->nameHash == pair.name.hash);
+        CHECK(msaa->stage == shader::ShaderStagePixel && msaa->flags == 0);
+        CHECK(msaa->renderPaths == shader::ShaderRenderPathForwardPlus &&
+              msaa->owner == shader::ShaderTypeOwner::Engine);
+        CHECK(single->renderPaths == 0);
+        CHECK(msaa->entryPoint == StringView(pair.msaa));
+        CHECK(msaa->sourcePath == single->sourcePath);
+        CHECK(msaa->requiredFeatures == shader::ShaderFeatureSampleRateShading);
+        CHECK(single->requiredFeatures == 0);
+        CHECK(msaa->parameterLayouts.Size() == single->parameterLayouts.Size());
+        REQUIRE(msaa->permutation.dimensions.Size() == 1);
+        auto domain = shader::ValidateShaderPermutationDomain(msaa->permutation);
+        REQUIRE(domain);
+        CHECK(domain.Value() == render::MsaaShaderSampleCountCount);
+        const uint32 sampleCounts[] = {2, 4};
+        for (const uint32 samples : sampleCounts) {
+            CHECK(shader::ShaderPermutationValueId(msaa->permutation.dimensions[0],
+                                                   static_cast<int32>(samples))
+                      .Value() == render::MsaaSampleCountPermutation(samples));
+        }
+    }
+
+    // 형식에 sampleRateShading이 없으면 엔진 열거에서 빠진다(1표본 판은 남는다).
+    shader::ShaderTypeRegistry registry(manager_test::TestAllocator());
+    REQUIRE(registry.Register(render::RendererShaderTypes()));
+    REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
+    REQUIRE(registry.Freeze());
+    shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+    REQUIRE((facts.features & shader::ShaderFeatureSampleRateShading) != 0);
+    Array<shader::ShaderLibraryCombination> with(manager_test::TestAllocator());
+    REQUIRE(shader::EnumerateShaderLibraryCombinations(
+        registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
+        false, with));
+    facts.features &= ~shader::ShaderFeatureSampleRateShading;
+    Array<shader::ShaderLibraryCombination> without(manager_test::TestAllocator());
+    REQUIRE(shader::EnumerateShaderLibraryCombinations(
+        registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
+        false, without));
+    constexpr usize MsaaPassCombinationCount = 3 * 2;
+    CHECK(with.Size() == without.Size() + MsaaPassCombinationCount);
+    for (const shader::ShaderLibraryCombination& combination : without) {
+        CHECK(combination.type->requiredFeatures == 0);
+    }
+
+    // Deferred 경로만 쿠킹하면 기능이 있어도 표본별 PS가 빠진다.
+    facts.features |= shader::ShaderFeatureSampleRateShading;
+    facts.renderPaths = shader::ShaderRenderPathDeferred;
+    Array<shader::ShaderLibraryCombination> deferred(manager_test::TestAllocator());
+    REQUIRE(shader::EnumerateShaderLibraryCombinations(
+        registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
+        false, deferred));
+    for (const shader::ShaderLibraryCombination& combination : deferred) {
+        CHECK(combination.type->requiredFeatures == 0);
     }
 }
 

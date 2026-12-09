@@ -64,6 +64,12 @@ inline constexpr uint32 GtaoFilterGroupHeight = 8;
 // 경로). VS는 엔진 FullscreenTriangleVertex, 파라미터는 View·Fog·HeightFog, 출력은 SceneColor
 // (One·SrcAlpha 블렌드)다.
 ROCKS_SHADER_TYPE_NAME(HeightFogPixelType, "HeightFogPixel");
+// 표본별 판(31.9절 RS8b1 — MSAA Forward+ view): 하늘·안개·굴절 적용 PS가 같은 원문의 진입점
+// …MsaaPixel(SV_SampleIndex)이고 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}(RenderBase
+// MsaaSampleCountPermutation 번호), 요구 기능 sampleRateShading이다. 파라미터는 …MsaaParameters다.
+ROCKS_SHADER_TYPE_NAME(HeightFogMsaaPixelType, "HeightFogMsaaPixel");
+ROCKS_SHADER_TYPE_NAME(SkyAtmosphereMsaaPixelType, "SkyAtmosphereMsaaPixel");
+ROCKS_SHADER_TYPE_NAME(DistortionApplyMsaaPixelType, "DistortionApplyMsaaPixel");
 // 그림자 depth(26.6절 RS3b): 머티리얼 pass 타입(WPO·마스크 caster와 엔진 기본 머티리얼)과 엔진 메시
 // pass 타입(위치 전용 caster — VS·PS 모두 정점 입력 축)이다. 파라미터는 메시 pass 넷 +
 // ShadowDepth다.

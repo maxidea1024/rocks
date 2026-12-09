@@ -235,6 +235,11 @@ public:
     const shader::ShaderLibraryEntry* Entry(uint32 entry) const noexcept;
     const shader::ShaderBindingLayout* BindingLayout(uint32 entry) const noexcept;
 
+    // 항목의 런타임 확인 기능(셰이더 타입 요구 기능 — 예: 표본 빈도 shading)이 장치에 모두
+    // 있는가다. 없으면 DeviceShader가 Unsupported이므로 쓰는 쪽이 열 때 먼저 고른다(Renderer 31.9절
+    // — 표본별 PS). 번호가 범위 밖이면 false다.
+    bool EntryFeaturesSupported(uint32 entry) const noexcept;
+
     // 항목의 장치 셰이더다. 처음 부를 때 만든다(스레드 안전 — 장치의 생성 스레드 규칙은 호출자가
     // 지킨다, RenderBase 5.4절 GX11). 실패: Ready 아님 NotReady, Retire됨 Destroyed, 번호 밖
     // InvalidArgument, 항목의 런타임 확인 기능이 장치에 없음 Unsupported(만들지 않는다 — 9.2절),

@@ -389,6 +389,11 @@ const shader::ShaderBindingLayout* ShaderSet::BindingLayout(uint32 entry) const 
     return entry < entries_.Size() ? &entries_[entry].layout : nullptr;
 }
 
+bool ShaderSet::EntryFeaturesSupported(uint32 entry) const noexcept {
+    return entry < entries_.Size() &&
+           RuntimeFeaturesSupported(entries_[entry].record.runtimeFeatures);
+}
+
 bool ShaderSet::RuntimeFeaturesSupported(uint32 features) const noexcept {
     const graphics::DeviceFeatures& device = desc_.device->Caps().features;
     if ((features & shader::ShaderFeatureVertexViewportLayerOutput) != 0 &&

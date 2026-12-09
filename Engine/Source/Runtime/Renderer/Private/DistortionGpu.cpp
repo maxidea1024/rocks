@@ -26,7 +26,8 @@ struct DistortionApplyRecord {
     SharedConstantBindings bindings;
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
-    const DistortionApplyParameters* parameters = nullptr;
+    // 표본 수에 맞는 파라미터 구조체(DistortionApplyParameters·DistortionApplyMsaaParameters)다.
+    const void* parameters = nullptr;
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
     graphics::PipelineHandle pipeline;
@@ -37,61 +38,60 @@ struct DistortionApplyRecord {
 
 Result<void> OpenDistortion(Allocator& allocator, ShaderSet& shaders,
                             const SharedConstantSlotTable& slots, DistortionShaders& out) noexcept {
-    auto pixel = shaders.FindEntry(DistortionApplyPixelType.hash, shader::NoVertexInputType);
     auto vertex = shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);
-    if (!pixel || !vertex) {
+    if (!vertex) {
         Log::Error(LogRenderer,
-                   "Renderer distortion needs DistortionApplyPixel and FullscreenTriangleVertex in "
-                   "the engine shader set (recook the engine shaders): {Error}",
-                   ErrorCodeName(!pixel ? pixel.Error() : vertex.Error()));
-        return Result<void>::Failure(!pixel ? pixel.Error() : vertex.Error());
+                   "Renderer distortion needs FullscreenTriangleVertex in the engine shader set "
+                   "(recook the engine shaders): {Error}",
+                   ErrorCodeName(vertex.Error()));
+        return Result<void>::Failure(vertex.Error());
     }
 
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(vertex.Value()),
-                                                   shaders.BindingLayout(pixel.Value())};
-    const char* reason = nullptr;
-    auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
-    if (!slotMap) {
-        Log::Error(LogRenderer, "Renderer distortion shared constant map failed: {Reason}",
-                   reason != nullptr ? reason : "no reason");
-        return Result<void>::Failure(slotMap.Error());
+    DistortionShaders opened;
+    opened.vertexEntry = vertex.Value();
+    const FullscreenPixelType single{DistortionApplyPixelType,
+                                     shader::ShaderParameterLayoutOf<DistortionApplyParameters>()};
+    const FullscreenPixelType msaa{
+        DistortionApplyMsaaPixelType,
+        shader::ShaderParameterLayoutOf<DistortionApplyMsaaParameters>()};
+    if (auto pixels =
+            OpenSampledFullscreenPixelShaders(allocator, shaders, slots, opened.vertexEntry, single,
+                                              msaa, "distortion", opened.pixel);
+        !pixels) {
+        return pixels;
     }
 
-    auto resourceMap = ShaderResourceMap::Build(
-        allocator, shader::ShaderParameterLayoutOf<DistortionApplyParameters>(), stages,
-        graphics::PipelineBindingNames{}, &reason);
-    if (!resourceMap) {
-        Log::Error(LogRenderer, "Renderer distortion resource map failed: {Reason}",
-                   reason != nullptr ? reason : "no reason");
-        return Result<void>::Failure(resourceMap.Error());
-    }
-
-    auto map = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
-    if (!map) {
-        return Result<void>::Failure(map.Error());
-    }
-
-    out.vertexEntry = vertex.Value();
-    out.pixelEntry = pixel.Value();
-    out.slotMap = slotMap.Value();
-    out.resourceMap = Move(map.Value());
+    out = Move(opened);
     return Result<void>::Success();
 }
 
 Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                       const DistortionShaders& opened,
                                       const DistortionApplyInputs& inputs) noexcept {
-    if (opened.resourceMap == nullptr || inputs.bindings == nullptr) {
+    if (!opened.pixel.single.IsOpen() || inputs.bindings == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto request = FullscreenPipelineRequest(shaders, opened.pixelEntry, RendererSceneColorFormat);
+    const FullscreenPixelShader* pixel = opened.pixel.For(inputs.sampleCount);
+    // 렌더러는 표본 수 판정에서 sampleRateShading과 열린 표본별 판을 요구하므로(31.9절 RS8b2) 이
+    // Error는 호출 계약 위반에서만 난다(프레임마다 반복되지 않는다).
+    if (pixel == nullptr) {
+        Log::Error(LogRenderer,
+                   "Renderer distortion has no apply shader for {Samples} samples (sample rate "
+                   "shading is missing or the count is not 1, 2 or 4); the scene color is not "
+                   "refracted",
+                   inputs.sampleCount);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto request = FullscreenPipelineRequest(shaders, pixel->entry, RendererSceneColorFormat);
     if (!request) {
         return Result<void>::Failure(request.Error());
     }
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
+    pipeline.state.sampleCount = inputs.sampleCount;
     // 파이프라인은 이 자리(소유 스레드)에서 얻는다(기록 함수는 worker에서 돌 수 있다 — RG3).
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
@@ -106,6 +106,7 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
     copyDesc.height = static_cast<uint32>(inputs.bufferSize.y);
     copyDesc.format = RendererSceneColorFormat;
     copyDesc.usage = graphics::TextureUsage::RenderTarget;
+    copyDesc.sampleCount = inputs.sampleCount;
     auto copy = graph.CreateTexture(copyDesc, "SceneColorDistortionSource");
     if (!copy) {
         return Result<void>::Failure(copy.Error());
@@ -119,20 +120,37 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
     if (auto added = graph.AddPass(
             DistortionCopyPassName, GraphPassKind::Copy, GraphPassFlags::None, copyAccesses,
             [source, destination](GraphPassContext& pass) noexcept {
-                (void)pass.Commands().CopyTexture(pass.Texture(destination), pass.Texture(source));
+                // 복사가 실패하면 적용 pass가 정의되지 않은 복사본을 읽는다 — 원인을
+                // 남긴다(그래프마다 이 pass는 한 번 기록된다).
+                auto copied =
+                    pass.Commands().CopyTexture(pass.Texture(destination), pass.Texture(source));
+                if (!copied) {
+                    Log::Error(LogRenderer,
+                               "Renderer distortion could not copy the scene color: {Error}",
+                               ErrorCodeName(copied.Error()));
+                }
             });
         !added) {
         return Result<void>::Failure(added.Error());
     }
 
-    DistortionApplyParameters* parameters = graph.AllocateParameters<DistortionApplyParameters>();
+    // 표본 수에 맞는 파라미터 구조체다(두 구조체는 텍스처 종류만 다르다).
+    const auto fill = [&inputs, destination](auto* parameters) noexcept {
+        if (parameters != nullptr) {
+            parameters->distortion.texture = inputs.distortion;
+            parameters->sceneColorCopy.texture = destination;
+        }
+
+        return static_cast<const void*>(parameters);
+    };
+    const void* parameters = inputs.sampleCount == 1
+                                 ? fill(graph.AllocateParameters<DistortionApplyParameters>())
+                                 : fill(graph.AllocateParameters<DistortionApplyMsaaParameters>());
     auto failures = graph.Arena().TryNew<uint32>(0u);
     if (parameters == nullptr || !failures) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    parameters->distortion.texture = inputs.distortion;
-    parameters->sceneColorCopy.texture = destination;
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
     color.load = GraphLoadAction::Load;
@@ -143,8 +161,8 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
 
     DistortionApplyRecord record{
         *inputs.bindings,
-        opened.slotMap,
-        opened.resourceMap.Get(),
+        pixel->slotMap,
+        pixel->resourceMap.Get(),
         parameters,
         graphics::Viewport{static_cast<float>(inputs.viewRectMin.x),
                            static_cast<float>(inputs.viewRectMin.y),

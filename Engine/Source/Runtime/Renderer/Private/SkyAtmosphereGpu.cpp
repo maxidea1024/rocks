@@ -181,6 +181,8 @@ Result<GraphTexture> CreateSkyLut(RenderGraph& graph, uint32 width, uint32 heigh
 Result<void> OpenSkyAtmosphere(Allocator& allocator, ShaderSet& shaders,
                                const SharedConstantSlotTable& slots,
                                SkyAtmosphereShaders& out) noexcept {
+    // 모두 열린 뒤에 out으로 옮긴다(실패하면 out은 그대로다).
+    SkyAtmosphereShaders opened;
     const char* reason = nullptr;
     for (uint32 index = 0; index < SkyAtmosphereLutCount; ++index) {
         auto entry = shaders.FindEntry(SkyLutTypes[index].hash, shader::NoVertexInputType);
@@ -215,48 +217,35 @@ Result<void> OpenSkyAtmosphere(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(map.Error());
         }
 
-        out.lutEntries[index] = entry.Value();
-        out.lutSlotMaps[index] = slotMap.Value();
-        out.lutResourceMaps[index] = Move(map.Value());
+        opened.lutEntries[index] = entry.Value();
+        opened.lutSlotMaps[index] = slotMap.Value();
+        opened.lutResourceMaps[index] = Move(map.Value());
     }
 
-    auto pixel = shaders.FindEntry(SkyAtmospherePixelType.hash, shader::NoVertexInputType);
     auto vertex = shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);
-    if (!pixel || !vertex) {
-        Log::Error(LogRenderer,
-                   "Renderer sky atmosphere needs SkyAtmospherePixel and FullscreenTriangleVertex "
-                   "in the engine shader set (recook the engine shaders): {Error}",
-                   ErrorCodeName(!pixel ? pixel.Error() : vertex.Error()));
-        return Result<void>::Failure(!pixel ? pixel.Error() : vertex.Error());
+    if (!vertex) {
+        Log::Error(
+            LogRenderer,
+            "Renderer sky atmosphere needs FullscreenTriangleVertex in the engine shader set "
+            "(recook the engine shaders): {Error}",
+            ErrorCodeName(vertex.Error()));
+        return Result<void>::Failure(vertex.Error());
     }
 
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(vertex.Value()),
-                                                   shaders.BindingLayout(pixel.Value())};
-    auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
-    if (!slotMap) {
-        Log::Error(LogRenderer, "Renderer sky atmosphere pass shared constant map failed: {Reason}",
-                   reason != nullptr ? reason : "no reason");
-        return Result<void>::Failure(slotMap.Error());
+    const FullscreenPixelType single{
+        SkyAtmospherePixelType, shader::ShaderParameterLayoutOf<SkyAtmospherePassParameters>()};
+    const FullscreenPixelType msaa{
+        SkyAtmosphereMsaaPixelType,
+        shader::ShaderParameterLayoutOf<SkyAtmospherePassMsaaParameters>()};
+    if (auto pixels =
+            OpenSampledFullscreenPixelShaders(allocator, shaders, slots, vertex.Value(), single,
+                                              msaa, "sky atmosphere pass", opened.pass);
+        !pixels) {
+        return pixels;
     }
 
-    auto resourceMap = ShaderResourceMap::Build(
-        allocator, shader::ShaderParameterLayoutOf<SkyAtmospherePassParameters>(), stages,
-        graphics::PipelineBindingNames{}, &reason);
-    if (!resourceMap) {
-        Log::Error(LogRenderer, "Renderer sky atmosphere pass resource map failed: {Reason}",
-                   reason != nullptr ? reason : "no reason");
-        return Result<void>::Failure(resourceMap.Error());
-    }
-
-    auto map = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
-    if (!map) {
-        return Result<void>::Failure(map.Error());
-    }
-
-    out.vertexEntry = vertex.Value();
-    out.pixelEntry = pixel.Value();
-    out.passSlotMap = slotMap.Value();
-    out.passResourceMap = Move(map.Value());
+    opened.vertexEntry = vertex.Value();
+    out = Move(opened);
     return Result<void>::Success();
 }
 
@@ -369,17 +358,29 @@ Result<GraphTexture> AddSkyAtmosphereEmptyVolume(RenderGraph& graph) noexcept {
 Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                   const SkyAtmosphereShaders& opened,
                                   const SkyAtmospherePassInputs& inputs) noexcept {
-    if (opened.passResourceMap == nullptr || inputs.bindings == nullptr) {
+    if (!opened.pass.single.IsOpen() || inputs.bindings == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto request = FullscreenPipelineRequest(shaders, opened.pixelEntry, RendererSceneColorFormat);
+    const FullscreenPixelShader* pixel = opened.pass.For(inputs.sampleCount);
+    // 렌더러는 표본 수 판정에서 sampleRateShading과 열린 표본별 판을 요구하므로(31.9절 RS8b2) 이
+    // Error는 호출 계약 위반에서만 난다(프레임마다 반복되지 않는다).
+    if (pixel == nullptr) {
+        Log::Error(LogRenderer,
+                   "Renderer sky atmosphere has no pass shader for {Samples} samples (sample rate "
+                   "shading is missing or the count is not 1, 2 or 4); the sky is not drawn",
+                   inputs.sampleCount);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto request = FullscreenPipelineRequest(shaders, pixel->entry, RendererSceneColorFormat);
     if (!request) {
         return Result<void>::Failure(request.Error());
     }
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
+    pipeline.state.sampleCount = inputs.sampleCount;
     SetBlend(pipeline.state, SkyAtmosphereBlend());
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
@@ -388,18 +389,26 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
         return Result<void>::Failure(handle.Error());
     }
 
-    SkyAtmospherePassParameters* parameters =
-        graph.AllocateParameters<SkyAtmospherePassParameters>();
+    // 표본 수에 맞는 파라미터 구조체다(두 구조체는 깊이 텍스처 종류만 다르다).
+    const auto fill = [&inputs](auto* parameters) noexcept {
+        if (parameters != nullptr) {
+            parameters->sceneDepth.texture = inputs.depth;
+            parameters->transmittanceLut.texture = inputs.sceneLuts.transmittance;
+            parameters->multiScatteringLut.texture = inputs.sceneLuts.multiScattering;
+            parameters->skyViewLut.texture = inputs.viewLuts.skyView;
+            parameters->aerialPerspectiveVolume.texture = inputs.viewLuts.aerialPerspective;
+        }
+
+        return static_cast<const void*>(parameters);
+    };
+    const void* parameters =
+        inputs.sampleCount == 1 ? fill(graph.AllocateParameters<SkyAtmospherePassParameters>())
+                                : fill(graph.AllocateParameters<SkyAtmospherePassMsaaParameters>());
     auto failures = graph.Arena().TryNew<uint32>(0u);
     if (parameters == nullptr || !failures) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    parameters->sceneDepth.texture = inputs.depth;
-    parameters->transmittanceLut.texture = inputs.sceneLuts.transmittance;
-    parameters->multiScatteringLut.texture = inputs.sceneLuts.multiScattering;
-    parameters->skyViewLut.texture = inputs.viewLuts.skyView;
-    parameters->aerialPerspectiveVolume.texture = inputs.viewLuts.aerialPerspective;
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
     color.load = GraphLoadAction::Load;
@@ -412,8 +421,8 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
         .Texture(inputs.viewLuts.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
 
     SkyAtmosphereRecord record(*inputs.bindings);
-    record.slotMap = opened.passSlotMap;
-    record.resourceMap = opened.passResourceMap.Get();
+    record.slotMap = pixel->slotMap;
+    record.resourceMap = pixel->resourceMap.Get();
     record.parameters = parameters;
     record.pipeline = handle.Value();
     record.viewport = graphics::Viewport{static_cast<float>(inputs.viewRectMin.x),

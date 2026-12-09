@@ -13,7 +13,7 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
-// height fog pass다(Docs/Design/Renderer 28.2절 RS5a).
+// height fog pass다(Docs/Design/Renderer 28.2절 RS5a, 표본별 판 31.9절 RS8b1).
 namespace rocks::render {
 
 namespace {
@@ -33,12 +33,13 @@ constexpr graphics::ColorTargetBlend HeightFogBlend() noexcept {
     return blend;
 }
 
-// pass 람다가 값으로 잡는 기록이다.
+// pass 람다가 값으로 잡는 기록이다. parameters는 표본 수에 맞는 파라미터 구조체(HeightFogParameters
+// 또는 HeightFogMsaaParameters)다.
 struct HeightFogRecord {
     SharedConstantBindings bindings;
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
-    const HeightFogParameters* parameters = nullptr;
+    const void* parameters = nullptr;
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
     graphics::PipelineHandle pipeline;
@@ -49,61 +50,58 @@ struct HeightFogRecord {
 
 Result<void> OpenHeightFog(Allocator& allocator, ShaderSet& shaders,
                            const SharedConstantSlotTable& slots, HeightFogShaders& out) noexcept {
-    auto pixel = shaders.FindEntry(HeightFogPixelType.hash, shader::NoVertexInputType);
     auto vertex = shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);
-    if (!pixel || !vertex) {
+    if (!vertex) {
         Log::Error(LogRenderer,
-                   "Renderer height fog needs HeightFogPixel and FullscreenTriangleVertex in the "
-                   "engine shader set (recook the engine shaders): {Error}",
-                   ErrorCodeName(!pixel ? pixel.Error() : vertex.Error()));
-        return Result<void>::Failure(!pixel ? pixel.Error() : vertex.Error());
+                   "Renderer height fog needs FullscreenTriangleVertex in the engine shader set "
+                   "(recook the engine shaders): {Error}",
+                   ErrorCodeName(vertex.Error()));
+        return Result<void>::Failure(vertex.Error());
     }
 
-    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(vertex.Value()),
-                                                   shaders.BindingLayout(pixel.Value())};
-    const char* reason = nullptr;
-    auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
-    if (!slotMap) {
-        Log::Error(LogRenderer, "Renderer height fog shared constant map failed: {Reason}",
-                   reason != nullptr ? reason : "no reason");
-        return Result<void>::Failure(slotMap.Error());
+    HeightFogShaders opened;
+    opened.vertexEntry = vertex.Value();
+    const FullscreenPixelType single{HeightFogPixelType,
+                                     shader::ShaderParameterLayoutOf<HeightFogParameters>()};
+    const FullscreenPixelType msaa{HeightFogMsaaPixelType,
+                                   shader::ShaderParameterLayoutOf<HeightFogMsaaParameters>()};
+    if (auto pixels =
+            OpenSampledFullscreenPixelShaders(allocator, shaders, slots, opened.vertexEntry, single,
+                                              msaa, "height fog", opened.pixel);
+        !pixels) {
+        return pixels;
     }
 
-    auto resourceMap =
-        ShaderResourceMap::Build(allocator, shader::ShaderParameterLayoutOf<HeightFogParameters>(),
-                                 stages, graphics::PipelineBindingNames{}, &reason);
-    if (!resourceMap) {
-        Log::Error(LogRenderer, "Renderer height fog resource map failed: {Reason}",
-                   reason != nullptr ? reason : "no reason");
-        return Result<void>::Failure(resourceMap.Error());
-    }
-
-    auto map = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
-    if (!map) {
-        return Result<void>::Failure(map.Error());
-    }
-
-    out.vertexEntry = vertex.Value();
-    out.pixelEntry = pixel.Value();
-    out.slotMap = slotMap.Value();
-    out.resourceMap = Move(map.Value());
+    out = Move(opened);
     return Result<void>::Success();
 }
 
 Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                               const HeightFogShaders& opened,
                               const HeightFogInputs& inputs) noexcept {
-    if (opened.resourceMap == nullptr || inputs.bindings == nullptr) {
+    if (!opened.pixel.single.IsOpen() || inputs.bindings == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto request = FullscreenPipelineRequest(shaders, opened.pixelEntry, RendererSceneColorFormat);
+    const FullscreenPixelShader* pixel = opened.pixel.For(inputs.sampleCount);
+    // 렌더러는 표본 수 판정에서 sampleRateShading과 열린 표본별 판을 요구하므로(31.9절 RS8b2) 이
+    // Error는 호출 계약 위반에서만 난다(프레임마다 반복되지 않는다).
+    if (pixel == nullptr) {
+        Log::Error(LogRenderer,
+                   "Renderer height fog has no shader for {Samples} samples (sample rate shading "
+                   "is missing or the count is not 1, 2 or 4); the pass adds no fog",
+                   inputs.sampleCount);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto request = FullscreenPipelineRequest(shaders, pixel->entry, RendererSceneColorFormat);
     if (!request) {
         return Result<void>::Failure(request.Error());
     }
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
+    pipeline.state.sampleCount = inputs.sampleCount;
     SetBlend(pipeline.state, HeightFogBlend());
     // 파이프라인은 이 자리(소유 스레드)에서 얻는다(기록 함수는 worker에서 돌 수 있다 — RG3).
     auto handle = cache.FindOrCreate(pipeline);
@@ -113,13 +111,28 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         return Result<void>::Failure(handle.Error());
     }
 
-    HeightFogParameters* parameters = graph.AllocateParameters<HeightFogParameters>();
+    const void* parameters = nullptr;
+    if (inputs.sampleCount == 1) {
+        HeightFogParameters* single = graph.AllocateParameters<HeightFogParameters>();
+        if (single != nullptr) {
+            single->sceneDepth.texture = inputs.depth;
+        }
+
+        parameters = single;
+    } else {
+        HeightFogMsaaParameters* msaa = graph.AllocateParameters<HeightFogMsaaParameters>();
+        if (msaa != nullptr) {
+            msaa->sceneDepth.texture = inputs.depth;
+        }
+
+        parameters = msaa;
+    }
+
     auto failures = graph.Arena().TryNew<uint32>(0u);
     if (parameters == nullptr || !failures) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    parameters->sceneDepth.texture = inputs.depth;
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
     color.load = GraphLoadAction::Load;
@@ -127,8 +140,8 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
     accesses.ColorTarget(color).Texture(inputs.depth, graphics::ResourceAccess::SrvGraphics);
 
     HeightFogRecord record{*inputs.bindings,
-                           opened.slotMap,
-                           opened.resourceMap.Get(),
+                           pixel->slotMap,
+                           pixel->resourceMap.Get(),
                            parameters,
                            graphics::Viewport{static_cast<float>(inputs.viewRectMin.x),
                                               static_cast<float>(inputs.viewRectMin.y),

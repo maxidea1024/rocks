@@ -227,8 +227,9 @@ public:
                                     BufferHandle source, uint64 sourceOffset,
                                     uint64 size) noexcept = 0;
 
-    // 텍스처 mip 0 전체 복사다(history·distortion용). 두 텍스처는 크기·형식이 같고 view가 아니어야
-    // 하며 지금 패스의 attachment가 아니어야 한다. 실패: stale StaleHandle, 조건 위반
+    // 텍스처 mip 0 전체 복사다(history·distortion용). 두 텍스처는 크기·형식·표본 수가 같고 view가
+    // 아니어야 하며 지금 패스의 attachment가 아니어야 한다. MSAA(표본 수 2 이상)면 표본마다 그대로
+    // 복사한다(resolve가 아니다 — UE RHICopyTexture와 같다). 실패: stale StaleHandle, 조건 위반
     // InvalidArgument.
     virtual Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept = 0;
 

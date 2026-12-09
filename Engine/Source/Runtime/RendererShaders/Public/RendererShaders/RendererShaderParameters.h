@@ -389,6 +389,14 @@ struct alignas(16) HeightFogParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
 };
 
+// height fog pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
+// HeightFogMsaaPixel). HLSL 이름은 1표본 판과 같고 깊이가 MSAA다(표본 번호로 Load).
+ROCKS_SHADER_PARAMETERS(Name = "HeightFogMsaa")
+struct alignas(16) HeightFogMsaaParameters {
+    // MSAA 장면 깊이(reversed-Z — 0이면 하늘)다.
+    GraphTextureParameter<shader::ShaderTexture2DMS<float>> sceneDepth;
+};
+
 // sky atmosphere LUT CS 넷의 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입
 // SkyTransmittanceLut· SkyMultiScatteringLut·SkyViewLut·SkyAerialPerspectiveVolume Compute). 입력
 // LUT는 Load로 읽고(짝 샘플러는 쓰지 않는다), 타입마다 쓰기 대상 하나(2D는 lutTarget, AP는
@@ -464,6 +472,18 @@ struct alignas(16) SkyAtmospherePassParameters {
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
 };
 
+// 하늘 pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
+// SkyAtmosphereMsaaPixel). HLSL 이름은 1표본 판과 같고 깊이만 MSAA다(LUT는 그대로).
+ROCKS_SHADER_PARAMETERS(Name = "SkyAtmospherePassMsaa")
+struct alignas(16) SkyAtmospherePassMsaaParameters {
+    // MSAA 장면 깊이(reversed-Z — 0이면 하늘)다.
+    GraphTextureParameter<shader::ShaderTexture2DMS<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> transmittanceLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyViewLut;
+    GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+};
+
 // 굴절 적용 pass 파라미터 구조체다(Renderer 28.4절 RS5c — 엔진 타입 DistortionApplyPixel). 둘 다
 // Load로 읽는다(bilinear는 셰이더가 직접 한다).
 ROCKS_SHADER_PARAMETERS(Name = "DistortionApply")
@@ -472,6 +492,15 @@ struct alignas(16) DistortionApplyParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> distortion;
     // 투명 뒤 SceneColor의 복사본이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorCopy;
+};
+
+// 굴절 적용 pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
+// DistortionApplyMsaaPixel). HLSL 이름은 1표본 판과 같고 둘 다 MSAA다(같은 표본 번호로 Load — UE
+// DistortApplyScreenPS의 표본별 판).
+ROCKS_SHADER_PARAMETERS(Name = "DistortionApplyMsaa")
+struct alignas(16) DistortionApplyMsaaParameters {
+    GraphTextureParameter<shader::ShaderTexture2DMS<>> distortion;
+    GraphTextureParameter<shader::ShaderTexture2DMS<>> sceneColorCopy;
 };
 
 // 화면 AO setup CS의 dispatch별 상수다(64 byte, Renderer 30.4절 RS7c1 — 셰이더는

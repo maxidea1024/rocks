@@ -102,3 +102,23 @@
   - 셰이더 golden: `EngineShaders_CompileMatrix`가 모든 형식(Metal은 Windows에서 제외)에서 resolve 셋·unpack 둘을 퍼뮤테이션 둘로 컴파일한다. 31.4절 미확인 가운데 FXC·SPIRV-Cross ESSL의 `SV_SampleIndex` 변환은 컴파일로 확인했다(GLES MSAA 깊이 읽기 실행은 아래 self-test 결과).
   - self-test(Sandbox `MsaaResolveSelfTest`, 렌더러 묶음): 16×8 MSAA 텍스처(색 `RendererSceneColorFormat`·velocity·장면 깊이)를 표본 빈도 패턴 PS로 채운다. 픽셀 종류 넷 — 모든 표본 같음, 짝·홀 표본 깊이 다름, 표본마다 깊이 다름, 표본 0·1이 같은 최댓값 깊이(2x에도 — 번호 규칙, velocity가 표본마다 달라 고른 표본이 드러남). rect (2,1) 크기 12×6만 resolve하고, unpack 셋과 resolve된 깊이의 색 사본을 내보내 읽는다. 단언: unpack이 패턴 그대로(색·velocity bit, D24 깊이는 1/16777215 안), resolve 깊이·velocity가 CPU 참조와 bit, 색은 상대 1e-3, rect 밖은 clear 값, 섞인 픽셀과 같은 최댓값 깊이를 velocity가 다른 표본 둘 이상이 가진 픽셀(펼친 표본으로 셈)이 있음, 4x가 돌았으면 `SelectMsaaSampleCount(4)`가 4. 표본 수 2·4, 장치가 형식·표본 빈도를 못 하면 사유를 찍고 건너뛴다.
   - 결과(2026-12-10): D3D12·D3D12 WARP·D3D11·D3D11 WARP·OpenGL ES·OpenGL ES on GL core·Vulkan은 2x·4x 모두, Vulkan software(lavapipe)는 4x만(`RGBA16Float` 2표본 미지원 — 사유 출력 뒤 건너뜀) PASS다. unpack·깊이·velocity 불일치 0, 색 최대 상대 오차 9.19e-4(D3D12)·9.09e-4(그 밖 4x), rect 밖 0, 섞인 픽셀 96·같은 깊이 픽셀 32(2x)·64(4x), 모든 장치 `SelectMsaaSampleCount(4)` = 4(표본 빈도 있음). GLES MSAA 깊이 SRV 읽기(31.4절 미확인)도 이 실행으로 확인했다. 엔진 셰이더 타입이 늘어 TestContent 재쿠킹(`asset-cook --engine`·`--project=Programs/Sandbox/TestContent`)이 필요했다(옛 쿠킹은 `TypeSetMismatch`).
+
+### 31.9 RS8b 구현 나눔
+
+RS8a 구현에서 정한 것(31.8절 — 표본 빈도 PS는 타입 단위 기능)에 맞춰 RS8b를 셋으로 나눈다.
+
+| 단계 | 내용 | 완료 기준 |
+|---|---|---|
+| RS8b1 | 표본별 셰이더 타입과 GPU 함수의 표본 수 입력(그래프 연결 없음) | 등록 단위 시험(타입·퍼뮤테이션 2·4·요구 기능), `EngineShaders_CompileMatrix` 모든 형식 |
+| RS8b2 | 렌더러 그래프 — 표본 수 판정·MSAA 장면 텍스처·resolve A·B·색 resolve·파이프라인 표본 수·깊이 두 갈래·`RendererSceneOutput` MSAA 원본 | 기존 self-test 그대로 PASS(1표본 기본은 결과가 같다), 단위 시험(판정 문맥) |
+| RS8b3 | self-test 장면 E MSAA 4 실행(31.7절 (a)–(g)) | 31.7절 RS8b 완료 기준 |
+
+- **파라미터 구조체(RS8b1).** 표본별 판마다 짝 구조체를 둔다: `HeightFogMsaaParameters`(`Texture2DMS<float> sceneDepth`), `SkyAtmospherePassMsaaParameters`(MSAA `sceneDepth` + LUT 넷 그대로), `DistortionApplyMsaaParameters`(`Texture2DMS` 굴절 누적·장면 색 사본). HLSL 이름은 1표본 판과 같아 셰이더 본문을 함께 쓰고, 원문은 `MSAA_SAMPLE_COUNT` 정의 여부로 생성 헤더를 고른다. 깊이를 따로 떼는 방식은 자원 지도가 pass마다 파라미터 구조체 하나라 지도·묶기를 둘로 늘려 택하지 않았다(1표본 판 레이아웃은 바뀌지 않는다).
+- **타입(RS8b1).** `HeightFogMsaaPixel`·`SkyAtmosphereMsaaPixel`·`DistortionApplyMsaaPixel`이다. 원문은 1표본 타입과 같은 파일이고 PS 진입점이 `…MsaaPixel(svPosition, sampleIndex : SV_SampleIndex)`, 퍼뮤테이션 `MSAA_SAMPLE_COUNT` {4, 2}(RS8a resolve와 같은 번호), 요구 기능 `sampleRateShading`, 렌더 경로 Forward+만이다(Deferred view는 1표본 — 31.2절, Deferred만 쿠킹하면 열거에서 빠진다). 셰이더 본문은 깊이(굴절은 누적·사본) 읽기만 다르고 나머지는 1표본과 같은 함수다. 위치는 다음 항목처럼 픽셀 중심이다.
+- **표본 위치(RS8b1).** 표본별 PS는 위치를 픽셀 중심(`floor(SV_Position) + 0.5`)으로 계산한다. 표본 빈도 실행의 `SV_Position`은 표본 위치이고 그 값이 backend마다 다를 수 있어서다. 모든 표본 깊이가 같은 픽셀은 1표본 판과 같은 값이 된다(31.7절 RS8b (c) 내부 픽셀 대조). UE 하늘·굴절은 표본 위치 `SVPos`를 그대로 쓴다(차이로 기록 — 표본 사이 화면 UV 차이는 픽셀 1 미만).
+- **여는 도우미(RS8b1).** `Renderer/FullscreenPixelShader.h`의 `OpenSampledFullscreenPixelShaders`가 1표본 판과 표본별 판 둘의 항목·공유 상수 지도·자원 지도를 열고, `SampledFullscreenPixelShaders::For(sampleCount)`가 고른다. 표본별 판의 요구 기능이 장치에 없는지는 새 `ShaderSet::EntryFeaturesSupported`로 본다(없으면 비워 둔다 — 장치 셰이더 생성 전에 가린다).
+- **MSAA 복사(RS8b1).** 굴절 적용은 장면 색 사본을 읽으므로 MSAA view에서는 MSAA 사본이 필요하다. 장치 `CopyTexture`는 MSAA를 받지 않았으므로(모든 backend `InvalidArgument`) 계약을 넓혀 표본 수가 같으면 표본마다 그대로 복사한다(RenderBase 개정 75, UE `RHICopyTexture`와 같다). 굴절 복사 pass는 실패를 버리지 않고 원인 Error를 남긴다. 시험은 Sandbox command self-test(표본 수가 다른 복사 거부)와 MSAA resolve self-test(색 MSAA 사본을 펼쳐 패턴 값과 bit 대조)다.
+- **GPU 함수(RS8b1).** `HeightFogInputs`·`SkyAtmospherePassInputs`·`DistortionApplyInputs`에 `sampleCount`(기본 1)를 더한다. 2·4면 MSAA 타입 항목과 파이프라인 표본 수를 쓴다. 여는 함수는 MSAA 항목을 함께 열되 장치에 기능이 없으면(`Unsupported`) 그 항목만 비워 두고, 비어 있는데 2 이상을 요청하면 원인 Error 뒤 `Unsupported`다(조용히 1표본으로 그리지 않는다). 렌더러는 표본 수 판정에서 `sampleRateShading`을 요구하므로(RS8b2) 이 Error는 계약 위반에서만 난다.
+- **표본 수 판정(RS8b2).** `RendererGpu::Open`이 `SelectMsaaSampleCount(device, sceneDepthFormat, desc.msaaSampleCount)`로 정하고, 2 이상인데 MSAA resolve 항목·표본별 타입이 열리지 않으면 1과 Warning 한 번이다. 2 이상이면 Deferred view가 있는 프레임에 Info 한 번(31.2절), prepass를 강제한다(31.2절 — Open에서 Info 한 번).
+- **파이프라인(RS8b2).** 위치 전용 pass 키(`PipelineKey`)에 표본 수를 더하고, 머티리얼 묶음은 view 표본 수마다 파이프라인을 고른다(같은 프레임에 MSAA 주 view와 1표본 capture view가 있다 — 묶음에 표본 수별 파이프라인 둘).
+- **그래프(RS8b2).** 31.3절 순서다. MSAA view는 장면 색·깊이·velocity·굴절 누적을 표본 수로 만들고 1표본 짝(깊이·velocity·장면 색)을 resolve 대상으로 둔다. 장면 깊이를 SRV로 읽는 단계(HZB·화면 AO·DBuffer decal·투명 머티리얼 장면 깊이·굴절 누적의 장면 깊이)는 1표본 짝을 읽는다. `DecalStageInputs`는 `depthTarget`(attachment)·`depthRead`(SRV)로 나눈다. 1표본 view는 두 짝이 같은 텍스처라 지금 그래프와 같다.
