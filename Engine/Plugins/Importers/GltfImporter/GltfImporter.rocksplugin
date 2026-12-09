@@ -9,7 +9,8 @@
   "modules": [
     {
       "name": "GltfImporter",
-      "type": "Developer"
+      "type": "Developer",
+      "requiresEditorData": true
     }
   ]
 }

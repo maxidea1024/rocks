@@ -6,5 +6,5 @@ public sealed class GltfImporter : PluginModuleRules
 
     protected override string[] PublicDependencies => ["AssetDatabase"];
 
-    protected override string[] PrivateDependencies => ["MeshTools", "Mesh", "Cgltf"];
+    protected override string[] PrivateDependencies => ["MaterialCook", "TextureTools", "MeshTools", "Mesh", "Cgltf"];
 }

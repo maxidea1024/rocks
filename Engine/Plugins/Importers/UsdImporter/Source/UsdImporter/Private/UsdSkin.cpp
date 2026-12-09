@@ -193,7 +193,7 @@ Result<void> BindMesh(Layer& layer, InterchangeMesh& mesh) noexcept {
     }
 
     const auto basis = InterchangeBasis(layer.zUp, layer.centimeters);
-    auto inverseBasis = basis.TryInverse();
+    auto inverseBasis = TryInverseBindTransform(basis);
     if (!inverseBasis) {
         return InvalidUsd();
     }
@@ -212,7 +212,7 @@ Result<void> BindMesh(Layer& layer, InterchangeMesh& mesh) noexcept {
             }
 
             parent = static_cast<int32>(*id);
-            auto inverse = layer.binds[*id].TryInverse();
+            auto inverse = TryInverseBindTransform(layer.binds[*id]);
             if (!inverse) {
                 return InvalidUsd();
             }

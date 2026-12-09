@@ -13,8 +13,26 @@ Mat4d InterchangeBasis(bool zUp, double centimeters) noexcept {
     return Mat4d::FromRows({0, s, 0, 0}, {0, 0, s, 0}, {-s, 0, 0, 0}, {0, 0, 0, 1});
 }
 
+Result<Mat4d> TryInverseBindTransform(const Mat4d& matrix) noexcept {
+    if (matrix.At(0, 3) != 0.0 || matrix.At(1, 3) != 0.0 || matrix.At(2, 3) != 0.0 ||
+        matrix.At(3, 3) != 1.0) {
+        return Result<Mat4d>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto inverse = matrix.TryInverse();
+    if (inverse) {
+        // 일반 4×4 역행렬은 det × (1 / det)를 반올림한다. 아핀 행렬에서는 이 성분이 정확히 1이다.
+        inverse.Value().At(3, 3) = 1.0;
+    }
+
+    return inverse;
+}
+
 Result<void> InterchangeMesh::AddBone(StringView name, int32 parent, const Mat4d& local) noexcept {
-    auto pose = Transform::TryFromMatrix(local);
+    // 원본 도구의 바인드 축은 약간 어긋날 수 있다. 정규화한 축의 내적이 이 값을 넘으면
+    // 엔진의 회전·배율로 표현할 수 없는 전단으로 처리한다(직각에서 약 0.006도).
+    constexpr double bindAxisTolerance = 1.0e-4;
+    auto pose = Transform::TryFromMatrix(local, bindAxisTolerance);
     if (!pose) {
         return Result<void>::Failure(pose.Error());
     }

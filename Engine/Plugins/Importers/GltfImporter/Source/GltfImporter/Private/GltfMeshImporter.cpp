@@ -8,7 +8,7 @@ namespace rocks {
 GltfMeshImporter::GltfMeshImporter(bool skinned) noexcept {
     static constexpr StringView extensions[] = {"gltf", "glb"};
     info_.name = "gltf_static_mesh";
-    info_.version = 1;
+    info_.version = 2;
     info_.id = {0x78e30ed863cf40bfULL, 0xbb78a45419df36cfULL};
     info_.extensions = extensions;
     info_.outputType = TypeIdOf<StaticMesh>();
@@ -21,7 +21,7 @@ GltfMeshImporter::GltfMeshImporter(bool skinned) noexcept {
         info_.outputType = TypeIdOf<SkeletalMesh>();
     }
 
-    static constexpr StringView prefixes[] = {"buffer:"};
+    static constexpr StringView prefixes[] = {"buffer:", "image:"};
     info_.rolePrefixes = prefixes;
 }
 

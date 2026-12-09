@@ -71,6 +71,12 @@ Result<void> MeshBody(Tokens& tokens, Layer& layer) noexcept {
         return tokens.Take(")");
     };
     while (!tokens.Take("}")) {
+        if (tokens.Take("def")) {
+            if (auto subset = ReadFaceSubset(tokens, layer.surface); !subset) {
+                return subset;
+            }
+            continue;
+        }
         tokens.Take("uniform");
         auto type = tokens.token;
         tokens.Next();
@@ -85,7 +91,45 @@ Result<void> MeshBody(Tokens& tokens, Layer& layer) noexcept {
             return UnsupportedUsd();
         }
 
-        if (array && type == "point3f" && name == "points" && layer.points.IsEmpty()) {
+        if (array && name.StartsWith("primvars:") &&
+            (type == "texCoord2f" || type == "float2" ||
+             (type == "int" && name.EndsWith(":indices")))) {
+            if (auto read = ReadUv(tokens, layer.surface, type, name); !read) {
+                return read;
+            }
+        } else if (!array && type == "rel" && name == "material:binding") {
+            if (auto read = SkeletonBinding(tokens, layer.surface.binding); !read) {
+                return read;
+            }
+        } else if (!array && type == "bool" && name == "doubleSided") {
+            if (tokens.Take("true")) {
+                layer.surface.doubleSided = true;
+            } else if (!tokens.Take("false")) {
+                return InvalidUsd();
+            }
+        } else if (array && type == "normal3f" && name == "normals" && layer.normals.IsEmpty()) {
+            if (auto read = List(tokens, layer.normals, point); !read) {
+                return read;
+            }
+
+            if (auto read = ReadInterpolation(tokens, layer.normalInterpolation); !read) {
+                return read;
+            }
+        } else if (array && type == "float3" && name == "extent") {
+            Array<Vec3> extent(layer.points.GetAllocator());
+            if (auto read = List(tokens, extent, point); !read) {
+                return read;
+            }
+
+            if (extent.Size() != 2) {
+                return InvalidUsd();
+            }
+        } else if (!array && type == "token" && name == "subsetFamily:materialBind:familyType") {
+            layer.surface.requiresPartition = tokens.Take("\"partition\"");
+            if (!layer.surface.requiresPartition && !tokens.Take("\"nonOverlapping\"")) {
+                return UnsupportedUsd();
+            }
+        } else if (array && type == "point3f" && name == "points" && layer.points.IsEmpty()) {
             if (auto read = List(tokens, layer.points, point); !read) {
                 return read;
             }
@@ -121,6 +165,7 @@ Result<void> ReadPrims(Tokens& tokens, Layer& layer, bool skinned) noexcept {
     struct Scope {
         StringView name;
         StringView binding;
+        StringView material;
         bool containsMesh = false;
     };
 
@@ -138,16 +183,25 @@ Result<void> ReadPrims(Tokens& tokens, Layer& layer, bool skinned) noexcept {
                 layer.binding = scope.binding;
             }
 
+            if (scope.containsMesh && layer.surface.binding.IsEmpty()) {
+                layer.surface.binding = scope.material;
+            }
             (void)parents.TryPopBack();
             continue;
         }
 
         if (tokens.Take("rel")) {
-            if (parents.IsEmpty() || !tokens.Take("skel:skeleton") || !tokens.Take("=")) {
+            if (parents.IsEmpty()) {
+                return InvalidUsd();
+            }
+            auto& parent = parents[parents.Size() - 1];
+            bool material = tokens.Take("material:binding");
+            if ((!material && !tokens.Take("skel:skeleton")) || !tokens.Take("=")) {
                 return UnsupportedUsd();
             }
 
-            if (auto read = SkeletonBinding(tokens, parents[parents.Size() - 1].binding); !read) {
+            if (auto read = SkeletonBinding(tokens, material ? parent.material : parent.binding);
+                !read) {
                 return read;
             }
 
@@ -167,10 +221,8 @@ Result<void> ReadPrims(Tokens& tokens, Layer& layer, bool skinned) noexcept {
         auto primName = tokens.token.SliceBytes(1, tokens.token.ByteCount() - 2);
         tokens.Next();
         if (tokens.Take("(")) {
-            tokens.Take("prepend");
-            if (!tokens.Take("apiSchemas") || !tokens.Take("=") || !tokens.Take("[") ||
-                !tokens.Take("\"SkelBindingAPI\"") || !tokens.Take("]") || !tokens.Take(")")) {
-                return UnsupportedUsd();
+            if (auto schema = ReadSurfaceSchemas(tokens); !schema) {
+                return schema;
             }
         }
 
@@ -179,8 +231,36 @@ Result<void> ReadPrims(Tokens& tokens, Layer& layer, bool skinned) noexcept {
         }
 
         if (type == "Scope" || type == "Xform" || type == "SkelRoot") {
-            if (auto added = parents.TryPushBack({primName, {}, false}); !added) {
+            if (auto added = parents.TryPushBack({primName, {}, {}, false}); !added) {
                 return added;
+            }
+        } else if (type == "Material") {
+            auto material = layer.surface.materials.TryEmplaceBack(layer.points.GetAllocator());
+            if (!material) {
+                return Result<void>::Failure(material.Error());
+            }
+            material.Value()->name = primName;
+            auto& path = material.Value()->path;
+            for (const auto& parent : parents) {
+                if (auto slash = path.TryAppend("/"); !slash) {
+                    return slash;
+                }
+
+                if (auto name = path.TryAppend(parent.name); !name) {
+                    return name;
+                }
+            }
+
+            if (auto slash = path.TryAppend("/"); !slash) {
+                return slash;
+            }
+
+            if (auto name = path.TryAppend(primName); !name) {
+                return name;
+            }
+
+            if (auto read = ReadMaterialBody(tokens, *material.Value()); !read) {
+                return read;
             }
         } else if (type == "Skeleton" && skinned && layer.skeletonPath.View().IsEmpty()) {
             for (const Scope& parent : parents) {
@@ -231,7 +311,8 @@ Result<void> AddFaces(const Layer& layer, InterchangeMesh& mesh) noexcept {
     usize offset = 0;
     constexpr uint32 triangleSize = 3;
     constexpr uint32 quadSize = 4;
-    for (uint32 count : layer.counts) {
+    for (usize faceIndex = 0; faceIndex < layer.counts.Size(); ++faceIndex) {
+        const uint32 count = layer.counts[faceIndex];
         if (count != triangleSize && count != quadSize) {
             return UnsupportedUsd();
         }
@@ -247,6 +328,14 @@ Result<void> AddFaces(const Layer& layer, InterchangeMesh& mesh) noexcept {
             }
         }
 
+        uint32 corners[quadSize]{};
+        for (uint32 side = 0; side < count; ++side) {
+            auto corner = mesh.source.AddCorner(face[side]);
+            if (!corner) {
+                return Result<void>::Failure(corner.Error());
+            }
+            corners[side] = corner.Value();
+        }
         // 두 삼각형의 방향이 같은 내부 대각선을 고른다.
         uint32 first = 0;
         if (count == quadSize) {
@@ -268,10 +357,10 @@ Result<void> AddFaces(const Layer& layer, InterchangeMesh& mesh) noexcept {
         }
 
         for (uint32 side = 1; side + 1 < count; ++side) {
-            const uint32 b = face[(first + side) % count];
-            const uint32 c = face[(first + side + 1) % count];
-            if (auto tri =
-                    mesh.Triangle(face[first], reverseWinding ? c : b, reverseWinding ? b : c);
+            const uint32 b = corners[(first + side) % count];
+            const uint32 c = corners[(first + side + 1) % count];
+            if (auto tri = mesh.Triangle(corners[first], reverseWinding ? c : b,
+                                         reverseWinding ? b : c, layer.surface.groups[faceIndex]);
                 !tri) {
                 return tri;
             }
@@ -287,7 +376,7 @@ Result<void> AddFaces(const Layer& layer, InterchangeMesh& mesh) noexcept {
 
 Result<void> ReadUsd(Span<const AssetImportSource> sources, InterchangeMesh& mesh) noexcept {
     using namespace usd_reader;
-    if (sources.Size() != 1) {
+    if (sources.IsEmpty()) {
         return InvalidUsd();
     }
 
@@ -319,6 +408,10 @@ Result<void> ReadUsd(Span<const AssetImportSource> sources, InterchangeMesh& mes
         return UnsupportedUsd();
     }
 
+    if (auto materials = CreateFaceMaterials(layer, sources, mesh); !materials) {
+        return materials;
+    }
+
     for (const Vec3& point : layer.points) {
         const auto bound = layer.geomBind.TransformPoint(Vec3d(point));
         Vec3 p(bound);
@@ -326,11 +419,6 @@ Result<void> ReadUsd(Span<const AssetImportSource> sources, InterchangeMesh& mes
         auto vertex = mesh.source.AddVertex(value * static_cast<float>(layer.centimeters));
         if (!vertex) {
             return Result<void>::Failure(vertex.Error());
-        }
-
-        auto c = mesh.source.AddCorner(vertex.Value());
-        if (!c) {
-            return Result<void>::Failure(c.Error());
         }
     }
 
@@ -340,7 +428,15 @@ Result<void> ReadUsd(Span<const AssetImportSource> sources, InterchangeMesh& mes
         }
     }
 
-    return AddFaces(layer, mesh);
+    if (auto faces = AddFaces(layer, mesh); !faces) {
+        return faces;
+    }
+
+    if (auto normals = SetCornerNormals(layer, mesh); !normals) {
+        return normals;
+    }
+
+    return SetCornerUvs(layer, mesh);
 }
 
 } // namespace rocks::mesh_import

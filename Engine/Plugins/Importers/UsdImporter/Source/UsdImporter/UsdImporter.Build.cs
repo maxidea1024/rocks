@@ -6,5 +6,5 @@ public sealed class UsdImporter : PluginModuleRules
 
     protected override string[] PublicDependencies => ["AssetDatabase"];
 
-    protected override string[] PrivateDependencies => ["MeshTools", "Mesh"];
+    protected override string[] PrivateDependencies => ["MaterialCook", "TextureTools", "MeshTools", "Mesh"];
 }

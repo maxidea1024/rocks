@@ -19,7 +19,6 @@ def Mesh "Panel" {
         "source", {}, {reinterpret_cast<const uint8*>(input), sizeof(input) - 1}};
     SystemAllocator allocator;
     mesh_import::InterchangeMesh mesh(allocator);
-    REQUIRE(mesh.source.AddPolygonGroup());
     REQUIRE(mesh_import::ReadUsd({&file, 1}, mesh));
     REQUIRE(ValidateMeshSource(mesh.source));
     CHECK(mesh.source.Positions()[1] == Vec3(0, 100, 0));
@@ -59,7 +58,6 @@ int[] faceVertexCounts = [3]
     SystemAllocator allocator;
     mesh_import::InterchangeMesh mesh(allocator);
     mesh.skinned = true;
-    REQUIRE(mesh.source.AddPolygonGroup());
     REQUIRE(mesh_import::ReadUsd({&file, 1}, mesh));
 
     REQUIRE(mesh.bones.Size() == 2);
@@ -76,4 +74,37 @@ int[] faceVertexCounts = [3]
     CHECK(weights[0].weight == 16384);
     CHECK(weights[1].boneIndex == 1);
     CHECK(weights[1].weight == 49151);
+}
+
+TEST(UsdGeometry_FaceVaryingIndicesPreserveTheUvSeamAndMaterialGroups) {
+    constexpr char input[] = R"fixture(#usda 1.0
+def Mesh "Panel" {
+    point3f[] points = [(0,0,0),(1,0,0),(1,1,0),(0,1,0)]
+    int[] faceVertexCounts = [3,3]
+    int[] faceVertexIndices = [0,1,2,0,2,3]
+    texCoord2f[] primvars:st = [(0,0),(1,0),(1,1),(0,1),(.25,.75)] (interpolation = "faceVarying")
+    int[] primvars:st:indices = [0,1,2,4,2,3]
+    def GeomSubset "Second" {
+        uniform token familyName = "materialBind"
+        int[] indices = [1]
+        rel material:binding = </Paint>
+    }
+}
+def Material "Paint" {}
+)fixture";
+    AssetImportSource file{
+        "source", {}, {reinterpret_cast<const uint8*>(input), sizeof(input) - 1}};
+    SystemAllocator allocator;
+    mesh_import::InterchangeMesh mesh(allocator);
+    REQUIRE(mesh_import::ReadUsd({&file, 1}, mesh));
+    REQUIRE(ValidateMeshSource(mesh.source));
+
+    auto uv = mesh.source.FindAttribute(MeshElement::Corner, MeshAttributeName::TexCoord);
+    REQUIRE(uv != MeshNoAttribute);
+    REQUIRE(mesh.source.CornerVertices().Size() == 6);
+    CHECK(mesh.source.CornerVertices()[0] == mesh.source.CornerVertices()[3]);
+    CHECK(mesh.source.GetVec2(uv, 0, 0) == Vec2(0, 1));
+    CHECK(mesh.source.GetVec2(uv, 0, 3) == Vec2(.25f, .25f));
+    REQUIRE(mesh.source.PolygonGroups().Size() == 2);
+    CHECK(mesh.source.PolygonGroups()[0] != mesh.source.PolygonGroups()[1]);
 }

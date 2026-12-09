@@ -1,6 +1,6 @@
 #pragma once
 
-#include "UsdMeshReader.h"
+#include "UsdSurface.h"
 
 namespace rocks::mesh_import::usd_reader {
 
@@ -39,7 +39,15 @@ public:
         usize start = at_;
         if (at_ < end) {
             char c = chars[at_++];
-            if (c == '<') {
+            if (c == '@') {
+                while (at_ < end && chars[at_] != '@') {
+                    ++at_;
+                }
+
+                if (at_ < end) {
+                    ++at_;
+                }
+            } else if (c == '<') {
                 while (at_ < end && chars[at_] != '>') {
                     ++at_;
                 }
@@ -120,10 +128,13 @@ inline bool Quoted(StringView token) noexcept {
 
 struct Layer {
     explicit Layer(Allocator& a) noexcept
-        : points(a), counts(a), indices(a), joints(a), localJoints(a), binds(a), rests(a),
-          jointIndices(a), weights(a), skeletonPath(a) {
+        : surface(a), normals(a), points(a), counts(a), indices(a), joints(a), localJoints(a),
+          binds(a), rests(a), jointIndices(a), weights(a), skeletonPath(a) {
     }
 
+    SurfaceLayer surface;
+    Array<Vec3> normals;
+    StringView normalInterpolation = "vertex";
     Array<Vec3> points;
     Array<uint32> counts;
     Array<uint32> indices;

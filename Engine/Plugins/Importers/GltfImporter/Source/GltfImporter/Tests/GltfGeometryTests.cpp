@@ -19,7 +19,6 @@ TEST(GltfGeometry_ConvertsUnitsAxesAndTopology) {
         "source", {}, {reinterpret_cast<const uint8*>(input), sizeof(input) - 1}};
     SystemAllocator allocator;
     mesh_import::InterchangeMesh mesh(allocator);
-    REQUIRE(mesh.source.AddPolygonGroup());
     REQUIRE(mesh_import::ReadGltf({&file, 1}, mesh));
     REQUIRE(ValidateMeshSource(mesh.source));
     CHECK(mesh.source.Positions()[1] == Vec3(0, 100, 0));
@@ -52,21 +51,25 @@ TEST(GltfGeometry_PreservesHierarchyBindAndWeights) {
     "scenes": [{"nodes": [0, 1]}],
     "scene": 0,
     "skins": [{"joints": [2, 1], "inverseBindMatrices": 3}],
-    "buffers": [{"byteLength": 224, "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAQAAAAEAAAABAAAAAACAPwAAAAAAAAAAAAAAAAAAgD4AAEA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8="}]
+    "buffers": [{"byteLength": 224, "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAQAAAAEAAAABAAAAAACAPwAAAAAAAAAAAAAAAAAAgD4AAEA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAABEQgAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8="}]
 })fixture";
     const AssetImportSource file{
         "source", {}, {reinterpret_cast<const uint8*>(input), sizeof(input) - 1}};
     SystemAllocator allocator;
     mesh_import::InterchangeMesh mesh(allocator);
     mesh.skinned = true;
-    REQUIRE(mesh.source.AddPolygonGroup());
     REQUIRE(mesh_import::ReadGltf({&file, 1}, mesh));
 
     REQUIRE(mesh.bones.Size() == 2);
     CHECK(mesh.bones[0].name == "Root");
     CHECK(mesh.bones[1].name == "Child");
     CHECK(mesh.bones[1].parentIndex == 0);
-    CHECK(mesh.bones[1].referencePose.ToMatrix().GetTranslation() == Vec3d(0, 0, 100));
+    // 원본 X축 배율 49의 역수는 엔진 Y축에 남고, 동차 좌표는 정확히 1이어야 한다.
+    CHECK(math::Abs(mesh.bones[1].referencePose.ToMatrix().At(1, 1) - 1.0 / 49.0) < 1.0e-6);
+    const Vec3d translation = mesh.bones[1].referencePose.ToMatrix().GetTranslation();
+    CHECK(translation.x == 0.0);
+    CHECK(translation.y == 0.0);
+    CHECK(math::Abs(translation.z - 100.0) < 1.0e-8);
 
     const auto key = mesh.source.FindAttribute(MeshElement::Vertex, MeshAttributeName::SkinWeights);
     REQUIRE(key != MeshNoAttribute);

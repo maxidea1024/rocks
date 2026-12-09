@@ -1,12 +1,56 @@
 #include <MeshTools/Import/InterchangeMesh.h>
 #include <MeshTools/SkeletalMeshImport.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Animation/AnimationClip.generated.h>
+#include <AnimationTools/AnimationClipImport.h>
+#include <Core/Text/StringBuilder.h>
 
 namespace rocks::mesh_import {
 
-Result<void> InterchangeMesh::Triangle(uint32 a, uint32 b, uint32 c) noexcept {
-    // 정점마다 코너 하나를 같은 번호로 만든다. 인접 삼각형의 변은 한 번만 저장한다.
-    const uint32 vertices[] = {a, b, c};
+Result<uint32> InterchangeMesh::AddSlot(StringView name, ObjectHandle material) noexcept {
+    using Out = Result<uint32>;
+    auto group = source.AddPolygonGroup();
+    if (!group) {
+        return group;
+    }
+
+    auto attribute =
+        source.FindAttribute(MeshElement::PolygonGroup, MeshAttributeName::MaterialSlotName);
+    if (attribute == MeshNoAttribute) {
+        auto added = source.AddAttribute(
+            MeshElement::PolygonGroup, MeshAttributeName::MaterialSlotName, MeshValueType::Name, 1);
+        if (!added) {
+            return Out::Failure(added.Error());
+        }
+        attribute = added.Value();
+    }
+    if (auto set = source.SetNameValue(attribute, 0, group.Value(), name); !set) {
+        return Out::Failure(set.Error());
+    }
+    auto owned = slotNames.TryEmplaceBack(source.GetAllocator());
+    if (!owned) {
+        return Out::Failure(owned.Error());
+    }
+    if (auto copy = owned.Value()->TryAssign(name); !copy) {
+        return Out::Failure(copy.Error());
+    }
+    StaticMeshImportSlot slot;
+    slot.slotName = owned.Value()->View();
+    slot.importedSlotName = slot.slotName;
+    slot.materialOutput = material;
+    if (auto added = slots.TryPushBack(slot); !added) {
+        return Out::Failure(added.Error());
+    }
+    return group;
+}
+
+Result<void> InterchangeMesh::Triangle(uint32 a, uint32 b, uint32 c, uint32 group) noexcept {
+    const auto cornerVertices = source.CornerVertices();
+    if (a >= cornerVertices.Size() || b >= cornerVertices.Size() || c >= cornerVertices.Size()) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+    const uint32 corners[] = {a, b, c};
+    const uint32 vertices[] = {cornerVertices[a], cornerVertices[b], cornerVertices[c]};
     constexpr usize sides = 3;
     for (usize i = 0; i < sides; ++i) {
         uint32 x = vertices[i], y = vertices[(i + 1) % sides];
@@ -33,7 +77,7 @@ Result<void> InterchangeMesh::Triangle(uint32 a, uint32 b, uint32 c) noexcept {
         }
     }
 
-    auto polygon = source.AddPolygon(vertices, 0);
+    auto polygon = source.AddPolygon(corners, group);
     if (!polygon) {
         return Result<void>::Failure(polygon.Error());
     }
@@ -45,21 +89,7 @@ Result<void> InterchangeMesh::Triangle(uint32 a, uint32 b, uint32 c) noexcept {
 Result<void> ImportInterchange(AssetImportContext& context, TypeId type, MeshReader read) noexcept {
     InterchangeMesh mesh(context.Registry().ObjectAllocator());
     mesh.skinned = type == TypeIdOf<SkeletalMesh>();
-    auto group = mesh.source.AddPolygonGroup();
-    if (!group) {
-        return Result<void>::Failure(group.Error());
-    }
-
-    auto slotKey = mesh.source.AddAttribute(
-        MeshElement::PolygonGroup, MeshAttributeName::MaterialSlotName, MeshValueType::Name, 1);
-    if (!slotKey) {
-        return Result<void>::Failure(slotKey.Error());
-    }
-
-    if (auto named = mesh.source.SetNameValue(slotKey.Value(), 0, group.Value(), "Default");
-        !named) {
-        return named;
-    }
+    mesh.context = &context;
 
     auto result = read(context.Sources(), mesh);
     if (!result) {
@@ -83,12 +113,14 @@ Result<void> ImportInterchange(AssetImportContext& context, TypeId type, MeshRea
         mesh.source.FindAttribute(MeshElement::Corner, MeshAttributeName::Normal) ==
             MeshNoAttribute;
 
-    StaticMeshImportSlot slot;
-    slot.slotName = slot.importedSlotName = "Default";
+    lod.build.recomputeTangents =
+        lod.build.recomputeNormals || mesh.missingTangents ||
+        mesh.source.FindAttribute(MeshElement::Corner, MeshAttributeName::Tangent) ==
+            MeshNoAttribute;
 
     StaticMeshImportSpec spec;
     spec.lods = {&lod, 1};
-    spec.slots = {&slot, 1};
+    spec.slots = mesh.slots.View();
 
     auto output = context.Output({}, type);
     if (!output) {
@@ -99,12 +131,64 @@ Result<void> ImportInterchange(AssetImportContext& context, TypeId type, MeshRea
         SkeletalMeshImportLod skinLod;
         skinLod.source = &mesh.source;
         skinLod.build.recomputeNormals = lod.build.recomputeNormals;
+        skinLod.build.recomputeTangents = lod.build.recomputeTangents;
         skinLod.screenSize = 1;
         SkeletalMeshImportSpec skinSpec;
         skinSpec.bones = mesh.bones.View();
         skinSpec.slots = spec.slots;
         skinSpec.lods = {&skinLod, 1};
-        return ImportSkeletalMesh(context, output.Value(), skinSpec);
+        if (auto imported = ImportSkeletalMesh(context, output.Value(), skinSpec); !imported) {
+            return imported;
+        }
+
+        if (!mesh.clips.IsEmpty()) {
+            auto object =
+                context.Registry().Resolve<SkeletalMesh>(context.Access(), output.Value());
+            if (!object) {
+                return Result<void>::Failure(object.Error());
+            }
+            auto value = object.Value().Get();
+            if (!value) {
+                return Result<void>::Failure(value.Error());
+            }
+            const auto skeleton = value.Value()->skeleton.Handle();
+            for (usize i = 0; i < mesh.clips.Size(); ++i) {
+                auto& allocator = mesh.source.GetAllocator();
+                const auto& clip = mesh.clips[i];
+                Array<ClipImportTrack> tracks(allocator);
+                if (clip.tracks.Size() != mesh.bones.Size()) {
+                    return Result<void>::Failure(ErrorCode::CorruptData);
+                }
+                for (usize bone = 0; bone < clip.tracks.Size(); ++bone) {
+                    const auto& track = clip.tracks[bone];
+                    if (auto add =
+                            tracks.TryPushBack({mesh.bones[bone].name, track.translation.View(),
+                                                track.rotation.View(), track.scale.View()});
+                        !add) {
+                        return add;
+                    }
+                }
+                auto key = TryFormat(allocator, "Animation_{}", i);
+                if (!key) {
+                    return Result<void>::Failure(key.Error());
+                }
+                auto animation = context.Output(key.Value().View(), TypeIdOf<AnimationClip>());
+                if (!animation) {
+                    return Result<void>::Failure(animation.Error());
+                }
+                AnimationClipImportSpec animationSpec;
+                animationSpec.skeletonOutput = skeleton;
+                animationSpec.frameRate = clip.rate;
+                animationSpec.targetFrameRate = clip.rate;
+                animationSpec.frameCount = clip.frames;
+                animationSpec.tracks = tracks.View();
+                if (auto imported = ImportAnimationClip(context, animation.Value(), animationSpec);
+                    !imported) {
+                    return imported;
+                }
+            }
+        }
+        return Result<void>::Success();
     }
 
     return ImportStaticMesh(context, output.Value(), spec);

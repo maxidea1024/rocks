@@ -3,27 +3,9 @@
 
 namespace rocks::mesh_import::gltf_reader {
 
-Result<void> ReadRig(const cgltf_data& documentData, InterchangeMesh& mesh,
+Result<void> ReadRig(const cgltf_data& data, const cgltf_skin& skin, InterchangeMesh& mesh,
                      Array<uint32>& remap) noexcept {
-    if (documentData.skins_count != 1) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
-    const auto& skin = documentData.skins[0];
-    bool bound = false;
-    for (usize i = 0; i < documentData.nodes_count; ++i) {
-        if (!documentData.nodes[i].mesh) {
-            continue;
-        }
-
-        if (documentData.nodes[i].skin != &skin) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
-        bound = true;
-    }
-
-    if (!bound || !skin.joints_count || skin.joints_count > MeshMaxBones) {
+    if (!skin.joints_count || skin.joints_count > MeshMaxBones) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -38,17 +20,17 @@ Result<void> ReadRig(const cgltf_data& documentData, InterchangeMesh& mesh,
     auto& allocator = mesh.source.GetAllocator();
     Array<Mat4d> bind(allocator);
     Array<int32> parents(allocator);
-    HashMap<uint64, uint32> jointIndices(allocator);
+    HashMap<usize, uint32> jointIndices(allocator);
     constexpr uint32 pending = MeshNoIndex;
     constexpr double centimetersPerMeter = 100;
     const auto basis = InterchangeBasis(false, centimetersPerMeter);
-    auto inverseBasis = basis.TryInverse();
+    auto inverseBasis = TryInverseBindTransform(basis);
     if (!inverseBasis) {
         return Result<void>::Failure(inverseBasis.Error());
     }
 
     for (usize i = 0; i < skin.joints_count; ++i) {
-        uint64 node = static_cast<uint64>(skin.joints[i] - documentData.nodes);
+        const usize node = static_cast<usize>(skin.joints[i] - data.nodes);
         auto inserted = jointIndices.Insert(node, static_cast<uint32>(i));
         if (!inserted) {
             return Result<void>::Failure(inserted.Error());
@@ -70,7 +52,7 @@ Result<void> ReadRig(const cgltf_data& documentData, InterchangeMesh& mesh,
                 inverseBind.m[k] = values[k];
             }
 
-            auto matrix = inverseBind.TryInverse();
+            auto matrix = TryInverseBindTransform(inverseBind);
             if (!matrix) {
                 return Result<void>::Failure(matrix.Error());
             }
@@ -90,7 +72,7 @@ Result<void> ReadRig(const cgltf_data& documentData, InterchangeMesh& mesh,
     for (usize i = 0; i < skin.joints_count; ++i) {
         int32 parent = NoParentBone;
         for (auto* node = skin.joints[i]->parent; node; node = node->parent) {
-            if (auto* id = jointIndices.Find(static_cast<uint64>(node - documentData.nodes))) {
+            if (auto* id = jointIndices.Find(static_cast<usize>(node - data.nodes))) {
                 parent = static_cast<int32>(*id);
                 break;
             }
@@ -112,7 +94,7 @@ Result<void> ReadRig(const cgltf_data& documentData, InterchangeMesh& mesh,
 
             Mat4d local = bind[i];
             if (parent >= 0) {
-                auto inverse = bind[parent].TryInverse();
+                auto inverse = TryInverseBindTransform(bind[parent]);
                 if (!inverse) {
                     return Result<void>::Failure(inverse.Error());
                 }
@@ -137,6 +119,51 @@ Result<void> ReadRig(const cgltf_data& documentData, InterchangeMesh& mesh,
 
         if (mesh.bones.Size() == before) {
             return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 작은 스킨이 같은 바인드 공간의 본 부분집합이면 하나의 SkeletalMesh에 합칠 수 있다.
+Result<void> RemapSkin(const cgltf_skin& skin, const cgltf_skin& main,
+                       Span<const uint32> mainIndices, Array<uint32>& indices) noexcept {
+    if (&skin == &main) {
+        return indices.TryAppend(mainIndices);
+    }
+
+    auto bind = [](const cgltf_skin& source, usize index, float (&matrix)[16]) {
+        if (source.inverse_bind_matrices) {
+            return source.inverse_bind_matrices->type == cgltf_type_mat4 &&
+                   source.inverse_bind_matrices->count == source.joints_count &&
+                   cgltf_accessor_read_float(source.inverse_bind_matrices, index, matrix, 16);
+        }
+        matrix[0] = matrix[5] = matrix[10] = matrix[15] = 1;
+        return true;
+    };
+    for (usize i = 0; i < skin.joints_count; ++i) {
+        usize found = 0;
+        while (found < main.joints_count && main.joints[found] != skin.joints[i]) {
+            ++found;
+        }
+
+        if (found == main.joints_count) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        float a[16]{}, b[16]{};
+        if (!bind(skin, i, a) || !bind(main, found, b)) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        for (usize k = 0; k < 16; ++k) {
+            if (a[k] != b[k]) {
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+        }
+
+        if (auto added = indices.TryPushBack(mainIndices[found]); !added) {
+            return added;
         }
     }
 

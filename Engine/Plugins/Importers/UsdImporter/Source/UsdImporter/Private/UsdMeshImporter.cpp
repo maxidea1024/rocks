@@ -8,9 +8,11 @@ namespace rocks {
 UsdMeshImporter::UsdMeshImporter(bool skinned) noexcept {
     static constexpr StringView extensions[] = {"usda", "usd"};
     info_.name = "usd_static_mesh";
-    info_.version = 1;
+    info_.version = 2;
     info_.id = {0xafd874c2b17f40aaULL, 0xb30e98630ba67b98ULL};
     info_.extensions = extensions;
+    static constexpr StringView prefixes[] = {"image:"};
+    info_.rolePrefixes = prefixes;
     info_.outputType = TypeIdOf<StaticMesh>();
 
     // 확장자 기본값은 정적 메시이며 스킨 임포터는 이름으로 선택한다.

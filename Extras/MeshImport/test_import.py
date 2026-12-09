@@ -47,6 +47,11 @@ def gltf_source(skinned):
         document["nodes"] = [{"mesh": 0, "skin": 0}, {"name": "Root", "children": [2]},
                              {"name": "Child", "translation": [0, 1, 0]}]
         document["scenes"][0]["nodes"].append(1)
+        times = accessor(struct.pack("<2f", 0, 1 / 60), 5126, 2, "SCALAR")
+        accessors[times].update(min=[0], max=[1 / 60])
+        motion = accessor(struct.pack("<6f", 0, 1, 0, 0, 2, 0), 5126, 2, "VEC3")
+        document["animations"] = [{"samplers": [{"input": times, "output": motion}],
+                                   "channels": [{"sampler": 0, "target": {"node": 2, "path": "translation"}}]}]
         document["skins"] = [{"joints": [2, 1], "inverseBindMatrices": matrices}]
 
     document["buffers"] = [{"byteLength": len(binary)}]
@@ -124,7 +129,14 @@ def verify(commandlet, project):
         if skinned:
             options += ["--importer=" + ("usd" if name.startswith("Usd") else "gltf") + "_skeletal_mesh"]
         asset = "/Game/" + name
+        if name == "GltfSkin":
+            original = document.copy()
+            del original["animations"]
+            source.write_text(json.dumps(original), encoding="utf-8")
         result = run("asset-import", asset, *options)
+        if name == "GltfSkin":
+            source.write_text(json.dumps(document), encoding="utf-8")
+            run("asset-reimport", asset)
         packages = [project / "Content" / (name + ".rasset")]
         if skinned:
             skeleton = asset + "_Skeleton"
@@ -134,6 +146,15 @@ def verify(commandlet, project):
             if "import.owner=" + asset + " " not in owner:
                 raise AssertionError(owner)
             packages.append(project / "Content" / (name + "_Skeleton.rasset"))
+        if name == "GltfSkin":
+            clip = asset + "_Animation_0"
+            data = json.loads(run("asset-info", clip, "--all", "--json"))
+            assert data["skeleton"] == skeleton and data["source"]["frameCount"] == 1
+            assert data["targetFrameRate"]["defaultRate"] == {"numerator": 60, "denominator": 1}
+            tracks = {track["bone"]: track for track in data["source"]["boneTracks"]}
+            assert set(tracks) == {"Root", "Child"}
+            assert tracks["Child"]["translation"]["rawBytes"] == 24
+            packages.append(project / "Content" / (name + "_Animation_0.rasset"))
         identity = run("asset-info", asset, "--import", "--json")
         run("asset-reimport", asset)
         if run("asset-info", asset, "--import", "--json") != identity:
