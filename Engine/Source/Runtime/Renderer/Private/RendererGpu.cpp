@@ -369,6 +369,10 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
     graphics::CommandContext& commands = pass.Commands();
     commands.SetViewport(record.viewport);
     commands.SetScissor(record.scissor);
+    // 스텐실 기준 값은 바뀔 때만 설정한다(장치가 파이프라인 사이에 유지한다 — D3D11은 설정마다
+    // 깊이·스텐실 상태를 다시 묶는다).
+    bool stencilSet = false;
+    uint32 stencilReference = 0;
     for (const DrawBatch& draw : record.draws) {
         if (draw.viewport != nullptr) {
             commands.SetViewport(*draw.viewport);
@@ -376,7 +380,12 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
         }
 
         commands.SetPipeline(draw.pipeline);
-        commands.SetStencilReference(draw.stencilReference);
+        if (!stencilSet || draw.stencilReference != stencilReference) {
+            commands.SetStencilReference(draw.stencilReference);
+            stencilReference = draw.stencilReference;
+            stencilSet = true;
+        }
+
         const MaterialDraw* material = draw.material;
         const SharedConstantSlotMap& slotMap =
             material != nullptr ? material->slotMap : record.slotMap;
@@ -1255,11 +1264,11 @@ Result<void> RendererGpu::PrepareSceneDepth(graphics::Device& device) noexcept {
     for (const graphics::PixelFormat format : RendererSceneDepthFormats) {
         if (graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(format), Needed)) {
             if (format != RendererSceneDepthFormats[0]) {
-                Log::Info(LogRenderer,
-                          "Renderer scene depth uses {Format}: the device cannot render and sample "
-                          "{Preferred}",
-                          graphics::PixelFormatName(format),
-                          graphics::PixelFormatName(RendererSceneDepthFormats[0]));
+                Log::Warning(LogRenderer,
+                             "Renderer scene depth uses {Format} (lower reversed-Z precision): the "
+                             "device cannot render and sample {Preferred}",
+                             graphics::PixelFormatName(format),
+                             graphics::PixelFormatName(RendererSceneDepthFormats[0]));
             }
 
             sceneDepthFormat_ = format;
@@ -1267,11 +1276,15 @@ Result<void> RendererGpu::PrepareSceneDepth(graphics::Device& device) noexcept {
         }
     }
 
-    Log::Error(LogRenderer,
-               "Renderer scene depth needs a depth stencil format the device can render and "
-               "sample ({Preferred} or {Fallback}); scenes are not drawn",
-               graphics::PixelFormatName(RendererSceneDepthFormats[0]),
-               graphics::PixelFormatName(RendererSceneDepthFormats[1]));
+    if (!sceneDepthMissingReported_) {
+        Log::Error(LogRenderer,
+                   "Renderer scene depth needs a depth stencil format the device can render and "
+                   "sample ({Preferred} or {Fallback}); scenes are not drawn",
+                   graphics::PixelFormatName(RendererSceneDepthFormats[0]),
+                   graphics::PixelFormatName(RendererSceneDepthFormats[1]));
+        sceneDepthMissingReported_ = true;
+    }
+
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
@@ -4051,10 +4064,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // 최종 깊이 HZB(22.9.1절 — 다음 프레임 직전 HZB)다. 불투명 깊이가 끝난 자리에서 만든다:
-        // prepass 켬이면 velocity 뒤·base pass 앞(base pass는 깊이를 쓰지 않는다 — Forward+ 화면
-        // AO가 base pass 앞에서 읽는다, 30.4절 RS7c2 UE ProcessBeforeBasePass), 끔이면 base pass
-        // 뒤다. Deferred 화면 AO(RS7c1 — 조명 앞)도 이 HZB를 읽는다. capture face view(sky·반사)는
-        // HZB를 쓰지 않는다(아래에서 먼저 끝난다).
+        // prepass 켬이면 velocity 뒤·base pass 앞(base pass는 깊이 값을 쓰지 않는다 — 스텐실만,
+        // Forward+ 화면 AO가 base pass 앞에서 읽는다, 30.4절 RS7c2 UE ProcessBeforeBasePass),
+        // 끔이면 base pass 뒤다. Deferred 화면 AO(RS7c1 — 조명 앞)도 이 HZB를 읽는다. capture face
+        // view(sky·반사)는 HZB를 쓰지 않는다(아래에서 먼저 끝난다).
         const auto addFinalHzb = [&]() noexcept -> Result<void> {
             if (captureFaceView) {
                 return Result<void>::Success();

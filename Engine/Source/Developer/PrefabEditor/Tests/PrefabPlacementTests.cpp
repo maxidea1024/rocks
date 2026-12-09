@@ -189,8 +189,9 @@ TEST(PrefabPlacement_LevelSaveRoundTrip) {
     }
 }
 
-// 부착 부모가 있는 추적 인스턴스는 배치 기록에 담을 수 없어 저장 실패다. 펼친 노드를 weak로
-// 가리키는 영속 객체도 배치 참조 행(PF5f) 전까지 저장 거부(ExpandedPrefabReference)다.
+// 부착 부모가 있는 추적 인스턴스는 배치 기록에 담을 수 없어 저장 실패다. 영속 SceneComponent의
+// 부착 부모가 펼친 노드면 행으로 담을 수 없어(부착 구조는 편입이 만든다 — Prefab 14.8절) 저장
+// 거부(ExpandedPrefabReference)다.
 TEST(PrefabPlacement_SaveRejectsAttachedInstanceAndExpandedWeakReference) {
     PlacementScene scene("prefab-placement-reject");
     REQUIRE(scene.ready);

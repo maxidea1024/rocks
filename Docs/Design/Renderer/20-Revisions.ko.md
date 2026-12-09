@@ -40,6 +40,8 @@
 - 개정 81(2026-12-07): 28.4절 RS5c distortion 설계 — 특성 버전 3 `usesDistortion`, 소스 define·Refraction 입력, Distortion 타입·그리기 항목, 누적(UE legacy 식, 셰이더 깊이 버림)·적용 pass, CPU 참조·시험. RS5d–RS5e는 28.5절.
 - 개정 82(2026-12-07): 28.4절 RS5c 구현 기록 — 누적 텍스처는 SceneColor 크기, 깊이 Load 좌표·하늘 깊이, 적용 pass의 Copy·Load bilinear, self-test 하한(덮음 256·바뀜 64)과 장치 여섯 통과.
 - 개정 83(2026-12-07): 28.5절 RS5d sky atmosphere 설계 — d1·d2·d3 나눔, desc 변환(UE FAtmosphereSetup), 대기 광원 선택·원반·지면 transmittance, view 상수 slot `SkyAtmosphere`, LUT 넷(RGBA16Float, 크기·표본 수 UE 기본), Load bilinear 표본, 하늘 pass(안개 앞, One·SrcAlpha), 투명 AP, CPU 참조·시험. RS5e는 28.6절, 후속 RS-T13.
+- 개정 132(2026-12-09): RS7d 설계·RS7d0 리뷰 반영(30.5절) — AO decal은 Deferred만, tangent basis 단위 행렬, decal 머티리얼 노드 넷 공급·수명 alpha는 노드로만, pass 순서, reverse culling·jitter clip 역행렬, DBuffer 적용 조건·수신 표지 전달, 정렬 방향, World 수신 flag 연결, 깊이 형식 로그, 기준 값 변경 때만 설정.
+- 개정 131(2026-12-09): RS7d1a decal 데이터(30.5절) — `RenderDecalDesc`·`RenderDecalId`·장면 변경 목록·장면 decal 표, 수명 fade 값 정정(UE spawn 시간 기준 정규화), RS7d1을 a·b로 나눔.
 - 개정 130(2026-12-09): RS7d0 구현 기록(30.5절) — 장면 깊이 `D32FloatS8Uint`(능력 질의, 대체 `D24UnormS8Uint`), base pass 수신 스텐실 bit 7·그리기마다 기준 값, 깊이 Load attachment의 스텐실 Load, 인스턴스 flag `RenderInstanceNoDecals`와 base pass 묶음 나눔, 시험.
 - 개정 129(2026-12-09): RS7c3b 리뷰 반영(30.4절) — 스펙 문구 정정, 이력 export 전 retire 자리 확보, CPU 참조 NaN floor 처리.
 - 개정 128(2026-12-09): RS7d decal 설계(30.5절) — Deferred GBuffer decal·Forward+ DBuffer·Emissive·AO stage, RS7d0 깊이·스텐실 전환(`D32FloatS8Uint`, 수신 bit)부터 RS7d5 capture decal까지 나눔, `RenderDecalDesc`, 머티리얼 계약 MRD12(`decalWrites`·`decalResponse`), 셰이더 타입·식·블렌드 표·DBuffer 자원, 시험. mesh decal·pre-stencil·DBuffer mask는 RS-T 후속.

@@ -184,6 +184,8 @@ void SkinnedMeshComponent::ApplyLeaderChange() noexcept {
                      skinnedAsset_.asset, ErrorCodeName(linked.Error()));
     }
 
+    OnLeaderPoseChanged();
+
     if (!SyncWithLeaderHandle()) {
         RecreateLeaderPhysics();
         return;
@@ -368,6 +370,7 @@ void SkinnedMeshComponent::DetachFromLeader(bool vanished) noexcept {
     MarkSkinningDirty();
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
+    OnLeaderPoseChanged();
 }
 
 void SkinnedMeshComponent::ReleaseLeaderLinks() noexcept {

@@ -241,14 +241,13 @@ enum class AssetDiagnosticCode : uint16 {
     UnresolvedEntityReference,
     // 레벨 저장 검증(Docs/Design/LevelPackage/06-World.ko.md 6.4절 — World LevelDiagnosticCode의
     // 같은 이름 값, 오류): 다른 Level·World 밖 객체를 Object 참조로 가리킨다(LD6), LevelScript 둘
-    // 이상·levelScript가 이 Level의 Actor가 아님(LD5), 배치 참조 행 무결성(Prefab D22),
-    // 비EditorOnly 객체의 부착 부모·root·강한 참조가 EditorOnly 클래스 객체다(쿠킹에서 사라진다),
-    // 펼친 프리팹 소속 객체를 weak로 가리킨다(배치 참조 행 PF5f 전 — Docs/Design/Prefab 14.7절).
-    // 편집기 저장과 쿠킹이 낸다(쿠킹 본문 로드 위반은 CorruptPackage).
+    // 이상·levelScript가 이 Level의 Actor가 아님(LD5), 비EditorOnly 객체의 부착 부모·root·강한
+    // 참조가 EditorOnly 클래스 객체다(쿠킹에서 사라진다), 펼친 프리팹 소속 객체를 행으로 담을 수
+    // 없는 자리(Map·Set 항목 안)의 weak로 가리킨다(Docs/Design/Prefab 14.8절). 편집기 저장과 쿠킹이
+    // 낸다(쿠킹 본문 로드 위반은 CorruptPackage).
     CrossLevelReference,
     DuplicateLevelScript,
     LevelScriptNotInLevel,
-    PlacementReferenceRowInvalid,
     EditorOnlyAttachment,
     EditorOnlyRoot,
     EditorOnlyStrongReference,

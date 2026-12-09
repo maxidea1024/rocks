@@ -372,12 +372,14 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, synced.Error(), asset);
     }
 
-    // 2. 레벨 저장 검증(6.4절 — 쿠킹이 막힐 것을 저장 때 먼저 알린다).
+    // 2. 레벨 저장 검증(6.4절 — 쿠킹이 막힐 것을 저장 때 먼저 알린다). 펼친 노드 참조 행도 함께
+    // 만든다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절 — Level에 남은 행은 쓰지 않는다).
+    Array<LevelExpandedReference> expandedReferences(allocator);
     {
         Array<LevelDiagnostic> found(allocator);
         auto checked =
             ValidateLevelForSave(world.Objects(), world.Objects().Types(), world.Access(), level,
-                                 LevelCheckPoint::EditorSave, found);
+                                 LevelCheckPoint::EditorSave, found, &expandedReferences);
         if (!checked) {
             if (checked.Error() != ErrorCode::InvalidArgument || found.IsEmpty()) {
                 Log::Error(LogLevelEditing, "Level {Level} save check failed: {Error}", asset.value,
@@ -399,8 +401,9 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
 
     // 3·4. 본문(Editor 구성).
     LevelBodyEncodeResult& encoded = out.encoded;
-    if (auto made = EncodeLevelBody(allocator, world.Objects(), world.Objects().Types(),
-                                    world.Access(), level, LevelSaveConfig::Editor, encoded);
+    if (auto made =
+            EncodeLevelBody(allocator, world.Objects(), world.Objects().Types(), world.Access(),
+                            level, LevelSaveConfig::Editor, encoded, {}, &expandedReferences);
         !made) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, made.Error(), asset);
     }

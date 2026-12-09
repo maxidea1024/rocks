@@ -1235,6 +1235,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Level::expandedReferences_",
+      "id": "4d774580bb2b4169b6700b7f8d8265a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Level::name_",
       "id": "fe7c50c7abfe4d1d9bd6cd4c02ed009f",
       "aliases": [],
@@ -1251,6 +1258,55 @@
       "kind": "field",
       "name": "rocks::Level::spawnedActors_",
       "id": "a088800ad6394f528089a362d47d88de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelExpandedReference::editorOnly",
+      "id": "c2d038c78756488a9330d273afe10c46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelExpandedReference::path",
+      "id": "735c47eb87b74a0b92de724bcb09d9f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelExpandedReference::referrer",
+      "id": "c62353d9b89949ebba657465148c240d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelExpandedReference::target",
+      "id": "41b3e66c027346aca78cfe8867261dc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelExpandedReferenceStep::field",
+      "id": "2d1cc317112d483dbedc81f012f948e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelExpandedReferenceStep::index",
+      "id": "4823053e24b94f94b4747481a85e2a69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelExpandedReferenceStep::indexed",
+      "id": "86e3679b6e5f4fcdb071de798bc88b7b",
       "aliases": [],
       "retired": false
     },
@@ -4422,6 +4478,20 @@
       "kind": "type",
       "name": "rocks::Level",
       "id": "89bc060c498a4459862422d6f0867062",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelExpandedReference",
+      "id": "b1a4cf2a18984e1fbc23b5b9820c3f09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelExpandedReferenceStep",
+      "id": "08857891135845f3ab5e013319fdcce9",
       "aliases": [],
       "retired": false
     },

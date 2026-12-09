@@ -1181,6 +1181,24 @@ public:
     // 오류: 배치 hook 안 Busy, 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패.
     Result<uint32> SpawnLevelPlacements(ObjectHandle level) noexcept;
 
+    // level의 펼친 노드 참조 행(Level expandedReferences — Docs/Design/Prefab/11-Pf5Placement.ko.md
+    // 14.8절)으로 weak 값을 되살리고 행을 비운다(레벨 편입·배치 펼치기 뒤 — LevelAssets
+    // AdoptLevelBody가 부른다). 행마다 Resolve(대상, level)이 객체를 찾으면 referrer의 경로 자리에
+    // PathRestoreWeakReference로 쓴다(ReadOnly 허용·setter·변경 통지 없음 — 로드 fixup). 대상이
+    // 없으면 (배치 override로 지운 노드·원형에서 사라진 노드·펼치지 못한 배치) 그 자리를 null로
+    // 두고 고아로 센다: 로그 PrefabPlacementReferenceOrphaned — 편집 Warning, cooked면 Error(쿠킹이
+    // 일관성을 보장해야 한다). referrer가 null이거나 경로가 잘못됐거나 쓰기가 실패하면(스키마가
+    // 바뀐 경로 등) Error 로그 뒤 고아로 센다. 고아는 이 함수의 오류가 아니다.
+    //
+    // 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패 OutOfMemory. 오류면
+    // 행은 Level에 그대로 남는다(그때까지 되살린 자리는 쓴 채다).
+    //
+    // 사용 예:
+    //   auto applied = world.ApplyLevelExpandedReferences(level, cookedLoad);
+    //   if (applied) { orphaned = applied.Value().orphaned; }
+    Result<LevelExpandedReferenceResult> ApplyLevelExpandedReferences(ObjectHandle level,
+                                                                      bool cooked) noexcept;
+
     // level의 배치 기록을 다시 만든다(레벨 저장 직전 — LevelAssetsEditor SaveLevel·SaveLevelCopy가
     // 부른다). sync가 묶인 타입은 hook이 낸 새 원소로, 나머지 타입(sync 없음·hook 없음·빈 원소)은
     // 앞 원소 그대로 두고 타입 TypeId 순(같은 타입 안은 hook 순서·앞 순서)으로 이어

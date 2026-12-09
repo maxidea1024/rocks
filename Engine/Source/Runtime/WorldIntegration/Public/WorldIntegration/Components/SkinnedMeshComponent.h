@@ -583,6 +583,11 @@ protected:
         return boneVisibilityVersion_;
     }
 
+    // leader pose를 걸거나 뗀 뒤 부른다(뗀 때는 자기 참조 pose로 돌아간 뒤). 파생이 자기 pose
+    // 상태를 다시 잡는다(PoseableMeshComponent local — UE AllocateTransformData). 기본은 무동작.
+    virtual void OnLeaderPoseChanged() noexcept {
+    }
+
     // 로드 사본이 바뀐 뒤(넣기·지우기) 메시 교체 초기화 끝에 부른다. 파생이 메시에 묶은 값을 다시
     // 만든다(SkeletalMeshComponent 단일 클립 binding — 38.10절). 기본은 무동작.
     virtual void OnSkinnedMeshChanged() noexcept {
