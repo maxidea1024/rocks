@@ -30,7 +30,7 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) no
     }
 
     auto panel = SharedPtr<OutlinerView>::TryMake(context.allocator, context.allocator,
-                                                  *context.levels, context.shaper);
+                                                  *context.levels, context.shaper, context.assets);
     if (!panel) {
         return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
     }

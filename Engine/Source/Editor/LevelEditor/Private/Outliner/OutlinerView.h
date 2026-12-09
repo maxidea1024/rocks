@@ -28,6 +28,7 @@ struct Platform;
 namespace rocks::editor {
 
 class EditDocument;
+class EditorAssetSession;
 class EditorLevelSession;
 class OutlinerRow;
 class OutlinerRowSource;
@@ -57,8 +58,9 @@ class OutlinerView final : public ui::Element,
     ROCKS_UI_ELEMENT(OutlinerView, ui::Element)
 
 public:
+    // assets는 STD70 self-test가 레벨을 만들 때만 쓴다(없어도 된다 — 그때 그 검사가 실패한다).
     OutlinerView(Allocator& allocator, EditorLevelSession& session,
-                 SharedPtr<ui::TextShaper> shaper) noexcept;
+                 SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets = nullptr) noexcept;
     ~OutlinerView() noexcept override;
 
     // 부품을 만들고 세션·문서를 구독한 뒤 첫 모델을 만든다. 오류: 할당 실패, 빈 shaper
@@ -167,8 +169,12 @@ private:
     bool CanStep(bool undo) const noexcept;
     void Step(bool undo) noexcept;
 
+    // STD70 레벨 흐름 self-test다(self-test 프로젝트에서만 — OutlinerViewSelfTest.cpp).
+    bool CheckLevelFlow() noexcept;
+
     Allocator& allocator_;
     EditorLevelSession& session_;
+    EditorAssetSession* assets_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     OutlinerModel model_;
     SharedPtr<OutlinerRowSource> source_;
