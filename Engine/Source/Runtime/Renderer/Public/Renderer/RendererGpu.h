@@ -219,6 +219,9 @@ struct RendererGpuDesc {
     // ShouldForceFullDepthPass — 정적 결정). 끄면 Forward+ view의 BeforeBasePass decal을 그리지
     // 않는다(Warning 한 번). Deferred(GBuffer decal)와 Emissive decal은 이 값과 무관하다.
     bool dbufferDecals = true;
+    // Forward+ 주 view의 MSAA 표본 수다(render.msaa_count — MsaaCountSetting(), 1·2·4, 31.2절 결정
+    // RS8-1). 장치가 낮출 수 있다(SelectMsaaSampleCount).
+    uint32 msaaSampleCount = 1;
 };
 
 // 판정 문맥의 텍스처 크기 hook이다(MaterialTextureExtent — 머티리얼 상수 TextureSize 입력). handle

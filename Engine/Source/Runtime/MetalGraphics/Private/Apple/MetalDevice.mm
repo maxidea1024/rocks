@@ -304,6 +304,7 @@ void MetalDevice::QueryCaps() noexcept {
     features.depthClamp = true;
     features.depthBiasClamp = true;
     features.alphaToCoverage = true;
+    features.sampleRateShading = true;
     features.independentBlend = true;
     features.vertexViewportLayerOutput = true;
     features.atomic64 = false;

@@ -710,6 +710,8 @@ Result<void> VulkanDevice::CreateLogicalDevice() noexcept {
     features.multiViewport = supported.multiViewport;
     features.depthBiasClamp = supported.depthBiasClamp;
     features.independentBlend = supported.independentBlend;
+    // 표본 빈도 PS(SV_SampleIndex — MSAA 표본별 pass, Renderer 31.2절)다.
+    features.sampleRateShading = supported.sampleRateShading;
     features.multiDrawIndirect = supported.multiDrawIndirect;
     features.drawIndirectFirstInstance = supported.drawIndirectFirstInstance;
     features.imageCubeArray = supported.imageCubeArray;

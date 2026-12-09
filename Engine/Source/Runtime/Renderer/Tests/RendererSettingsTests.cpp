@@ -82,4 +82,40 @@ TEST(RendererSettings_DBufferDecalsDefaultOnAndCanBeTurnedOff) {
     CHECK(!render::DBufferDecalsSetting());
 }
 
+// MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
+TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::MsaaCountSetting() == 1);
+        CHECK(render::RendererGpuDesc{}.msaaSampleCount == 1);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(
+            context.AddAssignment(config::ConfigLayer::Session, "test", "render.msaa_count", "4"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::MsaaCountSetting() == 4);
+    }
+
+    const char* const rejected[] = {"3", "0", "8"};
+    for (const char* value : rejected) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.msaa_count",
+                                     value));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::MsaaCountSetting() == 1);
+    }
+}
+
 } // namespace renderer_settings_tests_file

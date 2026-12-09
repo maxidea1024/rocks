@@ -144,6 +144,10 @@ struct DeviceFeatures {
     bool depthBiasClamp = false;
     // alpha-to-coverage를 쓸 수 있다(D3D·Vulkan·OpenGL ES 3.2 모두 core라 늘 참).
     bool alphaToCoverage = false;
+    // 표본 빈도 PS(HLSL SV_SampleIndex — SPIR-V SampleRateShading)를 쓸 수 있다(Renderer 31.2절
+    // RS8 — MSAA 하늘·안개·굴절의 표본별 PS). D3D12·D3D11(SM 4.1+)·OpenGL ES 3.2(core
+    // gl_SampleID)·Metal은 늘 참, Vulkan은 sampleRateShading 기능을 지원해 켰을 때다.
+    bool sampleRateShading = false;
     // 색 타깃마다 다른 블렌드·쓰기 mask를 쓸 수 있다(D3D 늘 참, Vulkan independentBlend, OpenGL ES
     // 3.2 core). 거짓이면 모든 타깃의 ColorTargetBlend가 같아야 한다.
     bool independentBlend = false;

@@ -2,6 +2,7 @@
 
 #include <Config/CVar.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/MsaaResolve.h>
 #include <Shared/GpuSceneLayout.h>
 
 namespace rocks::render {
@@ -26,6 +27,17 @@ constinit cvar::BootCVar<int32> DBufferDecalsVar =
               "write base color, normal or roughness can be applied in the base pass. 0 leaves "
               "those decals out of Forward+ views (UE r.DBuffer).")
         .Range(0, 1);
+
+constinit cvar::BootCVar<int32> MsaaCountVar =
+    cvar::Boot("render.msaa_count", 1)
+        .Help("MSAA samples of Forward+ main views: 1, 2 or 4. The device can lower it; Deferred "
+              "and capture views use 1 sample.")
+        .Range(1, static_cast<int32>(RendererMaxMsaaSampleCount))
+        .Validate([](const int32& value) noexcept -> StringView {
+            return IsRendererMsaaSampleCount(static_cast<uint32>(value))
+                       ? StringView()
+                       : StringView("MSAA sample count must be 1, 2 or 4");
+        });
 
 constinit cvar::BootCVar<int32> RenderPathVar =
     cvar::Boot("render.path", static_cast<int32>(RenderPath::ForwardPlus))
@@ -79,7 +91,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
 
     return context.Register(
         renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
-        renderer_settings_detail::RenderPathVar, renderer_settings_detail::ScreenPercentageVar,
+        renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
+        renderer_settings_detail::ScreenPercentageVar,
         renderer_settings_detail::TemporalUpsamplingVar,
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
@@ -104,6 +117,10 @@ bool DepthPrepassSetting() noexcept {
 
 bool DBufferDecalsSetting() noexcept {
     return renderer_settings_detail::DBufferDecalsVar.Get() != 0;
+}
+
+uint32 MsaaCountSetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::MsaaCountVar.Get());
 }
 
 RenderPath RenderPathSetting() noexcept {
