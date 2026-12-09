@@ -35,3 +35,4 @@
 - [5.29 에셋 공용 — AssetRuntime·CurveAtlas·LevelAssets·MeshSource](5.29-AssetRuntimeSmall.ko.md)
 - [5.30 Texture — 텍스처 에셋·색 설정·임포트 옵션](5.30-Texture.ko.md)
 - [5.31 Mesh — StaticMesh·빌드·축소·Nanite·머티리얼 슬롯](5.31-MeshStatic.ko.md)
+- [5.32 Mesh — SkeletalMesh·스킨 축소·스킨 가중치 프로필](5.32-MeshSkeletal.ko.md)

@@ -63,10 +63,11 @@ public:
 
     // ---- 에디터 데이터(UE WITH_EDITORONLY_DATA) ----
 #if ROCKS_WITH_EDITOR_DATA
-    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedOrder)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedSize)
     Array<StaticMeshSourceLod> sourceLods;
     // 섹션 정보 표다((lod, section) 엄격 증가 — UE SectionInfoMap).
-    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "Sections", FixedSize)
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "Sections", FixedSize,
+                   ElementTitle = "LOD {lod} Section {section}")
     Array<MeshSectionInfoEntry> sectionInfo;
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings",
                    DisplayName = "Auto Compute LOD Distances")
@@ -86,7 +87,7 @@ public:
 #endif
 
     // ---- 저장(쿠킹에도 남음) ----
-    ROCKS_PROPERTY(Edit, Category = "Material Slots")
+    ROCKS_PROPERTY(Edit, Category = "Material Slots", ElementTitle = "slotName")
     StructRefArray<MeshMaterialSlot> materialSlots;
     ROCKS_PROPERTY() Array<MeshSocket> sockets;
     ROCKS_PROPERTY() SimpleCollision simpleCollision;

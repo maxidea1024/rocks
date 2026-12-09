@@ -19,7 +19,8 @@ struct MeshSectionInfo {
     ROCKS_PROPERTY(Edit, Category = "Section") int32 materialIndex = 0;
     ROCKS_PROPERTY(Edit, Category = "Section") bool enableCollision = true;
     ROCKS_PROPERTY(Edit, Category = "Section") bool castShadow = true;
-    ROCKS_PROPERTY(Edit, Category = "Section") bool visibleInRayTracing = true;
+    ROCKS_PROPERTY(Edit, Category = "Section", DisplayName = "Visible In Ray Tracing")
+    bool visibleInRayTracing = true;
     ROCKS_PROPERTY(Edit, Category = "Section") bool affectDistanceFieldLighting = true;
     ROCKS_PROPERTY(Edit, Category = "Section") bool forceOpaque = false;
 };

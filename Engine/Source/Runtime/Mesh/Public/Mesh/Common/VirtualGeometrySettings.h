@@ -80,7 +80,7 @@ struct VirtualGeometrySettings {
     ROCKS_PROPERTY(Edit, Category = "Nanite Settings", DisplayName = "Keep Triangle Percent",
                    Min = 0, Max = 1, EnableIf = "enabled")
     float keepPercentTriangles = 1.0f;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled")
+    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", Min = 0, EnableIf = "enabled")
     float trimRelativeError = 0.0f;
     ROCKS_PROPERTY(Edit, Category = "Nanite Settings", DisplayName = "Generate Fallback Mesh",
                    EnableIf = "enabled")
@@ -91,7 +91,7 @@ struct VirtualGeometrySettings {
                    Min = 0, Max = 1, EnableIf = "enabled",
                    ShowIf = "fallbackTarget == VirtualGeometryFallbackTarget::PercentTriangles")
     float fallbackPercentTriangles = 1.0f;
-    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled",
+    ROCKS_PROPERTY(Edit, Category = "Nanite Settings", Min = 0, EnableIf = "enabled",
                    ShowIf = "fallbackTarget == VirtualGeometryFallbackTarget::RelativeError")
     float fallbackRelativeError = 1.0f;
     ROCKS_PROPERTY(Edit, Category = "Nanite Settings", EnableIf = "enabled")

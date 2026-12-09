@@ -48,10 +48,13 @@ struct MeshBuildSettings {
     ROCKS_PROPERTY(Edit, Category = "Build Settings") bool useFullPrecisionUVs = false;
     // 보존: lightmap UV 생성(라이트맵 단계, 계획 14.10절).
     ROCKS_PROPERTY(Edit, Category = "Build Settings") bool generateLightmapUVs = true;
-    ROCKS_PROPERTY(Edit, Category = "Build Settings") int32 minLightmapResolution = 64;
-    ROCKS_PROPERTY(Edit, Category = "Build Settings", DisplayName = "Source Lightmap Index")
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 1, Max = 2048)
+    int32 minLightmapResolution = 64;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", DisplayName = "Source Lightmap Index",
+                   Min = 0, Max = 7)
     int32 srcLightmapIndex = 0;
-    ROCKS_PROPERTY(Edit, Category = "Build Settings", DisplayName = "Destination Lightmap Index")
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", DisplayName = "Destination Lightmap Index",
+                   Min = 0, Max = 7)
     int32 dstLightmapIndex = 1;
     // 구현: 위치·tangent·법선에 곱하는 축별 크기(5.2절 8단계 — 음수 성분도 winding을 뒤집지
     // 않는다). 성분은 float로 바꿔 쓰며 0이 아닌 유한값이고 역수도 유한해야 한다.
@@ -60,8 +63,10 @@ struct MeshBuildSettings {
     ROCKS_PROPERTY(Edit, Category = "Build Settings",
                    DisplayName = "Two-Sided Distance Field Generation")
     bool generateDistanceFieldAsIfTwoSided = false;
-    ROCKS_PROPERTY(Edit, Category = "Build Settings") float distanceFieldResolutionScale = 1.0f;
-    ROCKS_PROPERTY(Edit, Category = "Build Settings") int32 maxLumenMeshCards = 12;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 0, Max = 100)
+    float distanceFieldResolutionScale = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 0, Max = 32)
+    int32 maxLumenMeshCards = 12;
     // 보존: 면 번호 재매핑(물리 단계).
     ROCKS_PROPERTY() bool supportFaceRemap = false;
 };
