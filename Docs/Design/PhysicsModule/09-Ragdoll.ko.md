@@ -150,7 +150,7 @@ class PhysicsAsset final : public Asset {
 - 형상 변환은 StaticMesh가 쓰는 `ReadCollisionElements`(`StaticMeshComponent.cpp`)를 공용 함수로 꺼내 같이 쓴다(중복 금지). convex는 점에서 hull을 만든다. 쿠킹 hull 너겟은 9.8절이다.
 - 같은 에셋을 읽은 컴포넌트는 사본 하나를 나눠 쓴다.
 - **구현(PH9b2)**:
-  - 공용 변환은 `ReadSimpleCollisionElements(collision, cookedConvexes, package, category, source, out, deferredConvexes)`다(WorldIntegration Private `Physics/SimpleCollisionElements.h`). 쿠킹 convex 형상은 호출자가 읽어 convex마다 넘긴다(정적 메시만 — physics asset은 비운다). 정적 메시의 `ReadCollisionElements`는 쿠킹 형식·수 검사와 쿠킹 형상 읽기만 남기고 이 함수를 부른다.
+  - 공용 변환은 `ReadSimpleCollisionElements(collision, cookedConvexes, package, category, source, out, deferredConvexes)`다(WorldIntegration Private `Physics/SimpleCollisionElements.h`). 쿠킹 convex 형상은 호출자가 읽어 convex마다 넘긴다(정적 메시만 — physics asset은 비운다). 정적 메시의 `ReadCollisionElements`는 쿠킹 형식·수 검사와 쿠킹 형상 읽기만 남기고 이 함수를 부른다. 그래서 쿠킹 형상을 모든 원소 변환보다 먼저 읽는다. convex 점 bulk와 뒤 convex의 쿠킹 bulk가 함께 손상되면 남는 Warning·오류가 쿠킹 쪽이 된다(하나만 손상되면 전과 같다).
   - `ReadPhysicsAssetShared(registry, access, object, out)`(`WorldIntegration/Physics/PhysicsAssetShared.h`)가 outermost Package를 찾아 `ValidatePhysicsAsset`을 부르고 값을 옮긴다. 위반이면 `CorruptData`와 Warning(issue·번호)이다. `BodySettings`·프로필·constraint·쌍은 리플렉션 깊은 복사(`detail::TryCopyValue`)다.
   - body 물리 재질을 쓸 수 없으면(범위 밖 값) 그 body만 기본 재질이고 Warning(`PhysMaterialUnresolved`)이다(정적 메시 물리 재질과 같다). 읽기는 성공한다.
   - 사본은 이름 → 번호 표 둘(`bodyIndices`·`constraintIndices`)을 갖고, 충돌 쌍은 정렬된 표를 이분 탐색한다.

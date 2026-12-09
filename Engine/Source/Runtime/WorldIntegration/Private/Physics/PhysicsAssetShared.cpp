@@ -105,6 +105,13 @@ bool PhysicsAssetShared::IsCollisionEnabled(int32 first, int32 second) const noe
 
 Result<void> ReadPhysicsAssetShared(ObjectRegistry& registry, const ObjectAccessContext& access,
                                     ObjectHandle object, PhysicsAssetShared& out) noexcept {
+    // 번호 표가 0부터 매기므로 빈 사본에만 쓴다(계약 위반을 조용히 넘기지 않는다).
+    if (!out.bodies.IsEmpty() || !out.constraints.IsEmpty() ||
+        !out.collisionDisabledPairs.IsEmpty() || !out.bodyIndices.IsEmpty() ||
+        !out.constraintIndices.IsEmpty() || !out.asset.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto borrowed = registry.Resolve<PhysicsAsset>(access, object);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
