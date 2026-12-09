@@ -1592,6 +1592,7 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     out.pixelSet = &pixelSet;
     out.pixelEntry = pixelEntry;
     out.attributeMask = stages[0]->attributeMask;
+    out.pixelRenderTargetMask = stages[1]->renderTargetMask;
     out.slotMap = slotMap.Value();
     out.resourceMap = Move(map.Value());
     out.ready = true;
@@ -1768,7 +1769,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     }
 
     if (!decal && !translucent && (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
-        if (const char* reason = openBase(GBufferVertexType, GBufferPixelType, entry->gbuffer)) {
+        // GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없다(32.3절 RS9a1 — 결정 RN4:
+        // Forward+ view에서만 그리고 Deferred view는 기록 때 Error와 함께 뺀다).
+        if (!GBufferPassFitsFormat(found->traits, project_->Library().Facts())) {
+            entry->gbufferUnsupported = true;
+        } else if (const char* reason =
+                       openBase(GBufferVertexType, GBufferPixelType, entry->gbuffer)) {
             return fail(reason);
         }
     }
@@ -2601,10 +2607,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // location으로 정점 배치를 만들고(없는 색·UV는 공용 기본 stream), 머티리얼 텍스처를 import해
     // 자리마다 묶는다. 그리지 못하는 묶음은 건너뛴다(머티리얼 실패는 PrepareMaterial이, 배치
     // 실패는 메시마다 한 번 로그한다).
-    // gbuffer면 base pass를 GBuffer 셰이더·색 타깃 넷으로 그린다(25.4절 RS2b).
+    // gbuffer면 base pass를 GBuffer 셰이더·색 타깃 넷으로 그린다(25.4절 RS2b). gbufferD면 다섯째
+    // 타깃 GBuffer D가 붙는다(32.3절 RS9a1 — D를 쓰는 PS만 그 타깃 쓰기 mask가 켜진다).
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
-            bool gbuffer = false) noexcept -> Result<Span<const DrawBatch>> {
+            bool gbuffer = false, bool gbufferD = false) noexcept -> Result<Span<const DrawBatch>> {
         auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
         if (!draws) {
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
@@ -2622,6 +2629,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 (pass == MeshPass::Translucent && !material->hasTranslucent) ||
                 (pass == MeshPass::Distortion && !material->hasDistortion)) {
                 continue;
+            }
+
+            // GBuffer D 그리기 거부(32.3절 RS9a1 — 조용히 대체하지 않는다, 원인마다 revision마다
+            // Error 한 번).
+            bool writesGBufferD = false;
+            if (pass == MeshPass::BasePass && gbuffer) {
+                const uint8 failure =
+                    GBufferDrawFailure(*material, gbufferD, device.Caps().features);
+                writesGBufferD = WritesGBufferD(material->gbuffer);
+                if (failure != 0) {
+                    ReportGBufferDrawFailure(*material, failure);
+                    continue;
+                }
             }
 
             const MaterialPassShaders& shaders =
@@ -2708,12 +2728,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             request.state.layout.streams =
                 Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
             if (pass == MeshPass::BasePass) {
-                request.state.colorTargetCount = gbuffer ? 4 : 1;
+                request.state.colorTargetCount = !gbuffer ? 1 : gbufferD ? 5 : 4;
                 request.state.colorFormats[0] = RendererSceneColorFormat;
                 if (gbuffer) {
                     request.state.colorFormats[1] = RendererGBufferAFormat;
                     request.state.colorFormats[2] = RendererGBufferBFormat;
                     request.state.colorFormats[3] = RendererGBufferCFormat;
+                }
+
+                // D가 붙은 pass에서 D를 쓰지 않는 PS는 D 쓰기 mask 0이다(PS 출력이 없는 타깃 — 지운
+                // 0이 남는다, 키가 D 있음·mask를 함께 갖는다).
+                if (gbufferD) {
+                    request.state.colorFormats[RendererGBufferDTarget] = RendererGBufferDFormat;
+                    request.state.blend[RendererGBufferDTarget].writeMask =
+                        writesGBufferD ? graphics::ColorWriteMask::All
+                                       : graphics::ColorWriteMask::None;
                 }
 
                 // prepass 켬: 깊이 쓰기 없이 GreaterEqual, early pass에서 마스크한 머티리얼만
@@ -3141,6 +3170,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // DBuffer decal이 없는 Forward+ view의 DBuffer 기본 셋(30.5절 RS7d3 — 처음 쓰는 view가
     // 만든다)이다.
     GraphTexture dbufferDefaults[3] = {};
+    // GBuffer D가 없는 Deferred view의 조명 pass 입력(1×1 0 — 32.3절 RS9a1, 처음 쓰는 view가
+    // 만든다)이다.
+    GraphTexture gbufferDEmpty{};
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -4048,8 +4080,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Deferred면 GBuffer base pass다(25.4절 — 색 타깃 SceneColor·A·B·C를 모두 0으로 지운다).
         const auto addBasePass = [&]() noexcept -> Result<void> {
             GraphPassAccesses baseAccesses(graph);
+            // GBuffer D는 이 view의 GBuffer PS 가운데 D를 쓰는 것이 있을 때만 붙인다(32.3절 RS9a1).
+            const bool gbufferD = deferred && ViewNeedsGBufferD(device, view.baseBatches.View());
             auto baseDraws = recordMaterialDraws(MeshPass::BasePass, view.baseBatches.View(),
-                                                 baseAccesses, deferred);
+                                                 baseAccesses, deferred, gbufferD);
             if (!baseDraws) {
                 return Result<void>::Failure(baseDraws.Error());
             }
@@ -4083,10 +4117,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseAccesses.ColorTarget(colorTarget);
             if (deferred) {
                 const graphics::PixelFormat formats[] = {
-                    RendererGBufferAFormat, RendererGBufferBFormat, RendererGBufferCFormat};
-                const char* names[] = {"GBufferA", "GBufferB", "GBufferC"};
-                GraphTexture* outputsOf[] = {&output.gbufferA, &output.gbufferB, &output.gbufferC};
-                for (usize index = 0; index < 3; ++index) {
+                    RendererGBufferAFormat, RendererGBufferBFormat, RendererGBufferCFormat,
+                    RendererGBufferDFormat};
+                const char* names[] = {"GBufferA", "GBufferB", "GBufferC", "GBufferD"};
+                GraphTexture* outputsOf[] = {&output.gbufferA, &output.gbufferB, &output.gbufferC,
+                                             &output.gbufferD};
+                const usize gbufferTargets = gbufferD ? 4 : 3;
+                for (usize index = 0; index < gbufferTargets; ++index) {
                     graphics::TextureDesc gbufferDesc = colorDesc;
                     gbufferDesc.format = formats[index];
                     auto texture = graph.CreateTexture(gbufferDesc, names[index]);
@@ -4402,6 +4439,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.gbufferA = output.gbufferA;
             lighting.gbufferB = output.gbufferB;
             lighting.gbufferC = output.gbufferC;
+            // D가 없는 view는 1×1 0 텍스처다(셰이더는 D 모델 픽셀만 읽는다 — 32.3절 RS9a1).
+            if (output.gbufferD.IsNull() && gbufferDEmpty.IsNull()) {
+                auto empty = CreateGBufferDEmptyTexture(graph);
+                if (!empty) {
+                    return Result<void>::Failure(empty.Error());
+                }
+
+                gbufferDEmpty = empty.Value();
+            }
+
+            lighting.gbufferD = output.gbufferD.IsNull() ? gbufferDEmpty : output.gbufferD;
             lighting.lightData = lightGridOutput.lightDataView;
             lighting.lightGrid = lightGridOutput.gridView;
             lighting.shadowAtlas = sampledAtlas;

@@ -186,4 +186,67 @@ TEST(GBufferEncoding_NormalBitLayout) {
     CHECK(DecodeGBuffer(texels).perObjectData == 1.0f);
 }
 
+// GBuffer D(32.3절 RS9a1 — UE SetGBufferForShadingModel 배치): Subsurface·TwoSidedFoliage rgb =
+// √색·a = opacity, ClearCoat (coat, coat roughness, 0, 0), Cloth rgb = √fuzz·a = cloth, 나머지
+// 모델은 0이고 해독도 D를 읽지 않는다. 해독 색은 byte 제곱이라 √ 공간 반 단계 안이다.
+TEST(GBufferEncoding_CustomData) {
+    for (uint32 model = 0; model < MaxShadingModelCount; ++model) {
+        const bool expected = model == static_cast<uint32>(ShadingModel::Subsurface) ||
+                              model == static_cast<uint32>(ShadingModel::ClearCoat) ||
+                              model == static_cast<uint32>(ShadingModel::TwoSidedFoliage) ||
+                              model == static_cast<uint32>(ShadingModel::Cloth);
+        CHECK(render::ShadingModelUsesGBufferD(model) == expected);
+    }
+
+    CHECK(!render::ShadingModelUsesGBufferD(MaxShadingModelCount));
+
+    GBufferSurface subsurface = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    subsurface.shadingModel = static_cast<uint32>(ShadingModel::Subsurface);
+    subsurface.subsurfaceColor = Vec3(0.25f, 1.0f, 0.0f);
+    subsurface.opacity = 0.5f;
+    GBufferTexels texels = EncodeGBuffer(subsurface);
+    CHECK(texels.d[0] == 128 && texels.d[1] == 255 && texels.d[2] == 0 && texels.d[3] == 128);
+    GBufferSurface decoded = DecodeGBuffer(texels);
+    CHECK(math::Abs(math::Sqrt(decoded.subsurfaceColor.x) - 0.5f) <= ByteHalfStep);
+    CHECK(decoded.subsurfaceColor.y == 1.0f && decoded.subsurfaceColor.z == 0.0f);
+    CHECK(math::Abs(decoded.opacity - 0.5f) <= ByteHalfStep);
+
+    subsurface.shadingModel = static_cast<uint32>(ShadingModel::TwoSidedFoliage);
+    subsurface.subsurfaceColor = Vec3(2.0f, -1.0f, 0.36f);
+    texels = EncodeGBuffer(subsurface);
+    CHECK(texels.d[0] == 255 && texels.d[1] == 0 && texels.d[2] == 153);
+
+    GBufferSurface coat = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    coat.shadingModel = static_cast<uint32>(ShadingModel::ClearCoat);
+    coat.customData0 = 1.0f;
+    coat.customData1 = 0.2f;
+    coat.subsurfaceColor = Vec3(1.0f, 1.0f, 1.0f);
+    texels = EncodeGBuffer(coat);
+    CHECK(texels.d[0] == 255 && texels.d[1] == 51 && texels.d[2] == 0 && texels.d[3] == 0);
+    decoded = DecodeGBuffer(texels);
+    CHECK(decoded.customData0 == 1.0f && math::Abs(decoded.customData1 - 0.2f) <= ByteHalfStep);
+    CHECK(decoded.subsurfaceColor.x == 0.0f && decoded.opacity == 0.0f);
+
+    GBufferSurface cloth = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    cloth.shadingModel = static_cast<uint32>(ShadingModel::Cloth);
+    cloth.subsurfaceColor = Vec3(1.0f, 0.0f, 1.0f);
+    cloth.customData0 = 0.75f;
+    cloth.opacity = 1.0f;
+    texels = EncodeGBuffer(cloth);
+    CHECK(texels.d[0] == 255 && texels.d[1] == 0 && texels.d[3] == 191);
+    decoded = DecodeGBuffer(texels);
+    CHECK(math::Abs(decoded.customData0 - 0.75f) <= ByteHalfStep && decoded.opacity == 0.0f);
+
+    // D를 쓰지 않는 모델은 0이고 D byte가 있어도 해독이 읽지 않는다(UE HasCustomGBufferData).
+    GBufferSurface lit = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    lit.subsurfaceColor = Vec3(1.0f, 1.0f, 1.0f);
+    lit.opacity = 1.0f;
+    texels = EncodeGBuffer(lit);
+    CHECK(texels.d[0] == 0 && texels.d[3] == 0);
+    texels.d[0] = 255;
+    texels.d[3] = 255;
+    decoded = DecodeGBuffer(texels);
+    CHECK(decoded.subsurfaceColor.x == 0.0f && decoded.opacity == 0.0f);
+}
+
 } // namespace gbuffer_encoding_tests_file

@@ -57,6 +57,12 @@ constinit CVar<int32> TemporalUpsamplingVar =
               "the render size and spatially upscale after tone mapping (0).")
         .Range(0, 1);
 
+constinit CVar<float> SubsurfaceTransmittanceDistanceVar =
+    cvar::Var("render.subsurface.transmittance_distance", DefaultSubsurfaceTransmittanceDistance)
+        .Help("Distance in meters at which the Subsurface shading model's subsurface color is the "
+              "light transmittance (UE r.SSS.SubSurfaceColorAsTansmittanceAtDistance).")
+        .Range(MinSubsurfaceTransmittanceDistance, MaxSubsurfaceTransmittanceDistance);
+
 constinit cvar::BootCVar<int32> LightGridPixelSizeVar =
     cvar::Boot("render.light_grid.pixel_size", static_cast<int32>(LightGridDefaultPixelSize))
         .Help("Forward+ light grid cell size in pixels.")
@@ -94,6 +100,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
         renderer_settings_detail::ScreenPercentageVar,
         renderer_settings_detail::TemporalUpsamplingVar,
+        renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
         renderer_settings_detail::LightGridMaxLightsPerCellVar,
@@ -133,6 +140,10 @@ bool TemporalUpsamplingSetting() noexcept {
 
 float ScreenPercentageSetting() noexcept {
     return renderer_settings_detail::ScreenPercentageVar.Get();
+}
+
+float SubsurfaceTransmittanceDistanceSetting() noexcept {
+    return renderer_settings_detail::SubsurfaceTransmittanceDistanceVar.Get();
 }
 
 uint32 GpuSceneMaxInstancesSetting() noexcept {

@@ -275,11 +275,38 @@ inline constexpr uint32 HzbFormatCount = 2;
 // VertexInputUsage "StaticMesh")과 같아 이름 해시가 곧 정점 입력 id다.
 ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
 
+// shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
+// 배치)다.
+constexpr uint32 ShadingModelBit(ShadingModel model) noexcept {
+    return 1u << static_cast<uint32>(model);
+}
+
+// GBuffer D(custom data)를 쓰는 shading model 집합이다(32.3절 RS9a1 — 셰이더 공용 정의
+// Shared/ShadingModelDefinitions.h SHADINGMODEL_CUSTOM_DATA_MASK와 같다, Renderer가 static_assert로
+// 대조).
+inline constexpr uint32 GBufferCustomDataShadingModels =
+    ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::ClearCoat) |
+    ShadingModelBit(ShadingModel::TwoSidedFoliage) | ShadingModelBit(ShadingModel::Cloth);
+// SSS 투과 그림자를 받는 shading model 집합이다(SHADINGMODEL_SUBSURFACE_SHADOW_MASK와 같다).
+inline constexpr uint32 SubsurfaceShadowShadingModels =
+    ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::TwoSidedFoliage);
+// GBuffer D를 쓰는 GBuffer base pass의 색 타깃 수(SceneColor·A·B·C·D — MRT 5)다.
+inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
+
 // 렌더러가 지원하는 shading model 집합 비트(1u << ShadingModel)다. RS0은 Unlit만이고 RS1이
-// DefaultLit을 더한다(21.4절).
-inline constexpr uint32 RendererSupportedShadingModels =
-    (1u << static_cast<uint32>(ShadingModel::Unlit)) |
-    (1u << static_cast<uint32>(ShadingModel::DefaultLit));
+// DefaultLit을, RS9a1(32.3절)이 GBuffer D 모델 넷(Subsurface·ClearCoat·TwoSidedFoliage·Cloth)을
+// 더한다(21.4절).
+inline constexpr uint32 RendererSupportedShadingModels = ShadingModelBit(ShadingModel::Unlit) |
+                                                         ShadingModelBit(ShadingModel::DefaultLit) |
+                                                         GBufferCustomDataShadingModels;
+
+// GBuffer base pass 타입(GBufferVertex·GBufferPixel)을 이 형식에서 컴파일하는가의 형식
+// 조건이다(32.3절 RS9a1 — 결정 RN4): 머티리얼이 GBuffer D 모델을 가지면 형식의 색 타깃 상한이 5
+// 이상이어야 한다. 아니면 (GLES MRT 4) 그 머티리얼은 Forward+ view에서만 그린다 — 런타임 Deferred
+// view는 Error와 함께 뺀다.
+ROCKS_RENDERERSHADERS_API bool
+GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
+                      const shader::ShaderFormatFacts& format) noexcept;
 
 // 머티리얼 단위 지원 판정이다(21.4절): Surface는 Opaque·Masked·투명 블렌드이고 shading model이 0이
 // 아니며 RendererSupportedShadingModels의 부분집합, DeferredDecal은 블렌드·shading model과 무관

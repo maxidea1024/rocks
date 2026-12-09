@@ -65,6 +65,8 @@ struct RenderView {
     float preExposure = 1.0f;
     RenderPath renderPath = RenderPath::ForwardPlus;
     PostSettings post;
+    // Subsurface 투과 기준 거리(m — ViewDesc 값을 [0.05, 1]로 자른 것, 32.3절 RS9a1)다.
+    float subsurfaceTransmittanceDistance = DefaultSubsurfaceTransmittanceDistance;
     // TAA(29.9절 RS6d): TAA view인가, MainUpsampling인가, jitter(render 픽셀 — x 오른쪽·y 아래),
     // 표본 번호와 수열 길이다. TAA가 아니면 거짓·(0, 0)·0·1이다.
     bool temporalAA = false;

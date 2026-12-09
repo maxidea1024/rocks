@@ -69,6 +69,8 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
     ForwardApplyDBuffer(inputs, surface);
+    // shading model별 범위 규칙(UE SetGBufferForShadingModel — DBuffer 적용 뒤, GBuffer pass와 같은 값)이다.
+    surface = ApplyShadingModelSurfaceRules(surface);
     // alpha는 0이다(UE 불투명 base pass alpha는 SSS 분리용 확산 세기 — SSS 모델이 생길 때 채운다).
     const float3 direct = ForwardDirectLighting(inputs, surface);
     // sky light(30.2절 RS7a2)다. 화면 AO는 불투명·마스크만 곱한다(30.4절 RS7c2 — UE MATERIALBLENDING_SOLID·MASKED).

@@ -127,6 +127,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     parameters->gbufferA.texture = inputs.gbufferA;
     parameters->gbufferB.texture = inputs.gbufferB;
     parameters->gbufferC.texture = inputs.gbufferC;
+    parameters->gbufferD.texture = inputs.gbufferD;
     parameters->screenAmbientOcclusion.texture = inputs.screenAmbientOcclusion;
     parameters->forwardLight.lightData.view = inputs.lightData;
     parameters->forwardLight.lightGrid.view = inputs.lightGrid;
@@ -151,6 +152,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.gbufferA, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.gbufferB, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.gbufferC, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.gbufferD, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.screenAmbientOcclusion, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightGrid, graphics::ResourceAccess::SrvGraphics)
@@ -195,6 +197,26 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             DrawFullscreenTriangle(commands);
         });
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+Result<GraphTexture> CreateGBufferDEmptyTexture(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = RendererGBufferDFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "GBufferDEmpty");
+    if (!texture) {
+        return texture;
+    }
+
+    const uint8 zero[4] = {0, 0, 0, 0};
+    if (auto uploaded = graph.UploadTexture(texture.Value(), 0, Span<const uint8>(zero, 4));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
 }
 
 } // namespace rocks::render

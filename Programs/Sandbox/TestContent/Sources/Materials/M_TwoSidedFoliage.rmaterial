@@ -1,0 +1,147 @@
+// Renderer RS9a1 self-test material (Docs/Design/Renderer 32.3): TwoSidedFoliage, opaque, one-sided, base color (0.2, 0.6, 0.1), roughness 0.6, subsurface color (0.5, 0.8, 0.2), opacity 0.6.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-09a3-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-09a3-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-09a3-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-09a3-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "TwoSidedFoliage"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09a3-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.2,
+                  "g": 0.6,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09a3-0001-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09a3-0001-000000000005",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.5,
+                  "g": 0.8,
+                  "b": 0.2,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09a3-0001-000000000006",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-09a3-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a3-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09a3-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a3-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09a3-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a3-0001-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09a3-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a3-0001-000000000002",
+              "SubSurfaceColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09a3-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a3-0001-000000000002",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

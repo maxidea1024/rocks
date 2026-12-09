@@ -82,6 +82,28 @@ TEST(RendererSettings_DBufferDecalsDefaultOnAndCanBeTurnedOff) {
     CHECK(!render::DBufferDecalsSetting());
 }
 
+// Subsurface 투과 기준 거리는 기본 0.15 m이고 [0.05, 1] 밖 값은 받지 않는다(32.3절 RS9a1).
+TEST(RendererSettings_SubsurfaceTransmittanceDistanceDefaultAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::SubsurfaceTransmittanceDistanceSetting() ==
+              render::DefaultSubsurfaceTransmittanceDistance);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.subsurface.transmittance_distance", "0.5"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::SubsurfaceTransmittanceDistanceSetting() == 0.5f);
+}
+
 // MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
 TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
     {

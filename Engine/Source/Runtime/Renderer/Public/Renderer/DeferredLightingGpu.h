@@ -41,6 +41,8 @@ struct DeferredLightingInputs {
     GraphTexture gbufferA;
     GraphTexture gbufferB;
     GraphTexture gbufferC;
+    // GBuffer D(32.3절 RS9a1 — D가 없는 view는 CreateGBufferDEmptyTexture의 1×1 0)다.
+    GraphTexture gbufferD;
     // 화면 AO(30.4절 RS7c1 — 장면 크기 R, 꺼지면 1×1 흰 텍스처)다.
     GraphTexture screenAmbientOcclusion;
     GraphBufferView lightData;
@@ -74,5 +76,9 @@ ROCKS_RENDERER_API Result<void>
 AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                         const DeferredLightingShaders& opened,
                         const DeferredLightingInputs& inputs) noexcept;
+
+// GBuffer D가 없는 view의 조명 pass 입력인 1×1 RGBA8Unorm 0 텍스처를 그래프에 만든다(32.3절 RS9a1 —
+// 그래프 수명, 여러 view가 같이 쓴다). 실패: 그래프 텍스처 생성·업로드 오류.
+ROCKS_RENDERER_API Result<GraphTexture> CreateGBufferDEmptyTexture(RenderGraph& graph) noexcept;
 
 } // namespace rocks::render

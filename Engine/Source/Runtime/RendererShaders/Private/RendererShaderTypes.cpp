@@ -122,6 +122,20 @@ bool OpaquePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
     return !TranslucentPassNeeded(traits);
 }
 
+// GBuffer base pass 타입의 거르기다: 불투명 pass 조건에 더해 GBuffer D 모델 머티리얼은 MRT 5가 되는
+// 형식만 (32.3절 RS9a1 — GLES MRT 4는 Forward+ view에서만, 결정 RN4).
+bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
+                              shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                              const shader::ShaderFormatFacts& format) noexcept {
+    if (!MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                      format)) {
+        return false;
+    }
+
+    material::MaterialShaderTraitsFixed traits;
+    return ReadTraits(traitsBytes, traits) && GBufferPassFitsFormat(traits, format);
+}
+
 // 엔진 타입의 거르기: 정점 입력 StaticMesh만.
 bool StaticMeshOnly(shader::VertexInputTypeId vertexInputType, uint32,
                     const shader::ShaderFormatFacts&) noexcept {
@@ -170,14 +184,14 @@ constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeMaterialPass(
 constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeMaterialPass(
     ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel", shader::ShaderStagePixel,
     &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
-// GBuffer 거르기는 ForwardOpaque와 같다(지원 머티리얼 전부 — 모든 shading model이 두 경로를 가진다,
-// 14.2절).
-constexpr shader::ShaderTypeDesc GBufferVertexDesc = MakeMaterialPass(
-    GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
-    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathDeferred);
-constexpr shader::ShaderTypeDesc GBufferPixelDesc = MakeMaterialPass(
-    GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
-    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathDeferred);
+// GBuffer 거르기는 ForwardOpaque에 형식 조건을 더한 것이다(지원 머티리얼 — 모든 shading model이 두
+// 경로를 가진다, 14.2절. 다만 GBuffer D 모델은 MRT 5가 되는 형식만 — 32.3절 RS9a1).
+constexpr shader::ShaderTypeDesc GBufferVertexDesc =
+    MakeMaterialPass(GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
+                     &GBufferPassShouldCompile, shader::ShaderRenderPathDeferred);
+constexpr shader::ShaderTypeDesc GBufferPixelDesc =
+    MakeMaterialPass(GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
+                     &GBufferPassShouldCompile, shader::ShaderRenderPathDeferred);
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
@@ -823,6 +837,12 @@ bool DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noe
     return TranslucentPassNeeded(traits) && traits.usesDistortion;
 }
 
+bool GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
+                           const shader::ShaderFormatFacts& format) noexcept {
+    return (traits.shadingModels & GBufferCustomDataShadingModels) == 0 ||
+           format.limits.renderTargets >= GBufferPassTargetsWithCustomData;
+}
+
 bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return !TranslucentPassNeeded(traits) &&
            (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
@@ -870,10 +890,13 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
 
     const bool all = traits.engineDefaultMaterial;
     const bool translucent = TranslucentPassNeeded(traits);
+    // GBuffer pass는 거르기와 같은 형식 조건이다(GBuffer D 모델 + MRT 4 형식은 GBuffer pass가 없다
+    // — Deferred view가 그 그리기를 Error와 함께 뺀다, 32.3절 RS9a1 결정 RN4).
+    const bool gbuffer = !translucent && GBufferPassFitsFormat(traits, facts);
     const bool complete =
         present(ForwardOpaqueVertexDesc, !translucent) &&
-        present(ForwardOpaquePixelDesc, !translucent) && present(GBufferVertexDesc, !translucent) &&
-        present(GBufferPixelDesc, !translucent) && present(TranslucentVertexDesc, translucent) &&
+        present(ForwardOpaquePixelDesc, !translucent) && present(GBufferVertexDesc, gbuffer) &&
+        present(GBufferPixelDesc, gbuffer) && present(TranslucentVertexDesc, translucent) &&
         present(TranslucentPixelDesc, translucent) &&
         present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&
         present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&

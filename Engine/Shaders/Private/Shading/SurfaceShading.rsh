@@ -3,9 +3,9 @@
 // SLD3, MS MD1). 식: DiffuseColor = baseColor·(1 − metallic), F0 = lerp(0.08·specular, baseColor,
 // metallic)(Karis 2013 — specular 0.5 → 4%), F90 = 1(Schlick).
 //
-// shading model 분기: SL0에서 동작하는 모델은 Unlit·DefaultLit뿐이다. 다른 번호는 #error가 아니라
-// DefaultLit 값으로 채우고 supported = false로 알린다(진단 — 호출자가 디버그 색으로 표시할 수 있다).
-// MATERIAL_SINGLE_SHADING_MODEL 퍼뮤테이션 분기는 머티리얼 pass(SL2·SL3)가 정의를 넣을 때 쓴다.
+// shading model 분기: 렌더러가 평가하는 모델은 Unlit·DefaultLit과 GBuffer D 모델 넷(Subsurface·ClearCoat·
+// TwoSidedFoliage·Cloth — Docs/Design/Renderer 32.3절 RS9a1)이다. 다른 번호는 #error가 아니라 DefaultLit
+// 값으로 채우고 supported = false로 알린다(진단 — 호출자가 디버그 색으로 표시할 수 있다).
 #pragma once
 
 #include "/Engine/Private/Shading/MicrofacetTerms.rsh"
@@ -13,6 +13,9 @@
 
 // 비금속 F0 배율(specular 1 → 8%)이다.
 static const float DielectricSpecularScale = 0.08;
+// ClearCoat 바닥층 roughness 상한(UE — 여러 층의 SphereSinAlpha 역함수를 위해 254/255로 자른다,
+// ShadingModelsMaterial.ush ClearCoat 갈래)이다.
+static const float ClearCoatMaxBottomRoughness = 254.0 / 255.0;
 
 struct ShadingParameters {
     float3 diffuseColor;
@@ -22,12 +25,46 @@ struct ShadingParameters {
     float roughness;
     float alpha;
     uint shadingModel;
-    // 이 모델을 SL0 골격이 평가할 수 있는가(아니면 DefaultLit 값이다).
+    // 이 모델을 렌더러가 평가할 수 있는가(아니면 DefaultLit 값이다).
     bool supported;
+    // shading model별 값(UE GBuffer.BaseColor·Metallic·CustomData의 몫 — 32.3절): base color·metallic은
+    // ClearCoat 투과율, subsurfaceColor는 Subsurface·TwoSidedFoliage 색·Cloth fuzz 색, opacity는
+    // Subsurface·TwoSidedFoliage opacity, customData0·1은 ClearCoat·ClearCoatRoughness·Cloth다. specular는
+    // ClearCoat 간접광 remap(UE GBuffer.Specular)이 읽는다.
+    float3 baseColor;
+    float metallic;
+    float specular;
+    float3 subsurfaceColor;
+    float opacity;
+    float customData0;
+    float customData1;
 };
 
 bool IsShadingModelSupported(uint shadingModel) {
-    return shadingModel == ShadingModelUnlit || shadingModel == ShadingModelDefaultLit;
+    return shadingModel == ShadingModelUnlit || shadingModel == ShadingModelDefaultLit ||
+           shadingModel == ShadingModelSubsurface || shadingModel == ShadingModelClearCoat ||
+           shadingModel == ShadingModelTwoSidedFoliage || shadingModel == ShadingModelCloth;
+}
+
+// GBuffer에 담기는 값의 범위로 표면을 맞춘다(UE SetGBufferForShadingModel의 saturate·자름 — 두 경로가 같은 값을
+// 쓰도록 GBuffer base pass와 Forward+가 모두 부른다, 32.3절): ClearCoat는 customData0·1을 [0, 1]로, 바닥층
+// roughness를 254/255 아래로, Cloth는 customData0을 [0, 1]로, D를 쓰는 모델은 subsurfaceColor·opacity를
+// [0, 1]로 자른다.
+SurfaceAttributes ApplyShadingModelSurfaceRules(SurfaceAttributes surface) {
+    if (surface.shadingModel == ShadingModelClearCoat) {
+        surface.customData0 = saturate(surface.customData0);
+        surface.customData1 = saturate(surface.customData1);
+        surface.roughness = clamp(surface.roughness, 0.0, ClearCoatMaxBottomRoughness);
+    } else if (surface.shadingModel == ShadingModelCloth) {
+        surface.customData0 = saturate(surface.customData0);
+    }
+
+    if (ShadingModelUsesCustomData(surface.shadingModel)) {
+        surface.subsurfaceColor = saturate(surface.subsurfaceColor);
+        surface.opacity = saturate(surface.opacity);
+    }
+
+    return surface;
 }
 
 ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
@@ -41,6 +78,13 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.alpha = RoughnessToAlpha(surface.roughness);
     shading.shadingModel = surface.shadingModel;
     shading.supported = IsShadingModelSupported(surface.shadingModel);
+    shading.baseColor = surface.baseColor;
+    shading.metallic = metallic;
+    shading.specular = saturate(surface.specular);
+    shading.subsurfaceColor = surface.subsurfaceColor;
+    shading.opacity = surface.opacity;
+    shading.customData0 = surface.customData0;
+    shading.customData1 = surface.customData1;
     if (surface.shadingModel == ShadingModelUnlit) {
         // Unlit은 조명을 받지 않는다(emissive만).
         shading.diffuseColor = float3(0.0, 0.0, 0.0);

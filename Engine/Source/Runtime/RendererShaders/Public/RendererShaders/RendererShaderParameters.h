@@ -102,8 +102,10 @@ struct alignas(16) ViewConstants {
     // 머티리얼 텍스처 mip bias와 미분 배율이다(UE MaterialTextureMipBias 0·DerivativeMultiply 1).
     float materialTextureMipBias = 0.0f;
     float materialTextureDerivativeMultiply = 1.0f;
-    // 16 byte 칸 하나에 float과 uint를 섞지 않도록 채운다(셰이더 시스템 7.2절 5항).
-    float reserved0 = 0.0f;
+    // Subsurface 모델의 subsurface 색을 투과율로 보는 거리(m — Renderer 32.3절 RS9a1, UE
+    // SubSurfaceColorAsTransmittanceAtDistanceInMeters, CVar
+    // render.subsurface.transmittance_distance)다.
+    float subsurfaceTransmittanceDistance = 0.15f;
     // 프레임 번호(UE StateFrameIndex)와 mod 8, 후처리 볼륨 사용자 플래그 비트(UE
     // PostVolumeUserFlags)다.
     uint32 stateFrameIndex = 0;
@@ -380,6 +382,8 @@ struct alignas(16) DeferredLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+    // GBuffer D(RGBA8Unorm — Renderer 32.3절 RS9a1, D를 쓰는 그리기가 없는 view는 1×1 0 텍스처)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
     // 화면 AO(R — Renderer 30.4절 RS7c1, 꺼지면 1×1 흰 텍스처)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     ForwardLightResources forwardLight;

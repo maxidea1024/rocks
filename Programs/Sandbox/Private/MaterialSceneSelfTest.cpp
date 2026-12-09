@@ -5,6 +5,7 @@
 #include "MaterialSceneCoverage.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneMsaa.h"
+#include "MaterialSceneShadingModels.h"
 
 #include "CookedSelfTestShaders.h"
 #include "SandboxGame.h"
@@ -57,6 +58,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/ShadowSetup.h>
+#include <RendererShaders/RendererShaderTypes.h>
 #include <Task/WorkerScheduler.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -114,6 +116,11 @@ enum class TestMaterial : uint8 {
     DecalOcclusion,
     // masked coverage(RS8c1 31.10절 — Unlit, alpha to coverage, mask = U, 장면 F만 쓴다).
     MaskedCoverage,
+    // GBuffer D 모델 넷(RS9a1 32.3절 — 불투명 단면, 장면 G만 쓴다).
+    ClearCoat,
+    Subsurface,
+    TwoSidedFoliage,
+    Cloth,
     Count
 };
 
@@ -138,7 +145,11 @@ constexpr const char* MaterialPaths[TestMaterialCount] = {"/Game/Materials/M_Unl
                                                           "/Game/Materials/M_DecalNormalRoughness",
                                                           "/Game/Materials/M_DecalEmissive",
                                                           "/Game/Materials/M_DecalOcclusion",
-                                                          "/Game/Materials/M_MaskedCoverage"};
+                                                          "/Game/Materials/M_MaskedCoverage",
+                                                          "/Game/Materials/M_ClearCoat",
+                                                          "/Game/Materials/M_Subsurface",
+                                                          "/Game/Materials/M_TwoSidedFoliage",
+                                                          "/Game/Materials/M_Cloth"};
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[TestMaterialCount][3] = {
@@ -147,7 +158,8 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
     {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {1.0f, 0.5f, 0.25f}};
+    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -940,8 +952,12 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)} {
-        static_assert(TestMaterialCount == 21, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 25, "LoadedContent initializes one array per material");
     }
 
     const Material* materials[TestMaterialCount] = {};
@@ -3244,6 +3260,722 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// ---------------------------------------------------------------------------------------------
+// 장면 G(32.3절 RS9a1 — shading model)
+// ---------------------------------------------------------------------------------------------
+
+// 장면 G 큐브다(카메라 +X를 본다): GBuffer D 모델 넷은 400 cm 앞 2 × 2, DefaultLit은 그 뒤
+// 가운데다. 기울여 면 셋이 보이고 스치는 각 면이 생긴다. 순서는 ShadingModelCube* 번호다.
+constexpr double ShadingModelCubeScale = 0.8;
+const SceneInstance ShadingModelCubes[ShadingModelCubeCount] = {
+    {Shape::Cube, TestMaterial::ClearCoat,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(25.0, 35.0, 15.0), Vec3d(400.0, -110.0, 70.0))},
+    {Shape::Cube, TestMaterial::Subsurface,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(-20.0, -30.0, 10.0), Vec3d(400.0, 110.0, 70.0))},
+    {Shape::Cube, TestMaterial::TwoSidedFoliage,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(15.0, -40.0, -20.0), Vec3d(400.0, -110.0, -70.0))},
+    {Shape::Cube, TestMaterial::Cloth,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(-25.0, 25.0, -10.0), Vec3d(400.0, 110.0, -70.0))},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(20.0, 45.0, 0.0), Vec3d(650.0, 0.0, 0.0))}};
+// DefaultLit만 보는 Deferred view(32.3절 (d))의 카메라 y와 그 앞 큐브다(장면 G 큐브는 그 view 밖).
+constexpr double ShadingModelLoneViewY = 5000.0;
+const SceneInstance ShadingModelLoneCube{
+    Shape::Cube, TestMaterial::LitConstant,
+    Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+          Rotator<double>(20.0, 45.0, 0.0), Vec3d(400.0, ShadingModelLoneViewY, 0.0))};
+constexpr uint32 ShadingModelInstanceCount = ShadingModelCubeCount + 1;
+
+// 장면 G 광원이다: directional은 큐브 뒤 위에서 와(광원 쪽 (1, 0.35, 0.45)) 카메라가 보는 면이 뒷면
+// 투과를 받고, 역제곱 point는 카메라 쪽 위에서 정면을 비춘다. shadows면 둘 다 그림자를 만든다.
+render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows) noexcept {
+    render::RenderLightDesc desc;
+    desc.castShadows = shadows;
+    if (index == ShadingModelLightDirectional) {
+        desc.kind = render::RenderLightKind::Directional;
+        desc.direction = Vec3d(1.0, 0.35, 0.45).TryNormalize().Value();
+        desc.tangent =
+            (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
+                .TryNormalize()
+                .Value();
+        desc.color = Vec3d(2.0, 1.9, 1.7);
+    } else {
+        desc.position = Vec3d(CameraX + 40.0, -80.0, 140.0);
+        desc.attenuationRadius = 2000.0;
+        desc.sourceRadius = 3.0f;
+        desc.color = Vec3d(180000.0, 170000.0, 160000.0);
+    }
+
+    return desc;
+}
+
+// 장면 G view 순서다: Forward+, 같은 카메라 Deferred, DefaultLit만 보는 Deferred.
+constexpr uint32 ShadingModelForwardView = 0;
+constexpr uint32 ShadingModelDeferredView = 1;
+constexpr uint32 ShadingModelLoneView = 2;
+constexpr uint32 ShadingModelViewCount = 3;
+// 장면 G 프레임이다: 더함 → 직접광(그림자 없음) → 그림자 켬 → 그림자 프레임 → 광원 빼고 sky light
+// → 간접광 프레임.
+constexpr uint64 ShadingModelDirectFrame = FirstFrame + 1;
+constexpr uint64 ShadingModelShadowFrame = FirstFrame + 2;
+constexpr uint64 ShadingModelShadowedFrame = FirstFrame + 3;
+constexpr uint64 ShadingModelSkyFrame = FirstFrame + 4;
+constexpr uint64 ShadingModelIndirectFrame = FirstFrame + 5;
+
+// 픽셀 중심 광선의 CPU 기하다(32.3절 — 큐브 × 8 + local 면 번호, world 위치·법선, 카메라 쪽,
+// 뒷면이면 directional 쪽으로 큐브를 지나는 거리). instances는 큐브(id 순)다.
+void ReferenceShadingModelPixels(const render::RenderView& view,
+                                 Span<const SceneInstance> instances, const Vec3d& towardLight,
+                                 Array<ShadingModelPixel>& out) noexcept {
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    Mat4d inverses[ShadingModelCubeCount];
+    for (usize index = 0; index < instances.Size(); ++index) {
+        inverses[index] = (instances[index].localToWorld * toCameraRelative).TryInverse().Value();
+    }
+
+    for (int32 y = 0; y < view.bufferSize.y; ++y) {
+        for (int32 x = 0; x < view.bufferSize.x; ++x) {
+            ShadingModelPixel& pixel = out[static_cast<usize>(y) * view.bufferSize.x + x];
+            pixel = ShadingModelPixel{};
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
+            double bestT = 1e300;
+            Vec3d bestLocal;
+            for (usize index = 0; index < instances.Size(); ++index) {
+                double u = 0.0;
+                double v = 0.0;
+                Vec3d localNormal;
+                if (IntersectMesh(instances[index].shape, inverses[index].TransformPoint(origin),
+                                  inverses[index].TransformVector(direction), false, frontSign,
+                                  bestT, u, v, &localNormal)) {
+                    pixel.id = static_cast<uint32>(index) * 8;
+                    bestLocal = localNormal.TryNormalize().Value();
+                    pixel.normal = instances[index]
+                                       .localToWorld.TransformVector(localNormal)
+                                       .TryNormalize()
+                                       .Value();
+                }
+            }
+
+            if (pixel.id == ShadingModelSceneMiss) {
+                continue;
+            }
+
+            // local 면 번호(주축 × 2 + 부호)다 — 기운 큐브의 면을 가른다.
+            const double ax = math::Abs(bestLocal.x);
+            const double ay = math::Abs(bestLocal.y);
+            const double az = math::Abs(bestLocal.z);
+            const uint32 axis = ax >= ay && ax >= az ? 0u : (ay >= az ? 1u : 2u);
+            pixel.id += axis * 2 + (bestLocal[axis] > 0.0 ? 1u : 0u);
+            const Vec3d translated = origin + direction * bestT;
+            pixel.position = translated + view.cameraLocation;
+            pixel.toCamera = (direction * -1.0).TryNormalize().Value();
+            if (Dot(pixel.normal, towardLight) < 0.0) {
+                // 뒷면: 광원 쪽으로 큐브 안을 지나 나가는 면까지의 거리다(양면 교차).
+                const usize cube = pixel.id / 8;
+                const Vec3d start = translated + towardLight * 0.01;
+                double exitT = 1e300;
+                double u = 0.0;
+                double v = 0.0;
+                if (IntersectMesh(instances[cube].shape, inverses[cube].TransformPoint(start),
+                                  inverses[cube].TransformVector(towardLight), true, frontSign,
+                                  exitT, u, v)) {
+                    pixel.thickness = exitT;
+                }
+            }
+        }
+    }
+}
+
+// 렌더러 출력 가운데 view id의 것이다(없으면 null).
+const render::RendererSceneOutput* FindOutput(const Array<render::RendererSceneOutput>& outputs,
+                                              render::ViewId id) noexcept {
+    for (const render::RendererSceneOutput& output : outputs) {
+        if (output.view == id) {
+            return &output;
+        }
+    }
+
+    return nullptr;
+}
+
+// export한 텍스처 하나를 읽는다(handle이 null이면 비운다). 실패하면 거짓이다.
+bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
+                  render::RenderHandle handle, usize bytes, Array<uint8>& out) noexcept {
+    if (handle.IsNull()) {
+        out.Clear();
+        return true;
+    }
+
+    auto texture = handles.Texture(handle);
+    const bool ok = texture && out.TryResize(bytes) &&
+                    device.ReadTexture(texture.Value(), 0, 0, out.View()).IsOk();
+    if (!ok) {
+        out.Clear();
+    }
+
+    return ok;
+}
+
+// 장면 G export 자리다.
+constexpr uint32 ShadingModelExportForward = 0;
+constexpr uint32 ShadingModelExportDeferred = 1;
+constexpr uint32 ShadingModelExportGBufferA = 2;
+constexpr uint32 ShadingModelExportGBufferB = 3;
+constexpr uint32 ShadingModelExportGBufferC = 4;
+constexpr uint32 ShadingModelExportGBufferD = 5;
+constexpr uint32 ShadingModelExportCount = 6;
+
+// 장면 G를 그려 세 프레임(직접광·그림자·간접광)을 읽는다(32.3절 RS9a1). view는 Forward+·같은 카메라
+// Deferred·DefaultLit만 보는 Deferred이고 prepass를 켠다. 화면 AO·AA는 끈다.
+void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                          ShadingModelSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.deferredCustomData = projectShaders.Library().Facts().limits.renderTargets >=
+                             render::GBufferPassTargetsWithCustomData;
+    for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
+        out.lights[index] = ShadingModelLight(index, false);
+    }
+
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    if (!out.pixels.TryResize(pixels)) {
+        Check(false, "scene G CPU geometry allocates");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene G renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(cube, false)};
+    render::RenderMaterialId sections[ShadingModelInstanceCount];
+    render::RenderInstanceAdd instanceAdds[ShadingModelInstanceCount];
+    for (uint32 index = 0; index < ShadingModelInstanceCount; ++index) {
+        const SceneInstance& instance =
+            index < ShadingModelCubeCount ? ShadingModelCubes[index] : ShadingModelLoneCube;
+        sections[index] = MaterialIdOf(instance.material);
+        instanceAdds[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        render::RenderInstanceDesc& instanceDesc = instanceAdds[index].desc;
+        instanceDesc.mesh = meshAdd.id;
+        instanceDesc.localToWorld = instance.localToWorld;
+        instanceDesc.actorWorldPosition = instance.localToWorld.GetTranslation();
+        instanceDesc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        instanceDesc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
+    }
+
+    render::RenderLightAdd lightAdds[ShadingModelLightCount];
+    render::RenderLightUpdate lightUpdates[ShadingModelLightCount];
+    render::RenderLightId lightIds[ShadingModelLightCount];
+    for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
+        lightIds[index] = render::RenderLightId{SlotHandle{index, 1}};
+        lightAdds[index] = render::RenderLightAdd{lightIds[index], out.lights[index]};
+        lightUpdates[index] =
+            render::RenderLightUpdate{lightIds[index], ShadingModelLight(index, true)};
+    }
+
+    render::RenderSkyLightDesc sky = SceneESkyLight();
+    out.skyColor = sky.color;
+    render::ViewDesc views[ShadingModelViewCount];
+    render::ViewDesc& forward = views[ShadingModelForwardView];
+    forward.id = render::ViewId{SlotHandle{ShadingModelForwardView, 1}};
+    forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    forward.renderSize = out.size;
+    forward.bufferSize = out.size;
+    forward.post.antiAliasing = render::AntiAliasingMethod::None;
+    forward.post.ambientOcclusionIntensity = 0.0f;
+    views[ShadingModelDeferredView] = forward;
+    views[ShadingModelDeferredView].id = render::ViewId{SlotHandle{ShadingModelDeferredView, 1}};
+    views[ShadingModelDeferredView].renderPath = render::RenderPath::Deferred;
+    views[ShadingModelLoneView] = views[ShadingModelDeferredView];
+    views[ShadingModelLoneView].id = render::ViewId{SlotHandle{ShadingModelLoneView, 1}};
+    views[ShadingModelLoneView].cameraLocation = Vec3d(CameraX, ShadingModelLoneViewY, 0.0);
+    const render::RenderSceneId sceneId{5, 5, 0};
+    out.present = true;
+    for (uint64 frame = FirstFrame; frame <= ShadingModelIndirectFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = sceneId;
+        packet.views = Span<const render::ViewDesc>(views, ShadingModelViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds = materialAdds;
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds = instanceAdds;
+            packet.changes.lightAdds = lightAdds;
+        } else if (frame == ShadingModelShadowFrame) {
+            packet.changes.lightUpdates = lightUpdates;
+        } else if (frame == ShadingModelSkyFrame) {
+            packet.changes.lightRemoves = lightIds;
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = sky;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[ShadingModelExportCount] = {};
+        const bool exportFrame = frame == ShadingModelDirectFrame ||
+                                 frame == ShadingModelShadowedFrame ||
+                                 frame == ShadingModelIndirectFrame;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, sceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, sceneId, outputs, frameRetired)
+                     .IsOk();
+            const render::RendererSceneOutput* forwardOutput =
+                FindOutput(outputs, views[ShadingModelForwardView].id);
+            const render::RendererSceneOutput* deferredOutput =
+                FindOutput(outputs, views[ShadingModelDeferredView].id);
+            const render::RendererSceneOutput* loneOutput =
+                FindOutput(outputs, views[ShadingModelLoneView].id);
+            ok = ok && forwardOutput != nullptr && deferredOutput != nullptr &&
+                 loneOutput != nullptr;
+            Check(ok, "scene G applies, uploads and adds the scene passes of three views");
+            if (!ok) {
+                printf("    scene G frame %llu: graph '%.*s'\n",
+                       static_cast<unsigned long long>(frame),
+                       static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
+            }
+
+            if (ok && exportFrame) {
+                render::GraphTexture textures[ShadingModelExportCount] = {
+                    forwardOutput->sceneColor, deferredOutput->sceneColor, {}, {}, {}, {}};
+                if (frame == ShadingModelDirectFrame) {
+                    out.view = renderer.Views()[ShadingModelForwardView].view;
+                    ReferenceShadingModelPixels(
+                        out.view,
+                        Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount),
+                        out.lights[ShadingModelLightDirectional].direction, out.pixels);
+                    out.deferredHasCustomData = !deferredOutput->gbufferD.IsNull();
+                    out.defaultLitViewHasCustomData = !loneOutput->gbufferD.IsNull();
+                    textures[ShadingModelExportGBufferD] = deferredOutput->gbufferD;
+                } else if (frame == ShadingModelShadowedFrame) {
+                    for (const render::ShadowViewSetup& setup : renderer.Shadows().views) {
+                        out.directionalShadowPlaced =
+                            out.directionalShadowPlaced ||
+                            (setup.placed && setup.kind == render::ShadowViewKind::Cascade);
+                    }
+                } else {
+                    textures[ShadingModelExportGBufferA] = deferredOutput->gbufferA;
+                    textures[ShadingModelExportGBufferB] = deferredOutput->gbufferB;
+                    textures[ShadingModelExportGBufferC] = deferredOutput->gbufferC;
+                    textures[ShadingModelExportGBufferD] = deferredOutput->gbufferD;
+                }
+
+                for (uint32 index = 0; ok && index < ShadingModelExportCount; ++index) {
+                    if (textures[index].IsNull()) {
+                        continue;
+                    }
+
+                    auto handle = graph.ExportTexture(textures[index]);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene G outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene G graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene G frame");
+        if (ok && exportFrame) {
+            const usize colorBytes = pixels * 4 * sizeof(uint16);
+            const usize targetBytes = pixels * 4;
+            bool read = true;
+            if (frame == ShadingModelDirectFrame) {
+                read = ReadExported(device, handles, exported[ShadingModelExportForward],
+                                    colorBytes, out.directForward) &&
+                       ReadExported(device, handles, exported[ShadingModelExportDeferred],
+                                    colorBytes, out.directDeferred) &&
+                       ReadExported(device, handles, exported[ShadingModelExportGBufferD],
+                                    targetBytes, out.gbufferD);
+            } else if (frame == ShadingModelShadowedFrame) {
+                read = ReadExported(device, handles, exported[ShadingModelExportForward],
+                                    colorBytes, out.shadowedForward) &&
+                       ReadExported(device, handles, exported[ShadingModelExportDeferred],
+                                    colorBytes, out.shadowedDeferred);
+            } else {
+                read = ReadExported(device, handles, exported[ShadingModelExportForward],
+                                    colorBytes, out.indirectForward) &&
+                       ReadExported(device, handles, exported[ShadingModelExportDeferred],
+                                    colorBytes, out.indirectDeferred) &&
+                       ReadExported(device, handles, exported[ShadingModelExportGBufferA],
+                                    targetBytes, out.indirectGbufferA) &&
+                       ReadExported(device, handles, exported[ShadingModelExportGBufferB],
+                                    targetBytes, out.indirectGbufferB) &&
+                       ReadExported(device, handles, exported[ShadingModelExportGBufferC],
+                                    targetBytes, out.indirectGbufferC) &&
+                       ReadExported(device, handles, exported[ShadingModelExportGBufferD],
+                                    targetBytes, out.indirectGbufferD);
+            }
+
+            Check(read, "scene G frame textures read back");
+            out.present = out.present && read;
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            out.present = false;
+            break;
+        }
+    }
+
+    // sky capture(30.2절 — 간접광 대조의 SH·cube)와 EnvBRDF 표 형식(장면 E와 같은 UE 규칙)이다.
+    const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(sceneId);
+    out.skyCubeSize = skyHandles.size;
+    out.preintegratedGfFormat =
+        graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm),
+                                     graphics::PixelFormatCaps::Sampled |
+                                         graphics::PixelFormatCaps::Filterable)
+            ? graphics::PixelFormat::RG16Unorm
+            : graphics::PixelFormat::RG8Unorm;
+    auto skyCube = handles.Texture(skyHandles.cube);
+    auto skyIrradiance = handles.Texture(skyHandles.irradiance);
+    bool skyRead = out.present && skyCube && skyIrradiance && skyHandles.size != 0;
+    usize skyCubeBytes = 0;
+    for (uint32 mip = 0; skyRead && mip < render::SkyLightCubeMipCount(skyHandles.size); ++mip) {
+        skyCubeBytes += usize{render::CubeFaceCount} * (skyHandles.size >> mip) *
+                        (skyHandles.size >> mip) * 4 * sizeof(uint16);
+    }
+
+    skyRead = skyRead && out.skyCube.TryResize(skyCubeBytes) &&
+              out.skyIrradiance.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float));
+    usize skyOffset = 0;
+    for (uint32 mip = 0; skyRead && mip < render::SkyLightCubeMipCount(skyHandles.size); ++mip) {
+        const usize bytes = usize{render::CubeFaceCount} * (skyHandles.size >> mip) *
+                            (skyHandles.size >> mip) * 4 * sizeof(uint16);
+        skyRead = device
+                      .ReadTexture(skyCube.Value(), mip, 0,
+                                   Span<uint8>(out.skyCube.Data() + skyOffset, bytes))
+                      .IsOk();
+        skyOffset += bytes;
+    }
+
+    skyRead =
+        skyRead && device.ReadTexture(skyIrradiance.Value(), 0, 0, out.skyIrradiance.View()).IsOk();
+    Check(!out.present || skyRead, "scene G sky light capture reads back");
+    if (!skyRead) {
+        out.skyCube.Clear();
+        out.skyIrradiance.Clear();
+    }
+
+    close();
+}
+
+// 겹침 실행(32.3절 (f))이다: depth prepass 끔(Deferred base pass가 깊이를 쓰므로 가려진 그리기가
+// 먼저 오면 그 GBuffer를 덮어쓴다), Deferred view 하나, 그림자 없는 장면 G 광원. 두 쌍 모두 앞이
+// DefaultLit이고 뒤가 D 모델이다. 묶음은 메시 번호 순이라(InstanceBatches — 메시, 컬, 머티리얼)
+// 쌍 0은 D 모델(메시 0)을 먼저, 쌍 1은 DefaultLit(메시 0)을 먼저 그린다. 셋째 프레임에서 D 모델
+// 큐브를 빼고 넷째 프레임을 읽는다.
+constexpr uint32 OverlapPairCount = 2;
+const SceneInstance OverlapFronts[OverlapPairCount] = {
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(15.0, 30.0, 0.0), Vec3d(300.0, -90.0, 0.0))},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(-15.0, -30.0, 0.0), Vec3d(300.0, 90.0, 0.0))}};
+const SceneInstance OverlapBacks[OverlapPairCount] = {
+    {Shape::Cube, TestMaterial::Subsurface,
+     Place(Vec3d(0.8, 0.8, 0.8), Rotator<double>(10.0, 20.0, 0.0), Vec3d(450.0, -90.0, 0.0))},
+    {Shape::Cube, TestMaterial::ClearCoat,
+     Place(Vec3d(0.8, 0.8, 0.8), Rotator<double>(-10.0, -20.0, 0.0), Vec3d(450.0, 90.0, 0.0))}};
+constexpr uint64 OverlapWithFrame = FirstFrame + 1;
+constexpr uint64 OverlapRemoveFrame = FirstFrame + 2;
+constexpr uint64 OverlapWithoutFrame = FirstFrame + 3;
+
+// 픽셀마다 DefaultLit 앞 큐브가 뒤 D 모델 큐브를 가린 쌍 번호다(경계 1 픽셀은 뺀다).
+void ReferenceOverlapWinners(const render::RenderView& view, Array<uint32>& out) noexcept {
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    const int32 width = view.bufferSize.x;
+    const int32 height = view.bufferSize.y;
+    Array<uint32>& winners = out;
+    for (int32 y = 0; y < height; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
+            uint32 winner = ShadingModelSceneMiss;
+            for (uint32 pair = 0; pair < OverlapPairCount; ++pair) {
+                const Mat4d front =
+                    (OverlapFronts[pair].localToWorld * toCameraRelative).TryInverse().Value();
+                const Mat4d back =
+                    (OverlapBacks[pair].localToWorld * toCameraRelative).TryInverse().Value();
+                double frontT = 1e300;
+                double backT = 1e300;
+                double u = 0.0;
+                double v = 0.0;
+                const bool frontHit =
+                    IntersectMesh(Shape::Cube, front.TransformPoint(origin),
+                                  front.TransformVector(direction), false, frontSign, frontT, u, v);
+                const bool backHit =
+                    IntersectMesh(Shape::Cube, back.TransformPoint(origin),
+                                  back.TransformVector(direction), false, frontSign, backT, u, v);
+                if (frontHit && backHit && frontT < backT) {
+                    winner = pair;
+                }
+            }
+
+            winners[static_cast<usize>(y) * width + x] = winner;
+        }
+    }
+
+    // 경계(이웃 8 픽셀이 다른 쌍) 픽셀을 뺀다 — 둘째 목록에 표지를 모은 뒤 지운다.
+    for (int32 y = 0; y < height; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            const usize pixel = static_cast<usize>(y) * width + x;
+            const uint32 winner = winners[pixel] & ~0x8000'0000u;
+            if (winner == (ShadingModelSceneMiss & ~0x8000'0000u)) {
+                continue;
+            }
+
+            bool interior = x > 0 && y > 0 && x + 1 < width && y + 1 < height;
+            for (int32 dy = -1; interior && dy <= 1; ++dy) {
+                for (int32 dx = -1; interior && dx <= 1; ++dx) {
+                    const uint32 neighbor =
+                        winners[static_cast<usize>(y + dy) * width + x + dx] & ~0x8000'0000u;
+                    interior = neighbor == winner;
+                }
+            }
+
+            if (!interior) {
+                winners[pixel] |= 0x8000'0000u;
+            }
+        }
+    }
+
+    for (uint32& winner : winners) {
+        if ((winner & 0x8000'0000u) != 0) {
+            winner = ShadingModelSceneMiss;
+        }
+    }
+}
+
+void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                            ShadingModelOverlapReadback& out) noexcept {
+    out.deferredCustomData = projectShaders.Library().Facts().limits.renderTargets >=
+                             render::GBufferPassTargetsWithCustomData;
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    if (!out.winners.TryResize(pixels)) {
+        Check(false, "scene G overlap CPU reference allocates");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.depthPrepass = false;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene G overlap renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    FillMaterialAdds(content, materialAdds);
+    // 같은 큐브 메시를 두 번호로 더한다(묶음 순서 — 메시 0이 먼저).
+    const render::RenderMeshAdd meshAdds[2] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(cube, false)}};
+    constexpr uint32 InstanceCount = OverlapPairCount * 2;
+    render::RenderMaterialId sections[InstanceCount];
+    render::RenderInstanceAdd instanceAdds[InstanceCount];
+    render::RenderInstanceId backIds[OverlapPairCount];
+    for (uint32 index = 0; index < InstanceCount; ++index) {
+        const uint32 pair = index / 2;
+        const bool back = (index % 2) == 1;
+        const SceneInstance& instance = back ? OverlapBacks[pair] : OverlapFronts[pair];
+        // 쌍 0: 뒤 D 모델이 메시 0(먼저), 쌍 1: 앞 DefaultLit이 메시 0(먼저).
+        const uint32 mesh = pair == 0 ? (back ? 0u : 1u) : (back ? 1u : 0u);
+        sections[index] = MaterialIdOf(instance.material);
+        instanceAdds[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        render::RenderInstanceDesc& instanceDesc = instanceAdds[index].desc;
+        instanceDesc.mesh = meshAdds[mesh].id;
+        instanceDesc.localToWorld = instance.localToWorld;
+        instanceDesc.actorWorldPosition = instance.localToWorld.GetTranslation();
+        instanceDesc.flags = render::RenderInstanceVisible;
+        instanceDesc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
+        if (back) {
+            backIds[pair] = instanceAdds[index].id;
+        }
+    }
+
+    render::RenderLightAdd lightAdds[ShadingModelLightCount];
+    for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
+        lightAdds[index] = render::RenderLightAdd{render::RenderLightId{SlotHandle{index, 1}},
+                                                  ShadingModelLight(index, false)};
+    }
+
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.renderPath = render::RenderPath::Deferred;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    const render::RenderSceneId sceneId{6, 6, 0};
+    out.present = true;
+    for (uint64 frame = FirstFrame; frame <= OverlapWithoutFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = sceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds = materialAdds;
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = instanceAdds;
+            packet.changes.lightAdds = lightAdds;
+        } else if (frame == OverlapRemoveFrame) {
+            packet.changes.removes = backIds;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported{};
+        const bool exportFrame = frame == OverlapWithFrame || frame == OverlapWithoutFrame;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, sceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, sceneId, outputs, frameRetired)
+                     .IsOk() &&
+                 FindOutput(outputs, view.id) != nullptr;
+            Check(ok, "scene G overlap applies, uploads and adds the scene passes");
+            if (ok && exportFrame) {
+                const render::RendererSceneOutput& output = *FindOutput(outputs, view.id);
+                if (frame == OverlapWithFrame) {
+                    out.overlapHasCustomData = !output.gbufferD.IsNull();
+                    ReferenceOverlapWinners(renderer.Views()[0].view, out.winners);
+                } else {
+                    out.removedHasCustomData = !output.gbufferD.IsNull();
+                }
+
+                auto handle = graph.ExportTexture(output.sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene G overlap scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene G overlap graph executes");
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene G overlap frame");
+        if (ok && exportFrame) {
+            const bool read = ReadExported(device, handles, exported, pixels * 4 * sizeof(uint16),
+                                           frame == OverlapWithFrame ? out.withCustomData
+                                                                     : out.withoutCustomData);
+            Check(read, "scene G overlap scene color reads back");
+            out.present = out.present && read;
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            out.present = false;
+            break;
+        }
+    }
+
+    close();
+}
+
 // 깊이 버퍼 값(NDC z)을 view z로 되돌린다(행 벡터 clip = (x, y, z, 1)·M — RendererSelfTest와 같다).
 double ViewZOfDepth(const Mat4d& viewToClip, double depth) noexcept {
     return (viewToClip.At(3, 2) - depth * viewToClip.At(3, 3)) /
@@ -4662,10 +5394,9 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
 }
 
 // sky light 대조 허용(상대·절대 — half 장면 색, 하드웨어 trilinear subtexel, Deferred GBuffer
-// 양자화)과 cube 면 경계·면 선택 동점에서 뺄 texel 폭이다.
+// 양자화)과 cube 면 선택 동점에서 뺄 폭이다.
 constexpr double SkyLightRelativeTolerance = 4.0e-3;
 constexpr double SkyLightAbsoluteTolerance = 2.0e-3;
-constexpr double SkyLightFaceEdgeTexels = 1.5;
 constexpr double SkyLightFaceTieWidth = 1.0e-3;
 // sky 기여가 눈에 띄어야 하는 픽셀 비율과 그 기준(공허한 통과 방지 — sky 항 > 장면 색 1%), specular
 // 항만으로 허용의 두 배를 넘어야 하는 픽셀 비율(cube·off-specular·EnvBRDF 오류가 허용 안에 숨지
@@ -4701,23 +5432,13 @@ constexpr double SkyLightMinimumSpecularRatio = 0.1;
 constexpr double SkyLightDielectricF0Scale = 0.08;
 constexpr double SkyLightF90Scale = 50.0;
 
-// cube(array) readback(mip마다 면 faces개 × size² × RGBA16Float, 층 = cube × 6 + face)의 trilinear
-// RGBA 표본이다(cube firstFace ÷ 6 — 면 안쪽만, 면 경계·면 선택 동점 가까이면 valid가 거짓).
-Vec4d SampleCubeArray(Span<const uint8> bytes, uint32 size, uint32 faces, uint32 firstFace,
-                      const Vec3d& direction, double lod, bool& valid) noexcept {
-    const uint32 mipCount = render::SkyLightCubeMipCount(size);
-    const double clamped = lod < 0.0 ? 0.0 : (lod > mipCount - 1 ? mipCount - 1 : lod);
-    const uint32 low = static_cast<uint32>(platform::PlatformMath::Floor(clamped));
-    const uint32 high = low + 1 < mipCount ? low + 1 : low;
-    const double fraction = clamped - low;
+// 방향의 cube 면(0–5 — +X −X +Y −Y +Z −Z)과 면 좌표 [−1, 1](셰이더 cube 표본과 같은 축 규칙),
+// 가장 큰 성분과 둘째 성분이다.
+void CubeFaceCoordinates(const Vec3d& direction, uint32& face, double& u, double& v, double& major,
+                         double& second) noexcept {
     const double ax = math::Abs(direction.x);
     const double ay = math::Abs(direction.y);
     const double az = math::Abs(direction.z);
-    uint32 face = 0;
-    double u = 0.0;
-    double v = 0.0;
-    double major = 0.0;
-    double second = 0.0;
     if (ax >= ay && ax >= az) {
         face = direction.x >= 0.0 ? 0u : 1u;
         u = (face == 0 ? -direction.z : direction.z) / ax;
@@ -4737,13 +5458,48 @@ Vec4d SampleCubeArray(Span<const uint8> bytes, uint32 size, uint32 faces, uint32
         major = az;
         second = ax > ay ? ax : ay;
     }
+}
 
+// CubeFaceCoordinates의 역이다(면 평면 위 점 — 정규화 전 방향).
+Vec3d CubeFaceDirection(uint32 face, double u, double v) noexcept {
+    switch (face) {
+    case 0:
+        return Vec3d(1.0, -v, -u);
+    case 1:
+        return Vec3d(-1.0, -v, u);
+    case 2:
+        return Vec3d(u, 1.0, v);
+    case 3:
+        return Vec3d(u, -1.0, -v);
+    case 4:
+        return Vec3d(u, -v, 1.0);
+    default:
+        return Vec3d(-u, -v, -1.0);
+    }
+}
+
+// cube(array) readback(mip마다 면 faces개 × size² × RGBA16Float, 층 = cube × 6 + face)의 trilinear
+// RGBA 표본이다(cube firstFace ÷ 6). 장치 cube 표본처럼 면 경계를 넘는 bilinear 발자국은 이웃 면의
+// 경계 texel을 읽는다(D3D·Vulkan·ES는 늘, 데스크톱 GL은 GL_TEXTURE_CUBE_MAP_SEAMLESS). 세 면이
+// 만나는 모서리(장치마다 섞는 방법이 다르다)와 면 선택 동점 가까이면 valid가 거짓이다.
+Vec4d SampleCubeArray(Span<const uint8> bytes, uint32 size, uint32 faces, uint32 firstFace,
+                      const Vec3d& direction, double lod, bool& valid) noexcept {
+    const uint32 mipCount = render::SkyLightCubeMipCount(size);
+    const double clamped = lod < 0.0 ? 0.0 : (lod > mipCount - 1 ? mipCount - 1 : lod);
+    const uint32 low = static_cast<uint32>(platform::PlatformMath::Floor(clamped));
+    const uint32 high = low + 1 < mipCount ? low + 1 : low;
+    const double fraction = clamped - low;
+    uint32 face = 0;
+    double u = 0.0;
+    double v = 0.0;
+    double major = 0.0;
+    double second = 0.0;
+    CubeFaceCoordinates(direction, face, u, v, major, second);
     if (major - second < SkyLightFaceTieWidth * major) {
         valid = false;
         return Vec4d();
     }
 
-    face += firstFace;
     const uint32 mips[2] = {low, high};
     Vec4d values[2];
     usize offset = 0;
@@ -4755,31 +5511,52 @@ Vec4d SampleCubeArray(Span<const uint8> bytes, uint32 size, uint32 faces, uint32
 
     for (uint32 index = 0; index < 2; ++index) {
         const uint32 s = size >> mips[index];
+        const int32 last = static_cast<int32>(s) - 1;
         const double px = (u * 0.5 + 0.5) * s - 0.5;
         const double py = (v * 0.5 + 0.5) * s - 0.5;
-        if (s > 1 && (px < SkyLightFaceEdgeTexels - 1.0 || py < SkyLightFaceEdgeTexels - 1.0 ||
-                      px > s - SkyLightFaceEdgeTexels || py > s - SkyLightFaceEdgeTexels)) {
-            valid = false;
-            return Vec4d();
-        }
-
         const int32 x0 = static_cast<int32>(platform::PlatformMath::Floor(px));
         const int32 y0 = static_cast<int32>(platform::PlatformMath::Floor(py));
         const double fx = px - x0;
         const double fy = py - y0;
-        const auto texel = [&](int32 x, int32 y) noexcept {
-            const int32 cx =
-                x < 0 ? 0 : (x >= static_cast<int32>(s) ? static_cast<int32>(s) - 1 : x);
-            const int32 cy =
-                y < 0 ? 0 : (y >= static_cast<int32>(s) ? static_cast<int32>(s) - 1 : y);
+        const auto read = [&](uint32 texelFace, int32 x, int32 y) noexcept {
             const usize base =
-                offsets[mips[index]] + ((usize{face} * s + cy) * s + cx) * 4 * sizeof(uint16);
+                offsets[mips[index]] +
+                ((usize{firstFace + texelFace} * s + y) * s + x) * 4 * sizeof(uint16);
             uint16 halves[4];
             platform::MemoryCopy(halves, bytes.Data() + base, sizeof(halves));
             return Vec4d(platform::PlatformMath::HalfToFloat(halves[0]),
                          platform::PlatformMath::HalfToFloat(halves[1]),
                          platform::PlatformMath::HalfToFloat(halves[2]),
                          platform::PlatformMath::HalfToFloat(halves[3]));
+        };
+        const auto texel = [&](int32 x, int32 y) noexcept {
+            const bool outX = x < 0 || x > last;
+            const bool outY = y < 0 || y > last;
+            if (!outX && !outY) {
+                return read(face, x, y);
+            }
+
+            if (outX && outY) {
+                valid = false;
+                return Vec4d();
+            }
+
+            // 면 밖 texel 중심을 면 평면에서 방향으로 바꿔 이웃 면에 투영하면 그 면 경계 texel 안에
+            // 떨어진다(경계를 따라 어긋남 < 반 texel).
+            uint32 neighbor = 0;
+            double nu = 0.0;
+            double nv = 0.0;
+            double nMajor = 0.0;
+            double nSecond = 0.0;
+            CubeFaceCoordinates(
+                CubeFaceDirection(face, (x + 0.5) * 2.0 / s - 1.0, (y + 0.5) * 2.0 / s - 1.0),
+                neighbor, nu, nv, nMajor, nSecond);
+            const auto index1 = [&](double coordinate) noexcept {
+                const int32 t =
+                    static_cast<int32>(platform::PlatformMath::Floor((coordinate * 0.5 + 0.5) * s));
+                return t < 0 ? 0 : (t > last ? last : t);
+            };
+            return read(neighbor, index1(nu), index1(nv));
         };
         const Vec4d top = texel(x0, y0) * (1.0 - fx) + texel(x0 + 1, y0) * fx;
         const Vec4d bottom = texel(x0, y0 + 1) * (1.0 - fx) + texel(x0 + 1, y0 + 1) * fx;
@@ -4803,13 +5580,20 @@ Vec3d Multiply(const Vec3d& left, const Vec3d& right) noexcept {
 }
 
 // UE EnvBRDFApprox(Lazarov)·AOMultiBounce·GetOffSpecularPeakReflectionDir의 CPU 짝이다.
-Vec3d SkyEnvBrdfApprox(const Vec3d& f0, double roughness, double noV) noexcept {
+// EnvBRDFApprox의 F0 배율 a와 F90 배율 b다.
+void SkyEnvBrdfApproxScaleBias(double roughness, double noV, double& a, double& b) noexcept {
     const double r[4] = {roughness * -1.0 + 1.0, roughness * -0.0275 + 0.0425,
                          roughness * -0.572 + 1.04, roughness * 0.022 - 0.04};
     const double exponent = platform::PlatformMath::Pow(2.0, -9.28 * noV);
     const double a004 = (r[0] * r[0] < exponent ? r[0] * r[0] : exponent) * r[0] + r[1];
-    const double a = -1.04 * a004 + r[2];
-    const double b = 1.04 * a004 + r[3];
+    a = -1.04 * a004 + r[2];
+    b = 1.04 * a004 + r[3];
+}
+
+Vec3d SkyEnvBrdfApprox(const Vec3d& f0, double roughness, double noV) noexcept {
+    double a = 0.0;
+    double b = 0.0;
+    SkyEnvBrdfApproxScaleBias(roughness, noV, a, b);
     const double f90 = math::Clamp(SkyLightF90Scale * f0.y, 0.0, 1.0);
     return f0 * a + Vec3d(f90, f90, f90) * b;
 }
@@ -4825,9 +5609,10 @@ Vec3d SkyAoMultiBounce(const Vec3d& color, double ao) noexcept {
     return Vec3d(channel(color.x), channel(color.y), channel(color.z));
 }
 
-// PreintegratedGF(RG16Unorm·RG8Unorm 표 byte — 셰이더와 같은 Load bilinear clamp)의 EnvBRDF다.
-Vec3d SkyEnvBrdf(Span<const uint8> table, graphics::PixelFormat format, const Vec3d& f0,
-                 double roughness, double noV) noexcept {
+// PreintegratedGF(RG16Unorm·RG8Unorm 표 byte — 셰이더와 같은 Load bilinear clamp)의 F0 배율 a와
+// F90 배율 b다.
+void SkyEnvBrdfScaleBias(Span<const uint8> table, graphics::PixelFormat format, double roughness,
+                         double noV, double& a, double& b) noexcept {
     const bool wide = format == graphics::PixelFormat::RG16Unorm;
     const double px = noV * render::PreintegratedGfWidth - 0.5;
     const double py = roughness * render::PreintegratedGfHeight - 0.5;
@@ -4862,8 +5647,18 @@ Vec3d SkyEnvBrdf(Span<const uint8> table, graphics::PixelFormat format, const Ve
         ab[channel] = top * (1.0 - fy) + bottom * fy;
     }
 
+    a = ab[0];
+    b = ab[1];
+}
+
+// PreintegratedGF의 EnvBRDF다(F90 = saturate(50 F0.g)).
+Vec3d SkyEnvBrdf(Span<const uint8> table, graphics::PixelFormat format, const Vec3d& f0,
+                 double roughness, double noV) noexcept {
+    double a = 0.0;
+    double b = 0.0;
+    SkyEnvBrdfScaleBias(table, format, roughness, noV, a, b);
     const double f90 = math::Clamp(SkyLightF90Scale * f0.y, 0.0, 1.0);
-    return f0 * ab[0] + Vec3d(f90, f90, f90) * ab[1];
+    return f0 * a + Vec3d(f90, f90, f90) * b;
 }
 
 // sky light 프레임 대조(30.2절 RS7a2): 두 경로마다 lit 픽셀 = 둘째 프레임 색 + preExposure × CPU
@@ -5406,6 +6201,304 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
     }
 }
 
+// 장면 G 간접광 단독 대조(32.3절 (g))의 값이다: ClearCoat 위층 F0(UE 0.04)과 remap 상수(셰이더
+// SkyLighting.rsh와 같다), 큐브마다 대조 픽셀 하한, TwoSidedFoliage 뒷면 SH 항·ClearCoat 위층 반사
+// 항이 허용의 두 배를 넘어야 하는 픽셀 수 하한(공허한 통과 방지)이다.
+constexpr double IndirectClearCoatF0 = 0.04;
+constexpr double IndirectClearCoatMetalSpecular = 0.9;
+constexpr double IndirectClearCoatAbsorptionFalloff = 0.85;
+constexpr double IndirectClearCoatAbsorptionSquareBlend = -0.78;
+constexpr double IndirectClearCoatRefractionRoughnessScale = 1.25;
+constexpr uint32 IndirectMinimumCubePixels = 100;
+constexpr uint32 IndirectMinimumVisiblePixels = 20;
+
+// 간접광 CPU 항이다(셰이더 ForwardSkyLighting·DeferredSkyLighting과 같은 식 — 반사 capture 없음:
+// 합성 = 시작 알파 × sky 반사). back·top은 TwoSidedFoliage 뒷면 SH 항과 ClearCoat 위층 반사 항이다.
+struct IndirectTerms {
+    Vec3d total;
+    Vec3d back;
+    Vec3d top;
+    bool valid = true;
+};
+
+IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
+                                       const Vec4d (&packed)[render::SkyIrradianceElementCount],
+                                       Span<const uint8> gf, const ReferenceSurface& surface,
+                                       const Vec3d& normal, const Vec3d& v, double gbufferAo,
+                                       bool deferred) noexcept {
+    IndirectTerms terms;
+    const double cubeMaxMip =
+        static_cast<double>(render::SkyLightCubeMipCount(run.skyCubeSize) - 1);
+    const double metallic = math::Clamp(surface.metallic, 0.0, 1.0);
+    const double specular = math::Clamp(surface.specular, 0.0, 1.0);
+    const double roughness = math::Clamp(surface.roughness, 0.0, 1.0);
+    const double noV = math::Clamp(Dot(normal, v), 0.0, 1.0);
+    const bool clearCoat = surface.shadingModel == ShadingModel::ClearCoat;
+    // 확산·반사 색(셰이더 SkyLightingSurfaceColors — ClearCoat는 UE
+    // RemapClearCoatDiffuseAndSpecularColor).
+    Vec3d diffuseColor = surface.baseColor * (1.0 - metallic);
+    const double dielectric = SkyLightDielectricF0Scale * specular;
+    Vec3d specularColor =
+        Vec3d(dielectric, dielectric, dielectric) * (1.0 - metallic) + surface.baseColor * metallic;
+    if (clearCoat) {
+        const double coat = surface.customData0;
+        const double refractionScale =
+            ((noV * 0.5 + 0.5) * noV - 1.0) *
+                math::Clamp(IndirectClearCoatRefractionRoughnessScale -
+                                IndirectClearCoatRefractionRoughnessScale * roughness,
+                            0.0, 1.0) +
+            1.0;
+        const Vec3d absorptionColor = surface.baseColor * (1.0 / IndirectClearCoatMetalSpecular);
+        const auto absorb = [&](double c) noexcept {
+            return c * ((noV - 1.0) * IndirectClearCoatAbsorptionFalloff *
+                            (1.0 - (c + (c * c - c) * IndirectClearCoatAbsorptionSquareBlend)) +
+                        1.0);
+        };
+        const Vec3d absorption(absorb(absorptionColor.x), absorb(absorptionColor.y),
+                               absorb(absorptionColor.z));
+        const double fresnelWeight = platform::PlatformMath::Pow(1.0 - noV, 5.0);
+        const double fresnel = fresnelWeight + (1.0 - fresnelWeight) * IndirectClearCoatF0;
+        const double attenuation = 1.0 + (1.0 - fresnel - 1.0) * coat;
+        const Vec3d attenuated = surface.baseColor * attenuation;
+        const Vec3d refracted = absorption * (IndirectClearCoatMetalSpecular * refractionScale);
+        const Vec3d base = attenuated + (refracted - attenuated) * (metallic * coat);
+        diffuseColor = base - base * metallic;
+        const double remapped = specular + (refractionScale - specular) * coat;
+        const double remappedF0 = SkyLightDielectricF0Scale * remapped;
+        specularColor =
+            Vec3d(remappedF0, remappedF0, remappedF0) * (1.0 - metallic) + base * metallic;
+    }
+
+    // 모델별 확산 색 덧셈(셰이더 SkyLightingIndirectDiffuseColor)과 TwoSidedFoliage 뒷면 SH다.
+    if (surface.shadingModel == ShadingModel::Subsurface) {
+        diffuseColor = diffuseColor + surface.subsurfaceColor;
+    } else if (surface.shadingModel == ShadingModel::Cloth) {
+        diffuseColor = diffuseColor + surface.subsurfaceColor * surface.customData0;
+    }
+
+    if (surface.shadingModel == ShadingModel::TwoSidedFoliage) {
+        terms.back = Multiply(Multiply(render::SkyShDiffuse(packed, normal * -1.0), run.skyColor),
+                              surface.subsurfaceColor);
+    }
+
+    const Vec3d sh = render::SkyShDiffuse(packed, normal);
+    // 재질 AO는 1이다(AOMultiBounce(·, 1) = 1). Deferred 확산은 min(GBuffer AO, 화면 AO 1)이다.
+    const double diffuseScale = deferred ? math::Min(gbufferAo, 1.0) : 1.0;
+    const Vec3d diffuse =
+        (Multiply(Multiply(sh, run.skyColor), diffuseColor) + terms.back) * diffuseScale;
+    const Vec3d mirror = normal * (2.0 * Dot(v, normal)) - v;
+    const auto sample = [&](const Vec3d& direction, double sampleRoughness) noexcept {
+        return Multiply(
+            SampleSkyCube(run.skyCube.View(), run.skyCubeSize, direction,
+                          render::ReflectionCaptureMipFromRoughness(sampleRoughness, cubeMaxMip),
+                          terms.valid),
+            run.skyColor);
+    };
+    Vec3d reflection = mirror;
+    double occlusion = 1.0;
+    if (deferred) {
+        const double a = roughness * roughness;
+        reflection = normal + (mirror - normal) * ((1.0 - a) * (math::Sqrt(1.0 - a) + a));
+        occlusion = math::Clamp(
+            platform::PlatformMath::Pow(noV + gbufferAo, roughness * roughness) - 1.0 + gbufferAo,
+            0.0, 1.0);
+    }
+
+    const Vec3d bottom = sample(reflection, roughness) * occlusion;
+    const auto scaleBias = [&](double sampleRoughness, double& a, double& b) noexcept {
+        if (deferred) {
+            SkyEnvBrdfScaleBias(gf, run.preintegratedGfFormat, sampleRoughness, noV, a, b);
+        } else {
+            SkyEnvBrdfApproxScaleBias(sampleRoughness, noV, a, b);
+        }
+    };
+    double a = 0.0;
+    double b = 0.0;
+    scaleBias(roughness, a, b);
+    const double f90 = math::Clamp(SkyLightF90Scale * specularColor.y, 0.0, 1.0);
+    Vec3d specularTerm;
+    if (clearCoat) {
+        const double coat = surface.customData0;
+        const double coatRoughness = surface.customData1;
+        double coatA = 0.0;
+        double coatB = 0.0;
+        scaleBias(coatRoughness, coatA, coatB);
+        const double coatF90 = math::Clamp(SkyLightF90Scale * IndirectClearCoatF0, 0.0, 1.0);
+        const double fresnel = (IndirectClearCoatF0 * coatA + coatF90 * coatB) * coat;
+        terms.top = sample(mirror, coatRoughness) * (fresnel * occlusion);
+        const double bottomF90 = f90 * (1.0 - coat);
+        specularTerm =
+            Multiply(bottom, specularColor * a + Vec3d(bottomF90, bottomF90, bottomF90) * b) *
+                (1.0 - fresnel) +
+            terms.top;
+    } else {
+        specularTerm = Multiply(bottom, specularColor * a + Vec3d(f90, f90, f90) * b);
+    }
+
+    terms.total = diffuse + specularTerm;
+    return terms;
+}
+
+// 장면 G 간접광 단독 대조(32.3절 (g)): 광원 없이 sky light만 둔 프레임에서 두 경로 색이 CPU sky
+// 항과 같다(모델별 확산 색, TwoSidedFoliage 뒷면 SH, ClearCoat 색 remap과 두 층). Forward+는
+// 머티리얼 표면, Deferred는 읽은 GBuffer A·B·C·D를 해독한 표면이다. 반사 capture는 두지 않는다 —
+// 합성은 모델과 무관한 같은 함수이고 30.3절 RS7b3 대조가 본다.
+void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadback& run,
+                               Allocator& allocator) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const bool targets =
+        !run.deferredCustomData || (run.indirectGbufferA.Size() == pixelCount * 4 &&
+                                    run.indirectGbufferB.Size() == pixelCount * 4 &&
+                                    run.indirectGbufferC.Size() == pixelCount * 4 &&
+                                    run.indirectGbufferD.Size() == pixelCount * 4);
+    const bool ready =
+        run.present && run.pixels.Size() == pixelCount &&
+        run.indirectForward.Size() == pixelCount * 8 &&
+        run.indirectDeferred.Size() == pixelCount * 8 && targets && !run.skyCube.IsEmpty() &&
+        run.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float);
+    Check(ready, "scene G indirect frame, its GBuffer and the sky capture read back");
+    if (!ready) {
+        return;
+    }
+
+    Vec4d packed[render::SkyIrradianceElementCount];
+    for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+        float values[4];
+        platform::MemoryCopy(values, run.skyIrradiance.Data() + index * sizeof(values),
+                             sizeof(values));
+        packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
+    }
+
+    Array<uint8> gf(allocator);
+    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight *
+                      graphics::GetPixelFormatInfo(run.preintegratedGfFormat).blockBytes) ||
+        !render::BuildPreintegratedGf(run.preintegratedGfFormat, gf.View())) {
+        Check(false, "the PreintegratedGF table builds");
+        return;
+    }
+
+    const double preExposure = run.view.preExposure;
+    uint32 compared[2][ShadingModelCubeCount] = {};
+    uint32 mismatches[2] = {};
+    uint32 backVisible[2] = {};
+    uint32 topVisible[2] = {};
+    const int32 width = run.size.x;
+    for (int32 y = 1; y + 1 < run.size.y; ++y) {
+        for (int32 x = 1; x + 1 < width; ++x) {
+            const usize index = static_cast<usize>(y) * width + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            if (pixel.id == ShadingModelSceneMiss) {
+                continue;
+            }
+
+            bool interior = true;
+            for (int32 dy = -1; dy <= 1; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    interior = interior && run.pixels[index + dy * width + dx].id == pixel.id;
+                }
+            }
+
+            if (!interior) {
+                continue;
+            }
+
+            const uint32 cube = pixel.id / 8;
+            const ReferenceSurface surface = ShadingModelCubeSurface(cube);
+            for (uint32 path = 0; path < 2; ++path) {
+                if (path == 1 && !run.deferredCustomData && cube < ShadingModelDModelCount) {
+                    continue;
+                }
+
+                ReferenceSurface shaded = surface;
+                Vec3d normal = pixel.normal;
+                double gbufferAo = 1.0;
+                if (path == 1) {
+                    render::GBufferTexels texels;
+                    platform::MemoryCopy(&texels.a, run.indirectGbufferA.Data() + index * 4, 4);
+                    platform::MemoryCopy(texels.b, run.indirectGbufferB.Data() + index * 4, 4);
+                    platform::MemoryCopy(texels.c, run.indirectGbufferC.Data() + index * 4, 4);
+                    if (!run.indirectGbufferD.IsEmpty()) {
+                        platform::MemoryCopy(texels.d, run.indirectGbufferD.Data() + index * 4, 4);
+                    }
+
+                    const render::GBufferSurface stored = render::DecodeGBuffer(texels);
+                    normal = Vec3d(stored.normal.x, stored.normal.y, stored.normal.z);
+                    shaded.baseColor =
+                        Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
+                    shaded.metallic = stored.metallic;
+                    shaded.specular = stored.specular;
+                    shaded.roughness = stored.roughness;
+                    shaded.subsurfaceColor =
+                        Vec3d(stored.subsurfaceColor.x, stored.subsurfaceColor.y,
+                              stored.subsurfaceColor.z);
+                    shaded.opacity = stored.opacity;
+                    shaded.customData0 = stored.customData0;
+                    shaded.customData1 = stored.customData1;
+                    gbufferAo = stored.ambientOcclusion;
+                }
+
+                const IndirectTerms terms = ShadingModelIndirectTerm(
+                    run, packed, gf.View(), shaded, normal, pixel.toCamera, gbufferAo, path == 1);
+                if (!terms.valid) {
+                    continue;
+                }
+
+                const Array<uint8>& color = path == 0 ? run.indirectForward : run.indirectDeferred;
+                bool same = true;
+                double channels[3] = {};
+                const Vec3d expected = (terms.total + surface.emissive) * preExposure;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    uint16 half = 0;
+                    platform::MemoryCopy(&half, color.Data() + (index * 4 + channel) * 2, 2);
+                    channels[channel] = platform::PlatformMath::HalfToFloat(half);
+                    same = same && math::Abs(channels[channel] - expected[channel]) <=
+                                       SkyLightAbsoluteTolerance +
+                                           SkyLightRelativeTolerance * math::Abs(expected[channel]);
+                }
+                const Vec3d actual{channels[0], channels[1], channels[2]};
+
+                ++compared[path][cube];
+                backVisible[path] +=
+                    LargestChannel(terms.back) * preExposure > 2.0 * SkyLightAbsoluteTolerance ? 1u
+                                                                                               : 0u;
+                topVisible[path] +=
+                    LargestChannel(terms.top) * preExposure > 2.0 * SkyLightAbsoluteTolerance ? 1u
+                                                                                              : 0u;
+                if (!same && mismatches[path]++ < 3) {
+                    printf("    %s scene G indirect %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU "
+                           "(%.5f, %.5f, %.5f)\n",
+                           label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual.x,
+                           actual.y, actual.z, expected.x, expected.y, expected.z);
+                }
+            }
+        }
+    }
+
+    for (uint32 path = 0; path < 2; ++path) {
+        const bool deferredDrawn = path == 0 || run.deferredCustomData;
+        printf("    %s scene G indirect %s: compared %u %u %u %u %u, back SH %u, coat top %u, "
+               "mismatches %u\n",
+               label, path == 0 ? "Forward+" : "Deferred", compared[path][0], compared[path][1],
+               compared[path][2], compared[path][3], compared[path][4], backVisible[path],
+               topVisible[path], mismatches[path]);
+        bool covered = compared[path][ShadingModelCubeDefaultLit] >= IndirectMinimumCubePixels;
+        for (uint32 cube = 0; deferredDrawn && cube < ShadingModelDModelCount; ++cube) {
+            covered = covered && compared[path][cube] >= IndirectMinimumCubePixels;
+        }
+
+        Check(covered, "scene G indirect frame compares every cube");
+        Check(mismatches[path] == 0,
+              path == 0 ? "scene G Forward+ sky lighting matches the CPU per shading model"
+                        : "scene G Deferred sky lighting matches the CPU per shading model");
+        if (deferredDrawn) {
+            Check(backVisible[path] >= IndirectMinimumVisiblePixels,
+                  "scene G TwoSidedFoliage back-face sky SH is large enough to be checked");
+            Check(topVisible[path] >= IndirectMinimumVisiblePixels,
+                  "scene G clear coat top-layer reflection is large enough to be checked");
+        }
+    }
+}
+
 void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     Array<PixelReference> reference(allocator);
@@ -5844,6 +6937,22 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                 }
 
                 CheckCoverageScene(name, coverageRuns, &Check);
+            }
+
+            // 장면 G(shading model — GBuffer D 모델 넷)를 그려 대조한다(32.3절 RS9a1).
+            if (meshes) {
+                CheckShadingModelReferenceGolden(&Check);
+                ShadingModelSceneReadback shadingRun(allocator);
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, shadingRun);
+                CheckShadingModelScene(name, shadingRun, allocator, &Check);
+                CheckShadingModelIndirect(name, shadingRun, allocator);
+                ShadingModelOverlapReadback overlapRun(allocator);
+                RunShadingModelOverlap(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, overlapRun);
+                CheckShadingModelOverlap(name, overlapRun, &Check);
             }
 
             const render::RenderHandle meshHandles[] = {cube.vertices,  cube.basis,  cube.indices,

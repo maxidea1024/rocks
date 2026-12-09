@@ -415,13 +415,24 @@ TEST(RendererShaders_MaterialFilterTable) {
                                       MaterialDomain::DeferredDecal};
     const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Masked, BlendMode::Translucent,
                                 BlendMode::Additive};
-    // RS1d(24.5절)부터 Unlit·DefaultLit을 지원한다 — Subsurface가 섞이면 지원하지 않는다.
+    // RS1d(24.5절)부터 Unlit·DefaultLit, RS9a1(32.3절)부터 GBuffer D 모델 넷을 지원한다 — Hair가
+    // 섞이면 지원하지 않는다. GBuffer D 모델은 MRT 4 형식(GLES)에서 GBuffer 타입을 컴파일하지
+    // 않는다.
     const uint32 shadingModels[] = {0u,
                                     Bit(ShadingModel::Unlit),
                                     Bit(ShadingModel::DefaultLit),
                                     Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit),
                                     Bit(ShadingModel::Subsurface),
-                                    Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Subsurface)};
+                                    Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Subsurface),
+                                    Bit(ShadingModel::ClearCoat) | Bit(ShadingModel::Cloth) |
+                                        Bit(ShadingModel::TwoSidedFoliage),
+                                    Bit(ShadingModel::Hair),
+                                    Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Hair)};
+    const uint32 supportedModels = Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit) |
+                                   Bit(ShadingModel::Subsurface) | Bit(ShadingModel::ClearCoat) |
+                                   Bit(ShadingModel::TwoSidedFoliage) | Bit(ShadingModel::Cloth);
+    const uint32 customDataModels =
+        supportedModels & ~(Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit));
     const MaterialCapabilityTier tiers[] = {
         MaterialCapabilityTier::Mobile, MaterialCapabilityTier::Sm5, MaterialCapabilityTier::Sm6};
     const uint64 staticMesh = render::StaticMeshVertexInputName.hash;
@@ -453,9 +464,7 @@ TEST(RendererShaders_MaterialFilterTable) {
                                 domain == MaterialDomain::Surface &&
                                 (blend == BlendMode::Opaque || blend == BlendMode::Masked ||
                                  translucent) &&
-                                models != 0 &&
-                                (models & ~(Bit(ShadingModel::Unlit) |
-                                            Bit(ShadingModel::DefaultLit))) == 0 &&
+                                models != 0 && (models & ~supportedModels) == 0 &&
                                 static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
                             const bool defaultMaterial = traits.engineDefaultMaterial;
                             const bool opaque = supported && (defaultMaterial || !translucent);
@@ -502,11 +511,17 @@ TEST(RendererShaders_MaterialFilterTable) {
                                       bytes.View(), staticMesh, 0, facts) == expectDistortion);
                             CHECK(distortionPixel->materialShouldCompile(
                                       bytes.View(), staticMesh, 0, facts) == expectDistortion);
-                            // GBuffer 거르기는 ForwardOpaque와 같다(경로 조건은 desc — 25.3절).
+                            // GBuffer 거르기는 ForwardOpaque에 형식 조건을 더한다(경로 조건은 desc
+                            // — 25.3절, D 모델은 MRT 5 형식만 — 32.3절 RS9a1).
+                            const bool gbufferFits =
+                                (models & customDataModels) == 0 || facts.limits.renderTargets >= 5;
                             CHECK(gbufferVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts) == opaque);
+                                                                       facts) ==
+                                  (opaque && gbufferFits));
                             CHECK(gbufferPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                      facts) == opaque);
+                                                                      facts) ==
+                                  (opaque && gbufferFits));
+                            CHECK(render::GBufferPassFitsFormat(fixed, facts) == gbufferFits);
                             // 그림자 depth는 WPO·PDO·마스크(UE MaterialModifiesMeshPosition·
                             // WritesEveryPixel)와 엔진 기본 머티리얼이다(26.5절).
                             const bool expectShadow =
@@ -528,7 +543,10 @@ TEST(RendererShaders_MaterialFilterTable) {
         }
     }
 
-    CHECK(checked == 5u * 3u * 4u * 6u * 3u * 32u);
+    CHECK(checked == 5u * 3u * 4u * 9u * 3u * 32u);
+    // 형식 조건의 두 갈래가 모두 표에 있다: GLES는 MRT 4(D 모델 GBuffer 없음), 나머지는 MRT 8.
+    CHECK(formats[4].limits.renderTargets < render::GBufferPassTargetsWithCustomData &&
+          formats[0].limits.renderTargets >= render::GBufferPassTargetsWithCustomData);
 
     // 손상 바이트(잘림·뒤에 남는 byte)는 false다(계약 위반 — Log Error).
     MaterialShaderTraits supported(manager_test::TestAllocator());

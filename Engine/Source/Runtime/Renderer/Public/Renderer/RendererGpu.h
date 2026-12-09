@@ -25,6 +25,7 @@
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/MsaaResolveGpu.h>
@@ -102,6 +103,10 @@ inline constexpr graphics::PixelFormat RendererGBufferAFormat = graphics::PixelF
 inline constexpr graphics::PixelFormat RendererGBufferBFormat = graphics::PixelFormat::RGBA8Unorm;
 inline constexpr graphics::PixelFormat RendererGBufferCFormat =
     graphics::PixelFormat::RGBA8UnormSrgb;
+// GBuffer D 형식이다(32.3절 RS9a1 — UE GBT_Unorm_8_8_8_8, Renderer/GBufferEncoding.h 배치). 0으로
+// 지운다(D를 쓰지 않는 그리기는 쓰기 mask 0이라 0이 남는다). GBuffer base pass의 MRT 번호다.
+inline constexpr graphics::PixelFormat RendererGBufferDFormat = graphics::PixelFormat::RGBA8Unorm;
+inline constexpr uint32 RendererGBufferDTarget = 4;
 // DBuffer A·B·C 형식과 clear 값이다(30.5절 DBuffer 자원 — UE DBufferTextures.cpp: A sRGB 색,
 // B 법선 × 0.5 + 128/255, C metallic·specular·roughness, alpha는 1 − 누적 opacity). clear 값은
 // 표면을 바꾸지 않는 값이다(alpha 1).
@@ -158,6 +163,9 @@ struct RendererSceneOutput {
     GraphTexture gbufferA{};
     GraphTexture gbufferB{};
     GraphTexture gbufferC{};
+    // Deferred view의 GBuffer D다(32.3절 RS9a1 — 그 view의 GBuffer PS 가운데 D를 쓰는 것이 있을
+    // 때만, 아니면 비어 있다).
+    GraphTexture gbufferD{};
     // Forward+ view의 DBuffer A·B·C다(30.5절 RS7d3 — DBuffer decal이 없으면 비어 있다).
     GraphTexture dbufferA{};
     GraphTexture dbufferB{};
@@ -568,6 +576,9 @@ private:
         uint32 pixelEntry = 0;
         // VS가 읽는 정점 location 비트다(binding layout attributeMask).
         uint32 attributeMask = 0;
+        // PS가 쓰는 색 타깃 비트다(binding layout renderTargetMask — GBuffer PS bit 4가 GBuffer D,
+        // 32.3절 RS9a1의 판정 근거).
+        uint32 pixelRenderTargetMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
         uint32 constantSlots[2] = {};
@@ -599,6 +610,9 @@ private:
         // ForwardPlus가 있을 때), gbuffer는 GBuffer(Deferred가 있을 때).
         MaterialPassShaders base;
         MaterialPassShaders gbuffer;
+        // GBuffer pass가 쿠킹 형식에 없다(32.3절 RS9a1 — GBuffer D 모델 머티리얼 × MRT 4 형식, 결정
+        // RN4: Forward+ view에서만 그린다, Deferred view는 Error 한 번과 함께 뺀다).
+        bool gbufferUnsupported = false;
         MaterialPassShaders depth;
         bool hasDepth = false;
         // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
@@ -625,7 +639,16 @@ private:
         // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 revision마다 한 번,
         // 30.5절 RS7d2·RS7d3).
         uint8 decalFailuresReported = 0;
+        // GBuffer D 그리기를 뺀다고 알린 원인 bit다(GBufferDrawFailure* — 원인마다 revision마다 한
+        // 번, 32.3절 RS9a1).
+        uint8 gbufferFailuresReported = 0;
     };
+
+    // GBuffer D 그리기 거부 원인 bit다(MaterialGpu::gbufferFailuresReported — 32.3절 RS9a1): 형식에
+    // GBuffer pass가 없음(GLES MRT 4), 장치에 타깃별 쓰기 mask 없음, D가 없는 pass에 D를 쓰는 PS.
+    static constexpr uint8 GBufferDrawFailureNoPass = 1u << 0;
+    static constexpr uint8 GBufferDrawFailureNoIndependentBlend = 1u << 1;
+    static constexpr uint8 GBufferDrawFailureMissingTarget = 1u << 2;
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
     static constexpr uint8 DecalDrawFailureNoShader = 1u << 0;
@@ -673,6 +696,18 @@ private:
     void ReportDecalSkips(RenderSceneId scene, const RenderDecalTable& table,
                           Span<const DecalSkip> skipped, Span<const ViewDecal> drawn) noexcept;
     static MaterialPassShaders& DecalShadersOf(MaterialGpu& entry, uint32 index) noexcept;
+    // GBuffer PS가 GBuffer D를 쓰는가다(PS binding layout renderTargetMask bit 4 — 쿠킹된 셰이더가
+    // 판정 근거, 32.3절 RS9a1).
+    static bool WritesGBufferD(const MaterialPassShaders& shaders) noexcept;
+    // 머티리얼의 GBuffer base pass 그리기 거부 원인 bit(GBufferDrawFailure*, 0이면 그린다)다.
+    // passHasD는 그 view의 base pass에 GBuffer D가 붙었는가다.
+    static uint8 GBufferDrawFailure(const MaterialGpu& material, bool passHasD,
+                                    const graphics::DeviceFeatures& features) noexcept;
+    // 거부 원인을 원인마다 revision마다 한 번 Error로 알린다.
+    static void ReportGBufferDrawFailure(MaterialGpu& material, uint8 failure) noexcept;
+    // view의 base pass에 GBuffer D가 필요한가(그 view 묶음의 GBuffer PS 가운데 그릴 수 있고 D를
+    // 쓰는 것이 있다)다. 머티리얼을 준비하므로 recordMaterialDraws 전에 부른다.
+    bool ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches) noexcept;
     // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
     // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
     struct DecalStageInputs {

@@ -4,8 +4,12 @@
 //   A RGB10A2Unorm  rgb = 법선·0.5 + 0.5, a = 프리미티브 GBuffer 값(RS7 전에는 0)
 //   B RGBA8Unorm    (metallic, specular, roughness, (shading model & 0xF) / 255)
 //   C RGBA8UnormSrgb rgb = base color(형식이 sRGB 인코딩), a = 머티리얼 AO
-// UNORM 형식이 [0, 1]로 자른다. Unlit은 A = 0, B = (0, 0, 0, Unlit), C = 0이다. 같은 식의 C++
-// (Renderer/GBufferEncoding.h)가 양자화까지 흉내 내 시험·self-test 참조가 된다.
+//   D RGBA8Unorm    custom data(GBuffer D 모델만 — 32.3절 RS9a1, UE SetGBufferForShadingModel 배치):
+//                   Subsurface·TwoSidedFoliage rgb = sqrt(subsurfaceColor), a = opacity,
+//                   ClearCoat (customData0, customData1, 0, 0), Cloth rgb = sqrt(fuzz 색), a = customData0
+// UNORM 형식이 [0, 1]로 자른다. Unlit은 A = 0, B = (0, 0, 0, Unlit), C = 0이다. D는 GBuffer D 모델이
+// 아닌 픽셀에서 읽지 않는다(UE HasCustomGBufferData ? D : 0). 같은 식의 C++(Renderer/GBufferEncoding.h)가
+// 양자화까지 흉내 내 시험·self-test 참조가 된다.
 //
 // 사용 예(GBuffer base pass PS):
 //   GBufferData data = ...;
@@ -31,14 +35,45 @@ struct GBufferData {
     uint shadingModel;
     // 프리미티브 GBuffer 값(UE PerObjectGBufferData — 간접 그림자 표지, RS7)이다.
     float perObjectData;
+    // D 칸 값(UE CustomData — 인코딩한 값 그대로, GBuffer D 모델이 아니면 0)이다.
+    float4 customData;
 };
 
-// 렌더 타깃 셋의 값이다.
+// 렌더 타깃 넷의 값이다(d는 D를 쓰는 머티리얼만 내보낸다).
 struct GBufferTargets {
     float4 a;
     float4 b;
     float4 c;
+    float4 d;
 };
+
+// UE EncodeSubsurfaceColor·ExtractSubsurfaceColor(DeferredShadingCommon.ush:204–207·1188–1191)다.
+float3 EncodeSubsurfaceColor(float3 color) {
+    return sqrt(saturate(color));
+}
+
+float3 DecodeSubsurfaceColor(float3 encoded) {
+    return encoded * encoded;
+}
+
+// 표면의 D 칸 값이다(UE SetGBufferForShadingModel — ShadingModelsMaterial.ush:48–160, 표면은
+// ApplyShadingModelSurfaceRules를 거친 값). GBuffer D 모델이 아니면 0이다.
+float4 EncodeGBufferCustomData(SurfaceAttributes surface) {
+    if (surface.shadingModel == ShadingModelSubsurface || surface.shadingModel == ShadingModelTwoSidedFoliage) {
+        return float4(EncodeSubsurfaceColor(surface.subsurfaceColor), surface.opacity);
+    }
+
+    if (surface.shadingModel == ShadingModelClearCoat) {
+        // 아래 법선(z·a)은 r.ClearCoatNormal 0(UE 기본)이라 쓰지 않는다(RS9a2).
+        return float4(surface.customData0, surface.customData1, 0.0, 0.0);
+    }
+
+    if (surface.shadingModel == ShadingModelCloth) {
+        return float4(EncodeSubsurfaceColor(surface.subsurfaceColor), surface.customData0);
+    }
+
+    return float4(0.0, 0.0, 0.0, 0.0);
+}
 
 // UE EncodeShadingModelIdAndSelectiveOutputMask(선택 출력 mask 0)다.
 float EncodeGBufferShadingModel(uint shadingModel) {
@@ -57,16 +92,19 @@ GBufferTargets EncodeGBuffer(GBufferData data) {
         targets.a = float4(0.0, 0.0, 0.0, 0.0);
         targets.b = float4(0.0, 0.0, 0.0, EncodeGBufferShadingModel(ShadingModelUnlit));
         targets.c = float4(0.0, 0.0, 0.0, 0.0);
+        targets.d = float4(0.0, 0.0, 0.0, 0.0);
         return targets;
     }
 
     targets.a = float4(data.normal * 0.5 + 0.5, data.perObjectData);
     targets.b = float4(data.metallic, data.specular, data.roughness, EncodeGBufferShadingModel(data.shadingModel));
     targets.c = float4(data.baseColor, data.ambientOcclusion);
+    targets.d = data.customData;
     return targets;
 }
 
-GBufferData DecodeGBuffer(float4 a, float4 b, float4 c) {
+// d는 D 칸 표본이다 — D가 없는 프레임은 호출자가 0을 넘긴다(그 프레임에 GBuffer D 모델 픽셀은 없다).
+GBufferData DecodeGBuffer(float4 a, float4 b, float4 c, float4 d) {
     GBufferData data;
     data.normal = normalize(a.xyz * 2.0 - 1.0);
     data.perObjectData = a.w;
@@ -76,6 +114,7 @@ GBufferData DecodeGBuffer(float4 a, float4 b, float4 c) {
     data.shadingModel = DecodeGBufferShadingModel(b.w);
     data.baseColor = c.xyz;
     data.ambientOcclusion = c.w;
+    data.customData = ShadingModelUsesCustomData(data.shadingModel) ? d : float4(0.0, 0.0, 0.0, 0.0);
     return data;
 }
 
@@ -89,5 +128,17 @@ SurfaceAttributes GBufferSurfaceAttributes(GBufferData data) {
     surface.normal = data.normal;
     surface.ambientOcclusion = data.ambientOcclusion;
     surface.shadingModel = data.shadingModel;
+    // D 칸을 표면 필드로 되돌린다(EncodeGBufferCustomData의 역).
+    if (data.shadingModel == ShadingModelSubsurface || data.shadingModel == ShadingModelTwoSidedFoliage) {
+        surface.subsurfaceColor = DecodeSubsurfaceColor(data.customData.rgb);
+        surface.opacity = data.customData.a;
+    } else if (data.shadingModel == ShadingModelClearCoat) {
+        surface.customData0 = data.customData.x;
+        surface.customData1 = data.customData.y;
+    } else if (data.shadingModel == ShadingModelCloth) {
+        surface.subsurfaceColor = DecodeSubsurfaceColor(data.customData.rgb);
+        surface.customData0 = data.customData.a;
+    }
+
     return surface;
 }
