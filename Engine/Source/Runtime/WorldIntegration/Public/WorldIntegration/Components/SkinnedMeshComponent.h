@@ -174,6 +174,22 @@ public:
         return forcedLodModel_ - 1;
     }
 
+    // 지금 그릴 수 있는 가장 좋은 LOD다(UE GetBestAvailableLOD — LOD streaming 전이라 렌더 몫이
+    // 있으면 0, 없으면 −1).
+    int32 BestAvailableSyncLod() const noexcept {
+        return NumLods() > 0 ? 0 : -1;
+    }
+
+    // LodSync가 streaming을 요청한 LOD다(UE SetForceStreamedLOD·GetForceStreamedLOD — 값만 두고
+    // LOD streaming 단계가 읽는다, −1이면 요청 없음).
+    void SetSyncStreamedLod(int32 lod) noexcept {
+        syncStreamedLod_ = lod;
+    }
+
+    int32 SyncStreamedLod() const noexcept {
+        return syncStreamedLod_;
+    }
+
     // --- skinning·morph(38.7절) ---
 
     // 예측 LOD의 skinning 행렬을 frame 이력에 쓴다(렌더 몫이 없으면 아무것도 하지 않는다). 같은
@@ -764,6 +780,8 @@ private:
     // 예측 LOD·렌더가 넣은 LOD(38.7절)다.
     ROCKS_NATIVE() int32 predictedLod_ = 0;
     ROCKS_NATIVE() int32 desiredLodFromRender_ = NoRenderLod;
+    // LodSync streaming 요청 LOD(38.12절)다.
+    ROCKS_NATIVE() int32 syncStreamedLod_ = -1;
     // skinning 행렬 이력과 마지막 갱신 frame·배치다.
     ROCKS_NATIVE() SkinningMatrixHistory skinningHistory_;
     ROCKS_NATIVE() uint64 skinningFrame_ = 0;
