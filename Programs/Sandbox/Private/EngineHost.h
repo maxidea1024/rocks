@@ -27,8 +27,9 @@ struct EngineHostOptions {
     rocks::Guid previewScene{};
     rocks::Transform previewScenePlacement{};
     rocks::Transform previewPlacement{rocks::Quatd::Identity(), {400, 0, 0}, rocks::Vec3d::One()};
-    PreviewCompanion previewCompanions[PreviewCompanionCount];
+    PreviewCompanion previewCompanions[MaxPreviewCompanions];
     rocks::usize previewCompanionCount = 0;
+    bool previewFocusAnimation = false;
     // Engine branch 설정 파일(JSON)이다. 엔진 층 파일 다음 Project 층으로 읽는다(log.*는 "Settings"
     // 섹션). null이면 읽지 않는다.
     const char* configPath = nullptr;

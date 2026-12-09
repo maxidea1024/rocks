@@ -180,7 +180,8 @@ Mat4 ToFloat(const Mat4d& matrix) noexcept {
 
 // 회랑 전경, 인물 트래킹, 역방향 전경, 회랑 후퇴 순으로 컷을 잇는다.
 usize ApplyPreviewCamera(ScreenCameraPath cameraPath, double seconds, const Vec3d& focus,
-                         Span<const PreviewCompanion> companions, CameraView& camera) noexcept {
+                         Span<const PreviewCompanion> companions, CameraView& camera,
+                         Vec3d& animationFocus) noexcept {
     struct Key {
         Vec3d eye;
         Vec3d target;
@@ -252,20 +253,51 @@ usize ApplyPreviewCamera(ScreenCameraPath cameraPath, double seconds, const Vec3
         {entrance, entranceSeconds},   {tracking, trackingSeconds}, {reverse, reverseSeconds},
         {farRelief, farReliefSeconds}, {exit, exitSeconds},
     };
-    constexpr Shot cast[] = {
-        {entrance, 4.0},           {tracking, 4.0}, {leftPortrait, 4.0, 0}, {rightPortrait, 4.0, 1},
-        {galleryPortrait, 4.0, 2}, {reverse, 3.0},  {farRelief, 4.0},       {exit, 3.0},
-    };
-    static_assert(cast[0].seconds + cast[1].seconds + cast[2].seconds + cast[3].seconds +
-                      cast[4].seconds + cast[5].seconds + cast[6].seconds + cast[7].seconds ==
-                  AtriumPreviewSeconds);
-    const Span<const Shot> shots =
-        cameraPath == ScreenCameraPath::AtriumCast && companions.Size() >= AtriumCastMinCompanions
-            ? Span<const Shot>(cast)
-            : Span<const Shot>(atrium);
+    constexpr double castPortraitSeconds = 4.0;
+    constexpr Span<const Key> castPortraits[] = {leftPortrait, rightPortrait, galleryPortrait};
+    constexpr usize standardPortraits = AtriumCastStandardCompanions;
+    static_assert(Span<const Span<const Key>>(castPortraits).Size() == standardPortraits);
+    constexpr Shot castIntro[] = {{entrance, 4.0}, {tracking, 4.0}};
+    constexpr Shot castOutro[] = {{reverse, 3.0}, {farRelief, 4.0}, {exit, 3.0}};
+    constexpr usize framingShots =
+        Span<const Shot>(castIntro).Size() + Span<const Shot>(castOutro).Size();
+    Shot cast[MaxPreviewCompanions + framingShots];
+    Span<const Shot> shots(atrium);
+    double loopSeconds = AtriumPreviewSeconds;
+    if (cameraPath == ScreenCameraPath::AtriumCast &&
+        companions.Size() >= AtriumCastMinCompanions) {
+        usize shotCount = 0;
+        double castSeconds = 0.0;
+        const auto addShot = [&](Shot shot) noexcept {
+            cast[shotCount++] = shot;
+            castSeconds += shot.seconds;
+        };
+
+        for (const Shot& shot : castIntro) {
+            addShot(shot);
+        }
+
+        const usize portraitCount = math::Max(companions.Size(), standardPortraits);
+        for (usize index = 0; index < portraitCount; ++index) {
+            Span<const Key> keys = castPortraits[index % standardPortraits];
+            if (portraitCount > standardPortraits) {
+                // 양쪽 벽의 소품을 피해서 중앙 통로 쪽에서 인물을 본다.
+                keys = castPortraits[companions[index].placement.translation.y < focus.y ? 1 : 0];
+            }
+
+            addShot({keys, castPortraitSeconds, index});
+        }
+
+        for (const Shot& shot : castOutro) {
+            addShot(shot);
+        }
+
+        shots = {cast, shotCount};
+        loopSeconds = castSeconds;
+    }
     constexpr double portraitSeconds = 12.0;
     const bool closeup = cameraPath == ScreenCameraPath::Portrait;
-    double time = math::Fmod(seconds, closeup ? portraitSeconds : AtriumPreviewSeconds);
+    double time = math::Fmod(seconds, closeup ? portraitSeconds : loopSeconds);
     usize shotIndex = 0;
     if (!closeup) {
         while (time >= shots[shotIndex].seconds && shotIndex + 1 < shots.Size()) {
@@ -295,8 +327,10 @@ usize ApplyPreviewCamera(ScreenCameraPath cameraPath, double seconds, const Vec3
                0.5;
     };
 
-    const Vec3d anchor =
-        shot.companion < companions.Size() ? companions[shot.companion].placement.translation : focus;
+    const Vec3d anchor = shot.companion < companions.Size()
+                             ? companions[shot.companion].placement.translation
+                             : focus;
+    animationFocus = anchor;
     camera.location = anchor + sample(&Key::eye);
     camera.fov = sample(&Key::fieldOfView);
     const Vec3d look = anchor + sample(&Key::target) - camera.location;
@@ -787,11 +821,19 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
                 cameraPathStart_ = now;
             }
 
+            Vec3d animationFocus;
             const usize shot = ApplyPreviewCamera(
                 cameraPath_, static_cast<double>(now - cameraPathStart_) * 1.0e-9, cameraPathFocus_,
-                cameraPathCompanions_, sceneCamera_);
+                cameraPathCompanions_, sceneCamera_, animationFocus);
             sceneCut_ = shot != cameraPathShot_;
             cameraPathShot_ = shot;
+            if (previewGame_ != nullptr && client != nullptr) {
+                (void)client->WithInstance([&](GameInstance& instance) noexcept {
+                    if (auto* world = instance.CurrentWorld()) {
+                        previewGame_->UpdatePreviewAnimations(*world, animationFocus);
+                    }
+                });
+            }
         } else {
             sceneCut_ = ApplyCameraPath(cameraPath_, submitted_, sceneCamera_);
         }

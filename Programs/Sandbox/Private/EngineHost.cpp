@@ -902,9 +902,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
             // 시험용 카메라 경로(--camera-path — Docs/Design/Renderer 29.9절 RS6d3)다.
             if (host) {
-                host.Value()->SetCameraPath(options.cameraPath,
-                                            options.previewPlacement.translation,
-                                            game.previewCompanions);
+                host.Value()->SetCameraPath(
+                    options.cameraPath, options.previewPlacement.translation,
+                    game.previewCompanions, options.previewFocusAnimation ? &game : nullptr);
             }
 
             if (host &&

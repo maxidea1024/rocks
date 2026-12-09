@@ -27,6 +27,12 @@ class GameInstanceClient;
 
 } // namespace rocks
 
+namespace sandbox {
+
+struct SandboxGame;
+
+} // namespace sandbox
+
 // Sandbox 엔진 창 렌더 경로의 게임 lane 쪽이다(Docs/Design/RenderBase 18.5절 1·2·9항 —
 // SM1·SM2·UT5). 장치와 렌더 lane을 묶고, 엔진 프레임 끝에 첫 LocalPlayer의 카메라와 Sandbox
 // 장면으로 프레임 packet을 만들어 넘긴다. 창 스왑체인은 UI 창 표면이다(LaneUiRenderer로 만들고
@@ -207,10 +213,12 @@ public:
 
     // 시험용 장면 카메라 경로를 고른다(Start 전에 부른다 — `--camera-path`).
     void SetCameraPath(ScreenCameraPath path, const rocks::Vec3d& focus = {},
-                       Span<const PreviewCompanion> companions = {}) noexcept {
+                       Span<const PreviewCompanion> companions = {},
+                       SandboxGame* previewGame = nullptr) noexcept {
         cameraPath_ = path;
         cameraPathFocus_ = focus;
         cameraPathCompanions_ = companions;
+        previewGame_ = previewGame;
         cameraPathStart_ = 0;
         cameraPathShot_ = IndexNone;
     }
@@ -372,6 +380,7 @@ private:
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
     rocks::Vec3d cameraPathFocus_;
     Span<const PreviewCompanion> cameraPathCompanions_;
+    SandboxGame* previewGame_ = nullptr;
     uint64 cameraPathStart_ = 0;
     usize cameraPathShot_ = IndexNone;
     // 이번 장면 view가 cut인가(카메라 경로 — SceneViewOf가 ViewDesc::cut에 준다)다.

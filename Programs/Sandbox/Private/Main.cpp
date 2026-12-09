@@ -76,25 +76,27 @@ using rocks::Span;
 using rocks::StringView;
 
 int Usage() noexcept {
-    fprintf(stderr,
-            "usage: Sandbox [--self-test] [--gpu-validation] | --engine-shader-self-test | "
-            "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
-            "--renderer-self-test | "
-            "--splash-self-test | "
-            "--audio-tone [--seconds N] | "
-            "--microphone [--seconds N] | "
-            "--engine [--window] [--frames N] "
-            "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] [--no-render] "
-            "[--no-splash] [--preview-mesh <asset-id> [--preview-animation <clip-id> "
-            "[--preview-walk <clip-id>]]] "
-            "[--preview-scene <asset-id> x y z pitch yaw roll scale] [--preview-placement x y z "
-            "pitch yaw roll scale] "
-            "[--preview-companion <mesh-id> <clip-id|-> x y z pitch yaw roll scale start-seconds]... "
-            "[--capture <png> [--capture-frame N]] "
-            "[--camera-path rotate|fast|cut|cut-reference|atrium|atrium-cast|portrait] "
-            "[--config <file>] "
-            "[--set=<target>=<value>]... [--trace=<channels>]... "
-            "[--trace-file <path>]\n");
+    fprintf(
+        stderr,
+        "usage: Sandbox [--self-test] [--gpu-validation] | --engine-shader-self-test | "
+        "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
+        "--renderer-self-test | "
+        "--splash-self-test | "
+        "--audio-tone [--seconds N] | "
+        "--microphone [--seconds N] | "
+        "--engine [--window] [--frames N] "
+        "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] [--no-render] "
+        "[--no-splash] [--preview-mesh <asset-id> [--preview-animation <clip-id> "
+        "[--preview-walk <clip-id>]]] "
+        "[--preview-scene <asset-id> x y z pitch yaw roll scale] [--preview-placement x y z "
+        "pitch yaw roll scale] "
+        "[--preview-companion <mesh-id> <clip-id|-> x y z pitch yaw roll scale start-seconds]... "
+        "[--preview-focus-animation] "
+        "[--capture <png> [--capture-frame N]] "
+        "[--camera-path rotate|fast|cut|cut-reference|atrium|atrium-cast|portrait] "
+        "[--config <file>] "
+        "[--set=<target>=<value>]... [--trace=<channels>]... "
+        "[--trace-file <path>]\n");
     return 2;
 }
 
@@ -321,8 +323,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             auto& clip =
                 Is(argument, "--preview-walk") ? options.previewWalk : options.previewAnimation;
             clip = id.Value();
+        } else if (Is(argument, "--preview-focus-animation")) {
+            options.previewFocusAnimation = true;
         } else if (Is(argument, "--preview-companion")) {
-            if (options.previewCompanionCount == sandbox::PreviewCompanionCount ||
+            if (options.previewCompanionCount == sandbox::MaxPreviewCompanions ||
                 !ReadPreviewCompanion(arguments, index,
                                       options.previewCompanions[options.previewCompanionCount])) {
                 return Usage();
@@ -384,6 +388,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     if (options.cameraPath == sandbox::screen::ScreenCameraPath::AtriumCast &&
         (options.previewCompanionCount < sandbox::AtriumCastMinCompanions ||
          options.previewAnimation == rocks::Guid{} || options.previewScene == rocks::Guid{})) {
+        return Usage();
+    }
+
+    if (options.previewFocusAnimation &&
+        (options.cameraPath != sandbox::screen::ScreenCameraPath::AtriumCast ||
+         options.previewCompanionCount <= sandbox::AtriumCastStandardCompanions)) {
         return Usage();
     }
 

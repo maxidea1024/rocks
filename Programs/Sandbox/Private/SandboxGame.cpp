@@ -794,7 +794,8 @@ Result<ObjectHandle> SpawnPreviewFill(World& world, const Rotator<double>& direc
 
 Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId walk,
                                const Transform& at, const Transform& scene, bool lightScene,
-                               bool colorLighting, float animationStartSeconds = 0.0f) noexcept {
+                               bool colorLighting, float animationStartSeconds,
+                               ObjectHandle& spawned) noexcept {
     auto actor = world.SpawnActorDeferred<SkeletalMeshActor>(SpawnParams::At(at));
     if (!actor) {
         return Result<void>::Failure(actor.Error());
@@ -836,8 +837,13 @@ Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId
     }
 
     auto finished = world.FinishSpawning(actor.Value());
-    if (!finished || (walk.IsNull() && !lightScene)) {
+    if (!finished) {
         return finished;
+    }
+
+    spawned = root.Value();
+    if (walk.IsNull() && !lightScene) {
+        return Result<void>::Success();
     }
 
     ObjectHandle fill;
@@ -1075,7 +1081,7 @@ Result<void> SpawnSponzaReflections(World& world, const Transform& scene) noexce
 // height fog와 sky atmosphere(Renderer 28.6절 RS5e — 컴포넌트 기본 값, directional이 대기 해)와
 // real-time capture sky light(30.2절 RS7a2)를 둔다.
 Result<void> PopulateMain(World& world, void* context) noexcept {
-    const auto& game = *static_cast<const SandboxGame*>(context);
+    auto& game = *static_cast<SandboxGame*>(context);
     const bool atrium =
         game.previewColorLighting && !game.previewScene.IsNull() && !game.previewAnimation.IsNull();
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
@@ -1138,24 +1144,28 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
     floor.translation = Vec3d(MeshDistance, 0.0, FloorHeight);
     floor.scale = Vec3d(FloorScale, FloorScale, 1.0);
     const AssetId preview = game.previewMesh;
-    auto spawned = game.previewAnimation.IsNull()
-                       ? SpawnMesh(world, preview.IsNull() ? SandboxCubeMesh : preview,
-                                   preview.IsNull() ? cube : game.previewPlacement,
-                                   preview.IsNull() ? SandboxLitMaterial : AssetId{})
-                       : SpawnAnimatedMesh(world, preview, game.previewAnimation, game.previewWalk,
-                                           game.previewPlacement, game.previewScenePlacement,
-                                           !game.previewScene.IsNull(), atrium);
+    game.previewCharacter = {};
+    auto spawned =
+        game.previewAnimation.IsNull()
+            ? SpawnMesh(world, preview.IsNull() ? SandboxCubeMesh : preview,
+                        preview.IsNull() ? cube : game.previewPlacement,
+                        preview.IsNull() ? SandboxLitMaterial : AssetId{})
+            : SpawnAnimatedMesh(world, preview, game.previewAnimation, game.previewWalk,
+                                game.previewPlacement, game.previewScenePlacement,
+                                !game.previewScene.IsNull(), atrium, 0.0f, game.previewCharacter);
     if (!spawned) {
         return spawned;
     }
 
-    for (const PreviewCompanion& companion : game.previewCompanions) {
-        auto member =
-            companion.animation.IsNull()
-                ? SpawnMesh(world, companion.mesh, companion.placement)
-                : SpawnAnimatedMesh(world, companion.mesh, companion.animation, {},
-                                    companion.placement, {}, false, false,
-                                    companion.animationStartSeconds);
+    for (usize index = 0; index < game.previewCompanions.Size(); ++index) {
+        const PreviewCompanion& companion = game.previewCompanions[index];
+        ObjectHandle& skinned = game.previewCompanionMeshes[index];
+        skinned = {};
+        auto member = companion.animation.IsNull()
+                          ? SpawnMesh(world, companion.mesh, companion.placement)
+                          : SpawnAnimatedMesh(world, companion.mesh, companion.animation, {},
+                                              companion.placement, {}, false, false,
+                                              companion.animationStartSeconds, skinned);
         if (!member) {
             return member;
         }
@@ -1226,6 +1236,27 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, AssetId anima
     config.defaultMap.name = "Main";
     config.defaultMap.populate = &PopulateMain;
     config.defaultMap.populateContext = this;
+}
+
+void SandboxGame::UpdatePreviewAnimations(World& world, const Vec3d& focus) noexcept {
+    constexpr double fullRateDistance = 175.0;
+    const auto update = [&](ObjectHandle handle, const Vec3d& location) noexcept {
+        if (handle.IsNull()) {
+            return;
+        }
+
+        const bool nearby =
+            (location - focus).LengthSquared() <= fullRateDistance * fullRateDistance;
+        (void)world.With<SkeletalMeshComponent>(handle,
+                                                [&](SkeletalMeshComponent& component) noexcept {
+                                                    component.SetNoSkeletonUpdate(!nearby);
+                                                });
+    };
+
+    update(previewCharacter, previewPlacement.translation);
+    for (usize index = 0; index < previewCompanions.Size(); ++index) {
+        update(previewCompanionMeshes[index], previewCompanions[index].placement.translation);
+    }
 }
 
 Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {

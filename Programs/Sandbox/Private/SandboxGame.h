@@ -30,6 +30,9 @@ struct SandboxGame {
     SandboxGame(const SandboxGame&) = delete;
     SandboxGame& operator=(const SandboxGame&) = delete;
 
+    // 시선이 닿는 인물 주변에서만 재생하고, 먼 인물은 마지막 pose를 유지한다.
+    void UpdatePreviewAnimations(rocks::World& world, const rocks::Vec3d& focus) noexcept;
+
     // config.worldSubsystems가 가리키는 목록이다(config와 같은 수명).
     rocks::WorldSubsystemType worldSubsystems[WorldSubsystemCount];
     rocks::GameInstanceConfig config;
@@ -41,6 +44,8 @@ struct SandboxGame {
     rocks::Transform previewScenePlacement;
     bool previewColorLighting = false;
     rocks::Span<const PreviewCompanion> previewCompanions;
+    rocks::ObjectHandle previewCharacter;
+    rocks::ObjectHandle previewCompanionMeshes[MaxPreviewCompanions];
 };
 
 // SandboxPawn 등을 엔진 TypeRegistry에 등록한다(EngineConfig::registerTypes).

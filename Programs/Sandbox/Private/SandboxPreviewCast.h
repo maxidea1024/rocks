@@ -5,8 +5,9 @@
 
 namespace sandbox {
 
-inline constexpr rocks::usize PreviewCompanionCount = 3;
+inline constexpr rocks::usize MaxPreviewCompanions = 12;
 inline constexpr rocks::usize AtriumCastMinCompanions = 2;
+inline constexpr rocks::usize AtriumCastStandardCompanions = 3;
 
 struct PreviewCompanion {
     rocks::AssetId mesh;

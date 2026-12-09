@@ -54,6 +54,10 @@ pwsh -File Extras/MeshImport/Open-Fab-Sponza.ps1 -Cook
 
 청록색 드레스 원본의 메시 노드에 지정된 X축 위치 오프셋은 쇼케이스용 복사본에서 제거한다. 두 모델의 UV, 양면 표면, 기본색·법선·금속성/거칠기 4K 맵은 단순 PBR 그래프에 연결한다. 무채색 `KHR_materials_specular`는 Unreal의 Specular 스칼라로 옮긴다. 두 원본에는 스킨, 표정 모프 및 애니메이션이 없어 정적 메시로 배치한다.
 
+Sparrow와 기존 시연 캐릭터가 로컬 프로젝트에 준비된 경우 `Open-Fab-Sponza.ps1 -FullCast -Cook`으로 전체 배역을 연다. `-FullCast`는 로컬 에셋 색인에서 메시와 클립을 확인하고, 회랑을 따라 10명을 배치한다.
+
+로컬 시연에 최적화된 Sandbox를 쓰려면 `dotnet msbuild Rocks.proj -t:Build -p:Configuration=Development -p:RocksTarget=Sandbox`로 빌드하고 `-Configuration Development`를 지정한다. Release에서 쿠킹 에셋을 열려면 서명된 매니페스트와 실행 파일에 등록된 신뢰 키가 필요하다. `-FullCast -FocusAnimation`은 현재 컷 주변의 캐릭터를 재생하고 원경에는 마지막 포즈를 표시하는 시연 옵션이다.
+
 | 모델 | 제작자와 라이선스 | 출처 |
 | --- | --- | --- |
 | Stylized Long Hair Woman In Turquoise Mini Dress 3D Character Model | ZHANG MING YUAN, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [Fab 원본 GLB](https://www.fab.com/listings/27104ab8-250b-462b-a9c0-ac80a83eee33) |

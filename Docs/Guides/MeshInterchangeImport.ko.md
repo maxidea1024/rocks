@@ -44,6 +44,6 @@ Sandbox에서 쿠킹된 StaticMesh는 `--preview-mesh <AssetId>`로 선택한다
 
 `--camera-path portrait`는 캐릭터를 가까이 잡는 12초 경로다. 배치점은 캐릭터 발밑을 기준으로 한다. 표정 커브를 확인하려면 얼굴이 정면을 향하는 대기 클립을 고른다.
 
-`--camera-path atrium-cast`는 배경과 애니메이션이 있는 주인공에 더해 동행 메시 2~3개를 보여준다. `--preview-companion <mesh-id> <clip-id|-> x y z pitch yaw roll scale start-seconds`에서 클립 자리에 `-`를 지정하면 정적 메시를 배치한다. 정적 메시의 시작 시간은 `0`을 넣는다.
+`--camera-path atrium-cast`는 배경과 애니메이션이 있는 주인공에 더해 동행 메시 2~12개를 보여준다. 동행이 4개 이상이면 각 인물의 컷을 4초씩 추가하고 중앙 통로에서 화면을 잡는다. `--preview-focus-animation`을 함께 지정하면 시선이 닿는 인물 주변만 재생하고 먼 인물은 마지막 포즈를 유지한다. `--preview-companion <mesh-id> <clip-id|-> x y z pitch yaw roll scale start-seconds`에서 클립 자리에 `-`를 지정하면 정적 메시를 배치한다. 정적 메시의 시작 시간은 `0`을 넣는다.
 
 glTF 재질의 `extras.rocksToon` 객체를 지정하면 기본색 텍스처에 두 음영 색과 림을 적용하는 Rocks 툰 재질을 생성한다. `shade`, `deepShade`, `rimColor`는 선형 RGB다. `direction`은 월드 축의 조명 방향 벡터다. `bands`는 밝은 단계·어두운 단계 경계와 전이 폭이고, `rim`은 시작점·폭·세기다. 각 항목은 수치 3개다. Unity Toon Shader의 재질 값으로 색과 단계를 옮길 수 있다. 이 경로의 툰 명암은 지정한 방향으로 계산하며 Unity의 외곽선·MatCap·다중 광원 응답과 재질 패스는 지원하지 않는다.
