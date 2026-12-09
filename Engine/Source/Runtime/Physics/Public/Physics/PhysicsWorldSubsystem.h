@@ -59,7 +59,7 @@ public:
     // 자세 반영(articulated body 제외 — 9.4절) → 깨움·잠듦 → 접촉 hit → end physics 콜백(등록
     // 순서 — 9.4절). 오류: 장면 없음(NotReady), 할당 실패. 컴포넌트 이동 실패는 그 컴포넌트만
     // 건너뛰고 첫 오류를 돌려준다.
-    Result<void> ApplyResults(World& world) noexcept;
+    Result<void> ApplyResults(World& world, bool paused = false) noexcept;
 
 private:
     Allocator& allocator_;

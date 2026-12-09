@@ -407,6 +407,8 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | end physics 자리 | 등록형 tick `TG_EndPhysics` | 장면 PhysicsResults 끝의 콜백 | Rocks에는 EndPhysics tick 단계가 없다. 순서(hit 뒤, PostPhysics 사용자 Tick 전)는 같다 |
 | local pose | `BoneSpaceTransforms` 배열을 매 프레임 평가한다 | `animationPose_`(component 공간)에서 부모 역으로 구한다 | 컴포넌트가 local 배열을 두지 않는다. 비균등 scale이 있으면 반올림 이상 다를 수 있다 |
 | kinematic 목표 | 프레임당 한 step | 프레임 고정 스텝에 나눈다(PMD34) | 속도는 같다 |
+| 질의 overlap 단위 | `FOverlapKey`에 PhysicsObject가 들어가 body마다 결과가 나오고, 컴포넌트 overlap 층이 합친다 | `multiBodyOverlap`이 아니면 장면 질의가 컴포넌트마다 하나로 합친다 | 컴포넌트 단위 결과가 대부분의 쓰는 쪽(RadialForce·overlap 장부)과 맞는다. `multiBodyOverlap`이면 body마다이므로 컴포넌트 단위로 다루는 쪽은 component로 거른다 |
+| end physics와 pause | `EndPhysicsTickFunction`은 pause 중 돌지 않는다 | 같다(PhysicsResults가 pause 프레임에 end physics만 건너뛴다) | — |
 | aggregate | 형상 수가 문턱을 넘으면 Chaos aggregate | 없음 | Jolt broadphase는 필요 없다 |
 | 미룸 | — | 후속(PH9e 또는 사용자 결정) | 래그돌과 CM14에 필요한 핵심부터 한다 |
 
