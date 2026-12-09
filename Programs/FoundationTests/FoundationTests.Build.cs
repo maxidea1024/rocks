@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress"];

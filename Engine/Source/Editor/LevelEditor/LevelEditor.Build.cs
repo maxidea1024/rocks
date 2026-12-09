@@ -1,0 +1,26 @@
+using Rocks.Build;
+using Rocks.Build.Descriptors;
+using Rocks.Build.Rules;
+
+// Rocks Strata level editor (Docs/Design/RocksStrata section 24): a feature module that registers the Outliner panel as a shell extension in Startup
+// and releases it in Shutdown (STD63). The Outliner shows the actors of the level open in the shell level session as a tree (search, sort, footer).
+// Loaded at run time by the RocksStrata host (StrataFeatureModules, DynamicModules).
+public sealed class LevelEditor : EngineModuleRules
+{
+    protected override string Group => "Editor";
+
+    protected override string ModuleName => "LevelEditor";
+
+    // Loaded after the shell module, like EditorFramework (Docs/Design/RocksStrata section 6.3 step 4).
+    protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
+
+    // Public: only the panel id constant, so no module is needed.
+    protected override string[] PublicDependencies => ["Core"];
+
+    // EditorFramework and EditorShellApi: shell extensions and the panel context. EditorBackend and World: the level session, its world and documents.
+    // UiFramework, UiCore and ToolElements: the search box, header row, tree and rows. PlatformWindow: the search box clipboard.
+    // ObjectRuntime and MetaSchema: actor type names. ModuleLoader: the start context. Localization: the panel text.
+    protected override string[] PrivateDependencies =>
+        ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
+         "PlatformWindow", "ObjectRuntime", "MetaSchema"];
+}

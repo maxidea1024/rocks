@@ -229,13 +229,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
-    auto content = BuildShellContent(allocator, makeLabel, resources);
-    if (!content) {
-        Log::Error(LogEditorFramework, "The shell content could not be built ({Error})",
-                   ErrorCodeName(content.Error()));
-        return ExitCode(ShellExit::WindowFailed);
-    }
-
     // 패널 글자 셰이퍼다(셸 글꼴 — Output Log·확장 패널이 함께 쓴다).
     auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
     if (!shaper) {
@@ -244,8 +237,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    // 셸 레벨 재료다(24.5절 세부 9): 패널이 레벨 세션을 빌리고 메뉴·창 제목·닫기 guard가 쓰므로
-    // 등록부·창 집합보다 먼저 만들어 나중에 부순다. 에셋 재료보다는 먼저 부서진다(세션 closer).
+    // 셸 레벨 재료다(24.5절 세부 9): 패널이 레벨 세션을 빌리고(패널 내용은 독 영역이 쥔다 — 독
+    // 영역보다 오래 산다) 메뉴·창 제목·닫기 guard가 쓰므로 독 영역·등록부·창 집합보다 먼저 만들어
+    // 나중에 부순다. 에셋 재료보다는 먼저 부서진다(세션 closer).
     ShellLevels levels(allocator, assets, shaper.Value());
     if (auto initialized = levels.Initialize(); !initialized) {
         Log::Error(LogEditorFramework, "The shell level commands could not be made ({Error})",
@@ -256,6 +250,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (auto registered = levels.RegisterOpener(openers); !registered) {
         Log::Error(LogEditorFramework, "The level opener could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    auto content = BuildShellContent(allocator, makeLabel, resources);
+    if (!content) {
+        Log::Error(LogEditorFramework, "The shell content could not be built ({Error})",
+                   ErrorCodeName(content.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
 
