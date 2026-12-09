@@ -584,6 +584,9 @@ private:
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
         bool recordFailureReported = false;
+        // view 경로·stage의 decal PS가 없거나 블렌드 표에 없는 조합이라 그리지 못한다고
+        // 알렸는가(revision마다 한 번 — 30.5절 RS7d2).
+        bool decalPassReported = false;
     };
 
     // 놓을 머티리얼 GPU 자원이다(revision이 바뀌었거나 표에서 빠졌다). 같은 lane 프레임의 그래프에
@@ -619,7 +622,7 @@ private:
     static uint32 DecalPassIndex(DecalRenderStage stage) noexcept;
     // 그리지 않는 decal의 원인을 바뀔 때만 로그한다(계약 위반 Error, 그릴 수 없음·행렬 Warning,
     // 준비 중은 로그 없음 — 30.5절 RS7d2).
-    void ReportDecalSkips(Span<const DecalSkip> skipped) noexcept;
+    void ReportDecalSkips(RenderSceneId scene, Span<const DecalSkip> skipped) noexcept;
     static MaterialPassShaders& DecalShadersOf(MaterialGpu& entry, uint32 index) noexcept;
     // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
     // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
@@ -700,8 +703,10 @@ private:
     bool sceneDepthMissingReported_ = false;
     // 장치에 독립 블렌드가 없어 GBuffer decal을 그리지 못한다고 알렸는가다(30.5절 RS7d2).
     bool decalBlendUnsupportedReported_ = false;
-    // decal마다 마지막으로 알린 건너뛰기 원인이다(바뀔 때만 로그 — 30.5절 RS7d2).
+    // (장면, decal)마다 마지막으로 알린 건너뛰기 원인이다(바뀔 때만 로그 — 30.5절 RS7d2). 장면마다
+    // 이번 목록으로 다시 쓴다(그린 decal·사라진 decal은 빠진다 — 다시 실패하면 다시 알린다).
     struct DecalSkipReport {
+        RenderSceneId scene;
         RenderDecalId id;
         DecalSkipReason reason = DecalSkipReason::MissingMaterial;
     };

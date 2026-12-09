@@ -127,6 +127,9 @@ public:
     void EnableBodyPairCollision(PhysicsBodyHandle first,
                                  PhysicsBodyHandle second) noexcept override;
     Result<void> SetEndPhysicsCallback(ObjectHandle component, bool enabled) noexcept override;
+    void SetFixedStepLoop(bool inside) noexcept override {
+        inFixedStepLoop_ = inside;
+    }
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
     void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                          const BodyMaterial& material) noexcept override;
@@ -303,6 +306,8 @@ private:
         // kinematicTargets_에 이미 있는지다(중복 방지 — hasTarget과 따로: teleport가 목표를 지워도
         // 목록에는 남는다).
         bool queuedTarget = false;
+        // 목표를 프레임의 남은 고정 스텝에 나누는지다(고정 스텝 루프 밖에서 준 목표 — PMD34).
+        bool targetSplits = true;
         // 다음 step에 더할 충격량 몫(7.1.17절 — Jolt 단위 속도 변화)이다. queuedImpulse면
         // pendingImpulses_에 있다(거짓이면 목록에 남은 칸이라도 건너뛴다).
         bool queuedImpulse = false;
@@ -868,6 +873,8 @@ private:
     // 질의 All이 모으는 임시 목록이다(재사용 — 질의는 게임 thread에서 하나씩).
     mutable Array<QueryHitRecord> queryHits_;
     bool simulates_ = false;
+    // World 고정 스텝 루프 안인지다(SetFixedStepLoop — Kinematic 목표 나눔 3.3절).
+    bool inFixedStepLoop_ = false;
     // Step의 Update·Kinematic 목표 적용 중이다(AssertNotStepping).
     bool stepping_ = false;
 };

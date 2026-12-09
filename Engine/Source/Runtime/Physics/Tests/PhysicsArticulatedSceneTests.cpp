@@ -342,4 +342,122 @@ TEST(Physics_KinematicTargetSplitsAcrossFrameSteps) {
     CHECK(Near(world.Read(body).location.x, RetargetDistance, PositionTolerance));
 }
 
+// 고정 스텝 루프 안(Fixed hook)에서 준 목표는 그 스텝에 닿는다: 스텝마다 같은 거리를 주면 위치가
+// 고르게 늘고 속도도 같다(나누지 않는다 — 3.3절). 루프 밖 목표는 그대로 나뉜다.
+TEST(Physics_KinematicFixedHookTargetReachesItsStep) {
+    ArticulatedScene world;
+    REQUIRE(world.scene && world.named);
+    const PhysicsBodyHandle body = world.Body(Component(1), BodyShapeElement::Sphere(SphereRadius),
+                                              Vec3d::Zero(), world.floating, BodyMotion::Kinematic);
+    const float dt = static_cast<float>(StepSeconds);
+    const double stepMove = MoveDistance / ThreeSteps;
+    world.scene->SetFixedStepLoop(true);
+    for (uint32 step = 0; step < ThreeSteps; ++step) {
+        const double target = stepMove * static_cast<double>(step + 1);
+        world.scene->SetBodyTransform(
+            body, Transform(Quatd::Identity(), Vec3d(target, 0.0, 0.0), Vec3d::One()),
+            TeleportMode::None);
+        REQUIRE(world.scene->Step(dt, ThreeSteps - step));
+        const BodyKinematics read = world.Read(body);
+        CHECK(Near(read.location.x, target, PositionTolerance));
+        CHECK(Near(read.linearVelocity.x, stepMove / StepSeconds, VelocityTolerance));
+    }
+
+    world.scene->SetFixedStepLoop(false);
+    world.scene->SetBodyTransform(body, Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d::One()),
+                                  TeleportMode::None);
+    REQUIRE(world.scene->Step(dt, ThreeSteps));
+    CHECK(Near(world.Read(body).location.x, MoveDistance - MoveDistance / ThreeSteps,
+               PositionTolerance));
+}
+
+// 목표가 남은 body를 지우고 같은 칸에 Kinematic body를 만들어 목표를 주면, 목록에 한 번만 들어
+// 스텝마다 1/3씩 간다(옛 항목이 두 번 적용되지 않는다).
+TEST(Physics_KinematicTargetSlotReuseQueuesOnce) {
+    ArticulatedScene world;
+    REQUIRE(world.scene && world.named);
+    const BodyShapeElement sphere = BodyShapeElement::Sphere(SphereRadius);
+    const PhysicsBodyHandle removed =
+        world.Body(Component(1), sphere, Vec3d::Zero(), world.floating, BodyMotion::Kinematic);
+    world.scene->SetBodyTransform(
+        removed, Transform(Quatd::Identity(), Vec3d(RetargetDistance, 0.0, 0.0), Vec3d::One()),
+        TeleportMode::None);
+    world.scene->DestroyBody(removed);
+    const PhysicsBodyHandle body =
+        world.Body(Component(2), sphere, Vec3d::Zero(), world.floating, BodyMotion::Kinematic);
+    REQUIRE(body.index == removed.index);
+    world.scene->SetBodyTransform(
+        body, Transform(Quatd::Identity(), Vec3d(MoveDistance, 0.0, 0.0), Vec3d::One()),
+        TeleportMode::None);
+    const float dt = static_cast<float>(StepSeconds);
+    const double frameSpeed = MoveDistance / (StepSeconds * ThreeSteps);
+    REQUIRE(world.scene->Step(dt, ThreeSteps));
+    BodyKinematics read = world.Read(body);
+    CHECK(Near(read.location.x, MoveDistance / ThreeSteps, PositionTolerance));
+    CHECK(Near(read.linearVelocity.x, frameSpeed, VelocityTolerance));
+    REQUIRE(world.scene->Step(dt, TwoSteps));
+    read = world.Read(body);
+    CHECK(Near(read.location.x, MoveDistance * 2.0 / ThreeSteps, PositionTolerance));
+    CHECK(Near(read.linearVelocity.x, frameSpeed, VelocityTolerance));
+    REQUIRE(world.scene->Step(dt, 1));
+    CHECK(Near(world.Read(body).location.x, MoveDistance, PositionTolerance));
+}
+
+// 같은 컴포넌트의 articulated body를 합칠 때 막음은 OR다: 겹침 body와 막음 body가 결과 하나로
+// 합쳐지고 그 결과는 막음이다.
+TEST(Physics_ArticulatedOverlapMergeOrsBlocking) {
+    ArticulatedScene world;
+    REQUIRE(world.scene && world.named);
+    const BodyShapeElement sphere = BodyShapeElement::Sphere(SphereRadius);
+    const auto add = [&](int column, int32 bodyIndex, CollisionResponse response) noexcept {
+        BodyCreateDesc desc;
+        desc.component = Component(1);
+        desc.actor = Component(1);
+        desc.geometry = Span<const BodyShapeElement>(&sphere, 1);
+        desc.worldTransform.translation = ArticulatedScene::Location(column);
+        desc.motion = BodyMotion::Kinematic;
+        desc.collision.collisionEnabled = CollisionEnabled::QueryAndPhysics;
+        (void)desc.collision.responses.Set(CollisionChannel::Visibility, response);
+        desc.settings = &world.floating;
+        desc.bodyIndex = bodyIndex;
+        CHECK(world.scene->CreateBody(desc));
+    };
+    add(0, PelvisIndex, CollisionResponse::Overlap);
+    add(1, SpineIndex, CollisionResponse::Block);
+    Array<OverlapResult> overlaps(world.allocator);
+    auto found = world.scene->OverlapShape(
+        Vec3d::Zero(), Quatd::Identity(), CollisionShape::Sphere(OverlapRadius),
+        QueryFilter::ByChannel(CollisionChannel::Visibility), {}, OverlapMode::All, &overlaps);
+    REQUIRE(found);
+    CHECK(found.Value());
+    REQUIRE(overlaps.Size() == 1u);
+    CHECK(overlaps[0].component == Component(1) && overlaps[0].item == NoBodyIndex);
+    CHECK(overlaps[0].blockingHit);
+}
+
+// 쌍의 짝이 먼저 지워져도 남은 body를 켜고 지우는 것은 무동작이고, 두 칸을 다시 쓰는 body는 쌍을
+// 물려받지 않는다(서로 닿는다).
+TEST(Physics_BodyPairCollisionPartnerDestroyedFirst) {
+    ArticulatedScene world;
+    REQUIRE(world.scene && world.named);
+    world.Floor(Component(9), world.floating);
+    const PhysicsBodyHandle first = world.Sphere(Component(1), 0, world.falling);
+    const PhysicsBodyHandle second = world.Sphere(Component(2), 1, world.falling);
+    REQUIRE(world.scene->DisableBodyPairCollision(first, second));
+    world.scene->DestroyBody(second);
+    world.scene->EnableBodyPairCollision(first, second);
+    world.scene->DestroyBody(first);
+
+    // 다시 쓴 두 칸: 아래 body 위에 위 body를 떨어뜨리면 쌓인다.
+    const PhysicsBodyHandle lower = world.Sphere(Component(3), 0, world.falling);
+    const PhysicsBodyHandle upper = world.Body(
+        Component(4), BodyShapeElement::Sphere(SphereRadius),
+        ArticulatedScene::Location(0) + Vec3d(0.0, 0.0, SphereRadius * 4.0), world.falling);
+    REQUIRE((lower.index == first.index || lower.index == second.index));
+    REQUIRE((upper.index == first.index || upper.index == second.index));
+    world.Steps(FallSteps);
+    CHECK(Near(world.Read(lower).location.z, FloorHalfThickness + SphereRadius, RestTolerance));
+    CHECK(world.Read(upper).location.z > FloorHalfThickness + SphereRadius * 2.0);
+}
+
 } // namespace physics_articulated_scene_tests_file

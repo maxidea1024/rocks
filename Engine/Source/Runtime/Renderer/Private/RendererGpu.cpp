@@ -3619,8 +3619,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 재구성 법선)이다.
         // view decal 목록(30.5절 RS7d2 — 렌더 lane, 그리지 않는 원인은 decal마다 바뀔 때 로그)이다.
         Array<ViewDecal> viewDecals(*allocator_);
+        bool viewDecalsBuilt = false;
         const auto addDecals = [&](DecalRenderStage stage) noexcept -> Result<void> {
-            if (viewDecals.IsEmpty() && renderScene->Decals().LiveCount() != 0) {
+            if (!viewDecalsBuilt) {
+                viewDecalsBuilt = true;
                 Array<DecalSkip> skipped(*allocator_);
                 if (auto built = BuildViewDecals(renderScene->Decals(), renderer_->Materials(),
                                                  view.view, false, viewDecals, skipped);
@@ -3628,7 +3630,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return built;
                 }
 
-                ReportDecalSkips(skipped.View());
+                ReportDecalSkips(scene, skipped.View());
             }
 
             DecalStageInputs decalInputs;

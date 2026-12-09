@@ -39,8 +39,8 @@ Result<void> SimulateFixedStep(World&, const TickContext& context, void* user) n
 }
 
 // 엔진 자리 PhysicsResults 콜백이다(Physics 단계 끝, 프레임에 한 번 — 3.1·3.4절).
-Result<void> ApplyFrameResults(World& world, const TickContext&, void* user) noexcept {
-    return static_cast<PhysicsWorldSubsystem*>(user)->ApplyResults(world);
+Result<void> ApplyFrameResults(World& world, const TickContext& context, void* user) noexcept {
+    return static_cast<PhysicsWorldSubsystem*>(user)->ApplyResults(world, context.paused);
 }
 
 } // namespace
@@ -130,7 +130,7 @@ void PhysicsWorldSubsystem::Deinitialize(World& world) noexcept {
     simulates_ = false;
 }
 
-Result<void> PhysicsWorldSubsystem::ApplyResults(World& world) noexcept {
+Result<void> PhysicsWorldSubsystem::ApplyResults(World& world, bool paused) noexcept {
     if (!scene_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -192,8 +192,10 @@ Result<void> PhysicsWorldSubsystem::ApplyResults(World& world) noexcept {
 
     // 맨 끝에 end physics 콜백을 등록 순서대로 부른다(UE TG_EndPhysics 컴포넌트 tick — 9.4절).
     // 복사한 목록을 돌아 콜백 안의 등록·해제는 다음 프레임부터다. hit hook이 장면을 지웠으면
-    // 부르지 않는다.
-    if (scene_ && &JoltScene(*scene_) == &scene && !scene.EndPhysicsComponents().IsEmpty()) {
+    // 부르지 않는다. pause 중에는 부르지 않는다(UE EndPhysicsTickFunction bTickEvenWhenPaused 기본
+    // 거짓).
+    if (!paused && scene_ && &JoltScene(*scene_) == &scene &&
+        !scene.EndPhysicsComponents().IsEmpty()) {
         Array<ObjectHandle> callbacks(allocator_);
         if (auto copied = callbacks.TryAppend(scene.EndPhysicsComponents()); !copied) {
             Log::Error(physics::LogPhysics,
@@ -235,10 +237,13 @@ Result<void> PhysicsWorldSubsystem::SimulateStep(double seconds, uint32 frameSte
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 이 step을 포함해 이번 프레임에 남은 스텝 수다(모르면 1 — 목표에 닿는다).
-    const uint32 remaining =
-        frameStepCount > stepsThisFrame_ ? frameStepCount - stepsThisFrame_ : 1;
-    ++stepsThisFrame_;
+    // 이 step을 포함해 이번 프레임에 남은 스텝 수다(모르면 1 — 목표에 닿는다). 스텝 수를 모르는
+    // 직접 호출은 세지 않는다(다음 Tick 프레임의 나눔을 틀지 않게).
+    uint32 remaining = 1;
+    if (frameStepCount > 0) {
+        remaining = frameStepCount > stepsThisFrame_ ? frameStepCount - stepsThisFrame_ : 1;
+        ++stepsThisFrame_;
+    }
     return JoltScene(*scene_).Step(static_cast<float>(seconds), remaining);
 }
 

@@ -281,6 +281,9 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
         }
         void EnableBodyPairCollision(PhysicsBodyHandle, PhysicsBodyHandle) noexcept override {
         }
+        void SetFixedStepLoop(bool) noexcept override {
+        }
+
         Result<void> SetEndPhysicsCallback(ObjectHandle, bool) noexcept override {
             return Result<void>::Success();
         }
