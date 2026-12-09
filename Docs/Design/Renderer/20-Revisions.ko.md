@@ -40,6 +40,7 @@
 - 개정 81(2026-12-07): 28.4절 RS5c distortion 설계 — 특성 버전 3 `usesDistortion`, 소스 define·Refraction 입력, Distortion 타입·그리기 항목, 누적(UE legacy 식, 셰이더 깊이 버림)·적용 pass, CPU 참조·시험. RS5d–RS5e는 28.5절.
 - 개정 82(2026-12-07): 28.4절 RS5c 구현 기록 — 누적 텍스처는 SceneColor 크기, 깊이 Load 좌표·하늘 깊이, 적용 pass의 Copy·Load bilinear, self-test 하한(덮음 256·바뀜 64)과 장치 여섯 통과.
 - 개정 83(2026-12-07): 28.5절 RS5d sky atmosphere 설계 — d1·d2·d3 나눔, desc 변환(UE FAtmosphereSetup), 대기 광원 선택·원반·지면 transmittance, view 상수 slot `SkyAtmosphere`, LUT 넷(RGBA16Float, 크기·표본 수 UE 기본), Load bilinear 표본, 하늘 pass(안개 앞, One·SrcAlpha), 투명 AP, CPU 참조·시험. RS5e는 28.6절, 후속 RS-T13.
+- 개정 130(2026-12-09): RS7d0 구현 기록(30.5절) — 장면 깊이 `D32FloatS8Uint`(능력 질의, 대체 `D24UnormS8Uint`), base pass 수신 스텐실 bit 7·그리기마다 기준 값, 깊이 Load attachment의 스텐실 Load, 인스턴스 flag `RenderInstanceNoDecals`와 base pass 묶음 나눔, 시험.
 - 개정 129(2026-12-09): RS7c3b 리뷰 반영(30.4절) — 스펙 문구 정정, 이력 export 전 retire 자리 확보, CPU 참조 NaN floor 처리.
 - 개정 128(2026-12-09): RS7d decal 설계(30.5절) — Deferred GBuffer decal·Forward+ DBuffer·Emissive·AO stage, RS7d0 깊이·스텐실 전환(`D32FloatS8Uint`, 수신 bit)부터 RS7d5 capture decal까지 나눔, `RenderDecalDesc`, 머티리얼 계약 MRD12(`decalWrites`·`decalResponse`), 셰이더 타입·식·블렌드 표·DBuffer 자원, 시험. mesh decal·pre-stencil·DBuffer mask는 RS-T 후속.
 - 개정 127(2026-12-09): RS7c3b 구현 계획·기록(30.4절) — 시간 필터 원문 분리·uint wrap, `LatestGtaoHistory`, 이력 가장자리 흰색 혼합, GTAO 프레임 소비 하한 제외; GTAO 시간 필터 CS(UE 식 그대로, 정수 Load 표본 규칙), 상수 `GtaoTemporalConstants`, AO 자원에 velocity·이력 칸, view 이력 목록(TAA와 같은 수명, 없으면 흰 1×1), CPU 참조·단위·self-test GTAO 두 프레임.

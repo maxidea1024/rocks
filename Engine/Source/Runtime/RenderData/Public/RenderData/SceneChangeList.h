@@ -32,7 +32,10 @@ enum RenderInstanceFlagBits : uint32 {
     // 움직일 수 있다(정적 조명 대상 아님).
     RenderInstanceMovable = 1u << 1,
     // 그린다(끄면 장면에 남고 그리지 않는다).
-    RenderInstanceVisible = 1u << 2
+    RenderInstanceVisible = 1u << 2,
+    // decal을 받지 않는다(UE bReceivesDecals 거짓 — 기본은 받는다, Renderer 30.5절 RS7d0). base
+    // pass가 스텐실 수신 bit를 쓰지 않고 Forward+ base pass가 DBuffer를 읽지 않는다.
+    RenderInstanceNoDecals = 1u << 3
 };
 
 struct RenderInstanceDesc {

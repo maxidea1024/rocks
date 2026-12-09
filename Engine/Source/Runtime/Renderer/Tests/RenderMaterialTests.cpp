@@ -733,4 +733,48 @@ TEST(RenderMaterial_EngineDefaultFollowsContextAndVerdicts) {
     CHECK(bench.scene.MissingDefaultSections() == 0);
 }
 
+// 시험: decal 수신(30.5절 RS7d0)은 base pass 묶음만 나눈다 — RenderInstanceNoDecals 인스턴스는
+// receivesDecals 거짓 묶음이고 위치 depth 묶음은 나누지 않는다. flag 갱신은 draw item을 다시 만들지
+// 않아도 다음 묶기에 보인다.
+TEST(RenderMaterial_BasePassBatchesSplitByDecalReceive) {
+    Bench bench;
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(both)},
+                                {Instance(1), InstanceWith(both)}};
+    adds[1].desc.flags |= render::RenderInstanceNoDecals;
+    REQUIRE(bench.Add(adds));
+
+    const auto count = [](const Array<render::InstanceBatch>& batches, bool receives) noexcept {
+        uint32 found = 0;
+        for (const render::InstanceBatch& batch : batches) {
+            found += batch.receivesDecals == receives ? 1u : 0u;
+        }
+
+        return found;
+    };
+    // section 둘 × 수신 둘이다(묶음마다 인스턴스 하나).
+    Array<render::InstanceBatch> base = bench.Batches(MeshPass::BasePass);
+    REQUIRE(base.Size() == 4);
+    CHECK(count(base, true) == 2 && count(base, false) == 2);
+    for (const render::InstanceBatch& batch : base) {
+        CHECK(batch.count == 1);
+    }
+
+    // 위치 depth는 수신과 무관하게 section마다 둘을 묶는다.
+    Array<render::InstanceBatch> depth = bench.Batches(MeshPass::PositionDepth);
+    REQUIRE(depth.Size() == 2);
+    CHECK(depth[0].count == 2 && depth[1].count == 2 && count(depth, true) == 2);
+
+    // 수신을 다시 켜면 base pass도 section마다 하나로 합쳐진다.
+    const render::RenderInstanceFlagsUpdate update{Instance(1), render::RenderInstanceVisible};
+    SceneChangeList changes;
+    changes.flagUpdates = Span<const render::RenderInstanceFlagsUpdate>(&update, 1);
+    REQUIRE(bench.Apply(changes));
+    base = bench.Batches(MeshPass::BasePass);
+    REQUIRE(base.Size() == 2);
+    CHECK(base[0].count == 2 && base[1].count == 2 && count(base, true) == 2);
+}
+
 } // namespace render_material_tests_file

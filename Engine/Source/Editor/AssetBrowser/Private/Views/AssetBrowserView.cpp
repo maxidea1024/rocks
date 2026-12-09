@@ -1234,7 +1234,7 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
 }
 
-bool AssetBrowserView::SelfCheck() noexcept {
+bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     // 처음 상태를 적어 둔다(22.5절 ST8a4 12 — 끝에 되돌린다). 이력·필터는 옮겨 두고 빈 채로 본다.
     const AssetBrowserViewMode mode = mode_;
     const AssetBrowserSortColumn sortColumn = sortColumn_;
@@ -1254,10 +1254,20 @@ bool AssetBrowserView::SelfCheck() noexcept {
                                     "be saved");
     }
 
+    // 22장 검사는 엔진 콘텐츠를 본다(프로젝트가 열리면 기본 꺼짐 — 23장 STD58).
+    const bool showEngine = showEngine_;
+    SetShowEngineContent(true);
     bool passed = saved;
     passed = CheckTree() && passed;
     passed = CheckViewFeatures() && passed;
     passed = CheckActions() && passed;
+    if (context.scratchProject) {
+        passed = CheckImport() && passed;
+    } else {
+        Log::Info(LogAssetBrowser, "The Asset Browser import checks are skipped on a user project");
+    }
+
+    SetShowEngineContent(showEngine);
     // 되돌린다: 필터·검색어·폴더·보기·정렬·이력·선택 순서다(이력은 Navigate가 쓰지 않게 끝에 둔다).
     typeFilter_ = Move(typeFilter);
     if (!query_.TryAssign(query.View())) {
