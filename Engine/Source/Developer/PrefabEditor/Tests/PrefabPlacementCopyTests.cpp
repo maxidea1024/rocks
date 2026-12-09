@@ -20,9 +20,24 @@ namespace {
 constexpr double FrameSeconds = 1.0 / 60.0;
 // 원형에 더한 hook 계수 Component의 NodeGuid다.
 constexpr Guid LifecycleNode{0x4c494645ull, 1};
+// 편집 세션 fill이 새 추가 노드에 주는 NodeGuid다(sync 기본 표의 무작위 값과 다르다).
+constexpr Guid SessionNode{0x53455353ull, 7};
 
 Result<Guid> LifecycleNodeGuid(ObjectHandle, void*) noexcept {
     return Result<Guid>::Success(LifecycleNode);
+}
+
+Result<Guid> SessionNodeGuid(ObjectHandle, void*) noexcept {
+    return Result<Guid>::Success(SessionNode);
+}
+
+// 편집 세션 fill: 부른 수를 세고 guids를 세션 표로 바꾼다.
+Result<void> SessionFill(PrefabInstanceId, const PrefabInstanceRecord&,
+                         PrefabPlacementCaptureInput& input, void* user) noexcept {
+    ++*static_cast<uint32*>(user);
+    input.guids.nodeGuid = &SessionNodeGuid;
+    input.guids.user = nullptr;
+    return Result<void>::Success();
 }
 
 // 인스턴스 id의 펼친 Actor ID가 모두 DerivePrefabEntityId(instance, 원형 노드)인지다.
@@ -72,14 +87,24 @@ usize PlacementCount(World& world, ObjectHandle level) noexcept {
 
 } // namespace
 
-// 복사: 새 추적 열쇠·파생 Entity ID, 같은 Level, 옮긴 transform, override(part 값·추가 노드
-// NodeGuid) 유지. 빈 Guid InvalidArgument, 같은 Guid AlreadyExists(인스턴스 수 그대로). 저장하면
+// 복사: 새 추적 열쇠·파생 Entity ID, 같은 Level, 옮긴 transform, override(part 값·추가 노드) 유지.
+// 입력은 저장 길과 같다 — 편집 세션 fill을 부르고 추가 노드가 세션 표의 NodeGuid를 받는다. 빈 Guid
+// InvalidArgument, 같은 Guid AlreadyExists(인스턴스 수 그대로, issues는 들어올 때 크기). 저장하면
 // 배치 기록 둘이다.
 TEST(PrefabPlacement_EditorCopyReissuesInstance) {
     PlacementScene scene("prefab-placement-copy");
     REQUIRE(scene.ready);
     EditorSide side(scene);
     REQUIRE(side.Start(31));
+    // 편집 세션 fill이 있는 sync로 바꾼다(배치 서비스의 sync 몫은 하나다).
+    uint32 fills = 0;
+    side.sync.Reset();
+    PrefabPlacementInputs inputs;
+    inputs.fill = &SessionFill;
+    inputs.user = &fills;
+    auto session = PrefabPlacementSync::Create(scene.env.allocator, *side.placements, inputs);
+    REQUIRE(session);
+    side.sync = Move(session.Value());
     REQUIRE(side.Open());
     auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
     REQUIRE(placed);
@@ -88,12 +113,11 @@ TEST(PrefabPlacement_EditorCopyReissuesInstance) {
     REQUIRE(SetPartSetting(*side.world, actor, ChangedSetting));
     auto extra = side.world->AddComponent<SaveComponent>(actor);
     REQUIRE(extra);
-    auto extraNode = side.sync->NodeGuid(extra.Value());
-    REQUIRE(extraNode);
 
     auto copy =
         DuplicatePrefabPlacement(*side.sync, placed.Value(), ThirdInstance, At(0.0, SecondY, 0.0));
     REQUIRE(copy);
+    CHECK(fills == 1);
     const PrefabInstanceRecord* record = side.prefabs->FindInstance(copy.Value());
     REQUIRE(record != nullptr);
     CHECK(record->instanceGuid == ThirdInstance);
@@ -102,7 +126,7 @@ TEST(PrefabPlacement_EditorCopyReissuesInstance) {
     REQUIRE(!record->actors.IsEmpty());
     const ObjectHandle copied = record->actors[0];
     REQUIRE(record->added.Size() == 1);
-    CHECK(record->added[0].node == extraNode.Value() && !record->added[0].handle.IsNull());
+    CHECK(record->added[0].node == SessionNode && !record->added[0].handle.IsNull());
     CHECK(side.world->GetEntityId(copied) != side.world->GetEntityId(actor));
     CHECK(EntitiesDerivedFrom(side, copy.Value(), ThirdInstance));
     CHECK(PartSetting(*side.world, copied) == ChangedSetting);
@@ -110,9 +134,12 @@ TEST(PrefabPlacement_EditorCopyReissuesInstance) {
 
     auto empty = DuplicatePrefabPlacement(*side.sync, placed.Value(), Guid{}, At(0.0, 0.0, 0.0));
     CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
-    auto same =
-        DuplicatePrefabPlacement(*side.sync, placed.Value(), FirstInstance, At(0.0, 0.0, 0.0));
+    Array<PrefabOverrideIssue> issues(scene.env.allocator);
+    REQUIRE(issues.TryPushBack(PrefabOverrideIssue{}));
+    auto same = DuplicatePrefabPlacement(*side.sync, placed.Value(), FirstInstance,
+                                         At(0.0, 0.0, 0.0), &issues);
     CHECK(!same && same.Error() == ErrorCode::AlreadyExists);
+    CHECK(issues.Size() == 1);
     CHECK(side.prefabs->InstanceCount() == 2);
 
     REQUIRE(side.Save());
@@ -146,6 +173,8 @@ TEST(PrefabPlacement_TryoutKeepsIds) {
         CHECK(FirstPlacementTranslation(*edit.world, edit.level) == Vec3d(FirstX, 0.0, 0.0));
 
         REQUIRE(SetPrefabInstanceTransform(*edit.prefabs, placed.Value(), moved));
+        // 옮기기는 기록을 바꾸지 않는다 — 바꾸는 것은 SyncLevelsForTryout이다.
+        CHECK(FirstPlacementTranslation(*edit.world, edit.level) == Vec3d(FirstX, 0.0, 0.0));
         REQUIRE(SyncLevelsForTryout(*edit.world));
         CHECK(FirstPlacementTranslation(*edit.world, edit.level) == moved.translation);
         entity = edit.world->GetEntityId(actor);
@@ -171,9 +200,34 @@ TEST(PrefabPlacement_TryoutKeepsIds) {
     CHECK(ErrorOf(SyncLevelsForTryout(*tryout.world)) == ErrorCode::InvalidArgument);
 }
 
+// Tryout 복제 전 sync의 정리: 파괴 대기 Actor를 남긴 채 부르면 Settle 뒤 성공하고 World가
+// settled다. 배치 기록은 옮긴 transform이다.
+TEST(PrefabPlacement_TryoutSyncSettlesFirst) {
+    PlacementScene scene("prefab-placement-tryout-settle");
+    REQUIRE(scene.ready);
+    EditorSide edit(scene);
+    REQUIRE(edit.Start(36));
+    REQUIRE(edit.Open());
+    auto placed = edit.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(placed);
+    SpawnParams params;
+    params.level = edit.level;
+    auto doomed = edit.world->SpawnActor<SaveActor>(params);
+    REQUIRE(doomed);
+    REQUIRE(edit.world->DestroyActor(doomed.Value()));
+    REQUIRE(!edit.world->IsSettled());
+    REQUIRE(SetPrefabInstanceTransform(*edit.prefabs, placed.Value(), At(0.0, SecondY, 0.0)));
+
+    REQUIRE(SyncLevelsForTryout(*edit.world));
+    CHECK(edit.world->IsSettled());
+    CHECK(PlacementCount(*edit.world, edit.level) == 1);
+    CHECK(FirstPlacementTranslation(*edit.world, edit.level) == Vec3d(0.0, SecondY, 0.0));
+}
+
 // 편집 World 게임 hook 없음: hook 계수 Component가 든 prefab의 배치를 편집 World로 연 레벨에서
 // 펼치면 등록 1·게임 hook 0이고, Tick 뒤에도 0이며 배치를 다시 펼치지 않는다(인스턴스 수·등록 수
-// 그대로). 펼친 노드에 Runtime 출처 Component가 없다.
+// 그대로). 펼친 노드에 Runtime 출처 Component가 없다. 양성 대조: 같은 레벨을 Tryout World로 열어
+// BeginPlay·Tick하면 게임 hook 계수가 오른다.
 TEST(EditWorld_NoGameHooksRun) {
     PlacementScene scene("prefab-placement-edit-hooks");
     REQUIRE(scene.ready);
@@ -232,6 +286,19 @@ TEST(EditWorld_NoGameHooksRun) {
     }
 
     CHECK(components != 0);
+
+    PrefabLifecycleComponent::ResetCounts();
+    EditorSide tryout(scene);
+    REQUIRE(tryout.Start(37, false, WorldKind::Tryout));
+    REQUIRE(tryout.Open());
+    CHECK(tryout.prefabs->InstanceCount() == 1);
+    REQUIRE(tryout.world->BeginPlay());
+    REQUIRE(tryout.world->Tick(FrameSeconds));
+    REQUIRE(tryout.world->Tick(FrameSeconds));
+    const world_fixture::PrefabLifecycleCounts played = PrefabLifecycleComponent::Counts();
+    CHECK(played.registered == 1);
+    CHECK(played.awake == 1 && played.enabled == 1 && played.started == 1);
+    CHECK(played.ticked != 0);
 }
 
 } // namespace rocks::prefab_placement_copy_tests_file
