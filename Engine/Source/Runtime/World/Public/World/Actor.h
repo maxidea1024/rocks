@@ -494,8 +494,11 @@ private:
 #if ROCKS_WITH_EDITOR_DATA
     // 표시 이름이다(EditorOnly 필드 — 쿠킹 본문에 없다, LevelPackage 6.1절 LP-W2). 부수 효과가 없어
     // 편집 경로가 바로 쓴다(EditorOnly 필드는 Notify를 달 수 없다 — RMC2901. 편집기는 Transaction
-    // 통지로 다시 그린다).
-    ROCKS_PROPERTY(EditorOnly, Name = "label") String label_;
+    // 통지로 다시 그린다). Edit은 편집 명령(Outliner 이름 바꾸기 — RocksStrata 24장 STD66)이 쓰기
+    // 위해서다. MaxLabelBytes 상한은 편집기 World 문서 규칙(WorldDocument::CheckEdit)이 건다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "label", Category = "Actor",
+                   Help = "Display name of the actor in the editor. It does not have to be unique.")
+    String label_;
 #endif
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;

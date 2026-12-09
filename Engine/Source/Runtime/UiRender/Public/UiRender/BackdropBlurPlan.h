@@ -98,6 +98,9 @@ struct BackdropBlurPlan {
     uint32 resultHeight = 0;
 };
 
+// 커널을 세기에서 정하는 값이다(UE SBackgroundBlur BlurRadius 미지정 — round(3 × 세기)).
+inline constexpr int32 AutoBackdropBlurKernel = -1;
+
 // width × height 흐림 영역의 사슬을 계획한다. pass가 적어도 하나다(σ ≥ 0.5). 실패: 크기 0·세기
 // 규칙 위반 InvalidArgument.
 //

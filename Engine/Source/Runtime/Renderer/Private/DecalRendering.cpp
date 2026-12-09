@@ -4,9 +4,29 @@
 #include <Core/Math/MathUtility.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Renderer/RenderView.h>
+#include <Shared/DecalDefinitions.h>
 
 // decal 그리기 규칙과 CPU 참조다(Docs/Design/Renderer 30.5절 — UE DRC·DRS·PDD·DBS·DD).
 namespace rocks::render {
+
+// 셰이더 공용 번호(Shared/DecalDefinitions.h — DecalCommon.rsh 전처리)와 같은 값이다.
+static_assert(static_cast<uint32>(DecalRenderStage::None) == DECAL_RENDERSTAGE_NONE);
+static_assert(static_cast<uint32>(DecalRenderStage::BeforeBasePass) ==
+              DECAL_RENDERSTAGE_BEFOREBASEPASS);
+static_assert(static_cast<uint32>(DecalRenderStage::BeforeLighting) ==
+              DECAL_RENDERSTAGE_BEFORELIGHTING);
+static_assert(static_cast<uint32>(DecalRenderStage::Emissive) == DECAL_RENDERSTAGE_EMISSIVE);
+static_assert(static_cast<uint32>(DecalRenderStage::AmbientOcclusion) == DECAL_RENDERSTAGE_AO);
+static_assert(static_cast<uint32>(DecalRenderTargetMode::DBuffer) ==
+              DECAL_RENDERTARGETMODE_DBUFFER);
+static_assert(static_cast<uint32>(DecalRenderTargetMode::SceneColorAndGBuffer) ==
+              DECAL_RENDERTARGETMODE_GBUFFER);
+static_assert(static_cast<uint32>(DecalRenderTargetMode::SceneColorAndGBufferNoNormal) ==
+              DECAL_RENDERTARGETMODE_GBUFFER_NONORMAL);
+static_assert(static_cast<uint32>(DecalRenderTargetMode::SceneColor) ==
+              DECAL_RENDERTARGETMODE_SCENECOLOR);
+static_assert(static_cast<uint32>(DecalRenderTargetMode::AmbientOcclusion) ==
+              DECAL_RENDERTARGETMODE_AO);
 
 namespace {
 

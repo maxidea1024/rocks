@@ -433,6 +433,10 @@ int Run(launch::ApplicationContext& context) noexcept {
             return blurChecked;
         }
 
+        if (const int glassChecked = VerifyGlassQuality(allocator, renderer); glassChecked != 0) {
+            return glassChecked;
+        }
+
         const int checked = VerifyWidgetSurfaces(allocator, renderer, lane);
         if (checked != 0 || surfaceTest) {
             return checked;

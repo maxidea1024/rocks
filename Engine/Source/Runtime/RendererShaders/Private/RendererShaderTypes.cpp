@@ -33,6 +33,12 @@ constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
+constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
+constexpr char DeferredDecalGBufferSource[] = "/Engine/Private/Decal/DeferredDecalGBuffer.rsf";
+constexpr char DBufferDecalSource[] = "/Engine/Private/Decal/DBufferDecal.rsf";
+constexpr char DeferredDecalEmissiveSource[] = "/Engine/Private/Decal/DeferredDecalEmissive.rsf";
+constexpr char DeferredDecalAmbientOcclusionSource[] =
+    "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
 constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
@@ -431,6 +437,65 @@ constexpr shader::ShaderTypeDesc DistortionVertexDesc =
 constexpr shader::ShaderTypeDesc DistortionPixelDesc =
     MakeDistortionPass(DistortionPixelType, "DistortionPixel", shader::ShaderStagePixel);
 
+// deferred decal(30.5절 개정 136): PS는 DeferredDecal 영역 전용 머티리얼 타입(정점 입력 축 없음),
+// 파라미터는 메시 pass 넷(머티리얼 공급이 GPU Scene 읽기를 include한다) + Decal이다.
+constexpr shader::ShaderParameterLayout DecalLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<DecalConstants>()};
+
+constexpr shader::ShaderParameterLayout DecalVertexLayouts[] = {
+    shader::ShaderParameterLayoutOf<DecalConstants>()};
+
+// decal PS 거르기: 지원 DeferredDecal 머티리얼이고 그 stage가 desc에 있다(엔진 기본 머티리얼은 영역
+// 전용 표지로 빠진다).
+template <bool (*StageCondition)(const material::MaterialShaderTraitsFixed&)>
+bool DecalPassShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId, uint32,
+                            const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !RendererSupportsMaterial(traits, format)) {
+        return false;
+    }
+
+    return StageCondition(traits);
+}
+
+constexpr shader::ShaderTypeDesc MakeDecalPixel(shader::ShaderTypeName name, StringView source,
+                                                shader::ShaderMaterialShouldCompileFunction filter,
+                                                uint32 renderPaths) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, source, name.name, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = filter;
+    desc.renderPaths = renderPaths;
+    desc.parameterLayouts = DecalLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeDecalVertex() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        DeferredDecalVertexType, DeferredDecalVertexSource, "DeferredDecalVertex",
+        shader::ShaderStageVertex, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = DecalVertexLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DeferredDecalVertexDesc = MakeDecalVertex();
+constexpr shader::ShaderTypeDesc DeferredDecalPixelDesc = MakeDecalPixel(
+    DeferredDecalPixelType, DeferredDecalGBufferSource,
+    &DecalPassShouldCompile<&DeferredDecalPassNeeded>, shader::ShaderRenderPathDeferred);
+constexpr shader::ShaderTypeDesc DBufferDecalPixelDesc = MakeDecalPixel(
+    DBufferDecalPixelType, DBufferDecalSource, &DecalPassShouldCompile<&DBufferDecalPassNeeded>,
+    shader::ShaderRenderPathForwardPlus);
+constexpr shader::ShaderTypeDesc DeferredDecalEmissivePixelDesc = MakeDecalPixel(
+    DeferredDecalEmissivePixelType, DeferredDecalEmissiveSource,
+    &DecalPassShouldCompile<&DecalEmissivePassNeeded>, shader::ShaderRenderPathForwardPlus);
+constexpr shader::ShaderTypeDesc DeferredDecalAmbientOcclusionPixelDesc = MakeDecalPixel(
+    DeferredDecalAmbientOcclusionPixelType, DeferredDecalAmbientOcclusionSource,
+    &DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>, shader::ShaderRenderPathDeferred);
+
 // 굴절 적용 PS(28.4절 — 정점 입력 축 없음, 두 렌더 경로)다.
 constexpr shader::ShaderParameterLayout DistortionApplyLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -606,6 +671,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DistortionVertexDesc,
                                                    &DistortionPixelDesc,
                                                    &DistortionApplyPixelDesc,
+                                                   &DeferredDecalVertexDesc,
+                                                   &DeferredDecalPixelDesc,
+                                                   &DBufferDecalPixelDesc,
+                                                   &DeferredDecalEmissivePixelDesc,
+                                                   &DeferredDecalAmbientOcclusionPixelDesc,
                                                    &SkyTransmittanceLutComputeDesc,
                                                    &SkyMultiScatteringLutComputeDesc,
                                                    &SkyViewLutComputeDesc,
@@ -671,6 +741,41 @@ bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) no
            traits.blendMode == BlendMode::Modulate || traits.blendMode == BlendMode::AlphaComposite;
 }
 
+namespace {
+
+bool IsDecal(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::DeferredDecal;
+}
+
+// base color·법선·roughness 중 하나를 쓴다(AlphaComposite는 법선을 버린다 — UE FinalizeBlendDesc).
+bool DecalWritesSurface(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    const bool normal = (traits.decalWrites & material::MaterialDecalWriteNormal) != 0 &&
+                        traits.blendMode != BlendMode::AlphaComposite;
+    return (traits.decalWrites &
+            (material::MaterialDecalWriteBaseColor | material::MaterialDecalWriteRoughness)) != 0 ||
+           normal;
+}
+
+} // namespace
+
+bool DeferredDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return IsDecal(traits) && (DecalWritesSurface(traits) ||
+                               (traits.decalWrites & material::MaterialDecalWriteEmissive) != 0);
+}
+
+bool DBufferDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return IsDecal(traits) && DecalWritesSurface(traits);
+}
+
+bool DecalEmissivePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return IsDecal(traits) && (traits.decalWrites & material::MaterialDecalWriteEmissive) != 0;
+}
+
+bool DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return IsDecal(traits) &&
+           (traits.decalWrites & material::MaterialDecalWriteAmbientOcclusion) != 0;
+}
+
 bool DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return TranslucentPassNeeded(traits) && traits.usesDistortion;
 }
@@ -701,7 +806,21 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
                set.FindMaterialEntry(bundleId, type.nameHash, vertexInputType).IsOk();
     };
 
-    // decal 영역의 묶음은 decal 타입이 생길 때(RS7d1b3)까지 그릴 수 없다(30.5절 개정 133).
+    // decal 영역은 경로마다 desc stage의 PS(정점 입력 축 없음)가 있어야 한다(30.5절 개정 136). 다른
+    // 영역은 메시 pass 타입이 없어 그릴 수 없다.
+    if (traits.domain == MaterialDomain::DeferredDecal) {
+        const auto decal = [&](const shader::ShaderTypeDesc& type, bool needed) noexcept {
+            return !needed || !shader::ShaderTypeAvailableInFormat(type, facts) ||
+                   set.FindMaterialEntry(bundleId, type.nameHash, shader::NoVertexInputType).IsOk();
+        };
+        const bool complete =
+            decal(DeferredDecalPixelDesc, DeferredDecalPassNeeded(traits)) &&
+            decal(DBufferDecalPixelDesc, DBufferDecalPassNeeded(traits)) &&
+            decal(DeferredDecalEmissivePixelDesc, DecalEmissivePassNeeded(traits)) &&
+            decal(DeferredDecalAmbientOcclusionPixelDesc, DecalAmbientOcclusionPassNeeded(traits));
+        return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+    }
+
     if (traits.domain != MaterialDomain::Surface) {
         return MaterialBundleState::Incomplete;
     }
