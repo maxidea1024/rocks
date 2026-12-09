@@ -27,7 +27,7 @@ Result<void> WorldDocument::TrackLevels(EditorPackageSet& set) noexcept {
     return Result<void>::Success();
 }
 
-Result<LevelSaveResult> WorldDocument::SaveLevel(AssetId level, AssetDatabaseLock& lock,
+Result<LevelSaveResult> WorldDocument::SaveLevel(AssetId level, const AssetDatabaseLock& lock,
                                                  AssetDiagnostic* failure) noexcept {
     using Out = LevelSaveResult;
     if (levels_ == nullptr) {

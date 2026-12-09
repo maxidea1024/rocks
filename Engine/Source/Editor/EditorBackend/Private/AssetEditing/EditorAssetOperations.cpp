@@ -6,6 +6,7 @@
 #include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 
 // 에디터 에셋 세션의 조작 넷(이름 바꾸기·이동·삭제·복제)이다(Docs/Design/RocksStrata/
 // 22-AssetBrowser.ko.md 22.3절 STD48). 순서: 쓰기 구간 → 열린 패키지 처리 → 서비스 → 구간 닫기.
@@ -36,6 +37,22 @@ Result<void> ChildPath(String& out, StringView directory, StringView name) noexc
     }
 
     return out.TryAppend(name);
+}
+
+// 패키지를 만든 단계 종류의 로그 이름이다(CreatesPackage인 종류).
+StringView CreatedKindName(AssetOperationKind kind) noexcept {
+    switch (kind) {
+    case AssetOperationKind::Import:
+        return "import";
+    case AssetOperationKind::Create:
+        return "create";
+    case AssetOperationKind::Duplicate:
+    case AssetOperationKind::Move:
+    case AssetOperationKind::Delete:
+        break;
+    }
+
+    return "duplicate";
 }
 
 } // namespace
@@ -692,6 +709,106 @@ Result<void> EditorAssetSession::DuplicateCore(StringView source,
     return Result<void>::Success();
 }
 
+Result<void> EditorAssetSession::CreateLevel(StringView path,
+                                             AssetOperationReport& report) noexcept {
+    report.Clear();
+    if (!open_ || types_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto target = ParsePath(*allocator_, path, report);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    if (target.Value().GetMount() != AssetMount::Game) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto scope = BeginWrite();
+    if (!scope) {
+        return Result<void>::Failure(scope.Error());
+    }
+
+    DuplicateNameSequence names(target.Value().Name());
+    String name(*allocator_);
+    String text(*allocator_);
+    for (uint32 attempt = 0; attempt < MaxDuplicateNameAttempts; ++attempt) {
+        if (auto next = names.Next(name); !next) {
+            return next;
+        }
+
+        if (auto joined = ChildPath(text, target.Value().Directory(), name.View()); !joined) {
+            return joined;
+        }
+
+        auto candidate = ParsePath(*allocator_, text.View(), report);
+        if (!candidate) {
+            return Result<void>::Failure(candidate.Error());
+        }
+
+        auto free = IsPathFree(candidate.Value());
+        if (!free) {
+            return Result<void>::Failure(free.Error());
+        }
+
+        if (!free.Value()) {
+            continue;
+        }
+
+        report.diagnostic = AssetDiagnostic{};
+        auto made = NewLevelAsset(*allocator_, Packages(), *types_, candidate.Value(), AssetId{},
+                                  &report.diagnostic);
+        // 검사와 만들기 사이에 생긴 점유(외부 변경)는 다음 후보로 다시 한다.
+        if (!made && made.Error() == ErrorCode::AlreadyExists &&
+            report.diagnostic.code == AssetDiagnosticCode::DuplicatePath) {
+            continue;
+        }
+
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        auto owner = Packages().FindPathOwner(candidate.Value(), AssetId{});
+        if (!owner || owner.Value().IsNull()) {
+            Log::Error(LogEditorBackend, "The new level '{Path}' was created but cannot be found",
+                       candidate.Value().Text());
+            return Result<void>::Failure(owner ? ErrorCode::NotFound : owner.Error());
+        }
+
+        const AssetId id = owner.Value();
+        if (auto saved = Packages().Save(id, scope.Value().Lock(), EditorSaveOptions{},
+                                         &report.warnings, &report.diagnostic);
+            !saved) {
+            // 저장하지 않은 새 패키지는 닫는 것으로 끝난다(파일이 없다).
+            if (auto closed = Packages().Close(id); !closed) {
+                Log::Warning(LogEditorBackend,
+                             "The unsaved new level '{Path}' could not be closed ({Error})",
+                             candidate.Value().Text(), ErrorCodeName(closed.Error()));
+            }
+
+            return saved;
+        }
+
+        // 만든 레벨은 열린 채 두지 않는다(여는 쪽이 OpenLevel로 연다 — 복제 사본과 같다).
+        if (auto closed = Packages().Close(id); !closed) {
+            Log::Warning(LogEditorBackend,
+                         "The new level '{Path}' could not be closed ({Error}); it stays open",
+                         candidate.Value().Text(), ErrorCodeName(closed.Error()));
+        }
+
+        report.id = id;
+        if (auto assigned = report.path.TryAssign(candidate.Value().Text()); !assigned) {
+            return assigned;
+        }
+
+        Record(AssetOperationKind::Create, report.path.View(), false, report);
+        return Result<void>::Success();
+    }
+
+    return Result<void>::Failure(ErrorCode::AlreadyExists);
+}
+
 void EditorAssetSession::Record(AssetOperationKind kind, StringView before, bool force,
                                 AssetOperationReport& report) noexcept {
     // 되살릴 파일이 없는 삭제(저장하지 않은 새 패키지 등)는 되돌릴 수 없다(22.6절 계약).
@@ -897,7 +1014,8 @@ Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteM
 
         return MoveCore(step.after.View(), step.before.View(), report);
     case AssetOperationKind::Duplicate:
-    case AssetOperationKind::Import: {
+    case AssetOperationKind::Import:
+    case AssetOperationKind::Create: {
         if (auto checked = CheckStepId(step.after.View(), step.id, report); !checked) {
             return checked;
         }
@@ -933,7 +1051,8 @@ Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteM
 
         return MoveCore(step.before.View(), step.after.View(), report);
     case AssetOperationKind::Duplicate:
-    case AssetOperationKind::Import: {
+    case AssetOperationKind::Import:
+    case AssetOperationKind::Create: {
         auto restored = RestoreStep(step.trashFile.View(), step.after.View(), report);
         if (restored) {
             step.trashFile.Clear();
@@ -1106,9 +1225,7 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
         if (CreatesPackage(step.kind) && step.trashFile.IsEmpty()) {
             Log::Warning(LogEditorBackend,
                          "The {Kind} '{Path}' was undone without a trash file; it cannot be redone",
-                         step.kind == AssetOperationKind::Import ? StringView("import")
-                                                                 : StringView("duplicate"),
-                         report.path.View());
+                         CreatedKindName(step.kind), report.path.View());
             history_.RemoveStep(*record, index);
         }
     }

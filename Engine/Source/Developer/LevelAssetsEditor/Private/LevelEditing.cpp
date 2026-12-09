@@ -503,7 +503,7 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
 } // namespace
 
 Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
-                                  AssetDatabaseLock& lock, World& world, ObjectHandle level,
+                                  const AssetDatabaseLock& lock, World& world, ObjectHandle level,
                                   AssetId asset, AssetDiagnostic* failure) noexcept {
     using Out = LevelSaveResult;
     PreparedLevelSave prepared(allocator);
