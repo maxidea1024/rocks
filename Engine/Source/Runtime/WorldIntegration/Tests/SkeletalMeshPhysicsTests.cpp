@@ -120,8 +120,57 @@ TEST(SkeletalPhysics_MotionAndBodyCollision) {
     CHECK(Near(rig.Read(bodies[HandBody]).location.z, 0.0));
 }
 
-// Static 컴포넌트는 모든 body가 Static이고(시뮬레이션 표지 거짓) constraint를 만들지 않는다.
-// follower에는 물리 상태가 없다.
+// body 중력은 body와 컴포넌트 값의 AND다(UE InitBodies): 컴포넌트 중력을 끄면 시뮬레이션하는
+// body도 떨어지지 않는다. 형상이 없거나 뼈가 없는 body는 컴포넌트가 시뮬레이션해도 시뮬레이션
+// 중이 아니고(UE IsInstanceSimulatingPhysics — 무효 body), 뼈가 없는 body 무게는 0이다.
+TEST(SkeletalPhysics_ComponentGravityAndMissingBody) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.Spawn([](SkeletalMeshComponent& component) noexcept {
+        component.SetSimulatePhysics(true);
+        component.SetEnableGravity(false);
+    });
+    REQUIRE(!mesh.IsNull());
+    PhysicsBodyHandle root;
+    PhysicsBodyHandle arm;
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        REQUIRE(component.PhysicsBodies().Size() == TestBodies);
+        CHECK(component.PhysicsBodies()[MissingBody].IsNull());
+        CHECK(!component.IsBodySimulating(MissingBody));
+        CHECK(component.BodyBlendWeight(MissingBody) == 0.0f);
+        CHECK(component.IsBodySimulating(RootBody));
+        root = component.PhysicsBodies()[RootBody];
+        arm = component.PhysicsBodies()[ArmBody];
+    });
+
+    rig.Frames(FallFrames);
+    CHECK(Near(rig.Read(root).location.z, 0.0));
+    CHECK(Near(rig.Read(arm).location.z, 0.0));
+}
+
+// 생성이 중간에 실패하면(장면이 받지 않는 constraint 한계) 만든 body를 모두 지우고 물리 상태가
+// 없다.
+TEST(SkeletalPhysics_FailedCreationLeavesNoBodies) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    SharedPtr<const PhysicsAssetShared> physics = rig.MakePhysics();
+    REQUIRE(physics && physics->constraints.Size() == 1u);
+    // 막 만든 사본이라 다른 소유자가 없다(시험만 값을 바꾼다).
+    const_cast<PhysicsAssetShared&>(*physics).constraints[0].defaults.limits.linearLimit = -1.0;
+    const uint32 sceneBodies = rig.Scene().Stats().bodies;
+    const ObjectHandle mesh = rig.Spawn([](SkeletalMeshComponent&) noexcept {}, Move(physics));
+    REQUIRE(!mesh.IsNull());
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(!component.HasSystemState(SystemStateKind::Physics));
+        CHECK(component.PhysicsBodies().IsEmpty());
+        CHECK(component.PhysicsConstraints().IsEmpty());
+        CHECK(component.RootBodyIndex() == SkeletalMeshComponent::NoPhysicsBody);
+    });
+    CHECK(rig.Scene().Stats().bodies == sceneBodies);
+}
+
+// Static 컴포넌트는 모든 body가 Static이고(시뮬레이션 표지 거짓) constraint를 만들지 않는다
+// (constraint 칸은 에셋 순 빈 handle). follower에는 물리 상태가 없다.
 TEST(SkeletalPhysics_StaticComponentAndFollower) {
     Ragdoll rig;
     REQUIRE(rig.ready);
@@ -133,7 +182,8 @@ TEST(SkeletalPhysics_StaticComponentAndFollower) {
     PhysicsBodyHandle arm;
     rig.Inspect(still, [&](SkeletalMeshComponent& component) noexcept {
         REQUIRE(component.PhysicsBodies().Size() == TestBodies);
-        CHECK(component.PhysicsConstraints().IsEmpty());
+        REQUIRE(component.PhysicsConstraints().Size() == 1u);
+        CHECK(component.PhysicsConstraints()[0].IsNull());
         for (int32 body = 0; body < static_cast<int32>(TestBodies); ++body) {
             CHECK(!component.IsBodySimulating(body));
         }

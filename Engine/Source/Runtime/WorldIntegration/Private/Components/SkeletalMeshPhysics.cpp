@@ -46,13 +46,19 @@ bool SimulatesAtCreation(BodyPhysicsType type, CollisionEnabled enabled,
            (type == BodyPhysicsType::Default && componentSimulates);
 }
 
-// 루트 body는 컴포넌트 DOF 잠금, 나머지는 None이다(UE InstantiatePhysicsAssetBodies_Internal).
-void ApplyDofLock(const BodySettings& component, bool root, BodySettings& body) noexcept {
+// body 값에 컴포넌트 값을 덮는다(UE InstantiatePhysicsAssetBodies_Internal·InitBodies): solver
+// 반복 수는 모든 body가 컴포넌트 값이고(override 표지는 body 값), 중력은 body와 컴포넌트의 AND다.
+// 루트 body는 컴포넌트 DOF 잠금을 받고 질량 중심 이동을 더한다(UE COMNudge). 나머지는 DOF None이다.
+void ApplyComponentSettings(const BodySettings& component, bool root, BodySettings& body) noexcept {
+    body.positionIterations = component.positionIterations;
+    body.velocityIterations = component.velocityIterations;
+    body.enableGravity = body.enableGravity && component.enableGravity;
     if (!root) {
         body.dofMode = DofMode::None;
         return;
     }
 
+    body.centerOfMassOffset = body.centerOfMassOffset + component.centerOfMassOffset;
     body.dofMode = component.dofMode;
     body.lockTranslation = component.lockTranslation;
     body.lockRotation = component.lockRotation;
@@ -165,6 +171,7 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
     const bool ownerPlaying = ownerState && ownerState.Value() == ActorState::Playing;
     const bool hasOverrideMaterial = HasOverrideBodyMaterial();
     Transform rootBoneWorld = componentWorld;
+    usize deferredConvexes = 0;
     for (usize index = 0; index < asset.bodies.Size(); ++index) {
         const PhysicsAssetBodyShared& body = asset.bodies[index];
         const int32 bone = BoneIndex(body.boneName);
@@ -172,8 +179,10 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
         const bool simulate =
             movable && SimulatesAtCreation(body.physicsType, resolved.Value().collisionEnabled,
                                            componentSettings.simulatePhysics);
+        // 뼈가 없는 body는 UE InitBody를 하지 않아 무게가 기본 0이다. 형상만 없는 body는
+        // 무게·표지를 규칙대로 두고, 시뮬레이션 판정(IsBodySimulating)이 빈 handle을 거짓으로 본다.
         const float weight =
-            body.physicsType == BodyPhysicsType::Simulated && simulate ? 1.0f : 0.0f;
+            bone >= 0 && body.physicsType == BodyPhysicsType::Simulated && simulate ? 1.0f : 0.0f;
         PhysicsBodyHandle handle;
         Vec3d scale = Vec3d::One();
         if (bone >= 0 && !body.elements.IsEmpty()) {
@@ -193,14 +202,8 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             settings.startAwake = componentSettings.startAwake;
             settings.notifyRigidBodyCollision = body.settings.notifyRigidBodyCollision &&
                                                 componentSettings.notifyRigidBodyCollision;
-            ApplyDofLock(componentSettings, static_cast<int32>(index) == root, settings);
-            if (body.deferredConvexes > 0) {
-                Log::Warning(LogSkeletalPhysics,
-                             "Skeletal mesh component #{Slot} body {Body} skips {Count} convex "
-                             "elements: cooked physics asset hulls are not supported yet",
-                             Handle().slot, index, body.deferredConvexes);
-            }
-
+            ApplyComponentSettings(componentSettings, static_cast<int32>(index) == root, settings);
+            deferredConvexes += body.deferredConvexes;
             BodyCreateDesc desc;
             desc.component = Handle();
             desc.actor = GetOwner();
@@ -236,16 +239,31 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
         (void)bodyScales_.TryPushBack(scale);
     }
 
+    // 건너뛴 볼록 형상은 생성마다 한 번 알린다(body마다 내면 캐릭터가 많을 때 로그가 넘친다).
+    if (deferredConvexes > 0) {
+        Log::Warning(LogSkeletalPhysics,
+                     "Skeletal mesh component #{Slot} skips {Count} convex elements: cooked "
+                     "physics asset hulls are not supported yet",
+                     Handle().slot, deferredConvexes);
+    }
+
     rootBody_ = root;
-    // UE SetRootBodyIndex: 컴포넌트를 루트 body 기준으로 나타낸 값이다(루트 body가 없으면 항등).
+    // UE SetRootBodyIndex: 컴포넌트를 루트 body 월드 자세 기준으로 나타낸 값이다. body 자세에는
+    // scale이 없다(UE GetUnrealWorldTransform — Chaos X·R). 루트 body가 없으면 항등이다.
+    const Transform rootPose(rootBoneWorld.rotation, rootBoneWorld.translation, Vec3d::One());
     transformToRoot_ = bodies_[static_cast<usize>(root)].IsNull()
                            ? Transform::Identity()
                            : componentWorld.ToTransform3d()
-                                 .RelativeToDiscardShear(rootBoneWorld.ToTransform3d())
+                                 .RelativeToDiscardShear(rootPose.ToTransform3d())
                                  .ToTransform();
 
-    // Static 컴포넌트는 constraint·쌍을 만들지 않는다(모든 body가 Static이라 뜻이 없다).
+    // Static 컴포넌트는 constraint·쌍을 만들지 않는다(모든 body가 Static이라 뜻이 없다). constraint
+    // 칸은 에셋 순 빈 handle로 채운다(PhysicsConstraints 계약 — 용량은 잡아 두었다).
     if (!movable) {
+        for (usize index = 0; index < asset.constraints.Size(); ++index) {
+            (void)constraints_.TryPushBack(PhysicsConstraintHandle{});
+        }
+
         return Result<void>::Success();
     }
 
@@ -332,8 +350,9 @@ void SkeletalMeshComponent::DestroyArticulated() noexcept {
 }
 
 bool SkeletalMeshComponent::IsBodySimulating(int32 body) const noexcept {
+    // UE IsInstanceSimulatingPhysics: 표지 && 유효 body다(빈 handle은 거짓).
     return body >= 0 && static_cast<usize>(body) < bodySimulating_.Size() &&
-           bodySimulating_[static_cast<usize>(body)];
+           bodySimulating_[static_cast<usize>(body)] && !bodies_[static_cast<usize>(body)].IsNull();
 }
 
 float SkeletalMeshComponent::BodyBlendWeight(int32 body) const noexcept {
