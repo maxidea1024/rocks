@@ -4,6 +4,7 @@
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
 #include "Shell/ShellLayout.h"
+#include "Shell/ShellLevels.h"
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellSelfTestProject.h"
 
@@ -146,7 +147,7 @@ Result<void> ShowAfterSplash(const EditorShellArgs& args, ui::UiWindowSet& windo
 
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
 int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
-                 ShellExtensions& extensions) noexcept {
+                 ShellExtensions& extensions, AssetOpenRegistry& openers) noexcept {
     Allocator& allocator = *args.allocator;
     const PanelLabelFactory makeLabel = MakeLabelFactory(allocator, font);
     // 셸 문자열 문맥이다. 번역 catalog 파일·culture 설정은 SO10 후속(현지화 LZ3 TextService)이라
@@ -243,6 +244,21 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 셸 레벨 재료다(24.5절 세부 9): 패널이 레벨 세션을 빌리고 메뉴·창 제목·닫기 guard가 쓰므로
+    // 등록부·창 집합보다 먼저 만들어 나중에 부순다. 에셋 재료보다는 먼저 부서진다(세션 closer).
+    ShellLevels levels(allocator, assets, shaper.Value());
+    if (auto initialized = levels.Initialize(); !initialized) {
+        Log::Error(LogEditorFramework, "The shell level commands could not be made ({Error})",
+                   ErrorCodeName(initialized.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    if (auto registered = levels.RegisterOpener(openers); !registered) {
+        Log::Error(LogEditorFramework, "The level opener could not be registered ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 등록부는 창 집합보다 먼저 만들어 나중에 부순다(창 안 독 탭이 spawner로 등록 항목을 가리킨다 —
     // 창이 먼저 사라져야 한다). 독 영역(content)은 등록부보다 오래 살지만 부술 때 spawner를
     // 부르지 않는다.
@@ -257,7 +273,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),
                                        .assetEvents = &assets.Events(),
-                                       .types = &assets.Types()});
+                                       .types = &assets.Types(),
+                                       .openers = &openers,
+                                       .levels = &levels.Session()});
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -291,27 +309,63 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     windows.SetOsFileDragEnabled(true);
     // 에셋 세션 감시는 프레임 맨 앞에서 돈다(22.4절 2 — 디스크 변경을 색인에 반영하고 revision이
     // 바뀌면 패널에 알린다). 감시가 일을 미뤄 두지 않으므로 대기 시간을 줄이지 않는다.
+    // 창 제목은 같은 자리에서 레벨 상태를 따른다(24.5절 세부 9 — 바뀔 때만 SetTitle).
     ShellAssets* shellAssets = &assets;
-    windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda([shellAssets]() noexcept {
-        shellAssets->Tick();
-        return false;
-    }));
+    ShellLevels* shellLevels = &levels;
+    windows.SetBackgroundUpdate(
+        Delegate<bool()>::CreateLambda([shellAssets, shellLevels]() noexcept {
+            shellAssets->Tick();
+            shellLevels->Tick();
+            return false;
+        }));
+    // 주 창 닫기는 저장 물음을 거친다(UE FMainFrameHandler::CanCloseEditor).
+    windows.SetCloseGuard(Delegate<bool()>::CreateLambda(
+        [shellLevels]() noexcept { return shellLevels->RequestExit(); }));
+    // 창 집합이 부서지기 전에 레벨 재료가 창을 놓는다(제목·대화상자 대상).
+    ROCKS_ON_SCOPE_EXIT {
+        levels.DetachWindow();
+    };
     windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images(),
                             ui::EyeDropperCursorHotspot);
     // 주 메뉴는 창 조립 때 만들어진다(제목 막대 왼쪽). self-test가 검사하려고 붙잡는다.
     SharedPtr<ui::MenuBar> menu;
+    // 메뉴 factory가 쥐는 재료다(묶음 하나의 주소로 잡는다 — Delegate inline 크기).
+    struct MenuParts {
+        Allocator& allocator;
+        PanelRegistry& panels;
+        ShellLayout& layout;
+        ShellLevels& levels;
+        const PanelLabelFactory& makeLabel;
+        const ShellTexts& texts;
+        SharedPtr<ui::MenuBar>& menu;
+    };
+    MenuParts menuParts{.allocator = allocator,
+                        .panels = panels,
+                        .layout = layout,
+                        .levels = levels,
+                        .makeLabel = makeLabel,
+                        .texts = texts,
+                        .menu = menu};
     windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
-        [&allocator, &panels, &layout, &makeLabel, &texts,
-         &menu](ui::Application& app,
-                platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
-            auto built = BuildShellMenu(allocator, app, owner, panels, layout, makeLabel, texts);
+        [&menuParts](ui::Application& app,
+                     platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
+            MenuParts& parts = menuParts;
+            auto built = BuildShellMenu(parts.allocator, app, owner, parts.panels, parts.layout,
+                                        parts.levels, parts.makeLabel, parts.texts);
             if (!built) {
                 Log::Error(LogEditorFramework, "The main menu could not be built ({Error})",
                            ErrorCodeName(built.Error()));
                 return Result<SharedPtr<ui::Element>>::Failure(built.Error());
             }
 
-            menu = built.Value();
+            // 레벨 명령(Ctrl+S·Ctrl+Z·Ctrl+Y)은 주 창의 창 단위 명령이다.
+            if (auto attached = parts.levels.AttachCommands(app); !attached) {
+                Log::Error(LogEditorFramework, "The level commands could not be attached ({Error})",
+                           ErrorCodeName(attached.Error()));
+                return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
+            }
+
+            parts.menu = built.Value();
             return Result<SharedPtr<ui::Element>>::Success(built.Value());
         }));
 
@@ -345,6 +399,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                    ErrorCodeName(primary.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    levels.AttachWindow(windows, *primary.Value(), content.Value().root);
 
     // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6절). 집합보다 먼저 부서진다.
     ui::DockWindowController docks(allocator, windows);
@@ -383,7 +439,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menu.Get(), extensions, assets,
-                                scratchProject);
+                                levels, scratchProject);
     }
 
     if (args.snapshot) {
@@ -532,10 +588,11 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::FontsFailed);
     }
 
-    return RunWindows(args, renderer, font, extensions_);
+    return RunWindows(args, renderer, font, extensions_, openers_);
 }
 
-EditorFrameworkModule::EditorFrameworkModule() noexcept : extensions_(allocator_) {
+EditorFrameworkModule::EditorFrameworkModule() noexcept
+    : extensions_(allocator_), openers_(allocator_) {
 }
 
 } // namespace rocks::editor
