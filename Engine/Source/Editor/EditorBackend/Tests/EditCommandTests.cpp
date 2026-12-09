@@ -1777,6 +1777,10 @@ TEST(WorldCommand_BatchDestroyThenComponentFailure) {
     auto a = fixture.worldCommands.SpawnActor(fixture.Header(), actorType);
     auto b = fixture.worldCommands.SpawnActor(fixture.Header(), actorType);
     REQUIRE(a.IsSuccess() && b.IsSuccess());
+    // 첫 SceneComponent는 b의 루트가 된다(17.11절 c3 개정 20) — 지울 수 있는 둘째를 쓴다.
+    REQUIRE(fixture.worldCommands
+                .AddComponent(fixture.Header(), b.created, ObjectTypeIdOf<SceneComponent>())
+                .IsSuccess());
     auto part = fixture.worldCommands.AddComponent(fixture.Header(), b.created,
                                                    ObjectTypeIdOf<SceneComponent>());
     REQUIRE(part.IsSuccess());

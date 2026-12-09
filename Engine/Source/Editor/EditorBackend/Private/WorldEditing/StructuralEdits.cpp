@@ -1,6 +1,7 @@
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 
 #include "AttachRecord.h"
+#include "RootRecord.h"
 #include "SubtreeRecord.h"
 
 #include <EditorBackend/EditorBackendLog.h>
@@ -186,6 +187,25 @@ Result<void> CheckLiveScene(World& world, ObjectHandle component) noexcept {
     }
 
     return world.With<SceneComponent>(component, [](SceneComponent&) noexcept {});
+}
+
+// Actor에 루트가 없는지다(17.11절 c3 개정 20). Actor를 빌리지 못하면 거짓이다 — 그 오류는 이어지는
+// World::AddComponent가 낸다.
+bool HasNoRoot(World& world, ObjectHandle actor) noexcept {
+    auto root =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    return root && root.Value().IsNull();
+}
+
+// component가 SceneComponent인지다(아니면 TypeMismatch로 빌리지 못한다).
+bool IsSceneComponent(World& world, ObjectHandle component) noexcept {
+    return world.With<SceneComponent>(component, [](SceneComponent&) noexcept {}).IsOk();
+}
+
+// Actor 루트를 root로 둔다(null이면 비운다).
+Result<void> AssignRoot(World& world, ObjectHandle actor, ObjectHandle root) noexcept {
+    return world.With<Actor>(
+        actor, [root](Actor& value) noexcept { return value.SetRootComponent(root); });
 }
 
 // SceneComponent node의 부모를 돌려주고 자식 목록을 children에 베낀다(SceneComponent가 아니면
@@ -725,10 +745,20 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
         return Result<ObjectHandle>::Failure(entered.Error());
     }
 
+    // 루트 없는 Actor면 새 SceneComponent가 루트가 된다(17.11절 c3 개정 20, UE AddNewSubobject) —
+    // 그 기록 칸까지 둘을 확보한다(SceneComponent가 아니면 둘째 칸은 소멸자가 돌려놓는다).
+    const bool rootless = HasNoRoot(world, actor);
     ReservedRecord reservation(history);
+    ReservedRecord rootReservation(history);
     if (entered.Value()) {
         if (auto reserved = reservation.Reserve(); !reserved) {
             return Result<ObjectHandle>::Failure(reserved.Error());
+        }
+
+        if (rootless) {
+            if (auto reserved = rootReservation.Reserve(); !reserved) {
+                return Result<ObjectHandle>::Failure(reserved.Error());
+            }
         }
     }
 
@@ -738,6 +768,7 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
     }
 
     const ObjectHandle component = added.Value();
+    const bool becomesRoot = rootless && IsSceneComponent(world, component);
     if (!entered.Value()) {
         Log::Warning(LogEditorBackend,
                      "Component #{Slot} was added outside a transaction; it cannot be undone",
@@ -745,6 +776,14 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
         const ObjectHandle addedComponent[] = {component};
         history.MarkPackages(addedComponent);
         history.NoteUnrecorded();
+        if (becomesRoot) {
+            if (auto assigned = AssignRoot(world, actor, component); !assigned) {
+                Log::Warning(LogEditorBackend,
+                             "Component #{Slot} could not become the root of its actor ({Error})",
+                             component.slot, ErrorCodeName(assigned.Error()));
+            }
+        }
+
         return added;
     }
 
@@ -758,9 +797,41 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
         recorded = made.Value()->DescribePresent();
     }
 
+    // 루트 단계는 Spawn 뒤에 둔다 — undo가 루트를 비운 뒤 Component를 없애고, redo가 되살린 뒤
+    // 루트를 다시 둔다.
+    UniquePtr<detail::RootRecord> rootStep;
+    bool rootAssigned = false;
+    if (recorded && becomesRoot) {
+        auto madeRoot = UniquePtr<detail::RootRecord>::TryMake(allocator, world, actor,
+                                                               ObjectHandle{}, component);
+        recorded = madeRoot ? AssignRoot(world, actor, component)
+                            : Result<void>::Failure(madeRoot.Error());
+        rootAssigned = recorded.IsOk();
+        if (madeRoot) {
+            rootStep = Move(madeRoot.Value());
+        }
+    }
+
     if (recorded) {
         UniquePtr<StructuralStep> step = Move(made.Value());
         recorded = reservation.Record(step);
+    }
+
+    if (recorded && rootStep.Get() != nullptr) {
+        UniquePtr<StructuralStep> step = Move(rootStep);
+        if (auto rootRecorded = rootReservation.Record(step); !rootRecorded) {
+            // Spawn은 이미 기록됐다 — Component는 기록된 추가로 두고 기록 없는 루트만 비운다.
+            Log::Warning(LogEditorBackend,
+                         "The root of actor #{Slot} could not be recorded ({Error}); the root is "
+                         "cleared",
+                         actor.slot, ErrorCodeName(rootRecorded.Error()));
+            if (auto cleared = AssignRoot(world, actor, ObjectHandle{}); !cleared) {
+                Log::Error(LogEditorBackend,
+                           "Unrecorded root of actor #{Slot} could not be cleared ({Error})",
+                           actor.slot, ErrorCodeName(cleared.Error()));
+                history.NoteUnrecorded();
+            }
+        }
     }
 
     if (!recorded) {
@@ -770,6 +841,14 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
                      component.slot, ErrorCodeName(recorded.Error()));
         const ObjectHandle addedComponent[] = {component};
         history.MarkPackages(addedComponent);
+        if (rootAssigned) {
+            if (auto cleared = AssignRoot(world, actor, ObjectHandle{}); !cleared) {
+                Log::Error(LogEditorBackend,
+                           "Unrecorded root of actor #{Slot} could not be cleared ({Error})",
+                           actor.slot, ErrorCodeName(cleared.Error()));
+            }
+        }
+
         if (auto destroyed = world.DestroyComponent(component); !destroyed) {
             Log::Error(LogEditorBackend,
                        "Unrecorded component #{Slot} could not be deleted ({Error}); it stays on "

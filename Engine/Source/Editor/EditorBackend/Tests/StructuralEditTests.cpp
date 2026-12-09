@@ -1312,6 +1312,56 @@ TEST(StructuralEdit_HookClosesTransactionDuringAdd) {
     CHECK(fixture.ComponentsOf(actor.Value()).IsEmpty() && history.UndoCount() == 0);
 }
 
+// 루트 없는 Actor에 더한 SceneComponent는 루트가 된다(17.11절 c3 개정 20, UE AddNewSubobject).
+// undo는 루트를 비우고 Component를 없애며, redo는 되살리고 루트를 다시 둔다. 이미 루트가 있거나
+// SceneComponent가 아니면 루트를 바꾸지 않고, Transaction 밖이면 기록 없이 루트만 둔다.
+TEST(StructuralEdit_AddComponentBecomesRoot) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    const auto rootOf = [&world](ObjectHandle owner) noexcept {
+        auto root =
+            world.With<Actor>(owner, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root ? root.Value() : ObjectHandle{};
+    };
+
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    ObjectHandle plain{};
+    ObjectHandle root{};
+    ObjectHandle second{};
+    {
+        TransactionScope scope(history, "Add");
+        auto component = AddComponentRecorded<HookComponent>(history, world, actor.Value());
+        REQUIRE(component);
+        plain = component.Value();
+        CHECK(rootOf(actor.Value()).IsNull());
+        auto made = AddComponentRecorded<SceneComponent>(history, world, actor.Value());
+        REQUIRE(made);
+        root = made.Value();
+        auto next = AddComponentRecorded<SceneComponent>(history, world, actor.Value());
+        REQUIRE(next);
+        second = next.Value();
+    }
+
+    CHECK(rootOf(actor.Value()) == root);
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(rootOf(actor.Value()).IsNull());
+        CHECK(!fixture.IsAlive(plain) && !fixture.IsAlive(root) && !fixture.IsAlive(second));
+        REQUIRE(history.Redo());
+        CHECK(rootOf(actor.Value()) == root && fixture.IsAlive(second));
+    }
+
+    auto bare = world.SpawnActor<EditActor>();
+    REQUIRE(bare);
+    const usize undoCount = history.UndoCount();
+    auto outside = AddComponentRecorded<SceneComponent>(history, world, bare.Value());
+    REQUIRE(outside);
+    CHECK(rootOf(bare.Value()) == outside.Value() && history.UndoCount() == undoCount);
+}
+
 // Component 삭제의 UE 승격(17.11절 c3): EditorOnly 아닌 첫 자식이 지운 Component의 부모로 가고
 // 나머지 자식은 그 아래로 간다(KeepWorld). undo는 같은 위치로 되살리고 원래 계층으로 되붙인다.
 TEST(StructuralEdit_DestroyComponentPromotesChildren) {
