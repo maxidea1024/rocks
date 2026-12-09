@@ -513,7 +513,8 @@ struct alignas(16) GroundTruthOcclusionConstants {
     shader::ShaderFloat4 screenToView;
     // (fade 곱, fade 더함, fade 거리, InvTanHalfFov)다.
     shader::ShaderFloat4 fade;
-    // (1 ÷ 장면 extent x·y, 장면 UV → HZB UV 배율 x·y)다. 이름은 GLSL 예약어 buffer를 피한다.
+    // (1 ÷ 장면 extent x·y, 장면 UV → HZB UV 배율 x·y — 사각형 min UV를 뺀 뒤 곱한다)다. 이름은
+    // GLSL 예약어 buffer를 피한다.
     shader::ShaderFloat4 extentScale;
     // (Power, Intensity, 장면 extent y, 0)이다.
     shader::ShaderFloat4 adjust;
@@ -521,6 +522,23 @@ struct alignas(16) GroundTruthOcclusionConstants {
     shader::ShaderInt4 rect;
     // (셰이더 품질 0–4, 0, 0, 0)이다.
     shader::ShaderUint4 flags;
+};
+
+// Deferred GTAO 시간 필터 CS의 dispatch별 상수다(128 byte, Renderer 30.4절 RS7c3b — 셰이더는
+// GtaoTemporal.<멤버>, UE GTAOTemporalFilterCS 파라미터 중 쓰는 칸).
+// Renderer/GroundTruthOcclusion.h GtaoTemporalParameters로 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "GtaoTemporal", RootConstants)
+struct alignas(16) GtaoTemporalConstants {
+    // 현재 jitter 없는 clip → 이전 jitter 없는 clip(행 벡터 p·M — historyReset이면 항등)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
+    // 장면 사각형(min x·y, 크기 x·y)이다.
+    shader::ShaderInt4 rect;
+    // 이전 화면 → 이전 UV 배율 x·y, 더함 x·y(UE PrevScreenPositionScaleBias — 이력 viewport)다.
+    shader::ShaderFloat4 prevScaleBias;
+    // (1 ÷ 장면 extent x·y, 이력 텍스처 폭·높이)다.
+    shader::ShaderFloat4 extents;
+    // (표지 bit — 1 velocity 없음, blend weight float bit, 0, 0)이다.
+    shader::ShaderUint4 control;
 };
 
 // 화면 AO CS 둘의 자원이다(Renderer 30.4절 RS7c1 — CS마다 쓰는 멤버만 묶는다). 모두 Load로
@@ -540,6 +558,10 @@ struct alignas(16) AmbientOcclusionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> downsampledAo;
     // 무작위 기저 텍스처(64×64 RG8 — Renderer/AmbientOcclusion.h)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> randomNormals;
+    // GTAO 시간 필터(30.4절 RS7c3b)의 velocity(RG16Float)와 직전 시간 필터 출력(RGBA8Unorm R —
+    // 없으면 흰 1×1)이다. 다른 pass는 흰 1×1을 묶는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneVelocity;
+    GraphTextureParameter<shader::ShaderTexture2D<>> history;
     // setup 쓰기 대상(RGBA16Float)과 AO 쓰기 대상(RGBA8Unorm — R)이다.
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>

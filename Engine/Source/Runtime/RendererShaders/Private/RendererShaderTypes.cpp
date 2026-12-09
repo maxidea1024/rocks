@@ -27,6 +27,8 @@ constexpr char AmbientOcclusionSetupSource[] =
 constexpr char AmbientOcclusionSource[] = "/Engine/Private/AmbientOcclusion/AmbientOcclusion.rsf";
 constexpr char GroundTruthOcclusionSource[] =
     "/Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf";
+constexpr char GroundTruthOcclusionTemporalSource[] =
+    "/Engine/Private/AmbientOcclusion/GroundTruthOcclusionTemporal.rsf";
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
@@ -354,6 +356,14 @@ constexpr shader::ShaderTypeDesc GtaoSpatialFilterComputeDesc =
 constexpr shader::ShaderTypeDesc GtaoUpsampleComputeDesc =
     MakeAmbientOcclusionCompute(GtaoUpsampleComputeType, GroundTruthOcclusionSource,
                                 "GtaoUpsampleCompute", GroundTruthOcclusionLayouts);
+// 시간 필터(RS7c3b)는 상수 묶음이 달라 원문을 나눈다.
+constexpr shader::ShaderParameterLayout GtaoTemporalLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<GtaoTemporalConstants>(),
+    shader::ShaderParameterLayoutOf<AmbientOcclusionParameters>()};
+constexpr shader::ShaderTypeDesc GtaoTemporalFilterComputeDesc =
+    MakeAmbientOcclusionCompute(GtaoTemporalFilterComputeType, GroundTruthOcclusionTemporalSource,
+                                "GtaoTemporalFilterCompute", GtaoTemporalLayouts);
 
 // height fog PS다(28.2절 RS5a — 정점 입력 축 없음, 두 렌더 경로).
 constexpr shader::ShaderParameterLayout HeightFogLayouts[] = {
@@ -583,6 +593,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &AmbientOcclusionComputeDesc,
                                                    &GtaoCombinedComputeDesc,
                                                    &GtaoSpatialFilterComputeDesc,
+                                                   &GtaoTemporalFilterComputeDesc,
                                                    &GtaoUpsampleComputeDesc,
                                                    &HeightFogPixelDesc,
                                                    &TranslucentVertexDesc,

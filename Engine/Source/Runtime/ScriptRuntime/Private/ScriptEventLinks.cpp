@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 
 // 엔진 Event의 session 구독 표다(Docs/Design/ScriptRuntime/13-EI3c-EI3d.ko.md d1-D4·d1-D5).
@@ -22,6 +23,9 @@ bool AlreadyGone(ErrorCode error) noexcept {
 // 단계 시작마다 죽은 발행자를 돌아볼 Changed 칸 수의 상한이다(18절 e1-D8 — CN 구독은 파괴 때
 // 알림 없이 사라진다).
 constexpr uint32 MaxWatchSweepPerStage = 256;
+// 칸이 많으면 이 단계 수 안에 모든 Changed 칸을 한 번 돌아보게 상한을 늘린다(1M 칸이면 단계당
+// 16384칸 — 리뷰 rec).
+constexpr uint32 WatchSweepCycleStages = 64;
 
 // 수리 대기로 받는 구독 실패다(발행자를 누가 빌림, 발행자가 죽음 — 다음 경계가 정리한다).
 bool RepairableSubscribeError(ErrorCode error) noexcept {
@@ -33,7 +37,8 @@ bool RepairableSubscribeError(ErrorCode error) noexcept {
 
 ScriptEventLinks::ScriptEventLinks(Allocator& allocator, ScriptRuntime& owner) noexcept
     : allocator_(&allocator), owner_(&owner), slots_(allocator), heads_(allocator),
-      scalars_(allocator), refs_(allocator), buffers_(allocator), lost_(allocator) {
+      scalars_(allocator), refs_(allocator), buffers_(allocator), lost_(allocator),
+      dirtyList_(allocator) {
 }
 
 Result<ScriptEventLinks*> ScriptEventLinks::Create(Allocator& allocator,
@@ -229,6 +234,12 @@ Result<void> ScriptEventLinks::Connected(uint64 publisher, uint64 binding) noexc
     slot.state = SlotState::Pending;
     slot.watch = owner_->Host().EventBindingOf(binding)->changed;
     watchCount_ += slot.watch ? 1 : 0;
+    if (slot.watch && !dirtyList_.TryEnsureCapacity(slots_.Size())) {
+        DropWatch(index);
+        FreeSlot(index);
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     if (uint32* head = heads_.Find(publisher); head != nullptr) {
         slot.next = *head;
         *head = index;
@@ -291,6 +302,12 @@ void ScriptEventLinks::Disconnected(uint64 publisher, uint64 binding) noexcept {
     }
 }
 
+void ScriptEventLinks::EndFragment(bool suppressed) noexcept {
+    if (!suppressed) {
+        FlushWatches();
+    }
+}
+
 void ScriptEventLinks::BeginStage() noexcept {
     warnedInStage_ = false;
     Repair(false);
@@ -316,6 +333,12 @@ ErrorCode ScriptEventLinks::SubscribeWatch(uint32 index,
 
         if (RepairableSubscribeError(error)) {
             SetState(index, SlotState::Repair);
+            // 처음 구독이면 지금 값을 사본으로 둔다: 다시 구독할 때 그사이의 변경을 판정한다(M1).
+            bool changed = false;
+            if (!slots_[index].known) {
+                static_cast<void>(CompareWatch(index, event, changed));
+            }
+
             return error;
         }
 
@@ -329,8 +352,14 @@ ErrorCode ScriptEventLinks::SubscribeWatch(uint32 index,
 
     slots_[index].notify = subscribed.Value();
     SetState(index, SlotState::Subscribed);
-    // 사본을 둔다(e1-D5 — 읽지 못하면(할당 실패 포함) 첫 통지 판정이 읽은 값을 사본으로 두고
-    // Changed를 낸다, 구독은 그대로다). 다시 구독(수리)할 때도 새로 읽는다.
+    // 다시 구독(수리)이고 사본이 있으면 구독이 없던 동안의 변경을 판정에 맡긴다(M1 — 놓침 없음).
+    if (slots_[index].known) {
+        SetDirty(index);
+        return ErrorCode::None;
+    }
+
+    // 처음 구독은 사본을 둔다(e1-D5 — 읽지 못하면(할당 실패 포함) 첫 통지 판정이 읽은 값을 사본으로
+    // 두고 Changed를 낸다, 구독은 그대로다).
     bool changed = false;
     if (auto read = CompareWatch(index, event, changed); !read) {
         NoteWatchRead(event, read.Error());
@@ -341,12 +370,23 @@ ErrorCode ScriptEventLinks::SubscribeWatch(uint32 index,
 
 void ScriptEventLinks::MarkDirty(uint64 key) noexcept {
     const uint32 index = owner_ == nullptr ? NoSlot : Match(key);
-    if (index == NoSlot || slots_[index].dirty) {
+    if (index != NoSlot) {
+        SetDirty(index);
+    }
+}
+
+void ScriptEventLinks::SetDirty(uint32 index) noexcept {
+    Slot& slot = slots_[index];
+    slot.dirty = true;
+    if (slot.listed) {
         return;
     }
 
-    slots_[index].dirty = true;
-    ++dirtyCount_;
+    // 용량은 칸을 잡을 때 칸 수만큼 확보했다(목록의 번호는 서로 다르다 — listed).
+    slot.listed = true;
+    if (!dirtyList_.TryPushBack(index)) {
+        platform::Fatal("Sparks watch dirty list push failed");
+    }
 }
 
 Result<void> ScriptEventLinks::CompareWatch(uint32 index, const ScriptHost::EventBinding& event,
@@ -400,7 +440,9 @@ void ScriptEventLinks::SweepWatches() noexcept {
 
     ScriptHost& host = owner_->Host();
     const auto total = static_cast<uint32>(slots_.Size());
-    for (uint32 visited = 0; visited < MaxWatchSweepPerStage && visited < total; ++visited) {
+    const uint32 cycle = total / WatchSweepCycleStages;
+    const uint32 budget = cycle > MaxWatchSweepPerStage ? cycle : MaxWatchSweepPerStage;
+    for (uint32 visited = 0; visited < budget && visited < total; ++visited) {
         sweepCursor_ = sweepCursor_ >= total ? 0 : sweepCursor_;
         const uint32 index = sweepCursor_++;
         Slot& slot = slots_[index];
@@ -409,11 +451,9 @@ void ScriptEventLinks::SweepWatches() noexcept {
             continue;
         }
 
-        if (slot.dirty) {
-            slot.dirty = false;
-            --dirtyCount_;
-        }
-
+        // 파괴 대기면 구독이 아직 있다 — 먼저 지운다(이미 사라졌으면 false, 정상).
+        static_cast<void>(host.Registry().Unsubscribe(host.Access(), slot.notify));
+        slot.dirty = false;
         slot.notify = FieldNotifyHandle{};
         SetState(index, SlotState::Repair);
     }
@@ -422,20 +462,23 @@ void ScriptEventLinks::SweepWatches() noexcept {
 void ScriptEventLinks::FlushWatches() noexcept {
     // 엔진 batch(단계 사이의 쓰기)가 조각 하나다(SL 5.3절 — e1-D6): 통지가 온 칸만 지금 값을 사본과
     // 비교해 바뀐 것만 넣는다.
-    if (dirtyCount_ == 0) {
+    if (dirtyList_.IsEmpty()) {
         return;
     }
 
+    // 판정 중 통지(계산 getter 등)가 목록 끝에 더할 수 있다 — 크기를 매번 다시 읽는다(용량은 확보돼
+    // 있어 다시 할당하지 않는다).
     ScriptHost& host = owner_->Host();
     sparks::VmSession& session = owner_->Session();
-    for (uint32 index = 0; index < slots_.Size() && dirtyCount_ != 0; ++index) {
+    for (usize at = 0; at < dirtyList_.Size(); ++at) {
+        const uint32 index = dirtyList_[at];
+        slots_[index].listed = false;
         if (!slots_[index].dirty) {
-            continue;
+            continue; // 비운 칸·sweep이 내린 칸
         }
 
         slots_[index].dirty = false;
-        --dirtyCount_;
-        if (slots_[index].state != SlotState::Subscribed) {
+        if (!slots_[index].watch || slots_[index].state != SlotState::Subscribed) {
             continue;
         }
 
@@ -457,6 +500,8 @@ void ScriptEventLinks::FlushWatches() noexcept {
             NoteDrop("the VM did not accept the change", posted.Error(), false);
         }
     }
+
+    dirtyList_.Clear();
 }
 
 void ScriptEventLinks::DropWatch(uint32 index) noexcept {
@@ -471,10 +516,7 @@ void ScriptEventLinks::DropWatch(uint32 index) noexcept {
             owner_->Host().Registry().Unsubscribe(owner_->Host().Access(), slot.notify));
     }
 
-    if (slot.dirty) {
-        slot.dirty = false;
-        --dirtyCount_;
-    }
+    slot.dirty = false; // 목록의 번호는 판정이 건너뛴다(listed는 그대로)
 
     if (owner_ != nullptr) {
         owner_->Session().Execution().Release(slot.buffer);

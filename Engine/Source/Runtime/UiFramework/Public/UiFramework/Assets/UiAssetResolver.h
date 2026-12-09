@@ -133,6 +133,9 @@ public:
     // Ready 머티리얼 에셋으로 새 동적 인스턴스를 만든다(UE UImage::GetDynamicMaterial의 MID).
     // 오류: lease가 없으면 NotFound, Loading이면 NotReady, 머티리얼이 아니거나 Failed면
     // InvalidArgument(UE는 null — 실패를 드러낸다), ShutdownLifetime 뒤 Destroyed, 만들기 오류.
+    // 수명: 인스턴스는 lease를 살리지 않는다(UE MID는 GC로 부모·텍스처를 살린다). 인스턴스를 쥔
+    // 쪽은 같은 키의 lease를 함께 쥐고, lease보다 먼저 인스턴스를 놓는다. lease가 먼저 풀리면 칸
+    // 텍스처 id가 해제되어 렌더러의 텍스처 대체 경로로 그려진다(Image는 이 순서를 지킨다).
     virtual Result<SharedPtr<MaterialBrush>> CreateDynamicMaterial(UiAssetKey key) noexcept = 0;
 
     // 어느 키든 상태·id가 바뀌면 오른다(줄지 않는다).

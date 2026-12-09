@@ -138,9 +138,12 @@ struct RendererSceneOutput {
     GraphTexture screenAmbientOcclusion{};
     GraphTexture ambientOcclusionSetup[2] = {};
     GraphTexture ambientOcclusionStep[2] = {};
-    // GTAO Combined·공간 필터 출력(30.4절 RS7c3 — 시험·진단, GTAO가 아니면 null)이다.
+    // GTAO Combined·공간 필터·시간 필터 출력(30.4절 RS7c3 — 시험·진단, GTAO가 아니면 null)이다.
+    // 시간 필터 출력은 렌더러가 그 view의 다음 프레임 이력으로 export한다(RS7c3b — 읽기는
+    // RendererGpu::LatestGtaoHistory, 다시 export하지 않는다).
     GraphTexture ambientOcclusionGtaoCombined{};
     GraphTexture ambientOcclusionGtaoFiltered{};
+    GraphTexture ambientOcclusionGtaoTemporal{};
     // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
     GraphTexture shadowAtlas{};
     // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 표지(R32Uint, 그 view
@@ -306,6 +309,11 @@ public:
     // 마지막 AddScenePasses가 export한 view의 HZB다(시험·진단 readback, 다음 프레임의 PreviousHzb).
     RendererHzbHandles LatestHzb(RenderSceneId scene, ViewId view) const noexcept;
 
+    // 마지막 AddScenePasses가 export한 view의 GTAO 시간 필터 출력(RGBA8Unorm R, 장면 extent — 다음
+    // 프레임 이력, 30.4절 RS7c3b)이다. GTAO가 없던 view는 null이다. 시험·진단 readback용이다(출력
+    // GraphTexture는 렌더러가 이미 export했다 — 다시 export하지 않는다).
+    RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
+
     // HZB 텍스처 형식이다(첫 AddScenePasses가 고른다 — 그 전은 Unknown, 22.9.1절 결정 RA6).
     graphics::PixelFormat HzbPixelFormat() const noexcept {
         return hzb_.ready ? hzb_.format : graphics::PixelFormat::Unknown;
@@ -338,12 +346,23 @@ private:
         float preExposure = 1.0f;
     };
 
+    // view 하나의 export한 GTAO 시간 필터 출력이다(30.4절 RS7c3b — TAA history와 같은 수명, 크기가
+    // 바뀌어도 자기 extent·사각형으로 읽는다).
+    struct GtaoHistoryEntry {
+        ViewId view;
+        RenderHandle handle;
+        IntVec2 extent;
+        IntVec2 rectMin;
+        IntVec2 rectSize;
+    };
+
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator),
               latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
-              latestTemporal(allocator), previousTemporal(allocator) {
+              latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
+              previousGtaoHistory(allocator) {
         }
 
         RenderSceneId scene;
@@ -372,6 +391,9 @@ private:
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
+        // 마지막 AddScenePasses가 export한 GTAO 이력과 이어 쓸 직전 이력이다(30.4절 RS7c3b).
+        Array<GtaoHistoryEntry> latestGtaoHistory;
+        Array<GtaoHistoryEntry> previousGtaoHistory;
         // sky light(30.2절 RS7a2): 셰이딩 상수 블록(장면마다 하나), capture용
         // View(0)·SkyAtmosphere· Fog 상수 블록(capture 위치 값), 마지막 capture 결과(convolved
         // cube·SH — export handle)와 그 크기·찍은 desc다.
@@ -607,9 +629,8 @@ private:
     AmbientOcclusionShaders ambientOcclusion_;
     bool ambientOcclusionOpen_ = false;
     bool ambientOcclusionMissingReported_ = false;
-    // 30.4절 RS7c3a: GTAO를 시간 필터 없이 그린다고 알렸는가(한 번), pass 묶기 실패 수(그래프
-    // 실행이 원자로 더함 — 0이 아니면 AO를 넣지 않는다)와 그 뒤 꺼짐을 알렸는가(한 번)다.
-    bool ambientOcclusionGtaoReported_ = false;
+    // 30.4절 개정 121: pass 묶기 실패 수(그래프 실행이 원자로 더함 — 0이 아니면 AO를 넣지 않는다)와
+    // 그 뒤 꺼짐을 알렸는가(한 번)다.
     uint32 ambientOcclusionBindFailures_ = 0;
     bool ambientOcclusionDisabledReported_ = false;
     // 30.4절 RS7c2: AO를 켠 Forward+ view가 prepass 없이 와 AO 없이 그린다고 알렸는가(한 번)다.

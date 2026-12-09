@@ -71,6 +71,11 @@ public:
     //   auto material = image->GetDynamicMaterial();
     //   if (material) { (void)material.Value()->SetScalar(slot, 0.5f); }
     Result<SharedPtr<MaterialBrush>> GetDynamicMaterial() noexcept;
+    // 지금 키의 에셋에서 만든 동적 인스턴스를 다시 넣는다. 요소를 다시 만든 위젯(ImageWidget)이
+    // 보관한 것을 넣는 자리다. SetMaterialBrush와 같지만, 키를 옮길 때 GetDynamicMaterial로 만든
+    // 것처럼 놓인다. 같은 brush면 아무것도 하지 않는다. 다른 키의 인스턴스를 넣지 않는 것은
+    // 부르는 쪽 몫이다.
+    void AdoptAssetMaterial(SharedPtr<MaterialBrush> brush) noexcept;
 
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;

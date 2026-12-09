@@ -944,11 +944,12 @@ render::RenderMaterialId MaterialIdOf(TestMaterial material) noexcept {
 constexpr render::RenderMaterialId EngineDefaultMaterialId{SlotHandle{TestMaterialCount, 1}};
 
 // 화면 AO 프레임 수다(30.4절 RS7c1·개정 121·RS7c3): 품질 50의 level 3·1, 품질 100(level 3·셰이더
-// 품질 4), 품질 10(level 1·셰이더 품질 1), 기본 설정 + GTAO(Deferred만 — Forward+ view는 GTAO
-// 요청을 보지 않고 SSAO다), 벽을 M_LitOccluded로 바꾸고 광원을 뺀 장면의 기본 설정(level 2 — min·곱
-// 구별).
-constexpr uint32 AmbientOcclusionFrameCount = 6;
+// 품질 4), 품질 10(level 1·셰이더 품질 1), 기본 설정 + GTAO 두 프레임(Deferred만 — Forward+ view는
+// GTAO 요청을 보지 않고 SSAO다. 첫째는 앞이 SSAO라 흰 이력, 둘째는 첫째 시간 필터 출력이 이력 —
+// RS7c3b), 벽을 M_LitOccluded로 바꾸고 광원을 뺀 장면의 기본 설정(level 2 — min·곱 구별).
+constexpr uint32 AmbientOcclusionFrameCount = 7;
 constexpr uint32 AmbientOcclusionGtaoFrame = 4;
+constexpr uint32 AmbientOcclusionGtaoHistoryFrame = 5;
 constexpr uint32 AmbientOcclusionOccludedFrame = AmbientOcclusionFrameCount - 1;
 constexpr float AmbientOcclusionHighQuality = 100.0f;
 constexpr float AmbientOcclusionLowQuality = 10.0f;
@@ -1131,12 +1132,14 @@ struct SceneRun {
           ambientOcclusion{
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
-              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator)},
+              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
+              AmbientOcclusionFrameReadback(allocator)},
           ambientOcclusionBaseline(allocator), ambientOcclusionOccludedBaseline(allocator),
           forwardAmbientOcclusion{
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
-              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator)},
+              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
+              AmbientOcclusionFrameReadback(allocator)},
           forwardAmbientOcclusionBaseline(allocator),
           forwardAmbientOcclusionOccludedBaseline(allocator) {
     }
@@ -1242,8 +1245,11 @@ struct SceneRun {
     bool ok = false;
 };
 
-// AO 프레임 export 자리(30.4절 RS7c1·RS7c3)다.
-constexpr uint32 AmbientOcclusionExportCount = 11;
+// AO 프레임 export 자리(30.4절 RS7c1·RS7c3)다. velocity는 GTAO 시간 필터가 있는 출력만 낸다. 시간
+// 필터 출력은 렌더러가 이력으로 export하므로 자리 11은 비워 두고 RendererGpu::LatestGtaoHistory로
+// 읽는다.
+constexpr uint32 AmbientOcclusionExportCount = 13;
+constexpr uint32 AmbientOcclusionVelocityExport = 12;
 
 // 장면 E view 출력의 AO 단계를 export한다(없는 level·Forward+의 GBuffer는 null 그대로).
 bool ExportAmbientOcclusion(
@@ -1260,7 +1266,9 @@ bool ExportAmbientOcclusion(
         output.ambientOcclusionStep[1],
         output.gbufferC,
         output.ambientOcclusionGtaoCombined,
-        output.ambientOcclusionGtaoFiltered};
+        output.ambientOcclusionGtaoFiltered,
+        render::GraphTexture{},
+        output.ambientOcclusionGtaoTemporal.IsNull() ? render::GraphTexture{} : output.velocity};
     for (uint32 index = 0; index < AmbientOcclusionExportCount; ++index) {
         if (textures[index].IsNull()) {
             continue;
@@ -1301,6 +1309,12 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
     // Forward+는 GBuffer가 없다(깊이 재구성 법선). GTAO 단계는 gtao 계획만이다.
     const usize gbufferPixels = out.plan.normalFromDepth ? 0 : pixels;
     const usize gtaoPixels = out.plan.gtao ? pixels : 0;
+    // velocity는 historyReset view에 없다(export도 null).
+    const usize velocityPixels =
+        out.plan.gtao && !exported[AmbientOcclusionVelocityExport].IsNull() ? pixels : 0;
+    // 시간 필터 출력은 렌더러 이력 handle이다(export 자리는 비어 있다).
+    const render::RenderHandle temporalHandle =
+        out.plan.gtao ? gpu.LatestGtaoHistory(scene, view.id) : render::RenderHandle{};
     struct Read {
         Array<uint8>* bytes;
         usize size;
@@ -1322,7 +1336,9 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
         {&out.step[1], setupBytes(1) * 4},
         {&out.gbufferC, gbufferPixels * 4},
         {&out.gtaoCombined, gtaoPixels * 4},
-        {&out.gtaoFiltered, gtaoPixels * 4}};
+        {&out.gtaoFiltered, gtaoPixels * 4},
+        {&out.gtaoTemporal, 0},
+        {&out.velocity, velocityPixels * 2 * sizeof(uint16)}};
     for (uint32 index = 0; index < AmbientOcclusionExportCount && out.present; ++index) {
         if (reads[index].size == 0) {
             out.present = exported[index].IsNull();
@@ -1332,6 +1348,13 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
         auto texture = handles.Texture(exported[index]);
         out.present = texture && reads[index].bytes->TryResize(reads[index].size) &&
                       device.ReadTexture(texture.Value(), 0, 0, reads[index].bytes->View()).IsOk();
+    }
+
+    if (out.present && out.plan.gtao) {
+        auto temporal = handles.Texture(temporalHandle);
+        out.present = !temporalHandle.IsNull() && temporal &&
+                      out.gtaoTemporal.TryResize(gtaoPixels * 4) &&
+                      device.ReadTexture(temporal.Value(), 0, 0, out.gtaoTemporal.View()).IsOk();
     }
 
     const render::RendererHzbHandles hzb = gpu.LatestHzb(scene, view.id);
@@ -1710,16 +1733,18 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // GPU로 복사한다(30.3절 RS7b4). 끝의 readback은 커진 배열이라 slot 0 방향 대조가 복사를
     // 검증한다.
     const uint64 reflectionCaptureGrowFrame = reflectionCaptureFrame + 1;
-    // 끝의 다섯 프레임은 장면 E 두 view에 같은 화면 AO 설정을 켠다(30.4절 RS7c1·개정 121 — 품질
-    // 50의 level 3·1, 품질 100, 품질 10, 기본 설정 + GTAO(RS7c3). Forward+는 늘 1 level SSAO —
-    // RS7c2). 장면은 그대로라 앞 프레임(AO 끔)의 장면 색이 경로마다 소비 대조 기준이다. 그 뒤
-    // 프레임은 장면 E 벽을 M_LitOccluded로 바꾸고 광원 다섯을 빼(sky와 emissive만) AO 없이 기준을
-    // 그리고, 마지막 프레임은 기본 설정(level 2) AO로 min(GBuffer AO, 화면 AO)를 본다.
+    // 끝의 여섯 프레임은 장면 E 두 view에 같은 화면 AO 설정을 켠다(30.4절 RS7c1·개정 121 — 품질
+    // 50의 level 3·1, 품질 100, 품질 10, 기본 설정 + GTAO 두 프레임(RS7c3 — 같은 카메라라 둘째가
+    // 첫째 시간 필터 출력을 이력으로 읽는다). Forward+는 늘 1 level SSAO — RS7c2). 장면은 그대로라
+    // 앞 프레임(AO 끔)의 장면 색이 경로마다 소비 대조 기준이다. 그 뒤 프레임은 장면 E 벽을
+    // M_LitOccluded로 바꾸고 광원 다섯을 빼(sky와 emissive만) AO 없이 기준을 그리고, 마지막
+    // 프레임은 기본 설정(level 2) AO로 min(GBuffer AO, 화면 AO)를 본다.
     const uint64 occludedBaselineFrame = reflectionCaptureGrowFrame + AmbientOcclusionFrameCount;
     const uint64 ambientOcclusionFrames[AmbientOcclusionFrameCount] = {
         reflectionCaptureGrowFrame + 1, reflectionCaptureGrowFrame + 2,
         reflectionCaptureGrowFrame + 3, reflectionCaptureGrowFrame + 4,
-        reflectionCaptureGrowFrame + 5, occludedBaselineFrame + 1};
+        reflectionCaptureGrowFrame + 5, reflectionCaptureGrowFrame + 6,
+        occludedBaselineFrame + 1};
     render::ViewDesc ambientOcclusionPaths[AmbientOcclusionFrameCount][2];
     for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
         ambientOcclusionPaths[index][0] = view;
@@ -1734,9 +1759,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         post.ambientOcclusionQuality = index == 2   ? AmbientOcclusionHighQuality
                                        : index == 3 ? AmbientOcclusionLowQuality
                                                     : post.ambientOcclusionQuality;
-        post.ambientOcclusionMethod = index == AmbientOcclusionGtaoFrame
-                                          ? render::AmbientOcclusionMethod::Gtao
-                                          : render::AmbientOcclusionMethod::Ssao;
+        post.ambientOcclusionMethod =
+            index == AmbientOcclusionGtaoFrame || index == AmbientOcclusionGtaoHistoryFrame
+                ? render::AmbientOcclusionMethod::Gtao
+                : render::AmbientOcclusionMethod::Ssao;
         ambientOcclusionPaths[index][0].post = post;
     }
 
@@ -2103,6 +2129,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 ok = PacketViewCount(renderer) == 2;
                 if (ok) {
                     out.ambientOcclusion[aoIndex].view = renderer.Views()[1].view;
+                    out.ambientOcclusion[aoIndex].clipToPrevClip =
+                        renderer.Views()[1].clipToPrevClip;
                     out.forwardAmbientOcclusion[aoIndex].view = renderer.Views()[0].view;
                     // prepass 없는 Forward+ view는 화면 AO가 없다(30.4절 RS7c2).
                     out.forwardAmbientOcclusion[aoIndex].screenExpected = depthPrepass;
@@ -4672,16 +4700,21 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     snprintf(forwardLabel, sizeof(forwardLabel), "%s Forward+", label);
     for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
         const bool occluded = index == AmbientOcclusionOccludedFrame;
+        // GTAO 둘째 프레임의 이력은 첫째 프레임 시간 필터 출력이다(30.4절 RS7c3b).
+        const AmbientOcclusionFrameReadback* gtaoHistory =
+            index == AmbientOcclusionGtaoHistoryFrame
+                ? &run.ambientOcclusion[AmbientOcclusionGtaoFrame]
+                : nullptr;
         CheckAmbientOcclusionFrame(label, run.ambientOcclusion[index],
                                    occluded ? run.ambientOcclusionOccludedBaseline
                                             : run.ambientOcclusionBaseline,
-                                   occluded, nullptr, allocator, &Check);
+                                   occluded, nullptr, gtaoHistory, allocator, &Check);
         // Forward+(30.4절 RS7c2): 머티리얼 AO는 같은 카메라 Deferred 프레임의 GBuffer C에서 읽는다.
         CheckAmbientOcclusionFrame(forwardLabel, run.forwardAmbientOcclusion[index],
                                    occluded ? run.forwardAmbientOcclusionOccludedBaseline
                                             : run.forwardAmbientOcclusionBaseline,
-                                   occluded, &run.ambientOcclusion[index].gbufferC, allocator,
-                                   &Check);
+                                   occluded, &run.ambientOcclusion[index].gbufferC, nullptr,
+                                   allocator, &Check);
     }
 
     // 두 경로 대조(level 1 프레임 — 품질 50, 셰이더 품질 2)다.
