@@ -1,6 +1,6 @@
 ## 24. 레벨 열기·저장과 Outliner(ST9a 상세 설계)
 
-ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 2(2026-12-09 — ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 3(2026-12-09 — ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 24.1 확인한 사실
 
@@ -38,7 +38,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 |---|---|---|---|
 | STD60 | **편집 레벨 세션 `EditorLevelSession`(EditorBackend `WorldEditing/`).** 셸이 하나 소유한다. 레벨을 열면 편집 World(`WorldKind::Editor`)를 만들고 `OpenLevel`로 편입한 뒤 `WorldDocument`(TrackLevels = 에셋 세션 `Packages()`)를 `EditDocuments`에 등록한다. `EditCommands`·`WorldCommands`를 함께 소유해 화면에 빌려 준다. API: `Open(AssetId)`·`Close()`·`Save(failure)`·`IsOpen`·`LevelId`·`LevelPath`·`IsDirty`(레벨 패키지 dirty)·`Document()`·`Commands()`·`StructureCommands()`(멤버 이름이 타입 `WorldCommands`를 가리지 않게)·`Generation()`(열기·닫기마다 오름)·관찰자 `EditorLevelSessionListener::OnLevelChanged`. 한 번에 레벨 하나다(다른 레벨을 열면 앞 것을 닫는다). 저장 잠금은 에셋 세션 쓰기 구간이다. EditorTests가 창 없이 시험한다 | 셸 안 private 묶음(시험이 어렵다), 레벨 여러 개 동시(스트리밍 — 후속) | 확정(권장안) |
 | STD61 | **열린 레벨 패키지 닫기.** 레벨 세션이 `AssetPackageCloser`를 겸한다(셸이 세션에 건다 — 에셋 문서 닫기가 생기면 셸 closer가 둘을 나눈다): 닫는 id가 열린 레벨이면 dirty·discard 거짓은 Busy(삭제 거부 — 22장 열린 패키지 규칙), 아니면 레벨을 닫는다(문서 → World 순, 관찰자 알림). 다른 id는 집합 상태로 닫는다(지금 셸 동작과 같다) | 열린 레벨 삭제를 막기만 함 | 확정(권장안) |
-| STD62 | **에셋 여는 쪽 등록부 `AssetOpenRegistry`(EditorFramework 공개, `EditorShell::AssetOpeners()`).** 기능 모듈이 타입 도구 이름마다 여는 함수 `Delegate<Result<void>(AssetId)>`를 등록한다(토큰). Asset Browser 두 번 누르기는 폴더면 그 폴더, 에셋이면 그 타입의 여는 함수를 부른다(없으면 Info "no editor" — ST8d 종류별 동작의 최소판, UE `UAssetDefinition::OpenAssets`). LevelEditor 모듈이 `LevelAsset`을 등록한다 | Asset Browser가 레벨 세션을 직접 앎(모듈 방향 위반 — 기능 모듈끼리 의존) | 확정(권장안) |
+| STD62 | **에셋 여는 쪽 등록부 `AssetOpenRegistry`(EditorFramework 공개, `EditorShell::AssetOpeners()`).** 기능 모듈이 대표 에셋 타입(`TypeId` — 색인 항목 `type`)마다 여는 함수 `Delegate<Result<void>(AssetId)>`를 등록한다(토큰). Asset Browser 두 번 누르기는 폴더면 그 폴더, 에셋이면 그 타입의 여는 함수를 부른다(없으면 Info "no editor" — ST8d 종류별 동작의 최소판, UE `UAssetDefinition::OpenAssets`). `LevelAsset`은 셸(`ShellLevels`)이 등록한다(개정 3 — 레벨 세션을 셸이 소유하므로 레벨 열기는 셸 일이다, UE `UEditorEngine` 맵 열기. LevelEditor 모듈은 Outliner만 둔다) | Asset Browser가 레벨 세션을 직접 앎(모듈 방향 위반 — 기능 모듈끼리 의존) | 확정(권장안) |
 | STD63 | **Outliner = 새 기능 모듈 `Engine/Source/Editor/LevelEditor`.** 패널 id `Outliner`, 기본 배치는 주 영역(Tool Parts) 오른쪽(`DockSide::Right`, 몫 0.22 — UE 기본 오른쪽 위). 기본 배치가 바뀌므로 셸 배치 판을 올린다(20장 STD32). 레벨이 없으면 안내 글 "No level is open"이다. 견본처럼 위 줄(검색 상자), 열 머리(Item Label·Type — 보이기 눈은 viewport 뒤), 트리, 바닥 줄(`{Count} actors` · 고르면 `({Selected} selected)`)이다 | Strata 셸에 고정 패널(확장 아님) | 확정(권장안) |
 | STD64 | **모델은 레벨 세션 세대·문서 revision이 바뀌면 통째로 다시 만든다.** 항목 키는 Actor `entityGuid`의 해시(UE 항목 id = 객체 — 다시 만들어도 펼침·선택·스크롤이 이어진다, 22장 키 되찾기와 같다). 자식은 루트 부착 자식 Actor, 정렬은 Item Label 대소문자 무시 오름(열 머리로 Label·Type 오름·내림). 검색은 label 부분 일치(대소문자 무시) — 맞는 항목의 조상은 보인다(UE 텍스트 필터). 다시 만들기는 문서 revision 관찰(`DocumentListener`)과 레벨 바뀜 알림에서 한 번 미뤄 배치 앞에 한다(같은 프레임 여러 변경을 합친다) | 변경마다 부분 갱신(변경 통지가 구조·값을 다 주지 않는다 — 후속 측정 뒤) | 확정(권장안) |
 | STD65 | **고르기는 문서 선택 집합과 같다.** 트리 선택이 바뀌면 `EditCommands::Select(Replace, 고른 Actor들)`(18장 — 선택도 되돌린다, UE 선택 Transaction과 같다), 선택 집합 관찰(`SelectionListener`)이 트리를 맞춘다(되부름 막는 표지). 명령이 거부되면 트리를 집합으로 되돌린다(Warning) | 트리 선택만(viewport·Inspector와 어긋남) | 확정(권장안) |
@@ -78,6 +78,15 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - `Close`·closer: 문서 끌기 취소(`EditCommands::CancelDocumentDrags`) → 문서 표 해제 → 문서 → World → 집합 `Close`(저장하지 않은 편집은 버린다). `Close`의 패키지 닫기 실패는 Warning(레벨은 닫힌다), closer는 그 오류를 돌려준다(성공하면 id가 집합에 없다는 계약). 다른 id는 dirty·버리기 아님 Busy, 그 밖은 집합 `Close`다. 소멸자는 열린 레벨을 버리고 닫는다(dirty면 Warning, 관찰자는 부르지 않는다).
    - `CreateLevel(path, report)`(`EditorAssetSession`): `/Game` 아래만, 경로가 차 있으면 복제 이름 규칙(`DuplicateNameSequence`)의 첫 빈 경로, `NewLevelAsset` → 저장 → 집합에서 닫기(복제 사본과 같다 — 여는 쪽이 `OpenLevel`로 연다). 저장이 실패하면 만든 새 패키지를 닫는다. 단계는 `AssetOperationKind::Create`(before = after = 만든 경로)이고 `CreatesPackage`에 든다(되돌리기 휴지통·다시 하기 되살리기 — 복제와 같은 갈래, 로그 이름 "create", Asset Browser 메뉴 글 "Create" — `Undo Create 'NewLevel'`). 세션은 설정의 `types`를 쥔다(새 레벨 본문 인코딩).
    - 저장 잠금: `LevelEditing::SaveLevel`·`WorldDocument::SaveLevel`이 `const AssetDatabaseLock&`를 받는다(쓰기 구간 `AssetWriteScope::Lock()`이 const다 — 집합 `Save`와 같다).
+9. **ST9a2 구현 세부.**
+   - 창 호스트 보강(UI 툴킷 33장 개정 6 33.15절): `UiWindowSet::SetTitle(window, text)`(제목 막대 레이블을 새로 만들고 OS 제목은 다음 Step이 푼다)와 `UiWindowSet::SetCloseGuard(Delegate<bool()>)`(Run이 주 창 닫기 요청을 보면 묻는다 — 거짓이면 요청을 지우고 계속 돈다, UE `SWindow::SetRequestDestroyWindowOverride` — `FMainFrameHandler::CloseRootWindowOverride`).
+   - `AssetOpenRegistry`(EditorFramework 공개 `Shell/AssetOpenRegistry.h`, 토큰 `AssetOpenToken.h`): `Register(TypeId, AssetOpener, lease)` — 같은 타입 AlreadyExists, `Find`·`Open(type, id)`(없으면 NotFound). `EditorShell::AssetOpeners()`(셸 모듈 수명)와 `PanelContext::openers`(패널이 빌린다).
+   - `ShellLevels`(private): `EditorLevelSession`을 소유하고(설정 = 셸 에셋 세션·타입 Registry) 에셋 세션 closer로 건다. `LevelAsset` 여는 쪽을 등록한다 — 열기는 `ConfirmDiscard` 뒤 `Close(true)`(물음에서 버리기를 골랐을 때)·`Open`이고 실패는 오류 대화상자("The level could not be opened" + 진단 코드 이름). 창 제목은 프레임마다(백그라운드 갱신) `Rocks Strata - <이름>`·dirty면 `*`로 맞춘다(바뀔 때만 SetTitle). `PanelServices::levels`·`PanelContext::levels`로 패널에 레벨 세션을 빌려 준다.
+   - 물음 대화상자는 `CustomDialog` 단추 셋(Save — primary·Confirm, Don't Save, Cancel — Cancel 역할)이고 제목 "Save Changes", 본문 "Save changes to '<이름>'?"이다. 저장 실패는 `MessageDialog`(Error·Ok) "The level could not be saved" + 진단 코드 이름이다. 물음이 열린 동안 다시 묻지 않는다(두 번째 요청은 무시 — Info).
+   - 창 닫기: close guard가 `ShellLevels::RequestExit`를 부른다 — 깨끗하거나 이미 확인했으면 참(닫는다), 아니면 물음을 열고 거짓. 물음이 Save 성공·Don't Save면 확인 표지를 켜고 `RequestClose`를 다시 부른다.
+   - 메뉴: File "Save Current Level"(Ctrl+S, 켜짐 = 열림·dirty·읽기 전용 아님) · 구분선 · Exit. Edit "Undo"·"Redo"(Ctrl+Z·Ctrl+Y, 켜짐 = 열림·기록부 `CanUndo`·`CanRedo`, 글은 `TransactionHistory::NextUndoTitle`이 있으면 "Undo <제목>"). 메뉴 가속키는 창 단위 명령이라 초점 경로(Asset Browser 등)가 먼저 받는다.
+   - Asset Browser(ST9a2b): 두 번 누르기 — 폴더는 그 폴더, 에셋은 `openers->Open(type, id)`(NotFound면 Info "No editor is registered for '<타입>'", 그 밖 실패는 여는 쪽이 알린다). 빈 자리·폴더 문맥 메뉴 "New Level"(`/Game` 아래 쓸 수 있는 폴더 — 켜짐 규칙은 Import와 같다) → 흐름 `AssetBrowserActions::CreateLevel`(종류 `CreateLevel`) → 세션 `CreateLevel(<폴더>/NewLevel)` → 고르고 이름 편집 시작(복제와 같은 보이기 대기).
+   - self-test: 셸 self-test가 레벨 없는 메뉴 상태(Save·Undo·Redo 꺼짐)와 제목 `Rocks Strata`를 본다. 레벨 열기·물음 흐름은 ST9a5 self-test(STD70)가 본다.
 
 ### 24.6 시험
 
@@ -96,7 +105,8 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | ST9a1 | `EditorLevelSession`·관찰자·`CheckAttachActor`·세션 `CreateLevel`(단계 Create — 22장 기록 자리 모두) | EditorTests — 완료 |
-| ST9a2 | 셸: `AssetOpenRegistry`·`ShellLevels`(소유·제목·물음·메뉴 Save·Undo·Redo), Asset Browser 두 번 누르기·"New Level" | EditorTests, snapshot |
+| ST9a2a | 창 호스트 `SetTitle`·`SetCloseGuard`, 셸 `AssetOpenRegistry`·`ShellLevels`(소유·제목·물음·메뉴 Save·Undo·Redo) | EditorTests(등록부), UiDemo 창 시험, self-test, snapshot |
+| ST9a2b | Asset Browser 두 번 누르기 → 여는 쪽, "New Level"(흐름 `CreateLevel`) | EditorTests, self-test |
 | ST9a3 | LevelEditor 모듈: Outliner 모델·행·본체(검색·정렬·바닥 줄)·패널·배치 판 | EditorTests, snapshot |
 | ST9a4 | Outliner 동작: 선택 동기·이름 바꾸기·지우기·끌어 부모 바꾸기·문맥 메뉴·키 | EditorTests, self-test |
 | ST9a5 | UiDemo 견본 Outliner 삭제(UI 세션 알림), self-test(STD70), 문서 정리 | UiDemo 빌드·self-test |
@@ -107,3 +117,4 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 |---|---|---|
 | 1 | 2026-12-09 | 설계: 확인한 사실, UE 대응, STD60–STD70, 구조·세부·시험·한계, 단계 ST9a1–ST9a5 |
 | 2 | 2026-12-09 | ST9a1 구현: 세부 4 판정 이름(`CheckAttachActor`·`ActorAttachCheck`), STD60 `StructureCommands()`, 세부 8(열기 실패 정리·closer·`CreateLevel`·저장 잠금 const) |
+| 3 | 2026-12-09 | ST9a2 세부 9(창 호스트 SetTitle·SetCloseGuard, 등록부 TypeId 키, ShellLevels, 물음·메뉴, Asset Browser), STD62 `LevelAsset` 여는 쪽은 셸, 단계 ST9a2a·ST9a2b |

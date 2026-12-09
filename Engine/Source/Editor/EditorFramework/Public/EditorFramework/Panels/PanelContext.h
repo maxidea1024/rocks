@@ -18,7 +18,9 @@ class TypeRegistry;
 
 namespace rocks::editor {
 
+class AssetOpenRegistry;
 class EditorAssetSession;
+class EditorLevelSession;
 class ShellAssetEvents;
 
 // 패널 내용 함수가 받는 셸 재료다(Docs/Design/RocksStrata 22.2절 STD46). 탭을 열 때마다 셸이
@@ -38,6 +40,11 @@ struct PanelContext {
     // 셸 타입 세션의 형식 등록부다(에셋 형식 이름 — 22.5절 ST8a4 4, assets가 있으면 있다). 패널보다
     // 오래 산다.
     TypeRegistry* types = nullptr;
+    // 에셋 여는 쪽 등록부다(Asset Browser 두 번 누르기 — 24.5절 세부 9, 셸 모듈 수명). 패널보다
+    // 오래 산다. 없을 수 있다.
+    AssetOpenRegistry* openers = nullptr;
+    // 셸 편집 레벨 세션이다(Outliner 등 — 24.5절 세부 9, assets가 있으면 있다). 패널보다 오래 산다.
+    EditorLevelSession* levels = nullptr;
 };
 
 } // namespace rocks::editor

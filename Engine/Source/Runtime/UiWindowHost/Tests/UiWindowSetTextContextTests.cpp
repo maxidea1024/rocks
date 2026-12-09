@@ -58,10 +58,12 @@ public:
     }
 
     bool IsCloseRequested() const noexcept override {
-        return false;
+        return closeRequested;
     }
 
     void ClearCloseRequest() noexcept override {
+        closeRequested = false;
+        ++closeClears;
     }
 
     uint32 Width() const noexcept override {
@@ -112,6 +114,9 @@ public:
     String title;
     int32 titleSets = 0;
     bool minimized = false;
+    // 닫기 요청(시험이 켠다)과 그것을 지운 횟수다(33.15절 닫기 guard).
+    bool closeRequested = false;
+    int32 closeClears = 0;
     // None이 아니면 SetTitle이 이 오류로 실패한다(제목은 그대로).
     ErrorCode titleError = ErrorCode::None;
 
@@ -521,6 +526,96 @@ TEST(UiWindowHost_ModalWindowTitleFollowsTheHostLanguage) {
     CHECK(modalFake->titleSets == 1);
     CHECK(modalFake->title.View() == StringView(GreetingSource));
     CHECK(ownerFake.titleSets == 1);
+}
+
+// SetTitle(33.15절 1): 제목 막대 레이블은 바로, OS 제목은 다음 Step에 바뀐다. 무효 Text는 막대
+// 제목을 비우고 OS 제목을 건드리지 않는다. 다른 집합의 창은 NotFound다.
+TEST(UiWindowHost_SetTitleReplacesTheWindowTitle) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    auto shaper = SharedPtr<FixedShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    UiWindowSet windows(allocator, renderer, {}, icons, BoundTitles(allocator, shaper.Value()));
+    windows.SetTextContextProvider(&provider);
+    auto content = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto native =
+        UniquePtr<FakeTextWindow>::TryMake(allocator, allocator, platform::WindowFrame::Custom);
+    REQUIRE(content && native && RegisterTitleBarIcons(icons));
+    FakeTextWindow& fake = *native.Value();
+    auto added = windows.Add(UniquePtr<platform::Window>(Move(native.Value())), content.Value(),
+                             Invariant("First"));
+    REQUIRE(added);
+    REQUIRE(windows.Step());
+    CHECK(fake.title.View() == "First" && fake.titleSets == 1);
+    Element& root = *added.Value()->App().GetRoot();
+
+    REQUIRE(windows.SetTitle(*added.Value(), Invariant("Second")));
+    CHECK(added.Value()->Title().IsIdentical(Invariant("Second")));
+    CHECK(ContainsLabelText(root, "Second") && !ContainsLabelText(root, "First"));
+    REQUIRE(windows.Step());
+    CHECK(fake.title.View() == "Second" && fake.titleSets == 2);
+
+    // 무효 제목: 막대 제목이 비고 OS 제목은 그대로다.
+    REQUIRE(windows.SetTitle(*added.Value(), Text()));
+    CHECK(CountLabels(root) == 0);
+    REQUIRE(windows.Step());
+    CHECK(fake.title.View() == "Second" && fake.titleSets == 2);
+
+    // 다른 집합의 창이다.
+    UiWindowSet others(allocator, renderer, {}, icons, {});
+    others.SetTextContextProvider(&provider);
+    auto otherContent = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto otherNative = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(otherContent && otherNative);
+    auto other = others.Add(UniquePtr<platform::Window>(Move(otherNative.Value())),
+                            otherContent.Value(), Invariant("Other"));
+    REQUIRE(other);
+    CHECK(windows.SetTitle(*other.Value(), Invariant("Third")).Error() == ErrorCode::NotFound);
+}
+
+// 닫기 guard(33.15절 2): Run이 주 창 닫기 요청에 guard를 묻는다. 거짓이면 요청을 지우고 계속
+// 돌고, 다시 요청돼 참이면 끝난다. guard가 없으면 바로 끝난다.
+TEST(UiWindowHost_CloseGuardCanKeepThePrimaryWindowOpen) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    windows.SetTextContextProvider(&provider);
+    auto content = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto native = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(content && native);
+    FakeTextWindow& fake = *native.Value();
+    REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(native.Value())), content.Value(),
+                        Invariant("Guarded")));
+
+    int32 asked = 0;
+    int32 steps = 0;
+    windows.SetCloseGuard(Delegate<bool()>::CreateLambda([&asked]() noexcept {
+        ++asked;
+        return asked > 1;
+    }));
+    // 막힌 뒤 한 Step이 돌면 다시 닫기를 요청한다(물음에서 Don't Save를 고른 셈).
+    windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda([&]() noexcept {
+        ++steps;
+        if (asked == 1 && !fake.closeRequested) {
+            fake.closeRequested = true;
+        }
+
+        return false;
+    }));
+    fake.closeRequested = true;
+    REQUIRE(windows.Run());
+    CHECK(asked == 2 && fake.closeClears == 1 && steps >= 1);
+    CHECK(fake.closeRequested);
+
+    // guard를 비우면 묻지 않고 끝난다.
+    windows.SetCloseGuard({});
+    const int32 before = asked;
+    REQUIRE(windows.Run());
+    CHECK(asked == before);
 }
 
 } // namespace window_text_context_tests_file

@@ -2,6 +2,7 @@
 #include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
 #include "PrefabPlacementTestScene.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <LevelAssets/LevelLoader.h>
@@ -18,7 +19,8 @@
 // World의 PrefabSubsystem·LevelLoader로 레벨 인스턴스 둘을 로드한다. 둘 다 펼치고 펼친 Actor의
 // World 안 ID가 다르며 본문 값은 자기 인스턴스의 펼친 Actor로 풀린다. 장부 lease가 prefab 상주를
 // 펼친 Actor 수명에 묶는다. 프리팹 쿠킹은 PF8 전까지 Unsupported라 시험이 PrefabAsset 쿠킹 패키지를
-// Cooked 표로 직접 쓴다.
+// Cooked 표로 직접 쓴다. 펼친 노드를 가리키던 weak 값은 인스턴스마다 자기 펼친 객체로 되살아난다
+// (14.8절 PF5f2).
 
 namespace rocks::prefab_subsystem_tests_file {
 
@@ -77,6 +79,47 @@ bool SaveEditorLevel(PlacementScene& scene, Guid& local) noexcept {
     }
 
     return side.Save().IsOk();
+}
+
+// 편집기에서 펼친 노드를 가리키는 참조 자리를 둔 레벨을 저장한다(Prefab 14.8절 PF5f2): SaveActor의
+// probe가 펼친 Actor(single)·part(link.target)·EditorOnly 추가 노드(list[0] — 배치 override의
+// 추가 Component)를 가리키고, EditorOnly 필드(editorWeak)와 EditorOnly Actor 아래 probe도 펼친
+// Actor를 가리킨다. 쿠킹에 남는 행은 single·link.target 둘이다.
+bool SaveReferencingLevel(PlacementScene& scene) noexcept {
+    EditorSide side(scene);
+    if (!side.Start(2) || !side.Open()) {
+        return false;
+    }
+
+    auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    if (!placed) {
+        return false;
+    }
+
+    const ObjectHandle actor = side.ActorOf(placed.Value());
+    const ObjectHandle part = PartOf(*side.world, actor);
+    auto marker = side.world->AddComponent<EditorMarkerComponent>(actor);
+    const ObjectHandle probe = SpawnProbe<SaveActor>(*side.world, side.level);
+    const ObjectHandle editorProbe = SpawnProbe<EditorMarkerActor>(*side.world, side.level);
+    if (actor.IsNull() || part.IsNull() || !marker || probe.IsNull() || editorProbe.IsNull()) {
+        return false;
+    }
+
+    const ObjectHandle added = marker.Value();
+    auto pointed = side.world->With<ExpandedReferenceProbe>(
+        probe, [&](ExpandedReferenceProbe& value) noexcept {
+            value.single = WeakObjectRef<Object>(actor);
+            value.link.target = WeakObjectRef<Object>(part);
+#if ROCKS_WITH_EDITOR_DATA
+            value.editorWeak = WeakObjectRef<Object>(actor);
+#endif
+            return value.list.TryPushBack(WeakObjectRef<Object>(added)).IsOk();
+        });
+    auto editorPointed = side.world->With<ExpandedReferenceProbe>(
+        editorProbe, [&](ExpandedReferenceProbe& value) noexcept {
+            value.single = WeakObjectRef<Object>(actor);
+        });
+    return pointed && pointed.Value() && editorPointed && side.Save().IsOk();
 }
 
 // 저장한 레벨 패키지를 레벨 쿠킹 처리기로 쿠킹한다(패키지·sidecar byte).
@@ -285,6 +328,8 @@ struct GameScene {
         desc.name = "PrefabGame";
         desc.kind = WorldKind::Game;
         desc.context = {0x50464757ull, 1};
+        // Engine이 만드는 Game World처럼 이름 풀을 준다(배치 기록 추가 노드의 Name 값을 읽는다).
+        desc.objects.names = &scene.names;
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, 3);
         auto made = UniquePtr<World>::TryMake(scene.env.allocator, scene.env.allocator,
@@ -448,6 +493,54 @@ TEST(PrefabSubsystem_LoadsTwoLevelInstances) {
     REQUIRE(game.loader->UnloadLevel(Move(south.level)));
     REQUIRE(game.FrameUntil([&]() noexcept { return !game.rig.UnitOf(PrefabId).found; }));
     CHECK(!game.prefabs->Prefabs()->HoldsLease(FixedId(PrefabId)));
+}
+
+// 펼친 노드 참조 행의 게임 로드(14.8절 PF5f2): 편집기 저장·쿠킹한 레벨을 레벨 인스턴스 둘로
+// 로드하면 둘 다 배치 실패·고아 0이고, 영속 Actor는 probe Actor 하나(EditorOnly Actor 빠짐)이며,
+// single·link.target은 자기 인스턴스의 펼친 Actor·part를 가리킨다. EditorOnly 추가 노드를 가리키던
+// list[0]은 null이다 — 그 행(editorOnly)과 EditorOnly 필드·EditorOnly referrer의 행은 쿠킹 본문에
+// 없다(있었다면 Cooked spawn이 걷어 낸 대상이라 고아 Error).
+TEST(PrefabSubsystem_RestoresExpandedReferencesPerInstance) {
+    PlacementScene scene("prefab-subsystem-references");
+    REQUIRE(scene.ready);
+    REQUIRE(SaveReferencingLevel(scene));
+
+    GameScene game(scene);
+    REQUIRE(game.Start());
+    LoadRecord north;
+    LoadRecord south;
+    auto northTicket = game.Request(north, NorthInstance);
+    auto southTicket = game.Request(south, SouthInstance);
+    REQUIRE(northTicket && southTicket);
+    REQUIRE(game.Run(north, south));
+    REQUIRE(north.error == ErrorCode::None);
+    REQUIRE(south.error == ErrorCode::None);
+    CHECK(north.level.FailedPlacements() == 0 && south.level.FailedPlacements() == 0);
+    CHECK(north.level.OrphanedReferences() == 0 && south.level.OrphanedReferences() == 0);
+    CHECK(game.loader->Stats().orphanedReferences == 0);
+
+    auto expect = [&](const LoadRecord& record, Guid instance) noexcept {
+        const ObjectHandle levelHandle = record.level.Level();
+        const ObjectHandle expanded = game.ExpandedOf(instance);
+        REQUIRE(!expanded.IsNull());
+        auto persistent = game.world->With<Level>(
+            levelHandle, [](Level& value) noexcept { return value.Actors().Size(); });
+        REQUIRE(persistent);
+        CHECK(persistent.Value() == 1);
+        const ObjectHandle probe = FindProbe(*game.world, levelHandle);
+        REQUIRE(!probe.IsNull());
+        const ProbeView view = ReadProbe(*game.world, probe);
+        CHECK(view.single == expanded);
+        CHECK(view.link == PartOf(*game.world, expanded) && !view.link.IsNull());
+        CHECK(view.listSize == 1 && view.first.IsNull());
+    };
+    expect(north, NorthInstance);
+    expect(south, SouthInstance);
+    CHECK(game.ExpandedOf(NorthInstance) != game.ExpandedOf(SouthInstance));
+
+    REQUIRE(game.loader->UnloadLevel(Move(north.level)));
+    REQUIRE(game.loader->UnloadLevel(Move(south.level)));
+    REQUIRE(game.FrameUntil([&]() noexcept { return !game.rig.UnitOf(PrefabId).found; }));
 }
 
 // 붙기 실패 되돌리기: World 장부를 이미 다른 쪽이 묶었거나(PrefabWorld::Create) PrefabPlacement

@@ -5,7 +5,8 @@
 // 않는다. 다시 열면 같은 파생 Entity ID·앵커·override 값으로 펼친다. 부착 부모 인스턴스·펼친 노드
 // weak 참조는 저장 거부, revision이 바뀐 배치는 Warning 뒤 지금 원형으로, 원형 공급 실패 배치는
 // 건너뛴다(읽기 전용). 편집 undo 짝(Capture → 파괴 → Settle → SpawnPrefabPlacement)과 hook 소유
-// 규칙도 본다.
+// 규칙도 본다. 직접 배치 Actor의 weak가 펼친 노드를 가리키면 행으로 저장하고 열 때 되살린다(14.8절
+// PF5f2 — 담을 수 없는 자리는 거부).
 
 namespace rocks::prefab_placement_tests_file {
 
@@ -568,6 +569,107 @@ TEST(PrefabPlacement_SpawnOpensClosedPrefab) {
           ErrorCode::InvalidArgument);
     CHECK(failure.code == AssetDiagnosticCode::None &&
           failure.error == ErrorCode::InvalidArgument && failure.asset == FixedId(LevelId));
+}
+
+// 펼친 노드 참조 행 왕복(14.8절 PF5f2): 직접 배치 Actor의 probe가 펼친 Actor·그 part를 가리킨 채
+// 저장이 성공하고 저장 뒤 Level 행은 빈다(편집 값 그대로). 새 편집 World로 열면 고아 없이 새 펼친
+// 객체를 가리키고 행이 비며, 그대로 다시 저장한 본문이 같다. 배치 hook 없는 편집 World로 열면 배치
+// 실패 1·고아 2이고 두 자리가 null이다(본문 weak Record null·행 둘).
+TEST(PrefabPlacement_ExpandedReferencesRoundTrip) {
+    PlacementScene scene("prefab-placement-expanded-refs");
+    REQUIRE(scene.ready);
+    Array<uint8> once(scene.env.allocator);
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(12));
+        REQUIRE(side.Open());
+        auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+        REQUIRE(placed);
+        const ObjectHandle actor = side.ActorOf(placed.Value());
+        const ObjectHandle part = PartOf(*side.world, actor);
+        REQUIRE(!actor.IsNull() && !part.IsNull());
+        const ObjectHandle probe = SpawnProbe<SaveActor>(*side.world, side.level);
+        REQUIRE(!probe.IsNull());
+        REQUIRE(side.world->With<ExpandedReferenceProbe>(
+            probe, [&](ExpandedReferenceProbe& value) noexcept {
+                value.single = WeakObjectRef<Object>(actor);
+                value.link.target = WeakObjectRef<Object>(part);
+            }));
+        REQUIRE(side.Save());
+        CHECK(RowCount(*side.world, side.level) == 0);
+        const ProbeView kept = ReadProbe(*side.world, probe);
+        CHECK(kept.single == actor && kept.link == part);
+        REQUIRE(scene.Body(once));
+    }
+
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(13));
+        auto opened = side.Open();
+        REQUIRE(opened);
+        CHECK(opened.Value().failedPlacements == 0 && opened.Value().orphanedReferences == 0 &&
+              !opened.Value().readOnly);
+        const ObjectHandle actor = side.ActorOf(side.prefabs->FindInstanceByGuid(FirstInstance));
+        REQUIRE(!actor.IsNull());
+        const ObjectHandle probe = FindProbe(*side.world, side.level);
+        REQUIRE(!probe.IsNull());
+        const ProbeView restored = ReadProbe(*side.world, probe);
+        CHECK(restored.single == actor);
+        CHECK(restored.link == PartOf(*side.world, actor));
+        CHECK(RowCount(*side.world, side.level) == 0);
+        REQUIRE(side.Save());
+        Array<uint8> again(scene.env.allocator);
+        REQUIRE(scene.Body(again));
+        CHECK(SameBytes(once, again));
+    }
+
+    // 배치 hook이 없으면 배치를 펼치지 못해 행 둘이 고아다(본문의 weak는 null — 읽기 전용).
+    UniquePtr<World> bare = scene.MakeWorld("PlacementBare", 14);
+    REQUIRE(bare.Get() != nullptr);
+    auto opened = OpenLevel(scene.env.allocator, *scene.set, *bare, FixedId(LevelId));
+    REQUIRE(opened);
+    CHECK(opened.Value().failedPlacements == 1 && opened.Value().orphanedReferences == 2 &&
+          opened.Value().readOnly);
+    const ObjectHandle probe = FindProbe(*bare, opened.Value().level);
+    REQUIRE(!probe.IsNull());
+    const ProbeView empty = ReadProbe(*bare, probe);
+    CHECK(empty.single.IsNull() && empty.link.IsNull());
+    CHECK(bare->Shutdown());
+}
+
+// 담을 수 없는 자리(14.8절 PF5f2): probe의 Map 값이 펼친 Actor를 가리키면 경로로 다시 가리킬 수
+// 없어 저장 거부(ExpandedPrefabReference)이고 레벨 본문은 그대로다. 값을 지우면 저장된다.
+TEST(PrefabPlacement_SaveRejectsUnaddressableExpandedReference) {
+    PlacementScene scene("prefab-placement-unaddressable");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(15));
+    REQUIRE(side.Open());
+    auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(placed);
+    const ObjectHandle actor = side.ActorOf(placed.Value());
+    REQUIRE(!actor.IsNull());
+    const ObjectHandle probe = SpawnProbe<SaveActor>(*side.world, side.level);
+    REQUIRE(!probe.IsNull());
+    REQUIRE(side.Save());
+    Array<uint8> before(scene.env.allocator);
+    REQUIRE(scene.Body(before));
+
+    auto keyed = side.world->With<ExpandedReferenceProbe>(
+        probe, [&](ExpandedReferenceProbe& value) noexcept {
+            return value.keyed.Insert(1, WeakObjectRef<Object>(actor)).IsOk();
+        });
+    REQUIRE(keyed && keyed.Value());
+    AssetDiagnostic failure;
+    CHECK(side.Save(&failure).Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.code == AssetDiagnosticCode::ExpandedPrefabReference);
+    Array<uint8> after(scene.env.allocator);
+    REQUIRE(scene.Body(after));
+    CHECK(SameBytes(before, after));
+
+    REQUIRE(side.world->With<ExpandedReferenceProbe>(
+        probe, [](ExpandedReferenceProbe& value) noexcept { value.keyed.Clear(); }));
+    CHECK(side.Save());
 }
 
 } // namespace rocks::prefab_placement_tests_file
