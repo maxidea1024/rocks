@@ -38,3 +38,23 @@ python Extras/MeshImport/prepare_external_samples.py out/dotnet-windows-commandl
 ```
 
 Crytek Sponza의 독립적인 재배포 조건은 Khronos에서도 논의 중이다. Mixamo의 안내는 팀 내부 사용을 허용하며, 원본 캐릭터·애니메이션을 일반에 배포하는 엔진 샘플 패키지를 제한한다. 이 두 모델의 원본과 편집 가능한 변환 결과는 로컬 프로젝트에 둔다. [Sponza 배포 조건 논의](https://github.com/KhronosGroup/glTF-Sample-Assets/issues/172) · [Mixamo 배포 안내](https://community.adobe.com/t5/mixamo-discussions/mixamo-faq-licensing-royalties-ownership-eula-and-tos/td-p/13234775) · [Vanguard 원본 예제](https://github.com/mrdoob/three.js/blob/r169/examples/webgl_animation_skinning_blending.html)
+
+## Fab 캐릭터 두 종
+
+`Sources/Fab`에 Fab 원본을 보관한다. Unreal Engine 5.8의 임시 프로젝트에 [RocksExport](../../UnrealExport/RocksExport)와 Python Editor Script Plugin을 설치하고 활성화한다. 저장소 루트에서 다음 명령을 실행하면 Unreal에서 메시와 재질을 준비하고 Rocks로 가져와 Sponza에서 연다.
+
+```powershell
+$cli = 'out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe'
+$editor = 'C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
+python Extras/MeshImport/prepare_external_samples.py $cli
+python Extras/MeshImport/prepare_external_samples.py $cli --sponza-matte
+python Extras/MeshImport/prepare_fab_samples.py $editor 'C:/path/to/Scratch.uproject' $cli
+pwsh -File Extras/MeshImport/Open-Fab-Sponza.ps1 -Cook
+```
+
+청록색 드레스 원본의 메시 노드에 지정된 X축 위치 오프셋은 쇼케이스용 복사본에서 제거한다. 두 모델의 UV, 양면 표면, 기본색·법선·금속성/거칠기 4K 맵은 단순 PBR 그래프에 연결한다. 무채색 `KHR_materials_specular`는 Unreal의 Specular 스칼라로 옮긴다. 두 원본에는 스킨, 표정 모프 및 애니메이션이 없어 정적 메시로 배치한다.
+
+| 모델 | 제작자와 라이선스 | 출처 |
+| --- | --- | --- |
+| Stylized Long Hair Woman In Turquoise Mini Dress 3D Character Model | ZHANG MING YUAN, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [Fab 원본 GLB](https://www.fab.com/listings/27104ab8-250b-462b-a9c0-ac80a83eee33) |
+| scifi female character | Z-TR-ZTR, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [Fab 추가 파일 ZIP의 GLB](https://www.fab.com/listings/72854143-f7d1-45c9-a9a4-95064e932a2b) |

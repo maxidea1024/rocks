@@ -89,7 +89,7 @@ int Usage() noexcept {
             "[--preview-walk <clip-id>]]] "
             "[--preview-scene <asset-id> x y z pitch yaw roll scale] [--preview-placement x y z "
             "pitch yaw roll scale] "
-            "[--preview-companion <mesh-id> <clip-id> x y z pitch yaw roll scale start-seconds]... "
+            "[--preview-companion <mesh-id> <clip-id|-> x y z pitch yaw roll scale start-seconds]... "
             "[--capture <png> [--capture-frame N]] "
             "[--camera-path rotate|fast|cut|cut-reference|atrium|atrium-cast|portrait] "
             "[--config <file>] "
@@ -166,16 +166,26 @@ bool ReadPreviewPlacement(Span<const StringView> arguments, rocks::usize& index,
 bool ReadPreviewCompanion(Span<const StringView> arguments, rocks::usize& index,
                           sandbox::PreviewCompanion& companion) noexcept {
     rocks::Guid mesh;
+    if (!ReadPreviewId(arguments, index, mesh) || index + 1 >= arguments.Size()) {
+        return false;
+    }
+
     rocks::Guid animation;
-    if (!ReadPreviewId(arguments, index, mesh) || !ReadPreviewId(arguments, index, animation) ||
-        !ReadPreviewPlacement(arguments, index, companion.placement) ||
+    if (Is(arguments[index + 1], "-")) {
+        ++index;
+    } else if (!ReadPreviewId(arguments, index, animation)) {
+        return false;
+    }
+
+    if (!ReadPreviewPlacement(arguments, index, companion.placement) ||
         ++index >= arguments.Size()) {
         return false;
     }
 
     auto start = rocks::TryParseDouble(arguments[index]);
     if (!start || start.Value() < 0.0 ||
-        !rocks::math::IsFinite(static_cast<float>(start.Value()))) {
+        !rocks::math::IsFinite(static_cast<float>(start.Value())) ||
+        (animation == rocks::Guid{} && start.Value() != 0.0)) {
         return false;
     }
 
@@ -372,7 +382,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     if (options.cameraPath == sandbox::screen::ScreenCameraPath::AtriumCast &&
-        (options.previewCompanionCount != sandbox::PreviewCompanionCount ||
+        (options.previewCompanionCount < sandbox::AtriumCastMinCompanions ||
          options.previewAnimation == rocks::Guid{} || options.previewScene == rocks::Guid{})) {
         return Usage();
     }

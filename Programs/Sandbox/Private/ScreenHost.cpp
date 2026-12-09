@@ -260,7 +260,7 @@ usize ApplyPreviewCamera(ScreenCameraPath cameraPath, double seconds, const Vec3
                       cast[4].seconds + cast[5].seconds + cast[6].seconds + cast[7].seconds ==
                   AtriumPreviewSeconds);
     const Span<const Shot> shots =
-        cameraPath == ScreenCameraPath::AtriumCast && companions.Size() == PreviewCompanionCount
+        cameraPath == ScreenCameraPath::AtriumCast && companions.Size() >= AtriumCastMinCompanions
             ? Span<const Shot>(cast)
             : Span<const Shot>(atrium);
     constexpr double portraitSeconds = 12.0;
@@ -296,7 +296,7 @@ usize ApplyPreviewCamera(ScreenCameraPath cameraPath, double seconds, const Vec3
     };
 
     const Vec3d anchor =
-        shot.companion == IndexNone ? focus : companions[shot.companion].placement.translation;
+        shot.companion < companions.Size() ? companions[shot.companion].placement.translation : focus;
     camera.location = anchor + sample(&Key::eye);
     camera.fov = sample(&Key::fieldOfView);
     const Vec3d look = anchor + sample(&Key::target) - camera.location;

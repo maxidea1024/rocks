@@ -1150,10 +1150,13 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
     }
 
     for (const PreviewCompanion& companion : game.previewCompanions) {
-        if (auto member = SpawnAnimatedMesh(world, companion.mesh, companion.animation, {},
-                                            companion.placement, {}, false, false,
-                                            companion.animationStartSeconds);
-            !member) {
+        auto member =
+            companion.animation.IsNull()
+                ? SpawnMesh(world, companion.mesh, companion.placement)
+                : SpawnAnimatedMesh(world, companion.mesh, companion.animation, {},
+                                    companion.placement, {}, false, false,
+                                    companion.animationStartSeconds);
+        if (!member) {
             return member;
         }
     }
