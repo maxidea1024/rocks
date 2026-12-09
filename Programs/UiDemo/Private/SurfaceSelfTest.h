@@ -24,4 +24,9 @@ int VerifyWindowPresents(Allocator& allocator, LaneUiRenderer& renderer,
 // 섞인다)을 실제 장치에서 본다(Docs/Design/UiToolkit 18.9절 6). 실패하면 130–138이다.
 int VerifyBlurQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept;
 
+// Liquid glass(가장자리 굴절이 CPU 기준 자리와 맞고, 가운데는 굴절이 없고, 빛 쪽 반사광·
+// 안티에일리어싱·색 분산이 보인다)를 실제 장치에서 본다(Docs/Design/UiToolkit 43.6절). 실패하면
+// 111–119다.
+int VerifyGlassQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept;
+
 } // namespace rocks::ui

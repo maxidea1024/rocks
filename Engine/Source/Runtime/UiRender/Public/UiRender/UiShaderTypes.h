@@ -31,6 +31,9 @@ ROCKS_SHADER_TYPE_NAME(UiBlurPixelType, "UiBlurPixel");
 // UiBackdropBlurChain.rsf: Dual Kawase 사슬 pass(RenderBase FullscreenTriangleVertex와 짝).
 ROCKS_SHADER_TYPE_NAME(UiBlurResamplePixelType, "UiBlurResamplePixel");
 ROCKS_SHADER_TYPE_NAME(UiBlurUpsamplePixelType, "UiBlurUpsamplePixel");
+// UiGlass.rsf: liquid glass 합성(Docs/Design/UiToolkit 43장 LQ1).
+ROCKS_SHADER_TYPE_NAME(UiGlassVertexType, "UiGlassVertex");
+ROCKS_SHADER_TYPE_NAME(UiGlassPixelType, "UiGlassPixel");
 
 // UiRoundedBox.rsf: 둥근 상자(채움 + 안쪽 외곽선 — UW3a).
 ROCKS_SHADER_TYPE_NAME(UiRoundedBoxVertexType, "UiRoundedBoxVertex");

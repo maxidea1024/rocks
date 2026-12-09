@@ -11,6 +11,12 @@ namespace {
 constexpr usize QuadVertexCount = 4;
 constexpr uint32 QuadIndexCount = 6;
 
+// 흐림·유리 명령은 정점 색 칸에 지역 상자(위치·크기)를 싣는다(18.9절·43.5절 2).
+bool UsesLocalBox(PaintOperation operation) noexcept {
+    return operation == PaintOperation::BlurBackdrop || operation == PaintOperation::BlurToBuffer ||
+           operation == PaintOperation::Glass;
+}
+
 Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) noexcept {
     const Vec2 size = box.geometry.size;
     if (!size.IsFinite() || size.x < 0 || size.y < 0 || !box.color.IsFinite() ||
@@ -51,8 +57,7 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
 
         const bool end = (box.gradientAxis == GradientAxis::Horizontal && horizontalEnd[i]) ||
                          (box.gradientAxis == GradientAxis::Vertical && verticalEnd[i]);
-        auto color = (box.operation == PaintOperation::BlurBackdrop ||
-                      box.operation == PaintOperation::BlurToBuffer)
+        auto color = UsesLocalBox(box.operation)
                          ? LinearColor{corners[i].x, corners[i].y, size.x, size.y}
                      : end ? box.endColor
                            : box.color;
@@ -76,9 +81,9 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
 
 DrawBatch::DrawBatch(Allocator& allocator) noexcept
     : vertices_(allocator), indices_(allocator), commands_(allocator), scratchVertices_(allocator),
-      scratchIndices_(allocator), scratchCommands_(allocator), scratchOrder_(allocator),
-      firstVertex_(allocator), scratchFirstVertex_(allocator), changedVertices_(allocator),
-      scratchRanges_(allocator) {
+      scratchIndices_(allocator), scratchCommands_(allocator), glass_(allocator),
+      scratchGlass_(allocator), scratchOrder_(allocator), firstVertex_(allocator),
+      scratchFirstVertex_(allocator), changedVertices_(allocator), scratchRanges_(allocator) {
 }
 
 Result<void> DrawBatch::Build(const PaintList& list) noexcept {
@@ -92,7 +97,9 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
     Array<DrawVertex>& vertices = scratchVertices_;
     Array<uint32>& indices = scratchIndices_;
     Array<DrawCommand>& commands = scratchCommands_;
+    Array<GlassPaint>& glass = scratchGlass_;
     order.Clear();
+    glass.Clear();
     vertices.Clear();
     indices.Clear();
     commands.Clear();
@@ -203,6 +210,20 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
         const auto sameLine = [&](const DrawCommand& last) noexcept {
             return last.line == line && (!line || last.insideFilterU == insideFilterU);
         };
+        // 유리 값은 batch 배열로 복사한다(명령당 하나 — 43.5절 2).
+        uint32 glassIndex = 0;
+        if (box.operation == PaintOperation::Glass) {
+            if (box.glassIndex >= list.Glass().Size()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            glassIndex = static_cast<uint32>(glass.Size());
+            auto copied = glass.TryPushBack(list.Glass()[box.glassIndex]);
+            if (!copied) {
+                return copied;
+            }
+        }
+
         if (box.operation == PaintOperation::Draw && !commands.IsEmpty() &&
             commands[commands.Size() - 1].operation == PaintOperation::Draw &&
             commands[commands.Size() - 1].hasClip == box.hasClip &&
@@ -213,10 +234,11 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             sameLine(commands[commands.Size() - 1])) {
             commands[commands.Size() - 1].indexCount += indexCount;
         } else {
-            auto added = commands.TryPushBack(
-                {firstIndex, indexCount, box.hasClip, box.clip, box.resource, box.material,
-                 box.operation, box.cornerRadius, box.roundedBox, box.roundedSize, box.outlineWidth,
-                 box.outlineColor, line, insideFilterU, box.blurRadius, box.blurKernel});
+            auto added =
+                commands.TryPushBack({firstIndex, indexCount, box.hasClip, box.clip, box.resource,
+                                      box.material, box.operation, box.cornerRadius, box.roundedBox,
+                                      box.roundedSize, box.outlineWidth, box.outlineColor, line,
+                                      insideFilterU, box.blurRadius, box.blurKernel, glassIndex});
             if (!added) {
                 return added;
             }
@@ -230,12 +252,15 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
     Array<DrawVertex> oldVertices = Move(vertices_);
     Array<uint32> oldIndices = Move(indices_);
     Array<DrawCommand> oldCommands = Move(commands_);
+    Array<GlassPaint> oldGlass = Move(glass_);
     vertices_ = Move(scratchVertices_);
     indices_ = Move(scratchIndices_);
     commands_ = Move(scratchCommands_);
+    glass_ = Move(scratchGlass_);
     scratchVertices_ = Move(oldVertices);
     scratchIndices_ = Move(oldIndices);
     scratchCommands_ = Move(oldCommands);
+    scratchGlass_ = Move(oldGlass);
     ++batchRevision_;
     ++topologyRevision_;
     changedVertices_.Clear();
@@ -324,6 +349,10 @@ Span<const uint32> DrawBatch::Indices() const noexcept {
 
 Span<const DrawCommand> DrawBatch::Commands() const noexcept {
     return commands_.View();
+}
+
+Span<const GlassPaint> DrawBatch::Glass() const noexcept {
+    return glass_.View();
 }
 
 } // namespace rocks::ui

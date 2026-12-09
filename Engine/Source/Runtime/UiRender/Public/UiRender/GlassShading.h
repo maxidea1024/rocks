@@ -1,0 +1,77 @@
+#pragma once
+
+#include <Core/Math/Color.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector4.h>
+#include <UiCore/GlassPaint.h>
+
+// Liquid glass 셰이더(Engine/Shaders/Private/Ui/UiGlass.rsf)와 같은 식의 CPU 기준이다(Docs/Design/
+// UiToolkit 43.2–43.5절). 단위 시험과 UiDemo self-test가 GPU 결과를 이 값과 비교한다. 길이는 지역
+// (local) 단위이고 거리는 모양 안쪽이 음수다.
+namespace rocks::ui {
+
+// 모서리 superellipse 지수 범위다(43.2절 — 매끄러움 0이 원호 2, 1이 5).
+inline constexpr float GlassCornerExponentMin = 2.0f;
+inline constexpr float GlassCornerExponentMax = 5.0f;
+// 턱 단면의 0 근처 하한과 기울기 상한이다(가장자리 끝의 무한 기울기를 자른다 — 셰이더와 같은 값).
+inline constexpr float GlassMinProfile = 1.0e-6f;
+inline constexpr float GlassMaxSlope = 1.0e4f;
+
+// 모서리 매끄러움 s ∈ [0, 1]의 superellipse 지수 2 + 3s다.
+ROCKS_UIRENDER_API float GlassCornerExponent(float smoothing) noexcept;
+
+// 모양 위 한 점의 부호 있는 거리와 바깥 법선(지역, 단위 길이)이다.
+struct GlassShapeSample {
+    float distance = 0.0f;
+    Vec2 normal{};
+};
+
+// 크기 size의 둥근 상자(모서리 반경 왼쪽 위부터 시계 방향, 지수 exponent)에서 지역 위치 local의
+// 거리·법선이다(43.2절). 반경은 짧은 변의 반으로 자른다.
+ROCKS_UIRENDER_API GlassShapeSample SampleGlassShape(Vec2 local, Vec2 size, Vec4 cornerRadius,
+                                                     float exponent) noexcept;
+
+// 턱 위치 t ∈ [0, 1](가장자리 0)의 높이 H (1 - (1 - t)^4)^(1/4)다(43.3절).
+ROCKS_UIRENDER_API float GlassBezelHeight(float t, float thickness) noexcept;
+
+// 수직 시선이 턱에서 안쪽(-법선)으로 밀리는 거리다(43.3절 — h(t) tan(θ1 - θ2)). 모양 밖, 턱 폭·
+// 두께 0, 굴절률 1이면 0이다.
+ROCKS_UIRENDER_API float GlassRefractionOffset(float distance, float bezelWidth, float thickness,
+                                               float refractiveIndex) noexcept;
+
+// 빛 각도(도, 0 = 오른쪽, y 아래로 시계 방향)의 화면 단위 방향(빛이 오는 쪽)이다.
+ROCKS_UIRENDER_API Vec2 GlassLightDirection(float degrees) noexcept;
+
+// 가장자리 반사광 세기다(43.4절). screenNormal은 화면 공간 바깥 법선, lightDirection은
+// GlassLightDirection 값이다. 띠 폭 0이면 0이다.
+ROCKS_UIRENDER_API float GlassRimLight(float distance, Vec2 screenNormal, Vec2 lightDirection,
+                                       float rimWidth, float intensity,
+                                       float backIntensity) noexcept;
+
+// UiGlass.rsf UiGlassConstants다(128 byte — Graphics MaxDrawConstantBytes).
+struct GlassShaderConstants {
+    // 화면 변환(xy 배율, zw 더함)이다.
+    Vec4 screen{};
+    // xy = 결과가 덮는 화면 사각형 최소(대상 픽셀), zw = 1 / 그 사각형 크기다.
+    Vec4 resultRect{};
+    // x = 결과 줄인 배율 D, yz = 빛 방향, w = 반사광 띠 폭이다.
+    Vec4 light{};
+    // x = 모서리 지수, y = 효과 불투명도다.
+    Vec4 shape{};
+    Vec4 cornerRadius{};
+    // x = 턱 폭, y = 두께, z = 굴절률, w = 분산이다.
+    Vec4 optics{};
+    LinearColor tint{};
+    // x = 채도, y = 밝기, z = 빛 쪽 반사광, w = 반대쪽 반사광이다.
+    Vec4 color{};
+};
+
+static_assert(sizeof(GlassShaderConstants) == 128, "UiGlassConstants is 128 bytes");
+
+// 유리 명령 하나의 셰이더 상수를 만든다. resultRect·downsample은 흐림 사슬 결과(흐림 0이면 원본
+// 배경 전체 — (0, 0, 1 / 폭, 1 / 높이), 1)다.
+ROCKS_UIRENDER_API GlassShaderConstants MakeGlassShaderConstants(Vec4 screen, Vec4 resultRect,
+                                                                 float downsample,
+                                                                 const GlassPaint& paint) noexcept;
+
+} // namespace rocks::ui

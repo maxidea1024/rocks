@@ -544,7 +544,7 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
             }
 
             highest = local->HighestLayer();
-            return list.TryAppendRecorded(local->List().Boxes(), local->List().Points());
+            return list.TryAppendRecorded(local->List().Boxes(), local->List().Pools());
         }
     }
 
