@@ -141,22 +141,20 @@ uint32 RendererGpu::DecalPassIndex(DecalRenderStage stage) noexcept {
     return DecalPassCount;
 }
 
-void RendererGpu::ReportDecalSkips(Span<const DecalSkip> skipped) noexcept {
+void RendererGpu::ReportDecalSkips(RenderSceneId scene, Span<const DecalSkip> skipped) noexcept {
+    // 앞 목록에서 같은 원인이었던 decal은 다시 알리지 않는다.
+    const auto previouslySame = [&](const DecalSkip& skip) noexcept {
+        for (const DecalSkipReport& report : decalSkipReports_) {
+            if (report.scene == scene && report.id == skip.id) {
+                return report.reason == skip.reason;
+            }
+        }
+
+        return false;
+    };
     for (const DecalSkip& skip : skipped) {
-        DecalSkipReport* found = nullptr;
-        for (DecalSkipReport& report : decalSkipReports_) {
-            found = report.id == skip.id ? &report : found;
-        }
-
-        if (found != nullptr && found->reason == skip.reason) {
+        if (previouslySame(skip)) {
             continue;
-        }
-
-        if (found != nullptr) {
-            found->reason = skip.reason;
-        } else {
-            // 목록이 자라지 못하면 다음 프레임에 다시 알린다(로그를 빠뜨리지 않는다).
-            (void)decalSkipReports_.TryPushBack(DecalSkipReport{skip.id, skip.reason});
         }
 
         const bool contract = skip.reason == DecalSkipReason::MissingMaterial ||
@@ -174,6 +172,20 @@ void RendererGpu::ReportDecalSkips(Span<const DecalSkip> skipped) noexcept {
                          skip.id.slot.index, skip.id.slot.generation,
                          DecalSkipReasonName(skip.reason));
         }
+    }
+
+    // 이 장면 항목을 이번 목록으로 바꾼다(크기는 이번 건너뛴 수 — 자라지 못하면 다음에 다시
+    // 알린다).
+    usize kept = 0;
+    for (usize index = 0; index < decalSkipReports_.Size(); ++index) {
+        if (!(decalSkipReports_[index].scene == scene)) {
+            decalSkipReports_[kept++] = decalSkipReports_[index];
+        }
+    }
+
+    (void)decalSkipReports_.TryResize(kept);
+    for (const DecalSkip& skip : skipped) {
+        (void)decalSkipReports_.TryPushBack(DecalSkipReport{scene, skip.id, skip.reason});
     }
 }
 
@@ -351,8 +363,23 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
         for (uint32 at = begin; at < end; ++at) {
             const ViewDecal& decal = inputs.decals[order[at]];
             MaterialGpu* material = PrepareMaterial(device, decal.material);
-            if (material == nullptr || !material->hasDecal[passIndex]) {
+            if (material == nullptr) {
                 // 준비 실패는 PrepareMaterial이 revision마다 한 번 알린다.
+                continue;
+            }
+
+            const auto skipMaterial = [&](const char* reason) noexcept {
+                if (!material->decalPassReported) {
+                    Log::Warning(
+                        LogRenderer,
+                        "Render material {Index}:{Generation} decals are not drawn: {Reason}",
+                        decal.material.slot.index, decal.material.slot.generation, reason);
+                    material->decalPassReported = true;
+                }
+            };
+            if (!material->hasDecal[passIndex]) {
+                // 쿠킹 렌더 경로에 이 view 경로가 없다(Project 라이브러리 renderPaths).
+                skipMaterial("the project shader set has no decal shader for this view path");
                 continue;
             }
 
@@ -370,13 +397,15 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
             if (DecalBlendStates(decal.desc, inputs.stage, mode,
                                  Span<graphics::ColorTargetBlend>(request.state.blend,
                                                                   colorCount)) != colorCount) {
+                skipMaterial("the decal blend combination has no blend state");
                 continue;
             }
 
             request.state.depthStencil = DecalDepthState(decal.raster.depthTest, true);
             request.state.depthFormat = sceneDepthFormat_;
             request.state.raster.cullMode = decal.raster.cull;
-            request.state.drawConstantBytes = sizeof(MeshDrawConstants);
+            // decal 셰이더는 그리기별 루트 상수를 쓰지 않는다(Decal 상수는 PerDraw 상수 버퍼).
+            request.state.drawConstantBytes = 0;
             request.state.bindings = MeshPassBindingNames();
             auto pipeline = cache.FindOrCreate(request);
             auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
