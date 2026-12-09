@@ -1,0 +1,199 @@
+#include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogContext.h>
+#include <Core/Guid.h>
+#include <Object/ObjectAccessContext.h>
+#include <Object/PropertyPath.h>
+#include <Platform/Fatal.h>
+#include <World/Level.generated.h>
+#include <World/LevelExpandedReference.generated.h>
+#include <World/World.h>
+#include <World/WorldLog.h>
+
+// 펼친 노드 참조 행(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절)이다: 레벨 인코딩 동안 행을
+// Level 필드에 넣는 맞바꾸기와, 편입·배치 펼치기 뒤 weak 값 되살리기.
+namespace rocks {
+
+namespace level_expanded_references {
+
+// 행 경로를 표시용 텍스트로 쓴다(referrer 타입으로 — 쓰지 못하면 "?").
+void FormatRowPath(ObjectRegistry& registry, const ObjectAccessContext& access,
+                   ObjectHandle referrer, Span<const PathStep> steps, String& out) noexcept {
+    out.Clear();
+    if (!referrer.IsNull() && !steps.IsEmpty() &&
+        FormatPropertyPath(registry, access, PathTarget(referrer), PropertyPath{steps}, out)) {
+        return;
+    }
+
+    out.Clear();
+    (void)out.TryAppend(StringView("?"));
+}
+
+// 대상 subPath의 표시 접미사다(비면 빈 문자열, 아니면 구분자 + 경로).
+void FormatSubPath(StringView subPath, String& out) noexcept {
+    out.Clear();
+    if (subPath.IsEmpty()) {
+        return;
+    }
+
+    (void)out.TryAppend(World::EntityRefPathSeparator);
+    (void)out.TryAppend(subPath);
+}
+
+} // namespace level_expanded_references
+
+LevelExpandedReferenceSwap::~LevelExpandedReferenceSwap() {
+    End();
+}
+
+Result<void> LevelExpandedReferenceSwap::Begin(ObjectRegistry& registry,
+                                               const ObjectAccessContext& access,
+                                               ObjectHandle level,
+                                               Array<LevelExpandedReference>& rows) noexcept {
+    if (rows_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto borrowed = registry.Resolve<Level>(access, level);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto owner = borrowed.Value().Get();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    Array<LevelExpandedReference> held(Move(owner.Value()->expandedReferences_));
+    owner.Value()->expandedReferences_ = Move(rows);
+    rows = Move(held);
+    registry_ = &registry;
+    access_ = &access;
+    level_ = level;
+    rows_ = &rows;
+    return Result<void>::Success();
+}
+
+void LevelExpandedReferenceSwap::End() noexcept {
+    if (rows_ == nullptr) {
+        return;
+    }
+
+    auto borrowed = registry_->Resolve<Level>(*access_, level_);
+    if (!borrowed) {
+        platform::Fatal("LevelExpandedReferenceSwap could not reach its level to restore the rows");
+    }
+
+    auto owner = borrowed.Value().Get();
+    if (!owner) {
+        platform::Fatal(
+            "LevelExpandedReferenceSwap could not borrow its level to restore the rows");
+    }
+
+    Array<LevelExpandedReference> held(Move(owner.Value()->expandedReferences_));
+    owner.Value()->expandedReferences_ = Move(*rows_);
+    *rows_ = Move(held);
+    rows_ = nullptr;
+}
+
+Result<LevelExpandedReferenceResult> World::ApplyLevelExpandedReferences(ObjectHandle level,
+                                                                         bool cooked) noexcept {
+    if (auto checked = CheckPlacementLevel(level); !checked) {
+        return Result<LevelExpandedReferenceResult>::Failure(checked.Error());
+    }
+
+    // 행을 꺼낸다(되살리기가 referrer를 빌리므로 Level borrow 밖에서 쓴다). 오류면 되돌려 놓는다.
+    Array<LevelExpandedReference> rows(allocator_);
+    auto taken =
+        With<Level>(level, [&](Level& owner) noexcept { rows = Move(owner.expandedReferences_); });
+    if (!taken) {
+        return Result<LevelExpandedReferenceResult>::Failure(taken.Error());
+    }
+
+    auto giveBack = [&](ErrorCode error) noexcept {
+        (void)With<Level>(level,
+                          [&](Level& owner) noexcept { owner.expandedReferences_ = Move(rows); });
+        return Result<LevelExpandedReferenceResult>::Failure(error);
+    };
+
+    LogContextScope context("World", Name());
+    LevelExpandedReferenceResult result;
+    ObjectAccessScope scope(Access());
+    String pathText(allocator_);
+    String subPathText(allocator_);
+    PathStep steps[MaxPropertyPathSteps];
+    for (const LevelExpandedReference& row : rows) {
+        const ObjectHandle referrer = row.referrer.Handle();
+        const usize stepCount = row.path.Size();
+        const bool validPath = stepCount != 0 && stepCount <= MaxPropertyPathSteps;
+        for (usize index = 0; validPath && index < stepCount; ++index) {
+            const LevelExpandedReferenceStep& saved = row.path[index];
+            steps[index].fieldId = saved.field;
+            steps[index].index = saved.indexed ? saved.index : 0;
+            steps[index].selector = saved.indexed ? PathSelector::Index : PathSelector::None;
+        }
+
+        const Span<const PathStep> path(steps, validPath ? stepCount : 0);
+        level_expanded_references::FormatRowPath(objects_, Access(), referrer, path, pathText);
+        level_expanded_references::FormatSubPath(row.target.subPath.View(), subPathText);
+        if (referrer.IsNull() || !validPath) {
+            Log::Error(LogWorld,
+                       "Level slot {Level} reference row to expanded prefab node {Entity}{SubPath} "
+                       "has {Problem}; dropping it (PrefabPlacementReferenceOrphaned)",
+                       level.slot, row.target.entity, subPathText.View(),
+                       referrer.IsNull() ? StringView("no referrer")
+                                         : StringView("an invalid path"));
+            ++result.orphaned;
+            continue;
+        }
+
+        auto ref = row.target.ToRef(allocator_);
+        if (!ref) {
+            return giveBack(ref.Error());
+        }
+
+        const ObjectHandle target = Resolve(ref.Value(), level);
+        if (target.IsNull()) {
+            if (cooked) {
+                Log::Error(LogWorld,
+                           "Level slot {Level} reference from {Referrer} at {Path} to expanded "
+                           "prefab node {Entity}{SubPath} was not found; leaving it null "
+                           "(PrefabPlacementReferenceOrphaned)",
+                           level.slot, referrer.slot, pathText.View(), row.target.entity,
+                           subPathText.View());
+            } else {
+                Log::Warning(LogWorld,
+                             "Level slot {Level} reference from {Referrer} at {Path} to expanded "
+                             "prefab node {Entity}{SubPath} was not found; leaving it null "
+                             "(PrefabPlacementReferenceOrphaned)",
+                             level.slot, referrer.slot, pathText.View(), row.target.entity,
+                             subPathText.View());
+            }
+
+            ++result.orphaned;
+            continue;
+        }
+
+        if (auto restored =
+                PathRestoreWeakReference(objects_, Access(), referrer, PropertyPath{path}, target);
+            !restored) {
+            if (restored.Error() == ErrorCode::OutOfMemory) {
+                return giveBack(restored.Error());
+            }
+
+            Log::Error(LogWorld,
+                       "Level slot {Level} reference from {Referrer} at {Path} to expanded prefab "
+                       "node {Entity}{SubPath} could not be restored ({Error}); leaving it "
+                       "unchanged (PrefabPlacementReferenceOrphaned)",
+                       level.slot, referrer.slot, pathText.View(), row.target.entity,
+                       subPathText.View(), ErrorCodeName(restored.Error()));
+            ++result.orphaned;
+            continue;
+        }
+
+        ++result.applied;
+    }
+
+    return Result<LevelExpandedReferenceResult>::Success(result);
+}
+
+} // namespace rocks

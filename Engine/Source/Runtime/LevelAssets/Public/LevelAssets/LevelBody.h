@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <LevelAssets/LevelAsset.h>
+#include <World/LevelExpandedReference.h>
 #include <World/LevelSaveConfig.h>
 #include <WorldBody/WorldBody.h>
 
@@ -71,13 +72,23 @@ struct LevelBodyEncodeResult {
 // 쓴다). rewrite는 인코딩이 쓰는 Soft 값의 AssetId 바꾸기다(복제 — 원본 레벨 자신을 가리키는 값을
 // 사본 id로, 4.2절). 소유 스레드 전용이다. 같은 값이면 같은 byte다.
 //
+// 펼친 노드 참조 행(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절): references가 있으면(편집
+// World 저장 — 저장 검증 ValidateLevelForSave(EditorSave, …, references)가 만든 행) 인코딩 동안
+// Level 필드 expandedReferences와 맞바꿔 저장하고 끝나면(실패 포함) 되돌린다 — Level에 남은 행은
+// 쓰지 않는다. null이면 Level에 남은 행을 그대로 저장한다(로드 뒤 펼치지 않은 임시 Registry —
+// 쿠커·복제 hook). 펼친 노드를 가리키던 weak 자리는 본문에 0으로 쓴다(행이 그 자리를 맡는다). 같은
+// Level 판정(SoftEntityId 값이 crossLevelEntities에 들어가지 않는 값)에는 actors와 spawnedActors의
+// entityGuid, 저장하는 행의 대상 entity가 든다.
+//
 // 오류: graph 저장의 오류(외부 참조 — 본문 밖 강한 참조 InvalidArgument, 한도 CapacityExceeded,
-// Required InvalidArgument), DescribeLevelBody의 오류, level이 Level이 아님 TypeMismatch, 할당
-// 실패.
+// Required InvalidArgument), DescribeLevelBody의 오류, level이 Level이 아님 TypeMismatch, 편입한
+// Level에 spawnedActors가 있는데 references가 null InvalidArgument(계약 위반 — 펼친 노드 weak가 행
+// 없이 사라진다), 맞바꾸기의 객체 접근 오류, 할당 실패.
 ROCKS_LEVELASSETS_API Result<void>
 EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                 const ObjectAccessContext& access, ObjectHandle level, LevelSaveConfig config,
-                LevelBodyEncodeResult& out, WorldBodySoftRewrite rewrite = {}) noexcept;
+                LevelBodyEncodeResult& out, WorldBodySoftRewrite rewrite = {},
+                Array<LevelExpandedReference>* references = nullptr) noexcept;
 
 // 레벨 한도(MakeLevelGraphLimits)와 로그 이름으로 BeginWorldBody를 부른다(options.limits·label은
 // 덮어쓴다). 오류는 BeginWorldBody와 같다.
