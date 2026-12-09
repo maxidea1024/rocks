@@ -325,6 +325,11 @@ public:
     // 지운다. 물리 상태를 지울 때 해제한다. 오류: null handle(InvalidArgument), 할당 실패.
     virtual Result<void> SetEndPhysicsCallback(ObjectHandle component, bool enabled) noexcept = 0;
 
+    // World가 Physics 단계 고정 스텝 루프(사용자 Fixed hook·PhysicsSimulate)에 들어가고 나올 때
+    // 부른다(PhysicsModule 3.3절 PMD34). 루프 안에서 준 Kinematic 목표는 그 스텝에 닿고, 루프
+    // 밖(PrePhysics Tick 등)에서 준 목표는 프레임의 남은 고정 스텝에 나뉜다.
+    virtual void SetFixedStepLoop(bool inside) noexcept = 0;
+
 protected:
     PhysicsScene() noexcept = default;
     PhysicsScene(const PhysicsScene&) = delete;

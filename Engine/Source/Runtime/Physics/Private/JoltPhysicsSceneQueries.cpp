@@ -1073,7 +1073,8 @@ Result<bool> JoltPhysicsScene::FlushOverlaps(Array<OverlapResult>& all) const no
     }
 
     // articulated body(9.4절)는 multiBodyOverlap이면 (컴포넌트, body 번호)마다, 아니면 컴포넌트마다
-    // 하나다(UE ConvertOverlapResults — 다른 칸의 같은 컴포넌트를 처음 나온 자리에 합친다).
+    // 하나다(다른 칸의 같은 컴포넌트를 처음 나온 자리에 합친다). Rocks 결정이다: UE FOverlapKey는
+    // PhysicsObject를 키에 넣어 body마다 결과를 내고 컴포넌트 overlap 층이 합친다(9.8절).
     const usize firstNew = all.Size();
     for (usize index = 0; index < kept; ++index) {
         const BodyPart& part = PartOf(slots_[queryHits_[index].slot], queryHits_[index].part);

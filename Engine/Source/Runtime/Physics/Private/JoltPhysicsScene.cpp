@@ -529,7 +529,8 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
         ++notifyBodies_;
     }
 
-    slot.queuedTarget = false;
+    // queuedTarget은 그대로 둔다: 지운 body의 항목이 목록에 남았을 수 있고(다음 step이 버린다), 그
+    // 표지를 지우면 같은 칸 번호가 목록에 두 번 들어간다.
     slot.hasTarget = false;
     slot.movedLastStep = false;
     return Result<PhysicsBodyHandle>::Success(PhysicsBodyHandle{index, slot.generation});
@@ -615,10 +616,17 @@ void JoltPhysicsScene::SetBodyTransform(PhysicsBodyHandle body, const Transform&
         // 다음 step이 MoveKinematic으로 속도를 준다(3.3절). teleport·step 없는 장면은 속도 0.
         if (simulates_ && mode == TeleportMode::None) {
             if (!slot.hasTarget) {
-                // 목록에 한 번만 넣고, 다음 step에 움직임 목록에 옮길 용량도 함께 잡는다.
-                const bool queued =
-                    slot.queuedTarget || (kinematicTargets_.TryPushBack(body.index) &&
-                                          kinematicMoving_.TryReserve(kinematicTargets_.Size()));
+                // 목록에 한 번만 넣고, 다음 step에 움직임 목록에 옮길 용량도 함께 잡는다. 용량을
+                // 잡지 못하면 넣은 항목을 뺀다(목록과 표지가 어긋나지 않게).
+                bool queued = slot.queuedTarget;
+                if (!queued && kinematicTargets_.TryPushBack(body.index)) {
+                    queued =
+                        static_cast<bool>(kinematicMoving_.TryReserve(kinematicTargets_.Size()));
+                    if (!queued) {
+                        (void)kinematicTargets_.TryPopBack();
+                    }
+                }
+
                 if (!queued) {
                     // 목표를 기록하지 못하면 teleport로 둔다(속도 없이 도착 — 할당 실패 한정).
                     bodies.SetPositionAndRotation(slot.body, position, rotation,
@@ -636,6 +644,9 @@ void JoltPhysicsScene::SetBodyTransform(PhysicsBodyHandle body, const Transform&
 
             slot.targetPosition = position;
             slot.targetRotation = rotation;
+            // 고정 스텝 루프 안(Fixed hook)에서 준 목표는 그 스텝에 닿고, 루프 밖 목표는 남은
+            // 스텝에 나눈다(3.3절 PMD34). 마지막에 준 쪽을 따른다.
+            slot.targetSplits = !inFixedStepLoop_;
             bodies.SetPositionAndRotation(slot.body, position, rotation,
                                           JPH::EActivation::DontActivate);
             return;
@@ -2070,8 +2081,7 @@ void JoltPhysicsScene::ApplyKinematicTargets(float seconds, uint32 remainingFram
     // kinematicMoving_ 용량은 목표를 넣을 때 kinematicTargets_만큼 잡았으므로 아래 넣기는 실패하지
     // 않는다. 목표는 이번 프레임에 남은 스텝에 나눈다(PMD34 — 남은 이동의 1/remaining, 위치는 lerp·
     // 회전은 slerp라 k번째 스텝이 시작과 목표 사이 k/N 지점이다). 닿지 않은 목표는 목록에 남는다.
-    const uint32 remaining = remainingFrameSteps > 1 ? remainingFrameSteps : 1;
-    const float fraction = 1.0f / static_cast<float>(remaining);
+    const uint32 frameRemaining = remainingFrameSteps > 1 ? remainingFrameSteps : 1;
     kinematicMoving_.Clear();
     usize kept = 0;
     for (uint32 index : kinematicTargets_) {
@@ -2084,6 +2094,9 @@ void JoltPhysicsScene::ApplyKinematicTargets(float seconds, uint32 remainingFram
         // 질의용으로 목표에 둔 자세를 이 step 시작 자세로 되돌린다.
         bodies.SetPositionAndRotation(slot.body, slot.startPosition, slot.startRotation,
                                       JPH::EActivation::DontActivate);
+        // Fixed hook이 준 목표는 이 스텝에 닿는다.
+        const uint32 remaining = slot.targetSplits ? frameRemaining : 1;
+        const float fraction = 1.0f / static_cast<float>(remaining);
         JPH::RVec3 position = slot.targetPosition;
         JPH::Quat rotation = slot.targetRotation;
         if (remaining > 1) {
