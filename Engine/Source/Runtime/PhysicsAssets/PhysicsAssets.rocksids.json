@@ -318,6 +318,118 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ConstraintProfile::profileName",
+      "id": "65665fb0d86b4feb9f8a58fc15e03c45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintProfile::values",
+      "id": "63bd5ba2c8314574af1f0b059c5da302",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintProfileValues::breaking",
+      "id": "69b7a177c94c458f96f50014da7434ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintProfileValues::disableCollision",
+      "id": "822b7e7415864bf6ac1ad8fab729864c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintProfileValues::drives",
+      "id": "0af2ba4847034b059c09cb68c6eb1737",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintProfileValues::limits",
+      "id": "1ec8d64ba4084fb6953a4b3df202bbc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationData::angularVelocityStrength",
+      "id": "a45360da4af44750903775e716b91bbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationData::bodyName",
+      "id": "a089c222a7a74b60968874f9241b6201",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationData::isLocalSimulation",
+      "id": "d3c010f6787545dd960b7bdd00c09303",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationData::maxAngularForce",
+      "id": "a2ea3bf4433d446dba0a7f159bae50d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationData::maxLinearForce",
+      "id": "8b41c3de20c146a2b33e3acfdfa0703c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationData::orientationStrength",
+      "id": "7f269f5d6e6c486091208ceb760c3608",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationData::positionStrength",
+      "id": "cdd11e8eff1245d399752841f04af53e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationData::velocityStrength",
+      "id": "5dbf2829159d47fa92ea520cae4a27af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationProfile::data",
+      "id": "67eae3d38e074336a8e7e9db728bc0d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationProfile::profileName",
+      "id": "c5a82b3756a6448099c0cd0958129be5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PhysicalMaterial::density",
       "id": "75d419227fe5417686b5a58cd2d041b4",
       "aliases": [],
@@ -395,6 +507,160 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicsAsset::bodies",
+      "id": "7f17ec4379054f50bb6db07e96f4b788",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAsset::collisionDisabledPairs",
+      "id": "6ecd3d75e03f4388a62e251eddb4a98b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAsset::constraints",
+      "id": "a54246cb3aa04e3185d2f67175d61fb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAsset::notForDedicatedServer",
+      "id": "069b2525a201430e9e0e1a0b6df0cbdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBody::boneName",
+      "id": "590d01a3962142a0babec73c0aeadbe4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBody::collisionResponse",
+      "id": "1a34a61a28714fb1a523bb2ea2e1368f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBody::considerForBounds",
+      "id": "6c89f875c1484b61b534b6ecbbf4d0a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBody::geometry",
+      "id": "a10f59abad934240a1a2a1fd8d089568",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBody::physicalAnimationProfiles",
+      "id": "e6ab51ac5e7a432fa637f5bdb744bcdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBody::physicalMaterial",
+      "id": "7a139dfcf59e4086ad8513c9331a6fc8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBody::physicsType",
+      "id": "13ea7d458ade44cb8d30687be2c477f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBody::settings",
+      "id": "8b3662eff72a4c74bedbebd92ee3dbbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBody::skipScaleFromAnimation",
+      "id": "3805fcac9ca34f75b998595f33be1d95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBodyPair::first",
+      "id": "f63d8fa1859e48b6adc06dd1c171ae79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBodyPair::second",
+      "id": "5431611a9f1a4679943af6c79183a86e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetConstraint::childBone",
+      "id": "8b9b89b3743b4364ba1fb3eb67b64de8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetConstraint::childFrame",
+      "id": "2ec80c75542b431b931aca34f9533723",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetConstraint::defaults",
+      "id": "49512a1f75044137999c4de00d9899e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetConstraint::jointName",
+      "id": "68859c2c63ef4156ad8598a16689bd72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetConstraint::parentBone",
+      "id": "0d4e8e81b7b04abfba9d9b5bf2bd410b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetConstraint::parentFrame",
+      "id": "6fc6611ed1794c51a970e43661e9a58b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetConstraint::profiles",
+      "id": "ffacb2886cfe4cd38592cb8b91d6a5fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SimpleCollision::boxes",
       "id": "3e637b3038614a1aa3210bc317e23adc",
       "aliases": [],
@@ -432,6 +698,20 @@
       "kind": "field",
       "name": "rocks::SimpleCollision::taperedCapsules",
       "id": "7ca1b39d37d84f80a8fc7ca8fd88cb96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BodyCollisionResponse",
+      "id": "73404540ef1446baae3b9bb706318971",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BodyPhysicsType",
+      "id": "d2a593a2c3e04e918d304e3801cad22c",
       "aliases": [],
       "retired": false
     },
@@ -486,8 +766,64 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ConstraintProfile",
+      "id": "7f40b75cc52d43dbb3d319c03264564e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintProfileValues",
+      "id": "2b069b9b60a645d0b2af8bdb9528ee0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicalAnimationData",
+      "id": "cece992c81dd4572b53d2e48809c929f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicalAnimationProfile",
+      "id": "e9d39d1d30cc471fa1ff54cb7741a879",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PhysicalMaterial",
       "id": "379aa9a78fa640ca9f31c3e12010db10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicsAsset",
+      "id": "2b91710830c8410fb2f3de7bfc35a27a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicsAssetBody",
+      "id": "88ee5244c04849c3ba57fec99673a44d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicsAssetBodyPair",
+      "id": "071b8f71d21e46fcba8e00f06ee1b46b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicsAssetConstraint",
+      "id": "36ad1d234b0d4a978f11a3dc3e330d17",
       "aliases": [],
       "retired": false
     },

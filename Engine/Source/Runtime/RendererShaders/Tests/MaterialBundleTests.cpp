@@ -155,9 +155,10 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     REQUIRE(full.ready);
     CHECK(Judge(full, masked) == render::MaterialBundleState::Complete);
     CHECK(Judge(full, traits) == render::MaterialBundleState::Complete);
-    // decal 영역은 decal 타입이 생기기 전까지 불완전이다(30.5절 개정 133 — RS7d1b3).
+    // decal 영역은 메시 pass 타입으로는 불완전이다(decal PS가 있어야 한다 — 30.5절 개정 136).
     material::MaterialShaderTraitsFixed decal = UnlitTraits();
     decal.domain = MaterialDomain::DeferredDecal;
+    decal.decalWrites = material::MaterialDecalWriteBaseColor;
     CHECK(Judge(full, decal) == render::MaterialBundleState::Incomplete);
     BundleSet noShadow(Span<const shader::ShaderTypeName>(allPasses, 4));
     REQUIRE(noShadow.ready);

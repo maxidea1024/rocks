@@ -204,7 +204,8 @@ public abstract class TestsModule : ModuleRules
         ["MaterialCook"] = ["AssetTestFixtures", "MaterialCompiler", "ShaderCompiler", "RendererShaders", "ShaderCompilerCommon", "ObjectSerialization", "CurveAssets", "CurveAtlas", "Curves", "Texture", "NodeGraph", "Mesh", "MeshTools", "UiRender"],
         ["Mesh"] = ["AssetTestFixtures", "MeshSource", "ContentHashing"],
         ["MeshSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Mesh"],
-        // The simple collision tests (moved from Mesh — PhysicsModule section 9.2 PH9a) store the shapes in a test asset fixture package.
+        // The simple collision tests (moved from Mesh — PhysicsModule section 9.2 PH9a) store the shapes in a test asset fixture package; the
+        // fixture header includes MeshSource and the asset test support includes ContentHashing. The physics asset tests (PH9b) use the same.
         ["PhysicsAssets"] = ["AssetTestFixtures", "MeshSource", "ContentHashing"],
         // The mesh type hook tests check the vertex input tag key and names (Docs/Design/MeshAnimationAssets section 5.6 MA8).
         // The static mesh cook physics tests (PhysicsModule 7.1.30 PH6e3b) compare cooked shapes with the Physics cook API, and the

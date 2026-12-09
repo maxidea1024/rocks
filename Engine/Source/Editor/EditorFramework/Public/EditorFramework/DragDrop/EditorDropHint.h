@@ -15,16 +15,16 @@ class UiHostServices;
 
 namespace rocks::editor {
 
-// 폴더 놓을 곳 행(트리 행·폴더 카드)의 놓기 표시다(Docs/Design/RocksStrata 22.5절 ST8a5c 2 — UE
-// SAssetTreeItem·SAssetTileItem의 끌기 강조): 판정을 활성·거부 표시로 바꿔 쥐고, 행의
-// OnPaintOverlay가 그린다. 판정은 본체(AssetBrowserView::DragOverFolder)가 한다. 행이 다른 항목에
-// 다시 묶이면 Reset한다(목록이 행을 다시 쓴다).
+// 편집기 패널 놓을 곳 행(Asset Browser 폴더 행·카드, Outliner 행)의 놓기 표시다(Docs/Design/
+// RocksStrata 22.5절 ST8a5c 2·24.5절 세부 11 — UE SAssetTreeItem·SSceneOutlinerTreeRow의 끌기
+// 강조): 판정을 활성·거부 표시로 바꿔 쥐고, 행의 OnPaintOverlay가 그린다. 판정은 본체가 한다. 행이
+// 다른 항목에 다시 묶이면 Reset한다(목록이 행을 다시 쓴다).
 //
 // 사용 예(행):
 //   ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override {
 //       return hint_.Set(*this, view_.DragOverFolder(Key(), event));
 //   }
-class AssetBrowserDropHint {
+class ROCKS_EDITORFRAMEWORK_API EditorDropHint {
 public:
     // 판정을 표시로 바꾼다(Accept는 활성, Reject는 거부, Unhandled는 없음 — 바뀌면 owner paint를
     // 무효화한다). verdict를 그대로 돌려준다.
