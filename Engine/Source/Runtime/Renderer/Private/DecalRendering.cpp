@@ -438,6 +438,10 @@ Result<DecalTransforms> ComputeDecalTransforms(const Mat4d& decalToWorld,
     return Result<DecalTransforms>::Success(out);
 }
 
+bool ViewReverseCulling(const RenderView& view) noexcept {
+    return view.translatedWorldToView.Determinant() < 0.0;
+}
+
 DecalRasterState ComputeDecalRasterState(const Mat4d& decalToWorld, double conservativeRadius,
                                          const RenderView& view, bool viewReverseCulling) noexcept {
     DecalRasterState state;
@@ -676,31 +680,6 @@ uint32 DecalBatchEnd(Span<const ViewDecal> decals, Span<const uint32> order, Dec
 bool ViewHasDecalStage(Span<const ViewDecal> decals, DecalRenderStage stage) noexcept {
     for (const ViewDecal& decal : decals) {
         if (DecalStageCompatible(decal.desc, stage)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-bool SceneHasDecalStage(const RenderDecalTable& decals, const RenderMaterialTable& materials,
-                        RenderPath path, DecalRenderStage stage) noexcept {
-    for (uint32 row = 0; row < decals.RowCount(); ++row) {
-        if (!decals.IsRowAlive(row)) {
-            continue;
-        }
-
-        const RenderDecalDesc& desc = decals.Desc(row);
-        const RenderMaterial* material =
-            !desc.visible || desc.material.IsNull() ? nullptr : materials.Find(desc.material);
-        if (material == nullptr || material->verdict != RenderMaterialVerdict::Draw ||
-            material->traits.domain != MaterialDomain::DeferredDecal) {
-            continue;
-        }
-
-        if (DecalStageCompatible(ComputeDecalBlendDesc(material->traits.blendMode,
-                                                       material->traits.decalWrites, path),
-                                 stage)) {
             return true;
         }
     }

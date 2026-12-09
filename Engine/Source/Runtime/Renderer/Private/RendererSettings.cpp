@@ -20,6 +20,13 @@ constinit cvar::BootCVar<int32> DepthPrepassVar =
               "(0).")
         .Range(0, 1);
 
+constinit cvar::BootCVar<int32> DBufferDecalsVar =
+    cvar::Boot("render.dbuffer", 1)
+        .Help("Allow DBuffer decals (1): Forward+ views always draw a depth prepass so decals that "
+              "write base color, normal or roughness can be applied in the base pass. 0 leaves "
+              "those decals out of Forward+ views (UE r.DBuffer).")
+        .Range(0, 1);
+
 constinit cvar::BootCVar<int32> RenderPathVar =
     cvar::Boot("render.path", static_cast<int32>(RenderPath::ForwardPlus))
         .Help("Render path of the host scene views: Forward+ (0) or Deferred (1).")
@@ -70,14 +77,14 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         return registered;
     }
 
-    return context.Register(renderer_settings_detail::DepthPrepassVar,
-                            renderer_settings_detail::RenderPathVar,
-                            renderer_settings_detail::ScreenPercentageVar,
-                            renderer_settings_detail::TemporalUpsamplingVar,
-                            renderer_settings_detail::LightGridPixelSizeVar,
-                            renderer_settings_detail::LightGridSizeZVar,
-                            renderer_settings_detail::LightGridMaxLightsPerCellVar,
-                            renderer_settings_detail::LightCullingMaxDistanceVar);
+    return context.Register(
+        renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
+        renderer_settings_detail::RenderPathVar, renderer_settings_detail::ScreenPercentageVar,
+        renderer_settings_detail::TemporalUpsamplingVar,
+        renderer_settings_detail::LightGridPixelSizeVar,
+        renderer_settings_detail::LightGridSizeZVar,
+        renderer_settings_detail::LightGridMaxLightsPerCellVar,
+        renderer_settings_detail::LightCullingMaxDistanceVar);
 }
 
 LightGridSettings LightGridSettingsFromCVars() noexcept {
@@ -93,6 +100,10 @@ LightGridSettings LightGridSettingsFromCVars() noexcept {
 
 bool DepthPrepassSetting() noexcept {
     return renderer_settings_detail::DepthPrepassVar.Get() != 0;
+}
+
+bool DBufferDecalsSetting() noexcept {
+    return renderer_settings_detail::DBufferDecalsVar.Get() != 0;
 }
 
 RenderPath RenderPathSetting() noexcept {

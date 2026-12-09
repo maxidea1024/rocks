@@ -3089,14 +3089,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         const bool drawMaterials = materials && pathCooked && deferredSupported;
         // view decal 목록(30.5절 RS7d2·RS7d3 — 렌더 lane, 그리지 않는 원인은 decal마다 바뀔 때
-        // 로그)이다. prepass 결정 전에 만든다: Forward+ view의 DBuffer decal은 prepass를 강제한다
-        // (UE ShouldForceFullDepthPass). capture face view의 decal은 RS7d5다.
+        // 로그)이다. capture face view(반사·sky)도 그린다(RS7d5 — UE CaptureSceneToScratchCubemap은
+        // decal을 끄지 않는다). 감김 반전은 UE bReverseCulling 식이다(cube face는 반전 아님).
         Array<ViewDecal> viewDecals(*allocator_);
-        const bool decalView = drawMaterials && !view.skyLightCapture && !view.reflectionCapture;
+        const bool decalView = drawMaterials;
         if (decalView) {
             Array<DecalSkip> skipped(*allocator_);
-            if (auto built = BuildViewDecals(renderScene->Decals(), renderer_->Materials(),
-                                             view.view, false, viewDecals, skipped);
+            if (auto built =
+                    BuildViewDecals(renderScene->Decals(), renderer_->Materials(), view.view,
+                                    ViewReverseCulling(view.view), viewDecals, skipped);
                 !built) {
                 return built;
             }
@@ -3104,23 +3105,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ReportDecalSkips(scene, renderScene->Decals(), skipped.View(), viewDecals.View());
         }
 
-        // DBuffer는 이 view에 그릴 decal이 있을 때만 만든다(없으면 base pass가 clear 값 1×1 셋을
-        // 읽는다). prepass 강제는 장면 단위다(RS7d3 리뷰 반영 — decal이 화면을 드나들 때 prepass와
-        // 그것에 매인 Forward+ 화면 AO·occlusion culling이 켜졌다 꺼지지 않게).
-        const bool dbufferDecals =
+        // Forward+ DBuffer(30.5절 RS7d3·개정 148)는 render.dbuffer가 켜졌고 이 view에 그릴
+        // BeforeBasePass decal이 있을 때만 만든다(없으면 base pass가 clear 값 1×1 셋을 읽는다).
+        // 끔이면 그런 decal을 그리지 않는다(UE r.DBuffer 0 — Warning 한 번).
+        const bool viewDBufferDecals =
             decalView && !deferred &&
             ViewHasDecalStage(viewDecals.View(), DecalRenderStage::BeforeBasePass);
-        const bool sceneDBufferDecals =
-            decalView && !deferred &&
-            SceneHasDecalStage(renderScene->Decals(), renderer_->Materials(), view.view.renderPath,
-                               DecalRenderStage::BeforeBasePass);
-        if (sceneDBufferDecals && !desc_.depthPrepass && !decalForcedPrepassReported_) {
-            Log::Info(LogRenderer, "Renderer depth prepass is off, but a Forward+ view's scene has "
-                                   "DBuffer decals; the prepass is drawn for that view");
+        const bool dbufferDecals = viewDBufferDecals && desc_.dbufferDecals;
+        if (viewDBufferDecals && !desc_.dbufferDecals && !dbufferDecalsOffReported_) {
+            Log::Warning(LogRenderer,
+                         "DBuffer decals are off (render.dbuffer 0): decals that write base "
+                         "color, normal or roughness are not drawn in Forward+ views");
+            dbufferDecalsOffReported_ = true;
+        }
+
+        // DBuffer를 허용하면 Forward+ view는 늘 depth prepass를 그린다(UE ShouldForceFullDepthPass
+        // — 설정의 정적 결정이라 decal이 생기고 사라져도 prepass와 그것에 매인 Forward+ 화면
+        // AO·occlusion culling이 바뀌지 않는다).
+        const bool dbufferForcesPrepass = drawMaterials && !deferred && desc_.dbufferDecals;
+        if (dbufferForcesPrepass && !desc_.depthPrepass && !decalForcedPrepassReported_) {
+            Log::Info(LogRenderer, "Renderer depth prepass is off, but DBuffer decals are on "
+                                   "(render.dbuffer): Forward+ views draw the prepass");
             decalForcedPrepassReported_ = true;
         }
 
-        prepass = desc_.depthPrepass || !drawMaterials || sceneDBufferDecals || dbufferDecals;
+        prepass = desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass;
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
@@ -4149,7 +4158,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // Deferred GBuffer decal(30.5절 RS7d2 — UE BeforeLighting: base pass·HZB 뒤, 화면 AO 앞 —
-        // AO가 decal 법선을 읽는다). capture face view의 decal은 RS7d5다.
+        // AO가 decal 법선을 읽는다).
         if (decalView && deferred) {
             if (auto added = addDecals(DecalRenderStage::BeforeLighting); !added) {
                 return added;

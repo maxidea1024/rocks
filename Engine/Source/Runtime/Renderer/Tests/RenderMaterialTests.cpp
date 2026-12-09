@@ -732,41 +732,6 @@ TEST(RenderMaterial_ViewDecalList) {
     REQUIRE(
         render::SortStageDecals(list.View(), render::DecalRenderStage::AmbientOcclusion, order));
     CHECK(order.IsEmpty());
-
-    // 장면 단위 stage 판정(RS7d3 리뷰 반영 — Forward+ prepass 강제): 경로마다 desc stage를 보고,
-    // AO·emissive를 쓰는 decal은 없다.
-    using render::DecalRenderStage;
-    using render::RenderPath;
-    CHECK(render::SceneHasDecalStage(decals, bench.materials, RenderPath::Deferred,
-                                     DecalRenderStage::BeforeLighting));
-    CHECK(render::SceneHasDecalStage(decals, bench.materials, RenderPath::ForwardPlus,
-                                     DecalRenderStage::BeforeBasePass));
-    CHECK(!render::SceneHasDecalStage(decals, bench.materials, RenderPath::ForwardPlus,
-                                      DecalRenderStage::Emissive));
-    CHECK(!render::SceneHasDecalStage(decals, bench.materials, RenderPath::Deferred,
-                                      DecalRenderStage::AmbientOcclusion));
-    // frustum을 보지 않는다: 카메라 뒤 decal 하나만 있어도 참이다. 그릴 수 없는 decal(Surface·
-    // 판정 Skip·머티리얼 없음)과 표시 끔은 세지 않는다.
-    render::RenderDecalAdd behind[] = {adds[5]};
-    render::RenderDecalAdd undrawable[] = {adds[2], adds[3], adds[4], adds[0]};
-    undrawable[3].desc.visible = false;
-    render::RenderDecalTable behindTable(bench.allocator);
-    render::RenderDecalTable undrawableTable(bench.allocator);
-    SceneChangeList behindChanges;
-    behindChanges.decalAdds = behind;
-    SceneChangeList undrawableChanges;
-    undrawableChanges.decalAdds = undrawable;
-    REQUIRE(behindTable.Reserve(behindChanges));
-    behindTable.Apply(behindChanges);
-    REQUIRE(undrawableTable.Reserve(undrawableChanges));
-    undrawableTable.Apply(undrawableChanges);
-    REQUIRE(
-        render::BuildViewDecals(behindTable, bench.materials, view.Value(), false, list, skipped));
-    CHECK(list.IsEmpty());
-    CHECK(render::SceneHasDecalStage(behindTable, bench.materials, RenderPath::ForwardPlus,
-                                     DecalRenderStage::BeforeBasePass));
-    CHECK(!render::SceneHasDecalStage(undrawableTable, bench.materials, RenderPath::ForwardPlus,
-                                      DecalRenderStage::BeforeBasePass));
 }
 
 // 시험 12: 엔진 기본 머티리얼 — 머티리얼 없음·Skip section의 항목이 기본 머티리얼 id를 쓰고, 정하기

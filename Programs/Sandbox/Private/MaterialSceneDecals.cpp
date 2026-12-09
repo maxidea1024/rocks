@@ -5,6 +5,7 @@
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/DecalRendering.h>
+#include <Renderer/SkyLight.h>
 #include <stdio.h>
 
 // 머티리얼 장면 self-test의 decal 몫이다(Docs/Design/Renderer 30.5절 RS7d2b·RS7d3b·RS7d4).
@@ -40,13 +41,21 @@ constexpr int ByteTolerance = 2;
 constexpr int TenBitTolerance = 2;
 constexpr float ColorRelativeTolerance = 4.0e-3f;
 constexpr float ColorAbsoluteTolerance = 1.0e-4f;
-// 두 경로 decal 변화량 대조(25.5절 RS2c와 같은 경로 차이 허용 — 채널 8/255 + 2%)다.
+// 두 경로 decal 변화량 대조(25.5절 RS2c와 같은 경로 차이 허용 — 채널 8/255 + 2%)다. 광원을 넣은
+// 장면의 두 경로 변화량 차이는 base color 최대 0.0125, 법선 최대 0.021이다(개정 148 구현 기록).
 constexpr float PathTolerance = 8.0f / 255.0f;
 constexpr float PathRelativeTolerance = 0.02f;
-// decal이 Forward+ 장면 색을 바꿨다고 세는 채널 변화량 하한이다. 경로 허용(8/255)과 따로 둔다 —
-// 시험 장면의 base color decal 변화량은 4/255–0.031(경로 허용 바로 아래)이고 두 경로 변화량
-// 차이는 최대 0.021이다(RS7d4 측정, 6 장치). Forward+가 decal을 적용하지 않으면 센 수가 0이다.
+// decal이 Forward+ 장면 색을 바꿨다고 세는 채널 변화량 하한이다. 법선 decal 신호(조명 변화)는
+// 최대 0.033이라 경로 허용보다 크게 둘 수 없다 — 모든 decal 픽셀이 4/255를 넘는다(base color는
+// 8/255도 넘는다, 개정 148 구현 기록). Forward+가 decal을 적용하지 않으면 센 수가 0이다.
 constexpr float DecalChangeThreshold = 4.0f / 255.0f;
+// decal 픽셀 가운데 바뀐 픽셀의 비율 하한이다(30.5절 개정 148 — 일부만 적용해도 통과하지 않게).
+constexpr float MinDecalChangedFraction = 0.9f;
+// capture decal 대조: mip 0 필터가 보수 구 밖으로 번지는 texel 반경과 바뀐 texel 하한이다. mip 0도
+// GGX 표본을 낮은 원천 mip에서 trilinear로 읽어(UE FilterCubeMap) 꼬리가 넓다 — 실측 구 밖 최대
+// 16.8 texel(차이 최대 0.0015, 6 장치 같음, 30.5절 개정 148 구현 기록)이라 20 texel이다.
+constexpr double CaptureDecalFilterTexels = 20.0;
+constexpr rocks::uint32 MinCaptureDecalTexels = 8;
 // 대조 픽셀 하한(decal마다, 수신 끔 cube)이다.
 constexpr rocks::uint32 MinDecalPixels = 200;
 constexpr rocks::uint32 MinReceiveOffPixels = 20;
@@ -68,6 +77,10 @@ static_assert(sizeof(Specs) / sizeof(Specs[0]) == DecalTestSpecCount);
 // AO decal 상자 중심(벽 왼쪽 아래 — 다른 셋과 겹치지 않는다)이다.
 constexpr double OcclusionDecalY = -140.0;
 constexpr double OcclusionDecalZ = -120.0;
+// AO 상자 안 수신 끔 cube 중심이다(상자 바깥 아래 모서리 쪽 — 상자 중심은 장면 E의 기운 cube
+// (450, -80, -40)에 가려 카메라에 보이지 않는다).
+constexpr double OcclusionReceiveOffY = -180.0;
+constexpr double OcclusionReceiveOffZ = -160.0;
 
 float HalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     const rocks::uint16 bits =
@@ -330,6 +343,106 @@ rocks::Mat4d AmbientOcclusionDecalBox() noexcept {
     return DecalBox(WallX, OcclusionDecalY, OcclusionDecalZ);
 }
 
+rocks::Mat4d AmbientOcclusionReceiveOffCube() noexcept {
+    return rocks::Mat4d::FromRows(rocks::Vec4d(ReceiveOffCubeScale, 0.0, 0.0, 0.0),
+                                  rocks::Vec4d(0.0, ReceiveOffCubeScale, 0.0, 0.0),
+                                  rocks::Vec4d(0.0, 0.0, ReceiveOffCubeScale, 0.0),
+                                  rocks::Vec4d(WallX - ReceiveOffCubeWallGap, OcclusionReceiveOffY,
+                                               OcclusionReceiveOffZ, 1.0));
+}
+
+void CheckCaptureDecalFrames(const char* label, const CaptureDecalReadback& baseline,
+                             const CaptureDecalReadback& decals, DecalCheck check) noexcept {
+    const rocks::usize texels =
+        rocks::usize{rocks::render::CubeFaceCount} * decals.size * decals.size;
+    const bool read =
+        baseline.present && decals.present && decals.size != 0 && baseline.size == decals.size &&
+        baseline.faces.Size() == texels * 4 * sizeof(rocks::uint16) &&
+        decals.faces.Size() == baseline.faces.Size() && baseline.position.x == decals.position.x &&
+        baseline.position.y == decals.position.y && baseline.position.z == decals.position.z;
+    check(read, "the capture decal frames read back the recaptured cube");
+    if (!read) {
+        return;
+    }
+
+    // 보수 구(중심, 반지름 = √(Σ scaled 축 길이²) — DRS)다.
+    struct Sphere {
+        rocks::Vec3d center;
+        double radius;
+    };
+    Sphere spheres[DecalTestSpecCount];
+    for (rocks::uint32 index = 0; index < DecalTestSpecCount; ++index) {
+        const rocks::Mat4d& box = Specs[index].decalToWorld;
+        spheres[index].center = box.GetTranslation();
+        spheres[index].radius = rocks::math::Sqrt(box.GetScaledAxis(0).LengthSquared() +
+                                                  box.GetScaledAxis(1).LengthSquared() +
+                                                  box.GetScaledAxis(2).LengthSquared());
+    }
+
+    // face 한 변이 90°라 texel 각은 많아야 (π/2) ÷ size다.
+    const double margin =
+        CaptureDecalFilterTexels * rocks::math::HalfPi<double> / static_cast<double>(decals.size);
+    rocks::uint32 nonFinite = 0;
+    rocks::uint32 farChanged = 0;
+    rocks::uint32 nearTexels = 0;
+    rocks::uint32 changed = 0;
+    for (rocks::uint32 face = 0; face < rocks::render::CubeFaceCount; ++face) {
+        for (rocks::uint32 y = 0; y < decals.size; ++y) {
+            for (rocks::uint32 x = 0; x < decals.size; ++x) {
+                const rocks::usize texel = (rocks::usize{face} * decals.size + y) * decals.size + x;
+                const rocks::Vec2d scaled(2.0 * (x + 0.5) / decals.size - 1.0,
+                                          2.0 * (y + 0.5) / decals.size - 1.0);
+                const rocks::Vec3d raw = rocks::render::CubemapVector(scaled, face);
+                const rocks::Vec3d direction = raw * (1.0 / raw.Length());
+                bool near = false;
+                for (const Sphere& sphere : spheres) {
+                    const rocks::Vec3d toCenter = sphere.center - decals.position;
+                    const double distance = toCenter.Length();
+                    const double angle = rocks::math::Acos(
+                        rocks::math::Clamp(rocks::Dot(toCenter, direction) / distance, -1.0, 1.0));
+                    const double reach =
+                        rocks::math::Asin(rocks::math::Min(1.0, sphere.radius / distance));
+                    near = near || angle <= reach + margin;
+                }
+
+                bool finite = true;
+                for (rocks::uint32 channel = 0; channel < 4; ++channel) {
+                    finite =
+                        finite && rocks::math::IsFinite(HalfAt(decals.faces, texel * 4 + channel));
+                }
+
+                nonFinite += finite ? 0u : 1u;
+                const bool same = Same(baseline.faces, decals.faces, texel * 8, 8);
+                nearTexels += near ? 1u : 0u;
+                changed += same ? 0u : 1u;
+                farChanged += near || same ? 0u : 1u;
+            }
+        }
+    }
+
+    if (nonFinite != 0 || farChanged != 0 || changed < MinCaptureDecalTexels) {
+        printf("    %s capture decal frame: %u texels changed (%u near decals), %u changed away "
+               "from decals, %u non-finite\n",
+               label, changed, nearTexels, farChanged, nonFinite);
+    }
+
+    check(nonFinite == 0, "the recaptured reflection capture with decals is finite");
+    check(changed >= MinCaptureDecalTexels,
+          "reflection capture face views draw decals (the recaptured cube changes near them)");
+    check(farChanged == 0, "reflection capture texels away from every decal are bit-identical "
+                           "to the capture without decals");
+}
+
+namespace {
+
+// 바뀐 픽셀이 decal 픽셀의 비율 하한 이상인가다(픽셀이 하한보다 적으면 거짓).
+bool ChangedEnough(rocks::uint32 changed, rocks::uint32 pixels) noexcept {
+    return pixels >= MinDecalPixels &&
+           static_cast<float>(changed) >= MinDecalChangedFraction * static_cast<float>(pixels);
+}
+
+} // namespace
+
 void CheckDecalFrames(const char* label, const DecalFrameReadback& baseline,
                       const DecalFrameReadback& decals, DecalCheck check) noexcept {
     check(baseline.present && decals.present, "the decal frames are read back");
@@ -481,7 +594,8 @@ void CheckDecalFrames(const char* label, const DecalFrameReadback& baseline,
 void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseline,
                              const DecalFrameReadback& decals,
                              const DecalFrameReadback& deferredBaseline,
-                             const DecalFrameReadback& deferredDecals, DecalCheck check) noexcept {
+                             const DecalFrameReadback& deferredDecals, bool dbufferDecals,
+                             DecalCheck check) noexcept {
     check(baseline.present && decals.present && deferredBaseline.present && deferredDecals.present,
           "the Forward+ decal frames are read back");
     if (!baseline.present || !decals.present || !deferredBaseline.present ||
@@ -506,9 +620,12 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
                                 deferredDecals.view.viewRectMin.y == view.viewRectMin.y &&
                                 deferredBaseline.color.Size() == decals.color.Size() &&
                                 deferredDecals.color.Size() == decals.color.Size();
-    check(dbufferRead, "the Forward+ decal frame has DBuffer textures");
+    // render.dbuffer 끔(30.5절 개정 148)이면 DBuffer가 없고 base color·법선 decal을 그리지 않는다.
+    check(dbufferRead == dbufferDecals,
+          dbufferDecals ? "the Forward+ decal frame has DBuffer textures"
+                        : "with DBuffer decals off the Forward+ decal frame has no DBuffer");
     check(pathComparable, "the Forward+ and Deferred decal views have the same pixels");
-    if (!dbufferRead || !pathComparable) {
+    if (dbufferRead != dbufferDecals || !pathComparable) {
         return;
     }
 
@@ -571,7 +688,7 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
             const rocks::Array<rocks::uint8>* dbuffers[3] = {&decals.dbufferA, &decals.dbufferB,
                                                              &decals.dbufferC};
             bool dbufferOk = true;
-            for (rocks::uint32 target = 0; target < 3; ++target) {
+            for (rocks::uint32 target = 0; dbufferDecals && target < 3; ++target) {
                 for (rocks::uint32 channel = 0; channel < 4; ++channel) {
                     dbufferOk = dbufferOk &&
                                 Distance(expected[target][channel],
@@ -595,6 +712,12 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
             if (kind == DecalTestKind::Emissive) {
                 kindMismatches[inside] +=
                     EmissiveAdded(baseline, decals, pixel, classified.fading) ? 0u : 1u;
+                continue;
+            }
+
+            if (!dbufferDecals) {
+                // DBuffer 끔: base color·법선 decal은 그리지 않아 장면 색이 기준 그대로다.
+                kindMismatches[inside] += sameColor ? 0u : 1u;
                 continue;
             }
 
@@ -651,16 +774,24 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
     const rocks::uint32 baseColor = SpecIndexOf(DecalTestKind::BaseColor);
     const rocks::uint32 normal = SpecIndexOf(DecalTestKind::NormalRoughness);
     const rocks::uint32 emissive = SpecIndexOf(DecalTestKind::Emissive);
-    check(dbufferOk && dbufferPixels[baseColor] >= MinDecalPixels &&
-              dbufferPixels[normal] >= MinDecalPixels,
-          "Forward+ DBuffer decals blend DBuffer A, B and C like the CPU reference");
-    check(kindPixels[baseColor] >= MinDecalPixels && kindMismatches[baseColor] == 0 &&
-              kindChanged[baseColor] >= MinDecalPixels,
-          "the Forward+ base pass applies a base color DBuffer decal like the Deferred path");
-    check(kindPixels[normal] >= MinDecalPixels && kindMismatches[normal] == 0 &&
-              kindChanged[normal] >= MinDecalPixels,
-          "the Forward+ base pass applies a normal and roughness DBuffer decal like the Deferred "
-          "path");
+    if (dbufferDecals) {
+        check(dbufferOk && dbufferPixels[baseColor] >= MinDecalPixels &&
+                  dbufferPixels[normal] >= MinDecalPixels,
+              "Forward+ DBuffer decals blend DBuffer A, B and C like the CPU reference");
+        check(kindPixels[baseColor] >= MinDecalPixels && kindMismatches[baseColor] == 0 &&
+                  ChangedEnough(kindChanged[baseColor], kindPixels[baseColor]),
+              "the Forward+ base pass applies a base color DBuffer decal like the Deferred path");
+        check(kindPixels[normal] >= MinDecalPixels && kindMismatches[normal] == 0 &&
+                  ChangedEnough(kindChanged[normal], kindPixels[normal]),
+              "the Forward+ base pass applies a normal and roughness DBuffer decal like the "
+              "Deferred path");
+    } else {
+        check(kindPixels[baseColor] >= MinDecalPixels && kindMismatches[baseColor] == 0 &&
+                  kindPixels[normal] >= MinDecalPixels && kindMismatches[normal] == 0,
+              "with DBuffer decals off Forward+ base color and normal decal pixels are "
+              "bit-identical to the baseline");
+    }
+
     check(kindPixels[emissive] >= MinDecalPixels && kindMismatches[emissive] == 0,
           "a Forward+ emissive decal adds emissive x pre-exposure after the base pass");
     check(unchangedMismatches == 0, "Forward+ pixels outside decals and on receive-off instances "
@@ -707,6 +838,7 @@ void CheckAmbientOcclusionDecalFrames(const char* label, const DecalFrameReadbac
     rocks::uint32 brighter = 0;
     rocks::uint32 changed = 0;
     rocks::uint32 uncertain = 0;
+    rocks::uint32 receiveOff = 0;
     for (rocks::int32 y = view.viewRectMin.y; y < view.viewRectMin.y + view.renderSize.y; ++y) {
         for (rocks::int32 x = view.viewRectMin.x; x < view.viewRectMin.x + view.renderSize.x; ++x) {
             const rocks::usize pixel =
@@ -735,6 +867,8 @@ void CheckAmbientOcclusionDecalFrames(const char* label, const DecalFrameReadbac
                 Same(baseline.screenAmbientOcclusion, decals.screenAmbientOcclusion, pixel * 4, 4);
             const bool sameColor = Same(baseline.color, decals.color, pixel * 8, 8);
             if (coverage == Coverage::Outside || !receives) {
+                // 상자 안 수신 끔(둘째 cube — 개정 148)은 AO stage 스텐실이 거른다.
+                receiveOff += coverage == Coverage::Outside ? 0u : 1u;
                 unchangedMismatches += sameAo && sameColor ? 0u : 1u;
                 continue;
             }
@@ -783,13 +917,16 @@ void CheckAmbientOcclusionDecalFrames(const char* label, const DecalFrameReadbac
 
     if (aoMismatches != 0 || aoPixels < MinDecalPixels || unchangedMismatches != 0 ||
         brighter != 0 || changed < MinDecalPixels || depthStencilMismatches != 0 ||
-        forwardMismatches != 0) {
+        forwardMismatches != 0 || receiveOff < MinReceiveOffPixels) {
         printf("    %s AO decal: %u of %u pixels differ from the CPU blend, %u changed color, %u "
                "brighter channels, %u outside changed, %u depth or stencil changed, %u "
-               "uncertain, %u Forward+ pixels changed\n",
+               "uncertain, %u Forward+ pixels changed, %u receive-off pixels\n",
                label, aoMismatches, aoPixels, changed, brighter, unchangedMismatches,
-               depthStencilMismatches, uncertain, forwardMismatches);
+               depthStencilMismatches, uncertain, forwardMismatches, receiveOff);
     }
+
+    check(receiveOff >= MinReceiveOffPixels,
+          "the receive-off instance covers pixels inside the ambient occlusion decal box");
 
     check(aoPixels >= MinDecalPixels && aoMismatches == 0,
           "an ambient occlusion decal multiplies the Deferred screen AO like the CPU reference");

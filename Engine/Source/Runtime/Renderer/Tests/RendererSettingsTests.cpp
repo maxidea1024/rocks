@@ -1,6 +1,7 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
 
@@ -58,6 +59,27 @@ TEST(RendererSettings_DepthPrepassDefaultsOnAndCanBeTurnedOff) {
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     CHECK(!render::DepthPrepassSetting());
+}
+
+// DBuffer decal 허용은 기본 켬이고 0을 주면 끈다(UE r.DBuffer).
+TEST(RendererSettings_DBufferDecalsDefaultOnAndCanBeTurnedOff) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::DBufferDecalsSetting());
+        CHECK(render::RendererGpuDesc{}.dbufferDecals);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "render.dbuffer", "0"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(!render::DBufferDecalsSetting());
 }
 
 } // namespace renderer_settings_tests_file

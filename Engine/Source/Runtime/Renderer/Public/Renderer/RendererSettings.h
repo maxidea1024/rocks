@@ -49,6 +49,10 @@ ROCKS_RENDERER_API uint32 GpuSceneMaxInstancesSetting() noexcept;
 // 설정 render.depth_prepass 값이다(등록 전이면 기본값 — 켬). RendererGpuDesc::depthPrepass에 준다.
 ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
 
+// 설정 render.dbuffer 값이다(등록 전이면 기본값 — 켬, UE r.DBuffer).
+// RendererGpuDesc::dbufferDecals에 준다.
+ROCKS_RENDERER_API bool DBufferDecalsSetting() noexcept;
+
 // 설정 render.path 값이다(등록 전이면 기본값 — Forward+). 호스트가 ViewDesc::renderPath에 준다.
 ROCKS_RENDERER_API RenderPath RenderPathSetting() noexcept;
 

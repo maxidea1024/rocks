@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Graphics/Device.h>
 #include <RenderBase/RenderHandle.h>
@@ -95,7 +96,28 @@ rocks::Mat4d DecalReceiveOffCube() noexcept;
 // 않는다).
 rocks::Mat4d AmbientOcclusionDecalBox() noexcept;
 
+// AO decal 상자 안 벽 앞 수신 끔 cube(첫째와 같은 크기 — 30.5절 개정 148, AO stage 수신 스텐실)다.
+rocks::Mat4d AmbientOcclusionReceiveOffCube() noexcept;
+
+// capture decal 프레임의 반사 capture readback(30.5절 RS7d5)이다: 다시 찍은 capture slot의 mip 0
+// 여섯 면(RGBA16Float, face × size × size), face 크기, capture 시점(world cm)이다.
+struct CaptureDecalReadback {
+    explicit CaptureDecalReadback(rocks::Allocator& allocator) noexcept : faces(allocator) {
+    }
+
+    rocks::Array<rocks::uint8> faces;
+    rocks::uint32 size = 0;
+    rocks::Vec3d position;
+    bool present = false;
+};
+
 using DecalCheck = void (*)(bool condition, const char* what) noexcept;
+
+// capture decal 두 프레임(decal 없음·decal 넷)을 대조한다(30.5절 RS7d5): 모두 유한, texel 방향
+// 광선이 decal 셋(DecalTestSpecs — AO decal은 Forward+ capture에 stage가 없어 넣지 않는다)의 보수
+// 구(+ mip 0 필터 여유 각)와 만나지 않으면 bit 단위로 같고, 바뀐 texel이 하한 이상이다.
+void CheckCaptureDecalFrames(const char* label, const CaptureDecalReadback& baseline,
+                             const CaptureDecalReadback& decals, DecalCheck check) noexcept;
 
 // Deferred view의 기준·decal 프레임을 대조한다(GBuffer decal — RS7d2b).
 void CheckDecalFrames(const char* label, const DecalFrameReadback& baseline,
@@ -103,11 +125,13 @@ void CheckDecalFrames(const char* label, const DecalFrameReadback& baseline,
 
 // Forward+ view의 기준·decal 프레임을 대조한다(DBuffer·Emissive decal — RS7d3b). deferredBaseline·
 // deferredDecals는 같은 카메라 Deferred view의 두 프레임(base pass 적용 결과를 경로 사이로
-// 대조)이다.
+// 대조)이다. dbufferDecals는 렌더러 설정 render.dbuffer다(끔이면 DBuffer가 없고 base color·법선
+// decal 픽셀이 기준과 같아야 한다).
 void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseline,
                              const DecalFrameReadback& decals,
                              const DecalFrameReadback& deferredBaseline,
-                             const DecalFrameReadback& deferredDecals, DecalCheck check) noexcept;
+                             const DecalFrameReadback& deferredDecals, bool dbufferDecals,
+                             DecalCheck check) noexcept;
 
 // AO 기준·AO decal 프레임을 대조한다(RS7d4 — Deferred 화면 AO에 곱, Forward+는 그리지 않는다).
 void CheckAmbientOcclusionDecalFrames(const char* label, const DecalFrameReadback& baseline,

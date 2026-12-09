@@ -214,6 +214,11 @@ struct RendererGpuDesc {
     // base pass 앞에 depth prepass를 그리는가(render.depth_prepass — DepthPrepassSetting()). 끄면
     // base pass가 깊이를 지우고 쓰며 velocity·HZB가 그 깊이를 쓴다.
     bool depthPrepass = true;
+    // DBuffer decal을 허용하는가(render.dbuffer — DBufferDecalsSetting(), UE r.DBuffer, 30.5절
+    // 개정 148). 켜면 Forward+ view는 장면 decal과 무관하게 늘 depth prepass를 그린다(UE
+    // ShouldForceFullDepthPass — 정적 결정). 끄면 Forward+ view의 BeforeBasePass decal을 그리지
+    // 않는다(Warning 한 번). Deferred(GBuffer decal)와 Emissive decal은 이 값과 무관하다.
+    bool dbufferDecals = true;
 };
 
 // 판정 문맥의 텍스처 크기 hook이다(MaterialTextureExtent — 머티리얼 상수 TextureSize 입력). handle
@@ -731,9 +736,12 @@ private:
     // 번)다.
     graphics::PixelFormat sceneDepthFormat_ = graphics::PixelFormat::Unknown;
     bool sceneDepthMissingReported_ = false;
-    // DBuffer decal 때문에 prepass를 끈 설정에서도 prepass를 켰다고 알렸는가(한 번 — 30.5절
-    // RS7d3)다.
+    // DBuffer decal 허용(render.dbuffer) 때문에 prepass를 끈 설정에서도 Forward+ view에 prepass를
+    // 켰다고 알렸는가(한 번 — 30.5절 개정 148)다.
     bool decalForcedPrepassReported_ = false;
+    // render.dbuffer 끔으로 Forward+ view의 BeforeBasePass decal을 그리지 않았다고 알렸는가(한 번 —
+    // 30.5절 개정 148)다.
+    bool dbufferDecalsOffReported_ = false;
     // (장면, decal)마다 마지막으로 알린 건너뛰기 원인이다(바뀔 때만 로그 — 30.5절 RS7d2).
     struct DecalSkipReport {
         RenderSceneId scene;

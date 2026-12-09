@@ -2,6 +2,7 @@
 #include <Core/Math/Matrix4.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Renderer/DecalRendering.h>
+#include <Renderer/ReflectionCapture.h>
 #include <Renderer/RenderView.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <TestSupport/Test.h>
@@ -451,6 +452,36 @@ TEST(DecalRendering_SvPositionRoundTripAndRaster) {
         ComputeDecalRasterState(decalToWorld, (distance - 20.0) / 1.05 + 1e-6, view, false).inside);
     CHECK(!ComputeDecalRasterState(decalToWorld, (distance - 20.0) / 1.05 - 1e-6, view, false)
                .inside);
+}
+
+// view 감김 반전(30.5절 개정 148 — UE bReverseCulling = WorldToView 행렬식 < 0): 일반 view와
+// capture face 여섯 view(UE CalcCubeFaceViewRotationMatrix — right = up × dir)는 반전이 아니고, 한
+// 축을 뒤집은 거울 view는 반전이며 그때 decal 래스터 감김이 뒤집힌다.
+TEST(DecalRendering_ViewReverseCulling) {
+    const RenderView view = MakeRenderView(PerspectiveView()).Value();
+    CHECK(!ViewReverseCulling(view));
+    ViewDesc face = PerspectiveView();
+    face.horizontalFov = math::HalfPi<double>;
+    face.renderSize = IntVec2(64, 64);
+    face.bufferSize = face.renderSize;
+    face.outputSize = face.renderSize;
+    for (uint32 index = 0; index < ReflectionCaptureFaceCount; ++index) {
+        auto made = MakeRenderView(face, ReflectionCaptureFaceRotation(index));
+        REQUIRE(made);
+        CHECK(!ViewReverseCulling(made.Value()));
+    }
+
+    // 행 벡터 회전 행렬의 view x 열(오른쪽)을 뒤집는다(행렬식 −1).
+    const Mat4d mirror = ReflectionCaptureFaceRotation(0) * Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0));
+    auto mirrored = MakeRenderView(face, mirror);
+    REQUIRE(mirrored);
+    CHECK(ViewReverseCulling(mirrored.Value()));
+    const Mat4d decalToWorld = DecalMatrix(Vec3d(50.0, 100.0, 80.0), Vec3d(1000.0, 30.0, -20.0));
+    CHECK(ComputeDecalRasterState(decalToWorld, 150.0, mirrored.Value(),
+                                  ViewReverseCulling(mirrored.Value()))
+              .cull == graphics::CullMode::Back);
+    CHECK(ComputeDecalRasterState(decalToWorld, 150.0, view, ViewReverseCulling(view)).cull ==
+          graphics::CullMode::Front);
 }
 
 // 법선 변환(UE MT:4225–4237)과 DBuffer 인코딩·블렌드·적용(UE DBS).

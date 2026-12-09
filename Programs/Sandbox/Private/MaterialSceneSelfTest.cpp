@@ -1160,8 +1160,8 @@ struct SceneRun {
           forwardAmbientOcclusionOccludedBaseline(allocator), decalBaseline(allocator),
           decals(allocator), forwardDecalBaseline(allocator), forwardDecals(allocator),
           ambientOcclusionDecalBaseline(allocator), ambientOcclusionDecals(allocator),
-          forwardAmbientOcclusionDecalBaseline(allocator),
-          forwardAmbientOcclusionDecals(allocator) {
+          forwardAmbientOcclusionDecalBaseline(allocator), forwardAmbientOcclusionDecals(allocator),
+          captureDecalBaseline(allocator), captureDecals(allocator) {
     }
 
     render::RenderView view;
@@ -1253,6 +1253,10 @@ struct SceneRun {
     uint32 cascadeCount[2] = {};
     // 작은 atlas(강등 경로) 실행인가다.
     bool smallShadowAtlas = false;
+    // DBuffer decal 허용(render.dbuffer — 30.5절 개정 148)이다. prepass 끔 실행은 끈다: Forward+
+    // view가 prepass 없이 그리는 경로를 그대로 보고, 끔이면 base color·법선 decal을 그리지 않음을
+    // 본다(켬이면 Forward+ view는 늘 prepass다).
+    bool dbufferDecals = true;
     // 화면 AO 프레임(30.4절 RS7c1 — 장면 E Deferred view, AmbientOcclusionFrameCount)과 AO를 끈
     // 기준 프레임의 Deferred 장면 색 둘(앞 넷의 기준, M_LitOccluded 프레임의 기준)이다.
     AmbientOcclusionFrameReadback ambientOcclusion[AmbientOcclusionFrameCount];
@@ -1273,6 +1277,9 @@ struct SceneRun {
     DecalFrameReadback ambientOcclusionDecals;
     DecalFrameReadback forwardAmbientOcclusionDecalBaseline;
     DecalFrameReadback forwardAmbientOcclusionDecals;
+    // capture decal 두 프레임(30.5절 RS7d5 — decal 없이·decal과 함께 다시 찍은 sphere capture)이다.
+    CaptureDecalReadback captureDecalBaseline;
+    CaptureDecalReadback captureDecals;
     bool ok = false;
 };
 
@@ -1411,6 +1418,40 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
     if (!out.present) {
         printf("    ambient occlusion frame readback failed (levels %d)\n", out.plan.config.levels);
     }
+}
+
+// capture decal 프레임의 다시 찍은 capture(이번 프레임 job 하나 — 장면 E sphere)의 mip 0 여섯 면을
+// 읽는다(30.5절 RS7d5). 장면 E가 마지막 ApplyFrame이라 ReflectionCaptures()가 그 장면 값이다.
+void ReadCaptureDecalFrame(graphics::Device& device, render::RenderHandleTable& handles,
+                           const render::RendererGpu& gpu, const render::Renderer& renderer,
+                           render::RenderSceneId scene, CaptureDecalReadback& out) noexcept {
+    out.present = false;
+    const render::ReflectionCaptureFrame& frame = renderer.ReflectionCaptures();
+    const render::RendererGpu::ReflectionCaptureHandles captures =
+        gpu.LatestReflectionCaptures(scene);
+    auto cubeArray = handles.Texture(captures.cubeArray);
+    if (frame.jobs.Size() != 1 || !cubeArray || captures.size == 0 ||
+        frame.jobs[0].slot >= captures.cubes) {
+        printf("    capture decal frame: %u capture jobs, cube array %s, %u cubes\n",
+               static_cast<uint32>(frame.jobs.Size()), cubeArray ? "present" : "missing",
+               captures.cubes);
+        return;
+    }
+
+    const usize faceBytes = usize{captures.size} * captures.size * 4 * sizeof(uint16);
+    const usize cubeBytes = faceBytes * render::CubeFaceCount;
+    Array<uint8> all(out.faces.GetAllocator());
+    if (!all.TryResize(cubeBytes * captures.cubes) ||
+        !device.ReadTexture(cubeArray.Value(), 0, 0, all.View()).IsOk() ||
+        !out.faces.TryResize(cubeBytes)) {
+        printf("    capture decal frame: cube array readback failed\n");
+        return;
+    }
+
+    memcpy(out.faces.Data(), all.Data() + cubeBytes * frame.jobs[0].slot, cubeBytes);
+    out.size = captures.size;
+    out.position = frame.jobs[0].capturePosition;
+    out.present = true;
 }
 
 // 장면 E 그림자 프레임을 읽어 확인한다(RS3d 26.8절): 모든 그림자 view가 놓이고(작은 atlas 실행은
@@ -1561,6 +1602,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     }
 
     out.smallShadowAtlas = !depthPrepass;
+    out.dbufferDecals = depthPrepass;
     desc.shadows.atlasMaxSize = depthPrepass ? TestShadowAtlasSize : TestShadowSmallAtlasSize;
     desc.shadows.texelsPerPixelPoint *= TestShadowTexelsPerPixelScale;
     desc.shadows.texelsPerPixelSpot *= TestShadowTexelsPerPixelScale;
@@ -1570,6 +1612,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.depthPrepass = depthPrepass;
+    gpuDesc.dbufferDecals = out.dbufferDecals;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
@@ -1798,6 +1841,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // 더한다(AO만 쓰는 decal이라 GBuffer·AO 입력이 같다).
     const uint64 ambientOcclusionDecalBaselineFrame = decalFrame + 1;
     const uint64 ambientOcclusionDecalFrame = ambientOcclusionDecalBaselineFrame + 1;
+    // 끝의 두 프레임(30.5절 RS7d5): decal 넷을 빼고 장면 E sphere capture를 다시 찍은 기준, 그다음
+    // 프레임은 decal 넷을 다시 넣고 같은 capture를 다시 찍는다(capture face view의 decal).
+    const uint64 captureDecalBaselineFrame = ambientOcclusionDecalFrame + 1;
+    const uint64 captureDecalFrame = captureDecalBaselineFrame + 1;
     render::ViewDesc ambientOcclusionPaths[AmbientOcclusionFrameCount][2];
     for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
         ambientOcclusionPaths[index][0] = view;
@@ -1911,8 +1958,40 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     ambientOcclusionDecalAdd.desc.decalToWorld = AmbientOcclusionDecalBox();
     ambientOcclusionDecalAdd.desc.material = MaterialIdOf(TestMaterial::DecalOcclusion);
     ambientOcclusionDecalAdd.desc.fadeScreenSize = 0.0;
+    // decal 기준 프레임은 AO 시험이 뺀 광원 다섯을 다시 넣는다(30.5절 개정 148 — 직접광이 있어야
+    // decal 신호가 경로 허용보다 크다). 표 규칙상 generation을 올린다.
+    render::RenderLightAdd decalLightAdds[SceneELightCount];
+    for (uint32 index = 0; index < SceneELightCount; ++index) {
+        decalLightAdds[index] = lightsE[index];
+        decalLightAdds[index].id = render::RenderLightId{SlotHandle{index, 2}};
+    }
 
-    for (uint64 frame = FirstFrame; frame <= ambientOcclusionDecalFrame; ++frame) {
+    // AO decal 기준 프레임에 AO 상자 안 수신 끔 cube 둘째를 더한다(개정 148 — AO stage 스텐실).
+    render::RenderInstanceAdd ambientOcclusionReceiveOffAdd = receiveOffAdd;
+    ambientOcclusionReceiveOffAdd.id = render::RenderInstanceId{
+        SlotHandle{SceneECount + TranslucentPlaneCount + DistortionPlaneCount + 1, 1}};
+    ambientOcclusionReceiveOffAdd.desc.localToWorld = AmbientOcclusionReceiveOffCube();
+    ambientOcclusionReceiveOffAdd.desc.actorWorldPosition =
+        ambientOcclusionReceiveOffAdd.desc.localToWorld.GetTranslation();
+    // capture decal 두 프레임 입력이다: decal 넷 제거·generation 2로 다시 추가, sphere capture
+    // 갱신(같은 desc — 판이 올라 그 프레임에 다시 찍는다).
+    render::RenderDecalId captureDecalRemoves[DecalTestSpecCount + 1];
+    render::RenderDecalAdd captureDecalAdds[DecalTestSpecCount + 1];
+    for (uint32 index = 0; index < DecalTestSpecCount; ++index) {
+        captureDecalAdds[index] = decalAdds[index];
+    }
+
+    captureDecalAdds[DecalTestSpecCount] = ambientOcclusionDecalAdd;
+    for (uint32 index = 0; index <= DecalTestSpecCount; ++index) {
+        captureDecalRemoves[index] = captureDecalAdds[index].id;
+        captureDecalAdds[index].id =
+            render::RenderDecalId{SlotHandle{captureDecalAdds[index].id.slot.index, 2}};
+    }
+
+    const render::RenderReflectionCaptureUpdate captureDecalUpdate{sceneECaptureAdds[0].id,
+                                                                   sceneECaptureAdds[0].desc};
+
+    for (uint64 frame = FirstFrame; frame <= captureDecalFrame; ++frame) {
         uint32 aoIndex = AmbientOcclusionFrameCount;
         for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
             aoIndex = frame == ambientOcclusionFrames[index] ? index : aoIndex;
@@ -1974,8 +2053,21 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         } else if (frame == decalBaselineFrame) {
             packetE.changes.removes = decalRemoves;
             packetE.changes.adds = Span<const render::RenderInstanceAdd>(&receiveOffAdd, 1);
+            packetE.changes.lightAdds = decalLightAdds;
         } else if (frame == decalFrame) {
             packetE.changes.decalAdds = decalAdds;
+        } else if (frame == ambientOcclusionDecalBaselineFrame) {
+            packetE.changes.adds =
+                Span<const render::RenderInstanceAdd>(&ambientOcclusionReceiveOffAdd, 1);
+        } else if (frame == captureDecalBaselineFrame || frame == captureDecalFrame) {
+            if (frame == captureDecalBaselineFrame) {
+                packetE.changes.decalRemoves = captureDecalRemoves;
+            } else {
+                packetE.changes.decalAdds = captureDecalAdds;
+            }
+
+            packetE.changes.reflectionCaptureUpdates =
+                Span<const render::RenderReflectionCaptureUpdate>(&captureDecalUpdate, 1);
         } else if (frame == ambientOcclusionDecalFrame) {
             packetE.changes.decalAdds =
                 Span<const render::RenderDecalAdd>(&ambientOcclusionDecalAdd, 1);
@@ -2325,6 +2417,46 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the frame");
+        if (ok && frame == ambientOcclusionDecalFrame) {
+            // 장면 E 반사 capture array 전체 mip(30.3절 RS7b3)이다. capture decal 프레임(RS7d5)이
+            // sphere capture를 다시 찍기 전에 읽는다(sky light 프레임에 찍은 값 그대로 — 그 뒤
+            // 바뀐 장면은 capture를 다시 찍지 않는다).
+            const render::RendererGpu::ReflectionCaptureHandles captures =
+                gpu.LatestReflectionCaptures(idE);
+            auto cubeArray = handles.Texture(captures.cubeArray);
+            out.sceneECaptureCubes = captures.cubes;
+            out.sceneECaptureSize = captures.size;
+            bool read = cubeArray && captures.size != 0 && captures.cubes != 0;
+            usize total = 0;
+            for (uint32 mip = 0; read && mip < render::SkyLightCubeMipCount(captures.size); ++mip) {
+                total += usize{captures.cubes} * render::CubeFaceCount * (captures.size >> mip) *
+                         (captures.size >> mip) * 4 * sizeof(uint16);
+            }
+
+            read = read && out.sceneECaptureArray.TryResize(total);
+            usize offset = 0;
+            for (uint32 mip = 0; read && mip < render::SkyLightCubeMipCount(captures.size); ++mip) {
+                const usize bytes = usize{captures.cubes} * render::CubeFaceCount *
+                                    (captures.size >> mip) * (captures.size >> mip) * 4 *
+                                    sizeof(uint16);
+                read = device
+                           .ReadTexture(cubeArray.Value(), mip, 0,
+                                        Span<uint8>(out.sceneECaptureArray.Data() + offset, bytes))
+                           .IsOk();
+                offset += bytes;
+            }
+
+            if (!read) {
+                out.sceneECaptureArray.Clear();
+            }
+        }
+
+        if (ok && (frame == captureDecalBaselineFrame || frame == captureDecalFrame)) {
+            ReadCaptureDecalFrame(device, handles, gpu, renderer, idE,
+                                  frame == captureDecalFrame ? out.captureDecals
+                                                             : out.captureDecalBaseline);
+        }
+
         if (ok && frame == skyNearFrame) {
             // 문턱을 줄여 찍은 sky cube의 mip 0이다(되돌리는 다음 프레임이 놓기 전에 읽는다).
             const render::RendererGpu::SkyLightHandles nearHandles = gpu.LatestSkyLight(idE);
@@ -2610,38 +2742,6 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         RetireHandle(device, handles, exportedCaptureView, removals);
-    }
-
-    // 장면 E 반사 capture array 전체 mip(30.3절 RS7b3)이다.
-    {
-        const render::RendererGpu::ReflectionCaptureHandles captures =
-            gpu.LatestReflectionCaptures(idE);
-        auto cubeArray = handles.Texture(captures.cubeArray);
-        out.sceneECaptureCubes = captures.cubes;
-        out.sceneECaptureSize = captures.size;
-        bool read = cubeArray && captures.size != 0 && captures.cubes != 0;
-        usize total = 0;
-        for (uint32 mip = 0; read && mip < render::SkyLightCubeMipCount(captures.size); ++mip) {
-            total += usize{captures.cubes} * render::CubeFaceCount * (captures.size >> mip) *
-                     (captures.size >> mip) * 4 * sizeof(uint16);
-        }
-
-        read = read && out.sceneECaptureArray.TryResize(total);
-        usize offset = 0;
-        for (uint32 mip = 0; read && mip < render::SkyLightCubeMipCount(captures.size); ++mip) {
-            const usize bytes = usize{captures.cubes} * render::CubeFaceCount *
-                                (captures.size >> mip) * (captures.size >> mip) * 4 *
-                                sizeof(uint16);
-            read = device
-                       .ReadTexture(cubeArray.Value(), mip, 0,
-                                    Span<uint8>(out.sceneECaptureArray.Data() + offset, bytes))
-                       .IsOk();
-            offset += bytes;
-        }
-
-        if (!read) {
-            out.sceneECaptureArray.Clear();
-        }
     }
 
     const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(idE);
@@ -4883,11 +4983,13 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     // Deferred GBuffer decal(30.5절 RS7d2b)과 Forward+ DBuffer·Emissive decal(RS7d3b)이다.
     CheckDecalFrames(label, run.decalBaseline, run.decals, &Check);
     CheckForwardDecalFrames(label, run.forwardDecalBaseline, run.forwardDecals, run.decalBaseline,
-                            run.decals, &Check);
+                            run.decals, run.dbufferDecals, &Check);
     // Deferred AO decal(RS7d4)이다.
     CheckAmbientOcclusionDecalFrames(
         label, run.ambientOcclusionDecalBaseline, run.ambientOcclusionDecals,
         run.forwardAmbientOcclusionDecalBaseline, run.forwardAmbientOcclusionDecals, &Check);
+    // capture face view decal(RS7d5)이다.
+    CheckCaptureDecalFrames(label, run.captureDecalBaseline, run.captureDecals, &Check);
 
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
