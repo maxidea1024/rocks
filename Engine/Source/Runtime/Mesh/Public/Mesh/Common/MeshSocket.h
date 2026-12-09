@@ -29,10 +29,11 @@ struct MeshSocket {
     }
 
     ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() Vec3d relativeLocation {};
-    ROCKS_PROPERTY() Rotator<double> relativeRotation {};
-    ROCKS_PROPERTY() Vec3d relativeScale = Vec3d(1.0, 1.0, 1.0);
-    ROCKS_PROPERTY() String tag;
+    ROCKS_PROPERTY(Edit, Category = "Static Mesh Socket") Vec3d relativeLocation {};
+    ROCKS_PROPERTY(Edit, Category = "Static Mesh Socket") Rotator<double> relativeRotation {};
+    ROCKS_PROPERTY(Edit, Category = "Static Mesh Socket")
+    Vec3d relativeScale = Vec3d(1.0, 1.0, 1.0);
+    ROCKS_PROPERTY(Edit, Category = "Static Mesh Socket", Advanced) String tag;
 #if ROCKS_WITH_EDITOR_DATA
     // 임포트가 만든 소켓인지다(UE bSocketCreatedAtImport — 재임포트는 임포트 소켓만 바꾼다).
     ROCKS_PROPERTY(EditorOnly) bool createdAtImport = false;

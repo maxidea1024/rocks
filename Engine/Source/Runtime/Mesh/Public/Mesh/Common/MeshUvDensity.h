@@ -23,9 +23,11 @@ struct MeshUvDensity {
     // 밀도를 계산했는지다(UE bInitialized).
     ROCKS_PROPERTY() bool initialized = false;
     // 사용자가 밀도를 덮어썼는지다(UE bOverrideDensities — 참이면 계산이 바꾸지 않는다).
-    ROCKS_PROPERTY() bool overrideDensities = false;
+    ROCKS_PROPERTY(Edit, Category = "Basic", Advanced) bool overrideDensities = false;
     // UV 채널별 밀도다(UE LocalUVDensities).
-    ROCKS_PROPERTY() float localUvDensities[MeshUvDensityChannels] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    ROCKS_PROPERTY(Edit, Category = "Basic", Advanced, DisplayName = "Local UV Densities",
+                   EnableIf = "overrideDensities")
+    float localUvDensities[MeshUvDensityChannels] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 } // namespace rocks

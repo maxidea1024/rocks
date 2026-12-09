@@ -33,10 +33,10 @@ struct StaticMeshSourceLod {
     ROCKS_PROPERTY() MeshSourceData source;
     ROCKS_PROPERTY() bool hasBakedSource = false;
     ROCKS_PROPERTY() MeshSourceData bakedSource;
-    ROCKS_PROPERTY() MeshBuildSettings build;
-    ROCKS_PROPERTY() MeshReductionSettings reduction;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") MeshBuildSettings build;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings") MeshReductionSettings reduction;
     // LOD 화면 크기다(UE ScreenSize — 기본값 0, autoComputeLodScreenSize면 쓰지 않는다).
-    ROCKS_PROPERTY() PerPlatformFloat screenSize;
+    ROCKS_PROPERTY(Edit, Category = "LOD") PerPlatformFloat screenSize;
 };
 
 // lod가 생성 LOD인지다(UE !IsMeshDescriptionValid(i) || IsReductionActive(i) — StaticMesh.cpp):
