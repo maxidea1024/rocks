@@ -552,6 +552,8 @@ private:
     ROCKS_NATIVE() ClipEventDispatch clipEventEndDispatch_;
     // 발행 중 표지, 발행 중 요청된 끝, 발행 중인 클립 사본(처리기 안 SetPosition 대조)이다.
     ROCKS_NATIVE() bool clipEventsDispatching_ = false;
+    // 지금 클립 참조를 바꿀 때마다 늘어난다(Ended 처리기가 바꿨는지 대조).
+    ROCKS_NATIVE() uint32 clipChangeSerial_ = 0;
     ROCKS_NATIVE() bool clipEventEndPending_ = false;
     ROCKS_NATIVE() const AnimationClipShared* clipEventSource_ = nullptr;
     ROCKS_NATIVE() RandomStream clipEventRandom_ { ClipEventRandomSeed };

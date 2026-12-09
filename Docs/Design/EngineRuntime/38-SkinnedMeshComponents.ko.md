@@ -268,6 +268,7 @@ UE `AnimationSingleNode` 모드(`UAnimSingleNodeInstance` — `E/Private/Animati
   - 끝: 클립이 바뀌거나(SetAnimation 다른 클립 — 새 클립 참조를 넣기 전, 메시 참조 바뀜 재시작) 단일 노드가 끝나면(모드 바꿈) 활성 구간을 `EndAll`로 `Ended`를 낸다(UE `ClearAnimScriptInstance` → `UninitializeAnimation` → `EndNotifyStates`). 해제(`OnUnregister` — 파괴 포함)도 낸다(UE `OnUnregister` `:1112–1115` → `UninitializeAnimation`). World 철거 중(`TearingDown`·`Destroyed`)에만 내지 않고 비운다(Rocks). 파괴 대기 컴포넌트는 `Ended`만 낸다(정리 기회 — 다른 phase는 내지 않는다). 파괴 대기 확인은 이벤트마다다(처리기가 파괴할 수 있다).
   - Actor `shouldDoAnimNotifies`: UE 5.8에서 선언만 있고 읽는 곳이 없다(`SkeletalMeshActor.h:30`). Rocks도 데이터만 둔다.
   - 재진입(처리기가 같은 컴포넌트 API를 부름): 발행 중 표지를 둔다. 처리기 안의 끝 요청(SetAnimation 다른 클립·모드 바꿈·해제)은 미뤄 두고, 이번 프레임 목록(`triggered`·`ended`·`began`·`ticked`)을 다 낸 뒤 바깥이 쥔 옛 사본으로 `EndAll`을 낸다(짝이 깨지지 않게 — UE도 처리기 안 교체의 끝을 다음 `TriggerAnimNotifies`에서 낸다). 처리기 안 `SetPosition(…, fireEvents)`는 같은 사본이면 구간을 모아 바깥 차례 뒤 이어 내고(최대 `MaxClipEventRounds` = 8차례 — 넘으면 Warning 뒤 버림), 처리기가 클립을 바꾼 뒤이거나 `Ended` 처리기 안이면 Warning 뒤 버린다. 이번 프레임 pose는 그대로다.
+  - 발행 밖 끝(SetAnimation 다른 클립·`ApplyLoadedClip` 새 사본·단일 노드 끝)의 `Ended` 처리기가 클립을 바꾸면 처리기 요청이 이긴다: 바깥은 바꿈 표지(`clipChangeSerial`)를 대조해 자기 참조를 넣지 않고 성공을 돌려준다(SetAnimation). `ApplyLoadedClip`은 사본이 낡았으므로 Warning 뒤 거부, 단일 노드 끝은 처리기 바꿈을 Warning 뒤 버린다(곧 멈추므로).
 - **보이기 기반 Tick**(`visibilityBasedPoseTick` — UE `ShouldTickPose`·`ShouldUpdateTransform`): 최근 렌더 여부 입력이 렌더(RS12)에서 와야 한다. 그 전까지 모든 값을 `AlwaysTickPoseAndRefreshBones`처럼 둔다(RS12 때 렌더 세션과 함께).
 - **숨은 본 빼기**(UE `ExcludeHiddenBones` `:2296–2322`): `visibilityBasedPoseTick`이 `AlwaysTickPoseAndRefreshBones`(기본값)가 아니면 숨은 본(보이기 상태가 Visible이 아님 — 명시·부모 숨김)을 `RequiredBonesInput.excludedBones`로 넘긴다. 기본값은 숨은 본도 평가한다(부착·본 질의가 따라간다 — UE와 같다). 필요 본 캐시 키 = (LOD, 보이기 상태 세대 — 기반이 숨김 배열을 다시 계산할 때마다 늘린다, `visibilityBasedPoseTick`).
 - **`useRefPoseOnInitAnim`**(UE `InitAnim` `:1199–1219`): binding이 생기는 시작(단일 노드 시작·메시나 클립 사본이 붙어 binding을 만들 때)에 바로 진행 0으로 평가한다(UE `bTickAnimationOnSkeletalMeshInit` 기본 참). `useRefPoseOnInitAnim`이면 평가하지 않고 참조 pose로 둔다(다음 Tick부터 평가).
@@ -331,7 +332,7 @@ UE `ULODSyncComponent`(`LODSyncComponent.h`·`.cpp` — 5.8)다. 한 Actor의 �
 | ERD109 | skinning 이력 키 | 공유 값 세대 번호 + LOD | 주소 재사용(ABA)·XOR 충돌 회피 |
 | ERD110 | 단일 클립 스켈레톤 | 메시와 같은 스켈레톤 `AssetId`만 재생, 다르면 Warning | 트랙 번호가 스켈레톤 본 번호다. 호환 스켈레톤 다시 잇기는 뒤 단계 |
 | ERD112 | Poseable 오류 | 쓰기·읽기 오류는 `Result`(UE는 조용히 무시·항등) | 조용한 대체 금지 — 잘못된 본 이름을 부르는 쪽이 안다 |
-| ERD113 | Poseable 복사 원본 local | source component 공간에서 부모 기준 상대 | 단일 클립 밖 모드는 local 배열이 없다. 보이는 pose와 같은 값 |
+| ERD113 | Poseable 복사 원본 local | source component 공간에서 부모 기준 상대 | 단일 클립 밖 모드는 local 배열이 없다. 보이는 pose와 같은 값. UE `CopyPoseFromSkeletalComponent`는 원본 `BoneSpaceTransforms`를 그대로 복사한다 — 차이: 원본이 leader를 따르면 Rocks는 보이는(leader) pose를 복사한다(UE는 따르기 전 local). 원본이 평가하지 않은 뼈(숨김·LOD 밖)는 지난 component 값에서 나온 낡은 local일 수 있다(UE도 그 뼈 local은 갱신 안 된 값) |
 | ERD114 | LodSync 대상 이름 | `String` 컴포넌트 이름 + 대응은 배열 | Rocks 객체 이름은 문자열(FindChild), 리플렉션 맵 값 구조체를 피한다 |
 | ERD115 | LodSync 대상 타입 | `SkinnedMeshComponent`만 | UE `ILODSyncInterface` 구현이 skinned 메시뿐(엔진 안). 다른 구현은 그 컴포넌트 때 |
 | ERD111 | 시작 값 필드 이름 | `initialLooping`·`initialPlaying`·`initialPosition`·`initialPlayRate` | UE `Saved*`와 실행 API(`Play`·`SetPlayRate`)가 같은 이름을 쓰지 않게 |

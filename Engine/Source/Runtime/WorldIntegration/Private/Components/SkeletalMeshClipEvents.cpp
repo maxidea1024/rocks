@@ -121,7 +121,14 @@ void SkeletalMeshComponent::RunClipEventRounds(const AnimationClipShared& clip) 
     // 않게 — UE도 처리기 안 교체의 끝을 다음 TriggerAnimNotifies에서 낸다).
     if (clipEventEndPending_) {
         clipEventEndPending_ = false;
-        clipEventHits_.Clear();
+        if (!clipEventHits_.IsEmpty()) {
+            Log::Warning(LogSkeletalMeshClipEvents,
+                         "Animation {Asset} position events requested before an event handler "
+                         "changed the clip were dropped",
+                         currentClip_.asset);
+            clipEventHits_.Clear();
+        }
+
         EndActiveClipEvents(clip);
     }
 }
@@ -136,6 +143,8 @@ void SkeletalMeshComponent::EndActiveClipEvents(const AnimationClipShared& clip)
     }
 
     BroadcastClipEvents(ClipEventPhase::Ended, clipEventEndDispatch_.ended.View(), clip);
+    // 활성 구간을 다 끝냈으니 Ended 처리기가 다시 요청한 끝은 이미 채워졌다.
+    clipEventEndPending_ = false;
     // Ended 처리기가 옮긴 위치는 끝나는 클립의 것이라 내지 않는다.
     if (!clipEventHits_.IsEmpty()) {
         Log::Warning(LogSkeletalMeshClipEvents,
@@ -147,15 +156,21 @@ void SkeletalMeshComponent::EndActiveClipEvents(const AnimationClipShared& clip)
 }
 
 void SkeletalMeshComponent::EndClipEvents(bool broadcast) noexcept {
-    clipEventHits_.Clear();
-    if (clipEventTracker_.Active().IsEmpty()) {
-        return;
+    // 발행 중이면 모은 구간은 끝을 낸 뒤 버린다(RunClipEventRounds가 Warning). 아니면 남은 구간이
+    // 없다(SetPosition은 바로 낸다).
+    if (!clipEventsDispatching_) {
+        clipEventHits_.Clear();
     }
 
     // 발행 중(처리기 안)이면 바깥 발행이 이번 프레임 목록을 다 낸 뒤 바깥이 쥔 사본으로 끝을
-    // 낸다(처리기가 사본을 놓고 새 사본을 넣어도 — 끝은 옛 사본 몫이다).
+    // 낸다(처리기가 사본을 놓고 새 사본을 넣어도 — 끝은 옛 사본 몫이다). 활성 구간이 없어도 표지를
+    // 세워 옛 클립의 남은 차례(모은 SetPosition 구간)를 멈춘다.
     if (broadcast && clipEventsDispatching_) {
         clipEventEndPending_ = true;
+        return;
+    }
+
+    if (clipEventTracker_.Active().IsEmpty()) {
         return;
     }
 

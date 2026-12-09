@@ -50,6 +50,7 @@ constexpr rocks::AssetId HeroAsset{rocks::Guid{0x4845524f00000000ull, 1}};
 constexpr rocks::AssetId VillainAsset{rocks::Guid{0x4845524f00000000ull, 2}};
 constexpr rocks::AssetId ClipAsset{rocks::Guid{0x434c495000000000ull, 1}};
 constexpr rocks::AssetId OtherClipAsset{rocks::Guid{0x434c495000000000ull, 2}};
+constexpr rocks::AssetId ThirdClipAsset{rocks::Guid{0x434c495000000000ull, 3}};
 constexpr rocks::AssetId SkeletonAsset{rocks::Guid{0x534b454c00000000ull, 1}};
 constexpr rocks::AssetId OtherSkeletonAsset{rocks::Guid{0x534b454c00000000ull, 2}};
 constexpr int32 TooManyLods = static_cast<int32>(rocks::SkeletalMeshMaxLods);
@@ -2199,17 +2200,43 @@ TEST(SkeletalMesh_SingleNodeEvents) {
     CHECK(recorder.entries[beforeReentry + 2].phase == rocks::ClipEventPhase::Ticked);
     CHECK(last().phase == rocks::ClipEventPhase::Ended &&
           last().instanceId == recorder.entries[beforeReentry + 1].instanceId);
-    // 해제(파괴)도 활성 구간을 끝낸다(UE OnUnregister → UninitializeAnimation).
+    // 발행 밖 SetAnimation이 낸 Ended의 처리기가 클립을 바꾸면 그 요청이 남는다(바깥이 덮지
+    // 않는다).
+    SoftObjectRef<rocks::AnimationAsset> third(allocator);
+    REQUIRE(third.TryAssign(ThirdClipAsset, {}));
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
         REQUIRE(c.SetAnimation(animation) && c.ApplyLoadedClip(ClipAsset, clip));
         REQUIRE(c.SetPosition(0.6f, false));
     }));
     REQUIRE(tick(0.0));
     REQUIRE(recorder.count == beforeReentry + 6);
-    const uint64 destroyedId = recorder.entries[beforeReentry + 4].instanceId;
+    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        reentry = Reentry{&c, &third, true};
+        REQUIRE(c.clipEvent.TryAddLambda(
+            [&reentry](WeakObjectRef<SkeletalMeshComponent>,
+                       const rocks::SkeletalMeshClipEvent& event) noexcept {
+                if (reentry.armed && event.phase == rocks::ClipEventPhase::Ended) {
+                    reentry.armed = false;
+                    CHECK(reentry.mesh->SetAnimation(*reentry.clip));
+                }
+            }));
+        REQUIRE(c.SetAnimation(other));
+        CHECK(recorder.count == beforeReentry + 7 && last().phase == rocks::ClipEventPhase::Ended);
+        CHECK(c.CurrentClip().asset == ThirdClipAsset);
+        // 처리기가 바꾼 뒤 늦게 온 옛 사본은 버린다.
+        CHECK(ErrorOf(c.ApplyLoadedClip(OtherClipAsset, clip)) == ErrorCode::InvalidArgument);
+    }));
+    // 해제(파괴)도 활성 구간을 끝낸다(UE OnUnregister → UninitializeAnimation).
+    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetAnimation(animation) && c.ApplyLoadedClip(ClipAsset, clip));
+        REQUIRE(c.SetPosition(0.6f, false));
+    }));
+    REQUIRE(tick(0.0));
+    REQUIRE(recorder.count == beforeReentry + 9);
+    const uint64 destroyedId = recorder.entries[beforeReentry + 7].instanceId;
     REQUIRE(world.DestroyComponent(handle));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(recorder.count == beforeReentry + 7 && last().phase == rocks::ClipEventPhase::Ended &&
+    CHECK(recorder.count == beforeReentry + 10 && last().phase == rocks::ClipEventPhase::Ended &&
           last().instanceId == destroyedId);
 }
 
@@ -2284,6 +2311,13 @@ TEST(PoseableMesh_SetAndGet) {
         CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::World), 100.0, 30.0, 0.0));
         REQUIRE(c.SetBoneLocationByName(arm, rocks::Vec3d(105.0, 0.0, 0.0), BoneSpace::World));
         CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::Component), 5.0, 0.0, 0.0));
+        // 월드 왕복은 컴포넌트 회전·scale을 거쳐도 같은 값이다.
+        REQUIRE(c.SetRelativeRotation(rocks::Rotator<double>(0.0, 30.0, 0.0).ToQuaternion()));
+        REQUIRE(c.SetRelativeScale(rocks::Vec3d(2.0, 2.0, 2.0)));
+        REQUIRE(c.SetBoneLocationByName(arm, rocks::Vec3d(50.0, 60.0, 7.0), BoneSpace::World));
+        CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::World), 50.0, 60.0, 7.0));
+        REQUIRE(c.SetRelativeRotation(rocks::Quatd::Identity()));
+        REQUIRE(c.SetRelativeScale(rocks::Vec3d::One()));
         // 되돌리기는 참조 local이다(부모는 돈 그대로 — (10, 0) → (0, 10)).
         REQUIRE(c.ResetBoneTransformByName(arm));
         CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::Component), 0.0, 10.0, 0.0));
@@ -2372,11 +2406,21 @@ TEST(PoseableMesh_CopyAndLeader) {
     // leader pose 중: 쓰기는 거부, 읽기는 leader 값이다.
     CHECK(world.With<PoseableMeshComponent>(poseable, [&](PoseableMeshComponent& c) noexcept {
         REQUIRE(c.ResetBoneTransformByName(arm));
+        REQUIRE(c.SetBoneLocationByName(arm, rocks::Vec3d(0.0, 40.0, 0.0), BoneSpace::Component));
         REQUIRE(c.SetLeaderPoseComponent(skeletal));
         CHECK(ErrorOf(c.SetBoneLocationByName(arm, rocks::Vec3d::Zero(), BoneSpace::Component)) ==
               ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.ResetBoneTransformByName(arm)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.CopyPoseFromSkeletalComponent(skeletal)) == ErrorCode::InvalidArgument);
         auto location = c.GetBoneLocationByName(arm, BoneSpace::Component);
         CHECK(location && PoseClose(location.Value(), 25.0, 0.0, 0.0));
+        // 떼면 local과 보이는 pose가 모두 참조 pose다(UE AllocateTransformData — 붙기 전 쓴 값은
+        // 남지 않는다).
+        REQUIRE(c.SetLeaderPoseComponent(ObjectHandle{}));
+        location = c.GetBoneLocationByName(arm, BoneSpace::Component);
+        CHECK(location && PoseClose(location.Value(), 10.0, 0.0, 0.0));
+        CHECK(!c.IsPoseRefreshPending() &&
+              PoseClose(c.BoneComponentTransform(1).Value().translation, 10.0, 0.0, 0.0));
     }));
 }
 
