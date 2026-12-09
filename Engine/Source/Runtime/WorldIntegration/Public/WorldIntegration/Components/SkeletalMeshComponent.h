@@ -49,6 +49,9 @@ public:
     static constexpr int32 NoClipRequiredLod = -1;
     // 이벤트 확률(triggerChance) 난수열 시작 값이다(결정적 — 컴포넌트마다 같다).
     static constexpr uint64 ClipEventRandomSeed = 0x534b4d4556454e54ull;
+    // 한 번의 이벤트 발행에서 처리기가 부른 SetPosition 구간을 이어 내는 최대 차례 수다(처리기가
+    // 서로 위치를 옮기며 끝없이 도는 것을 끊는다 — 넘으면 Warning 뒤 버린다).
+    static constexpr uint32 MaxClipEventRounds = 8;
 
     explicit SkeletalMeshComponent(Allocator& allocator) noexcept;
 
@@ -421,13 +424,17 @@ private:
     // 시간을 delta(초 — 배율 적용 전)만큼 진행한다(UE AdvanceTime·끝 정지). 클립 시간 진행량을
     // 돌려준다(이벤트 구간 — 사본이 없으면 0).
     float AdvanceClip(float deltaSeconds) noexcept;
-    // SetPosition의 이전 → 새 위치 구간 이벤트를 다음 묶음에 모은다.
-    void GatherPositionClipEvents(float previous, float next) noexcept;
-    // 진행 구간(startTime에서 move) 이벤트를 queue·tracker를 거쳐 낸다.
-    void DispatchClipEvents(float startTime, float move) noexcept;
-    // 활성 구간 이벤트를 끝낸다(broadcast면 Ended를 낸다, 아니면 비우기만).
+    // 구간(startTime에서 move, loop) 이벤트를 queue·tracker를 거쳐 바로 낸다(pose
+    // Tick·SetPosition). 발행 중(처리기 안)이면 구간을 모아 두고 바깥 발행이 끝난 뒤 이어 낸다.
+    void DispatchClipEvents(float startTime, float move, bool loop) noexcept;
+    // 모은 구간으로 발행 차례를 돌고, 처리기가 요청한 끝(EndClipEvents)을 맨 뒤에 낸다.
+    void RunClipEventRounds(const AnimationClipShared& clip) noexcept;
+    // 활성 구간을 EndAll로 끝내고 Ended를 낸다(발행 중 표지 안에서).
+    void EndActiveClipEvents(const AnimationClipShared& clip) noexcept;
+    // 활성 구간 이벤트를 끝낸다(broadcast면 Ended를 낸다, 아니면 비우기만). 발행 중이면 바깥
+    // 발행이 끝난 뒤로 미룬다(UE는 처리기 안 클립 교체를 다음 TriggerAnimNotifies에서 끝낸다).
     void EndClipEvents(bool broadcast) noexcept;
-    // events를 phase로 clipEvent에 낸다(파괴 대기면 내지 않는다).
+    // events를 phase로 clipEvent에 낸다(파괴 대기면 Ended만 낸다 — 정리 기회).
     void BroadcastClipEvents(ClipEventPhase phase, Span<const DispatchedClipEvent> events,
                              const AnimationClipShared& clip) noexcept;
     // 지금 시간의 pose(binding 없으면 참조 pose)와 커브를 평가한다.
@@ -533,6 +540,9 @@ private:
     ROCKS_NATIVE() int32 clipRequiredLod_ = NoClipRequiredLod;
     // 필요 본을 만들 때의 보이기 상태 세대·뺀 본(숨은 본)이다.
     ROCKS_NATIVE() uint32 clipRequiredVisibility_ = 0;
+    ROCKS_NATIVE()
+    rocks::VisibilityBasedPoseTick clipRequiredPoseTick_ =
+        rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones;
     ROCKS_NATIVE() Array<uint16> clipExcludedBones_;
     // 이벤트(38.10절 CM7e3): 모은 구간 hit, queue, 활성 구간, 프레임 목록·끝 목록, 확률 난수열.
     ROCKS_NATIVE() Array<ClipEventHit> clipEventHits_;
@@ -540,6 +550,10 @@ private:
     ROCKS_NATIVE() ClipEventStateTracker clipEventTracker_;
     ROCKS_NATIVE() ClipEventDispatch clipEventDispatch_;
     ROCKS_NATIVE() ClipEventDispatch clipEventEndDispatch_;
+    // 발행 중 표지, 발행 중 요청된 끝, 발행 중인 클립 사본(처리기 안 SetPosition 대조)이다.
+    ROCKS_NATIVE() bool clipEventsDispatching_ = false;
+    ROCKS_NATIVE() bool clipEventEndPending_ = false;
+    ROCKS_NATIVE() const AnimationClipShared* clipEventSource_ = nullptr;
     ROCKS_NATIVE() RandomStream clipEventRandom_ { ClipEventRandomSeed };
     // 렌더 몫 없는 메시의 필요 본(모든 본)이다.
     ROCKS_NATIVE() Array<uint16> clipAllBones_;

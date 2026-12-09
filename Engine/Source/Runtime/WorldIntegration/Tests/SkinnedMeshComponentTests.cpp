@@ -30,6 +30,7 @@
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
@@ -2036,13 +2037,21 @@ TEST(SkeletalMesh_SingleNodeEvents) {
     REQUIRE(tick(0.0));
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
         CHECK(Near(armX(c), 16.0));
-        // 숨은 본은 평가에서 빠진다(기준 local).
+        // 기본 Tick 옵션(AlwaysTickPoseAndRefreshBones)은 숨은 본도 평가한다(UE
+        // ExcludeHiddenBones).
         REQUIRE(c.HideBone(1));
+    }));
+    REQUIRE(tick(0.0));
+    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        CHECK(Near(armX(c), 16.0));
+        // 다른 옵션이면 숨은 본은 평가에서 빠진다(기준 local).
+        c.SetVisibilityBasedPoseTick(rocks::VisibilityBasedPoseTick::AlwaysTickPose);
     }));
     REQUIRE(tick(0.0));
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
         CHECK(Near(armX(c), 10.0));
         REQUIRE(c.UnHideBone(1));
+        c.SetVisibilityBasedPoseTick(rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones);
     }));
     REQUIRE(tick(0.0));
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
@@ -2097,25 +2106,28 @@ TEST(SkeletalMesh_SingleNodeEvents) {
         REQUIRE(c.SetAnimation(other));
         CHECK(recorder.count == 9 && last().phase == rocks::ClipEventPhase::Ended &&
               last().instanceId == began);
-        // SetPosition(fireEvents)는 이전 → 새 위치 구간을 다음 Tick에 낸다(멈춤이어도).
+        // SetPosition(fireEvents)는 이전 → 새 위치 구간을 바로 낸다(UE
+        // SetPositionWithPreviousTime).
         REQUIRE(c.SetAnimation(animation) && c.ApplyLoadedClip(ClipAsset, clip));
         CHECK(!c.IsPlaying());
         CHECK(c.Position() == 0.0f);
         CHECK(recorder.count == 9);
         CHECK(c.LoadedClip() == clip.Get() && c.HasClipBinding());
         REQUIRE(c.SetPosition(0.4f));
-    }));
-    REQUIRE(tick(0.1));
-    CHECK(recorder.count == 10);
-    CHECK(last().phase == rocks::ClipEventPhase::Triggered && last().name == step);
-    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        CHECK(recorder.count == 10);
+        CHECK(last().phase == rocks::ClipEventPhase::Triggered && last().name == step);
         REQUIRE(c.SetPosition(0.0f, false));
         REQUIRE(c.SetPosition(0.6f, false));
     }));
     // 멈춤(진행 0)에도 걸친 구간 이벤트는 시작한다.
     REQUIRE(tick(0.1));
     CHECK(recorder.count == 12 && recorder.entries[10].phase == rocks::ClipEventPhase::Began);
+    // 일시정지는 발행하지 않는다(UE ShouldTickPose 거짓 — TriggerAnimNotifies 없음).
+    CHECK(with([](SkeletalMeshComponent& c) noexcept { c.SetPauseAnims(true); }));
+    REQUIRE(tick(0.1));
+    CHECK(recorder.count == 12);
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        c.SetPauseAnims(false);
         // 단일 노드가 끝나면(모드 바꿈) 활성 구간이 끝난다.
         c.SetAnimationMode(rocks::AnimationMode::AnimationCustomMode);
         CHECK(recorder.count == 13 && last().phase == rocks::ClipEventPhase::Ended);
@@ -2138,6 +2150,47 @@ TEST(SkeletalMesh_SingleNodeEvents) {
     CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
         CHECK(c.MorphWeights().Size() == 1 && fabs(c.MorphWeights()[0] - 0.75f) < 1e-6f);
     }));
+    // 처리기 안 클립 교체: 이번 프레임 목록(시작·진행)을 다 낸 뒤 같은 instanceId로 끝을 낸다.
+    struct Reentry {
+        SkeletalMeshComponent* mesh = nullptr;
+        const SoftObjectRef<rocks::AnimationAsset>* clip = nullptr;
+        bool armed = false;
+    } reentry;
+    SoftObjectRef<rocks::AnimationAsset> other(allocator);
+    REQUIRE(other.TryAssign(OtherClipAsset, {}));
+    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(fabs(c.Position() - 0.2f) < 1e-6f && c.IsPlaying());
+        reentry = Reentry{&c, &other, true};
+        REQUIRE(c.clipEvent.TryAddLambda(
+            [&reentry](WeakObjectRef<SkeletalMeshComponent>,
+                       const rocks::SkeletalMeshClipEvent& event) noexcept {
+                if (reentry.armed && event.phase == rocks::ClipEventPhase::Triggered) {
+                    reentry.armed = false;
+                    CHECK(reentry.mesh->SetAnimation(*reentry.clip));
+                }
+            }));
+    }));
+    const usize beforeReentry = recorder.count;
+    // 0.2 → 0.6: step(처리기가 클립을 바꿈) → swing 시작 → 진행 → 끝.
+    REQUIRE(tick(0.4));
+    REQUIRE(recorder.count == beforeReentry + 4);
+    CHECK(recorder.entries[beforeReentry].phase == rocks::ClipEventPhase::Triggered);
+    CHECK(recorder.entries[beforeReentry + 1].phase == rocks::ClipEventPhase::Began);
+    CHECK(recorder.entries[beforeReentry + 2].phase == rocks::ClipEventPhase::Ticked);
+    CHECK(last().phase == rocks::ClipEventPhase::Ended &&
+          last().instanceId == recorder.entries[beforeReentry + 1].instanceId);
+    // 해제(파괴)도 활성 구간을 끝낸다(UE OnUnregister → UninitializeAnimation).
+    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetAnimation(animation) && c.ApplyLoadedClip(ClipAsset, clip));
+        REQUIRE(c.SetPosition(0.6f, false));
+    }));
+    REQUIRE(tick(0.0));
+    REQUIRE(recorder.count == beforeReentry + 6);
+    const uint64 destroyedId = recorder.entries[beforeReentry + 4].instanceId;
+    REQUIRE(world.DestroyComponent(handle));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(recorder.count == beforeReentry + 7 && last().phase == rocks::ClipEventPhase::Ended &&
+          last().instanceId == destroyedId);
 }
 
 TEST(SkeletalMesh_Actor) {
