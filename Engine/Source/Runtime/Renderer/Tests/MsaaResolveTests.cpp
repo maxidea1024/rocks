@@ -163,4 +163,46 @@ TEST(MsaaResolve_DepthVelocityTakesTheNearestLowestSample) {
     CHECK(result.sample == 0 && result.depth == 0.0f);
 }
 
+// masked coverage 표(31.10절 RS8c1, UE GetDerivativeCoverageFromMask): 경계 값은 아래 칸, 바로 위는
+// 그 칸이다.
+TEST(MsaaResolve_MaskedCoverageTable) {
+    CHECK(render::MaskedCoverageFromMask(0.0f) == 0);
+    CHECK(render::MaskedCoverageFromMask(-1.0f) == 0);
+    uint32 below = 0;
+    for (uint32 step = 0; step < render::MaskedCoverageStepCount; ++step) {
+        const float edge = render::MaskedCoverageThresholds[step];
+        CHECK(render::MaskedCoverageFromMask(edge) == below);
+        CHECK(render::MaskedCoverageFromMask(edge + 1.0e-4f) == render::MaskedCoverageBits[step]);
+        below = render::MaskedCoverageBits[step];
+    }
+
+    CHECK(render::MaskedCoverageFromMask(1.0f) == 0xFF);
+    CHECK(render::MaskedCoverageFromMask(2.0f) == 0xFF);
+}
+
+// 표본 수마다 보이는 bit: 2x {0, 1, 3}, 4x {0, 0x8, 0x9, 0xD, 0xF}, 1x는 clip.
+TEST(MsaaResolve_MaskedCoverageVisibleSamples) {
+    const struct {
+        float adjusted;
+        uint32 two;
+        uint32 four;
+    } rows[] = {{0.005f, 0, 0},  {0.05f, 0, 0x8}, {0.2f, 0, 0x8}, {0.3f, 1, 0x9}, {0.4f, 1, 0x9},
+                {0.55f, 1, 0xD}, {0.7f, 1, 0xD},  {0.8f, 3, 0xF}, {0.9f, 3, 0xF}, {1.0f, 3, 0xF}};
+    for (const auto& row : rows) {
+        CHECK(render::MaskedCoverage(row.adjusted, 0.0f, 2) == row.two);
+        CHECK(render::MaskedCoverage(row.adjusted, 0.0f, 4) == row.four);
+    }
+
+    // clip으로 고친다: clip 0.5에서 mask 0.75는 고친 값 0.5(경계 — 0x39 칸), 0.76은 0x3D 칸이다.
+    CHECK(render::MaskedCoverage(0.75f, 0.5f, 4) == (0x39u & 0xFu));
+    CHECK(render::MaskedCoverage(0.76f, 0.5f, 4) == (0x3Du & 0xFu));
+    // 1표본은 보통 clip이다(같으면 남는다 — HLSL clip은 음수만 버린다).
+    CHECK(render::MaskedCoverage(0.3332f, 0.3333f, 1) == 0);
+    CHECK(render::MaskedCoverage(0.3333f, 0.3333f, 1) == 1);
+    CHECK(render::MaskedCoverage(0.9f, 0.3333f, 1) == 1);
+    // 렌더러 표본 수가 아니면 0이다.
+    CHECK(render::MaskedCoverage(0.9f, 0.0f, 3) == 0);
+    CHECK(render::MaskedCoverage(0.9f, 0.0f, 8) == 0);
+}
+
 } // namespace msaa_resolve_tests_file

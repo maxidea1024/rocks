@@ -300,6 +300,16 @@ TEST(ShaderBindingRules_LimitsUseTheJobFormat) {
     CHECK(Expect(formats.d3d12, targets, nullptr));
     CHECK(Expect(formats.gles, targets, "render target count 5"));
 
+    // PS 출력 SV_Coverage(masked coverage — Renderer 31.10절 RS8c1)는 모든 형식에서 받는다.
+    Case coverage(ShaderStagePixel);
+    coverage.Out("SV_Target", 0);
+    coverage.Out("SV_Depth");
+    coverage.Out("SV_Coverage");
+    CHECK(Expect(formats.d3d12, coverage, nullptr));
+    CHECK(Expect(formats.d3d11, coverage, nullptr));
+    CHECK(Expect(formats.vulkan, coverage, nullptr));
+    CHECK(Expect(formats.gles, coverage, nullptr));
+
     // PS UAV는 uavStages(CS) 밖이다. CS는 통과한다.
     Case pixelUav(ShaderStagePixel);
     pixelUav.Out("SV_Target");

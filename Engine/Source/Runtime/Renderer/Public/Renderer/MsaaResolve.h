@@ -120,4 +120,45 @@ struct MsaaDepthVelocity {
 ROCKS_RENDERER_API MsaaDepthVelocity
 ResolveMsaaDepthVelocity(Span<const float> depths, Span<const MsaaVelocity> velocities) noexcept;
 
+// masked coverage 표다(31.10절 RS8c1, UE GetDerivativeCoverageFromMask — 8 bit, 표본 수 8까지).
+// 고친 mask가 칸의 경계보다 크면 그 칸의 bit이고, 가장 큰 경계를 넘은 칸이 이긴다. 셰이더
+// /Engine/Private/BasePass/MeshPassCommon.rsh의 같은 이름 배열과 같은 값이다.
+inline constexpr uint32 MaskedCoverageStepCount = 8;
+inline constexpr float MaskedCoverageThresholds[MaskedCoverageStepCount] = {
+    0.010f, 0.125f, 0.250f, 0.375f, 0.500f, 0.625f, 0.750f, 0.875f};
+inline constexpr uint32 MaskedCoverageBits[MaskedCoverageStepCount] = {0x08, 0x18, 0x19, 0x39,
+                                                                       0x3D, 0x7D, 0x7F, 0xFF};
+// 1표본 view에서 셰이더가 내는 coverage다(UE DiscardMaterialWithPixelCoverage의 0xF).
+inline constexpr uint32 MaskedFullCoverage = 0xF;
+
+// 고친 mask((mask − clip) ÷ (1 − clip))의 8 bit coverage다. 0.010 이하면 0이다.
+constexpr uint32 MaskedCoverageFromMask(float adjustedMask) noexcept {
+    uint32 coverage = 0;
+    for (uint32 step = 0; step < MaskedCoverageStepCount; ++step) {
+        if (adjustedMask > MaskedCoverageThresholds[step]) {
+            coverage = MaskedCoverageBits[step];
+        }
+    }
+
+    return coverage;
+}
+
+// alpha-to-coverage masked 머티리얼 픽셀 하나에서 실제로 덮이는 표본 bit다(셰이더
+// MeshPassMaskedCoverage 결과에 장치가 표본 수 bit (1 << N) − 1을 곱한 것). sampleCount가 2
+// 이상이면 표를 쓰고, 1이면 보통 clip(mask − clip < 0이면 버림)이라 0 또는 1이다. clip은 1보다
+// 작아야 한다 (머티리얼 clip 범위). sampleCount가 1·2·4가 아니면 0이다. 예: MaskedCoverage(0.5f,
+// 0.0f, 4) == 0x9(0x19 & 0xF), MaskedCoverage(0.2f, 0.3333f, 1) == 0.
+constexpr uint32 MaskedCoverage(float mask, float clip, uint32 sampleCount) noexcept {
+    if (!IsRendererMsaaSampleCount(sampleCount)) {
+        return 0;
+    }
+
+    if (sampleCount == 1) {
+        return mask - clip < 0.0f ? 0u : 1u;
+    }
+
+    const uint32 sampleBits = (1u << sampleCount) - 1u;
+    return MaskedCoverageFromMask((mask - clip) / (1.0f - clip)) & sampleBits;
+}
+
 } // namespace rocks::render

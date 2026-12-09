@@ -2467,6 +2467,40 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     bool prepass = desc_.depthPrepass || !materials;
     // view MSAA 표본 수다(view마다 정한다 — 31.9절 RS8b2, 그림자 pass는 늘 1).
     uint32 viewSamples = 1;
+    // 지금 묶인 View 블록의 msaaSampleCount다(31.10절 RS8c1 — coverage를 내는 머티리얼 pass의 대상
+    // 표본 수와 같아야 한다, 14장 계약).
+    uint32 viewConstantSamples = 1;
+    // view의 렌더 경로를 쿠킹했는가와 Deferred 조명 블렌드가 되는가다(25.4절 RS2b — 둘 다 참이고
+    // 머티리얼 집합이 있으면 머티리얼 pass를 그린다).
+    struct ViewMaterialSupport {
+        bool pathCooked = false;
+        bool deferredSupported = true;
+    };
+
+    const auto viewMaterialSupport = [&](const RenderViewResult& view) noexcept {
+        ViewMaterialSupport support;
+        const bool deferred = view.view.renderPath == RenderPath::Deferred;
+        const uint32 pathBit =
+            deferred ? shader::ShaderRenderPathDeferred : shader::ShaderRenderPathForwardPlus;
+        support.pathCooked = materials &&
+                             (project_->Library().Facts().renderPaths & pathBit) != 0 &&
+                             (!deferred || deferredLightingOpen_);
+        support.deferredSupported =
+            !deferred ||
+            graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RendererSceneColorFormat),
+                                         graphics::PixelFormatCaps::Blendable);
+        return support;
+    };
+
+    // view MSAA 표본 수다(31.9절 RS8b2 — Forward+ 주 view만 렌더러 수). View 상수 msaaSampleCount도
+    // 이 값이다(31.10절 RS8c1).
+    const auto viewSampleCount = [&](const RenderViewResult& view) noexcept {
+        const ViewMaterialSupport support = viewMaterialSupport(view);
+        return RendererViewMsaaSampleCount(
+            msaaSamples_, view.view.renderPath == RenderPath::Deferred,
+            view.skyLightCapture || view.reflectionCapture,
+            materials && support.pathCooked && support.deferredSupported);
+    };
     // 앞 프레임에 놓기로 한 머티리얼 자원을 놓고(그 그래프는 실행됐다), 표에서 빠진 머티리얼을 놓을
     // 목록으로 옮긴다.
     FlushRetiringMaterials(device, false);
@@ -2732,6 +2766,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ErrorCode failedError = !pipeline      ? pipeline.Error()
                                     : !indexBuffer ? indexBuffer.Error()
                                                    : ErrorCode::OutOfMemory;
+            // View 상수 표본 수가 대상 표본 수와 다르면 masked coverage가 틀린다(31.10절 RS8c1 —
+            // 14장 계약 위반, 그림자 depth는 clip만 쓰고 view 0 View 블록을 함께 쓴다).
+            if (recorded && pass != MeshPass::ShadowMaterial &&
+                viewConstantSamples != request.state.sampleCount) {
+                recorded = false;
+                failedStep = "View msaaSampleCount differs from the target sample count";
+                failedError = ErrorCode::InvalidArgument;
+            }
+
             DrawBatch& draw = draws.Value()[drawCount];
             for (uint32 index = 0; recorded && index < layout.streamCount; ++index) {
                 auto buffer = ImportOnce(graph, imported, streamHandles[index], "MeshVertices");
@@ -2836,6 +2879,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 그림자 pass가 view 0 View 블록을 이미 채웠는가(PerFrame 블록을 한 프레임에 두 번 Commit하지
     // 않는다)다.
     bool viewZeroCommitted = false;
+    // 그때 채운 view 0 View 블록의 msaaSampleCount다.
+    uint32 viewZeroSamples = 1;
     const ShadowFrame& shadowFrame = renderer_->Shadows();
     bool anyShadow = false;
     for (const ShadowViewSetup& setup : shadowFrame.views) {
@@ -2870,7 +2915,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         viewZeroCommitted = true;
-        if (auto set = shadowViewBlock.Value()->SetStruct(views[0].constants); !set) {
+        // view 0 pass도 이 블록을 쓰므로 표본 수는 view 0 값이다(그림자 depth는 읽지 않는다).
+        ViewConstants viewZero = views[0].constants;
+        viewZero.msaaSampleCount = viewSampleCount(views[0]);
+        viewZeroSamples = viewZero.msaaSampleCount;
+        viewConstantSamples = viewZeroSamples;
+        if (auto set = shadowViewBlock.Value()->SetStruct(viewZero); !set) {
             return set;
         }
 
@@ -3109,8 +3159,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(viewBlock.Error());
         }
 
-        if (!(viewIndex == 0 && viewZeroCommitted)) {
-            if (auto set = viewBlock.Value()->SetStruct(view.constants); !set) {
+        if (viewIndex == 0 && viewZeroCommitted) {
+            viewConstantSamples = viewZeroSamples;
+        } else {
+            ViewConstants constants = view.constants;
+            constants.msaaSampleCount = viewSampleCount(view);
+            viewConstantSamples = constants.msaaSampleCount;
+            if (auto set = viewBlock.Value()->SetStruct(constants); !set) {
                 return set;
             }
 
@@ -3131,11 +3186,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 없이(sceneColor 없음) 렌더러마다 경로별 Error 한 번이다(조용히 다른 경로로 바꾸지
         // 않는다).
         const bool deferred = view.view.renderPath == RenderPath::Deferred;
-        const uint32 pathBit =
-            deferred ? shader::ShaderRenderPathDeferred : shader::ShaderRenderPathForwardPlus;
-        const bool pathCooked = materials &&
-                                (project_->Library().Facts().renderPaths & pathBit) != 0 &&
-                                (!deferred || deferredLightingOpen_);
+        const ViewMaterialSupport support = viewMaterialSupport(view);
+        const bool pathCooked = support.pathCooked;
         if (materials && !pathCooked && !renderPathMissingReported_[deferred ? 1 : 0]) {
             Log::Error(LogRenderer,
                        "A view uses the {Path} render path, but the cooked shaders do not include "
@@ -3147,10 +3199,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // Deferred 조명은 SceneColor 가산 블렌드가 필요하다(25.4절 — 형식 능력 Blendable, GLES는 ES
         // 3.2 core가 RGBA16F 블렌드를 준다). 없으면 그 장치에서 Deferred view는 머티리얼 pass 없이
         // 렌더러마다 Error 한 번이다(Unsupported — 장면 전체를 실패시키지 않는다).
-        const bool deferredSupported =
-            !deferred ||
-            graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RendererSceneColorFormat),
-                                         graphics::PixelFormatCaps::Blendable);
+        const bool deferredSupported = support.deferredSupported;
         if (pathCooked && !deferredSupported && !deferredBlendMissingReported_) {
             Log::Error(LogRenderer,
                        "A view uses the Deferred render path, but this device cannot blend the "
@@ -3196,8 +3245,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const bool dbufferForcesPrepass = drawMaterials && !deferred && desc_.dbufferDecals;
 
         // view MSAA 표본 수(31.9절 RS8b2): Forward+ 주 view만 렌더러 수, MSAA view는 늘 prepass다.
-        viewSamples = RendererViewMsaaSampleCount(
-            msaaSamples_, deferred, view.skyLightCapture || view.reflectionCapture, drawMaterials);
+        viewSamples = viewSampleCount(view);
         if (deferred && drawMaterials && msaaSamples_ > 1 && !msaaDeferredReported_) {
             Log::Info(LogRenderer, "Renderer MSAA applies to Forward+ views only; Deferred views "
                                    "are drawn with 1 sample");

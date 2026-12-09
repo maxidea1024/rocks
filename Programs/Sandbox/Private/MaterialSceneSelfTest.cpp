@@ -2,6 +2,7 @@
 
 #include "ForwardLightingReference.h"
 #include "MaterialSceneAmbientOcclusion.h"
+#include "MaterialSceneCoverage.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneMsaa.h"
 
@@ -111,6 +112,8 @@ enum class TestMaterial : uint8 {
     DecalEmissive,
     // AO decal(RS7d4 30.5절 — 끝의 AO decal 프레임만 장면 E 벽에 쓴다).
     DecalOcclusion,
+    // masked coverage(RS8c1 31.10절 — Unlit, alpha to coverage, mask = U, 장면 F만 쓴다).
+    MaskedCoverage,
     Count
 };
 
@@ -134,7 +137,8 @@ constexpr const char* MaterialPaths[TestMaterialCount] = {"/Game/Materials/M_Unl
                                                           "/Game/Materials/M_DecalBaseColor",
                                                           "/Game/Materials/M_DecalNormalRoughness",
                                                           "/Game/Materials/M_DecalEmissive",
-                                                          "/Game/Materials/M_DecalOcclusion"};
+                                                          "/Game/Materials/M_DecalOcclusion",
+                                                          "/Game/Materials/M_MaskedCoverage"};
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[TestMaterialCount][3] = {
@@ -142,7 +146,8 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
     {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.0f, 0.5f, 0.25f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -514,6 +519,19 @@ struct PixelReference {
     double cameraDistance = 0.0;
 };
 
+// 픽셀 (x, y) 중심을 지나는 광선이다(카메라 상대 translated world — near 평면의 점과 그 너머 방향).
+void PixelCenterRay(const render::RenderView& view, int32 x, int32 y, Vec3d& origin,
+                    Vec3d& direction) noexcept {
+    const double ndcX = (x + 0.5) / view.renderSize.x * 2.0 - 1.0;
+    const double ndcY = 1.0 - (y + 0.5) / view.renderSize.y * 2.0;
+    const Vec4d nearClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+    const Vec4d midClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
+    const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w, nearClip.z / nearClip.w);
+    const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w, midClip.z / midClip.w);
+    origin = view.viewToTranslatedWorld.TransformPoint(nearView);
+    direction = view.viewToTranslatedWorld.TransformVector(midView - nearView);
+}
+
 // unlitTexture는 M_UnlitTexture가 묶은 텍스처의 사분면 색이다(교체 전 체커, 교체 뒤 CheckerAlt).
 void ReferenceScene(const render::RenderView& view, Span<const SceneInstance> instances,
                     const float (&unlitTexture)[4][3], Array<PixelReference>& out) noexcept {
@@ -524,16 +542,9 @@ void ReferenceScene(const render::RenderView& view, Span<const SceneInstance> in
         for (int32 x = 0; x < width; ++x) {
             PixelReference& pixel = out[static_cast<usize>(y) * width + x];
             pixel = PixelReference{};
-            const double ndcX = (x + 0.5) / view.renderSize.x * 2.0 - 1.0;
-            const double ndcY = 1.0 - (y + 0.5) / view.renderSize.y * 2.0;
-            const Vec4d nearClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
-            const Vec4d midClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
-            const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w,
-                                 nearClip.z / nearClip.w);
-            const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w,
-                                midClip.z / midClip.w);
-            const Vec3d origin = view.viewToTranslatedWorld.TransformPoint(nearView);
-            const Vec3d direction = view.viewToTranslatedWorld.TransformVector(midView - nearView);
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
             Hit best;
             for (usize index = 0; index < instances.Size(); ++index) {
                 const SceneInstance& instance = instances[index];
@@ -927,8 +938,9 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)} {
-        static_assert(TestMaterialCount == 20, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 21, "LoadedContent initializes one array per material");
     }
 
     const Material* materials[TestMaterialCount] = {};
@@ -3019,6 +3031,205 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
         timedNanoseconds[0] / MsaaSceneTimedFrames / MsaaSceneNanosecondsPerMillisecond;
     out.skyFogFrameMs =
         timedNanoseconds[1] / MsaaSceneTimedFrames / MsaaSceneNanosecondsPerMillisecond;
+    close();
+}
+
+// 장면 F(31.10절 RS8c1)다: M_MaskedCoverage plane 하나가 view 전체를 덮는다. Rotator(90, 0, 0)이면
+// local X(U)가 world +Z라 U는 화면 행을 따라 바뀌고 한 행 안에서 일정하다. 카메라 앞 300 cm, 배율
+// 8(한 변 800 cm), z −60 cm에 두어 view 안 U가 약 0.20…0.95다(clip 0.3333과 4x 마지막 경계 U ≈
+// 0.9167이 view 안, plane 가장자리는 view 밖).
+const SceneInstance CoveragePlane{
+    Shape::Plane, TestMaterial::MaskedCoverage,
+    Place(Vec3d(8.0, 8.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(300.0, 0.0, -60.0))};
+// 장면 F는 둘째 프레임을 읽는다(첫 프레임이 장면을 더한다).
+constexpr uint64 CoverageSceneExportFrame = FirstFrame + 1;
+
+// 픽셀 중심 광선이 장면 F plane에 맞은 곳의 U다(맞지 않으면 CoverageSceneMissU).
+void ReferenceCoverageU(const render::RenderView& view, Array<double>& out) noexcept {
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    const Mat4d inverse = (CoveragePlane.localToWorld * toCameraRelative).TryInverse().Value();
+    const int32 width = view.bufferSize.x;
+    for (int32 y = 0; y < view.bufferSize.y; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
+            double t = 1e300;
+            double u = 0.0;
+            double v = 0.0;
+            const bool hit =
+                IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
+                              inverse.TransformVector(direction), false, frontSign, t, u, v);
+            out[static_cast<usize>(y) * width + x] = hit ? u : CoverageSceneMissU;
+        }
+    }
+}
+
+// 장면 F를 렌더러 표본 수 samples로 그려 마지막 프레임을 읽는다(31.10절 RS8c1). view는 Forward+(AA
+// 없음)와 같은 카메라 Deferred 둘이고 prepass를 켠다. 광원·그림자가 없다(Unlit).
+void RunCoverageScene(graphics::Device& device, Allocator& allocator,
+                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                      render::ShaderSet& projectShaders,
+                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                      const MaterialMesh& plane, uint32 samples,
+                      Array<render::RenderHandle>& removals, CoverageSceneReadback& out) noexcept {
+    out.requestedSamples = samples;
+    out.size = IntVec2(SceneSize, SceneSize);
+    render::MsaaResolveShaders unpack;
+    const bool unpackOpen = samples == 1 || render::OpenMsaaResolve(engineShaders, unpack).IsOk();
+    Check(unpackOpen, "the MSAA unpack shaders open for the coverage scene run");
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    if (!unpackOpen || !out.u.TryResize(pixels)) {
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.depthPrepass = true;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the coverage scene renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(plane, true)};
+    const render::RenderMaterialId section = MaterialIdOf(CoveragePlane.material);
+    render::RenderInstanceAdd instanceAdd;
+    instanceAdd.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instanceAdd.desc.mesh = meshAdd.id;
+    instanceAdd.desc.localToWorld = CoveragePlane.localToWorld;
+    instanceAdd.desc.actorWorldPosition = CoveragePlane.localToWorld.GetTranslation();
+    // plane이 그림자를 드리우고 directional이 그림자를 만든다(Unlit이라 색은 바뀌지 않는다): 그림자
+    // pass가 view 0 View 블록을 먼저 채우는 경로(RendererGpu viewZeroCommitted)를 MSAA view 0이
+    // 읽게 한다.
+    instanceAdd.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    instanceAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&section, 1);
+    const render::RenderLightAdd shadowLight{render::RenderLightId{SlotHandle{0, 1}},
+                                             SceneELight(0)};
+    render::ViewDesc views[CoverageSceneViewCount];
+    render::ViewDesc& forward = views[CoverageSceneForwardView];
+    forward.id = render::ViewId{SlotHandle{CoverageSceneForwardView, 1}};
+    forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    forward.renderSize = out.size;
+    forward.bufferSize = out.size;
+    forward.post.antiAliasing = render::AntiAliasingMethod::None;
+    forward.post.ambientOcclusionIntensity = 0.0f;
+    views[CoverageSceneDeferredView] = forward;
+    views[CoverageSceneDeferredView].id = render::ViewId{SlotHandle{CoverageSceneDeferredView, 1}};
+    views[CoverageSceneDeferredView].renderPath = render::RenderPath::Deferred;
+    const render::RenderSceneId sceneId{4, 4, 0};
+    for (uint64 frame = FirstFrame; frame <= CoverageSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = sceneId;
+        packet.views = Span<const render::ViewDesc>(views, CoverageSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds = materialAdds;
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instanceAdd, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&shadowLight, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[CoverageSceneExportCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, sceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, sceneId, outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == CoverageSceneViewCount;
+            Check(ok, "the coverage scene applies, uploads and adds the scene passes of two views");
+            if (!ok) {
+                printf("    coverage scene %ux frame %llu: graph '%.*s'\n", samples,
+                       static_cast<unsigned long long>(frame),
+                       static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
+            }
+
+            if (ok && frame == CoverageSceneExportFrame) {
+                out.forwardSamples = outputs[CoverageSceneForwardView].sampleCount;
+                out.deferredSamples = outputs[CoverageSceneDeferredView].sampleCount;
+                out.floatDepth = gpu.SceneDepthFormat() == graphics::PixelFormat::D32FloatS8Uint;
+                out.deviceFloatDepth = graphics::HasPixelFormatCaps(
+                    device.GetPixelFormatCaps(graphics::PixelFormat::D32FloatS8Uint),
+                    graphics::PixelFormatCaps::DepthStencil | graphics::PixelFormatCaps::Sampled);
+                out.deviceSamples =
+                    render::SelectMsaaSampleCount(device, gpu.SceneDepthFormat(), samples);
+                for (const render::ShadowViewSetup& setup : renderer.Shadows().views) {
+                    out.shadowPlaced = out.shadowPlaced || setup.placed;
+                }
+
+                ReferenceCoverageU(renderer.Views()[CoverageSceneForwardView].view, out.u);
+                ok = ExportCoverageSceneFrame(
+                    graph, cache, engineShaders, unpack, outputs[CoverageSceneForwardView],
+                    outputs[CoverageSceneDeferredView], out.size, exported);
+                Check(ok, "the coverage scene outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the coverage scene graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the coverage scene frame");
+        if (ok && frame == CoverageSceneExportFrame) {
+            ReadCoverageSceneFrame(device, handles, exported, out);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
     close();
 }
 
@@ -5589,6 +5800,21 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                 }
 
                 CheckMsaaScene(name, msaaSingle, msaaRun, &Check);
+            }
+
+            // 장면 F(masked coverage)를 렌더러 표본 수 1·2·4로 그려 대조한다(31.10절 RS8c1).
+            if (meshes) {
+                CoverageSceneReadback coverageRuns[CoverageSceneRunCount] = {
+                    CoverageSceneReadback(allocator), CoverageSceneReadback(allocator),
+                    CoverageSceneReadback(allocator)};
+                for (uint32 index = 0; index < CoverageSceneRunCount; ++index) {
+                    RunCoverageScene(
+                        device, allocator, handles, *resources.Shaders(),
+                        *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
+                        plane, CoverageSceneSampleCounts[index], removals, coverageRuns[index]);
+                }
+
+                CheckCoverageScene(name, coverageRuns, &Check);
             }
 
             const render::RenderHandle meshHandles[] = {cube.vertices,  cube.basis,  cube.indices,

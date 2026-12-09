@@ -223,7 +223,8 @@ private:
 
             uint32 used = 0;
             for (const ShaderReflectedSignature& element : reflection_.outputs) {
-                if (IsSemantic(element, "SV_Depth")) {
+                // 깊이와 표본 coverage(7.2절 7항 개정 78 — masked coverage)는 render target 밖이다.
+                if (IsSemantic(element, "SV_Depth") || IsSemantic(element, "SV_Coverage")) {
                     continue;
                 }
 

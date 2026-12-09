@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
 #include <Graphics/Device.h>
@@ -63,6 +64,15 @@ struct MsaaSceneReadback {
 
 // MSAA 실행의 렌더러 표본 수다(31.9절 RS8b3).
 inline constexpr rocks::uint32 MsaaSceneSampleCount = 4;
+
+// readback byte 배열에서 값 하나를 읽는다(little-endian): half 원소 index의 bit·float 값, float
+// 원소 index, RGBA16Float texel의 색이다(장면 F coverage 대조도 쓴다).
+rocks::uint16 MsaaSceneHalfBits(const rocks::Array<rocks::uint8>& bytes,
+                                rocks::usize index) noexcept;
+float MsaaSceneHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept;
+float MsaaSceneFloat(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept;
+rocks::LinearColor MsaaSceneColor(const rocks::Array<rocks::uint8>& bytes,
+                                  rocks::usize texel) noexcept;
 
 // export 자리 수: 1표본 색·깊이·velocity, unpack 색·깊이·velocity, TAA history 사본이다.
 inline constexpr rocks::uint32 MsaaSceneExportCount = 7;

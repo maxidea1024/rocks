@@ -42,28 +42,6 @@ constexpr rocks::uint32 MsaaSceneMaxPrintedMismatches = 4;
 
 rocks::TraceScopeName MsaaSceneHistoryCopyName("SelfTest.MsaaSceneHistoryCopy");
 
-rocks::uint16 MsaaSceneHalfBits(const rocks::Array<rocks::uint8>& bytes,
-                                rocks::usize index) noexcept {
-    return static_cast<rocks::uint16>(bytes[index * 2] | (bytes[index * 2 + 1] << 8));
-}
-
-float MsaaSceneHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
-    return rocks::Float16::FromBits(MsaaSceneHalfBits(bytes, index)).ToFloat();
-}
-
-float MsaaSceneFloat(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
-    float value = 0.0f;
-    rocks::platform::MemoryCopy(&value, bytes.Data() + index * sizeof(float), sizeof(value));
-    return value;
-}
-
-rocks::LinearColor MsaaSceneColor(const rocks::Array<rocks::uint8>& bytes,
-                                  rocks::usize texel) noexcept {
-    return rocks::LinearColor(MsaaSceneHalf(bytes, texel * 4), MsaaSceneHalf(bytes, texel * 4 + 1),
-                              MsaaSceneHalf(bytes, texel * 4 + 2),
-                              MsaaSceneHalf(bytes, texel * 4 + 3));
-}
-
 // 픽셀 하나의 표본 깊이 분류다.
 enum class MsaaScenePixelKind : rocks::uint8 {
     Interior,
@@ -112,6 +90,28 @@ bool MsaaSceneWithinPath(const rocks::LinearColor& reference, const rocks::Linea
 }
 
 } // namespace
+
+rocks::uint16 MsaaSceneHalfBits(const rocks::Array<rocks::uint8>& bytes,
+                                rocks::usize index) noexcept {
+    return static_cast<rocks::uint16>(bytes[index * 2] | (bytes[index * 2 + 1] << 8));
+}
+
+float MsaaSceneHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
+    return rocks::Float16::FromBits(MsaaSceneHalfBits(bytes, index)).ToFloat();
+}
+
+float MsaaSceneFloat(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
+    float value = 0.0f;
+    rocks::platform::MemoryCopy(&value, bytes.Data() + index * sizeof(float), sizeof(value));
+    return value;
+}
+
+rocks::LinearColor MsaaSceneColor(const rocks::Array<rocks::uint8>& bytes,
+                                  rocks::usize texel) noexcept {
+    return rocks::LinearColor(MsaaSceneHalf(bytes, texel * 4), MsaaSceneHalf(bytes, texel * 4 + 1),
+                              MsaaSceneHalf(bytes, texel * 4 + 2),
+                              MsaaSceneHalf(bytes, texel * 4 + 3));
+}
 
 bool ExportMsaaSceneFrame(rocks::render::RenderGraph& graph, rocks::render::PipelineCache& cache,
                           rocks::render::ShaderSet& engineShaders,

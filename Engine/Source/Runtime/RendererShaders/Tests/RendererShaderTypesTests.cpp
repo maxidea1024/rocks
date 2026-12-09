@@ -616,13 +616,17 @@ struct MaterialVariant {
     bool pdo;
     uint32 texCoords;
     uint32 interpolants;
+    // masked coverage(SV_Coverage 출력 — Renderer 31.10절 RS8c1)다.
+    bool alphaToCoverage = false;
 };
 
 constexpr MaterialVariant Variants[] = {
     {"OpaqueUnlit", false, false, false, false, 0, 0},
     {"MaskedTwoSidedUvInterpolants", true, true, false, false, 8, 4},
     {"WpoPdoOddUv", false, false, true, true, 3, 1},
-    {"MaskedWpoPdo", true, true, true, true, 1, 0}};
+    {"MaskedWpoPdo", true, true, true, true, 1, 0},
+    // coverage와 PDO SV_Depth를 함께 낸다.
+    {"MaskedCoveragePdo", true, false, false, true, 1, 0, true}};
 
 // 함수형 값의 시험 인자다(표의 모든 인자 있는 함수 — 없으면 시험 실패).
 struct ArgumentRule {
@@ -710,6 +714,7 @@ bool BuildMaterialSource(const MaterialVariant& variant, String& out) noexcept {
          << "#define MATERIAL_USES_PREVIOUS_WPO " << (variant.wpo ? 1 : 0) << "\n"
          << "#define MATERIAL_USES_PIXEL_DEPTH_OFFSET " << (variant.pdo ? 1 : 0) << "\n"
          << "#define MATERIAL_USES_OPACITY_MASK " << (variant.masked ? 1 : 0) << "\n"
+         << "#define MATERIAL_USE_ALPHA_TO_COVERAGE " << (variant.alphaToCoverage ? 1 : 0) << "\n"
          << "#define MATERIAL_SHADING_MODELS 1u\n#define MATERIAL_SINGLE_SHADING_MODEL 0\n"
          << "#define MATERIAL_NUM_TEXCOORDS " << variant.texCoords << "\n"
          << "#define MATERIAL_NUM_INTERPOLANT_VECTORS " << variant.interpolants << "\n"

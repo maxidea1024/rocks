@@ -109,6 +109,10 @@ struct alignas(16) ViewConstants {
     uint32 stateFrameIndex = 0;
     uint32 frameIndexMod8 = 0;
     uint32 postVolumeUserFlags = 0;
+    // 이 View로 그리는 mesh pass 대상의 표본 수다(UE NumSceneColorMSAASamples — Renderer 31.10절
+    // RS8c1, masked coverage). 대상 attachment 표본 수와 같아야 한다(14장 계약 — 다른 표본 수의
+    // 대상에 그리는 pass는 1로 채운 View를 쓴다).
+    uint32 msaaSampleCount = 1;
     // Forward+ 광원(Renderer 24.5절 RS1d): directional 수, local 수(0이면 grid를 읽지 않는다),
     // light grid pixel size, 예약 0이다(UE ForwardLightStruct NumDirectionalLights·NumLocalLights·
     // LightGridPixelSizeShift — 셀 좌표는 나눗셈).
