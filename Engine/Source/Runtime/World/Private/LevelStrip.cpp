@@ -272,19 +272,27 @@ Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry& registry,
         result.removedComponents += removed.Value();
     }
 
-    // 펼친 노드 참조 행을 뒤에서부터 뺀다(순서 유지 — 행 배열은 GC 간선이 아니다).
+    // 펼친 노드 참조 행을 한 번에 당겨 채워 뺀다(순서 유지·선형 — 행 배열은 GC 간선이 아니다).
     Array<LevelExpandedReference>& references =
         detail::LevelStripAccess::References(*owner.Value());
-    for (usize index = dropReferences.Size(); index > 0; --index) {
-        if (dropReferences[index - 1] == 0) {
+    usize kept = 0;
+    for (usize index = 0; index < references.Size(); ++index) {
+        if (dropReferences[index] != 0) {
+            ++result.removedReferences;
             continue;
         }
 
-        if (auto erased = references.TryRemoveAt(index - 1); !erased) {
-            return Result<LevelStripResult>::Failure(erased.Error());
+        if (kept != index) {
+            references[kept] = Move(references[index]);
         }
 
-        ++result.removedReferences;
+        ++kept;
+    }
+
+    if (kept != references.Size()) {
+        if (auto erased = references.TryRemoveAt(kept, references.Size() - kept); !erased) {
+            return Result<LevelStripResult>::Failure(erased.Error());
+        }
     }
 
     return Result<LevelStripResult>::Success(result);

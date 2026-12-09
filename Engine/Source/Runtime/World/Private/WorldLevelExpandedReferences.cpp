@@ -133,9 +133,13 @@ Result<LevelExpandedReferenceResult> World::ApplyLevelExpandedReferences(ObjectH
         }
 
         const Span<const PathStep> path(steps, validPath ? stepCount : 0);
-        level_expanded_references::FormatRowPath(objects_, Access(), referrer, path, pathText);
-        level_expanded_references::FormatSubPath(row.target.subPath.View(), subPathText);
+        // 표시 텍스트는 고아·실패 갈래에서만 만든다(되살린 행은 로그가 없다).
+        auto describe = [&]() noexcept {
+            level_expanded_references::FormatRowPath(objects_, Access(), referrer, path, pathText);
+            level_expanded_references::FormatSubPath(row.target.subPath.View(), subPathText);
+        };
         if (referrer.IsNull() || !validPath) {
+            describe();
             Log::Error(LogWorld,
                        "Level slot {Level} reference row to expanded prefab node {Entity}{SubPath} "
                        "has {Problem}; dropping it (PrefabPlacementReferenceOrphaned)",
@@ -146,13 +150,13 @@ Result<LevelExpandedReferenceResult> World::ApplyLevelExpandedReferences(ObjectH
             continue;
         }
 
-        auto ref = row.target.ToRef(allocator_);
-        if (!ref) {
-            return giveBack(ref.Error());
-        }
-
-        const ObjectHandle target = Resolve(ref.Value(), level);
+        // 행은 정의상 같은 Level이다 — World 전체 색인으로 넘어가지 않는다(같은 레벨을 레벨
+        // 인스턴스와 보통 Level로 함께 올렸을 때 다른 Level의 Actor에 묶이지 않는다).
+        const ObjectHandle actor = FindLevelEntity(row.target.entity, level);
+        const ObjectHandle target =
+            actor.IsNull() ? ObjectHandle{} : DescendEntityPath(actor, row.target.subPath.View());
         if (target.IsNull()) {
+            describe();
             if (cooked) {
                 Log::Error(LogWorld,
                            "Level slot {Level} reference from {Referrer} at {Path} to expanded "
@@ -180,6 +184,7 @@ Result<LevelExpandedReferenceResult> World::ApplyLevelExpandedReferences(ObjectH
                 return giveBack(restored.Error());
             }
 
+            describe();
             Log::Error(LogWorld,
                        "Level slot {Level} reference from {Referrer} at {Path} to expanded prefab "
                        "node {Entity}{SubPath} could not be restored ({Error}); leaving it "

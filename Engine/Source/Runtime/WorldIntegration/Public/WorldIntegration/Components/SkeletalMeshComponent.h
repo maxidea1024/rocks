@@ -384,7 +384,8 @@ public:
 
     // 클립 로드 통지가 사본을 넣는다(시험도 부른다). 넣은 뒤 binding을 다시 만든다.
     // 오류: 단일 노드가 아니거나, requested가 지금 클립 참조(경로 없음)와 다르거나 shared가
-    // null이면 InvalidArgument(상태 그대로).
+    // null이면 InvalidArgument(상태 그대로). 옛 사본의 Ended 처리기가 클립을 바꿨으면 Warning 뒤
+    // 넣지 않고 성공이다(정상 경합).
     Result<void> ApplyLoadedClip(AssetId requested,
                                  SharedPtr<const AnimationClipShared> shared) noexcept;
 

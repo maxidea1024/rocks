@@ -51,7 +51,7 @@ public:
     }
 
     // LOD 개수다(LodCountFromDrivers면 Drive 대상 최대). 등록 중이면 다시 찾는다. 오류: −1 미만
-    // InvalidArgument(그대로).
+    // InvalidArgument(그대로), 다시 찾기 할당 실패.
     Result<void> SetNumLods(int32 count) noexcept;
 
     int32 ForcedLod() const noexcept {
@@ -73,8 +73,8 @@ public:
         return componentsToSync_.View();
     }
 
-    // 대상 목록을 바꾼다(깊은 복사 — 뒤가 우선순위 높음). 등록 중이면 바로 다시 찾는다. 오류: 할당
-    // 실패(그대로).
+    // 대상 목록을 바꾼다(깊은 복사 — 뒤가 우선순위 높음). 등록 중이면 바로 다시 찾는다. 오류: 복사
+    // 할당 실패(그대로), 다시 찾기 할당 실패(값은 바뀐 채 맞추지 않는다).
     Result<void> SetComponentsToSync(Span<const LodSyncTarget> targets) noexcept;
 
     Span<const LodSyncMapping> CustomLodMapping() const noexcept {
@@ -87,13 +87,13 @@ public:
 
     // --- 동작(UE RefreshSyncComponents·UpdateLOD) ---
 
-    // 대상을 다시 찾는다(해제 + 등록 — 등록 중일 때만).
-    void RefreshSyncComponents() noexcept;
+    // 대상을 다시 찾는다(해제 + 등록 — 등록 중일 때만). 오류: 할당 실패(그 뒤 맞추지 않는다).
+    Result<void> RefreshSyncComponents() noexcept;
 
     // 묶음 LOD를 골라 대상에 준다(Tick이 부른다 — 38.12절 순서).
     void UpdateLod() noexcept;
 
-    // 등록 때 정한 LOD 수다(numLods 또는 Drive 대상 최대).
+    // 지금 LOD 수다(numLods, −1이면 UpdateLod 때 센 Drive 대상 최대).
     int32 CurrentNumLods() const noexcept {
         return currentNumLods_;
     }
@@ -118,7 +118,7 @@ protected:
 
 private:
     // UE InitializeSyncComponents·UninitializeSyncComponents.
-    void InitializeSyncComponents() noexcept;
+    Result<void> InitializeSyncComponents() noexcept;
     void UninitializeSyncComponents() noexcept;
     // 역 대응을 다시 만든다(UE InverseMapping — 대응마다 inverseStart_ 구간).
     Result<void> RebuildInverseMappings() noexcept;

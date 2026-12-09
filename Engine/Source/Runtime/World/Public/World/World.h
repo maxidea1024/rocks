@@ -1628,6 +1628,12 @@ private:
     Result<ObjectHandle> CreateLevelInternal(StringView name, bool persistent) noexcept;
     LevelRecord* FindLevelRecord(ObjectHandle level) noexcept;
     const LevelRecord* FindLevelRecord(ObjectHandle level) const noexcept;
+    // level 안의 저장 값 entity Actor다(레벨 인스턴스면 인스턴스 Guid로 결합한 ID — 그 Level의
+    // Actor가 아니면 null). Resolve의 첫 단계이고 펼친 노드 참조 행 되살리기는 이것만 쓴다(행은
+    // 정의상 같은 Level이다 — Prefab 14.8절).
+    ObjectHandle FindLevelEntity(Guid entity, ObjectHandle level) const noexcept;
+    // actor 아래로 path(subPath — '.'로 이은 이름)를 이름마다 내려간 객체다(없으면 null).
+    ObjectHandle DescendEntityPath(ObjectHandle actor, StringView path) noexcept;
     // 배치 기록 API의 Level 검사다(모름 StaleHandle, 파괴 대기 Destroyed —
     // WorldLevelPlacements.cpp).
     Result<void> CheckPlacementLevel(ObjectHandle level) const noexcept;

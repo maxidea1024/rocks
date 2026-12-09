@@ -100,6 +100,11 @@ bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
         return false;
     }
 
+    // 메시 pass 타입은 Surface 영역만 그린다(decal 영역은 decal 타입 — 30.5절 개정 133).
+    if (traits.domain != MaterialDomain::Surface) {
+        return false;
+    }
+
     // 엔진 기본 머티리얼은 pass 조건과 상관없이 모든 머티리얼 pass 타입을 컴파일한다(UE special
     // 머티리얼 — 21.4절, 쿠킹 완결 검사가 요구한다 — 투명 pass 타입도).
     return traits.engineDefaultMaterial || PassCondition(traits);
@@ -639,6 +644,14 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVe
 
 bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
                               const shader::ShaderFormatFacts& format) noexcept {
+    const bool formatFits = static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+                            static_cast<uint8>(traits.minimumTier);
+    // decal은 블렌드 모드를 desc가 바꾸고(UE FinalizeBlendDesc) shading model은 DefaultLit
+    // 고정이다(30.5절 개정 133).
+    if (traits.domain == MaterialDomain::DeferredDecal) {
+        return formatFits;
+    }
+
     if (traits.domain != MaterialDomain::Surface ||
         (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked &&
          !TranslucentPassNeeded(traits))) {
@@ -650,8 +663,7 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return false;
     }
 
-    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
-           static_cast<uint8>(traits.minimumTier);
+    return formatFits;
 }
 
 bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -688,6 +700,11 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         return !needed || !shader::ShaderTypeAvailableInFormat(type, facts) ||
                set.FindMaterialEntry(bundleId, type.nameHash, vertexInputType).IsOk();
     };
+
+    // decal 영역의 묶음은 decal 타입이 생길 때(RS7d1b3)까지 그릴 수 없다(30.5절 개정 133).
+    if (traits.domain != MaterialDomain::Surface) {
+        return MaterialBundleState::Incomplete;
+    }
 
     const bool all = traits.engineDefaultMaterial;
     const bool translucent = TranslucentPassNeeded(traits);
