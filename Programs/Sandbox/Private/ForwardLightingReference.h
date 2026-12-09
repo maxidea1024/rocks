@@ -40,6 +40,11 @@ struct ReferenceLightingInputs {
     double subsurfaceTransmittanceDistance = 0.15;
 };
 
+// shading model 범위 규칙을 적용한 표면이다(셰이더 SurfaceShading.rsh ApplyShadingModelSurfaceRules
+// — UE SetGBufferForShadingModel): ClearCoat customData0·1 saturate·바닥 roughness ≤ 254/255, Cloth
+// customData0 saturate, GBuffer D 모델의 subsurfaceColor·opacity saturate. 다른 칸은 그대로다.
+ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& surface) noexcept;
+
 // 광원 하나의 직접광 기여의 CPU 참조다(Engine/Shaders/Private/Lighting/DirectLighting.rsh
 // ForwardLightContribution과 같은 식을 double로: UE DefaultLitBxDF·ClearCoatBxDF·SubsurfaceBxDF·
 // TwoSidedBxDF·ClothBxDF, SpecularGGX·EnergyNormalization·SphereMaxNoH·SphereHorizonCosWrap·

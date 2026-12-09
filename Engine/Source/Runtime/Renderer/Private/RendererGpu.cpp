@@ -2535,9 +2535,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             captureDrawsPending = true;
         }
     };
+    // Deferred view에서 GBuffer base pass가 거부하는 머티리얼(형식에 GBuffer pass 없음·타깃별 mask
+    // 없음 — 32.3.1절)은 그 view의 깊이·velocity에서도 뺀다(깊이만 남아 검은 실루엣이 뒤를 가리지
+    // 않게 — 원인 Error는 base pass가 한 번 낸다). 그림자는 view와 무관하므로 그대로 그린다.
+    const auto rejectedInDeferredView = [&](RenderMaterialId id) noexcept {
+        if (!materials) {
+            return false;
+        }
+
+        const MaterialGpu* material = PrepareMaterial(device, id);
+        return material != nullptr &&
+               GBufferDrawFailure(*material, true, device.Caps().features) != 0;
+    };
     const auto recordDraws =
-        [&](MeshPass pass, Span<const InstanceBatch> batches,
-            GraphPassAccesses& accesses) noexcept -> Result<Span<const DrawBatch>> {
+        [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
+            bool deferredView = false) noexcept -> Result<Span<const DrawBatch>> {
         auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
         if (!draws) {
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
@@ -2546,6 +2558,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
         for (const InstanceBatch& batch : batches) {
+            if (deferredView && rejectedInDeferredView(batch.material)) {
+                continue;
+            }
+
             const RenderMesh* mesh = meshes.Find(batch.mesh);
             const RenderVertexStreamDesc* position = nullptr;
             for (const RenderVertexStreamDesc& stream : mesh->streams) {
@@ -2608,7 +2624,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 자리마다 묶는다. 그리지 못하는 묶음은 건너뛴다(머티리얼 실패는 PrepareMaterial이, 배치
     // 실패는 메시마다 한 번 로그한다).
     // gbuffer면 base pass를 GBuffer 셰이더·색 타깃 넷으로 그린다(25.4절 RS2b). gbufferD면 다섯째
-    // 타깃 GBuffer D가 붙는다(32.3절 RS9a1 — D를 쓰는 PS만 그 타깃 쓰기 mask가 켜진다).
+    // 타깃 GBuffer D가 붙는다(32.3절 RS9a1 — D를 쓰는 PS만 그 타깃 쓰기 mask가 켜진다). 머티리얼
+    // depth에서 gbuffer는 Deferred view라는 뜻이다(거부된 머티리얼을 뺀다).
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
             bool gbuffer = false, bool gbufferD = false) noexcept -> Result<Span<const DrawBatch>> {
@@ -2632,8 +2649,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             // GBuffer D 그리기 거부(32.3절 RS9a1 — 조용히 대체하지 않는다, 원인마다 revision마다
-            // Error 한 번).
+            // Error 한 번). Deferred view의 머티리얼 depth(gbuffer = Deferred view)도 같이 뺀다.
             bool writesGBufferD = false;
+            if (pass == MeshPass::MaterialDepth && gbuffer &&
+                GBufferDrawFailure(*material, true, device.Caps().features) != 0) {
+                continue;
+            }
+
             if (pass == MeshPass::BasePass && gbuffer) {
                 const uint8 failure =
                     GBufferDrawFailure(*material, gbufferD, device.Caps().features);
@@ -2728,23 +2750,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             request.state.layout.streams =
                 Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
             if (pass == MeshPass::BasePass) {
-                request.state.colorTargetCount = !gbuffer ? 1 : gbufferD ? 5 : 4;
-                request.state.colorFormats[0] = RendererSceneColorFormat;
-                if (gbuffer) {
-                    request.state.colorFormats[1] = RendererGBufferAFormat;
-                    request.state.colorFormats[2] = RendererGBufferBFormat;
-                    request.state.colorFormats[3] = RendererGBufferCFormat;
-                }
-
-                // D가 붙은 pass에서 D를 쓰지 않는 PS는 D 쓰기 mask 0이다(PS 출력이 없는 타깃 — 지운
-                // 0이 남는다, 키가 D 있음·mask를 함께 갖는다).
-                if (gbufferD) {
-                    request.state.colorFormats[RendererGBufferDTarget] = RendererGBufferDFormat;
-                    request.state.blend[RendererGBufferDTarget].writeMask =
-                        writesGBufferD ? graphics::ColorWriteMask::All
-                                       : graphics::ColorWriteMask::None;
-                }
-
+                SetBasePassColorTargets(request.state, gbuffer, gbufferD, writesGBufferD);
                 // prepass 켬: 깊이 쓰기 없이 GreaterEqual, early pass에서 마스크한 머티리얼만
                 // Equal(UE MaskedInEarlyPass — 결정 RB3). 끔: 쓰기와 함께 GreaterEqual.
                 graphics::DepthStencilState depth = prepass ? DepthRead() : DepthReadWrite();
@@ -3711,15 +3717,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                          bool load) noexcept -> Result<void> {
             GraphPassAccesses depthAccesses(graph);
             auto positionDraws =
-                recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses);
+                recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses, deferred);
             if (!positionDraws) {
                 return Result<void>::Failure(positionDraws.Error());
             }
 
             Span<const DrawBatch> materialDepthDraws;
             if (materials) {
-                auto made = recordMaterialDraws(MeshPass::MaterialDepth,
-                                                view.materialDepthBatches.View(), depthAccesses);
+                auto made =
+                    recordMaterialDraws(MeshPass::MaterialDepth, view.materialDepthBatches.View(),
+                                        depthAccesses, deferred);
                 if (!made) {
                     return Result<void>::Failure(made.Error());
                 }
@@ -4223,8 +4230,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // RA8). 표지로 지우고 움직인 인스턴스만 장면 깊이와 같은 표본에 쓴다.
         if (!view.historyReset) {
             GraphPassAccesses velocityAccesses(graph);
-            auto velocityDraws =
-                recordDraws(MeshPass::Velocity, view.velocityBatches.View(), velocityAccesses);
+            auto velocityDraws = recordDraws(MeshPass::Velocity, view.velocityBatches.View(),
+                                             velocityAccesses, deferred);
             if (!velocityDraws) {
                 return Result<void>::Failure(velocityDraws.Error());
             }

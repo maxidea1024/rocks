@@ -107,6 +107,27 @@ inline constexpr graphics::PixelFormat RendererGBufferCFormat =
 // 지운다(D를 쓰지 않는 그리기는 쓰기 mask 0이라 0이 남는다). GBuffer base pass의 MRT 번호다.
 inline constexpr graphics::PixelFormat RendererGBufferDFormat = graphics::PixelFormat::RGBA8Unorm;
 inline constexpr uint32 RendererGBufferDTarget = 4;
+
+// GBuffer D 그리기 거부 원인 bit다(32.3절 RS9a1): 형식에 그 머티리얼의 GBuffer pass가 없음(GLES
+// MRT 4 — 결정 RN4), 장치에 타깃별 쓰기 mask 없음, D가 없는 pass에 D를 쓰는 PS.
+inline constexpr uint8 GBufferDrawFailureNoPass = 1u << 0;
+inline constexpr uint8 GBufferDrawFailureNoIndependentBlend = 1u << 1;
+inline constexpr uint8 GBufferDrawFailureMissingTarget = 1u << 2;
+
+// 머티리얼 하나의 GBuffer base pass 그리기 거부 원인(GBufferDrawFailure* 하나, 0이면 그린다)이다.
+// noGBufferPass는 형식에 그 머티리얼의 GBuffer pass가 없음, writesD는 GBuffer PS가 D를 쓰는가(PS
+// binding layout renderTargetMask bit RendererGBufferDTarget), passHasD는 view의 base pass에 D가
+// 붙었는가, independentBlend는 장치의 타깃별 쓰기 mask 기능이다. 원인은 그 순서로 먼저 맞는 것
+// 하나다. 예: GBufferDrawFailureOf(false, true, false, true) == GBufferDrawFailureMissingTarget.
+ROCKS_RENDERER_API uint8 GBufferDrawFailureOf(bool noGBufferPass, bool writesD, bool passHasD,
+                                              bool independentBlend) noexcept;
+
+// base pass 파이프라인의 색 타깃(수·형식)과 GBuffer D 쓰기 mask를 채운다(25.4절·32.3절): Forward+는
+// 장면 색 하나, Deferred(gbuffer)는 장면 색과 GBuffer A·B·C, D가 붙은 pass(gbufferD)는 다섯째
+// 타깃 D이고 D를 쓰지 않는 PS(writesD 거짓)는 D 쓰기 mask가 None이다(지운 0이 남는다 — 같은 pass의
+// 두 파이프라인이 D 있음·mask로 갈린다). 다른 칸은 바꾸지 않는다.
+ROCKS_RENDERER_API void SetBasePassColorTargets(graphics::PipelineDesc& state, bool gbuffer,
+                                                bool gbufferD, bool writesD) noexcept;
 // DBuffer A·B·C 형식과 clear 값이다(30.5절 DBuffer 자원 — UE DBufferTextures.cpp: A sRGB 색,
 // B 법선 × 0.5 + 128/255, C metallic·specular·roughness, alpha는 1 − 누적 opacity). clear 값은
 // 표면을 바꾸지 않는 값이다(alpha 1).
@@ -643,12 +664,6 @@ private:
         // 번, 32.3절 RS9a1).
         uint8 gbufferFailuresReported = 0;
     };
-
-    // GBuffer D 그리기 거부 원인 bit다(MaterialGpu::gbufferFailuresReported — 32.3절 RS9a1): 형식에
-    // GBuffer pass가 없음(GLES MRT 4), 장치에 타깃별 쓰기 mask 없음, D가 없는 pass에 D를 쓰는 PS.
-    static constexpr uint8 GBufferDrawFailureNoPass = 1u << 0;
-    static constexpr uint8 GBufferDrawFailureNoIndependentBlend = 1u << 1;
-    static constexpr uint8 GBufferDrawFailureMissingTarget = 1u << 2;
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
     static constexpr uint8 DecalDrawFailureNoShader = 1u << 0;

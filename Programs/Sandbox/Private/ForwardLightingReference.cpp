@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/GBufferEncoding.h>
 
 namespace sandbox {
 
@@ -25,6 +26,9 @@ constexpr double TwoSidedWrap = 0.5;
 constexpr double TwoSidedScatterAlpha = 0.6;
 constexpr double ClearCoatF0 = 0.04;
 constexpr double ClearCoatMinRoughness = 0.02;
+// ClearCoat 바닥 roughness 상한(UE SetGBufferForShadingModel — 다층 SphereSinAlpha 역산이
+// 되게)이다.
+constexpr double ClearCoatMaxBottomRoughness = 254.0 / 255.0;
 constexpr double ClearCoatEta = 1.0 / 1.5;
 constexpr double ClearCoatMinRefractedCosine = 0.001;
 constexpr double ClearCoatMinTransmittanceColor = 0.0001;
@@ -438,14 +442,36 @@ Vec3d ReferenceHsvToRgb(const Vec3d& hsv) noexcept {
     return Vec3d(channel(0.0), channel(4.0), channel(2.0));
 }
 
-Vec3d ReferenceLightContribution(const ReferenceSurface& surface, const Vec3d& position,
+ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& source) noexcept {
+    ReferenceSurface surface = source;
+    if (surface.shadingModel == ShadingModel::ClearCoat) {
+        surface.customData0 = Saturate(surface.customData0);
+        surface.customData1 = Saturate(surface.customData1);
+        surface.roughness = math::Clamp(surface.roughness, 0.0, ClearCoatMaxBottomRoughness);
+    } else if (surface.shadingModel == ShadingModel::Cloth) {
+        surface.customData0 = Saturate(surface.customData0);
+    }
+
+    if (render::ShadingModelUsesGBufferD(static_cast<uint32>(surface.shadingModel))) {
+        surface.subsurfaceColor =
+            Vec3d(Saturate(surface.subsurfaceColor.x), Saturate(surface.subsurfaceColor.y),
+                  Saturate(surface.subsurfaceColor.z));
+        surface.opacity = Saturate(surface.opacity);
+    }
+
+    return surface;
+}
+
+Vec3d ReferenceLightContribution(const ReferenceSurface& source, const Vec3d& position,
                                  const Vec3d& normal, const Vec3d& toCamera,
                                  const render::RenderLightDesc& light,
                                  const ReferenceLightShadow& shadow,
                                  const ReferenceLightingInputs& inputs) noexcept {
-    if ((light.lightingChannels & 1u) == 0 || surface.shadingModel == ShadingModel::Unlit) {
+    if ((light.lightingChannels & 1u) == 0 || source.shadingModel == ShadingModel::Unlit) {
         return Vec3d();
     }
+
+    const ReferenceSurface surface = ApplyReferenceSurfaceRules(source);
 
     const Shading shading = MakeShading(surface);
     Vec3d toLight = light.direction;

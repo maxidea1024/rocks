@@ -32,27 +32,51 @@ static_assert(static_cast<uint32>(SHADINGMODEL_SUBSURFACE_SHADOW_MASK) ==
 static_assert(RendererGBufferDTarget + 1 == GBufferPassTargetsWithCustomData,
               "GBuffer D is the last GBuffer base pass target");
 
+uint8 GBufferDrawFailureOf(bool noGBufferPass, bool writesD, bool passHasD,
+                           bool independentBlend) noexcept {
+    if (noGBufferPass) {
+        return GBufferDrawFailureNoPass;
+    }
+
+    if (!writesD) {
+        return 0;
+    }
+
+    // 타깃별 쓰기 mask가 없으면 D를 쓰는 PS와 쓰지 않는 PS가 한 pass에 섞일 수 없다(대체 없음 —
+    // Unsupported).
+    if (!independentBlend) {
+        return GBufferDrawFailureNoIndependentBlend;
+    }
+
+    return passHasD ? uint8{0} : GBufferDrawFailureMissingTarget;
+}
+
+void SetBasePassColorTargets(graphics::PipelineDesc& state, bool gbuffer, bool gbufferD,
+                             bool writesD) noexcept {
+    state.colorTargetCount = !gbuffer ? 1 : gbufferD ? GBufferPassTargetsWithCustomData : 4;
+    state.colorFormats[0] = RendererSceneColorFormat;
+    if (!gbuffer) {
+        return;
+    }
+
+    state.colorFormats[1] = RendererGBufferAFormat;
+    state.colorFormats[2] = RendererGBufferBFormat;
+    state.colorFormats[3] = RendererGBufferCFormat;
+    if (gbufferD) {
+        state.colorFormats[RendererGBufferDTarget] = RendererGBufferDFormat;
+        state.blend[RendererGBufferDTarget].writeMask =
+            writesD ? graphics::ColorWriteMask::All : graphics::ColorWriteMask::None;
+    }
+}
+
 bool RendererGpu::WritesGBufferD(const MaterialPassShaders& shaders) noexcept {
     return shaders.ready && (shaders.pixelRenderTargetMask & (1u << RendererGBufferDTarget)) != 0;
 }
 
 uint8 RendererGpu::GBufferDrawFailure(const MaterialGpu& material, bool passHasD,
                                       const graphics::DeviceFeatures& features) noexcept {
-    if (material.gbufferUnsupported) {
-        return GBufferDrawFailureNoPass;
-    }
-
-    if (!WritesGBufferD(material.gbuffer)) {
-        return 0;
-    }
-
-    // 타깃별 쓰기 mask가 없으면 D를 쓰는 PS와 쓰지 않는 PS가 한 pass에 섞일 수 없다(대체 없음 —
-    // Unsupported).
-    if (!features.independentBlend) {
-        return GBufferDrawFailureNoIndependentBlend;
-    }
-
-    return passHasD ? uint8{0} : GBufferDrawFailureMissingTarget;
+    return GBufferDrawFailureOf(material.gbufferUnsupported, WritesGBufferD(material.gbuffer),
+                                passHasD, features.independentBlend);
 }
 
 void RendererGpu::ReportGBufferDrawFailure(MaterialGpu& material, uint8 failure) noexcept {

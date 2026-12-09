@@ -14,11 +14,19 @@ namespace {
 using namespace rocks;
 
 // golden 입력(32.3절 — UE 식을 독립으로 옮긴 계산, scratchpad 계산 스크립트와 같은 값)이다: 법선
-// +Z, 시선 (0.3, −0.2, 1), 앞 광원 (−0.4, 0.3, 1), 뒤 광원 (0.25, −0.1, −1)(정규화 전), directional
-// 색 1·source 반경 0.
+// +Z, 시선 (0.3, −0.2, 1), 앞 광원 (−0.4, 0.3, 1), 뒤 광원 (0.25, −0.1, −1), 지평선 가까운 광원
+// (0.9, 0.1, 0.12)(정규화 전), directional 색 1. source 반경(directional — sin 반각)은 0 또는
+// GoldenSourceRadius다(구 광원 — horizon wrap·SphereMaxNoH Newton·EnergyNormalization, ClearCoat
+// 위층 RoughnessCompensation). 범위 밖 행은 ClearCoat 큐브 표면의 roughness 1·coat 1.5·coat
+// roughness 1.2다(범위 규칙 — 254/255·saturate).
 constexpr double GoldenView[3] = {0.3, -0.2, 1.0};
 constexpr double GoldenFront[3] = {-0.4, 0.3, 1.0};
 constexpr double GoldenBack[3] = {0.25, -0.1, -1.0};
+constexpr double GoldenGrazing[3] = {0.9, 0.1, 0.12};
+constexpr float GoldenSourceRadius = 0.2f;
+constexpr double GoldenOutOfRangeRoughness = 1.0;
+constexpr double GoldenOutOfRangeCoat = 1.5;
+constexpr double GoldenOutOfRangeCoatRoughness = 1.2;
 // Subsurface 뒷면 그림자 golden의 SSS 값이다.
 constexpr double GoldenShadowedTransmission = 0.4;
 // golden 허용(상대 — 두 계산 모두 double, 식 순서만 다르다)이다.
@@ -30,6 +38,8 @@ struct GoldenCase {
     const double* light;
     double transmission;
     double expected[3];
+    float sourceRadius = 0.0f;
+    bool outOfRange = false;
 };
 
 constexpr GoldenCase GoldenCases[] = {
@@ -68,6 +78,31 @@ constexpr GoldenCase GoldenCases[] = {
      GoldenFront,
      1.0,
      {1.168544845e-01, 1.132539681e-01, 2.058665062e-01}},
+    {"ClearCoat front sphere",
+     ShadingModelCubeClearCoat,
+     GoldenFront,
+     1.0,
+     {4.885757781e-01, 3.199728765e-01, 3.199728765e-01},
+     GoldenSourceRadius},
+    {"ClearCoat grazing sphere",
+     ShadingModelCubeClearCoat,
+     GoldenGrazing,
+     1.0,
+     {1.048465258e-02, 1.549594305e-03, 1.549594305e-03},
+     GoldenSourceRadius},
+    {"Cloth front sphere",
+     ShadingModelCubeCloth,
+     GoldenFront,
+     1.0,
+     {1.164770961e-01, 1.128801864e-01, 2.054855110e-01},
+     GoldenSourceRadius},
+    {"ClearCoat out of range",
+     ShadingModelCubeClearCoat,
+     GoldenFront,
+     1.0,
+     {1.014394000e-01, 2.007158583e-02, 2.007158583e-02},
+     0.0f,
+     true},
 };
 
 // 대조 허용이다: CPU 참조(채널 2/255 + 2% — 24.5절과 같다), 두 경로(채널 8/255 + 2% — 32.3절 (b)),
@@ -78,10 +113,12 @@ constexpr double PathAbsoluteTolerance = 8.0 / 255.0;
 constexpr double PathRelativeTolerance = 0.02;
 constexpr int32 CustomDataByteTolerance = 1;
 // 큐브마다 대조해야 하는 안쪽 픽셀 수, 정면(광원 NoL 문턱 위)·스치는 각(NoV 문턱 아래)·뒷면 투과
-// (directional NoL 문턱 아래, SSS 큐브) 픽셀 수 하한이다(공허한 통과 방지).
+// (directional NoL 문턱 아래, SSS 큐브) 픽셀 수 하한이다(공허한 통과 방지). 스치는 각은 전체 하한과
+// ClearCoat·Cloth 큐브마다의 하한을 함께 본다(위층 Fresnel·sheen이 스치는 각에서 갈린다).
 constexpr uint32 MinimumCubePixels = 200;
 constexpr uint32 MinimumFrontPixels = 50;
 constexpr uint32 MinimumGrazingPixels = 10;
+constexpr uint32 MinimumCubeGrazingPixels = 3;
 constexpr uint32 MinimumBackPixels = 50;
 constexpr double FrontNoL = 0.5;
 constexpr double GrazingNoV = 0.35;
@@ -96,6 +133,15 @@ constexpr double TransmissionMinimum = 0.02;
 constexpr double TransmissionVisible = 0.02;
 constexpr double TransmissionMeanCeiling = 0.9;
 constexpr uint32 MinimumTransmissionPixels = 30;
+// 투과 색 수치 대조(32.3절 (e) — 리뷰 반영)다: 뒷면 픽셀(표면 항 0)의 그림자 directional 기여는
+// f(y) = y × lerp(투과 색, subsurface 색, y)(TwoSidedFoliage는 y × 색)라, subsurface 색의 가장 큰
+// 채널(그 채널에서 f가 단조)로 SSS 값 y를 이분법으로 풀고 세 채널을 CPU f(y)와 대조한다. 측정
+// 기여는 그림자 프레임 − (그림자 없는 프레임 − CPU 그림자 없는 directional)이라 허용은 참조 허용 두
+// 번 몫이다. y가 FitLowY 아래인 픽셀(lerp가 투과 색 쪽으로 기운 곳)이 큐브마다 MinimumFitLowPixels
+// 이상이어야 한다(HSV 보정·투과 거리가 값에 들어간다).
+constexpr uint32 TransmissionFitIterations = 48;
+constexpr double TransmissionFitLowY = 0.5;
+constexpr uint32 MinimumFitLowPixels = 10;
 // GLES Deferred view에서 빠진 D 모델 그리기를 확인하는 픽셀은 Forward+ 색의 가장 큰 채널이 이 값을
 // 넘는 곳이다(두 광원을 모두 등진 검은 면은 빠져도 배경과 구별되지 않는다). 그런 픽셀 수 하한은
 // MinimumCubePixels다.
@@ -204,8 +250,10 @@ bool Interior(const Array<ShadingModelPixel>& pixels, IntVec2 size, int32 x, int
 }
 
 // 픽셀의 CPU 직접광 기여다(경로 0 Forward+ — 머티리얼 표면, 1 Deferred — GBuffer 양자화 표면).
+// shadow는 모든 광원에 거는 그림자 값이다(기본 그림자 없음).
 Vec3d ExpectedDirect(const ShadingModelSceneReadback& run, const ShadingModelPixel& pixel,
-                     uint32 path, uint32 lightMask) noexcept {
+                     uint32 path, uint32 lightMask,
+                     const ReferenceLightShadow& shadow = ReferenceLightShadow{}) noexcept {
     const ReferenceSurface surface = ShadingModelCubeSurface(pixel.id / 8);
     ReferenceSurface shaded = surface;
     Vec3d normal = pixel.normal;
@@ -218,9 +266,9 @@ Vec3d ExpectedDirect(const ShadingModelSceneReadback& run, const ShadingModelPix
     Vec3d total;
     for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
         if ((lightMask & (1u << light)) != 0) {
-            total = total + ReferenceLightContribution(shaded, pixel.position, normal,
-                                                       pixel.toCamera, run.lights[light],
-                                                       ReferenceLightShadow{}, inputs);
+            total =
+                total + ReferenceLightContribution(shaded, pixel.position, normal, pixel.toCamera,
+                                                   run.lights[light], shadow, inputs);
         }
     }
 
@@ -238,6 +286,37 @@ double LightNoL(const ShadingModelSceneReadback& run, const ShadingModelPixel& p
 
 bool UsesTransmission(uint32 cube) noexcept {
     return cube == ShadingModelCubeSubsurface || cube == ShadingModelCubeTwoSidedFoliage;
+}
+
+double Channel(const Vec3d& value, uint32 channel) noexcept {
+    return channel == 0 ? value.x : (channel == 1 ? value.y : value.z);
+}
+
+// 뒷면 픽셀의 그림자 directional 기여 measured에 맞는 SSS 값 y(표면·투과 그림자 모두 y)다. channel
+// 위에서 y → 기여가 단조라 이분법으로 푼다(범위 밖이면 끝값).
+double FitTransmissionShadow(const ShadingModelSceneReadback& run, const ShadingModelPixel& pixel,
+                             uint32 path, uint32 channel, double measured) noexcept {
+    const auto at = [&](double y) noexcept {
+        return Channel(ExpectedDirect(run, pixel, path, 1u << ShadingModelLightDirectional,
+                                      ReferenceLightShadow{y, y}),
+                       channel);
+    };
+    double low = 0.0;
+    double high = 1.0;
+    if (measured <= at(low)) {
+        return low;
+    }
+
+    if (measured >= at(high)) {
+        return high;
+    }
+
+    for (uint32 iteration = 0; iteration < TransmissionFitIterations; ++iteration) {
+        const double middle = 0.5 * (low + high);
+        (at(middle) < measured ? low : high) = middle;
+    }
+
+    return 0.5 * (low + high);
 }
 
 void CheckCustomData(const char* label, const ShadingModelSceneReadback& run,
@@ -296,6 +375,11 @@ void CheckCustomData(const char* label, const ShadingModelSceneReadback& run,
                            "cleared under DefaultLit (no D write)");
 }
 
+// 스치는 각에서 결과가 크게 갈리는 큐브다(ClearCoat 위층 Fresnel, Cloth sheen).
+bool GrazingSensitive(uint32 cube) noexcept {
+    return cube == ShadingModelCubeClearCoat || cube == ShadingModelCubeCloth;
+}
+
 // 직접광 프레임 대조(32.3절 (b)·(c))다. Forward+는 늘, Deferred는 형식이 D를 받을 때 CPU 참조와
 // 대조한다. 받지 않으면(GLES) Deferred의 D 모델 픽셀이 Forward+와 다르고(그리기가 빠졌다)
 // DefaultLit 픽셀은 CPU 참조와 같다.
@@ -304,7 +388,7 @@ void CheckDirect(const char* label, const ShadingModelSceneReadback& run,
     uint32 compared[ShadingModelCubeCount] = {};
     uint32 front[ShadingModelCubeCount] = {};
     uint32 back[ShadingModelCubeCount] = {};
-    uint32 grazing = 0;
+    uint32 grazing[ShadingModelCubeCount] = {};
     uint32 mismatches[2] = {};
     uint32 pathMismatches = 0;
     uint32 skippedDraws = 0;
@@ -327,7 +411,7 @@ void CheckDirect(const char* label, const ShadingModelSceneReadback& run,
                                   LightNoL(run, pixel, ShadingModelLightDirectional) < BackNoL
                               ? 1u
                               : 0u;
-            grazing += Dot(pixel.normal, pixel.toCamera) < GrazingNoV ? 1u : 0u;
+            grazing[cube] += Dot(pixel.normal, pixel.toCamera) < GrazingNoV ? 1u : 0u;
             const Vec3d forward = ColorAt(run.directForward, index);
             const Vec3d deferred = ColorAt(run.directDeferred, index);
             const uint32 allLights = (1u << ShadingModelLightCount) - 1;
@@ -366,19 +450,23 @@ void CheckDirect(const char* label, const ShadingModelSceneReadback& run,
         }
     }
 
-    bool covered = grazing >= MinimumGrazingPixels;
+    uint32 grazingTotal = 0;
+    bool covered = true;
     for (uint32 cube = 0; cube < ShadingModelCubeCount; ++cube) {
+        grazingTotal += grazing[cube];
         covered = covered && compared[cube] >= MinimumCubePixels &&
                   front[cube] >= MinimumFrontPixels &&
-                  (!UsesTransmission(cube) || back[cube] >= MinimumBackPixels);
+                  (!UsesTransmission(cube) || back[cube] >= MinimumBackPixels) &&
+                  (!GrazingSensitive(cube) || grazing[cube] >= MinimumCubeGrazingPixels);
     }
 
+    covered = covered && grazingTotal >= MinimumGrazingPixels;
     printf("    %s scene G direct: compared %u %u %u %u %u, front %u %u %u %u %u, back %u %u, "
-           "grazing %u, mismatches %u/%u, path %u\n",
+           "grazing %u %u %u %u %u, mismatches %u/%u, path %u\n",
            label, compared[0], compared[1], compared[2], compared[3], compared[4], front[0],
            front[1], front[2], front[3], front[4], back[ShadingModelCubeSubsurface],
-           back[ShadingModelCubeTwoSidedFoliage], grazing, mismatches[0], mismatches[1],
-           pathMismatches);
+           back[ShadingModelCubeTwoSidedFoliage], grazing[0], grazing[1], grazing[2], grazing[3],
+           grazing[4], mismatches[0], mismatches[1], pathMismatches);
     check(covered, "scene G compares front, grazing and back-lit pixels of every cube");
     check(mismatches[0] == 0, "scene G Forward+ direct lighting matches the CPU BxDF reference");
     check(mismatches[1] == 0, "scene G Deferred direct lighting matches the CPU BxDF reference "
@@ -394,10 +482,36 @@ void CheckDirect(const char* label, const ShadingModelSceneReadback& run,
     }
 }
 
-// 투과 대조(32.3절 (e))다: 경로마다 SSS 큐브의 directional 뒷면 픽셀.
+// 투과 대조(32.3절 (e))다: 경로마다 SSS 큐브의 directional 뒷면 픽셀. 그림자 프레임도 두 경로가
+// 서로 같다(채널 8/255 + 2% — Deferred가 D 모델을 그리는 형식만).
 void CheckTransmission(const char* label, const ShadingModelSceneReadback& run,
                        ShadingModelSceneCheck check) noexcept {
     check(run.directionalShadowPlaced, "scene G places the directional shadow (CSM)");
+    if (run.deferredCustomData) {
+        uint32 compared = 0;
+        uint32 differs = 0;
+        for (int32 y = 0; y < run.size.y; ++y) {
+            for (int32 x = 0; x < run.size.x; ++x) {
+                if (!Interior(run.pixels, run.size, x, y)) {
+                    continue;
+                }
+
+                const usize index = static_cast<usize>(y) * run.size.x + x;
+                ++compared;
+                differs += Within(ColorAt(run.shadowedDeferred, index),
+                                  ColorAt(run.shadowedForward, index), PathAbsoluteTolerance,
+                                  PathRelativeTolerance)
+                               ? 0u
+                               : 1u;
+            }
+        }
+
+        printf("    %s scene G shadowed paths: compared %u, differs %u\n", label, compared,
+               differs);
+        check(compared >= MinimumCubePixels * ShadingModelCubeCount && differs == 0,
+              "scene G shadowed Forward+ and Deferred match");
+    }
+
     for (uint32 path = 0; path < 2; ++path) {
         if (path == 1 && !run.deferredCustomData) {
             continue;
@@ -409,8 +523,13 @@ void CheckTransmission(const char* label, const ShadingModelSceneReadback& run,
              ++cube) {
             uint32 count = 0;
             uint32 brighter = 0;
+            uint32 fitMismatches = 0;
+            uint32 fitLow = 0;
             double largest = 0.0;
             double sum = 0.0;
+            const Vec3d color = ShadingModelCubeSurface(cube).subsurfaceColor;
+            const uint32 fitChannel =
+                color.x >= color.y && color.x >= color.z ? 0u : (color.y >= color.z ? 1u : 2u);
             // 두께 중앙값을 몰라 두 번 돈다(첫 번째로 두께 평균을 얻는다).
             double thicknessSum = 0.0;
             for (int pass = 0; pass < 2; ++pass) {
@@ -433,8 +552,9 @@ void CheckTransmission(const char* label, const ShadingModelSceneReadback& run,
                             continue;
                         }
 
-                        const double directional = ChannelSum(
-                            ExpectedDirect(run, pixel, path, 1u << ShadingModelLightDirectional));
+                        const Vec3d unshadowedDirectional =
+                            ExpectedDirect(run, pixel, path, 1u << ShadingModelLightDirectional);
+                        const double directional = ChannelSum(unshadowedDirectional);
                         if (!(directional > TransmissionMinimum)) {
                             continue;
                         }
@@ -444,6 +564,33 @@ void CheckTransmission(const char* label, const ShadingModelSceneReadback& run,
                         const double estimate =
                             1.0 + (ChannelSum(after) - ChannelSum(before)) / directional;
                         if (pass == 0) {
+                            // 측정한 그림자 directional 기여로 y를 풀고 세 채널을 CPU와 대조한다.
+                            const Vec3d measured = after - before + unshadowedDirectional;
+                            const double fitted = FitTransmissionShadow(
+                                run, pixel, path, fitChannel, Channel(measured, fitChannel));
+                            const Vec3d predicted =
+                                ExpectedDirect(run, pixel, path, 1u << ShadingModelLightDirectional,
+                                               ReferenceLightShadow{fitted, fitted});
+                            bool fits = true;
+                            for (uint32 channel = 0; channel < 3; ++channel) {
+                                const double allowed =
+                                    2.0 * ReferenceAbsoluteTolerance +
+                                    ReferenceRelativeTolerance *
+                                        (math::Abs(Channel(predicted, channel)) +
+                                         math::Abs(Channel(unshadowedDirectional, channel)));
+                                fits = fits && math::Abs(Channel(measured, channel) -
+                                                         Channel(predicted, channel)) <= allowed;
+                            }
+
+                            fitLow += fitted < TransmissionFitLowY ? 1u : 0u;
+                            if (!fits && fitMismatches++ < PrintedMismatches) {
+                                printf("    %s scene G %s transmission (%d, %d) cube %u y %.4f = "
+                                       "(%.5f, %.5f, %.5f), CPU (%.5f, %.5f, %.5f)\n",
+                                       label, path == 0 ? "Forward+" : "Deferred", x, y, cube,
+                                       fitted, measured.x, measured.y, measured.z, predicted.x,
+                                       predicted.y, predicted.z);
+                            }
+
                             ++count;
                             thicknessSum += pixel.thickness;
                             largest = math::Max(largest, estimate);
@@ -468,9 +615,15 @@ void CheckTransmission(const char* label, const ShadingModelSceneReadback& run,
                     const double thickMean = thick > 0 ? thickSum / thick : 0.0;
                     const double mean = count > 0 ? sum / count : 1.0;
                     printf("    %s scene G %s transmission cube %u: %u pixels, largest %.4f, mean "
-                           "%.4f, thin %.4f (%u), thick %.4f (%u), brighter %u\n",
+                           "%.4f, thin %.4f (%u), thick %.4f (%u), brighter %u, fitted low %u, "
+                           "fit mismatches %u\n",
                            label, path == 0 ? "Forward+" : "Deferred", cube, count, largest, mean,
-                           thinMean, thin, thickMean, thick, brighter);
+                           thinMean, thin, thickMean, thick, brighter, fitLow, fitMismatches);
+                    check(fitMismatches == 0,
+                          "scene G shadowed transmission color matches the CPU at the fitted "
+                          "subsurface shadow value");
+                    check(fitLow >= MinimumFitLowPixels,
+                          "scene G transmission color fit covers strongly shadowed pixels");
                     check(count >= MinimumTransmissionPixels,
                           "scene G compares back-lit transmission pixels of each SSS cube");
                     check(largest > TransmissionVisible,
@@ -544,11 +697,18 @@ void CheckShadingModelReferenceGolden(ShadingModelSceneCheck check) noexcept {
         light.kind = render::RenderLightKind::Directional;
         light.direction = Normalized(golden.light);
         light.color = Vec3d(1.0, 1.0, 1.0);
+        light.sourceRadius = golden.sourceRadius;
         ReferenceLightShadow shadow;
         shadow.transmission = golden.transmission;
-        const Vec3d value =
-            ReferenceLightContribution(ShadingModelCubeSurface(golden.cube), Vec3d(), normal, view,
-                                       light, shadow, ReferenceLightingInputs{});
+        ReferenceSurface surface = ShadingModelCubeSurface(golden.cube);
+        if (golden.outOfRange) {
+            surface.roughness = GoldenOutOfRangeRoughness;
+            surface.customData0 = GoldenOutOfRangeCoat;
+            surface.customData1 = GoldenOutOfRangeCoatRoughness;
+        }
+
+        const Vec3d value = ReferenceLightContribution(surface, Vec3d(), normal, view, light,
+                                                       shadow, ReferenceLightingInputs{});
         const Vec3d expected(golden.expected[0], golden.expected[1], golden.expected[2]);
         if (!Within(value, expected, 0.0, GoldenTolerance)) {
             same = false;
