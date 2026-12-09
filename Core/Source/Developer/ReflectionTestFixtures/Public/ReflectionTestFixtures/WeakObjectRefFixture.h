@@ -63,4 +63,30 @@ struct WeakHolder final : WeakTarget {
     ROCKS_PROPERTY() WeakLinkGroup group;
 };
 
+// 로드 복원 쓰기(PathRestoreWeakReference — Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절)
+// fixture다: ReadOnly weak 필드(locked), setter·Apply가 있는 Notify weak 필드(watched — 생성
+// setter·리플렉션 쓰기가 부르는 Apply가 applyCalls를 센다), weak 멤버 struct의 배열(links), weak가
+// 아닌 필드(count)를 둔다(WeakObjectRefRestoreTests).
+ROCKS_CLASS()
+struct WeakRestoreHolder final : Object {
+    ROCKS_GENERATED_BODY()
+
+    explicit WeakRestoreHolder(Allocator& allocator) noexcept : links(allocator) {
+    }
+
+    ROCKS_PROPERTY(ReadOnly) WeakObjectRef<WeakTarget> locked;
+    ROCKS_PROPERTY(Notify, Apply = "CountApply") WeakObjectRef<WeakTarget> watched;
+    ROCKS_PROPERTY() Array<WeakLink> links;
+    ROCKS_PROPERTY() uint32 count = 0;
+
+    ROCKS_NATIVE() uint32 applyCalls = 0;
+
+    ROCKS_SETTER(SetWatched, watched)
+
+    // watched의 Apply다(생성 setter·리플렉션 쓰기가 값을 바꾼 뒤 부른다 — 호출 수).
+    void CountApply() noexcept {
+        ++applyCalls;
+    }
+};
+
 } // namespace rocks::reflection_fixture

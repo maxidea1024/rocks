@@ -284,7 +284,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 ## 6.11 나머지 항목
 
-- **프리팹 배치 참조 행**(Prefab D22 — 정본은 Prefab 14.8절): 행은 저장 때 인코딩이 만든다 — 저장 Record의 weak가 `ExpandedPrefab` 소속을 가리키면 인코더는 그 자리를 0으로 쓰고(Include의 집합 밖 weak), 편집기 저장 검증(`ValidateLevelForSave(EditorSave, …, references)`)이 같은 훑기에서 행(참조 주체 = weak 값, 필드 경로, 대상 `SoftEntityId`, editorOnly)을 만들고 `EncodeLevelBody`가 그 행을 Level 필드 `expandedReferences`에 인코딩 동안만 맞바꿔 넣는다. 행의 참조 주체는 graph weak 값(`WeakObjectRef` — 노드 번호로 인코딩)이고 쿠킹 Strip이 뺀 주체·EditorOnly 행을 버린다. 메모리 행은 로드부터 배치 펼치기(PF5)까지만 있고 펼친 뒤 로드 복원 쓰기(`PathRestoreReference` — ReadOnly 허용·setter·통지 없음)로 Record를 채우고 버린다. World는 실행 중 행을 관리하지 않는다(파괴마다 비용이 없다). Prefab 3.6절·D22 문장은 이 형식으로 고쳤다(Prefab 14.8절).
+- **프리팹 배치 참조 행**(Prefab D22 — 정본은 Prefab 14.8절): 행은 저장 때 인코딩이 만든다 — 저장 Record의 weak가 `ExpandedPrefab` 소속을 가리키면 인코더는 그 자리를 0으로 쓰고(Include의 집합 밖 weak), 편집기 저장 검증(`ValidateLevelForSave(EditorSave, …, references)`)이 같은 훑기에서 행(참조 주체 = weak 값, 필드 경로, 대상 `SoftEntityId`, editorOnly)을 만들고 `EncodeLevelBody`가 그 행을 Level 필드 `expandedReferences`에 인코딩 동안만 맞바꿔 넣는다. 행의 참조 주체는 graph weak 값(`WeakObjectRef` — 노드 번호로 인코딩)이고 쿠킹 Strip이 뺀 주체·EditorOnly 행을 버린다. 메모리 행은 로드부터 배치 펼치기(PF5)까지만 있고 펼친 뒤 로드 복원 쓰기(`PathRestoreWeakReference` — ReadOnly 허용·setter·통지 없음)로 Record를 채우고 버린다. World는 실행 중 행을 관리하지 않는다(파괴마다 비용이 없다). Prefab 3.6절·D22 문장은 이 형식으로 고쳤다(Prefab 14.8절).
 - **Sparks 클래스 Actor**: World는 Sparks 클래스를 리플렉션 클래스와 같게 다룬다(`completeFieldLayout` 상속 — `ScriptClasses.cpp:664`, 클러스터·소속 규칙 같음). 스크립트 host 등록과 임시 Registry session은 EI3·LP8 몫이고 World에 더할 칸은 없다.
 - **편집 dirty**: 편집 Transaction의 대상 객체 → `GetActorLevel`(Component는 소유 Actor) → `GetLevelAsset` → 패키지 dirty. Strata ST9a가 `TransactionListener`로 한다. World가 줄 것은 `GetLevelAsset`뿐이다.
 
