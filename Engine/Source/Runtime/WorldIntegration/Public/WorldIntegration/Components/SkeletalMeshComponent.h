@@ -22,6 +22,8 @@
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
+#include <World/Physics/PhysicsBodyHandle.h>
+#include <World/Physics/PhysicsConstraintHandle.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 
 namespace rocks {
@@ -389,6 +391,69 @@ public:
     Result<void> ApplyLoadedClip(AssetId requested,
                                  SharedPtr<const AnimationClipShared> shared) noexcept;
 
+    // --- 래그돌 물리 상태(Docs/Design/PhysicsModule 9.5절 — UE InitArticulated·Bodies) ---
+    // GetPhysicsAsset() 사본의 body마다 장면 body를, constraint마다 장면 constraint를 만든다.
+    // 상태가 생기고 지워질 때 componentPhysicsStateChanged가 나간다.
+
+    // body 번호 없음 표지다(UE INDEX_NONE).
+    static constexpr int32 NoPhysicsBody = -1;
+
+    // physics asset body 순 handle이다(물리 상태가 없으면 빈다). 뼈가 없거나 형상이 없어 만들지
+    // 않은 body는 빈 handle이다.
+    Span<const PhysicsBodyHandle> PhysicsBodies() const noexcept {
+        return bodies_.View();
+    }
+
+    // physics asset constraint 순 handle이다(만들지 않은 constraint는 빈 handle).
+    Span<const PhysicsConstraintHandle> PhysicsConstraints() const noexcept {
+        return constraints_.View();
+    }
+
+    // 루트 body 번호다(뼈 순서로 처음 body가 있는 뼈 — UE RootBodyData.BodyIndex). 물리 상태가
+    // 없으면 NoPhysicsBody다.
+    int32 RootBodyIndex() const noexcept {
+        return rootBody_;
+    }
+
+    // body가 시뮬레이션하는지와 섞기 무게다(UE FBodyInstance IsInstanceSimulatingPhysics·
+    // PhysicsBlendWeight — 9.1절 생성 규칙). 범위 밖이면 거짓·0이다.
+    bool IsBodySimulating(int32 body) const noexcept;
+    float BodyBlendWeight(int32 body) const noexcept;
+
+    // 뼈 이름의 body handle이다(UE GetBodyInstance). None이면 루트 body다. 물리 상태·body가
+    // 없으면 빈 handle이다.
+    PhysicsBodyHandle GetBodyHandle(Name bone) const noexcept;
+
+    // 뼈 이름의 physics asset body 번호다(UE FindBodyIndex — 물리 상태와 상관없다). physics
+    // asset이 없거나 그 뼈의 body가 없으면 NoPhysicsBody다.
+    int32 BodyIndex(Name bone) const noexcept;
+
+    // bone이거나 그 자손 뼈의 body마다 fn(bodyIndex, handle)을 body 번호 순으로 부르고 부른 수를
+    // 돌려준다(UE ForEachBodyBelow). bone이 None이고 includeSelf이며 skipCustomType이 거짓이면 모든
+    // body다(빈 handle 포함). 그 밖의 None·없는 뼈는 0이다. skipCustomType이면 physicsType이
+    // Default가 아닌 body를 건너뛴다. 물리 상태가 없으면 Warning 뒤 0이다(모든 body 경로는
+    // Warning 없이 0). fn은 이 컴포넌트의 물리 상태를 바꾸면 안 된다.
+    //
+    // 사용 예:
+    //   mesh.ForEachBodyBelow(spine, true, false,
+    //                         [&](int32 body, PhysicsBodyHandle handle) noexcept { ... });
+    template <class Fn>
+    int32 ForEachBodyBelow(Name bone, bool includeSelf, bool skipCustomType, Fn&& fn) const {
+        const BodiesBelow below = BeginBodiesBelow(bone, includeSelf, skipCustomType);
+        int32 count = 0;
+        for (usize body = 0; below.active && body < bodies_.Size(); ++body) {
+            if (IsBodyBelow(below, body)) {
+                fn(static_cast<int32>(body), bodies_[body]);
+                ++count;
+            }
+        }
+
+        return count;
+    }
+
+    // 모든 body를 깨운다(UE WakeAllRigidBodies — 물리 상태가 없으면 무동작).
+    void WakeAllRigidBodies() noexcept;
+
 protected:
     // 등록 때 단일 노드 조건이면 시작한다(클립 요청). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
@@ -401,8 +466,32 @@ protected:
     // 메시 참조가 바뀌면 morph override를 비우고, enableAnimation이면 단일 노드를 저장 값으로 다시
     // 시작한다.
     void OnSkinnedAssetReferenceChanged() noexcept override;
+    // 래그돌 물리 상태(SkeletalMeshPhysics.cpp — 9.5절 1·2)다. 자기 bodyHandle_은 쓰지 않는다.
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
 
 private:
+    // ForEachBodyBelow의 판정 값이다.
+    struct BodiesBelow {
+        bool active = false;
+        bool all = false;
+        int32 bone = -1;
+        bool includeSelf = false;
+        bool skipCustomType = false;
+    };
+
+    BodiesBelow BeginBodiesBelow(Name bone, bool includeSelf, bool skipCustomType) const noexcept;
+    bool IsBodyBelow(const BodiesBelow& below, usize body) const noexcept;
+    // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
+    int32 FindRootBodyIndex(const PhysicsAssetShared& asset) const noexcept;
+    // 래그돌 body·constraint·쌍을 만든다(실패하면 만든 것을 지운다).
+    Result<void> CreateArticulated(PhysicsScene& scene, const PhysicsAssetShared& asset) noexcept;
+    // 래그돌 body·constraint를 지우고 상태 배열을 비운다.
+    void DestroyArticulated() noexcept;
+    // 상태 배열을 body·constraint 수에 맞춰 잡는다. 오류: 할당 실패.
+    Result<void> ReserveArticulated(usize bodies, usize constraints) noexcept;
+
     // 클립 로드 통지 함수다(33.4절 — 에셋 범위에서 공유 사본, World 범위에서 넣기).
     static void OnClipReady(const ComponentAssetReady& ready) noexcept;
     // 시작 조건(enableAnimation·AnimationSingleNode)이다.
@@ -569,6 +658,20 @@ private:
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;
     ROCKS_NATIVE() Array<float> morphOverrideValues_;
+    // 래그돌 물리 상태(9.5절 상태 표)다: body handle·뼈 번호·무게·시뮬레이션 표지·생성
+    // scale(physics asset body 순), constraint handle, 생성 때 선형 한계 scale, 루트 body와 그 기준
+    // 컴포넌트 transform(UE RootBodyData), bBlendPhysics다. body 값은 GetPhysicsAsset() 사본에서
+    // 읽는다(사본이 바뀌면 물리 상태를 곧바로 다시 만든다).
+    ROCKS_NATIVE() Array<PhysicsBodyHandle> bodies_;
+    ROCKS_NATIVE() Array<int32> bodyBones_;
+    ROCKS_NATIVE() Array<float> bodyWeights_;
+    ROCKS_NATIVE() Array<bool> bodySimulating_;
+    ROCKS_NATIVE() Array<Vec3d> bodyScales_;
+    ROCKS_NATIVE() Array<PhysicsConstraintHandle> constraints_;
+    ROCKS_NATIVE() double constraintScale_ = 1.0;
+    ROCKS_NATIVE() int32 rootBody_ = NoPhysicsBody;
+    ROCKS_NATIVE() Transform transformToRoot_;
+    ROCKS_NATIVE() bool blendPhysics_ = false;
 };
 
 } // namespace rocks

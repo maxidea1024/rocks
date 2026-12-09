@@ -1137,6 +1137,11 @@ protected:
     // Warning SystemStateRecreateFailed). 만들면 루트로서 자손을 합친다(UE ApplyWeldOnChildren).
     void CreateDeferredBody() noexcept;
 
+    // override 재질을 처음 기다리는지다(받은 값이 없고 요청이 대기 중 — 이때는 body를 만들지
+    // 않는다, 7.1.31절). 자기 body를 직접 만드는 파생(SkeletalMeshComponent 래그돌 — 9.5절)이
+    // 판정에 쓴다.
+    bool IsWaitingForBodyMaterial() const noexcept;
+
     // 물리 시스템 상태(2.3절): World에 장면이 있고 형상이 있으며 실효 충돌 켬이 NoCollision이
     // 아니면 body를 만들고, 등록 해제 때 지운다. 다른 종류는 기반 동작이다. 파생이 재정의하면
     // 이것을 부른다.
