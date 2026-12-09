@@ -85,7 +85,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS-F3 | 기능 | rough diffuse, haziness, fuzz, 셰이딩 품질 단계 | 해당 CVar |
 | LS-F4 | 기능 | Toon BSDF(UE에서 Experimental) | `SubstrateToonBSDF.ush` |
 | LS-V1 | 도구 | 시각화(closure 수, 타일 종류, byte 사용량, 층 분리 debug peel) | `SubstrateVisualize.*` |
-| LS-X1 | 연결 | DynamicGI(Lumen 대응)와 레이 트레이싱, 패스 트레이싱이 closure 데이터를 읽기 | Lumen·RT 파일 |
+| LS-X1 | 연결 | Radia(Lumen 대응)와 레이 트레이싱, 패스 트레이싱이 closure 데이터를 읽기 | Lumen·RT 파일 |
 | LS-X2 | 연결 | 반투명의 closure 여럿(forward 평가), TranslucentColoredTransmittance(dual source blending) | `EngineTypes.h:254` |
 
 빼는 것은 UE가 deprecated나 제거 예정으로 표시한 경로뿐이다(Rocks 원칙 — UE 레거시 제외). 조사 시점에 Substrate 안에서 그런 표시가 있는 기능은 없다. 구현을 시작할 때 다시 확인한다.
@@ -101,7 +101,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS4 | 확률적 조명, DBuffer, rough refraction, 표면 산란(LS-R3–R5) | Renderer 데칼·SSS 단계 |
 | LS5 | glint, specular profile, rough diffuse·haziness·fuzz, Toon(LS-F1–F4) | LS2 |
 | LS6 | 시각화(LS-V1) | LS2 |
-| LS7 | DynamicGI·RT·패스 트레이싱 연결(LS-X1) | 그 기능들의 단계(큰 기능 후속) |
+| LS7 | Radia·RT·패스 트레이싱 연결(LS-X1) | 그 기능들의 단계(큰 기능 후속) |
 
 순서는 계획 고정 순서를 따른다. 화면 마일스톤 뒤 렌더러 RS 단계와 머티리얼 SF1–SF3가 먼저다. 이 문서는 그 뒤에 이어지는 후속 단계를 확보해 두는 것이다.
 
@@ -121,7 +121,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 - 렌더러: RS0(공유 slot·View 상수), RS1(Forward+), RS2(Deferred·GBuffer), RS5(반투명), RS9(고급 shading model), 데칼·SSS 단계.
 - 셰이더 시스템·엔진 셰이더: SL3(BRDF LUT·에너지 보존), A04 단일 slab 평가(완료), A29 Substrate 영역(EngineShaders 4.24절).
 - RenderGraph: RG4 async compute(비동기 분류).
-- 큰 기능 후속: DynamicGI·RT·패스 트레이싱(LS7만).
+- 큰 기능 후속: Radia·RT·패스 트레이싱(LS7만).
 
 ## 7. 다른 문서 개정 요청
 

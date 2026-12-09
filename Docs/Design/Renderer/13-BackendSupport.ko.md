@@ -46,7 +46,7 @@
 | Deferred 정적 그림자 mask(GBufferE) | ○ | ○ | ○(RQ11 뒤) | ○ | `Unsupported`(Forward+는 지원) |
 | decal(Deferred GBuffer decal, Forward+ DBuffer) | ○ | ○ | ○ | ○ | ○(SRV 예산 안, 7.4절) |
 | 정적 축 Baked | ○ | ○ | ○ | ○ | ○ |
-| 동적 축(VoxelConeTracing·DynamicGI) | 각 방식 스펙 | 각 방식 스펙 | 각 방식 스펙 | 각 방식 스펙 | 각 방식 스펙 |
+| 동적 축(VoxelConeTracing·Radia) | 각 방식 스펙 | 각 방식 스펙 | 각 방식 스펙 | 각 방식 스펙 | 각 방식 스펙 |
 | 동적 축 RayTraced·PathTracing(하드웨어) | △ | × | △ | △ | × |
 
 **처리 규칙.**

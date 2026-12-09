@@ -42,4 +42,4 @@
 
 - 모든 GPU 시험은 검증 계층 오류 0(RenderBase 8절)과 렌더 lane·인라인 모드 결과 동일을 함께 요구한다.
 - 기준 영상은 계획 29.2절대로 장면 manifest·카메라 경로·seed·build hash를 고정한다. Vulkan·GLES가 CI에서 NOT RUN이면 로컬 결과를 기록한다(RenderBase 18.1절과 같다).
-- 볼륨 안개·구름·가상 그림자·VirtualGeometry·OIT·DOF·motion blur·HDR 출력은 별도 스펙이다.
+- 볼륨 안개·구름·가상 그림자·Polyte·OIT·DOF·motion blur·HDR 출력은 별도 스펙이다.

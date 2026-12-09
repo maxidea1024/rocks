@@ -30,7 +30,7 @@
 | rect | spot과 같은 반구 투영(근사) | 직접 PCF | RS9 |
 | contact shadow | 조명 함수 안 screen-space ray(깊이 버퍼) | — | RS10 |
 | 가상 그림자(VSM 유사) | 계획 14.2절 별도 모듈 | — | 후속(별도 스펙) |
-| 거리장·RT 그림자 | SDF(DynamicGI G3)·`RayScene` 공유 | — | 후속 |
+| 거리장·RT 그림자 | SDF(Radia G3)·`RayScene` 공유 | — | 후속 |
 
 - **screen shadow mask를 두지 않는다.** 두 경로가 `EvaluateLight` 안에서 atlas·CSM을 직접 표본한다. 그래서 그림자가 F7(base pass 전)에 있어야 하고(6.2절), Forward+의 채널 상한이 없다. 대가는 픽셀당 그림자 표본 비용이고, 측정 MR1에 포함한다.
 - **point 6면.** atlas 타일 6개에 면마다 그린다. 한 번 그리기는 정점 셰이더가 타일마다 viewport를 고르는 viewport index 출력(`SV_ViewportArrayIndex`)이 필요하다. layer 출력(`SV_RenderTargetArrayIndex`)은 cube·array 렌더 타깃용이라 2D atlas(결정 RN10 (가))에는 맞지 않는다(개정 8에서 바로잡음). 셰이더 시스템 개정 17은 두 출력을 런타임 확인 기능 `vertexViewportLayerOutput`으로 열었다(7.2절 7항, 결정 12). UE의 geometry shader 대체(`R/ShadowDepthRendering.cpp:1883`)는 Rocks 셰이더 단계(VS·PS·CS)에 없다. 그래서 1차는 면마다 그리기이고, viewport 출력이 되는 장치의 한 번 그리기는 능력 확장 후속이다(결정 RN10).
