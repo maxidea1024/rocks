@@ -648,8 +648,10 @@ private:
     // 30.4절 개정 121: pass 묶기 실패 수(그래프 실행이 원자로 더함 — 0이 아니면 AO를 넣지 않는다)와
     // 그 뒤 꺼짐을 알렸는가(한 번)다.
     uint32 ambientOcclusionBindFailures_ = 0;
-    // 장면 깊이 형식(30.5절 RS7d0 — PrepareSceneDepth가 고른다)이다.
+    // 장면 깊이 형식(30.5절 RS7d0 — PrepareSceneDepth가 고른다)과 후보가 없음을 알렸는가(한
+    // 번)다.
     graphics::PixelFormat sceneDepthFormat_ = graphics::PixelFormat::Unknown;
+    bool sceneDepthMissingReported_ = false;
     bool ambientOcclusionDisabledReported_ = false;
     // 30.4절 RS7c2: AO를 켠 Forward+ view가 prepass 없이 와 AO 없이 그린다고 알렸는가(한 번)다.
     bool ambientOcclusionForwardPrepassReported_ = false;

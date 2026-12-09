@@ -51,7 +51,7 @@ struct LevelSaveResult {
 // 대상 없음 MissingDependency, 대상 패키지 열기 오류, 패키지가 LevelAsset이 아님 TypeMismatch, 저장
 // 오류(읽기 전용 NewerVersion 등), 할당 실패.
 ROCKS_LEVELASSETSEDITOR_API Result<LevelSaveResult>
-SaveLevel(Allocator& allocator, EditorPackageSet& set, AssetDatabaseLock& lock, World& world,
+SaveLevel(Allocator& allocator, EditorPackageSet& set, const AssetDatabaseLock& lock, World& world,
           ObjectHandle level, AssetId asset, AssetDiagnostic* failure = nullptr) noexcept;
 
 // level을 asset 레벨 패키지의 사본으로 absolutePath(절대 경로)에 쓴다(Docs/Design/RocksStrata/

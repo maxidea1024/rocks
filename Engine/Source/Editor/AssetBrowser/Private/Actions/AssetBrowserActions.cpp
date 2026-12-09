@@ -57,6 +57,7 @@ constexpr TextLiteral MoveOperationText = Loc("AssetBrowser.Operation.Move", "Mo
 constexpr TextLiteral DuplicateOperationText = Loc("AssetBrowser.Operation.Duplicate", "Duplicate");
 constexpr TextLiteral DeleteOperationText = Loc("AssetBrowser.Operation.Delete", "Delete");
 constexpr TextLiteral ImportOperationText = Loc("AssetBrowser.Operation.Import", "Import");
+constexpr TextLiteral CreateOperationText = Loc("AssetBrowser.Operation.Create", "Create");
 
 // 같은 부모 폴더 안 이동이면 Rename이다(UE 이름 바꾸기와 같은 동작).
 Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcept {
@@ -67,6 +68,8 @@ Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcep
         return DeleteOperationText;
     case AssetOperationKind::Import:
         return ImportOperationText;
+    case AssetOperationKind::Create:
+        return CreateOperationText;
     case AssetOperationKind::Move:
         break;
     }
@@ -658,7 +661,7 @@ Result<void> AssetBrowserActions::CollectReplaySelect(bool undo) noexcept {
 
     for (const AssetOperationStep& step : record->steps) {
         StringView path;
-        // 되돌린 복제·임포트는 고를 것이 없다(만든 패키지가 휴지통으로 갔다).
+        // 되돌린 복제·임포트·만들기는 고를 것이 없다(만든 패키지가 휴지통으로 갔다).
         if (undo && !CreatesPackage(step.kind)) {
             path = step.before.View();
         } else if (!undo && step.kind != AssetOperationKind::Delete) {

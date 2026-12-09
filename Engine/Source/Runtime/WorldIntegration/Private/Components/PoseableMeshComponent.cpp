@@ -36,6 +36,18 @@ PoseableMeshComponent::PoseableMeshComponent(Allocator& allocator) noexcept
     : SkinnedMeshComponent(allocator), boneLocal_(allocator), poseBones_(allocator) {
 }
 
+Result<void> PoseableMeshComponent::RejectWhileFollowing(StringView api) const noexcept {
+    if (LeaderPoseComponent().IsNull()) {
+        return Result<void>::Success();
+    }
+
+    Log::Warning(LogPoseableMesh,
+                 "{Api}: poseable mesh {Asset} follows a leader pose; set the leader's bones "
+                 "instead",
+                 api, GetSkinnedAsset().asset);
+    return PoseableInvalid();
+}
+
 Result<uint32> PoseableMeshComponent::FindPoseBone(Name name) const noexcept {
     const int32 bone = BoneIndex(name);
     if (bone < 0 || static_cast<usize>(bone) >= boneLocal_.Size()) {
@@ -64,12 +76,8 @@ Transform3d PoseableMeshComponent::ComposeComponent(uint32 bone) const noexcept 
 
 Result<void> PoseableMeshComponent::SetBoneTransformByName(Name name, const Transform& transform,
                                                            BoneSpace space) noexcept {
-    if (!LeaderPoseComponent().IsNull()) {
-        Log::Warning(LogPoseableMesh,
-                     "SetBoneTransformByName: poseable mesh {Asset} follows a leader pose; set the "
-                     "leader's bones instead",
-                     GetSkinnedAsset().asset);
-        return PoseableInvalid();
+    if (auto allowed = RejectWhileFollowing("SetBoneTransformByName"); !allowed) {
+        return allowed;
     }
 
     auto bone = FindPoseBone(name);
@@ -209,6 +217,10 @@ Result<Vec3d> PoseableMeshComponent::GetBoneScaleByName(Name name, BoneSpace spa
 }
 
 Result<void> PoseableMeshComponent::ResetBoneTransformByName(Name name) noexcept {
+    if (auto allowed = RejectWhileFollowing("ResetBoneTransformByName"); !allowed) {
+        return allowed;
+    }
+
     auto bone = FindPoseBone(name);
     if (!bone) {
         return Result<void>::Failure(bone.Error());
@@ -220,6 +232,10 @@ Result<void> PoseableMeshComponent::ResetBoneTransformByName(Name name) noexcept
 }
 
 Result<void> PoseableMeshComponent::CopyPoseFromSkeletalComponent(ObjectHandle source) noexcept {
+    if (auto allowed = RejectWhileFollowing("CopyPoseFromSkeletalComponent"); !allowed) {
+        return allowed;
+    }
+
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     if (mesh == nullptr || boneLocal_.Size() != mesh->bones.BoneCount() || !HasWorld()) {
         return PoseableInvalid();
@@ -312,6 +328,23 @@ void PoseableMeshComponent::OnSkinnedMeshChanged() noexcept {
         for (uint32 bone = 0; bone < bones.BoneCount(); ++bone) {
             poseBones_[bone] = static_cast<uint16>(bone);
         }
+    }
+
+    ApplyLocalPose();
+}
+
+void PoseableMeshComponent::OnLeaderPoseChanged() noexcept {
+    // UE: follower가 되면 AllocateTransformData가 거짓이라 local을 비우고, 떼면 본 수가 달라 참조
+    // local로 다시 채운다 — 걸 때도 뗄 때도 참조 local이다(보이는 pose와 local이 어긋나지 않게).
+    poseDirty_ = false;
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    if (mesh == nullptr || boneLocal_.Size() != mesh->bones.BoneCount()) {
+        return;
+    }
+
+    const Span<const Transform3f> reference = mesh->bones.ReferenceLocal();
+    for (usize bone = 0; bone < boneLocal_.Size(); ++bone) {
+        boneLocal_[bone] = reference[bone];
     }
 
     ApplyLocalPose();
