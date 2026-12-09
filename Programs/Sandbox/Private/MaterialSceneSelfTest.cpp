@@ -106,6 +106,8 @@ enum class TestMaterial : uint8 {
     DecalBaseColor,
     DecalNormalRoughness,
     DecalEmissive,
+    // AO decal(RS7d4 30.5절 — 끝의 AO decal 프레임만 장면 E 벽에 쓴다).
+    DecalOcclusion,
     Count
 };
 
@@ -128,7 +130,8 @@ constexpr const char* MaterialPaths[TestMaterialCount] = {"/Game/Materials/M_Unl
                                                           "/Game/Materials/M_LitOccluded",
                                                           "/Game/Materials/M_DecalBaseColor",
                                                           "/Game/Materials/M_DecalNormalRoughness",
-                                                          "/Game/Materials/M_DecalEmissive"};
+                                                          "/Game/Materials/M_DecalEmissive",
+                                                          "/Game/Materials/M_DecalOcclusion"};
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[TestMaterialCount][3] = {
@@ -136,7 +139,7 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
     {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -920,8 +923,9 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)} {
-        static_assert(TestMaterialCount == 19, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 20, "LoadedContent initializes one array per material");
     }
 
     const Material* materials[TestMaterialCount] = {};
@@ -1154,7 +1158,10 @@ struct SceneRun {
               AmbientOcclusionFrameReadback(allocator)},
           forwardAmbientOcclusionBaseline(allocator),
           forwardAmbientOcclusionOccludedBaseline(allocator), decalBaseline(allocator),
-          decals(allocator), forwardDecalBaseline(allocator), forwardDecals(allocator) {
+          decals(allocator), forwardDecalBaseline(allocator), forwardDecals(allocator),
+          ambientOcclusionDecalBaseline(allocator), ambientOcclusionDecals(allocator),
+          forwardAmbientOcclusionDecalBaseline(allocator),
+          forwardAmbientOcclusionDecals(allocator) {
     }
 
     render::RenderView view;
@@ -1261,6 +1268,11 @@ struct SceneRun {
     DecalFrameReadback decals;
     DecalFrameReadback forwardDecalBaseline;
     DecalFrameReadback forwardDecals;
+    // AO 기준 프레임과 AO decal 프레임(30.5절 RS7d4 — 두 view)이다.
+    DecalFrameReadback ambientOcclusionDecalBaseline;
+    DecalFrameReadback ambientOcclusionDecals;
+    DecalFrameReadback forwardAmbientOcclusionDecalBaseline;
+    DecalFrameReadback forwardAmbientOcclusionDecals;
     bool ok = false;
 };
 
@@ -1782,6 +1794,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // 프레임은 벽에 decal 셋을 더한다(카메라·광원은 그대로라 decal 밖은 bit 단위로 같다).
     const uint64 decalBaselineFrame = ambientOcclusionFrames[AmbientOcclusionOccludedFrame] + 1;
     const uint64 decalFrame = decalBaselineFrame + 1;
+    // 그 뒤 두 프레임(30.5절 RS7d4): decal 셋 그대로 화면 AO를 켠 기준, 그다음 프레임은 AO decal을
+    // 더한다(AO만 쓰는 decal이라 GBuffer·AO 입력이 같다).
+    const uint64 ambientOcclusionDecalBaselineFrame = decalFrame + 1;
+    const uint64 ambientOcclusionDecalFrame = ambientOcclusionDecalBaselineFrame + 1;
     render::ViewDesc ambientOcclusionPaths[AmbientOcclusionFrameCount][2];
     for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
         ambientOcclusionPaths[index][0] = view;
@@ -1882,7 +1898,21 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         decalView.preExposure = DecalTestPreExposure;
     }
 
-    for (uint64 frame = FirstFrame; frame <= decalFrame; ++frame) {
+    // AO decal 두 프레임의 view는 decal view에 기본 설정 화면 AO(SSAO — TAA 끔이라 무작위 offset이
+    // 프레임마다 같다)를 켠다.
+    render::ViewDesc ambientOcclusionDecalPaths[] = {decalPaths[0], decalPaths[1]};
+    for (uint32 index = 0; index < 2; ++index) {
+        ambientOcclusionDecalPaths[index].post =
+            ambientOcclusionPaths[AmbientOcclusionOccludedFrame][index].post;
+    }
+
+    render::RenderDecalAdd ambientOcclusionDecalAdd;
+    ambientOcclusionDecalAdd.id = render::RenderDecalId{SlotHandle{DecalTestSpecCount, 1}};
+    ambientOcclusionDecalAdd.desc.decalToWorld = AmbientOcclusionDecalBox();
+    ambientOcclusionDecalAdd.desc.material = MaterialIdOf(TestMaterial::DecalOcclusion);
+    ambientOcclusionDecalAdd.desc.fadeScreenSize = 0.0;
+
+    for (uint64 frame = FirstFrame; frame <= ambientOcclusionDecalFrame; ++frame) {
         uint32 aoIndex = AmbientOcclusionFrameCount;
         for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
             aoIndex = frame == ambientOcclusionFrames[index] ? index : aoIndex;
@@ -1893,13 +1923,19 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         render::RenderHandle exportedForwardAo[AmbientOcclusionExportCount] = {};
         render::RenderHandle exportedDecal[DecalExportCount] = {};
         render::RenderHandle exportedForwardDecal[DecalExportCount] = {};
-        DecalFrameReadback* decalReadback = frame == decalBaselineFrame ? &out.decalBaseline
-                                            : frame == decalFrame       ? &out.decals
-                                                                        : nullptr;
-        DecalFrameReadback* forwardDecalReadback = frame == decalBaselineFrame
-                                                       ? &out.forwardDecalBaseline
-                                                   : frame == decalFrame ? &out.forwardDecals
-                                                                         : nullptr;
+        DecalFrameReadback* decalReadback =
+            frame == decalBaselineFrame                   ? &out.decalBaseline
+            : frame == decalFrame                         ? &out.decals
+            : frame == ambientOcclusionDecalBaselineFrame ? &out.ambientOcclusionDecalBaseline
+            : frame == ambientOcclusionDecalFrame         ? &out.ambientOcclusionDecals
+                                                          : nullptr;
+        DecalFrameReadback* forwardDecalReadback =
+            frame == decalBaselineFrame ? &out.forwardDecalBaseline
+            : frame == decalFrame       ? &out.forwardDecals
+            : frame == ambientOcclusionDecalBaselineFrame
+                ? &out.forwardAmbientOcclusionDecalBaseline
+            : frame == ambientOcclusionDecalFrame ? &out.forwardAmbientOcclusionDecals
+                                                  : nullptr;
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1914,7 +1950,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         if (decalReadback != nullptr) {
-            packetE.views = Span<const render::ViewDesc>(decalPaths, 2);
+            packetE.views = frame >= ambientOcclusionDecalBaselineFrame
+                                ? Span<const render::ViewDesc>(ambientOcclusionDecalPaths, 2)
+                                : Span<const render::ViewDesc>(decalPaths, 2);
         }
 
         if (frame == FirstFrame) {
@@ -1938,6 +1976,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetE.changes.adds = Span<const render::RenderInstanceAdd>(&receiveOffAdd, 1);
         } else if (frame == decalFrame) {
             packetE.changes.decalAdds = decalAdds;
+        } else if (frame == ambientOcclusionDecalFrame) {
+            packetE.changes.decalAdds =
+                Span<const render::RenderDecalAdd>(&ambientOcclusionDecalAdd, 1);
         } else if (frame == occludedBaselineFrame) {
             packetE.changes.materialAssignments =
                 Span<const render::RenderMaterialAssignment>(&occludedWall, 1);
@@ -2235,8 +2276,12 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 if (ok) {
                     decalReadback->view = renderer.Views()[1].view;
                     forwardDecalReadback->view = renderer.Views()[0].view;
-                    ok = ExportDecalFrame(graph, outputs[4], exportedDecal) &&
-                         ExportDecalFrame(graph, outputs[3], exportedForwardDecal);
+                    // 화면 AO는 AO decal 두 프레임의 Deferred view만 읽는다(다른 decal 프레임은
+                    // AO가 꺼져 1×1 흰 텍스처다).
+                    const bool aoDecalFrame = frame == ambientOcclusionDecalBaselineFrame ||
+                                              frame == ambientOcclusionDecalFrame;
+                    ok = ExportDecalFrame(graph, outputs[4], aoDecalFrame, exportedDecal) &&
+                         ExportDecalFrame(graph, outputs[3], false, exportedForwardDecal);
                 }
             }
 
@@ -4839,6 +4884,10 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     CheckDecalFrames(label, run.decalBaseline, run.decals, &Check);
     CheckForwardDecalFrames(label, run.forwardDecalBaseline, run.forwardDecals, run.decalBaseline,
                             run.decals, &Check);
+    // Deferred AO decal(RS7d4)이다.
+    CheckAmbientOcclusionDecalFrames(
+        label, run.ambientOcclusionDecalBaseline, run.ambientOcclusionDecals,
+        run.forwardAmbientOcclusionDecalBaseline, run.forwardAmbientOcclusionDecals, &Check);
 
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).

@@ -1054,6 +1054,16 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
 
 void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
                               Array<RenderHandle>& retired) noexcept {
+    // 그 장면의 decal 건너뛰기 항목도 지운다(RS7d3 리뷰 반영 — 놓인 장면 항목이 남지 않게).
+    usize kept = 0;
+    for (usize index = 0; index < decalSkipReports_.Size(); ++index) {
+        if (!(decalSkipReports_[index].scene == scene)) {
+            decalSkipReports_[kept++] = decalSkipReports_[index];
+        }
+    }
+
+    // 줄이기만 하므로 실패하지 않는다.
+    (void)decalSkipReports_.TryResize(kept);
     for (usize index = 0; index < scenes_.Size(); ++index) {
         if (scenes_[index]->scene == scene) {
             ReleaseScene(device, *scenes_[index], retired);
@@ -3094,16 +3104,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ReportDecalSkips(scene, renderScene->Decals(), skipped.View(), viewDecals.View());
         }
 
+        // DBuffer는 이 view에 그릴 decal이 있을 때만 만든다(없으면 base pass가 clear 값 1×1 셋을
+        // 읽는다). prepass 강제는 장면 단위다(RS7d3 리뷰 반영 — decal이 화면을 드나들 때 prepass와
+        // 그것에 매인 Forward+ 화면 AO·occlusion culling이 켜졌다 꺼지지 않게).
         const bool dbufferDecals =
             decalView && !deferred &&
             ViewHasDecalStage(viewDecals.View(), DecalRenderStage::BeforeBasePass);
-        if (dbufferDecals && !desc_.depthPrepass && !decalForcedPrepassReported_) {
-            Log::Info(LogRenderer, "Renderer depth prepass is off, but a Forward+ view has DBuffer "
-                                   "decals; the prepass is drawn for that view");
+        const bool sceneDBufferDecals =
+            decalView && !deferred &&
+            SceneHasDecalStage(renderScene->Decals(), renderer_->Materials(), view.view.renderPath,
+                               DecalRenderStage::BeforeBasePass);
+        if (sceneDBufferDecals && !desc_.depthPrepass && !decalForcedPrepassReported_) {
+            Log::Info(LogRenderer, "Renderer depth prepass is off, but a Forward+ view's scene has "
+                                   "DBuffer decals; the prepass is drawn for that view");
             decalForcedPrepassReported_ = true;
         }
 
-        prepass = desc_.depthPrepass || !drawMaterials || dbufferDecals;
+        prepass = desc_.depthPrepass || !drawMaterials || sceneDBufferDecals || dbufferDecals;
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
@@ -3686,7 +3703,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        const auto addDecals = [&](DecalRenderStage stage) noexcept -> Result<void> {
+        // screenAmbientOcclusion은 AmbientOcclusion stage만 쓴다.
+        const auto addDecals =
+            [&](DecalRenderStage stage,
+                GraphTexture screenAmbientOcclusion = {}) noexcept -> Result<void> {
             DecalStageInputs decalInputs;
             decalInputs.stage = stage;
             decalInputs.decals = viewDecals.View();
@@ -3700,6 +3720,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             decalInputs.dbufferA = dbuffer[0];
             decalInputs.dbufferB = dbuffer[1];
             decalInputs.dbufferC = dbuffer[2];
+            decalInputs.screenAmbientOcclusion = screenAmbientOcclusion;
             decalInputs.depth = depth.Value();
             return AddDecalStage(device, handles, graph, cache, importedTextures, decalInputs);
         };
@@ -4145,6 +4166,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             output.screenAmbientOcclusion = screenAo;
+        }
+
+        // Deferred AO decal(30.5절 RS7d4 — UE ProcessAfterBasePass의 Levels > 0 갈래: 화면 AO가
+        // 만들어졌을 때만 그 최종 출력에 곱한다. 흰 대체·GTAO 이력에는 쓰지 않는다).
+        if (decalView && deferred && screenAo != aoWhite) {
+            if (auto added = addDecals(DecalRenderStage::AmbientOcclusion, screenAo); !added) {
+                return added;
+            }
         }
 
         // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB·화면 AO 뒤)이다.

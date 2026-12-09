@@ -7,7 +7,7 @@
 #include <Renderer/DecalRendering.h>
 #include <stdio.h>
 
-// 머티리얼 장면 self-test의 decal 몫이다(Docs/Design/Renderer 30.5절 RS7d2b·RS7d3b).
+// 머티리얼 장면 self-test의 decal 몫이다(Docs/Design/Renderer 30.5절 RS7d2b·RS7d3b·RS7d4).
 namespace sandbox {
 
 namespace {
@@ -19,6 +19,7 @@ constexpr double NormalDecalTangentNormal[3] = {0.6, 0.0, 0.8};
 // roughness만 이었으므로 묶음의 metallic·specular는 고전 preset 기본값(0·0.5)이다.
 constexpr float NormalDecalSurface[3] = {0.0f, 0.5f, 0.9f};
 constexpr float EmissiveDecalColor[3] = {2.0f, 1.0f, 0.5f};
+constexpr float OcclusionDecalAmbientOcclusion = 0.25f;
 
 // decal 상자 반 크기(cm — 투영 축 X 두께, Y·Z 넓이)와 벽 위치다.
 constexpr double DecalHalfDepth = 30.0;
@@ -39,10 +40,13 @@ constexpr int ByteTolerance = 2;
 constexpr int TenBitTolerance = 2;
 constexpr float ColorRelativeTolerance = 4.0e-3f;
 constexpr float ColorAbsoluteTolerance = 1.0e-4f;
-// 두 경로 decal 변화 대조(25.5절 RS2c와 같은 경로 차이 허용 — 채널 8/255 + 2%)다. 기준 프레임의
-// 경로 차이에 더한다.
+// 두 경로 decal 변화량 대조(25.5절 RS2c와 같은 경로 차이 허용 — 채널 8/255 + 2%)다.
 constexpr float PathTolerance = 8.0f / 255.0f;
 constexpr float PathRelativeTolerance = 0.02f;
+// decal이 Forward+ 장면 색을 바꿨다고 세는 채널 변화량 하한이다. 경로 허용(8/255)과 따로 둔다 —
+// 시험 장면의 base color decal 변화량은 4/255–0.031(경로 허용 바로 아래)이고 두 경로 변화량
+// 차이는 최대 0.021이다(RS7d4 측정, 6 장치). Forward+가 decal을 적용하지 않으면 센 수가 0이다.
+constexpr float DecalChangeThreshold = 4.0f / 255.0f;
 // 대조 픽셀 하한(decal마다, 수신 끔 cube)이다.
 constexpr rocks::uint32 MinDecalPixels = 200;
 constexpr rocks::uint32 MinReceiveOffPixels = 20;
@@ -61,6 +65,9 @@ const DecalTestSpec Specs[] = {
      DecalBox(WallX - NormalDecalWallLocalX * DecalHalfDepth, -140.0, 110.0)},
     {DecalTestKind::Emissive, DecalBox(WallX, 130.0, -120.0)}};
 static_assert(sizeof(Specs) / sizeof(Specs[0]) == DecalTestSpecCount);
+// AO decal 상자 중심(벽 왼쪽 아래 — 다른 셋과 겹치지 않는다)이다.
+constexpr double OcclusionDecalY = -140.0;
+constexpr double OcclusionDecalZ = -120.0;
 
 float HalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     const rocks::uint16 bits =
@@ -230,11 +237,18 @@ const char* const KindNames[DecalTestSpecCount] = {"base color", "normal and rou
 } // namespace
 
 bool ExportDecalFrame(rocks::render::RenderGraph& graph,
-                      const rocks::render::RendererSceneOutput& output,
+                      const rocks::render::RendererSceneOutput& output, bool withAmbientOcclusion,
                       rocks::render::RenderHandle (&exported)[DecalExportCount]) noexcept {
     const rocks::render::GraphTexture textures[DecalExportCount] = {
-        output.sceneColor, output.depth,    output.gbufferA, output.gbufferB,
-        output.gbufferC,   output.dbufferA, output.dbufferB, output.dbufferC};
+        output.sceneColor,
+        output.depth,
+        output.gbufferA,
+        output.gbufferB,
+        output.gbufferC,
+        output.dbufferA,
+        output.dbufferB,
+        output.dbufferC,
+        withAmbientOcclusion ? output.screenAmbientOcclusion : rocks::render::GraphTexture{}};
     for (rocks::uint32 index = 0; index < DecalExportCount; ++index) {
         if (textures[index].IsNull()) {
             continue;
@@ -278,7 +292,8 @@ void ReadDecalFrame(rocks::graphics::Device& device, rocks::render::RenderHandle
                           {&out.gbufferC, pixels * 4, 0, 4},
                           {&out.dbufferA, pixels * 4, 0, 5},
                           {&out.dbufferB, pixels * 4, 0, 6},
-                          {&out.dbufferC, pixels * 4, 0, 7}};
+                          {&out.dbufferC, pixels * 4, 0, 7},
+                          {&out.screenAmbientOcclusion, pixels * 4, 0, 8}};
     for (const Read& read : reads) {
         // 출력에 없던 텍스처(export하지 않은 자리)는 비워 둔다.
         if (exported[read.export_].IsNull()) {
@@ -309,6 +324,10 @@ rocks::Mat4d DecalReceiveOffCube() noexcept {
         rocks::Vec4d(0.0, ReceiveOffCubeScale, 0.0, 0.0),
         rocks::Vec4d(0.0, 0.0, ReceiveOffCubeScale, 0.0),
         rocks::Vec4d(WallX - ReceiveOffCubeWallGap, center.y, center.z, 1.0));
+}
+
+rocks::Mat4d AmbientOcclusionDecalBox() noexcept {
+    return DecalBox(WallX, OcclusionDecalY, OcclusionDecalZ);
 }
 
 void CheckDecalFrames(const char* label, const DecalFrameReadback& baseline,
@@ -579,22 +598,27 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
                 continue;
             }
 
-            // base pass 적용: 장면 색이 바뀌고, 그 결과는 Deferred 경로(GBuffer decal)와 기준
-            // 프레임의 경로 차이 + 경로 허용 안이다(decal 하나의 선형 블렌드는 두 경로가 같다 —
-            // 저장 양자화 차이만).
-            kindChanged[inside] += sameColor ? 0u : 1u;
+            // base pass 적용: 장면 색 변화량(decal − 기준)이 Deferred 경로(GBuffer decal)의
+            // 변화량과 경로 허용(채널 8/255 + 두 프레임 큰 값의 2%) 안이다(decal 하나의 선형
+            // 블렌드는 두 경로가 같다 — 저장 양자화 차이만). 변화는 DecalChangeThreshold보다 커야
+            // 센다.
             bool pathOk = true;
+            bool changed = false;
             for (rocks::uint32 channel = 0; channel < 3; ++channel) {
-                const float forward = HalfAt(decals.color, pixel * 4 + channel);
-                const float deferred = HalfAt(deferredDecals.color, pixel * 4 + channel);
-                const float baseDifference =
-                    rocks::math::Abs(HalfAt(baseline.color, pixel * 4 + channel) -
-                                     HalfAt(deferredBaseline.color, pixel * 4 + channel));
-                pathOk = pathOk && rocks::math::Abs(forward - deferred) <=
-                                       baseDifference + PathTolerance +
-                                           PathRelativeTolerance * rocks::math::Abs(forward);
+                const float forwardBefore = HalfAt(baseline.color, pixel * 4 + channel);
+                const float forwardAfter = HalfAt(decals.color, pixel * 4 + channel);
+                const float deferredDelta = HalfAt(deferredDecals.color, pixel * 4 + channel) -
+                                            HalfAt(deferredBaseline.color, pixel * 4 + channel);
+                const float forwardDelta = forwardAfter - forwardBefore;
+                const float tolerance =
+                    PathTolerance +
+                    PathRelativeTolerance * rocks::math::Max(rocks::math::Abs(forwardBefore),
+                                                             rocks::math::Abs(forwardAfter));
+                pathOk = pathOk && rocks::math::Abs(forwardDelta - deferredDelta) <= tolerance;
+                changed = changed || rocks::math::Abs(forwardDelta) > DecalChangeThreshold;
             }
 
+            kindChanged[inside] += changed ? 1u : 0u;
             kindMismatches[inside] += pathOk ? 0u : 1u;
         }
     }
@@ -645,6 +669,138 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
           "Forward+ decal frames keep the scene depth and stencil of the baseline");
     check(receiveOff >= MinReceiveOffPixels,
           "the receive-off instance covers Forward+ pixels inside a decal box");
+}
+
+void CheckAmbientOcclusionDecalFrames(const char* label, const DecalFrameReadback& baseline,
+                                      const DecalFrameReadback& decals,
+                                      const DecalFrameReadback& forwardBaseline,
+                                      const DecalFrameReadback& forwardDecals,
+                                      DecalCheck check) noexcept {
+    check(baseline.present && decals.present && forwardBaseline.present && forwardDecals.present,
+          "the ambient occlusion decal frames are read back");
+    if (!baseline.present || !decals.present || !forwardBaseline.present ||
+        !forwardDecals.present) {
+        return;
+    }
+
+    DecalFrameSetup setup;
+    if (!PrepareDecalFrames(baseline, decals, check, setup)) {
+        return;
+    }
+
+    const rocks::render::RenderView& view = decals.view;
+    const rocks::usize pixels = static_cast<rocks::usize>(view.bufferSize.x) * view.bufferSize.y;
+    const bool aoRead = baseline.screenAmbientOcclusion.Size() == pixels * 4 &&
+                        decals.screenAmbientOcclusion.Size() == pixels * 4;
+    check(aoRead, "the ambient occlusion decal frames have Deferred screen AO");
+    auto computed = rocks::render::ComputeDecalTransforms(AmbientOcclusionDecalBox(), view);
+    check(computed.IsOk(), "the ambient occlusion decal transform is invertible");
+    if (!aoRead || !computed) {
+        return;
+    }
+
+    const rocks::render::DecalTransforms& transforms = computed.Value();
+    rocks::uint32 depthStencilMismatches = 0;
+    rocks::uint32 unchangedMismatches = 0;
+    rocks::uint32 aoPixels = 0;
+    rocks::uint32 aoMismatches = 0;
+    rocks::uint32 brighter = 0;
+    rocks::uint32 changed = 0;
+    rocks::uint32 uncertain = 0;
+    for (rocks::int32 y = view.viewRectMin.y; y < view.viewRectMin.y + view.renderSize.y; ++y) {
+        for (rocks::int32 x = view.viewRectMin.x; x < view.viewRectMin.x + view.renderSize.x; ++x) {
+            const rocks::usize pixel =
+                static_cast<rocks::usize>(y) * setup.width + static_cast<rocks::usize>(x);
+            depthStencilMismatches += Same(baseline.depth, decals.depth, pixel * 4, 4) &&
+                                              baseline.stencil[pixel] == decals.stencil[pixel]
+                                          ? 0u
+                                          : 1u;
+            const float deviceZ = FloatAt(decals.depth, pixel);
+            const bool receives =
+                (decals.stencil[pixel] & rocks::render::RendererStencilReceiveDecal) != 0;
+            Coverage coverage = Coverage::Outside;
+            rocks::Vec3d local;
+            if (deviceZ > 0.0f) {
+                local = rocks::render::SvPositionToDecalLocal(transforms.svPositionToDecal, x + 0.5,
+                                                              y + 0.5, deviceZ);
+                coverage = CoverageOf(local);
+            }
+
+            if (coverage == Coverage::Uncertain) {
+                ++uncertain;
+                continue;
+            }
+
+            const bool sameAo =
+                Same(baseline.screenAmbientOcclusion, decals.screenAmbientOcclusion, pixel * 4, 4);
+            const bool sameColor = Same(baseline.color, decals.color, pixel * 8, 8);
+            if (coverage == Coverage::Outside || !receives) {
+                unchangedMismatches += sameAo && sameColor ? 0u : 1u;
+                continue;
+            }
+
+            // AO 대상: R = Dst × lerp(1, AO, opacity × fading)(G·B·A는 쓰기 mask 밖)이다.
+            ++aoPixels;
+            const float fading = rocks::render::ComputeDecalPixel(local, 1.0f).fading;
+            const float source = 1.0f + (OcclusionDecalAmbientOcclusion - 1.0f) * fading;
+            const int expected =
+                Quantize(baseline.screenAmbientOcclusion[pixel * 4] / 255.0f * source, 255.0f);
+            const bool aoOk =
+                Distance(expected, decals.screenAmbientOcclusion[pixel * 4]) <= ByteTolerance &&
+                Same(baseline.screenAmbientOcclusion, decals.screenAmbientOcclusion, pixel * 4 + 1,
+                     3);
+            aoMismatches += aoOk ? 0u : 1u;
+            // 조명이 화면 AO를 읽는다(가려짐은 밝게 하지 않는다).
+            changed += sameColor ? 0u : 1u;
+            for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+                const float before = HalfAt(baseline.color, pixel * 4 + channel);
+                const float after = HalfAt(decals.color, pixel * 4 + channel);
+                brighter += after > before + ColorRelativeTolerance * rocks::math::Abs(before) +
+                                        ColorAbsoluteTolerance
+                                ? 1u
+                                : 0u;
+            }
+        }
+    }
+
+    // Forward+는 AO decal을 그리지 않는다(UE forward에 AO stage가 없다).
+    const rocks::render::RenderView& forwardView = forwardDecals.view;
+    const bool forwardComparable = forwardBaseline.color.Size() == forwardDecals.color.Size() &&
+                                   forwardBaseline.view.bufferSize.x == forwardView.bufferSize.x &&
+                                   forwardBaseline.view.bufferSize.y == forwardView.bufferSize.y;
+    rocks::uint32 forwardMismatches = 0;
+    const rocks::usize forwardWidth = static_cast<rocks::usize>(forwardView.bufferSize.x);
+    for (rocks::int32 y = forwardView.viewRectMin.y;
+         forwardComparable && y < forwardView.viewRectMin.y + forwardView.renderSize.y; ++y) {
+        for (rocks::int32 x = forwardView.viewRectMin.x;
+             x < forwardView.viewRectMin.x + forwardView.renderSize.x; ++x) {
+            const rocks::usize pixel =
+                static_cast<rocks::usize>(y) * forwardWidth + static_cast<rocks::usize>(x);
+            forwardMismatches +=
+                Same(forwardBaseline.color, forwardDecals.color, pixel * 8, 8) ? 0u : 1u;
+        }
+    }
+
+    if (aoMismatches != 0 || aoPixels < MinDecalPixels || unchangedMismatches != 0 ||
+        brighter != 0 || changed < MinDecalPixels || depthStencilMismatches != 0 ||
+        forwardMismatches != 0) {
+        printf("    %s AO decal: %u of %u pixels differ from the CPU blend, %u changed color, %u "
+               "brighter channels, %u outside changed, %u depth or stencil changed, %u "
+               "uncertain, %u Forward+ pixels changed\n",
+               label, aoMismatches, aoPixels, changed, brighter, unchangedMismatches,
+               depthStencilMismatches, uncertain, forwardMismatches);
+    }
+
+    check(aoPixels >= MinDecalPixels && aoMismatches == 0,
+          "an ambient occlusion decal multiplies the Deferred screen AO like the CPU reference");
+    check(unchangedMismatches == 0, "screen AO and scene color outside the ambient occlusion decal "
+                                    "are bit-identical to the baseline");
+    check(changed >= MinDecalPixels && brighter == 0,
+          "Deferred lighting reads the decal-modified screen AO and only darkens");
+    check(depthStencilMismatches == 0,
+          "the ambient occlusion decal pass leaves scene depth and stencil unchanged");
+    check(forwardComparable && forwardMismatches == 0,
+          "Forward+ views draw no ambient occlusion decals");
 }
 
 } // namespace sandbox

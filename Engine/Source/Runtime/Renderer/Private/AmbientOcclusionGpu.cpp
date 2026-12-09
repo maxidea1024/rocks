@@ -187,6 +187,17 @@ Result<GraphTexture> CreateStorageTexture(RenderGraph& graph, IntVec2 extent,
     return graph.CreateTexture(desc, name);
 }
 
+// 최종 화면 AO다(AO decal stage가 색 대상으로 붙인다 — 30.5절 RS7d4).
+Result<GraphTexture> CreateScreenTexture(RenderGraph& graph, IntVec2 extent,
+                                         const char* name) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(extent.x);
+    desc.height = static_cast<uint32>(extent.y);
+    desc.format = RendererScreenAmbientOcclusionFormat;
+    desc.usage = graphics::TextureUsage::Storage | graphics::TextureUsage::RenderTarget;
+    return graph.CreateTexture(desc, name);
+}
+
 // pass 하나를 넣는다(reads는 읽기 텍스처, target은 쓰기 대상).
 Result<void> AddAmbientOcclusionPass(RenderGraph& graph, const AmbientOcclusionShaders& opened,
                                      uint32 index, graphics::PipelineHandle pipeline,
@@ -348,8 +359,10 @@ Result<AmbientOcclusionOutputs> AddGtaoPasses(RenderGraph& graph, PipelineCache&
     // pass 하나다(input은 앞 AO — Combined는 비워 흰 자리를 묶는다).
     const auto addGtao = [&](uint32 index, GraphTexture input, ComputeGroupCount groups,
                              const char* name) noexcept -> Result<GraphTexture> {
-        auto texture =
-            CreateStorageTexture(graph, plan.scene.extent, graphics::PixelFormat::RGBA8Unorm, name);
+        auto texture = index == GtaoUpsampleIndex
+                           ? CreateScreenTexture(graph, plan.scene.extent, name)
+                           : CreateStorageTexture(graph, plan.scene.extent,
+                                                  graphics::PixelFormat::RGBA8Unorm, name);
         AmbientOcclusionParameters* parameters =
             graph.AllocateParameters<AmbientOcclusionParameters>();
         if (!texture || parameters == nullptr) {
@@ -605,8 +618,11 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
                              GraphTexture normals, GraphTexture downsampled,
                              const AmbientOcclusionViewport* downsampledViewport, bool setupAsInput,
                              const char* name) noexcept -> Result<GraphTexture> {
-        auto texture =
-            CreateStorageTexture(graph, viewport.extent, graphics::PixelFormat::RGBA8Unorm, name);
+        // final은 장면 viewport다(step은 setup viewport).
+        auto texture = &viewport == &plan.scene
+                           ? CreateScreenTexture(graph, viewport.extent, name)
+                           : CreateStorageTexture(graph, viewport.extent,
+                                                  graphics::PixelFormat::RGBA8Unorm, name);
         AmbientOcclusionParameters* parameters =
             graph.AllocateParameters<AmbientOcclusionParameters>();
         if (!texture || parameters == nullptr) {

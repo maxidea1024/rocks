@@ -326,6 +326,14 @@ ROCKS_RENDERER_API uint32 DecalBatchEnd(Span<const ViewDecal> decals, Span<const
 ROCKS_RENDERER_API bool ViewHasDecalStage(Span<const ViewDecal> decals,
                                           DecalRenderStage stage) noexcept;
 
+// 장면 decal 표에 path에서 stage를 그리는 decal이 하나라도 있는가다(30.5절 RS7d3 리뷰 반영 —
+// frustum·화면 크기 fade를 보지 않는 장면 단위 판정이라 카메라가 움직여도 바뀌지 않는다. Forward+
+// view의 depth prepass 강제가 쓴다 — UE ShouldForceFullDepthPass도 프레임마다 바뀌지 않는
+// 결정이다). 표시 끔·머티리얼 없음·그릴 수 없는 판정·decal 영역이 아닌 머티리얼은 세지 않는다.
+ROCKS_RENDERER_API bool SceneHasDecalStage(const RenderDecalTable& decals,
+                                           const RenderMaterialTable& materials, RenderPath path,
+                                           DecalRenderStage stage) noexcept;
+
 // 대상 블렌드 상태가 모두 같은가다(30.5절 RS7d3). 다르면 장치의 독립 블렌드가 있어야 그릴 수
 // 있다. 빈 목록·대상 하나는 참이다.
 ROCKS_RENDERER_API bool

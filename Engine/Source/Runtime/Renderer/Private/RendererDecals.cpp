@@ -153,9 +153,12 @@ void RendererGpu::ReportDecalSkips(RenderSceneId scene, const RenderDecalTable& 
     usize kept = 0;
     for (usize index = 0; index < decalSkipReports_.Size(); ++index) {
         const DecalSkipReport report = decalSkipReports_[index];
-        bool keep = !(report.scene == scene) || table.Find(report.id) != nullptr;
-        for (const ViewDecal& decal : drawn) {
-            keep = keep && !(report.scene == scene && decal.id == report.id);
+        // 이 장면의 살아 있는 decal 항목만 그려진 목록과 맞춘다(항목은 원인이 있는 decal만이라
+        // 적다).
+        const bool ownScene = report.scene == scene;
+        bool keep = !ownScene || table.Find(report.id) != nullptr;
+        for (usize at = 0; keep && ownScene && at < drawn.Size(); ++at) {
+            keep = !(drawn[at].id == report.id);
         }
 
         if (keep) {
@@ -312,8 +315,9 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
         const DecalRenderTargetMode mode =
             DecalRenderTargetModeOf(inputs.decals[order[begin]].desc, inputs.stage);
         // 대상 묶음(UE GetDeferredDecalPassParameters — GBuffer: SceneColor·A·B·C, NoNormal:
-        // SceneColor·B·C, DBuffer: A·B·C, SceneColor: SceneColor)이다. DBuffer 첫 구간은 clear
-        // 값으로 연다(30.5절 RS7d3 — 그릴 decal이 없어도 pass를 넣어 base pass가 읽을 값을 만든다).
+        // SceneColor·B·C, DBuffer: A·B·C, SceneColor: SceneColor, AO: 화면 AO)이다. DBuffer 첫
+        // 구간은 clear 값으로 연다(30.5절 RS7d3 — 그릴 decal이 없어도 pass를 넣어 base pass가 읽을
+        // 값을 만든다).
         GraphTexture colors[DecalMaxRenderTargets];
         graphics::PixelFormat formats[DecalMaxRenderTargets] = {};
         graphics::ClearColor clears[DecalMaxRenderTargets] = {};
@@ -340,6 +344,8 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
             addColor(inputs.dbufferC, RendererDBufferCFormat, RendererDBufferCClear);
         } else if (mode == DecalRenderTargetMode::SceneColor) {
             addColor(inputs.sceneColor, RendererSceneColorFormat, {});
+        } else if (mode == DecalRenderTargetMode::AmbientOcclusion) {
+            addColor(inputs.screenAmbientOcclusion, RendererScreenAmbientOcclusionFormat, {});
         } else {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }

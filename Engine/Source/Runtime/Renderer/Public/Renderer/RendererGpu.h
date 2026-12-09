@@ -665,6 +665,8 @@ private:
         GraphTexture dbufferA;
         GraphTexture dbufferB;
         GraphTexture dbufferC;
+        // 최종 화면 AO(AmbientOcclusion stage — 30.5절 RS7d4)다.
+        GraphTexture screenAmbientOcclusion;
         GraphTexture depth;
     };
     Result<void> AddDecalStage(graphics::Device& device, RenderHandleTable& handles,

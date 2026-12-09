@@ -76,9 +76,14 @@ struct AmbientOcclusionInputs {
     uint32* bindFailures = nullptr;
 };
 
+// 최종 화면 AO 형식이다(UE PF_G8 — R만 쓴다). 최종 출력은 용도 Storage | RenderTarget이다(AO
+// decal stage가 색 대상으로 붙여 곱한다 — 30.5절 RS7d4).
+inline constexpr graphics::PixelFormat RendererScreenAmbientOcclusionFormat =
+    graphics::PixelFormat::RGBA8Unorm;
+
 // pass 결과다(시험·진단이 export해 읽는다 — 없는 level은 null).
 struct AmbientOcclusionOutputs {
-    // 화면 AO(RGBA8Unorm R, 장면 extent — 사각형 밖은 정의되지 않음)다.
+    // 화면 AO(RendererScreenAmbientOcclusionFormat R, 장면 extent — 사각형 밖은 정의되지 않음)다.
     GraphTexture screen;
     // setup(RGBA16Float)과 step(RGBA8Unorm R) — [0] ½, [1] ¼이다.
     GraphTexture setup[2];

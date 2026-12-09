@@ -683,6 +683,31 @@ bool ViewHasDecalStage(Span<const ViewDecal> decals, DecalRenderStage stage) noe
     return false;
 }
 
+bool SceneHasDecalStage(const RenderDecalTable& decals, const RenderMaterialTable& materials,
+                        RenderPath path, DecalRenderStage stage) noexcept {
+    for (uint32 row = 0; row < decals.RowCount(); ++row) {
+        if (!decals.IsRowAlive(row)) {
+            continue;
+        }
+
+        const RenderDecalDesc& desc = decals.Desc(row);
+        const RenderMaterial* material =
+            !desc.visible || desc.material.IsNull() ? nullptr : materials.Find(desc.material);
+        if (material == nullptr || material->verdict != RenderMaterialVerdict::Draw ||
+            material->traits.domain != MaterialDomain::DeferredDecal) {
+            continue;
+        }
+
+        if (DecalStageCompatible(ComputeDecalBlendDesc(material->traits.blendMode,
+                                                       material->traits.decalWrites, path),
+                                 stage)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool DecalBlendStatesUniform(Span<const graphics::ColorTargetBlend> blends) noexcept {
     for (usize index = 1; index < blends.Size(); ++index) {
         const graphics::ColorTargetBlend& first = blends[0];

@@ -10,14 +10,17 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererGpu.h>
 
-// 머티리얼 장면 self-test의 decal 몫이다(Docs/Design/Renderer 30.5절 RS7d2b·RS7d3b). 장면 E 두
-// view의 decal 없는 기준 프레임과 decal 셋을 더한 프레임을 읽는다.
+// 머티리얼 장면 self-test의 decal 몫이다(Docs/Design/Renderer 30.5절 RS7d2b·RS7d3b·RS7d4). 장면 E
+// 두 view의 decal 없는 기준 프레임과 decal 셋을 더한 프레임, 화면 AO를 켠 기준 프레임과 AO decal을
+// 더한 프레임을 읽는다.
 // - Deferred: GBuffer A·B·C를 CPU 참조 블렌드(UE 블렌드 식 — Renderer/DecalRendering.h)와 대조한다.
 // - Forward+: DBuffer A·B·C를 CPU 참조 블렌드와 대조하고, base pass가 적용한 장면 색 변화가
 // Deferred
 //   경로의 변화와 같은 범위인지 본다.
 // 두 경로 모두 emissive decal 픽셀은 장면 색 차이가 emissive × pre-exposure × fading인지, 그
 // 밖(decal 밖·수신 끔 인스턴스)은 기준과 bit 단위로 같은지, 깊이·스텐실은 두 프레임이 같은지 본다.
+// AO decal(Deferred만)은 화면 AO가 기준 × lerp(1, AO, fading)인지, Forward+ 장면 색은 그대로인지
+// 본다.
 namespace sandbox {
 
 // decal 프레임 하나의 readback이다(view bufferSize 그대로).
@@ -25,7 +28,7 @@ struct DecalFrameReadback {
     explicit DecalFrameReadback(rocks::Allocator& allocator) noexcept
         : color(allocator), depth(allocator), stencil(allocator), gbufferA(allocator),
           gbufferB(allocator), gbufferC(allocator), dbufferA(allocator), dbufferB(allocator),
-          dbufferC(allocator) {
+          dbufferC(allocator), screenAmbientOcclusion(allocator) {
     }
 
     bool present = false;
@@ -42,18 +45,21 @@ struct DecalFrameReadback {
     rocks::Array<rocks::uint8> dbufferA;
     rocks::Array<rocks::uint8> dbufferB;
     rocks::Array<rocks::uint8> dbufferC;
+    // 화면 AO(RGBA8 — R)다(화면 AO가 없는 view는 비어 있다).
+    rocks::Array<rocks::uint8> screenAmbientOcclusion;
 };
 
-// export 자리 수(장면 색·깊이·GBuffer A·B·C·DBuffer A·B·C)다.
-inline constexpr rocks::uint32 DecalExportCount = 8;
+// export 자리 수(장면 색·깊이·GBuffer A·B·C·DBuffer A·B·C·화면 AO)다.
+inline constexpr rocks::uint32 DecalExportCount = 9;
 
 // decal 기준·decal 프레임 view의 pre-exposure다(1이 아니어야 emissive 식의 pre-exposure 곱을 본다).
 inline constexpr float DecalTestPreExposure = 0.5f;
 
 // view 출력의 decal 대조 텍스처를 export한다(없는 출력 — Forward+의 GBuffer, Deferred·기준
-// 프레임의 DBuffer — 은 건너뛴다).
+// 프레임의 DBuffer — 은 건너뛴다). 화면 AO는 withAmbientOcclusion일 때만 export한다(AO가 꺼진
+// view들은 같은 1×1 흰 텍스처를 나눠 쓰므로 두 view가 모두 export하면 graph가 거부한다).
 bool ExportDecalFrame(rocks::render::RenderGraph& graph,
-                      const rocks::render::RendererSceneOutput& output,
+                      const rocks::render::RendererSceneOutput& output, bool withAmbientOcclusion,
                       rocks::render::RenderHandle (&exported)[DecalExportCount]) noexcept;
 
 // export를 읽는다(실패하면 present 거짓 — 이유를 출력한다).
@@ -85,6 +91,10 @@ rocks::Span<const DecalTestSpec> DecalTestSpecs() noexcept;
 // → world다.
 rocks::Mat4d DecalReceiveOffCube() noexcept;
 
+// AO decal(TestContent M_DecalOcclusion — AO 0.25, RS7d4) 상자다(벽의 빈 자리, 다른 decal과 겹치지
+// 않는다).
+rocks::Mat4d AmbientOcclusionDecalBox() noexcept;
+
 using DecalCheck = void (*)(bool condition, const char* what) noexcept;
 
 // Deferred view의 기준·decal 프레임을 대조한다(GBuffer decal — RS7d2b).
@@ -98,5 +108,12 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
                              const DecalFrameReadback& decals,
                              const DecalFrameReadback& deferredBaseline,
                              const DecalFrameReadback& deferredDecals, DecalCheck check) noexcept;
+
+// AO 기준·AO decal 프레임을 대조한다(RS7d4 — Deferred 화면 AO에 곱, Forward+는 그리지 않는다).
+void CheckAmbientOcclusionDecalFrames(const char* label, const DecalFrameReadback& baseline,
+                                      const DecalFrameReadback& decals,
+                                      const DecalFrameReadback& forwardBaseline,
+                                      const DecalFrameReadback& forwardDecals,
+                                      DecalCheck check) noexcept;
 
 } // namespace sandbox
