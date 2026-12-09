@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress"];
@@ -38,7 +38,7 @@ public abstract class TestsModule : ModuleRules
     // Engine plugin modules whose tests EngineTests runs (Docs/Design/BuildTargets section 3.9 BD40), as "<plugin path under Engine/Plugins>/<module>".
     // The tests live in <plugin>/Source/<module>/Tests/ and include module Private headers as <Module/Private/...> through <plugin>/Source. The
     // EngineTests target enables these plugins (EngineTestsTarget.Plugins); EngineTests links their modules.
-    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange"];
+    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter"];
 
     // Engine modules EngineTests links (only the top modules tests use; lower dependencies propagate).
     private static readonly string[] EngineTestDependencies = ["HttpRequest", "HttpCache", "RasterCodec", "RemoteImage", "UiRemoteImage", "PlatformWindowTestFixtures", "UiCore", "UiFramework", "ToolElements", "UiRender", "UiWidget", "UiScreens", "UiWorld", "PlatformWindow", "Physics", "InputActions", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "Engine", "Gameplay", "WorldIntegration", "Graphics", "RenderBase", "RenderGraph", "RendererShaders", "Renderer", "ShaderCore", "ShaderToolLoader", "ShaderCompiler", "ShaderFormatVulkan", "VulkanGraphics", "SpatialIndex", "MeshSource", "MeshTools", "Animation", "AnimationTools", "AnimationRuntime", "Material", "MaterialSchema", "MaterialCompiler", "MaterialCook", "MaterialRuntime", "Texture", "ImageCodec", "TextureTools", "SparksTestHost", "SparksTools", "ScriptRuntime", "ScriptWorld", "EngineAssets", "AssetDatabase", "AssetCommandlets", "AssetNugget", "AssetCooker", "TargetProfiles", "Audio", "AudioOpus", "AudioMiniaudio", "EngineAudio", "SoundGraph", "SoundGraphTools", "AudioTools", "NodeGraph", "NodeGraphTools", "TextLayoutBackend", "SplashScreen", "UiWindowHost", "Prefab", "PrefabEditor", "DesktopDialogs"];

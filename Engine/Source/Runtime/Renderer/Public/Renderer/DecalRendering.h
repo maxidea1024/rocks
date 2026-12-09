@@ -173,7 +173,8 @@ struct DecalFadeParameters {
 ROCKS_RENDERER_API DecalFadeParameters
 ComputeDecalFadeParameters(const RenderDecalDesc& decal) noexcept;
 
-// 수명 alpha다(UE DRS:309–313 — time이 0이면 1: 시계가 없는 capture view).
+// 수명 alpha다(UE DRS:309–313 — time이 0이면 1: 시계가 없는 capture view). 곱·min은 UE처럼
+// double이고 time은 view 시간(float)이다.
 ROCKS_RENDERER_API float ComputeDecalLifetimeAlpha(const DecalFadeParameters& fade,
                                                    float time) noexcept;
 
@@ -188,7 +189,9 @@ struct DecalTransforms {
     Mat4d decalToTranslatedWorld;
     // 1 ÷ 축 scale(UE DecalToWorldInvScale)이다.
     Vec3d invScale;
-    // decal X축 단위 벡터(UE DecalOrientation — object 방향)다.
+    // decal X축 단위 벡터(UE DecalOrientation — object 방향)다. Rocks decal 변환은 행렬이라 scale
+    // 행 0을 정규화한다 — X scale이 음수면 UE(회전 축 GetUnitAxis)와 부호가 반대다(Rocks
+    // 차이, 30.5절 개정 137).
     Vec3d orientation;
 };
 

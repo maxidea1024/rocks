@@ -19,7 +19,7 @@ public sealed class RocksStrataProgram : ModuleRules
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>())],
             // Graphics backends are picked at run time through the backend registry (Docs/Design/RocksStrata section 16.12, --graphics=).
             // Feature modules register their panels as shell extensions (section 22, StrataFeatureModules in Main.cpp).
-            DynamicModules = ["EditorFramework", "AssetBrowser", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics"]
+            DynamicModules = ["EditorFramework", "AssetBrowser", "LevelEditor", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics"]
         };
     }
 }

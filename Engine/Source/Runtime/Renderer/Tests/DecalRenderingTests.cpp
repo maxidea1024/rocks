@@ -234,6 +234,23 @@ TEST(DecalRendering_BlendStatesMatchUeTable) {
                                             BaseColor | Roughness | Emissive | Normal,
                                             RenderPath::Deferred),
                       DecalRenderStage::BeforeLighting, noNormalComposite7));
+    // DBuffer AlphaComposite case 1·5.
+    const UeTarget dbufferComposite1[] = {compositeDBuffer, None, None};
+    CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::AlphaComposite, BaseColor | Normal,
+                                            RenderPath::ForwardPlus),
+                      DecalRenderStage::BeforeBasePass, dbufferComposite1));
+    const UeTarget dbufferComposite5[] = {compositeDBuffer, None, compositeDBuffer};
+    CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::AlphaComposite, BaseColor | Roughness,
+                                            RenderPath::ForwardPlus),
+                      DecalRenderStage::BeforeBasePass, dbufferComposite5));
+    // NoNormal Translucent case 1(emissive만)·5(emissive·base color).
+    const UeTarget noNormalTranslucent1[] = {emissive, None, None};
+    CHECK(StatesMatch(ComputeDecalBlendDesc(BlendMode::Translucent, Emissive, RenderPath::Deferred),
+                      DecalRenderStage::BeforeLighting, noNormalTranslucent1));
+    const UeTarget noNormalTranslucent5[] = {emissive, None, lerp};
+    CHECK(StatesMatch(
+        ComputeDecalBlendDesc(BlendMode::Translucent, Emissive | BaseColor, RenderPath::Deferred),
+        DecalRenderStage::BeforeLighting, noNormalTranslucent5));
     // NoNormal Modulate case 6.
     const UeTarget noNormalModulate6[] = {None, lerp, modulate};
     CHECK(StatesMatch(
@@ -292,7 +309,17 @@ TEST(DecalRendering_SortOrder) {
     a.decal = 7;
     b.decal = 9;
     CHECK(DecalSortsBefore(b, a));
+    CHECK(!DecalSortsBefore(a, b));
     CHECK(!DecalSortsBefore(a, a));
+    // 단계마다 반대 방향은 거짓이다(strict weak ordering).
+    a.decal = b.decal;
+    a.material = 4;
+    CHECK(DecalSortsBefore(a, b) && !DecalSortsBefore(b, a));
+    a.material = b.material;
+    a.desc = ComputeDecalBlendDesc(BlendMode::Modulate, BaseColor, RenderPath::Deferred);
+    CHECK(DecalSortsBefore(a, b) && !DecalSortsBefore(b, a));
+    a.desc = ComputeDecalBlendDesc(BlendMode::Translucent, Normal, RenderPath::Deferred);
+    CHECK(DecalSortsBefore(a, b) && !DecalSortsBefore(b, a));
 }
 
 // 가시성·화면 크기 fade(UE BuildVisibleDecalList·CalculateDecalFadeAlpha)와 수명 alpha.
@@ -325,6 +352,13 @@ TEST(DecalRendering_VisibilityAndFade) {
         math::Clamp((200.0 / 1000.0 - coefficient) / (coefficient * 0.5), 0.0, 1.0);
     visibility = ComputeDecalVisibility(decal, view);
     CHECK(Near(visibility.fadeAlpha, expected, 1e-5));
+    // 중간값: 최대 축(200 — 보수 반지름 229가 아니다) ÷ 거리 25600 = 1.25 × 계수라 alpha
+    // 0.5다(×600·×0.5 range·폭을 빠뜨리면 어긋난다).
+    RenderDecalDesc middle = decal;
+    middle.decalToWorld = DecalMatrix(Vec3d(50.0, 100.0, 200.0), Vec3d(25600.0, 0.0, 0.0));
+    const double middleExpected = (200.0 / 25600.0 - coefficient) / (coefficient * 0.5);
+    CHECK(Near(middleExpected, 0.5, 1e-9));
+    CHECK(Near(ComputeDecalVisibility(middle, view).fadeAlpha, middleExpected, 1e-4));
     // 멀어지면 fade alpha가 0이 되어 버린다.
     RenderDecalDesc far = decal;
     far.decalToWorld = DecalMatrix(Vec3d(1.0, 1.0, 1.0), Vec3d(100000.0, 0.0, 0.0));

@@ -2571,7 +2571,8 @@ Result<void> SourceWriter::Run() noexcept {
     // 대표 노멀이다(6.11절 MS2d1 — pass가 먼저 불러 c.pixelNormal을 채운다). 접선 공간 노멀이면
     // 양면 머티리얼의 뒷면에서 뒤집는다(UE MaterialTemplate.ush:4378–4381 — WorldNormal ×
     // TwoSidedSign. 접선→월드 변환이 선형이라 변환 전에 곱해도 같다, Renderer 21.9절 MSR21).
-    if (traits_.tangentSpaceNormal) {
+    // UE IsTangentSpaceNormal — DeferredDecal은 늘 tangent 공간이다(HT:4353).
+    if (traits_.tangentSpaceNormal || traits_.domain == MaterialDomain::DeferredDecal) {
         if (auto normal =
                 ScalarFunction("float3 EvaluateMaterialNormalUnsigned(in MaterialInputs c)",
                                IrEntry::Normal, "Normal", "float3(0.0, 0.0, 1.0)");

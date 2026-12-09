@@ -1,6 +1,6 @@
 ## 24. 레벨 열기·저장과 Outliner(ST9a 상세 설계)
 
-ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 3(2026-12-09 — ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 4(2026-12-09 — ST9a3 세부 10). 개정 3(ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 24.1 확인한 사실
 
@@ -88,6 +88,13 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - Asset Browser(ST9a2b): 두 번 누르기 — 폴더는 그 폴더, 에셋은 `openers->Open(type, id)`(NotFound면 Info "No editor is registered for '<타입>'", 그 밖 실패는 여는 쪽이 알린다). 빈 자리·폴더 문맥 메뉴 "New Level"(`/Game` 아래 쓸 수 있는 폴더 — 켜짐 규칙은 Import와 같다) → 흐름 `AssetBrowserActions::CreateLevel`(종류 `CreateLevel`) → 세션 `CreateLevel(<폴더>/NewLevel)` → 고르고 이름 편집 시작(복제와 같은 보이기 대기).
    - self-test: 셸 self-test가 레벨 없는 메뉴 상태(Save·Undo·Redo 꺼짐)와 제목 `Rocks Strata`를 본다. 레벨 열기·물음 흐름은 ST9a5 self-test(STD70)가 본다.
 
+10. **ST9a3 구현 세부.**
+   - 모델 `OutlinerModel`(LevelEditor private `Outliner/`): `Rebuild(world, level)`이 `ForEachActor` 중 파괴 대기 아니고 `GetLevel() == level`인 Actor를 항목으로 모은다(label·타입 이름 `toolName`, 없으면 `name`·Spawn 순번). 키 = `HashCombine(MixHash(guid.high), MixHash(guid.low))`(guid가 비면 handle 해시)에서 0·이미 쓴 키를 비킨 값, 부모 = `AttachParentActor`가 같은 레벨 항목일 때만. 뿌리·자식 목록은 거르기·정렬을 할 때마다 다시 만든다(같은 값은 Spawn 순번 오름 — 방향과 무관). 바닥 줄 수 `CountActors{total, shown}`.
+   - 본체 `OutlinerView`: 위 줄 검색 상자("Search..."), 열 머리 Item Label(늘어남)·Type(고정 120), 트리(행 22, 여러 개 고르기, 계층 선), 바닥 줄(UE `ActorBrowsingMode` 문구 — "{Count} actors"·"({Selected} selected)"·"No matching actors ({Total} total)"·"Showing {Shown} of {Total} actors"). 레벨이 없으면 위 묶음을 접고 가운데 안내 글이다.
+   - 다시 만들기: `EditorLevelSessionListener::OnLevelChanged`(문서 다시 구독 — 앞 문서는 이미 부서져 풀지 않는다)와 `DocumentListener::OnRevisionChanged`가 표지를 켜고 프레임 타이머 하나를 건다(같은 프레임 여러 변경을 합친다). 화면 트리에 붙지 않았으면(탭 숨김) 바로 다시 만든다. 레벨이 바뀌면 모두 펼치고 선택·스크롤을 비우며, 검색 중이면 모두 펼친다. 키가 안정이라 그 밖의 펼침·선택은 트리가 잇는다.
+   - 셸 수명: 패널 내용은 독 영역이 쥐므로 `ShellLevels`를 독 영역(`BuildShellContent`)보다 먼저 만들어 나중에 부순다(Outliner가 소멸자에서 구독을 푼다). 셸 배치 판 4(STD32 — Outliner 기본 배치).
+   - self-check: 레벨이 없으면 안내 글만 보이고 항목이 없는지, 모델 뿌리가 모두 트리에 있는지, 바닥 줄 전체 수가 항목 수와 같은지(레벨 열린 검사는 ST9a5 STD70).
+
 ### 24.6 시험
 
 - EditorTests(EditorBackend): `EditorLevelSession` — 열기(세대·관찰자·문서 등록), 다른 레벨 열기는 앞 것 닫음, dirty 닫기 Busy·discard 닫기, 저장 뒤 깨끗·저장 수, ClosePackage(열린 레벨 dirty Busy·깨끗하면 닫힘·다른 id), 실패 정리(없는 id·레벨 아님 TypeMismatch 뒤 열린 것 없음), `CanAttach` 규칙마다 양성·음성, `CreateLevel` 단계(undo 휴지통·redo 되살림).
@@ -118,3 +125,4 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 1 | 2026-12-09 | 설계: 확인한 사실, UE 대응, STD60–STD70, 구조·세부·시험·한계, 단계 ST9a1–ST9a5 |
 | 2 | 2026-12-09 | ST9a1 구현: 세부 4 판정 이름(`CheckAttachActor`·`ActorAttachCheck`), STD60 `StructureCommands()`, 세부 8(열기 실패 정리·closer·`CreateLevel`·저장 잠금 const) |
 | 3 | 2026-12-09 | ST9a2 세부 9(창 호스트 SetTitle·SetCloseGuard, 등록부 TypeId 키, ShellLevels, 물음·메뉴, Asset Browser), STD62 `LevelAsset` 여는 쪽은 셸, 단계 ST9a2a·ST9a2b |
+| 4 | 2026-12-09 | ST9a3 세부 10(모델 키·부모·정렬, 본체 구성·문구, 미룬 다시 만들기, 셸 레벨 재료를 독 영역보다 먼저, 배치 판 4, self-check) |
