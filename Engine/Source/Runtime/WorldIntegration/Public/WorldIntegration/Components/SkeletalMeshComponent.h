@@ -3,7 +3,14 @@
 #include <Animation/AnimationClip.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
+#include <AnimationRuntime/ClipEventDispatch.h>
+#include <AnimationRuntime/ClipEventHit.h>
+#include <AnimationRuntime/ClipEventStateTracker.h>
 #include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/QueuedClipEvent.h>
+#include <Core/Math/RandomStream.h>
+#include <Object/Event.h>
+#include <Object/ObjectRefs.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Containers/Array.h>
@@ -11,6 +18,8 @@
 #include <Object/SoftObjectRef.h>
 #include <WorldIntegration/Components/AnimationClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
+#include <WorldIntegration/Components/ClipEventPhase.h>
+#include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
@@ -38,6 +47,8 @@ public:
     static constexpr float MorphOverrideZeroWeight = 1.0e-5f;
     // 필요 본을 아직 만들지 않았음을 뜻하는 LOD 표지다.
     static constexpr int32 NoClipRequiredLod = -1;
+    // 이벤트 확률(triggerChance) 난수열 시작 값이다(결정적 — 컴포넌트마다 같다).
+    static constexpr uint64 ClipEventRandomSeed = 0x534b4d4556454e54ull;
 
     explicit SkeletalMeshComponent(Allocator& allocator) noexcept;
 
@@ -358,6 +369,16 @@ public:
                                        bool looping = true, bool playing = true,
                                        float position = 0.0f, float rate = 1.0f) noexcept;
 
+    // 클립 이벤트다(38.10절 CM7e3 — UE notify·notify state 자리). 단일 노드 pose Tick이 진행 구간의
+    // 이벤트를 Triggered → Ended → Began → Ticked 차례로 낸다. suppressNotifyEventDispatch면 내지
+    // 않는다. 처리기는 같은 컴포넌트 API를 불러도 된다.
+    //
+    // 사용 예:
+    //   (void)mesh.clipEvent.TryAddLambda([](WeakObjectRef<SkeletalMeshComponent> source,
+    //                                        const SkeletalMeshClipEvent& event) noexcept { ... });
+    ROCKS_PROPERTY(Category = "Animation", Params = "mesh,event")
+    Event<WeakObjectRef<SkeletalMeshComponent>, const SkeletalMeshClipEvent&> clipEvent;
+
     // 클립 로드 통지가 사본을 넣는다(시험도 부른다). 넣은 뒤 binding을 다시 만든다.
     // 오류: 단일 노드가 아니거나, requested가 지금 클립 참조(경로 없음)와 다르거나 shared가
     // null이면 InvalidArgument(상태 그대로).
@@ -387,7 +408,8 @@ private:
     // currentClip = animationToPlay로 잡고 클립을 요청한다.
     void StartSingleNode() noexcept;
     // 클립 요청·사본·binding을 놓고 currentClip을 비운다.
-    void StopSingleNode() noexcept;
+    // broadcastEnded면 활성 구간 이벤트의 Ended를 낸다(해제는 내지 않는다).
+    void StopSingleNode(bool broadcastEnded) noexcept;
     void RequestClipLoad() noexcept;
     void ReleaseClipLoad() noexcept;
     // 메시·클립 사본으로 binding을 다시 만든다(실패는 Warning 뒤 binding 없음).
@@ -396,8 +418,18 @@ private:
     bool CanUseSingleNodeApi(const char* api) const noexcept;
     // 위치를 클립 길이로 자른다(사본이 없으면 그대로).
     void ClampClipTime() noexcept;
-    // 시간을 delta(초 — 배율 적용 전)만큼 진행한다(UE AdvanceTime·끝 정지).
-    void AdvanceClip(float deltaSeconds) noexcept;
+    // 시간을 delta(초 — 배율 적용 전)만큼 진행한다(UE AdvanceTime·끝 정지). 클립 시간 진행량을
+    // 돌려준다(이벤트 구간 — 사본이 없으면 0).
+    float AdvanceClip(float deltaSeconds) noexcept;
+    // SetPosition의 이전 → 새 위치 구간 이벤트를 다음 묶음에 모은다.
+    void GatherPositionClipEvents(float previous, float next) noexcept;
+    // 진행 구간(startTime에서 move) 이벤트를 queue·tracker를 거쳐 낸다.
+    void DispatchClipEvents(float startTime, float move) noexcept;
+    // 활성 구간 이벤트를 끝낸다(broadcast면 Ended를 낸다, 아니면 비우기만).
+    void EndClipEvents(bool broadcast) noexcept;
+    // events를 phase로 clipEvent에 낸다(파괴 대기면 내지 않는다).
+    void BroadcastClipEvents(ClipEventPhase phase, Span<const DispatchedClipEvent> events,
+                             const AnimationClipShared& clip) noexcept;
     // 지금 시간의 pose(binding 없으면 참조 pose)와 커브를 평가한다.
     void EvaluateSingleNodePose() noexcept;
     // 예측 LOD의 필요 본을 맞춘다. 오류: 할당 실패.
@@ -499,6 +531,16 @@ private:
     ROCKS_NATIVE() Array<Transform3f> clipLocal_;
     ROCKS_NATIVE() RequiredBones clipRequired_;
     ROCKS_NATIVE() int32 clipRequiredLod_ = NoClipRequiredLod;
+    // 필요 본을 만들 때의 보이기 상태 세대·뺀 본(숨은 본)이다.
+    ROCKS_NATIVE() uint32 clipRequiredVisibility_ = 0;
+    ROCKS_NATIVE() Array<uint16> clipExcludedBones_;
+    // 이벤트(38.10절 CM7e3): 모은 구간 hit, queue, 활성 구간, 프레임 목록·끝 목록, 확률 난수열.
+    ROCKS_NATIVE() Array<ClipEventHit> clipEventHits_;
+    ROCKS_NATIVE() Array<QueuedClipEvent> clipEventQueue_;
+    ROCKS_NATIVE() ClipEventStateTracker clipEventTracker_;
+    ROCKS_NATIVE() ClipEventDispatch clipEventDispatch_;
+    ROCKS_NATIVE() ClipEventDispatch clipEventEndDispatch_;
+    ROCKS_NATIVE() RandomStream clipEventRandom_ { ClipEventRandomSeed };
     // 렌더 몫 없는 메시의 필요 본(모든 본)이다.
     ROCKS_NATIVE() Array<uint16> clipAllBones_;
     ROCKS_NATIVE() Array<float> clipCurveValues_;
