@@ -203,6 +203,8 @@ UW6 구현 범위는 UiDemo까지였다. Sandbox 연결은 UT5에서 렌더 세�
 
 **3. 세기와 사슬.**
 - 명령은 세기 `blurStrength`(위젯 세기 × 알파)와 커널 `blurKernel`(위젯 `blurRadius`, 없으면 -1)을 가진다. 지금은 정점 uv로 넘기지만, `DrawCommand` 필드로 옮긴다(흐림 명령은 묶이지 않아 명령당 하나다).
+  - 명령 필드라서 세기·커널이 바뀐 갱신은 정점만 덮어쓰지 않고 batch를 다시 짓는다(`CacheRoot` 정점 갱신 호환 조건에 `blurRadius`·`blurKernel`을 더한다). 세기 애니메이션이 멈춘 값으로 남지 않게 한다.
+  - 세기 0은 UE처럼 σ 0.5다(위젯은 0이면 그리지 않는다). 음수·NaN은 계약 위반(InvalidArgument)이다.
 - 다운샘플 D(UE `ComputeEffectiveKernelSize`):
   - kernel = `blurKernel` ≥ 0이면 그 값, 아니면 round(3 × 세기)이다.
   - kernel > 9면 D = kernel ≥ 96 ? 4 : kernel ≥ 64 ? 3 : 2, 아니면 D = 1이다.
@@ -249,6 +251,11 @@ UW6 구현 범위는 UiDemo까지였다. Sandbox 연결은 UT5에서 렌더 세�
   - 흐림 상자 밖 픽셀은 원본 그대로다.
   - 둥근 모서리 가장자리에 중간값 픽셀이 있다(안티에일리어싱).
 - 스냅샷: Effects 탭 흐림 행을 확대해 계단이 사라졌는지 직접 본다(사람 확인 아님). 기준 스냅샷은 갱신한다.
+
+**상태(2026-12-09).** BQ1 구현 끝.
+- 계획: `UiRender/BackdropBlurPlan.h`(UE 식·상수), 셰이더 `UiBackdropBlur.rsf`(합성)·`UiBackdropBlurChain.rsf`(사슬), `UiLaneRenderer::AddBatchPass` 구간 나누기·`AddBlurChain`.
+- 시험: `UiRender_KawaseConfigurationMatchesUe`·`UiRender_BackdropBlurStrengthFollowsUeKernelRule`·`UiRender_BackdropBlurPlanStagesRestoreInputSize`, UiDemo self-test `VerifyBlurQuality`(실패 130–138 — 경계 줄 단조·이웃 차이 ≤ 40·중간 톤 ≥ 10, 둥근 모서리 원본·섞임 픽셀).
+- 화면: Effects 탭 흐림 행을 스냅샷과 실제 창(PrintWindow)으로 확대해 보았다. 옛 줄무늬·겹친 무늬가 사라지고 둥근 모서리가 매끄럽다. 바뀐 스냅샷은 Effects 하나다.
 
 **7. 버린 대안.**
 - **pass 안에서 표본 수만 늘리기(가우스 2-pass 없이 큰 커널)**: 버린다. 세기 20이면 한 픽셀에 수천 표본이다. UE도 다단 사슬로 바꿨다.

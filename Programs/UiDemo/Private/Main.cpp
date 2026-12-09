@@ -429,6 +429,10 @@ int Run(launch::ApplicationContext& context) noexcept {
             return presentChecked;
         }
 
+        if (const int blurChecked = VerifyBlurQuality(allocator, renderer); blurChecked != 0) {
+            return blurChecked;
+        }
+
         const int checked = VerifyWidgetSurfaces(allocator, renderer, lane);
         if (checked != 0 || surfaceTest) {
             return checked;
