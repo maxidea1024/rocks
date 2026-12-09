@@ -5,6 +5,7 @@
 
 #include <UiFramework/Effects/BackgroundBlur.h>
 #include <UiFramework/Effects/CachePanel.h>
+#include <UiFramework/Effects/GlassGroup.h>
 #include <UiFramework/Effects/GlassSurface.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
@@ -40,6 +41,16 @@ constexpr float GlassPanelRadius = 18;
 constexpr Vec4 GlassLabelInset{12, 10, 12, 10};
 // 맑은 유리 견본(흐림 없음·분산 큼)의 분산이다.
 constexpr float ClearGlassDispersion = 0.08f;
+// 합쳐지는 유리 행(43.7절): 왼쪽 알약과 오른쪽 판 사이를 원이 슬라이더로 오간다. 원이 x 130이면
+// 알약과 틈 4, x 206이면 판과 틈 4라 이어지고, 가운데서는 떨어진다(합칠 거리 24).
+constexpr Vec4 GroupPillRect{16, 35, 110, 40};
+constexpr Vec4 GroupPanelRect{250, 25, 94, 60};
+constexpr float GroupPanelRadius = 16;
+constexpr float GroupMoverSize = 40;
+constexpr float GroupMoverTop = 35;
+constexpr float GroupMoverNearX = 130;
+constexpr float GroupMoverFarX = 206;
+constexpr float GroupMergeDistance = 24;
 // 흐림 뒤 줄무늬 색 순서다.
 constexpr ThemeSlot StripeColors[] = {ThemeSlot::AccentBlue,   ThemeSlot::AccentGreen,
                                       ThemeSlot::AccentOrange, ThemeSlot::AccentPurple,
@@ -211,6 +222,62 @@ Result<SharedPtr<Element>> MakeGlassStage(GalleryContext& context,
     return MakeEffectStage(context, backdrop.Value(), GlassStageSize);
 }
 
+// 합쳐지는 유리 무대다. 움직이는 원의 왼쪽 x를 x에 둔 슬롯이다.
+CanvasSlot GroupMoverSlot(float x) noexcept {
+    return {.anchorMin = {0, 0},
+            .anchorMax = {0, 0},
+            .offset = {x, GroupMoverTop, GroupMoverSize, GroupMoverSize},
+            .alignment = {0, 0}};
+}
+
+// GlassGroup 안에 알약·원·판을 둔 무대다(43.7절 5). canvas·mover는 슬라이더가 원을 옮길 때 쓴다.
+Result<SharedPtr<Element>> MakeGlassGroupStage(GalleryContext& context,
+                                               SharedPtr<AnchorCanvas>& canvasOut,
+                                               SharedPtr<GlassSurface>& moverOut) noexcept {
+    Allocator& allocator = context.allocator;
+    auto backdrop = MakeEffectBackdrop(context);
+    auto group = SharedPtr<GlassGroup>::TryMake(allocator, allocator);
+    auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    auto pill = MakeGlass(context, GroupPillRect.w * 0.5f, "Merge", {});
+    auto mover = MakeGlass(context, GroupMoverSize * 0.5f, {}, {});
+    auto panel = MakeGlass(context, GroupPanelRadius, "Group", {});
+    if (const ErrorCode error = FirstError(backdrop, group, canvas, pill, mover, panel);
+        error != ErrorCode::None) {
+        return Result<SharedPtr<Element>>::Failure(error);
+    }
+
+    GlassStyle style;
+    style.mergeDistance = GroupMergeDistance;
+    const auto place = [&](const SharedPtr<Element>& glass, Vec4 rect) noexcept {
+        return canvas.Value()->TryAddSlot(
+            glass, {.anchorMin = {0, 0}, .anchorMax = {0, 0}, .offset = rect, .alignment = {0, 0}});
+    };
+    Result<void> result = place(pill.Value(), GroupPillRect);
+    if (result) {
+        result = canvas.Value()->TryAddSlot(mover.Value(), GroupMoverSlot(GroupMoverNearX));
+    }
+
+    if (result) {
+        result = place(panel.Value(), GroupPanelRect);
+    }
+
+    if (result) {
+        result = group.Value()->Construct({.content = canvas.Value(), .style = style});
+    }
+
+    if (result) {
+        result = backdrop.Value()->TryAddSlot(group.Value(), 2);
+    }
+
+    if (!result) {
+        return Result<SharedPtr<Element>>::Failure(result.Error());
+    }
+
+    canvasOut = canvas.Value();
+    moverOut = mover.Value();
+    return MakeEffectStage(context, backdrop.Value(), GlassStageSize);
+}
+
 } // namespace
 
 Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost& host) noexcept {
@@ -270,6 +337,30 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost&
         if (status.Take(clearStage)) {
             rows.AddRow("Liquid Glass (clear)", "GlassSurface::SetStyle (no blur, dispersion)",
                         clearStage.Value());
+        }
+
+        // 합쳐지는 유리(43.7절): 슬라이더가 원을 알약(이어짐)에서 판(이어짐) 쪽으로 옮긴다.
+        SharedPtr<AnchorCanvas> canvas;
+        SharedPtr<GlassSurface> mover;
+        auto groupStage = MakeGlassGroupStage(context, canvas, mover);
+        auto slider = SharedPtr<Slider>::TryMake(allocator, allocator);
+        if (status.Take(groupStage) && status.Take(slider)) {
+            slider.Value()->SetOnChanged(Delegate<void(float)>::CreateLambda(
+                [canvasRef = WeakPtr<AnchorCanvas>(canvas),
+                 moverRef = WeakPtr<GlassSurface>(mover)](float value) noexcept {
+                    auto lockedCanvas = canvasRef.Lock();
+                    auto lockedMover = moverRef.Lock();
+                    if (lockedCanvas && lockedMover) {
+                        const float x =
+                            GroupMoverNearX + (GroupMoverFarX - GroupMoverNearX) * value;
+                        (void)lockedCanvas->SetSlot(*lockedMover, GroupMoverSlot(x));
+                    }
+                }));
+            auto sized = Sized(context, slider.Value(), SliderSize);
+            if (status.Take(sized)) {
+                const SharedPtr<Element> parts[] = {groupStage.Value(), sized.Value()};
+                rows.AddRow("Liquid Glass (group)", "GlassGroup (mergeDistance 24)", parts);
+            }
         }
     }
 
