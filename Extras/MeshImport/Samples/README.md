@@ -27,4 +27,14 @@ $mesh = ((& $cli asset-list --type=StaticMesh "--project=$project" | Select-Stri
 | Fox | 원형은 CC0, tomkranis 및 @AsoboStudio·@scurest의 기여는 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [원작·변환 크레디트](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Fox) |
 | CesiumMan, RiggedFigure, RiggedSimple | © 2017 Cesium, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). CesiumMan의 로고에는 [별도 표기](Licenses/LicenseRef-LegalMark-Cesium.txt)가 적용된다. | [CesiumMan](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/CesiumMan) · [RiggedFigure](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/RiggedFigure) · [RiggedSimple](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/RiggedSimple) |
 
-개별 이용 조건이 있는 Sponza, Mixamo Vanguard, BrainStem, DamagedHelmet은 로컬에서 별도로 검증했다. [Sponza 배포본](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Sponza) · [Vanguard 배포 예제](https://github.com/mrdoob/three.js/blob/r169/examples/webgl_animation_skinning_blending.html)
+BrainStem과 DamagedHelmet은 로컬 검증에만 사용했다.
+
+## Crytek Sponza와 Mixamo Vanguard
+
+저장소 루트에서 다음 명령을 실행하면 고정 버전의 원본 72개 파일을 Khronos와 three.js에서 받아 SHA-256을 확인한다. Commandlet은 `Extras/MeshImport/LocalSamples` 프로젝트에 스폰자 메시·재질·텍스처와 Vanguard 스킨 메시·스켈레톤·클립을 만든다. 다시 실행하면 같은 에셋을 재임포트한다.
+
+```powershell
+python Extras/MeshImport/prepare_external_samples.py out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe
+```
+
+Crytek Sponza의 독립적인 재배포 조건은 Khronos에서도 논의 중이다. Mixamo의 안내는 팀 내부 사용을 허용하며, 원본 캐릭터·애니메이션을 일반에 배포하는 엔진 샘플 패키지를 제한한다. 이 두 모델의 원본과 편집 가능한 변환 결과는 로컬 프로젝트에 둔다. [Sponza 배포 조건 논의](https://github.com/KhronosGroup/glTF-Sample-Assets/issues/172) · [Mixamo 배포 안내](https://community.adobe.com/t5/mixamo-discussions/mixamo-faq-licensing-royalties-ownership-eula-and-tos/td-p/13234775) · [Vanguard 원본 예제](https://github.com/mrdoob/three.js/blob/r169/examples/webgl_animation_skinning_blending.html)
