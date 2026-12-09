@@ -21,6 +21,8 @@
 #include <TextureTools/TextureCook.h>
 #include <TextureTools/TextureImport.h>
 #include <TraceAnalysis/TraceReport.h>
+#include <GltfImporter/GltfMeshImporter.h>
+#include <UsdImporter/UsdMeshImporter.h>
 #include <UnrealExchange/ExchangeCommand.h>
 #include <UnrealExchange/ExchangeServiceKind.h>
 #include <UnrealExchange/UnrealExchangeImporterSet.h>
@@ -40,6 +42,10 @@ constexpr StringView UnrealExchangeModuleName = "UnrealExchange";
 // 타입이 UnrealExchange 모듈에 있어 그 모듈이 시작했을 때만 건다.
 struct HostImporters {
     ProductImporterSet product;
+    GltfMeshImporter gltf;
+    UsdMeshImporter usd;
+    GltfMeshImporter gltfSkin{true};
+    UsdMeshImporter usdSkin{true};
     UnrealExchangeImporterSet unrealImporters;
     bool unrealExchange = false;
 };
@@ -53,6 +59,19 @@ Result<void> RegisterHostImporters(void* state, AssetImporterTable& table,
     auto& importers = *static_cast<HostImporters*>(state);
     if (auto product = RegisterProductImporters(&importers.product, table, tokens); !product) {
         return product;
+    }
+
+    AssetImporter* meshes[] = {
+        &importers.gltf, &importers.usd, &importers.gltfSkin, &importers.usdSkin};
+    for (AssetImporter* mesh : meshes) {
+        auto token = table.Register(*mesh);
+        if (!token) {
+            return Result<void>::Failure(token.Error());
+        }
+
+        if (auto added = tokens.TryPushBack(Move(token.Value())); !added) {
+            return added;
+        }
     }
 
     return importers.unrealExchange
