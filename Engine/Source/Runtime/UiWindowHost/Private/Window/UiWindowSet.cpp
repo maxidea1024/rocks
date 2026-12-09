@@ -147,6 +147,36 @@ UiWindow* UiWindowSet::Primary() noexcept {
     return primary_.IsNull() ? nullptr : windows_[primary_].Get();
 }
 
+Result<void> UiWindowSet::SetTitle(UiWindow& window, const Text& title) noexcept {
+    const UniquePtr<UiWindow>* found = windows_.Find(window.slot_);
+    if (found == nullptr || found->Get() != &window) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    window.title_ = title.Clone();
+    // 다음 Step이 새 제목을 풀어 OS에 넘긴다(같은 글자면 넘기지 않는 규칙은 SyncTitle 그대로).
+    window.titleRevision_ = NotAppliedTextRevision;
+    if (!window.chrome_ || !window.chrome_->TitleBar()) {
+        return Result<void>::Success();
+    }
+
+    SharedPtr<TextLabel> label;
+    if (window.title_.IsValid()) {
+        auto made = MakeTitle(window.title_, DefaultWindowStyle().title.font);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        label = Move(made.Value());
+    }
+
+    return window.chrome_->TitleBar()->SetTitle(Move(label));
+}
+
+void UiWindowSet::SetCloseGuard(Delegate<bool()>&& guard) noexcept {
+    closeGuard_ = Move(guard);
+}
+
 Result<SharedPtr<TextLabel>> UiWindowSet::MakeTitle(const Text& text,
                                                     const FontStyle& font) noexcept {
     if (!makeTitle_.IsBound()) {
@@ -1083,7 +1113,16 @@ Result<void> UiWindowSet::Run() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    while (!primary->window_->IsCloseRequested()) {
+    while (true) {
+        // 주 창 닫기 요청은 guard가 막을 수 있다(33.15절 2 — 거짓이면 요청을 지우고 계속 돈다).
+        if (primary->window_->IsCloseRequested()) {
+            if (!closeGuard_.IsBound() || closeGuard_.Execute()) {
+                break;
+            }
+
+            primary->window_->ClearCloseRequest();
+        }
+
         auto stepped = Step();
         if (!stepped) {
             return Result<void>::Failure(stepped.Error());

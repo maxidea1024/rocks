@@ -1,4 +1,5 @@
 #include "ShellContent.h"
+#include "ShellLevels.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Style/StrataStyle.h>
@@ -211,7 +212,7 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
 
 Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Application& app,
                                               platform::Window& window, PanelRegistry& panels,
-                                              ShellLayout& layout,
+                                              ShellLayout& layout, const ShellLevels& levels,
                                               const PanelLabelFactory& makeLabel,
                                               const ShellTexts& texts) noexcept {
     const PanelLabelFactory* labels = &makeLabel;
@@ -245,10 +246,14 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
     PanelRegistry* registry = &panels;
     ShellLayout* layouts = &layout;
     const ShellTexts* strings = &texts;
+    const ShellLevels* level = &levels;
+    // File은 Save Current Level·구분선·Exit, Edit은 레벨 Undo·Redo다(24.5절 세부 9).
     auto added = bar.Value()->AddMenu(
         Text::FromValue(texts.Get(ShellText::MenuFile)),
-        ui::MenuFill::CreateLambda([owner,
-                                    strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
+        ui::MenuFill::CreateLambda([owner, strings,
+                                    level](ui::MenuBuilder& menu) noexcept -> Result<void> {
+            level->AddFileEntries(menu);
+            menu.AddSeparator();
             menu.AddEntry(Text::FromValue(strings->Get(ShellText::FileExit)),
                           {.execute = Delegate<void()>::CreateLambda(
                                [owner]() noexcept { owner->RequestClose(); }),
@@ -257,17 +262,10 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
             return Result<void>::Success();
         }));
     if (added) {
-        // Transaction 연결(ST4) 전이라 비활성이다.
         added = bar.Value()->AddMenu(
             Text::FromValue(texts.Get(ShellText::MenuEdit)),
-            ui::MenuFill::CreateLambda([strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                const auto disabled = []() noexcept {
-                    return Delegate<bool()>::CreateLambda([]() noexcept { return false; });
-                };
-                menu.AddEntry(Text::FromValue(strings->Get(ShellText::EditUndo)),
-                              {.canExecute = disabled()});
-                menu.AddEntry(Text::FromValue(strings->Get(ShellText::EditRedo)),
-                              {.canExecute = disabled()});
+            ui::MenuFill::CreateLambda([level](ui::MenuBuilder& menu) noexcept -> Result<void> {
+                level->AddEditEntries(menu);
                 return Result<void>::Success();
             }));
     }
