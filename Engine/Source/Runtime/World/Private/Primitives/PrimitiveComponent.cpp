@@ -529,7 +529,7 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     // override 재질을 처음 기다리는 동안은 body를 만들지 않는다(PhysicsModule 7.1.31절 PH7a2 —
     // 메시 형상처럼, 다음 우선순위 재질로 시뮬레이션하지 않는다). 값이 오면
     // ApplyOverrideBodyMaterial이 만든다.
-    if (!hasOverrideMaterial_ && OverrideRequestPending()) {
+    if (IsWaitingForBodyMaterial()) {
         return false;
     }
 
@@ -928,6 +928,10 @@ Result<void> PrimitiveComponent::ApplyOverrideBodyMaterial(AssetId requested,
 
 bool PrimitiveComponent::IsBodyMaterialPending() const noexcept {
     return IsRegistered() && OverrideRequestPending();
+}
+
+bool PrimitiveComponent::IsWaitingForBodyMaterial() const noexcept {
+    return !hasOverrideMaterial_ && OverrideRequestPending();
 }
 
 bool PrimitiveComponent::OverrideRequestPending() const noexcept {

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Shell/ShellCommandSets.h"
+
+#include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetOpenRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -16,6 +19,11 @@ class EditorFrameworkModule final : public EditorShell {
 public:
     EditorFrameworkModule() noexcept;
 
+    // 셸 명령 셋(Strata.Generic·Strata.MainFrame)을 올린다(기능 모듈 Startup보다 먼저 — 26장
+    // 26.5절 1).
+    Result<void> Startup(ModuleStartContext& context) noexcept override;
+    void Shutdown() noexcept override;
+
     int32 RunShell(const EditorShellArgs& args) noexcept override;
 
     ShellExtensions& Extensions() noexcept override {
@@ -28,6 +36,10 @@ public:
 
     MenuRegistry& Menus() noexcept override {
         return menus_;
+    }
+
+    EditorCommands& Commands() noexcept override {
+        return commands_;
     }
 
 private:
@@ -45,6 +57,9 @@ private:
     // 메뉴 등록부다(25장 — 셸 실행이 주 메뉴를 등록하고 끝날 때 놓는다, 기능 모듈은 Startup에서
     // 더하고 Shutdown에서 놓는다).
     MenuRegistry menus_;
+    // 명령 등록부와 셸 명령 셋이다(26장 STD84·STD85 — 셋 등록이 등록부보다 먼저 놓인다).
+    EditorCommands commands_;
+    ShellCommandSets shellCommands_;
 };
 
 } // namespace rocks::editor

@@ -8,6 +8,7 @@
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <Core/Memory/SharedPtr.h>
+#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/SkinCacheUsage.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
@@ -83,8 +84,43 @@ public:
 
     // 메시 요청이 대기 중이면 거짓이다(17.4절 — 소유 Actor 시작을 미룬다).
     bool IsReadyToStart() const noexcept override {
-        return !IsMeshLoadPending() && MeshComponent::IsReadyToStart();
+        return !IsMeshLoadPending() && !IsPhysicsAssetLoadPending() &&
+               MeshComponent::IsReadyToStart();
     }
+
+    // --- physics asset(PhysicsModule 9.3·9.5절 — UE PhysicsAssetOverride) ---
+
+    // physics asset override다(null이면 메시의 physics asset을 쓴다).
+    const SoftObjectRef<PhysicsAsset>& PhysicsAssetOverride() const noexcept {
+        return physicsAssetOverride_;
+    }
+
+    // override를 바꾼다(UE SetPhysicsAsset). 같은 값이고 forceReInit이 거짓이면 무동작이다. 바뀌면
+    // 옛 요청·사본을 놓고 등록된 동안 새 에셋을 요청한다. 그다음 물리 상태를 다시 만든다(로드를
+    // 기다리는 동안은 물리 상태가 없다 — 값이 오면 다시 만든다). 오류: 잘못된 soft 참조 값, 할당
+    // 실패(값 유지).
+    //
+    // 사용 예:
+    //   SoftObjectRef<PhysicsAsset> ragdoll(allocator);
+    //   (void)ragdoll.TryAssign(ragdollAsset, {});
+    //   (void)mesh.SetPhysicsAsset(ragdoll);
+    Result<void> SetPhysicsAsset(const SoftObjectRef<PhysicsAsset>& asset,
+                                 bool forceReInit = false) noexcept;
+
+    // 물리 상태가 쓸 physics asset 사본이다(UE GetPhysicsAsset). override가 있으면 그 로드
+    // 사본(로드 전·실패면 nullptr — 메시 값으로 대신하지 않는다), 없으면 메시 사본의 값(없으면
+    // nullptr)이다. 사본은 다음 사본 교체까지 유효하다.
+    const PhysicsAssetShared* GetPhysicsAsset() const noexcept;
+
+    // override 로드 통지가 사본을 넣는다(시험도 부른다). 넣은 뒤 물리 상태를 다시 만든다. 오류:
+    // requested가 null이거나 지금 override(경로 없는 대표 에셋)와 다름, shared가 null
+    // (InvalidArgument — 값 유지).
+    Result<void> ApplyLoadedPhysicsAsset(AssetId requested,
+                                         SharedPtr<const PhysicsAssetShared> shared) noexcept;
+
+    // override 요청이 통지를 기다리는지다(IsReadyToStart가 본다). World 밖·등록 전·loader
+    // 없음이면 거짓이다.
+    bool IsPhysicsAssetLoadPending() const noexcept;
 
     // 로드 사본이 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials).
     usize NumMaterials() const noexcept override;
@@ -619,6 +655,12 @@ private:
     void RequestMeshLoad() noexcept;
     // 메시 요청을 놓는다(대기 해제·lease 놓기).
     void ReleaseMeshLoad() noexcept;
+    // physics asset override 로드(SkinnedMeshPhysicsAsset.cpp — 메시 로드와 같은 규칙)다.
+    static void OnPhysicsAssetReady(const ComponentAssetReady& ready) noexcept;
+    void RequestPhysicsAssetLoad() noexcept;
+    void ReleasePhysicsAssetLoad() noexcept;
+    // 등록된 동안 물리 상태를 다시 만든다(실패는 Warning).
+    void RecreatePhysicsForAsset() noexcept;
     // 사본이 바뀐 뒤 메시 교체 초기화를 한다(38.5절 — pose·숨김·bounds·렌더·소켓 자식·물리).
     // 오류: pose 상태 할당 실패(사본을 놓고 계속한다).
     Result<void> OnLoadedMeshChanged() noexcept;
@@ -768,9 +810,14 @@ private:
     bool ignoreLeaderPoseComponentLod_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "sortTriangles", Edit, Advanced, Category = "Lighting")
     bool sortTriangles_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "physicsAssetOverride", Edit, Category = "Physics",
+                   Help = "Physics asset used instead of the physics asset of the mesh.")
+    SoftObjectRef<PhysicsAsset> physicsAssetOverride_;
 
     // 로드 사본(공유 값 — 저장하지 않는다, ERD106).
     ROCKS_NATIVE() SharedPtr<const SkinnedMeshShared> loaded_;
+    // physics asset override의 로드 사본(공유 값 — 저장하지 않는다)이다.
+    ROCKS_NATIVE() SharedPtr<const PhysicsAssetShared> loadedPhysicsAsset_;
     // component 공간 본 변환(사본 본 수 — 38.6절)이다.
     ROCKS_NATIVE() Array<Transform3f> componentSpace_;
     // 메시 본 보이기 상태(사본 메시 본 수)다.
