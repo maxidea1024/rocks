@@ -1,0 +1,12 @@
+// Forward+ emissive decal PS다(머티리얼 셰이더 타입 DeferredDecalEmissivePixel — Docs/Design/Renderer 30.5절
+// 개정 136, UE FDeferredDecalEmissivePS). base pass 뒤 SceneColor에 emissive를 더한다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+#include "/Engine/Shared/DecalDefinitions.h"
+#define DECAL_RENDERSTAGE DECAL_RENDERSTAGE_EMISSIVE
+#include "/Engine/Private/Decal/DecalCommon.rsh"
+
+DecalPixelOutput DeferredDecalEmissivePixel(float4 svPosition : SV_Position) {
+    return DecalPixelMain(svPosition);
+}

@@ -218,7 +218,8 @@ enum class CollisionIssue : uint8 {
 
 // 이름이다(정적 수명, 모르는 값은 "Unknown").
 ROCKS_PHYSICSASSETS_API const char* CollisionIssueName(CollisionIssue issue) noexcept;
-ROCKS_PHYSICSASSETS_API const char* SimpleCollisionShapeKindName(SimpleCollisionShapeKind kind) noexcept;
+ROCKS_PHYSICSASSETS_API const char*
+SimpleCollisionShapeKindName(SimpleCollisionShapeKind kind) noexcept;
 ROCKS_PHYSICSASSETS_API const char*
 UnsupportedCollisionFeatureName(UnsupportedCollisionFeature feature) noexcept;
 
@@ -245,7 +246,7 @@ struct CollisionDiagnostic {
 // diagnostic을 AssetSystem 4.6절 형식으로 옮긴다: code·error는 그대로, asset은 인자, section은 0,
 // detail은 index(CollisionNoIndex면 count)다.
 ROCKS_PHYSICSASSETS_API AssetDiagnostic ToAssetDiagnostic(const CollisionDiagnostic& diagnostic,
-                                                 AssetId asset) noexcept;
+                                                          AssetId asset) noexcept;
 
 // 임포터가 받지 않는 형상·값을 버릴 때 낼 경고다(code UnsupportedCollisionShape, issue
 // UnsupportedFeature, related = feature, count = 버린 수).
@@ -265,17 +266,18 @@ ValidateSimpleCollision(const SimpleCollision& collision,
 // geometry가 4.8절 3의 점·index 규칙을 지키는지 본다(점 수, 점 유한, index 수, 범위, 삼각형 수).
 // 오류: InvalidCollisionData·InvalidArgument(점 수 상한만 CapacityExceeded)와
 // issue·related다(shape는 Convex, index는 CollisionNoIndex — 호출자가 채운다).
-ROCKS_PHYSICSASSETS_API Result<void> ValidateConvexGeometry(const ConvexGeometry& geometry,
-                                                   CollisionDiagnostic* failure = nullptr) noexcept;
+ROCKS_PHYSICSASSETS_API Result<void>
+ValidateConvexGeometry(const ConvexGeometry& geometry,
+                       CollisionDiagnostic* failure = nullptr) noexcept;
 
 // geometry를 bulk entry 둘(점·index)로 쓰고 convex의 vertices·indices를 바꾼다. 먼저
 // ValidateConvexGeometry로 본다. 같은 내용이면 같은 byte다.
 //
 // 오류: 검증 실패는 그 진단, 할당 실패는 그 오류다. 실패하면 convex는 그대로다(bulk에 더한 entry는
 // 남을 수 있다 — 참조가 없어 저장되지 않는다).
-ROCKS_PHYSICSASSETS_API Result<void> StoreConvexGeometry(const ConvexGeometry& geometry,
-                                                MemoryBulkSource& bulk, CollisionConvex& convex,
-                                                CollisionDiagnostic* failure = nullptr) noexcept;
+ROCKS_PHYSICSASSETS_API Result<void>
+StoreConvexGeometry(const ConvexGeometry& geometry, MemoryBulkSource& bulk, CollisionConvex& convex,
+                    CollisionDiagnostic* failure = nullptr) noexcept;
 
 // convex의 bulk를 package에서 읽어 out을 다시 만든다. 배치(원소 크기의 배수)와
 // ValidateConvexGeometry를 본다.
@@ -283,16 +285,16 @@ ROCKS_PHYSICSASSETS_API Result<void> StoreConvexGeometry(const ConvexGeometry& g
 // 오류: 위반은 CorruptPackage·CorruptData(원래 판정은 issue), bulk를 못 읽으면
 // CorruptPackage(BulkUnreadable)와 Package::BulkBytes의 오류, 할당 실패는 그 오류다. 실패하면 out은
 // 그대로다. 스레드: package를 읽으므로 그 Registry 소유 스레드에서 부른다.
-ROCKS_PHYSICSASSETS_API Result<void> LoadConvexGeometry(const CollisionConvex& convex,
-                                               const Package& package, ConvexGeometry& out,
-                                               CollisionDiagnostic* failure = nullptr) noexcept;
+ROCKS_PHYSICSASSETS_API Result<void>
+LoadConvexGeometry(const CollisionConvex& convex, const Package& package, ConvexGeometry& out,
+                   CollisionDiagnostic* failure = nullptr) noexcept;
 
 // 같은 판정으로 bulk 원본에서 읽는다(쿠킹 문맥 — CookContext::bulkSource, PhysicsModule 7.1.30절
 // PH6e3b). bulk를 못 읽으면 CorruptPackage(BulkUnreadable)와 ReadBulk의 오류다. 스레드: bulk
 // 원본의 규칙을 따른다.
-ROCKS_PHYSICSASSETS_API Result<void> LoadConvexGeometry(const CollisionConvex& convex,
-                                               PackageBulkSource& bulk, ConvexGeometry& out,
-                                               CollisionDiagnostic* failure = nullptr) noexcept;
+ROCKS_PHYSICSASSETS_API Result<void>
+LoadConvexGeometry(const CollisionConvex& convex, PackageBulkSource& bulk, ConvexGeometry& out,
+                   CollisionDiagnostic* failure = nullptr) noexcept;
 
 // collision의 볼록 형상마다 LoadConvexGeometry로 bulk를 본다(진단 index = 볼록 형상 번호).
 // scratch는 임시 점·index 배열의 할당기다. 오류: LoadConvexGeometry와 같다.

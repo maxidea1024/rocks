@@ -3,6 +3,7 @@
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/RenderView.h>
+#include <RendererShaders/RendererShaderTypes.h>
 #include <TestSupport/Test.h>
 
 // decal 규칙·CPU 참조 시험이다(Docs/Design/Renderer 30.5절 RS7d1b2 — UE DRC·DRS·PDD·DBS·DD). 블렌드
@@ -509,6 +510,38 @@ TEST(DecalRendering_NormalAndDBuffer) {
     DBufferSurface noneApplied = surface;
     ApplyDBuffer(blended, 0, noneApplied);
     CHECK(noneApplied.baseColor.x == 1.0f);
+}
+
+// 셰이더 타입 거르기(RendererShaders stage 판정 — 생성 원문 전처리와 같은 규칙)가 C++ desc의
+// stage와 같다(블렌드 모드 넷 × 쓰기 32 × 두 경로).
+TEST(DecalRendering_ShaderTypeStagesMatchDesc) {
+    const BlendMode blends[] = {BlendMode::Translucent, BlendMode::AlphaComposite,
+                                BlendMode::Modulate,    BlendMode::Opaque,
+                                BlendMode::Additive,    BlendMode::TranslucentColoredTransmittance};
+    for (const BlendMode blend : blends) {
+        for (uint32 writes = 0; writes <= material::MaterialDecalWriteMask; ++writes) {
+            material::MaterialShaderTraitsFixed traits;
+            traits.domain = MaterialDomain::DeferredDecal;
+            traits.blendMode = blend;
+            traits.decalWrites = static_cast<uint8>(writes);
+            const DecalBlendDesc deferred =
+                ComputeDecalBlendDesc(blend, traits.decalWrites, RenderPath::Deferred);
+            const DecalBlendDesc forward =
+                ComputeDecalBlendDesc(blend, traits.decalWrites, RenderPath::ForwardPlus);
+            CHECK(DeferredDecalPassNeeded(traits) ==
+                  DecalStageCompatible(deferred, DecalRenderStage::BeforeLighting));
+            CHECK(DecalAmbientOcclusionPassNeeded(traits) ==
+                  DecalStageCompatible(deferred, DecalRenderStage::AmbientOcclusion));
+            CHECK(DBufferDecalPassNeeded(traits) ==
+                  DecalStageCompatible(forward, DecalRenderStage::BeforeBasePass));
+            CHECK(DecalEmissivePassNeeded(traits) ==
+                  DecalStageCompatible(forward, DecalRenderStage::Emissive));
+            // 표면 영역은 decal stage가 없다.
+            traits.domain = MaterialDomain::Surface;
+            CHECK(!DeferredDecalPassNeeded(traits) && !DBufferDecalPassNeeded(traits) &&
+                  !DecalEmissivePassNeeded(traits) && !DecalAmbientOcclusionPassNeeded(traits));
+        }
+    }
 }
 
 } // namespace decal_rendering_tests_file
