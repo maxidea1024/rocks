@@ -546,6 +546,12 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     if (project_ == nullptr) {
         Log::Info(LogRenderer, "Renderer has no project shader set: the base pass and material "
                                "depth passes are not drawn");
+    } else if (!desc_.depthPrepass && desc_.dbufferDecals) {
+        // DBuffer 허용이면 Forward+ view는 늘 prepass다(30.5절 개정 148 — 정적 결정이라 여기서
+        // 한 번 알린다).
+        Log::Info(LogRenderer,
+                  "Renderer depth prepass is off: the base pass writes depth in Deferred views; "
+                  "Forward+ views draw the prepass because DBuffer decals are on (render.dbuffer)");
     } else if (!desc_.depthPrepass) {
         Log::Info(LogRenderer, "Renderer depth prepass is off: the base pass writes depth");
     }
@@ -3121,13 +3127,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // DBuffer를 허용하면 Forward+ view는 늘 depth prepass를 그린다(UE ShouldForceFullDepthPass
         // — 설정의 정적 결정이라 decal이 생기고 사라져도 prepass와 그것에 매인 Forward+ 화면
-        // AO·occlusion culling이 바뀌지 않는다).
+        // AO·occlusion culling이 바뀌지 않는다, 알림은 Open에서 한 번).
         const bool dbufferForcesPrepass = drawMaterials && !deferred && desc_.dbufferDecals;
-        if (dbufferForcesPrepass && !desc_.depthPrepass && !decalForcedPrepassReported_) {
-            Log::Info(LogRenderer, "Renderer depth prepass is off, but DBuffer decals are on "
-                                   "(render.dbuffer): Forward+ views draw the prepass");
-            decalForcedPrepassReported_ = true;
-        }
 
         prepass = desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass;
 

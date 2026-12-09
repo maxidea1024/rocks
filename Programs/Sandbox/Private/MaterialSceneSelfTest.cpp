@@ -1584,7 +1584,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
               render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
               const render::SharedConstantSlotTable& slots, LoadedContent& content,
               const MaterialMesh& cube, const MaterialMesh& plane, bool depthPrepass,
-              Array<render::RenderHandle>& removals, SceneRun& out) noexcept {
+              bool dbufferDecals, Array<render::RenderHandle>& removals, SceneRun& out) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -1602,7 +1602,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     }
 
     out.smallShadowAtlas = !depthPrepass;
-    out.dbufferDecals = depthPrepass;
+    out.dbufferDecals = dbufferDecals;
     desc.shadows.atlasMaxSize = depthPrepass ? TestShadowAtlasSize : TestShadowSmallAtlasSize;
     desc.shadows.texelsPerPixelPoint *= TestShadowTexelsPerPixelScale;
     desc.shadows.texelsPerPixelSpot *= TestShadowTexelsPerPixelScale;
@@ -1958,12 +1958,19 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     ambientOcclusionDecalAdd.desc.decalToWorld = AmbientOcclusionDecalBox();
     ambientOcclusionDecalAdd.desc.material = MaterialIdOf(TestMaterial::DecalOcclusion);
     ambientOcclusionDecalAdd.desc.fadeScreenSize = 0.0;
-    // decal 기준 프레임은 AO 시험이 뺀 광원 다섯을 다시 넣는다(30.5절 개정 148 — 직접광이 있어야
-    // decal 신호가 경로 허용보다 크다). 표 규칙상 generation을 올린다.
-    render::RenderLightAdd decalLightAdds[SceneELightCount];
+    // decal 기준 프레임은 AO 시험이 뺀 광원 다섯을 다시 넣고(30.5절 개정 148 — 표 규칙상
+    // generation을 올린다), base color·법선 decal 위 시험 광원 둘을 더한다(개정 149 — decal 신호가
+    // 경로 허용의 두 배를 넘는다).
+    render::RenderLightAdd decalLightAdds[SceneELightCount + DecalTestLightCount];
     for (uint32 index = 0; index < SceneELightCount; ++index) {
         decalLightAdds[index] = lightsE[index];
         decalLightAdds[index].id = render::RenderLightId{SlotHandle{index, 2}};
+    }
+
+    for (uint32 index = 0; index < DecalTestLightCount; ++index) {
+        decalLightAdds[SceneELightCount + index] = {
+            render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow + 1 + index, 1}},
+            DecalTestLight(index)};
     }
 
     // AO decal 기준 프레임에 AO 상자 안 수신 끔 cube 둘째를 더한다(개정 148 — AO stage 스텐실).
@@ -2356,8 +2363,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     out.ambientOcclusion[aoIndex].clipToPrevClip =
                         renderer.Views()[1].clipToPrevClip;
                     out.forwardAmbientOcclusion[aoIndex].view = renderer.Views()[0].view;
-                    // prepass 없는 Forward+ view는 화면 AO가 없다(30.4절 RS7c2).
-                    out.forwardAmbientOcclusion[aoIndex].screenExpected = depthPrepass;
+                    // prepass 없는 Forward+ view는 화면 AO가 없다(30.4절 RS7c2). DBuffer 허용이면
+                    // Forward+ view는 늘 prepass다(30.5절 개정 148).
+                    out.forwardAmbientOcclusion[aoIndex].screenExpected =
+                        depthPrepass || dbufferDecals;
                     ok = ExportAmbientOcclusion(graph, outputs[4], exportedAo) &&
                          ExportAmbientOcclusion(graph, outputs[3], exportedForwardAo);
                 }
@@ -4989,7 +4998,8 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
         label, run.ambientOcclusionDecalBaseline, run.ambientOcclusionDecals,
         run.forwardAmbientOcclusionDecalBaseline, run.forwardAmbientOcclusionDecals, &Check);
     // capture face view decal(RS7d5)이다.
-    CheckCaptureDecalFrames(label, run.captureDecalBaseline, run.captureDecals, &Check);
+    CheckCaptureDecalFrames(label, run.captureDecalBaseline, run.captureDecals, run.dbufferDecals,
+                            &Check);
 
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
@@ -5278,31 +5288,43 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                     .IsOk();
             Check(!loaded || meshes, "the material scene meshes are created");
             if (meshes) {
+                // 실행 셋(30.5절 개정 149): prepass 켬, prepass 끔 + DBuffer 켬(Forward+ view는
+                // prepass 강제 — Deferred만 base pass가 깊이를 쓴다), prepass·DBuffer 끔(Forward+도
+                // base pass가 깊이를 쓰고 DBuffer decal을 그리지 않는다)이다.
+                struct RunCase {
+                    const char* label;
+                    bool depthPrepass;
+                    bool dbufferDecals;
+                };
+                const RunCase cases[] = {{"depth prepass", true, true},
+                                         {"forced Forward+ prepass", false, true},
+                                         {"no depth prepass", false, false}};
                 SceneRun withPrepass(allocator);
+                SceneRun forcedPrepass(allocator);
                 SceneRun withoutPrepass(allocator);
-                RunScene(device, allocator, handles, *resources.Shaders(),
-                         *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
-                         cube, plane, true, removals, withPrepass);
-                RunScene(device, allocator, handles, *resources.Shaders(),
-                         *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
-                         cube, plane, false, removals, withoutPrepass);
-                if (withPrepass.ok) {
-                    CheckScene("depth prepass", withPrepass, allocator);
+                SceneRun* runs[] = {&withPrepass, &forcedPrepass, &withoutPrepass};
+                for (usize index = 0; index < sizeof(runs) / sizeof(runs[0]); ++index) {
+                    RunScene(device, allocator, handles, *resources.Shaders(),
+                             *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                             content, cube, plane, cases[index].depthPrepass,
+                             cases[index].dbufferDecals, removals, *runs[index]);
+                    if (runs[index]->ok) {
+                        CheckScene(cases[index].label, *runs[index], allocator);
+                    }
                 }
 
-                if (withoutPrepass.ok) {
-                    CheckScene("no depth prepass", withoutPrepass, allocator);
-                }
-
-                if (withPrepass.ok && withoutPrepass.ok) {
-                    Check(withPrepass.depth.Size() == withoutPrepass.depth.Size() &&
-                              memcmp(withPrepass.depth.Data(), withoutPrepass.depth.Data(),
-                                     withPrepass.depth.Size()) == 0,
-                          "the depth is bit identical with and without the depth prepass");
-                    Check(withPrepass.color.Size() == withoutPrepass.color.Size() &&
-                              memcmp(withPrepass.color.Data(), withoutPrepass.color.Data(),
-                                     withPrepass.color.Size()) == 0,
-                          "the scene color is identical with and without the depth prepass");
+                const SceneRun* others[] = {&forcedPrepass, &withoutPrepass};
+                for (const SceneRun* other : others) {
+                    if (withPrepass.ok && other->ok) {
+                        Check(withPrepass.depth.Size() == other->depth.Size() &&
+                                  memcmp(withPrepass.depth.Data(), other->depth.Data(),
+                                         withPrepass.depth.Size()) == 0,
+                              "the depth is bit identical with and without the depth prepass");
+                        Check(withPrepass.color.Size() == other->color.Size() &&
+                                  memcmp(withPrepass.color.Data(), other->color.Data(),
+                                         withPrepass.color.Size()) == 0,
+                              "the scene color is identical with and without the depth prepass");
+                    }
                 }
             }
 

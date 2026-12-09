@@ -736,9 +736,6 @@ private:
     // 번)다.
     graphics::PixelFormat sceneDepthFormat_ = graphics::PixelFormat::Unknown;
     bool sceneDepthMissingReported_ = false;
-    // DBuffer decal 허용(render.dbuffer) 때문에 prepass를 끈 설정에서도 Forward+ view에 prepass를
-    // 켰다고 알렸는가(한 번 — 30.5절 개정 148)다.
-    bool decalForcedPrepassReported_ = false;
     // render.dbuffer 끔으로 Forward+ view의 BeforeBasePass decal을 그리지 않았다고 알렸는가(한 번 —
     // 30.5절 개정 148)다.
     bool dbufferDecalsOffReported_ = false;

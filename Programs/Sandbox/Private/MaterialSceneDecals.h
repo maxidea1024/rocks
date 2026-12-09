@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Graphics/Device.h>
 #include <RenderBase/RenderHandle.h>
+#include <RenderData/RenderLightDesc.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererGpu.h>
@@ -92,6 +93,12 @@ rocks::Span<const DecalTestSpec> DecalTestSpecs() noexcept;
 // → world다.
 rocks::Mat4d DecalReceiveOffCube() noexcept;
 
+// decal 프레임의 시험 광원 수와 광원이다(30.5절 개정 149): base color·법선 decal 상자 위에서 벽을
+// 스치듯 비추는 점광원(그림자 없음, 감쇠 반경 안에 다른 decal 상자가 없다)이라 decal이 바꾼
+// 반사율·법선이 장면 색을 경로 허용의 두 배보다 크게 바꾼다.
+inline constexpr rocks::uint32 DecalTestLightCount = 2;
+rocks::render::RenderLightDesc DecalTestLight(rocks::uint32 index) noexcept;
+
 // AO decal(TestContent M_DecalOcclusion — AO 0.25, RS7d4) 상자다(벽의 빈 자리, 다른 decal과 겹치지
 // 않는다).
 rocks::Mat4d AmbientOcclusionDecalBox() noexcept;
@@ -113,11 +120,13 @@ struct CaptureDecalReadback {
 
 using DecalCheck = void (*)(bool condition, const char* what) noexcept;
 
-// capture decal 두 프레임(decal 없음·decal 넷)을 대조한다(30.5절 RS7d5): 모두 유한, texel 방향
-// 광선이 decal 셋(DecalTestSpecs — AO decal은 Forward+ capture에 stage가 없어 넣지 않는다)의 보수
-// 구(+ mip 0 필터 여유 각)와 만나지 않으면 bit 단위로 같고, 바뀐 texel이 하한 이상이다.
+// capture decal 두 프레임(decal 없음·decal 넷)을 대조한다(30.5절 RS7d5·개정 149): 모두 유한하다.
+// decal 셋(DecalTestSpecs — AO decal은 Forward+ capture에 stage가 없어 넣지 않는다)의 보수 구마다
+// 그 구만 가까운 texel의 바뀐 비율이 하한 이상이다(dbufferDecals 끔이면 base color·법선 구는 바뀐
+// texel이 없다). 모든 구에서 필터 여유 각 밖은 꼬리 허용 안, 그 두 배 밖은 bit 단위로 같다.
 void CheckCaptureDecalFrames(const char* label, const CaptureDecalReadback& baseline,
-                             const CaptureDecalReadback& decals, DecalCheck check) noexcept;
+                             const CaptureDecalReadback& decals, bool dbufferDecals,
+                             DecalCheck check) noexcept;
 
 // Deferred view의 기준·decal 프레임을 대조한다(GBuffer decal — RS7d2b).
 void CheckDecalFrames(const char* label, const DecalFrameReadback& baseline,

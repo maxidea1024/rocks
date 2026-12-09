@@ -51,11 +51,27 @@ constexpr float PathRelativeTolerance = 0.02f;
 constexpr float DecalChangeThreshold = 4.0f / 255.0f;
 // decal 픽셀 가운데 바뀐 픽셀의 비율 하한이다(30.5절 개정 148 — 일부만 적용해도 통과하지 않게).
 constexpr float MinDecalChangedFraction = 0.9f;
-// capture decal 대조: mip 0 필터가 보수 구 밖으로 번지는 texel 반경과 바뀐 texel 하한이다. mip 0도
-// GGX 표본을 낮은 원천 mip에서 trilinear로 읽어(UE FilterCubeMap) 꼬리가 넓다 — 실측 구 밖 최대
-// 16.8 texel(차이 최대 0.0015, 6 장치 같음, 30.5절 개정 148 구현 기록)이라 20 texel이다.
+// 강한 픽셀(Deferred 변화량이 그 픽셀 경로 허용의 두 배를 넘는다 — 절반 세기·잘못된 decode가 경로
+// 허용을 넘는다)의 decal마다 하한이다(개정 149).
+constexpr float StrongDecalToleranceScale = 2.0f;
+constexpr rocks::uint32 MinStrongDecalPixels = 200;
+// decal 시험 광원(개정 149): decal 상자 중심 위 높이·벽 앞 거리(cm), 감쇠 반경, 세기다. 감쇠
+// 반경(200 cm)은 그 decal 상자만 덮는다(다른 decal 상자까지 210 cm 넘게 떨어져 있다).
+constexpr double DecalLightHeight = 90.0;
+constexpr double DecalLightWallGap = 15.0;
+constexpr double DecalLightRadius = 200.0;
+constexpr double DecalLightIntensity = 100000.0;
+// capture decal 대조: mip 0 필터가 보수 구 밖으로 번지는 texel 반경이다. mip 0도 GGX 표본을 낮은
+// 원천 mip에서 trilinear로 읽어(UE FilterCubeMap) 꼬리가 넓다 — 실측 구 밖 최대 16.8 texel(차이
+// 최대 0.0015, 6 장치 같음, 30.5절 개정 148 구현 기록)이라 20 texel이다. 그 밖은 꼬리 허용(실측의
+// 두 배 남짓) 안이어야 하고, 두 배(40 texel) 밖은 bit 단위로 같아야 한다(장치마다 꼬리가 달라도
+// 깨지지 않게 — 개정 149).
 constexpr double CaptureDecalFilterTexels = 20.0;
-constexpr rocks::uint32 MinCaptureDecalTexels = 8;
+constexpr double CaptureDecalExactTexels = 2.0 * CaptureDecalFilterTexels;
+constexpr float CaptureDecalTailTolerance = 4.0e-3f;
+// 구마다 그 구만 가까운 texel 가운데 바뀐 비율 하한이다(개정 149 — 실측 0.445–0.557, 보수 구와
+// 필터 여유가 decal보다 넓다). 실측의 절반 남짓이다.
+constexpr float MinCaptureDecalChangedFraction = 0.25f;
 // 대조 픽셀 하한(decal마다, 수신 끔 cube)이다.
 constexpr rocks::uint32 MinDecalPixels = 200;
 constexpr rocks::uint32 MinReceiveOffPixels = 20;
@@ -77,7 +93,7 @@ static_assert(sizeof(Specs) / sizeof(Specs[0]) == DecalTestSpecCount);
 // AO decal 상자 중심(벽 왼쪽 아래 — 다른 셋과 겹치지 않는다)이다.
 constexpr double OcclusionDecalY = -140.0;
 constexpr double OcclusionDecalZ = -120.0;
-// AO 상자 안 수신 끔 cube 중심이다(상자 바깥 아래 모서리 쪽 — 상자 중심은 장면 E의 기운 cube
+// AO 상자 안 수신 끔 cube 중심이다(상자 안 아래 모서리 쪽 — 상자 중심은 장면 E의 기운 cube
 // (450, -80, -40)에 가려 카메라에 보이지 않는다).
 constexpr double OcclusionReceiveOffY = -180.0;
 constexpr double OcclusionReceiveOffZ = -160.0;
@@ -339,6 +355,18 @@ rocks::Mat4d DecalReceiveOffCube() noexcept {
         rocks::Vec4d(WallX - ReceiveOffCubeWallGap, center.y, center.z, 1.0));
 }
 
+rocks::render::RenderLightDesc DecalTestLight(rocks::uint32 index) noexcept {
+    const DecalTestKind kinds[DecalTestLightCount] = {DecalTestKind::BaseColor,
+                                                      DecalTestKind::NormalRoughness};
+    const rocks::Vec3d center = Specs[SpecIndexOf(kinds[index < DecalTestLightCount ? index : 0])]
+                                    .decalToWorld.GetTranslation();
+    rocks::render::RenderLightDesc desc;
+    desc.position = rocks::Vec3d(WallX - DecalLightWallGap, center.y, center.z + DecalLightHeight);
+    desc.attenuationRadius = DecalLightRadius;
+    desc.color = rocks::Vec3d(DecalLightIntensity, DecalLightIntensity, DecalLightIntensity);
+    return desc;
+}
+
 rocks::Mat4d AmbientOcclusionDecalBox() noexcept {
     return DecalBox(WallX, OcclusionDecalY, OcclusionDecalZ);
 }
@@ -352,7 +380,8 @@ rocks::Mat4d AmbientOcclusionReceiveOffCube() noexcept {
 }
 
 void CheckCaptureDecalFrames(const char* label, const CaptureDecalReadback& baseline,
-                             const CaptureDecalReadback& decals, DecalCheck check) noexcept {
+                             const CaptureDecalReadback& decals, bool dbufferDecals,
+                             DecalCheck check) noexcept {
     const rocks::usize texels =
         rocks::usize{rocks::render::CubeFaceCount} * decals.size * decals.size;
     const bool read =
@@ -365,27 +394,34 @@ void CheckCaptureDecalFrames(const char* label, const CaptureDecalReadback& base
         return;
     }
 
-    // 보수 구(중심, 반지름 = √(Σ scaled 축 길이²) — DRS)다.
+    // 보수 구(중심, 반지름 = √(Σ scaled 축 길이²) — DRS)와 capture 시점에서 본 반각이다.
     struct Sphere {
-        rocks::Vec3d center;
-        double radius;
+        rocks::Vec3d direction;
+        double reach;
     };
     Sphere spheres[DecalTestSpecCount];
     for (rocks::uint32 index = 0; index < DecalTestSpecCount; ++index) {
         const rocks::Mat4d& box = Specs[index].decalToWorld;
-        spheres[index].center = box.GetTranslation();
-        spheres[index].radius = rocks::math::Sqrt(box.GetScaledAxis(0).LengthSquared() +
-                                                  box.GetScaledAxis(1).LengthSquared() +
-                                                  box.GetScaledAxis(2).LengthSquared());
+        const double radius = rocks::math::Sqrt(box.GetScaledAxis(0).LengthSquared() +
+                                                box.GetScaledAxis(1).LengthSquared() +
+                                                box.GetScaledAxis(2).LengthSquared());
+        const rocks::Vec3d toCenter = box.GetTranslation() - decals.position;
+        const double distance = toCenter.Length();
+        spheres[index].direction = toCenter * (1.0 / distance);
+        spheres[index].reach = rocks::math::Asin(rocks::math::Min(1.0, radius / distance));
     }
 
     // face 한 변이 90°라 texel 각은 많아야 (π/2) ÷ size다.
-    const double margin =
-        CaptureDecalFilterTexels * rocks::math::HalfPi<double> / static_cast<double>(decals.size);
+    const double texelAngle = rocks::math::HalfPi<double> / static_cast<double>(decals.size);
+    const double filterMargin = CaptureDecalFilterTexels * texelAngle;
+    const double exactMargin = CaptureDecalExactTexels * texelAngle;
     rocks::uint32 nonFinite = 0;
     rocks::uint32 farChanged = 0;
-    rocks::uint32 nearTexels = 0;
+    rocks::uint32 tailOver = 0;
+    float tailMax = 0.0f;
     rocks::uint32 changed = 0;
+    rocks::uint32 ownTexels[DecalTestSpecCount] = {};
+    rocks::uint32 ownChanged[DecalTestSpecCount] = {};
     for (rocks::uint32 face = 0; face < rocks::render::CubeFaceCount; ++face) {
         for (rocks::uint32 y = 0; y < decals.size; ++y) {
             for (rocks::uint32 x = 0; x < decals.size; ++x) {
@@ -394,42 +430,80 @@ void CheckCaptureDecalFrames(const char* label, const CaptureDecalReadback& base
                                           2.0 * (y + 0.5) / decals.size - 1.0);
                 const rocks::Vec3d raw = rocks::render::CubemapVector(scaled, face);
                 const rocks::Vec3d direction = raw * (1.0 / raw.Length());
-                bool near = false;
-                for (const Sphere& sphere : spheres) {
-                    const rocks::Vec3d toCenter = sphere.center - decals.position;
-                    const double distance = toCenter.Length();
-                    const double angle = rocks::math::Acos(
-                        rocks::math::Clamp(rocks::Dot(toCenter, direction) / distance, -1.0, 1.0));
-                    const double reach =
-                        rocks::math::Asin(rocks::math::Min(1.0, sphere.radius / distance));
-                    near = near || angle <= reach + margin;
+                // 구 밖 각(반각을 뺀 각)의 최솟값과 필터 여유 안에 드는 구다.
+                double nearest = 1.0e9;
+                rocks::uint32 nearCount = 0;
+                rocks::uint32 nearIndex = 0;
+                for (rocks::uint32 index = 0; index < DecalTestSpecCount; ++index) {
+                    const double angle = rocks::math::Acos(rocks::math::Clamp(
+                        rocks::Dot(spheres[index].direction, direction), -1.0, 1.0));
+                    const double away = angle - spheres[index].reach;
+                    nearest = rocks::math::Min(nearest, away);
+                    if (away <= filterMargin) {
+                        ++nearCount;
+                        nearIndex = index;
+                    }
                 }
 
                 bool finite = true;
+                float difference = 0.0f;
                 for (rocks::uint32 channel = 0; channel < 4; ++channel) {
-                    finite =
-                        finite && rocks::math::IsFinite(HalfAt(decals.faces, texel * 4 + channel));
+                    const float after = HalfAt(decals.faces, texel * 4 + channel);
+                    finite = finite && rocks::math::IsFinite(after);
+                    difference = rocks::math::Max(
+                        difference,
+                        rocks::math::Abs(after - HalfAt(baseline.faces, texel * 4 + channel)));
                 }
 
                 nonFinite += finite ? 0u : 1u;
                 const bool same = Same(baseline.faces, decals.faces, texel * 8, 8);
-                nearTexels += near ? 1u : 0u;
                 changed += same ? 0u : 1u;
-                farChanged += near || same ? 0u : 1u;
+                if (nearCount == 1) {
+                    ++ownTexels[nearIndex];
+                    ownChanged[nearIndex] += same ? 0u : 1u;
+                } else if (nearCount == 0) {
+                    if (nearest > exactMargin) {
+                        farChanged += same ? 0u : 1u;
+                    } else {
+                        tailOver += difference <= CaptureDecalTailTolerance ? 0u : 1u;
+                        tailMax = rocks::math::Max(tailMax, difference);
+                    }
+                }
             }
         }
     }
 
-    if (nonFinite != 0 || farChanged != 0 || changed < MinCaptureDecalTexels) {
-        printf("    %s capture decal frame: %u texels changed (%u near decals), %u changed away "
-               "from decals, %u non-finite\n",
-               label, changed, nearTexels, farChanged, nonFinite);
+    // decal 종류마다 그 구만 가까운 texel의 바뀐 비율을 본다(DBuffer 끔이면 base color·법선 구는
+    // 바뀌지 않는다).
+    bool kindsOk = true;
+    for (rocks::uint32 index = 0; index < DecalTestSpecCount; ++index) {
+        const bool drawn = dbufferDecals || Specs[index].kind == DecalTestKind::Emissive;
+        const bool kindOk =
+            drawn ? ownTexels[index] > 0 &&
+                        static_cast<float>(ownChanged[index]) >=
+                            MinCaptureDecalChangedFraction * static_cast<float>(ownTexels[index])
+                  : ownChanged[index] == 0;
+        kindsOk = kindsOk && kindOk;
+        if (!kindOk) {
+            printf("    %s capture %s decal: %u of %u texels near only this decal changed\n", label,
+                   KindNames[index], ownChanged[index], ownTexels[index]);
+        }
+    }
+
+    if (nonFinite != 0 || farChanged != 0 || tailOver != 0) {
+        printf("    %s capture decal frame: %u texels changed, %u changed far from decals, %u over "
+               "the filter tail tolerance (largest %.5f), %u non-finite\n",
+               label, changed, farChanged, tailOver, tailMax, nonFinite);
     }
 
     check(nonFinite == 0, "the recaptured reflection capture with decals is finite");
-    check(changed >= MinCaptureDecalTexels,
-          "reflection capture face views draw decals (the recaptured cube changes near them)");
-    check(farChanged == 0, "reflection capture texels away from every decal are bit-identical "
+    check(kindsOk, dbufferDecals ? "reflection capture face views draw every decal (texels near "
+                                   "each decal change)"
+                                 : "with DBuffer decals off reflection capture face views draw "
+                                   "only the emissive decal");
+    check(tailOver == 0, "reflection capture texels just outside the decal filter reach stay "
+                         "within the filter tail tolerance");
+    check(farChanged == 0, "reflection capture texels far from every decal are bit-identical "
                            "to the capture without decals");
 }
 
@@ -640,6 +714,7 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
     rocks::uint32 dbufferMismatches[DecalTestSpecCount + 1] = {};
     rocks::uint32 kindPixels[DecalTestSpecCount] = {};
     rocks::uint32 kindChanged[DecalTestSpecCount] = {};
+    rocks::uint32 kindStrong[DecalTestSpecCount] = {};
     rocks::uint32 kindMismatches[DecalTestSpecCount] = {};
     rocks::uint32 receiveOff = 0;
     rocks::uint32 uncertain = 0;
@@ -727,6 +802,7 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
             // 센다.
             bool pathOk = true;
             bool changed = false;
+            bool strong = false;
             for (rocks::uint32 channel = 0; channel < 3; ++channel) {
                 const float forwardBefore = HalfAt(baseline.color, pixel * 4 + channel);
                 const float forwardAfter = HalfAt(decals.color, pixel * 4 + channel);
@@ -739,9 +815,12 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
                                                              rocks::math::Abs(forwardAfter));
                 pathOk = pathOk && rocks::math::Abs(forwardDelta - deferredDelta) <= tolerance;
                 changed = changed || rocks::math::Abs(forwardDelta) > DecalChangeThreshold;
+                strong = strong ||
+                         rocks::math::Abs(deferredDelta) > StrongDecalToleranceScale * tolerance;
             }
 
             kindChanged[inside] += changed ? 1u : 0u;
+            kindStrong[inside] += strong ? 1u : 0u;
             kindMismatches[inside] += pathOk ? 0u : 1u;
         }
     }
@@ -758,9 +837,12 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
     }
 
     for (rocks::uint32 index = 0; index < DecalTestSpecCount; ++index) {
-        if (kindMismatches[index] != 0 || kindPixels[index] < MinDecalPixels) {
-            printf("    %s Forward+ %s decal: %u of %u pixels differ, %u changed\n", label,
-                   KindNames[index], kindMismatches[index], kindPixels[index], kindChanged[index]);
+        const bool weak = dbufferDecals && Specs[index].kind != DecalTestKind::Emissive &&
+                          kindStrong[index] < MinStrongDecalPixels;
+        if (kindMismatches[index] != 0 || kindPixels[index] < MinDecalPixels || weak) {
+            printf("    %s Forward+ %s decal: %u of %u pixels differ, %u changed, %u strong\n",
+                   label, KindNames[index], kindMismatches[index], kindPixels[index],
+                   kindChanged[index], kindStrong[index]);
         }
     }
 
@@ -779,10 +861,12 @@ void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseli
                   dbufferPixels[normal] >= MinDecalPixels,
               "Forward+ DBuffer decals blend DBuffer A, B and C like the CPU reference");
         check(kindPixels[baseColor] >= MinDecalPixels && kindMismatches[baseColor] == 0 &&
-                  ChangedEnough(kindChanged[baseColor], kindPixels[baseColor]),
+                  ChangedEnough(kindChanged[baseColor], kindPixels[baseColor]) &&
+                  kindStrong[baseColor] >= MinStrongDecalPixels,
               "the Forward+ base pass applies a base color DBuffer decal like the Deferred path");
         check(kindPixels[normal] >= MinDecalPixels && kindMismatches[normal] == 0 &&
-                  ChangedEnough(kindChanged[normal], kindPixels[normal]),
+                  ChangedEnough(kindChanged[normal], kindPixels[normal]) &&
+                  kindStrong[normal] >= MinStrongDecalPixels,
               "the Forward+ base pass applies a normal and roughness DBuffer decal like the "
               "Deferred path");
     } else {
