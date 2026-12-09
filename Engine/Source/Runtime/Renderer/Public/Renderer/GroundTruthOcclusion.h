@@ -12,8 +12,9 @@
 
 // Deferred GTAO(ground truth ambient occlusion)의 상수·CPU 참조다(Docs/Design/Renderer 30.4절
 // RS7c3, UE 5.8 PostProcessAmbientOcclusion.usf
-// GTAOCombinedCS·GTAOSpatialFilterCS·GTAOTemporalFilterCS· GTAOUpsamplePS). 셰이더
-// /Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf와 같은 순서로 float 계산한다.
+// GTAOCombinedCS·GTAOSpatialFilterCS·GTAOTemporalFilterCS·GTAOUpsamplePS). 셰이더
+// /Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf(시간 필터는
+// GroundTruthOcclusionTemporal.rsf)와 같은 순서로 float 계산한다.
 //
 // 예: 계획(AmbientOcclusionPlan::gtao)이 참인 view는 ComputeGtaoParameters로 상수를 만들고
 // Combined → 공간 필터 → 시간 필터 → upsample 순서로 dispatch한다. 시험은 같은 상수와 깊이·HZB

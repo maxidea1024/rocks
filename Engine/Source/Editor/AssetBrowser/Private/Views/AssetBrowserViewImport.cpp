@@ -11,11 +11,13 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <UiCore/DragEvent.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Controls/Button.h>
 
-// Asset Browser 본체의 임포트 부분이다(Docs/Design/RocksStrata 23.5절 세부 2–4): Import 단추·메뉴의
-// 켜짐, 파일 열기 대화상자 요청(시스템 모달 task — STD59)과 결과, 재임포트.
+// Asset Browser 본체의 임포트 부분이다(Docs/Design/RocksStrata 23.5절 세부 2–5): Import 단추·메뉴의
+// 켜짐, 파일 열기 대화상자 요청(시스템 모달 task — STD59)과 결과, 재임포트, OS 파일 끌어 놓기.
 namespace rocks::editor {
 
 namespace {
@@ -46,9 +48,63 @@ StringView AssetBrowserView::ImportFolderPath() const noexcept {
     return IsGamePath(path) ? path : StringView();
 }
 
-bool AssetBrowserView::CanImportHere() const noexcept {
+bool AssetBrowserView::CanImportInto(StringView folderPath) const noexcept {
     return session_.CanImport() && actions_ && !actions_->IsBusy() && importDialog_ &&
-           !importDialog_->IsPending() && !ImportFolderPath().IsEmpty();
+           !importDialog_->IsPending() && IsGamePath(folderPath);
+}
+
+bool AssetBrowserView::CanImportHere() const noexcept {
+    return CanImportInto(ImportFolderPath());
+}
+
+ui::DragOverReply AssetBrowserView::DragFilesOver(uint32 folder,
+                                                  const ui::OsFileDragOperation& files) noexcept {
+    const AssetBrowserFolder* target = model_.Folder(folder);
+    const AssetImporterTable* importers = session_.Importers();
+    const Span<const String> paths = files.Paths();
+    // 경로를 놓을 때만 주는 플랫폼이면 받을 파일 수를 모른다 — 놓을 때 정한다(임포터 없는 파일은
+    // 실패 목록).
+    const usize importable =
+        importers != nullptr ? AssetBrowserActions::CountImportableFiles(*importers, paths) : 0;
+    const bool accepted = target != nullptr && importers != nullptr &&
+                          CanImportInto(target->path.View()) && (paths.IsEmpty() || importable > 0);
+    ShowDropFooter(accepted ? importable : 0);
+    return accepted ? ui::DragOverReply::Accept : ui::DragOverReply::Reject;
+}
+
+bool AssetBrowserView::DropFiles(uint32 folder, const ui::DragEvent& event) noexcept {
+    const auto* files = ui::DragOperationCast<ui::OsFileDragOperation>(event.operation.Get());
+    const bool accepted =
+        files != nullptr && DragFilesOver(folder, *files) == ui::DragOverReply::Accept;
+    ShowDropFooter(0);
+    if (!accepted) {
+        return false;
+    }
+
+    // 받을 수 있는 파일만이 아니라 놓은 파일 전부를 넘긴다(임포터 없는 파일은 실패 목록 — 사용자가
+    // 왜 빠졌는지 안다). Import가 경로를 복사한다(연산의 경로는 이 콜백 안에서만 유효).
+    const Span<const String> dropped = files->Paths();
+    if (dropped.IsEmpty()) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser received a file drop without paths");
+        return false;
+    }
+
+    Array<StringView> paths(allocator_);
+    if (auto reserved = paths.TryReserve(dropped.Size()); !reserved) {
+        WarnImportStart(reserved, "list the dropped files");
+        return false;
+    }
+
+    for (const String& path : dropped) {
+        (void)paths.TryPushBack(path.View());
+    }
+
+    actionUser_ = event.pointer.userId;
+    WarnImportStart(actions_->Import(paths.View(), model_.Folder(folder)->path.View(),
+                                     AssetBrowserActions::DoneCallback::CreateRaw(
+                                         this, &AssetBrowserView::OnActionDone)),
+                    "import the dropped files");
+    return true;
 }
 
 bool AssetBrowserView::IsImportOwned(StringView path) const noexcept {

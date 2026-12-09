@@ -191,7 +191,8 @@ public:
     using OsFileDropHandler = Delegate<void(IntVec2, Span<const String>)>;
     virtual Result<void> SetOsFileDropHandler(OsFileDropHandler&& handler) noexcept;
     // OS 파일 끌기 처리기다(36.9절 — Windows OLE 대상). 단계(Enter·Over·Leave·Drop), 클라이언트
-    // 픽셀 점, 경로(Drop에서만 — 콜백 동안 유효)로 부른다. Enter·Over의 반환값이 OS 드롭 허용
+    // 픽셀 점, 경로(Drop, 그리고 플랫폼이 읽으면 Enter — Win64는 Enter에서 이름을 읽는다, 36.10절
+    // 개정 4. 콜백 동안 유효)로 부른다. Enter·Over의 반환값이 OS 드롭 허용
     // 커서를, Drop의 반환값이 처리 성공 여부를 정한다. 세션은 원본이 파일 목록이고 복사를 허용할
     // 때만 시작되고 효과는 복사만이다. 끝 신호는 세션마다 한 번이다. 처리기 안에서 처리기를
     // 바꾸거나 비워도 된다(콜백 뒤 적용, 대상 해제는 다음 TakeEvents). 처리기 안에서 창을 부수면

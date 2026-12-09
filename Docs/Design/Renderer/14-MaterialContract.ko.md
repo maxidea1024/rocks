@@ -128,4 +128,4 @@
 | MRD9 | 경로 전용·공통 구분과 정의 이름(D7) | 반영(14.3절 "경로" 열, `RENDER_PATH_*`) |
 | MRD10 | Deferred·Forward+ 기준 영상 허용 오차 | RS2 완료 기준 (a)에서 RS0 기준 영상과 같은 채널 ±8·2%로 시작한다. GBuffer 양자화(법선 10 bit, base color 8 bit sRGB)로 넘는 차이가 측정되면 그 항목만 RS2에서 정한다 |
 | MRD11 | 마스크 전용 함수(D8) | 반영(14.1·14.3절) |
-| MRD12 | DeferredDecal 속성, 반투명 scene color·depth 입력, PostProcess 위치 | DeferredDecal이 쓰는 속성은 decal 단계(RS7)에서 GBuffer 배치(7.1절) 기준으로 정한다. 반투명의 scene color·depth 읽기는 RS5에서 distortion과 같은 SceneColor 복사본·깊이 SRV로 주고, `MaterialShaderTraits`의 필요 기능으로 켠다(SRV 예산 7.4절). PostProcess 영역의 삽입 위치는 `PostChain` 자리(11.2절)에 맞춰 계획 26절 후처리 catalog 스펙이 정한다 |
+| MRD12 | DeferredDecal 속성, 반투명 scene color·depth 입력, PostProcess 위치 | DeferredDecal이 쓰는 속성은 decal 단계(RS7)에서 GBuffer 배치(7.1절) 기준으로 정한다 — 결정(개정 128, 30.5절): 고정 traits `decalWrites`(연결 출력)·`decalResponse`(surface의 DBuffer 응답), DefaultLit 고정, 블렌드 Translucent·AlphaComposite·Modulate. 반투명의 scene color·depth 읽기는 RS5에서 distortion과 같은 SceneColor 복사본·깊이 SRV로 주고, `MaterialShaderTraits`의 필요 기능으로 켠다(SRV 예산 7.4절). PostProcess 영역의 삽입 위치는 `PostChain` 자리(11.2절)에 맞춰 계획 26절 후처리 catalog 스펙이 정한다 |

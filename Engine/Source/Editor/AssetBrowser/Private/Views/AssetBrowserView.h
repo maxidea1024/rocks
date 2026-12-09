@@ -24,6 +24,7 @@ class Button;
 class HeaderRow;
 class ListView;
 class MenuAnchor;
+class OsFileDragOperation;
 class ScrollView;
 class SearchBox;
 class Splitter;
@@ -183,12 +184,19 @@ public:
     // 끌어 옮기기 놓을 곳 판정이다(22.5절 ST8a5c 2 — 폴더 트리 행·폴더 카드가 부른다, key는 그
     // 행의 목록 부품 키). Asset Browser 끌기가 아니거나 에셋 위면 Unhandled, 옮길 수 없으면
     // Reject(All·자기 자신·자기 아래·지금 부모·다른 마운트, 동작 진행 중), 아니면 Accept다. 판정을
-    // 끌기 장식에도 보인다.
+    // 끌기 장식에도 보인다. OS 파일 끌기는 그 폴더로의 임포트 판정이다(23.5절 세부 5 — 에셋 위면
+    // Unhandled로 자산 판에 넘기고, 폴더면 자산 판 강조를 지운 뒤 DragFilesOver).
     ui::DragOverReply DragOverFolder(uint64 key, const ui::DragEvent& event) noexcept;
-    // 끌기가 놓을 곳 행을 나갔다(장식 판정을 지운다 — 다음 행 OnDragOver가 다시 정한다).
+    // 끌기가 놓을 곳 행을 나갔다(장식 판정·바닥줄 놓기 문구를 지운다 — 다음 OnDragOver가 다시
+    // 정한다).
     void LeaveFolder(const ui::DragEvent& event) noexcept;
-    // key 폴더에 놓는다(판정이 Accept면 MoveTo를 시작하고 참). 처리하지 않으면 거짓이다.
+    // key 폴더에 놓는다(판정이 Accept면 MoveTo·Import를 시작하고 참). 처리하지 않으면 거짓이다.
     bool DropOnFolder(uint64 key, const ui::DragEvent& event) noexcept;
+    // 자산 판(빈 자리·에셋 카드에서 올라온 것)의 놓을 곳이다(23.5절 세부 5): OS 파일 끌기만 지금
+    // 폴더로의 임포트로 판정·처리하고, 다른 끌기는 Unhandled·거짓이다.
+    ui::DragOverReply DragOverArea(const ui::DragEvent& event) noexcept;
+    void LeaveArea(const ui::DragEvent& event) noexcept;
+    bool DropOnArea(const ui::DragEvent& event) noexcept;
 
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
@@ -230,6 +238,19 @@ private:
     Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
     // 지금 폴더가 임포트 대상이면 그 논리 경로, 아니면 빈 값이다.
     StringView ImportFolderPath() const noexcept;
+    // folderPath(논리 경로)로 지금 임포트를 시작할 수 있는지다(`/Game` 아래, 세션 CanImport,
+    // 동작·대화상자 쉼).
+    bool CanImportInto(StringView folderPath) const noexcept;
+    // OS 파일 끌기를 folder로의 임포트로 판정한다(23.5절 세부 5): 임포트할 수 있고 받을 파일이
+    // 있으면(경로를 아직 모르면 파일 수 조건 없이) Accept, 아니면 Reject다. 바닥줄 놓기 문구도
+    // 맞춘다.
+    ui::DragOverReply DragFilesOver(uint32 folder, const ui::OsFileDragOperation& files) noexcept;
+    // OS 파일을 folder에 놓는다(다시 판정해 Accept면 놓은 파일 전부로 Import를 시작하고 참).
+    bool DropFiles(uint32 folder, const ui::DragEvent& event) noexcept;
+    // 바닥줄을 "Import N files"로 바꾼다(0이면 원래 문구 — 같은 값이면 하지 않는다).
+    void ShowDropFooter(usize count) noexcept;
+    // 두 자산 판의 놓을 곳 표시를 지운다(폴더 카드·트리 폴더 행이 받았다).
+    void ResetAreaDropHints() noexcept;
     // path가 `/Game` 에셋이고 색인 요약상 소유 기록인지다.
     bool IsImportOwned(StringView path) const noexcept;
     void RequestFileDialog(AssetBrowserFileDialogPurpose purpose, StringView target) noexcept;
@@ -331,6 +352,8 @@ private:
     // 바닥 줄이 말한 수다(self-test).
     usize footerCount_ = 0;
     usize footerSelected_ = 0;
+    // 바닥줄이 말하는 OS 끌기 받을 파일 수다(0이면 원래 문구).
+    usize footerDrop_ = 0;
     uint64 subscription_ = 0;
     bool initialized_ = false;
 };

@@ -1,6 +1,7 @@
 #include "GallerySelfTest.h"
 
 #include "GallerySelfTestDensity.h"
+#include "GalleryMaterials.h"
 
 #include "DragDrop/GalleryDragOperation.h"
 #include "GameUi/GameUiMoreRows.h"
@@ -200,6 +201,7 @@ enum Failure : int {
     NotificationsFailed = 291,
     DialogsFailed = 292,
     UiMaterialRowsFailed = 293,
+    AssetBrushRowsFailed = 294,
     WebImagesStateFailed = 295,
     DensityFailed = 296
 };
@@ -2850,6 +2852,45 @@ bool VerifyUiMaterialRows(Application& app, DockManager& area, const EffectsPage
            !sample->ticker->IsTicking();
 }
 
+// Asset Brush 묶음(Docs/Design/UiToolkit 41.16절 10항): Effects 탭을 띄워 배치하면 에셋 lease가
+// 생기고, SettleAssets 뒤 동적 줄 준비 callback이 GetDynamicMaterial로 Progress를 넣었다. 쿠킹이
+// 없으면 안내 글자다.
+bool VerifyAssetBrushRows(Application& app, DockManager& area, const EffectsPage& page,
+                          GalleryMaterials* materials, ManualClock& clock,
+                          const Geometry& viewport) noexcept {
+    const AssetBrushSample* sample = page.assets.Get();
+    const auto fail = [](StringView step) noexcept {
+        Log::Error(LogGallerySelfTest, "Asset Brush rows {Step} check failed", step);
+        return false;
+    };
+    const auto frame = [&app, &clock, &viewport]() noexcept {
+        clock.Advance(0);
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    if (!sample) {
+        return fail("sample");
+    }
+
+    if (materials == nullptr || sample->materials == nullptr) {
+        return sample->notice ? true : fail("notice");
+    }
+
+    if (!area.ActivateTab(GalleryWindow::EffectsTab) || !frame()) {
+        return fail("tab");
+    }
+
+    if (!materials->SettleAssets() || !frame()) {
+        return fail("settle");
+    }
+
+    if (!sample->dynamicApplied || sample->settledToken != 0) {
+        return fail("dynamic material");
+    }
+
+    return area.ActivateTab(GalleryWindow::WidgetsTab) && frame();
+}
+
 // 에디터 기본 부품(Docs/Design/UiToolkit 31.8절): 세그먼트(누름·다시 누름·→), 링크(올림 실선·Hand·
 // 누름), 오류 글자(펼침 0.15초 주입 시계·오류 아이콘 자리), 동작 버튼(콤보 메뉴), 펼침 영역(누름·
 // 애니메이션·Space), 트리 화살표(Shift 재귀·다시 펼침 — Outliner), 제안 상자(목록·↓·Escape), 편집
@@ -3293,8 +3334,8 @@ Result<void> AssignDroppedSample(String& out, StringView name) noexcept {
 
 } // namespace
 
-int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
-                  const SharedPtr<DockManager>& area) noexcept {
+int VerifyGallery(Allocator& allocator, GalleryWindow& gallery, const SharedPtr<DockManager>& area,
+                  GalleryMaterials* materials) noexcept {
     if (!VerifyProjectSettings(allocator, gallery)) {
         Log::Error(LogGallerySelfTest, "Project Settings verification failed");
         return ProjectSettingsFailed;
@@ -3309,6 +3350,14 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     ManualClock clock;
     Application app(allocator);
     app.SetClock(clock.Function());
+    // 실제 창처럼 에셋 해석기를 단다(41.16절 10항 — 없으면 에셋 줄이 해석기 없음 Warning을 남긴다).
+    if (materials != nullptr && !app.SetAssetResolver(materials->AssetResolver())) {
+        return LayoutFailed;
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)app.SetAssetResolver(nullptr);
+    };
     // 실제 창처럼 Overlay(팝업 호스트)로 감싼다 — 오류 팝업·메뉴가 열린다(22.6절).
     auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
     if (!host || !host.Value()->TryAddChild(area)) {
@@ -3460,6 +3509,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     if (!VerifyUiMaterialRows(app, *area, gallery.Effects(), clock, viewport)) {
         Log::Error(LogGallerySelfTest, "UI Material rows verification failed");
         return UiMaterialRowsFailed;
+    }
+
+    if (!VerifyAssetBrushRows(app, *area, gallery.Effects(), materials, clock, viewport)) {
+        Log::Error(LogGallerySelfTest, "Asset Brush rows verification failed");
+        return AssetBrushRowsFailed;
     }
 
     if (!VerifyWebImagesState(gallery.Context())) {

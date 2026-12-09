@@ -273,6 +273,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     windows.SetAppStyle(StrataStyleName);
+    // 탐색기에서 Asset Browser로 파일을 끌어 놓아 임포트한다(23.5절 세부 5 — 창을 더하기 전).
+    windows.SetOsFileDragEnabled(true);
     // 에셋 세션 감시는 프레임 맨 앞에서 돈다(22.4절 2 — 디스크 변경을 색인에 반영하고 revision이
     // 바뀌면 패널에 알린다). 감시가 일을 미뤄 두지 않으므로 대기 시간을 줄이지 않는다.
     ShellAssets* shellAssets = &assets;

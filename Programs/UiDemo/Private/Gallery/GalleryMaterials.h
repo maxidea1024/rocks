@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -9,18 +10,36 @@
 #include <Core/Text/String.h>
 #include <Platform/CrashReporting.h>
 #include <UiCore/Rendering/UiMaterial.h>
+#include <RenderBase/RenderLane.h>
 #include <UiCore/Rendering/UiRenderer.h>
+#include <UiCore/UiAssetKey.h>
+#include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiFramework/Materials/MaterialBrush.h>
+#include <UiRender/LaneUiRenderer.h>
 
 namespace rocks {
 
 class Engine;
 class HostSettings;
 class Material;
+class MaterialRenderCache;
 class ModuleLoader;
 class NamePool;
+class TextureRenderCache;
 
 } // namespace rocks
+
+namespace rocks::graphics {
+
+class Device;
+
+} // namespace rocks::graphics
+
+namespace rocks::ui {
+
+class UiAssetBrushes;
+
+} // namespace rocks::ui
 
 namespace rocks::ui::gallery {
 
@@ -29,6 +48,14 @@ enum class GalleryMaterial : uint32 {
     TimeGradient,
     Progress,
     RetainerRipple,
+    Count
+};
+
+// 갤러리 에셋 brush가 그리는 에셋이다(Docs/Design/UiToolkit 41.16절 10항 — 매니페스트 경로로
+// 찾는다).
+enum class GalleryAsset : uint32 {
+    SampleTexture,
+    ProgressMaterial,
     Count
 };
 
@@ -46,8 +73,10 @@ enum class GalleryMaterial : uint32 {
 //       shaderHost.AttachCookedLibraries(allocator, root.View());   // lane 시작 전
 //   }
 //   GalleryMaterials materials(allocator);
-//   materials.Load(context.Modules(), root.View(), renderer);
+//   materials.Load(context.Modules(), root.View(), renderer, lane, device);
 //   auto ripple = materials.MakeBrush(GalleryMaterial::RetainerRipple);
+//   windows.SetAssetResolver(materials.AssetResolver());   // 에셋 brush(41.16절 10항)
+//   // 유휴 갱신에서 materials.Tick(), 끝낼 때 windows.SetAssetResolver(nullptr)
 class GalleryMaterials {
 public:
     explicit GalleryMaterials(Allocator& allocator) noexcept;
@@ -61,10 +90,13 @@ public:
     static bool FindCookedRoot(StringView override, String& root) noexcept;
 
     // root의 머티리얼 셋과 엔진 기본 머티리얼을 읽고, 기본 머티리얼을 renderer에 등록해
-    // SetDefaultMaterial로 둔다. 오류: 설정·엔진 시작 실패, 머티리얼이 없거나 읽지 못함 NotFound,
-    // 렌더러 등록 오류. 실패하면 원인을 Error로 남기고 엔진 문맥을 정리한다(조용히 대체하지 않는다
-    // — 41.15절 개정 22 4항). 한 번만 부른다.
-    Result<void> Load(ModuleLoader& modules, StringView root, UiRenderer& renderer) noexcept;
+    // SetDefaultMaterial로 둔다. 에셋 brush 해석기(텍스처·머티리얼 렌더 캐시와 UiAssetBrushes —
+    // lane·device 위)를 만들고 T_UiSample을 미리 상주시킨다(41.16절 10항). 오류: 설정·엔진 시작
+    // 실패, 머티리얼·에셋이 없거나 읽지 못함 NotFound, 렌더러 등록 오류. 실패하면 원인을 Error로
+    // 남기고 엔진 문맥을 정리한다(조용히 대체하지 않는다 — 41.15절 개정 22 4항). 한 번만 부른다.
+    // lane·device는 이 객체보다 오래 산다.
+    Result<void> Load(ModuleLoader& modules, StringView root, LaneUiRenderer& renderer,
+                      render::RenderLane& lane, const graphics::Device& device) noexcept;
 
     bool IsLoaded() const noexcept {
         return loaded_;
@@ -85,8 +117,39 @@ public:
     // 이름을 찾는다, 41.15절 개정 22 3항). 읽지 않았으면 null이다.
     NamePool* Names() noexcept;
 
+    // 에셋 brush 해석기다(읽지 않았으면 null). Application·UiWindowSet에 달고, 이 객체를 부수기
+    // 전에 뗀다(UiAssetResolver 계약).
+    UiAssetResolver* AssetResolver() noexcept;
+    // 갤러리 에셋의 키다(읽지 않았으면 null 키).
+    UiAssetKey AssetKey(GalleryAsset which) const noexcept;
+
+    // 에셋 brush를 한 걸음 진행한다(41.16절 10항): 에셋 Pump → lane 표지 기다림 → 통지 → 텍스처
+    // 캐시 → 머티리얼 캐시 → 해석기 Update → 준비 callback. 읽는 키가 남았으면 참이다(유휴 대기를
+    // 줄인다). 읽지 않았으면 거짓이다. 게임(UI) 스레드.
+    bool Tick() noexcept;
+    // Tick을 읽는 키가 없어질 때까지 되풀이한다(명시 상한 — 시간이 아니다). 상한을 넘겨도 읽는
+    // 중이면 NotReady와 Error다(캡처·self-test가 조용히 반쯤 그리지 않게).
+    Result<void> SettleAssets() noexcept;
+
+    // key의 lease가 있고 Ready·Failed가 되면 Tick 안에서 run을 한 번 부른다(동적 머티리얼 줄이
+    // 파라미터를 넣는 자리). 표지를 돌려준다 — run이 가리키는 쪽이 먼저 부서지면
+    // CancelWhenAssetSettled로 지운다. 오류: 읽지 않음 NotReady, 빈 run InvalidArgument, 할당 실패.
+    Result<uint64> WhenAssetSettled(UiAssetKey key, Delegate<void()>&& run) noexcept;
+    void CancelWhenAssetSettled(uint64 token) noexcept;
+
 private:
+    struct SettledWait {
+        uint64 token = 0;
+        UiAssetKey key;
+        Delegate<void()> run;
+    };
+
     Result<const Material*> LoadMaterial(AssetId id) noexcept;
+    // 캐시·해석기를 만들고 미리 읽을 에셋을 상주시킨다(Load의 마지막 단계).
+    Result<void> StartAssetBrushes(LaneUiRenderer& renderer, render::RenderLane& lane,
+                                   const graphics::Device& device) noexcept;
+    // 준비된 키의 callback을 부른다(Tick 끝).
+    void RunSettledWaits() noexcept;
     // 기본 머티리얼 해제 → lease → 엔진 종료 → 설정 순으로 비우고 크래시 기록 단계를 되돌린다.
     void Release() noexcept;
     void RestoreRunPhase() const noexcept;
@@ -95,6 +158,15 @@ private:
     UniquePtr<HostSettings> host_;
     UniquePtr<Engine> engine_;
     Array<AssetLease> leases_;
+    // 에셋 brush(41.16절 10항): 해석기 → 머티리얼 캐시 → 텍스처 캐시 순으로 닫는다.
+    render::RenderLane* lane_ = nullptr;
+    UniquePtr<TextureRenderCache> textureCache_;
+    UniquePtr<MaterialRenderCache> materialCache_;
+    UniquePtr<UiAssetBrushes> assetBrushes_;
+    Array<render::RenderNotice> notices_;
+    AssetId assets_[static_cast<uint32>(GalleryAsset::Count)] = {};
+    Array<SettledWait> settledWaits_;
+    uint64 nextSettledToken_ = 1;
     const Material* materials_[static_cast<uint32>(GalleryMaterial::Count)] = {};
     UiRenderer* renderer_ = nullptr;
     UiMaterialId defaultMaterial_ = NoUiMaterial;
