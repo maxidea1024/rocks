@@ -373,7 +373,9 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
   - constraint의 `onBroken`은 d3에서 붙인다(d1은 null).
   - 파괴는 constraint → body 순이다. 충돌 끔 쌍은 `DestroyBody`가 뺀다(9.4절). 마지막에 end physics 등록을 푼다.
   - 생성·파괴 통지는 이미 있는 `componentPhysicsStateChanged`(`OnSystemStateChanged`)다. articulated 상태가 만들어지거나 지워질 때 Created·Destroyed가 한 번씩 나간다.
-  - 찾기: `GetBodyHandle(bone)`, `BodyIndex(bone)`(physics asset body 번호 — 물리 상태와 상관없다), `ForEachBodyBelow(bone, includeSelf, skipCustomType, fn)`(9.1절 규칙, 물리 상태가 없으면 Warning 뒤 0), `WakeAllRigidBodies()`, `PhysicsBodies()`·`PhysicsConstraints()`(에셋 순 handle 열람), `RootBodyIndex()`.
+  - 찾기: `GetBodyHandle(bone)`, `BodyIndex(bone)`(physics asset body 번호 — 물리 상태와 상관없다), `ForEachBodyBelow(bone, includeSelf, skipCustomType, fn)`(9.1절 규칙, 물리 상태가 없으면 Warning 뒤 0), `WakeAllRigidBodies()`, `PhysicsBodies()`·`PhysicsConstraints()`(에셋 순 handle 열람), `RootBodyIndex()`, `IsBodySimulating(body)`·`BodyBlendWeight(body)`(UE body instance 값 — 범위 밖은 거짓·0).
+  - 상태 표의 `physicsAsset_`은 두지 않는다. body 값은 `GetPhysicsAsset()`에서 읽고, 사본이 바뀌면 물리 상태를 곧바로 다시 만든다.
+  - 시험(`SkeletalMeshPhysicsTests.cpp`)은 사본을 직접 넣는다. 메시 로드 통지가 메시 physics asset을 읽는 경로와 override 로드 통지는 AssetManager 로더 시험 rig가 필요해 PH9d2 시험에서 함께 본다.
 
 ## 9.6 CM14 접점
 
@@ -395,7 +397,7 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | PH9b1 | 9.3절 에셋·검증, constraint 값 검증 공용화(Collision), `SkeletalMesh::physicsAsset` | 검증 규칙별 양성·음성, 수 상한, 저장·로드 왕복(에디터·쿠킹, 볼록 bulk·재질 참조), bulk 손상, 메시 참조 왕복 |
 | PH9b2 | 9.3절 로드 사본 `PhysicsAssetShared`, `ReadCollisionElements` 공용화 | 변환 값, 검증 실패 에셋 거부, 쓸 수 없는 재질 Warning, 다른 클래스 거부, 정적 메시 충돌 시험 불변 |
 | PH9c | 9.4절 장면 확장, 스텝 나눔(PMD34 — 엔진 런타임 `fixedStepCount`) | hit·overlap item·boneName(`multiBodyOverlap` 둘 다), articulated body 결과 반영 제외, PhysicsResults 순서, 쌍 몫, 스텝 2·3번 프레임의 kinematic 속도 |
-| PH9d1 | 9.5절 1·2·7(찾기)·11·12, `physicsAssetOverride`·로드 사본 공유(9.3절) | 생성 조건·루트 body·운동 종류·무게 초기값, 충돌 값, constraint frame·한계 scale, 충돌 끔 쌍, Static 컴포넌트, follower 없음, override 로드·우선순위, 메시 사본의 physics asset, 찾기·Below 규칙, 생성·파괴 통지 |
+| PH9d1 | 9.5절 1·2·7(찾기)·11·12, `physicsAssetOverride`·로드 사본 공유(9.3절). **끝(2026-12-09)** | 생성 조건·루트 body·운동 종류·무게 초기값, 충돌 값, constraint frame·한계 scale, 충돌 끔 쌍, Static 컴포넌트, follower 없음, override 로드·우선순위, 메시 사본의 physics asset, 찾기·Below 규칙, 생성·파괴 통지 |
 | PH9d2 | 9.5절 3·4·5·6·10 | kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, teleport |
 | PH9d3 | 9.5절 7(일괄)·8·9 | Below 일괄, PrimitiveComponent 넓히기, 끊김 index·`BreakConstraint`, 프로필 |
 | PH9e | CM14 요청 보강(있으면), 9.8절 가운데 사용자가 고른 항목 | 요청별 |

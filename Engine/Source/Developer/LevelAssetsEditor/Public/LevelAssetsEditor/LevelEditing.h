@@ -104,9 +104,9 @@ OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world, AssetId ass
 //   if (auto synced = SyncLevelsForTryout(editWorld); !synced) { return synced; }
 //   ... Level 복제 → Tryout World 편입 ...
 //
-// 오류: 편집 World가 아님 InvalidArgument(Error 로그), Settle의 오류(Tick·hook 안 Busy 등 — Error
-// 로그), Level sync의 첫 오류(Error
-// 로그 — 앞 Level의 sync는 남는다: sync는 추적 상태에서 기록을 다시 만들 뿐이라 되돌릴 것이 없다).
+// 오류: 편집 World가 아님 InvalidArgument(Error 로그), Settle의 오류(Error 로그 — Tick·hook 안
+// Busy 등), Level sync의 첫 오류(Error 로그 — 앞 Level의 sync는 남는다: sync는 추적 상태에서
+// 기록을 다시 만들 뿐이라 되돌릴 것이 없다).
 ROCKS_LEVELASSETSEDITOR_API Result<void> SyncLevelsForTryout(World& edit) noexcept;
 
 } // namespace rocks
