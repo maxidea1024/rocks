@@ -6,6 +6,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Localization/TextContext.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Controls/TextCommitReason.h>
@@ -93,8 +94,9 @@ public:
     Result<void> Initialize() noexcept;
 
     // 셸 self-test 검사다(22.4절 8·22.5절 ST8a4 12). 실패한 검사마다 Error 로그다. 처음 상태를
-    // 적어 두고 끝에 되돌린다.
-    bool SelfCheck() noexcept;
+    // 적어 두고 끝에 되돌린다(Show Engine Content는 켜고 검사한 뒤 되돌린다). context의
+    // scratchProject면 /Game 임포트 검사도 한다(23장 23.5절 세부 6 — 아니면 Info로 건너뜀).
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
     const AssetBrowserModel& Model() const noexcept {
         return model_;
@@ -233,6 +235,9 @@ private:
     void ShowInFolder(uint64 key) noexcept;
     void CopyPath(uint64 key) noexcept;
     bool CheckActions() noexcept;
+    // self-test 임포트 검사다(23.5절 세부 6 — self-test 프로젝트의 /Game을 바꾼다): 켜짐, 원본 TGA,
+    // OS 끌기 판정·놓기, undo·redo·reimport.
+    bool CheckImport() noexcept;
 
     Result<void> BuildToolbar() noexcept;
     Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;

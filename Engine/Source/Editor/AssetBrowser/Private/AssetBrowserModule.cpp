@@ -44,14 +44,14 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
     return Result<SharedPtr<ui::Element>>::Success(panel.Value());
 }
 
-bool CheckAssetBrowserPanel(ui::Element& content) noexcept {
+bool CheckAssetBrowserPanel(ui::Element& content, const PanelSelfCheckContext& context) noexcept {
     if (&content.GetType() != &AssetBrowserView::StaticType()) {
         Log::Error(LogAssetBrowser, "Shell self-test check failed: the Asset Browser content is an "
                                     "AssetBrowserView");
         return false;
     }
 
-    return ui::StaticElementCast<AssetBrowserView>(content).SelfCheck();
+    return ui::StaticElementCast<AssetBrowserView>(content).SelfCheck(context);
 }
 
 class AssetBrowserModule final : public ModuleImplementation {

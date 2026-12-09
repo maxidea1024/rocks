@@ -5,6 +5,7 @@
 #include "Shell/ShellExit.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellSelfTest.h"
+#include "Shell/ShellSelfTestProject.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
@@ -198,15 +199,28 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     // 셸 에셋 재료다(22.4절 2): 패널 내용이 세션·알림을 날 포인터로 쥐므로 독
-    // 영역(content)·등록부·창 집합보다 먼저 만들어 나중에 부순다. 사람 없는 실행은 프로젝트를 열지
-    // 않는다(엔진 전용 — 검사가 사용자 프로젝트에 기대지 않는다).
+    // 영역(content)·등록부·창 집합보다 먼저 만들어 나중에 부순다. 사람 없는 실행은 사용자
+    // 프로젝트를 찾지 않는다: 스냅샷은 엔진 전용(화면 기준선), self-test는 준 프로젝트 또는 새로
+    // 만든 self-test 프로젝트다(23장 STD58 — 그때만 임포트 검사가 콘텐츠를 바꾼다).
     const bool headless = args.selfTest || args.snapshot;
     StringView projectDirectory = args.projectDirectory;
-    if (headless && !projectDirectory.IsEmpty()) {
-        Log::Info(LogEditorFramework,
-                  "The project argument is ignored by --self-test and --snapshot: {Path}",
+    bool scratchProject = false;
+    if (args.snapshot && !projectDirectory.IsEmpty()) {
+        Log::Info(LogEditorFramework, "The project argument is ignored by --snapshot: {Path}",
                   projectDirectory);
         projectDirectory = {};
+    } else if (args.selfTest && !projectDirectory.IsEmpty()) {
+        Log::Info(LogEditorFramework,
+                  "The self-test runs on the given project and skips the checks that change "
+                  "content: {Path}",
+                  projectDirectory);
+    } else if (args.selfTest) {
+        if (!PrepareSelfTestProject(allocator)) {
+            return ExitCode(ShellExit::ProjectOpenFailed);
+        }
+
+        projectDirectory = SelfTestProjectDirectory;
+        scratchProject = true;
     }
 
     ShellAssets assets(allocator, *args.modules);
@@ -368,7 +382,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
-                                layout, outputLog, args.logs, menu.Get(), extensions, assets);
+                                layout, outputLog, args.logs, menu.Get(), extensions, assets,
+                                scratchProject);
     }
 
     if (args.snapshot) {
