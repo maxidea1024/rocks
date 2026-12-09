@@ -5,7 +5,7 @@
   "friendlyName": "USD Mesh Importer",
   "description": "Imports static and skeletal meshes from USDA text layers.",
   "category": "Importers",
-  "enabledByDefault": false,
+  "enabledByDefault": true,
   "modules": [
     {
       "name": "UsdImporter",

@@ -5,7 +5,7 @@
   "friendlyName": "glTF Mesh Importer",
   "description": "Imports static and skeletal meshes from glTF 2.0 and GLB files.",
   "category": "Importers",
-  "enabledByDefault": false,
+  "enabledByDefault": true,
   "modules": [
     {
       "name": "GltfImporter",
