@@ -138,15 +138,17 @@ public:
     // 배수가 아니거나 유한하지 않거나 MaxPaintLinePoints를 넘으면 InvalidArgument다.
     Result<void> TryAddTriangles(const Geometry& geometry, Span<const Vec2> vertices,
                                  LinearColor color, int32 layer) noexcept;
-    // Liquid glass 하나를 기록한다(Docs/Design/UiToolkit 43장). geometry 사각형이 모양 경계이고,
-    // 뒤에 그려진 화면을 흐리고 가장자리에서 굴절해 합성한다. paint.opacity에 상속
-    // 불투명도(비활성이면 비활성 효과 배율도)를 곱한다. 스타일이 IsValidGlassStyle이 아니거나,
-    // 반경이 음수·유한하지 않거나, opacity가 [0, 1] 밖이거나, 크기가 유한하지 않으면
-    // InvalidArgument이고 목록은 그대로다.
+    // Liquid glass 하나를 기록한다(Docs/Design/UiToolkit 43장). 뒤에 그려진 화면을 흐리고
+    // 가장자리에서 굴절해 합성한다. 혼자인 유리(paint.group 0)는 geometry 사각형이 모양이고
+    // shape.rect· space를 여기서 채운다. 그룹 멤버는 그룹 공간의 shape.rect와 space를 주고, batch가
+    // 같은 그룹을 한 명령으로 합친다(43.7절). paint.opacity에 상속 불투명도(비활성이면 비활성 효과
+    // 배율도)를 곱한다. 스타일이 IsValidGlassStyle이 아니거나, 반경이 음수·유한하지 않거나,
+    // opacity· shape.opacity가 [0, 1] 밖이거나, 크기가 유한하지 않거나, 멤버의 rect·space가
+    // 유효하지 않으면 InvalidArgument이고 목록은 그대로다.
     //
     // 사용 예:
     //   GlassPaint glass;
-    //   glass.cornerRadius = {16, 16, 16, 16};
+    //   glass.shape.cornerRadius = {16, 16, 16, 16};
     //   (void)list.TryAddGlass(geometry, glass, layer);
     Result<void> TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
                              int32 layer) noexcept;

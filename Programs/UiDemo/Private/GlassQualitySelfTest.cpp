@@ -8,9 +8,10 @@
 #include <UiCore/PaintList.h>
 #include <UiRender/GlassShading.h>
 
-// Liquid glass self-test다(Docs/Design/UiToolkit 43.6절 — LQ1). 실제 장치(D3D11 WARP)에서 유리를
-// 그려 읽고, 가장자리 굴절이 CPU 기준(GlassShading.h)의 예측 자리와 맞는지, 가운데는 굴절이 없는지,
-// 빛 쪽 반사광·안티에일리어싱·색 분산이 보이는지 본다.
+// Liquid glass self-test다(Docs/Design/UiToolkit 43.6절 — LQ1, 43.7절 6 — LQ3b). 실제 장치(D3D11
+// WARP)에서 유리를 그려 읽고, 가장자리 굴절이 CPU 기준(GlassShading.h)의 예측 자리와 맞는지,
+// 가운데는 굴절이 없는지, 빛 쪽 반사광·안티에일리어싱·색 분산이 보이는지, 그룹 멤버가 smooth
+// min으로 이어지고 떨어지는지 본다.
 namespace rocks::ui {
 
 namespace {
@@ -71,6 +72,34 @@ enum GlassQualityFailure : int {
     GlassRimMissing = 117,
     GlassEdgeNotBlended = 118,
     GlassDispersionMissing = 119
+};
+
+// 그룹 검사: 회색 바탕에 검정 색조(a 1) 유리 멤버 둘(y [12, 36))이다. 가까운 쌍은 틈 8([36, 44)),
+// 먼 쌍은 틈 32([28, 60))이고 틈 가운데 x에서 본다. k 24는 가까운 틈 가운데 거리 4를 -2로 이어
+// 붙이고(4 - 24 / 4), 먼 틈 가운데 16은 10으로 남긴다. 유리 픽셀은 검정, 원본은 회색이다.
+constexpr float GroupTop = 12.0f;
+constexpr float GroupBottom = 36.0f;
+constexpr float NearLeftEnd = 36.0f;
+constexpr float NearRightStart = 44.0f;
+constexpr float FarLeftEnd = 28.0f;
+constexpr float FarRightStart = 60.0f;
+constexpr float GroupMemberWidth = 28.0f;
+constexpr float GroupMergeDistance = 24.0f;
+constexpr uint32 NearGapX = 40;
+constexpr uint32 FarGapX = 44;
+constexpr uint32 NearRightCenterX = 58;
+constexpr uint32 NearLeftCenterX = 22;
+constexpr GlassGroupKey GroupKey = 1;
+// 유리(검정)로 볼 상한과 원본(회색)으로 볼 허용 오차(byte)다.
+constexpr int32 GroupDarkLimit = 32;
+
+enum GlassGroupFailure : int {
+    GlassGroupRenderFailed = 104,
+    GlassGroupNotMerged = 105,
+    GlassGroupNotJoined = 106,
+    GlassGroupJoinedWithoutMerge = 107,
+    GlassGroupFarJoined = 108,
+    GlassGroupHiddenMemberDrawn = 109
 };
 
 int32 Channel(const Array<uint8>& rgba, uint32 x, uint32 y, uint32 channel) noexcept {
@@ -207,7 +236,7 @@ int VerifyGlassQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept 
 
     // 2. 반사광: 회색 위 둥근 유리의 위(빛 쪽) 가장자리가 바탕보다, 그리고 아래보다 밝다.
     GlassPaint rim = PureRefraction();
-    rim.cornerRadius = {RimRadius, RimRadius, RimRadius, RimRadius};
+    rim.shape.cornerRadius = {RimRadius, RimRadius, RimRadius, RimRadius};
     rim.style.rimIntensity = DefaultGlassRimIntensity;
     rim.style.rimBackIntensity = DefaultGlassRimBackIntensity;
     if (!render(false, rim)) {
@@ -226,7 +255,7 @@ int VerifyGlassQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept 
 
     // 3. 안티에일리어싱: 검정 색조 유리의 둥근 모서리 칸에 바탕과 검정이 섞인 픽셀이 있다.
     GlassPaint dark = PureRefraction();
-    dark.cornerRadius = {RimRadius, RimRadius, RimRadius, RimRadius};
+    dark.shape.cornerRadius = {RimRadius, RimRadius, RimRadius, RimRadius};
     dark.style.tint = {0, 0, 0, 1};
     if (!render(false, dark)) {
         return GlassRenderFailed;
@@ -264,6 +293,108 @@ int VerifyGlassQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept 
     if (!split) {
         Log::Error(LogUiDemo, "Glass quality: dispersion does not separate red and blue");
         return GlassDispersionMissing;
+    }
+
+    return 0;
+}
+
+int VerifyGlassGroup(Allocator& allocator, LaneUiRenderer& renderer) noexcept {
+    auto target =
+        renderer.CreateRenderTarget(GlassTestWidth, GlassTestHeight, UiTextureSampling::Image);
+    if (!target) {
+        return GlassGroupRenderFailed;
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        renderer.ReleaseTexture(target.Value());
+    };
+    PaintList list(allocator);
+    DrawBatch batch(allocator);
+    UiDrawBuffer buffer(allocator);
+    Array<uint8> pixels(allocator);
+    const Geometry space = Geometry::Root(
+        {static_cast<float>(GlassTestWidth), static_cast<float>(GlassTestHeight)}, {});
+    // 검정 색조로 덮는 멤버다(굴절·흐림·반사광 없음 — 유리 픽셀은 덮음 x 불투명도만큼 검정).
+    const auto member = [&](float left, float mergeDistance, float opacity) noexcept {
+        GlassPaint glass = PureRefraction();
+        glass.style.tint = GlassTestBlack;
+        glass.style.mergeDistance = mergeDistance;
+        glass.group = GroupKey;
+        glass.space = space;
+        glass.shape.rect = {{left, GroupTop}, {left + GroupMemberWidth, GroupBottom}};
+        glass.shape.opacity = opacity;
+        const Geometry geometry = Geometry::Root({GroupMemberWidth, GroupBottom - GroupTop},
+                                                 {1, 0, 0, 1, left, GroupTop});
+        return list.TryAddGlass(geometry, glass, 1).IsOk();
+    };
+    // 왼쪽 멤버는 leftEnd에서 끝나고 오른쪽 멤버는 rightStart에서 시작한다.
+    const auto render = [&](float leftEnd, float rightStart, float mergeDistance,
+                            float rightOpacity) noexcept {
+        list.Clear();
+        return AddGray(list) && member(leftEnd - GroupMemberWidth, mergeDistance, 1) &&
+               member(rightStart, mergeDistance, rightOpacity) && batch.Build(list) &&
+               DrawAndCapture(renderer, buffer, target.Value(), GlassTestWidth, GlassTestHeight,
+                              GlassTestClear, batch, pixels) &&
+               pixels.Size() == static_cast<usize>(GlassTestWidth) * GlassTestHeight * 4;
+    };
+    const uint32 probeRow = static_cast<uint32>((GroupTop + GroupBottom) * 0.5f);
+    const auto dark = [&](uint32 x) noexcept {
+        return Channel(pixels, x, probeRow, 0) <= GroupDarkLimit;
+    };
+
+    // 1. 가까운 두 멤버(k 24)는 명령 하나이고 틈 가운데가 이어져 유리다.
+    if (!render(NearLeftEnd, NearRightStart, GroupMergeDistance, 1)) {
+        return GlassGroupRenderFailed;
+    }
+
+    if (batch.Glass().Size() != 1 || batch.Glass()[0].shapeCount != 2) {
+        Log::Error(LogUiDemo, "Glass group: two members did not merge into one glass draw");
+        return GlassGroupNotMerged;
+    }
+
+    if (!dark(NearLeftCenterX) || !dark(NearRightCenterX) || !dark(NearGapX)) {
+        Log::Error(LogUiDemo,
+                   "Glass group: the near pair is not joined (left {Left}, gap {Gap}, right "
+                   "{Right})",
+                   Channel(pixels, NearLeftCenterX, probeRow, 0),
+                   Channel(pixels, NearGapX, probeRow, 0),
+                   Channel(pixels, NearRightCenterX, probeRow, 0));
+        return GlassGroupNotJoined;
+    }
+
+    // 2. k 0이면 같은 틈이 원본 그대로다.
+    if (!render(NearLeftEnd, NearRightStart, 0, 1)) {
+        return GlassGroupRenderFailed;
+    }
+
+    if (dark(NearGapX)) {
+        Log::Error(LogUiDemo, "Glass group: the gap is filled although the merge distance is 0");
+        return GlassGroupJoinedWithoutMerge;
+    }
+
+    // 3. 먼 두 멤버(틈 32)는 k 24에서도 떨어져 있다.
+    if (!render(FarLeftEnd, FarRightStart, GroupMergeDistance, 1)) {
+        return GlassGroupRenderFailed;
+    }
+
+    if (dark(FarGapX)) {
+        Log::Error(LogUiDemo, "Glass group: the far pair is joined ({Value})",
+                   Channel(pixels, FarGapX, probeRow, 0));
+        return GlassGroupFarJoined;
+    }
+
+    // 4. 불투명도 0인 멤버 자리는 원본 그대로이고 다른 멤버는 그대로 그린다.
+    if (!render(NearLeftEnd, NearRightStart, GroupMergeDistance, 0)) {
+        return GlassGroupRenderFailed;
+    }
+
+    if (dark(NearRightCenterX) || !dark(NearLeftCenterX)) {
+        Log::Error(LogUiDemo,
+                   "Glass group: a hidden member is drawn or the visible one is missing (hidden "
+                   "{Hidden}, visible {Visible})",
+                   Channel(pixels, NearRightCenterX, probeRow, 0),
+                   Channel(pixels, NearLeftCenterX, probeRow, 0));
+        return GlassGroupHiddenMemberDrawn;
     }
 
     return 0;

@@ -1,0 +1,125 @@
+#include <UiFramework/Effects/GlassSurface.h>
+#include <UiCore/PaintList.h>
+#include <UiCore/UiHostServices.h>
+
+namespace rocks::ui {
+
+Result<void> GlassSurface::Construct(Args&& args) noexcept {
+    auto attached = SetCornerRadius(args.cornerRadius);
+    if (attached && args.style) {
+        attached = SetStyle(args.style.Value());
+    }
+
+    if (attached) {
+        attached = SetLowQualityFallbackBrush(args.fallback);
+    }
+
+    if (attached) {
+        attached = args.content.AttachTo(*this);
+    }
+
+    SetLowQuality(args.lowQuality);
+    return attached;
+}
+
+GlassSurface::GlassSurface(Allocator& allocator) noexcept : SizeBox(allocator) {
+}
+
+Result<void> GlassSurface::SetCornerRadius(Vec4 corners) noexcept {
+    if (!corners.IsFinite() || corners.x < 0 || corners.y < 0 || corners.z < 0 || corners.w < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (cornerRadius_ != corners) {
+        cornerRadius_ = corners;
+        InvalidatePaint();
+    }
+
+    return Result<void>::Success();
+}
+
+Vec4 GlassSurface::GetCornerRadius() const noexcept {
+    return cornerRadius_;
+}
+
+Result<void> GlassSurface::SetStyle(const GlassStyle& style) noexcept {
+    if (!IsValidGlassStyle(style)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    styleExplicit_ = true;
+    if (style_ != style) {
+        style_ = style;
+        InvalidatePaint();
+    }
+
+    return Result<void>::Success();
+}
+
+void GlassSurface::UseThemeStyle() noexcept {
+    if (styleExplicit_) {
+        styleExplicit_ = false;
+        // 다음 측정에서 활성 "Glass"를 다시 읽는다.
+        InvalidateStyles();
+    }
+}
+
+bool GlassSurface::IsThemeStyle() const noexcept {
+    return !styleExplicit_;
+}
+
+const GlassStyle& GlassSurface::GetStyle() const noexcept {
+    return style_;
+}
+
+void GlassSurface::SetLowQuality(bool enabled) noexcept {
+    if (lowQuality_ != enabled) {
+        lowQuality_ = enabled;
+        InvalidatePaint();
+    }
+}
+
+Result<void> GlassSurface::SetLowQualityFallbackBrush(const Brush& brush) noexcept {
+    if (!brush.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (fallback_ != brush) {
+        fallback_ = brush;
+        InvalidatePaint();
+    }
+
+    return Result<void>::Success();
+}
+
+void GlassSurface::ApplyStyles(const UiHostServices& host) noexcept {
+    SizeBox::ApplyStyles(host);
+    if (styleExplicit_) {
+        return;
+    }
+
+    // 활성 집합에 키가 없으면(등록부 없음 포함) 내장 기본값으로 돌린다.
+    const GlassStyle* themed = host.FindStyle<GlassStyle>(GlassStyleName);
+    const GlassStyle next = themed ? *themed : GlassStyle{};
+    if (style_ != next) {
+        style_ = next;
+        InvalidatePaint();
+    }
+}
+
+Result<void> GlassSurface::OnPaint(PaintList& list, int32 layer) const noexcept {
+    if (list.InheritedOpacity() <= 0) {
+        return Result<void>::Success();
+    }
+
+    if (lowQuality_) {
+        return list.TryAddBrush(GetGeometry(), fallback_, {1, 1, 1, 1}, layer);
+    }
+
+    GlassPaint paint;
+    paint.shape.cornerRadius = cornerRadius_;
+    paint.style = style_;
+    return list.TryAddGlass(GetGeometry(), paint, layer);
+}
+
+} // namespace rocks::ui

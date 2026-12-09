@@ -1,6 +1,6 @@
 ## 43. Liquid glass(LQ)
 
-- 상태: 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
+- 상태: 개정 6(2026-12-09 — LQ3b 구현 기록 43.7절 9: 루트 상수 112 byte, 모양 상수 버퍼 묶기 실패는 그리지 않고 Error). 개정 5(2026-12-09 — LQ3a 구현 기록 43.7절 8: 명령 불투명도는 모양마다 곱해 두고 GlassDraw에 따로 두지 않음). 개정 4(2026-12-09 — LQ3 세부 설계 43.7절: smooth min 식·법선·모양별 α, 그룹 키로 batch에서 합치기, 모양 상수 버퍼 384 byte, GlassGroup 요소, self-test 104–109, 단계 LQ3a–c). 개정 3(2026-12-09 — LQ2 구현 기록 43.6절 끝: 테마 이름은 "Glass" 하나, 명시 스타일·`UseThemeStyle`, 갤러리 두 행, 43.2절 매끄러움을 남는 자리만큼 줄여 원·캡슐은 원호). 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
 - 요청: 사용자 2026-12-09 — "맥 UI처럼 liquid glass 효과를 줄수 있겠지? 네모 영역이 아니더라도?". BQ1(18.9절)과 Core math 정수 지원 뒤 "순서대로"로 착수.
 - 순서: LQ1 렌더 경로 → LQ2 요소·위젯·테마·갤러리 → LQ3 합쳐지는 유리 → LQ4 임의 모양. 단계마다 리뷰어 하나.
 
@@ -27,12 +27,13 @@
 - 모서리 매끄러움 s ∈ [0, 1]이다. 모서리 곡선은 지수 e = 2 + 3s의 superellipse다.
   - 상수: `GlassCornerExponentMin` 2, `GlassCornerExponentMax` 5.
   - s = 0은 원호다. 0.6 근처가 Apple식 연속 곡률 모서리와 비슷하다.
+  - 매끄러운 곡선은 반경보다 (1 + s)r 길게 뻗는다. 남는 자리가 모자라면 s를 줄인다(Figma 규칙): s' = clamp(min(s, m / r − 1), 0, 1), m = min(h). 모서리마다 따로 구하고, r = 0이면 쓰지 않는다. r = m(원·캡슐)이면 s' = 0이라 원호다 — 큰 반경이 squircle로 보이지 않는다(LQ2 갤러리에서 확인한 고침).
   - q = max(|p| − (h − r), 0)이고, d = ‖q‖ₑ − r + min(max(qx', qy'), 0)이다. qx'·qy'는 자르기 전 값이다.
   - e > 2이면 d는 정확한 유클리드 거리가 아니다. 턱 폭 안에서 오차는 몇 %다. 가장자리 안티에일리어싱은 d의 화면 미분으로 1픽셀 폭이라 오차가 보이지 않는다.
 - 법선 n은 d의 해석 기울기다.
   - 모서리 구간은 (sign(p)·qᵉ⁻¹)을 정규화한 값이다.
   - 곧은 변은 축 법선이다.
-- 원·캡슐은 반경이 짧은 변의 반인 둥근 상자다.
+- 원·캡슐은 반경이 짧은 변의 반인 둥근 상자다. 위 규칙으로 매끄러움과 상관없이 원호다.
 - CPU 기준 함수(43.5절 6)가 셰이더와 같은 식을 가진다.
 
 ### 43.3 굴절
@@ -88,7 +89,7 @@
    - `UiGlassVertex`는 흐림 합성 VS와 같은 식이지만 자기 상수 struct를 읽는다. 한 파이프라인의 VS·PS가 같은 크기의 root 상수를 선언하게 한다.
    - `UiGlassPixel`이 43.2–43.4절을 계산한다. 텍스처는 `UiBackdrop`(원본)·`UiBlurResult`(사슬 결과 또는 원본)다.
    - 모양 함수는 LQ3·LQ4가 같이 쓸 때 `UiGlassShape.rsh`로 나눈다(LQ1은 한 파일).
-   - 상수는 128 byte(`UiGlassConstantBytes` — Graphics `MaxDrawConstantBytes`)다. 화면 변환, 결과 사각형, (결과 배율 D·빛 방향·띠 폭), (모서리 지수·α), 반경, (턱·두께·굴절률·분산), 색조, (채도·밝기·빛 쪽·반대쪽 세기)다.
+   - 상수는 128 byte(`UiGlassConstantBytes` — Graphics `MaxDrawConstantBytes`)다. 화면 변환, 결과 사각형, (결과 배율 D·빛 방향·띠 폭), (모서리 매끄러움 s·α — 지수는 셰이더가 모서리마다 구한다), 반경, (턱·두께·굴절률·분산), 색조, (채도·밝기·빛 쪽·반대쪽 세기)다.
    - 결과 UV 경계는 상수에 싣지 않고 D에서 계산한다(경계 = 0.5 · D / 결과가 덮는 크기). 모양 크기는 정점의 지역 상자 zw다.
    - 엔진 셰이더 타입 집합이 바뀐다. GalleryContent를 다시 쿠킹하고 peer에 공지한다(18.9절 5와 같다).
 5. **낮은 품질.** `lowQuality`면 유리 명령 없이 대체 brush만 그린다(BackgroundBlur와 같다).
@@ -116,7 +117,7 @@
 | rimWidth | 1.5 | 반사광 띠 폭(지역) |
 
 - **`GlassSurface`(UiFramework/Effects, SizeBox 파생).**
-  - Args: 내용, 스타일 이름 또는 명시 `GlassStyle`, `cornerRadius`, `lowQuality`, 대체 brush, 공통 인자.
+  - Args: 내용, `cornerRadius`, 명시 `GlassStyle`(없으면 테마 "Glass"), `lowQuality`, 대체 brush, 공통 인자.
   - OnPaint는 유리 명령을 그리고 그 위 layer에 내용을 그린다.
   - Set 함수: 값이 범위 밖이면 InvalidArgument이고 그대로다.
 - **`GlassSurfaceWidget`(UiWidget).** 리플렉션 속성이다. 새 `ROCKS_PROPERTY`는 `ids add --field`로 등록한다.
@@ -137,12 +138,70 @@
    - UiRender: `GlassShading.h`(CPU 기준·`MakeGlassShaderConstants`), `UiGlass.rsf`(`UiGlassVertex`·`UiGlassPixel`), `DrawBatchRenderer::CreateGlassPipeline`, `UiFrameBatch::glass`, `UiLaneRenderer` 유리 구간(흐림 0이면 사슬 없음), `AutoBackdropBlurKernel`.
    - 시험: `UiFramework_Glass*` 5개(스타일 범위, 풀 기록·거부, batch 복사·지역 상자, 옮기기, 캐시 다시 조립), `UiRender_Glass*` 4개(모양 거리·법선, 턱·굴절, 반사광, 상수), UiDemo `VerifyGlassQuality`.
 
+8. **LQ2 상태(2026-12-09).**
+   - 테마: `GlassStyleName`("Glass"), `StyleSet::SetValue`·`FindValue`(`GlassStyle`, 그릴 수 없으면 InvalidArgument), 핵심 집합이 기본값으로 등록한다. 스타일 이름을 고르는 Args는 두지 않았다 — 앱 전체 유리는 "Glass"를 다시 등록해 바꾸고, 하나만 다르게 하려면 명시 스타일을 준다(테마 이름이 늘면 그때 더한다).
+   - `GlassSurface`: `SetCornerRadius`·`SetStyle`(명시)·`UseThemeStyle`·`IsThemeStyle`·`GetStyle`·`SetLowQuality`·`SetLowQualityFallbackBrush`. 테마 스타일은 `ApplyStyles`에서 읽고(키가 없으면 내장 기본값), 상속 불투명도 0이면 그리지 않는다.
+   - `GlassSurfaceWidget`(UiWidget): 속성 `cornerRadius`·`lowQuality`·`fallbackTint`, 네이티브 `SetStyle`·`UseThemeStyle`·`SetLowQualityFallbackBrush`.
+   - 갤러리 Effects: "Liquid Glass"(테마)·"Liquid Glass (clear)"(흐림 0·분산 0.08·색조 없음) 두 행. 바둑판·줄무늬 배경 위 알약 단추, 원, 글자가 든 둥근 판.
+   - 모양 고침: 갤러리의 원(56 x 56, 반경 28)이 squircle로 보여 43.2절에 매끄러움 줄이기를 더했다. `GlassEffectiveSmoothing`(CPU)·셰이더 `GlassCornerExponent`가 모서리마다 지수를 구하고, 상수 `shape.x`는 이제 매끄러움 s다.
+   - 시험: `UiFramework_GlassStyleRegisteredInCoreSet`, `UiFramework_GlassSurface*` 4개(등록부 없음 기본값, 테마 따르기·명시·되돌리기, lowQuality·불투명도 0, 잘못된 값 거부), `UiWidget_GlassSurface*`(속성 적용).
+
 ### 43.7 합쳐지는 유리(LQ3)
 
-- `GlassGroup` 요소 안의 GlassSurface들은 유리 명령 하나가 된다. 모양 최대 `MaxGlassGroupShapes` 8개이고 smooth min(합칠 거리 k — `GlassStyle::mergeDistance`)으로 거리를 합친다.
-- 가까워지면 물방울처럼 이어지고 멀어지면 떨어진다(Apple GlassEffectContainer와 같은 겉모습).
-- 영역은 합친 경계다. 8개를 넘으면 명령을 나누고 Warning을 한 번 남긴다(조용한 대체 금지).
-- 상수가 커져 모양 배열은 별도 상수 칸이다. 세부는 LQ3 착수 때 이 절에 쓴다.
+- `GlassGroup` 요소 안의 GlassSurface들은 유리 명령 하나가 된다. 가까워지면 물방울처럼 이어지고 멀어지면 떨어진다(Apple GlassEffectContainer와 같은 겉모습).
+- 한 명령의 모양은 최대 `MaxGlassGroupShapes` 8개다. 넘으면 명령을 나누고 Warning을 남긴다(조용한 대체 금지).
+
+1. **합치는 식.** 두 거리 a·b(안쪽 음수)를 다항 smooth min으로 합친다. k는 합칠 거리 `GlassStyle::mergeDistance`(지역 단위)다.
+   - h = clamp(0.5 + 0.5 (b − a) / k, 0, 1), d = lerp(b, a, h) − k·h·(1 − h).
+   - 법선은 같은 h로 섞어 정규화한다: n = normalize(lerp(n_b, n_a, h)). 다항 smooth min의 a 미분이 h라 이 값이 d의 기울기 방향이다.
+   - 모양마다 불투명도 α가 있다(위젯 하나만 나타나고 사라지는 애니메이션). α = lerp(α_b, α_a, h)로 섞는다.
+   - k = 0이면 h는 계단이고 d = min(a, b)다(합치지 않고 겹치기만 한다).
+   - 모양을 차례로 합친다(첫 모양부터 왼쪽 접기). 순서에 따라 값이 조금 다르지만 k가 모양 크기보다 작으면 보이지 않는다.
+   - 합친 모양은 원래 합집합보다 최대 k/4 바깥으로 부푼다. 명령 영역(정점 사각형·흐림 영역)은 모양 경계 합집합을 k/4 넓힌 사각형이다.
+   - `GlassStyle::mergeDistance` 기본 16(`DefaultGlassMergeDistance`), 범위 0..`MaxGlassMergeDistance` 256이다.
+2. **모양 값과 기록(UiCore).**
+   - `GlassShape { Box2<float> rect; Vec4 cornerRadius; float opacity; }`다. rect는 명령 공간(그룹 지역)의 사각형이다.
+   - `GlassPaint`는 `GlassStyle style`, `float opacity`(명령 전체), `GlassGroupKey group`(0 = 혼자), `Geometry space`(그룹 공간 — 혼자면 자기 geometry), `GlassShape shape`(자기 모양 하나)다. LQ1의 `cornerRadius` 칸은 `shape.cornerRadius`로 옮긴다.
+   - `PaintList::TryAddGlass`는 그대로 받는다. 혼자인 유리는 shape.rect = (0, 0, 크기)다.
+   - 그룹 공간으로 옮길 수 없는 멤버(그룹에 대해 회전·기울임이 있는 변환)는 그룹 키 0으로 혼자 그리고 Warning을 요소마다 한 번 남긴다.
+3. **batch에서 합치기(UiCore DrawBatch).**
+   - 그리기 순서(layer 정렬 뒤)에서 같은 그룹 키·같은 clip의 유리 명령을 첫 명령 자리로 모은다. 뒤 명령은 지운다.
+   - 결과: 그룹의 모든 유리가 그룹 내용(글자·아이콘)보다 먼저 그려지고, 배경 잡기는 첫 멤버 자리에서 한 번이다. 멤버 사이에 그린 것(앞 멤버의 글자)은 뒤 멤버 유리에 굴절되지 않는다 — Apple 컨테이너와 같다.
+   - clip이 다른 멤버(스크롤 안팎)는 합치지 않는다. 같은 clip끼리만 묶는다.
+   - 9번째 모양부터 새 명령을 그 멤버 자리에 시작한다. `DrawBatch::GlassGroupOverflows()` 누계를 올리고 처음 한 번 Warning을 남긴다.
+   - DrawBatch의 유리 배열 원소는 `GlassDraw { GlassStyle style; uint32 shapeCount; GlassShape shapes[MaxGlassGroupShapes]; }`다. 기록 opacity는 모양 opacity에 곱해 둔다(명령 하나에 멤버마다 다른 값이라 명령 칸이 없다). 혼자인 유리도 모양 하나짜리 GlassDraw다(경로 하나).
+   - 정점 사각형은 1의 넓힌 영역을 그룹 공간 render 변환으로 옮긴 것이고, 정점 지역 상자 칸(xy)은 그룹 공간 위치다.
+   - 캐시: LQ1과 같다(유리 기록은 다시 조립한다).
+4. **렌더(UiRender).**
+   - 모양 배열은 그리기별 상수 버퍼 `UiGlassShapes`다(`SetConstantData` — 모양당 48 byte(rect·반경·(α, 0, 0, 0)), 8개 384 byte 고정). slot은 셰이더 layout에서 이름으로 찾는다(머티리얼 경로와 같다).
+   - 루트 상수의 반경 칸이 빠져 112 byte다. shape 칸은 (매끄러움 s, 모양 수, k, 0)이다(α는 모양마다).
+   - 셰이더는 모양마다 43.2절 거리·법선을 구해 1의 식으로 접는다. 나머지(턱·굴절·빛)는 합친 d·n으로 LQ1과 같다.
+   - 모양 함수는 `UiGlassShape.rsh`로 나눈다(LQ4 거리장도 쓴다).
+   - CPU 기준: `SampleGlassGroup(local, shapes, smoothing, k)` → 거리·법선·α. 단위 시험은 손 계산과 비교한다.
+5. **요소(UiFramework) `GlassGroup`.** SizeBox 파생(내용 하나)이고 자신은 그리지 않는다.
+   - 스타일은 GlassSurface와 같다: 테마 "Glass" 또는 명시 `SetStyle`·`UseThemeStyle`. k(`mergeDistance`)도 스타일 칸이라 따로 setter를 두지 않는다.
+   - 멤버 GlassSurface는 스타일을 적용할 때 가장 가까운 조상 GlassGroup을 찾는다. 찾으면 그 그룹 스타일로 그리고(자기 명시 스타일은 쓰지 않는다 — Apple 컨테이너처럼 한 재질), 그룹 키·그룹 geometry를 기록한다.
+   - 그룹 키는 요소마다 한 번 받는 0 아닌 번호다(그룹 수명 안에서 같다).
+   - 위젯 `GlassGroupWidget`(UiWidget)과 갤러리 Effects "Liquid Glass (group)" 행을 더한다. 행은 가까운 두 알약(이어짐)과 떨어진 원 하나, 그리고 거리 슬라이더다.
+6. **self-test `VerifyGlassGroup`(실패 104–109).**
+   - 가까운 두 상자 사이 틈이 이어져 유리 픽셀이 된다(k > 틈).
+   - 먼 상자 사이는 원본 그대로다.
+   - k = 0이면 같은 틈이 원본 그대로다.
+   - α 0인 멤버 자리는 원본 그대로다.
+7. **단계.**
+   - LQ3a: UiCore 기록·batch 합치기(`GlassShape`·`GlassDraw`·그룹 키, 넘침 Warning), CPU 기준 `SampleGlassGroup`, 단위 시험.
+   - LQ3b: 셰이더·상수 버퍼·`UiGlassShape.rsh`, LQ1 self-test 유지, `VerifyGlassGroup`. 셰이더 상수 모양이 바뀌어 GalleryContent를 다시 쿠킹한다.
+   - LQ3c: `GlassGroup`·`GlassGroupWidget`·테마·갤러리 행.
+
+8. **LQ3a 상태(2026-12-09).**
+   - UiCore: `GlassShape`·`GlassGroupKey`·`GlassDraw`·`MaxGlassGroupShapes`(`GlassPaint.h`), `GlassPaint`는 shape·style·opacity·group·space, `GlassStyle::mergeDistance`(기본 16, 상한 256), `TryAddGlass`가 혼자인 유리의 rect·space를 채우고 멤버 값을 검사, `DrawBatch::GroupGlass`가 같은 키·clip·스타일·공간을 첫 멤버 명령으로 모음, `GlassGroupOverflows`·처음 한 번 Warning.
+   - UiRender: `SampleGlassGroup`(CPU 기준 smooth min), `MakeGlassShaderConstants(GlassDraw)`는 LQ3b 전까지 첫 모양만 싣는다(합친 명령은 LQ3c 전에는 생기지 않는다).
+   - 시험: `UiFramework_GlassGroup*` 4개(합치기·정점, clip·스타일 나눔, 넘침, 잘못된 멤버), `UiRender_GlassGroupSmoothMinMatchesHandValues`.
+
+9. **LQ3b 상태(2026-12-09).**
+   - 셰이더: `UiGlassShape.rsh`(`GlassCornerExponent`·`GlassBoxDistance`·`GlassMerge`), `UiGlass.rsf`의 `cbuffer UiGlassShapes`(사각형·반경·불투명도 배열 8개씩)와 `GlassGroupShape` 접기. 정점 색 칸 xy는 명령 공간 위치다.
+   - UiRender: `GlassShapeConstants`·`MakeGlassShapeConstants`, `GlassShaderConstants` 112 byte(`UiGlassConstantBytes`), `UiPixelConstantBufferSlot`·`UiGlassShapesName`, `UiLaneRenderer`가 유리마다 `SetConstantData`. 묶기에 실패하면 앞 유리 모양이 남을 수 있어 그 유리를 그리지 않고 pass 끝에 Error 한 줄을 남긴다.
+   - 시험: `UiRender_GlassShapeConstantsPackShapes`, UiDemo `VerifyGlassGroup`(104 그리기 실패, 105 명령 하나로 안 합침, 106 가까운 틈 안 이어짐, 107 k 0인데 이어짐, 108 먼 쌍 이어짐, 109 불투명도 0 멤버 그림). LQ1 self-test·갤러리 스냅샷은 그대로다.
 
 ### 43.8 임의 모양(LQ4)
 

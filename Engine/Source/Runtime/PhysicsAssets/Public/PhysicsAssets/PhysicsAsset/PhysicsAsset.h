@@ -35,7 +35,8 @@ public:
     ROCKS_PROPERTY() StructRefArray<PhysicsAssetBody> bodies;
     // 뼈 사이 constraint다(UE ConstraintSetup).
     ROCKS_PROPERTY() Array<PhysicsAssetConstraint> constraints;
-    // 충돌을 끈 body 쌍이다(UE CollisionDisableTable의 참인 칸 — (first, second) 사전 순).
+    // 충돌을 끈 body 쌍이다(UE CollisionDisableTable의 키 — UE는 값을 늘 0으로 넣고 키가 있는지만
+    // 본다, PhysicsAsset.cpp:214·224). (first, second) 사전 순이다.
     ROCKS_PROPERTY() Array<PhysicsAssetBodyPair> collisionDisabledPairs;
     // 전용 서버에서 물리 상태를 만들지 않는지다(UE bNotForDedicatedServer).
     ROCKS_PROPERTY(Edit, Category = "Physics",
@@ -50,7 +51,8 @@ public:
     int32 FindConstraintIndex(Name joint) const noexcept;
 
     // 두 body 사이 충돌이 켜졌는지다(UE IsCollisionEnabled — 같은 번호면 거짓, 쌍 목록에 있으면
-    // 거짓, 그 밖 참). 범위 밖 번호도 거짓이다. 순서는 상관없다.
+    // 거짓, 그 밖 참). 번호 범위는 보지 않는다(UE와 같다 — 범위 밖 번호는 쌍이 없으니 참). 순서는
+    // 상관없다.
     bool IsCollisionEnabled(int32 first, int32 second) const noexcept;
 };
 

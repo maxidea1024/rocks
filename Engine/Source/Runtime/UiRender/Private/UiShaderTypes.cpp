@@ -145,6 +145,22 @@ Result<uint32> UiPixelTextureSlot(render::ShaderSet& shaders, const shader::Shad
     return graphics::FindTextureSlot(*layout, name);
 }
 
+Result<uint32> UiPixelConstantBufferSlot(render::ShaderSet& shaders,
+                                         const shader::ShaderTypeName& pixel,
+                                         StringView name) noexcept {
+    auto entry = shaders.FindEntry(pixel.hash);
+    if (!entry) {
+        return Result<uint32>::Failure(entry.Error());
+    }
+
+    const shader::ShaderBindingLayout* layout = shaders.BindingLayout(entry.Value());
+    if (layout == nullptr) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
+    }
+
+    return graphics::FindConstantBufferSlot(*layout, name);
+}
+
 Result<graphics::PipelineHandle> CreateUiPipeline(graphics::Device& device,
                                                   render::ShaderSet& shaders,
                                                   const shader::ShaderTypeName& vertex,

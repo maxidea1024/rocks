@@ -1,6 +1,7 @@
 #include <UiRender/UiLaneRenderer.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Graphics/ConstantBuffer.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/ShaderSet.h>
@@ -286,6 +287,8 @@ struct UiLaneRenderer::Pipelines {
     // 흐림 합성이 읽는 사슬 결과, 사슬 pass가 읽는 입력 slot이다(18.9절).
     uint32 blurResultSlot = graphics::MaxResourceSlots;
     uint32 blurSourceSlot = graphics::MaxResourceSlots;
+    // 유리 모양 배열 상수 버퍼 slot이다(43.7절 4).
+    uint32 glassShapesSlot = graphics::MaxConstantBufferSlots;
 
     struct Backdrop {
         graphics::TextureHandle texture{};
@@ -548,6 +551,12 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
     pipelines.backdropSlot = blur.Value();
     pipelines.blurResultSlot = blurResult.Value();
     pipelines.blurSourceSlot = resampleSource.Value();
+    auto glassShapes = UiPixelConstantBufferSlot(shaders, UiGlassPixelType, UiGlassShapesName);
+    if (!glassShapes) {
+        return fail(glassShapes.Error());
+    }
+
+    pipelines.glassShapesSlot = glassShapes.Value();
     return Result<void>::Success();
 }
 
@@ -1079,6 +1088,9 @@ Result<void> UiLaneRenderer::AddBatchPass(
                 // 18.4절 pass 안 캡처 규칙 4항).
                 uint32 backdropCopyFailures = 0;
                 ErrorCode backdropCopyError = ErrorCode::None;
+                // 모양 상수 버퍼를 묶지 못해 그리지 않은 유리 수와 첫 오류다(pass 끝에 한 번 로그).
+                uint32 glassShapeFailures = 0;
+                ErrorCode glassShapeError = ErrorCode::None;
                 const auto copyFailed = [&](ErrorCode error) noexcept {
                     if (backdropCopyFailures++ == 0) {
                         backdropCopyError = error;
@@ -1186,9 +1198,22 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
                     if (glass) {
                         // 사슬 결과(흐림 0이면 원본)와 원본 배경을 함께 읽는다(43.5절 3·4).
-                        const GlassShaderConstants constants =
-                            MakeGlassShaderConstants(screen, blur.resultRect, blur.downsample,
-                                                     batch.glass[command.glassIndex]);
+                        const GlassDraw& draw = batch.glass[command.glassIndex];
+                        const GlassShapeConstants shapes = MakeGlassShapeConstants(draw);
+                        auto bound = commands.SetConstantData(
+                            graphics::ShaderStage::Pixel, pipelines.glassShapesSlot,
+                            graphics::ConstantBufferBytes(shapes));
+                        if (!bound) {
+                            // 실패한 묶음은 앞 유리의 모양을 남길 수 있어 그리지 않는다.
+                            if (glassShapeFailures++ == 0) {
+                                glassShapeError = bound.Error();
+                            }
+
+                            continue;
+                        }
+
+                        const GlassShaderConstants constants = MakeGlassShaderConstants(
+                            screen, blur.resultRect, blur.downsample, draw);
                         (void)commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
                         commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.backdropSlot,
                                             backdropTexture);
@@ -1237,6 +1262,13 @@ Result<void> UiLaneRenderer::AddBatchPass(
                                "{Count} UI material draws were skipped: their shared samplers "
                                "could not be bound",
                                materialBindFailures);
+                }
+
+                if (glassShapeFailures != 0) {
+                    Log::Error(LogUiLane,
+                               "{Count} UI glass draws were skipped: their shape constants could "
+                               "not be bound ({Error})",
+                               glassShapeFailures, ErrorCodeName(glassShapeError));
                 }
 
                 if (backdropCopyFailures != 0) {

@@ -5,6 +5,7 @@
 
 #include <UiFramework/Effects/BackgroundBlur.h>
 #include <UiFramework/Effects/CachePanel.h>
+#include <UiFramework/Effects/GlassSurface.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -30,6 +31,15 @@ constexpr float MaximumBlur = 20;
 constexpr float DefaultBlur = 6;
 // 리테이너 effect tint 견본 색이다.
 constexpr LinearColor OffscreenTint{1.0f, 0.8f, 0.6f, 1.0f};
+// Liquid glass 무대 크기와 유리 셋(알약·원·둥근 판)의 자리(x, y, 폭, 높이)다(43.6절).
+constexpr Vec2 GlassStageSize{360, 110};
+constexpr Vec4 GlassPillRect{16, 35, 120, 40};
+constexpr Vec4 GlassCircleRect{152, 27, 56, 56};
+constexpr Vec4 GlassPanelRect{222, 17, 124, 76};
+constexpr float GlassPanelRadius = 18;
+constexpr Vec4 GlassLabelInset{12, 10, 12, 10};
+// 맑은 유리 견본(흐림 없음·분산 큼)의 분산이다.
+constexpr float ClearGlassDispersion = 0.08f;
 // 흐림 뒤 줄무늬 색 순서다.
 constexpr ThemeSlot StripeColors[] = {ThemeSlot::AccentBlue,   ThemeSlot::AccentGreen,
                                       ThemeSlot::AccentOrange, ThemeSlot::AccentPurple,
@@ -38,7 +48,7 @@ constexpr ThemeSlot StripeColors[] = {ThemeSlot::AccentBlue,   ThemeSlot::Accent
 } // namespace
 
 Result<SharedPtr<Element>> MakeEffectStage(GalleryContext& context,
-                                           const SharedPtr<Element>& content) noexcept {
+                                           const SharedPtr<Element>& content, Vec2 size) noexcept {
     auto frame = SharedPtr<Frame>::TryMake(context.allocator, context.allocator);
     if (!frame) {
         return Result<SharedPtr<Element>>::Failure(frame.Error());
@@ -54,34 +64,24 @@ Result<SharedPtr<Element>> MakeEffectStage(GalleryContext& context,
     }
 
     frame.Value()->SetClipToBounds(true);
-    return Sized(context, frame.Value(), EffectStageSize);
+    return Sized(context, frame.Value(), size);
 }
 
 namespace {
 
-// 줄무늬 위에 흐림 상자를 겹친다. lowQuality면 흐림 대신 대체 brush를 그린다.
-Result<SharedPtr<BackgroundBlur>> MakeBlur(GalleryContext& context, bool lowQuality,
-                                           SharedPtr<Element>& stage) noexcept {
+// 체크무늬와 색 줄 뒤 그림이다(흐림·유리가 경계를 뭉개고 휘는 것이 잘 보인다).
+Result<SharedPtr<Overlay>> MakeEffectBackdrop(GalleryContext& context) noexcept {
     Allocator& allocator = context.allocator;
     auto overlay = SharedPtr<Overlay>::TryMake(allocator, allocator);
     auto stripes = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
-    auto blur = SharedPtr<BackgroundBlur>::TryMake(allocator, allocator);
-    auto label = MakeText(context, lowQuality ? "Low quality fallback" : "Blurred backdrop");
-    if (const ErrorCode error = FirstError(overlay, stripes, blur, label);
-        error != ErrorCode::None) {
-        return Result<SharedPtr<BackgroundBlur>>::Failure(error);
-    }
-
-    // 뒤 그림은 체크무늬(절차 생성 텍스처)와 색 줄이다. 흐림이 경계를 뭉개는 것이 잘 보인다.
     auto checker = SharedPtr<Image>::TryMake(allocator, allocator);
-    Result<void> result =
-        checker ? Result<void>::Success() : Result<void>::Failure(checker.Error());
-    if (result) {
-        Brush pattern;
-        pattern.resource = context.textures.Checker();
-        result = checker.Value()->SetBrush(pattern);
+    if (const ErrorCode error = FirstError(overlay, stripes, checker); error != ErrorCode::None) {
+        return Result<SharedPtr<Overlay>>::Failure(error);
     }
 
+    Brush pattern;
+    pattern.resource = context.textures.Checker();
+    Result<void> result = checker.Value()->SetBrush(pattern);
     for (usize i = 0; result && i < sizeof(StripeColors) / sizeof(StripeColors[0]); ++i) {
         auto block = MakeBlock(context, "|||", StripeColors[i]);
         result = block ? stripes.Value()->TryAddSlot(block.Value(),
@@ -90,34 +90,49 @@ Result<SharedPtr<BackgroundBlur>> MakeBlur(GalleryContext& context, bool lowQual
     }
 
     if (result) {
-        const ThemeColors& theme = DefaultThemeColors();
-        LinearColor fallback = theme.Get(ThemeSlot::Panel);
-        result =
-            blur.Value()->Construct({.content = label.Value(),
-                                     .strength = DefaultBlur,
-                                     .cornerRadius = {EffectsStageRadius, EffectsStageRadius,
-                                                      EffectsStageRadius, EffectsStageRadius},
-                                     .lowQuality = lowQuality,
-                                     .fallback = Brush::RoundedBox(fallback, EffectsStageRadius)});
+        result = overlay.Value()->TryAddSlot(checker.Value(), 0);
     }
 
-    auto inset = result ? PadContent(context, blur.Value(), BlurInset)
-                        : Result<SharedPtr<Element>>::Failure(result.Error());
-    if (!inset) {
-        return Result<SharedPtr<BackgroundBlur>>::Failure(inset.Error());
-    }
-
-    result = overlay.Value()->TryAddSlot(checker.Value(), 0);
     if (result) {
         auto band = PadContent(context, stripes.Value(), StripeInset);
         result = band ? overlay.Value()->TryAddSlot(band.Value(), 1)
                       : Result<void>::Failure(band.Error());
     }
 
-    if (result) {
-        result = overlay.Value()->TryAddSlot(inset.Value(), 2);
+    if (!result) {
+        return Result<SharedPtr<Overlay>>::Failure(result.Error());
     }
 
+    return overlay;
+}
+
+// 뒤 그림 위에 흐림 상자를 겹친다. lowQuality면 흐림 대신 대체 brush를 그린다.
+Result<SharedPtr<BackgroundBlur>> MakeBlur(GalleryContext& context, bool lowQuality,
+                                           SharedPtr<Element>& stage) noexcept {
+    Allocator& allocator = context.allocator;
+    auto overlay = MakeEffectBackdrop(context);
+    auto blur = SharedPtr<BackgroundBlur>::TryMake(allocator, allocator);
+    auto label = MakeText(context, lowQuality ? "Low quality fallback" : "Blurred backdrop");
+    if (const ErrorCode error = FirstError(overlay, blur, label); error != ErrorCode::None) {
+        return Result<SharedPtr<BackgroundBlur>>::Failure(error);
+    }
+
+    const ThemeColors& theme = DefaultThemeColors();
+    const LinearColor fallback = theme.Get(ThemeSlot::Panel);
+    Result<void> result =
+        blur.Value()->Construct({.content = label.Value(),
+                                 .strength = DefaultBlur,
+                                 .cornerRadius = {EffectsStageRadius, EffectsStageRadius,
+                                                  EffectsStageRadius, EffectsStageRadius},
+                                 .lowQuality = lowQuality,
+                                 .fallback = Brush::RoundedBox(fallback, EffectsStageRadius)});
+    auto inset = result ? PadContent(context, blur.Value(), BlurInset)
+                        : Result<SharedPtr<Element>>::Failure(result.Error());
+    if (!inset) {
+        return Result<SharedPtr<BackgroundBlur>>::Failure(inset.Error());
+    }
+
+    result = overlay.Value()->TryAddSlot(inset.Value(), 2);
     auto made = result ? MakeEffectStage(context, overlay.Value())
                        : Result<SharedPtr<Element>>::Failure(result.Error());
     if (!made) {
@@ -126,6 +141,74 @@ Result<SharedPtr<BackgroundBlur>> MakeBlur(GalleryContext& context, bool lowQual
 
     stage = made.Value();
     return blur;
+}
+
+// 유리 하나를 만든다. label이 비지 않으면 안쪽 여백을 두고 글자를 싣는다.
+Result<SharedPtr<GlassSurface>> MakeGlass(GalleryContext& context, float radius, StringView label,
+                                          const Optional<GlassStyle>& style) noexcept {
+    Allocator& allocator = context.allocator;
+    auto glass = SharedPtr<GlassSurface>::TryMake(allocator, allocator);
+    if (!glass) {
+        return glass;
+    }
+
+    SharedPtr<Element> content;
+    if (!label.IsEmpty()) {
+        auto text = MakeText(context, label);
+        auto padded = text ? PadContent(context, text.Value(), GlassLabelInset)
+                           : Result<SharedPtr<Element>>::Failure(text.Error());
+        if (!padded) {
+            return Result<SharedPtr<GlassSurface>>::Failure(padded.Error());
+        }
+
+        content = padded.Value();
+    }
+
+    auto built = glass.Value()->Construct(
+        {.content = content, .cornerRadius = {radius, radius, radius, radius}, .style = style});
+    if (!built) {
+        return Result<SharedPtr<GlassSurface>>::Failure(built.Error());
+    }
+
+    return glass;
+}
+
+// 뒤 그림 위에 유리 셋(알약·원·둥근 판)을 둔 무대다. style이 비면 테마 "Glass"를 따른다.
+Result<SharedPtr<Element>> MakeGlassStage(GalleryContext& context,
+                                          const Optional<GlassStyle>& style) noexcept {
+    Allocator& allocator = context.allocator;
+    auto backdrop = MakeEffectBackdrop(context);
+    auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    auto pill = MakeGlass(context, GlassPillRect.w * 0.5f, "Glass", style);
+    auto circle = MakeGlass(context, GlassCircleRect.w * 0.5f, {}, style);
+    auto panel = MakeGlass(context, GlassPanelRadius, "Liquid", style);
+    if (const ErrorCode error = FirstError(backdrop, canvas, pill, circle, panel);
+        error != ErrorCode::None) {
+        return Result<SharedPtr<Element>>::Failure(error);
+    }
+
+    const auto place = [&](const SharedPtr<Element>& glass, Vec4 rect) noexcept {
+        return canvas.Value()->TryAddSlot(
+            glass, {.anchorMin = {0, 0}, .anchorMax = {0, 0}, .offset = rect, .alignment = {0, 0}});
+    };
+    Result<void> result = place(pill.Value(), GlassPillRect);
+    if (result) {
+        result = place(circle.Value(), GlassCircleRect);
+    }
+
+    if (result) {
+        result = place(panel.Value(), GlassPanelRect);
+    }
+
+    if (result) {
+        result = backdrop.Value()->TryAddSlot(canvas.Value(), 2);
+    }
+
+    if (!result) {
+        return Result<SharedPtr<Element>>::Failure(result.Error());
+    }
+
+    return MakeEffectStage(context, backdrop.Value(), GlassStageSize);
 }
 
 } // namespace
@@ -169,6 +252,24 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost&
         if (status.Take(low)) {
             rows.AddRow("Background Blur (low quality)", "BackgroundBlur lowQuality + fallback",
                         lowStage);
+        }
+    }
+
+    // Liquid glass(Docs/Design/UiToolkit 43.6절): 테마 "Glass"와 흐림 없는 맑은 유리(색 분산 큼).
+    {
+        auto themed = MakeGlassStage(context, {});
+        if (status.Take(themed)) {
+            rows.AddRow("Liquid Glass", "GlassSurface (theme \"Glass\")", themed.Value());
+        }
+
+        GlassStyle clear;
+        clear.blurStrength = 0;
+        clear.dispersion = ClearGlassDispersion;
+        clear.tint = {1, 1, 1, 0};
+        auto clearStage = MakeGlassStage(context, clear);
+        if (status.Take(clearStage)) {
+            rows.AddRow("Liquid Glass (clear)", "GlassSurface::SetStyle (no blur, dispersion)",
+                        clearStage.Value());
         }
     }
 
