@@ -1,4 +1,4 @@
-#include "AssetBrowserDropHint.h"
+#include <EditorFramework/DragDrop/EditorDropHint.h>
 
 #include <UiCore/Element.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -14,8 +14,7 @@ constexpr StringView DropTargetStyleName = "DropTarget";
 
 } // namespace
 
-ui::DragOverReply AssetBrowserDropHint::Set(ui::Element& owner,
-                                            ui::DragOverReply verdict) noexcept {
+ui::DragOverReply EditorDropHint::Set(ui::Element& owner, ui::DragOverReply verdict) noexcept {
     const ui::DropHintState state = verdict == ui::DragOverReply::Accept ? ui::DropHintState::Active
                                     : verdict == ui::DragOverReply::Reject
                                         ? ui::DropHintState::Rejected
@@ -28,17 +27,17 @@ ui::DragOverReply AssetBrowserDropHint::Set(ui::Element& owner,
     return verdict;
 }
 
-void AssetBrowserDropHint::Reset(ui::Element& owner) noexcept {
+void EditorDropHint::Reset(ui::Element& owner) noexcept {
     (void)Set(owner, ui::DragOverReply::Unhandled);
 }
 
-void AssetBrowserDropHint::ApplyStyles(const ui::UiHostServices& host) noexcept {
+void EditorDropHint::ApplyStyles(const ui::UiHostServices& host) noexcept {
     const ui::DropTargetStyle* style = host.FindStyle<ui::DropTargetStyle>(DropTargetStyleName);
     style_ = style ? *style : ui::DefaultDropTargetStyle();
 }
 
-Result<void> AssetBrowserDropHint::Paint(ui::PaintList& list, int32 layer,
-                                         const ui::Geometry& geometry) const noexcept {
+Result<void> EditorDropHint::Paint(ui::PaintList& list, int32 layer,
+                                   const ui::Geometry& geometry) const noexcept {
     return ui::PaintDropHint(list, layer, geometry, state_, style_);
 }
 

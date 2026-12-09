@@ -19,7 +19,7 @@ constexpr float MaxGlyphRasterScale = 8;
 } // namespace
 
 PaintList::PaintList(Allocator& allocator) noexcept
-    : boxes_(allocator), clips_(allocator), points_(allocator) {
+    : boxes_(allocator), clips_(allocator), points_(allocator), glass_(allocator) {
 }
 
 Result<void> PaintList::TryAddBox(const PaintBox& box) noexcept {
@@ -477,6 +477,48 @@ Span<const PaintPoint> PaintList::Points() const noexcept {
     return points_.View();
 }
 
+Span<const GlassPaint> PaintList::Glass() const noexcept {
+    return glass_.View();
+}
+
+PaintRecordPools PaintList::Pools() const noexcept {
+    return {points_.View(), glass_.View()};
+}
+
+Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
+                                    int32 layer) noexcept {
+    if (!IsValidGlassStyle(paint.style) || !paint.cornerRadius.IsFinite() ||
+        paint.cornerRadius.x < 0 || paint.cornerRadius.y < 0 || paint.cornerRadius.z < 0 ||
+        paint.cornerRadius.w < 0 || !math::IsFinite(paint.opacity) || paint.opacity < 0 ||
+        paint.opacity > 1 || !geometry.size.IsFinite() || geometry.size.x < 0 ||
+        geometry.size.y < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (glass_.Size() >= NumericLimits<uint32>::Max()) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    GlassPaint recorded = paint;
+    recorded.opacity *= disabled_ && !disabledExempt_ ? opacity_ * DisabledEffectOpacity : opacity_;
+    const usize index = glass_.Size();
+    auto pushed = glass_.TryPushBack(recorded);
+    if (!pushed) {
+        return pushed;
+    }
+
+    PaintBox box{geometry, {1, 1, 1, 1}, layer};
+    box.operation = PaintOperation::Glass;
+    box.cornerRadius = paint.cornerRadius;
+    box.glassIndex = static_cast<uint32>(index);
+    auto added = TryAddBox(box);
+    if (!added) {
+        (void)glass_.TryResize(index);
+    }
+
+    return added;
+}
+
 Result<void> PaintList::AddPointRecord(const Geometry& geometry, Span<const Vec2> points,
                                        Span<const LinearColor> colors, PaintBox&& record) noexcept {
     if (points_.Size() > NumericLimits<uint32>::Max() - points.Size()) {
@@ -559,8 +601,10 @@ Result<void> PaintList::TryAddTriangles(const Geometry& geometry, Span<const Vec
     return AddPointRecord(geometry, vertices, {}, Move(record));
 }
 
-Result<void> PaintList::AppendBoxesWithPoints(Span<const PaintBox> boxes,
-                                              Span<const PaintPoint> points) noexcept {
+Result<void> PaintList::AppendBoxesWithPools(Span<const PaintBox> boxes,
+                                             const PaintRecordPools& pools,
+                                             float glassOpacity) noexcept {
+    const Span<const PaintPoint> points = pools.points;
     auto reserved = boxes_.TryEnsureCapacity(boxes_.Size() + boxes.Size());
     if (!reserved) {
         return reserved;
@@ -582,6 +626,23 @@ Result<void> PaintList::AppendBoxesWithPoints(Span<const PaintBox> boxes,
             box.pointOffset = static_cast<uint32>(offset);
         }
 
+        if (box.operation == PaintOperation::Glass) {
+            if (box.glassIndex >= pools.glass.Size() ||
+                glass_.Size() >= NumericLimits<uint32>::Max()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            GlassPaint glass = pools.glass[box.glassIndex];
+            glass.opacity *= glassOpacity;
+            const usize index = glass_.Size();
+            auto copied = glass_.TryPushBack(glass);
+            if (!copied) {
+                return copied;
+            }
+
+            box.glassIndex = static_cast<uint32>(index);
+        }
+
         (void)boxes_.TryPushBack(box);
     }
 
@@ -596,12 +657,13 @@ void PaintList::Clear() noexcept {
     boxes_.Clear();
     clips_.Clear();
     points_.Clear();
+    glass_.Clear();
 }
 
 Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes,
-                                          Span<const PaintPoint> points) noexcept {
+                                          const PaintRecordPools& pools) noexcept {
     if (clips_.IsEmpty() && opacity_ == 1) {
-        return AppendBoxesWithPoints(boxes, points);
+        return AppendBoxesWithPools(boxes, pools, 1.0f);
     }
 
     if (boxes.Size() > MaxSize - boxes_.Size()) {
@@ -621,7 +683,7 @@ Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes,
         }
 
         if (clips_.IsEmpty()) {
-            auto appended = AppendBoxesWithPoints({&box, 1}, points);
+            auto appended = AppendBoxesWithPools({&box, 1}, pools, opacity_);
             if (!appended) {
                 return appended;
             }
@@ -642,7 +704,7 @@ Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes,
         box.hasClip = true;
         box.emptyClip = box.emptyClip || clip.empty || box.clip.min.x >= box.clip.max.x ||
                         box.clip.min.y >= box.clip.max.y;
-        auto appended = AppendBoxesWithPoints({&box, 1}, points);
+        auto appended = AppendBoxesWithPools({&box, 1}, pools, opacity_);
         if (!appended) {
             return appended;
         }

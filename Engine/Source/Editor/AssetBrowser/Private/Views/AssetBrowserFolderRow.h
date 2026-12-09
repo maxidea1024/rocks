@@ -1,6 +1,6 @@
 #pragma once
 
-#include "AssetBrowserDropHint.h"
+#include <EditorFramework/DragDrop/EditorDropHint.h>
 
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/Element.h>
@@ -55,7 +55,7 @@ protected:
 private:
     Allocator& allocator_;
     AssetBrowserView& view_;
-    AssetBrowserDropHint hint_;
+    EditorDropHint hint_;
     SharedPtr<ui::ExpanderArrow> expander_;
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::TextLabel> name_;

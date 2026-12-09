@@ -1,6 +1,6 @@
 #pragma once
 
-#include "AssetBrowserDropHint.h"
+#include <EditorFramework/DragDrop/EditorDropHint.h>
 
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/Element.h>
@@ -54,7 +54,7 @@ private:
     SharedPtr<ui::ScrollBar> bar_;
     ui::ListView* list_ = nullptr;
     AssetBrowserView* dropView_ = nullptr;
-    AssetBrowserDropHint hint_;
+    EditorDropHint hint_;
 };
 
 } // namespace rocks::editor
