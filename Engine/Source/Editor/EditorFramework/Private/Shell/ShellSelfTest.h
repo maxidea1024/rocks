@@ -15,6 +15,8 @@ class LogSystem;
 
 namespace rocks::editor {
 
+class ShellLevels;
+
 // 셸 self-test다(Docs/Design/RocksStrata 16.6·16.14절): 몇 프레임을 그린 뒤 구조 검사(메뉴 수·패널
 // 둘·배치 관계·상태 표시줄 스타일)와 픽셀 표본 검사(주 창 캡처 — 영역마다 그렸는지, 글자를
 // 그렸는지), 배치 왕복 검사(20.5절 — 메모리 안, 사용자 파일 없음)를 한다. 실패한 검사마다 Error
@@ -22,12 +24,12 @@ namespace rocks::editor {
 // Output Log 검사(21.4절)는 호스트가 준 고리와 로그 시스템(logs — 없을 수 있다)으로 한다. 에셋
 // 검사(22.4절 6)는 self-test 프로젝트 세션(프로젝트·/Engine 마운트·revision·레벨·프리팹 타입)과
 // 확장 패널 selfCheck다. scratchProject는 열린 프로젝트를 self-test가 만들었는지다(23장 STD58 —
-// 확장 검사가 콘텐츠를 바꿔도 된다).
+// 확장 검사가 콘텐츠를 바꿔도 된다). 레벨 검사(24.5절 세부 9)는 레벨 없는 메뉴 상태와 창 제목이다.
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        const ShellContent& content, const PanelRegistry& panels,
                        ShellLayout& layout, const ShellOutputLog& outputLog, LogSystem* logs,
                        const ui::MenuBar* menu, ShellExtensions& extensions, ShellAssets& assets,
-                       bool scratchProject) noexcept;
+                       ShellLevels& levels, bool scratchProject) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.

@@ -80,7 +80,10 @@ public:
     struct Stats {
         uint64 graphsExecuted = 0;
         uint64 targetsFailed = 0;
+        // 기록한 UI pass 수다(흐림 지점에서 나눈 구간 pass를 하나씩 센다 — 18.9절 1).
         uint64 passesRecorded = 0;
+        // 넣은 배경 흐림 Dual Kawase 사슬 수다(흐림 명령 하나에 하나 — 18.9절 3).
+        uint64 blurChains = 0;
         uint64 commandsSkipped = 0;
         // 머티리얼 명령을 미리 풀 때 고른 결과의 수다(41.11절 b3b 12항): 자기·대체 머티리얼, tint
         // 단색, 기다림. 기록 중 clip이 비거나 샘플러 묶기가 실패해 그리지 않은 명령도 든다(그린
@@ -234,9 +237,18 @@ private:
         Array<uint8> rgba;
     };
 
+    // batch pass의 대상이다: 그래프 텍스처 또는 스왑 체인, 첫 pass의 load·clear(흐림 지점 뒤 구간
+    // pass는 Load — Docs/Design/UiToolkit 18.9절 1).
+    struct BatchTarget {
+        render::GraphTexture texture{};
+        graphics::SwapChainHandle swapChain{};
+        render::GraphLoadAction load = render::GraphLoadAction::Clear;
+        graphics::ClearColor clear{};
+    };
+
     Result<void> AddBatchPass(render::RenderGraph& graph, render::RenderLaneContext& context,
                               const UiFrameBatch& batch, uint32 width, uint32 height,
-                              UiMaterialTargetKind targetKind, render::GraphPassAccesses& accesses,
+                              UiMaterialTargetKind targetKind, const BatchTarget& target,
                               Span<const render::RenderHandle> producedTargets,
                               Span<const render::GraphTexture> producedTextures,
                               TraceScopeName& name) noexcept;

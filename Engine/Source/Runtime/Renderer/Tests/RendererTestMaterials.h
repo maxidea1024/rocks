@@ -25,6 +25,7 @@ namespace rocks::renderer_test {
 inline constexpr StringView TestFormatId = "TEST_SM6";
 
 struct TestMaterialOptions {
+    MaterialDomain domain = MaterialDomain::Surface;
     BlendMode blendMode = BlendMode::Opaque;
     bool twoSided = false;
     bool usesOpacityMask = false;
@@ -51,6 +52,7 @@ struct TestMaterial {
         : parameters(allocator), artifacts(allocator), formatArtifacts(allocator),
           textures(allocator) {
         material::MaterialShaderTraits traits(allocator);
+        traits.domain = options.domain;
         traits.blendMode = options.blendMode;
         traits.twoSided = options.twoSided;
         traits.shadingModels = options.shadingModels;

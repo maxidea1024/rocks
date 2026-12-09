@@ -136,6 +136,16 @@ public:
         shadingModels_ = mask;
     }
 
+    // DeferredDecal이 쓰는 속성(MaterialDecalWrite* 비트 — 생성 원문 MATERIAL_DECAL_WRITE_*,
+    // Renderer 30.5절 개정 133)이다. 다른 영역은 0이다.
+    uint8 DecalWrites() const noexcept {
+        return decalWrites_;
+    }
+
+    void SetDecalWrites(uint8 mask) noexcept {
+        decalWrites_ = mask;
+    }
+
     // 진입점에서 닿는 Custom HLSL 함수다(6.13절 MS2f5 — 처음 닿은 값 순서, CustomCall 즉시값 [0]이
     // 이 번호다).
     const IrCustomTable& CustomFunctions() const noexcept {
@@ -184,6 +194,7 @@ public:
         customs_.Clear();
         hash_ = ContentHash{};
         shadingModels_ = 0;
+        decalWrites_ = 0;
         for (MaterialContextFeatureMask& features : entryFeatures_) {
             features = NoMaterialContextFeatures;
         }
@@ -206,6 +217,7 @@ private:
     IrCustomTable customs_;
     ContentHash hash_{};
     uint32 shadingModels_ = 0;
+    uint8 decalWrites_ = 0;
     MaterialContextFeatureMask entryFeatures_[IrEntryCount] = {};
     MaterialCapabilityTier requiredTier_ = MaterialCapabilityTier::Mobile;
     uint32 interpolantComponents_ = 0;

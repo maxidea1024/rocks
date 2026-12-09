@@ -670,6 +670,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     result.droppedEntries = adopted.Value().droppedEntries;
     result.failedActors = adopted.Value().failedActors;
     result.failedPlacements = adopted.Value().failedPlacements;
+    result.orphanedReferences = adopted.Value().orphanedReferences;
     // 열린 내용이 파일과 같지 않으면 읽기 전용이다(6.6절 LP-W9 — 저장이 그것을 조용히 지우지 않게.
     // 펼치지 못한 배치는 저장 직전 동기화가 지운다 — Prefab 14.7절).
     result.readOnly = stage.Value()->ReadOnly() || result.skippedObjects != 0 ||

@@ -1,0 +1,261 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
+#include <Core/Result.h>
+#include <Graphics/PipelineState.h>
+#include <RenderData/MaterialEnums.h>
+#include <RenderData/RenderDecalDesc.h>
+#include <RenderData/ViewDesc.h>
+
+// decal 그리기 규칙과 CPU 참조다(Docs/Design/Renderer 30.5절 — UE DecalRenderingCommon.cpp(DRC)·
+// DecalRenderingShared.cpp(DRS)·PostProcessDeferredDecals.cpp(PDD)·DBufferDecalShared.ush(DBS)·
+// DeferredDecal.usf(DD)). 블렌드 desc·stage·대상 모드·쓰기 mask·블렌드 상태는 렌더러 pass(RS7d2–
+// RS7d4)가 그대로 쓰고, 정렬·가시성·fade·SvPositionToDecal·DBuffer 인코딩·법선 변환은 pass와 시험의
+// 참조다. 모바일 갈래(UE Mobile·MobileBeforeLighting stage)와 DBuffer mask는 없다.
+//
+// 사용 예(decal 하나의 BeforeLighting 그리기 상태):
+//   const DecalBlendDesc desc = ComputeDecalBlendDesc(traits.blendMode, traits.decalWrites,
+//                                                     RenderPath::Deferred);
+//   if (DecalStageCompatible(desc, DecalRenderStage::BeforeLighting)) {
+//       const DecalRenderTargetMode mode =
+//           DecalRenderTargetModeOf(desc, DecalRenderStage::BeforeLighting);
+//       graphics::ColorTargetBlend targets[DecalMaxRenderTargets];
+//       const uint32 count = DecalBlendStates(desc, DecalRenderStage::BeforeLighting, mode,
+//       targets);
+//   }
+namespace rocks::render {
+
+// decal을 그리는 frame 위치다(UE EDecalRenderStage 값 — DecalRenderingCommon.h:35, 모바일 3·4
+// 없음).
+enum class DecalRenderStage : uint8 {
+    None = 0,
+    // DBuffer decal(Forward+ — base pass 앞).
+    BeforeBasePass = 1,
+    // GBuffer decal(Deferred — 조명 앞).
+    BeforeLighting = 2,
+    // emissive decal(Forward+ — base pass 뒤 SceneColor).
+    Emissive = 5,
+    // AO decal(Deferred — 화면 AO 뒤).
+    AmbientOcclusion = 6
+};
+
+// stage 비트 수(stage mask의 비트 위치 상한 — UE EDecalRenderStage::Num)다.
+inline constexpr uint32 DecalRenderStageBitCount = 7;
+
+// decal이 쓰는 대상 묶음이다(UE EDecalRenderTargetMode 값 — DecalRenderingCommon.h:60).
+enum class DecalRenderTargetMode : uint8 {
+    None = 0,
+    // DBuffer A·B·C.
+    DBuffer = 1,
+    // SceneColor(emissive)·GBuffer A(법선)·B(metallic·specular·roughness)·C(base color).
+    SceneColorAndGBuffer = 2,
+    // SceneColor·GBuffer B·C(법선을 읽는 decal용).
+    SceneColorAndGBufferNoNormal = 3,
+    // SceneColor(emissive)만.
+    SceneColor = 4,
+    // 화면 AO(R)만.
+    AmbientOcclusion = 5
+};
+
+// 대상 묶음의 최대 색 대상 수다(UE GetRenderTargetCount 최댓값 — DBuffer mask 없음).
+inline constexpr uint32 DecalMaxRenderTargets = 4;
+
+// decal 블렌드 desc다(UE FDecalBlendDesc — DecalRenderingCommon.h:17). blendMode는 desc가 바꾼 뒤의
+// 값(Translucent·AlphaComposite·Modulate)이다.
+struct DecalBlendDesc {
+    BlendMode blendMode = BlendMode::Translucent;
+    // 1 << DecalRenderStage 합이다.
+    uint8 renderStageMask = 0;
+    bool writeBaseColor = false;
+    bool writeNormal = false;
+    // roughness·specular·metallic 묶음(UE bWriteRoughnessSpecularMetallic)이다.
+    bool writeRoughness = false;
+    bool writeEmissive = false;
+    bool writeAmbientOcclusion = false;
+};
+
+// UE FDecalBlendDesc::Packed와 같은 비트 배치다(BlendMode 8비트, stage mask 8비트, 쓰기 다섯,
+// DBuffer mask 0 — 정렬 키).
+ROCKS_RENDERER_API uint32 PackDecalBlendDesc(const DecalBlendDesc& desc) noexcept;
+
+// 머티리얼 블렌드 모드·decal 쓰기(MaterialDecalWrite* 비트)와 view 경로에서 desc를 만든다(UE
+// ComputeDecalBlendDesc·FinalizeBlendDesc — DRC:31–131). Forward+는 DBuffer 경로다: Modulate도
+// Translucent이고, base color·법선·roughness는 BeforeBasePass, emissive는 Emissive stage다.
+// Deferred는 GBuffer 경로(BeforeLighting)다. AO는 경로와 무관하게 AmbientOcclusion 비트이고,
+// DBuffer 경로에서 emissive만 쓰는 decal도 BeforeLighting 비트를 갖는다(UE 그대로 — 정렬 키가 같게.
+// Forward+는 BeforeLighting·AO stage를 그리지 않는다, 30.5절 개정 132). AlphaComposite는 법선을
+// 쓰지 않는다.
+ROCKS_RENDERER_API DecalBlendDesc ComputeDecalBlendDesc(BlendMode materialBlend, uint8 decalWrites,
+                                                        RenderPath path) noexcept;
+
+// stage가 desc의 stage 집합에 있는가다(UE IsCompatibleWithRenderStage).
+ROCKS_RENDERER_API bool DecalStageCompatible(const DecalBlendDesc& desc,
+                                             DecalRenderStage stage) noexcept;
+
+// desc의 기본 stage(BeforeBasePass·BeforeLighting 가운데 있는 것, 없으면 None — UE
+// GetBaseRenderStage)다.
+ROCKS_RENDERER_API DecalRenderStage DecalBaseRenderStage(const DecalBlendDesc& desc) noexcept;
+
+// stage의 대상 묶음이다(UE GetRenderTargetMode — BeforeLighting은 법선을 쓰면 SceneColorAndGBuffer,
+// 아니면 NoNormal).
+ROCKS_RENDERER_API DecalRenderTargetMode DecalRenderTargetModeOf(const DecalBlendDesc& desc,
+                                                                 DecalRenderStage stage) noexcept;
+
+// 대상 묶음의 색 대상 수다(UE GetRenderTargetCount — DBuffer 3).
+ROCKS_RENDERER_API uint32 DecalRenderTargetCount(DecalRenderTargetMode mode) noexcept;
+
+// 대상마다 쓰는가의 비트(MRT i = 1 << i — UE GetRenderTargetWriteMask)다. 생성 원문의
+// DECAL_OUT_MRT0..3과 같다.
+ROCKS_RENDERER_API uint32 DecalRenderTargetWriteMask(const DecalBlendDesc& desc,
+                                                     DecalRenderStage stage,
+                                                     DecalRenderTargetMode mode) noexcept;
+
+// 대상마다의 블렌드 상태를 out에 채우고 그 수(DecalRenderTargetCount)를 준다(UE GetDecalBlendState
+// — DRC:356–930의 표를 규칙으로: 쓰지 않는 대상은 쓰기 mask None). 표에 없는 조합(쓰는 대상이
+// 없음·AlphaComposite 법선 — UE ensure)이나 out이 작으면 0이다.
+ROCKS_RENDERER_API uint32 DecalBlendStates(const DecalBlendDesc& desc, DecalRenderStage stage,
+                                           DecalRenderTargetMode mode,
+                                           Span<graphics::ColorTargetBlend> out) noexcept;
+
+// 정렬 항목이다(UE FVisibleDecal의 정렬 칸 — 머티리얼·decal은 id 번호).
+struct DecalSortKey {
+    int32 sortOrder = 0;
+    DecalBlendDesc desc;
+    uint32 material = 0;
+    uint32 decal = 0;
+};
+
+// a가 b보다 먼저 그려지는가다(UE SortDecalList — DRS:457–487: sortOrder 오름차순 → 법선을 쓰는
+// decal 먼저 → packed desc 내림차순 → 머티리얼 내림차순 → decal 내림차순, UE 포인터 비교 B < A를
+// id로).
+ROCKS_RENDERER_API bool DecalSortsBefore(const DecalSortKey& a, const DecalSortKey& b) noexcept;
+
+// view 하나에서 본 decal이다(UE BuildVisibleDecalList — DRS:489–576).
+struct DecalVisibility {
+    bool visible = false;
+    // 보수 반지름 = √(Σ scaled 축 길이²)(cm)다.
+    double conservativeRadius = 0.0;
+    // 화면 크기 fade alpha(0..1 — 원근이고 fadeScreenSize ≠ 0일 때만 1 미만)다.
+    float fadeAlpha = 1.0f;
+};
+
+// 보수 반지름이 이보다 작으면 버린다(UE SMALL_NUMBER).
+inline constexpr double DecalSmallRadius = 1.0e-8;
+// 화면 크기 fade의 경험 계수(UE FadeCoeffScale — DRS:449)와 r.Decal.FadeScreenSizeMult 기본값이다.
+inline constexpr float DecalFadeCoefficientScale = 600.0f;
+inline constexpr float DecalFadeScreenSizeMultiplier = 1.0f;
+
+struct RenderView;
+
+// decal이 view에 보이는가와 fade alpha다. 표시 끔·frustum 밖(구 판정)·반지름 아주 작음·fade alpha
+// ≤ 0이면 visible 거짓이다.
+ROCKS_RENDERER_API DecalVisibility ComputeDecalVisibility(const RenderDecalDesc& decal,
+                                                          const RenderView& view) noexcept;
+
+// 화면 크기 fade alpha다(UE CalculateDecalFadeAlpha — DRS:438–455, float 계산 그대로).
+// viewToClip00은 view의 viewToClip[0][0], viewWidth는 render 폭(픽셀)이다.
+ROCKS_RENDERER_API float ComputeDecalFadeAlpha(float fadeScreenSize, const Mat4d& decalToWorld,
+                                               const Vec3d& viewOrigin, double viewToClip00,
+                                               int32 viewWidth, float multiplier) noexcept;
+
+// decal 수명 페이드 매개변수다(UE InitializeFadingParameters — 30.5절 데이터 문단).
+struct DecalFadeParameters {
+    float invFadeDuration = -1.0f;
+    float fadeStartDelayNormalized = 1.0f;
+    float invFadeInDuration = 1.0f;
+    float fadeInStartDelayNormalized = 0.0f;
+};
+
+ROCKS_RENDERER_API DecalFadeParameters
+ComputeDecalFadeParameters(const RenderDecalDesc& decal) noexcept;
+
+// 수명 alpha다(UE DRS:309–313 — time이 0이면 1: 시계가 없는 capture view).
+ROCKS_RENDERER_API float ComputeDecalLifetimeAlpha(const DecalFadeParameters& fade,
+                                                   float time) noexcept;
+
+// decal 행렬 계산 결과다(translated world — 카메라 상대, double).
+struct DecalTransforms {
+    // decal local(−1..1 box) → clip(UE FrustumComponentToClip — ComputeComponentToClipMatrix).
+    Mat4d decalToClip;
+    // SvPosition(픽셀 xy·device z·1) → decal local 동차(UE SvPositionToDecal — DRS:257–275,
+    // jitter가 든 clip → translated world 역행렬).
+    Mat4d svPositionToDecal;
+    // decal local → translated world(법선 변환·object 위치 — UE DecalToWorld 상대 행렬).
+    Mat4d decalToTranslatedWorld;
+    // 1 ÷ 축 scale(UE DecalToWorldInvScale)이다.
+    Vec3d invScale;
+    // decal X축 단위 벡터(UE DecalOrientation — object 방향)다.
+    Vec3d orientation;
+};
+
+// 오류(InvalidArgument): decal 행렬이 역행렬을 갖지 않음(축 scale 0), view render 크기가 0.
+ROCKS_RENDERER_API Result<DecalTransforms> ComputeDecalTransforms(const Mat4d& decalToWorld,
+                                                                  const RenderView& view) noexcept;
+
+// 그리기 래스터·깊이 판정이다(PDD:733–745·DRC:955–970).
+struct DecalRasterState {
+    // 눈이 decal 보수 구(반지름 × 1.05 + near × 2) 안이다 — 앞면 제거·깊이 검사 없음.
+    bool inside = false;
+    graphics::CullMode cull = graphics::CullMode::Back;
+    // 깊이 검사(밖일 때 — reversed-Z GreaterEqual)다.
+    bool depthTest = true;
+};
+
+// viewReverseCulling은 view의 감김 반전(capture face view — RS7d5)이다.
+ROCKS_RENDERER_API DecalRasterState ComputeDecalRasterState(const Mat4d& decalToWorld,
+                                                            double conservativeRadius,
+                                                            const RenderView& view,
+                                                            bool viewReverseCulling) noexcept;
+
+// SvPosition을 decal local로 바꾼다(동차 나눔 포함 — DD). |결과| > 1이면 decal 밖이다.
+ROCKS_RENDERER_API Vec3d SvPositionToDecalLocal(const Mat4d& svPositionToDecal, double x, double y,
+                                                double deviceZ) noexcept;
+
+// decal 픽셀 식(DD:150–185)이다: decal UV = (local × 0.5 + 0.5).zy, fading = saturate(4 − 4|x' × 2
+// − 1|) × fadeAlpha(x' = local.x × 0.5 + 0.5).
+struct DecalPixel {
+    float u = 0.0f;
+    float v = 0.0f;
+    float fading = 0.0f;
+};
+
+ROCKS_RENDERER_API DecalPixel ComputeDecalPixel(const Vec3d& decalLocal, float fadeAlpha) noexcept;
+
+// decal 법선(tangent 공간 — 머티리얼 출력)을 world로 바꾼다(UE MT:4225–4237: normalize(mul((−n.z ×
+// invScale.x, n.y × invScale.y, n.x × invScale.z), DecalToWorld 3×3))).
+ROCKS_RENDERER_API Vec3d TransformDecalNormal(const Vec3d& normal, const Vec3d& invScale,
+                                              const Mat4d& decalToTranslatedWorld) noexcept;
+
+// DBuffer 값이다(UE EncodeDBufferData — DBS:400–414).
+struct DBufferTexels {
+    Vec4 a;
+    Vec4 b;
+    Vec4 c;
+};
+
+// 인코딩: A = (base color, 색 opacity), B = (n × 0.5 + 128/255, 법선 opacity), C = (metallic,
+// specular, roughness, roughness opacity)다.
+ROCKS_RENDERER_API DBufferTexels EncodeDBuffer(const Vec3& baseColor, const Vec3& worldNormal,
+                                               float metallic, float specular, float roughness,
+                                               const Vec3& opacity) noexcept;
+
+// base pass가 DBuffer를 표면에 적용한다(UE DecodeDBufferData·ApplyDBufferData — DBS:417–440·
+// 508–527). response는 MaterialDecalResponse* 비트다. 입력 DBuffer는 블렌드가 끝난 값이다
+// (premultiplied 색·1 − 누적 opacity가 alpha).
+struct DBufferSurface {
+    Vec3 baseColor;
+    Vec3 subsurfaceColor;
+    Vec3 worldNormal;
+    float roughness = 0.5f;
+    float metallic = 0.0f;
+    float specular = 0.5f;
+};
+
+ROCKS_RENDERER_API void ApplyDBuffer(const DBufferTexels& dbuffer, uint8 response,
+                                     DBufferSurface& surface) noexcept;
+
+} // namespace rocks::render

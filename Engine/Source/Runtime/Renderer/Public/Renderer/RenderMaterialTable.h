@@ -60,7 +60,10 @@ enum class RenderMaterialReason : uint8 {
     // 판정 문맥이 없다(장치를 열기 전).
     NoContext,
     // section에 머티리얼이 없다(section 판정만 — 머티리얼 표에는 없다).
-    NoMaterial
+    NoMaterial,
+    // section 머티리얼이 Surface 영역이 아니다(decal 머티리얼 등 — section 판정만, 30.5절 개정
+    // 133).
+    NotSurfaceDomain
 };
 
 // Skip·Wait 원인 이름이다(영어 — 로그).
@@ -81,6 +84,7 @@ enum class SectionMaterialChoice : uint8 {
 struct RenderMaterial;
 
 // section 머티리얼(own — 없거나 표에 없으면 nullptr)과 엔진 기본 머티리얼(없으면 nullptr)로 고른다.
+// own이 Surface 영역이 아니면 Skip처럼 본다(메시는 표면 머티리얼만 그린다 — 30.5절 개정 133).
 // own이 Draw면 Own, Wait면 Wait다. own이 없거나 Skip이면 기본 머티리얼이 Draw일 때 EngineDefault,
 // Wait일 때 Wait, 없거나 Skip이면 판정 문맥이 없을 때(hasContext 거짓 — 장치를 열기 전) Wait, 있을
 // 때 MissingDefault다.

@@ -10,8 +10,10 @@
 #include <AssetTestFixtures/EditableAssets.h>
 #include <Core/Text/NameComponent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <LevelAssets/LevelAssetsModule.h>
 #include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
+#include <World/World.h>
 
 #include <initializer_list>
 
@@ -359,6 +361,42 @@ TEST(AssetBrowserActions_Duplicate) {
     REQUIRE(fixture.actions.Redo(fixture.done.Callback()));
     CHECK(fixture.done.Selected(0, "/Game/Derived1") &&
           fixture.scene.Entry("/Game/Derived1") != nullptr);
+}
+
+// "New Level"(24장 STD68): <폴더>/NewLevel을 만들고 고른 뒤 이름 편집(renameFirst)이다. 차 있으면
+// NewLevel1이고, 되돌리기는 Create 단계 하나(undo는 만든 레벨을 지운다)다. `/Engine` 폴더는 세션이
+// 거부해 실패 알림(General)이고 아무것도 바뀌지 않는다.
+TEST(AssetBrowserActions_CreateLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    ActionsScene fixture(env, "actions-create-level", "actions-create-level-engine");
+    REQUIRE(fixture.ready);
+    const editor::AssetOperationHistory& history = fixture.scene.session.History();
+
+    REQUIRE(fixture.actions.CreateLevel("/Game", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 1 && fixture.done.changed && fixture.done.renameFirst &&
+          fixture.done.select.Size() == 1 && fixture.done.Selected(0, "/Game/NewLevel"));
+    CHECK(fixture.scene.Entry("/Game/NewLevel") != nullptr);
+    CHECK(history.UndoCount() == 1);
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
+                  "Undo Create 'NewLevel'"));
+
+    REQUIRE(fixture.actions.CreateLevel("/Game", fixture.done.Callback()));
+    CHECK(fixture.done.renameFirst && fixture.done.Selected(0, "/Game/NewLevel1"));
+    CHECK(fixture.scene.Entry("/Game/NewLevel1") != nullptr);
+
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    CHECK(fixture.done.changed && fixture.scene.Entry("/Game/NewLevel1") == nullptr &&
+          fixture.scene.Entry("/Game/NewLevel") != nullptr);
+
+    REQUIRE(fixture.actions.CreateLevel("/Engine", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 4 && !fixture.done.changed && fixture.done.select.IsEmpty());
+    REQUIRE(fixture.prompter.failures.Size() == 1);
+    CHECK(fixture.prompter.failures[0] == AssetBrowserFailureKind::General);
+    CHECK(fixture.scene.Entry("/Engine/NewLevel") == nullptr);
+    CHECK(!fixture.actions.IsBusy());
 }
 
 TEST(AssetBrowserActions_DeleteFlow) {

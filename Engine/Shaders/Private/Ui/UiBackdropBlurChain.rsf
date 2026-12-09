@@ -1,0 +1,50 @@
+// UI 배경 흐림 Dual Kawase 사슬 셰이더다(Docs/Design/UiToolkit 18.9절 BQ1 — UE
+// SlatePostProcessPixelShader.usf Resample2x2Main·OptimizedKawaseUpsampleMain). RenderBase
+// FullscreenTriangleVertex와 짝이고 PS는 SV_Position만 받는다. 입력은 UiBlurSource(lane 배경
+// 텍스처의 흐림 영역 또는 앞 pass의 그래프 텍스처)다.
+//
+// 그리기 상수:
+//   map: 출력 픽셀 위치 → 입력 UV 사상(uv = SV_Position.xy × map.xy + map.zw).
+//   params: Resample은 xy = 표본 간격(UV), Upsample은 (1 / 입력 크기, 가까운 가중치, 먼 가중치).
+//   params2: Upsample 표본 간격(옆 x·y, 가까운, 먼 — 입력 texel).
+//   uvBounds: 입력 UV의 bilinear 경계(xy 최소, zw 최대 — UE UVBounds).
+
+struct UiBlurPassConstants {
+    float4 map;
+    float4 params;
+    float4 params2;
+    float4 uvBounds;
+};
+
+ROCKS_ROOT_CONSTANTS(UiBlurPassConstants, Draw);
+
+Texture2D UiBlurSource;
+SamplerState UiBlurSourceSampler;
+
+float4 SampleSource(float2 uv) {
+    return UiBlurSource.SampleLevel(UiBlurSourceSampler, clamp(uv, Draw.uvBounds.xy, Draw.uvBounds.zw),
+                                    0.0);
+}
+
+// 네 표본 평균이다. 간격 0은 한 표본(UE DirectResample)과 같다.
+float4 UiBlurResamplePixel(float4 position : SV_Position) : SV_Target0 {
+    const float2 uv = position.xy * Draw.map.xy + Draw.map.zw;
+    const float2 offset = Draw.params.xy;
+    return 0.25 * (SampleSource(uv + offset * float2(-1.0, -1.0)) +
+                   SampleSource(uv + offset * float2(1.0, -1.0)) +
+                   SampleSource(uv + offset * float2(-1.0, 1.0)) +
+                   SampleSource(uv + offset * float2(1.0, 1.0)));
+}
+
+// 두 배로 키우며 흐린다. 출력 2×2 칸 안 위치마다 표본 방향을 뒤집는다(UE와 같은 식).
+float4 UiBlurUpsamplePixel(float4 position : SV_Position) : SV_Target0 {
+    const float2 uv = position.xy * Draw.map.xy + Draw.map.zw;
+    const float2 offsetScale = 4.0 * (0.5 - frac(0.5 * position.xy)) * Draw.params.xy;
+    const float nearWeight = Draw.params.z;
+    const float farWeight = Draw.params.w;
+    return nearWeight * SampleSource(uv + Draw.params2.z * offsetScale) +
+           0.5 * (1.0 - (nearWeight + farWeight)) *
+               (SampleSource(uv + Draw.params2.xy * offsetScale) +
+                SampleSource(uv + Draw.params2.yx * offsetScale)) +
+           farWeight * SampleSource(uv + Draw.params2.w * offsetScale);
+}

@@ -46,6 +46,10 @@ struct DrawCommand {
     // 안티에일리어싱 선 명령이다(30.2절 — 선 픽셀 셰이더, 안쪽 필터 경계가 같은 선만 묶는다).
     bool line = false;
     float insideFilterU = 0.0f;
+    // 배경 흐림 명령(BlurBackdrop·BlurToBuffer)의 세기와 커널(없으면 -1)이다(Docs/Design/UiToolkit
+    // 18.9절 3). 흐림 명령은 묶이지 않아 명령당 사각형 하나다.
+    float blurStrength = 0.0f;
+    int32 blurKernel = -1;
 };
 
 // CPU 그리기 목록을 정점과 인덱스로 변환한다. Graphics 자원이나 GPU 수명은 소유하지 않는다.

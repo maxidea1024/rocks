@@ -111,7 +111,7 @@ UE와 의도적으로 다른 점(오류·정확도 정책, 요구 3절 "규약�
 
 | 헤더 | 내용 | 주요 계약 |
 |---|---|---|
-| `MathUtility.h` | `math::` 상수·각도 변환, Clamp·Lerp·Sign, 분류, 초월 함수(UE와 같은 근사 `FastAsin`·float `Atan2` 포함), 정수 변환, `UnwindRadians`·`FindDeltaAngleRadians`·`UnwindDegrees`·`FindDeltaAngleDegrees`, `SmoothStep`·`CubicInterp`·`InterpTo`·`InterpConstantTo`·`GridSnap`·`Wrap` | Clamp는 NaN을 전파하고 min>max는 Fatal. Lerp는 t=0/1에서 끝점 정확. InterpTo/ConstantTo는 UE와 달리 숨은 "충분히 가까움" 기준이 없고, 도달 조건에서는 target을 정확히 반환. 입력 NaN은 target으로 바꾸지 않고 NaN으로 전파. `GridSnap`의 0.5 경계는 grid 부호와 무관하게 +∞ 방향(UE는 음수 grid에서 반대). `Wrap`은 반열린 구간 |
+| `MathUtility.h` | `math::` 상수·각도 변환, Min·Max·Clamp·Square(정수 포함)·Abs·Sign(부호 있는 정수 포함)·Lerp, 분류, 초월 함수(UE와 같은 근사 `FastAsin`·float `Atan2` 포함), 정수 변환, `UnwindRadians`·`FindDeltaAngleRadians`·`UnwindDegrees`·`FindDeltaAngleDegrees`, `SmoothStep`·`CubicInterp`·`InterpTo`·`InterpConstantTo`·`GridSnap`·`Wrap` | Clamp는 NaN을 전파하고 min>max는 Fatal. Lerp는 t=0/1에서 끝점 정확. InterpTo/ConstantTo는 UE와 달리 숨은 "충분히 가까움" 기준이 없고, 도달 조건에서는 target을 정확히 반환. 입력 NaN은 target으로 바꾸지 않고 NaN으로 전파. `GridSnap`의 0.5 경계는 grid 부호와 무관하게 +∞ 방향(UE는 음수 grid에서 반대). `Wrap`은 반열린 구간 |
 | `Vector2/3/4.h` | `Vec2/3/4`(float), `Vec2d/3d/4d`(double) | `TryNormalize(minimumLength)`는 길이 단위(제곱 아님) 기준, 가장 큰 성분으로 먼저 나눠 overflow/subnormal 입력도 정규화. 영·비유한은 InvalidArgument. Vector2/3 같은 계약(UE는 2D/3D 정규화 실패 동작이 다름) |
 | `IntVector.h` | `IntVec2`, `IntVec3` | overflow·0 나눗셈·INT32_MIN/-1은 Fatal(UE는 정의되지 않은 동작) |
 | `Matrix4.h` | `Mat4`, `Mat4d` | UE FMatrix와 같은 행 우선 저장 `m[row*4+column]`·행 벡터 `p · M`·`A*B`는 A 먼저, 이동은 마지막 행 `m[12..14]`, 기본값 단위 행렬. float↔double 변환은 explicit 생성자(`Mat4d(Mat4)` 정확, `Mat4(Mat4d)` 원소별 최근접 반올림 — Vector·Quaternion과 같다). float 곱·변환은 `platform::simd`. `TryInverse`는 double Laplace 전개, 행렬식 0·비유한·결과가 T로 비유한이면 실패 |

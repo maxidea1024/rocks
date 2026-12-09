@@ -801,6 +801,13 @@ void LevelLoader::Fail(Request& request, ErrorCode error) noexcept {
         return;
     }
 
+    // 실패는 callback으로만 가면 원인을 찾기 어렵다(graph 로드는 로그 없이 오류만 낸다 — 예: 이름
+    // 풀 없는 World에서 Name 값을 담은 본문 Unsupported). 종료 중 실패는 알리지 않는다.
+    if (error != ErrorCode::ShuttingDown) {
+        Log::Error(LogLevelLoader, "Level {Level} could not be loaded ({Error})",
+                   request.asset.value, ErrorCodeName(error));
+    }
+
     LevelLoadCallback callback = Move(request.callback);
     callback(Result<LoadedLevel>::Failure(error));
 }

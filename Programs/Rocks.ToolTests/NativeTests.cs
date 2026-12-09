@@ -450,7 +450,8 @@ internal static class NativeTests
                 (4, "Math batch input/output ranges partially overlap"),
                 (5, "Matrix4 index out of range"),
                 (6, "Rocks invariant failed: unitAxis.IsNormalized"),
-                (7, "Rocks invariant failed: minimum <= maximum") })
+                (7, "Rocks invariant failed: minimum <= maximum"),
+                (8, "Rocks invariant failed: value != NumericLimits<T>::Min()") })
             {
                 suite.Add("Native.Fatal.math-invalid-" + operation, async () =>
                 {

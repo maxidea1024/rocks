@@ -1,6 +1,7 @@
 #include "ShellSelfTest.h"
 
 #include "ShellExit.h"
+#include "ShellLevels.h"
 #include "ShellPixelChecks.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -220,7 +221,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        const ShellContent& content, const PanelRegistry& panels,
                        ShellLayout& layout, const ShellOutputLog& outputLog, LogSystem* logs,
                        const ui::MenuBar* menu, ShellExtensions& extensions, ShellAssets& assets,
-                       bool scratchProject) noexcept {
+                       ShellLevels& levels, bool scratchProject) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -247,6 +248,12 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, outputLog, logs, expect);
     CheckAssets(content, extensions, assets, scratchProject, expect);
+    // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
+    // 물음 흐름은 ST9a5 self-test가 본다.
+    expect(!levels.Session().IsOpen(), "no level is open at start");
+    expect(!levels.CanSave() && !levels.CanUndo() && !levels.CanRedo(),
+           "the level commands are disabled without a level");
+    expect(levels.AppliedTitle() == ShellProductTitle, "the window title is the product name");
     if (!passed) {
         return ExitCode(ShellExit::SelfTestFailed);
     }
