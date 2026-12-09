@@ -56,7 +56,7 @@ public:
     //   AssetDiagnostic failure;
     //   auto saved = document.SaveLevel(levelId, lock, &failure);
     //   if (!saved) { ... failure.code ... }
-    Result<LevelSaveResult> SaveLevel(AssetId level, AssetDatabaseLock& lock,
+    Result<LevelSaveResult> SaveLevel(AssetId level, const AssetDatabaseLock& lock,
                                       AssetDiagnostic* failure = nullptr) noexcept;
 
     // 자동 저장 참여자다(19.7절 — AutosaveService::AddParticipant에 건다, RemoveParticipant 전에

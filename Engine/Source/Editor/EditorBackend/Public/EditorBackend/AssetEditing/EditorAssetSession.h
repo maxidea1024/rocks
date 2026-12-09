@@ -198,6 +198,21 @@ public:
     Result<void> FindFreePath(StringView path, Span<const StringView> reserved, String& out,
                               AssetOperationReport& report) noexcept;
 
+    // CreateLevel: path(`/Game` 아래 논리 경로)에 새 빈 레벨(LevelAsset — NewLevelAsset)을 만들어
+    // 저장하고 닫는다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD68 — Asset Browser "New
+    // Level"). path가 차 있으면 복제 이름 규칙(DuplicateNameSequence — `NewLevel`, `NewLevel1`…)의
+    // 첫 빈 경로를 쓴다(IsPathFree — 색인·별칭·집합·디스크). 성공하면 report.path·id가 만든
+    // 레벨이고 Create 단계 하나를 남긴다(되돌리기 = 휴지통 삭제, 다시 하기 = 되살리기 — 복제와
+    // 같다). 세션 types에 World·LevelAssets 타입이 등록돼 있어야 한다. 오류: 열리지 않음·대상
+    // 마운트가 `/Game`이 아님 InvalidArgument(진단 None), 경로 규칙 InvalidPath,
+    // MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite의 오류, NewLevelAsset·저장의
+    // 오류(진단은 report.diagnostic — 저장에 실패하면 만든 새 패키지를 집합에서 닫는다).
+    //
+    // 사용 예:
+    //   AssetOperationReport report(allocator);
+    //   if (session.CreateLevel("/Game/Maps/NewLevel", report)) { open(report.id); }
+    Result<void> CreateLevel(StringView path, AssetOperationReport& report) noexcept;
+
     // 임포트를 할 수 있는지다(열렸고, `/Game`이 있고(엔진 전용 아님), 임포터 표가 있다 — 23장
     // STD51·STD52).
     bool CanImport() const noexcept {
@@ -394,6 +409,8 @@ private:
     PackageReadOptions read_;
     AssetDatabaseLock lock_;
     AssetPackageCloser* closer_ = nullptr;
+    // 설정의 타입 Registry다(새 레벨 본문 인코딩 — CreateLevel).
+    TypeRegistry* types_ = nullptr;
     AssetImporterTable* importers_ = nullptr;
     AssetImportTranslator translator_{};
     AssetOperationHistory history_;
