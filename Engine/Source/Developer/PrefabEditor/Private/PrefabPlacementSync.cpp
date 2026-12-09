@@ -186,4 +186,39 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level,
     return Result<void>::Success();
 }
 
+Result<PrefabInstanceId> DuplicatePrefabPlacement(PrefabPlacementSync& sync,
+                                                  PrefabInstanceId source, Guid instanceGuid,
+                                                  const Transform& transform,
+                                                  Array<PrefabOverrideIssue>* issues,
+                                                  AssetDiagnostic* failure) noexcept {
+    if (instanceGuid == Guid{}) {
+        Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
+                   "Prefab instance copy needs a non-empty instance guid; an empty guid cannot key "
+                   "a tracked instance");
+        return Result<PrefabInstanceId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    PrefabLevelPlacements& placements = sync.Placements();
+    PrefabWorld& prefabs = placements.Prefabs();
+    PrefabPlacement captured(placements.GetAllocator());
+    PrefabPlacementCaptureInput input;
+    input.guids = sync.Guids();
+    if (auto made = CapturePrefabPlacement(prefabs, source, input, captured, issues, failure);
+        !made) {
+        return Result<PrefabInstanceId>::Failure(made.Error());
+    }
+
+    // Capture가 성공했으면 source는 살아 있는 추적 인스턴스다(Level은 spawn 전에 읽어 둔다 —
+    // spawn이 인스턴스 표를 키우면 record 포인터가 낡는다).
+    const PrefabInstanceRecord* record = prefabs.FindInstance(source);
+    if (record == nullptr) {
+        return Result<PrefabInstanceId>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const ObjectHandle level = record->level;
+    captured.instanceGuid = instanceGuid;
+    captured.transform = transform;
+    return SpawnPrefabPlacement(placements, level, captured, issues, failure);
+}
+
 } // namespace rocks

@@ -796,6 +796,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::PrefabLifecycleComponent",
+      "id": "a4b1be30ff2345828e70ed89517327c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::PrefabOverrideActor",
       "id": "ba0ec59caf0843da9bb35f8835dd993c",
       "aliases": [],
