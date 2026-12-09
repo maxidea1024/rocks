@@ -2,20 +2,25 @@
 // asset 사본으로 body·constraint를 만드는 규칙(루트 body·운동 종류·시뮬레이션 표지·무게·뼈 없는
 // body· 응답 Disabled), Static 컴포넌트, 충돌 끔·follower면 상태 없음, override 우선순위,
 // 찾기·Below 규칙, 생성·파괴 통지.
-#include "SkinnedMeshTestSupport.h"
+#include "RagdollTestSupport.h"
 
-#include <Physics/PhysicsWorldSubsystem.h>
-#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
-#include <World/Physics/BodyKinematics.h>
 #include <World/Physics/HitResult.h>
-#include <World/Physics/PhysicsScene.h>
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/WorldCollision.h>
-#include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 namespace rocks::test::skeletal_mesh_physics_tests_file {
 
+using ragdoll_test_support::ArmBody;
+using ragdoll_test_support::BodyRadius;
+using ragdoll_test_support::BoneSpacing;
+using ragdoll_test_support::HandBody;
+using ragdoll_test_support::MissingBody;
+using ragdoll_test_support::Near;
+using ragdoll_test_support::Ragdoll;
+using ragdoll_test_support::Received;
+using ragdoll_test_support::RootBody;
+using ragdoll_test_support::TestBodies;
 using skinned_mesh_component_tests_file::EmptyActor;
 using skinned_mesh_component_tests_file::Fixture;
 using skinned_mesh_component_tests_file::HeroAsset;
@@ -23,220 +28,10 @@ using skinned_mesh_component_tests_file::SkinnedAssets;
 
 namespace {
 
-constexpr double FrameSeconds = 1.0 / 60.0;
 constexpr int FallFrames = 30;
-constexpr double BodyRadius = 2.0;   // cm(뼈 사이 10 cm보다 작아 서로 닿지 않는다)
-constexpr double BoneSpacing = 10.0; // cm(시험 메시 뼈 간격)
-constexpr double PositionTolerance = 0.01;
 constexpr double TraceReach = 50.0;
 constexpr AssetId OverrideAsset{Guid{0x5048594100000000ull, 1}};
 constexpr AssetId OtherOverrideAsset{Guid{0x5048594100000000ull, 2}};
-// 시험 physics asset의 body 순서다: 뼈 순서와 다르게 둬 루트 body가 body 번호 1임을 본다.
-constexpr int32 ArmBody = 0;
-constexpr int32 RootBody = 1;
-constexpr int32 HandBody = 2;
-constexpr int32 MissingBody = 3;
-constexpr usize TestBodies = 4;
-
-bool Near(double value, double expected) noexcept {
-    return math::Abs(value - expected) <= PositionTolerance;
-}
-
-struct Received {
-    static inline int created = 0;
-    static inline int destroyed = 0;
-};
-
-// fixture의 World를 물리 장면이 있는 Game World로 바꾼다(SkinnedAssets는 fixture 형식을 그대로
-// 쓴다).
-bool UsePhysicsWorld(Fixture& fixture, WorldSubsystemType (&subsystems)[1]) noexcept {
-    fixture.world.Reset();
-    subsystems[0] = PhysicsWorldSubsystem::Type();
-    WorldDesc desc;
-    desc.name = "SkeletalPhysics";
-    desc.context = {0x534b4c5048ull, 1};
-    desc.timeStep = {FrameSeconds, 0.25, 8};
-    desc.kind = WorldKind::Game;
-    desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
-    auto created =
-        UniquePtr<World>::TryMake(fixture.allocator, fixture.allocator, fixture.types, desc);
-    if (!created) {
-        return false;
-    }
-
-    fixture.world = Move(created.Value());
-    Received::created = 0;
-    Received::destroyed = 0;
-    return fixture.registered && fixture.world->Initialize().IsOk() &&
-           fixture.world->BeginPlay().IsOk() && fixture.world->GetPhysicsScene() != nullptr;
-}
-
-// 시험 장면이다. 메시 뼈는 root(0) → arm(1, x 10) → hand(2, x 20)이다. physics asset body는
-// arm(Simulated)·root(Default)·hand(Kinematic)·missing(메시에 없는 뼈) 순이고, constraint 하나(arm
-// → root)와 충돌 끔 쌍 (arm, hand)를 둔다.
-struct Ragdoll {
-    Ragdoll() noexcept : assets(fixture), hero(fixture.allocator), none(fixture.allocator) {
-        auto borrowed = assets.Write();
-        SkeletalMesh* mesh =
-            borrowed ? skinned_mesh_component_tests_file::Get(borrowed.Value()) : nullptr;
-        ready = assets.ready && mesh != nullptr &&
-                assets.AddBone(*mesh, "hand", 1, Vec3d(BoneSpacing, 0.0, 0.0)) &&
-                UsePhysicsWorld(fixture, subsystems) && hero.TryAssign(HeroAsset, {}).IsOk();
-    }
-
-    // physics asset 사본을 만든다. handResponse는 hand body 응답, withConstraint면 constraint를
-    // 둔다.
-    SharedPtr<const PhysicsAssetShared>
-    MakePhysics(BodyCollisionResponse handResponse = BodyCollisionResponse::Enabled,
-                bool withConstraint = true) noexcept {
-        Allocator& allocator = fixture.allocator;
-        auto made = SharedPtr<PhysicsAssetShared>::TryMake(allocator, allocator);
-        if (!made) {
-            return {};
-        }
-
-        PhysicsAssetShared& physics = *made.Value();
-        const char* const bones[] = {"arm", "root", "hand", "missing"};
-        const BodyPhysicsType types[] = {BodyPhysicsType::Simulated, BodyPhysicsType::Default,
-                                         BodyPhysicsType::Kinematic, BodyPhysicsType::Default};
-        for (usize index = 0; index < TestBodies; ++index) {
-            auto added = physics.bodies.TryEmplaceBack(allocator);
-            if (!added) {
-                return {};
-            }
-
-            PhysicsAssetBodyShared& body = *added.Value();
-            body.boneName = assets.Intern(bones[index]);
-            body.physicsType = types[index];
-            body.collisionResponse = static_cast<int32>(index) == HandBody
-                                         ? handResponse
-                                         : BodyCollisionResponse::Enabled;
-            if (!body.elements.TryPushBack(BodyShapeElement::Sphere(BodyRadius)) ||
-                !physics.bodyIndices.Insert(body.boneName, static_cast<int32>(index))) {
-                return {};
-            }
-        }
-
-        if (withConstraint) {
-            auto added = physics.constraints.TryEmplaceBack(allocator);
-            if (!added) {
-                return {};
-            }
-
-            PhysicsAssetConstraint& constraint = *added.Value();
-            constraint.jointName = assets.Intern("arm");
-            constraint.childBone = assets.Intern("arm");
-            constraint.parentBone = assets.Intern("root");
-            constraint.parentFrame.translation = Vec3d(BoneSpacing, 0.0, 0.0);
-            if (!physics.constraintIndices.Insert(constraint.jointName, 0)) {
-                return {};
-            }
-        }
-
-        PhysicsAssetBodyPair pair;
-        pair.first = ArmBody;
-        pair.second = HandBody;
-        if (!physics.collisionDisabledPairs.TryPushBack(pair)) {
-            return {};
-        }
-
-        return SharedPtr<const PhysicsAssetShared>(Move(made.Value()));
-    }
-
-    // 메시 사본(physics를 붙인)을 component에 넣는다.
-    bool ApplyMesh(ObjectHandle mesh, SharedPtr<const PhysicsAssetShared> physics) noexcept {
-        auto made = SharedPtr<SkinnedMeshShared>::TryMake(fixture.allocator, fixture.allocator);
-        auto borrowed = assets.Write();
-        SkeletalMesh* skeletal =
-            borrowed ? skinned_mesh_component_tests_file::Get(borrowed.Value()) : nullptr;
-        if (!made || skeletal == nullptr ||
-            !ReadSkinnedMeshShared(*skeletal, assets.skeleton, nullptr, &assets.registry,
-                                   *made.Value())) {
-            return false;
-        }
-
-        made.Value()->physicsAsset = Move(physics);
-        SharedPtr<const SkinnedMeshShared> shared(Move(made.Value()));
-        return With(mesh, [&](SkeletalMeshComponent& component) noexcept {
-            return component.SetSkinnedAsset(hero).IsOk() &&
-                   component.ApplyLoadedSkinnedMesh(HeroAsset, shared).IsOk();
-        });
-    }
-
-    // 새 Actor에 SkeletalMeshComponent를 더하고 생성·파괴 통지를 센다. setup은 메시를 넣기 전에
-    // 부른다.
-    template <class Setup>
-    ObjectHandle Spawn(Setup&& setup, SharedPtr<const PhysicsAssetShared> physics = {}) noexcept {
-        auto spawned = fixture.world->SpawnActor<EmptyActor>(SpawnParams{});
-        if (!spawned) {
-            return {};
-        }
-
-        auto added = fixture.world->AddComponent<SkeletalMeshComponent>(spawned.Value());
-        if (!added) {
-            return {};
-        }
-
-        const ObjectHandle mesh = added.Value();
-        const bool configured = With(mesh, [&](SkeletalMeshComponent& component) noexcept {
-            (void)component.componentPhysicsStateChanged.TryAddLambda(
-                [](WeakObjectRef<PrimitiveComponent>, ComponentPhysicsStateChange change) noexcept {
-                    if (change == ComponentPhysicsStateChange::Created) {
-                        ++Received::created;
-                    } else {
-                        ++Received::destroyed;
-                    }
-                });
-            setup(component);
-            return true;
-        });
-        return configured && ApplyMesh(mesh, physics ? Move(physics) : MakePhysics())
-                   ? mesh
-                   : ObjectHandle{};
-    }
-
-    ObjectHandle Spawn() noexcept {
-        return Spawn([](SkeletalMeshComponent&) noexcept {});
-    }
-
-    template <class Fn>
-    bool With(ObjectHandle mesh, Fn&& fn) noexcept {
-        auto called = fixture.world->With<SkeletalMeshComponent>(mesh, fn);
-        return called && called.Value();
-    }
-
-    // component 값을 읽는다(빌리는 동안만).
-    template <class Fn>
-    void Inspect(ObjectHandle mesh, Fn&& fn) noexcept {
-        CHECK(With(mesh, [&](SkeletalMeshComponent& component) noexcept {
-            fn(component);
-            return true;
-        }));
-    }
-
-    PhysicsScene& Scene() noexcept {
-        return *fixture.world->GetPhysicsScene();
-    }
-
-    BodyKinematics Read(PhysicsBodyHandle body) noexcept {
-        auto read = Scene().ReadKinematics(body);
-        CHECK(read);
-        return read ? read.Value() : BodyKinematics{};
-    }
-
-    void Frames(int count) noexcept {
-        for (int frame = 0; frame < count; ++frame) {
-            CHECK(fixture.world->Tick(FrameSeconds));
-        }
-    }
-
-    Fixture fixture;
-    SkinnedAssets assets;
-    WorldSubsystemType subsystems[1];
-    SoftObjectRef<SkinnedAsset> hero;
-    SoftObjectRef<PhysicsAsset> none;
-    bool ready = false;
-};
 
 } // namespace
 
