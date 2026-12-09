@@ -47,13 +47,15 @@ ROCKS_SHADER_TYPE_NAME(AmbientOcclusionComputeType, "AmbientOcclusionCompute");
 inline constexpr char AmbientOcclusionSetupTargetName[] = "setupTarget";
 inline constexpr char AmbientOcclusionTargetName[] = "aoTarget";
 inline constexpr uint32 AmbientOcclusionGroupSide = 8;
-// Deferred GTAO CS 셋이다(30.4절 RS7c3, 원문
-// /Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf — 엔진 타입, 렌더 경로 Deferred일 때만,
-// 퍼뮤테이션 없음). Combined·공간 필터·upsample 모두 GroundTruthOcclusionConstants와
-// AmbientOcclusionParameters(쓰기 slot 0 aoTarget RGBA8Unorm)를 쓴다. group은 Combined·upsample
-// 8×8, 공간 필터 16×8이다.
+// Deferred GTAO CS 넷이다(30.4절 RS7c3, 원문
+// /Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf, 시간 필터는
+// GroundTruthOcclusionTemporal.rsf — 엔진 타입, 렌더 경로 Deferred일 때만, 퍼뮤테이션 없음).
+// Combined·공간 필터·upsample은 GroundTruthOcclusionConstants, 시간 필터(RS7c3b)는
+// GtaoTemporalConstants와 AmbientOcclusionParameters(쓰기 slot 0 aoTarget RGBA8Unorm)를 쓴다.
+// group은 Combined·시간 필터·upsample 8×8, 공간 필터 16×8이다.
 ROCKS_SHADER_TYPE_NAME(GtaoCombinedComputeType, "GtaoCombinedCompute");
 ROCKS_SHADER_TYPE_NAME(GtaoSpatialFilterComputeType, "GtaoSpatialFilterCompute");
+ROCKS_SHADER_TYPE_NAME(GtaoTemporalFilterComputeType, "GtaoTemporalFilterCompute");
 ROCKS_SHADER_TYPE_NAME(GtaoUpsampleComputeType, "GtaoUpsampleCompute");
 inline constexpr uint32 GtaoGroupSide = 8;
 inline constexpr uint32 GtaoFilterGroupWidth = 16;
