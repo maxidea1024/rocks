@@ -21,11 +21,11 @@ namespace rocks {
 SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
     : SkinnedMeshComponent(allocator), clipEvent(allocator), animationToPlay_(allocator),
       currentClip_(allocator), clipBinding_(allocator), clipBindingReport_(allocator),
-      clipLocal_(allocator), clipBlendFrom_(allocator), clipRequired_(allocator),
-      clipExcludedBones_(allocator), clipEventHits_(allocator), clipEventQueue_(allocator),
-      clipEventTracker_(allocator), clipEventDispatch_(allocator), clipEventEndDispatch_(allocator),
-      clipAllBones_(allocator), clipCurveValues_(allocator), clipCurves_(allocator),
-      morphOverrideNames_(allocator), morphOverrideValues_(allocator) {
+      clipLocal_(allocator), clipBlendFrom_(allocator), clipBlendBinding_(allocator),
+      clipRequired_(allocator), clipExcludedBones_(allocator), clipEventHits_(allocator),
+      clipEventQueue_(allocator), clipEventTracker_(allocator), clipEventDispatch_(allocator),
+      clipEventEndDispatch_(allocator), clipAllBones_(allocator), clipCurveValues_(allocator),
+      clipCurves_(allocator), morphOverrideNames_(allocator), morphOverrideValues_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
 }

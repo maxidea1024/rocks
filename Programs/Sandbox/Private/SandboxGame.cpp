@@ -461,6 +461,9 @@ Result<void> SpawnMesh(World& world, AssetId mesh, const Transform& at,
     return world.FinishSpawning(actor.Value());
 }
 
+constexpr float AtriumFillLux = 2.0f;
+constexpr float AtriumKeyCandelas = 62.0f;
+
 class SandboxPreviewActor final : public Actor {
     ROCKS_NATIVE_TYPE(SandboxPreviewActor, Actor, 0x6a963710d18e4ca3ull, 0xacbee5d38b39971full)
 
@@ -479,15 +482,16 @@ public:
     }
 
     void OnTick(const TickContext& context) noexcept override {
-        constexpr double period = 30.0;
-        time_ = math::Fmod(time_ + context.deltaSeconds, period);
+        time_ = math::Fmod(time_ + context.deltaSeconds, AtriumPreviewSeconds);
         if (!fill_.IsNull()) {
             // 카메라가 캐릭터를 돌아볼 때 보조광을 올리고 출발 구도로 갈 때 낮춘다.
             const double emphasis =
-                math::SmoothStep(5.0, 10.0, time_) - math::SmoothStep(20.5, 27.0, time_);
+                math::SmoothStep(4.5, 9.0, time_) - math::SmoothStep(24.5, 29.0, time_);
             (void)GetWorld().With<DirectionalLightComponent>(
                 fill_, [emphasis](DirectionalLightComponent& light) noexcept {
-                    return light.SetIntensity(5.0f + 8.0f * static_cast<float>(emphasis));
+                    constexpr float extraFillLux = 2.2f;
+                    return light.SetIntensity(AtriumFillLux +
+                                              extraFillLux * static_cast<float>(emphasis));
                 });
         }
 
@@ -496,10 +500,13 @@ public:
         }
 
         // 회랑에서 앞쪽으로 두 걸음 이동하고 잠시 멈춘 뒤 같은 자리에 돌아온다.
-        constexpr double legSeconds = 1.0;
-        constexpr double firstStep = 10.0;
-        constexpr double returnStep = 17.5;
-        constexpr double turnSeconds = 0.75;
+        constexpr double legSeconds = 1.3;
+        constexpr double firstStep = 8.1;
+        constexpr double returnStep = 24.1;
+        constexpr double turnSeconds = 1.35;
+        constexpr double stepDistance = 85.0;
+        constexpr double facingOffset = 27.0;
+        constexpr float blendSeconds = 0.4f;
         const double outward = math::Clamp((time_ - firstStep) / legSeconds, 0.0, 1.0);
         const double inward = math::Clamp((time_ - returnStep) / legSeconds, 0.0, 1.0);
         const bool walking = (outward > 0 && outward < 1) || (inward > 0 && inward < 1);
@@ -511,9 +518,10 @@ public:
                                               returnStep + legSeconds + 2 * turnSeconds, time_);
         Transform pose = at_;
         pose.translation.x -=
-            (math::SmoothStep(0.0, 1.0, outward) - math::SmoothStep(0.0, 1.0, inward)) * 100.0;
+            (math::SmoothStep(0.0, 1.0, outward) - math::SmoothStep(0.0, 1.0, inward)) *
+            stepDistance;
         pose.rotation =
-            Rotator<double>(0.0, 27.0 * align + 180.0 * turnaround, 0.0).ToQuaternion() *
+            Rotator<double>(0.0, facingOffset * align + 180.0 * turnaround, 0.0).ToQuaternion() *
             at_.rotation;
 
         (void)GetWorld().With<SkeletalMeshComponent>(
@@ -522,7 +530,8 @@ public:
                     SystemAllocator allocator;
                     SoftObjectRef<AnimationAsset> clip(allocator);
                     clip.asset = walking ? walk_ : idle_;
-                    if (auto started = component.PlayAnimation(clip, !walking, 0.28f); !started) {
+                    if (auto started = component.PlayAnimation(clip, !walking, blendSeconds);
+                        !started) {
                         return started;
                     }
 
@@ -570,7 +579,7 @@ Result<ObjectHandle> SpawnPreviewFill(World& world) noexcept {
                 return atmosphere;
             }
 
-            return light.SetIntensity(5.0f);
+            return light.SetIntensity(AtriumFillLux);
         });
     if (!configured) {
         (void)world.DestroyActor(actor.Value());
@@ -608,6 +617,7 @@ Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId
                 return set;
             }
 
+            component.SetCastShadow(true);
             component.SetAnimationMode(AnimationMode::AnimationSingleNode);
             component.SetInitialLooping(true);
             component.SetInitialPlaying(true);
@@ -642,6 +652,66 @@ Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId
         motion.Value(), [&](SandboxPreviewActor& preview) noexcept {
             preview.Configure(root.Value(), clip, walk, fill, at);
         });
+}
+
+// 회랑의 시험용 점·스폿 광원 대신 캐릭터 발밑을 지나가는 그림자 방향을 잡는다.
+Result<void> SpawnAtriumKey(World& world, const Vec3d& focus) noexcept {
+    Transform at = Transform::Identity();
+    at.translation = focus + Vec3d(131.0, 136.0, 241.0);
+    auto actor = world.SpawnActorDeferred<SpotLight>(SpawnParams::At(at));
+    if (!actor) {
+        return Result<void>::Failure(actor.Error());
+    }
+
+    auto root = world.With<SpotLight>(
+        actor.Value(), [](SpotLight& light) noexcept { return light.LightComponentHandle(); });
+    if (!root) {
+        (void)world.DestroyActor(actor.Value());
+        return Result<void>::Failure(root.Error());
+    }
+
+    auto configured = world.With<SpotLightComponent>(
+        root.Value(), [](SpotLightComponent& light) noexcept -> Result<void> {
+            constexpr float radius = 465.0f;
+            constexpr float innerCone = 28.0f;
+            constexpr float outerCone = 43.0f;
+            light.SetMobility(ComponentMobility::Movable);
+            if (auto aimed =
+                    light.SetRelativeRotation(Rotator<double>(-44.0, -142.0, 0.0).ToQuaternion());
+                !aimed) {
+                return aimed;
+            }
+
+            if (auto unit = light.SetIntensityUnits(LightUnits::Candelas); !unit) {
+                return unit;
+            }
+
+            if (auto limited = light.SetAttenuationRadius(radius); !limited) {
+                return limited;
+            }
+
+            if (auto feathered = light.SetOuterConeAngle(outerCone); !feathered) {
+                return feathered;
+            }
+
+            if (auto core = light.SetInnerConeAngle(innerCone); !core) {
+                return core;
+            }
+
+            // 캐릭터와 바닥 사이의 짧은 거리에서도 그림자가 떨어져 보이지 않게 한다.
+            constexpr float shadowBias = 0.12f;
+            if (auto bias = light.SetShadowBias(shadowBias); !bias) {
+                return bias;
+            }
+
+            return light.SetIntensity(AtriumKeyCandelas);
+        });
+    if (!configured) {
+        (void)world.DestroyActor(actor.Value());
+        return configured;
+    }
+
+    return world.FinishSpawning(actor.Value());
 }
 
 // 광원 액터 하나를 둔다(Renderer 24.3절 RS1b — 광원 컴포넌트의 Render 상태가 장면에 넣는다).
@@ -776,6 +846,10 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
                                                     Rotator<double>(0.0, 25.0, 0.0));
         !spawned) {
         return spawned;
+    }
+
+    if (!game.previewScene.IsNull() && !game.previewAnimation.IsNull()) {
+        return SpawnAtriumKey(world, game.previewPlacement.translation);
     }
 
     if (auto spawned = SpawnLight<PointLight>(world, Vec3d(300.0, -150.0, 80.0), Rotator<double>());

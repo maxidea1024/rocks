@@ -340,7 +340,8 @@ public:
 
     // 지금 클립을 바꾸고 멈춘다(위치 0·rate 1·loop 거짓 — UE SetAnimationAsset(asset, false) 뒤
     // SetPlaying(false)). 저장 필드 animationToPlay는 바꾸지 않는다. 오류: 잘못된 soft 참조, 할당
-    // 실패(지금 클립 그대로).
+    // 실패(지금 클립 그대로). blendSeconds가 양수이면 새 클립이 준비된 뒤 두 클립의 포즈를
+    // 블렌딩한다. 블렌딩 도중 다시 바꾸면 마지막 출력 포즈에서 이어간다.
     Result<void> SetAnimation(const SoftObjectRef<AnimationAsset>& clip,
                               float blendSeconds = 0.0f) noexcept;
 
@@ -442,6 +443,7 @@ private:
                              const AnimationClipShared& clip) noexcept;
     // 지금 시간의 pose(binding 없으면 참조 pose)와 커브를 평가한다.
     void EvaluateSingleNodePose() noexcept;
+    void ClearClipBlend() noexcept;
     // 예측 LOD의 필요 본을 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
@@ -541,6 +543,11 @@ private:
     ROCKS_NATIVE() Array<Transform3f> clipLocal_;
     // 로드와 전환 동안 유지할 직전 local pose다.
     ROCKS_NATIVE() Array<Transform3f> clipBlendFrom_;
+    ROCKS_NATIVE() SharedPtr<const AnimationClipShared> clipBlendSource_;
+    ROCKS_NATIVE() ClipBinding clipBlendBinding_;
+    ROCKS_NATIVE() float clipBlendTime_ = 0.0f;
+    ROCKS_NATIVE() float clipBlendRate_ = 0.0f;
+    ROCKS_NATIVE() bool clipBlendLooping_ = false;
     ROCKS_NATIVE() float clipBlendDuration_ = 0.0f;
     ROCKS_NATIVE() float clipBlendElapsed_ = 0.0f;
     ROCKS_NATIVE() RequiredBones clipRequired_;

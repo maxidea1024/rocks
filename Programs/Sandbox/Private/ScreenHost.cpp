@@ -1,6 +1,7 @@
 #include "ScreenHost.h"
 
 #include "MemoryPlatformTexture.h"
+#include "SandboxGame.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
@@ -177,47 +178,48 @@ Mat4 ToFloat(const Mat4d& matrix) noexcept {
     return out;
 }
 
-// 회랑을 따라 전진한 뒤 캐릭터 주위를 돌아 출발점으로 이어진다. 값은 캐릭터 발밑 기준 cm다.
-// 이웃 점의 접선을 공유해 루프를 포함한 각 구간을 연속적으로 잇는다.
+// 회랑의 아치를 훑고 캐릭터 정면으로 내려온 뒤 한 바퀴 돌아 출발 구도로 이어진다.
 void ApplyAtriumCamera(double seconds, const Vec3d& focus, CameraView& camera) noexcept {
     struct Key {
         Vec3d eye;
         Vec3d target;
+        double fieldOfView;
     };
 
+    // 위치는 캐릭터의 시작점 기준 cm다. 렌즈 값은 수평 화각이다.
     constexpr Key path[] = {
-        {{-285, 35, 167}, {450, 60, 225}}, {{-120, 43, 179}, {560, 70, 264}},
-        {{145, 55, 200}, {530, 62, 263}},  {{320, 50, 182}, {510, 40, 176}},
-        {{240, 30, 156}, {0, 0, 104}},     {{151, 125, 160}, {-56, 0, 105}},
-        {{-60, 133, 150}, {-100, 0, 100}}, {{-264, 60, 157}, {-100, 0, 103}},
-        {{-231, -62, 163}, {-75, 0, 102}}, {{36, -105, 171}, {-40, 0, 107}},
-        {{209, -50, 175}, {0, 0, 110}},    {{236, 62, 177}, {0, 0, 112}},
-        {{66, 128, 190}, {15, 0, 132}},    {{-119, 95, 183}, {335, 54, 207}},
-        {{-272, 54, 170}, {450, 62, 224}},
+        {{-440, -42, 233}, {165, 0, 190}, 78}, {{-394, -35, 230}, {155, 0, 200}, 80},
+        {{-320, -19, 197}, {60, 0, 157}, 77},  {{-255, 6, 150}, {-18, 0, 104}, 71},
+        {{-268, 50, 130}, {-40, 0, 86}, 74},   {{-295, 58, 135}, {-78, 0, 87}, 76},
+        {{-220, 82, 142}, {-85, 0, 98}, 80},   {{-76, 125, 147}, {-86, 0, 116}, 87},
+        {{80, 110, 151}, {-80, 0, 97}, 80},    {{140, 60, 163}, {-80, 0, 88}, 74},
+        {{105, -44, 166}, {-80, 0, 92}, 77},   {{-38, -116, 150}, {-78, 0, 111}, 86},
+        {{-211, -113, 140}, {-39, 0, 92}, 77}, {{-334, -77, 162}, {10, 0, 103}, 69},
+        {{-413, -52, 204}, {86, 0, 156}, 74},
     };
-    constexpr double keySeconds = 2.0;
     constexpr usize count = sizeof(path) / sizeof(path[0]);
+    constexpr double keySeconds = AtriumPreviewSeconds / static_cast<double>(count);
     const double cursor = math::Fmod(seconds / keySeconds, static_cast<double>(count));
     const usize index = static_cast<usize>(cursor);
     const double t = cursor - static_cast<double>(index);
-    const double tt = t * t;
-    const double ttt = tt * t;
 
-    auto sample = [&](Vec3d Key::* member) {
-        const Vec3d& a = path[(index + count - 1) % count].*member;
-        const Vec3d& b = path[index].*member;
-        const Vec3d& c = path[(index + 1) % count].*member;
-        const Vec3d& d = path[(index + 2) % count].*member;
-        return (b * 2.0 + (c - a) * t + (a * 2.0 - b * 5.0 + c * 4.0 - d) * tt +
-                (d - a + (b - c) * 3.0) * ttt) *
+    // 순환 Catmull-Rom 보간으로 시작과 끝에서도 속도와 시선 변화가 이어진다.
+    auto sample = [&](auto member) {
+        const auto& a = path[(index + count - 1) % count].*member;
+        const auto& b = path[index].*member;
+        const auto& c = path[(index + 1) % count].*member;
+        const auto& d = path[(index + 2) % count].*member;
+        return (b * 2.0 + (c - a) * t + (a * 2.0 - b * 5.0 + c * 4.0 - d) * (t * t) +
+                (d - a + (b - c) * 3.0) * (t * t * t)) *
                0.5;
     };
 
     camera.location = focus + sample(&Key::eye);
+    camera.fov = sample(&Key::fieldOfView);
     const Vec3d look = focus + sample(&Key::target) - camera.location;
     camera.rotation = Rotator<double>(
         math::RadiansToDegrees(math::Atan2(look.z, math::Sqrt(look.x * look.x + look.y * look.y))),
-        math::RadiansToDegrees(math::Atan2(look.y, look.x)), 0);
+        math::RadiansToDegrees(math::Atan2(look.y, look.x)), 0.0);
 }
 
 // 제출 프레임 번호 frame의 경로 카메라로 camera를 바꾸고 그 프레임 view가 cut인지 돌려준다.
@@ -824,7 +826,8 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
     if (host.cameraPath_ == ScreenCameraPath::Atrium) {
-        out.post.exposureBias += 0.7f;
+        constexpr float atriumExposureBias = -0.18f;
+        out.post.exposureBias += atriumExposureBias;
     }
     return true;
 }

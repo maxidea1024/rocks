@@ -108,11 +108,22 @@ Result<void> SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAs
         }
 
         ++clipChangeSerial_;
+        const bool canAdvanceOutgoing =
+            !previous.IsEmpty() && clipBlendFrom_.IsEmpty() && hasClipBinding_ && loadedClip_;
+        ClearClipBlend();
+        if (canAdvanceOutgoing) {
+            clipBlendSource_ = loadedClip_;
+            clipBlendBinding_ = Move(clipBinding_);
+            clipBlendTime_ = clipTime_;
+            clipBlendRate_ = clipPlaying_ ? clipPlayRate_ * loadedClip_->rateScale : 0.0f;
+            clipBlendLooping_ = clipLooping_;
+        }
+
         clipBlendFrom_ = Move(previous);
         clipBlendDuration_ = blendSeconds;
         clipBlendElapsed_ = 0.0f;
 
-        // 옛 요청·사본·binding을 놓고 새 클립을 요청한다(로드 전 pose는 참조 pose).
+        // 새 클립을 로드하는 동안 마지막 표시 포즈를 유지한다.
         ReleaseClipLoad();
         loadedClip_.Reset();
         hasClipBinding_ = false;
@@ -267,6 +278,10 @@ void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
         move = AdvanceClip(delta);
         if (hasClipBinding_ && !clipBlendFrom_.IsEmpty()) {
             clipBlendElapsed_ += delta;
+            if (clipBlendSource_) {
+                clipBlendTime_ = AdvanceClipTime(clipBlendLooping_, delta * clipBlendRate_,
+                                                 clipBlendTime_, clipBlendSource_->playLength);
+            }
         }
     }
 
@@ -386,11 +401,21 @@ void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
     EvaluateClipPose(mesh->bones, clipBinding_, clip.playback, clipRequired_, context,
                      clipLocal_.View(), component);
     if (clipBlendFrom_.Size() == clipLocal_.Size() && clipBlendElapsed_ < clipBlendDuration_) {
+        if (clipBlendSource_) {
+            ClipPoseContext outgoing;
+            outgoing.seconds = clipBlendTime_;
+            outgoing.interpolation = clipBlendSource_->interpolation;
+            outgoing.rootMotion = clipBlendSource_->rootMotion;
+            outgoing.extractRootMotion = true;
+            EvaluateClipPose(mesh->bones, clipBlendBinding_, clipBlendSource_->playback,
+                             clipRequired_, outgoing, clipBlendFrom_.View(), component);
+        }
+
         const float alpha = math::SmoothStep(0.0f, clipBlendDuration_, clipBlendElapsed_);
         BlendTwoPoses(clipLocal_.View(), clipBlendFrom_.View(), alpha, clipRequired_.Evaluate(),
                       clipLocal_.View());
     } else {
-        clipBlendFrom_.Clear();
+        ClearClipBlend();
     }
 
     FillComponentSpace(mesh->bones, clipLocal_.View(), clipRequired_.Component(), component);
@@ -417,6 +442,14 @@ void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
             clipCurves_.Clear();
             return;
         }
+    }
+}
+
+void SkeletalMeshComponent::ClearClipBlend() noexcept {
+    clipBlendFrom_.Clear();
+    if (clipBlendSource_) {
+        clipBlendSource_.Reset();
+        clipBlendBinding_ = ClipBinding(clipLocal_.GetAllocator());
     }
 }
 

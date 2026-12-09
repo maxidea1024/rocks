@@ -481,9 +481,10 @@ TEST(SkeletalMesh_SingleNodePlayback) {
         CHECK(Near(armX(component), 28.0));
         REQUIRE(component.ApplyLoadedClip(OtherClipAsset, clip));
     }));
+    // 0.1초 뒤에는 이전 클립도 3배속으로 진행한 x = 37을 새 포즈 x = 13과 섞는다.
     REQUIRE(tick(0.1));
     CHECK(with(
-        [&](SkeletalMeshComponent& component) noexcept { CHECK(Near(armX(component), 20.5)); }));
+        [&](SkeletalMeshComponent& component) noexcept { CHECK(Near(armX(component), 25.0)); }));
     REQUIRE(tick(0.1));
     CHECK(with(
         [&](SkeletalMeshComponent& component) noexcept { CHECK(Near(armX(component), 16.0)); }));
