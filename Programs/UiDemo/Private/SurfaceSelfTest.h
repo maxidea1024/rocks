@@ -29,4 +29,9 @@ int VerifyBlurQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept;
 // 111–119다.
 int VerifyGlassQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept;
 
+// 합쳐지는 유리(가까운 두 멤버 사이 틈이 이어지고, k = 0이면 이어지지 않고, 먼 멤버는 떨어지고,
+// 불투명도 0인 멤버 자리는 원본 그대로다)를 실제 장치에서 본다(Docs/Design/UiToolkit 43.7절 6).
+// 실패하면 104–109다.
+int VerifyGlassGroup(Allocator& allocator, LaneUiRenderer& renderer) noexcept;
+
 } // namespace rocks::ui

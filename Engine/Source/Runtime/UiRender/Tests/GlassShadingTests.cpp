@@ -124,8 +124,7 @@ TEST(UiRender_GlassShaderConstantsPackStyle) {
     CHECK(GlassNear(constants.light.x, 2) && GlassNear(constants.light.y, 1) &&
           GlassNear(constants.light.z, 0));
     CHECK(constants.light.w == DefaultGlassRimWidth);
-    CHECK(constants.shape.x == 0 && constants.shape.y == 0.5f);
-    CHECK(constants.cornerRadius == paint.shapes[0].cornerRadius);
+    CHECK(constants.shape == Vec4(0, 1, DefaultGlassMergeDistance, 0));
     CHECK(constants.optics == Vec4(DefaultGlassBezelWidth, DefaultGlassThickness,
                                    DefaultGlassRefractiveIndex, DefaultGlassDispersion));
     CHECK(constants.tint == DefaultGlassTint);
@@ -161,4 +160,26 @@ TEST(UiRender_GlassGroupSmoothMinMatchesHandValues) {
     CHECK(SampleGlassGroup({0, 0}, none, 0, 16).opacity == 0);
 }
 
+// 모양 상수 버퍼는 앞 shapeCount개의 사각형(최소·최대)·반경·불투명도를 싣고 나머지는 0이다. 모양
+// 수는 상한으로 자른다.
+TEST(UiRender_GlassShapeConstantsPackShapes) {
+    GlassDraw draw;
+    draw.shapeCount = 2;
+    draw.shapes[0].rect = {{1, 2}, {30, 40}};
+    draw.shapes[0].cornerRadius = {4, 5, 6, 7};
+    draw.shapes[1].rect = {{50, 2}, {90, 40}};
+    draw.shapes[1].opacity = 0.25f;
+    draw.style.mergeDistance = 24;
+    const GlassShapeConstants shapes = MakeGlassShapeConstants(draw);
+    CHECK(shapes.rects[0] == Vec4(1, 2, 30, 40) && shapes.rects[1] == Vec4(50, 2, 90, 40));
+    CHECK(shapes.radii[0] == Vec4(4, 5, 6, 7) && shapes.radii[1] == Vec4{});
+    CHECK(shapes.opacity[0] == Vec4(1, 0, 0, 0) && shapes.opacity[1] == Vec4(0.25f, 0, 0, 0));
+    CHECK(shapes.rects[2] == Vec4{} && shapes.opacity[2] == Vec4{});
+    const GlassShaderConstants constants = MakeGlassShaderConstants({}, {}, 1, draw);
+    CHECK(constants.shape == Vec4(DefaultGlassCornerSmoothing, 2, 24, 0));
+
+    draw.shapeCount = MaxGlassGroupShapes + 3;
+    CHECK(MakeGlassShaderConstants({}, {}, 1, draw).shape.y ==
+          static_cast<float>(MaxGlassGroupShapes));
+}
 } // namespace rocks::ui

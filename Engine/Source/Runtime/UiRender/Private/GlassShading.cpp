@@ -148,18 +148,31 @@ GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes, flo
 GlassShaderConstants MakeGlassShaderConstants(Vec4 screen, Vec4 resultRect, float downsample,
                                               const GlassDraw& draw) noexcept {
     const GlassStyle& style = draw.style;
-    const GlassShape& first = draw.shapes[0];
     const Vec2 light = GlassLightDirection(style.lightAngle);
     GlassShaderConstants constants;
     constants.screen = screen;
     constants.resultRect = resultRect;
     constants.light = {downsample, light.x, light.y, style.rimWidth};
-    constants.shape = {style.cornerSmoothing, first.opacity, 0.0f, 0.0f};
-    constants.cornerRadius = first.cornerRadius;
+    const uint32 count = math::Min(draw.shapeCount, MaxGlassGroupShapes);
+    constants.shape = {style.cornerSmoothing, static_cast<float>(count), style.mergeDistance, 0.0f};
     constants.optics = {style.bezelWidth, style.thickness, style.refractiveIndex, style.dispersion};
     constants.tint = style.tint;
     constants.color = {style.saturation, style.brightness, style.rimIntensity,
                        style.rimBackIntensity};
+    return constants;
+}
+
+GlassShapeConstants MakeGlassShapeConstants(const GlassDraw& draw) noexcept {
+    GlassShapeConstants constants;
+    const uint32 count = math::Min(draw.shapeCount, MaxGlassGroupShapes);
+    for (uint32 i = 0; i < count; ++i) {
+        const GlassShape& shape = draw.shapes[i];
+        constants.rects[i] = {shape.rect.min.x, shape.rect.min.y, shape.rect.max.x,
+                              shape.rect.max.y};
+        constants.radii[i] = shape.cornerRadius;
+        constants.opacity[i] = {shape.opacity, 0.0f, 0.0f, 0.0f};
+    }
+
     return constants;
 }
 
