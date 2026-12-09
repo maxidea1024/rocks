@@ -43,6 +43,15 @@ constexpr bool IsRendererMsaaSampleCount(uint32 samples) noexcept {
     return samples == 1 || samples == 2 || samples == 4;
 }
 
+// view 하나의 MSAA 표본 수다(31.9절 RS8b2): 머티리얼 pass를 그리는 Forward+ 주 view만 렌더러 표본
+// 수(rendererSamples — 장치 판정 뒤 1·2·4)이고, Deferred view(UE도 MSAA는 forward만)·capture face
+// view(sky·반사 — 1표본 cube)·머티리얼 pass가 없는 view(깊이만)는 1이다.
+// 예: RendererViewMsaaSampleCount(4, false, false, true) == 4, (4, true, false, true) == 1.
+constexpr uint32 RendererViewMsaaSampleCount(uint32 rendererSamples, bool deferred,
+                                             bool captureFace, bool drawsMaterials) noexcept {
+    return deferred || captureFace || !drawsMaterials ? 1u : rendererSamples;
+}
+
 // 형식 하나가 지원하는 MSAA 표본 수 집합이다(graphics::Device::GetPixelFormatSampleCounts — 비트
 // n = 2^n 표본, graphics::SampleCountBit).
 struct MsaaFormatSampleCounts {

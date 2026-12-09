@@ -21,6 +21,7 @@
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/MsaaResolve.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyLight.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -517,8 +518,21 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // MSAA resolve(31.9절 RS8b2): 요청이 2 이상이면 연다. 열리지 않으면(옛 쿠킹 — 원인은
+    // OpenMsaaResolve가 Error로 남긴다) 표본 수 판정이 1과 Warning이다.
+    MsaaResolveShaders msaaResolve;
+    bool msaaResolveOpen = false;
+    if (desc_.msaaSampleCount > 1) {
+        msaaResolveOpen = OpenMsaaResolve(shaders, msaaResolve).IsOk();
+    }
+
     shaders_ = &shaders;
     project_ = projectShaders;
+    msaaResolve_ = msaaResolve;
+    msaaResolveOpen_ = msaaResolveOpen;
+    msaaSamples_ = 1;
+    msaaDecided_ = false;
+    msaaDeferredReported_ = false;
     heightFog_ = Move(fog);
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
@@ -1372,11 +1386,54 @@ Result<ConstantBlock*> RendererGpu::SkyAtmosphereConstantBlock(SceneBuffers& sce
     return Result<ConstantBlock*>::Success(scene.skyAtmosphereConstants[index].Get());
 }
 
+void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept {
+    if (msaaDecided_) {
+        return;
+    }
+
+    msaaDecided_ = true;
+    msaaSamples_ = 1;
+    if (desc_.msaaSampleCount <= 1) {
+        return;
+    }
+
+    // 장치·형식 판정(낮추면 SelectMsaaSampleCount가 이유와 함께 Warning을 남긴다)이다.
+    const uint32 selected = SelectMsaaSampleCount(device, sceneDepthFormat_, desc_.msaaSampleCount);
+    if (selected <= 1) {
+        return;
+    }
+
+    // 그 수의 resolve·표본별 PS가 엔진 집합에 있어야 한다(조용히 다른 수로 그리지 않는다).
+    const char* missing = !msaaResolveOpen_                           ? "MSAA resolve"
+                          : heightFog_.pixel.For(selected) == nullptr ? "height fog sample rate"
+                          : skyAtmosphere_.pass.For(selected) == nullptr
+                              ? "sky atmosphere sample rate"
+                          : distortion_.pixel.For(selected) == nullptr ? "distortion sample rate"
+                                                                       : nullptr;
+    if (missing != nullptr) {
+        Log::Warning(LogRenderer,
+                     "Renderer MSAA {Samples}x falls back to 1 sample: the {Shader} shaders are "
+                     "not open (recook the engine shaders or the device lacks sample rate "
+                     "shading)",
+                     selected, StringView(missing));
+        return;
+    }
+
+    msaaSamples_ = selected;
+    if (!desc_.depthPrepass) {
+        Log::Info(LogRenderer,
+                  "Renderer MSAA {Samples}x: Forward+ views draw the depth prepass although "
+                  "render.depth_prepass is off",
+                  selected);
+    }
+}
+
 Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass,
-                                                          graphics::CullMode cull,
-                                                          uint32 stride) noexcept {
+                                                          graphics::CullMode cull, uint32 stride,
+                                                          uint32 sampleCount) noexcept {
     for (const PipelineKey& key : pipelines_) {
-        if (key.pass == pass && key.cull == cull && key.stride == stride) {
+        if (key.pass == pass && key.cull == cull && key.stride == stride &&
+            key.sampleCount == sampleCount) {
             return Result<graphics::PipelineHandle>::Success(key.pipeline);
         }
     }
@@ -1415,6 +1472,7 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
     }
 
     request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : sceneDepthFormat_;
+    request.state.sampleCount = sampleCount;
     request.state.raster = RasterFor(cull);
     request.state.drawConstantBytes = sizeof(MeshDrawConstants);
     request.state.bindings = MeshPassBindingNames();
@@ -1428,7 +1486,8 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
         return pipeline;
     }
 
-    if (auto pushed = pipelines_.TryPushBack(PipelineKey{pass, cull, stride, pipeline.Value()});
+    if (auto pushed =
+            pipelines_.TryPushBack(PipelineKey{pass, cull, stride, sampleCount, pipeline.Value()});
         !pushed) {
         return Result<graphics::PipelineHandle>::Failure(pushed.Error());
     }
@@ -2211,6 +2270,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    DecideMsaaSampleCount(device);
     if (auto prepared = PrepareHzb(device, cache); !prepared) {
         return prepared;
     }
@@ -2404,6 +2464,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const bool materials = project_ != nullptr;
     // view마다 정한다(아래 — 머티리얼 pass를 그리지 않는 view는 prepass가 깊이를 만든다).
     bool prepass = desc_.depthPrepass || !materials;
+    // view MSAA 표본 수다(view마다 정한다 — 31.9절 RS8b2, 그림자 pass는 늘 1).
+    uint32 viewSamples = 1;
     // 앞 프레임에 놓기로 한 머티리얼 자원을 놓고(그 그래프는 실행됐다), 표에서 빠진 머티리얼을 놓을
     // 목록으로 옮긴다.
     FlushRetiringMaterials(device, false);
@@ -2455,7 +2517,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             auto vertices = ImportOnce(graph, imported, vertexHandle, "MeshVertices");
             auto indexBuffer = ImportOnce(graph, imported, indexHandle, "MeshIndices");
-            auto pipeline = PipelineFor(cache, pass, batch.cull, position->stride);
+            auto pipeline = PipelineFor(cache, pass, batch.cull, position->stride,
+                                        pass == MeshPass::ShadowDepth ? 1u : viewSamples);
             // 묶음은 메시 section 하나다(23.4절 개정 32 — section 단위 항목).
             auto sections = graph.Arena().TryNewArray<RenderMeshSection>(1);
             if (!vertices || !indexBuffer || !pipeline || !sections) {
@@ -2650,6 +2713,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         : pass == MeshPass::Distortion
                                             ? graphics::PixelFormat::Unknown
                                             : sceneDepthFormat_;
+            request.state.sampleCount = pass == MeshPass::ShadowMaterial ? 1u : viewSamples;
             request.state.raster = RasterFor(batch.cull);
             request.state.drawConstantBytes = sizeof(MeshDrawConstants);
             request.state.bindings = MeshPassBindingNames();
@@ -3130,7 +3194,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // AO·occlusion culling이 바뀌지 않는다, 알림은 Open에서 한 번).
         const bool dbufferForcesPrepass = drawMaterials && !deferred && desc_.dbufferDecals;
 
-        prepass = desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass;
+        // view MSAA 표본 수(31.9절 RS8b2): Forward+ 주 view만 렌더러 수, MSAA view는 늘 prepass다.
+        viewSamples = RendererViewMsaaSampleCount(
+            msaaSamples_, deferred, view.skyLightCapture || view.reflectionCapture, drawMaterials);
+        if (deferred && drawMaterials && msaaSamples_ > 1 && !msaaDeferredReported_) {
+            Log::Info(LogRenderer, "Renderer MSAA applies to Forward+ views only; Deferred views "
+                                   "are drawn with 1 sample");
+            msaaDeferredReported_ = true;
+        }
+
+        prepass = desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass || viewSamples > 1;
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
@@ -3159,6 +3232,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!depth) {
             return Result<void>::Failure(depth.Error());
         }
+
+        // 깊이 attachment다(31.9절 RS8b2): MSAA view는 MSAA 깊이이고 SceneDepth는 resolve
+        // 결과(SRV·HZB·출력)다. 1표본 view는 SceneDepth가 둘을 겸한다.
+        GraphTexture depthAttachment = depth.Value();
+        if (viewSamples > 1) {
+            graphics::TextureDesc msaaDepthDesc = depthDesc;
+            msaaDepthDesc.sampleCount = viewSamples;
+            auto msaaDepth = graph.CreateTexture(msaaDepthDesc, "SceneDepthMsaa");
+            if (!msaaDepth) {
+                return Result<void>::Failure(msaaDepth.Error());
+            }
+
+            depthAttachment = msaaDepth.Value();
+        }
+
+        // MSAA 깊이(·velocity)를 SceneDepth(·1표본 velocity)로 resolve한다(31.3절 resolve A·B).
+        const auto resolveDepth = [&](GraphTexture velocitySource,
+                                      GraphTexture velocityTarget) noexcept -> Result<void> {
+            MsaaResolveInputs resolve;
+            resolve.sampleCount = viewSamples;
+            resolve.viewRectMin = view.view.viewRectMin;
+            resolve.renderSize = view.view.renderSize;
+            resolve.depthSource = depthAttachment;
+            resolve.depthTarget = depth.Value();
+            resolve.depthFormat = sceneDepthFormat_;
+            resolve.velocitySource = velocitySource;
+            resolve.velocityTarget = velocityTarget;
+            resolve.velocityFormat = RendererSceneVelocityFormat;
+            return AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
+        };
 
         // HZB 생성(22.9.1절): 장면 깊이(view 사각형)에서 두 피라미드의 mip을 차례로 만든다. RS4는
         // 1차 깊이로 한 번(V3 — 2차 판정)과 최종 깊이로 한 번(다음 프레임 직전 HZB) 부른다(27.4절).
@@ -3555,7 +3658,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             *depthParameters = *parameters;
             depthParameters->sceneResources.instanceIndices.view = list.listRead;
             GraphDepthTarget depthTarget;
-            depthTarget.texture = depth.Value();
+            depthTarget.texture = depthAttachment;
             if (load) {
                 depthTarget.depthLoad = GraphLoadAction::Load;
                 depthTarget.stencilLoad = GraphLoadAction::Load;
@@ -3600,6 +3703,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         GraphTexture occlusionHzb;
         if (occlusion) {
+            // MSAA view는 1차 깊이를 먼저 resolve한다(resolve A — HZB CS는 1표본 깊이를 읽는다).
+            if (viewSamples > 1) {
+                if (auto resolved = resolveDepth(GraphTexture{}, GraphTexture{}); !resolved) {
+                    return resolved;
+                }
+            }
+
             // V3: 1차 깊이의 현재 HZB, 2차(V4): 1차에서 가린 후보를 현재 HZB·현재 변환으로 다시
             // 본다.
             auto current = buildHzb("HzbOcclusionFurthest", "HzbOcclusionClosest");
@@ -3646,6 +3756,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         RendererSceneOutput output{view.view.id,   depth.Value(),  GraphTexture{},
                                    GraphTexture{}, GraphTexture{}, GraphTexture{}};
         output.shadowAtlas = shadowAtlas;
+        output.sampleCount = viewSamples;
+        if (viewSamples > 1) {
+            output.depthMsaa = depthAttachment;
+        }
+
         output.cullingFlags = culling.flags.buffer;
         output.occlusion = occlusion;
         output.occlusionHzb = occlusionHzb;
@@ -3731,7 +3846,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             decalInputs.dbufferB = dbuffer[1];
             decalInputs.dbufferC = dbuffer[2];
             decalInputs.screenAmbientOcclusion = screenAmbientOcclusion;
-            decalInputs.depth = depth.Value();
+            // DBuffer는 1표본 대상이라 resolve된 깊이를 attachment로도 쓴다(UE도 resolve 깊이).
+            const bool singleSample = stage == DecalRenderStage::BeforeBasePass;
+            decalInputs.depthTarget = singleSample ? depth.Value() : depthAttachment;
+            decalInputs.depthRead = depth.Value();
+            decalInputs.sampleCount = singleSample ? 1u : viewSamples;
             return AddDecalStage(device, handles, graph, cache, importedTextures, decalInputs);
         };
         const auto addScreenAo = [&](GraphTexture gbufferA,
@@ -3890,7 +4009,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             colorDesc.height = depthDesc.height;
             colorDesc.format = RendererSceneColorFormat;
             colorDesc.usage = graphics::TextureUsage::RenderTarget;
-            auto sceneColor = graph.CreateTexture(colorDesc, "SceneColor");
+            colorDesc.sampleCount = viewSamples;
+            auto sceneColor =
+                graph.CreateTexture(colorDesc, viewSamples > 1 ? "SceneColorMsaa" : "SceneColor");
             if (!sceneColor) {
                 return Result<void>::Failure(sceneColor.Error());
             }
@@ -3921,7 +4042,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             GraphDepthTarget depthTarget;
-            depthTarget.texture = depth.Value();
+            depthTarget.texture = depthAttachment;
             if (prepass) {
                 // 깊이는 읽기만 하지만 decal 수신 스텐실을 쓰므로 attachment는 쓰기 가능이다(UE
                 // DepthRead_StencilWrite — 장치에 깊이만 읽기 전용인 attachment가 없다,
@@ -4036,12 +4157,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(velocity.Error());
             }
 
+            // MSAA view는 MSAA velocity에 그리고 resolve B가 SceneVelocity를 쓴다.
+            GraphTexture velocityTarget = velocity.Value();
+            if (viewSamples > 1) {
+                graphics::TextureDesc msaaVelocityDesc = velocityDesc;
+                msaaVelocityDesc.sampleCount = viewSamples;
+                auto msaaVelocity = graph.CreateTexture(msaaVelocityDesc, "SceneVelocityMsaa");
+                if (!msaaVelocity) {
+                    return Result<void>::Failure(msaaVelocity.Error());
+                }
+
+                velocityTarget = msaaVelocity.Value();
+                output.velocityMsaa = velocityTarget;
+            }
+
             GraphColorTarget colorTarget;
-            colorTarget.texture = velocity.Value();
+            colorTarget.texture = velocityTarget;
             colorTarget.clear =
                 graphics::ClearColor{RendererVelocityNotWrittenMarker, 0.0f, 0.0f, 0.0f};
             GraphDepthTarget readDepth;
-            readDepth.texture = depth.Value();
+            readDepth.texture = depthAttachment;
             readDepth.depthLoad = GraphLoadAction::Load;
             readDepth.stencilLoad = GraphLoadAction::Load;
             readDepth.readOnly = true;
@@ -4092,6 +4227,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             finalHzb = built.Value();
             return Result<void>::Success();
         };
+        // MSAA view: 깊이·velocity resolve B(31.3절 — velocity가 없으면 깊이만)다. 최종 HZB·화면
+        // AO·DBuffer decal·후처리가 resolve 결과를 읽는다. MSAA view는 늘 prepass다.
+        if (viewSamples > 1) {
+            if (auto resolved =
+                    resolveDepth(output.velocityMsaa,
+                                 output.velocityMsaa.IsNull() ? GraphTexture{} : output.velocity);
+                !resolved) {
+                return resolved;
+            }
+        }
+
         if (prepass) {
             if (auto added = addFinalHzb(); !added) {
                 return added;
@@ -4271,7 +4417,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (view.skyAtmosphereMainPass) {
                 SkyAtmospherePassInputs skyInputs;
                 skyInputs.sceneColor = output.sceneColor;
-                skyInputs.depth = depth.Value();
+                skyInputs.depth = depthAttachment;
+                skyInputs.sampleCount = viewSamples;
                 skyInputs.sceneLuts = skySceneLuts;
                 skyInputs.viewLuts = viewLuts.Value();
                 skyInputs.viewRectMin = view.view.viewRectMin;
@@ -4328,7 +4475,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (drawMaterials && view.fog) {
             HeightFogInputs fogInputs;
             fogInputs.sceneColor = output.sceneColor;
-            fogInputs.depth = depth.Value();
+            fogInputs.depth = depthAttachment;
+            fogInputs.sampleCount = viewSamples;
             fogInputs.viewRectMin = view.view.viewRectMin;
             fogInputs.renderSize = view.view.renderSize;
             fogInputs.bindings = fogBindings;
@@ -4368,7 +4516,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentColor.texture = output.sceneColor;
             translucentColor.load = GraphLoadAction::Load;
             GraphDepthTarget translucentDepth;
-            translucentDepth.texture = depth.Value();
+            translucentDepth.texture = depthAttachment;
             translucentDepth.depthLoad = GraphLoadAction::Load;
             translucentDepth.stencilLoad = GraphLoadAction::Load;
             translucentDepth.readOnly = true;
@@ -4409,6 +4557,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             distortionDesc.height = depthDesc.height;
             distortionDesc.format = RendererDistortionFormat;
             distortionDesc.usage = graphics::TextureUsage::RenderTarget;
+            distortionDesc.sampleCount = viewSamples;
             auto distortionTexture = graph.CreateTexture(distortionDesc, "Distortion");
             if (!distortionTexture) {
                 return Result<void>::Failure(distortionTexture.Error());
@@ -4456,10 +4605,41 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             apply.viewRectMin = view.view.viewRectMin;
             apply.renderSize = view.view.renderSize;
             apply.bindings = &record.bindings;
+            apply.sampleCount = viewSamples;
             if (auto added = AddDistortionApplyPasses(graph, cache, *shaders_, distortion_, apply);
                 !added) {
                 return added;
             }
+        }
+
+        // MSAA view: 색 resolve(31.3절 13 — 휘도 가중, 한 번)다. 뒤(후처리)는 1표본 장면 색을
+        // 읽는다.
+        if (viewSamples > 1 && !output.sceneColor.IsNull()) {
+            graphics::TextureDesc resolvedDesc;
+            resolvedDesc.width = depthDesc.width;
+            resolvedDesc.height = depthDesc.height;
+            resolvedDesc.format = RendererSceneColorFormat;
+            resolvedDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto resolvedColor = graph.CreateTexture(resolvedDesc, "SceneColor");
+            if (!resolvedColor) {
+                return Result<void>::Failure(resolvedColor.Error());
+            }
+
+            MsaaResolveInputs resolve;
+            resolve.sampleCount = viewSamples;
+            resolve.viewRectMin = view.view.viewRectMin;
+            resolve.renderSize = view.view.renderSize;
+            resolve.colorSource = output.sceneColor;
+            resolve.colorTarget = resolvedColor.Value();
+            resolve.colorFormat = RendererSceneColorFormat;
+            if (auto resolved =
+                    AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
+                !resolved) {
+                return resolved;
+            }
+
+            output.sceneColorMsaa = output.sceneColor;
+            output.sceneColor = resolvedColor.Value();
         }
 
         // 장면 capture sky face view(30.3절 RS7b5c2)는 장면 색을 sky capture cube로 옮기고

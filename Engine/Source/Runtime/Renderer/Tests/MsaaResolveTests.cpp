@@ -35,6 +35,19 @@ constexpr uint32 Up(uint32 samples) noexcept {
 
 } // namespace
 
+// view 표본 수(31.9절 RS8b2): 머티리얼 pass를 그리는 Forward+ 주 view만 렌더러 수다.
+TEST(MsaaResolve_ViewSampleCount) {
+    const uint32 counts[] = {1, 2, 4};
+    for (const uint32 samples : counts) {
+        CHECK(render::RendererViewMsaaSampleCount(samples, false, false, true) == samples);
+        // Deferred view, capture face view, 머티리얼 pass 없는 view는 1이다(하나라도 해당하면).
+        CHECK(render::RendererViewMsaaSampleCount(samples, true, false, true) == 1);
+        CHECK(render::RendererViewMsaaSampleCount(samples, false, true, true) == 1);
+        CHECK(render::RendererViewMsaaSampleCount(samples, false, false, false) == 1);
+        CHECK(render::RendererViewMsaaSampleCount(samples, true, true, false) == 1);
+    }
+}
+
 // 표본 수 판정: 형식 교집합의 가장 큰 수, 요청 수를 받지 못한 첫 형식, 표본 빈도 shading 없음.
 TEST(MsaaResolve_SampleCountChoice) {
     CHECK(render::IsRendererMsaaSampleCount(1) && render::IsRendererMsaaSampleCount(2) &&

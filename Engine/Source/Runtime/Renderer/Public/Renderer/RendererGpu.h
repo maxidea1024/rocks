@@ -27,6 +27,7 @@
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightGridGpu.h>
+#include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <ShaderCore/ShaderType.h>
@@ -197,6 +198,12 @@ struct RendererSceneOutput {
     GraphTexture postBloom{};
     // TAA 출력(새 history — 29.9절, TAA가 아니면 null)이다.
     GraphTexture postTemporalHistory{};
+    // view MSAA 표본 수와 MSAA 원본(31.9절 RS8b2 — 2 이상인 view만, 시험·진단은 AddMsaaUnpackPass로
+    // 읽는다)이다. depth·velocity·sceneColor는 늘 1표본(MSAA view는 resolve 결과)이다.
+    uint32 sampleCount = 1;
+    GraphTexture depthMsaa{};
+    GraphTexture velocityMsaa{};
+    GraphTexture sceneColorMsaa{};
 };
 
 // 호스트 표시 대상이다(29.2절 RS6a). 장면 색이 있는 view마다 후처리 사슬의 마지막 pass가 이
@@ -532,6 +539,8 @@ private:
         MeshPass pass = MeshPass::PositionDepth;
         graphics::CullMode cull = graphics::CullMode::Back;
         uint32 stride = 0;
+        // view MSAA 표본 수다(31.9절 RS8b2 — 그림자 depth는 늘 1).
+        uint32 sampleCount = 1;
         graphics::PipelineHandle pipeline;
     };
 
@@ -636,8 +645,11 @@ private:
                           const shader::ShaderTypeName& vertexType,
                           const shader::ShaderTypeName& pixelType,
                           shader::VertexInputTypeId pixelVertexInput, PassShaders& out) noexcept;
+    // 렌더러 MSAA 표본 수를 한 번 정한다(31.9절 RS8b2 — 장면 깊이 형식을 고른 뒤, msaaSamples_).
+    void DecideMsaaSampleCount(const graphics::Device& device) noexcept;
     Result<graphics::PipelineHandle> PipelineFor(PipelineCache& cache, MeshPass pass,
-                                                 graphics::CullMode cull, uint32 stride) noexcept;
+                                                 graphics::CullMode cull, uint32 stride,
+                                                 uint32 sampleCount) noexcept;
     Result<void> OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
                                   uint32 pixelEntry, uint32 textureCount,
                                   MaterialPassShaders& out) noexcept;
@@ -675,7 +687,12 @@ private:
         GraphTexture dbufferC;
         // 최종 화면 AO(AmbientOcclusion stage — 30.5절 RS7d4)다.
         GraphTexture screenAmbientOcclusion;
-        GraphTexture depth;
+        // 깊이 attachment(읽기 전용 — 스텐실·깊이 검사)와 PS sceneDepth SRV다(31.9절 RS8b2). 1표본
+        // view는 같은 텍스처, MSAA view의 Emissive stage는 MSAA attachment와 resolve된 SRV다.
+        GraphTexture depthTarget;
+        GraphTexture depthRead;
+        // 색 대상·깊이 attachment의 표본 수(파이프라인 표본 수)다.
+        uint32 sampleCount = 1;
     };
     Result<void> AddDecalStage(graphics::Device& device, RenderHandleTable& handles,
                                RenderGraph& graph, PipelineCache& cache,
@@ -783,6 +800,13 @@ private:
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.
     bool deferredBlendMissingReported_ = false;
+    // MSAA(31.9절 RS8b2): resolve 항목(요청이 2 이상일 때 Open이 연다), 렌더러 표본 수(장면 깊이
+    // 형식을 고른 첫 AddScenePasses가 정한다 — msaaDecided_), Deferred view가 1표본임을 알렸는가.
+    MsaaResolveShaders msaaResolve_;
+    bool msaaResolveOpen_ = false;
+    uint32 msaaSamples_ = 1;
+    bool msaaDecided_ = false;
+    bool msaaDeferredReported_ = false;
     Array<UniquePtr<SceneBuffers>> scenes_;
     Array<PipelineKey> pipelines_;
     Array<MeshState> meshStates_;

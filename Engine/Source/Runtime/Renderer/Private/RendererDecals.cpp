@@ -366,15 +366,16 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
             accesses.ColorTarget(color);
         }
 
-        // 깊이는 읽기 전용 attachment(스텐실·깊이 검사)이자 PS의 sceneDepth SRV다(그래프가
-        // DepthRead|Srv로 합친다 — 30.5절 RS7d2).
+        // 깊이는 읽기 전용 attachment(스텐실·깊이 검사)이자 PS의 sceneDepth SRV다(1표본 view는
+        // 같은 텍스처 — 그래프가 DepthRead|Srv로 합친다, 30.5절 RS7d2. MSAA view의 Emissive
+        // stage는 MSAA attachment와 resolve된 SRV다 — 31.9절 RS8b2).
         GraphDepthTarget depthTarget;
-        depthTarget.texture = inputs.depth;
+        depthTarget.texture = inputs.depthTarget;
         depthTarget.depthLoad = GraphLoadAction::Load;
         depthTarget.stencilLoad = GraphLoadAction::Load;
         depthTarget.readOnly = true;
         accesses.DepthTarget(depthTarget)
-            .Texture(inputs.depth, graphics::ResourceAccess::SrvGraphics);
+            .Texture(inputs.depthRead, graphics::ResourceAccess::SrvGraphics);
 
         MeshPassParameters* parameters = graph.AllocateParameters<MeshPassParameters>();
         auto draws = graph.Arena().TryNewArray<DecalDraw>(end - begin);
@@ -384,7 +385,7 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
         }
 
         *parameters = *inputs.sceneParameters;
-        parameters->sceneDepth.texture = inputs.depth;
+        parameters->sceneDepth.texture = inputs.depthRead;
         Array<GraphTexture> declared(*allocator_);
         uint32 drawCount = 0;
         for (uint32 at = begin; at < end; ++at) {
@@ -444,6 +445,7 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
             request.state.depthStencil = DecalDepthState(
                 decal.raster.depthTest, inputs.stage != DecalRenderStage::BeforeBasePass);
             request.state.depthFormat = sceneDepthFormat_;
+            request.state.sampleCount = inputs.sampleCount;
             request.state.raster.cullMode = decal.raster.cull;
             // decal 셰이더는 그리기별 루트 상수를 쓰지 않는다(Decal 상수는 PerDraw 상수 버퍼).
             request.state.drawConstantBytes = 0;
