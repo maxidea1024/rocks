@@ -98,6 +98,18 @@ inline constexpr graphics::PixelFormat RendererGBufferAFormat = graphics::PixelF
 inline constexpr graphics::PixelFormat RendererGBufferBFormat = graphics::PixelFormat::RGBA8Unorm;
 inline constexpr graphics::PixelFormat RendererGBufferCFormat =
     graphics::PixelFormat::RGBA8UnormSrgb;
+// DBuffer A·B·C 형식과 clear 값이다(30.5절 DBuffer 자원 — UE DBufferTextures.cpp: A sRGB 색,
+// B 법선 × 0.5 + 128/255, C metallic·specular·roughness, alpha는 1 − 누적 opacity). clear 값은
+// 표면을 바꾸지 않는 값이다(alpha 1).
+inline constexpr graphics::PixelFormat RendererDBufferAFormat =
+    graphics::PixelFormat::RGBA8UnormSrgb;
+inline constexpr graphics::PixelFormat RendererDBufferBFormat = graphics::PixelFormat::RGBA8Unorm;
+inline constexpr graphics::PixelFormat RendererDBufferCFormat = graphics::PixelFormat::RGBA8Unorm;
+inline constexpr float RendererDBufferNormalZero = 128.0f / 255.0f;
+inline constexpr graphics::ClearColor RendererDBufferAClear{0.0f, 0.0f, 0.0f, 1.0f};
+inline constexpr graphics::ClearColor RendererDBufferBClear{
+    RendererDBufferNormalZero, RendererDBufferNormalZero, RendererDBufferNormalZero, 1.0f};
+inline constexpr graphics::ClearColor RendererDBufferCClear{0.0f, 0.0f, 0.0f, 1.0f};
 // 그림자 atlas 형식이다(26.4절 — 보통 Z 선형 깊이, clear 1, LessEqual).
 inline constexpr graphics::PixelFormat RendererShadowAtlasFormat = graphics::PixelFormat::D16Unorm;
 
@@ -142,6 +154,10 @@ struct RendererSceneOutput {
     GraphTexture gbufferA{};
     GraphTexture gbufferB{};
     GraphTexture gbufferC{};
+    // Forward+ view의 DBuffer A·B·C다(30.5절 RS7d3 — DBuffer decal이 없으면 비어 있다).
+    GraphTexture dbufferA{};
+    GraphTexture dbufferB{};
+    GraphTexture dbufferC{};
     // view의 화면 AO(30.4절 RS7c1·RS7c2 — Deferred는 조명 pass, Forward+는 base pass가 읽는 것:
     // 켜졌으면 RGBA8Unorm R 장면 extent, 꺼졌거나 Forward+ prepass 끔·capture face view면 1×1 흰
     // 텍스처)와 단계 결과(시험·진단 — setup·step [0] ½, [1] ¼, 없는 level은 null)다.
@@ -584,10 +600,15 @@ private:
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
         bool recordFailureReported = false;
-        // view 경로·stage의 decal PS가 없거나 블렌드 표에 없는 조합이라 그리지 못한다고
-        // 알렸는가(revision마다 한 번 — 30.5절 RS7d2).
-        bool decalPassReported = false;
+        // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 revision마다 한 번,
+        // 30.5절 RS7d2·RS7d3).
+        uint8 decalFailuresReported = 0;
     };
+
+    // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
+    static constexpr uint8 DecalDrawFailureNoShader = 1u << 0;
+    static constexpr uint8 DecalDrawFailureNoBlendState = 1u << 1;
+    static constexpr uint8 DecalDrawFailureNoIndependentBlend = 1u << 2;
 
     // 놓을 머티리얼 GPU 자원이다(revision이 바뀌었거나 표에서 빠졌다). 같은 lane 프레임의 그래프에
     // 그 자원을 가리키는 그리기가 기록됐을 수 있으므로(장면 여럿이 한 그래프 — 앞 장면 기록 뒤 다음
@@ -621,8 +642,11 @@ private:
     // stage의 decal PS 자리(DecalPassIndex)다. decal stage가 아니면 DecalPassCount다.
     static uint32 DecalPassIndex(DecalRenderStage stage) noexcept;
     // 그리지 않는 decal의 원인을 바뀔 때만 로그한다(계약 위반 Error, 그릴 수 없음·행렬 Warning,
-    // 준비 중은 로그 없음 — 30.5절 RS7d2).
-    void ReportDecalSkips(RenderSceneId scene, Span<const DecalSkip> skipped) noexcept;
+    // 준비 중은 로그 없음 — 30.5절 RS7d2). 기억한 항목은 그 decal이 이 view에서 그려지거나
+    // 장면 표에서 사라질 때만 지운다(다른 view에 안 보인다고 지우지 않는다 — 같은 원인을 view·
+    // 프레임마다 다시 알리지 않는다).
+    void ReportDecalSkips(RenderSceneId scene, const RenderDecalTable& table,
+                          Span<const DecalSkip> skipped, Span<const ViewDecal> drawn) noexcept;
     static MaterialPassShaders& DecalShadersOf(MaterialGpu& entry, uint32 index) noexcept;
     // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
     // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
@@ -637,6 +661,10 @@ private:
         GraphTexture gbufferA;
         GraphTexture gbufferB;
         GraphTexture gbufferC;
+        // DBuffer A·B·C(BeforeBasePass — 첫 구간이 clear 값으로 연다, 30.5절 RS7d3)다.
+        GraphTexture dbufferA;
+        GraphTexture dbufferB;
+        GraphTexture dbufferC;
         GraphTexture depth;
     };
     Result<void> AddDecalStage(graphics::Device& device, RenderHandleTable& handles,
@@ -701,16 +729,18 @@ private:
     // 번)다.
     graphics::PixelFormat sceneDepthFormat_ = graphics::PixelFormat::Unknown;
     bool sceneDepthMissingReported_ = false;
-    // 장치에 독립 블렌드가 없어 GBuffer decal을 그리지 못한다고 알렸는가다(30.5절 RS7d2).
-    bool decalBlendUnsupportedReported_ = false;
-    // (장면, decal)마다 마지막으로 알린 건너뛰기 원인이다(바뀔 때만 로그 — 30.5절 RS7d2). 장면마다
-    // 이번 목록으로 다시 쓴다(그린 decal·사라진 decal은 빠진다 — 다시 실패하면 다시 알린다).
+    // DBuffer decal 때문에 prepass를 끈 설정에서도 prepass를 켰다고 알렸는가(한 번 — 30.5절
+    // RS7d3)다.
+    bool decalForcedPrepassReported_ = false;
+    // (장면, decal)마다 마지막으로 알린 건너뛰기 원인이다(바뀔 때만 로그 — 30.5절 RS7d2).
     struct DecalSkipReport {
         RenderSceneId scene;
         RenderDecalId id;
         DecalSkipReason reason = DecalSkipReason::MissingMaterial;
     };
     Array<DecalSkipReport> decalSkipReports_;
+    // 원인 목록이 자라지 못해 같은 원인을 다시 알릴 수 있다고 알렸는가(한 번)다.
+    bool decalSkipReportsFullReported_ = false;
     bool ambientOcclusionDisabledReported_ = false;
     // 30.4절 RS7c2: AO를 켠 Forward+ view가 prepass 없이 와 AO 없이 그린다고 알렸는가(한 번)다.
     bool ambientOcclusionForwardPrepassReported_ = false;

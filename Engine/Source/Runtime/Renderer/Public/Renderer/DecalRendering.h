@@ -321,4 +321,14 @@ inline constexpr uint32 DecalMaxBatch = 128;
 ROCKS_RENDERER_API uint32 DecalBatchEnd(Span<const ViewDecal> decals, Span<const uint32> order,
                                         DecalRenderStage stage, uint32 begin) noexcept;
 
+// view decal 가운데 stage에 맞는 것이 하나라도 있는가다(30.5절 RS7d3 — Forward+ view에
+// BeforeBasePass decal이 있으면 DBuffer를 만들고 depth prepass를 강제한다).
+ROCKS_RENDERER_API bool ViewHasDecalStage(Span<const ViewDecal> decals,
+                                          DecalRenderStage stage) noexcept;
+
+// 대상 블렌드 상태가 모두 같은가다(30.5절 RS7d3). 다르면 장치의 독립 블렌드가 있어야 그릴 수
+// 있다. 빈 목록·대상 하나는 참이다.
+ROCKS_RENDERER_API bool
+DecalBlendStatesUniform(Span<const graphics::ColorTargetBlend> blends) noexcept;
+
 } // namespace rocks::render

@@ -1154,7 +1154,7 @@ struct SceneRun {
               AmbientOcclusionFrameReadback(allocator)},
           forwardAmbientOcclusionBaseline(allocator),
           forwardAmbientOcclusionOccludedBaseline(allocator), decalBaseline(allocator),
-          decals(allocator) {
+          decals(allocator), forwardDecalBaseline(allocator), forwardDecals(allocator) {
     }
 
     render::RenderView view;
@@ -1255,9 +1255,12 @@ struct SceneRun {
     AmbientOcclusionFrameReadback forwardAmbientOcclusion[AmbientOcclusionFrameCount];
     Array<uint8> forwardAmbientOcclusionBaseline;
     Array<uint8> forwardAmbientOcclusionOccludedBaseline;
-    // decal 기준 프레임과 decal 프레임(30.5절 RS7d2b — 장면 E Deferred view)이다.
+    // decal 기준 프레임과 decal 프레임(30.5절 RS7d2b — 장면 E Deferred view, RS7d3b — Forward+
+    // view)이다.
     DecalFrameReadback decalBaseline;
     DecalFrameReadback decals;
+    DecalFrameReadback forwardDecalBaseline;
+    DecalFrameReadback forwardDecals;
     bool ok = false;
 };
 
@@ -1859,8 +1862,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     receiveOffAdd.desc.sectionMaterials =
         Span<const render::RenderMaterialId>(&receiveOffMaterial, 1);
     const Span<const DecalTestSpec> decalSpecs = DecalTestSpecs();
-    render::RenderDecalAdd decalAdds[3];
-    for (uint32 index = 0; index < decalSpecs.Size() && index < 3; ++index) {
+    render::RenderDecalAdd decalAdds[DecalTestSpecCount];
+    Check(decalSpecs.Size() == DecalTestSpecCount, "the decal test specs match the decal count");
+    for (uint32 index = 0; index < decalSpecs.Size() && index < DecalTestSpecCount; ++index) {
         decalAdds[index].id = render::RenderDecalId{SlotHandle{index, 1}};
         decalAdds[index].desc.decalToWorld = decalSpecs[index].decalToWorld;
         decalAdds[index].desc.material = MaterialIdOf(
@@ -1870,6 +1874,12 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 : TestMaterial::DecalEmissive);
         // 화면 크기 fade를 끈다(fade alpha 1 — 대조 식이 단순하다).
         decalAdds[index].desc.fadeScreenSize = 0.0;
+    }
+
+    // decal 두 프레임의 view는 pre-exposure가 1이 아니다(emissive 식의 pre-exposure 곱을 본다).
+    render::ViewDesc decalPaths[] = {bothPaths[0], bothPaths[1]};
+    for (render::ViewDesc& decalView : decalPaths) {
+        decalView.preExposure = DecalTestPreExposure;
     }
 
     for (uint64 frame = FirstFrame; frame <= decalFrame; ++frame) {
@@ -1882,9 +1892,14 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         render::RenderHandle exportedAo[AmbientOcclusionExportCount] = {};
         render::RenderHandle exportedForwardAo[AmbientOcclusionExportCount] = {};
         render::RenderHandle exportedDecal[DecalExportCount] = {};
+        render::RenderHandle exportedForwardDecal[DecalExportCount] = {};
         DecalFrameReadback* decalReadback = frame == decalBaselineFrame ? &out.decalBaseline
                                             : frame == decalFrame       ? &out.decals
                                                                         : nullptr;
+        DecalFrameReadback* forwardDecalReadback = frame == decalBaselineFrame
+                                                       ? &out.forwardDecalBaseline
+                                                   : frame == decalFrame ? &out.forwardDecals
+                                                                         : nullptr;
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1896,6 +1911,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         packetE.views = Span<const render::ViewDesc>(bothPaths, 2);
         if (aoIndex < AmbientOcclusionFrameCount) {
             packetE.views = Span<const render::ViewDesc>(ambientOcclusionPaths[aoIndex], 2);
+        }
+
+        if (decalReadback != nullptr) {
+            packetE.views = Span<const render::ViewDesc>(decalPaths, 2);
         }
 
         if (frame == FirstFrame) {
@@ -2215,7 +2234,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 ok = PacketViewCount(renderer) == 2;
                 if (ok) {
                     decalReadback->view = renderer.Views()[1].view;
-                    ok = ExportDecalFrame(graph, outputs[4], exportedDecal);
+                    forwardDecalReadback->view = renderer.Views()[0].view;
+                    ok = ExportDecalFrame(graph, outputs[4], exportedDecal) &&
+                         ExportDecalFrame(graph, outputs[3], exportedForwardDecal);
                 }
             }
 
@@ -2282,9 +2303,14 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
         if (ok && decalReadback != nullptr) {
             ReadDecalFrame(device, handles, gpu, exportedDecal, *decalReadback);
+            ReadDecalFrame(device, handles, gpu, exportedForwardDecal, *forwardDecalReadback);
         }
 
         for (const render::RenderHandle handle : exportedDecal) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : exportedForwardDecal) {
             RetireHandle(device, handles, handle, removals);
         }
 
@@ -4809,8 +4835,10 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     // 두 경로 대조(level 1 프레임 — 품질 50, 셰이더 품질 2)다.
     CheckAmbientOcclusionPaths(label, run.ambientOcclusion[1], run.forwardAmbientOcclusion[1],
                                allocator, &Check);
-    // Deferred GBuffer decal(30.5절 RS7d2b)이다.
-    CheckDecalFrames(label, run.decalBaseline, run.decals, allocator, &Check);
+    // Deferred GBuffer decal(30.5절 RS7d2b)과 Forward+ DBuffer·Emissive decal(RS7d3b)이다.
+    CheckDecalFrames(label, run.decalBaseline, run.decals, &Check);
+    CheckForwardDecalFrames(label, run.forwardDecalBaseline, run.forwardDecals, run.decalBaseline,
+                            run.decals, &Check);
 
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).

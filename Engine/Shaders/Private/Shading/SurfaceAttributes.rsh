@@ -9,6 +9,9 @@
 
 static const uint ShadingModelUnlit = 0u;
 static const uint ShadingModelDefaultLit = 1u;
+// RenderData ShadingModel::SingleLayerWater(UE MSM_SingleLayerWater) — DBuffer를 받지 않는다(30.5절
+// RS7d3).
+static const uint ShadingModelSingleLayerWater = 10u;
 
 // 기본값은 UE 5.8 머티리얼 속성 기본값과 같다(SRC/Runtime/Engine/Private/Materials/
 // MaterialAttributeDefinitionMap.cpp — BaseColor 0, Metallic 0, Specular 0.5, Roughness 0.5,

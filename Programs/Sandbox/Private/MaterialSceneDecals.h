@@ -10,35 +10,48 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererGpu.h>
 
-// 머티리얼 장면 self-test의 decal 몫이다(Docs/Design/Renderer 30.5절 RS7d2b). 장면 E Deferred
-// view의 decal 없는 기준 프레임과 decal 셋을 더한 프레임을 읽어 GBuffer A·B·C를 CPU 참조 블렌드(UE
-// 블렌드 식 — Renderer/DecalRendering.h)와 대조하고, emissive decal 픽셀은 장면 색 차이가 emissive
-// × pre-exposure × opacity인지, 그 밖(decal 밖·수신 끔 인스턴스)은 기준과 bit 단위로 같은지 본다.
+// 머티리얼 장면 self-test의 decal 몫이다(Docs/Design/Renderer 30.5절 RS7d2b·RS7d3b). 장면 E 두
+// view의 decal 없는 기준 프레임과 decal 셋을 더한 프레임을 읽는다.
+// - Deferred: GBuffer A·B·C를 CPU 참조 블렌드(UE 블렌드 식 — Renderer/DecalRendering.h)와 대조한다.
+// - Forward+: DBuffer A·B·C를 CPU 참조 블렌드와 대조하고, base pass가 적용한 장면 색 변화가
+// Deferred
+//   경로의 변화와 같은 범위인지 본다.
+// 두 경로 모두 emissive decal 픽셀은 장면 색 차이가 emissive × pre-exposure × fading인지, 그
+// 밖(decal 밖·수신 끔 인스턴스)은 기준과 bit 단위로 같은지, 깊이·스텐실은 두 프레임이 같은지 본다.
 namespace sandbox {
 
 // decal 프레임 하나의 readback이다(view bufferSize 그대로).
 struct DecalFrameReadback {
     explicit DecalFrameReadback(rocks::Allocator& allocator) noexcept
         : color(allocator), depth(allocator), stencil(allocator), gbufferA(allocator),
-          gbufferB(allocator), gbufferC(allocator) {
+          gbufferB(allocator), gbufferC(allocator), dbufferA(allocator), dbufferB(allocator),
+          dbufferC(allocator) {
     }
 
     bool present = false;
     rocks::render::RenderView view;
-    // RGBA16Float 장면 색, float 깊이(D32FloatS8Uint plane 0)와 스텐실(plane 1), GBuffer A
-    // (RGB10A2)·B(RGBA8)·C(RGBA8 sRGB)다.
+    // RGBA16Float 장면 색, float 깊이(D32FloatS8Uint plane 0)와 스텐실(plane 1)이다.
     rocks::Array<rocks::uint8> color;
     rocks::Array<rocks::uint8> depth;
     rocks::Array<rocks::uint8> stencil;
+    // Deferred: GBuffer A(RGB10A2)·B(RGBA8)·C(RGBA8 sRGB)다(Forward+는 비어 있다).
     rocks::Array<rocks::uint8> gbufferA;
     rocks::Array<rocks::uint8> gbufferB;
     rocks::Array<rocks::uint8> gbufferC;
+    // Forward+ decal 프레임: DBuffer A(RGBA8 sRGB)·B·C(RGBA8)다(DBuffer decal이 없으면 비어 있다).
+    rocks::Array<rocks::uint8> dbufferA;
+    rocks::Array<rocks::uint8> dbufferB;
+    rocks::Array<rocks::uint8> dbufferC;
 };
 
-// export 자리 수(장면 색·깊이·GBuffer A·B·C)다.
-inline constexpr rocks::uint32 DecalExportCount = 5;
+// export 자리 수(장면 색·깊이·GBuffer A·B·C·DBuffer A·B·C)다.
+inline constexpr rocks::uint32 DecalExportCount = 8;
 
-// Deferred view 출력의 decal 대조 텍스처를 export한다.
+// decal 기준·decal 프레임 view의 pre-exposure다(1이 아니어야 emissive 식의 pre-exposure 곱을 본다).
+inline constexpr float DecalTestPreExposure = 0.5f;
+
+// view 출력의 decal 대조 텍스처를 export한다(없는 출력 — Forward+의 GBuffer, Deferred·기준
+// 프레임의 DBuffer — 은 건너뛴다).
 bool ExportDecalFrame(rocks::render::RenderGraph& graph,
                       const rocks::render::RendererSceneOutput& output,
                       rocks::render::RenderHandle (&exported)[DecalExportCount]) noexcept;
@@ -61,19 +74,29 @@ struct DecalTestSpec {
     rocks::Mat4d decalToWorld;
 };
 
+// 시험 decal 수다(종류마다 하나).
+inline constexpr rocks::uint32 DecalTestSpecCount = 3;
+
 // 장면 E 벽(world x = 600 cm, 카메라를 향함)에 걸친 decal 셋이다(겹치지 않는다 — 투영 축 X, 상자 반
-// 두께 30 cm).
+// 두께 30 cm). 법선 decal은 벽이 상자 깊이 끝 쪽(local x 0.85 — fading 0.6)에 오게 둔다.
 rocks::Span<const DecalTestSpec> DecalTestSpecs() noexcept;
 
-// 수신 끔 cube(첫 decal 상자 안, 벽 바로 앞 — 30.5절 RS7d0 RenderInstanceNoDecals)의 local →
-// world다.
+// 수신 끔 cube(base color decal 상자 안, 벽 바로 앞 — 30.5절 RS7d0 RenderInstanceNoDecals)의 local
+// → world다.
 rocks::Mat4d DecalReceiveOffCube() noexcept;
 
 using DecalCheck = void (*)(bool condition, const char* what) noexcept;
 
-// 기준·decal 프레임을 대조한다.
+// Deferred view의 기준·decal 프레임을 대조한다(GBuffer decal — RS7d2b).
 void CheckDecalFrames(const char* label, const DecalFrameReadback& baseline,
-                      const DecalFrameReadback& decals, rocks::Allocator& allocator,
-                      DecalCheck check) noexcept;
+                      const DecalFrameReadback& decals, DecalCheck check) noexcept;
+
+// Forward+ view의 기준·decal 프레임을 대조한다(DBuffer·Emissive decal — RS7d3b). deferredBaseline·
+// deferredDecals는 같은 카메라 Deferred view의 두 프레임(base pass 적용 결과를 경로 사이로
+// 대조)이다.
+void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseline,
+                             const DecalFrameReadback& decals,
+                             const DecalFrameReadback& deferredBaseline,
+                             const DecalFrameReadback& deferredDecals, DecalCheck check) noexcept;
 
 } // namespace sandbox

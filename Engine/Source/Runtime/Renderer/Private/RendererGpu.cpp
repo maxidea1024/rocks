@@ -281,7 +281,11 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             continue;
         }
 
-        const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, 0, 0};
+        // 수신 flag는 base pass 묶음의 스텐실 기준 값과 같은 조건이다(30.5절 RS7d3).
+        const uint32 drawFlags = (draw.stencilReference & RendererStencilReceiveDecal) != 0
+                                     ? MeshDrawFlagReceivesDecals
+                                     : 0u;
+        const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags, 0};
         (void)commands.SetDrawConstants(
             Span<const uint8>(reinterpret_cast<const uint8*>(&constants), sizeof(constants)));
         graphics::VertexBufferBinding streams[graphics::MaxVertexStreams];
@@ -2991,6 +2995,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // AO·쓰지 않는 자원 자리)과 무작위 기저다.
     GraphTexture aoWhite{};
     GraphTexture aoRandom{};
+    // DBuffer decal이 없는 Forward+ view의 DBuffer 기본 셋(30.5절 RS7d3 — 처음 쓰는 view가
+    // 만든다)이다.
+    GraphTexture dbufferDefaults[3] = {};
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -3071,7 +3078,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         const bool drawMaterials = materials && pathCooked && deferredSupported;
-        prepass = desc_.depthPrepass || !drawMaterials;
+        // view decal 목록(30.5절 RS7d2·RS7d3 — 렌더 lane, 그리지 않는 원인은 decal마다 바뀔 때
+        // 로그)이다. prepass 결정 전에 만든다: Forward+ view의 DBuffer decal은 prepass를 강제한다
+        // (UE ShouldForceFullDepthPass). capture face view의 decal은 RS7d5다.
+        Array<ViewDecal> viewDecals(*allocator_);
+        const bool decalView = drawMaterials && !view.skyLightCapture && !view.reflectionCapture;
+        if (decalView) {
+            Array<DecalSkip> skipped(*allocator_);
+            if (auto built = BuildViewDecals(renderScene->Decals(), renderer_->Materials(),
+                                             view.view, false, viewDecals, skipped);
+                !built) {
+                return built;
+            }
+
+            ReportDecalSkips(scene, renderScene->Decals(), skipped.View(), viewDecals.View());
+        }
+
+        const bool dbufferDecals =
+            decalView && !deferred &&
+            ViewHasDecalStage(viewDecals.View(), DecalRenderStage::BeforeBasePass);
+        if (dbufferDecals && !desc_.depthPrepass && !decalForcedPrepassReported_) {
+            Log::Info(LogRenderer, "Renderer depth prepass is off, but a Forward+ view has DBuffer "
+                                   "decals; the prepass is drawn for that view");
+            decalForcedPrepassReported_ = true;
+        }
+
+        prepass = desc_.depthPrepass || !drawMaterials || dbufferDecals;
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
@@ -3617,22 +3649,44 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 화면 AO pass 사슬이다(30.4절 RS7c1·RS7c2). 꺼졌거나(capture face view 포함) 그리지 못하면
         // screen을 건드리지 않는다(호출자가 흰 1×1로 둔다). gbufferA는 Deferred만(Forward+는 깊이
         // 재구성 법선)이다.
-        // view decal 목록(30.5절 RS7d2 — 렌더 lane, 그리지 않는 원인은 decal마다 바뀔 때 로그)이다.
-        Array<ViewDecal> viewDecals(*allocator_);
-        bool viewDecalsBuilt = false;
-        const auto addDecals = [&](DecalRenderStage stage) noexcept -> Result<void> {
-            if (!viewDecalsBuilt) {
-                viewDecalsBuilt = true;
-                Array<DecalSkip> skipped(*allocator_);
-                if (auto built = BuildViewDecals(renderScene->Decals(), renderer_->Materials(),
-                                                 view.view, false, viewDecals, skipped);
-                    !built) {
-                    return built;
-                }
+        // Forward+ base pass가 읽는 DBuffer A·B·C다(30.5절 RS7d3). DBuffer decal이 없으면 clear
+        // 값의 1×1 기본 셋(그래프마다 한 번 — UE GetDBufferTextures의 시스템 기본 텍스처)이고,
+        // 있으면 DBuffer pass가 만든 view 크기 셋이다.
+        GraphTexture dbuffer[3] = {};
+        if (drawMaterials && !deferred) {
+            if (dbufferDefaults[0].IsNull()) {
+                const graphics::PixelFormat formats[] = {
+                    RendererDBufferAFormat, RendererDBufferBFormat, RendererDBufferCFormat};
+                const uint8 normalZero = 128;
+                const uint8 texels[3][4] = {
+                    {0, 0, 0, 255}, {normalZero, normalZero, normalZero, 255}, {0, 0, 0, 255}};
+                for (usize index = 0; index < 3; ++index) {
+                    graphics::TextureDesc defaultDesc;
+                    defaultDesc.width = 1;
+                    defaultDesc.height = 1;
+                    defaultDesc.format = formats[index];
+                    defaultDesc.usage = graphics::TextureUsage::Sampled;
+                    auto texture = graph.CreateTexture(defaultDesc, "DBufferDefault");
+                    if (!texture) {
+                        return Result<void>::Failure(texture.Error());
+                    }
 
-                ReportDecalSkips(scene, skipped.View());
+                    if (auto uploaded = graph.UploadTexture(texture.Value(), 0,
+                                                            Span<const uint8>(texels[index], 4));
+                        !uploaded) {
+                        return uploaded;
+                    }
+
+                    dbufferDefaults[index] = texture.Value();
+                }
             }
 
+            for (usize index = 0; index < 3; ++index) {
+                dbuffer[index] = dbufferDefaults[index];
+            }
+        }
+
+        const auto addDecals = [&](DecalRenderStage stage) noexcept -> Result<void> {
             DecalStageInputs decalInputs;
             decalInputs.stage = stage;
             decalInputs.decals = viewDecals.View();
@@ -3643,6 +3697,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             decalInputs.gbufferA = output.gbufferA;
             decalInputs.gbufferB = output.gbufferB;
             decalInputs.gbufferC = output.gbufferC;
+            decalInputs.dbufferA = dbuffer[0];
+            decalInputs.dbufferB = dbuffer[1];
+            decalInputs.dbufferC = dbuffer[2];
             decalInputs.depth = depth.Value();
             return AddDecalStage(device, handles, graph, cache, importedTextures, decalInputs);
         };
@@ -3867,6 +3924,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
                 .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics);
+            if (!deferred) {
+                // DBuffer(30.5절 RS7d3 — decal에 응답하는 머티리얼만 읽는다)다.
+                baseParameters->dbufferA.texture = dbuffer[0];
+                baseParameters->dbufferB.texture = dbuffer[1];
+                baseParameters->dbufferC.texture = dbuffer[2];
+                for (const GraphTexture& texture : dbuffer) {
+                    baseAccesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
+                }
+            }
+
             baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
@@ -4000,6 +4067,35 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // Forward+ DBuffer decal(30.5절 RS7d3 — UE ProcessBeforeBasePass: prepass·HZB 뒤, 화면 AO
+        // 앞)이다. DBuffer decal이 있으면 prepass가 켜져 있다(위 강제).
+        if (dbufferDecals) {
+            const graphics::PixelFormat formats[] = {RendererDBufferAFormat, RendererDBufferBFormat,
+                                                     RendererDBufferCFormat};
+            const char* names[] = {"DBufferA", "DBufferB", "DBufferC"};
+            for (usize index = 0; index < 3; ++index) {
+                graphics::TextureDesc dbufferDesc;
+                dbufferDesc.width = depthDesc.width;
+                dbufferDesc.height = depthDesc.height;
+                dbufferDesc.format = formats[index];
+                dbufferDesc.usage = graphics::TextureUsage::RenderTarget;
+                auto texture = graph.CreateTexture(dbufferDesc, names[index]);
+                if (!texture) {
+                    return Result<void>::Failure(texture.Error());
+                }
+
+                dbuffer[index] = texture.Value();
+            }
+
+            if (auto added = addDecals(DecalRenderStage::BeforeBasePass); !added) {
+                return added;
+            }
+
+            output.dbufferA = dbuffer[0];
+            output.dbufferB = dbuffer[1];
+            output.dbufferC = dbuffer[2];
+        }
+
         // Forward+ 화면 AO(30.4절 RS7c2 — HZB 뒤·base pass 앞, prepass 끔이면 없음)다.
         if (drawMaterials && !deferred) {
             if (auto added = addScreenAo(GraphTexture{}, forwardIndirectOcclusion); !added) {
@@ -4023,9 +4119,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // Forward+ Emissive decal(30.5절 RS7d3 — UE ProcessAfterBasePass: base pass 뒤 장면 색,
+        // 수신 스텐실)이다.
+        if (decalView && !deferred) {
+            if (auto added = addDecals(DecalRenderStage::Emissive); !added) {
+                return added;
+            }
+        }
+
         // Deferred GBuffer decal(30.5절 RS7d2 — UE BeforeLighting: base pass·HZB 뒤, 화면 AO 앞 —
         // AO가 decal 법선을 읽는다). capture face view의 decal은 RS7d5다.
-        if (drawMaterials && deferred && !view.reflectionCapture) {
+        if (decalView && deferred) {
             if (auto added = addDecals(DecalRenderStage::BeforeLighting); !added) {
                 return added;
             }

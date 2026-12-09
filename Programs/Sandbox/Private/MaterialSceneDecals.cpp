@@ -7,7 +7,7 @@
 #include <Renderer/DecalRendering.h>
 #include <stdio.h>
 
-// 머티리얼 장면 self-test의 decal 몫이다(Docs/Design/Renderer 30.5절 RS7d2b).
+// 머티리얼 장면 self-test의 decal 몫이다(Docs/Design/Renderer 30.5절 RS7d2b·RS7d3b).
 namespace sandbox {
 
 namespace {
@@ -25,6 +25,12 @@ constexpr double DecalHalfDepth = 30.0;
 constexpr double DecalHalfSize = 60.0;
 // 장면 E 벽은 world x 600 cm다(self-test Place가 카메라 x 100 cm에 벽 거리 500 cm를 더한다).
 constexpr double WallX = 600.0;
+// 법선 decal 상자 중심을 카메라 쪽으로 옮겨 벽이 local x 0.85에 오게 한다(fading = 4 − 4 × 0.85 =
+// 0.6 — 깊이 끝 fade 식을 본다).
+constexpr double NormalDecalWallLocalX = 0.85;
+// 수신 끔 cube는 벽 앞 15 cm(반 크기 10 cm — 벽에 닿지 않는다)다.
+constexpr double ReceiveOffCubeWallGap = 15.0;
+constexpr double ReceiveOffCubeScale = 0.2;
 
 // 상자 경계 근처(decal local |x| ≈ 1)는 GPU float와 CPU double 판정이 갈릴 수 있어 뺀다.
 constexpr double DecalBoundaryMargin = 1.0e-3;
@@ -33,19 +39,28 @@ constexpr int ByteTolerance = 2;
 constexpr int TenBitTolerance = 2;
 constexpr float ColorRelativeTolerance = 4.0e-3f;
 constexpr float ColorAbsoluteTolerance = 1.0e-4f;
+// 두 경로 decal 변화 대조(25.5절 RS2c와 같은 경로 차이 허용 — 채널 8/255 + 2%)다. 기준 프레임의
+// 경로 차이에 더한다.
+constexpr float PathTolerance = 8.0f / 255.0f;
+constexpr float PathRelativeTolerance = 0.02f;
 // 대조 픽셀 하한(decal마다, 수신 끔 cube)이다.
 constexpr rocks::uint32 MinDecalPixels = 200;
 constexpr rocks::uint32 MinReceiveOffPixels = 20;
+// DBuffer B의 법선 0(UE 128/255)이다.
+constexpr float DBufferNormalZero = 128.0f / 255.0f;
 
-rocks::Mat4d DecalBox(double y, double z) noexcept {
+rocks::Mat4d DecalBox(double x, double y, double z) noexcept {
     return rocks::Mat4d::FromRows(
         rocks::Vec4d(DecalHalfDepth, 0.0, 0.0, 0.0), rocks::Vec4d(0.0, DecalHalfSize, 0.0, 0.0),
-        rocks::Vec4d(0.0, 0.0, DecalHalfSize, 0.0), rocks::Vec4d(WallX, y, z, 1.0));
+        rocks::Vec4d(0.0, 0.0, DecalHalfSize, 0.0), rocks::Vec4d(x, y, z, 1.0));
 }
 
-const DecalTestSpec Specs[] = {{DecalTestKind::BaseColor, DecalBox(130.0, 100.0)},
-                               {DecalTestKind::NormalRoughness, DecalBox(-140.0, 110.0)},
-                               {DecalTestKind::Emissive, DecalBox(130.0, -120.0)}};
+const DecalTestSpec Specs[] = {
+    {DecalTestKind::BaseColor, DecalBox(WallX, 130.0, 100.0)},
+    {DecalTestKind::NormalRoughness,
+     DecalBox(WallX - NormalDecalWallLocalX * DecalHalfDepth, -140.0, 110.0)},
+    {DecalTestKind::Emissive, DecalBox(WallX, 130.0, -120.0)}};
+static_assert(sizeof(Specs) / sizeof(Specs[0]) == DecalTestSpecCount);
 
 float HalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     const rocks::uint16 bits =
@@ -86,6 +101,12 @@ int Distance(int left, int right) noexcept {
     return left > right ? left - right : right - left;
 }
 
+bool Same(const rocks::Array<rocks::uint8>& before, const rocks::Array<rocks::uint8>& after,
+          rocks::usize offset, rocks::usize bytes) noexcept {
+    return rocks::platform::MemoryCompare(before.Data() + offset, after.Data() + offset, bytes) ==
+           0;
+}
+
 // 픽셀의 decal 판정이다.
 enum class Coverage : rocks::uint8 {
     Outside,
@@ -104,14 +125,121 @@ Coverage CoverageOf(const rocks::Vec3d& local) noexcept {
     return extent < 1.0 - DecalBoundaryMargin ? Coverage::Inside : Coverage::Uncertain;
 }
 
+rocks::uint32 SpecIndexOf(DecalTestKind kind) noexcept {
+    for (rocks::uint32 index = 0; index < DecalTestSpecCount; ++index) {
+        if (Specs[index].kind == kind) {
+            return index;
+        }
+    }
+
+    return DecalTestSpecCount;
+}
+
+// decal 프레임 대조의 공통 준비다(두 프레임 크기·view, decal 행렬, 법선 decal의 world 법선).
+struct DecalFrameSetup {
+    rocks::render::DecalTransforms transforms[DecalTestSpecCount];
+    rocks::Vec3d decalNormal;
+    rocks::uint32 width = 0;
+};
+
+bool PrepareDecalFrames(const DecalFrameReadback& baseline, const DecalFrameReadback& decals,
+                        DecalCheck check, DecalFrameSetup& setup) noexcept {
+    const rocks::render::RenderView& view = decals.view;
+    const bool sameSize = baseline.view.bufferSize.x == view.bufferSize.x &&
+                          baseline.view.bufferSize.y == view.bufferSize.y &&
+                          baseline.color.Size() == decals.color.Size() &&
+                          baseline.depth.Size() == decals.depth.Size() &&
+                          baseline.stencil.Size() == decals.stencil.Size();
+    check(sameSize, "the decal baseline and decal frames have the same size");
+    check(baseline.view.preExposure == DecalTestPreExposure &&
+              view.preExposure == DecalTestPreExposure,
+          "the decal frames use the test pre-exposure");
+    if (!sameSize) {
+        return false;
+    }
+
+    for (rocks::uint32 index = 0; index < DecalTestSpecCount; ++index) {
+        auto computed = rocks::render::ComputeDecalTransforms(Specs[index].decalToWorld, view);
+        check(computed.IsOk(), "the decal test transforms are invertible");
+        if (!computed) {
+            return false;
+        }
+
+        setup.transforms[index] = computed.Value();
+    }
+
+    const rocks::uint32 normalIndex = SpecIndexOf(DecalTestKind::NormalRoughness);
+    const rocks::Vec3d tangent(NormalDecalTangentNormal[0], NormalDecalTangentNormal[1],
+                               NormalDecalTangentNormal[2]);
+    setup.decalNormal =
+        rocks::render::TransformDecalNormal(tangent, setup.transforms[normalIndex].invScale,
+                                            setup.transforms[normalIndex].decalToTranslatedWorld);
+    setup.width = static_cast<rocks::uint32>(view.bufferSize.x);
+    return true;
+}
+
+// 픽셀 하나의 decal 판정(상자 번호 — 밖이면 DecalTestSpecCount, 경계 근처면 uncertain)이다.
+struct DecalPixel {
+    bool uncertain = false;
+    rocks::uint32 inside = DecalTestSpecCount;
+    float deviceZ = 0.0f;
+    float fading = 0.0f;
+    bool receives = false;
+};
+
+DecalPixel ClassifyDecalPixel(const DecalFrameSetup& setup, const DecalFrameReadback& decals,
+                              rocks::int32 x, rocks::int32 y, rocks::usize pixel) noexcept {
+    DecalPixel out;
+    out.deviceZ = FloatAt(decals.depth, pixel);
+    out.receives = (decals.stencil[pixel] & rocks::render::RendererStencilReceiveDecal) != 0;
+    for (rocks::uint32 index = 0; out.deviceZ > 0.0f && index < DecalTestSpecCount; ++index) {
+        const rocks::Vec3d local = rocks::render::SvPositionToDecalLocal(
+            setup.transforms[index].svPositionToDecal, x + 0.5, y + 0.5, out.deviceZ);
+        const Coverage coverage = CoverageOf(local);
+        out.uncertain = out.uncertain || coverage == Coverage::Uncertain;
+        if (coverage == Coverage::Inside) {
+            out.inside = index;
+            out.fading = rocks::render::ComputeDecalPixel(local, 1.0f).fading;
+        }
+    }
+
+    return out;
+}
+
+// emissive decal 픽셀: 장면 색 차이 = emissive × pre-exposure × fading이다(GBuffer·조명은 같다).
+bool EmissiveAdded(const DecalFrameReadback& baseline, const DecalFrameReadback& decals,
+                   rocks::usize pixel, float fading) noexcept {
+    bool ok = true;
+    for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+        const float before = HalfAt(baseline.color, pixel * 4 + channel);
+        const float after = HalfAt(decals.color, pixel * 4 + channel);
+        const float expected =
+            before + EmissiveDecalColor[channel] * fading * decals.view.preExposure;
+        const float tolerance =
+            ColorRelativeTolerance * rocks::math::Max(rocks::math::Abs(after), 1.0f) +
+            ColorAbsoluteTolerance;
+        ok = ok && rocks::math::Abs(after - expected) <= tolerance;
+    }
+
+    return ok;
+}
+
+const char* const KindNames[DecalTestSpecCount] = {"base color", "normal and roughness",
+                                                   "emissive"};
+
 } // namespace
 
 bool ExportDecalFrame(rocks::render::RenderGraph& graph,
                       const rocks::render::RendererSceneOutput& output,
                       rocks::render::RenderHandle (&exported)[DecalExportCount]) noexcept {
     const rocks::render::GraphTexture textures[DecalExportCount] = {
-        output.sceneColor, output.depth, output.gbufferA, output.gbufferB, output.gbufferC};
+        output.sceneColor, output.depth,    output.gbufferA, output.gbufferB,
+        output.gbufferC,   output.dbufferA, output.dbufferB, output.dbufferC};
     for (rocks::uint32 index = 0; index < DecalExportCount; ++index) {
+        if (textures[index].IsNull()) {
+            continue;
+        }
+
         auto handle = graph.ExportTexture(textures[index]);
         if (!handle) {
             return false;
@@ -147,8 +275,17 @@ void ReadDecalFrame(rocks::graphics::Device& device, rocks::render::RenderHandle
                           {&out.stencil, pixels, 1, 1},
                           {&out.gbufferA, pixels * 4, 0, 2},
                           {&out.gbufferB, pixels * 4, 0, 3},
-                          {&out.gbufferC, pixels * 4, 0, 4}};
+                          {&out.gbufferC, pixels * 4, 0, 4},
+                          {&out.dbufferA, pixels * 4, 0, 5},
+                          {&out.dbufferB, pixels * 4, 0, 6},
+                          {&out.dbufferC, pixels * 4, 0, 7}};
     for (const Read& read : reads) {
+        // 출력에 없던 텍스처(export하지 않은 자리)는 비워 둔다.
+        if (exported[read.export_].IsNull()) {
+            read.bytes->Clear();
+            continue;
+        }
+
         auto texture = handles.Texture(exported[read.export_]);
         out.present = out.present && texture && read.bytes->TryResize(read.size) &&
                       device.ReadTexture(texture.Value(), 0, read.plane, read.bytes->View()).IsOk();
@@ -164,115 +301,80 @@ rocks::Span<const DecalTestSpec> DecalTestSpecs() noexcept {
 }
 
 rocks::Mat4d DecalReceiveOffCube() noexcept {
-    // 첫 decal 상자(y 130, z 100) 안, 벽(x 600) 앞 x 585(반 크기 10 cm — cube mesh 한 변 100 cm ×
-    // 0.2).
-    constexpr double Scale = 0.2;
+    // base color decal 상자(y 130, z 100) 안, 벽 앞(cube mesh 한 변 100 cm × 0.2).
+    const rocks::Mat4d& box = Specs[SpecIndexOf(DecalTestKind::BaseColor)].decalToWorld;
+    const rocks::Vec3d center = box.GetTranslation();
     return rocks::Mat4d::FromRows(
-        rocks::Vec4d(Scale, 0.0, 0.0, 0.0), rocks::Vec4d(0.0, Scale, 0.0, 0.0),
-        rocks::Vec4d(0.0, 0.0, Scale, 0.0), rocks::Vec4d(WallX - 15.0, 130.0, 100.0, 1.0));
+        rocks::Vec4d(ReceiveOffCubeScale, 0.0, 0.0, 0.0),
+        rocks::Vec4d(0.0, ReceiveOffCubeScale, 0.0, 0.0),
+        rocks::Vec4d(0.0, 0.0, ReceiveOffCubeScale, 0.0),
+        rocks::Vec4d(WallX - ReceiveOffCubeWallGap, center.y, center.z, 1.0));
 }
 
 void CheckDecalFrames(const char* label, const DecalFrameReadback& baseline,
-                      const DecalFrameReadback& decals, rocks::Allocator& allocator,
-                      DecalCheck check) noexcept {
-    (void)allocator;
+                      const DecalFrameReadback& decals, DecalCheck check) noexcept {
     check(baseline.present && decals.present, "the decal frames are read back");
     if (!baseline.present || !decals.present) {
         return;
     }
 
-    const rocks::render::RenderView& view = decals.view;
-    constexpr rocks::uint32 SpecCount = sizeof(Specs) / sizeof(Specs[0]);
-    rocks::render::DecalTransforms transforms[SpecCount];
-    for (rocks::uint32 index = 0; index < SpecCount; ++index) {
-        auto computed = rocks::render::ComputeDecalTransforms(Specs[index].decalToWorld, view);
-        check(computed.IsOk(), "the decal test transforms are invertible");
-        if (!computed) {
-            return;
-        }
-
-        transforms[index] = computed.Value();
+    DecalFrameSetup setup;
+    if (!PrepareDecalFrames(baseline, decals, check, setup)) {
+        return;
     }
 
-    const rocks::Vec3d tangent(NormalDecalTangentNormal[0], NormalDecalTangentNormal[1],
-                               NormalDecalTangentNormal[2]);
-    const rocks::Vec3d decalNormal = rocks::render::TransformDecalNormal(
-        tangent, transforms[1].invScale, transforms[1].decalToTranslatedWorld);
-    const float encodedNormal[3] = {static_cast<float>(decalNormal.x) * 0.5f + 0.5f,
-                                    static_cast<float>(decalNormal.y) * 0.5f + 0.5f,
-                                    static_cast<float>(decalNormal.z) * 0.5f + 0.5f};
-    const rocks::uint32 width = static_cast<rocks::uint32>(view.bufferSize.x);
+    const rocks::render::RenderView& view = decals.view;
+    const float encodedNormal[3] = {static_cast<float>(setup.decalNormal.x) * 0.5f + 0.5f,
+                                    static_cast<float>(setup.decalNormal.y) * 0.5f + 0.5f,
+                                    static_cast<float>(setup.decalNormal.z) * 0.5f + 0.5f};
     rocks::uint32 unchangedMismatches = 0;
-    rocks::uint32 kindPixels[SpecCount] = {};
-    rocks::uint32 kindMismatches[SpecCount] = {};
+    rocks::uint32 depthStencilMismatches = 0;
+    rocks::uint32 kindPixels[DecalTestSpecCount] = {};
+    rocks::uint32 kindMismatches[DecalTestSpecCount] = {};
+    rocks::uint32 fadedPixels = 0;
     rocks::uint32 receiveOff = 0;
     rocks::uint32 uncertain = 0;
-    // 진단: 깊이가 있는 픽셀, 수신 bit 픽셀, decal 상자 안 픽셀(수신 무관), 두 프레임 GBuffer C가
-    // 다른 픽셀이다(실패 때 출력).
+    // 진단: 깊이가 있는 픽셀, 수신 bit 픽셀, decal 상자 안 픽셀(수신 무관)이다(실패 때 출력).
     rocks::uint32 covered = 0;
     rocks::uint32 receiving = 0;
-    rocks::uint32 insideAny[SpecCount] = {};
-    rocks::uint32 changedC = 0;
-    // emissive 픽셀의 pre-exposure 추정(장면 색 차이 ÷ emissive × opacity)이다.
-    float exposureReference = -1.0f;
+    rocks::uint32 insideAny[DecalTestSpecCount] = {};
     for (rocks::int32 y = view.viewRectMin.y; y < view.viewRectMin.y + view.renderSize.y; ++y) {
         for (rocks::int32 x = view.viewRectMin.x; x < view.viewRectMin.x + view.renderSize.x; ++x) {
             const rocks::usize pixel =
-                static_cast<rocks::usize>(y) * width + static_cast<rocks::usize>(x);
-            const float deviceZ = FloatAt(decals.depth, pixel);
-            const bool receives =
-                (decals.stencil[pixel] & rocks::render::RendererStencilReceiveDecal) != 0;
-            rocks::uint32 inside = SpecCount;
-            bool skip = false;
-            for (rocks::uint32 index = 0; deviceZ > 0.0f && index < SpecCount; ++index) {
-                const rocks::Vec3d local = rocks::render::SvPositionToDecalLocal(
-                    transforms[index].svPositionToDecal, x + 0.5, y + 0.5, deviceZ);
-                const Coverage coverage = CoverageOf(local);
-                skip = skip || coverage == Coverage::Uncertain;
-                inside = coverage == Coverage::Inside ? index : inside;
-            }
-
-            if (skip) {
+                static_cast<rocks::usize>(y) * setup.width + static_cast<rocks::usize>(x);
+            // decal pass는 깊이·스텐실을 쓰지 않는다(읽기 전용 attachment).
+            depthStencilMismatches += Same(baseline.depth, decals.depth, pixel * 4, 4) &&
+                                              baseline.stencil[pixel] == decals.stencil[pixel]
+                                          ? 0u
+                                          : 1u;
+            const DecalPixel classified = ClassifyDecalPixel(setup, decals, x, y, pixel);
+            if (classified.uncertain) {
                 ++uncertain;
                 continue;
             }
 
-            covered += deviceZ > 0.0f ? 1u : 0u;
-            receiving += receives ? 1u : 0u;
-            if (inside < SpecCount) {
+            const rocks::uint32 inside = classified.inside;
+            covered += classified.deviceZ > 0.0f ? 1u : 0u;
+            receiving += classified.receives ? 1u : 0u;
+            if (inside < DecalTestSpecCount) {
                 ++insideAny[inside];
+                receiveOff += classified.receives ? 0u : 1u;
             }
 
-            changedC += rocks::platform::MemoryCompare(baseline.gbufferC.Data() + pixel * 4,
-                                                       decals.gbufferC.Data() + pixel * 4, 4) != 0
-                            ? 1u
-                            : 0u;
-            if (inside < SpecCount && !receives) {
-                ++receiveOff;
-            }
-
-            const bool decalled = inside < SpecCount && receives;
-            const DecalTestKind kind = decalled ? Specs[inside].kind : DecalTestKind::BaseColor;
-            const auto same = [&](const rocks::Array<rocks::uint8>& before,
-                                  const rocks::Array<rocks::uint8>& after, rocks::usize offset,
-                                  rocks::usize bytes) noexcept {
-                return rocks::platform::MemoryCompare(before.Data() + offset, after.Data() + offset,
-                                                      bytes) == 0;
-            };
-            const bool sameA = same(baseline.gbufferA, decals.gbufferA, pixel * 4, 4);
-            const bool sameB = same(baseline.gbufferB, decals.gbufferB, pixel * 4, 4);
-            const bool sameC = same(baseline.gbufferC, decals.gbufferC, pixel * 4, 4);
-            const bool sameColor = same(baseline.color, decals.color, pixel * 8, 8);
-            if (!decalled) {
+            const bool sameA = Same(baseline.gbufferA, decals.gbufferA, pixel * 4, 4);
+            const bool sameB = Same(baseline.gbufferB, decals.gbufferB, pixel * 4, 4);
+            const bool sameC = Same(baseline.gbufferC, decals.gbufferC, pixel * 4, 4);
+            const bool sameColor = Same(baseline.color, decals.color, pixel * 8, 8);
+            if (inside == DecalTestSpecCount || !classified.receives) {
                 unchangedMismatches += sameA && sameB && sameC && sameColor ? 0u : 1u;
                 continue;
             }
 
             ++kindPixels[inside];
-            const rocks::Vec3d local = rocks::render::SvPositionToDecalLocal(
-                transforms[inside].svPositionToDecal, x + 0.5, y + 0.5, deviceZ);
-            const float fading = rocks::render::ComputeDecalPixel(local, 1.0f).fading;
+            const float fading = classified.fading;
+            fadedPixels += fading < 1.0f ? 1u : 0u;
             bool ok = true;
+            const DecalTestKind kind = Specs[inside].kind;
             if (kind == DecalTestKind::BaseColor) {
                 // NoNormal 모드: C rgb = lerp(dst, src, α)(sRGB 대상 — 블렌드는 선형), C a·A·B
                 // 그대로.
@@ -311,61 +413,238 @@ void CheckDecalFrames(const char* label, const DecalFrameReadback& baseline,
                 ok = ok && (before >> 30) == (after >> 30) &&
                      baseline.gbufferB[pixel * 4 + 3] == decals.gbufferB[pixel * 4 + 3] && sameC;
             } else {
-                // emissive: GBuffer 그대로, 장면 색 차이 = emissive × pre-exposure × α(조명은
-                // 같다).
-                ok = sameA && sameB && sameC;
-                for (rocks::uint32 channel = 0; channel < 3 && ok; ++channel) {
-                    const float before = HalfAt(baseline.color, pixel * 4 + channel);
-                    const float after = HalfAt(decals.color, pixel * 4 + channel);
-                    const float added = EmissiveDecalColor[channel] * fading;
-                    if (exposureReference < 0.0f && fading >= 1.0f && channel == 0) {
-                        exposureReference = (after - before) / added;
-                    }
-
-                    const float expected = before + added * exposureReference;
-                    const float tolerance =
-                        ColorRelativeTolerance * rocks::math::Max(rocks::math::Abs(after), 1.0f) +
-                        ColorAbsoluteTolerance;
-                    ok =
-                        exposureReference > 0.0f && rocks::math::Abs(after - expected) <= tolerance;
-                }
+                ok = sameA && sameB && sameC && EmissiveAdded(baseline, decals, pixel, fading);
             }
 
             kindMismatches[inside] += ok ? 0u : 1u;
         }
     }
 
-    const char* const names[SpecCount] = {"base color", "normal and roughness", "emissive"};
-    for (rocks::uint32 index = 0; index < SpecCount; ++index) {
-        if (kindMismatches[index] != 0 || kindPixels[index] < MinDecalPixels) {
+    bool kindsOk = true;
+    for (rocks::uint32 index = 0; index < DecalTestSpecCount; ++index) {
+        const bool kindOk = kindMismatches[index] == 0 && kindPixels[index] >= MinDecalPixels;
+        kindsOk = kindsOk && kindOk;
+        if (!kindOk) {
             printf("    %s %s decal: %u of %u pixels differ from the CPU blend\n", label,
-                   names[index], kindMismatches[index], kindPixels[index]);
+                   KindNames[index], kindMismatches[index], kindPixels[index]);
         }
     }
 
-    if (kindPixels[0] < MinDecalPixels || kindPixels[1] < MinDecalPixels ||
-        kindPixels[2] < MinDecalPixels) {
-        printf("    %s decal coverage: %u covered, %u receiving, inside %u/%u/%u, %u GBuffer C "
-               "changed\n",
-               label, covered, receiving, insideAny[0], insideAny[1], insideAny[2], changedC);
+    if (!kindsOk) {
+        printf("    %s decal coverage: %u covered, %u receiving, inside %u/%u/%u, %u faded\n",
+               label, covered, receiving, insideAny[0], insideAny[1], insideAny[2], fadedPixels);
     }
 
-    if (unchangedMismatches != 0 || receiveOff < MinReceiveOffPixels) {
-        printf("    %s decal frame: %u pixels outside decals changed, %u receive-off pixels, %u "
-               "uncertain\n",
-               label, unchangedMismatches, receiveOff, uncertain);
+    if (unchangedMismatches != 0 || receiveOff < MinReceiveOffPixels ||
+        depthStencilMismatches != 0) {
+        printf("    %s decal frame: %u pixels outside decals changed, %u depth or stencil "
+               "changed, %u receive-off pixels, %u uncertain\n",
+               label, unchangedMismatches, depthStencilMismatches, receiveOff, uncertain);
     }
 
-    check(kindPixels[0] >= MinDecalPixels && kindMismatches[0] == 0,
+    const rocks::uint32 baseColor = SpecIndexOf(DecalTestKind::BaseColor);
+    const rocks::uint32 normal = SpecIndexOf(DecalTestKind::NormalRoughness);
+    const rocks::uint32 emissive = SpecIndexOf(DecalTestKind::Emissive);
+    check(kindPixels[baseColor] >= MinDecalPixels && kindMismatches[baseColor] == 0,
           "a base color decal blends GBuffer C like the CPU reference");
-    check(kindPixels[1] >= MinDecalPixels && kindMismatches[1] == 0,
+    check(kindPixels[normal] >= MinDecalPixels && kindMismatches[normal] == 0,
           "a normal and roughness decal blends GBuffer A and B like the CPU reference");
-    check(kindPixels[2] >= MinDecalPixels && kindMismatches[2] == 0 && exposureReference > 0.0f,
-          "an emissive decal adds its emissive to the scene color before lighting");
+    check(fadedPixels >= MinDecalPixels, "the depth-end decal fade is exercised");
+    check(kindPixels[emissive] >= MinDecalPixels && kindMismatches[emissive] == 0,
+          "an emissive decal adds emissive x pre-exposure to the scene color before lighting");
     check(unchangedMismatches == 0,
           "pixels outside decals and on receive-off instances are bit-identical to the baseline");
+    check(depthStencilMismatches == 0, "decal passes leave scene depth and stencil unchanged");
     check(receiveOff >= MinReceiveOffPixels,
           "the receive-off instance covers pixels inside a decal box");
+}
+
+void CheckForwardDecalFrames(const char* label, const DecalFrameReadback& baseline,
+                             const DecalFrameReadback& decals,
+                             const DecalFrameReadback& deferredBaseline,
+                             const DecalFrameReadback& deferredDecals, DecalCheck check) noexcept {
+    check(baseline.present && decals.present && deferredBaseline.present && deferredDecals.present,
+          "the Forward+ decal frames are read back");
+    if (!baseline.present || !decals.present || !deferredBaseline.present ||
+        !deferredDecals.present) {
+        return;
+    }
+
+    DecalFrameSetup setup;
+    if (!PrepareDecalFrames(baseline, decals, check, setup)) {
+        return;
+    }
+
+    const rocks::render::RenderView& view = decals.view;
+    const rocks::usize pixels = static_cast<rocks::usize>(view.bufferSize.x) * view.bufferSize.y;
+    const bool dbufferRead = decals.dbufferA.Size() == pixels * 4 &&
+                             decals.dbufferB.Size() == pixels * 4 &&
+                             decals.dbufferC.Size() == pixels * 4;
+    // 경로 대조는 같은 카메라·같은 크기의 Deferred view 픽셀이다.
+    const bool pathComparable = deferredDecals.view.bufferSize.x == view.bufferSize.x &&
+                                deferredDecals.view.bufferSize.y == view.bufferSize.y &&
+                                deferredDecals.view.viewRectMin.x == view.viewRectMin.x &&
+                                deferredDecals.view.viewRectMin.y == view.viewRectMin.y &&
+                                deferredBaseline.color.Size() == decals.color.Size() &&
+                                deferredDecals.color.Size() == decals.color.Size();
+    check(dbufferRead, "the Forward+ decal frame has DBuffer textures");
+    check(pathComparable, "the Forward+ and Deferred decal views have the same pixels");
+    if (!dbufferRead || !pathComparable) {
+        return;
+    }
+
+    const float encodedNormal[3] = {
+        static_cast<float>(setup.decalNormal.x) * 0.5f + DBufferNormalZero,
+        static_cast<float>(setup.decalNormal.y) * 0.5f + DBufferNormalZero,
+        static_cast<float>(setup.decalNormal.z) * 0.5f + DBufferNormalZero};
+    const int normalZero = Quantize(DBufferNormalZero, 255.0f);
+    rocks::uint32 unchangedMismatches = 0;
+    rocks::uint32 depthStencilMismatches = 0;
+    rocks::uint32 dbufferPixels[DecalTestSpecCount + 1] = {};
+    rocks::uint32 dbufferMismatches[DecalTestSpecCount + 1] = {};
+    rocks::uint32 kindPixels[DecalTestSpecCount] = {};
+    rocks::uint32 kindChanged[DecalTestSpecCount] = {};
+    rocks::uint32 kindMismatches[DecalTestSpecCount] = {};
+    rocks::uint32 receiveOff = 0;
+    rocks::uint32 uncertain = 0;
+    for (rocks::int32 y = view.viewRectMin.y; y < view.viewRectMin.y + view.renderSize.y; ++y) {
+        for (rocks::int32 x = view.viewRectMin.x; x < view.viewRectMin.x + view.renderSize.x; ++x) {
+            const rocks::usize pixel =
+                static_cast<rocks::usize>(y) * setup.width + static_cast<rocks::usize>(x);
+            depthStencilMismatches += Same(baseline.depth, decals.depth, pixel * 4, 4) &&
+                                              baseline.stencil[pixel] == decals.stencil[pixel]
+                                          ? 0u
+                                          : 1u;
+            const DecalPixel classified = ClassifyDecalPixel(setup, decals, x, y, pixel);
+            if (classified.uncertain) {
+                ++uncertain;
+                continue;
+            }
+
+            const rocks::uint32 inside = classified.inside;
+            // DBuffer(스텐실을 보지 않는다 — 수신 끔 인스턴스에도 쓴다): 블렌드 RGB = Src × α +
+            // Dst × (1 − α), A = Dst × (1 − α), 쓰지 않는 대상은 clear 값 그대로다.
+            int expected[3][4] = {
+                {0, 0, 0, 255}, {normalZero, normalZero, normalZero, 255}, {0, 0, 0, 255}};
+            const DecalTestKind kind =
+                inside < DecalTestSpecCount ? Specs[inside].kind : DecalTestKind::Emissive;
+            if (kind == DecalTestKind::BaseColor) {
+                const float alpha = BaseColorDecalOpacity * classified.fading;
+                for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+                    expected[0][channel] =
+                        Quantize(LinearToSrgb(BaseColorDecalColor[channel] * alpha), 255.0f);
+                }
+
+                expected[0][3] = Quantize(1.0f - alpha, 255.0f);
+            } else if (kind == DecalTestKind::NormalRoughness) {
+                const float alpha = classified.fading;
+                for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+                    expected[1][channel] = Quantize(encodedNormal[channel] * alpha +
+                                                        DBufferNormalZero * (1.0f - alpha),
+                                                    255.0f);
+                    expected[2][channel] = Quantize(NormalDecalSurface[channel] * alpha, 255.0f);
+                }
+
+                expected[1][3] = Quantize(1.0f - alpha, 255.0f);
+                expected[2][3] = Quantize(1.0f - alpha, 255.0f);
+            }
+
+            const rocks::Array<rocks::uint8>* dbuffers[3] = {&decals.dbufferA, &decals.dbufferB,
+                                                             &decals.dbufferC};
+            bool dbufferOk = true;
+            for (rocks::uint32 target = 0; target < 3; ++target) {
+                for (rocks::uint32 channel = 0; channel < 4; ++channel) {
+                    dbufferOk = dbufferOk &&
+                                Distance(expected[target][channel],
+                                         (*dbuffers[target])[pixel * 4 + channel]) <= ByteTolerance;
+                }
+            }
+
+            ++dbufferPixels[inside];
+            dbufferMismatches[inside] += dbufferOk ? 0u : 1u;
+            if (inside < DecalTestSpecCount) {
+                receiveOff += classified.receives ? 0u : 1u;
+            }
+
+            const bool sameColor = Same(baseline.color, decals.color, pixel * 8, 8);
+            if (inside == DecalTestSpecCount || !classified.receives) {
+                unchangedMismatches += sameColor ? 0u : 1u;
+                continue;
+            }
+
+            ++kindPixels[inside];
+            if (kind == DecalTestKind::Emissive) {
+                kindMismatches[inside] +=
+                    EmissiveAdded(baseline, decals, pixel, classified.fading) ? 0u : 1u;
+                continue;
+            }
+
+            // base pass 적용: 장면 색이 바뀌고, 그 결과는 Deferred 경로(GBuffer decal)와 기준
+            // 프레임의 경로 차이 + 경로 허용 안이다(decal 하나의 선형 블렌드는 두 경로가 같다 —
+            // 저장 양자화 차이만).
+            kindChanged[inside] += sameColor ? 0u : 1u;
+            bool pathOk = true;
+            for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+                const float forward = HalfAt(decals.color, pixel * 4 + channel);
+                const float deferred = HalfAt(deferredDecals.color, pixel * 4 + channel);
+                const float baseDifference =
+                    rocks::math::Abs(HalfAt(baseline.color, pixel * 4 + channel) -
+                                     HalfAt(deferredBaseline.color, pixel * 4 + channel));
+                pathOk = pathOk && rocks::math::Abs(forward - deferred) <=
+                                       baseDifference + PathTolerance +
+                                           PathRelativeTolerance * rocks::math::Abs(forward);
+            }
+
+            kindMismatches[inside] += pathOk ? 0u : 1u;
+        }
+    }
+
+    bool dbufferOk = dbufferMismatches[DecalTestSpecCount] == 0;
+    for (rocks::uint32 index = 0; index <= DecalTestSpecCount; ++index) {
+        if (dbufferMismatches[index] != 0) {
+            printf("    %s Forward+ DBuffer %s: %u of %u pixels differ from the CPU blend\n", label,
+                   index < DecalTestSpecCount ? KindNames[index] : "outside decals",
+                   dbufferMismatches[index], dbufferPixels[index]);
+        }
+
+        dbufferOk = dbufferOk && dbufferMismatches[index] == 0;
+    }
+
+    for (rocks::uint32 index = 0; index < DecalTestSpecCount; ++index) {
+        if (kindMismatches[index] != 0 || kindPixels[index] < MinDecalPixels) {
+            printf("    %s Forward+ %s decal: %u of %u pixels differ, %u changed\n", label,
+                   KindNames[index], kindMismatches[index], kindPixels[index], kindChanged[index]);
+        }
+    }
+
+    if (unchangedMismatches != 0 || receiveOff < MinReceiveOffPixels ||
+        depthStencilMismatches != 0) {
+        printf("    %s Forward+ decal frame: %u pixels outside decals changed, %u depth or "
+               "stencil changed, %u receive-off pixels, %u uncertain\n",
+               label, unchangedMismatches, depthStencilMismatches, receiveOff, uncertain);
+    }
+
+    const rocks::uint32 baseColor = SpecIndexOf(DecalTestKind::BaseColor);
+    const rocks::uint32 normal = SpecIndexOf(DecalTestKind::NormalRoughness);
+    const rocks::uint32 emissive = SpecIndexOf(DecalTestKind::Emissive);
+    check(dbufferOk && dbufferPixels[baseColor] >= MinDecalPixels &&
+              dbufferPixels[normal] >= MinDecalPixels,
+          "Forward+ DBuffer decals blend DBuffer A, B and C like the CPU reference");
+    check(kindPixels[baseColor] >= MinDecalPixels && kindMismatches[baseColor] == 0 &&
+              kindChanged[baseColor] >= MinDecalPixels,
+          "the Forward+ base pass applies a base color DBuffer decal like the Deferred path");
+    check(kindPixels[normal] >= MinDecalPixels && kindMismatches[normal] == 0 &&
+              kindChanged[normal] >= MinDecalPixels,
+          "the Forward+ base pass applies a normal and roughness DBuffer decal like the Deferred "
+          "path");
+    check(kindPixels[emissive] >= MinDecalPixels && kindMismatches[emissive] == 0,
+          "a Forward+ emissive decal adds emissive x pre-exposure after the base pass");
+    check(unchangedMismatches == 0, "Forward+ pixels outside decals and on receive-off instances "
+                                    "are bit-identical to the baseline");
+    check(depthStencilMismatches == 0,
+          "Forward+ decal frames keep the scene depth and stencil of the baseline");
+    check(receiveOff >= MinReceiveOffPixels,
+          "the receive-off instance covers Forward+ pixels inside a decal box");
 }
 
 } // namespace sandbox

@@ -259,6 +259,11 @@ struct alignas(16) SkyAtmosphereConstants {
     shader::ShaderFloat4 atmosphereLight1DiskLuminance;
 };
 
+// 그리기 flag bit: 이 base pass 묶음의 인스턴스가 decal을 받는다(Renderer 30.5절 RS7d3 — UE
+// PRIMITIVE_SCENE_DATA_FLAG_DECAL_RECEIVER, HLSL은 Shared/DecalDefinitions.h
+// MESH_DRAW_FLAG_RECEIVES_DECALS). Forward+ base pass가 DBuffer를 적용할지 정한다.
+inline constexpr uint32 MeshDrawFlagReceivesDecals = 1u << 0;
+
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshDraw", RootConstants)
@@ -268,8 +273,9 @@ struct alignas(16) MeshDrawConstants {
     // 이 그리기 메시의 UV 채널 수다(0–8). 셰이더가 머티리얼이 읽는 채널을 이 수로 clamp한다(UE
     // LocalVertexFactory의 VF_NumTexcoords — Renderer 21.5절).
     uint32 texCoordCount = 0;
+    // MeshDrawFlag* bit다(base pass 밖은 0).
+    uint32 drawFlags = 0;
     uint32 reserved0 = 0;
-    uint32 reserved1 = 0;
 };
 
 // HZB 생성 CS의 dispatch별 상수다(32 byte, Renderer 22.9.1절 개정 30 — 생성 HLSL
@@ -352,6 +358,11 @@ struct alignas(16) MeshPassParameters {
     // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지
     // 않는 1×1×1 빈 볼륨)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+    // DBuffer A·B·C(Forward+ base pass만 묶는다, Renderer 30.5절 RS7d3 — 정수 Load, DBuffer decal이
+    // 없는 view는 clear 값의 1×1). decal에 응답하는 머티리얼 셰이더만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> dbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dbufferC;
 };
 
 // Deferred 조명 pass 파라미터 구조체다(Renderer 25.4절 RS2b — 엔진 타입 DeferredLightingPixel).
