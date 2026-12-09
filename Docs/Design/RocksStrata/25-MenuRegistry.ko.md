@@ -75,6 +75,7 @@ ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 �
 
 ### 25.7 한계와 후속
 
+- 명령 목록 여럿(`MenuFillContext::AddCommands` — UE `AppendCommandList`)은 26장 STD89(ST5d1)가 STD79를 넓힌다.
 - 위젯 항목(UE `FToolMenuEntry::InitWidget`), 항목 보이기 delegate, 사용자 메뉴 편집(UE customization·profile), 스크립트 항목은 후속이다. 단축키 재지정·명령 집합 등록은 ST5d, 메뉴에서 단축키 충돌 알림도 ST5d다.
 - 툴바의 첫 실제 사용은 ST9b(viewport 툴바)·ST10(Play 툴바)이다 — ST5c는 EditorTests로 채우기만 확인한다.
 
