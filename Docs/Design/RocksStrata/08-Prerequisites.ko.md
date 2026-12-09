@@ -25,10 +25,10 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 | SP-UI2 | 렌더 경계와 viewport 합성 계약(`UiRenderer`·`ViewportSource`) | UW6(18장) | 완료(UiDemo·Sandbox 연결) | — |
 | SP-UI3 | 창·입력 계약(스레드, 영역 판정, DPI, 텍스트 입력 문맥) | UW7(19장) | 완료로 적혀 있음(UW7h). 남은 것: IME 누름 확정·TSF(UW4f3a·b) | ST5(IME 품질) |
 | SP-UI4 | 에디터 기본 부품(구분선·알림 상자·`ActionButton`·`SegmentedControl`·펼침 영역·콤보 가족) | UW4c(31장) | 완료(UI 세션 공지 2026-12-02, `0ab817fae`). 이 문서의 코드 기준 커밋 뒤라 새 부품 13개의 분류는 ST2a에서 더한다 | — |
-| SP-UI5 | 메뉴·툴바 빌더와 메뉴 스택 | UW4d1 | 미착수 | ST5 |
-| SP-UI6 | 디테일 패널 부품(이름·값 행, 범주 접기, 열 나눔) | UW4d3 | 미착수 | ST6 |
-| SP-UI7 | 알림(토스트)·modal 대화상자 | UI 툴킷 15장 1.7절 빈칸 | 없음 | ST5 |
-| SP-UI8 | OS 파일 대화상자 | PlatformWindow | 없음 | ST5(열기·저장) |
+| SP-UI5 | 메뉴·툴바 빌더와 메뉴 스택 | UW4d1 | 있음(2026-12-09 확인 — UiFramework `MenuBuilder`·`MenuAnchor`, ToolElements `MenuBar`·`ToolBarBuilder`) | ST5 |
+| SP-UI6 | 디테일 패널 부품(이름·값 행, 범주 접기, 열 나눔) | UW4d3 | 있음(2026-12-09 확인 — ToolElements `PropertyGrid`, UI 툴킷 35장) | ST6 |
+| SP-UI7 | 알림(토스트)·modal 대화상자 | UI 툴킷 15장 1.7절 빈칸 | 있음(2026-12-09 확인 — UiFramework `Notifications/NotificationList`, UiCore `SystemModalService`, 셸 저장 물음 모달) | ST5 |
+| SP-UI8 | OS 파일 대화상자 | PlatformWindow | 있음(2026-12-09 확인 — Developer `DesktopDialogs` `OpenFileDialog`, Asset Browser 임포트가 씀) | ST5(열기·저장) |
 | SP-UI9 | 창 소유 관계·종류(떠 있는 독 창, 팝업 창), OS 끌어 놓기, 접근성 provider | UI 툴킷 7.2절 PW1·PW6·PW8 | 독립 OS 창 여럿은 동작한다(UiDemo `DockWindows`). `WindowDesc`에 소유·종류 칸이 없고, OS 끌어 놓기와 접근성 provider는 없음 | ST5(떠 있는 창), ST8(OS 끌어 놓기) |
 | SP-UI10 | Element 동작 정렬과 Widget 층 정렬, UT1 완료 판정 | UW8·UW9(20·21장) | 산출물이 코드에 있다(`StyleSet`, 형 변환 정책, `EditableText`, UD12 이름). UT1 완료 판정은 미확인 | ST12(Widget Designer) |
 | SP-UI11 | `StyleSet`의 형식 확장 장치(다른 모듈이 스타일 형식을 더한다) | UI 툴킷 4장 | 없음. 지금은 형식마다 칸이 박힌 닫힌 구조다 | 도구 스타일 형식의 이동(ST2 뒤 후속). ST2 자체는 막지 않는다 |

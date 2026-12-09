@@ -31,6 +31,9 @@ ROCKS_SHADER_TYPE_NAME(UiBlurPixelType, "UiBlurPixel");
 // UiBackdropBlurChain.rsf: Dual Kawase 사슬 pass(RenderBase FullscreenTriangleVertex와 짝).
 ROCKS_SHADER_TYPE_NAME(UiBlurResamplePixelType, "UiBlurResamplePixel");
 ROCKS_SHADER_TYPE_NAME(UiBlurUpsamplePixelType, "UiBlurUpsamplePixel");
+// UiGlass.rsf: liquid glass 합성(Docs/Design/UiToolkit 43장 LQ1).
+ROCKS_SHADER_TYPE_NAME(UiGlassVertexType, "UiGlassVertex");
+ROCKS_SHADER_TYPE_NAME(UiGlassPixelType, "UiGlassPixel");
 
 // UiRoundedBox.rsf: 둥근 상자(채움 + 안쪽 외곽선 — UW3a).
 ROCKS_SHADER_TYPE_NAME(UiRoundedBoxVertexType, "UiRoundedBoxVertex");
@@ -77,6 +80,8 @@ inline constexpr char UiBackdropName[] = "UiBackdrop";
 inline constexpr char UiBlurResultName[] = "UiBlurResult";
 inline constexpr char UiBlurSourceName[] = "UiBlurSource";
 inline constexpr char UiSurfaceName[] = "UiSurface";
+// 유리 모양 배열 상수 버퍼 이름이다(43.7절 4 — UiPixelConstantBufferSlot).
+inline constexpr char UiGlassShapesName[] = "UiGlassShapes";
 
 // UiRender가 등록하는 셰이더 타입 목록이다(정적 수명).
 ROCKS_UIRENDER_API Span<const shader::ShaderTypeDesc* const> UiShaderTypes() noexcept;
@@ -87,6 +92,12 @@ ROCKS_UIRENDER_API Span<const shader::ShaderTypeDesc* const> UiShaderTypes() noe
 ROCKS_UIRENDER_API Result<uint32> UiPixelTextureSlot(render::ShaderSet& shaders,
                                                      const shader::ShaderTypeName& pixel,
                                                      StringView name) noexcept;
+
+// pixel 셰이더 타입의 상수 버퍼 name이 묶이는 slot이다. CommandContext::SetConstantData
+// (ShaderStage::Pixel, slot, …)에 준다. 실패는 UiPixelTextureSlot과 같다.
+ROCKS_UIRENDER_API Result<uint32> UiPixelConstantBufferSlot(render::ShaderSet& shaders,
+                                                            const shader::ShaderTypeName& pixel,
+                                                            StringView name) noexcept;
 
 // shaders에서 두 타입의 장치 셰이더를 찾아 desc로 파이프라인을 만든다(desc의 셰이더 handle은
 // 덮어쓴다). 실패: 집합이 Ready가 아님 NotReady, 타입이 없음 NotFound, 장치 셰이더·파이프라인 생성

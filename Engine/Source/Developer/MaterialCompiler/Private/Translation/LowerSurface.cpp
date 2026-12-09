@@ -169,18 +169,14 @@ Result<IrValueId> BasisOr(LoweringContext& context, StringView key, StringView v
         return vector;
     }
 
-    IrValueId world = vector.Value();
-    if (context.Traits().tangentSpaceNormal) {
-        const IrValueId arguments[] = {world};
-        auto transformed = context.ContextValue("TransformTangentVectorToWorld", arguments);
-        if (!transformed) {
-            return transformed;
-        }
-
-        world = transformed.Value();
+    // tangent 공간이면 UE TransformTangentNormalToWorld(정규화 포함), 아니면 정규화다(UE
+    // TransformNormalFromRequestedBasisToWorld — HT:11521–11531).
+    if (context.TangentSpaceNormal()) {
+        const IrValueId arguments[] = {vector.Value()};
+        return context.ContextValue("TransformTangentNormalToWorld", arguments);
     }
 
-    return context.Unary(IrOp::Normalize, world, NumberRule::FloatOnly);
+    return context.Unary(IrOp::Normalize, vector.Value(), NumberRule::FloatOnly);
 }
 
 // static shading model 하나인 고전 preset의 흐르는 종류다(UE MES:632–773).
@@ -482,18 +478,14 @@ Result<IrValueId> ClassicBasis(ClassicSource& source, StringView key, StringView
         return vector;
     }
 
-    IrValueId world = vector.Value();
-    if (context.Traits().tangentSpaceNormal) {
-        const IrValueId arguments[] = {world};
-        auto transformed = context.ContextValue("TransformTangentVectorToWorld", arguments);
-        if (!transformed) {
-            return transformed;
-        }
-
-        world = transformed.Value();
+    // tangent 공간이면 UE TransformTangentNormalToWorld(정규화 포함), 아니면 정규화다(UE
+    // TransformNormalFromRequestedBasisToWorld — HT:11521–11531).
+    if (context.TangentSpaceNormal()) {
+        const IrValueId arguments[] = {vector.Value()};
+        return context.ContextValue("TransformTangentNormalToWorld", arguments);
     }
 
-    return context.Unary(IrOp::Normalize, world, NumberRule::FloatOnly);
+    return context.Unary(IrOp::Normalize, vector.Value(), NumberRule::FloatOnly);
 }
 
 // 고전 preset 기록을 만든다(SurfaceFromShadingModel·SurfaceFromAttributes·출력 노드 속성 집합 변환

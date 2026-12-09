@@ -13,11 +13,11 @@
 | ST2 | 도구 부품 분리: `ToolElements` 신설과 이동 | 조율 | 전부(시점 합의 뒤) | SP-UI0 |
 | ST3 | Strata 뼈대: Editor 타깃, 호스트, `EditorFramework` 셸, 부트·종료 | 가능 | 전부 | SP-B2(D3D backend는 검증하며 진행), SP-AS4·SP-AP4(이 단계에서 정함) |
 | ST4 | 편집 기반: `EditorBackend` Transaction·선택·명령·문서 | 일부 가능 | ST4a 스펙, ST4b 값 변경 Transaction, ST4e 중 에셋 문서 | SP-WD1(c·d), SP-AS2(e의 World 문서), SP-NG1(f) |
-| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장) | SP-UI5·SP-UI7·SP-UI8·SP-AP3 |
+| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(설계 25장), ST5d·ST5e(SP-UI5·SP-UI7·SP-UI8 있음 — 2026-12-09 확인) | SP-AP3(ST5f 진행 표시) |
 | ST6 | Inspector | 대기 | — | SP-UI6·SP-RF3·SP-WD2, ST4b |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 대기 | — | SP-B3·SP-B4 |
 | ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
-| ST9 | Level 편집: Outliner, viewport, gizmo | 일부 가능 | ST9a Outliner·Level 열기·저장(SP-AS2·SP-WD1·SP-WD2 풀림 — 2026-12-09 확인) | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
+| ST9 | Level 편집: Outliner, viewport, gizmo | 일부 가능 | ST9a Outliner·Level 열기·저장(끝 — 24장) | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
 | ST10 | Tryout | 대기 | — | SP-WD3, ST9 |
 | ST11 | 통합 gate: import → edit → save → cook → run | 대기 | — | SP-B6, ST5–ST10 |
 | ST12 | 에셋 편집기(머티리얼·Widget·곡선·스크립트 등) | 대기 | — | 종류별(묶음 F) |
@@ -59,7 +59,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
-| ST5 셸 기능 | **ST5a** 배치 저장·복원(이름 + 버전, 사용자 층)과 패널 메뉴 — 가능(ST3 뒤). **ST5b** 로그 패널(로그 sink 연결, 필터·검색) — 가능(ST3 뒤). **ST5c** `MenuRegistry`와 툴바(확장 지점·소유자 해제) — 대기(SP-UI5). **ST5d** 에디터 명령 집합, 단축키 재지정 저장, 전역 명령 — ST5c 뒤. **ST5e** 알림·modal·파일 대화상자 — 대기(SP-UI7·SP-UI8, 스펙부터). **ST5f** 설정 화면, 진행 표시(SP-AP3), UI 트리 검사기, 자동 저장 복구 화면 | 일부 가능 | 배치가 재시작 뒤 복원되고 버전을 올리면 기본 배치로 돌아간다. 모듈이 내려가면 그 모듈이 등록한 메뉴·패널이 사라진다. 단축키 충돌을 알린다 |
+| ST5 셸 기능 | **ST5a** 배치 저장·복원(이름 + 버전, 사용자 층)과 패널 메뉴 — 가능(ST3 뒤). **ST5b** 로그 패널(로그 sink 연결, 필터·검색) — 가능(ST3 뒤). **ST5c** `MenuRegistry`와 툴바(확장 지점·소유자 해제) — 가능(설계 25장 — ST5c1–ST5c3). **ST5d** 에디터 명령 집합, 단축키 재지정 저장, 전역 명령 — ST5c 뒤. **ST5e** 알림·modal·파일 대화상자 — 가능(SP-UI7·SP-UI8 있음, 스펙부터). **ST5f** 설정 화면, 진행 표시(SP-AP3), UI 트리 검사기, 자동 저장 복구 화면 | 일부 가능 | 배치가 재시작 뒤 복원되고 버전을 올리면 기본 배치로 돌아간다. 모듈이 내려가면 그 모듈이 등록한 메뉴·패널이 사라진다. 단축키 충돌을 알린다 |
 | ST6 Inspector | **ST6a** 상세 스펙(행 생성, `FieldHandle`, 다중 객체, 형식별 편집기 등록). **ST6b** `Engine/Source/Editor/Inspector` 모듈: 기본 형식(bool·수·문자열·enum·벡터·색·객체 참조·배열·구조체). **ST6c** 범주·고급 표시·편집 조건·검색·기본값 복원. **ST6d** 클래스별 배치 사용자 정의, 단일 속성 view. **ST6e** 부품 갤러리 패널에 노출 | 대기 | 리플렉션 fixture 객체의 모든 필드 형식을 편집하고 각 편집이 Transaction 하나다. 여러 객체의 다른 값 표시. 편집 메타데이터(범위·단위·조건)가 화면에 반영된다. 실제 컴포넌트(변환 등)를 편집한다(SP-WD2) |
 
 #### 묶음 D — 프로젝트와 콘텐츠
@@ -73,7 +73,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
-| ST9 Level 편집 | **ST9a** `Engine/Source/Editor/LevelEditor` 모듈의 Outliner(실제 World 연결, 선택·이름 바꾸기·부모 바꾸기·삭제를 backend 명령으로, UiDemo 견본 이전)와 Level 열기·저장 — 가능(SP-AS2·SP-WD1·SP-WD2·ST4c·d 끝 — ST4c4 프리팹 구조 명령만 PF3 대기, 설계 24장 — ST9a1–ST9a5). **ST9b** `Engine/Source/Editor/EditorViewport` 모듈: viewport Element, 편집 카메라, 장면 그리기 — 대기(SP-RN1·SP-RN3). **ST9c** picking, gizmo, 격자, 선택 외곽선, 끌어서 배치 — 대기(SP-RN2 스펙부터) | 대기 | Level을 열어 객체를 고르고 옮기고 저장한 뒤 다시 열면 같다. viewport와 Outliner·Inspector의 선택이 같다. gizmo drag는 undo 하나다 |
+| ST9 Level 편집 | **ST9a** `Engine/Source/Editor/LevelEditor` 모듈의 Outliner(실제 World 연결, 선택·이름 바꾸기·부모 바꾸기·삭제를 backend 명령으로, UiDemo 견본 이전)와 Level 열기·저장 — 완료(ST9a5까지 — SP-AS2·SP-WD1·SP-WD2·ST4c·d 끝 — ST4c4 프리팹 구조 명령만 PF3 대기, 설계 24장 — ST9a1–ST9a5). **ST9b** `Engine/Source/Editor/EditorViewport` 모듈: viewport Element, 편집 카메라, 장면 그리기 — 대기(SP-RN1·SP-RN3). **ST9c** picking, gizmo, 격자, 선택 외곽선, 끌어서 배치 — 대기(SP-RN2 스펙부터) | 대기 | Level을 열어 객체를 고르고 옮기고 저장한 뒤 다시 열면 같다. viewport와 Outliner·Inspector의 선택이 같다. gizmo drag는 undo 하나다 |
 | ST10 Tryout | **ST10a** 상세 스펙(전체 계획 22.6절 배정). **ST10b** World 복제와 session, Play·Stop. **ST10c** Pause·Resume·SingleStep, 입력 초점 전환. **ST10d** 복수 session 격리, 변경 반영 | 대기 | 전체 계획 PI01–PI06 |
 | ST11 통합 gate | Windows·macOS에서 import → edit → save → cook → run 한 줄 흐름. 쿠킹은 Strata가 쿠커 프로그램(Commandlet)을 별도 프로세스로 띄운다([빌드 타깃](../BuildTargets/03-Design/03.10-CookerModuleSet.ko.md) 3.10절). macOS 창·IME·DPI 확인 | 대기 | 전체 계획 M3 gate, UI 툴킷 UT4 완료 판정 |
 
@@ -158,3 +158,6 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST9a2a | 완료 — 창 호스트 `UiWindowSet::SetTitle`·`SetCloseGuard`(UI 툴킷 33.15절), 셸 `AssetOpenRegistry`(TypeId 키·토큰, `EditorShell::AssetOpeners`·`PanelContext::openers`)·`ShellLevels`(편집 레벨 세션 소유·closer, LevelAsset 여는 쪽, 창 제목 `Rocks Strata - <이름>*`, 저장 물음 Save·Don't Save·Cancel, 주 창 닫기 guard, File Save Current Level·Edit Undo·Redo — Ctrl+S·Z·Y 창 단위 명령, `PanelContext::levels`) — EditorTests(등록부 3)·UiWindowHost 창 시험 2·셸 self-test(레벨 없는 메뉴 상태·제목)·snapshot |
 | ST9a2b | 완료 — Asset Browser 에셋 두 번 누르기 → 셸 여는 쪽(`PanelContext::openers`, 없으면 Info), 빈 자리·폴더 카드 문맥 메뉴 "New Level"(켜짐 = 임포트) → 흐름 `AssetBrowserActions::CreateLevel`(종류 `CreateLevel`, `<폴더>/NewLevel`) → 고르고 이름 편집 — EditorTests `AssetBrowserActions_CreateLevel`·Asset Browser self-check New Level(켜짐·만들기·여는 쪽·undo) |
 | ST9a3 | 완료 — 새 기능 모듈 `LevelEditor`(`Engine/Source/Editor/LevelEditor`, 호스트 `StrataFeatureModules`·`DynamicModules`): 모델 `OutlinerModel`(열린 레벨 Actor, 루트 부착 계층, 키 = entityGuid 해시, Item Label·Type 정렬, 거르기 조상 보임), 행 `OutlinerRow`·원본 `OutlinerRowSource`, 본체 `OutlinerView`(검색·열 머리·트리·바닥 줄, 레벨 없으면 "No level is open", 레벨 세션·문서 관찰 → 프레임 타이머로 한 번 미룬 다시 만들기), 패널 `Outliner`(Tool Parts 오른쪽 0.22), 셸 배치 판 4, 셸이 레벨 재료를 독 영역보다 먼저 만듦 — EditorTests `OutlinerModel_*` 6개·self-test·snapshot |
+| ST9a4a | 완료 — 공용 끌기 부품을 EditorFramework 공개 `DragDrop/`로 옮김(`EditorDragOperation` — 장식 글자·판정 아이콘·이유 글, `EditorDropHint`; Asset Browser가 씀), 흐름 `OutlinerActions`(이름 검사·Rename "Rename Actor"·Delete·Select·CheckAttach·CheckDetach·Attach "Attach actors"·Detach "Detach actors"), Actor `label` Edit + `WorldDocument::CheckEdit` 상한 — EditorTests `OutlinerActions_*` 6개·self-test |
+| ST9a4b | 완료 — Outliner 화면 동작: 트리 선택 ↔ 문서 선택 집합 동기(되부름 막는 표지·거부면 되돌림·보이지 않는 선택 생략), 행 이름 `InlineEditableText`(다시 누름·F2·메뉴 — 검사 글·확정 Rename·실패면 되돌림), Delete 키·메뉴, `OutlinerDragOperation` 끌기(행 놓기 Attach·트리 빈 자리 Detach, UE `ValidateDrop` 판정 글), 문맥 메뉴 Rename·Delete·Undo·Redo, 본체 파일 셋(`OutlinerView`·`OutlinerViewEdit`·`OutlinerViewDrag`) — self-test·snapshot·EditorTests `Outliner*` 12개 |
+| ST9a5 | 완료 — Outliner self-test(STD70 `OutlinerView::CheckLevelFlow`: 레벨 만들기·열기 → 빈 Actor 둘 + SceneComponent 루트 → 부착·이름·선택 양방향·지우기·Undo·저장·다시 열기·닫기), 루트 없는 Actor의 SceneComponent 추가가 루트를 둔다(17장 개정 20 `RootRecord` — UE `AddNewSubobject`), UiDemo 견본 Outliner 삭제(코드 190–193·204·255·283 은퇴) — EditorTests 전체·self-test·UiDemo self-test·snapshot |

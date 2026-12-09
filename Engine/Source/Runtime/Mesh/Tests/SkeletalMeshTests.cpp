@@ -1,8 +1,10 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
 #include <MeshSource/Tests/MeshSourceTestSupport.h>
+#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 #include <TestSupport/Test.h>
 
 // 스킨 메시 에셋 타입 시험이다(Docs/Design/MeshAnimationAssets 6.3절·6.7.1절): UE 기본값(메시·원본
@@ -23,6 +25,7 @@ TEST(SkeletalMesh_DefaultsMatchUe) {
     SystemAllocator allocator;
     SkeletalMesh mesh(allocator);
     CHECK(mesh.skeleton.Handle() == ObjectHandle{} && mesh.bones.bones.IsEmpty());
+    CHECK(mesh.physicsAsset.Handle().IsNull());
     CHECK(mesh.sourceLods.IsEmpty() && mesh.materialSlots.Size() == 0 && mesh.sockets.IsEmpty() &&
           mesh.skinWeightProfiles.IsEmpty());
     CHECK(mesh.minLod.defaultValue == 0 && mesh.minLod.perPlatform.IsEmpty());
@@ -141,6 +144,7 @@ TEST(SkeletalMesh_PackageRoundTripResaveIdentical) {
     for (PackageKind kind : kinds) {
         asset_test::AssetEnv env;
         REQUIRE(env.Ready());
+        REQUIRE(RegisterMeshTypes(env.modules));
         ObjectRegistry& registry = *env.source;
         auto package =
             NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(0x5c0), kind);
@@ -302,6 +306,60 @@ TEST(SkeletalMesh_PackageRoundTripResaveIdentical) {
         const Array<uint8> resaved =
             asset_test::ResaveAsRead(env.allocator, *env.target, handles[0], contents.Value());
         CHECK(asset_test::SameBytes(first.View(), resaved.View()));
+    }
+}
+
+// physics asset 참조(PhysicsModule 9.3절 — UE USkeletalMesh::PhysicsAsset, Hard): 다른 패키지의
+// physics asset을 가리킨 메시가 에디터·쿠킹 왕복 뒤 읽은 physics asset을 가리킨다.
+TEST(SkeletalMesh_PhysicsAssetReferenceRoundTrip) {
+    constexpr uint64 MeshPackageId = 0x5d0;
+    constexpr uint64 PhysicsPackageId = 0x5d1;
+    const PackageKind kinds[] = {PackageKind::Editor, PackageKind::Cooked};
+    for (PackageKind kind : kinds) {
+        asset_test::AssetEnv env;
+        REQUIRE(env.Ready());
+        REQUIRE(RegisterMeshTypes(env.modules));
+        ObjectRegistry& registry = *env.source;
+        auto physicsPackage = NewPackage(registry, registry.OwnerAccess(),
+                                         asset_test::FixedId(PhysicsPackageId), kind);
+        auto meshPackage =
+            NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(MeshPackageId), kind);
+        REQUIRE(physicsPackage && meshPackage);
+        const ObjectHandle physics = asset_test::Make<PhysicsAsset>(
+            registry, GeneratedType<PhysicsAsset>::Id(), physicsPackage.Value().Handle(), "");
+        const ObjectHandle handle = asset_test::Make<SkeletalMesh>(
+            registry, SkeletalMeshType(), meshPackage.Value().Handle(), "");
+        SkeletalMesh* mesh = asset_test::Pointer<SkeletalMesh>(registry, handle);
+        REQUIRE(!physics.IsNull() && mesh != nullptr);
+        REQUIRE(registry.SetReference(registry.OwnerAccess(), handle, mesh->physicsAsset, physics));
+        const PackageWriteOptions options =
+            kind == PackageKind::Cooked ? asset_test::CookedOptions() : asset_test::EditorOptions();
+        Array<uint8> physicsBytes =
+            asset_test::Write(env.allocator, registry, physicsPackage.Value().Handle(), options);
+        Array<uint8> meshBytes =
+            asset_test::Write(env.allocator, registry, meshPackage.Value().Handle(), options);
+        REQUIRE(!physicsBytes.IsEmpty() && !meshBytes.IsEmpty());
+        asset_test::TestResolver resolver;
+        RootRef<Object> physicsRoots[1];
+        ObjectHandle physicsHandles[1];
+        Array<uint8> physicsFiles[1] = {Move(physicsBytes)};
+        REQUIRE(asset_test::LoadAll(env, *env.target, physicsFiles, kind, nullptr, physicsRoots,
+                                    physicsHandles));
+        resolver.Add(asset_test::FixedId(PhysicsPackageId), physicsHandles[0]);
+        Array<uint8> meshFiles[1] = {Move(meshBytes)};
+        RootRef<Object> meshRoots[1];
+        ObjectHandle meshHandles[1];
+        REQUIRE(asset_test::LoadAll(env, *env.target, meshFiles, kind, &resolver, meshRoots,
+                                    meshHandles));
+        ObjectRegistry& target = *env.target;
+        auto loadedMesh = target.FindObject(target.OwnerAccess(), meshHandles[0], StringView());
+        auto loadedPhysics =
+            target.FindObject(target.OwnerAccess(), physicsHandles[0], StringView());
+        REQUIRE(loadedMesh && loadedPhysics);
+        SkeletalMesh* loaded = asset_test::Pointer<SkeletalMesh>(target, loadedMesh.Value());
+        REQUIRE(loaded != nullptr);
+        CHECK(loaded->physicsAsset.Handle() == loadedPhysics.Value());
+        CHECK(asset_test::Pointer<PhysicsAsset>(target, loaded->physicsAsset.Handle()) != nullptr);
     }
 }
 

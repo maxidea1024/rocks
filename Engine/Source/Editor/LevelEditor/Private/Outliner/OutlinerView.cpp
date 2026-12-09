@@ -1,14 +1,16 @@
 #include "OutlinerView.h"
 
-#include "../LevelEditorLog.h"
 #include "OutlinerRow.h"
 #include "OutlinerRowSource.h"
+#include "OutlinerViewWarnings.h"
 
-#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
+#include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Platform.h>
@@ -17,6 +19,7 @@
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -48,14 +51,8 @@ constexpr TextLiteral FooterShowingSelectedText =
     Loc("Outliner.Footer.ShowingSelected",
         "Showing {Shown} of {Total, plural, one {# actor} other {# actors}} ({Selected} selected)");
 
-// 실패한 결과를 원인과 함께 경고한다(버리지 않는다 — 조용한 실패 금지).
-template <typename T>
-void WarnOutlinerFailure(const Result<T>& result, StringView action) noexcept {
-    if (!result) {
-        Log::Warning(LogLevelEditor, "The Outliner could not {Action} ({Error})", action,
-                     ErrorCodeName(result.Error()));
-    }
-}
+// 메뉴 Rename 뒤 행이 생기기를 기다리는 프레임 수다(넘으면 Warning — 견본과 같다).
+constexpr uint32 PendingRenameMaxFrames = 8;
 
 ui::StackSlot OutlinerPaddedSlot() noexcept {
     return {.before = OutlinerBarPadding.y,
@@ -64,28 +61,36 @@ ui::StackSlot OutlinerPaddedSlot() noexcept {
             .crossAfter = OutlinerBarPadding.z};
 }
 
-ui::Platform OutlinerClipboard() noexcept {
-    return ui::Platform{.readClipboardText = &platform::ReadClipboardText,
-                        .writeClipboardText = &platform::WriteClipboardText};
-}
-
 } // namespace
 
 OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
-                           SharedPtr<ui::TextShaper> shaper) noexcept
-    : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
-      model_(allocator), expandedBeforeFilter_(allocator) {
+                           SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets) noexcept
+    : Element(allocator), allocator_(allocator), session_(session), assets_(assets),
+      shaper_(Move(shaper)), model_(allocator), expandedBeforeFilter_(allocator) {
 }
 
 OutlinerView::~OutlinerView() noexcept {
-    rebuildTimer_.Reset();
+    frameTimer_.Reset();
+    if (contextMenu_) {
+        contextMenu_->DisconnectMenu();
+    }
+
     if (document_ != nullptr) {
+        if (watchingSelection_) {
+            document_->Selection().RemoveListener(*this);
+        }
+
         document_->RemoveListener(*this);
     }
 
     if (listening_) {
         session_.RemoveListener(*this);
     }
+}
+
+ui::Platform OutlinerView::ClipboardPlatform() noexcept {
+    return ui::Platform{.readClipboardText = &platform::ReadClipboardText,
+                        .writeClipboardText = &platform::WriteClipboardText};
 }
 
 Result<void> OutlinerView::Initialize() noexcept {
@@ -101,7 +106,8 @@ Result<void> OutlinerView::Initialize() noexcept {
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto footer = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
     auto empty = ui::MakePlainLabel(allocator_, shaper_, NoLevelText, ui::NormalFontSize);
-    if (!source || !stack || !footer || !empty) {
+    auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
+    if (!source || !stack || !footer || !empty || !menu) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -109,6 +115,9 @@ Result<void> OutlinerView::Initialize() noexcept {
     stack_ = stack.Value();
     footer_ = footer.Value();
     empty_ = empty.Value();
+    contextMenu_ = menu.Value();
+    contextMenu_->SetMenuFactory(
+        ui::MenuAnchor::MenuFactory::CreateRaw(this, &OutlinerView::MakeContextMenu));
     footer_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     empty_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     auto built = BuildTopBar();
@@ -133,6 +142,10 @@ Result<void> OutlinerView::Initialize() noexcept {
     }
 
     if (built) {
+        built = TryAddChild(contextMenu_);
+    }
+
+    if (built) {
         built = session_.AddListener(*this);
     }
 
@@ -153,7 +166,7 @@ Result<void> OutlinerView::Initialize() noexcept {
 
 Result<void> OutlinerView::BuildTopBar() noexcept {
     auto search =
-        SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_, OutlinerClipboard());
+        SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_, ClipboardPlatform());
     if (!search) {
         return Result<void>::Failure(search.Error());
     }
@@ -243,7 +256,11 @@ Result<void> OutlinerView::BuildTree() noexcept {
     OutlinerView* self = this;
     view.SetSelectionMode(ui::ListSelectionMode::Multi);
     view.SetOnSelectionChanged(
-        Delegate<void()>::CreateLambda([self]() noexcept { self->UpdateFooter(); }));
+        Delegate<void()>::CreateLambda([self]() noexcept { self->OnTreeSelectionChanged(); }));
+    view.SetOnRowDragDetected(ui::ListView::RowDragHandler::CreateLambda(
+        [self](uint64 key, const ui::PointerEvent& event) noexcept {
+            return self->BeginActorDrag(key, event);
+        }));
     tree_ = tree.Value();
     // 막대 칸만큼 열 머리 오른쪽을 비워 머리와 행 칸을 맞춘다(UE SetAssociatedVerticalScrollBar).
     tree_->SetHeaderRow(header_);
@@ -262,6 +279,10 @@ ui::SearchBox* OutlinerView::Search() const noexcept {
     return search_.Get();
 }
 
+ui::MenuAnchor* OutlinerView::ContextMenu() const noexcept {
+    return contextMenu_.Get();
+}
+
 void OutlinerView::OnLevelChanged(EditorLevelSession&) noexcept {
     WatchDocument();
     ScheduleRebuild(true);
@@ -271,9 +292,17 @@ void OutlinerView::OnRevisionChanged(const EditDocument&, uint64) noexcept {
     ScheduleRebuild(false);
 }
 
+void OutlinerView::OnSelectionChanged(const SelectionSet&, const SelectionEvent&) noexcept {
+    // 다시 만들기가 밀려 있으면 그때 맞춘다(모델이 아직 앞 상태다).
+    if (!rebuildPending_) {
+        SyncTreeSelection();
+    }
+}
+
 void OutlinerView::WatchDocument() noexcept {
     // 레벨이 바뀌면 앞 문서는 이미 부서졌다(세션이 닫은 뒤 알린다) — 풀지 않고 잊는다.
     document_ = nullptr;
+    watchingSelection_ = false;
     WorldDocument* document = session_.Document();
     if (document == nullptr) {
         return;
@@ -289,39 +318,87 @@ void OutlinerView::WatchDocument() noexcept {
     }
 
     document_ = document;
+    if (auto added = document->Selection().AddListener(*this); !added) {
+        Log::Warning(LogLevelEditor,
+                     "The Outliner could not watch the level selection; other views' selection "
+                     "will show after the next edit ({Error})",
+                     ErrorCodeName(added.Error()));
+        return;
+    }
+
+    watchingSelection_ = true;
+}
+
+Result<void> OutlinerView::StartFrameWork() noexcept {
+    if (frameTimer_) {
+        return Result<void>::Success();
+    }
+
+    ui::Application* app = ui::Application::Find(*this);
+    const SharedPtr<ui::Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (app == nullptr || !self) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto timer = app->StartFrameTimer(
+        self, Delegate<void(double)>::CreateLambda([this](double) noexcept { RunFrameWork(); }));
+    if (!timer) {
+        return Result<void>::Failure(timer.Error());
+    }
+
+    frameTimer_ = Move(timer.Value());
+    return Result<void>::Success();
+}
+
+void OutlinerView::RunFrameWork() noexcept {
+    if (rebuildPending_) {
+        Rebuild();
+    }
+
+    if (pendingReveal_) {
+        const uint64 key = *pendingReveal_;
+        pendingReveal_.Reset();
+        RevealKey(key);
+    }
+
+    if (pendingRename_) {
+        // 행은 다시 채운 뒤의 배치에서 생긴다 — 그때까지 프레임마다 본다.
+        OutlinerRow* row = tree_ && !tree_->IsRefreshPending() ? RowFor(*pendingRename_) : nullptr;
+        if (row != nullptr) {
+            pendingRename_.Reset();
+            row->Label()->EnterEditingMode(pendingRenameUser_);
+        } else if (++pendingRenameFrames_ > PendingRenameMaxFrames) {
+            Log::Warning(LogLevelEditor, "Outliner item {Key} has no visible row to rename",
+                         *pendingRename_);
+            pendingRename_.Reset();
+        }
+    }
+
+    // 타이머 콜백 안에서 토큰을 놓아도 된다(다음 프레임부터 멈춘다).
+    if (!rebuildPending_ && !pendingReveal_ && !pendingRename_) {
+        frameTimer_.Reset();
+    }
 }
 
 void OutlinerView::ScheduleRebuild(bool levelChanged) noexcept {
     rebuildPending_ = true;
     levelChangedPending_ = levelChangedPending_ || levelChanged;
-    if (rebuildTimer_) {
+    auto started = StartFrameWork();
+    if (started) {
         return;
     }
 
     // 화면 트리에 붙지 않았으면(탭 숨김) 합칠 프레임이 없다 — 바로 다시 만든다.
-    ui::Application* app = ui::Application::Find(*this);
-    const SharedPtr<ui::Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
-    if (app == nullptr || !self) {
-        Rebuild();
-        return;
-    }
-
-    auto timer = app->StartFrameTimer(
-        self, Delegate<void(double)>::CreateLambda([this](double) noexcept { FlushRebuild(); }));
-    if (!timer) {
+    if (started.Error() != ErrorCode::NotReady) {
         Log::Warning(LogLevelEditor,
                      "The Outliner could not defer its rebuild; rebuilding now ({Error})",
-                     ErrorCodeName(timer.Error()));
-        Rebuild();
-        return;
+                     ErrorCodeName(started.Error()));
     }
 
-    rebuildTimer_ = Move(timer.Value());
+    Rebuild();
 }
 
 void OutlinerView::FlushRebuild() noexcept {
-    // 타이머 콜백 안에서 토큰을 놓아도 된다(다음 프레임부터 멈춘다).
-    rebuildTimer_.Reset();
     if (rebuildPending_) {
         Rebuild();
     }
@@ -354,10 +431,11 @@ void OutlinerView::Rebuild() noexcept {
     }
 
     if (levelChanged) {
-        tree_->ClearSelection();
         WarnOutlinerFailure(tree_->SetScrollOffset(0), "scroll to the top");
     }
 
+    // 지워진 항목·새 레벨의 선택을 문서 선택으로 맞춘다.
+    SyncTreeSelection();
     UpdateFooter();
 }
 
@@ -406,6 +484,8 @@ void OutlinerView::ApplyFilter(StringView query) noexcept {
     }
 
     WarnOutlinerFailure(tree_->SetScrollOffset(0), "scroll to the top");
+    // 검색으로 보이게 된 선택 항목을 표시한다.
+    SyncTreeSelection();
     UpdateFooter();
 }
 
@@ -461,7 +541,7 @@ void OutlinerView::UpdateFooter() noexcept {
                         "show the actor count");
 }
 
-bool OutlinerView::SelfCheck(const PanelSelfCheckContext&) noexcept {
+bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     FlushRebuild();
     bool passed = true;
     const auto fail = [&passed](StringView check) noexcept {
@@ -489,6 +569,27 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext&) noexcept {
         fail("the Outliner footer counts every actor of the level");
     }
 
+    Array<uint64> wanted(allocator_);
+    bool same = DocumentSelectionKeys(wanted) && wanted.Size() == tree_->SelectedKeys().Size();
+    for (usize i = 0; same && i < wanted.Size(); ++i) {
+        same = tree_->IsSelected(wanted[i]);
+    }
+
+    if (!same) {
+        fail("the Outliner tree shows the level selection");
+    }
+
+    if (!contextMenu_) {
+        fail("the Outliner has a context menu");
+    }
+
+    // 레벨 흐름(STD70)은 콘텐츠를 만드므로 self-test 프로젝트에서만 한다(23장 STD58과 같다).
+    if (context.scratchProject) {
+        passed = CheckLevelFlow() && passed;
+    } else {
+        Log::Info(LogLevelEditor, "The Outliner level checks are skipped on a user project");
+    }
+
     return passed;
 }
 
@@ -502,16 +603,38 @@ Result<void> OutlinerView::Arrange(const ui::Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
+    Result<void> arranged = Result<void>::Success();
     if (stack_->GetVisibility() != ui::Visibility::Collapsed) {
-        return stack_->ArrangeIfNeeded(
-            geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+        arranged =
+            stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+    } else {
+        // 안내 글은 가운데에 둔다(UE SSceneOutliner 빈 목록 글).
+        const Vec2 size = empty_->GetDesiredSize();
+        arranged = empty_->ArrangeIfNeeded(geometry.MakeChild(
+            size,
+            {1, 0, 0, 1, (geometry.size.x - size.x) * 0.5f, (geometry.size.y - size.y) * 0.5f}, {},
+            {}));
     }
 
-    // 안내 글은 가운데에 둔다(UE SSceneOutliner 빈 목록 글).
-    const Vec2 size = empty_->GetDesiredSize();
-    return empty_->ArrangeIfNeeded(geometry.MakeChild(
-        size, {1, 0, 0, 1, (geometry.size.x - size.x) * 0.5f, (geometry.size.y - size.y) * 0.5f},
-        {}, {}));
+    // 문맥 메뉴 자리 anchor는 원점에 크기 0이다(지점은 OpenAt이 준다 — UiToolkit 26.9절).
+    if (arranged) {
+        arranged =
+            contextMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+    }
+
+    return arranged;
+}
+
+Result<void> OutlinerView::OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept {
+    if (!tree_) {
+        return Result<void>::Success();
+    }
+
+    return areaHint_.Paint(list, layer, tree_->GetGeometry());
+}
+
+void OutlinerView::ApplyStyles(const ui::UiHostServices& host) noexcept {
+    areaHint_.ApplyStyles(host);
 }
 
 } // namespace rocks::editor

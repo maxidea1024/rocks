@@ -104,7 +104,7 @@
 | `UPhysicsSpringComponent` | `PhysicsSpringComponent` | CR16(ray·sweep 질의) | CM14a 구현(ER 36.3절) |
 | `UPhysicsThrusterComponent` | `PhysicsThrusterComponent` | CR16(힘) | CM14a 구현(ER 36.2절) |
 | `URadialForceComponent` | `RadialForceComponent` | CR16(overlap 질의·충격량) | CM14a 구현(ER 36.4절) |
-| `UPhysicalAnimationComponent` | `PhysicalAnimationComponent` | CR16·CR19, CM7 | CM14 |
+| `UPhysicalAnimationComponent` | `PhysicalAnimationComponent` | CR16·CR19, CM7, 물리 PH9 | CM14c 설계(ER 36.11절) |
 
 **AI·내비게이션**
 

@@ -94,7 +94,7 @@ ROCKS_STRUCT() struct PhysicsAssetBodyPair { int32 first; int32 second; };   // 
 class PhysicsAsset final : public Asset {
     Array<PhysicsAssetBody> bodies;                   // UE SkeletalBodySetups
     Array<PhysicsAssetConstraint> constraints;        // UE ConstraintSetup
-    Array<PhysicsAssetBodyPair> collisionDisabledPairs; // UE CollisionDisableTable(값이 참인 쌍), (first, second) 순
+    Array<PhysicsAssetBodyPair> collisionDisabledPairs; // UE CollisionDisableTable의 키(UE는 값을 늘 0으로 넣고 키만 본다), (first, second) 순
     bool notForDedicatedServer = false;
     int32 FindBodyIndex(Name bone) const;             // 없으면 −1
     int32 FindConstraintIndex(Name jointName) const;  // 없으면 −1
@@ -116,14 +116,21 @@ class PhysicsAsset final : public Asset {
 
 **검증**(로드·임포트)
 
-- 이슈 종류는 `PhysicsAssetIssue`다. 위반이 있으면 그 에셋 로드가 `CorruptData`로 실패한다.
+- `ValidatePhysicsAsset(asset, package, scratch, failure)`(`PhysicsAssets/PhysicsAsset/PhysicsAssetValidation.h`)다. StaticMesh처럼 클래스 PostLoad를 쓰지 않고 소비자(로드 사본)가 쓰기 전에 부른다. 위반은 `CorruptData`이고 그 에셋을 쓰지 않는다.
+- 이슈 종류는 `PhysicsAssetIssue`, 진단은 `PhysicsAssetDiagnostic{error, issue, index, related, collision}`이다. 검사 순서는 body → constraint → 쌍이고 첫 위반에서 멈춘다.
 - 실패 조건:
+  - body 수 > `PhysicsAssetMaxBodies`(4096), constraint 수 > `PhysicsAssetMaxConstraints`(4096)
   - 같은 `boneName` 두 번, 빈 `boneName`
-  - body 형상 검증(`ValidateSimpleCollision`) 실패
-  - 쌍 번호가 범위 밖, 같은 번호, 중복, 정렬 위반
-  - 같은 `jointName` 두 번, 빈 뼈 이름
-  - constraint 한계·drive·끊김 값이 장면 `CreateConstraint` 검증 범위 밖
-  - 같은 이름의 프로필 두 번
+  - `physicsType`·`collisionResponse`가 알 수 없는 값
+  - body 형상 검증(`ValidateSimpleCollision`·`ValidateSimpleCollisionBulk`) 실패 — 형상 진단은 `collision`에, 할당 실패만 `OutOfMemory` 그대로
+  - physical animation 값(세기·힘 한도)이 비유한이거나 음수
+  - 쌍 번호가 범위 밖, first ≥ second, 중복, 사전 순 위반
+  - 같은 `jointName` 두 번, 빈 `jointName`·`childBone`·`parentBone`
+  - constraint frame이 장면이 받지 않는 값(비유한, 비정규 회전, scale ≠ 1)
+  - constraint 한계·drive·끊김 값(기본 값과 프로필마다)이 장면 `CreateConstraint` 검증 범위 밖
+  - 한 body·constraint 안에서 같은 이름의 프로필 두 번(다른 body끼리는 같아도 된다)
+- 장면과 에셋이 같은 범위를 쓰도록 constraint 값 검증을 Collision으로 꺼냈다(`Collision/ConstraintValidation.h` — `IsValidConstraintLimits`·`IsValidConstraintDrives`·`IsValidConstraintBreakSettings`·`IsValidConstraintFrame`, 상수 `ConstraintMaxValue`·`ConstraintMaxAngularLimitDegrees`·frame 허용 오차). Jolt 장면은 이 함수를 부른다(중복 금지).
+- `BodySettings`는 검증하지 않는다. 장면 body 생성이 값을 검사하고, 실패하면 그 body만 만들지 않는다(9.5절).
 - 실패가 아닌 것(UE와 같다 — 생성 때 그 body·constraint만 만들지 않는다):
   - 형상이 0개인 body
   - 메시에 없는 뼈 이름
@@ -134,6 +141,7 @@ class PhysicsAsset final : public Asset {
 - `SkinnedMeshComponent::physicsAssetOverride`: UE `PhysicsAssetOverride`다. `SetPhysicsAsset(asset, forceReInit)`는 물리 상태를 다시 만든다.
 - `GetPhysicsAsset()`: override가 있으면 그것, 없으면 메시 값이다(UE `GetPhysicsAsset`).
 - override 로드가 끝나면 물리 상태를 다시 만든다(메시 로드 완료와 같은 경로).
+- override 필드·로드 요청·`SetPhysicsAsset`은 물리 상태와 함께 PH9d에서 넣는다(컴포넌트 파일을 한 번만 건드리고, 다시 만들 물리 상태가 PH9d에 생긴다).
 
 **로드 사본**
 
@@ -141,6 +149,12 @@ class PhysicsAsset final : public Asset {
 - 담는 것: body마다 형상 원소, `BodySettings`, 해석한 `BodyMaterial`, 뼈 이름, 종류·응답, `skipScaleFromAnimation`. 그리고 constraint 값, 쌍 표, 이름 → 번호 표, physical animation 프로필.
 - 형상 변환은 StaticMesh가 쓰는 `ReadCollisionElements`(`StaticMeshComponent.cpp`)를 공용 함수로 꺼내 같이 쓴다(중복 금지). convex는 점에서 hull을 만든다. 쿠킹 hull 너겟은 9.8절이다.
 - 같은 에셋을 읽은 컴포넌트는 사본 하나를 나눠 쓴다.
+- **구현(PH9b2)**:
+  - 공용 변환은 `ReadSimpleCollisionElements(collision, cookedConvexes, package, category, source, out, deferredConvexes)`다(WorldIntegration Private `Physics/SimpleCollisionElements.h`). 쿠킹 convex 형상은 호출자가 읽어 convex마다 넘긴다(정적 메시만 — physics asset은 비운다). 정적 메시의 `ReadCollisionElements`는 쿠킹 형식·수 검사와 쿠킹 형상 읽기만 남기고 이 함수를 부른다.
+  - `ReadPhysicsAssetShared(registry, access, object, out)`(`WorldIntegration/Physics/PhysicsAssetShared.h`)가 outermost Package를 찾아 `ValidatePhysicsAsset`을 부르고 값을 옮긴다. 위반이면 `CorruptData`와 Warning(issue·번호)이다. `BodySettings`·프로필·constraint·쌍은 리플렉션 깊은 복사(`detail::TryCopyValue`)다.
+  - body 물리 재질을 쓸 수 없으면(범위 밖 값) 그 body만 기본 재질이고 Warning(`PhysMaterialUnresolved`)이다(정적 메시 물리 재질과 같다). 읽기는 성공한다.
+  - 사본은 이름 → 번호 표 둘(`bodyIndices`·`constraintIndices`)을 갖고, 충돌 쌍은 정렬된 표를 이분 탐색한다.
+  - 공유는 PH9d에서 붙인다: 메시의 physics asset은 메시 로드 사본(`SkinnedMeshShared`)에 함께 읽어 메시마다 하나가 되고, override는 loader 공유 값(`ComponentAssetLoader::FindShared`·`AddShared` — override 에셋 객체가 키)이다. 공유를 시험할 loader rig가 컴포넌트 시험에 있기 때문이다.
 
 **임포트**: 언리얼 교환 스펙은 PhysicsAsset을 범위 밖으로 두었다(UnrealExchange 2장). 들일지는 사용자 결정을 기다린다. 그 전까지 에셋은 코드·시험으로 만든다.
 
@@ -333,7 +347,7 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
 `PhysicalAnimationComponent`(컴포넌트 세션)가 쓰는 것은 다음뿐이다.
 
 - 사본의 body별 `physicalAnimationProfiles`(이름으로 찾는다)
-- 9.5절 7: `GetBodyHandle`·`BodyIndex`·`ForEachBodyBelow`(body 번호 포함)·`WakeAllRigidBodies`·`AnimationLocalPose`
+- 9.5절 7: `GetBodyHandle`·`BodyIndex`·`ForEachBodyBelow`(body 번호 포함)·`WakeAllRigidBodies`·`AnimationLocalPose`·`AnimationComponentPose`(UE `UpdateTargetActors`는 `bIsLocalSimulation`이 거짓이면 섞기 전 component 공간 pose × 컴포넌트 월드 transform으로 목표를 만든다)
 - 9.5절 1·2의 물리 상태 생성·파괴 통지
 - 9.5절 10의 순간이동 통지
 - 장면 `CreateAnchorBody`·`SetBodyTransform`·`CreateConstraint`·`SetConstraintFrames`·`SetConstraintDrives`(8장)
@@ -344,10 +358,11 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| PH9a | 9.2절 이동(동작 변경 없음) | 바뀐 모듈 빌드, 기존 Physics·Mesh·World·WorldIntegration 시험 통과 |
-| PH9b | 9.3절 에셋·검증·사본, `SkeletalMesh::physicsAsset`·`physicsAssetOverride`, `ReadCollisionElements` 공용화 | 검증 규칙별 양성·음성, 저장·로드 왕복, 사본 공유 |
+| PH9a | 9.2절 이동(동작 변경 없음). **끝(2026-12-09)**: 파일·stable ID 이동(Mesh→PhysicsAssets 59개, World→Collision 47개), AssetTestFixtures 의존 Mesh→PhysicsAssets — fixture가 더는 Mesh 타입을 딸려 등록하지 않으므로 Mesh 패키지 시험이 `RegisterMeshTypes`를 직접 부른다 | 바뀐 모듈 빌드, 기존 Physics·Mesh·World·WorldIntegration 시험 통과 |
+| PH9b1 | 9.3절 에셋·검증, constraint 값 검증 공용화(Collision), `SkeletalMesh::physicsAsset` | 검증 규칙별 양성·음성, 수 상한, 저장·로드 왕복(에디터·쿠킹, 볼록 bulk·재질 참조), bulk 손상, 메시 참조 왕복 |
+| PH9b2 | 9.3절 로드 사본 `PhysicsAssetShared`, `ReadCollisionElements` 공용화 | 변환 값, 검증 실패 에셋 거부, 쓸 수 없는 재질 Warning, 다른 클래스 거부, 정적 메시 충돌 시험 불변 |
 | PH9c | 9.4절 장면 확장, 스텝 나눔(PMD34 — 엔진 런타임 `fixedStepCount`) | hit·overlap item·boneName(`multiBodyOverlap` 둘 다), articulated body 결과 반영 제외, PhysicsResults 순서, 쌍 몫, 스텝 2·3번 프레임의 kinematic 속도 |
-| PH9d | 9.5절 래그돌 상태 | UE 규칙 시험: 생성 조건·루트 body·운동 종류·무게 초기값, 충돌 값, kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, Below 일괄·None 규칙, 끊김 index·`BreakConstraint`, 프로필, teleport, Static 컴포넌트 |
+| PH9d | 9.5절 래그돌 상태, `physicsAssetOverride`·로드 사본 공유(9.3절) | UE 규칙 시험: 생성 조건·루트 body·운동 종류·무게 초기값, 충돌 값, kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, Below 일괄·None 규칙, 끊김 index·`BreakConstraint`, 프로필, teleport, Static 컴포넌트 |
 | PH9e | CM14 요청 보강(있으면), 9.8절 가운데 사용자가 고른 항목 | 요청별 |
 
 ## 9.8 UE와 다른 점·미룬 것

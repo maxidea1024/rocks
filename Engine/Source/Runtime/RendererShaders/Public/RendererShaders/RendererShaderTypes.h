@@ -79,6 +79,17 @@ ROCKS_SHADER_TYPE_NAME(DistortionPixelType, "DistortionPixel");
 // 굴절 적용 PS(28.4절, 원문 /Engine/Private/Distortion/DistortionApply.rsf — 엔진 타입, View ·
 // DistortionApply)다.
 ROCKS_SHADER_TYPE_NAME(DistortionApplyPixelType, "DistortionApplyPixel");
+// deferred decal(30.5절 개정 136, 원문 /Engine/Private/Decal/): VS는 엔진 타입(정점 입력 없음 —
+// unit cube, Decal 상수), PS 넷은 DeferredDecal 영역 전용 머티리얼 타입(정점 입력 축 없음,
+// ShaderTypeDomainSpecific)이다. 파라미터는 메시 pass 넷 + Decal이다. PS는 경로·stage마다 하나다:
+// DeferredDecalPixel(Deferred BeforeLighting), DBufferDecalPixel(Forward+ BeforeBasePass),
+// DeferredDecalEmissivePixel(Forward+ Emissive), DeferredDecalAmbientOcclusionPixel(Deferred AO).
+ROCKS_SHADER_TYPE_NAME(DeferredDecalVertexType, "DeferredDecalVertex");
+ROCKS_SHADER_TYPE_NAME(DeferredDecalPixelType, "DeferredDecalPixel");
+ROCKS_SHADER_TYPE_NAME(DBufferDecalPixelType, "DBufferDecalPixel");
+ROCKS_SHADER_TYPE_NAME(DeferredDecalEmissivePixelType, "DeferredDecalEmissivePixel");
+ROCKS_SHADER_TYPE_NAME(DeferredDecalAmbientOcclusionPixelType,
+                       "DeferredDecalAmbientOcclusionPixel");
 // 후처리 사슬(29장 RS6a, 원문 /Engine/Private/PostProcess/ — 엔진 타입, 퍼뮤테이션 없음):
 // histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
 // 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget
@@ -287,6 +298,19 @@ DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// decal PS 타입마다의 stage 판정이다(30.5절 개정 136 — DeferredDecal 영역이고 그 stage가 블렌드
+// desc에 있을 때: Renderer/DecalRendering.h ComputeDecalBlendDesc와 같은 규칙, 시험이 대조한다).
+// Deferred GBuffer: base color·법선(AlphaComposite 아님)·roughness·emissive 중 하나. DBuffer: 앞의
+// 표면 셋 중 하나. Emissive: emissive. AO: AO.
+ROCKS_RENDERERSHADERS_API bool
+DeferredDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+ROCKS_RENDERERSHADERS_API bool
+DBufferDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+ROCKS_RENDERERSHADERS_API bool
+DecalEmissivePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+ROCKS_RENDERERSHADERS_API bool
+DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 그림자 depth를 머티리얼 셰이더로 그려야 하는가(Renderer 26.5절 — UE ShadowDepthRendering.cpp:
 // 2190–2193: 위치를 바꾸는 머티리얼(MaterialModifiesMeshPosition — WPO·PDO,

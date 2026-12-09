@@ -1,6 +1,6 @@
 // 머티리얼 pass의 문맥 공급 함수다(Docs/Design/Renderer 21.6·21.6.1절). 공급 기능 VIEW·VERTEX·
-// PRIMITIVE의 함수형 문맥 값(MaterialPass<이름>·MaterialPassPrevious<이름>) 99개를 정의한다(VIEW 36,
-// VERTEX 3, PRIMITIVE 60 — 생성 표 MaterialContext.rsh). 값별 식과 UE 근거는 21.6.1절 표다.
+// PRIMITIVE의 함수형 문맥 값(MaterialPass<이름>·MaterialPassPrevious<이름>) 100개를 정의한다(VIEW 36,
+// VERTEX 4, PRIMITIVE 60 — 생성 표 MaterialContext.rsh). 값별 식과 UE 근거는 21.6.1절 표다.
 //
 // 생성 머티리얼 원문(/Engine/Generated/Material.rsh — MaterialCommon.rsh 끝)이 이 매크로를 부르므로 그
 // 앞에 선언돼야 하고, 문맥 구조체 타입이 필요하므로 MaterialContext.rsh 뒤에 와야 한다. 그래서 pass는
@@ -165,6 +165,12 @@ float2 MaterialPassPixelPositionOf(MaterialInputs c) {
 
 #define MaterialPassTexCoord(c, a0) MaterialPassTexCoords[(uint)(a0)]
 #define MaterialPassTransformTangentVectorToWorld(c, a0) mul((a0), (c).tangentToWorld)
+// 표면 노멀·tangent 입력이다(UE TransformTangentNormalToWorld — 정규화, decal pass는 decal 법선 변환).
+#if MATERIAL_PASS_DECAL
+#define MaterialPassTransformTangentNormalToWorld(c, a0) DecalTransformTangentNormalToWorld(a0)
+#else
+#define MaterialPassTransformTangentNormalToWorld(c, a0) normalize(mul((a0), (c).tangentToWorld))
+#endif
 #define MaterialPassTransformWorldVectorToTangent(c, a0) mul((c).tangentToWorld, (a0))
 
 // ---- PRIMITIVE ----
@@ -322,7 +328,12 @@ float3 MaterialPassRelativeBoundsCenter() {
 
 #define MaterialPassObjectBounds(c) MaterialPassWorldBoundsExtent()
 #define MaterialPassObjectRadius(c) MaterialPassWorldSphereRadius()
+// object 방향은 local Z축이고 decal은 decal X축이다(UE DecalOrientation — MT:1466–1476).
+#if MATERIAL_PASS_DECAL
+#define MaterialPassObjectOrientation(c) decalOrientation.xyz
+#else
 #define MaterialPassObjectOrientation(c) normalize(GpuSceneLocalToWorldLinear(MaterialPassInstance)[2])
+#endif
 
 // local 경계다. 정적 메시 단일 인스턴스는 Instance·Object·PreSkinned가 같다(UE 정적 메시).
 #define MaterialPassObjectLocalBoundsHalf(c) MaterialPassInstance.localBoundsExtent

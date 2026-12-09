@@ -81,7 +81,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 57);
+    REQUIRE(types.Size() == 62);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -236,11 +236,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;
+        // deferred decal VS 하나(30.5절 개정 136 — 두 경로, 정점 입력 축 없음)다. decal PS는
+        // 머티리얼 타입이라 엔진 열거에 없다.
+        constexpr usize DecalVertexTypeCount = 1;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
-                                           InstanceCullTypeCount + HeightFogTypeCount +
-                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-                                           PostChainTypeCount + SkyLightCaptureTypeCount);
+        REQUIRE(combinations.Size() ==
+                5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
+                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -250,6 +253,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             } else if (combination.type->stage == shader::ShaderStageCompute ||
                        combination.type == FindType("HeightFogPixel") ||
                        combination.type == FindType("DistortionApplyPixel") ||
+                       combination.type == FindType("DeferredDecalVertex") ||
                        combination.type == FindType("SkyAtmospherePixel") ||
                        combination.type == FindType("PostTonemapPixel") ||
                        combination.type == FindType("PostFxaaPixel") ||
@@ -1034,6 +1038,75 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
         printf("  RendererShaders_CompilesMeshPassTypes %.*s: %zu jobs compiled\n",
                static_cast<int>(id.ByteCount()), id.Data(), compiled);
     }
+}
+
+// deferred decal 타입(30.5절 개정 136): PS 넷은 DeferredDecal 영역 전용 머티리얼 타입(정점 입력 축
+// 없음, ShaderTypeDomainSpecific)이고 경로가 정해져 있다. 거르기는 stage 판정 그대로이고
+// Surface·엔진 기본 머티리얼은 빠진다. VS는 엔진 타입이다.
+TEST(RendererShaders_DecalTypes) {
+    const struct {
+        const char* name;
+        uint32 renderPaths;
+        bool (*needed)(const material::MaterialShaderTraitsFixed&);
+    } pixels[] = {
+        {"DeferredDecalPixel", shader::ShaderRenderPathDeferred, &render::DeferredDecalPassNeeded},
+        {"DBufferDecalPixel", shader::ShaderRenderPathForwardPlus, &render::DBufferDecalPassNeeded},
+        {"DeferredDecalEmissivePixel", shader::ShaderRenderPathForwardPlus,
+         &render::DecalEmissivePassNeeded},
+        {"DeferredDecalAmbientOcclusionPixel", shader::ShaderRenderPathDeferred,
+         &render::DecalAmbientOcclusionPassNeeded},
+    };
+    const shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+    for (const auto& item : pixels) {
+        const shader::ShaderTypeDesc* type = FindType(item.name);
+        REQUIRE(type != nullptr);
+        CHECK(type->stage == shader::ShaderStagePixel);
+        CHECK(type->flags == (shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific));
+        CHECK(type->renderPaths == item.renderPaths);
+        for (uint32 writes = 0; writes <= material::MaterialDecalWriteMask; ++writes) {
+            const BlendMode blends[] = {BlendMode::Translucent, BlendMode::AlphaComposite,
+                                        BlendMode::Modulate, BlendMode::Opaque};
+            for (const BlendMode blend : blends) {
+                MaterialShaderTraits traits(manager_test::TestAllocator());
+                traits.domain = MaterialDomain::DeferredDecal;
+                traits.blendMode = blend;
+                traits.decalWrites = static_cast<uint8>(writes);
+                const Array<uint8> bytes = TraitsBytes(traits);
+                material::MaterialShaderTraitsFixed fixed;
+                usize consumed = 0;
+                REQUIRE(material::ReadMaterialShaderTraitsFixed(bytes.View(), fixed, consumed));
+                CHECK(type->materialShouldCompile(bytes.View(), shader::NoVertexInputType, 0,
+                                                  facts) == item.needed(fixed));
+            }
+        }
+
+        // Surface 머티리얼과 엔진 기본(Surface) 머티리얼은 decal 타입을 컴파일하지 않는다.
+        MaterialShaderTraits surface(manager_test::TestAllocator());
+        surface.shadingModels = Bit(ShadingModel::DefaultLit);
+        surface.decalWrites = material::MaterialDecalWriteMask;
+        surface.engineDefaultMaterial = true;
+        const Array<uint8> surfaceBytes = TraitsBytes(surface);
+        CHECK(
+            !type->materialShouldCompile(surfaceBytes.View(), shader::NoVertexInputType, 0, facts));
+    }
+
+    // 쓰는 것: emissive만이면 Deferred GBuffer와 Forward+ Emissive, AlphaComposite 법선만이면 없다.
+    material::MaterialShaderTraitsFixed emissive;
+    emissive.domain = MaterialDomain::DeferredDecal;
+    emissive.decalWrites = material::MaterialDecalWriteEmissive;
+    CHECK(render::DeferredDecalPassNeeded(emissive) && !render::DBufferDecalPassNeeded(emissive) &&
+          render::DecalEmissivePassNeeded(emissive));
+    material::MaterialShaderTraitsFixed compositeNormal;
+    compositeNormal.domain = MaterialDomain::DeferredDecal;
+    compositeNormal.blendMode = BlendMode::AlphaComposite;
+    compositeNormal.decalWrites = material::MaterialDecalWriteNormal;
+    CHECK(!render::DeferredDecalPassNeeded(compositeNormal) &&
+          !render::DBufferDecalPassNeeded(compositeNormal));
+
+    const shader::ShaderTypeDesc* vertex = FindType("DeferredDecalVertex");
+    REQUIRE(vertex != nullptr);
+    CHECK(vertex->stage == shader::ShaderStageVertex && vertex->flags == 0 &&
+          vertex->renderPaths == 0);
 }
 
 } // namespace renderer_shader_types_tests_file

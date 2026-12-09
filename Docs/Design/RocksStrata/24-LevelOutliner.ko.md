@@ -1,6 +1,6 @@
 ## 24. 레벨 열기·저장과 Outliner(ST9a 상세 설계)
 
-ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 4(2026-12-09 — ST9a3 세부 10). 개정 3(ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 7(2026-12-09 — ST9a5 self-test 세부 12, UiDemo 견본 삭제). 개정 6(ST9a4b 화면 세부). 개정 5(ST9a4 세부 11, 단계 ST9a4a·ST9a4b). 개정 4(ST9a3 세부 10). 개정 3(ST9a2 세부 9와 단계 ST9a2a·ST9a2b, STD62 레벨 여는 쪽은 셸). 개정 2(ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 24.1 확인한 사실
 
@@ -46,7 +46,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | STD67 | **저장·되돌리기·물음.** File 메뉴 "Save Current Level"(Ctrl+S, 레벨 없거나 깨끗하면 꺼짐) → `EditorLevelSession::Save`(실패는 오류 대화상자 — 진단 코드 이름). Edit 메뉴 Undo·Redo(Ctrl+Z·Ctrl+Y)는 레벨 문서 `EditCommands::Undo`·`Redo`(레벨 없으면 꺼짐 — 메뉴 글은 다음 기록 이름 "Undo Rename Actor"). Asset Browser 안 초점의 Ctrl+Z는 지금처럼 에셋 조작 기록이다(초점 요소가 먼저 받는다). 창 제목은 `Rocks Strata - <레벨 이름>`이고 dirty면 끝에 `*`다. dirty인 레벨에서 다른 레벨을 열거나 창을 닫으면 "Save changes to '<레벨>'?" Save·Don't Save·Cancel 물음이다(UE `SaveDirtyPackages`). 닫기는 `ClearCloseRequest`로 되돌린 뒤 물음 결과로 다시 요청한다 | 물음 없이 닫기(자동 저장만 믿음) | 확정(권장안) |
 | STD68 | **새 레벨은 Asset Browser 빈 자리 메뉴 "New Level"**(UE Content Browser Add → Level): 지금 `/Game` 폴더에 `NewLevel`(겹치면 `NewLevel1`… — 복제 이름 규칙)로 `NewLevelAsset`을 만들고 이름 편집을 시작한다. 에셋 조작 기록에 새 단계 `Create`(되돌리기 = 휴지통, 다시 하기 = 되살리기 — Import 단계와 같은 처리)를 더한다 | File > New Level(저장 안 한 무제 레벨 — 경로를 나중에 묻는다, 파일 대화상자·asset picker가 필요) | 확정(권장안) |
 | STD69 | **UiDemo 견본 Outliner는 옮긴 뒤 지운다**(ST8a6과 같은 방식 — UI 세션에 알리고 갤러리 탭·배치 판·self-test 검사를 정리). 견본의 폴더·보이기 눈은 Strata에서 후속이다(24.7절) | 견본을 남김(같은 기능 두 벌) | 확정(권장안) |
-| STD70 | **self-test.** self-test 프로젝트(23장 STD58)에서 `/Game/Maps/SelfTestLevel`을 만들고(STD68 경로) 열어 `WorldCommands::SpawnActor` 둘 → Outliner 행 둘, `Attach` → 자식 행, 이름 바꾸기 확정 → label, 고르기 ↔ 선택 집합, Delete → 행 하나, Undo → 둘, 저장 → 깨끗, 닫고 다시 열기 → 같은 label·부착이다. 사용자 프로젝트면 건너뛴다(STD58과 같다) | 검사 없음 | 확정(권장안) |
+| STD70 | **self-test.** self-test 프로젝트(23장 STD58)에서 `/Game/Maps/SelfTestLevel`을 만들고(STD68 경로) 열어 `WorldCommands::SpawnActor` 둘(빈 `Actor`, 열린 레벨) + 각각 `AddComponent`(SceneComponent — 루트가 된다, 17장 개정 20) → Outliner 행 둘, `Attach` → 자식 행, 이름 바꾸기 확정 → label, 고르기 ↔ 선택 집합, Delete → 행 하나, Undo → 둘, 저장 → 깨끗, 닫고 다시 열기 → 같은 label·부착이다. 사용자 프로젝트면 건너뛴다(STD58과 같다) | 검사 없음 | 확정(권장안) |
 
 ### 24.4 구조
 
@@ -95,6 +95,16 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
    - 셸 수명: 패널 내용은 독 영역이 쥐므로 `ShellLevels`를 독 영역(`BuildShellContent`)보다 먼저 만들어 나중에 부순다(Outliner가 소멸자에서 구독을 푼다). 셸 배치 판 4(STD32 — Outliner 기본 배치).
    - self-check: 레벨이 없으면 안내 글만 보이고 항목이 없는지, 모델 뿌리가 모두 트리에 있는지, 바닥 줄 전체 수가 항목 수와 같은지(레벨 열린 검사는 ST9a5 STD70).
 
+11. **ST9a4 구현 세부.**
+   - 공용 끌기 부품(EditorFramework 공개 `DragDrop/` — Asset Browser가 먼저 만든 것을 옮긴다, 같은 것 두 벌 금지): `EditorDragOperation`(장식 글자 + 판정 아이콘 — 받음 확인·거부 금지·없음, UE `FDecoratedDragDropOp`. 끄는 내용은 파생이 쥔다 — `AssetBrowserDragOperation`은 경로, `OutlinerDragOperation`은 Actor handle)과 `EditorDropHint`(놓을 곳 행의 활성·거부 표시 — 테마 "DropTarget").
+   - 흐름 `OutlinerActions`(LevelEditor private, 창 없음 — EditorTests): 대상 `OutlinerEditTarget{allocator, world, document, commands, structure}`(레벨 세션에서 만든다). `ValidateLabel(text)` → `OutlinerLabelIssue{None, Empty, TooLong}`(앞뒤 공백을 자른 뒤 — UE `FActorTreeItem::ValidateLabel`·`FText::TrimPrecedingAndTrailing`). `Rename(actor, text)`: 자른 이름이 지금 label과 같으면 아무것도 하지 않는다(성공), 아니면 `BeginTransaction("Rename Actor")` → `SetProperty(label)` → `EndTransaction`(실패면 `CancelTransaction`). `Delete(actors)` = `DestroyObjects` 한 번. `Select(actors)` = `Select(Replace)`. `CheckAttach(dragged, target)`: 끄는 것마다 `CheckAttachActor`의 첫 거부(모두 Allowed면 Allowed). `CheckDetach(dragged)`: 하나라도 붙어 있으면 Allowed, 아니면 NotAttached. `Attach(dragged, target)`·`Detach(dragged)`: 범위 "Attach actors"·"Detach actors" 안에서 child 루트마다 `Attach(child 루트, target 루트)`(월드 위치 유지 — UE `ParentActors`)·붙은 것만 `Detach`. 명령마다 앞 결과의 revision을 다음 `expectedRevision`으로 잇는다(첫 명령은 화면이 본 revision — 그 사이 바뀌면 Conflict). 중간 실패는 범위를 취소한다.
+   - label 편집: Actor `label` 필드(EditorOnly)에 `Edit`·Category "Actor"를 단다(편집 명령이 쓰려면 편집 가능 필드여야 한다 — 없으면 NotEditable). `MaxLabelBytes` 상한은 `WorldDocument::CheckEdit`이 모든 편집 경로(Outliner·Inspector·자동화)에 건다 — 최상위 `label` 경로에 상한을 넘는 문자열은 InvalidArgument(명령은 Rejected·DocumentRule).
+   - 화면(ST9a4b): 행 이름은 `InlineEditableText`(고른 행 하나를 다시 누름·F2·메뉴 Rename — 편집 중 오류 글 "The name cannot be empty"·"The name is too long"), 확정은 Enter·초점 잃음(취소는 Esc — 바꾸지 않는다). 트리 선택이 바뀌면(사용자) `Select`(되부름 막는 표지), 선택 집합 관찰이 트리를 맞추고 다시 만들기 뒤에도 집합으로 맞춘다. 끌기는 고른 Actor들(누른 행이 선택에 없으면 그것만) — 장식 "{Count} actors"·하나면 그 이름, 행에 놓으면 `CheckAttach`·`Attach`, 트리 빈 자리면 `CheckDetach`·`Detach`. 판정 글은 장식 글자 자리에 보인다(UE `FActorMode::ValidateDrop` — 5.8 `ActorMode.cpp` 520–590·700–740행): 붙일 수 있으면 대상 Actor 이름, 거부는 이유("Cannot attach to itself"·"Cannot attach to a child"·"The actor has no root component"·"Already attached" — 여럿을 끌면 "<대상 이름>. <이유>", UE "DropOntoText"), 빈 자리는 "Move to root", 뗄 것이 없으면 "<첫 Actor 이름> is already assigned to root". 판정은 놓을 때 다시 한다. 문맥 메뉴(트리 행·빈 자리 오른쪽 버튼 — 고르지 않은 행이면 그것만 고른다): Rename·Delete·구분선·Undo·Redo(레벨 문서 기록부 `session.Commands().Undo·Redo` — 글은 셸 메뉴와 같은 "Undo <제목>", 할 것이 없으면 흐림). 메뉴 Rename은 메뉴가 닫혀 초점이 돌아온 다음 프레임에 편집을 연다(다시 만들기와 같은 프레임 타이머). 키: F2 이름 바꾸기, Delete 지우기. 이름 확정이 실패하면(Conflict·거부) Warning을 남기고 다시 만들어 행을 모델 이름으로 되돌린다. 선택 명령이 거부되면 Warning과 함께 트리를 집합으로 되돌린다. 트리에 보이지 않는 선택(접힌 부모 아래·검색 밖)은 트리에 표시하지 않는다(트리 선택이 바뀌면 문서 선택은 트리 선택으로 바뀐다 — UE와 같다).
+12. **ST9a5 구현 세부.**
+   - self-test `OutlinerView::CheckLevelFlow`(LevelEditor private `Outliner/OutlinerViewSelfTest.cpp`): 패널 self-check가 `scratchProject`일 때 부른다(아니면 Info 로그 뒤 건너뜀). 레벨 없는 상태에서 시작해 `EditorAssetSession::CreateLevel` → 세션 `Open` → 빈 목록 → Spawn 둘 → `OutlinerActions::Attach`·부모 펼침 → `CommitRename`(Enter) → 트리 고르기 → 문서 선택, 문서 선택 → 트리 → `DeleteSelection` → `Step(true)`(메뉴 Undo 경로) → 저장 → 닫기·다시 열기(label로 찾아 부착 확인) → 닫기(셸 self-test가 레벨 없는 상태를 다시 본다). 레벨 모듈은 `LevelEditorModule`이 패널에 `EditorAssetSession`을 넘긴다.
+   - Actor 형식: 셸 World 형식 등록에는 WorldIntegration 형식(`StaticMeshActor` 등)이 없다 — 형식을 늘리지 않고 빈 `Actor` + SceneComponent로 루트를 둔다(UE 에디터에서 빈 Actor에 Component를 더하면 루트가 되는 것과 같다 — 17장 17.11절 c3 개정 20 `RootRecord`). Spawn은 `SpawnParams::level = 세션 Level()`이다(null이면 영구 Level이라 Outliner에 없다).
+   - UiDemo 견본 삭제: `Programs/UiDemo/Private/Gallery/Outliner/`·`SampleNames`·`Content/Icons/UiDemo/Outliner/`, 갤러리 탭·접근자·행 불투명도 상수, self-test 190–193·204·255·283(UiToolkit 16.8절·26.11절 기록). Layout 탭의 "Outliner" 자리 표시는 도킹 견본이라 남는다.
+
 ### 24.6 시험
 
 - EditorTests(EditorBackend): `EditorLevelSession` — 열기(세대·관찰자·문서 등록), 다른 레벨 열기는 앞 것 닫음, dirty 닫기 Busy·discard 닫기, 저장 뒤 깨끗·저장 수, ClosePackage(열린 레벨 dirty Busy·깨끗하면 닫힘·다른 id), 실패 정리(없는 id·레벨 아님 TypeMismatch 뒤 열린 것 없음), `CanAttach` 규칙마다 양성·음성, `CreateLevel` 단계(undo 휴지통·redo 되살림).
@@ -115,7 +125,8 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | ST9a2a | 창 호스트 `SetTitle`·`SetCloseGuard`, 셸 `AssetOpenRegistry`·`ShellLevels`(소유·제목·물음·메뉴 Save·Undo·Redo) | EditorTests(등록부), UiDemo 창 시험, self-test, snapshot |
 | ST9a2b | Asset Browser 두 번 누르기 → 여는 쪽, "New Level"(흐름 `CreateLevel`) | EditorTests, self-test |
 | ST9a3 | LevelEditor 모듈: Outliner 모델·행·본체(검색·정렬·바닥 줄)·패널·배치 판 | EditorTests, snapshot |
-| ST9a4 | Outliner 동작: 선택 동기·이름 바꾸기·지우기·끌어 부모 바꾸기·문맥 메뉴·키 | EditorTests, self-test |
+| ST9a4a | 공용 끌기 부품 이전(`EditorDragOperation`·`EditorDropHint` — Asset Browser가 쓴다), 흐름 `OutlinerActions` | EditorTests, Asset Browser self-check |
+| ST9a4b | Outliner 화면 동작: 선택 동기·이름 바꾸기·지우기·끌어 부모 바꾸기·문맥 메뉴·키 | self-test, snapshot |
 | ST9a5 | UiDemo 견본 Outliner 삭제(UI 세션 알림), self-test(STD70), 문서 정리 | UiDemo 빌드·self-test |
 
 ### 24.9 개정 이력
@@ -126,3 +137,6 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 2 | 2026-12-09 | ST9a1 구현: 세부 4 판정 이름(`CheckAttachActor`·`ActorAttachCheck`), STD60 `StructureCommands()`, 세부 8(열기 실패 정리·closer·`CreateLevel`·저장 잠금 const) |
 | 3 | 2026-12-09 | ST9a2 세부 9(창 호스트 SetTitle·SetCloseGuard, 등록부 TypeId 키, ShellLevels, 물음·메뉴, Asset Browser), STD62 `LevelAsset` 여는 쪽은 셸, 단계 ST9a2a·ST9a2b |
 | 4 | 2026-12-09 | ST9a3 세부 10(모델 키·부모·정렬, 본체 구성·문구, 미룬 다시 만들기, 셸 레벨 재료를 독 영역보다 먼저, 배치 판 4, self-check) |
+| 5 | 2026-12-09 | ST9a4 세부 11(공용 끌기 부품 EditorFramework 이전, 흐름 `OutlinerActions` — 이름 검사·Rename·Delete·Select·부착 판정·Attach·Detach, 화면 동작), 단계 ST9a4a·ST9a4b |
+| 6 | 2026-12-09 | ST9a4b 세부 11 화면: 놓기 판정 글(UE `ValidateDrop` 대조), 메뉴 Undo·Redo 경로·미룬 Rename, 이름·선택 실패 되돌리기, 보이지 않는 선택 |
+| 7 | 2026-12-09 | ST9a5 세부 12(self-test 흐름, 빈 Actor + SceneComponent 루트 — 17장 개정 20, Spawn 레벨 지정), STD70 서술, UiDemo 견본 삭제 |

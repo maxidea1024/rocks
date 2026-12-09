@@ -1,5 +1,7 @@
 #include <Renderer/RendererGpu.h>
 
+#include "RendererMaterialDraw.h"
+
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -43,22 +45,7 @@ TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName DistortionPassName("Renderer.DistortionAccumulate");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
-// 장면 자원의 버퍼 view 이름(생성 HLSL — 포함 멤버 sceneResources)과 그 자리다.
-constexpr uint32 InstanceDataSlot = 0;
-constexpr uint32 InstanceIndicesSlot = 1;
-// Forward+ 광원 자원 slot이다(24.5절 RS1d — base pass만 읽는다).
-constexpr uint32 ForwardLightDataSlot = 2;
-constexpr uint32 ForwardLightGridSlot = 3;
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
-
-graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[InstanceDataSlot] = "sceneResources_instanceData";
-    names.bufferViews[InstanceIndicesSlot] = "sceneResources_instanceIndices";
-    names.bufferViews[ForwardLightDataSlot] = "forwardLight_lightData";
-    names.bufferViews[ForwardLightGridSlot] = "forwardLight_lightGrid";
-    return names;
-}
 
 // sky light 아래 반구 덮기 값이다(rgb 색, w 비율 — 덮지 않으면 −1, 30.2절).
 Vec4 SkyLowerHemisphere(const RenderSkyLightDesc& desc) noexcept {
@@ -114,44 +101,10 @@ Result<void> CreateSkyLightBlackResources(RenderGraph& graph, GraphTexture& cube
     return Result<void>::Success();
 }
 
-// 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
-// 공유 — MaterialSystem 7.4절 9항).
-// 머티리얼 자원 자리의 "없음" 표지다.
-constexpr uint32 NoMaterialBindingSlot = 0xFFFF'FFFFu;
-// 머티리얼 자원을 묶는 단계 수(정점·픽셀)다.
-constexpr uint32 MaterialStageCount = 2;
-constexpr graphics::ShaderStage MaterialStages[MaterialStageCount] = {graphics::ShaderStage::Vertex,
-                                                                      graphics::ShaderStage::Pixel};
-
 // 공용 기본 stream 버퍼의 흰색 byte다.
 constexpr uint8 DefaultStreamWhite = 0xFF;
 // 공용 기본 stream의 처음 정점 수다(그 뒤 2의 거듭제곱으로 늘린다).
 constexpr uint32 MinDefaultStreamVertices = 1024;
-
-// 머티리얼 pass에서 따로 묶는 자원인가(ShaderResourceMap 밖 — 23.5절 개정 33).
-bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept {
-    const StringView name = resource.name;
-    const StringView prefix = material::MaterialTexturePrefix;
-    const bool texture = name.ByteCount() >= prefix.ByteCount() &&
-                         StringView(name.Data(), prefix.ByteCount()) == prefix;
-    return texture || name == material::SharedWrapSamplerName ||
-           name == material::SharedClampSamplerName;
-}
-
-// 공유 샘플러 고정 desc다(23.5절 — Wrap·Clamp, 선형, 이방성 없음).
-graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept {
-    graphics::SamplerDesc desc;
-    desc.filter = graphics::Filter::Trilinear;
-    desc.addressU = address;
-    desc.addressV = address;
-    desc.addressW = address;
-    desc.maxAnisotropy = 1;
-    return desc;
-}
-
-uint32 SlotOrNone(Result<uint32> slot) noexcept {
-    return slot ? slot.Value() : NoMaterialBindingSlot;
-}
 
 // 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음·pass가 같은 메시를 다시 쓴다).
 struct ImportedBuffer {
@@ -177,32 +130,6 @@ Result<GraphBuffer> ImportOnce(RenderGraph& graph, Array<ImportedBuffer>& import
     }
 
     return buffer;
-}
-
-// 한 그래프 안 머티리얼 텍스처 import도 handle마다 한 번이다.
-struct ImportedTexture {
-    RenderHandle handle;
-    GraphTexture texture;
-};
-
-Result<GraphTexture> ImportTextureOnce(RenderGraph& graph, Array<ImportedTexture>& imported,
-                                       RenderHandle handle) noexcept {
-    for (const ImportedTexture& entry : imported) {
-        if (entry.handle == handle) {
-            return Result<GraphTexture>::Success(entry.texture);
-        }
-    }
-
-    auto texture = graph.ImportTexture(handle, "MaterialTexture");
-    if (!texture) {
-        return texture;
-    }
-
-    if (auto pushed = imported.TryPushBack(ImportedTexture{handle, texture.Value()}); !pushed) {
-        return Result<GraphTexture>::Failure(pushed.Error());
-    }
-
-    return texture;
 }
 
 // 투명 블렌드다(28.3절 — UE GetTranslucentBlendState, TranslucentRendering.cpp:2433–2470).
@@ -262,26 +189,6 @@ graphics::RasterState RasterFor(graphics::CullMode cull) noexcept {
     return raster;
 }
 
-// 머티리얼 텍스처 묶기 하나다(단계·자리·그래프 텍스처).
-struct MaterialTextureBinding {
-    graphics::ShaderStage stage = graphics::ShaderStage::Pixel;
-    uint32 slot = 0;
-    GraphTexture texture;
-};
-
-// 머티리얼 그리기의 묶기 값이다(그래프 arena — 23.5절). 지도는 머티리얼 GPU 자원의 것이다(그래프
-// 실행까지 그대로다: 머티리얼 자원은 다음 AddScenePasses에서만 바뀐다).
-struct MaterialDraw {
-    SharedConstantSlotMap slotMap;
-    const ShaderResourceMap* resourceMap = nullptr;
-    graphics::ConstantBufferHandle constants;
-    uint32 constantSlots[MaterialStageCount] = {};
-    uint32 sharedWrapSlots[MaterialStageCount] = {};
-    uint32 sharedClampSlots[MaterialStageCount] = {};
-    const MaterialTextureBinding* textures = nullptr;
-    uint32 textureCount = 0;
-};
-
 // pass 실행 때 그리기 하나다. 메시 값은 그래프 arena에 복사한다(실행은 기록 뒤 — 메시 표가 그 사이
 // 다른 장면 적용으로 바뀌어도 된다). 머티리얼 pass는 material이 있고 정점 stream이 여럿일 수 있다.
 struct DrawBatch {
@@ -312,39 +219,6 @@ struct DrawBatch {
     // 스텐실을 쓰지 않는 파이프라인은 무시한다.
     uint32 stencilReference = 0;
 };
-
-// 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는
-// 건너뛴다).
-bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept {
-    graphics::CommandContext& commands = pass.Commands();
-    static constexpr graphics::AddressMode WrapAddress = graphics::AddressMode::Wrap;
-    static constexpr graphics::AddressMode ClampAddress = graphics::AddressMode::Clamp;
-    const graphics::SamplerDesc wrap = SharedSamplerDesc(WrapAddress);
-    const graphics::SamplerDesc clamp = SharedSamplerDesc(ClampAddress);
-    for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-        if (material.constantSlots[stage] != NoMaterialBindingSlot) {
-            commands.SetConstantBuffer(MaterialStages[stage], material.constantSlots[stage],
-                                       material.constants);
-        }
-
-        if (material.sharedWrapSlots[stage] != NoMaterialBindingSlot &&
-            !commands.SetSampler(MaterialStages[stage], material.sharedWrapSlots[stage], &wrap)) {
-            return false;
-        }
-
-        if (material.sharedClampSlots[stage] != NoMaterialBindingSlot &&
-            !commands.SetSampler(MaterialStages[stage], material.sharedClampSlots[stage], &clamp)) {
-            return false;
-        }
-    }
-
-    for (uint32 index = 0; index < material.textureCount; ++index) {
-        const MaterialTextureBinding& binding = material.textures[index];
-        commands.SetTexture(binding.stage, binding.slot, pass.Texture(binding.texture));
-    }
-
-    return true;
-}
 
 // pass 실행 상태다(그래프 arena — 묶기 실패를 pass마다 한 번 로그).
 struct PassFailures {
@@ -2784,7 +2658,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             uint32 textureBindings = 0;
             for (usize slot = 0; recorded && slot < material->textures.Size(); ++slot) {
-                auto texture = ImportTextureOnce(graph, importedTextures, material->textures[slot]);
+                auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
+                                                 material->textures[slot]);
                 recorded = texture.IsOk();
                 if (!recorded) {
                     failedStep = "texture import";

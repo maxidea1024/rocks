@@ -10,6 +10,7 @@
 #include <AnimationTools/ClipImportTransformCurve.h>
 #include <Core/Containers/Span.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 
 // 애니메이션 클립 임포트 명세다(Docs/Design/MeshAnimationAssets 7.6.2절). 기본값은 AnimationClip
 // 기본값과 같다. span은 ImportAnimationClip이 끝날 때까지 산다.
@@ -48,6 +49,8 @@ struct AnimationClipImportSpec {
     StringView retargetSource{};
     // 참조할 스켈레톤이다(필수 — 트랙 본 이름을 그 스켈레톤과 맞춘다).
     AssetId skeleton{};
+    // 같은 임포트가 만든 스켈레톤은 이 핸들로 연결한다. 이 경우 skeleton은 비운다.
+    ObjectHandle skeletonOutput{};
     // 원본의 animated bone attribute 수다(후속 — 0보다 크면 UnsupportedSetting 경고, 7.2절).
     uint32 attributeCount = 0;
     // 재임포트에서도 이벤트·동기 마커·이벤트 트랙·재생 설정을 명세 값으로 바꾼다. 거짓이면 보존한다

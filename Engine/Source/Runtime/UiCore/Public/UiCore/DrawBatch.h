@@ -50,6 +50,9 @@ struct DrawCommand {
     // 18.9절 3). 흐림 명령은 묶이지 않아 명령당 사각형 하나다.
     float blurStrength = 0.0f;
     int32 blurKernel = -1;
+    // 유리 명령(operation Glass)이 가리키는 DrawBatch::Glass() 칸이다(Docs/Design/UiToolkit 43.5절
+    // 2·43.7절 3). 유리 명령은 그리기 명령과 묶이지 않고, 같은 그룹 유리만 첫 멤버 명령으로 합친다.
+    uint32 glassIndex = 0;
 };
 
 // CPU 그리기 목록을 정점과 인덱스로 변환한다. Graphics 자원이나 GPU 수명은 소유하지 않는다.
@@ -67,6 +70,11 @@ public:
     Span<const uint32> Indices() const noexcept;
 
     Span<const DrawCommand> Commands() const noexcept;
+    // 유리 명령의 값이다(그린 순서 — DrawCommand::glassIndex). 혼자인 유리는 모양 하나이고, 같은
+    // 그룹 키·clip·스타일·공간의 기록은 첫 멤버 자리의 명령 하나로 합친다(43.7절 3).
+    Span<const GlassDraw> Glass() const noexcept;
+    // 한 명령에 MaxGlassGroupShapes를 넘어 그룹을 나눈 횟수 누계다(처음 한 번 Warning을 남긴다).
+    uint64 GlassGroupOverflows() const noexcept;
     uint64 Revision() const noexcept;
     uint64 TopologyRevision() const noexcept;
     Span<const DrawVertexRange> ChangedVertices() const noexcept;
@@ -77,12 +85,30 @@ private:
         int32 layer;
     };
 
+    // 유리 명령 하나로 합칠 기록들이다(43.7절 3). leader는 첫 멤버의 그리기 순서 위치다.
+    struct GlassChunk {
+        usize leader = 0;
+        const GlassPaint* first = nullptr;
+        bool hasClip = false;
+        Box2<float> clip{};
+        GlassDraw draw{};
+        Box2<float> bounds{};
+    };
+
+    // 정렬한 순서에서 유리 기록을 명령 단위로 모은다(scratchGlassChunks_·scratchGlassChunkOf_).
+    Result<void> GroupGlass(const PaintList& list) noexcept;
+
     Array<DrawVertex> vertices_;
     Array<uint32> indices_;
     Array<DrawCommand> commands_;
     Array<DrawVertex> scratchVertices_;
     Array<uint32> scratchIndices_;
     Array<DrawCommand> scratchCommands_;
+    Array<GlassDraw> glass_, scratchGlass_;
+    Array<GlassChunk> scratchGlassChunks_;
+    Array<uint32> scratchGlassChunkOf_;
+    uint64 glassGroupOverflows_ = 0;
+    bool glassOverflowWarned_ = false;
     Array<PaintOrder> scratchOrder_;
     Array<uint32> firstVertex_, scratchFirstVertex_;
     const CacheRoot* cache_ = nullptr;

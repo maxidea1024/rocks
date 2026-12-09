@@ -8,11 +8,11 @@
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
-#include <World/Physics/AngularDriveMode.h>
-#include <World/Physics/ConstraintBreakSettings.h>
-#include <World/Physics/ConstraintDrives.h>
-#include <World/Physics/ConstraintLimits.h>
-#include <World/Physics/ConstraintMotion.h>
+#include <Collision/AngularDriveMode.h>
+#include <Collision/ConstraintBreakSettings.h>
+#include <Collision/ConstraintDrives.h>
+#include <Collision/ConstraintLimits.h>
+#include <Collision/ConstraintMotion.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
 #include <World/SceneComponent.h>
 

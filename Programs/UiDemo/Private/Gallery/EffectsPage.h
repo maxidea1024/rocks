@@ -22,9 +22,10 @@ struct EffectsPage {
 // host는 UI Material 트랙 견본의 Widget 층이다(탭보다 오래 산다).
 Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost& host) noexcept;
 
-// 효과 견본 무대다(둥근 바탕·테두리 안에 content를 자르고 EffectStageSize로 둔다).
+// 효과 견본 무대다(둥근 바탕·테두리 안에 content를 자르고 size(기본 EffectStageSize)로 둔다).
 inline constexpr Vec2 EffectStageSize{240, 90};
 Result<SharedPtr<Element>> MakeEffectStage(GalleryContext& context,
-                                           const SharedPtr<Element>& content) noexcept;
+                                           const SharedPtr<Element>& content,
+                                           Vec2 size = EffectStageSize) noexcept;
 
 } // namespace rocks::ui::gallery
