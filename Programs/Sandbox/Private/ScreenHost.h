@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SandboxPreviewCast.h"
+
 #include "ScreenOverlay.h"
 #include "ScreenRenderer.h"
 
@@ -72,6 +74,7 @@ enum class ScreenCameraPath : uint8 {
     // 늘 플레이어 카메라이고 ScreenPathCutFrame 프레임 view가 cut이다(Cut의 비교 기준).
     CutReference,
     Atrium,
+    AtriumCast,
     Portrait
 };
 
@@ -88,7 +91,8 @@ inline constexpr char ScreenPathCutLog[] = "Camera path cut applied";
 
 // --camera-path 값(rotate·fast·cut·cut-reference)을 푼다. 모르는 이름이면 false다.
 inline bool IsPreviewCameraPath(ScreenCameraPath path) noexcept {
-    return path == ScreenCameraPath::Atrium || path == ScreenCameraPath::Portrait;
+    return path == ScreenCameraPath::Atrium || path == ScreenCameraPath::AtriumCast ||
+           path == ScreenCameraPath::Portrait;
 }
 
 bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept;
@@ -202,9 +206,11 @@ public:
     }
 
     // 시험용 장면 카메라 경로를 고른다(Start 전에 부른다 — `--camera-path`).
-    void SetCameraPath(ScreenCameraPath path, const rocks::Vec3d& focus = {}) noexcept {
+    void SetCameraPath(ScreenCameraPath path, const rocks::Vec3d& focus = {},
+                       Span<const PreviewCompanion> companions = {}) noexcept {
         cameraPath_ = path;
         cameraPathFocus_ = focus;
+        cameraPathCompanions_ = companions;
         cameraPathStart_ = 0;
         cameraPathShot_ = IndexNone;
     }
@@ -365,6 +371,7 @@ private:
     CameraView sceneCamera_;
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
     rocks::Vec3d cameraPathFocus_;
+    Span<const PreviewCompanion> cameraPathCompanions_;
     uint64 cameraPathStart_ = 0;
     usize cameraPathShot_ = IndexNone;
     // 이번 장면 view가 cut인가(카메라 경로 — SceneViewOf가 ViewDesc::cut에 준다)다.

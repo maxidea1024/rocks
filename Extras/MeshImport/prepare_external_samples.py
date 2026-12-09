@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -18,8 +19,14 @@ SOLDIER = ("https://raw.githubusercontent.com/mrdoob/three.js/"
 
 # Indices in the pinned Sponza sample. Mixed window and metal slots are excluded.
 SPONZA_STONE_MATERIALS = (5, 6, 7, 8, 9, 10, 12, 22, 23)
+SPONZA_GROUND_PRIMITIVE = 46
+SPONZA_TILE_MATERIAL = 9
 STONE_ROUGHNESS_BLEND = 0.42
 STONE_NORMAL_SCALE = 1.15
+POLISHED_FLOOR_ROUGHNESS = 0.10
+POLISHED_FLOOR_METALLIC = 0.62
+POLISHED_FLOOR_COLOR_SCALE = 0.78
+POLISHED_FLOOR_NORMAL_SCALE = 0.24
 
 
 def fetch(url, path, digest):
@@ -68,6 +75,24 @@ def prepare_matte_sponza(sources, document):
             matte_textures[source_texture] = len(document["textures"])
             document["textures"].append(texture)
         mask["index"] = matte_textures[source_texture]
+
+    # The upper gallery shares this material with the ground plane in the pinned mesh.
+    ground = document["meshes"][0]["primitives"][SPONZA_GROUND_PRIMITIVE]
+    if ground["material"] != SPONZA_TILE_MATERIAL:
+        raise ValueError("Unexpected floor primitive in the pinned Sponza sample")
+    floor = deepcopy(document["materials"][SPONZA_TILE_MATERIAL])
+    floor["name"] = "Sponza polished floor"
+    pbr = floor["pbrMetallicRoughness"]
+    # Tune the demo floor's specular response independently of the gallery tiles.
+    pbr.pop("metallicRoughnessTexture")
+    pbr["roughnessFactor"] = POLISHED_FLOOR_ROUGHNESS
+    pbr["metallicFactor"] = POLISHED_FLOOR_METALLIC
+    base = pbr["baseColorFactor"]
+    pbr["baseColorFactor"] = [*(channel * POLISHED_FLOOR_COLOR_SCALE for channel in base[:3]), base[3]]
+    if normal := floor.get("normalTexture"):
+        normal["scale"] *= POLISHED_FLOOR_NORMAL_SCALE / STONE_NORMAL_SCALE
+    ground["material"] = len(document["materials"])
+    document["materials"].append(floor)
 
     path = sources / "SponzaMatte.gltf"
     path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")

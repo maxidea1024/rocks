@@ -88,9 +88,10 @@ int Usage() noexcept {
             "[--no-splash] [--preview-mesh <asset-id> [--preview-animation <clip-id> "
             "[--preview-walk <clip-id>]]] "
             "[--preview-scene <asset-id> x y z pitch yaw roll scale] [--preview-placement x y z "
-            "pitch yaw roll "
-            "scale] [--capture <png> [--capture-frame N]] "
-            "[--camera-path rotate|fast|cut|cut-reference] "
+            "pitch yaw roll scale] "
+            "[--preview-companion <mesh-id> <clip-id> x y z pitch yaw roll scale start-seconds]... "
+            "[--capture <png> [--capture-frame N]] "
+            "[--camera-path rotate|fast|cut|cut-reference|atrium|atrium-cast|portrait] "
             "[--config <file>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... "
             "[--trace-file <path>]\n");
@@ -119,6 +120,69 @@ bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
 
     frames = value;
     return value != 0;
+}
+
+bool ReadPreviewId(Span<const StringView> arguments, rocks::usize& index,
+                   rocks::Guid& id) noexcept {
+    if (++index >= arguments.Size()) {
+        return false;
+    }
+
+    auto parsed = rocks::TryParseGuid(arguments[index]);
+    if (!parsed || parsed.Value() == rocks::Guid{}) {
+        return false;
+    }
+
+    id = parsed.Value();
+    return true;
+}
+
+bool ReadPreviewPlacement(Span<const StringView> arguments, rocks::usize& index,
+                          rocks::Transform& placement) noexcept {
+    double values[7]{};
+    for (double& value : values) {
+        if (++index >= arguments.Size()) {
+            return false;
+        }
+
+        auto parsed = rocks::TryParseDouble(arguments[index]);
+        if (!parsed || !rocks::math::IsFinite(parsed.Value())) {
+            return false;
+        }
+
+        value = parsed.Value();
+    }
+
+    if (values[6] <= 0) {
+        return false;
+    }
+
+    placement.translation = {values[0], values[1], values[2]};
+    placement.rotation = rocks::Rotator<double>(values[3], values[4], values[5]).ToQuaternion();
+    placement.scale = rocks::Vec3d(values[6], values[6], values[6]);
+    return true;
+}
+
+bool ReadPreviewCompanion(Span<const StringView> arguments, rocks::usize& index,
+                          sandbox::PreviewCompanion& companion) noexcept {
+    rocks::Guid mesh;
+    rocks::Guid animation;
+    if (!ReadPreviewId(arguments, index, mesh) || !ReadPreviewId(arguments, index, animation) ||
+        !ReadPreviewPlacement(arguments, index, companion.placement) ||
+        ++index >= arguments.Size()) {
+        return false;
+    }
+
+    auto start = rocks::TryParseDouble(arguments[index]);
+    if (!start || start.Value() < 0.0 ||
+        !rocks::math::IsFinite(static_cast<float>(start.Value()))) {
+        return false;
+    }
+
+    companion.mesh = rocks::AssetId(mesh);
+    companion.animation = rocks::AssetId(animation);
+    companion.animationStartSeconds = static_cast<float>(start.Value());
+    return true;
 }
 
 // 자체 검사(Launch 도구 로그가 설치된 상태)다. 도구 로그를 시작하지 못했어도 검사는 돈다(Warning
@@ -247,40 +311,25 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             auto& clip =
                 Is(argument, "--preview-walk") ? options.previewWalk : options.previewAnimation;
             clip = id.Value();
+        } else if (Is(argument, "--preview-companion")) {
+            if (options.previewCompanionCount == sandbox::PreviewCompanionCount ||
+                !ReadPreviewCompanion(arguments, index,
+                                      options.previewCompanions[options.previewCompanionCount])) {
+                return Usage();
+            }
+
+            ++options.previewCompanionCount;
         } else if (Is(argument, "--preview-placement") || Is(argument, "--preview-scene")) {
             auto& placement = Is(argument, "--preview-scene") ? options.previewScenePlacement
                                                               : options.previewPlacement;
-            if (Is(argument, "--preview-scene")) {
-                if (!hasValue) {
-                    return Usage();
-                }
-
-                auto id = rocks::TryParseGuid(arguments[++index]);
-                if (!id || id.Value() == rocks::Guid{}) {
-                    return Usage();
-                }
-
-                options.previewScene = id.Value();
-            }
-
-            double values[7]{};
-            for (double& value : values) {
-                if (++index >= arguments.Size()) {
-                    return Usage();
-                }
-                auto parsed = rocks::TryParseDouble(arguments[index]);
-                if (!parsed || !rocks::math::IsFinite(parsed.Value())) {
-                    return Usage();
-                }
-                value = parsed.Value();
-            }
-            if (values[6] <= 0) {
+            if (Is(argument, "--preview-scene") &&
+                !ReadPreviewId(arguments, index, options.previewScene)) {
                 return Usage();
             }
-            placement.translation = {values[0], values[1], values[2]};
-            placement.rotation =
-                rocks::Rotator<double>(values[3], values[4], values[5]).ToQuaternion();
-            placement.scale = rocks::Vec3d(values[6], values[6], values[6]);
+
+            if (!ReadPreviewPlacement(arguments, index, placement)) {
+                return Usage();
+            }
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
         } else if (Is(argument, "--capture-frame") && hasValue &&
@@ -319,6 +368,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
     if ((options.previewAnimation != rocks::Guid{} && options.previewMesh == rocks::Guid{}) ||
         (options.previewWalk != rocks::Guid{} && options.previewAnimation == rocks::Guid{})) {
+        return Usage();
+    }
+
+    if (options.cameraPath == sandbox::screen::ScreenCameraPath::AtriumCast &&
+        (options.previewCompanionCount != sandbox::PreviewCompanionCount ||
+         options.previewAnimation == rocks::Guid{} || options.previewScene == rocks::Guid{})) {
         return Usage();
     }
 

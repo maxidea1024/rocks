@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SandboxPreviewCast.h"
+
 #include <Gameplay/GameInstanceClient.h>
 #include <Object/AssetId.h>
 #include <World/World.h>
@@ -38,6 +40,7 @@ struct SandboxGame {
     rocks::AssetId previewScene;
     rocks::Transform previewScenePlacement;
     bool previewColorLighting = false;
+    rocks::Span<const PreviewCompanion> previewCompanions;
 };
 
 // SandboxPawn 등을 엔진 TypeRegistry에 등록한다(EngineConfig::registerTypes).

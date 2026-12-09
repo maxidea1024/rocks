@@ -31,6 +31,10 @@
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
 #include <World/Actor.generated.h>
+#include <World/Environment/BoxReflectionCapture.generated.h>
+#include <World/Environment/BoxReflectionCapture.h>
+#include <World/Environment/BoxReflectionCaptureComponent.generated.h>
+#include <World/Environment/BoxReflectionCaptureComponent.h>
 #include <World/Environment/HeightFog.generated.h>
 #include <World/Environment/HeightFog.h>
 #include <World/Environment/HeightFogComponent.generated.h>
@@ -483,11 +487,11 @@ struct AtriumAccent {
     double peakSeconds;
 };
 
-// 위치와 조준점은 캐릭터 시작점 기준 cm다. 각 광원은 회랑과 상부 아치를 따로 훑는다.
+// 위치와 조준점은 Sponza 원본 glTF 좌표다. 양 끝 부조에서 회랑과 상부 아치까지 비춘다.
 constexpr AtriumAccent AtriumAccents[] = {
     // 앰버: 입구 왼쪽 기둥에서 회랑 안쪽으로 이동한다.
-    {{{-326.0, -22.0, 248.0}, {-345.0, -163.0, 136.0}},
-     {{-42.0, -32.0, 275.0}, {18.0, -188.0, 180.0}},
+    {{{-1155.0, 309.0, 39.0}, {-1200.0, 169.0, -133.0}},
+     {{-804.0, 343.0, -17.0}, {-754.0, 224.0, -220.0}},
      322.0f,
      37.0f,
      42.0f,
@@ -496,8 +500,8 @@ constexpr AtriumAccent AtriumAccents[] = {
      {1.0f, 0.57f, 0.21f},
      28.0},
     // 청록: 반대편 천과 기둥을 따라 바닥에서 아치 쪽으로 올라간다.
-    {{{-191.0, 16.0, 191.0}, {-162.0, 166.0, 86.0}},
-     {{136.0, 28.0, 258.0}, {196.0, 191.0, 202.0}},
+    {{{-982.0, 238.0, 65.0}, {-923.0, 106.0, 247.0}},
+     {{-574.0, 321.0, 30.0}, {-475.0, 251.0, 223.0}},
      330.0f,
      34.0f,
      54.0f,
@@ -506,8 +510,8 @@ constexpr AtriumAccent AtriumAccents[] = {
      {0.13f, 0.78f, 1.0f},
      13.0},
     // 보라에서 로즈로: 회랑 상부 대각선으로 돌아오며 돌벽을 비춘다.
-    {{{95.0, 21.0, 216.0}, {126.0, -176.0, 165.0}},
-     {{366.0, 16.0, 253.0}, {433.0, -180.0, 273.0}},
+    {{{-626.0, 269.0, 28.0}, {-618.0, 205.0, -221.0}},
+     {{-291.0, 315.0, -20.0}, {-238.0, 340.0, -273.0}},
      360.0f,
      41.0f,
      62.0f,
@@ -515,21 +519,67 @@ constexpr AtriumAccent AtriumAccents[] = {
      {0.34f, 0.11f, 1.0f},
      {1.0f, 0.17f, 0.52f},
      22.0},
+    // 중앙 회랑에서 위쪽 난간을 따라 로즈 색이 이동한다.
+    {{{-290.0, 333.0, 11.0}, {-235.0, 326.0, 252.0}},
+     {{425.0, 402.0, 35.0}, {495.0, 404.0, 248.0}},
+     428.0f,
+     37.0f,
+     62.0f,
+     230.0f,
+     {0.47f, 0.31f, 1.0f},
+     {1.0f, 0.34f, 0.58f},
+     6.0},
+    // 먼쪽 회랑의 맞은편 아치에서 바닥 쪽으로 청록 빛을 내린다.
+    {{{375.0, 396.0, -37.0}, {470.0, 310.0, -295.0}},
+     {{1050.0, 325.0, -12.0}, {1040.0, 88.0, -220.0}},
+     418.0f,
+     35.0f,
+     74.0f,
+     252.0f,
+     {0.22f, 0.54f, 1.0f},
+     {0.23f, 0.82f, 1.0f},
+     22.0},
+    // 입구 쪽 사자 부조: 광원은 움직여도 조준점은 갈기와 얼굴 사이에 둔다.
+    {{{-1187.0, 290.0, -130.0}, {-1392.0, 180.0, -38.0}},
+     {{-1182.0, 327.0, -111.0}, {-1392.0, 180.0, -38.0}},
+     310.0f,
+     31.0f,
+     138.0f,
+     248.0f,
+     {1.0f, 0.69f, 0.41f},
+     {1.0f, 0.80f, 0.56f},
+     20.0},
+    // 맞은편 사자 부조와 주변 석벽은 차가운 중성색으로 밝힌다.
+    {{{1056.0, 298.0, 79.0}, {1264.0, 180.0, -37.0}},
+     {{1043.0, 339.0, 62.0}, {1264.0, 180.0, -37.0}},
+     320.0f,
+     31.0f,
+     148.0f,
+     255.0f,
+     {0.52f, 0.77f, 1.0f},
+     {0.70f, 0.86f, 1.0f},
+     26.0},
 };
 constexpr usize AtriumAccentCount = sizeof(AtriumAccents) / sizeof(AtriumAccents[0]);
 
+Vec3d SponzaPoint(const Transform& scene, const Vec3d& gltfPosition) noexcept {
+    constexpr double centimetersPerMeter = 100.0;
+    return scene.TransformPoint(Vec3d(-gltfPosition.z, gltfPosition.x, gltfPosition.y) *
+                                centimetersPerMeter);
+}
+
 Result<void> ApplyAtriumAccent(SpotLightComponent& light, const AtriumAccent& accent,
-                               const Vec3d& focus, double seconds) noexcept {
+                               const Transform& scene, double seconds) noexcept {
     // 코사인 왕복으로 카메라 루프 경계에서도 위치, 조준점과 밝기가 연속이다.
     const double angle =
         math::TwoPi<double> * (seconds - accent.peakSeconds) / AtriumPreviewSeconds;
     const double travel = (1.0 + math::Cos(angle)) * 0.5;
     const float weight = static_cast<float>(travel);
     Transform pose = Transform::Identity();
-    pose.translation =
-        focus + accent.start.position + (accent.end.position - accent.start.position) * travel;
-    const Vec3d target =
-        focus + accent.start.target + (accent.end.target - accent.start.target) * travel;
+    pose.translation = SponzaPoint(
+        scene, accent.start.position + (accent.end.position - accent.start.position) * travel);
+    const Vec3d target = SponzaPoint(scene, accent.start.target +
+                                                (accent.end.target - accent.start.target) * travel);
     const Vec3d look = target - pose.translation;
     const double horizontal = math::Sqrt(look.x * look.x + look.y * look.y);
     const double pitch = math::RadiansToDegrees(math::Atan2(look.z, horizontal));
@@ -548,7 +598,7 @@ Result<void> ApplyAtriumAccent(SpotLightComponent& light, const AtriumAccent& ac
     return light.SetIntensity(math::Lerp(accent.lowCandelas, accent.highCandelas, weight));
 }
 
-Result<ObjectHandle> SpawnAtriumAccent(World& world, const Vec3d& focus,
+Result<ObjectHandle> SpawnAtriumAccent(World& world, const Transform& scene,
                                        const AtriumAccent& accent) noexcept {
     auto actor = world.SpawnActorDeferred<SpotLight>(SpawnParams::At(Transform::Identity()));
     if (!actor) {
@@ -563,7 +613,7 @@ Result<ObjectHandle> SpawnAtriumAccent(World& world, const Vec3d& focus,
     }
 
     auto configured = world.With<SpotLightComponent>(
-        root.Value(), [&accent, &focus](SpotLightComponent& light) noexcept {
+        root.Value(), [&accent, &scene](SpotLightComponent& light) noexcept {
             light.SetMobility(ComponentMobility::Movable);
             // 이동하는 보조광의 그림자로 주광의 접지 그림자나 아틀라스 예산을 바꾸지 않는다.
             if (auto shadows = light.SetCastShadows(false); !shadows) {
@@ -588,7 +638,7 @@ Result<ObjectHandle> SpawnAtriumAccent(World& world, const Vec3d& focus,
                 return cone;
             }
 
-            return ApplyAtriumAccent(light, accent, focus, 0.0);
+            return ApplyAtriumAccent(light, accent, scene, 0.0);
         });
     if (!configured) {
         (void)world.DestroyActor(actor.Value());
@@ -609,9 +659,11 @@ public:
     }
 
     void Configure(ObjectHandle mesh, AssetId idle, AssetId walk, ObjectHandle fill,
-                   const Transform& at, const ObjectHandle (&accents)[AtriumAccentCount]) noexcept {
+                   const Transform& at, const Transform& scene,
+                   const ObjectHandle (&accents)[AtriumAccentCount]) noexcept {
         mesh_ = mesh;
         at_ = at;
+        scene_ = scene;
         idle_ = idle;
         walk_ = walk;
         fill_ = fill;
@@ -637,7 +689,7 @@ public:
         for (usize index = 0; index < AtriumAccentCount && !accents_[index].IsNull(); ++index) {
             (void)GetWorld().With<SpotLightComponent>(
                 accents_[index], [this, index](SpotLightComponent& light) noexcept {
-                    return ApplyAtriumAccent(light, AtriumAccents[index], at_.translation, time_);
+                    return ApplyAtriumAccent(light, AtriumAccents[index], scene_, time_);
                 });
         }
 
@@ -695,6 +747,7 @@ private:
     AssetId idle_;
     AssetId walk_;
     Transform at_;
+    Transform scene_;
     double time_ = 0;
     bool walking_ = false;
 };
@@ -740,7 +793,8 @@ Result<ObjectHandle> SpawnPreviewFill(World& world, const Rotator<double>& direc
 }
 
 Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId walk,
-                               const Transform& at, bool lightScene, bool colorLighting) noexcept {
+                               const Transform& at, const Transform& scene, bool lightScene,
+                               bool colorLighting, float animationStartSeconds = 0.0f) noexcept {
     auto actor = world.SpawnActorDeferred<SkeletalMeshActor>(SpawnParams::At(at));
     if (!actor) {
         return Result<void>::Failure(actor.Error());
@@ -769,6 +823,11 @@ Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId
             component.SetAnimationMode(AnimationMode::AnimationSingleNode);
             component.SetInitialLooping(true);
             component.SetInitialPlaying(true);
+            if (auto positioned = component.SetInitialPosition(animationStartSeconds);
+                !positioned) {
+                return positioned;
+            }
+
             return component.SetAnimationToPlay(animationRef);
         });
     if (!configured) {
@@ -802,7 +861,7 @@ Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId
         }
 
         for (usize index = 0; index < AtriumAccentCount; ++index) {
-            auto light = SpawnAtriumAccent(world, at.translation, AtriumAccents[index]);
+            auto light = SpawnAtriumAccent(world, scene, AtriumAccents[index]);
             if (!light) {
                 return Result<void>::Failure(light.Error());
             }
@@ -818,7 +877,7 @@ Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId
 
     return world.With<SandboxPreviewActor>(
         motion.Value(), [&](SandboxPreviewActor& preview) noexcept {
-            preview.Configure(root.Value(), clip, walk, fill, at, accents);
+            preview.Configure(root.Value(), clip, walk, fill, at, scene, accents);
         });
 }
 
@@ -937,12 +996,14 @@ Result<void> SpawnSandboxFog(World& world, bool atrium, double floorHeight) noex
         auto configured =
             world.With<HeightFogComponent>(root.Value(), [](HeightFogComponent& fog) noexcept {
                 HeightFogSettings settings = fog.Settings();
-                settings.fogDensity = 0.18f;
-                settings.fogHeightFalloff = 0.85f;
-                settings.fogInscatteringLuminance = LinearColor(0.26f, 0.31f, 0.39f);
-                settings.fogMaxOpacity = 0.12f;
-                // 인물 클로즈업과 가까운 석재는 선명하게 두고 회랑 끝에 옅은 안개를 남긴다.
-                settings.startDistance = 185.0f;
+                settings.fogDensity = 0.82f;
+                settings.fogHeightFalloff = 0.68f;
+                settings.secondFogData.fogDensity = 0.22f;
+                settings.secondFogData.fogHeightFalloff = 1.8f;
+                settings.fogInscatteringLuminance = LinearColor(0.34f, 0.43f, 0.55f);
+                settings.fogMaxOpacity = 0.24f;
+                // 가까운 인물과 석재를 살리고, 긴 회랑에 걸쳐 농도가 차오르게 한다.
+                settings.startDistance = 160.0f;
                 return fog.SetSettings(settings);
             });
         if (!configured) {
@@ -952,6 +1013,59 @@ Result<void> SpawnSandboxFog(World& world, bool atrium, double floorHeight) noex
     }
 
     return world.FinishSpawning(actor.Value());
+}
+
+Result<void> SpawnSponzaReflections(World& world, const Transform& scene) noexcept {
+    // 상자 투영은 낮은 시점의 바닥 반사가 회랑의 진행 방향과 맞도록 한다.
+    constexpr double probePositions[] = {-910.0, 0.0, 900.0};
+    constexpr double probeHeight = 145.0;
+    constexpr double aisleCenter = -35.0;
+    const Vec3d probeHalfSize(460.0, 230.0, 440.0);
+    constexpr double aisleYawDegrees = 90.0;
+    for (const double position : probePositions) {
+        Transform at = Transform::Identity();
+        at.translation = SponzaPoint(scene, {position, probeHeight, aisleCenter});
+        at.rotation = scene.rotation * Rotator<double>(0.0, aisleYawDegrees, 0.0).ToQuaternion();
+        auto actor = world.SpawnActorDeferred<BoxReflectionCapture>(SpawnParams::At(at));
+        if (!actor) {
+            return Result<void>::Failure(actor.Error());
+        }
+
+        auto root = world.With<BoxReflectionCapture>(actor.Value(),
+                                                     [](BoxReflectionCapture& capture) noexcept {
+                                                         return capture.CaptureComponentHandle();
+                                                     });
+        if (!root) {
+            (void)world.DestroyActor(actor.Value());
+            return Result<void>::Failure(root.Error());
+        }
+
+        auto configured = world.With<BoxReflectionCaptureComponent>(
+            root.Value(), [&probeHalfSize](BoxReflectionCaptureComponent& capture) noexcept {
+                if (auto sized = capture.SetRelativeScale(probeHalfSize); !sized) {
+                    return sized;
+                }
+
+                constexpr float edgeBlendDistance = 65.0f;
+                if (auto transition = capture.SetBoxTransitionDistance(edgeBlendDistance);
+                    !transition) {
+                    return transition;
+                }
+
+                constexpr float captureBrightness = 2.2f;
+                return capture.SetBrightness(captureBrightness);
+            });
+        if (!configured) {
+            (void)world.DestroyActor(actor.Value());
+            return configured;
+        }
+
+        if (auto finished = world.FinishSpawning(actor.Value()); !finished) {
+            return finished;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(DefaultLit cube·DefaultLit
@@ -1029,10 +1143,19 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
                                    preview.IsNull() ? cube : game.previewPlacement,
                                    preview.IsNull() ? SandboxLitMaterial : AssetId{})
                        : SpawnAnimatedMesh(world, preview, game.previewAnimation, game.previewWalk,
-                                           game.previewPlacement, !game.previewScene.IsNull(),
-                                           game.previewColorLighting);
+                                           game.previewPlacement, game.previewScenePlacement,
+                                           !game.previewScene.IsNull(), atrium);
     if (!spawned) {
         return spawned;
+    }
+
+    for (const PreviewCompanion& companion : game.previewCompanions) {
+        if (auto member = SpawnAnimatedMesh(world, companion.mesh, companion.animation, {},
+                                            companion.placement, {}, false, false,
+                                            companion.animationStartSeconds);
+            !member) {
+            return member;
+        }
     }
 
     // 바닥도 DefaultLit이라 광원과 그림자를 받는다(RS3 — 엔진 기본 머티리얼 바닥은 조명을 받지
@@ -1044,14 +1167,20 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
         return ground;
     }
 
-    // 반사 capture 하나(Renderer 30.3절 RS7b4 — cube와 카메라 사이 바닥 위, 컴포넌트 기본 영향 반경
-    // 3000 cm)다. 바닥·cube의 반사가 하늘 대신 찍힌 장면을 비춘다.
-    Transform capture = Transform::Identity();
-    capture.translation =
-        Vec3d(SandboxReflectionCaptureDistance, 0.0, SandboxReflectionCaptureHeight);
-    if (auto spawned = world.SpawnActor<SphereReflectionCapture>(SpawnParams::At(capture));
-        !spawned) {
-        return Result<void>::Failure(spawned.Error());
+    if (atrium) {
+        if (auto reflections = SpawnSponzaReflections(world, game.previewScenePlacement);
+            !reflections) {
+            return reflections;
+        }
+    } else {
+        // 기본 장면에서는 cube와 카메라 사이의 캡처가 장면 전체를 비춘다.
+        Transform capture = Transform::Identity();
+        capture.translation =
+            Vec3d(SandboxReflectionCaptureDistance, 0.0, SandboxReflectionCaptureHeight);
+        if (auto spawned = world.SpawnActor<SphereReflectionCapture>(SpawnParams::At(capture));
+            !spawned) {
+            return Result<void>::Failure(spawned.Error());
+        }
     }
 
     // directional: 액터 기본 pitch −46°(UE ADirectionalLight)에 스폰 yaw 25°만 더한다(스폰

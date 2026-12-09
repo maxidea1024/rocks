@@ -180,7 +180,7 @@ Mat4 ToFloat(const Mat4d& matrix) noexcept {
 
 // 회랑 전경, 인물 트래킹, 역방향 전경, 회랑 후퇴 순으로 컷을 잇는다.
 usize ApplyPreviewCamera(ScreenCameraPath cameraPath, double seconds, const Vec3d& focus,
-                         CameraView& camera) noexcept {
+                         Span<const PreviewCompanion> companions, CameraView& camera) noexcept {
     struct Key {
         Vec3d eye;
         Vec3d target;
@@ -205,10 +205,16 @@ usize ApplyPreviewCamera(ScreenCameraPath cameraPath, double seconds, const Vec3
         {{107, -73, 206}, {-317, 13, 177}, 84},
         {{17, -103, 173}, {-127, 0, 105}, 76},
     };
+    static constexpr Key farRelief[] = {
+        {{1080, 104, 179}, {1600, 151, 183}, 80},
+        {{1180, 91, 163}, {1609, 156, 167}, 75},
+        {{1280, 68, 158}, {1615, 152, 160}, 70},
+        {{1340, 52, 165}, {1618, 151, 158}, 68},
+    };
     static constexpr Key exit[] = {
-        {{-133, -106, 146}, {-55, 0, 105}, 84},
-        {{-218, -96, 142}, {-12, 0, 104}, 76},
-        {{-332, -64, 171}, {83, 0, 138}, 73},
+        {{-166, -69, 55}, {125, 0, 51}, 78},
+        {{-240, -60, 63}, {141, 0, 60}, 76},
+        {{-332, -44, 112}, {182, 0, 105}, 75},
         {{-478, -29, 191}, {306, 0, 220}, 82},
     };
     static constexpr Key portrait[] = {
@@ -216,32 +222,58 @@ usize ApplyPreviewCamera(ScreenCameraPath cameraPath, double seconds, const Vec3
         {{-177, -23, 142}, {0, 0, 141}, 30}, {{-181, 15, 140}, {0, 0, 140}, 31},
         {{-208, 23, 147}, {0, 0, 137}, 34},  {{-232, -12, 152}, {0, 0, 138}, 36},
     };
+    static constexpr Key leftPortrait[] = {
+        {{-240, -82, 156}, {0, 0, 102}, 57},
+        {{-206, -61, 148}, {0, 0, 117}, 49},
+        {{-176, -21, 141}, {0, 0, 131}, 43},
+    };
+    static constexpr Key rightPortrait[] = {
+        {{-242, 77, 152}, {0, 0, 105}, 56},
+        {{-203, 63, 152}, {0, 0, 120}, 47},
+        {{-181, 29, 143}, {0, 0, 128}, 43},
+    };
+    static constexpr Key galleryPortrait[] = {
+        {{-250, -31, 131}, {0, 0, 103}, 53},
+        {{-214, 5, 145}, {0, 0, 116}, 47},
+        {{-180, 34, 149}, {0, 0, 130}, 44},
+    };
     struct Shot {
         Span<const Key> keys;
         double seconds;
+        usize companion = IndexNone;
     };
     constexpr double entranceSeconds = 7.0;
     constexpr double trackingSeconds = 9.0;
     constexpr double reverseSeconds = 7.0;
-    constexpr double exitSeconds =
-        AtriumPreviewSeconds - entranceSeconds - trackingSeconds - reverseSeconds;
+    constexpr double farReliefSeconds = 4.0;
+    constexpr double exitSeconds = AtriumPreviewSeconds - entranceSeconds - trackingSeconds -
+                                   reverseSeconds - farReliefSeconds;
     constexpr Shot atrium[] = {
-        {entrance, entranceSeconds},
-        {tracking, trackingSeconds},
-        {reverse, reverseSeconds},
-        {exit, exitSeconds},
+        {entrance, entranceSeconds},   {tracking, trackingSeconds}, {reverse, reverseSeconds},
+        {farRelief, farReliefSeconds}, {exit, exitSeconds},
     };
+    constexpr Shot cast[] = {
+        {entrance, 4.0},           {tracking, 4.0}, {leftPortrait, 4.0, 0}, {rightPortrait, 4.0, 1},
+        {galleryPortrait, 4.0, 2}, {reverse, 3.0},  {farRelief, 4.0},       {exit, 3.0},
+    };
+    static_assert(cast[0].seconds + cast[1].seconds + cast[2].seconds + cast[3].seconds +
+                      cast[4].seconds + cast[5].seconds + cast[6].seconds + cast[7].seconds ==
+                  AtriumPreviewSeconds);
+    const Span<const Shot> shots =
+        cameraPath == ScreenCameraPath::AtriumCast && companions.Size() == PreviewCompanionCount
+            ? Span<const Shot>(cast)
+            : Span<const Shot>(atrium);
     constexpr double portraitSeconds = 12.0;
     const bool closeup = cameraPath == ScreenCameraPath::Portrait;
     double time = math::Fmod(seconds, closeup ? portraitSeconds : AtriumPreviewSeconds);
     usize shotIndex = 0;
     if (!closeup) {
-        while (time >= atrium[shotIndex].seconds && shotIndex + 1 < sizeof(atrium) / sizeof(Shot)) {
-            time -= atrium[shotIndex++].seconds;
+        while (time >= shots[shotIndex].seconds && shotIndex + 1 < shots.Size()) {
+            time -= shots[shotIndex++].seconds;
         }
     }
 
-    const Shot shot = closeup ? Shot{portrait, portraitSeconds} : atrium[shotIndex];
+    const Shot shot = closeup ? Shot{portrait, portraitSeconds} : shots[shotIndex];
     const auto path = shot.keys;
     const usize count = path.Size();
     const usize segments = closeup ? count : count - 1;
@@ -263,9 +295,11 @@ usize ApplyPreviewCamera(ScreenCameraPath cameraPath, double seconds, const Vec3
                0.5;
     };
 
-    camera.location = focus + sample(&Key::eye);
+    const Vec3d anchor =
+        shot.companion == IndexNone ? focus : companions[shot.companion].placement.translation;
+    camera.location = anchor + sample(&Key::eye);
     camera.fov = sample(&Key::fieldOfView);
-    const Vec3d look = focus + sample(&Key::target) - camera.location;
+    const Vec3d look = anchor + sample(&Key::target) - camera.location;
     camera.rotation = Rotator<double>(
         math::RadiansToDegrees(math::Atan2(look.z, math::Sqrt(look.x * look.x + look.y * look.y))),
         math::RadiansToDegrees(math::Atan2(look.y, look.x)), 0.0);
@@ -292,6 +326,7 @@ bool ApplyCameraPath(ScreenCameraPath path, uint64 frame, CameraView& camera) no
         return frame == ScreenPathCutFrame;
     case ScreenCameraPath::Portrait:
     case ScreenCameraPath::Atrium:
+    case ScreenCameraPath::AtriumCast:
     case ScreenCameraPath::None:
         return false;
     }
@@ -328,9 +363,10 @@ bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept {
     };
 
     static constexpr Name Names[] = {
-        {"rotate", ScreenCameraPath::Rotate}, {"fast", ScreenCameraPath::Fast},
-        {"cut", ScreenCameraPath::Cut},       {"cut-reference", ScreenCameraPath::CutReference},
-        {"atrium", ScreenCameraPath::Atrium}, {"portrait", ScreenCameraPath::Portrait}};
+        {"rotate", ScreenCameraPath::Rotate},    {"fast", ScreenCameraPath::Fast},
+        {"cut", ScreenCameraPath::Cut},          {"cut-reference", ScreenCameraPath::CutReference},
+        {"atrium", ScreenCameraPath::Atrium},    {"atrium-cast", ScreenCameraPath::AtriumCast},
+        {"portrait", ScreenCameraPath::Portrait}};
     for (const Name& name : Names) {
         if (text == StringView(name.text)) {
             path = name.path;
@@ -753,7 +789,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
 
             const usize shot = ApplyPreviewCamera(
                 cameraPath_, static_cast<double>(now - cameraPathStart_) * 1.0e-9, cameraPathFocus_,
-                sceneCamera_);
+                cameraPathCompanions_, sceneCamera_);
             sceneCut_ = shot != cameraPathShot_;
             cameraPathShot_ = shot;
         } else {
