@@ -74,6 +74,12 @@ struct PathRunner {
         cursor.restoreWrites_ = true;
     }
 
+    // 로드 복원 쓰기로 표시한다(PathRestoreWeakReference — Docs/Design/Prefab/11-Pf5Placement.ko.md
+    // 14.8절): ReadOnly를 막지 않고 최상위 필드도 경로 thunk로 쓴다(setter·통지 없음).
+    static void LoadRestore(PathCursor& cursor) noexcept {
+        cursor.loadRestore_ = true;
+    }
+
     // PathPrepareReference의 출력 자리를 건다(리플렉션 B9i3c2).
     static void BindReference(PathCursor& cursor, PreparedReference& out) noexcept {
         cursor.reference_ = &out;

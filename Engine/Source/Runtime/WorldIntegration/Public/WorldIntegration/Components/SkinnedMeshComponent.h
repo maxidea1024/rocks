@@ -577,6 +577,12 @@ protected:
         return componentSpace_.View();
     }
 
+    // 자기 보이기 상태(숨김 배열)를 다시 계산할 때마다 늘어나는 세대다(필요 본 캐시 키 — 38.10절
+    // CM7e3).
+    uint32 BoneVisibilityVersion() const noexcept {
+        return boneVisibilityVersion_;
+    }
+
     // 로드 사본이 바뀐 뒤(넣기·지우기) 메시 교체 초기화 끝에 부른다. 파생이 메시에 묶은 값을 다시
     // 만든다(SkeletalMeshComponent 단일 클립 binding — 38.10절). 기본은 무동작.
     virtual void OnSkinnedMeshChanged() noexcept {
@@ -769,6 +775,7 @@ private:
     ROCKS_NATIVE() Array<BoneVisibility> followerVisibility_;
     ROCKS_NATIVE() bool followerShouldTickPose_ = false;
     ROCKS_NATIVE() bool followerHideWarned_ = false;
+    ROCKS_NATIVE() uint32 boneVisibilityVersion_ = 0;
 };
 
 } // namespace rocks

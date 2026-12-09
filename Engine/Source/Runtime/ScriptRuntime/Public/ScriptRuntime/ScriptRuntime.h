@@ -302,6 +302,8 @@ private:
     static void EventLinkDisconnected(void* context, uint64 publisher, uint64 binding) noexcept;
     // 스크립트 단계의 VM 진입 앞에서 구독 수리를 한다(13장 d1-D4).
     void BeginEventStage() noexcept;
+    // VM 조각 끝이다: 조각 동안 바뀐 엔진 값의 Changed를 판정한다(18절 e1b).
+    static void FragmentEnded(void* context, bool suppressed) noexcept;
     // 레코드 대조(SR-D13 — 11절): handle의 스크립트 필드가 레코드와 다른지(필드 원인 로그)와,
     // 등록 끝의 탐침 객체 대조(다르면 reason과 InvalidArgument).
     Result<bool> DiffersFromDefaults(const detail::ScriptClassRecord& record,

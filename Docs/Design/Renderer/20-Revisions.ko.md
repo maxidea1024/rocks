@@ -40,6 +40,9 @@
 - 개정 81(2026-12-07): 28.4절 RS5c distortion 설계 — 특성 버전 3 `usesDistortion`, 소스 define·Refraction 입력, Distortion 타입·그리기 항목, 누적(UE legacy 식, 셰이더 깊이 버림)·적용 pass, CPU 참조·시험. RS5d–RS5e는 28.5절.
 - 개정 82(2026-12-07): 28.4절 RS5c 구현 기록 — 누적 텍스처는 SceneColor 크기, 깊이 Load 좌표·하늘 깊이, 적용 pass의 Copy·Load bilinear, self-test 하한(덮음 256·바뀜 64)과 장치 여섯 통과.
 - 개정 83(2026-12-07): 28.5절 RS5d sky atmosphere 설계 — d1·d2·d3 나눔, desc 변환(UE FAtmosphereSetup), 대기 광원 선택·원반·지면 transmittance, view 상수 slot `SkyAtmosphere`, LUT 넷(RGBA16Float, 크기·표본 수 UE 기본), Load bilinear 표본, 하늘 pass(안개 앞, One·SrcAlpha), 투명 AP, CPU 참조·시험. RS5e는 28.6절, 후속 RS-T13.
+- 개정 129(2026-12-09): RS7c3b 리뷰 반영(30.4절) — 스펙 문구 정정, 이력 export 전 retire 자리 확보, CPU 참조 NaN floor 처리.
+- 개정 128(2026-12-09): RS7d decal 설계(30.5절) — Deferred GBuffer decal·Forward+ DBuffer·Emissive·AO stage, RS7d0 깊이·스텐실 전환(`D32FloatS8Uint`, 수신 bit)부터 RS7d5 capture decal까지 나눔, `RenderDecalDesc`, 머티리얼 계약 MRD12(`decalWrites`·`decalResponse`), 셰이더 타입·식·블렌드 표·DBuffer 자원, 시험. mesh decal·pre-stencil·DBuffer mask는 RS-T 후속.
+- 개정 127(2026-12-09): RS7c3b 구현 계획·기록(30.4절) — 시간 필터 원문 분리·uint wrap, `LatestGtaoHistory`, 이력 가장자리 흰색 혼합, GTAO 프레임 소비 하한 제외; GTAO 시간 필터 CS(UE 식 그대로, 정수 Load 표본 규칙), 상수 `GtaoTemporalConstants`, AO 자원에 velocity·이력 칸, view 이력 목록(TAA와 같은 수명, 없으면 흰 1×1), CPU 참조·단위·self-test GTAO 두 프레임.
 - 개정 126(2026-12-09): RS7c3a 리뷰 반영(30.4절) — GTAO HZB UV에서 사각형 min UV를 뺀다(Rocks HZB 원점, UE 결함 고침)·단위 시험 offset 사각형 대조, self-test Combined 1% 불일치 허용(GPU 방향 반올림), GTAO 가림 하한 AO < 0.98.
 - 개정 125(2026-12-09): RS7c3a 구현 기록(30.4절) — GTAO Combined·공간 필터·upsample CS와 CPU 참조(`Renderer/GroundTruthOcclusion.h`), pass 상수 `GroundTruthOcclusionConstants`(GLSL 예약어 `buffer` 피함)·SSAO 자원 묶음 공유, 사각형 밖 규칙(공간 필터 0·upsample 사각형 자름), 계획 `gtao`·시간 필터 없음 Warning, 단위 9개·self-test GTAO 프레임, 셰이더 타입 시험 수 정정.
 - 개정 124(2026-12-08): RS7c2 리뷰 반영(30.4절) — 하늘 앞 1픽셀 물체 NaN은 UE와 같아 유지, Deferred 조명 `indirectOcclusion` 칸 문서 정정, 법선 재구성 offset 사각형 단위 시험, 반사 곱·투명 비소비 시험은 RS-T 후속.

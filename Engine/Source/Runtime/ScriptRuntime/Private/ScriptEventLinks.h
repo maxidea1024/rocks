@@ -47,6 +47,10 @@ public:
     // Changed 칸은 죽은 발행자를 상한만큼 돌아보고(18절 e1-D8) dirty 칸을 값으로 판정해 바뀐 것만
     // VM에 넣는다(e1-D6).
     void BeginStage() noexcept;
+    // VM 조각 끝(18절 e1b)이다: dirty Changed 칸을 판정해 바뀐 것을 조각 깊이 + 1로 넣는다. 억제
+    // 문맥의 조각(suppressed)은 판정하지 않는다 — 그 사이의 다른 엔진 변경을 삼키지 않게 dirty로
+    // 남겨 다음 조각 끝이나 단계 시작이 판정한다.
+    void EndFragment(bool suppressed) noexcept;
     // 바깥 진입 끝(전달·통지 뒤)이다: 수리 대기 칸을 다시 구독하거나 죽은 발행자의 연결을 지운다.
     void EndEntry() noexcept;
 
@@ -98,6 +102,7 @@ private:
         // 구독 때 읽은) 값의 사본(known일 때 — Buf는 이 칸이 참조 하나를 쥔다).
         bool watch = false;
         bool dirty = false;
+        bool listed = false; // dirtyList_에 들어 있다(판정이 꺼낼 때까지 — 칸을 비워도 남는다)
         bool known = false;
         FieldNotifyHandle notify;
         uint64 scalars[ScriptHost::MaxChangedSlots] = {};
@@ -146,6 +151,7 @@ private:
     // 다르면 사본을 바꾸고 참), 죽은 발행자 돌아보기, dirty 판정·전달, 칸 비우기 전 정리.
     ErrorCode SubscribeWatch(uint32 index, const ScriptHost::EventBinding& event) noexcept;
     void MarkDirty(uint64 key) noexcept;
+    void SetDirty(uint32 index) noexcept;
     Result<void> CompareWatch(uint32 index, const ScriptHost::EventBinding& event,
                               bool& changed) noexcept;
     void SweepWatches() noexcept;
@@ -164,7 +170,6 @@ private:
     usize liveSlots_ = 0;
     uint32 repairCount_ = 0;
     uint32 watchCount_ = 0;
-    uint32 dirtyCount_ = 0;
     uint32 sweepCursor_ = 0;
     usize outstanding_ = 0; // release를 기다리는 엔진 항목(넘긴 구독자) 수
     bool warnedInStage_ = false;
@@ -175,6 +180,9 @@ private:
     Array<uint64> refs_;
     Array<sparks::VmBuffer*> buffers_;
     Array<LostLink> lost_;
+    // 판정을 기다리는 Changed 칸 번호다(M2 — 판정이 이것만 돈다). 용량은 칸을 잡을 때 칸 수만큼
+    // 확보한다(통지 thunk는 Registry 쓰기 안이라 할당하지 않는다).
+    Array<uint32> dirtyList_;
 };
 
 } // namespace detail

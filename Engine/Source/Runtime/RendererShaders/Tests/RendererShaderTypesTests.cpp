@@ -81,7 +81,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 56);
+    REQUIRE(types.Size() == 57);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -107,16 +107,16 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(type->renderPaths == expected.renderPaths);
     }
 
-    // 엔진 타입은 Deferred 조명 PS(25.4절 RS2b)와 화면 AO CS(30.4절 RS7c1 SSAO 둘·RS7c3 GTAO 셋 —
+    // 엔진 타입은 Deferred 조명 PS(25.4절 RS2b)와 화면 AO CS(30.4절 RS7c1 SSAO 둘·RS7c3 GTAO 넷 —
     // View·pass 상수·AO 자원, 퍼뮤테이션 없음)만 경로 조건이 있다.
     const shader::ShaderTypeDesc* deferredLighting = FindType("DeferredLightingPixel");
     REQUIRE(deferredLighting != nullptr);
     CHECK(deferredLighting->renderPaths == shader::ShaderRenderPathDeferred);
     CHECK(deferredLighting->stage == shader::ShaderStagePixel && deferredLighting->flags == 0);
     CHECK(deferredLighting->parameterLayouts.Size() == 3);
-    const StringView ambientOcclusionTypes[] = {"AmbientOcclusionSetupCompute",
-                                                "AmbientOcclusionCompute", "GtaoCombinedCompute",
-                                                "GtaoSpatialFilterCompute", "GtaoUpsampleCompute"};
+    const StringView ambientOcclusionTypes[] = {
+        "AmbientOcclusionSetupCompute", "AmbientOcclusionCompute",   "GtaoCombinedCompute",
+        "GtaoSpatialFilterCompute",     "GtaoTemporalFilterCompute", "GtaoUpsampleCompute"};
     const auto deferredOnly = [&](const shader::ShaderTypeDesc* type) noexcept {
         if (type == deferredLighting) {
             return true;
@@ -269,7 +269,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 6;
+        constexpr usize DeferredOnlyTypeCount = 7;
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 

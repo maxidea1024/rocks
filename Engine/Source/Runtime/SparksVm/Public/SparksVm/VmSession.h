@@ -419,12 +419,12 @@ public:
                                Span<uint64> refs, Span<VmBuffer*> buffers) noexcept;
 
     // host가 묶은 엔진 Event의 native 발행이다(ScriptRuntime 13장 d1-D5 — 구독 thunk가 부른다).
-    // 실행 중(조각이 부른 native 함수 안의 발행)이면 Emit의 실행 중 길과 같다(지금 조각 깊이 + 1,
-    // 같은 루트 — 전달은 바깥 진입). 실행 밖이면 inbox에 넣기만 하고 다음 OpenPhase가 이월 항목(새
-    // 루트·재검증)으로 전달한다 — 다른 진입은 inbox를 전달하지 않는다. 인자는 Emit과 같다(Buf는
-    // 빌려 준다). 실패: 닫힌 session은 InvalidArgument, 상한(inbox·연쇄)으로 버리면
-    // CapacityExceeded(DroppedNativeEvents가 센다 — 조각 fault 아님), 할당 실패. key 글자는 항목이
-    // 전달될 때까지 살아 있어야 한다(host 정규 key).
+    // 실행 중(조각이 부른 native 함수 안의 발행, host 조각 끝 hook 안)이면 Emit의 실행 중 길과
+    // 같다(지금 조각 깊이 + 1, 같은 루트 — 전달은 바깥 진입). 실행 밖이면 inbox에 넣기만 하고 다음
+    // OpenPhase가 이월 항목(새 루트·재검증)으로 전달한다 — 다른 진입은 inbox를 전달하지 않는다.
+    // 인자는 Emit과 같다(Buf는 빌려 준다). 실패: 닫힌 session은 InvalidArgument,
+    // 상한(inbox·연쇄)으로 버리면 CapacityExceeded(DroppedNativeEvents가 센다 — 조각 fault 아님),
+    // 할당 실패. key 글자는 항목이 전달될 때까지 살아 있어야 한다(host 정규 key).
     Result<void> PostNative(uint64 publisher, const VmEventKey& key, Span<const uint64> scalars,
                             Span<const uint64> refs, Span<VmBuffer* const> buffers) noexcept;
 
@@ -1055,6 +1055,8 @@ private:
     uint64 currentRoot_ = 0;
     uint32 deliveredInPhase_ = 0;
     bool suppressChanged_ = false; // 초기화·Awake·Enable·Disable·Destroy 문맥
+    // host 조각 끝 hook(OnFragmentEnded) 안이다 — PostNative가 실행 중 길을 탄다(18절 e1b).
+    bool fragmentHook_ = false;
     // async(LC6c).
     Array<Suspended> suspended_;
     Array<Wait> waits_;
