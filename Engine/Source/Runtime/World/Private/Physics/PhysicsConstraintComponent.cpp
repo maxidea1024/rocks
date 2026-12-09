@@ -9,10 +9,10 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
-#include <World/Physics/ConstraintBreakSettings.generated.h>
-#include <World/Physics/ConstraintDrive.generated.h>
-#include <World/Physics/ConstraintDrives.generated.h>
-#include <World/Physics/ConstraintLimits.generated.h>
+#include <Collision/ConstraintBreakSettings.generated.h>
+#include <Collision/ConstraintDrive.generated.h>
+#include <Collision/ConstraintDrives.generated.h>
+#include <Collision/ConstraintLimits.generated.h>
 #include <World/Physics/PhysicsConstraintComponent.generated.h>
 #include <World/Physics/PhysicsConstraintComponent.h>
 #include <World/Physics/PhysicsScene.h>

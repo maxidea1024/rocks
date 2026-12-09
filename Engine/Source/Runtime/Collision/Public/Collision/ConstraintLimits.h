@@ -2,7 +2,7 @@
 
 #include <Base/Types.h>
 #include <Meta/Annotations.h>
-#include <World/Physics/ConstraintMotion.h>
+#include <Collision/ConstraintMotion.h>
 
 namespace rocks {
 

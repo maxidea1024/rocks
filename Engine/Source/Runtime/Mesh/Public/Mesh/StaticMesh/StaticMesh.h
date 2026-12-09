@@ -11,7 +11,7 @@
 #include <Mesh/Common/MeshSectionInfoEntry.h>
 #include <Mesh/Common/MeshSocket.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
-#include <Mesh/SimpleCollision.h>
+#include <PhysicsAssets/SimpleCollision.h>
 #include <Mesh/StaticMesh/StaticMeshCookedCollision.h>
 #include <Mesh/StaticMesh/StaticMeshRenderData.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
