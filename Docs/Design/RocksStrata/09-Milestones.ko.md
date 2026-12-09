@@ -73,7 +73,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
-| ST9 Level 편집 | **ST9a** `Engine/Source/Editor/LevelEditor` 모듈의 Outliner(실제 World 연결, 선택·이름 바꾸기·부모 바꾸기·삭제를 backend 명령으로, UiDemo 견본 이전)와 Level 열기·저장 — 가능(SP-AS2·SP-WD1·SP-WD2·ST4c·d 끝 — ST4c4 프리팹 구조 명령만 PF3 대기). **ST9b** `Engine/Source/Editor/EditorViewport` 모듈: viewport Element, 편집 카메라, 장면 그리기 — 대기(SP-RN1·SP-RN3). **ST9c** picking, gizmo, 격자, 선택 외곽선, 끌어서 배치 — 대기(SP-RN2 스펙부터) | 대기 | Level을 열어 객체를 고르고 옮기고 저장한 뒤 다시 열면 같다. viewport와 Outliner·Inspector의 선택이 같다. gizmo drag는 undo 하나다 |
+| ST9 Level 편집 | **ST9a** `Engine/Source/Editor/LevelEditor` 모듈의 Outliner(실제 World 연결, 선택·이름 바꾸기·부모 바꾸기·삭제를 backend 명령으로, UiDemo 견본 이전)와 Level 열기·저장 — 가능(SP-AS2·SP-WD1·SP-WD2·ST4c·d 끝 — ST4c4 프리팹 구조 명령만 PF3 대기, 설계 24장 — ST9a1–ST9a5). **ST9b** `Engine/Source/Editor/EditorViewport` 모듈: viewport Element, 편집 카메라, 장면 그리기 — 대기(SP-RN1·SP-RN3). **ST9c** picking, gizmo, 격자, 선택 외곽선, 끌어서 배치 — 대기(SP-RN2 스펙부터) | 대기 | Level을 열어 객체를 고르고 옮기고 저장한 뒤 다시 열면 같다. viewport와 Outliner·Inspector의 선택이 같다. gizmo drag는 undo 하나다 |
 | ST10 Tryout | **ST10a** 상세 스펙(전체 계획 22.6절 배정). **ST10b** World 복제와 session, Play·Stop. **ST10c** Pause·Resume·SingleStep, 입력 초점 전환. **ST10d** 복수 session 격리, 변경 반영 | 대기 | 전체 계획 PI01–PI06 |
 | ST11 통합 gate | Windows·macOS에서 import → edit → save → cook → run 한 줄 흐름. 쿠킹은 Strata가 쿠커 프로그램(Commandlet)을 별도 프로세스로 띄운다([빌드 타깃](../BuildTargets/03-Design/03.10-CookerModuleSet.ko.md) 3.10절). macOS 창·IME·DPI 확인 | 대기 | 전체 계획 M3 gate, UI 툴킷 UT4 완료 판정 |
 
