@@ -15,6 +15,10 @@ namespace rocks::ui {
 // 따른다 — 앱이 다시 등록하면 모든 테마 유리가 바뀐다. 상속 불투명도가 효과 세기다(0이면 그리지
 // 않는다). lowQuality면 유리 대신 대체 brush를 그린다(BackgroundBlur와 같다).
 //
+// 조상에 GlassGroup이 있으면 가장 가까운 그룹의 멤버다(43.7절 5): 그룹 스타일로 그리고 같은 그룹
+// 멤버와 이어진다(자기 명시 스타일은 그룹 밖에서만 쓴다). 그룹에 대해 회전·기울어져 있으면 혼자
+// 그리고 Warning을 한 번 남긴다.
+//
 // 사용 예:
 //   auto pill = Make<GlassSurface>({.content = Label("Play"), .cornerRadius = {20, 20, 20, 20}});
 //   GlassStyle tinted;
@@ -62,6 +66,8 @@ private:
     bool styleExplicit_ = false;
     bool lowQuality_ = false;
     Brush fallback_{.mode = BrushMode::None};
+    // 그룹에 대해 회전한 멤버라 혼자 그린다는 Warning을 남겼는지다(요소마다 한 번).
+    mutable bool rotatedMemberWarned_ = false;
 };
 
 } // namespace rocks::ui

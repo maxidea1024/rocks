@@ -64,9 +64,9 @@ ui::StackSlot OutlinerPaddedSlot() noexcept {
 } // namespace
 
 OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
-                           SharedPtr<ui::TextShaper> shaper) noexcept
-    : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
-      model_(allocator), expandedBeforeFilter_(allocator) {
+                           SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets) noexcept
+    : Element(allocator), allocator_(allocator), session_(session), assets_(assets),
+      shaper_(Move(shaper)), model_(allocator), expandedBeforeFilter_(allocator) {
 }
 
 OutlinerView::~OutlinerView() noexcept {
@@ -541,7 +541,7 @@ void OutlinerView::UpdateFooter() noexcept {
                         "show the actor count");
 }
 
-bool OutlinerView::SelfCheck(const PanelSelfCheckContext&) noexcept {
+bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     FlushRebuild();
     bool passed = true;
     const auto fail = [&passed](StringView check) noexcept {
@@ -581,6 +581,13 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext&) noexcept {
 
     if (!contextMenu_) {
         fail("the Outliner has a context menu");
+    }
+
+    // 레벨 흐름(STD70)은 콘텐츠를 만드므로 self-test 프로젝트에서만 한다(23장 STD58과 같다).
+    if (context.scratchProject) {
+        passed = CheckLevelFlow() && passed;
+    } else {
+        Log::Info(LogLevelEditor, "The Outliner level checks are skipped on a user project");
     }
 
     return passed;

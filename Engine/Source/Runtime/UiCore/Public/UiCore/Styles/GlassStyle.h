@@ -30,6 +30,9 @@ inline constexpr float DefaultGlassLightAngle = 225.0f;
 inline constexpr float DefaultGlassRimIntensity = 0.6f;
 inline constexpr float DefaultGlassRimBackIntensity = 0.3f;
 inline constexpr float DefaultGlassRimWidth = 1.5f;
+// 합쳐지는 유리의 합칠 거리 k(지역 단위 — 43.7절 1)와 그 상한이다.
+inline constexpr float DefaultGlassMergeDistance = 16.0f;
+inline constexpr float MaxGlassMergeDistance = 256.0f;
 
 // 유리 겉모습이다(Docs/Design/UiToolkit 43.3·43.4절). 멤버 기본값이 기본 스타일이다.
 //
@@ -43,6 +46,7 @@ inline constexpr float DefaultGlassRimWidth = 1.5f;
 // - cornerSmoothing: 모서리 매끄러움 [0, 1](0 = 원호, 1 = superellipse 지수 5).
 // - lightAngle: 빛이 오는 화면 방향(도).
 // - rimIntensity·rimBackIntensity·rimWidth: 빛 쪽·반대쪽 가장자리 반사광 세기와 띠 폭(지역 단위).
+// - mergeDistance: 그룹 안 유리가 이어지는 거리 [0, 256](지역 단위, 0은 겹치기만 — 43.7절).
 //
 // 사용 예:
 //   GlassStyle style;
@@ -62,6 +66,7 @@ struct GlassStyle {
     float rimIntensity = DefaultGlassRimIntensity;
     float rimBackIntensity = DefaultGlassRimBackIntensity;
     float rimWidth = DefaultGlassRimWidth;
+    float mergeDistance = DefaultGlassMergeDistance;
     bool operator==(const GlassStyle&) const noexcept = default;
 };
 

@@ -76,8 +76,9 @@ struct GlassBench {
     }
 
     // 그린 유리가 정확히 하나면 그 값이다.
-    const GlassPaint* OnlyGlass() const noexcept {
-        return batch.Glass().Size() == 1 ? &batch.Glass()[0] : nullptr;
+    const GlassDraw* OnlyGlass() const noexcept {
+        return batch.Glass().Size() == 1 && batch.Glass()[0].shapeCount == 1 ? &batch.Glass()[0]
+                                                                             : nullptr;
     }
 
     ~GlassBench() {
@@ -110,11 +111,12 @@ TEST(UiFramework_GlassSurfacePaintsDefaultWithoutRegistry) {
     GlassBench bench;
     REQUIRE(bench.Setup(false));
     REQUIRE(bench.Paint());
-    const GlassPaint* glass = bench.OnlyGlass();
+    const GlassDraw* glass = bench.OnlyGlass();
     REQUIRE(glass);
     CHECK(glass->style == GlassStyle{});
-    CHECK(glass->cornerRadius == SurfaceRadius);
-    CHECK(glass->opacity == 1);
+    CHECK(glass->shapes[0].cornerRadius == SurfaceRadius);
+    CHECK(glass->shapes[0].rect == Box2<float>({0, 0}, SurfaceViewportSize));
+    CHECK(glass->shapes[0].opacity == 1);
     CHECK(bench.surface->IsThemeStyle());
 }
 

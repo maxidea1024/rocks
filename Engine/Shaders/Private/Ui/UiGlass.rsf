@@ -1,9 +1,12 @@
-// UI liquid glass 합성 셰이더다(Docs/Design/UiToolkit 43장 LQ1). 흐림 사슬 결과(UiBlurResult —
+// UI liquid glass 합성 셰이더다(Docs/Design/UiToolkit 43장 — LQ1, 합쳐지는 모양 LQ3b). 흐림 사슬 결과(UiBlurResult —
 // 흐림 0이면 원본 배경)를 SDF 모양의 가장자리 턱에서 굴절해 읽고, 채도·밝기·색조·반사광을 더해
 // 원본 배경(UiBackdrop — 이 pass 대상의 복사본)과 lerp해 블렌드 없이 쓴다. CPU 기준은
 // UiRender/GlassShading.h이고 식이 같아야 한다.
 //
-// 정점 속성: 위치(UI 픽셀), color = 위젯 안 위치·크기(xy·zw — 모양 크기).
+// 정점 속성: 위치(UI 픽셀), color = 명령 공간 위치(xy)·영역 크기(zw). 모양은 상수 버퍼
+// UiGlassShapes의 사각형들(명령 공간)을 smooth min으로 접은 것이다(43.7절).
+
+#include "/Engine/Private/Ui/UiGlassShape.rsh"
 
 struct UiGlassConstants {
     float4 screen;
@@ -11,10 +14,8 @@ struct UiGlassConstants {
     float4 resultRect;
     // x = 결과 줄인 배율 D, yz = 빛 방향(화면, 빛이 오는 쪽), w = 반사광 띠 폭(지역).
     float4 light;
-    // x = 모서리 매끄러움 s(지수는 모서리마다 GlassCornerExponent), y = 효과 불투명도.
+    // x = 모서리 매끄러움 s(지수는 모서리마다 GlassCornerExponent), y = 모양 수, z = 합칠 거리 k.
     float4 shape;
-    // 모서리 반경(x = 왼쪽 위, y = 오른쪽 위, z = 오른쪽 아래, w = 왼쪽 아래).
-    float4 cornerRadius;
     // x = 턱 폭, y = 두께, z = 굴절률, w = 분산.
     float4 optics;
     float4 tint;
@@ -23,6 +24,15 @@ struct UiGlassConstants {
 };
 
 ROCKS_ROOT_CONSTANTS(UiGlassConstants, Draw);
+
+// 모양 배열이다(43.7절 4 — 그리기별 상수 버퍼, GlassShading.h GlassShapeConstants와 같은 배치).
+// rect = 명령 공간 (최소 x, 최소 y, 최대 x, 최대 y), 반경은 왼쪽 위부터 시계 방향, 불투명도는 x다.
+static const uint GlassMaxShapes = 8;
+cbuffer UiGlassShapes {
+    float4 GlassShapeRects[GlassMaxShapes];
+    float4 GlassShapeRadii[GlassMaxShapes];
+    float4 GlassShapeOpacity[GlassMaxShapes];
+};
 
 struct UiGlassInput {
     float2 position : ATTRIBUTE0;
@@ -47,6 +57,8 @@ static const float GlassMinDeterminant = 1.0e-8;
 static const float GlassMinGradient = 1.0e-6;
 // 선형 Rec.709 휘도 가중치다(채도 — 43.4절).
 static const float3 GlassLumaWeights = float3(0.2126, 0.7152, 0.0722);
+// 모양이 없을 때의 거리(덮음 0)다.
+static const float GlassFarDistance = 1.0e30;
 
 UiGlassOutput UiGlassVertex(UiGlassInput input) {
     UiGlassOutput output;
@@ -55,39 +67,31 @@ UiGlassOutput UiGlassVertex(UiGlassInput input) {
     return output;
 }
 
-// 중심 기준 위치 centered의 모서리 반경이다(짧은 변의 반으로 자른다).
-float GlassCornerRadius(float2 centered, float2 halfSize) {
-    const float top = centered.x < 0.0 ? Draw.cornerRadius.x : Draw.cornerRadius.y;
-    const float bottom = centered.x < 0.0 ? Draw.cornerRadius.w : Draw.cornerRadius.z;
-    return min(centered.y < 0.0 ? top : bottom, min(halfSize.x, halfSize.y));
-}
-
-// 부호 있는 거리(안쪽 음수)와 바깥 법선이다(43.2절 — GlassShading.cpp SampleGlassShape).
-// 반경 radius 모서리의 superellipse 지수다(43.2절 — GlassShading.cpp GlassEffectiveSmoothing·
-// GlassCornerExponent). 곡선이 (1 + s)r 뻗을 자리가 없으면 s를 줄여 원·캡슐은 원호가 된다.
-float GlassCornerExponent(float smoothing, float radius, float halfShort) {
-    const float effective = radius > 0.0 ? saturate(min(smoothing, halfShort / radius - 1.0)) : 0.0;
-    return 2.0 + 3.0 * effective;
-}
-
-float GlassShapeDistance(float2 local, float2 size, float smoothing, out float2 normal) {
-    const float2 halfSize = size * 0.5;
-    const float2 centered = local - halfSize;
-    const float2 side = float2(centered.x < 0.0 ? -1.0 : 1.0, centered.y < 0.0 ? -1.0 : 1.0);
-    const float radius = GlassCornerRadius(centered, halfSize);
-    const float exponent = GlassCornerExponent(smoothing, radius, min(halfSize.x, halfSize.y));
-    const float2 q = abs(centered) - (halfSize - radius);
-    if (q.x > 0.0 && q.y > 0.0) {
-        const float scale = max(q.x, q.y);
-        // 모서리 구간에서 q는 양수다. abs는 FXC의 음수 밑 pow 경고(X3571)를 피한다.
-        const float2 unit = abs(q / scale);
-        const float sum = pow(unit.x, exponent) + pow(unit.y, exponent);
-        normal = side * normalize(pow(unit, (exponent - 1.0).xx));
-        return scale * pow(sum, 1.0 / exponent) - radius;
+// 명령 공간 위치 local에서 모양들을 차례로 접은 거리·법선·불투명도다(43.7절 1 — SampleGlassGroup).
+GlassMerged GlassGroupShape(float2 local) {
+    const uint count = min((uint)Draw.shape.y, GlassMaxShapes);
+    GlassMerged merged;
+    merged.distance = GlassFarDistance;
+    merged.normal = float2(0.0, 0.0);
+    merged.opacity = 0.0;
+    [unroll] for (uint i = 0; i < GlassMaxShapes; ++i) {
+        if (i < count) {
+            const float4 rect = GlassShapeRects[i];
+            float2 normal;
+            const float distance = GlassBoxDistance(local - rect.xy, rect.zw - rect.xy,
+                                                    GlassShapeRadii[i], Draw.shape.x, normal);
+            const float opacity = GlassShapeOpacity[i].x;
+            if (i == 0) {
+                merged.distance = distance;
+                merged.normal = normal;
+                merged.opacity = opacity;
+            } else {
+                merged = GlassMerge(merged, distance, normal, opacity, Draw.shape.z);
+            }
+        }
     }
 
-    normal = q.x > q.y ? float2(side.x, 0.0) : float2(0.0, side.y);
-    return max(q.x, q.y) - radius;
+    return merged;
 }
 
 // 수직 시선이 턱에서 안쪽으로 밀리는 지역 거리다(43.3절 — GlassRefractionOffset).
@@ -125,8 +129,9 @@ float4 UiGlassPixel(UiGlassOutput input) : SV_Target0 {
     // 지역 위치의 화면 미분이다(열 = ddx, ddy). 회전·배율 위젯에서 법선·밀림을 화면으로 바꾼다.
     const float2 localX = ddx(input.localBox.xy);
     const float2 localY = ddy(input.localBox.xy);
-    float2 normal;
-    const float distance = GlassShapeDistance(input.localBox.xy, input.localBox.zw, Draw.shape.x, normal);
+    const GlassMerged shape = GlassGroupShape(input.localBox.xy);
+    const float distance = shape.distance;
+    const float2 normal = shape.normal;
 
     // 거리의 화면 기울기 = Aᵀ n(A 열 = localX, localY)이다. 덮음은 화면 1픽셀 폭이다.
     const float2 screenGradient = float2(dot(localX, normal), dot(localY, normal));
@@ -175,5 +180,5 @@ float4 UiGlassPixel(UiGlassOutput input) : SV_Target0 {
         color += band * (Draw.color.z * lit * lit + Draw.color.w * back * back);
     }
 
-    return lerp(original, float4(color, center.a), coverage * Draw.shape.y);
+    return lerp(original, float4(color, center.a), coverage * shape.opacity);
 }

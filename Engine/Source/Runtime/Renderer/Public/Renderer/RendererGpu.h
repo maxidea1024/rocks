@@ -18,6 +18,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/AmbientOcclusionGpu.h>
+#include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
@@ -60,6 +61,9 @@ class Renderer;
 struct RenderViewResult;
 class RenderGraph;
 class RenderHandleTable;
+struct ImportedTexture;
+struct MeshPassParameters;
+class SharedConstantBindings;
 class ShaderSet;
 
 // 장면 깊이·스텐실 형식 후보다(7.1절 표, PixelFormat 10절 — 능력 질의로 앞부터 고른다, UE
@@ -536,11 +540,16 @@ private:
         bool ready = false;
     };
 
+    // decal stage 수(GBuffer·DBuffer·Emissive·AO — 30.5절 RS7d2)다.
+    static constexpr uint32 DecalPassCount = 4;
+
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              translucent(allocator), distortion(allocator), textures(allocator) {
+              translucent(allocator), distortion(allocator), decalGBuffer(allocator),
+              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
+              textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -563,6 +572,14 @@ private:
         // 굴절 누적 pass(28.4절 — 굴절 머티리얼)다.
         MaterialPassShaders distortion;
         bool hasDistortion = false;
+        // decal PS 넷(30.5절 RS7d2 — DeferredDecal 영역만, 쿠킹 경로와 desc stage에 있는 것만
+        // 연다)과 Decal 상수 지도(DecalPassIndex 순)다.
+        MaterialPassShaders decalGBuffer;
+        MaterialPassShaders decalDBuffer;
+        MaterialPassShaders decalEmissive;
+        MaterialPassShaders decalAmbientOcclusion;
+        ShaderBindingMap decalConstants[DecalPassCount];
+        bool hasDecal[DecalPassCount] = {};
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
@@ -594,6 +611,35 @@ private:
                                   MaterialPassShaders& out) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
+    // DeferredDecal 머티리얼의 decal PS를 연다(30.5절 RS7d2 — RendererDecals.cpp). 실패면 영어
+    // 이유다.
+    const char* PrepareDecalPasses(const RenderMaterial& material, uint32 textureCount,
+                                   uint32 renderPaths, MaterialGpu& entry) noexcept;
+    // stage의 decal PS 자리(DecalPassIndex)다. decal stage가 아니면 DecalPassCount다.
+    static uint32 DecalPassIndex(DecalRenderStage stage) noexcept;
+    // 그리지 않는 decal의 원인을 바뀔 때만 로그한다(계약 위반 Error, 그릴 수 없음·행렬 Warning,
+    // 준비 중은 로그 없음 — 30.5절 RS7d2).
+    void ReportDecalSkips(Span<const DecalSkip> skipped) noexcept;
+    static MaterialPassShaders& DecalShadersOf(MaterialGpu& entry, uint32 index) noexcept;
+    // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
+    // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
+    struct DecalStageInputs {
+        DecalRenderStage stage = DecalRenderStage::None;
+        Span<const ViewDecal> decals;
+        const RenderView* view = nullptr;
+        const SharedConstantBindings* bindings = nullptr;
+        // 장면 자원 파라미터(메시 pass와 같은 값 — sceneDepth는 이 함수가 채운다)다.
+        const MeshPassParameters* sceneParameters = nullptr;
+        GraphTexture sceneColor;
+        GraphTexture gbufferA;
+        GraphTexture gbufferB;
+        GraphTexture gbufferC;
+        GraphTexture depth;
+    };
+    Result<void> AddDecalStage(graphics::Device& device, RenderHandleTable& handles,
+                               RenderGraph& graph, PipelineCache& cache,
+                               Array<ImportedTexture>& importedTextures,
+                               const DecalStageInputs& inputs) noexcept;
     void ReleaseMaterial(graphics::Device& device, MaterialGpu& material) noexcept;
     // 지금 표에 없는 머티리얼의 GPU 자원을 놓을 목록으로 옮긴다.
     void RetireRemovedMaterials() noexcept;
@@ -652,6 +698,14 @@ private:
     // 번)다.
     graphics::PixelFormat sceneDepthFormat_ = graphics::PixelFormat::Unknown;
     bool sceneDepthMissingReported_ = false;
+    // 장치에 독립 블렌드가 없어 GBuffer decal을 그리지 못한다고 알렸는가다(30.5절 RS7d2).
+    bool decalBlendUnsupportedReported_ = false;
+    // decal마다 마지막으로 알린 건너뛰기 원인이다(바뀔 때만 로그 — 30.5절 RS7d2).
+    struct DecalSkipReport {
+        RenderDecalId id;
+        DecalSkipReason reason = DecalSkipReason::MissingMaterial;
+    };
+    Array<DecalSkipReport> decalSkipReports_;
     bool ambientOcclusionDisabledReported_ = false;
     // 30.4절 RS7c2: AO를 켠 Forward+ view가 prepass 없이 와 AO 없이 그린다고 알렸는가(한 번)다.
     bool ambientOcclusionForwardPrepassReported_ = false;

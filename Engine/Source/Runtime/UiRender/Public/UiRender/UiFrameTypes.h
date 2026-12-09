@@ -22,7 +22,7 @@ struct UiFrameBatch {
     Span<const DrawCommand> commands;
     Span<const UiFrameTexture> textures;
     // 유리 명령 값이다(DrawBatch::Glass의 복사본 — DrawCommand::glassIndex).
-    Span<const GlassPaint> glass;
+    Span<const GlassDraw> glass;
 };
 
 // 대상 앞의 표면·장면 pass 하나다(UiSurfacePass의 복사본). scenes는 프레임 arena로 옮긴 장면

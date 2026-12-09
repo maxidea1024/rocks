@@ -111,9 +111,10 @@ TEST(UiRender_GlassRimLightFollowsLightAngle) {
 
 // 셰이더 상수는 스타일 값을 UiGlassConstants 자리에 싣는다.
 TEST(UiRender_GlassShaderConstantsPackStyle) {
-    GlassPaint paint;
-    paint.cornerRadius = {1, 2, 3, 4};
-    paint.opacity = 0.5f;
+    GlassDraw paint;
+    paint.shapeCount = 1;
+    paint.shapes[0].cornerRadius = {1, 2, 3, 4};
+    paint.shapes[0].opacity = 0.5f;
     paint.style.cornerSmoothing = 0;
     paint.style.lightAngle = 0;
     const Vec4 screen{0.1f, -0.2f, -1, 1};
@@ -123,8 +124,7 @@ TEST(UiRender_GlassShaderConstantsPackStyle) {
     CHECK(GlassNear(constants.light.x, 2) && GlassNear(constants.light.y, 1) &&
           GlassNear(constants.light.z, 0));
     CHECK(constants.light.w == DefaultGlassRimWidth);
-    CHECK(constants.shape.x == 0 && constants.shape.y == 0.5f);
-    CHECK(constants.cornerRadius == paint.cornerRadius);
+    CHECK(constants.shape == Vec4(0, 1, DefaultGlassMergeDistance, 0));
     CHECK(constants.optics == Vec4(DefaultGlassBezelWidth, DefaultGlassThickness,
                                    DefaultGlassRefractiveIndex, DefaultGlassDispersion));
     CHECK(constants.tint == DefaultGlassTint);
@@ -132,4 +132,54 @@ TEST(UiRender_GlassShaderConstantsPackStyle) {
                                   DefaultGlassRimIntensity, DefaultGlassRimBackIntensity));
 }
 
+// 두 20 x 20 상자((0, 0)과 (30, 0), 반경 0) 사이 틈 10의 가운데 (25, 10)은 두 거리 5가 같아
+// h = 0.5다: k = 16이면 5 - 16 / 4 = 1(아직 밖), k = 24면 -1(이어짐), k = 0이면 5다. 법선은 반대라
+// 섞으면 0이 되어 앞 모양 법선을 쓰고, 불투명도는 반씩 섞는다.
+TEST(UiRender_GlassGroupSmoothMinMatchesHandValues) {
+    GlassShape shapes[2];
+    shapes[0].rect = {{0, 0}, {20, 20}};
+    shapes[1].rect = {{30, 0}, {50, 20}};
+    shapes[1].opacity = 0.5f;
+    GlassGroupSample sample = SampleGlassGroup({25, 10}, shapes, 0, 16);
+    CHECK(GlassNear(sample.distance, 1));
+    CHECK(GlassNear(sample.normal, {1, 0}));
+    CHECK(GlassNear(sample.opacity, 0.75f));
+    CHECK(GlassNear(SampleGlassGroup({25, 10}, shapes, 0, 24).distance, -1));
+    CHECK(GlassNear(SampleGlassGroup({25, 10}, shapes, 0, 0).distance, 5));
+
+    // 둘째 상자 안 (40, 10): a = 20, b = -10이라 h = 0 — 둘째 모양 그대로다.
+    sample = SampleGlassGroup({40, 10}, shapes, 0, 16);
+    CHECK(GlassNear(sample.distance, -10));
+    CHECK(GlassNear(sample.opacity, 0.5f));
+    // 위쪽 틈 (25, -2): a = b = √(25 + 4) = 5.385165, h = 0.5, d = 5.385165 - 4.
+    sample = SampleGlassGroup({25, -2}, shapes, 0, 16);
+    CHECK(GlassNear(sample.distance, 1.385165f));
+    CHECK(GlassNear(sample.normal, {0, -1}));
+
+    const Span<const GlassShape> none;
+    CHECK(SampleGlassGroup({0, 0}, none, 0, 16).opacity == 0);
+}
+
+// 모양 상수 버퍼는 앞 shapeCount개의 사각형(최소·최대)·반경·불투명도를 싣고 나머지는 0이다. 모양
+// 수는 상한으로 자른다.
+TEST(UiRender_GlassShapeConstantsPackShapes) {
+    GlassDraw draw;
+    draw.shapeCount = 2;
+    draw.shapes[0].rect = {{1, 2}, {30, 40}};
+    draw.shapes[0].cornerRadius = {4, 5, 6, 7};
+    draw.shapes[1].rect = {{50, 2}, {90, 40}};
+    draw.shapes[1].opacity = 0.25f;
+    draw.style.mergeDistance = 24;
+    const GlassShapeConstants shapes = MakeGlassShapeConstants(draw);
+    CHECK(shapes.rects[0] == Vec4(1, 2, 30, 40) && shapes.rects[1] == Vec4(50, 2, 90, 40));
+    CHECK(shapes.radii[0] == Vec4(4, 5, 6, 7) && shapes.radii[1] == Vec4{});
+    CHECK(shapes.opacity[0] == Vec4(1, 0, 0, 0) && shapes.opacity[1] == Vec4(0.25f, 0, 0, 0));
+    CHECK(shapes.rects[2] == Vec4{} && shapes.opacity[2] == Vec4{});
+    const GlassShaderConstants constants = MakeGlassShaderConstants({}, {}, 1, draw);
+    CHECK(constants.shape == Vec4(DefaultGlassCornerSmoothing, 2, 24, 0));
+
+    draw.shapeCount = MaxGlassGroupShapes + 3;
+    CHECK(MakeGlassShaderConstants({}, {}, 1, draw).shape.y ==
+          static_cast<float>(MaxGlassGroupShapes));
+}
 } // namespace rocks::ui

@@ -367,8 +367,8 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
-    : allocator_(&allocator), renderer_(&renderer), desc_(desc), aoRandom_(allocator),
-      preintegratedGf_(allocator), scenes_(allocator), pipelines_(allocator),
+    : allocator_(&allocator), renderer_(&renderer), desc_(desc), decalSkipReports_(allocator),
+      aoRandom_(allocator), preintegratedGf_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator) {
 }
 
@@ -1658,8 +1658,16 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         return nullptr;
     };
 
+    // DeferredDecal 머티리얼은 decal PS만 연다(30.5절 RS7d2 — 메시 pass 타입이 없다).
+    const bool decal = found->traits.domain == MaterialDomain::DeferredDecal;
+    if (decal) {
+        if (const char* reason = PrepareDecalPasses(*found, textureCount, renderPaths, *entry)) {
+            return fail(reason);
+        }
+    }
+
     // 투명 머티리얼(28.3절)은 투명 pass만 연다(base·depth·그림자 타입이 없다).
-    const bool translucent = TranslucentPassNeeded(found->traits);
+    const bool translucent = !decal && TranslucentPassNeeded(found->traits);
     if (translucent) {
         if (const char* reason =
                 openBase(TranslucentVertexType, TranslucentPixelType, entry->translucent)) {
@@ -1678,14 +1686,14 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
     }
 
-    if (!translucent && (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
+    if (!decal && !translucent && (renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
         if (const char* reason =
                 openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, entry->base)) {
             return fail(reason);
         }
     }
 
-    if (!translucent && (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+    if (!decal && !translucent && (renderPaths & shader::ShaderRenderPathDeferred) != 0) {
         if (const char* reason = openBase(GBufferVertexType, GBufferPixelType, entry->gbuffer)) {
             return fail(reason);
         }
@@ -1693,7 +1701,7 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
     // 머티리얼 depth(21.4절): WPO·마스크·PDO면 머티리얼 VS, 마스크·PDO면 머티리얼 PS, 아니면 엔진
     // DepthOnlyPixel(엔진 집합 — 파이프라인 요청의 pixelSet)이다.
-    if (DepthPassVertexNeeded(found->traits)) {
+    if (!decal && DepthPassVertexNeeded(found->traits)) {
         auto depthVertex = project_->FindMaterialEntry(found->bundleId, DepthPassVertexType.hash,
                                                        StaticMeshVertexInputName.hash);
         const bool materialPixel = DepthPassPixelNeeded(found->traits);
@@ -1715,7 +1723,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     }
 
     // 머티리얼 그림자 depth(26.5절): WPO·마스크와 엔진 기본 머티리얼이다(VS·PS 모두 Project 집합).
-    if (found->traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(found->traits)) {
+    if (!decal &&
+        (found->traits.engineDefaultMaterial || ShadowDepthMaterialNeeded(found->traits))) {
         auto shadowVertex = project_->FindMaterialEntry(found->bundleId, ShadowDepthVertexType.hash,
                                                         StaticMeshVertexInputName.hash);
         auto shadowPixel = project_->FindMaterialEntry(found->bundleId, ShadowDepthPixelType.hash,
@@ -3608,6 +3617,33 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 화면 AO pass 사슬이다(30.4절 RS7c1·RS7c2). 꺼졌거나(capture face view 포함) 그리지 못하면
         // screen을 건드리지 않는다(호출자가 흰 1×1로 둔다). gbufferA는 Deferred만(Forward+는 깊이
         // 재구성 법선)이다.
+        // view decal 목록(30.5절 RS7d2 — 렌더 lane, 그리지 않는 원인은 decal마다 바뀔 때 로그)이다.
+        Array<ViewDecal> viewDecals(*allocator_);
+        const auto addDecals = [&](DecalRenderStage stage) noexcept -> Result<void> {
+            if (viewDecals.IsEmpty() && renderScene->Decals().LiveCount() != 0) {
+                Array<DecalSkip> skipped(*allocator_);
+                if (auto built = BuildViewDecals(renderScene->Decals(), renderer_->Materials(),
+                                                 view.view, false, viewDecals, skipped);
+                    !built) {
+                    return built;
+                }
+
+                ReportDecalSkips(skipped.View());
+            }
+
+            DecalStageInputs decalInputs;
+            decalInputs.stage = stage;
+            decalInputs.decals = viewDecals.View();
+            decalInputs.view = &view.view;
+            decalInputs.bindings = &bindings;
+            decalInputs.sceneParameters = parameters;
+            decalInputs.sceneColor = output.sceneColor;
+            decalInputs.gbufferA = output.gbufferA;
+            decalInputs.gbufferB = output.gbufferB;
+            decalInputs.gbufferC = output.gbufferC;
+            decalInputs.depth = depth.Value();
+            return AddDecalStage(device, handles, graph, cache, importedTextures, decalInputs);
+        };
         const auto addScreenAo = [&](GraphTexture gbufferA,
                                      GraphTexture& screen) noexcept -> Result<void> {
             AmbientOcclusionPlan aoPlan;
@@ -3981,6 +4017,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         if (!prepass) {
             if (auto added = addFinalHzb(); !added) {
+                return added;
+            }
+        }
+
+        // Deferred GBuffer decal(30.5절 RS7d2 — UE BeforeLighting: base pass·HZB 뒤, 화면 AO 앞 —
+        // AO가 decal 법선을 읽는다). capture face view의 decal은 RS7d5다.
+        if (drawMaterials && deferred && !view.reflectionCapture) {
+            if (auto added = addDecals(DecalRenderStage::BeforeLighting); !added) {
                 return added;
             }
         }

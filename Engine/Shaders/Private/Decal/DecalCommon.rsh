@@ -155,6 +155,8 @@ GpuSceneInstance DecalPassInstance() {
     instance.previousLocalToRelative0 = instance.localToRelative0;
     instance.previousLocalToRelative1 = instance.localToRelative1;
     instance.previousLocalToRelative2 = instance.localToRelative2;
+    // actor 위치 = object 위치 = decal 원점(UE ActorWorldPosition — MT:1866–1873, 상위 + 하위).
+    instance.actorOffset = decalToRelative[3].xyz;
     return instance;
 }
 
@@ -187,9 +189,8 @@ DecalPixelOutput DecalPixelMain(float4 svPosition) {
     MATERIAL_PASS_FILL_PRIMITIVE_FIELDS(inputs);
     inputs.svPosition = svPosition;
     inputs.screenPosition = mul(float4(translated, 1.0), translatedWorldToClip);
-    const float3 viewForward =
-        float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
-    inputs.cameraVector = MaterialPassIsOrthographicView() ? -viewForward : normalize(-translated);
+    // UE DD는 직교 view에서도 카메라 원점 쪽 방향이다(DeferredDecal.usf:150).
+    inputs.cameraVector = normalize(-translated);
     inputs.lightVector = swizzle;
     inputs.twoSidedSign = 1.0;
     inputs.vertexColor = float4(1.0, 1.0, 1.0, 1.0);

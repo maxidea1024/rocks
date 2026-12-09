@@ -3110,6 +3110,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::GlassGroupWidget",
+      "id": "065e679e97f34f17a8b632742d5c5a2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::GlassGroupWidgetSlot",
+      "id": "16fa708301f54de68292da7323d2b25d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::GlassSurfaceWidget",
       "id": "a685befa704244fda6cded653419fedd",
       "aliases": [],

@@ -1,8 +1,30 @@
 #include <UiFramework/Effects/GlassSurface.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/UiHostServices.h>
+#include <UiFramework/Effects/GlassGroup.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogUiGlass{"UiFramework.Glass"};
+// 그룹 공간에 대한 변환의 회전·기울임 성분을 0으로 볼 허용 오차다.
+constexpr float GlassAxisTolerance = 1.0e-4f;
+
+// 가장 가까운 조상 GlassGroup이다(없으면 nullptr).
+const GlassGroup* FindGlassGroup(const Element& element) noexcept {
+    for (const Element* parent = element.Parent(); parent != nullptr; parent = parent->Parent()) {
+        if (const GlassGroup* group = ElementCast<GlassGroup>(parent)) {
+            return group;
+        }
+    }
+
+    return nullptr;
+}
+
+} // namespace
 
 Result<void> GlassSurface::Construct(Args&& args) noexcept {
     auto attached = SetCornerRadius(args.cornerRadius);
@@ -117,8 +139,37 @@ Result<void> GlassSurface::OnPaint(PaintList& list, int32 layer) const noexcept 
     }
 
     GlassPaint paint;
-    paint.cornerRadius = cornerRadius_;
+    paint.shape.cornerRadius = cornerRadius_;
     paint.style = style_;
+    const GlassGroup* group = FindGlassGroup(*this);
+    if (group == nullptr) {
+        return list.TryAddGlass(GetGeometry(), paint, layer);
+    }
+
+    // 그룹 공간에서 자기 사각형을 구한다: 자기 render = 그룹 render ∘ relative.
+    const Geometry& space = group->GetGeometry();
+    AffineTransform2D inverse;
+    const bool invertible = space.render.TryInverse(inverse);
+    const AffineTransform2D relative = inverse.Compose(GetGeometry().render);
+    if (!invertible || math::Abs(relative.m01) > GlassAxisTolerance ||
+        math::Abs(relative.m10) > GlassAxisTolerance || relative.m00 <= 0 || relative.m11 <= 0) {
+        if (!rotatedMemberWarned_) {
+            rotatedMemberWarned_ = true;
+            Log::Warning(LogUiGlass,
+                         "A glass surface is rotated or skewed relative to its glass group; it is "
+                         "drawn alone and does not merge with the group");
+        }
+
+        return list.TryAddGlass(GetGeometry(), paint, layer);
+    }
+
+    const Vec2 size = GetGeometry().size;
+    paint.style = group->GetStyle();
+    paint.group = group->GroupKey();
+    paint.space = space;
+    paint.shape.rect = {{relative.tx, relative.ty},
+                        {relative.tx + relative.m00 * size.x, relative.ty + relative.m11 * size.y}};
+    paint.shape.cornerRadius = cornerRadius_ * math::Min(relative.m00, relative.m11);
     return list.TryAddGlass(GetGeometry(), paint, layer);
 }
 

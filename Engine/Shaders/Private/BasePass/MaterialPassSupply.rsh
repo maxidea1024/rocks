@@ -328,7 +328,12 @@ float3 MaterialPassRelativeBoundsCenter() {
 
 #define MaterialPassObjectBounds(c) MaterialPassWorldBoundsExtent()
 #define MaterialPassObjectRadius(c) MaterialPassWorldSphereRadius()
+// object 방향은 local Z축이고 decal은 decal X축이다(UE DecalOrientation — MT:1466–1476).
+#if MATERIAL_PASS_DECAL
+#define MaterialPassObjectOrientation(c) decalOrientation.xyz
+#else
 #define MaterialPassObjectOrientation(c) normalize(GpuSceneLocalToWorldLinear(MaterialPassInstance)[2])
+#endif
 
 // local 경계다. 정적 메시 단일 인스턴스는 Instance·Object·PreSkinned가 같다(UE 정적 메시).
 #define MaterialPassObjectLocalBoundsHalf(c) MaterialPassInstance.localBoundsExtent

@@ -1,0 +1,51 @@
+#pragma once
+
+#include <EditorFramework/Menus/MenuInsert.h>
+
+#include <Core/Guid.h>
+#include <Localization/Text.h>
+#include <UiCore/KeyChord.h>
+#include <UiFramework/Menus/MenuAction.h>
+
+namespace rocks::editor {
+
+// 항목 종류다(Docs/Design/RocksStrata 25장 STD76 — UE FToolMenuEntry).
+enum class MenuEntryKind : uint8 {
+    // 글자 + 동작(label·action·shortcut — 단축키는 표시만 한다).
+    Action,
+    // 명령(command — 채울 때 문맥의 명령 목록에서 찾는다, action.check·action.icon을 쓴다).
+    Command,
+    // 하위 메뉴(label·subMenu — 열 때 그 메뉴를 채운다, 툴바에서는 콤보 버튼).
+    SubMenu,
+    // 구분선.
+    Separator
+};
+
+// 항목 서술이다. name은 비어도 되고(이름 없는 항목 — 자리 대상·같은 이름 검사가 없다) 등록부가
+// name·subMenu를 복사한다. 같은 묶음 같은 이름은 같은 소유자면 바꾸고 다른 소유자면
+// AlreadyExists다.
+//
+// 사용 예:
+//   registry.AddEntry(owner, "Shell.MainMenu.File", "Exit",
+//                     {.kind = MenuEntryKind::Action, .name = "Exit",
+//                      .label = Loc("Shell.File.Exit", "Exit"),
+//                      .action = {.execute = Delegate<void()>::CreateLambda(...)},
+//                      .shortcut = {.key = input::Key::F4, .alt = true}});
+struct MenuEntryDesc {
+    MenuEntryKind kind = MenuEntryKind::Action;
+    StringView name{};
+    // Action·SubMenu의 글자다(빈 Text면 InvalidArgument).
+    Text label{};
+    // Action의 동작(execute·canExecute·isChecked·check·icon·toolTip), Command의 check·icon,
+    // SubMenu의 icon·toolTip(툴바 콤보)이다.
+    ui::MenuAction action{};
+    // Action의 단축키 표시다(실행은 명령 목록의 몫 — ST5d).
+    ui::KeyChord shortcut{};
+    // Command의 명령 id다(빈 Guid면 InvalidArgument).
+    Guid command{};
+    // SubMenu가 채울 메뉴 이름이다(비면 InvalidArgument).
+    StringView subMenu{};
+    MenuInsert insert{};
+};
+
+} // namespace rocks::editor

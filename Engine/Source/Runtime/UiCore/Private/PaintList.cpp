@@ -487,11 +487,23 @@ PaintRecordPools PaintList::Pools() const noexcept {
 
 Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
                                     int32 layer) noexcept {
-    if (!IsValidGlassStyle(paint.style) || !paint.cornerRadius.IsFinite() ||
-        paint.cornerRadius.x < 0 || paint.cornerRadius.y < 0 || paint.cornerRadius.z < 0 ||
-        paint.cornerRadius.w < 0 || !math::IsFinite(paint.opacity) || paint.opacity < 0 ||
-        paint.opacity > 1 || !geometry.size.IsFinite() || geometry.size.x < 0 ||
-        geometry.size.y < 0) {
+    const Vec4 radius = paint.shape.cornerRadius;
+    const auto unit = [](float value) noexcept {
+        return math::IsFinite(value) && value >= 0 && value <= 1;
+    };
+    if (!IsValidGlassStyle(paint.style) || !radius.IsFinite() || radius.x < 0 || radius.y < 0 ||
+        radius.z < 0 || radius.w < 0 || !unit(paint.opacity) || !unit(paint.shape.opacity) ||
+        !geometry.size.IsFinite() || geometry.size.x < 0 || geometry.size.y < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 그룹 멤버는 그룹 공간의 사각형과 공간을 준다(43.7절 2). 혼자면 자기 geometry가 공간이다.
+    const AffineTransform2D& space = paint.space.render;
+    const bool spaceFinite = math::IsFinite(space.m00) && math::IsFinite(space.m01) &&
+                             math::IsFinite(space.m10) && math::IsFinite(space.m11) &&
+                             math::IsFinite(space.tx) && math::IsFinite(space.ty);
+    if (paint.group != NoGlassGroup &&
+        (!paint.shape.rect.IsValid() || !paint.space.size.IsFinite() || !spaceFinite)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -500,6 +512,11 @@ Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& 
     }
 
     GlassPaint recorded = paint;
+    if (paint.group == NoGlassGroup) {
+        recorded.shape.rect = {{0, 0}, geometry.size};
+        recorded.space = geometry;
+    }
+
     recorded.opacity *= disabled_ && !disabledExempt_ ? opacity_ * DisabledEffectOpacity : opacity_;
     const usize index = glass_.Size();
     auto pushed = glass_.TryPushBack(recorded);
@@ -509,7 +526,7 @@ Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& 
 
     PaintBox box{geometry, {1, 1, 1, 1}, layer};
     box.operation = PaintOperation::Glass;
-    box.cornerRadius = paint.cornerRadius;
+    box.cornerRadius = radius;
     box.glassIndex = static_cast<uint32>(index);
     auto added = TryAddBox(box);
     if (!added) {

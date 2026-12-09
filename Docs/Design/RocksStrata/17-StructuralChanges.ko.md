@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
+상태: 개정 20(2026-12-09 — 루트 없는 Actor의 AddComponent 루트 지정 `RootRecord`). 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -409,7 +409,7 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 Actor를 `KeepWorldTransform`으로 떼고 자신도 부모에서 `KeepWorldTransform`으로 뗀다(LevelActor.cpp `Detach this actor's children`·`Detach from anything we were attached to` — 모두 Modify로 Transaction에 남는다). Component 삭제(서브오브젝트 편집기)는 Instance Component만 받고 `USceneComponent::DestroyComponent(bPromoteChildren = true)`로 자식을 승격한다(SceneComponent.cpp:1351 — 루트가 아니면 자신을 부모에서 `KeepWorld`로 떼고, 자식 중 EditorOnly 아닌 첫 자식(없으면 첫 자식)을 그 부모에 `KeepWorld`로 붙이고, 나머지 자식을 승격한 자식 아래에 `KeepWorld`로 붙인다).
 
 - **진입점(`EditorBackend/WorldEditing/StructuralEdits.h`):**
-  - `AddComponentRecorded(history, world, actor, type)`(템플릿 `<T>` 포함): `World::AddComponent`의 결과를 Spawn 종류 부분 트리 기록으로 남긴다(루트가 Component). 실패 규칙은 `SpawnActorRecorded`와 같다(확보 → 추가 → 기록, 기록 실패면 파괴 요청).
+  - `AddComponentRecorded(history, world, actor, type)`(템플릿 `<T>` 포함): `World::AddComponent`의 결과를 Spawn 종류 부분 트리 기록으로 남긴다(루트가 Component). 실패 규칙은 `SpawnActorRecorded`와 같다(확보 → 추가 → 기록, 기록 실패면 파괴 요청). **루트 없는 Actor(개정 20):** 새 Component가 SceneComponent이고 Actor에 루트(`Actor::RootComponent()`)가 없으면 그것을 루트로 둔다(UE 5.8 `USubobjectDataSubsystem::AddNewSubobject` — SubobjectDataSubsystem.cpp 1143–1151행). 루트 지정은 같은 Transaction의 둘째 단계 `RootRecord`(Actor, 전 루트 null, 뒤 루트)로 남는다(확보 2) — undo는 뒤에서부터라 루트를 비운 뒤 Component를 없애고, redo는 되살린 뒤 루트를 다시 둔다(부분 트리 되살리기는 Actor의 `rootComponent`를 되돌리지 않는다). 두 단계를 다 만든 뒤 루트를 두고 Spawn·`RootRecord` 순으로 기록한다. 만들기·루트 지정·첫 기록이 실패하면 추가 전체를 되돌린다(Component 파괴 요청·기록 없음). 둘째 기록만 실패하면(첫 기록 바로 뒤라 같은 조건이 바뀌지 않아 사실상 없다) 루트만 비우고 Warning을 남긴다 — Component는 기록된 추가로 남는다. Transaction 밖이면 기록 없이 루트만 둔다.
   - `DestroyComponentsRecorded(history, world, components)`: 아래 Component 삭제다.
   - `AttachRecorded(history, world, child, parent, rules = KeepWorldTransform(), socket = {})`·`DetachRecorded(history, world, child, rule = KeepWorld)`: 부착 하나를 바꾸고 부착 기록으로 남긴다(UE 편집 부착·떼기의 기본이 `KeepWorldTransform`이다). child·parent는 이 World의 파괴 대기 아닌 SceneComponent다. 오류는 `SceneComponent::AttachTo`·`Detach`의 오류다(아무것도 바꾸지 않는다). 이미 그 상태면 기록 없이 성공이다.
 - **부착 기록(`AttachRecord` — `StructuralStep`):** 항목은 (child, 전 상태, 뒤 상태)이고 상태는 (부모, socket, 상대 Transform)이다. 적용은 redo면 앞에서부터 뒤 상태로, undo면 뒤에서부터 전 상태로 항목마다 옮긴다. 지금 상태가 목표와 같으면 건너뛴다(같은 방향을 다시 불러도 같다 — 같은 child가 여러 항목에 나와도 순서대로 거치면 끝 상태가 맞다). 옮기기는 목표 부모가 없으면 `Detach(KeepRelative)`, 있으면 `AttachTo(부모, KeepRelativeTransform, socket)` 뒤 상대 Transform이 다르면 `SetRelativeTransform(목표)`다(성분 비교 — 기록한 값을 그대로 되쓴다). 실패한 항목은 Warning 뒤 계속하고 첫 오류다(Mobility 거부·없는 부모 등). `Covers`·`Objects`는 비어 있다(부착은 객체를 없애거나 되살리지 않는다). `AppendChanged`는 옮긴 항목 수만 낸다. `CheckApply`는 `CheckSettle`이다. 기록은 진입점이 World를 바꾸면서 항목을 더한다(그때 할당 — 할당이 실패하면 이미 옮긴 항목을 거꾸로 되돌리고 그 오류).
@@ -471,6 +471,7 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 20 | 2026-12-09 | 17.11절 c3: 루트 없는 Actor에 SceneComponent를 더하면 루트로 둔다(UE `AddNewSubobject`), 기록 `RootRecord`(Rocks Strata 24장 STD70 — Outliner self-test의 부착) |
 | 19 | 2026-12-08 | ST4c3c c3 재확인(17.11절): 되돌린 `Detach` 실패의 옮긴 수 0, 승격 자리 없음 `InvalidArgument`, 건너뛴 항목 뒤 형제 순서 한계, World 시험. 15.4절 대상 순서(값 단계 대상을 Outer 깊이 순으로 안정 정렬) 구현 |
 | 18 | 2026-12-08 | ST4c3c c3 리뷰(17.11절): 부착 옮기기는 World `SceneComponent::RestoreAttachment`(생성 setter를 지나지 않는 되쓰기 — 직접 setter도 값 기록을 남기지 않음을 확인), 부착 상태의 형제 색인·`ReorderChild`·UE 승격 색인 넣기, 부분 트리 안 자식 순서 기록, 살아 있지 않은 대상 항목 건너뜀, `Detach` 스냅샷 실패 때 부착 되돌림, 부모 없는 비루트 Component는 떼기만 |
 | 17 | 2026-12-07 | ST4c3d 측정(17.11절): 1M 객체 편집 World에서 기록 삭제 33–40 ms(거의 모두 `CollectStrongReferrers` 선형 훑기), 회수 0.2 ms 아래라 부분 트리 회수 후속은 열지 않음, undo·redo 1 ms 아래, 가득 찬 기록부의 `RefreshAllPins` 비용 보이지 않음, 측정 도구 `Programs/StrataBench` |
