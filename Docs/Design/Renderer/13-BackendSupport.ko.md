@@ -42,7 +42,7 @@
 | Forward+(직접광·그림자·투명) | ○ | ○ | ○ | ○ | ○ |
 | Forward+ MSAA | △ | △ | △ | △ | △ |
 | Deferred 기본 shading model | ○ | ○ | ○ | ○ | ○(다중 pass, GX13 전) |
-| Deferred 고급 shading model(GBufferD) | ○ | ○ | ○(RQ11 뒤) | ○ | `Unsupported` → 그 머티리얼은 쿠킹 오류 또는 Forward+ view에서만(결정 RN4) |
+| Deferred 고급 shading model(GBufferD) | ○ | ○ | ○(RQ11 뒤) | ○ | `Unsupported` → 그 머티리얼은 Forward+ view에서만(결정 RN4 — 32.3절: GBuffer pass 거르기가 MRT 4 형식에서 D 모델 머티리얼을 빼고, Deferred view의 그 그리기는 Error와 함께 빠진다) |
 | Deferred 정적 그림자 mask(GBufferE) | ○ | ○ | ○(RQ11 뒤) | ○ | `Unsupported`(Forward+는 지원) |
 | decal(Deferred GBuffer decal, Forward+ DBuffer) | ○ | ○ | ○ | ○ | ○(SRV 예산 안, 7.4절) |
 | 정적 축 Baked | ○ | ○ | ○ | ○ | ○ |
