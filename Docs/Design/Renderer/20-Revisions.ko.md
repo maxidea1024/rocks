@@ -40,6 +40,9 @@
 - 개정 81(2026-12-07): 28.4절 RS5c distortion 설계 — 특성 버전 3 `usesDistortion`, 소스 define·Refraction 입력, Distortion 타입·그리기 항목, 누적(UE legacy 식, 셰이더 깊이 버림)·적용 pass, CPU 참조·시험. RS5d–RS5e는 28.5절.
 - 개정 82(2026-12-07): 28.4절 RS5c 구현 기록 — 누적 텍스처는 SceneColor 크기, 깊이 Load 좌표·하늘 깊이, 적용 pass의 Copy·Load bilinear, self-test 하한(덮음 256·바뀜 64)과 장치 여섯 통과.
 - 개정 83(2026-12-07): 28.5절 RS5d sky atmosphere 설계 — d1·d2·d3 나눔, desc 변환(UE FAtmosphereSetup), 대기 광원 선택·원반·지면 transmittance, view 상수 slot `SkyAtmosphere`, LUT 넷(RGBA16Float, 크기·표본 수 UE 기본), Load bilinear 표본, 하늘 pass(안개 앞, One·SrcAlpha), 투명 AP, CPU 참조·시험. RS5e는 28.6절, 후속 RS-T13.
+- 개정 138(2026-12-09): RS7d1b3a(30.5절) — 문맥 함수 `TransformTangentNormalToWorld`, decal tangent 공간 노멀, 표면 노멀 입력 경로 교체.
+- 개정 137(2026-12-09): RS7d1b2 리뷰 반영(30.5절) — decal 방향 부호 차이 기록, 수명 alpha double 계산, fade 중간값·블렌드 표·정렬 시험 보강.
+- 개정 136(2026-12-09): RS7d1b3 설계 세부(30.5절) — 문맥 함수 `TransformTangentNormalToWorld`와 decal tangent 공간 노멀(b3a), decal 공급·`DecalConstants`(PerDraw)·원문 배치·PS 타입 거르기·`ShaderTypeDomainSpecific`(엔진 기본 머티리얼 완결 검사 제외)·대체 없는 decal(b3b).
 - 개정 135(2026-12-09): RS7d1b2 decal CPU 참조(30.5절) — `Renderer/DecalRendering.h`(desc·stage·대상·쓰기 mask·블렌드 상태·정렬·가시성·fade·수명·행렬·래스터·픽셀 식·법선·DBuffer)와 시험 7개.
 - 개정 134(2026-12-09): RS7d1b1 리뷰 반영(30.5절) — 연결 속성은 고른 static·품질 가지만(UE 모든 가지 합침과 다름), 머티리얼 8.3절 정규 바이트 불 값 9개 정정, 시험 보강(Hair·Eye·SingleLayerWater·Unlit 핀, 속성 집합 경로, Select·Weight 연산, 장면 NotSurfaceDomain 대체).
 - 개정 133(2026-12-09): RS7d1b 설계 세부(30.5절) — 표면 기록의 연결 속성(UE `AddPropertyConnected`)으로 `decalWrites`, traits 버전 4(`decalWrites`·`decalResponse`), 생성 원문 `MATERIAL_DECAL_*` 표지와 `DecalCommon.rsh` 전처리 규칙, 경로별 decal PS 타입 넷, Surface 영역 경계(기존 pass 타입·section 머티리얼 대체), b1–b3 나눔.

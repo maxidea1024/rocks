@@ -374,9 +374,13 @@ float ComputeDecalLifetimeAlpha(const DecalFadeParameters& fade, float time) noe
         return 1.0f;
     }
 
-    return math::Clamp(math::Min(time * -fade.invFadeDuration + fade.fadeStartDelayNormalized,
-                                 time * fade.invFadeInDuration + fade.fadeInStartDelayNormalized),
-                       0.0f, 1.0f);
+    // UE는 world 시간(double)으로 곱하고 고른 뒤 float로 자른다(DRS:309–313).
+    const double seconds = time;
+    const double fadeOut = seconds * -static_cast<double>(fade.invFadeDuration) +
+                           static_cast<double>(fade.fadeStartDelayNormalized);
+    const double fadeIn = seconds * static_cast<double>(fade.invFadeInDuration) +
+                          static_cast<double>(fade.fadeInStartDelayNormalized);
+    return static_cast<float>(math::Clamp(math::Min(fadeOut, fadeIn), 0.0, 1.0));
 }
 
 Result<DecalTransforms> ComputeDecalTransforms(const Mat4d& decalToWorld,

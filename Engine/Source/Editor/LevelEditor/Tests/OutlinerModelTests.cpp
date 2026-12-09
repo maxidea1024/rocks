@@ -1,0 +1,374 @@
+#include "../Private/Outliner/OutlinerModel.h"
+
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/NativeClass.h>
+#include <Object/TypeRegistry.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+
+// Outliner 모델 시험이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.6절 ST9a3): 루트 부착
+// 계층(다른 레벨·부모 없음은 뿌리), Item Label 정렬(대소문자 무시·오름·내림·같은 값은 Spawn 순)과
+// Type 정렬, 거르기(맞는 항목의 조상이 든다·수), 다시 만들기 뒤 키 안정(0 아님·유일·파괴 대기
+// 빠짐), 빈 label은 타입 이름, 레벨 없음.
+#if ROCKS_WITH_EDITOR_DATA
+
+using namespace rocks;
+
+namespace outliner_model_tests_file {
+
+using editor::OutlinerItem;
+using editor::OutlinerModel;
+using editor::OutlinerNoItem;
+using editor::OutlinerSortColumn;
+
+namespace {
+
+constexpr double FrameSeconds = 1.0 / 60.0;
+
+// Type 열 정렬을 보는 두 번째 Actor 타입이다.
+class OutlinerLampActor final : public Actor {
+    ROCKS_NATIVE_TYPE(OutlinerLampActor, Actor, 0x4f1c7a92e06b3d58ull, 0xb83e05d1a2c94f67ull)
+
+public:
+    explicit OutlinerLampActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+};
+
+// 편집 World 하나다(소멸: World → 등록).
+struct Fixture {
+    Fixture() noexcept : types(allocator), modules(types, allocator) {
+        registered = RegisterWorldTypes(modules).IsOk();
+        auto token = RegisterNativeClass<OutlinerLampActor>(types);
+        registered = registered && token.IsOk();
+        if (token) {
+            lampToken = token.Value();
+            hasLampToken = true;
+        }
+
+        WorldDesc desc;
+        desc.name = "OutlinerModel";
+        desc.context = {0x4F55544C4E52ull, 1u};
+        desc.timeStep = {FrameSeconds, 0.25, 8};
+        desc.kind = WorldKind::Editor;
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = Move(created.Value());
+        }
+    }
+
+    ~Fixture() {
+        world.Reset();
+        if (hasLampToken) {
+            CHECK(types.Unregister(lampToken).IsOk());
+        }
+
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    bool Start() noexcept {
+        return registered && world && world->Initialize().IsOk();
+    }
+
+    ObjectHandle Level() const noexcept {
+        return world->PersistentLevel();
+    }
+
+    // label(비면 두지 않는다)을 가진 Actor를 Spawn하고 루트 SceneComponent를 둔다(root가 거짓이면
+    // 루트 없음).
+    template <class T = Actor>
+    ObjectHandle Spawn(StringView label, bool root = true) noexcept {
+        auto spawned = world->SpawnActor<T>();
+        if (!spawned) {
+            return {};
+        }
+
+        const ObjectHandle actor = spawned.Value();
+        if (!label.IsEmpty()) {
+            auto named = world->With<Actor>(
+                actor, [&](Actor& value) noexcept { return value.SetLabel(label); });
+            if (!named) {
+                return {};
+            }
+        }
+
+        if (root) {
+            auto added = world->AddComponent<SceneComponent>(actor);
+            if (!added) {
+                return {};
+            }
+
+            auto set = world->With<Actor>(actor, [&](Actor& value) noexcept {
+                return value.SetRootComponent(added.Value());
+            });
+            if (!set) {
+                return {};
+            }
+        }
+
+        return actor;
+    }
+
+    ObjectHandle RootOf(ObjectHandle actor) noexcept {
+        auto root =
+            world->With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root ? root.Value() : ObjectHandle{};
+    }
+
+    // child 루트를 parent 루트에 붙인다.
+    bool Attach(ObjectHandle child, ObjectHandle parent) noexcept {
+        const ObjectHandle parentRoot = RootOf(parent);
+        auto attached =
+            world->With<SceneComponent>(RootOf(child), [&](SceneComponent& scene) noexcept {
+                return scene.AttachTo(parentRoot);
+            });
+        return attached.IsOk();
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    TypeRegistrationToken lampToken;
+    bool hasLampToken = false;
+    bool registered = false;
+    UniquePtr<World> world;
+};
+
+StringView LabelAt(const OutlinerModel& model, uint32 index) noexcept {
+    return index == OutlinerNoItem ? StringView() : model.Item(index).label.View();
+}
+
+StringView RootLabel(const OutlinerModel& model, uint32 index) noexcept {
+    return LabelAt(model, model.RootAt(index));
+}
+
+} // namespace
+
+TEST(OutlinerModel_HierarchyFollowsRootAttachment) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle parent = fixture.Spawn("Parent");
+    const ObjectHandle child = fixture.Spawn("Child");
+    const ObjectHandle grandchild = fixture.Spawn("Grandchild");
+    const ObjectHandle loose = fixture.Spawn("Loose", false);
+    REQUIRE(!parent.IsNull() && !child.IsNull() && !grandchild.IsNull() && !loose.IsNull());
+    REQUIRE(fixture.Attach(child, parent));
+    REQUIRE(fixture.Attach(grandchild, child));
+
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    CHECK(model.ItemCount() == 4u);
+    // 뿌리는 부착 부모가 없는 둘이다(루트 없음도 뿌리 — Item Label 오름).
+    REQUIRE(model.RootCount() == 2u);
+    CHECK(RootLabel(model, 0) == "Loose");
+    CHECK(RootLabel(model, 1) == "Parent");
+    const uint32 parentItem = model.FindByActor(parent);
+    const uint32 childItem = model.FindByActor(child);
+    const uint32 grandchildItem = model.FindByActor(grandchild);
+    REQUIRE(parentItem != OutlinerNoItem);
+    REQUIRE(childItem != OutlinerNoItem);
+    REQUIRE(grandchildItem != OutlinerNoItem);
+    CHECK(model.RootAt(1) == parentItem);
+    CHECK(model.Item(parentItem).parent == OutlinerNoItem);
+    CHECK(model.Item(childItem).parent == parentItem);
+    CHECK(model.Item(grandchildItem).parent == childItem);
+    REQUIRE(model.ChildCount(parentItem) == 1u);
+    CHECK(model.ChildAt(parentItem, 0) == childItem);
+    REQUIRE(model.ChildCount(childItem) == 1u);
+    CHECK(model.ChildAt(childItem, 0) == grandchildItem);
+    CHECK(model.ChildCount(grandchildItem) == 0u);
+    // 범위 밖은 표지다.
+    CHECK(model.RootAt(2) == OutlinerNoItem);
+    CHECK(model.ChildAt(parentItem, 1) == OutlinerNoItem);
+    CHECK(model.ChildAt(OutlinerNoItem, 0) == OutlinerNoItem);
+    CHECK(model.ChildCount(OutlinerNoItem) == 0u);
+    CHECK(model.FindByActor(ObjectHandle{}) == OutlinerNoItem);
+    CHECK(model.FindByKey(0) == OutlinerNoItem);
+    // 다시 떼면 뿌리로 돌아온다.
+    auto detached = fixture.world->With<SceneComponent>(
+        fixture.RootOf(child), [](SceneComponent& scene) noexcept { return scene.Detach(); });
+    REQUIRE(detached.IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    CHECK(model.RootCount() == 3u);
+    CHECK(model.Item(model.FindByActor(child)).parent == OutlinerNoItem);
+}
+
+TEST(OutlinerModel_SortsByLabelAndType) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(!fixture.Spawn("beta").IsNull());
+    const ObjectHandle firstSame = fixture.Spawn("Same");
+    const ObjectHandle lampActor = fixture.Spawn<OutlinerLampActor>("Alpha");
+    REQUIRE(!lampActor.IsNull());
+    const ObjectHandle secondSame = fixture.Spawn("same");
+    REQUIRE(!fixture.Spawn("gamma").IsNull());
+    REQUIRE(!firstSame.IsNull() && !secondSame.IsNull());
+
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    REQUIRE(model.RootCount() == 5u);
+    // 처음은 Item Label 오름(대소문자 무시)이고 같은 값은 Spawn 순이다.
+    CHECK(model.SortColumn() == OutlinerSortColumn::Label);
+    CHECK(model.IsAscending());
+    CHECK(RootLabel(model, 0) == "Alpha");
+    CHECK(RootLabel(model, 1) == "beta");
+    CHECK(RootLabel(model, 2) == "gamma");
+    CHECK(model.RootAt(3) == model.FindByActor(firstSame));
+    CHECK(model.RootAt(4) == model.FindByActor(secondSame));
+
+    // 내림은 값만 뒤집고 같은 값은 여전히 Spawn 순이다.
+    REQUIRE(model.SetSort(OutlinerSortColumn::Label, false).IsOk());
+    CHECK(!model.IsAscending());
+    CHECK(model.RootAt(0) == model.FindByActor(firstSame));
+    CHECK(model.RootAt(1) == model.FindByActor(secondSame));
+    CHECK(RootLabel(model, 2) == "gamma");
+    CHECK(RootLabel(model, 3) == "beta");
+    CHECK(RootLabel(model, 4) == "Alpha");
+
+    // Type 열: 타입 이름 다음 label이다. 기본 Actor 타입 이름과 견줘 기대 순서를 정한다.
+    const uint32 lamp = model.FindByActor(lampActor);
+    const StringView lampType = model.Item(lamp).type.View();
+    const StringView actorType = model.Item(model.FindByActor(firstSame)).type.View();
+    REQUIRE(!lampType.IsEmpty());
+    REQUIRE(!actorType.IsEmpty());
+    REQUIRE(CompareIgnoringAsciiCase(lampType, actorType) != 0);
+    REQUIRE(model.SetSort(OutlinerSortColumn::Type, true).IsOk());
+    CHECK(model.SortColumn() == OutlinerSortColumn::Type);
+    const bool lampFirst = CompareIgnoringAsciiCase(lampType, actorType) < 0;
+    CHECK(model.RootAt(lampFirst ? 0 : 4) == lamp);
+    // 같은 타입 안은 label 오름이다.
+    CHECK(RootLabel(model, lampFirst ? 1 : 0) == "beta");
+    CHECK(RootLabel(model, lampFirst ? 2 : 1) == "gamma");
+}
+
+TEST(OutlinerModel_FilterKeepsAncestors) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle parent = fixture.Spawn("Room");
+    const ObjectHandle child = fixture.Spawn("Lamp");
+    const ObjectHandle other = fixture.Spawn("Floor");
+    REQUIRE(!parent.IsNull() && !child.IsNull() && !other.IsNull());
+    REQUIRE(fixture.Attach(child, parent));
+
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    CHECK(!model.IsFiltering());
+    CHECK(model.CountActors().total == 3u);
+    CHECK(model.CountActors().shown == 3u);
+
+    // 대소문자 무시 부분 일치 — 맞는 Lamp와 그 조상 Room이 든다.
+    REQUIRE(model.SetFilter("AMP").IsOk());
+    CHECK(model.IsFiltering());
+    CHECK(model.Filter() == "AMP");
+    REQUIRE(model.RootCount() == 1u);
+    const uint32 room = model.FindByActor(parent);
+    CHECK(model.RootAt(0) == room);
+    REQUIRE(model.ChildCount(room) == 1u);
+    CHECK(model.ChildAt(room, 0) == model.FindByActor(child));
+    CHECK(!model.Item(model.FindByActor(other)).included);
+    CHECK(model.CountActors().total == 3u);
+    CHECK(model.CountActors().shown == 2u);
+
+    // 조상만 맞으면 자식은 들지 않는다.
+    REQUIRE(model.SetFilter("room").IsOk());
+    CHECK(model.RootCount() == 1u);
+    CHECK(model.ChildCount(room) == 0u);
+    CHECK(model.CountActors().shown == 1u);
+
+    // 맞는 것이 없으면 비고, 다시 만들어도 거르기는 남는다.
+    REQUIRE(model.SetFilter("nothing").IsOk());
+    CHECK(model.RootCount() == 0u);
+    CHECK(model.CountActors().shown == 0u);
+    REQUIRE(model.SetFilter("lamp").IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    CHECK(model.IsFiltering());
+    CHECK(model.CountActors().shown == 2u);
+
+    // 빈 query는 모두 보인다.
+    REQUIRE(model.SetFilter("").IsOk());
+    CHECK(!model.IsFiltering());
+    CHECK(model.RootCount() == 2u);
+    CHECK(model.CountActors().shown == 3u);
+}
+
+TEST(OutlinerModel_KeysStayStableAcrossRebuilds) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.Spawn("First");
+    const ObjectHandle second = fixture.Spawn("Second");
+    const ObjectHandle third = fixture.Spawn("Third");
+    REQUIRE(!first.IsNull() && !second.IsNull() && !third.IsNull());
+
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    const uint64 firstKey = model.Item(model.FindByActor(first)).key;
+    const uint64 secondKey = model.Item(model.FindByActor(second)).key;
+    const uint64 thirdKey = model.Item(model.FindByActor(third)).key;
+    CHECK(firstKey != 0);
+    CHECK(secondKey != 0);
+    CHECK(thirdKey != 0);
+    CHECK(firstKey != secondKey);
+    CHECK(secondKey != thirdKey);
+    CHECK(firstKey != thirdKey);
+    CHECK(model.FindByKey(secondKey) == model.FindByActor(second));
+
+    // 이름을 바꾸고 하나를 지워도 남은 Actor의 키는 같다(펼침·선택이 이어진다).
+    auto renamed = fixture.world->With<Actor>(
+        first, [](Actor& value) noexcept { return value.SetLabel("Renamed"); });
+    REQUIRE(renamed.IsOk());
+    REQUIRE(fixture.world->DestroyActor(second).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    CHECK(model.ItemCount() == 2u);
+    CHECK(model.FindByActor(second) == OutlinerNoItem);
+    CHECK(model.FindByKey(secondKey) == OutlinerNoItem);
+    REQUIRE(model.FindByKey(firstKey) != OutlinerNoItem);
+    CHECK(model.Item(model.FindByKey(firstKey)).actor == first);
+    CHECK(model.Item(model.FindByKey(firstKey)).label.View() == "Renamed");
+    REQUIRE(model.FindByKey(thirdKey) != OutlinerNoItem);
+    CHECK(model.Item(model.FindByKey(thirdKey)).actor == third);
+}
+
+TEST(OutlinerModel_EmptyLabelShowsTypeName) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle unnamed = fixture.Spawn("");
+    const ObjectHandle named = fixture.Spawn("Named");
+    REQUIRE(!unnamed.IsNull() && !named.IsNull());
+
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    const OutlinerItem& empty = model.Item(model.FindByActor(unnamed));
+    CHECK(empty.labelEmpty);
+    CHECK(!empty.type.IsEmpty());
+    CHECK(empty.label.View() == empty.type.View());
+    const OutlinerItem& plain = model.Item(model.FindByActor(named));
+    CHECK(!plain.labelEmpty);
+    CHECK(plain.label.View() == "Named");
+    // 보일 이름으로 거른다(UE도 표시 이름으로 거른다).
+    REQUIRE(model.SetFilter(empty.type.View()).IsOk());
+    CHECK(model.Item(model.FindByActor(unnamed)).included);
+}
+
+TEST(OutlinerModel_OtherLevelListsNothing) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(!fixture.Spawn("Actor").IsNull());
+
+    OutlinerModel model(fixture.allocator);
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    CHECK(model.ItemCount() == 1u);
+    // 레벨이 다르면(여기서는 null) 아무것도 들지 않는다.
+    REQUIRE(model.Rebuild(*fixture.world, ObjectHandle{}).IsOk());
+    CHECK(model.ItemCount() == 0u);
+    CHECK(model.RootCount() == 0u);
+    CHECK(model.CountActors().total == 0u);
+    model.Clear();
+    CHECK(model.ItemCount() == 0u);
+}
+
+} // namespace outliner_model_tests_file
+
+#endif
