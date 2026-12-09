@@ -140,6 +140,8 @@ TEST(PrefabPlacement_EditorCopyReissuesInstance) {
                                          At(0.0, 0.0, 0.0), &issues);
     CHECK(!same && same.Error() == ErrorCode::AlreadyExists);
     CHECK(issues.Size() == 1);
+    // 빈 Guid는 fill 전에 거부하고, 같은 Guid 복사는 fill을 거친 뒤 spawn에서 실패한다.
+    CHECK(fills == 2);
     CHECK(side.prefabs->InstanceCount() == 2);
 
     REQUIRE(side.Save());
