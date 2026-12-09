@@ -960,6 +960,7 @@ Result<void> CookPublisher::Finish(const CookedManifest* merge,
     manifest.profileSettings = config_.profileSettings;
     manifest.cookSettings = config_.cookSettings;
     manifest.engineContentSettings = config_.engineContentSettings;
+    manifest.shaderSettings = config_.shaderSettings;
     manifest.cookerVersion = config_.cookerVersion;
     manifest.cookedBy = config_.cookedBy;
     if (auto copied = CopyBackends(config_.backends, manifest.backends, *allocator_); !copied) {

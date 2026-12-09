@@ -116,6 +116,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(deferredLighting->renderPaths == shader::ShaderRenderPathDeferred);
     CHECK(deferredLighting->stage == shader::ShaderStagePixel && deferredLighting->flags == 0);
     CHECK(deferredLighting->parameterLayouts.Size() == 3);
+    // ClearCoat 아래 법선 Bool 차원 하나다(32.4절 RS9a2 — 두 값 모두 출시, 켬이 퍼뮤테이션 id 1).
+    REQUIRE(deferredLighting->permutation.dimensions.Size() == 1);
+    CHECK(deferredLighting->permutation.dimensions[0].kind == shader::ShaderPermutationKind::Bool &&
+          deferredLighting->permutation.dimensions[0].defineName ==
+              StringView("CLEAR_COAT_BOTTOM_NORMAL") &&
+          !deferredLighting->permutation.dimensions[0].developmentOnly);
+    CHECK(render::DeferredLightingClearCoatBottomNormal == 1);
     const StringView ambientOcclusionTypes[] = {
         "AmbientOcclusionSetupCompute", "AmbientOcclusionCompute",   "GtaoCombinedCompute",
         "GtaoSpatialFilterCompute",     "GtaoTemporalFilterCompute", "GtaoUpsampleCompute"};
@@ -281,15 +288,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         }
 
         CHECK(hzbCombinations == expected.hzbPermutations);
-        // 두 경로를 쿠킹하면 Deferred 조명 PS 하나와 화면 AO CS 다섯이 더해진다(정점 입력 축
-        // 없음).
+        // 두 경로를 쿠킹하면 Deferred 조명 PS 퍼뮤테이션 둘(ClearCoat 아래 법선 — 32.4절 RS9a2)과
+        // 화면 AO CS 여섯이 더해진다(정점 입력 축 없음).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 7;
+        constexpr usize DeferredOnlyTypeCount = 8;
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 

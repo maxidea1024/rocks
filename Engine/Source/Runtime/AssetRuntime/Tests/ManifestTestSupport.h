@@ -178,6 +178,7 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.profileSettings.bytes, 32)).IsOk();
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.cookSettings.bytes, 32)).IsOk();
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.engineContentSettings.bytes, 32)).IsOk();
+    ok = ok && out.WriteU32(manifest.shaderSettings).IsOk();
     ok = ok && out.WriteU32(manifest.cookerVersion).IsOk();
     const uint32 parts[3] = {manifest.cookedBy.majorVersion, manifest.cookedBy.minorVersion,
                              manifest.cookedBy.patchVersion};

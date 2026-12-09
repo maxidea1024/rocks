@@ -128,6 +128,14 @@ ROCKS_RENDERER_API uint8 GBufferDrawFailureOf(bool noGBufferPass, bool writesD, 
 // 두 파이프라인이 D 있음·mask로 갈린다). 다른 칸은 바꾸지 않는다.
 ROCKS_RENDERER_API void SetBasePassColorTargets(graphics::PipelineDesc& state, bool gbuffer,
                                                 bool gbufferD, bool writesD) noexcept;
+
+// 머티리얼이 렌더러와 다른 ClearCoat 아래 법선 설정으로 컴파일됐는가(32.4절 RS9a2 — traits
+// clearCoatBottomNormal은 ClearCoat를 내는 머티리얼만 설정 값이다). 참이면 그 머티리얼을 그리지
+// 않는다(GBuffer D 인코딩·조명 식이 엔진 셰이더와 갈린다 — 대체 없음, 준비 때 Error 한 번). 예:
+// ClearCoat 머티리얼을 끔으로 쿠킹하고 렌더러가 켬이면 참, DefaultLit 머티리얼은 늘 거짓.
+ROCKS_RENDERER_API bool
+ClearCoatBottomNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
+                              bool rendererClearCoatBottomNormal) noexcept;
 // DBuffer A·B·C 형식과 clear 값이다(30.5절 DBuffer 자원 — UE DBufferTextures.cpp: A sRGB 색,
 // B 법선 × 0.5 + 128/255, C metallic·specular·roughness, alpha는 1 − 누적 opacity). clear 값은
 // 표면을 바꾸지 않는 값이다(alpha 1).
@@ -263,6 +271,10 @@ struct RendererGpuDesc {
     // Forward+ 주 view의 MSAA 표본 수다(render.msaa_count — MsaaCountSetting(), 1·2·4, 31.2절 결정
     // RS8-1). 장치가 낮출 수 있다(SelectMsaaSampleCount).
     uint32 msaaSampleCount = 1;
+    // 프로젝트 셰이더 설정 ClearCoat 아래 법선이다(32.4절 RS9a2 — 호스트가 프로젝트 쿠킹 매니페스트
+    // shaderSettings에서 준다). DeferredLightingPixel 퍼뮤테이션을 이 값으로 고르고, 다른 값으로
+    // 컴파일된 ClearCoat 머티리얼은 그리지 않는다(ClearCoatBottomNormalMismatch).
+    bool clearCoatBottomNormal = false;
 };
 
 // 판정 문맥의 텍스처 크기 hook이다(MaterialTextureExtent — 머티리얼 상수 TextureSize 입력). handle

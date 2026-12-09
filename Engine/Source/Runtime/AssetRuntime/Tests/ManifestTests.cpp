@@ -96,6 +96,7 @@ bool SameManifest(const CookedManifest& left, const CookedManifest& right) noexc
                           Span<const uint8>(right.cookSettings.bytes, 32)) &&
                 SameBytes(Span<const uint8>(left.engineContentSettings.bytes, 32),
                           Span<const uint8>(right.engineContentSettings.bytes, 32)) &&
+                left.shaderSettings == right.shaderSettings &&
                 left.cookerVersion == right.cookerVersion &&
                 left.cookedBy.majorVersion == right.cookedBy.majorVersion &&
                 left.cookedBy.minorVersion == right.cookedBy.minorVersion &&
@@ -237,6 +238,10 @@ constexpr uint64 Head = CookedManifestNoEntry;
 const Violation Violations[] = {
     {"empty profile", [](CookedManifest& m) { m.profileId.Clear(); }, F::ProfileId, Head, NoId,
      NoId},
+    // 정의 밖 셰이더 설정 bit(v8 — Renderer 32.4절 RS9a2)다.
+    {"unknown shader setting",
+     [](CookedManifest& m) { m.shaderSettings = CookedManifestShaderSettingsMask + 1; },
+     F::ShaderSettings, Head, NoId, NoId},
     {"long profile",
      [](CookedManifest& m) {
          m.profileId.Clear();
@@ -514,6 +519,21 @@ TEST(CookedManifest_RoundTrip) {
         CHECK(SameManifest(previewRead.Value(), preview) &&
               !previewRead.Value().Backends()[1].preview &&
               previewRead.Value().Backends()[2].preview);
+    }
+
+    // 셰이더 설정 비트(v8 — Renderer 32.4절 RS9a2)도 왕복한다.
+    {
+        CookedManifest settings(allocator);
+        REQUIRE(MakeBase(settings));
+        settings.shaderSettings = CookedManifestShaderSettingClearCoatBottomNormal;
+        Array<uint8> settingsBytes(allocator);
+        REQUIRE(WriteCookedManifest(allocator, settings, settingsBytes));
+        CHECK(SameBytes(settingsBytes.View(), EncodeManifest(allocator, settings).View()));
+        auto settingsRead = ReadCookedManifest(allocator, settingsBytes.View());
+        REQUIRE(settingsRead);
+        CHECK(settingsRead.Value().shaderSettings ==
+              CookedManifestShaderSettingClearCoatBottomNormal);
+        CHECK(manifest.shaderSettings == 0 && read.Value().shaderSettings == 0);
     }
 
     CHECK(read.Value().Find(FixedId(11)) == &read.Value().entries[1]);
@@ -901,10 +921,11 @@ TEST(CookedManifest_StructureTampering) {
     CookedManifest empty(allocator);
     FillManifestHeader(empty);
     const Array<uint8> emptyBytes = EncodeManifest(allocator, empty);
-    constexpr usize HeaderFieldCount = 8;
+    constexpr usize HeaderFieldCount = 9;
     const CookedManifestField headerFields[HeaderFieldCount] = {
-        F::ProfileId,     F::ProfileSettings, F::CookSettings, F::EngineContentSettings,
-        F::CookerVersion, F::EngineVersion,   F::BackendCount, F::ArtifactCount};
+        F::ProfileId,      F::ProfileSettings, F::CookSettings,  F::EngineContentSettings,
+        F::ShaderSettings, F::CookerVersion,   F::EngineVersion, F::BackendCount,
+        F::ArtifactCount};
     bool seen[HeaderFieldCount] = {};
     for (usize length = 16; length < emptyBytes.Size(); ++length) {
         Array<uint8> cut = Copy(allocator, emptyBytes.View().Slice(0, length));
@@ -1190,7 +1211,7 @@ TEST(CookedManifest_ProfileAndMergeChecks) {
           failure.section == static_cast<uint32>(F::ProfileId));
     CHECK(!CheckCookedManifestProfile(existing, "windows"));
 
-    for (uint32 change = 0; change < 6; ++change) {
+    for (uint32 change = 0; change < 7; ++change) {
         CookedManifest incoming(allocator);
         FillManifestHeader(incoming);
         CookedManifestField expected = F::File;
@@ -1213,6 +1234,9 @@ TEST(CookedManifest_ProfileAndMergeChecks) {
         } else if (change == 5) {
             incoming.engineContentSettings.bytes[7] ^= 1;
             expected = F::EngineContentSettings;
+        } else if (change == 6) {
+            incoming.shaderSettings = CookedManifestShaderSettingClearCoatBottomNormal;
+            expected = F::ShaderSettings;
         }
 
         AssetDiagnostic merge;

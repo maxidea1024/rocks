@@ -30,7 +30,8 @@ inline constexpr uint8 CookedManifestMagic[4] = {'R', 'M', 'A', 'N'};
 // 3: 항목의 sidecar 크기·SHA-256(AS 20.1 5 — 스트리밍 bulk).
 // 4: 헤더의 엔진 콘텐츠 설정 SHA-256(AS 10.4절 — EngineContent.json5).
 // 5: 항목의 선택 sidecar 크기·SHA-256(AS 21.1 4 — 선택 payload).
-inline constexpr uint32 CookedManifestFormatVersion = 7;
+// 8: 헤더의 프로젝트 셰이더 설정 비트(Renderer 32.4절 RS9a2 — CookedManifestShaderSetting*).
+inline constexpr uint32 CookedManifestFormatVersion = 8;
 
 // 파일 byte 상한이다.
 inline constexpr uint64 CookedManifestMaxFileBytes = uint64{1} * 1024 * 1024 * 1024;
@@ -89,6 +90,11 @@ enum class CookedManifestFlags : uint32 {
 // 정의된 flags 비트 전체다.
 inline constexpr uint32 CookedManifestFlagsMask = 1;
 
+// 헤더 셰이더 설정 비트다(v8 — 프로필 shaderSettings, Docs/Design/Renderer 32.4절 RS9a2). 런타임이
+// 렌더러 설정(RendererDesc)과 엔진 셰이더 퍼뮤테이션을 이 값으로 고른다. 그 밖의 bit는 손상이다.
+inline constexpr uint32 CookedManifestShaderSettingClearCoatBottomNormal = 1u << 0;
+inline constexpr uint32 CookedManifestShaderSettingsMask = 1u;
+
 // 진단의 위반 칸이다(AssetDiagnostic::section에 둔다 — AS 10.1절 2). 패키지 진단의 섹션 번호와
 // 겹치지 않게 100부터다.
 enum class CookedManifestField : uint32 {
@@ -144,7 +150,9 @@ enum class CookedManifestField : uint32 {
     EngineContentSettings,
     // v5 항목의 선택 sidecar 크기·SHA-256(reader 잘림·0 규칙·패키지 대조 — AS 21.1 4)이다.
     OptionalSidecarBytes,
-    OptionalSidecarHash
+    OptionalSidecarHash,
+    // v8 헤더의 셰이더 설정 비트(정의 밖 bit — Renderer 32.4절 RS9a2)다.
+    ShaderSettings
 };
 
 // 헤더 칸 진단의 detail 값이다(항목 번호가 없다).
@@ -277,6 +285,8 @@ struct ROCKS_ASSETRUNTIME_API CookedManifest {
     ContentHash cookSettings{};
     // 엔진 콘텐츠 설정(`Engine/Config/EngineContent.json5`)의 SHA-256이다(AS 10.4절 결정 4).
     ContentHash engineContentSettings{};
+    // 프로젝트 셰이더 설정 비트다(v8 — CookedManifestShaderSetting*, 프로필 shaderSettings).
+    uint32 shaderSettings = 0;
     uint32 cookerVersion = 0;
     // 진단용이다(병합·로드 판정에 쓰지 않는다 — AS 10절).
     EngineVersion cookedBy{};

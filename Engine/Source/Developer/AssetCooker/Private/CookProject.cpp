@@ -720,6 +720,7 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
         header.profileSettings = request.profileSettings;
         header.cookSettings = request.cookSettings;
         header.engineContentSettings = request.engineContentSettings;
+        header.shaderSettings = CookedManifestShaderSettingsOf(*request.profile);
         header.cookerVersion = request.cookerVersion;
         if (auto compatible = CheckCookedManifestMerge(existing, header); !compatible) {
             if (auto pushed = result.diagnostics.TryPushBack(CookDiagnostic{
@@ -798,6 +799,7 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     publishConfig.profileSettings = request.profileSettings;
     publishConfig.cookSettings = request.cookSettings;
     publishConfig.engineContentSettings = request.engineContentSettings;
+    publishConfig.shaderSettings = CookedManifestShaderSettingsOf(*request.profile);
     publishConfig.cookerVersion = request.cookerVersion;
     publishConfig.cookedBy = request.cookedBy;
     CookPublisher publisher(allocator, publishConfig);

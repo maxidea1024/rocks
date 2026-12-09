@@ -330,12 +330,18 @@ constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
     shader::ShaderParameterLayoutOf<DeferredLightingParameters>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>()};
 
+// ClearCoat 아래 법선 차원이다(32.4절 RS9a2 — 엔진 라이브러리는 프로젝트 없이 쿠킹되므로 두 값을 다
+// 컴파일하고 렌더러가 프로젝트 설정으로 고른다).
+constexpr shader::ShaderPermutationDimension DeferredLightingDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL")};
+
 constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         DeferredLightingPixelType, DeferredLightingSource, "DeferredLightingPixel",
         shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
     desc.renderPaths = shader::ShaderRenderPathDeferred;
     desc.parameterLayouts = DeferredLightingLayouts;
+    desc.permutation.dimensions = DeferredLightingDimensions;
     return desc;
 }
 

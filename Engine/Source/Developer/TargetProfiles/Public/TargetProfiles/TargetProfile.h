@@ -152,8 +152,26 @@ enum class AudioCookFieldIndex : uint32 {
     Count = 7
 };
 
+// 프로젝트 셰이더 설정이다(Docs/Design/Renderer 32.4절 RS9a2 — UE 셰이더 컴파일 환경을 바꾸는
+// read-only 프로젝트 설정 대응, 기본값은 UE 기본). 값을 바꾸면 그 설정을 읽는 머티리얼이 다시
+// 번역·컴파일되고(번역 대상 칸 — 번역 키), 쿠킹 매니페스트가 값을 실어 렌더러가 같은 값의 엔진
+// 셰이더 퍼뮤테이션을 고른다.
+//
+// 사용 예(프로젝트 `Config/TargetProfiles/Windows.json5`):
+//   {"shaderSettings": {"clearCoatBottomNormal": true}}
+ROCKS_STRUCT()
+struct ShaderSettings {
+    ROCKS_GENERATED_BODY()
+
+    // ClearCoat 아래 법선이다(UE r.ClearCoatNormal → CLEAR_COAT_BOTTOM_NORMAL). 켜면 ClearCoat
+    // 머티리얼의 ClearCoatBottomNormal 출력이 바닥층 조명 법선이 된다(GBuffer D z·a에 위 법선과의
+    // oct 차).
+    ROCKS_PROPERTY() bool clearCoatBottomNormal = false;
+};
+
 // 대상 프로파일이다(10.2절 결정 2). 텍스처 칸은 12.14절(A5j), 셰이더 칸은 10.3절 1항(A4f1), 오디오
-// 칸은 Docs/Design/AudioSystem 3.39절(AU5d)이다.
+// 칸은 Docs/Design/AudioSystem 3.39절(AU5d), 셰이더 설정 칸은
+// Docs/Design/Renderer 32.4절(RS9a2)이다.
 ROCKS_STRUCT()
 struct TargetProfile {
     ROCKS_GENERATED_BODY()
@@ -193,6 +211,8 @@ struct TargetProfile {
     // MS3e, MAS13 — 넘으면 MaterialShaderJobsOverLimit 경고·오류, 0이면 끔).
     ROCKS_PROPERTY() uint32 materialShaderJobWarning = 0;
     ROCKS_PROPERTY() uint32 materialShaderJobError = 0;
+    // 프로젝트 셰이더 설정이다(JSON은 칸별 병합 — 프로젝트 파일이 칸 하나만 덮는다).
+    ROCKS_PROPERTY() ShaderSettings shaderSettings;
 };
 
 // group의 그룹 값이다(표에 없으면 기본값).
@@ -326,6 +346,13 @@ ReadHostTargetProfile(const TargetProfileContext& context, StringView platform, 
 ROCKS_TARGETPROFILES_API Result<void>
 MakeCookedManifestBackends(Allocator& allocator, const TargetProfile& profile,
                            Array<CookedManifestBackend>& out) noexcept;
+
+// 프로필 셰이더 설정의 매니페스트 비트다(CookedManifestShaderSetting* — Renderer 32.4절 RS9a2).
+inline uint32 CookedManifestShaderSettingsOf(const TargetProfile& profile) noexcept {
+    return profile.shaderSettings.clearCoatBottomNormal
+               ? CookedManifestShaderSettingClearCoatBottomNormal
+               : 0u;
+}
 
 // 셰이더를 쿠킹하는 backend 수다(graphicsBackends + previewGraphicsBackends — 머티리얼 번역·셰이더
 // 라이브러리 단계가 이 순서로 돈다, Docs/Design/Renderer 31.10절 RS8c2).

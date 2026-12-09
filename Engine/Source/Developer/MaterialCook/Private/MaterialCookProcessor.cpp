@@ -1205,10 +1205,11 @@ Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFo
                 return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
             }
 
-            if (auto added = run.AddTarget(
-                    format.View(),
-                    MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, *facts));
-                !added) {
+            material::MaterialTranslationTarget target =
+                MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, *facts);
+            // 프로젝트 셰이더 설정이다(Renderer 32.4절 RS9a2 — 편집기 재빌드도 이 함수를 지난다).
+            target.clearCoatBottomNormal = profile.shaderSettings.clearCoatBottomNormal;
+            if (auto added = run.AddTarget(format.View(), target); !added) {
                 return CookFail(context, AssetDiagnosticCode::None, added.Error());
             }
         }

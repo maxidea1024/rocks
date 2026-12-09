@@ -46,6 +46,8 @@ struct CookPublishConfig {
     ContentHash cookSettings{};
     // 엔진 콘텐츠 설정 SHA-256이다(매니페스트 v4 헤더 — 10.4절 결정 4).
     ContentHash engineContentSettings{};
+    // 매니페스트 셰이더 설정 비트다(CookedManifestShaderSettingsOf — Renderer 32.4절 RS9a2).
+    uint32 shaderSettings = 0;
     uint32 cookerVersion = CookerVersion;
     EngineVersion cookedBy{};
     // 매니페스트 backend 표다(TargetProfiles MakeCookedManifestBackends — 10.3.1절 A4f2 8번).

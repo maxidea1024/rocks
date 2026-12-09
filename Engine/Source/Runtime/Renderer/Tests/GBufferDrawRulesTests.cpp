@@ -39,6 +39,23 @@ TEST(RendererGBuffer_DrawFailureCauses) {
 
 // Forward+는 장면 색 하나, Deferred는 넷(A·B·C), D가 붙으면 다섯이고 D 쓰기 mask는 PS가 D를 쓸
 // 때만 켜진다. 같은 pass의 D 쓰는 PS·안 쓰는 PS 파이프라인은 mask로만 갈린다.
+// ClearCoat 아래 법선 설정 불일치(32.4절 RS9a2): ClearCoat를 내는 머티리얼만 traits 값과 렌더러
+// 값을 비교한다(다른 모델은 설정을 읽지 않는다 — traits 값은 늘 false).
+TEST(RendererGBuffer_ClearCoatBottomNormalMismatch) {
+    material::MaterialShaderTraitsFixed traits;
+    const uint32 clearCoat = 1u << static_cast<uint32>(ShadingModel::ClearCoat);
+    const uint32 defaultLit = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    for (uint32 combination = 0; combination < 8; ++combination) {
+        const bool hasClearCoat = (combination & 1u) != 0;
+        const bool compiled = (combination & 2u) != 0;
+        const bool renderer = (combination & 4u) != 0;
+        traits.shadingModels = hasClearCoat ? clearCoat | defaultLit : defaultLit;
+        traits.clearCoatBottomNormal = compiled;
+        CHECK(render::ClearCoatBottomNormalMismatch(traits, renderer) ==
+              (hasClearCoat && compiled != renderer));
+    }
+}
+
 TEST(RendererGBuffer_BasePassColorTargets) {
     graphics::PipelineDesc forward;
     render::SetBasePassColorTargets(forward, false, false, false);

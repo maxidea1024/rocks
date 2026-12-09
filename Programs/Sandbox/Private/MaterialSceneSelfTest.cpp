@@ -967,6 +967,9 @@ struct LoadedContent {
     Array<render::RenderTextureRef> textureRefs[TestMaterialCount];
     // 교체 텍스처(T_MaterialCheckerAlt)다 — 둘째 장면 packet이 M_UnlitTexture에 넣는다.
     render::RenderTextureRef swapTexture;
+    // 프로젝트 쿠킹 매니페스트의 ClearCoat 아래 법선 설정이다(Renderer 32.4절 RS9a2 — 렌더러
+    // RendererGpuDesc에 그대로 넘긴다).
+    bool clearCoatBottomNormal = false;
 };
 
 material::MaterialTextureExtent TextureExtentOf(void* user,
@@ -1683,6 +1686,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = depthPrepass;
     gpuDesc.dbufferDecals = out.dbufferDecals;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -2887,6 +2891,7 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -3125,6 +3130,7 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -3468,6 +3474,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
@@ -3837,6 +3844,7 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
     desc.gpuSceneCapacity = 64;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = false;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
@@ -6783,6 +6791,8 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
 
             // 시험 머티리얼 일곱을 경로로 찾아 읽는다.
             const CookedManifest& manifest = assets->Manifest();
+            content.clearCoatBottomNormal =
+                (manifest.shaderSettings & CookedManifestShaderSettingClearCoatBottomNormal) != 0;
             for (uint32 index = 0; index < TestMaterialCount; ++index) {
                 AssetId id{};
                 for (const CookedManifestEntry& entry : manifest.entries) {

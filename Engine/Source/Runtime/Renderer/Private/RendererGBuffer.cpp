@@ -32,6 +32,13 @@ static_assert(static_cast<uint32>(SHADINGMODEL_SUBSURFACE_SHADOW_MASK) ==
 static_assert(RendererGBufferDTarget + 1 == GBufferPassTargetsWithCustomData,
               "GBuffer D is the last GBuffer base pass target");
 
+bool ClearCoatBottomNormalMismatch(const material::MaterialShaderTraitsFixed& traits,
+                                   bool rendererClearCoatBottomNormal) noexcept {
+    const uint32 clearCoat = 1u << static_cast<uint32>(ShadingModel::ClearCoat);
+    return (traits.shadingModels & clearCoat) != 0 &&
+           traits.clearCoatBottomNormal != rendererClearCoatBottomNormal;
+}
+
 uint8 GBufferDrawFailureOf(bool noGBufferPass, bool writesD, bool passHasD,
                            bool independentBlend) noexcept {
     if (noGBufferPass) {

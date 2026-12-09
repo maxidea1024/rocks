@@ -46,11 +46,23 @@ struct DeferredLightingRecord {
 } // namespace
 
 Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
-                                  const SharedConstantSlotTable& slots,
+                                  const SharedConstantSlotTable& slots, bool clearCoatBottomNormal,
                                   DeferredLightingShaders& out) noexcept {
-    auto pixel = shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType);
+    // Deferred를 쿠킹하지 않은 집합은 기본 퍼뮤테이션도 없다(NotFound — 로그 없음).
+    if (auto present = shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType);
+        !present) {
+        return Result<void>::Failure(present.Error());
+    }
+
+    const uint32 permutation = clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u;
+    auto pixel =
+        shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType, permutation);
     if (!pixel) {
-        return Result<void>::Failure(pixel.Error());
+        Log::Error(LogRenderer,
+                   "Renderer deferred lighting needs the DeferredLightingPixel permutation "
+                   "CLEAR_COAT_BOTTOM_NORMAL={Value} in the engine shader set: {Error}",
+                   permutation, ErrorCodeName(pixel.Error()));
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     auto vertex = shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);

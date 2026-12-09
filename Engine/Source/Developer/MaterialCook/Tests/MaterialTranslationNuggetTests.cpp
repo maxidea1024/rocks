@@ -127,6 +127,10 @@ TEST(MaterialCook_TranslationKeyInvalidation) {
     MaterialTranslationTarget high;
     high.quality = MaterialQualityLevel::High;
     auto quality = KeyOf(env, keys, first.document, masked, {}, high);
+    // 프로젝트 셰이더 설정(Renderer 32.4절 RS9a2 — 키 layout 6)도 번역 대상 칸이다.
+    MaterialTranslationTarget bottomNormal;
+    bottomNormal.clearCoatBottomNormal = true;
+    auto setting = KeyOf(env, keys, first.document, masked, {}, bottomNormal);
     MaterialStaticParameterValue flag;
     flag.parameterId = StaticParameterId;
     flag.value = true;
@@ -138,10 +142,12 @@ TEST(MaterialCook_TranslationKeyInvalidation) {
     auto graph = KeyOf(env, keys, larger.document, masked);
     REQUIRE(opaque);
     REQUIRE(quality);
+    REQUIRE(setting);
     REQUIRE(statics);
     REQUIRE(graph);
     CHECK(!(opaque.Value() == key.Value()));
     CHECK(!(quality.Value() == key.Value()));
+    CHECK(!(setting.Value() == key.Value()));
     CHECK(!(statics.Value() == key.Value()));
     CHECK(!(graph.Value() == key.Value()));
 

@@ -38,6 +38,9 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
 ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
+// DeferredLightingPixel의 퍼뮤테이션 id다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL 하나 — 32.4절 RS9a2):
+// 0은 끔, 이 값은 켬이다.
+inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;
 // 화면 AO CS 둘이다(30.4절 RS7c1, 원문 /Engine/Private/AmbientOcclusion/ — 엔진 타입, 렌더 경로
 // Deferred일 때만, 퍼뮤테이션 없음). setup(AmbientOcclusionSetupConstants, 쓰기 slot 0
 // setupTarget RGBA16Float)과 step·final(AmbientOcclusionPassConstants, 쓰기 slot 0 aoTarget

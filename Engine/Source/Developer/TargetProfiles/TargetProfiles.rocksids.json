@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ShaderSettings::clearCoatBottomNormal",
+      "id": "cb3de94e276f4ad6b1e12576b6536b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetProfile::audioCook",
       "id": "0b875976bfb241f3ae13df05a190fa30",
       "aliases": [],
@@ -124,6 +131,13 @@
       "kind": "field",
       "name": "rocks::TargetProfile::shaderFormats",
       "id": "4cc75ee1df054a4ba34a9ce734282f2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::shaderSettings",
+      "id": "8fdf131855144100a4c894c8475b7c78",
       "aliases": [],
       "retired": false
     },
@@ -334,6 +348,13 @@
       "kind": "type",
       "name": "rocks::ShaderFormatList",
       "id": "e4375fff618043b1a4510a5f16afeb06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ShaderSettings",
+      "id": "5a1a0eaffc874e68907773f15ab1fc1c",
       "aliases": [],
       "retired": false
     },

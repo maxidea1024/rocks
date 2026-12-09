@@ -523,6 +523,10 @@ Result<void> ValidateManifestModel(const CookedManifest& manifest, Allocator& sc
         return ManifestCorrupt<void>(failure, Field::ProfileId, CookedManifestNoEntry);
     }
 
+    if ((manifest.shaderSettings & ~CookedManifestShaderSettingsMask) != 0) {
+        return ManifestCorrupt<void>(failure, Field::ShaderSettings, CookedManifestNoEntry);
+    }
+
     const usize count = manifest.entries.Size();
     if (count > CookedManifestMaxEntries) {
         return ManifestCorrupt<void>(failure, Field::EntryCount, CookedManifestNoEntry);
@@ -642,6 +646,7 @@ Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedMani
     step(writer.WriteRaw(Span<const uint8>(manifest.profileSettings.bytes, DigestBytes)));
     step(writer.WriteRaw(Span<const uint8>(manifest.cookSettings.bytes, DigestBytes)));
     step(writer.WriteRaw(Span<const uint8>(manifest.engineContentSettings.bytes, DigestBytes)));
+    step(writer.WriteU32(manifest.shaderSettings));
     step(writer.WriteU32(manifest.cookerVersion));
     step(writer.WriteU32(manifest.cookedBy.majorVersion));
     step(writer.WriteU32(manifest.cookedBy.minorVersion));
@@ -788,6 +793,13 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
     if (!readDigest(manifest.engineContentSettings)) {
         return ManifestCorrupt<Out>(failure, Field::EngineContentSettings, CookedManifestNoEntry);
     }
+
+    auto shaderSettings = in.ReadU32();
+    if (!shaderSettings || (shaderSettings.Value() & ~CookedManifestShaderSettingsMask) != 0) {
+        return ManifestCorrupt<Out>(failure, Field::ShaderSettings, CookedManifestNoEntry);
+    }
+
+    manifest.shaderSettings = shaderSettings.Value();
 
     auto cooker = in.ReadU32();
     if (!cooker) {
@@ -1083,6 +1095,10 @@ Result<void> CheckCookedManifestMerge(const CookedManifest& existing,
 
     if (!SameDigest(existing.engineContentSettings, incoming.engineContentSettings)) {
         return Incompatible<void>(failure, Field::EngineContentSettings);
+    }
+
+    if (existing.shaderSettings != incoming.shaderSettings) {
+        return Incompatible<void>(failure, Field::ShaderSettings);
     }
 
     if (existing.cookerVersion != incoming.cookerVersion) {

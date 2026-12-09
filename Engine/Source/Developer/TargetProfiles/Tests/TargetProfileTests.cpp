@@ -327,6 +327,43 @@ TEST(TargetProfile_AudioCookFields) {
     CHECK(scene.Read("Windows", profile, failure));
 }
 
+// 프로젝트 셰이더 설정(Docs/Design/Renderer 32.4절 RS9a2): 기본은 UE 기본(끔), 프로젝트 파일이 칸
+// 하나만 덮으면 나머지는 엔진 값이다(struct 병합). 매니페스트 비트는 켬일 때만 bit 0이다.
+TEST(TargetProfile_ShaderSettings) {
+    ProfileScene scene;
+    REQUIRE(scene.Ready());
+    REQUIRE(
+        scene.Write("Engine/TargetProfiles/Windows.json5", "{\"materialShaderJobWarning\": 7}"));
+    {
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        REQUIRE(scene.Read("Windows", profile, failure, false));
+        CHECK(!profile.shaderSettings.clearCoatBottomNormal);
+        CHECK(CookedManifestShaderSettingsOf(profile) == 0);
+    }
+
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
+                        "{\"shaderSettings\": {\"clearCoatBottomNormal\": true}}"));
+    {
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        REQUIRE(scene.Read("Windows", profile, failure));
+        CHECK(profile.shaderSettings.clearCoatBottomNormal);
+        CHECK(profile.materialShaderJobWarning == 7);
+        CHECK(CookedManifestShaderSettingsOf(profile) ==
+              CookedManifestShaderSettingClearCoatBottomNormal);
+    }
+
+    // 모르는 칸은 대입 진단이다(오타가 조용히 끔이 되지 않는다).
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
+                        "{\"shaderSettings\": {\"clearCoatNormal\": true}}"));
+    TargetProfile profile(scene.allocator);
+    TargetProfileFailure failure;
+    auto read = scene.Read("Windows", profile, failure);
+    CHECK(!read && read.Error() == ErrorCode::InvalidArgument &&
+          failure.file == TargetProfileFile::ProjectProfile);
+}
+
 // 설정 JSON 층 도우미: 없는 파일(existed false·성공), 크기 상한(File·CapacityExceeded), JSON
 // 문법(Json·위치), 대입 진단(Text), 성공(existed true).
 TEST(TargetProfile_ConfigJsonLayer) {

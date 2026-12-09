@@ -127,6 +127,18 @@ UE `r.ClearCoatNormal`(read-only, 기본 0)은 셰이더 컴파일 환경의 `CL
   - 켬 profile로 쿠킹하는 작은 두 번째 시험 프로젝트 `Programs/Sandbox/TestContentClearCoatNormal`(Windows profile `shaderSettings.clearCoatBottomNormal = true`)을 둔다. 머티리얼은 ClearCoat 둘: `M_ClearCoatBottomNormal`(`ClearCoatNormalOutput`에 tangent 공간 상수 법선 (0.35, −0.25, 0.9))과 `M_ClearCoatNoBottomNormal`(출력 없음). Sandbox self-test는 이 프로젝트 매니페스트로 렌더러를 하나 더 열어(렌더러 값 켬) 장면 G 배치에서 ClearCoat 큐브 둘만 그려 대조한다: 직접광·간접광 CPU 참조(큐브 면마다 메시 tangent 기저로 아래 법선), GBuffer D z·a ±1, 출력 없는 머티리얼은 z·a = 128/255이고 결과가 끔 갈래 CPU 참조와 허용 안.
   - 단위 시험: TargetProfile 칸 읽기·병합, 매니페스트 v8 왕복, traits 값 기록, 렌더러 traits 불일치 거부(Error 한 번·Skip), 엔진 퍼뮤테이션 선택(값마다, 없으면 Open 실패), GBuffer D 인코딩·해독(128/255 = 위 법선, 자름 경계, 인코딩·해독 위 법선 비대칭), 셰이더 단위 시험(엔진 PS 두 퍼뮤테이션과 ClearCoat 머티리얼 pass를 두 값으로 컴파일), 쿠킹 증분 시험(profile 값을 바꾸면 머티리얼 artifact와 셰이더를 다시 쿠킹, 같은 값이면 재사용).
 
+### 32.4.2 구현 기록(RS9a2a — 설정·번역·traits·매니페스트·렌더러 선택, 개정 164)
+
+RS9a2는 RS9a2a(설정 흐름 — 셰이더 식은 바꾸지 않는다)와 RS9a2b(셰이더 인코딩·해독·조명, CPU 참조, 두 번째 시험 프로젝트)로 나눈다. RS9a2a에서 설계와 달라진 점:
+
+- **설정 전달은 번역 대상 칸.** 셰이더 job 정의 대신 머티리얼 번역 대상(`MaterialTranslationTarget::clearCoatBottomNormal` — 칸 번호 `MaterialTargetField::ClearCoatBottomNormal` 16)에 싣는다. 쿠킹 `AddProfileTargets`가 프로필 값을 넣고(편집기 재빌드 `MaterialEditorShaderSetRebuilder`도 같은 함수를 지난다), 번역은 ClearCoat를 내는 머티리얼에서만 칸을 읽어 생성 원문 정의 `CLEAR_COAT_BOTTOM_NORMAL 0·1`(모듈 정의 — `/Engine/Generated/Material.rsh`는 조명 원문보다 먼저 include된다)과 `MaterialTranslation::clearCoatBottomNormal`·traits(버전 5)를 낸다. ClearCoat가 없는 머티리얼은 칸을 읽지 않으므로 번역 결과를 두 설정이 공유한다(UE는 모든 셰이더 키가 갈린다 — Rocks가 더 좁다). 번역 키는 대상 칸 전부를 쓴다(키 layout 6).
+- **쿠킹 키.** 패키지 쿠킹 키에는 이미 TargetProfile 전체의 리플렉션 해시(`HashTargetProfile` — 칸을 더하면 바뀐다)가 들어가므로 `shaderSettings`를 바꾸면 모든 패키지가 다시 쿠킹된다(머티리얼 artifact 재사용 없음 — 리뷰 M3). 번역 너겟은 위 번역 키로 갈린다.
+- **렌더러 칸.** `RendererDesc`가 아니라 GPU 선택을 담는 `RendererGpuDesc::clearCoatBottomNormal`(depthPrepass·msaaSampleCount와 같은 자리)이다. Sandbox 장면은 프로젝트 매니페스트 `shaderSettings`에서 채운다.
+- **불일치 거부.** `ClearCoatBottomNormalMismatch(traits, 렌더러 값)` — ClearCoat를 내는 머티리얼만 비교한다. 준비(`PrepareMaterial`) 때 Error 한 번과 함께 그리지 않는다(모든 view — Forward+도 같은 식이 갈린다).
+- **엔진 퍼뮤테이션.** `DeferredLightingPixel`에 Bool 차원 `CLEAR_COAT_BOTTOM_NORMAL`(출시, id 1 = 켬 — `DeferredLightingClearCoatBottomNormal`). `OpenDeferredLighting`이 렌더러 값으로 고르고, 타입은 있는데 그 퍼뮤테이션이 없으면 Error와 `Unsupported`(대체 없음).
+- **매니페스트 v8.** 헤더 엔진 콘텐츠 설정 digest 뒤 u32 `shaderSettings`(bit 0 = `CookedManifestShaderSettingClearCoatBottomNormal`, 정의 밖 bit는 손상 — 칸 `ShaderSettings`), 병합 판정도 같아야 한다. 값은 `CookedManifestShaderSettingsOf(profile)`(엔진 쿠킹은 엔진 프로필 — 기본 0).
+- **시험.** 프로필 칸 병합·모르는 칸 거부, 매니페스트 왕복·정의 밖 bit·헤더 잘림·병합 불일치, traits 왕복·손상 byte, 번역(ClearCoat만 칸을 읽고 정의를 냄 — 두 값), 번역 키가 값으로 갈림, 셰이더 타입 차원, 불일치 판정 8 조합.
+
 ### 32.4.1 리뷰 반영(RS9a2 설계 교차검증, 2026-12-10, 개정 163)
 
 - 중요: 위층 간접 반사 방향은 위 법선의 거울 방향(UE `:278–279` — off-specular는 계산만 함), TestContent는 끔 유지·켬 두 번째 프로젝트(출력 없는 ClearCoat 머티리얼 포함).

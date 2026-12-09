@@ -455,7 +455,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     // Deferred view를 만날 때 알린다).
     DeferredLightingShaders deferred;
     bool deferredOpen = false;
-    if (auto opened = OpenDeferredLighting(*allocator_, shaders, slots, deferred); opened) {
+    if (auto opened = OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
+                                           deferred);
+        opened) {
         deferredOpen = true;
     } else if (opened.Error() != ErrorCode::NotFound) {
         return opened;
@@ -1708,6 +1710,16 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                    id.slot.index, id.slot.generation, reason);
         return nullptr;
     };
+
+    // ClearCoat 아래 법선 설정이 렌더러와 다르면 그리지 않는다(32.4절 RS9a2 — 예: /Engine ClearCoat
+    // 머티리얼은 늘 끔으로 쿠킹된다).
+    if (ClearCoatBottomNormalMismatch(found->traits, desc_.clearCoatBottomNormal)) {
+        return fail(desc_.clearCoatBottomNormal
+                        ? "it was compiled without the ClearCoat bottom normal setting the "
+                          "renderer uses"
+                        : "it was compiled with the ClearCoat bottom normal setting the renderer "
+                          "does not use");
+    }
 
     const material::MaterialArtifact& artifact = *found->artifact;
     const uint32 textureCount = static_cast<uint32>(artifact.textures.Size());
