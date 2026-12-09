@@ -726,8 +726,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
     auto added = graph.AddPass(
         name, render::GraphPassKind::Raster, render::GraphPassFlags::HasSideEffects, accesses,
         [batch, vertices, indices, resolved, materials, backdropTexture, transform, screen,
-         materialTime, width, height, size, draws,
-         &pipelines](render::GraphPassContext& pass) noexcept {
+         materialTime, width, height, size, draws, &pipelines,
+         copyFailures = &backdropCopyFailures_](render::GraphPassContext& pass) noexcept {
             if (!draws) {
                 return;
             }
@@ -742,6 +742,15 @@ Result<void> UiLaneRenderer::AddBatchPass(
             graphics::PipelineHandle current = pipelines.solid;
             // 공유 샘플러 묶기에 실패해 그리지 못한 머티리얼 명령 수다(pass 끝에 한 번 로그).
             uint32 materialBindFailures = 0;
+            // pass 대상 복사(CopyPassTarget)에 실패한 수와 첫 오류다(pass 끝에 한 번 로그 — 18.4절
+            // pass 안 캡처 규칙 4항).
+            uint32 backdropCopyFailures = 0;
+            ErrorCode backdropCopyError = ErrorCode::None;
+            const auto copyFailed = [&](ErrorCode error) noexcept {
+                if (backdropCopyFailures++ == 0) {
+                    backdropCopyError = error;
+                }
+            };
             for (usize index = 0; index < batch.commands.Size(); ++index) {
                 const DrawCommand& command = batch.commands[index];
                 // 머티리얼 명령은 미리 푼 값으로 그린다(41.11절 b3b). 기다림·풀지 못한 명령은
@@ -813,7 +822,12 @@ Result<void> UiLaneRenderer::AddBatchPass(
                     auto copied = commands.CopyPassTarget(
                         command.operation == PaintOperation::CopyBackdrop ? texture
                                                                           : backdropTexture);
-                    if (!copied || command.operation == PaintOperation::CopyBackdrop) {
+                    if (!copied) {
+                        copyFailed(copied.Error());
+                        continue;
+                    }
+
+                    if (command.operation == PaintOperation::CopyBackdrop) {
                         continue;
                     }
                 }
@@ -858,7 +872,10 @@ Result<void> UiLaneRenderer::AddBatchPass(
                 if (command.operation == PaintOperation::BlurToBuffer) {
                     // 같은 pass에서 필터 결과를 복사한 뒤 바꾼 픽셀만 원본으로 되돌린다. 뒤에
                     // 그리는 위젯과 다음 후처리 항목은 처음 화면에서 출발한다.
-                    (void)commands.CopyPassTarget(texture);
+                    if (auto restored = commands.CopyPassTarget(texture); !restored) {
+                        copyFailed(restored.Error());
+                    }
+
                     const BlurConstants restore{transform, {-1, -1, -1, -1}};
                     (void)commands.SetDrawConstants(graphics::DrawConstantBytes(restore));
                     commands.DrawIndexed(command.indexCount, 1, command.firstIndex);
@@ -871,12 +888,26 @@ Result<void> UiLaneRenderer::AddBatchPass(
                            "not be bound",
                            materialBindFailures);
             }
+
+            if (backdropCopyFailures != 0) {
+                (void)copyFailures->FetchAdd<platform::MemoryOrder::Relaxed>(backdropCopyFailures);
+                Log::Error(
+                    LogUiLane,
+                    "{Count} UI backdrop copies failed in a {Width}x{Height} pass ({Error}); "
+                    "their blur draws were skipped (the blur target must match the pass "
+                    "target size and format)",
+                    backdropCopyFailures, width, height, ErrorCodeName(backdropCopyError));
+            }
         });
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
 
     return Result<void>::Success();
+}
+
+uint64 UiLaneRenderer::BackdropCopyFailures() const noexcept {
+    return backdropCopyFailures_.Load<platform::MemoryOrder::Relaxed>();
 }
 
 Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
