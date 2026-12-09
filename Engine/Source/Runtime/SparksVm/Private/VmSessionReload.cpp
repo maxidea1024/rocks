@@ -750,9 +750,16 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     const bool injectRollback = injectRollback_;
     injectRollback_ = false;
     const usize pairs = plan.entries_.Size();
-    // 조각 밖 경계에는 쓰기 기록이 없다(저장소 위치를 바꾸므로 남아 있으면 적용하지 않는다).
-    if (closed_ || execution_.running_ || pairs == 0 || !writes_.IsEmpty()) {
+    if (closed_ || execution_.running_ || pairs == 0) {
         return Outcome::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 실행 밖에 남은 쓰기 기록(엔진 경로 쓰기 — ScriptRuntime 18절 e2-D5)은 저장소 위치를 바꾸기
+    // 전에 판정한다.
+    if (!writes_.IsEmpty()) {
+        if (auto ended = EndFragment(); !ended) {
+            return Outcome::Failure(ended.Error());
+        }
     }
 
     // 쌍 번호다(old가 묶음의 옛 revision이 아니면 pairs).
