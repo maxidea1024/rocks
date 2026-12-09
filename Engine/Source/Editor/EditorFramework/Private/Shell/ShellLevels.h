@@ -31,8 +31,9 @@ inline constexpr StringView ShellProductTitle = "Rocks Strata";
 
 // 셸의 레벨 재료다(Docs/Design/RocksStrata 24.5절 세부 9 — ST9a2): 편집 레벨 세션을 소유하고 에셋
 // 세션 closer로 건다. LevelAsset 여는 쪽, 창 제목(`Rocks Strata - <이름>`·dirty면 `*`), 저장 물음
-// (Save·Don't Save·Cancel), 주 창 닫기 guard, Save Current Level·Undo·Redo 명령(Ctrl+S·Ctrl+Z·
-// Ctrl+Y — 창 단위 명령이라 초점 경로가 먼저 받는다)을 맡는다. UE 대응: 레벨 편집기 FileHelpers
+// (Save·Don't Save·Cancel), 주 창 닫기 guard, Save Current Level·Undo·Redo 명령 매핑(셸 셋
+// Strata.MainFrame·Strata.Generic 정의 — Docs/Design/RocksStrata 26장 STD88, 창 단위 명령이라
+// 초점 경로가 먼저 받는다)을 맡는다. UE 대응: 레벨 편집기 FileHelpers
 // SaveCurrentLevel·PromptForCheckoutAndSave와 FMainFrameHandler::CanCloseEditor.
 //
 // RunWindows가 셸 에셋 재료 뒤, 패널 등록부·창 집합 전에 만든다(패널이 세션을 빌린다 — 나중에
@@ -42,9 +43,6 @@ inline constexpr StringView ShellProductTitle = "Rocks Strata";
 // 등록 해제 → 창 명령 떼기 → 레벨 닫기(버리기) → closer 떼기 순서다.
 class ShellLevels {
 public:
-    // 셸 명령 ID 영역이다("STRATALV" — 명령 GUID 앞 절반).
-    static constexpr uint64 CommandDomain = 0x5354524154414C56ull;
-
     ShellLevels(Allocator& allocator, ShellAssets& assets,
                 SharedPtr<ui::TextShaper> shaper) noexcept;
     ~ShellLevels() noexcept;
@@ -52,14 +50,17 @@ public:
     ShellLevels(const ShellLevels&) = delete;
     ShellLevels& operator=(const ShellLevels&) = delete;
 
-    // 명령 정의를 만든다(Save Current Level·Undo·Redo). 오류는 CommandSet·할당 오류다.
-    Result<void> Initialize() noexcept;
+    // 명령 목록을 만든다: mainFrame 셋의 Save Current Level, generic 셋의 Undo·Redo를 이 레벨에
+    // 매핑한다(26장 STD88 — 단축키는 bindings의 지금 값). 셋·bindings는 이 객체보다 오래 산다.
+    // 오류는 매핑·할당 오류다(두 번 부르면 AlreadyExists).
+    Result<void> Initialize(const ui::CommandSet& generic, const ui::CommandSet& mainFrame,
+                            const ui::BindingManager& bindings) noexcept;
 
     // LevelAsset 여는 쪽을 등록한다(셸 모듈 수명 등록부 — 토큰은 이 객체가 쥐고 소멸 때 푼다).
     // 오류는 AssetOpenRegistry::Register 오류다(이미 있으면 AlreadyExists).
     Result<void> RegisterOpener(AssetOpenRegistry& openers) noexcept;
 
-    // 명령을 app의 창 단위 명령으로 붙인다(주 메뉴 조립 때 — Ctrl+S·Ctrl+Z·Ctrl+Y). 두 번 부르면
+    // 명령 목록 둘을 app의 창 단위 명령으로 붙인다(주 메뉴 조립 때). 두 번 부르면
     // AlreadyExists, 그 밖은 Application 오류다.
     Result<void> AttachCommands(ui::Application& app) noexcept;
 
@@ -91,10 +92,18 @@ public:
     bool CanUndo() const noexcept;
     bool CanRedo() const noexcept;
 
-    // File 메뉴의 레벨 항목(Save Current Level)과 Edit 메뉴의 Undo·Redo 항목을 더한다(메뉴를 열
-    // 때마다 — Undo·Redo 글은 기록부 다음 제목을 따른다).
-    void AddFileEntries(ui::MenuBuilder& menu) const noexcept;
+    // Edit 메뉴의 Undo·Redo 항목을 더한다(메뉴를 열 때마다 — 글은 기록부 다음 제목을 따르고 동작·
+    // 단축키는 Generic 명령에서 받는다, 26장 STD89).
     void AddEditEntries(ui::MenuBuilder& menu) const noexcept;
+
+    // 창 단위 명령 목록이다(메뉴 명령 항목 문맥 — Initialize 전이면 null).
+    const ui::CommandList* MainFrameCommands() const noexcept {
+        return mainFrameCommands_.Get();
+    }
+
+    const ui::CommandList* GenericCommands() const noexcept {
+        return genericCommands_.Get();
+    }
 
     // 저장 물음이 열려 있는지다.
     bool IsPrompting() const noexcept;
@@ -129,9 +138,8 @@ private:
     ShellAssets& assets_;
     SharedPtr<ui::TextShaper> shaper_;
     EditorLevelSession session_;
-    ui::CommandSet commandSet_;
-    ui::BindingManager bindings_;
-    SharedPtr<ui::CommandList> commands_;
+    SharedPtr<ui::CommandList> mainFrameCommands_;
+    SharedPtr<ui::CommandList> genericCommands_;
     WeakPtr<ui::Application*> app_;
     AssetOpenToken opener_;
     ui::UiWindowSet* windows_ = nullptr;

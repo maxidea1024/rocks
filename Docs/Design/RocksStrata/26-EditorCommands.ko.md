@@ -1,6 +1,6 @@
 ## 26. 에디터 명령 집합과 단축키 재지정(ST5d 상세 설계)
 
-ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설명·기본 단축키)를 셸 하나의 바인딩 관리자에 모으고, 사용자가 단축키를 바꾸면 사용자 파일에 남기며, 메뉴 항목이 명령으로 글·단축키·켜짐을 받게 한다. 단축키 충돌은 단축키 표가 알린다. UI 툴킷의 명령 부품(`ui::CommandSet`·`BindingManager`·`CommandList`·`Application` 명령 범위 — UiToolkit 32·34장, ToolElements `CommandBindingTable`·`ChordEditBox`)을 그대로 쓰고, 에디터 몫은 등록·수명·파일·셸 연결이다. 상태: 개정 1(2026-12-09 — 설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설명·기본 단축키)를 셸 하나의 바인딩 관리자에 모으고, 사용자가 단축키를 바꾸면 사용자 파일에 남기며, 메뉴 항목이 명령으로 글·단축키·켜짐을 받게 한다. 단축키 충돌은 단축키 표가 알린다. UI 툴킷의 명령 부품(`ui::CommandSet`·`BindingManager`·`CommandList`·`Application` 명령 범위 — UiToolkit 32·34장, ToolElements `CommandBindingTable`·`ChordEditBox`)을 그대로 쓰고, 에디터 몫은 등록·수명·파일·셸 연결이다. 상태: 개정 2(2026-12-09 — ST5d1 구현: 등록부·사용자 파일 위치, 셸 셋 파일 이름, 메뉴 채우기 문맥 API, 시험 범위). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 26.1 확인한 사실
 
@@ -37,23 +37,24 @@ ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설�
 
 ### 26.4 구조
 
-- EditorFramework 공개 `Commands/`: `EditorCommands.h`(등록부 — `Bindings()`, `RegisterSet`, `Sets()`, `FindSet(name)`, 관찰자), `CommandSetToken.h`(옮길 수 있는 손잡이), `EditorCommandSetItem.h`(등록 목록 한 줄 — 이름·셋), `GenericCommandIds.h`(Generic·MainFrame 셋 이름과 명령 id 상수 — 기능 모듈이 매핑한다). 클래스당 파일.
-- EditorFramework private `Shell/ShellCommands`(셸 셋 둘 정의·등록, 창 목록, 사용자 파일 읽기·쓰기 — 바뀜 알림 구독), `Shell/ShellKeyboardShortcuts`(패널 등록·표 짓기).
-- `MenuFillContext`: `commands` 하나 → `AddCommands(const ui::CommandList&)`·`FindCommand(Guid)`(목록·정의를 돌려준다).
-- `ShellLevels`: 자기 `CommandSet`·`BindingManager`를 없애고 셸 셋 id로 매핑한다(`AttachCommands(app, EditorCommands&)`).
+- EditorFramework 공개 `Commands/`: `EditorCommands.h`(등록부 — `Bindings()`, `RegisterSet`, `SetCount()`·`SetAt(index)`, `FindSet(name)`, 관찰자, 사용자 파일 `EnableFile(directory)`·`SaveFile()` — STD87), `CommandSetToken.h`(옮길 수 있는 손잡이), `EditorCommandSetItem.h`(등록 목록 한 줄 — 이름·셋), `GenericCommandIds.h`(Generic·MainFrame 셋 이름과 명령 id 상수 — 기능 모듈이 매핑한다). 클래스당 파일.
+- EditorFramework private `Shell/ShellCommandSets`(셸 셋 둘 정의·등록 — 모듈 Startup, Shutdown에 놓는다), `Shell/ShellKeyboardShortcuts`(패널 등록·표 짓기 — ST5d3). 창 명령 목록(MainFrame Save·Generic Undo·Redo)은 `ShellLevels`가 만들어 창 명령(`AttachCommands`)과 막대 채우기 문맥(`ShellMenuBar::AddCommands`)에 넣는다. 사용자 파일 읽기·쓰기(바뀜 알림 구독)는 `EditorCommands`가 하고, EditorFramework 모듈이 사람 있는 실행에서 `UserDataDirectory()/RocksStrata/Config`로 켠다(배치 파일보다 먼저).
+- `MenuFillContext`: `commands` 하나 → `AddCommands(const ui::CommandList&)`·`FindCommands(Guid)`(정의가 있는 첫 목록 — 명령 정의는 목록의 `Definitions()`로 본다)·`CommandListCount()`.
+- `ShellLevels`: 자기 `CommandSet`·`BindingManager`를 없애고 `Initialize(generic, mainFrame, bindings)`로 셸 셋 정의와 등록부 바인딩을 받아 id로 매핑한다(`AttachCommands(app)`가 창 명령으로 붙인다).
 - 의존: 바뀜 없음(UiFramework·ToolElements는 이미 EditorFramework 공개·비공개 의존).
 
 ### 26.5 세부
 
-1. **등록 순서.** 셸 모듈 생성 때 Generic·MainFrame 셋을 등록한다(기능 모듈 Startup보다 먼저 — 모듈이 Generic을 부모로 둘 수 있다). `RunWindows`가 사용자 파일을 읽는다(모든 모듈 Startup 뒤).
+1. **등록 순서.** 셸 모듈 Startup에서 Generic·MainFrame 셋을 등록한다(기능 모듈 Startup보다 먼저 — 모듈이 Generic을 부모로 둘 수 있다). `RunWindows`가 사용자 파일을 읽는다(모든 모듈 Startup 뒤).
 2. **등록 규칙.** 이름이 비었거나 공백을 품으면 InvalidArgument, 같은 이름·같은 셋이면 AlreadyExists, 할당 실패. 토큰을 놓으면 목록에서 빼고 `BindingManager::Unregister`, 관찰자에 알린다(Keyboard Shortcuts 표가 다시 짓는다).
-3. **파일 쓰기.** `BindingManager` 바뀜 알림에서 `Serialize` → `WriteFileAtomically`. 읽는 중(`Deserialize`)에 오는 알림은 쓰지 않는다(읽은 것을 바로 다시 쓰지 않게). 로그(영어): "The key bindings could not be read from {Path} ({Error}); the defaults are used", "The key bindings could not be saved to {Path} ({Error})".
+3. **파일 쓰기.** `BindingManager` 바뀜 알림에서 `Serialize` → `WriteFileAtomically`. 읽는 중(`Deserialize`)에 오는 알림은 쓰지 않는다(읽은 것을 바로 다시 쓰지 않게). 로그(영어): "The key bindings could not be read from {Path} ({Error}); the defaults are used and that file is not overwritten", "The key bindings in {Path} could not be used ({Error}); the file was kept as {Rejected} and the defaults are used", "The key bindings could not be saved to {Directory}/{File} ({Error})". 읽지 못한 파일(크기·권한·폴더)은 덮어쓰지 않는다 — 그 뒤 저장은 Unsupported만 돌려준다(원인은 `EnableFile`이 한 번 남겼다, 바뀜마다 되풀이하지 않는다 — 배치 파일과 같다). 깨진 파일은 `EditorKeyBindings.rejected.json`으로 남긴 뒤 기본으로 두고 다음 바뀜이 새로 쓴다.
 4. **패널 범위 목록.** 본체 `Initialize`에서 `CommandList(Generic 셋, 셸 바인딩)`을 만들어 매핑하고 화면 트리에 붙은 뒤 `SetCommands(self, list)`(붙기 전이면 다음 프레임 작업). 명령 등록부가 없으면(시험 시대) 범위 목록 없이 Warning이다.
 5. **메뉴 단축키 열.** 명령 항목은 `MenuBuilder::AddCommand`가 바인딩에서 지금 chord를 읽는다(메뉴는 열 때마다 채운다 — 재지정이 다음 열기에 보인다).
 
 ### 26.6 시험
 
-- EditorTests(EditorFramework) `EditorCommands_*`: 등록·같은 이름 거부·토큰 놓기(Unregister·관찰자), `MenuFillContext` 명령 목록 여럿(앞 목록 우선·용량), 파일 왕복(임시 폴더 — 바뀜 알림 저장, 읽는 중 쓰기 없음, 깨진 파일 Warning 뒤 기본).
+- EditorTests(EditorFramework) `EditorCommands_*`(6): 등록 규칙(빈 이름·공백·같은 이름·같은 셋)·충돌 범위 편입·토큰 옮기기·놓기(Unregister·관찰자·다시 등록·뗀 관찰자), `MenuFillContext` 명령 목록 여럿(넣은 순서 우선·같은 목록·용량·값 복사), 파일 없음 → 기본·쓰지 않음, 바뀜 알림 저장 → 새 등록부 왕복, 읽는 중 쓰기 없음(사람이 고친 글 그대로), 깨진 파일 rejected 남김 → 기본 → 다음 바뀜 저장, 읽지 못한 파일(파일 자리 폴더) 덮어쓰지 않음·`SaveFile` Unsupported.
+- 셸 self-test(ST5d1 몫): 셋 둘만 등록, 사람 없는 실행은 파일을 켜지 않음, 막대 채우기 문맥이 창 목록 둘로 Save·Undo를 찾음, File Save Current Level 명령 항목과 기본 단축키·`FindByChord`.
 - 셸 self-test STD91, Outliner·Asset Browser self-check 범위 목록 검사.
 - snapshot은 바뀌지 않는다(Keyboard Shortcuts 패널은 기본 배치에 없다) — 패널 화면은 self-test 캡처로 본다.
 
@@ -67,7 +68,7 @@ ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설�
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| ST5d1 | `EditorCommands`·`CommandSetToken`·`EditorShell::Commands()`, 셸 셋 Generic·MainFrame, 사용자 파일, `MenuFillContext::AddCommands`, `ShellLevels` 이전, File Save 명령 항목 | EditorTests `EditorCommands_*`, self-test |
+| ST5d1 | 완료 — `EditorCommands`·`CommandSetToken`·`EditorShell::Commands()`, 셸 셋 Generic·MainFrame(`ShellCommandSets`), 사용자 파일, `MenuFillContext::AddCommands`, `ShellLevels` 이전, File Save 명령 항목 | EditorTests `EditorCommands_*`, self-test |
 | ST5d2 | Outliner·Asset Browser 범위 목록(Generic 매핑, `OnKeyEvent` 직접 처리 없앰), Outliner 문맥 메뉴 Rename·Delete 명령 항목 | self-test |
 | ST5d3 | Keyboard Shortcuts 패널, self-test STD91 | self-test, 패널 캡처 |
 
@@ -76,3 +77,4 @@ ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설�
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-09 | 설계: 확인한 사실(UE `TCommands`·`FInputBindingManager`·Keyboard Shortcuts), STD84–STD91, 구조·세부·시험·한계, 단계 ST5d1–ST5d3 |
+| 2 | 2026-12-09 | ST5d1 구현: 26.4절 사용자 파일은 `EditorCommands::EnableFile`·`SaveFile`, 셸 셋은 `ShellCommandSets`, `MenuFillContext::FindCommands`, `ShellLevels::Initialize`; 26.5절 3 로그 문구·막힌 쓰기·rejected 파일; 26.6절 시험 범위 |
