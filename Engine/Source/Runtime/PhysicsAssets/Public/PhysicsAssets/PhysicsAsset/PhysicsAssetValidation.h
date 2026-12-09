@@ -51,7 +51,8 @@ struct PhysicsAssetDiagnostic {
     PhysicsAssetIssue issue = PhysicsAssetIssue::None;
     // body·constraint·쌍 번호다. 없으면 PhysicsAssetNoIndex다.
     uint32 index = PhysicsAssetNoIndex;
-    // 관련 번호(앞선 같은 이름 원소·프로필)다. 없으면 PhysicsAssetNoIndex다.
+    // 관련 번호다(issue 주석 — 앞선 같은 이름 body·constraint, 위반·중복 프로필, 앞 쌍). 없으면
+    // PhysicsAssetNoIndex다.
     uint32 related = PhysicsAssetNoIndex;
     // BodyGeometry의 형상 진단이다.
     CollisionDiagnostic collision;
@@ -67,9 +68,9 @@ struct PhysicsAssetDiagnostic {
 //       Log::Warning(..., PhysicsAssetIssueName(failure.issue), failure.index);
 //   }
 //
-// 오류: 위반은 CorruptData(failure에 issue·번호), 형상 검증의 오류는 그 ErrorCode(BodyGeometry —
-// 값 위반도 CorruptData로 바꾼다, 할당 실패만 OutOfMemory 그대로). 스레드: package를 읽으므로 그
-// Registry 소유 스레드에서 부른다.
+// 오류: 위반은 CorruptData(failure에 issue·번호 — 형상 위반은 BodyGeometry와 형상 진단)다. 형상
+// 검증의 할당 실패만 OutOfMemory 그대로다. 스레드: package를 읽으므로 그 Registry 소유 스레드에서
+// 부른다.
 ROCKS_PHYSICSASSETS_API Result<void>
 ValidatePhysicsAsset(const PhysicsAsset& asset, const Package& package, Allocator& scratch,
                      PhysicsAssetDiagnostic* failure = nullptr) noexcept;

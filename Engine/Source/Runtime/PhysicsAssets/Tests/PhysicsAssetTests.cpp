@@ -209,7 +209,7 @@ TEST(PhysicsAsset_Defaults) {
 }
 
 // 찾기(UE FindBodyIndex·FindConstraintIndex — 없으면 -1)와 충돌 표(UE IsCollisionEnabled — 같은
-// 번호 거짓, 쌍 순서 무관, 범위 밖 거짓).
+// 번호 거짓, 쌍 순서 무관, 범위 밖 번호는 쌍이 없으니 참 — UE와 같다).
 TEST(PhysicsAsset_FindAndCollisionTable) {
     AssetRig rig(0x9b01);
     REQUIRE(rig.Ready() && FillBaseline(rig));
@@ -224,11 +224,11 @@ TEST(PhysicsAsset_FindAndCollisionTable) {
     CHECK(asset.IsCollisionEnabled(0, 1) && asset.IsCollisionEnabled(1, 0));
     CHECK(!asset.IsCollisionEnabled(0, 2) && !asset.IsCollisionEnabled(2, 0));
     CHECK(!asset.IsCollisionEnabled(1, 1));
-    CHECK(!asset.IsCollisionEnabled(-1, 0) && !asset.IsCollisionEnabled(0, 3));
+    CHECK(asset.IsCollisionEnabled(-1, 0) && asset.IsCollisionEnabled(0, 3));
 }
 
-// 검증 양성: 기준 에셋, 형상 0개 body, 빈 에셋, 프로필 이름이 body마다 같아도 됨(body 안에서만
-// 하나), 끝값(각 한계 180도·restitution 1·끊김 문턱 0).
+// 검증 양성: 기준 에셋, 형상 0개 body, 빈 에셋, 프로필 이름이 body·constraint마다 같아도 됨(한
+// body·constraint 안에서만 하나), 끝값(각 한계 180도·restitution 1·끊김 문턱 0).
 TEST(PhysicsAsset_ValidateAccepts) {
     AssetRig empty(0x9b10);
     REQUIRE(empty.Ready());
@@ -243,6 +243,9 @@ TEST(PhysicsAsset_ValidateAccepts) {
     PhysicalAnimationProfile same;
     same.profileName = rig.Intern("Ragdoll");
     REQUIRE(asset.bodies[1].physicalAnimationProfiles.TryPushBack(same));
+    ConstraintProfile sameJoint;
+    sameJoint.profileName = rig.Intern("Loose");
+    REQUIRE(asset.constraints[0].profiles.TryPushBack(sameJoint));
     asset.constraints[0].defaults.limits.twistLimitDegrees = ConstraintMaxAngularLimitDegrees;
     asset.constraints[0].defaults.limits.twistSoft.restitution = 1.0;
     asset.constraints[0].defaults.breaking.linearThreshold = 0.0;
@@ -357,6 +360,14 @@ TEST(PhysicsAsset_ValidateRejectsEachRule) {
         },
         PhysicsAssetIssue::ConstraintFrame, 1));
     CHECK(ExpectIssue(
+        0x9b38,
+        [](Rig& rig) noexcept {
+            // 길이 2인 회전(정규화되지 않음)
+            rig.asset->constraints[0].parentFrame.rotation = Quatd(0.0, 0.0, 0.0, 2.0);
+            return true;
+        },
+        PhysicsAssetIssue::ConstraintFrame, 0));
+    CHECK(ExpectIssue(
         0x9b2e,
         [](Rig& rig) noexcept {
             rig.asset->constraints[0].defaults.limits.swing1LimitDegrees = 181.0;
@@ -455,12 +466,18 @@ TEST(PhysicsAsset_ValidateCountLimits) {
     CHECK(failure.issue == PhysicsAssetIssue::TooManyConstraints &&
           failure.index == PhysicsAssetNoIndex);
 
+    // body도 상한과 같으면 수 규칙은 통과하고 다음 규칙(같은 뼈 이름 — 번호 1)에서 걸린다.
     AssetRig many(0x9b41);
     REQUIRE(many.Ready());
-    for (uint32 index = 0; index <= PhysicsAssetMaxBodies; ++index) {
+    for (uint32 index = 0; index < PhysicsAssetMaxBodies; ++index) {
         REQUIRE(many.AddBody("bone") >= 0);
     }
 
+    failure = PhysicsAssetDiagnostic{};
+    CHECK(!many.Validate(&failure));
+    CHECK(failure.issue == PhysicsAssetIssue::DuplicateBone && failure.index == 1 &&
+          failure.related == 0);
+    REQUIRE(many.AddBody("bone") >= 0);
     failure = PhysicsAssetDiagnostic{};
     CHECK(!many.Validate(&failure));
     CHECK(failure.issue == PhysicsAssetIssue::TooManyBodies &&

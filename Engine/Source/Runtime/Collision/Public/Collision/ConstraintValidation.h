@@ -15,7 +15,8 @@
 // 스레드: 값만 읽는다.
 namespace rocks {
 
-// 값 상한이다: Chaos 배율(최대 x1.5)·cm → m를 거쳐 Jolt float에 넣어도 유한하게 남는다.
+// 값 상한이다: Chaos 배율(soft 각 한계 stiffness x100000까지)·cm → m를 거쳐 Jolt float에 넣어도
+// 유한하게 남는다(1e30 x 1e5 = 1e35 < float 최대).
 inline constexpr double ConstraintMaxValue = 1.0e30;
 // UE 각 한계 범위 상한(도 — FConeConstraint·FTwistConstraint ClampMax)이다.
 inline constexpr double ConstraintMaxAngularLimitDegrees = 180.0;

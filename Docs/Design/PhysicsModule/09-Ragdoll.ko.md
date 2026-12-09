@@ -94,7 +94,7 @@ ROCKS_STRUCT() struct PhysicsAssetBodyPair { int32 first; int32 second; };   // 
 class PhysicsAsset final : public Asset {
     Array<PhysicsAssetBody> bodies;                   // UE SkeletalBodySetups
     Array<PhysicsAssetConstraint> constraints;        // UE ConstraintSetup
-    Array<PhysicsAssetBodyPair> collisionDisabledPairs; // UE CollisionDisableTable(값이 참인 쌍), (first, second) 순
+    Array<PhysicsAssetBodyPair> collisionDisabledPairs; // UE CollisionDisableTable의 키(UE는 값을 늘 0으로 넣고 키만 본다), (first, second) 순
     bool notForDedicatedServer = false;
     int32 FindBodyIndex(Name bone) const;             // 없으면 −1
     int32 FindConstraintIndex(Name jointName) const;  // 없으면 −1
