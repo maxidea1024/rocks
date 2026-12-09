@@ -6,6 +6,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NameComponent.h>
+#include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -127,6 +128,20 @@ Result<void> AssetBrowserActions::Import(Span<const StringView> files, StringVie
     group_ = rocks::Move(group.Value());
     RunImports();
     return Result<void>::Success();
+}
+
+usize AssetBrowserActions::CountImportableFiles(const AssetImporterTable& importers,
+                                                Span<const String> paths) noexcept {
+    usize count = 0;
+    for (const String& path : paths) {
+        auto extension = Path::Extension(path.View());
+        if (extension && !extension.Value().IsEmpty() &&
+            importers.FindByExtension(extension.Value()) != nullptr) {
+            ++count;
+        }
+    }
+
+    return count;
 }
 
 Result<void> AssetBrowserActions::PlanImport(StringView file, StringView folder) noexcept {

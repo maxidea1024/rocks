@@ -86,6 +86,9 @@ constexpr TextLiteral FooterText =
 constexpr TextLiteral FooterSelectedText =
     Loc("AssetBrowser.Footer.Selected",
         "{Count, plural, one {# item} other {# items}} ({Selected} selected)");
+// OS 파일 끌기가 받는 동안의 바닥줄이다(23.5절 세부 5 — 외부 끌기는 장식이 없다).
+constexpr TextLiteral FooterDropText =
+    Loc("AssetBrowser.Drop.Import", "{Count, plural, one {Import # file} other {Import # files}}");
 
 // 실패한 결과를 원인과 함께 경고한다(버리지 않는다 — 조용한 실패 금지).
 template <typename T>
@@ -617,6 +620,8 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     tiles_ = tiles.Value();
     tilePanel_ = tilePanel.Value();
     listPanel_ = listPanel.Value();
+    tilePanel_->SetDropView(*this);
+    listPanel_->SetDropView(*this);
     list_ = list.Value();
     listScroll_ = listScroll.Value();
     header_ = header.Value();
@@ -1094,11 +1099,22 @@ void AssetBrowserView::UpdateFooter() noexcept {
     const auto count = static_cast<int64>(footerCount_);
     const auto selected = static_cast<int64>(footerSelected_);
     const Text text =
-        footerSelected_ == 0
+        footerDrop_ != 0
+            ? Text::Format(FooterDropText, {{"Count", static_cast<int64>(footerDrop_)}})
+        : footerSelected_ == 0
             ? Text::Format(FooterText, {{"Count", count}})
             : Text::Format(FooterSelectedText, {{"Count", count}, {"Selected", selected}});
     WarnFailure(ui::BindPlainLabel(*footer_, shaper_, text, ui::NormalFontSize),
                 "show the item count");
+}
+
+void AssetBrowserView::ShowDropFooter(usize count) noexcept {
+    if (footerDrop_ == count) {
+        return;
+    }
+
+    footerDrop_ = count;
+    UpdateFooter();
 }
 
 void AssetBrowserView::Rebuild() noexcept {
