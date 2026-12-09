@@ -888,6 +888,7 @@ Result<PipelineHandle> GlesDevice::CreatePipeline(const PipelineDesc& desc) noex
     record.depthStencil = desc.depthStencil;
     record.raster = desc.raster;
     record.writesDepthStencil = PipelineWritesDepthStencil(desc);
+    record.sampleCount = desc.sampleCount;
     for (usize index = 0; index < desc.layout.streams.Size(); ++index) {
         record.strides[index] = desc.layout.streams[index].stride;
         record.streamMask |= 1u << index;

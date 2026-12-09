@@ -115,7 +115,8 @@ void VulkanDevice::SetWritableTexture(uint32 slot, TextureHandle view) noexcept 
 bool VulkanDevice::PrepareDraw(bool indexed) noexcept {
     const PipelineRecord* pipeline = pipelines_.Find(boundPipeline_);
     if (!recording_ || pipeline == nullptr || pipeline->compute || !StreamsBound() ||
-        (target_.depthReadOnly && pipeline->writesDepthStencil)) {
+        (target_.depthReadOnly && pipeline->writesDepthStencil) ||
+        pipeline->sampleCount != target_.sampleCount) {
         return false;
     }
 

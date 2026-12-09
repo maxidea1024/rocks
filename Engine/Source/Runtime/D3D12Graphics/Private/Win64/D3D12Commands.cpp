@@ -441,7 +441,8 @@ bool D3D12Device::PrepareDraw(bool indexed) noexcept {
     if (!recording_ || pipeline == nullptr || pipeline->compute ||
         (target_.colorCount == 0 && target_.depth.IsNull()) || !StreamsBound() ||
         !BufferViewsBound() || !ConstantsBound(*pipeline) ||
-        (target_.depthReadOnly && pipeline->writesDepthStencil)) {
+        (target_.depthReadOnly && pipeline->writesDepthStencil) ||
+        pipeline->sampleCount != target_.sampleCount) {
         return false;
     }
 

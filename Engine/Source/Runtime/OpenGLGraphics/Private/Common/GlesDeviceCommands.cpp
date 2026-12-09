@@ -511,7 +511,8 @@ const PipelineRecord* GlesDevice::PrepareDraw(bool indexed) noexcept {
     const PipelineRecord* pipeline = recording_ ? DrawablePipeline() : nullptr;
     if (pipeline == nullptr || pipeline->compute ||
         (pass_.colorCount == 0 && pass_.depth.IsNull()) ||
-        (pass_.depthReadOnly && pipeline->writesDepthStencil)) {
+        (pass_.depthReadOnly && pipeline->writesDepthStencil) ||
+        pipeline->sampleCount != pass_.sampleCount) {
         return nullptr;
     }
 

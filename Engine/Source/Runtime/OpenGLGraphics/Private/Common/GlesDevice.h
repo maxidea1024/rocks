@@ -218,6 +218,9 @@ struct PipelineRecord {
     RasterState raster;
     // 깊이·스텐실을 쓴다(읽기 전용 깊이 attachment에서 그리기를 거른다).
     bool writesDepthStencil = false;
+    // 표본 수(PipelineDesc::sampleCount)다. draw는 pass attachment 표본 수와 같아야 한다(다르면
+    // 무시 — IgnoredDraws).
+    uint32 sampleCount = 1;
     // compute 프로그램이다(Dispatch만 쓴다).
     bool compute = false;
     // VS·PS(compute면 CS)가 읽는 버퍼 view slot과 CS가 쓰는 slot이다(program introspection).

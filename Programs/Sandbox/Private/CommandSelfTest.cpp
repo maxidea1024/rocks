@@ -814,6 +814,37 @@ void RunCopies(Bench& bench) noexcept {
     Check(frame && device.EndFrame(), "copy pass submits");
     Check(device.IgnoredDraws() - ignoredBefore == 1,
           "a draw in a pass without attachments is ignored");
+    // 표본 수가 다른 파이프라인의 그리기는 무시한다(RenderBase 개정 76): 4x 패스에서 1표본 fill은
+    // 무시하고 4x fill은 그린다(대조군).
+    if (msaa && fill) {
+        PipelineDesc msaaDesc;
+        msaaDesc.sampleCount = MsaaCopySamples;
+        auto msaaFill = bench.Fill(msaaDesc);
+        PassDesc msaaPass;
+        msaaPass.colorCount = 1;
+        msaaPass.colors[0].texture = msaa.Value();
+        const uint64 ignoredMsaa = device.IgnoredDraws();
+        auto msaaFrame = msaaFill ? device.BeginPass(msaaPass)
+                                  : Result<CommandContext*>::Failure(msaaFill.Error());
+        if (msaaFrame) {
+            CommandContext& commands = *msaaFrame.Value();
+            commands.SetPipeline(fill.Value());
+            SetFill(commands, Constants(0.5f, FullScreen, 1.0f, 0.0f, 0.0f, 1.0f));
+            commands.Draw(3);
+            commands.SetPipeline(msaaFill.Value());
+            SetFill(commands, Constants(0.5f, FullScreen, 0.0f, 1.0f, 0.0f, 1.0f));
+            commands.Draw(3);
+        }
+
+        Check(msaaFrame && device.EndFrame(), "a 4x MSAA pass with a 4x pipeline submits");
+        Check(device.IgnoredDraws() - ignoredMsaa == 1,
+              "a draw whose pipeline sample count differs from the pass is ignored, a matching "
+              "one is drawn");
+        if (msaaFill) {
+            device.Retire(msaaFill.Value());
+        }
+    }
+
     Array<uint8> read(allocator);
     bool copied =
         read.TryResize(256).IsOk() && device.ReadBuffer(destination.Value(), 0, read.View()).IsOk();

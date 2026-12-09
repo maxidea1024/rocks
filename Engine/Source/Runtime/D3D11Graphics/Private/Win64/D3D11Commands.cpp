@@ -170,6 +170,7 @@ Result<void> D3D11Device::CreatePipelineStates(const PipelineDesc& desc,
 
     record.topology = TopologyOf(desc.topology);
     record.writesDepthStencil = PipelineWritesDepthStencil(desc);
+    record.sampleCount = desc.sampleCount;
     return Result<void>::Success();
 }
 
@@ -517,7 +518,7 @@ bool D3D11Device::PrepareDraw(bool indexed) noexcept {
     if (!recording_ || pipeline == nullptr || pipeline->compute ||
         (target_.colorCount == 0 && target_.depth.IsNull()) || !StreamsBound() ||
         !BufferViewsBound() || (target_.depthReadOnly && pipeline->writesDepthStencil) ||
-        !ApplyConstants(*pipeline)) {
+        pipeline->sampleCount != target_.sampleCount || !ApplyConstants(*pipeline)) {
         return false;
     }
 

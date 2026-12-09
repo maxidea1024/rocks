@@ -23,6 +23,8 @@ namespace rocks::graphics {
 class CommandContext {
 public:
     // 파이프라인을 묶는다. 이미 묶인 정점 버퍼는 새 파이프라인 배치의 stride로 다시 묶인다.
+    // 그리기는 파이프라인 표본 수(PipelineDesc::sampleCount)가 지금 패스 attachment 표본 수와 같을
+    // 때만 실행하고, 아니면 무시하고 IgnoredDraws를 올린다(RenderBase 개정 76).
     virtual void SetPipeline(PipelineHandle pipeline) noexcept = 0;
 
     // firstStream부터 차례로 정점 버퍼를 묶는다(stream 0–7, offset은 버퍼 안 byte 위치). 범위 밖

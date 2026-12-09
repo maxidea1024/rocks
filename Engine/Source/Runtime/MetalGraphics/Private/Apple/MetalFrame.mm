@@ -914,7 +914,8 @@ id<MTLRenderCommandEncoder> MetalDevice::PrepareDraw(bool indexed) noexcept {
     PipelineRecord* pipeline = pipelines_.Find(boundPipeline_);
     if (!recording_ || pipeline == nullptr || (target_.colorCount == 0 && target_.depth.IsNull()) ||
         !StreamsBound() || !BufferViewsBound() ||
-        (target_.depthReadOnly && pipeline->writesDepthStencil)) {
+        (target_.depthReadOnly && pipeline->writesDepthStencil) ||
+        pipeline->sampleCount != target_.sampleCount) {
         return nil;
     }
 
