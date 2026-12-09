@@ -542,6 +542,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMesh::physicsAsset",
+      "id": "bf22f282f5204418b4e0566467ef6dec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMesh::positiveBoundsExtension",
       "id": "92ef3cb97829409f9999b4d9dcb08964",
       "aliases": [],
