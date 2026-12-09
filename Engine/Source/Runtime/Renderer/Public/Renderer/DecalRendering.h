@@ -210,7 +210,12 @@ struct DecalRasterState {
     bool depthTest = true;
 };
 
-// viewReverseCulling은 view의 감김 반전(capture face view — RS7d5)이다.
+// view의 감김 반전이다(UE FViewInfo::bReverseCulling = WorldToView 행렬식 < 0 — SceneView.cpp:1000,
+// 30.5절 개정 148). translated world → view의 행렬식을 본다(평행이동은 행렬식을 바꾸지 않는다).
+// cube face view(UE CalcCubeFaceViewRotationMatrix — right = up × dir)는 양수라 거짓이다.
+ROCKS_RENDERER_API bool ViewReverseCulling(const RenderView& view) noexcept;
+
+// viewReverseCulling은 view의 감김 반전(ViewReverseCulling)이다.
 ROCKS_RENDERER_API DecalRasterState ComputeDecalRasterState(const Mat4d& decalToWorld,
                                                             double conservativeRadius,
                                                             const RenderView& view,
@@ -320,5 +325,16 @@ ROCKS_RENDERER_API Result<void> SortStageDecals(Span<const ViewDecal> decals,
 inline constexpr uint32 DecalMaxBatch = 128;
 ROCKS_RENDERER_API uint32 DecalBatchEnd(Span<const ViewDecal> decals, Span<const uint32> order,
                                         DecalRenderStage stage, uint32 begin) noexcept;
+
+// view decal 가운데 stage에 맞는 것이 하나라도 있는가다(30.5절 RS7d3 — Forward+ view에
+// BeforeBasePass decal이 있으면 DBuffer를 만든다. depth prepass 강제는 설정 render.dbuffer의 정적
+// 결정이다 — 개정 148).
+ROCKS_RENDERER_API bool ViewHasDecalStage(Span<const ViewDecal> decals,
+                                          DecalRenderStage stage) noexcept;
+
+// 대상 블렌드 상태가 모두 같은가다(30.5절 RS7d3). 다르면 장치의 독립 블렌드가 있어야 그릴 수
+// 있다. 빈 목록·대상 하나는 참이다.
+ROCKS_RENDERER_API bool
+DecalBlendStatesUniform(Span<const graphics::ColorTargetBlend> blends) noexcept;
 
 } // namespace rocks::render

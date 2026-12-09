@@ -11,6 +11,10 @@
 //   A RGB10A2Unorm   rgb = 법선·0.5 + 0.5, a = 프리미티브 GBuffer 값
 //   B RGBA8Unorm     (metallic, specular, roughness, (shading model & 0xF) / 255)
 //   C RGBA8UnormSrgb rgb = base color(sRGB 인코딩), a = 머티리얼 AO
+//   D RGBA8Unorm     GBuffer D 모델만(32.3절 RS9a1 — UE SetGBufferForShadingModel): Subsurface·
+//                    TwoSidedFoliage rgb = √subsurface 색, a = opacity / ClearCoat (coat, coat
+//                    roughness, 0, 0) / Cloth rgb = √fuzz 색, a = cloth. 나머지 모델은 0(해독도
+//                    0)이다.
 // Unlit은 A = 0, B = (0, 0, 0, Unlit), C = 0이다(UE SetGBufferForUnlit).
 //
 // 사용 예(Deferred 조명 CPU 참조):
@@ -47,6 +51,13 @@ struct GBufferSurface {
     uint32 shadingModel = static_cast<uint32>(ShadingModel::DefaultLit);
     // 프리미티브 GBuffer 값(UE PerObjectGBufferData — RS7 전에는 0)이다.
     float perObjectData = 0.0f;
+    // GBuffer D 모델 값(32.3절 RS9a1 — SurfaceAttributes 같은 이름 필드, [0, 1]): subsurface
+    // 색(Cloth는 fuzz 색), opacity, customData0·1(ClearCoat coat·coat roughness, Cloth cloth)이다.
+    // 해독은 그 모델이 쓰는 필드만 채우고 나머지는 0이다.
+    Vec3 subsurfaceColor;
+    float opacity = 0.0f;
+    float customData0 = 0.0f;
+    float customData1 = 0.0f;
 };
 
 // 렌더 타깃 텍셀 셋의 byte 값이다.
@@ -57,7 +68,12 @@ struct GBufferTexels {
     uint8 b[4] = {};
     // RGBA8UnormSrgb의 저장 byte(rgb는 sRGB 인코딩)다.
     uint8 c[4] = {};
+    // GBuffer D RGBA8Unorm(r, g, b, a 순 — D 모델이 아니면 0)이다.
+    uint8 d[4] = {};
 };
+
+// GBuffer D를 쓰는 shading model인가다(셰이더 ShadingModelUsesCustomData와 같다).
+ROCKS_RENDERER_API bool ShadingModelUsesGBufferD(uint32 shadingModel) noexcept;
 
 // 표면을 GBuffer 텍셀로 인코딩한다. 값은 UNORM 범위 [0, 1]로 자르고(NaN은 0) 가장 가까운 정수로
 // 반올림한다(GPU float → UNORM 변환). shading model은 mask 0xF를 적용한다.

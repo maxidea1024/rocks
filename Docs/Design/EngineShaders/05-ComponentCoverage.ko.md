@@ -57,7 +57,7 @@
 | `MediaComponent`(CM17) | 미디어 YUV → RGB 변환, Android 외부 텍스처 | A35, A18 후속 부분 | 미디어 문서(CR33)와 함께. 변환 행렬은 A03에 더한다 |
 | `GeometryCacheComponent`(CM28) | geometry cache 정점 입력(프레임 보간) | A34 | CR50과 함께 |
 | `DirectionalLightComponent`의 light shaft(가림·bloom) 설정 | 광선 축 post(`LightShaftShader`) | A25 | 볼륨 렌더링과 함께 들인다. 그 전에는 설정을 켜면 `Unsupported`로 진단하고 무시하지 않는다 |
-| `DirectionalLightComponent`·local 광원의 거리장 그림자 설정, `SkinnedMeshComponent` 계열의 capsule 그림자(직접·간접) | 거리장 그림자(`DistanceFieldShadowing`), capsule 그림자(`CapsuleShadowShaders`) | A27 | 거리장·DynamicGI 스펙과 함께(RN 9.2절 "거리장·RT 그림자 후속"). 그 전에는 `Unsupported` 진단 |
+| `DirectionalLightComponent`·local 광원의 거리장 그림자 설정, `SkinnedMeshComponent` 계열의 capsule 그림자(직접·간접) | 거리장 그림자(`DistanceFieldShadowing`), capsule 그림자(`CapsuleShadowShaders`) | A27 | 거리장·Radia 스펙과 함께(RN 9.2절 "거리장·RT 그림자 후속"). 그 전에는 `Unsupported` 진단 |
 | `WaterBodyComponent` 계열·`WaterMeshComponent`(CM31) | 물 플러그인 셰이더(표면 quadtree·물 정보 텍스처). 물 셰이딩 자체는 A23 `Water/*`(SL10)에 있다 | 플러그인(Water) + A34 | CR53과 함께. A23은 기본 영역에서 먼저 준비된다 |
 
 `ForceFeedbackComponent`·`AudioComponent`·물리·이동·AI 컴포넌트는 그리지 않으므로 셰이더가 없다. `WindSourceComponent`는 SpeedTree 바람(A34)에만 쓰이고 셰이더 쪽 대응은 식생 문서가 정한다. `LightBakePortalComponent`·`BoundsCopyComponent`는 베이커·편집기 전용이라 런타임 셰이더가 없다.

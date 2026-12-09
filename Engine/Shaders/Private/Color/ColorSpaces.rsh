@@ -162,6 +162,21 @@ float3 RgbToHsv(float3 rgb) {
     return float3(hue / 6.0, saturation, maximum);
 }
 
+// 분기 없는 RGB → HSV(Hocevar·Persson — UE `RGB_2_HCV`·`LinearRGB_2_HSV`, `ColorSpace.ush:241–256`)
+// 다. 0 나눗셈을 HsvBranchlessEpsilon으로 막으므로 무채색의 h는 정해지지 않는다(s = 0이라 HsvToRgb
+// 결과에는 영향이 없다). 셰이딩 식이 UE와 같은 값을 내야 하는 곳(Subsurface 투과 색 — RS9a1)이
+// 쓴다.
+static const float HsvBranchlessEpsilon = 1.0e-10;
+
+float3 RgbToHsvBranchless(float3 rgb) {
+    const float4 p = rgb.g < rgb.b ? float4(rgb.bg, -1.0, 2.0 / 3.0)
+                                   : float4(rgb.gb, 0.0, -1.0 / 3.0);
+    const float4 q = rgb.r < p.x ? float4(p.xyw, rgb.r) : float4(rgb.r, p.yzx);
+    const float chroma = q.x - min(q.w, q.y);
+    const float hue = abs((q.w - q.y) / (6.0 * chroma + HsvBranchlessEpsilon) + q.z);
+    return float3(hue, chroma / (q.x + HsvBranchlessEpsilon), q.x);
+}
+
 float3 HsvToRgb(float3 hsv) {
     const float3 offsets = float3(0.0, 4.0, 2.0);
     const float3 k = frac(hsv.x + offsets / 6.0) * 6.0;

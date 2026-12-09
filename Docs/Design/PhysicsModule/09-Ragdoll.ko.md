@@ -19,7 +19,7 @@
 | 에셋 구성 | `SkeletalBodySetups`: 뼈 하나에 body 하나(`USkeletalBodySetup : UBodySetup`)<br>`ConstraintSetup`: `UPhysicsConstraintTemplate::DefaultInstance`(`FConstraintInstance`)와 프로필 `ProfileHandles`<br>`CollisionDisableTable`: `FRigidBodyIndexPair` → 참<br>`bNotForDedicatedServer`<br>body 위치는 에셋에 없고 메시 뼈에서 온다 | `E/Classes/PhysicsEngine/PhysicsAsset.h:205–256`, `SkeletalBodySetup.h`, `PhysicsConstraintTemplate.h:36–98` |
 | body 설정 | `BoneName`<br>`PhysicsType`(Default·Kinematic·Simulated)<br>`CollisionReponse`(Enabled·Disabled)<br>`AggGeom`, `PhysMaterial`, `DefaultInstance`<br>`bConsiderForBounds`, `bSkipScaleFromAnimation`<br>physical animation 프로필(이름 + `FPhysicalAnimationData`) | `PC/Public/BodySetupCore.h:26–41`, `E/Classes/PhysicsEngine/BodySetup.h:158–299` |
 | 찾기 | `FindBodyIndex`: 이름 → 번호 표<br>`FindConstraintIndex`: `JointName`으로 찾는다<br>`GetBodyIndicesBelow(bone, includeSelf)`: 그 뼈이거나 자손인 뼈의 body를 body 번호 순으로. 뼈를 못 찾으면 비어 있다 | `PhysicsAsset.cpp:455–546` |
-| 생성 | `InitArticulated`: 루트 body는 뼈 순서로 처음 body가 있는 뼈다. 없으면 만들지 않는다.<br>body는 모든 설정에 대해 만들고, 뼈가 없으면 그 body만 무효다.<br>`DefaultInstance` 값을 복사하고 `bSimulatePhysics`는 거짓으로 둔다.<br>시작 깨움은 컴포넌트 값이다.<br>DOF 잠금은 루트 body만 컴포넌트 값이고 나머지는 None이다.<br>뼈 월드 transform(scale 포함)으로 `InitBody`, Static·Stationary 컴포넌트면 Static body다.<br>constraint는 두 body가 모두 있을 때만 만든다. frame 위치는 `Pos × body scale ÷ DefaultInstance scale`, 선형 한계는 `scale` = 컴포넌트 scale 절대 최소값(0이면 아주 작은 값)이다. `AngularRotationOffset`은 쓰지 않는다.<br>마지막으로 충돌 끔 표를 적용한다 | `SMP:826–1176`, `:712–761`, `ConstraintInstance.cpp:526–538`, `E/Classes/Components/PrimitiveComponent.h:3261` |
+| 생성 | `InitArticulated`: 루트 body는 뼈 순서로 처음 body가 있는 뼈다. 없으면 만들지 않는다.<br>body는 모든 설정에 대해 만들고, 뼈가 없으면 그 body만 무효다.<br>`DefaultInstance` 값을 복사하고 `bSimulatePhysics`는 거짓으로 둔다.<br>시작 깨움은 컴포넌트 값이다. 위치·속도 solver 반복 수는 모든 body에 컴포넌트 값을 쓴다. 중력은 body 값과 컴포넌트 값의 AND다.<br>DOF 잠금과 `COMNudge` 더하기는 루트 body만이고 나머지 body의 DOF 잠금은 None이다.<br>뼈 월드 transform(scale 포함)으로 `InitBody`, Static·Stationary 컴포넌트면 Static body다.<br>constraint는 두 body가 모두 있을 때만 만든다. frame 위치는 `Pos × body scale ÷ DefaultInstance scale`, 선형 한계는 `scale` = 컴포넌트 scale 절대 최소값(0이면 아주 작은 값)이다. `AngularRotationOffset`은 쓰지 않는다.<br>마지막으로 충돌 끔 표를 적용한다 | `SMP:826–1176`, `:712–761`, `ConstraintInstance.cpp:526–538`, `E/Classes/Components/PrimitiveComponent.h:3261` |
 | 생성 때 시뮬레이션·무게 | 컴포넌트 충돌에 물리가 있을 때만 시뮬레이션한다(전용 서버면 `bEnablePhysicsOnDedicatedServer`도 필요).<br>Simulated는 늘 시뮬레이션한다. Default는 컴포넌트 `bSimulatePhysics`를 따른다. Kinematic은 시뮬레이션하지 않는다.<br>Simulated body 무게는 시뮬레이션하면 1, 아니면 0이다. 나머지 body의 무게는 기본값 0이다 | `BI:1185–1222` |
 | 전환 | `SetInstanceSimulatePhysics(b, false, true)`가 무게를 b면 1, 아니면 0으로 둔다. 부모에서 떼지 않는다.<br>`SetSimulatePhysics(b)`: Default body만 바꾸고 `bBlendPhysics = b`다. 전용 서버이고 `bEnablePhysicsOnDedicatedServer`가 거짓이면 아무것도 하지 않는다.<br>`SetAllBodiesSimulatePhysics`·`…Below…`·`SetBodySimulatePhysics`는 body 종류와 상관없이 바꾼다.<br>`ResetAllBodiesSimulatePhysics`: 컴포넌트 충돌에 물리가 있을 때만, Default가 아닌 body를 종류대로 되돌린다.<br>`TransformToRoot`를 다시 재는 때: `SetAll`은 늘, `SetSimulatePhysics`·`Below`·`Body`는 루트 body가 시뮬레이션 중일 때만, `Reset`은 재지 않는다 | `BI:2669–2724`, `SMP:362–399`, `:1441–1551`, `:1721–1760` |
 | 무게 | `SetPhysicsBlendWeight(w)`: w > 0과 시뮬레이션 여부가 다르면 `SetSimulatePhysics`를 부른다. w < 1이면 `bBlendPhysics`를 끄고 Default body 무게를 w로 둔다.<br>`SetAllBodiesPhysicsBlendWeight`<br>`…Below…`<br>`Accumulate…`: min(합, 1) | `SMP:1762–1846` |
@@ -369,7 +369,12 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
   - 시작 깨움은 PrimitiveComponent와 같다(`startAwake` 또는 소유 Actor 실행 중).
   - body 재질: 받은 override가 있으면 컴포넌트 실효 재질, 없으면 body 재질이다.
   - `constraintScale_` = 컴포넌트 월드 scale 절대값의 최소, 0이면 `KindaSmallNumber`다(UE `InstantiatePhysicsAsset_Internal`).
-  - `transformToRoot_` = 컴포넌트 월드 transform의 루트 body 기준 상대 transform이다(UE `SetRootBodyIndex` — `GetRelativeTransform`). 루트 body handle이 비면 항등이다.
+  - body 설정에 컴포넌트 값을 겹친다(9.1절 생성): solver 반복 수는 모든 body가 컴포넌트 값, 중력은 AND, 루트 body만 DOF 잠금과 질량 중심 offset 더하기(UE `COMNudge`), 나머지 body는 DOF 잠금 None이다.
+  - 뼈가 없는 body는 handle이 비고 무게 0·시뮬레이션 거짓이다. `IsBodySimulating`은 handle이 있을 때만 참이다.
+  - convex 원소(쿠킹 hull 미지원, 9.8절)는 건너뛰고 생성마다 Warning 한 번에 개수를 적는다.
+  - `transformToRoot_` = 컴포넌트 월드 transform의 루트 body 기준 상대 transform이다(UE `SetRootBodyIndex` — `GetRelativeTransform`). 루트 body 자세는 scale 없이 회전·위치만 쓴다(UE body 월드 자세에는 scale이 없다). 루트 body handle이 비면 항등이다.
+  - Static·Stationary 컴포넌트도 `PhysicsConstraints()`는 에셋 constraint 수만큼 빈 handle을 둔다(번호를 에셋과 맞춘다).
+  - 생성이 중간에 실패하면 만든 body·constraint를 모두 지우고 물리 상태 없이 오류를 돌려준다.
   - constraint의 `onBroken`은 d3에서 붙인다(d1은 null).
   - 파괴는 constraint → body 순이다. 충돌 끔 쌍은 `DestroyBody`가 뺀다(9.4절). 마지막에 end physics 등록을 푼다.
   - 생성·파괴 통지는 이미 있는 `componentPhysicsStateChanged`(`OnSystemStateChanged`)다. articulated 상태가 만들어지거나 지워질 때 Created·Destroyed가 한 번씩 나간다.
@@ -412,6 +417,9 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | 질의 overlap 단위 | `FOverlapKey`에 PhysicsObject가 들어가 body마다 결과가 나오고, 컴포넌트 overlap 층이 합친다 | `multiBodyOverlap`이 아니면 장면 질의가 컴포넌트마다 하나로 합친다 | 컴포넌트 단위 결과가 대부분의 쓰는 쪽(RadialForce·overlap 장부)과 맞는다. `multiBodyOverlap`이면 body마다이므로 컴포넌트 단위로 다루는 쪽은 component로 거른다 |
 | end physics와 pause | `EndPhysicsTickFunction`은 pause 중 돌지 않는다 | 같다(PhysicsResults가 pause 프레임에 end physics만 건너뛴다) | — |
 | aggregate | 형상 수가 문턱을 넘으면 Chaos aggregate | 없음 | Jolt broadphase는 필요 없다 |
+| 선형 한계 scale 선택 | constraint `bScaleLinearLimits`가 거짓이면 생성 scale을 곱하지 않는다 | 늘 곱한다 | Rocks physics asset constraint에 그 칸이 아직 없다. 에셋 칸을 더할 때 따른다 |
+| skeletal body 재질 | body `PhysMaterialOverride` → 컴포넌트 override → 슬롯 0 머티리얼의 물리 재질 → body setup 재질 순 | 컴포넌트 override가 있으면 그것, 없으면 body 재질 | body별 override 칸과 skeletal 슬롯 0 머티리얼 해석이 없다. 칸을 더할 때 UE 순서로 맞춘다 |
+| weld 루트 | 부착 부모가 skeletal이면 뼈 body에 weld한다 | skeletal 컴포넌트는 `bodyHandle_`이 없어 weld 대상이 되지 않는다 | 뼈 body weld는 미룬 항목이다. PH9d3에서 weld 루트 찾기가 skeletal을 건너뛰는지 다시 본다 |
 | 미룸 | — | 후속(PH9e 또는 사용자 결정) | 래그돌과 CM14에 필요한 핵심부터 한다 |
 
 미루는 항목:

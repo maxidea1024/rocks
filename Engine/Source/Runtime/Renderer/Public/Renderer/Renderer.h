@@ -457,6 +457,9 @@ private:
     uint64 meshContractViolations_ = 0;
     uint64 materialContractViolations_ = 0;
     uint64 viewContractViolations_ = 0;
+    // capture face view(sky·반사)의 Subsurface 투과 기준 거리다(호스트가 준 마지막 packet view 값 —
+    // UE는 모든 view가 같은 CVar, 32.3절 RS9a1).
+    float captureSubsurfaceTransmittanceDistance_ = DefaultSubsurfaceTransmittanceDistance;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
     bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).

@@ -20,6 +20,13 @@ bool CanMergeAcrossPasses(ResourceAccess previous, GraphAccessFlags previousFlag
         return false;
     }
 
+    // 복사 읽기는 복사 읽기끼리만 합친다. Vulkan은 셰이더 읽기 layout(SHADER_READ_ONLY —
+    // descriptor가 그 layout)과 복사 layout(TRANSFER_SRC)이 달라 합친 상태(GENERAL)를 셰이더 읽기가
+    // 다시 좁히고 그래프가 아는 상태와 어긋난다(RenderBase 8절 RG1, 개정 77).
+    if (previous != next && graphics::HasAnyAccess(previous | next, ResourceAccess::CopySource)) {
+        return false;
+    }
+
     // 다음 접근이 UAV면 그 사이 UAV barrier가 필요하므로 합치지 않는다(생략 표시가 둘 다 있을 때만
     // 합친다).
     if (graphics::HasAnyAccess(next, graphics::UavAccessMask) &&

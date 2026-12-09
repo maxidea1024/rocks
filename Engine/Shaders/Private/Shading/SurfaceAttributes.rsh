@@ -3,12 +3,31 @@
 // 법선·tangent는 world 공간 단위 벡터다(머티리얼 번역기가 tangent 공간 노멀을 바꿔 넣는다).
 // Material/MaterialCommon.rsh가 include한다(MS 7.2절).
 //
-// shading model 번호(RN 14.2절 결정 RN5)는 SL2에서 Shared/SurfaceEnums.h로 옮겨 C++ RenderData와
-// 공유한다. 그 전에는 여기 상수가 RN 14.2절 번호다.
+// shading model 번호(RN 14.2절 결정 RN5)는 C++ RenderData와 공유하는 Shared/ShadingModelDefinitions.h
+// 값이다(32.3절 RS9a1).
 #pragma once
 
-static const uint ShadingModelUnlit = 0u;
-static const uint ShadingModelDefaultLit = 1u;
+#include "/Engine/Shared/ShadingModelDefinitions.h"
+
+static const uint ShadingModelUnlit = SHADINGMODEL_UNLIT;
+static const uint ShadingModelDefaultLit = SHADINGMODEL_DEFAULT_LIT;
+static const uint ShadingModelSubsurface = SHADINGMODEL_SUBSURFACE;
+static const uint ShadingModelClearCoat = SHADINGMODEL_CLEAR_COAT;
+static const uint ShadingModelTwoSidedFoliage = SHADINGMODEL_TWOSIDED_FOLIAGE;
+static const uint ShadingModelCloth = SHADINGMODEL_CLOTH;
+// RenderData ShadingModel::SingleLayerWater(UE MSM_SingleLayerWater) — DBuffer를 받지 않는다(30.5절
+// RS7d3).
+static const uint ShadingModelSingleLayerWater = SHADINGMODEL_SINGLE_LAYER_WATER;
+
+// 이 모델이 GBuffer D(custom data)를 쓰는가(UE HasCustomGBufferData — 렌더러가 평가하는 모델만)다.
+bool ShadingModelUsesCustomData(uint shadingModel) {
+    return ((uint(SHADINGMODEL_CUSTOM_DATA_MASK) >> shadingModel) & 1u) != 0u;
+}
+
+// 이 모델이 SSS 투과 그림자를 받는가(UE IsSubsurfaceModel — 렌더러가 평가하는 모델만)다.
+bool ShadingModelUsesSubsurfaceShadow(uint shadingModel) {
+    return ((uint(SHADINGMODEL_SUBSURFACE_SHADOW_MASK) >> shadingModel) & 1u) != 0u;
+}
 
 // 기본값은 UE 5.8 머티리얼 속성 기본값과 같다(SRC/Runtime/Engine/Private/Materials/
 // MaterialAttributeDefinitionMap.cpp — BaseColor 0, Metallic 0, Specular 0.5, Roughness 0.5,

@@ -187,6 +187,17 @@ Result<GraphTexture> CreateStorageTexture(RenderGraph& graph, IntVec2 extent,
     return graph.CreateTexture(desc, name);
 }
 
+// 최종 화면 AO다(AO decal stage가 색 대상으로 붙인다 — 30.5절 RS7d4).
+Result<GraphTexture> CreateScreenTexture(RenderGraph& graph, IntVec2 extent,
+                                         const char* name) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(extent.x);
+    desc.height = static_cast<uint32>(extent.y);
+    desc.format = RendererScreenAmbientOcclusionFormat;
+    desc.usage = graphics::TextureUsage::Storage | graphics::TextureUsage::RenderTarget;
+    return graph.CreateTexture(desc, name);
+}
+
 // pass 하나를 넣는다(reads는 읽기 텍스처, target은 쓰기 대상).
 Result<void> AddAmbientOcclusionPass(RenderGraph& graph, const AmbientOcclusionShaders& opened,
                                      uint32 index, graphics::PipelineHandle pipeline,
@@ -348,8 +359,10 @@ Result<AmbientOcclusionOutputs> AddGtaoPasses(RenderGraph& graph, PipelineCache&
     // pass 하나다(input은 앞 AO — Combined는 비워 흰 자리를 묶는다).
     const auto addGtao = [&](uint32 index, GraphTexture input, ComputeGroupCount groups,
                              const char* name) noexcept -> Result<GraphTexture> {
-        auto texture =
-            CreateStorageTexture(graph, plan.scene.extent, graphics::PixelFormat::RGBA8Unorm, name);
+        auto texture = index == GtaoUpsampleIndex
+                           ? CreateScreenTexture(graph, plan.scene.extent, name)
+                           : CreateStorageTexture(graph, plan.scene.extent,
+                                                  graphics::PixelFormat::RGBA8Unorm, name);
         AmbientOcclusionParameters* parameters =
             graph.AllocateParameters<AmbientOcclusionParameters>();
         if (!texture || parameters == nullptr) {
@@ -604,9 +617,12 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
     const auto addPass = [&](const AmbientOcclusionViewport& viewport, GraphTexture setupInput,
                              GraphTexture normals, GraphTexture downsampled,
                              const AmbientOcclusionViewport* downsampledViewport, bool setupAsInput,
-                             const char* name) noexcept -> Result<GraphTexture> {
-        auto texture =
-            CreateStorageTexture(graph, viewport.extent, graphics::PixelFormat::RGBA8Unorm, name);
+                             bool screenOutput, const char* name) noexcept -> Result<GraphTexture> {
+        // final(screenOutput)은 화면 AO다 — AO decal 대상이라 RenderTarget도 된다(30.5절 RS7d4,
+        // 개정 148: 주소 비교 대신 명시 인자). step은 setup viewport의 Storage다.
+        auto texture = screenOutput ? CreateScreenTexture(graph, viewport.extent, name)
+                                    : CreateStorageTexture(graph, viewport.extent,
+                                                           graphics::PixelFormat::RGBA8Unorm, name);
         AmbientOcclusionParameters* parameters =
             graph.AllocateParameters<AmbientOcclusionParameters>();
         if (!texture || parameters == nullptr) {
@@ -661,7 +677,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
             }
 
             auto step = addPass(plan.setup[1], outputs.setup[1], outputs.setup[1], GraphTexture{},
-                                nullptr, true, "AmbientOcclusionStep2");
+                                nullptr, true, false, "AmbientOcclusionStep2");
             if (!step) {
                 return Result<AmbientOcclusionOutputs>::Failure(step.Error());
             }
@@ -670,7 +686,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         }
 
         auto step = addPass(plan.setup[0], outputs.setup[0], outputs.setup[0], outputs.step[1],
-                            plan.config.levels >= 3 ? &plan.setup[1] : nullptr, true,
+                            plan.config.levels >= 3 ? &plan.setup[1] : nullptr, true, false,
                             "AmbientOcclusionStep1");
         if (!step) {
             return Result<AmbientOcclusionOutputs>::Failure(step.Error());
@@ -680,7 +696,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
     }
 
     auto final = addPass(plan.scene, GraphTexture{}, outputs.setup[0], outputs.step[0],
-                         plan.config.levels >= 2 ? &plan.setup[0] : nullptr, false,
+                         plan.config.levels >= 2 ? &plan.setup[0] : nullptr, false, true,
                          "ScreenAmbientOcclusion");
     if (!final) {
         return Result<AmbientOcclusionOutputs>::Failure(final.Error());

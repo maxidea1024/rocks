@@ -511,7 +511,8 @@ const PipelineRecord* GlesDevice::PrepareDraw(bool indexed) noexcept {
     const PipelineRecord* pipeline = recording_ ? DrawablePipeline() : nullptr;
     if (pipeline == nullptr || pipeline->compute ||
         (pass_.colorCount == 0 && pass_.depth.IsNull()) ||
-        (pass_.depthReadOnly && pipeline->writesDepthStencil)) {
+        (pass_.depthReadOnly && pipeline->writesDepthStencil) ||
+        pipeline->sampleCount != pass_.sampleCount) {
         return nullptr;
     }
 
@@ -729,19 +730,19 @@ Result<void> GlesDevice::CopyTexture(TextureHandle destination, TextureHandle so
     const PixelFormatInfo& info = GetPixelFormatInfo(from->format);
     if (destination == source || to->isView || from->isView || to->width != from->width ||
         to->height != from->height || to->format != from->format || info.planeCount > 1 ||
-        to->sampleCount > 1 || from->sampleCount > 1 ||
-        to->dimension != TextureDimension::Texture2D ||
+        to->sampleCount != from->sampleCount || to->dimension != TextureDimension::Texture2D ||
         from->dimension != TextureDimension::Texture2D || attached(destination) ||
         attached(source)) {
         Diagnostic message;
         message.Text("texture copy needs two distinct non-view single-plane 2D textures of the "
-                     "same size and format outside the current pass");
+                     "same size, format and sample count outside the current pass");
         return Reject(message, ErrorCode::InvalidArgument);
     }
 
-    gl_.CopyImageSubData(from->texture, GL_TEXTURE_2D, 0, 0, 0, 0, to->texture, GL_TEXTURE_2D, 0, 0,
-                         0, 0, static_cast<GLsizei>(from->width),
-                         static_cast<GLsizei>(from->height), 1);
+    // MSAA 텍스처는 target이 TEXTURE_2D_MULTISAMPLE이다(두 쪽 표본 수가 같다 — 표본마다 복사).
+    gl_.CopyImageSubData(from->texture, from->target, 0, 0, 0, 0, to->texture, to->target, 0, 0, 0,
+                         0, static_cast<GLsizei>(from->width), static_cast<GLsizei>(from->height),
+                         1);
     return Result<void>::Success();
 }
 

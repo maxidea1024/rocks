@@ -3,7 +3,7 @@
 // FullscreenTriangleVertex와 짝이고 렌더 타깃은 SceneColor 하나(가산 One·One), 깊이 attachment는 없다
 // (깊이는 SRV — GLES feedback loop 회피). 픽셀마다:
 //   1. 깊이가 원평면(0 — reversed-Z 하늘·빈 픽셀)이면 0을 더한다.
-//   2. GBuffer A·B·C를 해독하고(Deferred/GBufferEncoding.rsh) Unlit이면 0을 더한다(emissive는 GBuffer
+//   2. GBuffer A·B·C(D 모델이면 D도 — 32.3절 RS9a1)를 해독하고(Deferred/GBufferEncoding.rsh) Unlit이면 0을 더한다(emissive는 GBuffer
 //      base pass가 SceneColor에 썼다).
 //   3. 위치를 픽셀 중심·view 사각형·깊이에서 clipToTranslatedWorld로 되돌리고(UE SvPositionToTranslatedWorld
 //      — 분할 화면 offset 포함), V는 카메라 쪽 단위 벡터(직교면 −view 전방)다.
@@ -44,6 +44,20 @@ float DeferredScreenAmbientOcclusion(int2 pixel) {
     return screenAmbientOcclusion.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0)).r;
 }
 
+// GBuffer D(32.3절 RS9a1)다. D 모델 픽셀만 분기 안에서 읽고 좌표는 크기 안으로 자른다(D가 없는 view는 1×1 0 —
+// 범위 밖 Load는 Vulkan·GL에서 정의되지 않는다). 나머지 모델은 0이다(UE HasCustomGBufferData ? D : 0).
+float4 DeferredGBufferCustomData(uint shadingModel, int2 pixel) {
+    float4 customData = float4(0.0, 0.0, 0.0, 0.0);
+    [branch] if (ShadingModelUsesCustomData(shadingModel)) {
+        uint width = 0u;
+        uint height = 0u;
+        gbufferD.GetDimensions(width, height);
+        customData = gbufferD.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+    }
+
+    return customData;
+}
+
 float4 DeferredLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
     const int3 pixel = int3(int2(svPosition.xy), 0);
     const float depth = sceneDepth.Load(pixel);
@@ -51,7 +65,9 @@ float4 DeferredLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 
-    const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(pixel), gbufferB.Load(pixel), gbufferC.Load(pixel));
+    const float4 encodedB = gbufferB.Load(pixel);
+    const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(pixel), encodedB, gbufferC.Load(pixel),
+                                              DeferredGBufferCustomData(DecodeGBufferShadingModel(encodedB.w), pixel.xy));
     if (gbuffer.shadingModel == ShadingModelUnlit) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
@@ -76,10 +92,10 @@ float4 DeferredLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
     // 그림자 없는 광원은 화면 AO를 곱한다(UE SurfaceShadow 시작값 — 30.4절 개정 121).
     const float screenAo = DeferredScreenAmbientOcclusion(pixel.xy);
     lit.ambientOcclusion = screenAo;
+    lit.gbufferAmbientOcclusion = gbuffer.ambientOcclusion;
     // sky light(30.2절 RS7a2 — UE의 별도 가산 pass ReflectionEnvironmentSkyLighting을 같은 가산 PS에서)다.
     const float viewDepth = mul(float4(position, 1.0), translatedWorldToView).z;
-    const float3 sky = DeferredSkyLighting(gbuffer.normal, cameraVector, lit.shading.diffuseColor, lit.shading.f0,
-                                           saturate(surface.roughness), gbuffer.ambientOcclusion,
-                                           screenAo, position, svPosition, viewDepth);
+    const float3 sky = DeferredSkyLighting(lit.shading, gbuffer.normal, cameraVector, saturate(surface.roughness),
+                                           gbuffer.ambientOcclusion, screenAo, position, svPosition, viewDepth);
     return float4((EvaluateDirectLighting(lit) + sky) * preExposure, 0.0);
 }

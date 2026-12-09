@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 92(초안) | 2026-12-10 | Renderer 개정 156(RS8c1) 반영: 7.3절 생성 정의 `MATERIAL_USE_ALPHA_TO_COVERAGE`(traits `alphaToCoverage`·Surface·Masked — UE `IsUsingAlphaToCoverage`) |
 | 91(초안) | 2026-12-09 | 12장 EC3: 영역 전용 머티리얼 타입(`ShaderTypeDomainSpecific` — Renderer 개정 136 decal PS)은 엔진 기본 머티리얼 완결 검사에서 뺀다 |
 | 90(초안) | 2026-12-09 | Renderer 개정 136(RS7d1b3a) 반영: 6.9절 문맥 함수 `TransformTangentNormalToWorld`(표면 노멀·tangent 핀 — UE 같은 이름 함수, 정규화 포함)와 DeferredDecal의 tangent 공간 노멀(UE `IsTangentSpaceNormal`) |
 | 89(초안) | 2026-12-09 | Renderer 개정 133(RS7d1b) 반영: 8.3절 `MaterialShaderTraits` 버전 4 — `decalWrites`(DeferredDecal 연결 속성)·`decalResponse`(Surface DBuffer 응답) 칸과 정규 바이트 |

@@ -914,7 +914,8 @@ id<MTLRenderCommandEncoder> MetalDevice::PrepareDraw(bool indexed) noexcept {
     PipelineRecord* pipeline = pipelines_.Find(boundPipeline_);
     if (!recording_ || pipeline == nullptr || (target_.colorCount == 0 && target_.depth.IsNull()) ||
         !StreamsBound() || !BufferViewsBound() ||
-        (target_.depthReadOnly && pipeline->writesDepthStencil)) {
+        (target_.depthReadOnly && pipeline->writesDepthStencil) ||
+        pipeline->sampleCount != target_.sampleCount) {
         return nil;
     }
 
@@ -1265,12 +1266,11 @@ Result<void> MetalDevice::CopyTexture(TextureHandle destination, TextureHandle s
     const PixelFormatInfo& info = GetPixelFormatInfo(from->format);
     if (destination == source || to->view || from->view || to->width != from->width ||
         to->height != from->height || to->format != from->format || info.planeCount > 1 ||
-        to->sampleCount > 1 || from->sampleCount > 1 ||
-        to->dimension != TextureDimension::Texture2D ||
+        to->sampleCount != from->sampleCount || to->dimension != TextureDimension::Texture2D ||
         from->dimension != TextureDimension::Texture2D || attached(destination) ||
         attached(source)) {
         auto failed = Fail("texture copy needs two distinct non-view single-plane 2D textures of "
-                           "the same size and format outside the current pass");
+                           "the same size, format and sample count outside the current pass");
         (void)failed;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

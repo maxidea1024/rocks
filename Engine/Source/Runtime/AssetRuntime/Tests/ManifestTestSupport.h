@@ -140,6 +140,10 @@ struct ManifestRaw {
     uint32 formatCount = 0;
     bool overrideArtifactCount = false;
     uint32 artifactCount = 0;
+    // flagsBackend번 backend의 flags byte를 이 값으로 쓴다(v7 — 그 밖은 모델 preview).
+    bool overrideBackendFlags = false;
+    usize flagsBackend = 0;
+    uint8 backendFlags = 0;
     // 다른 magic·formatVersion이다.
     uint8 magic[4] = {'R', 'M', 'A', 'N'};
     uint32 formatVersion = CookedManifestFormatVersion;
@@ -174,6 +178,7 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.profileSettings.bytes, 32)).IsOk();
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.cookSettings.bytes, 32)).IsOk();
     ok = ok && out.WriteRaw(Span<const uint8>(manifest.engineContentSettings.bytes, 32)).IsOk();
+    ok = ok && out.WriteU32(manifest.shaderSettings).IsOk();
     ok = ok && out.WriteU32(manifest.cookerVersion).IsOk();
     const uint32 parts[3] = {manifest.cookedBy.majorVersion, manifest.cookedBy.minorVersion,
                              manifest.cookedBy.patchVersion};
@@ -188,6 +193,10 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
     for (usize index = 0; index < manifest.backends.Size(); ++index) {
         const CookedManifestBackend& backend = manifest.backends[index];
         ok = ok && out.WriteString(backend.name.View()).IsOk();
+        const uint8 flags = raw.overrideBackendFlags && index == raw.flagsBackend
+                                ? raw.backendFlags
+                                : (backend.preview ? CookedManifestBackendPreview : uint8{0});
+        ok = ok && out.WriteU8(flags).IsOk();
         ok = ok && out.WriteU32(index == 0 && raw.overrideFormatCount
                                     ? raw.formatCount
                                     : static_cast<uint32>(backend.formats.Size()))

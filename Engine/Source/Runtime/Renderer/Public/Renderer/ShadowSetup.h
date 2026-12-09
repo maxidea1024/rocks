@@ -33,6 +33,9 @@ namespace rocks::render {
 inline constexpr uint32 ShadowBorder = 4;
 // directional subject 깊이 범위의 최소 반폭(cm — UE DepthRangeClamp 5000)이다.
 inline constexpr double ShadowMinDepthRange = 5000.0;
+// 그림자 view 데이터 칸 6 z(역수 깊이 범위)의 분모 하한(cm — near = far인 local의 0 나눗셈
+// 방지)이다.
+inline constexpr double ShadowMinDepthSpan = 1.0e-3;
 // CSM 중심 snap 단위 texel 수(UE MaxDownsampleFactor 4 — ShadowSetup.cpp:1084–1095)다.
 inline constexpr double ShadowSnapTexels = 4.0;
 // RS3의 단 수 상한(26.3절 — render.shadow.csm.max_cascades 상한)이다.

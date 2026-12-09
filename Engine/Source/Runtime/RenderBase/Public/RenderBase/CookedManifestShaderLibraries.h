@@ -43,6 +43,7 @@ public:
     CookedManifestShaderLibraries& operator=(const CookedManifestShaderLibraries&) = delete;
 
     Span<const graphics::Backend> Backends() const noexcept override;
+    Span<const graphics::Backend> PreviewBackends() const noexcept override;
     Span<const StringView> Formats(graphics::Backend backend) const noexcept override;
 
     // 오류: 항목 없음 NotFound, 파일 없음·크기·SHA-256 불일치 CorruptData(Problem에

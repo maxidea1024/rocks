@@ -236,6 +236,11 @@ uint32 TextureViewBaseMip(const DeviceFeatures& features, const TextureViewDesc&
     return features.textureViewRanges ? 0u : desc.firstMip;
 }
 
+uint32 TextureViewBaseSlice(const DeviceFeatures& features, const TextureViewDesc& desc) noexcept {
+    const bool layeredWrite = desc.access == ViewAccess::ReadWrite && desc.sliceCount != 1;
+    return !features.textureViewRanges && layeredWrite ? desc.firstSlice : 0u;
+}
+
 PixelFormatCaps RequiredPixelFormatCaps(const TextureDesc& desc) noexcept {
     // 용도 비트마다의 능력을 더한다(RenderTarget | Storage는 둘의 합).
     PixelFormatCaps caps = PixelFormatCaps::None;

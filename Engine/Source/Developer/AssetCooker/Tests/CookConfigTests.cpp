@@ -471,6 +471,7 @@ TEST(CookConfig_ProfileFieldMapping) {
         {TargetProfileField::GraphicsBackends, CookConfigField::GraphicsBackends},
         {TargetProfileField::ShaderFormats, CookConfigField::ShaderFormats},
         {TargetProfileField::AudioCook, CookConfigField::AudioCook},
+        {TargetProfileField::PreviewGraphicsBackends, CookConfigField::PreviewGraphicsBackends},
     };
     for (const Pair& pair : pairs) {
         CHECK(ToCookConfigField(pair.profile) == pair.config);

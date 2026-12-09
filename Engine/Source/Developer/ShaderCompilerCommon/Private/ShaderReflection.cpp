@@ -120,7 +120,18 @@ private:
                 "and the format's features (ShaderSystem 7.2 item 7, 16.1 SSD35)");
         }
 
+        if (where == StringView("pixel input") && IsSemantic(element, "SV_SampleIndex")) {
+            return Fail(" needs sampleRateShading in both the shader type's required features and "
+                        "the format's features (ShaderSystem 7.2 item 7, revision 77)");
+        }
+
         return Fail(" is not allowed (ShaderSystem 7.2 item 7)");
+    }
+
+    // PS 표본 번호 입력이 열렸는가(job 요구 기능과 형식 기능 둘 다 — 7.2절 7항 개정 77).
+    bool SampleIndexAllowed() const noexcept {
+        return (reflection_.requiredFeatures & ShaderFeatureSampleRateShading) != 0 &&
+               (format_.features & ShaderFeatureSampleRateShading) != 0;
     }
 
     // 단계 사이 변수(TEXCOORDn)와 SV_Position이다. interStage는 TEXCOORD 수다.
@@ -154,6 +165,10 @@ private:
             } else if (!pixelInput && LayerOutputAllowed() &&
                        (IsSemantic(element, "SV_RenderTargetArrayIndex") ||
                         IsSemantic(element, "SV_ViewportArrayIndex"))) {
+                continue;
+            } else if (pixelInput && SampleIndexAllowed() &&
+                       IsSemantic(element, "SV_SampleIndex")) {
+                // 표본 번호(SPIR-V BuiltIn SampleId)는 단계 사이 변수가 아니다.
                 continue;
             } else if (!pixelInput && IsSemantic(element, "SV_PointSize")) {
                 // 점 크기(SPIR-V BuiltIn PointSize, 값 1 고정 규약)는 단계 사이 변수가 아니다.
@@ -208,7 +223,8 @@ private:
 
             uint32 used = 0;
             for (const ShaderReflectedSignature& element : reflection_.outputs) {
-                if (IsSemantic(element, "SV_Depth")) {
+                // 깊이와 표본 coverage(7.2절 7항 개정 78 — masked coverage)는 render target 밖이다.
+                if (IsSemantic(element, "SV_Depth") || IsSemantic(element, "SV_Coverage")) {
                     continue;
                 }
 

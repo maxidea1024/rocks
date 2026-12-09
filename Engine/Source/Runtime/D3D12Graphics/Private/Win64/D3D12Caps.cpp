@@ -157,6 +157,7 @@ DeviceCaps QueryDeviceCaps(ID3D12Device* device, IDXGIAdapter1* adapter,
     features.depthClamp = true;
     features.depthBiasClamp = true;
     features.alphaToCoverage = true;
+    features.sampleRateShading = true;
     features.independentBlend = true;
     // D3D12는 VS의 layer·viewport 출력을 늘 받는다. OPTIONS의
     // VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation은 드라이버가 GS

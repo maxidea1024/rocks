@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 54(2026-12-10): PH9d1 리뷰 반영(9.1·9.5절 — solver 반복 수·중력 AND·루트 COMNudge, `transformToRoot_` scale 없음, 뼈 없는 body, Static constraint 빈 칸, convex Warning 한 번, 9.8절 선형 한계 scale·body 재질 순서·weld 루트).
 - 개정 53(2026-12-09): PH9d1 완료(9.5절 — `physicsAssetOverride`·`ComponentPhysicsAssetSlot`, 메시 사본의 physics asset, SkeletalMeshComponent 래그돌 생성·파괴·찾기, `IsBodySimulating`·`BodyBlendWeight`).
 - 개정 52(2026-12-09): PH9c 리뷰 반영(칸 재사용 Kinematic 목표 중복, Fixed hook 목표는 그 스텝에 닿음 — 장면 `SetFixedStepLoop`, pause 중 end physics 없음, RadialForce 컴포넌트 한 번, overlap 단위 Rocks 결정 9.8절, Modular 시험 목록).
 - 개정 51(2026-12-09): PH9d를 PH9d1–PH9d3으로 나누고 PH9d1 구현 세부(9.5절 — override slot·로드 사본, 생성·파괴·찾기, 통지는 `componentPhysicsStateChanged`).

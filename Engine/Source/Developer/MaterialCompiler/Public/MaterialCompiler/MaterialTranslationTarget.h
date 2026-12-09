@@ -47,6 +47,9 @@ struct MaterialTranslationTarget {
     MaterialSurfaceStorage surfaceStorage = MaterialSurfaceStorage::Blendable;
     uint32 surfaceBytesPerPixel = DefaultSurfaceBytesPerPixel;
     uint32 surfaceClosuresPerPixel = DefaultSurfaceClosuresPerPixel;
+    // 프로젝트 셰이더 설정 ClearCoat 아래 법선이다(Renderer 32.4절 RS9a2 — TargetProfile
+    // shaderSettings, UE r.ClearCoatNormal). ClearCoat를 내는 번역만 읽는다.
+    bool clearCoatBottomNormal = false;
 };
 
 } // namespace rocks::material

@@ -424,6 +424,8 @@ TEST(ShadowSetup_PackShadowViewData) {
     CHECK(data[6].x == 0.0f && Near(data[6].w, 60.0, 1e-4));
     // spot 수신자 bias 0.5 → lerp 하한 0.5, atlas 크기와 역수.
     CHECK(data[8].x == 2048.0f && data[8].y == 1.0f / 2048.0f && data[8].z == 0.5f);
+    // SSS 투과 그림자(32.3절 RS9a1): 칸 6 z = 1/(far − near), 칸 8 w = 깊이 bias.
+    CHECK(Near(data[6].z, 1.0 / (setup.farZ - setup.nearZ), 1e-9) && data[8].w == setup.depthBias);
     setup.placed = false;
     render::PackShadowViewData(setup, spot, settings, camera, 2048, data);
     CHECK(data[6].w == 0.0f && data[0].x == 0.0f && data[7].y == 0.0f);
@@ -441,6 +443,13 @@ TEST(ShadowSetup_PackShadowViewData) {
           data[7].y == static_cast<float>(cascades[1].splitFar) &&
           data[7].z == static_cast<float>(cascades[1].fadePlane) &&
           data[7].w == static_cast<float>(cascades[1].fadeLength));
+    // 배치된 cascade의 칸 6 z = 1/(2·depthRange)(정규화 깊이 범위), 칸 8 w = 깊이 bias다.
+    cascade.placed = true;
+    render::PackShadowViewData(cascade, sun, settings, camera, 2048, data);
+    CHECK(data[6].x == 1.0f);
+    CHECK(Near(data[6].z * (2.0 * cascade.depthRange), 1.0, 1e-6));
+    CHECK(data[8].w == cascade.depthBias);
+    CHECK(cascade.depthBias > 0.0f);
 }
 
 // Deferred 수신자 bias 하한(UE GetShaderReceiverDepthBias — 26.7절): 1 − clamp(bias, 0, 1).

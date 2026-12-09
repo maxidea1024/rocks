@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 4;
+inline constexpr uint32 MaterialShaderTraitsVersion = 5;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -66,6 +66,11 @@ struct MaterialShaderTraits {
     // Surface 영역의 DBuffer decal 응답(UE MaterialDecalResponse)이다. 다른 영역은 None이다(쓰지
     // 않는 칸으로 셰이더 집합 id가 갈리지 않게 — 버전 4).
     DecalResponse decalResponse = DecalResponse::None;
+    // ClearCoat 아래 법선으로 번역·컴파일했다(Renderer 32.4절 RS9a2 — 번역 대상
+    // clearCoatBottomNormal, 생성 정의 CLEAR_COAT_BOTTOM_NORMAL). ClearCoat를 내지 않는 머티리얼은
+    // false다(설정을 읽지 않는다 — 버전 5). 렌더러는 값이 자기 설정과 다른 ClearCoat 머티리얼을
+    // 그리지 않는다.
+    bool clearCoatBottomNormal = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

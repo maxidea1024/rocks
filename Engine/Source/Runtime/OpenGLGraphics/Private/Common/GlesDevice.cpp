@@ -189,7 +189,7 @@ Result<void> GlesDevice::Initialize(const DeviceDesc& desc, const OpenGLDeviceOp
     for (uint32 number = 1; number <= MaxPixelFormatNumber; ++number) {
         const auto pixelFormat = static_cast<PixelFormat>(number);
         const GlesTextureFormat* entry =
-            IsValidPixelFormat(pixelFormat) ? FindTextureFormat(pixelFormat) : nullptr;
+            IsValidPixelFormat(pixelFormat) ? FindTextureFormat(pixelFormat, features_) : nullptr;
         formatCaps_[number] =
             entry != nullptr ? TextureFormatCaps(*entry, features_) : PixelFormatCaps::None;
     }
@@ -207,7 +207,7 @@ Result<void> GlesDevice::Initialize(const DeviceDesc& desc, const OpenGLDeviceOp
     }
 
     // 장치 능력(GX1)과 MSAA 표본 수(Multisample 능력)를 채운다.
-    QueryDeviceCaps(context.desktopContext);
+    QueryDeviceCaps(context.desktopContext, context.clip == ClipConvention::ClipControlUpperLeft);
 
     const uint64 stagingBudget =
         desc.stagingBudgetBytes != 0 ? desc.stagingBudgetBytes : DefaultStagingBudgetBytes;
@@ -452,7 +452,7 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
     // 렌더 타깃·깊이·Storage 비트는 초기 픽셀이 없다(업로드하지 않는다).
     const bool attachment = desc.usage != TextureUsage::Sampled;
-    const GlesTextureFormat* format = FindTextureFormat(desc.format);
+    const GlesTextureFormat* format = FindTextureFormat(desc.format, features_);
     if (IsValidPixelFormat(desc.format) && IsValidTextureDimension(desc.dimension) &&
         !HasPixelFormatCaps(GetPixelFormatCaps(desc.format), RequiredPixelFormatCaps(desc))) {
         Diagnostic message;
@@ -569,6 +569,11 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
         gl_.TexParameteri(record.target, GL_TEXTURE_SWIZZLE_G, static_cast<GLint>(GL_ZERO));
         gl_.TexParameteri(record.target, GL_TEXTURE_SWIZZLE_B, static_cast<GLint>(GL_ZERO));
         gl_.TexParameteri(record.target, GL_TEXTURE_SWIZZLE_A, static_cast<GLint>(GL_RED));
+    } else if (format->Is(GlesBgraSwizzle)) {
+        // BGRA 흉내: 저장소 R·B 칸에 바이트 B·R이 들어 있어 샘플할 때 바꾼다(UE
+        // OpenGLTexture.cpp:609–616). 묶을 때 사용자 swizzle과 합성해 다시 정한다.
+        gl_.TexParameteri(record.target, GL_TEXTURE_SWIZZLE_R, static_cast<GLint>(GL_BLUE));
+        gl_.TexParameteri(record.target, GL_TEXTURE_SWIZZLE_B, static_cast<GLint>(GL_RED));
     }
 
     // 깊이 형식의 비교 샘플러는 선형 필터를 받는다(ES 3.2 8.17절: 깊이 텍스처의 선형 필터 불완전
@@ -641,15 +646,17 @@ Result<TextureHandle> GlesDevice::CreateTextureView(TextureHandle texture,
 
     // 읽기 view: texture view 확장이 있으면 범위·차원을 가진 진짜 view 텍스처를 만든다(MSAA는
     // 텍스처를 공유한다). 확장이 없으면 텍스처 전체를 묶는다(mip은 셰이더가 TextureViewBaseMip으로
-    // 고른다). 그때 slice 범위·차원을 고를 수단은 없으므로 일부 slice view와 차원 바꾸기는
+    // 고른다). 그때 slice 범위·차원을 고를 수단은 없으므로 일부 slice 읽기 view와 차원 바꾸기는
     // Unsupported다. 쓰기 view는 level 하나를 묶고, 배열·cube는 layered(모든 층, 셰이더
-    // image2DArray·imageCube의 층 번호가 view 기준)이거나 층 하나(layered 아님, 셰이더 image2D)다.
-    // 층 일부(둘 이상 — cube 배열의 cube 하나 등)를 쓰는 view는 확장이 있으면 그 층만 가진 진짜
-    // view 텍스처(level 하나)를 만들어 layered로 묶고, 확장이 없으면 Unsupported다.
+    // image2DArray·imageCube의 층 번호)이거나 층 하나(layered 아님, 셰이더 image2D)다. 층
+    // 일부(둘 이상 — cube 배열의 cube 하나 등)를 쓰는 view는 확장이 있으면 그 층만 가진 진짜
+    // view 텍스처(level 하나)를 만들어 layered로 묶고, 확장이 없으면 level의 모든 층을 layered로
+    // 묶는다(셰이더가 TextureViewBaseSlice를 층 번호에 더한다, RenderBase 개정 78).
     const bool writable = desc.access == ViewAccess::ReadWrite;
     const TextureDimension viewDimension = TextureViewDimensionOf(source->dimension, desc);
-    const bool partialLayers =
-        range.Value().sliceCount != source->slices && range.Value().sliceCount != 1;
+    // 층 하나는 desc.sliceCount 1일 때만이다(TextureViewBaseSlice·singleLayerWrite와 같은 판정 —
+    // sliceCount 0이 층 하나로 해석돼도 층 일부로 본다).
+    const bool partialLayers = range.Value().sliceCount != source->slices && desc.sliceCount != 1;
     const bool ownView =
         textureView_ != nullptr && source->sampleCount == 1 && (!writable || partialLayers);
     if (!writable && !ownView && viewDimension != source->dimension) {
@@ -660,8 +667,7 @@ Result<TextureHandle> GlesDevice::CreateTextureView(TextureHandle texture,
         return Result<TextureHandle>::Failure(rejected.Error());
     }
 
-    if (!ownView && range.Value().sliceCount != source->slices &&
-        !(writable && range.Value().sliceCount == 1)) {
+    if (!ownView && !writable && range.Value().sliceCount != source->slices) {
         Diagnostic message;
         message.Text("texture view over part of the slices is not supported by OpenGL ES (no "
                      "texture views in ES core)");
@@ -704,7 +710,7 @@ Result<TextureHandle> GlesDevice::CreateTextureView(TextureHandle texture,
     if (ownView) {
         // 원 텍스처는 TexStorage(immutable)로 만들었다. view 텍스처의 level 0이 firstMip이다.
         const ResolvedSubresourceRange& viewRange = range.Value();
-        const GlesTextureFormat* sourceFormat = FindTextureFormat(source->format);
+        const GlesTextureFormat* sourceFormat = FindTextureFormat(source->format, features_);
         GLuint name = 0;
         gl_.GenTextures(1, &name);
         textureView_(name, TextureTarget(viewDimension), source->texture,
@@ -729,6 +735,7 @@ Result<TextureHandle> GlesDevice::CreateTextureView(TextureHandle texture,
     record.sampleCount = source->sampleCount;
     record.viewRange = range.Value();
     record.writable = writable;
+    record.singleLayerWrite = writable && desc.sliceCount == 1;
     record.isView = true;
     record.source = texture.slot;
     record.sampler =
@@ -770,7 +777,7 @@ Result<PipelineHandle> GlesDevice::CreatePipeline(const PipelineDesc& desc) noex
         const PixelFormatCaps required =
             desc.blend[index].enable ? PixelFormatCaps::RenderTarget | PixelFormatCaps::Blendable
                                      : PixelFormatCaps::RenderTarget;
-        if (FindTextureFormat(format) == nullptr ||
+        if (FindTextureFormat(format, features_) == nullptr ||
             !HasPixelFormatCaps(GetPixelFormatCaps(format), required)) {
             Diagnostic message;
             message.Text("pixel format ")
@@ -782,7 +789,7 @@ Result<PipelineHandle> GlesDevice::CreatePipeline(const PipelineDesc& desc) noex
     }
 
     if (desc.depthFormat != PixelFormat::Unknown &&
-        (FindTextureFormat(desc.depthFormat) == nullptr ||
+        (FindTextureFormat(desc.depthFormat, features_) == nullptr ||
          !HasPixelFormatCaps(GetPixelFormatCaps(desc.depthFormat),
                              PixelFormatCaps::DepthStencil))) {
         Diagnostic message;
@@ -888,6 +895,7 @@ Result<PipelineHandle> GlesDevice::CreatePipeline(const PipelineDesc& desc) noex
     record.depthStencil = desc.depthStencil;
     record.raster = desc.raster;
     record.writesDepthStencil = PipelineWritesDepthStencil(desc);
+    record.sampleCount = desc.sampleCount;
     for (usize index = 0; index < desc.layout.streams.Size(); ++index) {
         record.strides[index] = desc.layout.streams[index].stride;
         record.streamMask |= 1u << index;
@@ -1296,7 +1304,7 @@ void GlesDevice::ReleaseTexture(const TextureRecord& record) noexcept {
 }
 
 bool GlesDevice::CreateBackBuffer(SwapChainRecord& record, uint32 width, uint32 height) noexcept {
-    const GlesTextureFormat* format = FindTextureFormat(PixelFormat::RGBA8UnormSrgb);
+    const GlesTextureFormat* format = FindTextureFormat(PixelFormat::RGBA8UnormSrgb, features_);
     GLuint texture = 0;
     gl_.GenTextures(1, &texture);
     gl_.ActiveTexture(GL_TEXTURE0 + UploadTextureUnit);
@@ -1400,7 +1408,7 @@ Result<void> GlesDevice::UploadMip(const TextureRecord& record, uint32 level,
 Result<void> GlesDevice::UploadImages(const TextureRecord& record, GLenum target, uint32 level,
                                       uint32 firstLayer, uint32 images,
                                       const uint8* pixels) noexcept {
-    const GlesTextureFormat* format = FindTextureFormat(record.format);
+    const GlesTextureFormat* format = FindTextureFormat(record.format, features_);
     const uint32 width = MipExtent(record.width, level);
     const uint32 height = MipExtent(record.height, level);
     const auto glWidth = static_cast<GLsizei>(width);

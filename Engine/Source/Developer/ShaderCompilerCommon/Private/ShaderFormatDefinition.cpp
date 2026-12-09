@@ -81,7 +81,8 @@ constexpr NameEntry<uint32> FeatureNames[] = {
     {"waveOperations", ShaderFeatureWaveOperations},
     {"vertexViewportLayerOutput", ShaderFeatureVertexViewportLayerOutput},
     {"typedUavLoad", ShaderFeatureTypedUavLoad},
-    {"debugPixelUav", ShaderFeatureDebugPixelUav}};
+    {"debugPixelUav", ShaderFeatureDebugPixelUav},
+    {"sampleRateShading", ShaderFeatureSampleRateShading}};
 
 // 플랫폼 분류("platformClass" — 16.5절 SSD89, UE DDSPI bIsMobile·bIsPC·bIsConsole)다.
 constexpr NameEntry<uint32> PlatformClassNames[] = {{"Mobile", ShaderPlatformClassMobile},
@@ -101,7 +102,7 @@ constexpr NameEntry<uint32> DeviceRequirementNames[] = {
     {"OPENGL_4_3", DeviceRequiresOpenGL4_3},
     {"OPENGL_ES_3_2", DeviceRequiresOpenGLES3_2},
     {"GL_ARB_ES3_2_compatibility", DeviceRequiresGlArbEs32Compatibility},
-    {"GL_ARB_clip_control", DeviceRequiresGlArbClipControl},
+    {"GL_clip_control", DeviceRequiresGlClipControl},
     {"D3D12_TYPED_UAV_LOAD_ADDITIONAL_FORMATS", DeviceRequiresD3D12TypedUavLoadAdditionalFormats}};
 
 // DXC [[vk::image_format]] 철자(업스트림 DXC SPIR-V 문서의 지원 목록)다. 색인이 비트 번호다.
