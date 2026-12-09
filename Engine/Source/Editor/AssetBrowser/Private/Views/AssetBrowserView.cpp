@@ -605,12 +605,19 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
                 self->UpdateFooter();
             }
         }));
-        // 두 번 누르기: 폴더면 그 폴더로 간다(에셋 편집기는 ST8d — 아무것도 하지 않는다).
+        // 두 번 누르기: 폴더면 그 폴더로 가고, 에셋이면 그 타입의 여는 쪽으로 연다(24.5절 세부 9 —
+        // UE ContentBrowser OpenEditorForAsset).
         view->SetOnItemDoubleClicked(
             Delegate<void(uint64)>::CreateLambda([self](uint64 key) noexcept {
                 const AssetBrowserViewEntry entry = self->model_.FindEntryByViewKey(key);
-                if (entry.IsValid() && entry.folder) {
+                if (!entry.IsValid()) {
+                    return;
+                }
+
+                if (entry.folder) {
                     self->Navigate(entry.index, true);
+                } else {
+                    self->OpenAsset(entry.index);
                 }
             }));
     }
@@ -1263,6 +1270,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckActions() && passed;
     if (context.scratchProject) {
         passed = CheckImport() && passed;
+        passed = CheckNewLevel() && passed;
     } else {
         Log::Info(LogAssetBrowser, "The Asset Browser import checks are skipped on a user project");
     }

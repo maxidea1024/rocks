@@ -35,6 +35,9 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
         return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
     }
 
+    // 에셋 두 번 누르기는 셸 여는 쪽 등록부로 간다(24.5절 세부 9).
+    panel.Value()->SetOpeners(context.openers);
+
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogAssetBrowser, "The Asset Browser panel could not be built ({Error})",
                    ErrorCodeName(ready.Error()));

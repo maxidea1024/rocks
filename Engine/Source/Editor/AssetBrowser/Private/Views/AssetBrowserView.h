@@ -46,6 +46,7 @@ class AssetBrowserDialogPrompter;
 class AssetBrowserFolderSource;
 class AssetBrowserImportDialog;
 class AssetBrowserScrollPanel;
+class AssetOpenRegistry;
 class EditorAssetSession;
 class ShellAssetEvents;
 struct AssetBrowserActionResult;
@@ -87,6 +88,21 @@ public:
                      TypeRegistry* types, SharedPtr<ui::TextShaper> shaper,
                      const TextContextSnapshot& texts) noexcept;
     ~AssetBrowserView() noexcept override;
+
+    // 에셋 두 번 누르기가 쓰는 여는 쪽 등록부다(24.5절 세부 9 — 셸 PanelContext::openers, 이
+    // 부품보다 오래 산다). null이면 에셋 두 번 누르기가 Info만 남긴다.
+    void SetOpeners(AssetOpenRegistry* openers) noexcept {
+        openers_ = openers;
+    }
+
+    // 에셋 하나를 그 타입의 여는 쪽으로 연다(두 번 누르기 — 24.5절 세부 9). 여는 쪽이 없으면 Info
+    // "No editor is registered for '<타입>'"이고, 여는 쪽의 실패는 여는 쪽이 알린다(Info로 남긴다).
+    void OpenAsset(uint32 item) noexcept;
+    // key(폴더 카드 — 0이면 지금 폴더) 안에 빈 레벨을 만들고 고른 뒤 이름 편집을 시작한다("New
+    // Level" — 24장 STD68). 켜짐은 임포트와 같다(CanImportInto). 켜지지 않았으면 아무것도 하지
+    // 않는다.
+    bool CanCreateLevelAt(uint64 key) const noexcept;
+    void CreateLevelAt(uint64 key, uint32 user) noexcept;
 
     // 부품을 만들고 알림을 구독한 뒤 첫 모델을 만들어 처음 폴더(프로젝트 /Game, 엔진 전용
     // /Engine)로 간다. 오류: 할당 실패, 빈 shaper InvalidArgument, 두 번 부르면 AlreadyExists(모델
@@ -238,6 +254,9 @@ private:
     // self-test 임포트 검사다(23.5절 세부 6 — self-test 프로젝트의 /Game을 바꾼다): 켜짐, 원본 TGA,
     // OS 끌기 판정·놓기, undo·redo·reimport.
     bool CheckImport() noexcept;
+    // self-test New Level 검사다(24.5절 세부 9 — self-test 프로젝트의 /Game을 바꾼다): 켜짐,
+    // 만들기· 이름 편집 표지, 레벨 형식 여는 쪽, undo.
+    bool CheckNewLevel() noexcept;
 
     Result<void> BuildToolbar() noexcept;
     Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
@@ -290,6 +309,7 @@ private:
     EditorAssetSession& session_;
     ShellAssetEvents& events_;
     TypeRegistry* types_ = nullptr;
+    AssetOpenRegistry* openers_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     TextContextSnapshot texts_;
     // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(Initialize가 texts_로 푼다).
