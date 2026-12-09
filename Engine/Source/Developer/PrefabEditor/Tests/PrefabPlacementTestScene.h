@@ -25,6 +25,8 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/ExpandedReferenceFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 
@@ -34,6 +36,9 @@
 namespace rocks::prefab_placement_test {
 
 using namespace editor_set_test;
+using world_fixture::EditorMarkerActor;
+using world_fixture::EditorMarkerComponent;
+using world_fixture::ExpandedReferenceProbe;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
 using world_fixture::SubobjectActor;
@@ -248,6 +253,76 @@ inline ObjectHandle RootOf(World& world, ObjectHandle actor) noexcept {
     auto root =
         world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
     return root ? root.Value() : ObjectHandle{};
+}
+
+// actor의 part(SubobjectSceneComponent — 원형 노드)다.
+inline ObjectHandle PartOf(World& world, ObjectHandle actor) noexcept {
+    auto part = world.With<SubobjectActor>(
+        actor, [](SubobjectActor& owner) noexcept { return owner.Part(); });
+    return part ? part.Value() : ObjectHandle{};
+}
+
+// level에 Holder Actor 하나와 그 펼친 노드 참조 probe Component를 둔다(Prefab 14.8절 — probe
+// handle, 실패하면 null).
+template <class Holder>
+ObjectHandle SpawnProbe(World& world, ObjectHandle level) noexcept {
+    SpawnParams params;
+    params.level = level;
+    auto holder = world.SpawnActor<Holder>(params);
+    if (!holder) {
+        return ObjectHandle{};
+    }
+
+    auto probe = world.AddComponent<ExpandedReferenceProbe>(holder.Value());
+    return probe ? probe.Value() : ObjectHandle{};
+}
+
+// level 영속 Actor들의 Component 가운데 첫 probe다(없으면 null).
+inline ObjectHandle FindProbe(World& world, ObjectHandle level) noexcept {
+    Array<ObjectHandle> components(world.Objects().ObjectAllocator());
+    (void)world.With<Level>(level, [&](Level& value) noexcept {
+        for (const ObjectHandle actor : value.Actors()) {
+            (void)world.With<Actor>(actor, [&](Actor& owner) noexcept {
+                (void)components.TryAppend(owner.Components());
+            });
+        }
+    });
+    for (const ObjectHandle component : components) {
+        if (world.With<ExpandedReferenceProbe>(component,
+                                               [](ExpandedReferenceProbe&) noexcept {})) {
+            return component;
+        }
+    }
+
+    return ObjectHandle{};
+}
+
+// probe의 weak 자리 값이다.
+struct ProbeView {
+    ObjectHandle single{};
+    ObjectHandle link{};
+    ObjectHandle first{};
+    usize listSize = 0;
+};
+
+inline ProbeView ReadProbe(World& world, ObjectHandle probe) noexcept {
+    auto read =
+        world.With<ExpandedReferenceProbe>(probe, [](ExpandedReferenceProbe& value) noexcept {
+            ProbeView out;
+            out.single = value.single.Handle();
+            out.link = value.link.target.Handle();
+            out.listSize = value.list.Size();
+            out.first = value.list.IsEmpty() ? ObjectHandle{} : value.list[0].Handle();
+            return out;
+        });
+    return read ? read.Value() : ProbeView{};
+}
+
+// level에 남은 펼친 노드 참조 행 수다(읽지 못하면 usize 최대).
+inline usize RowCount(World& world, ObjectHandle level) noexcept {
+    auto count = world.With<Level>(
+        level, [](Level& value) noexcept { return value.ExpandedReferences().Size(); });
+    return count ? count.Value() : static_cast<usize>(-1);
 }
 
 // 편집 World 하나와 그 prefab 상태다(배치 hook·편집기 sync).
