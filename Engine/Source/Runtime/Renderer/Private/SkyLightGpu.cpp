@@ -88,6 +88,10 @@ struct SkyLightRecord {
     // TextureViewBaseMip)다.
     graphics::TextureViewDesc sourceDesc;
     bool sourceRange = false;
+    // 쓰기 view가 층 일부면 그 desc(기준 slice는 기록 때 장치 능력으로 정한다 —
+    // TextureViewBaseSlice, 30.3절 RS-T21 해결)다.
+    graphics::TextureViewDesc targetDesc;
+    bool targetRange = false;
     const char* what = "";
     uint32* failures = nullptr;
 };
@@ -100,6 +104,11 @@ void ExecuteSkyLight(GraphPassContext& pass, const SkyLightRecord& record) noexc
     if (record.sourceRange) {
         constants.mip.w =
             graphics::TextureViewBaseMip(pass.Device().Caps().features, record.sourceDesc);
+    }
+
+    if (record.targetRange) {
+        constants.target.x =
+            graphics::TextureViewBaseSlice(pass.Device().Caps().features, record.targetDesc);
     }
 
     const bool bound = record.bindings.Apply(commands, record.slotMap) &&
@@ -843,6 +852,8 @@ Result<void> AddReflectionCaptureFilterPasses(RenderGraph& graph, PipelineCache&
         SkyLightRecord record(bindings);
         record.what = "reflection filter";
         record.constants.mip = {mip, mipCount, mipSize, 0u};
+        record.targetDesc = writeDesc;
+        record.targetRange = true;
         record.groups = GroupCountFor(mipSize, mipSize, SkyLightGroupSide, SkyLightGroupSide);
         record.groups.z = CubeFaceCount;
         if (auto added = AddSkyLightPass(graph, opened, SkyFilterIndex, pipeline.Value(), accesses,
@@ -930,13 +941,17 @@ Result<void> AddReflectionCaptureArrayCopyPasses(RenderGraph& graph, PipelineCac
 
     const uint32 mipCount = SkyLightCubeMipCount(size);
     for (uint32 mip = 0; mip < mipCount; ++mip) {
+        // 원본은 옛 cube array의 mip 하나를 cube array 그대로 읽는다(point 표본). 대상은 새 배열의
+        // 앞 cube들 층(면 단위 2D 배열 쓰기 view)이다.
         graphics::TextureViewDesc readDesc;
         readDesc.firstMip = mip;
         readDesc.mipCount = 1;
-        readDesc.firstSlice = 0;
-        readDesc.sliceCount = cubes * CubeFaceCount;
-        readDesc.dimension = graphics::TextureViewDimension::Texture2DArray;
-        graphics::TextureViewDesc writeDesc = readDesc;
+        graphics::TextureViewDesc writeDesc;
+        writeDesc.firstMip = mip;
+        writeDesc.mipCount = 1;
+        writeDesc.firstSlice = 0;
+        writeDesc.sliceCount = cubes * CubeFaceCount;
+        writeDesc.dimension = graphics::TextureViewDimension::Texture2DArray;
         writeDesc.access = graphics::ViewAccess::ReadWrite;
         auto read = graph.CreateTextureView(source, readDesc);
         auto write = graph.CreateTextureView(target, writeDesc);
@@ -948,6 +963,8 @@ Result<void> AddReflectionCaptureArrayCopyPasses(RenderGraph& graph, PipelineCac
         }
 
         parameters->copySource.view = read.Value();
+        parameters->copySource.sampler =
+            SamplerOverride::Of(SkyClampSampler(graphics::Filter::Point));
         parameters->cubeTarget.view = write.Value();
         GraphPassAccesses accesses(graph);
         accesses.TextureView(read.Value(), graphics::ResourceAccess::SrvCompute)
@@ -956,6 +973,10 @@ Result<void> AddReflectionCaptureArrayCopyPasses(RenderGraph& graph, PipelineCac
         SkyLightRecord record(bindings);
         record.what = "reflection copy";
         record.constants.mip = {mip, mipCount, mipSize, 0u};
+        record.sourceDesc = readDesc;
+        record.sourceRange = true;
+        record.targetDesc = writeDesc;
+        record.targetRange = true;
         record.groups = GroupCountFor(mipSize, mipSize, SkyLightGroupSide, SkyLightGroupSide);
         record.groups.z = cubes * CubeFaceCount;
         if (auto added = AddSkyLightPass(graph, opened, ReflectionCopyIndex, pipeline.Value(),

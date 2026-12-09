@@ -879,7 +879,8 @@ Result<render::RenderHandle> UploadTexture(graphics::Device& device,
     auto upload =
         render::PrepareCookedTexture(allocator, converted.source, device, handle.Value(), &issue);
     if (!upload) {
-        printf("    texture upload rejected: %s\n", render::CookedTextureIssueName(issue));
+        printf("    texture upload rejected: %s (%s)\n", render::CookedTextureIssueName(issue),
+               graphics::PixelFormatName(converted.source.format));
         AbandonHandle(handles, handle.Value());
         return Result<render::RenderHandle>::Failure(upload.Error());
     }
@@ -1226,6 +1227,8 @@ struct SceneRun {
     Array<uint8> skyLightDeferredLit;
     Array<uint8> skyLightCube;
     Array<uint8> skyLightIrradiance;
+    // 렌더러가 고른 PreintegratedGF 형식(같은 규칙 — 30.2절, RG16Unorm 능력)이다.
+    graphics::PixelFormat preintegratedGfFormat = graphics::PixelFormat::RG16Unorm;
     // 반사 capture 프레임(30.3절 RS7b2): 장면 B view(capture 위치 = 카메라)의 장면 색·view와 장면
     // cube array의 capture slot 0 mip 0 여섯 면(RGBA16Float), cube 크기, capture job이 있었는가다.
     // 장면 E sky light 프레임의 반사 capture 둘(30.3절 RS7b3 — 셰이딩 순서 desc·slot)과 cube array
@@ -2782,6 +2785,14 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
     const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(idE);
     out.skyLightCubeSize = skyHandles.size;
+    // 렌더러의 선택 함수를 거치지 않고 UE 규칙(SystemTextures.cpp:539–543)으로 따로 정한다 — 선택이
+    // 틀리면 CPU 참조 표의 양자화가 달라 장면 E 대조가 어긋난다.
+    out.preintegratedGfFormat =
+        graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm),
+                                     graphics::PixelFormatCaps::Sampled |
+                                         graphics::PixelFormatCaps::Filterable)
+            ? graphics::PixelFormat::RG16Unorm
+            : graphics::PixelFormat::RG8Unorm;
     auto skyCube = handles.Texture(skyHandles.cube);
     auto skyIrradiance = handles.Texture(skyHandles.irradiance);
     bool skyRead = skyCube && skyIrradiance && skyHandles.size != 0;
@@ -4814,8 +4825,10 @@ Vec3d SkyAoMultiBounce(const Vec3d& color, double ao) noexcept {
     return Vec3d(channel(color.x), channel(color.y), channel(color.z));
 }
 
-// PreintegratedGF(unorm16 표 — 셰이더와 같은 Load bilinear clamp)의 EnvBRDF다.
-Vec3d SkyEnvBrdf(Span<const uint16> table, const Vec3d& f0, double roughness, double noV) noexcept {
+// PreintegratedGF(RG16Unorm·RG8Unorm 표 byte — 셰이더와 같은 Load bilinear clamp)의 EnvBRDF다.
+Vec3d SkyEnvBrdf(Span<const uint8> table, graphics::PixelFormat format, const Vec3d& f0,
+                 double roughness, double noV) noexcept {
+    const bool wide = format == graphics::PixelFormat::RG16Unorm;
     const double px = noV * render::PreintegratedGfWidth - 0.5;
     const double py = roughness * render::PreintegratedGfHeight - 0.5;
     const int32 x0 = static_cast<int32>(platform::PlatformMath::Floor(px));
@@ -4831,9 +4844,15 @@ Vec3d SkyEnvBrdf(Span<const uint16> table, const Vec3d& f0, double roughness, do
                                : (y >= static_cast<int32>(render::PreintegratedGfHeight)
                                       ? static_cast<int32>(render::PreintegratedGfHeight) - 1
                                       : y);
-        return table[(usize{static_cast<uint32>(cy)} * render::PreintegratedGfWidth + cx) * 2 +
-                     channel] /
-               65535.0;
+        const usize element =
+            (usize{static_cast<uint32>(cy)} * render::PreintegratedGfWidth + cx) * 2 + channel;
+        if (!wide) {
+            return table[element] / 255.0;
+        }
+
+        uint16 value = 0;
+        platform::MemoryCopy(&value, table.Data() + element * sizeof(value), sizeof(value));
+        return value / 65535.0;
     };
     double ab[2];
     for (uint32 channel = 0; channel < 2; ++channel) {
@@ -5114,9 +5133,10 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
         packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
     }
 
-    Array<uint16> gf(allocator);
-    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight * 2) ||
-        !render::BuildPreintegratedGf(gf.View())) {
+    Array<uint8> gf(allocator);
+    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight *
+                      graphics::GetPixelFormatInfo(run.preintegratedGfFormat).blockBytes) ||
+        !render::BuildPreintegratedGf(run.preintegratedGfFormat, gf.View())) {
         Check(false, "the PreintegratedGF table builds");
         return;
     }
@@ -5309,7 +5329,9 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
                     const Vec3d composite = compositeOf(positions[pixel], reflection, roughness,
                                                         occlusion, Multiply(cube, skyColor), valid);
                     captureVisible[path] += significant(composite, skyOnly) ? 1u : 0u;
-                    specularTerm = Multiply(composite, SkyEnvBrdf(gf.View(), f0, roughness, noV));
+                    specularTerm =
+                        Multiply(composite, SkyEnvBrdf(gf.View(), run.preintegratedGfFormat, f0,
+                                                       roughness, noV));
                     term = Multiply(Multiply(sh, skyColor), diffuseColor) * ao + specularTerm;
                 }
 
@@ -5556,6 +5578,13 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                "backend\n",
                name);
         return 0;
+    }
+
+    // 시험 콘텐츠 프로필의 shaderFormats는 Replace라 출시 backend를 복사해 둔다(Renderer 31.10절
+    // RS8c2) — 엔진 쿠킹의 Windows 프로필 표와 같아야 한다.
+    if (CookedSelfTestShaders& engineCook = CookedSelfTestShaders::Get(); engineCook.IsReady()) {
+        Check(cooked.SameShippingBackends(engineCook),
+              "the test content cook ships the engine profile backends and formats");
     }
 
     String root(allocator);

@@ -436,6 +436,9 @@ struct alignas(16) SkyLightPassConstants {
     // 지정 cube 복사(30.3절 RS7b5b): (sin, cos — 원본 cube의 Z축 회전, 0, 0)이다(UE
     // SinCosSourceCubemapRotation).
     shader::ShaderFloat4 sourceRotation;
+    // cubeTarget 쓰기: (쓰기 view의 기준 slice — TextureViewBaseSlice, 0, 0, 0)이다. 셰이더는 쓰기
+    // 층 번호에 x를 더한다(30.3절 RS-T21 해결).
+    shader::ShaderUint4 target;
 };
 
 // sky light capture·축소·필터·SH CS의 자원이다(한 원문이라 구조체 하나 — CS마다 쓰는 멤버만
@@ -460,8 +463,10 @@ struct alignas(16) SkyLightParameters {
     // 반사 capture face view의 장면 색·깊이(30.3절 RS7b2 — Load, 깊이는 reversed-Z)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> captureSceneColor;
     GraphTextureParameter<shader::ShaderTexture2D<float>> captureSceneDepth;
-    // 반사 capture 배열 확장 복사의 원본(옛 cube array의 mip 하나 — 2D 배열 view)이다.
-    GraphTextureSrvParameter<shader::ShaderTexture2DArray<>> copySource;
+    // 반사 capture 배열 확장 복사의 원본(옛 cube array의 mip 하나 — cube array 그대로, point
+    // 표본)이다. 2D 배열 view는 texture view가 없는 장치에서 차원 바꾸기라 만들 수 없다(30.3절
+    // RS-T21 해결).
+    GraphTextureSrvParameter<shader::ShaderTextureCubeArray<>> copySource;
 };
 
 // 하늘 pass 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입 SkyAtmospherePixel). 모두 Load로

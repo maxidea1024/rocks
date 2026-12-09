@@ -193,6 +193,7 @@ Result<void> CopyBackends(Span<const CookedManifestBackend> source,
 
     for (const CookedManifestBackend& backend : source) {
         CookedManifestBackend copy(allocator);
+        copy.preview = backend.preview;
         if (auto assigned = copy.name.TryAssign(backend.name.View()); !assigned) {
             return assigned;
         }

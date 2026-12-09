@@ -503,15 +503,6 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
-    if (preintegratedGf_.IsEmpty()) {
-        if (auto sized =
-                preintegratedGf_.TryResize(usize{PreintegratedGfWidth} * PreintegratedGfHeight * 2);
-            !sized || !BuildPreintegratedGf(preintegratedGf_.View())) {
-            Log::Error(LogRenderer, "Renderer could not build the PreintegratedGF table");
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
     // 굴절 적용 pass(28.4절 RS5c)다.
     DistortionShaders distortion;
     if (auto opened = OpenDistortion(*allocator_, shaders, slots, distortion); !opened) {
@@ -1066,6 +1057,9 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     ambientOcclusionOpen_ = false;
     heightFog_ = HeightFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
+    // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
+    preintegratedGf_.Clear();
+    preintegratedGfFormat_ = graphics::PixelFormat::Unknown;
     post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
     shaders_ = nullptr;
@@ -1995,11 +1989,31 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // PreintegratedGF(Deferred EnvBRDF — 16 KB, 그래프 pool 텍스처)다.
+    // PreintegratedGF(Deferred EnvBRDF — 16 KB 이하, 그래프 pool 텍스처)다. 형식은 장치 능력으로
+    // 고르므로(30.2절) 처음 준비할 때 표를 만든다.
+    if (preintegratedGf_.IsEmpty()) {
+        const graphics::PixelFormat format =
+            PreintegratedGfFormat(device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm));
+        const usize bytes = usize{PreintegratedGfWidth} * PreintegratedGfHeight *
+                            graphics::GetPixelFormatInfo(format).blockBytes;
+        if (auto sized = preintegratedGf_.TryResize(bytes);
+            !sized || !BuildPreintegratedGf(format, preintegratedGf_.View())) {
+            preintegratedGf_.Clear();
+            Log::Error(LogRenderer, "Renderer could not build the PreintegratedGF table");
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        preintegratedGfFormat_ = format;
+        if (format != graphics::PixelFormat::RG16Unorm) {
+            Log::Info(LogRenderer, "Renderer PreintegratedGF uses RG8Unorm: RG16Unorm is not "
+                                   "filterable on this device");
+        }
+    }
+
     graphics::TextureDesc gfDesc;
     gfDesc.width = PreintegratedGfWidth;
     gfDesc.height = PreintegratedGfHeight;
-    gfDesc.format = graphics::PixelFormat::RG16Unorm;
+    gfDesc.format = preintegratedGfFormat_;
     gfDesc.usage = graphics::TextureUsage::Sampled;
     auto gf = graph.CreateTexture(gfDesc, "PreintegratedGF");
     if (!gf) {
@@ -2007,9 +2021,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     }
 
     if (auto uploaded = graph.UploadTexture(
-            gf.Value(), 0,
-            Span<const uint8>(reinterpret_cast<const uint8*>(preintegratedGf_.Data()),
-                              preintegratedGf_.Size() * sizeof(uint16)));
+            gf.Value(), 0, Span<const uint8>(preintegratedGf_.Data(), preintegratedGf_.Size()));
         !uploaded) {
         return uploaded;
     }

@@ -180,7 +180,7 @@ Result<ReadbackRequest> GlesDevice::RequestReadback(TextureHandle target) noexce
     // pixel pack buffer로 비동기 복사하고(UE OpenGLTexture.cpp:865–902), fence 뒤에 map해서
     // 읽는다(ES에는 glGetBufferSubData가 없다). 읽기 조합이 업로드 배치와 다르면 표준 조합으로 읽고
     // TryReadback이 Rocks 배치로 옮긴다.
-    const GlesTextureFormat* format = FindTextureFormat(record->format);
+    const GlesTextureFormat* format = FindTextureFormat(record->format, features_);
     ReadbackRecord readback;
     readback.width = record->width;
     readback.height = record->height;
@@ -262,8 +262,9 @@ Result<bool> GlesDevice::TryReadback(ReadbackHandle handle, Span<uint8> out) noe
     }
 
     if (record->convert) {
-        ConvertReadTexels(*FindTextureFormat(record->format), static_cast<const uint8*>(mapped),
-                          out.Data(), static_cast<uint64>(record->width) * record->height);
+        ConvertReadTexels(*FindTextureFormat(record->format, features_),
+                          static_cast<const uint8*>(mapped), out.Data(),
+                          static_cast<uint64>(record->width) * record->height);
     } else {
         platform::MemoryCopy(out.Data(), mapped, bytes);
     }
@@ -485,13 +486,13 @@ Result<void> GlesDevice::ReadTexture(TextureHandle handle, uint32 mipLevel, uint
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 색 형식은 framebuffer에 붙일 수 있어야 읽는다(렌더 타깃 능력). A8은 렌더 타깃 능력을 주지
-    // 않지만 저장소 R8은 색 렌더 타깃이므로 읽는다.
-    const GlesTextureFormat* format = FindTextureFormat(record.format);
+    // 색 형식은 framebuffer에 붙일 수 있어야 읽는다(렌더 타깃 능력). A8·BGRA 흉내는 렌더 타깃
+    // 능력을 주지 않지만 저장소(R8·RGBA8·SRGB8_ALPHA8)는 색 렌더 타깃이므로 읽는다.
+    const GlesTextureFormat* format = FindTextureFormat(record.format, features_);
     const bool colorReadable =
         format->read != GlesReadClass::None && format->read != GlesReadClass::DepthStencil &&
         (HasPixelFormatCaps(GetPixelFormatCaps(record.format), PixelFormatCaps::RenderTarget) ||
-         format->Is(GlesAlphaSwizzle));
+         format->Is(GlesAlphaSwizzle) || format->Is(GlesBgraSwizzle));
     if (format->read != GlesReadClass::DepthStencil && !colorReadable) {
         Diagnostic message;
         message.Text("ReadTexture of ")
@@ -548,7 +549,7 @@ GlesReadPair GlesDevice::ChooseReadPair(const GlesTextureFormat& format, bool& d
 
 Result<void> GlesDevice::ReadColorLevel(const TextureRecord& record, uint32 mipLevel, uint32 layer,
                                         Span<uint8> out) noexcept {
-    const GlesTextureFormat* format = FindTextureFormat(record.format);
+    const GlesTextureFormat* format = FindTextureFormat(record.format, features_);
     const uint32 width = MipExtent(record.width, mipLevel);
     const uint32 height = MipExtent(record.height, mipLevel);
     GLuint framebuffer = 0;

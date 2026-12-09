@@ -30,7 +30,7 @@ inline constexpr uint8 CookedManifestMagic[4] = {'R', 'M', 'A', 'N'};
 // 3: 항목의 sidecar 크기·SHA-256(AS 20.1 5 — 스트리밍 bulk).
 // 4: 헤더의 엔진 콘텐츠 설정 SHA-256(AS 10.4절 — EngineContent.json5).
 // 5: 항목의 선택 sidecar 크기·SHA-256(AS 21.1 4 — 선택 payload).
-inline constexpr uint32 CookedManifestFormatVersion = 6;
+inline constexpr uint32 CookedManifestFormatVersion = 7;
 
 // 파일 byte 상한이다.
 inline constexpr uint64 CookedManifestMaxFileBytes = uint64{1} * 1024 * 1024 * 1024;
@@ -209,7 +209,12 @@ struct CookedManifestEntry {
     Array<CookedManifestDependency> dependencies;
 };
 
-// 쿠킹한 그래픽 backend 하나다(프로필 `graphicsBackends` 순서, formats는 그 backend의
+// backend 칸 flags의 미리보기 bit다(v7 — 프로필 previewGraphicsBackends, Docs/Design/Renderer
+// 31.10절 RS8c2). 그 밖의 bit는 손상이다.
+inline constexpr uint8 CookedManifestBackendPreview = 1u;
+
+// 쿠킹한 그래픽 backend 하나다(프로필 `graphicsBackends` 순서 뒤 `previewGraphicsBackends`
+// 순서, formats는 그 backend의
 // `shaderFormats` 순서 — 런타임 형식 선택이 쿠킹 결과로 고른다, 10.3절 4항).
 struct CookedManifestBackend {
     explicit CookedManifestBackend(Allocator& allocator) noexcept
@@ -222,6 +227,9 @@ struct CookedManifestBackend {
     CookedManifestBackend& operator=(const CookedManifestBackend&) = delete;
 
     String name;
+    // 개발 미리보기 backend다(런타임 장치 시도 순서에 들지 않는다). 표에서 미리보기 backend는
+    // 출시 backend 뒤에만 온다.
+    bool preview = false;
     Array<String> formats;
 };
 

@@ -780,8 +780,9 @@ private:
     HeightFogShaders heightFog_;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.
     SkyAtmosphereShaders skyAtmosphere_;
-    // sky light capture CS(30.2절 RS7a1)와 PreintegratedGF CPU 데이터(RG16Unorm 128×32 — 시작 때 한
-    // 번 만들고 프레임마다 그래프로 올린다)다.
+    // sky light capture CS(30.2절 RS7a1)와 PreintegratedGF CPU 데이터(128×32, 형식은 장치 능력으로
+    // 고른 RG16Unorm·RG8Unorm — 처음 sky light를 준비할 때 한 번 만들고 프레임마다 그래프로
+    // 올린다)다.
     SkyLightShaders skyLight_;
     // 머티리얼 pass 없이 반사 capture를 찍지 못함을 알렸는가(Error 한 번)다.
     bool captureWithoutMaterialsReported_ = false;
@@ -796,7 +797,8 @@ private:
     // cube의 capture는 다시 찍지 않는다, 30.3절 RS7b5c).
     RenderTextureRef captureCubemapReported_;
     RenderTextureRef captureCubemapRejected_;
-    Array<uint16> preintegratedGf_;
+    Array<uint8> preintegratedGf_;
+    graphics::PixelFormat preintegratedGfFormat_ = graphics::PixelFormat::Unknown;
     // 후처리 사슬(29장 — 첫 장면 색 view가 연다)이다.
     PostChainShaders post_;
     // 굴절 적용 pass(28.4절 RS5c)다.

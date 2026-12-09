@@ -32,7 +32,7 @@
     "uniformVectors": { "vertex": 256, "pixel": 224, "compute": 128 }
   },
   "features": ["compute", "sampleRateShading"],
-  "deviceRequirements": ["OPENGL_4_3", "GL_ARB_ES3_2_compatibility", "GL_ARB_clip_control"],
+  "deviceRequirements": ["OPENGL_ES_3_2", "GL_clip_control"],
   "platformClass": ["Pc", "Mobile"],
   "capabilityTier": "Mobile",
   "producers": [{ "host": "windows-x64" }, { "host": "macos-arm64" }]

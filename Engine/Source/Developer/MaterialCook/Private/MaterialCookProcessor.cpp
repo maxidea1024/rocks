@@ -1180,12 +1180,14 @@ Result<void> MaterialCookProcessor::BuildBundles(CookContext& context,
 #if ROCKS_WITH_EDITOR_DATA
 namespace {
 
-// 3. 대상: 품질은 프로필 품질 목록(16절 MAS4)이 생길 때까지 [None], 형식은 backend 순 각 backend의
-// 형식 순이다. 형식이 없으면(전용 서버) 번역하지 않는다.
+// 3. 대상: 품질은 프로필 품질 목록(16절 MAS4)이 생길 때까지 [None], 형식은 backend 순(출시 뒤
+// 미리보기 — Renderer 31.10절 RS8c2) 각 backend의 형식 순이다. 형식이 없으면(전용 서버) 번역하지
+// 않는다.
 Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFormatFacts> formats,
                                MaterialCookRun& run) noexcept {
     const TargetProfile& profile = *context.profile;
-    for (const String& backend : profile.graphicsBackends) {
+    for (usize index = 0; index < ShaderCookBackendCount(profile); ++index) {
+        const String& backend = ShaderCookBackendAt(profile, index);
         const ShaderFormatList* list = profile.shaderFormats.Find(backend);
         if (list == nullptr) {
             Log::Error(LogMaterialCook,

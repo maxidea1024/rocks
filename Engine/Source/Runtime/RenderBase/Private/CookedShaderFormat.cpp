@@ -128,8 +128,13 @@ Result<void> SelectCookedShaderFormat(CookedShaderLibrarySource& source,
     }
 
     const graphics::Backend backend = device.Info().backend;
+    // 출시 backend와 미리보기 backend(Renderer 31.10절 RS8c2) 모두에서 찾는다.
     bool cooked = false;
     for (const graphics::Backend candidate : source.Backends()) {
+        cooked = cooked || candidate == backend;
+    }
+
+    for (const graphics::Backend candidate : source.PreviewBackends()) {
         cooked = cooked || candidate == backend;
     }
 

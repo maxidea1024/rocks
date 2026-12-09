@@ -156,10 +156,10 @@ RS8a 구현에서 정한 것(31.8절 — 표본 빈도 PS는 타입 단위 기�
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | RS8c1 | masked coverage: 생성 정의 `MATERIAL_USE_ALPHA_TO_COVERAGE`, View `msaaSampleCount`, depth·Forward+ base PS `SV_Coverage`, CPU 참조, 시험 머티리얼 `M_MaskedCoverage` | 단위(표 경계·표본 수별 bit·1표본 clip·정의 조건 golden), self-test(아래) 장치 다섯(GLES는 RS8c2) |
-| RS8c2 | GLES 개발 머티리얼 셰이더: Development 공급자의 `Project` 라이브러리에 머티리얼 묶음(미리보기 형식), Sandbox 머티리얼 장면 GLES 실행, 장면 E MSAA·coverage 실행 GLES | GLES 두 장치에서 머티리얼 장면 기존 단언과 RS8b3·RS8c1 단언 PASS |
+| RS8c2 | GLES 개발 머티리얼 셰이더: 미리보기 backend(`previewGraphicsBackends`)로 `GLES31_PC`를 쿠킹(아래 RS8c2 절), Sandbox 머티리얼 장면 GLES 실행, 장면 E MSAA·coverage 실행 GLES | GLES 두 장치에서 머티리얼 장면 기존 단언과 RS8b3·RS8c1 단언 PASS |
 | RS8c3 | 결정 R17 나머지: tiled 장치 표시, base pass attachment resolve(temporal 없는 MSAA view), 메모리 없는 MSAA attachment | Android tiled 장치 측정 기록(셰이더 resolve 대 attachment resolve·메모리 없는 attachment), 결정 기록, 고른 방식의 self-test |
 
-- RS8c2 소유: 셰이더 시스템 구현은 2026-11-23부터 렌더 세션이 이어 왔다(SH1–SH4·MS3 요구). 시작할 때 두 길을 비교해 고른다 — (가) Development 공급자가 `Project` 라이브러리에 머티리얼 묶음을 만든다(ShaderSystem 16.5절 묶음 원천), (나) TestContent만 미리보기 형식으로 쿠킹한다(셰이더 라이브러리 단계의 미리보기 형식 거부에 예외가 필요하다). 비교 결과와 고른 길을 이 절에 적는다.
+- RS8c2 소유: 셰이더 시스템 구현은 2026-11-23부터 렌더 세션이 이어 왔다(SH1–SH4·MS3 요구). 시작할 때 두 길을 비교해 고른다 — (가) Development 공급자가 `Project` 라이브러리에 머티리얼 묶음을 만든다(ShaderSystem 16.5절 묶음 원천), (나) TestContent만 미리보기 형식으로 쿠킹한다(셰이더 라이브러리 단계의 미리보기 형식 거부에 예외가 필요하다). 비교 결과와 고른 길은 아래 RS8c2 절이다((나)를 출시 backend와 나눈 미리보기 backend로).
 - RS8c3 측정 장치: R17은 tiled GPU의 attachment resolve·메모리 없는 attachment 결정이라 데스크톱 GPU 위 Windows GLES 측정은 근거가 되지 않는다(셰이더 resolve 대 attachment resolve 차이가 반대로 나올 수 있다). 측정·결정은 Android tiled 장치(Android AP 단계)에서 하고 그때까지 RS8c3은 막힘(Android 장치)이다. PC GLES에서는 RS8c2의 기능 시험만 한다.
 
 RS8c2·RS8c3의 상세 설계는 그 단계를 시작할 때 이 절에 더한다.
@@ -197,3 +197,46 @@ RS8c2·RS8c3의 상세 설계는 그 단계를 시작할 때 이 절에 더한�
 - CPU 참조: `MaskedCoverageFromMask`·`MaskedCoverage`(`Renderer/MsaaResolve.h`), 단위 `MsaaResolve_MaskedCoverageTable`·`MsaaResolve_MaskedCoverageVisibleSamples`.
 - 시험 머티리얼 `M_MaskedCoverage`(TestContent, 재쿠킹), self-test 장면 F(`MaterialSceneCoverage.h/.cpp`, `RunCoverageScene`): 픽셀 중심 U는 기존 CPU 광선(`PixelCenterRay` — `ReferenceScene`에서 뽑음)으로 구한다. 경계 여유는 4-이웃 픽셀 중심과의 U 차이 가운데 최댓값이다. 색 표본 덮임은 emissive (1, 0.5, 0.25)와 채널 0.01 안인가로 가린다. 깊이를 float로 읽으므로 장치가 D32FloatS8Uint를 받지 않으면 그 실행을 건너뛴다(사유 출력).
 - 구현 리뷰 반영: 장면 F에 그림자를 만드는 directional(장면 E 광원 0)과 그림자를 드리우는 plane을 넣어, 그림자 pass가 먼저 채운 view 0 View 블록을 MSAA Forward+ view가 읽게 했다(놓인 그림자 view가 있음을 단언). `M_MaskedCoverage` 원본에 clip 0.3333을 명시했다(기본값에 맡기지 않음). 생성 정의 시험에 Surface가 아닌 영역(UserInterface·Masked·켬 → 0) 행을 더했다.
+
+**RS8c2 GLES 개발 머티리얼 셰이더(2026-12-10).**
+
+- **두 길 비교.**
+  - (가) Development 공급자의 `Project` 라이브러리에 머티리얼 묶음: 묶음에는 생성 원문·traits·정점 입력 타입이 필요한데, 쿠킹 머티리얼 패키지에는 쿠킹 형식(`D3D12_SM6`·`D3D11_SM5`·`VULKAN_SM5`)의 셰이더 집합 id만 있고 `GLES31_PC` 번역이 없다. 핵심은 실행 중에 번역하려면 원본 머티리얼(에디터 패키지)과 MaterialCompiler가 쿠킹 실행에 있어야 한다는 점이다 — Development 공급자 자체는 이미 Developer 층에서 컴파일하지만 번역 입력이 쿠킹 데이터에 없다. 그것은 에디터(Strata) 머티리얼 미리보기의 일이다(UE `OPENGL_PCES3_1`도 에디터의 필요 시 컴파일만 있고 쿠킹 실행에는 등록하지 않는다, ShaderSystem 2절). Strata가 (가)를 만든 뒤에도 (나)는 남긴다: 에디터 데이터 없이 쿠킹 결과만으로 도는 자동 시험·장치 없는 GLES 확인 길이다.
+  - (나) 미리보기 형식을 쿠킹: 번역·묶음·`Project` 라이브러리가 지금 쿠킹 길 그대로다. 막는 것은 셰이더 단계의 `GLES31_PC` 거부와, 출시 backend 목록(`graphicsBackends`)에 넣으면 런타임 장치 시도 순서·텍스처 표본 보장 검사·메시 색 형식이 바뀐다는 점이다.
+  - (다) 개발 전용 별도 프로필(예: `WindowsGLES` — `graphicsBackends` [`OpenGL`], `GLES31_PC`, 프로필 단위 개발 표시, TestContent를 한 번 더 쿠킹하고 Sandbox가 backend별 쿠킹 루트를 엶 — 교차검증 제안): 매니페스트·런타임 두 목록이 필요 없고 텍스처 쿠커가 GL을 정식으로 본다는 장점이 있다. 그러나 텍스처 쿠커가 프로필 id를 플랫폼 이름으로 읽고(`TextureCook.cpp:810`) OpenGL·Windows는 일부러 표본 보장 대상이 아니라(`CookSampling.h:44` — 모든 형식 None) 플랫폼 칸과 새 보장 표가 함께 필요하고, 전체 TestContent 쿠킹이 하나 더 늘어 셰이더·텍스처 쿠킹 시간이 두 배 가까이 든다(셰이더 컴파일 시간 최우선). 버린다.
+  - **고른 길: (나)를 출시 backend와 나눈 미리보기 backend로 한다.** UE 대응은 정확히 같지 않다: UE는 같은 D3D RHI 아래 mobile 기능 수준 형식 `PCD3D_ES31`을 Windows 쿠킹에 넣을 수 있고(`Developer/Windows/WindowsTargetPlatformSettings/Private/WindowsTargetPlatformClasses.cpp:15–23` — 출시 실행 파일이 쓰는 RHI의 형식), `[PreviewPlatform PCD3D_ES3_1]`(`Config/Windows/DataDrivenPlatformInfo.ini:167`)은 에디터 미리보기 메뉴 정의다. 실행 파일이 링크하지 않는 다른 backend(OpenGL)를 쿠킹 목록에만 두는 것은 Rocks 확장이다(UE 대응표 차이 — UE에는 Windows OpenGL 쿠킹이 없다).
+- **프로필 칸(AssetSystem 10.3절 1항).** `TargetProfile::previewGraphicsBackends`(`Array<String>`, 기본 빔, 배열 통째 교체): 개발 미리보기 backend다. 형식은 `shaderFormats`에 둔다. 구조 검증(`InvalidSetting`, 필드 `PreviewGraphicsBackends`): 어휘 밖, 중복, `graphicsBackends`와 겹침, 두 목록 합이 `CookedManifestMaxBackends`(8) 초과, 형식 목록 없음(기존 형식 규칙 — 비지 않음·상한·문법·전역 중복 — 을 두 목록에 같이), `shaderFormats` 키는 두 목록 중 하나에 있어야 한다, `graphicsBackends`가 비면 미리보기도 비어야 한다(셰이더 없는 프로필).
+- **셰이더 단계 형식 대조(ShaderSystem 12.3절).** 형식 목록은 `graphicsBackends` 순서 뒤 `previewGraphicsBackends` 순서다. `GLES31_PC`는 미리보기 backend 아래에서만 받는다(출시 backend 아래면 지금처럼 `InvalidSetting`). 미리보기 backend에는 미리보기 형식(`GLES31_PC`)만 둔다(그 밖은 `InvalidSetting` — 미리보기 쿠킹이 출시 형식을 대신하지 않게).
+- **쿠킹 소비자.**
+  - 머티리얼 쿠킹(번역·job 상한·묶음 원천)과 셰이더 단계: 두 목록 모두다(미리보기 형식도 번역하고 `Project` 라이브러리를 만든다).
+  - 메시: OpenGL이 두 목록 어느 쪽에든 있으면 정점 색 `UByte4Unorm`이다(GLES에 BGRA 정점 형식이 없다 — `GlesFormats.cpp` `Bgra8Unorm` 행이 빈다).
+  - 텍스처: 출시 backend만이다(형식 선택·표본 보장 검사 TD12 그대로 — OpenGL·Windows는 보장 대상이 아니다). 그래서 D3D 기준 형식(BC4–7·선형 필터 32F 등)이 미리보기 장치로 간다. 조용히 넘기지 않는다: GL 장치는 받지 못하는 형식의 텍스처 생성을 실패로 돌려주고(Error 로그), 머티리얼 장면은 GLES에서도 쓰는 텍스처가 모두 올라왔다고 단언한다(텍스처 실패를 NOT RUN 사유로 바꾸지 않는다 — 쿠킹 텍스처 self-test의 GL 규칙과 다르다). 장치가 못 받는 형식이 나오면 그 장치에서 그 장면은 실패이고, 그때 텍스처 쪽 미리보기 규칙을 정한다.
+    - 첫 실행 결과(2026-12-10): 두 GL 장치가 `BGRA8UnormSrgb`(ES·core)와 `BGRA8Unorm`(core, `GL_EXT_texture_format_BGRA8888` 없음)을 받지 못했다. 규칙: 쿠커를 바꾸지 않고(미리보기 때문에 출시 텍스처를 RGBA8로 바꾸지 않는다) GL backend가 UE처럼 RGBA8·SRGB8_ALPHA8 저장소 + R·B swizzle로 샘플 전용 흉내를 낸다([PixelFormat](../PixelFormat/08-BackendMapping.ko.md) 8.6절 개정 8). 다른 형식이 실패하면 같은 절차로 다시 정한다.
+    - 둘째 실행 결과: ES context는 머티리얼 장면이 PASS, GL core context는 PreintegratedGF(`RG16Unorm`)를 만들지 못했다(`GL_EXT_texture_norm16` 이름 없음). 렌더러가 UE처럼 `RG8Unorm`을 고른다(30.2절 PreintegratedGF 형식).
+    - 셋째 실행 결과: GL core context(texture view 확장 없음)에서 반사 capture 필터의 slot 층 쓰기 view가 `Unsupported`였다 — 알려진 한계 RS-T21(30.3절, RS13 예정). RS8c2 완료 조건이 GL core 장치를 포함하므로 RS-T21을 앞당겨 푼다(쓰기 view 기준 slice, RenderBase 개정 78, 30.3절 해결).
+- **매니페스트 v7(AssetSystem 10.3절 4항).** backend 칸에 `flags u8`(bit 0 = 미리보기)을 둔다: `backend = name string | flags u8 | formatCount u32 | formatId string × formatCount`. 표 순서는 출시 뒤 미리보기다(미리보기 뒤 출시·모르는 bit는 `CorruptPackage`). 하위 판 reader는 두지 않는다(다시 쿠킹).
+- **런타임.** `CookedShaderLibrarySource::Backends()`는 출시 backend만이다(장치 시도 순서 — EngineHost `CreateScreenDeviceInOrder` 그대로). `PreviewBackends()`를 더하고 `Formats(backend)`·`SelectCookedShaderFormat`은 두 목록에서 찾는다. Release Windows 실행 파일은 OpenGLGraphics를 링크하지 않으므로(ShaderSystem 9절) 미리보기 항목은 거기서 쓰이지 않는다.
+- **엔진 셰이더 원천 우선.** GL 장치에서 엔진 라이브러리는 쿠킹 원천이 붙어 있으면 쿠킹본(`GLES31_PC`)이 이기고, 장치 backend가 쿠킹에 없을 때만 Development 공급자다(`EngineRenderResources::Open` 그대로 — 다른 backend와 같은 규칙). 원문을 고친 뒤 쿠킹 루트로 실행하면 다시 쿠킹해야 한다(Development 공급자의 감시 재컴파일은 쿠킹 루트 없는 실행의 일이다).
+- **배포.** 미리보기 backend의 라이브러리는 배포 묶음(staging·패키징 단계 — 아직 없음)이 빼야 한다. 그 단계가 생길 때 이 규칙을 넣는다(지금 쿠킹 결과는 개발 실행만 읽는다).
+- **TestContent.** `Programs/Sandbox/TestContent/Config/TargetProfiles/Windows.json5`가 `previewGraphicsBackends` [`OpenGL`]과 `shaderFormats`(Replace라 네 backend 모두)를 둔다. 엔진 프로필과 엔진 전용 쿠킹은 그대로다. Replace 복사본이 엔진 프로필과 어긋나지 않게 Sandbox 머티리얼 장면이 시험 콘텐츠 쿠킹의 출시 backend 표가 엔진 쿠킹의 backend 표와 같다고 단언한다.
+- **쿠킹 시간.** 미리보기 형식이 TestContent 머티리얼 job을 늘린다. 첫 쿠킹 시간(늘어난 job 수와 ms)을 구현 기록에 남긴다.
+- **Sandbox.** `CookedSelfTestShaders::Cooks`가 미리보기 backend도 본다. 머티리얼 장면(기존 장면과 장면 E·F)이 GLES 두 장치에서 돈다. GLES 차이로 단언이 어긋나면 원인을 고쳐 같은 단언으로 통과시킨다(장치 상한으로 건너뛰는 것은 사유를 출력한다).
+- **완료 기준.** 단위: 프로필 검증 음성(어휘·중복·겹침·상한·형식 없음·셰이더 없는 프로필)과 양성, 매니페스트 v7 왕복·flags 손상·순서 손상, 셰이더 단계의 `GLES31_PC` 출시 거부·미리보기 받음·미리보기 backend의 출시 형식 거부, 메시 색 형식(미리보기 OpenGL), 런타임 형식 선택(미리보기 backend 장치·시도 순서에서 빠짐). self-test: GLES 두 장치에서 머티리얼 장면 기존 단언과 RS8b3·RS8c1 단언 PASS.
+
+**RS8c2 구현 기록(2026-12-10).**
+
+- **쿠킹.** 위 설계대로다: `TargetProfile::previewGraphicsBackends`(검증 `CheckShaderFields` — 셰이더 없는 프로필의 미리보기 금지, 어휘·중복·출시 목록과 겹침, 상한 `CookedManifestMaxBackends − 출시 수`, 두 목록 합친 형식 키 검사), `ShaderCookBackendCount`·`ShaderCookBackendAt`(출시 뒤 미리보기 순서), `TargetProfileServesBackend`(메시 색). 매니페스트 v7(`CookedManifestBackendPreview` flags, 미리보기 뒤 출시 backend는 손상, 모르는 bit 손상). 셰이더 단계는 `GLES31_PC`를 미리보기 backend에서만, 미리보기 backend는 `GLES31_PC`만 받는다. CookConfig 칸 `previewGraphicsBackends`. TestContent 프로필 덮어쓰기 `Config/TargetProfiles/Windows.json5`.
+- **런타임.** `CookedShaderLibrarySource::PreviewBackends()`(매니페스트 라이브러리는 앞 `shipped`개가 `Backends()`), 형식 선택은 두 목록을 찾는다. Sandbox는 TestContent 출시 backend 표가 엔진 쿠킹과 같은지 단언한다(`SameShippingBackends`).
+- **형식 장치 요구 정정.** `GLES31_PC`의 장치 요구가 데스크톱 GL 4.3·ARB 이름이라 ES context가 받지 못했다. 요구를 `OPENGL_ES_3_2` + `GL_clip_control`(새 이름 `DeviceRequiresGlClipControl`, 옛 `GL_ARB_clip_control` 대체)로 바꾸고, GLES 장치가 ES 3.2 이상이면 `OPENGL_ES_3_2`, 데스크톱 context는 `GL_ARB_ES3_2_compatibility`와 함께 `OPENGL_ES_3_2`, 플랫폼이 클립 공간을 `glClipControl`로 맞췄으면 `GL_clip_control`을 보고한다(Android EGL은 셰이더 뒤집기라 보고하지 않는다).
+- **실행이 드러낸 장치 차이와 해결(위 텍스처 항목의 첫·둘째·셋째 실행).**
+  - Windows 쿠킹 텍스처 `BGRA8Unorm`·`BGRA8UnormSrgb`: GL backend가 UE처럼 RGBA8·SRGB8_ALPHA8 저장소 + R·B swizzle로 흉내 낸다(샘플 전용, PixelFormat 개정 8). 형식 찾기가 장치 확장을 받는다(`FindTextureFormat(format, features)` — 확장 조건을 채우는 첫 행). readback은 저장소 칸 순서 그대로다.
+  - PreintegratedGF: UE처럼 `RG16Unorm` 필터 불가면 `RG8Unorm`(30.2절, `PreintegratedGfFormat`·`BuildPreintegratedGf(format, bytes)`).
+  - 반사 capture slot 쓰기(RS-T21): 쓰기 view 기준 slice(RenderBase 개정 78), 배열 키움 복사는 cube array point 표본(30.3절 해결).
+- **시험.** EngineTests: `TargetProfile_`(미리보기 음성 7·양성 1·매니페스트 backend 목록), `CookedManifest_`(v7 왕복·flags 손상 {2, 0x81, 0xFF}·순서 손상·잘림 범위·golden 재생성), `ShaderLibraryCookStage_`(출시 거부·미리보기 받음·미리보기 backend의 출시 형식 거부), `StaticMeshCook_`(미리보기 OpenGL 정점 색), `CookConfig_`, `EngineShaderHost`(미리보기 backend 형식 찾기), `ShaderFormat_`(`GLES31_PC` 요구), `RenderBase_EngineRenderResources`, `TextureView_BaseSliceFollowsViewRangeSupport`, `Renderer_SkyLightPreintegratedGf`(형식 선택·RG16·RG8 양자화·크기·형식 음성) PASS. Sandbox `--renderer-self-test` PASS(0 failures) — 장치 8개(D3D12·D3D12 WARP·D3D11·D3D11 WARP·GLES·GLES on GL core·Vulkan·Vulkan software), GLES 두 장치에서 머티리얼 장면(기존 단언·장면 E MSAA·장면 F coverage, 쿠킹 시험 머티리얼과 CPU 참조) PASS. `--self-test` PASS(0 failures) — GL core에서 (h) 반사 capture slot 둘이 SKIP 없이 PASS, 형식 능력 ⇔ 생성·바이트 왕복에 BGRA 흉내 행 포함.
+- **쿠킹 시간.** 미리보기 형식이 처음 생긴 TestContent 쿠킹(대상 49)은 엔진 쿠킹과 합쳐 로그 시각 04:39:51–04:45:32(약 5분 40초)였다. 그 뒤 실행은 nugget 재사용이다. 쿠킹 명령이 단계별 job 수·시간을 출력하지 않아 늘어난 job 수와 ms는 남기지 못했다(쿠킹 단계 시간 출력은 셰이더 컴파일 시간 측정 항목과 함께 다룬다).
+- **구현 리뷰 반영.**
+  - 층 하나 판정 통일: GLES의 확장 view 만들기(층 일부)가 해석된 층 수를, 기준 slice·묶기가 `desc.sliceCount`를 봐서 확장 장치에서 `sliceCount` 0·마지막 층 view가 층 0에 쓸 수 있었다. 셋 모두 `desc.sliceCount` 1로 정한다(RenderBase 개정 78 규칙 보강).
+  - cube array level의 layered `image2DArray` 묶기 사양 근거는 **미확인**으로 적고 Android 실기기(RS8c3 장치)에서 대조한다(RenderBase 4.4절 GX2 B부).
+  - `RendererGpu::Close`가 PreintegratedGF 표·형식을 비운다(다른 장치로 다시 열면 그 장치 능력으로 다시 고른다).
+  - Sandbox CPU 참조가 PreintegratedGF 형식을 렌더러 선택 함수가 아니라 UE 규칙으로 따로 정한다.
+  - 셰이더 면 수 상수 `SkyCubeFaceCount`.

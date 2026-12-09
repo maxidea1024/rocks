@@ -123,6 +123,10 @@ struct TextureRecord {
     ResolvedSubresourceRange viewRange;
     // 쓰기 view(ViewAccess::ReadWrite)다. SetWritableTexture로만 묶는다(glBindImageTexture).
     bool writable = false;
+    // 층 하나만 고른 쓰기 view(TextureViewDesc::sliceCount 1)다. 그 층을 layered 아닌 2D 이미지로
+    // 묶는다. 아니면 확장 view가 아닌 쓰기 view는 level의 모든 층을 layered로 묶는다(층 일부는
+    // 셰이더가 TextureViewBaseSlice를 더한다, RenderBase 개정 78).
+    bool singleLayerWrite = false;
     // 깊이·스텐실 텍스처를 묶을 때 읽는 plane이다(GL_DEPTH_STENCIL_TEXTURE_MODE, 1이면 스텐실).
     // 이 값은 텍스처 객체 상태라 묶을 때마다 다시 정한다.
     uint32 plane = 0;
@@ -543,7 +547,7 @@ private:
                              PipelineRecord& record) noexcept;
     // --- 장치 능력·버퍼 view(GlesDeviceBuffers.cpp) ---
     // 장치 한도·기능과 형식별 MSAA 표본 수를 채운다(생성 때 한 번, debug output을 켜기 전).
-    void QueryDeviceCaps(bool desktopContext) noexcept;
+    void QueryDeviceCaps(bool desktopContext, bool clipControl) noexcept;
     bool BufferViewsBound(const PipelineRecord& pipeline) const noexcept;
     // 파이프라인 slot 표의 자원(텍스처·버퍼 view·compute 쓰기)을 layout의 유닛·binding에 묶는다
     // (그리기·dispatch 직전).

@@ -107,10 +107,11 @@ Result<void> FillArtifactReport(Allocator& allocator, const CookProjectResult& r
     return Result<void>::Success();
 }
 
-// 셰이더 형식이 프로필 backend 표(graphicsBackends의 shaderFormats)에 있는지 본다.
+// 셰이더 형식이 프로필 backend 표(출시·미리보기 backend의 shaderFormats)에 있는지 본다.
 bool ProfileHasShaderFormat(const TargetProfile& profile, StringView id) noexcept {
-    for (const String& backend : profile.graphicsBackends) {
-        const ShaderFormatList* list = profile.shaderFormats.Find(backend);
+    for (usize index = 0; index < ShaderCookBackendCount(profile); ++index) {
+        const ShaderFormatList* list =
+            profile.shaderFormats.Find(ShaderCookBackendAt(profile, index));
         if (list == nullptr) {
             continue;
         }

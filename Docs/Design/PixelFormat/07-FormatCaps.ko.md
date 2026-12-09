@@ -85,13 +85,13 @@ Metal 판정은 UE처럼 GPU family별 정적 표다(4.4절). Rocks Metal backen
 | ASTC HDR `ASTC{…}Hdr` | — | — | — | — | — | — | — | HP |
 | 정수 16종(`R8Uint`·`R8Sint`·`RG8Uint`·`RGBA8Uint`, 16·32비트 Uint·Sint)·`R64Uint`·깊이 5종·`NV12`·`P010` | — | — | — | — | — | — | — | 없음 |
 
-backend Private 표와 맞춘 근거: Vulkan `R5G6B5Unorm`은 `R5G6B5_UNORM_PACK16`, `B5G5R5A1Unorm`은 `A1R5G5B5_UNORM_PACK16`, `RGB10A2Unorm`은 `A2B10G10R10_UNORM_PACK32`, `A8Unorm`은 R8 + 성분 대응이라(8.5절) 모두 필수 표에 든다. OpenGL `A8Unorm`은 R8 + swizzle(TF)이고, `BGRA8Unorm`·R8/RG8 sRGB·norm16은 확장이라 보장이 아니며 `B5G5R5A1Unorm`·`BGRA8UnormSrgb`는 대응이 없다(8.6절). D3D `RGB8*`·R8/RG8 sRGB는 DXGI 형식이 없다(8.4절).
+backend Private 표와 맞춘 근거: Vulkan `R5G6B5Unorm`은 `R5G6B5_UNORM_PACK16`, `B5G5R5A1Unorm`은 `A1R5G5B5_UNORM_PACK16`, `RGB10A2Unorm`은 `A2B10G10R10_UNORM_PACK32`, `A8Unorm`은 R8 + 성분 대응이라(8.5절) 모두 필수 표에 든다. OpenGL `A8Unorm`은 R8 + swizzle(TF)이고, `BGRA8Unorm`·`BGRA8UnormSrgb`는 RGBA8 저장소 + R·B swizzle 흉내로 샘플만 되며(확장이 있으면 `BGRA8Unorm`은 CR·TF), R8/RG8 sRGB·norm16은 확장이라 보장이 아니고 `B5G5R5A1Unorm`은 대응이 없다(8.6절). D3D `RGB8*`·R8/RG8 sRGB는 DXGI 형식이 없다(8.4절).
 
 **장치 생성 강제.** D3D12·D3D11·Vulkan·OpenGL ES backend는 형식 능력을 질의한 직후 `FindMissingCookSampling(backend, HostGraphicsPlatform(), 능력 배열)`을 부른다. 보장 칸의 능력이 장치에 없는 형식이 하나라도 있으면 장치 생성은 `Unsupported`로 실패하고 `DeviceCreateReport`·`LastError`에 첫 형식의 이름·backend·플랫폼을 적는다(문구는 영어). 런타임은 프로필 backend 순서의 다음 backend를 시도한다. API 최소 칸은 사양상 늘 통과하므로 그 실패는 backend Private 표의 오류를 뜻한다(시험이 잡는다). 엔진 요구 칸이 실제로 장치를 거르는 경우는 BC·16비트 unorm·32F 필터가 없는 데스크톱 Vulkan, ASTC LDR·ETC2가 없는 Android Vulkan이다. Metal은 SH5에서 같은 대조를 넣는다.
 
 **보장 비압축 대체.** `CookSamplingFallback(backends, platform, format, required)`가 TD12의 마지막 대체를 준다. 결과는 `backends` 모두에서 `required`(기본 `CookSamplingCaps`)가 보장인 비압축 형식이다.
 1. `format`이 비압축 색 형식이고 이미 모든 backend에서 보장이면 그대로 준다.
-2. 아니면 대체 계열 후보를 앞에서부터 본다: L8 `BGRA8Unorm` → `RGBA8Unorm`, S8 `BGRA8UnormSrgb` → `RGBA8UnormSrgb`, HP `RGBA16Float`. 앞 후보는 UE 비압축 대체(`NameBGRA8`·`NameRGBA16F`, Texture.cpp 4396–4475)와 같고, 뒤 후보는 OpenGL ES처럼 BGRA8을 보장하지 않는 backend를 위한 것이다(UE GL RHI는 BGRA를 흉내 내지만 Rocks backend는 다른 형식으로 바꾸지 않는다, 8.3절).
+2. 아니면 대체 계열 후보를 앞에서부터 본다: L8 `BGRA8Unorm` → `RGBA8Unorm`, S8 `BGRA8UnormSrgb` → `RGBA8UnormSrgb`, HP `RGBA16Float`. 앞 후보는 UE 비압축 대체(`NameBGRA8`·`NameRGBA16F`, Texture.cpp 4396–4475)와 같고, 뒤 후보는 OpenGL ES처럼 BGRA8을 보장하지 않는 backend를 위한 것이다(OpenGL ES backend는 개정 8부터 UE처럼 BGRA8을 샘플 전용 swizzle로 흉내 내지만 보장 표에는 넣지 않는다, 8.6절).
 3. 대체 계열이 없거나(정수·깊이·비디오), 쿠킹 대상이 아닌 조합이 끼었거나, backend 목록이 비었거나, `required`에 `Sampled`가 없거나 `CookSamplingCaps` 밖 비트가 있으면 `Unknown`이다.
 - 계열 후보 마지막(`RGBA8Unorm`·`RGBA8UnormSrgb`·`RGBA16Float`)은 여섯 조합 모두에서 F다. 그래서 쿠킹 대상 조합만 든 목록이면 계열이 있는 형식은 늘 답이 있다(시험이 단언).
 - 채널 수는 줄이지 않는다(1채널도 4채널 대체 — UE와 같다). 8비트 snorm, 16비트·float, 묶음 고정밀 형식은 값 범위·정밀도를 지키려 HP(`RGBA16Float`)다. EAC R11·RG11은 쿠킹 입력이 8비트(TD3)라 L8이다.

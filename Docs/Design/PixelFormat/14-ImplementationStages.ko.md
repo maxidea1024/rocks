@@ -79,7 +79,7 @@ D3D12의 능력 없음 26개는 DXGI 형식이 없는 ETC2·EAC 6, ASTC 15, `R8U
 
 **OpenGL ES(2026-11-18).**
 - 대응 표는 8.6절이다. 조건은 ES 확장 이름으로 판정한다. Windows 미리보기의 데스크톱 core context(GLES31_PC)도 같은 이름을 공개할 때만 켠다. 그래서 데스크톱에서 core 기능인 norm16·BPTC·float 필터·float 블렌드도 그 context에서는 꺼진다. ASTC LDR은 ES context에서는 core로 보고, 데스크톱 core context에서는 `GL_KHR_texture_compression_astc_ldr`를 요구한다.
-- 대응하지 않는 형식(Unsupported): `BGRA8UnormSrgb`(ES에 BGRA sRGB 내부 형식 없음), `R64Uint`, `B5G5R5A1Unorm`(비트 배치가 맞는 업로드 타입 `UNSIGNED_SHORT_1_5_5_5_REV`가 ES에 없음), `NV12`·`P010`(ES core에 다중 plane 텍스처 없음). 확장이 없는 형식도 능력 없음이다.
+- 대응하지 않는 형식(Unsupported): `R64Uint`, `B5G5R5A1Unorm`(비트 배치가 맞는 업로드 타입 `UNSIGNED_SHORT_1_5_5_5_REV`가 ES에 없음), `NV12`·`P010`(ES core에 다중 plane 텍스처 없음). 확장이 없는 형식도 능력 없음이다. `BGRA8UnormSrgb`와 확장 없는 `BGRA8Unorm`은 개정 8부터 RGBA8 저장소 + R·B swizzle 흉내(샘플 전용, 8.6절)다.
 - 능력(7절 OpenGL ES 열):
   - 모든 대응 형식에 Sampled·Mipmaps·TextureCube·Gather를 준다.
   - Texture3D는 비압축 색 형식만 준다. 압축 형식의 3D 조건은 확장 사양을 대조하지 않았다.

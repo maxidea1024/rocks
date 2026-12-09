@@ -87,7 +87,9 @@ enum ShaderDeviceRequirementBits : uint32 {
     DeviceRequiresOpenGL4_3 = 1u << 3,
     DeviceRequiresOpenGLES3_2 = 1u << 4,
     DeviceRequiresGlArbEs32Compatibility = 1u << 5,
-    DeviceRequiresGlArbClipControl = 1u << 6,
+    // glClipControl(GL_ARB_clip_control — 데스크톱 core) 또는 glClipControlEXT(GL_EXT_clip_control —
+    // ES context)로 클립 공간을 D3D와 같게 둘 수 있다(정의 이름 "GL_clip_control").
+    DeviceRequiresGlClipControl = 1u << 6,
     // D3D12 TypedUAVLoadAdditionalFormats(typedUavLoad 기능의 장치 보장, 11.1절 E8).
     DeviceRequiresD3D12TypedUavLoadAdditionalFormats = 1u << 7
 };
