@@ -1,4 +1,5 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
@@ -141,6 +142,7 @@ TEST(SkeletalMesh_PackageRoundTripResaveIdentical) {
     for (PackageKind kind : kinds) {
         asset_test::AssetEnv env;
         REQUIRE(env.Ready());
+        REQUIRE(RegisterMeshTypes(env.modules));
         ObjectRegistry& registry = *env.source;
         auto package =
             NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(0x5c0), kind);

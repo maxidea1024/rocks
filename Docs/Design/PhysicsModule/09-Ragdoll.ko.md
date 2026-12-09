@@ -333,7 +333,7 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
 `PhysicalAnimationComponent`(컴포넌트 세션)가 쓰는 것은 다음뿐이다.
 
 - 사본의 body별 `physicalAnimationProfiles`(이름으로 찾는다)
-- 9.5절 7: `GetBodyHandle`·`BodyIndex`·`ForEachBodyBelow`(body 번호 포함)·`WakeAllRigidBodies`·`AnimationLocalPose`
+- 9.5절 7: `GetBodyHandle`·`BodyIndex`·`ForEachBodyBelow`(body 번호 포함)·`WakeAllRigidBodies`·`AnimationLocalPose`·`AnimationComponentPose`(UE `UpdateTargetActors`는 `bIsLocalSimulation`이 거짓이면 섞기 전 component 공간 pose × 컴포넌트 월드 transform으로 목표를 만든다)
 - 9.5절 1·2의 물리 상태 생성·파괴 통지
 - 9.5절 10의 순간이동 통지
 - 장면 `CreateAnchorBody`·`SetBodyTransform`·`CreateConstraint`·`SetConstraintFrames`·`SetConstraintDrives`(8장)
@@ -344,7 +344,7 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| PH9a | 9.2절 이동(동작 변경 없음) | 바뀐 모듈 빌드, 기존 Physics·Mesh·World·WorldIntegration 시험 통과 |
+| PH9a | 9.2절 이동(동작 변경 없음). **끝(2026-12-09)**: 파일·stable ID 이동(Mesh→PhysicsAssets 59개, World→Collision 47개), AssetTestFixtures 의존 Mesh→PhysicsAssets — fixture가 더는 Mesh 타입을 딸려 등록하지 않으므로 Mesh 패키지 시험이 `RegisterMeshTypes`를 직접 부른다 | 바뀐 모듈 빌드, 기존 Physics·Mesh·World·WorldIntegration 시험 통과 |
 | PH9b | 9.3절 에셋·검증·사본, `SkeletalMesh::physicsAsset`·`physicsAssetOverride`, `ReadCollisionElements` 공용화 | 검증 규칙별 양성·음성, 저장·로드 왕복, 사본 공유 |
 | PH9c | 9.4절 장면 확장, 스텝 나눔(PMD34 — 엔진 런타임 `fixedStepCount`) | hit·overlap item·boneName(`multiBodyOverlap` 둘 다), articulated body 결과 반영 제외, PhysicsResults 순서, 쌍 몫, 스텝 2·3번 프레임의 kinematic 속도 |
 | PH9d | 9.5절 래그돌 상태 | UE 규칙 시험: 생성 조건·루트 body·운동 종류·무게 초기값, 충돌 값, kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, Below 일괄·None 규칙, 끊김 index·`BreakConstraint`, 프로필, teleport, Static 컴포넌트 |

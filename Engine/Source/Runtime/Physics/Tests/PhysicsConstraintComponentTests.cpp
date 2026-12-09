@@ -11,10 +11,10 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Platform/PlatformMath.h>
-#include <World/Physics/ConstraintBreakSettings.generated.h>
-#include <World/Physics/ConstraintDrive.generated.h>
-#include <World/Physics/ConstraintDrives.generated.h>
-#include <World/Physics/ConstraintLimits.generated.h>
+#include <Collision/ConstraintBreakSettings.generated.h>
+#include <Collision/ConstraintDrive.generated.h>
+#include <Collision/ConstraintDrives.generated.h>
+#include <Collision/ConstraintLimits.generated.h>
 #include <World/Physics/PhysicsConstraintComponent.generated.h>
 #include <World/Physics/PhysicsConstraintComponent.h>
 

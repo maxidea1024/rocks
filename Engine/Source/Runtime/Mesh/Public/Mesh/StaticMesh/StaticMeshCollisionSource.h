@@ -4,7 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
-#include <Mesh/SimpleCollision.h>
+#include <PhysicsAssets/SimpleCollision.h>
 #include <Mesh/StaticMesh/StaticMeshRenderLod.h>
 
 // 정적 메시 충돌 원천 함수다(Docs/Design/PhysicsModule 7.1.30절 PH6e3b). 실행 중 로드(물리 원소)와

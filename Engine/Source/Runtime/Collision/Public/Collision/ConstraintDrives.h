@@ -3,8 +3,8 @@
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
-#include <World/Physics/AngularDriveMode.h>
-#include <World/Physics/ConstraintDrive.h>
+#include <Collision/AngularDriveMode.h>
+#include <Collision/ConstraintDrive.h>
 
 namespace rocks {
 
