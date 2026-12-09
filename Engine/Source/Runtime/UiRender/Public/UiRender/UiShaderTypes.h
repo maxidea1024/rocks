@@ -25,9 +25,12 @@ ROCKS_SHADER_TYPE_NAME(UiImagePixelType, "UiImagePixel");
 ROCKS_SHADER_TYPE_NAME(UiMaskPixelType, "UiMaskPixel");
 ROCKS_SHADER_TYPE_NAME(UiRetainedPixelType, "UiRetainedPixel");
 
-// UiBackdropBlur.rsf: 배경 흐림.
+// UiBackdropBlur.rsf: 배경 흐림 합성(Docs/Design/UiToolkit 18.9절 BQ1).
 ROCKS_SHADER_TYPE_NAME(UiBlurVertexType, "UiBlurVertex");
 ROCKS_SHADER_TYPE_NAME(UiBlurPixelType, "UiBlurPixel");
+// UiBackdropBlurChain.rsf: Dual Kawase 사슬 pass(RenderBase FullscreenTriangleVertex와 짝).
+ROCKS_SHADER_TYPE_NAME(UiBlurResamplePixelType, "UiBlurResamplePixel");
+ROCKS_SHADER_TYPE_NAME(UiBlurUpsamplePixelType, "UiBlurUpsamplePixel");
 
 // UiRoundedBox.rsf: 둥근 상자(채움 + 안쪽 외곽선 — UW3a).
 ROCKS_SHADER_TYPE_NAME(UiRoundedBoxVertexType, "UiRoundedBoxVertex");
@@ -62,15 +65,17 @@ inline constexpr uint32 UiMaterialShapeCount = 2;
 // 형식 능력 등급 ≥ traits.minimumTier다. traits는 MaterialShaderTraits 정규 바이트이고 읽지 못하면
 // 계약 위반(Error 로그와 false — 쿠커가 넘기기 전에 검사한다)이다. 두 UI 머티리얼 타입 desc의
 // materialShouldCompile이다(정점 입력·순열과 무관 — 순열 둘 다 컴파일한다).
-ROCKS_UIRENDER_API bool UiMaterialPassShouldCompile(Span<const uint8> traits,
-                                                    shader::VertexInputTypeId vertexInputType,
-                                                    uint32 permutationId,
-                                                    const shader::ShaderFormatFacts& format) noexcept;
+ROCKS_UIRENDER_API bool
+UiMaterialPassShouldCompile(Span<const uint8> traits, shader::VertexInputTypeId vertexInputType,
+                            uint32 permutationId, const shader::ShaderFormatFacts& format) noexcept;
 
 // 셰이더의 텍스처 이름이다. slot은 셰이더 바인딩 layout에서 이 이름으로 찾는다(RenderBase 9.13절 —
 // UiPixelTextureSlot).
 inline constexpr char UiTextureName[] = "UiTexture";
 inline constexpr char UiBackdropName[] = "UiBackdrop";
+// 흐림 합성이 읽는 사슬 결과, 사슬 pass가 읽는 입력이다(18.9절).
+inline constexpr char UiBlurResultName[] = "UiBlurResult";
+inline constexpr char UiBlurSourceName[] = "UiBlurSource";
 inline constexpr char UiSurfaceName[] = "UiSurface";
 
 // UiRender가 등록하는 셰이더 타입 목록이다(정적 수명).

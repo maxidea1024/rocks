@@ -20,5 +20,8 @@ int VerifyShaderReload(LaneUiRenderer& renderer, render::RenderLane& lane) noexc
 // "스왑체인 공유 설계").
 int VerifyWindowPresents(Allocator& allocator, LaneUiRenderer& renderer,
                          render::RenderLane& lane) noexcept;
+// 배경 흐림 품질(Dual Kawase — 경계를 가로지르는 줄에 계단이 없고 둥근 모서리가 안티에일리어싱으로
+// 섞인다)을 실제 장치에서 본다(Docs/Design/UiToolkit 18.9절 6). 실패하면 130–138이다.
+int VerifyBlurQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept;
 
 } // namespace rocks::ui

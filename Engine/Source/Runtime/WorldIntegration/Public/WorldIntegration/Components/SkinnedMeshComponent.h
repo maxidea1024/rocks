@@ -181,13 +181,11 @@ public:
     }
 
     // LodSync가 streaming을 요청한 LOD다(UE SetForceStreamedLOD·GetForceStreamedLOD — 값만 두고
-    // LOD streaming 단계가 읽는다, −1이면 요청 없음).
-    void SetSyncStreamedLod(int32 lod) noexcept {
-        syncStreamedLod_ = lod;
-    }
+    // LOD streaming 단계가 읽는다). clamp(lod + 1, 0, LOD 수)로 두며 −1이면 요청 없음이다.
+    void SetSyncStreamedLod(int32 lod) noexcept;
 
     int32 SyncStreamedLod() const noexcept {
-        return syncStreamedLod_;
+        return syncStreamedLodModel_ - 1;
     }
 
     // --- skinning·morph(38.7절) ---
@@ -780,8 +778,8 @@ private:
     // 예측 LOD·렌더가 넣은 LOD(38.7절)다.
     ROCKS_NATIVE() int32 predictedLod_ = 0;
     ROCKS_NATIVE() int32 desiredLodFromRender_ = NoRenderLod;
-    // LodSync streaming 요청 LOD(38.12절)다.
-    ROCKS_NATIVE() int32 syncStreamedLod_ = -1;
+    // LodSync streaming 요청 LOD + 1(38.12절 — 0이면 요청 없음, UE ForceStreamedLodModel)이다.
+    ROCKS_NATIVE() int32 syncStreamedLodModel_ = 0;
     // skinning 행렬 이력과 마지막 갱신 frame·배치다.
     ROCKS_NATIVE() SkinningMatrixHistory skinningHistory_;
     ROCKS_NATIVE() uint64 skinningFrame_ = 0;

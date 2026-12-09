@@ -264,9 +264,11 @@ inline constexpr uint32 RendererSupportedShadingModels =
     (1u << static_cast<uint32>(ShadingModel::Unlit)) |
     (1u << static_cast<uint32>(ShadingModel::DefaultLit));
 
-// 머티리얼 단위 지원 판정이다(21.4절): Surface, Opaque 또는 Masked, shading model이 0이 아니고
-// RendererSupportedShadingModels의 부분집합, 형식 등급 ≥ minimumTier. 엔진 기본 머티리얼도 이
-// 판정을 만족해야 한다(어기면 셰이더 라이브러리 단계의 Inconsistent).
+// 머티리얼 단위 지원 판정이다(21.4절): Surface는 Opaque·Masked·투명 블렌드이고 shading model이 0이
+// 아니며 RendererSupportedShadingModels의 부분집합, DeferredDecal은 블렌드·shading model과 무관
+// (30.5절 개정 133 — desc가 블렌드를 바꾸고 DefaultLit 고정), 둘 다 형식 등급 ≥ minimumTier. 메시
+// pass 타입은 이 판정에 더해 Surface 영역만 컴파일한다. 엔진 기본 머티리얼도 이 판정을 만족해야
+// 한다(어기면 셰이더 라이브러리 단계의 Inconsistent).
 ROCKS_RENDERERSHADERS_API bool
 RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
                          const shader::ShaderFormatFacts& format) noexcept;

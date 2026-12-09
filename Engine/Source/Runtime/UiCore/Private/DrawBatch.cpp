@@ -36,17 +36,11 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
                          whole.y * math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11)};
     Vec2 uvs[] = {
         box.uvStart, {box.uvEnd.x, box.uvStart.y}, box.uvEnd, {box.uvStart.x, box.uvEnd.y}};
+    // 흐림 세기·커널은 명령 필드다(18.9절 3). 흐림 합성 셰이더는 UV를 읽지 않는다.
     if ((box.operation == PaintOperation::BlurBackdrop ||
-         box.operation == PaintOperation::BlurToBuffer)) {
-        if (!math::IsFinite(box.blurRadius) || box.blurRadius < 0) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        // 블러 정점 셰이더는 화면 UV를 위치에서 계산하고 이 채널에서 샘플 간격을 읽는다.
-        for (auto& uv : uvs) {
-            uv = {box.blurRadius,
-                  box.blurKernel < 0 ? box.blurRadius : static_cast<float>(box.blurKernel) * 0.5f};
-        }
+         box.operation == PaintOperation::BlurToBuffer) &&
+        (!math::IsFinite(box.blurRadius) || box.blurRadius < 0)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     for (usize i = 0; i < QuadVertexCount; ++i) {
@@ -222,7 +216,7 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             auto added = commands.TryPushBack(
                 {firstIndex, indexCount, box.hasClip, box.clip, box.resource, box.material,
                  box.operation, box.cornerRadius, box.roundedBox, box.roundedSize, box.outlineWidth,
-                 box.outlineColor, line, insideFilterU});
+                 box.outlineColor, line, insideFilterU, box.blurRadius, box.blurKernel});
             if (!added) {
                 return added;
             }
