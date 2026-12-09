@@ -37,13 +37,16 @@ public:
     uint32 EffectiveWidth() const noexcept;
 
     // 너비다(UE TextureSize). 굽기와 정규화가 최소 2로 올린다.
-    ROCKS_PROPERTY() uint32 width = DefaultColorCurveAtlasWidth;
+    ROCKS_PROPERTY(Edit, Category = "Curves", DisplayName = "Texture Width")
+    uint32 width = DefaultColorCurveAtlasWidth;
     // 행마다 구울 커브다(UE GradientCurves — 런타임 필드, null 원소는 흰 행).
-    ROCKS_PROPERTY() ObjectRefArray<ColorCurveAsset> curves;
+    ROCKS_PROPERTY(Edit, Category = "Curves", DisplayName = "Gradient Curves")
+    ObjectRefArray<ColorCurveAsset> curves;
 #if ROCKS_WITH_EDITOR_DATA
     // 켜면 커브 조정 대신 원값으로 굽고, 텍스처 조정값을 항등값으로 지킨다(UE
     // bDisableAllAdjustments — 음수 값을 보존할 때).
-    ROCKS_PROPERTY(EditorOnly) bool disableAdjustments = false;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Curves", DisplayName = "Disable All Adjustments")
+    bool disableAdjustments = false;
 #endif
 };
 

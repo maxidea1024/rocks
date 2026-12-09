@@ -127,10 +127,11 @@ struct PlacementScene {
         CHECK(names.Shutdown());
     }
 
-    UniquePtr<World> MakeWorld(const char* name, uint64 salt) noexcept {
+    UniquePtr<World> MakeWorld(const char* name, uint64 salt,
+                               WorldKind kind = WorldKind::Editor) noexcept {
         WorldDesc desc;
         desc.name = name;
-        desc.kind = WorldKind::Editor;
+        desc.kind = kind;
         desc.context = {0x504c4357ull, salt};
         // 추가 노드 이름을 수집한다(이름 풀 필요 — 편집기 World와 같다).
         desc.objects.names = &names;
@@ -344,8 +345,9 @@ struct EditorSide {
         }
     }
 
-    bool Start(uint64 salt, bool withSync = true) noexcept {
-        world = scene.MakeWorld("PlacementEditor", salt);
+    // kind는 Tryout World 모의에 쓴다(편집기 구성 PrefabWorld를 묶는 것은 같다 — 14.9절).
+    bool Start(uint64 salt, bool withSync = true, WorldKind kind = WorldKind::Editor) noexcept {
+        world = scene.MakeWorld("PlacementEditor", salt, kind);
         if (world.Get() == nullptr) {
             return false;
         }
