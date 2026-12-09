@@ -19,7 +19,7 @@ struct AmbientOcclusionFrameReadback {
     explicit AmbientOcclusionFrameReadback(rocks::Allocator& allocator) noexcept
         : depth(allocator), gbufferA(allocator), gbufferC(allocator), color(allocator),
           screen(allocator), gtaoCombined(allocator), gtaoFiltered(allocator),
-          gtaoTemporal(allocator), velocity(allocator), hzb(allocator),
+          gtaoTemporal(allocator), velocity(allocator), stencil(allocator), hzb(allocator),
           setup{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
           step{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
     }
@@ -48,6 +48,8 @@ struct AmbientOcclusionFrameReadback {
     rocks::Array<rocks::uint8> gtaoFiltered;
     rocks::Array<rocks::uint8> gtaoTemporal;
     rocks::Array<rocks::uint8> velocity;
+    // 장면 깊이의 스텐실 plane(texel마다 1 byte — decal 수신 bit, 30.5절 RS7d0)이다.
+    rocks::Array<rocks::uint8> stencil;
     // furthest HZB mip 사슬(mip 0부터 이어 붙인 float)과 mip 0 크기다.
     rocks::Array<float> hzb;
     rocks::IntVec2 hzbSize;

@@ -16,7 +16,7 @@
 | MRT3 GBufferC | `RGBA8UnormSrgb` | RGB base color, A 머티리얼 AO | `:366–367, 464–467, 499–502` | 항상 |
 | MRT4(아래 번호 규칙) GBufferD | `RGBA8Unorm` | shading model 전용 값(clear coat 등) | `:373, 536–541` | 고급 shading model 사용 profile(RS9) |
 | MRT4–5(아래 번호 규칙) GBufferE | `RGBA8Unorm` | 정적 그림자 mask(Mixed 광원 4채널) | `:375–379, 517–524`, 조건 `EN/Private/ShaderCompiler/ShaderGenerationUtil.cpp:2307` | `StaticLighting::Baked` + shadow mask profile(RS7) |
-| 깊이 | `D32FloatS8Uint` | reversed-Z 깊이 + 스텐실(shading model 분류·decal 수신·광원 채널) | `PF_DepthStencil`(PixelFormat 10절) | 항상 |
+| 깊이 | `D32FloatS8Uint`(없으면 `D24UnormS8Uint` — 30.5절 RS7d0) | reversed-Z 깊이 + 스텐실(decal 수신 bit 7 — RS7d0, shading model 분류·광원 채널은 그 기능 때) | `PF_DepthStencil`(PixelFormat 10절) | 항상 |
 | velocity | `RG16Float`(별도 텍스처, MRT 아님) | 현재 표본 → 이전 위치, 출력 정규화(계획 12.2절) | `PF_G16R16`, OpenGL은 `R16G16_UINT`(`R/VelocityRendering.cpp:786–799`) | 이동 물체가 있을 때 |
 
 - **D·E 번호.** D와 E는 켜진 것만 MRT4부터 차례로 붙는다(D만 → D=4, E만 → E=4, 둘 다 → D=4·E=5). GBuffer profile은 {기본, +D, +E, +D+E} 넷이다. UE 기본 layout은 D를 늘 4에, E를 5에 둔다(`RC/Private/GBufferInfo.cpp:369–379`). Rocks는 고급 shading model이 없는 장면에서 D를 만들지 않으려고 나눈다.

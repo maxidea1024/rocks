@@ -948,6 +948,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PoseableMeshComponent",
+      "id": "00a30b84b9c448959b260578f77a7f07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SkeletalMeshActor",
       "id": "e49cf3eac7bb43fe89ff12351ea2e118",
       "aliases": [],

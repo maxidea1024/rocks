@@ -62,8 +62,14 @@ class RenderGraph;
 class RenderHandleTable;
 class ShaderSet;
 
-// depth prepass 깊이 형식이다(22.9절 표 — reversed-Z, clear 0).
-inline constexpr graphics::PixelFormat RendererSceneDepthFormat = graphics::PixelFormat::D32Float;
+// 장면 깊이·스텐실 형식 후보다(7.1절 표, PixelFormat 10절 — 능력 질의로 앞부터 고른다, UE
+// D3D12·Vulkan 기본과 같은 순서, reversed-Z clear 0·스텐실 clear 0).
+// RendererGpu::SceneDepthFormat이 고른 값이다.
+inline constexpr graphics::PixelFormat RendererSceneDepthFormats[] = {
+    graphics::PixelFormat::D32FloatS8Uint, graphics::PixelFormat::D24UnormS8Uint};
+// 장면 스텐실의 decal 수신 bit다(UE STENCIL_RECEIVE_DECAL_BIT_ID 7 — 30.5절 RS7d0). base pass가
+// decal을 받는 인스턴스에 쓰고 decal pass가 읽는다.
+inline constexpr uint8 RendererStencilReceiveDecal = 1u << 7;
 
 // velocity 형식이다(22.9절 표). clear 값은 (RendererVelocityNotWrittenMarker, 0)이다.
 inline constexpr graphics::PixelFormat RendererSceneVelocityFormat =
@@ -315,6 +321,12 @@ public:
     RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
 
     // HZB 텍스처 형식이다(첫 AddScenePasses가 고른다 — 그 전은 Unknown, 22.9.1절 결정 RA6).
+    // 장면 깊이 형식이다(첫 AddScenePasses가 RendererSceneDepthFormats에서 고른다 — 그 전은
+    // Unknown, 30.5절 RS7d0).
+    graphics::PixelFormat SceneDepthFormat() const noexcept {
+        return sceneDepthFormat_;
+    }
+
     graphics::PixelFormat HzbPixelFormat() const noexcept {
         return hzb_.ready ? hzb_.format : graphics::PixelFormat::Unknown;
     }
@@ -601,6 +613,10 @@ private:
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> SkyAtmosphereConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 장면 깊이 형식을 고른다(한 번 — 깊이·스텐실 attachment와 표본을 받는 첫 후보, 둘째 후보면 Log
+    // Info). 후보가 없으면 Log Error와 Unsupported다.
+    Result<void> PrepareSceneDepth(graphics::Device& device) noexcept;
+
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
     const SceneBuffers* FindScene(RenderSceneId scene) const noexcept;
     void ReportMeshState(RenderMeshId mesh, RenderResourceState state) noexcept;
@@ -632,6 +648,8 @@ private:
     // 30.4절 개정 121: pass 묶기 실패 수(그래프 실행이 원자로 더함 — 0이 아니면 AO를 넣지 않는다)와
     // 그 뒤 꺼짐을 알렸는가(한 번)다.
     uint32 ambientOcclusionBindFailures_ = 0;
+    // 장면 깊이 형식(30.5절 RS7d0 — PrepareSceneDepth가 고른다)이다.
+    graphics::PixelFormat sceneDepthFormat_ = graphics::PixelFormat::Unknown;
     bool ambientOcclusionDisabledReported_ = false;
     // 30.4절 RS7c2: AO를 켠 Forward+ view가 prepass 없이 와 AO 없이 그린다고 알렸는가(한 번)다.
     bool ambientOcclusionForwardPrepassReported_ = false;

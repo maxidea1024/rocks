@@ -236,6 +236,19 @@ graphics::ColorTargetBlend TranslucentBlendFor(BlendMode mode) noexcept {
     return blend;
 }
 
+// base pass 깊이 상태에 decal 수신 스텐실 쓰기를 더한다(UE SetDepthStencilStateForBasePass —
+// 스텐실 Always·통과 Replace, 쓰기 mask는 수신 bit만, 기준 값은 그리기마다, 30.5절 RS7d0).
+graphics::DepthStencilState WithReceiveDecalStencil(graphics::DepthStencilState state) noexcept {
+    state.stencilTest = true;
+    state.stencilWriteMask = RendererStencilReceiveDecal;
+    graphics::StencilFace face;
+    face.compare = graphics::CompareFunction::Always;
+    face.pass = graphics::StencilOperation::Replace;
+    state.front = face;
+    state.back = face;
+    return state;
+}
+
 // 그림자 depth 상태다(보통 Z — LessEqual, 쓰기, 26.6절).
 graphics::DepthStencilState ShadowDepthState() noexcept {
     graphics::DepthStencilState state = DepthReadWrite();
@@ -295,6 +308,9 @@ struct DrawBatch {
     bool indirect = false;
     GraphBuffer indirectArgs;
     uint32 firstArg = 0;
+    // 스텐실 기준 값이다(base pass — decal을 받으면 RendererStencilReceiveDecal, 30.5절 RS7d0).
+    // 스텐실을 쓰지 않는 파이프라인은 무시한다.
+    uint32 stencilReference = 0;
 };
 
 // 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는
@@ -360,6 +376,7 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
         }
 
         commands.SetPipeline(draw.pipeline);
+        commands.SetStencilReference(draw.stencilReference);
         const MaterialDraw* material = draw.material;
         const SharedConstantSlotMap& slotMap =
             material != nullptr ? material->slotMap : record.slotMap;
@@ -1228,6 +1245,36 @@ RenderHandle RendererGpu::LatestGtaoHistory(RenderSceneId scene, ViewId view) co
     return RenderHandle{};
 }
 
+Result<void> RendererGpu::PrepareSceneDepth(graphics::Device& device) noexcept {
+    if (sceneDepthFormat_ != graphics::PixelFormat::Unknown) {
+        return Result<void>::Success();
+    }
+
+    constexpr graphics::PixelFormatCaps Needed =
+        graphics::PixelFormatCaps::DepthStencil | graphics::PixelFormatCaps::Sampled;
+    for (const graphics::PixelFormat format : RendererSceneDepthFormats) {
+        if (graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(format), Needed)) {
+            if (format != RendererSceneDepthFormats[0]) {
+                Log::Info(LogRenderer,
+                          "Renderer scene depth uses {Format}: the device cannot render and sample "
+                          "{Preferred}",
+                          graphics::PixelFormatName(format),
+                          graphics::PixelFormatName(RendererSceneDepthFormats[0]));
+            }
+
+            sceneDepthFormat_ = format;
+            return Result<void>::Success();
+        }
+    }
+
+    Log::Error(LogRenderer,
+               "Renderer scene depth needs a depth stencil format the device can render and "
+               "sample ({Preferred} or {Fallback}); scenes are not drawn",
+               graphics::PixelFormatName(RendererSceneDepthFormats[0]),
+               graphics::PixelFormatName(RendererSceneDepthFormats[1]));
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 Result<void> RendererGpu::PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept {
     if (hzb_.ready) {
         return Result<void>::Success();
@@ -1460,7 +1507,7 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
         request.state.depthStencil = DepthReadWrite();
     }
 
-    request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : RendererSceneDepthFormat;
+    request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : sceneDepthFormat_;
     request.state.raster = RasterFor(cull);
     request.state.drawConstantBytes = sizeof(MeshDrawConstants);
     request.state.bindings = MeshPassBindingNames();
@@ -2244,6 +2291,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (auto prepared = PrepareSceneDepth(device); !prepared) {
+        return prepared;
+    }
+
     if (auto prepared = PrepareHzb(device, cache); !prepared) {
         return prepared;
     }
@@ -2648,7 +2699,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     depth.depthCompare = graphics::CompareFunction::Equal;
                 }
 
-                request.state.depthStencil = depth;
+                request.state.depthStencil = WithReceiveDecalStencil(depth);
             } else if (pass == MeshPass::Translucent) {
                 // 투명(28.3절): SceneColor 하나, 깊이 시험만(쓰기 없음), 머티리얼 블렌드 모드의
                 // UE 블렌드다.
@@ -2682,7 +2733,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             request.state.depthFormat = pass == MeshPass::ShadowMaterial ? RendererShadowAtlasFormat
                                         : pass == MeshPass::Distortion
                                             ? graphics::PixelFormat::Unknown
-                                            : RendererSceneDepthFormat;
+                                            : sceneDepthFormat_;
             request.state.raster = RasterFor(batch.cull);
             request.state.drawConstantBytes = sizeof(MeshDrawConstants);
             request.state.bindings = MeshPassBindingNames();
@@ -2786,6 +2837,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             draw.instanceOffset = batch.offset;
             draw.instanceCount = batch.count;
             draw.material = drawMaterial.Value();
+            draw.stencilReference = pass == MeshPass::BasePass && batch.receivesDecals
+                                        ? RendererStencilReceiveDecal
+                                        : 0u;
             ++drawCount;
         }
 
@@ -3143,7 +3197,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         graphics::TextureDesc depthDesc;
         depthDesc.width = static_cast<uint32>(view.view.bufferSize.x);
         depthDesc.height = static_cast<uint32>(view.view.bufferSize.y);
-        depthDesc.format = RendererSceneDepthFormat;
+        depthDesc.format = sceneDepthFormat_;
         depthDesc.usage = graphics::TextureUsage::DepthStencil;
         auto depth = graph.CreateTexture(depthDesc, "SceneDepth");
         if (!depth) {
@@ -3548,6 +3602,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             depthTarget.texture = depth.Value();
             if (load) {
                 depthTarget.depthLoad = GraphLoadAction::Load;
+                depthTarget.stencilLoad = GraphLoadAction::Load;
             } else {
                 depthTarget.clearDepth = 0.0f;
             }
@@ -3854,8 +3909,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphDepthTarget depthTarget;
             depthTarget.texture = depth.Value();
             if (prepass) {
+                // 깊이는 읽기만 하지만 decal 수신 스텐실을 쓰므로 attachment는 쓰기 가능이다(UE
+                // DepthRead_StencilWrite — 장치에 깊이만 읽기 전용인 attachment가 없다,
+                // 파이프라인이 깊이 쓰기를 끈다, 30.5절 RS7d0).
                 depthTarget.depthLoad = GraphLoadAction::Load;
-                depthTarget.readOnly = true;
+                depthTarget.stencilLoad = GraphLoadAction::Load;
             } else {
                 depthTarget.clearDepth = 0.0f;
             }
@@ -3961,6 +4019,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphDepthTarget readDepth;
             readDepth.texture = depth.Value();
             readDepth.depthLoad = GraphLoadAction::Load;
+            readDepth.stencilLoad = GraphLoadAction::Load;
             readDepth.readOnly = true;
             velocityAccesses.ColorTarget(colorTarget)
                 .DepthTarget(readDepth)
@@ -4234,6 +4293,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphDepthTarget translucentDepth;
             translucentDepth.texture = depth.Value();
             translucentDepth.depthLoad = GraphLoadAction::Load;
+            translucentDepth.stencilLoad = GraphLoadAction::Load;
             translucentDepth.readOnly = true;
             translucentAccesses.ColorTarget(translucentColor)
                 .DepthTarget(translucentDepth)
