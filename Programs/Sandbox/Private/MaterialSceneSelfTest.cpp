@@ -1970,7 +1970,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     for (uint32 index = 0; index < DecalTestLightCount; ++index) {
         decalLightAdds[SceneELightCount + index] = {
             render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow + 1 + index, 1}},
-            DecalTestLight(index)};
+            DecalTestLight(DecalTestLightKinds[index])};
     }
 
     // AO decal 기준 프레임에 AO 상자 안 수신 끔 cube 둘째를 더한다(개정 148 — AO stage 스텐실).
@@ -5313,18 +5313,31 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                     }
                 }
 
-                const SceneRun* others[] = {&forcedPrepass, &withoutPrepass};
-                for (const SceneRun* other : others) {
-                    if (withPrepass.ok && other->ok) {
-                        Check(withPrepass.depth.Size() == other->depth.Size() &&
-                                  memcmp(withPrepass.depth.Data(), other->depth.Data(),
-                                         withPrepass.depth.Size()) == 0,
-                              "the depth is bit identical with and without the depth prepass");
-                        Check(withPrepass.color.Size() == other->color.Size() &&
-                                  memcmp(withPrepass.color.Data(), other->color.Data(),
-                                         withPrepass.color.Size()) == 0,
-                              "the scene color is identical with and without the depth prepass");
+                // 나머지 두 실행의 깊이·장면 색은 prepass 켬 실행과 bit 단위로 같다(실패하면 어느
+                // 실행인지 출력한다).
+                for (usize index = 1; index < sizeof(runs) / sizeof(runs[0]); ++index) {
+                    const SceneRun& other = *runs[index];
+                    if (!withPrepass.ok || !other.ok) {
+                        continue;
                     }
+
+                    const bool sameDepth = withPrepass.depth.Size() == other.depth.Size() &&
+                                           memcmp(withPrepass.depth.Data(), other.depth.Data(),
+                                                  withPrepass.depth.Size()) == 0;
+                    const bool sameColor = withPrepass.color.Size() == other.color.Size() &&
+                                           memcmp(withPrepass.color.Data(), other.color.Data(),
+                                                  withPrepass.color.Size()) == 0;
+                    if (!sameDepth || !sameColor) {
+                        printf("    %s run differs from the depth prepass run (depth %s, color "
+                               "%s)\n",
+                               cases[index].label, sameDepth ? "same" : "differs",
+                               sameColor ? "same" : "differs");
+                    }
+
+                    Check(sameDepth,
+                          "the depth is bit identical with and without the depth prepass");
+                    Check(sameColor,
+                          "the scene color is identical with and without the depth prepass");
                 }
             }
 

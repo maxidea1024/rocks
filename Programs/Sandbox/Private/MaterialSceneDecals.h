@@ -93,11 +93,13 @@ rocks::Span<const DecalTestSpec> DecalTestSpecs() noexcept;
 // → world다.
 rocks::Mat4d DecalReceiveOffCube() noexcept;
 
-// decal 프레임의 시험 광원 수와 광원이다(30.5절 개정 149): base color·법선 decal 상자 위에서 벽을
-// 스치듯 비추는 점광원(그림자 없음, 감쇠 반경 안에 다른 decal 상자가 없다)이라 decal이 바꾼
-// 반사율·법선이 장면 색을 경로 허용의 두 배보다 크게 바꾼다.
+// decal 프레임의 시험 광원 수와 광원이다(30.5절 개정 149): kind decal 상자 위에서 벽을 스치듯
+// 비추는 점광원(그림자 없음, 감쇠 반경 안에 다른 decal 상자가 없다)이다. 시험은 base color·법선
+// decal 위에 하나씩 두어 decal이 바꾼 반사율·법선이 장면 색을 경로 허용의 두 배보다 크게 바꾼다.
 inline constexpr rocks::uint32 DecalTestLightCount = 2;
-rocks::render::RenderLightDesc DecalTestLight(rocks::uint32 index) noexcept;
+inline constexpr DecalTestKind DecalTestLightKinds[DecalTestLightCount] = {
+    DecalTestKind::BaseColor, DecalTestKind::NormalRoughness};
+rocks::render::RenderLightDesc DecalTestLight(DecalTestKind kind) noexcept;
 
 // AO decal(TestContent M_DecalOcclusion — AO 0.25, RS7d4) 상자다(벽의 빈 자리, 다른 decal과 겹치지
 // 않는다).

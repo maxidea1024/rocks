@@ -68,10 +68,15 @@ constexpr double DecalLightIntensity = 100000.0;
 // 깨지지 않게 — 개정 149).
 constexpr double CaptureDecalFilterTexels = 20.0;
 constexpr double CaptureDecalExactTexels = 2.0 * CaptureDecalFilterTexels;
+// 꼬리 허용은 절대 + 상대(기준 값 — half HDR 값이 크면 1 ulp가 절대 허용을 넘는다)다.
 constexpr float CaptureDecalTailTolerance = 4.0e-3f;
+constexpr float CaptureDecalTailRelativeTolerance = 5.0e-3f;
 // 구마다 그 구만 가까운 texel 가운데 바뀐 비율 하한이다(개정 149 — 실측 0.445–0.557, 보수 구와
 // 필터 여유가 decal보다 넓다). 실측의 절반 남짓이다.
 constexpr float MinCaptureDecalChangedFraction = 0.25f;
+// 구마다 그 구만 가까운 texel 수 하한이다(실측 7946–8979 — 배치가 바뀌어 구가 겹치면 대조가
+// 공허해지지 않게, 실측의 절반 남짓).
+constexpr rocks::uint32 MinCaptureOwnTexels = 4000;
 // 대조 픽셀 하한(decal마다, 수신 끔 cube)이다.
 constexpr rocks::uint32 MinDecalPixels = 200;
 constexpr rocks::uint32 MinReceiveOffPixels = 20;
@@ -355,11 +360,8 @@ rocks::Mat4d DecalReceiveOffCube() noexcept {
         rocks::Vec4d(WallX - ReceiveOffCubeWallGap, center.y, center.z, 1.0));
 }
 
-rocks::render::RenderLightDesc DecalTestLight(rocks::uint32 index) noexcept {
-    const DecalTestKind kinds[DecalTestLightCount] = {DecalTestKind::BaseColor,
-                                                      DecalTestKind::NormalRoughness};
-    const rocks::Vec3d center = Specs[SpecIndexOf(kinds[index < DecalTestLightCount ? index : 0])]
-                                    .decalToWorld.GetTranslation();
+rocks::render::RenderLightDesc DecalTestLight(DecalTestKind kind) noexcept {
+    const rocks::Vec3d center = Specs[SpecIndexOf(kind)].decalToWorld.GetTranslation();
     rocks::render::RenderLightDesc desc;
     desc.position = rocks::Vec3d(WallX - DecalLightWallGap, center.y, center.z + DecalLightHeight);
     desc.attenuationRadius = DecalLightRadius;
@@ -446,13 +448,19 @@ void CheckCaptureDecalFrames(const char* label, const CaptureDecalReadback& base
                 }
 
                 bool finite = true;
+                // 꼬리 허용을 넘은 채널이 있는가와 가장 큰 차이다.
+                bool overTail = false;
                 float difference = 0.0f;
                 for (rocks::uint32 channel = 0; channel < 4; ++channel) {
                     const float after = HalfAt(decals.faces, texel * 4 + channel);
+                    const float before = HalfAt(baseline.faces, texel * 4 + channel);
                     finite = finite && rocks::math::IsFinite(after);
-                    difference = rocks::math::Max(
-                        difference,
-                        rocks::math::Abs(after - HalfAt(baseline.faces, texel * 4 + channel)));
+                    const float channelDifference = rocks::math::Abs(after - before);
+                    difference = rocks::math::Max(difference, channelDifference);
+                    overTail = overTail ||
+                               channelDifference >
+                                   CaptureDecalTailTolerance +
+                                       CaptureDecalTailRelativeTolerance * rocks::math::Abs(before);
                 }
 
                 nonFinite += finite ? 0u : 1u;
@@ -465,7 +473,7 @@ void CheckCaptureDecalFrames(const char* label, const CaptureDecalReadback& base
                     if (nearest > exactMargin) {
                         farChanged += same ? 0u : 1u;
                     } else {
-                        tailOver += difference <= CaptureDecalTailTolerance ? 0u : 1u;
+                        tailOver += overTail ? 1u : 0u;
                         tailMax = rocks::math::Max(tailMax, difference);
                     }
                 }
@@ -479,10 +487,10 @@ void CheckCaptureDecalFrames(const char* label, const CaptureDecalReadback& base
     for (rocks::uint32 index = 0; index < DecalTestSpecCount; ++index) {
         const bool drawn = dbufferDecals || Specs[index].kind == DecalTestKind::Emissive;
         const bool kindOk =
-            drawn ? ownTexels[index] > 0 &&
-                        static_cast<float>(ownChanged[index]) >=
-                            MinCaptureDecalChangedFraction * static_cast<float>(ownTexels[index])
-                  : ownChanged[index] == 0;
+            ownTexels[index] >= MinCaptureOwnTexels &&
+            (drawn ? static_cast<float>(ownChanged[index]) >=
+                         MinCaptureDecalChangedFraction * static_cast<float>(ownTexels[index])
+                   : ownChanged[index] == 0);
         kindsOk = kindsOk && kindOk;
         if (!kindOk) {
             printf("    %s capture %s decal: %u of %u texels near only this decal changed\n", label,
