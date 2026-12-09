@@ -300,9 +300,11 @@ TEST(LevelExpandedReference_EncodeSwapsRowsAndRestoresLevel) {
     CHECK(modules.Unregister());
 }
 
-// AdoptLevelBody: 대상 entity가 있는 World에서는 행을 되살리고(고아 0), 없는 World에서는 고아로
-// 센다. 어느 쪽이든 편입은 성공하고 Level 행은 빈다.
-TEST(LevelExpandedReference_AdoptLevelBodyRestoresAndCountsOrphans) {
+// AdoptLevelBody가 편입 뒤 행을 처리한다: 대상 entity가 World의 다른 Level에만 있으면 그 Actor로
+// 풀지 않고(행은 정의상 같은 Level — Prefab 14.8절 PF5f1 리뷰 반영) 고아로 세며, 대상이 없는
+// World에서도 고아로 센다. 어느 쪽이든 편입은 성공하고 Level 행은 빈다. 편입 Level 안 펼친 Actor로
+// 되살리는 길은 PrefabEditor 끝 시험(PF5f2 — 배치 hook이 펼친다)이 본다.
+TEST(LevelExpandedReference_AdoptLevelBodyCountsOrphans) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
     ModuleRegistration modules(types, allocator);
@@ -331,9 +333,11 @@ TEST(LevelExpandedReference_AdoptLevelBodyRestoresAndCountsOrphans) {
             const ObjectHandle expanded = target.Expand(ExpandedEntity);
             auto adopted = Adopt(allocator, types, *target.world, body);
             REQUIRE(adopted);
-            CHECK(adopted.Value().orphanedReferences == 0);
+            REQUIRE(!expanded.IsNull());
+            CHECK(target.world->FindActorByEntityId(ExpandedEntity) == expanded);
+            CHECK(adopted.Value().orphanedReferences == 1);
             CHECK(target.RowCount(adopted.Value().level) == 0);
-            CHECK(target.SingleOf(LoadedProbe(*target.world, adopted.Value().level)) == expanded);
+            CHECK(target.SingleOf(LoadedProbe(*target.world, adopted.Value().level)).IsNull());
             REQUIRE(target.world->Shutdown());
         }
 
