@@ -5,7 +5,7 @@ using Rocks.Build.Rules;
 // responses and the collision-enabled state (UE ECollisionChannel, ECollisionResponse, ECollisionEnabled), the per-channel response set, the
 // collision profile settings (branch Engine, section Collision — UE UCollisionProfile), the profile table built from them, collision
 // resolution, the body settings struct (UE FBodyInstance persistent fields), and the constraint value types with their validation (UE
-// FConstraintProfileProperties limits, drives and break settings — Docs/Design/PhysicsModule sections 8 and 9.2). Data only: no physics
+// FConstraintProfileProperties limits, drives and break settings — Docs/Design/PhysicsModule sections 8, 9.2 and 9.3). Data only: no physics
 // engine. World (PrimitiveComponent, PhysicsConstraintComponent) and PhysicsAssets (simple collision, physics assets) both depend on it, so
 // the types are defined once below both (World does not depend on asset modules). Engine Runtime module: ObjectRuntime for reflection,
 // CoreTypeBindings for the Vec3d and Rotator mirrors and Config for the settings struct. Generated

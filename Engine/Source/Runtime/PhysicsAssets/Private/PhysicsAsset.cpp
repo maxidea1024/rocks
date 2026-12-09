@@ -25,8 +25,7 @@ int32 PhysicsAsset::FindConstraintIndex(Name joint) const noexcept {
 }
 
 bool PhysicsAsset::IsCollisionEnabled(int32 first, int32 second) const noexcept {
-    const int32 count = static_cast<int32>(bodies.Size());
-    if (first == second || first < 0 || second < 0 || first >= count || second >= count) {
+    if (first == second) {
         return false;
     }
 
