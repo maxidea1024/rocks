@@ -135,7 +135,7 @@ AssetTypeHookContext::CallBaseRebuildSource(Span<const StringView> assignedField
 }
 
 AssetTypeHookRegistration::AssetTypeHookRegistration(AssetTypeHookRegistration&& other) noexcept
-    : table_(other.table_), type(other.type) {
+    : table_(other.table_), type(other.type), kind(other.kind) {
     other.table_ = nullptr;
 }
 
@@ -145,6 +145,7 @@ AssetTypeHookRegistration::operator=(AssetTypeHookRegistration&& other) noexcept
         Release();
         table_ = other.table_;
         type = other.type;
+        kind = other.kind;
         other.table_ = nullptr;
     }
 
@@ -157,7 +158,7 @@ AssetTypeHookRegistration::~AssetTypeHookRegistration() {
 
 void AssetTypeHookRegistration::Release() noexcept {
     if (table_ != nullptr) {
-        table_->Remove(type);
+        table_->Remove(type, kind);
         table_ = nullptr;
     }
 }
@@ -176,14 +177,18 @@ AssetTypeHookTable::~AssetTypeHookTable() {
 Result<AssetTypeHookRegistration> AssetTypeHookTable::Register(TypeId type,
                                                                AssetTypeHooks hooks) noexcept {
     using Out = AssetTypeHookRegistration;
-    if (type == TypeId{} || (hooks.tags == nullptr && hooks.buildDependencies == nullptr &&
-                             hooks.normalizeSettings == nullptr && hooks.rebuildSource == nullptr &&
-                             hooks.duplicate == nullptr && !hooks.valueGraphRepresentative)) {
+    const bool anyHook = hooks.tags != nullptr || hooks.buildDependencies != nullptr ||
+                         hooks.normalizeSettings != nullptr || hooks.rebuildSource != nullptr ||
+                         hooks.duplicate != nullptr || hooks.valueGraphRepresentative;
+    const bool extension = hooks.extension != nullptr;
+    // 확장 항목은 확장과 종류가 함께 있고 hook 칸이 없다(hook 조회와 섞이지 않는다).
+    if (type == TypeId{} || extension != (hooks.extensionKind != Guid{}) ||
+        (extension && anyHook) || (!extension && !anyHook)) {
         return Result<Out>::Failure(ErrorCode::InvalidArgument);
     }
 
     for (const Entry& entry : entries_) {
-        if (entry.type == type) {
+        if (entry.type == type && entry.hooks.extensionKind == hooks.extensionKind) {
             return Result<Out>::Failure(ErrorCode::AlreadyExists);
         }
     }
@@ -195,12 +200,27 @@ Result<AssetTypeHookRegistration> AssetTypeHookTable::Register(TypeId type,
     AssetTypeHookRegistration registration;
     registration.table_ = this;
     registration.type = type;
+    registration.kind = hooks.extensionKind;
     return Result<Out>::Success(Move(registration));
 }
 
-void AssetTypeHookTable::Remove(TypeId type) noexcept {
+const void* AssetTypeHookTable::FindExtension(TypeId type, Guid kind) const noexcept {
+    if (kind == Guid{}) {
+        return nullptr;
+    }
+
+    for (const Entry& entry : entries_) {
+        if (entry.type == type && entry.hooks.extensionKind == kind) {
+            return entry.hooks.extension;
+        }
+    }
+
+    return nullptr;
+}
+
+void AssetTypeHookTable::Remove(TypeId type, Guid kind) noexcept {
     for (usize index = 0; index < entries_.Size(); ++index) {
-        if (entries_[index].type == type) {
+        if (entries_[index].type == type && entries_[index].hooks.extensionKind == kind) {
             (void)entries_.TryRemoveAt(index);
             return;
         }
