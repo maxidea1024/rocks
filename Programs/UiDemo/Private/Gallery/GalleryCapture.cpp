@@ -1,6 +1,7 @@
 #include "GalleryCapture.h"
 
 #include "../DemoCapture.h"
+#include "GalleryMaterials.h"
 
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <Core/Math/MathUtility.h>
@@ -28,10 +29,22 @@ constexpr double CaptureFrameSeconds = 1.0 / 60.0;
 Result<void> Render(Allocator& allocator, UiRenderer& renderer, UiTextureId target,
                     Application& app, const SharedPtr<Element>& root, VectorImageAtlas& icons,
                     FontText& font, uint32 width, uint32 height, uint64 frame,
-                    Array<uint8>& rgba) noexcept {
+                    GalleryMaterials* materials, Array<uint8>& rgba) noexcept {
     const Vec2 size(static_cast<float>(width), static_cast<float>(height));
     if (auto arranged = app.PrepareLayout(Geometry::Root(size, {}), 1); !arranged) {
         return arranged;
+    }
+
+    // 배치가 얻은 에셋 lease를 끝까지 읽고 다시 배치한다(Ready가 되면 크기가 바뀐다 — 41.16절
+    // 10항).
+    if (materials != nullptr) {
+        if (auto settled = materials->SettleAssets(); !settled) {
+            return settled;
+        }
+
+        if (auto arranged = app.PrepareLayout(Geometry::Root(size, {}), 1); !arranged) {
+            return arranged;
+        }
     }
 
     // 탭마다 새 표면 기록기로 그린다(이전 경로처럼 보관 표면을 매번 처음부터 채운다).
@@ -104,7 +117,8 @@ Result<void> WritePpm(Allocator& allocator, StringView name, Span<const uint8> r
 Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
                             const SharedPtr<DockManager>& area, VectorImageAtlas& icons,
                             FontText& font, Span<const StringView> tabs, uint32 width,
-                            uint32 height, const SharedPtr<StyleRegistry>& styles) noexcept {
+                            uint32 height, const SharedPtr<StyleRegistry>& styles,
+                            GalleryMaterials* materials) noexcept {
     auto target = renderer.CreateRenderTarget(width, height, UiTextureSampling::Image);
     if (!target) {
         return Result<void>::Failure(target.Error());
@@ -131,6 +145,15 @@ Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
         app.SetStyleRegistry(styles);
     }
 
+    UiAssetResolver* assets = materials != nullptr ? materials->AssetResolver() : nullptr;
+    if (auto attached = app.SetAssetResolver(assets); !attached) {
+        return attached;
+    }
+
+    // 캡처 앱이 먼저 사라지지만 해석기 계약대로 명시로 뗀다.
+    ROCKS_ON_SCOPE_EXIT {
+        (void)app.SetAssetResolver(nullptr);
+    };
     app.SetRoot(host.Value());
     app.SetVectorImageResolver(&icons);
     uint64 frame = 0;
@@ -143,8 +166,9 @@ Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
 
         clock.Advance(CaptureFrameSeconds);
         app.BeginFrame();
-        auto rendered = Render(allocator, renderer, target.Value(), app, host.Value(), icons, font,
-                               width, height, frame++, rgba);
+        auto rendered =
+            Render(allocator, renderer, target.Value(), app, host.Value(), icons, font, width,
+                   height, frame++, assets != nullptr ? materials : nullptr, rgba);
         if (!rendered) {
             return rendered;
         }
@@ -218,7 +242,7 @@ Result<void> CaptureNotifications(Allocator& allocator, UiRenderer& renderer,
 
     Array<uint8> rgba(allocator);
     auto rendered = Render(allocator, renderer, target.Value(), app, host.Value(), icons, font,
-                           width, height, 0, rgba);
+                           width, height, 0, nullptr, rgba);
     app.SetRoot({});
     if (!rendered) {
         return rendered;
@@ -267,7 +291,7 @@ Result<void> CaptureElement(Allocator& allocator, UiRenderer& renderer,
     app.BeginFrame();
     Array<uint8> rgba(allocator);
     auto rendered = Render(allocator, renderer, target.Value(), app, element, icons, font, width,
-                           height, 0, rgba);
+                           height, 0, nullptr, rgba);
     if (!rendered) {
         return rendered;
     }

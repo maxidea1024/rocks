@@ -231,9 +231,12 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
 }
 
 void SkeletalMeshComponent::OnUnregister() noexcept {
-    // 해제 중에는 처리기를 부르지 않는다(활성 구간은 비우기만 — 38.10절 CM7e3).
+    // UE OnUnregister → UninitializeAnimation(AnimInstance.cpp:481–503): 활성 구간마다 끝을 낸다.
+    // World 철거 중(TearingDown·Destroyed)에는 처리기를 부르지 않고 비운다(Rocks).
     if (singleNodeActive_) {
-        StopSingleNode(false);
+        const bool tearingDown = !HasWorld() || GetWorld().State() == WorldState::TearingDown ||
+                                 GetWorld().State() == WorldState::Destroyed;
+        StopSingleNode(!tearingDown);
     }
 
     SkinnedMeshComponent::OnUnregister();
