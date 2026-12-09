@@ -761,6 +761,85 @@ TEST(ObjectRecord_RewriteRecordGuidsAllPositions) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 값 단위 Guid 다시 쓰기(RewriteWireValueGuids — Prefab 14.9절): 필드 하나의 payload만 넘겨도
+// Record·Record 목록·Optional·Map 값·ValueArray 원소·InstancedStruct 안 대상 struct가 바뀌고,
+// Record가 없는 wire(Guid 단일 값)는 0이다. 인자 오류 InvalidArgument, 손상 CorruptData.
+TEST(ObjectRecord_RewriteWireValueGuidsPayloadKinds) {
+    SystemAllocator allocator;
+    {
+        const Array<uint8> record = NestedRecord(allocator);
+        struct Expected {
+            Guid field;
+            usize changed;
+        };
+
+        const Expected cases[] = {{FieldRecord, 1},       {FieldList, 2},  {FieldOptional, 1},
+                                  {FieldMap, 1},          {FieldArray, 1}, {FieldInstanced, 1},
+                                  {FieldInstancedMap, 1}, {FieldDeep, 1},  {FieldOther, 0}};
+        for (const Expected& expected : cases) {
+            RecordUnit unit;
+            bool found = false;
+            REQUIRE(FindRecordUnit(allocator, record.View(), Span<const Guid>(&expected.field, 1),
+                                   unit, found));
+            REQUIRE(found);
+            Array<uint8> payload(allocator);
+            REQUIRE(payload.TryAppend(unit.payload));
+            auto changed = RewriteWireValueGuids(allocator, unit.wireType,
+                                                 Span<uint8>(payload.Data(), payload.Size()),
+                                                 TargetStruct, EntityMember, MapFrom, nullptr);
+            REQUIRE(changed);
+            CHECK(changed.Value() == expected.changed);
+            CHECK(payload.Size() == unit.payload.Size());
+            auto again = RewriteWireValueGuids(allocator, unit.wireType,
+                                               Span<uint8>(payload.Data(), payload.Size()),
+                                               TargetStruct, EntityMember, MapFrom, nullptr);
+            REQUIRE(again);
+            CHECK(again.Value() == 0);
+        }
+
+        // 단위 끝이 멤버 Guid 자체인 값(wire Guid)은 내려갈 Record가 없다 — 0, 바뀌지 않는다.
+        ArchiveWriter leaf(allocator);
+        REQUIRE(leaf.WriteGuid(FromValue));
+        Array<uint8> leafBytes(allocator);
+        REQUIRE(leafBytes.TryAppend(leaf.View()));
+        auto leafChanged = RewriteWireValueGuids(allocator, Wire(WireType::Guid),
+                                                 Span<uint8>(leafBytes.Data(), leafBytes.Size()),
+                                                 TargetStruct, EntityMember, MapFrom, nullptr);
+        REQUIRE(leafChanged);
+        CHECK(leafChanged.Value() == 0);
+        auto leafReader = ArchiveReader::Create(leafBytes.View());
+        REQUIRE(leafReader);
+        auto leafGuid = leafReader.Value().ReadGuid();
+        REQUIRE(leafGuid);
+        CHECK(leafGuid.Value() == FromValue);
+
+        RecordUnit list;
+        bool listFound = false;
+        REQUIRE(FindRecordUnit(allocator, record.View(), Span<const Guid>(&FieldList, 1), list,
+                               listFound));
+        REQUIRE(listFound);
+        Array<uint8> listBytes(allocator);
+        REQUIRE(listBytes.TryAppend(list.payload));
+        auto invalid = RewriteWireValueGuids(allocator, list.wireType,
+                                             Span<uint8>(listBytes.Data(), listBytes.Size()),
+                                             TypeId{}, EntityMember, MapFrom, nullptr);
+        REQUIRE(!invalid);
+        CHECK(invalid.Error() == ErrorCode::InvalidArgument);
+        auto noField = RewriteWireValueGuids(allocator, list.wireType,
+                                             Span<uint8>(listBytes.Data(), listBytes.Size()),
+                                             TargetStruct, Guid{}, MapFrom, nullptr);
+        REQUIRE(!noField);
+        CHECK(noField.Error() == ErrorCode::InvalidArgument);
+        auto corrupt = RewriteWireValueGuids(allocator, list.wireType,
+                                             Span<uint8>(listBytes.Data(), listBytes.Size() - 1),
+                                             TargetStruct, EntityMember, MapFrom, nullptr);
+        REQUIRE(!corrupt);
+        CHECK(corrupt.Error() == ErrorCode::CorruptData);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 노드 기준 Record: 선언 subobject 노드는 소유 클래스의 subobject 기본값 레코드(SubobjectGuid로
 // 고른 항목), 그 밖은 클래스 레코드다. owner가 있는데 subobject 0·표에 없는 SubobjectGuid는
 // InvalidArgument다.

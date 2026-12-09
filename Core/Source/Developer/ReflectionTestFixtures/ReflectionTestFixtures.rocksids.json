@@ -5571,8 +5571,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder::lockedId",
+      "id": "a9a5748a7ec54b5f9025617397706090",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder::lockedIds",
+      "id": "0f0e167903324d998c9baa18d4b8a3bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::WeakRestoreHolder::watched",
       "id": "3f95679e42f74fe38371cc514f3441fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder::watchedId",
+      "id": "deac74d41fde41f28cac1865f75eaddd",
       "aliases": [],
       "retired": false
     },

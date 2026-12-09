@@ -1628,14 +1628,42 @@ FieldValue RestoreValue(ObjectRegistry& registry, ObjectHandle target) noexcept 
     return value;
 }
 
-// 객체 밖 최상위 필드(XF-D7)의 로드 복원 쓰기다(PathRestoreWeakReference — Docs/Design/Prefab/
-// 11-Pf5Placement.ko.md 14.8절): 최상위 값을 host load로 상자에 분리하고, 상자 위에서 ReadOnly를
-// 막지 않고 쓴 뒤 묶음 게시 구간에서 host 준비·확정으로 넣는다(검증 hook 상자 경로와 같은 흐름 —
-// setter·통지 없음, 되쓰기 상자라 ReadOnly 자리에도 놓는다). 실패하면 값은 그대로다. 상자 위
-// 경로는 원래 경로 그대로다(상자의 첫 단계가 최상위 필드다).
-Result<void> RestoreExternalWeak(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                 ObjectHandle object, PropertyPath path, const FieldValue& value,
-                                 PropertyPathFailure* failure) noexcept {
+// 값 복원 쓰기(PathRestoreValue)가 받는 값 종류인지다(참조가 아닌 단일 값 — 14.9절).
+bool IsRestorableValueKind(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::Bool:
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::Float32:
+    case ValueKind::Float64:
+    case ValueKind::Guid:
+    case ValueKind::Utf8String:
+    case ValueKind::Enum:
+    case ValueKind::AssetId:
+    case ValueKind::SoftObjectReference:
+    case ValueKind::Digest256:
+    case ValueKind::Name:
+    case ValueKind::ClassReference:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// 객체 밖 최상위 필드(XF-D7)의 로드 복원 쓰기다(PathRestoreWeakReference·PathRestoreValue —
+// Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8·14.9절): 최상위 값을 host load로 상자에 분리하고,
+// 상자 위에서 ReadOnly를 막지 않고 쓴 뒤 묶음 게시 구간에서 host 준비·확정으로 넣는다(검증 hook
+// 상자 경로와 같은 흐름 — setter·통지 없음, 되쓰기 상자라 ReadOnly 자리에도 놓는다). 실패하면 값은
+// 그대로다. 상자 위 경로는 원래 경로 그대로다(상자의 첫 단계가 최상위 필드다).
+Result<void> RestoreExternal(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             ObjectHandle object, PropertyPath path, const FieldValue& value,
+                             PropertyPathFailure* failure) noexcept {
     const PathStep top{path.steps[0].fieldId, 0, PathSelector::None};
     const PropertyPath unit{Span<const PathStep>(&top, 1), path.keys};
     const PathTarget target(object);
@@ -1707,12 +1735,13 @@ Result<void> PathCheckWrite(ObjectRegistry& registry, const ObjectAccessContext&
     return PathRunner::Run(cursor, path);
 }
 
-Result<void> PathRestoreWeakReference(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                      ObjectHandle object, PropertyPath path, ObjectHandle target,
-                                      PropertyPathFailure* failure) noexcept {
-    // 통지 묶음을 열지 않고 setter 경유(RedirectHooks)도 켜지 않는다 — 로드 fixup은 구독자·사용자
-    // 코드를 부르지 않는다.
-    const FieldValue value = RestoreValue(registry, target);
+namespace {
+
+// 로드 복원 쓰기 본체다(PathRestoreWeakReference·PathRestoreValue). 통지 묶음을 열지 않고 setter
+// 경유(RedirectHooks)도 켜지 않는다 — 로드 fixup은 구독자·사용자 코드를 부르지 않는다.
+Result<void> RestoreWrite(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle object, PropertyPath path, const FieldValue& value,
+                          PropertyPathFailure* failure) noexcept {
     {
         detail::PathCursor cursor = PathRunner::Make(
             registry, access, PathTarget(object), PathOperation::Write, &value, nullptr, failure);
@@ -1724,7 +1753,25 @@ Result<void> PathRestoreWeakReference(ObjectRegistry& registry, const ObjectAcce
     }
 
     // 객체 밖 최상위 필드는 상자 경유로 쓴다(Run이 최상위 단계를 남겼다).
-    return RestoreExternalWeak(registry, access, object, path, value, failure);
+    return RestoreExternal(registry, access, object, path, value, failure);
+}
+
+} // namespace
+
+Result<void> PathRestoreWeakReference(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      ObjectHandle object, PropertyPath path, ObjectHandle target,
+                                      PropertyPathFailure* failure) noexcept {
+    return RestoreWrite(registry, access, object, path, RestoreValue(registry, target), failure);
+}
+
+Result<void> PathRestoreValue(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle object, PropertyPath path, const FieldValue& value,
+                              PropertyPathFailure* failure) noexcept {
+    if (!IsRestorableValueKind(value.kind)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return RestoreWrite(registry, access, object, path, value, failure);
 }
 
 Result<void> PathCheckRestoreWeakReference(ObjectRegistry& registry,

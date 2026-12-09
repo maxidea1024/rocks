@@ -198,6 +198,7 @@ struct World {
         // 상자 진입 함수다(생성 표·MakeExternalFieldOps와 같다 — 상자 경유 쓰기가 쓴다).
         weak.enter =
             &detail::PathEnterDetached<ValueKind::WeakObjectReference, WeakObjectRef<Scripted>>;
+        external.enter = &detail::PathEnterDetached<ValueKind::Int32, int32>;
         weak.encodeValue = &EncodeCount;
         weak.decodeValue = &DecodeCount;
         weak.load = &LoadTarget;
@@ -218,7 +219,7 @@ struct World {
         fields[0].id = CountId;
         fields[0].name = {"Count", 5};
         fields[0].value = {ValueKind::Int32, TypeId{}};
-        fields[0].flags = static_cast<uint32>(FieldFlags::Notify);
+        fields[0].flags = countFlags;
         fields[1].id = TargetId;
         fields[1].name = {"Target", 6};
         fields[1].value = {ValueKind::WeakObjectReference, ScriptedType};
@@ -259,6 +260,8 @@ struct World {
     const RuntimeFieldOps* boundTarget = nullptr;
     // Target 필드 플래그다(Register 전에 정한다).
     uint32 targetFlags = 0;
+    // Count 필드 플래그다(Register 전에 정한다).
+    uint32 countFlags = static_cast<uint32>(FieldFlags::Notify);
 };
 
 FieldValue IntValue(Allocator& allocator, int32 value) noexcept {
@@ -359,6 +362,45 @@ TEST(ExternalFieldAccess_RestoreWeakTarget) {
             CHECK(world.store.targets[world.store.IndexOf(handle)] == target);
             REQUIRE(PathRestoreWeakReference(registry, access, handle, path, ObjectHandle{}));
             CHECK(world.store.targets[world.store.IndexOf(handle)].IsNull());
+            CHECK(notified == 0);
+            CHECK(registry.Unsubscribe(access, subscription.Value()));
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        CHECK(world.store.count == 0);
+    }
+}
+
+// 값 복원 쓰기(PathRestoreValue — Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절)도 객체 밖 최상위
+// 필드를 상자 경유로 쓴다: ReadOnly Notify 자리를 PathWrite는 거부하지만 복원 쓰기는 알리지 않고
+// 쓴다.
+TEST(ExternalFieldAccess_RestoreValue) {
+    SystemAllocator allocator;
+    {
+        World world(allocator);
+        world.countFlags =
+            static_cast<uint32>(FieldFlags::ReadOnly) | static_cast<uint32>(FieldFlags::Notify);
+        REQUIRE(world.Register());
+        ObjectRegistry registry(allocator, world.types, {0x584651, 8});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        {
+            auto object = registry.NewObject<Scripted>(access, ScriptedType);
+            REQUIRE(object);
+            const ObjectHandle handle = object.Value().Handle();
+            const PathStep steps[] = {{CountId}};
+            const PropertyPath path{Span<const PathStep>(steps, 1)};
+            CHECK(PathWrite(registry, access, handle, path, IntValue(allocator, 5)).Error() ==
+                  ErrorCode::Unsupported);
+            CHECK(*world.store.Find(handle) == InitialCount);
+
+            uint32 notified = 0;
+            auto subscription = registry.TrySubscribe(
+                access, handle, NotifyTarget{CountId},
+                FieldChangeDelegate::CreateLambda(
+                    [&notified](ObjectHandle, Guid) noexcept { ++notified; }));
+            REQUIRE(subscription);
+            REQUIRE(PathRestoreValue(registry, access, handle, path, IntValue(allocator, 5)));
+            CHECK(*world.store.Find(handle) == 5);
             CHECK(notified == 0);
             CHECK(registry.Unsubscribe(access, subscription.Value()));
         }

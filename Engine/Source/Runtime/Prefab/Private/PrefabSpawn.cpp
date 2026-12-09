@@ -79,8 +79,7 @@ Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
 }
 
 // 삭제 노드의 NodeGuid → 빈 Guid(그 SoftEntityId 값을 지운다)다.
-Result<void> AddRemovedEntities(void* user, Span<const EntityRemap>,
-                                Array<EntityRemap>& out) noexcept {
+Result<void> AddRemovedEntities(void* user, Array<EntityRemap>& out) noexcept {
     const auto& remap = *static_cast<const InstanceRemap*>(user);
     for (usize node = 0; node < remap.nodes.Size(); ++node) {
         if (remap.nodes[node].IsNull() &&
