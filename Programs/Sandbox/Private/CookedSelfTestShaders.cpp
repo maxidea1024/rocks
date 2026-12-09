@@ -98,7 +98,35 @@ bool CookedSelfTestShaders::Cooks(graphics::Backend backend) const noexcept {
         }
     }
 
+    // 미리보기 backend(시험 콘텐츠의 OpenGL ES — Renderer 31.10절 RS8c2)도 쿠킹 형식이 있다.
+    for (const graphics::Backend cooked : source_->PreviewBackends()) {
+        if (cooked == backend) {
+            return true;
+        }
+    }
+
     return false;
+}
+
+bool CookedSelfTestShaders::SameShippingBackends(
+    const CookedSelfTestShaders& other) const noexcept {
+    if (!ready_ || !other.ready_) {
+        return false;
+    }
+
+    const Span<const graphics::Backend> mine = source_->Backends();
+    const Span<const graphics::Backend> theirs = other.source_->Backends();
+    bool same = mine.Size() == theirs.Size();
+    for (usize index = 0; same && index < mine.Size(); ++index) {
+        const Span<const StringView> left = source_->Formats(mine[index]);
+        const Span<const StringView> right = other.source_->Formats(theirs[index]);
+        same = mine[index] == theirs[index] && left.Size() == right.Size();
+        for (usize format = 0; same && format < left.Size(); ++format) {
+            same = left[format] == right[format];
+        }
+    }
+
+    return same;
 }
 
 void CookedSelfTestShaders::Prepare(bool testContent) noexcept {

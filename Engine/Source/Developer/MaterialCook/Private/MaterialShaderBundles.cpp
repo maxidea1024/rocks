@@ -539,8 +539,9 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
         counter.Begin(package->asset);
         pending.Clear();
         uint32 formatIndex = 0;
-        for (const String& backend : profile.graphicsBackends) {
-            const ShaderFormatList* list = profile.shaderFormats.Find(backend);
+        for (usize backend = 0; backend < ShaderCookBackendCount(profile); ++backend) {
+            const ShaderFormatList* list =
+                profile.shaderFormats.Find(ShaderCookBackendAt(profile, backend));
             if (list == nullptr) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }

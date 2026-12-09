@@ -41,6 +41,6 @@
 | 전역 셰이더(머티리얼 없음) | light grid CS, HZB CS, `DeferredLightingPass` PS, 하늘·안개 PS, tone map·TAA·bloom | `RendererShaders` 정적 등록(셰이더 시스템 12.2절) | 형식·퍼뮤테이션 |
 | pass 셰이더(머티리얼 결합) | 14.3절 표 | `RendererShaders` 정적 등록, 머티리얼 쿠킹이 곱한다 | 형식 × 정점 입력 타입(SX4) × `MaterialShaderTraits`(14.3절) |
 
-- 전역 셰이더 퍼뮤테이션 예: `DeferredLightingPass` {GBuffer profile 4} × {동적 GI 표본 0·1} × {contact shadow 0·1}, light grid CS {HZB 판정 0·1}.
+- 전역 셰이더 퍼뮤테이션 예: `DeferredLightingPass` {E 유무 2}(D는 퍼뮤테이션 아님 — 32.3절) × {동적 GI 표본 0·1} × {contact shadow 0·1}, light grid CS {HZB 판정 0·1}.
 - GPU Scene 읽기: 정점 셰이더가 typed buffer에서 인스턴스 변환을 읽는다(GLES VS storage block 0 때문에 모든 backend 같은 방식, 결정 RN9). UE ES3.1은 primitive UBO 경로를 따로 둔다(`SH/SceneData.ush:40–46, 1293`).
 - 정점 입력 타입(RenderBase 10절)은 1차로 정적 메시 하나, skinned는 RS12다.

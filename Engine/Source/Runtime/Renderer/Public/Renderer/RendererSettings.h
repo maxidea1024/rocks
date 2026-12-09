@@ -13,6 +13,9 @@
 //   실제 용량은 GpuSceneCapacityFor(장치 typed buffer 원소 수 ÷ 11과의 작은 값)다.
 // - render.depth_prepass(Boot, 0·1, 기본 1): base pass 앞에 depth prepass를 그리는가다(23.5절 —
 //   끄면 base pass가 깊이를 쓰고 velocity·HZB가 그 깊이를 쓴다).
+// - render.msaa_count(Boot, 1·2·4, 기본 1): Forward+ 주 view의 MSAA 표본 수다(31.2절 결정 RS8-1 —
+//   UE r.MSAACount, AA 방식과 따로). 장치가 낮출 수 있고(SelectMsaaSampleCount) Deferred·capture
+//   view는 1표본이다.
 // - render.path(Boot, 0·1, 기본 0): 호스트 장면 view의 렌더 경로다(28.6절 — 0 Forward+, 1 Deferred,
 //   UE r.ForwardShading 자리. 렌더러는 view마다 경로를 받고 호스트가 이 값을 준다).
 // - render.light_grid.pixel_size(Boot, 8–256, 기본 64)·render.light_grid.size_z(Boot, 2–256,
@@ -27,6 +30,10 @@
 // - render.temporal_aa.upsampling(실행 중 변경, 0·1, 기본 1): 호스트 장면 view의 TAA 방식이다
 //   (29.9절 RS6d2 — UE r.TemporalAA.Upsampling). 1은 MainUpsampling(출력 크기), 0은 Main(render
 //   크기) 뒤 spatial upscale이다. 호스트가 PostSettings::temporalUpsampling에 준다.
+// - render.subsurface.transmittance_distance(실행 중 변경, m, 0.05–1, 기본 0.15): Subsurface 모델의
+//   subsurface 색을 이 거리의 투과율로 본다(32.3절 RS9a1 — UE
+//   r.SSS.SubSurfaceColorAsTansmittanceAtDistance). 호스트가
+//   ViewDesc::subsurfaceTransmittanceDistance에 준다(View 상수 subsurfaceTransmittanceDistance).
 //
 // 사용 예:
 //   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
@@ -49,6 +56,14 @@ ROCKS_RENDERER_API uint32 GpuSceneMaxInstancesSetting() noexcept;
 // 설정 render.depth_prepass 값이다(등록 전이면 기본값 — 켬). RendererGpuDesc::depthPrepass에 준다.
 ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
 
+// 설정 render.dbuffer 값이다(등록 전이면 기본값 — 켬, UE r.DBuffer).
+// RendererGpuDesc::dbufferDecals에 준다.
+ROCKS_RENDERER_API bool DBufferDecalsSetting() noexcept;
+
+// 설정 render.msaa_count 값이다(등록 전이면 기본값 1 — 1·2·4). RendererGpuDesc::msaaSampleCount에
+// 준다.
+ROCKS_RENDERER_API uint32 MsaaCountSetting() noexcept;
+
 // 설정 render.path 값이다(등록 전이면 기본값 — Forward+). 호스트가 ViewDesc::renderPath에 준다.
 ROCKS_RENDERER_API RenderPath RenderPathSetting() noexcept;
 
@@ -57,6 +72,10 @@ ROCKS_RENDERER_API float ScreenPercentageSetting() noexcept;
 
 // 설정 render.temporal_aa.upsampling 값이다(등록 전이면 기본값 — MainUpsampling).
 ROCKS_RENDERER_API bool TemporalUpsamplingSetting() noexcept;
+
+// 설정 render.subsurface.transmittance_distance 값이다(m, 등록 전이면 기본값 0.15 — 범위는
+// RenderData/ViewDesc.h). 호스트가 ViewDesc::subsurfaceTransmittanceDistance에 준다.
+ROCKS_RENDERER_API float SubsurfaceTransmittanceDistanceSetting() noexcept;
 
 // light grid 설정 값이다(등록 전이면 기본값). RendererDesc::lightGrid에 준다.
 ROCKS_RENDERER_API LightGridSettings LightGridSettingsFromCVars() noexcept;

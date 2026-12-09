@@ -65,9 +65,16 @@ public:
         : registry_(registry) {
     }
 
+    // previewBackend면 D3D12는 미리보기 backend이고 출시 backend는 Vulkan이다(Renderer 31.10절
+    // RS8c2 — 미리보기 backend 장치도 쿠킹 형식을 고른다).
     Span<const graphics::Backend> Backends() const noexcept override {
-        return cookedBackend ? Span<const graphics::Backend>(&d3d12_, 1)
-                             : Span<const graphics::Backend>(&vulkan_, 1);
+        return cookedBackend && !previewBackend ? Span<const graphics::Backend>(&d3d12_, 1)
+                                                : Span<const graphics::Backend>(&vulkan_, 1);
+    }
+
+    Span<const graphics::Backend> PreviewBackends() const noexcept override {
+        return cookedBackend && previewBackend ? Span<const graphics::Backend>(&d3d12_, 1)
+                                               : Span<const graphics::Backend>();
     }
 
     Span<const StringView> Formats(graphics::Backend backend) const noexcept override {
@@ -133,6 +140,7 @@ public:
     ProjectLibrary project = ProjectLibrary::Missing;
     bool hasFormat = true;
     bool cookedBackend = true;
+    bool previewBackend = false;
     ErrorCode error = ErrorCode::None;
 
 private:
@@ -357,14 +365,26 @@ TEST(RenderBase_EngineRenderResourcesPreferCookedLibraries) {
         resources.Retire(device);
     }
 
-    // backend는 쿠킹에 있는데 그 형식의 라이브러리가 없으면 공급자로 넘기지 않고 Unsupported다.
+    // 장치 backend(D3D12)가 미리보기 backend면(출시 backend Vulkan) 쿠킹 원천에서 연다(Renderer
+    // 31.10절 RS8c2 — 미리보기 backend도 쿠킹 형식이 있다).
     cooked.cookedBackend = true;
+    cooked.previewBackend = true;
+    {
+        EngineRenderResources resources(Allocator_());
+        REQUIRE(resources.Open(device, host));
+        CHECK(resources.OpenedFromCookedLibrary() && cooked.reads == 4 && provider.requests == 1);
+        CHECK(resources.FormatId() == StringView("D3D12_SM6"));
+        resources.Retire(device);
+    }
+
+    // backend는 쿠킹에 있는데 그 형식의 라이브러리가 없으면 공급자로 넘기지 않고 Unsupported다.
+    cooked.previewBackend = false;
     cooked.hasFormat = false;
     {
         EngineRenderResources resources(Allocator_());
         CHECK(resources.Open(device, host).Error() == ErrorCode::Unsupported);
         CHECK(resources.Problem().Contains(StringView("no library of this kind")));
-        CHECK(cooked.reads == 3 && provider.requests == 1);
+        CHECK(cooked.reads == 5 && provider.requests == 1);
     }
 
     cooked.hasFormat = true;

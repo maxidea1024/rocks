@@ -51,6 +51,9 @@ float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     lit.shading = ForwardShadingParameters(surface);
     // UE forward는 직접광에 AO 1을 넘긴다(ForwardLightingCommon.ush:357).
     lit.ambientOcclusion = 1.0;
+    // GBuffer AO와 같은 식이다(Subsurface back scatter — 두 경로 같은 값, 32.3절).
+    lit.gbufferAmbientOcclusion =
+        GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
     return EvaluateDirectLighting(lit);
 }
 
@@ -66,17 +69,20 @@ float ForwardIndirectOcclusion(float4 svPosition) {
 }
 
 // 머티리얼 표면의 sky light 기여다(30.2절 RS7a2 — UE forward base pass·투명 TLM_SurfaceForwardShading).
-// Unlit 등 조명을 받지 않는 모델은 0이다. indirectOcclusion은 화면 AO(불투명 base pass — ForwardIndirectOcclusion,
-// 투명은 1)이고 sky diffuse와 반사 결과에 곱한다(UE BasePassPixelShader.usf:1371–1374·1504 — 머티리얼 AO와 곱).
+// Unlit과 렌더러가 평가하지 않는 모델은 0이다. indirectOcclusion은 화면 AO(불투명 base pass —
+// ForwardIndirectOcclusion, 투명은 1)이고 sky diffuse와 반사 결과에 곱한다(UE BasePassPixelShader.usf:1371–1374·1504
+// — 머티리얼 AO와 곱). 모델별 간접광은 32.3절 RS9a1이다(반사 capture face view는 specular를 지우므로 ClearCoat 두
+// 층을 쓰지 않는다).
 float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion) {
     const ShadingParameters shading = ForwardShadingParameters(surface);
-    if (shading.shadingModel != ShadingModelDefaultLit) {
+    if (shading.shadingModel == ShadingModelUnlit || !shading.supported) {
         return float3(0.0, 0.0, 0.0);
     }
 
-    const float roughness = reflectionCaptureParameters.x != 0u ? 1.0 : saturate(surface.roughness);
+    const bool captureFace = reflectionCaptureParameters.x != 0u;
+    const float roughness = captureFace ? 1.0 : saturate(surface.roughness);
     const float viewDepth = mul(float4(inputs.translatedWorldPosition, 1.0), translatedWorldToView).z;
-    return ForwardSkyLighting(inputs.pixelNormal, inputs.cameraVector, shading.diffuseColor, shading.f0,
-                              surface.baseColor, roughness, saturate(surface.ambientOcclusion),
-                              indirectOcclusion, inputs.translatedWorldPosition, inputs.svPosition, viewDepth);
+    return ForwardSkyLighting(shading, inputs.pixelNormal, inputs.cameraVector, roughness,
+                              saturate(surface.ambientOcclusion), indirectOcclusion, inputs.translatedWorldPosition,
+                              inputs.svPosition, viewDepth, !captureFace && SkyLightingUsesClearCoatLayers(shading));
 }

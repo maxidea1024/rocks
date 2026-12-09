@@ -71,7 +71,7 @@ offset size 필드
 |---|---|---|
 | 패키지(에디터·쿠킹) | `PackageFormatVersion` | 4 |
 | sidecar(.rbsc·.rbso) | `SidecarFormatVersion` | 2 |
-| 쿠킹 매니페스트 | `CookedManifestFormatVersion` | 6 |
+| 쿠킹 매니페스트 | `CookedManifestFormatVersion` | 7 |
 | 쿠커 cookKey | `CookerVersion` | 2 |
 | AssetIndex 캐시 | `AssetIndexCacheFormatVersion` | 3 |
 | import 기록 | `ImportRecordVersion` | 3 |

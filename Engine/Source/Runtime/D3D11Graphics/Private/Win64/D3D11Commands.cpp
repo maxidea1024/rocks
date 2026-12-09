@@ -170,6 +170,7 @@ Result<void> D3D11Device::CreatePipelineStates(const PipelineDesc& desc,
 
     record.topology = TopologyOf(desc.topology);
     record.writesDepthStencil = PipelineWritesDepthStencil(desc);
+    record.sampleCount = desc.sampleCount;
     return Result<void>::Success();
 }
 
@@ -517,7 +518,7 @@ bool D3D11Device::PrepareDraw(bool indexed) noexcept {
     if (!recording_ || pipeline == nullptr || pipeline->compute ||
         (target_.colorCount == 0 && target_.depth.IsNull()) || !StreamsBound() ||
         !BufferViewsBound() || (target_.depthReadOnly && pipeline->writesDepthStencil) ||
-        !ApplyConstants(*pipeline)) {
+        pipeline->sampleCount != target_.sampleCount || !ApplyConstants(*pipeline)) {
         return false;
     }
 
@@ -765,12 +766,11 @@ Result<void> D3D11Device::CopyTexture(TextureHandle destination, TextureHandle s
     const PixelFormatInfo& info = GetPixelFormatInfo(from->format);
     if (destination == source || to->view || from->view || to->width != from->width ||
         to->height != from->height || to->format != from->format || info.planeCount > 1 ||
-        to->sampleCount > 1 || from->sampleCount > 1 ||
-        to->dimension != TextureDimension::Texture2D ||
+        to->sampleCount != from->sampleCount || to->dimension != TextureDimension::Texture2D ||
         from->dimension != TextureDimension::Texture2D || attached(destination) ||
         attached(source)) {
         auto failed = Fail("texture copy needs two distinct non-view single-plane 2D textures of "
-                           "the same size and format outside the current pass");
+                           "the same size, format and sample count outside the current pass");
         (void)failed;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

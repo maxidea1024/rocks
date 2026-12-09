@@ -780,6 +780,18 @@ TEST(StaticMeshCook_HelpersAndRegistration) {
     REQUIRE(scene.ready);
     CHECK(StaticMeshProfileHasDevice(scene.profile) &&
           StaticMeshColorFormat(scene.profile) == MeshColorFormat::Bgra8Unorm);
+    // 미리보기 OpenGL 장치도 쿠킹 메시를 그린다(Renderer 31.10절 RS8c2 — GLES에 BGRA 정점 형식이
+    // 없다).
+    {
+        TargetProfile preview(scene.allocator);
+        REQUIRE(preview.graphicsBackends.TryEmplaceBack(scene.allocator));
+        REQUIRE(preview.graphicsBackends[0].TryAssign("D3D12"));
+        CHECK(StaticMeshColorFormat(preview) == MeshColorFormat::Bgra8Unorm);
+        REQUIRE(preview.previewGraphicsBackends.TryEmplaceBack(scene.allocator));
+        REQUIRE(preview.previewGraphicsBackends[0].TryAssign("OpenGL"));
+        CHECK(StaticMeshColorFormat(preview) == MeshColorFormat::UByte4Unorm);
+    }
+
     DefaultCookProcessor fallback;
     CookProcessorTable table(scene.allocator, scene.types, fallback);
     StaticMeshCookProcessor processor;

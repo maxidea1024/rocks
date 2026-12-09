@@ -42,7 +42,7 @@ Engine/Shaders/
     Skinning/      A22  GPU skinning·morph·tangent 재계산
 ```
 
-- 후속 영역(A24–A35)은 들일 때 `Private/<기능>/` 폴더를 더한다(예: `Private/VirtualGeometry/`). 지금은 폴더를 만들지 않는다.
+- 후속 영역(A24–A35)은 들일 때 `Private/<기능>/` 폴더를 더한다(예: `Private/Polyte/`). 지금은 폴더를 만들지 않는다.
 - 렌더러 pass 셰이더(`RendererShaders` 모듈이 등록하는 타입, RN 3.2절)의 원문도 이 트리에 있다. 셰이더 타입 C++ 등록은 각 모듈이, 원문은 `Engine/Shaders`가 갖는다(UE와 같다).
 - 엔진 밖(플러그인·프로젝트) 셰이더는 `/Plugin/<이름>`·`/Project` 아래에 두고 `/Engine/Private/...` 라이브러리를 include할 수 있다(SS SC2는 루트 사이 include를 막지 않는다). 엔진 라이브러리는 그래서 사실상 공개 API이며, 3.5절 함수 규칙이 그 계약이다.
 

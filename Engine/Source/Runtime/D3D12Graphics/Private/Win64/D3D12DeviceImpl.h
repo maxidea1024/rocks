@@ -324,6 +324,9 @@ struct PipelineRecord {
     D3D_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
     // 깊이·스텐실을 쓴다(읽기 전용 깊이 attachment에서 그리기를 거른다).
     bool writesDepthStencil = false;
+    // 표본 수(PipelineDesc::sampleCount)다. draw는 pass attachment 표본 수와 같아야 한다(다르면
+    // 무시 — IgnoredDraws).
+    uint32 sampleCount = 1;
 };
 
 // 상수 버퍼 handle 저장소 page다(upload heap 버퍼 하나를 계속 map, 9.11절 2항).

@@ -1,4 +1,5 @@
 #include <MaterialCompiler/MaterialSourceWriter.h>
+#include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.h>
@@ -124,6 +125,51 @@ TEST(MaterialSurface_ClassicPreset) {
     CHECK(HasText(source.text.View(), "#define MATERIAL_SINGLE_SHADING_MODEL 4\n"));
     CHECK(HasText(source.text.View(), "    s.shadingModel = 4u;\n"));
     CHECK(HasText(source.text.View(), "    s.customData0 = 0.75;\n"));
+}
+
+// ClearCoat 아래 법선 설정(Renderer 32.4절 RS9a2): ClearCoat를 내는 번역만 번역 대상 칸을 읽고(번역
+// 키·결과 공유), 그 값을 생성 정의 CLEAR_COAT_BOTTOM_NORMAL·번역 결과·traits로 낸다. ClearCoat가
+// 없는 번역은 칸을 읽지 않고 정의도 내지 않는다(엔진 셰이더 기본 0).
+TEST(MaterialSurface_ClearCoatBottomNormalSetting) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const MaterialTargetFieldMask field = ToMask(MaterialTargetField::ClearCoatBottomNormal);
+    for (uint32 setting = 0; setting < 2; ++setting) {
+        MaterialTranslationTarget target;
+        target.clearCoatBottomNormal = setting == 1;
+        {
+            GraphFixture fixture(env);
+            const Guid preset = AddPreset(fixture, ShadingModelPreset::ClearCoat);
+            fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+            MaterialTranslation out(env.allocator);
+            REQUIRE(Translate(fixture, Traits(), out, target));
+            REQUIRE(out.succeeded);
+            CHECK((out.consultedTarget & field) != 0);
+            CHECK(out.clearCoatBottomNormal == target.clearCoatBottomNormal);
+            MaterialGeneratedSource source(env.allocator);
+            REQUIRE(WriteMaterialSource(env.allocator, out.module, Traits(), TestAssetId,
+                                        MainGraphId, source));
+            CHECK(HasText(source.text.View(),
+                          setting == 1 ? StringView("#define CLEAR_COAT_BOTTOM_NORMAL 1\n")
+                                       : StringView("#define CLEAR_COAT_BOTTOM_NORMAL 0\n")));
+            MaterialShaderTraits traits(env.allocator);
+            REQUIRE(MakeMaterialShaderTraits(out, Traits(), MaterialQualityLevel::None, traits));
+            CHECK(traits.clearCoatBottomNormal == target.clearCoatBottomNormal);
+        }
+
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, target));
+        REQUIRE(out.succeeded);
+        CHECK((out.consultedTarget & field) == 0);
+        CHECK(!out.clearCoatBottomNormal);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, Traits(), TestAssetId, MainGraphId,
+                                    source));
+        CHECK(!HasText(source.text.View(), "CLEAR_COAT_BOTTOM_NORMAL"));
+    }
 }
 
 // 연결된 Normal은 tangent 공간이면 world로 바꿔 정규화한 대표 노멀이고, Surface normal 칸도 같은

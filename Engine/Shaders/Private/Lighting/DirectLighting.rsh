@@ -1,7 +1,8 @@
 // 직접광 공용 함수다(Docs/Design/Renderer 24.5절 RS1d·25.3절 RS2a — Forward+ base pass와 Deferred 조명
 // pass가 같은 함수를 부른다). UE ForwardLightingCommon.ush·DeferredLightingCommon.ush
 // GetDynamicLightingSplit·GetLocalLightAttenuation, CapsuleLightIntegrate.ush CreateCapsuleIntegrateLight,
-// ShadingModels.ush DefaultLitBxDF·SpecularGGX·EnergyNormalization·New_a2, BRDF.ush SphereMaxNoH·D_GGX·
+// ShadingModels.ush DefaultLitBxDF·ClearCoatBxDF·SubsurfaceBxDF·TwoSidedBxDF·ClothBxDF(RS9a1 — Renderer 32.3절,
+// CLEAR_COAT_BOTTOM_NORMAL 0)·SpecularGGX·EnergyNormalization·New_a2, BRDF.ush SphereMaxNoH·D_GGX·D_InvGGX·Vis_Cloth·
 // Vis_SmithJointApprox·F_Schlick, CapsuleLight.ush SphereHorizonCosWrap를 그대로 옮겼다. 그림자 항은 26.7절(RS3c),
 // 에너지 보존 항은 UE 기본처럼 끈다. 광원 데이터 배치는 Renderer/LightGrid.h PackForwardLightData와 같다
 // (UE도 clustered deferred가 같은 ForwardLightData를 읽는다 — 이름은 그대로 둔다).
@@ -25,6 +26,7 @@
 //   const float3 direct = EvaluateDirectLighting(lit);
 #pragma once
 
+#include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Shading/DiffuseTerms.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
@@ -35,6 +37,37 @@
 
 // 수신자 깊이 상한이다(UE LightSpacePixelDepthForOpaque — clear 1로 남은 atlas 영역은 늘 빛).
 static const float ShadowMaxReceiverDepth = 0.99999;
+// SSS 그림자 표본에서 쓰지 않은 깊이로 보는 문턱이다(UE CalculateShadowVisibilityTransmittanceFactor
+// bSubsurface — 저장 깊이 > 0.99는 가리지 않는다, ShadowFilteringCommon.ush:153–159).
+static const float ShadowSubsurfaceUnwrittenDepth = 0.99;
+// SSS 그림자 density를 쓰지 않는 픽셀의 표지(음수)다.
+static const float ShadowNoSubsurfaceDensity = -1.0;
+// UE SubsurfaceDensityFromOpacity(DeferredShadingCommon.ush:216–219): −0.05·log(1 − min(opacity, 0.99)).
+static const float SubsurfaceDensityScale = 0.05;
+static const float SubsurfaceMaxOpacity = 0.99;
+// UE SubsurfaceBxDF(ShadingModels.ush:716–751): in scatter 지수와 세기(opacity 0 → 3, 1 → 0.1), wrap 확산
+// (w 0.5, n 1.5).
+static const float SubsurfaceInScatterPower = 12.0;
+static const float SubsurfaceInScatterAtZeroOpacity = 3.0;
+static const float SubsurfaceInScatterAtFullOpacity = 0.1;
+static const float SubsurfaceWrap = 0.5;
+static const float SubsurfaceWrapPower = 1.5;
+// UE ParticipatingMediaCommon.ush PARTICIPATING_MEDIA_MIN_TRANSMITTANCE·MIN_MFP_METER다.
+static const float ParticipatingMediaMinTransmittance = 1.0e-12;
+static const float ParticipatingMediaMinMfpMeter = 1.0e-12;
+// UE TwoSidedBxDF(ShadingModels.ush:940–951): wrap 0.5, 산란 분포 D_GGX(0.6², −V·L)다.
+static const float TwoSidedWrap = 0.5;
+static const float TwoSidedScatterAlpha = 0.6;
+// UE ClearCoatBxDF(ShadingModels.ush:358–590): 위층 F0(IOR 1.5 — polyurethane), coat roughness 하한, 굴절률
+// 역수, 굴절 내적 하한(NaN 방지)이다.
+static const float ClearCoatF0 = 0.04;
+static const float ClearCoatMinRoughness = 0.02;
+static const float ClearCoatEta = 1.0 / 1.5;
+static const float ClearCoatMinRefractedCosine = 0.001;
+// UE SimpleClearCoatTransmittance(BRDF.ush:733–)의 투과 색 하한이다.
+static const float ClearCoatMinTransmittanceColor = 0.0001;
+// UE D_InvGGX(BRDF.ush:685–690)의 A다.
+static const float InverseGgxAmplitude = 4.0;
 
 #if !defined(DIRECT_LIGHTING_LIGHT_DATA) || !defined(DIRECT_LIGHTING_LIGHT_GRID) ||                \
     !defined(DIRECT_LIGHTING_SHADOW_ATLAS) || !defined(DIRECT_LIGHTING_SHADOW_SAMPLER)
@@ -235,19 +268,39 @@ float ForwardEnergyNormalization(inout float a2, float VoH, ForwardAreaLight are
     return energy;
 }
 
+// UE D_GGX(a2 — BRDF.ush)다.
+float ForwardDistributionGgx(float a2, float NoH) {
+    const float d = (NoH * a2 - NoH) * NoH + 1.0;
+    return a2 / (Pi * d * d);
+}
+
+// UE Vis_SmithJointApprox(BRDF.ush)다.
+float ForwardVisibilitySmithJointApprox(float a2, float NoV, float NoL) {
+    const float a = sqrt(a2);
+    const float visibilityV = NoL * (NoV * (1.0 - a) + a);
+    const float visibilityL = NoV * (NoL * (1.0 - a) + a);
+    return 0.5 * rcp(visibilityV + visibilityL);
+}
+
+// UE F_Schlick(F90 = saturate(50·F0.g) — BRDF.ush)다.
+float3 ForwardFresnelSchlick(float3 specularColor, float VoH) {
+    const float fc = Pow5(1.0 - VoH);
+    return saturate(50.0 * specularColor.g) * fc + (1.0 - fc) * specularColor;
+}
+
+// UE D_InvGGX(BRDF.ush:685–690 — 옷감 asperity 산란)다.
+float ForwardDistributionInverseGgx(float a2, float NoH) {
+    const float d = (NoH - a2 * NoH) * NoH + a2;
+    return rcp(Pi * (1.0 + InverseGgxAmplitude * a2)) * (1.0 + 4.0 * a2 * a2 / (d * d));
+}
+
 // UE SpecularGGX(등방): D_GGX(a2)·Energy × Vis_SmithJointApprox(a2) × F_Schlick(F90 = saturate(50·F0.g))다.
 float3 ForwardSpecularGgx(float roughness, float3 specularColor, ForwardBxDFContext context, ForwardAreaLight area) {
     float a2 = Pow4(roughness);
     const float energy = ForwardEnergyNormalization(a2, context.VoH, area);
-    const float d = (context.NoH * a2 - context.NoH) * context.NoH + 1.0;
-    const float distribution = a2 / (Pi * d * d) * energy;
-    const float a = sqrt(a2);
-    const float visibilityV = area.NoL * (context.NoV * (1.0 - a) + a);
-    const float visibilityL = context.NoV * (area.NoL * (1.0 - a) + a);
-    const float visibility = 0.5 * rcp(visibilityV + visibilityL);
-    const float fc = Pow5(1.0 - context.VoH);
-    const float3 fresnel = saturate(50.0 * specularColor.g) * fc + (1.0 - fc) * specularColor;
-    return (distribution * visibility) * fresnel;
+    const float distribution = ForwardDistributionGgx(a2, context.NoH) * energy;
+    const float visibility = ForwardVisibilitySmithJointApprox(a2, context.NoV, area.NoL);
+    return (distribution * visibility) * ForwardFresnelSchlick(specularColor, context.VoH);
 }
 
 // UE DefaultLitBxDF(등방·rough diffuse 없음)의 확산·반사다.
@@ -265,11 +318,215 @@ void ForwardDefaultLitBxDF(ShadingParameters shading, float3 N, float3 V, Forwar
     }
 }
 
+// 광원 하나의 BxDF 결과다(UE FDirectLighting — 광원 색·mask·그림자를 곱하기 전, 투과는 TransmissionShadow를
+// 곱한다).
+struct ForwardDirectLightingTerms {
+    float3 diffuse;
+    float3 specular;
+    float3 transmission;
+};
+
+ForwardDirectLightingTerms ForwardDefaultLitTerms(ShadingParameters shading, float3 N, float3 V,
+                                                  ForwardAreaLight area) {
+    ForwardDirectLightingTerms terms;
+    ForwardDefaultLitBxDF(shading, N, V, area, terms.diffuse, terms.specular);
+    terms.transmission = float3(0.0, 0.0, 0.0);
+    return terms;
+}
+
+// UE SimpleClearCoatTransmittance(BRDF.ush:733–)다: 바닥층 base color를 정규화 두께 1 층의 투과 색으로 보고
+// 굴절 경로 길이로 흡수한다. coverage는 UE처럼 metallic이다.
+float3 ForwardClearCoatTransmittance(float NoL, float NoV, float metallic, float3 baseColor) {
+    float3 transmittance = float3(1.0, 1.0, 1.0);
+    if (metallic > 0.0) {
+        const float thinDistance = rcp(NoV) + rcp(NoL);
+        const float3 transmittanceColor = DiffuseLambert(baseColor);
+        const float3 extinction =
+            -log(max(transmittanceColor, float3(ClearCoatMinTransmittanceColor, ClearCoatMinTransmittanceColor,
+                                                ClearCoatMinTransmittanceColor))) /
+            2.0;
+        const float3 opticalDepth = extinction * max(thinDistance - 2.0, 0.0);
+        transmittance = lerp(float3(1.0, 1.0, 1.0), exp(-opticalDepth), metallic);
+    }
+
+    return transmittance;
+}
+
+// UE ClearCoatBxDF(ShadingModels.ush:358–590, CLEAR_COAT_BOTTOM_NORMAL 0·이방 없음·rect 없음)다. customData0 =
+// ClearCoat, customData1 = ClearCoatRoughness다. 위층은 F0 0.04 GGX, 바닥층은 위층 Fresnel 두 번 통과·굴절
+// 내적(RefractClearCoatContext)·투과 흡수를 거친 DefaultLit이다. 에너지 보존 항은 UE 기본(끔)이다.
+ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area) {
+    ForwardDirectLightingTerms terms;
+    terms.diffuse = float3(0.0, 0.0, 0.0);
+    terms.specular = float3(0.0, 0.0, 0.0);
+    terms.transmission = float3(0.0, 0.0, 0.0);
+    // 모든 항이 NoL을 곱한다(UE도 NoL 0이면 0).
+    if (!(area.NoL > 0.0)) {
+        return terms;
+    }
+
+    const float clearCoat = shading.customData0;
+    const float coatRoughness = max(shading.customData1, ClearCoatMinRoughness);
+    ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
+    // 위층: 바닥층 roughness로 정한 구 광원 각을 coat roughness 몫으로 바꾼다(UE RoughnessCompensation — 바닥층
+    // roughness는 254/255 이하라 역이 있다).
+    const float coatAlpha = coatRoughness * coatRoughness;
+    float compensation = 1.0 - Pow2(shading.roughness);
+    compensation = compensation > 0.0 ? (1.0 - coatAlpha) / compensation : 0.0;
+    ForwardAreaLight coatArea = area;
+    coatArea.sphereSinAlpha = saturate(area.sphereSinAlpha * compensation);
+    ForwardSphereMaxNoH(context, coatArea.sphereSinAlpha);
+    context.NoV = saturate(abs(context.NoV) + 1e-5);
+    const float fc = Pow5(1.0 - context.VoH);
+    const float coatFresnel = fc + (1.0 - fc) * ClearCoatF0;
+    float coatA2 = Pow2(coatAlpha);
+    const float coatEnergy = ForwardEnergyNormalization(coatA2, context.VoH, coatArea);
+    const float coatVisibility = ForwardVisibilitySmithJointApprox(coatA2, context.NoV, area.NoL);
+    const float coatDistribution = ForwardDistributionGgx(coatA2, context.NoH) * coatEnergy;
+    terms.specular = clearCoat * (area.falloff * area.NoL * coatDistribution * coatVisibility * coatFresnel);
+
+    // 위층 Fresnel을 들어갈 때·나올 때 두 번 지난다(UE USE_ENERGY_CONSERVATION 0 — 1 − F).
+    float fresnelCoeff = 1.0 - coatFresnel;
+    fresnelCoeff *= fresnelCoeff;
+    // 바닥층 문맥(UE RefractClearCoatContext — 굴절을 내적으로 전한다, 굴절 혼합 근사 ShadingModels.ush:322–326).
+    const float refractionBlend = (0.63 - 0.22 * context.VoH) * context.VoH - 0.745;
+    const float refractionProjection = refractionBlend * context.NoH;
+    const float bottomNoV = clamp(ClearCoatEta * context.NoV - refractionProjection, ClearCoatMinRefractedCosine, 1.0);
+    const float bottomNoL = clamp(ClearCoatEta * context.NoL - refractionProjection, ClearCoatMinRefractedCosine, 1.0);
+    const float bottomVoH = saturate(ClearCoatEta * context.VoH - refractionBlend);
+    const float bottomNoH = context.NoH;
+    const float3 transmission = ForwardClearCoatTransmittance(bottomNoL, bottomNoV, shading.metallic, shading.baseColor);
+
+    const float3 defaultDiffuse = (area.falloff * area.NoL) * DiffuseLambert(shading.diffuseColor);
+    terms.diffuse = lerp(defaultDiffuse, fresnelCoeff * transmission * defaultDiffuse, clearCoat);
+
+    // 바닥층 반사: 굴절 문맥의 D·Vis를 DefaultLit 반사와 함께 쓴다(UE — NoL은 DefaultLit과 맞추려고 원래 값).
+    float a2 = Pow4(shading.roughness);
+    const float energy = ForwardEnergyNormalization(a2, context.VoH, area);
+    const float visibility = ForwardVisibilitySmithJointApprox(a2, bottomNoV, area.NoL);
+    const float distribution = ForwardDistributionGgx(a2, bottomNoH);
+    const float3 bottomFresnel = ForwardFresnelSchlick(shading.f0, bottomVoH);
+    const float3 defaultFresnel = ForwardFresnelSchlick(shading.f0, context.VoH);
+    const float common = energy * area.falloff * area.NoL * distribution * visibility;
+    terms.specular += common * lerp(defaultFresnel, fresnelCoeff * transmission * bottomFresnel, clearCoat);
+    return terms;
+}
+
+// UE SubsurfaceBxDF(ShadingModels.ush:716–751)다: DefaultLit에 wrap 확산 back scatter와 시선 방향 in scatter의
+// 투과를 더한다. 투과 색은 subsurfaceColor를 기준 거리(View subsurfaceTransmittanceDistance — UE
+// r.SSS.SubSurfaceColorAsTansmittanceAtDistance)의 투과율로 보고 1 m의 Beer-Lambert 색에 원래 명도를 입힌 값과
+// SSS 그림자 값(transmittance — UE TransmittanceOrOpticalThickness)으로 섞는다. gbufferAo는 GBuffer AO다.
+ForwardDirectLightingTerms ForwardSubsurfaceBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area,
+                                                 float transmittance, float gbufferAo) {
+    ForwardDirectLightingTerms terms = ForwardDefaultLitTerms(shading, N, V, area);
+    // 확산 L은 반사 L과 같다(캡슐 길이 0 — UE AreaLight.DiffuseL).
+    const float3 L = area.specularL;
+    const float opacity = shading.opacity;
+    const float3 subsurfaceColor = shading.subsurfaceColor;
+    const float inScatter = PowPositive(saturate(dot(L, -V)), SubsurfaceInScatterPower) *
+                            lerp(SubsurfaceInScatterAtZeroOpacity, SubsurfaceInScatterAtFullOpacity, opacity);
+    const float wrappedDiffuse =
+        PowPositive(saturate((dot(N, L) + SubsurfaceWrap) / (1.0 + SubsurfaceWrap)), SubsurfaceWrapPower) *
+        ((SubsurfaceWrapPower + 1.0) / (1.0 + SubsurfaceWrap));
+    const float normalContribution = lerp(1.0, wrappedDiffuse, opacity);
+    const float backScatter = gbufferAo * normalContribution / (2.0 * Pi);
+    // UE TransmittanceToExtinction·ExtinctionToTransmittance(ParticipatingMediaCommon.ush:170–185)다.
+    const float3 extinction =
+        -log(clamp(subsurfaceColor, float3(ParticipatingMediaMinTransmittance, ParticipatingMediaMinTransmittance,
+                                           ParticipatingMediaMinTransmittance),
+                   float3(1.0, 1.0, 1.0))) /
+        max(ParticipatingMediaMinMfpMeter, subsurfaceTransmittanceDistance);
+    const float3 rawTransmittedColor = exp(-extinction);
+    const float3 transmittedColor =
+        HsvToRgb(float3(RgbToHsvBranchless(rawTransmittedColor).xy, RgbToHsvBranchless(subsurfaceColor).z));
+    terms.transmission = area.falloff * lerp(backScatter, 1.0, inScatter) *
+                         lerp(transmittedColor, subsurfaceColor, transmittance);
+    return terms;
+}
+
+// UE TwoSidedBxDF(ShadingModels.ush:845–957의 활성 갈래)다: DefaultLit에 뒷면 wrap NoL과 GGX(0.6²) 산란
+// 분포의 투과를 더한다.
+ForwardDirectLightingTerms ForwardTwoSidedBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area) {
+    ForwardDirectLightingTerms terms = ForwardDefaultLitTerms(shading, N, V, area);
+    const float3 L = area.specularL;
+    const float wrapNoL = saturate((-dot(N, L) + TwoSidedWrap) / Pow2(1.0 + TwoSidedWrap));
+    const float VoL = dot(V, L);
+    const float scatter = ForwardDistributionGgx(Pow2(TwoSidedScatterAlpha), saturate(-VoL));
+    terms.transmission = area.falloff * wrapNoL * scatter * shading.subsurfaceColor;
+    return terms;
+}
+
+// UE ClothBxDF(ShadingModels.ush:674–714)다: GGX 반사와 asperity 산란(inverse GGX·Vis_Cloth(Neubelt)·fuzz 색
+// Fresnel)을 cloth(customData0)로 섞는다. fuzz 색은 subsurfaceColor다. 에너지 보존 항은 UE 기본(끔)이다.
+ForwardDirectLightingTerms ForwardClothBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area) {
+    ForwardDirectLightingTerms terms;
+    terms.diffuse = float3(0.0, 0.0, 0.0);
+    terms.specular = float3(0.0, 0.0, 0.0);
+    terms.transmission = float3(0.0, 0.0, 0.0);
+    if (area.NoL > 0.0) {
+        ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
+        ForwardSphereMaxNoH(context, area.sphereSinAlpha);
+        context.NoV = saturate(abs(context.NoV) + 1e-5);
+        const float weight = area.falloff * area.NoL;
+        const float3 specular1 = weight * ForwardSpecularGgx(shading.roughness, shading.f0, context, area);
+        const float distribution2 = ForwardDistributionInverseGgx(Pow4(shading.roughness), context.NoH);
+        const float visibility2 = rcp(4.0 * (area.NoL + context.NoV - area.NoL * context.NoV));
+        const float3 specular2 =
+            weight * (distribution2 * visibility2) * ForwardFresnelSchlick(shading.subsurfaceColor, context.VoH);
+        terms.diffuse = weight * DiffuseLambert(shading.diffuseColor);
+        terms.specular = lerp(specular1, specular2, shading.customData0);
+    }
+
+    return terms;
+}
+
+
 // UE CalculateShadowVisibilityTransmittanceFactor(불투명 — ShadowFilteringCommon.ush): 부드러운 전이
 // saturate((stored − receiver)·scale + 1).
 float4 ShadowTransition(float4 stored, float receiver, float scale) {
     return saturate(stored * scale - (receiver * scale - 1.0));
 }
+
+// 그림자 PCF 표본 변환의 설정이다(UE FPCFSamplerSettings의 몫): 불투명은 수신 깊이(자름)·전이 배율, SSS 갈래는
+// 수신 깊이(자르지 않음 + 깊이 bias)·density × 깊이 범위(cm — UE DensityMulConstant)다.
+struct ShadowFilterSettings {
+    float receiver;
+    float scale;
+    bool subsurface;
+    float density;
+};
+
+ShadowFilterSettings MakeShadowSurfaceFilter(float receiver, float scale) {
+    ShadowFilterSettings settings;
+    settings.receiver = receiver;
+    settings.scale = scale;
+    settings.subsurface = false;
+    settings.density = 0.0;
+    return settings;
+}
+
+ShadowFilterSettings MakeShadowSubsurfaceFilter(float receiver, float density) {
+    ShadowFilterSettings settings;
+    settings.receiver = receiver;
+    settings.scale = 0.0;
+    settings.subsurface = true;
+    settings.density = density;
+    return settings;
+}
+
+// UE CalculateShadowVisibilityTransmittanceFactor(ShadowFilteringCommon.ush:151–181)다: SSS 갈래는 가린 거리
+// max(수신 − 저장, 0)의 투과율 saturate(exp(−거리·density))이고 쓰지 않은 깊이(> 0.99)는 1이다.
+float4 ShadowSampleFactor(float4 stored, ShadowFilterSettings settings) {
+    if (settings.subsurface) {
+        const float4 occluderDistance = max(settings.receiver - stored, float4(0.0, 0.0, 0.0, 0.0));
+        const float4 transmittance = saturate(exp(-occluderDistance * settings.density));
+        const float4 unwritten = (float4)(stored > ShadowSubsurfaceUnwrittenDepth);
+        return lerp(transmittance, float4(1.0, 1.0, 1.0, 1.0), unwritten);
+    }
+
+    return ShadowTransition(stored, settings.receiver, settings.scale);
+}
+
 
 // UE HorizontalPCF5x2(ShadowFilteringCommon.ush:122–141)다.
 float2 ShadowHorizontalPcf5x2(float2 fraction, float4 values00, float4 values20, float4 values40) {
@@ -290,82 +547,96 @@ float2 ShadowHorizontalPcf5x2(float2 fraction, float4 values00, float4 values20,
 
 // UE Manual5x5PCF(r.ShadowQuality 기본 5 — 6×6 texel, Gather 아홉, ShadowFilteringCommon.ush:264–)다.
 // atlas 크기는 그림자 view 데이터가 준다(GLES는 같은 텍스처에 Gather와 크기 조회를 함께 못 쓴다).
-float ShadowManual5x5Pcf(float2 uv, float receiver, float scale, float2 atlasSize) {
+float ShadowManual5x5Pcf(float2 uv, ShadowFilterSettings filter, float2 atlasSize) {
     const float2 texelPos = uv * atlasSize.x - 0.5;
     const float2 fraction = frac(texelPos);
     const float2 samplePos = (floor(texelPos) + 1.0) * atlasSize.y;
-    const float4 values00 = ShadowTransition(
-        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(-2, -2)), receiver, scale);
-    const float4 values20 = ShadowTransition(
-        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(0, -2)), receiver, scale);
-    const float4 values40 = ShadowTransition(
-        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(2, -2)), receiver, scale);
+    const float4 values00 = ShadowSampleFactor(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(-2, -2)), filter);
+    const float4 values20 = ShadowSampleFactor(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(0, -2)), filter);
+    const float4 values40 = ShadowSampleFactor(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(2, -2)), filter);
     const float2 row0 = ShadowHorizontalPcf5x2(fraction, values00, values20, values40);
     float results = row0.x * (1.0 - fraction.y) + row0.y;
-    const float4 values02 = ShadowTransition(
-        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(-2, 0)), receiver, scale);
-    const float4 values22 = ShadowTransition(
-        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(0, 0)), receiver, scale);
-    const float4 values42 = ShadowTransition(
-        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(2, 0)), receiver, scale);
+    const float4 values02 = ShadowSampleFactor(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(-2, 0)), filter);
+    const float4 values22 = ShadowSampleFactor(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(0, 0)), filter);
+    const float4 values42 = ShadowSampleFactor(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(2, 0)), filter);
     const float2 row1 = ShadowHorizontalPcf5x2(fraction, values02, values22, values42);
     results += row1.x + row1.y;
-    const float4 values04 = ShadowTransition(
-        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(-2, 2)), receiver, scale);
-    const float4 values24 = ShadowTransition(
-        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(0, 2)), receiver, scale);
-    const float4 values44 = ShadowTransition(
-        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(2, 2)), receiver, scale);
+    const float4 values04 = ShadowSampleFactor(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(-2, 2)), filter);
+    const float4 values24 = ShadowSampleFactor(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(0, 2)), filter);
+    const float4 values44 = ShadowSampleFactor(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(2, 2)), filter);
     const float2 row2 = ShadowHorizontalPcf5x2(fraction, values04, values24, values44);
     results += row2.x + row2.y * fraction.y;
     return 0.04 * results;
 }
 
-// 그림자 view 하나의 가시도다(1 = 빛 — base는 광원 데이터 안 그 그림자 view 데이터의 float4 위치).
-// 배치되지 않은 그림자 view(전이 배율 0)는 1이다. UE ShadowProjectionPixelShader 순서다(26.7절): 수신자
-// 깊이 clamp → PCF → sharpen → 과블러 보정 제곱(ApplyPCFOverBlurCorrection) → 해상도 fade. NoL은 Deferred
-// 수신자 bias에만 쓴다.
-float ShadowViewVisibility(uint base, float3 P, ForwardLight light, float NoL) {
+// 그림자 view 하나의 가시도다(1 = 빛 — base는 광원 데이터 안 그 그림자 view 데이터의 float4 위치). x는 표면
+// 그림자, y는 SSS 그림자(subsurfaceDensity ≥ 0일 때만 — 아니면 1)다. 배치되지 않은 그림자 view(전이 배율 0)는
+// 둘 다 1이다. UE ShadowProjectionPixelShader 순서다(26.7절·32.3절): 표면은 수신자 깊이 clamp → PCF → sharpen →
+// 과블러 보정 제곱(ApplyPCFOverBlurCorrection) → 해상도 fade, SSS는 자르지 않은 수신 깊이 + 깊이 bias → SSS
+// 갈래 PCF → 제곱 → fade(sharpen 없음). NoL은 Deferred 수신자 bias에만 쓴다.
+float2 ShadowViewVisibility(uint base, float3 P, ForwardLight light, float NoL, float subsurfaceDensity) {
     const float4 parameters = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
     if (!(parameters.w > 0.0)) {
-        return 1.0;
+        return float2(1.0, 1.0);
     }
 
     const float4x4 toClip = float4x4(DIRECT_LIGHTING_LIGHT_DATA[base], DIRECT_LIGHTING_LIGHT_DATA[base + 1u],
                                      DIRECT_LIGHTING_LIGHT_DATA[base + 2u], DIRECT_LIGHTING_LIGHT_DATA[base + 3u]);
     const float4 clip = mul(float4(P, 1.0), toClip);
-    // 저장 깊이와 같은 선형 깊이다(directional은 근평면 pancaking과 같게 0 아래는 0).
-    const float linearDepth = parameters.x > 0.5 ? max(clip.z, 0.0) : (clip.w - parameters.y) * parameters.z;
+    // 저장 깊이와 같은 선형 깊이다(directional은 근평면 pancaking과 같게 0 아래는 0 — SSS는 자르지 않는다).
+    const float unclampedDepth = parameters.x > 0.5 ? clip.z : (clip.w - parameters.y) * parameters.z;
+    const float linearDepth = parameters.x > 0.5 ? max(clip.z, 0.0) : unclampedDepth;
     if (!(clip.w > 0.0)) {
-        return 1.0;
+        return float2(1.0, 1.0);
     }
 
     const float receiver = min(linearDepth, ShadowMaxReceiverDepth);
     float scale = parameters.w;
+    const float4 extra = DIRECT_LIGHTING_LIGHT_DATA[base + 8u];
 #if DIRECT_LIGHTING_RECEIVER_BIAS
     // UE Deferred: TransitionScale × lerp(ProjectionDepthBiasParameters.z, 1, NoL).
-    scale *= lerp(DIRECT_LIGHTING_LIGHT_DATA[base + 8u].z, 1.0, NoL);
+    scale *= lerp(extra.z, 1.0, NoL);
 #endif
 
     const float4 mapping = DIRECT_LIGHTING_LIGHT_DATA[base + 4u];
     const float4 bounds = DIRECT_LIGHTING_LIGHT_DATA[base + 5u];
     const float2 ndc = clip.xy / clip.w;
     const float2 uv = clamp(float2(ndc.x * mapping.x + mapping.y, ndc.y * mapping.z + mapping.w), bounds.xy, bounds.zw);
-    float shadow = ShadowManual5x5Pcf(uv, receiver, scale, DIRECT_LIGHTING_LIGHT_DATA[base + 8u].xy);
+    float shadow = ShadowManual5x5Pcf(uv, MakeShadowSurfaceFilter(receiver, scale), extra.xy);
     shadow = saturate((shadow - 0.5) * light.shadowSharpen + 0.5);
     shadow = shadow * shadow;
-    return lerp(1.0, shadow, light.shadowFade);
-}
-
-// 광원의 그림자 가시도다(26.7절). directional은 view 깊이로 단을 고르고 전환 구간은 다음 단과 섞으며(두 단
-// 모두 sharpen·제곱·fade를 마친 값 — UE BlendFactor) 마지막 단은 FadePlane부터 1로 사라진다. point는
-// 주축으로 면을 고른다(면 순서 −X, +X, −Y, +Y, −Z, +Z).
-float ForwardLightShadow(ForwardLight light, float3 P, float viewDepth, float NoL) {
-    if (light.shadowCount == 0u) {
-        return 1.0;
+    float2 visibility = float2(lerp(1.0, shadow, light.shadowFade), 1.0);
+    if (subsurfaceDensity >= 0.0) {
+        // UE: SceneDepth = LightSpacePixelDepthForSSS + ProjectionDepthBiasParameters.x(칸 8 w),
+        // DensityMulConstant = density × (MaxSubjectZ − MinSubjectZ)(깊이 범위 = 1 / 칸 6 z).
+        float subsurface = ShadowManual5x5Pcf(
+            uv, MakeShadowSubsurfaceFilter(unclampedDepth + extra.w, subsurfaceDensity / parameters.z), extra.xy);
+        subsurface = subsurface * subsurface;
+        visibility.y = lerp(1.0, subsurface, light.shadowFade);
     }
 
-    float shadow = 1.0;
+    return visibility;
+}
+
+// 광원의 그림자 가시도다(26.7절 — x 표면, y SSS). directional은 view 깊이로 단을 고르고 전환 구간은 다음 단과
+// 섞으며(두 단 모두 sharpen·제곱·fade를 마친 값 — UE BlendFactor, SSS 값도 같은 섞기) 마지막 단은 FadePlane부터
+// 1로 사라진다. point는 주축으로 면을 고르고 SSS 값은 표면 그림자다(UE MainOnePassPointLightPS — point 광원
+// SSS 그림자 없음, ShadowProjectionPixelShader.usf:564–566). 면 순서 −X, +X, −Y, +Y, −Z, +Z.
+float2 ForwardLightShadow(ForwardLight light, float3 P, float viewDepth, float NoL, float subsurfaceDensity) {
+    if (light.shadowCount == 0u) {
+        return float2(1.0, 1.0);
+    }
+
+    float2 shadow = float2(1.0, 1.0);
     if (light.kind == ForwardLightKindDirectional) {
         uint cascade = light.shadowCount;
         for (uint index = 0u; index < light.shadowCount; ++index) {
@@ -376,16 +647,17 @@ float ForwardLightShadow(ForwardLight light, float3 P, float viewDepth, float No
         }
 
         if (cascade == light.shadowCount) {
-            return 1.0;
+            return float2(1.0, 1.0);
         }
 
         const uint view = light.shadowFirst + cascade * ShadowViewFloat4Count;
         const float4 split = DIRECT_LIGHTING_LIGHT_DATA[view + 7u];
-        shadow = ShadowViewVisibility(view, P, light, NoL);
+        shadow = ShadowViewVisibility(view, P, light, NoL, subsurfaceDensity);
         const float blend = split.w > 0.0 ? saturate((viewDepth - split.z) / split.w) : 0.0;
         if (blend > 0.0) {
-            const float next = cascade + 1u < light.shadowCount ? ShadowViewVisibility(view + ShadowViewFloat4Count, P, light, NoL)
-                                                                : 1.0;
+            const float2 next = cascade + 1u < light.shadowCount
+                                    ? ShadowViewVisibility(view + ShadowViewFloat4Count, P, light, NoL, subsurfaceDensity)
+                                    : float2(1.0, 1.0);
             shadow = lerp(shadow, next, blend);
         }
     } else if (light.kind == ForwardLightKindPoint) {
@@ -400,19 +672,31 @@ float ForwardLightShadow(ForwardLight light, float3 P, float viewDepth, float No
             face = direction.z > 0.0 ? 5u : 4u;
         }
 
-        shadow = ShadowViewVisibility(light.shadowFirst + face * ShadowViewFloat4Count, P, light, NoL);
+        shadow.x = ShadowViewVisibility(light.shadowFirst + face * ShadowViewFloat4Count, P, light, NoL,
+                                        ShadowNoSubsurfaceDensity).x;
+        shadow.y = shadow.x;
     } else {
-        shadow = ShadowViewVisibility(light.shadowFirst, P, light, NoL);
+        shadow = ShadowViewVisibility(light.shadowFirst, P, light, NoL, subsurfaceDensity);
     }
 
     return shadow;
 }
 
-// 광원 하나의 기여다(UE GetDynamicLightingSplit — 색 × mask × 그림자 × (확산·diffuseScale + 반사·
-// specularScale)). 그림자 없는 광원의 그림자 항은 ambientOcclusion이다(UE SurfaceShadow 시작값 — Deferred는 화면
-// AO, Forward는 1).
+// SSS 그림자 density다(UE SubsurfaceDensityFromOpacity — SSS 그림자 모델만, 아니면 음수 표지).
+float ForwardSubsurfaceShadowDensity(ShadingParameters shading) {
+    if (!ShadingModelUsesSubsurfaceShadow(shading.shadingModel)) {
+        return ShadowNoSubsurfaceDensity;
+    }
+
+    return -SubsurfaceDensityScale * log(1.0 - min(shading.opacity, SubsurfaceMaxOpacity));
+}
+
+// 광원 하나의 기여다(UE GetDynamicLightingSplit — 색 × mask × (표면 그림자 × (확산·diffuseScale + 반사·
+// specularScale) + TransmissionShadow × 투과·diffuseScale), DeferredLightingCommon.ush:340–432). 그림자 없는
+// 광원의 표면 그림자 항은 ambientOcclusion(UE SurfaceShadow 시작값 — Deferred는 화면 AO, Forward는 1)이고 SSS 항은
+// 1이다. gbufferAo는 GBuffer AO(Subsurface back scatter)다.
 float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, float3 P, float3 N, float3 V,
-                                float viewDepth, float ambientOcclusion) {
+                                float viewDepth, float ambientOcclusion, float gbufferAo) {
     if ((light.channels & ForwardPrimitiveLightingChannels) == 0u) {
         return float3(0.0, 0.0, 0.0);
     }
@@ -442,14 +726,31 @@ float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, f
     }
 
     const ForwardAreaLight area = MakeForwardAreaLight(toLight, light, N, shading.roughness, inverseSquared);
-    float3 diffuse;
-    float3 specular;
-    ForwardDefaultLitBxDF(shading, N, V, area, diffuse, specular);
-    const float shadow = light.castsShadows
-                             ? ForwardLightShadow(light, P, viewDepth, saturate(dot(N, normalize(toLight))))
-                             : ambientOcclusion;
-    return light.color * (mask * shadow) * (diffuse * light.diffuseScale + specular * light.specularScale);
+    // x = 표면 그림자(UE SurfaceShadow), y = SSS 그림자(UE TransmissionShadow·TransmittanceOrOpticalThickness).
+    float2 shadow = float2(ambientOcclusion, 1.0);
+    if (light.castsShadows) {
+        shadow = ForwardLightShadow(light, P, viewDepth, saturate(dot(N, normalize(toLight))),
+                                    ForwardSubsurfaceShadowDensity(shading));
+    }
+
+    ForwardDirectLightingTerms terms;
+    if (shading.shadingModel == ShadingModelClearCoat) {
+        terms = ForwardClearCoatBxDF(shading, N, V, area);
+    } else if (shading.shadingModel == ShadingModelSubsurface) {
+        terms = ForwardSubsurfaceBxDF(shading, N, V, area, shadow.y, gbufferAo);
+    } else if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
+        terms = ForwardTwoSidedBxDF(shading, N, V, area);
+    } else if (shading.shadingModel == ShadingModelCloth) {
+        terms = ForwardClothBxDF(shading, N, V, area);
+    } else {
+        terms = ForwardDefaultLitTerms(shading, N, V, area);
+    }
+
+    return light.color * mask *
+           (shadow.x * (terms.diffuse * light.diffuseScale + terms.specular * light.specularScale) +
+            shadow.y * terms.transmission * light.diffuseScale);
 }
+
 
 // 픽셀의 light grid 셀 번호다(UE ComputeLightGridCellIndex — 셀 좌표는 pixel size 나눗셈).
 uint ForwardLightGridCell(float4 svPosition, float viewDepth) {
@@ -478,11 +779,15 @@ struct DirectLightingSurface {
     ShadingParameters shading;
     // 그림자 없는 광원의 그림자 항(UE ScreenSpaceData.AmbientOcclusion — Deferred는 화면 AO, Forward는 1)이다.
     float ambientOcclusion;
+    // GBuffer AO(UE GBufferAO — Deferred는 GBuffer C.a, Forward+는 같은 식 GBufferAmbientOcclusion)다. Subsurface
+    // back scatter가 읽는다.
+    float gbufferAmbientOcclusion;
 };
 
-// DefaultLit 표면의 직접광 합이다(Unlit 등 다른 모델은 0 — emissive는 호출자가 더한다).
+// 표면의 직접광 합이다(32.3절 — DefaultLit과 GBuffer D 모델 넷. Unlit과 렌더러가 평가하지 않는 모델은 0 —
+// emissive는 호출자가 더한다).
 float3 EvaluateDirectLighting(DirectLightingSurface surface) {
-    if (surface.shading.shadingModel != ShadingModelDefaultLit) {
+    if (surface.shading.shadingModel == ShadingModelUnlit || !surface.shading.supported) {
         return float3(0.0, 0.0, 0.0);
     }
 
@@ -496,7 +801,7 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
     const uint directionalCount = forwardLightCounts.x;
     for (uint index = 0u; index < directionalCount; ++index) {
         lighting += ForwardLightContribution(LoadForwardLight(index), shading, P, N, V, viewDepth,
-                                             surface.ambientOcclusion);
+                                             surface.ambientOcclusion, surface.gbufferAmbientOcclusion);
     }
 
     const uint localCount = forwardLightCounts.y;
@@ -509,7 +814,7 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
             // 넘친 셀은 가시 local 전체다(8.1절 보수 대체).
             for (uint local = 0u; local < localCount; ++local) {
                 lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V,
-                                                     viewDepth, surface.ambientOcclusion);
+                                                     viewDepth, surface.ambientOcclusion, surface.gbufferAmbientOcclusion);
             }
         } else {
             // 목록은 머리 전체 뒤다(반사 capture가 있으면 머리가 두 벌 — Renderer 30.3절 RS7b3).
@@ -518,7 +823,7 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
             for (uint entry = 0u; entry < packed; ++entry) {
                 const uint local = DIRECT_LIGHTING_LIGHT_GRID[listBase + entry];
                 lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V,
-                                                     viewDepth, surface.ambientOcclusion);
+                                                     viewDepth, surface.ambientOcclusion, surface.gbufferAmbientOcclusion);
             }
         }
     }

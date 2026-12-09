@@ -9,6 +9,8 @@
 // - ROCKS_FEATURE_TYPED_UAV_LOAD: 형식 확장 typed UAV load(지금 D3D12_SM6만 1).
 // - ROCKS_FEATURE_DEBUG_PIXEL_UAV: 개발 전용 PS 진단 버퍼(D3D12_SM6·VULKAN_SM5·METAL_SM5, 결정
 //   SLD18).
+// - ROCKS_FEATURE_SAMPLE_RATE_SHADING: PS 입력 SV_SampleIndex(모든 형식 1). 런타임 확인 기능이라
+//   쓰는 셰이더 타입이 요구 기능에 적는다(SS 7.2절 7항 개정 77).
 //
 // 이 파일은 정의를 만들지 않고 빠진 것을 컴파일 오류로 막는다(Rocks는 정의되지 않은 기능 매크로를
 // 0으로 보지 않는다 — UE Definitions.usf와 다른 점, 4.1절). 형식 차이는 이 매크로와 Platform.rsh
@@ -24,13 +26,14 @@
 
 #if !defined(ROCKS_FEATURE_COMPUTE) || !defined(ROCKS_FEATURE_WAVE_OPERATIONS) ||                  \
     !defined(ROCKS_FEATURE_VERTEX_VIEWPORT_LAYER_OUTPUT) || !defined(ROCKS_FEATURE_TYPED_UAV_LOAD) || \
-    !defined(ROCKS_FEATURE_DEBUG_PIXEL_UAV)
+    !defined(ROCKS_FEATURE_DEBUG_PIXEL_UAV) || !defined(ROCKS_FEATURE_SAMPLE_RATE_SHADING)
 #error "every ROCKS_FEATURE_* must be defined by the shader compiler (ShaderSystem SC10)"
 #endif
 
 #if (ROCKS_FEATURE_COMPUTE != 0 && ROCKS_FEATURE_COMPUTE != 1) ||                                  \
     (ROCKS_FEATURE_WAVE_OPERATIONS != 0 && ROCKS_FEATURE_WAVE_OPERATIONS != 1) ||                  \
     (ROCKS_FEATURE_TYPED_UAV_LOAD != 0 && ROCKS_FEATURE_TYPED_UAV_LOAD != 1) ||                    \
-    (ROCKS_FEATURE_DEBUG_PIXEL_UAV != 0 && ROCKS_FEATURE_DEBUG_PIXEL_UAV != 1)
+    (ROCKS_FEATURE_DEBUG_PIXEL_UAV != 0 && ROCKS_FEATURE_DEBUG_PIXEL_UAV != 1) ||                  \
+    (ROCKS_FEATURE_SAMPLE_RATE_SHADING != 0 && ROCKS_FEATURE_SAMPLE_RATE_SHADING != 1)
 #error "ROCKS_FEATURE_* must be 0 or 1"
 #endif

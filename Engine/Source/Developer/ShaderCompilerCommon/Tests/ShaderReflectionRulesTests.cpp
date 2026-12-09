@@ -300,6 +300,16 @@ TEST(ShaderBindingRules_LimitsUseTheJobFormat) {
     CHECK(Expect(formats.d3d12, targets, nullptr));
     CHECK(Expect(formats.gles, targets, "render target count 5"));
 
+    // PS 출력 SV_Coverage(masked coverage — Renderer 31.10절 RS8c1)는 모든 형식에서 받는다.
+    Case coverage(ShaderStagePixel);
+    coverage.Out("SV_Target", 0);
+    coverage.Out("SV_Depth");
+    coverage.Out("SV_Coverage");
+    CHECK(Expect(formats.d3d12, coverage, nullptr));
+    CHECK(Expect(formats.d3d11, coverage, nullptr));
+    CHECK(Expect(formats.vulkan, coverage, nullptr));
+    CHECK(Expect(formats.gles, coverage, nullptr));
+
     // PS UAV는 uavStages(CS) 밖이다. CS는 통과한다.
     Case pixelUav(ShaderStagePixel);
     pixelUav.Out("SV_Target");
@@ -432,6 +442,22 @@ TEST(ShaderBindingRules_FeaturesOrderAndDebugBuffer) {
     pixelLayer.reflection.requiredFeatures = ShaderFeatureVertexViewportLayerOutput;
     pixelLayer.In("SV_RenderTargetArrayIndex");
     CHECK(Expect(formats.d3d12, pixelLayer, "pixel input semantic"));
+    // PS 표본 번호 입력: job 요구 기능과 형식 기능 둘 다 있어야 한다(7.2절 7항 개정 77).
+    Case sampleIndex(ShaderStagePixel);
+    sampleIndex.In("SV_Position");
+    sampleIndex.In("SV_SampleIndex");
+    sampleIndex.Out("SV_Target", 0);
+    CHECK(Expect(formats.d3d12, sampleIndex, "sampleRateShading"));
+    sampleIndex.reflection.requiredFeatures = ShaderFeatureSampleRateShading;
+    CHECK(Expect(formats.d3d12, sampleIndex, nullptr));
+    CHECK(Expect(formats.d3d11, sampleIndex, nullptr));
+    CHECK(Expect(formats.vulkan, sampleIndex, nullptr));
+    CHECK(Expect(formats.gles, sampleIndex, nullptr));
+    Case vertexSample(ShaderStageVertex);
+    vertexSample.reflection.requiredFeatures = ShaderFeatureSampleRateShading;
+    vertexSample.In("SV_SampleIndex");
+    vertexSample.Out("SV_Position");
+    CHECK(Expect(formats.d3d12, vertexSample, "vertex input semantic"));
 
     // 단계 사이 마스크와 선언 순서(D3D signature — SSD37).
     Case ordered(ShaderStageVertex);

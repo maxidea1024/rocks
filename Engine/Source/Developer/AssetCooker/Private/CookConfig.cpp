@@ -145,6 +145,8 @@ CookConfigField ToCookConfigField(TargetProfileField field) noexcept {
         return CookConfigField::ShaderFormats;
     case TargetProfileField::AudioCook:
         return CookConfigField::AudioCook;
+    case TargetProfileField::PreviewGraphicsBackends:
+        return CookConfigField::PreviewGraphicsBackends;
     }
 
     return CookConfigField::None;

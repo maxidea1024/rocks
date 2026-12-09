@@ -51,6 +51,7 @@ Result<void> WriteMaterialShaderTraits(const MaterialShaderTraits& traits,
     writer.WriteU8(traits.surface.simplified ? 1 : 0);
     writer.WriteU8(traits.decalWrites);
     writer.WriteU8(static_cast<uint8>(traits.decalResponse));
+    writer.WriteU8(traits.clearCoatBottomNormal ? 1 : 0);
     if (traits.customOutputs.Size() > NumericLimits<uint32>::Max()) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -102,19 +103,20 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     const uint8 simplified = reader.ReadU8();
     out.decalWrites = reader.ReadU8();
     const uint8 decalResponse = reader.ReadU8();
+    const uint8 clearCoatBottomNormal = reader.ReadU8();
     out.customOutputCount = reader.ReadLittleEndian<uint32>();
     if (reader.Failed() || version != MaterialShaderTraitsVersion || domain > LastDomain ||
         blend > LastBlendMode || pass > LastTranslucencyPass || quality > LastQuality ||
         tier > LastTier || surfaceType > LastSurfaceType || complexity > LastComplexity ||
         out.surface.closureCount == 0 || (out.surface.features & ~SurfaceFeatureMask) != 0 ||
         simplified > 1 || (out.decalWrites & ~MaterialDecalWriteMask) != 0 ||
-        decalResponse > LastDecalResponse ||
+        decalResponse > LastDecalResponse || clearCoatBottomNormal > 1 ||
         out.customOutputCount > reader.Remaining() / NameLengthBytes) {
         return false;
     }
 
     out.decalResponse = static_cast<DecalResponse>(decalResponse);
-
+    out.clearCoatBottomNormal = clearCoatBottomNormal == 1;
     out.surface.materialType = static_cast<SurfaceMaterialType>(surfaceType);
     out.surface.complexity = static_cast<SurfaceComplexity>(complexity);
     out.surface.simplified = simplified == 1;
@@ -177,6 +179,7 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     out.surface = fixed.surface;
     out.decalWrites = fixed.decalWrites;
     out.decalResponse = fixed.decalResponse;
+    out.clearCoatBottomNormal = fixed.clearCoatBottomNormal;
     out.customOutputs.Clear();
     for (uint32 index = 0; index < fixed.customOutputCount; ++index) {
         const uint32 length = reader.ReadLittleEndian<uint32>();

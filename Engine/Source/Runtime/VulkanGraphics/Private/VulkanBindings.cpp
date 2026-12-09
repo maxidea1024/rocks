@@ -72,6 +72,7 @@ void VulkanDevice::QueryDeviceCaps() noexcept {
     features.depthClamp = enabledFeatures_.depthClamp == VK_TRUE;
     features.depthBiasClamp = enabledFeatures_.depthBiasClamp == VK_TRUE;
     features.alphaToCoverage = true;
+    features.sampleRateShading = enabledFeatures_.sampleRateShading == VK_TRUE;
     features.independentBlend = enabledFeatures_.independentBlend == VK_TRUE;
     const bool multiViewport = enabledFeatures_.multiViewport == VK_TRUE;
     features.vertexViewportLayerOutput = viewportLayer_ && multiViewport;

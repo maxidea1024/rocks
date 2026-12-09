@@ -138,6 +138,9 @@ struct PipelineRecord {
     // 인덱스다(없으면 NoSizeIndex).
     uint32 sizeIndex[3] = {NoSizeIndex, NoSizeIndex, NoSizeIndex};
     bool writesDepthStencil = false;
+    // 표본 수(PipelineDesc::sampleCount)다. draw는 pass attachment 표본 수와 같아야 한다(다르면
+    // 무시 — IgnoredDraws).
+    uint32 sampleCount = 1;
     // 색 0이 RGBA8UnormSrgb다(스왑체인 패스에서 변형을 쓴다).
     bool swapVariant = false;
 };
