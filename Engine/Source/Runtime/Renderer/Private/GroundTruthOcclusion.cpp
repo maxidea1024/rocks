@@ -212,6 +212,13 @@ float CombinedPixel(const AmbientOcclusionReferenceInputs& inputs, const GtaoPar
 // floor를 정수 texel로 바꾼다(GtaoTemporalTexelLimit로 잘라 결정적). 정수 가까이면 uncertain을
 // 세운다.
 int32 TemporalFloor(float coordinate, bool& uncertain) noexcept {
+    // NaN(동차 w 0 같은 극단 재투영)은 GPU clamp 결과가 구현마다 달라 불확실이고 0으로 둔다(C++
+    // 변환의 정의되지 않은 동작을 피한다).
+    if (coordinate != coordinate) {
+        uncertain = true;
+        return 0;
+    }
+
     const float floored = platform::PlatformMath::Floor(coordinate);
     const float fraction = coordinate - floored;
     if (fraction < AmbientOcclusionTieTolerance || fraction > 1.0f - AmbientOcclusionTieTolerance) {

@@ -3772,6 +3772,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.ambientOcclusionGtaoFiltered = passes.Value().gtaoFiltered;
             output.ambientOcclusionGtaoTemporal = passes.Value().gtaoTemporal;
             if (!passes.Value().gtaoTemporal.IsNull()) {
+                // 목록이 자라지 못하면 export한 handle을 retire로 넘길 자리를 먼저 확보한다.
+                if (auto reserved = retired.TryReserve(retired.Size() + 1); !reserved) {
+                    return reserved;
+                }
+
                 auto historyHandle = graph.ExportTexture(passes.Value().gtaoTemporal);
                 if (!historyHandle) {
                     return Result<void>::Failure(historyHandle.Error());
@@ -3781,6 +3786,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         GtaoHistoryEntry{view.view.id, historyHandle.Value(), aoPlan.scene.extent,
                                          view.view.viewRectMin, view.view.renderSize});
                     !pushed) {
+                    // 위에서 자리를 확보했다.
                     (void)retired.TryPushBack(historyHandle.Value());
                     return pushed;
                 }
