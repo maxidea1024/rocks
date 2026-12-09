@@ -136,3 +136,54 @@ RS8a 구현에서 정한 것(31.8절 — 표본 빈도 PS는 타입 단위 기�
   - 결과(2026-12-10, 장면 E 256×256): D3D12·D3D12 WARP·D3D11·D3D11 WARP·Vulkan·Vulkan software(lavapipe) 모두 PASS, 검증 오류 0. 모든 장치가 같다: resolve 깊이·velocity 불일치 0, 색 최대 상대 오차 약 9.7e-4, 가장자리 367(AA 286–287), 모서리 46, 내부 64634·불일치 0(허용 대비 최대 초과 −0.033). 하한은 실측 절반 183(가장자리)·143(AA), 모서리 상한은 실측 두 배 92다. OpenGL ES는 TestContent 쿠킹에 GLES 셰이더 형식이 없어 머티리얼 장면 전체가 돌지 않는다(기존 실행과 같음 — RS8c GLES 측정 몫).
   - (g) 프레임 벽시계(ms, 조명만 / 안개·대기, 1표본 → 4표본): D3D12 5.83/4.05 → 6.27/4.73, D3D12 WARP 15.01/29.85 → 17.37/37.55, D3D11 4.19/4.31 → 5.02/9.42, D3D11 WARP 13.80/16.49 → 14.84/23.17, Vulkan 8.66/9.58 → 10.00/10.45, lavapipe 96.87/40.27 → 66.32/38.94. MSAA 비용(4 − 1 조명만)은 하드웨어 0.44–1.34, WARP 1.04–2.36이다. 표본별 하늘·안개 비용은 software 장치에서 뚜렷하다(D3D12 WARP 안개·대기 증분 14.84 → 20.18, D3D11 WARP 2.69 → 8.33, D3D11 하드웨어 0.12 → 4.40). 하드웨어 D3D12·Vulkan은 벽시계 잡음 안이다. lavapipe는 첫 측정 프레임 잡음이 커서 비교하지 않는다.
   - 후속(RS-T22): pass 단위 GPU 시간(GpuTrace 구간)으로 (g)를 다시 재기 — 하늘·안개 표본별 판을 가장자리 픽셀만 표본 빈도로 돌리는 선택(UE는 표본별 전체)의 필요는 그 숫자로 정한다.
+
+### 31.10 RS8c 설계
+
+31.7절 RS8c 행(masked coverage, TestContent 시험 머티리얼, GLES 측정·tiled attachment resolve·메모리 없는 attachment 결정, GLES MSAA 장면 실행)의 구현 설계다.
+
+**조사(2026-12-10).**
+
+- UE 5.8 coverage(31.1절 masked 행): `MATERIALBLENDING_MASKED_USING_COVERAGE` = forward shading·masked·`SUPPORTS_PIXEL_COVERAGE`·`MATERIAL_USE_ALPHA_TO_COVERAGE`(`SH/MaterialTemplate.ush:4600`). `MATERIAL_USE_ALPHA_TO_COVERAGE`는 `bUseAlphaToCoverage`·영역 Surface·masked·모든 픽셀을 쓰지 않음이다(`EN/Private/Materials/MaterialShared.cpp:2070–2073`). `DiscardMaterialWithPixelCoverage`(`SH/MaterialTemplate.ush:4618–4636`)는 `NumSceneColorMSAASamples > 1`이면 mask를 (mask − clip) ÷ (1 − clip)로 고쳐 8 bit 표(> 0.010 → 0x08, > 0.125 → 0x18, > 0.250 → 0x19, > 0.375 → 0x39, > 0.500 → 0x3D, > 0.625 → 0x7D, > 0.750 → 0x7F, > 0.875 → 0xFF)로 coverage를 고르고 `clip(coverage − 0.5)`, 아니면 `clip(mask − clip)` 뒤 0xF다. depth PS(`SH/DepthOnlyPixelShader.usf:28–30, 93–94`)·base PS(`SH/BasePassPixelShader.usf:172, 994–996`)·velocity PS(`SH/VelocityShader.usf:129–130, 176–177`)가 `SV_Coverage`로 낸다. `SUPPORTS_PIXEL_COVERAGE`는 SM5 이상이고 GLSL이 아니다(`SH/Public/Platform.ush:594`).
+- Rocks 지금 상태:
+  - 머티리얼 traits `alphaToCoverage`(MaterialTraitsDesc, UE 이름 변환 `bUseAlphaToCoverage`)가 있지만 생성 원문에 닿지 않는다. 셰이더 traits 바이트(`MaterialShaderTraits` 버전 4)에는 없다 — 정의가 생성 원문에 들어가면 job 키(원문 hash)가 바뀌므로 traits 버전은 올리지 않는다(거르기에 쓰지 않는다).
+  - masked 버림은 `MeshPassClipMask`(`BasePass/MeshPassCommon.rsh`) 하나이고 depth(`DepthPasses.rsf`)·Forward+ base(`ForwardOpaquePass.rsf`)·GBuffer·그림자 depth가 부른다.
+  - velocity pass는 위치 전용이고 마스크·WPO·PDO section은 빠진다(결정 RB7, `RenderScene` `velocityExcluded`). 그래서 UE velocity PS의 coverage는 지금 대응할 pass가 없다 — 머티리얼 velocity pass(`Velocity` 머티리얼 pass, 14장 표)를 넣을 때 같은 함수를 쓴다.
+  - View 상수(`ViewConstants`)는 `postVolumeUserFlags` 뒤 `forwardLightCounts`(uint4) 앞에 4 byte 빈칸이 있다.
+  - GLES: Windows 미리보기 형식 `GLES31_PC`는 쿠킹하지 않는 개발 형식이다(ShaderSystem 2장, 셰이더 라이브러리 단계 거부). Development 셰이더 공급자(`DevelopmentShaderProvider`)가 엔진 라이브러리를 런타임에 만들지만 `Project` 라이브러리에는 머티리얼 묶음이 없다. 그래서 TestContent 머티리얼 셰이더가 GLES 장치에 없고 머티리얼 장면이 `[NOT RUN]`이다(RS8b3 결과의 GLES 빈칸).
+
+**나눔.**
+
+| 단계 | 내용 | 완료 기준 |
+|---|---|---|
+| RS8c1 | masked coverage: 생성 정의 `MATERIAL_USE_ALPHA_TO_COVERAGE`, View `msaaSampleCount`, depth·Forward+ base PS `SV_Coverage`, CPU 참조, 시험 머티리얼 `M_MaskedCoverage` | 단위(표 경계·표본 수별 bit·1표본 clip·정의 조건 golden), self-test(아래) 장치 다섯(GLES는 RS8c2) |
+| RS8c2 | GLES 개발 머티리얼 셰이더: Development 공급자의 `Project` 라이브러리에 머티리얼 묶음(미리보기 형식), Sandbox 머티리얼 장면 GLES 실행, 장면 E MSAA·coverage 실행 GLES | GLES 두 장치에서 머티리얼 장면 기존 단언과 RS8b3·RS8c1 단언 PASS |
+| RS8c3 | 결정 R17 나머지: tiled 장치 표시, base pass attachment resolve(temporal 없는 MSAA view), 메모리 없는 MSAA attachment | Android tiled 장치 측정 기록(셰이더 resolve 대 attachment resolve·메모리 없는 attachment), 결정 기록, 고른 방식의 self-test |
+
+- RS8c2 소유: 셰이더 시스템 구현은 2026-11-23부터 렌더 세션이 이어 왔다(SH1–SH4·MS3 요구). 시작할 때 두 길을 비교해 고른다 — (가) Development 공급자가 `Project` 라이브러리에 머티리얼 묶음을 만든다(ShaderSystem 16.5절 묶음 원천), (나) TestContent만 미리보기 형식으로 쿠킹한다(셰이더 라이브러리 단계의 미리보기 형식 거부에 예외가 필요하다). 비교 결과와 고른 길을 이 절에 적는다.
+- RS8c3 측정 장치: R17은 tiled GPU의 attachment resolve·메모리 없는 attachment 결정이라 데스크톱 GPU 위 Windows GLES 측정은 근거가 되지 않는다(셰이더 resolve 대 attachment resolve 차이가 반대로 나올 수 있다). 측정·결정은 Android tiled 장치(Android AP 단계)에서 하고 그때까지 RS8c3은 막힘(Android 장치)이다. PC GLES에서는 RS8c2의 기능 시험만 한다.
+
+RS8c2·RS8c3의 상세 설계는 그 단계를 시작할 때 이 절에 더한다.
+
+**RS8c1 masked coverage.**
+
+- **정의.** 머티리얼 생성 원문에 `MATERIAL_USE_ALPHA_TO_COVERAGE`(0·1)를 더한다. 1은 traits `alphaToCoverage`이고 영역 Surface이고 블렌드 Masked일 때다(UE `IsUsingAlphaToCoverage` — "모든 픽셀을 쓰지 않음"은 masked면 늘 참이다, `MaterialShared.cpp:4886–4889`). MaterialSystem 생성 정의 표와 14장 머티리얼 셰이더 계약에 먼저 적는다. 셰이더 집합 id는 (생성 원문, layout 서명, traits 정규 byte)의 hash(`MaterialShaderSetIdOf`)라 `alphaToCoverage`만 다른 두 머티리얼도 id·묶음이 갈린다(traits에 넣지 않아도 충돌이 없다).
+- **View 상수.** `ViewConstants::msaaSampleCount`(uint, offset 1452 — `postVolumeUserFlags` 뒤 4 byte 빈칸, 크기·다른 offset 그대로, UE `NumSceneColorMSAASamples`)다. uint 셋 뒤 슬롯이 uint만 가지므로 7.2절 5항(16 byte 슬롯 안에 float·uint 섞지 않음)을 지킨다. 렌더러가 view 표본 수(`RendererViewMsaaSampleCount` 결과)로 채운다. 그림자·capture face view는 1이다. 기본값 1. View 레이아웃 서명이 바뀌어 View를 쓰는 엔진·머티리얼 셰이더 job이 모두 다시 컴파일된다 — 지금 함께 넣을 다른 View 필드는 없다.
+- **계약(14장).** View를 쓰는 mesh pass의 대상 attachment 표본 수는 그 View의 `msaaSampleCount`와 같다. 다르면 표 코드 가운데 bit 0이 없는 구간(4x에서 t ∈ (0.010, 0.250] — 0x8·0x18)의 픽셀이 1표본 대상에서 통째로 사라져 clip 결과와 달라진다. 지금 MSAA view의 mesh pass는 모두 MSAA 대상이다. 다른 표본 수의 대상에 그리는 후속 pass(hit proxy·외곽선·custom depth)는 1로 채운 View를 쓴다. 렌더러는 mesh pass를 기록할 때 대상 표본 수와 View 표본 수를 대조해 다르면 계약 위반으로 오류 로그를 남기고 pass를 실패시킨다.
+- **셰이더 함수.** `MeshPassCommon.rsh`에 `uint MeshPassMaskedCoverage(MaterialInputs inputs)`(정의가 1일 때만)를 둔다: `View.msaaSampleCount > 1`이면 mask를 (mask − clip) ÷ (1 − clip)로 고쳐 위 표로 coverage를 고르고 `clip(coverage − 0.5)` 뒤 coverage, 아니면 `clip(mask − clip)` 뒤 `MeshPassFullCoverage`(0xF — UE 값)다. 표 경계와 bit는 이름 있는 상수(셰이더 `static const` 배열, C++ 같은 배열)다.
+- **pass.** depth PS(`DepthPassPixel`)와 Forward+ base PS(`ForwardOpaquePass.rsf`)는 정의가 1이면 `out uint coverage : SV_Coverage`를 더하고 `MeshPassClipMask` 대신 `MeshPassMaskedCoverage`를 부른다. GBuffer(Deferred view는 1표본 — 31.2절)·그림자 depth(`ShadowDepthMaterial.rsf`)는 그대로 clip이다(UE도 forward만, 그림자는 clip). depth pass는 경로를 가리지 않는 pass라 Deferred view에서도 coverage를 내지만 표본 수 1이면 결과가 clip과 같다(UE 1표본 분기와 같다 — 장면 F (d)가 확인한다).
+  - base pass도 늘 다시 계산한다. UE는 prepass에서만 masking하는 모드(`EARLY_Z_PASS_ONLY_MATERIAL_MASKING`, `BasePassPixelShader.usf:991`)가 있지만 Rocks에는 없다.
+  - base pass의 `SV_Coverage`는 꼭 필요하다. prepass가 켜져도 base pass 깊이 시험은 Equal이 아니라 GreaterEqual이다(`RendererGpu.cpp` `DepthRead`, `PipelineStatePresets.h`). 덮이지 않은 표본은 깊이 0(하늘)으로 남아 GreaterEqual을 통과하므로, base가 coverage를 내지 않으면 장면 색이 그 표본까지 덮는다(장면 F (b)가 확인한다).
+  - PDO 머티리얼은 `SV_Depth`와 `SV_Coverage`를 함께 낸다(합법 — UE DepthOnly도 `OPTIONAL_OutDepthConservative`와 `OutCoverage`를 함께 낸다). PDO 깊이는 픽셀 빈도라 덮인 표본에 같은 값이 쓰인다(UE와 같다).
+- **backend.** `SV_Coverage` 출력은 D3D11 FXC(SM 4.1 이상)·DXC·SPIR-V(`SampleMask`)·ESSL 3.2(`gl_SampleMask`, core)·MSL(`[[sample_mask]]`)에 있다. UE는 GLSL을 빼지만(`SUPPORTS_PIXEL_COVERAGE`) Rocks GLES는 `#version 320 es` core라 넣는다(차이로 기록). 이 기능은 ES 3.2를 필수로 만든다(ES 3.1은 `OES_sample_variables` 확장) — 형식 이름은 `GLES31_*`이지만 실제 요구는 ES 3.2다(ShaderSystem 형식 정의와 같다). 컴파일 확인은 `EngineShaders_CompileMatrix`·머티리얼 쿠킹 golden이다. golden에 SPIRV-Cross 출력의 `gl_SampleMask[0] = int(...)`를 넣는다.
+- **CPU 참조.** `Renderer/MsaaResolve.h`에 `MaskedCoverage(mask, clip, sampleCount)`(표본 bit `& ((1 << N) − 1)`까지, N = 1이면 clip 결과 0 또는 1)를 둔다. 단위 시험: 표 경계 여덟(경계 값과 바로 위), 표본 수 1·2·4의 보이는 bit(2x: {0, 1, 3}, 4x: {0, 0x8, 0x9, 0xD, 0xF} — 2x는 t ≤ 0.250이면 clip하지 않지만 보이는 표본이 0이다), 1표본 clip, clip 1에 가까운 값의 나눗셈(clip < 1만 — 머티리얼 clip 범위 검증 확인).
+- **시험 머티리얼.** TestContent `M_MaskedCoverage`: Unlit, Masked, clip 0.3333(기본), `alphaToCoverage` 참, mask = `TextureCoordinate` U, emissive 상수 (1, 0.5, 0.25)(배경 장면 색 (0, 0, 0)과 휘도가 충분히 다르다 — (e)의 AA 판정)다. 재쿠킹한다.
+- **self-test 장면 F(MaterialSceneSelfTest).**
+  - 기하: 내장 Plane(한 변 100 cm, local X가 U — (−u,−v) 모서리 UV (0,1))을 Rotator(90, 0, 0)(앞면이 카메라, local X → world +Z)·배율 (8, 8, 1)로 카메라 앞 (300, 0, −60) cm에 둔다. 카메라는 장면 D와 같다(+X를 봄, 수평 화각 90°, 256 × 256 — 수직 화각도 90°). 그러면 view 안에서 평면이 world y ±300·z ±300을 덮고(평면은 y ±400, z −460…340 — 가장자리가 view 밖), U는 화면 행을 따라 바뀌고 한 행 안에서 일정하다. 행 j(위가 0)의 픽셀 중심 U는 0.575 + 0.375·(1 − (2j + 1) ÷ 256)이고 범위는 약 0.20…0.95다 — clip 0.3333(U)과 4x 마지막 경계 t = 0.875(U ≈ 0.9167)를 모두 view 안에 둔다. 평면은 카메라를 마주 보아 깊이가 일정하므로 원근 보정 보간이 선형이다.
+  - 실행: Forward+ view와 같은 카메라의 Deferred view를 렌더러 표본 수 1·2·4로 그린다(AA 없음, prepass 켬, 배경은 장면 색 0·깊이 0). 2·4표본은 MSAA 색·깊이를 unpack으로 읽는다.
+  - 기대값: 픽셀마다 픽셀 중심 광선의 CPU 교차 U(기존 CPU 참조 광선)로 기대 bit `MaskedCoverage(U, clip, N)`를 계산한다. 경계 픽셀은 U가 경계(U = clip + t_k·(1 − clip), 1표본은 U = clip) 한 행 U 간격 안에 드는 픽셀이다. 기하 전제를 먼저 단언한다: 모든 픽셀 중심 광선이 평면에 맞고, 기대 bit가 그 표본 수의 보이는 값(4x 다섯·2x 셋)을 모두 낸다.
+  - (a) 2·4표본: 경계 밖 모든 픽셀의 깊이 표본 덮임 bit(표본 깊이 ≠ 0)가 기대 bit와 정확히 같고, 경계 픽셀도 그 표본 수의 허용 집합(4x {0, 0x8, 0x9, 0xD, 0xF}, 2x {0, 1, 3}) 안이다. 띠 위치를 해석적으로 단언하므로 표 미적용(모두 0xF)·띠 폭 오류·2x 덮임 시작(U = 0.5, t = 0.25)이 모두 잡힌다.
+  - (b) 2·4표본: 모든 픽셀에서 색 표본 덮임(색이 배경과 다름)이 깊이 표본 덮임 bit와 같다(base pass coverage — GreaterEqual 때문에 필요하다).
+  - (c) 1표본 Forward+: 경계 밖 픽셀의 덮임이 U ≥ clip과 같다(clip 결과, 경계는 ±1 행).
+  - (d) Deferred view(렌더러 표본 수와 무관하게 1표본): 경계 밖 픽셀의 덮임이 (c)와 같다(depth pass를 두 경로가 함께 씀·GBuffer clip).
+  - (e) MSAA resolve 색이 CPU 참조(RS8b3 (a)와 같은 비교)와 같고, 기대 bit가 중간(0도 전체도 아님)인 경계 밖 픽셀은 모두 1표본 실행 색과 다르다(AA가 일어남).
+  - 장치가 그 표본 수를 받지 않으면 사유 출력 뒤 건너뛴다(RS8b3 리뷰 규칙 — 장치가 받는데 렌더러가 낮추면 실패).
