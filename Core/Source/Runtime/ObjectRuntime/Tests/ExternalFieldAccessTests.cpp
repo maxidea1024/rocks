@@ -324,7 +324,8 @@ TEST(ExternalFieldAccess_RestoreWeakTarget) {
     SystemAllocator allocator;
     {
         World world(allocator);
-        world.targetFlags = static_cast<uint32>(FieldFlags::ReadOnly);
+        world.targetFlags =
+            static_cast<uint32>(FieldFlags::ReadOnly) | static_cast<uint32>(FieldFlags::Notify);
         REQUIRE(world.Register());
         ObjectRegistry registry(allocator, world.types, {0x584651, 7});
         const ObjectAccessContext access = registry.OwnerAccess();
@@ -345,12 +346,21 @@ TEST(ExternalFieldAccess_RestoreWeakTarget) {
                   ErrorCode::Unsupported);
             CHECK(world.store.targets[slot].IsNull());
 
+            // 복원 쓰기는 Notify 필드여도 알리지 않는다(로드 fixup — 구독자 코드를 부르지 않는다).
+            uint32 notified = 0;
+            auto subscription = registry.TrySubscribe(
+                access, handle, NotifyTarget{TargetId},
+                FieldChangeDelegate::CreateLambda(
+                    [&notified](ObjectHandle, Guid) noexcept { ++notified; }));
+            REQUIRE(subscription);
             REQUIRE(PathCheckRestoreWeakReference(registry, access, handle, path, target));
             CHECK(world.store.targets[slot].IsNull());
             REQUIRE(PathRestoreWeakReference(registry, access, handle, path, target));
             CHECK(world.store.targets[world.store.IndexOf(handle)] == target);
             REQUIRE(PathRestoreWeakReference(registry, access, handle, path, ObjectHandle{}));
             CHECK(world.store.targets[world.store.IndexOf(handle)].IsNull());
+            CHECK(notified == 0);
+            CHECK(registry.Unsubscribe(access, subscription.Value()));
         }
 
         REQUIRE(registry.Shutdown(access));
