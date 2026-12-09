@@ -446,6 +446,13 @@ Result<void> VmSession::Reconnect(uint32 instance, const VmEventKey& field, uint
 }
 
 Result<void> VmSession::EndFragment() noexcept {
+    // host가 조각 동안 바뀐 엔진 값을 판정해 넣는다(18절 e1b — 그 안의 PostNative는 실행 중 길).
+    if (host_ != nullptr && !closed_ && !fragmentHook_) {
+        fragmentHook_ = true;
+        host_->OnFragmentEnded(suppressChanged_);
+        fragmentHook_ = false;
+    }
+
     // Changed: 시작 값과 끝 값이 다르면 항목을 넣는다(억제 문맥이 아니면). 원천 필드가 바뀐 연결은
     // 다시 푼다.
     Result<void> status = Result<void>::Success();
@@ -1105,8 +1112,9 @@ Result<void> VmSession::PostNative(uint64 publisher, const VmEventKey& key,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (execution_.running_) {
-        // 조각이 부른 native 함수 안의 발행: 그 조각 깊이 + 1(전달은 바깥 진입). 상한·연쇄 거부는
+    if (execution_.running_ || fragmentHook_) {
+        // 조각이 부른 native 함수 안의 발행(또는 조각 끝 hook — 18절 e1b): 그 조각 깊이 + 1(전달은
+        // 바깥 진입). 상한·연쇄 거부는
         // 엔진발이라 fault가 아니라 버린 수다.
         if (nativeQueued_ >= MaxNativeInboxItems) {
             ++droppedNativeEvents_;

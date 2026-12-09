@@ -2,6 +2,8 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -18,8 +20,9 @@
 // 화면 AO pass의 그래프 쪽이다(Docs/Design/Renderer 30.4절 RS7c1). 엔진 셰이더
 // AmbientOcclusionSetupCompute·AmbientOcclusionCompute로 UE
 // AddPostProcessingAmbientOcclusion(CL:410–479)의 pass 사슬(Setup1 → [Setup2 → Step2] → Step1 →
-// Final)을 넣는다. 계획이 gtao면 GtaoCombinedCompute·GtaoSpatialFilterCompute·GtaoUpsampleCompute로
-// UE AddPostProcessingGTAOAllPasses(CL:222–307 — 시간 필터는 RS7c3b)를 넣는다(30.4절 RS7c3).
+// Final)을 넣는다. 계획이 gtao면 GtaoCombinedCompute·GtaoSpatialFilterCompute·
+// GtaoTemporalFilterCompute·GtaoUpsampleCompute로 UE AddPostProcessingGTAOAllPasses(CL:222–307)를
+// 넣는다(30.4절 RS7c3 — 시간 필터는 view 이력을 읽고 새 이력을 낸다, RS7c3b).
 // RendererGpu가 view마다 HZB 뒤, Deferred 조명(Forward+는 base pass) 앞에 부르고 결과를 넘긴다.
 //
 // 사용 예(엔진 집합을 열 때 한 번, view마다):
@@ -30,11 +33,12 @@
 //   auto outputs = render::AddAmbientOcclusionPasses(graph, cache, engineSet, shaders, inputs);
 namespace rocks::render {
 
-// 열린 AO CS다(0 setup, 1 step·final, 2 GTAO Combined, 3 GTAO 공간 필터, 4 GTAO upsample).
+// 열린 AO CS다(0 setup, 1 step·final, 2 GTAO Combined, 3 GTAO 공간 필터, 4 GTAO upsample, 5 GTAO
+// 시간 필터).
 struct AmbientOcclusionShaders {
-    static constexpr uint32 Count = 5;
-    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
-                             NoShaderSetEntry};
+    static constexpr uint32 Count = 6;
+    uint32 entries[Count] = {NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry,
+                             NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     SharedConstantSlotMap slotMaps[Count];
     UniquePtr<ShaderResourceMap> resources[Count];
 };
@@ -56,6 +60,15 @@ struct AmbientOcclusionInputs {
     const PostSettings* post = nullptr;
     // GTAO 프레임 회전·offset 번호(ViewDesc::frameIndex — UE ViewState 프레임 번호)다.
     uint32 frameIndex = 0;
+    // GTAO 시간 필터 입력(30.4절 RS7c3b)이다: velocity(RG16Float, historyReset view는 null — 카메라
+    // 이동만), 현재 → 이전 clip(RenderViewResult::clipToPrevClip), 직전 시간 필터 출력(null이면 흰
+    // 1×1 — UE WhiteDummy)과 그 텍스처 크기·장면 사각형(null이면 무시하고 (1, 1)·(0, 0, 1, 1)).
+    GraphTexture velocity;
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    GraphTexture gtaoHistory;
+    IntVec2 gtaoHistoryExtent;
+    IntVec2 gtaoHistoryRectMin;
+    IntVec2 gtaoHistoryRectSize;
     // View 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
     // 렌더러의 묶기 실패 수(원자로 더함 — 그래프 실행 동안 살아 있어야 한다)다. 0이 아니면 호출자는
@@ -70,9 +83,11 @@ struct AmbientOcclusionOutputs {
     // setup(RGBA16Float)과 step(RGBA8Unorm R) — [0] ½, [1] ¼이다.
     GraphTexture setup[2];
     GraphTexture step[2];
-    // GTAO Combined·공간 필터 출력(RGBA8Unorm R, 장면 extent — gtao 계획만)이다.
+    // GTAO Combined·공간 필터·시간 필터 출력(RGBA8Unorm R, 장면 extent — gtao 계획만)이다. 시간
+    // 필터 출력은 다음 프레임 이력이다(호출자가 export해 view 이력으로 둔다).
     GraphTexture gtaoCombined;
     GraphTexture gtaoFiltered;
+    GraphTexture gtaoTemporal;
 };
 
 // 엔진 집합에서 AO CS를 연다. 실패: 집합에 AmbientOcclusionSetupCompute가 없음(Deferred를 쿠킹하지

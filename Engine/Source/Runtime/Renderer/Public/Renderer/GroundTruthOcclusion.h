@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
@@ -10,12 +11,14 @@
 #include <Renderer/AmbientOcclusion.h>
 
 // Deferred GTAO(ground truth ambient occlusion)의 상수·CPU 참조다(Docs/Design/Renderer 30.4절
-// RS7c3, UE 5.8 PostProcessAmbientOcclusion.usf GTAOCombinedCS·GTAOSpatialFilterCS·GTAOUpsamplePS).
-// 셰이더 /Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf와 같은 순서로 float 계산한다.
+// RS7c3, UE 5.8 PostProcessAmbientOcclusion.usf
+// GTAOCombinedCS·GTAOSpatialFilterCS·GTAOTemporalFilterCS·GTAOUpsamplePS). 셰이더
+// /Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf(시간 필터는
+// GroundTruthOcclusionTemporal.rsf)와 같은 순서로 float 계산한다.
 //
 // 예: 계획(AmbientOcclusionPlan::gtao)이 참인 view는 ComputeGtaoParameters로 상수를 만들고
-// Combined → 공간 필터 → upsample 순서로 dispatch한다. 시험은 같은 상수와 깊이·HZB 이미지로
-// ComputeGtaoCombinedReference 등을 불러 GPU 결과와 대조한다.
+// Combined → 공간 필터 → 시간 필터 → upsample 순서로 dispatch한다. 시험은 같은 상수와 깊이·HZB
+// 이미지로 ComputeGtaoCombinedReference 등을 불러 GPU 결과와 대조한다.
 namespace rocks::render {
 
 // UE 기본 CVar 값이다(PAO:104–162, CL:31–53): 방향 수(r.GTAO.NumAngles — [1, 16]으로 자름),
@@ -62,6 +65,17 @@ inline constexpr float GtaoUpsampleOffset = 0.25f;
 // rsqrtFast의 magic 상수(UE FastMathThirdParty.ush:42–47)와 acosFast 다항식 계수(108–114)다.
 inline constexpr uint32 GtaoRsqrtMagic = 0x5f3759dfu;
 inline constexpr float GtaoAcosCoefficient = -0.156583f;
+// 시간 필터(30.4절 RS7c3b — UE GTAOTemporalFilterPSAndCS)의 값이다: 이력 허용 범위(UE lerp(0.1, 0,
+// 속도 크기)), 속도·velocity 비교 배율(UE × 100), 입력 bilinear의 먼 texel 가중(UV + 0.125
+// texel이라 texel 좌표 p + 0.625 — 축마다 p 0.875, p + 1 0.125), 이력 텍스처 밖 값(UE border 흰색).
+inline constexpr float GtaoTemporalRange = 0.1f;
+inline constexpr float GtaoTemporalVelocityScale = 100.0f;
+inline constexpr float GtaoTemporalInputFarWeight = 0.125f;
+inline constexpr float GtaoTemporalHistoryBorder = 1.0f;
+// 시간 필터 상수 control.x 표지 bit(velocity 없음 — historyReset view)다.
+inline constexpr uint32 GtaoTemporalFlagNoVelocity = 1u;
+// floor 결과를 정수로 바꾸기 전 자르는 한계(GPU와 같은 결정적 변환 — 2^24)다.
+inline constexpr float GtaoTemporalTexelLimit = 16777216.0f;
 
 // GTAO pass 상수다(UE GTAOParams[5]와 GTAO가 쓰는 ScreenSpaceAOParams 칸, 화면 → view, HZB 변환,
 // 사각형 — Combined·공간 필터·upsample이 같이 쓴다).
@@ -159,6 +173,56 @@ ComputeGtaoSpatialFilterReference(const AmbientOcclusionReferenceInputs& inputs,
 ROCKS_RENDERER_API bool ComputeGtaoUpsampleReference(const GtaoParameters& parameters,
                                                      Span<const float> input,
                                                      Span<const uint8> inputUncertain,
+                                                     IntVec2 extent, Span<float> out,
+                                                     Span<uint8> uncertain) noexcept;
+
+// 시간 필터 pass 상수다(GtaoTemporalConstants — 30.4절 RS7c3b).
+struct GtaoTemporalParameters {
+    // 현재 jitter 없는 clip → 이전 clip(행 벡터 p·M, float로 옮긴 값)이다.
+    float clipToPrevClip[4][4] = {{1.0f, 0.0f, 0.0f, 0.0f},
+                                  {0.0f, 1.0f, 0.0f, 0.0f},
+                                  {0.0f, 0.0f, 1.0f, 0.0f},
+                                  {0.0f, 0.0f, 0.0f, 1.0f}};
+    // 장면 사각형(min, 크기)과 1 ÷ 장면 extent다.
+    IntVec2 rectMin;
+    IntVec2 rectSize;
+    Vec2 invBufferSize;
+    // 이전 화면 → 이전 UV 배율 x·y, 더함 x·y(UE PrevScreenPositionScaleBias — 이력 viewport)다.
+    Vec4 prevScaleBias;
+    // 이력 텍스처 크기다.
+    IntVec2 historySize;
+    // 새 AO 비율(UE GTAOParams[4].x)과 velocity 없음 표지다.
+    float blendWeight = 0.0f;
+    bool velocityMissing = false;
+};
+
+// 시간 필터 상수를 만든다(UE AddGTAOTemporalPass). gtao는 같은 view의 ComputeGtaoParameters 결과,
+// clipToPrevClip은 RenderViewResult 값(historyReset이면 항등), velocityMissing은 velocity 텍스처가
+// 없음(historyReset view), history*는 직전 시간 필터 출력의 텍스처 크기와 장면 사각형이다(이력이
+// 없으면 흰 1×1 — 크기 (1, 1), 사각형 (0, 0, 1, 1), UE WhiteDummy). 크기가 0 이하면 1로 본다.
+ROCKS_RENDERER_API GtaoTemporalParameters ComputeGtaoTemporalParameters(
+    const GtaoParameters& gtao, const Mat4d& clipToPrevClip, bool velocityMissing,
+    IntVec2 historyExtent, IntVec2 historyRectMin, IntVec2 historyRectSize) noexcept;
+
+// 시간 필터 CPU 참조 입력이다. input(공간 필터 출력)·sceneDepth(device Z)·velocity(인코딩 값 — x가
+// VelocityNotWrittenMarker 이상이면 쓰지 않은 표본, 비면 모두 쓰지 않음)는 장면 extent, history는
+// parameters.historySize 크기다. inputUncertain은 비면 옮기지 않는다.
+struct GtaoTemporalReferenceInputs {
+    Span<const float> input;
+    Span<const uint8> inputUncertain;
+    Span<const float> sceneDepth;
+    Span<const Vec2> velocity;
+    Span<const float> history;
+};
+
+// 시간 필터 pass다(UE GTAOTemporalFilterPSAndCS — 재투영, velocity 비교, 범위 clamp한 이력 수동
+// bilinear, blend). 입력 bilinear texel은 장면 사각형으로 자르고, 현재 깊이 point는 그 픽셀,
+// 이전 UV의 깊이 point는 extent로 wrap(UE AM_Wrap), velocity point는 extent로 자른다. 이력 texel이
+// 이력 텍스처 밖이면 1이다. out은 사각형 안만 쓴다(RGBA8 저장처럼 saturate). uncertain은 floor
+// 인자(이전 UV의 깊이·velocity texel, 이 UV 이력 texel)가 정수에서 AmbientOcclusionTieTolerance
+// 안이거나 입력 2×2 texel이 불확실이면 1이다. 크기가 모자라면 거짓이다.
+ROCKS_RENDERER_API bool ComputeGtaoTemporalReference(const GtaoTemporalParameters& parameters,
+                                                     const GtaoTemporalReferenceInputs& inputs,
                                                      IntVec2 extent, Span<float> out,
                                                      Span<uint8> uncertain) noexcept;
 

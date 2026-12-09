@@ -465,6 +465,9 @@ private:
     PreparedReference* reference_ = nullptr;
     // 기록 값의 되쓰기다(undo 참조 기록 — ReadOnly를 막지 않는다).
     bool restoreWrites_ = false;
+    // 로드 복원 쓰기다(PathRestoreWeakReference — ReadOnly를 막지 않고 최상위 필드도 등록된 write
+    // 대신 경로 thunk로 setter·통지 없이 쓴다).
+    bool loadRestore_ = false;
     // 시작 위치에 건 Registry 컨테이너 준비 사본이다(리플렉션 B9i3c3).
     PreparedReferences* stage_;
     // 시작 위치가 원소 추가 준비물의 게시 전 원소 블록이면 그 준비물이다(리플렉션 B9i5).

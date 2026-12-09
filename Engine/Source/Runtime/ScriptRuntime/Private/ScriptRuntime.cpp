@@ -36,6 +36,7 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
     host_.SetEventLinkSink(ScriptHost::EventLinkSink{&ScriptRuntime::EventLinkConnected,
                                                      &ScriptRuntime::EventLinkDisconnected, this});
     host_.SetEventEmitSink(&detail::EmitScriptEvent, this);
+    host_.SetFragmentEndSink(&ScriptRuntime::FragmentEnded, this);
 }
 
 ScriptRuntime::~ScriptRuntime() noexcept {
@@ -69,6 +70,7 @@ ScriptRuntime::~ScriptRuntime() noexcept {
     // 엔진 Event 구독 표를 닫는다(남은 엔진 항목이 있으면 마지막 release가 해제한다). 통지를 먼저
     // 끊는다 — session 소멸이 표를 부르지 않는다.
     host_.SetEventLinkSink(ScriptHost::EventLinkSink{});
+    host_.SetFragmentEndSink(nullptr, nullptr);
     if (eventLinks_ != nullptr) {
         eventLinks_->Close();
         eventLinks_ = nullptr;
@@ -97,6 +99,13 @@ void ScriptRuntime::EventLinkDisconnected(void* context, uint64 publisher,
     auto* runtime = static_cast<ScriptRuntime*>(context);
     if (runtime->eventLinks_ != nullptr) {
         runtime->eventLinks_->Disconnected(publisher, binding);
+    }
+}
+
+void ScriptRuntime::FragmentEnded(void* context, bool suppressed) noexcept {
+    auto* runtime = static_cast<ScriptRuntime*>(context);
+    if (runtime->eventLinks_ != nullptr) {
+        runtime->eventLinks_->EndFragment(suppressed);
     }
 }
 

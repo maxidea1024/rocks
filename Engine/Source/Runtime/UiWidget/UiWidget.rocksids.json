@@ -603,6 +603,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ImageWidget::resource_",
+      "id": "a04abe9ee68e49bfb7a2989fd787c3fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ImageWidget::tint_",
       "id": "721f527e62ed433fa4e261df6316e30b",
       "aliases": [],

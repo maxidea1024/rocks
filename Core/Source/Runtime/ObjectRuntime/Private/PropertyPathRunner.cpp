@@ -714,10 +714,11 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     // 원소·Map 값으로 FieldValue 없이 다루는 값(struct·InstancedStruct)이다.
     const bool valueless = kind == ValueKind::Struct || kind == ValueKind::InstancedStruct;
     // 최상위 단일 값의 등록된 read·write 경로는 게시된 객체의 값 연산만 쓴다(staged·분리된 값과
-    // Detach·Attach는 경로 thunk — 리플렉션 B9i3c0).
+    // Detach·Attach는 경로 thunk — 리플렉션 B9i3c0). 로드 복원 쓰기(PathRestoreWeakReference)도
+    // 경로 thunk로 쓴다 — 등록된 write는 ReadOnly 필드를 거부하고 setter·통지로 간다.
     const bool topValue = cursor.root_ == PathTarget::Kind::Object && steps.Size() == 1 &&
                           !FieldIsAggregate(*end.field) && !boxOperation && !cursor.reference_ &&
-                          !cursor.stage_;
+                          !cursor.stage_ && !cursor.loadRestore_;
     // 준비 사본의 끝은 ObjectRefArray·ObjectRefMap(그 원소·항목 포함)이다.
     if (cursor.stage_ &&
         (FieldTargetType(*end.field).kind != ValueKind::ObjectReference ||
@@ -1632,6 +1633,20 @@ Result<void> PathCheckWrite(ObjectRegistry& registry, const ObjectAccessContext&
         PathRunner::Make(registry, access, target, PathOperation::Write, &value, nullptr, failure);
     PathRunner::RedirectHooks(cursor);
     PathRunner::CheckOnly(cursor);
+    return PathRunner::Run(cursor, path);
+}
+
+Result<void> PathRestoreWeakReference(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      ObjectHandle object, PropertyPath path, ObjectHandle target,
+                                      PropertyPathFailure* failure) noexcept {
+    // 통지 묶음을 열지 않고 setter 경유(RedirectHooks)도 켜지 않는다 — 로드 fixup은 구독자·사용자
+    // 코드를 부르지 않는다.
+    FieldValue value(registry.ObjectAllocator());
+    value.kind = ValueKind::WeakObjectReference;
+    value.reference = target;
+    detail::PathCursor cursor = PathRunner::Make(registry, access, PathTarget(object),
+                                                 PathOperation::Write, &value, nullptr, failure);
+    PathRunner::LoadRestore(cursor);
     return PathRunner::Run(cursor, path);
 }
 

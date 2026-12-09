@@ -47,6 +47,8 @@ constexpr StringView Program = R"(class Watcher : Actor {
 
     fn Watch(who: Actor?) { Target = who; }
     fn WatchBox(what: Ranked?) { Box = what; }
+    fn Bump() { Offset.X = Offset.X + 1.0; }
+    fn Keep() { Offset.X = Offset.X; }
 
     on Target.Offset.Changed() { Hits = Hits + 1; }
     on Target.Ratio.Changed() { Hits = Hits + 100; }
@@ -163,6 +165,16 @@ struct Bench {
 
     uint64 Vm(ObjectHandle object) noexcept {
         return runtime.Host().ToVm(object).Value();
+    }
+
+    // watcher의 인자 없는 function을 부른다.
+    bool CallPlain(ObjectHandle watcher, StringView function) noexcept {
+        const uint32 instance = runtime.Session().Find(Vm(watcher));
+        auto called = runtime.Session().Call(
+            instance, *linked, FunctionNamed(*scene.module, function), Span<const uint64>(),
+            Span<const uint64>(), Span<sparks::VmBuffer* const>());
+        return (called && called.Value().outcome == sparks::VmOutcome::Returned) ||
+               FailWith("call", function);
     }
 
     // watcher의 function(Ref 인자 하나)을 부른다.
@@ -351,6 +363,28 @@ TEST(ScriptChanged_NativeValueJudgedAtStage) {
 
         REQUIRE(bench.Finish());
         CHECK(bench.runtime.EngineWatchSlots() == 0);
+    }
+}
+
+// 스크립트 조각 안의 엔진 값 변경은 그 조각 끝에 판정해 같은 진입이 전달한다(18절 e1b): 같은 값
+// 쓰기는 없고, 판정한 변경은 다음 단계 시작에 다시 나지 않는다.
+TEST(ScriptChanged_FragmentWriteJudgedAtFragmentEnd) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare(Program, Manifest));
+    {
+        Bench bench(allocator, scene);
+        REQUIRE(bench.Start());
+        const ObjectHandle watcher = bench.MakeWatcher();
+        REQUIRE(!watcher.IsNull());
+        REQUIRE(bench.CallPlain(watcher, "Watcher.Bump"));
+        CHECK(bench.Hits(watcher) == 1000000);
+        REQUIRE(bench.runtime.OpenStage());
+        CHECK(bench.Hits(watcher) == 1000000);
+        REQUIRE(bench.CallPlain(watcher, "Watcher.Keep"));
+        REQUIRE(bench.runtime.OpenStage());
+        CHECK(bench.Hits(watcher) == 1000000);
+        REQUIRE(bench.Finish());
     }
 }
 

@@ -86,13 +86,16 @@ private:
     // 기술 저장소다(항목이 옮겨져도 desc가 가리키는 칸의 주소가 그대로다).
     struct Storage {
         explicit Storage(Allocator& allocator) noexcept
-            : parameters(allocator), textureAssets(allocator), textures(allocator) {
+            : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
+              textures(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
         // 텍스처 표 칸마다 텍스처 에셋이다(null이면 텍스처 없음 — TextureRenderCache 사용자는
         // null이 아닌 칸마다 하나).
         Array<AssetId> textureAssets;
+        // 칸마다 텍스처 요청 오류다(MaterialRenderInfo::textureErrors).
+        Array<ErrorCode> textureErrors;
         Array<render::RenderTextureRef> textures;
         render::RenderMaterialDesc desc;
     };
