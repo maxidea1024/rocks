@@ -3,6 +3,7 @@
 #include "ForwardLightingReference.h"
 #include "MaterialSceneAmbientOcclusion.h"
 #include "MaterialSceneDecals.h"
+#include "MaterialSceneMsaa.h"
 
 #include "CookedSelfTestShaders.h"
 #include "SandboxGame.h"
@@ -40,6 +41,7 @@
 #include <Material/Material.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Clock.h>
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/CookedTexture.h>
 #include <RenderBase/EngineShaderHost.h>
@@ -50,6 +52,7 @@
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/GBufferEncoding.h>
+#include <Renderer/MsaaResolve.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/ShadowSetup.h>
@@ -1580,6 +1583,44 @@ void ReadLitShadows(const render::Renderer& renderer, SceneRun& out) noexcept {
 // CheckerAlt로 바꾼다(같은 그래프에 먼저 기록한 장면 D는 옛 머티리얼 GPU 자원으로 그려져야 한다 —
 // 23.5절 개정 33 자원 놓기 지연). 둘째 프레임 장면 D의 깊이·장면 색과 셋째 프레임(교체 뒤) 장면
 // 색을 읽는다.
+// 시험 머티리얼과 엔진 기본 머티리얼(마지막)의 추가 목록이다(content의 쿠킹 데이터를 빌린다).
+void FillMaterialAdds(const LoadedContent& content,
+                      render::RenderMaterialAdd (&adds)[TestMaterialCount + 1]) noexcept {
+    for (uint32 index = 0; index <= TestMaterialCount; ++index) {
+        const bool engineDefault = index == TestMaterialCount;
+        const Material& material =
+            engineDefault ? *content.engineDefault : *content.materials[index];
+        adds[index].id = engineDefault ? EngineDefaultMaterialId
+                                       : MaterialIdOf(static_cast<TestMaterial>(index));
+        render::RenderMaterialDesc& materialDesc = adds[index].desc;
+        materialDesc.parameters = material.parameters.View();
+        materialDesc.artifacts = material.artifacts.View();
+        materialDesc.formatArtifacts = material.formatArtifacts.View();
+        materialDesc.referencedTextureCount =
+            static_cast<uint32>(material.referencedTextures.Size());
+        materialDesc.parameterCollectionCount =
+            static_cast<uint32>(material.parameterCollections.Size());
+        materialDesc.textures = engineDefault ? Span<const render::RenderTextureRef>{}
+                                              : content.textureRefs[index].View();
+    }
+}
+
+// 장면 E 인스턴스 추가 목록이다(모두 보이고 그림자를 드리운다). meshAdds는 cube·plane 순이다.
+void FillSceneEAdds(const render::RenderMeshAdd (&meshAdds)[2],
+                    render::RenderMaterialId (&sections)[SceneECount],
+                    render::RenderInstanceAdd (&adds)[SceneECount]) noexcept {
+    for (uint32 index = 0; index < SceneECount; ++index) {
+        sections[index] = MaterialIdOf(SceneE[index].material);
+        render::RenderInstanceDesc& instance = adds[index].desc;
+        adds[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.mesh = meshAdds[SceneE[index].shape == Shape::Cube ? 0 : 1].id;
+        instance.localToWorld = SceneE[index].localToWorld;
+        instance.actorWorldPosition = SceneE[index].localToWorld.GetTranslation();
+        instance.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        instance.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
+    }
+}
+
 void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
               render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
               const render::SharedConstantSlotTable& slots, LoadedContent& content,
@@ -1632,24 +1673,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
     // 시험 머티리얼과 엔진 기본 머티리얼(마지막)이다.
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
-    for (uint32 index = 0; index <= TestMaterialCount; ++index) {
-        const bool engineDefault = index == TestMaterialCount;
-        const Material& material =
-            engineDefault ? *content.engineDefault : *content.materials[index];
-        materialAdds[index].id = engineDefault ? EngineDefaultMaterialId
-                                               : MaterialIdOf(static_cast<TestMaterial>(index));
-        render::RenderMaterialDesc& materialDesc = materialAdds[index].desc;
-        materialDesc.parameters = material.parameters.View();
-        materialDesc.artifacts = material.artifacts.View();
-        materialDesc.formatArtifacts = material.formatArtifacts.View();
-        materialDesc.referencedTextureCount =
-            static_cast<uint32>(material.referencedTextures.Size());
-        materialDesc.parameterCollectionCount =
-            static_cast<uint32>(material.parameterCollections.Size());
-        materialDesc.textures = engineDefault ? Span<const render::RenderTextureRef>{}
-                                              : content.textureRefs[index].View();
-    }
-
+    FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
         {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
@@ -1674,16 +1698,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     addB.desc.sectionMaterials = Span<const render::RenderMaterialId>(&sectionB, 1);
     render::RenderMaterialId sectionsE[SceneECount];
     render::RenderInstanceAdd addsE[SceneECount];
-    for (uint32 index = 0; index < SceneECount; ++index) {
-        sectionsE[index] = MaterialIdOf(SceneE[index].material);
-        render::RenderInstanceDesc& instance = addsE[index].desc;
-        addsE[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
-        instance.mesh = meshAdds[SceneE[index].shape == Shape::Cube ? 0 : 1].id;
-        instance.localToWorld = SceneE[index].localToWorld;
-        instance.actorWorldPosition = SceneE[index].localToWorld.GetTranslation();
-        instance.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
-        instance.sectionMaterials = Span<const render::RenderMaterialId>(&sectionsE[index], 1);
-    }
+    FillSceneEAdds(meshAdds, sectionsE, addsE);
 
     // 투명 plane(28.3절 RS5b — 다섯째 프레임에 장면 E에 더한다, 그림자를 드리우지 않는다)이다.
     render::RenderMaterialId sectionsT[TranslucentPlaneCount];
@@ -2785,6 +2800,225 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         out.skyLightIrradiance.Clear();
     }
 
+    close();
+}
+
+// 장면 E MSAA 실행(31.9절 RS8b3)의 프레임이다: 1에 장면을 더하고 2–4는 조명만(시간을 잰다), 5에
+// 안개·대기·대기 광원을 더하고 6–8은 안개·대기(시간을 잰다), 9에 결과를 export한다. 잰 프레임은
+// 장면·안개를 더한 프레임 바로 뒤 MsaaSceneTimedFrames개다.
+constexpr uint32 MsaaSceneTimedFrames = 3;
+constexpr uint64 MsaaSceneSkyFrame = FirstFrame + 1 + MsaaSceneTimedFrames;
+constexpr uint64 MsaaSceneExportFrame = MsaaSceneSkyFrame + 1 + MsaaSceneTimedFrames;
+// 프레임마다 world y로 움직이는 기운 cube(장면 E 둘째 인스턴스)와 그 거리(cm)다(velocity·TAA 이력).
+constexpr uint32 MsaaSceneMovingInstance = 1;
+constexpr double MsaaSceneCubeStep = 2.0;
+constexpr double MsaaSceneNanosecondsPerMillisecond = 1.0e6;
+
+// 장면 E를 렌더러 표본 수 samples로 그려 마지막 프레임을 읽는다(31.9절 RS8b3). view는 Forward+
+// 대조(AA 없음)·같은 카메라 Deferred·Forward+ TAA 셋이고 prepass를 켠다. 그림자 설정은 prepass 켬
+// 실행(RunScene)과 같다.
+void RunMsaaScene(graphics::Device& device, Allocator& allocator,
+                  render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                  render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
+                  LoadedContent& content, const MaterialMesh& cube, const MaterialMesh& plane,
+                  uint32 samples, Array<render::RenderHandle>& removals,
+                  MsaaSceneReadback& out) noexcept {
+    out.requestedSamples = samples;
+    out.size = IntVec2(SceneSize, SceneSize);
+    render::MsaaResolveShaders unpack;
+    const bool unpackOpen = samples == 1 || render::OpenMsaaResolve(engineShaders, unpack).IsOk();
+    Check(unpackOpen, "the MSAA unpack shaders open for the MSAA scene run");
+    if (!unpackOpen) {
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.texelsPerPixelPoint *= TestShadowTexelsPerPixelScale;
+    desc.shadows.texelsPerPixelSpot *= TestShadowTexelsPerPixelScale;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.depthPrepass = true;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the MSAA scene renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    render::RenderMaterialId sectionsE[SceneECount];
+    render::RenderInstanceAdd addsE[SceneECount];
+    FillSceneEAdds(meshAdds, sectionsE, addsE);
+    render::RenderLightAdd lightsE[SceneELightCount];
+    for (uint32 index = 0; index < SceneELightCount; ++index) {
+        lightsE[index] = {render::RenderLightId{SlotHandle{index, 1}}, SceneELight(index)};
+    }
+
+    const render::RenderLightAdd atmosphereLight{
+        render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow, 1}}, SceneEAtmosphereLight()};
+    // Forward+ 대조 view는 jitter·화면 AO가 없다(RunScene view와 같다).
+    render::ViewDesc views[MsaaSceneViewCount];
+    render::ViewDesc& forward = views[MsaaSceneForwardView];
+    forward.id = render::ViewId{SlotHandle{MsaaSceneForwardView, 1}};
+    forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    forward.renderSize = out.size;
+    forward.bufferSize = out.size;
+    forward.post.antiAliasing = render::AntiAliasingMethod::None;
+    forward.post.ambientOcclusionIntensity = 0.0f;
+    views[MsaaSceneDeferredView] = forward;
+    views[MsaaSceneDeferredView].id = render::ViewId{SlotHandle{MsaaSceneDeferredView, 1}};
+    views[MsaaSceneDeferredView].renderPath = render::RenderPath::Deferred;
+    views[MsaaSceneTemporalView] = forward;
+    views[MsaaSceneTemporalView].id = render::ViewId{SlotHandle{MsaaSceneTemporalView, 1}};
+    views[MsaaSceneTemporalView].post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    const render::RenderSceneId sceneId{3, 3, 0};
+    double timedNanoseconds[2] = {};
+    for (uint64 frame = FirstFrame; frame <= MsaaSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = sceneId;
+        packet.views = Span<const render::ViewDesc>(views, MsaaSceneViewCount);
+        render::RenderInstanceTransform moved;
+        moved.id = addsE[MsaaSceneMovingInstance].id;
+        moved.localToWorld =
+            SceneE[MsaaSceneMovingInstance].localToWorld *
+            Mat4d::Translation(
+                Vec3d(0.0, MsaaSceneCubeStep * static_cast<double>(frame - FirstFrame), 0.0));
+        moved.actorWorldPosition = moved.localToWorld.GetTranslation();
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds = materialAdds;
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = addsE;
+            packet.changes.lightAdds = lightsE;
+        } else {
+            packet.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+        }
+
+        if (frame == MsaaSceneSkyFrame) {
+            packet.changes.fogChanged = true;
+            packet.changes.fog = SceneEFog();
+            packet.changes.skyAtmosphereChanged = true;
+            packet.changes.skyAtmosphere = SceneEAtmosphere();
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&atmosphereLight, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[MsaaSceneExportCount] = {};
+        bool ok = true;
+        uint64 started = 0;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, sceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, sceneId, outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == MsaaSceneViewCount;
+            Check(ok, "the MSAA scene applies, uploads and adds the scene passes of three views");
+            if (!ok) {
+                printf("    msaa scene %ux frame %llu: graph '%.*s'\n", samples,
+                       static_cast<unsigned long long>(frame),
+                       static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
+            }
+
+            bool* historyCopied = nullptr;
+            if (ok && frame == MsaaSceneExportFrame) {
+                const render::RendererSceneOutput& deferred = outputs[MsaaSceneDeferredView];
+                out.forwardSamples = outputs[MsaaSceneForwardView].sampleCount;
+                out.deferredSamples = deferred.sampleCount;
+                out.temporalSamples = outputs[MsaaSceneTemporalView].sampleCount;
+                out.deferredWithoutMsaa = deferred.sceneColorMsaa.IsNull() &&
+                                          deferred.depthMsaa.IsNull() &&
+                                          deferred.velocityMsaa.IsNull();
+                out.temporalFromHistory = !renderer.Views()[MsaaSceneTemporalView].historyReset;
+                out.floatDepth = gpu.SceneDepthFormat() == graphics::PixelFormat::D32FloatS8Uint;
+                out.deviceFloatDepth = graphics::HasPixelFormatCaps(
+                    device.GetPixelFormatCaps(graphics::PixelFormat::D32FloatS8Uint),
+                    graphics::PixelFormatCaps::DepthStencil | graphics::PixelFormatCaps::Sampled);
+                out.deviceSamples =
+                    render::SelectMsaaSampleCount(device, gpu.SceneDepthFormat(), samples);
+                ok = ExportMsaaSceneFrame(
+                    graph, cache, engineShaders, unpack, outputs[MsaaSceneForwardView],
+                    outputs[MsaaSceneTemporalView], out.size, exported, historyCopied);
+                Check(ok, "the MSAA scene outputs export");
+            }
+
+            started = platform::MonotonicNanoseconds();
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the MSAA scene graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+            if (ok && historyCopied != nullptr) {
+                ok = *historyCopied;
+                Check(ok, "the MSAA scene TAA history copies");
+            }
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the MSAA scene frame");
+        const double elapsed = static_cast<double>(platform::MonotonicNanoseconds() - started);
+        if (frame > FirstFrame && frame < MsaaSceneSkyFrame) {
+            timedNanoseconds[0] += elapsed;
+        } else if (frame > MsaaSceneSkyFrame && frame < MsaaSceneExportFrame) {
+            timedNanoseconds[1] += elapsed;
+        }
+
+        if (ok && frame == MsaaSceneExportFrame) {
+            ReadMsaaSceneFrame(device, handles, exported, out);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    out.litFrameMs =
+        timedNanoseconds[0] / MsaaSceneTimedFrames / MsaaSceneNanosecondsPerMillisecond;
+    out.skyFogFrameMs =
+        timedNanoseconds[1] / MsaaSceneTimedFrames / MsaaSceneNanosecondsPerMillisecond;
     close();
 }
 
@@ -5339,6 +5573,22 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                     Check(sameColor,
                           "the scene color is identical with and without the depth prepass");
                 }
+            }
+
+            // 장면 E를 렌더러 표본 수 1과 4로 그린 두 실행을 대조한다(31.9절 RS8b3).
+            if (meshes) {
+                MsaaSceneReadback msaaSingle(allocator);
+                MsaaSceneReadback msaaRun(allocator);
+                const uint32 msaaSamples[] = {1, MsaaSceneSampleCount};
+                MsaaSceneReadback* msaaReads[] = {&msaaSingle, &msaaRun};
+                for (usize index = 0; index < 2; ++index) {
+                    RunMsaaScene(device, allocator, handles, *resources.Shaders(),
+                                 *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                 content, cube, plane, msaaSamples[index], removals,
+                                 *msaaReads[index]);
+                }
+
+                CheckMsaaScene(name, msaaSingle, msaaRun, &Check);
             }
 
             const render::RenderHandle meshHandles[] = {cube.vertices,  cube.basis,  cube.indices,
