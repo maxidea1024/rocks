@@ -206,9 +206,17 @@ SkeletalMeshComponent::ApplyLoadedClip(AssetId requested,
         return component_checks::Invalid();
     }
 
-    // 옛 사본의 활성 구간 이벤트를 끝낸다(tracker는 한 사본의 이벤트만 쥔다).
+    // 옛 사본의 활성 구간 이벤트를 끝낸다(tracker는 한 사본의 이벤트만 쥔다). Ended 처리기가 클립을
+    // 바꿨으면 이 사본은 낡았다.
     if (loadedClip_ != shared) {
         EndClipEvents(true);
+        if (!singleNodeActive_ || currentClip_.asset != requested) {
+            Log::Warning(LogSkeletalMeshSingleNode,
+                         "Animation {Asset} copy was dropped because an event handler changed the "
+                         "clip while the previous clip ended",
+                         requested);
+            return component_checks::Invalid();
+        }
     }
 
     loadedClip_ = Move(shared);
@@ -322,6 +330,7 @@ void SkeletalMeshComponent::StartSingleNode() noexcept {
     clipPlayRate_ = initialPlayRate_;
     clipPlaying_ = initialPlaying_;
     clipLooping_ = initialLooping_;
+    ++clipChangeSerial_;
     if (auto assigned = currentClip_.TryAssign(animationToPlay_); !assigned) {
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} could not be selected for single-node playback: {Error}",
@@ -333,8 +342,18 @@ void SkeletalMeshComponent::StartSingleNode() noexcept {
 }
 
 void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded) noexcept {
-    // UE ClearAnimScriptInstance → UninitializeAnimation → EndNotifyStates(사본을 놓기 전).
+    // UE ClearAnimScriptInstance → UninitializeAnimation → EndNotifyStates(사본을 놓기 전). 끝나는
+    // 인스턴스에 Ended 처리기가 한 변경(클립 바꿈)은 이어서 버린다.
+    const uint32 serial = clipChangeSerial_;
     EndClipEvents(broadcastEnded);
+    if (serial != clipChangeSerial_) {
+        Log::Warning(LogSkeletalMeshSingleNode,
+                     "Clip changes made by event handlers while single-node playback stops on "
+                     "skinned mesh {Mesh} are discarded",
+                     GetSkinnedAsset().asset);
+    }
+
+    ++clipChangeSerial_;
     singleNodeActive_ = false;
     ReleaseClipLoad();
     loadedClip_.Reset();

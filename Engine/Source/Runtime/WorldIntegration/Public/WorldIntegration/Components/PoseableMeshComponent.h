@@ -87,8 +87,11 @@ public:
 protected:
     void OnPoseTick(const TickContext& context) noexcept override;
     void OnSkinnedMeshChanged() noexcept override;
+    void OnLeaderPoseChanged() noexcept override;
 
 private:
+    // leader pose 중이면 Warning 뒤 InvalidArgument다(쓰기 API — pose는 leader 것이다).
+    Result<void> RejectWhileFollowing(StringView api) const noexcept;
     // name의 본 번호다. 사본이 없거나 없는 이름이면 InvalidArgument다.
     Result<uint32> FindPoseBone(Name name) const noexcept;
     // 지금 local을 루트부터 합성한 bone의 component 변환이다(UE FA2CSPose).

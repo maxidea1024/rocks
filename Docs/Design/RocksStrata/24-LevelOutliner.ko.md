@@ -1,6 +1,6 @@
 ## 24. 레벨 열기·저장과 Outliner(ST9a 상세 설계)
 
-ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 1(2026-12-09 — 설계, STD60–STD70, 단계 ST9a1–ST9a5). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키지를 열어 편입하며, 새 기능 모듈 `LevelEditor`의 Outliner 패널이 그 World의 Actor를 트리로 보여 주고 고르기·이름 바꾸기·지우기·부모 바꾸기를 backend 명령으로 한다. 저장은 File 메뉴와 Ctrl+S, 되돌리기는 Edit 메뉴와 Ctrl+Z·Ctrl+Y다. viewport·gizmo는 ST9b·c다. 상태: 개정 2(2026-12-09 — ST9a1 구현: `EditorLevelSession`·`CheckAttachActor`·세션 `CreateLevel`). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 24.1 확인한 사실
 
@@ -36,7 +36,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 
 | ID | 결정 | 버린 안 | 상태 |
 |---|---|---|---|
-| STD60 | **편집 레벨 세션 `EditorLevelSession`(EditorBackend `WorldEditing/`).** 셸이 하나 소유한다. 레벨을 열면 편집 World(`WorldKind::Editor`)를 만들고 `OpenLevel`로 편입한 뒤 `WorldDocument`(TrackLevels = 에셋 세션 `Packages()`)를 `EditDocuments`에 등록한다. `EditCommands`·`WorldCommands`를 함께 소유해 화면에 빌려 준다. API: `Open(AssetId)`·`Close()`·`Save(failure)`·`IsOpen`·`LevelId`·`LevelPath`·`IsDirty`(레벨 패키지 dirty)·`Document()`·`Commands()`·`WorldCommands()`·`Generation()`(열기·닫기마다 오름)·관찰자 `EditorLevelSessionListener::OnLevelChanged`. 한 번에 레벨 하나다(다른 레벨을 열면 앞 것을 닫는다). 저장 잠금은 에셋 세션 쓰기 구간이다. EditorTests가 창 없이 시험한다 | 셸 안 private 묶음(시험이 어렵다), 레벨 여러 개 동시(스트리밍 — 후속) | 확정(권장안) |
+| STD60 | **편집 레벨 세션 `EditorLevelSession`(EditorBackend `WorldEditing/`).** 셸이 하나 소유한다. 레벨을 열면 편집 World(`WorldKind::Editor`)를 만들고 `OpenLevel`로 편입한 뒤 `WorldDocument`(TrackLevels = 에셋 세션 `Packages()`)를 `EditDocuments`에 등록한다. `EditCommands`·`WorldCommands`를 함께 소유해 화면에 빌려 준다. API: `Open(AssetId)`·`Close()`·`Save(failure)`·`IsOpen`·`LevelId`·`LevelPath`·`IsDirty`(레벨 패키지 dirty)·`Document()`·`Commands()`·`StructureCommands()`(멤버 이름이 타입 `WorldCommands`를 가리지 않게)·`Generation()`(열기·닫기마다 오름)·관찰자 `EditorLevelSessionListener::OnLevelChanged`. 한 번에 레벨 하나다(다른 레벨을 열면 앞 것을 닫는다). 저장 잠금은 에셋 세션 쓰기 구간이다. EditorTests가 창 없이 시험한다 | 셸 안 private 묶음(시험이 어렵다), 레벨 여러 개 동시(스트리밍 — 후속) | 확정(권장안) |
 | STD61 | **열린 레벨 패키지 닫기.** 레벨 세션이 `AssetPackageCloser`를 겸한다(셸이 세션에 건다 — 에셋 문서 닫기가 생기면 셸 closer가 둘을 나눈다): 닫는 id가 열린 레벨이면 dirty·discard 거짓은 Busy(삭제 거부 — 22장 열린 패키지 규칙), 아니면 레벨을 닫는다(문서 → World 순, 관찰자 알림). 다른 id는 집합 상태로 닫는다(지금 셸 동작과 같다) | 열린 레벨 삭제를 막기만 함 | 확정(권장안) |
 | STD62 | **에셋 여는 쪽 등록부 `AssetOpenRegistry`(EditorFramework 공개, `EditorShell::AssetOpeners()`).** 기능 모듈이 타입 도구 이름마다 여는 함수 `Delegate<Result<void>(AssetId)>`를 등록한다(토큰). Asset Browser 두 번 누르기는 폴더면 그 폴더, 에셋이면 그 타입의 여는 함수를 부른다(없으면 Info "no editor" — ST8d 종류별 동작의 최소판, UE `UAssetDefinition::OpenAssets`). LevelEditor 모듈이 `LevelAsset`을 등록한다 | Asset Browser가 레벨 세션을 직접 앎(모듈 방향 위반 — 기능 모듈끼리 의존) | 확정(권장안) |
 | STD63 | **Outliner = 새 기능 모듈 `Engine/Source/Editor/LevelEditor`.** 패널 id `Outliner`, 기본 배치는 주 영역(Tool Parts) 오른쪽(`DockSide::Right`, 몫 0.22 — UE 기본 오른쪽 위). 기본 배치가 바뀌므로 셸 배치 판을 올린다(20장 STD32). 레벨이 없으면 안내 글 "No level is open"이다. 견본처럼 위 줄(검색 상자), 열 머리(Item Label·Type — 보이기 눈은 viewport 뒤), 트리, 바닥 줄(`{Count} actors` · 고르면 `({Selected} selected)`)이다 | Strata 셸에 고정 패널(확장 아님) | 확정(권장안) |
@@ -69,10 +69,15 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 1. **Outliner 항목.** 열린 레벨(`World::ForEachActor` 중 `Actor::GetLevel() == 세션 level`)의 파괴 대기 아닌 Actor다. 부모 = 루트 부착 부모의 소유 Actor(같은 레벨 안이 아니면 뿌리). 순환은 없다(부착 규칙). 표시: label(비면 타입 도구 이름 — 기울임 없음), Type 열 = 타입 표시 이름(`TypeRegistry` — 없으면 도구 이름).
 2. **키 되찾기.** 다시 만들 때 펼침(키 집합)·선택(선택 집합이 기준)·스크롤 위치를 유지한다. 새로 생긴 Actor가 명령 결과(`created`)면 보이게 한다(UE 새 항목 스크롤).
 3. **이름 검사.** 빈 이름 "The name cannot be empty", 256 byte 넘음 "The name is too long". 같은 이름은 허용한다(UE label은 유일하지 않다 — 생성 명령만 겹치지 않게 짓는다).
-4. **끌기 판정.** 끄는 Actor들(고른 것 — 누른 행이 선택에 없으면 그것만), 놓을 곳 Actor 행: 대상이 끄는 것 자신·그 자손이거나 루트 SceneComponent가 없으면 거부(장식 금지 표시 — 이유 글 "Cannot attach to itself"·"Cannot attach to a child"·"The actor has no root component"), 이미 그 부모면 거부("Already attached"). 빈 자리: 끄는 것 중 부착된 것이 있을 때만 받는다("Detach"). 판정은 `CanAttach`(EditorBackend 순수 — 시험한다).
+4. **끌기 판정.** 끄는 Actor들(고른 것 — 누른 행이 선택에 없으면 그것만), 놓을 곳 Actor 행: 대상이 끄는 것 자신·그 자손이거나 루트 SceneComponent가 없으면 거부(장식 금지 표시 — 이유 글 "Cannot attach to itself"·"Cannot attach to a child"·"The actor has no root component"), 이미 그 부모면 거부("Already attached"). 빈 자리: 끄는 것 중 부착된 것이 있을 때만 받는다("Detach"). 판정은 `CheckAttachActor`·`CheckDetachActor`(EditorBackend `WorldEditing/ActorAttachCheck.h` — 결과 `ActorAttachCheck{Allowed, NotActor, Self, Descendant, NoRootComponent, AlreadyAttached, NotAttached}`, World를 바꾸지 않는 순수 조회 — 시험한다)와 부모 Actor 조회 `AttachParentActor`다.
 5. **메뉴 켜짐.** Save Current Level: 열림·dirty·세션 쉼. Undo·Redo: 열림·기록 있음. Rename: 고른 것 하나. Delete: 하나 이상.
 6. **저장 물음 흐름.** `ShellLevels::ConfirmDiscard(then)`: 깨끗하면 바로 then. dirty면 모달 대화상자(Save·Don't Save·Cancel). Save → `Save` 성공이면 then, 실패면 오류 대화상자 후 멈춤. Don't Save → `Close(true)` 뒤 then. Cancel → 멈춤. 창 닫기는 then = 닫기 표지를 켜고 `RequestClose`(두 번째 닫기 요청은 묻지 않는다).
 7. **self-test(STD70)** 는 LevelEditor 모듈 self-check가 `scratchProject`일 때 한다. Outliner 행 확인은 모델과 트리 보이는 줄(배치 뒤)로 본다.
+8. **ST9a1 구현 세부.**
+   - `Open`: 열린 레벨과 같은 id면 아무것도 하지 않는다. 실패하면 호출 전에 열려 있던 패키지 목록으로 `EditorPackageSet::CloseOpened`를 불러 이 호출이 연 레벨·의존 패키지를 닫는다(닫기 실패는 Warning). 읽기 전용으로 열리면(`LevelOpenResult::readOnly`) 건너뛴 수와 함께 Warning이다.
+   - `Close`·closer: 문서 끌기 취소(`EditCommands::CancelDocumentDrags`) → 문서 표 해제 → 문서 → World → 집합 `Close`(저장하지 않은 편집은 버린다). `Close`의 패키지 닫기 실패는 Warning(레벨은 닫힌다), closer는 그 오류를 돌려준다(성공하면 id가 집합에 없다는 계약). 다른 id는 dirty·버리기 아님 Busy, 그 밖은 집합 `Close`다. 소멸자는 열린 레벨을 버리고 닫는다(dirty면 Warning, 관찰자는 부르지 않는다).
+   - `CreateLevel(path, report)`(`EditorAssetSession`): `/Game` 아래만, 경로가 차 있으면 복제 이름 규칙(`DuplicateNameSequence`)의 첫 빈 경로, `NewLevelAsset` → 저장 → 집합에서 닫기(복제 사본과 같다 — 여는 쪽이 `OpenLevel`로 연다). 저장이 실패하면 만든 새 패키지를 닫는다. 단계는 `AssetOperationKind::Create`(before = after = 만든 경로)이고 `CreatesPackage`에 든다(되돌리기 휴지통·다시 하기 되살리기 — 복제와 같은 갈래, 로그 이름 "create", Asset Browser 메뉴 글 "Create" — `Undo Create 'NewLevel'`). 세션은 설정의 `types`를 쥔다(새 레벨 본문 인코딩).
+   - 저장 잠금: `LevelEditing::SaveLevel`·`WorldDocument::SaveLevel`이 `const AssetDatabaseLock&`를 받는다(쓰기 구간 `AssetWriteScope::Lock()`이 const다 — 집합 `Save`와 같다).
 
 ### 24.6 시험
 
@@ -90,7 +95,7 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| ST9a1 | `EditorLevelSession`·관찰자·`CanAttach`·세션 `CreateLevel`(단계 Create — 22장 기록 자리 모두) | EditorTests |
+| ST9a1 | `EditorLevelSession`·관찰자·`CheckAttachActor`·세션 `CreateLevel`(단계 Create — 22장 기록 자리 모두) | EditorTests — 완료 |
 | ST9a2 | 셸: `AssetOpenRegistry`·`ShellLevels`(소유·제목·물음·메뉴 Save·Undo·Redo), Asset Browser 두 번 누르기·"New Level" | EditorTests, snapshot |
 | ST9a3 | LevelEditor 모듈: Outliner 모델·행·본체(검색·정렬·바닥 줄)·패널·배치 판 | EditorTests, snapshot |
 | ST9a4 | Outliner 동작: 선택 동기·이름 바꾸기·지우기·끌어 부모 바꾸기·문맥 메뉴·키 | EditorTests, self-test |
@@ -101,3 +106,4 @@ ST9a(09장)의 기준이다. 셸이 편집 World 하나를 갖고 레벨 패키�
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-09 | 설계: 확인한 사실, UE 대응, STD60–STD70, 구조·세부·시험·한계, 단계 ST9a1–ST9a5 |
+| 2 | 2026-12-09 | ST9a1 구현: 세부 4 판정 이름(`CheckAttachActor`·`ActorAttachCheck`), STD60 `StructureCommands()`, 세부 8(열기 실패 정리·closer·`CreateLevel`·저장 잠금 const) |

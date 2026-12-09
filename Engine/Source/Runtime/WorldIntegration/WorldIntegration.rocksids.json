@@ -3,6 +3,69 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::LodSyncComponent::componentsToSync_",
+      "id": "617c39918faa4e699e8996d62d5cc828",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncComponent::customLodMapping_",
+      "id": "bcd62d579d82496ab5ebb399b2de8829",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncComponent::forcedLod_",
+      "id": "e2d64122bfe7458fab0a9f4fb204cdcf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncComponent::minLod_",
+      "id": "c965b7c560ed49f79be6cafe6c118144",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncComponent::numLods_",
+      "id": "f66842f92d5249bfaa409b631efc0632",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncMapping::component",
+      "id": "1ef69ff9c2cd4bbb8e08abb1d9a1257e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncMapping::mapping",
+      "id": "411db16a478a4184babdd4c2299ddbf2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncTarget::component",
+      "id": "8964ca4d29f54fa688e18f2f2c24dccc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncTarget::option",
+      "id": "94ca4bb6354548c284534ff9107aab00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshComponent::materialSlotsOverlayMaterial_",
       "id": "ead37360cc994d1f8d7d9003a5999f13",
       "aliases": [],
@@ -929,6 +992,34 @@
       "kind": "type",
       "name": "rocks::KinematicBonesUpdateToPhysics",
       "id": "b11b94542d5d44e4afd5b02bb54825b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LodSyncComponent",
+      "id": "532e1b177fef4049a46bc70af80bcc4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LodSyncMapping",
+      "id": "e61d5d26a0d646a7aa5d5f1d267b9f50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LodSyncOption",
+      "id": "d2f26f3943984f8eaa645957a558f70a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LodSyncTarget",
+      "id": "833e51fdc6d74fc1bb294b4ffb59d51a",
       "aliases": [],
       "retired": false
     },

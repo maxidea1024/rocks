@@ -81,11 +81,19 @@ SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip) n
     }
 
     if (!(currentClip_ == clip)) {
-        // 옛 클립의 활성 구간 이벤트를 끝낸다(UE 새 asset — 처리기는 아직 옛 클립을 본다).
+        // 옛 클립의 활성 구간 이벤트를 끝낸다(UE 새 asset — 처리기는 아직 옛 클립을 본다). Ended
+        // 처리기가 그 사이 클립을 바꿨으면 그 요청이 더 새것이라 이 호출은 거기서 끝난다.
+        const uint32 serial = clipChangeSerial_;
         EndClipEvents(true);
+        if (serial != clipChangeSerial_ || !singleNodeActive_) {
+            return Result<void>::Success();
+        }
+
         if (auto assigned = currentClip_.TryAssign(clip); !assigned) {
             return assigned;
         }
+
+        ++clipChangeSerial_;
 
         // 옛 요청·사본·binding을 놓고 새 클립을 요청한다(로드 전 pose는 참조 pose).
         ReleaseClipLoad();

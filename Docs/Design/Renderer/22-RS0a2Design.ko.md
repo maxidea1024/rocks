@@ -111,7 +111,7 @@
 
 | pass | 셰이더 | 상태 | 출력 |
 |---|---|---|---|
-| depth prepass | `DepthPositionOnlyVertex` + 빈 PS(`DepthOnlyPixel` — RenderBase 자리표시) | 깊이 `GreaterEqual` 쓰기, clear 0(reversed-Z 먼 쪽), 컬: 행렬식 양수 Back·음수 Front | `SceneDepth`(`D32Float`) |
+| depth prepass | `DepthPositionOnlyVertex` + 빈 PS(`DepthOnlyPixel` — RenderBase 자리표시) | 깊이 `GreaterEqual` 쓰기, clear 0(reversed-Z 먼 쪽), 컬: 행렬식 양수 Back·음수 Front | `SceneDepth`(`D32Float` — RS7d0부터 `RendererGpu::SceneDepthFormat()`, 30.5절) |
 | velocity | `VelocityPositionOnlyVertex`·`…Pixel` | 깊이 `GreaterEqual` 읽기·쓰기 없음(UE `CF_DepthNearOrEqual` — `R/VelocityRendering.cpp:1406–1433`), 컬 prepass와 같음, clear = 표지 | `Velocity`(`RG16Float`) |
 | HZB | `HzbBuildCompute`(22.9.1) | — | `HzbFurthest`·`HzbClosest` |
 
@@ -134,7 +134,7 @@
     - `RendererGpu`(렌더 lane 처리기 쪽 객체 — 장치가 있을 때만): 장면마다 GPU Scene 버퍼(`RGBA32Float` typed — 용량 = min(`texelBufferElements` ÷ 11, CVar `render.gpu_scene.max_instances` 기본 262,144), 렌더러 생성 인자 `gpuSceneCapacity`는 이 값), 프레임마다 `UploadGpuScene`, 그래프 `ImportBuffer` + SRV view. 장면을 버리면 버퍼를 lane `Retire`한다. `InstanceIndices`는 프레임 그래프 버퍼(`R32Uint`, `CreateBuffer` + 업로드)다.
     - 메시 GPU: `RenderBufferRef` → `RenderHandle{slot}`을 그래프 `ImportBuffer`로 lease한다. Pending·Failed(`NotFound`)이면 그 메시 묶음을 건너뛰고 메시마다 상태가 바뀔 때 한 번 Warning(Pending → Failed는 Error)이다. 정점 배치는 pass·메시마다 `VertexLayout`(위치 전용 pass는 location 0 stream 하나)이고 파이프라인 캐시 키에 들어간다.
     - 상수: view마다 `ConstantBlock`(View, PerFrame)·장면마다 `ConstantBlock`(Scene)을 채워 `Commit`하고 pass가 `SharedConstantBindings`로 묶는다. `SceneResources`는 그래프 파라미터(`AllocateParameters`)로 묶고 `MeshDrawConstants`는 그리기마다 루트 상수다(`instanceListOffset`, `texCoordCount`).
-    - depth prepass(22.9절 표): 셰이더 `DepthPositionOnlyVertex` + RenderBase `DepthOnlyPixel`, 컬은 묶음의 `cull`, 출력 `SceneDepth`(`D32Float`, clear 0). 묶음마다 section마다 `DrawIndexedInstanced`(인스턴스 수 = 묶음 수).
+    - depth prepass(22.9절 표): 셰이더 `DepthPositionOnlyVertex` + RenderBase `DepthOnlyPixel`, 컬은 묶음의 `cull`, 출력 `SceneDepth`(`D32Float` — RS7d0부터 깊이·스텐실 형식, clear 0). 묶음마다 section마다 `DrawIndexedInstanced`(인스턴스 수 = 묶음 수).
     - 렌더러 설정 `depthPrepass`(기본 켬)가 꺼지면 pass를 더하지 않는다.
     - Sandbox `--renderer-self-test` 1부: 8장치에서 깊이 readback = CPU 광선-상자 깊이(회전·비균일·음수 행렬식·2^24 cm 밖), `instanceListOffset ≠ 0` 묶음, 뒤를 향한 Plane 컬링, 직교 view 하나, 검증 계층 오류 0.
     - 구현 확정(개정 28): GPU 쪽은 `RendererGpu`(Open·AddDepthPrepass·RemoveScene·Close)이고 렌더 lane 처리기에 묶이지 않는다(장치·handle 표·그래프·파이프라인 캐시를 인자로 받는다). 장면 GPU Scene 버퍼는 렌더 lane 쪽에서 handle 표에 `Reserve`·`BindBuffer`로 잇는다. self-test 1부는 렌더 lane 없이 그래프로 이 경로를 확인한다(handle 표·풀·arena를 직접 둔다 — 기존 그래프 self-test와 같다). 렌더 lane 처리기(OnLaneStart에서 `Open`, 프레임에서 `ApplyFrame`·`AddDepthPrepass`)로 Sandbox `--engine` 화면에 붙이는 일은 화면 색이 생기는 RS0b에서 한다(결정 RA1 — RS0a는 화면에 연결하지 않는다).
