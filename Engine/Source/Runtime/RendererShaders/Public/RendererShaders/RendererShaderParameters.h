@@ -700,4 +700,27 @@ struct alignas(16) BloomBlurConstants {
     shader::ShaderFloat4 additive;
 };
 
+// deferred decal 그리기마다의 상수다(Renderer 30.5절 개정 136 — UE FDeferredDecalVS·PS 파라미터,
+// PerDraw 상수 블록: 루트 상수 128 byte보다 커 그리기마다 SetConstantData).
+// Renderer/DecalRendering.h ComputeDecalTransforms로 채운다. 셰이더는 멤버 이름 그대로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "Decal")
+struct alignas(16) DecalConstants {
+    // decal local(−1..1 box) → clip(UE FrustumComponentToClip — jitter 포함)이다.
+    shader::ShaderFloat4x4 decalToClip;
+    // (SvPosition xy, device z, 1) → decal local 동차(UE SvPositionToDecal)다.
+    shader::ShaderFloat4x4 svPositionToDecal;
+    // decal local → 상대 world(decalPositionHigh 기준 — UE DecalToWorld 상대 행렬)다.
+    shader::ShaderFloat4x4 decalToRelative;
+    // (decal 원점 world 상위 xyz, 0)이다(UE DecalPositionHigh).
+    shader::ShaderFloat4 decalPositionHigh;
+    // (1 ÷ 축 scale xyz, 0)이다(UE DecalToWorldInvScale).
+    shader::ShaderFloat4 decalInvScale;
+    // (decal X축 단위 벡터, 0)이다(UE DecalOrientation).
+    shader::ShaderFloat4 decalOrientation;
+    // (화면 크기 fade alpha, 수명 alpha, 0, 0)이다(UE DecalParams).
+    shader::ShaderFloat4 decalParams;
+    // decal 색이다(UE DecalColorParam).
+    shader::ShaderFloat4 decalColor;
+};
+
 } // namespace rocks::render

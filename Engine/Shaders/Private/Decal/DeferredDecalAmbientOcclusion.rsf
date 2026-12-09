@@ -1,0 +1,12 @@
+// Deferred AO decal PS다(머티리얼 셰이더 타입 DeferredDecalAmbientOcclusionPixel — Docs/Design/Renderer
+// 30.5절 개정 136, UE FDeferredDecalAmbientOcclusionPS). 화면 AO 출력에 lerp(1, AO, opacity)를 곱한다.
+
+#define RENDER_PATH_DEFERRED 1
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Shared/DecalDefinitions.h"
+#define DECAL_RENDERSTAGE DECAL_RENDERSTAGE_AO
+#include "/Engine/Private/Decal/DecalCommon.rsh"
+
+DecalPixelOutput DeferredDecalAmbientOcclusionPixel(float4 svPosition : SV_Position) {
+    return DecalPixelMain(svPosition);
+}
