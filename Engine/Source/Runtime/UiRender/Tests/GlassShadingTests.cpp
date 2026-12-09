@@ -9,61 +9,77 @@ namespace rocks::ui {
 
 namespace {
 
-constexpr float Tolerance = 1.0e-3f;
-constexpr float Diagonal = 0.70710678f;
+constexpr float GlassTolerance = 1.0e-3f;
+constexpr float GlassDiagonal = 0.70710678f;
 
-bool Near(float actual, float expected, float tolerance = Tolerance) noexcept {
+bool GlassNear(float actual, float expected, float tolerance = GlassTolerance) noexcept {
     return math::Abs(actual - expected) <= tolerance;
 }
 
-bool Near(Vec2 actual, Vec2 expected) noexcept {
-    return Near(actual.x, expected.x) && Near(actual.y, expected.y);
+bool GlassNear(Vec2 actual, Vec2 expected) noexcept {
+    return GlassNear(actual.x, expected.x) && GlassNear(actual.y, expected.y);
 }
 
 } // namespace
 
-// 100 x 60 상자: 가운데·변 가까이·모서리(원호 지수 2와 superellipse 지수 4)·반경 자르기.
+// 100 x 60 상자: 가운데·변 가까이·모서리(매끄러움 0의 원호와 매끄러움 1/3의 지수 3)·반경 자르기·
+// 큰 반경의 매끄러움 줄이기.
 TEST(UiRender_GlassShapeDistanceMatchesHandValues) {
     const Vec2 size{100, 60};
     const Vec4 square{};
-    GlassShapeSample sample = SampleGlassShape({50, 30}, size, square, 2);
-    CHECK(Near(sample.distance, -30) && Near(sample.normal, {0, 1}));
-    sample = SampleGlassShape({2, 30}, size, square, 2);
-    CHECK(Near(sample.distance, -2) && Near(sample.normal, {-1, 0}));
-    sample = SampleGlassShape({50, 59}, size, square, 2);
-    CHECK(Near(sample.distance, -1) && Near(sample.normal, {0, 1}));
+    GlassShapeSample sample = SampleGlassShape({50, 30}, size, square, 0);
+    CHECK(GlassNear(sample.distance, -30) && GlassNear(sample.normal, {0, 1}));
+    sample = SampleGlassShape({2, 30}, size, square, 0);
+    CHECK(GlassNear(sample.distance, -2) && GlassNear(sample.normal, {-1, 0}));
+    sample = SampleGlassShape({50, 59}, size, square, 0);
+    CHECK(GlassNear(sample.distance, -1) && GlassNear(sample.normal, {0, 1}));
 
-    // 반경 20 모서리 바깥 대각선(0, 0): q = (20, 20), 원호 20√2 - 20, 지수 4는 20·2^(1/4) - 20.
+    // 반경 20 모서리 바깥 대각선(0, 0): q = (20, 20), 원호 20√2 - 20, 지수 3은 20·2^(1/3) - 20
+    // (매끄러움 1/3은 자리 30 / 20 - 1 = 0.5보다 작아 그대로다).
     const Vec4 round{20, 20, 20, 20};
-    sample = SampleGlassShape({0, 0}, size, round, 2);
-    CHECK(Near(sample.distance, 8.284271f) && Near(sample.normal, {-Diagonal, -Diagonal}));
-    sample = SampleGlassShape({0, 0}, size, round, 4);
-    CHECK(Near(sample.distance, 3.784142f) && Near(sample.normal, {-Diagonal, -Diagonal}));
+    sample = SampleGlassShape({0, 0}, size, round, 0);
+    CHECK(GlassNear(sample.distance, 8.284271f) &&
+          GlassNear(sample.normal, {-GlassDiagonal, -GlassDiagonal}));
+    sample = SampleGlassShape({0, 0}, size, round, 1.0f / 3.0f);
+    CHECK(GlassNear(sample.distance, 5.198421f) &&
+          GlassNear(sample.normal, {-GlassDiagonal, -GlassDiagonal}));
     // 원호 위 점(오른쪽 아래 모서리 가운데 (80, 40) + 20(cos45°, sin45°))은 거리 0이다.
-    sample = SampleGlassShape({80 + 20 * Diagonal, 40 + 20 * Diagonal}, size, round, 2);
-    CHECK(Near(sample.distance, 0) && Near(sample.normal, {Diagonal, Diagonal}));
+    sample = SampleGlassShape({80 + 20 * GlassDiagonal, 40 + 20 * GlassDiagonal}, size, round, 0);
+    CHECK(GlassNear(sample.distance, 0) &&
+          GlassNear(sample.normal, {GlassDiagonal, GlassDiagonal}));
     // 모서리 반경은 사분면마다 다르다(오른쪽 위만 반경 20).
-    sample = SampleGlassShape({100, 0}, size, {0, 20, 0, 0}, 2);
-    CHECK(Near(sample.distance, 8.284271f));
-    sample = SampleGlassShape({0, 0}, size, {0, 20, 0, 0}, 2);
-    CHECK(Near(sample.distance, 0));
+    sample = SampleGlassShape({100, 0}, size, {0, 20, 0, 0}, 0);
+    CHECK(GlassNear(sample.distance, 8.284271f));
+    sample = SampleGlassShape({0, 0}, size, {0, 20, 0, 0}, 0);
+    CHECK(GlassNear(sample.distance, 0));
     // 반경은 짧은 변의 반(30)으로 잘려 캡슐 끝이 경계에 닿는다.
-    sample = SampleGlassShape({0, 30}, size, {100, 100, 100, 100}, 2);
-    CHECK(Near(sample.distance, 0) && Near(sample.normal, {-1, 0}));
+    sample = SampleGlassShape({0, 30}, size, {100, 100, 100, 100}, 0);
+    CHECK(GlassNear(sample.distance, 0) && GlassNear(sample.normal, {-1, 0}));
 
-    CHECK(Near(GlassCornerExponent(0), GlassCornerExponentMin));
-    CHECK(Near(GlassCornerExponent(1), GlassCornerExponentMax));
-    CHECK(Near(GlassCornerExponent(0.6f), 3.8f));
+    CHECK(GlassNear(GlassCornerExponent(0), GlassCornerExponentMin));
+    CHECK(GlassNear(GlassCornerExponent(1), GlassCornerExponentMax));
+    CHECK(GlassNear(GlassCornerExponent(0.6f), 3.8f));
+
+    // 매끄러움 1이어도 자리(30 / 20 - 1 = 0.5)만큼만 쓴다: 지수 3.5, 20·2^(1/3.5) - 20.
+    sample = SampleGlassShape({0, 0}, size, round, 1);
+    CHECK(GlassNear(sample.distance, 4.380273f));
+    // 원(반경 = 짧은 변의 반)은 매끄러움과 상관없이 원호다: 60 x 60, 반경 30, 대각선 바깥 (0, 0).
+    sample = SampleGlassShape({0, 0}, {60, 60}, {30, 30, 30, 30}, 0.6f);
+    CHECK(GlassNear(sample.distance, 12.426407f));
+    CHECK(GlassNear(GlassEffectiveSmoothing(0.6f, 30, 30), 0));
+    CHECK(GlassNear(GlassEffectiveSmoothing(0.6f, 10, 30), 0.6f));
+    CHECK(GlassNear(GlassEffectiveSmoothing(0.6f, 20, 30), 0.5f));
+    CHECK(GlassNear(GlassEffectiveSmoothing(0.6f, 0, 30), 0));
 }
 
 // 턱 높이와 굴절 밀림(턱 14, 두께 20): 가장자리 가까이 크고 안쪽으로 0, 굴절률이 크면 커진다.
 TEST(UiRender_GlassRefractionMatchesHandValues) {
-    CHECK(Near(GlassBezelHeight(1, 20), 20));
-    CHECK(Near(GlassBezelHeight(0.5f, 20), 19.679897f));
-    CHECK(Near(GlassBezelHeight(0, 20), 0.632456f));
-    CHECK(Near(GlassRefractionOffset(-2, 14, 20, 1.5f), 7.217853f, 2.0e-3f));
-    CHECK(Near(GlassRefractionOffset(-7, 14, 20, 1.5f), 1.224761f));
-    CHECK(Near(GlassRefractionOffset(-7, 14, 20, 2.0f), 1.836267f));
+    CHECK(GlassNear(GlassBezelHeight(1, 20), 20));
+    CHECK(GlassNear(GlassBezelHeight(0.5f, 20), 19.679897f));
+    CHECK(GlassNear(GlassBezelHeight(0, 20), 0.632456f));
+    CHECK(GlassNear(GlassRefractionOffset(-2, 14, 20, 1.5f), 7.217853f, 2.0e-3f));
+    CHECK(GlassNear(GlassRefractionOffset(-7, 14, 20, 1.5f), 1.224761f));
+    CHECK(GlassNear(GlassRefractionOffset(-7, 14, 20, 2.0f), 1.836267f));
     CHECK(GlassRefractionOffset(-14, 14, 20, 1.5f) == 0);
     CHECK(GlassRefractionOffset(-20, 14, 20, 1.5f) == 0);
     CHECK(GlassRefractionOffset(1, 14, 20, 1.5f) == 0);
@@ -82,14 +98,14 @@ TEST(UiRender_GlassRefractionMatchesHandValues) {
 // 빛 225도(왼쪽 위): 왼쪽 가장자리는 빛 쪽, 오른쪽은 반대쪽 세기, 띠 밖·띠 폭 0은 0이다.
 TEST(UiRender_GlassRimLightFollowsLightAngle) {
     const Vec2 light = GlassLightDirection(DefaultGlassLightAngle);
-    CHECK(Near(light, {-Diagonal, -Diagonal}));
-    CHECK(Near(GlassLightDirection(0), {1, 0}));
-    CHECK(Near(GlassLightDirection(90), {0, 1}));
-    CHECK(Near(GlassRimLight(0, {-1, 0}, light, 1.5f, 0.6f, 0.3f), 0.3f));
-    CHECK(Near(GlassRimLight(0, {1, 0}, light, 1.5f, 0.6f, 0.3f), 0.15f));
-    CHECK(Near(GlassRimLight(-1.5f, {-1, 0}, light, 1.5f, 0.6f, 0.3f), 0));
+    CHECK(GlassNear(light, {-GlassDiagonal, -GlassDiagonal}));
+    CHECK(GlassNear(GlassLightDirection(0), {1, 0}));
+    CHECK(GlassNear(GlassLightDirection(90), {0, 1}));
+    CHECK(GlassNear(GlassRimLight(0, {-1, 0}, light, 1.5f, 0.6f, 0.3f), 0.3f));
+    CHECK(GlassNear(GlassRimLight(0, {1, 0}, light, 1.5f, 0.6f, 0.3f), 0.15f));
+    CHECK(GlassNear(GlassRimLight(-1.5f, {-1, 0}, light, 1.5f, 0.6f, 0.3f), 0));
     // 띠 가운데(0.75)는 smoothstep 0.5라 반이다.
-    CHECK(Near(GlassRimLight(-0.75f, {-1, 0}, light, 1.5f, 0.6f, 0.3f), 0.15f));
+    CHECK(GlassNear(GlassRimLight(-0.75f, {-1, 0}, light, 1.5f, 0.6f, 0.3f), 0.15f));
     CHECK(GlassRimLight(0, {-1, 0}, light, 0, 0.6f, 0.3f) == 0);
 }
 
@@ -104,9 +120,10 @@ TEST(UiRender_GlassShaderConstantsPackStyle) {
     const Vec4 result{8, 4, 0.25f, 0.5f};
     const GlassShaderConstants constants = MakeGlassShaderConstants(screen, result, 2, paint);
     CHECK(constants.screen == screen && constants.resultRect == result);
-    CHECK(Near(constants.light.x, 2) && Near(constants.light.y, 1) && Near(constants.light.z, 0));
+    CHECK(GlassNear(constants.light.x, 2) && GlassNear(constants.light.y, 1) &&
+          GlassNear(constants.light.z, 0));
     CHECK(constants.light.w == DefaultGlassRimWidth);
-    CHECK(constants.shape.x == GlassCornerExponentMin && constants.shape.y == 0.5f);
+    CHECK(constants.shape.x == 0 && constants.shape.y == 0.5f);
     CHECK(constants.cornerRadius == paint.cornerRadius);
     CHECK(constants.optics == Vec4(DefaultGlassBezelWidth, DefaultGlassThickness,
                                    DefaultGlassRefractiveIndex, DefaultGlassDispersion));

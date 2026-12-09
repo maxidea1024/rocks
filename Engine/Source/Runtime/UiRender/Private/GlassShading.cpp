@@ -29,12 +29,22 @@ float GlassCornerExponent(float smoothing) noexcept {
            (GlassCornerExponentMax - GlassCornerExponentMin) * math::Clamp(smoothing, 0.0f, 1.0f);
 }
 
+float GlassEffectiveSmoothing(float smoothing, float radius, float halfShort) noexcept {
+    if (radius <= 0.0f) {
+        return 0.0f;
+    }
+
+    return math::Clamp(math::Min(smoothing, halfShort / radius - 1.0f), 0.0f, 1.0f);
+}
+
 GlassShapeSample SampleGlassShape(Vec2 local, Vec2 size, Vec4 cornerRadius,
-                                  float exponent) noexcept {
+                                  float smoothing) noexcept {
     const Vec2 half{size.x * 0.5f, size.y * 0.5f};
     const Vec2 centered{local.x - half.x, local.y - half.y};
     const Vec2 side{centered.x < 0.0f ? -1.0f : 1.0f, centered.y < 0.0f ? -1.0f : 1.0f};
     const float radius = CornerRadiusAt(centered, cornerRadius, half);
+    const float exponent =
+        GlassCornerExponent(GlassEffectiveSmoothing(smoothing, radius, math::Min(half.x, half.y)));
     const Vec2 q{math::Abs(centered.x) - (half.x - radius),
                  math::Abs(centered.y) - (half.y - radius)};
     GlassShapeSample sample;
@@ -108,7 +118,7 @@ GlassShaderConstants MakeGlassShaderConstants(Vec4 screen, Vec4 resultRect, floa
     constants.screen = screen;
     constants.resultRect = resultRect;
     constants.light = {downsample, light.x, light.y, style.rimWidth};
-    constants.shape = {GlassCornerExponent(style.cornerSmoothing), paint.opacity, 0.0f, 0.0f};
+    constants.shape = {style.cornerSmoothing, paint.opacity, 0.0f, 0.0f};
     constants.cornerRadius = paint.cornerRadius;
     constants.optics = {style.bezelWidth, style.thickness, style.refractiveIndex, style.dispersion};
     constants.tint = style.tint;

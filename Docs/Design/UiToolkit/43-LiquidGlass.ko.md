@@ -1,6 +1,6 @@
 ## 43. Liquid glass(LQ)
 
-- 상태: 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
+- 상태: 개정 3(2026-12-09 — LQ2 구현 기록 43.6절 끝: 테마 이름은 "Glass" 하나, 명시 스타일·`UseThemeStyle`, 갤러리 두 행, 43.2절 매끄러움을 남는 자리만큼 줄여 원·캡슐은 원호). 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
 - 요청: 사용자 2026-12-09 — "맥 UI처럼 liquid glass 효과를 줄수 있겠지? 네모 영역이 아니더라도?". BQ1(18.9절)과 Core math 정수 지원 뒤 "순서대로"로 착수.
 - 순서: LQ1 렌더 경로 → LQ2 요소·위젯·테마·갤러리 → LQ3 합쳐지는 유리 → LQ4 임의 모양. 단계마다 리뷰어 하나.
 
@@ -27,12 +27,13 @@
 - 모서리 매끄러움 s ∈ [0, 1]이다. 모서리 곡선은 지수 e = 2 + 3s의 superellipse다.
   - 상수: `GlassCornerExponentMin` 2, `GlassCornerExponentMax` 5.
   - s = 0은 원호다. 0.6 근처가 Apple식 연속 곡률 모서리와 비슷하다.
+  - 매끄러운 곡선은 반경보다 (1 + s)r 길게 뻗는다. 남는 자리가 모자라면 s를 줄인다(Figma 규칙): s' = clamp(min(s, m / r − 1), 0, 1), m = min(h). 모서리마다 따로 구하고, r = 0이면 쓰지 않는다. r = m(원·캡슐)이면 s' = 0이라 원호다 — 큰 반경이 squircle로 보이지 않는다(LQ2 갤러리에서 확인한 고침).
   - q = max(|p| − (h − r), 0)이고, d = ‖q‖ₑ − r + min(max(qx', qy'), 0)이다. qx'·qy'는 자르기 전 값이다.
   - e > 2이면 d는 정확한 유클리드 거리가 아니다. 턱 폭 안에서 오차는 몇 %다. 가장자리 안티에일리어싱은 d의 화면 미분으로 1픽셀 폭이라 오차가 보이지 않는다.
 - 법선 n은 d의 해석 기울기다.
   - 모서리 구간은 (sign(p)·qᵉ⁻¹)을 정규화한 값이다.
   - 곧은 변은 축 법선이다.
-- 원·캡슐은 반경이 짧은 변의 반인 둥근 상자다.
+- 원·캡슐은 반경이 짧은 변의 반인 둥근 상자다. 위 규칙으로 매끄러움과 상관없이 원호다.
 - CPU 기준 함수(43.5절 6)가 셰이더와 같은 식을 가진다.
 
 ### 43.3 굴절
@@ -88,7 +89,7 @@
    - `UiGlassVertex`는 흐림 합성 VS와 같은 식이지만 자기 상수 struct를 읽는다. 한 파이프라인의 VS·PS가 같은 크기의 root 상수를 선언하게 한다.
    - `UiGlassPixel`이 43.2–43.4절을 계산한다. 텍스처는 `UiBackdrop`(원본)·`UiBlurResult`(사슬 결과 또는 원본)다.
    - 모양 함수는 LQ3·LQ4가 같이 쓸 때 `UiGlassShape.rsh`로 나눈다(LQ1은 한 파일).
-   - 상수는 128 byte(`UiGlassConstantBytes` — Graphics `MaxDrawConstantBytes`)다. 화면 변환, 결과 사각형, (결과 배율 D·빛 방향·띠 폭), (모서리 지수·α), 반경, (턱·두께·굴절률·분산), 색조, (채도·밝기·빛 쪽·반대쪽 세기)다.
+   - 상수는 128 byte(`UiGlassConstantBytes` — Graphics `MaxDrawConstantBytes`)다. 화면 변환, 결과 사각형, (결과 배율 D·빛 방향·띠 폭), (모서리 매끄러움 s·α — 지수는 셰이더가 모서리마다 구한다), 반경, (턱·두께·굴절률·분산), 색조, (채도·밝기·빛 쪽·반대쪽 세기)다.
    - 결과 UV 경계는 상수에 싣지 않고 D에서 계산한다(경계 = 0.5 · D / 결과가 덮는 크기). 모양 크기는 정점의 지역 상자 zw다.
    - 엔진 셰이더 타입 집합이 바뀐다. GalleryContent를 다시 쿠킹하고 peer에 공지한다(18.9절 5와 같다).
 5. **낮은 품질.** `lowQuality`면 유리 명령 없이 대체 brush만 그린다(BackgroundBlur와 같다).
@@ -116,7 +117,7 @@
 | rimWidth | 1.5 | 반사광 띠 폭(지역) |
 
 - **`GlassSurface`(UiFramework/Effects, SizeBox 파생).**
-  - Args: 내용, 스타일 이름 또는 명시 `GlassStyle`, `cornerRadius`, `lowQuality`, 대체 brush, 공통 인자.
+  - Args: 내용, `cornerRadius`, 명시 `GlassStyle`(없으면 테마 "Glass"), `lowQuality`, 대체 brush, 공통 인자.
   - OnPaint는 유리 명령을 그리고 그 위 layer에 내용을 그린다.
   - Set 함수: 값이 범위 밖이면 InvalidArgument이고 그대로다.
 - **`GlassSurfaceWidget`(UiWidget).** 리플렉션 속성이다. 새 `ROCKS_PROPERTY`는 `ids add --field`로 등록한다.
@@ -136,6 +137,14 @@
    - UiCore: `Styles/GlassStyle.h`(`GlassStyle`·`IsValidGlassStyle`·기본값 상수), `GlassPaint.h`, `PaintRecordPools.h`, `PaintOperation::Glass`·`PaintBox::glassIndex`·`PaintList::TryAddGlass`·`Glass`·`Pools`, `DrawCommand::glassIndex`·`DrawBatch::Glass`.
    - UiRender: `GlassShading.h`(CPU 기준·`MakeGlassShaderConstants`), `UiGlass.rsf`(`UiGlassVertex`·`UiGlassPixel`), `DrawBatchRenderer::CreateGlassPipeline`, `UiFrameBatch::glass`, `UiLaneRenderer` 유리 구간(흐림 0이면 사슬 없음), `AutoBackdropBlurKernel`.
    - 시험: `UiFramework_Glass*` 5개(스타일 범위, 풀 기록·거부, batch 복사·지역 상자, 옮기기, 캐시 다시 조립), `UiRender_Glass*` 4개(모양 거리·법선, 턱·굴절, 반사광, 상수), UiDemo `VerifyGlassQuality`.
+
+8. **LQ2 상태(2026-12-09).**
+   - 테마: `GlassStyleName`("Glass"), `StyleSet::SetValue`·`FindValue`(`GlassStyle`, 그릴 수 없으면 InvalidArgument), 핵심 집합이 기본값으로 등록한다. 스타일 이름을 고르는 Args는 두지 않았다 — 앱 전체 유리는 "Glass"를 다시 등록해 바꾸고, 하나만 다르게 하려면 명시 스타일을 준다(테마 이름이 늘면 그때 더한다).
+   - `GlassSurface`: `SetCornerRadius`·`SetStyle`(명시)·`UseThemeStyle`·`IsThemeStyle`·`GetStyle`·`SetLowQuality`·`SetLowQualityFallbackBrush`. 테마 스타일은 `ApplyStyles`에서 읽고(키가 없으면 내장 기본값), 상속 불투명도 0이면 그리지 않는다.
+   - `GlassSurfaceWidget`(UiWidget): 속성 `cornerRadius`·`lowQuality`·`fallbackTint`, 네이티브 `SetStyle`·`UseThemeStyle`·`SetLowQualityFallbackBrush`.
+   - 갤러리 Effects: "Liquid Glass"(테마)·"Liquid Glass (clear)"(흐림 0·분산 0.08·색조 없음) 두 행. 바둑판·줄무늬 배경 위 알약 단추, 원, 글자가 든 둥근 판.
+   - 모양 고침: 갤러리의 원(56 x 56, 반경 28)이 squircle로 보여 43.2절에 매끄러움 줄이기를 더했다. `GlassEffectiveSmoothing`(CPU)·셰이더 `GlassCornerExponent`가 모서리마다 지수를 구하고, 상수 `shape.x`는 이제 매끄러움 s다.
+   - 시험: `UiFramework_GlassStyleRegisteredInCoreSet`, `UiFramework_GlassSurface*` 4개(등록부 없음 기본값, 테마 따르기·명시·되돌리기, lowQuality·불투명도 0, 잘못된 값 거부), `UiWidget_GlassSurface*`(속성 적용).
 
 ### 43.7 합쳐지는 유리(LQ3)
 

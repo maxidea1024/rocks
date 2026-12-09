@@ -1,8 +1,13 @@
 #pragma once
 
 #include <Core/Math/Color.h>
+#include <Core/Text/StringView.h>
 
 namespace rocks::ui {
+
+// 유리 스타일의 등록 이름이다(Rocks 이름 — UE에는 대응 스타일이 없다, 43.6절). 앱이 같은 이름을
+// 다시 등록하면 테마를 따르는 GlassSurface가 모두 바뀐다.
+inline constexpr StringView GlassStyleName = "Glass";
 
 // Liquid glass 값의 범위다(Docs/Design/UiToolkit 43장). 굴절률은 공기(1)부터, 분산은 채널별 굴절률
 // 차이 비율이다.

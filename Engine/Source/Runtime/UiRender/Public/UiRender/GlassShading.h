@@ -20,16 +20,23 @@ inline constexpr float GlassMaxSlope = 1.0e4f;
 // 모서리 매끄러움 s ∈ [0, 1]의 superellipse 지수 2 + 3s다.
 ROCKS_UIRENDER_API float GlassCornerExponent(float smoothing) noexcept;
 
+// 반경 radius 모서리에 실제로 쓰는 매끄러움이다(43.2절 — 곡선이 (1 + s)r 뻗을 자리가 없으면
+// 줄인다): clamp(min(s, halfShort / r - 1), 0, 1). halfShort는 짧은 변의 반이고 r이 그와 같으면(원·
+// 캡슐) 0이다. r <= 0이면 0이다.
+ROCKS_UIRENDER_API float GlassEffectiveSmoothing(float smoothing, float radius,
+                                                 float halfShort) noexcept;
+
 // 모양 위 한 점의 부호 있는 거리와 바깥 법선(지역, 단위 길이)이다.
 struct GlassShapeSample {
     float distance = 0.0f;
     Vec2 normal{};
 };
 
-// 크기 size의 둥근 상자(모서리 반경 왼쪽 위부터 시계 방향, 지수 exponent)에서 지역 위치 local의
-// 거리·법선이다(43.2절). 반경은 짧은 변의 반으로 자른다.
+// 크기 size의 둥근 상자(모서리 반경 왼쪽 위부터 시계 방향, 매끄러움 smoothing)에서 지역 위치
+// local의 거리·법선이다(43.2절). 반경은 짧은 변의 반으로 자르고, 지수는 모서리마다
+// GlassEffectiveSmoothing으로 구한다.
 ROCKS_UIRENDER_API GlassShapeSample SampleGlassShape(Vec2 local, Vec2 size, Vec4 cornerRadius,
-                                                     float exponent) noexcept;
+                                                     float smoothing) noexcept;
 
 // 턱 위치 t ∈ [0, 1](가장자리 0)의 높이 H (1 - (1 - t)^4)^(1/4)다(43.3절).
 ROCKS_UIRENDER_API float GlassBezelHeight(float t, float thickness) noexcept;
@@ -56,7 +63,7 @@ struct GlassShaderConstants {
     Vec4 resultRect{};
     // x = 결과 줄인 배율 D, yz = 빛 방향, w = 반사광 띠 폭이다.
     Vec4 light{};
-    // x = 모서리 지수, y = 효과 불투명도다.
+    // x = 모서리 매끄러움 s, y = 효과 불투명도다.
     Vec4 shape{};
     Vec4 cornerRadius{};
     // x = 턱 폭, y = 두께, z = 굴절률, w = 분산이다.

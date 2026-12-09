@@ -11,7 +11,7 @@ struct UiGlassConstants {
     float4 resultRect;
     // x = 결과 줄인 배율 D, yz = 빛 방향(화면, 빛이 오는 쪽), w = 반사광 띠 폭(지역).
     float4 light;
-    // x = 모서리 superellipse 지수, y = 효과 불투명도.
+    // x = 모서리 매끄러움 s(지수는 모서리마다 GlassCornerExponent), y = 효과 불투명도.
     float4 shape;
     // 모서리 반경(x = 왼쪽 위, y = 오른쪽 위, z = 오른쪽 아래, w = 왼쪽 아래).
     float4 cornerRadius;
@@ -63,11 +63,19 @@ float GlassCornerRadius(float2 centered, float2 halfSize) {
 }
 
 // 부호 있는 거리(안쪽 음수)와 바깥 법선이다(43.2절 — GlassShading.cpp SampleGlassShape).
-float GlassShapeDistance(float2 local, float2 size, float exponent, out float2 normal) {
+// 반경 radius 모서리의 superellipse 지수다(43.2절 — GlassShading.cpp GlassEffectiveSmoothing·
+// GlassCornerExponent). 곡선이 (1 + s)r 뻗을 자리가 없으면 s를 줄여 원·캡슐은 원호가 된다.
+float GlassCornerExponent(float smoothing, float radius, float halfShort) {
+    const float effective = radius > 0.0 ? saturate(min(smoothing, halfShort / radius - 1.0)) : 0.0;
+    return 2.0 + 3.0 * effective;
+}
+
+float GlassShapeDistance(float2 local, float2 size, float smoothing, out float2 normal) {
     const float2 halfSize = size * 0.5;
     const float2 centered = local - halfSize;
     const float2 side = float2(centered.x < 0.0 ? -1.0 : 1.0, centered.y < 0.0 ? -1.0 : 1.0);
     const float radius = GlassCornerRadius(centered, halfSize);
+    const float exponent = GlassCornerExponent(smoothing, radius, min(halfSize.x, halfSize.y));
     const float2 q = abs(centered) - (halfSize - radius);
     if (q.x > 0.0 && q.y > 0.0) {
         const float scale = max(q.x, q.y);

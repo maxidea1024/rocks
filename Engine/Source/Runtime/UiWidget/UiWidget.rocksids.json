@@ -519,6 +519,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::GlassSurfaceWidget::cornerRadius_",
+      "id": "62c47cb93b0643819fed7c31cc905e2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::GlassSurfaceWidget::fallbackTint_",
+      "id": "9018e9096bad449e8d494477e16e6c26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::GlassSurfaceWidget::lowQuality_",
+      "id": "5763001d5de94f16824d8e5f77fba994",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::GridPanelWidget::columnFill_",
       "id": "bb0f12afe21e493a8c3ffe18a20a7c84",
       "aliases": [],
@@ -3084,6 +3105,20 @@
       "kind": "type",
       "name": "rocks::ui::ExpandableAreaWidget",
       "id": "6f45a2cc3d614a51944175460ae1919f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::GlassSurfaceWidget",
+      "id": "a685befa704244fda6cded653419fedd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::GlassSurfaceWidgetSlot",
+      "id": "2218f6bd775c4bf187b527cd0a47a971",
       "aliases": [],
       "retired": false
     },
