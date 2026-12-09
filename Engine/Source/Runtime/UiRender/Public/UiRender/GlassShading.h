@@ -38,6 +38,23 @@ struct GlassShapeSample {
 ROCKS_UIRENDER_API GlassShapeSample SampleGlassShape(Vec2 local, Vec2 size, Vec4 cornerRadius,
                                                      float smoothing) noexcept;
 
+// 섞은 법선 길이가 이보다 짧으면(두 모양 사이 안장점) 앞 모양 법선을 쓴다(셰이더와 같은 값).
+inline constexpr float GlassMinNormalLength = 1.0e-6f;
+
+// 합친 모양 위 한 점의 거리·법선·불투명도다(43.7절 1).
+struct GlassGroupSample {
+    float distance = 0.0f;
+    Vec2 normal{};
+    float opacity = 0.0f;
+};
+
+// 명령 공간 위치 local에서 모양들(GlassShape::rect는 명령 공간)을 다항 smooth min(합칠 거리
+// mergeDistance, 0이면 min)으로 차례로 접은 거리·법선·불투명도다(43.7절 1). 모양마다
+// SampleGlassShape(local - rect.min, rect 크기, 반경, smoothing)를 쓴다. 모양이 없으면 거리
+// NumericLimits<float>::Max(), 불투명도 0이다.
+ROCKS_UIRENDER_API GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes,
+                                                     float smoothing, float mergeDistance) noexcept;
+
 // 턱 위치 t ∈ [0, 1](가장자리 0)의 높이 H (1 - (1 - t)^4)^(1/4)다(43.3절).
 ROCKS_UIRENDER_API float GlassBezelHeight(float t, float thickness) noexcept;
 
@@ -76,9 +93,10 @@ struct GlassShaderConstants {
 static_assert(sizeof(GlassShaderConstants) == 128, "UiGlassConstants is 128 bytes");
 
 // 유리 명령 하나의 셰이더 상수를 만든다. resultRect·downsample은 흐림 사슬 결과(흐림 0이면 원본
-// 배경 전체 — (0, 0, 1 / 폭, 1 / 높이), 1)다.
+// 배경 전체 — (0, 0, 1 / 폭, 1 / 높이), 1)다. LQ3a는 첫 모양의 반경·불투명도를 싣는다(모양 배열
+// 상수 버퍼는 LQ3b — 43.7절 4).
 ROCKS_UIRENDER_API GlassShaderConstants MakeGlassShaderConstants(Vec4 screen, Vec4 resultRect,
                                                                  float downsample,
-                                                                 const GlassPaint& paint) noexcept;
+                                                                 const GlassDraw& draw) noexcept;
 
 } // namespace rocks::ui

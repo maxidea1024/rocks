@@ -1,4 +1,5 @@
 #include <UiRender/GlassShading.h>
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
@@ -110,16 +111,51 @@ float GlassRimLight(float distance, Vec2 screenNormal, Vec2 lightDirection, floa
     return band * (intensity * lit * lit + backIntensity * back * back);
 }
 
+GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes, float smoothing,
+                                  float mergeDistance) noexcept {
+    GlassGroupSample merged;
+    if (shapes.IsEmpty()) {
+        merged.distance = NumericLimits<float>::Max();
+        return merged;
+    }
+
+    for (usize i = 0; i < shapes.Size(); ++i) {
+        const GlassShape& shape = shapes[i];
+        const GlassShapeSample sample = SampleGlassShape(local - shape.rect.min, shape.rect.Size(),
+                                                         shape.cornerRadius, smoothing);
+        if (i == 0) {
+            merged = {sample.distance, sample.normal, shape.opacity};
+            continue;
+        }
+
+        // h는 앞(접은) 모양 쪽 무게다: h = clamp(0.5 + 0.5 (b - a) / k, 0, 1).
+        const float a = merged.distance;
+        const float b = sample.distance;
+        const float h = mergeDistance > 0.0f
+                            ? math::Clamp(0.5f + 0.5f * (b - a) / mergeDistance, 0.0f, 1.0f)
+                        : a <= b ? 1.0f
+                                 : 0.0f;
+        const Vec2 blended = sample.normal + (merged.normal - sample.normal) * h;
+        const float length = blended.Length();
+        merged.distance = b + (a - b) * h - mergeDistance * h * (1.0f - h);
+        merged.normal = length >= GlassMinNormalLength ? blended / length : merged.normal;
+        merged.opacity = shape.opacity + (merged.opacity - shape.opacity) * h;
+    }
+
+    return merged;
+}
+
 GlassShaderConstants MakeGlassShaderConstants(Vec4 screen, Vec4 resultRect, float downsample,
-                                              const GlassPaint& paint) noexcept {
-    const GlassStyle& style = paint.style;
+                                              const GlassDraw& draw) noexcept {
+    const GlassStyle& style = draw.style;
+    const GlassShape& first = draw.shapes[0];
     const Vec2 light = GlassLightDirection(style.lightAngle);
     GlassShaderConstants constants;
     constants.screen = screen;
     constants.resultRect = resultRect;
     constants.light = {downsample, light.x, light.y, style.rimWidth};
-    constants.shape = {style.cornerSmoothing, paint.opacity, 0.0f, 0.0f};
-    constants.cornerRadius = paint.cornerRadius;
+    constants.shape = {style.cornerSmoothing, first.opacity, 0.0f, 0.0f};
+    constants.cornerRadius = first.cornerRadius;
     constants.optics = {style.bezelWidth, style.thickness, style.refractiveIndex, style.dispersion};
     constants.tint = style.tint;
     constants.color = {style.saturation, style.brightness, style.rimIntensity,

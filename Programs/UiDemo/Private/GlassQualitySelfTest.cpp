@@ -207,7 +207,7 @@ int VerifyGlassQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept 
 
     // 2. 반사광: 회색 위 둥근 유리의 위(빛 쪽) 가장자리가 바탕보다, 그리고 아래보다 밝다.
     GlassPaint rim = PureRefraction();
-    rim.cornerRadius = {RimRadius, RimRadius, RimRadius, RimRadius};
+    rim.shape.cornerRadius = {RimRadius, RimRadius, RimRadius, RimRadius};
     rim.style.rimIntensity = DefaultGlassRimIntensity;
     rim.style.rimBackIntensity = DefaultGlassRimBackIntensity;
     if (!render(false, rim)) {
@@ -226,7 +226,7 @@ int VerifyGlassQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept 
 
     // 3. 안티에일리어싱: 검정 색조 유리의 둥근 모서리 칸에 바탕과 검정이 섞인 픽셀이 있다.
     GlassPaint dark = PureRefraction();
-    dark.cornerRadius = {RimRadius, RimRadius, RimRadius, RimRadius};
+    dark.shape.cornerRadius = {RimRadius, RimRadius, RimRadius, RimRadius};
     dark.style.tint = {0, 0, 0, 1};
     if (!render(false, dark)) {
         return GlassRenderFailed;

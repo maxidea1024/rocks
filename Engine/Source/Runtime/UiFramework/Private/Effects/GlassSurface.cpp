@@ -117,7 +117,7 @@ Result<void> GlassSurface::OnPaint(PaintList& list, int32 layer) const noexcept 
     }
 
     GlassPaint paint;
-    paint.cornerRadius = cornerRadius_;
+    paint.shape.cornerRadius = cornerRadius_;
     paint.style = style_;
     return list.TryAddGlass(GetGeometry(), paint, layer);
 }

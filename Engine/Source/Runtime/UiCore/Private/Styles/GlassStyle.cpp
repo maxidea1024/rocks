@@ -24,7 +24,8 @@ bool IsValidGlassStyle(const GlassStyle& style) noexcept {
            IsNonNegative(style.saturation) && IsNonNegative(style.brightness) &&
            style.tint.IsFinite() && IsUnit(style.tint.a) && IsUnit(style.cornerSmoothing) &&
            math::IsFinite(style.lightAngle) && IsNonNegative(style.rimIntensity) &&
-           IsNonNegative(style.rimBackIntensity) && IsNonNegative(style.rimWidth);
+           IsNonNegative(style.rimBackIntensity) && IsNonNegative(style.rimWidth) &&
+           IsNonNegative(style.mergeDistance) && style.mergeDistance <= MaxGlassMergeDistance;
 }
 
 } // namespace rocks::ui
