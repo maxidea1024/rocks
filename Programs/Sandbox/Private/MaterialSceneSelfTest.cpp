@@ -1154,7 +1154,7 @@ struct SceneRun {
     Array<uint8> litColor;
     render::RenderView litView;
     // 같은 프레임의 Deferred view(25.5절 RS2c — 같은 카메라, 같은 packet)다: 장면 D·E 장면 색, 장면
-    // E 두 경로의 깊이(D32Float)와 Deferred GBufferA(RGB10A2Unorm).
+    // E 두 경로의 깊이(D32FloatS8Uint의 깊이 plane — float)와 Deferred GBufferA(RGB10A2Unorm).
     Array<uint8> deferredColor;
     Array<uint8> deferredLitColor;
     Array<uint8> litDepth;
@@ -1350,11 +1350,17 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
                       device.ReadTexture(texture.Value(), 0, 0, reads[index].bytes->View()).IsOk();
     }
 
-    // 스텐실 plane(plane 1 — 30.5절 RS7d0)이다.
+    // 스텐실 plane(plane 1 — 30.5절 RS7d0)이다. 위 깊이 readback은 float 깊이
+    // plane(D32FloatS8Uint)을 전제하므로 다른 형식(D24 대체)이면 해석이 틀려 실패로 알린다.
+    if (out.present && gpu.SceneDepthFormat() != graphics::PixelFormat::D32FloatS8Uint) {
+        printf("    ambient occlusion depth readback needs D32FloatS8Uint scene depth (got %s)\n",
+               graphics::PixelFormatName(gpu.SceneDepthFormat()));
+        out.present = false;
+    }
+
     if (out.present) {
         auto depthTexture = handles.Texture(exported[1]);
-        out.present = graphics::GetPixelFormatInfo(gpu.SceneDepthFormat()).stencilBits != 0 &&
-                      depthTexture && out.stencil.TryResize(pixels) &&
+        out.present = depthTexture && out.stencil.TryResize(pixels) &&
                       device.ReadTexture(depthTexture.Value(), 0, 1, out.stencil.View()).IsOk();
     }
 
@@ -2267,7 +2273,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
           "the sky light scene draws its translucent planes on both paths");
     Check(device.NullTextureBindings() == nullBindingsBefore,
           "the material scene binds no fallback texture (every pass declares what it reads)");
-    // 둘째 프레임 장면 D의 깊이(D32Float)·장면 색(RGBA16Float)과 셋째 프레임 장면 색을 읽는다.
+    // 둘째 프레임 장면 D의 깊이(깊이 plane float)·장면 색(RGBA16Float)과 셋째 프레임 장면 색을
+    // 읽는다.
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     auto depthTexture = handles.Texture(exportedDepth);
     auto colorTexture = handles.Texture(exportedColor);

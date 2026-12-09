@@ -34,8 +34,8 @@ struct AmbientOcclusionFrameReadback {
     rocks::render::AmbientOcclusionPlan plan;
     // 현재 → 이전 clip(RenderViewResult — GTAO 시간 필터 재투영, 30.4절 RS7c3b)이다.
     rocks::Mat4d clipToPrevClip = rocks::Mat4d::Identity();
-    // 깊이(D32Float), GBuffer A(RGB10A2Unorm — Deferred만), 장면 색(RGBA16Float), 화면
-    // AO(RGBA8Unorm)다.
+    // 깊이(깊이 plane float — D32FloatS8Uint), GBuffer A(RGB10A2Unorm — Deferred만), 장면
+    // 색(RGBA16Float), 화면 AO(RGBA8Unorm)다.
     rocks::Array<rocks::uint8> depth;
     rocks::Array<rocks::uint8> gbufferA;
     // GBuffer C(RGBA8UnormSrgb — a가 머티리얼 AO, 선형 — Deferred만)다.
