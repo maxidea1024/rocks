@@ -56,6 +56,7 @@ struct EditorShellArgs {
 };
 
 class AssetOpenRegistry;
+class EditorCommands;
 class MenuRegistry;
 class ShellExtensions;
 
@@ -91,6 +92,12 @@ public:
     // (`Shell.MainMenu.*`)·문맥 메뉴에 항목을 더하고 Shutdown에서 토큰을 놓는다. 셸 모듈이 살아
     // 있는 동안 유효하다.
     virtual MenuRegistry& Menus() noexcept = 0;
+
+    // 에디터 명령 등록부다(Docs/Design/RocksStrata/26-EditorCommands.ko.md — 정의는
+    // EditorFramework/Commands/EditorCommands.h). 기능 모듈이 Startup에서 명령 셋을 올리고(셸 셋
+    // `Strata.Generic`·`Strata.MainFrame`은 이미 있다) 그 바인딩 관리자로 명령 목록을 만든다. 셸
+    // 모듈이 살아 있는 동안 유효하다.
+    virtual EditorCommands& Commands() noexcept = 0;
 };
 
 } // namespace rocks::editor

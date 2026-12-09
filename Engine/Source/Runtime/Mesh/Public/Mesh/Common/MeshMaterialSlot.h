@@ -23,16 +23,20 @@ struct MeshMaterialSlot {
     ROCKS_GENERATED_BODY()
 
     // 사용자에게 보이는 이름이다(UE MaterialSlotName — 게임 코드가 슬롯을 이름으로 찾는다).
-    ROCKS_PROPERTY() Name slotName;
+    ROCKS_PROPERTY(Edit, Category = "Material Slots", DisplayName = "Material Slot Name")
+    Name slotName;
 #if ROCKS_WITH_EDITOR_DATA
     // 임포트한 원본의 슬롯 키다(UE ImportedMaterialSlotName — 재임포트가 슬롯 순서를 맞춘다).
-    ROCKS_PROPERTY(EditorOnly) Name importedSlotName;
+    ROCKS_PROPERTY(EditorOnly, DisplayOnly, Category = "Material Slots",
+                   DisplayName = "Imported Material Slot Name")
+    Name importedSlotName;
 #endif
     // 머티리얼이다(Hard). 비면 엔진 기본 머티리얼이다.
-    ROCKS_PROPERTY() ObjectRef<MaterialBase> material;
+    ROCKS_PROPERTY(Edit, Category = "Material Slots") ObjectRef<MaterialBase> material;
     // 겹쳐 그리는 머티리얼이다(Hard, UE OverlayMaterialInterface). 비어도 된다.
-    ROCKS_PROPERTY() ObjectRef<MaterialBase> overlayMaterial;
-    ROCKS_PROPERTY() MeshUvDensity uvDensity;
+    ROCKS_PROPERTY(Edit, Category = "Material Slots") ObjectRef<MaterialBase> overlayMaterial;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Material Slots", DisplayName = "UV Channel Data")
+    MeshUvDensity uvDensity;
 };
 
 } // namespace rocks

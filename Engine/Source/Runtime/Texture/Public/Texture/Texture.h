@@ -77,7 +77,7 @@ public:
     bool doScaleMipsForAlphaCoverage = false;
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture", Advanced, Min = 0, Max = 1,
                    EnableIf = "doScaleMipsForAlphaCoverage")
-    Vec4d alphaCoverageThresholds{0.0, 0.0, 0.0, 0.0};
+    Vec4d alphaCoverageThresholds = Vec4d{0.0, 0.0, 0.0, 0.0};
     // 기록만(빌드 결과에 영향 없음 — 12.4.1절).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Texture", Advanced,
                    DisplayName = "Use Improved Image Processing")

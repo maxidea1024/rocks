@@ -1,10 +1,12 @@
 #include "ShellSelfTest.h"
 
+#include "ShellCommandSets.h"
 #include "ShellExit.h"
 #include "ShellLevels.h"
 #include "ShellMenus.h"
 #include "ShellPixelChecks.h"
 
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <AssetDatabase/AtomicFileWrite.h>
@@ -318,6 +320,47 @@ void CheckMenuRegistry(ui::UiWindowSet& windows, ShellMenuBar& menuBar, MenuRegi
            "releasing the owner removes the top-level menu");
 }
 
+// 명령 검사다(26장 STD91 중 ST5d1 몫). 셸 셋 둘만 등록됐고(패널 모듈은 Generic을 쓴다), 사람
+// 없는 실행은 사용자 단축키 파일을 켜지 않으며(STD87), 막대 채우기 문맥이 창 명령 목록 둘로 Save·
+// Undo를 찾고, File의 Save Current Level이 명령 항목이며 그 단축키가 바인딩(기본 Ctrl+S)이다.
+void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRegistry& menus,
+                   const ShellLevels& levels, Allocator& allocator, const auto& expect) noexcept {
+    const ui::CommandSet* generic = commands.FindSet(GenericCommandSetName);
+    const ui::CommandSet* mainFrame = commands.FindSet(MainFrameCommandSetName);
+    expect(commands.SetCount() == ShellCommandSetCount && generic != nullptr &&
+               mainFrame != nullptr,
+           "the command registry has the Generic and MainFrame sets only");
+    expect(!commands.IsFileEnabled(), "a headless run does not use the key bindings file");
+    const MenuFillContext& fill = menuBar.FillContext();
+    expect(levels.MainFrameCommands() != nullptr &&
+               fill.FindCommands(MainFrameSaveLevelCommand) == levels.MainFrameCommands(),
+           "the menu bar finds Save Current Level in the MainFrame window commands");
+    expect(levels.GenericCommands() != nullptr &&
+               fill.FindCommands(GenericUndoCommand) == levels.GenericCommands(),
+           "the menu bar finds Undo in the Generic window commands");
+
+    Array<MenuOutlineItem> outline(allocator);
+    bool saveEntry = false;
+    if (menus.Outline(ShellFileMenuName, outline)) {
+        for (const MenuOutlineItem& item : outline) {
+            saveEntry = saveEntry ||
+                        (item.kind == MenuOutlineKind::Entry && item.name == ShellSaveLevelEntry &&
+                         item.entry == MenuEntryKind::Command);
+        }
+    }
+
+    expect(saveEntry, "the File menu has Save Current Level as a command entry");
+    const ui::CommandInfo* save =
+        mainFrame != nullptr ? mainFrame->Find(MainFrameSaveLevelCommand) : nullptr;
+    expect(save != nullptr && commands.Bindings().Chords(*save).primary == SaveLevelChord,
+           "Save Current Level is bound to its default chord");
+    const auto match = mainFrame != nullptr
+                           ? commands.Bindings().FindByChord(SaveLevelChord, *mainFrame)
+                           : Optional<ui::CommandChordMatch>();
+    expect(match.HasValue() && match.Value().command == MainFrameSaveLevelCommand,
+           "the Save Current Level chord finds that command");
+}
+
 // 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
 // (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
@@ -346,7 +389,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        const ShellContent& content, const PanelRegistry& panels,
                        ShellLayout& layout, const ShellOutputLog& outputLog, LogSystem* logs,
                        ShellMenuBar& menuBar, MenuRegistry& menus, ShellExtensions& extensions,
-                       ShellAssets& assets, ShellLevels& levels, bool scratchProject) noexcept {
+                       ShellAssets& assets, ShellLevels& levels, EditorCommands& commands,
+                       bool scratchProject) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -375,6 +419,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckOutputLog(content, outputLog, logs, expect);
     CheckAssets(content, extensions, assets, scratchProject, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
+    CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");

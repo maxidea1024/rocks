@@ -15,9 +15,9 @@ ROCKS_STRUCT()
 struct MeshSectionInfoEntry {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 lod = 0;
-    ROCKS_PROPERTY() int32 section = 0;
-    ROCKS_PROPERTY() MeshSectionInfo info;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Section", DisplayName = "LOD") int32 lod = 0;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Section") int32 section = 0;
+    ROCKS_PROPERTY(Edit, Category = "Section", FlattenStruct) MeshSectionInfo info;
 };
 
 } // namespace rocks
