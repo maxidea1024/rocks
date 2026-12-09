@@ -690,6 +690,7 @@ Result<void> World::RunEngineStage(EngineStage stage, TickPhase phase,
     // 고정 스텝마다의 자리는 그 스텝 번호를 받는다(사용자 Fixed hook과 같다 — 15.4절).
     if (stage == EngineStage::PhysicsSimulate || stage == EngineStage::ScriptFixedResume) {
         context.fixedStepIndex = frame.fixedStepIndex;
+        context.fixedStepCount = frame.fixedStepCount;
     }
 
     const uint64 started = platform::MonotonicNanoseconds();

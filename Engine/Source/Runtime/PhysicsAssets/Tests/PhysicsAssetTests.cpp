@@ -170,10 +170,6 @@ bool ExpectIssue(uint64 id, Mutate&& mutate, PhysicsAssetIssue issue, uint32 ind
     return matched;
 }
 
-} // namespace physics_asset_tests_file
-
-using namespace physics_asset_tests_file;
-
 // UE 기본값: USkeletalBodySetup(PhysicsType Default·응답 Enabled·bConsiderForBounds 참·
 // bSkipScaleFromAnimation 거짓), FPhysicalAnimationData 생성자(로컬 참·세기·힘 0), constraint
 // 프로필 값은 Collision 기본(UE FConstraintProfileProperties), 쌍 0·0, 에셋 notForDedicatedServer
@@ -676,3 +672,5 @@ TEST(PhysicsAsset_IssueNames) {
     CHECK(StringView(PhysicsAssetIssueName(static_cast<PhysicsAssetIssue>(200))) ==
           StringView("Unknown"));
 }
+
+} // namespace physics_asset_tests_file

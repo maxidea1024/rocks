@@ -589,6 +589,7 @@ Result<void> PrimitiveComponent::CreateOwnBody() noexcept {
     desc.collision = resolved.Value();
     desc.settings = &bodySettings_;
     desc.material = bodyMaterial_;
+    desc.multiBodyOverlap = multiBodyOverlap_;
     sceneMaterial_ = bodyMaterial_;
     Array<BodyMaterial> triangleMaterials(overlappingComponents_.GetAllocator());
     if (auto built = BuildTriangleMaterials(triangleMaterials); !built) {

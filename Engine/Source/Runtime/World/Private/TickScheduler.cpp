@@ -795,6 +795,7 @@ Result<void> TickScheduler::RunPhase(TickPhase phase, const TickPhaseFrame& fram
         context.unscaledDeltaSeconds = frame.unscaledDeltaSeconds;
         context.frameIndex = frame.frameIndex;
         context.fixedStepIndex = frame.fixedStepIndex;
+        context.fixedStepCount = frame.fixedStepCount;
         context.paused = frame.paused;
         context.handle = order[position];
         const TickTarget target = entry->registration.target;

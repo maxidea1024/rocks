@@ -24,8 +24,9 @@ constexpr double OverlappingChildOffset = 5.0;
 constexpr int MaxFallSteps = 90;
 constexpr int MaxEntries = 32;
 constexpr double NormalTolerance = 1.0e-6;
-// HitResult의 리플렉션 값 칸 수다(component·actor는 NATIVE, physicalMaterial·surfaceType은 PH7b3).
-constexpr usize HitResultReflectedFields = 15;
+// HitResult의 리플렉션 값 칸 수다(component·actor는 NATIVE, physicalMaterial·surfaceType은 PH7b3,
+// item·boneName·myItem·myBoneName은 PH9c).
+constexpr usize HitResultReflectedFields = 19;
 // PrimitiveComponent의 이벤트 필드 수다(hit·overlap 셋 — PH4e, 깨움·잠듦·물리 상태 셋 — PH5d,
 // SceneComponent physicsVolumeChanged — EngineRuntime 35.14절).
 constexpr usize PrimitiveComponentEvents = 7;
