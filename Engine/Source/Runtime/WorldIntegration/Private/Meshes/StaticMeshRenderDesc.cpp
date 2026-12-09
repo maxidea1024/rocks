@@ -1,5 +1,6 @@
 #include <WorldIntegration/Meshes/StaticMeshRenderDesc.h>
 
+#include <Mesh/SkeletalMesh/SkinnedRenderLod.h>
 #include <GraphicsTypes/IndexFormat.h>
 #include <GraphicsTypes/VertexFormat.h>
 
@@ -25,11 +26,9 @@ bool StreamFits(const MeshRenderStream& stream, uint64 dataBytes, uint64 stride,
            stream.byteSize == stride * vertexCount;
 }
 
-} // namespace
-
-Result<void> MakeStaticMeshRenderDesc(const StaticMeshRenderLod& lod, render::RenderBufferRef bulk,
-                                      const MeshBounds& bounds,
-                                      StaticMeshRenderStreams& out) noexcept {
+template <class Lod>
+Result<void> MakeStreams(const Lod& lod, render::RenderBufferRef bulk, const MeshBounds& bounds,
+                         StaticMeshRenderStreams& out) noexcept {
     const uint64 dataBytes = lod.data.rawBytes;
     const uint32 vertexCount = lod.vertexCount;
     out.sections.Clear();
@@ -155,6 +154,20 @@ Result<void> MakeStaticMeshRenderDesc(const StaticMeshRenderLod& lod, render::Re
     desc.texCoordCount = channels;
     desc.vertexCount = vertexCount;
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> MakeStaticMeshRenderDesc(const StaticMeshRenderLod& lod, render::RenderBufferRef bulk,
+                                      const MeshBounds& bounds,
+                                      StaticMeshRenderStreams& out) noexcept {
+    return MakeStreams(lod, bulk, bounds, out);
+}
+
+Result<void> MakeSkinnedMeshRenderDesc(const SkinnedRenderLod& lod, render::RenderBufferRef bulk,
+                                       const MeshBounds& bounds,
+                                       StaticMeshRenderStreams& out) noexcept {
+    return MakeStreams(lod, bulk, bounds, out);
 }
 
 } // namespace rocks

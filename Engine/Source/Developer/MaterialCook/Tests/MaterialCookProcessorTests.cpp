@@ -3803,6 +3803,16 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
         CHECK(found);
     }
 
+    MaterialCookProcessor cpuProcessor(
+        allocator, Span<const shader::ShaderFormatFacts>(scene.formats), nullptr, true);
+    MaterialShaderBundleRecord cpuRecord(allocator);
+    REQUIRE(cpuProcessor.BuildBundles(context, cpuRecord));
+    REQUIRE(cpuRecord.vertexInputTypes.Size() == 2);
+    CHECK(cpuRecord.vertexInputTypes[0] ==
+          shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
+    CHECK(cpuRecord.vertexInputTypes[1] ==
+          shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName));
+
     // 12.11절 MS7c: 인스턴스를 static 변형으로 저장하면(색인 태그) 머티리얼 유도는 그 아래로
     // 내려가지 않고, skinned 입력은 변형 자기 유도로 간다.
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(

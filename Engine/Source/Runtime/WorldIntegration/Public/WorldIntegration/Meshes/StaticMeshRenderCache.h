@@ -16,6 +16,9 @@
 
 namespace rocks {
 
+struct CpuSkinMesh;
+struct SkinningMatrix;
+
 // 정적 메시 에셋(AssetId)마다 LOD 0 덩어리 버퍼 하나와 렌더 메시 기술을 만드는 캐시다
 // (Docs/Design/Renderer 23.7절 RS0b4a — TextureRenderCache와 같은 수명·통지 규칙). LOD
 // 선택·스트리밍은 RS 후속이다.
@@ -46,7 +49,8 @@ public:
     // mesh 사용자를 하나 더한다. 첫 사용자면 에셋을 요청하고(기대 타입 StaticMesh) 준비 callback을
     // 건다(항목 Loading). 오류: null id InvalidArgument, Shutdown 뒤 ShuttingDown, AssetManager
     // 요청·등록 오류(항목을 만들지 않는다), 할당 실패.
-    Result<void> Acquire(AssetId mesh) noexcept;
+    Result<void> Acquire(AssetId mesh, AssetId skinnedSource = {}) noexcept;
+    Result<void> UpdateSkin(AssetId instance, Span<const SkinningMatrix> pose) noexcept;
     // mesh 사용자를 하나 뺀다. 0이면 버퍼 handle을 Retire하고 lease·티켓을 놓은 뒤 항목을 지운다
     // (Retire 게시 실패는 Warning). 오류: 모르는 id NotFound.
     Result<void> Release(AssetId mesh) noexcept;
@@ -89,6 +93,8 @@ private:
         StaticMeshRenderInfo info;
         // 기술 저장소다(항목이 옮겨져도 desc 주소가 그대로다).
         UniquePtr<StaticMeshRenderStreams> streams;
+        UniquePtr<CpuSkinMesh> skin;
+        bool skinned = false;
     };
 
     void OnReady(AssetId mesh, uint64 serial, Result<AssetLease> lease) noexcept;

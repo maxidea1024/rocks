@@ -111,15 +111,17 @@ void RenderSceneConnection::Free(SlotPool& pool, SlotHandle slot) noexcept {
 }
 
 Result<void> RenderSceneConnection::Use(HashMap<AssetId, Shared, AssetIdHash>& table,
-                                        SlotPool& pool, AssetId asset, bool mesh,
-                                        SlotHandle& out) noexcept {
+                                        SlotPool& pool, AssetId asset, bool mesh, SlotHandle& out,
+                                        AssetId skinnedSource) noexcept {
     if (Shared* existing = table.Find(asset)) {
         ++existing->users;
         out = existing->slot;
         return Result<void>::Success();
     }
 
-    auto acquired = mesh ? resources_.AcquireMesh(asset) : resources_.AcquireMaterial(asset);
+    auto acquired = !skinnedSource.IsNull() ? resources_.AcquireSkinnedMesh(asset, skinnedSource)
+                    : mesh                  ? resources_.AcquireMesh(asset)
+                                            : resources_.AcquireMaterial(asset);
     if (!acquired) {
         return acquired;
     }
@@ -174,9 +176,10 @@ void RenderSceneConnection::Unuse(HashMap<AssetId, Shared, AssetIdHash>& table, 
     }
 }
 
-Result<render::RenderMeshId> RenderSceneConnection::UseMesh(AssetId mesh) noexcept {
+Result<render::RenderMeshId> RenderSceneConnection::UseMesh(AssetId mesh,
+                                                            AssetId skinnedSource) noexcept {
     SlotHandle slot;
-    if (auto used = Use(meshes_, meshSlots_, mesh, true, slot); !used) {
+    if (auto used = Use(meshes_, meshSlots_, mesh, true, slot, skinnedSource); !used) {
         return Result<render::RenderMeshId>::Failure(used.Error());
     }
 

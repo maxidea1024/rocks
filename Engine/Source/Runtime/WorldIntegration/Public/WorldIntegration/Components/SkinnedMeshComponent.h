@@ -556,6 +556,11 @@ public:
     static constexpr uint8 SkinningRefreshesPerChange = 2;
 
 protected:
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    void OnTransformUpdated() noexcept override;
+
     // morph 가중치를 채우는 쪽(CM7e)이 쓴다. 길이는 MorphWeights와 같다.
     Span<float> MutableMorphWeights() noexcept {
         return morphWeights_.View();
@@ -771,6 +776,8 @@ private:
 
     // 로드 사본(공유 값 — 저장하지 않는다, ERD106).
     ROCKS_NATIVE() SharedPtr<const SkinnedMeshShared> loaded_;
+    ROCKS_NATIVE() uint32 renderPrimitiveIndex_ = 0;
+    ROCKS_NATIVE() uint32 renderPrimitiveGeneration_ = 0;
     // component 공간 본 변환(사본 본 수 — 38.6절)이다.
     ROCKS_NATIVE() Array<Transform3f> componentSpace_;
     // 메시 본 보이기 상태(사본 메시 본 수)다.

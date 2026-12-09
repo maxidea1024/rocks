@@ -13,7 +13,7 @@ $mesh = ((& $cli asset-list --type=StaticMesh "--project=$project" | Select-Stri
 & out/dotnet-windows-sandbox-debug/bin/Sandbox.exe --engine --window --graphics=d3d12 --no-splash "--set=asset.cooked_root=$project/Saved/Cooked/Windows" --preview-mesh $mesh --preview-placement 220 0 0 0 0 0 1
 ```
 
-현재 Windows 셰이더 컴파일러에는 스킨 메시용 정점 입력 타입이 등록되어 있지 않다. 샘플 쿠킹의 시작 에셋에는 정적 메시와 애니메이션 클립을 지정했다. 클립과 그 스켈레톤은 런타임 로더로 검증할 수 있으며, 원본 스킨 메시와 재질 패키지는 Content에 함께 있다.
+이 프로젝트의 기본 쿠킹 목록은 정적 메시와 애니메이션 클립을 지정한다. 스킨 메시의 화면 재생을 검증할 때는 쿠킹 목록에 메시를 추가하고 Sandbox에 메시 ID와 클립 ID를 함께 전달한다. [Sandbox 옵션](../../../Docs/Guides/MeshInterchangeImport.ko.md)
 
 ## 외부 모델 크레디트
 

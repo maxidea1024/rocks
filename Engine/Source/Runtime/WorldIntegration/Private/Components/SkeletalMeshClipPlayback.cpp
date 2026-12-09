@@ -1,6 +1,7 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
 #include <AnimationRuntime/ClipEvaluation.h>
+#include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/ClipPoseContext.h>
 #include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/RequiredBonesInput.h>
@@ -70,8 +71,12 @@ bool SkeletalMeshComponent::CanUseSingleNodeApi(const char* api) const noexcept 
     return true;
 }
 
-Result<void>
-SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip) noexcept {
+Result<void> SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip,
+                                                 float blendSeconds) noexcept {
+    if (!math::IsFinite(blendSeconds) || blendSeconds < 0.0f) {
+        return component_checks::Invalid();
+    }
+
     if (auto valid = clip.Validate(); !valid) {
         return valid;
     }
@@ -89,11 +94,23 @@ SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip) n
             return Result<void>::Success();
         }
 
+        Array<Transform3f> previous(clipLocal_.GetAllocator());
+        if (blendSeconds > 0.0f && clipPoseApplied_ && !clip.IsNull()) {
+            const auto pose = !hasClipBinding_ && !clipBlendFrom_.IsEmpty() ? clipBlendFrom_.View()
+                                                                            : clipLocal_.View();
+            if (auto copied = previous.TryAppend(pose); !copied) {
+                return copied;
+            }
+        }
+
         if (auto assigned = currentClip_.TryAssign(clip); !assigned) {
             return assigned;
         }
 
         ++clipChangeSerial_;
+        clipBlendFrom_ = Move(previous);
+        clipBlendDuration_ = blendSeconds;
+        clipBlendElapsed_ = 0.0f;
 
         // 옛 요청·사본·binding을 놓고 새 클립을 요청한다(로드 전 pose는 참조 pose).
         ReleaseClipLoad();
@@ -112,7 +129,7 @@ SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip) n
 }
 
 Result<void> SkeletalMeshComponent::PlayAnimation(const SoftObjectRef<AnimationAsset>& clip,
-                                                  bool looping) noexcept {
+                                                  bool looping, float blendSeconds) noexcept {
     if (!enableAnimation_) {
         Log::Warning(LogSkeletalMeshClipPlayback,
                      "PlayAnimation: animation is disabled on skinned mesh {Mesh}",
@@ -121,7 +138,7 @@ Result<void> SkeletalMeshComponent::PlayAnimation(const SoftObjectRef<AnimationA
     }
 
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
-    if (auto set = SetAnimation(clip); !set) {
+    if (auto set = SetAnimation(clip, blendSeconds); !set) {
         return set;
     }
 
@@ -246,7 +263,11 @@ void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
     const float startTime = clipTime_;
     float move = 0.0f;
     if (!pauseAnims_) {
-        move = AdvanceClip(static_cast<float>(context.deltaSeconds) * globalAnimRateScale_);
+        const float delta = static_cast<float>(context.deltaSeconds) * globalAnimRateScale_;
+        move = AdvanceClip(delta);
+        if (hasClipBinding_ && !clipBlendFrom_.IsEmpty()) {
+            clipBlendElapsed_ += delta;
+        }
     }
 
     EvaluateSingleNodePose();
@@ -339,7 +360,10 @@ void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
     // binding이 없거나(클립 로드 전·스켈레톤 불일치·가산) forceRefPose면 참조 pose다.
     if (!hasClipBinding_ || !loadedClip_ || forceRefPose_) {
         clipCurves_.Clear();
-        RestoreReferencePose();
+        if (forceRefPose_ || loadedClip_ || clipBlendFrom_.IsEmpty()) {
+            RestoreReferencePose();
+        }
+
         return;
     }
 
@@ -361,6 +385,14 @@ void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
     context.extractRootMotion = true;
     EvaluateClipPose(mesh->bones, clipBinding_, clip.playback, clipRequired_, context,
                      clipLocal_.View(), component);
+    if (clipBlendFrom_.Size() == clipLocal_.Size() && clipBlendElapsed_ < clipBlendDuration_) {
+        const float alpha = math::SmoothStep(0.0f, clipBlendDuration_, clipBlendElapsed_);
+        BlendTwoPoses(clipLocal_.View(), clipBlendFrom_.View(), alpha, clipRequired_.Evaluate(),
+                      clipLocal_.View());
+    } else {
+        clipBlendFrom_.Clear();
+    }
+
     FillComponentSpace(mesh->bones, clipLocal_.View(), clipRequired_.Component(), component);
     clipPoseApplied_ = true;
     MarkSkinningDirty();

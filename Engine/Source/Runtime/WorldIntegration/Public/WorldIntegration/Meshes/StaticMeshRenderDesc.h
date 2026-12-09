@@ -52,4 +52,9 @@ ROCKS_WORLDINTEGRATION_API Result<void>
 MakeStaticMeshRenderDesc(const StaticMeshRenderLod& lod, render::RenderBufferRef bulk,
                          const MeshBounds& bounds, StaticMeshRenderStreams& out) noexcept;
 
+struct SkinnedRenderLod;
+ROCKS_WORLDINTEGRATION_API Result<void>
+MakeSkinnedMeshRenderDesc(const SkinnedRenderLod& lod, render::RenderBufferRef bulk,
+                          const MeshBounds& bounds, StaticMeshRenderStreams& out) noexcept;
+
 } // namespace rocks

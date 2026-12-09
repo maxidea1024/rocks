@@ -13,6 +13,15 @@ Result<void> RenderSceneCaches::AcquireMesh(AssetId mesh) noexcept {
     return meshes_.Acquire(mesh);
 }
 
+Result<void> RenderSceneCaches::AcquireSkinnedMesh(AssetId instance, AssetId mesh) noexcept {
+    return meshes_.Acquire(instance, mesh);
+}
+
+Result<void> RenderSceneCaches::UpdateSkin(AssetId instance,
+                                           Span<const SkinningMatrix> pose) noexcept {
+    return meshes_.UpdateSkin(instance, pose);
+}
+
 void RenderSceneCaches::ReleaseMesh(AssetId mesh) noexcept {
     (void)meshes_.Release(mesh);
 }

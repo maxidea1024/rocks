@@ -2,7 +2,12 @@
 
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <AnimationRuntime/SkinningMatrix.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
+#include <Platform/Memory.h>
 #include <Core/Move.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
@@ -12,6 +17,23 @@
 #include <RenderBase/RenderBufferUpload.h>
 
 namespace rocks {
+
+struct CpuSkinMesh {
+    MeshRenderStream positions;
+    MeshRenderStream basis;
+    MeshRenderStream boneIndices;
+    MeshRenderStream boneWeights;
+    render::RenderBlob rest;
+    Array<SkinningMatrix> previous;
+    uint32 vertexCount = 0;
+    uint32 boneCount = 0;
+    uint32 influences = 0;
+    bool wideIndices = false;
+    bool wideWeights = false;
+
+    explicit CpuSkinMesh(Allocator& allocator) noexcept : previous(allocator) {
+    }
+};
 
 namespace {
 
@@ -44,7 +66,7 @@ StaticMeshRenderCache::~StaticMeshRenderCache() noexcept {
     Shutdown();
 }
 
-Result<void> StaticMeshRenderCache::Acquire(AssetId mesh) noexcept {
+Result<void> StaticMeshRenderCache::Acquire(AssetId mesh, AssetId skinnedSource) noexcept {
     if (mesh.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -59,14 +81,17 @@ Result<void> StaticMeshRenderCache::Acquire(AssetId mesh) noexcept {
     }
 
     AssetRequest request;
-    request.id = mesh;
-    request.expectedType = GeneratedType<StaticMesh>::Id();
+    const bool skinned = !skinnedSource.IsNull();
+    request.id = skinned ? skinnedSource : mesh;
+    request.expectedType =
+        skinned ? GeneratedType<SkeletalMesh>::Id() : GeneratedType<StaticMesh>::Id();
     auto ticket = manager_.RequestAsset(request);
     if (!ticket) {
         return Result<void>::Failure(ticket.Error());
     }
 
     Entry entry;
+    entry.skinned = skinned;
     entry.serial = nextSerial_++;
     entry.users = 1;
     entry.ticket = Move(ticket.Value());
@@ -157,35 +182,15 @@ void StaticMeshRenderCache::Upload(AssetId mesh, Entry& entry) noexcept {
     auto opened = manager_.With(entry.lease, [&](ObjectHandle object) noexcept {
         ObjectRegistry& registry = manager_.Registry();
         const ObjectAccessContext access = registry.OwnerAccess();
-        auto resolved = registry.Resolve<StaticMesh>(access, object);
         auto package = registry.Resolve<Package>(access, entry.lease.Package());
-        if (!resolved || !package) {
-            error = !resolved ? resolved.Error() : package.Error();
+        if (!package) {
+            error = package.Error();
             return;
         }
 
-        auto meshValue = resolved.Value().Get();
         auto packageValue = package.Value().Get();
-        if (!meshValue || !packageValue) {
-            error = !meshValue ? meshValue.Error() : packageValue.Error();
-            return;
-        }
-
-        const StaticMesh& asset = *meshValue.Value();
-        if (asset.renderData.lods.IsEmpty()) {
-            error = ErrorCode::CorruptData;
-            return;
-        }
-
-        const StaticMeshRenderLod& lod = asset.renderData.lods[0];
-        auto bytes = packageValue.Value()->BulkBytes(lod.data);
-        if (!bytes) {
-            error = bytes.Error();
-            return;
-        }
-
-        if (bytes.Value().Size() != lod.data.rawBytes || bytes.Value().IsEmpty()) {
-            error = ErrorCode::CorruptData;
+        if (!packageValue) {
+            error = packageValue.Error();
             return;
         }
 
@@ -207,14 +212,100 @@ void StaticMeshRenderCache::Upload(AssetId mesh, Entry& entry) noexcept {
 
         // 뒤 단계가 실패하면 Fail이 이 handle을 Retire한다.
         entry.info.buffer = handle.Value();
-        if (auto made = MakeStaticMeshRenderDesc(lod, render::RenderBufferRef{handle.Value().slot},
-                                                 StaticMeshExtendedBounds(asset), *entry.streams);
-            !made) {
-            error = made.Error();
-            return;
-        }
+        const render::RenderBufferRef buffer{handle.Value().slot};
+        auto blob = [&]() -> Result<render::RenderBlob> {
+            if (entry.skinned) {
+                auto asset = registry.Resolve<SkeletalMesh>(access, object);
+                if (!asset) {
+                    return Result<render::RenderBlob>::Failure(asset.Error());
+                }
 
-        auto blob = render::RenderBlob::TryCopy(allocator_, bytes.Value());
+                auto value = asset.Value().Get();
+                if (!value) {
+                    return Result<render::RenderBlob>::Failure(value.Error());
+                }
+
+                const auto& skeletal = *value.Value();
+                if (skeletal.renderData.lods.IsEmpty()) {
+                    return Result<render::RenderBlob>::Failure(ErrorCode::CorruptData);
+                }
+
+                const auto& lod = skeletal.renderData.lods[0];
+                auto bytes = packageValue.Value()->BulkBytes(lod.data);
+                if (!bytes) {
+                    return Result<render::RenderBlob>::Failure(bytes.Error());
+                }
+
+                auto valid = ValidateSkeletalMeshRenderData(skeletal.renderData,
+                                                            skeletal.bones.bones.Size());
+                if (valid) {
+                    valid = ValidateSkinnedRenderLodBulk(lod, 0, bytes.Value());
+                }
+
+                if (valid) {
+                    valid = MakeSkinnedMeshRenderDesc(
+                        lod, buffer, SkeletalMeshExtendedBounds(skeletal), *entry.streams);
+                }
+
+                if (!valid) {
+                    return Result<render::RenderBlob>::Failure(valid.Error());
+                }
+
+                auto skin = UniquePtr<CpuSkinMesh>::TryMake(allocator_, allocator_);
+                auto rest = render::RenderBlob::TryCopy(allocator_, bytes.Value());
+                if (!skin || !rest) {
+                    return Result<render::RenderBlob>::Failure(!skin ? skin.Error() : rest.Error());
+                }
+
+                entry.skin = Move(skin.Value());
+                entry.skin->rest = Move(rest.Value());
+                entry.skin->positions = lod.positions;
+                entry.skin->basis = lod.tangentBasis;
+                entry.skin->boneIndices = lod.boneIndices;
+                entry.skin->boneWeights = lod.boneWeights;
+                entry.skin->vertexCount = lod.vertexCount;
+                entry.skin->boneCount = static_cast<uint32>(lod.boneMap.Size());
+                entry.skin->influences = lod.influencesPerVertex;
+                entry.skin->wideIndices = lod.boneIndices.vertexFormat ==
+                                          static_cast<uint32>(graphics::VertexFormat::UShort4);
+                entry.skin->wideWeights = lod.boneWeights.vertexFormat ==
+                                          static_cast<uint32>(graphics::VertexFormat::UShort4Unorm);
+                return render::RenderBlob::TryCopy(allocator_, bytes.Value());
+            }
+
+            auto asset = registry.Resolve<StaticMesh>(access, object);
+            if (!asset) {
+                return Result<render::RenderBlob>::Failure(asset.Error());
+            }
+
+            auto value = asset.Value().Get();
+            if (!value) {
+                return Result<render::RenderBlob>::Failure(value.Error());
+            }
+
+            const auto& mesh = *value.Value();
+            if (mesh.renderData.lods.IsEmpty()) {
+                return Result<render::RenderBlob>::Failure(ErrorCode::CorruptData);
+            }
+
+            const auto& lod = mesh.renderData.lods[0];
+            auto bytes = packageValue.Value()->BulkBytes(lod.data);
+            if (!bytes) {
+                return Result<render::RenderBlob>::Failure(bytes.Error());
+            }
+
+            if (bytes.Value().Size() != lod.data.rawBytes || bytes.Value().IsEmpty()) {
+                return Result<render::RenderBlob>::Failure(ErrorCode::CorruptData);
+            }
+
+            if (auto made = MakeStaticMeshRenderDesc(lod, buffer, StaticMeshExtendedBounds(mesh),
+                                                     *entry.streams);
+                !made) {
+                return Result<render::RenderBlob>::Failure(made.Error());
+            }
+
+            return render::RenderBlob::TryCopy(allocator_, bytes.Value());
+        }();
         if (!blob) {
             error = blob.Error();
             return;
@@ -227,7 +318,7 @@ void StaticMeshRenderCache::Upload(AssetId mesh, Entry& entry) noexcept {
 
         render::RenderBufferUpload upload;
         upload.handle = handle.Value();
-        upload.desc.size = lod.data.rawBytes;
+        upload.desc.size = blob.Value().Size();
         upload.desc.usage = graphics::BufferUsage::Vertex | graphics::BufferUsage::Index;
         upload.bytes = Move(blob.Value());
         if (auto posted = lane_.PostResource(Move(upload), &render::CreateRenderBufferOnLane);
@@ -247,6 +338,115 @@ void StaticMeshRenderCache::Upload(AssetId mesh, Entry& entry) noexcept {
     if (error != ErrorCode::None) {
         Fail(mesh, entry, error);
     }
+}
+
+Result<void> StaticMeshRenderCache::UpdateSkin(AssetId instance,
+                                               Span<const SkinningMatrix> pose) noexcept {
+    Entry* entry = entries_.Find(instance);
+    if (entry == nullptr || !entry->skin || entry->info.state != StaticMeshRenderState::Ready) {
+        return Result<void>::Success();
+    }
+
+    auto& skin = *entry->skin;
+    if (pose.Size() != skin.boneCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (skin.previous.Size() == pose.Size() &&
+        platform::MemoryEquals(skin.previous.Data(), pose.Data(),
+                               pose.Size() * sizeof(SkinningMatrix))) {
+        return Result<void>::Success();
+    }
+
+    const usize begin = static_cast<usize>(math::Min(skin.positions.offset, skin.basis.offset));
+    const usize end = static_cast<usize>(math::Max(skin.positions.offset + skin.positions.byteSize,
+                                                   skin.basis.offset + skin.basis.byteSize));
+    const auto rest = skin.rest.View();
+    auto update = render::RenderBlob::TryCopy(allocator_, {rest.Data() + begin, end - begin});
+    if (!update) {
+        return Result<void>::Failure(update.Error());
+    }
+
+    auto previous = skin.previous.TryEnsureCapacity(pose.Size());
+    if (!previous) {
+        return previous;
+    }
+
+    auto readLane = [&](const MeshRenderStream& stream, usize lane, bool wide) -> uint32 {
+        const uint8* source = rest.Data() + stream.offset;
+        return wide ? static_cast<uint32>(source[lane * 2]) |
+                          (static_cast<uint32>(source[lane * 2 + 1]) << 8)
+                    : source[lane];
+    };
+    const bool wideBasis =
+        skin.basis.vertexFormat == static_cast<uint32>(graphics::VertexFormat::Short4Snorm);
+    const usize basisElement = wideBasis ? 8 : 4;
+    const float weightTotal = skin.wideWeights ? 65535.0f : 255.0f;
+
+    for (uint32 vertex = 0; vertex < skin.vertexCount; ++vertex) {
+        const usize posOffset =
+            static_cast<usize>(skin.positions.offset) + vertex * sizeof(float) * 3;
+        const usize basisOffset = static_cast<usize>(skin.basis.offset) + vertex * basisElement * 2;
+        float position[3];
+        platform::MemoryCopy(position, rest.Data() + posOffset, sizeof(position));
+
+        SkinningMatrix blended{};
+        for (uint32 i = 0; i < skin.influences; ++i) {
+            const usize lane = static_cast<usize>(vertex) * skin.influences + i;
+            const float weight =
+                static_cast<float>(readLane(skin.boneWeights, lane, skin.wideWeights)) /
+                weightTotal;
+            const auto& joint = pose[readLane(skin.boneIndices, lane, skin.wideIndices)];
+            for (uint32 column = 0; column < 3; ++column) {
+                for (uint32 row = 0; row < 4; ++row) {
+                    blended.columns[column][row] += weight * joint.columns[column][row];
+                }
+            }
+        }
+
+        auto transform = [&](const float (&source)[3], float w, float (&target)[3]) {
+            for (uint32 column = 0; column < 3; ++column) {
+                const auto& c = blended.columns[column];
+                target[column] = source[0] * c[0] + source[1] * c[1] + source[2] * c[2] + w * c[3];
+            }
+        };
+        uint8* target = update.Value().MutableView().Data();
+        float deformed[3];
+        transform(position, 1.0f, deformed);
+        platform::MemoryCopy(target + posOffset - begin, deformed, sizeof(deformed));
+
+        auto writeDirection = [&]<class Packed>(usize offset, float limit) {
+            Packed packed[4];
+            platform::MemoryCopy(packed, rest.Data() + offset, sizeof(packed));
+            const float direction[] = {static_cast<float>(packed[0]), static_cast<float>(packed[1]),
+                                       static_cast<float>(packed[2])};
+            transform(direction, 0.0f, deformed);
+            if (auto normalized = Vec3(deformed[0], deformed[1], deformed[2]).TryNormalize()) {
+                const auto& v = normalized.Value();
+                packed[0] = static_cast<Packed>(math::Round(v.x * limit));
+                packed[1] = static_cast<Packed>(math::Round(v.y * limit));
+                packed[2] = static_cast<Packed>(math::Round(v.z * limit));
+            }
+
+            platform::MemoryCopy(target + offset - begin, packed, sizeof(packed));
+        };
+        for (usize item = 0; item < 2; ++item) {
+            const usize offset = basisOffset + item * basisElement;
+            if (wideBasis) {
+                writeDirection.operator()<int16>(offset, 32767.0f);
+            } else {
+                writeDirection.operator()<int8>(offset, 127.0f);
+            }
+        }
+    }
+
+    auto posted = lane_.UpdateBuffer(entry->info.buffer, begin, Move(update.Value()));
+    if (posted) {
+        skin.previous.Clear();
+        (void)skin.previous.TryAppend(pose);
+    }
+
+    return posted;
 }
 
 void StaticMeshRenderCache::Fail(AssetId mesh, Entry& entry, ErrorCode error) noexcept {

@@ -26,6 +26,8 @@ public:
                       TextureRenderCache& textures) noexcept;
 
     Result<void> AcquireMesh(AssetId mesh) noexcept override;
+    Result<void> AcquireSkinnedMesh(AssetId instance, AssetId mesh) noexcept override;
+    Result<void> UpdateSkin(AssetId instance, Span<const SkinningMatrix> pose) noexcept override;
     void ReleaseMesh(AssetId mesh) noexcept override;
     bool FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept override;
     Result<void> AcquireMaterial(AssetId material) noexcept override;

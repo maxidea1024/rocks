@@ -17,7 +17,10 @@ struct SandboxGame {
     // BodyMaterialResolverSubsystem — 물리 재질 override 해석)다.
     static constexpr rocks::usize WorldSubsystemCount = 5;
 
-    explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {}) noexcept;
+    explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
+                         rocks::AssetId animation = {}, rocks::AssetId scene = {},
+                         const rocks::Transform& scenePlacement = {},
+                         rocks::AssetId walk = {}) noexcept;
 
     // config.worldSubsystems가 자기 멤버를 가리키므로 복사하지 않는다.
     SandboxGame(const SandboxGame&) = delete;
@@ -27,7 +30,11 @@ struct SandboxGame {
     rocks::WorldSubsystemType worldSubsystems[WorldSubsystemCount];
     rocks::GameInstanceConfig config;
     rocks::AssetId previewMesh;
+    rocks::AssetId previewAnimation;
+    rocks::AssetId previewWalk;
     rocks::Transform previewPlacement;
+    rocks::AssetId previewScene;
+    rocks::Transform previewScenePlacement;
 };
 
 // SandboxPawn 등을 엔진 TypeRegistry에 등록한다(EngineConfig::registerTypes).

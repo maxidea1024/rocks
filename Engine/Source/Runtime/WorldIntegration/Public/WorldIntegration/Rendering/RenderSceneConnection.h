@@ -71,7 +71,11 @@ public:
     void RemoveWorld(RenderSceneSubsystem& world) noexcept;
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
-    Result<render::RenderMeshId> UseMesh(AssetId mesh) noexcept;
+    Result<render::RenderMeshId> UseMesh(AssetId mesh, AssetId skinnedSource = {}) noexcept;
+    Result<void> UpdateSkin(AssetId instance, Span<const SkinningMatrix> pose) noexcept {
+        return resources_.UpdateSkin(instance, pose);
+    }
+
     void UnuseMesh(AssetId mesh) noexcept;
     // material이 null이면 null id다(머티리얼 없음 — 기본 머티리얼로 대체).
     Result<render::RenderMaterialId> UseMaterial(AssetId material) noexcept;
@@ -176,7 +180,7 @@ private:
     Result<SlotHandle> Allocate(SlotPool& pool) noexcept;
     void Free(SlotPool& pool, SlotHandle slot) noexcept;
     Result<void> Use(HashMap<AssetId, Shared, AssetIdHash>& table, SlotPool& pool, AssetId asset,
-                     bool mesh, SlotHandle& out) noexcept;
+                     bool mesh, SlotHandle& out, AssetId skinnedSource = {}) noexcept;
     void Unuse(HashMap<AssetId, Shared, AssetIdHash>& table, AssetId asset, bool mesh) noexcept;
     void ReleaseResource(const Retiring& entry) noexcept;
 

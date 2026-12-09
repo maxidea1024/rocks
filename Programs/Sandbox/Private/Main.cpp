@@ -38,9 +38,9 @@
 //                                  W 키 눌림을 넣는다
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
 //                                  크기를 1000×600으로 바꾼다
-//                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
-//                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
-//                                  RS6d3 — TAA 시퀀스)
+//                                  --camera-path <rotate|fast|cut|cut-reference|atrium>는
+//                                  시험용으로 장면 카메라를 제출 프레임 번호로
+//                                  움직인다(Docs/Design/Renderer 29.9절 RS6d3 — TAA 시퀀스)
 //                                  --graphics=<auto|d3d12|d3d11|vulkan|opengl>는 창 렌더 경로의
 //                                  장치다(기본 auto — D3D12 → Vulkan → OpenGL ES),
 //                                  --graphics-validation은 API 검증 계층을 켜고, --no-render는 렌더
@@ -85,7 +85,10 @@ int Usage() noexcept {
             "--microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] [--no-render] "
-            "[--no-splash] [--preview-mesh <asset-id>] [--preview-placement x y z pitch yaw roll "
+            "[--no-splash] [--preview-mesh <asset-id> [--preview-animation <clip-id> "
+            "[--preview-walk <clip-id>]]] "
+            "[--preview-scene <asset-id> x y z pitch yaw roll scale] [--preview-placement x y z "
+            "pitch yaw roll "
             "scale] [--capture <png> [--capture-frame N]] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--config <file>] "
@@ -234,7 +237,32 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
 
             options.previewMesh = id.Value();
-        } else if (Is(argument, "--preview-placement")) {
+        } else if ((Is(argument, "--preview-animation") || Is(argument, "--preview-walk")) &&
+                   hasValue) {
+            auto id = rocks::TryParseGuid(arguments[++index]);
+            if (!id || id.Value() == rocks::Guid{}) {
+                return Usage();
+            }
+
+            auto& clip =
+                Is(argument, "--preview-walk") ? options.previewWalk : options.previewAnimation;
+            clip = id.Value();
+        } else if (Is(argument, "--preview-placement") || Is(argument, "--preview-scene")) {
+            auto& placement = Is(argument, "--preview-scene") ? options.previewScenePlacement
+                                                              : options.previewPlacement;
+            if (Is(argument, "--preview-scene")) {
+                if (!hasValue) {
+                    return Usage();
+                }
+
+                auto id = rocks::TryParseGuid(arguments[++index]);
+                if (!id || id.Value() == rocks::Guid{}) {
+                    return Usage();
+                }
+
+                options.previewScene = id.Value();
+            }
+
             double values[7]{};
             for (double& value : values) {
                 if (++index >= arguments.Size()) {
@@ -249,10 +277,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             if (values[6] <= 0) {
                 return Usage();
             }
-            options.previewPlacement.translation = {values[0], values[1], values[2]};
-            options.previewPlacement.rotation =
+            placement.translation = {values[0], values[1], values[2]};
+            placement.rotation =
                 rocks::Rotator<double>(values[3], values[4], values[5]).ToQuaternion();
-            options.previewPlacement.scale = rocks::Vec3d(values[6], values[6], values[6]);
+            placement.scale = rocks::Vec3d(values[6], values[6], values[6]);
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
         } else if (Is(argument, "--capture-frame") && hasValue &&
@@ -287,6 +315,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 창 모드는 --frames가 없으면 창을 닫을 때까지 돈다.
     if (options.window && !framesGiven) {
         options.frames = 0;
+    }
+
+    if ((options.previewAnimation != rocks::Guid{} && options.previewMesh == rocks::Guid{}) ||
+        (options.previewWalk != rocks::Guid{} && options.previewAnimation == rocks::Guid{})) {
+        return Usage();
     }
 
     options.arguments = Span<const StringView>(settingArguments, settingCount);

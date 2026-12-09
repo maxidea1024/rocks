@@ -3,6 +3,7 @@
 #include "MemoryPlatformTexture.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Clock.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Math/MatrixFactory.h>
@@ -176,6 +177,49 @@ Mat4 ToFloat(const Mat4d& matrix) noexcept {
     return out;
 }
 
+// 회랑을 따라 전진한 뒤 캐릭터 주위를 돌아 출발점으로 이어진다. 값은 캐릭터 발밑 기준 cm다.
+// 이웃 점의 접선을 공유해 루프를 포함한 각 구간을 연속적으로 잇는다.
+void ApplyAtriumCamera(double seconds, const Vec3d& focus, CameraView& camera) noexcept {
+    struct Key {
+        Vec3d eye;
+        Vec3d target;
+    };
+
+    constexpr Key path[] = {
+        {{-285, 35, 167}, {450, 60, 225}}, {{-120, 43, 179}, {560, 70, 264}},
+        {{145, 55, 200}, {530, 62, 263}},  {{320, 50, 182}, {510, 40, 176}},
+        {{240, 30, 156}, {0, 0, 104}},     {{151, 125, 160}, {-56, 0, 105}},
+        {{-60, 133, 150}, {-100, 0, 100}}, {{-264, 60, 157}, {-100, 0, 103}},
+        {{-231, -62, 163}, {-75, 0, 102}}, {{36, -105, 171}, {-40, 0, 107}},
+        {{209, -50, 175}, {0, 0, 110}},    {{236, 62, 177}, {0, 0, 112}},
+        {{66, 128, 190}, {15, 0, 132}},    {{-119, 95, 183}, {335, 54, 207}},
+        {{-272, 54, 170}, {450, 62, 224}},
+    };
+    constexpr double keySeconds = 2.0;
+    constexpr usize count = sizeof(path) / sizeof(path[0]);
+    const double cursor = math::Fmod(seconds / keySeconds, static_cast<double>(count));
+    const usize index = static_cast<usize>(cursor);
+    const double t = cursor - static_cast<double>(index);
+    const double tt = t * t;
+    const double ttt = tt * t;
+
+    auto sample = [&](Vec3d Key::* member) {
+        const Vec3d& a = path[(index + count - 1) % count].*member;
+        const Vec3d& b = path[index].*member;
+        const Vec3d& c = path[(index + 1) % count].*member;
+        const Vec3d& d = path[(index + 2) % count].*member;
+        return (b * 2.0 + (c - a) * t + (a * 2.0 - b * 5.0 + c * 4.0 - d) * tt +
+                (d - a + (b - c) * 3.0) * ttt) *
+               0.5;
+    };
+
+    camera.location = focus + sample(&Key::eye);
+    const Vec3d look = focus + sample(&Key::target) - camera.location;
+    camera.rotation = Rotator<double>(
+        math::RadiansToDegrees(math::Atan2(look.z, math::Sqrt(look.x * look.x + look.y * look.y))),
+        math::RadiansToDegrees(math::Atan2(look.y, look.x)), 0);
+}
+
 // 제출 프레임 번호 frame의 경로 카메라로 camera를 바꾸고 그 프레임 view가 cut인지 돌려준다.
 bool ApplyCameraPath(ScreenCameraPath path, uint64 frame, CameraView& camera) noexcept {
     const double steps = static_cast<double>(frame);
@@ -194,6 +238,7 @@ bool ApplyCameraPath(ScreenCameraPath path, uint64 frame, CameraView& camera) no
         return frame == ScreenPathCutFrame;
     case ScreenCameraPath::CutReference:
         return frame == ScreenPathCutFrame;
+    case ScreenCameraPath::Atrium:
     case ScreenCameraPath::None:
         return false;
     }
@@ -232,7 +277,8 @@ bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept {
     static constexpr Name Names[] = {{"rotate", ScreenCameraPath::Rotate},
                                      {"fast", ScreenCameraPath::Fast},
                                      {"cut", ScreenCameraPath::Cut},
-                                     {"cut-reference", ScreenCameraPath::CutReference}};
+                                     {"cut-reference", ScreenCameraPath::CutReference},
+                                     {"atrium", ScreenCameraPath::Atrium}};
     for (const Name& name : Names) {
         if (text == StringView(name.text)) {
             path = name.path;
@@ -647,7 +693,18 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         sceneCaches_->Update();
         scenes_->Update();
         sceneCamera_ = camera;
-        sceneCut_ = ApplyCameraPath(cameraPath_, submitted_, sceneCamera_);
+        if (cameraPath_ == ScreenCameraPath::Atrium) {
+            const uint64 now = platform::MonotonicNanoseconds();
+            if (cameraPathStart_ == 0) {
+                cameraPathStart_ = now;
+            }
+
+            ApplyAtriumCamera(static_cast<double>(now - cameraPathStart_) * 1.0e-9,
+                              cameraPathFocus_, sceneCamera_);
+            sceneCut_ = false;
+        } else {
+            sceneCut_ = ApplyCameraPath(cameraPath_, submitted_, sceneCamera_);
+        }
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;
@@ -766,6 +823,9 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     }
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
+    if (host.cameraPath_ == ScreenCameraPath::Atrium) {
+        out.post.exposureBias += 0.7f;
+    }
     return true;
 }
 

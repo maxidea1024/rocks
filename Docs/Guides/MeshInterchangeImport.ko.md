@@ -38,4 +38,6 @@ RocksCommandlet asset-import /Game/Props/Wall --importer=usd_static_mesh --sourc
 
 `python Extras/MeshImport/test_import.py <RocksCommandlet>`은 여섯 종류의 원본을 임포트하고 재임포트한다. 스킨과 클립의 Skeleton 참조, 본별 표본 크기, 실패 시 패키지 보존도 확인한다. `python Extras/MeshImport/test_appearance.py <RocksCommandlet> --cook`은 두 포맷의 복수 재질, 텍스처 픽셀 해시, UV 채널 수, 실제 표면 그래프 연결, 재임포트 및 Windows 쿠킹을 검사한다.
 
-Sandbox에서 쿠킹된 StaticMesh는 `--preview-mesh <AssetId>`로 선택한다. 선택적으로 `--preview-placement x y z pitch yaw roll scale`로 배치한다. 이 경로는 정적 메시용이다. 스킨 임포트 결과의 AnimationClip 재생은 별도의 런타임 검증이 필요하다.
+Sandbox에서 쿠킹된 StaticMesh는 `--preview-mesh <AssetId>`로 선택한다. 선택적으로 `--preview-placement x y z pitch yaw roll scale`로 배치한다. 쿠킹된 SkeletalMesh와 AnimationClip을 함께 확인할 때는 `--preview-animation <ClipAssetId>`도 지정한다. Sandbox는 단일 클립을 반복 재생하며, 본 행렬로 LOD 0 정점을 CPU에서 변형해 렌더 버퍼에 올린다. 이 경로는 모프와 다른 렌더 LOD를 지원하지 않는다.
+
+`--preview-scene <AssetId> x y z pitch yaw roll scale`을 지정하면 회랑 같은 정적 메시를 배경으로 둘 수 있다. `--camera-path atrium`은 Vanguard와 Crytek Sponza 검증용 30초 카메라 루프다. 카메라 키는 캐릭터 배치점 기준이다. 회랑 프리뷰에서는 캐릭터를 둘러보는 구간에 보조 방향광을 부드럽게 올린다. `--preview-walk <ClipAssetId>`를 추가하면 기본 클립으로 대기하다가 Walk 클립에 맞춰 짧게 왕복한다. 클립이 바뀔 때는 직전 포즈에서 새 포즈로 0.28초 동안 블렌딩한다.

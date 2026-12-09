@@ -59,7 +59,7 @@ bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept;
 const char* ScreenBackendName(ScreenBackend backend) noexcept;
 
 // 시험용 장면 카메라 경로다(`--camera-path` — Docs/Design/Renderer 29.9절 RS6d3). 카메라는 제출
-// 프레임 번호로 정한다(시간과 무관). None은 플레이어 카메라 그대로다.
+// 프레임 번호로 정한다. Atrium은 경과 시간으로 돌고 None은 플레이어 카메라 그대로다.
 enum class ScreenCameraPath : uint8 {
     None,
     // yaw += ScreenPathRotateDegrees·프레임이다.
@@ -70,7 +70,8 @@ enum class ScreenCameraPath : uint8 {
     // cut이다.
     Cut,
     // 늘 플레이어 카메라이고 ScreenPathCutFrame 프레임 view가 cut이다(Cut의 비교 기준).
-    CutReference
+    CutReference,
+    Atrium
 };
 
 // 카메라 경로 값이다(29.9절 RS6d3): rotate yaw 0.5°·프레임(60프레임 30° — 큰 카메라 이동 75°
@@ -196,8 +197,10 @@ public:
     }
 
     // 시험용 장면 카메라 경로를 고른다(Start 전에 부른다 — `--camera-path`).
-    void SetCameraPath(ScreenCameraPath path) noexcept {
+    void SetCameraPath(ScreenCameraPath path, const rocks::Vec3d& focus = {}) noexcept {
         cameraPath_ = path;
+        cameraPathFocus_ = focus;
+        cameraPathStart_ = 0;
     }
 
     // 렌더 lane을 시작하고 창 표면(스왑체인)을 만든다. 창 표면 생성은 lane 시작(엔진 셰이더
@@ -355,6 +358,8 @@ private:
     RenderSceneCaches* sceneCaches_ = nullptr;
     CameraView sceneCamera_;
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
+    rocks::Vec3d cameraPathFocus_;
+    uint64 cameraPathStart_ = 0;
     // 이번 장면 view가 cut인가(카메라 경로 — SceneViewOf가 ViewDesc::cut에 준다)다.
     bool sceneCut_ = false;
     bool scenesWarned_ = false;

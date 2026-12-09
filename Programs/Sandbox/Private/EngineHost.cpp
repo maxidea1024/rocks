@@ -804,7 +804,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         return 1;
     }
 
-    SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement);
+    SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement,
+                     AssetId{options.previewAnimation}, AssetId{options.previewScene},
+                     options.previewScenePlacement, AssetId{options.previewWalk});
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -898,7 +900,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
             // 시험용 카메라 경로(--camera-path — Docs/Design/Renderer 29.9절 RS6d3)다.
             if (host) {
-                host.Value()->SetCameraPath(options.cameraPath);
+                host.Value()->SetCameraPath(options.cameraPath,
+                                            options.previewPlacement.translation);
             }
 
             if (host &&

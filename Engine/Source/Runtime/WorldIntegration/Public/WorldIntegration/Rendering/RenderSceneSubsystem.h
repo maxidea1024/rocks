@@ -72,7 +72,7 @@ public:
     // --- 컴포넌트 ---
     // component(StaticMeshComponent)를 대기 프리미티브로 넣는다. 연결이 없으면 null id다. 오류:
     // 할당 실패.
-    Result<RenderPrimitiveId> AddPrimitive(ObjectHandle component) noexcept;
+    Result<RenderPrimitiveId> AddPrimitive(ObjectHandle component, bool skinned = false) noexcept;
     // 프리미티브를 뺀다(추가를 보냈으면 인스턴스 제거를 쌓는다). 모르는 id는 무동작이다.
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
     // 변환 표지를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
@@ -131,6 +131,8 @@ private:
         ObjectHandle component{};
         AssetId mesh{};
         bool meshUsed = false;
+        bool skinned = false;
+        bool skinUpdateReported = false;
         render::RenderMeshId meshId;
         // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다).
         bool materialsUsed = false;

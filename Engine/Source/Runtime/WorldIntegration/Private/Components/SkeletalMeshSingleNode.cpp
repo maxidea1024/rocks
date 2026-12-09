@@ -252,6 +252,7 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
 }
 
 void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
+    clipBlendFrom_.Clear();
     RebuildClipBinding();
 }
 
@@ -275,6 +276,7 @@ void SkeletalMeshComponent::OnClipReady(const ComponentAssetReady& ready) noexce
     (void)ready.world->With<SkeletalMeshComponent>(
         ready.component, [&](SkeletalMeshComponent& component) noexcept {
             if (error != ErrorCode::None) {
+                component.clipBlendFrom_.Clear();
                 // 실패는 준비로 친다(클립 없이 시작 — 33.4절). AnimationClip이 아닌 애니메이션
                 // 에셋은 TypeMismatch로 온다(단일 클립 모드는 클립만 — 38.10절).
                 Log::Warning(LogSkeletalMeshSingleNode, "Animation {Asset} failed to load: {Error}",
@@ -348,6 +350,7 @@ void SkeletalMeshComponent::StartSingleNode() noexcept {
 }
 
 void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded) noexcept {
+    clipBlendFrom_.Clear();
     // UE ClearAnimScriptInstance → UninitializeAnimation → EndNotifyStates(사본을 놓기 전). 끝나는
     // 인스턴스에 Ended 처리기가 한 변경(클립 바꿈)은 이어서 버린다.
     const uint32 serial = clipChangeSerial_;

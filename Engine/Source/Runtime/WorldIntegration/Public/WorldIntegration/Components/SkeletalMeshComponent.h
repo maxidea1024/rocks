@@ -341,14 +341,16 @@ public:
     // 지금 클립을 바꾸고 멈춘다(위치 0·rate 1·loop 거짓 — UE SetAnimationAsset(asset, false) 뒤
     // SetPlaying(false)). 저장 필드 animationToPlay는 바꾸지 않는다. 오류: 잘못된 soft 참조, 할당
     // 실패(지금 클립 그대로).
-    Result<void> SetAnimation(const SoftObjectRef<AnimationAsset>& clip) noexcept;
+    Result<void> SetAnimation(const SoftObjectRef<AnimationAsset>& clip,
+                              float blendSeconds = 0.0f) noexcept;
 
     // 단일 노드로 바꾸고 clip을 재생한다(UE PlayAnimation = SetAnimationMode·SetAnimation·Play).
     // 오류: SetAnimation의 오류.
     //
     // 사용 예:
     //   (void)mesh.PlayAnimation(walkClip, true);
-    Result<void> PlayAnimation(const SoftObjectRef<AnimationAsset>& clip, bool looping) noexcept;
+    Result<void> PlayAnimation(const SoftObjectRef<AnimationAsset>& clip, bool looping,
+                               float blendSeconds = 0.0f) noexcept;
 
     void Play(bool looping) noexcept;
     void Stop() noexcept;
@@ -537,6 +539,10 @@ private:
     ROCKS_NATIVE() bool clipLooping_ = false;
     // 평가 local pose(메시 본 수 — 평가 목록 밖 칸은 기준 local)다.
     ROCKS_NATIVE() Array<Transform3f> clipLocal_;
+    // 로드와 전환 동안 유지할 직전 local pose다.
+    ROCKS_NATIVE() Array<Transform3f> clipBlendFrom_;
+    ROCKS_NATIVE() float clipBlendDuration_ = 0.0f;
+    ROCKS_NATIVE() float clipBlendElapsed_ = 0.0f;
     ROCKS_NATIVE() RequiredBones clipRequired_;
     ROCKS_NATIVE() int32 clipRequiredLod_ = NoClipRequiredLod;
     // 필요 본을 만들 때의 보이기 상태 세대·뺀 본(숨은 본)이다.

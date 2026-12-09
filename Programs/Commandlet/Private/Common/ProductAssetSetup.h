@@ -37,8 +37,9 @@ namespace rocks {
 // 수명 객체가 등록한다).
 struct ProductCookProcessors {
     explicit ProductCookProcessors(Allocator& allocator) noexcept
-        : soundGraph(allocator), level(allocator), material(allocator, {}, nullptr),
-          formats(allocator), bundles(allocator) {
+        : soundGraph(allocator), level(allocator),
+          material(allocator, {}, nullptr, /*cpuSkinning=*/true), formats(allocator),
+          bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook이 쿠킹 프로젝트 층을 넣은

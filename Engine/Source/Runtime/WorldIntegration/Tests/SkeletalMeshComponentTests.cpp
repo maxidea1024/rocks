@@ -464,6 +464,29 @@ TEST(SkeletalMesh_SingleNodePlayback) {
         CHECK(c.IsSingleNodeActive() && c.Position() == 0.25f && c.PlayRate() == 3.0f &&
               c.IsLooping() && c.IsPlaying());
     }));
+
+    CHECK(with([&](SkeletalMeshComponent& component) noexcept {
+        REQUIRE(component.ApplyLoadedClip(ClipAsset, clip));
+        REQUIRE(component.SetGlobalAnimRateScale(1.0f) && component.SetPosition(0.6f));
+    }));
+    REQUIRE(tick(0.0));
+    CHECK(with([&](SkeletalMeshComponent& component) noexcept {
+        CHECK(Near(armX(component), 28.0));
+        SoftObjectRef<rocks::AnimationAsset> next(allocator);
+        REQUIRE(next.TryAssign(OtherClipAsset, {}));
+        REQUIRE(component.PlayAnimation(next, true, 0.2f));
+    }));
+    REQUIRE(tick(0.1));
+    CHECK(with([&](SkeletalMeshComponent& component) noexcept {
+        CHECK(Near(armX(component), 28.0));
+        REQUIRE(component.ApplyLoadedClip(OtherClipAsset, clip));
+    }));
+    REQUIRE(tick(0.1));
+    CHECK(with(
+        [&](SkeletalMeshComponent& component) noexcept { CHECK(Near(armX(component), 20.5)); }));
+    REQUIRE(tick(0.1));
+    CHECK(with(
+        [&](SkeletalMeshComponent& component) noexcept { CHECK(Near(armX(component), 16.0)); }));
 }
 
 // 단일 클립 LOD 전환·끈 애니메이션 메시 교체 시험이다(38.10절 CM7e2 — 리뷰 반영): 평가 목록에서

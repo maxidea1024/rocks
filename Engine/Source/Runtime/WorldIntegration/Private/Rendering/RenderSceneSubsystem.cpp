@@ -9,6 +9,10 @@
 #include <World/Lights/LightComponentBase.generated.h>
 #include <World/Lights/LightComponentBase.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
+#include <Core/Guid.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -159,7 +163,8 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     return Result<void>::Success();
 }
 
-Result<RenderPrimitiveId> RenderSceneSubsystem::AddPrimitive(ObjectHandle component) noexcept {
+Result<RenderPrimitiveId> RenderSceneSubsystem::AddPrimitive(ObjectHandle component,
+                                                             bool skinned) noexcept {
     if (connection_ == nullptr) {
         return Result<RenderPrimitiveId>::Success(RenderPrimitiveId{});
     }
@@ -183,6 +188,7 @@ Result<RenderPrimitiveId> RenderSceneSubsystem::AddPrimitive(ObjectHandle compon
     primitive.generation = generation;
     primitive.state = PrimitiveState::Pending;
     primitive.component = component;
+    primitive.skinned = skinned;
     return Result<RenderPrimitiveId>::Success(RenderPrimitiveId{SlotHandle{index, generation}});
 }
 
@@ -282,6 +288,23 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         if (primitive.state == PrimitiveState::Pending) {
             PreparePrimitive(primitive);
         }
+
+        if (primitive.state == PrimitiveState::Live && primitive.skinned) {
+            (void)world_->With<SkinnedMeshComponent>(
+                primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+                    const auto pose = component.SkinningHistory().Current();
+                    if (pose.IsEmpty() || component.PredictedLod() != 0) {
+                        return;
+                    }
+
+                    if (auto updated = connection_->UpdateSkin(primitive.mesh, pose);
+                        !updated && !primitive.skinUpdateReported) {
+                        primitive.skinUpdateReported = true;
+                        Log::Warning(LogRenderScene, "CPU skinning buffer update failed: {Error}",
+                                     ErrorCodeName(updated.Error()));
+                    }
+                });
+        }
     }
 
     // 지정 cube 텍스처 사용자를 잡는다(BuildFrame 전 — Use·Unuse는 build 창 밖에서만, 30.3절
@@ -294,15 +317,24 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
 void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     ++primitive.waitFrames;
     bool ready = false;
-    (void)world_->With<StaticMeshComponent>(
-        primitive.component, [&](StaticMeshComponent& component) noexcept {
-            const AssetId mesh = component.GetStaticMesh().asset;
-            if (mesh.IsNull()) {
+    auto prepare =
+        [&](auto& component, AssetId source, bool loaded) noexcept {
+            if (source.IsNull()) {
                 return;
             }
 
             if (!primitive.meshUsed) {
-                auto used = connection_->UseMesh(mesh);
+                AssetId mesh = source;
+                if (primitive.skinned) {
+                    auto unique = TryNewGuid();
+                    if (!unique) {
+                        return;
+                    }
+
+                    mesh = AssetId{unique.Value()};
+                }
+
+                auto used = connection_->UseMesh(mesh, primitive.skinned ? source : AssetId{});
                 if (!used) {
                     return;
                 }
@@ -313,8 +345,7 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             }
 
             StaticMeshRenderInfo info;
-            if (!connection_->FindMesh(mesh, info) || info.desc == nullptr ||
-                !component.HasLoadedMeshInfo()) {
+            if (!connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr || !loaded) {
                 return;
             }
 
@@ -375,13 +406,25 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
             }
 
             ready = true;
-        });
+        };
+    if (primitive.skinned) {
+        (void)world_->With<SkinnedMeshComponent>(
+            primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+                prepare(component, component.GetSkinnedAsset().asset,
+                        component.LoadedSkinnedMesh() != nullptr);
+            });
+    } else {
+        (void)world_->With<StaticMeshComponent>(
+            primitive.component, [&](StaticMeshComponent& component) noexcept {
+                prepare(component, component.GetStaticMesh().asset, component.HasLoadedMeshInfo());
+            });
+    }
 
     if (!ready) {
         if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported) {
             primitive.waitReported = true;
             Log::Info(LogRenderScene,
-                      "A static mesh primitive has waited {Frames} frames for its mesh or "
+                      "A mesh primitive has waited {Frames} frames for its mesh or "
                       "materials (mesh {Asset})",
                       static_cast<uint64>(primitive.waitFrames), primitive.mesh);
         }
@@ -447,8 +490,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Mat4d matrix;
         Vec3d location;
         uint32 flags = 0;
-        (void)world_->With<StaticMeshComponent>(
-            primitive.component, [&](StaticMeshComponent& component) noexcept {
+        (void)world_->With<MeshComponent>(
+            primitive.component, [&](MeshComponent& component) noexcept {
                 matrix = component.WorldMatrix();
                 location = component.WorldLocation();
                 // 인스턴스 플래그(Renderer 26.3·26.7절): 동적 그림자 caster는 UE 프록시처럼

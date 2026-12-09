@@ -32,9 +32,10 @@ class ROCKS_MATERIALCOOK_API MaterialCookProcessor final : public CookProcessor 
 public:
     // formats는 알려진 형식 정의 전부의 사실이다(등록 때는 프로필을 모르므로 Cook이 프로필 형식을
     // 이 표에서 고른다 — 빌린다, 처리기보다 오래 산다). attributes는 custom 속성 표다(null이면
-    // 내장).
+    // 내장). cpuSkinning이면 스킨 메시 태그를 일반 메시 셰이더 입력으로 유도한다.
     MaterialCookProcessor(Allocator& allocator, Span<const shader::ShaderFormatFacts> formats,
-                          const material::MaterialAttributeTable* attributes) noexcept;
+                          const material::MaterialAttributeTable* attributes,
+                          bool cpuSkinning = false) noexcept;
     ~MaterialCookProcessor() override;
 
     MaterialCookProcessor(const MaterialCookProcessor&) = delete;
@@ -111,6 +112,7 @@ private:
     Allocator* allocator_;
     Span<const shader::ShaderFormatFacts> formats_;
     const material::MaterialAttributeTable* attributes_;
+    bool cpuSkinning_;
     mutable UniquePtr<MaterialCookCatalog> catalog_;
     mutable NamePool* catalogNames_ = nullptr;
     MaterialShaderBundleTable* bundleTable_ = nullptr;

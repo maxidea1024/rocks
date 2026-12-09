@@ -8,6 +8,8 @@
 
 namespace rocks {
 
+struct SkinningMatrix;
+
 // 장면 연결이 쓰는 렌더 자원 접근이다(Docs/Design/Renderer 23.7절 RS0b4b). 실제 구현은
 // RenderSceneCaches(StaticMeshRenderCache·MaterialRenderCache·TextureRenderCache — 텍스처는 지정
 // cube, Renderer 30.3절 RS7b5a)이고, 시험은 가짜 구현으로 장면·연결
@@ -20,6 +22,12 @@ public:
     virtual ~RenderSceneResources() = default;
 
     virtual Result<void> AcquireMesh(AssetId mesh) noexcept = 0;
+    virtual Result<void> AcquireSkinnedMesh(AssetId, AssetId) noexcept {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+    virtual Result<void> UpdateSkin(AssetId, Span<const SkinningMatrix>) noexcept {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
     virtual void ReleaseMesh(AssetId mesh) noexcept = 0;
     virtual bool FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept = 0;
     virtual Result<void> AcquireMaterial(AssetId material) noexcept = 0;

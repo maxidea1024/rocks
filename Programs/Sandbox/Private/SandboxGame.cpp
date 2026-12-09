@@ -17,6 +17,10 @@
 #include <Gameplay/PlayerController.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -457,6 +461,189 @@ Result<void> SpawnMesh(World& world, AssetId mesh, const Transform& at,
     return world.FinishSpawning(actor.Value());
 }
 
+class SandboxPreviewActor final : public Actor {
+    ROCKS_NATIVE_TYPE(SandboxPreviewActor, Actor, 0x6a963710d18e4ca3ull, 0xacbee5d38b39971full)
+
+public:
+    explicit SandboxPreviewActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryTick().tick = true;
+    }
+
+    void Configure(ObjectHandle mesh, AssetId idle, AssetId walk, ObjectHandle fill,
+                   const Transform& at) noexcept {
+        mesh_ = mesh;
+        at_ = at;
+        idle_ = idle;
+        walk_ = walk;
+        fill_ = fill;
+    }
+
+    void OnTick(const TickContext& context) noexcept override {
+        constexpr double period = 30.0;
+        time_ = math::Fmod(time_ + context.deltaSeconds, period);
+        if (!fill_.IsNull()) {
+            // 카메라가 캐릭터를 돌아볼 때 보조광을 올리고 출발 구도로 갈 때 낮춘다.
+            const double emphasis =
+                math::SmoothStep(5.0, 10.0, time_) - math::SmoothStep(20.5, 27.0, time_);
+            (void)GetWorld().With<DirectionalLightComponent>(
+                fill_, [emphasis](DirectionalLightComponent& light) noexcept {
+                    return light.SetIntensity(5.0f + 8.0f * static_cast<float>(emphasis));
+                });
+        }
+
+        if (walk_.IsNull()) {
+            return;
+        }
+
+        // 회랑에서 앞쪽으로 두 걸음 이동하고 잠시 멈춘 뒤 같은 자리에 돌아온다.
+        constexpr double legSeconds = 1.0;
+        constexpr double firstStep = 10.0;
+        constexpr double returnStep = 17.5;
+        constexpr double turnSeconds = 0.75;
+        const double outward = math::Clamp((time_ - firstStep) / legSeconds, 0.0, 1.0);
+        const double inward = math::Clamp((time_ - returnStep) / legSeconds, 0.0, 1.0);
+        const bool walking = (outward > 0 && outward < 1) || (inward > 0 && inward < 1);
+        const double turnaround =
+            math::SmoothStep(returnStep - turnSeconds, returnStep, time_) -
+            math::SmoothStep(returnStep + legSeconds, returnStep + legSeconds + turnSeconds, time_);
+        const double align = math::SmoothStep(firstStep - turnSeconds, firstStep, time_) -
+                             math::SmoothStep(returnStep + legSeconds + turnSeconds,
+                                              returnStep + legSeconds + 2 * turnSeconds, time_);
+        Transform pose = at_;
+        pose.translation.x -=
+            (math::SmoothStep(0.0, 1.0, outward) - math::SmoothStep(0.0, 1.0, inward)) * 100.0;
+        pose.rotation =
+            Rotator<double>(0.0, 27.0 * align + 180.0 * turnaround, 0.0).ToQuaternion() *
+            at_.rotation;
+
+        (void)GetWorld().With<SkeletalMeshComponent>(
+            mesh_, [&](SkeletalMeshComponent& component) noexcept {
+                if (walking != walking_) {
+                    SystemAllocator allocator;
+                    SoftObjectRef<AnimationAsset> clip(allocator);
+                    clip.asset = walking ? walk_ : idle_;
+                    if (auto started = component.PlayAnimation(clip, !walking, 0.28f); !started) {
+                        return started;
+                    }
+
+                    walking_ = walking;
+                }
+
+                return component.SetRelativeTransform(pose);
+            });
+    }
+
+private:
+    ObjectHandle mesh_;
+    ObjectHandle fill_;
+    AssetId idle_;
+    AssetId walk_;
+    Transform at_;
+    double time_ = 0;
+    bool walking_ = false;
+};
+
+Result<ObjectHandle> SpawnPreviewFill(World& world) noexcept {
+    Transform at = Transform::Identity();
+    at.rotation = Rotator<double>(-17.0, -9.0, 0.0).ToQuaternion();
+    auto actor = world.SpawnActorDeferred<DirectionalLight>(SpawnParams::At(at));
+    if (!actor) {
+        return actor;
+    }
+
+    auto root = world.With<DirectionalLight>(actor.Value(), [](DirectionalLight& light) noexcept {
+        return light.LightComponentHandle();
+    });
+    if (!root) {
+        (void)world.DestroyActor(actor.Value());
+        return root;
+    }
+
+    auto configured = world.With<DirectionalLightComponent>(
+        root.Value(), [](DirectionalLightComponent& light) noexcept {
+            light.SetMobility(ComponentMobility::Movable);
+            if (auto shadows = light.SetCastShadows(false); !shadows) {
+                return shadows;
+            }
+
+            if (auto atmosphere = light.SetAtmosphereSunLight(false); !atmosphere) {
+                return atmosphere;
+            }
+
+            return light.SetIntensity(5.0f);
+        });
+    if (!configured) {
+        (void)world.DestroyActor(actor.Value());
+        return Result<ObjectHandle>::Failure(configured.Error());
+    }
+
+    auto finished = world.FinishSpawning(actor.Value());
+    return finished ? Result<ObjectHandle>::Success(root.Value())
+                    : Result<ObjectHandle>::Failure(finished.Error());
+}
+
+Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId walk,
+                               const Transform& at, bool lightScene) noexcept {
+    auto actor = world.SpawnActorDeferred<SkeletalMeshActor>(SpawnParams::At(at));
+    if (!actor) {
+        return Result<void>::Failure(actor.Error());
+    }
+
+    auto root = world.With<SkeletalMeshActor>(actor.Value(), [](SkeletalMeshActor& value) noexcept {
+        return value.SkeletalMeshComponentHandle();
+    });
+    if (!root) {
+        (void)world.DestroyActor(actor.Value());
+        return Result<void>::Failure(root.Error());
+    }
+
+    auto configured = world.With<SkeletalMeshComponent>(
+        root.Value(), [&](SkeletalMeshComponent& component) noexcept {
+            SystemAllocator allocator;
+            SoftObjectRef<SkinnedAsset> meshRef(allocator);
+            meshRef.asset = mesh;
+            SoftObjectRef<AnimationAsset> animationRef(allocator);
+            animationRef.asset = clip;
+            if (auto set = component.SetSkinnedAsset(meshRef); !set) {
+                return set;
+            }
+
+            component.SetAnimationMode(AnimationMode::AnimationSingleNode);
+            component.SetInitialLooping(true);
+            component.SetInitialPlaying(true);
+            return component.SetAnimationToPlay(animationRef);
+        });
+    if (!configured) {
+        (void)world.DestroyActor(actor.Value());
+        return configured;
+    }
+
+    auto finished = world.FinishSpawning(actor.Value());
+    if (!finished || (walk.IsNull() && !lightScene)) {
+        return finished;
+    }
+
+    ObjectHandle fill;
+    if (lightScene) {
+        auto light = SpawnPreviewFill(world);
+        if (!light) {
+            return Result<void>::Failure(light.Error());
+        }
+
+        fill = light.Value();
+    }
+
+    auto motion = world.SpawnActor<SandboxPreviewActor>();
+    if (!motion) {
+        return Result<void>::Failure(motion.Error());
+    }
+
+    return world.With<SandboxPreviewActor>(
+        motion.Value(), [&](SandboxPreviewActor& preview) noexcept {
+            preview.Configure(root.Value(), clip, walk, fill, at);
+        });
+}
+
 // 광원 액터 하나를 둔다(Renderer 24.3절 RS1b — 광원 컴포넌트의 Render 상태가 장면에 넣는다).
 template <class T>
 Result<void> SpawnLight(World& world, const Vec3d& location,
@@ -554,17 +741,23 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
     floor.scale = Vec3d(FloorScale, FloorScale, 1.0);
     const auto& game = *static_cast<const SandboxGame*>(context);
     const AssetId preview = game.previewMesh;
-    if (auto spawned = SpawnMesh(world, preview.IsNull() ? SandboxCubeMesh : preview,
-                                 preview.IsNull() ? cube : game.previewPlacement,
-                                 preview.IsNull() ? SandboxLitMaterial : AssetId{});
-        !spawned) {
+    auto spawned = game.previewAnimation.IsNull()
+                       ? SpawnMesh(world, preview.IsNull() ? SandboxCubeMesh : preview,
+                                   preview.IsNull() ? cube : game.previewPlacement,
+                                   preview.IsNull() ? SandboxLitMaterial : AssetId{})
+                       : SpawnAnimatedMesh(world, preview, game.previewAnimation, game.previewWalk,
+                                           game.previewPlacement, !game.previewScene.IsNull());
+    if (!spawned) {
         return spawned;
     }
 
     // 바닥도 DefaultLit이라 광원과 그림자를 받는다(RS3 — 엔진 기본 머티리얼 바닥은 조명을 받지
     // 않는다).
-    if (auto spawned = SpawnMesh(world, SandboxPlaneMesh, floor, SandboxLitMaterial); !spawned) {
-        return spawned;
+    auto ground = game.previewScene.IsNull()
+                      ? SpawnMesh(world, SandboxPlaneMesh, floor, SandboxLitMaterial)
+                      : SpawnMesh(world, game.previewScene, game.previewScenePlacement);
+    if (!ground) {
+        return ground;
     }
 
     // 반사 capture 하나(Renderer 30.3절 RS7b4 — cube와 카메라 사이 바닥 위, 컴포넌트 기본 영향 반경
@@ -597,8 +790,10 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
 
 } // namespace
 
-SandboxGame::SandboxGame(AssetId mesh, const Transform& placement) noexcept
-    : previewMesh(mesh), previewPlacement(placement) {
+SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, AssetId animation, AssetId scene,
+                         const Transform& scenePlacement, AssetId walk) noexcept
+    : previewMesh(mesh), previewAnimation(animation), previewWalk(walk),
+      previewPlacement(placement), previewScene(scene), previewScenePlacement(scenePlacement) {
     worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
@@ -618,6 +813,11 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
     auto pawn = RegisterNativeClass<SandboxPawn>(types);
     if (!pawn) {
         return Result<void>::Failure(pawn.Error());
+    }
+
+    auto preview = RegisterNativeClass<SandboxPreviewActor>(types);
+    if (!preview) {
+        return Result<void>::Failure(preview.Error());
     }
 
     auto director = RegisterNativeClass<SandboxDirector>(types);

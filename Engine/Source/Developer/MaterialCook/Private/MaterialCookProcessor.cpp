@@ -22,6 +22,7 @@
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <Material/MaterialReferenceTables.h>
+#include <MaterialSchema/VertexInputUsage.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookProcessor.h>
@@ -159,11 +160,11 @@ void LogDiagnostic(AssetId target, const MaterialTranslationDiagnostic& diagnost
 class MaterialCookRun {
 public:
     MaterialCookRun(CookContext& context, const MaterialCookCatalog& catalog,
-                    const material::MaterialAttributeTable* attributes,
-                    Allocator& objectAllocator) noexcept
+                    const material::MaterialAttributeTable* attributes, Allocator& objectAllocator,
+                    bool cpuSkinning) noexcept
         : parameters(objectAllocator), artifacts(objectAllocator), formatArtifacts(objectAllocator),
           bundles(*context.allocator), context_(context), allocator_(*context.allocator),
-          catalog_(catalog), attributes_(attributes),
+          catalog_(catalog), attributes_(attributes), cpuSkinning_(cpuSkinning),
           assetId_(context.entry != nullptr ? context.entry->id : AssetId{}), graphAsset_(assetId_),
           sources_(*context.allocator), values_(*context.allocator), targets_(*context.allocator),
           artifactRecords_(*context.allocator), seen_(*context.allocator),
@@ -457,11 +458,16 @@ private:
 
             for (const String& name : derived) {
                 const uint64 id = shader::ShaderTypeNameHash(name.View());
-                if (auto added = AddVertexInput(id); !added) {
+                // CPU가 스키닝한 위치와 접선은 일반 메시 정점 스트림으로 그린다.
+                const uint64 drawInput =
+                    cpuSkinning_ && name.View() == material::SkinnedMeshVertexInputName
+                        ? shader::ShaderTypeNameHash(material::StaticMeshVertexInputName)
+                        : id;
+                if (auto added = AddVertexInput(drawInput); !added) {
                     return added;
                 }
 
-                if (auto pushed = derivedIds.TryPushBack(id); !pushed) {
+                if (auto pushed = derivedIds.TryPushBack(drawInput); !pushed) {
                     return pushed;
                 }
             }
@@ -1045,6 +1051,7 @@ private:
     Allocator& allocator_;
     const MaterialCookCatalog& catalog_;
     const material::MaterialAttributeTable* attributes_;
+    bool cpuSkinning_;
     // 쿠킹 대상(묶음 Record 키·Log)과 그래프 소유(번역·파라미터 키 — 변형이면 루트)다.
     AssetId assetId_;
     AssetId graphAsset_;
@@ -1069,10 +1076,12 @@ private:
 
 } // namespace
 
-MaterialCookProcessor::MaterialCookProcessor(
-    Allocator& allocator, Span<const shader::ShaderFormatFacts> formats,
-    const material::MaterialAttributeTable* attributes) noexcept
-    : allocator_(&allocator), formats_(formats), attributes_(attributes) {
+MaterialCookProcessor::MaterialCookProcessor(Allocator& allocator,
+                                             Span<const shader::ShaderFormatFacts> formats,
+                                             const material::MaterialAttributeTable* attributes,
+                                             bool cpuSkinning) noexcept
+    : allocator_(&allocator), formats_(formats), attributes_(attributes),
+      cpuSkinning_(cpuSkinning) {
 }
 
 MaterialCookProcessor::~MaterialCookProcessor() = default;
@@ -1114,7 +1123,10 @@ Result<bool> MaterialCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
 
     writer.WriteList(inputs.Size());
     for (const String& name : inputs) {
-        writer.WriteString(name.View());
+        const auto input = cpuSkinning_ && name.View() == material::SkinnedMeshVertexInputName
+                               ? material::StaticMeshVertexInputName
+                               : name.View();
+        writer.WriteString(input);
     }
 
     return Result<bool>::Success(true);
@@ -1301,7 +1313,7 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
     }
 
     MaterialStaticVariantInputs inputs(*context.allocator);
-    MaterialCookRun run(context, catalog, attributes_, *objectAllocator);
+    MaterialCookRun run(context, catalog, attributes_, *objectAllocator, cpuSkinning_);
     if (auto added = AddProfileTargets(context, formats_, run); !added) {
         return added;
     }
@@ -1470,7 +1482,7 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
         objectAllocator = &pointer.Value()->artifacts.GetAllocator();
     }
 
-    MaterialCookRun run(context, *catalog.Value(), attributes_, *objectAllocator);
+    MaterialCookRun run(context, *catalog.Value(), attributes_, *objectAllocator, cpuSkinning_);
     if (auto added = AddProfileTargets(context, formats_, run); !added) {
         return added;
     }
