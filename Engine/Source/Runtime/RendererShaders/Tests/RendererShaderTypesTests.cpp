@@ -379,7 +379,13 @@ TEST(RendererShaders_MaterialFilterTable) {
                             usize consumed = 0;
                             REQUIRE(material::ReadMaterialShaderTraitsFixed(bytes.View(), fixed,
                                                                             consumed));
-                            CHECK(render::RendererSupportsMaterial(fixed, facts) == supported);
+                            // decal은 블렌드·shading model과 무관하게 지원하지만 메시 pass
+                            // 타입(아래 — supported 식)은 Surface 영역만이다(30.5절 개정 133).
+                            const bool decalSupported =
+                                domain == MaterialDomain::DeferredDecal &&
+                                static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
+                            CHECK(render::RendererSupportsMaterial(fixed, facts) ==
+                                  (supported || decalSupported));
                             CHECK(depthVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                      facts) == expectDepthVertex);
                             CHECK(depthPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
