@@ -54,11 +54,14 @@ struct EntityRemapPlacementHook {
     // 원소의 인스턴스 Guid다(빈 Guid면 그 원소는 다시 매기지 않는다).
     Result<Guid> (*instance)(const InstancedStruct<>& element) noexcept = nullptr;
     // 인스턴스 Guid가 fresh가 될 때 펼친 노드 파생 값 대응(옛 → 새)을 out 끝에 더한다(원소는
-    // 바꾸지 않는다). assets는 null일 수 있다. 호출 동안 그 Level의 읽기 borrow가 잡혀 있다.
+    // 바꾸지 않는다). assets는 null일 수 있다. 호출 동안 그 Level의 읽기 borrow가 잡혀 있다 —
+    // derive 안에서 그 Level을 쓰기로 Resolve하지 않고, element 참조는 호출 동안만 쓴다(Level
+    // 메모리 안 원소다).
     Result<void> (*derive)(const EntityRemapAssets* assets, const InstancedStruct<>& element,
                            Guid fresh, Array<EntityRemap>& out) noexcept = nullptr;
     // 인스턴스 Guid를 fresh로 쓰고, 원소 안에서 리플렉션 값이 아닌 Entity ID(wire payload 등)를
-    // table(from 정렬 — Entity 대응표 전부)로 고친다. 모든 검사 뒤에 부른다.
+    // table(from 정렬 — Entity 대응표 전부)로 고친다. 모든 검사 뒤에 부른다(바꾸기 단계 — 손상
+    // payload의 CorruptData는 그때까지 쓴 값을 남긴다, RemapEntities 오류 참고).
     Result<void> (*apply)(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
                           Span<const EntityRemap> table) noexcept = nullptr;
 };
@@ -86,6 +89,16 @@ struct EntityRemapCallbacks {
     void* user = nullptr;
 };
 
+// type(클래스) 값 안에 SoftEntityId 값이 있을 수 있는지다(RemapEntities가 고치는 위치와 같은 범위 —
+// 필드·struct 멤버·배열·StaticArray·Map 값·Optional 안, 경로 깊이 한도까지). InstancedStruct 필드는
+// 내용 타입이 값마다 달라 참이다. 거짓이면 그 타입 객체에 RemapEntities가 고칠 값이 없다 —
+// 프리팹 원형이 해석 때 한 번 판정해 spawn마다 다시 매기기를 건너뛴다(Docs/Design/Prefab 12.4절).
+// 할당하지 않는다. 어느 스레드에서나 부른다(lease가 사는 동안).
+//
+// 사용 예:
+//   const bool remap = MayHoldSoftEntityIds(lease);
+ROCKS_WORLD_API bool MayHoldSoftEntityIds(const TypeLease& type) noexcept;
+
 // 편입하지 않은 nodes(Editor 구성의 저장 노드 — Level 본문 또는 붙여넣기 묶음)에서 Actor
 // entityGuid를 새 값으로 바꾸고, Level 노드의 배치 원소 인스턴스 Guid를 원소 타입 hook으로 다시
 // 발급한 뒤, 대응표(Actor·펼친 노드 파생 값)로 같은 그래프 값인 SoftEntityId 필드를 고친다(struct
@@ -98,18 +111,9 @@ struct EntityRemapCallbacks {
 // 오류: World에 편입한 Actor·Level이 nodes에 있음 InvalidArgument(World 색인이 낡는다), issue 없음·
 // 새 값이 빈 Guid·대응표 안 from 또는 to 겹침·배치 인스턴스 Guid 겹침 InvalidArgument, hook 없는
 // 배치 원소 타입 NotFound(Error 로그 — 이 셋은 아무것도 바꾸지 않는다), 경로 읽기·쓰기 오류와
-// apply 오류(그때까지 바꾼 값은 되돌리지 않는다: 호출자는 버릴 사본에서 부른다), callback 오류,
-// 할당 실패.
-// type(클래스) 값 안에 SoftEntityId 값이 있을 수 있는지다(RemapEntities가 고치는 위치와 같은 범위 —
-// 필드·struct 멤버·배열·StaticArray·Map 값·Optional 안, 경로 깊이 한도까지). InstancedStruct 필드는
-// 내용 타입이 값마다 달라 참이다. 거짓이면 그 타입 객체에 RemapEntities가 고칠 값이 없다 —
-// 프리팹 원형이 해석 때 한 번 판정해 spawn마다 다시 매기기를 건너뛴다(Docs/Design/Prefab 12.4절).
-// 할당하지 않는다. 어느 스레드에서나 부른다(lease가 사는 동안).
-//
-// 사용 예:
-//   const bool remap = MayHoldSoftEntityIds(lease);
-ROCKS_WORLD_API bool MayHoldSoftEntityIds(const TypeLease& type) noexcept;
-
+// apply 오류(손상 payload CorruptData 등 — 바꾸기 단계의 실패라 그때까지 바꾼 값(앞 Actor·원소,
+// 같은 원소의 앞 항목)은 되돌리지 않는다: 호출자는 버릴 사본에서 부르고 실패하면 사본을 버린다),
+// callback 오류, 할당 실패. 실패하면 issued의 내용은 정해지지 않는다.
 ROCKS_WORLD_API Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
                                            const ObjectAccessContext& access,
                                            Span<const ObjectHandle> nodes,

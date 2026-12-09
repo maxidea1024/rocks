@@ -209,6 +209,26 @@ TEST(PrefabPlacementRemap_ApplyRewritesPayloadKinds) {
         CHECK(ReadGuid(foreignEntity.Value().payload) == LevelActorOld);
     }
 
+    // 손상 payload(Record 목록이 잘렸다)는 CorruptData다(바꾸기 단계 — 호출자는 사본을 버린다).
+    {
+        InstancedStruct<> element;
+        REQUIRE(element.Emplace<PrefabPlacement>(scene.types, allocator));
+        PrefabPlacement& placement = *element.Get<PrefabPlacement>();
+        placement.instanceGuid = OldInstance;
+        const Array<uint8> record = EntityRecord(allocator, softEntity, LevelActorOld);
+        Array<uint8> list = RecordList(allocator, record.View());
+        REQUIRE(list.Size() > 1);
+        REQUIRE(list.TryResize(list.Size() - 1));
+        PrefabValueOverride value(allocator);
+        value.address = 1;
+        REQUIRE(value.path.TryPushBack(UnitField));
+        value.wireType = static_cast<uint32>(WireType::RecordList);
+        value.payload = Move(list);
+        REQUIRE(placement.overrides.values.TryPushBack(Move(value)));
+        CHECK(ErrorOf(hook.apply(allocator, element, FreshInstance, Table)) ==
+              ErrorCode::CorruptData);
+    }
+
     {
         InstancedStruct<> wrong;
         REQUIRE(wrong.Emplace<PrefabTypeVersion>(scene.types, allocator));
@@ -324,6 +344,10 @@ TEST(PrefabPlacementRemap_DeriveCoversNodesAndMissingPrefab) {
             user.object = level.Value().Handle();
             CHECK(ErrorOf(hook.derive(&assets, element, FreshInstance, out)) ==
                   ErrorCode::TypeMismatch);
+            // 찾기가 성공했는데 null handle이면 assets 계약 위반 InvalidArgument다.
+            user.object = ObjectHandle{};
+            CHECK(ErrorOf(hook.derive(&assets, element, FreshInstance, out)) ==
+                  ErrorCode::InvalidArgument);
         }
 
         CHECK(registry.Shutdown(access));
