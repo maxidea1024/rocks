@@ -59,8 +59,7 @@ constexpr float HalfScale = 2.0f;
 constexpr float UpScale = 0.5f;
 
 uint32 DivideRoundUp(uint32 value, uint32 divisor) noexcept {
-    const uint32 divided = (value + divisor - 1) / divisor;
-    return divided > 1 ? divided : 1;
+    return math::Max<uint32>(1, (value + divisor - 1) / divisor);
 }
 
 } // namespace
@@ -184,8 +183,7 @@ KawaseBlurConfiguration MakeKawaseBlurConfiguration(float sigma) noexcept {
     configuration.downsampleLevels =
         levels >= static_cast<float>(MaxKawaseDownsampleLevels)
             ? MaxKawaseDownsampleLevels
-            : (static_cast<int32>(levels) > 1 ? static_cast<uint32>(static_cast<int32>(levels))
-                                              : 1u);
+            : static_cast<uint32>(math::Max(static_cast<int32>(levels), 1));
     configuration.downsampleOffset = KawaseDownsampleOffset;
 
     const float stageSigma =
