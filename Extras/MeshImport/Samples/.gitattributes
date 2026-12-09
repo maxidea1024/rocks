@@ -1,0 +1,5 @@
+# Preserve the source bytes recorded by the import service on every platform.
+Sources/** -text
+Models/** -text
+Content/** -text
+Sources/*.usda whitespace=cr-at-eol,-blank-at-eof

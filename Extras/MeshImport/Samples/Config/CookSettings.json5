@@ -1,0 +1,21 @@
+{
+  "alwaysCook": [
+    "/Game/USDA/",
+    "/Game/GLB/",
+    "/Game/Sphere",
+    "/Game/Stairs",
+    "/Game/Astronaut",
+    "/Game/Duck",
+    "/Game/BarramundiFish",
+    "/Game/CesiumMan_Animation_0",
+    "/Game/Fox_Animation_0",
+    "/Game/Fox_Animation_1",
+    "/Game/Fox_Animation_2",
+    "/Game/RiggedFigure_Animation_0",
+    "/Game/RiggedSimple_Animation_0"
+  ],
+  "renderPaths": [
+    "ForwardPlus",
+    "Deferred"
+  ]
+}
