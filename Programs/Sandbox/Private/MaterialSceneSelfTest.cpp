@@ -1350,6 +1350,14 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
                       device.ReadTexture(texture.Value(), 0, 0, reads[index].bytes->View()).IsOk();
     }
 
+    // 스텐실 plane(plane 1 — 30.5절 RS7d0)이다.
+    if (out.present) {
+        auto depthTexture = handles.Texture(exported[1]);
+        out.present = graphics::GetPixelFormatInfo(gpu.SceneDepthFormat()).stencilBits != 0 &&
+                      depthTexture && out.stencil.TryResize(pixels) &&
+                      device.ReadTexture(depthTexture.Value(), 0, 1, out.stencil.View()).IsOk();
+    }
+
     if (out.present && out.plan.gtao) {
         auto temporal = handles.Texture(temporalHandle);
         out.present = !temporalHandle.IsNull() && temporal &&

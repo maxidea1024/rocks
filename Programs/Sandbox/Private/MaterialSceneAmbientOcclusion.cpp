@@ -397,6 +397,28 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
         return;
     }
 
+    // decal 수신 스텐실(30.5절 RS7d0): 장면 E 인스턴스는 모두 decal을 받으므로 base pass가 그린
+    // 픽셀(깊이 > 0)만 수신 bit이고 나머지 bit와 하늘(깊이 0 — 지운 값)은 0이다.
+    {
+        uint32 stencilMismatches = 0;
+        const bool stencilSized = frame.stencil.Size() == scenePixels;
+        for (usize pixel = 0; pixel < scenePixels && stencilSized; ++pixel) {
+            float deviceZ = 0.0f;
+            platform::MemoryCopy(&deviceZ, frame.depth.Data() + pixel * sizeof(float),
+                                 sizeof(float));
+            const uint8 expected = deviceZ > 0.0f ? render::RendererStencilReceiveDecal : 0u;
+            stencilMismatches += frame.stencil[pixel] != expected ? 1u : 0u;
+        }
+
+        if (stencilMismatches != 0) {
+            printf("    %s scene stencil: %u of %zu texels differ from the decal receive bit\n",
+                   label, stencilMismatches, scenePixels);
+        }
+
+        check(stencilSized && stencilMismatches == 0,
+              "the base pass writes the decal receive stencil bit wherever it draws");
+    }
+
     // CPU 참조 입력(GPU가 읽은 값 그대로)이다.
     Array<float> depth(allocator);
     Array<float> gbuffer(allocator);

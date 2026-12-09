@@ -8,8 +8,8 @@ namespace rocks::render {
 
 namespace {
 
-// 정렬 항목이다(키 = 메시 index·generation·컬 방향·머티리얼 index·generation·section, 같은 키 안은
-// 장면 행 순).
+// 정렬 항목이다(키 = 메시 index·generation·컬 방향·머티리얼 index·generation·section·decal 수신
+// 끔(base pass만 — 30.5절 RS7d0), 같은 키 안은 장면 행 순).
 struct BatchEntry {
     uint32 meshIndex = 0;
     uint32 meshGeneration = 0;
@@ -17,6 +17,7 @@ struct BatchEntry {
     uint32 materialIndex = 0;
     uint32 materialGeneration = 0;
     uint32 section = 0;
+    uint32 noDecals = 0;
     uint32 sceneRow = 0;
     uint32 gpuRow = 0;
     // 그 행 그리기 항목 목록 안 번호다(묶음 키를 다시 읽는다).
@@ -28,16 +29,17 @@ struct BatchEntry {
 bool SameKey(const BatchEntry& left, const BatchEntry& right) noexcept {
     return left.meshIndex == right.meshIndex && left.meshGeneration == right.meshGeneration &&
            left.cull == right.cull && left.materialIndex == right.materialIndex &&
-           left.materialGeneration == right.materialGeneration && left.section == right.section;
+           left.materialGeneration == right.materialGeneration && left.section == right.section &&
+           left.noDecals == right.noDecals;
 }
 
 bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
-    const uint32 leftKey[] = {left.meshIndex,     left.meshGeneration,     left.cull,
-                              left.materialIndex, left.materialGeneration, left.section,
-                              left.sceneRow};
-    const uint32 rightKey[] = {right.meshIndex,     right.meshGeneration,     right.cull,
-                               right.materialIndex, right.materialGeneration, right.section,
-                               right.sceneRow};
+    const uint32 leftKey[] = {
+        left.meshIndex,          left.meshGeneration, left.cull,     left.materialIndex,
+        left.materialGeneration, left.section,        left.noDecals, left.sceneRow};
+    const uint32 rightKey[] = {
+        right.meshIndex,          right.meshGeneration, right.cull,     right.materialIndex,
+        right.materialGeneration, right.section,        right.noDecals, right.sceneRow};
     for (usize index = 0; index < sizeof(leftKey) / sizeof(leftKey[0]); ++index) {
         if (leftKey[index] != rightKey[index]) {
             return leftKey[index] < rightKey[index];
@@ -155,10 +157,16 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                 continue;
             }
 
+            // decal 수신은 base pass만 나눈다(스텐실 기준 값이 그리기마다 하나 — UE도 primitive마다
+            // 스텐실 기준 값, BasePassRendering.cpp:1856–1888). flag는 묶을 때 읽는다(갱신에 draw
+            // item을 다시 만들지 않는다).
+            const uint32 noDecals =
+                pass == MeshPass::BasePass && (scene.Flags(row) & RenderInstanceNoDecals) != 0 ? 1u
+                                                                                               : 0u;
             if (auto pushed = entries.TryPushBack(BatchEntry{
                     key.mesh.slot.index, key.mesh.slot.generation, static_cast<uint32>(key.cull),
-                    key.material.slot.index, key.material.slot.generation, key.section, row, gpuRow,
-                    static_cast<uint32>(item), static_cast<uint32>(candidate)});
+                    key.material.slot.index, key.material.slot.generation, key.section, noDecals,
+                    row, gpuRow, static_cast<uint32>(item), static_cast<uint32>(candidate)});
                 !pushed) {
                 return Result<uint32>::Failure(pushed.Error());
             }
@@ -198,7 +206,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         const DrawItemKey& key = scene.DrawItems(entries[begin].sceneRow)[entries[begin].item];
         if (auto pushed = batches.TryPushBack(
                 InstanceBatch{pass, key.mesh, key.cull, key.material, key.section,
-                              static_cast<uint32>(indices.Size()), static_cast<uint32>(count)});
+                              static_cast<uint32>(indices.Size()), static_cast<uint32>(count),
+                              entries[begin].noDecals == 0});
             !pushed) {
             return Result<uint32>::Failure(pushed.Error());
         }
