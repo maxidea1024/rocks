@@ -5,6 +5,8 @@
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSelectProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSelectProperties.h>
 
 #include "MaterialGraphFixture.h"
 
@@ -206,6 +208,92 @@ TEST(MaterialDecalWrites_TraitsAndSource) {
     CHECK(MaterialDecalResponseMask(DecalResponse::Normal) == 2);
     CHECK(MaterialDecalResponseMask(DecalResponse::NormalRoughness) == 6);
     CHECK(MaterialDecalResponseMask(DecalResponse::Roughness) == 4);
+}
+
+// 전용 BSDF 노드의 핀 대응(UE MES:2102·2200–2204·2307–2314·2445–2450): Unlit EmissiveColor, Hair
+// BaseColor·Specular, Eye DiffuseColor → base color·CorneaNormal → 법선, SingleLayerWater Metallic·
+// Normal. decal 영역에 바로 이은 표면으로 본다.
+TEST(MaterialDecalWrites_SpecialBsdfPins) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    struct Case {
+        StringView node;
+        StringView pin;
+        uint8 writes;
+    };
+
+    const Case cases[] = {
+        {"Material.SurfaceUnlit", "EmissiveColor", MaterialDecalWriteEmissive},
+        {"Material.SurfaceHair", "BaseColor", MaterialDecalWriteBaseColor},
+        {"Material.SurfaceHair", "Specular", MaterialDecalWriteRoughness},
+        {"Material.SurfaceEye", "DiffuseColor", MaterialDecalWriteBaseColor},
+        {"Material.SurfaceEye", "CorneaNormal", MaterialDecalWriteNormal},
+        {"Material.SurfaceEye", "IrisMask", 0},
+        {"Material.SurfaceSingleLayerWater", "Metallic", MaterialDecalWriteRoughness},
+        {"Material.SurfaceSingleLayerWater", "Normal", MaterialDecalWriteNormal},
+    };
+    for (const Case& item : cases) {
+        GraphFixture fixture(env);
+        const Guid node = fixture.Add(item.node);
+        const Guid value =
+            item.pin == StringView("CorneaNormal") || item.pin == StringView("Normal")
+                ? fixture.Add("Material.VertexNormal")
+                : AddConstant(fixture, 0.5f);
+        fixture.Connect(value, "Result", node, item.pin);
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        CHECK(DecalWritesOf(fixture, DecalTraits()) == item.writes);
+    }
+}
+
+// 속성 집합 경로: 숨은 변환은 칸이 있을 때만 속성이고 AO는 속성 집합의 칸이다.
+TEST(MaterialDecalWrites_MaterialAttributes) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTraitsDesc traits = DecalTraits();
+    traits.useMaterialAttributes = true;
+    GraphFixture fixture(env);
+    const Guid make = fixture.Add("Material.MakeAttributes");
+    fixture.Connect(AddConstant(fixture, 0.3f), "Result", make, "Metallic");
+    fixture.Connect(make, "Result", OutputNodeId, "Attributes");
+    CHECK(DecalWritesOf(fixture, traits) == MaterialDecalWriteRoughness);
+
+    GraphFixture occluded(env);
+    const Guid withAo = occluded.Add("Material.MakeAttributes");
+    occluded.Connect(AddConstant(occluded, 0.5f), "Result", withAo, "BaseColor");
+    occluded.Connect(AddConstant(occluded, 0.25f), "Result", withAo, "AmbientOcclusion");
+    occluded.Connect(withAo, "Result", OutputNodeId, "Attributes");
+    CHECK(DecalWritesOf(occluded, traits) ==
+          (MaterialDecalWriteBaseColor | MaterialDecalWriteAmbientOcclusion));
+}
+
+// Select(값이 변하면 두 자식을 남긴다)와 Weight(자식 하나)도 자식 속성을 전한다.
+TEST(MaterialDecalWrites_SelectAndWeight) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid a = AddSlab(fixture);
+    const Guid b = AddSlab(fixture);
+    fixture.Connect(AddConstant(fixture, 0.5f), "Result", a, "Roughness");
+    fixture.Connect(AddConstant(fixture, 0.5f), "Result", b, "EmissiveColor");
+    SurfaceSelectProperties properties;
+    properties.threshold = 0.25f;
+    const Guid select = fixture.Add("Material.SurfaceSelect", env.Save(properties));
+    fixture.Connect(a, "Result", select, "A");
+    fixture.Connect(b, "Result", select, "B");
+    fixture.Connect(AddVarying(fixture, 0.5f), "Result", select, "SelectValue");
+    WrapInDecal(fixture, select);
+    CHECK(DecalWritesOf(fixture, DecalTraits()) ==
+          (MaterialDecalWriteRoughness | MaterialDecalWriteEmissive));
+
+    GraphFixture weighted(env);
+    const Guid slab = AddSlab(weighted);
+    weighted.Connect(AddConstant(weighted, 0.5f), "Result", slab, "F0");
+    const Guid weight = weighted.Add("Material.SurfaceWeight");
+    weighted.Connect(slab, "Result", weight, "A");
+    weighted.Connect(AddConstant(weighted, 0.5f), "Result", weight, "Weight");
+    WrapInDecal(weighted, weight);
+    CHECK(DecalWritesOf(weighted, DecalTraits()) ==
+          (MaterialDecalWriteBaseColor | MaterialDecalWriteRoughness));
 }
 
 } // namespace material_decal_writes_tests_file

@@ -604,6 +604,33 @@ TEST(RenderMaterial_ChooseSectionMaterial) {
           StringView("MissingDefault"));
 }
 
+// decal 머티리얼을 쓴 메시 section은 엔진 기본 머티리얼로 그리고 원인은 NotSurfaceDomain이다(30.5절
+// 개정 133 — decal 영역 묶음은 아직 Incomplete지만 원인은 영역이 먼저다).
+TEST(RenderMaterial_DecalMaterialOnMeshSubstitutes) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions decalOptions;
+    decalOptions.domain = MaterialDomain::DeferredDecal;
+    decalOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterial decal(bench.allocator, decalOptions);
+    renderer_test::TestMaterial fallback(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), decal));
+    REQUIRE(bench.AddMaterial(Material(1), fallback));
+    REQUIRE(bench.materials.SetEngineDefault(Material(1)));
+    const RenderMaterialId sections[] = {Material(0), Material(0)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NotSurfaceDomain);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    uint32 baseItems = 0;
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.material.IsNull() || item.material == Material(1));
+        baseItems += item.pass == MeshPass::BasePass ? 1u : 0u;
+    }
+
+    CHECK(baseItems == 2);
+}
+
 // 시험 12: 엔진 기본 머티리얼 — 머티리얼 없음·Skip section의 항목이 기본 머티리얼 id를 쓰고, 정하기
 // 전에는 MissingDefault로 세며, 표가 붙잡아 지워지지 않는다. 다른 것으로 바꾸면 옛 것은 지울 수
 // 있다.

@@ -36,6 +36,7 @@ constexpr TextLiteral CopyPathMenuText = Loc("AssetBrowser.Menu.CopyPath", "Copy
 constexpr TextLiteral ImportToMenuText =
     Loc("AssetBrowser.Menu.ImportTo", "Import to ''{Folder}''...");
 constexpr TextLiteral ReimportMenuText = Loc("AssetBrowser.Menu.Reimport", "Reimport");
+constexpr TextLiteral NewLevelMenuText = Loc("AssetBrowser.Menu.NewLevel", "New Level");
 constexpr TextLiteral ReimportWithNewFileMenuText =
     Loc("AssetBrowser.Menu.ReimportWithNewFile", "Reimport with New File...");
 // 배치되지 않은 본체를 self-test가 배치할 크기다(행이 생기게).
@@ -469,8 +470,22 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
             {.execute =
                  Delegate<void()>::CreateLambda([self]() noexcept { self->OpenImportDialog(); }),
              .canExecute = Enabled(CanImportHere())});
+        menu.AddEntry(NewLevelMenuText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, user]() noexcept { self->CreateLevelAt(0, user); }),
+                       .canExecute = Enabled(CanCreateLevelAt(0))});
     } else {
         const AssetBrowserMenuState state = MenuState();
+        // 폴더 카드면 그 폴더 안에 새 레벨을 만든다(24장 STD68).
+        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
+        if (entry.IsValid() && entry.folder) {
+            menu.AddEntry(NewLevelMenuText,
+                          {.execute = Delegate<void()>::CreateLambda(
+                               [self, key, user]() noexcept { self->CreateLevelAt(key, user); }),
+                           .canExecute = Enabled(CanCreateLevelAt(key))});
+            menu.AddSeparator();
+        }
+
         menu.AddEntry(RenameMenuText,
                       {.execute = Delegate<void()>::CreateLambda(
                            [self, user]() noexcept { self->BeginRename(user); }),

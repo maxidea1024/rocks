@@ -2,6 +2,7 @@
 #include "DemoLog.h"
 #include "SurfaceSelfTest.h"
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <UiCore/DrawBatch.h>
 #include <UiCore/PaintList.h>
@@ -142,7 +143,7 @@ int VerifyBlurQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept {
             return BlurNotMonotonic;
         }
 
-        largestStep = step > largestStep ? step : largestStep;
+        largestStep = math::Max(largestStep, step);
     }
 
     if (largestStep > MaxNeighborStep) {
@@ -204,8 +205,8 @@ int VerifyBlurQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept {
     }
 
     const uint32 insideX = static_cast<uint32>((CornerLeft + CornerRight) * 0.5f);
-    const int32 inside = Red(pixels, insideX, ProbeRow) - Red(square, insideX, ProbeRow);
-    if (inside > OriginalSlack || inside < -OriginalSlack) {
+    if (math::Abs(Red(pixels, insideX, ProbeRow) - Red(square, insideX, ProbeRow)) >
+        OriginalSlack) {
         return BlurInsideMismatch;
     }
 
