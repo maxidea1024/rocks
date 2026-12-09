@@ -16,12 +16,13 @@ struct MeshSectionInfo {
     ROCKS_GENERATED_BODY()
 
     // 섹션이 쓸 머티리얼 슬롯 번호다.
-    ROCKS_PROPERTY() int32 materialIndex = 0;
-    ROCKS_PROPERTY() bool enableCollision = true;
-    ROCKS_PROPERTY() bool castShadow = true;
-    ROCKS_PROPERTY() bool visibleInRayTracing = true;
-    ROCKS_PROPERTY() bool affectDistanceFieldLighting = true;
-    ROCKS_PROPERTY() bool forceOpaque = false;
+    ROCKS_PROPERTY(Edit, Category = "Section") int32 materialIndex = 0;
+    ROCKS_PROPERTY(Edit, Category = "Section") bool enableCollision = true;
+    ROCKS_PROPERTY(Edit, Category = "Section") bool castShadow = true;
+    ROCKS_PROPERTY(Edit, Category = "Section", DisplayName = "Visible In Ray Tracing")
+    bool visibleInRayTracing = true;
+    ROCKS_PROPERTY(Edit, Category = "Section") bool affectDistanceFieldLighting = true;
+    ROCKS_PROPERTY(Edit, Category = "Section") bool forceOpaque = false;
 };
 
 } // namespace rocks

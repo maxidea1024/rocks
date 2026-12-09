@@ -766,6 +766,9 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     }
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
+    // Subsurface 투과 기준 거리는 설정
+    // render.subsurface.transmittance_distance다(Docs/Design/Renderer 32.3절 RS9a1).
+    out.subsurfaceTransmittanceDistance = render::SubsurfaceTransmittanceDistanceSetting();
     return true;
 }
 

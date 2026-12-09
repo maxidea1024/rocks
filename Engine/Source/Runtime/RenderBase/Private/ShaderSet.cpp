@@ -389,10 +389,20 @@ const shader::ShaderBindingLayout* ShaderSet::BindingLayout(uint32 entry) const 
     return entry < entries_.Size() ? &entries_[entry].layout : nullptr;
 }
 
+bool ShaderSet::EntryFeaturesSupported(uint32 entry) const noexcept {
+    return entry < entries_.Size() &&
+           RuntimeFeaturesSupported(entries_[entry].record.runtimeFeatures);
+}
+
 bool ShaderSet::RuntimeFeaturesSupported(uint32 features) const noexcept {
     const graphics::DeviceFeatures& device = desc_.device->Caps().features;
     if ((features & shader::ShaderFeatureVertexViewportLayerOutput) != 0 &&
         !device.vertexViewportLayerOutput) {
+        return false;
+    }
+
+    // PS 표본 번호 입력은 표본 빈도 shading이 되는 장치만 받는다(ShaderSystem 7.2절 7항 개정 77).
+    if ((features & shader::ShaderFeatureSampleRateShading) != 0 && !device.sampleRateShading) {
         return false;
     }
 

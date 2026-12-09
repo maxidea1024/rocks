@@ -69,8 +69,9 @@ struct TextureSourceColorSettings {
     ROCKS_PROPERTY(Edit, Category = "Color Management",
                    ShowIf = "colorSpace == TextureColorSpace::Custom")
     Vec2d whiteChromaticityCoordinate = Vec2d{0.0, 0.0};
-    ROCKS_PROPERTY(Edit, Category = "Color Management",
-                   EnableIf = "colorSpace != TextureColorSpace::None")
+    ROCKS_PROPERTY(
+        Edit, Category = "Color Management",
+        EnableIf = "colorSpace != TextureColorSpace::None && colorSpace != TextureColorSpace::sRGB")
     TextureChromaticAdaptationMethod chromaticAdaptationMethod =
         TextureChromaticAdaptationMethod::Bradford;
 };

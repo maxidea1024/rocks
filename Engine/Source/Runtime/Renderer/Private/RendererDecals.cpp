@@ -12,6 +12,7 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/DecalDefinitions.h>
 
 #include "RendererMaterialDraw.h"
 
@@ -19,6 +20,9 @@
 // AddDeferredDecalPass). 정렬 목록을 대상 모드 구간마다 graph pass 하나로 그리고, 그리기마다 decal
 // 파이프라인·Decal 상수(PerDraw)·머티리얼 묶기를 둔다.
 namespace rocks::render {
+
+// base pass 수신 flag(HLSL Shared/DecalDefinitions.h)와 같은 값이다.
+static_assert(MeshDrawFlagReceivesDecals == MESH_DRAW_FLAG_RECEIVES_DECALS);
 
 namespace {
 
@@ -141,28 +145,54 @@ uint32 RendererGpu::DecalPassIndex(DecalRenderStage stage) noexcept {
     return DecalPassCount;
 }
 
-void RendererGpu::ReportDecalSkips(RenderSceneId scene, Span<const DecalSkip> skipped) noexcept {
-    // 앞 목록에서 같은 원인이었던 decal은 다시 알리지 않는다.
-    const auto previouslySame = [&](const DecalSkip& skip) noexcept {
-        for (const DecalSkipReport& report : decalSkipReports_) {
-            if (report.scene == scene && report.id == skip.id) {
-                return report.reason == skip.reason;
-            }
+void RendererGpu::ReportDecalSkips(RenderSceneId scene, const RenderDecalTable& table,
+                                   Span<const DecalSkip> skipped,
+                                   Span<const ViewDecal> drawn) noexcept {
+    // 이 view에서 그려진 decal과 장면 표에서 사라진 decal의 항목만 지운다(다른 view·화면 밖이라
+    // 목록에 없는 decal은 그대로 — 같은 원인을 다시 알리지 않는다).
+    usize kept = 0;
+    for (usize index = 0; index < decalSkipReports_.Size(); ++index) {
+        const DecalSkipReport report = decalSkipReports_[index];
+        // 이 장면의 살아 있는 decal 항목만 그려진 목록과 맞춘다(항목은 원인이 있는 decal만이라
+        // 적다).
+        const bool ownScene = report.scene == scene;
+        bool keep = !ownScene || table.Find(report.id) != nullptr;
+        for (usize at = 0; keep && ownScene && at < drawn.Size(); ++at) {
+            keep = !(drawn[at].id == report.id);
         }
 
-        return false;
-    };
+        if (keep) {
+            decalSkipReports_[kept++] = report;
+        }
+    }
+
+    // 줄이기만 하므로 실패하지 않는다.
+    (void)decalSkipReports_.TryResize(kept);
     for (const DecalSkip& skip : skipped) {
-        if (previouslySame(skip)) {
+        DecalSkipReport* found = nullptr;
+        for (DecalSkipReport& report : decalSkipReports_) {
+            found = report.scene == scene && report.id == skip.id ? &report : found;
+        }
+
+        if (found != nullptr && found->reason == skip.reason) {
+            continue;
+        }
+
+        if (found != nullptr) {
+            found->reason = skip.reason;
+        } else if (!decalSkipReports_.TryPushBack(DecalSkipReport{scene, skip.id, skip.reason}) &&
+                   !decalSkipReportsFullReported_) {
+            Log::Error(LogRenderer, "Renderer decal skip reasons could not be recorded (out of "
+                                    "memory); the same decal reasons may be logged again");
+            decalSkipReportsFullReported_ = true;
+        }
+
+        if (skip.reason == DecalSkipReason::MaterialPending) {
             continue;
         }
 
         const bool contract = skip.reason == DecalSkipReason::MissingMaterial ||
                               skip.reason == DecalSkipReason::NotDecalMaterial;
-        if (skip.reason == DecalSkipReason::MaterialPending) {
-            continue;
-        }
-
         if (contract) {
             Log::Error(LogRenderer, "Render decal {Index}:{Generation} is not drawn: {Reason}",
                        skip.id.slot.index, skip.id.slot.generation,
@@ -172,20 +202,6 @@ void RendererGpu::ReportDecalSkips(RenderSceneId scene, Span<const DecalSkip> sk
                          skip.id.slot.index, skip.id.slot.generation,
                          DecalSkipReasonName(skip.reason));
         }
-    }
-
-    // 이 장면 항목을 이번 목록으로 바꾼다(크기는 이번 건너뛴 수 — 자라지 못하면 다음에 다시
-    // 알린다).
-    usize kept = 0;
-    for (usize index = 0; index < decalSkipReports_.Size(); ++index) {
-        if (!(decalSkipReports_[index].scene == scene)) {
-            decalSkipReports_[kept++] = decalSkipReports_[index];
-        }
-    }
-
-    (void)decalSkipReports_.TryResize(kept);
-    for (const DecalSkip& skip : skipped) {
-        (void)decalSkipReports_.TryPushBack(DecalSkipReport{scene, skip.id, skip.reason});
     }
 }
 
@@ -283,17 +299,7 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
         return Result<void>::Success();
     }
 
-    // GBuffer decal은 대상마다 블렌드가 다르다(UE 표 — 독립 블렌드가 없는 장치는 그리지 못한다).
-    if (!device.Caps().features.independentBlend) {
-        if (!decalBlendUnsupportedReported_) {
-            Log::Warning(LogRenderer, "The device has no independent blend; deferred decals are "
-                                      "not drawn");
-            decalBlendUnsupportedReported_ = true;
-        }
-
-        return Result<void>::Success();
-    }
-
+    const bool independentBlend = device.Caps().features.independentBlend;
     const RenderView& view = *inputs.view;
     const graphics::Viewport viewport{static_cast<float>(view.viewRectMin.x),
                                       static_cast<float>(view.viewRectMin.y),
@@ -309,45 +315,67 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
         const DecalRenderTargetMode mode =
             DecalRenderTargetModeOf(inputs.decals[order[begin]].desc, inputs.stage);
         // 대상 묶음(UE GetDeferredDecalPassParameters — GBuffer: SceneColor·A·B·C, NoNormal:
-        // SceneColor·B·C)이다. RS7d2는 BeforeLighting만 그린다.
+        // SceneColor·B·C, DBuffer: A·B·C, SceneColor: SceneColor, AO: 화면 AO)이다. DBuffer 첫
+        // 구간은 clear 값으로 연다(30.5절 RS7d3 — 그릴 decal이 없어도 pass를 넣어 base pass가 읽을
+        // 값을 만든다).
         GraphTexture colors[DecalMaxRenderTargets];
         graphics::PixelFormat formats[DecalMaxRenderTargets] = {};
+        graphics::ClearColor clears[DecalMaxRenderTargets] = {};
         uint32 colorCount = 0;
-        const auto addColor = [&](GraphTexture texture, graphics::PixelFormat format) noexcept {
+        const auto addColor = [&](GraphTexture texture, graphics::PixelFormat format,
+                                  graphics::ClearColor clear) noexcept {
             colors[colorCount] = texture;
             formats[colorCount] = format;
+            clears[colorCount] = clear;
             ++colorCount;
         };
         if (mode == DecalRenderTargetMode::SceneColorAndGBuffer) {
-            addColor(inputs.sceneColor, RendererSceneColorFormat);
-            addColor(inputs.gbufferA, RendererGBufferAFormat);
-            addColor(inputs.gbufferB, RendererGBufferBFormat);
-            addColor(inputs.gbufferC, RendererGBufferCFormat);
+            addColor(inputs.sceneColor, RendererSceneColorFormat, {});
+            addColor(inputs.gbufferA, RendererGBufferAFormat, {});
+            addColor(inputs.gbufferB, RendererGBufferBFormat, {});
+            addColor(inputs.gbufferC, RendererGBufferCFormat, {});
         } else if (mode == DecalRenderTargetMode::SceneColorAndGBufferNoNormal) {
-            addColor(inputs.sceneColor, RendererSceneColorFormat);
-            addColor(inputs.gbufferB, RendererGBufferBFormat);
-            addColor(inputs.gbufferC, RendererGBufferCFormat);
+            addColor(inputs.sceneColor, RendererSceneColorFormat, {});
+            addColor(inputs.gbufferB, RendererGBufferBFormat, {});
+            addColor(inputs.gbufferC, RendererGBufferCFormat, {});
+        } else if (mode == DecalRenderTargetMode::DBuffer) {
+            addColor(inputs.dbufferA, RendererDBufferAFormat, RendererDBufferAClear);
+            addColor(inputs.dbufferB, RendererDBufferBFormat, RendererDBufferBClear);
+            addColor(inputs.dbufferC, RendererDBufferCFormat, RendererDBufferCClear);
+        } else if (mode == DecalRenderTargetMode::SceneColor) {
+            addColor(inputs.sceneColor, RendererSceneColorFormat, {});
+        } else if (mode == DecalRenderTargetMode::AmbientOcclusion) {
+            addColor(inputs.screenAmbientOcclusion, RendererScreenAmbientOcclusionFormat, {});
         } else {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
+        for (uint32 index = 0; index < colorCount; ++index) {
+            if (colors[index].IsNull()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        const bool clearing = mode == DecalRenderTargetMode::DBuffer && begin == 0;
         GraphPassAccesses accesses(graph);
         for (uint32 index = 0; index < colorCount; ++index) {
             GraphColorTarget color;
             color.texture = colors[index];
-            color.load = GraphLoadAction::Load;
+            color.load = clearing ? GraphLoadAction::Clear : GraphLoadAction::Load;
+            color.clear = clears[index];
             accesses.ColorTarget(color);
         }
 
-        // 깊이는 읽기 전용 attachment(스텐실·깊이 검사)이자 PS의 sceneDepth SRV다(그래프가
-        // DepthRead|Srv로 합친다 — 30.5절 RS7d2).
+        // 깊이는 읽기 전용 attachment(스텐실·깊이 검사)이자 PS의 sceneDepth SRV다(1표본 view는
+        // 같은 텍스처 — 그래프가 DepthRead|Srv로 합친다, 30.5절 RS7d2. MSAA view의 Emissive
+        // stage는 MSAA attachment와 resolve된 SRV다 — 31.9절 RS8b2).
         GraphDepthTarget depthTarget;
-        depthTarget.texture = inputs.depth;
+        depthTarget.texture = inputs.depthTarget;
         depthTarget.depthLoad = GraphLoadAction::Load;
         depthTarget.stencilLoad = GraphLoadAction::Load;
         depthTarget.readOnly = true;
         accesses.DepthTarget(depthTarget)
-            .Texture(inputs.depth, graphics::ResourceAccess::SrvGraphics);
+            .Texture(inputs.depthRead, graphics::ResourceAccess::SrvGraphics);
 
         MeshPassParameters* parameters = graph.AllocateParameters<MeshPassParameters>();
         auto draws = graph.Arena().TryNewArray<DecalDraw>(end - begin);
@@ -357,7 +385,7 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
         }
 
         *parameters = *inputs.sceneParameters;
-        parameters->sceneDepth.texture = inputs.depth;
+        parameters->sceneDepth.texture = inputs.depthRead;
         Array<GraphTexture> declared(*allocator_);
         uint32 drawCount = 0;
         for (uint32 at = begin; at < end; ++at) {
@@ -368,18 +396,19 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
                 continue;
             }
 
-            const auto skipMaterial = [&](const char* reason) noexcept {
-                if (!material->decalPassReported) {
+            const auto skipMaterial = [&](uint8 failure, const char* reason) noexcept {
+                if ((material->decalFailuresReported & failure) == 0) {
                     Log::Warning(
                         LogRenderer,
                         "Render material {Index}:{Generation} decals are not drawn: {Reason}",
                         decal.material.slot.index, decal.material.slot.generation, reason);
-                    material->decalPassReported = true;
+                    material->decalFailuresReported |= failure;
                 }
             };
             if (!material->hasDecal[passIndex]) {
                 // 쿠킹 렌더 경로에 이 view 경로가 없다(Project 라이브러리 renderPaths).
-                skipMaterial("the project shader set has no decal shader for this view path");
+                skipMaterial(DecalDrawFailureNoShader,
+                             "the project shader set has no decal shader for this view path");
                 continue;
             }
 
@@ -397,12 +426,26 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
             if (DecalBlendStates(decal.desc, inputs.stage, mode,
                                  Span<graphics::ColorTargetBlend>(request.state.blend,
                                                                   colorCount)) != colorCount) {
-                skipMaterial("the decal blend combination has no blend state");
+                skipMaterial(DecalDrawFailureNoBlendState,
+                             "the decal blend combination has no blend state");
                 continue;
             }
 
-            request.state.depthStencil = DecalDepthState(decal.raster.depthTest, true);
+            if (!independentBlend &&
+                !DecalBlendStatesUniform(
+                    Span<const graphics::ColorTargetBlend>(request.state.blend, colorCount))) {
+                skipMaterial(DecalDrawFailureNoIndependentBlend,
+                             "the device has no independent blend for this decal's render "
+                             "targets");
+                continue;
+            }
+
+            // DBuffer는 base pass 앞이라 수신 스텐실이 아직 없다(base pass가 인스턴스 표지로
+            // 거른다 — 30.5절 RS7d3).
+            request.state.depthStencil = DecalDepthState(
+                decal.raster.depthTest, inputs.stage != DecalRenderStage::BeforeBasePass);
             request.state.depthFormat = sceneDepthFormat_;
+            request.state.sampleCount = inputs.sampleCount;
             request.state.raster.cullMode = decal.raster.cull;
             // decal 셰이더는 그리기별 루트 상수를 쓰지 않는다(Decal 상수는 PerDraw 상수 버퍼).
             request.state.drawConstantBytes = 0;
@@ -472,7 +515,7 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
             draw.constants = MakeDecalConstants(decal, view);
         }
 
-        if (drawCount != 0) {
+        if (drawCount != 0 || clearing) {
             DecalPassRecord record{Span<const DecalDraw>(draws.Value().Data(), drawCount),
                                    *inputs.bindings,
                                    parameters,

@@ -839,6 +839,7 @@ Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) no
     }
 
     record.writesDepthStencil = PipelineWritesDepthStencil(desc);
+    record.sampleCount = desc.sampleCount;
     const VkPipeline pipeline = record.pipeline;
     PipelineRecord cleanup = record;
     auto added = pipelines_.TryAdd(Move(record));

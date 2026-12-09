@@ -146,7 +146,8 @@ Vulkan 기능 수준에서 지원이 보장되는 형식 집합(필수 형식 �
 | 14 | `RGBA8Snorm` | `RGBA8_SNORM` / `RGBA` / `BYTE` | core | TF, image, CR은 `GL_EXT_render_snorm` |
 | 15 | `RGBA8Uint` | `RGBA8UI` / `RGBA_INTEGER` / `UNSIGNED_BYTE` | core | CR, image |
 | 16 | `BGRA8Unorm` | `BGRA8_EXT` / `BGRA_EXT` / `UNSIGNED_BYTE` | `GL_EXT_texture_format_BGRA8888`(개정 1.4가 `BGRA8_EXT` 크기 내부 형식을 더함. 사양은 `TexStorage2D`를 언급하지 않으나 NVIDIA ES context에서 생성·왕복 확인, 개정 4) | CR·TF(확장 사양 ES 3.0 절) |
-| 17 | `BGRA8UnormSrgb` | 없음 | — | UE는 `SRGB8_ALPHA8` + R·B swizzle(GL:1073)이나 렌더 타깃 쓰기 순서가 달라 따르지 않음 |
+| 16 | `BGRA8Unorm`(확장 없음) | `RGBA8` / `RGBA` / `UNSIGNED_BYTE` + swizzle (B,G,R,A) | core | TF. 샘플 전용(아래 BGRA 흉내) |
+| 17 | `BGRA8UnormSrgb` | `SRGB8_ALPHA8` / `RGBA` / `UNSIGNED_BYTE` + swizzle (B,G,R,A) | core | TF. 샘플 전용(아래 BGRA 흉내) |
 | 18 | `R16Unorm` | `R16_EXT` / `RED` / `UNSIGNED_SHORT` | `GL_EXT_texture_norm16` | CR·TF(확장 사양 Table 8.13, readback은 `RGBA`/`UNSIGNED_SHORT`) |
 | 19·20 | `R16Uint`·`R16Sint` | `R16UI`·`R16I` / `RED_INTEGER` / `UNSIGNED_SHORT`·`SHORT` | core | CR |
 | 21 | `R16Float` | `R16F` / `RED` / `HALF_FLOAT` | core | CR·TF |
@@ -189,6 +190,13 @@ Vulkan 기능 수준에서 지원이 보장되는 형식 집합(필수 형식 �
 | 160·161 | `NV12`·`P010` | 없음(외부 이미지 경로는 범위 밖) | — | — |
 
 데스크톱 전용 조건: Windows 미리보기 context는 데스크톱 GL 4.x core이므로 BC4–BC7(RGTC·BPTC)이 core 기능으로 있고 S3TC는 `GL_EXT_texture_compression_s3tc`로 노출된다. 표의 조건 이름이 ES 확장 이름이므로 데스크톱 context가 같은 이름을 노출하지 않으면 켜지지 않는다. 데스크톱 context가 ES 확장 이름을 어떻게 노출하는지(예: `GL_ARB_texture_compression_bptc`만 있는 경우)는 PF2에서 확인한다(**미확인**). 미리보기에서 BC를 쓸지는 쿠킹 프로필(GLES 미리보기 프로필 형식 표)이 정한다.
+
+BGRA 흉내(개정 8): ES에 BGRA sRGB 내부 형식이 없고 BGRA8 선형도 `GL_EXT_texture_format_BGRA8888` 확장이다. UE는 `PF_B8G8R8A8`을 늘 `RGBA8`·`SRGB8_ALPHA8` 저장소에 `GL_RGBA`로 올리고(바이트 B·G·R·A가 저장소 R·G·B·A 칸에 들어간다) 렌더 타깃이 아닌 텍스처에만 `TEXTURE_SWIZZLE_R = BLUE`·`TEXTURE_SWIZZLE_B = RED`를 건다(GL:1073, `OpenGLTexture.cpp:609–616`). Rocks도 같은 저장소·swizzle로 흉내 내되, 능력은 형식 단위라 흉내 행은 샘플 전용으로 공개한다(`RenderTarget`·`Storage*`·texel buffer 능력 없음 — 렌더 타깃 쓰기는 swizzle을 거치지 않아 바이트 순서가 뒤바뀐다, `A8Unorm`과 같은 규칙). 바이트 배치·샘플 결과가 쿠킹 데이터와 같으므로 8.3절의 대체(다른 바이트 배치의 형식으로 바꾸기)가 아니다.
+- `BGRA8Unorm`: 확장이 있으면 `BGRA8_EXT` 행(CR·TF), 없으면 흉내 행이다. 장치가 형식 표를 찾을 때 확장 조건을 채우는 첫 행을 고른다.
+- `BGRA8UnormSrgb`: 늘 흉내 행이다.
+- swizzle은 텍스처 객체 상태라 묶을 때 사용자 view swizzle 위에 합성한다(A8과 같은 자리).
+- readback은 저장소가 색 렌더 가능(`RGBA8`·`SRGB8_ALPHA8`)이라 framebuffer로 읽는다. 저장소 칸 순서가 바이트 순서 그대로라 R·B를 바꾸지 않는다.
+- 7.1절 쿠킹 보장 표는 바꾸지 않는다(Android ES의 비압축 대체는 계속 RGBA8). 흉내 행은 Windows 미리보기 장치(RenderBase RS8c2)가 Windows 쿠킹 텍스처(BGRA8)를 받게 한다.
 
 UE와 다른 점: UE는 ES에서 `PF_R8G8B8A8_SNORM`을 `GL_RGBA8`로 바꿔 셰이더가 풀게 하고(GL:1060–1061, 버퍼 텍스처 때문), Android `PF_G16`을 `GL_R16F`로 대체한다(GL:1039–1041). Rocks는 둘 다 하지 않는다(8.3절 대체 금지).
 

@@ -7,7 +7,7 @@
 - 단계 ID는 SL이다(개정 1 초안 이름 "Shader Library"에서 온 접두로, 문서 이름을 바꾼 뒤에도 그대로 둔다). SL1–SL10은 RB 18.1절 화면 마일스톤과 RN 17.2절 RS 단계에 붙어 간다. 엔진 셰이더만 따로 앞서 가지 않는다(고정 순서·"화면 출력 앞당기기 제안 금지" 규칙). 예외는 SL0이다: 렌더러 없이 쓸 수 있는 순수 함수 라이브러리라 SS SH2와 함께 할 수 있다(7장).
 - 각 단계의 완료 기준은 그 RS 단계의 완료 기준(RN 17.2절)에 이 장의 "엔진 셰이더 시험"(8장)을 더한 것이다.
 - SL10은 서로 독립인 하위 단계 묶음이다. 각 하위 단계는 자기 RS 선행만 기다린다(예: RS13 디버그 표시는 RS0·RS6 뒤 바로 할 수 있다).
-- RN RS11(GI·RT 연결점: `IndirectLightingInputs`·`RayScene` 자리·PathTracing 골격)에는 SL 단계가 없다. 연결점은 C++ 계약이고, 그 셰이더(DynamicGI·RT·PT)는 후속 영역(A27·A28)이기 때문이다. RS11이 만드는 셰이더 쪽 자리(간접광 입력 표본 함수 서명)는 A11 `Reflection/IndirectComposite.rsf`의 입력으로 받는다.
+- RN RS11(GI·RT 연결점: `IndirectLightingInputs`·`RayScene` 자리·PathTracing 골격)에는 SL 단계가 없다. 연결점은 C++ 계약이고, 그 셰이더(Radia·RT·PT)는 후속 영역(A27·A28)이기 때문이다. RS11이 만드는 셰이더 쪽 자리(간접광 입력 표본 함수 서명)는 A11 `Reflection/IndirectComposite.rsf`의 입력으로 받는다.
 
 | 단계 | 붙는 단계 | 영역·파일 | 선행 | 엔진 셰이더 완료 기준(8장 시험 종류) |
 |---|---|---|---|---|

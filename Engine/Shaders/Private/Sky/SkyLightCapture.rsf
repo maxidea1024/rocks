@@ -39,6 +39,8 @@ static const float SkyDownsampleWeight = 0.375;
 static const float SkyFilterCopyRoughness = 0.01;
 static const float SkyFilterCosineRoughness = 0.99;
 static const float SkyFilterLowRoughness = 0.1;
+// cube 면 수다(쓰기 층 = cube × 면 수 + 면).
+static const uint SkyCubeFaceCount = 6u;
 static const uint SkyFilterLowSamples = 32u;
 static const uint SkyFilterSamples = 64u;
 static const float SkyFilterHammersleyClamp = 0.995;
@@ -80,6 +82,12 @@ float3 SkyCubemapVector(float2 scaledUv, uint face) {
 float4 SkyLightPositive(float4 value) {
     return float4(value.x > 0.0 ? value.x : 0.0, value.y > 0.0 ? value.y : 0.0, value.z > 0.0 ? value.z : 0.0,
                   value.w > 0.0 ? value.w : 0.0);
+}
+
+// cubeTarget 쓰기다. 쓰기 view가 층 일부이고 장치에 범위 view가 없으면 level의 모든 층이 묶이므로
+// 기준 slice(TextureViewBaseSlice — 아니면 0)를 층 번호에 더한다(Renderer 30.3절 RS-T21 해결).
+void SkyWriteCube(uint3 id, float4 value) {
+    cubeTarget[uint3(id.xy, id.z + SkyLightPass.target.x)] = value;
 }
 
 // point 샘플러 cube 표본(view 기준 mip + lod)이다.
@@ -152,7 +160,7 @@ void SkyCubeDownsampleCompute(uint3 id : SV_DispatchThreadID) {
         color += SkySampleCube(direction, 0.0) * SkyDownsampleWeight;
     }
 
-    cubeTarget[id] = color * (1.0 / (1.0 + 1.0 + 2.0));
+    SkyWriteCube(id, color * (1.0 / (1.0 + 1.0 + 2.0)));
 }
 
 // UE ComputeReflectionCaptureRoughnessFromMip(최상위 mip 1, 배율 1.2)다.
@@ -190,12 +198,12 @@ void SkyCubeFilterCompute(uint3 id : SV_DispatchThreadID) {
     const float3x3 tangentToWorld = SkyTangentBasis(normal);
     const float roughness = SkyRoughnessFromMip(float(SkyLightPass.mip.x), float(mipCount - 1u));
     if (roughness < SkyFilterCopyRoughness) {
-        cubeTarget[id] = SkyLightPositive(SkySampleCube(cubeCoordinates, 0.0));
+        SkyWriteCube(id, SkyLightPositive(SkySampleCube(cubeCoordinates, 0.0)));
         return;
     }
 
     const uint cubeSize = 1u << (mipCount - 1u);
-    const float solidAngleTexel = 4.0 * SkyLightPi / float(6u * cubeSize * cubeSize) * 2.0;
+    const float solidAngleTexel = 4.0 * SkyLightPi / float(SkyCubeFaceCount * cubeSize * cubeSize) * 2.0;
     const uint sampleCount = roughness < SkyFilterLowRoughness ? SkyFilterLowSamples : SkyFilterSamples;
     float4 filtered = float4(0.0, 0.0, 0.0, 0.0);
     if (roughness > SkyFilterCosineRoughness) {
@@ -212,7 +220,7 @@ void SkyCubeFilterCompute(uint3 id : SV_DispatchThreadID) {
             filtered += SkySampleCube(mul(local, tangentToWorld), lod);
         }
 
-        cubeTarget[id] = SkyLightPositive(filtered / float(sampleCount));
+        SkyWriteCube(id, SkyLightPositive(filtered / float(sampleCount)));
         return;
     }
 
@@ -237,7 +245,7 @@ void SkyCubeFilterCompute(uint3 id : SV_DispatchThreadID) {
         }
     }
 
-    cubeTarget[id] = SkyLightPositive(filtered / weight);
+    SkyWriteCube(id, SkyLightPositive(filtered / weight));
 }
 
 groupshared float SkyIrradianceShared[SKY_IRRADIANCE_SAMPLES][27];
@@ -361,7 +369,11 @@ void ReflectionCaptureCopyCompute(uint3 id : SV_DispatchThreadID) {
         return;
     }
 
-    cubeTarget[id] = copySource.Load(int4(id, 0));
+    // 텍셀 중심 방향의 point 표본이라 값은 옛 배열의 그 텍셀 그대로다(cube 번호 = 층 ÷ 6).
+    const uint face = id.z % SkyCubeFaceCount;
+    const float2 scaledUv = (float2(id.xy) + 0.5) / float(size) * 2.0 - 1.0;
+    const float4 coordinates = float4(SkyCubemapVector(scaledUv, face), float(id.z / SkyCubeFaceCount));
+    SkyWriteCube(id, copySource.SampleLevel(copySourceSampler, coordinates, float(SkyLightPass.mip.w)));
 }
 
 [numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]

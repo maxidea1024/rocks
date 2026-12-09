@@ -1,6 +1,8 @@
 #include <Renderer/GBufferEncoding.h>
 
 #include <Core/Math/Color.h>
+#include <Platform/PlatformMath.h>
+#include <RendererShaders/RendererShaderTypes.h>
 
 // GBuffer 인코딩·해독의 CPU 쪽이다(Docs/Design/Renderer 25.3절 — 셰이더 GBufferEncoding.rsh와 같은
 // 식).
@@ -34,7 +36,62 @@ uint8 EncodeShadingModel(uint32 shadingModel) noexcept {
     return static_cast<uint8>(shadingModel & GBufferShadingModelMask);
 }
 
+uint8 QuantizeByte(float value) noexcept {
+    return static_cast<uint8>(QuantizeUnorm(value, 255));
+}
+
+// UE EncodeSubsurfaceColor(√saturate)다. 음수·NaN은 0이다.
+float EncodeSubsurfaceChannel(float value) noexcept {
+    if (!(value > 0.0f)) {
+        return 0.0f;
+    }
+
+    return static_cast<float>(
+        platform::PlatformMath::Sqrt(static_cast<double>(value >= 1.0f ? 1.0f : value)));
+}
+
+void EncodeCustomData(const GBufferSurface& surface, uint8 (&d)[4]) noexcept {
+    const ShadingModel model = static_cast<ShadingModel>(surface.shadingModel);
+    if (model == ShadingModel::Subsurface || model == ShadingModel::TwoSidedFoliage ||
+        model == ShadingModel::Cloth) {
+        d[0] = QuantizeByte(EncodeSubsurfaceChannel(surface.subsurfaceColor.x));
+        d[1] = QuantizeByte(EncodeSubsurfaceChannel(surface.subsurfaceColor.y));
+        d[2] = QuantizeByte(EncodeSubsurfaceChannel(surface.subsurfaceColor.z));
+        d[3] = QuantizeByte(model == ShadingModel::Cloth ? surface.customData0 : surface.opacity);
+    } else if (model == ShadingModel::ClearCoat) {
+        // 아래 법선(z·a)은 RS9a2(UE r.ClearCoatNormal 기본 0 — 쓰지 않는다)다.
+        d[0] = QuantizeByte(surface.customData0);
+        d[1] = QuantizeByte(surface.customData1);
+    }
+}
+
+void DecodeCustomData(const uint8 (&d)[4], GBufferSurface& surface) noexcept {
+    const ShadingModel model = static_cast<ShadingModel>(surface.shadingModel);
+    const auto channel = [&d](usize index) noexcept {
+        return static_cast<float>(d[index]) / GBufferByteMax;
+    };
+    if (model == ShadingModel::Subsurface || model == ShadingModel::TwoSidedFoliage ||
+        model == ShadingModel::Cloth) {
+        // UE ExtractSubsurfaceColor(제곱)다.
+        surface.subsurfaceColor =
+            Vec3(channel(0) * channel(0), channel(1) * channel(1), channel(2) * channel(2));
+        if (model == ShadingModel::Cloth) {
+            surface.customData0 = channel(3);
+        } else {
+            surface.opacity = channel(3);
+        }
+    } else if (model == ShadingModel::ClearCoat) {
+        surface.customData0 = channel(0);
+        surface.customData1 = channel(1);
+    }
+}
+
 } // namespace
+
+bool ShadingModelUsesGBufferD(uint32 shadingModel) noexcept {
+    return shadingModel < MaxShadingModelCount &&
+           (GBufferCustomDataShadingModels & (1u << shadingModel)) != 0;
+}
 
 GBufferTexels EncodeGBuffer(const GBufferSurface& surface) noexcept {
     GBufferTexels texels;
@@ -65,6 +122,7 @@ GBufferTexels EncodeGBuffer(const GBufferSurface& surface) noexcept {
     texels.c[1] = color.g;
     texels.c[2] = color.b;
     texels.c[3] = color.a;
+    EncodeCustomData(surface, texels.d);
     return texels;
 }
 
@@ -84,6 +142,11 @@ GBufferSurface DecodeGBuffer(const GBufferTexels& texels) noexcept {
         LinearColor::FromSRGB(Color(texels.c[0], texels.c[1], texels.c[2], texels.c[3]));
     surface.baseColor = Vec3(color.r, color.g, color.b);
     surface.ambientOcclusion = color.a;
+    // D는 D 모델만 읽는다(UE HasCustomGBufferData ? D : 0 — 셰이더 DecodeGBuffer와 같다).
+    if (ShadingModelUsesGBufferD(surface.shadingModel)) {
+        DecodeCustomData(texels.d, surface);
+    }
+
     return surface;
 }
 

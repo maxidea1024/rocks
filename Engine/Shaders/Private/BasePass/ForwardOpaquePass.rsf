@@ -4,15 +4,44 @@
 // alpha는 확산 세기 — Unlit은 0, BasePassPixelShader.usf:2486–2496). RS1d(24.5절)부터 DefaultLit 표면은
 // Forward+ 직접광(directional + light grid 셀의 local — Lighting/ForwardLighting.rsh)을 emissive에 더한다.
 // 마스크면 늘 clip하고(prepass 없는 프로필 — 21.12절), PDO면 prepass와 같은 깊이를 쓰고 그 깊이의 점에서
-// 조명한다(25.3절 RS2a). 렌더 경로 집합에 ForwardPlus가 있을 때만 컴파일한다(25.2절).
+// 조명한다(25.3절 RS2a). 렌더 경로 집합에 ForwardPlus가 있을 때만 컴파일한다(25.2절). decal에 응답하는
+// 머티리얼은 조명 전에 DBuffer를 적용한다(30.5절 RS7d3).
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
+#include "/Engine/Shared/DecalDefinitions.h"
+#include "/Engine/Private/Decal/DBufferDecodeShared.rsh"
 
 VertexInputVaryings ForwardOpaqueVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     return MeshPassMaterialVertex(input, instanceId);
+}
+
+// DBuffer decal을 표면에 적용한다(UE BasePassPixelShader.usf:1109–1135 — 수신 인스턴스 ∧ 머티리얼 decal
+// 응답 ∧ SingleLayerWater 아님, 이 pass는 불투명·마스크만). 법선은 조명이 읽는 pixelNormal(UE
+// MaterialParameters.WorldNormal)에 적용하고 반사 벡터를 다시 계산한다. DBuffer는 화면 AO처럼 텍스처 크기
+// 배율로 Load한다(decal이 없는 view는 clear 값 1×1).
+void ForwardApplyDBuffer(inout MaterialInputs inputs, inout SurfaceAttributes surface) {
+#if MATERIAL_DECAL_RESPONSE_COLOR || MATERIAL_DECAL_RESPONSE_NORMAL || MATERIAL_DECAL_RESPONSE_ROUGHNESS
+    const bool singleLayerWater = (MATERIAL_SHADING_MODELS & (1u << ShadingModelSingleLayerWater)) != 0u;
+    if (singleLayerWater || (MeshDraw.drawFlags & MESH_DRAW_FLAG_RECEIVES_DECALS) == 0u) {
+        return;
+    }
+
+    uint width = 0u;
+    uint height = 0u;
+    dbufferA.GetDimensions(width, height);
+    const int2 texel = int2(trunc(inputs.svPosition.xy * invBufferSize * float2(width, height)));
+    const DBufferData data = DecodeDBufferData(dbufferA.Load(int3(texel, 0)), dbufferB.Load(int3(texel, 0)),
+                                               dbufferC.Load(int3(texel, 0)));
+    ApplyDBufferData(data, inputs.pixelNormal, surface.subsurfaceColor, surface.roughness, surface.baseColor,
+                     surface.metallic, surface.specular);
+#if MATERIAL_DECAL_RESPONSE_NORMAL
+    inputs.reflectionVector =
+        -inputs.cameraVector + inputs.pixelNormal * dot(inputs.pixelNormal, inputs.cameraVector) * 2.0;
+#endif
+#endif
 }
 
 void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
@@ -21,13 +50,27 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
                         ,
                         out float depth : SV_Depth
 #endif
+#if MATERIAL_USE_ALPHA_TO_COVERAGE
+                        ,
+                        out uint coverage : SV_Coverage
+#endif
 ) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    // alpha-to-coverage면 depth pass와 같은 표본 coverage를 낸다(31.10절 RS8c1 — UE BasePassPixelShader.usf
+    // OutCoverage). early pass에서 깊이를 쓴 마스크 머티리얼은 Equal 깊이(결정 RB3)라 덮이지 않은 표본이
+    // 시험에서 떨어지지만, Equal이 아닌 깊이 상태로 그려도 덮임이 depth pass와 같게 늘 낸다.
+#if MATERIAL_USE_ALPHA_TO_COVERAGE
+    coverage = MeshPassMaskedCoverage(inputs);
+#else
     MeshPassClipMask(inputs);
-    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+#endif
+    SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
+    ForwardApplyDBuffer(inputs, surface);
+    // shading model별 범위 규칙(UE SetGBufferForShadingModel — DBuffer 적용 뒤, GBuffer pass와 같은 값)이다.
+    surface = ApplyShadingModelSurfaceRules(surface);
     // alpha는 0이다(UE 불투명 base pass alpha는 SSS 분리용 확산 세기 — SSS 모델이 생길 때 채운다).
     const float3 direct = ForwardDirectLighting(inputs, surface);
     // sky light(30.2절 RS7a2)다. 화면 AO는 불투명·마스크만 곱한다(30.4절 RS7c2 — UE MATERIALBLENDING_SOLID·MASKED).

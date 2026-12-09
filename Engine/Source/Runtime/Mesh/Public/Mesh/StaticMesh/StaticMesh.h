@@ -63,44 +63,62 @@ public:
 
     // ---- 에디터 데이터(UE WITH_EDITORONLY_DATA) ----
 #if ROCKS_WITH_EDITOR_DATA
-    ROCKS_PROPERTY(EditorOnly) Array<StaticMeshSourceLod> sourceLods;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedSize)
+    Array<StaticMeshSourceLod> sourceLods;
     // 섹션 정보 표다((lod, section) 엄격 증가 — UE SectionInfoMap).
-    ROCKS_PROPERTY(EditorOnly) Array<MeshSectionInfoEntry> sectionInfo;
-    ROCKS_PROPERTY(EditorOnly) bool autoComputeLodScreenSize = true;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "Sections", FixedSize,
+                   ElementTitle = "LOD {lod} Section {section}")
+    Array<MeshSectionInfoEntry> sectionInfo;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings",
+                   DisplayName = "Auto Compute LOD Distances")
+    bool autoComputeLodScreenSize = true;
     // 메시 LOD 그룹 이름이다(None = 그룹 없음, 표는 TargetProfile 메시 LOD 그룹 — 보존).
-    ROCKS_PROPERTY(EditorOnly) Name lodGroup;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LOD Group")
+    Name lodGroup;
     // 가상 기하 설정이다(UE NaniteSettings — 보존).
-    ROCKS_PROPERTY(EditorOnly) VirtualGeometrySettings virtualGeometry;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Nanite Settings", FlattenStruct)
+    VirtualGeometrySettings virtualGeometry;
     // 복잡 충돌에 쓸 다른 메시다(UE ComplexCollisionMesh — 보존, 물리 쿠킹 단계에서 Build 의존).
-    ROCKS_PROPERTY(EditorOnly) ObjectRef<StaticMesh> complexCollisionMesh;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Collision")
+    ObjectRef<StaticMesh> complexCollisionMesh;
     // distance field 대체 메시다(UE DistanceFieldReplacementMesh — 보존, GI 단계에서 Build 의존).
-    ROCKS_PROPERTY(EditorOnly) ObjectRef<StaticMesh> distanceFieldReplacementMesh;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Build Settings")
+    ObjectRef<StaticMesh> distanceFieldReplacementMesh;
 #endif
 
     // ---- 저장(쿠킹에도 남음) ----
-    ROCKS_PROPERTY() StructRefArray<MeshMaterialSlot> materialSlots;
+    ROCKS_PROPERTY(Edit, Category = "Material Slots", ElementTitle = "slotName")
+    StructRefArray<MeshMaterialSlot> materialSlots;
     ROCKS_PROPERTY() Array<MeshSocket> sockets;
     ROCKS_PROPERTY() SimpleCollision simpleCollision;
-    ROCKS_PROPERTY() CollisionComplexity complexity = CollisionComplexity::Default;
+    ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Collision Complexity")
+    CollisionComplexity complexity = CollisionComplexity::Default;
     // 메시 기본 충돌 값이다(UE BodySetup DefaultInstance의 profile·충돌 켬·object type·응답 —
     // useDefaultCollision 컴포넌트가 쓴다, PhysicsModule 7.1.28절).
-    ROCKS_PROPERTY() BodyCollisionDefaults defaultCollision;
+    ROCKS_PROPERTY(Edit, Category = "Collision", FlattenStruct)
+    BodyCollisionDefaults defaultCollision;
     // 충돌에 쓸 LOD 번호다(쓰는 쪽이 [0, LOD 수 − 1]로 자른다 — UE와 같다).
-    ROCKS_PROPERTY() int32 lodForCollision = 0;
+    ROCKS_PROPERTY(Edit, Category = "General Settings", DisplayName = "LOD For Collision")
+    int32 lodForCollision = 0;
     // 충돌을 양면으로 다룬다(UE BodySetup bDoubleSidedGeometry).
-    ROCKS_PROPERTY() bool doubleSidedGeometry = false;
+    ROCKS_PROPERTY(Edit, Category = "Collision") bool doubleSidedGeometry = false;
     // 메시 body 물리 재질이다(UE BodySetup PhysMaterial — hard 참조라 메시와 함께 로드, 없으면
     // null). body override 다음 우선순위다(PhysicsModule 7.1.31절 PH7a2).
-    ROCKS_PROPERTY() ObjectRef<PhysicalMaterial> physicalMaterial;
+    ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Simple Collision Physical Material")
+    ObjectRef<PhysicalMaterial> physicalMaterial;
     // lightmap 설정이다(보존 — 라이트맵 단계).
-    ROCKS_PROPERTY() int32 lightMapResolution = StaticMeshDefaultLightMapResolution;
-    ROCKS_PROPERTY() int32 lightMapCoordinateIndex = 0;
+    ROCKS_PROPERTY(Edit, Category = "General Settings", Max = 4096)
+    int32 lightMapResolution = StaticMeshDefaultLightMapResolution;
+    ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced, SliderMin = 0, SliderMax = 3)
+    int32 lightMapCoordinateIndex = 0;
     // bounds 확장이다(cm — 확장 bounds는 StaticMeshExtendedBounds가 계산한다).
-    ROCKS_PROPERTY() Vec3d positiveBoundsExtension {};
-    ROCKS_PROPERTY() Vec3d negativeBoundsExtension {};
+    ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d positiveBoundsExtension {};
+    ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d negativeBoundsExtension {};
     // 최소 LOD·스트리밍 LOD 수다(쿠킹은 대상 프로파일 값 — 5.5.2절 9).
-    ROCKS_PROPERTY() PerPlatformInt32 minLod;
-    ROCKS_PROPERTY() PerPlatformInt32 numStreamedLods;
+    ROCKS_PROPERTY(Edit, Category = "LOD Settings", DisplayName = "Minimum LOD")
+    PerPlatformInt32 minLod;
+    ROCKS_PROPERTY(Edit, Category = "LOD Settings", DisplayName = "Num Streamed LODs")
+    PerPlatformInt32 numStreamedLods;
 
     // ---- 쿠킹 데이터(쿠킹 처리기가 채운다 — MA2b2) ----
     ROCKS_PROPERTY() StaticMeshRenderData renderData;

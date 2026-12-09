@@ -234,7 +234,7 @@
 
 **GI는 두 축으로 고른다.**
 - **정적 조명**: None 또는 Baked(라이트맵·베이크 프로브·reflection capture).
-- **동적 GI**: None·VoxelConeTracing(SVOGI 계열)·DynamicGI(Lumen 유사)·RayTraced 가운데 하나다. 장치에 능력이 없으면 정해진 순서로 낮춘다.
+- **동적 GI**: None·VoxelConeTracing(SVOTI 형태)·Radia(Lumen 유사)·RayTraced 가운데 하나다. 장치에 능력이 없으면 정해진 순서로 낮춘다.
 - 두 축을 함께 켤 수 있다. 같은 빛을 두 번 더하지 않는다.
 - **PathTracing**은 GI 방식이 아니다. 래스터 경로 전체를 대신하는 별도 렌더 모드다(reference·영상 출력).
 

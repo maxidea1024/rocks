@@ -28,7 +28,7 @@ uint32 Smaller(uint32 left, uint32 right) noexcept {
 
 } // namespace
 
-void GlesDevice::QueryDeviceCaps(bool desktopContext) noexcept {
+void GlesDevice::QueryDeviceCaps(bool desktopContext, bool clipControl) noexcept {
     DeviceLimits& limits = caps_.limits;
     limits.vertex.constantBuffers = Query(gl_, GL_MAX_VERTEX_UNIFORM_BLOCKS);
     limits.vertex.sampledTextures = Query(gl_, GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS);
@@ -101,6 +101,7 @@ void GlesDevice::QueryDeviceCaps(bool desktopContext) noexcept {
     features.depthBiasClamp = false;
     // alpha-to-coverage와 타깃별 블렌드(glBlendFuncSeparatei 등)는 ES 3.2 core다.
     features.alphaToCoverage = true;
+    features.sampleRateShading = true;
     features.independentBlend = true;
     // ES에는 VS 층 출력 확장이 없다(데스크톱 context의 ARB 확장은 ES 판정에 쓰지 않는다).
     features.vertexViewportLayerOutput = false;
@@ -124,16 +125,18 @@ void GlesDevice::QueryDeviceCaps(bool desktopContext) noexcept {
     features.shaderModel = 0;
     apiVersion_ = Query(gl_, GL_MAJOR_VERSION) * 100 + Query(gl_, GL_MINOR_VERSION) * 10;
     // 형식 장치 요구 비트다(DeviceFeatures::shaderDeviceRequirements). 데스크톱 core context는
-    // ARB_ES3_2_compatibility·ARB_clip_control이 있어야 만들어진다(WglPlatform).
+    // ARB_ES3_2_compatibility·ARB_clip_control이 있어야 만들어지고(WglPlatform) 그 확장으로 ES 3.2
+    // 셰이더를 받는다. Windows ES context는 EXT_clip_control이 있어야 만들어진다. clipControl은
+    // 플랫폼이 클립 공간을 glClipControl로 맞췄는가다(GLES31_PC 요구 — Renderer 31.10절 RS8c2).
     constexpr uint32 DesktopGl4_3 = 430;
     constexpr uint32 Es3_2 = 320;
-    uint32 requirements = 0;
+    uint32 requirements = clipControl ? shader::DeviceRequiresGlClipControl : 0u;
     if (desktopContext) {
-        requirements = shader::DeviceRequiresGlArbEs32Compatibility |
-                       shader::DeviceRequiresGlArbClipControl |
-                       (apiVersion_ >= DesktopGl4_3 ? shader::DeviceRequiresOpenGL4_3 : 0u);
+        requirements |= shader::DeviceRequiresGlArbEs32Compatibility |
+                        shader::DeviceRequiresOpenGLES3_2 |
+                        (apiVersion_ >= DesktopGl4_3 ? shader::DeviceRequiresOpenGL4_3 : 0u);
     } else if (apiVersion_ >= Es3_2) {
-        requirements = shader::DeviceRequiresOpenGLES3_2;
+        requirements |= shader::DeviceRequiresOpenGLES3_2;
     }
 
     features.shaderDeviceRequirements = requirements;
@@ -148,7 +151,7 @@ void GlesDevice::QueryDeviceCaps(bool desktopContext) noexcept {
             continue;
         }
 
-        const GlesTextureFormat* entry = FindTextureFormat(pixelFormat);
+        const GlesTextureFormat* entry = FindTextureFormat(pixelFormat, features_);
         if (entry == nullptr) {
             continue;
         }
@@ -240,7 +243,7 @@ Result<BufferViewHandle> GlesDevice::CreateBufferView(BufferHandle handle,
                             ? GetPixelFormatInfo(desc.format).shaderType
                             : PixelShaderType::None;
     if (desc.kind == BufferViewKind::Typed) {
-        const GlesTextureFormat* format = FindTextureFormat(desc.format);
+        const GlesTextureFormat* format = FindTextureFormat(desc.format, features_);
         gl_.GenTextures(1, &record.texture);
         gl_.ActiveTexture(GL_TEXTURE0 + UploadTextureUnit);
         gl_.BindTexture(GL_TEXTURE_BUFFER, record.texture);
@@ -447,7 +450,7 @@ bool GlesDevice::ApplySlots(const PipelineRecord& pipeline) noexcept {
             }
 
             if (view->kind == BufferViewKind::Typed) {
-                const GlesTextureFormat* format = FindTextureFormat(view->format);
+                const GlesTextureFormat* format = FindTextureFormat(view->format, features_);
                 gl_.BindImageTexture(location, view->texture, 0, GL_FALSE, 0, GL_READ_WRITE,
                                      format->internalFormat);
             } else {
@@ -466,13 +469,16 @@ bool GlesDevice::ApplySlots(const PipelineRecord& pipeline) noexcept {
                 break;
             }
 
-            const GlesTextureFormat* format = FindTextureFormat(view->format);
+            const GlesTextureFormat* format = FindTextureFormat(view->format, features_);
             const bool layers = view->dimension == TextureDimension::Texture2DArray ||
                                 view->dimension == TextureDimension::Texture3D ||
                                 IsCubeDimension(view->dimension);
-            // 확장 texture view로 만든 쓰기 view(층 일부)는 자기 텍스처의 level 0·모든 층이다.
+            // 확장 texture view로 만든 쓰기 view(층 일부)는 자기 텍스처의 level 0·모든 층이다. 확장
+            // 없는 층 일부(둘 이상) view도 level의 모든 층이다(셰이더가 TextureViewBaseSlice를
+            // 더한다). 층 하나만 고른 view는 그 층의 2D 이미지다.
             const bool ownView = view->ownsTexture;
-            const bool layered = layers && (ownView || view->viewRange.sliceCount == view->slices);
+            const bool layered = layers && (ownView || view->viewRange.sliceCount == view->slices ||
+                                            !view->singleLayerWrite);
             // imageCube·imageCubeArray(RWTextureCube, ShaderSystem 16.1절 SH2g)는 모든 면을 묶어야
             // 한다. 층 일부만 고른 view는 GLES가 그렇게 묶을 수 없으므로 비워 둔다(면 하나만 고른
             // view는 그 층의 2D 이미지라 RWTexture2D로 쓴다).

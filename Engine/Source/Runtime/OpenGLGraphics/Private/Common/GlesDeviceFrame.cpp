@@ -297,14 +297,18 @@ void GlesDevice::BindPassTexture(const TextureRecord& record, GLuint unit) noexc
     }
 
     // 성분 대응도 텍스처 객체 상태(view와 원 텍스처가 공유)라 묶을 때마다 정한다. 사용자
-    // swizzle(record.swizzle)을 형식 흉내(A8 = R8 + (0, 0, 0, R))·스텐실 plane 대응 위에 합성해
-    // 채널별 TEXTURE_SWIZZLE_R/G/B/A로 둔다(TEXTURE_SWIZZLE_RGBA는 ES에 없다).
+    // swizzle(record.swizzle)을 형식 흉내(A8 = R8 + (0, 0, 0, R), BGRA = RGBA 저장소 + (B, G, R,
+    // A))· 스텐실 plane 대응 위에 합성해 채널별 TEXTURE_SWIZZLE_R/G/B/A로
+    // 둔다(TEXTURE_SWIZZLE_RGBA는 ES에 없다).
     ChannelSwizzle inner;
-    const GlesTextureFormat* format = FindTextureFormat(record.format);
+    const GlesTextureFormat* format = FindTextureFormat(record.format, features_);
     if (stencil) {
         inner = {SwizzleSource::Red, SwizzleSource::Red, SwizzleSource::Zero, SwizzleSource::One};
     } else if (format != nullptr && format->Is(GlesAlphaSwizzle)) {
         inner = {SwizzleSource::Zero, SwizzleSource::Zero, SwizzleSource::Zero, SwizzleSource::Red};
+    } else if (format != nullptr && format->Is(GlesBgraSwizzle)) {
+        inner = {SwizzleSource::Blue, SwizzleSource::Green, SwizzleSource::Red,
+                 SwizzleSource::Alpha};
     }
 
     const ChannelSwizzle applied = ComposeSwizzle(record.swizzle, inner);

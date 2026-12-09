@@ -23,6 +23,8 @@ namespace rocks::graphics {
 class CommandContext {
 public:
     // 파이프라인을 묶는다. 이미 묶인 정점 버퍼는 새 파이프라인 배치의 stride로 다시 묶인다.
+    // 그리기는 파이프라인 표본 수(PipelineDesc::sampleCount)가 지금 패스 attachment 표본 수와 같을
+    // 때만 실행하고, 아니면 무시하고 IgnoredDraws를 올린다(RenderBase 개정 76).
     virtual void SetPipeline(PipelineHandle pipeline) noexcept = 0;
 
     // firstStream부터 차례로 정점 버퍼를 묶는다(stream 0–7, offset은 버퍼 안 byte 위치). 범위 밖
@@ -227,8 +229,9 @@ public:
                                     BufferHandle source, uint64 sourceOffset,
                                     uint64 size) noexcept = 0;
 
-    // 텍스처 mip 0 전체 복사다(history·distortion용). 두 텍스처는 크기·형식이 같고 view가 아니어야
-    // 하며 지금 패스의 attachment가 아니어야 한다. 실패: stale StaleHandle, 조건 위반
+    // 텍스처 mip 0 전체 복사다(history·distortion용). 두 텍스처는 크기·형식·표본 수가 같고 view가
+    // 아니어야 하며 지금 패스의 attachment가 아니어야 한다. MSAA(표본 수 2 이상)면 표본마다 그대로
+    // 복사한다(resolve가 아니다 — UE RHICopyTexture와 같다). 실패: stale StaleHandle, 조건 위반
     // InvalidArgument.
     virtual Result<void> CopyTexture(TextureHandle destination, TextureHandle source) noexcept = 0;
 

@@ -28,7 +28,7 @@
     "interStageVectors": 16,
     "rootConstantBytes": 128
   },
-  "features": ["compute", "vertexViewportLayerOutput", "debugPixelUav"],
+  "features": ["compute", "vertexViewportLayerOutput", "debugPixelUav", "sampleRateShading"],
   "deviceRequirements": [],
   "platformClass": ["Mobile"],
   "capabilityTier": "Mobile",

@@ -15,7 +15,7 @@
 - 내부 접근 모델: pass마다 자원 접근 목록(`GraphResourceAccess`: 자원·subresource 범위·접근 상태·`NoUavBarrier` 표시)과 렌더 타깃 하나. 지금은 명시 선언 builder `GraphPassAccesses`가 목록을 만든다. 파라미터 구조체(결정 R4, 9.6절)가 들어오면 구조체 layout을 훑는 수집기가 같은 목록을 만들어 형식 지운 진입점 `RenderGraph::AddPassWithAccesses`로 넣는다(UE도 내부는 접근 목록이다, `RenderGraphBuilder.cpp:2384–2532`). 그래서 culling·수명·전이·검증은 수집 경로와 무관하다.
 - 완료 기준 상태:
   - (a) 구현·시험: 점진 culling(부수 효과·스왑체인 타깃·import 자원 쓰기는 AddPass 때, export 마지막 생산자는 Execute 때 살린다), 생산자 체인 보존.
-  - (b) 구현·시험: 기대 전이 열(attachment 포함), 읽기 → 읽기 전이 0(연속 읽기를 한 상태로 합쳐 첫 pass에서 한 번), UAV → UAV는 생략 표시가 둘 다 없을 때 UAV barrier, mip 범위별 추적과 연속 mip 묶기, 장치에 내린 열 일치와 기록 장치 검증 오류 0.
+  - (b) 구현·시험: 기대 전이 열(attachment 포함), 읽기 → 읽기 전이 0(연속 읽기를 한 상태로 합쳐 첫 pass에서 한 번 — 단 복사 읽기 `CopySource`는 `CopySource`끼리만 합친다: Vulkan은 셰이더 읽기 layout(`SHADER_READ_ONLY` — descriptor가 그 layout)과 복사 layout(`TRANSFER_SRC`)이 달라 합친 상태(`GENERAL`)를 셰이더 읽기가 다시 좁히고 그래프 추적과 어긋난다, 개정 77. pass 안에서는 `CopySource`를 Copy pass만 선언하고 Copy pass는 셰이더 읽기를 선언하지 못하므로 합친 상태가 생기지 않는다 — 장치 `CopyTexture`·`SetTexture`는 합친 상태를 받지 않는다), UAV → UAV는 생략 표시가 둘 다 없을 때 UAV barrier, mip 범위별 추적과 연속 mip 묶기, 장치에 내린 열 일치와 기록 장치 검증 오류 0.
   - (c) 구현·시험: 첫·마지막 사용 pass와 참조 수(`GraphLifetime`), 제거된 pass는 수명에 들지 않음.
   - (d) 구현·시험: 동치를 "전이를 뺀 장치 호출 열이 같고, 두 모드 모두 각 pass가 맞는 상태를 보며(기록 장치 검증 오류 0), 최종 상태가 같다"로 정했다. 읽기 병합은 앞을 내다봐야 하므로 즉시 모드는 전이가 더 많다. 병합이 없는 그래프는 전이까지 같다.
   - (e) 구현·시험: 생산 전 읽기, 한 pass 안 상충 접근, Raster pass의 UAV, Retire된 자원 import(lease 실패), 그 밖에 생산 전 export·다른 그래프 handle·pass 종류 위반.

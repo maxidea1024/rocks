@@ -769,6 +769,7 @@ Result<PipelineHandle> MetalDevice::CreatePipeline(const PipelineDesc& desc) noe
     record.depthBiasClamp = desc.raster.depthBiasClamp;
     record.depthClamp = desc.raster.depthClamp;
     record.writesDepthStencil = PipelineWritesDepthStencil(desc);
+    record.sampleCount = desc.sampleCount;
     record.swapVariant =
         desc.colorTargetCount != 0 && desc.colorFormats[0] == PixelFormat::RGBA8UnormSrgb;
     for (usize index = 0; index < desc.layout.streams.Size(); ++index) {

@@ -26,6 +26,11 @@ enum class RenderPath : uint8 {
 // 직교 기본 near·far(cm — UE OrthoNearClipPlane·OrthoFarClipPlane 기본값)다.
 inline constexpr double DefaultOrthoNearPlane = 0.0;
 inline constexpr double DefaultOrthoFarPlane = 2097152.0;
+// Subsurface 투과 기준 거리의 기본값과 범위다(m — UE r.SSS.SubSurfaceColorAsTansmittanceAtDistance
+// 기본 0.15, SceneRendering.cpp의 [0.05, 1] 자름, Renderer 32.3절 RS9a1).
+inline constexpr float DefaultSubsurfaceTransmittanceDistance = 0.15f;
+inline constexpr float MinSubsurfaceTransmittanceDistance = 0.05f;
+inline constexpr float MaxSubsurfaceTransmittanceDistance = 1.0f;
 
 struct ViewDesc {
     ViewId id;
@@ -66,6 +71,10 @@ struct ViewDesc {
     RenderPath renderPath = RenderPath::ForwardPlus;
     // 후처리 설정이다(29.2절 RS6a — 기본은 UE 기본값).
     PostSettings post;
+    // Subsurface 모델의 subsurface 색을 투과율로 보는 거리(m — 32.3절 RS9a1)다. 호스트가 설정
+    // render.subsurface.transmittance_distance를 준다. 렌더러가 [0.05, 1]로 자른다(UE와 같다),
+    // 유한해야 한다.
+    float subsurfaceTransmittanceDistance = DefaultSubsurfaceTransmittanceDistance;
 };
 
 } // namespace rocks::render
