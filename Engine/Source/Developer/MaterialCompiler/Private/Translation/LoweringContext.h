@@ -91,6 +91,9 @@ public:
     // 번역 중인 머티리얼의 기본 속성(영역·블렌드 모드)이다.
     const MaterialTraitsDesc& Traits() const noexcept;
 
+    // 노멀 입력이 tangent 공간인가다(UE IsTangentSpaceNormal — DeferredDecal은 늘, HT:4353).
+    bool TangentSpaceNormal() const noexcept;
+
     // 번역 대상이다. field를 읽은 항목으로 기록한다(6.9절 MS2b3 — 쿠킹 번역 키).
     const MaterialTranslationTarget& Target(MaterialTargetField field) noexcept;
 

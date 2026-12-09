@@ -143,11 +143,35 @@ TEST(MaterialSurface_RepresentativeNormal) {
     REQUIRE(normal != nullptr);
     REQUIRE(field != nullptr);
     CHECK(normal->value == field->value);
-    const IrValue& normalized = ValueOf(out, normal->value);
-    CHECK(normalized.op == IrOp::Normalize);
-    const IrValue& world = ValueOf(out, normalized.operands[0]);
+    // tangent 공간 노멀은 UE TransformTangentNormalToWorld(정규화 포함) 하나다(Renderer 30.5절 개정
+    // 136 — decal pass가 decal 법선 변환으로 공급한다).
+    const IrValue& world = ValueOf(out, normal->value);
     CHECK(world.op == IrOp::Extern);
-    CHECK(world.immediate[0] == ContextIndex("TransformTangentVectorToWorld"));
+    CHECK(world.immediate[0] == ContextIndex("TransformTangentNormalToWorld"));
+
+    // world 공간 노멀은 정규화다. DeferredDecal은 tangentSpaceNormal이 거짓이어도 tangent
+    // 공간이다(UE IsTangentSpaceNormal).
+    MaterialTraitsDesc worldSpace = Traits();
+    worldSpace.tangentSpaceNormal = false;
+    MaterialTranslation worldOut(env.allocator);
+    REQUIRE(Translate(fixture, worldSpace, worldOut));
+    REQUIRE(worldOut.succeeded);
+    const IrResult* worldNormal = FindEntry(worldOut, IrEntry::Normal, "Normal");
+    REQUIRE(worldNormal != nullptr);
+    CHECK(ValueOf(worldOut, worldNormal->value).op == IrOp::Normalize);
+    MaterialTraitsDesc decal = Traits(BlendMode::Translucent, MaterialDomain::DeferredDecal);
+    decal.tangentSpaceNormal = false;
+    GraphFixture decalFixture(env);
+    const Guid decalPreset = AddPreset(decalFixture, ShadingModelPreset::DefaultLit);
+    decalFixture.Connect(AddVarying(decalFixture, 0.5f), "Result", decalPreset, "Normal");
+    decalFixture.Connect(decalPreset, "Result", OutputNodeId, "Surface");
+    MaterialTranslation decalOut(env.allocator);
+    REQUIRE(Translate(decalFixture, decal, decalOut));
+    REQUIRE(decalOut.succeeded);
+    const IrResult* decalNormal = FindEntry(decalOut, IrEntry::Normal, "Normal");
+    REQUIRE(decalNormal != nullptr);
+    CHECK(ValueOf(decalOut, decalNormal->value).immediate[0] ==
+          ContextIndex("TransformTangentNormalToWorld"));
 }
 
 // 대표 노멀 경로에 PixelNormal이 닿으면 UE 문구의 순환 오류다. 다른 칸에서 읽는 것은 된다.

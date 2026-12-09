@@ -796,6 +796,12 @@ constexpr MaterialContextValue ContextValues[] = {
                  MaterialContextValueForm::Function, 1, MaterialContextFeature::Vertex,
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
                  MaterialDerivative::NotAware, {}, false),
+    // UE TransformTangentNormalToWorld(MaterialTemplate.ush:4225–4247 — 표면 노멀·tangent 입력의
+    // tangent → world, 정규화. decal은 decal 법선 변환 — Renderer 30.5절 개정 136).
+    ContextValue("TransformTangentNormalToWorld", "", MaterialPinType::Float3,
+                 MaterialContextValueForm::Function, 1, MaterialContextFeature::Vertex,
+                 AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
+                 MaterialDerivative::NotAware, {}, false),
     // UE mul((float3x3)Parameters.TangentToWorld, A)(World·TranslatedWorld → Tangent).
     ContextValue("TransformWorldVectorToTangent", "", MaterialPinType::Float3,
                  MaterialContextValueForm::Function, 1, MaterialContextFeature::Vertex,
