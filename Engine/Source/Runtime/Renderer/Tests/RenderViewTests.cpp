@@ -634,17 +634,25 @@ TEST(Renderer_VelocityBatchesHoldMovingRowsOnly) {
     renderer_test::TestMaterialContext context;
     renderer.SetMaterialContext(&context.context);
     renderer_test::TestMaterial material(allocator, {});
-    REQUIRE(material.ready);
+    renderer_test::TestMaterialOptions translucentOptions;
+    translucentOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterial translucent(allocator, translucentOptions);
+    REQUIRE(material.ready && translucent.ready);
+    constexpr render::RenderMaterialId translucentId{SlotHandle{5, 1}};
     const render::RenderMaterialAdd materialAdds[] = {
-        {renderer_test::DrawMaterialId, material.Desc()}};
+        {renderer_test::DrawMaterialId, material.Desc()}, {translucentId, translucent.Desc()}};
     TestMesh mesh;
     const RenderMeshAdd meshAdd{RenderMeshId{SlotHandle{0, 1}}, mesh.desc};
+    auto transparentInstance = InstanceAt(Mat4d::Translation(Vec3d(550.0, -100.0, 0.0)));
+    const render::RenderMaterialId translucentSlots[] = {translucentId};
+    transparentInstance.sectionMaterials = translucentSlots;
     const RenderInstanceAdd adds[] = {{RenderInstanceId{SlotHandle{0, 1}},
                                        InstanceAt(Mat4d::Translation(Vec3d(500.0, 0.0, 0.0)))},
                                       {RenderInstanceId{SlotHandle{1, 1}},
                                        InstanceAt(Mat4d::Translation(Vec3d(600.0, 100.0, 0.0)))},
                                       {RenderInstanceId{SlotHandle{2, 1}},
-                                       InstanceAt(Mat4d::Translation(Vec3d(700.0, -100.0, 0.0)))}};
+                                       InstanceAt(Mat4d::Translation(Vec3d(700.0, -100.0, 0.0)))},
+                                      {RenderInstanceId{SlotHandle{3, 1}}, transparentInstance}};
     ViewDesc view = PerspectiveView();
     RendererFramePacket packet;
     packet.scene = Scene;
@@ -679,6 +687,11 @@ TEST(Renderer_VelocityBatchesHoldMovingRowsOnly) {
     REQUIRE(moved.velocityBatches[0].count == 1);
     CHECK(renderer.InstanceIndices()[moved.velocityBatches[0].offset] ==
           renderer.FindGpuScene(Scene)->GpuRowOf(0));
+
+    // 동적 불투명 객체와 반투명 객체가 함께 보여도 GPU 간추리기 범위에 빈칸이 생기면 안 된다.
+    REQUIRE(moved.translucentBatches.Size() == 1);
+    CHECK(moved.translucentBatches[0].offset ==
+          moved.velocityBatches[0].offset + moved.velocityBatches[0].count);
 
     // 이동 다음 프레임: 이전 = 현재.
     packet.changes = render::SceneChangeList{};

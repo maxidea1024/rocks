@@ -133,7 +133,25 @@ Result<void> ImportInterchange(AssetImportContext& context, TypeId type, MeshRea
         skinLod.build.recomputeNormals = lod.build.recomputeNormals;
         skinLod.build.recomputeTangents = lod.build.recomputeTangents;
         skinLod.screenSize = 1;
+        Array<SkeletonImportCurve> morphCurves(mesh.source.GetAllocator());
+        for (const auto& clip : mesh.clips) {
+            for (const auto& curve : clip.morphCurves) {
+                bool present = false;
+                for (const auto& known : morphCurves) {
+                    present |= known.name == curve.name.View();
+                }
+
+                if (!present) {
+                    if (auto added = morphCurves.TryPushBack({curve.name.View(), false, true});
+                        !added) {
+                        return added;
+                    }
+                }
+            }
+        }
+
         SkeletalMeshImportSpec skinSpec;
+        skinSpec.skeletonCurves = morphCurves.View();
         skinSpec.bones = mesh.bones.View();
         skinSpec.slots = spec.slots;
         skinSpec.lods = {&skinLod, 1};
@@ -176,7 +194,18 @@ Result<void> ImportInterchange(AssetImportContext& context, TypeId type, MeshRea
                 if (!animation) {
                     return Result<void>::Failure(animation.Error());
                 }
+                Array<ClipImportCurve> curves(allocator);
+                for (const auto& morph : clip.morphCurves) {
+                    ClipImportCurve curve;
+                    curve.name = morph.name.View();
+                    curve.curve = &morph.curve;
+                    if (auto added = curves.TryPushBack(curve); !added) {
+                        return added;
+                    }
+                }
+
                 AnimationClipImportSpec animationSpec;
+                animationSpec.curves = curves.View();
                 animationSpec.skeletonOutput = skeleton;
                 animationSpec.frameRate = clip.rate;
                 animationSpec.targetFrameRate = clip.rate;

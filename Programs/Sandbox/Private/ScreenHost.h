@@ -71,7 +71,8 @@ enum class ScreenCameraPath : uint8 {
     Cut,
     // 늘 플레이어 카메라이고 ScreenPathCutFrame 프레임 view가 cut이다(Cut의 비교 기준).
     CutReference,
-    Atrium
+    Atrium,
+    Portrait
 };
 
 // 카메라 경로 값이다(29.9절 RS6d3): rotate yaw 0.5°·프레임(60프레임 30° — 큰 카메라 이동 75°
@@ -86,6 +87,10 @@ inline constexpr double ScreenPathCutYaw = 60.0;
 inline constexpr char ScreenPathCutLog[] = "Camera path cut applied";
 
 // --camera-path 값(rotate·fast·cut·cut-reference)을 푼다. 모르는 이름이면 false다.
+inline bool IsPreviewCameraPath(ScreenCameraPath path) noexcept {
+    return path == ScreenCameraPath::Atrium || path == ScreenCameraPath::Portrait;
+}
+
 bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept;
 
 // 장치를 만든다(Auto는 위 순서로 시도). 실패는 Warning(생성 보고의 단계·원인)과 그 오류다.
@@ -201,6 +206,7 @@ public:
         cameraPath_ = path;
         cameraPathFocus_ = focus;
         cameraPathStart_ = 0;
+        cameraPathShot_ = IndexNone;
     }
 
     // 렌더 lane을 시작하고 창 표면(스왑체인)을 만든다. 창 표면 생성은 lane 시작(엔진 셰이더
@@ -360,6 +366,7 @@ private:
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
     rocks::Vec3d cameraPathFocus_;
     uint64 cameraPathStart_ = 0;
+    usize cameraPathShot_ = IndexNone;
     // 이번 장면 view가 cut인가(카메라 경로 — SceneViewOf가 ViewDesc::cut에 준다)다.
     bool sceneCut_ = false;
     bool scenesWarned_ = false;

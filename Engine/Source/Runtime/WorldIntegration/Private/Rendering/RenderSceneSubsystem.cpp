@@ -297,7 +297,8 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
                         return;
                     }
 
-                    if (auto updated = connection_->UpdateSkin(primitive.mesh, pose);
+                    if (auto updated =
+                            connection_->UpdateSkin(primitive.mesh, pose, component.MorphWeights());
                         !updated && !primitive.skinUpdateReported) {
                         primitive.skinUpdateReported = true;
                         Log::Warning(LogRenderScene, "CPU skinning buffer update failed: {Error}",

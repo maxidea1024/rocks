@@ -4,6 +4,8 @@
 #include <AssetRuntime/Package.h>
 #include <AnimationRuntime/SkinningMatrix.h>
 #include <Core/Diagnostics/Log.h>
+#include <Base/Endian.h>
+#include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
@@ -19,6 +21,14 @@
 namespace rocks {
 
 struct CpuSkinMesh {
+    struct VertexDelta {
+        Vec3 position;
+        Vec3 normal;
+    };
+
+    Array<SkinnedMorphTarget> morphTargets;
+    Array<VertexDelta> morphDeltas;
+    Array<float> previousWeights;
     MeshRenderStream positions;
     MeshRenderStream basis;
     MeshRenderStream boneIndices;
@@ -31,7 +41,9 @@ struct CpuSkinMesh {
     bool wideIndices = false;
     bool wideWeights = false;
 
-    explicit CpuSkinMesh(Allocator& allocator) noexcept : previous(allocator) {
+    explicit CpuSkinMesh(Allocator& allocator) noexcept
+        : morphTargets(allocator), morphDeltas(allocator), previousWeights(allocator),
+          previous(allocator) {
     }
 };
 
@@ -257,6 +269,11 @@ void StaticMeshRenderCache::Upload(AssetId mesh, Entry& entry) noexcept {
                     return Result<render::RenderBlob>::Failure(!skin ? skin.Error() : rest.Error());
                 }
 
+                if (auto copied = skin.Value()->morphTargets.TryAppend(lod.morphTargets.View());
+                    !copied) {
+                    return Result<render::RenderBlob>::Failure(copied.Error());
+                }
+
                 entry.skin = Move(skin.Value());
                 entry.skin->rest = Move(rest.Value());
                 entry.skin->positions = lod.positions;
@@ -340,19 +357,25 @@ void StaticMeshRenderCache::Upload(AssetId mesh, Entry& entry) noexcept {
     }
 }
 
-Result<void> StaticMeshRenderCache::UpdateSkin(AssetId instance,
-                                               Span<const SkinningMatrix> pose) noexcept {
+Result<void> StaticMeshRenderCache::UpdateSkin(AssetId instance, Span<const SkinningMatrix> pose,
+                                               Span<const float> morphWeights) noexcept {
     Entry* entry = entries_.Find(instance);
     if (entry == nullptr || !entry->skin || entry->info.state != StaticMeshRenderState::Ready) {
         return Result<void>::Success();
     }
 
     auto& skin = *entry->skin;
-    if (pose.Size() != skin.boneCount) {
+    if (pose.Size() != skin.boneCount ||
+        (!morphWeights.IsEmpty() && morphWeights.Size() != skin.morphTargets.Size())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (skin.previous.Size() == pose.Size() &&
+    const bool sameMorphWeights =
+        skin.previousWeights.Size() == morphWeights.Size() &&
+        (morphWeights.IsEmpty() ||
+         platform::MemoryEquals(skin.previousWeights.Data(), morphWeights.Data(),
+                                morphWeights.Size() * sizeof(float)));
+    if (sameMorphWeights && skin.previous.Size() == pose.Size() &&
         platform::MemoryEquals(skin.previous.Data(), pose.Data(),
                                pose.Size() * sizeof(SkinningMatrix))) {
         return Result<void>::Success();
@@ -370,6 +393,41 @@ Result<void> StaticMeshRenderCache::UpdateSkin(AssetId instance,
     auto previous = skin.previous.TryEnsureCapacity(pose.Size());
     if (!previous) {
         return previous;
+    }
+
+    if (auto capacity = skin.previousWeights.TryEnsureCapacity(morphWeights.Size()); !capacity) {
+        return capacity;
+    }
+
+    // 모프 변화량은 바인드 공간 값이다. 위치와 법선에 더한 다음 본 행렬을 적용한다.
+    skin.morphDeltas.Clear();
+    for (usize target = 0; target < morphWeights.Size(); ++target) {
+        const float weight = morphWeights[target];
+        const auto& morph = skin.morphTargets[target];
+        if (weight == 0.0f || morph.deltaCount == 0) {
+            continue;
+        }
+
+        if (skin.morphDeltas.IsEmpty()) {
+            if (auto resized = skin.morphDeltas.TryResize(skin.vertexCount); !resized) {
+                return resized;
+            }
+        }
+
+        const uint8* delta = rest.Data() + morph.deltas.offset;
+        constexpr usize positionOffset = sizeof(uint32);
+        constexpr usize normalOffset = positionOffset + 4 * sizeof(uint16);
+        auto readDelta = [](const uint8* data) {
+            return Vec3(
+                Float16::FromBits(LoadLittleEndian<uint16>(data)).ToFloat(),
+                Float16::FromBits(LoadLittleEndian<uint16>(data + sizeof(uint16))).ToFloat(),
+                Float16::FromBits(LoadLittleEndian<uint16>(data + 2 * sizeof(uint16))).ToFloat());
+        };
+        for (uint32 i = 0; i < morph.deltaCount; ++i, delta += SkinnedMorphDeltaBytes) {
+            auto& vertex = skin.morphDeltas[LoadLittleEndian<uint32>(delta)];
+            vertex.position += readDelta(delta + positionOffset) * weight;
+            vertex.normal += readDelta(delta + normalOffset) * weight;
+        }
     }
 
     auto readLane = [&](const MeshRenderStream& stream, usize lane, bool wide) -> uint32 {
@@ -411,15 +469,21 @@ Result<void> StaticMeshRenderCache::UpdateSkin(AssetId instance,
             }
         };
         uint8* target = update.Value().MutableView().Data();
+        const auto change =
+            skin.morphDeltas.IsEmpty() ? CpuSkinMesh::VertexDelta{} : skin.morphDeltas[vertex];
+        position[0] += change.position.x;
+        position[1] += change.position.y;
+        position[2] += change.position.z;
         float deformed[3];
         transform(position, 1.0f, deformed);
         platform::MemoryCopy(target + posOffset - begin, deformed, sizeof(deformed));
 
-        auto writeDirection = [&]<class Packed>(usize offset, float limit) {
+        auto writeDirection = [&]<class Packed>(usize offset, float limit, Vec3 delta) {
             Packed packed[4];
             platform::MemoryCopy(packed, rest.Data() + offset, sizeof(packed));
-            const float direction[] = {static_cast<float>(packed[0]), static_cast<float>(packed[1]),
-                                       static_cast<float>(packed[2])};
+            const float direction[] = {static_cast<float>(packed[0]) + delta.x * limit,
+                                       static_cast<float>(packed[1]) + delta.y * limit,
+                                       static_cast<float>(packed[2]) + delta.z * limit};
             transform(direction, 0.0f, deformed);
             if (auto normalized = Vec3(deformed[0], deformed[1], deformed[2]).TryNormalize()) {
                 const auto& v = normalized.Value();
@@ -432,10 +496,11 @@ Result<void> StaticMeshRenderCache::UpdateSkin(AssetId instance,
         };
         for (usize item = 0; item < 2; ++item) {
             const usize offset = basisOffset + item * basisElement;
+            const Vec3 delta = item == 1 ? change.normal : Vec3{};
             if (wideBasis) {
-                writeDirection.operator()<int16>(offset, 32767.0f);
+                writeDirection.operator()<int16>(offset, 32767.0f, delta);
             } else {
-                writeDirection.operator()<int8>(offset, 127.0f);
+                writeDirection.operator()<int8>(offset, 127.0f, delta);
             }
         }
     }
@@ -444,6 +509,8 @@ Result<void> StaticMeshRenderCache::UpdateSkin(AssetId instance,
     if (posted) {
         skin.previous.Clear();
         (void)skin.previous.TryAppend(pose);
+        skin.previousWeights.Clear();
+        (void)skin.previousWeights.TryAppend(morphWeights);
     }
 
     return posted;

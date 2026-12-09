@@ -462,7 +462,7 @@ Result<void> SpawnMesh(World& world, AssetId mesh, const Transform& at,
 }
 
 constexpr float AtriumFillLux = 2.0f;
-constexpr float AtriumKeyCandelas = 62.0f;
+constexpr float AtriumKeyCandelas = 44.0f;
 
 class SandboxPreviewActor final : public Actor {
     ROCKS_NATIVE_TYPE(SandboxPreviewActor, Actor, 0x6a963710d18e4ca3ull, 0xacbee5d38b39971full)

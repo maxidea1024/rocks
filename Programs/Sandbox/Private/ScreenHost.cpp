@@ -178,8 +178,9 @@ Mat4 ToFloat(const Mat4d& matrix) noexcept {
     return out;
 }
 
-// 회랑의 아치를 훑고 캐릭터 정면으로 내려온 뒤 한 바퀴 돌아 출발 구도로 이어진다.
-void ApplyAtriumCamera(double seconds, const Vec3d& focus, CameraView& camera) noexcept {
+// 회랑 전경, 인물 트래킹, 역방향 전경, 회랑 후퇴 순으로 컷을 잇는다.
+usize ApplyPreviewCamera(ScreenCameraPath cameraPath, double seconds, const Vec3d& focus,
+                         CameraView& camera) noexcept {
     struct Key {
         Vec3d eye;
         Vec3d target;
@@ -187,28 +188,76 @@ void ApplyAtriumCamera(double seconds, const Vec3d& focus, CameraView& camera) n
     };
 
     // 위치는 캐릭터의 시작점 기준 cm다. 렌즈 값은 수평 화각이다.
-    constexpr Key path[] = {
-        {{-440, -42, 233}, {165, 0, 190}, 78}, {{-394, -35, 230}, {155, 0, 200}, 80},
-        {{-320, -19, 197}, {60, 0, 157}, 77},  {{-255, 6, 150}, {-18, 0, 104}, 71},
-        {{-268, 50, 130}, {-40, 0, 86}, 74},   {{-295, 58, 135}, {-78, 0, 87}, 76},
-        {{-220, 82, 142}, {-85, 0, 98}, 80},   {{-76, 125, 147}, {-86, 0, 116}, 87},
-        {{80, 110, 151}, {-80, 0, 97}, 80},    {{140, 60, 163}, {-80, 0, 88}, 74},
-        {{105, -44, 166}, {-80, 0, 92}, 77},   {{-38, -116, 150}, {-78, 0, 111}, 86},
-        {{-211, -113, 140}, {-39, 0, 92}, 77}, {{-334, -77, 162}, {10, 0, 103}, 69},
-        {{-413, -52, 204}, {86, 0, 156}, 74},
+    static constexpr Key entrance[] = {
+        {{-481, -32, 190}, {365, 0, 227}, 87},
+        {{-400, -47, 204}, {417, -23, 252}, 83},
+        {{-320, -24, 222}, {454, 6, 272}, 79},
+        {{-254, 1, 209}, {407, 12, 232}, 75},
     };
-    constexpr usize count = sizeof(path) / sizeof(path[0]);
-    constexpr double keySeconds = AtriumPreviewSeconds / static_cast<double>(count);
-    const double cursor = math::Fmod(seconds / keySeconds, static_cast<double>(count));
-    const usize index = static_cast<usize>(cursor);
+    static constexpr Key tracking[] = {
+        {{-225, 22, 149}, {0, 0, 111}, 57},    {{-268, 43, 139}, {-52, 0, 94}, 65},
+        {{-303, 63, 134}, {-84, 0, 93}, 67},   {{-222, 85, 147}, {-85, 0, 105}, 77},
+        {{-117, 103, 153}, {-85, 0, 123}, 79},
+    };
+    static constexpr Key reverse[] = {
+        {{260, 44, 207}, {-495, 0, 211}, 85},
+        {{226, -31, 226}, {-385, -9, 221}, 89},
+        {{107, -73, 206}, {-317, 13, 177}, 84},
+        {{17, -103, 173}, {-127, 0, 105}, 76},
+    };
+    static constexpr Key exit[] = {
+        {{-133, -106, 146}, {-55, 0, 105}, 84},
+        {{-218, -96, 142}, {-12, 0, 104}, 76},
+        {{-332, -64, 171}, {83, 0, 138}, 73},
+        {{-478, -29, 191}, {306, 0, 220}, 82},
+    };
+    static constexpr Key portrait[] = {
+        {{-226, -48, 152}, {0, 0, 139}, 35}, {{-199, -56, 149}, {0, 0, 139}, 32},
+        {{-177, -23, 142}, {0, 0, 141}, 30}, {{-181, 15, 140}, {0, 0, 140}, 31},
+        {{-208, 23, 147}, {0, 0, 137}, 34},  {{-232, -12, 152}, {0, 0, 138}, 36},
+    };
+    struct Shot {
+        Span<const Key> keys;
+        double seconds;
+    };
+    constexpr double entranceSeconds = 7.0;
+    constexpr double trackingSeconds = 9.0;
+    constexpr double reverseSeconds = 7.0;
+    constexpr double exitSeconds =
+        AtriumPreviewSeconds - entranceSeconds - trackingSeconds - reverseSeconds;
+    constexpr Shot atrium[] = {
+        {entrance, entranceSeconds},
+        {tracking, trackingSeconds},
+        {reverse, reverseSeconds},
+        {exit, exitSeconds},
+    };
+    constexpr double portraitSeconds = 12.0;
+    const bool closeup = cameraPath == ScreenCameraPath::Portrait;
+    double time = math::Fmod(seconds, closeup ? portraitSeconds : AtriumPreviewSeconds);
+    usize shotIndex = 0;
+    if (!closeup) {
+        while (time >= atrium[shotIndex].seconds && shotIndex + 1 < sizeof(atrium) / sizeof(Shot)) {
+            time -= atrium[shotIndex++].seconds;
+        }
+    }
+
+    const Shot shot = closeup ? Shot{portrait, portraitSeconds} : atrium[shotIndex];
+    const auto path = shot.keys;
+    const usize count = path.Size();
+    const usize segments = closeup ? count : count - 1;
+    const double cursor = time / shot.seconds * static_cast<double>(segments);
+    const usize index = math::Min(static_cast<usize>(cursor), segments - 1);
     const double t = cursor - static_cast<double>(index);
 
-    // 순환 Catmull-Rom 보간으로 시작과 끝에서도 속도와 시선 변화가 이어진다.
+    // 얼굴 시험은 순환 보간한다. 나머지는 각 컷 안에서만 이웃 키를 사용한다.
+    const usize previous = closeup ? (index + count - 1) % count : (index > 0 ? index - 1 : 0);
+    const usize next = (index + 1) % count;
+    const usize following = closeup ? (index + 2) % count : math::Min(index + 2, count - 1);
     auto sample = [&](auto member) {
-        const auto& a = path[(index + count - 1) % count].*member;
+        const auto& a = path[previous].*member;
         const auto& b = path[index].*member;
-        const auto& c = path[(index + 1) % count].*member;
-        const auto& d = path[(index + 2) % count].*member;
+        const auto& c = path[next].*member;
+        const auto& d = path[following].*member;
         return (b * 2.0 + (c - a) * t + (a * 2.0 - b * 5.0 + c * 4.0 - d) * (t * t) +
                 (d - a + (b - c) * 3.0) * (t * t * t)) *
                0.5;
@@ -220,6 +269,7 @@ void ApplyAtriumCamera(double seconds, const Vec3d& focus, CameraView& camera) n
     camera.rotation = Rotator<double>(
         math::RadiansToDegrees(math::Atan2(look.z, math::Sqrt(look.x * look.x + look.y * look.y))),
         math::RadiansToDegrees(math::Atan2(look.y, look.x)), 0.0);
+    return shotIndex;
 }
 
 // 제출 프레임 번호 frame의 경로 카메라로 camera를 바꾸고 그 프레임 view가 cut인지 돌려준다.
@@ -240,6 +290,7 @@ bool ApplyCameraPath(ScreenCameraPath path, uint64 frame, CameraView& camera) no
         return frame == ScreenPathCutFrame;
     case ScreenCameraPath::CutReference:
         return frame == ScreenPathCutFrame;
+    case ScreenCameraPath::Portrait:
     case ScreenCameraPath::Atrium:
     case ScreenCameraPath::None:
         return false;
@@ -276,11 +327,10 @@ bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept {
         ScreenCameraPath path;
     };
 
-    static constexpr Name Names[] = {{"rotate", ScreenCameraPath::Rotate},
-                                     {"fast", ScreenCameraPath::Fast},
-                                     {"cut", ScreenCameraPath::Cut},
-                                     {"cut-reference", ScreenCameraPath::CutReference},
-                                     {"atrium", ScreenCameraPath::Atrium}};
+    static constexpr Name Names[] = {
+        {"rotate", ScreenCameraPath::Rotate}, {"fast", ScreenCameraPath::Fast},
+        {"cut", ScreenCameraPath::Cut},       {"cut-reference", ScreenCameraPath::CutReference},
+        {"atrium", ScreenCameraPath::Atrium}, {"portrait", ScreenCameraPath::Portrait}};
     for (const Name& name : Names) {
         if (text == StringView(name.text)) {
             path = name.path;
@@ -695,15 +745,17 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         sceneCaches_->Update();
         scenes_->Update();
         sceneCamera_ = camera;
-        if (cameraPath_ == ScreenCameraPath::Atrium) {
+        if (IsPreviewCameraPath(cameraPath_)) {
             const uint64 now = platform::MonotonicNanoseconds();
             if (cameraPathStart_ == 0) {
                 cameraPathStart_ = now;
             }
 
-            ApplyAtriumCamera(static_cast<double>(now - cameraPathStart_) * 1.0e-9,
-                              cameraPathFocus_, sceneCamera_);
-            sceneCut_ = false;
+            const usize shot = ApplyPreviewCamera(
+                cameraPath_, static_cast<double>(now - cameraPathStart_) * 1.0e-9, cameraPathFocus_,
+                sceneCamera_);
+            sceneCut_ = shot != cameraPathShot_;
+            cameraPathShot_ = shot;
         } else {
             sceneCut_ = ApplyCameraPath(cameraPath_, submitted_, sceneCamera_);
         }
@@ -825,9 +877,16 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     }
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
-    if (host.cameraPath_ == ScreenCameraPath::Atrium) {
-        constexpr float atriumExposureBias = -0.18f;
-        out.post.exposureBias += atriumExposureBias;
+    if (IsPreviewCameraPath(host.cameraPath_)) {
+        // 어두운 배너가 화면을 채워도 바닥과 얼굴이 과노출되지 않도록 컷마다 같은 노출을 쓴다.
+        constexpr float exposureBias = -0.30f;
+        constexpr float bloomThreshold = 1.0f;
+        constexpr float bloomIntensity = 0.34f;
+        out.post.exposureMethod = render::AutoExposureMethod::Manual;
+        out.post.applyPhysicalCameraExposure = false;
+        out.post.exposureBias = exposureBias;
+        out.post.bloomThreshold = bloomThreshold;
+        out.post.bloomIntensity = bloomIntensity;
     }
     return true;
 }

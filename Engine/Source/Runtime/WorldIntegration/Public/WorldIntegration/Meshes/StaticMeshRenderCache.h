@@ -50,7 +50,8 @@ public:
     // 건다(항목 Loading). 오류: null id InvalidArgument, Shutdown 뒤 ShuttingDown, AssetManager
     // 요청·등록 오류(항목을 만들지 않는다), 할당 실패.
     Result<void> Acquire(AssetId mesh, AssetId skinnedSource = {}) noexcept;
-    Result<void> UpdateSkin(AssetId instance, Span<const SkinningMatrix> pose) noexcept;
+    Result<void> UpdateSkin(AssetId instance, Span<const SkinningMatrix> pose,
+                            Span<const float> morphWeights) noexcept;
     // mesh 사용자를 하나 뺀다. 0이면 버퍼 handle을 Retire하고 lease·티켓을 놓은 뒤 항목을 지운다
     // (Retire 게시 실패는 Warning). 오류: 모르는 id NotFound.
     Result<void> Release(AssetId mesh) noexcept;

@@ -3,6 +3,7 @@
 #include <TextureTools/TextureImport.h>
 #include <Core/Encoding/Base64.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Text/Json.h>
 
 namespace rocks::mesh_import::gltf_reader {
 
@@ -20,6 +21,71 @@ TextureAddress Address(cgltf_wrap_mode wrap) noexcept {
     }
 
     return wrap == cgltf_wrap_mode_mirrored_repeat ? TextureAddress::Mirror : TextureAddress::Wrap;
+}
+
+Result<bool> ReadToon(const cgltf_material& material, Allocator& allocator,
+                      SurfaceToonSettings& settings) noexcept {
+    if (material.extras.data == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    JsonDocument document(allocator);
+    if (document.Parse(material.extras.data).code != JsonErrorCode::None) {
+        return Result<bool>::Failure(ErrorCode::CorruptData);
+    }
+
+    const auto extras = document.Root();
+    if (!extras.IsObject()) {
+        return Result<bool>::Success(false);
+    }
+
+    const auto toon = extras.Find("rocksToon");
+    if (!toon.IsValid()) {
+        return Result<bool>::Success(false);
+    }
+
+    struct Parameter {
+        const char* name;
+        Vec3 SurfaceToonSettings::* field;
+    };
+    constexpr Parameter parameters[] = {
+        {"shade", &SurfaceToonSettings::shadeColor},
+        {"deepShade", &SurfaceToonSettings::deepShadeColor},
+        {"rimColor", &SurfaceToonSettings::rimColor},
+        {"direction", &SurfaceToonSettings::lightDirection},
+        {"bands", &SurfaceToonSettings::bands},
+        {"rim", &SurfaceToonSettings::rim},
+    };
+    if (!toon.IsObject()) {
+        return Result<bool>::Failure(ErrorCode::CorruptData);
+    }
+
+    for (auto parameter : parameters) {
+        const auto value = toon.Find(parameter.name);
+        if (!value.IsArray() || value.Size() != 3) {
+            return Result<bool>::Failure(ErrorCode::CorruptData);
+        }
+
+        auto x = value.At(0).TryGetDouble();
+        auto y = value.At(1).TryGetDouble();
+        auto z = value.At(2).TryGetDouble();
+        constexpr double limit = 8.0;
+        if (!x || !y || !z || math::Abs(x.Value()) > limit || math::Abs(y.Value()) > limit ||
+            math::Abs(z.Value()) > limit) {
+            return Result<bool>::Failure(ErrorCode::CorruptData);
+        }
+
+        settings.*parameter.field =
+            Vec3(static_cast<float>(x.Value()), static_cast<float>(y.Value()),
+                 static_cast<float>(z.Value()));
+    }
+
+    if (!settings.lightDirection.TryNormalize() || settings.bands.z <= 0.0f ||
+        settings.rim.y <= 0.0f) {
+        return Result<bool>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<bool>::Success(true);
 }
 
 struct AppearanceReader {
@@ -146,6 +212,12 @@ struct AppearanceReader {
             return Out::Failure(ErrorCode::Unsupported);
         }
 
+        SurfaceToonSettings toon;
+        auto usesToon = ReadToon(mat, mesh.source.GetAllocator(), toon);
+        if (!usesToon) {
+            return Out::Failure(usesToon.Error());
+        }
+
         const auto& pbr = mat.pbr_metallic_roughness;
         using Sampler = material::SamplerType;
         material::MaterialTraitsDesc traits;
@@ -200,27 +272,27 @@ struct AppearanceReader {
         };
         auto result = input("BaseColor", true, {base[0], base[1], base[2]}, pbr.base_color_texture,
                             "RGB", Sampler::Color);
-        if (result) {
+        if (result && !usesToon.Value()) {
             result = input("Metallic", false, {pbr.metallic_factor, 0, 0},
                            pbr.metallic_roughness_texture, "B", Sampler::Masks);
         }
 
-        if (result) {
+        if (result && !usesToon.Value()) {
             result = input("Roughness", false, {pbr.roughness_factor, 0, 0},
                            pbr.metallic_roughness_texture, "G", Sampler::Masks);
         }
 
-        if (result) {
+        if (result && !usesToon.Value()) {
             result = input("EmissiveColor", true, emissive * strength, mat.emissive_texture, "RGB",
                            Sampler::Color);
         }
 
-        if (result && mat.normal_texture.texture) {
+        if (result && !usesToon.Value() && mat.normal_texture.texture) {
             const float xy = mat.normal_texture.scale;
             result = input("Normal", true, {xy, xy, 1}, mat.normal_texture, "RGB", Sampler::Normal);
         }
 
-        if (result && mat.occlusion_texture.texture) {
+        if (result && !usesToon.Value() && mat.occlusion_texture.texture) {
             const float ao = mat.occlusion_texture.scale;
             result = input("AmbientOcclusion", false, {ao, 0, 0}, mat.occlusion_texture, "R",
                            Sampler::Masks, {1 - ao, 0, 0});
@@ -235,7 +307,8 @@ struct AppearanceReader {
             return Out::Failure(result.Error());
         }
 
-        return ImportSurfaceMaterial(*mesh.context, key, traits, inputs.View());
+        return ImportSurfaceMaterial(*mesh.context, key, traits, inputs.View(),
+                                     usesToon.Value() ? &toon : nullptr);
     }
 };
 

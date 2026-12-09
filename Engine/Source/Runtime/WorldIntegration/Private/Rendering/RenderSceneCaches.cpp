@@ -17,9 +17,9 @@ Result<void> RenderSceneCaches::AcquireSkinnedMesh(AssetId instance, AssetId mes
     return meshes_.Acquire(instance, mesh);
 }
 
-Result<void> RenderSceneCaches::UpdateSkin(AssetId instance,
-                                           Span<const SkinningMatrix> pose) noexcept {
-    return meshes_.UpdateSkin(instance, pose);
+Result<void> RenderSceneCaches::UpdateSkin(AssetId instance, Span<const SkinningMatrix> pose,
+                                           Span<const float> morphWeights) noexcept {
+    return meshes_.UpdateSkin(instance, pose, morphWeights);
 }
 
 void RenderSceneCaches::ReleaseMesh(AssetId mesh) noexcept {

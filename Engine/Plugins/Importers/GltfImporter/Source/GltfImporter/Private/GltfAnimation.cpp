@@ -20,23 +20,28 @@ struct Curve {
         channel = &source;
         auto* sampler = source.sampler;
         if (!sampler || !sampler->input || !sampler->output || !source.target_node ||
-            source.target_node->has_matrix ||
-            source.target_path == cgltf_animation_path_type_weights) {
+            source.target_node->has_matrix) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
+        const bool weights = source.target_path == cgltf_animation_path_type_weights;
         const bool rotation = source.target_path == cgltf_animation_path_type_rotation;
-        if ((!rotation && source.target_path != cgltf_animation_path_type_translation &&
+        if ((!weights && !rotation && source.target_path != cgltf_animation_path_type_translation &&
              source.target_path != cgltf_animation_path_type_scale) ||
-            sampler->interpolation != cgltf_interpolation_type_linear) {
+            (sampler->interpolation != cgltf_interpolation_type_linear &&
+             !(weights && sampler->interpolation == cgltf_interpolation_type_step))) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
-        if (!sampler->input->count || sampler->input->type != cgltf_type_scalar ||
+        const usize width = weights ? source.target_node->mesh->target_names_count : 1;
+        const cgltf_type outputType =
+            weights ? cgltf_type_scalar : (rotation ? cgltf_type_vec4 : cgltf_type_vec3);
+        if (!width || !sampler->input->count || sampler->input->type != cgltf_type_scalar ||
             sampler->input->component_type != cgltf_component_type_r_32f ||
-            sampler->output->type != (rotation ? cgltf_type_vec4 : cgltf_type_vec3) ||
+            sampler->output->type != outputType ||
             sampler->output->component_type != cgltf_component_type_r_32f ||
-            sampler->input->count != sampler->output->count) {
+            sampler->output->count % width != 0 ||
+            sampler->input->count != sampler->output->count / width) {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
@@ -105,6 +110,47 @@ struct Curve {
     }
 };
 
+Result<void> ReadMorphCurves(const Curve& source, InterchangeClip& clip) noexcept {
+    const auto& mesh = *source.channel->target_node->mesh;
+    const auto& sampler = *source.channel->sampler;
+    const bool step = sampler.interpolation == cgltf_interpolation_type_step;
+    auto& allocator = clip.morphCurves.GetAllocator();
+    for (usize index = 0; index < mesh.target_names_count; ++index) {
+        auto added = clip.morphCurves.TryEmplaceBack(allocator);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        auto& curve = *added.Value();
+        if (auto name = curve.name.TryAssign(mesh.target_names[index]); !name) {
+            return name;
+        }
+
+        for (usize frame = 0; frame < source.times.Size(); ++frame) {
+            float value;
+            if (!cgltf_accessor_read_float(sampler.output, frame * mesh.target_names_count + index,
+                                           &value, 1) ||
+                !math::IsFinite(value)) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            auto key = curve.curve.TryAddKey(source.times[frame], value);
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            if (step) {
+                if (auto interp = curve.curve.TrySetKeyInterp(key.Value(), CurveInterp::Constant);
+                    !interp) {
+                    return interp;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Mat4d Local(const cgltf_node& node) noexcept {
     float values[16];
     cgltf_node_transform_local(&node, values);
@@ -143,6 +189,11 @@ Result<void> ReadClip(const cgltf_data& data, const cgltf_node& meshNode,
             }
         }
 
+        const bool weights = source.target_path == cgltf_animation_path_type_weights;
+        if (weights && (source.target_node != &meshNode || !clip.morphCurves.IsEmpty())) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
         auto curve = curves.TryEmplaceBack(allocator);
         if (!curve) {
             return Result<void>::Failure(curve.Error());
@@ -154,6 +205,13 @@ Result<void> ReadClip(const cgltf_data& data, const cgltf_node& meshNode,
 
         const auto& times = curve.Value()->times;
         duration = math::Max(duration, static_cast<double>(times[times.Size() - 1]));
+        if (weights) {
+            if (auto read = ReadMorphCurves(*curve.Value(), clip); !read) {
+                return read;
+            }
+
+            (void)curves.TryPopBack();
+        }
     }
 
     const double frames = math::Ceil(duration * SamplesPerSecond - 1.0e-5);

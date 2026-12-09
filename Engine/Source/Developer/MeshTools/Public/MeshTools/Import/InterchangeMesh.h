@@ -4,6 +4,7 @@
 #include <AnimationTools/SkeletonImport.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Time/FrameRate.h>
+#include <Curves/TangentCurve.h>
 
 namespace rocks::mesh_import {
 
@@ -17,12 +18,23 @@ struct InterchangeTrack {
     Array<Vec3> scale;
 };
 
+struct InterchangeMorphCurve {
+    explicit InterchangeMorphCurve(Allocator& allocator) noexcept
+        : name(allocator), curve(allocator) {
+    }
+
+    String name;
+    TangentCurve curve;
+};
+
 struct InterchangeClip {
-    explicit InterchangeClip(Allocator& allocator) noexcept : tracks(allocator) {
+    explicit InterchangeClip(Allocator& allocator) noexcept
+        : tracks(allocator), morphCurves(allocator) {
     }
     FrameRate rate = FrameRate::TryCreate(30, 1).Value();
     uint32 frames = 0;
     Array<InterchangeTrack> tracks;
+    Array<InterchangeMorphCurve> morphCurves;
 };
 
 // 임포트 한 번의 정점·코너와 중복 제거한 변을 소유한다. allocator는 메시보다 오래 살아야 한다.

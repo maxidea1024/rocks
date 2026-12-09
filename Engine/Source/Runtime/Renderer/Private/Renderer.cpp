@@ -797,6 +797,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
         skipped += appended.Value();
     }
+    // GPU 간추리기에 쓰는 불투명 묶음은 한 범위로 이어져야 한다.
+    if (!result.historyReset) {
+        auto velocity = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
+                                              MeshPass::Velocity, maxInstanceIndices_, *allocator_,
+                                              instanceIndices_, result.velocityBatches, true,
+                                              &instanceCandidates_, InstanceCandidateFinalGroup);
+        if (!velocity) {
+            return Result<void>::Failure(velocity.Error());
+        }
+
+        skipped += velocity.Value();
+    }
+
     // 투명(28.3절)은 view마다 뒤 → 앞이다.
     auto translucent =
         AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(), MeshPass::Translucent,
@@ -817,17 +830,6 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += distortion.Value();
-    if (!result.historyReset) {
-        auto velocity = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
-                                              MeshPass::Velocity, maxInstanceIndices_, *allocator_,
-                                              instanceIndices_, result.velocityBatches, true,
-                                              &instanceCandidates_, InstanceCandidateFinalGroup);
-        if (!velocity) {
-            return Result<void>::Failure(velocity.Error());
-        }
-
-        skipped += velocity.Value();
-    }
     return Result<void>::Success();
 }
 

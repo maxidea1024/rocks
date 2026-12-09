@@ -170,6 +170,73 @@ Result<void> RemapSkin(const cgltf_skin& skin, const cgltf_skin& main,
     return Result<void>::Success();
 }
 
+Result<void> ReadMorphTargets(const cgltf_mesh& source, const cgltf_primitive& primitive,
+                              InterchangeMesh& mesh, uint32 base) noexcept {
+    auto& shape = mesh.source;
+    const uint32 count = shape.Count(MeshElement::Vertex) - base;
+    for (usize index = 0; index < primitive.targets_count; ++index) {
+        const auto& target = primitive.targets[index];
+        const StringView name(index < source.target_names_count ? source.target_names[index] : "");
+        if (name.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        for (const auto& attribute :
+             Span<const cgltf_attribute>(target.attributes, target.attributes_count)) {
+            const bool position = attribute.type == cgltf_attribute_type_position;
+            if (!position && attribute.type != cgltf_attribute_type_normal) {
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
+            const auto* data = attribute.data;
+            if (!data || data->type != cgltf_type_vec3 ||
+                data->component_type != cgltf_component_type_r_32f || data->count != count) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            const auto prefix =
+                position ? MeshAttributeName::MorphPrefix : MeshAttributeName::MorphNormalPrefix;
+            const auto element = position ? MeshElement::Vertex : MeshElement::Corner;
+            auto label = TryFormat(shape.GetAllocator(), "{}{}", prefix, name);
+            if (!label) {
+                return Result<void>::Failure(label.Error());
+            }
+
+            uint32 id = shape.FindAttribute(element, label.Value().View());
+            if (id == MeshNoAttribute) {
+                auto added =
+                    shape.AddAttribute(element, label.Value().View(), MeshValueType::SparseVec3, 1);
+                if (!added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                id = added.Value();
+            }
+
+            constexpr float centimetersPerMeter = 100.0f;
+            for (uint32 vertex = 0; vertex < count; ++vertex) {
+                float delta[3];
+                if (!cgltf_accessor_read_float(data, vertex, delta, 3) ||
+                    !math::IsFinite(delta[0]) || !math::IsFinite(delta[1]) ||
+                    !math::IsFinite(delta[2])) {
+                    return Result<void>::Failure(ErrorCode::CorruptData);
+                }
+
+                const Vec3 value(-delta[2], delta[0], delta[1]);
+                if (value != Vec3{}) {
+                    if (auto set = shape.SetSparseValue(
+                            id, base + vertex, position ? value * centimetersPerMeter : value);
+                        !set) {
+                        return set;
+                    }
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ReadWeights(const cgltf_primitive& primitive, InterchangeMesh& mesh, uint32 base,
                          Span<const uint32> remap) noexcept {
     constexpr usize lanes = 4;

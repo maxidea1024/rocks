@@ -5,6 +5,7 @@
 #include "SourceRange.h"
 #include <Core/Encoding/Base64.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Text/Name.h>
 #include <cgltf.h>
 
 namespace rocks::mesh_import {
@@ -125,8 +126,8 @@ Result<void> CheckLayout(const cgltf_data& documentData) noexcept {
 
 Result<void> AppendPrimitive(const cgltf_primitive& primitive, InterchangeMesh& mesh, uint32 group,
                              uint32 uvChannels) noexcept {
-    if (primitive.type != cgltf_primitive_type_triangles || primitive.targets_count ||
-        primitive.has_draco_mesh_compression) {
+    if (primitive.type != cgltf_primitive_type_triangles ||
+        (!mesh.skinned && primitive.targets_count != 0) || primitive.has_draco_mesh_compression) {
         return Unsupported();
     }
 
@@ -330,7 +331,7 @@ Result<void> ReadGltf(Span<const AssetImportSource> sources, InterchangeMesh& me
     }
 
     Array<cgltf_primitive> primitives(allocator);
-    Array<const cgltf_skin*> skins(allocator);
+    Array<const cgltf_node*> parts(allocator);
     const cgltf_node* mainNode = nullptr;
     if (mesh.skinned) {
         for (const auto& node :
@@ -339,7 +340,7 @@ Result<void> ReadGltf(Span<const AssetImportSource> sources, InterchangeMesh& me
                 continue;
             }
 
-            if (!node.skin) {
+            if (!node.skin || node.mesh->primitives_count == 0) {
                 return Unsupported();
             }
 
@@ -368,7 +369,7 @@ Result<void> ReadGltf(Span<const AssetImportSource> sources, InterchangeMesh& me
                     return push;
                 }
 
-                if (auto push = skins.TryPushBack(node.skin); !push) {
+                if (auto push = parts.TryPushBack(&node); !push) {
                     return push;
                 }
             }
@@ -429,6 +430,35 @@ Result<void> ReadGltf(Span<const AssetImportSource> sources, InterchangeMesh& me
         }
     }
 
+    if (mesh.skinned && mainNode->mesh->primitives[0].targets_count != 0) {
+        const auto& sourceMesh = *mainNode->mesh;
+        if (sourceMesh.target_names_count != sourceMesh.primitives[0].targets_count) {
+            return Unsupported();
+        }
+
+        for (usize index = 0; index < sourceMesh.target_names_count; ++index) {
+            const StringView name(sourceMesh.target_names[index]);
+            if (NameTextEquals(name, {})) {
+                return Invalid();
+            }
+
+            for (usize previous = 0; previous < index; ++previous) {
+                if (NameTextEquals(name, sourceMesh.target_names[previous])) {
+                    return Invalid();
+                }
+            }
+        }
+
+        const Span<const float> initialWeights =
+            mainNode->weights ? Span<const float>(mainNode->weights, mainNode->weights_count)
+                              : Span<const float>(sourceMesh.weights, sourceMesh.weights_count);
+        for (const float weight : initialWeights) {
+            if (weight != 0.0f) {
+                return Unsupported();
+            }
+        }
+    }
+
     Array<uint32> remap(allocator);
     if (mesh.skinned) {
         if (auto rig = ReadRig(documentData, *mainNode->skin, mesh, remap); !rig) {
@@ -452,8 +482,19 @@ Result<void> ReadGltf(Span<const AssetImportSource> sources, InterchangeMesh& me
         }
 
         if (mesh.skinned) {
+            if (primitives[i].targets_count != 0) {
+                if (parts[i] != mainNode || parts.Size() != mainNode->mesh->primitives_count) {
+                    return Unsupported();
+                }
+
+                if (auto morphs = ReadMorphTargets(*mainNode->mesh, primitives[i], mesh, base);
+                    !morphs) {
+                    return morphs;
+                }
+            }
+
             Array<uint32> indices(allocator);
-            if (auto mapped = RemapSkin(*skins[i], *mainNode->skin, remap.View(), indices);
+            if (auto mapped = RemapSkin(*parts[i]->skin, *mainNode->skin, remap.View(), indices);
                 !mapped) {
                 return mapped;
             }

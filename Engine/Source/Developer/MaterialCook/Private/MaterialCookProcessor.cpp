@@ -43,6 +43,16 @@ namespace rocks {
 
 namespace {
 
+// CPU 변형이 끝난 위치와 접선은 일반 메시 정점 스트림으로 그린다.
+StringView CookVertexInput(StringView name, bool cpuSkinning) noexcept {
+    if (cpuSkinning && (name == material::SkinnedMeshVertexInputName ||
+                        name == material::SkinnedMeshMorphVertexInputName)) {
+        return material::StaticMeshVertexInputName;
+    }
+
+    return name;
+}
+
 Result<void> CookFail(const CookContext& context, AssetDiagnosticCode code, ErrorCode error,
                       AssetId related = {}, uint64 detail = 0) noexcept {
     if (context.failure != nullptr) {
@@ -457,12 +467,8 @@ private:
             }
 
             for (const String& name : derived) {
-                const uint64 id = shader::ShaderTypeNameHash(name.View());
-                // CPU가 스키닝한 위치와 접선은 일반 메시 정점 스트림으로 그린다.
                 const uint64 drawInput =
-                    cpuSkinning_ && name.View() == material::SkinnedMeshVertexInputName
-                        ? shader::ShaderTypeNameHash(material::StaticMeshVertexInputName)
-                        : id;
+                    shader::ShaderTypeNameHash(CookVertexInput(name.View(), cpuSkinning_));
                 if (auto added = AddVertexInput(drawInput); !added) {
                     return added;
                 }
@@ -1123,10 +1129,7 @@ Result<bool> MaterialCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
 
     writer.WriteList(inputs.Size());
     for (const String& name : inputs) {
-        const auto input = cpuSkinning_ && name.View() == material::SkinnedMeshVertexInputName
-                               ? material::StaticMeshVertexInputName
-                               : name.View();
-        writer.WriteString(input);
+        writer.WriteString(CookVertexInput(name.View(), cpuSkinning_));
     }
 
     return Result<bool>::Success(true);

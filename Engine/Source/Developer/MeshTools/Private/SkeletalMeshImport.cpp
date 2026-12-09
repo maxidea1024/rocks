@@ -339,6 +339,7 @@ Result<void> ResolveSkeleton(AssetImportContext& context, const SkeletalMeshImpo
         }
 
         SkeletonImportSpec skeleton;
+        skeleton.curves = spec.skeletonCurves;
         skeleton.bones = spec.bones;
         if (auto imported = ImportSkeleton(context, made.Value(), skeleton, skeletonFailure);
             !imported) {

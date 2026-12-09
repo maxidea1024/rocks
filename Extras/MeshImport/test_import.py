@@ -52,6 +52,15 @@ def gltf_source(skinned):
         motion = accessor(struct.pack("<6f", 0, 1, 0, 0, 2, 0), 5126, 2, "VEC3")
         document["animations"] = [{"samplers": [{"input": times, "output": motion}],
                                    "channels": [{"sampler": 0, "target": {"node": 2, "path": "translation"}}]}]
+        target = accessor(struct.pack("<9f", 0, 0, 0, 0, 0.05, 0, 0, 0, 0),
+                          5126, 3, "VEC3")
+        document["meshes"][0]["extras"] = {"targetNames": ["Blink"]}
+        document["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": target}]
+        values = accessor(struct.pack("<2f", 0, 1), 5126, 2, "SCALAR")
+        document["animations"][0]["samplers"].append(
+            {"input": times, "output": values, "interpolation": "STEP"})
+        document["animations"][0]["channels"].append(
+            {"sampler": 1, "target": {"node": 0, "path": "weights"}})
         document["skins"] = [{"joints": [2, 1], "inverseBindMatrices": matrices}]
 
     document["buffers"] = [{"byteLength": len(binary)}]
@@ -154,6 +163,12 @@ def verify(commandlet, project):
             tracks = {track["bone"]: track for track in data["source"]["boneTracks"]}
             assert set(tracks) == {"Root", "Child"}
             assert tracks["Child"]["translation"]["rawBytes"] == 24
+            curves = {curve["name"]: curve for curve in data["source"]["curves"]}
+            blink = curves["Blink"]["curve"]["keys"]
+            assert [key["value"] for key in blink] == [0, 1] and blink[0]["interp"] == "Constant"
+            skeleton_data = json.loads(run("asset-info", skeleton, "--all", "--json"))
+            assert any(curve["name"] == "Blink" and curve["isMorphTarget"]
+                       for curve in skeleton_data["curves"])
             packages.append(project / "Content" / (name + "_Animation_0.rasset"))
         identity = run("asset-info", asset, "--import", "--json")
         run("asset-reimport", asset)

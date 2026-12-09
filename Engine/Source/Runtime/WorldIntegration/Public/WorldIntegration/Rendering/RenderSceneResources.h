@@ -25,7 +25,8 @@ public:
     virtual Result<void> AcquireSkinnedMesh(AssetId, AssetId) noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
-    virtual Result<void> UpdateSkin(AssetId, Span<const SkinningMatrix>) noexcept {
+    virtual Result<void> UpdateSkin(AssetId, Span<const SkinningMatrix>,
+                                    Span<const float>) noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
     virtual void ReleaseMesh(AssetId mesh) noexcept = 0;

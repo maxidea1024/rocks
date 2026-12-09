@@ -72,8 +72,9 @@ public:
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
     Result<render::RenderMeshId> UseMesh(AssetId mesh, AssetId skinnedSource = {}) noexcept;
-    Result<void> UpdateSkin(AssetId instance, Span<const SkinningMatrix> pose) noexcept {
-        return resources_.UpdateSkin(instance, pose);
+    Result<void> UpdateSkin(AssetId instance, Span<const SkinningMatrix> pose,
+                            Span<const float> morphWeights) noexcept {
+        return resources_.UpdateSkin(instance, pose, morphWeights);
     }
 
     void UnuseMesh(AssetId mesh) noexcept;
