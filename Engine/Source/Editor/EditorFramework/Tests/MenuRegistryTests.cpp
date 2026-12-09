@@ -1,0 +1,373 @@
+#include <EditorFramework/Menus/MenuRegistry.h>
+
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+
+#include <initializer_list>
+
+// 메뉴 등록부 시험이다(Docs/Design/RocksStrata/25-MenuRegistry.ko.md — UE UToolMenus): 자리 규칙
+// 다섯과 늦게 온 대상·없는 대상, 등록 전 확장, 같은 이름(같은·다른 소유자), 소유자 놓기, 부모
+// 합치기와 고리, 입력 검사, revision·관찰자, 메뉴 막대 목록. 위젯 채우기(Fill·FillToolBar)는 셸
+// self-test가 실제 메뉴로 본다(25.6절).
+using namespace rocks;
+
+namespace menu_registry_tests_file {
+
+using editor::MenuDesc;
+using editor::MenuEntryDesc;
+using editor::MenuEntryKind;
+using editor::MenuInsert;
+using editor::MenuInsertPosition;
+using editor::MenuKind;
+using editor::MenuOutlineItem;
+using editor::MenuOutlineKind;
+using editor::MenuOwnerToken;
+using editor::MenuRegistry;
+using editor::MenuRegistryListener;
+using editor::MenuSectionDesc;
+using editor::MenuSectionFill;
+
+namespace {
+
+constexpr StringView TestMenu = "Test.Menu";
+
+template <class T>
+ErrorCode MenuErrorOf(const Result<T>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
+struct Bench {
+    SystemAllocator allocator;
+    MenuRegistry registry{allocator};
+    MenuOwnerToken shell;
+    MenuOwnerToken module;
+
+    bool Start() noexcept {
+        auto first = registry.CreateOwner("Shell");
+        auto second = registry.CreateOwner("Module");
+        if (!first || !second) {
+            return false;
+        }
+
+        shell = Move(first.Value());
+        module = Move(second.Value());
+        return true;
+    }
+
+    // 항목 이름 순서다(묶음 시작은 "[이름]", 동적 채우기는 "{이름}").
+    bool OutlineIs(StringView menu, std::initializer_list<StringView> expected) noexcept {
+        Array<MenuOutlineItem> items(allocator);
+        if (!registry.Outline(menu, items) || items.Size() != expected.size()) {
+            return false;
+        }
+
+        usize index = 0;
+        for (StringView want : expected) {
+            const MenuOutlineItem& item = items[index++];
+            StringView shown = item.name;
+            if (item.kind == MenuOutlineKind::Section) {
+                if (want.IsEmpty() || want.Data()[0] != '[') {
+                    return false;
+                }
+
+                want = want.SliceBytes(1, want.ByteCount() - 2);
+            } else if (item.kind == MenuOutlineKind::DynamicFill) {
+                if (want.IsEmpty() || want.Data()[0] != '{') {
+                    return false;
+                }
+
+                want = want.SliceBytes(1, want.ByteCount() - 2);
+            }
+
+            if (shown != want) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+};
+
+MenuSectionDesc Section(StringView name, MenuInsertPosition position = MenuInsertPosition::Default,
+                        StringView target = {}) noexcept {
+    return MenuSectionDesc{.name = name, .insert = {.position = position, .target = target}};
+}
+
+MenuEntryDesc Action(StringView name, MenuInsertPosition position = MenuInsertPosition::Default,
+                     StringView target = {}) noexcept {
+    return MenuEntryDesc{.kind = MenuEntryKind::Action,
+                         .name = name,
+                         .label = Text::FromValue(name),
+                         .insert = {.position = position, .target = target}};
+}
+
+MenuEntryDesc SubMenu(StringView name, StringView menu) noexcept {
+    return MenuEntryDesc{.kind = MenuEntryKind::SubMenu,
+                         .name = name,
+                         .label = Text::FromValue(name),
+                         .subMenu = menu};
+}
+
+struct CountingListener final : MenuRegistryListener {
+    uint32 calls = 0;
+    uint64 last = 0;
+
+    void OnMenusChanged(MenuRegistry&, uint64 revision) noexcept override {
+        ++calls;
+        last = revision;
+    }
+};
+
+} // namespace
+
+// 묶음 자리 규칙(UE FindInsertIndex): First는 앞, Last는 끝, Default는 Last 앞, Before·After는 대상
+// 기준이고 같은 자리 지정끼리는 등록 순서다. 대상이 늦게 와도 기다렸다 놓는다.
+TEST(MenuRegistry_SectionPlacementRules) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    REQUIRE(registry.RegisterMenu(bench.shell, TestMenu));
+    REQUIRE(registry.AddSection(bench.shell, TestMenu, Section("A")));
+    REQUIRE(registry.AddSection(bench.shell, TestMenu, Section("Z", MenuInsertPosition::Last)));
+    REQUIRE(
+        registry.AddSection(bench.module, TestMenu, Section("First", MenuInsertPosition::First)));
+    REQUIRE(registry.AddSection(bench.module, TestMenu,
+                                Section("BeforeA", MenuInsertPosition::Before, "A")));
+    REQUIRE(registry.AddSection(bench.module, TestMenu,
+                                Section("AfterA", MenuInsertPosition::After, "A")));
+    REQUIRE(registry.AddSection(bench.module, TestMenu,
+                                Section("AfterA2", MenuInsertPosition::After, "A")));
+    REQUIRE(registry.AddSection(bench.module, TestMenu,
+                                Section("Late", MenuInsertPosition::After, "Later")));
+    REQUIRE(registry.AddSection(bench.shell, TestMenu, Section("Later")));
+    CHECK(bench.OutlineIs(TestMenu, {"[First]", "[BeforeA]", "[A]", "[AfterA]", "[AfterA2]",
+                                     "[Later]", "[Late]", "[Z]"}));
+
+    // 끝내 없는 대상은 Warning 뒤 끝이다(UE 기본 Fallback Insert·Log).
+    REQUIRE(registry.AddSection(bench.module, TestMenu,
+                                Section("Orphan", MenuInsertPosition::Before, "Missing")));
+    CHECK(bench.OutlineIs(TestMenu, {"[First]", "[BeforeA]", "[A]", "[AfterA]", "[AfterA2]",
+                                     "[Later]", "[Late]", "[Z]", "[Orphan]"}));
+}
+
+// 항목 자리도 같은 규칙이다(묶음 안). 다른 소유자가 남의 항목 앞뒤에 넣는다.
+TEST(MenuRegistry_EntryPlacementRules) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    REQUIRE(registry.RegisterMenu(bench.shell, TestMenu));
+    REQUIRE(registry.AddEntry(bench.shell, TestMenu, "File", Action("Save")));
+    REQUIRE(
+        registry.AddEntry(bench.shell, TestMenu, "File", Action("Exit", MenuInsertPosition::Last)));
+    REQUIRE(registry.AddEntry(bench.module, TestMenu, "File",
+                              Action("Import", MenuInsertPosition::Before, "Exit")));
+    REQUIRE(registry.AddEntry(bench.module, TestMenu, "File",
+                              Action("New", MenuInsertPosition::First)));
+    REQUIRE(
+        registry.AddEntry(bench.module, TestMenu, "File",
+                          {.kind = MenuEntryKind::Separator,
+                           .insert = {.position = MenuInsertPosition::After, .target = "Save"}}));
+    CHECK(bench.OutlineIs(TestMenu, {"[File]", "New", "Save", "", "Import", "Exit"}));
+}
+
+// 등록 전 확장은 보관했다가 등록되면 보인다(UE ExtendMenu). 등록 전 Outline은 NotFound다.
+TEST(MenuRegistry_ExtendBeforeRegister) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    REQUIRE(registry.AddEntry(bench.module, TestMenu, "Tools", Action("Probe")));
+    CHECK(!registry.IsRegistered(TestMenu));
+    Array<MenuOutlineItem> items(bench.allocator);
+    CHECK(MenuErrorOf(registry.Outline(TestMenu, items)) == ErrorCode::NotFound);
+    CHECK(MenuErrorOf(registry.KindOf(TestMenu)) == ErrorCode::NotFound);
+
+    REQUIRE(registry.RegisterMenu(bench.shell, TestMenu, {.kind = MenuKind::ToolBar}));
+    CHECK(registry.IsRegistered(TestMenu));
+    CHECK(registry.KindOf(TestMenu).Value() == MenuKind::ToolBar);
+    CHECK(bench.OutlineIs(TestMenu, {"[Tools]", "Probe"}));
+}
+
+// 같은 이름: 같은 소유자는 자리에서 바꾸고, 다른 소유자는 AlreadyExists다(UE는 덮어쓴다). 메뉴
+// 등록· 동적 묶음도 같다.
+TEST(MenuRegistry_SameNameOwnership) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    REQUIRE(registry.RegisterMenu(bench.shell, TestMenu));
+    REQUIRE(registry.AddEntry(bench.shell, TestMenu, "S", Action("One")));
+    REQUIRE(registry.AddEntry(bench.shell, TestMenu, "S", Action("Two")));
+    REQUIRE(registry.AddEntry(bench.shell, TestMenu, "S", Action("One")));
+    CHECK(bench.OutlineIs(TestMenu, {"[S]", "One", "Two"}));
+    CHECK(MenuErrorOf(registry.AddEntry(bench.module, TestMenu, "S", Action("One"))) ==
+          ErrorCode::AlreadyExists);
+    CHECK(MenuErrorOf(registry.RegisterMenu(bench.module, TestMenu)) == ErrorCode::AlreadyExists);
+    REQUIRE(registry.RegisterMenu(bench.shell, TestMenu, {.kind = MenuKind::MenuBar}));
+    CHECK(registry.KindOf(TestMenu).Value() == MenuKind::MenuBar);
+
+    MenuSectionFill fill;
+    fill.menu = editor::MenuDynamicFill::CreateLambda(
+        [](ui::MenuBuilder&, const editor::MenuFillContext&) noexcept {
+            return Result<void>::Success();
+        });
+    REQUIRE(registry.AddDynamicSection(bench.shell, TestMenu, Section("Live"), Move(fill)));
+    MenuSectionFill other;
+    other.menu = editor::MenuDynamicFill::CreateLambda(
+        [](ui::MenuBuilder&, const editor::MenuFillContext&) noexcept {
+            return Result<void>::Success();
+        });
+    CHECK(MenuErrorOf(registry.AddDynamicSection(bench.module, TestMenu, Section("Live"),
+                                                 Move(other))) == ErrorCode::AlreadyExists);
+    CHECK(bench.OutlineIs(TestMenu, {"[S]", "One", "Two", "[Live]", "{Live}"}));
+}
+
+// 소유자 놓기: 그 소유자의 항목·동적 묶음·빈 자기 묶음이 빠지고, 남의 항목이 남은 묶음은 남는다.
+// 메뉴를 등록한 소유자를 놓으면 자리 메뉴로 돌아가고, 다시 등록하면 남은 확장이 보인다.
+TEST(MenuRegistry_ReleaseOwner) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    REQUIRE(registry.RegisterMenu(bench.shell, TestMenu));
+    REQUIRE(registry.AddEntry(bench.shell, TestMenu, "Shared", Action("ShellItem")));
+    REQUIRE(registry.AddEntry(bench.module, TestMenu, "Shared", Action("ModuleItem")));
+    REQUIRE(registry.AddEntry(bench.module, TestMenu, "Own", Action("OwnItem")));
+    MenuSectionFill fill;
+    fill.menu = editor::MenuDynamicFill::CreateLambda(
+        [](ui::MenuBuilder&, const editor::MenuFillContext&) noexcept {
+            return Result<void>::Success();
+        });
+    REQUIRE(registry.AddDynamicSection(bench.module, TestMenu, Section("Shared"), Move(fill)));
+    CHECK(bench.OutlineIs(TestMenu,
+                          {"[Shared]", "{Shared}", "ShellItem", "ModuleItem", "[Own]", "OwnItem"}));
+
+    bench.module.Reset();
+    CHECK(!bench.module.IsActive());
+    CHECK(bench.OutlineIs(TestMenu, {"[Shared]", "ShellItem"}));
+
+    // 등록한 소유자를 놓으면 자리 메뉴다 — 남의 확장은 남아 다시 등록하면 보인다.
+    auto late = registry.CreateOwner("Late");
+    REQUIRE(late);
+    REQUIRE(registry.AddEntry(late.Value(), TestMenu, "Shared", Action("LateItem")));
+    bench.shell.Reset();
+    CHECK(!registry.IsRegistered(TestMenu));
+    auto again = registry.CreateOwner("Again");
+    REQUIRE(again);
+    REQUIRE(registry.RegisterMenu(again.Value(), TestMenu));
+    CHECK(bench.OutlineIs(TestMenu, {"[Shared]", "LateItem"}));
+    late.Value().Reset();
+    again.Value().Reset();
+}
+
+// 부모 합치기: 부모 묶음 뒤에 자식 묶음, 같은 이름 묶음은 합치고 자식 항목은 자리 규칙대로
+// 들어간다. 부모 사슬 고리는 Warning 뒤 멈춘다.
+TEST(MenuRegistry_ParentHierarchy) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    REQUIRE(registry.RegisterMenu(bench.shell, "Test.Base"));
+    REQUIRE(registry.AddEntry(bench.shell, "Test.Base", "S", Action("Base1")));
+    REQUIRE(registry.AddEntry(bench.shell, "Test.Base", "S", Action("Base2")));
+    REQUIRE(registry.RegisterMenu(bench.module, "Test.Child", {.parent = "Test.Base"}));
+    REQUIRE(registry.AddEntry(bench.module, "Test.Child", "S",
+                              Action("Child", MenuInsertPosition::After, "Base1")));
+    REQUIRE(
+        registry.AddSection(bench.module, "Test.Child", Section("Top", MenuInsertPosition::First)));
+    REQUIRE(registry.AddEntry(bench.module, "Test.Child", "Top", Action("TopItem")));
+    CHECK(bench.OutlineIs("Test.Child", {"[Top]", "TopItem", "[S]", "Base1", "Child", "Base2"}));
+    CHECK(bench.OutlineIs("Test.Base", {"[S]", "Base1", "Base2"}));
+
+    REQUIRE(registry.RegisterMenu(bench.shell, "Test.Loop1", {.parent = "Test.Loop2"}));
+    REQUIRE(registry.RegisterMenu(bench.shell, "Test.Loop2", {.parent = "Test.Loop1"}));
+    REQUIRE(registry.AddEntry(bench.shell, "Test.Loop1", "S", Action("Looped")));
+    CHECK(bench.OutlineIs("Test.Loop1", {"[S]", "Looped"}));
+}
+
+// 입력 검사: 이름 규칙, 자리 대상, 종류별 필수 값, 이 등록부의 활성 소유자.
+TEST(MenuRegistry_RejectsInvalidInput) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    CHECK(MenuErrorOf(registry.RegisterMenu(bench.shell, "")) == ErrorCode::InvalidArgument);
+    CHECK(MenuErrorOf(registry.RegisterMenu(bench.shell, "Has Space")) ==
+          ErrorCode::InvalidArgument);
+    CHECK(MenuErrorOf(registry.RegisterMenu(bench.shell, TestMenu, {.parent = "Bad Parent"})) ==
+          ErrorCode::InvalidArgument);
+    CHECK(MenuErrorOf(registry.AddSection(bench.shell, TestMenu,
+                                          Section("S", MenuInsertPosition::After))) ==
+          ErrorCode::InvalidArgument);
+    CHECK(MenuErrorOf(registry.AddEntry(bench.shell, TestMenu, "S",
+                                        {.kind = MenuEntryKind::Action, .name = "NoLabel"})) ==
+          ErrorCode::InvalidArgument);
+    CHECK(MenuErrorOf(registry.AddEntry(bench.shell, TestMenu, "S",
+                                        {.kind = MenuEntryKind::Command, .name = "NoId"})) ==
+          ErrorCode::InvalidArgument);
+    CHECK(
+        MenuErrorOf(registry.AddEntry(
+            bench.shell, TestMenu, "S",
+            {.kind = MenuEntryKind::SubMenu, .name = "NoMenu", .label = Text::FromValue("Sub")})) ==
+        ErrorCode::InvalidArgument);
+    CHECK(MenuErrorOf(registry.AddDynamicSection(bench.shell, TestMenu, Section("D"),
+                                                 MenuSectionFill{})) == ErrorCode::InvalidArgument);
+
+    MenuOwnerToken empty;
+    CHECK(MenuErrorOf(registry.RegisterMenu(empty, TestMenu)) == ErrorCode::InvalidArgument);
+    MenuRegistry other(bench.allocator);
+    auto foreign = other.CreateOwner("Foreign");
+    REQUIRE(foreign);
+    CHECK(MenuErrorOf(registry.RegisterMenu(foreign.Value(), TestMenu)) ==
+          ErrorCode::InvalidArgument);
+    foreign.Value().Reset();
+    CHECK(!registry.IsRegistered(TestMenu));
+}
+
+// revision·관찰자: 바꿀 때마다 오르고 알린다(놓기 포함). 빼면 더 알리지 않는다.
+TEST(MenuRegistry_RevisionAndListener) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    CountingListener listener;
+    REQUIRE(registry.AddListener(listener));
+    CHECK(MenuErrorOf(registry.AddListener(listener)) == ErrorCode::AlreadyExists);
+    const uint64 start = registry.Revision();
+    REQUIRE(registry.RegisterMenu(bench.shell, TestMenu));
+    REQUIRE(registry.AddEntry(bench.module, TestMenu, "S", Action("Item")));
+    bench.module.Reset();
+    CHECK(listener.calls == 3 && registry.Revision() == start + 3 &&
+          listener.last == registry.Revision());
+
+    registry.RemoveListener(listener);
+    REQUIRE(registry.AddSection(bench.shell, TestMenu, Section("T")));
+    CHECK(listener.calls == 3 && registry.Revision() == start + 4);
+}
+
+// 메뉴 막대 목록: 하위 메뉴 항목만 순서대로(다른 종류는 Warning 뒤 뺀다), 글자와 메뉴 이름.
+TEST(MenuRegistry_CollectBarMenus) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    REQUIRE(registry.RegisterMenu(bench.shell, "Test.Bar", {.kind = MenuKind::MenuBar}));
+    REQUIRE(registry.AddEntry(bench.shell, "Test.Bar", "", SubMenu("File", "Test.Bar.File")));
+    REQUIRE(registry.AddEntry(bench.shell, "Test.Bar", "",
+                              {.kind = MenuEntryKind::SubMenu,
+                               .name = "Help",
+                               .label = Text::FromValue("Help"),
+                               .subMenu = "Test.Bar.Help",
+                               .insert = {.position = MenuInsertPosition::Last}}));
+    REQUIRE(
+        registry.AddEntry(bench.module, "Test.Bar", "",
+                          {.kind = MenuEntryKind::SubMenu,
+                           .name = "Tools",
+                           .label = Text::FromValue("Tools"),
+                           .subMenu = "Test.Bar.Tools",
+                           .insert = {.position = MenuInsertPosition::After, .target = "File"}}));
+    REQUIRE(registry.AddEntry(bench.module, "Test.Bar", "", Action("Stray")));
+
+    Array<editor::MenuBarItem> items(bench.allocator);
+    REQUIRE(registry.CollectBarMenus("Test.Bar", items));
+    REQUIRE(items.Size() == 3);
+    CHECK(items[0].menu == "Test.Bar.File" && items[1].menu == "Test.Bar.Tools" &&
+          items[2].menu == "Test.Bar.Help");
+    Array<editor::MenuBarItem> missing(bench.allocator);
+    CHECK(MenuErrorOf(registry.CollectBarMenus("Test.None", missing)) == ErrorCode::NotFound);
+}
+
+} // namespace menu_registry_tests_file
