@@ -270,7 +270,7 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
 
 **2. 파괴**
 
-- constraint → 쌍 → body 순으로 지운다.
+- constraint → body 순으로 지운다. 충돌 끔 쌍은 `DestroyBody`가 뺀다(9.4절).
 - end physics 등록을 푼다.
 - 물리 상태 파괴 통지를 낸다.
 
@@ -351,6 +351,30 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
 
 - `physicsAssetOverride`·`multiBodyOverlap`과 이미 있는 물리 데이터 속성 가운데 아직 등록하지 않은 것은 `ids add --field`로 등록한다.
 
+**구현(PH9d1)**: 에셋 연결·생성·파괴·찾기다.
+
+- slot: `ComponentPhysicsAssetSlot = 3`(EngineAssets `ComponentAssetSlots.h`)이 override 로드 몫이다.
+- `SkinnedMeshComponent`(UE `USkinnedMeshComponent::PhysicsAssetOverride`):
+  - 속성 `physicsAssetOverride`(`SoftObjectRef<PhysicsAsset>`, Physics 범주)와 읽기 `PhysicsAssetOverride()`.
+  - `SetPhysicsAsset(asset, forceReInit = false)`: 같은 값이고 `forceReInit`이 거짓이면 무동작이다. 아니면 옛 요청·사본을 놓고 등록된 동안 새로 요청한 뒤 물리 상태를 다시 만든다. 오류는 잘못된 soft 참조 값·할당 실패(값 유지)다.
+  - override 로드 통지는 메시와 같은 경로다: `FindShared<PhysicsAssetShared>`, 없으면 에셋 범위에서 `ReadPhysicsAssetShared` 뒤 `AddShared`, World 범위에서 `ApplyLoadedPhysicsAsset(requested, shared)`가 넣고 물리 상태를 다시 만든다. 실패는 Warning이고 사본 없이 둔다.
+  - `GetPhysicsAsset()`은 `const PhysicsAssetShared*`다. override가 있으면 그 사본(로드 전·실패면 null — 메시 값으로 대신하지 않는다), 없으면 메시 사본의 값이다.
+  - `IsReadyToStart`는 override 요청도 기다린다. 해제 때 요청과 사본을 놓는다.
+- `SkinnedMeshShared::physicsAsset`: 메시 로드 통지가 같은 에셋 범위에서 메시 `physicsAsset`을 읽어 넣는다. 읽기 실패는 Warning이고 메시는 그대로 쓴다(물리 상태만 없다).
+- `SkeletalMeshComponent`(새 파일 `SkeletalMeshPhysics.cpp`):
+  - 판정 1의 "전용 서버" 조건은 World에 서버 판정이 없어 아직 늘 거짓이다(네트워크 단계). `alwaysCreatePhysicsState`는 Rocks에 없다(9.8절).
+  - override 재질을 처음 기다리는 동안은 만들지 않는다(PrimitiveComponent 규칙 — 새 protected `IsWaitingForBodyMaterial()`).
+  - 생성은 1의 규칙이다. 시뮬레이션 여부는 `컴포넌트 충돌에 물리가 있음 && (Simulated || (Default && 컴포넌트 simulatePhysics))`다. Static·Stationary 컴포넌트는 모두 Static body이고 시뮬레이션 표지도 거짓이다.
+  - body 충돌: 충돌 켬·object type·응답은 컴포넌트 실효 값이다. body `collisionResponse`가 Disabled면 응답을 모두 Ignore, 충돌 켬을 `PhysicsOnly`로 둔다(UE `BuildBodyFilterData`). 접촉 hit 통지는 body와 컴포넌트가 둘 다 켰을 때다.
+  - 시작 깨움은 PrimitiveComponent와 같다(`startAwake` 또는 소유 Actor 실행 중).
+  - body 재질: 받은 override가 있으면 컴포넌트 실효 재질, 없으면 body 재질이다.
+  - `constraintScale_` = 컴포넌트 월드 scale 절대값의 최소, 0이면 `KindaSmallNumber`다(UE `InstantiatePhysicsAsset_Internal`).
+  - `transformToRoot_` = 컴포넌트 월드 transform의 루트 body 기준 상대 transform이다(UE `SetRootBodyIndex` — `GetRelativeTransform`). 루트 body handle이 비면 항등이다.
+  - constraint의 `onBroken`은 d3에서 붙인다(d1은 null).
+  - 파괴는 constraint → body 순이다. 충돌 끔 쌍은 `DestroyBody`가 뺀다(9.4절). 마지막에 end physics 등록을 푼다.
+  - 생성·파괴 통지는 이미 있는 `componentPhysicsStateChanged`(`OnSystemStateChanged`)다. articulated 상태가 만들어지거나 지워질 때 Created·Destroyed가 한 번씩 나간다.
+  - 찾기: `GetBodyHandle(bone)`, `BodyIndex(bone)`(physics asset body 번호 — 물리 상태와 상관없다), `ForEachBodyBelow(bone, includeSelf, skipCustomType, fn)`(9.1절 규칙, 물리 상태가 없으면 Warning 뒤 0), `WakeAllRigidBodies()`, `PhysicsBodies()`·`PhysicsConstraints()`(에셋 순 handle 열람), `RootBodyIndex()`.
+
 ## 9.6 CM14 접점
 
 `PhysicalAnimationComponent`(컴포넌트 세션)가 쓰는 것은 다음뿐이다.
@@ -371,7 +395,9 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | PH9b1 | 9.3절 에셋·검증, constraint 값 검증 공용화(Collision), `SkeletalMesh::physicsAsset` | 검증 규칙별 양성·음성, 수 상한, 저장·로드 왕복(에디터·쿠킹, 볼록 bulk·재질 참조), bulk 손상, 메시 참조 왕복 |
 | PH9b2 | 9.3절 로드 사본 `PhysicsAssetShared`, `ReadCollisionElements` 공용화 | 변환 값, 검증 실패 에셋 거부, 쓸 수 없는 재질 Warning, 다른 클래스 거부, 정적 메시 충돌 시험 불변 |
 | PH9c | 9.4절 장면 확장, 스텝 나눔(PMD34 — 엔진 런타임 `fixedStepCount`) | hit·overlap item·boneName(`multiBodyOverlap` 둘 다), articulated body 결과 반영 제외, PhysicsResults 순서, 쌍 몫, 스텝 2·3번 프레임의 kinematic 속도 |
-| PH9d | 9.5절 래그돌 상태, `physicsAssetOverride`·로드 사본 공유(9.3절) | UE 규칙 시험: 생성 조건·루트 body·운동 종류·무게 초기값, 충돌 값, kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, Below 일괄·None 규칙, 끊김 index·`BreakConstraint`, 프로필, teleport, Static 컴포넌트 |
+| PH9d1 | 9.5절 1·2·7(찾기)·11·12, `physicsAssetOverride`·로드 사본 공유(9.3절) | 생성 조건·루트 body·운동 종류·무게 초기값, 충돌 값, constraint frame·한계 scale, 충돌 끔 쌍, Static 컴포넌트, follower 없음, override 로드·우선순위, 메시 사본의 physics asset, 찾기·Below 규칙, 생성·파괴 통지 |
+| PH9d2 | 9.5절 3·4·5·6·10 | kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, teleport |
+| PH9d3 | 9.5절 7(일괄)·8·9 | Below 일괄, PrimitiveComponent 넓히기, 끊김 index·`BreakConstraint`, 프로필 |
 | PH9e | CM14 요청 보강(있으면), 9.8절 가운데 사용자가 고른 항목 | 요청별 |
 
 ## 9.8 UE와 다른 점·미룬 것
@@ -395,3 +421,5 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 - `PhysicsHandleComponent`·`PhysicsConstraintComponent`에서 뼈 고르기
 - cloth 충돌 원천
 - `p.RagdollPhysics` CVar
+- `bAlwaysCreatePhysicsState`(충돌이 꺼져도 물리 상태를 만든다 — PrimitiveComponent 공통이라 따로 한다)
+- 전용 서버 규칙(`bNotForDedicatedServer`·`bEnablePhysicsOnDedicatedServer`) — World 서버 판정이 생기는 네트워크 단계
