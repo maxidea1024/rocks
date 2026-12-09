@@ -9,10 +9,14 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Commands/CommandMenuItems.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/KeyEvent.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TileView.h>
@@ -426,43 +430,81 @@ Result<void> AssetBrowserView::OpenContextMenu(Vec2 local, uint64 key, uint32 us
     return contextMenu_->OpenAt(local, user, ui::FocusCause::Pointer);
 }
 
-ui::KeyReply AssetBrowserView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
-    if (key.input.type != input::InputEventType::KeyDown) {
-        return Element::OnKeyEvent(key);
+Result<void> AssetBrowserView::BuildCommands() noexcept {
+    const ui::CommandSet* generic =
+        shellCommands_ != nullptr ? shellCommands_->FindSet(GenericCommandSetName) : nullptr;
+    if (generic == nullptr) {
+        // 목록 없이 간다 — 편집 키가 빠지고 메뉴 단축키 표시가 빈다(26.5절 4).
+        Log::Warning(LogAssetBrowser, "The Asset Browser has no Generic command set; its edit "
+                                      "shortcuts are unavailable");
+        return Result<void>::Success();
     }
 
-    // 명령 키는 Ctrl·Cmd 둘 다 받는다(UiToolkit 22.7a절). 편집 중인 글자 상자가 먼저 받는다.
-    const bool command = key.chord.control || key.chord.super;
-    switch (key.input.key) {
-    case input::Key::F2:
-        BeginRename(key.user);
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *generic,
+                                                    shellCommands_->Bindings());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    // Rename·Duplicate·Delete는 메뉴와 같은 뷰 상태로 켜진다. Undo·Redo는 동작 객체가 있으면 늘
+    // 켜진다 — 에셋 기록이 비어도 키를 먹어 레벨 기록부(창 목록)로 넘기지 않는다(26.5절 4).
+    AssetBrowserView* self = this;
+    struct Mapping {
+        Guid id;
+        ui::CommandAction action;
+    };
+    Mapping mappings[] = {
+        {.id = GenericRenameCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->BeginRename(self->CommandUser()); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->MenuState().rename; })}},
+        {.id = GenericDuplicateCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->DuplicateSelection(self->CommandUser()); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->MenuState().duplicate; })}},
+        {.id = GenericDeleteCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->DeleteSelection(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->MenuState().remove; })}},
+        {.id = GenericUndoCommand,
+         .action = {.execute =
+                        Delegate<void()>::CreateLambda([self]() noexcept { self->UndoChange(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return static_cast<bool>(self->actions_); })}},
+        {.id = GenericRedoCommand,
+         .action = {.execute =
+                        Delegate<void()>::CreateLambda([self]() noexcept { self->RedoChange(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return static_cast<bool>(self->actions_); })}}};
+    for (Mapping& mapping : mappings) {
+        if (auto mapped = list.Value()->Map(mapping.id, Move(mapping.action)); !mapped) {
+            return mapped;
+        }
+    }
+
+    commands_ = Move(list.Value());
+    return Result<void>::Success();
+}
+
+uint32 AssetBrowserView::CommandUser() const noexcept {
+    const ui::Application* application = ui::Application::Find(*this);
+    return application != nullptr ? application->LastInputUser() : 0;
+}
+
+ui::KeyChord AssetBrowserView::ShortcutOf(Guid id) const noexcept {
+    return commands_ ? CommandShortcut(*commands_, id) : ui::KeyChord{};
+}
+
+ui::KeyReply AssetBrowserView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    // 범위 목록에 묻는다 — 바인딩이 키를 정하고(Mac Cmd도 Process가 받는다), 켜지지 않은 명령은
+    // 키를 위로 넘긴다. 편집 중인 글자 상자가 먼저 받는다(UE SAssetView::OnKeyDown
+    // ProcessCommandBindings, 26장 STD88).
+    if (key.input.type == input::InputEventType::KeyDown && commands_ &&
+        commands_->Process(key.chord, key.input.repeat)) {
         return ui::KeyReply::Handled();
-    case input::Key::Delete:
-        DeleteSelection();
-        return ui::KeyReply::Handled();
-    case input::Key::D:
-        if (command) {
-            DuplicateSelection(key.user);
-            return ui::KeyReply::Handled();
-        }
-
-        break;
-    case input::Key::Z:
-        if (command) {
-            key.chord.shift ? RedoChange() : UndoChange();
-            return ui::KeyReply::Handled();
-        }
-
-        break;
-    case input::Key::Y:
-        if (command) {
-            RedoChange();
-            return ui::KeyReply::Handled();
-        }
-
-        break;
-    default:
-        break;
     }
 
     return Element::OnKeyEvent(key);
@@ -588,7 +630,11 @@ bool AssetBrowserView::CheckActions() noexcept {
                "leaving a folder clears the drag verdict");
     }
 
-    BeginRename(0);
+    // 바인딩의 지금 Rename chord를 범위 목록에 Process한다(26장 STD88 — 재지정이 먹는 경로).
+    expect(commands_ && commands_->Process(ShortcutOf(GenericRenameCommand), false),
+           "the Rename chord runs the Asset Browser Rename command");
+    expect(ShortcutOf(GenericDeleteCommand).key == input::Key::Delete,
+           "the Asset Browser menu shows the Delete binding");
     const ui::Geometry placed = GetGeometry();
     const ui::Geometry geometry =
         placed.size.x > 0 && placed.size.y > 0

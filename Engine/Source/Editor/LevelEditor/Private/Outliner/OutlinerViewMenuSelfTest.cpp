@@ -4,6 +4,7 @@
 #include "OutlinerViewWarnings.h"
 
 #include <Base/Guid.h>
+#include <Core/Optional.h>
 #include <LevelEditor/LevelEditorIds.h>
 
 // Outliner 문맥 메뉴의 등록부 검사다(Docs/Design/RocksStrata 25장 25.6절 — 셸 self-test 때, 레벨
@@ -58,8 +59,9 @@ bool OutlinerMenuSectionsAre(MenuRegistry& registry, Allocator& allocator,
     return found == count;
 }
 
-// 메뉴에 이름 붙은 항목이 있는지다.
-bool OutlinerMenuHasEntry(MenuRegistry& registry, Allocator& allocator, StringView name) noexcept {
+// 메뉴에 이름 붙은 항목이 있는지다(entry가 있으면 항목 종류도 같아야 한다).
+bool OutlinerMenuHasEntry(MenuRegistry& registry, Allocator& allocator, StringView name,
+                          Optional<MenuEntryKind> entry = {}) noexcept {
     Array<MenuOutlineItem> outline(allocator);
     if (!registry.Outline(OutlinerContextMenuName, outline)) {
         return false;
@@ -67,7 +69,7 @@ bool OutlinerMenuHasEntry(MenuRegistry& registry, Allocator& allocator, StringVi
 
     for (const MenuOutlineItem& item : outline) {
         if (item.kind == MenuOutlineKind::Entry && item.name == name) {
-            return true;
+            return !entry || item.entry == entry.Value();
         }
     }
 
@@ -94,6 +96,12 @@ bool OutlinerView::CheckContextMenu() noexcept {
     const StringView shellSections[] = {OutlinerActorEditSection, OutlinerHistorySection};
     expect(OutlinerMenuSectionsAre(registry, allocator_, shellSections, 2),
            "the Outliner context menu has the ActorEdit and History sections");
+    // Rename·Delete는 Generic 명령 항목이고 범위 목록이 있다(26장 STD88·STD89).
+    expect(OutlinerMenuHasEntry(registry, allocator_, OutlinerRenameEntry, MenuEntryKind::Command),
+           "the Outliner context menu has the Rename command entry");
+    expect(OutlinerMenuHasEntry(registry, allocator_, OutlinerDeleteEntry, MenuEntryKind::Command),
+           "the Outliner context menu has the Delete command entry");
+    expect(static_cast<bool>(commands_), "the Outliner has its scoped command list");
     expect(static_cast<bool>(MakeContextMenu()),
            "the Outliner context menu is built from the registry");
 

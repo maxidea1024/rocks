@@ -9,8 +9,12 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Commands/CommandMenuItems.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -27,9 +31,7 @@ namespace {
 constexpr TextLiteral EmptyNameText = Loc("Outliner.Rename.Empty", "The name cannot be empty");
 constexpr TextLiteral LongNameText = Loc("Outliner.Rename.TooLong", "The name is too long");
 
-// 문맥 메뉴 글이다(Undo·Redo는 셸 Edit 메뉴와 같다).
-constexpr TextLiteral RenameText = Loc("Outliner.Menu.Rename", "Rename");
-constexpr TextLiteral DeleteText = Loc("Outliner.Menu.Delete", "Delete");
+// 문맥 메뉴 기록 글이다(셸 Edit 메뉴와 같다 — Rename·Delete 글은 명령 정의가 낸다).
 constexpr TextLiteral UndoText = Loc("Outliner.Menu.Undo", "Undo");
 constexpr TextLiteral UndoTitleText = Loc("Outliner.Menu.UndoTitle", "Undo {Title}");
 constexpr TextLiteral RedoText = Loc("Outliner.Menu.Redo", "Redo");
@@ -273,12 +275,60 @@ void OutlinerView::DeleteSelection() noexcept {
                         "delete the actors");
 }
 
+Result<void> OutlinerView::BuildCommands() noexcept {
+    const ui::CommandSet* generic =
+        shellCommands_ != nullptr ? shellCommands_->FindSet(GenericCommandSetName) : nullptr;
+    if (generic == nullptr) {
+        // 목록 없이 간다 — Rename·Delete 키와 문맥 메뉴 명령 항목이 빠진다(26.5절 4).
+        Log::Warning(LogLevelEditor,
+                     "The Outliner has no Generic command set; Rename and Delete are unavailable");
+        return Result<void>::Success();
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *generic,
+                                                    shellCommands_->Bindings());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    // Rename은 키·메뉴 어느 쪽이든 다음 프레임에 연다(메뉴가 닫혀 초점이 돌아온 뒤 — 26.5절 4).
+    OutlinerView* self = this;
+    auto mapped = list.Value()->Map(
+        GenericRenameCommand, {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                   self->BeginRename(self->CommandUser(), true);
+                               }),
+                               .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                   return self->session_.IsOpen() && self->tree_ &&
+                                          self->tree_->SelectedKeys().Size() == 1;
+                               })});
+    if (mapped) {
+        mapped = list.Value()->Map(GenericDeleteCommand,
+                                   {.execute = Delegate<void()>::CreateLambda(
+                                        [self]() noexcept { self->DeleteSelection(); }),
+                                    .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                        return self->session_.IsOpen() && self->tree_ &&
+                                               !self->tree_->SelectedKeys().IsEmpty();
+                                    })});
+    }
+
+    if (!mapped) {
+        return mapped;
+    }
+
+    commands_ = Move(list.Value());
+    return Result<void>::Success();
+}
+
+uint32 OutlinerView::CommandUser() const noexcept {
+    const ui::Application* application = ui::Application::Find(*this);
+    return application != nullptr ? application->LastInputUser() : 0;
+}
+
 Result<void> OutlinerView::OpenContextMenu(Vec2 local, uint32 user) noexcept {
     if (!contextMenu_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    menuUser_ = user;
     return contextMenu_->OpenAt(local, user, ui::FocusCause::Pointer);
 }
 
@@ -317,6 +367,10 @@ Result<SharedPtr<ui::Element>> OutlinerView::MakeContextMenu() noexcept {
     ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
     MenuFillContext fill;
     Result<void> filled = fill.Add(*this);
+    if (filled && commands_) {
+        filled = fill.AddCommands(*commands_);
+    }
+
     if (filled) {
         filled = menus_->Fill(OutlinerContextMenuName, menu, fill);
     }
@@ -336,26 +390,16 @@ Result<SharedPtr<ui::Element>> OutlinerView::MakeContextMenu() noexcept {
 }
 
 void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder& menu) noexcept {
-    OutlinerView* self = this;
-    if (section == OutlinerMenuSection::ActorEdit) {
-        const uint32 user = menuUser_;
-        menu.AddEntry(RenameText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, user]() noexcept { self->BeginRename(user, true); }),
-                       .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                           return self->tree_ && self->tree_->SelectedKeys().Size() == 1;
-                       })},
-                      ui::KeyChord{input::Key::F2});
-        menu.AddEntry(DeleteText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self]() noexcept { self->DeleteSelection(); }),
-                       .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                           return self->tree_ && !self->tree_->SelectedKeys().IsEmpty();
-                       })},
-                      ui::KeyChord{input::Key::Delete});
+    // 동적 묶음은 History 하나다(Rename·Delete는 정적 명령 항목 — 26장 STD89).
+    if (section != OutlinerMenuSection::History) {
         return;
     }
 
+    OutlinerView* self = this;
+    const ui::KeyChord undoChord =
+        commands_ ? CommandShortcut(*commands_, GenericUndoCommand) : ui::KeyChord{};
+    const ui::KeyChord redoChord =
+        commands_ ? CommandShortcut(*commands_, GenericRedoCommand) : ui::KeyChord{};
     const WorldDocument* document = session_.Document();
     const StringView undoTitle = document != nullptr ? document->History().NextUndoTitle() : "";
     const StringView redoTitle = document != nullptr ? document->History().NextRedoTitle() : "";
@@ -363,25 +407,22 @@ void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder&
         OutlinerStepText(UndoText, UndoTitleText, undoTitle),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Step(true); }),
          .canExecute =
-             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStep(true); })});
+             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStep(true); })},
+        undoChord);
     menu.AddEntry(
         OutlinerStepText(RedoText, RedoTitleText, redoTitle),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Step(false); }),
          .canExecute =
-             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStep(false); })});
+             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStep(false); })},
+        redoChord);
 }
 
 ui::KeyReply OutlinerView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
-    if (key.input.type == input::InputEventType::KeyDown && session_.IsOpen()) {
-        if (key.input.key == input::Key::F2) {
-            BeginRename(key.user, false);
-            return ui::KeyReply::Handled();
-        }
-
-        if (key.input.key == input::Key::Delete) {
-            DeleteSelection();
-            return ui::KeyReply::Handled();
-        }
+    // 범위 목록에 묻는다 — 바인딩이 키를 정하고, 켜지지 않은 명령은 키를 위로 넘긴다(UE
+    // SSceneOutliner::OnKeyDown ProcessCommandBindings, 26장 STD88).
+    if (key.input.type == input::InputEventType::KeyDown && commands_ &&
+        commands_->Process(key.chord, key.input.repeat)) {
+        return ui::KeyReply::Handled();
     }
 
     return Element::OnKeyEvent(key);

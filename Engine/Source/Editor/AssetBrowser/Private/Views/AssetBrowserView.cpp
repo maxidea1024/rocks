@@ -215,6 +215,10 @@ Result<void> AssetBrowserView::Initialize() noexcept {
         built = BuildActions();
     }
 
+    if (built) {
+        built = BuildCommands();
+    }
+
     if (!built) {
         return built;
     }
