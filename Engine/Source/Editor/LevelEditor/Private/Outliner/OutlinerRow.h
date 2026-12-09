@@ -1,0 +1,74 @@
+#pragma once
+
+#include <Core/Memory/SharedPtr.h>
+#include <EditorFramework/DragDrop/EditorDropHint.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Lists/TableRowSource.h>
+
+namespace rocks::ui {
+class ExpanderArrow;
+class InlineEditableText;
+class TextLabel;
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class OutlinerView;
+
+// 행 높이다(UE SSceneOutliner 행 — 트리 SetRowHeight와 행 ComputeDesiredSize가 같이 쓴다).
+inline constexpr float OutlinerRowHeight = 22.0f;
+
+// Outliner 트리 행이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63·세부 11 — 견본
+// OutlinerRow 이전, UE SSceneOutlinerTreeRow). 칸은 열 머리의 열 배치(HeaderRow::ColumnLayout)를
+// 따른다: [들여쓰기 + 펼침 화살표 + 이름] [형식]. 화살표는 단추라 누름이 선택으로 가지 않는다.
+// 이름은 InlineEditableText다(고른 행 하나를 다시 누르거나 본체가 F2·메뉴로 연다 — 검사·확정은
+// 본체). 끄는 Actor를 놓을 곳이다(판정은 본체, 표시는 hint_). 목록이 행을 다시 쓰므로 Bind가
+// 항목마다 칸을 바꾸고, 다른 항목에 다시 묶이면 편집·다시 누름 예약·놓기 표시를 버린다.
+class OutlinerRow final : public ui::Element {
+    ROCKS_UI_ELEMENT(OutlinerRow, ui::Element)
+
+public:
+    OutlinerRow(Allocator& allocator, OutlinerView& view) noexcept;
+    ~OutlinerRow() noexcept override;
+
+    // 칸을 만든다. 오류: 할당 실패, 두 번 부르면 AlreadyExists.
+    Result<void> Initialize() noexcept;
+    // 항목 item의 칸으로 바꾼다(모델은 본체에서 읽는다). 편집 중인 이름은 덮지 않는다. 오류:
+    // Initialize 전·모르는 키 NotReady, 셰이핑 오류(Warning을 남긴다).
+    Result<void> Bind(ui::TableItem item) noexcept;
+    void SetSelected(bool selected) noexcept;
+    uint64 Key() const noexcept;
+    // 이름 칸(편집 — 본체 F2·self-test)과 형식 글이다.
+    ui::InlineEditableText* Label() const noexcept;
+    ui::TextLabel* Type() const noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
+    Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
+    void ApplyStyles(const ui::UiHostServices& host) noexcept override;
+    void OnMouseEnter(uint32 user) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
+    ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
+    void OnDragLeave(const ui::DragEvent& event) noexcept override;
+    bool OnDrop(const ui::DragEvent& event) noexcept override;
+
+private:
+    // 다시 누름으로 편집을 열 수 있는지다(이 행만 골랐다 — UE SInlineEditableTextBlock
+    // IsSelected).
+    bool IsOnlySelected() const noexcept;
+
+    Allocator& allocator_;
+    OutlinerView& view_;
+    SharedPtr<ui::ExpanderArrow> expander_;
+    SharedPtr<ui::InlineEditableText> label_;
+    SharedPtr<ui::TextLabel> type_;
+    EditorDropHint hint_;
+    ui::TableItem item_{};
+    uint32 hoverCount_ = 0;
+    bool selected_ = false;
+    bool bound_ = false;
+    bool initialized_ = false;
+};
+
+} // namespace rocks::editor

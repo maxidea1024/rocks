@@ -23,7 +23,10 @@ constexpr rocks::uint32 MinMaterialOccludedPixels = 32;
 constexpr float OccludedThreshold = 0.95f;
 // GTAO(30.4절 RS7c3a)는 기본 세기 0.5와 Power 0.5배로 큐브 장면 가림이 부드럽다(AO < 0.95가 수십
 // 픽셀). 평평한 벽도 Combined가 2/π보다 조금 낮아 화면 AO가 약 0.98–0.99(252–254)이므로 그 아래를
-// 센다(개정 126 — AO < 1은 가리지 않은 벽도 세어 공허했다).
+// 센다(개정 126 — AO < 1은 가리지 않은 벽도 세어 공허했다). 시간 필터(RS7c3b)가 생긴 뒤로 GTAO
+// 프레임은 흰 이력에서 프레임마다 blend 0.1씩 수렴해(UE 그대로) 처음 몇 프레임의 AO가 거의 1이므로
+// 가려짐·어두워짐 하한을 두지 않고 수만 출력한다(GTAO 식은 단계 대조가, 조명의 화면 AO 소비는 SSAO
+// 프레임이 본다).
 constexpr float GtaoOccludedThreshold = 0.98f;
 // GTAO Combined의 허용 불일치 비율(대조 texel ÷ 100)이다. 무작위 방향은 IGN frac이 GPU mad·sin·cos
 // 반올림 차이를 키워(약 1e-3 rad) 먼 탭의 HZB texel이 바뀔 수 있다 — 그 픽셀은 불확실 표지로 다
@@ -205,6 +208,7 @@ void DecodeGBufferNormal(const rocks::Array<rocks::uint8>& gbufferA, rocks::usiz
 // GTAO 단계 대조다(30.4절 RS7c3a — Combined는 깊이·HZB에서, 공간 필터는 GPU Combined에서,
 // upsample은 GPU 공간 필터 출력에서 CPU 참조를 세운다). 모두 맞으면 참이다.
 bool CompareGtaoStages(const char* label, const AmbientOcclusionFrameReadback& frame,
+                       const AmbientOcclusionFrameReadback* history,
                        const rocks::render::AmbientOcclusionReferenceInputs& inputs,
                        const rocks::render::AmbientOcclusionViewInputs& viewInputs,
                        const rocks::Array<float>& gpuScreen, rocks::Allocator& allocator,
@@ -215,12 +219,37 @@ bool CompareGtaoStages(const char* label, const AmbientOcclusionFrameReadback& f
     const usize pixels = TexelCount(extent);
     Array<float> gpuCombined(allocator);
     Array<float> gpuFiltered(allocator);
+    Array<float> gpuTemporal(allocator);
+    Array<float> historyAo(allocator);
+    Array<Vec2> velocity(allocator);
     Array<float> expected(allocator);
     Array<uint8> uncertain(allocator);
+    // 이력: 직전 GTAO 프레임의 시간 필터 출력, 없으면 흰 1×1(UE WhiteDummy)이다.
+    const bool hasHistory = history != nullptr;
+    const bool historyRead = hasHistory ? history->gtaoTemporal.Size() ==
+                                                  static_cast<usize>(history->plan.scene.extent.x) *
+                                                      history->plan.scene.extent.y * 4 &&
+                                              UnpackRed(history->gtaoTemporal, historyAo)
+                                        : historyAo.TryResize(1).IsOk();
+    if (!hasHistory && historyRead) {
+        historyAo[0] = 1.0f;
+    }
+
+    // velocity(RG16Float — 없으면 비어 있다)다.
+    bool velocityRead = frame.velocity.IsEmpty() || frame.velocity.Size() == pixels * 4;
+    if (velocityRead && !frame.velocity.IsEmpty()) {
+        velocityRead = velocity.TryResize(pixels).IsOk();
+        for (usize index = 0; index < pixels && velocityRead; ++index) {
+            velocity[index] =
+                Vec2(HalfAt(frame.velocity, index * 2), HalfAt(frame.velocity, index * 2 + 1));
+        }
+    }
+
     const bool prepared =
         frame.gtaoCombined.Size() == pixels * 4 && frame.gtaoFiltered.Size() == pixels * 4 &&
-        UnpackRed(frame.gtaoCombined, gpuCombined) && UnpackRed(frame.gtaoFiltered, gpuFiltered) &&
-        expected.TryResize(pixels) && uncertain.TryResize(pixels);
+        frame.gtaoTemporal.Size() == pixels * 4 && UnpackRed(frame.gtaoCombined, gpuCombined) &&
+        UnpackRed(frame.gtaoFiltered, gpuFiltered) && UnpackRed(frame.gtaoTemporal, gpuTemporal) &&
+        historyRead && velocityRead && expected.TryResize(pixels) && uncertain.TryResize(pixels);
     check(prepared, "the GTAO stage readbacks unpack");
     if (!prepared) {
         return false;
@@ -253,8 +282,23 @@ bool CompareGtaoStages(const char* label, const AmbientOcclusionFrameReadback& f
                                                       Span<const uint8>(), extent, expected.View(),
                                                       uncertain.View()),
             gpuFiltered, 0);
+    // 시간 필터(30.4절 RS7c3b — 이력 extent·사각형은 직전 프레임 view, 없으면 흰 1×1)다.
+    const render::GtaoTemporalParameters temporal = render::ComputeGtaoTemporalParameters(
+        parameters, frame.clipToPrevClip, frame.velocity.IsEmpty(),
+        hasHistory ? history->plan.scene.extent : IntVec2(1, 1),
+        hasHistory ? history->view.viewRectMin : IntVec2(0, 0),
+        hasHistory ? history->view.renderSize : IntVec2(1, 1));
+    render::GtaoTemporalReferenceInputs temporalInputs;
+    temporalInputs.input = gpuFiltered.View();
+    temporalInputs.sceneDepth = Span<const float>(inputs.sceneDepth.texels, pixels);
+    temporalInputs.velocity = velocity.View();
+    temporalInputs.history = historyAo.View();
+    compare(hasHistory ? "GTAO temporal filter (history)" : "GTAO temporal filter (white history)",
+            render::ComputeGtaoTemporalReference(temporal, temporalInputs, extent, expected.View(),
+                                                 uncertain.View()),
+            gpuTemporal, 0);
     compare("GTAO upsample",
-            render::ComputeGtaoUpsampleReference(parameters, gpuFiltered.View(),
+            render::ComputeGtaoUpsampleReference(parameters, gpuTemporal.View(),
                                                  Span<const uint8>(), extent, expected.View(),
                                                  uncertain.View()),
             gpuScreen, 0);
@@ -305,6 +349,7 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
                                 const rocks::Array<rocks::uint8>& baselineColor,
                                 bool materialOcclusion,
                                 const rocks::Array<rocks::uint8>* materialMask,
+                                const AmbientOcclusionFrameReadback* gtaoHistory,
                                 rocks::Allocator& allocator, AmbientOcclusionCheck check) noexcept {
     using namespace rocks;
     check(frame.present, "the ambient occlusion frame reads back its stages and scene color");
@@ -350,6 +395,28 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
     check(sized, "the ambient occlusion readbacks have the planned extents");
     if (!sized) {
         return;
+    }
+
+    // decal 수신 스텐실(30.5절 RS7d0): 장면 E 인스턴스는 모두 decal을 받으므로 base pass가 그린
+    // 픽셀(깊이 > 0)만 수신 bit이고 나머지 bit와 하늘(깊이 0 — 지운 값)은 0이다.
+    {
+        uint32 stencilMismatches = 0;
+        const bool stencilSized = frame.stencil.Size() == scenePixels;
+        for (usize pixel = 0; pixel < scenePixels && stencilSized; ++pixel) {
+            float deviceZ = 0.0f;
+            platform::MemoryCopy(&deviceZ, frame.depth.Data() + pixel * sizeof(float),
+                                 sizeof(float));
+            const uint8 expected = deviceZ > 0.0f ? render::RendererStencilReceiveDecal : 0u;
+            stencilMismatches += frame.stencil[pixel] != expected ? 1u : 0u;
+        }
+
+        if (stencilMismatches != 0) {
+            printf("    %s scene stencil: %u of %zu texels differ from the decal receive bit\n",
+                   label, stencilMismatches, scenePixels);
+        }
+
+        check(stencilSized && stencilMismatches == 0,
+              "the base pass writes the decal receive stencil bit wherever it draws");
     }
 
     // CPU 참조 입력(GPU가 읽은 값 그대로)이다.
@@ -442,7 +509,8 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
 
     if (plan.gtao) {
         // GTAO(30.4절 RS7c3a)는 setup·step이 없다.
-        check(CompareGtaoStages(label, frame, inputs, viewInputs, gpuScreen, allocator, check),
+        check(CompareGtaoStages(label, frame, gtaoHistory, inputs, viewInputs, gpuScreen, allocator,
+                                check),
               "the GTAO passes match the CPU reference");
     } else {
         const auto setupImage = [&](int32 level) noexcept {
@@ -616,7 +684,8 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
               : "the material occlusion frame has enough pixels where min(GBuffer AO, screen "
                 "AO) is the material AO");
     check(brighter == 0, "screen ambient occlusion never brightens the scene color");
-    check(occludedEnough && darkened >= MinDarkenedPixels,
+    // GTAO 프레임은 흰 이력에서 막 수렴을 시작해 하한을 두지 않는다(위 GtaoOccludedThreshold 주석).
+    check(plan.gtao || (occludedEnough && darkened >= MinDarkenedPixels),
           "screen ambient occlusion occludes and darkens enough sky lit pixels");
 }
 

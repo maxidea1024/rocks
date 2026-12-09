@@ -23,6 +23,10 @@ struct LevelStripAccess {
     static ObjectHandle Root(const Actor& actor) noexcept {
         return actor.rootComponent_.Handle();
     }
+
+    static Array<LevelExpandedReference>& References(Level& level) noexcept {
+        return level.expandedReferences_;
+    }
 };
 
 } // namespace detail
@@ -91,6 +95,93 @@ Result<uint32> StripComponents(ObjectRegistry& registry, const ObjectAccessConte
     return Result<uint32>::Success(removed);
 }
 
+// 펼친 노드 참조 행의 referrer가 쿠킹에 남는지다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절):
+// null·죽음이거나 그 자신·Outer 사슬에 EditorOnly 클래스 객체가 있으면(뺀 Actor·Component 아래
+// 포함) 남지 않는다. 그 밖의 객체 접근 오류는 그 오류다.
+Result<bool> KeepsReferrer(ObjectRegistry& registry, const ObjectAccessContext& access,
+                           ObjectHandle referrer) noexcept {
+    if (referrer.IsNull()) {
+        return Result<bool>::Success(false);
+    }
+
+    auto lifecycle = registry.InspectLifecycle(access, referrer);
+    if (!lifecycle) {
+        if (lifecycle.Error() == ErrorCode::StaleHandle) {
+            return Result<bool>::Success(false);
+        }
+
+        return Result<bool>::Failure(lifecycle.Error());
+    }
+
+    if (lifecycle.Value() != ObjectLifecycle::Alive) {
+        return Result<bool>::Success(false);
+    }
+
+    ObjectHandle current = referrer;
+    while (!current.IsNull()) {
+        auto editorOnly = IsEditorOnlyObject(registry, access, current);
+        if (!editorOnly) {
+            return Result<bool>::Failure(editorOnly.Error());
+        }
+
+        if (editorOnly.Value()) {
+            return Result<bool>::Success(false);
+        }
+
+        auto outer = registry.GetOuter(access, current);
+        if (!outer) {
+            return Result<bool>::Failure(outer.Error());
+        }
+
+        current = outer.Value();
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// level의 펼친 노드 참조 행마다 뺄지를 drop에 적는다(1 = 뺀다 — editorOnly 행과 KeepsReferrer가
+// 거짓인 행). Level borrow 밖에서 referrer를 본다(referrer가 Level 자신일 수 있다).
+Result<void> MarkDroppedReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle level, Array<uint8>& drop) noexcept {
+    Array<ObjectHandle> referrers(drop.GetAllocator());
+    {
+        auto borrowed = registry.Resolve<Level>(access, level);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto owner = borrowed.Value().Get();
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        const Span<const LevelExpandedReference> rows = owner.Value()->ExpandedReferences();
+        if (!referrers.TryReserve(rows.Size()) || !drop.TryResize(rows.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < rows.Size(); ++index) {
+            drop[index] = rows[index].editorOnly ? 1 : 0;
+            (void)referrers.TryPushBack(rows[index].referrer.Handle());
+        }
+    }
+
+    for (usize index = 0; index < referrers.Size(); ++index) {
+        if (drop[index] != 0) {
+            continue;
+        }
+
+        auto kept = KeepsReferrer(registry, access, referrers[index]);
+        if (!kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+
+        drop[index] = kept.Value() ? 0 : 1;
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry& registry,
@@ -121,6 +212,12 @@ Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry& registry,
                                             LevelCheckPoint::Cook, found);
         !checked) {
         return Result<LevelStripResult>::Failure(checked.Error());
+    }
+
+    // 뺄 펼친 노드 참조 행을 정한다(EditorOnly 클래스 판정은 배열을 고치기 전과 뒤가 같다).
+    Array<uint8> dropReferences(found.GetAllocator());
+    if (auto marked = MarkDroppedReferences(registry, access, level, dropReferences); !marked) {
+        return Result<LevelStripResult>::Failure(marked.Error());
     }
 
     // 검증(인코딩)이 끝난 뒤 배열을 고칠 borrow를 쥔다.
@@ -173,6 +270,29 @@ Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry& registry,
         }
 
         result.removedComponents += removed.Value();
+    }
+
+    // 펼친 노드 참조 행을 한 번에 당겨 채워 뺀다(순서 유지·선형 — 행 배열은 GC 간선이 아니다).
+    Array<LevelExpandedReference>& references =
+        detail::LevelStripAccess::References(*owner.Value());
+    usize kept = 0;
+    for (usize index = 0; index < references.Size(); ++index) {
+        if (dropReferences[index] != 0) {
+            ++result.removedReferences;
+            continue;
+        }
+
+        if (kept != index) {
+            references[kept] = Move(references[index]);
+        }
+
+        ++kept;
+    }
+
+    if (kept != references.Size()) {
+        if (auto erased = references.TryRemoveAt(kept, references.Size() - kept); !erased) {
+            return Result<LevelStripResult>::Failure(erased.Error());
+        }
     }
 
     return Result<LevelStripResult>::Success(result);

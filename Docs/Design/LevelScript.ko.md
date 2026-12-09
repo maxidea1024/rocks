@@ -292,7 +292,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 - **필드 형태**: LevelScript의 `@edit` 객체 필드는 `T?`만 허용한다(LD7). LevelScript는 SL 3.2절 "`?` 없는 객체 필드" 허용 목록 (b) "prefab 안의 대상을 가리키는 `@edit` 필드"에 해당하지 않는다(prefab에 들어갈 수 없고, 대상은 레벨 Actor다). 위반은 Sparks 컴파일 오류 S0413이다. 레벨 Actor는 게임 중에 흔히 파괴되므로(적 처치, 부서지는 문) 필수 참조로 두면 참조 하나의 파괴가 LevelScript 전체를 격리시킨다.
 - **대상**: 같은 Level에 배치된 Actor와 그 component다. 다른 Level의 객체를 지정하면 저장을 거부한다(`CrossLevelReference`). 레벨 사이 연락은 World 이벤트로 한다(LD10). 편집기의 "참조 추가"도 같은 Level의 Actor에만 켜진다(UE `OnGraphEditorDropActor`와 같다 — 2.2절).
 - **World Partition 셀**: 셀 Actor를 가리키는 참조는 일반 규칙을 그대로 따른다 — 영속 Entity 참조(`SoftEntityId`)가 생기기 전에는 셀 사이 참조 저장을 거부하고(SL 4.3절, PF D12), 생긴 뒤에는 그 값으로 저장해 셀이 올라오면 해석된다(SL 7.6절). LevelScript만의 예외를 두지 않는다(6절 선행 조건).
-- **prefab 배치가 펼친 Actor**(LD17): 펼친 Actor는 Transient `spawnedActors`(PF D15)에 있어 레벨 저장에 들어가지 않으므로 그 handle을 직접 저장할 수 없다. 레벨에 저장하는 weak 참조가 펼친 노드를 가리키면 Record에는 null로 쓰고 Level의 배치 노드 참조 표에 (배치 `instanceGuid` + `PrefabNodeAddress`)로 둔다. 로드에서 배치를 펼친 뒤 PF D6의 파생 ID 규칙으로 해석해 staged 경로 쓰기로 채운다. LevelScript만의 규칙이 아니라 레벨 저장 참조 일반 규칙이며 정본은 PF D22다. 영속 Entity Guid가 생기면 그 표현으로 바꾼다.
+- **prefab 배치가 펼친 Actor**(LD17): 펼친 Actor는 Transient `spawnedActors`(PF D15)에 있어 레벨 저장에 들어가지 않으므로 그 handle을 직접 저장할 수 없다. 레벨에 저장하는 weak 참조가 펼친 노드를 가리키면 Record에는 null로 쓰고 Level의 펼친 노드 참조 행(`expandedReferences`)에 대상을 `SoftEntityId`(펼친 Actor의 파생 Entity ID + 이름 경로)로 둔다. 로드에서 배치를 펼친 뒤 그 값을 풀어 경로 쓰기로 채운다. LevelScript만의 규칙이 아니라 레벨 저장 참조 일반 규칙이며 정본은 PF D22(PF 14.8절)다.
 
 ### 4.6 물리(LD9·LD18)
 
@@ -363,7 +363,7 @@ class Stage01 : LevelScript {
 | `LevelScriptSpawnRejected` | InvalidArgument | `World::SpawnActor`·`SpawnPrefab`에 LevelScript 파생 클래스 | World 로그 |
 | `LevelScriptDestroyRejected` | InvalidArgument(World API)·Sparks는 무시 후 보고·우회 파괴 복구는 Error 기록 | LevelScript 파괴 요청(4.4절) | World 로그 |
 | `PrefabUnsaveableNode`(재사용) | Unsupported | prefab 본문에 LevelScript 파생 노드 | PF 3.11절 |
-| `PrefabPlacementReferenceOrphaned`(새) | 편집기: 진단만(null), cooked: InvalidArgument | 배치 노드 참조의 대상 노드가 없다(PF D22) | PF 3.11절 |
+| `PrefabPlacementReferenceOrphaned`(새) | null로 두고 계수(편집기 Warning, cooked Error) | 펼친 노드 참조 행의 대상 노드가 없다(PF D22) | PF 3.11절 |
 | S0413 | Sparks 컴파일 오류 | LevelScript의 `@edit` 객체 필드에 `?`가 없다 | SL 8.1절 |
 | S0801 | Sparks 컴파일 오류 | LevelScript가 물리 hook을 선언했다 | SL 8.1절 |
 | S0802 | Sparks 컴파일 오류 | LevelScript가 `let` Collider component 필드를 선언했다 | SL 8.1절 |

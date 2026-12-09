@@ -56,7 +56,7 @@ public:
     //   AssetDiagnostic failure;
     //   auto saved = document.SaveLevel(levelId, lock, &failure);
     //   if (!saved) { ... failure.code ... }
-    Result<LevelSaveResult> SaveLevel(AssetId level, AssetDatabaseLock& lock,
+    Result<LevelSaveResult> SaveLevel(AssetId level, const AssetDatabaseLock& lock,
                                       AssetDiagnostic* failure = nullptr) noexcept;
 
     // 자동 저장 참여자다(19.7절 — AutosaveService::AddParticipant에 건다, RemoveParticipant 전에
@@ -76,6 +76,12 @@ public:
     // World Tick·hook 안이면(구조 진입 도중 — World::CheckSettle) 선택을 바꾸지 않는다(18.4절 기록
     // 3항 — 생성 단계보다 앞에 선택 단계가 기록되지 않게).
     Result<void> CheckSelectionEntry() const noexcept override;
+
+    // Actor 표시 이름(label — 최상위 필드 하나)은 Actor::MaxLabelBytes를 넘으면 InvalidArgument다
+    // (Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.5절 세부 3 — Actor::SetLabel과 같은 상한을
+    // 모든 편집 경로에 건다, 명령은 DocumentRule로 거부한다).
+    Result<void> CheckEdit(Span<const ObjectHandle> targets, PropertyPath path,
+                           const FieldValue& value) const noexcept override;
 
     WorldDocument* AsWorldDocument() noexcept override {
         return this;

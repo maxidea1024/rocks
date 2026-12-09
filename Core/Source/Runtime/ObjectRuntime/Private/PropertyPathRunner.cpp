@@ -714,10 +714,11 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     // 원소·Map 값으로 FieldValue 없이 다루는 값(struct·InstancedStruct)이다.
     const bool valueless = kind == ValueKind::Struct || kind == ValueKind::InstancedStruct;
     // 최상위 단일 값의 등록된 read·write 경로는 게시된 객체의 값 연산만 쓴다(staged·분리된 값과
-    // Detach·Attach는 경로 thunk — 리플렉션 B9i3c0).
+    // Detach·Attach는 경로 thunk — 리플렉션 B9i3c0). 로드 복원 쓰기(PathRestoreWeakReference)도
+    // 경로 thunk로 쓴다 — 등록된 write는 ReadOnly 필드를 거부하고 setter·통지로 간다.
     const bool topValue = cursor.root_ == PathTarget::Kind::Object && steps.Size() == 1 &&
                           !FieldIsAggregate(*end.field) && !boxOperation && !cursor.reference_ &&
-                          !cursor.stage_;
+                          !cursor.stage_ && !cursor.loadRestore_;
     // 준비 사본의 끝은 ObjectRefArray·ObjectRefMap(그 원소·항목 포함)이다.
     if (cursor.stage_ &&
         (FieldTargetType(*end.field).kind != ValueKind::ObjectReference ||
@@ -1054,6 +1055,16 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     // 검증 뒤 Borrow·쓰기 앞에서 멈춘다(setter 경유도 ReadOnly를 이미 풀었다).
     if (cursor.checkOnly_) {
         cursor.current_ = 0;
+        return Result<void>::Success();
+    }
+
+    // 로드 복원 쓰기(PathRestoreWeakReference)의 객체 밖 최상위 필드(XF-D7)는 경로 thunk가 없다 —
+    // 연산하지 않고 최상위 단계를 남긴다. 진입점이 최상위 값을 상자로 분리해 쓰고 host
+    // 준비·확정으로 넣는다(setter·통지 없음). 쓰기 접근 판정(Busy·Destroyed·StaleHandle)은
+    // 분리(읽기 Borrow)와 묶음 게시 구간이 낸다.
+    if (cursor.loadRestore_ && objectRoot && cursor.topOps_ && cursor.topOps_->external) {
+        cursor.current_ = 0;
+        cursor.hookStep_ = 0;
         return Result<void>::Success();
     }
 
@@ -1609,6 +1620,95 @@ Result<bool> RunQuery(ObjectRegistry& registry, const ObjectAccessContext& acces
     return Result<bool>::Success(answer != 0);
 }
 
+// 로드 복원 쓰기의 weak 입력 값이다.
+FieldValue RestoreValue(ObjectRegistry& registry, ObjectHandle target) noexcept {
+    FieldValue value(registry.ObjectAllocator());
+    value.kind = ValueKind::WeakObjectReference;
+    value.reference = target;
+    return value;
+}
+
+// 값 복원 쓰기(PathRestoreValue)가 받는 값 종류인지다(참조가 아닌 단일 값 — 14.9절).
+bool IsRestorableValueKind(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::Bool:
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::Float32:
+    case ValueKind::Float64:
+    case ValueKind::Guid:
+    case ValueKind::Utf8String:
+    case ValueKind::Enum:
+    case ValueKind::AssetId:
+    case ValueKind::SoftObjectReference:
+    case ValueKind::Digest256:
+    case ValueKind::Name:
+    case ValueKind::ClassReference:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// 객체 밖 최상위 필드(XF-D7)의 로드 복원 쓰기다(PathRestoreWeakReference·PathRestoreValue —
+// Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8·14.9절): 최상위 값을 host load로 상자에 분리하고,
+// 상자 위에서 ReadOnly를 막지 않고 쓴 뒤 묶음 게시 구간에서 host 준비·확정으로 넣는다(검증 hook
+// 상자 경로와 같은 흐름 — setter·통지 없음, 되쓰기 상자라 ReadOnly 자리에도 놓는다). 실패하면 값은
+// 그대로다. 상자 위 경로는 원래 경로 그대로다(상자의 첫 단계가 최상위 필드다).
+Result<void> RestoreExternal(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             ObjectHandle object, PropertyPath path, const FieldValue& value,
+                             PropertyPathFailure* failure) noexcept {
+    const PathStep top{path.steps[0].fieldId, 0, PathSelector::None};
+    const PropertyPath unit{Span<const PathStep>(&top, 1), path.keys};
+    const PathTarget target(object);
+    auto stamp = registry.MutationStamp(access, object);
+    if (!stamp) {
+        return Result<void>::Failure(stamp.Error());
+    }
+
+    DetachedValue box(registry.ObjectAllocator());
+    if (auto detached = PathDetach(registry, access, target, unit, box, failure); !detached) {
+        return detached;
+    }
+
+    box.AcceptReadOnlyWrites();
+    PathRunner::MarkRestore(box);
+    {
+        detail::PathCursor cursor =
+            PathRunner::Make(registry, access, PathTarget::Value(box), PathOperation::Write, &value,
+                             nullptr, failure);
+        if (auto ran = PathRunner::Run(cursor, path); !ran) {
+            return ran;
+        }
+    }
+
+    PreparedAttach prepared;
+    if (auto located = PathPrepareAttach(registry, access, target, unit, box, prepared, failure);
+        !located) {
+        return located;
+    }
+
+    auto owner = registry.Resolve(access, object);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    auto batch = registry.BeginBatchPublish(access, object, stamp.Value(), {}, {});
+    if (!batch) {
+        return Result<void>::Failure(batch.Error());
+    }
+
+    prepared.Publish(batch.Value());
+    batch.Value().End();
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> PathRead(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -1631,6 +1731,57 @@ Result<void> PathCheckWrite(ObjectRegistry& registry, const ObjectAccessContext&
     detail::PathCursor cursor =
         PathRunner::Make(registry, access, target, PathOperation::Write, &value, nullptr, failure);
     PathRunner::RedirectHooks(cursor);
+    PathRunner::CheckOnly(cursor);
+    return PathRunner::Run(cursor, path);
+}
+
+namespace {
+
+// 로드 복원 쓰기 본체다(PathRestoreWeakReference·PathRestoreValue). 통지 묶음을 열지 않고 setter
+// 경유(RedirectHooks)도 켜지 않는다 — 로드 fixup은 구독자·사용자 코드를 부르지 않는다.
+Result<void> RestoreWrite(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle object, PropertyPath path, const FieldValue& value,
+                          PropertyPathFailure* failure) noexcept {
+    {
+        detail::PathCursor cursor = PathRunner::Make(
+            registry, access, PathTarget(object), PathOperation::Write, &value, nullptr, failure);
+        PathRunner::LoadRestore(cursor);
+        Result<void> result = PathRunner::Run(cursor, path);
+        if (!result || PathRunner::HookStep(cursor) == IndexNone) {
+            return result;
+        }
+    }
+
+    // 객체 밖 최상위 필드는 상자 경유로 쓴다(Run이 최상위 단계를 남겼다).
+    return RestoreExternal(registry, access, object, path, value, failure);
+}
+
+} // namespace
+
+Result<void> PathRestoreWeakReference(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      ObjectHandle object, PropertyPath path, ObjectHandle target,
+                                      PropertyPathFailure* failure) noexcept {
+    return RestoreWrite(registry, access, object, path, RestoreValue(registry, target), failure);
+}
+
+Result<void> PathRestoreValue(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle object, PropertyPath path, const FieldValue& value,
+                              PropertyPathFailure* failure) noexcept {
+    if (!IsRestorableValueKind(value.kind)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return RestoreWrite(registry, access, object, path, value, failure);
+}
+
+Result<void> PathCheckRestoreWeakReference(ObjectRegistry& registry,
+                                           const ObjectAccessContext& access, ObjectHandle object,
+                                           PropertyPath path, ObjectHandle target,
+                                           PropertyPathFailure* failure) noexcept {
+    const FieldValue value = RestoreValue(registry, target);
+    detail::PathCursor cursor = PathRunner::Make(registry, access, PathTarget(object),
+                                                 PathOperation::Write, &value, nullptr, failure);
+    PathRunner::LoadRestore(cursor);
     PathRunner::CheckOnly(cursor);
     return PathRunner::Run(cursor, path);
 }

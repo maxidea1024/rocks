@@ -86,6 +86,9 @@ constexpr TextLiteral FooterText =
 constexpr TextLiteral FooterSelectedText =
     Loc("AssetBrowser.Footer.Selected",
         "{Count, plural, one {# item} other {# items}} ({Selected} selected)");
+// OS 파일 끌기가 받는 동안의 바닥줄이다(23.5절 세부 5 — 외부 끌기는 장식이 없다).
+constexpr TextLiteral FooterDropText =
+    Loc("AssetBrowser.Drop.Import", "{Count, plural, one {Import # file} other {Import # files}}");
 
 // 실패한 결과를 원인과 함께 경고한다(버리지 않는다 — 조용한 실패 금지).
 template <typename T>
@@ -602,12 +605,19 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
                 self->UpdateFooter();
             }
         }));
-        // 두 번 누르기: 폴더면 그 폴더로 간다(에셋 편집기는 ST8d — 아무것도 하지 않는다).
+        // 두 번 누르기: 폴더면 그 폴더로 가고, 에셋이면 그 타입의 여는 쪽으로 연다(24.5절 세부 9 —
+        // UE ContentBrowser OpenEditorForAsset).
         view->SetOnItemDoubleClicked(
             Delegate<void(uint64)>::CreateLambda([self](uint64 key) noexcept {
                 const AssetBrowserViewEntry entry = self->model_.FindEntryByViewKey(key);
-                if (entry.IsValid() && entry.folder) {
+                if (!entry.IsValid()) {
+                    return;
+                }
+
+                if (entry.folder) {
                     self->Navigate(entry.index, true);
+                } else {
+                    self->OpenAsset(entry.index);
                 }
             }));
     }
@@ -617,6 +627,8 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
     tiles_ = tiles.Value();
     tilePanel_ = tilePanel.Value();
     listPanel_ = listPanel.Value();
+    tilePanel_->SetDropView(*this);
+    listPanel_->SetDropView(*this);
     list_ = list.Value();
     listScroll_ = listScroll.Value();
     header_ = header.Value();
@@ -1094,11 +1106,22 @@ void AssetBrowserView::UpdateFooter() noexcept {
     const auto count = static_cast<int64>(footerCount_);
     const auto selected = static_cast<int64>(footerSelected_);
     const Text text =
-        footerSelected_ == 0
+        footerDrop_ != 0
+            ? Text::Format(FooterDropText, {{"Count", static_cast<int64>(footerDrop_)}})
+        : footerSelected_ == 0
             ? Text::Format(FooterText, {{"Count", count}})
             : Text::Format(FooterSelectedText, {{"Count", count}, {"Selected", selected}});
     WarnFailure(ui::BindPlainLabel(*footer_, shaper_, text, ui::NormalFontSize),
                 "show the item count");
+}
+
+void AssetBrowserView::ShowDropFooter(usize count) noexcept {
+    if (footerDrop_ == count) {
+        return;
+    }
+
+    footerDrop_ = count;
+    UpdateFooter();
 }
 
 void AssetBrowserView::Rebuild() noexcept {
@@ -1218,7 +1241,7 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
 }
 
-bool AssetBrowserView::SelfCheck() noexcept {
+bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     // 처음 상태를 적어 둔다(22.5절 ST8a4 12 — 끝에 되돌린다). 이력·필터는 옮겨 두고 빈 채로 본다.
     const AssetBrowserViewMode mode = mode_;
     const AssetBrowserSortColumn sortColumn = sortColumn_;
@@ -1238,10 +1261,22 @@ bool AssetBrowserView::SelfCheck() noexcept {
                                     "be saved");
     }
 
+    // 22장 검사는 엔진 콘텐츠를 본다(프로젝트가 열리면 기본 꺼짐 — 23장 STD58).
+    const bool showEngine = showEngine_;
+    SetShowEngineContent(true);
     bool passed = saved;
     passed = CheckTree() && passed;
     passed = CheckViewFeatures() && passed;
     passed = CheckActions() && passed;
+    passed = CheckContextMenus() && passed;
+    if (context.scratchProject) {
+        passed = CheckImport() && passed;
+        passed = CheckNewLevel() && passed;
+    } else {
+        Log::Info(LogAssetBrowser, "The Asset Browser import checks are skipped on a user project");
+    }
+
+    SetShowEngineContent(showEngine);
     // 되돌린다: 필터·검색어·폴더·보기·정렬·이력·선택 순서다(이력은 Navigate가 쓰지 않게 끝에 둔다).
     typeFilter_ = Move(typeFilter);
     if (!query_.TryAssign(query.View())) {

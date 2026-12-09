@@ -99,7 +99,7 @@ RS0a1은 장치를 쓰지 않는다. 런타임 그리기는 RS0a2(21.10절)다.
 
 머티리얼 pass는 `MATERIAL_SUPPLY_VIEW`·`MATERIAL_SUPPLY_VERTEX`·`MATERIAL_SUPPLY_PRIMITIVE`를 1로 정의한 뒤 `MaterialContext.rsh` → 공급 함수 `/Engine/Private/BasePass/MaterialPassSupply.rsh` → `/Engine/Private/Material/MaterialCommon.rsh` 순으로 include한다(공급 함수는 생성 원문 `/Engine/Generated/Material.rsh` — `MaterialCommon.rsh` 끝 — 보다 먼저 선언돼야 하고 문맥 구조체 타입이 필요하다. 개정 20). PRIMITIVE 값과 `TexCoord`는 pass가 `Evaluate*` 전에 채우는 정적 상태(현재 인스턴스·단계별 UV)를 읽는다(문맥 구조체는 생성 표가 정해 인스턴스 칸이 없다). 나머지 기능(SKIN·LIGHTMAP·LIGHT·SKY·SCENE 등)은 공급하지 않으므로 UE 기본값이다(21.4절).
 
-- **함수 수.** VIEW 36, VERTEX 3, PRIMITIVE 60(생성 표 `MaterialContext.rsh`). 값의 출처는 다음과 같다.
+- **함수 수.** VIEW 36, VERTEX 4(개정 136 — `TransformTangentNormalToWorld`), PRIMITIVE 60(생성 표 `MaterialContext.rsh`). 값의 출처는 다음과 같다.
 
 | 묶음 | 함수 예 | 출처 |
 |---|---|---|
@@ -151,6 +151,7 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 | 그 밖 view 칸 | `temporalSample*` = temporalAaParams, `resolutionFraction`(역수), `preExposure`·`oneOverPreExposure`, `postVolumeUserFlags`, `nearPlane`, `materialTextureMipBias`·`DerivativeMultiply`, `stateFrameIndexMod8` | 같음 | View UB |
 | `TexCoord(i)` | 정점 UV(21.5절 clamp) | CustomizedUv i의 보간 값 | `GetMaterialPixelParameters` |
 | `TransformTangentVectorToWorld(v)`·`WorldVectorToTangent(v)` | `mul(v, T2W)`·`mul(T2W, v)`(T2W = [T′, B′, N′]) | 같음 | HT `TransformTangent…` |
+| `TransformTangentNormalToWorld(v)` | normalize(`mul(v, T2W)`) — decal pass는 decal 법선 변환(30.5절) | 같음 | MT `TransformTangentNormalToWorld` |
 | 정점 칸 | `vertexColor`, `vertexNormal` = N′, `vertexTangent` = T′, `tangentToWorld`, `twoSidedSign`(픽셀: 양면 머티리얼이면 facing × View.cullingSign × 행렬식 부호, 아니면 1 — `:4713–4728`), `unMirrored` | | |
 | 위치 칸 | `translatedWorldPosition`(정점: WPO 전, 이전 판은 이전 변환·이전 카메라), `worldPosition` = Double(twp − PreView), `localPosition`(정점: 정점 local 위치, 픽셀: twp의 local 역변환), `primitivePosition` = `localPosition`(단일 인스턴스), `…NoShaderOffsets`(픽셀: WPO 전 위치에서 같은 식) | | `MaterialTemplate.ush:4664–4690` |
 | 변환 행렬 `InstanceToWorld`·`LocalToWorld…`(이전) | local → world float4x4(평행 이동 = world 위치를 float로 줄임 — UE `DFDemote`). `*Double` 판도 같은 float4x4다(MaterialSchema가 행렬을 Float4x4 하나로 둔다 — MSR23로 표현 확인 요청) | 같음 | `GetInstanceToWorld`·`GetLocalToWorldDF` |

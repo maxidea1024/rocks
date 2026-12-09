@@ -4,6 +4,9 @@
 #include "EngineHost.h"
 #include "GraphicsSelfTest.h"
 
+#include <Core/Guid.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Text/NumberText.h>
 #include <Launch/EntryPoint.h>
 #include <Localization/TextContext.h>
 #include <PlatformWindow/Window.h>
@@ -82,7 +85,8 @@ int Usage() noexcept {
             "--microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] [--no-render] "
-            "[--no-splash] [--capture <png> [--capture-frame N]] "
+            "[--no-splash] [--preview-mesh <asset-id>] [--preview-placement x y z pitch yaw roll "
+            "scale] [--capture <png> [--capture-frame N]] "
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--config <file>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... "
@@ -223,6 +227,32 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                    ParseFrames(arguments[index + 1], options.frames)) {
             framesGiven = true;
             ++index;
+        } else if (Is(argument, "--preview-mesh") && hasValue) {
+            auto id = rocks::TryParseGuid(arguments[++index]);
+            if (!id || id.Value() == rocks::Guid{}) {
+                return Usage();
+            }
+
+            options.previewMesh = id.Value();
+        } else if (Is(argument, "--preview-placement")) {
+            double values[7]{};
+            for (double& value : values) {
+                if (++index >= arguments.Size()) {
+                    return Usage();
+                }
+                auto parsed = rocks::TryParseDouble(arguments[index]);
+                if (!parsed || !rocks::math::IsFinite(parsed.Value())) {
+                    return Usage();
+                }
+                value = parsed.Value();
+            }
+            if (values[6] <= 0) {
+                return Usage();
+            }
+            options.previewPlacement.translation = {values[0], values[1], values[2]};
+            options.previewPlacement.rotation =
+                rocks::Rotator<double>(values[3], values[4], values[5]).ToQuaternion();
+            options.previewPlacement.scale = rocks::Vec3d(values[6], values[6], values[6]);
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
         } else if (Is(argument, "--capture-frame") && hasValue &&

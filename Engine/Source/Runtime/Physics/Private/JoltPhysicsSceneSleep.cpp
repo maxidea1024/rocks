@@ -81,6 +81,26 @@ Span<const WakeEvent> JoltPhysicsScene::TakeWakeEvents() noexcept {
     return wakeEvents_.View();
 }
 
+Result<void> JoltPhysicsScene::SetEndPhysicsCallback(ObjectHandle component,
+                                                     bool enabled) noexcept {
+    if (component.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 등록 순서를 지킨다(결정적 — 9.4절). 수는 래그돌 컴포넌트 수라 선형 탐색이다.
+    for (usize at = 0; at < endPhysics_.Size(); ++at) {
+        if (endPhysics_[at] == component) {
+            if (!enabled) {
+                (void)endPhysics_.TryRemoveAt(at);
+            }
+
+            return Result<void>::Success();
+        }
+    }
+
+    return enabled ? endPhysics_.TryPushBack(component) : Result<void>::Success();
+}
+
 void JoltPhysicsScene::SetBodyAwake(PhysicsBodyHandle handle, bool awake) noexcept {
     AssertNotStepping();
     if (FindSlot(handle) == nullptr) {

@@ -22,6 +22,7 @@ using reflection_fixture::WeakHolder;
 using reflection_fixture::WeakLink;
 using reflection_fixture::WeakLinkGroup;
 using reflection_fixture::WeakOther;
+using reflection_fixture::WeakRestoreHolder;
 using reflection_fixture::WeakTarget;
 
 inline ErrorCode ErrorOf(const Result<void>& result) noexcept {
@@ -49,7 +50,8 @@ inline bool RegisterFixture(TypeRegistry& types) noexcept {
            GeneratedType<WeakOther>::Register(types).IsOk() &&
            GeneratedType<WeakLink>::Register(types).IsOk() &&
            GeneratedType<WeakLinkGroup>::Register(types).IsOk() &&
-           GeneratedType<WeakHolder>::Register(types).IsOk();
+           GeneratedType<WeakHolder>::Register(types).IsOk() &&
+           GeneratedType<WeakRestoreHolder>::Register(types).IsOk();
 }
 
 // root로 쥔 새 객체다(실패하면 시험 중단).

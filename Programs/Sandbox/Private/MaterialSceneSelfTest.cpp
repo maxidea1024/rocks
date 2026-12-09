@@ -2,6 +2,7 @@
 
 #include "ForwardLightingReference.h"
 #include "MaterialSceneAmbientOcclusion.h"
+#include "MaterialSceneDecals.h"
 
 #include "CookedSelfTestShaders.h"
 #include "SandboxGame.h"
@@ -101,6 +102,10 @@ enum class TestMaterial : uint8 {
     // 화면 AO 소비 대조(RS7c1 30.4절 개정 121 — DefaultLit, AO 0.5·specular 0·metallic 0, 끝의 두
     // 프레임만 장면 E 벽에 쓴다).
     LitOccluded,
+    // deferred decal 셋(RS7d2b 30.5절 — 끝의 decal 프레임만 장면 E 벽에 쓴다).
+    DecalBaseColor,
+    DecalNormalRoughness,
+    DecalEmissive,
     Count
 };
 
@@ -120,14 +125,18 @@ constexpr const char* MaterialPaths[TestMaterialCount] = {"/Game/Materials/M_Unl
                                                           "/Game/Materials/M_AlphaComposite",
                                                           "/Game/Materials/M_Refraction2D",
                                                           "/Game/Materials/M_RefractionIor",
-                                                          "/Game/Materials/M_LitOccluded"};
+                                                          "/Game/Materials/M_LitOccluded",
+                                                          "/Game/Materials/M_DecalBaseColor",
+                                                          "/Game/Materials/M_DecalNormalRoughness",
+                                                          "/Game/Materials/M_DecalEmissive"};
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f}, {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
     {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f}};
+    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -908,8 +917,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)} {
-        static_assert(TestMaterialCount == 16, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 19, "LoadedContent initializes one array per material");
     }
 
     const Material* materials[TestMaterialCount] = {};
@@ -944,11 +956,12 @@ render::RenderMaterialId MaterialIdOf(TestMaterial material) noexcept {
 constexpr render::RenderMaterialId EngineDefaultMaterialId{SlotHandle{TestMaterialCount, 1}};
 
 // 화면 AO 프레임 수다(30.4절 RS7c1·개정 121·RS7c3): 품질 50의 level 3·1, 품질 100(level 3·셰이더
-// 품질 4), 품질 10(level 1·셰이더 품질 1), 기본 설정 + GTAO(Deferred만 — Forward+ view는 GTAO
-// 요청을 보지 않고 SSAO다), 벽을 M_LitOccluded로 바꾸고 광원을 뺀 장면의 기본 설정(level 2 — min·곱
-// 구별).
-constexpr uint32 AmbientOcclusionFrameCount = 6;
+// 품질 4), 품질 10(level 1·셰이더 품질 1), 기본 설정 + GTAO 두 프레임(Deferred만 — Forward+ view는
+// GTAO 요청을 보지 않고 SSAO다. 첫째는 앞이 SSAO라 흰 이력, 둘째는 첫째 시간 필터 출력이 이력 —
+// RS7c3b), 벽을 M_LitOccluded로 바꾸고 광원을 뺀 장면의 기본 설정(level 2 — min·곱 구별).
+constexpr uint32 AmbientOcclusionFrameCount = 7;
 constexpr uint32 AmbientOcclusionGtaoFrame = 4;
+constexpr uint32 AmbientOcclusionGtaoHistoryFrame = 5;
 constexpr uint32 AmbientOcclusionOccludedFrame = AmbientOcclusionFrameCount - 1;
 constexpr float AmbientOcclusionHighQuality = 100.0f;
 constexpr float AmbientOcclusionLowQuality = 10.0f;
@@ -1131,14 +1144,17 @@ struct SceneRun {
           ambientOcclusion{
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
-              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator)},
+              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
+              AmbientOcclusionFrameReadback(allocator)},
           ambientOcclusionBaseline(allocator), ambientOcclusionOccludedBaseline(allocator),
           forwardAmbientOcclusion{
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
-              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator)},
+              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
+              AmbientOcclusionFrameReadback(allocator)},
           forwardAmbientOcclusionBaseline(allocator),
-          forwardAmbientOcclusionOccludedBaseline(allocator) {
+          forwardAmbientOcclusionOccludedBaseline(allocator), decalBaseline(allocator),
+          decals(allocator) {
     }
 
     render::RenderView view;
@@ -1151,7 +1167,7 @@ struct SceneRun {
     Array<uint8> litColor;
     render::RenderView litView;
     // 같은 프레임의 Deferred view(25.5절 RS2c — 같은 카메라, 같은 packet)다: 장면 D·E 장면 색, 장면
-    // E 두 경로의 깊이(D32Float)와 Deferred GBufferA(RGB10A2Unorm).
+    // E 두 경로의 깊이(D32FloatS8Uint의 깊이 plane — float)와 Deferred GBufferA(RGB10A2Unorm).
     Array<uint8> deferredColor;
     Array<uint8> deferredLitColor;
     Array<uint8> litDepth;
@@ -1239,11 +1255,17 @@ struct SceneRun {
     AmbientOcclusionFrameReadback forwardAmbientOcclusion[AmbientOcclusionFrameCount];
     Array<uint8> forwardAmbientOcclusionBaseline;
     Array<uint8> forwardAmbientOcclusionOccludedBaseline;
+    // decal 기준 프레임과 decal 프레임(30.5절 RS7d2b — 장면 E Deferred view)이다.
+    DecalFrameReadback decalBaseline;
+    DecalFrameReadback decals;
     bool ok = false;
 };
 
-// AO 프레임 export 자리(30.4절 RS7c1·RS7c3)다.
-constexpr uint32 AmbientOcclusionExportCount = 11;
+// AO 프레임 export 자리(30.4절 RS7c1·RS7c3)다. velocity는 GTAO 시간 필터가 있는 출력만 낸다. 시간
+// 필터 출력은 렌더러가 이력으로 export하므로 자리 11은 비워 두고 RendererGpu::LatestGtaoHistory로
+// 읽는다.
+constexpr uint32 AmbientOcclusionExportCount = 13;
+constexpr uint32 AmbientOcclusionVelocityExport = 12;
 
 // 장면 E view 출력의 AO 단계를 export한다(없는 level·Forward+의 GBuffer는 null 그대로).
 bool ExportAmbientOcclusion(
@@ -1260,7 +1282,9 @@ bool ExportAmbientOcclusion(
         output.ambientOcclusionStep[1],
         output.gbufferC,
         output.ambientOcclusionGtaoCombined,
-        output.ambientOcclusionGtaoFiltered};
+        output.ambientOcclusionGtaoFiltered,
+        render::GraphTexture{},
+        output.ambientOcclusionGtaoTemporal.IsNull() ? render::GraphTexture{} : output.velocity};
     for (uint32 index = 0; index < AmbientOcclusionExportCount; ++index) {
         if (textures[index].IsNull()) {
             continue;
@@ -1301,6 +1325,12 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
     // Forward+는 GBuffer가 없다(깊이 재구성 법선). GTAO 단계는 gtao 계획만이다.
     const usize gbufferPixels = out.plan.normalFromDepth ? 0 : pixels;
     const usize gtaoPixels = out.plan.gtao ? pixels : 0;
+    // velocity는 historyReset view에 없다(export도 null).
+    const usize velocityPixels =
+        out.plan.gtao && !exported[AmbientOcclusionVelocityExport].IsNull() ? pixels : 0;
+    // 시간 필터 출력은 렌더러 이력 handle이다(export 자리는 비어 있다).
+    const render::RenderHandle temporalHandle =
+        out.plan.gtao ? gpu.LatestGtaoHistory(scene, view.id) : render::RenderHandle{};
     struct Read {
         Array<uint8>* bytes;
         usize size;
@@ -1322,7 +1352,9 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
         {&out.step[1], setupBytes(1) * 4},
         {&out.gbufferC, gbufferPixels * 4},
         {&out.gtaoCombined, gtaoPixels * 4},
-        {&out.gtaoFiltered, gtaoPixels * 4}};
+        {&out.gtaoFiltered, gtaoPixels * 4},
+        {&out.gtaoTemporal, 0},
+        {&out.velocity, velocityPixels * 2 * sizeof(uint16)}};
     for (uint32 index = 0; index < AmbientOcclusionExportCount && out.present; ++index) {
         if (reads[index].size == 0) {
             out.present = exported[index].IsNull();
@@ -1332,6 +1364,27 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
         auto texture = handles.Texture(exported[index]);
         out.present = texture && reads[index].bytes->TryResize(reads[index].size) &&
                       device.ReadTexture(texture.Value(), 0, 0, reads[index].bytes->View()).IsOk();
+    }
+
+    // 스텐실 plane(plane 1 — 30.5절 RS7d0)이다. 위 깊이 readback은 float 깊이
+    // plane(D32FloatS8Uint)을 전제하므로 다른 형식(D24 대체)이면 해석이 틀려 실패로 알린다.
+    if (out.present && gpu.SceneDepthFormat() != graphics::PixelFormat::D32FloatS8Uint) {
+        printf("    ambient occlusion depth readback needs D32FloatS8Uint scene depth (got %s)\n",
+               graphics::PixelFormatName(gpu.SceneDepthFormat()));
+        out.present = false;
+    }
+
+    if (out.present) {
+        auto depthTexture = handles.Texture(exported[1]);
+        out.present = depthTexture && out.stencil.TryResize(pixels) &&
+                      device.ReadTexture(depthTexture.Value(), 0, 1, out.stencil.View()).IsOk();
+    }
+
+    if (out.present && out.plan.gtao) {
+        auto temporal = handles.Texture(temporalHandle);
+        out.present = !temporalHandle.IsNull() && temporal &&
+                      out.gtaoTemporal.TryResize(gtaoPixels * 4) &&
+                      device.ReadTexture(temporal.Value(), 0, 0, out.gtaoTemporal.View()).IsOk();
     }
 
     const render::RendererHzbHandles hzb = gpu.LatestHzb(scene, view.id);
@@ -1710,16 +1763,22 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // GPU로 복사한다(30.3절 RS7b4). 끝의 readback은 커진 배열이라 slot 0 방향 대조가 복사를
     // 검증한다.
     const uint64 reflectionCaptureGrowFrame = reflectionCaptureFrame + 1;
-    // 끝의 다섯 프레임은 장면 E 두 view에 같은 화면 AO 설정을 켠다(30.4절 RS7c1·개정 121 — 품질
-    // 50의 level 3·1, 품질 100, 품질 10, 기본 설정 + GTAO(RS7c3). Forward+는 늘 1 level SSAO —
-    // RS7c2). 장면은 그대로라 앞 프레임(AO 끔)의 장면 색이 경로마다 소비 대조 기준이다. 그 뒤
-    // 프레임은 장면 E 벽을 M_LitOccluded로 바꾸고 광원 다섯을 빼(sky와 emissive만) AO 없이 기준을
-    // 그리고, 마지막 프레임은 기본 설정(level 2) AO로 min(GBuffer AO, 화면 AO)를 본다.
+    // 끝의 여섯 프레임은 장면 E 두 view에 같은 화면 AO 설정을 켠다(30.4절 RS7c1·개정 121 — 품질
+    // 50의 level 3·1, 품질 100, 품질 10, 기본 설정 + GTAO 두 프레임(RS7c3 — 같은 카메라라 둘째가
+    // 첫째 시간 필터 출력을 이력으로 읽는다). Forward+는 늘 1 level SSAO — RS7c2). 장면은 그대로라
+    // 앞 프레임(AO 끔)의 장면 색이 경로마다 소비 대조 기준이다. 그 뒤 프레임은 장면 E 벽을
+    // M_LitOccluded로 바꾸고 광원 다섯을 빼(sky와 emissive만) AO 없이 기준을 그리고, 마지막
+    // 프레임은 기본 설정(level 2) AO로 min(GBuffer AO, 화면 AO)를 본다.
     const uint64 occludedBaselineFrame = reflectionCaptureGrowFrame + AmbientOcclusionFrameCount;
     const uint64 ambientOcclusionFrames[AmbientOcclusionFrameCount] = {
         reflectionCaptureGrowFrame + 1, reflectionCaptureGrowFrame + 2,
         reflectionCaptureGrowFrame + 3, reflectionCaptureGrowFrame + 4,
-        reflectionCaptureGrowFrame + 5, occludedBaselineFrame + 1};
+        reflectionCaptureGrowFrame + 5, reflectionCaptureGrowFrame + 6,
+        occludedBaselineFrame + 1};
+    // 끝의 두 프레임(30.5절 RS7d2b): 투명 plane 넷을 빼고 수신 끔 cube를 더한 기준(AO 끔), 그다음
+    // 프레임은 벽에 decal 셋을 더한다(카메라·광원은 그대로라 decal 밖은 bit 단위로 같다).
+    const uint64 decalBaselineFrame = ambientOcclusionFrames[AmbientOcclusionOccludedFrame] + 1;
+    const uint64 decalFrame = decalBaselineFrame + 1;
     render::ViewDesc ambientOcclusionPaths[AmbientOcclusionFrameCount][2];
     for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
         ambientOcclusionPaths[index][0] = view;
@@ -1734,9 +1793,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         post.ambientOcclusionQuality = index == 2   ? AmbientOcclusionHighQuality
                                        : index == 3 ? AmbientOcclusionLowQuality
                                                     : post.ambientOcclusionQuality;
-        post.ambientOcclusionMethod = index == AmbientOcclusionGtaoFrame
-                                          ? render::AmbientOcclusionMethod::Gtao
-                                          : render::AmbientOcclusionMethod::Ssao;
+        post.ambientOcclusionMethod =
+            index == AmbientOcclusionGtaoFrame || index == AmbientOcclusionGtaoHistoryFrame
+                ? render::AmbientOcclusionMethod::Gtao
+                : render::AmbientOcclusionMethod::Ssao;
         ambientOcclusionPaths[index][0].post = post;
     }
 
@@ -1782,8 +1842,37 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     const uint64 nullBindingsBefore = device.NullTextureBindings();
     render::RenderSkyLightDesc sceneENearSky = sceneESkyLight;
     sceneENearSky.skyDistanceThreshold = SkyLightNearThreshold;
-    for (uint64 frame = FirstFrame; frame <= ambientOcclusionFrames[AmbientOcclusionOccludedFrame];
-         ++frame) {
+    // decal 프레임 입력이다: 투명 plane 넷 제거, 수신 끔 cube(LitConstant), decal 셋.
+    render::RenderInstanceId decalRemoves[TranslucentPlaneCount];
+    for (uint32 index = 0; index < TranslucentPlaneCount; ++index) {
+        decalRemoves[index] = readdsSkyLight[index].id;
+    }
+
+    const render::RenderMaterialId receiveOffMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd receiveOffAdd;
+    receiveOffAdd.id = render::RenderInstanceId{
+        SlotHandle{SceneECount + TranslucentPlaneCount + DistortionPlaneCount, 1}};
+    receiveOffAdd.desc.mesh = meshAdds[0].id;
+    receiveOffAdd.desc.localToWorld = DecalReceiveOffCube();
+    receiveOffAdd.desc.actorWorldPosition = receiveOffAdd.desc.localToWorld.GetTranslation();
+    receiveOffAdd.desc.flags = render::RenderInstanceVisible | render::RenderInstanceNoDecals;
+    receiveOffAdd.desc.sectionMaterials =
+        Span<const render::RenderMaterialId>(&receiveOffMaterial, 1);
+    const Span<const DecalTestSpec> decalSpecs = DecalTestSpecs();
+    render::RenderDecalAdd decalAdds[3];
+    for (uint32 index = 0; index < decalSpecs.Size() && index < 3; ++index) {
+        decalAdds[index].id = render::RenderDecalId{SlotHandle{index, 1}};
+        decalAdds[index].desc.decalToWorld = decalSpecs[index].decalToWorld;
+        decalAdds[index].desc.material = MaterialIdOf(
+            decalSpecs[index].kind == DecalTestKind::BaseColor ? TestMaterial::DecalBaseColor
+            : decalSpecs[index].kind == DecalTestKind::NormalRoughness
+                ? TestMaterial::DecalNormalRoughness
+                : TestMaterial::DecalEmissive);
+        // 화면 크기 fade를 끈다(fade alpha 1 — 대조 식이 단순하다).
+        decalAdds[index].desc.fadeScreenSize = 0.0;
+    }
+
+    for (uint64 frame = FirstFrame; frame <= decalFrame; ++frame) {
         uint32 aoIndex = AmbientOcclusionFrameCount;
         for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
             aoIndex = frame == ambientOcclusionFrames[index] ? index : aoIndex;
@@ -1792,6 +1881,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         // AO 프레임 export(장면 색·깊이·GBufferA·화면 AO·setup 둘·step 둘)다.
         render::RenderHandle exportedAo[AmbientOcclusionExportCount] = {};
         render::RenderHandle exportedForwardAo[AmbientOcclusionExportCount] = {};
+        render::RenderHandle exportedDecal[DecalExportCount] = {};
+        DecalFrameReadback* decalReadback = frame == decalBaselineFrame ? &out.decalBaseline
+                                            : frame == decalFrame       ? &out.decals
+                                                                        : nullptr;
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1821,6 +1914,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         } else if (frame == reflectionCaptureGrowFrame) {
             packetB.changes.reflectionCaptureAdds =
                 Span<const render::RenderReflectionCaptureAdd>(&secondCaptureAdd, 1);
+        } else if (frame == decalBaselineFrame) {
+            packetE.changes.removes = decalRemoves;
+            packetE.changes.adds = Span<const render::RenderInstanceAdd>(&receiveOffAdd, 1);
+        } else if (frame == decalFrame) {
+            packetE.changes.decalAdds = decalAdds;
         } else if (frame == occludedBaselineFrame) {
             packetE.changes.materialAssignments =
                 Span<const render::RenderMaterialAssignment>(&occludedWall, 1);
@@ -2103,11 +2201,21 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 ok = PacketViewCount(renderer) == 2;
                 if (ok) {
                     out.ambientOcclusion[aoIndex].view = renderer.Views()[1].view;
+                    out.ambientOcclusion[aoIndex].clipToPrevClip =
+                        renderer.Views()[1].clipToPrevClip;
                     out.forwardAmbientOcclusion[aoIndex].view = renderer.Views()[0].view;
                     // prepass 없는 Forward+ view는 화면 AO가 없다(30.4절 RS7c2).
                     out.forwardAmbientOcclusion[aoIndex].screenExpected = depthPrepass;
                     ok = ExportAmbientOcclusion(graph, outputs[4], exportedAo) &&
                          ExportAmbientOcclusion(graph, outputs[3], exportedForwardAo);
+                }
+            }
+
+            if (ok && decalReadback != nullptr) {
+                ok = PacketViewCount(renderer) == 2;
+                if (ok) {
+                    decalReadback->view = renderer.Views()[1].view;
+                    ok = ExportDecalFrame(graph, outputs[4], exportedDecal);
                 }
             }
 
@@ -2172,6 +2280,14 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                                  out.forwardAmbientOcclusion[aoIndex]);
         }
 
+        if (ok && decalReadback != nullptr) {
+            ReadDecalFrame(device, handles, gpu, exportedDecal, *decalReadback);
+        }
+
+        for (const render::RenderHandle handle : exportedDecal) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
         for (const render::RenderHandle handle : exportedAo) {
             RetireHandle(device, handles, handle, removals);
         }
@@ -2231,7 +2347,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
           "the sky light scene draws its translucent planes on both paths");
     Check(device.NullTextureBindings() == nullBindingsBefore,
           "the material scene binds no fallback texture (every pass declares what it reads)");
-    // 둘째 프레임 장면 D의 깊이(D32Float)·장면 색(RGBA16Float)과 셋째 프레임 장면 색을 읽는다.
+    // 둘째 프레임 장면 D의 깊이(깊이 plane float)·장면 색(RGBA16Float)과 셋째 프레임 장면 색을
+    // 읽는다.
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     auto depthTexture = handles.Texture(exportedDepth);
     auto colorTexture = handles.Texture(exportedColor);
@@ -4672,21 +4789,28 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     snprintf(forwardLabel, sizeof(forwardLabel), "%s Forward+", label);
     for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
         const bool occluded = index == AmbientOcclusionOccludedFrame;
+        // GTAO 둘째 프레임의 이력은 첫째 프레임 시간 필터 출력이다(30.4절 RS7c3b).
+        const AmbientOcclusionFrameReadback* gtaoHistory =
+            index == AmbientOcclusionGtaoHistoryFrame
+                ? &run.ambientOcclusion[AmbientOcclusionGtaoFrame]
+                : nullptr;
         CheckAmbientOcclusionFrame(label, run.ambientOcclusion[index],
                                    occluded ? run.ambientOcclusionOccludedBaseline
                                             : run.ambientOcclusionBaseline,
-                                   occluded, nullptr, allocator, &Check);
+                                   occluded, nullptr, gtaoHistory, allocator, &Check);
         // Forward+(30.4절 RS7c2): 머티리얼 AO는 같은 카메라 Deferred 프레임의 GBuffer C에서 읽는다.
         CheckAmbientOcclusionFrame(forwardLabel, run.forwardAmbientOcclusion[index],
                                    occluded ? run.forwardAmbientOcclusionOccludedBaseline
                                             : run.forwardAmbientOcclusionBaseline,
-                                   occluded, &run.ambientOcclusion[index].gbufferC, allocator,
-                                   &Check);
+                                   occluded, &run.ambientOcclusion[index].gbufferC, nullptr,
+                                   allocator, &Check);
     }
 
     // 두 경로 대조(level 1 프레임 — 품질 50, 셰이더 품질 2)다.
     CheckAmbientOcclusionPaths(label, run.ambientOcclusion[1], run.forwardAmbientOcclusion[1],
                                allocator, &Check);
+    // Deferred GBuffer decal(30.5절 RS7d2b)이다.
+    CheckDecalFrames(label, run.decalBaseline, run.decals, allocator, &Check);
 
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).

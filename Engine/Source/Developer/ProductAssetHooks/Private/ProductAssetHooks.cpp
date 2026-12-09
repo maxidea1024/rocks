@@ -8,6 +8,7 @@
 #include <Material/MaterialAssetHooks.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
+#include <PrefabEditor/PrefabPlacementRemap.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
 #include <TextureTools/TextureImport.h>
 
@@ -61,7 +62,17 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return Result<void>::Failure(prefab.Error());
     }
 
-    return tokens.TryPushBack(Move(prefab.Value()));
+    if (auto pushed = tokens.TryPushBack(Move(prefab.Value())); !pushed) {
+        return pushed;
+    }
+
+    // 레벨 복제의 프리팹 배치 다시 매기기(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절).
+    auto placement = RegisterPrefabPlacementRemap(table);
+    if (!placement) {
+        return Result<void>::Failure(placement.Error());
+    }
+
+    return tokens.TryPushBack(Move(placement.Value()));
 }
 
 } // namespace rocks

@@ -7,11 +7,13 @@
 #include <Renderer/AmbientOcclusion.h>
 #include <Renderer/GroundTruthOcclusion.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/RendererGpu.h>
 #include <TestSupport/Test.h>
 
-// RS7c3a Deferred GTAO 계획·상수·CPU 참조 시험이다(Docs/Design/Renderer 30.4절 — UE
-// GetGTAOShaderParameters·GTAOCombinedCS·GTAOSpatialFilterCS·GTAOUpsamplePS). 기대값은 UE 식을
-// double로 따로 세우거나(무작위·rsqrtFast·acosFast만 float bit 식) 손으로 계산한다.
+// RS7c3a·RS7c3b Deferred GTAO 계획·상수·CPU 참조 시험이다(Docs/Design/Renderer 30.4절 — UE
+// GetGTAOShaderParameters·GTAOCombinedCS·GTAOSpatialFilterCS·GTAOTemporalFilterCS·GTAOUpsamplePS).
+// 기대값은 UE 식을 double로 따로 세우거나(무작위·rsqrtFast·acosFast만 float bit 식) 손으로
+// 계산한다.
 using namespace rocks;
 
 namespace ground_truth_occlusion_tests_file {
@@ -697,6 +699,276 @@ TEST(Renderer_GtaoUpsampleReference) {
             if (inside) {
                 CHECK((uncertain[index] != 0) == (x >= 10 && y >= 10));
             }
+        }
+    }
+}
+
+namespace {
+
+// 시간 필터 합성 장면이다: 16×16 장면(사각형 = extent), 평평한 500cm 깊이, 입력 AO, velocity(비면
+// 쓰지 않음), 이력(크기 historySize)과 출력.
+struct TemporalFixture {
+    explicit TemporalFixture(Allocator& allocator) noexcept
+        : input(allocator), depth(allocator), velocity(allocator), history(allocator),
+          out(allocator), uncertain(allocator) {
+    }
+
+    bool Build(float inputAo, IntVec2 historySize, float historyAo) noexcept {
+        const usize historyTexels = static_cast<usize>(historySize.x) * historySize.y;
+        if (!input.TryResize(SceneTexels) || !depth.TryResize(SceneTexels) ||
+            !history.TryResize(historyTexels) || !out.TryResize(SceneTexels) ||
+            !uncertain.TryResize(SceneTexels)) {
+            return false;
+        }
+
+        for (usize index = 0; index < SceneTexels; ++index) {
+            input[index] = inputAo;
+            depth[index] = static_cast<float>(NearPlane / 500.0);
+        }
+
+        for (float& value : history) {
+            value = historyAo;
+        }
+
+        return true;
+    }
+
+    render::GtaoTemporalReferenceInputs Inputs() const noexcept {
+        render::GtaoTemporalReferenceInputs inputs;
+        inputs.input = input.View();
+        inputs.sceneDepth = depth.View();
+        inputs.velocity = velocity.View();
+        inputs.history = history.View();
+        return inputs;
+    }
+
+    bool Run(const render::GtaoTemporalParameters& parameters) noexcept {
+        return render::ComputeGtaoTemporalReference(
+            parameters, Inputs(), IntVec2(SceneSide, SceneSide), out.View(), uncertain.View());
+    }
+
+    float At(int32 x, int32 y) const noexcept {
+        return out[static_cast<usize>(y) * SceneSide + x];
+    }
+
+    Array<float> input;
+    Array<float> depth;
+    Array<Vec2> velocity;
+    Array<float> history;
+    Array<float> out;
+    Array<uint8> uncertain;
+};
+
+// 장면과 같은 사각형의 이력 상수다(clip 이동 x만 — 화면 단위).
+render::GtaoTemporalParameters TemporalParameters(double screenShiftX, IntVec2 historyExtent,
+                                                  IntVec2 historyRectMin,
+                                                  IntVec2 historyRectSize) noexcept {
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    clipToPrevClip.At(3, 0) = screenShiftX;
+    return render::ComputeGtaoTemporalParameters(SceneParameters(), clipToPrevClip, false,
+                                                 historyExtent, historyRectMin, historyRectSize);
+}
+
+render::GtaoTemporalParameters StaticParameters() noexcept {
+    return TemporalParameters(0.0, IntVec2(SceneSide, SceneSide), IntVec2(0, 0),
+                              IntVec2(SceneSide, SceneSide));
+}
+
+} // namespace
+
+// 시간 필터 상수(UE AddGTAOTemporalPass)다: 행렬 float 복사, 사각형·extent, 이력 viewport의
+// PrevScreenPositionScaleBias, 흰 1×1, blend weight(자르지 않은 설정값), velocity 없음 표지.
+TEST(Renderer_GtaoTemporalParameters) {
+    Mat4d matrix = Mat4d::Identity();
+    matrix.At(3, 0) = 0.25;
+    matrix.At(1, 2) = -2.0;
+    const render::GtaoParameters gtao = SceneParameters();
+    render::GtaoTemporalParameters parameters = render::ComputeGtaoTemporalParameters(
+        gtao, matrix, false, IntVec2(1, 1), IntVec2(0, 0), IntVec2(1, 1));
+    CHECK(parameters.clipToPrevClip[3][0] == 0.25f && parameters.clipToPrevClip[1][2] == -2.0f);
+    CHECK(parameters.clipToPrevClip[0][0] == 1.0f && parameters.clipToPrevClip[0][3] == 0.0f);
+    CHECK(parameters.rectMin.x == 0 && parameters.rectSize.y == SceneSide);
+    CHECK(parameters.invBufferSize.x == gtao.invBufferSize.x);
+    CHECK(parameters.prevScaleBias.x == 0.5f && parameters.prevScaleBias.y == -0.5f);
+    CHECK(parameters.prevScaleBias.z == 0.5f && parameters.prevScaleBias.w == 0.5f);
+    CHECK(parameters.historySize.x == 1 && parameters.historySize.y == 1);
+    CHECK(parameters.blendWeight ==
+          render::PostSettings::DefaultAmbientOcclusionTemporalBlendWeight);
+    CHECK(!parameters.velocityMissing);
+
+    // 사각형 min (16, 0)·크기 16×16, extent 32×16 이력이다.
+    parameters = render::ComputeGtaoTemporalParameters(gtao, matrix, true, IntVec2(32, 16),
+                                                       IntVec2(16, 0), IntVec2(16, 16));
+    CHECK(parameters.prevScaleBias.x == 0.25f && parameters.prevScaleBias.y == -0.5f);
+    CHECK(parameters.prevScaleBias.z == 0.75f && parameters.prevScaleBias.w == 0.5f);
+    CHECK(parameters.historySize.x == 32 && parameters.velocityMissing);
+
+    // 크기 0 이하는 1로 본다.
+    parameters = render::ComputeGtaoTemporalParameters(gtao, matrix, false, IntVec2(0, -3),
+                                                       IntVec2(0, 0), IntVec2(1, 1));
+    CHECK(parameters.historySize.x == 1 && parameters.historySize.y == 1);
+}
+
+// 정지 카메라(범위 0.1): 흰 1×1 이력은 새 AO + 0.1로 잘리고, 같은 크기 이력은 범위 안이면 그대로,
+// 밖이면 경계로 잘린다(결과 = lerp(이력, 새 AO, 0.1)). 마지막 열·행은 수동 bilinear의 다음 texel이
+// 이력 밖(흰색 — 0.7로 잘림)이라 가중 0.125만큼 섞인다(UE 그대로).
+TEST(Renderer_GtaoTemporalStatic) {
+    SystemAllocator allocator;
+    TemporalFixture scene(allocator);
+    REQUIRE(scene.Build(0.6f, IntVec2(1, 1), 1.0f));
+    const render::GtaoTemporalParameters white =
+        TemporalParameters(0.0, IntVec2(1, 1), IntVec2(0, 0), IntVec2(1, 1));
+    CHECK(!render::ComputeGtaoTemporalReference(
+        white, scene.Inputs(), IntVec2(SceneSide, SceneSide), Span<float>(scene.out.Data(), 4),
+        scene.uncertain.View()));
+    REQUIRE(scene.Run(white));
+    for (int32 y = 0; y < SceneSide; ++y) {
+        for (int32 x = 0; x < SceneSide; ++x) {
+            CHECK(Near(scene.At(x, y), 0.69, 1.0e-5));
+            CHECK(scene.uncertain[static_cast<usize>(y) * SceneSide + x] == 0);
+        }
+    }
+
+    constexpr int32 Last = SceneSide - 1;
+    REQUIRE(scene.Build(0.6f, IntVec2(SceneSide, SceneSide), 0.62f));
+    REQUIRE(scene.Run(StaticParameters()));
+    for (int32 y = 0; y < Last; ++y) {
+        for (int32 x = 0; x < Last; ++x) {
+            CHECK(Near(scene.At(x, y), 0.618, 1.0e-5));
+        }
+    }
+
+    // 마지막 열: 0.875 × 0.62 + 0.125 × 0.7 = 0.63 → lerp(0.63, 0.6, 0.1)이다.
+    CHECK(Near(scene.At(Last, 5), LerpDouble(0.875 * 0.62 + 0.125 * 0.7, 0.6, 0.1), 1.0e-5));
+    // 구석: 셋이 밖이다(가중 0.875² 만 이력).
+    const double corner = 0.875 * 0.875 * 0.62 + (1.0 - 0.875 * 0.875) * 0.7;
+    CHECK(Near(scene.At(Last, Last), LerpDouble(corner, 0.6, 0.1), 1.0e-5));
+
+    REQUIRE(scene.Build(0.6f, IntVec2(SceneSide, SceneSide), 0.3f));
+    REQUIRE(scene.Run(StaticParameters()));
+    for (int32 y = 0; y < Last; ++y) {
+        for (int32 x = 0; x < Last; ++x) {
+            CHECK(Near(scene.At(x, y), 0.51, 1.0e-5));
+        }
+    }
+}
+
+// 이력 텍스처 밖 texel은 1(UE border 흰색)이다: 1×1 이력 0.3은 수동 bilinear 4점 중 (0, 0)만 0.3
+// (→ 범위 아래 0.5)이고 나머지는 1(→ 0.7)이다.
+TEST(Renderer_GtaoTemporalHistoryBorder) {
+    SystemAllocator allocator;
+    TemporalFixture scene(allocator);
+    REQUIRE(scene.Build(0.6f, IntVec2(1, 1), 0.3f));
+    REQUIRE(scene.Run(TemporalParameters(0.0, IntVec2(1, 1), IntVec2(0, 0), IntVec2(1, 1))));
+    for (int32 y = 0; y < SceneSide; ++y) {
+        for (int32 x = 0; x < SceneSide; ++x) {
+            const double u = (x + 0.625) / SceneSide - 0.5;
+            const double v = (y + 0.625) / SceneSide - 0.5;
+            const double fu = u - platform::PlatformMath::Floor(u);
+            const double fv = v - platform::PlatformMath::Floor(v);
+            const int32 tu = static_cast<int32>(platform::PlatformMath::Floor(u));
+            const int32 tv = static_cast<int32>(platform::PlatformMath::Floor(v));
+            const auto tap = [](int32 a, int32 b) noexcept { return a == 0 && b == 0 ? 0.5 : 0.7; };
+            const double history =
+                (1.0 - fu) * (1.0 - fv) * tap(tu, tv) + fu * (1.0 - fv) * tap(tu + 1, tv) +
+                (1.0 - fu) * fv * tap(tu, tv + 1) + fu * fv * tap(tu + 1, tv + 1);
+            CHECK(Near(scene.At(x, y), LerpDouble(history, 0.6, 0.1), 1.0e-5));
+        }
+    }
+}
+
+// 카메라 이동: 2 texel(화면 0.25)은 속도 크기 1이라 범위 0 — 결과는 새 AO다. 0.0005 UV(화면
+// 0.001)는 속도 크기 0.05라 범위 lerp(0.1, 0, 0.05) = 0.095다(목적지 velocity가 같아 비교 1).
+TEST(Renderer_GtaoTemporalCameraMotion) {
+    SystemAllocator allocator;
+    TemporalFixture scene(allocator);
+    REQUIRE(scene.Build(0.6f, IntVec2(SceneSide, SceneSide), 0.3f));
+    REQUIRE(scene.Run(TemporalParameters(0.25, IntVec2(SceneSide, SceneSide), IntVec2(0, 0),
+                                         IntVec2(SceneSide, SceneSide))));
+    for (int32 y = 0; y < SceneSide; ++y) {
+        for (int32 x = 0; x < SceneSide; ++x) {
+            CHECK(Near(scene.At(x, y), 0.6, 1.0e-6));
+        }
+    }
+
+    // 마지막 열·행은 이력 밖 흰 texel을 섞으므로 뺀다(정지 시험이 본다).
+    REQUIRE(scene.Run(TemporalParameters(0.001, IntVec2(SceneSide, SceneSide), IntVec2(0, 0),
+                                         IntVec2(SceneSide, SceneSide))));
+    for (int32 y = 0; y < SceneSide - 1; ++y) {
+        for (int32 x = 0; x < SceneSide - 1; ++x) {
+            CHECK(Near(scene.At(x, y), LerpDouble(0.505, 0.6, 0.1), 1.0e-4));
+        }
+    }
+}
+
+// velocity: 쓴 표본(x < 표지)은 카메라 이동을 덮는다((0.125, 0) — 이전 UV 2 texel 옆, 범위 0 → 새
+// AO). 표지 값이거나 velocity 없음 표지면 카메라 이동만이다(정지 — 0.51).
+TEST(Renderer_GtaoTemporalVelocity) {
+    SystemAllocator allocator;
+    TemporalFixture scene(allocator);
+    REQUIRE(scene.Build(0.6f, IntVec2(SceneSide, SceneSide), 0.3f));
+    REQUIRE(scene.velocity.TryResize(SceneTexels));
+    for (Vec2& value : scene.velocity) {
+        value = Vec2(0.125f, 0.0f);
+    }
+
+    render::GtaoTemporalParameters parameters = StaticParameters();
+    REQUIRE(scene.Run(parameters));
+    CHECK(Near(scene.At(5, 5), 0.6, 1.0e-6));
+
+    parameters.velocityMissing = true;
+    REQUIRE(scene.Run(parameters));
+    CHECK(Near(scene.At(5, 5), 0.51, 1.0e-5));
+
+    parameters.velocityMissing = false;
+    for (Vec2& value : scene.velocity) {
+        value = Vec2(render::RendererVelocityNotWrittenMarker, 0.0f);
+    }
+
+    REQUIRE(scene.Run(parameters));
+    CHECK(Near(scene.At(5, 5), 0.51, 1.0e-5));
+}
+
+// 새 AO는 texel 좌표 p + 0.625의 bilinear(축마다 0.875·0.125, 사각형으로 자름)다(blend 1 — 결과 =
+// 새 AO). 사각형 밖은 쓰지 않는다.
+TEST(Renderer_GtaoTemporalInputBilinear) {
+    SystemAllocator allocator;
+    TemporalFixture scene(allocator);
+    REQUIRE(scene.Build(0.0f, IntVec2(SceneSide, SceneSide), 0.5f));
+    const auto pattern = [](int32 x, int32 y) noexcept {
+        return static_cast<float>(x) / 32.0f + static_cast<float>(y) / 64.0f;
+    };
+    for (int32 y = 0; y < SceneSide; ++y) {
+        for (int32 x = 0; x < SceneSide; ++x) {
+            scene.input[static_cast<usize>(y) * SceneSide + x] = pattern(x, y);
+        }
+    }
+
+    const render::PostSettings post;
+    const render::GtaoParameters inner = render::ComputeGtaoParameters(
+        post, ViewInputs(IntVec2(4, 4), IntVec2(8, 8)), 2, IntVec2(SceneSide, SceneSide), 0);
+    render::GtaoTemporalParameters parameters = render::ComputeGtaoTemporalParameters(
+        inner, Mat4d::Identity(), false, IntVec2(SceneSide, SceneSide), IntVec2(4, 4),
+        IntVec2(8, 8));
+    parameters.blendWeight = 1.0f;
+    for (float& value : scene.out) {
+        value = -1.0f;
+    }
+
+    REQUIRE(scene.Run(parameters));
+    for (int32 y = 0; y < SceneSide; ++y) {
+        for (int32 x = 0; x < SceneSide; ++x) {
+            const bool inside = x >= 4 && x < 12 && y >= 4 && y < 12;
+            if (!inside) {
+                CHECK(scene.At(x, y) == -1.0f);
+                continue;
+            }
+
+            const int32 x1 = x + 1 < 12 ? x + 1 : 11;
+            const int32 y1 = y + 1 < 12 ? y + 1 : 11;
+            const double top = LerpDouble(pattern(x, y), pattern(x1, y), 0.125);
+            const double bottom = LerpDouble(pattern(x, y1), pattern(x1, y1), 0.125);
+            CHECK(Near(scene.At(x, y), LerpDouble(top, bottom, 0.125), 1.0e-6));
         }
     }
 }

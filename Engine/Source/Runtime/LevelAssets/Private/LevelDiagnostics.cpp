@@ -31,8 +31,6 @@ AssetDiagnosticCode LevelDiagnosticAssetCode(LevelDiagnosticCode code) noexcept 
         return AssetDiagnosticCode::DuplicateLevelScript;
     case LevelDiagnosticCode::LevelScriptNotInLevel:
         return AssetDiagnosticCode::LevelScriptNotInLevel;
-    case LevelDiagnosticCode::PlacementReferenceRowInvalid:
-        return AssetDiagnosticCode::PlacementReferenceRowInvalid;
     case LevelDiagnosticCode::EditorOnlyAttachment:
         return AssetDiagnosticCode::EditorOnlyAttachment;
     case LevelDiagnosticCode::EditorOnlyRoot:

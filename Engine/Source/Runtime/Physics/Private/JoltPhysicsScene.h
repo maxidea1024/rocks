@@ -122,6 +122,14 @@ public:
     Result<void> SetConstraintBreak(PhysicsConstraintHandle constraint,
                                     const ConstraintBreakSettings& breaking) noexcept override;
     Result<PhysicsBodyHandle> CreateAnchorBody(const Transform& worldTransform) noexcept override;
+    Result<void> DisableBodyPairCollision(PhysicsBodyHandle first,
+                                          PhysicsBodyHandle second) noexcept override;
+    void EnableBodyPairCollision(PhysicsBodyHandle first,
+                                 PhysicsBodyHandle second) noexcept override;
+    Result<void> SetEndPhysicsCallback(ObjectHandle component, bool enabled) noexcept override;
+    void SetFixedStepLoop(bool inside) noexcept override {
+        inFixedStepLoop_ = inside;
+    }
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
     void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                          const BodyMaterial& material) noexcept override;
@@ -168,9 +176,16 @@ public:
     // 프레임의 고정 스텝이 끝났다(PhysicsResults — 7.1.17절): 프레임 힘을 지운다.
     void EndFrame() noexcept;
 
-    // 한 step(seconds초, collision step 1)을 진행한다. 오류: seconds가 양의 유한값이 아님
+    // 한 step(seconds초, collision step 1)을 진행한다. remainingFrameSteps는 이 step을 포함해 이번
+    // 프레임에 남은 고정 스텝 수다(PMD34 — Kinematic 목표까지 남은 이동의 1/remaining을 이 step에
+    // 준다, 1이면 목표에 닿는다 — 3.3절). 0은 1로 본다. 오류: seconds가 양의 유한값이 아님
     // (InvalidArgument), Jolt 용량 초과(CapacityExceeded — step은 진행했고 경고 로그를 남긴다).
-    Result<void> Step(float seconds) noexcept;
+    Result<void> Step(float seconds, uint32 remainingFrameSteps = 1) noexcept;
+
+    // end physics 콜백에 등록한 컴포넌트다(등록 순서 — PhysicsResults가 복사해 돈다).
+    Span<const ObjectHandle> EndPhysicsComponents() const noexcept {
+        return endPhysics_.View();
+    }
 
     JPH::PhysicsSystem& System() noexcept {
         return system_;
@@ -291,6 +306,8 @@ private:
         // kinematicTargets_에 이미 있는지다(중복 방지 — hasTarget과 따로: teleport가 목표를 지워도
         // 목록에는 남는다).
         bool queuedTarget = false;
+        // 목표를 프레임의 남은 고정 스텝에 나누는지다(고정 스텝 루프 밖에서 준 목표 — PMD34).
+        bool targetSplits = true;
         // 다음 step에 더할 충격량 몫(7.1.17절 — Jolt 단위 속도 변화)이다. queuedImpulse면
         // pendingImpulses_에 있다(거짓이면 목록에 남은 칸이라도 건너뛴다).
         bool queuedImpulse = false;
@@ -677,6 +694,12 @@ private:
     Result<void> AddIgnorePair(ConstraintSlot& slot) noexcept;
     void RemoveIgnorePair(ConstraintSlot& slot) noexcept;
     bool IsIgnoredPair(uint32 first, uint32 second) const noexcept;
+    // 공용 무시 표의 쌍 세기를 하나 늘리거나 줄인다(constraint 몫과 API 몫이 같이 센다 — 8.4절,
+    // 9.4절). 0 → 1·1 → 0에서 두 body의 GroupFilter를 켜고 끈다.
+    Result<void> AddIgnoreCount(uint32 first, uint32 second) noexcept;
+    void RemoveIgnoreCount(uint32 first, uint32 second) noexcept;
+    // 지울 body의 API 몫 쌍을 모두 뺀다(9.4절).
+    void RemoveApiIgnorePairs(uint32 bodyIndex) noexcept;
     // body 칸의 충돌 끔 group을 켜거나 끈다.
     void SetIgnoreGroup(uint32 bodyIndex, bool enabled) noexcept;
     // 칸 한계를 Jolt 구속에 넣는다(만든 뒤 바꿀 때).
@@ -717,8 +740,9 @@ private:
     // body user data(칸 번호·세대)의 칸을 결과 목록에 한 번만 넣는다(살아 있는 Dynamic만).
     void MarkMoved(JPH::uint64 userData) noexcept;
 
-    // step 직전 Kinematic 목표 적용과 목표 없는 Kinematic 정지(3.3절)다.
-    void ApplyKinematicTargets(float seconds) noexcept;
+    // step 직전 Kinematic 목표 적용과 목표 없는 Kinematic 정지(3.3절)다. 목표까지 남은 이동의
+    // 1/remainingFrameSteps를 이 step에 준다(PMD34).
+    void ApplyKinematicTargets(float seconds, uint32 remainingFrameSteps) noexcept;
 
     // 충격량 몫(Jolt 속도 변화)을 칸에 쌓아 다음 step에 더하게 한다(7.1.17절). 대기 목록에 넣지
     // 못하면 그 자리에서 더한다(할당 실패 한정). motion은 body 잠금 아래의 운동 속성이다.
@@ -780,6 +804,10 @@ private:
     IgnorePairFilter ignoreFilter_{*this};
     Array<uint64> ignoreKeys_;
     Array<uint32> ignoreCounts_;
+    // API 몫 충돌 끔 쌍(DisableBodyPairCollision — 칸 번호 쌍 키, 정렬)이다(9.4절).
+    Array<uint64> apiIgnoreKeys_;
+    // end physics 콜백 등록 컴포넌트(등록 순서)다(9.4절).
+    Array<ObjectHandle> endPhysics_;
     JPH::PhysicsSystem system_;
     uint64 steps_ = 0;
     uint64 floatingPointCorrections_ = 0;
@@ -845,6 +873,8 @@ private:
     // 질의 All이 모으는 임시 목록이다(재사용 — 질의는 게임 thread에서 하나씩).
     mutable Array<QueryHitRecord> queryHits_;
     bool simulates_ = false;
+    // World 고정 스텝 루프 안인지다(SetFixedStepLoop — Kinematic 목표 나눔 3.3절).
+    bool inFixedStepLoop_ = false;
     // Step의 Update·Kinematic 목표 적용 중이다(AssertNotStepping).
     bool stepping_ = false;
 };

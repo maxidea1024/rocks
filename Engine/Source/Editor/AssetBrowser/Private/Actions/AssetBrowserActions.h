@@ -8,10 +8,17 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetOperationGroup.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
+
+namespace rocks {
+
+class AssetImporterTable;
+
+} // namespace rocks
 
 namespace rocks::editor {
 
@@ -24,6 +31,8 @@ inline constexpr usize AssetBrowserReferencerListLimit = 20;
 // 임포트 이름 정리 접두다(23장 STD52 — 정리한 첫 문자가 글자·숫자가 아니거나 예약 이름이면 앞에
 // 붙인다).
 inline constexpr StringView AssetBrowserImportNamePrefix = "Asset";
+// "New Level"이 만드는 레벨의 기본 이름이다(24장 STD68 — 차 있으면 NewLevel1…).
+inline constexpr StringView AssetBrowserNewLevelName = "NewLevel";
 
 // Asset Browser 조작 흐름이다(Docs/Design/RocksStrata 22.5절 ST8a5b 1 — 창 없는 클래스,
 // EditorTests가 시험한다): 세션 조작(이름 바꾸기·복제·삭제·되돌리기·임포트)을 부르고, 물음과 실패
@@ -74,6 +83,11 @@ public:
     // paths(에셋)를 하나씩 복제한다. 결과 select는 사본들이고, 하나면 renameFirst다. 오류는
     // Rename과 같다.
     Result<void> Duplicate(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
+    // folder(`/Game` 아래 논리 폴더) 안에 빈 레벨을 만든다(Docs/Design/RocksStrata 24장 STD68 —
+    // 세션 CreateLevel(<folder>/NewLevel), 차 있으면 NewLevel1…). 결과 select는 만든 레벨이고
+    // renameFirst다(되돌리기는 Create 단계 하나). 오류는 Rename과 같다 — 세션 실패(`/Game` 밖
+    // InvalidArgument 포함)는 prompter로 알린다.
+    Result<void> CreateLevel(StringView folder, DoneCallback&& onDone) noexcept;
     // paths(에셋)를 지운다(22.5절 ST8a5b 4): 열린 dirty가 있으면 편집 버리기를 한 번 묻고, 고른 것
     // 밖 참조자 목록과 함께 삭제를 확인한 뒤, 참조자 먼저 순서로 하나씩 세션 Delete(peers = 고른
     // id)를 부른다. 오류는 Rename과 같다.
@@ -116,6 +130,15 @@ public:
     // path를 file(절대 OS 경로 — 새 원본 전체)로 다시 임포트한다("Reimport with New File").
     // 나머지는 Reimport와 같다.
     Result<void> ReimportWithFile(StringView path, StringView file, DoneCallback&& onDone) noexcept;
+    // paths(OS 경로) 가운데 확장자 기본 임포터가 있는 파일 수다(23.5절 세부 5 — OS 끌기 놓을 곳
+    // 판정, STD54: 파일을 읽지 않고 번역기도 부르지 않는다). 확장자는 마지막 경로 성분의 마지막 점
+    // 뒤(Path::Extension)이고 대소문자를 가리지 않는다. 확장자 없는 경로(디렉터리 이름 포함)는
+    // 세지 않는다.
+    //
+    // 사용 예:
+    //   const usize count = AssetBrowserActions::CountImportableFiles(*importers, files->Paths());
+    static usize CountImportableFiles(const AssetImporterTable& importers,
+                                      Span<const String> paths) noexcept;
 
 private:
     // 수명 표지다(prompter 콜백이 약하게 쥔다).

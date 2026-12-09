@@ -1975,6 +1975,7 @@ Result<void> Translator::Run() noexcept {
     out_.userSceneTextures.Clear();
     out_.customOutputs.Clear();
     out_.virtualTextureOutputMask = 0;
+    out_.decalWrites = 0;
     out_.dependencies.Clear();
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
@@ -2124,6 +2125,7 @@ Result<void> Translator::Run() noexcept {
 
     out_.shadingModels = shadingModels_;
     out_.module.SetShadingModels(shadingModels_);
+    out_.module.SetDecalWrites(out_.decalWrites);
     if (auto defined = out_.module.AddDefines(defines_.View()); !defined) {
         return defined;
     }

@@ -3,6 +3,8 @@
 #include <UiCore/CacheRoot.h>
 #include <UiCore/DrawBatch.h>
 
+#include <Core/Diagnostics/Log.h>
+
 namespace rocks::ui {
 
 namespace {
@@ -10,6 +12,48 @@ namespace {
 // 사각형 하나는 정점 넷·index 여섯(삼각형 둘)이다.
 constexpr usize QuadVertexCount = 4;
 constexpr uint32 QuadIndexCount = 6;
+// 유리 기록이 아직 명령에 속하지 않았다는 표지다.
+constexpr uint32 NoGlassChunk = NumericLimits<uint32>::Max();
+// smooth min으로 합친 모양이 합집합 밖으로 부푸는 최대 거리 / k다(43.7절 1).
+constexpr float GlassMergeBulge = 0.25f;
+
+constexpr LogCategory LogUiDrawBatch{"UiCore.DrawBatch"};
+
+// clip이 비어 그리지 않는 기록이다(clip이 유효하지 않은 기록은 Build가 오류로 돌려준다).
+bool IsClippedAway(const PaintBox& box) noexcept {
+    return box.hasClip &&
+           (box.emptyClip || (box.clip.IsValid() && (box.clip.min.x == box.clip.max.x ||
+                                                     box.clip.min.y == box.clip.max.y)));
+}
+
+// 유리 명령 정점이다(43.7절 3): 명령 공간 사각형 bounds를 공간 변환으로 옮기고, 색 칸에 명령
+// 공간 위치와 bounds 크기를 싣는다(혼자인 유리는 bounds가 (0, 0, 크기)라 LQ1 지역 상자와 같다).
+Result<void> AppendGlassVertices(const AffineTransform2D& space, const Box2<float>& bounds,
+                                 Array<DrawVertex>& vertices) noexcept {
+    const Vec2 size = bounds.Size();
+    const Vec2 corners[] = {
+        bounds.min, {bounds.max.x, bounds.min.y}, bounds.max, {bounds.min.x, bounds.max.y}};
+    for (const Vec2 corner : corners) {
+        const Vec2 position = space.Apply(corner);
+        if (!position.IsFinite()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto added = vertices.TryPushBack(
+            {position, {}, LinearColor{corner.x, corner.y, size.x, size.y}, Vec4{}});
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 흐림·유리 명령은 정점 색 칸에 지역 상자(위치·크기)를 싣는다(18.9절·43.5절 2).
+bool UsesLocalBox(PaintOperation operation) noexcept {
+    return operation == PaintOperation::BlurBackdrop || operation == PaintOperation::BlurToBuffer ||
+           operation == PaintOperation::Glass;
+}
 
 Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) noexcept {
     const Vec2 size = box.geometry.size;
@@ -36,17 +80,11 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
                          whole.y * math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11)};
     Vec2 uvs[] = {
         box.uvStart, {box.uvEnd.x, box.uvStart.y}, box.uvEnd, {box.uvStart.x, box.uvEnd.y}};
+    // 흐림 세기·커널은 명령 필드다(18.9절 3). 흐림 합성 셰이더는 UV를 읽지 않는다.
     if ((box.operation == PaintOperation::BlurBackdrop ||
-         box.operation == PaintOperation::BlurToBuffer)) {
-        if (!math::IsFinite(box.blurRadius) || box.blurRadius < 0) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        // 블러 정점 셰이더는 화면 UV를 위치에서 계산하고 이 채널에서 샘플 간격을 읽는다.
-        for (auto& uv : uvs) {
-            uv = {box.blurRadius,
-                  box.blurKernel < 0 ? box.blurRadius : static_cast<float>(box.blurKernel) * 0.5f};
-        }
+         box.operation == PaintOperation::BlurToBuffer) &&
+        (!math::IsFinite(box.blurRadius) || box.blurRadius < 0)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     for (usize i = 0; i < QuadVertexCount; ++i) {
@@ -57,8 +95,7 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
 
         const bool end = (box.gradientAxis == GradientAxis::Horizontal && horizontalEnd[i]) ||
                          (box.gradientAxis == GradientAxis::Vertical && verticalEnd[i]);
-        auto color = (box.operation == PaintOperation::BlurBackdrop ||
-                      box.operation == PaintOperation::BlurToBuffer)
+        auto color = UsesLocalBox(box.operation)
                          ? LinearColor{corners[i].x, corners[i].y, size.x, size.y}
                      : end ? box.endColor
                            : box.color;
@@ -82,9 +119,10 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
 
 DrawBatch::DrawBatch(Allocator& allocator) noexcept
     : vertices_(allocator), indices_(allocator), commands_(allocator), scratchVertices_(allocator),
-      scratchIndices_(allocator), scratchCommands_(allocator), scratchOrder_(allocator),
-      firstVertex_(allocator), scratchFirstVertex_(allocator), changedVertices_(allocator),
-      scratchRanges_(allocator) {
+      scratchIndices_(allocator), scratchCommands_(allocator), glass_(allocator),
+      scratchGlass_(allocator), scratchGlassChunks_(allocator), scratchGlassChunkOf_(allocator),
+      scratchOrder_(allocator), firstVertex_(allocator), scratchFirstVertex_(allocator),
+      changedVertices_(allocator), scratchRanges_(allocator) {
 }
 
 Result<void> DrawBatch::Build(const PaintList& list) noexcept {
@@ -98,7 +136,9 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
     Array<DrawVertex>& vertices = scratchVertices_;
     Array<uint32>& indices = scratchIndices_;
     Array<DrawCommand>& commands = scratchCommands_;
+    Array<GlassDraw>& glass = scratchGlass_;
     order.Clear();
+    glass.Clear();
     vertices.Clear();
     indices.Clear();
     commands.Clear();
@@ -138,6 +178,11 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
         return a.layer == b.layer ? a.index < b.index : a.layer < b.layer;
     });
 
+    auto grouped = GroupGlass(list);
+    if (!grouped) {
+        return grouped;
+    }
+
     for (usize i = 0; i < order.Size(); ++i) {
         const PaintBox& box = boxes[order[i].index];
         scratchFirstVertex_[order[i].index] = NumericLimits<uint32>::Max();
@@ -155,6 +200,49 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
 
         const uint32 first = static_cast<uint32>(vertices.Size());
         const uint32 firstIndex = static_cast<uint32>(indices.Size());
+        // 유리는 첫 멤버 자리에서 명령 하나를 그리고 뒤 멤버는 건너뛴다(43.7절 3). 정점만 갱신하는
+        // 길(Update)은 유리를 거치지 않아(CacheRoot가 다시 조립) 정점 자리를 기록하지 않는다.
+        if (box.operation == PaintOperation::Glass) {
+            const uint32 chunkIndex = scratchGlassChunkOf_[i];
+            if (chunkIndex == NoGlassChunk || scratchGlassChunks_[chunkIndex].leader != i) {
+                continue;
+            }
+
+            const GlassChunk& chunk = scratchGlassChunks_[chunkIndex];
+            auto appended = AppendGlassVertices(chunk.first->space.render, chunk.bounds, vertices);
+            if (!appended) {
+                return appended;
+            }
+
+            const uint32 quadIndices[] = {first, first + 1, first + 2, first, first + 2, first + 3};
+            for (const uint32 index : quadIndices) {
+                auto added = indices.TryPushBack(index);
+                if (!added) {
+                    return added;
+                }
+            }
+
+            DrawCommand command;
+            command.firstIndex = firstIndex;
+            command.indexCount = QuadIndexCount;
+            command.hasClip = chunk.hasClip;
+            command.clip = chunk.clip;
+            command.operation = PaintOperation::Glass;
+            command.cornerRadius = chunk.draw.shapes[0].cornerRadius;
+            command.glassIndex = static_cast<uint32>(glass.Size());
+            auto copied = glass.TryPushBack(chunk.draw);
+            if (!copied) {
+                return copied;
+            }
+
+            auto added = commands.TryPushBack(command);
+            if (!added) {
+                return added;
+            }
+
+            continue;
+        }
+
         // 선·삼각형 기록은 점 풀에서 정점을 만든다(30.2절). 선 기록이 바뀌면 캐시가 다시 조립해
         // 여기(Build)를 거친다 — 정점만 갱신하지 않는다.
         const bool line = box.kind == PaintBoxKind::Lines && box.lineAntialias;
@@ -222,7 +310,7 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             auto added = commands.TryPushBack(
                 {firstIndex, indexCount, box.hasClip, box.clip, box.resource, box.material,
                  box.operation, box.cornerRadius, box.roundedBox, box.roundedSize, box.outlineWidth,
-                 box.outlineColor, line, insideFilterU});
+                 box.outlineColor, line, insideFilterU, box.blurRadius, box.blurKernel, 0});
             if (!added) {
                 return added;
             }
@@ -236,12 +324,15 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
     Array<DrawVertex> oldVertices = Move(vertices_);
     Array<uint32> oldIndices = Move(indices_);
     Array<DrawCommand> oldCommands = Move(commands_);
+    Array<GlassDraw> oldGlass = Move(glass_);
     vertices_ = Move(scratchVertices_);
     indices_ = Move(scratchIndices_);
     commands_ = Move(scratchCommands_);
+    glass_ = Move(scratchGlass_);
     scratchVertices_ = Move(oldVertices);
     scratchIndices_ = Move(oldIndices);
     scratchCommands_ = Move(oldCommands);
+    scratchGlass_ = Move(oldGlass);
     ++batchRevision_;
     ++topologyRevision_;
     changedVertices_.Clear();
@@ -330,6 +421,99 @@ Span<const uint32> DrawBatch::Indices() const noexcept {
 
 Span<const DrawCommand> DrawBatch::Commands() const noexcept {
     return commands_.View();
+}
+
+Span<const GlassDraw> DrawBatch::Glass() const noexcept {
+    return glass_.View();
+}
+
+uint64 DrawBatch::GlassGroupOverflows() const noexcept {
+    return glassGroupOverflows_;
+}
+
+Result<void> DrawBatch::GroupGlass(const PaintList& list) noexcept {
+    const Span<const PaintBox> boxes = list.Boxes();
+    const Span<const GlassPaint> pool = list.Glass();
+    scratchGlassChunks_.Clear();
+    auto sized = scratchGlassChunkOf_.TryResize(scratchOrder_.Size());
+    if (!sized) {
+        return sized;
+    }
+
+    const auto sameCommand = [](const GlassChunk& chunk, const PaintBox& box,
+                                const GlassPaint& paint) noexcept {
+        return chunk.first->group == paint.group && chunk.hasClip == box.hasClip &&
+               (!box.hasClip || chunk.clip == box.clip) && chunk.first->style == paint.style &&
+               chunk.first->space == paint.space;
+    };
+    for (usize i = 0; i < scratchOrder_.Size(); ++i) {
+        scratchGlassChunkOf_[i] = NoGlassChunk;
+        const PaintBox& box = boxes[scratchOrder_[i].index];
+        if (box.operation != PaintOperation::Glass || IsClippedAway(box)) {
+            continue;
+        }
+
+        if (box.glassIndex >= pool.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const GlassPaint& paint = pool[box.glassIndex];
+        // 같은 그룹의 가장 최근 명령에 더한다. 차 있으면 새 명령을 이 멤버 자리에 시작한다.
+        usize chunk = scratchGlassChunks_.Size();
+        if (paint.group != NoGlassGroup) {
+            for (usize c = scratchGlassChunks_.Size(); c-- > 0;) {
+                if (sameCommand(scratchGlassChunks_[c], box, paint)) {
+                    chunk = c;
+                    break;
+                }
+            }
+        }
+
+        if (chunk < scratchGlassChunks_.Size() &&
+            scratchGlassChunks_[chunk].draw.shapeCount == MaxGlassGroupShapes) {
+            chunk = scratchGlassChunks_.Size();
+            ++glassGroupOverflows_;
+            if (!glassOverflowWarned_) {
+                glassOverflowWarned_ = true;
+                Log::Warning(LogUiDrawBatch,
+                             "A glass group has more than {Max} shapes in one clip; the rest are "
+                             "drawn as a separate glass command and do not merge with the first",
+                             MaxGlassGroupShapes);
+            }
+        }
+
+        if (chunk == scratchGlassChunks_.Size()) {
+            GlassChunk made;
+            made.leader = i;
+            made.first = &paint;
+            made.hasClip = box.hasClip;
+            made.clip = box.clip;
+            made.draw.style = paint.style;
+            made.bounds = paint.shape.rect;
+            auto added = scratchGlassChunks_.TryPushBack(made);
+            if (!added) {
+                return added;
+            }
+        }
+
+        GlassChunk& target = scratchGlassChunks_[chunk];
+        GlassShape shape = paint.shape;
+        shape.opacity *= paint.opacity;
+        target.draw.shapes[target.draw.shapeCount++] = shape;
+        target.bounds = target.bounds.Union(shape.rect);
+        scratchGlassChunkOf_[i] = static_cast<uint32>(chunk);
+    }
+
+    // 둘 이상 합친 명령은 smooth min이 부푸는 만큼 영역을 넓힌다(43.7절 1).
+    for (usize c = 0; c < scratchGlassChunks_.Size(); ++c) {
+        GlassChunk& chunk = scratchGlassChunks_[c];
+        if (chunk.draw.shapeCount > 1) {
+            const float grow = chunk.draw.style.mergeDistance * GlassMergeBulge;
+            chunk.bounds = chunk.bounds.ExpandedBy({grow, grow});
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::ui

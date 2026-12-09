@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Model/AssetBrowserQuery.h"
-#include "AssetBrowserDropHint.h"
+#include <EditorFramework/DragDrop/EditorDropHint.h>
 
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/Element.h>
@@ -70,7 +70,7 @@ private:
     Allocator& allocator_;
     AssetBrowserView& view_;
     AssetBrowserViewMode mode_;
-    AssetBrowserDropHint hint_;
+    EditorDropHint hint_;
     SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::InlineEditableText> label_;
     SharedPtr<ui::TextLabel> type_;

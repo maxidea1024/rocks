@@ -12,6 +12,8 @@ namespace {
 
 constexpr char ElementsPath[] = "/Engine/Private/Ui/UiElements.rsf";
 constexpr char BlurPath[] = "/Engine/Private/Ui/UiBackdropBlur.rsf";
+constexpr char BlurChainPath[] = "/Engine/Private/Ui/UiBackdropBlurChain.rsf";
+constexpr char GlassPath[] = "/Engine/Private/Ui/UiGlass.rsf";
 constexpr char PlanePath[] = "/Engine/Private/Ui/UiWorldPlane.rsf";
 constexpr char RoundedBoxPath[] = "/Engine/Private/Ui/UiRoundedBox.rsf";
 constexpr char LinesPath[] = "/Engine/Private/Ui/UiLines.rsf";
@@ -60,6 +62,12 @@ constexpr shader::ShaderTypeDesc MaskPixelDesc = Pixel(UiMaskPixelType, Elements
 constexpr shader::ShaderTypeDesc RetainedPixelDesc = Pixel(UiRetainedPixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc BlurVertexDesc = Vertex(UiBlurVertexType, BlurPath);
 constexpr shader::ShaderTypeDesc BlurPixelDesc = Pixel(UiBlurPixelType, BlurPath);
+constexpr shader::ShaderTypeDesc BlurResamplePixelDesc =
+    Pixel(UiBlurResamplePixelType, BlurChainPath);
+constexpr shader::ShaderTypeDesc BlurUpsamplePixelDesc =
+    Pixel(UiBlurUpsamplePixelType, BlurChainPath);
+constexpr shader::ShaderTypeDesc GlassVertexDesc = Vertex(UiGlassVertexType, GlassPath);
+constexpr shader::ShaderTypeDesc GlassPixelDesc = Pixel(UiGlassPixelType, GlassPath);
 constexpr shader::ShaderTypeDesc RoundedBoxVertexDesc =
     Vertex(UiRoundedBoxVertexType, RoundedBoxPath);
 constexpr shader::ShaderTypeDesc RoundedBoxPixelDesc = Pixel(UiRoundedBoxPixelType, RoundedBoxPath);
@@ -74,11 +82,12 @@ constexpr shader::ShaderTypeDesc MaterialVertexDesc =
 constexpr shader::ShaderTypeDesc MaterialPixelDesc = MaterialPixelPass();
 
 constexpr const shader::ShaderTypeDesc* Types[] = {
-    &SolidVertexDesc,     &SolidPixelDesc,    &ImageVertexDesc,        &ImagePixelDesc,
-    &MaskPixelDesc,       &RetainedPixelDesc, &BlurVertexDesc,         &BlurPixelDesc,
-    &PlaneVertexDesc,     &PlanePixelDesc,    &PlaneVelocityPixelDesc, &RoundedBoxVertexDesc,
-    &RoundedBoxPixelDesc, &LineVertexDesc,    &LinePixelDesc,          &MaterialVertexDesc,
-    &MaterialPixelDesc};
+    &SolidVertexDesc,     &SolidPixelDesc,        &ImageVertexDesc,        &ImagePixelDesc,
+    &MaskPixelDesc,       &RetainedPixelDesc,     &BlurVertexDesc,         &BlurPixelDesc,
+    &PlaneVertexDesc,     &PlanePixelDesc,        &PlaneVelocityPixelDesc, &RoundedBoxVertexDesc,
+    &RoundedBoxPixelDesc, &LineVertexDesc,        &LinePixelDesc,          &MaterialVertexDesc,
+    &MaterialPixelDesc,   &BlurResamplePixelDesc, &BlurUpsamplePixelDesc,  &GlassVertexDesc,
+    &GlassPixelDesc};
 
 Result<graphics::ShaderHandle> DeviceShader(render::ShaderSet& shaders,
                                             const shader::ShaderTypeName& type) noexcept {
@@ -96,7 +105,8 @@ bool UiMaterialPassShouldCompile(Span<const uint8> traitsBytes, shader::VertexIn
                                  const shader::ShaderFormatFacts& format) noexcept {
     material::MaterialShaderTraitsFixed traits;
     usize consumed = 0;
-    const Result<void> read = material::ReadMaterialShaderTraitsFixed(traitsBytes, traits, consumed);
+    const Result<void> read =
+        material::ReadMaterialShaderTraitsFixed(traitsBytes, traits, consumed);
     if (!read || consumed != traitsBytes.Size()) {
         Log::Error(LogUiShaderTypes,
                    "Material shader traits could not be read ({Error}, {Consumed} of {Size} "
@@ -133,6 +143,22 @@ Result<uint32> UiPixelTextureSlot(render::ShaderSet& shaders, const shader::Shad
     }
 
     return graphics::FindTextureSlot(*layout, name);
+}
+
+Result<uint32> UiPixelConstantBufferSlot(render::ShaderSet& shaders,
+                                         const shader::ShaderTypeName& pixel,
+                                         StringView name) noexcept {
+    auto entry = shaders.FindEntry(pixel.hash);
+    if (!entry) {
+        return Result<uint32>::Failure(entry.Error());
+    }
+
+    const shader::ShaderBindingLayout* layout = shaders.BindingLayout(entry.Value());
+    if (layout == nullptr) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
+    }
+
+    return graphics::FindConstantBufferSlot(*layout, name);
 }
 
 Result<graphics::PipelineHandle> CreateUiPipeline(graphics::Device& device,

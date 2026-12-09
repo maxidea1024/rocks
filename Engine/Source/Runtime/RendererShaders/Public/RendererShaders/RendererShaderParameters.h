@@ -524,6 +524,23 @@ struct alignas(16) GroundTruthOcclusionConstants {
     shader::ShaderUint4 flags;
 };
 
+// Deferred GTAO 시간 필터 CS의 dispatch별 상수다(128 byte, Renderer 30.4절 RS7c3b — 셰이더는
+// GtaoTemporal.<멤버>, UE GTAOTemporalFilterCS 파라미터 중 쓰는 칸).
+// Renderer/GroundTruthOcclusion.h GtaoTemporalParameters로 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "GtaoTemporal", RootConstants)
+struct alignas(16) GtaoTemporalConstants {
+    // 현재 jitter 없는 clip → 이전 jitter 없는 clip(행 벡터 p·M — historyReset이면 항등)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
+    // 장면 사각형(min x·y, 크기 x·y)이다.
+    shader::ShaderInt4 rect;
+    // 이전 화면 → 이전 UV 배율 x·y, 더함 x·y(UE PrevScreenPositionScaleBias — 이력 viewport)다.
+    shader::ShaderFloat4 prevScaleBias;
+    // (1 ÷ 장면 extent x·y, 이력 텍스처 폭·높이)다.
+    shader::ShaderFloat4 extents;
+    // (표지 bit — 1 velocity 없음, blend weight float bit, 0, 0)이다.
+    shader::ShaderUint4 control;
+};
+
 // 화면 AO CS 둘의 자원이다(Renderer 30.4절 RS7c1 — CS마다 쓰는 멤버만 묶는다). 모두 Load로
 // 읽는다(UE point 샘플러를 texel 계산으로 — HZB R32F는 GLES에서 필터 불가 형식).
 ROCKS_SHADER_PARAMETERS(Name = "AmbientOcclusionResources")
@@ -541,6 +558,10 @@ struct alignas(16) AmbientOcclusionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> downsampledAo;
     // 무작위 기저 텍스처(64×64 RG8 — Renderer/AmbientOcclusion.h)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> randomNormals;
+    // GTAO 시간 필터(30.4절 RS7c3b)의 velocity(RG16Float)와 직전 시간 필터 출력(RGBA8Unorm R —
+    // 없으면 흰 1×1)이다. 다른 pass는 흰 1×1을 묶는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneVelocity;
+    GraphTextureParameter<shader::ShaderTexture2D<>> history;
     // setup 쓰기 대상(RGBA16Float)과 AO 쓰기 대상(RGBA8Unorm — R)이다.
     GraphTextureUavParameter<
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
@@ -677,6 +698,29 @@ struct alignas(16) BloomBlurConstants {
     shader::ShaderFloat4 tint;
     // BloomAdditive 텍스처 폭·높이(나머지 0)다.
     shader::ShaderFloat4 additive;
+};
+
+// deferred decal 그리기마다의 상수다(Renderer 30.5절 개정 136 — UE FDeferredDecalVS·PS 파라미터,
+// PerDraw 상수 블록: 루트 상수 128 byte보다 커 그리기마다 SetConstantData).
+// Renderer/DecalRendering.h ComputeDecalTransforms로 채운다. 셰이더는 멤버 이름 그대로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "Decal")
+struct alignas(16) DecalConstants {
+    // decal local(−1..1 box) → clip(UE FrustumComponentToClip — jitter 포함)이다.
+    shader::ShaderFloat4x4 decalToClip;
+    // (SvPosition xy, device z, 1) → decal local 동차(UE SvPositionToDecal)다.
+    shader::ShaderFloat4x4 svPositionToDecal;
+    // decal local → 상대 world(decalPositionHigh 기준 — UE DecalToWorld 상대 행렬)다.
+    shader::ShaderFloat4x4 decalToRelative;
+    // (decal 원점 world 상위 xyz, 0)이다(UE DecalPositionHigh).
+    shader::ShaderFloat4 decalPositionHigh;
+    // (1 ÷ 축 scale xyz, 0)이다(UE DecalToWorldInvScale).
+    shader::ShaderFloat4 decalInvScale;
+    // (decal X축 단위 벡터, 0)이다(UE DecalOrientation).
+    shader::ShaderFloat4 decalOrientation;
+    // (화면 크기 fade alpha, 수명 alpha, 0, 0)이다(UE DecalParams).
+    shader::ShaderFloat4 decalParams;
+    // decal 색이다(UE DecalColorParam).
+    shader::ShaderFloat4 decalColor;
 };
 
 } // namespace rocks::render

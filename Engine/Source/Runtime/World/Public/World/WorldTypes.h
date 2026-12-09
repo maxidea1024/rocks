@@ -362,6 +362,9 @@ struct LevelAdoption {
     // 펼치지 못한 배치 기록 원소 수다(World::SpawnLevelPlacements — World::AdoptLevel은 0이고 레벨
     // 본문 편입(LevelAssets AdoptLevelBody)이 채운다, Docs/Design/Prefab 14.7절).
     uint32 failedPlacements = 0;
+    // 되살리지 못해 null로 둔 펼친 노드 참조 행 수다(World::ApplyLevelExpandedReferences —
+    // World::AdoptLevel은 0이고 AdoptLevelBody가 채운다, Docs/Design/Prefab 14.8절).
+    uint32 orphanedReferences = 0;
 };
 
 } // namespace rocks

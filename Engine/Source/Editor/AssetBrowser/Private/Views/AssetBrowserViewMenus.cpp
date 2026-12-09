@@ -1,0 +1,206 @@
+#include "AssetBrowserView.h"
+
+#include "../Actions/AssetBrowserActions.h"
+#include "../AssetBrowserLog.h"
+#include "AssetBrowserMenus.h"
+
+#include <AssetBrowser/AssetBrowserIds.h>
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Popups/MenuAnchor.h>
+
+// Asset Browser 문맥 메뉴다(Docs/Design/RocksStrata 25장 STD82·25.5절 7): 메뉴 등록부의 항목·빈
+// 자리 메뉴를 이 본체를 문맥 객체로 채우고, 묶음마다 글·켜짐을 지금 고른 것과 기록에서 정한다.
+namespace rocks::editor {
+
+namespace {
+
+constexpr TextLiteral RenameMenuText = Loc("AssetBrowser.Menu.Rename", "Rename");
+constexpr TextLiteral DuplicateMenuText = Loc("AssetBrowser.Menu.Duplicate", "Duplicate");
+constexpr TextLiteral DeleteMenuText = Loc("AssetBrowser.Menu.Delete", "Delete");
+constexpr TextLiteral ShowInFolderMenuText =
+    Loc("AssetBrowser.Menu.ShowInFolder", "Show in Folder");
+constexpr TextLiteral CopyPathMenuText = Loc("AssetBrowser.Menu.CopyPath", "Copy Path");
+constexpr TextLiteral ImportToMenuText =
+    Loc("AssetBrowser.Menu.ImportTo", "Import to ''{Folder}''...");
+constexpr TextLiteral ReimportMenuText = Loc("AssetBrowser.Menu.Reimport", "Reimport");
+constexpr TextLiteral NewLevelMenuText = Loc("AssetBrowser.Menu.NewLevel", "New Level");
+constexpr TextLiteral ReimportWithNewFileMenuText =
+    Loc("AssetBrowser.Menu.ReimportWithNewFile", "Reimport with New File...");
+Delegate<bool()> AssetMenuEnabled(bool enabled) noexcept {
+    return Delegate<bool()>::CreateLambda([enabled]() noexcept { return enabled; });
+}
+
+// 메뉴의 묶음 이름 차례가 expected와 같은지다(Outline — 목록을 못 얻으면 거짓).
+bool AssetMenuSectionsAre(MenuRegistry& registry, Allocator& allocator, StringView menu,
+                          const StringView* expected, usize count) noexcept {
+    Array<MenuOutlineItem> outline(allocator);
+    if (!registry.Outline(menu, outline)) {
+        return false;
+    }
+
+    usize found = 0;
+    for (const MenuOutlineItem& item : outline) {
+        if (item.kind != MenuOutlineKind::Section) {
+            continue;
+        }
+
+        if (found == count || item.name != expected[found]) {
+            return false;
+        }
+
+        ++found;
+    }
+
+    return found == count;
+}
+
+} // namespace
+
+Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
+    if (menus_ == nullptr) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser context menu needs the shell menu registry");
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    }
+
+    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *contextMenu_);
+    if (!context) {
+        return Result<SharedPtr<ui::Element>>::Failure(context.Error());
+    }
+
+    // 빈 자리면 빈 자리 메뉴, 항목이면 항목 메뉴다(25장 STD82).
+    const StringView name =
+        menuKey_ == 0 ? AssetBrowserAreaContextMenuName : AssetBrowserItemContextMenuName;
+    ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
+    MenuFillContext fill;
+    Result<void> filled = fill.Add(*this);
+    if (filled) {
+        filled = menus_->Fill(name, menu, fill);
+    }
+
+    if (!filled) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser context menu could not be filled ({Error})",
+                     ErrorCodeName(filled.Error()));
+        return Result<SharedPtr<ui::Element>>::Failure(filled.Error());
+    }
+
+    auto panel = menu.MakePanel();
+    return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
+                 : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
+}
+
+void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
+                                       ui::MenuBuilder& menu) noexcept {
+    AssetBrowserView* self = this;
+    const uint32 user = menuUser_;
+    const uint64 key = menuKey_;
+    const bool idle = actions_ && !actions_->IsBusy();
+    switch (section) {
+    case AssetBrowserMenuSection::History: {
+        // 빈 자리: 되돌리기 두 항목이다(대상 기록 이름 — 22.5절 ST8a5b 5).
+        const AssetOperationHistory& history = session_.History();
+        menu.AddEntry(
+            AssetBrowserActions::HistoryLabel(allocator_, history.PeekUndo(), true),
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->UndoChange(); }),
+             .canExecute = AssetMenuEnabled(idle && history.CanUndo())},
+            ui::KeyChord{.key = input::Key::Z, .control = true});
+        menu.AddEntry(
+            AssetBrowserActions::HistoryLabel(allocator_, history.PeekRedo(), false),
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RedoChange(); }),
+             .canExecute = AssetMenuEnabled(idle && history.CanRedo())},
+            ui::KeyChord{.key = input::Key::Y, .control = true});
+        break;
+    }
+    case AssetBrowserMenuSection::Create:
+        menu.AddEntry(
+            Text::Format(ImportToMenuText, {{"Folder", Text::FromValue(ImportFolderPath())}}),
+            {.execute =
+                 Delegate<void()>::CreateLambda([self]() noexcept { self->OpenImportDialog(); }),
+             .canExecute = AssetMenuEnabled(CanImportHere())});
+        menu.AddEntry(NewLevelMenuText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, user]() noexcept { self->CreateLevelAt(0, user); }),
+                       .canExecute = AssetMenuEnabled(CanCreateLevelAt(0))});
+        break;
+    case AssetBrowserMenuSection::Folder: {
+        // 폴더 카드면 그 폴더 안에 새 레벨을 만든다(24장 STD68).
+        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
+        if (entry.IsValid() && entry.folder) {
+            menu.AddEntry(NewLevelMenuText,
+                          {.execute = Delegate<void()>::CreateLambda(
+                               [self, key, user]() noexcept { self->CreateLevelAt(key, user); }),
+                           .canExecute = AssetMenuEnabled(CanCreateLevelAt(key))});
+        }
+        break;
+    }
+    case AssetBrowserMenuSection::Edit: {
+        const AssetBrowserMenuState state = MenuState();
+        menu.AddEntry(RenameMenuText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, user]() noexcept { self->BeginRename(user); }),
+                       .canExecute = AssetMenuEnabled(state.rename)},
+                      ui::KeyChord{.key = input::Key::F2});
+        menu.AddEntry(DuplicateMenuText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, user]() noexcept { self->DuplicateSelection(user); }),
+                       .canExecute = AssetMenuEnabled(state.duplicate)},
+                      ui::KeyChord{.key = input::Key::D, .control = true});
+        menu.AddEntry(DeleteMenuText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self]() noexcept { self->DeleteSelection(); }),
+                       .canExecute = AssetMenuEnabled(state.remove)},
+                      ui::KeyChord{.key = input::Key::Delete});
+        break;
+    }
+    case AssetBrowserMenuSection::Reimport: {
+        const AssetBrowserMenuState state = MenuState();
+        menu.AddEntry(ReimportMenuText, {.execute = Delegate<void()>::CreateLambda(
+                                             [self]() noexcept { self->ReimportSelection(); }),
+                                         .canExecute = AssetMenuEnabled(state.reimport)});
+        menu.AddEntry(ReimportWithNewFileMenuText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self]() noexcept { self->ReimportSelectionWithNewFile(); }),
+                       .canExecute = AssetMenuEnabled(state.reimportWithFile && idle)});
+        break;
+    }
+    case AssetBrowserMenuSection::Explore:
+        menu.AddEntry(ShowInFolderMenuText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, key]() noexcept { self->ShowInFolder(key); })});
+        menu.AddEntry(CopyPathMenuText, {.execute = Delegate<void()>::CreateLambda(
+                                             [self, key]() noexcept { self->CopyPath(key); })});
+        break;
+    }
+}
+
+bool AssetBrowserView::CheckContextMenus() noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView check) noexcept {
+        if (!condition) {
+            Log::Error(LogAssetBrowser, "Shell self-test check failed: {Check}", check);
+            passed = false;
+        }
+    };
+    if (menus_ == nullptr) {
+        expect(false, "the Asset Browser has the shell menu registry");
+        return passed;
+    }
+
+    const StringView itemSections[] = {AssetBrowserFolderSection, AssetBrowserEditSection,
+                                       AssetBrowserReimportSection, AssetBrowserExploreSection};
+    const StringView areaSections[] = {AssetBrowserHistorySection, AssetBrowserCreateSection};
+    expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserItemContextMenuName, itemSections,
+                                sizeof(itemSections) / sizeof(itemSections[0])),
+           "the asset context menu has the folder, edit, reimport and explore sections");
+    expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserAreaContextMenuName, areaSections,
+                                sizeof(areaSections) / sizeof(areaSections[0])),
+           "the empty-space context menu has the history and create sections");
+    return passed;
+}
+
+} // namespace rocks::editor

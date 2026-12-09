@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 
 #include <Core/Containers/Array.h>
@@ -20,8 +21,9 @@ struct PanelPlacement {
 };
 
 // 셸 self-test가 부르는 확장 패널 검사다(Docs/Design/RocksStrata 22.4절 6). content는 그 패널이
-// 만든 내용이다. 실패한 검사마다 Error 로그를 남기고 거짓을 돌려준다.
-using PanelSelfCheck = Delegate<bool(ui::Element&)>;
+// 만든 내용, context는 검사 문맥(버려도 되는 프로젝트인지 — 23장 23.5절 세부 6)이다. 실패한
+// 검사마다 Error 로그를 남기고 거짓을 돌려준다.
+using PanelSelfCheck = Delegate<bool(ui::Element&, const PanelSelfCheckContext&)>;
 
 // 기능 모듈이 등록하는 패널 확장이다(22.2절 STD46). panel의 문자열(id·표시 이름·owner)은 등록을
 // 놓을 때까지 산다(모듈 상수). lease는 등록한 모듈의 코드 lease다(ModuleStartContext::Lease 사본 —
@@ -75,8 +77,8 @@ public:
 
     // 셸 self-test: 확장 패널마다 기본 배치 자리(Center면 relativeTo와 같은 탭 묶음)에 있는지 보고,
     // 앞으로 해(내용을 만든다) 그 selfCheck를 부른다. 붙지 않았거나 패널이 열리지 않았거나 자리가
-    // 다르면 Error와 거짓이다. 모두 통과하면 참이다.
-    bool RunSelfChecks(ui::DockManager& area) noexcept;
+    // 다르면 Error와 거짓이다. 모두 통과하면 참이다. context는 selfCheck에 그대로 넘긴다.
+    bool RunSelfChecks(ui::DockManager& area, const PanelSelfCheckContext& context) noexcept;
 
 private:
     friend class ShellExtensionToken;

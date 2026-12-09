@@ -32,7 +32,8 @@ TEST(UiFramework_BackdropEffectsPreservePaintOrderAndSeparateBatches) {
     REQUIRE(batch.Build(list));
     REQUIRE(batch.Commands().Size() == 4);
     CHECK(batch.Commands()[0].operation == PaintOperation::BlurBackdrop);
-    CHECK(batch.Vertices()[0].uv.x == 4);
+    CHECK(batch.Commands()[0].blurStrength == 4);
+    CHECK(batch.Commands()[0].blurKernel == -1);
     CHECK(batch.Commands()[1].operation == PaintOperation::CopyBackdrop);
     CHECK(batch.Commands()[1].resource == target);
     CHECK(batch.Commands()[2].resource.IsNull());

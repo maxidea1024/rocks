@@ -1,0 +1,153 @@
+// Renderer RS7d decal test material (Docs/Design/Renderer 30.5, revision 141): DeferredDecal, AlphaComposite, base color, tangent normal, roughness and emissive — the normal is dropped (NoNormal GBuffer target mode).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "DeferredDecal",
+    "traits.blendMode": "AlphaComposite"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-07d6-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-07d6-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-07d6-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07d6-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07d6-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.25,
+                  "g": 0.5,
+                  "b": 0.75,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07d6-0001-000000000004",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.6,
+                  "b": 0.8,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07d6-0001-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07d6-0001-000000000006",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.25,
+                  "g": 0.25,
+                  "b": 0.25,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-07d6-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07d6-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07d6-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07d6-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07d6-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07d6-0001-000000000002",
+              "Normal"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07d6-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07d6-0001-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07d6-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07d6-0001-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

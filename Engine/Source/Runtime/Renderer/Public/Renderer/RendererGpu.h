@@ -18,6 +18,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/AmbientOcclusionGpu.h>
+#include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
@@ -60,10 +61,19 @@ class Renderer;
 struct RenderViewResult;
 class RenderGraph;
 class RenderHandleTable;
+struct ImportedTexture;
+struct MeshPassParameters;
+class SharedConstantBindings;
 class ShaderSet;
 
-// depth prepass 깊이 형식이다(22.9절 표 — reversed-Z, clear 0).
-inline constexpr graphics::PixelFormat RendererSceneDepthFormat = graphics::PixelFormat::D32Float;
+// 장면 깊이·스텐실 형식 후보다(7.1절 표, PixelFormat 10절 — 능력 질의로 앞부터 고른다, UE
+// D3D12·Vulkan 기본과 같은 순서, reversed-Z clear 0·스텐실 clear 0).
+// RendererGpu::SceneDepthFormat이 고른 값이다.
+inline constexpr graphics::PixelFormat RendererSceneDepthFormats[] = {
+    graphics::PixelFormat::D32FloatS8Uint, graphics::PixelFormat::D24UnormS8Uint};
+// 장면 스텐실의 decal 수신 bit다(UE STENCIL_RECEIVE_DECAL_BIT_ID 7 — 30.5절 RS7d0). base pass가
+// decal을 받는 인스턴스에 쓰고 decal pass가 읽는다.
+inline constexpr uint8 RendererStencilReceiveDecal = 1u << 7;
 
 // velocity 형식이다(22.9절 표). clear 값은 (RendererVelocityNotWrittenMarker, 0)이다.
 inline constexpr graphics::PixelFormat RendererSceneVelocityFormat =
@@ -138,9 +148,12 @@ struct RendererSceneOutput {
     GraphTexture screenAmbientOcclusion{};
     GraphTexture ambientOcclusionSetup[2] = {};
     GraphTexture ambientOcclusionStep[2] = {};
-    // GTAO Combined·공간 필터 출력(30.4절 RS7c3 — 시험·진단, GTAO가 아니면 null)이다.
+    // GTAO Combined·공간 필터·시간 필터 출력(30.4절 RS7c3 — 시험·진단, GTAO가 아니면 null)이다.
+    // 시간 필터 출력은 렌더러가 그 view의 다음 프레임 이력으로 export한다(RS7c3b — 읽기는
+    // RendererGpu::LatestGtaoHistory, 다시 export하지 않는다).
     GraphTexture ambientOcclusionGtaoCombined{};
     GraphTexture ambientOcclusionGtaoFiltered{};
+    GraphTexture ambientOcclusionGtaoTemporal{};
     // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
     GraphTexture shadowAtlas{};
     // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 표지(R32Uint, 그 view
@@ -306,7 +319,18 @@ public:
     // 마지막 AddScenePasses가 export한 view의 HZB다(시험·진단 readback, 다음 프레임의 PreviousHzb).
     RendererHzbHandles LatestHzb(RenderSceneId scene, ViewId view) const noexcept;
 
+    // 마지막 AddScenePasses가 export한 view의 GTAO 시간 필터 출력(RGBA8Unorm R, 장면 extent — 다음
+    // 프레임 이력, 30.4절 RS7c3b)이다. GTAO가 없던 view는 null이다. 시험·진단 readback용이다(출력
+    // GraphTexture는 렌더러가 이미 export했다 — 다시 export하지 않는다).
+    RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
+
     // HZB 텍스처 형식이다(첫 AddScenePasses가 고른다 — 그 전은 Unknown, 22.9.1절 결정 RA6).
+    // 장면 깊이 형식이다(첫 AddScenePasses가 RendererSceneDepthFormats에서 고른다 — 그 전은
+    // Unknown, 30.5절 RS7d0).
+    graphics::PixelFormat SceneDepthFormat() const noexcept {
+        return sceneDepthFormat_;
+    }
+
     graphics::PixelFormat HzbPixelFormat() const noexcept {
         return hzb_.ready ? hzb_.format : graphics::PixelFormat::Unknown;
     }
@@ -338,12 +362,23 @@ private:
         float preExposure = 1.0f;
     };
 
+    // view 하나의 export한 GTAO 시간 필터 출력이다(30.4절 RS7c3b — TAA history와 같은 수명, 크기가
+    // 바뀌어도 자기 extent·사각형으로 읽는다).
+    struct GtaoHistoryEntry {
+        ViewId view;
+        RenderHandle handle;
+        IntVec2 extent;
+        IntVec2 rectMin;
+        IntVec2 rectSize;
+    };
+
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator),
               latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
-              latestTemporal(allocator), previousTemporal(allocator) {
+              latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
+              previousGtaoHistory(allocator) {
         }
 
         RenderSceneId scene;
@@ -372,6 +407,9 @@ private:
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
+        // 마지막 AddScenePasses가 export한 GTAO 이력과 이어 쓸 직전 이력이다(30.4절 RS7c3b).
+        Array<GtaoHistoryEntry> latestGtaoHistory;
+        Array<GtaoHistoryEntry> previousGtaoHistory;
         // sky light(30.2절 RS7a2): 셰이딩 상수 블록(장면마다 하나), capture용
         // View(0)·SkyAtmosphere· Fog 상수 블록(capture 위치 값), 마지막 capture 결과(convolved
         // cube·SH — export handle)와 그 크기·찍은 desc다.
@@ -502,11 +540,16 @@ private:
         bool ready = false;
     };
 
+    // decal stage 수(GBuffer·DBuffer·Emissive·AO — 30.5절 RS7d2)다.
+    static constexpr uint32 DecalPassCount = 4;
+
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              translucent(allocator), distortion(allocator), textures(allocator) {
+              translucent(allocator), distortion(allocator), decalGBuffer(allocator),
+              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
+              textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -529,10 +572,21 @@ private:
         // 굴절 누적 pass(28.4절 — 굴절 머티리얼)다.
         MaterialPassShaders distortion;
         bool hasDistortion = false;
+        // decal PS 넷(30.5절 RS7d2 — DeferredDecal 영역만, 쿠킹 경로와 desc stage에 있는 것만
+        // 연다)과 Decal 상수 지도(DecalPassIndex 순)다.
+        MaterialPassShaders decalGBuffer;
+        MaterialPassShaders decalDBuffer;
+        MaterialPassShaders decalEmissive;
+        MaterialPassShaders decalAmbientOcclusion;
+        ShaderBindingMap decalConstants[DecalPassCount];
+        bool hasDecal[DecalPassCount] = {};
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
         bool recordFailureReported = false;
+        // view 경로·stage의 decal PS가 없거나 블렌드 표에 없는 조합이라 그리지 못한다고
+        // 알렸는가(revision마다 한 번 — 30.5절 RS7d2).
+        bool decalPassReported = false;
     };
 
     // 놓을 머티리얼 GPU 자원이다(revision이 바뀌었거나 표에서 빠졌다). 같은 lane 프레임의 그래프에
@@ -560,6 +614,35 @@ private:
                                   MaterialPassShaders& out) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
+    // DeferredDecal 머티리얼의 decal PS를 연다(30.5절 RS7d2 — RendererDecals.cpp). 실패면 영어
+    // 이유다.
+    const char* PrepareDecalPasses(const RenderMaterial& material, uint32 textureCount,
+                                   uint32 renderPaths, MaterialGpu& entry) noexcept;
+    // stage의 decal PS 자리(DecalPassIndex)다. decal stage가 아니면 DecalPassCount다.
+    static uint32 DecalPassIndex(DecalRenderStage stage) noexcept;
+    // 그리지 않는 decal의 원인을 바뀔 때만 로그한다(계약 위반 Error, 그릴 수 없음·행렬 Warning,
+    // 준비 중은 로그 없음 — 30.5절 RS7d2).
+    void ReportDecalSkips(RenderSceneId scene, Span<const DecalSkip> skipped) noexcept;
+    static MaterialPassShaders& DecalShadersOf(MaterialGpu& entry, uint32 index) noexcept;
+    // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
+    // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
+    struct DecalStageInputs {
+        DecalRenderStage stage = DecalRenderStage::None;
+        Span<const ViewDecal> decals;
+        const RenderView* view = nullptr;
+        const SharedConstantBindings* bindings = nullptr;
+        // 장면 자원 파라미터(메시 pass와 같은 값 — sceneDepth는 이 함수가 채운다)다.
+        const MeshPassParameters* sceneParameters = nullptr;
+        GraphTexture sceneColor;
+        GraphTexture gbufferA;
+        GraphTexture gbufferB;
+        GraphTexture gbufferC;
+        GraphTexture depth;
+    };
+    Result<void> AddDecalStage(graphics::Device& device, RenderHandleTable& handles,
+                               RenderGraph& graph, PipelineCache& cache,
+                               Array<ImportedTexture>& importedTextures,
+                               const DecalStageInputs& inputs) noexcept;
     void ReleaseMaterial(graphics::Device& device, MaterialGpu& material) noexcept;
     // 지금 표에 없는 머티리얼의 GPU 자원을 놓을 목록으로 옮긴다.
     void RetireRemovedMaterials() noexcept;
@@ -579,6 +662,10 @@ private:
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> SkyAtmosphereConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 장면 깊이 형식을 고른다(한 번 — 깊이·스텐실 attachment와 표본을 받는 첫 후보, 둘째 후보면 Log
+    // Info). 후보가 없으면 Log Error와 Unsupported다.
+    Result<void> PrepareSceneDepth(graphics::Device& device) noexcept;
+
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
     const SceneBuffers* FindScene(RenderSceneId scene) const noexcept;
     void ReportMeshState(RenderMeshId mesh, RenderResourceState state) noexcept;
@@ -607,10 +694,23 @@ private:
     AmbientOcclusionShaders ambientOcclusion_;
     bool ambientOcclusionOpen_ = false;
     bool ambientOcclusionMissingReported_ = false;
-    // 30.4절 RS7c3a: GTAO를 시간 필터 없이 그린다고 알렸는가(한 번), pass 묶기 실패 수(그래프
-    // 실행이 원자로 더함 — 0이 아니면 AO를 넣지 않는다)와 그 뒤 꺼짐을 알렸는가(한 번)다.
-    bool ambientOcclusionGtaoReported_ = false;
+    // 30.4절 개정 121: pass 묶기 실패 수(그래프 실행이 원자로 더함 — 0이 아니면 AO를 넣지 않는다)와
+    // 그 뒤 꺼짐을 알렸는가(한 번)다.
     uint32 ambientOcclusionBindFailures_ = 0;
+    // 장면 깊이 형식(30.5절 RS7d0 — PrepareSceneDepth가 고른다)과 후보가 없음을 알렸는가(한
+    // 번)다.
+    graphics::PixelFormat sceneDepthFormat_ = graphics::PixelFormat::Unknown;
+    bool sceneDepthMissingReported_ = false;
+    // 장치에 독립 블렌드가 없어 GBuffer decal을 그리지 못한다고 알렸는가다(30.5절 RS7d2).
+    bool decalBlendUnsupportedReported_ = false;
+    // (장면, decal)마다 마지막으로 알린 건너뛰기 원인이다(바뀔 때만 로그 — 30.5절 RS7d2). 장면마다
+    // 이번 목록으로 다시 쓴다(그린 decal·사라진 decal은 빠진다 — 다시 실패하면 다시 알린다).
+    struct DecalSkipReport {
+        RenderSceneId scene;
+        RenderDecalId id;
+        DecalSkipReason reason = DecalSkipReason::MissingMaterial;
+    };
+    Array<DecalSkipReport> decalSkipReports_;
     bool ambientOcclusionDisabledReported_ = false;
     // 30.4절 RS7c2: AO를 켠 Forward+ view가 prepass 없이 와 AO 없이 그린다고 알렸는가(한 번)다.
     bool ambientOcclusionForwardPrepassReported_ = false;

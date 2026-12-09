@@ -7,6 +7,7 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Physics/PhysicsScene.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 
@@ -423,7 +424,12 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
             TickPhaseFrame fixed = frame;
             fixed.deltaSeconds = lastStep_.fixedStepSeconds;
             fixed.unscaledDeltaSeconds = lastStep_.fixedStepSeconds;
+            fixed.fixedStepCount = lastStep_.fixedSteps;
             inFixedSteps_ = true;
+            if (PhysicsScene* scene = GetPhysicsScene(); scene != nullptr) {
+                scene->SetFixedStepLoop(true);
+            }
+
             for (uint32 step = 0; step < lastStep_.fixedSteps; ++step) {
                 fixed.fixedStepIndex = lastStep_.firstFixedStepIndex + step;
                 // 그 스텝의 사용자 Fixed hook 앞 스크립트 고정 재개(15.4절 ERD102).
@@ -450,6 +456,10 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
             }
 
             inFixedSteps_ = false;
+            if (PhysicsScene* scene = GetPhysicsScene(); scene != nullptr) {
+                scene->SetFixedStepLoop(false);
+            }
+
             // Physics 끝 엔진 단계: 고정 스텝 수와 무관하게 프레임에 한 번(15.4절).
             for (EngineStage stage :
                  {EngineStage::PhysicsResults, EngineStage::SkeletalPhysicsFinalize}) {

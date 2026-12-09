@@ -468,6 +468,11 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 if (component.Mobility() == ComponentMobility::Movable) {
                     flags |= render::RenderInstanceMovable;
                 }
+
+                // decal 수신(Renderer 30.5절 RS7d0 — UE bReceivesDecals, 기본 받음)이다.
+                if (!component.ReceivesDecals()) {
+                    flags |= render::RenderInstanceNoDecals;
+                }
             });
         if (needsAdd) {
             auto materials =

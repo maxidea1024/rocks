@@ -520,6 +520,65 @@ PathCheckWrite(ObjectRegistry& registry, const ObjectAccessContext& access,
                const PathTarget& target, PropertyPath path, const FieldValue& value,
                PropertyPathFailure* failure = nullptr) noexcept;
 
+// 로드 복원 쓰기다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절 — 레벨 로드가 펼친 프리팹
+// 노드를 가리키던 weak 값을 되살린다). 게시된 object의 path 끝(weak 참조 자리 — 최상위 필드·struct
+// 멤버·배열 원소)에 target(null이면 비운다)을 쓴다. PathWrite와 같은 해석·검증(입력 형식·문맥·단계
+// 해석·대상 생존과 기대 타입·Borrow와 고정)을 하되 ReadOnly를 막지 않고, setter를 거치지 않으며,
+// 변경 통지를 내지 않는다(로드 fixup은 구독자·사용자 코드를 부르지 않는다 — UE 로드 fixup과 같다).
+// 쓰기 Borrow라 객체의 변경 표지(MutationStamp)는 올린다. 객체 밖 최상위 필드(Sparks 클래스 필드 —
+// XF-D7)는 최상위 값을 상자로 분리해 쓰고 host 준비·확정으로 넣는다(같은 규칙). 소유 스레드
+// 전용이다.
+//
+// 오류: 끝이 weak 참조 자리가 아니면 TypeMismatch(값 종류), target이 다른 Registry의 객체면
+// WrongContext, 파괴 요청한 대상 Destroyed·죽은 대상 StaleHandle, 기대 타입이 아니면 TypeMismatch,
+// 그 밖의 순서는 PathWrite와 같다(ReadOnly Unsupported 제외).
+//
+// 사용 예:
+//   const PathStep steps[] = {{targetFieldId}};
+//   auto restored = PathRestoreWeakReference(registry, access, referrer, PropertyPath{steps},
+//   door);
+ROCKS_OBJECTRUNTIME_API Result<void>
+PathRestoreWeakReference(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         ObjectHandle object, PropertyPath path, ObjectHandle target,
+                         PropertyPathFailure* failure = nullptr) noexcept;
+
+// 값 복원 쓰기다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절 — Entity ID 다시 매기기가 편입
+// 전 사본의 SoftEntityId 값을 고친다). PathRestoreWeakReference와 같은 로드 복원 쓰기(ReadOnly를
+// 막지 않고, setter를 거치지 않으며, 변경 통지를 내지 않는다 — 쓰기 Borrow라 MutationStamp는
+// 올린다. 객체 밖 최상위 필드는 상자 경유)로 value를 path 끝에 쓴다. value는 참조가 아닌 단일
+// 값이다(Bool· 정수·실수·Guid·문자열·Enum·AssetId·Soft 참조·Digest256·Name·ClassReference). 참조
+// 장부를 지나는 값(강한·weak 참조 — weak는 PathRestoreWeakReference)과 묶음
+// 값(Struct·Array·Optional·Map·Set· InstancedStruct·Opaque)은 받지 않는다. 소유 스레드 전용이다.
+//
+// 오류: value 종류가 위 밖이면 InvalidArgument(아무것도 해석하지 않는다), 그 밖은 PathWrite와 같다
+// (ReadOnly Unsupported 제외 — 값 종류가 자리와 다르면 TypeMismatch).
+//
+// 사용 예:
+//   FieldValue entity(allocator);
+//   entity.kind = ValueKind::Guid;
+//   entity.guid = remapped;
+//   auto restored = PathRestoreValue(registry, access, actor, path, entity);
+ROCKS_OBJECTRUNTIME_API Result<void>
+PathRestoreValue(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
+                 PropertyPath path, const FieldValue& value,
+                 PropertyPathFailure* failure = nullptr) noexcept;
+
+// PathRestoreWeakReference와 같은 해석·검증(ReadOnly 허용, 끝이 weak 자리, 대상 생존·Registry·기대
+// 타입)을 하고 Borrow·쓰기 앞에서 멈춘다 — 레벨 저장이 펼친 노드 참조 행으로 담을 자리가 로드 때
+// 되쓸 수 있는지 미리 본다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절). 아무것도 바꾸지 않고
+// 알리지 않는다. 원소 존재(색인 범위)·Busy는 쓸 때만 안다(PathCheckWrite와 같다). 오류는
+// PathRestoreWeakReference와 같다.
+//
+// 사용 예:
+//   if (auto restorable = PathCheckRestoreWeakReference(registry, access, referrer, path, door);
+//       !restorable) {
+//       return restorable;   // 로드 때 되쓸 수 없는 자리
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void>
+PathCheckRestoreWeakReference(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle object, PropertyPath path, ObjectHandle target,
+                              PropertyPathFailure* failure = nullptr) noexcept;
+
 // path(마지막 단계는 index·key 없는 Array·Map·Set 필드)의 원소·항목 수를 돌려준다. 마지막 단계에
 // index·key가 있으면 InvalidArgument(IndexNotAllowed), 컨테이너가 아니면 TypeMismatch(NotArray)다.
 //

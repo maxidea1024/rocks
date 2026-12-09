@@ -124,6 +124,29 @@ Result<IrValueId> FloatOr(LoweringContext& context, StringView key, uint8 width,
     return context.FloatConstant(Span<const float>(values, width), key);
 }
 
+// 연결된 핀을 표면 속성으로 남긴다(UE GatherSubstrateMaterialInfo의 AddPropertyConnected —
+// Renderer 30.5절 개정 133). properties는 SurfacePropertyBit 합이다.
+struct ConnectedPin {
+    StringView key;
+    uint16 properties;
+};
+
+Result<void> MarkConnectedPins(LoweringContext& context, Span<const ConnectedPin> pins,
+                               SurfaceRecord& record) noexcept {
+    for (const ConnectedPin& pin : pins) {
+        auto connected = context.IsConnected(pin.key);
+        if (!connected) {
+            return Result<void>::Failure(connected.Error());
+        }
+
+        if (connected.Value()) {
+            record.connected = static_cast<uint16>(record.connected | pin.properties);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 노멀·tangent 입력이다(UE CompileWithDefaultNormalWS·TangentWS). 연결이 없으면 정점 기저
 // 값(world), 연결되면 tangent 공간 노멀이면 world로 바꿔 정규화한다.
 Result<IrValueId> BasisOr(LoweringContext& context, StringView key, StringView vertex) noexcept {
@@ -146,18 +169,14 @@ Result<IrValueId> BasisOr(LoweringContext& context, StringView key, StringView v
         return vector;
     }
 
-    IrValueId world = vector.Value();
-    if (context.Traits().tangentSpaceNormal) {
-        const IrValueId arguments[] = {world};
-        auto transformed = context.ContextValue("TransformTangentVectorToWorld", arguments);
-        if (!transformed) {
-            return transformed;
-        }
-
-        world = transformed.Value();
+    // tangent 공간이면 UE TransformTangentNormalToWorld(정규화 포함), 아니면 정규화다(UE
+    // TransformNormalFromRequestedBasisToWorld — HT:11521–11531).
+    if (context.TangentSpaceNormal()) {
+        const IrValueId arguments[] = {vector.Value()};
+        return context.ContextValue("TransformTangentNormalToWorld", arguments);
     }
 
-    return context.Unary(IrOp::Normalize, world, NumberRule::FloatOnly);
+    return context.Unary(IrOp::Normalize, vector.Value(), NumberRule::FloatOnly);
 }
 
 // static shading model 하나인 고전 preset의 흐르는 종류다(UE MES:632–773).
@@ -459,18 +478,14 @@ Result<IrValueId> ClassicBasis(ClassicSource& source, StringView key, StringView
         return vector;
     }
 
-    IrValueId world = vector.Value();
-    if (context.Traits().tangentSpaceNormal) {
-        const IrValueId arguments[] = {world};
-        auto transformed = context.ContextValue("TransformTangentVectorToWorld", arguments);
-        if (!transformed) {
-            return transformed;
-        }
-
-        world = transformed.Value();
+    // tangent 공간이면 UE TransformTangentNormalToWorld(정규화 포함), 아니면 정규화다(UE
+    // TransformNormalFromRequestedBasisToWorld — HT:11521–11531).
+    if (context.TangentSpaceNormal()) {
+        const IrValueId arguments[] = {vector.Value()};
+        return context.ContextValue("TransformTangentNormalToWorld", arguments);
     }
 
-    return context.Unary(IrOp::Normalize, world, NumberRule::FloatOnly);
+    return context.Unary(IrOp::Normalize, vector.Value(), NumberRule::FloatOnly);
 }
 
 // 고전 preset 기록을 만든다(SurfaceFromShadingModel·SurfaceFromAttributes·출력 노드 속성 집합 변환
@@ -678,6 +693,29 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
     record.features =
         ClassicFeatures(modelSet, present, anisotropyConnected, record.secondNormal != NoIrValue,
                         record.customTangent != NoIrValue);
+    // 연결 속성이다(UE SubstrateShadingModels·ConvertMaterialAttributes — MES:552–567·4295–4310,
+    // 속성 집합은 칸이 있을 때).
+    const struct {
+        StringView key;
+        SurfaceProperty property;
+    } classicPins[] = {
+        {"BaseColor", SurfaceProperty::BaseColor},    {"Metallic", SurfaceProperty::Metallic},
+        {"Specular", SurfaceProperty::Specular},      {"Roughness", SurfaceProperty::Roughness},
+        {"EmissiveColor", SurfaceProperty::Emissive}, {"Normal", SurfaceProperty::Normal},
+    };
+    for (const auto& pin : classicPins) {
+        bool has = false;
+        auto read = ClassicRead(source, pin.key, has);
+        if (!read) {
+            return Result<bool>::Failure(read.Error());
+        }
+
+        if (has) {
+            record.connected =
+                static_cast<uint16>(record.connected | SurfacePropertyBit(pin.property));
+        }
+    }
+
     return Result<bool>::Success(true);
 }
 
@@ -768,6 +806,14 @@ Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, Str
     }
 
     record.Field(SurfaceField::Emissive) = color.Value();
+    // UE SubstrateUnlitBSDF의 연결 속성(MES:2102 — 다른 영역 표면은 decal이 될 수 없다).
+    if (usage == SurfaceUsage::Surface) {
+        const ConnectedPin pins[] = {{colorKey, SurfacePropertyBit(SurfaceProperty::Emissive)}};
+        if (auto marked = MarkConnectedPins(context, pins, record); !marked) {
+            return marked;
+        }
+    }
+
     if (!opacityKey.IsEmpty()) {
         auto opacity = FloatOr(context, opacityKey, 1, 1.0f);
         if (!opacity || opacity.Value() == NoIrValue) {
@@ -1189,6 +1235,18 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
         }
     }
 
+    // 연결 속성이다(UE MES:1195–1202).
+    const ConnectedPin connectedPins[] = {
+        {"DiffuseAlbedo", SurfacePropertyBit(SurfaceProperty::DiffuseAlbedo)},
+        {"F0", SurfacePropertyBit(SurfaceProperty::F0)},
+        {"Roughness", SurfacePropertyBit(SurfaceProperty::Roughness)},
+        {"EmissiveColor", SurfacePropertyBit(SurfaceProperty::Emissive)},
+        {"Normal", SurfacePropertyBit(SurfaceProperty::Normal)},
+    };
+    if (auto marked = MarkConnectedPins(context, connectedPins, record); !marked) {
+        return marked;
+    }
+
     return EmitSurface(context, record);
 }
 
@@ -1249,6 +1307,20 @@ Result<void> LowerSurfaceSimpleClearCoat(LoweringContext& context) noexcept {
     slab[SlabValue::FuzzColor] = zero3.Value();
     slab[SlabValue::FuzzRoughness] = slab[SlabValue::Roughness];
     slab[SlabValue::SimpleClearCoat] = simple.Value();
+    // 연결 속성이다(UE MES:1492–1497 — Metallic은 늘).
+    record.connected =
+        static_cast<uint16>(record.connected | SurfacePropertyBit(SurfaceProperty::Metallic));
+    const ConnectedPin connectedPins[] = {
+        {"DiffuseAlbedo", SurfacePropertyBit(SurfaceProperty::BaseColor)},
+        {"F0", SurfacePropertyBit(SurfaceProperty::Specular)},
+        {"Roughness", SurfacePropertyBit(SurfaceProperty::Roughness)},
+        {"Normal", SurfacePropertyBit(SurfaceProperty::Normal)},
+        {"EmissiveColor", SurfacePropertyBit(SurfaceProperty::Emissive)},
+    };
+    if (auto marked = MarkConnectedPins(context, connectedPins, record); !marked) {
+        return marked;
+    }
+
     return EmitSurface(context, record);
 }
 
@@ -1284,6 +1356,17 @@ Result<void> LowerSurfaceHair(LoweringContext& context) noexcept {
     }
 
     record.Field(SurfaceField::ShadingModel) = model.Value();
+    // 연결 속성이다(UE MES:2200–2204).
+    const ConnectedPin connectedPins[] = {
+        {"BaseColor", SurfacePropertyBit(SurfaceProperty::BaseColor)},
+        {"Specular", SurfacePropertyBit(SurfaceProperty::Specular)},
+        {"Roughness", SurfacePropertyBit(SurfaceProperty::Roughness)},
+        {"EmissiveColor", SurfacePropertyBit(SurfaceProperty::Emissive)},
+    };
+    if (auto marked = MarkConnectedPins(context, connectedPins, record); !marked) {
+        return marked;
+    }
+
     return EmitSurface(context, record);
 }
 
@@ -1352,6 +1435,17 @@ Result<void> LowerSurfaceEye(LoweringContext& context) noexcept {
     record.Field(SurfaceField::Specular) = specular.Value();
     record.Field(SurfaceField::Metallic) = metallic.Value();
     record.Field(SurfaceField::ShadingModel) = model.Value();
+    // 연결 속성이다(UE MES:2307–2314).
+    const ConnectedPin connectedPins[] = {
+        {"DiffuseColor", SurfacePropertyBit(SurfaceProperty::BaseColor)},
+        {"Roughness", SurfacePropertyBit(SurfaceProperty::Roughness)},
+        {"CorneaNormal", SurfacePropertyBit(SurfaceProperty::Normal)},
+        {"EmissiveColor", SurfacePropertyBit(SurfaceProperty::Emissive)},
+    };
+    if (auto marked = MarkConnectedPins(context, connectedPins, record); !marked) {
+        return marked;
+    }
+
     return EmitSurface(context, record);
 }
 
@@ -1418,6 +1512,19 @@ Result<void> LowerSurfaceSingleLayerWater(LoweringContext& context) noexcept {
 
     record.water[0] = scattering.Value();
     record.water[1] = absorption.Value();
+    // 연결 속성이다(UE MES:2445–2450).
+    const ConnectedPin connectedPins[] = {
+        {"BaseColor", SurfacePropertyBit(SurfaceProperty::BaseColor)},
+        {"Metallic", SurfacePropertyBit(SurfaceProperty::Metallic)},
+        {"Specular", SurfacePropertyBit(SurfaceProperty::Specular)},
+        {"Roughness", SurfacePropertyBit(SurfaceProperty::Roughness)},
+        {"EmissiveColor", SurfacePropertyBit(SurfaceProperty::Emissive)},
+        {"Normal", SurfacePropertyBit(SurfaceProperty::Normal)},
+    };
+    if (auto marked = MarkConnectedPins(context, connectedPins, record); !marked) {
+        return marked;
+    }
+
     return EmitSurface(context, record);
 }
 

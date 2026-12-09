@@ -761,6 +761,11 @@ public:
     // 이름을 쓴다 — WE-D18).
     static constexpr StringView DuplicatedEntityDomain = "Rocks.World.DuplicatedEntity.v1";
 
+    // 레벨 에셋 복제의 배치 인스턴스 Guid 다시 발급 도메인이다(Docs/Design/Prefab/
+    // 11-Pf5Placement.ko.md 14.9절 — DeriveGuid(DuplicatedPlacementDomain, 새 AssetId, 옛 값),
+    // Entity ID와 다른 공간). 형식을 바꾸면 새 판 이름을 쓴다.
+    static constexpr StringView DuplicatedPlacementDomain = "Rocks.World.DuplicatedPlacement.v1";
+
     // EntityRef subPath의 이름 구분자와 Actor 아래 경로의 최대 깊이다(MakeEntityRef — 더 깊으면
     // InvalidArgument).
     static constexpr StringView EntityRefPathSeparator = ".";
@@ -1180,6 +1185,24 @@ public:
     //
     // 오류: 배치 hook 안 Busy, 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패.
     Result<uint32> SpawnLevelPlacements(ObjectHandle level) noexcept;
+
+    // level의 펼친 노드 참조 행(Level expandedReferences — Docs/Design/Prefab/11-Pf5Placement.ko.md
+    // 14.8절)으로 weak 값을 되살리고 행을 비운다(레벨 편입·배치 펼치기 뒤 — LevelAssets
+    // AdoptLevelBody가 부른다). 행마다 Resolve(대상, level)이 객체를 찾으면 referrer의 경로 자리에
+    // PathRestoreWeakReference로 쓴다(ReadOnly 허용·setter·변경 통지 없음 — 로드 fixup). 대상이
+    // 없으면 (배치 override로 지운 노드·원형에서 사라진 노드·펼치지 못한 배치) 그 자리를 null로
+    // 두고 고아로 센다: 로그 PrefabPlacementReferenceOrphaned — 편집 Warning, cooked면 Error(쿠킹이
+    // 일관성을 보장해야 한다). referrer가 null이거나 경로가 잘못됐거나 쓰기가 실패하면(스키마가
+    // 바뀐 경로 등) Error 로그 뒤 고아로 센다. 고아는 이 함수의 오류가 아니다.
+    //
+    // 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패 OutOfMemory. 오류면
+    // 행은 Level에 그대로 남는다(그때까지 되살린 자리는 쓴 채다).
+    //
+    // 사용 예:
+    //   auto applied = world.ApplyLevelExpandedReferences(level, cookedLoad);
+    //   if (applied) { orphaned = applied.Value().orphaned; }
+    Result<LevelExpandedReferenceResult> ApplyLevelExpandedReferences(ObjectHandle level,
+                                                                      bool cooked) noexcept;
 
     // level의 배치 기록을 다시 만든다(레벨 저장 직전 — LevelAssetsEditor SaveLevel·SaveLevelCopy가
     // 부른다). sync가 묶인 타입은 hook이 낸 새 원소로, 나머지 타입(sync 없음·hook 없음·빈 원소)은
@@ -1610,6 +1633,12 @@ private:
     Result<ObjectHandle> CreateLevelInternal(StringView name, bool persistent) noexcept;
     LevelRecord* FindLevelRecord(ObjectHandle level) noexcept;
     const LevelRecord* FindLevelRecord(ObjectHandle level) const noexcept;
+    // level 안의 저장 값 entity Actor다(레벨 인스턴스면 인스턴스 Guid로 결합한 ID — 그 Level의
+    // Actor가 아니면 null). Resolve의 첫 단계이고 펼친 노드 참조 행 되살리기는 이것만 쓴다(행은
+    // 정의상 같은 Level이다 — Prefab 14.8절).
+    ObjectHandle FindLevelEntity(Guid entity, ObjectHandle level) const noexcept;
+    // actor 아래로 path(subPath — '.'로 이은 이름)를 이름마다 내려간 객체다(없으면 null).
+    ObjectHandle DescendEntityPath(ObjectHandle actor, StringView path) noexcept;
     // 배치 기록 API의 Level 검사다(모름 StaleHandle, 파괴 대기 Destroyed —
     // WorldLevelPlacements.cpp).
     Result<void> CheckPlacementLevel(ObjectHandle level) const noexcept;

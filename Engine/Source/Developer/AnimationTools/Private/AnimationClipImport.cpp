@@ -52,12 +52,12 @@ Result<Name> InternChecked(AssetImportContext& context, NamePool& names, StringV
 
 // id의 대표 객체를 열고 그 타입이 expected 파생인지 본다(null id는 비움).
 Result<ObjectHandle> OpenTyped(AssetImportContext& context, AssetId id, TypeId expected,
-                               uint64 position) noexcept {
-    if (id.IsNull()) {
+                               uint64 position, ObjectHandle output = {}) noexcept {
+    if (id.IsNull() && output.IsNull()) {
         return Result<ObjectHandle>::Success(ObjectHandle{});
     }
 
-    auto opened = context.OpenAsset(id);
+    auto opened = output.IsNull() ? context.OpenAsset(id) : Result<ObjectHandle>::Success(output);
     if (!opened) {
         return opened;
     }
@@ -331,7 +331,7 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
         return context.Fail(AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch, 0);
     }
 
-    if (spec.skeleton.IsNull()) {
+    if (spec.skeleton.IsNull() == spec.skeletonOutput.IsNull()) {
         return Invalid(context, 0);
     }
 
@@ -357,7 +357,22 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
     }
 
     // 보존하는 재임포트는 명세의 재생 설정·기준 클립을 버리므로 만들지도 열지도 않는다(7.6.2절 5).
-    const bool keepSettings = context.IsReimport() && !spec.replaceSettingsOnReimport;
+    bool keepSettings = false;
+    if (context.IsReimport() && !spec.replaceSettingsOnReimport) {
+        auto previous = registry.Resolve<AnimationClip>(access, output);
+        if (!previous) {
+            return context.Fail(AssetDiagnosticCode::None, previous.Error(), 0);
+        }
+
+        auto clip = previous.Value().Get();
+        if (!clip) {
+            return context.Fail(AssetDiagnosticCode::None, clip.Error(), 0);
+        }
+
+        // 기존 메시의 재임포트에서도 새로 발견한 클립은 첫 임포트 설정을 받는다.
+        keepSettings = !clip.Value()->skeleton.Handle().IsNull();
+    }
+
     ClipSettings settings(allocator);
     if (!keepSettings) {
         if (auto built = BuildSettings(context, *names, spec, settings); !built) {
@@ -366,7 +381,8 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
     }
 
     // 3. 참조.
-    auto skeleton = OpenTyped(context, spec.skeleton, TypeIdOf<Skeleton>(), SkeletonPosition);
+    auto skeleton = OpenTyped(context, spec.skeleton, TypeIdOf<Skeleton>(), SkeletonPosition,
+                              spec.skeletonOutput);
     if (!skeleton) {
         return Result<void>::Failure(skeleton.Error());
     }

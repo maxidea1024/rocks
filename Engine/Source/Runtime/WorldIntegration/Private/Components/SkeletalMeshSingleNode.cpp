@@ -206,6 +206,20 @@ SkeletalMeshComponent::ApplyLoadedClip(AssetId requested,
         return component_checks::Invalid();
     }
 
+    // 옛 사본의 활성 구간 이벤트를 끝낸다(tracker는 한 사본의 이벤트만 쥔다). Ended 처리기가 클립을
+    // 바꿨으면 이 사본은 낡았다.
+    if (loadedClip_ != shared) {
+        EndClipEvents(true);
+        if (!singleNodeActive_ || currentClip_.asset != requested) {
+            // 정상 경합이라 성공(무동작)이다 — 부르는 쪽이 계약 위반 Error를 다시 남기지 않게.
+            Log::Warning(LogSkeletalMeshSingleNode,
+                         "Animation {Asset} copy was dropped because an event handler changed the "
+                         "clip while the previous clip ended",
+                         requested);
+            return Result<void>::Success();
+        }
+    }
+
     loadedClip_ = Move(shared);
     // 사본 전에 둔 위치를 길이로 자른다(38.10절 CM7e2 — 비동기 로드).
     ClampClipTime();
@@ -226,8 +240,12 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
 }
 
 void SkeletalMeshComponent::OnUnregister() noexcept {
+    // UE OnUnregister → UninitializeAnimation(AnimInstance.cpp:481–503): 활성 구간마다 끝을 낸다.
+    // World 철거 중(TearingDown·Destroyed)에는 처리기를 부르지 않고 비운다(Rocks).
     if (singleNodeActive_) {
-        StopSingleNode();
+        const bool tearingDown = !HasWorld() || GetWorld().State() == WorldState::TearingDown ||
+                                 GetWorld().State() == WorldState::Destroyed;
+        StopSingleNode(!tearingDown);
     }
 
     SkinnedMeshComponent::OnUnregister();
@@ -282,7 +300,12 @@ void SkeletalMeshComponent::RefreshSingleNode() noexcept {
     // SetEnableAnimation은 표지만 내리고, 다시 켜면 InitAnim(false)가 지금 클립·시간을 옮긴다).
     if (!IsRegistered() || animationMode_ != rocks::AnimationMode::AnimationSingleNode) {
         if (singleNodeActive_) {
-            StopSingleNode();
+            StopSingleNode(true);
+            // Ended 처리기가 모드를 단일 노드로 되돌렸으면(그때는 아직 활성이라 무동작) 다시
+            // 시작한다.
+            if (IsRegistered() && WantsSingleNode() && !singleNodeActive_) {
+                StartSingleNode();
+            }
         }
 
         return;
@@ -300,7 +323,7 @@ void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
     // :3574–3583). 바뀐 메시 사본이 오면 binding만 다시 만든다.
     ClearMorphTargets();
     if (singleNodeActive_ && enableAnimation_) {
-        StopSingleNode();
+        StopSingleNode(true);
         StartSingleNode();
     }
 }
@@ -313,6 +336,7 @@ void SkeletalMeshComponent::StartSingleNode() noexcept {
     clipPlayRate_ = initialPlayRate_;
     clipPlaying_ = initialPlaying_;
     clipLooping_ = initialLooping_;
+    ++clipChangeSerial_;
     if (auto assigned = currentClip_.TryAssign(animationToPlay_); !assigned) {
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} could not be selected for single-node playback: {Error}",
@@ -323,7 +347,19 @@ void SkeletalMeshComponent::StartSingleNode() noexcept {
     RequestClipLoad();
 }
 
-void SkeletalMeshComponent::StopSingleNode() noexcept {
+void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded) noexcept {
+    // UE ClearAnimScriptInstance → UninitializeAnimation → EndNotifyStates(사본을 놓기 전). 끝나는
+    // 인스턴스에 Ended 처리기가 한 변경(클립 바꿈)은 이어서 버린다.
+    const uint32 serial = clipChangeSerial_;
+    EndClipEvents(broadcastEnded);
+    if (serial != clipChangeSerial_) {
+        Log::Warning(LogSkeletalMeshSingleNode,
+                     "Clip changes made by event handlers while single-node playback stops on "
+                     "skinned mesh {Mesh} are discarded",
+                     GetSkinnedAsset().asset);
+    }
+
+    ++clipChangeSerial_;
     singleNodeActive_ = false;
     ReleaseClipLoad();
     loadedClip_.Reset();
@@ -446,6 +482,12 @@ void SkeletalMeshComponent::RebuildClipBinding() noexcept {
     }
 
     hasClipBinding_ = true;
+    // UE InitAnim(:1199–1219): bTickAnimationOnSkeletalMeshInit(기본 참)이면 바로 진행 0으로
+    // 평가한다. useRefPoseOnInitAnim이면 참조 pose로 두고 다음 Tick부터 평가한다.
+    if (singleNodeActive_ && enableAnimation_ && !useRefPoseOnInitAnim_ &&
+        LeaderPoseComponent().IsNull()) {
+        EvaluateSingleNodePose();
+    }
 }
 
 } // namespace rocks

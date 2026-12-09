@@ -86,10 +86,11 @@ public:
 
     // OS 파일 끌기를 켠다(33.13·36.10절 DT3 — 기본 끔). 창을 더하기 전에 부른다 — Add가 창마다 OS
     // drop·drag 처리기를 건다. 단계는 그 창 Application의 외부 끌기(BeginExternalDrag·Update·Leave·
-    // Drop)로 가서 요소의 OnDragEnter·OnDragOver·OnDrop이 받고, 연산은 OsFileDragOperation(드롭 때
-    // 경로)이다. OS 효과는 받아들임(복사만 — 36.9절)이다. 끄는 중(Step이 돌지 않는 OS 모달
-    // 루프)에는 루트의 하위 그리기 revision이 바뀌었거나 세션이 시작·끝날 때만 그 창만 바로 그린다.
-    // 끄는 동안 요소 콜백이 그 창을 Remove하면 다음 Step에서 뺀다.
+    // Drop)로 가서 요소의 OnDragEnter·OnDragOver·OnDrop이 받고, 연산은 OsFileDragOperation(Win64는
+    // Enter부터, 다른 플랫폼은 드롭 때 경로 — 36.10절 개정 4)이다. OS 효과는 받아들임(복사만
+    // — 36.9절)이다. 끄는 중(Step이 돌지 않는 OS 모달 루프)에는 루트의 하위 그리기 revision이
+    // 바뀌었거나 세션이 시작·끝날 때만 그 창만 바로 그린다. 끄는 동안 요소 콜백이 그 창을
+    // Remove하면 다음 Step에서 뺀다.
     //
     // 사용 예:
     //   windows.SetOsFileDragEnabled(true);   // 요소는 OsFileDragOperation을 OnDragOver·OnDrop에서
@@ -163,6 +164,26 @@ public:
 
     // 주 창이다(창이 없으면 nullptr).
     UiWindow* Primary() noexcept;
+
+    // window가 쥔 제목을 title로 바꾼다(복제 — Docs/Design/UiToolkit 33.15절 1, UE
+    // SWindow::SetTitle). 직접 그린 테두리면 제목 막대 레이블을 TitleFactory로 새로 만들어 넣고, OS
+    // 제목은 다음 Step이 그 창의 언어로 풀어 넘긴다. 무효 Text면 막대 제목을 비우고 OS 제목은
+    // 건드리지 않는다. 오류: 이 집합의 창이 아님 NotFound, 레이블 만들기 오류(제목은 바뀐 채 —
+    // 막대만 옛 글자).
+    //
+    // 사용 예:
+    //   (void)windows.SetTitle(*primary, Text::Format(TitleFormat, {{"Level", name}}));
+    Result<void> SetTitle(UiWindow& window, const Text& title) noexcept;
+
+    // 주 창 닫기 guard다(33.15절 2 — UE SWindow::SetRequestDestroyWindowOverride). Run이 주 창 닫기
+    // 요청을 보면 부른다: 참이면 루프를 끝내고, 거짓이면 닫기 요청을 지우고 계속 돈다(guard가
+    // 물음을 열고 답에 따라 RequestClose를 다시 부른다). 비우면 묻지 않는다. Step 밖에서 불리므로
+    // guard 안에서 창을 더해도 된다. 잡은 대상은 집합보다 오래 산다(Run 뒤에는 부르지 않는다).
+    //
+    // 사용 예:
+    //   windows.SetCloseGuard(Delegate<bool()>::CreateLambda(
+    //       [&levels]() noexcept { return levels.RequestExit(); }));
+    void SetCloseGuard(Delegate<bool()>&& guard) noexcept;
 
     // 모달 창 등이 쓰는 OS 창 공장이다(Docs/Design/UiToolkit 41.3절 — 비우면
     // platform::Window::Create, 시험은 가짜 창). 잡은 대상은 집합보다 오래 산다.
@@ -332,6 +353,8 @@ private:
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
     Delegate<bool()> backgroundUpdate_;
+    // 주 창 닫기 guard다(SetCloseGuard — 비면 묻지 않는다).
+    Delegate<bool()> closeGuard_;
     bool osFileDragEnabled_ = false;
     // 앞 Step의 백그라운드 갱신에 남은 작업이 있었다(Run의 대기 상한).
     bool backgroundPending_ = false;

@@ -15,6 +15,7 @@
 #include <Mesh/SkeletalMesh/SkinnedAsset.h>
 #include <Object/ObjectRefs.h>
 #include <Object/StructRefArray.h>
+#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
 
 // 스킨 메시 에셋이다(Docs/Design/MeshAnimationAssets 6.3절·6.7.1절 3, UE USkeletalMesh).
 namespace rocks {
@@ -56,6 +57,9 @@ public:
     ROCKS_PROPERTY() ObjectRef<Skeleton> skeleton;
     // 메시 본 계층이다(UE RefSkeleton).
     ROCKS_PROPERTY() BoneHierarchy bones;
+    // 뼈 body·constraint 에셋이다(UE PhysicsAsset — Hard, PhysicsModule 9.3절). 비면 컴포넌트가
+    // 뼈 물리 상태를 만들지 않는다. 컴포넌트 override가 있으면 그것이 앞선다.
+    ROCKS_PROPERTY() ObjectRef<PhysicsAsset> physicsAsset;
 
     // ---- 에디터 데이터 ----
 #if ROCKS_WITH_EDITOR_DATA

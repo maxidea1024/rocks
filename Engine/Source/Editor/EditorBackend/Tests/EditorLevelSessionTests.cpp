@@ -1,0 +1,430 @@
+#include "EditorAssetSessionTestSupport.h"
+
+#include <EditorBackend/AssetEditing/AssetOperationRecord.h>
+#include <EditorBackend/WorldEditing/ActorAttachCheck.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAssetsModule.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Level.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+
+// 편집 레벨 세션 시험이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.6절 ST9a1): 열기·닫기
+// (세대·관찰자·문서 표), 다른 레벨 열기, dirty 닫기 Busy·버리기, 저장, AssetPackageCloser, 실패
+// 정리, Actor 부착 판정(CheckAttachActor·CheckDetachActor)과 저장 왕복, 에셋 세션
+// CreateLevel(Create 단계 undo·redo).
+#if ROCKS_WITH_EDITOR_DATA
+
+using namespace rocks;
+
+namespace editor_level_session_tests_file {
+
+using namespace rocks::editor_session_test;
+using editor::ActorAttachCheck;
+using editor::AssetDeleteMode;
+using editor::AssetOperationKind;
+using editor::AssetOperationReport;
+using editor::AttachParentActor;
+using editor::CheckAttachActor;
+using editor::CheckDetachActor;
+using editor::CommandHeader;
+using editor::EditorLevelSession;
+using editor::EditorLevelSessionConfig;
+using editor::EditorLevelSessionListener;
+using world_fixture::SaveActor;
+using world_fixture::SaveComponent;
+
+namespace {
+
+constexpr uint64 MainLevelId = 5701;
+constexpr uint64 OtherLevelId = 5702;
+constexpr uint64 PlainAssetId = 5703;
+constexpr uint64 UnknownId = 5799;
+constexpr StringView MainLevelPath = "/Game/Maps/Main";
+constexpr StringView OtherLevelPath = "/Game/Maps/Other";
+constexpr StringView PlainAssetPath = "/Game/Plain";
+// 부착 왕복에서 Actor를 알아보는 점수다.
+constexpr int32 ParentScore = 2;
+constexpr int32 ChildScore = 1;
+
+class CountingListener final : public EditorLevelSessionListener {
+public:
+    void OnLevelChanged(EditorLevelSession& session) noexcept override {
+        ++calls;
+        lastGeneration = session.Generation();
+    }
+
+    uint32 calls = 0;
+    uint64 lastGeneration = 0;
+};
+
+// 레벨 세션 장면이다: 에셋 세션(디스크 임시 프로젝트, LevelAsset hook)에 저장한 레벨 둘(Main·
+// Other)과 레벨 세션. 소멸: 레벨 세션 → 에셋 세션.
+struct LevelScene {
+    explicit LevelScene(AssetEnv& env) noexcept
+        : allocator(env.allocator), base(env, "level-session-project", "level-session-engine") {
+    }
+
+    ~LevelScene() {
+        if (levels != nullptr) {
+            base.session.SetPackageCloser(nullptr);
+        }
+
+        levels.Reset();
+    }
+
+    bool Start(AssetEnv& env) noexcept {
+        if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
+            !generated::WorldTestFixtures::RegisterModuleTypes(env.modules) ||
+            !base.Prepare(env, nullptr) || !RegisterLevelAssetHooks(base.hooks) ||
+            !base.Open(env) || !MakeLevel(env, MainLevelPath, MainLevelId) ||
+            !MakeLevel(env, OtherLevelPath, OtherLevelId)) {
+            return false;
+        }
+
+        EditorLevelSessionConfig config;
+        config.assets = &base.session;
+        config.types = &env.types;
+        auto made = UniquePtr<EditorLevelSession>::TryMake(allocator, allocator, config);
+        if (!made) {
+            return false;
+        }
+
+        levels = Move(made.Value());
+        return true;
+    }
+
+    // text에 빈 레벨을 만들어 저장하고 닫는다.
+    bool MakeLevel(AssetEnv& env, StringView text, uint64 id) noexcept {
+        auto path = ParseLogicalPath(allocator, text);
+        auto scope = base.session.BeginWrite();
+        return path && scope &&
+               NewLevelAsset(allocator, base.session.Packages(), env.types, path.Value(),
+                             FixedId(id)) &&
+               base.session.Packages().Save(FixedId(id), scope.Value().Lock(),
+                                            EditorSaveOptions{}) &&
+               base.session.Packages().Close(FixedId(id));
+    }
+
+    CommandHeader Header() const noexcept {
+        CommandHeader header;
+        header.document = levels->Document()->Id();
+        return header;
+    }
+
+    // 열린 레벨에 SaveActor를 Spawn한다(기록 — 레벨 패키지가 dirty가 된다).
+    ObjectHandle Spawn() noexcept {
+        SpawnParams params;
+        params.level = levels->Level();
+        auto spawned = levels->StructureCommands().SpawnActor(
+            Header(), GeneratedType<SaveActor>::Id(), params);
+        return spawned.IsSuccess() ? spawned.created : ObjectHandle{};
+    }
+
+    // actor에 루트 SaveComponent를 둔다(기록 없이 World 직접).
+    ObjectHandle GiveRoot(ObjectHandle actor) noexcept {
+        World& world = *levels->GetWorld();
+        auto added = world.AddComponent<SaveComponent>(actor);
+        if (!added) {
+            return {};
+        }
+
+        auto set = world.With<Actor>(
+            actor, [&](Actor& value) noexcept { return value.SetRootComponent(added.Value()); });
+        return set.IsOk() ? added.Value() : ObjectHandle{};
+    }
+
+    ObjectHandle RootOf(ObjectHandle actor) noexcept {
+        auto root = levels->GetWorld()->With<Actor>(
+            actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        return root ? root.Value() : ObjectHandle{};
+    }
+
+    bool SetScore(ObjectHandle actor, int32 score) noexcept {
+        auto set = levels->GetWorld()->With<SaveActor>(
+            actor, [&](SaveActor& value) noexcept { value.score = score; });
+        return set.IsOk();
+    }
+
+    // score인 Actor다(없으면 null).
+    ObjectHandle FindByScore(int32 score) noexcept {
+        World& world = *levels->GetWorld();
+        ObjectHandle found;
+        world.ForEachActor([&](ObjectHandle actor) noexcept {
+            auto value =
+                world.With<SaveActor>(actor, [](SaveActor& saved) noexcept { return saved.score; });
+            if (value && value.Value() == score) {
+                found = actor;
+            }
+        });
+        return found;
+    }
+
+    bool SaveSettled() noexcept {
+        World& world = *levels->GetWorld();
+        if (!world.IsSettled() && !world.Settle()) {
+            return false;
+        }
+
+        return static_cast<bool>(levels->Save());
+    }
+
+    const EditorPackageInfo* Info(uint64 id) noexcept {
+        return base.session.Packages().Find(FixedId(id));
+    }
+
+    Allocator& allocator;
+    SessionScene base;
+    UniquePtr<EditorLevelSession> levels;
+};
+
+} // namespace
+
+// 열기는 세대를 올리고 관찰자에게 알리며 문서를 표에 등록한다. 같은 레벨 다시 열기는 아무것도
+// 하지 않고, 다른 레벨 열기는 앞 것을 닫고(집합에서도) 연다. 닫기는 문서 표를 비운다.
+TEST(EditorLevelSession_OpensAndCloses) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorLevelSession& levels = *scene.levels;
+    CountingListener listener;
+    REQUIRE(levels.AddListener(listener));
+    CHECK(levels.AddListener(listener).Error() == ErrorCode::InvalidArgument);
+    CHECK(!levels.IsOpen() && levels.Document() == nullptr && levels.GetWorld() == nullptr);
+    CHECK(levels.Generation() == 0 && !levels.IsDirty());
+    String path(scene.allocator);
+    CHECK(!levels.LevelPath(path));
+    // 열린 레벨이 없으면 저장은 NotReady, 닫기는 성공이다.
+    CHECK(levels.Save().Error() == ErrorCode::NotReady);
+    CHECK(levels.Close());
+    CHECK(levels.Generation() == 0 && listener.calls == 0);
+
+    AssetDiagnostic failure;
+    REQUIRE(levels.Open(FixedId(MainLevelId), &failure));
+    CHECK(levels.IsOpen() && levels.LevelId() == FixedId(MainLevelId));
+    CHECK(levels.Generation() == 1 && listener.calls == 1 && listener.lastGeneration == 1);
+    REQUIRE(levels.Document() != nullptr && levels.GetWorld() != nullptr);
+    CHECK(!levels.Level().IsNull() && !levels.IsDirty() && !levels.IsReadOnly());
+    CHECK(levels.Documents().Count() == 1);
+    CHECK(levels.Documents().Find(levels.Document()->Id()) == levels.Document());
+    CHECK(levels.OpenResult().actors == 0);
+    CHECK(levels.LevelPath(path) && path.View() == MainLevelPath);
+
+    // 같은 레벨은 그대로다.
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(levels.Generation() == 1 && listener.calls == 1);
+
+    // 다른 레벨: 앞 것을 닫고(세대 하나) 연다(세대 하나).
+    REQUIRE(levels.Open(FixedId(OtherLevelId)));
+    CHECK(levels.LevelId() == FixedId(OtherLevelId) && levels.Generation() == 3);
+    CHECK(listener.calls == 3 && levels.Documents().Count() == 1);
+    CHECK(scene.Info(MainLevelId) == nullptr && scene.Info(OtherLevelId) != nullptr);
+    CHECK(levels.LevelPath(path) && path.View() == OtherLevelPath);
+
+    REQUIRE(levels.Close());
+    CHECK(!levels.IsOpen() && levels.Generation() == 4 && listener.calls == 4);
+    CHECK(levels.Documents().Count() == 0 && levels.Document() == nullptr);
+    CHECK(scene.Info(OtherLevelId) == nullptr);
+
+    // 관찰자를 떼면 더 불리지 않는다.
+    levels.RemoveListener(listener);
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(listener.calls == 4 && levels.Generation() == 5);
+}
+
+// 편집이 레벨 패키지를 dirty로 둔다. dirty면 다른 레벨 열기·닫기가 Busy이고 열린 레벨은 그대로다.
+// 저장하면 깨끗하고(저장 수가 오른다) 버리고 닫으면 편집이 사라진다(다시 열면 저장한 상태).
+TEST(EditorLevelSession_DirtyCloseAndSave) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorLevelSession& levels = *scene.levels;
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    REQUIRE(!scene.Spawn().IsNull());
+    CHECK(levels.IsDirty());
+    CHECK(levels.Open(FixedId(OtherLevelId)).Error() == ErrorCode::Busy);
+    CHECK(levels.Close().Error() == ErrorCode::Busy);
+    CHECK(levels.IsOpen() && levels.LevelId() == FixedId(MainLevelId));
+    CHECK(levels.Generation() == 1);
+
+    const uint64 savesBefore = scene.Info(MainLevelId)->saves;
+    REQUIRE(scene.SaveSettled());
+    CHECK(!levels.IsDirty() && scene.Info(MainLevelId)->saves == savesBefore + 1);
+
+    // 저장하지 않은 둘째 Actor는 버리고 닫으면 사라진다.
+    REQUIRE(!scene.Spawn().IsNull());
+    CHECK(levels.IsDirty());
+    REQUIRE(levels.Close(true));
+    CHECK(!levels.IsOpen() && scene.Info(MainLevelId) == nullptr);
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(levels.OpenResult().actors == 1 && !levels.IsDirty());
+}
+
+// AssetPackageCloser: 열린 레벨이 dirty면 버리기 아닌 닫기는 Busy(열린 채), 버리기면 레벨을
+// 닫는다(세대). 다른 열린 패키지는 집합에서 닫고 열리지 않은 id는 성공이다. 에셋 세션 삭제가
+// closer로 열린 레벨을 닫는다.
+TEST(EditorLevelSession_ClosesPackagesForAssetSession) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorLevelSession& levels = *scene.levels;
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    REQUIRE(!scene.Spawn().IsNull());
+    CHECK(levels.ClosePackage(FixedId(MainLevelId), false).Error() == ErrorCode::Busy);
+    CHECK(levels.IsOpen() && levels.Generation() == 1);
+    REQUIRE(levels.ClosePackage(FixedId(MainLevelId), true));
+    CHECK(!levels.IsOpen() && levels.Generation() == 2 && scene.Info(MainLevelId) == nullptr);
+
+    // 다른 패키지: 집합에서 닫는다. 열리지 않은 id는 할 일이 없다.
+    REQUIRE(scene.base.session.Packages().Open(FixedId(OtherLevelId)));
+    REQUIRE(levels.ClosePackage(FixedId(OtherLevelId), false));
+    CHECK(scene.Info(OtherLevelId) == nullptr && levels.Generation() == 2);
+    CHECK(levels.ClosePackage(FixedId(UnknownId), false));
+
+    // 에셋 세션 삭제가 열린(깨끗한) 레벨을 닫고 휴지통에 넣는다.
+    scene.base.session.SetPackageCloser(&levels);
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    AssetOperationReport report(scene.allocator);
+    REQUIRE(scene.base.session.Delete(MainLevelPath, AssetDeleteMode::Normal, report));
+    CHECK(!levels.IsOpen() && scene.Info(MainLevelId) == nullptr);
+    CHECK(scene.base.Entry(MainLevelPath) == nullptr);
+}
+
+// 실패한 열기는 열린 레벨 없이 남고(세대·관찰자 그대로) 이 호출이 연 패키지를 닫는다: 없는 id,
+// 레벨이 아닌 에셋(TypeMismatch). 설정이 빠진 세션은 NotReady다.
+TEST(EditorLevelSession_OpenFailuresCleanUp) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorLevelSession& levels = *scene.levels;
+    REQUIRE(scene.base.CreateSaved(PlainAssetPath, PlainAssetId));
+    REQUIRE(scene.base.session.Packages().Close(FixedId(PlainAssetId)));
+
+    AssetDiagnostic failure;
+    CHECK(!levels.Open(FixedId(UnknownId), &failure));
+    CHECK(!levels.IsOpen() && levels.Generation() == 0 && levels.Documents().Count() == 0);
+    CHECK(levels.Open(FixedId(PlainAssetId), &failure).Error() == ErrorCode::TypeMismatch);
+    CHECK(!levels.IsOpen() && levels.Generation() == 0);
+    CHECK(scene.Info(PlainAssetId) == nullptr);
+
+    // 실패 뒤에도 정상 열기가 된다.
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(levels.Generation() == 1);
+
+    EditorLevelSessionConfig empty;
+    EditorLevelSession unset(scene.allocator, empty);
+    CHECK(unset.Open(FixedId(MainLevelId)).Error() == ErrorCode::NotReady);
+}
+
+// 부착 판정: 같은 Actor Self, 루트 없음 NoRootComponent, Actor 아님 NotActor, 붙지 않은 떼기
+// NotAttached, 붙인 뒤 같은 부모 AlreadyAttached·거꾸로 Descendant·떼기 Allowed. 부착은 저장
+// 왕복한다(다시 연 World의 부모 Actor).
+TEST(EditorLevelSession_AttachChecksAndRoundTrip) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorLevelSession& levels = *scene.levels;
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    World& world = *levels.GetWorld();
+    const ObjectHandle parent = scene.Spawn();
+    const ObjectHandle child = scene.Spawn();
+    const ObjectHandle bare = scene.Spawn();
+    REQUIRE(!parent.IsNull() && !child.IsNull() && !bare.IsNull());
+    const ObjectHandle parentRoot = scene.GiveRoot(parent);
+    const ObjectHandle childRoot = scene.GiveRoot(child);
+    REQUIRE(!parentRoot.IsNull() && !childRoot.IsNull());
+    REQUIRE(scene.SetScore(parent, ParentScore) && scene.SetScore(child, ChildScore));
+
+    CHECK(CheckAttachActor(world, child, child) == ActorAttachCheck::Self);
+    CHECK(CheckAttachActor(world, child, bare) == ActorAttachCheck::NoRootComponent);
+    CHECK(CheckAttachActor(world, bare, parent) == ActorAttachCheck::NoRootComponent);
+    CHECK(CheckAttachActor(world, child, ObjectHandle{}) == ActorAttachCheck::NotActor);
+    CHECK(CheckAttachActor(world, child, levels.Level()) == ActorAttachCheck::NotActor);
+    CHECK(CheckAttachActor(world, child, parentRoot) == ActorAttachCheck::NotActor);
+    CHECK(CheckAttachActor(world, child, parent) == ActorAttachCheck::Allowed);
+    CHECK(CheckDetachActor(world, child) == ActorAttachCheck::NotAttached);
+    CHECK(CheckDetachActor(world, bare) == ActorAttachCheck::NoRootComponent);
+    CHECK(CheckDetachActor(world, ObjectHandle{}) == ActorAttachCheck::NotActor);
+    CHECK(AttachParentActor(world, child).IsNull());
+
+    auto attached = levels.StructureCommands().Attach(scene.Header(), childRoot, parentRoot);
+    REQUIRE(attached.IsSuccess());
+    CHECK(AttachParentActor(world, child) == parent);
+    CHECK(CheckAttachActor(world, child, parent) == ActorAttachCheck::AlreadyAttached);
+    CHECK(CheckAttachActor(world, parent, child) == ActorAttachCheck::Descendant);
+    CHECK(CheckDetachActor(world, child) == ActorAttachCheck::Allowed);
+
+    // 저장하고 닫았다 다시 열면 같은 부착이다.
+    REQUIRE(scene.SaveSettled());
+    REQUIRE(levels.Close());
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(levels.OpenResult().actors == 3);
+    const ObjectHandle reopenedParent = scene.FindByScore(ParentScore);
+    const ObjectHandle reopenedChild = scene.FindByScore(ChildScore);
+    REQUIRE(!reopenedParent.IsNull() && !reopenedChild.IsNull());
+    CHECK(AttachParentActor(*levels.GetWorld(), reopenedChild) == reopenedParent);
+    CHECK(AttachParentActor(*levels.GetWorld(), reopenedParent).IsNull());
+}
+
+// CreateLevel: 빈 경로면 그 이름, 차 있으면 복제 이름 규칙의 다음 이름으로 새 레벨을 저장하고
+// 닫는다(Create 단계 — before = after). undo는 휴지통, redo는 되살림이다. 열린 dirty 레벨의 undo는
+// closer가 거부한다(Busy — 레벨은 열린 채). `/Game` 밖은 InvalidArgument다.
+TEST(EditorAssetSession_CreateLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorAssetSession& session = scene.base.session;
+    EditorLevelSession& levels = *scene.levels;
+    AssetOperationReport report(scene.allocator);
+
+    REQUIRE(session.CreateLevel("/Game/Maps/NewLevel", report));
+    CHECK(report.path.View() == "/Game/Maps/NewLevel" && !report.id.IsNull());
+    CHECK(report.recorded && session.Packages().Find(report.id) == nullptr);
+    CHECK(scene.base.Entry("/Game/Maps/NewLevel") != nullptr);
+    const AssetId first = report.id;
+
+    REQUIRE(session.CreateLevel("/Game/Maps/NewLevel", report));
+    CHECK(report.path.View() == "/Game/Maps/NewLevel1" && report.id != first);
+    const AssetId second = report.id;
+    const auto* top = session.History().PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 1);
+    CHECK(top->steps[0].kind == AssetOperationKind::Create && top->steps[0].id == second);
+    CHECK(top->steps[0].before.View() == "/Game/Maps/NewLevel1" &&
+          top->steps[0].after.View() == "/Game/Maps/NewLevel1");
+
+    // 만든 레벨은 레벨 세션이 연다.
+    REQUIRE(levels.Open(second));
+    CHECK(levels.OpenResult().actors == 0);
+
+    // 열린 dirty 레벨의 undo는 closer가 거부한다.
+    session.SetPackageCloser(&levels);
+    REQUIRE(!scene.Spawn().IsNull());
+    CHECK(session.Undo(report).Error() == ErrorCode::Busy);
+    CHECK(levels.IsOpen() && levels.LevelId() == second);
+
+    // 버리고 닫은 뒤 undo는 휴지통, redo는 되살린다.
+    REQUIRE(levels.Close(true));
+    REQUIRE(session.Undo(report));
+    CHECK(scene.base.Entry("/Game/Maps/NewLevel1") == nullptr);
+    REQUIRE(session.Redo(report));
+    CHECK(scene.base.Entry("/Game/Maps/NewLevel1") != nullptr);
+    REQUIRE(levels.Open(second));
+
+    CHECK(session.CreateLevel("/Engine/NewLevel", report).Error() == ErrorCode::InvalidArgument);
+    CHECK(!session.CreateLevel("/Game/Bad Name?", report));
+}
+
+} // namespace editor_level_session_tests_file
+
+#endif

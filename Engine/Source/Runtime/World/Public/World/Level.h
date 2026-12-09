@@ -5,11 +5,13 @@
 #include <Object/InstancedStruct.h>
 #include <Object/ObjectRefArray.h>
 #include <World/Actor.h>
+#include <World/LevelExpandedReference.h>
 #include <World/WorldTypes.h>
 
 namespace rocks {
 
 namespace detail {
+struct EntityRemapAccess;
 struct LevelGraphTestAccess;
 struct LevelStripAccess;
 } // namespace detail
@@ -32,13 +34,13 @@ inline constexpr uint32 MaxLevelPlacements = 65536;
 //   auto unloaded = world.DestroyLevel(dungeon.Value());   // 소속 Actor를 정리한 뒤 Level 회수
 //
 // 리플렉션(Docs/Design/ReflectionFoundations.ko.md 9.1절): WorldOnly 리플렉션 클래스다. 영속
-// 필드는 actors(소속 Actor 목록)·name·placements(배치 기록)이고 ReadOnly다(Spawn·정리·배치 동기화는
-// World API로만 한다). 실행 중
-// 생성 목록 spawnedActors는 Transient다. World 포인터·영구 여부·파괴 대기는 ROCKS_NATIVE다. 객체
-// 그래프(graph v2 편의 API)로 Level을 저장할 수 있지만 구조 시험용이다 — 부착
-// 계층(parent·children)은 저장되지 않고, 로드한 객체는 World 장부 밖이다(편입은 레벨 패키지 단계,
-// EngineRuntime 문서 4.6절). 그래프에 native 파생(ROCKS_NATIVE_TYPE) Actor가 하나라도 있으면 저장은
-// Unsupported다. 저장 안전 지점은 Tick 밖·파괴 대기 정리 뒤다.
+// 필드는 actors(소속 Actor 목록)·name·placements(배치 기록)·expandedReferences(펼친 노드 참조
+// 행)이고 ReadOnly다(Spawn·정리·배치 동기화·참조 되살리기는 World API로만 한다). 실행 중 생성 목록
+// spawnedActors는 Transient다. World 포인터·영구 여부·파괴 대기는 ROCKS_NATIVE다. 객체 그래프(graph
+// v2 편의 API)로 Level을 저장할 수 있지만 구조 시험용이다 — 부착 계층(parent·children)은 저장되지
+// 않고, 로드한 객체는 World 장부 밖이다(편입은 레벨 패키지 단계, EngineRuntime 문서 4.6절).
+// 그래프에 native 파생(ROCKS_NATIVE_TYPE) Actor가 하나라도 있으면 저장은 Unsupported다. 저장 안전
+// 지점은 Tick 밖·파괴 대기 정리 뒤다.
 //
 // 객체 포인터는 World가 준 Borrow 범위에서만 쓴다. 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(WorldOnly)
@@ -47,7 +49,8 @@ class Level final : public Object {
 
 public:
     explicit Level(Allocator& allocator) noexcept
-        : actors_(allocator), spawnedActors_(allocator), name_(allocator), placements_(allocator) {
+        : actors_(allocator), spawnedActors_(allocator), name_(allocator), placements_(allocator),
+          expandedReferences_(allocator) {
     }
 
     // 소속 Actor handle 목록이다. 게임 World는 순서를 정하지 않는다(파괴가 끝 원소와 바꿔 뗀다 —
@@ -75,6 +78,12 @@ public:
         return placements_.View();
     }
 
+    // 펼친 노드 참조 행이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절 — 로드부터
+    // World::ApplyLevelExpandedReferences까지와 저장 인코딩 동안에만 있다). Borrow 범위에서만 쓴다.
+    Span<const LevelExpandedReference> ExpandedReferences() const noexcept {
+        return expandedReferences_.View();
+    }
+
     bool IsPersistent() const noexcept {
         return persistent_;
     }
@@ -96,6 +105,11 @@ private:
     friend struct detail::LevelGraphTestAccess;
     // 쿠킹 전처리가 소유 배열에서 EditorOnly 객체를 뺀다(LevelStrip.cpp — LevelPackage 6.2절).
     friend struct detail::LevelStripAccess;
+    // 레벨 인코딩이 저장 검증의 행을 잠시 넣는다(World/LevelExpandedReference.h).
+    friend class LevelExpandedReferenceSwap;
+    // Entity ID 다시 매기기가 편입하지 않은 사본의 배치 원소를 고친다(World/EntityRemap.h —
+    // Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절).
+    friend struct detail::EntityRemapAccess;
 
     ROCKS_NATIVE() World* world_ = nullptr;
     ROCKS_PROPERTY(ReadOnly, Required, Name = "actors", MaxElements = 1048576)
@@ -112,6 +126,9 @@ private:
     // 배치 기록이다(Placements). MaxElements는 MaxLevelPlacements와 같다.
     ROCKS_PROPERTY(ReadOnly, Name = "placements", MaxElements = 65536)
     Array<InstancedStruct<>> placements_;
+    // 펼친 노드 참조 행이다(ExpandedReferences). MaxElements는 MaxLevelExpandedReferences와 같다.
+    ROCKS_PROPERTY(ReadOnly, Name = "expandedReferences", MaxElements = 65536)
+    Array<LevelExpandedReference> expandedReferences_;
     ROCKS_NATIVE() bool persistent_ = false;
     ROCKS_NATIVE() bool pendingDestroy_ = false;
 };

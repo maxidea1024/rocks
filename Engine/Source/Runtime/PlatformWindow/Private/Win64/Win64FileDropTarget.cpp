@@ -77,8 +77,32 @@ Result<void> ReadDroppedFilePaths(HDROP drop, Allocator& allocator, Array<String
     return Result<void>::Success();
 }
 
+namespace {
+
+// 원본 데이터의 CF_HDROP 경로를 읽는다(실패마다 Warning — DragEnter·Drop이 함께 쓴다).
+Result<void> ReadFileList(IDataObject* data, Allocator& allocator, Array<String>& paths) noexcept {
+    FORMATETC format = FileListFormat();
+    STGMEDIUM medium{};
+    const HRESULT got = data ? data->GetData(&format, &medium) : E_POINTER;
+    if (FAILED(got) || medium.tymed != TYMED_HGLOBAL) {
+        Log::Warning(LogWin64FileDrop, "The dragged file list could not be read: {Code}",
+                     static_cast<int32>(got));
+        if (SUCCEEDED(got)) {
+            ReleaseStgMedium(&medium);
+        }
+
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    auto read = ReadDroppedFilePaths(reinterpret_cast<HDROP>(medium.hGlobal), allocator, paths);
+    ReleaseStgMedium(&medium);
+    return read;
+}
+
+} // namespace
+
 Win64FileDropTarget::Win64FileDropTarget(Allocator& allocator, Win64FileDropHost& host) noexcept
-    : allocator_(allocator), host_(&host) {
+    : allocator_(allocator), host_(&host), enterPaths_(allocator) {
 }
 
 void Win64FileDropTarget::Detach() noexcept {
@@ -134,9 +158,25 @@ HRESULT STDMETHODCALLTYPE Win64FileDropTarget::DragEnter(IDataObject* data, DWOR
     }
 
     IntVec2 client{};
-    const bool accepted =
-        ToClient(point, client) &&
-        host_->DropSession().Enter(HasFileList(data), AllowsCopy(*effect), client);
+    if (!ToClient(point, client)) {
+        *effect = DROPEFFECT_NONE;
+        return S_OK;
+    }
+
+    // 앞 세션을 먼저 끝낸 뒤 경로를 바꾼다(세션이 옛 경로를 빌려 쥐고 있다).
+    OsFileDragSession& session = host_->DropSession();
+    session.Leave();
+    enterPaths_.Clear();
+    // 이름만 읽어 넘긴다(받는 요소가 끄는 동안 형식으로 고른다 — UE DecipherOLEData, 36.10절
+    // 개정 4). 읽지 못하면 경로 없이 간다(받는 요소가 놓을 때 정한다).
+    const bool files = HasFileList(data);
+    if (files && !ReadFileList(data, allocator_, enterPaths_)) {
+        Log::Warning(LogWin64FileDrop,
+                     "The dragged file names could not be read; the drag goes on without them");
+        enterPaths_.Clear();
+    }
+
+    const bool accepted = session.Enter(files, AllowsCopy(*effect), client, enterPaths_.View());
     *effect = accepted ? DROPEFFECT_COPY : DROPEFFECT_NONE;
     return S_OK;
 }
@@ -158,6 +198,7 @@ HRESULT STDMETHODCALLTYPE Win64FileDropTarget::DragLeave() {
         host_->DropSession().Leave();
     }
 
+    enterPaths_.Clear();
     return S_OK;
 }
 
@@ -175,6 +216,7 @@ HRESULT STDMETHODCALLTYPE Win64FileDropTarget::Drop(IDataObject* data, DWORD, PO
             host_->DropSession().Leave();
         }
 
+        enterPaths_.Clear();
         *effect = DROPEFFECT_NONE;
         return S_OK;
     }
@@ -182,26 +224,17 @@ HRESULT STDMETHODCALLTYPE Win64FileDropTarget::Drop(IDataObject* data, DWORD, PO
     OsFileDragSession& session = host_->DropSession();
     bool accepted = false;
     if (session.BeginDrop(client)) {
-        FORMATETC format = FileListFormat();
-        STGMEDIUM medium{};
+        // 놓을 때 다시 읽는다(Drop의 데이터가 기준이다 — Enter에서 읽지 못했을 수 있다).
         Array<String> paths(allocator_);
-        const HRESULT got = data ? data->GetData(&format, &medium) : E_POINTER;
-        if (FAILED(got) || medium.tymed != TYMED_HGLOBAL) {
-            Log::Warning(LogWin64FileDrop, "The dropped file list could not be read: {Code}",
-                         static_cast<int32>(got));
-        } else if (ReadDroppedFilePaths(reinterpret_cast<HDROP>(medium.hGlobal), allocator_,
-                                        paths)) {
+        if (ReadFileList(data, allocator_, paths)) {
             accepted = session.Drop(client, paths.View());
-        }
-
-        if (SUCCEEDED(got)) {
-            ReleaseStgMedium(&medium);
         }
 
         // 경로를 읽지 못했으면 세션을 Leave로 끝낸다(Drop을 보냈으면 이미 끝났다).
         session.Leave();
     }
 
+    enterPaths_.Clear();
     *effect = accepted ? DROPEFFECT_COPY : DROPEFFECT_NONE;
     return S_OK;
 }

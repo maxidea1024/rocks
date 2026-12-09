@@ -34,12 +34,15 @@ struct PanelDesc {
 };
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
-// assetEvents·types — 22.4절 2). 모두 등록부보다 오래 산다.
+// assetEvents·types·openers·levels — 22.4절 2, 24.5절 세부 9). 모두 등록부보다 오래 산다.
 struct PanelServices {
     SharedPtr<ui::TextShaper> shaper;
     EditorAssetSession* assets = nullptr;
     ShellAssetEvents* assetEvents = nullptr;
     TypeRegistry* types = nullptr;
+    AssetOpenRegistry* openers = nullptr;
+    EditorLevelSession* levels = nullptr;
+    MenuRegistry* menus = nullptr;
 };
 
 // 셸의 패널 등록부다(Docs/Design/RocksStrata 16.3절 5 — ST5c MenuRegistry 전의 최소판, UE

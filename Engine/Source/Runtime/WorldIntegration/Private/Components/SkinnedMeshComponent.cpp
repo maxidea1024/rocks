@@ -448,6 +448,8 @@ Result<void> SkinnedMeshComponent::ResetPoseState() noexcept {
         (void)boneVisibility_.TryPushBack(BoneVisibility::Visible);
     }
 
+    ++boneVisibilityVersion_;
+
     return Result<void>::Success();
 }
 
@@ -555,6 +557,10 @@ int32 SkinnedMeshComponent::DesiredSyncLod() const noexcept {
 
 void SkinnedMeshComponent::SetSyncLod(int32 lod) noexcept {
     forcedLodModel_ = ClampLodIndex(lod + 1, 0, NumLods());
+}
+
+void SkinnedMeshComponent::SetSyncStreamedLod(int32 lod) noexcept {
+    syncStreamedLodModel_ = ClampLodIndex(lod + 1, 0, NumLods());
 }
 
 float SkinnedMeshComponent::MaxMorphBlendWeight() noexcept {
@@ -894,6 +900,7 @@ bool SkinnedMeshComponent::IsBoneHiddenByName(Name bone) const noexcept {
 }
 
 void SkinnedMeshComponent::RebuildBoneVisibility() noexcept {
+    ++boneVisibilityVersion_;
     // 부모 번호가 자식보다 작다(BoneHierarchy 불변식)라 한 번 훑으면 된다. 명시 숨김은 그대로,
     // 나머지는 부모가 Visible이면 Visible, 아니면 HiddenByParent다(UE :2124–2163).
     for (usize bone = 0; bone < boneVisibility_.Size(); ++bone) {

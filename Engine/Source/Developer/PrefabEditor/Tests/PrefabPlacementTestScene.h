@@ -20,11 +20,14 @@
 #include <PrefabEditor/PrefabEditing.h>
 #include <PrefabEditor/PrefabEditorArchetypes.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
+#include <PrefabEditor/PrefabPlacementRemap.h>
 #include <PrefabEditor/PrefabPlacementSync.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/ExpandedReferenceFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
 
@@ -34,6 +37,9 @@
 namespace rocks::prefab_placement_test {
 
 using namespace editor_set_test;
+using world_fixture::EditorMarkerActor;
+using world_fixture::EditorMarkerComponent;
+using world_fixture::ExpandedReferenceProbe;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
 using world_fixture::SubobjectActor;
@@ -89,13 +95,16 @@ struct PlacementScene {
 
         auto prefabHooks = RegisterPrefabAssetHooks(hooks);
         auto levelHooks = RegisterLevelAssetHooks(hooks);
-        ready = prefabHooks.IsOk() && levelHooks.IsOk();
+        // 레벨 복제의 배치 다시 매기기 hook이다(14.9절 PF5g1 — 제품 등록과 같다).
+        auto remapHooks = RegisterPrefabPlacementRemap(hooks);
+        ready = prefabHooks.IsOk() && levelHooks.IsOk() && remapHooks.IsOk();
         if (!ready) {
             return;
         }
 
         prefabRegistration = Move(prefabHooks.Value());
         levelRegistration = Move(levelHooks.Value());
+        remapRegistration = Move(remapHooks.Value());
         EditorPackageSetConfig config = Config(env, project);
         config.hooks = &hooks;
         auto made = UniquePtr<EditorPackageSet>::TryMake(env.allocator, env.allocator, config);
@@ -118,10 +127,11 @@ struct PlacementScene {
         CHECK(names.Shutdown());
     }
 
-    UniquePtr<World> MakeWorld(const char* name, uint64 salt) noexcept {
+    UniquePtr<World> MakeWorld(const char* name, uint64 salt,
+                               WorldKind kind = WorldKind::Editor) noexcept {
         WorldDesc desc;
         desc.name = name;
-        desc.kind = WorldKind::Editor;
+        desc.kind = kind;
         desc.context = {0x504c4357ull, salt};
         // 추가 노드 이름을 수집한다(이름 풀 필요 — 편집기 World와 같다).
         desc.objects.names = &names;
@@ -201,6 +211,7 @@ struct PlacementScene {
     AssetTypeHookTable hooks;
     AssetTypeHookRegistration prefabRegistration;
     AssetTypeHookRegistration levelRegistration;
+    AssetTypeHookRegistration remapRegistration;
     UniquePtr<EditorPackageSet> set;
     AssetDatabaseLock lock;
     NamePool names;
@@ -250,6 +261,76 @@ inline ObjectHandle RootOf(World& world, ObjectHandle actor) noexcept {
     return root ? root.Value() : ObjectHandle{};
 }
 
+// actor의 part(SubobjectSceneComponent — 원형 노드)다.
+inline ObjectHandle PartOf(World& world, ObjectHandle actor) noexcept {
+    auto part = world.With<SubobjectActor>(
+        actor, [](SubobjectActor& owner) noexcept { return owner.Part(); });
+    return part ? part.Value() : ObjectHandle{};
+}
+
+// level에 Holder Actor 하나와 그 펼친 노드 참조 probe Component를 둔다(Prefab 14.8절 — probe
+// handle, 실패하면 null).
+template <class Holder>
+ObjectHandle SpawnProbe(World& world, ObjectHandle level) noexcept {
+    SpawnParams params;
+    params.level = level;
+    auto holder = world.SpawnActor<Holder>(params);
+    if (!holder) {
+        return ObjectHandle{};
+    }
+
+    auto probe = world.AddComponent<ExpandedReferenceProbe>(holder.Value());
+    return probe ? probe.Value() : ObjectHandle{};
+}
+
+// level 영속 Actor들의 Component 가운데 첫 probe다(없으면 null).
+inline ObjectHandle FindProbe(World& world, ObjectHandle level) noexcept {
+    Array<ObjectHandle> components(world.Objects().ObjectAllocator());
+    (void)world.With<Level>(level, [&](Level& value) noexcept {
+        for (const ObjectHandle actor : value.Actors()) {
+            (void)world.With<Actor>(actor, [&](Actor& owner) noexcept {
+                (void)components.TryAppend(owner.Components());
+            });
+        }
+    });
+    for (const ObjectHandle component : components) {
+        if (world.With<ExpandedReferenceProbe>(component,
+                                               [](ExpandedReferenceProbe&) noexcept {})) {
+            return component;
+        }
+    }
+
+    return ObjectHandle{};
+}
+
+// probe의 weak 자리 값이다.
+struct ProbeView {
+    ObjectHandle single{};
+    ObjectHandle link{};
+    ObjectHandle first{};
+    usize listSize = 0;
+};
+
+inline ProbeView ReadProbe(World& world, ObjectHandle probe) noexcept {
+    auto read =
+        world.With<ExpandedReferenceProbe>(probe, [](ExpandedReferenceProbe& value) noexcept {
+            ProbeView out;
+            out.single = value.single.Handle();
+            out.link = value.link.target.Handle();
+            out.listSize = value.list.Size();
+            out.first = value.list.IsEmpty() ? ObjectHandle{} : value.list[0].Handle();
+            return out;
+        });
+    return read ? read.Value() : ProbeView{};
+}
+
+// level에 남은 펼친 노드 참조 행 수다(읽지 못하면 usize 최대).
+inline usize RowCount(World& world, ObjectHandle level) noexcept {
+    auto count = world.With<Level>(
+        level, [](Level& value) noexcept { return value.ExpandedReferences().Size(); });
+    return count ? count.Value() : static_cast<usize>(-1);
+}
+
 // 편집 World 하나와 그 prefab 상태다(배치 hook·편집기 sync).
 struct EditorSide {
     explicit EditorSide(PlacementScene& owner) noexcept : scene(owner), cache(owner.env.allocator) {
@@ -264,8 +345,9 @@ struct EditorSide {
         }
     }
 
-    bool Start(uint64 salt, bool withSync = true) noexcept {
-        world = scene.MakeWorld("PlacementEditor", salt);
+    // kind는 Tryout World 모의에 쓴다(편집기 구성 PrefabWorld를 묶는 것은 같다 — 14.9절).
+    bool Start(uint64 salt, bool withSync = true, WorldKind kind = WorldKind::Editor) noexcept {
+        world = scene.MakeWorld("PlacementEditor", salt, kind);
         if (world.Get() == nullptr) {
             return false;
         }

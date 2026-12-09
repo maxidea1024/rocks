@@ -1,6 +1,15 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <Meta/TypeSchema.h>
+#include <World/Actor.generated.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// Actor 표시 이름 필드의 경로 이름이다(World/Actor.h ROCKS_PROPERTY Name = "label").
+constexpr StringView ActorLabelFieldName = "label";
+
+} // namespace
 
 // 기반은 아직 만들지 않은 editing_의 참조만 둔다(Start 전에는 쓰지 않는다).
 WorldDocument::WorldDocument(Allocator& allocator, World& world, TransactionLimits limits) noexcept
@@ -27,7 +36,7 @@ Result<void> WorldDocument::TrackLevels(EditorPackageSet& set) noexcept {
     return Result<void>::Success();
 }
 
-Result<LevelSaveResult> WorldDocument::SaveLevel(AssetId level, AssetDatabaseLock& lock,
+Result<LevelSaveResult> WorldDocument::SaveLevel(AssetId level, const AssetDatabaseLock& lock,
                                                  AssetDiagnostic* failure) noexcept {
     using Out = LevelSaveResult;
     if (levels_ == nullptr) {
@@ -175,6 +184,33 @@ bool WorldDocument::Contains(ObjectHandle object) const noexcept {
 
 Result<void> WorldDocument::CheckSelectionEntry() const noexcept {
     return world_.CheckSettle();
+}
+
+Result<void> WorldDocument::CheckEdit(Span<const ObjectHandle> targets, PropertyPath path,
+                                      const FieldValue& value) const noexcept {
+    (void)targets;
+    if (path.steps.Size() != 1 || value.kind != ValueKind::Utf8String ||
+        value.string.ByteCount() <= Actor::MaxLabelBytes) {
+        return Result<void>::Success();
+    }
+
+    // label 필드 id는 Actor 스키마에서 이름으로 찾는다(필드 id는 등록 표에 고정 — 한 번 찾는다).
+    static const Guid labelId = [] {
+        for (const FieldSchema& field : GeneratedType<Actor>::Schema().fields) {
+            // 경로 이름은 도구 이름(Name = "…")이고 없으면 C++ 이름이다(StructuralEdits와 같다).
+            const Span<const char> name = field.toolName.IsEmpty() ? field.name : field.toolName;
+            if (StringView(name.Data(), name.Size()) == ActorLabelFieldName) {
+                return field.id;
+            }
+        }
+
+        return Guid{};
+    }();
+    if (labelId != Guid{} && path.steps[0].fieldId == labelId) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
 }
 
 EditScope WorldDocument::TargetScope(ObjectHandle object) const noexcept {

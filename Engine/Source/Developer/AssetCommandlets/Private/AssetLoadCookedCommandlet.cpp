@@ -191,6 +191,7 @@ Result<int32> LoadCookedTarget(const AssetCommandContext& command, AssetTypeSess
     config.loader.io = &packageIo;
     config.loader.worker = &worker;
     config.registryContext = LoadCookedContext;
+    config.registryOptions.names = &types.Names();
     auto created = UniquePtr<AssetManager>::TryMake(allocator, config);
     if (!created) {
         return Result<int32>::Failure(created.Error());

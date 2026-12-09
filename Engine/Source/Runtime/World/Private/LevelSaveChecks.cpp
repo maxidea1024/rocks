@@ -3,6 +3,7 @@
 #include <World/LevelMembership.h>
 #include <World/LevelSaveChecks.h>
 #include <World/SceneComponent.generated.h>
+#include <World/World.h>
 
 #include <Core/Containers/HashSet.h>
 #include <Object/FieldCodecHooks.h>
@@ -33,6 +34,8 @@ struct OutsideReference {
     ObjectHandle target;
     uint32 pathOffset = 0;
     uint32 pathCount = 0;
+    // 그 위치의 유효 플래그다(펼친 노드 참조 행의 editorOnly).
+    uint32 effectiveFlags = 0;
     bool weak = false;
 };
 
@@ -50,6 +53,7 @@ public:
         reference.target = info.target;
         reference.pathOffset = static_cast<uint32>(steps.Size());
         reference.pathCount = static_cast<uint32>(info.path.Size());
+        reference.effectiveFlags = info.effectiveFlags;
         reference.weak = info.weak;
         if (auto copied = steps.TryAppend(info.path); !copied) {
             return Result<ExternalAdmission>::Failure(copied.Error());
@@ -328,13 +332,152 @@ Result<void> AddDiagnostic(ObjectRegistry& registry, const ObjectAccessContext& 
     return Result<void>::Success();
 }
 
+// owner의 path 자리를 읽어 target(weak)이 나오고 로드 때 그 자리에 되쓸 수 있는지다 — 펼친 노드
+// 참조 행으로 담을 수 있는 자리인지(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절). Map·Set 항목
+// 경로(인코더가 삽입 순번 Index로 적는다)는 경로 읽기가 거부하므로 거짓이다. 읽기와 쓰기의 가능
+// 조건이 다른 자리도 있으므로 로드 복원 쓰기 검사(PathCheckRestoreWeakReference)도 지나야 한다.
+// 할당 실패만 오류다.
+Result<bool> ReadsBackWeak(ObjectRegistry& registry, const ObjectAccessContext& access,
+                           ObjectHandle owner, Span<const PathStep> path, ObjectHandle target,
+                           Allocator& allocator) noexcept {
+    FieldValue value(allocator);
+    if (auto read = PathRead(registry, access, owner, PropertyPath{path}, value); !read) {
+        if (read.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(read.Error());
+        }
+
+        return Result<bool>::Success(false);
+    }
+
+    if (value.kind != ValueKind::WeakObjectReference || value.reference != target) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto restorable =
+            PathCheckRestoreWeakReference(registry, access, owner, PropertyPath{path}, target);
+        !restorable) {
+        if (restorable.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(restorable.Error());
+        }
+
+        return Result<bool>::Success(false);
+    }
+
+    return Result<bool>::Success(true);
+}
+
+// owner의 path 자리가 펼친 객체 target을 가리킨다는 행을 만들어 rows 끝에 더한다(14.8절 — rows가
+// null이면 담을 수 있는지만 본다). 대상에서 Outer를 올라가 첫 Actor까지 이름을 모으고 그 Actor의
+// 지역 entityGuid를 쓴다(World::MakeEntityRef(대상, 같은 Level)과 같은 값 — Registry만 본다). Actor
+// 아래 경로가 World::MaxEntityRefDepth보다 깊으면 행으로 담을 수 없어 거짓이다.
+Result<bool> AddExpandedRow(ObjectRegistry& registry, const ObjectAccessContext& access,
+                            ObjectHandle owner, ObjectHandle target, Span<const PathStep> path,
+                            uint32 effectiveFlags, Allocator& allocator,
+                            Array<LevelExpandedReference>* rows) noexcept {
+    if (rows != nullptr && rows->Size() >= MaxLevelExpandedReferences) {
+        return Result<bool>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    LevelExpandedReference row(rows != nullptr ? rows->GetAllocator() : allocator);
+    row.referrer = WeakObjectRef<Object>(owner);
+    row.editorOnly = HasFlag(effectiveFlags, FieldFlags::EditorOnly);
+    if (auto reserved = row.path.TryReserve(path.Size()); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    for (const PathStep& step : path) {
+        LevelExpandedReferenceStep saved;
+        saved.field = step.fieldId;
+        saved.index = step.index;
+        saved.indexed = step.selector == PathSelector::Index;
+        (void)row.path.TryPushBack(saved);
+    }
+
+    ObjectHandle names[World::MaxEntityRefDepth];
+    usize depth = 0;
+    ObjectHandle current = target;
+    for (;;) {
+        auto type = registry.AcquireType(access, current);
+        if (!type) {
+            return Result<bool>::Failure(type.Error());
+        }
+
+        if (HasFlag(type.Value().Schema().flags, TypeFlags::EditorOnly)) {
+            row.editorOnly = true;
+        }
+
+        if (type.Value().IsA(ObjectTypeIdOf<Actor>())) {
+            break;
+        }
+
+        if (depth == World::MaxEntityRefDepth) {
+            return Result<bool>::Success(false);
+        }
+
+        names[depth++] = current;
+        auto outer = registry.GetOuter(access, current);
+        if (!outer) {
+            return Result<bool>::Failure(outer.Error());
+        }
+
+        // ExpandedPrefab 소속은 Outer 사슬 끝이 펼친 Actor다(Actor 없이 끝나면 담을 수 없다).
+        if (outer.Value().IsNull()) {
+            return Result<bool>::Success(false);
+        }
+
+        current = outer.Value();
+    }
+
+    if (rows == nullptr) {
+        return Result<bool>::Success(true);
+    }
+
+    {
+        auto actor = registry.Resolve<Actor>(access, current);
+        if (!actor) {
+            return Result<bool>::Failure(actor.Error());
+        }
+
+        auto value = actor.Value().Get();
+        if (!value) {
+            return Result<bool>::Failure(value.Error());
+        }
+
+        row.target.entity = value.Value()->GetEntityGuid();
+    }
+
+    String name(allocator);
+    for (usize index = depth; index > 0; --index) {
+        if (auto got = registry.GetName(access, names[index - 1], name); !got) {
+            return Result<bool>::Failure(got.Error());
+        }
+
+        if (index != depth) {
+            if (auto dot = row.target.subPath.TryAppend(World::EntityRefPathSeparator); !dot) {
+                return Result<bool>::Failure(dot.Error());
+            }
+        }
+
+        if (auto appended = row.target.subPath.TryAppend(name.View()); !appended) {
+            return Result<bool>::Failure(appended.Error());
+        }
+    }
+
+    if (auto pushed = rows->TryPushBack(Move(row)); !pushed) {
+        return Result<bool>::Failure(pushed.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
 // 모은 참조를 소속으로 판정해 위반을 더한다. crossLevel이면 LD6을, editorOnlyRules면 EditorOnly
-// 규칙을 본다.
+// 규칙을 본다. rows가 있으면 담을 수 있는 자리의 펼친 노드 weak를 행으로 더한다(14.8절).
 Result<void> JudgeReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
                              const LevelMembershipMap& membership, const LevelNodes& levelNodes,
                              Span<const ObjectHandle> nodes, const OwnershipFields& fields,
                              const OutsideReferenceCollector& collector, bool crossLevel,
-                             bool editorOnlyRules, Array<LevelDiagnostic>& out) noexcept {
+                             bool editorOnlyRules, Array<LevelExpandedReference>* rows,
+                             Allocator& allocator, Array<LevelDiagnostic>& out) noexcept {
     for (const OutsideReference& reference : collector.references) {
         const ObjectHandle owner = nodes[reference.objectIndex];
         const Span<const PathStep> path = collector.PathOf(reference);
@@ -373,15 +516,51 @@ Result<void> JudgeReferences(ObjectRegistry& registry, const ObjectAccessContext
                                            : LevelDiagnosticCode::EditorOnlyStrongReference;
             break;
         }
-        case LevelMembership::ExpandedPrefab:
-            // 강한 참조는 본문에 둘 수 없다. weak는 배치 참조 행(Prefab D22 — PF5f)으로 갈 몫이지만
-            // 행이 생기기 전에는 본문 인코더가 0으로 써 잃으므로 거부한다(14.7절 PF5e2).
-            violated = crossLevel;
-            if (reference.weak) {
+        case LevelMembership::ExpandedPrefab: {
+            // 강한 참조는 본문에 둘 수 없다(CrossLevelReference). weak는 경로로 다시 가리킬 수 있는
+            // 자리면 펼친 노드 참조 행으로 저장하고(본문 인코더는 그 자리를 0으로 쓴다), 아니면
+            // 잃으므로 거부한다(14.8절).
+            if (!crossLevel) {
+                break;
+            }
+
+            if (!reference.weak) {
+                violated = true;
+                break;
+            }
+
+            // 부착 부모는 World 부착 구조다(편입이 attachParent로 부착을 만든다) — 편입 뒤 값만
+            // 되살리면 부착 장부와 어긋나므로 행으로 담지 않는다.
+            if (!path.IsEmpty() && path[0].fieldId == fields.attachParent) {
+                violated = true;
+                code = LevelDiagnosticCode::ExpandedPrefabReference;
+                break;
+            }
+
+            auto addressable =
+                ReadsBackWeak(registry, access, owner, path, reference.target, allocator);
+            if (!addressable) {
+                return Result<void>::Failure(addressable.Error());
+            }
+
+            bool stored = addressable.Value();
+            if (stored) {
+                auto added = AddExpandedRow(registry, access, owner, reference.target, path,
+                                            reference.effectiveFlags, allocator, rows);
+                if (!added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                stored = added.Value();
+            }
+
+            if (!stored) {
+                violated = true;
                 code = LevelDiagnosticCode::ExpandedPrefabReference;
             }
 
             break;
+        }
         case LevelMembership::OtherLevel:
         case LevelMembership::OutsideWorld:
             violated = crossLevel;
@@ -401,11 +580,12 @@ Result<void> JudgeReferences(ObjectRegistry& registry, const ObjectAccessContext
     return Result<void>::Success();
 }
 
-// 한 구성으로 훑고 판정한다.
+// 한 구성으로 훑고 판정한다(rows는 JudgeReferences와 같다).
 Result<void> CheckConfiguration(ObjectRegistry& registry, const ObjectAccessContext& access,
                                 const LevelMembershipMap& membership, const LevelNodes& levelNodes,
                                 const OwnershipFields& fields, bool cooked, bool crossLevel,
-                                Allocator& allocator, Array<LevelDiagnostic>& out) noexcept {
+                                Array<LevelExpandedReference>* rows, Allocator& allocator,
+                                Array<LevelDiagnostic>& out) noexcept {
     const Span<const ObjectHandle> nodes =
         cooked ? levelNodes.cookedNodes.View() : levelNodes.editorNodes.View();
     OutsideReferenceCollector collector(allocator);
@@ -416,16 +596,23 @@ Result<void> CheckConfiguration(ObjectRegistry& registry, const ObjectAccessCont
     }
 
     return JudgeReferences(registry, access, membership, levelNodes, nodes, fields, collector,
-                           crossLevel, cooked, out);
+                           crossLevel, cooked, rows, allocator, out);
 }
 
 } // namespace
 
 Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
                                   const ObjectAccessContext& access, ObjectHandle level,
-                                  LevelCheckPoint point, Array<LevelDiagnostic>& out) noexcept {
+                                  LevelCheckPoint point, Array<LevelDiagnostic>& out,
+                                  Array<LevelExpandedReference>* references) noexcept {
     ObjectAccessScope scope(access);
     Allocator& allocator = out.GetAllocator();
+    Array<LevelExpandedReference>* rows =
+        point == LevelCheckPoint::EditorSave ? references : nullptr;
+    if (rows != nullptr) {
+        rows->Clear();
+    }
+
     LevelMembershipMap membership(allocator);
     if (auto built = membership.Build(registry, access, level); !built) {
         return built;
@@ -452,7 +639,7 @@ Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
     // 지점 모두 EditorOnly 규칙을 보고, 쿠킹이면 LD6도 함께 본다(EditorOnly 필드는 쿠킹에 없다).
     if (point == LevelCheckPoint::EditorSave) {
         if (auto checked = CheckConfiguration(registry, access, membership, levelNodes,
-                                              fields.Value(), false, true, allocator, out);
+                                              fields.Value(), false, true, rows, allocator, out);
             !checked) {
             return checked;
         }
@@ -465,8 +652,9 @@ Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
         }
     }
 
-    if (auto checked = CheckConfiguration(registry, access, membership, levelNodes, fields.Value(),
-                                          true, point == LevelCheckPoint::Cook, allocator, out);
+    if (auto checked =
+            CheckConfiguration(registry, access, membership, levelNodes, fields.Value(), true,
+                               point == LevelCheckPoint::Cook, nullptr, allocator, out);
         !checked) {
         return checked;
     }
@@ -483,8 +671,6 @@ StringView LevelDiagnosticCodeName(LevelDiagnosticCode code) noexcept {
         return "DuplicateLevelScript";
     case LevelDiagnosticCode::LevelScriptNotInLevel:
         return "LevelScriptNotInLevel";
-    case LevelDiagnosticCode::PlacementReferenceRowInvalid:
-        return "PlacementReferenceRowInvalid";
     case LevelDiagnosticCode::EditorOnlyAttachment:
         return "EditorOnlyAttachment";
     case LevelDiagnosticCode::EditorOnlyRoot:

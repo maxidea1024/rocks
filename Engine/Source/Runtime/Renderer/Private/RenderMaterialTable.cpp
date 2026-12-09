@@ -64,6 +64,8 @@ const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept {
         return "NoContext";
     case RenderMaterialReason::NoMaterial:
         return "NoMaterial";
+    case RenderMaterialReason::NotSurfaceDomain:
+        return "NotSurfaceDomain";
     }
 
     return "Unknown";
@@ -72,6 +74,11 @@ const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept {
 SectionMaterialChoice ChooseSectionMaterial(const RenderMaterial* own,
                                             const RenderMaterial* engineDefault,
                                             bool hasContext) noexcept {
+    // 메시는 Surface 영역 머티리얼만 그린다(30.5절 개정 133 — 아니면 Skip처럼 대체).
+    if (own != nullptr && own->traits.domain != MaterialDomain::Surface) {
+        own = nullptr;
+    }
+
     if (own != nullptr && own->verdict == RenderMaterialVerdict::Draw) {
         return SectionMaterialChoice::Own;
     }

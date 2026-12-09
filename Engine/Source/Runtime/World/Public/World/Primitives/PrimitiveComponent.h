@@ -390,6 +390,17 @@ public:
         Change(generateOverlapEvents_, generate);
     }
 
+    // overlap 결과를 physics asset body마다 낼지다(UE bMultiBodyOverlap — PhysicsModule 9.4절).
+    // body 여럿을 가진 컴포넌트(SkeletalMeshComponent 래그돌)에만 뜻이 있다. 물리 상태를 만들 때
+    // 읽으므로 바꾼 값은 다음 물리 상태부터 쓴다.
+    bool MultiBodyOverlap() const noexcept {
+        return multiBodyOverlap_;
+    }
+
+    void SetMultiBodyOverlap(bool multiBody) noexcept {
+        Change(multiBodyOverlap_, multiBody);
+    }
+
     rocks::CanBeCharacterBase CanCharacterStepUpOn() const noexcept {
         return canCharacterStepUpOn_;
     }
@@ -714,6 +725,12 @@ public:
     // 7.1.19절). generateWakeEvents가 거짓이거나 파괴 대기면 자기 발행은 하지 않는다. 그다음 이
     // 컴포넌트에 직접 weld된 자식에 재귀로 전한다(7.1.23절).
     void DispatchWakeEvents(bool awake) noexcept;
+
+    // end physics 콜백이다(PhysicsScene::SetEndPhysicsCallback으로 등록한 컴포넌트만 — UE
+    // TG_EndPhysics 컴포넌트 tick, PhysicsModule 9.4절). 이번 프레임의 결과 반영·깨움·hit가 끝난
+    // 뒤이고 PostPhysics Tick보다 먼저다. 기본은 무동작이다.
+    virtual void OnEndPhysics() noexcept {
+    }
 
     // 방사 충격량·힘을 무시하는지다(UE bIgnoreRadialImpulse·bIgnoreRadialForce — 영속, 기본 거짓).
     bool GetIgnoreRadialImpulse() const noexcept {
@@ -1069,6 +1086,9 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "generateOverlapEvents", Edit, Category = "Collision",
                    Help = "Generate overlap events with other primitives.")
     bool generateOverlapEvents_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "multiBodyOverlap", Edit, Advanced, Category = "Collision",
+                   Help = "Report overlaps per physics body instead of once per component.")
+    bool multiBodyOverlap_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "canCharacterStepUpOn", Edit, Category = "Collision",
                    Help = "Whether characters can step up onto the primitive.")
     rocks::CanBeCharacterBase canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Yes;

@@ -174,6 +174,20 @@ public:
         return forcedLodModel_ - 1;
     }
 
+    // 지금 그릴 수 있는 가장 좋은 LOD다(UE GetBestAvailableLOD — LOD streaming 전이라 렌더 몫이
+    // 있으면 0, 없으면 −1).
+    int32 BestAvailableSyncLod() const noexcept {
+        return NumLods() > 0 ? 0 : -1;
+    }
+
+    // LodSync가 streaming을 요청한 LOD다(UE SetForceStreamedLOD·GetForceStreamedLOD — 값만 두고
+    // LOD streaming 단계가 읽는다). clamp(lod + 1, 0, LOD 수)로 두며 −1이면 요청 없음이다.
+    void SetSyncStreamedLod(int32 lod) noexcept;
+
+    int32 SyncStreamedLod() const noexcept {
+        return syncStreamedLodModel_ - 1;
+    }
+
     // --- skinning·morph(38.7절) ---
 
     // 예측 LOD의 skinning 행렬을 frame 이력에 쓴다(렌더 몫이 없으면 아무것도 하지 않는다). 같은
@@ -577,6 +591,17 @@ protected:
         return componentSpace_.View();
     }
 
+    // 자기 보이기 상태(숨김 배열)를 다시 계산할 때마다 늘어나는 세대다(필요 본 캐시 키 — 38.10절
+    // CM7e3).
+    uint32 BoneVisibilityVersion() const noexcept {
+        return boneVisibilityVersion_;
+    }
+
+    // leader pose를 걸거나 뗀 뒤 부른다(뗀 때는 자기 참조 pose로 돌아간 뒤). 파생이 자기 pose
+    // 상태를 다시 잡는다(PoseableMeshComponent local — UE AllocateTransformData). 기본은 무동작.
+    virtual void OnLeaderPoseChanged() noexcept {
+    }
+
     // 로드 사본이 바뀐 뒤(넣기·지우기) 메시 교체 초기화 끝에 부른다. 파생이 메시에 묶은 값을 다시
     // 만든다(SkeletalMeshComponent 단일 클립 binding — 38.10절). 기본은 무동작.
     virtual void OnSkinnedMeshChanged() noexcept {
@@ -753,6 +778,8 @@ private:
     // 예측 LOD·렌더가 넣은 LOD(38.7절)다.
     ROCKS_NATIVE() int32 predictedLod_ = 0;
     ROCKS_NATIVE() int32 desiredLodFromRender_ = NoRenderLod;
+    // LodSync streaming 요청 LOD + 1(38.12절 — 0이면 요청 없음, UE ForceStreamedLodModel)이다.
+    ROCKS_NATIVE() int32 syncStreamedLodModel_ = 0;
     // skinning 행렬 이력과 마지막 갱신 frame·배치다.
     ROCKS_NATIVE() SkinningMatrixHistory skinningHistory_;
     ROCKS_NATIVE() uint64 skinningFrame_ = 0;
@@ -769,6 +796,7 @@ private:
     ROCKS_NATIVE() Array<BoneVisibility> followerVisibility_;
     ROCKS_NATIVE() bool followerShouldTickPose_ = false;
     ROCKS_NATIVE() bool followerHideWarned_ = false;
+    ROCKS_NATIVE() uint32 boneVisibilityVersion_ = 0;
 };
 
 } // namespace rocks

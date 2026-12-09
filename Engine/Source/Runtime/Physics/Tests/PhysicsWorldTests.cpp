@@ -275,6 +275,18 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
         Result<PhysicsBodyHandle> CreateAnchorBody(const Transform&) noexcept override {
             return Result<PhysicsBodyHandle>::Failure(ErrorCode::InvalidArgument);
         }
+        Result<void> DisableBodyPairCollision(PhysicsBodyHandle,
+                                              PhysicsBodyHandle) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+        void EnableBodyPairCollision(PhysicsBodyHandle, PhysicsBodyHandle) noexcept override {
+        }
+        void SetFixedStepLoop(bool) noexcept override {
+        }
+
+        Result<void> SetEndPhysicsCallback(ObjectHandle, bool) noexcept override {
+            return Result<void>::Success();
+        }
     };
 
     NullScene first;

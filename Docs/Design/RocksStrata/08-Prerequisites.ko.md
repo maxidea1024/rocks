@@ -25,10 +25,10 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 | SP-UI2 | 렌더 경계와 viewport 합성 계약(`UiRenderer`·`ViewportSource`) | UW6(18장) | 완료(UiDemo·Sandbox 연결) | — |
 | SP-UI3 | 창·입력 계약(스레드, 영역 판정, DPI, 텍스트 입력 문맥) | UW7(19장) | 완료로 적혀 있음(UW7h). 남은 것: IME 누름 확정·TSF(UW4f3a·b) | ST5(IME 품질) |
 | SP-UI4 | 에디터 기본 부품(구분선·알림 상자·`ActionButton`·`SegmentedControl`·펼침 영역·콤보 가족) | UW4c(31장) | 완료(UI 세션 공지 2026-12-02, `0ab817fae`). 이 문서의 코드 기준 커밋 뒤라 새 부품 13개의 분류는 ST2a에서 더한다 | — |
-| SP-UI5 | 메뉴·툴바 빌더와 메뉴 스택 | UW4d1 | 미착수 | ST5 |
-| SP-UI6 | 디테일 패널 부품(이름·값 행, 범주 접기, 열 나눔) | UW4d3 | 미착수 | ST6 |
-| SP-UI7 | 알림(토스트)·modal 대화상자 | UI 툴킷 15장 1.7절 빈칸 | 없음 | ST5 |
-| SP-UI8 | OS 파일 대화상자 | PlatformWindow | 없음 | ST5(열기·저장) |
+| SP-UI5 | 메뉴·툴바 빌더와 메뉴 스택 | UW4d1 | 있음(2026-12-09 확인 — UiFramework `MenuBuilder`·`MenuAnchor`, ToolElements `MenuBar`·`ToolBarBuilder`) | ST5 |
+| SP-UI6 | 디테일 패널 부품(이름·값 행, 범주 접기, 열 나눔) | UW4d3 | 있음(2026-12-09 확인 — ToolElements `PropertyGrid`, UI 툴킷 35장) | ST6 |
+| SP-UI7 | 알림(토스트)·modal 대화상자 | UI 툴킷 15장 1.7절 빈칸 | 있음(2026-12-09 확인 — UiFramework `Notifications/NotificationList`, UiCore `SystemModalService`, 셸 저장 물음 모달) | ST5 |
+| SP-UI8 | OS 파일 대화상자 | PlatformWindow | 있음(2026-12-09 확인 — Developer `DesktopDialogs` `OpenFileDialog`, Asset Browser 임포트가 씀) | ST5(열기·저장) |
 | SP-UI9 | 창 소유 관계·종류(떠 있는 독 창, 팝업 창), OS 끌어 놓기, 접근성 provider | UI 툴킷 7.2절 PW1·PW6·PW8 | 독립 OS 창 여럿은 동작한다(UiDemo `DockWindows`). `WindowDesc`에 소유·종류 칸이 없고, OS 끌어 놓기와 접근성 provider는 없음 | ST5(떠 있는 창), ST8(OS 끌어 놓기) |
 | SP-UI10 | Element 동작 정렬과 Widget 층 정렬, UT1 완료 판정 | UW8·UW9(20·21장) | 산출물이 코드에 있다(`StyleSet`, 형 변환 정책, `EditableText`, UD12 이름). UT1 완료 판정은 미확인 | ST12(Widget Designer) |
 | SP-UI11 | `StyleSet`의 형식 확장 장치(다른 모듈이 스타일 형식을 더한다) | UI 툴킷 4장 | 없음. 지금은 형식마다 칸이 박힌 닫힌 구조다 | 도구 스타일 형식의 이동(ST2 뒤 후속). ST2 자체는 막지 않는다 |
@@ -67,7 +67,7 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 | SP-AS2 | 레벨 패키지: World·Level을 에디터 패키지로 저장하고 다시 연다 | [레벨 패키지](../LevelPackage/README.ko.md)(에셋 몫 1–5장 rocks-73, World 몫 6장 — **이 문서 세션 담당**, [World 편집 기반](../WorldEditing.ko.md) WE4) | 설계 확정(LP1–LP9·LP1w–LP7w). 저장·열기(`SaveLevel`·`OpenLevel`)·사본 저장(`SaveLevelCopy`)이 있고 World 문서가 추적·저장·자동 저장한다(ST4e5 — 19장 19.5절). 남은 것: LP8(EI3)·LP7 프리팹(PF5) | ST4e(World 문서 — 끝), ST9a |
 | SP-AS4 | `/Engine` 마운트에서 `Editor` 하위를 게임 쿠킹에서 빼는 규칙 | [에셋 시스템](../AssetSystem/README.ko.md) 10.5절 EE1(에셋 세션 rocks-73) | 구현 있음(8e29b767c — `engine/editor/` 비교 키 패키지는 늘 쿠킹 제외, 게임 콘텐츠의 Hard·bundle 참조는 쿠킹 오류 NeverCookReferenced, Soft는 제외. 원시 파일의 Release 배포 제외는 패키징 후속) | — |
 | SP-WD1 | World 객체의 영속 안정 ID(편집 명령·Transaction·저장이 객체를 가리키는 수단) | 전체 계획 22.1절(`actorGuid`·`componentGuid`), 엔진 런타임 — **이 문서 세션 담당**(2026-12-02 사용자 결정), 설계 [World 편집 기반](../WorldEditing.ko.md) WE1·WE2 | 풀림(2026-12-08 확인): `Actor::GetEntityGuid`·`World::FindActorByEntityId`·`EntityRef`(WE1a·WE2). 명령 대상은 handle이고 영속 ID는 전달 계층이 바꾼다([18장](18-SelectionAndCommands/README.ko.md) STD25) | ST4c·ST4d, ST9 |
-| SP-WD2 | World 필드의 편집 경로. 예: `SceneComponent` 변환 필드가 `ReadOnly`이고 엔진 런타임 헤더에 `ROCKS_SETTER`가 없다 | [컴포넌트 도입](../ComponentCatalog/README.ko.md), 엔진 런타임 — **이 문서 세션 담당**, 설계 [World 편집 기반](../WorldEditing.ko.md) WE3 | 없음(속성 경로 편집이 거부될 것으로 보인다 — 실행으로 확인하지 않았다) | ST6(실제 컴포넌트), ST9 |
+| SP-WD2 | World 필드의 편집 경로. 예: `SceneComponent` 변환 필드가 `ReadOnly`이고 엔진 런타임 헤더에 `ROCKS_SETTER`가 없다 | [컴포넌트 도입](../ComponentCatalog/README.ko.md), 엔진 런타임 — **이 문서 세션 담당**, 설계 [World 편집 기반](../WorldEditing.ko.md) WE3 | 풀림(2026-12-09 확인): WE3a `relativeTransform` setter·WE3b 공통 필드 setter·`Apply`·통지([World 편집 기반](../WorldEditing.ko.md) 개정 8). 파생 컴포넌트 필드는 카탈로그 순서대로 | ST6(실제 컴포넌트), ST9 |
 | SP-WD3 | 편집 World 복제와 session 격리(입력 scope·clock) | 전체 계획 22.6절 | 복제 표지·접근 문맥 조각만 있다. World 복제 API는 미확인 | ST10 |
 | SP-NG1 | 노드 그래프의 Transaction 연결과 그래프 화면 | [노드 그래프](../NodeGraph/14-Stages.ko.md) NG4–NG7 | 미착수(NG0–NG3 완료) | ST12 |
 | SP-SK1 | 스크립트 재적재, 언어 서버 연결, 레벨 스크립트 명령 | [Sparks 재적재](../SparksReload.ko.md), [언어 서버](../SparksLanguage/13-LanguageServer.ko.md), [레벨 스크립트](../LevelScript.ko.md) | 미확인 | ST12 |

@@ -36,10 +36,23 @@ public:
     static Result<graphics::PipelineHandle>
     CreateLinePipeline(graphics::Device& device, render::ShaderSet& shaders,
                        graphics::PixelFormat format) noexcept;
-    // 배경을 캡처한 텍스처에 화면 좌표 기준의 가우스 필터를 적용한다.
+    // 흐림 사슬 결과를 흐림 명령 사각형에 둥근 모서리 덮임으로 합성한다(Docs/Design/UiToolkit
+    // 18.9절 4 — UiBackdropBlur.rsf).
     static Result<graphics::PipelineHandle>
     CreateBlurPipeline(graphics::Device& device, render::ShaderSet& shaders,
                        graphics::PixelFormat format) noexcept;
+    // liquid glass를 SDF 모양 굴절·반사광으로 합성한다(Docs/Design/UiToolkit 43.5절 — UiGlass.rsf).
+    static Result<graphics::PipelineHandle>
+    CreateGlassPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                        graphics::PixelFormat format) noexcept;
+    // Dual Kawase 사슬 pass다(18.9절 3 — 네 표본 줄이기·같은 크기, 두 배 키우기). 정점 버퍼 없는
+    // 전체화면 삼각형(RenderBase FullscreenTriangleVertex)으로 그린다.
+    static Result<graphics::PipelineHandle>
+    CreateBlurResamplePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                               graphics::PixelFormat format) noexcept;
+    static Result<graphics::PipelineHandle>
+    CreateBlurUpsamplePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                               graphics::PixelFormat format) noexcept;
 };
 
 } // namespace rocks::ui

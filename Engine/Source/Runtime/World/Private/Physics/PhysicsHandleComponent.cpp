@@ -4,8 +4,8 @@
 #include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
-#include <World/Physics/ConstraintDrives.h>
-#include <World/Physics/ConstraintLimits.h>
+#include <Collision/ConstraintDrives.h>
+#include <Collision/ConstraintLimits.h>
 #include <World/Physics/ConstraintState.h>
 #include <World/Physics/PhysicsConstraintDesc.h>
 #include <World/Physics/PhysicsHandleComponent.generated.h>

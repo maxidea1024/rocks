@@ -1,0 +1,75 @@
+#pragma once
+
+#include <Core/Error.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+
+namespace rocks::ui {
+class CommandList;
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+// 문맥 하나에 넣을 수 있는 문맥 객체 수다(패널 하나 + 선택 같은 몇 개면 넉넉하다).
+inline constexpr usize MenuContextCapacity = 4;
+
+// 채우기 문맥이다(Docs/Design/RocksStrata 25장 STD79 — UE FToolMenuContext). 명령 항목이 찾을
+// 명령 목록과, 동적 묶음·동작이 찾을 형식 있는 문맥 객체를 나른다. 문맥 객체 형식 T는
+// `static constexpr StringView MenuContextName`을 둔다(형식 표지 — 템플릿 정적 주소는 DLL마다
+// 달라 모듈 사이에서 같은 형식을 알아보지 못한다). 값으로 복사된다(하위 메뉴가 열 때 쓴다) —
+// 가리키는 명령 목록·객체는 그 메뉴가 닫힐 때까지 살아야 한다.
+//
+// 사용 예(Outliner 문맥 메뉴):
+//   MenuFillContext context;
+//   context.commands = commands_.Get();
+//   (void)context.Add(*this);                    // OutlinerView::MenuContextName = "OutlinerView"
+//   registry.Fill("LevelEditor.Outliner.ContextMenu", menu, context);
+//   // 동적 묶음: if (OutlinerView* view = context.Find<OutlinerView>()) { ... }
+class MenuFillContext {
+public:
+    // 명령 항목이 찾을 명령 목록이다(없으면 명령 항목은 Warning 뒤 빠진다).
+    const ui::CommandList* commands = nullptr;
+
+    // 문맥 객체를 더한다. 같은 형식이 이미 있으면 AlreadyExists, 가득 차면 CapacityExceeded다.
+    template <class T>
+    Result<void> Add(T& object) noexcept {
+        if (Find<T>() != nullptr) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        if (count_ == MenuContextCapacity) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        items_[count_] = Item{T::MenuContextName, &object};
+        ++count_;
+        return Result<void>::Success();
+    }
+
+    // 형식 T의 문맥 객체다(없으면 null).
+    template <class T>
+    T* Find() const noexcept {
+        for (usize index = 0; index < count_; ++index) {
+            if (items_[index].name == T::MenuContextName) {
+                return static_cast<T*>(items_[index].object);
+            }
+        }
+
+        return nullptr;
+    }
+
+    usize Count() const noexcept {
+        return count_;
+    }
+
+private:
+    struct Item {
+        StringView name{};
+        void* object = nullptr;
+    };
+
+    Item items_[MenuContextCapacity]{};
+    usize count_ = 0;
+};
+
+} // namespace rocks::editor

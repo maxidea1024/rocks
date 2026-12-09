@@ -221,13 +221,13 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
       temp_(settings.tempAllocatorBytes),
       jobs_(scheduler, JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers), activations_(allocator),
       contacts_(*this, allocator), ignoreKeys_(allocator), ignoreCounts_(allocator),
-      slots_(allocator), freeSlots_(allocator), constraints_(allocator),
-      freeConstraints_(allocator), sharedShapes_(allocator), pendingResults_(allocator),
-      kinematicTargets_(allocator), kinematicMoving_(allocator), wakeEventBodies_(allocator),
-      wakeEvents_(allocator), transitionData_(allocator), transitionAwake_(allocator),
-      pendingImpulses_(allocator), frameForces_(allocator), slept_(allocator), moved_(allocator),
-      contactHits_(allocator), takenContactHits_(allocator), brokenNotices_(allocator),
-      takenBrokenNotices_(allocator),
+      apiIgnoreKeys_(allocator), endPhysics_(allocator), slots_(allocator), freeSlots_(allocator),
+      constraints_(allocator), freeConstraints_(allocator), sharedShapes_(allocator),
+      pendingResults_(allocator), kinematicTargets_(allocator), kinematicMoving_(allocator),
+      wakeEventBodies_(allocator), wakeEvents_(allocator), transitionData_(allocator),
+      transitionAwake_(allocator), pendingImpulses_(allocator), frameForces_(allocator),
+      slept_(allocator), moved_(allocator), contactHits_(allocator), takenContactHits_(allocator),
+      brokenNotices_(allocator), takenBrokenNotices_(allocator),
       minDeltaVelocityForHitEvents_(static_cast<double>(settings.minDeltaVelocityForHitEvents)),
       maxAngularVelocityDegrees_(static_cast<double>(settings.maxAngularVelocity)),
       maxAngularVelocityRadians_(
@@ -313,7 +313,7 @@ JoltPhysicsScene::FindSlot(PhysicsBodyHandle body) const noexcept {
 
 Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& desc) noexcept {
     AssertNotStepping();
-    if (!desc.worldTransform.IsValid()) {
+    if (!desc.worldTransform.IsValid() || desc.bodyIndex < NoBodyIndex) {
         return Result<PhysicsBodyHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -349,6 +349,9 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     BodyPart root;
     root.component = desc.component;
     root.actor = desc.actor;
+    root.bodyIndex = desc.bodyIndex;
+    root.boneName = desc.boneName;
+    root.multiBodyOverlap = desc.multiBodyOverlap;
     root.count = desc.geometry.Size();
     root.mass = mass;
     root.collisionEnabled = desc.collision.collisionEnabled;
@@ -526,7 +529,8 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
         ++notifyBodies_;
     }
 
-    slot.queuedTarget = false;
+    // queuedTarget은 그대로 둔다: 지운 body의 항목이 목록에 남았을 수 있고(다음 step이 버린다), 그
+    // 표지를 지우면 같은 칸 번호가 목록에 두 번 들어간다.
     slot.hasTarget = false;
     slot.movedLastStep = false;
     return Result<PhysicsBodyHandle>::Success(PhysicsBodyHandle{index, slot.generation});
@@ -612,10 +616,17 @@ void JoltPhysicsScene::SetBodyTransform(PhysicsBodyHandle body, const Transform&
         // 다음 step이 MoveKinematic으로 속도를 준다(3.3절). teleport·step 없는 장면은 속도 0.
         if (simulates_ && mode == TeleportMode::None) {
             if (!slot.hasTarget) {
-                // 목록에 한 번만 넣고, 다음 step에 움직임 목록에 옮길 용량도 함께 잡는다.
-                const bool queued =
-                    slot.queuedTarget || (kinematicTargets_.TryPushBack(body.index) &&
-                                          kinematicMoving_.TryReserve(kinematicTargets_.Size()));
+                // 목록에 한 번만 넣고, 다음 step에 움직임 목록에 옮길 용량도 함께 잡는다. 용량을
+                // 잡지 못하면 넣은 항목을 뺀다(목록과 표지가 어긋나지 않게).
+                bool queued = slot.queuedTarget;
+                if (!queued && kinematicTargets_.TryPushBack(body.index)) {
+                    queued =
+                        static_cast<bool>(kinematicMoving_.TryReserve(kinematicTargets_.Size()));
+                    if (!queued) {
+                        (void)kinematicTargets_.TryPopBack();
+                    }
+                }
+
                 if (!queued) {
                     // 목표를 기록하지 못하면 teleport로 둔다(속도 없이 도착 — 할당 실패 한정).
                     bodies.SetPositionAndRotation(slot.body, position, rotation,
@@ -633,6 +644,9 @@ void JoltPhysicsScene::SetBodyTransform(PhysicsBodyHandle body, const Transform&
 
             slot.targetPosition = position;
             slot.targetRotation = rotation;
+            // 고정 스텝 루프 안(Fixed hook)에서 준 목표는 그 스텝에 닿고, 루프 밖 목표는 남은
+            // 스텝에 나눈다(3.3절 PMD34). 마지막에 준 쪽을 따른다.
+            slot.targetSplits = !inFixedStepLoop_;
             bodies.SetPositionAndRotation(slot.body, position, rotation,
                                           JPH::EActivation::DontActivate);
             return;
@@ -1987,6 +2001,10 @@ void JoltPhysicsScene::EmitContactPair(Span<const ContactNotice> group) noexcept
         hit.hit.blockingHit = true;
         hit.hit.component = other.component;
         hit.hit.actor = other.actor;
+        hit.hit.item = other.bodyIndex;
+        hit.hit.boneName = other.boneName;
+        hit.hit.myItem = me.bodyIndex;
+        hit.hit.myBoneName = me.boneName;
         // 재질: hit는 상대 쪽, self는 my 쪽이다(UE NotifyHit — 7.1.32절 PH7b3).
         {
             // step 밖(게임 스레드)이라 잠그지 않고 읽는다(같은 우선순위 잠금 둘은 Jolt assert).
@@ -2047,7 +2065,7 @@ void JoltPhysicsScene::MarkMoved(JPH::uint64 userData) noexcept {
     }
 }
 
-void JoltPhysicsScene::ApplyKinematicTargets(float seconds) noexcept {
+void JoltPhysicsScene::ApplyKinematicTargets(float seconds, uint32 remainingFrameSteps) noexcept {
     JPH::BodyInterface& bodies = system_.GetBodyInterfaceNoLock();
     // 지난 step에 움직였고 이번 step에 목표가 없는 Kinematic은 멈춘다(Jolt 속도가 남는다 — 3.3절의
     // "현재 자세로 MoveKinematic"과 같은 결과).
@@ -2061,25 +2079,49 @@ void JoltPhysicsScene::ApplyKinematicTargets(float seconds) noexcept {
     }
 
     // kinematicMoving_ 용량은 목표를 넣을 때 kinematicTargets_만큼 잡았으므로 아래 넣기는 실패하지
-    // 않는다.
+    // 않는다. 목표는 이번 프레임에 남은 스텝에 나눈다(PMD34 — 남은 이동의 1/remaining, 위치는 lerp·
+    // 회전은 slerp라 k번째 스텝이 시작과 목표 사이 k/N 지점이다). 닿지 않은 목표는 목록에 남는다.
+    const uint32 frameRemaining = remainingFrameSteps > 1 ? remainingFrameSteps : 1;
     kinematicMoving_.Clear();
+    usize kept = 0;
     for (uint32 index : kinematicTargets_) {
         BodySlot& slot = slots_[index];
-        slot.queuedTarget = false;
         if (!slot.live || !slot.hasTarget) {
+            slot.queuedTarget = false;
             continue;
         }
 
+        // 질의용으로 목표에 둔 자세를 이 step 시작 자세로 되돌린다.
         bodies.SetPositionAndRotation(slot.body, slot.startPosition, slot.startRotation,
                                       JPH::EActivation::DontActivate);
-        bodies.MoveKinematic(slot.body, slot.targetPosition, slot.targetRotation, seconds);
-        slot.hasTarget = false;
+        // Fixed hook이 준 목표는 이 스텝에 닿는다.
+        const uint32 remaining = slot.targetSplits ? frameRemaining : 1;
+        const float fraction = 1.0f / static_cast<float>(remaining);
+        JPH::RVec3 position = slot.targetPosition;
+        JPH::Quat rotation = slot.targetRotation;
+        if (remaining > 1) {
+            position = slot.startPosition + (slot.targetPosition - slot.startPosition) * fraction;
+            rotation = slot.startRotation.SLERP(slot.targetRotation, fraction).Normalized();
+        }
+
+        bodies.MoveKinematic(slot.body, position, rotation, seconds);
         if (kinematicMoving_.TryPushBack(index)) {
             slot.movedLastStep = true;
         }
+
+        if (remaining > 1) {
+            // 다음 step은 여기서 이어 간다(목표는 그대로).
+            slot.startPosition = position;
+            slot.startRotation = rotation;
+            kinematicTargets_[kept++] = index;
+            continue;
+        }
+
+        slot.hasTarget = false;
+        slot.queuedTarget = false;
     }
 
-    kinematicTargets_.Clear();
+    (void)kinematicTargets_.TryResize(kept);
 }
 
 void JoltPhysicsScene::CollectMovedBodies() noexcept {
@@ -2126,6 +2168,11 @@ Result<Span<const MovedBody>> JoltPhysicsScene::TakeMovedBodies() noexcept {
         // 같으므로 써도 바뀌지 않는다).
         BodySlot& slot = slots_[handle.index];
         slot.pendingResult = false;
+        // articulated body는 컴포넌트에 쓰지 않는다(컴포넌트가 end physics에서 읽는다 — 9.4절).
+        if (slot.parts[0].bodyIndex != NoBodyIndex) {
+            continue;
+        }
+
         MovedBody moved;
         moved.component = slot.component;
         moved.location = FromJoltPosition(bodies.GetPosition(slot.body), origin_);
@@ -2137,7 +2184,7 @@ Result<Span<const MovedBody>> JoltPhysicsScene::TakeMovedBodies() noexcept {
     return Result<Span<const MovedBody>>::Success(moved_.View());
 }
 
-Result<void> JoltPhysicsScene::Step(float seconds) noexcept {
+Result<void> JoltPhysicsScene::Step(float seconds, uint32 remainingFrameSteps) noexcept {
     if (!(seconds > 0.0f) || !math::IsFinite(seconds)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -2147,10 +2194,11 @@ Result<void> JoltPhysicsScene::Step(float seconds) noexcept {
     struct StepCall {
         JoltPhysicsScene* scene;
         float seconds;
+        uint32 remainingFrameSteps;
         JPH::EPhysicsUpdateError error;
     };
 
-    StepCall call{this, seconds, JPH::EPhysicsUpdateError::None};
+    StepCall call{this, seconds, remainingFrameSteps, JPH::EPhysicsUpdateError::None};
     // 반발 문턱 = 가속도 문턱 × step dt(UE Chaos — PBDCollisionContainerSolver.cpp:89, 7.1.15절).
     // dt가 바뀔 때만 다시 넣는다.
     if (seconds != restitutionStepSeconds_) {
@@ -2178,7 +2226,7 @@ Result<void> JoltPhysicsScene::Step(float seconds) noexcept {
                 auto& step = *static_cast<StepCall*>(context);
                 // 대기 충격량·MoveKinematic의 속도 계산도 같은 FP 환경에서 한다.
                 step.scene->ApplyPendingImpulses();
-                step.scene->ApplyKinematicTargets(step.seconds);
+                step.scene->ApplyKinematicTargets(step.seconds, step.remainingFrameSteps);
                 step.scene->UpdateSlerpVelocityTargets();
                 step.scene->MarkSolvingConstraints();
                 step.error = step.scene->system_.Update(step.seconds, CollisionStepsPerStep,
