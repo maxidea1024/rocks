@@ -4,6 +4,7 @@
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/RenderView.h>
+#include <Shared/VelocityLayout.h>
 
 #include "AmbientOcclusionSampling.h"
 
@@ -207,6 +208,112 @@ float CombinedPixel(const AmbientOcclusionReferenceInputs& inputs, const GtaoPar
                           detail::AoSaturate(sceneDepth * parameters.fadeMul + parameters.fadeAdd));
     return ao;
 }
+
+// floor를 정수 texel로 바꾼다(GtaoTemporalTexelLimit로 잘라 결정적). 정수 가까이면 uncertain을
+// 세운다.
+int32 TemporalFloor(float coordinate, bool& uncertain) noexcept {
+    const float floored = platform::PlatformMath::Floor(coordinate);
+    const float fraction = coordinate - floored;
+    if (fraction < AmbientOcclusionTieTolerance || fraction > 1.0f - AmbientOcclusionTieTolerance) {
+        uncertain = true;
+    }
+
+    const float limited =
+        floored < -GtaoTemporalTexelLimit
+            ? -GtaoTemporalTexelLimit
+            : (floored > GtaoTemporalTexelLimit ? GtaoTemporalTexelLimit : floored);
+    return static_cast<int32>(limited);
+}
+
+int32 WrapTexel(int32 texel, int32 size) noexcept {
+    const int32 wrapped = texel % size;
+    return wrapped < 0 ? wrapped + size : wrapped;
+}
+
+float ClampHlsl(float value, float low, float high) noexcept {
+    const float raised = value > low ? value : low;
+    return raised < high ? raised : high;
+}
+
+// 시간 필터 한 픽셀의 계산 상태다(셰이더 GtaoTemporal* 함수와 같은 순서).
+struct TemporalPixel {
+    const GtaoTemporalParameters& parameters;
+    const GtaoTemporalReferenceInputs& inputs;
+    IntVec2 extent;
+    bool uncertain = false;
+
+    // UE ReprojectPos다(이전 UV). velocity texel은 extent로 자른다. checked면 floor 경계를 본다.
+    Vec2 Reproject(Vec2 uv, float deviceZ, bool checked) noexcept {
+        const Vec2 inverse = parameters.invBufferSize;
+        const float halfX = static_cast<float>(parameters.rectSize.x) * 0.5f;
+        const float halfY = static_cast<float>(parameters.rectSize.y) * 0.5f;
+        const Vec2 scale(halfX * inverse.x, -halfY * inverse.y);
+        const Vec2 bias((halfX + static_cast<float>(parameters.rectMin.x)) * inverse.x,
+                        (halfY + static_cast<float>(parameters.rectMin.y)) * inverse.y);
+        const Vec2 screen((uv.x - bias.x) / scale.x, (uv.y - bias.y) / scale.y);
+        const float position[4] = {screen.x, screen.y, deviceZ, 1.0f};
+        float prevClip[4];
+        for (int32 column = 0; column < 4; ++column) {
+            float sum = 0.0f;
+            for (int32 row = 0; row < 4; ++row) {
+                sum += position[row] * parameters.clipToPrevClip[row][column];
+            }
+
+            prevClip[column] = sum;
+        }
+
+        Vec2 prevScreen(prevClip[0] / prevClip[3], prevClip[1] / prevClip[3]);
+        if (!parameters.velocityMissing && !inputs.velocity.IsEmpty()) {
+            bool edge = false;
+            const int32 vx = detail::ClampTexel(
+                TemporalFloor(uv.x * static_cast<float>(extent.x), edge), extent.x);
+            const int32 vy = detail::ClampTexel(
+                TemporalFloor(uv.y * static_cast<float>(extent.y), edge), extent.y);
+            uncertain = uncertain || (checked && edge);
+            const Vec2 encoded = inputs.velocity[TexelIndex(extent, vx, vy)];
+            if (encoded.x < VelocityNotWrittenMarker) {
+                prevScreen = Vec2(screen.x - -2.0f * encoded.x, screen.y - 2.0f * encoded.y);
+            }
+        }
+
+        return Vec2(prevScreen.x * parameters.prevScaleBias.x + parameters.prevScaleBias.z,
+                    prevScreen.y * parameters.prevScaleBias.y + parameters.prevScaleBias.w);
+    }
+
+    // 이력 texel 하나다(밖이면 흰색 — UE border).
+    float History(int32 x, int32 y) const noexcept {
+        const IntVec2 size = parameters.historySize;
+        if (x < 0 || y < 0 || x >= size.x || y >= size.y) {
+            return GtaoTemporalHistoryBorder;
+        }
+
+        return inputs.history[TexelIndex(size, x, y)];
+    }
+
+    // UE ReadHistoryClamp다(수동 bilinear, texel마다 clamp).
+    float ReadHistoryClamp(Vec2 uv, float minAo, float maxAo) const noexcept {
+        const Vec2 size(static_cast<float>(parameters.historySize.x),
+                        static_cast<float>(parameters.historySize.y));
+        const Vec2 pixel(uv.x * size.x - 0.5f, uv.y * size.y - 0.5f);
+        const Vec2 floored(platform::PlatformMath::Floor(pixel.x),
+                           platform::PlatformMath::Floor(pixel.y));
+        const Vec2 fraction(pixel.x - floored.x, pixel.y - floored.y);
+        bool ignored = false;
+        const int32 x0 = TemporalFloor(floored.x, ignored);
+        const int32 y0 = TemporalFloor(floored.y, ignored);
+        const float weights[4] = {(1.0f - fraction.x) * (1.0f - fraction.y),
+                                  fraction.x * (1.0f - fraction.y),
+                                  (1.0f - fraction.x) * fraction.y, fraction.x * fraction.y};
+        const float taps[4] = {History(x0, y0), History(x0 + 1, y0), History(x0, y0 + 1),
+                               History(x0 + 1, y0 + 1)};
+        float result = 0.0f;
+        for (int32 index = 0; index < 4; ++index) {
+            result += weights[index] * ClampHlsl(taps[index], minAo, maxAo);
+        }
+
+        return result;
+    }
+};
 
 } // namespace
 
@@ -503,6 +610,124 @@ bool ComputeGtaoUpsampleReference(const GtaoParameters& parameters, Span<const f
             const usize index = TexelIndex(extent, x, y);
             out[index] = result;
             uncertain[index] = pixelUncertain ? 1 : 0;
+        }
+    }
+
+    return true;
+}
+
+GtaoTemporalParameters ComputeGtaoTemporalParameters(const GtaoParameters& gtao,
+                                                     const Mat4d& clipToPrevClip,
+                                                     bool velocityMissing, IntVec2 historyExtent,
+                                                     IntVec2 historyRectMin,
+                                                     IntVec2 historyRectSize) noexcept {
+    GtaoTemporalParameters parameters;
+    for (int32 row = 0; row < 4; ++row) {
+        for (int32 column = 0; column < 4; ++column) {
+            parameters.clipToPrevClip[row][column] =
+                static_cast<float>(clipToPrevClip.At(row, column));
+        }
+    }
+
+    parameters.rectMin = gtao.rectMin;
+    parameters.rectSize = gtao.rectSize;
+    parameters.invBufferSize = gtao.invBufferSize;
+    const IntVec2 extent(historyExtent.x > 0 ? historyExtent.x : 1,
+                         historyExtent.y > 0 ? historyExtent.y : 1);
+    const float halfX = static_cast<float>(historyRectSize.x) * 0.5f;
+    const float halfY = static_cast<float>(historyRectSize.y) * 0.5f;
+    const float extentX = static_cast<float>(extent.x);
+    const float extentY = static_cast<float>(extent.y);
+    parameters.prevScaleBias = Vec4(halfX / extentX, -halfY / extentY,
+                                    (halfX + static_cast<float>(historyRectMin.x)) / extentX,
+                                    (halfY + static_cast<float>(historyRectMin.y)) / extentY);
+    parameters.historySize = extent;
+    parameters.blendWeight = gtao.temporalBlendWeight;
+    parameters.velocityMissing = velocityMissing;
+    return parameters;
+}
+
+bool ComputeGtaoTemporalReference(const GtaoTemporalParameters& parameters,
+                                  const GtaoTemporalReferenceInputs& inputs, IntVec2 extent,
+                                  Span<float> out, Span<uint8> uncertain) noexcept {
+    const usize count = TexelCount(extent);
+    const IntVec2 historySize = parameters.historySize;
+    if (!ValidExtent(extent) || !ValidExtent(historySize) || inputs.input.Size() < count ||
+        inputs.sceneDepth.Size() < count || out.Size() < count || uncertain.Size() < count ||
+        inputs.history.Size() < TexelCount(historySize) ||
+        (!inputs.inputUncertain.IsEmpty() && inputs.inputUncertain.Size() < count) ||
+        (!inputs.velocity.IsEmpty() && inputs.velocity.Size() < count)) {
+        return false;
+    }
+
+    GtaoParameters rect;
+    rect.rectMin = parameters.rectMin;
+    rect.rectSize = parameters.rectSize;
+    const RectRange range = ClippedRect(rect, extent);
+    const auto clampX = [&](int32 x) noexcept {
+        return x < range.minX ? range.minX : (x >= range.maxX ? range.maxX - 1 : x);
+    };
+    const auto clampY = [&](int32 y) noexcept {
+        return y < range.minY ? range.minY : (y >= range.maxY ? range.maxY - 1 : y);
+    };
+    const Vec2 inverse = parameters.invBufferSize;
+    for (int32 y = range.minY; y < range.maxY; ++y) {
+        for (int32 x = range.minX; x < range.maxX; ++x) {
+            TemporalPixel pixel{parameters, inputs, extent};
+            Vec2 uv((static_cast<float>(x) + 0.5f) * inverse.x,
+                    (static_cast<float>(y) + 0.5f) * inverse.y);
+            uv = Vec2(uv.x + inverse.x * GtaoQuarterOffset, uv.y + inverse.y * GtaoQuarterOffset);
+            // 새 AO는 texel 좌표 p + 0.625의 bilinear다(사각형으로 자름 — 30.4절 RS7c3b).
+            const int32 x1 = clampX(x + 1);
+            const int32 y1 = clampY(y + 1);
+            const auto at = [&](int32 tx, int32 ty) noexcept {
+                return inputs.input[TexelIndex(extent, tx, ty)];
+            };
+            const float top = detail::LerpHlsl(at(x, y), at(x1, y), GtaoTemporalInputFarWeight);
+            const float bottom =
+                detail::LerpHlsl(at(x, y1), at(x1, y1), GtaoTemporalInputFarWeight);
+            const float newAo = detail::LerpHlsl(top, bottom, GtaoTemporalInputFarWeight);
+            if (!inputs.inputUncertain.IsEmpty()) {
+                const usize corners[4] = {TexelIndex(extent, x, y), TexelIndex(extent, x1, y),
+                                          TexelIndex(extent, x, y1), TexelIndex(extent, x1, y1)};
+                for (const usize corner : corners) {
+                    pixel.uncertain = pixel.uncertain || inputs.inputUncertain[corner] != 0;
+                }
+            }
+
+            const float deviceZ = inputs.sceneDepth[TexelIndex(extent, x, y)];
+            const Vec2 prevUv = pixel.Reproject(uv, deviceZ, false);
+            const Vec2 pixelVelocity(uv.x - prevUv.x, uv.y - prevUv.y);
+            const float velocityMagnitude =
+                detail::AoSaturate(platform::PlatformMath::Sqrt(Dot(pixelVelocity, pixelVelocity)) *
+                                   GtaoTemporalVelocityScale);
+            bool edge = false;
+            const int32 dx =
+                WrapTexel(TemporalFloor(prevUv.x * static_cast<float>(extent.x), edge), extent.x);
+            const int32 dy =
+                WrapTexel(TemporalFloor(prevUv.y * static_cast<float>(extent.y), edge), extent.y);
+            const float destDeviceZ = inputs.sceneDepth[TexelIndex(extent, dx, dy)];
+            const Vec2 reprojected = pixel.Reproject(prevUv, destDeviceZ, true);
+            pixel.uncertain = pixel.uncertain || edge;
+            const Vec2 destVelocity(prevUv.x - reprojected.x, prevUv.y - reprojected.y);
+            const float difference =
+                (pixelVelocity.x - destVelocity.x) + (pixelVelocity.y - destVelocity.y);
+            const float compare =
+                1.0f - detail::AoSaturate(math::Abs(difference) * GtaoTemporalVelocityScale);
+            const float rangeValue = detail::LerpHlsl(GtaoTemporalRange, 0.0f, velocityMagnitude);
+            const float minAo = detail::AoSaturate(newAo - rangeValue);
+            const float maxAo = detail::AoSaturate(newAo + rangeValue);
+            const float historyPrev = pixel.ReadHistoryClamp(prevUv, minAo, maxAo);
+            bool thisEdge = false;
+            const int32 hx = TemporalFloor(uv.x * static_cast<float>(historySize.x), thisEdge);
+            const int32 hy = TemporalFloor(uv.y * static_cast<float>(historySize.y), thisEdge);
+            pixel.uncertain = pixel.uncertain || thisEdge;
+            const float historyThis = ClampHlsl(pixel.History(hx, hy), minAo, maxAo);
+            const float history = detail::LerpHlsl(historyThis, historyPrev, compare);
+            const usize index = TexelIndex(extent, x, y);
+            out[index] =
+                detail::AoSaturate(detail::LerpHlsl(history, newAo, parameters.blendWeight));
+            uncertain[index] = pixel.uncertain ? 1 : 0;
         }
     }
 

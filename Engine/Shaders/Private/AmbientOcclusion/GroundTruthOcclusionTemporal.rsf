@@ -1,0 +1,143 @@
+// Deferred GTAO 시간 필터 CS다(엔진 셰이더 타입 GtaoTemporalFilterCompute — Docs/Design/Renderer 30.4절 RS7c3b, UE
+// PostProcessAmbientOcclusion.usf GTAOTemporalFilterCS·GTAOTemporalFilterPSAndCS). 장면 픽셀 pix의 UV는 (pix + 0.5) ÷
+// extent + 0.125 ÷ extent다. CPU 참조 Renderer/GroundTruthOcclusion.cpp ComputeGtaoTemporalReference가 같은 순서로
+// float 계산한다.
+//
+// Rocks 차이: 샘플러 대신 정수 Load다 — 입력 bilinear(UE clamp)는 texel 좌표 p + 0.625라 축마다 0.875·0.125 lerp이고
+// texel은 장면 사각형으로 자른다(RS7c3a upsample 규칙). 깊이 point(UE AM_Wrap)는 extent로 wrap, velocity point는 extent로
+// 자르고, 이력 point(UE border 흰색)는 이력 텍스처 밖을 1로 읽는다. velocity가 없는 view는 표지 bit로 카메라 이동만 쓴다(UE
+// 검정 velocity). Combined·공간 필터·upsample과 상수 묶음이 달라 원문을 나눈다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GtaoTemporalConstants.rsh"
+#include "/Engine/Private/AmbientOcclusion/AmbientOcclusionCommon.rsh"
+#include "/Engine/Shared/VelocityLayout.h"
+
+// 픽셀 UV에 더하는 texel 비율(UE QuarterOffset)이다.
+static const float GtaoQuarterOffset = 0.125;
+// 이력 허용 범위(UE lerp(0.1, 0, 속도 크기))·속도와 velocity 비교 배율(UE × 100)·입력 bilinear 먼 texel 가중·이력 밖
+// 값(UE border 흰색)이다.
+static const float GtaoTemporalRange = 0.1;
+static const float GtaoTemporalVelocityScale = 100.0;
+static const float GtaoTemporalInputFarWeight = 0.125;
+static const float GtaoTemporalHistoryBorder = 1.0;
+// control.x 표지 bit(velocity 없음)와 floor를 정수로 바꾸기 전 한계(2^24)다.
+static const uint GtaoTemporalFlagNoVelocity = 1u;
+static const float GtaoTemporalTexelLimit = 16777216.0;
+#define GTAO_TEMPORAL_GROUP_SIDE 8
+
+int GtaoTemporalFloor(float coordinate) {
+    return (int)clamp(floor(coordinate), -GtaoTemporalTexelLimit, GtaoTemporalTexelLimit);
+}
+
+// texel을 [0, size)로 wrap한다(UE AM_Wrap). floor 결과는 ±2^24 안이라 size의 배수를 더해 양수로 만든 뒤 uint
+// 나머지를 쓴다(부호 있는 나머지는 FXC가 막는다 — 값은 같다).
+int GtaoTemporalWrap(int texel, int size) {
+    const uint width = uint(size);
+    const uint offset = width * ((uint(GtaoTemporalTexelLimit) + width - 1u) / width);
+    return int(uint(texel + int(offset)) % width);
+}
+
+bool GtaoTemporalInsideRect(int2 pixel) {
+    const int4 rect = GtaoTemporal.rect;
+    return pixel.x >= rect.x && pixel.y >= rect.y && pixel.x < rect.x + rect.z && pixel.y < rect.y + rect.w;
+}
+
+// 장면 사각형을 extent로 자른 끝(포함)이다.
+int2 GtaoTemporalRectLast(int2 extent) {
+    return min(GtaoTemporal.rect.xy + GtaoTemporal.rect.zw, extent) - int2(1, 1);
+}
+
+// UE ReprojectPos다(이전 UV).
+float2 GtaoTemporalReproject(float2 uv, float deviceZ, int2 extent) {
+    const float2 inverse = GtaoTemporal.extents.xy;
+    const float2 halfSize = float2(GtaoTemporal.rect.zw) * 0.5;
+    const float2 scale = float2(halfSize.x * inverse.x, -halfSize.y * inverse.y);
+    const float2 bias = float2((halfSize.x + float(GtaoTemporal.rect.x)) * inverse.x,
+                               (halfSize.y + float(GtaoTemporal.rect.y)) * inverse.y);
+    const float2 screen = (uv - bias) / scale;
+    const float4 prevClip = mul(float4(screen, deviceZ, 1.0), GtaoTemporal.clipToPrevClip);
+    float2 prevScreen = prevClip.xy / prevClip.w;
+    if ((GtaoTemporal.control.x & GtaoTemporalFlagNoVelocity) == 0u) {
+        const int2 texel = clamp(int2(GtaoTemporalFloor(uv.x * float(extent.x)), GtaoTemporalFloor(uv.y * float(extent.y))),
+                                 int2(0, 0), extent - int2(1, 1));
+        const float4 encoded = sceneVelocity.Load(int3(texel, 0));
+        if (encoded.x < VelocityNotWrittenMarker) {
+            prevScreen = screen - float2(-2.0 * encoded.x, 2.0 * encoded.y);
+        }
+    }
+
+    return prevScreen * GtaoTemporal.prevScaleBias.xy + GtaoTemporal.prevScaleBias.zw;
+}
+
+// 이력 texel 하나다(밖이면 흰색).
+float GtaoTemporalHistory(int2 texel) {
+    const int2 size = int2(GtaoTemporal.extents.zw);
+    if (texel.x < 0 || texel.y < 0 || texel.x >= size.x || texel.y >= size.y) {
+        return GtaoTemporalHistoryBorder;
+    }
+
+    return history.Load(int3(texel, 0)).r;
+}
+
+// UE ReadHistoryClamp다(수동 bilinear, texel마다 clamp).
+float GtaoTemporalReadHistoryClamp(float2 uv, float minAo, float maxAo) {
+    const float2 pixel = uv * GtaoTemporal.extents.zw - 0.5;
+    const float2 floored = floor(pixel);
+    const float2 fraction = pixel - floored;
+    const int2 base = int2(GtaoTemporalFloor(floored.x), GtaoTemporalFloor(floored.y));
+    const float weights[4] = {(1.0 - fraction.x) * (1.0 - fraction.y), fraction.x * (1.0 - fraction.y),
+                              (1.0 - fraction.x) * fraction.y, fraction.x * fraction.y};
+    const float taps[4] = {GtaoTemporalHistory(base), GtaoTemporalHistory(base + int2(1, 0)),
+                           GtaoTemporalHistory(base + int2(0, 1)), GtaoTemporalHistory(base + int2(1, 1))};
+    float result = 0.0;
+    for (int index = 0; index < 4; ++index) {
+        result += weights[index] * clamp(taps[index], minAo, maxAo);
+    }
+
+    return result;
+}
+
+[numthreads(GTAO_TEMPORAL_GROUP_SIDE, GTAO_TEMPORAL_GROUP_SIDE, 1)]
+void GtaoTemporalFilterCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 pixel = GtaoTemporal.rect.xy + int2(id.xy);
+    const int2 extent = AoDepthSize();
+    if (!GtaoTemporalInsideRect(pixel) || pixel.x >= extent.x || pixel.y >= extent.y) {
+        return;
+    }
+
+    const float2 inverse = GtaoTemporal.extents.xy;
+    float2 uv = (float2(pixel) + 0.5) * inverse;
+    uv = uv + inverse * GtaoQuarterOffset;
+    // 새 AO(texel 좌표 p + 0.625의 bilinear, 사각형으로 자름)다.
+    const int2 last = GtaoTemporalRectLast(extent);
+    const int2 next = min(pixel + int2(1, 1), last);
+    const float top = lerp(downsampledAo.Load(int3(pixel, 0)).r, downsampledAo.Load(int3(next.x, pixel.y, 0)).r,
+                           GtaoTemporalInputFarWeight);
+    const float bottom = lerp(downsampledAo.Load(int3(pixel.x, next.y, 0)).r, downsampledAo.Load(int3(next, 0)).r,
+                              GtaoTemporalInputFarWeight);
+    const float newAo = lerp(top, bottom, GtaoTemporalInputFarWeight);
+
+    const float deviceZ = sceneDepth.Load(int3(pixel, 0));
+    const float2 prevUv = GtaoTemporalReproject(uv, deviceZ, extent);
+    const float2 pixelVelocity = uv - prevUv;
+    const float velocityMagnitude = saturate(sqrt(dot(pixelVelocity, pixelVelocity)) * GtaoTemporalVelocityScale);
+    // 목적지 velocity는 이전 UV의 깊이(extent로 wrap)로 다시 재투영한 차다.
+    const int2 destTexel =
+        int2(GtaoTemporalWrap(GtaoTemporalFloor(prevUv.x * float(extent.x)), extent.x),
+             GtaoTemporalWrap(GtaoTemporalFloor(prevUv.y * float(extent.y)), extent.y));
+    const float destDeviceZ = sceneDepth.Load(int3(destTexel, 0));
+    const float2 destVelocity = prevUv - GtaoTemporalReproject(prevUv, destDeviceZ, extent);
+    const float2 difference = pixelVelocity - destVelocity;
+    const float compare = 1.0 - saturate(abs(difference.x + difference.y) * GtaoTemporalVelocityScale);
+
+    const float rangeValue = lerp(GtaoTemporalRange, 0.0, velocityMagnitude);
+    const float minAo = saturate(newAo - rangeValue);
+    const float maxAo = saturate(newAo + rangeValue);
+    const float historyPrev = GtaoTemporalReadHistoryClamp(prevUv, minAo, maxAo);
+    const int2 size = int2(GtaoTemporal.extents.zw);
+    const int2 thisTexel = int2(GtaoTemporalFloor(uv.x * float(size.x)), GtaoTemporalFloor(uv.y * float(size.y)));
+    const float historyThis = clamp(GtaoTemporalHistory(thisTexel), minAo, maxAo);
+    const float blended = lerp(lerp(historyThis, historyPrev, compare), newAo, asfloat(GtaoTemporal.control.y));
+    const float result = saturate(blended);
+    aoTarget[pixel] = float4(result, result, result, result);
+}

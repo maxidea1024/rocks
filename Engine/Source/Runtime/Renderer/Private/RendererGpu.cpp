@@ -624,7 +624,6 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     ambientOcclusion_ = Move(ambientOcclusion);
     ambientOcclusionOpen_ = ambientOcclusionOpen;
     ambientOcclusionMissingReported_ = false;
-    ambientOcclusionGtaoReported_ = false;
     platform::AtomicStore(&ambientOcclusionBindFailures_, 0u);
     ambientOcclusionDisabledReported_ = false;
     ambientOcclusionForwardPrepassReported_ = false;
@@ -754,6 +753,16 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestTemporal.Clear();
     scene.previousTemporal.Clear();
+    for (const GtaoHistoryEntry& entry : scene.latestGtaoHistory) {
+        if (auto pushed = retired.TryPushBack(entry.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "GTAO history handle {Index} could not be handed back for retire: {Error}",
+                       entry.handle.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.latestGtaoHistory.Clear();
+    scene.previousGtaoHistory.Clear();
     // sky light capture 결과(30.2절 RS7a2)다.
     const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance};
     for (const RenderHandle handle : skyHandles) {
@@ -1205,6 +1214,18 @@ RendererHzbHandles RendererGpu::LatestHzb(RenderSceneId scene, ViewId view) cons
     }
 
     return RendererHzbHandles{};
+}
+
+RenderHandle RendererGpu::LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept {
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const GtaoHistoryEntry& entry : buffers->latestGtaoHistory) {
+            if (entry.view == view) {
+                return entry.handle;
+            }
+        }
+    }
+
+    return RenderHandle{};
 }
 
 Result<void> RendererGpu::PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept {
@@ -2270,8 +2291,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     buffers.temporalExposure.Clear();
     // retired 자리를 먼저 확보한다 — 넘기는 도중 실패하면 넘긴 handle이 latest에 남아 다음 프레임에
     // 다시 retire되거나 import된다.
-    if (auto reserved = retired.TryReserve(retired.Size() + buffers.latestExposure.Size() +
-                                           buffers.latestTemporal.Size());
+    if (auto reserved =
+            retired.TryReserve(retired.Size() + buffers.latestExposure.Size() +
+                               buffers.latestTemporal.Size() + buffers.latestGtaoHistory.Size());
         !reserved) {
         return reserved;
     }
@@ -2326,6 +2348,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestTemporal.Clear();
+    // 직전 GTAO 이력(30.4절 RS7c3b): 이번 프레임에도 있고 이어지며(historyReset 아님) handle이
+    // Ready인 view만. 크기가 바뀌어도 이어 쓴다(자기 extent·사각형으로 읽는다).
+    buffers.previousGtaoHistory.Clear();
+    for (const GtaoHistoryEntry& entry : buffers.latestGtaoHistory) {
+        auto state = handles.State(entry.handle);
+        const bool ready = state && state.Value() == RenderResourceState::Ready;
+        for (const RenderViewResult& view : frameViews) {
+            if (ready && view.view.id == entry.view && !view.historyReset) {
+                if (auto pushed = buffers.previousGtaoHistory.TryPushBack(entry); !pushed) {
+                    Log::Error(LogRenderer,
+                               "GTAO history of view {Index} dropped (the list could not grow): "
+                               "{Error}",
+                               entry.view.slot.index, ErrorCodeName(pushed.Error()));
+                }
+            }
+        }
+
+        // 위에서 자리를 확보했다.
+        (void)retired.TryPushBack(entry.handle);
+    }
+
+    buffers.latestGtaoHistory.Clear();
     // 장면 자원: GPU Scene(import, RGBA32Float typed SRV)과 InstanceIndices(그래프 버퍼, R32Uint
     // typed SRV). 모든 pass가 같은 값을 읽는다.
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
@@ -3668,15 +3712,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Success();
             }
 
-            if (aoPlan.gtao && !ambientOcclusionGtaoReported_) {
-                // GTAO 시간 필터는 RS7c3b다 — 그 전에는 공간 필터까지만 그린다(30.4절 RS7c3a, UE
-                // r.GTAO.TemporalFilter 0과 같은 결과). Forward+는 UE처럼 GTAO가 없다(CL:530).
-                Log::Warning(LogRenderer,
-                             "GTAO ambient occlusion is drawn without its temporal filter, which "
-                             "is not implemented yet; the occlusion is noisier than intended");
-                ambientOcclusionGtaoReported_ = true;
-            }
-
             if (aoRandom.IsNull()) {
                 auto random = CreateAmbientOcclusionRandomTexture(graph, aoRandom_.View());
                 if (!random) {
@@ -3702,6 +3737,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             ao.view.hzbSize = finalHzb.size;
             ao.post = &view.view.post;
             ao.frameIndex = view.view.frameIndex;
+            // GTAO 시간 필터 입력(30.4절 RS7c3b — velocity는 historyReset view에 없다).
+            ao.velocity = output.velocity;
+            ao.clipToPrevClip = view.clipToPrevClip;
+            if (aoPlan.gtao) {
+                for (const GtaoHistoryEntry& entry : buffers.previousGtaoHistory) {
+                    if (entry.view == view.view.id) {
+                        auto history = graph.ImportTexture(entry.handle, "GtaoHistory");
+                        if (!history) {
+                            return Result<void>::Failure(history.Error());
+                        }
+
+                        ao.gtaoHistory = history.Value();
+                        ao.gtaoHistoryExtent = entry.extent;
+                        ao.gtaoHistoryRectMin = entry.rectMin;
+                        ao.gtaoHistoryRectSize = entry.rectSize;
+                    }
+                }
+            }
+
             ao.bindings = &bindings;
             ao.bindFailures = &ambientOcclusionBindFailures_;
             auto passes = AddAmbientOcclusionPasses(graph, cache, *shaders_, ambientOcclusion_, ao);
@@ -3716,6 +3770,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.ambientOcclusionStep[1] = passes.Value().step[1];
             output.ambientOcclusionGtaoCombined = passes.Value().gtaoCombined;
             output.ambientOcclusionGtaoFiltered = passes.Value().gtaoFiltered;
+            output.ambientOcclusionGtaoTemporal = passes.Value().gtaoTemporal;
+            if (!passes.Value().gtaoTemporal.IsNull()) {
+                auto historyHandle = graph.ExportTexture(passes.Value().gtaoTemporal);
+                if (!historyHandle) {
+                    return Result<void>::Failure(historyHandle.Error());
+                }
+
+                if (auto pushed = buffers.latestGtaoHistory.TryPushBack(
+                        GtaoHistoryEntry{view.view.id, historyHandle.Value(), aoPlan.scene.extent,
+                                         view.view.viewRectMin, view.view.renderSize});
+                    !pushed) {
+                    (void)retired.TryPushBack(historyHandle.Value());
+                    return pushed;
+                }
+            }
+
             return Result<void>::Success();
         };
         // base pass(23.5절): 장면 색을 지우고 Draw section 전부를 머티리얼 셰이더로 그린다. prepass
