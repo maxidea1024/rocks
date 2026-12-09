@@ -40,6 +40,8 @@
 - 개정 81(2026-12-07): 28.4절 RS5c distortion 설계 — 특성 버전 3 `usesDistortion`, 소스 define·Refraction 입력, Distortion 타입·그리기 항목, 누적(UE legacy 식, 셰이더 깊이 버림)·적용 pass, CPU 참조·시험. RS5d–RS5e는 28.5절.
 - 개정 82(2026-12-07): 28.4절 RS5c 구현 기록 — 누적 텍스처는 SceneColor 크기, 깊이 Load 좌표·하늘 깊이, 적용 pass의 Copy·Load bilinear, self-test 하한(덮음 256·바뀜 64)과 장치 여섯 통과.
 - 개정 83(2026-12-07): 28.5절 RS5d sky atmosphere 설계 — d1·d2·d3 나눔, desc 변환(UE FAtmosphereSetup), 대기 광원 선택·원반·지면 transmittance, view 상수 slot `SkyAtmosphere`, LUT 넷(RGBA16Float, 크기·표본 수 UE 기본), Load bilinear 표본, 하늘 pass(안개 앞, One·SrcAlpha), 투명 AP, CPU 참조·시험. RS5e는 28.6절, 후속 RS-T13.
+- 개정 141(2026-12-09): RS7d1b3 리뷰 반영(30.5절) — decal object 방향 X축, actor 위치 하위 부분, 직교 cameraVector UE대로, Modulate·AlphaComposite 시험 머티리얼.
+- 개정 140(2026-12-09): RS7d2 설계 세부(30.5절) — d2a·d2b 나눔, view decal 목록(그릴 수 없는 머티리얼 Warning), 머티리얼 GPU의 decal PS, BeforeLighting pass(128개 구간, 읽기 전용 깊이 + SRV, 그리기 상태).
 - 개정 139(2026-12-09): RS7d1b3b(30.5절) — decal 셰이더 타입 다섯·stage 판정·묶음 완결, `ShaderTypeDomainSpecific`(EC3 제외), `DecalConstants`, decal 원문·공급, 시험 머티리얼 넷과 쿠킹 컴파일 확인.
 - 개정 138(2026-12-09): RS7d1b3a(30.5절) — 문맥 함수 `TransformTangentNormalToWorld`, decal tangent 공간 노멀, 표면 노멀 입력 경로 교체.
 - 개정 137(2026-12-09): RS7d1b2 리뷰 반영(30.5절) — decal 방향 부호 차이 기록, 수명 alpha double 계산, fade 중간값·블렌드 표·정렬 시험 보강.
