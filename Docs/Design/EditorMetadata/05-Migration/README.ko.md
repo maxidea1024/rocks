@@ -33,3 +33,4 @@
 - [5.27 AudioAssets — 모듈레이션](5.27-AudioModulation.ko.md)
 - [5.28 SoundGraph — 에셋·노드 속성](5.28-SoundGraph.ko.md)
 - [5.29 에셋 공용 — AssetRuntime·CurveAtlas·LevelAssets·MeshSource](5.29-AssetRuntimeSmall.ko.md)
+- [5.30 Texture — 텍스처 에셋·색 설정·임포트 옵션](5.30-Texture.ko.md)
