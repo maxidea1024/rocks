@@ -133,6 +133,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.SetPendingLoads(packet.changes.pendingLoads);
     // 반사 capture(30.3절 RS7b — 제거 → 추가 → 값 교체)다.
     scene.ReflectionCaptures().Apply(packet.changes);
+    // decal(30.5절 RS7d — 제거 → 추가 → 값 교체)이다.
+    scene.Decals().Apply(packet.changes);
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
     ApplyMaterialChanges();

@@ -6,6 +6,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <AssetDatabase/AtomicFileWrite.h>
+#include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <ToolElements/Logs/OutputLog.h>
@@ -191,13 +192,15 @@ void CheckOutputLog(const ShellContent& content, const ShellOutputLog& outputLog
     expect(shown, "the Output Log panel shows the marker line at Info");
 }
 
-// 에셋 검사다(22.4절 6): 세션이 엔진 전용으로 열렸고 색인을 게시했으며(revision 0 아님), 셸 타입
-// 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가 통과한다. 조작은 하지
-// 않는다(엔진 콘텐츠를 바꾸지 않는다).
+// 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
+// (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
+// 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
 void CheckAssets(const ShellContent& content, ShellExtensions& extensions, ShellAssets& assets,
-                 const auto& expect) noexcept {
+                 bool scratchProject, const auto& expect) noexcept {
     EditorAssetSession& session = assets.Session();
-    expect(session.IsOpen() && session.IsEngineOnly(), "the asset session is open engine-only");
+    expect(session.IsOpen() && !session.IsEngineOnly(), "the asset session is open with a project");
+    expect(session.IsOpen() && !session.Layout().ContentDirectory(AssetMount::Engine).IsEmpty(),
+           "the /Engine content is mounted");
     expect(session.Revision() != 0, "the asset index has been published");
     const auto hasType = [&assets](StringView name) noexcept {
         return assets.Types()
@@ -207,7 +210,8 @@ void CheckAssets(const ShellContent& content, ShellExtensions& extensions, Shell
     expect(hasType(LevelAssetToolName), "the shell type session has the level asset type");
     expect(hasType(PrefabAssetToolName), "the shell type session has the prefab asset type");
     expect(extensions.PanelCount() != 0, "a feature module registered a panel extension");
-    expect(extensions.RunSelfChecks(*content.area), "the panel extension checks pass");
+    expect(extensions.RunSelfChecks(*content.area, {.scratchProject = scratchProject}),
+           "the panel extension checks pass");
 }
 
 } // namespace
@@ -215,8 +219,8 @@ void CheckAssets(const ShellContent& content, ShellExtensions& extensions, Shell
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        const ShellContent& content, const PanelRegistry& panels,
                        ShellLayout& layout, const ShellOutputLog& outputLog, LogSystem* logs,
-                       const ui::MenuBar* menu, ShellExtensions& extensions,
-                       ShellAssets& assets) noexcept {
+                       const ui::MenuBar* menu, ShellExtensions& extensions, ShellAssets& assets,
+                       bool scratchProject) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -242,7 +246,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckPixels(image.View(), background, content, *menu, expect);
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, outputLog, logs, expect);
-    CheckAssets(content, extensions, assets, expect);
+    CheckAssets(content, extensions, assets, scratchProject, expect);
     if (!passed) {
         return ExitCode(ShellExit::SelfTestFailed);
     }

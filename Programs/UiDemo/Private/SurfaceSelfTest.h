@@ -16,7 +16,8 @@ int VerifyWidgetSurfaces(Allocator& allocator, LaneUiRenderer& renderer,
 // 본다(18.4절).
 int VerifyShaderReload(LaneUiRenderer& renderer, render::RenderLane& lane) noexcept;
 // 숨은 창의 스왑 체인으로 창 pass 규칙(UI만 그리면 present 한 번, 첫 pass Load 거부, Load인데
-// 크기가 다르면 거부)을 본다(18.4절 — RenderBase 8절 "스왑체인 공유 설계").
+// 크기가 다르면 거부)과 창 pass 안 배경 흐림 복사(실패 0)를 본다(18.4절 — RenderBase 8절
+// "스왑체인 공유 설계").
 int VerifyWindowPresents(Allocator& allocator, LaneUiRenderer& renderer,
                          render::RenderLane& lane) noexcept;
 

@@ -8,10 +8,17 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetOperationGroup.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
+
+namespace rocks {
+
+class AssetImporterTable;
+
+} // namespace rocks
 
 namespace rocks::editor {
 
@@ -116,6 +123,15 @@ public:
     // path를 file(절대 OS 경로 — 새 원본 전체)로 다시 임포트한다("Reimport with New File").
     // 나머지는 Reimport와 같다.
     Result<void> ReimportWithFile(StringView path, StringView file, DoneCallback&& onDone) noexcept;
+    // paths(OS 경로) 가운데 확장자 기본 임포터가 있는 파일 수다(23.5절 세부 5 — OS 끌기 놓을 곳
+    // 판정, STD54: 파일을 읽지 않고 번역기도 부르지 않는다). 확장자는 마지막 경로 성분의 마지막 점
+    // 뒤(Path::Extension)이고 대소문자를 가리지 않는다. 확장자 없는 경로(디렉터리 이름 포함)는
+    // 세지 않는다.
+    //
+    // 사용 예:
+    //   const usize count = AssetBrowserActions::CountImportableFiles(*importers, files->Paths());
+    static usize CountImportableFiles(const AssetImporterTable& importers,
+                                      Span<const String> paths) noexcept;
 
 private:
     // 수명 표지다(prompter 콜백이 약하게 쥔다).

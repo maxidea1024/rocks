@@ -86,10 +86,11 @@ public:
 
     // OS 파일 끌기를 켠다(33.13·36.10절 DT3 — 기본 끔). 창을 더하기 전에 부른다 — Add가 창마다 OS
     // drop·drag 처리기를 건다. 단계는 그 창 Application의 외부 끌기(BeginExternalDrag·Update·Leave·
-    // Drop)로 가서 요소의 OnDragEnter·OnDragOver·OnDrop이 받고, 연산은 OsFileDragOperation(드롭 때
-    // 경로)이다. OS 효과는 받아들임(복사만 — 36.9절)이다. 끄는 중(Step이 돌지 않는 OS 모달
-    // 루프)에는 루트의 하위 그리기 revision이 바뀌었거나 세션이 시작·끝날 때만 그 창만 바로 그린다.
-    // 끄는 동안 요소 콜백이 그 창을 Remove하면 다음 Step에서 뺀다.
+    // Drop)로 가서 요소의 OnDragEnter·OnDragOver·OnDrop이 받고, 연산은 OsFileDragOperation(Win64는
+    // Enter부터, 다른 플랫폼은 드롭 때 경로 — 36.10절 개정 4)이다. OS 효과는 받아들임(복사만
+    // — 36.9절)이다. 끄는 중(Step이 돌지 않는 OS 모달 루프)에는 루트의 하위 그리기 revision이
+    // 바뀌었거나 세션이 시작·끝날 때만 그 창만 바로 그린다. 끄는 동안 요소 콜백이 그 창을
+    // Remove하면 다음 Step에서 뺀다.
     //
     // 사용 예:
     //   windows.SetOsFileDragEnabled(true);   // 요소는 OsFileDragOperation을 OnDragOver·OnDrop에서

@@ -1,6 +1,6 @@
 ## 23. 임포트·재임포트(ST8c 상세 설계)
 
-ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝트 콘텐츠로 임포트하고, 임포트한 에셋을 원본에서 다시 임포트한다. 진입점은 셋이다: 도구 막대 Import 단추(OS 파일 열기 대화상자), 탐색기에서 끌어 놓기, 문맥 메뉴(Import·Reimport·Reimport with New File). 진행 표시는 SP-AP3을 기다린다(23.7절). 상태: 개정 7(2026-12-09 — ST8c4 화면 세부: 시스템 모달 서비스 STD59, 단추·메뉴·필터·끌어 놓기, 단계 ST8c4a–d). 개정 6(ST8c3 흐름 세부, ST8c2 리뷰 반영: 시스템 모달 범위). 개정 5(ST8c1 리뷰 반영: 닫기 전 사전 검사). 개정 4(DesktopDialogs API 세부). 개정 3(임포트 undo 전 닫기). 개정 2(교차검증 반영). 개정 1(설계).
+ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝트 콘텐츠로 임포트하고, 임포트한 에셋을 원본에서 다시 임포트한다. 진입점은 셋이다: 도구 막대 Import 단추(OS 파일 열기 대화상자), 탐색기에서 끌어 놓기, 문맥 메뉴(Import·Reimport·Reimport with New File). 진행 표시는 SP-AP3을 기다린다(23.7절). 상태: 개정 9(2026-12-09 — ST8c4d self-test 세부: 셸 self-test 프로젝트, PanelSelfCheckContext, 임포트 검사 순서). 개정 8(ST8c4c OS 끌어 놓기 세부: Win64 Enter 경로, 자산 판 놓을 곳, 바닥줄 힌트). 개정 7(ST8c4 화면 세부: 시스템 모달 서비스 STD59, 단추·메뉴·필터·끌어 놓기, 단계 ST8c4a–d). 개정 6(ST8c3 흐름 세부, ST8c2 리뷰 반영: 시스템 모달 범위). 개정 5(ST8c1 리뷰 반영: 닫기 전 사전 검사). 개정 4(DesktopDialogs API 세부). 개정 3(임포트 undo 전 닫기). 개정 2(교차검증 반영). 개정 1(설계).
 
 ### 23.1 확인한 사실
 
@@ -19,6 +19,8 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
 | 에디터 에셋 세션은 임포터 표 없이 서비스를 연다(`EditorAssetSession::Open` 주석 "임포터 없음 — ST8c") | `EditorBackend/AssetEditing/EditorAssetSession.h` | 세션 설정에 임포터 표·번역기를 더한다 |
 | 되돌리기 기록 단계는 Move·Duplicate·Delete 셋이다. 복제 되돌리기는 사본을 휴지통으로(같은 기록의 사본 id를 peers로), 다시 하기는 휴지통에서 되살리기다. 종류를 가르는 곳: 세션 `UndoStep`·`RedoStep`·`CollectPeers`·`TouchedPath`·undo의 "휴지통 파일 없는 사본 단계 빼기", 기록부의 redo 목록 정리·상한 때 휴지통 지우기(`AssetOperationHistory.cpp`), 화면 `OperationText`·`HistoryLabel`·`CollectReplaySelect`·`Classify`(undo ReferencedBy → ReferencedSince) | `AssetOperationStep.h`, `EditorAssetOperations.cpp`, `AssetOperationHistory.cpp`, `AssetBrowserActions.cpp` | 임포트로 만든 패키지도 같은 방식으로 되돌린다(새 종류 Import — 위 자리 모두) |
 | OS 파일 끌기는 `UiWindowSet::SetOsFileDragEnabled(true)`로 켜야 창마다 처리기가 걸리고, 요소는 `OsFileDragOperation`을 `OnDragOver`·`OnDrop`에서 받는다. Strata 셸은 아직 켜지 않는다(UiDemo만 켠다). `OleInitialize`는 Win64 창이 OS 끌기를 켤 때만 부른다 | `UiWindowHost/Window/UiWindowSet.h`, `PlatformWindow/Private/Win64/Win64Window.cpp` | 셸이 끌기를 켠다. 파일 열기 대화상자는 COM 초기화를 끌기에 기대지 않는다 |
+| Win64 OLE 대상(`Win64FileDropTarget`)은 경로를 Drop에서만 읽는다 — DragEnter는 파일 형식만 본다. 그래서 끄는 동안 `OsFileDragOperation::Paths()`가 비어 확장자로 판정할 수 없다. UE `FWindowsWindow::DragEnter`는 `DecipherOLEData`로 Enter에서 CF_HDROP 이름을 읽는다 | `PlatformWindow/Private/Win64/Win64FileDropTarget.cpp`, `Common/OsFileDragSession.h` | DragEnter에서 이름을 읽어 세션 Enter에 넘긴다(UiToolkit 36.10 개정 4) |
+| 끌기 Over는 안쪽부터 bubble하고 응답한 요소에서 멈춘다. Enter·Leave는 경로 포함으로 정해져 자식 행 위에서도 부모는 Leave를 받지 않는다. 외부 끌기는 장식이 없다(OS 커서만) | `UiFramework/Private/Application/ApplicationDragDrop.cpp`, UiToolkit 36.10 | 자산 판 강조는 행이 받을 때 본체가 지운다. 파일 수는 바닥줄에 쓴다 |
 | 엔진에 OS 파일 열기 대화상자가 없다(검색: `IFileOpenDialog`·`GetOpenFileName`·`FileDialog` 없음). `PlatformWindow`는 창 OS 핸들(`NativeHandle`)을 준다 | `PlatformWindow/Window.h` | 새 Developer 모듈로 만든다(STD55) |
 | 논리 경로 구성 요소 규칙은 Core `ValidateNameComponent`(1–64 byte NFC, L*·N*·M*·'_'·'-', 첫 문자 L*·N*, Windows 예약 이름 거부)다. 규칙에 맞게 이름을 고치는 함수는 UnrealExchange 비공개 `AppendCleanComponent`(받지 않는 문자 '_', 첫 문자 접두, 예약 이름 접두, NFC, 길이 넘거나 규칙 때문에 바뀌면 해시 접미 — NFC만 달라진 것은 바뀜이 아니다)뿐이다 | `Core/Text/NameComponent.h`, `UnrealExchange/Private/ExchangePaths.cpp` | 파일 이름 → 에셋 이름 정리를 Core로 올려 둘이 함께 쓴다(공용 유틸리티를 두 번 만들지 않는다) |
 | 원본 루트(프로젝트 원본 폴더 표) 밖의 절대 경로 원본은 기록에 절대 경로로 남고 서비스가 경고 `AbsoluteSourcePath`를 낸다 | `AssetService.h` Import 주석 | 탐색기에서 넣는 흔한 경우라 매번 Warning이면 로그가 쌓인다(STD56) |
@@ -70,7 +72,7 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
 ### 23.5 화면(ST8c4)
 
 - 도구 막대 Import 단추(아이콘 + "Import", 툴팁 "Import files into the current folder"), 빈 자리 메뉴 "Import to '{Folder}'...", 에셋 메뉴 "Reimport"·"Reimport with New File...". 모든 문구는 `Loc`.
-- OS 끌어 놓기: 셸이 `SetOsFileDragEnabled(true)`. 빈 자리·폴더 카드·트리 폴더 행이 `OsFileDragOperation`을 받는다(받는 파일 수로 힌트 — `AssetBrowserDropHint` 재사용, Loc "AssetBrowser.Drop.Import" `{Count, plural, one {Import # file} other {Import # files}}`). 받지 못하는 곳(All·`/Engine`·받을 파일 없음)은 거부 표시다.
+- OS 끌어 놓기: 셸이 `SetOsFileDragEnabled(true)`. 빈 자리·폴더 카드·트리 폴더 행이 `OsFileDragOperation`을 받는다. 대상 표시는 `AssetBrowserDropHint` 재사용(폴더 카드·트리 폴더 행은 그 행, 빈 자리는 자산 판 전체 — UiToolkit 36.2.2). 받는 파일 수는 바닥줄(footer)에 쓴다(Loc "AssetBrowser.Drop.Import" `{Count, plural, one {Import # file} other {Import # files}}` — 외부 끌기는 장식이 없다). 받지 못하는 곳(All·`/Engine`·받을 파일 없음)은 거부 표시다.
 - 끝나면 모델을 다시 만들고 select를 고른다(22장 동작 완료와 같은 길).
 - 파일 열기 대화상자는 시스템 모달 서비스로 연다(STD59 — STD55 개정 6의 범위를 서비스로 구체화).
 
@@ -81,7 +83,18 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
 3. **파일 열기 흐름**: 누르면 보기가 `SystemModalService::Post`(약한 고리 — 그 사이 보기가 사라지면 아무것도 하지 않는다)로 task를 맡긴다. task는 그때 대상 폴더를 다시 확인하고 필터를 만든 뒤 `ShowOpenFileDialog`(제목 "Import to '{Folder}'", 시작 폴더 = 패널이 기억한 마지막 임포트 폴더, 여럿 고르기)를 부른다. 필터: "All Import Files"(모든 임포터 확장자 한 목록) 다음 출력 타입마다 하나(이름 = 타입 등록 이름, 같은 출력 타입 임포터의 확장자를 합침, 확장자 없는 임포터는 뺀다, 등록 순서). 고르면 첫 파일의 폴더를 마지막 임포트 폴더로 두고 `AssetBrowserActions::Import`(끝나면 22장 동작 완료와 같은 길 — 모델 다시 만들기·select). 취소는 아무것도 하지 않는다. 대화상자 오류·시스템 모달 서비스 없음·Post 실패는 Warning과 실패 알림(General 경로 없음 — "Could not import (Unsupported)."). 대화상자 객체는 `AssetBrowserImportDialog`(Views — 요청 Prepare·Cancel, Busy면 두 번째 요청 거부, task `Run`, 필터 `BuildFilters`, 마지막 폴더)이고 보기가 SharedPtr로 쥐어 task가 약하게 잡는다. 출력 타입 이름을 풀지 못하면 임포터 이름(Warning).
 4. **메뉴**: 빈 자리 "Import to '{Folder}'..."(단추와 같은 조건·같은 흐름). 에셋 메뉴 "Reimport"(고른 것이 모두 에셋이고 색인 요약상 소유 기록 — `importRecord.present`이고 owner가 자기 id)와 "Reimport with New File..."(같은 조건에 하나만 골랐을 때 — 여럿 고르기 없는 파일 열기, 제목 "Reimport '{Name}'"). `/Engine` 에셋은 둘 다 꺼짐(읽기 전용).
 5. **ST8c4c OS 끌어 놓기**: 위 목록 둘째 줄 그대로. 받을 파일 = 세션 `FindImporter`가 아니라 확장자 기본 임포터가 있는 파일(STD54 — 끄는 동안 번역기를 부르지 않는다). 놓으면 받을 수 있는 파일만이 아니라 놓은 파일 전부를 `Import`에 넘긴다(임포터 없는 파일은 실패 목록 — 사용자가 왜 빠졌는지 안다). 대상: 빈 자리는 지금 폴더, 폴더 카드·트리 폴더 행은 그 폴더.
+   - 경로: Win64는 OLE DragEnter에서 CF_HDROP 이름을 읽어 `OsFileDragSession::Enter`에 넘긴다(이름만 — 파일 내용은 읽지 않는다, UiToolkit 36.5). 세션은 경로를 빌려 쥐고 Over의 다시 Enter에도 같은 경로를 넘긴다. Enter에서 읽지 못하면 Warning을 남기고 경로 없이 간다. Mac은 아직 드롭 때만 준다.
+   - 받을 파일 수: 경로마다 `Path::Extension`(마지막 성분의 마지막 점 뒤)으로 `AssetImporterTable::FindByExtension`이 임포터를 찾는 파일 수다(`AssetBrowserActions::CountImportableFiles` — 순수 함수, 시험한다). 확장자 없는 경로(디렉터리 포함)는 세지 않는다.
+   - 받음 조건: 대상 폴더가 `/Game` 아래, 세션 `CanImport`, 작업 없음(`IsBusy` 거짓), 파일 대화상자 대기 없음, 받을 파일 1개 이상. 끄는 동안 경로가 비면(경로를 드롭 때만 주는 플랫폼) 파일 수 조건 없이 받고 놓을 때 정한다(임포터 없는 파일은 실패 목록). 조건이 하나라도 아니면 거부다.
+   - 자산 판: 타일·목록의 `AssetBrowserScrollPanel`이 놓을 곳이다(본체가 판에 자신을 알린다). 에셋 카드·빈 곳 위에서는 bubble로 판이 받고 판 전체를 강조한다. 폴더 카드·트리 폴더 행이 받으면 bubble이 행에서 멈춰 판은 Over·Leave를 받지 못하므로 본체가 두 판의 표시를 지운다. 내부 끌기(Asset Browser 항목)는 판이 받지 않는다(지금 폴더로 옮기기는 후속).
+   - 바닥줄: 받는 Over마다 "Import N files"(N = 받을 파일 수, 경로가 비면 바꾸지 않는다), 거부·Leave·Drop이면 원래 문구다.
+   - 놓기: 놓기 직전 다시 판정하고, 경로 전부를 `StringView` 목록으로 `Import`(대상 폴더)에 넘긴다(`Import`가 경로를 복사한다 — 연산의 경로는 콜백 안에서만 유효). 결과 알림의 사용자는 끄는 사용자(외부 끌기는 0)다. 시작 실패는 Warning이다.
 6. **ST8c4d self-test**: 23.6절 목록대로. 파일 열기 대화상자는 self-test에서 열지 않는다(사람 확인) — Import 단추 켜짐 상태와 시스템 모달 Post 경로는 UiWindowHost 시험(가짜 창)으로 본다.
+   - 셸(STD58): `--self-test`에 프로젝트가 없으면 `ShellSelfTestProject`가 `Saved/RocksStrata/SelfTestProject`(현재 폴더 기준 — 스냅샷과 같은 자리)를 지우고(`DeleteDirectoryTree`) 다시 만든다 — `SelfTestProject.rocksproject`(fileVersion 1·빈 modules)와 빈 `Content`. 만들지 못하면 Error와 종료 코드 `ProjectOpenFailed`다(엔진 전용으로 물러나지 않는다). 프로젝트를 주면 그 프로젝트로 연다(Info — 임포트 실행 검사는 건너뛴다). `--snapshot`은 지금처럼 프로젝트 인자를 무시하고 엔진 전용이다(화면 기준선을 바꾸지 않는다).
+   - 셸 에셋 검사(22.4절 8 고침): 세션이 열렸고 프로젝트가 있으며(`IsEngineOnly` 거짓) `/Engine` 콘텐츠 디렉터리가 마운트됐다(`ContentDirectory(Engine)`이 비지 않음).
+   - 확장 검사 문맥: `PanelSelfCheck`는 `bool(ui::Element&, const PanelSelfCheckContext&)`다. `PanelSelfCheckContext{scratchProject}` — 참이면 self-test가 만든 버려도 되는 프로젝트라 확장 검사가 콘텐츠를 바꿔도 된다. `ShellExtensions::RunSelfChecks(area, context)`가 넘긴다.
+   - Asset Browser `SelfCheck(context)`: 처음에 Show Engine Content를 켜고(22장 검사가 엔진 콘텐츠를 본다) 끝에 처음 값으로 되돌린다(폴더·이력 되돌리기 앞). 22장 검사(트리·보기·조작) 뒤 `scratchProject`이면 임포트 검사, 아니면 Info로 건너뜀을 알린다.
+   - 임포트 검사 순서: (1) 켜짐 — `/Engine`·All에서 `CanImportHere` 거짓, `/Game`에서 참(Import 단추는 `CanImportHere`를 묶는다 — 묶음 있음도 본다). (2) 원본 — 프로젝트 `Sources/SelfTestRock.tga`(4×4 비압축 32bit TGA, `WriteFileAtomically`). (3) `/Game`(지금 폴더)에서 OS 끌기 판정을 본체에 직접 부른다(ST8a5c 끌기 검사와 같은 방식 — 라우팅·bubble은 UiFramework DT3 시험 몫): 모르는 확장자 경로는 판 Reject·바닥줄 그대로·놓기 거짓, All 행(`AssetBrowserAllViewKey`)은 Reject, TGA는 판 Accept·바닥줄 받을 파일 1, 놓기 참·바닥줄 원래대로. (4) 놓기 뒤 작업이 묻지 않고 끝났고(`IsBusy` 거짓) `/Game/SelfTestRock`이 색인에 소유 기록으로 있다. (5) Undo → 색인에서 빠짐, Redo → 다시 소유 기록, Reimport → 끝남 콜백·작업 끝·여전히 소유 기록. 각 동작은 끝남 콜백으로 끝을 확인한다(동기 — 물음이 없으면 콜백이 돌아오기 전에 불린다).
 
 ### 23.6 시험
 
@@ -90,9 +103,12 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
 - Commandlet 시험(Rocks.Commandlet.Tests): 기존 asset-import 시험이 공용 묶음으로 그대로 통과.
 - EditorTests(EditorBackend): 시험 임포터(AssetTestFixtures)로 `EditorAssetSession` 임포트 — 성공·기록 단계(주 출력 + 추가 출력)·undo가 모두 휴지통·redo가 되살림, redo 목록 정리·상한 때 Import 단계 휴지통 지우기, `/Engine` 대상 거부, 표 없는 세션 거부, 번역기 선택(시험 번역기가 고른 이름이 확장자 기본을 이긴다), 재임포트(기록 원본·새 원본·열린 dirty 출력 `Busy`와 버리기·추가 출력 닫기·기록 없는 에셋 실패), `ImportStatus` 통과.
 - EditorTests(AssetBrowser): `AssetBrowserActions` 임포트 — 이름 정리·같은 일괄 고유 이름, 기본 임포터 없는 파일 실패 목록, 충돌 답마다(Overwrite·Replace·Keep Both·Skip·Cancel·applyToAll), Overwrite·Replace 대상 dirty면 버리기를 한 번 묻기, Replace에서 새 임포트가 실패하면 옛 에셋이 되살아나고 기록에 삭제 단계가 없음, Replace가 참조로 실패하면 새 임포트를 하지 않음, 별칭 점유는 묻지 않고 Keep Both, 여러 파일 한 묶음(undo 한 번), Import 단계의 되돌리기 문구("Undo Import 'Rock'")와 고를 경로.
+- EditorTests(EditorFramework): `ShellExtensions` self-check가 문맥(`scratchProject`)을 받는다.
 - `RocksStrata --self-test`(STD58 프로젝트): Show Engine Content를 켜고 22장 검사, 작은 TGA 원본을 만들어 `/Game`에 OS 놓기 → 에셋 생김 → undo → 없어짐 → redo → 다시 생김 → Reimport → 성공, 모르는 확장자 놓기는 거부, Import 단추·메뉴 켜짐 상태(`/Game`·`/Engine`·All), 끝에 Show Engine Content 원래 값.
 - EngineTests(UiWindowHost): `PostSystemModal` — Step 끝에 돎(Step 중 Post는 그 Step 끝), 팝업 닫힘, owner 밖 창만 입력 끔·끝나면 켬, task 안 Post는 다음 Step, owner가 빠지면 주 창이 owner, 주 창 닫기 요청이면 버림, 범위 동안 live resize 그리기 무시·OS 파일 끌기 거부, task 안에서 끈 창 Remove, task 안 Post가 남으면 대기 0, `Unsupported` 창은 집합마다 Info 한 번(task 둘), 서비스 경로(요소 → `FindUiHostServices`)와 뗀 서비스 `NotFound`, 빈 task `InvalidArgument`.
 - EditorTests(AssetBrowser): `AssetBrowserImportDialog` — 필터(All 다음 타입마다, 같은 타입 합침, 확장자 없는 임포터 뺌, 타입 등록부 없으면 임포터 이름, 표 없으면 필터 없음), 요청(빈 대상·Busy·Cancel).
+- EditorTests(AssetBrowser): `CountImportableFiles` — 확장자 대소문자 무시, 확장자 없음·끝 점·디렉터리 이름 빼기, `\`·`/` 구분자, 이름 안 점(마지막 점만), 빈 목록 0.
+- EngineTests(PlatformWindow): `OsFileDragSession` Enter 경로 — Enter·다시 Enter에 같은 경로, Leave·Drop 뒤 비움.
 - 화면: `--snapshot`으로 도구 막대 Import 단추 확인(push 전). 파일 열기 대화상자·실제 탐색기 끌기는 사람 확인.
 
 ### 23.7 한계와 후속
@@ -120,6 +136,8 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-09 | ST8c4d self-test 세부(23.5절 세부 6): `ShellSelfTestProject`(지우고 다시 만듦, 실패는 종료), 스냅샷은 엔진 전용 유지, 셸 에셋 검사 고침, `PanelSelfCheckContext{scratchProject}`, Asset Browser 임포트 검사 순서(켜짐·원본·끌기 판정·놓기·undo·redo·reimport) |
+| 8 | 2026-12-09 | ST8c4c OS 끌어 놓기 세부(23.5절 세부 5): Win64 DragEnter 경로(UE `DecipherOLEData`), 받을 파일 수 `CountImportableFiles`, 받음 조건과 경로 없는 플랫폼, 자산 판 놓을 곳과 행이 받을 때 판 강조 지우기, 바닥줄 "Import N files", 시험 |
 | 7 | 2026-12-09 | ST8c4 화면 세부: STD59 시스템 모달 서비스(Step 끝 실행, 팝업 닫고 그리기, owner 밖 입력 끄기, 범위 동안 live resize·OS 끌기 무시), 23.5절 세부 1–6(Import 단추·아이콘, 파일 열기 흐름과 필터, 메뉴 켜짐 조건, 끌어 놓기 대상, self-test 범위), 시험 목록, 단계 ST8c4a–d |
 | 6 | 2026-12-08 | ST8c3 흐름 세부(23.4절 세부 1–8: 형식, 계획·실행, 충돌 갈래별 applyToAll, Replace 실패 되살리기 `RevertGroupStep`, Keep Both `FindFreePath`, 공용 `DuplicateNameSequence`, 편집 버리기 한 번, 사용자 Skip·Cancel은 실패 목록 밖, 화면 문구). ST8c2 리뷰 반영(STD55): 대화상자 동안 시스템 모달 범위(부르는 쪽 — UE `FScopedSystemModalMode`), 옵션 목록, 대화상자 없는 플랫폼도 필터 검사 먼저, HRESULT 16진, 확장자 목록 합치기. ST8c3 리뷰 반영: `failures`·STD56 문장을 구현(사용자 Skip은 목록 밖)에 맞춤, Keep Both Info 문구, 실패 아이콘, 기록되지 않은 삭제의 휴지통 경로 알림, 64 byte 이름 Keep Both 한계 |
 | 5 | 2026-12-08 | ST8c1 리뷰 반영: 임포트 undo·Reimport의 닫기 전 사전 검사(STD51 — 거부될 연산 때문에 편집을 버리지 않음), `ImportStatus`의 원본 있음만 검사(`AssetImportSourceCheck`), EditorOnly 참조자 dirty 검사, 서비스 `Busy`의 unsavedEdits 표시, 시험 보강(묶음 Replace 순서·화면 Import 라벨·고르기) |

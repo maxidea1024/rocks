@@ -134,8 +134,11 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost&
     Allocator& allocator = context.allocator;
     auto grid = UniquePtr<GalleryGrid>::TryMake(allocator, context);
     auto materials = UniquePtr<UiMaterialSample>::TryMake(allocator);
-    if (!grid || !materials) {
-        return Result<EffectsPage>::Failure(!grid ? grid.Error() : materials.Error());
+    auto assets = UniquePtr<AssetBrushSample>::TryMake(allocator);
+    if (!grid || !materials || !assets) {
+        return Result<EffectsPage>::Failure(!grid        ? grid.Error()
+                                            : !materials ? materials.Error()
+                                                         : assets.Error());
     }
 
     GalleryGrid& rows = *grid.Value();
@@ -233,6 +236,8 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost&
 
     // UI 머티리얼(Docs/Design/UiToolkit 41.15절 b7b1)이다.
     AddUiMaterialRows(context, host, rows, status, *materials.Value());
+    // 에셋 brush(Docs/Design/UiToolkit 41.16절 10항)다.
+    AddAssetBrushRows(context, host, rows, status, *assets.Value());
 
     if (!status.Ok()) {
         return Result<EffectsPage>::Failure(status.Error());
@@ -244,7 +249,7 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost&
     }
 
     return Result<EffectsPage>::Success(
-        {root.Value(), Move(grid.Value()), Move(materials.Value())});
+        {root.Value(), Move(grid.Value()), Move(materials.Value()), Move(assets.Value())});
 }
 
 } // namespace rocks::ui::gallery

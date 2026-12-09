@@ -16,8 +16,8 @@
 | ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장) | SP-UI5·SP-UI7·SP-UI8·SP-AP3 |
 | ST6 | Inspector | 대기 | — | SP-UI6·SP-RF3·SP-WD2, ST4b |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 대기 | — | SP-B3·SP-B4 |
-| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4) | SP-RN4(b), SP-AP3(c의 진행 표시) |
-| ST9 | Level 편집: Outliner, viewport, gizmo | 대기 | — | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
+| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
+| ST9 | Level 편집: Outliner, viewport, gizmo | 일부 가능 | ST9a Outliner·Level 열기·저장(SP-AS2·SP-WD1·SP-WD2 풀림 — 2026-12-09 확인) | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
 | ST10 | Tryout | 대기 | — | SP-WD3, ST9 |
 | ST11 | 통합 gate: import → edit → save → cook → run | 대기 | — | SP-B6, ST5–ST10 |
 | ST12 | 에셋 편집기(머티리얼·Widget·곡선·스크립트 등) | 대기 | — | 종류별(묶음 F) |
@@ -73,7 +73,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
-| ST9 Level 편집 | **ST9a** `Engine/Source/Editor/LevelEditor` 모듈의 Outliner(실제 World 연결, 선택·이름 바꾸기·부모 바꾸기·삭제를 backend 명령으로, UiDemo 견본 이전)와 Level 열기·저장 — 대기(SP-AS2·SP-WD1·SP-WD2, ST4c·d). **ST9b** `Engine/Source/Editor/EditorViewport` 모듈: viewport Element, 편집 카메라, 장면 그리기 — 대기(SP-RN1·SP-RN3). **ST9c** picking, gizmo, 격자, 선택 외곽선, 끌어서 배치 — 대기(SP-RN2 스펙부터) | 대기 | Level을 열어 객체를 고르고 옮기고 저장한 뒤 다시 열면 같다. viewport와 Outliner·Inspector의 선택이 같다. gizmo drag는 undo 하나다 |
+| ST9 Level 편집 | **ST9a** `Engine/Source/Editor/LevelEditor` 모듈의 Outliner(실제 World 연결, 선택·이름 바꾸기·부모 바꾸기·삭제를 backend 명령으로, UiDemo 견본 이전)와 Level 열기·저장 — 가능(SP-AS2·SP-WD1·SP-WD2·ST4c·d 끝 — ST4c4 프리팹 구조 명령만 PF3 대기, 설계 24장 — ST9a1–ST9a5). **ST9b** `Engine/Source/Editor/EditorViewport` 모듈: viewport Element, 편집 카메라, 장면 그리기 — 대기(SP-RN1·SP-RN3). **ST9c** picking, gizmo, 격자, 선택 외곽선, 끌어서 배치 — 대기(SP-RN2 스펙부터) | 대기 | Level을 열어 객체를 고르고 옮기고 저장한 뒤 다시 열면 같다. viewport와 Outliner·Inspector의 선택이 같다. gizmo drag는 undo 하나다 |
 | ST10 Tryout | **ST10a** 상세 스펙(전체 계획 22.6절 배정). **ST10b** World 복제와 session, Play·Stop. **ST10c** Pause·Resume·SingleStep, 입력 초점 전환. **ST10d** 복수 session 격리, 변경 반영 | 대기 | 전체 계획 PI01–PI06 |
 | ST11 통합 gate | Windows·macOS에서 import → edit → save → cook → run 한 줄 흐름. 쿠킹은 Strata가 쿠커 프로그램(Commandlet)을 별도 프로세스로 띄운다([빌드 타깃](../BuildTargets/03-Design/03.10-CookerModuleSet.ko.md) 3.10절). macOS 창·IME·DPI 확인 | 대기 | 전체 계획 M3 gate, UI 툴킷 UT4 완료 판정 |
 
@@ -153,3 +153,4 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST8a5b | 완료 — AssetBrowser 조작 화면: 흐름 `AssetBrowserActions`(이름 검사 `ValidateName`·실패 갈래 `Classify`·메뉴 문구 `HistoryLabel`, 여러 항목은 묶음 하나 안에서 하나씩·실패에서 멈춤, 삭제는 참조자 먼저·편집 버리기 한 번, 수명 표지)·interface `AssetBrowserPrompter`·화면 쪽 `AssetBrowserDialogPrompter`(CustomDialog 삭제 확인, MessageDialog 편집 버리기·오류), 본체 단축키(F2·Delete·Ctrl+D·Ctrl+Z·Ctrl+Y·Ctrl+Shift+Z)·문맥 메뉴(항목·빈 자리)·행 이름 편집·조작 뒤 즉시 갱신(같은 revision 알림 건너뜀)·Arrange 끝 대기 동작, 모델 `FindViewKeyByPath`·`Revision`. 시험 EditorTests `AssetBrowserActions_*` 4개, self-test 조작 검사(메뉴 켜짐·F2·Escape), snapshot 확인 | 22장 개정 16 |
 | ST8a5c | 완료 — Asset Browser 끌어 옮기기: UiFramework `ListView::SetOnRowDragDetected`(행 누름 끌기 감지, 여럿 고른 중 고른 항목 누름은 놓을 때 선택 — UE `STableRow`), 흐름 `AssetBrowserActions::CanMoveTo`·`MoveTo`(묶음 하나·실패에서 멈춤), 연산 `AssetBrowserDragOperation`(장식 확인·금지 아이콘), 폴더 트리 행·폴더 카드 놓을 곳(`AssetBrowserDropHint`), 22장 개정 17·19 — EngineTests `UiFramework_ListRowDragKeepsMultiSelection`, EditorTests `AssetBrowserActions_MoveTo`, self-test 끌기 판정, snapshot. 끌기 화면은 사람 확인 |
 | ST8a6 | 완료 — UiDemo 견본 Content Browser 삭제(`Programs/UiDemo/Private/Gallery/ContentBrowser/` 약 5.7천 줄·견본 아이콘, 갤러리 탭·배치 파일·self-test Browser 검사 — UI 세션 합의, 옮길 확인 없음: EngineTests·다른 갤러리 검사가 덮음), UI 툴킷 15·16·26장 정리, 22장 개정 21 — UiDemo 빌드·self-test. ST8a 끝 |
+| ST8c | 완료 — 임포트·재임포트 화면(23장 개정 9): ST8c1 공용 `ProductAssetImporters`·Core `AppendCleanNameComponent`·세션 `Import`·`Reimport`·`ImportStatus`·되돌리기 단계 Import, ST8c2 `DesktopDialogs`(Windows `IFileOpenDialog`), ST8c3 `AssetBrowserActions` 임포트 흐름(충돌 갈래·실패 목록), ST8c4a 시스템 모달 서비스(STD59), ST8c4b Import 단추·파일 열기·재임포트 메뉴, ST8c4c OS 끌어 놓기(Win64 DragEnter 경로·자산 판 놓을 곳·바닥줄 "Import N files"), ST8c4d self-test 프로젝트(STD58)와 놓기·undo·redo·reimport self-test. 진행 표시는 SP-AP3 대기. ST8c4b·c·d 리뷰는 리뷰어 한도로 대기 | 23장, 340d1a52a–cd1f11b2d |

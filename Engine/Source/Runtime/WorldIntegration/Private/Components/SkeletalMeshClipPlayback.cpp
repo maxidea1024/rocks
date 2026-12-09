@@ -81,6 +81,8 @@ SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip) n
     }
 
     if (!(currentClip_ == clip)) {
+        // 옛 클립의 활성 구간 이벤트를 끝낸다(UE 새 asset — 처리기는 아직 옛 클립을 본다).
+        EndClipEvents(true);
         if (auto assigned = currentClip_.TryAssign(clip); !assigned) {
             return assigned;
         }
@@ -145,8 +147,6 @@ bool SkeletalMeshComponent::IsLooping() const noexcept {
 }
 
 Result<void> SkeletalMeshComponent::SetPosition(float seconds, bool fireEvents) noexcept {
-    // 이벤트(fireEvents)는 CM7e3이다.
-    (void)fireEvents;
     if (!math::IsFinite(seconds)) {
         return component_checks::Invalid();
     }
@@ -155,8 +155,15 @@ Result<void> SkeletalMeshComponent::SetPosition(float seconds, bool fireEvents) 
         return Result<void>::Success();
     }
 
+    const float previous = clipTime_;
     clipTime_ = seconds;
     ClampClipTime();
+    // UE SetPositionWithPreviousTime(AnimSingleNodeInstance.cpp:373–391): 이전 → 새 위치 구간만
+    // (loop 없이) 담아 바로 낸다. suppressNotifyEventDispatch·일시정지와 상관없다.
+    if (fireEvents) {
+        DispatchClipEvents(previous, clipTime_ - previous, false);
+    }
+
     return Result<void>::Success();
 }
 
@@ -228,17 +235,25 @@ void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
 
     // UE ShouldTickPose(:1915): 일시정지면 시간만 진행하지 않고 pose는 지금 시간으로 평가한다
     // (RefreshBoneTransforms). 진행은 UE TickAnimation(DeltaTime × GlobalAnimRateScale)이다.
+    const float startTime = clipTime_;
+    float move = 0.0f;
     if (!pauseAnims_) {
-        AdvanceClip(static_cast<float>(context.deltaSeconds) * globalAnimRateScale_);
+        move = AdvanceClip(static_cast<float>(context.deltaSeconds) * globalAnimRateScale_);
     }
 
     EvaluateSingleNodePose();
+    // 이벤트는 진행·평가 뒤다(UE TriggerAnimNotifies — 처리기가 이번 pose를 본다). 일시정지는
+    // TickAnimation이 없어 발행도 없고(UE ShouldTickPose :1915), suppressNotifyEventDispatch면 이
+    // 프레임 구간을 버린다(활성 구간은 그대로).
+    if (!pauseAnims_ && !suppressNotifyEventDispatch_) {
+        DispatchClipEvents(startTime, move, clipLooping_);
+    }
 }
 
-void SkeletalMeshComponent::AdvanceClip(float deltaSeconds) noexcept {
+float SkeletalMeshComponent::AdvanceClip(float deltaSeconds) noexcept {
     // 클립 사본이 없으면 진행하지 않는다(UE CurrentAsset 없음).
     if (!loadedClip_) {
-        return;
+        return 0.0f;
     }
 
     // UE UpdateAssetPlayer(AnimSingleNodeInstanceProxy.cpp:597–613): 재생 중이 아니면 rate 0으로
@@ -249,10 +264,13 @@ void SkeletalMeshComponent::AdvanceClip(float deltaSeconds) noexcept {
     const float combinedRate = (clipPlaying_ ? clipPlayRate_ : 0.0f) * loadedClip_->rateScale;
     const bool reachedEnd = !clipLooping_ && ((combinedRate < 0.0f && clipTime_ <= 0.0f) ||
                                               (combinedRate > 0.0f && clipTime_ >= length));
-    clipTime_ = AdvanceClipTime(clipLooping_, deltaSeconds * combinedRate, clipTime_, length);
+    const float move = deltaSeconds * combinedRate;
+    clipTime_ = AdvanceClipTime(clipLooping_, move, clipTime_, length);
     if (reachedEnd) {
         clipPlaying_ = false;
     }
+
+    return move;
 }
 
 Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
@@ -261,14 +279,31 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     const int32 lodCount = static_cast<int32>(mesh->lods.Size());
     int32 lod = PredictedLod();
     lod = lodCount == 0 ? 0 : (lod < 0 ? 0 : (lod >= lodCount ? lodCount - 1 : lod));
-    if (lod == clipRequiredLod_) {
+    if (lod == clipRequiredLod_ && BoneVisibilityVersion() == clipRequiredVisibility_ &&
+        VisibilityBasedPoseTick() == clipRequiredPoseTick_) {
         return Result<void>::Success();
+    }
+
+    // 숨은 본(명시·부모 숨김)은 평가에서 뺀다(UE ExcludeHiddenBones :2296–2322). 단
+    // AlwaysTickPoseAndRefreshBones(기본값)는 숨은 본도 평가한다(부착·본 질의가 따라간다).
+    clipExcludedBones_.Clear();
+    const Span<const BoneVisibility> visibility =
+        VisibilityBasedPoseTick() == rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones
+            ? Span<const BoneVisibility>()
+            : BoneVisibilityStates();
+    for (usize bone = 0; bone < visibility.Size() && bone < mesh->bones.BoneCount(); ++bone) {
+        if (visibility[bone] != BoneVisibility::Visible) {
+            if (auto pushed = clipExcludedBones_.TryPushBack(static_cast<uint16>(bone)); !pushed) {
+                return pushed;
+            }
+        }
     }
 
     RequiredBonesInput input;
     input.lodRequiredBones = lodCount == 0
                                  ? clipAllBones_.View()
                                  : mesh->lods[static_cast<usize>(lod)].requiredBones.View();
+    input.excludedBones = clipExcludedBones_.View();
     if (auto built = BuildRequiredBones(mesh->bones, input, clipRequired_); !built) {
         return built;
     }
@@ -281,6 +316,8 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     }
 
     clipRequiredLod_ = lod;
+    clipRequiredVisibility_ = BoneVisibilityVersion();
+    clipRequiredPoseTick_ = VisibilityBasedPoseTick();
     return Result<void>::Success();
 }
 

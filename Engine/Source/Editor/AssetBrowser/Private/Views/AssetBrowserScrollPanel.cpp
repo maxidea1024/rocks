@@ -1,5 +1,7 @@
 #include "AssetBrowserScrollPanel.h"
 
+#include "AssetBrowserView.h"
+
 #include <Core/Math/MathUtility.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
@@ -51,6 +53,14 @@ ui::ScrollBar* AssetBrowserScrollPanel::Bar() const noexcept {
     return list_ ? list_->GetScrollBar() : nullptr;
 }
 
+void AssetBrowserScrollPanel::SetDropView(AssetBrowserView& view) noexcept {
+    dropView_ = &view;
+}
+
+void AssetBrowserScrollPanel::ResetDropHint() noexcept {
+    hint_.Reset(*this);
+}
+
 Vec2 AssetBrowserScrollPanel::ComputeDesiredSize(float) const noexcept {
     return content_ ? content_->GetDesiredSize() : Vec2{};
 }
@@ -82,6 +92,32 @@ Result<void> AssetBrowserScrollPanel::Arrange(const ui::Geometry& geometry) noex
     const float top = inverse.Apply(listGeometry.render.Apply({0, 0})).y;
     return bar_->ArrangeIfNeeded(
         geometry.MakeChild({width, listGeometry.size.y}, {1, 0, 0, 1, contentSize.x, top}, {}, {}));
+}
+
+ui::DragOverReply AssetBrowserScrollPanel::OnDragOver(const ui::DragEvent& event) noexcept {
+    return hint_.Set(*this,
+                     dropView_ ? dropView_->DragOverArea(event) : ui::DragOverReply::Unhandled);
+}
+
+void AssetBrowserScrollPanel::OnDragLeave(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    if (dropView_) {
+        dropView_->LeaveArea(event);
+    }
+}
+
+bool AssetBrowserScrollPanel::OnDrop(const ui::DragEvent& event) noexcept {
+    hint_.Reset(*this);
+    return dropView_ && dropView_->DropOnArea(event);
+}
+
+Result<void> AssetBrowserScrollPanel::OnPaintOverlay(ui::PaintList& list,
+                                                     int32 layer) const noexcept {
+    return hint_.Paint(list, layer, GetGeometry());
+}
+
+void AssetBrowserScrollPanel::ApplyStyles(const ui::UiHostServices& host) noexcept {
+    hint_.ApplyStyles(host);
 }
 
 } // namespace rocks::editor

@@ -8,6 +8,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
+#include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
@@ -32,7 +33,10 @@ enum RenderInstanceFlagBits : uint32 {
     // 움직일 수 있다(정적 조명 대상 아님).
     RenderInstanceMovable = 1u << 1,
     // 그린다(끄면 장면에 남고 그리지 않는다).
-    RenderInstanceVisible = 1u << 2
+    RenderInstanceVisible = 1u << 2,
+    // decal을 받지 않는다(UE bReceivesDecals 거짓 — 기본은 받는다, Renderer 30.5절 RS7d0). base
+    // pass가 스텐실 수신 bit를 쓰지 않고 Forward+ base pass가 DBuffer를 읽지 않는다.
+    RenderInstanceNoDecals = 1u << 3
 };
 
 struct RenderInstanceDesc {
@@ -95,6 +99,11 @@ struct SceneChangeList {
     Span<const RenderReflectionCaptureId> reflectionCaptureRemoves;
     Span<const RenderReflectionCaptureAdd> reflectionCaptureAdds;
     Span<const RenderReflectionCaptureUpdate> reflectionCaptureUpdates;
+    // decal(Docs/Design/Renderer 30.5절 RS7d — 반사 capture 다음에 제거 → 추가 → 값 교체 순으로
+    // 적용)이다.
+    Span<const RenderDecalId> decalRemoves;
+    Span<const RenderDecalAdd> decalAdds;
+    Span<const RenderDecalUpdate> decalUpdates;
     // 참이면 skyLight로 장면 sky light 값을 바꾼다(present 거짓이면 없앰).
     bool skyLightChanged = false;
     RenderSkyLightDesc skyLight;

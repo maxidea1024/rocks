@@ -3,7 +3,9 @@
 #include "../Private/Actions/AssetBrowserActions.h"
 #include "../Private/Model/AssetBrowserModel.h"
 
+#include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <Base/NumericLimits.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
 #include <Core/Text/NameComponent.h>
@@ -23,7 +25,8 @@
 // 이름("Undo Import 'Rock'"·여러 출력이면 개수), undo는 고를 것 없음, redo는 만든 패키지를 고른다.
 // 임포트 흐름(23장 23.4절 세부): 이름 정리·같은 일괄 고유 이름·임포터 없는 파일 실패 줄·묶음 하나,
 // 충돌 답마다(Overwrite·Replace·Keep Both·Skip·Cancel·applyToAll 갈래 규칙), Replace의 참조 거부·
-// 새 임포트 실패 시 되살림, 별칭 점유는 묻지 않고 Keep Both, 편집 버리기 한 번, 재임포트.
+// 새 임포트 실패 시 되살림, 별칭 점유는 묻지 않고 Keep Both, 편집 버리기 한 번, 재임포트. OS 끌기
+// 받을 파일 수(23.5절 세부 5): 확장자 기본 임포터가 있는 경로 수.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -34,6 +37,7 @@ using namespace rocks::asset_test;
 using namespace rocks::asset_database_test;
 using namespace rocks::editor_set_test;
 using namespace rocks::editor_session_test;
+using namespace rocks::import_test;
 using editor::AssetBrowserActionKind;
 using editor::AssetBrowserActionResult;
 using editor::AssetBrowserActions;
@@ -924,6 +928,35 @@ TEST(AssetBrowserActions_ImportDeferredAnswers) {
     REQUIRE(prompter.ReleaseDiscard());
     CHECK(!actions.IsBusy() && fixture.done.calls == calls + 3 &&
           fixture.fixture.ValueOf(rockId) == 9 && history.UndoCount() == records);
+}
+
+TEST(AssetBrowserActions_CountImportableFiles) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetImporterTable table(env.allocator, env.types);
+    TestImporter rock(TestImporterInfo());
+    auto token = table.Register(rock);
+    REQUIRE(token);
+    const auto count = [&](std::initializer_list<StringView> names) noexcept {
+        Array<String> paths(env.allocator);
+        for (const StringView name : names) {
+            String path(env.allocator);
+            if (!path.TryAssign(name) || !paths.TryPushBack(Move(path))) {
+                return NumericLimits<usize>::Max();
+            }
+        }
+
+        return AssetBrowserActions::CountImportableFiles(table, paths.View());
+    };
+
+    CHECK(count({}) == 0);
+    // 확장자는 대소문자를 가리지 않고, 두 구분자 모두 마지막 성분만 본다.
+    CHECK(count({"D:/Art/Rock.trock", "D:\\Art\\Stone.TROCK"}) == 2);
+    // 이름 안 점은 마지막 점만 본다. 모르는 확장자·확장자 없음·끝 점은 세지 않는다.
+    CHECK(count({"D:/Art/Rock.v2.trock", "D:/Art/Rock.trock.txt"}) == 1);
+    CHECK(count({"D:/Art/Rock", "D:/Art/Rock.", "D:/Art/Notes.txt"}) == 0);
+    // 디렉터리 이름은 확장자가 없다(점 있는 부모는 보지 않는다).
+    CHECK(count({"D:/Art.v2/Rocks", "D:/Art.trock/Rocks"}) == 0);
 }
 
 } // namespace asset_browser_actions_tests_file
