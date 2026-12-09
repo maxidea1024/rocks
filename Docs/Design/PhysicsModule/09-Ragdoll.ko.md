@@ -205,6 +205,15 @@ class PhysicsAsset final : public Asset {
 
 뼈 body의 이동·scale 갱신·운동 종류 전환·깨움·힘은 이미 있는 함수(`SetBodyTransform`·`SetBodyMotion`·`SetBodyAwake`·`ApplyBodyForce` 등)를 그대로 쓴다.
 
+**구현(PH9c)**:
+- body 번호·뼈 이름·`multiBodyOverlap`은 body 부분(루트)에 둔다. weld 자식 부분은 컴포넌트 body라 `NoBodyIndex`·None이다. `bodyIndex < NoBodyIndex`는 `InvalidArgument`다.
+- `multiBodyOverlap`은 `BodyCreateDesc`로 넘겨 body를 만들 때 값을 쓴다(UE는 질의 때 컴포넌트 값을 읽는다 — 실행 중 바꾼 값은 다음 물리 상태부터다).
+- overlap 합치기: articulated body 결과는 같은 (컴포넌트, item)의 앞 결과에 합친다(막음은 OR). 순서는 처음 나온 body handle 자리다. `PrimitiveComponent`의 overlap 장부는 지금처럼 컴포넌트 단위다(body별 begin·end overlap은 9.8절).
+- 결과 반영은 articulated body를 건너뛴다(활성 표지는 지운다). 깨움·잠듦 이벤트는 body마다 그대로다.
+- end physics 목록은 장면이 등록 순서로 쥔다(`SetEndPhysicsCallback`). `ApplyResults`가 hit 뒤 목록을 복사해 돌고, 사라진 컴포넌트를 지운다. 복사 실패는 Error 로그와 그 프레임 실패다. 물리 상태를 지울 때 해제는 등록한 컴포넌트(PH9d) 몫이다.
+- 충돌 끔 쌍: constraint 몫과 API 몫이 공용 쌍 세기(`AddIgnoreCount`·`RemoveIgnoreCount`)를 같이 쓴다. API 몫은 칸 번호 쌍 키의 정렬 표이고, `DestroyBody`의 constraint 떼기 끝에서 그 칸의 쌍을 뺀다.
+- 스텝 나눔은 3.3절이다. 나뉜 목표는 다음 스텝을 위해 목록에 남고, 스텝마다 시작 자세를 그 스텝의 중간 목표로 옮긴다.
+
 ## 9.5 SkeletalMeshComponent 래그돌 상태(PH9d)
 
 WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhysics.cpp`·`PhysAnim.cpp` 자리이고, 새 파일 `SkeletalMeshPhysics.cpp`·`SkeletalMeshPhysicsBlend.cpp`에 쓴다.

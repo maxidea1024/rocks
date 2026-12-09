@@ -284,7 +284,8 @@ TEST(PhysicsBody_ResultsWriteBackToComponent) {
 }
 
 // Kinematic(3.3절): 옮기면 body가 바로 목표에 있고, 다음 step 속도는 이동량/dt, 그다음 step은
-// 0이다. 한 Tick에 step이 셋이면 목표는 첫 step이 쓰고 끝 속도는 0이다.
+// 0이다. 한 Tick에 step이 여럿이면 목표를 스텝에 나눠(PMD34) 끝 속도는 이동량 ÷ 프레임 고정
+// 스텝 시간이고 목표에 닿는다. 다음 Tick은 정지다.
 TEST(PhysicsBody_KinematicMoveGivesStepVelocity) {
     constexpr double Offset = 100.0;
     constexpr double SecondOffset = 60.0;
@@ -314,9 +315,13 @@ TEST(PhysicsBody_KinematicMoveGivesStepVelocity) {
 
     move(Offset + SecondOffset);
     CHECK(world.Tick(ThreeStepTick));
-    const BodyKinematics stopped = fixture.Kinematics(box);
-    CHECK(stopped.linearVelocity == Vec3d::Zero());
-    CHECK(Near(stopped.location.x, Offset + SecondOffset, PositionTolerance));
+    const uint32 steps = world.LastStep().fixedSteps;
+    REQUIRE(steps > 1u);
+    const BodyKinematics split = fixture.Kinematics(box);
+    CHECK(Near(split.linearVelocity.x, SecondOffset / (StepSeconds * steps), VelocityTolerance));
+    CHECK(Near(split.location.x, Offset + SecondOffset, PositionTolerance));
+    fixture.Step(1);
+    CHECK(fixture.Kinematics(box).linearVelocity == Vec3d::Zero());
 }
 
 // teleport(TeleportPhysics)로 옮긴 Kinematic은 속도가 0이고, step하지 않는 Editor World의 Kinematic
