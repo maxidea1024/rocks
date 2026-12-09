@@ -134,7 +134,8 @@ void ShellExtensions::Detach() noexcept {
     panels_ = nullptr;
 }
 
-bool ShellExtensions::RunSelfChecks(ui::DockManager& area) noexcept {
+bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
+                                    const PanelSelfCheckContext& context) noexcept {
     if (panels_ == nullptr) {
         Log::Error(LogEditorFramework, "Shell extension self-checks ran without a panel registry");
         return false;
@@ -186,7 +187,8 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area) noexcept {
             continue;
         }
 
-        if (entry->extension.selfCheck.IsBound() && !entry->extension.selfCheck.Execute(*content)) {
+        if (entry->extension.selfCheck.IsBound() &&
+            !entry->extension.selfCheck.Execute(*content, context)) {
             passed = false;
         }
     }

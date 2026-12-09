@@ -1,6 +1,6 @@
 ## 23. 임포트·재임포트(ST8c 상세 설계)
 
-ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝트 콘텐츠로 임포트하고, 임포트한 에셋을 원본에서 다시 임포트한다. 진입점은 셋이다: 도구 막대 Import 단추(OS 파일 열기 대화상자), 탐색기에서 끌어 놓기, 문맥 메뉴(Import·Reimport·Reimport with New File). 진행 표시는 SP-AP3을 기다린다(23.7절). 상태: 개정 8(2026-12-09 — ST8c4c OS 끌어 놓기 세부: Win64 Enter 경로, 자산 판 놓을 곳, 바닥줄 힌트). 개정 7(ST8c4 화면 세부: 시스템 모달 서비스 STD59, 단추·메뉴·필터·끌어 놓기, 단계 ST8c4a–d). 개정 6(ST8c3 흐름 세부, ST8c2 리뷰 반영: 시스템 모달 범위). 개정 5(ST8c1 리뷰 반영: 닫기 전 사전 검사). 개정 4(DesktopDialogs API 세부). 개정 3(임포트 undo 전 닫기). 개정 2(교차검증 반영). 개정 1(설계).
+ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝트 콘텐츠로 임포트하고, 임포트한 에셋을 원본에서 다시 임포트한다. 진입점은 셋이다: 도구 막대 Import 단추(OS 파일 열기 대화상자), 탐색기에서 끌어 놓기, 문맥 메뉴(Import·Reimport·Reimport with New File). 진행 표시는 SP-AP3을 기다린다(23.7절). 상태: 개정 9(2026-12-09 — ST8c4d self-test 세부: 셸 self-test 프로젝트, PanelSelfCheckContext, 임포트 검사 순서). 개정 8(ST8c4c OS 끌어 놓기 세부: Win64 Enter 경로, 자산 판 놓을 곳, 바닥줄 힌트). 개정 7(ST8c4 화면 세부: 시스템 모달 서비스 STD59, 단추·메뉴·필터·끌어 놓기, 단계 ST8c4a–d). 개정 6(ST8c3 흐름 세부, ST8c2 리뷰 반영: 시스템 모달 범위). 개정 5(ST8c1 리뷰 반영: 닫기 전 사전 검사). 개정 4(DesktopDialogs API 세부). 개정 3(임포트 undo 전 닫기). 개정 2(교차검증 반영). 개정 1(설계).
 
 ### 23.1 확인한 사실
 
@@ -90,6 +90,11 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
    - 바닥줄: 받는 Over마다 "Import N files"(N = 받을 파일 수, 경로가 비면 바꾸지 않는다), 거부·Leave·Drop이면 원래 문구다.
    - 놓기: 놓기 직전 다시 판정하고, 경로 전부를 `StringView` 목록으로 `Import`(대상 폴더)에 넘긴다(`Import`가 경로를 복사한다 — 연산의 경로는 콜백 안에서만 유효). 결과 알림의 사용자는 끄는 사용자(외부 끌기는 0)다. 시작 실패는 Warning이다.
 6. **ST8c4d self-test**: 23.6절 목록대로. 파일 열기 대화상자는 self-test에서 열지 않는다(사람 확인) — Import 단추 켜짐 상태와 시스템 모달 Post 경로는 UiWindowHost 시험(가짜 창)으로 본다.
+   - 셸(STD58): `--self-test`에 프로젝트가 없으면 `ShellSelfTestProject`가 `Saved/RocksStrata/SelfTestProject`(현재 폴더 기준 — 스냅샷과 같은 자리)를 지우고(`DeleteDirectoryTree`) 다시 만든다 — `SelfTestProject.rocksproject`(fileVersion 1·빈 modules)와 빈 `Content`. 만들지 못하면 Error와 종료 코드 `ProjectOpenFailed`다(엔진 전용으로 물러나지 않는다). 프로젝트를 주면 그 프로젝트로 연다(Info — 임포트 실행 검사는 건너뛴다). `--snapshot`은 지금처럼 프로젝트 인자를 무시하고 엔진 전용이다(화면 기준선을 바꾸지 않는다).
+   - 셸 에셋 검사(22.4절 8 고침): 세션이 열렸고 프로젝트가 있으며(`IsEngineOnly` 거짓) `/Engine` 콘텐츠 디렉터리가 마운트됐다(`ContentDirectory(Engine)`이 비지 않음).
+   - 확장 검사 문맥: `PanelSelfCheck`는 `bool(ui::Element&, const PanelSelfCheckContext&)`다. `PanelSelfCheckContext{scratchProject}` — 참이면 self-test가 만든 버려도 되는 프로젝트라 확장 검사가 콘텐츠를 바꿔도 된다. `ShellExtensions::RunSelfChecks(area, context)`가 넘긴다.
+   - Asset Browser `SelfCheck(context)`: 처음에 Show Engine Content를 켜고(22장 검사가 엔진 콘텐츠를 본다) 끝에 처음 값으로 되돌린다(폴더·이력 되돌리기 앞). 22장 검사(트리·보기·조작) 뒤 `scratchProject`이면 임포트 검사, 아니면 Info로 건너뜀을 알린다.
+   - 임포트 검사 순서: (1) 켜짐 — `/Engine`·All에서 `CanImportHere` 거짓, `/Game`에서 참(Import 단추는 `CanImportHere`를 묶는다 — 묶음 있음도 본다). (2) 원본 — 프로젝트 `Sources/SelfTestRock.tga`(4×4 비압축 32bit TGA, `WriteFileAtomically`). (3) `/Game`(지금 폴더)에서 OS 끌기 판정을 본체에 직접 부른다(ST8a5c 끌기 검사와 같은 방식 — 라우팅·bubble은 UiFramework DT3 시험 몫): 모르는 확장자 경로는 판 Reject·바닥줄 그대로·놓기 거짓, All 행(`AssetBrowserAllViewKey`)은 Reject, TGA는 판 Accept·바닥줄 받을 파일 1, 놓기 참·바닥줄 원래대로. (4) 놓기 뒤 작업이 묻지 않고 끝났고(`IsBusy` 거짓) `/Game/SelfTestRock`이 색인에 소유 기록으로 있다. (5) Undo → 색인에서 빠짐, Redo → 다시 소유 기록, Reimport → 끝남 콜백·작업 끝·여전히 소유 기록. 각 동작은 끝남 콜백으로 끝을 확인한다(동기 — 물음이 없으면 콜백이 돌아오기 전에 불린다).
 
 ### 23.6 시험
 
@@ -98,6 +103,7 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
 - Commandlet 시험(Rocks.Commandlet.Tests): 기존 asset-import 시험이 공용 묶음으로 그대로 통과.
 - EditorTests(EditorBackend): 시험 임포터(AssetTestFixtures)로 `EditorAssetSession` 임포트 — 성공·기록 단계(주 출력 + 추가 출력)·undo가 모두 휴지통·redo가 되살림, redo 목록 정리·상한 때 Import 단계 휴지통 지우기, `/Engine` 대상 거부, 표 없는 세션 거부, 번역기 선택(시험 번역기가 고른 이름이 확장자 기본을 이긴다), 재임포트(기록 원본·새 원본·열린 dirty 출력 `Busy`와 버리기·추가 출력 닫기·기록 없는 에셋 실패), `ImportStatus` 통과.
 - EditorTests(AssetBrowser): `AssetBrowserActions` 임포트 — 이름 정리·같은 일괄 고유 이름, 기본 임포터 없는 파일 실패 목록, 충돌 답마다(Overwrite·Replace·Keep Both·Skip·Cancel·applyToAll), Overwrite·Replace 대상 dirty면 버리기를 한 번 묻기, Replace에서 새 임포트가 실패하면 옛 에셋이 되살아나고 기록에 삭제 단계가 없음, Replace가 참조로 실패하면 새 임포트를 하지 않음, 별칭 점유는 묻지 않고 Keep Both, 여러 파일 한 묶음(undo 한 번), Import 단계의 되돌리기 문구("Undo Import 'Rock'")와 고를 경로.
+- EditorTests(EditorFramework): `ShellExtensions` self-check가 문맥(`scratchProject`)을 받는다.
 - `RocksStrata --self-test`(STD58 프로젝트): Show Engine Content를 켜고 22장 검사, 작은 TGA 원본을 만들어 `/Game`에 OS 놓기 → 에셋 생김 → undo → 없어짐 → redo → 다시 생김 → Reimport → 성공, 모르는 확장자 놓기는 거부, Import 단추·메뉴 켜짐 상태(`/Game`·`/Engine`·All), 끝에 Show Engine Content 원래 값.
 - EngineTests(UiWindowHost): `PostSystemModal` — Step 끝에 돎(Step 중 Post는 그 Step 끝), 팝업 닫힘, owner 밖 창만 입력 끔·끝나면 켬, task 안 Post는 다음 Step, owner가 빠지면 주 창이 owner, 주 창 닫기 요청이면 버림, 범위 동안 live resize 그리기 무시·OS 파일 끌기 거부, task 안에서 끈 창 Remove, task 안 Post가 남으면 대기 0, `Unsupported` 창은 집합마다 Info 한 번(task 둘), 서비스 경로(요소 → `FindUiHostServices`)와 뗀 서비스 `NotFound`, 빈 task `InvalidArgument`.
 - EditorTests(AssetBrowser): `AssetBrowserImportDialog` — 필터(All 다음 타입마다, 같은 타입 합침, 확장자 없는 임포터 뺌, 타입 등록부 없으면 임포터 이름, 표 없으면 필터 없음), 요청(빈 대상·Busy·Cancel).
@@ -130,6 +136,7 @@ ST8c(09장)의 기준이다. Asset Browser(22장)에서 OS 파일을 프로젝�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-09 | ST8c4d self-test 세부(23.5절 세부 6): `ShellSelfTestProject`(지우고 다시 만듦, 실패는 종료), 스냅샷은 엔진 전용 유지, 셸 에셋 검사 고침, `PanelSelfCheckContext{scratchProject}`, Asset Browser 임포트 검사 순서(켜짐·원본·끌기 판정·놓기·undo·redo·reimport) |
 | 8 | 2026-12-09 | ST8c4c OS 끌어 놓기 세부(23.5절 세부 5): Win64 DragEnter 경로(UE `DecipherOLEData`), 받을 파일 수 `CountImportableFiles`, 받음 조건과 경로 없는 플랫폼, 자산 판 놓을 곳과 행이 받을 때 판 강조 지우기, 바닥줄 "Import N files", 시험 |
 | 7 | 2026-12-09 | ST8c4 화면 세부: STD59 시스템 모달 서비스(Step 끝 실행, 팝업 닫고 그리기, owner 밖 입력 끄기, 범위 동안 live resize·OS 끌기 무시), 23.5절 세부 1–6(Import 단추·아이콘, 파일 열기 흐름과 필터, 메뉴 켜짐 조건, 끌어 놓기 대상, self-test 범위), 시험 목록, 단계 ST8c4a–d |
 | 6 | 2026-12-08 | ST8c3 흐름 세부(23.4절 세부 1–8: 형식, 계획·실행, 충돌 갈래별 applyToAll, Replace 실패 되살리기 `RevertGroupStep`, Keep Both `FindFreePath`, 공용 `DuplicateNameSequence`, 편집 버리기 한 번, 사용자 Skip·Cancel은 실패 목록 밖, 화면 문구). ST8c2 리뷰 반영(STD55): 대화상자 동안 시스템 모달 범위(부르는 쪽 — UE `FScopedSystemModalMode`), 옵션 목록, 대화상자 없는 플랫폼도 필터 검사 먼저, HRESULT 16진, 확장자 목록 합치기. ST8c3 리뷰 반영: `failures`·STD56 문장을 구현(사용자 Skip은 목록 밖)에 맞춤, Keep Both Info 문구, 실패 아이콘, 기록되지 않은 삭제의 휴지통 경로 알림, 64 byte 이름 Keep Both 한계 |

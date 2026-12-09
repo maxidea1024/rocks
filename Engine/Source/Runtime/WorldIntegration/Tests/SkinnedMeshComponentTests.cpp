@@ -26,17 +26,20 @@
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.generated.h>
+#include <WorldIntegration/Components/PoseableMeshComponent.generated.h>
+#include <WorldIntegration/Components/PoseableMeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 #include <math.h>
 #include <string.h>
 
-// skinned 메시 컴포넌트 CM7a·CM7b 시험이다(Docs/Design/EngineRuntime 38.12절 1·2): 기본값, setter
+// skinned 메시 컴포넌트 CM7a·CM7b 시험이다(Docs/Design/EngineRuntime 38.14절 1·2): 기본값, setter
 // 검증, 리플렉션 형태와 저장 왕복, 공유 로드 사본·넣기·bounds·슬롯 머티리얼.
 namespace rocks::test {
 namespace skinned_mesh_component_tests_file {
@@ -103,6 +106,16 @@ struct Fixture {
     }
 
     // 새 Actor에 SkeletalMeshComponent를 더한다(level이 있으면 그 level에).
+    ObjectHandle AddPoseable() noexcept {
+        auto spawned = world->SpawnActor<EmptyActor>(rocks::SpawnParams{});
+        if (!spawned) {
+            return {};
+        }
+
+        auto added = world->AddComponent<rocks::PoseableMeshComponent>(spawned.Value());
+        return added ? added.Value() : ObjectHandle{};
+    }
+
     ObjectHandle AddMesh(ObjectHandle level = {}) noexcept {
         rocks::SpawnParams params;
         params.level = level;
@@ -131,6 +144,14 @@ constexpr rocks::AssetId RedAsset{rocks::Guid{0x5245440000000000ull, 3}};
 
 bool Near(double value, double expected) noexcept {
     return fabs(value - expected) <= Tolerance;
+}
+
+// Poseable 시험 허용 오차다(local은 float — 회전 합성의 반올림).
+constexpr double PoseTolerance = 1.0e-3;
+
+bool PoseClose(const rocks::Vec3d& value, double x, double y, double z) noexcept {
+    return fabs(value.x - x) < PoseTolerance && fabs(value.y - y) < PoseTolerance &&
+           fabs(value.z - z) < PoseTolerance;
 }
 
 bool NearPoint(const rocks::Vec3d& value, double x, double y, double z) noexcept {
@@ -1603,7 +1624,7 @@ TEST(SkeletalMesh_MorphOverrides) {
 
 // 38.9절 SkeletalMeshActor: 선언 root·profile "PhysicsActor"·pose Tick AlwaysTickPose·
 // shouldDoAnimNotifies 기본 참.
-// 단일 클립 로드·binding 시험이다(38.10절 CM7e1 — 38.12절 5): 단일 노드 시작·끝 조건, 사본 넣기
+// 단일 클립 로드·binding 시험이다(38.10절 CM7e1 — 38.14절 5): 단일 노드 시작·끝 조건, 사본 넣기
 // 대조, 메시·클립 어느 쪽이 바뀌어도 binding 다시 만들기, 스켈레톤 불일치·id 없음·가산 거부.
 TEST(SkeletalMesh_SingleNodeClipBinding) {
     Fixture fixture;
@@ -1700,7 +1721,7 @@ TEST(SkeletalMesh_SingleNodeClipBinding) {
     }));
 }
 
-// 단일 클립 재생 시험이다(38.10절 CM7e2 — 38.12절 6): 저장 값 시작, 시간 진행(rate·RateScale·
+// 단일 클립 재생 시험이다(38.10절 CM7e2 — 38.14절 6): 저장 값 시작, 시간 진행(rate·RateScale·
 // 전역 배율·loop 감기·끝 정지·역재생), 일시정지·뼈대 갱신 건너뜀·끈 애니메이션, 위치 자르기, pose
 // (평가·참조 pose·forceRefPose), 커브 → morph(override가 덮음), API 조건, SetAnimation·
 // PlayAnimation·OverrideAnimationData.
@@ -2036,13 +2057,21 @@ TEST(SkeletalMesh_SingleNodeEvents) {
     REQUIRE(tick(0.0));
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
         CHECK(Near(armX(c), 16.0));
-        // 숨은 본은 평가에서 빠진다(기준 local).
+        // 기본 Tick 옵션(AlwaysTickPoseAndRefreshBones)은 숨은 본도 평가한다(UE
+        // ExcludeHiddenBones).
         REQUIRE(c.HideBone(1));
+    }));
+    REQUIRE(tick(0.0));
+    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        CHECK(Near(armX(c), 16.0));
+        // 다른 옵션이면 숨은 본은 평가에서 빠진다(기준 local).
+        c.SetVisibilityBasedPoseTick(rocks::VisibilityBasedPoseTick::AlwaysTickPose);
     }));
     REQUIRE(tick(0.0));
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
         CHECK(Near(armX(c), 10.0));
         REQUIRE(c.UnHideBone(1));
+        c.SetVisibilityBasedPoseTick(rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones);
     }));
     REQUIRE(tick(0.0));
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
@@ -2097,25 +2126,28 @@ TEST(SkeletalMesh_SingleNodeEvents) {
         REQUIRE(c.SetAnimation(other));
         CHECK(recorder.count == 9 && last().phase == rocks::ClipEventPhase::Ended &&
               last().instanceId == began);
-        // SetPosition(fireEvents)는 이전 → 새 위치 구간을 다음 Tick에 낸다(멈춤이어도).
+        // SetPosition(fireEvents)는 이전 → 새 위치 구간을 바로 낸다(UE
+        // SetPositionWithPreviousTime).
         REQUIRE(c.SetAnimation(animation) && c.ApplyLoadedClip(ClipAsset, clip));
         CHECK(!c.IsPlaying());
         CHECK(c.Position() == 0.0f);
         CHECK(recorder.count == 9);
         CHECK(c.LoadedClip() == clip.Get() && c.HasClipBinding());
         REQUIRE(c.SetPosition(0.4f));
-    }));
-    REQUIRE(tick(0.1));
-    CHECK(recorder.count == 10);
-    CHECK(last().phase == rocks::ClipEventPhase::Triggered && last().name == step);
-    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        CHECK(recorder.count == 10);
+        CHECK(last().phase == rocks::ClipEventPhase::Triggered && last().name == step);
         REQUIRE(c.SetPosition(0.0f, false));
         REQUIRE(c.SetPosition(0.6f, false));
     }));
     // 멈춤(진행 0)에도 걸친 구간 이벤트는 시작한다.
     REQUIRE(tick(0.1));
     CHECK(recorder.count == 12 && recorder.entries[10].phase == rocks::ClipEventPhase::Began);
+    // 일시정지는 발행하지 않는다(UE ShouldTickPose 거짓 — TriggerAnimNotifies 없음).
+    CHECK(with([](SkeletalMeshComponent& c) noexcept { c.SetPauseAnims(true); }));
+    REQUIRE(tick(0.1));
+    CHECK(recorder.count == 12);
     CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        c.SetPauseAnims(false);
         // 단일 노드가 끝나면(모드 바꿈) 활성 구간이 끝난다.
         c.SetAnimationMode(rocks::AnimationMode::AnimationCustomMode);
         CHECK(recorder.count == 13 && last().phase == rocks::ClipEventPhase::Ended);
@@ -2137,6 +2169,214 @@ TEST(SkeletalMesh_SingleNodeEvents) {
     REQUIRE(tickOf(follower, 0.1));
     CHECK(world.With<SkeletalMeshComponent>(follower, [&](SkeletalMeshComponent& c) noexcept {
         CHECK(c.MorphWeights().Size() == 1 && fabs(c.MorphWeights()[0] - 0.75f) < 1e-6f);
+    }));
+    // 처리기 안 클립 교체: 이번 프레임 목록(시작·진행)을 다 낸 뒤 같은 instanceId로 끝을 낸다.
+    struct Reentry {
+        SkeletalMeshComponent* mesh = nullptr;
+        const SoftObjectRef<rocks::AnimationAsset>* clip = nullptr;
+        bool armed = false;
+    } reentry;
+    SoftObjectRef<rocks::AnimationAsset> other(allocator);
+    REQUIRE(other.TryAssign(OtherClipAsset, {}));
+    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(fabs(c.Position() - 0.2f) < 1e-6f && c.IsPlaying());
+        reentry = Reentry{&c, &other, true};
+        REQUIRE(c.clipEvent.TryAddLambda(
+            [&reentry](WeakObjectRef<SkeletalMeshComponent>,
+                       const rocks::SkeletalMeshClipEvent& event) noexcept {
+                if (reentry.armed && event.phase == rocks::ClipEventPhase::Triggered) {
+                    reentry.armed = false;
+                    CHECK(reentry.mesh->SetAnimation(*reentry.clip));
+                }
+            }));
+    }));
+    const usize beforeReentry = recorder.count;
+    // 0.2 → 0.6: step(처리기가 클립을 바꿈) → swing 시작 → 진행 → 끝.
+    REQUIRE(tick(0.4));
+    REQUIRE(recorder.count == beforeReentry + 4);
+    CHECK(recorder.entries[beforeReentry].phase == rocks::ClipEventPhase::Triggered);
+    CHECK(recorder.entries[beforeReentry + 1].phase == rocks::ClipEventPhase::Began);
+    CHECK(recorder.entries[beforeReentry + 2].phase == rocks::ClipEventPhase::Ticked);
+    CHECK(last().phase == rocks::ClipEventPhase::Ended &&
+          last().instanceId == recorder.entries[beforeReentry + 1].instanceId);
+    // 해제(파괴)도 활성 구간을 끝낸다(UE OnUnregister → UninitializeAnimation).
+    CHECK(with([&](SkeletalMeshComponent& c) noexcept {
+        REQUIRE(c.SetAnimation(animation) && c.ApplyLoadedClip(ClipAsset, clip));
+        REQUIRE(c.SetPosition(0.6f, false));
+    }));
+    REQUIRE(tick(0.0));
+    REQUIRE(recorder.count == beforeReentry + 6);
+    const uint64 destroyedId = recorder.entries[beforeReentry + 4].instanceId;
+    REQUIRE(world.DestroyComponent(handle));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(recorder.count == beforeReentry + 7 && last().phase == rocks::ClipEventPhase::Ended &&
+          last().instanceId == destroyedId);
+}
+
+// PoseableMeshComponent 시험이다(38.11절 CM7f — 38.14절 8): 쓰기·읽기(component·world 공간, 부모
+// 기준 상대, 성분 쓰기), Tick 전 합성 읽기·Tick 뒤 component 공간, 되돌리기, 오류, 메시 교체(같은
+// 본 수는 pose 유지, 다른 본 수는 참조 local).
+TEST(PoseableMesh_SetAndGet) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    rocks::Allocator& allocator = fixture.allocator;
+    auto mesh = assets.Read(allocator);
+    auto sameCount = assets.Read(allocator);
+    REQUIRE(mesh && sameCount);
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* source = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(source != nullptr);
+        REQUIRE(assets.AddBone(*source, "cape", 1, rocks::Vec3d(0.0, 0.0, 5.0)));
+    }
+
+    auto threeBones = assets.Read(allocator);
+    REQUIRE(threeBones);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle handle = fixture.AddPoseable();
+    REQUIRE(!handle.IsNull());
+    using rocks::BoneSpace;
+    using rocks::PoseableMeshComponent;
+    const rocks::Name root = assets.Intern("root");
+    const rocks::Name arm = assets.Intern("arm");
+    auto with = [&](auto&& body) noexcept {
+        return world.With<PoseableMeshComponent>(handle, body).IsOk();
+    };
+    auto near3 = [](const rocks::Result<rocks::Vec3d>& value, double x, double y,
+                    double z) noexcept { return value && PoseClose(value.Value(), x, y, z); };
+    CHECK(with([&](PoseableMeshComponent& c) noexcept {
+        // 사본이 없으면 쓰기·읽기는 InvalidArgument다.
+        CHECK(ErrorOf(c.SetBoneLocationByName(arm, rocks::Vec3d::Zero(), BoneSpace::Component)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.GetBoneTransformByName(arm, BoneSpace::Component)) ==
+              ErrorCode::InvalidArgument);
+        SoftObjectRef<SkinnedAsset> hero(allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero) && c.ApplyLoadedSkinnedMesh(HeroAsset, mesh));
+        REQUIRE(c.BoneLocalTransforms().Size() == 2);
+        CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::Component), 10.0, 0.0, 0.0));
+        // 쓰기는 바로 읽히고 component 공간은 Tick 뒤다.
+        REQUIRE(c.SetBoneLocationByName(arm, rocks::Vec3d(0.0, 20.0, 0.0), BoneSpace::Component));
+        CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::Component), 0.0, 20.0, 0.0));
+        CHECK(c.IsPoseRefreshPending() &&
+              PoseClose(c.BoneComponentTransform(1).Value().translation, 10.0, 0.0, 0.0));
+        rocks::TickContext context;
+        context.frameIndex = 1;
+        c.OnTick(context);
+        CHECK(!c.IsPoseRefreshPending() &&
+              PoseClose(c.BoneComponentTransform(1).Value().translation, 0.0, 20.0, 0.0));
+        // 부모를 돌리면 자식 local은 그대로라 component 값이 따라 돈다(yaw 90: (0, 20) → (−20, 0)).
+        REQUIRE(c.SetBoneRotationByName(root, rocks::Rotator<double>(0.0, 90.0, 0.0),
+                                        BoneSpace::Component));
+        CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::Component), -20.0, 0.0, 0.0));
+        auto yaw = c.GetBoneRotationByName(root, BoneSpace::Component);
+        CHECK(yaw && fabs(yaw.Value().yaw - 90.0) < PoseTolerance);
+        // 자식 쓰기는 부모 기준 상대로 local에 들어간다.
+        REQUIRE(c.SetBoneLocationByName(arm, rocks::Vec3d(0.0, 30.0, 0.0), BoneSpace::Component));
+        CHECK(PoseClose(c.BoneLocalTransforms()[1].ToTransform().translation, 30.0, 0.0, 0.0));
+        REQUIRE(c.SetBoneScaleByName(arm, rocks::Vec3d(2.0, 2.0, 2.0), BoneSpace::Component));
+        CHECK(near3(c.GetBoneScaleByName(arm, BoneSpace::Component), 2.0, 2.0, 2.0));
+        // 월드 공간: 컴포넌트를 x 100으로 옮긴다.
+        REQUIRE(c.SetRelativeLocation(rocks::Vec3d(100.0, 0.0, 0.0)));
+        CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::World), 100.0, 30.0, 0.0));
+        REQUIRE(c.SetBoneLocationByName(arm, rocks::Vec3d(105.0, 0.0, 0.0), BoneSpace::World));
+        CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::Component), 5.0, 0.0, 0.0));
+        // 되돌리기는 참조 local이다(부모는 돈 그대로 — (10, 0) → (0, 10)).
+        REQUIRE(c.ResetBoneTransformByName(arm));
+        CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::Component), 0.0, 10.0, 0.0));
+        // 오류: 없는 이름, 유효하지 않은 변환.
+        const rocks::Name nope = assets.Intern("nope");
+        CHECK(ErrorOf(c.ResetBoneTransformByName(nope)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.GetBoneScaleByName(nope, BoneSpace::World)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(c.SetBoneLocationByName(arm, rocks::Vec3d(NAN, 0.0, 0.0),
+                                              BoneSpace::Component)) == ErrorCode::InvalidArgument);
+        // 같은 본 수 메시로 바꾸면 local을 둔다(UE AllocateTransformData).
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, sameCount));
+        CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::Component), 0.0, 10.0, 0.0));
+        CHECK(PoseClose(c.BoneComponentTransform(1).Value().translation, 0.0, 10.0, 0.0));
+        // 다른 본 수면 참조 local이다.
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, threeBones));
+        REQUIRE(c.BoneLocalTransforms().Size() == 3);
+        CHECK(near3(c.GetBoneLocationByName(arm, BoneSpace::Component), 10.0, 0.0, 0.0));
+        CHECK(near3(c.GetBoneLocationByName(assets.Intern("cape"), BoneSpace::Component), 10.0, 0.0,
+                    5.0));
+    }));
+}
+
+// PoseableMeshComponent 복사·leader 시험이다(38.11절 CM7f): 같은 사본은 통째로, 다른 메시는 같은
+// 이름 본만, SkeletalMeshComponent가 아닌 source는 오류, leader 중 쓰기 거부·읽기는 leader 값.
+TEST(PoseableMesh_CopyAndLeader) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    rocks::Allocator& allocator = fixture.allocator;
+    auto mesh = assets.ReadWithLods(allocator, 1, 0, SkeletonAsset);
+    auto clip = MakeAnimatedClip(allocator, assets.skeleton, assets.Intern("m0"));
+    REQUIRE(mesh && clip);
+    {
+        auto borrowed = assets.Write();
+        rocks::SkeletalMesh* source = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(source != nullptr);
+        REQUIRE(assets.AddBone(*source, "cape", 1, rocks::Vec3d(0.0, 0.0, 5.0)));
+    }
+
+    auto threeBones = assets.Read(allocator);
+    REQUIRE(threeBones);
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle skeletal = fixture.AddMesh();
+    const ObjectHandle poseable = fixture.AddPoseable();
+    const ObjectHandle other = fixture.AddPoseable();
+    REQUIRE(!skeletal.IsNull() && !poseable.IsNull() && !other.IsNull());
+    using rocks::BoneSpace;
+    using rocks::PoseableMeshComponent;
+    const rocks::Name arm = assets.Intern("arm");
+    SoftObjectRef<SkinnedAsset> hero(allocator);
+    REQUIRE(hero.TryAssign(HeroAsset, {}));
+    // 단일 클립 0.5초에 멈춘 pose다(시작 평가 — arm x = 25).
+    CHECK(world.With<SkeletalMeshComponent>(skeletal, [&](SkeletalMeshComponent& c) noexcept {
+        SoftObjectRef<rocks::AnimationAsset> animation(allocator);
+        REQUIRE(animation.TryAssign(ClipAsset, {}));
+        REQUIRE(c.SetAnimationToPlay(animation) && c.SetInitialPosition(0.5f));
+        c.SetInitialPlaying(false);
+        c.SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
+        REQUIRE(c.SetSkinnedAsset(hero) && c.ApplyLoadedSkinnedMesh(HeroAsset, mesh) &&
+                c.ApplyLoadedClip(ClipAsset, clip));
+        CHECK(PoseClose(c.BoneComponentTransform(1).Value().translation, 25.0, 0.0, 0.0));
+    }));
+    CHECK(world.With<PoseableMeshComponent>(poseable, [&](PoseableMeshComponent& c) noexcept {
+        REQUIRE(c.SetSkinnedAsset(hero) && c.ApplyLoadedSkinnedMesh(HeroAsset, mesh));
+        REQUIRE(c.CopyPoseFromSkeletalComponent(skeletal));
+        CHECK(c.IsPoseRefreshPending());
+        auto location = c.GetBoneLocationByName(arm, BoneSpace::Component);
+        CHECK(location && PoseClose(location.Value(), 25.0, 0.0, 0.0));
+        // SkeletalMeshComponent가 아닌 source는 World 조회 오류다.
+        CHECK(!c.CopyPoseFromSkeletalComponent(other));
+    }));
+    CHECK(world.With<PoseableMeshComponent>(other, [&](PoseableMeshComponent& c) noexcept {
+        CHECK(ErrorOf(c.CopyPoseFromSkeletalComponent(skeletal)) == ErrorCode::InvalidArgument);
+        REQUIRE(c.SetSkinnedAsset(hero) && c.ApplyLoadedSkinnedMesh(HeroAsset, threeBones));
+        // 다른 메시는 같은 이름 본만 덮고 나머지는 참조 local이다.
+        REQUIRE(c.CopyPoseFromSkeletalComponent(skeletal));
+        auto location = c.GetBoneLocationByName(arm, BoneSpace::Component);
+        CHECK(location && PoseClose(location.Value(), 25.0, 0.0, 0.0));
+        auto cape = c.GetBoneLocationByName(assets.Intern("cape"), BoneSpace::Component);
+        CHECK(cape && PoseClose(cape.Value(), 25.0, 0.0, 5.0));
+    }));
+    // leader pose 중: 쓰기는 거부, 읽기는 leader 값이다.
+    CHECK(world.With<PoseableMeshComponent>(poseable, [&](PoseableMeshComponent& c) noexcept {
+        REQUIRE(c.ResetBoneTransformByName(arm));
+        REQUIRE(c.SetLeaderPoseComponent(skeletal));
+        CHECK(ErrorOf(c.SetBoneLocationByName(arm, rocks::Vec3d::Zero(), BoneSpace::Component)) ==
+              ErrorCode::InvalidArgument);
+        auto location = c.GetBoneLocationByName(arm, BoneSpace::Component);
+        CHECK(location && PoseClose(location.Value(), 25.0, 0.0, 0.0));
     }));
 }
 

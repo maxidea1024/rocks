@@ -13,6 +13,7 @@
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/ReflectionCaptureTable.h>
+#include <Renderer/RenderDecalTable.h>
 #include <Renderer/RenderMaterialTable.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 표이고 행 =
@@ -236,6 +237,15 @@ public:
         return captures_;
     }
 
+    // 장면 decal 표다(30.5절 RS7d — 렌더러가 반사 capture 뒤에 Apply한다).
+    RenderDecalTable& Decals() noexcept {
+        return decals_;
+    }
+
+    const RenderDecalTable& Decals() const noexcept {
+        return decals_;
+    }
+
     // 장면 capture sky light의 계획 값이다(30.3절 RS7b5c2 — Renderer가 쓴다).
     SkySceneCaptureState& SkySceneCapture() noexcept {
         return skySceneCapture_;
@@ -301,6 +311,7 @@ private:
     Array<uint32> movedLastFrame_;
     RenderLightTable lights_;
     ReflectionCaptureTable captures_;
+    RenderDecalTable decals_;
     SkySceneCaptureState skySceneCapture_;
     uint32 liveCount_ = 0;
     uint64 lastFrame_ = 0;
