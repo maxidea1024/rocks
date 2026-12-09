@@ -90,6 +90,11 @@ public:
     // 기본 대응표 콜백이다(이 객체를 가리킨다).
     PrefabNodeGuids Guids() noexcept;
 
+    // sync 몫을 둔 배치 서비스다.
+    PrefabLevelPlacements& Placements() const noexcept {
+        return *placements_;
+    }
+
     // sync 몫 한 번이다(World 배치 sync hook이 부르는 것과 같다 — 저장 없이 기록을 미리 보거나
     // Tryout 복제 전에 쓴다): level의 추적 인스턴스마다 기록한 PrefabPlacement 원소를 out 끝에
     // 더한다. 하나라도 실패하면 그 오류이고 out은 그대로다. 오류: CollectInstances·fill·
@@ -112,5 +117,27 @@ private:
     // SetSync가 성공했는지다(소멸은 자기 몫만 지운다).
     bool set_ = false;
 };
+
+// 편집기 인스턴스 복사다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절 PF5g2 — 복사·붙여넣기·
+// Alt 끌기): 추적 인스턴스 source를 CapturePrefabPlacement(guids = sync.Guids())로 기록한 뒤
+// instanceGuid·transform만 바꿔 source와 같은 Level에 SpawnPrefabPlacement한다. 복사본은 새 추적
+// 열쇠와 파생 Entity ID(DerivePrefabEntityId(instanceGuid, NodeGuid))를 갖고 override(NodeGuid 공간
+// — 추가 노드 포함)를 그대로 옮긴다. 다른 Level로는 복사하지 않는다(override의 레벨 Actor 값은 그
+// Level 값이다 — 다른 Level 복사는 Entity 값 다시 매기기와 함께 ST). 복사본을 가리키는 referrer는
+// 없다. 명시 override 집합의 복사와 인스턴스 단위 undo는 편집 세션 몫(ST)이다. 새 Guid는 호출자가
+// 준다(붙여넣기는 무작위 — TryNewGuid).
+//
+// 사용 예(편집기 복제 명령):
+//   auto guid = TryNewGuid();
+//   auto copy = DuplicatePrefabPlacement(*sync, selected, guid.Value(), moved);
+//
+// 오류: 빈 instanceGuid InvalidArgument(Error 로그), CapturePrefabPlacement의 오류(추적하지 않은 id
+// Unsupported·낡은 id StaleHandle·부착 인스턴스 InvalidArgument 등), SpawnPrefabPlacement의
+// 오류(같은 열쇠의 추적 인스턴스 AlreadyExists 등). 실패하면 World는 그대로다. issues·failure는
+// 기록과 spawn이 함께 쓴다(spawn이 failure를 비우고 다시 채운다).
+ROCKS_PREFABEDITOR_API Result<PrefabInstanceId>
+DuplicatePrefabPlacement(PrefabPlacementSync& sync, PrefabInstanceId source, Guid instanceGuid,
+                         const Transform& transform, Array<PrefabOverrideIssue>* issues = nullptr,
+                         AssetDiagnostic* failure = nullptr) noexcept;
 
 } // namespace rocks

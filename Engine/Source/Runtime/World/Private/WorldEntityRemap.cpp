@@ -532,6 +532,13 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
     });
     for (usize index = 1; index < instances.Size(); ++index) {
         if (instances[index - 1].to == instances[index].to) {
+            Log::Error(LogEntityRemap,
+                       "Level placement instance ids {FirstHigh}:{FirstLow} and {SecondHigh}:"
+                       "{SecondLow} were issued the same new id {High}:{Low}; the copy cannot keep "
+                       "them distinct",
+                       instances[index - 1].from.high, instances[index - 1].from.low,
+                       instances[index].from.high, instances[index].from.low,
+                       instances[index].to.high, instances[index].to.low);
             issued.Clear();
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }

@@ -17,8 +17,7 @@ namespace prefab_placement_remap {
 
 constexpr LogCategory LogPrefabPlacementRemap{"Prefab"};
 
-// SoftEntityId::entity 멤버 ID다(리플렉션 스키마에서 찾는다 — 없으면 빈 Guid).
-Guid EntityFieldId() noexcept {
+Guid FindEntityFieldId() noexcept {
     for (const FieldSchema& field : GeneratedType<SoftEntityId>::Schema().fields) {
         if (StringView(field.name.Data(), field.name.Size()) == "entity") {
             return field.id;
@@ -26,6 +25,12 @@ Guid EntityFieldId() noexcept {
     }
 
     return Guid{};
+}
+
+// SoftEntityId::entity 멤버 ID다(정적 스키마라 처음 한 번만 찾는다 — 없으면 빈 Guid).
+Guid EntityFieldId() noexcept {
+    static const Guid id = FindEntityFieldId();
+    return id;
 }
 
 // table(from 정렬)에서 value의 새 값이다(없거나 지우기 대응이면 그대로 — RewriteRecordGuids map).
@@ -63,23 +68,47 @@ Result<Guid> Instance(const InstancedStruct<>& element) noexcept {
 Result<void> AddArchetypeNodes(const EntityRemapAssets* assets, const PrefabPlacement& placement,
                                Array<Guid>& out) noexcept {
     const AssetId prefab = placement.prefab.asset;
+    // 원형을 찾을 수 없는 까닭이다(Warning 문구 — 원인마다 다르게 남긴다).
+    const char* missing = nullptr;
     Result<ObjectHandle> found = Result<ObjectHandle>::Failure(ErrorCode::NotFound);
-    if (assets != nullptr && assets->find != nullptr && assets->registry != nullptr &&
-        assets->access != nullptr && !prefab.IsNull()) {
+    if (prefab.IsNull()) {
+        missing = "the placement names no prefab";
+    } else if (assets == nullptr || assets->find == nullptr || assets->registry == nullptr ||
+               assets->access == nullptr) {
+        missing = "no asset lookup was given";
+    } else {
         found = assets->find(assets->user, prefab);
+        if (!found && found.Error() == ErrorCode::NotFound) {
+            missing = "the prefab is not open";
+        }
+    }
+
+    if (missing != nullptr) {
+        Log::Warning(LogPrefabPlacementRemap,
+                     "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} cannot be read "
+                     "({Reason}); entity references to its expanded actors keep the original ids "
+                     "(PrefabPlacementRemapNoPrefab)",
+                     prefab.value, placement.instanceGuid.high, placement.instanceGuid.low,
+                     missing);
+        return Result<void>::Success();
     }
 
     if (!found) {
-        if (found.Error() != ErrorCode::NotFound) {
-            return Result<void>::Failure(found.Error());
-        }
+        Log::Error(LogPrefabPlacementRemap,
+                   "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} lookup failed: "
+                   "{Error}",
+                   prefab.value, placement.instanceGuid.high, placement.instanceGuid.low,
+                   ErrorCodeName(found.Error()));
+        return Result<void>::Failure(found.Error());
+    }
 
-        Log::Warning(LogPrefabPlacementRemap,
-                     "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} is not open; "
-                     "entity references to its expanded actors keep the original ids "
-                     "(PrefabPlacementRemapNoPrefab)",
-                     prefab.value, placement.instanceGuid.high, placement.instanceGuid.low);
-        return Result<void>::Success();
+    // 찾기가 성공했는데 null handle이면 assets 계약 위반이다(없으면 NotFound여야 한다).
+    if (found.Value().IsNull()) {
+        Log::Error(LogPrefabPlacementRemap,
+                   "Asset lookup for prefab {Prefab} returned a null object; it must return "
+                   "NotFound when the prefab is not open",
+                   prefab.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto asset = assets->registry->Resolve<PrefabAsset>(*assets->access, found.Value());
@@ -89,6 +118,12 @@ Result<void> AddArchetypeNodes(const EntityRemapAssets* assets, const PrefabPlac
                        "Placement {InstanceHigh}:{InstanceLow} names asset {Prefab} whose "
                        "representative is not a PrefabAsset",
                        placement.instanceGuid.high, placement.instanceGuid.low, prefab.value);
+        } else {
+            Log::Error(LogPrefabPlacementRemap,
+                       "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} could not be "
+                       "resolved: {Error}",
+                       prefab.value, placement.instanceGuid.high, placement.instanceGuid.low,
+                       ErrorCodeName(asset.Error()));
         }
 
         return Result<void>::Failure(asset.Error());
@@ -196,6 +231,10 @@ Result<void> Apply(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
     const TypeId softEntity = GeneratedType<SoftEntityId>::Id();
     const Guid entityField = EntityFieldId();
     if (entityField == Guid{}) {
+        Log::Error(
+            LogPrefabPlacementRemap,
+            "SoftEntityId has no 'entity' member in its schema; placement overrides cannot be "
+            "remapped");
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 

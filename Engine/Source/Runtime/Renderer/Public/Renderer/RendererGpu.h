@@ -698,9 +698,7 @@ private:
     // 번)다.
     graphics::PixelFormat sceneDepthFormat_ = graphics::PixelFormat::Unknown;
     bool sceneDepthMissingReported_ = false;
-    // decal 묶기 실패 수(pass 기록 람다가 센다 — 그래프마다 Error 한 번)와 장치에 독립 블렌드가
-    // 없어 GBuffer decal을 그리지 못한다고 알렸는가다(30.5절 RS7d2).
-    uint32 decalBindFailures_ = 0;
+    // 장치에 독립 블렌드가 없어 GBuffer decal을 그리지 못한다고 알렸는가다(30.5절 RS7d2).
     bool decalBlendUnsupportedReported_ = false;
     // decal마다 마지막으로 알린 건너뛰기 원인이다(바뀔 때만 로그 — 30.5절 RS7d2).
     struct DecalSkipReport {

@@ -850,6 +850,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::HitResult::boneName",
+      "id": "fd43c4370c0f49fb8319eb55c5fe711a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::HitResult::distance",
       "id": "72adadc7b9fd4e529b2a159049d1158d",
       "aliases": [],
@@ -885,8 +892,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::HitResult::item",
+      "id": "a5bdaff3fefe404780fd16bc34b00b7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::HitResult::location",
       "id": "6b50cfef4af74c64a0ce3a6e309e172b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HitResult::myBoneName",
+      "id": "64ad1404c32a4a9898d0304fe12eb4d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HitResult::myItem",
+      "id": "5d55f2c4e043493ca4339610c872c8bc",
       "aliases": [],
       "retired": false
     },
@@ -2658,6 +2686,13 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::minDrawDistance_",
       "id": "0059f80b791c4fb4a0501bbd39b45450",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::multiBodyOverlap_",
+      "id": "f0ac3b6c9d4f4bd493679c98a0d2ac2a",
       "aliases": [],
       "retired": false
     },

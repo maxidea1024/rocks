@@ -423,6 +423,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
             TickPhaseFrame fixed = frame;
             fixed.deltaSeconds = lastStep_.fixedStepSeconds;
             fixed.unscaledDeltaSeconds = lastStep_.fixedStepSeconds;
+            fixed.fixedStepCount = lastStep_.fixedSteps;
             inFixedSteps_ = true;
             for (uint32 step = 0; step < lastStep_.fixedSteps; ++step) {
                 fixed.fixedStepIndex = lastStep_.firstFixedStepIndex + step;

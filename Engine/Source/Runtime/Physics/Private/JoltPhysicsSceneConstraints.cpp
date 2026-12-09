@@ -786,6 +786,9 @@ void JoltPhysicsScene::DetachBodyConstraints(uint32 bodyIndex) noexcept {
         DetachJoint(slot);
         RemoveIgnorePair(slot);
     }
+
+    // API 몫 쌍도 뺀다(칸이 다시 쓰여도 다음 body가 무시 쌍을 물려받지 않게 — 9.4절).
+    RemoveApiIgnorePairs(bodyIndex);
 }
 
 void JoltPhysicsScene::SyncConstraintCenters(uint32 bodyIndex) noexcept {
@@ -821,13 +824,8 @@ bool JoltPhysicsScene::IsIgnoredPair(uint32 first, uint32 second) const noexcept
     return at < ignoreKeys_.Size() && ignoreKeys_[at] == key;
 }
 
-Result<void> JoltPhysicsScene::AddIgnorePair(ConstraintSlot& slot) noexcept {
-    // 월드 고정은 상대 body가 없어 뜻이 없다.
-    if (slot.ignoring || slot.parent.IsNull()) {
-        return Result<void>::Success();
-    }
-
-    const uint64 key = IgnorePairKey(slot.child.index, slot.parent.index);
+Result<void> JoltPhysicsScene::AddIgnoreCount(uint32 first, uint32 second) noexcept {
+    const uint64 key = IgnorePairKey(first, second);
     const usize at = LowerBound(ignoreKeys_, key);
     if (at < ignoreKeys_.Size() && ignoreKeys_[at] == key) {
         ++ignoreCounts_[at];
@@ -844,10 +842,39 @@ Result<void> JoltPhysicsScene::AddIgnorePair(ConstraintSlot& slot) noexcept {
         (void)ignoreCounts_.TryInsert(1u, at);
     }
 
-    for (const uint32 index : {slot.child.index, slot.parent.index}) {
+    for (const uint32 index : {first, second}) {
         if (slots_[index].ignorePairs++ == 0) {
             SetIgnoreGroup(index, true);
         }
+    }
+
+    return Result<void>::Success();
+}
+
+void JoltPhysicsScene::RemoveIgnoreCount(uint32 first, uint32 second) noexcept {
+    const uint64 key = IgnorePairKey(first, second);
+    const usize at = LowerBound(ignoreKeys_, key);
+    ROCKS_ASSERT(at < ignoreKeys_.Size() && ignoreKeys_[at] == key);
+    if (--ignoreCounts_[at] == 0) {
+        (void)ignoreKeys_.TryRemoveAt(at);
+        (void)ignoreCounts_.TryRemoveAt(at);
+    }
+
+    for (const uint32 index : {first, second}) {
+        if (--slots_[index].ignorePairs == 0) {
+            SetIgnoreGroup(index, false);
+        }
+    }
+}
+
+Result<void> JoltPhysicsScene::AddIgnorePair(ConstraintSlot& slot) noexcept {
+    // 월드 고정은 상대 body가 없어 뜻이 없다.
+    if (slot.ignoring || slot.parent.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = AddIgnoreCount(slot.child.index, slot.parent.index); !added) {
+        return added;
     }
 
     slot.ignoring = true;
@@ -859,21 +886,72 @@ void JoltPhysicsScene::RemoveIgnorePair(ConstraintSlot& slot) noexcept {
         return;
     }
 
-    const uint64 key = IgnorePairKey(slot.child.index, slot.parent.index);
-    const usize at = LowerBound(ignoreKeys_, key);
-    ROCKS_ASSERT(at < ignoreKeys_.Size() && ignoreKeys_[at] == key);
-    if (--ignoreCounts_[at] == 0) {
-        (void)ignoreKeys_.TryRemoveAt(at);
-        (void)ignoreCounts_.TryRemoveAt(at);
-    }
-
-    for (const uint32 index : {slot.child.index, slot.parent.index}) {
-        if (--slots_[index].ignorePairs == 0) {
-            SetIgnoreGroup(index, false);
-        }
-    }
-
+    RemoveIgnoreCount(slot.child.index, slot.parent.index);
     slot.ignoring = false;
+}
+
+Result<void> JoltPhysicsScene::DisableBodyPairCollision(PhysicsBodyHandle first,
+                                                        PhysicsBodyHandle second) noexcept {
+    AssertNotStepping();
+    if (FindSlot(first) == nullptr || FindSlot(second) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (first.index == second.index) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이미 끈 쌍은 무동작이다(API 몫은 쌍마다 하나 — 9.4절).
+    const uint64 key = IgnorePairKey(first.index, second.index);
+    const usize at = LowerBound(apiIgnoreKeys_, key);
+    if (at < apiIgnoreKeys_.Size() && apiIgnoreKeys_[at] == key) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = apiIgnoreKeys_.TryReserve(apiIgnoreKeys_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto added = AddIgnoreCount(first.index, second.index); !added) {
+        return added;
+    }
+
+    (void)apiIgnoreKeys_.TryInsert(key, at);
+    return Result<void>::Success();
+}
+
+void JoltPhysicsScene::EnableBodyPairCollision(PhysicsBodyHandle first,
+                                               PhysicsBodyHandle second) noexcept {
+    AssertNotStepping();
+    if (FindSlot(first) == nullptr || FindSlot(second) == nullptr) {
+        return;
+    }
+
+    const uint64 key = IgnorePairKey(first.index, second.index);
+    const usize at = LowerBound(apiIgnoreKeys_, key);
+    if (at >= apiIgnoreKeys_.Size() || apiIgnoreKeys_[at] != key) {
+        return;
+    }
+
+    (void)apiIgnoreKeys_.TryRemoveAt(at);
+    RemoveIgnoreCount(first.index, second.index);
+}
+
+void JoltPhysicsScene::RemoveApiIgnorePairs(uint32 bodyIndex) noexcept {
+    usize kept = 0;
+    for (usize at = 0; at < apiIgnoreKeys_.Size(); ++at) {
+        const uint64 key = apiIgnoreKeys_[at];
+        const uint32 low = static_cast<uint32>(key >> 32u);
+        const uint32 high = static_cast<uint32>(key);
+        if (low == bodyIndex || high == bodyIndex) {
+            RemoveIgnoreCount(low, high);
+            continue;
+        }
+
+        apiIgnoreKeys_[kept++] = key;
+    }
+
+    (void)apiIgnoreKeys_.TryResize(kept);
 }
 
 void JoltPhysicsScene::SetIgnoreGroup(uint32 bodyIndex, bool enabled) noexcept {

@@ -82,7 +82,8 @@ struct PhysicsAssetShared final : ComponentAssetShared {
 
 // registry의 object(PhysicsAsset)를 검증하고 out에 옮긴다. 형상은 정적 메시와 같은 변환(공용
 // ReadSimpleCollisionElements)이고 convex 점은 object의 outermost Package bulk에서 읽는다. 에셋
-// 범위(registry 소유 스레드) 안에서 부른다. out은 비어 있어야 한다(새로 만든 사본).
+// 범위(registry 소유 스레드) 안에서 부른다. out은 비어 있어야 한다(새로 만든 사본 — 아니면
+// InvalidArgument이고 out은 그대로다).
 //
 // 오류: object를 열지 못함(Resolve의 오류 — 다른 클래스면 TypeMismatch), outermost Package가 없음
 // (그 오류), 검증 위반 CorruptData(Warning — issue·번호), convex bulk 손상(Warning), 할당 실패.

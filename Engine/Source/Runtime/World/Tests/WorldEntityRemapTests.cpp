@@ -600,6 +600,29 @@ TEST(WorldEntityRemap_LevelPlacementsAndRows) {
         CHECK(entities[0] == firstEntity);
     }
 
+    // 다른 인스턴스 Guid 둘이 같은 새 값을 받으면(issueInstance 계약 위반) InvalidArgument이고
+    // 사본은 바뀌지 않는다.
+    {
+        DetachedCopy copy(fixture, 14);
+        REQUIRE(save(Guid{0x1257a1ce00000000ull, 0x12}, copy));
+        Array<EntityRemap> issued(fixture.allocator);
+        EntityRemapCallbacks same = callbacks;
+        same.issueInstance = [](void*, Guid) noexcept {
+            return Result<Guid>::Success(Guid{0x5a3e000000000000ull, 1});
+        };
+        CHECK(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                            copy.nodes.View(), same, issued)
+                  .Error() == ErrorCode::InvalidArgument);
+        auto copied = copy.registry.Resolve<Level>(copy.registry.OwnerAccess(), copy.root.Handle());
+        REQUIRE(copied);
+        CHECK(copied.Value().Get().Value()->Placements()[0].Get<SavePlacement>()->instance ==
+              instance);
+        Array<Guid> entities(fixture.allocator);
+        Array<Guid> targets(fixture.allocator);
+        REQUIRE(copy.Actors(entities, targets));
+        CHECK(entities[0] == firstEntity);
+    }
+
     {
         Array<EntityRemap> issued(fixture.allocator);
         const ObjectHandle adopted[] = {level.Value()};
