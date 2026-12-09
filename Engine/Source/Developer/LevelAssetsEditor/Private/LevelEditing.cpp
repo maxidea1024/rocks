@@ -704,6 +704,10 @@ Result<void> SyncLevelsForTryout(World& edit) noexcept {
     // 거부하지 않고 정리한다. Tryout 시작은 편집기가 부르는 한 번의 동작이다).
     if (!edit.IsSettled()) {
         if (auto settled = edit.Settle(); !settled) {
+            Log::Error(LogLevelEditing,
+                       "Editor world could not settle pending work before tryout placement sync: "
+                       "{Error}",
+                       ErrorCodeName(settled.Error()));
             return settled;
         }
     }
