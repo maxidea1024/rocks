@@ -8,6 +8,7 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
+#include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
@@ -98,6 +99,11 @@ struct SceneChangeList {
     Span<const RenderReflectionCaptureId> reflectionCaptureRemoves;
     Span<const RenderReflectionCaptureAdd> reflectionCaptureAdds;
     Span<const RenderReflectionCaptureUpdate> reflectionCaptureUpdates;
+    // decal(Docs/Design/Renderer 30.5절 RS7d — 반사 capture 다음에 제거 → 추가 → 값 교체 순으로
+    // 적용)이다.
+    Span<const RenderDecalId> decalRemoves;
+    Span<const RenderDecalAdd> decalAdds;
+    Span<const RenderDecalUpdate> decalUpdates;
     // 참이면 skyLight로 장면 sky light 값을 바꾼다(present 거짓이면 없앰).
     bool skyLightChanged = false;
     RenderSkyLightDesc skyLight;

@@ -33,7 +33,7 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       negativeDeterminant_(allocator), dirtyFrame_(allocator), transformFrame_(allocator),
       teleportFrame_(allocator), rows_(allocator), dirtyRows_(allocator), removedRows_(allocator),
       movedThisFrame_(allocator), movedLastFrame_(allocator), lights_(allocator),
-      captures_(allocator) {
+      captures_(allocator), decals_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -42,6 +42,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto reserved = captures_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = decals_.Reserve(changes); !reserved) {
         return reserved;
     }
 

@@ -73,14 +73,16 @@ Result<void> DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, T
 Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                              const ObjectAccessContext& access, ObjectHandle level,
                              LevelSaveConfig config, LevelBodyEncodeResult& out,
-                             WorldBodySoftRewrite rewrite) noexcept {
+                             WorldBodySoftRewrite rewrite,
+                             Array<LevelExpandedReference>* references) noexcept {
     out.bytes.Clear();
     out.softUses.Clear();
     out.crossLevelEntities.Clear();
     out.actorCount = 0;
     const bool cooked = config == LevelSaveConfig::Cooked;
 
-    // 이 본문 Actor의 entityGuid(같은 Level 값 — WE-D19)와 Actor 수.
+    // 이 본문 Actor의 entityGuid(같은 Level 값 — WE-D19)와 Actor 수. 펼친 Actor(spawnedActors)의
+    // 지역 entityGuid와 저장하는 행의 대상 entity도 같은 Level 값이다(Prefab 14.8절).
     Array<Guid> own(allocator);
     {
         auto borrowed = objects.Resolve<Level>(access, level);
@@ -94,7 +96,15 @@ Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, Type
         }
 
         const Span<const ObjectHandle> actors = value.Value()->Actors();
-        if (auto reserved = own.TryReserve(actors.Size()); !reserved) {
+        const Span<const ObjectHandle> spawned = value.Value()->SpawnedActors();
+        if (value.Value()->IsAdopted() && !spawned.IsEmpty() && references == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const Span<const LevelExpandedReference> rows =
+            references != nullptr ? references->View() : value.Value()->ExpandedReferences();
+        if (auto reserved = own.TryReserve(actors.Size() + spawned.Size() + rows.Size());
+            !reserved) {
             return reserved;
         }
 
@@ -115,6 +125,38 @@ Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, Type
 
             (void)own.TryPushBack(pointer.Value()->GetEntityGuid());
             ++out.actorCount;
+        }
+
+        for (const ObjectHandle actor : spawned) {
+            if (actor.IsNull()) {
+                continue;
+            }
+
+            auto owner = objects.Resolve<Actor>(access, actor);
+            if (!owner) {
+                return Result<void>::Failure(owner.Error());
+            }
+
+            auto pointer = owner.Value().Get();
+            if (!pointer) {
+                return Result<void>::Failure(pointer.Error());
+            }
+
+            (void)own.TryPushBack(pointer.Value()->GetEntityGuid());
+        }
+
+        for (const LevelExpandedReference& row : rows) {
+            if (!row.target.IsNull()) {
+                (void)own.TryPushBack(row.target.entity);
+            }
+        }
+    }
+
+    // 저장 검증이 만든 행을 인코딩 동안 Level 필드에 넣는다(끝나면 — 실패 포함 — 되돌린다).
+    LevelExpandedReferenceSwap swap;
+    if (references != nullptr) {
+        if (auto begun = swap.Begin(objects, access, level, *references); !begun) {
+            return begun;
         }
     }
 

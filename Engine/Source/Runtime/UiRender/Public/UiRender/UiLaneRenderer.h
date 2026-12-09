@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/UniquePtr.h>
+#include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderGraph/GraphPassAccesses.h>
@@ -203,6 +204,10 @@ public:
     const Stats& Statistics() const noexcept;
     // 머티리얼 진단 수다(Statistics와 같이 렌더 lane에서, 또는 lane이 쉴 때 — 캡처 기다림 뒤).
     UiMaterialDiagnostics MaterialDiagnostics() const noexcept;
+    // pass 안 배경 복사(CopyPassTarget)가 실패해 건너뛴 흐림 그리기의 누계다(Docs/Design/UiToolkit
+    // 18.4절 pass 안 캡처 규칙 4항 — 실패한 pass마다 Error 한 줄도 남긴다). 병렬 기록 함수가 세므로
+    // 원자 값이고 어느 스레드에서나 읽는다. 0이 아니면 흐림 대상과 pass 대상의 크기·형식이 달랐다.
+    uint64 BackdropCopyFailures() const noexcept;
 
 private:
     struct Pipelines;
@@ -293,6 +298,8 @@ private:
     Array<SurfaceResult> results_;
     Array<CaptureResult> captures_;
     Stats stats_;
+    // BackdropCopyFailures 누계다(기록 함수가 주소로 받아 센다).
+    platform::Atomic<uint64> backdropCopyFailures_{0};
     UiMaterialTable materials_;
     // 머티리얼 판정 문맥이다(materialContextSet_ 거짓이면 표에 문맥을 주지 않았다 — 첫 AddPasses가
     // 정한다). 품질은 문맥이 없어도 여기 둔다.

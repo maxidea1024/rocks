@@ -143,6 +143,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ExpandedReferenceLink::target",
+      "id": "c7a745e1c00f43bb9e42ecf1cec8c050",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ExpandedReferenceProbe::editorWeak",
+      "id": "d2f38b3267de4fe28ddc5ae79c7ab9d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ExpandedReferenceProbe::keyed",
+      "id": "59c107ca463e471286f9d22a0a24a8a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ExpandedReferenceProbe::link",
+      "id": "63b36687f5e04c6088901a68d3aa42d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ExpandedReferenceProbe::list",
+      "id": "bdd3c3862c6f4dc18c9f446d7d5caa35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ExpandedReferenceProbe::locked",
+      "id": "db38443e651845d0b36451212f043a52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ExpandedReferenceProbe::single",
+      "id": "1282cf5589b74de09640d59f79438e3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::NeedyComponent::needed",
       "id": "6cf66f7a989b4e579fab764ee617396e",
       "aliases": [],
@@ -672,6 +721,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::EntityLinksComponent",
       "id": "9f75509c77fe43a3b21bc62967f2b132",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ExpandedReferenceLink",
+      "id": "b319b6e3bc4645019e045e0a3d317c53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ExpandedReferenceProbe",
+      "id": "6b82467ecc4148c3b1f7ab80a493afbb",
       "aliases": [],
       "retired": false
     },

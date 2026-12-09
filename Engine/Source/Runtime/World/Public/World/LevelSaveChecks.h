@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectRegistry.h>
+#include <World/LevelExpandedReference.h>
 
 namespace rocks {
 
@@ -29,8 +30,6 @@ enum class LevelDiagnosticCode : uint16 {
     DuplicateLevelScript,
     // LD5 — levelScript가 이 Level의 Actor가 아니다(같은 단계).
     LevelScriptNotInLevel,
-    // Prefab D22 배치 참조 행 무결성(배치 참조 행이 생기는 PF3에서 넣는다).
-    PlacementReferenceRowInvalid,
     // 비EditorOnly SceneComponent의 attachParent가 EditorOnly 클래스(또는 그 아래) 객체다(쿠킹에서
     // 부모가 사라진다).
     EditorOnlyAttachment,
@@ -40,8 +39,10 @@ enum class LevelDiagnosticCode : uint16 {
     // 소유 배열(Level actors·Actor components) 밖의 강한 참조가 EditorOnly 클래스(또는 그 아래)
     // 객체를 가리킨다. EditorOnly 필드(쿠킹에서 쓰지 않는다)의 참조는 위반이 아니다.
     EditorOnlyStrongReference,
-    // 펼친 프리팹 소속 객체(ExpandedPrefab)를 weak 참조로 가리킨다. 배치 참조 행(Prefab D22 — PF5f)
-    // 전까지는 저장하면 본문 인코더가 0으로 써 잃으므로 거부한다(Docs/Design/Prefab 14.7절 PF5e2).
+    // 펼친 프리팹 소속 객체(ExpandedPrefab)를 행으로 담을 수 없는 자리(Map·Set 항목 안 — 경로로
+    // 다시 가리킬 수 없다, SceneComponent attachParent — 부착 구조는 편입이 만든다)의 weak 참조로
+    // 가리킨다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절 — 담을 수 있는 자리는 펼친 노드 참조
+    // 행으로 저장한다).
     ExpandedPrefabReference,
 };
 
@@ -70,22 +71,37 @@ struct LevelDiagnostic {
 // 소속 판정(LevelMembershipMap)으로 가른다. 그래서 저장 인코더와 같은 필드 규칙(Transient·구성별
 // EditorOnly 필드 제외)으로 훑는다.
 // - EditorSave: 편집 구성으로 LD6을, 쿠킹 구성(EditorOnly 부분 트리·EditorOnly 필드 제외)으로
-//   EditorOnly 규칙을 본다(두 번 훑는다).
+//   EditorOnly 규칙을 본다(두 번 훑는다). 편집 구성 훑기가 펼친 노드 참조 행도 만든다(아래).
 // - Cook: 쿠킹 구성 한 번으로 LD6과 EditorOnly 규칙을 본다.
 // - CookedLoad: LD5만이다(levelScript 필드가 생길 때 넣는다 — 지금은 검사 없이 성공).
 //
+// 펼친 노드 참조 행(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절): EditorSave이고 references가
+// 있으면 references를 비우고 편집 구성 훑기가 모은 집합 밖 weak 가운데 대상이 ExpandedPrefab 소속인
+// 것마다 행을 훑기 순서로 더한다(references의 allocator). 행으로 담을 수 있는 자리 — PathRead(필드
+// 주인, 경로)가 같은 대상을 읽는 자리(ReadOnly 포함) — 만 행이 되고 위반이 아니다. 담을 수 없는
+// 자리(Map·Set 항목 안, SceneComponent attachParent — 부착 구조는 편입이 attachParent로 만들어
+// 편입 뒤 값만 되살리면 어긋난다)는 ExpandedPrefabReference 위반이다. 행의 대상은 대상에서 Outer를
+// 올라간 펼친 Actor의 지역 entityGuid와 지나온 이름 사슬(World::MakeEntityRef(대상, 같은 Level)과
+// 같은 값)이고, editorOnly는 경로의 유효 플래그에 EditorOnly가 있거나 대상에서 Actor까지(둘 다
+// 포함) EditorOnly 클래스가 있을 때다. 위반이 있으면 references 내용은 정해지지 않는다.
+// Cook·CookedLoad는 references를 건드리지 않는다.
+//
 // 오류: 위반 InvalidArgument, level이 Level이 아니면 TypeMismatch, 객체 접근 오류(StaleHandle·
-// Destroyed·WrongThread)는 그 오류, 인코더 한도(CapacityExceeded)·할당 실패(OutOfMemory)는 그 오류.
+// Destroyed·WrongThread)는 그 오류, 인코더 한도(CapacityExceeded)·행 수가
+// MaxLevelExpandedReferences 초과(CapacityExceeded)·할당 실패(OutOfMemory)는 그 오류.
 //
 // 사용 예(편집기 저장 1단계):
 //   Array<LevelDiagnostic> found(allocator);
+//   Array<LevelExpandedReference> rows(allocator);
 //   auto checked = ValidateLevelForSave(world.Objects(), types, world.Access(), level,
-//                                       LevelCheckPoint::EditorSave, found);
+//                                       LevelCheckPoint::EditorSave, found, &rows);
 //   if (!checked) { /* found를 AssetDiagnosticCode로 옮겨 sink에 낸다 */ }
-ROCKS_WORLD_API Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
-                                                  const ObjectAccessContext& access,
-                                                  ObjectHandle level, LevelCheckPoint point,
-                                                  Array<LevelDiagnostic>& out) noexcept;
+//   // rows를 EncodeLevelBody에 넘긴다
+ROCKS_WORLD_API Result<void>
+ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
+                     const ObjectAccessContext& access, ObjectHandle level, LevelCheckPoint point,
+                     Array<LevelDiagnostic>& out,
+                     Array<LevelExpandedReference>* references = nullptr) noexcept;
 
 // 진단 종류의 영어 이름이다(로그·시험).
 ROCKS_WORLD_API StringView LevelDiagnosticCodeName(LevelDiagnosticCode code) noexcept;
