@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
 
 #include "ClassicSurface.h"
 #include "CustomOutputTable.h"
@@ -86,6 +87,7 @@ Result<IrValueId> Translator::AddSurface(const SurfaceRecord& record) noexcept {
 
         // 기능·예산 종류는 자식 합이고 Weight는 아래로 전한다(6.11절 LS-G3).
         counted.features = static_cast<uint16>(counted.features | inner->features);
+        counted.connected = static_cast<uint16>(counted.connected | inner->connected);
         counted.budgetFlow = static_cast<uint16>(counted.budgetFlow | inner->budgetFlow);
         counted.weightBelow =
             counted.weightBelow || inner->weightBelow ||
@@ -251,6 +253,55 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
                           ? StringView("Material could not be simplified to fit in surface per "
                                        "pixel budget.")
                           : StringView("Unknown surface material simplification status."));
+    }
+
+    // DeferredDecal이 쓰는 속성이다(Renderer 30.5절 개정 133 — UE ComputeDecalBlendDesc Substrate
+    // 갈래, DRC:104–131: 표면 트리의 연결 속성과 출력 노드 AO 핀).
+    if (input_.traits.domain == MaterialDomain::DeferredDecal) {
+        const SurfaceRecord* root = FindSurface(budgetRoot);
+        const uint16 connected = root != nullptr ? root->connected : uint16{0};
+        const auto has = [connected](SurfaceProperty property) noexcept {
+            return (connected & SurfacePropertyBit(property)) != 0;
+        };
+        const bool albedoOrF0 = has(SurfaceProperty::DiffuseAlbedo) || has(SurfaceProperty::F0);
+        bool occlusion = false;
+        if (input_.traits.useMaterialAttributes) {
+            const MaterialAttributeDefinition* definition = FindAttributeByName("AmbientOcclusion");
+            for (const AttributeEntry& entry : attributeOutputs_) {
+                occlusion = occlusion || (definition != nullptr && entry.id == definition->id);
+            }
+        } else {
+            auto aoConnected = context.IsConnected("AmbientOcclusion");
+            if (!aoConnected) {
+                return Result<void>::Failure(aoConnected.Error());
+            }
+
+            occlusion = aoConnected.Value();
+        }
+
+        uint32 writes = 0;
+        if (has(SurfaceProperty::BaseColor) || albedoOrF0) {
+            writes |= MaterialDecalWriteBaseColor;
+        }
+
+        if (has(SurfaceProperty::Normal)) {
+            writes |= MaterialDecalWriteNormal;
+        }
+
+        if (albedoOrF0 || has(SurfaceProperty::Metallic) || has(SurfaceProperty::Specular) ||
+            has(SurfaceProperty::Roughness)) {
+            writes |= MaterialDecalWriteRoughness;
+        }
+
+        if (has(SurfaceProperty::Emissive)) {
+            writes |= MaterialDecalWriteEmissive;
+        }
+
+        if (occlusion) {
+            writes |= MaterialDecalWriteAmbientOcclusion;
+        }
+
+        out_.decalWrites = static_cast<uint8>(writes);
     }
 
     // 추가 칸은 custom 출력이 쓴다(6.11절 MS2d3).

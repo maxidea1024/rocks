@@ -7,6 +7,7 @@
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Platform/Memory.h>
 
 #include "../Translation/CustomOutputTable.h"
@@ -2356,6 +2357,34 @@ Result<void> SourceWriter::Run() noexcept {
     if (auto defined = Flag("MATERIAL_USES_OPACITY_MASK", traits_.blendMode == BlendMode::Masked);
         !defined) {
         return defined;
+    }
+
+    // decal이 쓰는 속성과 Surface의 DBuffer 응답이다(Renderer 30.5절 개정 133 — traits와 같은 값:
+    // 쓰는 영역 밖은 0).
+    const uint8 decalWrites =
+        traits_.domain == MaterialDomain::DeferredDecal ? module_.DecalWrites() : uint8{0};
+    const uint8 decalResponse = traits_.domain == MaterialDomain::Surface
+                                    ? MaterialDecalResponseMask(traits_.decalResponse)
+                                    : uint8{0};
+    const struct {
+        StringView name;
+        bool value;
+    } decalFlags[] = {
+        {"MATERIAL_DECAL_WRITE_BASE_COLOR", (decalWrites & MaterialDecalWriteBaseColor) != 0},
+        {"MATERIAL_DECAL_WRITE_NORMAL", (decalWrites & MaterialDecalWriteNormal) != 0},
+        {"MATERIAL_DECAL_WRITE_ROUGHNESS", (decalWrites & MaterialDecalWriteRoughness) != 0},
+        {"MATERIAL_DECAL_WRITE_EMISSIVE", (decalWrites & MaterialDecalWriteEmissive) != 0},
+        {"MATERIAL_DECAL_WRITE_AMBIENT_OCCLUSION",
+         (decalWrites & MaterialDecalWriteAmbientOcclusion) != 0},
+        {"MATERIAL_DECAL_RESPONSE_COLOR", (decalResponse & MaterialDecalResponseColor) != 0},
+        {"MATERIAL_DECAL_RESPONSE_NORMAL", (decalResponse & MaterialDecalResponseNormal) != 0},
+        {"MATERIAL_DECAL_RESPONSE_ROUGHNESS",
+         (decalResponse & MaterialDecalResponseRoughness) != 0},
+    };
+    for (const auto& flag : decalFlags) {
+        if (auto defined = Flag(flag.name, flag.value); !defined) {
+            return defined;
+        }
     }
 
     // 내보낸 shading model 집합이다(6.11절 MS2d1 — 표면이 없으면 DefaultLit). 하나뿐이면 그 번호를

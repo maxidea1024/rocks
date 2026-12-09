@@ -400,7 +400,7 @@ TEST(WorldExpandedReference_ApplyRestoresAndCountsOrphans) {
 }
 
 // 레벨 인스턴스로 편입한 Level의 행은 그 인스턴스 안 지역 값으로 풀린다(원본 Level의 같은 Actor가
-// 아니라 인스턴스의 Actor).
+// 아니라 인스턴스의 Actor). 인스턴스에 없는 entity는 다른 Level의 Actor로 풀리지 않고 고아다.
 TEST(WorldExpandedReference_ApplyResolvesInsideLevelInstance) {
     ReferenceWorld env(WorldKind::Game);
     REQUIRE(env.Ready());
@@ -443,6 +443,23 @@ TEST(WorldExpandedReference_ApplyResolvesInsideLevelInstance) {
     REQUIRE(!instanced.IsNull());
     CHECK(instanced != target.Value());
     CHECK(env.ReadWeak(loadedProbe, "single") == instanced);
+
+    // 인스턴스에 없는 entity는 그 값을 World 안 ID로 가진 다른 Level의 Actor에 묶이지 않고 고아다
+    // (행은 정의상 같은 Level — World::Resolve의 World 색인 갈래를 쓰지 않는다).
+    auto outside = world.SpawnActor<Actor>(params);
+    REQUIRE(outside);
+    auto outsideEntity = world.With<Actor>(
+        outside.Value(), [](Actor& value) noexcept { return value.GetEntityGuid(); });
+    REQUIRE(outsideEntity);
+    CHECK(world.FindActorByEntityId(outsideEntity.Value()) == outside.Value());
+    Array<LevelExpandedReference> stray(env.allocator);
+    REQUIRE(stray.TryPushBack(env.Row(loadedProbe, "locked", outsideEntity.Value(), "")));
+    REQUIRE(detail::LevelGraphTestAccess::SetExpandedReferences(world, adopted.Value().level,
+                                                                Move(stray)));
+    auto strayApplied = world.ApplyLevelExpandedReferences(adopted.Value().level, false);
+    REQUIRE(strayApplied);
+    CHECK(strayApplied.Value().applied == 0 && strayApplied.Value().orphaned == 1);
+    CHECK(env.ReadWeak(loadedProbe, "locked") == ObjectHandle{});
     REQUIRE(world.Shutdown());
 }
 

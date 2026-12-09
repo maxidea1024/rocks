@@ -5,7 +5,8 @@
 // 14.8절): ReadOnly weak 필드도 쓰고, setter·Apply를 부르지 않으며 변경 통지를 내지 않고(같은
 // 자리의 PathWrite는 setter·Apply·통지를 낸다), struct 멤버·배열 원소 자리도 쓰며, weak 자리가
 // 아니거나 대상이 기대 타입이 아니거나 죽었거나 다른 Registry의 객체면 PathWrite와 같은 오류로
-// 실패하고 값을 바꾸지 않는다.
+// 실패하고 값을 바꾸지 않는다. 쓰기 검사(PathCheckRestoreWeakReference)는 같은 판정을 하고 쓰지
+// 않으며, 묶음 게시 구간 안의 복원 쓰기는 Busy다.
 using namespace rocks;
 namespace weak_object_ref_restore_tests_file {
 
@@ -197,6 +198,62 @@ TEST(WeakObjectRefRestore_RejectsLikePathWrite) {
 
         REQUIRE(objects.Shutdown(objects.OwnerAccess()));
         REQUIRE(foreign.Shutdown(foreign.OwnerAccess()));
+    }
+
+    CHECK(types.Shutdown());
+}
+
+// 쓰기 검사는 ReadOnly 자리를 받고 weak 아닌 자리·기대 타입 아닌 대상을 같은 오류로 거부하며 값을
+// 바꾸지 않는다. 묶음 게시 구간(쓰기를 막는 구간 — encode 고정과 같은 Busy) 안의 복원 쓰기는
+// Busy이고 값은 그대로다.
+TEST(WeakObjectRefRestore_CheckWritesNothingAndBusyInsideBatch) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry objects(allocator, types, {0x575252, 5});
+        const auto access = objects.OwnerAccess();
+        {
+            auto lease = types.Acquire(TypeIdOf<WeakRestoreHolder>());
+            REQUIRE(lease);
+            RootRef<WeakRestoreHolder> holder = New<WeakRestoreHolder>(objects);
+            RootRef<WeakHolder> door = New<WeakHolder>(objects);
+            RootRef<WeakOther> other = New<WeakOther>(objects);
+            const ObjectHandle handle = holder.Handle();
+            PropertyPathBuffer locked;
+            REQUIRE(ParsePropertyPath(lease.Value(), StringView("locked"), locked));
+            PropertyPathBuffer count;
+            REQUIRE(ParsePropertyPath(lease.Value(), StringView("count"), count));
+
+            REQUIRE(PathCheckRestoreWeakReference(objects, access, handle, locked.View(),
+                                                  door.Handle()));
+            CHECK(ReadWeak(objects, handle, locked.View()).IsNull());
+            CHECK(ErrorOf(PathCheckRestoreWeakReference(objects, access, handle, count.View(),
+                                                        door.Handle())) == ErrorCode::TypeMismatch);
+            CHECK(ErrorOf(PathCheckRestoreWeakReference(objects, access, handle, locked.View(),
+                                                        other.Handle())) ==
+                  ErrorCode::TypeMismatch);
+
+            auto stamp = objects.MutationStamp(access, handle);
+            REQUIRE(stamp);
+            {
+                // 구간은 owner Borrow를 쥔 채 연다(구간을 닫은 뒤 놓는다).
+                auto borrowed = objects.Resolve<WeakRestoreHolder>(access, handle);
+                REQUIRE(borrowed);
+                auto batch = objects.BeginBatchPublish(access, handle, stamp.Value(), {}, {});
+                REQUIRE(batch);
+                CHECK(ErrorOf(PathRestoreWeakReference(objects, access, handle, locked.View(),
+                                                       door.Handle())) == ErrorCode::Busy);
+                batch.Value().End();
+            }
+
+            CHECK(ReadWeak(objects, handle, locked.View()).IsNull());
+            REQUIRE(
+                PathRestoreWeakReference(objects, access, handle, locked.View(), door.Handle()));
+            CHECK(ReadWeak(objects, handle, locked.View()) == door.Handle());
+        }
+
+        REQUIRE(objects.Shutdown(objects.OwnerAccess()));
     }
 
     CHECK(types.Shutdown());

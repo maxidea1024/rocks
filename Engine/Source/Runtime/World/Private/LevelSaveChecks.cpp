@@ -332,9 +332,11 @@ Result<void> AddDiagnostic(ObjectRegistry& registry, const ObjectAccessContext& 
     return Result<void>::Success();
 }
 
-// owner의 path 자리를 읽어 target(weak)이 나오는지다 — 펼친 노드 참조 행으로 담을 수 있는
-// 자리인지(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절). Map·Set 항목 경로(인코더가 삽입 순번
-// Index로 적는다)는 경로 읽기가 거부하므로 거짓이다. 할당 실패만 오류다.
+// owner의 path 자리를 읽어 target(weak)이 나오고 로드 때 그 자리에 되쓸 수 있는지다 — 펼친 노드
+// 참조 행으로 담을 수 있는 자리인지(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절). Map·Set 항목
+// 경로(인코더가 삽입 순번 Index로 적는다)는 경로 읽기가 거부하므로 거짓이다. 읽기와 쓰기의 가능
+// 조건이 다른 자리도 있으므로 로드 복원 쓰기 검사(PathCheckRestoreWeakReference)도 지나야 한다.
+// 할당 실패만 오류다.
 Result<bool> ReadsBackWeak(ObjectRegistry& registry, const ObjectAccessContext& access,
                            ObjectHandle owner, Span<const PathStep> path, ObjectHandle target,
                            Allocator& allocator) noexcept {
@@ -347,8 +349,21 @@ Result<bool> ReadsBackWeak(ObjectRegistry& registry, const ObjectAccessContext& 
         return Result<bool>::Success(false);
     }
 
-    return Result<bool>::Success(value.kind == ValueKind::WeakObjectReference &&
-                                 value.reference == target);
+    if (value.kind != ValueKind::WeakObjectReference || value.reference != target) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto restorable =
+            PathCheckRestoreWeakReference(registry, access, owner, PropertyPath{path}, target);
+        !restorable) {
+        if (restorable.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(restorable.Error());
+        }
+
+        return Result<bool>::Success(false);
+    }
+
+    return Result<bool>::Success(true);
 }
 
 // owner의 path 자리가 펼친 객체 target을 가리킨다는 행을 만들어 rows 끝에 더한다(14.8절 — rows가

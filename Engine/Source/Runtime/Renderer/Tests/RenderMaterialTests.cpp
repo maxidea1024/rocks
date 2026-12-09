@@ -592,6 +592,14 @@ TEST(RenderMaterial_ChooseSectionMaterial) {
     CHECK(ChooseSectionMaterial(nullptr, nullptr, true) == SectionMaterialChoice::MissingDefault);
     CHECK(ChooseSectionMaterial(&skip, &skip, true) == SectionMaterialChoice::MissingDefault);
     CHECK(ChooseSectionMaterial(nullptr, nullptr, false) == SectionMaterialChoice::Wait);
+    // 표면이 아닌 머티리얼(decal)은 Draw여도 메시가 그리지 않고 대체한다(30.5절 개정 133).
+    render::RenderMaterial decal(allocator);
+    decal.verdict = RenderMaterialVerdict::Draw;
+    decal.traits.domain = MaterialDomain::DeferredDecal;
+    CHECK(ChooseSectionMaterial(&decal, &draw, true) == SectionMaterialChoice::EngineDefault);
+    CHECK(ChooseSectionMaterial(&decal, nullptr, true) == SectionMaterialChoice::MissingDefault);
+    CHECK(StringView(render::RenderMaterialReasonName(
+              render::RenderMaterialReason::NotSurfaceDomain)) == StringView("NotSurfaceDomain"));
     CHECK(StringView(render::SectionMaterialChoiceName(SectionMaterialChoice::MissingDefault)) ==
           StringView("MissingDefault"));
 }
