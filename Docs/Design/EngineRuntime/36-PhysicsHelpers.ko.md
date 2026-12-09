@@ -187,47 +187,50 @@ UE `UPhysicalAnimationComponent`(`PA` = `Engine/Source/Runtime/Engine/Private/Ph
 - `skeletalMeshComponent`(`WeakObjectRef<SkeletalMeshComponent>` — UE `UPROPERTY() SkeletalMeshComponent`, 편집 안 함·저장함). 바꾸는 것은 `SetSkeletalMeshComponent`다.
 - 실행 상태(저장 안 함 — UE도 `DriveData`·`RuntimeInstanceData`는 UPROPERTY가 아니다): drive 목록(`PhysicalAnimationData` 배열 — body 이름별 하나, 넣은 순서), 같은 번호의 instance(anchor body·constraint handle), 갱신 대기 표지(UE `bPhysicsEngineNeedsUpdating`), 순간이동 구독 handle, Tick 선행을 건 메시 handle.
 
-**Tick**(UE 생성자 `PA:39–46`): Tick 켬, PrePhysics, `tickWhenPaused` 참(UE `bTickEvenWhenPaused`). 메시가 있으면 이 Tick이 메시 Tick 뒤다(UE `AddPrerequisite` — 자동 출처, 36.11 연결).
+**Tick**(UE 생성자 `PA:44–54`): Tick 켬, PrePhysics, `tickWhenPaused` 참(UE `bTickEvenWhenPaused`). 메시가 있으면 이 Tick이 메시 Tick 뒤다(UE `AddPrerequisite` — `TickEdgeSource::Framework`, LodSync·leader pose와 같은 출처). 둘 다 PrePhysics라 단계는 그대로다.
 
-**연결**(UE `InitComponent` `PA:54–62`·`SetSkeletalMeshComponent` `PA:73–84`·`BeginDestroy` `PA:64–71`)
+**연결**(UE `InitializeComponent`·`InitComponent` `PA:56–70`·`SetSkeletalMeshComponent` `PA:83–95`·`BeginDestroy` `PA:72–81`)
 - `OnAwake`(UE `InitializeComponent` — 17.1절 대응)와 `SetSkeletalMeshComponent`(시작 뒤)가 연결한다: 메시의 `RegisterOnTeleport`·물리 상태 생성·파괴 구독, Tick 선행(이 컴포넌트 → 메시), `UpdatePhysicsEngine`.
 - `SetSkeletalMeshComponent(mesh)`: 옛 메시 구독·선행을 떼고, drive 목록을 비우고(UE `DriveData.Empty()`), instance를 놓은 뒤 새 메시로 연결한다. null이면 떼기만 한다. 시작 전(`OnAwake` 전)이면 값만 두고 `OnAwake`가 연결한다.
-- `OnUnregister`(UE `BeginDestroy`)는 구독·선행을 떼고 instance를 놓는다. World 철거 중이면 장면 handle을 지우지 않고 비운다(장면이 함께 사라진다).
+- `OnUnregister`(UE `BeginDestroy`)는 구독·선행을 떼고 instance를 놓는다(constraint 먼저, 그다음 anchor). 메시가 이미 파괴·회수됐으면 구독 해제·선행 제거의 `StaleHandle`·`NotFound`는 조용히 넘긴다(대상이 없다). World 철거 중이면 장면 handle을 지우지 않고 비운다(장면이 함께 사라진다).
+- 파괴 없이 다시 등록되면(해제 → 등록) `OnRegister`가 시작 뒤(`OnAwake`를 지난 뒤)일 때 다시 연결한다(UE `InitializeComponent`는 한 번뿐이라 다시 등록하면 연결이 끊긴 채 남는다 — 차이 6항).
 
-**drive 넣기**(UE `UpdatePhysicalAnimationSettings` `PA:86–104`): body 이름이 physics asset 사본에 있으면(`BodyIndex`) 같은 이름 항목을 덮고 없으면 끝에 더한다(UE 선형 탐색 — body 수가 작다). 항목의 `bodyName`은 그 이름으로 바꿔 쓴다.
-- `ApplyPhysicalAnimationSettings(bodyName, data)`(UE `PA:106–116`): 넣었으면 `UpdatePhysicsEngine`.
-- `ApplyPhysicalAnimationSettingsBelow(bodyName, data, includeSelf = true)`(UE `PA:118–135`): `ForEachBodyBelow(bodyName, includeSelf, skipCustomType = false)`의 body마다 그 body 뼈 이름으로 넣는다. 하나라도 넣었으면 `UpdatePhysicsEngine`.
-- `ApplyPhysicalAnimationProfileBelow(bodyName, profileName, includeSelf = true, clearNotFound = false)`(UE `PA:137–162`): 같은 순회에서 body의 `physicalAnimationProfiles`에 `profileName`이 있으면 그 값, 없고 `clearNotFound`면 기본값(UE `FPhysicalAnimationData()` — 모든 강도 0, `isLocalSimulation` 참)을 넣는다. `bodyName` None은 모든 body다(물리 9.1절 `ForEachBodyBelow` None 규칙).
-- 메시가 없거나 메시에 physics asset 사본이 없으면 아무것도 하지 않는다(UE와 같다). Rocks는 반환 값으로 알린다(ERD117): `WrongContext`. 이름이 None이 아닌데 사본에 없으면(단일 Apply) `NotFound`. 값 검사: 강도·최대 힘이 음수거나 비유한이면 `InvalidArgument`(UE는 그대로 넘기고 Chaos가 받는다 — 장면도 음수 drive를 거부한다). 할당 실패.
-- `UpdatePhysicsEngine`(UE `PA:398–405`): 메시 `WakeAllRigidBodies` 뒤 갱신 대기 표지를 세운다. 실제 constraint는 다음 Tick(또는 순간이동 통지)에서 만든다(UE — 애니메이션이 끝난 뒤 목표를 잡기 위해).
+**drive 넣기**(UE `UpdatePhysicalAnimationSettings`·`ApplyPhysicalAnimationSettings` `PA:97–127`): body 이름이 physics asset 사본에 있으면(`BodyIndex`) 같은 이름 항목을 덮고 없으면 끝에 더한다(UE 선형 탐색 — body 수가 작다). 항목의 `bodyName`은 그 이름으로 바꿔 쓴다.
+- `ApplyPhysicalAnimationSettings(bodyName, data)`(UE `PA:97–127`): 넣었으면 `UpdatePhysicsEngine`.
+- `ApplyPhysicalAnimationSettingsBelow(bodyName, data, includeSelf = true)`(UE `PA:129–147`): `ForEachBodyBelow(bodyName, includeSelf, skipCustomType = false)`의 body마다 그 body 뼈 이름으로 넣는다. 하나라도 넣었으면 `UpdatePhysicsEngine`.
+- `ApplyPhysicalAnimationProfileBelow(bodyName, profileName, includeSelf = true, clearNotFound = false)`(UE `PA:150–179`): 같은 순회에서 body의 `physicalAnimationProfiles`에 `profileName`이 있으면 그 값, 없고 `clearNotFound`면 기본값(UE `FPhysicalAnimationData()` — 모든 강도 0, `isLocalSimulation` 참)을 넣는다. `bodyName` None은 모든 body다(물리 9.1절 `ForEachBodyBelow` None 규칙).
+- 메시가 없으면 아무것도 하지 않고 `WrongContext`다(UE는 조용히 무시 — ERD117).
+- 메시는 있는데 physics asset 사본이 아직 없으면(비동기 로드 — UE는 에셋이 동기라 `BeginPlay`의 Apply가 바로 된다) 부름을 인자 그대로 대기 목록에 넣고 성공이다(ERD120). 사본이 생기면(물리 상태 생성 통지, 또는 Tick이 사본을 처음 볼 때) 대기 목록을 넣은 순서대로 다시 부른다. 다시 부른 결과의 실패(이름 없음 등)는 Warning이다. `SetSkeletalMeshComponent`가 대기 목록을 비운다.
+- 이름: 단일 Apply는 None이 아닌 이름이 사본에 없으면 `NotFound`다. Below·Profile은 None이 아닌 시작 이름이 사본에 없으면 `NotFound`이고, 시작 body는 있지만 바뀐 항목이 없으면(예: 프로필이 하나도 없음) 성공(무동작 — UE와 같다)이다. 값 검사: 강도·최대 힘이 음수거나 비유한이면 `InvalidArgument`(UE는 그대로 넘기고 Chaos가 받는다 — 장면도 음수 drive를 거부한다). 할당 실패.
+- `UpdatePhysicsEngine`(UE `PA:388–395`): 메시 `WakeAllRigidBodies` 뒤 갱신 대기 표지를 세운다. 실제 constraint는 다음 Tick(또는 순간이동 통지)에서 만든다(UE — 애니메이션이 끝난 뒤 목표를 잡기 위해).
 
-**instance 갱신**(UE `UpdatePhysicsEngineImp` `PA:407–478`): 메시·physics asset 사본·메시 사본이 있을 때만이다.
+**instance 갱신**(UE `UpdatePhysicsEngineImp` `PA:397–479`): 메시·physics asset 사본·메시 사본이 있을 때만이다.
 - instance 배열을 drive 수로 늘린다(UE와 같이 줄이지 않는다 — 항목은 지워지지 않는다, ERD118).
 - 항목마다 drive 값을 constraint에 넣는다(아래 `SetMotorStrength`). constraint가 없으면 만든다:
   1. body = `GetBodyHandle(bodyName)`. 빈 handle이면 만들지 않는다(UE는 constraint instance만 만들고 다시 시도하지 않는다 — Rocks는 다음 물리 상태 생성 통지에서 다시 시도한다, 차이 2항).
   2. 목표 transform(아래 "목표")을 구해 scale을 1로 둔 값에 `CreateAnchorBody`(UE kinematic actor — 반지름 0 구, 충돌·질의 없음).
   3. `CreateConstraint`: child = body(UE `InitConstraint(ChildBody, TargetActor)`의 Actor1), parent = anchor, 두 frame 단위(UE `SetRefFrame(Frame1·Frame2, Identity)`), 한계는 선형 X·Y·Z와 swing1·swing2·twist 모두 Free, `disableCollision` 거짓(UE 프로필 기본), drive는 `SetMotorStrength` 값, 끊김 없음, scale 1.
   4. 실패하면 Warning(body 이름·오류)과 함께 anchor를 지우고 그 항목은 빈 instance로 둔다.
-- `SetMotorStrength`(UE `PA:356–396`): 배율 m = `strengthMultiplier`. drive 묶음은 선형 X·Y·Z 위치·속도 drive 켬, slerp 위치·속도 drive 켬, `angularMode` Slerp, 목표 0, 가속도 방식(UE 프로필 기본)이다.
-  - 회전: stiffness = `orientationStrength` × m × 1.5, damping = `angularVelocityStrength` × m × 1.5, 최대 힘 = `maxAngularForce` × m. 1.5는 UE가 여기서 곱하는 Chaos `AngularDriveStiffnessScale`·`AngularDriveDampingScale`이다. `solverValues`는 거짓이라 장면이 한 번 더 1.5를 곱한다 — UE도 `PhysInterface_Chaos`가 다시 곱하므로 결과(2.25배)가 같다(ERD119).
+- `SetMotorStrength`(UE `PA:356–386`): 배율 m = `strengthMultiplier`. drive 묶음은 선형 X·Y·Z 위치·속도 drive 켬, slerp 위치·속도 drive 켬, `angularMode` Slerp, 위치 목표 0·방향 목표 단위(UE `OrientationTarget` ForceInit)·선·각속도 목표 0, 가속도 방식(UE 프로필 기본 — 질량·관성으로 정규화, 물리 8.4절)이다.
+  - 회전: stiffness = `orientationStrength` × m × 1.5, damping = `angularVelocityStrength` × m × 1.5, 최대 힘 = `maxAngularForce` × m(최대 힘·토크에는 Chaos 배율이 없다 — UE `PhysInterface_Chaos.cpp:416–418·489·495`). 1.5는 UE가 여기서 곱하는 Chaos `AngularDriveStiffnessScale`·`AngularDriveDampingScale`이다. `solverValues`는 거짓이라 장면이 한 번 더 1.5를 곱한다 — UE도 `PhysInterface_Chaos`가 다시 곱하므로 결과(2.25배)가 같다(ERD119).
   - 선형: `isLocalSimulation`이면 stiffness·damping·최대 힘 0(UE — 선형은 월드 목표에서만). 아니면 `positionStrength` × m × 1.0, `velocityStrength` × m × 1.0, `maxLinearForce` × m(선형 Chaos 배율은 1.0).
   - `SetConstraintDrives`로 넣는다. 장면 오류는 Warning이다.
 
-**목표**(UE `ComputeTargetTM` `PA:209–282`): 뼈 번호는 메시 본 이름 찾기(`bodyName`)다. 메시에 그 뼈가 없으면 그 항목은 건너뛴다(UE `PA:303–305`).
+**목표**(UE `ComputeWorldSpaceTargetTM`·`ComputeLocalSpaceTargetTM`·`ComputeTargetTM` `PA:213–272`): 뼈 번호는 메시 본 이름 찾기(`bodyName`)다. 메시에 그 뼈가 없으면 그 항목은 건너뛴다(UE `UpdateTargetActors` `PA:274–334`).
 - `isLocalSimulation` 거짓: `AnimationComponentPose()[뼈] × 컴포넌트 월드 transform`(UE `ComputeWorldSpaceTargetTM`).
-- 참: 누적 = `AnimationLocalPose()[뼈]`. 부모 뼈를 따라 올라가며 그 뼈에 body가 있으면 결과 = 누적 × 그 body의 월드 transform(`ReadKinematics` location·rotation, scale 1)이고 끝낸다. body가 없으면 누적 = 누적 × 그 뼈 local이다. 끝까지 body가 없으면 단위 transform이다(UE `PA:233–260` 그대로 — 루트 body의 local 목표는 월드 원점·단위 회전이 된다, 각 drive만 걸리므로 회전 목표만 뜻이 있다).
-- pose가 비었으면(사본 없음·섞기 중) 그 Tick은 목표를 옮기지 않는다(UE `PA:290–297`).
+- 참: 누적 = `AnimationLocalPose()[뼈]`. 부모 뼈를 따라 올라가며 그 뼈에 physics asset body가 있으면(`BodyIndex` — UE `FindBodyIndex`가 `Bodies` 범위 안) 결과 = 누적 × 그 body의 월드 transform(`ReadKinematics` location·rotation, scale 1)이고 끝낸다. 그 body handle이 비었으면(만들지 않은 body) 월드 transform은 단위다(UE `GetUnrealWorldTransform`은 actor가 없으면 단위 — `BodyInstance.cpp:2732–2747`) — 더 올라가지 않는다. body가 없는 뼈면 누적 = 누적 × 그 뼈 local이다. 끝까지 body가 없으면 단위 transform이다(UE `PA:221–259` 그대로 — 루트 body의 local 목표는 월드 원점·단위 회전이 된다, 각 drive만 걸리므로 회전 목표만 뜻이 있다).
+- pose가 비었으면(사본 없음·섞기 중) 그 Tick은 목표를 옮기지 않는다(UE `PA:285–301`). instance 갱신(constraint 만들기)도 pose가 비었으면 만들지 않고 갱신 대기를 그대로 둔다(다음 Tick에 다시 — UE `UpdatePhysicsEngineImp`는 표지를 먼저 내리고 빈 pose를 검사하지 않는다, 차이 7항).
 
-**Tick**(UE `TickComponent` `PA:344–352`): 갱신 대기면 instance 갱신, 그 뒤 목표 갱신(`UpdateTargetActors(None)`): anchor가 있는 항목마다 목표(scale 1)를 `SetBodyTransform(anchor, 목표, TeleportMode::None)`(kinematic 목표 — 물리 9.4절 스텝 나눔). UE의 `SetKinematicTarget` 뒤 `SetGlobalPose`(순간이동)는 Rocks `TeleportPhysics` 한 번이다.
-- 순간이동 통지(UE `OnTeleport` `PA:334–342`): 갱신 대기면 instance 갱신, 그 뒤 목표를 `TeleportMode::TeleportPhysics`로 옮긴다.
+**Tick**(UE `TickComponent` `PA:346–354`): 갱신 대기면 instance 갱신, 그 뒤 목표 갱신(`UpdateTargetActors(None)`): anchor가 있는 항목마다 목표(scale 1)를 `SetBodyTransform(anchor, 목표, TeleportMode::None)`(kinematic 목표 — 물리 9.4절 스텝 나눔). UE의 `SetKinematicTarget` 뒤 `SetGlobalPose`(순간이동)는 Rocks `TeleportPhysics` 한 번이다.
+- 순간이동 통지(UE `OnTeleport` `PA:336–344`): 갱신 대기면 instance 갱신, 그 뒤 목표를 `TeleportMode::TeleportPhysics`로 옮긴다.
 
 **물리 상태 통지**(Rocks — 차이 2항)
 - 파괴: instance마다 constraint·anchor를 지우고 빈 instance로 둔다(body가 사라졌다 — 장면은 쓰던 body가 지워진 constraint를 남긴다, 물리 8.3절). drive 목록은 둔다.
 - 생성: 갱신 대기를 세운다(다음 Tick에 drive 목록 그대로 다시 만든다).
 
-**`SetStrengthMultiplier(m)`**(UE `PA:480–503`): 음수·비유한이면 `InvalidArgument`(UE는 음수를 조용히 무시). 값을 두고 constraint가 있는 instance마다 `SetMotorStrength`를 바로 다시 넣는다.
+**`SetStrengthMultiplier(m)`**(UE `PA:481–506`): 음수·비유한이면 `InvalidArgument`(UE는 음수를 조용히 무시). 값을 두고 constraint가 있는 instance마다 `SetMotorStrength`를 바로 다시 넣는다.
 
-**`GetBodyTargetTransform(bodyName)`**(UE `PA:164–192`): drive 항목에 그 이름이 있고 anchor가 있으면 anchor의 지금 위치·회전(`ReadKinematics` — UE `TargetActor` R·X, scale 1)이다. 아니면 메시 `BoneComponentTransform(뼈) × 컴포넌트 월드`(섞은 뒤 pose — UE `GetComponentSpaceTransforms`)이고, 뼈가 없거나 메시가 없으면 단위 transform(UE `FTransform::Identity`)이다.
+**`GetBodyTargetTransform(bodyName)`**(UE `PA:181–211`): drive 항목에 그 이름이 있고 anchor가 있으면 anchor의 지금 위치·회전(`ReadKinematics` — UE `TargetActor` R·X, scale 1)이다. 아니면 메시 `BoneComponentTransform(뼈) × 컴포넌트 월드`(섞은 뒤 pose — UE `GetComponentSpaceTransforms`)이고, 뼈가 없거나 메시가 없으면 단위 transform(UE `FTransform::Identity`)이다.
 
 **들이지 않음**: `DebugDraw`(편집기 그리기 — CD12 디버그 표시 경로와 함께), Blueprint 노출 메타(`UnsafeDuringActorConstruction`).
 
@@ -237,8 +240,12 @@ UE `UPhysicalAnimationComponent`(`PA` = `Engine/Source/Runtime/Engine/Private/Ph
 3. Apply·`SetStrengthMultiplier`는 `Result<void>`로 실패를 알린다(UE는 `void` — 조용히 무시, ERD117).
 4. 강도·최대 힘의 음수·비유한을 거부한다.
 5. anchor·목표의 scale은 1이다(장면 anchor 규칙 — UE kinematic actor도 scale 없는 pose만 쓴다).
+6. 파괴 없이 다시 등록되면 다시 연결한다. `SetSkeletalMeshComponent`는 옛 메시 Tick 선행을 뗀다(UE `PA:83–95`는 남긴다).
+7. instance 갱신은 pose가 비면 미룬다(UE는 검사 없이 진행).
+8. 비동기 physics asset 사본 전의 Apply는 대기 목록에 넣었다가 사본이 생기면 다시 부른다(ERD120).
+9. UE constraint 프로필의 projection·mass conditioning·linear solver 기본값(`ConstraintInstance.cpp:179–202`)은 들이지 않는다(물리 PMD26 — 모든 축이 Free라 영향이 없다).
 
-**시험**(CM14c — 물리 PH9d 뒤): 기본값·리플렉션·저장 왕복(배율·메시 참조, drive 목록은 저장 안 함), Apply 셋(이름 없음·None·includeSelf·프로필·clearNotFound·같은 이름 덮기·값 검사·메시 없음 WrongContext), 대기 표지(Apply는 다음 Tick에 constraint), constraint desc(frame·한계·drive 값 — 회전 1.5배·local 선형 0·`solverValues` 거짓), 목표 두 갈래(월드·local의 부모 body·끝까지 body 없음 = 단위), Tick 목표 = `SetBodyTransform(None)`·순간이동 = `TeleportPhysics`, 배율 바꿈 즉시 drive 다시, 물리 상태 파괴·생성 뒤 다시 만듦, 메시 바꿈이 목록을 비움, 해제가 anchor·constraint를 지움, `GetBodyTargetTransform` 세 갈래, Tick 선행(메시 뒤). 시뮬레이션 결과(body가 애니메이션 pose로 끌려감)는 Jolt 장면으로 한 번 확인한다(허용 오차 — 정밀 값은 장면 시험 몫).
+**시험**(CM14c — 물리 PH9d 뒤): 기본값·리플렉션·저장 왕복(배율·메시 참조, drive 목록은 저장 안 함), Apply 셋(이름 없음·None·includeSelf·프로필·clearNotFound·같은 이름 덮기·값 검사·메시 없음 WrongContext), 대기 표지(Apply는 다음 Tick에 constraint), constraint desc(frame·한계·drive 값 — 회전 1.5배·local 선형 0·`solverValues` 거짓), 목표 두 갈래(월드·local의 부모 body·끝까지 body 없음 = 단위), Tick 목표 = `SetBodyTransform(None)`·순간이동 = `TeleportPhysics`, 배율 바꿈 즉시 drive 다시, 물리 상태 파괴·생성 뒤 다시 만듦, 메시 바꿈이 목록을 비움, 해제가 anchor·constraint를 지움, `GetBodyTargetTransform` 세 갈래, Tick 선행(메시 뒤). 리뷰 추가: 사본 전 Apply(대기 → 생성 통지 뒤 다시 부름·순서·실패 Warning), local walk의 빈 부모 handle(단위), instance 생성 때 빈 pose(대기 유지), 죽은 메시·`SetSkeletalMeshComponent(null)`·`OnAwake` 전 설정, World 철거 중 장면 지우기 없음, 대기 중 순간이동(갱신 + `TeleportPhysics`), 다시 등록 뒤 재연결, 최대 힘·토크 배율 없음. 실효 회전 2.25배는 장면(Jolt) 시험에서 desc 1.5배가 장면 1.5배를 한 번 더 받는지로 확인한다. 시뮬레이션 결과(body가 애니메이션 pose로 끌려감)는 Jolt 장면으로 한 번 확인한다(허용 오차 — 정밀 값은 장면 시험 몫).
 
 **결정**
 
@@ -248,3 +255,4 @@ UE `UPhysicalAnimationComponent`(`PA` = `Engine/Source/Runtime/Engine/Private/Ph
 | ERD117 | Apply·배율 setter는 `Result<void>` | 조용한 무시 대신 원인(메시 없음·사본 없음·이름 없음·값)을 돌려준다. 동작(성공 경로)은 UE와 같다 |
 | ERD118 | drive 항목은 지우지 않는다(메시 바꿈만 비운다) | UE와 같다. 끄려면 강도 0(또는 `clearNotFound`). 지우기 API는 UE에 없고 쓰는 곳이 없다 |
 | ERD119 | 회전 Chaos 배율을 UE처럼 두 번 곱한다(컴포넌트 1.5 × 장면 1.5) | UE 5.8 결과 값과 같아야 같은 에셋 강도가 같은 느낌이다. `solverValues` 참으로 한 번만 곱하면 UE보다 1.5배 약하다 |
+| ERD120 | physics asset 사본 전 Apply는 대기 목록에 넣고 사본이 생기면 순서대로 다시 부른다 | UE는 에셋이 동기라 `BeginPlay`의 Apply가 바로 된다. Rocks 사본은 비동기라 거부하면 흔한 `OnStart` 호출이 늘 실패한다. 이름 검증·Below 순회·프로필은 사본이 있어야 하므로 값만 쌓지 않고 부름을 미룬다 |
