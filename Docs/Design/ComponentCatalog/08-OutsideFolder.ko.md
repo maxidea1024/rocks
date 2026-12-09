@@ -58,7 +58,7 @@
 | 네트워크 물리 | `UAsyncPhysicsInputComponent`·`UNetworkPhysicsComponent`·`UNetworkPhysicsSettingsComponent`(`RT/Engine/Public/Physics/`) | 3 | Chaos 비동기 물리·물리 복제 전용(`NetworkPhysicsComponent.h:11`이 `Physics/Experimental/PhysScene_Chaos.h`를 쓴다) | 네트워크 단계(EIP 17절)와 물리 문서 |
 | 음성 | `UVOIPTalker` | 1 | 온라인 음성 채팅 | 온라인 서비스 문서 |
 | 내비 그래프 | `UNavigationGraphNodeComponent`(`RT/NavigationSystem/Public/NavGraph/`) | 1 | navmesh가 아닌 일반 그래프 내비 데이터. 1차 내비(navmesh — EIP 19절) 밖 | 내비 문서가 그래프 데이터를 들일 때 |
-| 가상 지오메트리 | `ULandscapeNaniteComponent` | 1 | VirtualGeometry(EIP 13.2절) 선행 | 지형 문서 + VirtualGeometry |
+| 가상 지오메트리 | `ULandscapeNaniteComponent` | 1 | Polyte(EIP 13.2절) 선행 | 지형 문서 + Polyte |
 | 볼륨 표시 | `USparseVolumeTextureViewerComponent`(`RT/Renderer/Private/SparseVolumeTexture/`) | 1 | sparse volume texture 확인 도구 | `HeterogeneousVolumeComponent`(CM11)와 함께 |
 | 절차 식생 | `UProceduralFoliageComponent`(`RT/Foliage/Public/ProceduralFoliageComponent.h`) | 1 | UE에서 실험 기능이다 — 편집기 실험 설정 `bProceduralFoliage`로 켠다(`Engine/Source/Editor/UnrealEd/Classes/Settings/EditorExperimentalSettings.h:56–58`). 클래스 표지가 아니라 설정이라 헤더만으로는 보이지 않는다 | PCG·식생 문서(EIP 24.1절 PCG P2/P3·M7–M8) |
 

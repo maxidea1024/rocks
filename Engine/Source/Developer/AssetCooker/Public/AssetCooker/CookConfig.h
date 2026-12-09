@@ -168,7 +168,9 @@ enum class CookConfigField : uint8 {
     // 엔진 필수 에셋(10.4절 — index = 항목 순번, item = EngineRequiredAssetField).
     RequiredAsset,
     // 렌더 경로 이름(index = 순번 — 모르는 이름·중복, Renderer 25.2절).
-    RenderPaths
+    RenderPaths,
+    // 미리보기 backend(TargetProfileField와 같은 뜻 — Renderer 31.10절 RS8c2).
+    PreviewGraphicsBackends
 };
 
 // TargetProfiles 실패 칸·파일의 대응이다(같은 이름 값 1:1 — 10.3.1절).

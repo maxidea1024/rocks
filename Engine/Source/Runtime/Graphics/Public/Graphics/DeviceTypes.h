@@ -544,6 +544,8 @@ enum class TextureViewDimension : uint8 {
 // - firstMip·mipCount, firstSlice·sliceCount: 범위다(개수 0 = 끝까지, ResolveTextureViewRange).
 //   범위 view를 지원하지 않는 장치(DeviceFeatures::textureViewRanges 거짓, OpenGL ES)의 Read view는
 //   텍스처 전체를 묶으므로 셰이더는 TextureViewBaseMip을 기준 mip으로 받아 명시 LOD로 읽는다.
+//   그 장치의 층 일부(둘 이상) 쓰기 view는 level의 모든 층을 묶으므로 셰이더는
+//   TextureViewBaseSlice를 쓰기 층 번호에 더한다.
 // - access: Read는 SetTexture로 읽는 SRV, ReadWrite는 SetWritableTexture로 쓰는 UAV다(Storage
 //   텍스처만, mip 하나, plane 0, swizzle 항등, 형식 능력 StorageWrite).
 // - dimension: 셰이더 변수 형식과 같은 view 차원이다(TextureViewDimensionOf, 규칙은
@@ -595,6 +597,23 @@ ROCKS_GRAPHICS_API TextureDimension TextureViewDimensionOf(TextureDimension text
 // 쓰고 기준 mip을 그리기별 상수로 받는다.
 ROCKS_GRAPHICS_API uint32 TextureViewBaseMip(const DeviceFeatures& features,
                                              const TextureViewDesc& desc) noexcept;
+
+// view에 쓰는 셰이더가 쓰기 좌표의 층 번호에 더하는 기준 slice다(RenderBase 7.5절 view 기준
+// slice). 범위 view를 지원하는 장치(DeviceFeatures::textureViewRanges)·읽기 view·층 하나만 고른
+// 쓰기 view(sliceCount 1 — 그 층만 묶인다)는 0이다. 아니면(층 일부 쓰기, sliceCount 0 = 끝까지
+// 포함) 그 level의 모든 층이 묶이므로 desc.firstSlice다. 층 하나의 판정은 해석된 층 수가 아니라
+// desc.sliceCount 1이다(sliceCount 0이 마지막 층 하나로 해석돼도 층 일부 — backend 묶기도 같은
+// 판정을 쓴다). 셰이더는 target[uint3(xy, baseSlice + layer)]처럼 쓰고 기준 slice를 그리기별
+// 상수로 받는다.
+//
+// 사용 예(cube array의 cube 하나 — 면 6개 — 에 쓴다):
+//   TextureViewDesc faces;
+//   faces.firstSlice = cube * 6;
+//   faces.sliceCount = 6;
+//   faces.access = ViewAccess::ReadWrite;
+//   constants.baseSlice = TextureViewBaseSlice(device.Caps().features, faces);
+ROCKS_GRAPHICS_API uint32 TextureViewBaseSlice(const DeviceFeatures& features,
+                                               const TextureViewDesc& desc) noexcept;
 
 // texture 형식에 desc가 맞는지 확인하고 view가 읽는 픽셀 형식(plane 형식 또는 sRGB 짝)을 돌려준다.
 // 장치와 무관한 규칙이며 backend가 생성 전에 부른다. 실패: 무효 형식·plane 범위 밖·plane에 맞지

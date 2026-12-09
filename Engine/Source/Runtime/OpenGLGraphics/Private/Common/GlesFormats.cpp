@@ -16,6 +16,7 @@ constexpr uint16 Img = GlesStorage;
 constexpr uint16 Atom = GlesAtomic;
 constexpr uint16 Comp = GlesCompressed;
 constexpr uint16 Int = GlesInteger;
+constexpr uint16 Bgra = GlesBgraSwizzle;
 
 constexpr GlesTextureFormat Row(PF format, GLenum internal, GLenum external, GLenum type,
                                 uint16 flags, GlesReadClass read, F sample = F::None,
@@ -41,8 +42,6 @@ constexpr GlesTextureFormat Compressed(PF format, GLenum internal, F sample) noe
 
 // 픽셀 형식 표다(Docs/Design/PixelFormat 8.6절, ES 3.2 Table 8.10·8.11·8.17·8.26과 확장 사양). 표에
 // 없는 형식은 Unsupported다(다른 형식으로 대신하지 않는다, 8.3절):
-// - BGRA8UnormSrgb: ES에 BGRA sRGB 내부 형식이 없다(UE의 R·B swizzle은 렌더 타깃 쓰기가 달라 따르지
-//   않는다).
 // - R64Uint: ES에 64-bit 정수 텍스처가 없다.
 // - B5G5R5A1Unorm: ES에 UNSIGNED_SHORT_1_5_5_5_REV가 없어 비트 배치가 맞는 업로드 타입이 없다.
 // - NV12·P010: ES core에 다중 plane 텍스처가 없다(외부 이미지 경로는 범위 밖).
@@ -67,6 +66,11 @@ constexpr GlesTextureFormat TextureFormats[] = {
     Row(PF::RGBA8Uint, GL_RGBA8UI, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, CR | Int | Img, R::Uint),
     Row(PF::BGRA8Unorm, GL_BGRA8_EXT, GL_BGRA_EXT, GL_UNSIGNED_BYTE, CR | TF, R::Unorm8,
         F::TextureBgra8),
+    // BGRA 흉내(UE와 같은 저장소·swizzle): BGRA 바이트를 RGBA 저장소에 그대로 올리고 샘플할 때
+    // R·B를 바꾼다. 렌더 타깃 쓰기·storage는 swizzle을 거치지 않으므로 샘플 전용이다. ES에 BGRA
+    // sRGB 내부 형식이 없어 sRGB는 늘 이 행이고, BGRA8Unorm은 확장이 없을 때 이 행이다.
+    Row(PF::BGRA8Unorm, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, TF | Bgra, R::Unorm8),
+    Row(PF::BGRA8UnormSrgb, GL_SRGB8_ALPHA8, GL_RGBA, GL_UNSIGNED_BYTE, TF | Bgra, R::Unorm8),
     Row(PF::R16Unorm, GL_R16_EXT, GL_RED, GL_UNSIGNED_SHORT, CR | TF, R::Unorm16, F::TextureNorm16),
     Row(PF::R16Uint, GL_R16UI, GL_RED_INTEGER, GL_UNSIGNED_SHORT, CR | Int, R::Uint),
     Row(PF::R16Sint, GL_R16I, GL_RED_INTEGER, GL_SHORT, CR | Int, R::Sint),
@@ -277,14 +281,24 @@ GlesFeatures DetectFeatures(const GlesFunctions& gl, bool desktopContext) noexce
     return features;
 }
 
-const GlesTextureFormat* FindTextureFormat(PixelFormat format) noexcept {
+const GlesTextureFormat* FindTextureFormat(PixelFormat format,
+                                           const GlesFeatures& features) noexcept {
+    const GlesTextureFormat* first = nullptr;
     for (const GlesTextureFormat& entry : TextureFormats) {
-        if (entry.format == format) {
+        if (entry.format != format) {
+            continue;
+        }
+
+        if (features.Has(entry.sampleFeature)) {
             return &entry;
+        }
+
+        if (first == nullptr) {
+            first = &entry;
         }
     }
 
-    return nullptr;
+    return first;
 }
 
 bool IsBufferTextureFormat(GLenum internalFormat) noexcept {
@@ -369,9 +383,11 @@ PixelFormatCaps TextureFormatCaps(const GlesTextureFormat& format,
     // glTexBuffer ES3 refpage와 대조)에 있는 형식만이다. R16·RG16·RGBA16 UNORM은 표에 있지만 ES
     // core 내부 형식이 아니고(GL_EXT_texture_norm16) 그 확장의 버퍼 텍스처 조건을 대조하지 않아
     // 공개하지 않는다. 쓰기(imageBuffer)는 image 형식(Table 8.26)이면서 버퍼 텍스처 형식인 것,
-    // atomic은 R32UI·R32I다(RQ9). 성분 대응(swizzle)으로 흉내 내는 형식(A8)은 버퍼 텍스처에 대응을
-    // 걸 수 없어 (R, 0, 0, 1)을 돌려주므로 공개하지 않는다(Vulkan의 항등 대응 규칙과 같다).
-    if (IsBufferTextureFormat(format.internalFormat) && !format.Is(GlesAlphaSwizzle)) {
+    // atomic은 R32UI·R32I다(RQ9). 성분 대응(swizzle)으로 흉내 내는 형식(A8·BGRA)은 버퍼 텍스처에
+    // 대응을 걸 수 없어 저장소 성분 그대로를 돌려주므로 공개하지 않는다(Vulkan의 항등 대응 규칙과
+    // 같다).
+    if (IsBufferTextureFormat(format.internalFormat) && !format.Is(GlesAlphaSwizzle) &&
+        !format.Is(GlesBgraSwizzle)) {
         caps = caps | PixelFormatCaps::TexelBufferRead;
         if (format.Is(GlesStorage)) {
             caps = caps | PixelFormatCaps::TexelBufferWrite;
@@ -420,7 +436,8 @@ void ConvertReadTexels(const GlesTextureFormat& format, const uint8* source, uin
     for (uint64 texel = 0; texel < texels; ++texel) {
         const uint8* in = source + texel * pair.texelBytes;
         uint8* out = destination + texel * info.blockBytes;
-        if (format.format == PixelFormat::BGRA8Unorm) {
+        // BGRA 흉내 행은 저장소 칸 순서가 바이트 순서 그대로라 바꾸지 않는다(아래 일반 경로).
+        if (format.format == PixelFormat::BGRA8Unorm && !format.Is(GlesBgraSwizzle)) {
             out[0] = in[2];
             out[1] = in[1];
             out[2] = in[0];

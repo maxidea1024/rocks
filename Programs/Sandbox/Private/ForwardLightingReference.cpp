@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/GBufferEncoding.h>
 
 namespace sandbox {
 
@@ -13,6 +14,26 @@ using namespace rocks;
 constexpr double DielectricSpecularScale = 0.08;
 constexpr double MinimumGgxRoughness = 0.02;
 constexpr double Pi = 3.14159265358979323846;
+// Lighting/DirectLighting.rsh의 모델 상수다(UE ShadingModels.ush 값).
+constexpr double SubsurfaceInScatterPower = 12.0;
+constexpr double SubsurfaceInScatterAtZeroOpacity = 3.0;
+constexpr double SubsurfaceInScatterAtFullOpacity = 0.1;
+constexpr double SubsurfaceWrap = 0.5;
+constexpr double SubsurfaceWrapPower = 1.5;
+constexpr double ParticipatingMediaMinTransmittance = 1.0e-12;
+constexpr double ParticipatingMediaMinMfpMeter = 1.0e-12;
+constexpr double TwoSidedWrap = 0.5;
+constexpr double TwoSidedScatterAlpha = 0.6;
+constexpr double ClearCoatF0 = 0.04;
+constexpr double ClearCoatMinRoughness = 0.02;
+// ClearCoat 바닥 roughness 상한(UE SetGBufferForShadingModel — 다층 SphereSinAlpha 역산이
+// 되게)이다.
+constexpr double ClearCoatMaxBottomRoughness = 254.0 / 255.0;
+constexpr double ClearCoatEta = 1.0 / 1.5;
+constexpr double ClearCoatMinRefractedCosine = 0.001;
+constexpr double ClearCoatMinTransmittanceColor = 0.0001;
+constexpr double InverseGgxAmplitude = 4.0;
+constexpr double HsvBranchlessEpsilon = 1.0e-10;
 
 double Saturate(double value) noexcept {
     return math::Clamp(value, 0.0, 1.0);
@@ -25,6 +46,22 @@ double Pow2(double value) noexcept {
 double Pow5(double value) noexcept {
     const double square = value * value;
     return square * square * value;
+}
+
+double Lerp(double a, double b, double t) noexcept {
+    return a + (b - a) * t;
+}
+
+Vec3d Lerp(const Vec3d& a, const Vec3d& b, double t) noexcept {
+    return a + (b - a) * t;
+}
+
+Vec3d Multiply(const Vec3d& a, const Vec3d& b) noexcept {
+    return Vec3d(a.x * b.x, a.y * b.y, a.z * b.z);
+}
+
+double Frac(double value) noexcept {
+    return value - platform::PlatformMath::Floor(value);
 }
 
 struct Context {
@@ -128,92 +165,376 @@ AreaLight MakeAreaLight(const Vec3d& toLight, const render::RenderLightDesc& lig
     return area;
 }
 
-Vec3d SpecularGgx(double roughness, const Vec3d& specularColor, const Context& context,
-                  const AreaLight& area) noexcept {
-    double a2 = Pow2(Pow2(roughness));
-    if (area.sinAlphaSoft > 0.0) {
-        a2 = Saturate(a2 + Pow2(area.sinAlphaSoft) / (context.VoH * 3.6 + 0.4));
+// UE New_a2·EnergyNormalization이다(a2를 바꾸고 에너지 배율을 돌려준다).
+double EnergyNormalization(double& a2, double VoH, double sinAlpha, double sinAlphaSoft) noexcept {
+    if (sinAlphaSoft > 0.0) {
+        a2 = Saturate(a2 + Pow2(sinAlphaSoft) / (VoH * 3.6 + 0.4));
     }
 
     double energy = 1.0;
-    if (area.sinAlpha > 0.0) {
-        const double sphereA2 = a2 + 0.25 * area.sinAlpha *
-                                         (3.0 * platform::PlatformMath::Sqrt(a2) + area.sinAlpha) /
-                                         (context.VoH + 0.001);
+    if (sinAlpha > 0.0) {
+        const double sphereA2 = a2 + 0.25 * sinAlpha *
+                                         (3.0 * platform::PlatformMath::Sqrt(a2) + sinAlpha) /
+                                         (VoH + 0.001);
         energy = a2 / sphereA2;
     }
 
-    const double d = (context.NoH * a2 - context.NoH) * context.NoH + 1.0;
-    const double distribution = a2 / (Pi * d * d) * energy;
+    return energy;
+}
+
+double DistributionGgx(double a2, double NoH) noexcept {
+    const double d = (NoH * a2 - NoH) * NoH + 1.0;
+    return a2 / (Pi * d * d);
+}
+
+double VisibilitySmithJointApprox(double a2, double NoV, double NoL) noexcept {
     const double a = platform::PlatformMath::Sqrt(a2);
-    const double visibilityV = area.NoL * (context.NoV * (1.0 - a) + a);
-    const double visibilityL = context.NoV * (area.NoL * (1.0 - a) + a);
-    const double visibility = 0.5 / (visibilityV + visibilityL);
-    const double fc = Pow5(1.0 - context.VoH);
+    const double visibilityV = NoL * (NoV * (1.0 - a) + a);
+    const double visibilityL = NoV * (NoL * (1.0 - a) + a);
+    return 0.5 / (visibilityV + visibilityL);
+}
+
+Vec3d FresnelSchlick(const Vec3d& specularColor, double VoH) noexcept {
+    const double fc = Pow5(1.0 - VoH);
     const double f90 = Saturate(50.0 * specularColor.y);
-    const Vec3d fresnel = Vec3d(f90 * fc, f90 * fc, f90 * fc) + specularColor * (1.0 - fc);
-    return fresnel * (distribution * visibility);
+    return Vec3d(f90 * fc, f90 * fc, f90 * fc) + specularColor * (1.0 - fc);
+}
+
+double DistributionInverseGgx(double a2, double NoH) noexcept {
+    const double d = (NoH - a2 * NoH) * NoH + a2;
+    return 1.0 / (Pi * (1.0 + InverseGgxAmplitude * a2)) * (1.0 + 4.0 * a2 * a2 / (d * d));
+}
+
+Vec3d SpecularGgx(double roughness, const Vec3d& specularColor, const Context& context,
+                  const AreaLight& area) noexcept {
+    double a2 = Pow2(Pow2(roughness));
+    const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft);
+    const double distribution = DistributionGgx(a2, context.NoH) * energy;
+    const double visibility = VisibilitySmithJointApprox(a2, context.NoV, area.NoL);
+    return FresnelSchlick(specularColor, context.VoH) * (distribution * visibility);
+}
+
+// 셰이더 ShadingParameters의 CPU 짝이다(MakeShadingParameters).
+struct Shading {
+    Vec3d diffuseColor;
+    Vec3d f0;
+    double roughness = 0.5;
+    double metallic = 0.0;
+};
+
+Shading MakeShading(const ReferenceSurface& surface) noexcept {
+    Shading shading;
+    shading.metallic = Saturate(surface.metallic);
+    const double dielectric = DielectricSpecularScale * Saturate(surface.specular);
+    shading.diffuseColor = surface.baseColor * (1.0 - shading.metallic);
+    shading.f0 = Vec3d(dielectric, dielectric, dielectric) * (1.0 - shading.metallic) +
+                 surface.baseColor * shading.metallic;
+    shading.roughness = math::Max(Saturate(surface.roughness), MinimumGgxRoughness);
+    return shading;
+}
+
+// 광원 하나의 BxDF 결과다(광원 색·mask·그림자 전).
+struct Terms {
+    Vec3d diffuse;
+    Vec3d specular;
+    Vec3d transmission;
+};
+
+Terms DefaultLitTerms(const Shading& shading, const Vec3d& N, const Vec3d& V,
+                      const AreaLight& area) noexcept {
+    Terms terms;
+    if (!(area.NoL > 0.0)) {
+        return terms;
+    }
+
+    Context context = InitContext(N, V, area.specularL);
+    SphereMaxNoH(context, area.sinAlpha);
+    context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
+    const double weight = area.falloff * area.NoL;
+    terms.diffuse = shading.diffuseColor * (weight / Pi);
+    terms.specular = SpecularGgx(shading.roughness, shading.f0, context, area) * weight;
+    return terms;
+}
+
+Vec3d ClearCoatTransmittance(double NoL, double NoV, double metallic,
+                             const Vec3d& baseColor) noexcept {
+    if (!(metallic > 0.0)) {
+        return Vec3d(1.0, 1.0, 1.0);
+    }
+
+    const double thinDistance = 1.0 / NoV + 1.0 / NoL;
+    const Vec3d color = baseColor / Pi;
+    const auto extinction = [](double c) noexcept {
+        return -platform::PlatformMath::Log(math::Max(c, ClearCoatMinTransmittanceColor)) / 2.0;
+    };
+    const double depth = math::Max(thinDistance - 2.0, 0.0);
+    const Vec3d absorbed(platform::PlatformMath::Exp(-extinction(color.x) * depth),
+                         platform::PlatformMath::Exp(-extinction(color.y) * depth),
+                         platform::PlatformMath::Exp(-extinction(color.z) * depth));
+    return Lerp(Vec3d(1.0, 1.0, 1.0), absorbed, metallic);
+}
+
+// UE ClearCoatBxDF(셰이더 ForwardClearCoatBxDF와 같은 순서)다.
+Terms ClearCoatTerms(const ReferenceSurface& surface, const Shading& shading, const Vec3d& N,
+                     const Vec3d& V, const AreaLight& area) noexcept {
+    Terms terms;
+    if (!(area.NoL > 0.0)) {
+        return terms;
+    }
+
+    const double clearCoat = surface.customData0;
+    const double coatRoughness = math::Max(surface.customData1, ClearCoatMinRoughness);
+    Context context = InitContext(N, V, area.specularL);
+    const double coatAlpha = coatRoughness * coatRoughness;
+    double compensation = 1.0 - Pow2(shading.roughness);
+    compensation = compensation > 0.0 ? (1.0 - coatAlpha) / compensation : 0.0;
+    const double coatSinAlpha = Saturate(area.sinAlpha * compensation);
+    SphereMaxNoH(context, coatSinAlpha);
+    context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
+    const double fc = Pow5(1.0 - context.VoH);
+    const double coatFresnel = fc + (1.0 - fc) * ClearCoatF0;
+    double coatA2 = Pow2(coatAlpha);
+    const double coatEnergy =
+        EnergyNormalization(coatA2, context.VoH, coatSinAlpha, area.sinAlphaSoft);
+    const double coatVisibility = VisibilitySmithJointApprox(coatA2, context.NoV, area.NoL);
+    const double coatDistribution = DistributionGgx(coatA2, context.NoH) * coatEnergy;
+    const double coatSpecular =
+        clearCoat * (area.falloff * area.NoL * coatDistribution * coatVisibility * coatFresnel);
+    terms.specular = Vec3d(coatSpecular, coatSpecular, coatSpecular);
+
+    const double fresnelCoeff = Pow2(1.0 - coatFresnel);
+    const double refractionBlend = (0.63 - 0.22 * context.VoH) * context.VoH - 0.745;
+    const double refractionProjection = refractionBlend * context.NoH;
+    const double bottomNoV = math::Clamp(ClearCoatEta * context.NoV - refractionProjection,
+                                         ClearCoatMinRefractedCosine, 1.0);
+    const double bottomNoL = math::Clamp(ClearCoatEta * context.NoL - refractionProjection,
+                                         ClearCoatMinRefractedCosine, 1.0);
+    const double bottomVoH = Saturate(ClearCoatEta * context.VoH - refractionBlend);
+    const double bottomNoH = context.NoH;
+    const Vec3d transmission =
+        ClearCoatTransmittance(bottomNoL, bottomNoV, shading.metallic, surface.baseColor);
+    const Vec3d defaultDiffuse = shading.diffuseColor * (area.falloff * area.NoL / Pi);
+    terms.diffuse =
+        Lerp(defaultDiffuse, Multiply(transmission, defaultDiffuse) * fresnelCoeff, clearCoat);
+
+    double a2 = Pow2(Pow2(shading.roughness));
+    const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft);
+    const double visibility = VisibilitySmithJointApprox(a2, bottomNoV, area.NoL);
+    const double distribution = DistributionGgx(a2, bottomNoH);
+    const Vec3d bottomFresnel = FresnelSchlick(shading.f0, bottomVoH);
+    const Vec3d defaultFresnel = FresnelSchlick(shading.f0, context.VoH);
+    const double common = energy * area.falloff * area.NoL * distribution * visibility;
+    terms.specular =
+        terms.specular +
+        Lerp(defaultFresnel, Multiply(transmission, bottomFresnel) * fresnelCoeff, clearCoat) *
+            common;
+    return terms;
+}
+
+// UE SubsurfaceBxDF다(transmittance = TransmittanceOrOpticalThickness — SSS 그림자 값).
+Terms SubsurfaceTerms(const ReferenceSurface& surface, const Shading& shading, const Vec3d& N,
+                      const Vec3d& V, const AreaLight& area, double transmittance,
+                      const ReferenceLightingInputs& inputs) noexcept {
+    Terms terms = DefaultLitTerms(shading, N, V, area);
+    const Vec3d L = area.specularL;
+    const double opacity = surface.opacity;
+    const Vec3d color = surface.subsurfaceColor;
+    const double inScatter =
+        platform::PlatformMath::Pow(Saturate(Dot(L, V * -1.0)), SubsurfaceInScatterPower) *
+        Lerp(SubsurfaceInScatterAtZeroOpacity, SubsurfaceInScatterAtFullOpacity, opacity);
+    const double wrapped =
+        platform::PlatformMath::Pow(Saturate((Dot(N, L) + SubsurfaceWrap) / (1.0 + SubsurfaceWrap)),
+                                    SubsurfaceWrapPower) *
+        ((SubsurfaceWrapPower + 1.0) / (1.0 + SubsurfaceWrap));
+    const double normalContribution = Lerp(1.0, wrapped, opacity);
+    const double backScatter = inputs.gbufferAmbientOcclusion * normalContribution / (2.0 * Pi);
+    const double distance =
+        math::Max(ParticipatingMediaMinMfpMeter, inputs.subsurfaceTransmittanceDistance);
+    const auto raw = [distance](double c) noexcept {
+        const double extinction =
+            -platform::PlatformMath::Log(math::Clamp(c, ParticipatingMediaMinTransmittance, 1.0)) /
+            distance;
+        return platform::PlatformMath::Exp(-extinction);
+    };
+    const Vec3d rawTransmitted(raw(color.x), raw(color.y), raw(color.z));
+    const Vec3d rawHsv = ReferenceRgbToHsvBranchless(rawTransmitted);
+    const Vec3d transmitted =
+        ReferenceHsvToRgb(Vec3d(rawHsv.x, rawHsv.y, ReferenceRgbToHsvBranchless(color).z));
+    terms.transmission = Lerp(transmitted, color, transmittance) *
+                         (area.falloff * Lerp(backScatter, 1.0, inScatter));
+    return terms;
+}
+
+// UE TwoSidedBxDF(활성 갈래)다.
+Terms TwoSidedTerms(const ReferenceSurface& surface, const Shading& shading, const Vec3d& N,
+                    const Vec3d& V, const AreaLight& area) noexcept {
+    Terms terms = DefaultLitTerms(shading, N, V, area);
+    const Vec3d L = area.specularL;
+    const double wrapNoL = Saturate((-Dot(N, L) + TwoSidedWrap) / Pow2(1.0 + TwoSidedWrap));
+    const double scatter = DistributionGgx(Pow2(TwoSidedScatterAlpha), Saturate(-Dot(V, L)));
+    terms.transmission = surface.subsurfaceColor * (area.falloff * wrapNoL * scatter);
+    return terms;
+}
+
+// UE ClothBxDF다(fuzz 색 = subsurfaceColor, cloth = customData0).
+Terms ClothTerms(const ReferenceSurface& surface, const Shading& shading, const Vec3d& N,
+                 const Vec3d& V, const AreaLight& area) noexcept {
+    Terms terms;
+    if (!(area.NoL > 0.0)) {
+        return terms;
+    }
+
+    Context context = InitContext(N, V, area.specularL);
+    SphereMaxNoH(context, area.sinAlpha);
+    context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
+    const double weight = area.falloff * area.NoL;
+    const Vec3d specular1 = SpecularGgx(shading.roughness, shading.f0, context, area) * weight;
+    const double distribution2 = DistributionInverseGgx(Pow2(Pow2(shading.roughness)), context.NoH);
+    const double visibility2 = 1.0 / (4.0 * (area.NoL + context.NoV - area.NoL * context.NoV));
+    const Vec3d specular2 = FresnelSchlick(surface.subsurfaceColor, context.VoH) *
+                            (weight * distribution2 * visibility2);
+    terms.diffuse = shading.diffuseColor * (weight / Pi);
+    terms.specular = Lerp(specular1, specular2, surface.customData0);
+    return terms;
 }
 
 } // namespace
 
+Vec3d ReferenceRgbToHsvBranchless(const Vec3d& rgb) noexcept {
+    // UE RGB_2_HCV(Hocevar·Persson): P·Q는 float4 swizzle 그대로다.
+    double p[4];
+    if (rgb.y < rgb.z) {
+        p[0] = rgb.z;
+        p[1] = rgb.y;
+        p[2] = -1.0;
+        p[3] = 2.0 / 3.0;
+    } else {
+        p[0] = rgb.y;
+        p[1] = rgb.z;
+        p[2] = 0.0;
+        p[3] = -1.0 / 3.0;
+    }
+
+    double q[4];
+    if (rgb.x < p[0]) {
+        q[0] = p[0];
+        q[1] = p[1];
+        q[2] = p[3];
+        q[3] = rgb.x;
+    } else {
+        q[0] = rgb.x;
+        q[1] = p[1];
+        q[2] = p[2];
+        q[3] = p[0];
+    }
+
+    const double chroma = q[0] - math::Min(q[3], q[1]);
+    const double hue = math::Abs((q[3] - q[1]) / (6.0 * chroma + HsvBranchlessEpsilon) + q[2]);
+    return Vec3d(hue, chroma / (q[0] + HsvBranchlessEpsilon), q[0]);
+}
+
+Vec3d ReferenceHsvToRgb(const Vec3d& hsv) noexcept {
+    const auto channel = [&hsv](double offset) noexcept {
+        const double k = Frac(hsv.x + offset / 6.0) * 6.0;
+        const double ramp = Saturate(math::Abs(k - 3.0) - 1.0);
+        return hsv.z * Lerp(1.0, ramp, hsv.y);
+    };
+    return Vec3d(channel(0.0), channel(4.0), channel(2.0));
+}
+
+ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& source) noexcept {
+    ReferenceSurface surface = source;
+    if (surface.shadingModel == ShadingModel::ClearCoat) {
+        surface.customData0 = Saturate(surface.customData0);
+        surface.customData1 = Saturate(surface.customData1);
+        surface.roughness = math::Clamp(surface.roughness, 0.0, ClearCoatMaxBottomRoughness);
+    } else if (surface.shadingModel == ShadingModel::Cloth) {
+        surface.customData0 = Saturate(surface.customData0);
+    }
+
+    if (render::ShadingModelUsesGBufferD(static_cast<uint32>(surface.shadingModel))) {
+        surface.subsurfaceColor =
+            Vec3d(Saturate(surface.subsurfaceColor.x), Saturate(surface.subsurfaceColor.y),
+                  Saturate(surface.subsurfaceColor.z));
+        surface.opacity = Saturate(surface.opacity);
+    }
+
+    return surface;
+}
+
+Vec3d ReferenceLightContribution(const ReferenceSurface& source, const Vec3d& position,
+                                 const Vec3d& normal, const Vec3d& toCamera,
+                                 const render::RenderLightDesc& light,
+                                 const ReferenceLightShadow& shadow,
+                                 const ReferenceLightingInputs& inputs) noexcept {
+    if ((light.lightingChannels & 1u) == 0 || source.shadingModel == ShadingModel::Unlit) {
+        return Vec3d();
+    }
+
+    const ReferenceSurface surface = ApplyReferenceSurfaceRules(source);
+
+    const Shading shading = MakeShading(surface);
+    Vec3d toLight = light.direction;
+    double mask = 1.0;
+    bool inverseSquared = false;
+    if (light.kind != render::RenderLightKind::Directional) {
+        toLight = light.position - position;
+        const double distSqr = Dot(toLight, toLight);
+        const Vec3d L = toLight / platform::PlatformMath::Sqrt(distSqr);
+        const double invRadius = 1.0 / math::Max(light.attenuationRadius, 1e-5);
+        inverseSquared = light.falloffExponent == 0.0f;
+        if (inverseSquared) {
+            mask = Pow2(Saturate(1.0 - Pow2(distSqr * Pow2(invRadius))));
+        } else {
+            mask = platform::PlatformMath::Pow(1.0 - Saturate(distSqr * Pow2(invRadius)),
+                                               static_cast<double>(light.falloffExponent));
+        }
+
+        if (light.kind == render::RenderLightKind::Spot) {
+            mask *= Pow2(Saturate((Dot(L, light.direction) - light.cosOuterCone) *
+                                  light.invCosConeDifference));
+        }
+    }
+
+    if (!(mask > 0.0)) {
+        return Vec3d();
+    }
+
+    const AreaLight area = MakeAreaLight(toLight, light, normal, shading.roughness, inverseSquared);
+    Terms terms;
+    switch (surface.shadingModel) {
+    case ShadingModel::ClearCoat:
+        terms = ClearCoatTerms(surface, shading, normal, toCamera, area);
+        break;
+    case ShadingModel::Subsurface:
+        terms =
+            SubsurfaceTerms(surface, shading, normal, toCamera, area, shadow.transmission, inputs);
+        break;
+    case ShadingModel::TwoSidedFoliage:
+        terms = TwoSidedTerms(surface, shading, normal, toCamera, area);
+        break;
+    case ShadingModel::Cloth:
+        terms = ClothTerms(surface, shading, normal, toCamera, area);
+        break;
+    default:
+        terms = DefaultLitTerms(shading, normal, toCamera, area);
+        break;
+    }
+
+    const Vec3d lit = (terms.diffuse * light.diffuseScale + terms.specular * light.specularScale) *
+                          shadow.surface +
+                      terms.transmission * (light.diffuseScale * shadow.transmission);
+    return Multiply(light.color, lit) * mask;
+}
+
 Vec3d ReferenceDirectLighting(const ReferenceSurface& surface, const Vec3d& position,
                               const Vec3d& normal, const Vec3d& toCamera,
-                              Span<const render::RenderLightDesc> lights) noexcept {
-    // UE ComputeF0·DiffuseColor(MakeShadingParameters와 같다), roughness 하한 0.02.
-    const double metallic = Saturate(surface.metallic);
-    const double dielectric = DielectricSpecularScale * Saturate(surface.specular);
-    const Vec3d diffuseColor = surface.baseColor * (1.0 - metallic);
-    const Vec3d specularColor =
-        Vec3d(dielectric, dielectric, dielectric) * (1.0 - metallic) + surface.baseColor * metallic;
-    const double roughness = math::Max(Saturate(surface.roughness), MinimumGgxRoughness);
+                              Span<const render::RenderLightDesc> lights,
+                              const ReferenceLightingInputs& inputs) noexcept {
     Vec3d total;
     for (const render::RenderLightDesc& light : lights) {
-        if ((light.lightingChannels & 1u) == 0) {
-            continue;
-        }
-
-        Vec3d toLight = light.direction;
-        double mask = 1.0;
-        bool inverseSquared = false;
-        if (light.kind != render::RenderLightKind::Directional) {
-            toLight = light.position - position;
-            const double distSqr = Dot(toLight, toLight);
-            const Vec3d L = toLight / platform::PlatformMath::Sqrt(distSqr);
-            const double invRadius = 1.0 / math::Max(light.attenuationRadius, 1e-5);
-            inverseSquared = light.falloffExponent == 0.0f;
-            if (inverseSquared) {
-                mask = Pow2(Saturate(1.0 - Pow2(distSqr * Pow2(invRadius))));
-            } else {
-                mask = platform::PlatformMath::Pow(1.0 - Saturate(distSqr * Pow2(invRadius)),
-                                                   static_cast<double>(light.falloffExponent));
-            }
-
-            if (light.kind == render::RenderLightKind::Spot) {
-                mask *= Pow2(Saturate((Dot(L, light.direction) - light.cosOuterCone) *
-                                      light.invCosConeDifference));
-            }
-        }
-
-        if (!(mask > 0.0)) {
-            continue;
-        }
-
-        const AreaLight area = MakeAreaLight(toLight, light, normal, roughness, inverseSquared);
-        if (!(area.NoL > 0.0)) {
-            continue;
-        }
-
-        Context context = InitContext(normal, toCamera, area.specularL);
-        SphereMaxNoH(context, area.sinAlpha);
-        context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
-        const double weight = area.falloff * area.NoL;
-        const Vec3d diffuse = diffuseColor * (weight / Pi);
-        const Vec3d specular = SpecularGgx(roughness, specularColor, context, area) * weight;
-        const Vec3d color = light.color * mask;
-        const Vec3d contribution = diffuse * light.diffuseScale + specular * light.specularScale;
-        total = total +
-                Vec3d(color.x * contribution.x, color.y * contribution.y, color.z * contribution.z);
+        total = total + ReferenceLightContribution(surface, position, normal, toCamera, light,
+                                                   ReferenceLightShadow{}, inputs);
     }
 
     return total;

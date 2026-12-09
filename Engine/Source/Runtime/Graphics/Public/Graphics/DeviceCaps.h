@@ -144,6 +144,10 @@ struct DeviceFeatures {
     bool depthBiasClamp = false;
     // alpha-to-coverage를 쓸 수 있다(D3D·Vulkan·OpenGL ES 3.2 모두 core라 늘 참).
     bool alphaToCoverage = false;
+    // 표본 빈도 PS(HLSL SV_SampleIndex — SPIR-V SampleRateShading)를 쓸 수 있다(Renderer 31.2절
+    // RS8 — MSAA 하늘·안개·굴절의 표본별 PS). D3D12·D3D11(SM 4.1+)·OpenGL ES 3.2(core
+    // gl_SampleID)·Metal은 늘 참, Vulkan은 sampleRateShading 기능을 지원해 켰을 때다.
+    bool sampleRateShading = false;
     // 색 타깃마다 다른 블렌드·쓰기 mask를 쓸 수 있다(D3D 늘 참, Vulkan independentBlend, OpenGL ES
     // 3.2 core). 거짓이면 모든 타깃의 ColorTargetBlend가 같아야 한다.
     bool independentBlend = false;
@@ -177,7 +181,8 @@ struct DeviceFeatures {
     // D3D12·D3D11·Vulkan은 참이다. OpenGL ES는 texture view가 없어(ES 3.2 core 밖) 거짓이고 Read
     // view는 텍스처 전체를 묶는다: 셰이더는 TextureViewBaseMip을 기준 mip으로 받아 명시 LOD로
     // 읽는다(RenderBase 7.5절). 쓰기 view(level 하나)는 모든 장치에서 mip 범위를 따르고, slice는
-    // 전체·하나는 모든 장치, 일부(둘 이상 — cube 배열의 cube 하나 등)는 이 값이 참일 때만이다.
+    // 전체·하나는 모든 장치에서 그 범위다. 일부(둘 이상 — cube 배열의 cube 하나 등)는 이 값이
+    // 참이면 그 범위, 거짓이면 level의 모든 층이 묶이고 셰이더가 TextureViewBaseSlice를 더한다.
     bool textureViewRanges = false;
     // 이방성 + 최근접 mip 필터(Filter::AnisotropicPoint)다. D3D12는 OPTIONS19
     // AnisoFilterWithPointMipSupported(D3D12_FILTER_MIN_MAG_ANISOTROPIC_MIP_POINT)일 때다. Vulkan·
@@ -226,8 +231,9 @@ struct DeviceFeatures {
     // `deviceRequirements`, ShaderSystem 12.3.1절 SSD15·16.1절 SSD47). 쿠킹 라이브러리 형식 선택이
     // 형식의 요구 ⊆ 이 값인지 본다. D3D12는 FL 11.0(장치 생성 조건)·SM 6.6(shaderModel ≥ 66)·
     // OPTIONS TypedUAVLoadAdditionalFormats, D3D11은 FL 11.0, Vulkan은 장치 apiVersion ≥ 1.1,
-    // OpenGL은 데스크톱 core context면 GL ≥ 4.3·GL_ARB_ES3_2_compatibility·GL_ARB_clip_control(생성
-    // 조건), ES context면 ES ≥ 3.2다.
+    // OpenGL은 데스크톱 core context면 GL ≥ 4.3·GL_ARB_ES3_2_compatibility·ES 3.2 셰이더(그 확장),
+    // ES context면 ES ≥ 3.2이고, 클립 공간을 glClipControl로 맞춘 context(데스크톱 ARB·Windows ES
+    // EXT — 생성 조건)는 GL_clip_control이다.
     uint32 shaderDeviceRequirements = 0;
 };
 

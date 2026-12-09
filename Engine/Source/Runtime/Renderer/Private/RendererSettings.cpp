@@ -2,6 +2,7 @@
 
 #include <Config/CVar.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/MsaaResolve.h>
 #include <Shared/GpuSceneLayout.h>
 
 namespace rocks::render {
@@ -20,6 +21,24 @@ constinit cvar::BootCVar<int32> DepthPrepassVar =
               "(0).")
         .Range(0, 1);
 
+constinit cvar::BootCVar<int32> DBufferDecalsVar =
+    cvar::Boot("render.dbuffer", 1)
+        .Help("Allow DBuffer decals (1): Forward+ views always draw a depth prepass so decals that "
+              "write base color, normal or roughness can be applied in the base pass. 0 leaves "
+              "those decals out of Forward+ views (UE r.DBuffer).")
+        .Range(0, 1);
+
+constinit cvar::BootCVar<int32> MsaaCountVar =
+    cvar::Boot("render.msaa_count", 1)
+        .Help("MSAA samples of Forward+ main views: 1, 2 or 4. The device can lower it; Deferred "
+              "and capture views use 1 sample.")
+        .Range(1, static_cast<int32>(RendererMaxMsaaSampleCount))
+        .Validate([](const int32& value) noexcept -> StringView {
+            return IsRendererMsaaSampleCount(static_cast<uint32>(value))
+                       ? StringView()
+                       : StringView("MSAA sample count must be 1, 2 or 4");
+        });
+
 constinit cvar::BootCVar<int32> RenderPathVar =
     cvar::Boot("render.path", static_cast<int32>(RenderPath::ForwardPlus))
         .Help("Render path of the host scene views: Forward+ (0) or Deferred (1).")
@@ -37,6 +56,12 @@ constinit CVar<int32> TemporalUpsamplingVar =
         .Help("Temporal AA of the host scene views: upsample to the output size (1) or filter at "
               "the render size and spatially upscale after tone mapping (0).")
         .Range(0, 1);
+
+constinit CVar<float> SubsurfaceTransmittanceDistanceVar =
+    cvar::Var("render.subsurface.transmittance_distance", DefaultSubsurfaceTransmittanceDistance)
+        .Help("Distance in meters at which the Subsurface shading model's subsurface color is the "
+              "light transmittance (UE r.SSS.SubSurfaceColorAsTansmittanceAtDistance).")
+        .Range(MinSubsurfaceTransmittanceDistance, MaxSubsurfaceTransmittanceDistance);
 
 constinit cvar::BootCVar<int32> LightGridPixelSizeVar =
     cvar::Boot("render.light_grid.pixel_size", static_cast<int32>(LightGridDefaultPixelSize))
@@ -70,14 +95,16 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         return registered;
     }
 
-    return context.Register(renderer_settings_detail::DepthPrepassVar,
-                            renderer_settings_detail::RenderPathVar,
-                            renderer_settings_detail::ScreenPercentageVar,
-                            renderer_settings_detail::TemporalUpsamplingVar,
-                            renderer_settings_detail::LightGridPixelSizeVar,
-                            renderer_settings_detail::LightGridSizeZVar,
-                            renderer_settings_detail::LightGridMaxLightsPerCellVar,
-                            renderer_settings_detail::LightCullingMaxDistanceVar);
+    return context.Register(
+        renderer_settings_detail::DepthPrepassVar, renderer_settings_detail::DBufferDecalsVar,
+        renderer_settings_detail::MsaaCountVar, renderer_settings_detail::RenderPathVar,
+        renderer_settings_detail::ScreenPercentageVar,
+        renderer_settings_detail::TemporalUpsamplingVar,
+        renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
+        renderer_settings_detail::LightGridPixelSizeVar,
+        renderer_settings_detail::LightGridSizeZVar,
+        renderer_settings_detail::LightGridMaxLightsPerCellVar,
+        renderer_settings_detail::LightCullingMaxDistanceVar);
 }
 
 LightGridSettings LightGridSettingsFromCVars() noexcept {
@@ -95,6 +122,14 @@ bool DepthPrepassSetting() noexcept {
     return renderer_settings_detail::DepthPrepassVar.Get() != 0;
 }
 
+bool DBufferDecalsSetting() noexcept {
+    return renderer_settings_detail::DBufferDecalsVar.Get() != 0;
+}
+
+uint32 MsaaCountSetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::MsaaCountVar.Get());
+}
+
 RenderPath RenderPathSetting() noexcept {
     return static_cast<RenderPath>(renderer_settings_detail::RenderPathVar.Get());
 }
@@ -105,6 +140,10 @@ bool TemporalUpsamplingSetting() noexcept {
 
 float ScreenPercentageSetting() noexcept {
     return renderer_settings_detail::ScreenPercentageVar.Get();
+}
+
+float SubsurfaceTransmittanceDistanceSetting() noexcept {
+    return renderer_settings_detail::SubsurfaceTransmittanceDistanceVar.Get();
 }
 
 uint32 GpuSceneMaxInstancesSetting() noexcept {

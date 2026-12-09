@@ -4,7 +4,9 @@
 // SceneColor(RGBA16Float)에 emissive × pre-exposure를, MRT1–3에 GBuffer A·B·C(Deferred/GBufferEncoding.rsh)를
 // 쓴다. 직접광은 Deferred 조명 pass가 더한다(RS2b). 마스크면 늘 clip하고, PDO면 prepass와 같은 깊이를
 // 쓴다(Deferred 조명은 그 깊이에서 위치를 복원한다). 렌더 경로 집합에 Deferred가 있을 때만 컴파일한다
-// (25.2절).
+// (25.2절). shading model 집합이 GBuffer D 모델과 겹치는 머티리얼은 MRT4에 D를 쓴다(32.3절 RS9a1 —
+// GBUFFER_PASS_WRITES_D, 퍼뮤테이션이 아니라 생성 정의 MATERIAL_SHADING_MODELS의 전처리 판정. 나머지
+// 머티리얼은 D가 붙은 프레임에서 파이프라인이 D 쓰기 mask를 0으로 둔다).
 
 #define RENDER_PATH_DEFERRED 1
 #define RENDER_PATH_FORWARD_PLUS 0
@@ -14,6 +16,12 @@
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 
+#if (MATERIAL_SHADING_MODELS & SHADINGMODEL_CUSTOM_DATA_MASK) != 0
+#define GBUFFER_PASS_WRITES_D 1
+#else
+#define GBUFFER_PASS_WRITES_D 0
+#endif
+
 VertexInputVaryings GBufferVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     return MeshPassMaterialVertex(input, instanceId);
 }
@@ -21,6 +29,10 @@ VertexInputVaryings GBufferVertex(VertexInputAttributes input, uint instanceId :
 void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                   out float4 sceneColor : SV_Target0, out float4 gbufferA : SV_Target1,
                   out float4 gbufferB : SV_Target2, out float4 gbufferC : SV_Target3
+#if GBUFFER_PASS_WRITES_D
+                  ,
+                  out float4 gbufferD : SV_Target4
+#endif
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
                   ,
                   out float depth : SV_Depth
@@ -28,7 +40,8 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
 ) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     MeshPassClipMask(inputs);
-    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+    // shading model별 범위 규칙(UE SetGBufferForShadingModel — Forward+도 같은 값을 쓴다)이다.
+    const SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
@@ -46,8 +59,12 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
     data.shadingModel = surface.shadingModel;
     data.perObjectData = 0.0;
+    data.customData = EncodeGBufferCustomData(surface);
     const GBufferTargets targets = EncodeGBuffer(data);
     gbufferA = targets.a;
     gbufferB = targets.b;
     gbufferC = targets.c;
+#if GBUFFER_PASS_WRITES_D
+    gbufferD = targets.d;
+#endif
 }

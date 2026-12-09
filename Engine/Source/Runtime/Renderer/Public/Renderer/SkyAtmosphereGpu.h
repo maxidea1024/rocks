@@ -12,6 +12,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/FullscreenPixelShader.h>
 
 // sky atmosphere의 그래프 쪽이다(Docs/Design/Renderer 28.5절 RS5d2). 장면마다 transmittance·다중
 // 산란 LUT를, view마다 sky view LUT·AP 볼륨을 compute로 만들고(모두 RGBA16Float), 하늘 pass(엔진
@@ -45,9 +46,8 @@ struct SkyAtmosphereShaders {
     SharedConstantSlotMap lutSlotMaps[SkyAtmosphereLutCount];
     UniquePtr<ShaderResourceMap> lutResourceMaps[SkyAtmosphereLutCount];
     uint32 vertexEntry = NoShaderSetEntry;
-    uint32 pixelEntry = NoShaderSetEntry;
-    SharedConstantSlotMap passSlotMap;
-    UniquePtr<ShaderResourceMap> passResourceMap;
+    // 하늘 pass PS(1표본 SkyAtmospherePixel과 표본별 SkyAtmosphereMsaaPixel — 31.9절 RS8b1)다.
+    SampledFullscreenPixelShaders pass;
 };
 
 // 장면 LUT 둘이다(대기가 있는 장면마다 프레임에 한 번).
@@ -66,6 +66,8 @@ struct SkyAtmosphereViewLuts {
 struct SkyAtmospherePassInputs {
     GraphTexture sceneColor;
     GraphTexture depth;
+    // 장면 색·깊이의 표본 수(1·2·4)다. 2 이상이면 표본별 PS가 MSAA 깊이를 표본마다 읽는다.
+    uint32 sampleCount = 1;
     SkyAtmosphereSceneLuts sceneLuts;
     SkyAtmosphereViewLuts viewLuts;
     // view 사각형(픽셀)이다.
@@ -76,9 +78,10 @@ struct SkyAtmospherePassInputs {
 };
 
 // 엔진 집합에서 sky atmosphere 셰이더를 연다(파이프라인 binding 이름은 쓰기 대상 하나 — LUT CS는
-// lutTarget 또는 volumeTarget). 실패: LUT CS 넷·SkyAtmospherePixel·FullscreenTriangleVertex가
-// 없음(엔진 셰이더 쿠킹이 오래됨) NotFound, 공유 상수·자원 지도를 만들 수 없음 — 모두 Log Error와
-// 그 오류다.
+// lutTarget 또는 volumeTarget, 하늘 pass 표본별 판은 장치에 표본 빈도 shading이 있을 때만 —
+// FullscreenPixelShader.h). 실패: LUT CS 넷·SkyAtmospherePixel·SkyAtmosphereMsaaPixel·
+// FullscreenTriangleVertex가 없음(엔진 셰이더 쿠킹이 오래됨) NotFound, 공유 상수·자원 지도를 만들
+// 수 없음 — 모두 Log Error와 그 오류다.
 ROCKS_RENDERER_API Result<void> OpenSkyAtmosphere(Allocator& allocator, ShaderSet& shaders,
                                                   const SharedConstantSlotTable& slots,
                                                   SkyAtmosphereShaders& out) noexcept;
@@ -103,7 +106,8 @@ AddSkyAtmosphereViewLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderSe
 // dummy 자리). 실패: 그래프 텍스처·arena 오류.
 ROCKS_RENDERER_API Result<GraphTexture> AddSkyAtmosphereEmptyVolume(RenderGraph& graph) noexcept;
 
-// view 하나의 하늘 pass를 넣는다(SceneColor Load·섞기, view 사각형 viewport·scissor). 실패: 그래프
+// view 하나의 하늘 pass를 넣는다(SceneColor Load·섞기, view 사각형 viewport·scissor). 실패: 그
+// 표본 수의 셰이더가 열리지 않음(표본 빈도 shading 없음·1·2·4 밖) Unsupported — Log Error, 그래프
 // arena·파이프라인 오류(그래프 오류로도 남는다).
 ROCKS_RENDERER_API Result<void>
 AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,

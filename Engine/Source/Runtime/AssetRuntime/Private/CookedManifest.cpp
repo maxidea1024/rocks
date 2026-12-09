@@ -28,7 +28,7 @@ constexpr usize MinEntryBytes = 2 * GuidBytes + LengthPrefixBytes + DigestBytes 
 constexpr usize MinBundleBytes = LengthPrefixBytes + sizeof(uint32);
 constexpr usize DependencyBytes = GuidBytes + sizeof(uint32);
 // backend 하나의 최소 byte다(이름 길이 칸 + 형식 개수 칸 — 10.3절 4항).
-constexpr usize MinBackendBytes = LengthPrefixBytes + sizeof(uint32);
+constexpr usize MinBackendBytes = LengthPrefixBytes + sizeof(uint8) + sizeof(uint32);
 // artifact 하나의 최소 byte다(kind + 이름·formatId 길이 칸 + bytes + hash + cookKey).
 constexpr usize MinArtifactBytes =
     sizeof(uint8) + 2 * LengthPrefixBytes + sizeof(uint64) + 2 * DigestBytes;
@@ -119,7 +119,8 @@ bool IsKnownArtifactKind(CookArtifactKind kind) noexcept {
     return kind == CookArtifactKind::ShaderLibrary;
 }
 
-// backend 표(10.3절 4항 — 번호 순: 이름 어휘 → 이름 중복 → 형식 수 → 형식 id 문법 → 전역 중복)다.
+// backend 표(10.3절 4항 — 번호 순: 이름 어휘 → 이름 중복 → 미리보기 순서 → 형식 수 → 형식 id
+// 문법 → 전역 중복)다.
 Result<void> ValidateBackends(const CookedManifest& manifest, AssetDiagnostic* failure) noexcept {
     const Array<CookedManifestBackend>& backends = manifest.backends;
     if (backends.Size() > CookedManifestMaxBackends) {
@@ -136,6 +137,11 @@ Result<void> ValidateBackends(const CookedManifest& manifest, AssetDiagnostic* f
             if (backends[earlier].name.View() == backend.name.View()) {
                 return ManifestCorrupt<void>(failure, Field::Backend, index);
             }
+        }
+
+        // 미리보기 backend는 출시 backend 뒤에만 온다.
+        if (index > 0 && backends[index - 1].preview && !backend.preview) {
+            return ManifestCorrupt<void>(failure, Field::Backend, index);
         }
 
         const usize formats = backend.formats.Size();
@@ -517,6 +523,10 @@ Result<void> ValidateManifestModel(const CookedManifest& manifest, Allocator& sc
         return ManifestCorrupt<void>(failure, Field::ProfileId, CookedManifestNoEntry);
     }
 
+    if ((manifest.shaderSettings & ~CookedManifestShaderSettingsMask) != 0) {
+        return ManifestCorrupt<void>(failure, Field::ShaderSettings, CookedManifestNoEntry);
+    }
+
     const usize count = manifest.entries.Size();
     if (count > CookedManifestMaxEntries) {
         return ManifestCorrupt<void>(failure, Field::EntryCount, CookedManifestNoEntry);
@@ -636,6 +646,7 @@ Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedMani
     step(writer.WriteRaw(Span<const uint8>(manifest.profileSettings.bytes, DigestBytes)));
     step(writer.WriteRaw(Span<const uint8>(manifest.cookSettings.bytes, DigestBytes)));
     step(writer.WriteRaw(Span<const uint8>(manifest.engineContentSettings.bytes, DigestBytes)));
+    step(writer.WriteU32(manifest.shaderSettings));
     step(writer.WriteU32(manifest.cookerVersion));
     step(writer.WriteU32(manifest.cookedBy.majorVersion));
     step(writer.WriteU32(manifest.cookedBy.minorVersion));
@@ -643,6 +654,7 @@ Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedMani
     step(writer.WriteU32(static_cast<uint32>(manifest.backends.Size())));
     for (const CookedManifestBackend& backend : manifest.backends) {
         step(writer.WriteString(backend.name.View()));
+        step(writer.WriteU8(backend.preview ? CookedManifestBackendPreview : uint8{0}));
         step(writer.WriteU32(static_cast<uint32>(backend.formats.Size())));
         for (const String& format : backend.formats) {
             step(writer.WriteString(format.View()));
@@ -782,6 +794,13 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
         return ManifestCorrupt<Out>(failure, Field::EngineContentSettings, CookedManifestNoEntry);
     }
 
+    auto shaderSettings = in.ReadU32();
+    if (!shaderSettings || (shaderSettings.Value() & ~CookedManifestShaderSettingsMask) != 0) {
+        return ManifestCorrupt<Out>(failure, Field::ShaderSettings, CookedManifestNoEntry);
+    }
+
+    manifest.shaderSettings = shaderSettings.Value();
+
     auto cooker = in.ReadU32();
     if (!cooker) {
         return ManifestCorrupt<Out>(failure, Field::CookerVersion, CookedManifestNoEntry);
@@ -822,6 +841,12 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
             return ManifestResource<Out>(failure, assigned.Error(), index);
         }
 
+        auto flags = in.ReadU8();
+        if (!flags || (flags.Value() & ~CookedManifestBackendPreview) != 0) {
+            return ManifestCorrupt<Out>(failure, Field::Backend, index);
+        }
+
+        backend.preview = (flags.Value() & CookedManifestBackendPreview) != 0;
         auto formats = in.ReadU32();
         if (!formats || formats.Value() > CookedManifestMaxFormatsPerBackend ||
             formats.Value() > in.Remaining() / LengthPrefixBytes) {
@@ -1070,6 +1095,10 @@ Result<void> CheckCookedManifestMerge(const CookedManifest& existing,
 
     if (!SameDigest(existing.engineContentSettings, incoming.engineContentSettings)) {
         return Incompatible<void>(failure, Field::EngineContentSettings);
+    }
+
+    if (existing.shaderSettings != incoming.shaderSettings) {
+        return Incompatible<void>(failure, Field::ShaderSettings);
     }
 
     if (existing.cookerVersion != incoming.cookerVersion) {

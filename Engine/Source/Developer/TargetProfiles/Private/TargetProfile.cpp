@@ -126,16 +126,22 @@ Result<void> CheckAudioCook(const TargetProfile& profile, TargetProfileFailure* 
     return Result<void>::Success();
 }
 
-// 셰이더 칸 구조 검증이다(10.3절 1항 — 형식 정의 대조는 비에셋 산출물 단계가 한다).
+// 셰이더 칸 구조 검증이다(10.3절 1항 — 형식 정의 대조는 비에셋 산출물 단계가 한다). backend
+// 번호는 graphicsBackends 뒤 previewGraphicsBackends로 이어 센다(Renderer 31.10절 RS8c2).
 Result<void> CheckShaderFields(const TargetProfile& profile,
                                TargetProfileFailure* failure) noexcept {
     const Array<String>& backends = profile.graphicsBackends;
+    const Array<String>& previews = profile.previewGraphicsBackends;
     auto fail = [&](TargetProfileField field, usize index) noexcept {
         return ProfileFail(failure, TargetProfileFile::None, field, ErrorCode::InvalidArgument,
                            static_cast<uint32>(index));
     };
-    // 셰이더 없는 프로파일은 형식 Map도 빈다.
+    // 셰이더 없는 프로파일은 미리보기 목록과 형식 Map도 빈다.
     if (backends.IsEmpty()) {
+        if (!previews.IsEmpty()) {
+            return fail(TargetProfileField::PreviewGraphicsBackends, 0);
+        }
+
         return profile.shaderFormats.IsEmpty() ? Result<void>::Success()
                                                : fail(TargetProfileField::ShaderFormats, 0);
     }
@@ -157,12 +163,42 @@ Result<void> CheckShaderFields(const TargetProfile& profile,
         }
     }
 
+    // 두 목록 합이 매니페스트 상한을 넘으면 상한에 걸린 미리보기 번호다.
+    if (backends.Size() + previews.Size() > CookedManifestMaxBackends) {
+        return fail(TargetProfileField::PreviewGraphicsBackends,
+                    CookedManifestMaxBackends - backends.Size());
+    }
+
+    for (usize index = 0; index < previews.Size(); ++index) {
+        const StringView name = previews[index].View();
+        if (!IsKnownGraphicsBackend(name)) {
+            return fail(TargetProfileField::PreviewGraphicsBackends, index);
+        }
+
+        bool repeated = false;
+        for (usize other = 0; other < index; ++other) {
+            repeated = repeated || previews[other].View() == name;
+        }
+
+        for (const String& shipped : backends) {
+            repeated = repeated || shipped.View() == name;
+        }
+
+        if (repeated) {
+            return fail(TargetProfileField::PreviewGraphicsBackends, index);
+        }
+    }
+
+    const usize total = backends.Size() + previews.Size();
+    const auto backendAt = [&](usize index) noexcept -> const String& {
+        return index < backends.Size() ? backends[index] : previews[index - backends.Size()];
+    };
     // 목록에 없는 backend 키(Map 순서의 번호).
     usize key = 0;
     for (const auto& entry : profile.shaderFormats) {
         bool listed = false;
-        for (const String& backend : backends) {
-            listed = listed || backend.View() == entry.key.View();
+        for (usize index = 0; index < total; ++index) {
+            listed = listed || backendAt(index).View() == entry.key.View();
         }
 
         if (!listed) {
@@ -173,8 +209,8 @@ Result<void> CheckShaderFields(const TargetProfile& profile,
     }
 
     // backend마다 형식 목록(있음·비지 않음·상한·문법·전역 중복 — 전역 중복은 앞 backend까지 본다).
-    for (usize index = 0; index < backends.Size(); ++index) {
-        const ShaderFormatList* list = profile.shaderFormats.Find(backends[index]);
+    for (usize index = 0; index < total; ++index) {
+        const ShaderFormatList* list = profile.shaderFormats.Find(backendAt(index));
         if (list == nullptr || list->formats.IsEmpty() ||
             list->formats.Size() > CookedManifestMaxFormatsPerBackend) {
             return fail(TargetProfileField::ShaderFormats, index);
@@ -187,7 +223,7 @@ Result<void> CheckShaderFields(const TargetProfile& profile,
             }
 
             for (usize previous = 0; previous <= index; ++previous) {
-                const ShaderFormatList* earlier = profile.shaderFormats.Find(backends[previous]);
+                const ShaderFormatList* earlier = profile.shaderFormats.Find(backendAt(previous));
                 const usize end = previous == index ? format : earlier->formats.Size();
                 for (usize at = 0; at < end; ++at) {
                     if (earlier->formats[at].View() == id) {
@@ -201,16 +237,11 @@ Result<void> CheckShaderFields(const TargetProfile& profile,
     return Result<void>::Success();
 }
 
-} // namespace
-
-Result<void> MakeCookedManifestBackends(Allocator& allocator, const TargetProfile& profile,
-                                        Array<CookedManifestBackend>& out) noexcept {
-    out.Clear();
-    if (auto reserved = out.TryReserve(profile.graphicsBackends.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const String& name : profile.graphicsBackends) {
+// backend 목록 하나를 매니페스트 표 뒤에 옮긴다(preview 표시).
+Result<void> AppendManifestBackends(Allocator& allocator, const TargetProfile& profile,
+                                    const Array<String>& names, bool preview,
+                                    Array<CookedManifestBackend>& out) noexcept {
+    for (const String& name : names) {
         const ShaderFormatList* list = profile.shaderFormats.Find(name);
         if (list == nullptr) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -218,6 +249,7 @@ Result<void> MakeCookedManifestBackends(Allocator& allocator, const TargetProfil
 
         // backend 수만큼 예약했다(빈 이름·형식 목록 추가는 할당하지 않는다).
         CookedManifestBackend& backend = *out.TryEmplaceBack(allocator).Value();
+        backend.preview = preview;
         if (auto assigned = backend.name.TryAssign(name.View()); !assigned) {
             return assigned;
         }
@@ -235,6 +267,41 @@ Result<void> MakeCookedManifestBackends(Allocator& allocator, const TargetProfil
     }
 
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> MakeCookedManifestBackends(Allocator& allocator, const TargetProfile& profile,
+                                        Array<CookedManifestBackend>& out) noexcept {
+    out.Clear();
+    const usize count = profile.graphicsBackends.Size() + profile.previewGraphicsBackends.Size();
+    if (auto reserved = out.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    if (auto shipped =
+            AppendManifestBackends(allocator, profile, profile.graphicsBackends, false, out);
+        !shipped) {
+        return shipped;
+    }
+
+    return AppendManifestBackends(allocator, profile, profile.previewGraphicsBackends, true, out);
+}
+
+bool TargetProfileServesBackend(const TargetProfile& profile, StringView backend) noexcept {
+    for (const String& name : profile.graphicsBackends) {
+        if (name.View() == backend) {
+            return true;
+        }
+    }
+
+    for (const String& name : profile.previewGraphicsBackends) {
+        if (name.View() == backend) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> ApplyConfigJsonFile(Allocator& allocator, platform::FileSystem& files, StringView path,

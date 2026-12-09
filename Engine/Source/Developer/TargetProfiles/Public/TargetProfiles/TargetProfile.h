@@ -152,21 +152,45 @@ enum class AudioCookFieldIndex : uint32 {
     Count = 7
 };
 
+// 프로젝트 셰이더 설정이다(Docs/Design/Renderer 32.4절 RS9a2 — UE 셰이더 컴파일 환경을 바꾸는
+// read-only 프로젝트 설정 대응, 기본값은 UE 기본). 값을 바꾸면 그 설정을 읽는 머티리얼이 다시
+// 번역·컴파일되고(번역 대상 칸 — 번역 키), 쿠킹 매니페스트가 값을 실어 렌더러가 같은 값의 엔진
+// 셰이더 퍼뮤테이션을 고른다.
+//
+// 사용 예(프로젝트 `Config/TargetProfiles/Windows.json5`):
+//   {"shaderSettings": {"clearCoatBottomNormal": true}}
+ROCKS_STRUCT()
+struct ShaderSettings {
+    ROCKS_GENERATED_BODY()
+
+    // ClearCoat 아래 법선이다(UE r.ClearCoatNormal → CLEAR_COAT_BOTTOM_NORMAL). 켜면 ClearCoat
+    // 머티리얼의 ClearCoatBottomNormal 출력이 바닥층 조명 법선이 된다(GBuffer D z·a에 위 법선과의
+    // oct 차).
+    ROCKS_PROPERTY() bool clearCoatBottomNormal = false;
+};
+
 // 대상 프로파일이다(10.2절 결정 2). 텍스처 칸은 12.14절(A5j), 셰이더 칸은 10.3절 1항(A4f1), 오디오
-// 칸은 Docs/Design/AudioSystem 3.39절(AU5d)이다.
+// 칸은 Docs/Design/AudioSystem 3.39절(AU5d), 셰이더 설정 칸은
+// Docs/Design/Renderer 32.4절(RS9a2)이다.
 ROCKS_STRUCT()
 struct TargetProfile {
     ROCKS_GENERATED_BODY()
 
     explicit TargetProfile(Allocator& allocator) noexcept
-        : id(allocator), graphicsBackends(allocator), shaderFormats(allocator),
-          textureLodGroups(allocator) {
+        : id(allocator), graphicsBackends(allocator), previewGraphicsBackends(allocator),
+          shaderFormats(allocator), textureLodGroups(allocator) {
     }
 
     // 프로파일 id다(파일 이름과 같다 — 파일에서 생략하면 읽기가 채운다).
     ROCKS_PROPERTY() String id;
     // 런타임이 시도하는 backend 순서다(비면 셰이더 없는 프로파일 — 장치·렌더러를 만들지 않는다).
     ROCKS_PROPERTY() Array<String> graphicsBackends;
+    // 개발 미리보기 backend다(Docs/Design/Renderer 31.10절 RS8c2 — Rocks 확장, UE는 같은 RHI 아래
+    // mobile 형식만 쿠킹한다). 형식은 shaderFormats에 두고 런타임 장치 시도 순서에는 들지 않는다.
+    // 머티리얼·셰이더 쿠킹과 메시 색 형식은 두 목록을 보고 텍스처는 graphicsBackends만 본다. 예:
+    // Windows 프로필에 ["OpenGL"]과 shaderFormats OpenGL: ["GLES31_PC"]면 GLES 미리보기 장치가
+    // 쿠킹 머티리얼을 그린다.
+    ROCKS_PROPERTY() Array<String> previewGraphicsBackends;
     // backend → 형식 목록이다(JSON은 통째 교체 — backend 목록과 반쪽만 덮여 엇갈리지 않게).
     ROCKS_PROPERTY() OrderedMap<String, ShaderFormatList> shaderFormats;
     ROCKS_PROPERTY() CookBulkCodec bulkCodec = CookBulkCodec::None;
@@ -187,6 +211,8 @@ struct TargetProfile {
     // MS3e, MAS13 — 넘으면 MaterialShaderJobsOverLimit 경고·오류, 0이면 끔).
     ROCKS_PROPERTY() uint32 materialShaderJobWarning = 0;
     ROCKS_PROPERTY() uint32 materialShaderJobError = 0;
+    // 프로젝트 셰이더 설정이다(JSON은 칸별 병합 — 프로젝트 파일이 칸 하나만 덮는다).
+    ROCKS_PROPERTY() ShaderSettings shaderSettings;
 };
 
 // group의 그룹 값이다(표에 없으면 기본값).
@@ -266,13 +292,17 @@ enum class TargetProfileField : uint8 {
     TextureLodGroup,
     // graphicsBackends(index = 번호 — 어휘 밖·중복·상한 초과는 상한 번호).
     GraphicsBackends,
-    // shaderFormats(index = backend 번호 — 형식 목록 없음·빔·형식 수 상한·형식 id 문법·전역 중복,
+    // shaderFormats(index = backend 번호(graphicsBackends 뒤 previewGraphicsBackends로 이어 센다) —
+    // 형식 목록 없음·빔·형식 수 상한·형식 id 문법·전역 중복,
     // 단 목록에 없는 키는 Map 순서 번호, 셰이더 없는 프로파일의 빈 Map 아님은 0 — 판정
     // 순서는 10.3.1절).
     ShaderFormats,
     // audioCook(index = AudioCookFieldIndex — ResampleForDevice는 검사하지 않는다, Docs/Design/
     // AudioSystem 3.39.1절).
-    AudioCook
+    AudioCook,
+    // previewGraphicsBackends(index = 번호 — 어휘 밖·중복·graphicsBackends와 겹침, 두 목록 합 상한
+    // 초과는 상한에 걸린 번호, 셰이더 없는 프로파일의 빈 목록 아님은 0).
+    PreviewGraphicsBackends
 };
 
 struct TargetProfileFailure {
@@ -307,13 +337,40 @@ ReadHostTargetProfile(const TargetProfileContext& context, StringView platform, 
                       TargetProfileFailure* failure) noexcept;
 
 // 검증한 프로필의 셰이더 칸을 매니페스트 backend 표로 바꿔 out을 채운다(10.3절 4항 —
-// graphicsBackends 순서, backend마다 shaderFormats 순서). ReadTargetProfile을 통과한 프로필은
-// 언제나 검증을 통과하는 표를 만든다(같은 상한·어휘·문법).
+// graphicsBackends 순서 뒤 previewGraphicsBackends 순서(preview 표시), backend마다 shaderFormats
+// 순서). ReadTargetProfile을 통과한 프로필은 언제나 검증을 통과하는 표를 만든다(같은
+// 상한·어휘·문법).
 //
-// 오류: graphicsBackends의 backend가 shaderFormats에 없으면 InvalidArgument(검증하지 않은 프로필),
+// 오류: 두 목록의 backend가 shaderFormats에 없으면 InvalidArgument(검증하지 않은 프로필),
 // 할당 실패는 그 오류다. 실패하면 out은 정해지지 않는다.
 ROCKS_TARGETPROFILES_API Result<void>
 MakeCookedManifestBackends(Allocator& allocator, const TargetProfile& profile,
                            Array<CookedManifestBackend>& out) noexcept;
+
+// 프로필 셰이더 설정의 매니페스트 비트다(CookedManifestShaderSetting* — Renderer 32.4절 RS9a2).
+inline uint32 CookedManifestShaderSettingsOf(const TargetProfile& profile) noexcept {
+    return profile.shaderSettings.clearCoatBottomNormal
+               ? CookedManifestShaderSettingClearCoatBottomNormal
+               : 0u;
+}
+
+// 셰이더를 쿠킹하는 backend 수다(graphicsBackends + previewGraphicsBackends — 머티리얼 번역·셰이더
+// 라이브러리 단계가 이 순서로 돈다, Docs/Design/Renderer 31.10절 RS8c2).
+inline usize ShaderCookBackendCount(const TargetProfile& profile) noexcept {
+    return profile.graphicsBackends.Size() + profile.previewGraphicsBackends.Size();
+}
+
+// index번째 셰이더 쿠킹 backend 이름이다(graphicsBackends 뒤 previewGraphicsBackends). index는
+// ShaderCookBackendCount보다 작아야 한다.
+inline const String& ShaderCookBackendAt(const TargetProfile& profile, usize index) noexcept {
+    const usize shipped = profile.graphicsBackends.Size();
+    return index < shipped ? profile.graphicsBackends[index]
+                           : profile.previewGraphicsBackends[index - shipped];
+}
+
+// 프로필에 backend(어휘 이름)가 출시·미리보기 어느 목록에든 있는가(메시 색 형식 등 장치가 받는
+// 데이터 판정).
+ROCKS_TARGETPROFILES_API bool TargetProfileServesBackend(const TargetProfile& profile,
+                                                         StringView backend) noexcept;
 
 } // namespace rocks

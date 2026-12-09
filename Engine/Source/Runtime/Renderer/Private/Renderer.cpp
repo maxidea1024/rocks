@@ -566,6 +566,10 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
 
         const ViewDesc& desc = packet.views[index];
         auto made = MakeRenderView(desc);
+        if (made) {
+            captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
+        }
+
         if (!made) {
             // 검사를 통과한 극단 입력이다(22.4절 개정 24 — 그 view만 뺀다).
             ++viewContractViolations_;
@@ -962,6 +966,7 @@ Result<void> Renderer::AddSkyLightCaptureViews(const RenderScene& scene, const G
         desc.preExposure = 1.0f;
         desc.renderPath = RenderPath::ForwardPlus;
         desc.post.antiAliasing = AntiAliasingMethod::None;
+        desc.subsurfaceTransmittanceDistance = captureSubsurfaceTransmittanceDistance_;
         auto made = MakeRenderView(desc, ReflectionCaptureFaceRotation(face));
         if (!made) {
             return Result<void>::Failure(made.Error());
@@ -1010,6 +1015,7 @@ Result<void> Renderer::AddReflectionCaptureViews(const RenderScene& scene, const
             desc.preExposure = 1.0f;
             desc.renderPath = RenderPath::ForwardPlus;
             desc.post.antiAliasing = AntiAliasingMethod::None;
+            desc.subsurfaceTransmittanceDistance = captureSubsurfaceTransmittanceDistance_;
             auto made = MakeRenderView(desc, ReflectionCaptureFaceRotation(face));
             if (!made) {
                 return Result<void>::Failure(made.Error());

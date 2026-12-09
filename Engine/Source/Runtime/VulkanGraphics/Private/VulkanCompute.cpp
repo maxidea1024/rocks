@@ -115,7 +115,8 @@ void VulkanDevice::SetWritableTexture(uint32 slot, TextureHandle view) noexcept 
 bool VulkanDevice::PrepareDraw(bool indexed) noexcept {
     const PipelineRecord* pipeline = pipelines_.Find(boundPipeline_);
     if (!recording_ || pipeline == nullptr || pipeline->compute || !StreamsBound() ||
-        (target_.depthReadOnly && pipeline->writesDepthStencil)) {
+        (target_.depthReadOnly && pipeline->writesDepthStencil) ||
+        pipeline->sampleCount != target_.sampleCount) {
         return false;
     }
 
@@ -330,13 +331,12 @@ Result<void> VulkanDevice::CopyTexture(TextureHandle destination, TextureHandle 
     const PixelFormatInfo& info = GetPixelFormatInfo(from->format);
     if (destination == source || to->isView || from->isView || to->width != from->width ||
         to->height != from->height || to->format != from->format || info.planeCount > 1 ||
-        to->sampleCount > 1 || from->sampleCount > 1 ||
-        to->dimension != TextureDimension::Texture2D ||
+        to->sampleCount != from->sampleCount || to->dimension != TextureDimension::Texture2D ||
         from->dimension != TextureDimension::Texture2D || IsPassAttachment(destination.slot) ||
         IsPassAttachment(source.slot)) {
         return FailCode("CopyTexture", ErrorCode::InvalidArgument,
                         "texture copy needs two distinct non-view single-plane 2D textures of the "
-                        "same size and format outside the current pass");
+                        "same size, format and sample count outside the current pass");
     }
 
     // 두 텍스처의 mip 0을 복사 상태로 바꾼다(TrackTransition이 render pass를 닫는다). 상태는 복사

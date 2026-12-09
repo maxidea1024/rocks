@@ -2359,6 +2359,15 @@ Result<void> SourceWriter::Run() noexcept {
         return defined;
     }
 
+    // masked coverage다(Renderer 31.10절 RS8c1 — UE IsUsingAlphaToCoverage: Surface·Masked,
+    // masked면 모든 픽셀을 쓰지 않음은 늘 참).
+    const bool alphaToCoverage = traits_.alphaToCoverage &&
+                                 traits_.domain == MaterialDomain::Surface &&
+                                 traits_.blendMode == BlendMode::Masked;
+    if (auto defined = Flag("MATERIAL_USE_ALPHA_TO_COVERAGE", alphaToCoverage); !defined) {
+        return defined;
+    }
+
     // decal이 쓰는 속성과 Surface의 DBuffer 응답이다(Renderer 30.5절 개정 133 — traits와 같은 값:
     // 쓰는 영역 밖은 0).
     const uint8 decalWrites =

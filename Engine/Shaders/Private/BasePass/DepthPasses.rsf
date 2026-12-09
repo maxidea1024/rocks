@@ -18,15 +18,24 @@ VertexInputVaryings DepthPassVertex(VertexInputAttributes input, uint instanceId
     return MeshPassMaterialVertex(input, instanceId);
 }
 
-// 마스크면 버리고 PDO면 깊이를 쓴다.
+// 마스크면 버리고 PDO면 깊이를 쓴다. alpha-to-coverage면 마스크로 표본 coverage를 낸다(31.10절 RS8c1 —
+// UE DepthOnlyPixelShader.usf OutCoverage, PDO 깊이와 함께 낼 수 있다).
 void DepthPassPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
                     ,
                     out float depth : SV_Depth
 #endif
+#if MATERIAL_USE_ALPHA_TO_COVERAGE
+                    ,
+                    out uint coverage : SV_Coverage
+#endif
 ) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+#if MATERIAL_USE_ALPHA_TO_COVERAGE
+    coverage = MeshPassMaskedCoverage(inputs);
+#else
     MeshPassClipMask(inputs);
+#endif
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif

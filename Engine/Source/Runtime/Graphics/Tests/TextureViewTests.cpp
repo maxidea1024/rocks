@@ -482,6 +482,31 @@ TEST(TextureView_BaseMipFollowsViewRangeSupport) {
     CHECK(TextureViewBaseMip(whole, desc) == 3u);
 }
 
+// 쓰기 view 기준 slice: 범위 view가 없는 장치의 층 일부(둘 이상·끝까지) 쓰기만 첫 slice다.
+TEST(TextureView_BaseSliceFollowsViewRangeSupport) {
+    TextureViewDesc faces;
+    faces.firstSlice = 6;
+    faces.sliceCount = 6;
+    faces.access = ViewAccess::ReadWrite;
+    DeviceFeatures ranged;
+    ranged.textureViewRanges = true;
+    DeviceFeatures whole;
+    CHECK(TextureViewBaseSlice(ranged, faces) == 0u);
+    CHECK(TextureViewBaseSlice(whole, faces) == 6u);
+
+    TextureViewDesc rest = faces;
+    rest.sliceCount = 0;
+    CHECK(TextureViewBaseSlice(whole, rest) == 6u);
+
+    // 층 하나는 그 층만 묶이고, 읽기 view는 기준 slice를 쓰지 않는다.
+    TextureViewDesc one = faces;
+    one.sliceCount = 1;
+    CHECK(TextureViewBaseSlice(whole, one) == 0u);
+    TextureViewDesc read = faces;
+    read.access = ViewAccess::Read;
+    CHECK(TextureViewBaseSlice(whole, read) == 0u);
+}
+
 TEST(TextureDesc_SampleCountRules) {
     // 표본 수는 1 이상 MaxSampleCount 이하의 2의 거듭제곱이다.
     CHECK(IsValidSampleCount(1) && IsValidSampleCount(4) && IsValidSampleCount(MaxSampleCount));
