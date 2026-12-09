@@ -2,6 +2,7 @@
 #include "SandboxSounds.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Engine/Engine.h>
 #include <EngineAudio/AudioComponent.generated.h>
@@ -33,6 +34,7 @@
 #include <World/Environment/HeightFog.generated.h>
 #include <World/Environment/HeightFog.h>
 #include <World/Environment/HeightFogComponent.generated.h>
+#include <World/Environment/HeightFogComponent.h>
 #include <World/Environment/SkyAtmosphere.generated.h>
 #include <World/Environment/SkyAtmosphere.h>
 #include <World/Environment/SkyAtmosphereComponent.generated.h>
@@ -464,6 +466,140 @@ Result<void> SpawnMesh(World& world, AssetId mesh, const Transform& at,
 constexpr float AtriumFillLux = 2.0f;
 constexpr float AtriumKeyCandelas = 44.0f;
 
+struct AtriumAccentPose {
+    Vec3d position;
+    Vec3d target;
+};
+
+struct AtriumAccent {
+    AtriumAccentPose start;
+    AtriumAccentPose end;
+    float radius;
+    float outerConeDegrees;
+    float lowCandelas;
+    float highCandelas;
+    LinearColor lowColor;
+    LinearColor highColor;
+    double peakSeconds;
+};
+
+// 위치와 조준점은 캐릭터 시작점 기준 cm다. 각 광원은 회랑과 상부 아치를 따로 훑는다.
+constexpr AtriumAccent AtriumAccents[] = {
+    // 앰버: 입구 왼쪽 기둥에서 회랑 안쪽으로 이동한다.
+    {{{-326.0, -22.0, 248.0}, {-345.0, -163.0, 136.0}},
+     {{-42.0, -32.0, 275.0}, {18.0, -188.0, 180.0}},
+     322.0f,
+     37.0f,
+     42.0f,
+     192.0f,
+     {1.0f, 0.27f, 0.10f},
+     {1.0f, 0.57f, 0.21f},
+     28.0},
+    // 청록: 반대편 천과 기둥을 따라 바닥에서 아치 쪽으로 올라간다.
+    {{{-191.0, 16.0, 191.0}, {-162.0, 166.0, 86.0}},
+     {{136.0, 28.0, 258.0}, {196.0, 191.0, 202.0}},
+     330.0f,
+     34.0f,
+     54.0f,
+     215.0f,
+     {0.12f, 0.32f, 1.0f},
+     {0.13f, 0.78f, 1.0f},
+     13.0},
+    // 보라에서 로즈로: 회랑 상부 대각선으로 돌아오며 돌벽을 비춘다.
+    {{{95.0, 21.0, 216.0}, {126.0, -176.0, 165.0}},
+     {{366.0, 16.0, 253.0}, {433.0, -180.0, 273.0}},
+     360.0f,
+     41.0f,
+     62.0f,
+     235.0f,
+     {0.34f, 0.11f, 1.0f},
+     {1.0f, 0.17f, 0.52f},
+     22.0},
+};
+constexpr usize AtriumAccentCount = sizeof(AtriumAccents) / sizeof(AtriumAccents[0]);
+
+Result<void> ApplyAtriumAccent(SpotLightComponent& light, const AtriumAccent& accent,
+                               const Vec3d& focus, double seconds) noexcept {
+    // 코사인 왕복으로 카메라 루프 경계에서도 위치, 조준점과 밝기가 연속이다.
+    const double angle =
+        math::TwoPi<double> * (seconds - accent.peakSeconds) / AtriumPreviewSeconds;
+    const double travel = (1.0 + math::Cos(angle)) * 0.5;
+    const float weight = static_cast<float>(travel);
+    Transform pose = Transform::Identity();
+    pose.translation =
+        focus + accent.start.position + (accent.end.position - accent.start.position) * travel;
+    const Vec3d target =
+        focus + accent.start.target + (accent.end.target - accent.start.target) * travel;
+    const Vec3d look = target - pose.translation;
+    const double horizontal = math::Sqrt(look.x * look.x + look.y * look.y);
+    const double pitch = math::RadiansToDegrees(math::Atan2(look.z, horizontal));
+    const double yaw = math::RadiansToDegrees(math::Atan2(look.y, look.x));
+    pose.rotation = Rotator<double>(pitch, yaw, 0.0).ToQuaternion();
+    if (auto moved = light.SetRelativeTransform(pose); !moved) {
+        return moved;
+    }
+
+    if (auto color =
+            light.SetLightColor(LinearColor::Lerp(accent.lowColor, accent.highColor, weight));
+        !color) {
+        return color;
+    }
+
+    return light.SetIntensity(math::Lerp(accent.lowCandelas, accent.highCandelas, weight));
+}
+
+Result<ObjectHandle> SpawnAtriumAccent(World& world, const Vec3d& focus,
+                                       const AtriumAccent& accent) noexcept {
+    auto actor = world.SpawnActorDeferred<SpotLight>(SpawnParams::At(Transform::Identity()));
+    if (!actor) {
+        return actor;
+    }
+
+    auto root = world.With<SpotLight>(
+        actor.Value(), [](SpotLight& light) noexcept { return light.LightComponentHandle(); });
+    if (!root) {
+        (void)world.DestroyActor(actor.Value());
+        return root;
+    }
+
+    auto configured = world.With<SpotLightComponent>(
+        root.Value(), [&accent, &focus](SpotLightComponent& light) noexcept {
+            light.SetMobility(ComponentMobility::Movable);
+            // 이동하는 보조광의 그림자로 주광의 접지 그림자나 아틀라스 예산을 바꾸지 않는다.
+            if (auto shadows = light.SetCastShadows(false); !shadows) {
+                return shadows;
+            }
+
+            if (auto units = light.SetIntensityUnits(LightUnits::Candelas); !units) {
+                return units;
+            }
+
+            if (auto radius = light.SetAttenuationRadius(accent.radius); !radius) {
+                return radius;
+            }
+
+            if (auto cone = light.SetOuterConeAngle(accent.outerConeDegrees); !cone) {
+                return cone;
+            }
+
+            constexpr float innerConeFraction = 0.45f;
+            if (auto cone = light.SetInnerConeAngle(accent.outerConeDegrees * innerConeFraction);
+                !cone) {
+                return cone;
+            }
+
+            return ApplyAtriumAccent(light, accent, focus, 0.0);
+        });
+    if (!configured) {
+        (void)world.DestroyActor(actor.Value());
+        return Result<ObjectHandle>::Failure(configured.Error());
+    }
+
+    auto finished = world.FinishSpawning(actor.Value());
+    return finished ? Result<ObjectHandle>::Success(root.Value())
+                    : Result<ObjectHandle>::Failure(finished.Error());
+}
+
 class SandboxPreviewActor final : public Actor {
     ROCKS_NATIVE_TYPE(SandboxPreviewActor, Actor, 0x6a963710d18e4ca3ull, 0xacbee5d38b39971full)
 
@@ -473,12 +609,15 @@ public:
     }
 
     void Configure(ObjectHandle mesh, AssetId idle, AssetId walk, ObjectHandle fill,
-                   const Transform& at) noexcept {
+                   const Transform& at, const ObjectHandle (&accents)[AtriumAccentCount]) noexcept {
         mesh_ = mesh;
         at_ = at;
         idle_ = idle;
         walk_ = walk;
         fill_ = fill;
+        for (usize index = 0; index < AtriumAccentCount; ++index) {
+            accents_[index] = accents[index];
+        }
     }
 
     void OnTick(const TickContext& context) noexcept override {
@@ -492,6 +631,13 @@ public:
                     constexpr float extraFillLux = 2.2f;
                     return light.SetIntensity(AtriumFillLux +
                                               extraFillLux * static_cast<float>(emphasis));
+                });
+        }
+
+        for (usize index = 0; index < AtriumAccentCount && !accents_[index].IsNull(); ++index) {
+            (void)GetWorld().With<SpotLightComponent>(
+                accents_[index], [this, index](SpotLightComponent& light) noexcept {
+                    return ApplyAtriumAccent(light, AtriumAccents[index], at_.translation, time_);
                 });
         }
 
@@ -545,6 +691,7 @@ public:
 private:
     ObjectHandle mesh_;
     ObjectHandle fill_;
+    ObjectHandle accents_[AtriumAccentCount]{};
     AssetId idle_;
     AssetId walk_;
     Transform at_;
@@ -552,9 +699,10 @@ private:
     bool walking_ = false;
 };
 
-Result<ObjectHandle> SpawnPreviewFill(World& world) noexcept {
+Result<ObjectHandle> SpawnPreviewFill(World& world, const Rotator<double>& direction,
+                                      float illuminanceLux) noexcept {
     Transform at = Transform::Identity();
-    at.rotation = Rotator<double>(-17.0, -9.0, 0.0).ToQuaternion();
+    at.rotation = direction.ToQuaternion();
     auto actor = world.SpawnActorDeferred<DirectionalLight>(SpawnParams::At(at));
     if (!actor) {
         return actor;
@@ -569,7 +717,7 @@ Result<ObjectHandle> SpawnPreviewFill(World& world) noexcept {
     }
 
     auto configured = world.With<DirectionalLightComponent>(
-        root.Value(), [](DirectionalLightComponent& light) noexcept {
+        root.Value(), [illuminanceLux](DirectionalLightComponent& light) noexcept {
             light.SetMobility(ComponentMobility::Movable);
             if (auto shadows = light.SetCastShadows(false); !shadows) {
                 return shadows;
@@ -579,7 +727,7 @@ Result<ObjectHandle> SpawnPreviewFill(World& world) noexcept {
                 return atmosphere;
             }
 
-            return light.SetIntensity(AtriumFillLux);
+            return light.SetIntensity(illuminanceLux);
         });
     if (!configured) {
         (void)world.DestroyActor(actor.Value());
@@ -592,7 +740,7 @@ Result<ObjectHandle> SpawnPreviewFill(World& world) noexcept {
 }
 
 Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId walk,
-                               const Transform& at, bool lightScene) noexcept {
+                               const Transform& at, bool lightScene, bool colorLighting) noexcept {
     auto actor = world.SpawnActorDeferred<SkeletalMeshActor>(SpawnParams::At(at));
     if (!actor) {
         return Result<void>::Failure(actor.Error());
@@ -635,12 +783,32 @@ Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId
 
     ObjectHandle fill;
     if (lightScene) {
-        auto light = SpawnPreviewFill(world);
+        auto light = SpawnPreviewFill(world, Rotator<double>(-17.0, -9.0, 0.0), AtriumFillLux);
         if (!light) {
             return Result<void>::Failure(light.Error());
         }
 
         fill = light.Value();
+    }
+
+    ObjectHandle accents[AtriumAccentCount]{};
+    if (lightScene && colorLighting) {
+        // 카메라가 반대쪽을 볼 때도 벽과 아치의 질감이 보이도록 낮은 각도의 중성광을 둔다.
+        constexpr float reverseFillLux = 5.8f;
+        auto reverseFill =
+            SpawnPreviewFill(world, Rotator<double>(-13.0, -148.0, 0.0), reverseFillLux);
+        if (!reverseFill) {
+            return Result<void>::Failure(reverseFill.Error());
+        }
+
+        for (usize index = 0; index < AtriumAccentCount; ++index) {
+            auto light = SpawnAtriumAccent(world, at.translation, AtriumAccents[index]);
+            if (!light) {
+                return Result<void>::Failure(light.Error());
+            }
+
+            accents[index] = light.Value();
+        }
     }
 
     auto motion = world.SpawnActor<SandboxPreviewActor>();
@@ -650,7 +818,7 @@ Result<void> SpawnAnimatedMesh(World& world, AssetId mesh, AssetId clip, AssetId
 
     return world.With<SandboxPreviewActor>(
         motion.Value(), [&](SandboxPreviewActor& preview) noexcept {
-            preview.Configure(root.Value(), clip, walk, fill, at);
+            preview.Configure(root.Value(), clip, walk, fill, at, accents);
         });
 }
 
@@ -747,6 +915,45 @@ Result<void> SpawnLight(World& world, const Vec3d& location,
     return world.FinishSpawning(spawned.Value());
 }
 
+Result<void> SpawnSandboxFog(World& world, bool atrium, double floorHeight) noexcept {
+    Transform at = Transform::Identity();
+    if (atrium) {
+        at.translation.z = floorHeight;
+    }
+
+    auto actor = world.SpawnActorDeferred<HeightFog>(SpawnParams::At(at));
+    if (!actor) {
+        return Result<void>::Failure(actor.Error());
+    }
+
+    if (atrium) {
+        auto root = world.With<HeightFog>(
+            actor.Value(), [](HeightFog& fog) noexcept { return fog.HeightFogComponentHandle(); });
+        if (!root) {
+            (void)world.DestroyActor(actor.Value());
+            return Result<void>::Failure(root.Error());
+        }
+
+        auto configured =
+            world.With<HeightFogComponent>(root.Value(), [](HeightFogComponent& fog) noexcept {
+                HeightFogSettings settings = fog.Settings();
+                settings.fogDensity = 0.18f;
+                settings.fogHeightFalloff = 0.85f;
+                settings.fogInscatteringLuminance = LinearColor(0.26f, 0.31f, 0.39f);
+                settings.fogMaxOpacity = 0.12f;
+                // 인물 클로즈업과 가까운 석재는 선명하게 두고 회랑 끝에 옅은 안개를 남긴다.
+                settings.startDistance = 185.0f;
+                return fog.SetSettings(settings);
+            });
+        if (!configured) {
+            (void)world.DestroyActor(actor.Value());
+            return configured;
+        }
+    }
+
+    return world.FinishSpawning(actor.Value());
+}
+
 // 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(DefaultLit cube·DefaultLit
 // 바닥 plane), 광원 셋(Movable — 동적 그림자)(RS1e 24.5절 — 위에서 비스듬히 내리쬐는
 // directional(pitch −46°, yaw 25°), cube 왼쪽 앞 point, 오른쪽 위에서 cube를 비추는 spot). 기본
@@ -754,13 +961,16 @@ Result<void> SpawnLight(World& world, const Vec3d& location,
 // height fog와 sky atmosphere(Renderer 28.6절 RS5e — 컴포넌트 기본 값, directional이 대기 해)와
 // real-time capture sky light(30.2절 RS7a2)를 둔다.
 Result<void> PopulateMain(World& world, void* context) noexcept {
+    const auto& game = *static_cast<const SandboxGame*>(context);
+    const bool atrium =
+        game.previewColorLighting && !game.previewScene.IsNull() && !game.previewAnimation.IsNull();
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
         return Result<void>::Failure(start.Error());
     }
 
-    if (auto fog = world.SpawnActor<HeightFog>(SpawnParams::At(Transform::Identity())); !fog) {
-        return Result<void>::Failure(fog.Error());
+    if (auto fog = SpawnSandboxFog(world, atrium, game.previewPlacement.translation.z); !fog) {
+        return fog;
     }
 
     if (auto sky = world.SpawnActor<SkyAtmosphere>(SpawnParams::At(Transform::Identity())); !sky) {
@@ -783,11 +993,15 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
     }
 
     Result<void> realTime = Result<void>::Success();
-    if (auto set =
-            world.With<SkyLightComponent>(skyRoot,
-                                          [&realTime](SkyLightComponent& component) noexcept {
-                                              realTime = component.SetRealTimeCapture(true);
-                                          });
+    if (auto set = world.With<SkyLightComponent>(
+            skyRoot,
+            [&realTime, atrium](SkyLightComponent& component) noexcept {
+                realTime = component.SetRealTimeCapture(true);
+                if (realTime && atrium) {
+                    constexpr float atriumSkyIntensity = 1.4f;
+                    realTime = component.SetIntensity(atriumSkyIntensity);
+                }
+            });
         !set || !realTime) {
         return Result<void>::Failure(!set ? set.Error() : realTime.Error());
     }
@@ -809,14 +1023,14 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
     Transform floor = Transform::Identity();
     floor.translation = Vec3d(MeshDistance, 0.0, FloorHeight);
     floor.scale = Vec3d(FloorScale, FloorScale, 1.0);
-    const auto& game = *static_cast<const SandboxGame*>(context);
     const AssetId preview = game.previewMesh;
     auto spawned = game.previewAnimation.IsNull()
                        ? SpawnMesh(world, preview.IsNull() ? SandboxCubeMesh : preview,
                                    preview.IsNull() ? cube : game.previewPlacement,
                                    preview.IsNull() ? SandboxLitMaterial : AssetId{})
                        : SpawnAnimatedMesh(world, preview, game.previewAnimation, game.previewWalk,
-                                           game.previewPlacement, !game.previewScene.IsNull());
+                                           game.previewPlacement, !game.previewScene.IsNull(),
+                                           game.previewColorLighting);
     if (!spawned) {
         return spawned;
     }

@@ -37,6 +37,7 @@ struct SandboxGame {
     rocks::Transform previewPlacement;
     rocks::AssetId previewScene;
     rocks::Transform previewScenePlacement;
+    bool previewColorLighting = false;
 };
 
 // SandboxPawn 등을 엔진 TypeRegistry에 등록한다(EngineConfig::registerTypes).

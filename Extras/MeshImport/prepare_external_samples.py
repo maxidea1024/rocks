@@ -16,6 +16,11 @@ SPONZA = ("https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/"
 SOLDIER = ("https://raw.githubusercontent.com/mrdoob/three.js/"
            "37d6f280a5cd642e801469bb048f52300d31258e/examples/models/gltf/Soldier.glb")
 
+# Indices in the pinned Sponza sample. Mixed window and metal slots are excluded.
+SPONZA_STONE_MATERIALS = (5, 6, 7, 8, 9, 10, 12, 22, 23)
+STONE_ROUGHNESS_BLEND = 0.42
+STONE_NORMAL_SCALE = 1.15
+
 
 def fetch(url, path, digest):
     if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
@@ -34,9 +39,46 @@ def fetch(url, path, digest):
         temporary.unlink(missing_ok=True)
 
 
+def prepare_matte_sponza(sources, document):
+    from PIL import Image
+
+    # glTF masks store occlusion in R, roughness in G and metallic in B.
+    roughness_lut = [
+        round(value + (255 - value) * STONE_ROUGHNESS_BLEND) for value in range(256)
+    ]
+    matte_textures = {}
+    for index in SPONZA_STONE_MATERIALS:
+        material = document["materials"][index]
+        if normal := material.get("normalTexture"):
+            normal["scale"] = normal.get("scale", 1.0) * STONE_NORMAL_SCALE
+
+        mask = material["pbrMetallicRoughness"]["metallicRoughnessTexture"]
+        source_texture = mask["index"]
+        if source_texture not in matte_textures:
+            texture = document["textures"][source_texture].copy()
+            image = document["images"][texture["source"]].copy()
+            path = sources / image["uri"]
+            with Image.open(path) as original:
+                red, green, blue = original.convert("RGB").split()
+            output = path.with_name(path.stem + "-stone-matte.png")
+            Image.merge("RGB", (red, green.point(roughness_lut), blue)).save(output)
+            image.update(uri=output.name, mimeType="image/png")
+            texture["source"] = len(document["images"])
+            document["images"].append(image)
+            matte_textures[source_texture] = len(document["textures"])
+            document["textures"].append(texture)
+        mask["index"] = matte_textures[source_texture]
+
+    path = sources / "SponzaMatte.gltf"
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("commandlet", type=Path)
+    parser.add_argument("--sponza-matte", action="store_true",
+                        help="Import only the matte stone Sponza variant (requires Pillow).")
     args = parser.parse_args()
     executable = args.commandlet.resolve(strict=True)
     sources = PROJECT / "Sources"
@@ -46,14 +88,21 @@ def main():
         name, digest = item
         fetch(SOLDIER if name == "Soldier.glb" else SPONZA + name, sources / name, digest)
 
+    download_items = [(name, digest) for name, digest in manifest.items()
+                      if not args.sponza_matte or name != "Soldier.glb"]
     with ThreadPoolExecutor(max_workers=6) as pool:
-        list(pool.map(download, manifest.items()))
+        list(pool.map(download, download_items))
 
     (PROJECT / "Content").mkdir(exist_ok=True)
     (PROJECT / "ExternalSamples.rocksproject").write_text(
         '{"fileVersion":1,"engineVersion":"0.1","modules":[]}\n', encoding="utf-8")
     document = json.loads((sources / "Sponza.gltf").read_bytes())
-    inputs = ["--source.source=" + str(sources / "Sponza.gltf")]
+    sponza_source = sources / "Sponza.gltf"
+    sponza_name = "Sponza"
+    if args.sponza_matte:
+        sponza_source = prepare_matte_sponza(sources, document)
+        sponza_name = "SponzaMatte"
+    inputs = ["--source.source=" + str(sponza_source)]
     for key, role in [("buffers", "buffer"), ("images", "image")]:
         for index, entry in enumerate(document[key]):
             inputs.append(f"--source.{role}:{index}={sources / entry['uri']}")
@@ -61,10 +110,10 @@ def main():
     def run(*arguments):
         subprocess.run([executable, *arguments, "--project=" + str(PROJECT)], cwd=PROJECT, check=True)
 
-    for name, importer, arguments in [
-        ("Sponza", "gltf_static_mesh", inputs),
-        ("Vanguard", "gltf_skeletal_mesh", [str(sources / "Soldier.glb")]),
-    ]:
+    samples = [(sponza_name, "gltf_static_mesh", inputs)]
+    if not args.sponza_matte:
+        samples.append(("Vanguard", "gltf_skeletal_mesh", [str(sources / "Soldier.glb")]))
+    for name, importer, arguments in samples:
         asset = "/Game/" + name
         if (PROJECT / "Content" / (name + ".rasset")).exists():
             run("asset-reimport", asset)

@@ -807,6 +807,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement,
                      AssetId{options.previewAnimation}, AssetId{options.previewScene},
                      options.previewScenePlacement, AssetId{options.previewWalk});
+    game.previewColorLighting = screen::IsPreviewCameraPath(options.cameraPath);
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
