@@ -90,6 +90,9 @@ inline constexpr float RendererVelocityMinClipW = 1.0e-6f;
 // 장면 색 형식이다(23.5절 RB5 — clear (0, 0, 0, 0), base pass가 emissive × preExposure를 쓴다).
 inline constexpr graphics::PixelFormat RendererSceneColorFormat =
     graphics::PixelFormat::RGBA16Float;
+// 장면 색 clear 값이다(base pass와 MSAA 색 resolve 대상 — view 사각형 밖이 두 경로에서 같다,
+// 31.9절 RS8b2).
+inline constexpr graphics::ClearColor RendererSceneColorClear{0.0f, 0.0f, 0.0f, 0.0f};
 // 굴절 누적 텍스처 형식이다(28.4절 RS5c — UE PF_FloatRGBA, offset 양수부·음수부).
 inline constexpr graphics::PixelFormat RendererDistortionFormat =
     graphics::PixelFormat::RGBA16Float;
@@ -199,7 +202,9 @@ struct RendererSceneOutput {
     // TAA 출력(새 history — 29.9절, TAA가 아니면 null)이다.
     GraphTexture postTemporalHistory{};
     // view MSAA 표본 수와 MSAA 원본(31.9절 RS8b2 — 2 이상인 view만, 시험·진단은 AddMsaaUnpackPass로
-    // 읽는다)이다. depth·velocity·sceneColor는 늘 1표본(MSAA view는 resolve 결과)이다.
+    // 읽는다)이다. depth·velocity·sceneColor는 늘 1표본(MSAA view는 resolve 결과)이다. MSAA view의
+    // resolve된 depth는 스텐실이 0이다(decal 수신 bit는 depthMsaa에만 — resolve가 스텐실을 옮기지
+    // 않는다).
     uint32 sampleCount = 1;
     GraphTexture depthMsaa{};
     GraphTexture velocityMsaa{};

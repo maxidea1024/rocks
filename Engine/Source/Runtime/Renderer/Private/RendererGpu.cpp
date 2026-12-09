@@ -1403,7 +1403,8 @@ void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept
         return;
     }
 
-    // 그 수의 resolve·표본별 PS가 엔진 집합에 있어야 한다(조용히 다른 수로 그리지 않는다).
+    // 그 수의 resolve·표본별 PS가 엔진 집합에 있어야 한다(조용히 다른 수로 그리지 않는다). 2·4
+    // 퍼뮤테이션은 함께 쿠킹되므로 더 낮은 수는 시도하지 않고 1이다.
     const char* missing = !msaaResolveOpen_                           ? "MSAA resolve"
                           : heightFog_.pixel.For(selected) == nullptr ? "height fog sample rate"
                           : skyAtmosphere_.pass.For(selected) == nullptr
@@ -4018,7 +4019,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             GraphColorTarget colorTarget;
             colorTarget.texture = sceneColor.Value();
-            colorTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+            colorTarget.clear = RendererSceneColorClear;
             baseAccesses.ColorTarget(colorTarget);
             if (deferred) {
                 const graphics::PixelFormat formats[] = {
@@ -4632,6 +4633,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             resolve.colorSource = output.sceneColor;
             resolve.colorTarget = resolvedColor.Value();
             resolve.colorFormat = RendererSceneColorFormat;
+            resolve.colorClear = RendererSceneColorClear;
             if (auto resolved =
                     AddMsaaResolvePasses(graph, cache, *shaders_, msaaResolve_, resolve);
                 !resolved) {

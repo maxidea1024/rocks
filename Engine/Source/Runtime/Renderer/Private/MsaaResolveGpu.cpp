@@ -166,6 +166,7 @@ Result<void> AddColorResolvePass(RenderGraph& graph, PipelineCache& cache, Shade
     GraphColorTarget color;
     color.texture = inputs.colorTarget;
     color.load = GraphLoadAction::Clear;
+    color.clear = inputs.colorClear;
     accesses.ColorTarget(color);
     const graphics::Viewport viewport = RectViewport(inputs.viewRectMin, inputs.renderSize);
     const graphics::ScissorRect scissor = RectScissor(inputs.viewRectMin, inputs.renderSize);

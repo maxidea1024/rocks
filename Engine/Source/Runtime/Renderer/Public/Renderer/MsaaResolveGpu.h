@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Result.h>
+#include <Graphics/DeviceTypes.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderSet.h>
@@ -50,6 +51,8 @@ struct MsaaResolveInputs {
     GraphTexture colorSource{};
     GraphTexture colorTarget{};
     graphics::PixelFormat colorFormat = graphics::PixelFormat::RGBA16Float;
+    // 색 대상의 clear 값(사각형 밖)이다. 렌더러는 장면 색 clear(RendererSceneColorClear)를 준다.
+    graphics::ClearColor colorClear{};
     // 깊이 갈래(원본이 null이면 없음): MSAA 깊이 → 1표본 깊이(depthFormat DepthStencil)다.
     GraphTexture depthSource{};
     GraphTexture depthTarget{};
