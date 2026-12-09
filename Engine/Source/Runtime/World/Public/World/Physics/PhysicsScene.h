@@ -11,9 +11,9 @@
 #include <World/Physics/BodyKinematics.h>
 #include <World/Physics/BodySettingsChange.h>
 #include <World/Physics/BodyWeldDesc.h>
-#include <World/Physics/ConstraintBreakSettings.h>
-#include <World/Physics/ConstraintDrives.h>
-#include <World/Physics/ConstraintLimits.h>
+#include <Collision/ConstraintBreakSettings.h>
+#include <Collision/ConstraintDrives.h>
+#include <Collision/ConstraintLimits.h>
 #include <World/Physics/ConstraintState.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/MtdResult.h>

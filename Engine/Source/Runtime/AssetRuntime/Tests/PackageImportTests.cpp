@@ -189,7 +189,15 @@ TEST(AssetPackage_DeepSubobjectImportOnly) {
             Array<uint8> second[1] = {Copy(allocator, a.View())};
             RootRef<Object> aRoot[1];
             ObjectHandle aHandle[1];
-            REQUIRE(LoadAll(env, *env.target, second, kind, &resolver, aRoot, aHandle));
+            {
+                // 게임 월드에서 이미 게시된 에셋의 의존성을 동기 로드하는 경우다.
+                ObjectAccessScope caller(env.source->OwnerAccess());
+                REQUIRE(LoadAll(env, *env.target, second, kind, &resolver, aRoot, aHandle));
+                REQUIRE(ObjectAccessScope::Current());
+                CHECK(ObjectAccessScope::Current().Value().context ==
+                      env.source->OwnerAccess().context);
+            }
+
             CHECK(PointsAtTooth(*env.target, aHandle[0]));
             CHECK(env.target->Discard(env.target->OwnerAccess(), aHandle[0]));
             CHECK(env.target->Discard(env.target->OwnerAccess(), bHandle[0]));

@@ -38,7 +38,7 @@ public sealed class EngineTestsTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["EngineTests", .. LaunchTestPrograms.Names];
 
     // Engine plugins whose module tests EngineTests runs (FoundationTests.Build.cs PluginTestModules, Docs/Design/BuildTargets section 3.9 BD40).
-    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true)];
+    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true)];
 
     public override bool CheckPublicHeaders => true;
 
@@ -174,7 +174,7 @@ public sealed class EngineModularTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["EngineModularTests"];
 
     // Engine plugins whose module tests EngineModularTests runs (the same as EngineTests).
-    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true)];
+    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true)];
 
     public override string TestExecutable => "EngineModularTests";
 

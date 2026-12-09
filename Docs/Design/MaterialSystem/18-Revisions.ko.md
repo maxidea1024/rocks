@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 90(초안) | 2026-12-09 | Renderer 개정 136(RS7d1b3a) 반영: 6.9절 문맥 함수 `TransformTangentNormalToWorld`(표면 노멀·tangent 핀 — UE 같은 이름 함수, 정규화 포함)와 DeferredDecal의 tangent 공간 노멀(UE `IsTangentSpaceNormal`) |
 | 89(초안) | 2026-12-09 | Renderer 개정 133(RS7d1b) 반영: 8.3절 `MaterialShaderTraits` 버전 4 — `decalWrites`(DeferredDecal 연결 속성)·`decalResponse`(Surface DBuffer 응답) 칸과 정규 바이트 |
 | 88(초안) | 2026-12-08 | MPQ-MaterialAggregate 해소(6.12절): `MaterialAggregate` 에셋·`MaterialAggregateAttribute`·`MaterialAggregateAttributeType`(UE 순서), 참조 역할·의존 역할 Aggregate, `FindAggregate`·`MaterialAggregateSnapshot`, IR `AggregateRef`(97)·`IrScalar::Aggregate`(8) — 칸 기록, MIR Cast 맞춤, 선택·Blend 칸마다, 배치 오류(빈 이름·중복·참조 없음·순환·기본값 범위), Aggregate loweringVersion 2, 19.4.1절 행 삭제 |
 | 87(초안) | 2026-12-07 | UiToolkit 41.13절 b5 교차 검증: 9.6절 `FindSlot(Name)`은 표와 pool이 다른 이름에 WrongContext |

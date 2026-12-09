@@ -1,6 +1,6 @@
 ## 43. Liquid glass(LQ)
 
-- 상태: 개정 1(2026-12-09 — 설계).
+- 상태: 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
 - 요청: 사용자 2026-12-09 — "맥 UI처럼 liquid glass 효과를 줄수 있겠지? 네모 영역이 아니더라도?". BQ1(18.9절)과 Core math 정수 지원 뒤 "순서대로"로 착수.
 - 순서: LQ1 렌더 경로 → LQ2 요소·위젯·테마·갤러리 → LQ3 합쳐지는 유리 → LQ4 임의 모양. 단계마다 리뷰어 하나.
 
@@ -70,24 +70,26 @@
 
 1. **기록.**
    - `PaintOperation::Glass`를 더한다.
-   - 유리 값은 PaintBox에 넣지 않고 PaintList의 유리 풀(`GlassPaint` 배열)에 둔다. PaintBox는 `effectIndex`만 가진다. 상자는 수가 많아 크기를 늘리지 않는다(선 기록의 `pointOffset`과 같은 방식).
+   - 유리 값은 PaintBox에 넣지 않고 PaintList의 유리 풀(`GlassPaint` 배열)에 둔다. PaintBox는 `glassIndex`만 가진다. 상자는 수가 많아 크기를 늘리지 않는다(선 기록의 `pointOffset`과 같은 방식).
+   - 기록을 다른 목록에 붙이는 `TryAppendRecorded(boxes, pools)`는 점·유리 풀을 함께 받는다(`PaintRecordPools` — `PaintList::Pools()`). 유리 값을 받는 목록 풀로 옮기고 칸을 다시 맞추며, opacity에 그 목록의 불투명도를 곱한다.
    - `PaintList::TryAddGlass(geometry, const GlassPaint&, layer)`다. 값이 유한하지 않거나 범위 밖이면 InvalidArgument이고 목록은 그대로다.
    - `GlassPaint`는 모양(크기·반경·매끄러움)과 `GlassStyle` 값(43.6절)이다.
 2. **batch.**
    - DrawBatch가 유리 값을 자기 배열로 복사하고, `DrawCommand::glassIndex`가 가리킨다.
    - 유리 명령은 묶이지 않는다.
    - 정점은 흐림처럼 색 칸에 지역 상자(x, y, w, h)를 싣는다.
-   - `CacheRoot` 정점 갱신 호환 조건에 유리 값 비교를 더한다. 값이 바뀌면 batch를 다시 짓는다(18.9절 3 흐림과 같다 — 애니메이션이 멈춘 값으로 남지 않는다).
+   - 유리 기록은 선·삼각형 기록처럼 풀을 가리켜 `CacheRoot`가 제자리 덮어쓰기(정점만 갱신)를 하지 않고 다시 조립한다. 값이 바뀌면 batch를 다시 짓는다(애니메이션이 멈춘 값으로 남지 않는다).
 3. **pass.**
    - `AddBatchPass`가 Glass 명령도 흐림 명령처럼 구간 경계로 나눈다. 구간 끝 `CopyPassTarget`, 사슬, 다음 구간 첫 그리기 합성 순서다.
    - 흐림 세기 > 0이면 BQ1 사슬(`PlanBackdropBlur`, 커널 −1)을 영역(모양 경계, 18.9절 2)에 돌린다.
    - 세기 0이면 사슬 없이 원본 배경을 결과 자리에 묶는다. 결과 사각형은 대상 전체이고 D는 1이다.
    - 밀림은 안쪽이라(43.3절) 영역을 넓히지 않는다.
 4. **셰이더 `UiGlass.rsf`.**
-   - `UiGlassVertex`는 흐림 합성 VS와 같다(위치·지역 상자 두 속성).
+   - `UiGlassVertex`는 흐림 합성 VS와 같은 식이지만 자기 상수 struct를 읽는다. 한 파이프라인의 VS·PS가 같은 크기의 root 상수를 선언하게 한다.
    - `UiGlassPixel`이 43.2–43.4절을 계산한다. 텍스처는 `UiBackdrop`(원본)·`UiBlurResult`(사슬 결과 또는 원본)다.
-   - 모양 함수는 `UiGlassShape.rsh`로 나눈다. LQ3·LQ4가 같이 쓴다.
-   - 상수는 256 byte(`UiGlassConstantBytes`)다. 화면 변환, 결과 사각형·경계, 크기·모서리 지수, 반경, 턱·두께·굴절률·분산, 색조, 채도·밝기·α, 빛(방향·세기·반대 세기·띠 폭)이다.
+   - 모양 함수는 LQ3·LQ4가 같이 쓸 때 `UiGlassShape.rsh`로 나눈다(LQ1은 한 파일).
+   - 상수는 128 byte(`UiGlassConstantBytes` — Graphics `MaxDrawConstantBytes`)다. 화면 변환, 결과 사각형, (결과 배율 D·빛 방향·띠 폭), (모서리 지수·α), 반경, (턱·두께·굴절률·분산), 색조, (채도·밝기·빛 쪽·반대쪽 세기)다.
+   - 결과 UV 경계는 상수에 싣지 않고 D에서 계산한다(경계 = 0.5 · D / 결과가 덮는 크기). 모양 크기는 정점의 지역 상자 zw다.
    - 엔진 셰이더 타입 집합이 바뀐다. GalleryContent를 다시 쿠킹하고 peer에 공지한다(18.9절 5와 같다).
 5. **낮은 품질.** `lowQuality`면 유리 명령 없이 대체 brush만 그린다(BackgroundBlur와 같다).
 6. **CPU 기준.**
@@ -121,7 +123,7 @@
 - **갤러리 Effects 탭 "Liquid Glass" 행.**
   - 색 줄무늬·글자·이미지 배경 위에 알약 단추, 원, 내용이 든 둥근 판을 놓는다.
   - 스냅샷은 정지이고, 실제 창(PrintWindow)으로도 확대해 본다.
-- **UiDemo self-test `VerifyGlassQuality`(실패 140–149, D3D11 WARP).**
+- **UiDemo self-test `VerifyGlassQuality`(실패 111–119, D3D11 WARP — 140번대는 WorldWidget이 쓴다).** GPU 경로 확인이라 LQ1에서 넣는다(요소 없이 PaintList로 그린다).
   - 세로 검정·흰색 줄무늬 위에 유리 상자(분산 0, 흐림 0)를 놓는다.
   - 모양 밖 픽셀은 원본 그대로다.
   - 가운데(t = 1) 픽셀은 원본에 채도·밝기·색조만 적용한 값이다(허용 오차 안).
@@ -129,6 +131,11 @@
   - 빛 쪽(왼쪽 위) 가장자리가 반대쪽보다 밝다.
   - 가장자리에 중간값 픽셀이 있다(안티에일리어싱).
   - 분산을 켠 두 번째 상자의 턱에서 R·B 채널 경계 자리가 다르다.
+
+7. **LQ1 상태(2026-12-09).**
+   - UiCore: `Styles/GlassStyle.h`(`GlassStyle`·`IsValidGlassStyle`·기본값 상수), `GlassPaint.h`, `PaintRecordPools.h`, `PaintOperation::Glass`·`PaintBox::glassIndex`·`PaintList::TryAddGlass`·`Glass`·`Pools`, `DrawCommand::glassIndex`·`DrawBatch::Glass`.
+   - UiRender: `GlassShading.h`(CPU 기준·`MakeGlassShaderConstants`), `UiGlass.rsf`(`UiGlassVertex`·`UiGlassPixel`), `DrawBatchRenderer::CreateGlassPipeline`, `UiFrameBatch::glass`, `UiLaneRenderer` 유리 구간(흐림 0이면 사슬 없음), `AutoBackdropBlurKernel`.
+   - 시험: `UiFramework_Glass*` 5개(스타일 범위, 풀 기록·거부, batch 복사·지역 상자, 옮기기, 캐시 다시 조립), `UiRender_Glass*` 4개(모양 거리·법선, 턱·굴절, 반사광, 상수), UiDemo `VerifyGlassQuality`.
 
 ### 43.7 합쳐지는 유리(LQ3)
 

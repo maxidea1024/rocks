@@ -2,9 +2,9 @@
 
 #include <Core/Math/Transform.h>
 #include <Object/ObjectHandle.h>
-#include <World/Physics/ConstraintBreakSettings.h>
-#include <World/Physics/ConstraintDrives.h>
-#include <World/Physics/ConstraintLimits.h>
+#include <Collision/ConstraintBreakSettings.h>
+#include <Collision/ConstraintDrives.h>
+#include <Collision/ConstraintLimits.h>
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
 

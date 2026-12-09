@@ -453,6 +453,7 @@ struct MaterialInputs {
 #define MaterialContextPrimitivePositionNoShaderOffsets(c) ((c).primitivePositionNoShaderOffsets)
 #define MaterialContextUnMirrored(c) ((c).unMirrored)
 #define MaterialContextTransformTangentVectorToWorld(c, a0) MaterialPassTransformTangentVectorToWorld(c, a0)
+#define MaterialContextTransformTangentNormalToWorld(c, a0) MaterialPassTransformTangentNormalToWorld(c, a0)
 #define MaterialContextTransformWorldVectorToTangent(c, a0) MaterialPassTransformWorldVectorToTangent(c, a0)
 #else
 #define MaterialContextTwoSidedSign(c) (0.0)
@@ -476,6 +477,7 @@ struct MaterialInputs {
 #define MaterialContextPrimitivePositionNoShaderOffsets(c) float3(0.0, 0.0, 0.0)
 #define MaterialContextUnMirrored(c) (0.0)
 #define MaterialContextTransformTangentVectorToWorld(c, a0) float3(0.0, 0.0, 0.0)
+#define MaterialContextTransformTangentNormalToWorld(c, a0) float3(0.0, 0.0, 0.0)
 #define MaterialContextTransformWorldVectorToTangent(c, a0) float3(0.0, 0.0, 0.0)
 #endif
 

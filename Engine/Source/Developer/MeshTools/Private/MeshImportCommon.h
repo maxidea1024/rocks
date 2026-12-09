@@ -77,12 +77,16 @@ Result<void> CopyPerPlatform(const PerPlatform& source, PerPlatform& out) noexce
 
 // id의 대표 객체를 열고 그 타입이 expected 파생인지 본다(null id는 비움).
 inline Result<ObjectHandle> OpenTyped(AssetImportContext& context, AssetId id, TypeId expected,
-                                      uint64 position) noexcept {
-    if (id.IsNull()) {
+                                      uint64 position, ObjectHandle output = {}) noexcept {
+    if (!output.IsNull() && !id.IsNull()) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (id.IsNull() && output.IsNull()) {
         return Result<ObjectHandle>::Success(ObjectHandle{});
     }
 
-    auto opened = context.OpenAsset(id);
+    auto opened = output.IsNull() ? context.OpenAsset(id) : Result<ObjectHandle>::Success(output);
     if (!opened) {
         return opened;
     }

@@ -3,8 +3,8 @@
 #include <AssetTestFixtures/MeshAssets.h>
 #include <Base/Endian.h>
 #include <Core/Math/RandomStream.h>
-#include <Mesh/SimpleCollision.generated.h>
-#include <Mesh/SimpleCollision.h>
+#include <PhysicsAssets/SimpleCollision.generated.h>
+#include <PhysicsAssets/SimpleCollision.h>
 #include <Platform/Memory.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>

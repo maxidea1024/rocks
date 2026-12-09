@@ -185,7 +185,8 @@ struct ImportedTexture {
     GraphTexture texture;
 };
 
-Result<GraphTexture> ImportTextureOnce(RenderGraph& graph, Array<ImportedTexture>& imported,
+Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
+                                       RenderGraph& graph, Array<ImportedTexture>& imported,
                                        RenderHandle handle) noexcept {
     for (const ImportedTexture& entry : imported) {
         if (entry.handle == handle) {
@@ -193,7 +194,21 @@ Result<GraphTexture> ImportTextureOnce(RenderGraph& graph, Array<ImportedTexture
         }
     }
 
-    auto texture = graph.ImportTexture(handle, "MaterialTexture");
+    auto resource = handles.Texture(handle);
+    if (!resource) {
+        return Result<GraphTexture>::Failure(resource.Error());
+    }
+
+    GraphImportOptions options;
+    auto shape = device.GetTextureSubresources(resource.Value());
+    if (shape) {
+        options.mipLevels = shape.Value().mipLevels;
+        options.slices = shape.Value().slices;
+    } else if (shape.Error() != ErrorCode::Unsupported) {
+        return Result<GraphTexture>::Failure(shape.Error());
+    }
+
+    auto texture = graph.ImportTexture(handle, "MaterialTexture", options);
     if (!texture) {
         return texture;
     }
@@ -2784,7 +2799,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             uint32 textureBindings = 0;
             for (usize slot = 0; recorded && slot < material->textures.Size(); ++slot) {
-                auto texture = ImportTextureOnce(graph, importedTextures, material->textures[slot]);
+                auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
+                                                 material->textures[slot]);
                 recorded = texture.IsOk();
                 if (!recorded) {
                     failedStep = "texture import";

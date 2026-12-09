@@ -50,6 +50,9 @@ struct DrawCommand {
     // 18.9절 3). 흐림 명령은 묶이지 않아 명령당 사각형 하나다.
     float blurStrength = 0.0f;
     int32 blurKernel = -1;
+    // 유리 명령(operation Glass)이 가리키는 DrawBatch::Glass() 칸이다(Docs/Design/UiToolkit 43.5절
+    // 2). 유리 명령도 묶이지 않는다.
+    uint32 glassIndex = 0;
 };
 
 // CPU 그리기 목록을 정점과 인덱스로 변환한다. Graphics 자원이나 GPU 수명은 소유하지 않는다.
@@ -67,6 +70,8 @@ public:
     Span<const uint32> Indices() const noexcept;
 
     Span<const DrawCommand> Commands() const noexcept;
+    // 유리 명령의 값이다(기록 목록 유리 풀에서 그린 순서로 복사 — DrawCommand::glassIndex).
+    Span<const GlassPaint> Glass() const noexcept;
     uint64 Revision() const noexcept;
     uint64 TopologyRevision() const noexcept;
     Span<const DrawVertexRange> ChangedVertices() const noexcept;
@@ -83,6 +88,7 @@ private:
     Array<DrawVertex> scratchVertices_;
     Array<uint32> scratchIndices_;
     Array<DrawCommand> scratchCommands_;
+    Array<GlassPaint> glass_, scratchGlass_;
     Array<PaintOrder> scratchOrder_;
     Array<uint32> firstVertex_, scratchFirstVertex_;
     const CacheRoot* cache_ = nullptr;
