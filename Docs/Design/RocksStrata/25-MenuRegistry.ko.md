@@ -1,6 +1,6 @@
 ## 25. 메뉴 등록 `MenuRegistry`와 툴바(ST5c 상세 설계)
 
-ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 이름 붙은 메뉴로 등록부에 올리고, 기능 모듈이 그 메뉴에 묶음(section)·항목을 더하며, 모듈이 내려가면 그 모듈이 더한 것이 사라지게 한다. UE 5.8 `UToolMenus`(`Developer/ToolMenus`)의 구조를 따르되 Object·Blueprint 스크립트 항목·사용자 메뉴 편집(customization·profile)은 두지 않는다. 단축키 재지정과 에디터 명령 집합은 ST5d다. 상태: 개정 3(2026-12-09 — ST5c2 구현: 셸 주 메뉴 등록 `ShellMenus`, 막대 host 바꿔 넣기 `ShellMenuBar`, self-test 범위). 개정 2(ST5c1 구현: `Outline`, 문맥 형식 표지 이름, 값으로 받는 항목 서술). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 이름 붙은 메뉴로 등록부에 올리고, 기능 모듈이 그 메뉴에 묶음(section)·항목을 더하며, 모듈이 내려가면 그 모듈이 더한 것이 사라지게 한다. UE 5.8 `UToolMenus`(`Developer/ToolMenus`)의 구조를 따르되 Object·Blueprint 스크립트 항목·사용자 메뉴 편집(customization·profile)은 두지 않는다. 단축키 재지정과 에디터 명령 집합은 ST5d다. 상태: 개정 4(2026-12-09 — ST5c3 구현: 패널 문맥 메뉴 동적 묶음·뷰 문맥 객체, self-check 범위 — ST5c 끝). 개정 3(ST5c2 구현: 셸 주 메뉴 등록 `ShellMenus`, 막대 host 바꿔 넣기 `ShellMenuBar`, self-test 범위). 개정 2(ST5c1 구현: `Outline`, 문맥 형식 표지 이름, 값으로 받는 항목 서술). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 25.1 확인한 사실
 
@@ -62,13 +62,16 @@ ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 �
 4. **명령 항목.** 채울 때 `MenuFillContext::commands`에서 `Guid`를 찾아 `MenuBuilder::AddCommand`(툴바는 `ToolBarBuilder::AddCommand`)로 넣는다 — 글자·툴팁·단축키는 명령 정의에서 온다. 문맥에 명령 목록이 없거나 id가 없으면 Warning(메뉴·항목 이름) 뒤 그 항목만 뺀다.
 5. **툴바 매핑.** 동작 → `AddButton`(check가 있으면 토글로 보인다 — 빌더 규칙), 하위 메뉴 → `AddComboButton`(열 때 그 메뉴를 `Fill`), 구분선 → `AddSeparator`, 묶음 → `BeginSection(name)`. 툴바 글자는 `Text`를 지금 문맥으로 푼 값이다(`ToolBarBuilder`가 StringView를 받는다 — 현지화 LZ2c 때 Text로 바뀐다).
 6. **셸 막대 다시 짓기.** `ShellMenuBar`가 등록부 관찰자로 최상위 목록(막대 메뉴마다 하위 메뉴 이름과 원문 문맥으로 푼 글자 — 문자열 목록을 그대로 비교한다)을 비교해 바뀌었으면 다음 프레임 작업(`StartFrameTimer`, 한 번)으로 새 `MenuBar`를 짓고 host의 앞 막대를 빼고 넣는다. 앞 막대를 먼저 놓아 가속키(창 단위 명령 — F10·Alt+글자)를 떼고 새 막대가 다시 붙인다(둘이 함께 붙으면 앞 것이 이긴다). 짓기가 실패하면 Error 뒤 앞 막대를 둔다, 넣은 뒤 가속키 붙이기가 실패하면 Error(막대는 마우스로 쓴다).
-7. **로그 문구(영어).** "Menu '{Menu}' insert target '{Target}' for '{Name}' was not found; it is placed at the end", "Menu '{Menu}' entry '{Name}' names command {Id} that the fill context does not have; the entry is skipped", "Menu '{Menu}' dynamic section '{Name}' could not be filled ({Error})", "Menu '{Menu}' has a parent cycle at '{Parent}'".
+7. **패널 문맥 메뉴(ST5c3 — STD82).** 기능 모듈이 Startup에서 자기 소유자로 메뉴를 등록하고 묶음마다 동적 묶음을 둔다 — 글(Undo 대상 이름·Import 폴더)과 켜짐이 연 뷰 상태를 따르고, `ui::MenuAction`에는 문맥 인자가 없어 정적 항목이 어느 뷰인지 알 수 없기 때문이다(UE `FToolUIAction`은 문맥을 받는다 — 문맥 받는 동작은 후속). 뷰가 문맥 객체다(`OutlinerView::MenuContextName = "OutlinerView"`, `AssetBrowserView::MenuContextName = "AssetBrowserView"`): 동적 묶음은 `Find<뷰>()`로 뷰를 찾아 `뷰.FillMenuSection(묶음 열거, builder)`를 부르고, 뷰가 없으면 NotFound(Warning 뒤 그 묶음만 빠진다). 뷰는 `SetMenus(PanelContext::menus)`로 등록부를 받고 메뉴를 열 때 `MenuFillContext`에 자신을 넣어 `Fill`한다 — 등록부가 없으면 NotReady(Warning, 메뉴가 열리지 않는다). 묶음 사이 구분선은 `BeginSection`이 넣는다(앞의 `AddSeparator`는 없앤다).
+   - `LevelEditor.Outliner.ContextMenu`(이름은 공개 `LevelEditorIds.h`): `ActorEdit`(Rename F2·Delete), `History`(Undo·Redo — 기록 제목).
+   - `AssetBrowser.ItemContextMenu`(카드·행): `AssetFolder`(폴더면 New Level), `AssetEdit`(Rename·Duplicate·Delete), `AssetReimport`(Reimport·Reimport with New File), `AssetExplore`(Show in Folder·Copy Path). `AssetBrowser.AreaContextMenu`(빈 자리): `AssetHistory`(Undo·Redo), `AssetCreate`(Import to·New Level). 이름은 공개 `AssetBrowserIds.h`.
+8. **로그 문구(영어).** "Menu '{Menu}' insert target '{Target}' for '{Name}' was not found; it is placed at the end", "Menu '{Menu}' entry '{Name}' names command {Id} that the fill context does not have; the entry is skipped", "Menu '{Menu}' dynamic section '{Name}' could not be filled ({Error})", "Menu '{Menu}' has a parent cycle at '{Parent}'".
 
 ### 25.6 시험
 
-- EditorTests(EditorFramework) `MenuRegistry_*`(9 — `Outline`으로 본다): 묶음·항목 자리 규칙 다섯(같은 자리 등록 순서, 늦게 온 대상 기다림, 없는 대상 Warning·끝), 등록 전 확장, 같은 이름 같은/다른 소유자(항목·등록·동적 묶음), 소유자 놓기(항목·동적 묶음·빈 묶음·등록 → 자리 메뉴·다시 등록), 부모 합치기와 고리, 입력 검사, revision·관찰자, 메뉴 막대 목록. 위젯 채우기는 EditorTests에 메뉴 시험대가 없어 셸이 실제 메뉴로 본다: 동적 묶음·동작 항목 채우기는 ST5c2 self-test(File 열기), 명령 항목 있음·없음·채우기 중 Busy·놓기 미룸은 ST5c3 문맥 메뉴(명령 목록이 있는 첫 사용) self-check다. 툴바 블록은 첫 툴바 사용(ST9b)에서 본다.
+- EditorTests(EditorFramework) `MenuRegistry_*`(9 — `Outline`으로 본다): 묶음·항목 자리 규칙 다섯(같은 자리 등록 순서, 늦게 온 대상 기다림, 없는 대상 Warning·끝), 등록 전 확장, 같은 이름 같은/다른 소유자(항목·등록·동적 묶음), 소유자 놓기(항목·동적 묶음·빈 묶음·등록 → 자리 메뉴·다시 등록), 부모 합치기와 고리, 입력 검사, revision·관찰자, 메뉴 막대 목록. 위젯 채우기는 EditorTests에 메뉴 시험대가 없어 셸이 실제 메뉴로 본다: 동적 묶음·동작 항목 채우기는 ST5c2 self-test(File 열기), 명령 항목 없음·채우기 중 Busy·놓기 미룸은 ST5c3 Outliner self-check, 명령 항목 있음은 ST5d다. 툴바 블록은 첫 툴바 사용(ST9b)에서 본다.
 - 셸 self-test STD83(`CheckMenuRegistry`): 등록부 막대 메뉴가 File·Edit·Window·Help 순서이고 막대 메뉴 수가 같다, File이 열린다, 시험 소유자 묶음(Before `Exit`)의 항목이 Exit 묶음 앞에 놓이고 그 상태로 File이 열린다, 소유자를 놓으면 빠지고 Exit 묶음은 남는다, 최상위 하위 메뉴를 더하면 다시 짓기가 예약되고 다음 프레임 막대가 하나 늘며 놓으면 돌아온다. 기존 레벨 메뉴 상태 검사(레벨 없음 — 명령 꺼짐)·픽셀 검사(막대·메뉴 이름)가 등록부 경로로 통과.
-- Outliner·Asset Browser self-check의 문맥 메뉴 검사가 등록부 경로로 통과.
+- Outliner·Asset Browser self-check의 문맥 메뉴 검사가 등록부 경로로 통과: 메뉴 `Outline`의 묶음 순서가 25.5절 7과 같다, 메뉴를 만든다. Outliner self-check는 등록부 위젯 채우기도 본다 — 시험 소유자의 동적 묶음이 채우는 중 등록(`AddSection`)은 Busy, 채우는 중 다른 시험 소유자 놓기는 채우기가 끝난 뒤 빠짐, 문맥에 명령 목록이 없는 명령 항목은 Warning 뒤 빠지고 메뉴는 만들어짐. 명령 항목이 있는 경우는 명령 목록을 쓰는 첫 메뉴(ST5d 에디터 명령 집합)에서 본다.
 
 ### 25.7 한계와 후속
 
@@ -81,7 +84,7 @@ ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 �
 |---|---|---|
 | ST5c1 | `MenuRegistry` 본체(소유자·등록·묶음·항목·동적 묶음·자리 풀이·채우기·툴바 채우기·revision) | EditorTests `MenuRegistry_*` |
 | ST5c2 | 완료 — 셸 주 메뉴를 등록부로(`ShellMenus` — `Shell.MainMenu.*`, 레벨 동적 묶음, `ShellMenuBar` host 다시 짓기), `EditorShell::Menus()`·`PanelContext::menus`, self-test STD83 | self-test, snapshot |
-| ST5c3 | Outliner·Asset Browser 문맥 메뉴를 등록부로(STD82) | EditorTests, self-test |
+| ST5c3 | 완료 — Outliner·Asset Browser 문맥 메뉴를 등록부로(STD82 — 모듈 소유자 동적 묶음, 뷰 `FillMenuSection`, 등록 `RegisterOutlinerMenus`·`RegisterAssetBrowserMenus`) | EditorTests, self-test |
 
 ### 25.9 개정 이력
 
@@ -89,4 +92,5 @@ ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 �
 |---|---|---|
 | 1 | 2026-12-09 | 설계: 확인한 사실(UE `UToolMenus`), STD71–STD83, 구조·세부·시험·한계, 단계 ST5c1–ST5c3 |
 | 2 | 2026-12-09 | ST5c1 구현: STD78 `Outline`, STD79 형식 표지 `T::MenuContextName`(DLL 경계), 25.4절 파일·약한 전달 동작·값으로 받는 `MenuEntryDesc`, 25.6절 시험 범위 |
+| 4 | 2026-12-09 | ST5c3 구현: 25.5절 7 패널 문맥 메뉴(묶음 이름·뷰 문맥 객체·등록부 없으면 NotReady), 25.6절 self-check 범위(묶음 순서, Busy·놓기 미룸·명령 없음 — 명령 있음은 ST5d) |
 | 3 | 2026-12-09 | ST5c2 구현: 25.4절 셸(`ShellMenus`·`ShellMenuBar` host, `BuildShellMenu` 없앰), 25.5절 6 목록 비교·가속키 순서, 25.6절 위젯 채우기 검사 자리(ST5c2 File 열기, 명령 항목은 ST5c3) |

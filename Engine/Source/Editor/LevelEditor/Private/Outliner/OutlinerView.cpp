@@ -581,6 +581,8 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
 
     if (!contextMenu_) {
         fail("the Outliner has a context menu");
+    } else {
+        passed = CheckContextMenu() && passed;
     }
 
     // 레벨 흐름(STD70)은 콘텐츠를 만드므로 self-test 프로젝트에서만 한다(23장 STD58과 같다).
