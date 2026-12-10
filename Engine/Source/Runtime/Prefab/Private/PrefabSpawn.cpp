@@ -237,14 +237,44 @@ struct PrefabSpawnAccess {
             return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
         }
 
-        // 중첩 transform은 PF6d 앵커·구움이 적용한다 — 그 전에는 중첩 Actor를 원점에 조용히
-        // 두지 않고 거부한다(Docs/Design/Prefab 15.21절).
-        if (PrefabPathsHoldTransforms(archetype)) {
+        // 중첩 transform은 root마다 앵커 frame(추적)·구움(추적 않음)으로 적용한다(15.27절 PF6d2).
+        // 편집 열기는 Transform을 쓰지 않으므로 중첩 Actor를 원점에 조용히 두지 않고 거부한다
+        // (편집기 중첩 열기는 PF6e).
+        const bool pathTransforms = PrefabPathsHoldTransforms(archetype);
+        if (placed && pathTransforms) {
             Log::Error(LogPrefabSpawn,
-                       "Prefab {Prefab} places nested prefabs with transforms; spawning such a "
-                       "prefab arrives with nested anchors (PF6d)",
+                       "Prefab {Prefab} places nested prefabs with transforms; opening such a "
+                       "prefab for editing arrives with nested prefab editing (PF6e)",
                        asset.value);
             return SpawnFail<void>(failure, ErrorCode::Unsupported, asset);
+        }
+
+        // 경로 행마다의 앵커 frame이다(경로 transforms의 마지막 원소가 가장 안쪽 — 먼저 적용).
+        Array<ComponentAnchorFrame> pathFrames(allocator);
+        if (pathTransforms) {
+            const Span<const PrefabArchetypePath> paths = archetype.Paths();
+            if (!pathFrames.TryReserve(paths.Size())) {
+                return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+            }
+
+            Transform chain[MaxPrefabNestingDepth];
+            for (const PrefabArchetypePath& row : paths) {
+                const usize depth = row.transforms.Size();
+                if (depth > MaxPrefabNestingDepth) {
+                    return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
+                }
+
+                for (usize step = 0; step < depth; ++step) {
+                    chain[step] = row.transforms[depth - 1 - step];
+                }
+
+                auto frame = MakeComponentAnchorFrame(Span<const Transform>(chain, depth));
+                if (!frame) {
+                    return SpawnFail<void>(failure, frame.Error(), asset);
+                }
+
+                (void)pathFrames.TryPushBack(frame.Value());
+            }
         }
 
         // 묶음 노드 수(원형 노드 + 추가 노드 — 13.6.3절)는 MaxPrefabInstanceNodes 이하다.
@@ -604,6 +634,24 @@ struct PrefabSpawnAccess {
             return discard(ErrorCode::OutOfMemory);
         }
 
+        // 실효 루트마다 앵커 frame이다(묶음 root 순서 — 원형 노드는 그 노드 경로 행의 frame, 추가
+        // 노드는 항등, 15.27절). 경로 transform이 없으면 비운다(편입이 지금 byte 그대로).
+        Array<ComponentAnchorFrame> rootFrames(allocator);
+        if (pathTransforms) {
+            if (!rootFrames.TryReserve(totalRoots)) {
+                return discard(ErrorCode::OutOfMemory);
+            }
+
+            const Span<const uint32> nodePaths = archetype.NodePaths();
+            for (usize instance = 0; instance < count; ++instance) {
+                for (const uint32 node : rootsOf(instance)) {
+                    (void)rootFrames.TryPushBack(node < nodeInfo.Size()
+                                                     ? pathFrames[nodePaths[node]]
+                                                     : ComponentAnchorFrame{});
+                }
+            }
+        }
+
         // 추적 항목(14.5절)도 편입 전에 만들어 표에 넣는다 — 편입 뒤에는 실패할 곳이 없고, 구간
         // 실패의 레코드 제거 통지가 항목을 찾아야 한다. instanceIds[instance]가 그 id다(무효 =
         // 추적 안 함).
@@ -682,6 +730,9 @@ struct PrefabSpawnAccess {
             options.list = placed ? ActorAdoptList::Placed : ActorAdoptList::Spawned;
             options.entityIds = entityIds.View().Slice(first, instanceRoots);
             options.groups = Span<const ActorAdoptGroup>(&group, 1);
+            if (!rootFrames.IsEmpty()) {
+                options.rootFrames = rootFrames.View().Slice(first, instanceRoots);
+            }
             uint8 groupFailed = 0;
             const Span<RootRef<Object>> actors = held.View().Slice(first, instanceRoots);
             auto adopted = world.AdoptActors(actors, options, Span<uint8>(&groupFailed, 1));

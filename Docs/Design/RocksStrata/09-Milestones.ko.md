@@ -13,7 +13,7 @@
 | ST2 | 도구 부품 분리: `ToolElements` 신설과 이동 | 조율 | 전부(시점 합의 뒤) | SP-UI0 |
 | ST3 | Strata 뼈대: Editor 타깃, 호스트, `EditorFramework` 셸, 부트·종료 | 가능 | 전부 | SP-B2(D3D backend는 검증하며 진행), SP-AS4·SP-AP4(이 단계에서 정함) |
 | ST4 | 편집 기반: `EditorBackend` Transaction·선택·명령·문서 | 일부 가능 | ST4a 스펙, ST4b 값 변경 Transaction, ST4e 중 에셋 문서 | SP-WD1(c·d), SP-AS2(e의 World 문서), SP-NG1(f) |
-| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장), ST5f 진행 표시·Element Tree(ST5f1–ST5f5 끝 — 28장) | SP-AP3(ST5f 진행 표시) |
+| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장), ST5f 진행 표시·Element Tree(ST5f1–ST5f6 끝 — 28장, 설정 화면·자동 저장 복구는 막힘) | SP-AP3(ST5f 진행 표시) |
 | ST6 | Inspector | 대기 | — | SP-UI6·SP-RF3·SP-WD2, ST4b |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 대기 | — | SP-B3·SP-B4 |
 | ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
@@ -175,3 +175,4 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST5f3 | 완료 — 최상위 Blocking 작업이 자기 modal 지연을 넘기면 주 창 위 모달 진행 창(UE SSlowTaskWidget — 폭 600, 주 글·백분율·주 막대, 첫 하위 작업 보조 글·막대, Cancel)이 열리고 작업이 끝나면 닫힘, 창 여닫기는 UiToolkit 프레임 갱신 hook(33.16절)에서 — EditorTests `ProgressDisplayModel_*` 9, UiWindowHost 시험(프레임 갱신), self-test(진행 창 열림·Cancel → token 취소·단추 꺼짐·Cancelled 뒤 닫힘·알림 없음, ProgressWindow.ppm 캡처) | 28장 |
 | ST5f4 | 완료 — UI 스레드에서 도는 막는 작업도 진행 hub UI 펌프가 진행 창을 열고 그리며 Cancel을 받음(UiToolkit 33.17절 `UiWindowSet::PumpModalFrame` — 맨 위 모달만 입력·그리기, 막힌 창 입력 버림) — UiWindowHost 시험 2, self-test(Step 없이 펌프만으로 창 열림·Cancel·닫힘) | 28장 |
 | ST5f5 | 완료 — Element Tree 패널(창 콤보·Refresh, 열 머리 Element·Visibility·Desired Size·Position·Size 트리, 고른 행 세부 — UE Widget Reflector 계층 탭)과 Open Element Tree 명령(Ctrl+Shift+W), UiToolkit 33.18절 `UiWindowSet::CollectWindows` — UiWindowHost 시험 1, self-test(명령으로 열기·주 창 루트·상태 표시줄 행·자기 본체 행·세부), ElementTree.ppm 캡처 | 28장 |
+| ST5f6 | 완료 — Element Tree 고르기(Pick 단추 — 셸 창마다 입력 전처리기, Move는 강조·Down은 그 행을 골라 조상 펼침·스크롤, 고름 Up 소비, Esc 멈춤)와 고른 행 강조(UiToolkit 44장 `SetDebugHighlight`), UiToolkit 33.18절 3 소멸 중인 창은 창 목록에 없음 — UiWindowHost 시험 1, self-test(Move 강조·Down 고름·Up 소비·Esc·탭 닫기 강조 지움), ElementTreePick.ppm 캡처 | 28장 |

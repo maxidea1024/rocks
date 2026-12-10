@@ -66,6 +66,7 @@ constexpr StringView StatusBarProgressFileName = "StatusBarProgress.ppm";
 constexpr StringView StatusBarProgressListFileName = "StatusBarProgressList.ppm";
 constexpr StringView ProgressWindowFileName = "ProgressWindow.ppm";
 constexpr StringView ElementTreeFileName = "ElementTree.ppm";
+constexpr StringView ElementTreePickFileName = "ElementTreePick.ppm";
 // Keyboard Shortcuts 검사의 시험 셋 이름·명령이다(26.6절 — "STRATEST" 영역, 파일에 남지 않는다).
 constexpr StringView ShortcutsSelfTestSetName = "Strata.SelfTest";
 constexpr uint64 ShortcutsSelfTestDomain = 0x5354524154455354ull;
@@ -602,6 +603,69 @@ void CheckElementTree(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
            "closing the Element Tree panel destroys its view");
 }
 
+// Element Tree 고르기 검사다(28장 28.6절 ST5f6). 패널을 다시 열고 Pick 뒤 주 창 Application에
+// 포인터 사건을 직접 넣는다: 상태 표시줄 글 가운데 Move는 그 점 HitTest 요소를 강조하고 고르기가
+// 이어진다, Down은 그 요소 행을 고르고(세부 글) 소비되며 고르기를 끝낸다, Up도 소비되고 전처리기가
+// 떨어진다, 강조는 남는다. 다시 Pick 뒤 Esc 누름은 소비되고 고르기를 끝낸다. 고른 채 캡처하고 탭을
+// 닫는다.
+void CheckElementTreePick(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                          const ShellContent& content, PanelRegistry& panels,
+                          const ShellElementTree& elementTree, const auto& expect) noexcept {
+    const bool processed =
+        elementTree.commands && elementTree.commands->Process(OpenElementTreeChord, false);
+    SharedPtr<ElementTreeView> view = processed && DrawShellFrames(windows)
+                                          ? elementTree.view.Lock()
+                                          : SharedPtr<ElementTreeView>{};
+    auto bounds = content.statusText->GetGeometry().WindowBounds();
+    expect(view && bounds && panels.IsOpen(ElementTreePanelId),
+           "the Element Tree panel opens again for picking");
+    if (!view || !bounds) {
+        return;
+    }
+
+    ui::Application& app = primary.App();
+    const Vec2 point = bounds.Value().Center();
+    ui::Element* const hit = app.HitTest(point);
+    view->StartPicking();
+    expect(view->IsPicking() && view->PickerHookCount() != 0 && hit != nullptr,
+           "Pick starts picking on the shell windows");
+    const ui::PointerEvent move{.type = ui::PointerEventType::Move, .position = point};
+    (void)app.RoutePointer(move);
+    expect(view->IsPicking() && app.DebugHighlightTarget().Get() == hit,
+           "moving while picking highlights the hit element and keeps picking");
+    const ui::PointerEvent down{.type = ui::PointerEventType::Down, .position = point};
+    auto pressed = app.RoutePointer(down);
+    const ElementTreeSource& source = view->Source();
+    const Span<const uint64> keys = view->Tree()->SelectedKeys();
+    const usize row = keys.Size() == 1 ? source.IndexOf(keys[0]) : ElementTreeNoEntry;
+    expect(pressed && pressed.Value() && !view->IsPicking() && row != ElementTreeNoEntry &&
+               source.Entry(row).element.Lock().Get() == hit && !view->DetailsText().IsEmpty(),
+           "a press while picking chooses the hit element row and is consumed");
+    const ui::PointerEvent up{.type = ui::PointerEventType::Up, .position = point};
+    auto released = app.RoutePointer(up);
+    expect(released && released.Value() && view->PickerHookCount() == 0,
+           "the release after a pick is consumed and the picker is unhooked");
+    expect(app.DebugHighlightTarget().Get() == hit, "the picked element stays highlighted");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+        expect(WriteCapture(allocator, image, ElementTreePickFileName),
+               "the Element Tree pick capture is written");
+    } else {
+        expect(false, "the main window is captured with the picked element");
+    }
+
+    view->StartPicking();
+    const input::InputEvent escape = input::InputEvent::KeyDown(input::Key::Escape);
+    auto escaped = app.RouteKey(0, escape);
+    expect(escaped && escaped.Value() && !view->IsPicking() && view->PickerHookCount() == 0,
+           "Esc while picking is consumed and stops picking");
+    view = {};
+    const bool closed = content.area->CloseTab(ElementTreePanelId).IsOk();
+    expect(closed && DrawShellFrames(windows) && elementTree.view.Lock().Get() == nullptr &&
+               app.DebugHighlightTarget().Get() == nullptr,
+           "closing the Element Tree panel clears the highlight");
+}
+
 // 셸 알림 검사다(27장 27.6절 ST5e1). 주 창 Application에 셸 목록이 달렸고, 서비스 Add가 목록 수를
 // 하나 늘리며, Show Log 링크가 달리고 그 동작이 닫아 둔 Output Log 패널을 연다. 시험 알림은
 // ExpireAndFadeout만 부른다(사라짐 시간을 기다리지 않는다). 끝에 기본 배치로 돌린다.
@@ -977,6 +1041,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckKeyboardShortcuts(allocator, windows, primary, content, panels, commands, levels,
                            shortcuts, expect);
     CheckElementTree(allocator, windows, primary, content, panels, elementTree, expect);
+    CheckElementTreePick(allocator, windows, primary, content, panels, elementTree, expect);
     CheckNotifications(allocator, content, panels, layout, notifications, expect);
     CheckFileNotices(content, fileNotices, expect);
     CheckProgress(allocator, windows, primary, content, progress, expect);

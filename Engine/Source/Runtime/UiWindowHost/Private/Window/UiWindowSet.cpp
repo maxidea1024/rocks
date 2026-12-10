@@ -476,7 +476,13 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
     }
 
     OnWindowRemovedForModal(slot);
-    (void)windows_.TryRemove(slot);
+    // slot을 먼저 비우고 창은 그 뒤에 부순다(33.18절 3 — 창 소멸 중 내용 Element가 창 목록을 모아도
+    // 소멸 중인 창이 들지 않는다).
+    auto taken = windows_.TryTake(slot);
+    if (!taken) {
+        Log::Error(LogUiWindowHost, "A window could not be taken out of the window set ({Error})",
+                   ErrorCodeName(taken.Error()));
+    }
 }
 
 void UiWindowSet::NotifyFrame(UiWindow& window, bool visible) noexcept {

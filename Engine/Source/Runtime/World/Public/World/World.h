@@ -199,6 +199,32 @@ struct SpawnParams {
     }
 };
 
+// 앵커 frame이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.27절 PF6d2 — 중첩 prefab 경로
+// transform의 합성). 앵커를 가진 component의 월드 행렬 = 상대 × matrix × 앵커 × 부모 frame이다.
+// matrix는 행렬 곱이라 비균일 scale 아래 회전의 shear도 그대로 정확하고, components는 같은 사슬의
+// 성분별 합성(UE FTransform::Multiply — shear를 버린다)이라 WorldScale3D·WorldQuaternion 같은 성분
+// 값이 쓴다. 그래서 shear가 있는 frame 아래의 WorldScale3D·WorldQuaternion은 월드 행렬을 분해한
+// 값이 아니다 — 행렬을 쓰는 쪽(렌더)과 성분을 쓰는 쪽(물리·오디오 등)이 shear만큼 다를 수 있고,
+// 이는 부모 사슬의 성분별 합성과 같은 정책이다(UE와 같다). MakeComponentAnchorFrame으로 만든다(두
+// 값이 같은 사슬에서 온다). 기본값은 항등이다.
+struct ComponentAnchorFrame {
+    Mat4d matrix;
+    Transform components;
+    // 사슬이 비었거나 모두 항등이었다(World는 항목을 두지 않는다).
+    bool identity = true;
+};
+
+// chain(먼저 적용하는 것부터 — 중첩 prefab이면 가장 안쪽 경로 transform부터)의 앵커 frame이다.
+// 순수 함수라 어느 스레드에서나 부른다.
+//
+// 사용 예(경로 [N1, N2]의 frame — N2가 안쪽):
+//   const Transform chain[] = {n2Transform, n1Transform};
+//   auto frame = MakeComponentAnchorFrame(chain);
+//
+// 오류: 무효 Transform(비유한·단위가 아닌 rotation) InvalidArgument.
+ROCKS_WORLD_API Result<ComponentAnchorFrame>
+MakeComponentAnchorFrame(Span<const Transform> chain) noexcept;
+
 // Actor 묶음 편입(World::AdoptActors)의 구간 하나다 — 묶음 Actor의 연속 구간이고 prefab 인스턴스
 // 하나에 해당한다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2절). hook은 구간 단위로 원자적이다.
 // 편입 구간의 transform을 최상위 root(부착 부모가 묶음 안에 없는 Actor root)에 쓰는 방식이다
@@ -206,11 +232,13 @@ struct SpawnParams {
 enum class ActorAdoptTransform : uint8 {
     // 쓰지 않는다(원형 relative 그대로).
     None,
-    // relative에 굽는다: relative = TryMultiply(relative, transform)(12.6절 — UE Child * Parent).
-    // shear면 편입이 Unsupported다.
+    // relative에 굽는다: relative = TryMultiply(relative, transform)(12.6절 — UE Child * Parent),
+    // Actor frame(ActorAdoptOptions::rootFrames)이 있으면 TryFromMatrix(M(relative) × frame.matrix
+    // × M(transform))이다. shear면 편입이 Unsupported다.
     Bake,
     // relative는 그대로 두고 앵커 = transform을 둔다(World::SetComponentAnchor와 같은 앵커 —
-    // 월드 행렬 = 상대 × 앵커 × 부모 frame, shear 실패 없음).
+    // 월드 행렬 = 상대 × frame × 앵커 × 부모 frame, shear 실패 없음). Actor frame이 있으면 앵커
+    // frame으로 둔다.
     Anchor
 };
 
@@ -263,6 +291,12 @@ struct ActorAdoptOptions {
     Span<const Guid> entityIds;
     // 구간들이다(actorCount 합 = Actor 수).
     Span<const ActorAdoptGroup> groups;
+    // 선택 — Actor마다(묶음 순서) 앵커 frame이다(Docs/Design/Prefab 15.27절 PF6d2 — 중첩 prefab
+    // 경로 합성). 비면 모두 항등, 아니면 길이 = Actor 수(다르면 InvalidArgument). 그 Actor의
+    // 최상위 root(부착 부모가 묶음 안에 없는 root)에만 쓰고 구간 transformMode가 Anchor면 앵커
+    // frame, Bake면 구움에 넣는다. None 구간에 항등이 아닌 frame이 있으면 InvalidArgument다(쓸 곳이
+    // 없는 frame을 조용히 버리지 않는다).
+    Span<const ComponentAnchorFrame> rootFrames;
     // 선택 — 주면 들어올 때 None으로 비우고, 실패에 세부 원인이 있으면 적는다.
     ActorAdoptFailure* failureCause = nullptr;
 };
@@ -1089,6 +1123,27 @@ public:
     // 실패 OutOfMemory(바뀌지 않음).
     Result<void> SetComponentAnchor(ObjectHandle component, const Transform& anchor) noexcept;
 
+    // component에 앵커 anchor와 앵커 frame frame을 함께 둔다(Docs/Design/Prefab 15.27절 PF6d2 —
+    // 월드 행렬 = 상대 × frame.matrix × 앵커 × 부모 frame). 항등 frame이면 frame을 지운다. 앵커만
+    // 바꾸는 SetComponentAnchor(s)는 frame을 그대로 두고, ClearComponentAnchor·AttachTo·부모 있는
+    // Detach는 frame도 지운다. 편집기가 중첩 prefab root를 다시 떼어 둘 때 GetComponentAnchorFrame
+    // 으로 읽은 frame을 옮기는 길이다. Game 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   auto frame = world.GetComponentAnchorFrame(root);
+    //   if (auto anchored = world.SetComponentAnchor(root, instance, frame.Value()); !anchored) {
+    //       return anchored;
+    //   }
+    //
+    // 오류: frame 계약 위반(identity인데 값이 항등 아님은 검사하지 않는다 —
+    // MakeComponentAnchorFrame 으로 만든다)과 그 밖은 SetComponentAnchor와 같다.
+    Result<void> SetComponentAnchor(ObjectHandle component, const Transform& anchor,
+                                    const ComponentAnchorFrame& frame) noexcept;
+
+    // component의 앵커 frame이다(앵커는 있는데 frame이 없으면 항등). 오류: 앵커 없음·레코드 없음
+    // NotFound.
+    Result<ComponentAnchorFrame> GetComponentAnchorFrame(ObjectHandle component) const noexcept;
+
     // components 모두에 같은 앵커 anchor를 둔다(추적 프리팹 인스턴스 배치 이동 — Docs/Design/
     // Prefab 14.6절). 먼저 모두 검사하고(레코드·파괴 대기·SceneComponent·Mobility) 표를 바꾼 뒤
     // 통지한다 — 실패하면 아무 component도 바뀌지 않고 통지도 없다. 오류는 SetComponentAnchor와
@@ -1549,8 +1604,15 @@ private:
 
     // component 앵커다(없으면 null — SceneComponent 월드 행렬 계산이 anchored_일 때 부른다).
     const Transform* FindComponentAnchor(ObjectHandle component) const noexcept;
+    // component 앵커 frame이다(없으면 null — 항등).
+    const ComponentAnchorFrame* FindComponentAnchorFrame(ObjectHandle component) const noexcept;
+    // 앵커 항목과 frame 항목을 지운다(할당하지 않는다).
+    void EraseComponentAnchor(uint32 slot) noexcept;
     // 앵커 대상의 레코드 검사다(레코드 없음 InvalidArgument, 파괴 대기 Destroyed).
     Result<void> CheckComponentAnchorRecord(ObjectHandle component) const noexcept;
+    // 앵커를 둘 수 있는 대상인지다 — 레코드 검사에 SceneComponent·Mobility(이동과 같은 검사)를
+    // 더한다(SceneComponent 아님 InvalidArgument).
+    Result<void> CheckComponentAnchorTarget(ObjectHandle component) noexcept;
 
     // World가 만든 Component의 레코드다(componentRecords_). Component 객체가 World API 밖에서
     // 파괴되면 객체를 읽을 수 없으므로 정리에 필요한 것을 World 쪽에 둔다.
@@ -2129,6 +2191,9 @@ private:
     // Component 앵커다(슬롯 번호 → 앵커 Transform — SetComponentAnchor, Docs/Design/Prefab 14.6절).
     // 앵커를 가진 Component만 항목이 있고, Component 레코드를 뺄 때 같이 뺀다.
     HashMap<uint32, Transform> componentAnchors_;
+    // Component 앵커 frame이다(슬롯 번호 → 항등이 아닌 frame — Docs/Design/Prefab 15.27절 PF6d2).
+    // componentAnchors_에 항목이 있는 Component만 가지며 앵커와 함께 지운다.
+    HashMap<uint32, ComponentAnchorFrame> componentAnchorFrames_;
     // AddComponent 이름의 Actor별 타입별 다음 번호다(Actor 슬롯 번호 → 타입마다 한 칸 — Prefab
     // 10.7절). AddComponent를 쓴 Actor만 항목을 가진다(1M Actor 기록이 칸을 따로 지지 않게).
     // Actor 기록을 뺄 때 같이 뺀다. 타입 수가 작아 칸 찾기는 선형 탐색이다.

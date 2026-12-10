@@ -274,9 +274,9 @@ struct PrefabSpawnResult {
 // 원형 조회의 오류(GetPrefabArchetypeById — 그 진단), 원형 구성이 PrefabWorld와 다름
 // InvalidArgument, 같은 instanceGuid로 이미 spawn함·같은 instanceGuid의 추적 인스턴스가 살아 있음
 // AlreadyExists, World 종료 이후 ShuttingDown, Game 스레드 밖 WrongThread, 본문 해석·Commit의 오류,
-// 원형 안 SoftEntityId 다시 매기기의 오류, Transform 합성이 shear Unsupported·PrefabTransformShear,
-// 원형 경로 표에 항등이 아닌 중첩 transform이 있음 Unsupported와 Error 로그(PF6d 앵커 전 —
-// Docs/Design/Prefab 15.21절), 편입의 오류(Level·owner· attachParent
+// 원형 안 SoftEntityId 다시 매기기의 오류, 추적하지 않는 spawn의 Transform 구움(중첩 경로 frame
+// 포함 — Docs/Design/Prefab 15.27절 PF6d2)이 shear Unsupported·PrefabTransformShear(추적 spawn은
+// 앵커 frame이라 shear여도 실패하지 않는다), 편입의 오류(Level·owner· attachParent
 // StaleHandle·Destroyed·InvalidArgument), 인스턴스 hook 구간 실패 InvalidArgument(원인은 hook
 // 로그), 할당 실패.
 ROCKS_PREFAB_API Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs,
@@ -338,7 +338,9 @@ SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype
 // 열 수 없다).
 //
 // 오류: 원형 없음·nodes 길이 다름 InvalidArgument, 편집 World가 아니거나 PrefabWorld 구성이
-// Editor가 아님 Unsupported(해석 전), 원형 구성이 PrefabWorld와 다름 InvalidArgument, 같은 Entity
+// Editor가 아님 Unsupported(해석 전), 원형 경로 표에 항등이 아닌 중첩 transform이 있음
+// Unsupported와 Error 로그(편집기 중첩 열기는 PF6e — Docs/Design/Prefab 15.27절), 원형 구성이
+// PrefabWorld와 다름 InvalidArgument, 같은 Entity
 // ID(Actor NodeGuid)가 이미 World에 있음 AlreadyExists, 그 밖은 SpawnPrefabArchetype과 같다.
 ROCKS_PREFAB_API Result<PrefabSpawnResult>
 PlacePrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype>& archetype,

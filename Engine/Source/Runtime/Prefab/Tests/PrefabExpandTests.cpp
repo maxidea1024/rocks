@@ -303,8 +303,8 @@ TEST(PrefabNesting_TwoLevelsAndVariantOfNested) {
     CHECK(scene.ScoreOf(based[1]) == OuterScore);
 }
 
-// 중첩 transform은 경로 행에 접두부터 이어 담긴다(Outer [N] 100 → Mid [M] 10). PF6d 앵커 전에는
-// 항등이 아닌 경로 transform이 있는 원형의 spawn을 Unsupported로 거부한다(15.21절).
+// 중첩 transform은 경로 행에 접두부터 이어 담긴다(Outer [N] 100 → Mid [M] 10). 추적하지 않는
+// spawn은 그 합성을 relative에 굽는다(15.27절 PF6d2 — 15.21절의 거부를 대신한다).
 TEST(PrefabResolve_NestedTransformsAndSpawnGuard) {
     ExpandScene scene(12);
     REQUIRE(scene.Ready());
@@ -332,10 +332,12 @@ TEST(PrefabResolve_NestedTransformsAndSpawnGuard) {
     REQUIRE(midRow.transforms.Size() == 1);
     CHECK(midRow.transforms[0].translation.x == InnerOffset);
 
+    // 경로 transform이 있는 원형도 spawn된다(15.27절 PF6d2 — 구운 위치는
+    // PrefabNesting_AnchorsComposeNestedTransform이 본다).
     ObjectHandle spawned[1];
     auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 1));
-    CHECK(!made && made.Error() == ErrorCode::Unsupported);
-    CHECK(scene.SpawnedCount() == 0);
+    REQUIRE(made);
+    CHECK(scene.SpawnedCount() == 1);
 
     // 추가 중첩 층의 transform도 경로 행에 담긴다(variant가 Inner를 G로 더 둔다 — 15.22절).
     SetBuilder set(scene.allocator);
