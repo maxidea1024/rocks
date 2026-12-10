@@ -196,11 +196,12 @@ enum class PrefabOverrideSource : uint8 {
 // MaxPrefabOverrideSetBytes 이하) → 주소(archetypeNodes ≤ 주소 수, added 수 = 주소 수 −
 // archetypeNodes, 원형 노드 주소의 instancePath는 MaxPrefabNestingDepth 이하·원소 0 없음, 추가 노드
 // 주소의 instancePath는 빔) → NodeGuid 0·(instancePath, NodeGuid) 중복 → 값 항목(주소 1..주소
-// 수이고 NestedInstance 추가 노드가 아님, 사슬이 비지 않고 MaxPropertyPathSteps 이하이며 필드 ID 0
-// 없음, WireType이 알려진 값, 정렬·같은 (주소, 사슬) 하나, 같은 주소에서 한 사슬이 다른 사슬의 접두
-// 아님) → key 항목(주소·사슬 같은 규칙, keyKind가 Map 키 종류이고 key가 그 정규형, removed면 값 칸
-// 빔, valueWireType 0이면 value 빔(빈 String처럼 빈 값은 있다), valueWireType이 0이 아니면 알려진
-// 값, 정렬·같은 (주소, 사슬, keyKind, key) 하나) → 값·key 공존(같은 주소에서 값 사슬과 key 사슬이
+// 수이고 NestedInstance 추가 노드가 아님, 원형 노드 주소의 경로 첫 원소가 추가 노드 NodeGuid면 그
+// 노드는 NestedInstance, 사슬이 비지 않고 MaxPropertyPathSteps 이하이며 필드 ID 0 없음, WireType이
+// 알려진 값, 정렬·같은 (주소, 사슬) 하나, 같은 주소에서 한 사슬이 다른 사슬의 접두 아님) → key
+// 항목(주소·사슬 같은 규칙, keyKind가 Map 키 종류이고 key가 그 정규형, removed면 값 칸 빔,
+// valueWireType 0이면 value 빔(빈 String처럼 빈 값은 있다), valueWireType이 0이 아니면 알려진 값,
+// 정렬·같은 (주소, 사슬, keyKind, key) 하나) → 값·key 공존(같은 주소에서 값 사슬과 key 사슬이
 // 같거나 한쪽이 다른 쪽의 접두) → 추가 노드(Object는 type이 0 아님·subobject 0·parent가 0 또는
 // 자기보다 앞의 NestedInstance 아닌 주소, DeclaredSubobject는 parent가 자기보다 앞 추가 Object
 // 노드·subobject 0 아님·type 0·같은 (parent, subobject) 하나, NestedInstance는

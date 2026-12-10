@@ -128,11 +128,12 @@ public:
 // MaxPrefabCrossReferences 이하) → base가 있으면 본문이 빔(objectCount 0, body 빈 참조, nodeInfo·
 // bodyTypes·bodySubobjects·nested·crossReferences 빔)이고 overrides가 ValidatePrefabOverrideSet을
 // 지남 → base가 없으면 overrides가 빈 집합이고 objectCount나 nested가 0이 아님(objectCount 0이면
-// body 빈 참조) → nested(instanceGuid 0 아님·NodeGuid 순·중복 없음·nodeInfo NodeGuid와 겹치지 않음,
-// prefab 비지 않음, transform 유효, overrides가 ValidatePrefabOverrideSet을 지남) →
-// crossReferences(referrer < objectCount, 경로 1..MaxPropertyPathSteps·필드 ID 0 없음·indexed 아닌
-// 단계 index 0, 대상 instancePath 1..MaxPrefabNestingDepth·원소 0 없음·첫 원소가 nested NodeGuid,
-// 대상 NodeGuid 0 아님, (referrer, path) 순·중복 없음).
+// 본문 칸 전부 빔 — body 빈 참조, nodeInfo·bodyTypes·bodySubobjects 빔) → nested(instanceGuid 0
+// 아님·NodeGuid 순·중복 없음·nodeInfo NodeGuid와 겹치지 않음, prefab 비지 않음, transform 유효,
+// overrides가 ValidatePrefabOverrideSet을 지남) → crossReferences(referrer < objectCount,
+// 경로 1..MaxPropertyPathSteps·필드 ID 0 없음·indexed 아닌 단계 index 0, 대상
+// instancePath 1..MaxPrefabNestingDepth·원소 0 없음·첫 원소가 nested NodeGuid, 대상 NodeGuid 0
+// 아님, (referrer, path) 순·중복 없음).
 //
 // 오류(failure 진단): nested 수 CapacityExceeded·PrefabNodeLimit, 참조 행 수 CapacityExceeded·
 // PrefabCrossReferenceLimit, nested NodeGuid 0·중복·nodeInfo와 겹침은 Caller InvalidArgument·

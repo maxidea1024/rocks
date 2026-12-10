@@ -828,6 +828,22 @@ struct PrefabSpawnAccess {
             return valid;
         }
 
+        // 추가 중첩 인스턴스는 prefab 에셋의 집합에만 있다(P6-D8 — 인스턴스·배치 집합은 거부).
+        for (const PrefabAddedNode& node : set->added) {
+            if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+                Log::Error(LogPrefabSpawn,
+                           "Prefab instance {Instance} overrides add a nested prefab instance, "
+                           "which only a prefab asset can hold; make a variant instead",
+                           param.instanceGuid);
+                if (failure != nullptr) {
+                    failure->code = AssetDiagnosticCode::PrefabOverridePathInvalid;
+                    failure->error = ErrorCode::Unsupported;
+                }
+
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+        }
+
         return Result<void>::Success();
     }
 

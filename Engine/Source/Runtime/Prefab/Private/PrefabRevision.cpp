@@ -25,9 +25,9 @@ void UpdateDomain(ContentHasher& hasher, const char* domain, usize bytes) noexce
     hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(domain), bytes));
 }
 
-// resolvedRevision의 기준 자리·중첩 수다(PF2는 기준·중첩이 없다 — PF6이 채운다).
+// resolvedRevision의 기준 자리 표지다(15.5절).
 constexpr uint8 NoBase = 0;
-constexpr uint32 NoNested = 0;
+constexpr uint8 HasBase = 1;
 
 void UpdateByte(ContentHasher& hasher, uint8 value) noexcept {
     hasher.Update(Span<const uint8>(&value, 1));
@@ -239,8 +239,18 @@ Result<ContentHash> ComputePrefabResolvedRevision(Allocator& allocator, TypeRegi
     const uint8 config = static_cast<uint8>(configuration);
     hasher.Update(Span<const uint8>(&config, 1));
     hasher.Update(Span<const uint8>(input.contentRevision.bytes, ContentHash::Bytes));
-    hasher.Update(Span<const uint8>(&NoBase, 1));
-    UpdateLittle<sizeof(uint32)>(hasher, NoNested);
+    if (input.baseKey == nullptr) {
+        UpdateByte(hasher, NoBase);
+    } else {
+        UpdateByte(hasher, HasBase);
+        hasher.Update(Span<const uint8>(input.baseKey->bytes, ContentHash::Bytes));
+    }
+
+    UpdateLittle<sizeof(uint32)>(hasher, input.referencedKeys.Size());
+    for (const ContentHash& referenced : input.referencedKeys) {
+        hasher.Update(Span<const uint8>(referenced.bytes, ContentHash::Bytes));
+    }
+
     UpdateLittle<sizeof(uint32)>(hasher, input.objectCount);
     UpdateLittle<sizeof(uint32)>(hasher, input.bodyTypes.Size());
     WorldTypeFingerprint fingerprint(allocator);

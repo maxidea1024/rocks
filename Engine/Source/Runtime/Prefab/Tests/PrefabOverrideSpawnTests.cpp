@@ -1238,6 +1238,32 @@ TEST(PrefabOverride_SetValidationBeforeStage) {
     CHECK(scene.SpawnedCount() == 0);
 }
 
+// 인스턴스 override 집합의 추가 중첩 인스턴스는 거부한다(P6-D8 — prefab 에셋 집합에만 있다):
+// Unsupported·PrefabOverridePathInvalid, 아무것도 spawn하지 않는다.
+TEST(PrefabSpawn_NestedInstanceOverrideRejected) {
+    OverrideScene scene(9);
+    REQUIRE(scene.Ready());
+    const ObjectHandle actor = scene.Author<PrefabOverrideActor>();
+    const ObjectHandle roots[] = {actor};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    OverrideBuilder builder(scene.allocator);
+    REQUIRE(builder.Begin(*archetype));
+    PrefabNodeAddress address(scene.allocator);
+    address.node = AddedNode;
+    PrefabAddedNode node(scene.allocator);
+    node.kind = PrefabAddedNodeKind::NestedInstance;
+    node.prefab.asset = AssetId{Guid{0x0e00000000000001ull, 1}};
+    REQUIRE(builder.set.addresses.TryPushBack(Move(address)));
+    REQUIRE(builder.set.added.TryPushBack(Move(node)));
+    REQUIRE(ValidatePrefabOverrideSet(scene.allocator, builder.set, PrefabOverrideSource::Caller));
+    AssetDiagnostic failure;
+    auto spawned = scene.Spawn(archetype, &builder.set, nullptr, {}, &failure);
+    CHECK(!spawned && spawned.Error() == ErrorCode::Unsupported &&
+          failure.code == AssetDiagnosticCode::PrefabOverridePathInvalid);
+    CHECK(scene.SpawnedCount() == 0);
+}
+
 // 다중 루트 원형의 첫 루트를 지운다(PF4d2 — 13.6.2절): 결과 Actor·Entity ID·장부 계수는 실효
 // 루트다. 사라진 노드 삭제는 무시하고, 모든 루트를 지우면 PrefabRemoveNotAllowed다.
 TEST(PrefabOverride_RemoveFirstRootOfMultiRoot) {

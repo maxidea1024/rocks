@@ -759,6 +759,19 @@ TEST(PrefabOverrideSet_InstancePathRules) {
                                    return SetAddressPath(set, 5, path);
                                }),
                    malformed));
+        // 경로 첫 원소가 같은 집합의 추가 노드면 NestedInstance여야 한다(추가 Object 안은 위반).
+        CHECK(same(JudgeNested(allocator, source,
+                               [&](PrefabOverrideSet& set) noexcept {
+                                   const Guid path[] = {NodeNested};
+                                   return SetAddressPath(set, 2, path);
+                               }),
+                   Verdict{}));
+        CHECK(same(Judge(allocator, source,
+                         [&](PrefabOverrideSet& set) noexcept {
+                             const Guid path[] = {NodeAdded};
+                             return SetAddressPath(set, 2, path);
+                         }),
+                   malformed));
         // 같은 NodeGuid라도 경로가 다르면 다른 주소, 경로까지 같으면 중복.
         const Guid inner[] = {NodeC};
         CHECK(same(Judge(allocator, source,

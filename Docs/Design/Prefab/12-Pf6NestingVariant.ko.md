@@ -170,9 +170,40 @@ struct PrefabCrossReference {
 - **주소 중복**: (instancePath 사전 순, NodeGuid) 정렬 뒤 이웃 비교다. 원형 노드 주소의 경로 원소 0·길이 초과는 형식 위반(`PrefabOverridePathInvalid`), NodeGuid 0·(경로, NodeGuid) 중복은 `PrefabDuplicateNodeGuid`다.
 - **`ValidatePrefabComposition(allocator, asset, source, failure)`**(`PrefabAsset.h`): Caller 모양 위반의 진단은 `PrefabUnsaveableNode`(저장할 수 없는 원형 — 편집기 저장 입력 오류), Loaded는 `CorruptPackage`다. nested NodeGuid 0·순서·중복·`nodeInfo`와 겹침은 `PrefabDuplicateNodeGuid`, nested 수 초과는 `CapacityExceeded`·`PrefabNodeLimit`, 행 수 초과는 `PrefabCrossReferenceLimit`, override 집합 오류는 `ValidatePrefabOverrideSet` 그대로다. `base`가 null인데 경로만 있으면 위반이다. 참조 행 단계는 필드 ID 0 없음, indexed가 아니면 index 0이다. 경로 끝이 참조 자리인지는 타입 스키마가 필요해 펼치기(PF6c)가 본다.
 - **해시 API**(`PrefabRevision.h`): `HashPrefabOverrideSet(ContentHasher&, NamePool&, set)`(Name 원문을 읽으려고 pool을 받는다 — 읽지 못하면 그 오류), `ComputePrefabContentRevision(NamePool&, body, nodeInfo, PrefabCompositionView)`(`MakePrefabCompositionView(asset)`), 기존 2인자 `ComputePrefabContentRevision(body, nodeInfo)`는 빈 구성의 v2 값(실패 없음 — 빈 override 집합 입력은 u32 0 일곱)이다. Prefab 모듈은 `ContentHasher`가 공개 헤더에 나와 ContentHashing을 공개 의존으로 옮긴다.
+- **리뷰 반영**(개정 3 — PF6a 구현 리뷰):
+  - spawn·레벨 배치 집합의 NestedInstance 거부(P6-D8, 15.7절)를 PF6a로 앞당겼다 — 검증은 받지만 spawn 경로(`BuildOverridePlan`·`CreateAdded`)가 그 종류를 모르기 때문이다. spawn의 override 검사가 `Unsupported`·`PrefabOverridePathInvalid`와 Error 로그("... make a variant instead")로 거부하고, `BuildOverridePlan`은 DeclaredSubobject가 아닌 비Object를 계약 위반으로 거부한다. 시험 `PrefabSpawn_NestedInstanceOverrideRejected`도 이 단계다.
+  - PF6c 전까지 `GetPrefabArchetype`은 구성 칸(base·nested·crossReferences·비지 않은 overrides)이 있는 prefab을 `Unsupported`와 Error 로그로 거부한다(구성을 버리고 본문만 해석하지 않는다). 2인자 `ComputePrefabContentRevision`을 쓰는 세 자리 — `SavePrefab`(`PrefabEditing.cpp`), `ComputePrefabNormalizedRevision`(`PrefabBody.cpp`), 복제 hook(`PrefabAssetHooks.cpp`) — 는 PF6e에서 구성을 넘기도록 바꾼다(그때까지 구성 있는 prefab은 저장되지 않는다).
+  - 본문 없는 꼴(objectCount 0)은 본문 칸 전부(body·nodeInfo·bodyTypes·bodySubobjects)가 빈다.
+  - 원형 노드 주소의 경로 첫 원소가 같은 집합의 추가 노드 NodeGuid면 그 노드는 NestedInstance여야 한다(추가 Object 안은 경로로 가리킬 수 없다 — 집합만으로 판정).
+  - 정해 둔 byte 폭·순서: Name 원문 길이는 u64 LE다. 참조 행 단계 비교는 field(Guid high·low) → indexed(거짓 먼저) → index 순이고 PF6e 저장은 인코더 훑기 순이 아니라 이 순서로 정렬해 쓴다. Soft 값 해시는 추가 노드 `prefab`(override 집합 안 일반 Soft 칸 — AssetId + 경로)과 `base`·`nested[].prefab`(prefab 에셋 자리 — 대표 객체라 AssetId만)을 다르게 둔다(15.3절 그대로).
 - **시험**: `DeriveGuid_DomainAndLengthPrefixSeparateInputs`는 기존 `DeriveGuid_DomainOrderAndBoundariesMatter`(Core — 도메인·입력 경계)가 이미 맡아 새로 두지 않는다. 나머지 다섯은 `PrefabCompositionTests.cpp`(접기·모양 규칙 39경우 × 출처 둘·contentRevision golden 셋·MaxElements)와 `PrefabOverrideSetTests.cpp`(`PrefabOverrideSet_InstancePathRules` — 경로 규칙·NestedInstance 모양 13경우·Record 왕복·깊은 사본)에 있다. v1 golden(`PrefabAsset_ContentRevisionDeterministic`)은 v2 값으로 바꿨다.
 
-### 15.13 개정 기록
+### 15.13 PF6b 상세(개정 4)
+
+15.5절을 코드 단위로 정한다. 새 헤더 `Prefab/PrefabResolve.h`(Runtime Prefab)에 둔다.
+
+- **공급 `PrefabResolveSources`**: `Result<void> (*with)(AssetId, Visit visit, void* context, AssetDiagnostic*, void* user)` + `user`. `Visit = Result<void> (*)(const Package&, const PrefabAsset&, void* context)`. 공급은 그 AssetId의 대표 `PrefabAsset`과 소속 `Package`를 빌린 동안 `visit`를 한 번 부르고 그 결과를 돌려준다(포인터를 밖으로 내보내지 않는다 — 객체 Borrow 규칙). 찾지 못하면 그 오류(편집기 `Open`·게임 `AcquireResidentLease`의 오류), 대표가 `PrefabAsset`이 아니면 `TypeMismatch`다. Game 스레드(에셋 Registry 소유 스레드) 전용이다.
+  - 게임: `MakeResidentPrefabResolveSources(PrefabWorld&)`(Prefab) — `AcquireResidentLease` + `AssetManager::With`. 기준·중첩은 저장이 Hard 의존으로 기록하므로(15.8절) 바깥이 상주면 상주다. 상주가 아니면 `NotReady`(PF5e3 배치 공급과 같은 Error 로그).
+  - 편집기: `MakeEditorPrefabResolveSources(PrefabEditorArchetypes&)`(PrefabEditor) — `EditorPackageSet::Find`·`Open`(PF5e2 배치 공급과 같은 꼴).
+- **걷기 `CollectPrefabResolveInput(sources, cache, allocator, types, configuration, root, out, failure)`**: 두 단계다.
+  1. **머리 걷기**(명시 스택, 깊이 우선 — 기준 → `nested` 순 → `overrides.added` NestedInstance 순 → `nested[i].overrides.added` NestedInstance(i 순, 그 안 순)): 처음 만난 AssetId마다 공급 `with` 안에서 `ValidatePrefabComposition(Loaded)`를 하고 머리(키 입력 표 사본 — contentRevision·objectCount·bodyTypes·bodySubobjects, 자식 목록(AssetId, 간선 종류), 자기 몫 노드 수 = objectCount + `overrides`의 추가 Object·DeclaredSubobject 수 + 각 `nested[i].overrides`의 추가 Object·DeclaredSubobject 수)를 복사한다. 본문 byte는 복사하지 않는다.
+     - 간선 종류와 위치: 기준(같은 층 — 사슬 위치 +1, 중첩 깊이 그대로), 중첩·`overrides.added` 추가 중첩(깊이 +1, 사슬 위치 0), `nested[i].overrides.added` 추가 중첩(깊이 +2, 사슬 위치 0).
+     - **순환**: 방문 중 스택에 있는 AssetId를 다시 만나면 `CorruptData`·`PrefabCycle`(진단 `related` = 다시 만난 AssetId).
+     - **완료 표**(이 걷기 안): AssetId → (키, 높이 = 그 아래 최대 중첩 깊이 증가, 기준 사슬 길이, 노드 추정). 완료된 AssetId를 다시 만나면 내려가지 않고 그 자리의 (깊이 + 높이, 사슬 위치 + 사슬 길이)로 판정하고 노드 추정을 더한다.
+     - **키 메모**(캐시 — 걷기 사이): 기준·중첩·추가 중첩이 있는 AssetId마다 (키, 높이, 사슬 길이, 노드 추정, 의존 (AssetId, 키) 목록 — 자기 포함 아래 전부)다. 메모가 있으면 완료 표처럼 쓰고 의존 목록을 완료 표에 옮긴다. 기준·중첩 없는 prefab은 메모하지 않는다(지금처럼 키를 바로 센다 — 본문 byte를 읽지 않으므로 싸다).
+     - **한도**: 사슬 위치 > `MaxPrefabBaseDepth`, 깊이 > `MaxPrefabNestingDepth`면 그 순간 `CapacityExceeded`·`PrefabDepthExceeded`(진단 `related` = 그 AssetId). 노드 추정 누계(처음 만남 = 자기 몫, 완료·메모 = 그 추정)가 `MaxPrefabNodes`를 넘는 순간 `CapacityExceeded`·`PrefabNodeLimit`.
+     - **없음**: 기준 `with` 실패 `PrefabMissingBase`, 중첩·추가 중첩 실패 `PrefabMissingNested`(오류는 공급의 오류 그대로, 진단 `asset` = 가리킨 쪽, `related` = 찾지 못한 AssetId).
+     - **키**: 자식이 모두 끝나면(후위) `ComputePrefabResolvedRevision`으로 센다. `PrefabResolveKeyInput`에 `const ContentHash* baseKey`(null = 기준 없음)·`Span<const ContentHash> referencedKeys`를 더하고 11.5절의 기준 자리(0 1 byte 또는 1 + 32 byte)·참조 수와 키들을 채운다(15.5절 순서).
+  2. **입력 모으기**: 뿌리부터 위에서 아래로, (AssetId, 키) 원형이 캐시에 있으면 그것을 담고 그 아래로 내려가지 않는다. 없으면 `with` 안에서 `CopyPrefabArchetypeInput`(이제 `base`·`overrides`·`nested`·`crossReferences`도 복사)을 하고 자식으로 내려간다. AssetId마다 항목 하나다(대각선 공유는 한 번).
+  - 결과 `PrefabResolveInput{root, rootKey, Array<PrefabResolveEntry{asset, key, SharedPtr<const PrefabArchetype> archetype, UniquePtr<PrefabArchetypeInput> input}>}`(둘 중 하나). 첫 항목이 뿌리다. 걷기가 끝나면 패키지와 무관한 값이다.
+  - 실패는 키 전 실패다(기억하지 않는다). 캐시가 (AssetId, 진단 코드)마다 Error 로그를 한 번만 남긴다(`Forget(asset)`이 그 AssetId의 기록을 지운다).
+- **캐시**: `PrefabArchetypeCache`에 키 메모 표와 로그 기록 표를 더한다. `Forget(asset)`은 asset 항목·asset의 메모·의존 목록에 asset이 든 메모·asset 로그 기록을 지운다. `Clear()`는 전부. 메모는 지금 타입 등록의 지문으로 센 키라 타입 등록 해제 전 `Clear` 규칙(11.5절)이 메모에도 걸린다. 편집기 저장은 저장한 AssetId를 `Forget`한다(지금 규칙 그대로 — PF6e가 확인).
+- **조회 길은 PF6c**: `GetPrefabArchetype`·lease spawn은 PF6b에서 바꾸지 않는다(기준·중첩 있는 prefab의 펼치기는 PF6c). 그때 서명에 `PrefabResolveSources&`가 들어간다.
+- **시험**(PrefabEditor/Tests — 편집기 공급으로 `EditorPackageSet`에 만든 prefab의 칸을 바꿔 쓴다): 15.9절 PF6b 여섯. 걸은 prefab 수는 시험 공급 감싸개가 센다.
+
+### 15.14 개정 기록
+
+- 개정 4(2026-12-10): PF6b 상세(15.13절).
 
 - 개정 3(2026-12-10): PF6a 구현 반영(15.12절).
 

@@ -166,7 +166,7 @@ Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& 
     }
 
     if (!asset.base.IsNull() || !IsEmptyOverrideSet(asset.overrides) ||
-        (asset.objectCount == 0 && (asset.nested.Size() == 0 || !asset.body.IsEmpty()))) {
+        (asset.objectCount == 0 && (asset.nested.Size() == 0 || !HasEmptyBody(asset)))) {
         return fail(CompositionFailure::Malformed);
     }
 

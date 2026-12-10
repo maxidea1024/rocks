@@ -288,6 +288,27 @@ bool IsNestedInstanceAddress(const PrefabOverrideSet& set, uint32 address) noexc
     return set.added[address - set.archetypeNodes - 1].kind == PrefabAddedNodeKind::NestedInstance;
 }
 
+// 원형 노드 주소 경로의 첫 원소가 같은 집합의 추가 노드 NodeGuid면 그 노드가 NestedInstance인지다
+// (추가 Object·선언 subobject "안"은 경로로 가리킬 수 없다). 추가 노드 수가 적어 선형으로 본다 —
+// 추가 노드 주소의 NodeGuid는 추가 노드 수만큼이고 경로 있는 주소만 본다.
+bool PathHeadsAreNestedInstances(const PrefabOverrideSet& set) noexcept {
+    for (uint32 index = 0; index < set.archetypeNodes; ++index) {
+        const Array<Guid>& path = set.addresses[index].instancePath;
+        if (path.Size() == 0) {
+            continue;
+        }
+
+        for (uint32 added = 0; added < set.added.Size(); ++added) {
+            if (set.addresses[set.archetypeNodes + added].node == path[0] &&
+                set.added[added].kind != PrefabAddedNodeKind::NestedInstance) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 // 값·key 항목이 NestedInstance 추가 노드를 가리키지 않는지다(중첩 인스턴스는 노드가 아니다).
 bool EntriesAvoidNestedInstances(const PrefabOverrideSet& set) noexcept {
     for (const PrefabValueOverride& value : set.values) {
@@ -533,7 +554,8 @@ Result<void> ValidatePrefabOverrideSet(Allocator& allocator, const PrefabOverrid
         return fail(OverrideFailure::DuplicateNode);
     }
 
-    if (!ValidValueOverrides(set) || !ValidKeyOverrides(set) || !EntriesAvoidNestedInstances(set)) {
+    if (!ValidValueOverrides(set) || !ValidKeyOverrides(set) || !EntriesAvoidNestedInstances(set) ||
+        !PathHeadsAreNestedInstances(set)) {
         return fail(OverrideFailure::Malformed);
     }
 

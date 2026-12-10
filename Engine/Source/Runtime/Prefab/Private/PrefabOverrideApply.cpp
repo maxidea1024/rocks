@@ -220,6 +220,16 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
                 return rejectShape(index);
             }
         } else {
+            // 추가 중첩 인스턴스는 spawn 검사가 먼저 거부한다(P6-D8) — 여기 오면 계약 위반이다.
+            if (node.kind != PrefabAddedNodeKind::DeclaredSubobject) {
+                Log::Error(LogPrefabOverride,
+                           "Prefab override added node {Index} is a nested prefab instance, which "
+                           "an instance cannot apply",
+                           index);
+                rejection = AssetDiagnosticCode::PrefabOverridePathInvalid;
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+
             // 소유 노드는 앞 추가 Object 노드다(검증 규칙).
             const AddedNodePlan& owner = out.added[node.parent - set.archetypeNodes - 1];
             if (owner.known) {

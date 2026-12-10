@@ -1,6 +1,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Prefab/PrefabArchetype.h>
+#include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabPlacement.generated.h>
 #include <World/EntityRemap.h>
 #include <WorldBody/WorldBody.h>
 
@@ -63,20 +65,50 @@ Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset&
         *failure = AssetDiagnostic{};
     }
 
-    auto bytes = package.BulkBytes(asset.body, failure);
-    if (!bytes) {
-        return ArchetypeForward<void>(failure, bytes.Error(), id);
+    // 본문 없는 prefab(variant·중첩만 — 노드 0)은 bulk가 없다(15.3절). 노드가 있는데 참조가 비면
+    // BulkBytes가 거부한다(InvalidArgument).
+    Span<const uint8> body;
+    if (asset.objectCount != 0 || !asset.body.IsEmpty()) {
+        auto bytes = package.BulkBytes(asset.body, failure);
+        if (!bytes) {
+            return ArchetypeForward<void>(failure, bytes.Error(), id);
+        }
+
+        body = bytes.Value();
     }
 
     out.body.Clear();
     out.nodeInfo.Clear();
     out.bodyTypes.Clear();
     out.bodySubobjects.Clear();
-    if (!out.body.TryAppend(bytes.Value()) || !out.nodeInfo.TryAppend(asset.nodeInfo.View()) ||
-        !out.bodyTypes.TryAppend(asset.bodyTypes.View()) ||
-        !out.bodySubobjects.TryAppend(asset.bodySubobjects.View())) {
+    out.nested.Clear();
+    out.crossReferences.Clear();
+    Allocator& allocator = out.nested.GetAllocator();
+    bool copied = out.body.TryAppend(body) && out.nodeInfo.TryAppend(asset.nodeInfo.View()) &&
+                  out.bodyTypes.TryAppend(asset.bodyTypes.View()) &&
+                  out.bodySubobjects.TryAppend(asset.bodySubobjects.View()) &&
+                  CopyPrefabOverrideSet(asset.overrides, out.overrides) &&
+                  out.nested.TryReserve(asset.nested.Size()) &&
+                  out.crossReferences.TryReserve(asset.crossReferences.Size());
+    for (usize index = 0; copied && index < asset.nested.Size(); ++index) {
+        PrefabPlacement placement(allocator);
+        copied =
+            GeneratedType<PrefabPlacement>::CopyValue(placement, asset.nested[index], allocator) &&
+            out.nested.TryPushBack(Move(placement));
+    }
+
+    for (usize index = 0; copied && index < asset.crossReferences.Size(); ++index) {
+        PrefabCrossReference row(allocator);
+        copied = GeneratedType<PrefabCrossReference>::CopyValue(row, asset.crossReferences[index],
+                                                                allocator) &&
+                 out.crossReferences.TryPushBack(Move(row));
+    }
+
+    if (!copied) {
         return ArchetypeFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory, id);
     }
+
+    out.base = asset.base.asset;
 
     out.asset = id;
     out.contentRevision = asset.contentRevision;

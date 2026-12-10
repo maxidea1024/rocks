@@ -22,10 +22,12 @@
 //   3. ResolvePrefabArchetype(어느 스레드 — 입력 byte와 TypeRegistry만) → 캐시에 넣는다.
 namespace rocks {
 
-// 해석 입력이다(패키지에서 복사한 값 — 패키지 수명과 무관하다).
+// 해석 입력이다(패키지에서 복사한 값 — 패키지 수명과 무관하다). variant·중첩 칸(base·overrides·
+// nested·crossReferences)은 펼치기(Docs/Design/Prefab 15.6절)가 쓴다.
 struct PrefabArchetypeInput {
     explicit PrefabArchetypeInput(Allocator& allocator) noexcept
-        : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator) {
+        : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
+          overrides(allocator), nested(allocator), crossReferences(allocator) {
     }
 
     AssetId asset{};
@@ -37,6 +39,11 @@ struct PrefabArchetypeInput {
     Array<WorldBodyType> bodyTypes;
     Array<WorldBodySubobject> bodySubobjects;
     uint32 objectCount = 0;
+    // 기준 prefab이다(없으면 null).
+    AssetId base{};
+    PrefabOverrideSet overrides;
+    Array<PrefabPlacement> nested;
+    Array<PrefabCrossReference> crossReferences;
 };
 
 class PrefabArchetype;
@@ -154,8 +161,8 @@ private:
 };
 
 // asset(package의 대표 PrefabAsset)에서 해석 입력을 복사한다(본문 bulk·노드 정보·타입 표·노드 수·
-// contentRevision). resolvedRevision은 호출자가 구한 키다. Game 스레드(에셋 Registry 소유 스레드)
-// 전용이다.
+// contentRevision, variant·중첩 칸의 깊은 사본 — 노드 0이고 본문이 빈 참조면 bulk를 읽지 않는다).
+// resolvedRevision은 호출자가 구한 키다. Game 스레드(에셋 Registry 소유 스레드) 전용이다.
 //
 // 사용 예:
 //   PrefabArchetypeInput input(allocator);

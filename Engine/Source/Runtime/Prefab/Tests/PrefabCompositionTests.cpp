@@ -370,6 +370,20 @@ bool NestedOnlyWithBulk(PrefabAsset& asset) noexcept {
     return true;
 }
 
+bool NestedOnlyWithNodeInfo(PrefabAsset& asset) noexcept {
+    PrefabNodeInfo info;
+    info.node = NodeA;
+    return asset.nodeInfo.TryPushBack(info).IsOk();
+}
+
+bool NestedOnlyWithBodyTypes(PrefabAsset& asset) noexcept {
+    return asset.bodyTypes.TryPushBack(WorldBodyType{}).IsOk();
+}
+
+bool NestedOnlyWithBodySubobjects(PrefabAsset& asset) noexcept {
+    return asset.bodySubobjects.TryPushBack(WorldBodySubobject{}).IsOk();
+}
+
 bool PlainTooManyNested(PrefabAsset& asset) noexcept {
     while (asset.nested.Size() <= MaxPrefabNestedInstances) {
         if (!AddNested(asset, InnerNested)) {
@@ -432,6 +446,10 @@ constexpr ShapeCase ShapeCases[] = {
      Expect::OverrideMalformed},
     {"NestedOnlyEmpty", Shape::NestedOnly, &NestedOnlyEmpty, Expect::Malformed},
     {"NestedOnlyWithBulk", Shape::NestedOnly, &NestedOnlyWithBulk, Expect::Malformed},
+    {"NestedOnlyWithNodeInfo", Shape::NestedOnly, &NestedOnlyWithNodeInfo, Expect::Malformed},
+    {"NestedOnlyWithBodyTypes", Shape::NestedOnly, &NestedOnlyWithBodyTypes, Expect::Malformed},
+    {"NestedOnlyWithBodySubobjects", Shape::NestedOnly, &NestedOnlyWithBodySubobjects,
+     Expect::Malformed},
     {"PlainTooManyNested", Shape::Plain, &PlainTooManyNested, Expect::NestedLimit},
     {"PlainTooManyRows", Shape::Plain, &PlainTooManyRows, Expect::CrossReferenceLimit},
 };
