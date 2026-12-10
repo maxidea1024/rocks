@@ -27,4 +27,4 @@
 | [7.1 단계별 구현 세부(PH6)](07d-StageDetailsPH6.ko.md) | PH6 하위 단계의 구현 세부(7.1.20절 이후) |
 | [7.1 단계별 구현 세부(PH7)](07e-StageDetailsPH7.ko.md) | PH7 물리 재질(7.1.31절) |
 | [8. constraint(PH8)](08-Constraints.ko.md) | 두 body 구속 API·Jolt 사상·끊김 통지·PhysicsHandle anchor·단계 PH8a–PH8e |
-| [9. physics asset과 래그돌(PH9)](09-Ragdoll.ko.md) | `PhysicsAsset` 에셋, 뼈 body 장면 확장, SkeletalMeshComponent 래그돌 상태, CM14 접점, 단계 PH9a–PH9e |
+| [9. physics asset과 래그돌(PH9)](09-Ragdoll/README.ko.md) | `PhysicsAsset` 에셋, 뼈 body 장면 확장, SkeletalMeshComponent 래그돌 상태, CM14 접점, 단계 PH9a–PH9e |
