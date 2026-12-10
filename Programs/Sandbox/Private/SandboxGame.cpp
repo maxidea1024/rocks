@@ -15,6 +15,7 @@
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
+#include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
@@ -606,6 +607,8 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement) noexcept
     // 게임 월드 렌더 장면(Docs/Design/Renderer 23.7절 RS0b4d — 호스트가 연결을 붙이면 정적 메시를
     // 그린다).
     worldSubsystems[4] = rocks::RenderSceneSubsystem::Type();
+    // 내비게이션(Docs/Design/Navigation 4.6절 NV2e — BeginPlay에 NavMeshBoundsVolume 안을 짓는다).
+    worldSubsystems[5] = rocks::NavigationWorldSubsystem::Type();
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";
