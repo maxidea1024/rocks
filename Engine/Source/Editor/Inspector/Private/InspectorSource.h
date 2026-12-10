@@ -17,8 +17,9 @@ namespace rocks::editor {
 // 조상 — UE FObjectPropertyNode::SetBestBaseClass)의 노출 필드로 마디 표를 짓고(InspectorBuilder),
 // 마디마다 모든 대상의 값을 읽어 같음·다름·읽기 실패를 둔다. Element 없이 쓸 수 있다(헤드리스 —
 // 시험이 창 없이 행·읽기·쓰기를 본다). 쓰기는 편집 명령으로만 간다(STD110 — 끌기는 한 번에
-// 하나). 값 칸 공장(MakeValueElement)·다시 읽기 연결은 ST6b2b·ST6b2c가 더한다. 소유 스레드(문서
-// 스레드) 전용이고, 대상 문서·편집 명령보다 오래 살지 않는다.
+// 하나). 값 칸은 등록부 공장이 만들고(MakeValueElement) 다시 읽기 뒤 SyncCells로 다시 보인다
+// (통지 연결은 InspectorView). 소유 스레드(문서 스레드) 전용이고, 대상 문서·편집 명령보다 오래 살지
+// 않는다.
 //
 // 사용 예:
 //   InspectorSource source(allocator);
@@ -47,8 +48,29 @@ public:
     // 몫). 읽기 실패는 한 번 읽기에 Warning 한 줄(첫 행·행 수 — 같은 첫 행·오류는 한 번만)이다.
     void ReadValues() noexcept;
 
+    // 공장이 만든 살아 있는 값 칸을 다시 보인다(STD113 — ReadValues 뒤). focus는 초점 잎
+    // 요소(없으면 null)다. 그 요소를 담은 칸과 끌기 중인 행의 칸은 건너뛴다(사용자가 편집 중인
+    // 글자를 덮지 않는다 — UE와 같다). 격자가 버린 칸은 목록에서 뺀다. 실패한 칸은 다시 보이기 한
+    // 번에 Warning 한 줄(첫 행·칸 수)이다.
+    void SyncCells(const ui::Element* focus) noexcept;
+
+    // 다시 보일 수 있는 값 칸 수다(격자가 아직 쥔 칸 — 시험).
+    usize LiveCellCount() const noexcept;
+
+    // 대상 중 문서가 더는 담지 않는 것(지워진 대상)이 있는지다(29.4절 1).
+    bool HasMissingTargets() const noexcept;
+
+    // 지워진 대상을 빼고 표를 다시 짓는다(남은 대상이 없으면 빈 원본 — 29.4절 1). 오류는
+    // SetTargets와 같다.
+    Result<void> DropMissingTargets() noexcept;
+
     Span<const ObjectHandle> Targets() const noexcept {
         return targets_.View();
+    }
+
+    // 대상 문서다(대상이 없으면 null).
+    EditDocument* Document() const noexcept {
+        return document_;
     }
 
     // 기준 타입이다(대상이 없으면 빈 lease — HasBaseType 거짓).
@@ -121,6 +143,13 @@ private:
     // 진행 중인 끌기를 취소한다(대상을 바꾸거나 원본이 사라질 때 — Warning).
     void AbandonDrag() noexcept;
 
+    // 다시 보일 값 칸이다(격자가 쥔다 — 약한 참조).
+    struct LiveCell {
+        uint64 key = 0;
+        WeakPtr<ui::Element> element;
+        InspectorValueSync sync;
+    };
+
     Allocator& allocator_;
     EditDocument* document_ = nullptr;
     EditCommands* commands_ = nullptr;
@@ -138,6 +167,7 @@ private:
     InspectorTable table_;
     // 읽기 실패 Warning을 한 번만 내려고 기억한 (첫 실패 행 키, 오류) 짝의 해시다.
     HashSet<uint64> warnedReads_;
+    Array<LiveCell> cells_;
 };
 
 } // namespace rocks::editor

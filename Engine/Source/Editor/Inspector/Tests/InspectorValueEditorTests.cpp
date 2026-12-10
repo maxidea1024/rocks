@@ -45,8 +45,8 @@ constexpr StringView RangeRow = "InspectorProbeComponent/Behavior|Limits/range";
 // 기본 공장 수다(bool 1, 숫자 10, 글자 2, enum 1, 읽기 전용 4).
 constexpr usize DefaultEditorCount = 18;
 
-Result<SharedPtr<ui::Element>> NoValue(const editor::InspectorValueArgs&) noexcept {
-    return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>{});
+Result<editor::InspectorValueCell> NoValue(const editor::InspectorValueArgs&) noexcept {
+    return Result<editor::InspectorValueCell>::Success(editor::InspectorValueCell{});
 }
 
 // 값 칸을 만드는 원본 준비다(기본 공장 등록부와 시험 셰이퍼).

@@ -28,40 +28,60 @@ Result<Text> ScalarText(const FieldSchema& field, const FieldValue& value,
     return Result<Text>::Success(Text::FromValue(text.View()));
 }
 
-} // namespace
-
-Result<SharedPtr<ui::Element>> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept {
+// 행 값의 글자다(다르면 "Multiple Values", 읽지 못하면 빈 글자).
+Result<Text> ReadShown(const InspectorValueArgs& args) noexcept {
     const FieldSchema* field = args.handle.Field();
     if (field == nullptr) {
-        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+        return Result<Text>::Failure(ErrorCode::NotFound);
     }
 
-    Text shown = Text::FromValue("");
     if (args.item.undetermined) {
-        shown = Text(InspectorMultipleValuesText);
-    } else {
-        FieldValue value(args.allocator);
-        if (auto read = args.handle.Read(value); read) {
-            if (field->value.kind == ValueKind::Text) {
-                shown = ui::BlankIfEmpty(value.text);
-            } else {
-                auto text = ScalarText(*field, value, args.allocator);
-                if (!text) {
-                    return Result<SharedPtr<ui::Element>>::Failure(text.Error());
-                }
-
-                shown = Move(text.Value());
-            }
-        }
+        return Result<Text>::Success(Text(InspectorMultipleValuesText));
     }
 
-    auto label = ui::MakePlainLabel(args.allocator, args.ui.shaper, shown, args.ui.fontSize);
+    FieldValue value(args.allocator);
+    if (auto read = args.handle.Read(value); !read) {
+        return Result<Text>::Success(Text::FromValue(""));
+    }
+
+    if (field->value.kind == ValueKind::Text) {
+        return Result<Text>::Success(ui::BlankIfEmpty(value.text));
+    }
+
+    return ScalarText(*field, value, args.allocator);
+}
+
+Result<void> SyncReadOnly(ui::Element& element, const InspectorValueArgs& args) noexcept {
+    auto* label = ui::ElementCast<ui::TextLabel>(&element);
+    if (label == nullptr) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto shown = ReadShown(args);
+    if (!shown) {
+        return Result<void>::Failure(shown.Error());
+    }
+
+    return ui::BindPlainLabel(*label, args.ui.shaper, shown.Value(), args.ui.fontSize);
+}
+
+} // namespace
+
+Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept {
+    auto shown = ReadShown(args);
+    if (!shown) {
+        return Result<InspectorValueCell>::Failure(shown.Error());
+    }
+
+    auto label =
+        ui::MakePlainLabel(args.allocator, args.ui.shaper, shown.Value(), args.ui.fontSize);
     if (!label) {
-        return Result<SharedPtr<ui::Element>>::Failure(label.Error());
+        return Result<InspectorValueCell>::Failure(label.Error());
     }
 
     label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
-    return Result<SharedPtr<ui::Element>>::Success(label.Value());
+    return Result<InspectorValueCell>::Success(InspectorValueCell{
+        .element = label.Value(), .sync = InspectorValueSync::CreateStatic(&SyncReadOnly)});
 }
 
 } // namespace rocks::editor
