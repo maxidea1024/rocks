@@ -19,6 +19,7 @@
 #include <Serialization/Record.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <World/World.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
@@ -51,6 +52,7 @@ constexpr uint64 PlainId = 2;
 // 프리팹을 중첩 하나로 둔 중첩만 prefab id·그 중첩 instanceGuid·고정 contentRevision 표지다.
 constexpr uint64 HolderId = 3;
 constexpr Guid HolderInstance{0x484f4c44ull, 1};
+constexpr Guid HolderSecond{0x484f4c44ull, 2};
 constexpr uint8 HolderRevisionMark = 0x48;
 // holder까지 받은 lease 수다(프리팹·시험 에셋·holder).
 constexpr usize HolderLeaseCount = 3;
@@ -250,9 +252,20 @@ struct LeaseScene {
 
         PrefabPlacement placement(prefab->nested.GetAllocator());
         placement.instanceGuid = HolderInstance;
+        placement.transform = holderTransform;
         if (!placement.prefab.TryAssign(FixedId(PrefabId), StringView()) ||
             !prefab->nested.TryPushBack(Move(placement))) {
             return false;
+        }
+
+        if (holderPair) {
+            // 둘째 중첩은 항등 transform이다(root마다 frame이 다르다 — 15.27절 PF6d2).
+            PrefabPlacement second(prefab->nested.GetAllocator());
+            second.instanceGuid = HolderSecond;
+            if (!second.prefab.TryAssign(FixedId(PrefabId), StringView()) ||
+                !prefab->nested.TryPushBack(Move(second))) {
+                return false;
+            }
         }
 
         // 저장을 흉내 낸 고정 contentRevision이다(키 입력 — 내용과 대조하지 않는다).
@@ -378,6 +391,10 @@ struct LeaseScene {
     PrefabBodyEncodeResult encoded;
     Array<uint8> package;
     Array<uint8> holderPackage{env.allocator};
+    // holder 중첩 HolderInstance의 transform과 둘째 중첩(HolderSecond, 항등) 여부다(Start 전에
+    // 둔다).
+    Transform holderTransform;
+    bool holderPair = false;
     ReadyRecord ready;
     bool registered = false;
     UniquePtr<World> source;
@@ -1218,6 +1235,112 @@ TEST(PrefabResolve_GameSourceExpandsNested) {
     REQUIRE(entity);
     CHECK(entity.Value() ==
           DerivePrefabEntityId(spawned.Value().instanceGuid, archetype.NodeEntity(0)));
+}
+
+namespace {
+
+// actor root component의 월드 행렬과 상대 행렬이다(없으면 false).
+bool RootMatrices(World& world, ObjectHandle actor, Mat4d& worldMatrix,
+                  Mat4d& relativeMatrix) noexcept {
+    auto root =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    if (!root || root.Value().IsNull()) {
+        return false;
+    }
+
+    auto read = world.With<SceneComponent>(root.Value(), [&](SceneComponent& value) noexcept {
+        worldMatrix = value.WorldMatrix();
+        relativeMatrix = value.RelativeTransform().ToMatrix();
+    });
+    return read.IsOk();
+}
+
+bool NearMatrix(const Mat4d& a, const Mat4d& b) noexcept {
+    constexpr double Tolerance = 1.0e-9;
+    for (usize index = 0; index < 16; ++index) {
+        const double delta = a.m[index] - b.m[index];
+        if (delta > Tolerance || delta < -Tolerance) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+// 묶음 spawn의 root frame(15.27절 PF6d2 — 리뷰 권장): holder가 같은 프리팹을 두 번 중첩하고
+// (HolderInstance는 회전·비균일 scale transform, HolderSecond는 항등) 인스턴스 둘을 서로 다른
+// transform으로 한 묶음에 추적 spawn한다. 인스턴스마다 root 둘의 월드 행렬 = 상대 × 자기 경로 frame
+// × 그 인스턴스 transform이다(frame slice가 인스턴스·root 차례와 맞다).
+TEST(SpawnPrefabBatch_RootFramesPerInstanceAndRoot) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LeaseScene scene(env);
+    scene.holderTransform.rotation =
+        Quatd::TryFromAxisAngle(Vec3d(0.0, 0.0, 1.0), 0.5235987755982988).Value();
+    scene.holderTransform.translation = Vec3d(40.0, 0.0, 0.0);
+    scene.holderTransform.scale = Vec3d(2.0, 1.0, 1.0);
+    scene.holderPair = true;
+    REQUIRE(scene.Start(Authored::Subobject, 1, true));
+    const AssetLease& holderLease = scene.ready.leases[HolderLeaseCount - 1];
+    auto holder = GetLeasedPrefabArchetype(*scene.prefabs, holderLease);
+    REQUIRE(holder);
+    const PrefabArchetype& archetype = *holder.Value();
+    const Transform chain[] = {scene.holderTransform};
+    auto frame = MakeComponentAnchorFrame(chain);
+    REQUIRE(frame);
+
+    // 두 중첩 Actor 노드(같은 NodeGuid, 다른 경로)다.
+    const Guid innerNode = holder.Value()->NodeInfo()[0].node;
+    const Guid firstPath[] = {HolderInstance};
+    const Guid secondPath[] = {HolderSecond};
+    auto firstNode = archetype.FindNode(firstPath, innerNode);
+    auto secondNode = archetype.FindNode(secondPath, innerNode);
+    REQUIRE(firstNode && secondNode);
+
+    constexpr usize BatchCount = 2;
+    Transform instances[BatchCount];
+    instances[0].translation = Vec3d(0.0, 0.0, 50.0);
+    instances[0].scale = Vec3d(1.0, 3.0, 1.0);
+    instances[1].rotation = Quatd::TryFromAxisAngle(Vec3d(0.0, 1.0, 0.0), 0.25).Value();
+    instances[1].translation = Vec3d(-20.0, 10.0, 0.0);
+    SpawnPrefabParams params[BatchCount];
+    for (usize index = 0; index < BatchCount; ++index) {
+        params[index] = scene.Params();
+        params[index].tracked = true;
+        params[index].transform = instances[index];
+    }
+
+    Array<PrefabSpawnResult> out(env.allocator);
+    REQUIRE(SpawnPrefabBatch(*scene.prefabs, holderLease, params, out));
+    REQUIRE(out.Size() == BatchCount);
+    for (usize index = 0; index < BatchCount; ++index) {
+        const PrefabSpawnResult& result = out[index];
+        const Guid firstEntity =
+            DerivePrefabEntityId(result.instanceGuid, archetype.NodeEntity(firstNode.Value()));
+        const Guid secondEntity =
+            DerivePrefabEntityId(result.instanceGuid, archetype.NodeEntity(secondNode.Value()));
+        usize matched = 0;
+        for (const ObjectHandle actor : result.actors) {
+            auto entity = scene.target->With<Actor>(
+                actor, [](Actor& value) noexcept { return value.GetEntityGuid(); });
+            REQUIRE(entity);
+            Mat4d worldMatrix;
+            Mat4d relativeMatrix;
+            REQUIRE(RootMatrices(*scene.target, actor, worldMatrix, relativeMatrix));
+            const Mat4d instance = instances[index].ToMatrix();
+            if (entity.Value() == firstEntity) {
+                CHECK(NearMatrix(worldMatrix, relativeMatrix * frame.Value().matrix * instance));
+                ++matched;
+            } else if (entity.Value() == secondEntity) {
+                CHECK(NearMatrix(worldMatrix, relativeMatrix * instance));
+                ++matched;
+            }
+        }
+
+        CHECK(matched == 2);
+    }
 }
 
 } // namespace prefab_spawn_lease_tests_file

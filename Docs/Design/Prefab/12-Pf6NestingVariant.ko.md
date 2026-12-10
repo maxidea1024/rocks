@@ -445,6 +445,7 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 - **옮기기**(`SetPrefabInstanceTransform`): 지금 그대로 단일 앵커 `SetComponentAnchors`다(frame은 World가 지닌다).
 - 시험: `PrefabNesting_AnchorsComposeNestedTransform`(이동·회전·균일 scale을 가진 중첩 둘 — 추적 spawn의 root 월드 행렬 = 상대 × frame × 인스턴스, 옮기기 뒤도 같은 식, 비균일 scale 인스턴스 아래 회전 중첩 root도 추적 spawn 성공·행렬 일치, 추적 않는 spawn은 relative에 구움, 구움이 shear면 `Unsupported`·`PrefabTransformShear`), World `World_AdoptActorsRootFrames`(앵커 frame·구움·길이 위반·구움 shear), World `World_ComponentAnchorFrame`(frame 유지·지우기·AttachTo가 지움·NotFound). override로 뗀 중첩 Actor의 월드 행렬은 PF6d3 왕복 시험으로 옮긴다(개정 23 — 뗀 override는 수집이 만들어야 자연스럽다).
 - **PF6d2 구현 반영**(개정 23): 공개 API는 `World/World.h`의 `ComponentAnchorFrame`·`MakeComponentAnchorFrame(Span<const Transform>)`(항등 단계는 건너뛰고, 유효하지 않은 단계는 `InvalidArgument`), `SetComponentAnchor(component, anchor, const ComponentAnchorFrame&)`(frame을 먼저 넣고 `SetComponentAnchors` 실패면 되돌림), `GetComponentAnchorFrame`, `ActorAdoptOptions::rootFrames`다. 앵커 지우기는 모두 한 내부 함수(`EraseComponentAnchor` — 앵커와 frame을 함께)를 거친다(Clear·AttachTo·Detach·GC·레벨 편입 되돌리기·편입 실패 되돌리기). 위 "`PrefabPathsHoldTransforms` 가드를 지운다"는 추적 spawn·추적 않는 spawn 몫이고, 편집 열기(`placed`)에 경로 transform이 있으면 `Unsupported`(로그에 PF6e)로 남는다. `PrefabResolve_NestedTransformsAndSpawnGuard`는 경로 transform 원형 spawn이 성공함을 본다. 실제 World 시험 이름은 `ComponentAnchor_FrameMatrixAndLifetime`이다(`World_ComponentAnchorFrame` 대신).
+- **PF6d2 리뷰 반영**(개정 24): frame 판 `SetComponentAnchor`는 앵커 설정이 실패할 검사(무효 앵커·레코드·SceneComponent·Mobility — `CheckComponentAnchorTarget`, `SetComponentAnchors` 1단계와 공유)를 frame을 건드리기 전에 한다. 그래서 항등 frame으로 바꿀 때 먼저 지운 frame을 되살릴 일이 없다(frame이 있으면 앵커도 있어 앵커 설정은 덮어쓰기다). frame은 앵커 통지 전에 바뀌어 있어야 한다(통지가 월드 행렬을 읽는다). `ComponentAnchorFrame` 주석에 shear frame 아래 성분 값(`WorldScale3D`·`WorldQuaternion`)이 월드 행렬 분해가 아니라는 정책(부모 사슬과 같다)을 적었다. 시험 `ComponentAnchor_FrameRollbackAndSlotReuse`(무효 앵커 실패 뒤 있던 frame 그대로, 게임 World Static 거부 뒤 NotFound, 파괴·전체 수집 뒤 같은 slot을 다시 쓴 component에 frame 없음)와 `SpawnPrefabBatch_RootFramesPerInstanceAndRoot`(같은 프리팹 두 번 중첩 — 회전·비균일 scale 경로와 항등 경로 — 을 인스턴스 둘로 한 묶음 추적 spawn, root마다 월드 행렬 = 상대 × 자기 경로 frame × 인스턴스)를 더했다.
 
 **PF6d3 — 수집 경로·배치**:
 
@@ -456,6 +457,7 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 
 ### 15.28 개정 기록
 
+- 개정 24(2026-12-11): PF6d2 리뷰 반영(15.27절 — frame 판 앵커 설정의 검사 먼저, shear 아래 성분 값 정책 주석, 시험 둘).
 - 개정 23(2026-12-10): PF6d2 구현 반영(15.27절 — `ComponentAnchorFrame` 값(행렬과 성분별 합성), 앵커 지우기 한 곳, 편집 열기 경로 transform 거부 유지, 실제 시험 이름, 뗀 중첩 Actor 시험을 PF6d3으로).
 - 개정 22(2026-12-10): PF6d1 리뷰 반영(15.27절 — 복제 걷기 일 수 상한·Warning 한 번, 가지 조회 오류 건너뜀, 시험 둘, 남은 범위).
 
