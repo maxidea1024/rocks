@@ -809,7 +809,10 @@ Vec3d SubsurfaceProfileDualSpecularOf(const ShadingModelSceneReadback& run, uint
 }
 
 // 이중 반사 값을 단일 lobe와 같게(두 lobe 배율 1 — 열 값 × 최대 거칠기 2, mix 0) 바꾼 표면이다
-// (공허한 통과 방지 대조).
+// (공허한 통과 방지 대조). R0 하한(0.02)보다 거친 표면에서만 단일 lobe와 같다 — 장면 I 큐브
+// 거칠기는 그보다 크다(아래 static_assert).
+static_assert(SubsurfaceProfileCubeRoughness > ReferenceSubsurfaceMinDualRoughness,
+              "the unit dual specular surface equals a single lobe only above the R0 floor");
 ReferenceSurface SingleLobeSurface(const ReferenceSurface& surface) noexcept {
     ReferenceSurface out = surface;
     out.subsurfaceProfileDualSpecular = Vec3d(UnitDualSpecularScale, UnitDualSpecularScale, 0.0);
@@ -1211,7 +1214,9 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
             const Vec3d expected[2] = {
                 ExpectedDirectOf(run, pixel, surface, 0, allLights, unshadowed),
                 ExpectedDirectOf(run, pixel, surface, 1, allLights, unshadowed)};
-            if (cube == SubsurfaceProfileCubeSkinCustom) {
+            // 공허한 통과 방지는 Deferred 이중 lobe 대조가 도는 장치만 센다(GBuffer D 대상이 없으면
+            // Deferred 대조를 건너뛴다 — 리뷰 반영).
+            if (run.deferredCustomData && cube == SubsurfaceProfileCubeSkinCustom) {
                 // 같은 양자화 표면의 단일 lobe 값(Deferred 경로 표면에 이중 lobe만 끈다)이다.
                 const Vec3d singleLobe = ExpectedDirectOf(run, pixel, SingleLobeSurface(surface), 1,
                                                           allLights, unshadowed);
@@ -1321,10 +1326,10 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
                                   "subsurface profile CPU reference");
         check(pathMismatches == 0,
               "scene I Forward+ and Deferred direct lighting match on the DefaultLit cube");
+        check(dualLobeDiffers >= MinimumDualLobePixels,
+              "scene I custom profile dual lobe differs visibly from a single lobe");
     }
 
-    check(dualLobeDiffers >= MinimumDualLobePixels,
-          "scene I custom profile dual lobe differs visibly from a single lobe");
     check(mismatches[0] == 0, "scene I Forward+ direct lighting matches the single lobe "
                               "subsurface profile CPU reference");
     check(atlasFormat, "scene I atlas uses RGBA16Unorm or RGBA16Float");

@@ -330,30 +330,23 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
         }
 
         // 메시 physics asset을 같은 범위에서 읽는다(PhysicsModule 9.5절 PH9d1 — hard 참조라
-        // 상주). 실패해도 메시는 쓴다(물리 상태만 없다).
+        // 상주). 같은 physics asset 객체를 쓰는 다른 메시·override와 사본 하나를 나눈다(9.9.3절
+        // PH9e4c). 실패해도 메시는 쓴다(물리 상태만 없다).
         const ObjectHandle physicsAsset = meshValue.Value()->physicsAsset.Handle();
         if (physicsAsset.IsNull()) {
             return;
         }
 
-        auto physics = SharedPtr<PhysicsAssetShared>::TryMake(*ready.allocator, *ready.allocator);
-        ErrorCode physicsError = physics ? ErrorCode::None : physics.Error();
-        if (physics) {
-            if (auto readPhysics =
-                    ReadPhysicsAssetShared(registry, access, physicsAsset, *physics.Value());
-                !readPhysics) {
-                physicsError = readPhysics.Error();
-            }
-        }
-
-        if (physicsError != ErrorCode::None) {
+        auto physics = AcquirePhysicsAssetShared(*ready.loader, registry, access, physicsAsset,
+                                                 *ready.allocator);
+        if (!physics) {
             Log::Warning(LogSkinnedMeshLoad,
                          "Skinned mesh {Asset} physics asset is not used: {Error}", ready.asset,
-                         ErrorCodeName(physicsError));
+                         ErrorCodeName(physics.Error()));
             return;
         }
 
-        made.Value()->physicsAsset = SharedPtr<const PhysicsAssetShared>(Move(physics.Value()));
+        made.Value()->physicsAsset = Move(physics.Value());
     });
     if (!opened) {
         error = opened.Error();

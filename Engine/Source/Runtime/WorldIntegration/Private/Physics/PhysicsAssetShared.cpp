@@ -203,4 +203,31 @@ Result<void> ReadPhysicsAssetShared(ObjectRegistry& registry, const ObjectAccess
                                 allocator);
 }
 
+Result<SharedPtr<const PhysicsAssetShared>>
+AcquirePhysicsAssetShared(ComponentAssetLoader& loader, ObjectRegistry& registry,
+                          const ObjectAccessContext& access, ObjectHandle object,
+                          Allocator& allocator) noexcept {
+    using AcquireResult = Result<SharedPtr<const PhysicsAssetShared>>;
+    if (SharedPtr<const PhysicsAssetShared> found =
+            loader.FindObjectShared<PhysicsAssetShared>(object)) {
+        return AcquireResult::Success(Move(found));
+    }
+
+    auto made = SharedPtr<PhysicsAssetShared>::TryMake(allocator, allocator);
+    if (!made) {
+        return AcquireResult::Failure(made.Error());
+    }
+
+    if (auto read = ReadPhysicsAssetShared(registry, access, object, *made.Value()); !read) {
+        return AcquireResult::Failure(read.Error());
+    }
+
+    if (auto added = loader.AddObjectShared(object, made.Value()); !added) {
+        Log::Warning(LogPhysicsAssetLoad, "Physics asset {Asset} load copy is not shared: {Error}",
+                     made.Value()->asset, ErrorCodeName(added.Error()));
+    }
+
+    return AcquireResult::Success(SharedPtr<const PhysicsAssetShared>(Move(made.Value())));
+}
+
 } // namespace rocks

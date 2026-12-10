@@ -35,6 +35,10 @@ struct ReferenceSurface {
     rocks::Vec3d subsurfaceProfileDualSpecular;
 };
 
+// 이중 반사 lobe 0의 거칠기 하한이다(UE GetSubsurfaceProfileDualSpecular — CPU 기준 상수, 셰이더는
+// Shared/SubsurfaceProfileLayout.h SubsurfaceDualSpecularMinRoughness).
+inline constexpr double ReferenceSubsurfaceMinDualRoughness = 0.02;
+
 // 광원 하나의 그림자 항이다(UE SurfaceShadow·TransmissionShadow — 그림자 없는 광원은 surface =
 // 그림자 없는 광원 항(Forward 1·Deferred 화면 AO), transmission = 1).
 struct ReferenceLightShadow {
