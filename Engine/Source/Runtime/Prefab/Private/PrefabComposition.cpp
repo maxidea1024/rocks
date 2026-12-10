@@ -1,3 +1,4 @@
+#include "PrefabRowShape.h"
 #include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Meta/PropertyPathSchema.h>
@@ -68,43 +69,6 @@ bool ContainsSortedGuid(Span<const Guid> guids, const Guid& value) noexcept {
     }
 
     return low < guids.Size() && guids[low] == value;
-}
-
-// 참조 행 경로 단계 비교다(field, indexed, index 순 — -1·0·1).
-int CompareStep(const LevelExpandedReferenceStep& left,
-                const LevelExpandedReferenceStep& right) noexcept {
-    if (GuidLess(left.field, right.field)) {
-        return -1;
-    }
-
-    if (GuidLess(right.field, left.field)) {
-        return 1;
-    }
-
-    if (left.indexed != right.indexed) {
-        return left.indexed ? 1 : -1;
-    }
-
-    return left.index < right.index ? -1 : (left.index > right.index ? 1 : 0);
-}
-
-// 참조 행 (referrer, path) 비교다(-1·0·1).
-int CompareCrossReference(const PrefabCrossReference& left,
-                          const PrefabCrossReference& right) noexcept {
-    if (left.referrer != right.referrer) {
-        return left.referrer < right.referrer ? -1 : 1;
-    }
-
-    const usize shared =
-        left.path.Size() < right.path.Size() ? left.path.Size() : right.path.Size();
-    for (usize index = 0; index < shared; ++index) {
-        if (const int step = CompareStep(left.path[index], right.path[index]); step != 0) {
-            return step;
-        }
-    }
-
-    return left.path.Size() < right.path.Size() ? -1
-                                                : (left.path.Size() > right.path.Size() ? 1 : 0);
 }
 
 // 참조 행 하나의 모양이다(nestedGuids는 nested NodeGuid 정렬 목록).

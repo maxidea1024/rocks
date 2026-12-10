@@ -225,6 +225,20 @@ struct ComponentAnchorFrame {
 ROCKS_WORLD_API Result<ComponentAnchorFrame>
 MakeComponentAnchorFrame(Span<const Transform> chain) noexcept;
 
+// 편입 구움(ActorAdoptTransform::Bake)의 합성이다: frame이 null이거나 항등이면
+// TryMultiply(relative, transform), 아니면 TryFromMatrix(M(relative) × frame.matrix ×
+// M(transform)). 편입과 편집기 저장의 중첩 root shear 검사(Docs/Design/Prefab 15.29.3절)가 같은
+// 판정을 쓴다. 순수 함수라 어느 스레드에서나 부른다.
+//
+// 사용 예(앵커 둔 root를 앵커 값으로 구울 수 있는지):
+//   auto frame = world.GetComponentAnchorFrame(root);
+//   auto baked = BakeAnchoredRelative(relative, &frame.Value(), anchor);
+//
+// 오류: 합성이 Transform으로 표현되지 않음(shear·비유한) Unsupported.
+ROCKS_WORLD_API Result<Transform> BakeAnchoredRelative(const Transform& relative,
+                                                       const ComponentAnchorFrame* frame,
+                                                       const Transform& transform) noexcept;
+
 // Actor 묶음 편입(World::AdoptActors)의 구간 하나다 — 묶음 Actor의 연속 구간이고 prefab 인스턴스
 // 하나에 해당한다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2절). hook은 구간 단위로 원자적이다.
 // 편입 구간의 transform을 최상위 root(부착 부모가 묶음 안에 없는 Actor root)에 쓰는 방식이다

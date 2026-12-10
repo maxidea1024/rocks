@@ -1,6 +1,7 @@
 #include "PrefabArchetypeFinish.h"
 #include "PrefabBodyNodes.h"
 #include "PrefabOverrideApply.h"
+#include "PrefabRowShape.h"
 #include <Base/NumericLimits.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
@@ -208,20 +209,6 @@ Result<void> ExpandMarkFinalCleared(void* user, usize node, ObjectHandle, Guid) 
     return Result<void>::Success();
 }
 
-// 참조 행 자리 종류다(15.24절).
-enum class ExpandRowSlot : uint8 {
-    // 쓰지 않는다(대상 없음·진단).
-    Skip,
-    // 강한 단일 자리(최상위·struct 멤버·struct 배열 원소의 멤버) — staged PathWrite.
-    Strong,
-    // ObjectRefArray 원소 — 준비 사본을 거친 staged 쓰기.
-    StrongElement,
-    // weak 자리(단일·배열 원소) — Commit 뒤 PathRestoreWeakReference.
-    Weak,
-    // 위 셋이 아닌 끝·중간(타입 진단).
-    Mismatch
-};
-
 // 행 경로를 경로 단계로 옮긴다(입력 계약이 단계 수 1..MaxPropertyPathSteps를 보장한다).
 PropertyPath ExpandRowPath(const PrefabCrossReference& row,
                            PathStep (&steps)[MaxPropertyPathSteps]) noexcept {
@@ -233,45 +220,6 @@ PropertyPath ExpandRowPath(const PrefabCrossReference& row,
     }
 
     return PropertyPath{Span<const PathStep>(steps, row.path.Size())};
-}
-
-// 풀린 필드 사슬로 행 자리를 가른다: 중간 단계는 struct 필드(index 없음)나 원소가 struct인 Array의
-// 원소(index 있음)만 되고, 끝은 강한 단일·ObjectRefArray 원소·weak(단일·Array 원소)다.
-ExpandRowSlot ExpandClassifyRow(const PathFieldChain& chain,
-                                const PrefabCrossReference& row) noexcept {
-    const usize count = chain.count;
-    if (count == 0 || count != row.path.Size()) {
-        return ExpandRowSlot::Mismatch;
-    }
-
-    for (usize index = 0; index + 1 < count; ++index) {
-        const FieldSchema& field = *chain.fields[index];
-        const bool indexed = row.path[index].indexed;
-        const bool member = field.value.kind == ValueKind::Struct && !indexed;
-        const bool element = field.value.kind == ValueKind::Array &&
-                             field.element.kind == ValueKind::Struct && indexed;
-        if (!member && !element) {
-            return ExpandRowSlot::Mismatch;
-        }
-    }
-
-    const FieldSchema& last = *chain.fields[count - 1];
-    const bool indexed = row.path[count - 1].indexed;
-    const bool array = last.value.kind == ValueKind::Array;
-    if (!indexed && last.value.kind == ValueKind::ObjectReference) {
-        return ExpandRowSlot::Strong;
-    }
-
-    if (indexed && array && last.element.kind == ValueKind::ObjectReference) {
-        return ExpandRowSlot::StrongElement;
-    }
-
-    if ((!indexed && last.value.kind == ValueKind::WeakObjectReference) ||
-        (indexed && array && last.element.kind == ValueKind::WeakObjectReference)) {
-        return ExpandRowSlot::Weak;
-    }
-
-    return ExpandRowSlot::Mismatch;
 }
 
 // ResolvePathFields NotFound의 갈래다(15.25절).
