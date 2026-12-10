@@ -350,9 +350,11 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
         static_cast<float>(platform::PlatformMath::Pow(2.0, mipBias));
     out.subsurfaceTransmittanceDistance = current.subsurfaceTransmittanceDistance;
     // profile 반사는 Deferred view만 이중 lobe다(32.6.13절 RS9b2a — UE FORWARD_SHADING).
-    // 산란 표지(SubsurfaceViewScattering)는 재합성 pass와 함께 켠다(RS9b2b2 — 그 전에는 0).
+    // 산란 표지(SubsurfaceViewScattering)는 재합성 pass를 붙이는 view(subsurfaceScattering —
+    // Deferred ∧ enable ∧ 배율 > 0)만 켠다(RS9b2b2).
     out.subsurfaceViewFlags =
-        current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u;
+        (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
+        (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
     out.postVolumeUserFlags = 0;

@@ -192,17 +192,21 @@ public:
 					  const dtQueryFilter* filter,
 					  dtPolyRef* path, int* pathCount, const int maxPath) const;
 
-	/// ROCKS: Finds a path like the overload above with a caller heuristic scale and cost limit (Rocks.patch,
+	/// ROCKS: Finds a path like the overload above with a caller heuristic scale and cost limit and returns its cost (Rocks.patch,
 	/// Docs/Design/Navigation decision ND4; Unreal Engine changed the same function). The overload above uses
 	/// heuristicScale 0.999 and no cost limit. Both overloads accept endRef 0: the search then heads for the
 	/// unprojected endPos and returns the path to the polygon nearest to it with DT_PARTIAL_RESULT.
 	///  @param[in]		heuristicScale	Scale of the straight distance heuristic. [Limit: > 0]
 	///  @param[in]		costLimit		A node whose total (cost plus heuristic) exceeds this is not expanded. [Limit: >= 0]
+	///  @param[out]	pathCost		The accumulated filter cost of the returned path: to endPos when the end polygon
+	///  								was reached, to the last polygon of a partial path otherwise, 0 when startRef equals
+	///  								endRef. [opt]
 	dtStatus findPath(dtPolyRef startRef, dtPolyRef endRef,
 					  const float* startPos, const float* endPos,
 					  const float heuristicScale, const float costLimit,
 					  const dtQueryFilter* filter,
-					  dtPolyRef* path, int* pathCount, const int maxPath) const;
+					  dtPolyRef* path, int* pathCount, const int maxPath,
+					  float* pathCost) const;
 
 	/// Finds the straight path from the start to the end position within the polygon corridor.
 	///  @param[in]		startPos			Path start position. [(x, y, z)]

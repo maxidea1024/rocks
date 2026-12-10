@@ -58,7 +58,7 @@ graphics::ResourceAccess SrvAccessOf(GraphPassKind kind) noexcept {
 }
 
 // trace 이름의 문자열이다(없으면 빈 문자열).
-const char* PassName(TraceScopeName& name) noexcept {
+const char* ScopeNameText(TraceScopeName& name) noexcept {
     return name.Name() != nullptr ? name.Name() : "";
 }
 
@@ -253,7 +253,7 @@ Result<void> RenderGraph::CollectParameterAccesses(TraceScopeName& name, GraphPa
 
         return Result<void>::Failure(detail::RecordGraphError(state, ErrorCode::InvalidArgument,
                                                               true, "pass '{}' parameters: {}",
-                                                              PassName(name), reason));
+                                                              ScopeNameText(name), reason));
     }
 
     return Result<void>::Success();

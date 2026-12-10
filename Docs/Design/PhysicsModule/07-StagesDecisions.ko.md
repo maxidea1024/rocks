@@ -89,6 +89,8 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 90(2026-12-11): PH9e6b 리뷰 반영(9.9.5절 — 끈 body 거르기는 UE처럼 컴포넌트 sweep만, overlap은 모든 body, body 하나 sweep 경로도 거름, 시험 보강).
+- 개정 89(2026-12-11): PH9e6b 완료(9.9.5절 — skeletal `SetAllBodiesBelowPhysicsDisabled`·`IsBodyPhysicsDisabled(bone)`, 켤 때 뼈 자세 순간이동, 컴포넌트 body별 질의가 끈 body를 건너뜀 — PH9e6 끝).
 - 개정 88(2026-12-11): PH9e6a 리뷰 반영(9.9.5절 — Static 끄기 무동작(UE `IsRigidBody`), 끌 때 깨움을 충돌하는 층으로 좁힘, 끈 Dynamic awake 읽기 참, 시험 보강).
 - 개정 87(2026-12-11): PH9e6a 완료(9.9.5절 — 장면 `SetBodyPhysicsDisabled`·`IsBodyPhysicsDisabled`, Jolt broadphase 빼기·Dynamic 속도 유지·닿는 body와 joint 상대 깨움(Chaos `WakeNodeIslands`)·joint 켜짐 `JointRuns`·깨움 경로 막기, PH9e6b에 컴포넌트 질의의 꺼진 body 거르기 더함).
 - 개정 86(2026-12-11): PH9e5 리뷰 반영(9.9.4절 — 시험 보강: 그래픽 부모 누적 순서·complement 거짓·위치 skipCustom·Slerp 모드 twist만·장면 drive 효과, 9.8절 차이 두 행).

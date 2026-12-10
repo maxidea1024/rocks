@@ -138,7 +138,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 
 **NV3b filter·질의**
 - World 공개 `NavQueryFilter`·`NavFilterArea`(리플렉션 struct, ids — 3.6절). `NavPathQuery::filter`·`NavigationSystem` 질의 인자 `filter`.
-- `Navigation` 비공개 Rocks Detour filter(ND10 — `Recast.Build.cs` 공개 정의 `DT_VIRTUAL_QUERYFILTER`, `ThirdParty.json` 정의 목록, 비공개 헤더 `#error` 가드), navmesh 기본 filter(빌드 때 표에서), 질의마다 filter 해석(덮어쓰기 없으면 기본 filter를 그대로 쓴다 — 할당 없음). 가상 filter 전후 경로 질의 시간을 재서 이 절에 적는다.
+- `Navigation` 비공개 Rocks Detour filter(ND10 — `Recast.Build.cs` 공개 정의 `DT_VIRTUAL_QUERYFILTER`, `ThirdParty.json` 정의 목록, 비공개 헤더 `#error` 가드), navmesh 기본 filter(빌드 때 표에서), 질의마다 filter 해석(덮어쓰기 없으면 기본 filter를 그대로 쓴다 — 할당 없음, 덮어쓰기는 navmesh의 질의 filter 자리에 기본 filter를 복사해 적용). 측정(Release, 12000 × 12000 cm 바닥·상자 121개, `maxSearchNodes` 8192, 대각 경로 2000회 평균의 다섯 번 최소): 비가상 Detour 기본 filter 87.0 µs → 가상 Rocks filter 90.8 µs(+4%, A* `passFilter`·`getCost` 가상 호출 — 진입 비용·제외 area를 위해 받아들인다).
 - Rocks.patch: `findPath`가 누적 비용(`float* pathCost`, null 허용)을 돌려준다(끝 node — 부분 경로면 가장 가까운 node의 누적 비용). `NavPath::cost`는 이 값이다(3.2절).
 
 **NV3c 수집·설정**
@@ -153,7 +153,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 빌드(World 없음): Null 상자 modifier는 구멍(가운데 점 투영 `NotFound`, 경로가 돌아간다). Obstacle modifier 자리 poly의 area가 Obstacle이고 flag가 1. 칠한 넓이가 agent 반경만큼 넓다(모양 경계 밖 r 안의 점도 그 area). 순서: 겹친 두 modifier는 비싼 area가 이긴다, 바꾸기는 칠하기 뒤. 바꾸기는 바꿀 area span만 바꾼다. 회전 상자(45°)는 Convex로 칠한다(꼭짓점 쪽 점이 칠해지고 AABB 모서리 점은 아니다). 수직 아닌 원기둥은 상자. LowHeight 바꾸기는 칠하지 않는다. 바꾸기 area가 apply보다 싸도 바꾸기가 뒤에 칠해진다. 원기둥은 원 모양으로 칠한다(모서리 점은 칠하지 않는다). cell 단위 판정(r + ½cell·floor 경계)은 공개 API로 보이지 않아 모양 단위 시험으로 갈음한다. 두 tile에 걸친 modifier가 양쪽에 칠해지고 이음매 경로가 일관된다. 일부가 빌드 경계 밖인 modifier. 4 cm보다 얇게 돌린 판자 Convex·예각 hull miter 제한·아래를 향한 원기둥(모양 도우미). 잘못된 번호·Null 바꾸기·비유한 modifier는 `InvalidArgument`.
 - 표: 기본 area 번호·값, 프로젝트 area 번호 2부터, 61개째 거부, 이름 겹침·기본 이름·빈 이름·음수 비용 거부, pool 없는 project 표 거부(기본 이름 겹침은 pool로 본다 — `ValidateProject`는 이름 문자열을 볼 수 없어 NV3c 설정 검사 훅도 기본 이름 겹침은 못 잡고 subsystem 표 만들기가 Warning으로 거부한다).
 - NV3a 리뷰 반영 시험: X·Y 비대칭 modifier(Recast 축 부호), 두 층 높이 범위(위층만·아래층만), Cylinder·Convex agent 반경 넓힘, 같은 비용이면 나중 modifier, project area flag(4), Null 원기둥 구멍, modifier 있는 병렬 빌드 = 직렬, 거울 scale.z 원기둥. 위 넓힘 한 cell은 span 높이 양자화(ceil·float)로 경계가 흔들려 결정적 시험을 두지 않는다.
-- filter: 비싼 area를 돌아가는 경로(기본 filter) — 이동 비용 덮어쓰기 1이면 가로지른다. 제외 area는 지나지 않는다(다른 길 없으면 부분 경로). 진입 비용이 경로를 바꾼다. include·exclude flag. 모르는 area 이름·NaN 덮어쓰기는 `Invalid`. 투영·raycast·임의 점이 제외 area poly를 쓰지 않는다. 경로 비용: 한 area 경로는 corridor 거리 × 비용, 진입 비용이 더해진다(끝 구간에는 없다), 다각형 하나 경로는 진입 비용 없음, 부분 경로의 누적 비용. 기본 비용 1 미만 area(0.5 도로)에서 heuristic 배율이 적용되고 경로가 그 area를 탄다. 모르는 이름 Warning은 navmesh마다 한 번.
+- filter: 비싼 area를 돌아가는 경로(기본 filter) — 이동 비용 덮어쓰기 1이면 가로지른다. 제외 area는 지나지 않는다(다른 길 없으면 부분 경로). 진입 비용이 경로를 바꾼다. include·exclude flag. 모르는 area 이름·NaN 덮어쓰기는 `Invalid`. 투영·raycast·임의 점이 제외 area poly를 쓰지 않는다. 경로 비용: 한 area 경로는 corridor 거리 × 비용, 진입 비용이 더해진다(끝 구간에는 없다), 다각형 하나 경로는 진입 비용 없음, 부분 경로의 누적 비용. 기본 비용 1 미만 area(0.5 도로)에서 heuristic 배율이 적용되고 경로가 그 area를 탄다. 모르는 이름 Warning은 navmesh마다 한 번(로그 수는 시험하지 않는다). 구현 반영: A* 비용은 node(변 중점) 사이 거리라 시험은 꺾이는 점 길이 이상·1.3배 미만으로 본다. heuristic 시험은 가운데 구멍을 위·아래 같은 길이로 돌 수 있을 때 Road(0.5)를 칠한 쪽으로 도는지(양쪽 다)로 본다.
 - 수집·subsystem: 장애물 상자·구·캡슐 Shape가 Obstacle modifier를 낸다(형상 삼각형 없음), `dynamicObstacleArea` 프로젝트 area, 모르는 이름은 빠진다. `NavModifierVolume` 기본은 구멍, Default·바꾸기 없음은 modifier 없음, 바꾸기. 설정 area로 filter 이름 해석. 충돌 없음(NoCollision) 장애물 Shape도 modifier를 낸다. 설정 문맥 pool과 World pool이 다르면 Warning. Sandbox 등록은 그대로.
 
 ### 4.10 개정 이력
@@ -167,3 +167,4 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 개정 7(2026-12-11): NV3 설계 교차 검증 반영 — 칠하기 판정은 UE `dtMark*`·`dtReplace*` 이식(floor·cell 중심·r + ½cell), Convex 점 합치기·3점 미만은 modifier 없음, `GrowConvexHull` miter 제한, Null 바꾸기 거부, name pool 검사(`ConfigContext::Names()`), `DT_VIRTUAL_QUERYFILTER` 가드·성능 측정·sliced 경로 주의, heuristic lowest 이력, filter Warning 한 번, volume은 Convex, 아래 원기둥 고침, 차이 15·17–19.
 - 개정 8(2026-12-11): NV3a 구현 반영 — 모양 도우미는 `NavGeometry::Add*Modifier` 멤버, tile 선택은 tile 범위 훑기(분배 표 없음), `NavMesh::PolyArea`·`PolyFlags` 추가, cell 단위 판정 시험은 모양 단위로 갈음, 기본 표는 `NavAreaTable()`.
 - 개정 9(2026-12-11): NV3a 리뷰 반영 — 배열 성장은 `TryEnsureCapacity`(제곱 복사 없앰), double Recast 변환 공용(`NavCoordinates.h`), 거울 scale.z 원기둥, pool 없는 project 표 거부, Convex 점 전제, tile 고르기 문장·NV4 메모, NV3c 수집이 빌드 검사 조건을 모두 거름, 시험 보강.
+- 개정 10(2026-12-11): NV3b 구현 반영 — 가상 filter 측정(+4%), 경로 비용은 node(변 중점) 사이 거리, 잘못된 filter 결과 상태, `NavigationSystem` filter 인자 위치, `NavQueryFilter` 할당기 생성자, 시험 기대 정정.

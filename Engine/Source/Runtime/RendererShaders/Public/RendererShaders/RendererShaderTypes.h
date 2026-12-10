@@ -41,6 +41,11 @@ ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
 // DeferredLightingPixel의 퍼뮤테이션 id다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL 하나 — 32.4절 RS9a2):
 // 0은 끔, 이 값은 켬이다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;
+// SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b, 원문
+// /Engine/Private/Deferred/SubsurfaceRecombine.rsf — 엔진 타입, 렌더 경로 Deferred일 때만,
+// 퍼뮤테이션 없음). VS는 엔진 FullscreenTriangleVertex, 파라미터는 SubsurfaceRecombine, 출력은 새
+// SceneColor(blend 없음)다.
+ROCKS_SHADER_TYPE_NAME(SubsurfaceRecombinePixelType, "SubsurfaceRecombinePixel");
 // 화면 AO CS 둘이다(30.4절 RS7c1, 원문 /Engine/Private/AmbientOcclusion/ — 엔진 타입, 렌더 경로
 // Deferred일 때만, 퍼뮤테이션 없음). setup(AmbientOcclusionSetupConstants, 쓰기 slot 0
 // setupTarget RGBA16Float)과 step·final(AmbientOcclusionPassConstants, 쓰기 slot 0 aoTarget

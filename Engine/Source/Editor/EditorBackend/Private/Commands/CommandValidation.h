@@ -33,6 +33,13 @@ bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,
                   const ObjectAccessContext& access, Span<const ObjectHandle> targets,
                   CommandResult& result) noexcept;
 
+// 18.6절 6단계의 필드 몫이다(경로 마디마다 — 노출·ReadOnly·canEdit·편집 위치·EnableIf). 값은 보지
+// 않는다(끌기 시작은 값 없이 본다, EditContainer는 컨테이너 필드 경로로 본다).
+bool CheckField(const EditDocument& document, ObjectRegistry& registry,
+                const ObjectAccessContext& access, Allocator& allocator,
+                Span<const ObjectHandle> targets, PropertyPath path,
+                CommandResult& result) noexcept;
+
 // 기대 revision이 다르면 Conflict로 채우고 참이다(18.6절 8단계).
 bool CheckRevision(const CommandHeader& header, const EditDocument& document,
                    CommandResult& result) noexcept;
