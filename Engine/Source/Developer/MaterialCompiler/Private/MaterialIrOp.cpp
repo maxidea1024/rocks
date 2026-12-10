@@ -110,9 +110,10 @@ constexpr IrOpInfo IrOpInfos[IrOpCount] = {
     {"CustomCall", 0},
     {"CustomOutput", 1},
     {"AggregateRef", 0},
+    {"SubsurfaceProfile", 0},
 };
 
-static_assert(static_cast<uint32>(IrOp::AggregateRef) + 1 == IrOpCount,
+static_assert(static_cast<uint32>(IrOp::SubsurfaceProfile) + 1 == IrOpCount,
               "IrOpCount must follow the last IrOp value");
 
 } // namespace

@@ -14,8 +14,8 @@ ROCKS_STRUCT()
 struct SurfaceFromAttributesProperties {
     ROCKS_GENERATED_BODY()
 
-    // TODO(MPQ-SubsurfaceProfile): 대상 에셋 클래스가 생기면 그 클래스로 검사한다(19.4.3절).
-    // 기대 클래스는 SubsurfaceProfile다(19.4.3절).
+    // subsurface profile 에셋(SubsurfaceProfile — 역할 SubsurfaceProfile, 비면 기본 profile,
+    // Renderer 32.6.5절).
     ROCKS_PROPERTY(Edit, Category = "Material") MaterialAssetReference subsurfaceProfile;
     ROCKS_PROPERTY(Edit, Category = "Shading Model", DisplayName = "Single Shading Model")
     ShadingModelPreset shadingModelOverride = ShadingModelPreset::DefaultLit;

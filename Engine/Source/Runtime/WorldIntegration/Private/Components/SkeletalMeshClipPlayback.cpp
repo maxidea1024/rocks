@@ -234,7 +234,7 @@ void SkeletalMeshComponent::ClampClipTime() noexcept {
     }
 }
 
-void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
+void SkeletalMeshComponent::TickSingleNodePose(const TickContext& context) noexcept {
     // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
     // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절).
     if (!singleNodeActive_ || !enableAnimation_ || noSkeletonUpdate_) {
@@ -336,6 +336,10 @@ void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
         return;
     }
 
+    // 평가는 필요 뼈만 쓰므로 섞기 결과를 먼저 애니메이션 pose로 되돌린다(Tick 밖 평가가 섞인 값을
+    // 빠진 뼈에 남겨 다음 섞기의 입력이 되지 않게 — PhysicsModule 9.5절 PH9d2).
+    RestoreAnimationPose();
+
     // binding이 없거나(클립 로드 전·스켈레톤 불일치·가산) forceRefPose면 참조 pose다.
     if (!hasClipBinding_ || !loadedClip_ || forceRefPose_) {
         clipCurves_.Clear();
@@ -363,9 +367,9 @@ void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
                      clipLocal_.View(), component);
     FillComponentSpace(mesh->bones, clipLocal_.View(), clipRequired_.Component(), component);
     clipPoseApplied_ = true;
-    MarkSkinningDirty();
-    InvalidateBounds();
-    NotifyChildSocketsChanged();
+    // 새 애니메이션 pose라 섞기 결과는 없어졌다(PhysicsModule 9.5절 PH9d2).
+    poseBlended_ = false;
+    OnPoseWritten();
 
     // 커브(UE allowAnimCurveEvaluation): 이름 순 묶음으로 둔다(morph 갈래가 읽는다). 용량은
     // binding 때 잡았다.
@@ -405,9 +409,8 @@ void SkeletalMeshComponent::RestoreReferencePose() noexcept {
         component[bone] = reference[bone];
     }
 
-    MarkSkinningDirty();
-    InvalidateBounds();
-    NotifyChildSocketsChanged();
+    poseBlended_ = false;
+    OnPoseWritten();
 }
 
 } // namespace rocks

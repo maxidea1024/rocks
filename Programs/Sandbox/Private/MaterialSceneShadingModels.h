@@ -48,6 +48,16 @@ inline constexpr rocks::uint32 ShadingModelLightDirectional = 0;
 inline constexpr rocks::uint32 ShadingModelLightPoint = 1;
 inline constexpr rocks::uint32 ShadingModelLightCount = 2;
 
+// 장면 H(32.4절 RS9a2b2 — ClearCoat 아래 법선, 둘째 시험 프로젝트 TestContentClearCoatNormal) 큐브
+// 순서다: 아래 법선 custom 출력이 있는 M_ClearCoatBottomNormal, 출력이 없는
+// M_ClearCoatNoBottomNormal (아래 법선 = 픽셀 법선). 두 머티리얼의 나머지 값은 M_ClearCoat(장면 G
+// 큐브 0)와 같다.
+inline constexpr rocks::uint32 ClearCoatNormalCubeOutput = 0;
+inline constexpr rocks::uint32 ClearCoatNormalCubeNoOutput = 1;
+inline constexpr rocks::uint32 ClearCoatNormalCubeCount = 2;
+// M_ClearCoatBottomNormal의 ClearCoatBottomNormal 출력(tangent 공간 상수 — 정규화 전)이다.
+inline constexpr double ClearCoatNormalTangentBottom[3] = {0.35, -0.25, 0.9};
+
 // 큐브의 표면 값이다(원본 .rmaterial 상수 — 셰이더 ApplyShadingModelSurfaceRules 뒤와 같다).
 ReferenceSurface ShadingModelCubeSurface(rocks::uint32 cube) noexcept;
 
@@ -57,6 +67,9 @@ struct ShadingModelPixel {
     rocks::uint32 id = ShadingModelSceneMiss;
     rocks::Vec3d position;
     rocks::Vec3d normal;
+    // 메시 tangent(world 단위 벡터 — 면마다 같다, Sandbox 머티리얼 메시 기저)다. 쌍법선은
+    // cross(normal, tangent)다(부호 1 — 시험 큐브는 반사 변환이 없다).
+    rocks::Vec3d tangent;
     rocks::Vec3d toCamera;
     // directional 쪽으로 큐브를 지나는 거리(cm — 뒷면 투과 두께, 앞면은 0)다.
     double thickness = 0.0;
@@ -77,6 +90,12 @@ struct ShadingModelSceneReadback {
     // 형식이 GBuffer D를 받는가(셰이더 형식 limits.renderTargets ≥ 5 — 아니면 Deferred view의 D
     // 모델 그리기가 빠진다)다.
     bool deferredCustomData = true;
+    // 장면 H(ClearCoat 아래 법선 큐브 둘 — ClearCoatNormalCube*)인가다. 아니면 장면
+    // G(ShadingModelCube*)다.
+    bool clearCoatNormalScene = false;
+    // 쿠킹의 셰이더 설정 ClearCoat 아래 법선(CookedManifest shaderSettings — 셰이더
+    // CLEAR_COAT_BOTTOM_NORMAL)이다.
+    bool clearCoatBottomNormal = false;
     rocks::IntVec2 size;
     // Forward+ view(Deferred view와 같은 카메라)다.
     rocks::render::RenderView view;
@@ -128,6 +147,17 @@ struct ShadingModelOverlapReadback {
     rocks::Array<rocks::uint8> withoutCustomData;
 };
 
+// 픽셀의 머티리얼 표면이다(Forward+가 보는 값 — GBuffer 양자화 전). 장면 G는
+// ShadingModelCubeSurface, 장면 H는 M_ClearCoat 값이다. 아래 법선 설정이 켜진 ClearCoat는 아래
+// 법선을 더한다: 출력 큐브는 ClearCoatNormalTangentBottom을 픽셀 기저(tangent, cross(normal,
+// tangent), normal)로 옮겨 정규화한 값(셰이더 TransformTangentNormalToWorld), 출력이 없으면 픽셀
+// 법선이다.
+ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
+                                          const ShadingModelPixel& pixel) noexcept;
+
+// 장면 큐브 수다(장면 G ShadingModelCubeCount, 장면 H ClearCoatNormalCubeCount).
+rocks::uint32 ShadingModelSceneCubeCount(const ShadingModelSceneReadback& run) noexcept;
+
 using ShadingModelSceneCheck = void (*)(bool condition, const char* what) noexcept;
 
 // CPU 참조 golden(32.3절 — UE ShadingModels.ush 식을 독립으로 옮겨 계산한 값)을 확인한다.
@@ -136,6 +166,12 @@ void CheckShadingModelReferenceGolden(ShadingModelSceneCheck check) noexcept;
 // 장면 G (a)–(e)를 대조한다.
 void CheckShadingModelScene(const char* label, const ShadingModelSceneReadback& run,
                             rocks::Allocator& allocator, ShadingModelSceneCheck check) noexcept;
+
+// 장면 H(32.4절 RS9a2b2) 직접광 프레임을 대조한다: GBuffer D(출력 없는 큐브 z·a = 128), 두 경로와
+// CPU 참조(아래 법선 켬), 경로 사이, 출력 큐브에서 아래 법선이 결과를 바꾸는가, 출력 없는 큐브가
+// 끔 갈래 CPU와 허용 안에서 같은가다.
+void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadback& run,
+                               ShadingModelSceneCheck check) noexcept;
 
 // 장면 G (f)를 대조한다.
 void CheckShadingModelOverlap(const char* label, const ShadingModelOverlapReadback& run,

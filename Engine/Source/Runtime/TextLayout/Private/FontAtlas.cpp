@@ -24,18 +24,27 @@ uint32 CeilLogTwo(uint32 value) noexcept {
 } // namespace
 
 FontAtlasPage::FontAtlasPage(Allocator& allocator, uint32 width, uint32 height,
-                             FontAtlasContent content) noexcept
-    : width_(width), height_(height), content_(content), pixels_(allocator), freeSlots_(allocator) {
+                             uint32 bytesPerPixel) noexcept
+    : width_(width), height_(height), bytesPerPixel_(bytesPerPixel), pixels_(allocator),
+      freeSlots_(allocator) {
 }
 
 Result<UniquePtr<FontAtlasPage>> FontAtlasPage::TryCreate(Allocator& allocator, uint32 width,
                                                           uint32 height,
                                                           FontAtlasContent content) noexcept {
-    if (width == 0 || height == 0) {
+    return TryCreate(allocator, width, height, FontAtlasBytesPerPixel(content));
+}
+
+Result<UniquePtr<FontAtlasPage>> FontAtlasPage::TryCreate(Allocator& allocator, uint32 width,
+                                                          uint32 height,
+                                                          uint32 bytesPerPixel) noexcept {
+    if (width == 0 || height == 0 || bytesPerPixel == 0 ||
+        bytesPerPixel > MaxFontAtlasBytesPerPixel) {
         return Result<UniquePtr<FontAtlasPage>>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto made = UniquePtr<FontAtlasPage>::TryMake(allocator, allocator, width, height, content);
+    auto made =
+        UniquePtr<FontAtlasPage>::TryMake(allocator, allocator, width, height, bytesPerPixel);
     if (!made) {
         return made;
     }
@@ -48,7 +57,7 @@ Result<UniquePtr<FontAtlasPage>> FontAtlasPage::TryCreate(Allocator& allocator, 
 }
 
 Result<void> FontAtlasPage::Initialize() noexcept {
-    const usize bytes = static_cast<usize>(width_) * height_ * FontAtlasBytesPerPixel(content_);
+    const usize bytes = static_cast<usize>(width_) * height_ * bytesPerPixel_;
     if (auto sized = pixels_.TryResize(bytes); !sized) {
         return sized;
     }
@@ -66,7 +75,7 @@ Result<void> FontAtlasPage::Initialize() noexcept {
 
 Result<bool> FontAtlasPage::Add(uint32 width, uint32 height, Span<const uint8> pixels,
                                 AtlasRect& outSlot) noexcept {
-    const uint32 bytesPerPixel = FontAtlasBytesPerPixel(content_);
+    const uint32 bytesPerPixel = bytesPerPixel_;
     if (pixels.Size() != static_cast<usize>(width) * height * bytesPerPixel) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
@@ -148,7 +157,7 @@ Result<bool> FontAtlasPage::Add(uint32 width, uint32 height, Span<const uint8> p
 }
 
 Result<void> FontAtlasPage::Replace(const AtlasRect& inner, Span<const uint8> pixels) noexcept {
-    const uint32 bytesPerPixel = FontAtlasBytesPerPixel(content_);
+    const uint32 bytesPerPixel = bytesPerPixel_;
     if (inner.x + inner.width > width_ || inner.y + inner.height > height_ ||
         pixels.Size() != static_cast<usize>(inner.width) * inner.height * bytesPerPixel) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

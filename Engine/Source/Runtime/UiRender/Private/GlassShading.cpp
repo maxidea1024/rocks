@@ -111,8 +111,65 @@ float GlassRimLight(float distance, Vec2 screenNormal, Vec2 lightDirection, floa
     return band * (intensity * lit * lit + backIntensity * back * back);
 }
 
+GlassShapeSample SampleGlassFieldShape(Vec2 local, const GlassShape& shape,
+                                       const GlassFieldPage& page) noexcept {
+    const Vec2 size = shape.rect.Size();
+    const GlassShapeSample box = SampleGlassShape(local - shape.rect.min, size, {}, 0.0f);
+    if (page.width == 0 || page.height == 0 ||
+        page.distances.Size() != static_cast<usize>(page.width) * page.height) {
+        return {NumericLimits<float>::Max(), {}};
+    }
+
+    // 크기 0인 모양은 상자 거리만 쓴다(셰이더와 같다 — 0으로 나누지 않는다).
+    if (size.x <= 0.0f || size.y <= 0.0f) {
+        return box;
+    }
+
+    const GlassShapeField& field = shape.field;
+    const Vec2 texel{1.0f / static_cast<float>(page.width), 1.0f / static_cast<float>(page.height)};
+    // 띠까지 넓히고 반 텍셀 들인 사각형으로 자른다(atlas 여백 0을 bilinear가 읽지 않게).
+    const Vec2 margin = texel * (field.spreadPixels - GlassFieldTexelInset);
+    const Vec2 low = field.uv.min - margin;
+    const Vec2 high = field.uv.max + margin;
+    const Vec2 relative{(local.x - shape.rect.min.x) / size.x,
+                        (local.y - shape.rect.min.y) / size.y};
+    const Vec2 uv{field.uv.min.x + (field.uv.max.x - field.uv.min.x) * relative.x,
+                  field.uv.min.y + (field.uv.max.y - field.uv.min.y) * relative.y};
+    const auto fetch = [&page](int32 x, int32 y) noexcept {
+        const int32 column = math::Clamp(x, 0, static_cast<int32>(page.width) - 1);
+        const int32 row = math::Clamp(y, 0, static_cast<int32>(page.height) - 1);
+        return page.distances[static_cast<usize>(row) * page.width + static_cast<usize>(column)];
+    };
+    // 텍셀 가운데 기준 bilinear다(GPU 표본과 같은 규칙).
+    const auto sample = [&](Vec2 at) noexcept {
+        const Vec2 clamped{math::Clamp(at.x, low.x, high.x), math::Clamp(at.y, low.y, high.y)};
+        const float x = clamped.x * static_cast<float>(page.width) - GlassFieldTexelInset;
+        const float y = clamped.y * static_cast<float>(page.height) - GlassFieldTexelInset;
+        const float left = math::Floor(x);
+        const float top = math::Floor(y);
+        const float fx = x - left;
+        const float fy = y - top;
+        const auto column = static_cast<int32>(left);
+        const auto row = static_cast<int32>(top);
+        const float upper = fetch(column, row) + (fetch(column + 1, row) - fetch(column, row)) * fx;
+        const float lower =
+            fetch(column, row + 1) + (fetch(column + 1, row + 1) - fetch(column, row + 1)) * fx;
+        return upper + (lower - upper) * fy;
+    };
+
+    const float distance = sample(uv) * field.distanceScale;
+    if (box.distance > distance) {
+        return box;
+    }
+
+    const Vec2 gradient{sample({uv.x + texel.x, uv.y}) - sample({uv.x - texel.x, uv.y}),
+                        sample({uv.x, uv.y + texel.y}) - sample({uv.x, uv.y - texel.y})};
+    const float length = gradient.Length();
+    return {distance, length >= GlassMinNormalLength ? gradient / length : Vec2{}};
+}
+
 GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes, float smoothing,
-                                  float mergeDistance) noexcept {
+                                  float mergeDistance, const GlassFieldPage& fieldPage) noexcept {
     GlassGroupSample merged;
     if (shapes.IsEmpty()) {
         merged.distance = NumericLimits<float>::Max();
@@ -121,8 +178,10 @@ GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes, flo
 
     for (usize i = 0; i < shapes.Size(); ++i) {
         const GlassShape& shape = shapes[i];
-        const GlassShapeSample sample = SampleGlassShape(local - shape.rect.min, shape.rect.Size(),
-                                                         shape.cornerRadius, smoothing);
+        const GlassShapeSample sample =
+            IsGlassFieldShape(shape) ? SampleGlassFieldShape(local, shape, fieldPage)
+                                     : SampleGlassShape(local - shape.rect.min, shape.rect.Size(),
+                                                        shape.cornerRadius, smoothing);
         if (i == 0) {
             merged = {sample.distance, sample.normal, shape.opacity};
             continue;
@@ -170,7 +229,12 @@ GlassShapeConstants MakeGlassShapeConstants(const GlassDraw& draw) noexcept {
         constants.rects[i] = {shape.rect.min.x, shape.rect.min.y, shape.rect.max.x,
                               shape.rect.max.y};
         constants.radii[i] = shape.cornerRadius;
-        constants.opacity[i] = {shape.opacity, 0.0f, 0.0f, 0.0f};
+        const bool field = IsGlassFieldShape(shape);
+        constants.opacity[i] = {shape.opacity, field ? 1.0f : 0.0f,
+                                field ? shape.field.distanceScale : 0.0f,
+                                field ? shape.field.spreadPixels : 0.0f};
+        constants.fields[i] = {shape.field.uv.min.x, shape.field.uv.min.y, shape.field.uv.max.x,
+                               shape.field.uv.max.y};
     }
 
     return constants;

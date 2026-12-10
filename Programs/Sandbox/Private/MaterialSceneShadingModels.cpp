@@ -27,6 +27,14 @@ constexpr float GoldenSourceRadius = 0.2f;
 constexpr double GoldenOutOfRangeRoughness = 1.0;
 constexpr double GoldenOutOfRangeCoat = 1.5;
 constexpr double GoldenOutOfRangeCoatRoughness = 1.2;
+// ClearCoat 아래 법선 golden(32.4절 RS9a2 — CLEAR_COAT_BOTTOM_NORMAL 1)의 아래 법선(정규화 전)이다.
+// 위 법선은 +Z다.
+constexpr double GoldenBottomNormal[3] = {0.35, -0.25, 0.9};
+// 아래 법선 역광 행이다: V·L < 0인 광원(아래 층 VoL saturate가 값을 바꾼다)과 그 광원 쪽 아래 법선.
+constexpr double GoldenBacklit[3] = {-0.9, 0.6, 0.25};
+constexpr double GoldenBacklitBottomNormal[3] = {-0.6, 0.4, 0.7};
+// 시선 반대로 기운 아래 법선(N·V < 0 — 아래 층 NoV saturate가 값을 바꾼다)이다.
+constexpr double GoldenAwayBottomNormal[3] = {-0.8, 0.5, 0.2};
 // Subsurface 뒷면 그림자 golden의 SSS 값이다.
 constexpr double GoldenShadowedTransmission = 0.4;
 // golden 허용(상대 — 두 계산 모두 double, 식 순서만 다르다)이다.
@@ -40,6 +48,8 @@ struct GoldenCase {
     double expected[3];
     float sourceRadius = 0.0f;
     bool outOfRange = false;
+    // 아래 법선 설정을 켜는 행의 아래 법선(없으면 꺼짐)이다.
+    const double* bottomNormal = nullptr;
 };
 
 constexpr GoldenCase GoldenCases[] = {
@@ -103,6 +113,46 @@ constexpr GoldenCase GoldenCases[] = {
      {1.014394000e-01, 2.007158583e-02, 2.007158583e-02},
      0.0f,
      true},
+    {"ClearCoat bottom normal front",
+     ShadingModelCubeClearCoat,
+     GoldenFront,
+     1.0,
+     {9.231282060e-02, 3.551913113e-02, 3.551913113e-02},
+     0.0f,
+     false,
+     GoldenBottomNormal},
+    {"ClearCoat bottom normal front sphere",
+     ShadingModelCubeClearCoat,
+     GoldenFront,
+     1.0,
+     {3.500322837e-01, 2.907331736e-01, 2.907331736e-01},
+     GoldenSourceRadius,
+     false,
+     GoldenBottomNormal},
+    {"ClearCoat bottom normal grazing sphere",
+     ShadingModelCubeClearCoat,
+     GoldenGrazing,
+     1.0,
+     {4.894420394e-02, 7.785845125e-03, 7.785845125e-03},
+     GoldenSourceRadius,
+     false,
+     GoldenBottomNormal},
+    {"ClearCoat bottom normal backlit sphere",
+     ShadingModelCubeClearCoat,
+     GoldenBacklit,
+     1.0,
+     {9.817616406e-02, 1.551135148e-02, 1.551135148e-02},
+     GoldenSourceRadius,
+     false,
+     GoldenBacklitBottomNormal},
+    {"ClearCoat bottom normal away sphere",
+     ShadingModelCubeClearCoat,
+     GoldenFront,
+     1.0,
+     {3.114704948e-01, 2.847022233e-01, 2.847022233e-01},
+     GoldenSourceRadius,
+     false,
+     GoldenAwayBottomNormal},
 };
 
 // 대조 허용이다: CPU 참조(채널 2/255 + 2% — 24.5절과 같다), 두 경로(채널 8/255 + 2% — 32.3절 (b)),
@@ -150,6 +200,13 @@ constexpr double SkippedDrawVisibleColor = 4.0 * PathAbsoluteTolerance;
 constexpr uint32 MinimumOverlapPixels = 100;
 // 출력할 첫 어긋남 수다.
 constexpr uint32 PrintedMismatches = 3;
+// 장면 H(32.4절 RS9a2b2)다: 아래 법선 = 위 법선이면 D z·a는 정확히 128이다(Encode(n, n) = 128/255).
+// 출력 큐브는 z·a가 128에서 ShiftedCodeBytes보다 멀고, 아래 법선 켬 CPU 값이 끔 갈래와 참조 허용
+// 두 배보다 크게 다른(아래 법선이 결과를 바꾸는) 안쪽 픽셀이 큐브마다 MinimumBottomShiftedPixels
+// 이상이어야 한다(공허한 통과 방지).
+constexpr uint8 ClearCoatBottomNormalCenterByte = 128;
+constexpr int32 ShiftedCodeBytes = 4;
+constexpr uint32 MinimumBottomShiftedPixels = 50;
 
 // 세 값(x, y, z)의 단위 벡터다.
 Vec3d Normalized(const double* value) noexcept {
@@ -180,11 +237,14 @@ Vec3d ToDouble(const Vec3& value) noexcept {
     return Vec3d(value.x, value.y, value.z);
 }
 
-// 표면의 GBuffer 인코딩 입력이다(법선은 픽셀 CPU 법선).
+// 표면의 GBuffer 인코딩 입력이다(법선은 픽셀 CPU 법선). 아래 법선은 설정이 켜졌을 때 표면 값,
+// 아니면 픽셀 법선이다(셰이더 EvaluateMaterialClearCoatBottomNormal — 출력 없으면 픽셀 법선).
 render::GBufferSurface EncodedSurface(const ReferenceSurface& surface,
                                       const Vec3d& normal) noexcept {
     render::GBufferSurface encoded;
     encoded.normal = ToFloat(normal);
+    encoded.clearCoatBottomNormal =
+        ToFloat(surface.clearCoatBottomNormalEnabled ? surface.clearCoatBottomNormal : normal);
     encoded.baseColor = ToFloat(surface.baseColor);
     encoded.metallic = static_cast<float>(surface.metallic);
     encoded.specular = static_cast<float>(surface.specular);
@@ -198,11 +258,14 @@ render::GBufferSurface EncodedSurface(const ReferenceSurface& surface,
 }
 
 // Deferred가 보는 표면(GBuffer 양자화 — DecodeGBuffer(EncodeGBuffer))과 그 법선·GBuffer AO다.
+// 아래 법선 설정(surface.clearCoatBottomNormalEnabled)이 켜졌으면 아래 법선도 D z·a 왕복 값이다.
 ReferenceSurface QuantizedSurface(const ReferenceSurface& surface, const Vec3d& normal,
                                   Vec3d& quantizedNormal, double& gbufferAo) noexcept {
-    const render::GBufferSurface stored =
-        render::DecodeGBuffer(render::EncodeGBuffer(EncodedSurface(surface, normal)));
+    const bool bottomNormal = surface.clearCoatBottomNormalEnabled;
+    const render::GBufferSurface stored = render::DecodeGBuffer(
+        render::EncodeGBuffer(EncodedSurface(surface, normal), bottomNormal), bottomNormal);
     ReferenceSurface out = surface;
+    out.clearCoatBottomNormal = ToDouble(stored.clearCoatBottomNormal);
     out.baseColor = ToDouble(stored.baseColor);
     out.metallic = stored.metallic;
     out.specular = stored.specular;
@@ -249,12 +312,11 @@ bool Interior(const Array<ShadingModelPixel>& pixels, IntVec2 size, int32 x, int
     return true;
 }
 
-// 픽셀의 CPU 직접광 기여다(경로 0 Forward+ — 머티리얼 표면, 1 Deferred — GBuffer 양자화 표면).
-// shadow는 모든 광원에 거는 그림자 값이다(기본 그림자 없음).
-Vec3d ExpectedDirect(const ShadingModelSceneReadback& run, const ShadingModelPixel& pixel,
-                     uint32 path, uint32 lightMask,
-                     const ReferenceLightShadow& shadow = ReferenceLightShadow{}) noexcept {
-    const ReferenceSurface surface = ShadingModelCubeSurface(pixel.id / 8);
+// 표면 surface의 CPU 직접광 기여다(경로 0 Forward+ — 머티리얼 표면, 1 Deferred — GBuffer 양자화
+// 표면). shadow는 모든 광원에 거는 그림자 값이다. 장면 H는 끔 갈래 표면을 넘긴다.
+Vec3d ExpectedDirectOf(const ShadingModelSceneReadback& run, const ShadingModelPixel& pixel,
+                       const ReferenceSurface& surface, uint32 path, uint32 lightMask,
+                       const ReferenceLightShadow& shadow) noexcept {
     ReferenceSurface shaded = surface;
     Vec3d normal = pixel.normal;
     ReferenceLightingInputs inputs;
@@ -273,6 +335,14 @@ Vec3d ExpectedDirect(const ShadingModelSceneReadback& run, const ShadingModelPix
     }
 
     return total * run.view.preExposure;
+}
+
+// 픽셀의 CPU 직접광 기여다(표면은 ShadingModelPixelSurface — 기본 그림자 없음).
+Vec3d ExpectedDirect(const ShadingModelSceneReadback& run, const ShadingModelPixel& pixel,
+                     uint32 path, uint32 lightMask,
+                     const ReferenceLightShadow& shadow = ReferenceLightShadow{}) noexcept {
+    return ExpectedDirectOf(run, pixel, ShadingModelPixelSurface(run, pixel), path, lightMask,
+                            shadow);
 }
 
 double LightNoL(const ShadingModelSceneReadback& run, const ShadingModelPixel& pixel,
@@ -338,8 +408,9 @@ void CheckCustomData(const char* label, const ShadingModelSceneReadback& run,
             const usize index = static_cast<usize>(y) * run.size.x + x;
             const ShadingModelPixel& pixel = run.pixels[index];
             const uint32 cube = pixel.id / 8;
-            const render::GBufferTexels texels =
-                render::EncodeGBuffer(EncodedSurface(ShadingModelCubeSurface(cube), pixel.normal));
+            const render::GBufferTexels texels = render::EncodeGBuffer(
+                EncodedSurface(ShadingModelPixelSurface(run, pixel), pixel.normal),
+                run.clearCoatBottomNormal);
             bool same = true;
             for (uint32 channel = 0; channel < 4; ++channel) {
                 const int32 actual = run.gbufferD[index * 4 + channel];
@@ -415,7 +486,8 @@ void CheckDirect(const char* label, const ShadingModelSceneReadback& run,
             const Vec3d forward = ColorAt(run.directForward, index);
             const Vec3d deferred = ColorAt(run.directDeferred, index);
             const uint32 allLights = (1u << ShadingModelLightCount) - 1;
-            const Vec3d emissive = ShadingModelCubeSurface(cube).emissive * run.view.preExposure;
+            const Vec3d emissive =
+                ShadingModelPixelSurface(run, pixel).emissive * run.view.preExposure;
             const Vec3d expected[2] = {ExpectedDirect(run, pixel, 0, allLights) + emissive,
                                        ExpectedDirect(run, pixel, 1, allLights) + emissive};
             const Vec3d actual[2] = {forward, deferred};
@@ -688,6 +760,197 @@ ReferenceSurface ShadingModelCubeSurface(uint32 cube) noexcept {
     return surface;
 }
 
+ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
+                                          const ShadingModelPixel& pixel) noexcept {
+    const uint32 cube = pixel.id / 8;
+    ReferenceSurface surface =
+        ShadingModelCubeSurface(run.clearCoatNormalScene ? ShadingModelCubeClearCoat : cube);
+    if (!run.clearCoatBottomNormal || surface.shadingModel != ShadingModel::ClearCoat) {
+        return surface;
+    }
+
+    surface.clearCoatBottomNormalEnabled = true;
+    surface.clearCoatBottomNormal = pixel.normal;
+    if (run.clearCoatNormalScene && cube == ClearCoatNormalCubeOutput) {
+        const Vec3d bitangent = Cross(pixel.normal, pixel.tangent);
+        surface.clearCoatBottomNormal = (pixel.tangent * ClearCoatNormalTangentBottom[0] +
+                                         bitangent * ClearCoatNormalTangentBottom[1] +
+                                         pixel.normal * ClearCoatNormalTangentBottom[2])
+                                            .TryNormalize()
+                                            .Value();
+    }
+
+    return surface;
+}
+
+uint32 ShadingModelSceneCubeCount(const ShadingModelSceneReadback& run) noexcept {
+    return run.clearCoatNormalScene ? ClearCoatNormalCubeCount : ShadingModelCubeCount;
+}
+
+void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadback& run,
+                               ShadingModelSceneCheck check) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize colorBytes = pixelCount * 4 * sizeof(uint16);
+    const bool ready = run.present && run.clearCoatNormalScene && run.pixels.Size() == pixelCount &&
+                       run.directForward.Size() == colorBytes &&
+                       run.directDeferred.Size() == colorBytes &&
+                       (!run.deferredCustomData || run.gbufferD.Size() == pixelCount * 4);
+    check(ready, "scene H frames read back");
+    if (!ready) {
+        return;
+    }
+
+    check(run.clearCoatBottomNormal,
+          "the scene H cook enables the clear coat bottom normal shader setting");
+    check(run.deferredHasCustomData == run.deferredCustomData,
+          "scene H Deferred view creates GBuffer D when the format takes it");
+    uint32 compared[ClearCoatNormalCubeCount] = {};
+    uint32 front[ClearCoatNormalCubeCount] = {};
+    uint32 grazing[ClearCoatNormalCubeCount] = {};
+    uint32 shifted[ClearCoatNormalCubeCount] = {};
+    uint32 codeMismatches = 0;
+    uint32 centerMismatches = 0;
+    uint32 codeShifted = 0;
+    uint32 mismatches[2] = {};
+    uint32 pathMismatches = 0;
+    uint32 offMismatches = 0;
+    const uint32 allLights = (1u << ShadingModelLightCount) - 1;
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            if (!Interior(run.pixels, run.size, x, y)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            const uint32 cube = pixel.id / 8;
+            if (cube >= ClearCoatNormalCubeCount) {
+                continue;
+            }
+
+            ++compared[cube];
+            front[cube] += math::Max(LightNoL(run, pixel, ShadingModelLightDirectional),
+                                     LightNoL(run, pixel, ShadingModelLightPoint)) > FrontNoL
+                               ? 1u
+                               : 0u;
+            grazing[cube] += Dot(pixel.normal, pixel.toCamera) < GrazingNoV ? 1u : 0u;
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            if (run.deferredCustomData) {
+                // (a) D가 CPU 인코딩(아래 법선 켬)과 ±1이다. 출력 없는 큐브의 z·a는 정확히 128이다.
+                const render::GBufferTexels texels = render::EncodeGBuffer(
+                    EncodedSurface(surface, pixel.normal), run.clearCoatBottomNormal);
+                const uint8* stored = run.gbufferD.Data() + index * 4;
+                bool same = true;
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    same = same && math::Abs(static_cast<double>(
+                                       static_cast<int32>(stored[channel]) - texels.d[channel])) <=
+                                       CustomDataByteTolerance;
+                }
+
+                if (!same && codeMismatches++ < PrintedMismatches) {
+                    printf("    %s scene H GBuffer D (%d, %d) cube %u = (%u, %u, %u, %u), expected "
+                           "(%u, %u, %u, %u)\n",
+                           label, x, y, cube, stored[0], stored[1], stored[2], stored[3],
+                           texels.d[0], texels.d[1], texels.d[2], texels.d[3]);
+                }
+
+                const int32 shiftZ =
+                    static_cast<int32>(stored[2]) - ClearCoatBottomNormalCenterByte;
+                const int32 shiftA =
+                    static_cast<int32>(stored[3]) - ClearCoatBottomNormalCenterByte;
+                if (cube == ClearCoatNormalCubeNoOutput) {
+                    centerMismatches += shiftZ != 0 || shiftA != 0 ? 1u : 0u;
+                } else {
+                    codeShifted += math::Abs(static_cast<double>(shiftZ)) > ShiftedCodeBytes ||
+                                           math::Abs(static_cast<double>(shiftA)) > ShiftedCodeBytes
+                                       ? 1u
+                                       : 0u;
+                }
+            }
+
+            // (b)(c) 두 경로가 CPU 참조(아래 법선 켬 — Deferred는 D z·a 왕복 아래 법선)와 같다.
+            const Vec3d forward = ColorAt(run.directForward, index);
+            const Vec3d deferred = ColorAt(run.directDeferred, index);
+            const Vec3d emissive = surface.emissive * run.view.preExposure;
+            const ReferenceLightShadow unshadowed;
+            const Vec3d expected[2] = {
+                ExpectedDirectOf(run, pixel, surface, 0, allLights, unshadowed) + emissive,
+                ExpectedDirectOf(run, pixel, surface, 1, allLights, unshadowed) + emissive};
+            const Vec3d actual[2] = {forward, deferred};
+            for (uint32 path = 0; path < 2; ++path) {
+                if (path == 1 && !run.deferredCustomData) {
+                    continue;
+                }
+
+                if (!Within(actual[path], expected[path], ReferenceAbsoluteTolerance,
+                            ReferenceRelativeTolerance) &&
+                    mismatches[path]++ < PrintedMismatches) {
+                    printf("    %s scene H %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU (%.5f, "
+                           "%.5f, %.5f)\n",
+                           label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual[path].x,
+                           actual[path].y, actual[path].z, expected[path].x, expected[path].y,
+                           expected[path].z);
+                }
+            }
+
+            if (run.deferredCustomData) {
+                pathMismatches +=
+                    Within(deferred, forward, PathAbsoluteTolerance, PathRelativeTolerance) ? 0u
+                                                                                            : 1u;
+            }
+
+            // 아래 법선을 끈 같은 표면(UE r.ClearCoatNormal 0 갈래)이다. 출력 큐브는 결과가 달라야
+            // 하고, 출력 없는 큐브는 위층 Newton·아래 층 saturate 차이뿐이라 참조 허용 안이다.
+            ReferenceSurface off = surface;
+            off.clearCoatBottomNormalEnabled = false;
+            const Vec3d offExpected =
+                ExpectedDirectOf(run, pixel, off, 0, allLights, unshadowed) + emissive;
+            shifted[cube] += Within(expected[0], offExpected, 2.0 * ReferenceAbsoluteTolerance,
+                                    2.0 * ReferenceRelativeTolerance)
+                                 ? 0u
+                                 : 1u;
+            if (cube == ClearCoatNormalCubeNoOutput) {
+                offMismatches += Within(forward, offExpected, ReferenceAbsoluteTolerance,
+                                        ReferenceRelativeTolerance)
+                                     ? 0u
+                                     : 1u;
+            }
+        }
+    }
+
+    printf("    %s scene H direct: compared %u %u, front %u %u, grazing %u %u, bottom shifted %u "
+           "%u, D code %u/%u/%u, mismatches %u/%u, path %u, off %u\n",
+           label, compared[0], compared[1], front[0], front[1], grazing[0], grazing[1], shifted[0],
+           shifted[1], codeMismatches, centerMismatches, codeShifted, mismatches[0], mismatches[1],
+           pathMismatches, offMismatches);
+    bool covered = true;
+    for (uint32 cube = 0; cube < ClearCoatNormalCubeCount; ++cube) {
+        covered =
+            covered && compared[cube] >= MinimumCubePixels && front[cube] >= MinimumFrontPixels;
+    }
+
+    covered = covered && grazing[ClearCoatNormalCubeOutput] >= MinimumCubeGrazingPixels;
+    check(covered, "scene H compares front and grazing pixels of both cubes");
+    if (run.deferredCustomData) {
+        check(codeMismatches == 0,
+              "scene H GBuffer D matches the CPU encoding with the bottom normal (z, a)");
+        check(centerMismatches == 0,
+              "scene H GBuffer D z and a are 128 without a bottom normal output");
+        check(codeShifted >= MinimumCubePixels,
+              "scene H GBuffer D z and a carry the bottom normal output");
+        check(mismatches[1] == 0, "scene H Deferred direct lighting matches the CPU reference with "
+                                  "the decoded bottom normal");
+        check(pathMismatches == 0, "scene H Forward+ and Deferred direct lighting match");
+    }
+
+    check(mismatches[0] == 0,
+          "scene H Forward+ direct lighting matches the CPU reference with the bottom normal");
+    check(shifted[ClearCoatNormalCubeOutput] >= MinimumBottomShiftedPixels,
+          "scene H bottom normal output visibly changes the direct lighting");
+    check(offMismatches == 0, "scene H cube without a bottom normal output matches the CPU "
+                              "reference without the setting within tolerance");
+}
+
 void CheckShadingModelReferenceGolden(ShadingModelSceneCheck check) noexcept {
     const Vec3d normal(0.0, 0.0, 1.0);
     const Vec3d view = Normalized(GoldenView);
@@ -705,6 +968,11 @@ void CheckShadingModelReferenceGolden(ShadingModelSceneCheck check) noexcept {
             surface.roughness = GoldenOutOfRangeRoughness;
             surface.customData0 = GoldenOutOfRangeCoat;
             surface.customData1 = GoldenOutOfRangeCoatRoughness;
+        }
+
+        if (golden.bottomNormal != nullptr) {
+            surface.clearCoatBottomNormalEnabled = true;
+            surface.clearCoatBottomNormal = Normalized(golden.bottomNormal);
         }
 
         const Vec3d value = ReferenceLightContribution(surface, Vec3d(), normal, view, light,

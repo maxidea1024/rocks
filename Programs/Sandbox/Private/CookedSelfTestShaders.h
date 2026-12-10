@@ -27,6 +27,11 @@ namespace sandbox {
 // 매니페스트가 없으면 false다.
 bool FindTestContentCook(rocks::String& root) noexcept;
 
+// ClearCoat 아래 법선 시험 콘텐츠 쿠킹 루트(<엔진>/../Programs/Sandbox/TestContentClearCoatNormal/
+// Saved/Cooked/<실행 프로파일> — 프로젝트 셰이더 설정 clearCoatBottomNormal 켬, Renderer 32.4절
+// RS9a2)를 root에 둔다. 매니페스트가 없으면 false다.
+bool FindClearCoatNormalCook(rocks::String& root) noexcept;
+
 class CookedSelfTestShaders {
 public:
     // 엔진 쿠킹 루트의 호스트다. 처음 부르면 준비한다(로더 스레드).
@@ -35,6 +40,10 @@ public:
     // 시험 콘텐츠 쿠킹 루트(FindTestContentCook)의 호스트다(엔진·Project 라이브러리 — Renderer
     // 23.5절 RS0b3 self-test 4부). 처음 부르면 준비한다.
     static CookedSelfTestShaders& TestContent() noexcept;
+
+    // ClearCoat 아래 법선 시험 콘텐츠 쿠킹 루트(FindClearCoatNormalCook)의 호스트다(Renderer
+    // 32.4절 RS9a2). 처음 부르면 준비한다.
+    static CookedSelfTestShaders& ClearCoatNormalContent() noexcept;
 
     CookedSelfTestShaders(const CookedSelfTestShaders&) = delete;
     CookedSelfTestShaders& operator=(const CookedSelfTestShaders&) = delete;
@@ -64,8 +73,9 @@ public:
 
 private:
     explicit CookedSelfTestShaders(rocks::Allocator& allocator) noexcept;
-    // root가 비었으면 엔진 쿠킹 루트를 쓴다.
-    void Prepare(bool testContent) noexcept;
+    // project가 null이면 엔진 쿠킹 루트, 아니면 엔진 디렉터리 기준 프로젝트의 쿠킹 루트(project는
+    // "Programs/Sandbox/<폴더>" — 이유 문구에도 쓴다)를 쓴다.
+    void Prepare(const char* project) noexcept;
 
     // 이유 버퍼 byte 수다.
     static constexpr rocks::usize ReasonBytes = 512;

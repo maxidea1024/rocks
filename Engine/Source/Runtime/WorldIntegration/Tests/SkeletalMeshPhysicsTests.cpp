@@ -84,8 +84,9 @@ TEST(SkeletalPhysics_CreatesBodiesFromPhysicsAsset) {
 }
 
 // 컴포넌트가 시뮬레이션하면 Default body도 시뮬레이션한다(무게 0). Simulated·Default body는
-// 떨어지고 Kinematic body는 제자리다. 응답 Disabled body는 질의에 맞지 않고, 맞은 body hit는
-// item·뼈 이름을 나른다.
+// 떨어진다. Kinematic body는 루트 body를 따라 움직이는 컴포넌트의 애니메이션 pose를 따라가 함께
+// 내려간다(PH9d2 — UE SyncComponentToRBPhysics·UpdateKinematicBonesToAnim). 응답 Disabled body는
+// 질의에 맞지 않고, 맞은 body hit는 item·뼈 이름을 나른다.
 TEST(SkeletalPhysics_MotionAndBodyCollision) {
     Ragdoll rig;
     REQUIRE(rig.ready);
@@ -117,7 +118,10 @@ TEST(SkeletalPhysics_MotionAndBodyCollision) {
     rig.Frames(FallFrames);
     CHECK(rig.Read(bodies[RootBody]).location.z < -BodyRadius);
     CHECK(rig.Read(bodies[ArmBody]).location.z < -BodyRadius);
-    CHECK(Near(rig.Read(bodies[HandBody]).location.z, 0.0));
+    CHECK(rig.Read(bodies[HandBody]).location.z < -BodyRadius);
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.WorldLocation().z < -BodyRadius);
+    });
 }
 
 // body 중력은 body와 컴포넌트 값의 AND다(UE InitBodies): 컴포넌트 중력을 끄면 시뮬레이션하는

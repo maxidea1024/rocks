@@ -2100,6 +2100,7 @@ Result<void> SourceWriter::Surface() noexcept {
         {IrEntry::Surface, "CustomData1", "s.customData1"},
         {IrEntry::Surface, "ShadingModel", "s.shadingModel"},
         {IrEntry::Surface, "AmbientOcclusion", "s.ambientOcclusion"},
+        {IrEntry::Surface, "SubsurfaceProfile", "s.subsurfaceProfile"},
         {IrEntry::Surface, "SurfaceOpacity", "s.opacity"},
         {IrEntry::Opacity, "Opacity", "s.opacity"},
         {IrEntry::OpacityMask, "OpacityMask", "s.opacityMask"},
@@ -2337,6 +2338,16 @@ Result<void> SourceWriter::Run() noexcept {
     const bool usesOffset = !IsZero(FindResult(IrEntry::Vertex, "WorldPositionOffset"));
     const bool usesDepthOffset = !IsZero(FindResult(IrEntry::PixelDepthOffset, "PixelDepthOffset"));
     if (auto defined = Flag("MATERIAL_TWO_SIDED", traits_.twoSided); !defined) {
+        return defined;
+    }
+
+    // tangent 공간 노멀인가(UE MATERIAL_TANGENTSPACENORMAL — MaterialShared.cpp
+    // FMaterialResource::IsTangentSpaceNormal, traits만 본다)다. 노멀 계열 custom 출력은 원값이라
+    // 엔진 원문이 이 정의로 world로 바꾼다(ClearCoat 아래 법선 — Renderer 32.4절 RS9a2).
+    // "DeferredDecal은 늘 tangent 공간" 규칙은 Normal 입력 변환(번역기
+    // FHLSLMaterialTranslator::IsTangentSpaceNormal — LoweringContext)에만 있다.
+    if (auto defined = Flag("MATERIAL_TANGENT_SPACE_NORMAL", traits_.tangentSpaceNormal);
+        !defined) {
         return defined;
     }
 

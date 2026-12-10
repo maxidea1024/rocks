@@ -540,6 +540,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::GlassSurfaceWidget::shapeAsset_",
+      "id": "0500a10e43cd4aa5a11ae928f45402a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::GlassSurfaceWidget::shapeImage_",
+      "id": "a5e16aa018fb4076b4aca2f4ec5910ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::GridPanelWidget::columnFill_",
       "id": "bb0f12afe21e493a8c3ffe18a20a7c84",
       "aliases": [],

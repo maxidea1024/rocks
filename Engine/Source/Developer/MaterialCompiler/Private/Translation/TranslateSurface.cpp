@@ -21,9 +21,9 @@ namespace {
 // 칸마다의 Surface 진입점 결과 slot이다(SurfaceField 순서 — 생성 원문이 칸 이름으로 바꾼다).
 // opacity는 Opacity 진입점과 다른 slot이다(SSS 칸 — 6.11절).
 constexpr StringView SurfaceSlotNames[SurfaceFieldCount] = {
-    "BaseColor",   "Metallic",       "Specular",     "Roughness",       "Anisotropy",
-    "Emissive",    "Normal",         "Tangent",      "SubsurfaceColor", "CustomData0",
-    "CustomData1", "SurfaceOpacity", "ShadingModel", "AmbientOcclusion"};
+    "BaseColor",   "Metallic",       "Specular",     "Roughness",        "Anisotropy",
+    "Emissive",    "Normal",         "Tangent",      "SubsurfaceColor",  "CustomData0",
+    "CustomData1", "SurfaceOpacity", "ShadingModel", "AmbientOcclusion", "SubsurfaceProfile"};
 
 // saturate하는 칸이다(UE MaterialTemplate 고전 속성 — MT:3778–4146).
 bool SaturatedField(SurfaceField field) noexcept {
@@ -66,6 +66,10 @@ bool UsageFitsDomain(const SurfaceRecord& record, MaterialDomain domain) noexcep
 }
 
 constexpr uint32 UnlitShadingModelBit = 1u << static_cast<uint32>(rocks::ShadingModel::Unlit);
+// subsurface profile 칸을 읽는 shading model이다(Renderer 32.6.5절 — UE bSupportDefaultSSSProfile).
+constexpr uint32 ProfileShadingModelBits =
+    (1u << static_cast<uint32>(rocks::ShadingModel::SubsurfaceProfile)) |
+    (1u << static_cast<uint32>(rocks::ShadingModel::Eye));
 
 bool IsSurfaceTranslucent(BlendMode mode) noexcept {
     return mode != BlendMode::Opaque && mode != BlendMode::Masked;
@@ -382,6 +386,28 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         }
     }
 
+    // shading model 집합(UE ShadingModelsFromCompilation): static으로 닿는 상수의 합집합이다.
+    auto reached = ReachableShadingModels(builder_, exported.Field(SurfaceField::ShadingModel));
+    if (!reached) {
+        return Result<void>::Failure(reached.Error());
+    }
+
+    shadingModels_ = reached.Value();
+
+    // profile을 읽는 모델에 닿는데 profile 칸이 없으면(속성이 빈 고전·Eye) 머티리얼 기본
+    // profile이다(UE bSupportDefaultSSSProfile). 닿지 않으면 칸을 내지 않는다(읽는 모델이 없는
+    // 상수를 만들지 않는다).
+    if ((shadingModels_ & ProfileShadingModelBits) == 0) {
+        exported.Field(SurfaceField::SubsurfaceProfile) = NoIrValue;
+    } else if (exported.Field(SurfaceField::SubsurfaceProfile) == NoIrValue) {
+        auto profile = builder_.SubsurfaceProfile(Guid{});
+        if (!profile) {
+            return Result<void>::Failure(profile.Error());
+        }
+
+        exported.Field(SurfaceField::SubsurfaceProfile) = profile.Value();
+    }
+
     for (usize index = 0; index < SurfaceFieldCount; ++index) {
         const IrValueId value = exported.fields[index];
         if (value == NoIrValue) {
@@ -426,14 +452,6 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
             return added;
         }
     }
-
-    // shading model 집합(UE ShadingModelsFromCompilation): static으로 닿는 상수의 합집합이다.
-    auto reached = ReachableShadingModels(builder_, exported.Field(SurfaceField::ShadingModel));
-    if (!reached) {
-        return Result<void>::Failure(reached.Error());
-    }
-
-    shadingModels_ = reached.Value();
 
     // AO는 lit shading model만 쓴다(UE Material.cpp:7929–7930 — Unlit 하나면 비활성, V5).
     if (shadingModels_ == UnlitShadingModelBit) {

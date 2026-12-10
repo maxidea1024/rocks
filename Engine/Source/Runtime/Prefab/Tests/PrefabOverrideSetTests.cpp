@@ -27,6 +27,9 @@ constexpr Guid NodeB{0x0a00000000000001ull, 2};
 constexpr Guid NodeC{0x0a00000000000001ull, 3};
 constexpr Guid NodeAdded{0x0a00000000000001ull, 4};
 constexpr Guid NodeAddedPart{0x0a00000000000001ull, 5};
+constexpr Guid NodeNested{0x0a00000000000001ull, 6};
+constexpr Guid NodeLate{0x0a00000000000001ull, 7};
+constexpr Guid NestedPrefab{0x0e00000000000001ull, 1};
 constexpr Guid FieldOne{0x0f00000000000001ull, 1};
 constexpr Guid FieldTwo{0x0f00000000000001ull, 2};
 constexpr Guid FieldThree{0x0f00000000000001ull, 3};
@@ -189,8 +192,9 @@ bool AddedCountMismatch(PrefabOverrideSet& set) noexcept {
     return true;
 }
 
+// 추가 노드 주소는 경로가 비어 있다(원형 노드 주소만 중첩 경로를 갖는다 — 15.3절).
 bool NestedPath(PrefabOverrideSet& set) noexcept {
-    return set.addresses[0].instancePath.TryPushBack(NodeB).IsOk();
+    return set.addresses[3].instancePath.TryPushBack(NodeB).IsOk();
 }
 
 bool ValueAddressZero(PrefabOverrideSet& set) noexcept {
@@ -482,6 +486,28 @@ bool Unchanged(PrefabOverrideSet&) noexcept {
     return true;
 }
 
+// 추가 중첩 인스턴스 노드(NodeNested — 주소 6)를 덧붙인다.
+bool AddNestedInstance(PrefabOverrideSet& set, Allocator& allocator) noexcept {
+    PrefabAddedNode node(allocator);
+    node.kind = PrefabAddedNodeKind::NestedInstance;
+    node.prefab.asset = AssetId{NestedPrefab};
+    node.transform.translation = Vec3d(10.0, 0.0, 0.0);
+    return AddAddress(set, allocator, NodeNested) && set.added.TryPushBack(Move(node)).IsOk();
+}
+
+// 집합에 path를 단 원형 노드 주소 index의 경로를 path로 바꾼다.
+bool SetAddressPath(PrefabOverrideSet& set, usize index, Span<const Guid> path) noexcept {
+    return PutPath(set.addresses[index].instancePath, path);
+}
+
+// 유효 집합 + 추가 중첩 인스턴스에 mutate를 적용해 Caller로 검증한 결과다.
+template <class Mutate>
+Verdict JudgeNested(Allocator& allocator, PrefabOverrideSource source, Mutate&& mutate) noexcept {
+    return Judge(allocator, source, [&](PrefabOverrideSet& set) noexcept {
+        return AddNestedInstance(set, allocator) && mutate(set);
+    });
+}
+
 // 집합 하나를 둔 World다(Name 칸 왕복에 NamePool이 필요하다).
 struct OverrideWorld {
     OverrideWorld() noexcept : types(allocator), modules(types, allocator), names(allocator) {
@@ -676,6 +702,200 @@ TEST(PrefabOverrideSet_LimitExceeded) {
 
     CHECK(matched == 7);
     static_assert(MaxPrefabOverrides == MaxPrefabOverrideAddresses);
+}
+
+// instancePath 규칙(15.3절): 원형 노드 주소는 MaxPrefabNestingDepth까지 원소 0 없이 경로를
+// 갖고(넘거나 0이면 형식 위반), 추가 노드 주소는 빈 경로이며, 중복은 (경로, NodeGuid) 쌍이다.
+// NestedInstance 추가 노드는 prefab·transform만 쓰고, 값·key 항목과 Object 부모가 될 수 없다.
+TEST(PrefabOverrideSet_InstancePathRules) {
+    SystemAllocator allocator;
+    auto expectFor = [](PrefabOverrideSource source, AssetDiagnosticCode caller) noexcept {
+        Verdict verdict;
+        const bool loaded = source == PrefabOverrideSource::Loaded;
+        verdict.error = loaded ? ErrorCode::CorruptData : ErrorCode::InvalidArgument;
+        verdict.code = loaded && caller == AssetDiagnosticCode::PrefabOverridePathInvalid
+                           ? AssetDiagnosticCode::CorruptPackage
+                           : caller;
+        return verdict;
+    };
+    auto same = [](const Verdict& left, const Verdict& right) noexcept {
+        return left.error == right.error && left.code == right.code;
+    };
+    const PrefabOverrideSource sources[] = {PrefabOverrideSource::Caller,
+                                            PrefabOverrideSource::Loaded};
+    for (const PrefabOverrideSource source : sources) {
+        const Verdict malformed = expectFor(source, AssetDiagnosticCode::PrefabOverridePathInvalid);
+        const Verdict duplicate = expectFor(source, AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+
+        // 경로 길이: MaxPrefabNestingDepth는 통과, 하나 더하면 위반.
+        Guid deep[MaxPrefabNestingDepth + 1];
+        for (uint32 index = 0; index <= MaxPrefabNestingDepth; ++index) {
+            deep[index] = Guid{0x0c00000000000001ull, index + 1};
+        }
+
+        CHECK(same(Judge(allocator, source,
+                         [&](PrefabOverrideSet& set) noexcept {
+                             return SetAddressPath(set, 0,
+                                                   Span<const Guid>(deep, MaxPrefabNestingDepth));
+                         }),
+                   Verdict{}));
+        CHECK(same(Judge(allocator, source,
+                         [&](PrefabOverrideSet& set) noexcept {
+                             return SetAddressPath(set, 0, Span<const Guid>(deep));
+                         }),
+                   malformed));
+        // 0 원소.
+        CHECK(same(Judge(allocator, source,
+                         [&](PrefabOverrideSet& set) noexcept {
+                             const Guid zero[] = {NodeC, Guid{}};
+                             return SetAddressPath(set, 1, zero);
+                         }),
+                   malformed));
+        // 추가 노드 주소의 경로.
+        CHECK(same(Judge(allocator, source, &NestedPath), malformed));
+        CHECK(same(JudgeNested(allocator, source,
+                               [&](PrefabOverrideSet& set) noexcept {
+                                   const Guid path[] = {NodeA};
+                                   return SetAddressPath(set, 5, path);
+                               }),
+                   malformed));
+        // 경로 첫 원소가 같은 집합의 추가 노드면 NestedInstance여야 한다(추가 Object 안은 위반).
+        CHECK(same(JudgeNested(allocator, source,
+                               [&](PrefabOverrideSet& set) noexcept {
+                                   const Guid path[] = {NodeNested};
+                                   return SetAddressPath(set, 2, path);
+                               }),
+                   Verdict{}));
+        CHECK(same(Judge(allocator, source,
+                         [&](PrefabOverrideSet& set) noexcept {
+                             const Guid path[] = {NodeAdded};
+                             return SetAddressPath(set, 2, path);
+                         }),
+                   malformed));
+        // 같은 NodeGuid라도 경로가 다르면 다른 주소, 경로까지 같으면 중복.
+        const Guid inner[] = {NodeC};
+        CHECK(same(Judge(allocator, source,
+                         [&](PrefabOverrideSet& set) noexcept {
+                             set.addresses[1].node = NodeA;
+                             return SetAddressPath(set, 1, inner);
+                         }),
+                   Verdict{}));
+        CHECK(same(Judge(allocator, source,
+                         [&](PrefabOverrideSet& set) noexcept {
+                             set.addresses[1].node = NodeA;
+                             return SetAddressPath(set, 0, inner) && SetAddressPath(set, 1, inner);
+                         }),
+                   duplicate));
+
+        // NestedInstance 모양: 그대로는 통과, 칸 하나라도 어기면 위반.
+        CHECK(same(JudgeNested(allocator, source, &Unchanged), Verdict{}));
+        using NestedMutation = bool (*)(PrefabOverrideSet&) noexcept;
+        const NestedMutation nestedCases[] = {
+            [](PrefabOverrideSet& set) noexcept {
+                set.added[2].parent = 1;
+                return true;
+            },
+            [](PrefabOverrideSet& set) noexcept {
+                set.added[2].type = TypeFirst;
+                return true;
+            },
+            [](PrefabOverrideSet& set) noexcept {
+                set.added[2].subobject = SubobjectPart;
+                return true;
+            },
+            [](PrefabOverrideSet& set) noexcept {
+                set.added[2].name = StructuralName();
+                return true;
+            },
+            [](PrefabOverrideSet& set) noexcept {
+                set.added[2].schemaVersion = 1;
+                return true;
+            },
+            [](PrefabOverrideSet& set) noexcept {
+                return set.added[2].record.TryPushBack(uint8{1}).IsOk();
+            },
+            [](PrefabOverrideSet& set) noexcept {
+                set.added[2].prefab.asset = AssetId{};
+                return true;
+            },
+            [](PrefabOverrideSet& set) noexcept {
+                set.added[2].transform.rotation.w = 2.0;
+                return true;
+            },
+            // Object·DeclaredSubobject는 prefab null·transform 기본값이다.
+            [](PrefabOverrideSet& set) noexcept {
+                set.added[0].prefab.asset = AssetId{NestedPrefab};
+                return true;
+            },
+            [](PrefabOverrideSet& set) noexcept {
+                set.added[1].transform.translation.x = 1.0;
+                return true;
+            },
+            // 값·key 항목은 중첩 인스턴스(주소 6)를 가리킬 수 없다.
+            [](PrefabOverrideSet& set) noexcept {
+                const Guid one[] = {FieldOne};
+                return AddValue(set, set.values.GetAllocator(), 6, one, 1);
+            },
+            [](PrefabOverrideSet& set) noexcept {
+                const Guid map[] = {FieldMap};
+                return AddKey(set, set.keys.GetAllocator(), 6, map, 1, true);
+            },
+            // 중첩 인스턴스는 Object의 부모가 될 수 없다.
+            [](PrefabOverrideSet& set) noexcept {
+                Allocator& nodes = set.added.GetAllocator();
+                if (!AddAddress(set, nodes, NodeLate) ||
+                    !AddNode(set, nodes, PrefabAddedNodeKind::Object, 6, TypeFirst, Guid{})) {
+                    return false;
+                }
+
+                set.added[3].name = StructuralName();
+                return true;
+            },
+        };
+        for (usize index = 0; index < sizeof(nestedCases) / sizeof(nestedCases[0]); ++index) {
+            if (!same(JudgeNested(allocator, source, nestedCases[index]), malformed)) {
+                test::RecordFailure("NestedInstance shape", __FILE__, __LINE__);
+            }
+        }
+    }
+
+    // struct Record 왕복: NestedInstance의 prefab·transform과 경로 있는 주소가 같은 byte로
+    // 돌아온다.
+    OverrideWorld fixture;
+    REQUIRE(fixture.registered);
+    ObjectRegistry& registry = fixture.world->Objects();
+    const ObjectAccessContext access = fixture.world->Access();
+    auto lease =
+        fixture.types.AcquireValueType(GeneratedType<PrefabOverrideSet>::Id(), TypeKind::Struct);
+    REQUIRE(lease);
+    auto child = fixture.names.TryIntern("Child");
+    REQUIRE(child);
+    PrefabOverrideSet source(fixture.allocator);
+    const Guid inner[] = {NodeC};
+    REQUIRE(FillValid(source, fixture.allocator, child.Value()) &&
+            AddNestedInstance(source, fixture.allocator) && SetAddressPath(source, 1, inner));
+    auto first = SaveStructRecord(fixture.allocator, registry, access, lease.Value(), &source);
+    REQUIRE(first);
+    PrefabOverrideSet loaded(registry.ObjectAllocator());
+    REQUIRE(LoadStructRecord(fixture.allocator, registry, access, first.Value().View(),
+                             lease.Value(), &loaded));
+    CHECK(ValidatePrefabOverrideSet(fixture.allocator, loaded, PrefabOverrideSource::Loaded));
+    REQUIRE(loaded.added.Size() == 3 && loaded.addresses.Size() == 6);
+    CHECK(loaded.added[2].kind == PrefabAddedNodeKind::NestedInstance);
+    CHECK(loaded.added[2].prefab.asset == AssetId{NestedPrefab});
+    CHECK(loaded.added[2].transform.translation == Vec3d(10.0, 0.0, 0.0));
+    CHECK(loaded.addresses[1].instancePath.Size() == 1 &&
+          loaded.addresses[1].instancePath[0] == NodeC);
+    auto second = SaveStructRecord(fixture.allocator, registry, access, lease.Value(), &loaded);
+    REQUIRE(second);
+    CHECK(SameBytes(second.Value().View(), first.Value().View()));
+
+    // 깊은 사본도 새 칸을 옮긴다.
+    PrefabOverrideSet copy(fixture.allocator);
+    REQUIRE(CopyPrefabOverrideSet(source, copy));
+    CHECK(copy.added[2].prefab.asset == AssetId{NestedPrefab} &&
+          copy.added[2].transform.translation == Vec3d(10.0, 0.0, 0.0));
+    CHECK(copy.addresses[1].instancePath.Size() == 1);
 }
 
 // struct Record 왕복: 저장 → 읽기 → 저장이 같은 byte이고 읽은 집합은 Loaded 검증을 통과한다.

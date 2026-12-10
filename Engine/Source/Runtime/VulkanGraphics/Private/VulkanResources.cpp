@@ -567,6 +567,8 @@ VulkanDevice::TextureDescCheck VulkanDevice::CheckTextureDesc(const TextureDesc&
         desc.mipLevels > MaxMipLevels || (attachment ? pixelBytes != 0 : pixelBytes != size) ||
         (depthTarget && !depth)) {
         check.code = ErrorCode::InvalidArgument;
+        check.detail = "texture extent, block alignment, mip count, initial data size or depth "
+                       "usage is invalid";
         return check;
     }
 

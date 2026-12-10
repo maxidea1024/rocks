@@ -6,7 +6,8 @@
 //   C RGBA8UnormSrgb rgb = base color(형식이 sRGB 인코딩), a = 머티리얼 AO
 //   D RGBA8Unorm    custom data(GBuffer D 모델만 — 32.3절 RS9a1, UE SetGBufferForShadingModel 배치):
 //                   Subsurface·TwoSidedFoliage rgb = sqrt(subsurfaceColor), a = opacity,
-//                   ClearCoat (customData0, customData1, 0, 0), Cloth rgb = sqrt(fuzz 색), a = customData0
+//                   ClearCoat (customData0, customData1, 0, 0) — CLEAR_COAT_BOTTOM_NORMAL이면 z·a = 아래 법선
+//                   차이(Shading/ClearCoatBottomNormal.rsh, 32.4절 RS9a2), Cloth rgb = sqrt(fuzz 색), a = customData0
 // UNORM 형식이 [0, 1]로 자른다. Unlit은 A = 0, B = (0, 0, 0, Unlit), C = 0이다. D는 GBuffer D 모델이
 // 아닌 픽셀에서 읽지 않는다(UE HasCustomGBufferData ? D : 0). 같은 식의 C++(Renderer/GBufferEncoding.h)가
 // 양자화까지 흉내 내 시험·self-test 참조가 된다.
@@ -18,6 +19,7 @@
 #pragma once
 
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
+#include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 
 // shading model 칸의 bit mask(4 bit — RenderData MaxShadingModelCount)와 B.a의 정수 배율이다.
 static const uint GBufferShadingModelMask = 0xFu;
@@ -57,15 +59,21 @@ float3 DecodeSubsurfaceColor(float3 encoded) {
 }
 
 // 표면의 D 칸 값이다(UE SetGBufferForShadingModel — ShadingModelsMaterial.ush:48–160, 표면은
-// ApplyShadingModelSurfaceRules를 거친 값). GBuffer D 모델이 아니면 0이다.
-float4 EncodeGBufferCustomData(SurfaceAttributes surface) {
+// ApplyShadingModelSurfaceRules를 거친 값). GBuffer D 모델이 아니면 0이다. topNormal은 GBuffer A에 쓰는 픽셀
+// 법선(양자화 전 — ClearCoat 아래 법선 차이의 기준)이다.
+float4 EncodeGBufferCustomData(SurfaceAttributes surface, float3 topNormal) {
     if (surface.shadingModel == ShadingModelSubsurface || surface.shadingModel == ShadingModelTwoSidedFoliage) {
         return float4(EncodeSubsurfaceColor(surface.subsurfaceColor), surface.opacity);
     }
 
     if (surface.shadingModel == ShadingModelClearCoat) {
-        // 아래 법선(z·a)은 r.ClearCoatNormal 0(UE 기본)이라 쓰지 않는다(RS9a2).
+#if CLEAR_COAT_BOTTOM_NORMAL
+        // UE ShadingModelsMaterial.ush:102–121 — CustomData.a = oct3.x, CustomData.z = oct3.y.
+        const float2 bottom = EncodeClearCoatBottomNormal(surface.clearCoatBottomNormal, topNormal);
+        return float4(surface.customData0, surface.customData1, bottom.y, bottom.x);
+#else
         return float4(surface.customData0, surface.customData1, 0.0, 0.0);
+#endif
     }
 
     if (surface.shadingModel == ShadingModelCloth) {
@@ -128,6 +136,7 @@ SurfaceAttributes GBufferSurfaceAttributes(GBufferData data) {
     surface.normal = data.normal;
     surface.ambientOcclusion = data.ambientOcclusion;
     surface.shadingModel = data.shadingModel;
+    surface.clearCoatBottomNormal = data.normal;
     // D 칸을 표면 필드로 되돌린다(EncodeGBufferCustomData의 역).
     if (data.shadingModel == ShadingModelSubsurface || data.shadingModel == ShadingModelTwoSidedFoliage) {
         surface.subsurfaceColor = DecodeSubsurfaceColor(data.customData.rgb);
@@ -135,6 +144,10 @@ SurfaceAttributes GBufferSurfaceAttributes(GBufferData data) {
     } else if (data.shadingModel == ShadingModelClearCoat) {
         surface.customData0 = data.customData.x;
         surface.customData1 = data.customData.y;
+#if CLEAR_COAT_BOTTOM_NORMAL
+        // UE GetClearCoatBottomNormal — 위 법선은 GBuffer A에서 해독한 법선이다.
+        surface.clearCoatBottomNormal = DecodeClearCoatBottomNormal(data.customData.wz, data.normal);
+#endif
     } else if (data.shadingModel == ShadingModelCloth) {
         surface.subsurfaceColor = DecodeSubsurfaceColor(data.customData.rgb);
         surface.customData0 = data.customData.a;

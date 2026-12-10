@@ -367,6 +367,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialInstance::layerSubsurfaceProfiles",
+      "id": "9c86b2afacdb439b940b46950f3886a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialInstance::layerTextures",
       "id": "ce0beccad0fa461e870a47180265b2e3",
       "aliases": [],
@@ -383,6 +390,13 @@
       "kind": "field",
       "name": "rocks::MaterialInstance::overridePhysicalMaterial",
       "id": "ee82bdd2be0940499464053f1894a528",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialInstance::overrideSubsurfaceProfile",
+      "id": "20d50489353748a895d0d9a440ac889d",
       "aliases": [],
       "retired": false
     },
@@ -745,6 +759,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SubsurfaceProfile::settings",
+      "id": "02b3169ad91b40e0b0d4d1fbf167aaa4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureParameterOverride::key",
       "id": "0ce18d8a2159477cb290ecc29c88a50f",
       "aliases": [],
@@ -880,6 +901,13 @@
       "kind": "type",
       "name": "rocks::ParameterCollection",
       "id": "f2044d950d68439386fb082d74660057",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SubsurfaceProfile",
+      "id": "a962e2401b5c40dabe751b7bece19372",
       "aliases": [],
       "retired": false
     },

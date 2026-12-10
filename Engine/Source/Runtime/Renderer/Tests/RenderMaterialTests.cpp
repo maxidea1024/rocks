@@ -503,8 +503,9 @@ TEST(RenderMaterial_ConstantsEvaluatedOnRenderLane) {
     material::MaterialConstantWorkspace workspace(bench.allocator);
     REQUIRE(workspace.Prepare(unlit.artifacts[0].program.Size()));
     float expected[4] = {};
-    REQUIRE(material::EvaluateMaterialConstants(unlit.artifacts[0], {unlit.parameters.View(), {}},
-                                                workspace, Span<float>(expected, 4)));
+    REQUIRE(material::EvaluateMaterialConstants(unlit.artifacts[0],
+                                                {unlit.parameters.View(), {}, {}, 0}, workspace,
+                                                Span<float>(expected, 4)));
     for (usize index = 0; index < 4; ++index) {
         CHECK(material->constants[index] == expected[index]);
     }

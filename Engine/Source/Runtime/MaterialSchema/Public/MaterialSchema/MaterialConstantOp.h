@@ -12,8 +12,9 @@
 // Round·Trunc·Frac·Saturate·Sign·Sqrt·Rcp·Length·Normalize·Dot·Cross·Sin·Cos·Tan·Asin·Acos·Atan·
 // Atan2·Exp·Exp2·Log·Log2·Log10·Fmod·Modulo·Neg,
 // Splat·ComponentSwizzle(Swizzle)·AppendVector(Append), 형 바꿈(Convert). Texture는 TextureSize의
-// 피연산자 slot 값이다(UE는 텍스처 index 즉시값). UE에만 있는 것:
-// Fractional·비교·Assign·PushValue(UE도 접지 않거나 평가 내부용 — 9.4절),
+// 피연산자 slot 값이다(UE는 텍스처 index 즉시값). SubsurfaceProfile은 UE 머티리얼 파라미터
+// `__SubsurfaceProfile<Guid>`(profile 행 / 255 — Renderer 32.6.5절)를 Rocks가 연산으로 둔 것이다.
+// UE에만 있는 것: Fractional·비교·Assign·PushValue(UE도 접지 않거나 평가 내부용 — 9.4절),
 // ExternalTextureCoordinateScaleRotation·Offset(MPQ-ExternalTexture), RuntimeVirtualTextureUniform
 // (MPQ-VirtualTexture), SparseVolumeTextureUniform(MPQ-SparseVolumeTexture).
 namespace rocks::material {
@@ -63,19 +64,24 @@ enum class MaterialConstantOp : uint8 {
     Splat = 40,
     Swizzle = 41,
     Append = 42,
-    Convert = 43
+    Convert = 43,
+    // subsurface profile 행 / 255다(UE GetSubsurfaceProfileId — Renderer 32.6.5절). 잎, Float
+    // 성분 1.
+    SubsurfaceProfile = 44
 };
 
 // 마지막 연산이다(해석의 범위 검사).
-inline constexpr MaterialConstantOp LastMaterialConstantOp = MaterialConstantOp::Convert;
+inline constexpr MaterialConstantOp LastMaterialConstantOp = MaterialConstantOp::SubsurfaceProfile;
 
-// 연산의 피연산자 수다(Constant·Parameter·Texture 0, Clamp 3, 이항 연산·Dot·Cross·Append 2, 그 밖
-// 1 — 로드 검증 ValidateMaterialArtifact와 실행 평가기가 함께 쓴다, 9.4절 MS4a).
+// 연산의 피연산자 수다(Constant·Parameter·Texture·SubsurfaceProfile 0, Clamp 3, 이항
+// 연산·Dot·Cross·Append 2, 그 밖 1 — 로드 검증 ValidateMaterialArtifact와 실행 평가기가 함께
+// 쓴다, 9.4절 MS4a).
 constexpr uint8 MaterialConstantOperandCount(MaterialConstantOp op) noexcept {
     switch (op) {
     case MaterialConstantOp::Constant:
     case MaterialConstantOp::Parameter:
     case MaterialConstantOp::Texture:
+    case MaterialConstantOp::SubsurfaceProfile:
         return 0;
     case MaterialConstantOp::Clamp:
         return 3;

@@ -26,11 +26,12 @@ UE는 파라미터 기본값을 `FMaterialCachedExpressionData`의 타입별 병
 |---|---|---|
 | `MaterialBase`(Abstract) | profile 목록·조명 굽기 설정·텍스처 sampling scale(19.11절) | sampling scale |
 | `Material` | `graph : MaterialGraph`(EditorOnly), `traits : MaterialTraitsDesc`(UE `UMaterial` 속성 대응 전부 — 19.9절), 물리 재질 필드(19.9절, TODO MPQ-PhysicalMaterial), `usage : VertexInputUsage`, `parameterCollections : ObjectRefArray<ParameterCollection>`(Hard — 함수 Build 의존은 hook, 4.4·4.6.1절), `referencedTextures : ObjectRefArray<Texture>`(Hard — 그래프·함수 닫힘의 텍스처, 참조 동기화가 채운다, 12.8절 MS3c — 함수 그래프의 텍스처도 머티리얼 쪽에 모은다), 미리보기 설정(EditorOnly) | `MaterialArtifact` 목록(품질 수준별), 텍스처·컬렉션 Hard 참조 |
-| `MaterialInstance` | `parent : ObjectRef<MaterialBase>`(Hard), 종류별 override 배열(4.3절, 19.11절), static override 셋(`staticSwitchOverrides`·`staticComponentMaskOverrides`·`staticEnumOverrides`), `traitOverrides : MaterialTraitOverrides`(값마다 Optional, 19.11절), `overridesLayerStack`·`layerStack`(EditorOnly) | static 변형이 있으면 자기 `MaterialArtifact`, 없으면 평탄화한 override 값만 |
+| `MaterialInstance` | `parent : ObjectRef<MaterialBase>`(Hard), 종류별 override 배열(4.3절, 19.11절), static override 셋(`staticSwitchOverrides`·`staticComponentMaskOverrides`·`staticEnumOverrides`), `traitOverrides : MaterialTraitOverrides`(값마다 Optional, 19.11절), `overridesLayerStack`·`layerStack`(EditorOnly), 레이어 참조 표 `layerTextures`·`layerCollections`·`layerSubsurfaceProfiles`(Hard — 12.10절), subsurface profile override `overrideSubsurfaceProfile`·`subsurfaceProfileOverride`(Hard — 켜졌는데 null이면 부모 override를 끊는다, Renderer 32.6.5절) | static 변형이 있으면 자기 `MaterialArtifact`, 없으면 평탄화한 override 값만 |
 | `MaterialFunction` | `graph`(EditorOnly), `usage : {General, Layer, LayerBlend}`, `exposeToLibrary`(EditorOnly), 입출력 선언 | 없다(쿠킹 런타임에 함수는 필요 없다. 함수를 쓰는 머티리얼에 펼쳐져 들어간다) |
 | `MaterialFunctionInstance` | `parent : ObjectRef<MaterialFunctionBase>`, 파라미터 기본값 override(모두 EditorOnly — 4.6.1절) | 없다 |
 | `ParameterCollection` | `scalars`·`vectors : Array<CollectionParameter>`(`ParameterId`·이름·기본값), `base`(Hard)·`scalarBaseOverrides`·`vectorBaseOverrides`(4.6.1절) | layout과 기본값(World 상태가 쓴다) |
 | `MaterialAggregate` | `attributes : Array<MaterialAggregateAttribute>`(EditorOnly — 이름·종류·중첩 aggregate·기본값, 6.12절 개정 88) | 없다(번역 입력 — Build 의존) |
+| `SubsurfaceProfile` | `settings : SubsurfaceProfileSettings`(MaterialSchema — UE `FSubsurfaceProfileStruct`의 업그레이드 뒤 필드, Renderer 32.6.5절 개정 94) | settings 그대로(atlas·행은 렌더러가 만든다) |
 
 `DynamicMaterialInstance`는 에셋이 아니다. World 쪽 객체가 만들어 소유하며, 부모 머티리얼은 `SoftObjectRef`와 `AssetLease`로 붙잡는다(AssetSystem 6.3절. 계획 7.1절 예시의 `SoftObjectRef<MaterialAsset>`과 같은 규칙). dynamic 파라미터만 바꿀 수 있고 static 값·기본 속성은 바꿀 수 없다(`UnsupportedSetting`). UE도 static 변형 갱신 함수가 에디터 전용이다(`RE/Public/Materials/MaterialInstance.h:1042–1083`). 다만 UE에서 실행 중 인스턴스가 static override를 거부하는 경로 전체를 추적하지는 않았다(미확인).
 
@@ -73,7 +74,7 @@ Build 의존 순환(함수가 자기 자신을 부름, 인스턴스 부모 사�
 
 | 파일 | 클래스 | 필드 |
 |---|---|---|
-| `MaterialBase.h` | `MaterialBase`(Abstract) | `subsurfaceProfiles`·`specularProfiles`·`toonProfiles`(TODO)·`neuralProfile`(TODO)·`lightBakeSettings`(TODO)·`textureSamplingScales`(19.11절) |
+| `MaterialBase.h` | `MaterialBase`(Abstract) | `subsurfaceProfiles : ObjectRefArray<SubsurfaceProfile>`(Hard — Material만 채운다, 12.8절 개정 94)·`specularProfiles`·`toonProfiles`(TODO)·`neuralProfile`(TODO)·`lightBakeSettings`(TODO)·`textureSamplingScales`(19.11절) |
 | `Material.h` | `Material` | `graph : MaterialGraph`(EditorOnly)·`layout : GraphDocumentLayout`(EditorOnly)·`traits : MaterialTraitsDesc`·`usage : VertexInputUsage`·`parameterCollections`·`physicalMaterial`·`physicalMaterialMask`·`physicalMaterialMap`·`renderTracePhysicalMaterials`(TODO)·`virtualizedGeometryOverride`(TODO)·`preview : MaterialPreviewSettings`(EditorOnly) |
 | `MaterialInstance.h` | `MaterialInstance` | `parent`·종류별 override 배열·static override 셋·`traitOverrides : MaterialTraitOverrides`·`lightBakeOverrides`·`overridesLayerStack`·`layerStack`(EditorOnly)·물리 재질·profile override(19.11절) |
 | `MaterialFunctionBase.h` | `MaterialFunctionBase`(Abstract, UE `UMaterialFunctionInterface`) | — |
@@ -81,6 +82,7 @@ Build 의존 순환(함수가 자기 자신을 부름, 인스턴스 부모 사�
 | `MaterialFunctionInstance.h` | `MaterialFunctionInstance` | `parent : ObjectRef<MaterialFunctionBase>`·파라미터 override 배열(모두 EditorOnly) |
 | `ParameterCollection.h` | `ParameterCollection` | `scalars`·`vectors : Array<CollectionParameter>`·`base`·`scalarBaseOverrides`·`vectorBaseOverrides` |
 | `MaterialAggregate.h`·`MaterialAggregateAttribute.h` | `MaterialAggregate`·`MaterialAggregateAttribute` | `attributes`(EditorOnly)·칸 `name`·`type`·`aggregate`·`defaultValue`(6.12절 개정 88) |
+| `SubsurfaceProfile.h`·`MaterialReferenceTables.h` | `SubsurfaceProfile`·`MaterialReferenceTables` | `settings`, 주인 번호 공간 `textures`·`collections`·`subsurfaceProfiles`(`ResolveMaterialReferenceTables`)와 `ResolveMaterialSubsurfaceProfileOverride` |
 
 **모듈 `MaterialSchema`(장치·객체 없는 값 타입 — 번역·쿠킹·런타임이 함께 쓴다)**
 
@@ -126,7 +128,7 @@ MS3b 재리뷰(필수 1·권장 4·참고 1)를 다음과 같이 반영한다.
 - **함수 인스턴스는 모든 필드가 EditorOnly(권장 2).** 4.2절대로 함수 인스턴스는 쿠킹 데이터가 없다. UE는 override 배열을 일반 `UPROPERTY`로 두지만(`MaterialFunctionInstance.h:26–74`), Rocks는 함수 인스턴스 패키지가 텍스처 등을 Hard로 끌고 쿠킹되지 않도록 `parent`와 override 배열 전부를 EditorOnly로 둔다. 함수를 쓰는 머티리얼이 번역 때 값을 펼쳐 넣는다. 버린 대안은 쿠커가 `MaterialFunctionBase` 계열을 쿠킹 대상에서 빼는 것이다. 이 방법은 타입별 예외를 쿠커에 두게 된다.
 - **인스턴스 물리 재질 mask·map(재리뷰 확인 16).** UE MIC는 `PhysMaterialMask`와 `PhysicalMaterialMap`을 부모로 내려가지 않고 자기 값만 쓴다(`RE/Private/Materials/MaterialInstanceConstant.cpp:64–66` `GetPhysicalMaterialMask`, `RE/Private/Materials/MaterialInstance.cpp:2187–2194` `GetPhysicalMaterialFromMap`). Rocks도 같게 `MaterialInstance.physicalMaterialMask : MaterialAssetReference`와 `physicalMaterialMap : MaterialAssetReference[8]`을 "자기 값, 상속 없음"으로 둔다. 물리 재질만 UE `bOverridePhysMaterial`·`PhysMaterial`처럼 `overridePhysicalMaterial : bool`과 `physicalMaterial : ObjectRef<PhysicalMaterial>`(Hard — 개정 66, 물리 PH7b1a)다. override가 거짓이면 부모 값이고, 참인데 값이 null이면 엔진 기본 물리 재질이다(`MaterialInstance.cpp:2157–2168` — 사슬은 Material `ResolveMaterialPhysicalMaterial`).
 - **스펙 표(권장 1).** 4.2·4.3·4.6절 표의 필드 이름을 코드에 맞춘다(이 개정).
-- **시험(권장 3·4).** 함수 인스턴스 왕복, 컬렉션 `base`·`parameterCollections`의 Hard 의존과 로드 연결, `vectorBaseOverrides`, 레이어 스택의 참조 아닌 칸 왕복, 쿠킹 패키지에 함수·함수 인스턴스 참조 항목이 없음, hook의 Outer 2단·null·자기 패키지·복제 id·패키지 없는 대상, 함수 인스턴스 TODO 검사 양성·음성, 선행 ID 16개 전수(enum 순서 = 19.4.1절 표 순서)를 더한다.
+- **시험(권장 3·4).** 함수 인스턴스 왕복, 컬렉션 `base`·`parameterCollections`의 Hard 의존과 로드 연결, `vectorBaseOverrides`, 레이어 스택의 참조 아닌 칸 왕복, 쿠킹 패키지에 함수·함수 인스턴스 참조 항목이 없음, hook의 Outer 2단·null·자기 패키지·복제 id·패키지 없는 대상, 함수 인스턴스 TODO 검사 양성·음성, 선행 ID 전수(enum 순서 = 19.4.1절 표 순서)를 더한다.
 - **19.4.1절 표 순서(참고).** `MPQ-LightBake` 행을 끝으로 옮겨 enum 순서와 맞춘다.
 - **RenderData 의존(앞 리뷰 12).** `RenderData` 모듈이 ObjectRuntime에 의존하는 것(리플렉션 열거)은 Renderer 스펙이 정할 일이다. 16절 MRD15로 렌더 세션에 요청하는 일로 남긴다(요청 대상 세션이 정해지면 보낸다).
 

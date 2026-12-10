@@ -188,6 +188,16 @@ TEST(ShaderGlesBindings_PlanSlotsHeaderAndReferences) {
           sample.plan.samplers[0].texture.View() == StringView("Albedo"));
     CHECK(sample.plan.samplers[1].name.View() == StringView("ps1") &&
           sample.plan.samplers[1].unit == 1);
+    // sampler와 짝지은 텍스처마다 같은 유닛의 dummy 결합 항목(SSD101)이다. typed buffer는 없다.
+    REQUIRE(sample.plan.queries.Size() == 2);
+    CHECK(sample.plan.queries[0].name.View() == StringView("ps0q") &&
+          sample.plan.queries[0].unit == 0 &&
+          sample.plan.queries[0].texture.View() == StringView("Albedo") &&
+          sample.plan.queries[0].sampler.IsEmpty());
+    CHECK(sample.plan.queries[1].name.View() == StringView("ps1q") &&
+          sample.plan.queries[1].unit == 1 &&
+          sample.plan.queries[1].texture.View() == StringView("Noise") &&
+          sample.plan.queries[1].sampler.IsEmpty());
     // typed buffer(사용 쌍 없음)는 SPIR-V binding을 유닛으로 바꾼다.
     REQUIRE(sample.plan.bindings.Size() == 1);
     CHECK(sample.plan.bindings[0].set == 1 && sample.plan.bindings[0].binding == 3 &&
@@ -248,7 +258,8 @@ TEST(ShaderGlesBindings_RewritesEssl) {
     CHECK(strstr(text, "(mat4(pc0_h[0], pc0_h[1], pc0_h[2], pc0_h[3]) * pc0_h[4]) + pu_h[0]") !=
           nullptr);
     // 색인 식 안의 참조도 바뀐다.
-    CHECK(strstr(text, "View_colors(pc0_i[0].x + 1)") != nullptr);
+    // 첨자는 int(...)로 감싼다(SPIRV-Cross uint 첨자 — SSD101).
+    CHECK(strstr(text, "View_colors(int(pc0_i[0].x + 1))") != nullptr);
     CHECK(strstr(text, "float(pc0_i[0].zw.y)") != nullptr);
     CHECK(strstr(text, "uniform type_View View;") == nullptr && strstr(text, "View.") == nullptr);
 

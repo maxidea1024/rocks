@@ -133,9 +133,16 @@ int32 SkeletalMeshComponent::FindRootBodyIndex(const PhysicsAssetShared& asset) 
 }
 
 Result<void> SkeletalMeshComponent::ReserveArticulated(usize bodies, usize constraints) noexcept {
-    const bool reserved = bodies_.TryReserve(bodies) && bodyBones_.TryReserve(bodies) &&
-                          bodyWeights_.TryReserve(bodies) && bodySimulating_.TryReserve(bodies) &&
-                          bodyScales_.TryReserve(bodies) && constraints_.TryReserve(constraints);
+    // 뼈 배열(뼈 → body, 섞기 작업 배열)도 여기서 잡아 end physics 섞기가 할당하지 않게 한다.
+    const usize bones = NumBones();
+    const bool reserved =
+        bodies_.TryReserve(bodies) && bodyBones_.TryReserve(bodies) &&
+        bodyWeights_.TryReserve(bodies) && bodySimulating_.TryReserve(bodies) &&
+        bodyScales_.TryReserve(bodies) && bodyInstanceSettings_.TryReserve(bodies) &&
+        constraints_.TryReserve(constraints) && constraintValues_.TryReserve(constraints) &&
+        boneBodies_.TryReserve(bones) && animationPose_.TryReserve(bones) &&
+        blendLocal_.TryReserve(bones) && blendWorld_.TryReserve(bones) &&
+        blendWorldReady_.TryReserve(bones);
     return reserved ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
 
@@ -162,6 +169,12 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
         return reserved;
     }
 
+    // 용량을 잡아 두었으므로 크기 바꾸기는 실패하지 않는다.
+    (void)boneBodies_.TryResize(NumBones());
+    for (int32& boneBody : boneBodies_) {
+        boneBody = NoPhysicsBody;
+    }
+
     Allocator& allocator = bodies_.GetAllocator();
     const Transform componentWorld(WorldQuaternion(), WorldLocation(), WorldScale3D());
     constraintScale_ = ConstraintScale(componentWorld.scale);
@@ -170,7 +183,6 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
     auto ownerState = GetWorld().GetActorState(GetOwner());
     const bool ownerPlaying = ownerState && ownerState.Value() == ActorState::Playing;
     const bool hasOverrideMaterial = HasOverrideBodyMaterial();
-    Transform rootBoneWorld = componentWorld;
     usize deferredConvexes = 0;
     for (usize index = 0; index < asset.bodies.Size(); ++index) {
         const PhysicsAssetBodyShared& body = asset.bodies[index];
@@ -185,6 +197,23 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             bone >= 0 && body.physicsType == BodyPhysicsType::Simulated && simulate ? 1.0f : 0.0f;
         PhysicsBodyHandle handle;
         Vec3d scale = Vec3d::One();
+        // 실행 값 칸이다(용량을 잡아 두었으므로 넣기는 실패하지 않는다). UE처럼 뼈가 있는 body는
+        // 형상이 없어도 에셋 값에 컴포넌트 값을 겹친다(UE InstantiatePhysicsAssetBodies_Internal —
+        // body instance는 있고 장면 body만 없다). 뼈가 없는 body는 기본값이다.
+        BodySettings& settings = *bodyInstanceSettings_.TryEmplaceBack(allocator).Value();
+        if (bone >= 0) {
+            if (auto copied = detail::TryCopyValue(settings, body.settings, allocator); !copied) {
+                DestroyArticulated();
+                return copied;
+            }
+
+            settings.simulatePhysics = simulate;
+            settings.startAwake = componentSettings.startAwake;
+            settings.notifyRigidBodyCollision = body.settings.notifyRigidBodyCollision &&
+                                                componentSettings.notifyRigidBodyCollision;
+            ApplyComponentSettings(componentSettings, static_cast<int32>(index) == root, settings);
+        }
+
         if (bone >= 0 && !body.elements.IsEmpty()) {
             auto boneWorld = BoneWorldTransform(static_cast<uint32>(bone));
             if (!boneWorld) {
@@ -192,17 +221,6 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
                 return Result<void>::Failure(boneWorld.Error());
             }
 
-            BodySettings settings(allocator);
-            if (auto copied = detail::TryCopyValue(settings, body.settings, allocator); !copied) {
-                DestroyArticulated();
-                return copied;
-            }
-
-            settings.simulatePhysics = false;
-            settings.startAwake = componentSettings.startAwake;
-            settings.notifyRigidBodyCollision = body.settings.notifyRigidBodyCollision &&
-                                                componentSettings.notifyRigidBodyCollision;
-            ApplyComponentSettings(componentSettings, static_cast<int32>(index) == root, settings);
             deferredConvexes += body.deferredConvexes;
             BodyCreateDesc desc;
             desc.component = Handle();
@@ -226,9 +244,11 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
 
             handle = created.Value();
             scale = boneWorld.Value().scale;
-            if (static_cast<int32>(index) == root) {
-                rootBoneWorld = boneWorld.Value();
-            }
+        }
+
+        // 뼈마다 처음 body다(UE FindBodyIndex — 같은 뼈의 body가 여럿이면 앞 번호).
+        if (bone >= 0 && boneBodies_[static_cast<usize>(bone)] == NoPhysicsBody) {
+            boneBodies_[static_cast<usize>(bone)] = static_cast<int32>(index);
         }
 
         // 용량을 잡아 두었으므로 넣기는 실패하지 않는다.
@@ -248,14 +268,14 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
     }
 
     rootBody_ = root;
-    // UE SetRootBodyIndex: 컴포넌트를 루트 body 월드 자세 기준으로 나타낸 값이다. body 자세에는
-    // scale이 없다(UE GetUnrealWorldTransform — Chaos X·R). 루트 body가 없으면 항등이다.
-    const Transform rootPose(rootBoneWorld.rotation, rootBoneWorld.translation, Vec3d::One());
-    transformToRoot_ = bodies_[static_cast<usize>(root)].IsNull()
-                           ? Transform::Identity()
-                           : componentWorld.ToTransform3d()
-                                 .RelativeToDiscardShear(rootPose.ToTransform3d())
-                                 .ToTransform();
+    // UE SetRootBodyIndex: 컴포넌트를 루트 body 장면 자세 기준으로 나타낸다(전환과 같은 함수).
+    MeasureTransformToRoot();
+
+    // constraint instance 프로필 값은 에셋 순 기본 값이다(UE CopyConstraintParamsFrom — Static
+    // 컴포넌트·만들지 못한 constraint도 칸이 있다, 용량은 잡아 두었다).
+    for (const PhysicsAssetConstraint& constraint : asset.constraints) {
+        (void)constraintValues_.TryPushBack(constraint.defaults);
+    }
 
     // Static 컴포넌트는 constraint·쌍을 만들지 않는다(모든 body가 Static이라 뜻이 없다). constraint
     // 칸은 에셋 순 빈 handle로 채운다(PhysicsConstraints 계약 — 용량은 잡아 두었다).
@@ -264,6 +284,7 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             (void)constraints_.TryPushBack(PhysicsConstraintHandle{});
         }
 
+        UpdateEndPhysicsRegistration();
         return Result<void>::Success();
     }
 
@@ -291,6 +312,7 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             desc.breaking = constraint.defaults.breaking;
             desc.disableCollision = constraint.defaults.disableCollision;
             desc.owner = Handle();
+            desc.onBroken = &SkeletalMeshComponent::OnRagdollConstraintBroken;
             auto created = scene.CreateConstraint(desc);
             if (!created) {
                 DestroyArticulated();
@@ -317,10 +339,14 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
         }
     }
 
+    // 섞기·시뮬레이션 조건이면 end physics에 등록한다(9.5절 6).
+    UpdateEndPhysicsRegistration();
     return Result<void>::Success();
 }
 
 void SkeletalMeshComponent::DestroyArticulated() noexcept {
+    // 섞기 결과가 올라가 있으면 애니메이션 pose로 되돌린다(9.5절 PH9d2).
+    RestoreAnimationPose();
     // constraint → body 순이다. 충돌 끔 쌍은 DestroyBody가 뺀다(9.4절).
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
     if (scene != nullptr) {
@@ -339,12 +365,16 @@ void SkeletalMeshComponent::DestroyArticulated() noexcept {
         (void)scene->SetEndPhysicsCallback(Handle(), false);
     }
 
+    endPhysicsRegistered_ = false;
     constraints_.Clear();
+    constraintValues_.Clear();
     bodies_.Clear();
     bodyBones_.Clear();
     bodyWeights_.Clear();
     bodySimulating_.Clear();
     bodyScales_.Clear();
+    bodyInstanceSettings_.Clear();
+    boneBodies_.Clear();
     rootBody_ = NoPhysicsBody;
     transformToRoot_ = Transform::Identity();
 }
@@ -440,6 +470,46 @@ bool SkeletalMeshComponent::IsBodyBelow(const BodiesBelow& below, usize body) co
     }
 
     return false;
+}
+
+void SkeletalMeshComponent::PushBodyCollision() noexcept {
+    // UE OnComponentCollisionSettingsChanged: body마다 UpdatePhysicsFilterData(생성과 같은 규칙).
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    const PhysicsAssetShared* asset = GetPhysicsAsset();
+    if (scene == nullptr || asset == nullptr || bodies_.IsEmpty()) {
+        return;
+    }
+
+    auto resolved = TryResolveCollision();
+    if (!resolved) {
+        return;
+    }
+
+    for (usize body = 0; body < bodies_.Size() && body < asset->bodies.Size(); ++body) {
+        if (!bodies_[body].IsNull()) {
+            scene->SetBodyCollision(
+                bodies_[body],
+                BodyCollision(resolved.Value(), asset->bodies[body].collisionResponse));
+        }
+    }
+}
+
+void SkeletalMeshComponent::OnBodyMaterialRefreshed() noexcept {
+    // UE SetPhysMaterialOverride → body마다 UpdatePhysicalMaterials(생성과 같은 우선순위 — 9.8절).
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    const PhysicsAssetShared* asset = GetPhysicsAsset();
+    if (scene == nullptr || asset == nullptr) {
+        return;
+    }
+
+    const bool hasOverrideMaterial = HasOverrideBodyMaterial();
+    for (usize body = 0; body < bodies_.Size() && body < asset->bodies.Size(); ++body) {
+        if (!bodies_[body].IsNull()) {
+            scene->SetBodyMaterial(bodies_[body], Handle(),
+                                   hasOverrideMaterial ? GetBodyMaterial()
+                                                       : asset->bodies[body].material);
+        }
+    }
 }
 
 void SkeletalMeshComponent::WakeAllRigidBodies() noexcept {

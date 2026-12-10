@@ -69,6 +69,7 @@ void ClearFailure(AssetDiagnostic* failure) noexcept {
 struct InstanceRemap {
     Guid instance;
     prefab_override_apply::OverrideApply* apply = nullptr;
+    const PrefabArchetype* archetype = nullptr;
     Span<const ObjectHandle> nodes;
 };
 
@@ -78,12 +79,16 @@ Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
         DerivePrefabEntityId(static_cast<const InstanceRemap*>(user)->instance, old));
 }
 
-// 삭제 노드의 NodeGuid → 빈 Guid(그 SoftEntityId 값을 지운다)다.
+// 만들지 않은 노드의 주소 Entity → 빈 Guid(그 SoftEntityId 값을 지운다)다. 원형 노드는 원형
+// NodeEntity(펼친 원형의 중첩 노드는 경로로 감싼 값 — 15.16절), 추가 노드는 그 NodeGuid다.
 Result<void> AddRemovedEntities(void* user, Array<EntityRemap>& out) noexcept {
     const auto& remap = *static_cast<const InstanceRemap*>(user);
+    const usize archetypeCount = remap.archetype->NodeCount();
     for (usize node = 0; node < remap.nodes.Size(); ++node) {
-        if (remap.nodes[node].IsNull() &&
-            !out.TryPushBack(EntityRemap{remap.apply->NodeGuid(node), Guid{}})) {
+        const Guid entity = node < archetypeCount
+                                ? remap.archetype->NodeEntity(static_cast<uint32>(node))
+                                : remap.apply->NodeGuid(node);
+        if (remap.nodes[node].IsNull() && !out.TryPushBack(EntityRemap{entity, Guid{}})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -129,6 +134,15 @@ Guid PrefabInstanceKey(const Guid& levelInstanceGuid, const Guid& instanceGuid) 
     return levelInstanceGuid == Guid{}
                ? instanceGuid
                : DeriveGuid(World::LevelInstanceEntityDomain, levelInstanceGuid, instanceGuid);
+}
+
+Guid DerivePrefabAddressEntity(Span<const Guid> path, const Guid& node) noexcept {
+    Guid entity = node;
+    for (usize index = path.Size(); index > 0; --index) {
+        entity = DerivePrefabEntityId(path[index - 1], entity);
+    }
+
+    return entity;
 }
 
 Guid DerivePrefabEntityId(const Guid& instance, const Guid& node) noexcept {
@@ -265,13 +279,14 @@ struct PrefabSpawnAccess {
         }
 
         // 인스턴스 루트(실효 노드 번호 — 집합이 있으면 그 대응의 실효 루트, 13.6.2·13.6.3절)와
-        // 묶음 안 시작 위치다. root k의 NodeGuid는 rootGuidOf다.
+        // 묶음 안 시작 위치다. root k의 주소 Entity(파생 전 값 — 펼친 원형은 경로로 감싼 값,
+        // 15.16절)는 rootGuidOf다.
         auto rootsOf = [&](usize instance) noexcept -> Span<const uint32> {
             return planOf[instance] != 0 ? plans[planOf[instance] - 1]->roots.View() : rootNodes;
         };
         auto rootGuidOf = [&](usize instance, usize k) noexcept -> Guid {
             return planOf[instance] != 0 ? plans[planOf[instance] - 1]->rootGuids[k]
-                                         : nodeInfo[rootNodes[k]].node;
+                                         : archetype.NodeEntity(rootNodes[k]);
         };
         Array<usize> rootStart(allocator);
         if (!rootStart.TryReserve(count + 1)) {
@@ -530,6 +545,7 @@ struct PrefabSpawnAccess {
                 remap.nodes =
                     apply != nullptr ? apply->EffectiveNodes() : stages[instance]->Nodes();
                 remap.apply = apply;
+                remap.archetype = &archetype;
                 EntityRemapCallbacks callbacks;
                 callbacks.issue = &IssueInstanceEntity;
                 callbacks.user = &remap;
@@ -817,6 +833,22 @@ struct PrefabSpawnAccess {
                 ValidatePrefabOverrideSet(allocator, *set, PrefabOverrideSource::Caller, failure);
             !valid) {
             return valid;
+        }
+
+        // 추가 중첩 인스턴스는 prefab 에셋의 집합에만 있다(P6-D8 — 인스턴스·배치 집합은 거부).
+        for (const PrefabAddedNode& node : set->added) {
+            if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+                Log::Error(LogPrefabSpawn,
+                           "Prefab instance {Instance} overrides add a nested prefab instance, "
+                           "which only a prefab asset can hold; make a variant instead",
+                           param.instanceGuid);
+                if (failure != nullptr) {
+                    failure->code = AssetDiagnosticCode::PrefabOverridePathInvalid;
+                    failure->error = ErrorCode::Unsupported;
+                }
+
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
         }
 
         return Result<void>::Success();

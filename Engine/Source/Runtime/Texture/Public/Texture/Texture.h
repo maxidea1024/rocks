@@ -189,6 +189,22 @@ public:
         Edit, Category = "Texture", Advanced,
         EnableIf = "addressX == TextureAddress::Border || addressY == TextureAddress::Border")
     TextureBorderColor borderColor = TextureBorderColor::TransparentBlack;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 거리장 쿠킹(Rocks 확장 — 12.18 TP8): 켜면 distanceFieldChannel을 덮임(0..1, 경계 0.5)으로
+    // 읽어 부호 거리장(R16F 한 mip, texel 단위, 안쪽 음수, 둘레 distanceFieldSpread texel 여백)을
+    // 쿠킹한다. 압축·mip·sRGB 설정은 쓰지 않는다(해석이 HalfFloat·NoMipmaps·선형으로 바꾼다).
+    // 런타임은 platformData.distanceField 메타로 여백과 원래 크기를 안다. 최대 크기 축소는
+    // 출력(원래 크기 + 2·spread)이 maxTextureSize 안이도록 절반씩 줄이므로, 원래 해상도를 지키려면
+    // maxTextureSize를 원본 + 2·spread 이상(또는 0)으로 둔다. 예: 512 원본·maxTextureSize 512·
+    // spread 16이면 256으로 줄어 출력 288이다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Distance Field") bool distanceField = false;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Distance Field", Min = 1, Max = 256,
+                   EnableIf = "distanceField")
+    uint32 distanceFieldSpread = TextureDistanceFieldDefaultSpread;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Distance Field", EnableIf = "distanceField")
+    TextureDistanceFieldChannel distanceFieldChannel = TextureDistanceFieldChannel::Alpha;
+#endif
 };
 
 // Cube 텍스처다(UE UTextureCube — 고유 설정 없음, 샘플러는 Clamp).

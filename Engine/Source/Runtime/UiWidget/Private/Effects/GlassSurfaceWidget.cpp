@@ -1,15 +1,78 @@
 #include <UiWidget/Effects/GlassSurfaceWidgetSlot.generated.h>
 #include "../Core/MakeWidgetElement.h"
 #include <UiWidget/Effects/GlassSurfaceWidget.h>
+#include <Core/Diagnostics/Log.h>
+#include <UiCore/UiAssetKey.h>
 #include <UiFramework/Effects/GlassSurface.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogGlassWidget{"UiWidget.Glass"};
+
+} // namespace
 
 TypeId GlassSurfaceWidget::SlotType() const noexcept {
     return GeneratedType<GlassSurfaceWidgetSlot>::Id();
 }
 
-GlassSurfaceWidget::GlassSurfaceWidget(Allocator& allocator) noexcept : ContentWidget(allocator) {
+GlassSurfaceWidget::GlassSurfaceWidget(Allocator& allocator) noexcept
+    : ContentWidget(allocator), shapeImage_(allocator), shapeAsset_(allocator) {
+}
+
+Result<void> GlassSurfaceWidget::SetShapeImage(StringView path) noexcept {
+    if (path.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!shapeAsset_.asset.IsNull()) {
+        if (auto cleared = shapeAsset_.TryAssign(AssetId{}, ""); !cleared) {
+            return cleared;
+        }
+    }
+
+    auto stored = shapeImage_.TryAssign(path);
+    if (!stored) {
+        return stored;
+    }
+
+    if (auto live = CachedElement()) {
+        return StaticElementCast<GlassSurface>(*live).SetShapeImage(VectorImageKey::FromPath(path));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> GlassSurfaceWidget::SetShapeAsset(AssetId asset) noexcept {
+    if (shapeAsset_.asset == asset && shapeAsset_.objectPath.ByteCount() == 0) {
+        return Result<void>::Success();
+    }
+
+    if (auto set = shapeAsset_.TryAssign(asset, ""); !set) {
+        return set;
+    }
+
+    if (!asset.IsNull()) {
+        shapeImage_.Clear();
+    }
+
+    if (auto live = CachedElement()) {
+        ApplyProperties(*live);
+    }
+
+    return Result<void>::Success();
+}
+
+void GlassSurfaceWidget::ClearShapeImage() noexcept {
+    shapeImage_.Clear();
+    if (auto live = CachedElement()) {
+        StaticElementCast<GlassSurface>(*live).ClearShapeImage();
+    }
+}
+
+StringView GlassSurfaceWidget::GetShapeImage() const noexcept {
+    return shapeImage_.View();
 }
 
 Result<SharedPtr<Element>> GlassSurfaceWidget::CreatePanel(Allocator& allocator) noexcept {
@@ -74,6 +137,25 @@ Result<void> GlassSurfaceWidget::SetLowQualityFallbackBrush(const Brush& brush) 
 void GlassSurfaceWidget::ApplyProperties(Element& element) noexcept {
     auto& native = StaticElementCast<GlassSurface>(element);
     (void)native.SetCornerRadius(cornerRadius_);
+    const bool hasAsset = !shapeAsset_.asset.IsNull();
+    if (hasAsset) {
+        // 모양 출처는 하나다(43.8절 16). 둘 다 찬 애셋은 원인을 알리고 에셋을 쓴다.
+        if (!shapeImage_.View().IsEmpty() && !shapeConflictWarned_) {
+            shapeConflictWarned_ = true;
+            Log::Warning(LogGlassWidget,
+                         "Glass surface widget has both shapeImage {Path} and shapeAsset {Asset}; "
+                         "the shape asset is used",
+                         shapeImage_.View(), shapeAsset_.asset);
+        }
+
+        (void)native.SetShapeAsset(UiAssetKey{shapeAsset_.asset.value});
+    } else if (shapeImage_.View().IsEmpty()) {
+        native.ClearShapeImage();
+        native.ClearShapeAsset();
+    } else {
+        (void)native.SetShapeImage(VectorImageKey::FromPath(shapeImage_.View()));
+    }
+
     if (styleExplicit_) {
         (void)native.SetStyle(style_);
     } else {

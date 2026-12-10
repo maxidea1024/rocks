@@ -12,7 +12,8 @@ constexpr LogCategory LogPrefabArchetypeCache{"Prefab"};
 
 } // namespace
 
-PrefabArchetypeCache::PrefabArchetypeCache(Allocator& allocator) noexcept : entries_(allocator) {
+PrefabArchetypeCache::PrefabArchetypeCache(Allocator& allocator) noexcept
+    : entries_(allocator), memos_(allocator), loggedFailures_(allocator) {
 }
 
 SharedPtr<const PrefabArchetype>
@@ -83,12 +84,79 @@ Result<void> PrefabArchetypeCache::RememberFailure(AssetId asset, const ContentH
     return Put(asset, Move(entry));
 }
 
+const PrefabKeyMemo*
+PrefabArchetypeCache::FindKeyMemo(AssetId asset,
+                                  ClassDefaultsConfiguration configuration) const noexcept {
+    const PrefabKeyMemo* memo = memos_.Find(asset.value);
+    return memo != nullptr && memo->configuration == configuration ? memo : nullptr;
+}
+
+Result<void> PrefabArchetypeCache::RememberKeyMemo(AssetId asset, PrefabKeyMemo&& memo) noexcept {
+    bool self = false;
+    for (const PrefabKeyMemoDependency& dependency : memo.dependencies) {
+        self = self || dependency.asset == asset;
+    }
+
+    if (!self) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto stored = memos_.InsertOrAssign(asset.value, Move(memo));
+    if (!stored) {
+        return Result<void>::Failure(stored.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+bool PrefabArchetypeCache::NoteFirstFailure(AssetId asset, AssetDiagnosticCode code,
+                                            AssetId related) noexcept {
+    for (const LoggedFailure& logged : loggedFailures_) {
+        if (logged.asset == asset && logged.code == code && logged.related == related) {
+            return false;
+        }
+    }
+
+    (void)loggedFailures_.TryPushBack(LoggedFailure{asset, code, related});
+    return true;
+}
+
+void PrefabArchetypeCache::ForgetFailureLog(AssetId asset) noexcept {
+    for (usize index = loggedFailures_.Size(); index > 0; --index) {
+        if (loggedFailures_[index - 1].asset == asset) {
+            (void)loggedFailures_.TryRemoveAt(index - 1);
+        }
+    }
+}
+
 void PrefabArchetypeCache::Forget(AssetId asset) noexcept {
     (void)entries_.Erase(asset.value);
+    // 메모 지우기는 순회 중이 아니므로 Busy가 나지 않는다.
+    (void)memos_.EraseIf([&](const Guid& owner, const PrefabKeyMemo& memo) noexcept {
+        if (owner == asset.value) {
+            return true;
+        }
+
+        for (const PrefabKeyMemoDependency& dependency : memo.dependencies) {
+            if (dependency.asset == asset) {
+                return true;
+            }
+        }
+
+        return false;
+    });
+    for (usize index = loggedFailures_.Size(); index > 0; --index) {
+        if (loggedFailures_[index - 1].asset == asset ||
+            loggedFailures_[index - 1].related == asset) {
+            (void)loggedFailures_.TryRemoveAt(index - 1);
+        }
+    }
 }
 
 void PrefabArchetypeCache::Clear() noexcept {
     entries_.Clear();
+    memos_.Clear();
+    loggedFailures_.Clear();
 }
 
 PrefabArchetypeCache::~PrefabArchetypeCache() {
@@ -159,6 +227,19 @@ GetPrefabArchetype(PrefabArchetypeCache& cache, Allocator& allocator, TypeRegist
 
         return result;
     };
+
+    // 기준·중첩 있는 prefab의 펼치기는 PF6c다(15.6절) — 구성 칸을 버리고 본문만 해석하지 않는다.
+    if (!asset.base.IsNull() || asset.nested.Size() != 0 || asset.crossReferences.Size() != 0 ||
+        !IsEmptyPrefabOverrideSet(asset.overrides)) {
+        if (cache.NoteFirstFailure(id, AssetDiagnosticCode::None, AssetId{})) {
+            Log::Error(LogPrefabArchetypeCache,
+                       "Prefab {Prefab} is a variant or holds nested prefabs; resolving such a "
+                       "prefab arrives with nesting expansion (PF6c)",
+                       id.value);
+        }
+
+        return finish(Result<Out>::Failure(ErrorCode::Unsupported));
+    }
 
     auto key = ComputePrefabResolvedRevision(allocator, types, configuration,
                                              MakePrefabResolveKeyInput(asset));

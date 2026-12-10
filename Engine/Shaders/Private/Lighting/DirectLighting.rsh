@@ -2,7 +2,7 @@
 // pass가 같은 함수를 부른다). UE ForwardLightingCommon.ush·DeferredLightingCommon.ush
 // GetDynamicLightingSplit·GetLocalLightAttenuation, CapsuleLightIntegrate.ush CreateCapsuleIntegrateLight,
 // ShadingModels.ush DefaultLitBxDF·ClearCoatBxDF·SubsurfaceBxDF·TwoSidedBxDF·ClothBxDF(RS9a1 — Renderer 32.3절,
-// CLEAR_COAT_BOTTOM_NORMAL 0)·SpecularGGX·EnergyNormalization·New_a2, BRDF.ush SphereMaxNoH·D_GGX·D_InvGGX·Vis_Cloth·
+// CLEAR_COAT_BOTTOM_NORMAL 두 값 — 32.4절 RS9a2)·SpecularGGX·EnergyNormalization·New_a2, BRDF.ush SphereMaxNoH·D_GGX·D_InvGGX·Vis_Cloth·
 // Vis_SmithJointApprox·F_Schlick, CapsuleLight.ush SphereHorizonCosWrap를 그대로 옮겼다. 그림자 항은 26.7절(RS3c),
 // 에너지 보존 항은 UE 기본처럼 끈다. 광원 데이터 배치는 Renderer/LightGrid.h PackForwardLightData와 같다
 // (UE도 clustered deferred가 같은 ForwardLightData를 읽는다 — 이름은 그대로 둔다).
@@ -29,6 +29,7 @@
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Shading/DiffuseTerms.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 
 #ifndef DIRECT_LIGHTING_RECEIVER_BIAS
@@ -170,8 +171,9 @@ ForwardBxDFContext InitForwardBxDFContext(float3 N, float3 V, float3 L) {
     return context;
 }
 
-// UE SphereMaxNoH(Newton 한 번 — BRDF.ush:63–137): 구 광원 안에서 NoH가 가장 큰 방향으로 반사 문맥을 옮긴다.
-void ForwardSphereMaxNoH(inout ForwardBxDFContext context, float sinAlpha) {
+// UE SphereMaxNoH(BRDF.ush:63–137): 구 광원 안에서 NoH가 가장 큰 방향으로 반사 문맥을 옮긴다. newton이면 Newton
+// 한 번으로 다듬는다(UE bNewtonIteration — ClearCoat 아래 법선이 켜지면 위층만 끈다, ShadingModels.ush:401).
+void ForwardSphereMaxNoH(inout ForwardBxDFContext context, float sinAlpha, bool newton) {
     if (sinAlpha > 0.0) {
         const float cosAlpha = sqrt(1.0 - Pow2(sinAlpha));
         const float RoL = 2.0 * context.NoL * context.NoV - context.VoL;
@@ -182,24 +184,27 @@ void ForwardSphereMaxNoH(inout ForwardBxDFContext context, float sinAlpha) {
             const float rInvLengthT = sinAlpha * rsqrt(1.0 - RoL * RoL);
             float NoTr = rInvLengthT * (context.NoV - RoL * context.NoL);
             float VoTr = rInvLengthT * (2.0 * context.NoV * context.NoV - 1.0 - RoL * context.VoL);
-            const float NxLoV = sqrt(saturate(1.0 - Pow2(context.NoL) - Pow2(context.NoV) - Pow2(context.VoL) +
-                                              2.0 * context.NoL * context.NoV * context.VoL));
-            const float NoBr = rInvLengthT * NxLoV;
-            const float VoBr = rInvLengthT * NxLoV * 2.0 * context.NoV;
-            const float NoLVTr = context.NoL * cosAlpha + context.NoV + NoTr;
-            const float VoLVTr = context.VoL * cosAlpha + 1.0 + VoTr;
-            const float p = NoBr * VoLVTr;
-            const float q = NoLVTr * VoLVTr;
-            const float s = VoBr * NoLVTr;
-            const float xNum = q * (-0.5 * p + 0.25 * VoBr * NoLVTr);
-            const float xDenom = p * p + s * (s - 2.0 * p) +
-                                 NoLVTr * ((context.NoL * cosAlpha + context.NoV) * Pow2(VoLVTr) +
-                                           q * (-0.5 * (VoLVTr + context.VoL * cosAlpha) - 0.5));
-            const float twoX1 = 2.0 * xNum / (Pow2(xDenom) + Pow2(xNum));
-            const float sinTheta = twoX1 * xDenom;
-            const float cosTheta = 1.0 - twoX1 * xNum;
-            NoTr = cosTheta * NoTr + sinTheta * NoBr;
-            VoTr = cosTheta * VoTr + sinTheta * VoBr;
+            if (newton) {
+                const float NxLoV = sqrt(saturate(1.0 - Pow2(context.NoL) - Pow2(context.NoV) - Pow2(context.VoL) +
+                                                  2.0 * context.NoL * context.NoV * context.VoL));
+                const float NoBr = rInvLengthT * NxLoV;
+                const float VoBr = rInvLengthT * NxLoV * 2.0 * context.NoV;
+                const float NoLVTr = context.NoL * cosAlpha + context.NoV + NoTr;
+                const float VoLVTr = context.VoL * cosAlpha + 1.0 + VoTr;
+                const float p = NoBr * VoLVTr;
+                const float q = NoLVTr * VoLVTr;
+                const float s = VoBr * NoLVTr;
+                const float xNum = q * (-0.5 * p + 0.25 * VoBr * NoLVTr);
+                const float xDenom = p * p + s * (s - 2.0 * p) +
+                                     NoLVTr * ((context.NoL * cosAlpha + context.NoV) * Pow2(VoLVTr) +
+                                               q * (-0.5 * (VoLVTr + context.VoL * cosAlpha) - 0.5));
+                const float twoX1 = 2.0 * xNum / (Pow2(xDenom) + Pow2(xNum));
+                const float sinTheta = twoX1 * xDenom;
+                const float cosTheta = 1.0 - twoX1 * xNum;
+                NoTr = cosTheta * NoTr + sinTheta * NoBr;
+                VoTr = cosTheta * VoTr + sinTheta * VoBr;
+            }
+
             context.NoL = context.NoL * cosAlpha + NoTr;
             context.VoL = context.VoL * cosAlpha + VoTr;
             const float invLenH = rsqrt(2.0 + 2.0 * context.VoL);
@@ -310,7 +315,7 @@ void ForwardDefaultLitBxDF(ShadingParameters shading, float3 N, float3 V, Forwar
     specular = float3(0.0, 0.0, 0.0);
     if (area.NoL > 0.0) {
         ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
-        ForwardSphereMaxNoH(context, area.sphereSinAlpha);
+        ForwardSphereMaxNoH(context, area.sphereSinAlpha, true);
         context.NoV = saturate(abs(context.NoV) + 1e-5);
         const float weight = area.falloff * area.NoL;
         diffuse = DiffuseLambert(shading.diffuseColor) * weight;
@@ -352,10 +357,14 @@ float3 ForwardClearCoatTransmittance(float NoL, float NoV, float metallic, float
     return transmittance;
 }
 
-// UE ClearCoatBxDF(ShadingModels.ush:358–590, CLEAR_COAT_BOTTOM_NORMAL 0·이방 없음·rect 없음)다. customData0 =
-// ClearCoat, customData1 = ClearCoatRoughness다. 위층은 F0 0.04 GGX, 바닥층은 위층 Fresnel 두 번 통과·굴절
-// 내적(RefractClearCoatContext)·투과 흡수를 거친 DefaultLit이다. 에너지 보존 항은 UE 기본(끔)이다.
-ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area) {
+// UE ClearCoatBxDF(ShadingModels.ush:358–562, 이방 없음·rect 없음)다. customData0 = ClearCoat, customData1 =
+// ClearCoatRoughness다. 위층은 F0 0.04 GGX, 바닥층은 위층 Fresnel 두 번 통과·굴절 내적(RefractClearCoatContext)·
+// 투과 흡수를 거친 DefaultLit이다. 에너지 보존 항은 UE 기본(끔)이다. N은 BxDF 법선(area의 NoL·falloff를 만든
+// 법선 — CLEAR_COAT_BOTTOM_NORMAL이면 아래 법선), Nspec은 위 법선이다(32.4절 RS9a2 — 끄면 둘이 같다). 켜면 위층
+// 문맥은 Nspec으로 Newton 없이 만들고, 바닥층은 아래 법선으로 내적을 다시 계산(모두 saturate)한 뒤 원래 구
+// 광원 각으로 SphereMaxNoH(Newton)를 다시 한다(UE :443–483).
+ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float3 N, float3 Nspec, float3 V,
+                                                ForwardAreaLight area) {
     ForwardDirectLightingTerms terms;
     terms.diffuse = float3(0.0, 0.0, 0.0);
     terms.specular = float3(0.0, 0.0, 0.0);
@@ -367,7 +376,7 @@ ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float
 
     const float clearCoat = shading.customData0;
     const float coatRoughness = max(shading.customData1, ClearCoatMinRoughness);
-    ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
+    ForwardBxDFContext context = InitForwardBxDFContext(Nspec, V, area.specularL);
     // 위층: 바닥층 roughness로 정한 구 광원 각을 coat roughness 몫으로 바꾼다(UE RoughnessCompensation — 바닥층
     // roughness는 254/255 이하라 역이 있다).
     const float coatAlpha = coatRoughness * coatRoughness;
@@ -375,7 +384,7 @@ ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float
     compensation = compensation > 0.0 ? (1.0 - coatAlpha) / compensation : 0.0;
     ForwardAreaLight coatArea = area;
     coatArea.sphereSinAlpha = saturate(area.sphereSinAlpha * compensation);
-    ForwardSphereMaxNoH(context, coatArea.sphereSinAlpha);
+    ForwardSphereMaxNoH(context, coatArea.sphereSinAlpha, CLEAR_COAT_BOTTOM_NORMAL == 0);
     context.NoV = saturate(abs(context.NoV) + 1e-5);
     const float fc = Pow5(1.0 - context.VoH);
     const float coatFresnel = fc + (1.0 - fc) * ClearCoatF0;
@@ -388,6 +397,20 @@ ForwardDirectLightingTerms ForwardClearCoatBxDF(ShadingParameters shading, float
     // 위층 Fresnel을 들어갈 때·나올 때 두 번 지난다(UE USE_ENERGY_CONSERVATION 0 — 1 − F).
     float fresnelCoeff = 1.0 - coatFresnel;
     fresnelCoeff *= fresnelCoeff;
+#if CLEAR_COAT_BOTTOM_NORMAL
+    {
+        // 바닥층 내적을 아래 법선으로 다시 계산한다(UE :449–483 — VoL도 saturate라 Init의 부호 있는 VoL과 다르다).
+        const float3 L = area.specularL;
+        const float3 H = normalize(V + L);
+        context.NoH = saturate(dot(N, H));
+        context.NoV = saturate(dot(N, V));
+        context.NoL = saturate(dot(N, L));
+        context.VoL = saturate(dot(V, L));
+        context.VoH = saturate(dot(V, H));
+        ForwardSphereMaxNoH(context, area.sphereSinAlpha, true);
+        context.NoV = saturate(abs(context.NoV) + 1e-5);
+    }
+#endif
     // 바닥층 문맥(UE RefractClearCoatContext — 굴절을 내적으로 전한다, 굴절 혼합 근사 ShadingModels.ush:322–326).
     const float refractionBlend = (0.63 - 0.22 * context.VoH) * context.VoH - 0.745;
     const float refractionProjection = refractionBlend * context.NoH;
@@ -465,7 +488,7 @@ ForwardDirectLightingTerms ForwardClothBxDF(ShadingParameters shading, float3 N,
     terms.transmission = float3(0.0, 0.0, 0.0);
     if (area.NoL > 0.0) {
         ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
-        ForwardSphereMaxNoH(context, area.sphereSinAlpha);
+        ForwardSphereMaxNoH(context, area.sphereSinAlpha, true);
         context.NoV = saturate(abs(context.NoV) + 1e-5);
         const float weight = area.falloff * area.NoL;
         const float3 specular1 = weight * ForwardSpecularGgx(shading.roughness, shading.f0, context, area);
@@ -725,8 +748,18 @@ float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, f
         return float3(0.0, 0.0, 0.0);
     }
 
-    const ForwardAreaLight area = MakeForwardAreaLight(toLight, light, N, shading.roughness, inverseSquared);
-    // x = 표면 그림자(UE SurfaceShadow), y = SSS 그림자(UE TransmissionShadow·TransmittanceOrOpticalThickness).
+    // BxDF 법선이다: CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat는 아래 법선(UE GetDynamicLighting·forward
+    // GetDynamicLightingSplit이 받는 N — area의 NoL·falloff와 확산이 이 법선, 32.4절 RS9a2), 나머지는 위 법선이다.
+    float3 bxdfNormal = N;
+#if CLEAR_COAT_BOTTOM_NORMAL
+    if (shading.shadingModel == ShadingModelClearCoat) {
+        bxdfNormal = shading.clearCoatBottomNormal;
+    }
+#endif
+
+    const ForwardAreaLight area = MakeForwardAreaLight(toLight, light, bxdfNormal, shading.roughness, inverseSquared);
+    // x = 표면 그림자(UE SurfaceShadow), y = SSS 그림자(UE TransmissionShadow·TransmittanceOrOpticalThickness). 수신자
+    // bias의 NoL은 위 법선이다(UE 그림자 투영은 GBufferData.WorldNormal).
     float2 shadow = float2(ambientOcclusion, 1.0);
     if (light.castsShadows) {
         shadow = ForwardLightShadow(light, P, viewDepth, saturate(dot(N, normalize(toLight))),
@@ -735,7 +768,7 @@ float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, f
 
     ForwardDirectLightingTerms terms;
     if (shading.shadingModel == ShadingModelClearCoat) {
-        terms = ForwardClearCoatBxDF(shading, N, V, area);
+        terms = ForwardClearCoatBxDF(shading, bxdfNormal, N, V, area);
     } else if (shading.shadingModel == ShadingModelSubsurface) {
         terms = ForwardSubsurfaceBxDF(shading, N, V, area, shadow.y, gbufferAo);
     } else if (shading.shadingModel == ShadingModelTwoSidedFoliage) {

@@ -19,6 +19,7 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphere.h>
+#include <Renderer/SubsurfaceProfileAtlas.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을 적용하고
@@ -249,9 +250,12 @@ public:
     // packet의 변경을 적용하고 view 결과를 만든다. frameNumber는 lane 프레임
     // 번호(RenderFrameContext:: FrameNumber — 22.9.2절)이고 그 장면의 직전 적용보다 커야
     // 한다(아니면 InvalidArgument, 아무것도 바꾸지 않는다). 장면 행·메시 표 용량을 먼저 확보하므로
-    // 할당 실패면 packet이 바뀌지 않는다. 예외: 메시 desc 목록 복사의 할당 실패는 앞선 메시 추가가
-    // 남고 그 뒤 변경은 적용하지 않는다(렌더러 프레임 실패). view 단계의 할당 실패는 장면 변경이
-    // 적용된 뒤라 프레임 번호를 올리고 실패를 돌려준다(view 결과 없음).
+    // 할당 실패면 packet이 바뀌지 않는다. 예외: 머티리얼 추가·갱신의 머티리얼별 배열(텍스처·profile
+    // id) 할당 실패는 앞서 적용한 subsurface profile 추가·갱신과 앞선 머티리얼이 남고, 메시 desc
+    // 목록 복사의 할당 실패는 앞선 메시 추가가 남는다. 둘 다 그 뒤 변경은 적용하지 않는다(렌더러
+    // 프레임 실패 — 같은 packet을 다시 보내면 남은 추가는 AlreadyExists 계약 위반이 된다). view
+    // 단계의 할당 실패는 장면 변경이 적용된 뒤라 프레임 번호를 올리고 실패를 돌려준다(view 결과
+    // 없음).
     Result<void> ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept;
 
     // light grid grid 버퍼 원소 상한(장치 texelBufferElements — 24.4절 RS1c2)을 바꾼다. 다음
@@ -313,6 +317,28 @@ public:
 
     const RenderMaterialTable& Materials() const noexcept {
         return materials_;
+    }
+
+    // subsurface profile 표다(32.6.5절 — 렌더러 전역, 머티리얼이 행을 쓴다).
+    const RenderSubsurfaceProfileTable& SubsurfaceProfiles() const noexcept {
+        return subsurfaceProfiles_;
+    }
+
+    // atlas를 만드는 쪽(RendererGpu — 바뀐 행을 반영한 뒤 비운다)이 쓰는 표다.
+    RenderSubsurfaceProfileTable& SubsurfaceProfiles() noexcept {
+        return subsurfaceProfiles_;
+    }
+
+    // atlas 표면 albedo·DMFP 열의 a 채널 기준이다(32.6.5절 — 설정
+    // render.subsurface.profile.sampling_channel, UE r.SSProfilesSamplingChannelSelection).
+    // 호스트가 프레임마다 준다(RendererLaneScenes::SetSubsurfaceSamplingChannel). 바뀌면 atlas가
+    // 모든 행을 다시 만든다.
+    void SetSubsurfaceSamplingChannel(SubsurfaceSamplingChannel channel) noexcept {
+        subsurfaceSamplingChannel_ = channel;
+    }
+
+    SubsurfaceSamplingChannel GetSubsurfaceSamplingChannel() const noexcept {
+        return subsurfaceSamplingChannel_;
     }
 
     // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
@@ -399,6 +425,10 @@ private:
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
     Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
     void RemoveMaterials(const SceneChangeList& changes) noexcept;
+    // subsurface profile 추가·갱신(머티리얼 추가 앞)과 제거(머티리얼 제거 뒤)다(32.6.5절). 계약
+    // 위반은 그 change만 무시한다(Error 로그, materialContractViolations_). 오류: 할당 실패.
+    Result<void> AddAndUpdateSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
+    void RemoveSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
     // 바뀐 머티리얼을 쓰는 모든 장면 행을 다시 만들고 바뀐 목록을 비운다.
     void ApplyMaterialChanges() noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
@@ -431,6 +461,10 @@ private:
     WorkerScheduler* scheduler_;
     uint32 frameSlots_;
     RenderMeshTable meshes_;
+    // 머티리얼 표가 행을 읽고 사용자 수를 잡으므로 머티리얼 표보다 먼저 만들고 나중에 지운다.
+    RenderSubsurfaceProfileTable subsurfaceProfiles_;
+    SubsurfaceSamplingChannel subsurfaceSamplingChannel_ =
+        SubsurfaceSamplingChannel::MaxMeanFreePath;
     RenderMaterialTable materials_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;

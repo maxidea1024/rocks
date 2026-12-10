@@ -37,8 +37,11 @@ static_assert(sizeof(GalleryMaterialPaths) / sizeof(GalleryMaterialPaths[0]) ==
               "Every gallery material needs a content path");
 
 // 갤러리 에셋 brush 경로다(GalleryAsset 순 — 41.16절 10항).
-constexpr StringView GalleryAssetPaths[] = {"/Game/Textures/T_UiSample",
-                                            "/Game/Materials/M_UiProgress"};
+constexpr StringView GalleryAssetPaths[] = {
+    "/Game/Textures/T_UiSample", "/Game/Materials/M_UiProgress", "/Game/Textures/T_UiGlassDrop"};
+// 미리 상주시키는 텍스처다(StartAssetBrushes).
+constexpr GalleryAsset ResidentGalleryTextures[] = {GalleryAsset::SampleTexture,
+                                                    GalleryAsset::GlassDropTexture};
 static_assert(sizeof(GalleryAssetPaths) / sizeof(GalleryAssetPaths[0]) ==
                   static_cast<usize>(GalleryAsset::Count),
               "Every gallery asset needs a content path");
@@ -362,18 +365,20 @@ Result<void> GalleryMaterials::StartAssetBrushes(LaneUiRenderer& renderer, rende
 
     // 텍스처를 미리 상주시킨다 — 캐시 요청이 상주 revive가 되어 IO를 시간으로 기다리지 않는다
     // (41.16절 10항, 머티리얼 M_UiProgress는 위에서 이미 쥐었다).
-    AssetRequest request;
-    request.id = assets_[static_cast<uint32>(GalleryAsset::SampleTexture)];
-    request.expectedType = GeneratedType<Texture2D>::Id();
-    auto lease = manager.LoadBlocking(request, LoadReason);
-    if (!lease) {
-        Log::Error(LogUiDemo, "Gallery asset {Path} could not load",
-                   GalleryAssetPaths[static_cast<uint32>(GalleryAsset::SampleTexture)]);
-        return Result<void>::Failure(lease.Error());
-    }
+    for (const GalleryAsset texture : ResidentGalleryTextures) {
+        const uint32 index = static_cast<uint32>(texture);
+        AssetRequest request;
+        request.id = assets_[index];
+        request.expectedType = GeneratedType<Texture2D>::Id();
+        auto lease = manager.LoadBlocking(request, LoadReason);
+        if (!lease) {
+            Log::Error(LogUiDemo, "Gallery asset {Path} could not load", GalleryAssetPaths[index]);
+            return Result<void>::Failure(lease.Error());
+        }
 
-    if (auto kept = leases_.TryPushBack(Move(lease.Value())); !kept) {
-        return kept;
+        if (auto kept = leases_.TryPushBack(Move(lease.Value())); !kept) {
+            return kept;
+        }
     }
 
     auto textures =

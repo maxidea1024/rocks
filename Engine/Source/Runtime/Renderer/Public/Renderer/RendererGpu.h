@@ -24,6 +24,7 @@
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLightGpu.h>
+#include <Renderer/SubsurfaceProfileAtlasCache.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullingGpu.h>
@@ -387,6 +388,15 @@ public:
     };
     ReflectionCaptureHandles LatestReflectionCaptures(RenderSceneId scene) const noexcept;
 
+    // 장면의 subsurface profile atlas(32.6.10절 RS9b1b2b — SubsurfaceAtlasWidth × 높이, 형식은
+    // SubsurfaceProfileAtlasFormat, 시험 readback)와 그 높이다. 아직 없으면 null·0이다.
+    struct SubsurfaceAtlasHandles {
+        RenderHandle texture;
+        uint32 height = 0;
+        graphics::PixelFormat format = graphics::PixelFormat::Unknown;
+    };
+    SubsurfaceAtlasHandles LatestSubsurfaceProfileAtlas(RenderSceneId scene) const noexcept;
+
     // 이번 AddScenePasses 전에 담겨 있던 view의 직전 프레임 HZB다(RS4가 이번 그래프에서 import해
     // 읽는다 — 이번 그래프 기록 동안만 유효하다, 주인이 그래프 실행 뒤 retired로 회수한다). 직전
     // 프레임에 그 view가 없었거나 historyReset이거나 HZB 크기가 바뀌었거나 handle이 Ready가
@@ -502,6 +512,12 @@ private:
         uint32 reflectionArrayCubes = 0;
         uint32 reflectionArraySize = 0;
         RenderSkyLightDesc skyCaptured;
+        // subsurface profile atlas(32.6.10절 RS9b1b2b — export handle, 그 높이, 올린 값의 cache
+        // revision)다. 값은 렌더러 전역이고 장면마다 텍스처 하나다(한 그래프에 장면 여럿 — 장면마다
+        // 자기 handle을 import한다).
+        RenderHandle subsurfaceAtlas;
+        uint32 subsurfaceAtlasHeight = 0;
+        uint64 subsurfaceAtlasRevision = 0;
     };
 
     // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).
@@ -550,6 +566,13 @@ private:
                                           const RenderViewResult& view, GraphTexture sceneColor,
                                           GraphTexture sceneDepth, ReflectionArrayFrame& array,
                                           GraphTexture& scratch) noexcept;
+    // profile 표를 atlas 값에 반영하고, 장면 텍스처가 올린 revision과 다르면 새 텍스처를 만들어
+    // 올리고 export한다(옛 handle은 retired — UE도 profile이 바뀌면 텍스처 전체를 다시 만든다).
+    // 32.6.10절 RS9b1b2b. 값 반영 실패는 Error 로그 뒤 옛 값을 쓴다(장면은 계속 그린다).
+    Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
+                                               const RenderHandleTable& handles, RenderGraph& graph,
+                                               SceneBuffers& buffers,
+                                               Array<RenderHandle>& retired) noexcept;
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
                                  SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -861,6 +884,11 @@ private:
     RenderTextureRef captureCubemapRejected_;
     Array<uint8> preintegratedGf_;
     graphics::PixelFormat preintegratedGfFormat_ = graphics::PixelFormat::Unknown;
+    // subsurface profile atlas(32.6.10절 RS9b1b2b): 렌더러 전역 CPU 값, 텍스처 형식(처음 준비할 때
+    // 장치 능력으로 고른다), 값 반영 실패를 알렸는가(성공하면 지운다)다.
+    SubsurfaceProfileAtlasCache subsurfaceAtlas_;
+    graphics::PixelFormat subsurfaceAtlasFormat_ = graphics::PixelFormat::Unknown;
+    bool subsurfaceAtlasUpdateReported_ = false;
     // 후처리 사슬(29장 — 첫 장면 색 view가 연다)이다.
     PostChainShaders post_;
     // 굴절 적용 pass(28.4절 RS5c)다.

@@ -1,5 +1,7 @@
 #include "../../RenderBase/Tests/RecordingDevice.h"
 
+#include <Core/Math/Float16.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/LibraryHeap.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
@@ -274,6 +276,131 @@ TEST(UiRender_VectorImageAtlasRasterizesGeneratedImages) {
               .Error() == ErrorCode::InvalidArgument);
     CHECK(atlas.RegisterGenerated("Test/Unbound", {1, 1}, VectorImageGenerator{}).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+namespace {
+
+// 거리장 페이지 index의 그림 영역 (x, y) 화소 거리다(x·y는 그림 영역 기준 — 음수면 spread 띠).
+float FieldDistanceAt(const VectorImageAtlas& atlas, usize page, const ResolvedDistanceField& field,
+                      int32 x, int32 y) noexcept {
+    uint32 width = 0;
+    uint32 height = 0;
+    const Span<const uint8> pixels = atlas.PagePixels(page, width, height);
+    const int32 left = static_cast<int32>(field.uv.min.x * static_cast<float>(width) + 0.5f) + x;
+    const int32 top = static_cast<int32>(field.uv.min.y * static_cast<float>(height) + 0.5f) + y;
+    const usize at = (static_cast<usize>(top) * width + static_cast<usize>(left)) * 2;
+    const uint16 bits = static_cast<uint16>(pixels[at] | (pixels[at + 1] << 8));
+    return Float16::FromBits(bits).ToFloat();
+}
+
+// 거리장을 만들지 않는 resolver다(기본 구현 Unsupported 확인).
+class ColorOnlyVectorResolver final : public VectorImageResolver {
+public:
+    Result<ResolvedVectorImage> Resolve(VectorImageKey, uint32, uint32) noexcept override {
+        return Result<ResolvedVectorImage>::Success({});
+    }
+
+    uint64 Revision() const noexcept override {
+        return 0;
+    }
+};
+
+} // namespace
+
+TEST(UiRender_VectorImageAtlasBuildsDistanceFieldPages) {
+    AtlasBench bench;
+    VectorImageAtlas atlas(bench.allocator, bench.renderer);
+    auto full = atlas.Register("Test/Full", Bytes(FullSquare));
+    REQUIRE(full);
+    // 16×16 가득 찬 사각형, spread 4: 거리장은 24×24이고 uv는 가운데 16×16 그림 영역이다.
+    constexpr uint32 spread = 4;
+    auto field = atlas.ResolveDistanceField(full.Value(), 16, 16, spread);
+    REQUIRE(field);
+    CHECK(field.Value().width == 16 && field.Value().height == 16 &&
+          field.Value().spreadPixels == spread);
+    CHECK(atlas.RasterCount() == 1 && atlas.PageCount() == 1);
+    auto desc = bench.renderer.DescribeTexture(field.Value().resource);
+    REQUIRE(desc);
+    CHECK(desc.Value().format == UiTextureFormat::R16Float);
+    CHECK(desc.Value().usage == UiTextureUsage::Dynamic);
+    CHECK(desc.Value().width == VectorAtlasPageSize);
+    const float page = static_cast<float>(VectorAtlasPageSize);
+    CHECK((field.Value().uv.max.x - field.Value().uv.min.x) * page == 16.0f);
+    // 0·1 경계라 거리는 정확하다: 변은 화소 변(-0.5, 15.5)이고 안쪽 음수다.
+    CHECK(FieldDistanceAt(atlas, 0, field.Value(), 0, 7) == -0.5f);
+    CHECK(FieldDistanceAt(atlas, 0, field.Value(), 7, 7) == -7.5f);
+    CHECK(FieldDistanceAt(atlas, 0, field.Value(), -1, 7) == 0.5f);
+    CHECK(FieldDistanceAt(atlas, 0, field.Value(), 16, 7) == 0.5f);
+    // spread 띠의 모서리는 꼭짓점까지의 거리다(half 정밀도 안).
+    const float corner = FieldDistanceAt(atlas, 0, field.Value(), -4, -4);
+    CHECK(math::Abs(corner - math::Sqrt(3.5f * 3.5f * 2.0f)) < 0.01f);
+    // 같은 키·크기·spread는 다시 만들지 않고, spread가 다르면 새 자리다.
+    auto again = atlas.ResolveDistanceField(full.Value(), 16, 16, spread);
+    REQUIRE(again);
+    CHECK(atlas.RasterCount() == 1 && again.Value().uv.min == field.Value().uv.min);
+    auto wider = atlas.ResolveDistanceField(full.Value(), 16, 16, spread + 2);
+    REQUIRE(wider);
+    CHECK(atlas.RasterCount() == 2 && wider.Value().uv.min != field.Value().uv.min);
+    CHECK(wider.Value().resource == field.Value().resource);
+    // 색 래스터는 거리장 페이지에 섞이지 않는다.
+    auto color = atlas.Resolve(full.Value(), 16, 16);
+    REQUIRE(color);
+    CHECK(color.Value().resource != field.Value().resource && atlas.PageCount() == 2);
+    // 페이지 화소는 Upload가 올린다.
+    REQUIRE(atlas.Upload());
+    CHECK(bench.renderer.Statistics().textureUpdates == 2);
+}
+
+TEST(UiRender_VectorImageAtlasRejectsBadDistanceFieldInput) {
+    AtlasBench bench;
+    VectorImageAtlas atlas(bench.allocator, bench.renderer);
+    auto full = atlas.Register("Test/Full", Bytes(FullSquare));
+    REQUIRE(full);
+    CHECK(atlas.ResolveDistanceField(VectorImageKey::FromPath("Test/Missing"), 16, 16, 4).Error() ==
+          ErrorCode::NotFound);
+    CHECK(atlas.ResolveDistanceField(full.Value(), 0, 16, 4).Error() == ErrorCode::InvalidArgument);
+    CHECK(atlas.ResolveDistanceField(full.Value(), 16, 16, 0).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(atlas.ResolveDistanceField(full.Value(), 16, 16, MaxGlassFieldSpreadPixels + 1).Error() ==
+          ErrorCode::InvalidArgument);
+    // 띠를 더한 변이 MaxVectorImagePixels를 넘으면 거부한다(GL ES 3.0 보장 텍스처 크기).
+    CHECK(atlas.ResolveDistanceField(full.Value(), MaxVectorImagePixels - 7, 16, 4).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(atlas.PageCount() == 0 && atlas.RasterCount() == 0);
+    // 거리장을 만들지 않는 resolver는 Unsupported다(기본 구현).
+    ColorOnlyVectorResolver colorOnly;
+    CHECK(colorOnly.ResolveDistanceField(full.Value(), 16, 16, 4).Error() ==
+          ErrorCode::Unsupported);
+}
+
+TEST(UiRender_VectorImageAtlasFlushesDistanceFieldPagesSeparately) {
+    AtlasBench bench;
+    VectorImageAtlas atlas(bench.allocator, bench.renderer);
+    auto full = atlas.Register("Test/Full", Bytes(FullSquare));
+    REQUIRE(full);
+    REQUIRE(atlas.Resolve(full.Value(), 16, 16));
+    // 한 페이지에 하나만 드는 큰 거리장(900 + 2 · 4 + 여백)으로 거리장 페이지를 한도까지 채운다. 색
+    // 페이지와 따로 세므로 한도까지는 비우지 않는다.
+    constexpr uint32 large = 900;
+    constexpr uint32 spread = 4;
+    for (uint32 i = 0; i < MaxVectorAtlasPages; ++i) {
+        REQUIRE(atlas.ResolveDistanceField(full.Value(), large + i, large, spread));
+    }
+
+    CHECK(atlas.PageCount() == MaxVectorAtlasPages + 1);
+    REQUIRE(atlas.Upload());
+    CHECK(!atlas.AdvanceFrame());
+    // 거리장 페이지가 한도를 넘으면 색까지 모두 놓고 revision을 올린다.
+    const uint64 revision = atlas.Revision();
+    REQUIRE(atlas.ResolveDistanceField(full.Value(), large + MaxVectorAtlasPages, large, spread));
+    REQUIRE(atlas.Upload());
+    CHECK(atlas.AdvanceFrame());
+    CHECK(atlas.PageCount() == 0 && atlas.Revision() == revision + 1);
+    CHECK(bench.renderer.LiveTextures() == 0);
+    // 비운 뒤 같은 키는 다시 만든다.
+    const uint64 rasters = atlas.RasterCount();
+    REQUIRE(atlas.ResolveDistanceField(full.Value(), large, large, spread));
+    CHECK(atlas.RasterCount() == rasters + 1);
 }
 
 } // namespace rocks::ui

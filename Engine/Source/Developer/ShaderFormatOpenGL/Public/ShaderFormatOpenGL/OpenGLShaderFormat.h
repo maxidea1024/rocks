@@ -19,8 +19,10 @@
 namespace rocks::shader {
 
 // 처리기 버전이다(형식 정의 processor.version). 7: SPIR-V 정점 BuiltIn Position Invariant
-// 장식(RewriteSpirv — ShaderSystem 개정 73) — GLSL invariant gl_Position.
-inline constexpr uint32 OpenGLShaderProcessorVersion = 7;
+// 장식(RewriteSpirv — ShaderSystem 개정 73) — GLSL invariant gl_Position. 8: dummy 샘플러를 늘
+// 만들고 sampler와 짝지은 텍스처의 dummy 결합에 같은 유닛을 주며, 상수 버퍼 배열 원소 첨자를
+// int(...)로 감싼다(ShaderSystem 16.1절 SSD101).
+inline constexpr uint32 OpenGLShaderProcessorVersion = 8;
 
 class ROCKS_SHADERFORMATOPENGL_API OpenGLShaderFormatBackend final : public ShaderFormatBackend {
 public:

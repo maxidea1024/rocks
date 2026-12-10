@@ -192,6 +192,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::constraintBroken",
+      "id": "c4263df2287e452ea5d8771df610320f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::deferKinematicBoneUpdate_",
       "id": "8372f4d02be94c1fbad8452c7487dc13",
       "aliases": [],
@@ -292,6 +299,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::pauseAnims_",
       "id": "ec89b1ffac0d4af19e09976b96579cc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::physicsTeleported",
+      "id": "7ca8f0903b8e4fb2b8e43fdaa75b2730",
       "aliases": [],
       "retired": false
     },

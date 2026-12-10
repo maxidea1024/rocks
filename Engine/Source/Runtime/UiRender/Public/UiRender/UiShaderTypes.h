@@ -82,6 +82,8 @@ inline constexpr char UiBlurSourceName[] = "UiBlurSource";
 inline constexpr char UiSurfaceName[] = "UiSurface";
 // 유리 모양 배열 상수 버퍼 이름이다(43.7절 4 — UiPixelConstantBufferSlot).
 inline constexpr char UiGlassShapesName[] = "UiGlassShapes";
+// 유리 거리장 페이지 텍스처 이름이다(43.8절 6).
+inline constexpr char UiGlassFieldName[] = "UiGlassField";
 
 // UiRender가 등록하는 셰이더 타입 목록이다(정적 수명).
 ROCKS_UIRENDER_API Span<const shader::ShaderTypeDesc* const> UiShaderTypes() noexcept;

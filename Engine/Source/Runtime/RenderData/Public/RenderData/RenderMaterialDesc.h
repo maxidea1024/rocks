@@ -21,6 +21,8 @@
 //   desc.referencedTextureCount = static_cast<uint32>(material.referencedTextures.Size());
 //   desc.parameterCollectionCount = static_cast<uint32>(material.parameterCollections.Size());
 //   desc.textures = textureRefs;   // referencedTextures 순
+//   desc.subsurfaceProfiles = profileIds;   // ResolveMaterialReferenceTables 순
+//   desc.subsurfaceProfileCount = static_cast<uint32>(tables.subsurfaceProfiles.Size());
 namespace rocks::material {
 
 struct MaterialArtifact;
@@ -43,6 +45,15 @@ struct RenderMaterialDesc {
     // Material::referencedTextures 순 텍스처다(수가 referencedTextureCount와 같아야 한다 — 없는
     // 텍스처는 null로 둔다).
     Span<const RenderTextureRef> textures;
+    // artifact 주인 번호 공간 순 subsurface profile이다(ResolveMaterialReferenceTables의
+    // subsurfaceProfiles — 32.6.5절). 수가 subsurfaceProfileCount(쿠킹 데이터 검증의 profile 표
+    // 크기)와 같아야 하고, 모두 같은 packet까지 추가된 profile이어야 한다(아니면 그 머티리얼 추가
+    // 실패). packet arena이고 렌더러가 복사한다.
+    Span<const RenderSubsurfaceProfileId> subsurfaceProfiles;
+    uint32 subsurfaceProfileCount = 0;
+    // 인스턴스 profile override다(ResolveMaterialSubsurfaceProfileOverride — null이면 없음). 있으면
+    // 머티리얼의 모든 profile 칸과 기본 칸이 이 profile 행이다(UE MaterialInstance.cpp:301–337).
+    RenderSubsurfaceProfileId subsurfaceProfileOverride;
 };
 
 struct RenderMaterialAdd {
@@ -56,6 +67,10 @@ struct RenderMaterialUpdate {
     RenderMaterialId id;
     Span<const material::MaterialParameterInfo> parameters;
     Span<const RenderTextureRef> textures;
+    // profile 표·override 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
+    // subsurfaceProfileCount와 같아야 한다).
+    Span<const RenderSubsurfaceProfileId> subsurfaceProfiles;
+    RenderSubsurfaceProfileId subsurfaceProfileOverride;
 };
 
 // 인스턴스 section의 머티리얼 배정이다(null이면 머티리얼 없음 — section 판정 Skip).

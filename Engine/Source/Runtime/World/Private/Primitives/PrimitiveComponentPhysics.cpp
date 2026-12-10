@@ -43,6 +43,13 @@ bool PrimitiveComponent::ForwardToWeldRoot(Call&& call) const noexcept {
 
 void PrimitiveComponent::WarnInvalidPhysicsOperation(const char* action,
                                                      bool checkBody) const noexcept {
+    // body 값이 없으면(여러 body를 가진 파생의 루트 body 없음 — 9.5절 8) 경고하지 않는다. UE는
+    // GetBodyInstance()가 null이면 WarnInvalidPhysicsOperations를 부르지 않는다. weld 자식은 자기
+    // 값이 늘 있다(파생은 weld되지 않는다).
+    if (RootBodySettings() == nullptr) {
+        return;
+    }
+
     // 모든 물리 호출은 Movable이어야 한다(UE CheckStaticMobilityAndWarn — 경고는 CheckMovable).
     if (!CheckMovable(action)) {
         return;
@@ -55,10 +62,13 @@ void PrimitiveComponent::WarnInvalidPhysicsOperation(const char* action,
 
     // body 검사는 weld면 루트 것이고 경고는 부른 컴포넌트로 남긴다(UE
     // WarnInvalidPhysicsOperations_Internal — GetBodyInstance(BoneName), 7.1.23절).
-    bool simulating = bodySettings_.simulatePhysics;
+    // 여러 body를 가진 파생은 루트 body 값이다(9.5절 8). weld면 루트 컴포넌트 값을 빌린 동안
+    // 복사한다.
+    bool simulating = RootBodySettings()->simulatePhysics;
     auto resolved = TryResolveCollision();
     (void)ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
-        simulating = root.bodySettings_.simulatePhysics;
+        const BodySettings* rootSettings = root.RootBodySettings();
+        simulating = rootSettings != nullptr && rootSettings->simulatePhysics;
         resolved = root.TryResolveCollision();
     });
     if (!simulating) {
@@ -83,7 +93,9 @@ void PrimitiveComponent::WarnInvalidPhysicsOperation(const char* action,
 }
 
 void PrimitiveComponent::ApplyBodyForce(const BodyForce& force) noexcept {
-    if (PhysicsBody().IsNull()) {
+    // weld면 루트 컴포넌트 body, 아니면 컴포넌트 단위 body다(9.5절 8 — skeletal은 루트 body).
+    const PhysicsBodyHandle body = IsWelded() ? weldBody_ : RootPhysicsBody();
+    if (body.IsNull()) {
         return;
     }
 
@@ -93,7 +105,7 @@ void PrimitiveComponent::ApplyBodyForce(const BodyForce& force) noexcept {
         // — 7.1.17절). Fixed hook 안이면 그 스텝에만 준다.
         BodyForce command = force;
         command.everyFixedStep = !world.InFixedSteps();
-        scene->ApplyBodyForce(PhysicsBody(), command);
+        scene->ApplyBodyForce(body, command);
     }
 }
 
@@ -226,12 +238,13 @@ void PrimitiveComponent::SetPhysicsLinearVelocity(const Vec3d& velocity,
     }
 
     WarnInvalidPhysicsOperation("SetPhysicsLinearVelocity", false);
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull()) {
         return;
     }
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
-        scene->SetBodyLinearVelocity(bodyHandle_, velocity, addToCurrent);
+        scene->SetBodyLinearVelocity(body, velocity, addToCurrent);
     }
 }
 
@@ -244,12 +257,13 @@ Vec3d PrimitiveComponent::GetPhysicsLinearVelocity() const noexcept {
         return forwarded;
     }
 
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull()) {
         return Vec3d::Zero();
     }
 
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    auto read = scene != nullptr ? scene->ReadKinematics(bodyHandle_)
+    auto read = scene != nullptr ? scene->ReadKinematics(body)
                                  : Result<BodyKinematics>::Failure(ErrorCode::StaleHandle);
     return read ? read.Value().linearVelocity : Vec3d::Zero();
 }
@@ -263,12 +277,13 @@ Vec3d PrimitiveComponent::GetPhysicsLinearVelocityAtPoint(const Vec3d& point) co
         return forwarded;
     }
 
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull()) {
         return Vec3d::Zero();
     }
 
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    auto read = scene != nullptr ? scene->ReadKinematics(bodyHandle_)
+    auto read = scene != nullptr ? scene->ReadKinematics(body)
                                  : Result<BodyKinematics>::Failure(ErrorCode::StaleHandle);
     if (!read) {
         return Vec3d::Zero();
@@ -289,12 +304,13 @@ void PrimitiveComponent::SetPhysicsAngularVelocityInRadians(const Vec3d& velocit
     }
 
     WarnInvalidPhysicsOperation("SetPhysicsAngularVelocity", false);
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull()) {
         return;
     }
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
-        scene->SetBodyAngularVelocity(bodyHandle_, velocity, addToCurrent);
+        scene->SetBodyAngularVelocity(body, velocity, addToCurrent);
     }
 }
 
@@ -312,12 +328,13 @@ Vec3d PrimitiveComponent::GetPhysicsAngularVelocityInRadians() const noexcept {
         return forwarded;
     }
 
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull()) {
         return Vec3d::Zero();
     }
 
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    auto read = scene != nullptr ? scene->ReadKinematics(bodyHandle_)
+    auto read = scene != nullptr ? scene->ReadKinematics(body)
                                  : Result<BodyKinematics>::Failure(ErrorCode::StaleHandle);
     return read ? read.Value().angularVelocityRadians : Vec3d::Zero();
 }
@@ -332,12 +349,13 @@ void PrimitiveComponent::WakeRigidBody() noexcept {
         return;
     }
 
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull()) {
         return;
     }
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
-        scene->SetBodyAwake(bodyHandle_, true);
+        scene->SetBodyAwake(body, true);
     }
 }
 
@@ -347,12 +365,13 @@ void PrimitiveComponent::PutRigidBodyToSleep() noexcept {
         return;
     }
 
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull()) {
         return;
     }
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
-        scene->SetBodyAwake(bodyHandle_, false);
+        scene->SetBodyAwake(body, false);
     }
 }
 
@@ -364,7 +383,7 @@ bool PrimitiveComponent::RigidBodyIsAwake() const noexcept {
         return forwarded;
     }
 
-    if (PhysicsBodyMotion() != BodyMotion::Dynamic) {
+    if (!IsSimulatingPhysics()) {
         return false;
     }
 
@@ -373,17 +392,20 @@ bool PrimitiveComponent::RigidBodyIsAwake() const noexcept {
 }
 
 void PrimitiveComponent::PushBodySettings(BodySettingsChange change) noexcept {
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    const BodySettings* settings = RootBodySettings();
+    if (body.IsNull() || settings == nullptr) {
         return;
     }
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
-        scene->UpdateBodySettings(bodyHandle_, bodySettings_, change);
+        scene->UpdateBodySettings(body, *settings, change);
     }
 }
 
 bool PrimitiveComponent::ReadBodyKinematics(BodyKinematics& out) const noexcept {
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull()) {
         return false;
     }
 
@@ -392,7 +414,7 @@ bool PrimitiveComponent::ReadBodyKinematics(BodyKinematics& out) const noexcept 
         return false;
     }
 
-    auto read = scene->ReadKinematics(bodyHandle_);
+    auto read = scene->ReadKinematics(body);
     if (!read) {
         return false;
     }
@@ -436,14 +458,19 @@ void PrimitiveComponent::SetMassOverrideInKg(float massInKg, bool overrideMass) 
         return;
     }
 
+    BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return;
+    }
+
     WarnInvalidPhysicsOperation("SetMassOverrideInKg", false);
     if (!math::IsFinite(massInKg)) {
         WarnInvalidBodyValue("massInKgOverride");
         return;
     }
 
-    bodySettings_.overrideMass = overrideMass;
-    bodySettings_.massInKgOverride = massInKg;
+    settings->overrideMass = overrideMass;
+    settings->massInKgOverride = massInKg;
     PushBodySettings(BodySettingsChange::Mass);
 }
 
@@ -453,13 +480,18 @@ void PrimitiveComponent::SetMassScale(float scale) noexcept {
         return;
     }
 
+    BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return;
+    }
+
     WarnInvalidPhysicsOperation("SetMassScale", false);
     if (!math::IsFinite(scale)) {
         WarnInvalidBodyValue("massScale");
         return;
     }
 
-    bodySettings_.massScale = scale;
+    settings->massScale = scale;
     PushBodySettings(BodySettingsChange::Mass);
 }
 
@@ -482,13 +514,18 @@ void PrimitiveComponent::SetCenterOfMass(const Vec3d& offset) noexcept {
         return;
     }
 
+    BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return;
+    }
+
     WarnInvalidPhysicsOperation("SetCenterOfMass", false);
     if (!math::IsFinite(offset.x) || !math::IsFinite(offset.y) || !math::IsFinite(offset.z)) {
         WarnInvalidBodyValue("centerOfMassOffset");
         return;
     }
 
-    bodySettings_.centerOfMassOffset = offset;
+    settings->centerOfMassOffset = offset;
     PushBodySettings(BodySettingsChange::Mass);
 }
 
@@ -513,6 +550,11 @@ void PrimitiveComponent::SetPhysicsMaxAngularVelocityInDegrees(float maxDegrees,
         return;
     }
 
+    BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return;
+    }
+
     WarnInvalidPhysicsOperation("SetPhysicsMaxAngularVelocity", false);
     // UE는 physics actor가 있을 때만 지금 값에 더한다(BodyInstance.cpp:3677-3686).
     BodyKinematics kinematics;
@@ -525,8 +567,8 @@ void PrimitiveComponent::SetPhysicsMaxAngularVelocityInDegrees(float maxDegrees,
         return;
     }
 
-    bodySettings_.maxAngularVelocity = target;
-    bodySettings_.overrideMaxAngularVelocity = true;
+    settings->maxAngularVelocity = target;
+    settings->overrideMaxAngularVelocity = true;
     PushBodySettings(BodySettingsChange::MaxAngularVelocity);
 }
 
@@ -544,8 +586,13 @@ float PrimitiveComponent::GetPhysicsMaxAngularVelocityInDegrees() const noexcept
         return forwarded;
     }
 
-    if (bodySettings_.overrideMaxAngularVelocity) {
-        return bodySettings_.maxAngularVelocity;
+    const BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return 0.0f;
+    }
+
+    if (settings->overrideMaxAngularVelocity) {
+        return settings->maxAngularVelocity;
     }
 
     const PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
@@ -564,12 +611,17 @@ void PrimitiveComponent::SetEnableGravity(bool enable) noexcept {
         return;
     }
 
-    // UE는 값이 같으면 아무것도 하지 않는다(깨우지도 않는다 — BodyInstance.cpp:3953).
-    if (bodySettings_.enableGravity == enable) {
+    BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
         return;
     }
 
-    bodySettings_.enableGravity = enable;
+    // UE는 값이 같으면 아무것도 하지 않는다(깨우지도 않는다 — BodyInstance.cpp:3953).
+    if (settings->enableGravity == enable) {
+        return;
+    }
+
+    settings->enableGravity = enable;
     PushBodySettings(BodySettingsChange::Gravity);
 }
 
@@ -580,12 +632,17 @@ void PrimitiveComponent::SetLinearDamping(float damping) noexcept {
         return;
     }
 
+    BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return;
+    }
+
     if (!math::IsFinite(damping) || damping < 0.0f) {
         WarnInvalidBodyValue("linearDamping");
         return;
     }
 
-    bodySettings_.linearDamping = damping;
+    settings->linearDamping = damping;
     PushBodySettings(BodySettingsChange::Damping);
 }
 
@@ -596,12 +653,17 @@ void PrimitiveComponent::SetAngularDamping(float damping) noexcept {
         return;
     }
 
+    BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return;
+    }
+
     if (!math::IsFinite(damping) || damping < 0.0f) {
         WarnInvalidBodyValue("angularDamping");
         return;
     }
 
-    bodySettings_.angularDamping = damping;
+    settings->angularDamping = damping;
     PushBodySettings(BodySettingsChange::Damping);
 }
 
@@ -611,11 +673,16 @@ void PrimitiveComponent::SetUseCCD(bool useCcd) noexcept {
         return;
     }
 
-    if (bodySettings_.continuousCollision == useCcd) {
+    BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
         return;
     }
 
-    bodySettings_.continuousCollision = useCcd;
+    if (settings->continuousCollision == useCcd) {
+        return;
+    }
+
+    settings->continuousCollision = useCcd;
     PushBodySettings(BodySettingsChange::ContinuousCollision);
 }
 
@@ -626,22 +693,32 @@ void PrimitiveComponent::SetGyroscopicTorqueEnabled(bool enable) noexcept {
         return;
     }
 
-    if (bodySettings_.gyroscopicTorque == enable) {
+    BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
         return;
     }
 
-    bodySettings_.gyroscopicTorque = enable;
+    if (settings->gyroscopicTorque == enable) {
+        return;
+    }
+
+    settings->gyroscopicTorque = enable;
     PushBodySettings(BodySettingsChange::GyroscopicTorque);
 }
 
 void PrimitiveComponent::SetConstraintMode(DofMode mode) noexcept {
+    BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return;
+    }
+
     if (static_cast<uint8>(mode) > static_cast<uint8>(DofMode::None)) {
         WarnInvalidBodyValue("dofMode");
         return;
     }
 
     // UE SetDOFLock은 같은 방식이어도 잠금을 다시 만든다(BodyInstance.cpp:849-853).
-    bodySettings_.dofMode = mode;
+    settings->dofMode = mode;
     PushBodySettings(BodySettingsChange::DegreesOfFreedom);
 }
 
@@ -652,7 +729,12 @@ float PrimitiveComponent::GetMassScale() const noexcept {
         return forwarded;
     }
 
-    return bodySettings_.massScale;
+    const BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return 0.0f;
+    }
+
+    return settings->massScale;
 }
 
 bool PrimitiveComponent::IsGravityEnabled() const noexcept {
@@ -662,7 +744,12 @@ bool PrimitiveComponent::IsGravityEnabled() const noexcept {
         return forwarded;
     }
 
-    return bodySettings_.enableGravity;
+    const BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return false;
+    }
+
+    return settings->enableGravity;
 }
 
 float PrimitiveComponent::GetLinearDamping() const noexcept {
@@ -672,7 +759,12 @@ float PrimitiveComponent::GetLinearDamping() const noexcept {
         return forwarded;
     }
 
-    return bodySettings_.linearDamping;
+    const BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return 0.0f;
+    }
+
+    return settings->linearDamping;
 }
 
 float PrimitiveComponent::GetAngularDamping() const noexcept {
@@ -682,7 +774,12 @@ float PrimitiveComponent::GetAngularDamping() const noexcept {
         return forwarded;
     }
 
-    return bodySettings_.angularDamping;
+    const BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return 0.0f;
+    }
+
+    return settings->angularDamping;
 }
 
 bool PrimitiveComponent::GetGyroscopicTorqueEnabled() const noexcept {
@@ -693,7 +790,12 @@ bool PrimitiveComponent::GetGyroscopicTorqueEnabled() const noexcept {
         return forwarded;
     }
 
-    return bodySettings_.gyroscopicTorque;
+    const BodySettings* settings = RootBodySettings();
+    if (settings == nullptr) {
+        return false;
+    }
+
+    return settings->gyroscopicTorque;
 }
 
 } // namespace rocks

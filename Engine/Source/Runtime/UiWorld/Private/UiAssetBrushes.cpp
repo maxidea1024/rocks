@@ -77,6 +77,7 @@ UiAssetState UiAssetBrushes::Find(UiAssetKey key) const noexcept {
         state.texture = record->texture;
         state.material = record->material;
         state.size = record->size;
+        state.distanceField = record->distanceField;
     }
 
     return state;
@@ -290,6 +291,15 @@ bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
         return true;
     }
 
+    // 거리장은 R16Float 한 채널이다(쿠킹 검증 TexturePlatformData::Validate가 막는 조합이라, 오면
+    // 읽은 데이터가 깨진 것이다 — 유리 셰이더가 다른 형식을 거리로 읽지 않게).
+    const TextureDistanceFieldMeta& field = info.distanceField;
+    if (field.spread != 0 && info.format != graphics::PixelFormat::R16Float) {
+        Fail(asset, record, ErrorCode::CorruptData,
+             "has distance field metadata but is not an R16Float texture");
+        return true;
+    }
+
     auto registered = renderer_.RegisterExternalTexture(info.handle, info.width, info.height);
     if (!registered) {
         Fail(asset, record, registered.Error(), "could not be registered with the UI renderer");
@@ -298,6 +308,11 @@ bool UiAssetBrushes::UpdateTexture(AssetId asset, Record& record) noexcept {
 
     record.texture = registered.Value();
     record.size = {static_cast<float>(info.width), static_cast<float>(info.height)};
+    record.distanceField = {
+        .spread = field.spread,
+        .contentSize = {static_cast<float>(field.contentSizeX),
+                        static_cast<float>(field.contentSizeY)},
+    };
     record.status = UiAssetStatus::Ready;
     return true;
 }

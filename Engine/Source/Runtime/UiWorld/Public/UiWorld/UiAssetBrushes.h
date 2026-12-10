@@ -98,6 +98,8 @@ private:
         bool texturesHeld = false;
         UiTextureId texture = NoUiTexture;
         Vec2 size{};
+        // 텍스처의 거리장 메타다(거리장이 아니면 spread 0).
+        UiAssetDistanceField distanceField{};
         UiMaterialId material = NoUiMaterial;
         // 머티리얼 칸마다 텍스처 에셋(null이면 없음)과 UI id다. desc.textures가 textureIds를
         // 빌린다.

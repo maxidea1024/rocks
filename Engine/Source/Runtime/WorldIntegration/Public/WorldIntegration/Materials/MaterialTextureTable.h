@@ -28,9 +28,10 @@ struct ObjectAccessContext;
 //   auto resolved =
 //       ResolveMaterialInstanceParameters(registry, access, material, parameters, textures);
 //   Array<ObjectHandle> table(allocator);
-//   ResolveMaterialReferenceTables(registry, access, resolved.Value().artifactOwner, base,
-//                                  collections);
-//   BuildMaterialTextureTable(registry, access, base.View(), textures.View(), parameters, table);
+//   MaterialReferenceTables owner(allocator);
+//   ResolveMaterialReferenceTables(registry, access, resolved.Value().artifactOwner, owner);
+//   BuildMaterialTextureTable(registry, access, owner.textures.View(), textures.View(), parameters,
+//                             table);
 ROCKS_WORLDINTEGRATION_API Result<void> BuildMaterialTextureTable(
     ObjectRegistry& registry, const ObjectAccessContext& access,
     Span<const ObjectHandle> baseTextures, Span<const ObjectHandle> parameterTextures,

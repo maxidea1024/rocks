@@ -29,6 +29,10 @@ class FileSystem;
 // 화소는 nanosvg 결과 그대로인 straight alpha sRGB RGBA(투명 화소에 이웃 색을 번지게 한 것)이고
 // 텍스처 형식은 Rgba8Srgb, sampling은 Image(straight alpha 섞기)다.
 //
+// 유리 임의 모양의 거리장(ResolveDistanceField — 43.8절 3)은 같은 래스터의 alpha에서
+// raster::BuildSignedDistanceField로 만든 부호 거리(필드 화소, 안쪽 음수)를 half float로 담아
+// 1024×1024 R16Float 페이지에 따로 넣는다. 색 페이지와 따로 세고 비우기 한도는 같다.
+//
 // 수명: renderer가 이 객체보다 오래 살아야 한다.
 namespace rocks::ui {
 
@@ -89,20 +93,24 @@ public:
 
     Result<ResolvedVectorImage> Resolve(VectorImageKey key, uint32 width,
                                         uint32 height) noexcept override;
+    Result<ResolvedDistanceField> ResolveDistanceField(VectorImageKey key, uint32 width,
+                                                       uint32 height,
+                                                       uint32 spreadPixels) noexcept override;
     uint64 Revision() const noexcept override;
 
     // 바뀐 페이지의 화소를 올린다. 업로드 실패는 그 오류다.
     Result<void> Upload() noexcept;
 
-    // 프레임을 마친다(그 프레임의 DrawWindows 뒤). atlas 페이지가 MaxVectorAtlasPages를, 단독
-    // 텍스처가 MaxVectorStandaloneImages를 넘었으면 모두 놓고 Revision을 올린다(다음 프레임의
-    // 그리기 목록이 다시 만들어진다). 비웠으면 true다.
+    // 프레임을 마친다(그 프레임의 DrawWindows 뒤). 색 또는 거리장의 atlas 페이지가
+    // MaxVectorAtlasPages를, 단독 텍스처가 MaxVectorStandaloneImages를 넘었으면 둘 다 모두 놓고
+    // Revision을 올린다(다음 프레임의 그리기 목록이 다시 만들어진다). 비웠으면 true다.
     bool AdvanceFrame() noexcept;
 
-    // 시험·진단용이다: 지금 페이지 수, 지금까지 래스터화한 횟수.
+    // 시험·진단용이다: 지금 페이지 수(색·거리장), 지금까지 래스터화한 횟수(거리장 포함).
     usize PageCount() const noexcept;
     uint64 RasterCount() const noexcept;
-    // 페이지 index의 CPU 화소(straight alpha RGBA, 첫 행이 위)와 크기다. 없으면 빈 범위다.
+    // 페이지 index의 CPU 화소(첫 행이 위)와 크기다. 색 페이지는 straight alpha RGBA, 거리장
+    // 페이지는 little-endian half float 한 채널이다. 없으면 빈 범위다.
     Span<const uint8> PagePixels(usize index, uint32& width, uint32& height) const noexcept;
 
 private:

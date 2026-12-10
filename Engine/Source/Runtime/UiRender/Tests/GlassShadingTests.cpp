@@ -182,4 +182,97 @@ TEST(UiRender_GlassShapeConstantsPackShapes) {
     CHECK(MakeGlassShaderConstants({}, {}, 1, draw).shape.y ==
           static_cast<float>(MaxGlassGroupShapes));
 }
+
+namespace {
+
+// 거리장 시험 페이지다(16 x 32). 그림 영역은 띠 2를 뺀 열 2..14·행 2..30이다.
+constexpr uint32 FieldPageWidth = 16;
+constexpr uint32 FieldPageHeight = 32;
+constexpr float FieldPageSpread = 2;
+// 세로 경계 거리장의 경계 열(텍셀 가운데 c의 값이 c - 8)이다.
+constexpr float FieldEdgeColumn = 8;
+
+// 명령 공간 (10, 20)-(34, 76)에 그린 거리장 모양이다(필드 화소당 2 단위).
+GlassShape FieldTestShape() noexcept {
+    GlassShape shape;
+    shape.rect = {{10, 20}, {34, 76}};
+    // 거리장 모양 판정은 풀린 자원이다(IsGlassFieldShape — 출처 칸은 보지 않는다).
+    shape.field.resource = SlotHandle(0, 1);
+    shape.field.uv = {{2.0f / FieldPageWidth, 2.0f / FieldPageHeight},
+                      {14.0f / FieldPageWidth, 30.0f / FieldPageHeight}};
+    shape.field.distanceScale = 2;
+    shape.field.spreadPixels = FieldPageSpread;
+    return shape;
+}
+
+} // namespace
+
+// 세로 경계 거리장(값이 선형이라 bilinear가 정확하다): 지역 거리 lx - 22, 법선 (1, 0). rect 상자
+// 거리가 크면 상자 쪽, 띠 밖은 반 텍셀 들인 자리로 잘린다. 평평한 장은 법선 0이다.
+TEST(UiRender_GlassFieldShapeMatchesHandValues) {
+    float edge[FieldPageWidth * FieldPageHeight];
+    float flat[FieldPageWidth * FieldPageHeight];
+    for (uint32 y = 0; y < FieldPageHeight; ++y) {
+        for (uint32 x = 0; x < FieldPageWidth; ++x) {
+            edge[y * FieldPageWidth + x] = static_cast<float>(x) + 0.5f - FieldEdgeColumn;
+            flat[y * FieldPageWidth + x] = -3;
+        }
+    }
+
+    const GlassFieldPage page{Span<const float>(edge, FieldPageWidth * FieldPageHeight),
+                              FieldPageWidth, FieldPageHeight};
+    const GlassShape shape = FieldTestShape();
+    // 안쪽(거리장 -4가 상자 -8보다 크다)과 rect 안 모양 밖(8).
+    GlassShapeSample sample = SampleGlassFieldShape({18, 48}, shape, page);
+    CHECK(GlassNear(sample.distance, -4) && GlassNear(sample.normal, {1, 0}));
+    sample = SampleGlassFieldShape({30, 48}, shape, page);
+    CHECK(GlassNear(sample.distance, 8) && GlassNear(sample.normal, {1, 0}));
+    // rect 오른쪽 16 밖: 거리장은 열 15.5에서 잘려 15, 상자 16이 이긴다.
+    sample = SampleGlassFieldShape({50, 48}, shape, page);
+    CHECK(GlassNear(sample.distance, 16) && GlassNear(sample.normal, {1, 0}));
+    // rect 왼쪽 30 밖: 거리장은 열 0.5에서 잘려 -15, 상자 30이 이긴다.
+    sample = SampleGlassFieldShape({-20, 48}, shape, page);
+    CHECK(GlassNear(sample.distance, 30) && GlassNear(sample.normal, {-1, 0}));
+
+    const GlassFieldPage flatPage{Span<const float>(flat, FieldPageWidth * FieldPageHeight),
+                                  FieldPageWidth, FieldPageHeight};
+    sample = SampleGlassFieldShape({18, 48}, shape, flatPage);
+    CHECK(GlassNear(sample.distance, -6) && GlassNear(sample.normal, {0, 0}));
+
+    // 페이지가 없거나 크기가 맞지 않으면 덮지 않는다.
+    CHECK(SampleGlassFieldShape({18, 48}, shape, {}).distance == NumericLimits<float>::Max());
+    const GlassFieldPage wrong{Span<const float>(edge, 3), FieldPageWidth, FieldPageHeight};
+    CHECK(SampleGlassFieldShape({18, 48}, shape, wrong).distance == NumericLimits<float>::Max());
+
+    // 그룹은 거리장 모양을 같은 함수로 읽는다.
+    const GlassGroupSample merged = SampleGlassGroup({18, 48}, Span<const GlassShape>(&shape, 1),
+                                                     DefaultGlassCornerSmoothing, 0, page);
+    CHECK(GlassNear(merged.distance, -4) && GlassNear(merged.normal, {1, 0}));
+}
+
+// 거리장 모양은 opacity yzw에 (1, 배율, spread), fields에 uv를 싣는다. 해석 모양은 0이다.
+TEST(UiRender_GlassShapeConstantsPackFields) {
+    GlassDraw draw;
+    draw.shapeCount = 2;
+    draw.shapes[0] = FieldTestShape();
+    draw.shapes[0].opacity = 0.5f;
+    draw.shapes[1].rect = {{50, 2}, {90, 40}};
+    const GlassShapeConstants shapes = MakeGlassShapeConstants(draw);
+    CHECK(shapes.opacity[0] == Vec4(0.5f, 1, 2, FieldPageSpread));
+    CHECK(shapes.fields[0] == Vec4(2.0f / FieldPageWidth, 2.0f / FieldPageHeight,
+                                   14.0f / FieldPageWidth, 30.0f / FieldPageHeight));
+    CHECK(shapes.opacity[1] == Vec4(1, 0, 0, 0) && shapes.fields[1] == Vec4{});
+
+    // 텍스처 출처(fieldImage 없음)도 풀린 자원이 있으면 거리장이고, 출처만 있고 풀리지 않은 값은
+    // 해석 모양이다(43.8절 16).
+    draw.shapeCount = 4;
+    draw.shapes[2] = FieldTestShape();
+    draw.shapes[2].fieldTexture.texture = SlotHandle(0, 1);
+    draw.shapes[3].rect = {{0, 0}, {8, 8}};
+    draw.shapes[3].fieldImage = VectorImageKey::FromPath("Test/Edge");
+    const GlassShapeConstants mixed = MakeGlassShapeConstants(draw);
+    CHECK(mixed.opacity[2] == Vec4(1, 1, 2, FieldPageSpread));
+    CHECK(mixed.opacity[3] == Vec4(1, 0, 0, 0));
+}
+
 } // namespace rocks::ui

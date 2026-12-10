@@ -13,7 +13,9 @@
 #include <World/Component.h>
 #include <Core/Delegate.h>
 #include <World/Physics/PhysicsBodyHandle.h>
+#include <World/Physics/PhysicsConstraintDesc.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
+#include <World/Physics/TeleportMode.h>
 
 namespace rocks {
 
@@ -29,7 +31,9 @@ struct PhysicsAssetShared;
 //   사본에 있는 body 이름으로 drive 값을 넣는다(Apply 셋). drive 목록은 저장하지 않는다(실행 중
 //   OnStart 등에서 넣는다).
 // - Apply는 drive 값을 목록에 넣고 body를 깨운 뒤 갱신 대기를 세운다. constraint는 다음 Tick에
-//   만든다(애니메이션이 끝난 뒤 목표를 잡는다 — CM14c2).
+//   만든다(애니메이션이 끝난 뒤 목표를 잡는다). Tick마다 anchor를 애니메이션 목표로 옮긴다
+//   (isLocalSimulation이면 부모 body 기준 local 목표 — 각 drive만 뜻이 있다).
+// - 메시가 순간이동하면 통지 안에서 anchor를 바로 TeleportPhysics로 옮긴다(UE OnTeleport).
 // - 메시의 physics asset 사본이 아직 없으면(비동기 로드) Apply를 대기 목록에 넣고 성공한다.
 //   사본이 생긴 뒤 Tick이 넣은 순서대로 다시 부른다(ERD120).
 // - Tick: PrePhysics, 멈춤 중에도, 메시 Tick 뒤.
@@ -55,6 +59,8 @@ public:
     static constexpr double AngularDriveScale = 1.5;
     // 선형 drive Chaos 배율이다(LinearDriveStiffnessScale·LinearDriveDampingScale).
     static constexpr double LinearDriveScale = 1.0;
+    // strengthMultiplier 기본값이다(UE StrengthMultiplyer 1). 저장값이 잘못되면 이 값으로 되돌린다.
+    static constexpr float DefaultStrengthMultiplier = 1.0f;
 
     explicit PhysicalAnimationComponent(Allocator& allocator) noexcept;
 
@@ -133,6 +139,19 @@ public:
     static ConstraintDrives MotorDrives(const PhysicalAnimationData& data,
                                         float multiplier) noexcept;
 
+    // body를 anchor로 끄는 constraint 값이다(UE UpdatePhysicsEngineImp — 36.11절): child = body,
+    // parent = anchor, 두 frame 단위, 모든 축 Free, 충돌 끔 없음, drive는 MotorDrives, 끊김 없음.
+    static PhysicsConstraintDesc DriveConstraintDesc(PhysicsBodyHandle body,
+                                                     PhysicsBodyHandle anchor,
+                                                     const PhysicalAnimationData& data,
+                                                     float multiplier) noexcept;
+
+    // 통지 때 옮기지 못한 메시 순간이동이 남아 있는지다(다음에 옮기는 Tick이 TeleportPhysics로
+    // 옮긴다 — 차이 10항).
+    bool TeleportPending() const noexcept {
+        return teleportPending_;
+    }
+
 protected:
     // 시작 뒤 다시 등록되면 메시에 다시 연결한다.
     Result<void> OnRegister() noexcept override;
@@ -167,27 +186,49 @@ private:
         PhysicsConstraintHandle constraint;
     };
 
+    // 목표 계산 결과다. NoBone은 메시에 그 뼈가 없음(건너뜀), Failed는 일시 실패(다시 시도)다.
+    enum class TargetResult : uint8 {
+        Ready,
+        NoBone,
+        Failed
+    };
+
     Result<void> Apply(const PendingApply& call) noexcept;
+    // 사본·물리 상태가 준비됐으면 넣고, 아니면 대기 목록에 넣는다.
+    Result<void> ApplyOrDefer(SkeletalMeshComponent& mesh, const PendingApply& call) noexcept;
     Result<void> ApplyWithAsset(SkeletalMeshComponent& mesh, const PhysicsAssetShared& asset,
                                 const PendingApply& call) noexcept;
     // drive 목록에 넣는다(UE UpdatePhysicalAnimationSettings).
     Result<void> UpdateDrive(Name bodyName, const PhysicalAnimationData& data) noexcept;
     // 메시 body를 깨우고 갱신 대기를 세운다(UE UpdatePhysicsEngine).
     void UpdatePhysicsEngine(SkeletalMeshComponent& mesh) noexcept;
-    // 대기 Apply를 넣은 순서대로 다시 부른다(사본이 있을 때만).
+    // 대기 Apply를 넣은 순서대로 다시 부른다(아직 준비 안 된 부름은 다시 대기).
     void ReplayPendingApplies(SkeletalMeshComponent& mesh) noexcept;
-    // constraint를 갱신한다(UE UpdatePhysicsEngineImp — 만들기는 CM14c2).
-    void UpdateInstances() noexcept;
+    // instance를 갱신한다(UE UpdatePhysicsEngineImp): 있는 constraint는 drive를 다시 넣고 없는
+    // 항목은 anchor·constraint를 만든다. pose가 비면 갱신 대기를 그대로 둔다.
+    void UpdateInstances(SkeletalMeshComponent& mesh) noexcept;
+    // anchor를 목표로 옮긴다(UE UpdateTargetActors). 장면·메시 사본이 없거나 pose가 비어 옮기지
+    // 않았으면 거짓이다.
+    bool UpdateTargetActors(SkeletalMeshComponent& mesh, TeleportMode mode) noexcept;
+    // drive 목표 월드 transform(scale 1)을 out에 쓴다(UE ComputeTargetTM). Failed의 Warning은
+    // targetFailureReported_가 내려가 있을 때만 낸다.
+    TargetResult ComputeTarget(const SkeletalMeshComponent& mesh, Span<const Transform3f> pose,
+                               const Transform3d& componentWorld,
+                               const PhysicalAnimationData& drive, Transform& out) noexcept;
+    // local 목표용 부모 상대 pose를 localPose_에 채운다(한 번의 갱신에 한 번). 실패는 Warning
+    // (targetFailureReported_ 규칙).
+    bool PrepareLocalPose(const SkeletalMeshComponent& mesh) noexcept;
     void RefreshConstraintDrives() noexcept;
     void Connect() noexcept;
     void Disconnect() noexcept;
     // constraint를 먼저, 그다음 anchor를 지운다(World 철거 중이면 비우기만).
     void ReleaseInstances() noexcept;
-    void OnMeshPhysicsStateChanged(bool created) noexcept;
+    void OnMeshPhysicsStateChanged(ObjectHandle source, bool created) noexcept;
+    void OnMeshTeleported(ObjectHandle source) noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "strengthMultiplier", Edit, Category = "Physical Animation",
                    Min = 0, Help = "Multiplies the strength of all drives.")
-    float strengthMultiplier_ = 1.0f;
+    float strengthMultiplier_ = DefaultStrengthMultiplier;
     ROCKS_PROPERTY(ReadOnly, Name = "skeletalMeshComponent")
     WeakObjectRef<SkeletalMeshComponent> skeletalMeshComponent_;
 
@@ -197,9 +238,20 @@ private:
     ROCKS_NATIVE() Array<PendingApply> pendingApplies_;
     ROCKS_NATIVE() bool needsUpdate_ = false;
     ROCKS_NATIVE() bool awoken_ = false;
+    // instance 배열 늘리기 실패를 이미 알렸는지다(매 Tick 같은 Warning 반복 방지).
+    ROCKS_NATIVE() bool growFailureReported_ = false;
+    // 통지 때 옮기지 못한 순간이동이 남았는지다(차이 10항).
+    ROCKS_NATIVE() bool teleportPending_ = false;
+    // 목표 계산 실패를 이미 알렸는지다(모든 목표를 다시 계산하면 내린다 — 차이 11항).
+    ROCKS_NATIVE() bool targetFailureReported_ = false;
+    // local 목표 계산용 부모 상대 pose다(갱신마다 다시 채운다). localPoseReady_는 이번 갱신에
+    // 채웠는지다.
+    ROCKS_NATIVE() Array<Transform3f> localPose_;
+    ROCKS_NATIVE() bool localPoseReady_ = false;
     // 구독·Tick 선행을 건 메시와 구독 handle이다.
     ROCKS_NATIVE() ObjectHandle connectedMesh_;
     ROCKS_NATIVE() DelegateHandle stateSubscription_;
+    ROCKS_NATIVE() DelegateHandle teleportSubscription_;
 };
 
 } // namespace rocks

@@ -68,9 +68,16 @@
 #include <ShaderCore/ShaderTypeRegistry.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
+#include <MaterialSchema/MaterialConstantProgram.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
+#include <Material/SubsurfaceProfile.generated.h>
+#include <Material/SubsurfaceProfile.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.h>
+#include <MaterialSchema/Nodes/Math/SineProperties.generated.h>
+#include <MaterialSchema/Nodes/Math/SineProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.generated.h>
@@ -846,14 +853,15 @@ TEST(MaterialCook_ProcessorCooksMaterial) {
     CHECK(artifact.textures[0].texture == 0);
     REQUIRE(artifact.parameters.Size() == 1);
     CHECK(artifact.parameters[0] == 0);
-    const material::MaterialArtifactTables tables{cooked->parameters.Size(),
-                                                  cooked->referencedTextures.Size(),
-                                                  cooked->parameterCollections.Size()};
+    const material::MaterialArtifactTables tables{
+        cooked->parameters.Size(), cooked->referencedTextures.Size(),
+        cooked->parameterCollections.Size(), cooked->subsurfaceProfiles.Size()};
     CHECK(material::ValidateMaterialArtifact(artifact, tables));
     // EC4c: 쿠킹 데이터 전체 검증(렌더러가 처음 쓸 때 부른다).
     CHECK(material::ValidateCookedMaterial(
         cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
-        cooked->referencedTextures.Size(), cooked->parameterCollections.Size()));
+        cooked->referencedTextures.Size(), cooked->parameterCollections.Size(),
+        cooked->subsurfaceProfiles.Size()));
     // (형식, 품질) 표 번호가 artifact 밖이면 CorruptData다.
     Array<material::MaterialFormatArtifact> broken(scene.env.allocator);
     for (const material::MaterialFormatArtifact& entry : cooked->formatArtifacts) {
@@ -866,7 +874,8 @@ TEST(MaterialCook_ProcessorCooksMaterial) {
 
     CHECK(material::ValidateCookedMaterial(cooked->parameters.View(), cooked->artifacts.View(),
                                            broken.View(), cooked->referencedTextures.Size(),
-                                           cooked->parameterCollections.Size())
+                                           cooked->parameterCollections.Size(),
+                                           cooked->subsurfaceProfiles.Size())
               .Error() == ErrorCode::CorruptData);
 }
 
@@ -1252,7 +1261,7 @@ TEST(MaterialCook_InstanceStaticVariantCooks) {
     CHECK(material::ValidateCookedMaterial(
         permutation.parameters.View(), permutation.artifacts.View(),
         permutation.formatArtifacts.View(), cookedRoot->referencedTextures.Size(),
-        cookedRoot->parameterCollections.Size()));
+        cookedRoot->parameterCollections.Size(), cookedRoot->subsurfaceProfiles.Size()));
 }
 
 // 인스턴스 레이어 스택 override(12.10절 MS7a 1–4항): 루트가 AttributeLayers(L1 = 낮은 상수
@@ -1474,9 +1483,9 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
     CHECK(changed);
     REQUIRE(SyncMaterialInstanceReferences(gather, handles[2], changed));
     CHECK(!changed);
-    Array<ObjectHandle> textures(scene.env.allocator);
-    Array<ObjectHandle> collections(scene.env.allocator);
-    REQUIRE(ResolveMaterialReferenceTables(registry, access, handles[2], textures, collections));
+    MaterialReferenceTables tables(scene.env.allocator);
+    REQUIRE(ResolveMaterialReferenceTables(registry, access, handles[2], tables));
+    const Array<ObjectHandle>& textures = tables.textures;
     usize rootTextures = 0;
     REQUIRE(
         asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
@@ -1513,10 +1522,9 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
         }));
     REQUIRE(SyncMaterialInstanceReferences(gather, child, changed));
     CHECK(!changed);
-    Array<ObjectHandle> childTextures(scene.env.allocator);
-    Array<ObjectHandle> childCollections(scene.env.allocator);
-    REQUIRE(
-        ResolveMaterialReferenceTables(registry, access, child, childTextures, childCollections));
+    MaterialReferenceTables childTables(scene.env.allocator);
+    REQUIRE(ResolveMaterialReferenceTables(registry, access, child, childTables));
+    const Array<ObjectHandle>& childTextures = childTables.textures;
     REQUIRE(childTextures.Size() == textures.Size());
     CHECK(childTextures[rootTextures] == twin);
     {
@@ -4280,6 +4288,378 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         REQUIRE(sink.reports.Size() == 1);
         CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderSetMissing);
     }
+}
+
+// 표면을 SubsurfaceProfile 모델(FromShadingModel — profile은 profile, null이면 머티리얼 기본)로
+// 바꾼다.
+bool UseProfileSurface(ProcessorScene& scene, AssetId profile) noexcept {
+    constexpr Guid ProfileSurfaceNodeId{0x11, 0x40};
+    return asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            material::SurfaceFromShadingModelProperties properties;
+            properties.shadingModelOverride = material::ShadingModelPreset::SubsurfaceProfile;
+            properties.subsurfaceProfile.assetId = profile;
+            if (!scene.AddNode(value.graph, ProfileSurfaceNodeId,
+                               "Material.SurfaceFromShadingModel", &properties)) {
+                return false;
+            }
+
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.fromNode == UnlitNodeId) {
+                    edge.fromNode = ProfileSurfaceNodeId;
+                    return true;
+                }
+            }
+
+            return false;
+        });
+}
+
+// 쿠킹한 머티리얼의 SubsurfaceProfile 명령 즉시값 [3]들이다(즉시값 [0]·[1]·[2]는 0이어야 한다).
+bool ProfileReferences(const material::MaterialArtifact& artifact, Array<uint64>& out) noexcept {
+    for (const material::MaterialConstantInstruction& instruction : artifact.program) {
+        if (instruction.op != material::MaterialConstantOp::SubsurfaceProfile) {
+            continue;
+        }
+
+        if (instruction.immediates[0] != 0 || instruction.immediates[1] != 0 ||
+            instruction.immediates[2] != 0 ||
+            !out.TryPushBack(instruction.immediates[material::MaterialConstantTableImmediate])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// subsurface profile(Renderer 32.6.5절): 노드 profile은 동기화가 Material::subsurfaceProfiles에
+// 넣고 artifact 명령은 그 번호다. 동기화 전이면 MaterialReferencesOutOfSync, 빈 profile은 기본
+// 표지다.
+TEST(MaterialCook_ProcessorSubsurfaceProfiles) {
+    constexpr uint64 SkinIdValue = 0x9d0;
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle skin = scene.MakeAsset<SubsurfaceProfile>(SkinIdValue, 2);
+    REQUIRE(!skin.IsNull());
+    REQUIRE(UseProfileSurface(scene, asset_test::FixedId(SkinIdValue)));
+    {
+        CookOut out(scene.env.allocator);
+        CHECK(!scene.Cook(out));
+        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
+        CHECK(out.failure.related == asset_test::FixedId(SkinIdValue));
+    }
+
+    REQUIRE(scene.Sync());
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            return value.subsurfaceProfiles.Size() == 1 && value.subsurfaceProfiles[0] == skin;
+        }));
+    CookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(out));
+    DefaultCookProcessor dependencies;
+    CookOut brick(scene.env.allocator);
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    REQUIRE(dependencies.Cook(brickContext));
+    CookOut profile(scene.env.allocator);
+    CookContext profileContext = scene.Context(scene.packages[2].Handle(), SkinIdValue, profile);
+    REQUIRE(dependencies.Cook(profileContext));
+    Array<uint8> files[3] = {asset_test::Copy(scene.env.allocator, out.sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, brick.sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, profile.sink.Bytes())};
+    RootRef<Object> loaded[3];
+    ObjectHandle handles[3];
+    REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                loaded, handles));
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    REQUIRE(found);
+    const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+    REQUIRE(cooked != nullptr);
+    REQUIRE(cooked->subsurfaceProfiles.Size() == 1);
+    REQUIRE(cooked->artifacts.Size() == 1);
+    Array<uint64> references(scene.env.allocator);
+    REQUIRE(ProfileReferences(cooked->artifacts[0], references));
+    REQUIRE(references.Size() == 1);
+    CHECK(references[0] == 0);
+    CHECK(material::ValidateCookedMaterial(
+        cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+        cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 1));
+    // profile 표가 작으면 손상이다.
+    CHECK(material::ValidateCookedMaterial(
+              cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+              cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 0)
+              .Error() == ErrorCode::CorruptData);
+}
+
+// 빈 profile(머티리얼 기본)은 profile이 없는 머티리얼에서 기본 표지다(평가가 기본 행을 쓴다).
+TEST(MaterialCook_ProcessorDefaultSubsurfaceProfile) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(UseProfileSurface(scene, AssetId{}));
+    REQUIRE(scene.Sync());
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material,
+        [&](Material& value) noexcept { return value.subsurfaceProfiles.IsEmpty(); }));
+    CookOut out(scene.env.allocator);
+    REQUIRE(scene.Cook(out));
+    DefaultCookProcessor textures;
+    CookOut brick(scene.env.allocator);
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    REQUIRE(textures.Cook(brickContext));
+    Array<uint8> files[2] = {asset_test::Copy(scene.env.allocator, out.sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, brick.sink.Bytes())};
+    RootRef<Object> loaded[2];
+    ObjectHandle handles[2];
+    REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                loaded, handles));
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    REQUIRE(found);
+    const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+    REQUIRE(cooked != nullptr);
+    REQUIRE(cooked->artifacts.Size() == 1);
+    Array<uint64> references(scene.env.allocator);
+    REQUIRE(ProfileReferences(cooked->artifacts[0], references));
+    REQUIRE(references.Size() == 1);
+    CHECK(references[0] == material::DefaultSubsurfaceProfileReference);
+    CHECK(material::ValidateCookedMaterial(
+        cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+        cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), 0));
+}
+
+// 표면을 두 FromShadingModel(SubsurfaceProfile 모델)의 수평 병합으로 바꾼다. Mix는 접히지 않는
+// sin(0.5)라 두 쪽 profile 단계가 모두 남는다.
+bool UseMixedProfileSurface(ProcessorScene& scene, AssetId background,
+                            AssetId foreground) noexcept {
+    constexpr Guid BackgroundNodeId{0x11, 0x41};
+    constexpr Guid ForegroundNodeId{0x11, 0x42};
+    constexpr Guid MixNodeId{0x11, 0x43};
+    constexpr Guid MixConstantNodeId{0x11, 0x44};
+    constexpr Guid MixSineNodeId{0x11, 0x45};
+    constexpr float MixInput = 0.5f;
+    return asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            material::SurfaceFromShadingModelProperties back;
+            back.shadingModelOverride = material::ShadingModelPreset::SubsurfaceProfile;
+            back.subsurfaceProfile.assetId = background;
+            material::SurfaceFromShadingModelProperties front;
+            front.shadingModelOverride = material::ShadingModelPreset::SubsurfaceProfile;
+            front.subsurfaceProfile.assetId = foreground;
+            material::ConstantProperties constant;
+            constant.r = MixInput;
+            material::SineProperties sine;
+            sine.period = 0.0f;
+            if (!scene.AddNode(value.graph, BackgroundNodeId, "Material.SurfaceFromShadingModel",
+                               &back) ||
+                !scene.AddNode(value.graph, ForegroundNodeId, "Material.SurfaceFromShadingModel",
+                               &front) ||
+                !scene.AddNode<material::ConstantProperties>(
+                    value.graph, MixNodeId, "Material.SurfaceHorizontalMix", nullptr) ||
+                !scene.AddNode(value.graph, MixConstantNodeId, "Material.Constant", &constant) ||
+                !scene.AddNode(value.graph, MixSineNodeId, "Material.Sine", &sine) ||
+                !scene.Connect(value.graph, MixConstantNodeId, "Result", MixSineNodeId, "Input") ||
+                !scene.Connect(value.graph, BackgroundNodeId, "Result", MixNodeId, "Background") ||
+                !scene.Connect(value.graph, ForegroundNodeId, "Result", MixNodeId, "Foreground") ||
+                !scene.Connect(value.graph, MixSineNodeId, "Result", MixNodeId, "Mix")) {
+                return false;
+            }
+
+            for (nodegraph::GraphEdge& edge : value.graph.graphs[0].edges) {
+                if (edge.fromNode == UnlitNodeId) {
+                    edge.fromNode = MixNodeId;
+                    return true;
+                }
+            }
+
+            return false;
+        });
+}
+
+// 머티리얼과 그 의존(brick, 패키지 2번부터의 profile)을 쿠킹·로드해 첫 artifact의 profile
+// 번호들과 쿠킹된 Material::subsurfaceProfiles 크기를 돌려준다. 그 크기로 검증도 통과해야 한다.
+bool CookProfileReferences(ProcessorScene& scene, Span<const uint64> profileIds,
+                           Array<uint64>& references, usize& tableSize) noexcept {
+    constexpr usize MaxFiles = 4;
+    constexpr usize FirstProfileSlot = 2;
+    if (profileIds.Size() > MaxFiles - FirstProfileSlot) {
+        return false;
+    }
+
+    Allocator& allocator = scene.env.allocator;
+    CookOut material(allocator);
+    if (!scene.Cook(material)) {
+        return false;
+    }
+
+    DefaultCookProcessor dependencies;
+    CookOut brick(allocator);
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    if (!dependencies.Cook(brickContext)) {
+        return false;
+    }
+
+    Array<uint8> files[MaxFiles] = {asset_test::Copy(allocator, material.sink.Bytes()),
+                                    asset_test::Copy(allocator, brick.sink.Bytes()),
+                                    Array<uint8>(allocator), Array<uint8>(allocator)};
+    for (usize index = 0; index < profileIds.Size(); ++index) {
+        const usize slot = FirstProfileSlot + index;
+        CookOut profile(allocator);
+        CookContext profileContext =
+            scene.Context(scene.packages[slot].Handle(), profileIds[index], profile);
+        if (!dependencies.Cook(profileContext)) {
+            return false;
+        }
+
+        files[slot] = asset_test::Copy(allocator, profile.sink.Bytes());
+    }
+
+    const usize count = FirstProfileSlot + profileIds.Size();
+    RootRef<Object> loaded[MaxFiles];
+    ObjectHandle handles[MaxFiles];
+    if (!asset_test::LoadAll(scene.env, *scene.env.target, Span<Array<uint8>>(files, count),
+                             PackageKind::Cooked, nullptr, Span<RootRef<Object>>(loaded, count),
+                             Span<ObjectHandle>(handles, count))) {
+        return false;
+    }
+
+    auto found =
+        scene.env.target->FindObject(scene.env.target->OwnerAccess(), handles[0], StringView());
+    if (!found) {
+        return false;
+    }
+
+    const Material* cooked = asset_test::Pointer<Material>(*scene.env.target, found.Value());
+    if (cooked == nullptr || cooked->artifacts.Size() != 1) {
+        return false;
+    }
+
+    tableSize = cooked->subsurfaceProfiles.Size();
+    return ProfileReferences(cooked->artifacts[0], references) &&
+           material::ValidateCookedMaterial(
+               cooked->parameters.View(), cooked->artifacts.View(), cooked->formatArtifacts.View(),
+               cooked->referencedTextures.Size(), cooked->parameterCollections.Size(), tableSize)
+               .IsOk();
+}
+
+// 동기화한 profile 표는 그래프 순서가 아니라 AssetId 순이고(텍스처 표 선례), 같은 profile은 한
+// 번이다. 두 profile 단계는 각자 자기 번호다.
+TEST(MaterialCook_ProcessorSubsurfaceProfileOrder) {
+    constexpr uint64 FirstIdValue = 0x9f1;
+    constexpr uint64 SecondIdValue = 0x9f2;
+    {
+        ProcessorScene scene;
+        REQUIRE(scene.ready);
+        const ObjectHandle first = scene.MakeAsset<SubsurfaceProfile>(FirstIdValue, 2);
+        const ObjectHandle second = scene.MakeAsset<SubsurfaceProfile>(SecondIdValue, 3);
+        REQUIRE(!first.IsNull() && !second.IsNull());
+        REQUIRE(UseMixedProfileSurface(scene, asset_test::FixedId(SecondIdValue),
+                                       asset_test::FixedId(FirstIdValue)));
+        REQUIRE(scene.Sync());
+        REQUIRE(asset_test::WithBorrow<Material>(*scene.env.source, scene.material,
+                                                 [&](Material& value) noexcept {
+                                                     return value.subsurfaceProfiles.Size() == 2 &&
+                                                            value.subsurfaceProfiles[0] == first &&
+                                                            value.subsurfaceProfiles[1] == second;
+                                                 }));
+        const uint64 ids[] = {FirstIdValue, SecondIdValue};
+        Array<uint64> references(scene.env.allocator);
+        usize tableSize = 0;
+        REQUIRE(CookProfileReferences(scene, ids, references, tableSize));
+        CHECK(tableSize == 2);
+        REQUIRE(references.Size() == 2);
+        CHECK(references[0] != references[1]);
+        CHECK(references[0] < 2);
+        CHECK(references[1] < 2);
+    }
+
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle first = scene.MakeAsset<SubsurfaceProfile>(FirstIdValue, 2);
+    REQUIRE(!first.IsNull());
+    REQUIRE(UseMixedProfileSurface(scene, asset_test::FixedId(FirstIdValue),
+                                   asset_test::FixedId(FirstIdValue)));
+    REQUIRE(scene.Sync());
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            return value.subsurfaceProfiles.Size() == 1 && value.subsurfaceProfiles[0] == first;
+        }));
+    const uint64 ids[] = {FirstIdValue};
+    Array<uint64> references(scene.env.allocator);
+    usize tableSize = 0;
+    REQUIRE(CookProfileReferences(scene, ids, references, tableSize));
+    CHECK(tableSize == 1);
+    REQUIRE(!references.IsEmpty());
+    for (uint64 reference : references) {
+        CHECK(reference == 0);
+    }
+}
+
+// 머티리얼 기본(null) profile 단계는 번역 순서의 첫 profile 번호다(UE SubsurfaceProfiles[0] —
+// Material.cpp:479–485). 기본 표지가 아니다.
+TEST(MaterialCook_ProcessorDefaultIsFirstProfile) {
+    constexpr uint64 SkinIdValue = 0x9f3;
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle skin = scene.MakeAsset<SubsurfaceProfile>(SkinIdValue, 2);
+    REQUIRE(!skin.IsNull());
+    REQUIRE(UseMixedProfileSurface(scene, asset_test::FixedId(SkinIdValue), AssetId{}));
+    REQUIRE(scene.Sync());
+    const uint64 ids[] = {SkinIdValue};
+    Array<uint64> references(scene.env.allocator);
+    usize tableSize = 0;
+    REQUIRE(CookProfileReferences(scene, ids, references, tableSize));
+    CHECK(tableSize == 1);
+    // 두 단계(skin, 기본)가 모두 남아 둘 다 skin 번호다.
+    REQUIRE(references.Size() == 2);
+    CHECK(references[0] == 0);
+    CHECK(references[1] == 0);
+}
+
+// SubsurfaceProfile이 아닌 에셋(텍스처)을 profile로 가리키면 동기화는 표에 넣지 않고, 쿠킹은 "not
+// in the material's subsurface profiles" 오류다(조용히 기본 행으로 바꾸지 않는다).
+TEST(MaterialCook_ProcessorRejectsWrongProfileClass) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(UseProfileSurface(scene, asset_test::FixedId(BrickIdValue)));
+    REQUIRE(scene.Sync());
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material,
+        [&](Material& value) noexcept { return value.subsurfaceProfiles.IsEmpty(); }));
+    CookOut out(scene.env.allocator);
+    CHECK(!scene.Cook(out));
+    CHECK(out.failure.error == ErrorCode::InvalidArgument);
+}
+
+// profile 내용은 번역에 들지 않는다: settings를 바꿔도 머티리얼 쿠킹 byte(번역 키·artifact 포함)는
+// 같다. 다시 쿠킹하는 것은 Hard 간선이 바꾸는 cookKey 몫이다(Material_SubsurfaceProfileRoundTrip).
+TEST(MaterialCook_ProcessorProfileContentKeepsArtifact) {
+    constexpr uint64 SkinIdValue = 0x9f4;
+    constexpr float ChangedMeanFreePath = 7.5f;
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle skin = scene.MakeAsset<SubsurfaceProfile>(SkinIdValue, 2);
+    REQUIRE(!skin.IsNull());
+    REQUIRE(UseProfileSurface(scene, asset_test::FixedId(SkinIdValue)));
+    REQUIRE(scene.Sync());
+    CookOut before(scene.env.allocator);
+    REQUIRE(scene.Cook(before));
+    REQUIRE(asset_test::WithBorrow<SubsurfaceProfile>(
+        *scene.env.source, skin, [&](SubsurfaceProfile& value) noexcept {
+            value.settings.meanFreePathDistance = ChangedMeanFreePath;
+            value.settings.implementation = material::SubsurfaceImplementation::Separable;
+            return true;
+        }));
+    CookOut after(scene.env.allocator);
+    REQUIRE(scene.Cook(after));
+    const Span<const uint8> first = before.sink.Bytes();
+    const Span<const uint8> second = after.sink.Bytes();
+    REQUIRE(first.Size() == second.Size());
+    bool same = true;
+    for (usize index = 0; index < first.Size(); ++index) {
+        same = same && first[index] == second[index];
+    }
+
+    CHECK(same);
 }
 #endif
 

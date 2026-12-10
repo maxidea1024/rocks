@@ -4,6 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 94(초안) | 2026-12-10 | Renderer 개정 170(RS9b1a) 반영: MPQ-SubsurfaceProfile 해소 — `SubsurfaceProfile` 에셋(4장), `MaterialBase::subsurfaceProfiles`(Hard — Material만)·`MaterialInstance::layerSubsurfaceProfiles`·`overrideSubsurfaceProfile`/`subsurfaceProfileOverride`, 참조 역할 SubsurfaceProfile·`MaterialReferenceTables`(세 표 — 12.8절), IR `SubsurfaceProfile`(98)·`SurfaceField::SubsurfaceProfile`·`SlabValue::SubsurfaceProfileId`·`SurfaceAttributes.subsurfaceProfile`(06-IR Surface), profile만 꽂힌 slab의 SSS(UE `HasSSS`), 상수 연산 `SubsurfaceProfile`(프로그램 버전 2), 선행 15개, 19.4.1절 행 삭제 |
+| 93(초안) | 2026-12-10 | Renderer 개정 168(32.6절 RS9b) 반영: 06-IR Surface의 SSS profile 칸에 profile 번호(노드 profile 머티리얼 칸·기본 칸 — UE `__SubsurfaceProfile<Guid>`)와 Horizontal·Add 병합의 번호 규칙(UE `Substrate.ush:2944–2952, 3076–3091`). MPQ-SubsurfaceProfile은 RS9b1이 닫는다. |
 | 92(초안) | 2026-12-10 | Renderer 개정 156(RS8c1) 반영: 7.3절 생성 정의 `MATERIAL_USE_ALPHA_TO_COVERAGE`(traits `alphaToCoverage`·Surface·Masked — UE `IsUsingAlphaToCoverage`) |
 | 91(초안) | 2026-12-09 | 12장 EC3: 영역 전용 머티리얼 타입(`ShaderTypeDomainSpecific` — Renderer 개정 136 decal PS)은 엔진 기본 머티리얼 완결 검사에서 뺀다 |
 | 90(초안) | 2026-12-09 | Renderer 개정 136(RS7d1b3a) 반영: 6.9절 문맥 함수 `TransformTangentNormalToWorld`(표면 노멀·tangent 핀 — UE 같은 이름 함수, 정규화 포함)와 DeferredDecal의 tangent 공간 노멀(UE `IsTangentSpaceNormal`) |

@@ -442,6 +442,7 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
 }
 
 Result<void> SkinnedMeshComponent::ResetPoseState() noexcept {
+    OnPoseStateReset();
     // 숨김은 사본을 놓아도 남는다(UE는 해제·재등록에 숨김을 버리지 않는다 — 다시 넣을 때 본 수가
     // 같으면 그대로 쓴다).
     componentSpace_.Clear();
@@ -703,15 +704,45 @@ void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
     }
 
     // pose 평가(파생 — 단일 클립)는 LOD 뒤·skinning 전이다(UE TickPose → RefreshBoneTransforms).
+    // 물리 섞기가 있으면 skinning은 end physics가 한다(PhysicsModule 9.5절 PH9d2).
     OnPoseTick(context);
+    if (DefersSkinningRefresh()) {
+        return;
+    }
+
+    RefreshPendingSkinning(context.frameIndex);
+}
+
+void SkinnedMeshComponent::RefreshPendingSkinning(uint64 frame) noexcept {
     if (skinningRefreshes_ == 0) {
         return;
     }
 
     --skinningRefreshes_;
-    if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
+    if (auto refreshed = RefreshSkinning(frame); !refreshed) {
         Log::Warning(LogSkinnedMeshLoad, "Skinned mesh {Asset} skinning was not refreshed: {Error}",
                      skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+    }
+}
+
+void SkinnedMeshComponent::RefreshFollowersFromLeader(uint64 frame) noexcept {
+    if (!HasWorld()) {
+        return;
+    }
+
+    // follower Tick과 같은 순서다(pose 복사 → bounds 무효 → skinning — OnTick follower 갈래).
+    for (const ObjectHandle follower : followers_) {
+        (void)GetWorld().With<SkinnedMeshComponent>(
+            follower, [&](SkinnedMeshComponent& component) noexcept {
+                component.CopyLeaderPose(*this);
+                component.skinningRefreshes_ = 0;
+                component.InvalidateBounds();
+                if (auto refreshed = component.RefreshSkinning(frame); !refreshed) {
+                    Log::Warning(LogSkinnedMeshLoad,
+                                 "Skinned mesh {Asset} skinning was not refreshed: {Error}",
+                                 component.skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+                }
+            });
     }
 }
 

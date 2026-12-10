@@ -57,6 +57,7 @@ bool IsMaterialConstantProgramOp(IrOp op) noexcept {
     case IrOp::Append:
     case IrOp::Convert:
     case IrOp::TextureSize:
+    case IrOp::SubsurfaceProfile:
         return true;
     default:
         return false;

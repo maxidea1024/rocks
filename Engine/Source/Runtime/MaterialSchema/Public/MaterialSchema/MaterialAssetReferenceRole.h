@@ -20,7 +20,13 @@ enum class MaterialAssetReferenceRole : uint8 {
     // 파라미터 컬렉션(ParameterCollection — Hard, layout).
     Collection = 5,
     // 사용자 aggregate(MaterialAggregate — Build 의존, 번역이 칸 배치를 읽는다, 6.12절 개정 88).
-    Aggregate = 6
+    Aggregate = 6,
+    // subsurface profile(SubsurfaceProfile — Hard, 렌더러 profile 표 행 — Renderer 32.6.5절).
+    SubsurfaceProfile = 7
 };
+
+// 마지막 역할이다(등록 검사의 범위).
+inline constexpr MaterialAssetReferenceRole LastMaterialAssetReferenceRole =
+    MaterialAssetReferenceRole::SubsurfaceProfile;
 
 } // namespace rocks::material

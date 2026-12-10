@@ -3,6 +3,10 @@
 #include <Core/Optional.h>
 #include <UiCore/Declarative.h>
 #include <UiCore/Styles/GlassStyle.h>
+#include <UiCore/GlassPaint.h>
+#include <UiCore/UiAssetKey.h>
+#include <UiCore/VectorImageKey.h>
+#include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiFramework/Layout/SizeBox.h>
 
 namespace rocks::ui {
@@ -30,6 +34,11 @@ public:
     struct Args {
         ElementChild content{};
         Vec4 cornerRadius{};
+        // 비지 않으면 이 벡터 이미지 덮임이 유리 모양이다(SetShapeImage).
+        VectorImageKey shapeImage{};
+        // 비지 않으면 이 텍스처 에셋의 쿠킹 거리장이 유리 모양이다(SetShapeAsset). shapeImage와
+        // 함께 주면 Construct가 InvalidArgument다.
+        UiAssetKey shapeAsset{};
         Optional<GlassStyle> style{};
         bool lowQuality = false;
         Brush fallback{.mode = BrushMode::None};
@@ -45,6 +54,39 @@ public:
     // InvalidArgument이고 그대로다.
     Result<void> SetCornerRadius(Vec4 corners) noexcept;
     Vec4 GetCornerRadius() const noexcept;
+    // 벡터 이미지(SVG·생성 이미지) 덮임을 유리 모양으로 쓴다(Docs/Design/UiToolkit 43.8절 8 —
+    // 별·하트 같은 임의 모양). 그림은 자기 사각형에 늘려 그리고, 굴절·반사광·그룹 합치기는 해석
+    // 모양과 같다. 거리장 모양이면 반경은 쓰지 않는다(값은 남아 ClearShapeImage 뒤 다시 쓴다). 빈
+    // 키는 InvalidArgument다(지우기는 ClearShapeImage). 모르는 키·거리장을 만들지 않는 resolver는
+    // 그릴 때 그리기 목록 오류다(PaintList::TryAddGlass). 모양 출처는 하나라 모양 에셋을 지운다.
+    //
+    // 사용 예:
+    //   (void)glass->SetShapeImage(VectorImageKey::FromPath("UiDemo/GlassStar"));
+    Result<void> SetShapeImage(VectorImageKey key) noexcept;
+    // 해석 모양(둥근 사각형)으로 돌린다.
+    void ClearShapeImage() noexcept;
+    VectorImageKey GetShapeImage() const noexcept;
+    // 텍스처 에셋의 쿠킹 거리장(Texture2D distanceField — AssetSystem 12.18 TP8)을 유리 모양으로
+    // 쓴다(Docs/Design/UiToolkit 43.8절 16). 원래 그림(여백을 뺀 안쪽)을 자기 사각형에 늘려 잇고,
+    // 굴절·반사광·그룹 합치기는 해석 모양과 같다. 반경은 쓰지 않는다(값은 남는다). 모양 출처는
+    // 하나라 모양 이미지를 지운다. null 키는 InvalidArgument다(지우기는 ClearShapeAsset).
+    //
+    // 호스트의 UiAssetResolver가 읽는다(Image 에셋 brush와 같다). 읽는 중·읽기 실패면 그리지 않고
+    // (해석 모양으로 대신 그리지 않는다), 해석기가 없거나 lease를 얻지 못했거나 거리장 텍스처가
+    // 아니면 키마다 Warning 한 번을 남기고 그리지 않는다.
+    //
+    // 정밀도: 안쪽 거리는 그림 전체에서 정확하다. 바깥은 에셋 distanceFieldSpread texel ×
+    // (사각형 크기 / 그림 크기)까지만 정확하고, 그 밖은 사각형 상자 거리로 근사한다. 그룹 합칠
+    // 거리가 이보다 크면 덜 부드럽게 이어지므로 에셋 spread를 올린다.
+    //
+    // 사용 예:
+    //   (void)glass->SetShapeAsset(ui::UiAssetKey{dropTexture.value});
+    Result<void> SetShapeAsset(UiAssetKey key) noexcept;
+    // 모양 에셋을 놓고 해석 모양으로 돌린다.
+    void ClearShapeAsset() noexcept;
+    UiAssetKey GetShapeAsset() const noexcept;
+    // 모양 에셋의 지금 상태다. 모양 에셋이 없거나 lease를 얻지 못했으면 Failed(NotFound)다.
+    UiAssetState GetShapeAssetState() const noexcept;
     // 명시 스타일이다(테마를 따르지 않는다). IsValidGlassStyle이 아니면 InvalidArgument이고
     // 그대로다.
     Result<void> SetStyle(const GlassStyle& style) noexcept;
@@ -59,9 +101,23 @@ public:
 
 protected:
     void ApplyStyles(const UiHostServices& host) noexcept override;
+    void OnUiHostServicesChanged() noexcept override;
 
 private:
+    // 모양 에셋 lease를 호스트 해석기에 맞춘다(멱등). report면 해석기 없음·Acquire 실패를 키마다 한
+    // 번 알린다. 상태가 바뀌었으면 다시 그린다.
+    void SyncShapeLease(const UiHostServices* host, bool report) noexcept;
+    // 그릴 모양 에셋 텍스처를 고른다. 그리지 않아야 하면 거짓이다(읽는 중·실패·거리장 아님).
+    bool ResolveShapeTexture(GlassFieldTexture& out) const noexcept;
+
     Vec4 cornerRadius_{};
+    VectorImageKey shapeImage_{};
+    UiAssetKey shapeAsset_{};
+    UiAssetLease shapeLease_;
+    // 마지막으로 본 모양 에셋 상태다(그리기에 쓰는 칸이 바뀌면 다시 그린다).
+    UiAssetState shapeState_{};
+    // 이 키의 문제(해석기 없음·lease 실패·거리장 아님)를 알렸는지다(키마다 한 번).
+    mutable bool shapeAssetWarned_ = false;
     GlassStyle style_{};
     bool styleExplicit_ = false;
     bool lowQuality_ = false;

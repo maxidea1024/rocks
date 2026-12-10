@@ -227,8 +227,9 @@ TEST(PhysicsConstraint_LocksBodyToWorld) {
     REQUIRE(!constraint.IsNull());
     CHECK(HasConstraint(world, constraint));
     ObjectHandle resolved[2];
+    Name bones[2];
     CHECK(WithConstraint(world, constraint, [&](PhysicsConstraintComponent& value) noexcept {
-        value.GetConstrainedComponents(resolved[0], resolved[1]);
+        value.GetConstrainedComponents(resolved[0], bones[0], resolved[1], bones[1]);
     }));
     CHECK(resolved[0] == held && resolved[1].IsNull());
     // frame: 자식은 상자 원점 공간(constraint가 상자 중심이라 0), 월드 쪽은 월드 위치다. frame
@@ -270,8 +271,9 @@ TEST(PhysicsConstraint_PendulumKeepsArmLength) {
     REQUIRE(!constraint.IsNull());
     CHECK(HasConstraint(world, constraint));
     ObjectHandle resolved[2];
+    Name bones[2];
     CHECK(WithConstraint(world, constraint, [&](PhysicsConstraintComponent& value) noexcept {
-        value.GetConstrainedComponents(resolved[0], resolved[1]);
+        value.GetConstrainedComponents(resolved[0], bones[0], resolved[1], bones[1]);
     }));
     CHECK(resolved[0] == bob && resolved[1] == anchor);
     fixture.Step(HoldSteps);
@@ -486,15 +488,21 @@ TEST(PhysicsConstraint_ResolvesNameAndOverride) {
     fixture.Step(HoldSteps);
     CHECK((LocationOf(fixture, box) - at).Length() < HoldTolerance);
 
-    // 덮어쓰기: 다른 Actor의 상자를 묶는다(이름은 그대로 두고 덮어쓰기가 먼저다).
+    // 덮어쓰기: 다른 Actor의 상자를 묶는다(이름은 그대로 두고 덮어쓰기가 먼저다). 뼈 이름은
+    // 저장되지만 skeletal이 아닌 상자에서는 보지 않는다(36.7절 — UE GetBodyInstance 기본).
     const Vec3d other(SideOffset, 0.0, HangHeight);
     const ObjectHandle second = SpawnBox(fixture, other);
     REQUIRE(!second.IsNull());
+    auto anyBone = names->TryIntern("AnyBone");
+    REQUIRE(anyBone);
     CHECK(WithConstraint(world, constraint, [&](PhysicsConstraintComponent& value) noexcept {
-        value.SetConstrainedComponents(second, {});
+        value.SetConstrainedComponents(second, anyBone.Value(), {}, Name());
         ObjectHandle resolved[2];
-        value.GetConstrainedComponents(resolved[0], resolved[1]);
+        Name bones[2];
+        value.GetConstrainedComponents(resolved[0], bones[0], resolved[1], bones[1]);
         CHECK(resolved[0] == second && resolved[1].IsNull());
+        CHECK(bones[0] == anyBone.Value() && bones[1].IsNone());
+        CHECK(value.ConstraintBone1() == anyBone.Value());
         CHECK(value.ComponentName1() == right.Value());
     }));
     CHECK(HasConstraint(world, constraint));
@@ -926,7 +934,7 @@ TEST(PhysicsConstraint_BrokenSettersAndRebind) {
         value.TermComponentConstraint();
         CHECK(value.IsBroken() && value.ConstraintHandle().IsNull());
         CHECK(value.SetLinearBreakable(true, weight * StrongBreakFactor));
-        value.SetConstrainedComponents(box, ObjectHandle{});
+        value.SetConstrainedComponents(box, Name(), ObjectHandle{}, Name());
         CHECK(!value.IsBroken() && !value.ConstraintHandle().IsNull());
     }));
     CHECK(WakeBox(world, box));
