@@ -34,6 +34,12 @@ constexpr uint8 RefBank = 1;
 constexpr uint8 BufBank = 2;
 constexpr uint8 NoBank = NumericLimits<uint8>::Max();
 
+// 문맥 종류의 Sparks 이름이다(ScriptContextKind 순서 — 19.1절 f1-D1).
+constexpr StringView ContextNames[] = {"World"};
+static_assert(sizeof(ContextNames) / sizeof(ContextNames[0]) ==
+                  static_cast<usize>(ScriptContextKind::Count),
+              "ContextNames must name every ScriptContextKind");
+
 // 서술자 글자를 만드는 임시 버퍼 크기다(함수 시그니처 하나 — 넘치면 builder가 늘린다).
 constexpr usize DescriptorBytes = 128;
 
@@ -354,13 +360,24 @@ ObjectHandle ScriptHost::FromVm(uint64 value) const noexcept {
                         static_cast<uint32>(value & GenerationMask)};
 }
 
-Result<void> ScriptHost::SetContext(ObjectHandle context) noexcept {
+Result<void> ScriptHost::SetContext(ScriptContextKind kind, ObjectHandle context) noexcept {
+    const usize index = static_cast<usize>(kind);
+    if (index >= static_cast<usize>(ScriptContextKind::Count)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!context.IsNull() && !registry_->OwnsHandle(context)) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    context_ = context;
+    contexts_[index] = context;
+    contextMissingReported_[index] = false;
     return Result<void>::Success();
+}
+
+ObjectHandle ScriptHost::Context(ScriptContextKind kind) const noexcept {
+    const usize index = static_cast<usize>(kind);
+    return index < static_cast<usize>(ScriptContextKind::Count) ? contexts_[index] : ObjectHandle{};
 }
 
 Result<void> ScriptHost::AddScriptClasses(const sparks::BytecodeModule& module) noexcept {
@@ -899,6 +916,31 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         out.eventKey = EventKeyOf(*eventBindings_[eventBindings_.Size() - 1]);
         return Out::Success(out);
     }
+    case sparks::BytecodeRefKind::Context: {
+        // 문맥 이름(19.1절 f1-D1): 종류마다 Ref 1 slot이다. 아직 없는 종류는 그 단계와 함께
+        // 거부한다.
+        usize kind = 0;
+        while (kind < static_cast<usize>(ScriptContextKind::Count) &&
+               request.name != ContextNames[kind]) {
+            ++kind;
+        }
+
+        if (kind == static_cast<usize>(ScriptContextKind::Count)) {
+            return refuse(ErrorCode::Unsupported,
+                          "the context is not available yet (Session, Input and Time: EI5; "
+                          "Caller: networking)");
+        }
+
+        binding.context = static_cast<ScriptContextKind>(kind);
+        if (auto pushed = bindings_.TryPushBack(Move(binding)); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+
+        out.id = bindings_.Size() - 1;
+        out.bank = RefBank;
+        out.slots = 1;
+        return Out::Success(out);
+    }
     default:
         return refuse(ErrorCode::Unsupported,
                       "this reference kind is not bound by the host yet (EI2f, EI3, EI5)");
@@ -1352,8 +1394,31 @@ sparks::VmHost::LoadState ScriptHost::WatchLoad(uint64, bool, uint64&, uint64&) 
 }
 
 sparks::VmFaultKind ScriptHost::GetContext(sparks::VmHostCall& call) noexcept {
-    auto encoded = ToVm(context_);
-    if (context_.IsNull() || !encoded || call.Refs().Size() == 0) {
+    if (call.Binding() >= bindings_.Size() ||
+        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Context ||
+        call.Refs().Size() == 0) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    const usize index = static_cast<usize>(bindings_[call.Binding()].context);
+    const ObjectHandle context = contexts_[index];
+    if (context.IsNull()) {
+        // 묶이지 않은 runtime(World 없음)이다 — 종류마다 한 번 알린다(19.1절 f1-D2).
+        if (!contextMissingReported_[index]) {
+            contextMissingReported_[index] = true;
+            Log::Error(LogScriptHost,
+                       "The '{Context}' context is not set: the runtime is not bound to a World",
+                       ContextNames[index]);
+        }
+
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    auto encoded = ToVm(context);
+    if (!encoded) {
+        Log::Error(LogScriptHost,
+                   "The '{Context}' context object cannot be passed to scripts: {Error}",
+                   ContextNames[index], StringView(ErrorCodeName(encoded.Error())));
         return sparks::VmFaultKind::ContractViolation;
     }
 

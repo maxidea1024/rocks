@@ -155,8 +155,13 @@ TEST(ScriptHost_HandleRoundTripAndLiveness) {
             CHECK(host.FromVm(0).IsNull());
             CHECK(!host.IsAlive(0));
             CHECK(host.ToVm(stranger.Value().Handle()).Error() == ErrorCode::WrongContext);
-            CHECK(host.SetContext(stranger.Value().Handle()).Error() == ErrorCode::WrongContext);
-            REQUIRE(host.SetContext(handle));
+            CHECK(host.SetContext(ScriptContextKind::World, stranger.Value().Handle()).Error() ==
+                  ErrorCode::WrongContext);
+            CHECK(host.SetContext(ScriptContextKind::Count, handle).Error() ==
+                  ErrorCode::InvalidArgument);
+            CHECK(host.Context(ScriptContextKind::World).IsNull());
+            REQUIRE(host.SetContext(ScriptContextKind::World, handle));
+            CHECK(host.Context(ScriptContextKind::World) == handle);
 
             // World 파괴 지연(Registry로는 Alive)은 살아 있고, Registry 파괴 요청은 죽었다(FD8 —
             // Registry 접근도 Destroyed).
