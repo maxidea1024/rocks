@@ -2,7 +2,7 @@
 // 뒤집은 감김, 먼 원점, 축 부호, 범위 높이 성분), 여러 tile·빈 경계, agent(침식·단 높이·경사·낮은
 // 천장), 경계 밖 거르기, Recast 한도 거부, 분할 방식. NV2c(4.7절): 떨어진 경계 사이 tile 없음,
 // 겹친 경계, scheduler 빌드와 직렬 빌드의 tile byte 같음.
-#include "../Private/NavMeshTileBytes.h"
+#include <Navigation/NavMeshTileBytes.h>
 #include "NavTestGeometry.h"
 
 #include <Core/Math/MathUtility.h>
