@@ -7,7 +7,8 @@
 //   D RGBA8Unorm    custom data(GBuffer D 모델만 — 32.3절 RS9a1, UE SetGBufferForShadingModel 배치):
 //                   Subsurface·TwoSidedFoliage rgb = sqrt(subsurfaceColor), a = opacity,
 //                   ClearCoat (customData0, customData1, 0, 0) — CLEAR_COAT_BOTTOM_NORMAL이면 z·a = 아래 법선
-//                   차이(Shading/ClearCoatBottomNormal.rsh, 32.4절 RS9a2), Cloth rgb = sqrt(fuzz 색), a = customData0
+//                   차이(Shading/ClearCoatBottomNormal.rsh, 32.4절 RS9a2), Cloth rgb = sqrt(fuzz 색), a = customData0,
+//                   SubsurfaceProfile (profile 행 / 255, 0, 0, opacity — UE EncodeSubsurfaceProfile, 32.6.5절)
 // UNORM 형식이 [0, 1]로 자른다. Unlit은 A = 0, B = (0, 0, 0, Unlit), C = 0이다. D는 GBuffer D 모델이
 // 아닌 픽셀에서 읽지 않는다(UE HasCustomGBufferData ? D : 0). 같은 식의 C++(Renderer/GBufferEncoding.h)가
 // 양자화까지 흉내 내 시험·self-test 참조가 된다.
@@ -78,6 +79,12 @@ float4 EncodeGBufferCustomData(SurfaceAttributes surface, float3 topNormal) {
 
     if (surface.shadingModel == ShadingModelCloth) {
         return float4(EncodeSubsurfaceColor(surface.subsurfaceColor), surface.customData0);
+    }
+
+    if (surface.shadingModel == ShadingModelSubsurfaceProfile) {
+        // UE EncodeSubsurfaceProfile(DeferredShadingCommon.ush:210–213) — 문턱 이하는 위 규칙이 이미
+        // DefaultLit로 바꿨다.
+        return float4(surface.subsurfaceProfile, 0.0, 0.0, surface.opacity);
     }
 
     return float4(0.0, 0.0, 0.0, 0.0);
@@ -151,6 +158,9 @@ SurfaceAttributes GBufferSurfaceAttributes(GBufferData data) {
     } else if (data.shadingModel == ShadingModelCloth) {
         surface.subsurfaceColor = DecodeSubsurfaceColor(data.customData.rgb);
         surface.customData0 = data.customData.a;
+    } else if (data.shadingModel == ShadingModelSubsurfaceProfile) {
+        surface.subsurfaceProfile = data.customData.r;
+        surface.opacity = data.customData.a;
     }
 
     return surface;
