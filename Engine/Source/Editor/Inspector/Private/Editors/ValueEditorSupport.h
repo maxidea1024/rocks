@@ -47,6 +47,14 @@ struct InspectorEnumOptions {
 // schema의 선택지를 out에 채운다. 오류: 할당 실패.
 Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& out) noexcept;
 
+// handle 호출 오류를 Warning 한 줄로 알린다(action은 "edit"·"drag" 같은 동사 — 필드 이름과 오류).
+void WarnHandleError(const FieldHandle& handle, StringView action, ErrorCode error) noexcept;
+
+// parent(struct 행)의 멤버 member 값을 숫자로 읽는다. 대상마다 다르거나 읽지 못하거나 숫자 멤버가
+// 아니면 빈 값이다(값 칸은 그 성분을 "Multiple Values"로 보인다).
+Optional<double> ReadMemberNumber(const FieldHandle& parent, StringView member,
+                                  Allocator& allocator) noexcept;
+
 // handle에 value를 쓴다(Set). handle 오류(읽기 전용·없는 행 등)는 Warning이다 — 명령 결과는
 // 원본이 이미 알렸다.
 void SubmitValue(const FieldHandle& handle, const FieldValue& value) noexcept;

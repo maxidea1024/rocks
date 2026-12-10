@@ -185,8 +185,9 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
     }
 
     for (usize i = 0; i < agents_.Size(); ++i) {
-        Result<NavMesh> built = NavMeshBuilder::Build(geometry, bounds.View(), agents_[i].agent,
-                                                      agents_[i].generation, world.GcScheduler());
+        Result<NavMesh> built =
+            NavMeshBuilder::Build(geometry, bounds.View(), agents_[i].agent, agents_[i].generation,
+                                  NavAreaTable(), world.GcScheduler());
         if (!built) {
             // 일시 실패(할당 등)로 쓰던 navmesh를 잃지 않게 이전 것을 둔다.
             Log::Warning(navigation::LogNavigation,

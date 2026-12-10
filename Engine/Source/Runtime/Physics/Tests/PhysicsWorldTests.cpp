@@ -199,6 +199,14 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
         void SetBodyAwake(PhysicsBodyHandle, bool) noexcept override {
         }
 
+        Result<void> SetBodyPhysicsDisabled(PhysicsBodyHandle, bool) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        Result<bool> IsBodyPhysicsDisabled(PhysicsBodyHandle) const noexcept override {
+            return Result<bool>::Failure(ErrorCode::StaleHandle);
+        }
+
         double DefaultMaxAngularVelocityDegrees() const noexcept override {
             return 0.0;
         }

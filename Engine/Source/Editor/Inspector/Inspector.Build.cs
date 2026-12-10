@@ -19,7 +19,9 @@ public sealed class Inspector : EngineModuleRules
     protected override string[] PublicDependencies =>
         ["Core", "EditorBackend", "ObjectRuntime", "MetaSchema", "ToolElements", "UiFramework", "UiCore", "Localization"];
 
-    // ModuleLoader: the module entry. EditorFramework and EditorShellApi: the shell panel extension and its context. PlatformWindow: the value editor
+    // ModuleLoader: the module entry. EditorFramework and EditorShellApi: the shell panel extension and its context. CoreTypeBindings: the Core value type
+    // mirrors (vector, rotator, quaternion and color editors are registered by type id). PlatformWindow: the value editor
     // clipboard. World: the panel self-test spawns an actor in its level.
-    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorFramework", "EditorShellApi", "PlatformWindow", "World"];
+    protected override string[] PrivateDependencies =>
+        ["ModuleLoader", "EditorFramework", "EditorShellApi", "CoreTypeBindings", "PlatformWindow", "World"];
 }

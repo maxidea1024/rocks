@@ -194,6 +194,29 @@ public:
     //   scene.SetBodyAwake(body, false);   // 쌓인 상자를 재운다
     virtual void SetBodyAwake(PhysicsBodyHandle body, bool awake) noexcept = 0;
 
+    // body의 물리를 끄거나 다시 켠다(PhysicsModule 9.9.5절 PH9e6a — UE FBodyInstance::
+    // SetPhysicsDisabled, Chaos DisableParticle·EnableParticle). 끈 body는 칸·형상·값·속도를 두고
+    // 시뮬레이션·충돌·질의·overlap에서 빠진다. 그 body가 끝점인 constraint는 풀리지 않고(칸·값은
+    // 남는다), 대기 충격량·프레임 힘·Kinematic 목표는 버린다. 끈 동안 힘·충격량과 깨우기·재우기는
+    // 무시하고, 속도·자세·값 setter는 값만 바꾸며(SetBodyTransform은 순간이동) 어떤 경로도 깨우지
+    // 않는다. 끈 body에 만든 constraint는 꺼진 채다. 다시 켜면 Dynamic은 깨어나고, 끊기지 않았고
+    // 상대 body도 켜진 constraint는 다시 풀린다. 끄기·켜기는 끈 body의 깨움·잠듦 이벤트를 내지
+    // 않는다. 끌 때 그 body에 닿을 수 있는 body와 constraint 상대는 깨운다(UE island 깨움 — 그
+    // body들의 이벤트는 난다). 끈 Dynamic은 ReadKinematics에서 깨어 있다고 읽힌다(UE
+    // IsInstanceAwake). 같은 값이면 무동작이고, Static을 끄는 것도 무동작이다(UE는 rigid body만
+    // 끈다 — 충돌·질의에 남는다). body를 다시 만들면 켜진 상태다.
+    //
+    // 사용 예(래그돌 팔을 잠시 뺀다):
+    //   (void)scene.SetBodyPhysicsDisabled(arm, true);
+    //   ...
+    //   (void)scene.SetBodyPhysicsDisabled(arm, false);   // 그 자리에서 다시 시뮬레이션
+    //
+    // 오류: 없는 handle·옛 세대(StaleHandle).
+    virtual Result<void> SetBodyPhysicsDisabled(PhysicsBodyHandle body, bool disabled) noexcept = 0;
+
+    // SetBodyPhysicsDisabled로 끈 body인지다. 오류: 없는 handle·옛 세대(StaleHandle).
+    virtual Result<bool> IsBodyPhysicsDisabled(PhysicsBodyHandle body) const noexcept = 0;
+
     // 물리 설정의 기본 각속도 상한(도/s)이다(PhysicsSettings::maxAngularVelocity — body가
     // overrideMaxAngularVelocity가 아니면 쓰는 값).
     virtual double DefaultMaxAngularVelocityDegrees() const noexcept = 0;
