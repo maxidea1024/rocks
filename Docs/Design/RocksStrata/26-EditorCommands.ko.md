@@ -1,6 +1,6 @@
 ## 26. 에디터 명령 집합과 단축키 재지정(ST5d 상세 설계)
 
-ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설명·기본 단축키)를 셸 하나의 바인딩 관리자에 모으고, 사용자가 단축키를 바꾸면 사용자 파일에 남기며, 메뉴 항목이 명령으로 글·단축키·켜짐을 받게 한다. 단축키 충돌은 단축키 표가 알린다. UI 툴킷의 명령 부품(`ui::CommandSet`·`BindingManager`·`CommandList`·`Application` 명령 범위 — UiToolkit 32·34장, ToolElements `CommandBindingTable`·`ChordEditBox`)을 그대로 쓰고, 에디터 몫은 등록·수명·파일·셸 연결이다. 상태: 개정 4(2026-12-10 — ST5d2 구현: Asset Browser 범위 명령의 켜짐, 완료 기준). 개정 3(2026-12-09 — ST5d2 설계 정정: 패널 범위 목록은 본체 `OnKeyEvent`가 `Process` — UE `ProcessCommandBindings`, 명령 사용자 `Application::LastInputUser`, 메뉴 단축키 도우미). 개정 2(ST5d1 구현: 등록부·사용자 파일 위치, 셸 셋 파일 이름, 메뉴 채우기 문맥 API, 시험 범위). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설명·기본 단축키)를 셸 하나의 바인딩 관리자에 모으고, 사용자가 단축키를 바꾸면 사용자 파일에 남기며, 메뉴 항목이 명령으로 글·단축키·켜짐을 받게 한다. 단축키 충돌은 단축키 표가 알린다. UI 툴킷의 명령 부품(`ui::CommandSet`·`BindingManager`·`CommandList`·`Application` 명령 범위 — UiToolkit 32·34장, ToolElements `CommandBindingTable`·`ChordEditBox`)을 그대로 쓰고, 에디터 몫은 등록·수명·파일·셸 연결이다. 상태: 개정 5(2026-12-10 — ST5d3 상세: Keyboard Shortcuts 패널 요소·다시 짓기·self-test 항목). 개정 4(2026-12-10 — ST5d2 구현: Asset Browser 범위 명령의 켜짐, 완료 기준). 개정 3(2026-12-09 — ST5d2 설계 정정: 패널 범위 목록은 본체 `OnKeyEvent`가 `Process` — UE `ProcessCommandBindings`, 명령 사용자 `Application::LastInputUser`, 메뉴 단축키 도우미). 개정 2(ST5d1 구현: 등록부·사용자 파일 위치, 셸 셋 파일 이름, 메뉴 채우기 문맥 API, 시험 범위). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 26.1 확인한 사실
 
@@ -38,7 +38,7 @@ ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설�
 ### 26.4 구조
 
 - EditorFramework 공개 `Commands/`: `EditorCommands.h`(등록부 — `Bindings()`, `RegisterSet`, `SetCount()`·`SetAt(index)`, `FindSet(name)`, 관찰자, 사용자 파일 `EnableFile(directory)`·`SaveFile()` — STD87), `CommandSetToken.h`(옮길 수 있는 손잡이), `EditorCommandSetItem.h`(등록 목록 한 줄 — 이름·셋), `GenericCommandIds.h`(Generic·MainFrame 셋 이름과 명령 id 상수 — 기능 모듈이 매핑한다). 클래스당 파일.
-- EditorFramework private `Shell/ShellCommandSets`(셸 셋 둘 정의·등록 — 모듈 Startup, Shutdown에 놓는다), `Shell/ShellKeyboardShortcuts`(패널 등록·표 짓기 — ST5d3). 창 명령 목록(MainFrame Save·Generic Undo·Redo)은 `ShellLevels`가 만들어 창 명령(`AttachCommands`)과 막대 채우기 문맥(`ShellMenuBar::AddCommands`)에 넣는다. 사용자 파일 읽기·쓰기(바뀜 알림 구독)는 `EditorCommands`가 하고, EditorFramework 모듈이 사람 있는 실행에서 `UserDataDirectory()/RocksStrata/Config`로 켠다(배치 파일보다 먼저).
+- EditorFramework private `Shell/ShellCommandSets`(셸 셋 둘 정의·등록 — 모듈 Startup, Shutdown에 놓는다), `Shell/ShellKeyboardShortcuts`(패널 등록 — ST5d3, 패널 ID `KeyboardShortcuts`·표시 이름 `ShellText::KeyboardShortcutsName`), `Shell/KeyboardShortcutsView`(패널 요소 — 등록부 관찰자, 표 짓기). 창 명령 목록(MainFrame Save·Generic Undo·Redo)은 `ShellLevels`가 만들어 창 명령(`AttachCommands`)과 막대 채우기 문맥(`ShellMenuBar::AddCommands`)에 넣는다. 사용자 파일 읽기·쓰기(바뀜 알림 구독)는 `EditorCommands`가 하고, EditorFramework 모듈이 사람 있는 실행에서 `UserDataDirectory()/RocksStrata/Config`로 켠다(배치 파일보다 먼저).
 - EditorFramework 공개 `Commands/CommandMenuItems.h`: `CommandShortcut(list, id)`(표시 단축키 — 주 chord가 없으면 보조)·`CommandMenuAction(list, id, toolTip)`(실행·켜짐을 목록에 묻는 메뉴 동작) — 셸 Edit 동적 항목·패널 동적 항목이 함께 쓴다.
 - `PanelContext::commands`·`PanelServices::commands`(셸 `EditorCommands` — 패널보다 오래 산다, 없을 수 있다).
 - UiFramework `Application::LastInputUser()`(STD88).
@@ -53,6 +53,7 @@ ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설�
 3. **파일 쓰기.** `BindingManager` 바뀜 알림에서 `Serialize` → `WriteFileAtomically`. 읽는 중(`Deserialize`)에 오는 알림은 쓰지 않는다(읽은 것을 바로 다시 쓰지 않게). 로그(영어): "The key bindings could not be read from {Path} ({Error}); the defaults are used and that file is not overwritten", "The key bindings in {Path} could not be used ({Error}); the file was kept as {Rejected} and the defaults are used", "The key bindings could not be saved to {Directory}/{File} ({Error})". 읽지 못한 파일(크기·권한·폴더)은 덮어쓰지 않는다 — 그 뒤 저장은 Unsupported만 돌려준다(원인은 `EnableFile`이 한 번 남겼다, 바뀜마다 되풀이하지 않는다 — 배치 파일과 같다). 깨진 파일은 `EditorKeyBindings.rejected.json`으로 남긴 뒤 기본으로 두고 다음 바뀜이 새로 쓴다.
 4. **패널 범위 목록.** 본체 `Initialize`에서 `PanelContext::commands`의 Generic 셋과 바인딩으로 `CommandList`를 만들어 매핑하고, `OnKeyEvent` 키 누름에서 `Process(key.chord, repeat)`가 처리하면 Handled다(편집 중인 글자 상자는 초점 경로 앞이라 먼저 받는다). 등록부나 Generic 셋이 없으면 목록 없이 Warning이다(키·명령 항목이 빠진다 — 조용한 대체 없음). Outliner 문맥 메뉴는 자기 목록을 `MenuFillContext`에 넣어 Rename·Delete 명령 항목이 찾게 한다. Outliner Rename은 키·메뉴 모두 다음 프레임에 편집 상자를 연다(메뉴가 닫혀 초점이 돌아온 뒤 — 같은 동작이라 둘을 가르지 않는다). Asset Browser Undo·Redo의 켜짐은 동작 객체가 있으면 늘 참이다(에셋 기록이 비어도 키를 먹는다 — 초점이 Asset Browser에 있을 때 레벨 기록부의 창 목록으로 넘어가지 않게, 바뀌기 전 동작과 같다). Rename·Duplicate·Delete는 메뉴와 같은 뷰 상태(`MenuState`)로 켜진다.
 5. **메뉴 단축키 열.** 명령 항목은 `MenuBuilder::AddCommand`가 바인딩에서 지금 chord를 읽는다(메뉴는 열 때마다 채운다 — 재지정이 다음 열기에 보인다).
+6. **Keyboard Shortcuts 패널.** `RegisterShellKeyboardShortcuts(panels, commands, view)`가 셸 패널 뒤에 등록한다(기본 배치에 열지 않는다 — Window 메뉴 패널 목록에 저절로 든다). 내용은 `KeyboardShortcutsView`(요소 하나에 자식 표 하나)이고 `Initialize`가 등록부 관찰자를 붙인 뒤 등록 순서의 셋 전부로 `CommandBindingTable`을 짓는다(이름 칸 최소 폭 `KeyboardShortcutsNameMinWidth` 300 — 독 패널 폭, UE 500은 설정 창 폭). 표 `Initialize`는 한 번뿐이라 셋 목록이 바뀌면(`OnCommandSetsChanged`) 새 표를 지어 자식을 바꾼다(검색 글자는 표가 읽을 길을 내지 않아 비운 채 시작한다). 셋이 하나도 없으면 표 없이 빈 패널이다(오류 아님). 새 표를 짓지 못하면 Error 로그와 함께 옛 표를 떼고 빈 패널로 둔다(놓인 셋을 가리키는 표를 남기지 않는다). 소멸이 관찰자를 뗀다. 셸은 마지막으로 만든 요소를 약한 참조로 기억한다(self-test가 읽는다 — Output Log와 같다).
 
 ### 26.6 시험
 
@@ -60,6 +61,7 @@ ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설�
 - 셸 self-test(ST5d1 몫): 셋 둘만 등록, 사람 없는 실행은 파일을 켜지 않음, 막대 채우기 문맥이 창 목록 둘로 Save·Undo를 찾음, File Save Current Level 명령 항목과 기본 단축키·`FindByChord`.
 - UiFramework `UiFramework_CommandsLastInputUserFollowsKeyAndPress`: 처음 0, 키 누름·포인터 누름의 사용자, 키 뗌·포인터 이동은 그대로, 키 명령 실행 중 그 키의 사용자.
 - 셸 self-test STD91, Outliner·Asset Browser self-check 범위 목록 검사: Outliner 레벨 흐름의 지우기와 Asset Browser F2 편집을 범위 목록 `Process`(바인딩의 지금 chord)로 하고, Outliner 문맥 메뉴 ActorEdit가 Rename·Delete 명령 항목이다.
+- 셸 self-test ST5d3 몫: Keyboard Shortcuts 패널을 열면 표에 Generic Undo·MainFrame Save 행이 있고, 그린 패널 영역에 글자가 있으며(캡처를 `Saved/RocksStrata/KeyboardShortcuts.ppm`에 쓴다 — 사람·도구가 본다), 시험 셋을 등록하면 표가 다시 지어져 그 행이 생기고 놓으면 빠진다. Save 주 칸을 덮어쓰면 표 칸·메뉴 단축키(`CommandShortcut`)·`FindByChord`가 새 chord를 따르고, `Serialize` → 표 "Reset All"(`ResetAll`) → 기본 → `Deserialize`가 덮어쓰기를 되살린다(파일 없이 메모리). 충돌: Undo 기본 chord를 Generic 범위에서 찾으면 Undo다(`ChordEditBox` 충돌 팝업이 쓰는 조회). 끝에 `ResetAll`로 기본에 돌리고 패널을 닫는다(요소가 사라진다).
 - snapshot은 바뀌지 않는다(Keyboard Shortcuts 패널은 기본 배치에 없다) — 패널 화면은 self-test 캡처로 본다.
 
 ### 26.7 한계와 후속
@@ -82,5 +84,6 @@ ST5d(09장)의 기준이다. 셸과 기능 모듈의 명령 정의(이름·설�
 |---|---|---|
 | 1 | 2026-12-09 | 설계: 확인한 사실(UE `TCommands`·`FInputBindingManager`·Keyboard Shortcuts), STD84–STD91, 구조·세부·시험·한계, 단계 ST5d1–ST5d3 |
 | 2 | 2026-12-09 | ST5d1 구현: 26.4절 사용자 파일은 `EditorCommands::EnableFile`·`SaveFile`, 셸 셋은 `ShellCommandSets`, `MenuFillContext::FindCommands`, `ShellLevels::Initialize`; 26.5절 3 로그 문구·막힌 쓰기·rejected 파일; 26.6절 시험 범위 |
-| 4 | 2026-12-10 | ST5d2 구현: 26.5절 4 Asset Browser Undo·Redo 켜짐(늘 참 — 레벨 기록으로 넘기지 않음)·Rename·Duplicate·Delete는 `MenuState`; 26.8절 완료 기준(UiFramework 시험은 EngineTests 대상) |
 | 3 | 2026-12-09 | ST5d2 설계 정정: STD88 패널 목록은 본체 `OnKeyEvent`가 `Process`(UE 확인 — `Application::SetCommands`는 창마다라 버림), 명령 사용자 `Application::LastInputUser`; STD89 Asset Browser 단축키 표시; 26.4절 `CommandMenuItems.h`·`PanelContext::commands`; 26.5절 4; 26.6절 시험 |
+| 4 | 2026-12-10 | ST5d2 구현: 26.5절 4 Asset Browser Undo·Redo 켜짐(늘 참 — 레벨 기록으로 넘기지 않음)·Rename·Duplicate·Delete는 `MenuState`; 26.8절 완료 기준(UiFramework 시험은 EngineTests 대상) |
+| 5 | 2026-12-10 | ST5d3 상세: 26.4절 `KeyboardShortcutsView`·패널 ID, 26.5절 6 패널(셋 바뀜에 새 표, 이름 칸 300, 짓기 실패는 빈 패널), 26.6절 self-test 항목·캡처 파일 |

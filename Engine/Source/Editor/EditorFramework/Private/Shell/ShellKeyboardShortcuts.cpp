@@ -1,0 +1,53 @@
+#include "ShellKeyboardShortcuts.h"
+
+#include "KeyboardShortcutsView.h"
+#include "ShellContent.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <PlatformWindow/Clipboard.h>
+
+namespace rocks::editor {
+
+Result<void> RegisterShellKeyboardShortcuts(PanelRegistry& panels, EditorCommands& commands,
+                                            ShellKeyboardShortcuts& shortcuts) noexcept {
+    EditorCommands* source = &commands;
+    ShellKeyboardShortcuts* holder = &shortcuts;
+    PanelDesc desc{
+        .id = KeyboardShortcutsPanelId,
+        .displayName = ShellTextDesc(ShellText::KeyboardShortcutsName),
+        .owner = ShellModuleName,
+        .makeContent = PanelContentFactory::CreateLambda(
+            [source,
+             holder](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+                Allocator& allocator = context.allocator;
+                // 단축키 칸 편집 상자의 클립보드다(검색 상자 붙여 넣기).
+                const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                             .writeClipboardText = &platform::WriteClipboardText};
+                auto view = SharedPtr<KeyboardShortcutsView>::TryMake(allocator, allocator, *source,
+                                                                      context.shaper, clipboard);
+                if (!view) {
+                    return Result<SharedPtr<ui::Element>>::Failure(view.Error());
+                }
+
+                if (auto ready = view.Value()->Initialize(); !ready) {
+                    Log::Error(LogEditorFramework,
+                               "The Keyboard Shortcuts panel could not be built ({Error})",
+                               ErrorCodeName(ready.Error()));
+                    return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+                }
+
+                holder->view = WeakPtr<KeyboardShortcutsView>(view.Value());
+                return Result<SharedPtr<ui::Element>>::Success(view.Value());
+            })};
+    if (auto registered = panels.Register(Move(desc)); !registered) {
+        Log::Error(LogEditorFramework, "Shell panel '{Panel}' could not be registered ({Error})",
+                   KeyboardShortcutsPanelId, ErrorCodeName(registered.Error()));
+        return registered;
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::editor
