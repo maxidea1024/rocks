@@ -4,12 +4,16 @@
 #include <World/LevelExpandedReference.generated.h>
 
 // 중첩 노드로 가는 참조 행(crossReferences) 펼치기 시험이다(Docs/Design/Prefab/
-// 12-Pf6NestingVariant.ko.md 15.24절 PF6c2b2): 강한 단일·ObjectRefArray 원소(한 묶음)·weak
-// 단일·weak 배열 원소가 중첩 노드·중첩 집합의 추가 Actor·추가 중첩 층 노드를 가리킨다. 지운 대상·
-// 없는 필드·참조가 아닌 끝·대상 타입 다름의 진단과 Cooked 실패, 입력 계약, 배열 index 범위를 본다.
+// 12-Pf6NestingVariant.ko.md 15.24·15.25절 PF6c2b2): 강한 단일·ObjectRefArray 원소(한 묶음)·weak
+// 단일·weak 배열 원소가 중첩 노드·중첩 집합의 추가 Actor·추가 중첩 층 노드를 가리킨다. 여러 단계
+// 경로(struct 멤버·StructRefArray 원소 멤버·struct 안 ObjectRefArray), 지운 대상·없는 필드·참조가
+// 아닌 끝·대상 타입 다름의 진단과 Cooked 실패(Commit 뒤 weak 포함), EditorOnly 자리, 입력 계약,
+// 배열 index 범위를 본다.
 using namespace rocks;
 using world_fixture::PrefabCacheActor;
 using world_fixture::PrefabLinkActor;
+using world_fixture::PrefabLinkGroup;
+using world_fixture::PrefabLinkSlot;
 using world_fixture::SaveActor;
 
 namespace prefab_cross_reference_tests_file {
@@ -34,6 +38,27 @@ PrefabCrossReference Row(Allocator& allocator, uint32 referrer, Span<const Guid>
     step.indexed = indexed;
     step.index = index;
     if (!row.target.instancePath.TryAppend(path) || !row.path.TryPushBack(step)) {
+        CHECK(false);
+    }
+
+    return row;
+}
+
+// 경로 단계 하나다.
+LevelExpandedReferenceStep Step(Guid field, bool indexed = false, uint32 index = 0) noexcept {
+    LevelExpandedReferenceStep step;
+    step.field = field;
+    step.indexed = indexed;
+    step.index = index;
+    return step;
+}
+
+// 여러 단계 경로의 행이다.
+PrefabCrossReference RowAt(Allocator& allocator, Span<const Guid> path, Guid node,
+                           Span<const LevelExpandedReferenceStep> steps) noexcept {
+    PrefabCrossReference row(allocator);
+    row.target.node = node;
+    if (!row.target.instancePath.TryAppend(path) || !row.path.TryAppend(steps)) {
         CHECK(false);
     }
 
@@ -67,14 +92,26 @@ struct LinkScene {
         beta = scene.Scored(BaseScore);
         gamma = scene.Scored(MiddleScore);
         link = scene.Author<PrefabLinkActor>();
-        // ObjectRefArray는 경로 넣기로, weak 배열은 직접 null 자리를 둔다.
+        // Registry 컨테이너(crew·typedCrew·group.members)와 struct 배열(slots)은 경로 넣기로,
+        // weak 배열은 직접 null 자리를 둔다.
         FieldValue empty(scene.allocator);
         empty.kind = ValueKind::ObjectReference;
+        const Guid group = FieldOf<PrefabLinkActor>("group");
+        const Guid members = FieldOf<PrefabLinkGroup>("members");
         for (usize slot = 0; slot < LinkSlots; ++slot) {
-            const PathStep steps[] = {
-                {FieldOf<PrefabLinkActor>("crew"), static_cast<uint32>(slot), PathSelector::Index}};
-            if (!PathInsertElement(scene.source->Objects(), scene.source->Access(), link,
-                                   PropertyPath{steps}, &empty)) {
+            const uint32 at = static_cast<uint32>(slot);
+            const PathStep crew[] = {{FieldOf<PrefabLinkActor>("crew"), at, PathSelector::Index}};
+            const PathStep typed[] = {
+                {FieldOf<PrefabLinkActor>("typedCrew"), at, PathSelector::Index}};
+            const PathStep inner[] = {{group, 0, PathSelector::None},
+                                      {members, at, PathSelector::Index}};
+            const PathStep slots[] = {{FieldOf<PrefabLinkActor>("slots"), at, PathSelector::Index}};
+            ObjectRegistry& objects = scene.source->Objects();
+            const ObjectAccessContext& access = scene.source->Access();
+            if (!PathInsertElement(objects, access, link, PropertyPath{crew}, &empty) ||
+                !PathInsertElement(objects, access, link, PropertyPath{typed}, &empty) ||
+                !PathInsertElement(objects, access, link, PropertyPath{inner}, &empty) ||
+                !PathInsertElement(objects, access, link, PropertyPath{slots}, nullptr)) {
                 return false;
             }
         }
@@ -369,7 +406,15 @@ TEST(PrefabNesting_CrossReferenceContract) {
     expectFailure(Row(allocator, 0, prefix, link.Alpha(), strong, false, 1),
                   ErrorCode::InvalidArgument);
     expectFailure(Row(allocator, 0, {}, link.Alpha(), strong), ErrorCode::InvalidArgument);
+    // 대상 경로 첫 원소가 중첩 배치가 아니다(15.25절).
+    const Guid strayPath[] = {NestedSecond};
+    expectFailure(Row(allocator, 0, Span<const Guid>(strayPath, 1), link.Alpha(), strong),
+                  ErrorCode::InvalidArgument);
     expectFailure(Row(allocator, 0, prefix, link.Alpha(), crew, true, PastSlot),
+                  ErrorCode::CorruptData);
+    // weak 배열 index 범위는 Commit 뒤 쓰기에서 같은 CorruptData다.
+    expectFailure(Row(allocator, 0, prefix, link.Alpha(), FieldOf<PrefabLinkActor>("weakList"),
+                      true, PastSlot),
                   ErrorCode::CorruptData);
 
     {
@@ -401,6 +446,162 @@ TEST(PrefabNesting_CrossReferenceContract) {
         auto made = Resolve(scene, builder, out, failure);
         CHECK(!made && made.Error() == ErrorCode::InvalidArgument);
         CHECK(failure.asset == AssetB);
+    }
+}
+
+// 여러 단계 경로(15.25절): struct 멤버의 강한·weak 자리, StructRefArray 원소 멤버의 강한·weak
+// 자리, struct 안 ObjectRefArray 원소 둘(접두가 같은 이웃 행 — 준비 사본 하나)이 중첩 노드를
+// 가리킨다.
+TEST(PrefabNesting_CrossReferenceNestedPaths) {
+    LinkScene link(46);
+    REQUIRE(link.Ready());
+    ExpandScene& scene = link.scene;
+    Allocator& allocator = scene.allocator;
+    const Guid mainPath[] = {NestedFirst};
+    const Span<const Guid> prefix(mainPath, 1);
+    const Guid slot = FieldOf<PrefabLinkActor>("slot");
+    const Guid slots = FieldOf<PrefabLinkActor>("slots");
+    const Guid target = FieldOf<PrefabLinkSlot>("target");
+    const Guid weak = FieldOf<PrefabLinkSlot>("weak");
+    const Guid group = FieldOf<PrefabLinkActor>("group");
+    const Guid members = FieldOf<PrefabLinkGroup>("members");
+    const LevelExpandedReferenceStep slotTarget[] = {Step(slot), Step(target)};
+    const LevelExpandedReferenceStep slotWeak[] = {Step(slot), Step(weak)};
+    const LevelExpandedReferenceStep firstTarget[] = {Step(slots, true, 0), Step(target)};
+    const LevelExpandedReferenceStep secondWeak[] = {Step(slots, true, 1), Step(weak)};
+    const LevelExpandedReferenceStep firstMember[] = {Step(group), Step(members, true, 0)};
+    const LevelExpandedReferenceStep secondMember[] = {Step(group), Step(members, true, 1)};
+    Array<PrefabCrossReference> rows(allocator);
+    REQUIRE(rows.TryPushBack(RowAt(allocator, prefix, link.Beta(), slotTarget)));
+    REQUIRE(rows.TryPushBack(RowAt(allocator, prefix, link.Gamma(), slotWeak)));
+    REQUIRE(rows.TryPushBack(RowAt(allocator, prefix, link.Alpha(), firstTarget)));
+    REQUIRE(rows.TryPushBack(RowAt(allocator, prefix, link.Beta(), secondWeak)));
+    REQUIRE(rows.TryPushBack(RowAt(allocator, prefix, link.Gamma(), firstMember)));
+    REQUIRE(rows.TryPushBack(RowAt(allocator, prefix, link.Alpha(), secondMember)));
+
+    PrefabResolveOutput out(allocator);
+    AssetDiagnostic failure;
+    REQUIRE(link.Resolve(PrefabOverrideSet(allocator), Move(rows), out, failure));
+    const PrefabArchetype& root = *out.root;
+    REQUIRE(root.NodeCount() == 4);
+    CHECK(root.ResolveIssues().IsEmpty());
+    auto alpha = root.FindNode(prefix, link.Alpha());
+    auto beta = root.FindNode(prefix, link.Beta());
+    auto gamma = root.FindNode(prefix, link.Gamma());
+    REQUIRE(alpha && beta && gamma);
+
+    ObjectHandle spawned[4];
+    auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 4));
+    REQUIRE(made);
+    auto read =
+        scene.target->With<PrefabLinkActor>(spawned[0], [&](PrefabLinkActor& value) noexcept {
+            CHECK(value.slot.target.Handle() == spawned[beta.Value()]);
+            CHECK(value.slot.weak.Handle() == spawned[gamma.Value()]);
+            REQUIRE(value.slots.Size() == LinkSlots);
+            CHECK(value.slots[0].target.Handle() == spawned[alpha.Value()]);
+            CHECK(value.slots[0].weak.Handle().IsNull());
+            CHECK(value.slots[1].target.Handle().IsNull());
+            CHECK(value.slots[1].weak.Handle() == spawned[beta.Value()]);
+            REQUIRE(value.group.members.Size() == LinkSlots);
+            CHECK(value.group.members[0] == spawned[gamma.Value()]);
+            CHECK(value.group.members[1] == spawned[alpha.Value()]);
+        });
+    CHECK(read);
+}
+
+// 늦은 실패와 끝 모양(15.25절): 한 묶음 안 원소 하나만 대상 타입이 다르면 그 행만 진단이고 나머지
+// 원소는 써진다. Commit 뒤 weak 대상 타입 다름은 Editor 진단·Cooked 실패다. 끝이 Optional·Map이거나
+// 비어 있는 InstancedStruct 뒤 단계면 타입 진단이다. EditorOnly 자리는 Editor가 쓰고 Cooked는 진단
+// 없이 건너뛴다. 진단은 행 번호 순이다.
+TEST(PrefabNesting_CrossReferenceLateFailures) {
+    const Guid mainPath[] = {NestedFirst};
+    const Span<const Guid> prefix(mainPath, 1);
+    auto typedWeakRow = [&](LinkScene& link) noexcept {
+        return Row(link.scene.allocator, 0, prefix, link.Gamma(),
+                   FieldOf<PrefabLinkActor>("typedWeak"));
+    };
+
+    {
+        LinkScene link(47);
+        REQUIRE(link.Ready());
+        ExpandScene& scene = link.scene;
+        Allocator& allocator = scene.allocator;
+        const Guid typedCrew = FieldOf<PrefabLinkActor>("typedCrew");
+        const LevelExpandedReferenceStep inside[] = {Step(FieldOf<PrefabLinkActor>("payload")),
+                                                     Step(FieldOf<PrefabLinkSlot>("target"))};
+        Array<PrefabCrossReference> rows(allocator);
+        REQUIRE(rows.TryPushBack(Row(allocator, 0, prefix, link.Gamma(), typedCrew, true, 0)));
+        REQUIRE(rows.TryPushBack(Row(allocator, 0, prefix, link.Alpha(), typedCrew, true, 1)));
+        REQUIRE(rows.TryPushBack(typedWeakRow(link)));
+        REQUIRE(rows.TryPushBack(
+            Row(allocator, 0, prefix, link.Alpha(), FieldOf<PrefabLinkActor>("maybe"))));
+        REQUIRE(rows.TryPushBack(
+            Row(allocator, 0, prefix, link.Alpha(), FieldOf<PrefabLinkActor>("keyed"))));
+        REQUIRE(rows.TryPushBack(RowAt(allocator, prefix, link.Alpha(), inside)));
+#if ROCKS_WITH_EDITOR_DATA
+        REQUIRE(rows.TryPushBack(
+            Row(allocator, 0, prefix, link.Beta(), FieldOf<PrefabLinkActor>("editorWeak"))));
+#endif
+
+        PrefabResolveOutput out(allocator);
+        AssetDiagnostic failure;
+        REQUIRE(link.Resolve(PrefabOverrideSet(allocator), Move(rows), out, failure));
+        const PrefabArchetype& root = *out.root;
+        REQUIRE(root.NodeCount() == 4);
+        const Span<const PrefabArchetypeIssue> issues = root.ResolveIssues();
+        const uint32 mismatched[] = {0, 2, 3, 4, 5};
+        REQUIRE(issues.Size() == 5);
+        for (usize index = 0; index < issues.Size(); ++index) {
+            CHECK(issues[index].issue.entry == mismatched[index]);
+            CHECK(issues[index].issue.code == AssetDiagnosticCode::PrefabOverrideTypeMismatch);
+            CHECK(issues[index].issue.kind == PrefabOverrideEntryKind::CrossReference);
+        }
+
+        auto alpha = root.FindNode(prefix, link.Alpha());
+        auto beta = root.FindNode(prefix, link.Beta());
+        REQUIRE(alpha && beta);
+        ObjectHandle spawned[4];
+        auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 4));
+        REQUIRE(made);
+        auto read =
+            scene.target->With<PrefabLinkActor>(spawned[0], [&](PrefabLinkActor& value) noexcept {
+                REQUIRE(value.typedCrew.Size() == LinkSlots);
+                CHECK(value.typedCrew[0].IsNull());
+                CHECK(value.typedCrew[1] == spawned[alpha.Value()]);
+                CHECK(value.typedWeak.Handle().IsNull());
+#if ROCKS_WITH_EDITOR_DATA
+                CHECK(value.editorWeak.Handle() == spawned[beta.Value()]);
+#endif
+            });
+        CHECK(read);
+        (void)beta;
+    }
+
+    {
+        // Cooked: Commit 뒤 weak 대상 타입 다름은 해석 실패다.
+        LinkScene link(48);
+        REQUIRE(link.Ready(ClassDefaultsConfiguration::Cooked));
+        Array<PrefabCrossReference> rows(link.scene.allocator);
+        REQUIRE(rows.TryPushBack(typedWeakRow(link)));
+        PrefabResolveOutput out(link.scene.allocator);
+        AssetDiagnostic failure;
+        auto made = link.Resolve(PrefabOverrideSet(link.scene.allocator), Move(rows), out, failure);
+        REQUIRE(!made);
+        CHECK(made.Error() == ErrorCode::InvalidArgument);
+        CHECK(failure.code == AssetDiagnosticCode::PrefabOverrideTypeMismatch);
+        CHECK(out.root.Get() == nullptr);
+
+#if ROCKS_WITH_EDITOR_DATA
+        // Cooked: EditorOnly 자리 행은 진단 없이 건너뛴다.
+        Array<PrefabCrossReference> editorRows(link.scene.allocator);
+        REQUIRE(editorRows.TryPushBack(Row(link.scene.allocator, 0, prefix, link.Beta(),
+                                           FieldOf<PrefabLinkActor>("editorWeak"))));
+        PrefabResolveOutput skipped(link.scene.allocator);
+        AssetDiagnostic skippedFailure;
+        REQUIRE(link.Resolve(PrefabOverrideSet(link.scene.allocator), Move(editorRows), skipped,
+                             skippedFailure));
+        CHECK(skipped.root->ResolveIssues().IsEmpty());
+#endif
     }
 }
 

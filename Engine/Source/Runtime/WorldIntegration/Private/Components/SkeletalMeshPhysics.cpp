@@ -86,10 +86,13 @@ bool SkeletalMeshComponent::WantsSystemState(SystemStateKind kind) const noexcep
     }
 
     // UE ShouldCreatePhysicsState·InitArticulated 조건(9.5절 1): 장면, physics asset·메시 사본,
-    // follower 아님(follower에는 body가 없다), override 재질 대기 아님, 충돌 켬.
-    if (!HasWorld() || GetWorld().GetPhysicsScene() == nullptr || GetPhysicsAsset() == nullptr ||
-        LoadedSkinnedMesh() == nullptr || !LeaderPoseComponent().IsNull() ||
-        IsWaitingForBodyMaterial()) {
+    // follower 아님(follower에는 body가 없다), override 재질 대기 아님, 충돌 켬. per-poly 모드는
+    // physics asset과 원천 유무를 보지 않는다(9.9.1절 PH9e2b2 — 원천이 없으면 만들기가 Warning 뒤
+    // body 없이 둔다).
+    const bool needsPhysicsAsset = !EnablesPerPolyCollision();
+    if (!HasWorld() || GetWorld().GetPhysicsScene() == nullptr ||
+        (needsPhysicsAsset && GetPhysicsAsset() == nullptr) || LoadedSkinnedMesh() == nullptr ||
+        !LeaderPoseComponent().IsNull() || IsWaitingForBodyMaterial()) {
         return false;
     }
 
@@ -100,6 +103,12 @@ bool SkeletalMeshComponent::WantsSystemState(SystemStateKind kind) const noexcep
 Result<void> SkeletalMeshComponent::CreateSystemState(SystemStateKind kind) noexcept {
     if (kind != SystemStateKind::Physics) {
         return SkinnedMeshComponent::CreateSystemState(kind);
+    }
+
+    // per-poly 모드는 physics asset body 대신 메시 삼각형 body 하나다(9.9.1절 PH9e2b2 — UE
+    // CreatePhysicsState의 bEnablePerPolyCollision 갈래).
+    if (EnablesPerPolyCollision()) {
+        return CreatePerPolyState();
     }
 
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
@@ -473,6 +482,12 @@ bool SkeletalMeshComponent::IsBodyBelow(const BodiesBelow& below, usize body) co
 }
 
 void SkeletalMeshComponent::PushBodyCollision() noexcept {
+    // per-poly body는 컴포넌트 값 그대로다(UE 컴포넌트 BodyInstance — 9.9.1절 PH9e2b2).
+    if (EnablesPerPolyCollision()) {
+        SkinnedMeshComponent::PushBodyCollision();
+        return;
+    }
+
     // UE OnComponentCollisionSettingsChanged: body마다 UpdatePhysicsFilterData(생성과 같은 규칙).
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
     const PhysicsAssetShared* asset = GetPhysicsAsset();

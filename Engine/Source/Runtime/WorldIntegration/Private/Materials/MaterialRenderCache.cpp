@@ -14,6 +14,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <WorldIntegration/Materials/MaterialProfileTable.h>
 #include <WorldIntegration/Materials/MaterialTextureTable.h>
 
 namespace rocks {
@@ -173,6 +174,12 @@ uint32 MaterialRenderCache::Update() noexcept {
             entry.info.desc = &entry.storage->desc;
             entry.info.textureAssets = entry.storage->textureAssets.View();
             entry.info.textureErrors = entry.storage->textureErrors.View();
+            const MaterialProfileTable& profiles = entry.storage->profiles;
+            entry.info.subsurfaceProfileAssets = profiles.assets.View();
+            entry.info.subsurfaceProfileSettings = profiles.settings.View();
+            entry.info.subsurfaceProfileOverride = profiles.overrideProfile;
+            entry.info.subsurfaceProfileOverrideSettings =
+                profiles.overrideProfile.IsNull() ? nullptr : &profiles.overrideSettings;
             ++changed;
         }
     });
@@ -265,7 +272,17 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
             storage.textureErrors[index] = ErrorCode::None;
         }
 
+        // subsurface profile 칸과 override다(Renderer 32.6.12절 — 칸 수 = 쿠킹 데이터 검증의
+        // profile 표 크기).
+        if (auto profiles = BuildMaterialProfileTable(
+                registry, access, owner.subsurfaceProfiles.View(), object, storage.profiles);
+            !profiles) {
+            error = profiles.Error();
+            return;
+        }
+
         desc.parameters = storage.parameters.View();
+        desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());
         desc.referencedTextureCount = static_cast<uint32>(storage.textureAssets.Size());
         desc.parameterCollectionCount = static_cast<uint32>(owner.collections.Size());
     });
@@ -276,6 +293,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
     if (error != ErrorCode::None) {
         storage.textureAssets.Clear();
         storage.textureErrors.Clear();
+        storage.profiles.Clear();
         Fail(material, entry, error);
         return;
     }
@@ -336,6 +354,10 @@ void MaterialRenderCache::Fail(AssetId material, Entry& entry, ErrorCode error) 
     entry.info.desc = nullptr;
     entry.info.textureAssets = {};
     entry.info.textureErrors = {};
+    entry.info.subsurfaceProfileAssets = {};
+    entry.info.subsurfaceProfileSettings = {};
+    entry.info.subsurfaceProfileOverride = AssetId{};
+    entry.info.subsurfaceProfileOverrideSettings = nullptr;
     Log::Warning(LogMaterialRenderCache,
                  "Material {Asset} could not be prepared for rendering: {Error}; the engine "
                  "default material is drawn instead",

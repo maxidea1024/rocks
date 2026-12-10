@@ -104,6 +104,11 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
         return false;
     }
 
+    // 파생이 weld를 거부하면 자기 body로 남는다(per-poly — PhysicsModule 9.9.1절 PH9e2b2).
+    if (!AllowsWeldToParent()) {
+        return false;
+    }
+
     UnWeldFromParent();
 
     // 루트: 부모부터 위로 primitive를 따라가며 자기 body가 없거나 weld된 것은 지나친다(UE
