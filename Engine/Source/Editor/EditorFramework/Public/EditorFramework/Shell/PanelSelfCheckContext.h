@@ -1,6 +1,13 @@
 #pragma once
 
+#include <Core/Delegate.h>
+#include <Core/Text/StringView.h>
+
 namespace rocks::editor {
+
+// 패널 검사가 화면을 파일로 남기는 함수다: 셸 프레임을 그린 뒤 주 창을 캡처해 self-test 출력
+// 폴더(Saved/RocksStrata)의 fileName(PPM)에 쓴다. 실패는 Error 로그와 거짓이다.
+using PanelSelfCheckCapture = Delegate<bool(StringView fileName)>;
 
 // 셸 self-test가 확장 패널 검사(PanelSelfCheck)에 넘기는 문맥이다(Docs/Design/RocksStrata
 // 23-AssetImport.ko.md 23.5절 세부 6).
@@ -13,6 +20,8 @@ struct PanelSelfCheckContext {
     // 참이면 열린 프로젝트가 self-test가 만든 버려도 되는 프로젝트다(23장 STD58 — 검사가 콘텐츠를
     // 만들고 지워도 된다). 거짓이면 사용자 프로젝트라 콘텐츠를 바꾸지 않는다.
     bool scratchProject = false;
+    // 화면 캡처다(29장 29.5절 — 패널이 보이는 상태를 파일로 남긴다). 비어 있으면 캡처하지 않는다.
+    PanelSelfCheckCapture capture{};
 };
 
 } // namespace rocks::editor

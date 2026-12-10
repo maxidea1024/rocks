@@ -1,0 +1,76 @@
+#pragma once
+
+#include <Core/Memory/SharedPtr.h>
+#include <EditorBackend/Selection/SelectionListener.h>
+#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks::ui {
+
+class TextShaper;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class EditDocument;
+class EditorAssetSession;
+class EditorLevelSession;
+class InspectorValueEditors;
+class InspectorView;
+struct PanelSelfCheckContext;
+
+// 셸 Inspector 패널 내용이다(Docs/Design/RocksStrata 29장 STD107 — UE Details 탭). 열린 레벨
+// 문서의 선택을 InspectorView에 넘긴다: 레벨이 없으면 "No level is open"(Outliner와 같은 글),
+// 선택이 없으면 보기의 대상 없음 안내다. 레벨이 바뀌면(세션 통지) 새 문서의 선택을 구독하고 다시
+// 묶는다. 쓰기는 레벨 세션의 편집 명령이다. 잠금·여러 탭은 ST6d다.
+class InspectorPanel final : public ui::Element,
+                             private EditorLevelSessionListener,
+                             private SelectionListener {
+    ROCKS_UI_ELEMENT(InspectorPanel, ui::Element)
+
+public:
+    InspectorPanel(Allocator& allocator, EditorLevelSession& session,
+                   SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
+                   const InspectorValueEditors& editors, EditorAssetSession* assets) noexcept;
+    ~InspectorPanel() noexcept override;
+
+    // 보기를 만들고 세션·선택을 구독한 뒤 지금 상태를 보인다. 한 번만 부른다(AlreadyExists).
+    Result<void> Initialize() noexcept;
+
+    InspectorView* View() const noexcept {
+        return view_.Get();
+    }
+
+    // 셸 self-test 검사다(29.5절): 레벨 상태와 보기가 맞는지, self-test 프로젝트면 레벨을 만들어
+    // Actor 하나를 고르고 값을 바꿔 Transaction 제목·Undo·다시 보이기를 보고
+    // 캡처(Inspector.ppm)한다. 실패마다 Error 로그다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+
+private:
+    void OnLevelChanged(EditorLevelSession& session) noexcept override;
+    void OnSelectionChanged(const SelectionSet& selection,
+                            const SelectionEvent& event) noexcept override;
+
+    void WatchSelection() noexcept;
+    void Follow() noexcept;
+    bool CheckLevelFlow(const PanelSelfCheckContext& context) noexcept;
+
+    Allocator& allocator_;
+    EditorLevelSession& session_;
+    SharedPtr<ui::TextShaper> shaper_;
+    ui::Platform platform_;
+    const InspectorValueEditors& editors_;
+    EditorAssetSession* assets_ = nullptr;
+    SharedPtr<InspectorView> view_;
+    EditDocument* document_ = nullptr;
+    uint64 requestId_ = 0;
+    bool listening_ = false;
+    bool initialized_ = false;
+};
+
+} // namespace rocks::editor

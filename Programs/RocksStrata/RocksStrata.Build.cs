@@ -20,7 +20,7 @@ public sealed class RocksStrataProgram : ModuleRules
             // Progress: the host starts the progress hub before the splash and stops it after the shell (section 28 STD98).
             // Graphics backends are picked at run time through the backend registry (Docs/Design/RocksStrata section 16.12, --graphics=).
             // Feature modules register their panels as shell extensions (section 22, StrataFeatureModules in Main.cpp).
-            DynamicModules = ["EditorFramework", "AssetBrowser", "LevelEditor", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics"]
+            DynamicModules = ["EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics"]
         };
     }
 }

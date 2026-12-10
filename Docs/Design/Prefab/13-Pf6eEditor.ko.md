@@ -4,7 +4,7 @@
 
 15장(PF6 — [12-Pf6NestingVariant](12-Pf6NestingVariant.ko.md))의 계속이다. 15.8절(편집기 개요)을 구현 단위로 내리고, 다르면 이 절이 정본이다. 근거 코드는 2026-12-11 `feature/engine-runtime`(a2c8e3d55)이다. 개정 기록은 15.28절에 이어 쓴다.
 
-### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29)
+### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30)
 
 #### 15.29.1 15.8절과 달라진 점
 
@@ -45,7 +45,7 @@ struct PrefabSaveInput {
 
 **순서**(지금 순서에 끼운다 — 칸 쓰기 전 실패는 패키지 객체를 바꾸지 않는다):
 
-1. 색인·hook → 패키지 열기 → 대표 타입 → 읽기 전용 → 안전 지점 → 입력 모양 → Level 소속.
+1. 색인·hook → 패키지 열기 → 대표 타입 → 읽기 전용 → 안전 지점 → 입력 모양(variant·빈 입력) → roots Level 소속 → 중첩 입력(아래 나머지 모양).
    - 입력 모양(`InvalidArgument`·`PrefabUnsaveableNode`, Error 로그): variant가 유효하면 roots·nested가 빔, 아니면 roots나 nested가 하나 이상, nested·variant가 있으면 prefabs 있음, nested id 중복 없음, 각 id가 살아 있는 추적 인스턴스(낡은 id `StaleHandle`), 부착 부모 없음(`CapturePrefabPlacement`와 같은 규칙), 중첩 인스턴스의 Level이 roots의 Level과 같음(roots가 비면 중첩끼리 같음), variant 인스턴스의 instanceGuid가 VariantEdit 열쇠.
    - Name pool: 편집 World Registry와 패키지 집합 Registry의 `Names()`가 같아야 한다(수집한 override 집합의 Name 토큰을 패키지 객체에 그대로 쓴다 — 다르면 `InvalidArgument`와 Error 로그).
 2. **중첩 수집**: 중첩 인스턴스마다 `inputs.fill`로 입력을 채워 `CapturePrefabPlacement` → `PrefabPlacement`(instanceGuid = 중첩 NodeGuid, prefab, baseRevision = 추적 항목 `resolvedRevision`, transform, overrides). instanceGuid 순으로 정렬한다.
@@ -167,3 +167,16 @@ PF6e1을 1a(구성 칸 저장)·1b(본문 → 중첩 참조 행·shear)로 나�
 - `ComputePrefabNormalizedRevision`이 구성 view를 받는다(Name은 `objects.Names()`, 빈 구성이면 v1 2인자 판과 같은 값). 복제 hook은 구성 칸 사본으로 v2를 대조한다.
 - `PlacePrefabArchetype` 가드는 경로 행 둘 이상이면 `Unsupported`다.
 - 시험: `PrefabSaveCompositionTests.cpp`(장면은 배치 장면 + 편집 World pool = 패키지 집합 pool — `PlacementScene::worldNames`) — `PrefabEditing_SaveNestedOnlyPrefab`(놓기 가드 포함)·`PrefabEditing_SaveDependenciesIncludeChain`·`PrefabChain_CycleRejectedOnSave`·`PrefabChain_DepthRejectedOnSave`·`PrefabEditing_SaveInputShape`·`PrefabEditing_SaveRejectsNestedToBodyReference`·`PrefabAssetHooks_DuplicateComposedPrefab`. 1b 시험은 15.29.3절 목록의 나머지 넷이다.
+
+#### 15.29.8 PF6e1a 리뷰 반영(개정 30)
+
+- **순환 코드**: 걷기의 `PrefabCycle`을 `InvalidArgument`로 바꾸는 것은 다시 만난 prefab(`failure.related`)이 저장할 prefab일 때만이다(저장할 칸이 만든 순환). 뿌리를 거치지 않는 디스크의 순환(B ⊃ C ⊃ B)은 패키지 손상 그대로 `CorruptData`다.
+- **수집 진단 로그**: 중첩 인스턴스마다 그 중첩 prefab 이름으로 `LogPrefabOverrideIssues`를 남기고 수를 `issues`에 더한다(바깥 prefab 이름으로 한 줄에 묶지 않는다). 수집 실패 로그에도 중첩 prefab을 넣는다.
+- **무로그 실패 없앰**: 빈 입력(roots·nested 모두 빔)과 낡은 중첩 id `StaleHandle`도 Error 로그를 남긴다.
+- **칸 쓰기 실패**: `WriteSaveFields`가 실패하면 둔 본문 bulk를 `UnstageBulk`로 뗀다.
+- 시험 보강:
+  - `PrefabEditing_SaveNestedOnlyPrefab`에 항등 transform 중첩 하나만 있는 prefab의 놓기 가드를 넣는다(옛 조건으로는 통과하던 자리).
+  - 새 `PrefabEditing_ResaveSwapsBodyAndNested`: 본문 + 중첩 → 중첩만 다시 저장(본문 칸·본문 Soft 의존 빠짐, v2 재계산 일치) → 패키지 닫고 디스크에서 다시 열어 Loaded 모양 규칙·펼친 원형 → 본문만 다시 저장(중첩 칸·중첩 의존 빠짐).
+  - `PrefabChain_DepthRejectedOnSave`에 경계 대조(깊이 `MaxPrefabNestingDepth`의 없는 prefab은 `PrefabMissingNested`)를 넣는다.
+  - `PrefabEditing_SaveInputShape`에 부착 부모가 있는 중첩과 중첩 NodeGuid = 본문 NodeGuid(`PrefabDuplicateNodeGuid`)를 넣는다.
+- 수집 진단이 있는 저장(`issues` > 0) 시험은 override 고아를 만들 스키마 바꾸기가 필요해 PF8 끝 시험에 둔다.

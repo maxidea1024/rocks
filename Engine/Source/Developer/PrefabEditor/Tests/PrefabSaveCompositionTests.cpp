@@ -23,6 +23,11 @@ constexpr uint64 CopyId = 5733;
 constexpr const char* OuterPath = "/Game/Prefabs/Outer";
 constexpr const char* LinkPath = "/Game/Prefabs/Link";
 constexpr const char* CopyPath = "/Game/Prefabs/OuterCopy";
+// 항등 transform 중첩 하나만 있는 prefab이다(편집 놓기 가드).
+constexpr uint64 IdentityId = 5734;
+constexpr const char* IdentityPath = "/Game/Prefabs/Identity";
+// 깊이 경계 대조의 없는 prefab id다(사슬 안 깊이 MaxPrefabNestingDepth 자리).
+constexpr uint64 MissingDeepId = 5799;
 // 깊이 사슬 prefab id의 시작이다(DeepBase + 1 .. DeepBase + DeepChain).
 constexpr uint64 DeepBase = 5740;
 // 깊이 사슬 길이다(Outer → PrefabId → 사슬 15 → 없는 다음 하나 = 깊이 17).
@@ -223,6 +228,90 @@ TEST(PrefabEditing_SaveNestedOnlyPrefab) {
                                        save.side.level, session, &failure)) ==
           ErrorCode::Unsupported);
     CHECK(session.Actors().IsEmpty());
+
+    // 항등 transform 중첩 하나도 펼친 원형이라 놓지 않는다(본문처럼 놓으면 저장이 굳힌다).
+    REQUIRE(save.NewPrefab(IdentityId, IdentityPath));
+    auto identity = save.Place(ThirdInstance, PrefabId, Transform{});
+    REQUIRE(identity);
+    const PrefabInstanceId identityIds[] = {identity.Value()};
+    REQUIRE(save.Save(save.Input(identityIds), IdentityId));
+    auto identityArchetype = save.Archetype(IdentityId);
+    REQUIRE(identityArchetype);
+    REQUIRE(identityArchetype.Value().archetype->Paths().Size() == 2);
+    PrefabEditSession identitySession(save.scene.env.allocator);
+    CHECK(ErrorOf(OpenPrefabForEditing(*save.side.prefabs, identityArchetype.Value().archetype,
+                                       save.side.level, identitySession, &failure)) ==
+          ErrorCode::Unsupported);
+    CHECK(identitySession.Actors().IsEmpty());
+}
+
+// 다시 저장(15.29.3절 10): 본문 + 중첩 prefab을 중첩만으로 다시 저장하면 본문 칸·본문 Soft 의존이
+// 빠지고 contentRevision은 새 칸의 v2다. 패키지를 닫고 디스크에서 다시 열어도 Loaded 모양 규칙을
+// 지나고 펼친 원형은 중첩 노드만이다. 그다음 본문만 다시 저장하면 중첩 칸·중첩 의존이 빠진다.
+TEST(PrefabEditing_ResaveSwapsBodyAndNested) {
+    SaveScene save("prefab-save-resave");
+    REQUIRE(save.ready);
+    const ObjectHandle based = save.Spawn<SaveActor>();
+    REQUIRE(save.side.world->With<SaveActor>(based, [&](SaveActor& value) noexcept {
+        return value.asset.TryAssign(FixedId(BaseId), "").IsOk();
+    }));
+    auto nested = save.Place(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0));
+    REQUIRE(nested);
+    const PrefabInstanceId ids[] = {nested.Value()};
+    const ObjectHandle roots[] = {based};
+    REQUIRE(save.Save(save.Input(ids, roots)));
+    CHECK(save.DependencyOf(OuterId, BaseId) != static_cast<PackageDependencyKind>(0));
+
+    auto nestedOnly = save.Save(save.Input(ids));
+    REQUIRE(nestedOnly);
+    CHECK(nestedOnly.Value().objects == 0);
+    {
+        const PrefabAsset* asset = save.Asset(OuterId);
+        REQUIRE(asset != nullptr);
+        CHECK(asset->objectCount == 0);
+        CHECK(asset->body.IsEmpty());
+        CHECK(asset->nodeInfo.IsEmpty());
+        CHECK(asset->bodyTypes.IsEmpty());
+        CHECK(asset->bodySubobjects.IsEmpty());
+        CHECK(asset->nested.Size() == 1);
+        auto recount = ComputePrefabContentRevision(save.scene.env.names, Span<const uint8>(),
+                                                    Span<const PrefabNodeInfo>(),
+                                                    MakePrefabCompositionView(*asset));
+        REQUIRE(recount);
+        CHECK(asset->contentRevision == recount.Value());
+    }
+
+    CHECK(save.DependencyOf(OuterId, BaseId) == static_cast<PackageDependencyKind>(0));
+    CHECK(save.DependencyOf(OuterId, PrefabId) == PackageDependencyKind::Hard);
+
+    REQUIRE(save.scene.set->Close(FixedId(OuterId)));
+    CHECK(save.scene.set->Find(FixedId(OuterId)) == nullptr);
+    {
+        const PrefabAsset* reopened = save.Asset(OuterId);
+        REQUIRE(reopened != nullptr);
+        CHECK(reopened->body.IsEmpty());
+        CHECK(reopened->nested.Size() == 1);
+        AssetDiagnostic diagnostic;
+        CHECK(ValidatePrefabComposition(save.scene.env.allocator, *reopened,
+                                        PrefabOverrideSource::Loaded, &diagnostic));
+    }
+
+    auto archetype = save.Archetype(OuterId);
+    REQUIRE(archetype);
+    CHECK(archetype.Value().archetype->NodeInfo().Size() == LeafNodes);
+
+    const ObjectHandle plain = save.Spawn<SaveActor>();
+    const ObjectHandle plainRoots[] = {plain};
+    auto bodyOnly = save.Save(save.Input({}, plainRoots));
+    REQUIRE(bodyOnly);
+    CHECK(bodyOnly.Value().nested == 0);
+    const PrefabAsset* asset = save.Asset(OuterId);
+    REQUIRE(asset != nullptr);
+    CHECK(asset->nested.IsEmpty());
+    CHECK(!asset->body.IsEmpty());
+    CHECK(asset->objectCount == bodyOnly.Value().objects);
+    CHECK(!asset->nodeInfo.IsEmpty());
+    CHECK(save.DependencyOf(OuterId, PrefabId) == static_cast<PackageDependencyKind>(0));
 }
 
 // 의존(15.29.3절 8): 본문 Soft 쓰임과 중첩 prefab이 함께 의존 표에 들어가고, 본문이 중첩 prefab을
@@ -288,7 +377,8 @@ TEST(PrefabChain_CycleRejectedOnSave) {
 
 // 깊이(15.29.3절 7): 중첩 prefab 아래 사슬이 MaxPrefabNestingDepth를 넘으면(Outer → PrefabId → 사슬
 // 15 → 하나 더) CapacityExceeded·PrefabDepthExceeded이고 패키지는 그대로다(사슬은 메모리 칸으로
-// 흉내 낸다 — 걷기는 공급 칸을 읽는다, 넘는 자리는 열기 전에 판정한다).
+// 흉내 낸다 — 걷기는 공급 칸을 읽는다, 넘는 자리는 열기 전에 판정한다). 하나 짧은 사슬은 깊이
+// 판정을 지나 없는 중첩으로 끝난다(경계 대조).
 TEST(PrefabChain_DepthRejectedOnSave) {
     SaveScene save("prefab-save-depth");
     REQUIRE(save.ready);
@@ -309,19 +399,40 @@ TEST(PrefabChain_DepthRejectedOnSave) {
         REQUIRE(save.NewPrefab(DeepBase + step, path.View()));
     }
 
-    for (uint64 step = 1; step <= DeepChain; ++step) {
+    // 경계 대조: 사슬 끝 하나 앞(깊이 MaxPrefabNestingDepth)이 없는 prefab이면 깊이 판정을 지나
+    // 없는 중첩(PrefabMissingNested)으로 끝난다.
+    for (uint64 step = 1; step + 1 < DeepChain; ++step) {
         nest(DeepBase + step, DeepBase + step + 1);
     }
 
+    nest(DeepBase + DeepChain - 1, MissingDeepId);
     nest(PrefabId, DeepBase + 1);
     const PrefabInstanceId ids[] = {leaf.Value()};
+    {
+        const Snapshot before = save.Take(OuterId);
+        AssetDiagnostic failure;
+        const ErrorCode error = ErrorOf(save.Save(save.Input(ids), OuterId, &failure));
+        CHECK(error != ErrorCode::None);
+        CHECK(error != ErrorCode::CapacityExceeded);
+        CHECK(failure.code == AssetDiagnosticCode::PrefabMissingNested);
+        CHECK(failure.related == FixedId(MissingDeepId));
+        CHECK(save.Take(OuterId) == before);
+    }
+
+    // 끝 하나를 더 이어 깊이 MaxPrefabNestingDepth + 1에 없는 prefab이 오면 깊이 초과다.
+    PrefabAsset* last = save.Asset(DeepBase + DeepChain - 1);
+    REQUIRE(last != nullptr);
+    REQUIRE(last->nested.Size() == 1);
+    last->nested[0].prefab.asset = FixedId(DeepBase + DeepChain);
+    nest(DeepBase + DeepChain, DeepBase + DeepChain + 1);
     CheckRefused(save, save.Input(ids), OuterId, ErrorCode::CapacityExceeded,
                  AssetDiagnosticCode::PrefabDepthExceeded, "nesting depth");
 }
 
 // 입력 모양(15.29.3절 1): 본문·중첩 모두 빔, PrefabWorld 없음·다른 World의 것, 추적하지 않은 id,
-// 같은 id 두 번, variant(PF6e2 전), 다른 Level의 root, 낡은 id, World와 패키지 집합의 이름 pool이
-// 다름 — 각자의 오류이고 패키지는 그대로다.
+// 같은 id 두 번, variant(PF6e2 전), 다른 Level의 root, 낡은 id, 부착 부모가 있는 중첩, 중첩
+// NodeGuid가 본문 NodeGuid와 겹침, World와 패키지 집합의 이름 pool이 다름 — 각자의 오류이고
+// 패키지는 그대로다.
 TEST(PrefabEditing_SaveInputShape) {
     SaveScene save("prefab-save-input-shape");
     REQUIRE(save.ready);
@@ -358,6 +469,42 @@ TEST(PrefabEditing_SaveInputShape) {
     const PrefabInstanceId stale[] = {doomed.Value()};
     CheckRefused(save, save.Input(stale), OuterId, ErrorCode::StaleHandle,
                  AssetDiagnosticCode::None, "stale id");
+
+    // 부착 부모가 있는 중첩 인스턴스(배치 기록은 부착을 담지 않는다).
+    {
+        auto archetype = save.Archetype(PrefabId);
+        REQUIRE(archetype);
+        const ObjectHandle parent = RootOf(*save.side.world, save.side.ActorOf(nested.Value()));
+        REQUIRE(!parent.IsNull());
+        SpawnPrefabParams params;
+        params.level = save.side.level;
+        params.attachParent = parent;
+        params.instanceGuid = ThirdInstance;
+        params.tracked = true;
+        auto attached =
+            SpawnPrefabArchetype(*save.side.prefabs, archetype.Value().archetype, params);
+        REQUIRE(attached);
+        REQUIRE(attached.Value().instance.IsValid());
+        const PrefabInstanceId attachedIds[] = {attached.Value().instance};
+        CheckRefused(save, save.Input(attachedIds), OuterId, ErrorCode::InvalidArgument,
+                     AssetDiagnosticCode::PrefabUnsaveableNode, "attached nested instance");
+    }
+
+    // 중첩 NodeGuid(instanceGuid)가 본문 Actor NodeGuid(entityGuid)와 겹침(모양 규칙).
+    {
+        const ObjectHandle body = save.Spawn<SaveActor>();
+        Guid entity{};
+        REQUIRE(save.side.world->With<Actor>(body, [&](Actor& value) noexcept {
+            entity = value.GetEntityGuid();
+            return true;
+        }));
+        auto clash = save.Place(entity, PrefabId, At(0.0, SecondY, 0.0));
+        REQUIRE(clash);
+        const PrefabInstanceId clashIds[] = {clash.Value()};
+        const ObjectHandle clashRoots[] = {body};
+        CheckRefused(save, save.Input(clashIds, clashRoots), OuterId, ErrorCode::InvalidArgument,
+                     AssetDiagnosticCode::PrefabDuplicateNodeGuid, "nested guid repeats body");
+    }
 
     // 다른 이름 pool의 편집 World(장면 기본 pool)다.
     save.scene.worldNames = nullptr;

@@ -12,6 +12,8 @@
 #include <Object/FieldValueSame.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
+#include <ToolElements/PropertyGrid/PropertyGridItem.h>
+#include <UiCore/Element.h>
 #include <UiFramework/Layout/Frame.h>
 
 namespace rocks::editor {
@@ -41,7 +43,7 @@ Result<SharedPtr<ui::Element>> EmptyValue(Allocator& allocator) noexcept {
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
     : allocator_(allocator), warnedKinds_(allocator), targets_(allocator), table_(allocator),
-      warnedReads_(allocator) {
+      warnedReads_(allocator), cells_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
@@ -65,6 +67,42 @@ void InspectorSource::ClearTargets() noexcept {
     commands_ = nullptr;
     readRevision_ = 0;
     warnedReads_.Clear();
+    cells_.Clear();
+}
+
+bool InspectorSource::HasMissingTargets() const noexcept {
+    if (document_ == nullptr) {
+        return false;
+    }
+
+    for (const ObjectHandle object : targets_) {
+        if (!document_->Contains(object)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> InspectorSource::DropMissingTargets() noexcept {
+    if (document_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<ObjectHandle> kept(allocator_);
+    for (const ObjectHandle object : targets_) {
+        if (!document_->Contains(object)) {
+            continue;
+        }
+
+        if (auto pushed = kept.TryPushBack(object); !pushed) {
+            return pushed;
+        }
+    }
+
+    const InspectorTargets targets{
+        .document = document_, .commands = commands_, .objects = kept.View()};
+    return SetTargets(targets);
 }
 
 Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexcept {
@@ -576,8 +614,96 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
     }
 
     const FieldHandle handle(*this, item.key);
-    return factory(
+    auto cell = factory(
         InspectorValueArgs{.handle = handle, .item = item, .allocator = allocator, .ui = ui_});
+    if (!cell) {
+        return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
+    }
+
+    // 다시 보일 칸을 기억한다(같은 행의 앞 칸은 격자가 버렸다 — 새 칸으로 바꾼다).
+    if (cell.Value().element && cell.Value().sync.IsBound()) {
+        LiveCell live{
+            .key = item.key, .element = cell.Value().element, .sync = Move(cell.Value().sync)};
+        LiveCell* same = nullptr;
+        for (LiveCell& existing : cells_) {
+            if (existing.key == item.key) {
+                same = &existing;
+                break;
+            }
+        }
+
+        if (same != nullptr) {
+            *same = Move(live);
+        } else if (auto kept = cells_.TryPushBack(Move(live)); !kept) {
+            return Result<SharedPtr<ui::Element>>::Failure(kept.Error());
+        }
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success(Move(cell.Value().element));
+}
+
+usize InspectorSource::LiveCellCount() const noexcept {
+    usize live = 0;
+    for (const LiveCell& cell : cells_) {
+        if (cell.element.Lock()) {
+            ++live;
+        }
+    }
+
+    return live;
+}
+
+void InspectorSource::SyncCells(const ui::Element* focus) noexcept {
+    const InspectorNode* firstFailed = nullptr;
+    ErrorCode firstError = ErrorCode::None;
+    uint32 failed = 0;
+    for (usize index = cells_.Size(); index > 0; --index) {
+        LiveCell& cell = cells_[index - 1];
+        const SharedPtr<ui::Element> element = cell.element.Lock();
+        const InspectorNode* node = table_.Find(cell.key);
+        if (!element || node == nullptr) {
+            // 범위 안 번호라 실패하지 않는다.
+            (void)cells_.TryRemoveAt(index - 1);
+            continue;
+        }
+
+        if (cell.key == dragKey_) {
+            continue;
+        }
+
+        bool focused = false;
+        for (const ui::Element* at = focus; at != nullptr && !focused; at = at->Parent()) {
+            focused = at == element.Get();
+        }
+
+        if (focused) {
+            continue;
+        }
+
+        ui::PropertyGridItem item;
+        if (!Describe(cell.key, item)) {
+            continue;
+        }
+
+        const FieldHandle handle(*this, cell.key);
+        auto synced = cell.sync.Execute(
+            *element,
+            InspectorValueArgs{.handle = handle, .item = item, .allocator = allocator_, .ui = ui_});
+        if (!synced) {
+            ++failed;
+            if (firstFailed == nullptr) {
+                firstFailed = node;
+                firstError = synced.Error();
+            }
+        }
+    }
+
+    if (firstFailed != nullptr) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not show the new values of {Count} rows, first {Field} "
+                     "({Error}); those rows keep the old values",
+                     failed, firstFailed->persistId.View(), ErrorCodeName(firstError));
+    }
 }
 
 void InspectorSource::SetValueEditors(const InspectorValueEditors* editors,
