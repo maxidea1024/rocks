@@ -119,4 +119,18 @@ bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device,
     return false;
 }
 
+uint32 RendererGpu::ViewShadingModelMask(graphics::Device& device,
+                                         Span<const InstanceBatch> batches) noexcept {
+    const graphics::DeviceFeatures& features = device.Caps().features;
+    uint32 mask = 0;
+    for (const InstanceBatch& batch : batches) {
+        const MaterialGpu* material = PrepareMaterial(device, batch.material);
+        if (material != nullptr && GBufferDrawFailure(*material, true, features) == 0) {
+            mask |= material->shadingModels;
+        }
+    }
+
+    return mask;
+}
+
 } // namespace rocks::render
