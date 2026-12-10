@@ -22,6 +22,39 @@ bool NavMesh::IsValid() const noexcept {
     return state_.Get() != nullptr;
 }
 
+const NavAreaTable& NavMesh::Areas() const noexcept {
+    static const NavAreaTable builtIn;
+    return IsValid() ? state_->areas : builtIn;
+}
+
+Result<uint8> NavMesh::PolyArea(NavPolyRef poly) const noexcept {
+    if (!IsValid()) {
+        return Result<uint8>::Failure(ErrorCode::NotReady);
+    }
+
+    const dtMeshTile* tile = nullptr;
+    const dtPoly* found = nullptr;
+    if (dtStatusFailed(state_->mesh->getTileAndPolyByRef(poly, &tile, &found))) {
+        return Result<uint8>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<uint8>::Success(found->getArea());
+}
+
+Result<uint16> NavMesh::PolyFlags(NavPolyRef poly) const noexcept {
+    if (!IsValid()) {
+        return Result<uint16>::Failure(ErrorCode::NotReady);
+    }
+
+    const dtMeshTile* tile = nullptr;
+    const dtPoly* found = nullptr;
+    if (dtStatusFailed(state_->mesh->getTileAndPolyByRef(poly, &tile, &found))) {
+        return Result<uint16>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<uint16>::Success(found->flags);
+}
+
 Vec3d NavMesh::Origin() const noexcept {
     return IsValid() ? state_->origin : Vec3d{};
 }

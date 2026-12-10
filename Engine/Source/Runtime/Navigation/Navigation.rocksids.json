@@ -59,6 +59,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavAreaDefinition::areaFlags",
+      "id": "c55b24686c4545bfbf41d240ff2c2245",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAreaDefinition::defaultCost",
+      "id": "f7c40f18f7d9471cb83f59eecee5132e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAreaDefinition::drawColor",
+      "id": "181824a89c47443fb0a549026b729e24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAreaDefinition::fixedAreaEnteringCost",
+      "id": "b0a88c37501348dc911b811d684366ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAreaDefinition::name",
+      "id": "a2b0d5e8b19d4dff98df7b976abe755d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavMeshGenerationSettings::cellHeight",
       "id": "cd7c2824047e4d299a8a49d22d88e1ba",
       "aliases": [],
@@ -159,6 +194,13 @@
       "kind": "type",
       "name": "rocks::NavAgentSettings",
       "id": "6ab2ece8bc96435a9d117825f2ae4c0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavAreaDefinition",
+      "id": "6f657282a8cf4d41a20e181362f5cb6f",
       "aliases": [],
       "retired": false
     },

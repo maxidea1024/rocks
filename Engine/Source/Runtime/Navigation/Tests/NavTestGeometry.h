@@ -51,8 +51,10 @@ inline Box<double> Bounds(double x0, double y0, double z0, double x1, double y1,
 // 경계 상자 하나로 짓는다.
 inline Result<NavMesh> BuildIn(const NavGeometry& geometry, const Box<double>& bounds,
                                const NavAgentSettings& agent,
-                               const NavMeshGenerationSettings& generation) noexcept {
-    return NavMeshBuilder::Build(geometry, Span<const Box<double>>(&bounds, 1), agent, generation);
+                               const NavMeshGenerationSettings& generation,
+                               const NavAreaTable& areas = NavAreaTable()) noexcept {
+    return NavMeshBuilder::Build(geometry, Span<const Box<double>>(&bounds, 1), agent, generation,
+                                 areas);
 }
 
 // 기본 설정으로 짓는다. 실패하면 빈 navmesh다(시험이 IsValid로 확인한다).
