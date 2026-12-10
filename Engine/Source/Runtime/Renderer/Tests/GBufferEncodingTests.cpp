@@ -249,4 +249,108 @@ TEST(GBufferEncoding_CustomData) {
     CHECK(decoded.subsurfaceColor.x == 0.0f && decoded.opacity == 0.0f);
 }
 
+// ClearCoat 아래 법선(32.4절 RS9a2 — UE r.ClearCoatNormal): 저장 값은 (oct(아래) − oct(위)) × 0.25
+// + 128/255이고 a = x, z = y다. 같은 법선은 128/255(byte 128)이고 해독이 위 법선을 되돌린다. 차이가
+// 크면 UNORM이 자른다. 설정이 꺼지면 z·a는 0이고 해독 아래 법선은 위 법선이다. 인코딩은 양자화 전
+// 위 법선, 해독은 GBuffer A 해독 법선 기준이다(비대칭 — 오차는 byte 반 단계 × 4의 팔면체 거리 안).
+TEST(GBufferEncoding_ClearCoatBottomNormal) {
+    constexpr float CodeTolerance = 1e-6f;
+    constexpr float CenterCode = 128.0f / 255.0f;
+    // byte 반 단계(0.5/255) × 해독 배율 4의 팔면체 좌표 오차에 GBuffer A 위 법선 오차와 팔면체
+    // 사상의 늘어남을 더한 각 상한이다(표본 구에서 잰 최댓값 약 0.029 rad).
+    constexpr float BottomNormalAngleBound = 0.035f;
+    // 위 법선이 팔면체 접힘 선(적도, 아래 반구의 x = 0·y = 0) 가까이면 GBuffer A 10 bit 양자화가
+    // 접힘 쪽을 바꿔 oct(위)가 크게 달라진다 — 인코딩·해독 비대칭이 UE에서도 아래 법선을 크게
+    // 틀리게 하는 자리다(32.4.3절). 그 거리(10 bit 두 단계) 안의 표본은 상한 대조에서 뺀다.
+    constexpr float FoldSeamDistance = 2.0f / 1023.0f;
+    const Vec3 up(0.0f, 0.0f, 1.0f);
+
+    const render::ClearCoatBottomNormalCode same = render::EncodeClearCoatBottomNormal(up, up);
+    CHECK(math::Abs(same.a - CenterCode) <= CodeTolerance);
+    CHECK(math::Abs(same.z - CenterCode) <= CodeTolerance);
+    CHECK(Angle(render::DecodeClearCoatBottomNormal(same, up), up) <= 1e-6f);
+
+    // oct((0.35, −0.25, 0.9)) = (0.35, −0.25) / 1.5, oct(+Z) = 0.
+    const Vec3 tilted = Vec3(0.35f, -0.25f, 0.9f) / Vec3(0.35f, -0.25f, 0.9f).Length();
+    const render::ClearCoatBottomNormalCode code = render::EncodeClearCoatBottomNormal(tilted, up);
+    CHECK(math::Abs(code.a - (0.35f / 1.5f * 0.25f + CenterCode)) <= CodeTolerance);
+    CHECK(math::Abs(code.z - (-0.25f / 1.5f * 0.25f + CenterCode)) <= CodeTolerance);
+    CHECK(Angle(render::DecodeClearCoatBottomNormal(code, up), tilted) <= 1e-5f);
+    // 정규화하지 않은 아래 법선도 같은 값이다(팔면체 사상의 L1 정규화).
+    const render::ClearCoatBottomNormalCode scaled =
+        render::EncodeClearCoatBottomNormal(tilted * 3.0f, up);
+    CHECK(math::Abs(scaled.a - code.a) <= CodeTolerance);
+
+    GBufferSurface coat = Lit(up);
+    coat.shadingModel = static_cast<uint32>(ShadingModel::ClearCoat);
+    coat.customData0 = 1.0f;
+    coat.customData1 = 0.2f;
+    coat.clearCoatBottomNormal = up;
+    GBufferTexels texels = EncodeGBuffer(coat, true);
+    CHECK(texels.d[0] == 255 && texels.d[1] == 51 && texels.d[2] == 128 && texels.d[3] == 128);
+    GBufferSurface decoded = DecodeGBuffer(texels, true);
+    CHECK(Angle(decoded.clearCoatBottomNormal, decoded.normal) <= 1e-5f);
+
+    // 설정이 꺼지면 z·a는 0이고(UE 기본) 해독 아래 법선은 위 법선이다.
+    coat.clearCoatBottomNormal = tilted;
+    texels = EncodeGBuffer(coat);
+    CHECK(texels.d[2] == 0 && texels.d[3] == 0);
+    decoded = DecodeGBuffer(texels);
+    CHECK(decoded.clearCoatBottomNormal.x == decoded.normal.x &&
+          decoded.clearCoatBottomNormal.y == decoded.normal.y &&
+          decoded.clearCoatBottomNormal.z == decoded.normal.z);
+    texels = EncodeGBuffer(coat, true);
+    decoded = DecodeGBuffer(texels, true);
+    CHECK(Angle(decoded.clearCoatBottomNormal, tilted) <= BottomNormalAngleBound);
+    // ClearCoat가 아닌 모델은 설정이 켜져도 D z·a를 쓰지 않고 아래 법선은 위 법선이다.
+    GBufferSurface lit = Lit(up);
+    lit.clearCoatBottomNormal = tilted;
+    texels = EncodeGBuffer(lit, true);
+    CHECK(texels.d[2] == 0 && texels.d[3] == 0);
+    CHECK(DecodeGBuffer(texels, true).clearCoatBottomNormal.z == DecodeGBuffer(texels).normal.z);
+
+    // 차이가 범위를 넘으면 UNORM이 자른다: oct(−X) = (−1, 0), oct(+X) = (1, 0) — 차이 2면 저장 값
+    // 0.5 + 128/255 > 1이다(차이 −2는 0.5/255라 아래로는 잘리지 않는다).
+    coat.normal = Vec3(-1.0f, 0.0f, 0.0f);
+    coat.clearCoatBottomNormal = Vec3(1.0f, 0.0f, 0.0f);
+    CHECK(render::EncodeClearCoatBottomNormal(coat.clearCoatBottomNormal, coat.normal).a > 1.0f);
+    texels = EncodeGBuffer(coat, true);
+    CHECK(texels.d[3] == 255 && texels.d[2] == 128);
+
+    // 구 위 위 법선과 기울인 아래 법선의 GBuffer 왕복(인코딩은 양자화 전 위 법선, 해독은 GBuffer A
+    // 해독 법선)이다. 저장 값이 잘리는 표본과 접힘 선 가까운 위 법선은 건너뛴다.
+    constexpr uint32 Latitudes = 17;
+    constexpr uint32 Longitudes = 32;
+    const Vec3 offset(0.2f, -0.15f, 0.1f);
+    float worst = 0.0f;
+    uint32 compared = 0;
+    for (uint32 latitude = 0; latitude < Latitudes; ++latitude) {
+        const float theta = math::Pi<float> * static_cast<float>(latitude) / (Latitudes - 1);
+        for (uint32 longitude = 0; longitude < Longitudes; ++longitude) {
+            const float phi = 2.0f * math::Pi<float> * static_cast<float>(longitude) / Longitudes;
+            const Vec3 top(math::Sin(theta) * math::Cos(phi), math::Sin(theta) * math::Sin(phi),
+                           math::Cos(theta));
+            const Vec3 bottom = (top + offset) / (top + offset).Length();
+            const render::ClearCoatBottomNormalCode raw =
+                render::EncodeClearCoatBottomNormal(bottom, top);
+            const bool foldSeam =
+                math::Abs(top.z) < FoldSeamDistance ||
+                (top.z < 0.0f && math::Min(math::Abs(top.x), math::Abs(top.y)) < FoldSeamDistance);
+            if (raw.a < 0.0f || raw.a > 1.0f || raw.z < 0.0f || raw.z > 1.0f || foldSeam) {
+                continue;
+            }
+
+            coat.normal = top;
+            coat.clearCoatBottomNormal = bottom;
+            const GBufferSurface stored = DecodeGBuffer(EncodeGBuffer(coat, true), true);
+            worst = math::Max(worst, Angle(stored.clearCoatBottomNormal, bottom));
+            ++compared;
+        }
+    }
+
+    CHECK(compared >= Latitudes * Longitudes / 2);
+    CHECK(worst <= BottomNormalAngleBound);
+    CHECK(worst > 0.0f);
+}
+
 } // namespace gbuffer_encoding_tests_file

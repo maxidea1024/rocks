@@ -56,10 +56,14 @@ struct SurfaceAttributes {
     // UE MP_SubsurfaceColor(Subsurface·TwoSidedFoliage·Cloth의 색 — Docs/Design/MaterialSystem 6.11절,
     // 16절 MRD17).
     float3 subsurfaceColor;
+    // ClearCoat 아래 법선(world — Docs/Design/Renderer 32.4절 RS9a2, UE ClearCoatBottomNormal 출력)이다.
+    // CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat에서만 읽는다. GBuffer pass는 머티리얼 출력(정규화하지 않을 수
+    // 있다 — 없으면 픽셀 법선)을 넣고, Deferred 해독은 D z·a에서 되돌린 단위 벡터를 넣는다.
+    float3 clearCoatBottomNormal;
 };
 
-// 기본 표면(DefaultLit)이다. normal·tangent 기본값은 world 축이다 — 머티리얼 생성 코드가 정점 법선·
-// tangent로 바꾼다.
+// 기본 표면(DefaultLit)이다. normal·tangent·clearCoatBottomNormal 기본값은 world 축이다 — 머티리얼
+// 생성 코드가 정점 법선·tangent로 바꾼다.
 SurfaceAttributes DefaultSurfaceAttributes() {
     SurfaceAttributes surface;
     surface.baseColor = float3(0.0, 0.0, 0.0);
@@ -77,5 +81,6 @@ SurfaceAttributes DefaultSurfaceAttributes() {
     surface.tangent = float3(1.0, 0.0, 0.0);
     surface.anisotropy = 0.0;
     surface.subsurfaceColor = float3(1.0, 1.0, 1.0);
+    surface.clearCoatBottomNormal = float3(0.0, 0.0, 1.0);
     return surface;
 }

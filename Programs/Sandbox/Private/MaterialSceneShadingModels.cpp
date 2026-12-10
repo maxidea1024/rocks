@@ -27,6 +27,9 @@ constexpr float GoldenSourceRadius = 0.2f;
 constexpr double GoldenOutOfRangeRoughness = 1.0;
 constexpr double GoldenOutOfRangeCoat = 1.5;
 constexpr double GoldenOutOfRangeCoatRoughness = 1.2;
+// ClearCoat 아래 법선 golden(32.4절 RS9a2 — CLEAR_COAT_BOTTOM_NORMAL 1)의 아래 법선(정규화 전)이다.
+// 위 법선은 +Z다.
+constexpr double GoldenBottomNormal[3] = {0.35, -0.25, 0.9};
 // Subsurface 뒷면 그림자 golden의 SSS 값이다.
 constexpr double GoldenShadowedTransmission = 0.4;
 // golden 허용(상대 — 두 계산 모두 double, 식 순서만 다르다)이다.
@@ -40,6 +43,8 @@ struct GoldenCase {
     double expected[3];
     float sourceRadius = 0.0f;
     bool outOfRange = false;
+    // 아래 법선 설정을 켜는 행의 아래 법선(없으면 꺼짐)이다.
+    const double* bottomNormal = nullptr;
 };
 
 constexpr GoldenCase GoldenCases[] = {
@@ -103,6 +108,30 @@ constexpr GoldenCase GoldenCases[] = {
      {1.014394000e-01, 2.007158583e-02, 2.007158583e-02},
      0.0f,
      true},
+    {"ClearCoat bottom normal front",
+     ShadingModelCubeClearCoat,
+     GoldenFront,
+     1.0,
+     {9.231282060e-02, 3.551913113e-02, 3.551913113e-02},
+     0.0f,
+     false,
+     GoldenBottomNormal},
+    {"ClearCoat bottom normal front sphere",
+     ShadingModelCubeClearCoat,
+     GoldenFront,
+     1.0,
+     {3.500322837e-01, 2.907331736e-01, 2.907331736e-01},
+     GoldenSourceRadius,
+     false,
+     GoldenBottomNormal},
+    {"ClearCoat bottom normal grazing sphere",
+     ShadingModelCubeClearCoat,
+     GoldenGrazing,
+     1.0,
+     {4.894420394e-02, 7.785845125e-03, 7.785845125e-03},
+     GoldenSourceRadius,
+     false,
+     GoldenBottomNormal},
 };
 
 // 대조 허용이다: CPU 참조(채널 2/255 + 2% — 24.5절과 같다), 두 경로(채널 8/255 + 2% — 32.3절 (b)),
@@ -705,6 +734,11 @@ void CheckShadingModelReferenceGolden(ShadingModelSceneCheck check) noexcept {
             surface.roughness = GoldenOutOfRangeRoughness;
             surface.customData0 = GoldenOutOfRangeCoat;
             surface.customData1 = GoldenOutOfRangeCoatRoughness;
+        }
+
+        if (golden.bottomNormal != nullptr) {
+            surface.clearCoatBottomNormalEnabled = true;
+            surface.clearCoatBottomNormal = Normalized(golden.bottomNormal);
         }
 
         const Vec3d value = ReferenceLightContribution(surface, Vec3d(), normal, view, light,
