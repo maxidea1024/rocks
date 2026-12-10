@@ -237,22 +237,23 @@ NavPathResult NavigationWorldSubsystem::FindPath(const NavPathQuery& query,
     return Selected(agent).FindPath(query);
 }
 
-Result<NavLocation>
-NavigationWorldSubsystem::ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent,
-                                       const NavAgentProperties& agent) noexcept {
-    return Selected(agent).ProjectPoint(point, extent);
+Result<NavLocation> NavigationWorldSubsystem::ProjectPoint(const Vec3d& point,
+                                                           const Optional<Vec3d>& extent,
+                                                           const NavAgentProperties& agent,
+                                                           const NavQueryFilter* filter) noexcept {
+    return Selected(agent).ProjectPoint(point, extent, filter);
 }
 
 NavRaycastResult NavigationWorldSubsystem::Raycast(const Vec3d& start, const Vec3d& end,
-                                                   const NavAgentProperties& agent) noexcept {
-    return Selected(agent).Raycast(start, end);
+                                                   const NavAgentProperties& agent,
+                                                   const NavQueryFilter* filter) noexcept {
+    return Selected(agent).Raycast(start, end, filter);
 }
 
-Result<NavLocation>
-NavigationWorldSubsystem::RandomReachablePointInRadius(const Vec3d& origin, double radius,
-                                                       RandomStream& random,
-                                                       const NavAgentProperties& agent) noexcept {
-    return Selected(agent).RandomReachablePointInRadius(origin, radius, random);
+Result<NavLocation> NavigationWorldSubsystem::RandomReachablePointInRadius(
+    const Vec3d& origin, double radius, RandomStream& random, const NavAgentProperties& agent,
+    const NavQueryFilter* filter) noexcept {
+    return Selected(agent).RandomReachablePointInRadius(origin, radius, random, filter);
 }
 
 void NavigationWorldSubsystem::OnNavigationGeometryChanged(PrimitiveComponent&) noexcept {
