@@ -85,6 +85,9 @@ public:
                                                      RandomStream& random) noexcept;
 
 private:
+    // 모듈 안과 시험이 Detour 상태를 본다(Private/NavMeshState.h).
+    friend struct NavMeshInternal;
+
     UniquePtr<State> state_;
 };
 
