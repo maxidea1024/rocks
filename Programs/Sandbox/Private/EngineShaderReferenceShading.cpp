@@ -500,6 +500,10 @@ void RunEnvironmentProbes(ProbeContext& context) noexcept {
     ReportProbe(context, "EnvironmentBrdf.ApproxVsIntegral", worstIntegral <= GrossLimit, detail);
 }
 
+// shading model 0–3 중 지원하지 않는 것(PreintegratedSkin — SurfaceShading.rsh
+// IsShadingModelSupported, Subsurface 2는 Renderer 32.3절 RS9a1부터 지원)이다.
+constexpr uint32 ProbePreintegratedSkinModel = 3;
+
 void RunSurfaceProbes(ProbeContext& context) noexcept {
     // SurfaceAttributes 기본값(UE 5.8 머티리얼 속성 기본값 — SurfaceAttributes.rsh 주석).
     ProbeRequest defaults = MakeProbeRequest(ProbeSurfaceDefaults, 0, 6, 1);
@@ -551,7 +555,7 @@ void RunSurfaceProbes(ProbeContext& context) noexcept {
                 default:
                     e.value[0] = clamped;
                     e.value[1] = model;
-                    e.value[2] = model <= 1 ? 1.0 : 0.0;
+                    e.value[2] = model != ProbePreintegratedSkinModel ? 1.0 : 0.0;
                     e.mask = 0x7u;
                     break;
                 }

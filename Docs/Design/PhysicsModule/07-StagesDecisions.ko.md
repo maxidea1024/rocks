@@ -89,6 +89,12 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 64(2026-12-10): PH9e1 리뷰 반영(9.5절 — 시험 4는 override 읽기만 쥐어 메시가 먼저 온 상태를 보고, 시험 6은 비동기 실패 통지 경로를 정확히 셈).
+- 개정 63(2026-12-10): PH9 문서를 절 파일로 나눔(09-Ragdoll/), PH9e를 PH9e1·PH9e2로 나누고 PH9e1 완료(9.5절 — skinned 메시 로더 시험 rig `SkeletalMeshPhysicsLoadTests.cpp`, 메시 로드 통지의 physics asset·사본 나눔·physics 없는 메시, override 먼저·나중·null·로드 실패).
+- 개정 62(2026-12-10): PH9d3c 리뷰 반영(9.5절 9 — weld 루트의 kinematic 뼈 body는 UE처럼 자식 시뮬레이션 끔·경고 없음, 끊기 drive 조건은 UE `angularMode`별 표지, `SetAngularLimits`는 장면 먼저·거부면 무변경, `NoConstraintIndex`, 시험 보강).
+- 개정 61(2026-12-10): PH9d3c 완료(9.5절 9 — skeletal constraint 찾기·각 읽기·각 한계·끊기·프로필·`constraintBroken`, instance 프로필 값 `constraintValues_`·`GetConstraintInstanceValues`, weld 루트 찾기는 UE처럼 skeletal에서 멈춤 — `StopsWeldRootSearch`·Warning `WeldToBoneBodyUnsupported`, 9.8절 weld 루트·각 한계 행).
+- 개정 60(2026-12-10): PH9d3b 리뷰 반영(9.5절 — `GetBodyInstanceSettings`, 읽기 실패 Warning, `SetAllBodiesCollisionObjectType` 두지 않음, 통지 AND 문구, 9.8절 재질 override 질량).
+- 개정 59(2026-12-10): PH9d3b 완료(9.5절 — skeletal 일괄 API, 충돌 통지·충돌 값 바뀜·재질 override의 모든 body 경로 `PushBodyCollision`·`OnBodyMaterialRefreshed`, 깨움 이벤트는 UE 5.8처럼 body마다 루트 body 값으로 거름, 9.8절 모든 body 자세 입력).
 - 개정 58(2026-12-10): PH9d3a 리뷰 반영(9.5절 8 — 뼈 있는 body는 형상이 없어도 에셋 실행 값, 루트 body 값이 없으면 경고 없음, PH9d3b에 깨움 이벤트 body별 판정, 9.8절 `PendingRadialForces`).
 - 개정 57(2026-12-10): PH9d3을 PH9d3a–PH9d3c로 나누고 PH9d3a 완료(9.5절 8 — 컴포넌트 단위 body API의 루트 body 경로 `RootPhysicsBody`·`RootBodySettings`, body별 실행 값, skeletal `GetMass`·radial·중력 재정의, 가상 `GetBodyHandle(bone)` — CM14d 요청).
 - 개정 56(2026-12-10): PH9d2 리뷰 반영(9.5절 — 메시 교체 때 `OnPoseStateReset`, 클립 평가 앞 섞기 되돌림, 미루는 중 bounds·소켓 통지는 end physics 마무리, 미룸은 Tick 앞에서 정하고 조건이 바뀌어도 해소, frame은 `World::LastStep`).

@@ -27,6 +27,7 @@
 // 스레드: registry 소유 스레드 전용이다.
 namespace rocks {
 
+class ConstructionContext;
 class ObjectRegistry;
 class TypeLease;
 class TypeRegistry;
@@ -87,6 +88,10 @@ struct EntityRemapCallbacks {
     Result<void> (*cleared)(void* user, usize node, ObjectHandle object,
                             Guid from) noexcept = nullptr;
     void* user = nullptr;
+    // 참이면 대응표에 없는 빈 아닌 SoftEntityId 값도 빈 Guid로 쓰고 cleared를 부른다(프리팹 펼치기
+    // 끝 검사 — 펼친 Actor가 아닌 Entity를 가리키는 값을 비운다, Docs/Design/Prefab 15.16절).
+    // 거짓이면 대응표에 없는 값은 그대로다(다른 Level의 Entity ID).
+    bool clearUnmatched = false;
 };
 
 // type(클래스) 값 안에 SoftEntityId 값이 있을 수 있는지다(RemapEntities가 고치는 위치와 같은 범위 —
@@ -119,5 +124,23 @@ ROCKS_WORLD_API Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistr
                                            Span<const ObjectHandle> nodes,
                                            const EntityRemapCallbacks& callbacks,
                                            Array<EntityRemap>& issued) noexcept;
+
+// RemapEntities의 staged 판이다(Docs/Design/Prefab 15.17절 — 프리팹 펼치기가 Commit 전에 층마다
+// 다시 매긴다). nodes는 transaction의 공개 전 객체(그래프 Stage·생성)이고, Actor는 트랜잭션
+// GetForWrite로, SoftEntityId 값은 PathRead·PathWrite(PathTarget::Staged — ReadOnly를 막지 않고
+// setter·통지가 없다)로 읽고 쓴다. 대응표·겹침 검사·deriveExpanded·cleared·clearUnmatched 규칙은
+// RemapEntities와 같다. 배치 원소 hook은 받지 않는다. transaction의 소유 스레드 전용이다.
+//
+// 사용 예(프리팹 펼치기 — 중첩 층 노드를 그 NodeGuid로 감싼다):
+//   auto remapped = RemapStagedEntities(transaction, types, layerNodes, callbacks, issued);
+//
+// 오류: nodes에 Level이 있음 InvalidArgument(배치 원소 다시 매기기는 게시 판만), 공개 전 객체가
+// 아닌 handle(트랜잭션 Get·AcquireType 오류 — StaleHandle 등), 그 밖은 RemapEntities와 같다(바꾸기
+// 단계 실패는 그때까지 바꾼 값을 남긴다 — 호출자는 트랜잭션을 버린다).
+ROCKS_WORLD_API Result<void> RemapStagedEntities(ConstructionContext& transaction,
+                                                 TypeRegistry& types,
+                                                 Span<const ObjectHandle> nodes,
+                                                 const EntityRemapCallbacks& callbacks,
+                                                 Array<EntityRemap>& issued) noexcept;
 
 } // namespace rocks

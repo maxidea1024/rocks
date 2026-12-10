@@ -256,6 +256,7 @@ void TextureRenderCache::Upload(AssetId texture, Entry& entry) noexcept {
             info.slices = source.source.slices;
             info.mips = data.numMips;
             info.baseMip = data.streaming.numOptionalMips;
+            info.distanceField = data.distanceField;
         });
     if (!opened) {
         error = opened.Error();

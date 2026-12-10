@@ -201,7 +201,148 @@ struct PrefabCrossReference {
 - **조회 길은 PF6c**: `GetPrefabArchetype`·lease spawn은 PF6b에서 바꾸지 않는다(기준·중첩 있는 prefab의 펼치기는 PF6c). 그때 서명에 `PrefabResolveSources&`가 들어간다.
 - **시험**(PrefabEditor/Tests — 편집기 공급으로 `EditorPackageSet`에 만든 prefab의 칸을 바꿔 쓴다): 15.9절 PF6b 여섯. 걸은 prefab 수는 시험 공급 감싸개가 센다.
 
-### 15.14 개정 기록
+### 15.14 PF6b 구현·리뷰 반영(개정 5)
+
+15.13절 상세 리뷰(필수 2·권장 6)와 구현에서 정한 점이다. 15.13절과 다르면 이 절이 맞다.
+
+- **키 메모는 구성을 담는다**(필수 1): 키에 구성 byte와 그 구성의 클래스 기본값 지문이 들어가므로 메모가 `configuration`을 기록하고, `FindKeyMemo(asset, configuration)`은 구성이 다르면 null이다. "캐시 하나 = 구성 하나" 계약(11.5절)은 그대로이고 메모는 어겨도 틀린 키를 주지 않는다.
+- **메모 의존은 판정 자료를 담는다**(필수 2): 의존 항목 `PrefabKeyMemoDependency`는 (AssetId, 키, contentRevision, 높이, 사슬 길이, 노드 추정)이고 자기 자신을 포함한다(`RememberKeyMemo`는 자기가 없으면 `InvalidArgument`). 메모를 쓰면 의존 전부가 각자 판정 자료와 함께 완료 표로 옮겨지므로, 같은 걷기의 다른 가지에서 다시 만나도 (깊이 + 높이, 사슬 위치 + 사슬 길이)·노드 판정을 한다. 높이는 간선 깊이 증가(중첩 +1, 중첩 안 추가 중첩 +2) 합의 최댓값, 사슬 길이는 기준 간선 수다.
+- **의존 목록은 넓을 수 있다**: 메모에서 옮긴 기준·중첩 있는 의존의 의존 목록은 옮긴 메모 전체로 센다(잎은 자기 하나). 그 위에서 처음 끝난 prefab의 메모가 실제보다 넓어지지만 `Forget`이 더 지울 뿐 틀리지 않는다 — 넓게 든 AssetId도 그 자신의 판정 자료는 맞다.
+- **메모 대조**(권장 1 — Forget이 빠진 길의 방어): 메모를 쓸 때 아직 끝나지 않은 의존마다 공급 `with`로 지금 contentRevision만 읽어 대조한다(키 재계산·머리 복사 없음 — 의존 수만큼 `with`). 다르면 그 의존과 메모 주인을 `Forget`하고 처음 만남으로 걷는다(정상 경로라 로그 없음). 그래서 편집기 저장(지금 `Forget`이 없다)·되돌리기·외부 변경 다시 읽기도 맞는 키를 준다 — 15.13절 "편집기 저장은 `Forget`한다"는 필요 없다. 의존이 지금 스택에 있거나 이미 끝난 의존의 키가 다르면(있어선 안 되는 어긋남) Warning 로그를 남기고 메모를 버린다. 입력 모으기도 복사한 contentRevision을 대조해 다르면 그 prefab을 `Forget`하고 처음부터 한 번 더 걷고, 또 어긋나면 `Busy`·Error 로그다.
+- **캐시 적중 원형의 판정 자리**(권장 4): 머리 걷기는 키를 알기 전이라 캐시 원형을 찾을 수 없다 — 판정은 완료 표와 키 메모가 맡고, 캐시 원형은 2단계에서만 본다. 15.11절 "캐시 적중 원형은 `MaxNestingHeight()`·`NodeCount()`로 같은 판정"과 15.9절 시험 문구 "캐시 적중 원형도 같은 판정"은 "키 메모 경로도 같은 판정"으로 읽는다.
+- **2단계 자식**(권장 5): 입력 모으기는 너비 우선이고 자식은 복사한 입력(base·nested·overrides)에서, 자식 키는 완료 표에서 얻는다.
+- **공급 실패 분류**(권장 6): visit가 불리기 전 실패만 분류한다. `TypeMismatch`·`CorruptData`는 그 진단(공급이 준 코드 — 편집기 공급은 `TypeMismatch` — 없으면 `CorruptPackage`, asset = 그 prefab, related = 가리킨 쪽), 그 밖은 `PrefabMissingBase`·`PrefabMissingNested`(asset = 가리킨 쪽, related = 그 AssetId — 공급 진단 코드를 덮는다). visit 안 실패(`ValidatePrefabComposition(Loaded)`)와 뿌리 공급 실패는 진단 그대로다.
+- **로그 기록**(권장 1 참고): 기록 열쇠는 (뿌리, 코드, related)이고 `Forget(x)`은 뿌리나 related가 x인 기록을 지운다 — 없던 중첩이 생겼다 다시 사라지면(닫기 → `Forget`) 다시 로그가 남는다. PF6a 구성 칸 거부 로그도 이 기록으로 한 번만 남긴다.
+- **PF6a 남은 권장**: `PathHeadsAreNestedInstances`는 정렬한 주소에서 빈 경로 구간을 이진 탐색한다(이중 루프 제거). `GetPrefabArchetype` 가드는 새 공개 함수 `IsEmptyPrefabOverrideSet`(일곱 칸)으로 판정한다. `ResolvePrefabArchetype`도 PF6c 전까지 구성 칸이 있는 입력을 `Unsupported`·Error 로그로 거부한다(이중 방어).
+- **공급 구현**: 편집기 `MakeEditorPrefabResolveSources`는 PF5e2 배치 공급과 열기·대표 판정 몸체(`WithEditor`)를 함께 쓴다(배치 공급은 그 visit에서 `GetPrefabArchetype`). 게임 공급은 15.13절 그대로다 — 상주가 아닐 때의 `NotReady` 시험은 게임 조회 길을 바꾸는 PF6c에 둔다.
+- **시험**(`PrefabEditor/Tests/PrefabResolveTests.cpp`, 일곱): `PrefabRevision_ResolvedChangesWithBaseAndNested`(잎 다시 저장·기준 바꾸기·중첩 더하기, 새 캐시와 같은 키), `PrefabChain_CycleRejected`(15.9절 로드 몫 — 중첩 둘·자기 기준·+2 간선 순환), `PrefabChain_LimitsStopIncrementally`(사슬·중첩 16 통과·17 실패·넘는 잎을 열지 않음, +2 간선 16·17, 층마다 사슬), `PrefabChain_MissingBaseAndNested`(없음 셋·타입·형식 위반·뿌리·빈 인자), `PrefabChain_DiagonalReuseStillChecksDepthAndNodes`(배가 사슬 노드 한도 — 완료 표·메모 경로, 메모로 건너뛴 16단을 감싸 깊이 초과, 메모에서 옮긴 의존을 같은 걷기 더 깊은 자리에서 다시 만남), `PrefabRevision_KeyMemoInvalidatedOnSaveAndDiscard`(구성 둘, contentRevision만 바뀐 저장, 의존·자기 Forget, 로그 기록), `PrefabResolve_CollectsEachInputOnce`(마름모 항목 하나씩, 중첩만 prefab 입력 깊은 사본, PF6c 전 거부 둘, 캐시 적중 잎, 기억한 실패).
+
+### 15.15 PF6b 구현 리뷰 반영(개정 6)
+
+PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다르면 이 절이 맞다.
+
+- **메모 어긋남은 모두 조용하다**: 15.14절의 "있어선 안 되는 어긋남"은 정상 흐름에서 생긴다 — 메모 없는 잎을 다시 저장하고 그 잎을 먼저 중첩한 prefab을 걸면 끝난 잎의 키가 메모와 다르고, 넓게 센 의존을 사용자가 위쪽으로 옮기면 의존이 스택에 있다. 둘 다 Warning 없이 그 메모를 버리고 처음 만남으로 걷는다(정말 순환이면 처음 만남이 판정한다). 메모는 캐시에서 지역 배열로 복사한 뒤 대조·채택한다 — 대조 중 공급 `with`가 캐시를 바꿔도 매달린 참조가 없다.
+- **대조는 공급이 정한다**: `PrefabResolveSources::memoRevisionsMayChange`(기본 참)가 거짓이면 메모 대조를 건너뛴다. 게임 공급은 거짓이다 — 게임에서 prefab 내용은 패키지 Discard로만 바뀌고 그것이 캐시 `Forget`을 부르므로 대조는 spawn마다 의존 수만큼의 `with`일 뿐이다. 거짓이어도 2단계 복사의 contentRevision 대조가 낡은 메모를 잡아 한 번 더 걷는다. 편집기 공급은 참(저장이 `Forget`을 부르지 않는다).
+- **성공은 실패 로그 기록을 지운다**: 걷기가 성공하면 뿌리의 기록(`ForgetFailureLog(root)`)을 지운다 — 고친 뒤 다시 깨지면 다시 Error 로그가 남는다. 15.14절 "닫기 → `Forget`"은 틀렸다(편집기 닫기는 `Forget`을 부르지 않는다) — 이 규칙이 그 몫을 한다.
+- **visit 실패의 asset**: 검증 함수는 진단의 asset을 채우지 않으므로 visit 안 실패면 asset이 빈 경우 그 prefab으로 채운다.
+- **시험**(둘 더해 아홉): `PrefabRevision_KeyMemoDroppedWhenWalkOrderDisagrees`(끝난 잎 키가 메모와 다름 — 새 캐시 키와 같고 메모는 지금 잎으로 다시 남음), `PrefabResolve_StaleMemoWalksAgainOnce`(대조 끈 공급의 2단계 다시 걷기·with 수, 걷는 사이 한 번 바뀌면 성공, 매번 바뀌면 `Busy`). `PrefabChain_MissingBaseAndNested`에 형식 위반 asset과 성공 뒤 로그 기록 지움을 더했다.
+
+### 15.16 PF6c 상세(개정 7)
+
+15.4·15.6절을 코드 단위로 정한다. 15.6절과 다르면 이 절이 맞다. 근거 코드에서 확인한 제약 셋이 15.6절 순서를 바꾼다:
+
+- `RemapEntities`는 게시된(Commit한, 편입하지 않은) 객체를 `PathRestoreValue`로 고친다 — staged 객체에는 부를 수 없다. 그래서 다시 매기기는 Commit 뒤 층 묶음 후위로 한다(아래 4). 적용은 모두 Commit 전이다. 층 묶음끼리 겨누는 노드가 겹치지 않으므로(아래 "층 묶음") "모두 적용 → 모두 다시 매기기"는 15.6절의 층마다 번갈아 하기와 같은 결과다.
+- 임시 Registry의 Name 토큰 pool은 입력의 pool이어야 한다(override 집합의 `Name`과 본문 복원 intern — 다른 pool이면 `WrongContext`). 15.6절 "`NamePool*`이 null이면 자기 pool"은 틀렸다.
+- 펼친 본문은 층마다 같은 NodeGuid를 가질 수 있다(같은 prefab 두 번 중첩) — `EncodePrefabBody`의 NodeGuid 유일 검사·`ValidatePrefabNodeInfo`를 쓸 수 없다. 유일한 것은 주소(경로, NodeGuid)다.
+
+**층 묶음**(15.6절 "집합 나누기"를 대신한다): 집합 하나가 겨누는 층 전부를 한 묶음으로 둔다 — 주 층(variant면 기준 펼침, 아니면 `nested[i]` 펼침) 다음 그 집합의 NestedInstance 추가 노드마다 추가 중첩 층(붙인 NodeGuid G). 묶음의 plan은 하나다: 실효 노드 번호 = 주 층 노드, 추가 중첩 층 노드(추가 노드 순), 그다음 집합의 추가 노드(주소 순). 주소 풀이는 경로 첫 원소가 그 집합의 추가 중첩 노드 G면 그 층에서 (G를 뗀 주소)로, 아니면 주 층에서 `FindNode(주소)`로 한다. 그래서 payload 참조 번호를 고쳐 쓸 일이 없고(집합을 쪼개지 않는다) 묶음 밖을 겨누는 항목도 없다. 본문 층(기준 없는 prefab의 본문)은 집합 없는 묶음이다.
+
+**PF6c1 — 기반**(펼치기가 쓰는 부품, 동작은 그대로):
+
+- **원형 주소 모델**(15.4절): `PrefabArchetype`에 `NodePaths()`(노드마다 경로 표 번호, 0 = 빈 경로)·`Paths()`(`PrefabArchetypePath{Array<Guid> path; Array<Transform> transforms}` — 0번은 빈 경로)·`NodeEntity(k)`·`FindNode(const PrefabNodeAddress&)`·`RootAnchorPath(r)`·`MaxNestingHeight()`·`NodeCount()`·`ResolveIssues()`를 더한다. 색인은 `NodeEntity` 키다(`FindNode(Guid)`는 빈 경로 뜻 — 평범한 원형은 지금과 같다). 해석 3단계(타입 lease·색인·root)를 내부 함수(`FinishPrefabArchetype`)로 떼어 평범한 해석과 펼치기가 함께 쓴다. `ChangedDefaults()`는 표 판정 또는 펼친 층 하나라도 참이면 참이다. 펼친 원형에는 NodeGuid 유일 검사 대신 `NodeEntity` 유일 검사를 한다(어기면 내부 오류 `InvalidArgument`).
+- **명시 노드 인코딩**(Private `PrefabBodyNodes.h` — `EncodePrefabNodes(allocator, objects, types, access, configuration, nodes, nodeInfo, out, failure)`): 노드 집합·순서와 노드 정보를 호출자가 준다(Outer가 앞 — 어기면 graph 오류). `EncodePrefabBody` 본체의 저장 가능 검사·집합 밖 참조 거부(`PrefabExternalReference`)·집합 밖 Entity의 `SoftEntityId` 거부·노드 수 한도·NodeTable 대조(수·종류·SubobjectGuid가 nodeInfo와 같음)를 같이 쓰고 NodeGuid 계산·유일 검사는 하지 않는다. 인코딩 구성은 인자다(펼친 본문의 Record는 해석 구성의 클래스 기본값 대비 차이 — Cooked 해석이 Editor 기본값 대비 본문을 내면 spawn이 틀린 값을 만든다). Required null은 graph 저장 오류(`InvalidArgument`)이고 첫 노드 번호·필드를 Error 로그로 남긴다. `EncodePrefabBody`는 노드 집합·NodeGuid를 정한 뒤 이 함수를 부르게 바꾼다(byte 그대로 — 기존 golden이 확인).
+- **World `EntityRemapCallbacks::clearUnmatched`**(bool, 기본 거짓): 참이면 대응표에 없는 빈 아닌 `SoftEntityId` 값을 빈 Guid로 쓰고 `cleared`를 부른다(펼치기 끝 검사 — 아래 5). 대응이 from = to인 항목은 이미 허용된다(겹침 검사는 from끼리·to끼리).
+- **층 묶음 plan**(`PrefabOverrideApply.h`): `BuildOverridePlan(Span<const OverridePlanLayer> layers, types, set, cooked, out, rejection)` — `OverridePlanLayer{const PrefabArchetype* archetype; Guid attach}`(0번이 주 층, attach 빈 Guid). 기존 한 원형 판은 층 하나로 감싼다. `OverridePlan`에 층마다 실효 노드 시작 번호(`layerStarts`)를 더하고 `skip`은 묶음 전체 원형 노드 수 byte다(층마다 `skipNodes`로 잘라 준다). 실효 루트는 층마다 그 원형 `Roots()`(삭제 뺌) 다음 추가 루트다. `OverrideApply`는 노드 정보를 묶음 전체로 받고 `ReportBodyReferences(stage, layer)`가 층 시작 번호를 더한다. `Run`을 afterApply 밖에서 부를 공개 진입(`ApplyStaged(transaction, nodes)`)을 둔다 — 묶음의 층이 모두 staged인 뒤 부른다. 추가 노드 Required 검사 hooks는 null로 둔다(펼치기는 끝 인코딩이 판정).
+- **공급의 Name pool**: `PrefabResolveSources::names`(`NamePool*` — 게임은 AssetManager Registry의 pool, 편집기는 EditorPackageSet Registry의 pool)와 `PrefabResolveInput::names`(걷기가 옮긴다)를 더한다.
+- 시험: `PrefabArchetype_PlainAddressModel`(평범한 원형의 경로 0·`NodeEntity` = NodeGuid·`FindNode(주소)`·빈 경로 밖 주소 NotFound·높이 0), `PrefabBody_EncodeNodesExplicitOrder`(같은 노드를 다른 순서·노드 정보로 인코딩, 집합 밖 참조·Entity 거부, `EncodePrefabBody` byte 그대로), `EntityRemap_ClearUnmatchedSoftEntityIds`(World — 대응표 밖 값만 비움·`cleared` 통지·거짓이면 그대로).
+
+**PF6c2 — 펼치기** `ResolvePrefabResolveInput(allocator, types, configuration, PrefabResolveInput&& input, PrefabResolveOutput& out, failure)`(`PrefabResolve.h` — 어느 스레드나, 15.6절 worker 계약). `out = {SharedPtr<const PrefabArchetype> root; Array<{AssetId, ContentHash key, SharedPtr<const PrefabArchetype>}> resolved}` — `resolved`는 새로 해석한 원형 전부(뿌리 포함 — 캐시에 넣을 몫). 항목을 의존 후위(자식 먼저)로 해석한다: 캐시 원형 항목은 그대로 쓰고(구성이 다르면 계약 위반 `InvalidArgument`·Error 로그), 구성 칸 없는 입력은 `ResolvePrefabArchetype`, 있으면 아래 단계다. 한 항목이라도 실패하면 전체 실패다(진단 asset = 그 항목).
+
+1. **층과 한도**: 기준이 있으면 묶음 하나(주 층 = 기준 펼침, 집합 = `overrides`). 없으면 본문 층(본문이 있으면 — 본문만 담은 입력을 `ResolvePrefabArchetype`으로 해석한 원형, 캐시하지 않는다)과 `nested` 순서의 묶음(주 층 = `nested[i].prefab` 펼침, attach = `instanceGuid`, 집합 = `nested[i].overrides`). 층 순서 = 본문 층, 묶음 순서(묶음 안은 주 층 → 추가 중첩 층). 경로 표: 주 층 접두 `[N_i]`(variant는 빈 경로), 추가 중첩 층 접두 = 주 층 접두 + `[G]`, transforms = 그 중첩 노드 `transform`(nested 또는 추가 노드) — 층 원형의 `Paths()`를 접두 뒤에 붙인다. 층 원형 노드 수 + 집합의 추가 Object·DeclaredSubobject 수를 더하다 `MaxPrefabNodes`를 넘으면 Stage 전에 `CapacityExceeded`·`PrefabNodeLimit`와 P6-D6 Error 로그다.
+2. **frame 겹침 검사**(15.6절 2(c)가 놓친 경우): 집합의 값·key·추가 항목은 한 frame이 아니다 — 안쪽을 가리키는 `SoftEntityId`는 집합 frame, 바깥(P6-D9)을 가리키는 값은 바깥 frame 값이다. 다시 매기는 층의 원형 노드 Entity가 그 바깥 값과 같으면 바깥 값이 한 번 더 감싸져 틀린 곳을 가리킨다(복제한 prefab은 NodeGuid를 그대로 지닌다 — 11.4절 복제 hook). 값·key·추가가 있는 묶음마다 다시 매기는 층 X의 `NodeEntity` 집합이 X 바깥 frame 집합과 겹치면 `Unsupported`·`PrefabDuplicateNodeGuid`와 Error 로그(`... nested prefab {Nested} shares node ids with the prefab that overrides it`)로 실패한다. X 바깥 frame 집합: 추가 중첩 층이면 주 층 `NodeEntity`·집합의 추가 노드 NodeGuid·본문 층 `NodeEntity`, 주 층(`nested[i]`)이면 본문 층 `NodeEntity`. 저장 쪽 거부와 복제 hook의 NodeGuid 새로 매기기는 PF6e·PF7 후속으로 기록한다.
+3. **Stage·적용**: 임시 Registry(정책 없음, `names` = 입력 pool, 이 스레드)에 transaction 하나. plan을 모두 먼저 만든다(`BuildOverridePlan` — 원형만 본다). 층마다 `BeginWorldBody`(층 원형 본문·표·`judged`, 구성, `skippedFlags` 0, `skipNodes` = plan 몫, hooks 없음 — Required는 5에서)·`ValidateWorldBody`·`StageWorldBodyObjects`. 모든 층이 staged가 되면 묶음마다 `OverrideApply::ApplyStaged`(묶음 층 노드 이어 붙인 것), 삭제가 있으면 층마다 `ReportBodyReferences`. 그다음 본문 층의 `crossReferences` 행: 대상 주소 Entity(`DerivePrefabAddressEntity`)를 전체 주소 표(아래)에서 찾아 staged 경로 쓰기(`PathWrite(PathTarget::Staged)` — 강한은 staged 간선)로 채운다. 대상이 없으면(지움·중첩에서 사라짐) 그 자리는 저장 그대로 null이고 `PrefabReferenceToRemovedNode` 진단, 경로 끝이 참조 자리가 아니면 `CorruptData`·`CorruptPackage`(15.12절이 미룬 판정)다. weak 자리를 staged로 쓸 수 없으면 Commit 뒤 `PathRestoreWeakReference`로 쓴다(구현이 확인). 그 뒤 Commit(roots = 펼친 root)과 층마다 `FinishWorldBodyCommit`.
+4. **다시 매기기**(Commit 뒤, 묶음 안 후위): 추가 중첩 층마다 그 층 노드만 `RemapEntities`(issue = `DerivePrefabEntityId(G, old)`, deriveExpanded = 그 층에서 지운 Actor Entity → 빈 값, cleared = 진단), 그다음 주 층이 attach N을 가지면 묶음 실효 노드 전부(추가 중첩 층·추가 노드 포함)를 N으로 다시 매긴다(지운 Actor는 주 층 몫). variant 주 층·본문 층은 다시 매기지 않는다. 추가 Actor의 `entityGuid`(추가 NodeGuid)와 집합 frame payload 값이 이때 함께 접두를 받는다(15.6절 2 끝 문단 그대로).
+5. **끝 검사·인코딩**: 펼친 노드 전부에 identity issue·`clearUnmatched`로 `RemapEntities` — 펼친 Actor의 주소 Entity가 아닌 `SoftEntityId`를 비우고 `PrefabReferenceToRemovedNode` 진단(Cooked도 진단만). 펼친 노드 순서 = 층 순서대로 본문 층 노드, 묶음마다 실효 노드(주 층 → 추가 중첩 층 → 추가 노드 주소 순, 만들지 않은 노드 뺌)다. 노드 정보 = 주소 표의 (경로 번호, 층 NodeGuid) — 추가 노드는 그 집합 주소의 NodeGuid, 선언 subobject는 소유 노드의 층 NodeGuid로 판 파생 식이다. `EncodePrefabNodes`(해석 구성 — Required null은 여기서 해석 실패)로 인코딩하고 `FinishPrefabArchetype`로 마무리한 뒤 임시 Registry를 닫는다(held 놓기 → `Shutdown`). 실패는 아무것도 남기지 않는다.
+
+- **주소 표**: 층마다 (층 안 노드 → 전체 주소 Entity) = 층 원형 `NodeEntity(k)`를 층 접두로 감싼 값(`DerivePrefabEntityId`를 접두 뒤에서부터 — P6-D3 접기), 집합 추가 노드는 집합 층 접두로 감싼 그 NodeGuid다. 전체 표(주소 Entity → handle)는 행 대상 풀이와 끝 `NodeEntity` 유일 검사가 쓴다.
+- **진단**(`ResolveIssues()` — `PrefabArchetypeIssue{PrefabArchetypeLayer layer; PrefabOverrideIssue issue}`, layer = {집합을 가진 prefab AssetId, 그 묶음 주 층 경로 번호}): `OverrideApply` 진단, 행 대상 없음, 지운 노드 `SoftEntityId`(13.6.2절 본문 진단 모양). 해석은 자기 진단을 (종류, 코드)마다 Warning 한 줄로 남긴다(`LogPrefabOverrideIssues` — 해석 한 번). 안쪽 원형의 진단은 그 원형에 있고 다시 담지 않는다. Cooked는 고아·검토가 `InvalidArgument`(13.6.4절).
+- 시험(15.9절 PF6c 표의 펼치기 몫): `PrefabVariant_ChainAppliesBaseFirst`, `PrefabVariant_AddedNodesOnlyInOverrides`, `PrefabNesting_OuterOverrideBeatsInner`(배치 override 몫은 PF6d spawn 시험), `PrefabNesting_CrossReferencesFilled`, `PrefabResolve_NodeLimitAfterExpansion`, `PrefabResolve_EntriesInsideAddedNestedInstance`, `PrefabResolve_NestedAddedActorAndPayloadEntityPrefixed`, `PrefabResolve_RemovedNestedNodeSoftEntityCleared`, `PrefabResolve_RequiredMissingAfterExpansion`, `PrefabResolve_FrameCollisionRejected`(복제해 NodeGuid가 같은 prefab을 중첩하고 값 override — 실패·로그, override 없으면 성공).
+
+**PF6c3 — 조회 길**:
+
+- `GetPrefabArchetype(cache, const PrefabResolveSources& sources, allocator, types, configuration, package, asset, id, failure)`: 구성 칸이 없으면 지금 길. 있으면 `CollectPrefabResolveInput` → 뿌리가 캐시 원형이면 그것 → 아니면 `ResolvePrefabResolveInput` → `resolved` 전부를 (AssetId, 키)로 캐시에 넣는다(안쪽 원형도 따로 spawn한다). 키 뒤 실패는 뿌리 (AssetId, 키)로 기억한다(11.5절 — 뿌리 키가 안쪽 키를 담으므로 안쪽이 바뀌면 풀린다). PF6a 가드(구성 칸 거부)와 `ResolvePrefabArchetype` 0단계 거부는 지운다 — `ResolvePrefabArchetype`은 구성 칸 있는 입력을 계약 위반 `InvalidArgument`로 거부한다(펼치기는 `ResolvePrefabResolveInput`).
+- 편집기 `VisitArchetype`은 `MakeEditorPrefabResolveSources`를, 게임 `GetLeasedPrefabArchetype`은 `MakeResidentPrefabResolveSources`를 넘긴다.
+- 시험: `PrefabResolve_WorkerUsesCopiedBytesOnly`(입력을 모은 뒤 패키지를 닫고 다른 스레드에서 펼쳐 Game 해석과 같은 byte·키 — thread-safe allocator), `PrefabResolve_IssuesLoggedOncePerResolve`(같은 원형을 여러 번 조회·spawn해도 Warning 한 번 — 캐시 적중), `PrefabResolve_GameSourceNotResident`(15.14절이 미룬 게임 공급 `NotReady`·Error 로그, 대표가 prefab이 아님 `TypeMismatch`), 기존 PF6b 시험의 "PF6c 전 거부" 단언을 펼친 결과 단언으로 바꾼다.
+
+### 15.17 PF6c 상세 교차검증 반영(개정 8)
+
+리뷰(필수 3·권장 8)를 반영했다. 15.16절과 다르면 이 절이 맞다.
+
+- **다시 매기기는 staged에서**(필수 2 — 정공법): World에 `RemapStagedEntities(ConstructionContext&, TypeRegistry&, nodes, callbacks, issued)`를 더한다. `RemapEntities`와 같은 규칙(대응표·겹침 검사·`deriveExpanded`·`cleared`·`clearUnmatched`)이고, Actor는 트랜잭션 `GetForWrite`, 값 읽기·쓰기는 `PathRead`·`PathWrite(PathTarget::Staged)`(ReadOnly를 막지 않고 통지 없음)다. 배치 원소 hook은 받지 않는다(Level 노드가 있으면 `InvalidArgument`). 두 함수는 훑기 본체를 함께 쓴다. 그래서 15.16절 3·4단계의 순서를 15.6절로 되돌린다 — 묶음마다(묶음 순서대로): 추가 중첩 층을 각각 G로 다시 매김(그 층 원형 내용만 — 순수 G frame) → 집합 적용(`ApplyStaged`) → 주 층 attach N이 있으면 묶음 실효 노드 전부를 N으로 다시 매김. 끝 검사(identity·`clearUnmatched`)도 Commit 전에 staged로 하고 그 뒤 Commit이다. G 다시 매기기가 집합 payload를 건드리지 않으므로 추가 중첩 층의 frame 겹침은 없다.
+- **frame 겹침 검사는 N 다시 매기기만**(필수 2 (b)·권장 5): 묶음의 N 대응표 from 집합 F_N(주 층 원형 Actor Entity, G 다시 매긴 뒤의 `Derive(G, a)`, 추가 Actor NodeGuid, 지운 Actor Entity)과 바깥 집합 O(본문 층 `NodeEntity`, 다른 묶음의 펼친 주소 Entity)의 교집합 A가 비지 않고, 집합 항목 가운데 대상 노드 타입이 `MayHoldSoftEntityIds`인 값·key 항목 또는 그런 타입의 추가 노드가 있으면 실패한다(`Unsupported`·`PrefabDuplicateNodeGuid`, Error 로그는 A의 첫 값과 중첩 prefab). 색 하나 바꾼 override처럼 SoftEntityId를 담을 수 없는 항목만 있으면 통과한다. 15.16절 2단계의 검사를 이것으로 바꾼다.
+- **주소 모호성**(필수 2 (c)·권장 6): 층 묶음 plan은 집합의 추가 노드 NodeGuid가 주 층의 빈 경로 NodeGuid 또는 주 층 `NodePaths` 경로 머리와 같으면 `InvalidArgument`·`PrefabDuplicateNodeGuid`와 Error 로그다(주소가 어느 층인지 갈리지 않는다). 끝 `NodeEntity` 유일 위반도 내부 오류가 아니라 `PrefabDuplicateNodeGuid`·Error 로그다.
+- **추가 Object의 선언 subobject**(필수 1): `CreateAdded`가 만든 선언 subobject는 `set.added`에 DeclaredSubobject 항목이 없어도 노드다. 펼친 노드 순서에서 추가 Object 바로 뒤에 그 선언 subobject를 선언 표 순서로 둔다(항목이 있으면 그 handle). 노드 정보는 `PrefabSubobjectNodeGuid(추가 NodeGuid, SubobjectGuid)`·ClassSubobject·집합 층 경로다. 다시 매기기·끝 검사 노드 목록에도 넣는다. 안전장치로 펼친 root들의 `CollectInners(DepthFirst)` 합이 노드 집합과 같은지 대조한다(다르면 내부 오류 `InvalidArgument`·Error 로그).
+- **crossReferences 쓰기**(필수 3): 행을 쓰기 전에 경로 해석으로 분류한다 — 강한 단일 자리(최상위·struct 멤버)는 staged `PathWrite`, 강한 Registry 컨테이너 원소(ObjectRefArray·ObjectRefMap·StructRefArray 원소)는 준비 사본(`WithReferences`)을 거친 staged 쓰기, weak 자리는 늘 Commit 뒤 `PathRestoreWeakReference`(staged weak 대상은 게시된 객체만 된다), 참조 자리가 아니면 `CorruptData`·`CorruptPackage`다. 컨테이너 원소 길이 동작이 문서와 다르면 구현이 이 절을 고친다.
+- **지운 Actor 귀속**(권장 4): N 다시 매기기의 `deriveExpanded`는 주 층과 추가 중첩 층에서 지운 Actor 모두(`a_del` 또는 `Derive(G, a_del)` → 빈 값)를 담는다 — 진단 layer는 그 묶음이다. 끝 검사는 묶음 밖에서 가리킨 값만 맡는다.
+- **판정 칸**(권장 7): 펼친 원형의 `Judged()`는 다시 인코딩한 표의 판정(changedDefaults 빔)이고, 층에서 온 기본값 변경은 따로 bool(`layerChangedDefaults_`)이다. `ChangedDefaults()` = 둘의 합.
+- **이벤트 바인딩**(권장 8): 층 `BeginWorldBody`의 `keepUnresolvedEventBindings`는 Editor 해석이면 참(못 찾은 바인딩을 원형에 남겨 편집기 저장이 잃지 않게), Cooked면 거짓이다.
+- **Name pool 병행**(권장 9): `sources.names` pool은 해석이 끝날 때까지 살아야 하고, worker 해석이면 그 pool의 allocator도 thread-safe여야 한다(Game 스레드가 같은 pool에 intern한다 — `NamePool.h` 계약). 15.6절 worker 계약에 더한다.
+- **조회 길**(권장 10):
+  - `FinishPrefabArchetype`이 원형의 `Asset()`·`ResolvedRevision()`을 그 항목의 (AssetId, 키)로 채운다 — `out.resolved`는 `Array<SharedPtr<const PrefabArchetype>>`이고 캐시는 `Insert(archetype)` 그대로다.
+  - 넣기: 안쪽 원형 넣기 실패는 Warning과 계속, 뿌리 넣기 실패는 지금처럼 조회 실패. OutOfMemory 실패는 기억하지 않는다(3.11절).
+  - 재진입: 게임 `ArchetypeOf`·편집기 `VisitArchetype`은 공급 borrow(`AssetManager::With`·visit) 안에서 원형을 구한다. 걷기·펼치기를 그 안에서 돌리지 않는다 — 새 `GetPrefabArchetypeById(cache, sources, allocator, types, configuration, id, failure)`가 공급 `with` 안에서는 구성 칸 여부와 평범한 경로(키 → 캐시 → 입력 복사)만 하고, 구성 칸이 있으면 `with`를 나온 뒤 `CollectPrefabResolveInput`·`ResolvePrefabResolveInput`을 부른다. 두 호출자는 이 함수로 바꾼다. 기존 `GetPrefabArchetype(package, asset)`은 평범한 prefab만 받고 구성 칸이 있으면 계약 위반 `InvalidArgument`·Error 로그다.
+  - 본문 층 입력은 base·overrides·nested·crossReferences를 비운 사본이다.
+- **시험 더함**(권장 11 — PF6c2·3에 나눠 둔다): 선언 subobject를 가진 클래스의 추가 노드를 펼쳐 왕복 spawn, 형제 묶음·추가 중첩 층과의 겹침(SoftEntityId 없는 값 override는 성공), 추가 NestedInstance G = 주 층 경로 머리 거부, weak 행·강한 배열 원소 행·weak 배열 원소 행, Cooked 펼치기(Cooked 기본값 대비 Record·EditorOnly 없음·judged 구성), 추가 중첩 층에서 지운 Actor를 주 층·payload가 가리킴(비움·진단 귀속), 추가 Component의 parent가 추가 중첩 층 노드, ChangedDefaults 전파와 빈 `Judged()`, 안쪽 원형 캐시 넣기 뒤 다른 뿌리 적중, 안쪽 실패가 뿌리 키로 기억되고 고치면 풀림, `ResolveIssues` layer 귀속. PF6c1에 `EntityRemap_StagedMatchesPublished`(World — staged와 게시 판이 같은 결과, Level 노드 거부)를 더한다.
+
+### 15.18 PF6c1 구현 반영(개정 9)
+
+15.16·15.17절 PF6c1을 구현하며 정한 것이다. 앞 절과 다르면 이 절이 맞다.
+
+- **World**: `RemapEntities`·`RemapStagedEntities`가 훑기 본체(`RemapImpl`)와 객체 자리(`RemapSite` — 게시는 `PathRestoreValue`·Resolve, staged는 `PathWrite(PathTarget::Staged)`·트랜잭션 `Get`/`GetForWrite`)를 함께 쓴다. staged 판의 Level 노드 거부는 트랜잭션 `AcquireType`이 `Level`이면 `InvalidArgument`와 Error 로그다. staged에서는 편입 여부를 보지 않는다(공개 전 객체는 편입될 수 없다).
+- **override 진단 헤더**: `PrefabOverrideEntryKind`·`PrefabOverrideBodyEntry`·`PrefabOverrideIssue`·`LogPrefabOverrideIssues`를 `Prefab/PrefabSpawn.h`에서 새 `Prefab/PrefabOverrideIssue.h`로 옮기고 `PrefabArchetypeLayer{asset, path}`·`PrefabArchetypeIssue`를 같이 둔다(원형 헤더가 spawn 헤더를 품지 않게 — `PrefabSpawn.h`가 그 헤더를 품는다).
+- **원형**: `FindNode(Span<const Guid> path, const Guid& node)`를 공개한다(층 묶음 plan이 경로 머리를 떼어 찾는다). `FindNode`는 색인(주소 Entity) 적중 뒤 경로·NodeGuid가 정말 같은지 대조한다. `RootAnchorPath(r)`의 r은 `Roots()` 번호다. `NodeEntity`·`RootAnchorPath`의 범위 밖 번호는 fatal(계약 위반)이다.
+- **`FinishPrefabArchetype`**(Private `PrefabArchetypeFinish.h` — `PrefabArchetypeParts`를 옮겨 받고 NodeTable을 따로 받는다): 경로 칸이 비면 평범한 원형(빈 경로 하나·모두 0)이다. 부품 계약(NodeTable·노드 경로 길이, 경로 번호 범위, 0번 빈 경로, 경로·transforms 길이, `MaxPrefabNestingDepth`)은 `InvalidArgument`와 Error 로그, 주소 겹침은 `InvalidArgument`·`PrefabDuplicateNodeGuid`와 Error 로그다. `ResolvePrefabArchetype` 3단계가 이것을 부른다(0단계 구성 칸 거부는 PF6c3까지 둔다).
+- **`EncodePrefabNodes`**(Private `PrefabBodyNodes.h`): `EncodePrefabBody`와 공통 본체(노드 수 한도·저장 가능 검사·`EncodeWorldBody`·집합 밖 참조·Entity 거부·NodeTable 읽기)를 함께 쓴다. `EncodePrefabBody`는 선언 subobject 종류·SubobjectGuid를 인코딩한 NodeTable에서 읽어야 하므로 이 함수를 부르지 않고 공통 본체 뒤에 노드 정보를 만든다(15.16절 "정한 뒤 부른다"를 고친다 — byte는 그대로). Required null은 인코딩 hook이 처음 `RequiredMissing`(노드 번호·필드)을 기억해 Error 로그로 남긴다(`EncodePrefabBody`도 같다).
+- **층 묶음 plan**: `AddedNodePlan::layer`(NestedInstance가 묶인 층 번호)를 더하고 그 노드는 객체를 만들지 않는다(`CreateAdded`가 건너뛴다 — 그 층이 노드다). 층 없는 NestedInstance는 지금처럼 `Unsupported`다. 원형 주소는 이제 늘 `FindNode(경로, NodeGuid)`로 푼다(15.7절 PF6d 항목을 앞당겼다 — 평범한 원형의 빈 경로 주소는 같은 결과). 실효 루트 Entity(`rootGuids`)는 주 층이면 원형 `NodeEntity`, 추가 중첩 층이면 `DerivePrefabEntityId(G, NodeEntity)`다. 층 계약 위반(층 없음·주 층 null 또는 attach·층 원형 null·attach 빔·attach가 NestedInstance 추가 노드가 아님·같은 attach 둘)은 `InvalidArgument`와 Error 로그다. 주소 모호성은 모든 추가 노드(Object·DeclaredSubobject·NestedInstance)의 NodeGuid를 본다. `ApplyStaged`는 staged 노드 수·노드 정보 수가 `archetypeCount`와 다르면 `InvalidArgument`와 Error 로그다. `ReportBodyReferences(stage, layer)`의 layer 기본값은 0이다(spawn 그대로).
+- **공급 Name pool**: 게임 공급은 `PrefabWorld::Assets()`의 `AssetManager::Registry().Names()`(AssetManager 없으면 null), 편집기 공급은 `EditorPackageSet::Registry().Names()`(set 없으면 null)다. 걷기는 들어올 때 `out.names = sources.names`다. 시험의 감싼 공급은 원 공급을 통째로 복사한 뒤 `with`·`user`만 바꾼다.
+- 시험이 직접 부르는 Private 함수(`FinishPrefabArchetype`·`EncodePrefabNodes`·층 묶음 `BuildOverridePlan`)는 `ROCKS_PREFAB_API`로 내보낸다(공개 헤더에는 없다 — `<Prefab/Private/...>`로 품는다).
+- **시험**(World 둘·Prefab 여섯): `EntityRemap_StagedMatchesPublished`·`EntityRemap_ClearUnmatchedSoftEntityIds`, `PrefabArchetype_PlainAddressModel`, `PrefabArchetype_FinishNestedAddresses`(경로 표·주소 Entity·다른 경로 같은 NodeGuid·root 앵커 경로·진단·층 기본값 변경), `PrefabArchetype_FinishRejectsMalformedParts`(부품 계약 일곱 경우), `PrefabBody_EncodeNodesExplicitOrder`(같은 byte·다른 순서·겹친 NodeGuid·종류·SubobjectGuid 대조·집합 밖 참조·Entity·Required·한도·Cooked), `PrefabOverridePlan_LayeredAddresses`(층 주소 풀이·삭제 조각·실효 루트·한 원형 판), `PrefabOverridePlan_LayerContractAndAmbiguity`. `PrefabResolve_CollectsEachInputOnce`에 입력 Name pool 단언을 더했다.
+
+### 15.19 PF6c1 리뷰 반영(개정 10)
+
+15.18절 구현 리뷰에서 고친 것이다. 앞 절과 다르면 이 절이 맞다.
+
+- **`FinishPrefabArchetype` 부품 계약 추가**: 0번 뒤 경로가 비거나, 경로에 0 인스턴스 ID가 있거나, 같은 경로 행이 둘이면 `InvalidArgument`와 Error 로그다(빈 경로가 둘이면 같은 주소가 두 경로 번호로 갈리고, 0 ID는 실효 Entity 파생이 정의되지 않는다).
+- **`EncodePrefabNodes`의 주소 Entity 인자**: `nodeEntities`(노드마다 원형 `NodeEntity` — PF6c2는 그 주소 Entity를 넘긴다)를 받는다. 길이가 노드 수와 다르거나, Actor 노드의 인코딩 Entity ID가 그 칸과 다르면 `InvalidArgument`와 Error 로그다(본체의 Actor Entity가 주소 모형에서 벗어나지 않게 — Actor 아닌 칸은 보지 않는다).
+- **층 묶음 plan의 층 없는 NestedInstance**: 층을 둘 이상 넘겼는데 층에 묶이지 않은 NestedInstance 추가 노드가 있으면 계약 위반이다(`InvalidArgument`와 Error 로그 — 한 층 판은 지금처럼 `Unsupported`).
+- **주소 모호성 검사의 범위**: 추가 노드 NodeGuid와 원형 노드(빈 경로 NodeGuid·경로 머리)가 겹치면 거부하는 검사는 층 묶음 plan만이 아니라 한 원형 판(spawn·레벨 배치)에도 적용된다. 전에는 추가 노드가 원형 노드 NodeGuid를 써도 spawn이 됐으나 이제 `InvalidArgument`·`PrefabDuplicateNodeGuid`로 실패한다(행동 변경 — 그런 집합은 저장 주소가 어느 노드인지 갈리지 않는다).
+- **PF6c2 규칙(진단 층 번호)**: 추가 중첩 층 노드의 진단 `PrefabArchetypeIssue.layer.path`는 그 노드를 품은 층의 경로 번호(펼친 원형의 경로 표 번호)다. 층 asset은 그 층 원형 asset이다.
+- **시험 보강**: `PrefabArchetype_FinishRejectsMalformedParts`에 세 경우(뒤 경로 빔·0 인스턴스·같은 경로 행), `PrefabBody_EncodeNodesExplicitOrder`에 주소 Entity 불일치·Actor 아닌 칸 무시·Outer가 Inner 뒤·Cooked가 Editor보다 짧음, `PrefabOverridePlan_LayeredAddresses`에 주 층 삭제·중첩 선언 subobject 삭제(`PrefabRemoveNotAllowed`), `PrefabOverridePlan_LayerContractAndAmbiguity`에 층 없는 NestedInstance·DeclaredSubobject 모호성, 새 `PrefabOverride_AddedNodeGuidClashRejected`(평범한 원형 spawn의 NodeGuid 겹침 실패).
+
+### 15.20 PF6c2 상세(개정 11)
+
+15.16·15.17절 PF6c2를 둘로 나누고 PF6c1 재확인 리뷰(권장 1·참고 1)를 반영한다. 앞 절과 다르면 이 절이 맞다.
+
+- **나누기**: PF6c2a(펼치기 뼈대 — 항목 후위 해석, 기준 묶음·본문 층·`nested` 묶음, 경로 표, 노드 한도, frame 겹침, 임시 Registry·Stage·적용·N 다시 매기기·끝 검사·인코딩·마무리, 추가 Object의 선언 subobject 노드, 진단 귀속) → PF6c2b(추가 중첩 층과 G 다시 매기기, `crossReferences` 행, weak 행 Commit 뒤 쓰기, Cooked 시험 보강). PF6c2a는 추가 NestedInstance나 `crossReferences`가 있는 입력을 `Unsupported`와 Error 로그로 거부한다(조용히 버리지 않는다 — PF6c2b가 이 거부를 지운다). PF6c2b는 묶음 층 수가 "집합의 NestedInstance 수 + 1"인지 단언한다(계약 위반 `InvalidArgument` — 주 층만 넘기는 실수가 spawn의 `Unsupported`로 보이지 않게).
+- **진단 귀속**(재확인 권장 A — 15.19절 "층 asset은 그 층 원형 asset"을 고친다): `PrefabArchetypeLayer.asset`은 진단을 낸 저장 값의 prefab이다. 펼친 원형의 진단은 늘 펼친 prefab 자신의 집합·본문에서 나므로 그 원형의 `Asset()`이다(안쪽 prefab의 진단은 안쪽 원형에 있고 다시 담지 않는다). `path`는 진단 노드를 품은 층의 경로 번호다. 노드가 있으면 그 노드의 펼친 경로 번호이고, 대상 노드가 없으면(사라진 노드·고아·만들지 않은 추가 노드) 그 묶음 주 층 접두의 경로 번호다. 항목 진단의 집합은 path 머리로 가린다(기준 묶음·본문 층은 빈 경로, `nested[i]` 묶음은 [N_i]로 시작). 그래서 경로 표는 쓰는 노드가 없어도 층 접두 행과 층 원형 경로 행을 모두 둔다. `OverrideApply`는 진단마다 실효 노드 번호(없으면 표지 `MissingNode`)를 따로 기억해 펼치기가 경로 번호를 정한다(`IssueNodes()` — 진단 수신 목록에 이 적용이 더한 진단과 같은 순서).
+- **Finish 같은 경로 행 검사**(재확인 참고): 경로 행 수는 노드 수보다 많을 수 있다(지운 층의 접두 행). 그래서 두 겹 훑기 대신 행 키 해시(`DerivePrefabAddressEntity(path, 빈 Guid)`)로 찾고, 적중하면 실제 경로를 대조한다. 키가 우연히 같고 경로가 다르면 그 행만 앞 행과 선형으로 대조한다.
+- **항목 후위 해석**: 항목을 AssetId 색인으로 두고 뿌리부터 명시 스택으로 깊이 우선 걷는다. 자식은 기준, `nested[i].prefab`, 집합들의 NestedInstance prefab이다. 자식 항목이 없으면 계약 위반(`InvalidArgument`와 Error 로그)이다. 걷기가 순환을 이미 거부했으므로 스택은 사슬 길이 이하다. 캐시 원형 항목의 구성이 다르면 계약 위반이다. 새로 해석한 원형의 `Asset()`·`ResolvedRevision()`은 그 항목의 (AssetId, 키)이고, `out.resolved`에 해석 순서로 담긴다(뿌리가 마지막, `out.root`도 뿌리).
+- **본문 층 원형**: 입력의 본문 칸(body·nodeInfo·표·objectCount)을 옮긴 입력을 `ResolvePrefabArchetype`으로 해석한다(asset은 그 prefab, 키는 빈 값 — 캐시하지 않는다).
+- **임시 Registry**: 문맥 ID는 `{PrefabExpandContextHigh, 프로세스 원자 순번}`이고, `RegistryOptions::names`는 입력 pool이다(null이면 계약 위반 `InvalidArgument` — Name 값을 담은 집합을 쓸 수 없다). 정책은 없다. transaction은 Registry보다 먼저 끝내고, Commit 뒤 쥔 root를 놓은 뒤 `Shutdown`한다. `Shutdown` 실패는 해석 실패다(Error 로그).
+- **적용 문맥**: `OverrideApply`의 skippedFlags는 spawn과 같은 `PrefabSpawnSkippedFlags`다(같은 집합을 spawn과 같이 판정). Required hooks는 null이다(끝 인코딩이 판정). Stage의 `skippedFlags`는 0이다.
+- **추가 Object의 선언 subobject 노드**(15.17절 필수 1): `OverrideApply::AddedSubobjects(index)`가 추가 Object index가 만든 선언 subobject handle을 소유 타입 선언 표 순서로 준다(만들지 않은 Object는 빈 목록). 펼친 노드 순서에서 그 Object 바로 뒤에 둔다(DeclaredSubobject 항목이 있으면 그 항목은 같은 handle이라 따로 두지 않는다).
+- **frame 겹침**: 15.17절대로 N 다시 매기기 묶음마다 본다. O는 본문 층 `NodeEntity`와 다른 묶음의 펼친 주소 Entity다. SoftEntityId를 담을 수 있는 항목은 대상 노드 타입이 `MayHoldSoftEntityIds`인 값·key 항목과 그런 타입의 추가 노드다.
+- **시험(PF6c2a)**:
+  - `PrefabVariant_ChainAppliesBaseFirst`, `PrefabVariant_AddedNodesOnlyInOverrides`, `PrefabNesting_OuterOverrideBeatsInner`
+  - `PrefabResolve_NodeLimitAfterExpansion`, `PrefabResolve_NestedAddedActorAndPayloadEntityPrefixed`, `PrefabResolve_RemovedNestedNodeSoftEntityCleared`, `PrefabResolve_RequiredMissingAfterExpansion`, `PrefabResolve_FrameCollisionRejected`
+  - 선언 subobject를 가진 추가 Object 펼쳐 spawn 왕복, `ChangedDefaults` 전파와 빈 `Judged()`, `ResolveIssues` 귀속(asset·path), PF6c2b 몫 입력 거부, 캐시 원형 항목 구성 다름 거부
+- **시험(PF6c2b)**: `PrefabResolve_EntriesInsideAddedNestedInstance`, `PrefabNesting_CrossReferencesFilled`, weak 행·강한 배열 원소 행·weak 배열 원소 행, Cooked 펼치기, 추가 중첩 층에서 지운 Actor를 주 층·payload가 가리킴, 추가 Component의 parent가 추가 중첩 층 노드, 형제 묶음·추가 중첩 층과의 겹침.
+
+### 15.21 개정 기록
+
+- 개정 11(2026-12-10): PF6c2 상세(15.20절).
+
+- 개정 10(2026-12-10): PF6c1 리뷰 반영(15.19절).
+
+- 개정 9(2026-12-10): PF6c1 구현 반영(15.18절).
+
+- 개정 8(2026-12-10): PF6c 상세 교차검증 반영(15.17절).
+
+- 개정 7(2026-12-10): PF6c 상세(15.16절).
+
+- 개정 6(2026-12-10): PF6b 구현 리뷰 반영(15.15절).
+
+- 개정 5(2026-12-10): PF6b 구현·리뷰 반영(15.14절).
 
 - 개정 4(2026-12-10): PF6b 상세(15.13절).
 

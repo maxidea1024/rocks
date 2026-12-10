@@ -289,20 +289,42 @@ bool IsNestedInstanceAddress(const PrefabOverrideSet& set, uint32 address) noexc
 }
 
 // 원형 노드 주소 경로의 첫 원소가 같은 집합의 추가 노드 NodeGuid면 그 노드가 NestedInstance인지다
-// (추가 Object·선언 subobject "안"은 경로로 가리킬 수 없다). 추가 노드 수가 적어 선형으로 본다 —
-// 추가 노드 주소의 NodeGuid는 추가 노드 수만큼이고 경로 있는 주소만 본다.
-bool PathHeadsAreNestedInstances(const PrefabOverrideSet& set) noexcept {
+// (추가 Object·선언 subobject "안"은 경로로 가리킬 수 없다). sorted는 AddressLess로 정렬한 모든
+// 주소다 — 빈 경로 주소가 앞에 모이므로 그 구간에서 NodeGuid를 이진 탐색한다(주소 수 n에 n log n —
+// 손상 입력에서도 이중 루프가 되지 않는다).
+bool PathHeadsAreNestedInstances(const PrefabOverrideSet& set,
+                                 Span<const PrefabNodeAddress* const> sorted) noexcept {
+    usize emptyPaths = 0;
+    while (emptyPaths < sorted.Size() && sorted[emptyPaths]->instancePath.Size() == 0) {
+        ++emptyPaths;
+    }
+
+    const PrefabNodeAddress* first = set.addresses.Data();
     for (uint32 index = 0; index < set.archetypeNodes; ++index) {
         const Array<Guid>& path = set.addresses[index].instancePath;
         if (path.Size() == 0) {
             continue;
         }
 
-        for (uint32 added = 0; added < set.added.Size(); ++added) {
-            if (set.addresses[set.archetypeNodes + added].node == path[0] &&
-                set.added[added].kind != PrefabAddedNodeKind::NestedInstance) {
-                return false;
+        usize low = 0;
+        usize high = emptyPaths;
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            if (GuidLess(sorted[middle]->node, path[0])) {
+                low = middle + 1;
+            } else {
+                high = middle;
             }
+        }
+
+        if (low == emptyPaths || !(sorted[low]->node == path[0])) {
+            continue;
+        }
+
+        const usize found = static_cast<usize>(sorted[low] - first);
+        if (found >= set.archetypeNodes &&
+            set.added[found - set.archetypeNodes].kind != PrefabAddedNodeKind::NestedInstance) {
+            return false;
         }
     }
 
@@ -504,6 +526,12 @@ bool IsPrefabKeyedMapValueKind(ValueKind kind) noexcept {
     }
 }
 
+bool IsEmptyPrefabOverrideSet(const PrefabOverrideSet& set) noexcept {
+    return set.addresses.Size() == 0 && set.archetypeNodes == 0 && set.values.Size() == 0 &&
+           set.keys.Size() == 0 && set.added.Size() == 0 && set.removed.Size() == 0 &&
+           set.typeVersions.Size() == 0;
+}
+
 bool IsPrefabKeyField(const FieldSchema& field) noexcept {
     return field.value.kind == ValueKind::Set ||
            (field.value.kind == ValueKind::Map && IsPrefabKeyedMapValueKind(field.element.kind));
@@ -555,7 +583,7 @@ Result<void> ValidatePrefabOverrideSet(Allocator& allocator, const PrefabOverrid
     }
 
     if (!ValidValueOverrides(set) || !ValidKeyOverrides(set) || !EntriesAvoidNestedInstances(set) ||
-        !PathHeadsAreNestedInstances(set)) {
+        !PathHeadsAreNestedInstances(set, nodes.View())) {
         return fail(OverrideFailure::Malformed);
     }
 

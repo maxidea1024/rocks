@@ -653,8 +653,9 @@ void PrimitiveComponent::OnSystemStateChanged(SystemStateKind kind, bool created
 
 void PrimitiveComponent::DispatchWakeEvents(bool awake) noexcept {
     World& world = GetWorld();
-    // UE ShouldDispatchWakeEvents — 발행 때의 bGenerateWakeEvents(PrimitiveComponent.cpp:3652).
-    if (bodySettings_.generateWakeEvents && CanNotifyComponent(world, Handle(), false)) {
+    // UE ShouldDispatchWakeEvents — 발행 때 GetBodyInstance()의 bGenerateWakeEvents
+    // (PrimitiveComponent.cpp:3652, skeletal은 루트 body 값 — PhysicsModule 9.5절 PH9d3b).
+    if (GetGenerateWakeEvents() && CanNotifyComponent(world, Handle(), false)) {
         const EventContext context{world.Objects(), world.Access(), Handle()};
         if (awake) {
             componentWake.Broadcast(context, PrimitiveRef(Handle()));
@@ -682,6 +683,10 @@ void PrimitiveComponent::DispatchWakeEvents(bool awake) noexcept {
 
 void PrimitiveComponent::SetSimulatePhysicsValue(bool simulate) noexcept {
     bodySettings_.simulatePhysics = simulate;
+}
+
+void PrimitiveComponent::SetNotifyRigidBodyCollisionValue(bool notify) noexcept {
+    bodySettings_.notifyRigidBodyCollision = notify;
 }
 
 void PrimitiveComponent::SetEnableGravityValue(bool enable) noexcept {
@@ -847,6 +852,7 @@ void PrimitiveComponent::CreateDeferredBody() noexcept {
 void PrimitiveComponent::RefreshBodyMaterial() noexcept {
     ApplyBodyMaterial(hasOverrideMaterial_ ? overrideMaterial_ : FallbackBodyMaterial());
     PushTriangleMaterials();
+    OnBodyMaterialRefreshed();
 }
 
 Result<void> PrimitiveComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept {
@@ -1021,17 +1027,25 @@ void PrimitiveComponent::UpdateBodyCollision() noexcept {
     } else if (IsWelded()) {
         // weld 부분의 충돌 켬을 바꾼다(UE UpdatePhysicsFilterData → WeldParent — 7.1.23절).
         ReweldToRoot();
-    } else if (!bodyHandle_.IsNull()) {
-        PhysicsScene* scene = GetWorld().GetPhysicsScene();
-        auto resolved = TryResolveCollision();
-        if (scene != nullptr && resolved) {
-            scene->SetBodyCollision(bodyHandle_, resolved.Value());
-        }
+    } else {
+        PushBodyCollision();
     }
 
     // 응답·켬이 바뀌면 겹침이 달라진다(UE OnComponentCollisionSettingsChanged —
     // PrimitiveComponentPhysics.cpp:1434-1447, PhysicsModule 7.1.11절).
     UpdateOverlaps();
+}
+
+void PrimitiveComponent::PushBodyCollision() noexcept {
+    if (bodyHandle_.IsNull()) {
+        return;
+    }
+
+    PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    auto resolved = TryResolveCollision();
+    if (scene != nullptr && resolved) {
+        scene->SetBodyCollision(bodyHandle_, resolved.Value());
+    }
 }
 
 void PrimitiveComponent::UpdateBodyGeometry() noexcept {

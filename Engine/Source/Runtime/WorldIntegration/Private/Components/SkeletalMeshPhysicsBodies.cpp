@@ -76,6 +76,22 @@ float SkeletalMeshComponent::GetMass() const noexcept {
     return static_cast<float>(mass);
 }
 
+float SkeletalMeshComponent::GetTotalMassBelowBone(Name bone) const noexcept {
+    // UE: ForEachBodyBelow(bone, true, false)의 body 질량 합이다(무효 body는 0).
+    const PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    if (scene == nullptr) {
+        return 0.0f;
+    }
+
+    double mass = 0.0;
+    (void)ForEachBodyBelow(bone, true, false, [&](int32, PhysicsBodyHandle body) noexcept {
+        if (!body.IsNull()) {
+            mass += ReadBodyMass(*scene, body, Handle().slot);
+        }
+    });
+    return static_cast<float>(mass);
+}
+
 void SkeletalMeshComponent::ApplyRadialToBodies(const BodyForce& force) noexcept {
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
     if (scene == nullptr || bodies_.IsEmpty()) {

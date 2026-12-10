@@ -13,8 +13,9 @@
 #include <WorldBody/WorldBody.h>
 
 // override를 담은 spawn의 적용 단계다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6절 PF4d — spawn
-// 내부). PrefabSpawn.cpp가 Stage의 afterApply로 건다. Game 스레드(World registry 소유 스레드)
-// 전용이다.
+// 내부). PrefabSpawn.cpp가 Stage의 afterApply로 걸고, 펼치기(Docs/Design/Prefab 15.16절)는 층
+// 묶음 plan과 ApplyStaged로 부른다. registry 소유 스레드 전용이다(spawn은 Game 스레드, 펼치기는
+// 임시 Registry를 만든 스레드).
 namespace rocks::prefab_override_apply {
 
 // 지금 원형에 없는 원형 노드 주소의 표지다(사라진 노드).
@@ -30,6 +31,9 @@ struct AddedNodePlan {
     bool known = false;
     // Object 타입이 Actor다(추가 루트·Component 판정).
     bool actor = false;
+    // NestedInstance 추가 노드가 붙인 층 번호다(OverridePlanLayer 번호 — 그 밖은 MissingNode). 그
+    // 노드는 객체를 만들지 않는다(그 층이 노드다 — Docs/Design/Prefab 15.16절).
+    uint32 layer = NumericLimits<uint32>::Max();
     // Cooked에서 걷어 낸 노드다(EditorOnly 타입이거나 부모를 걷어 냄 — 13.6.4절). 만들지 않고
     // 진단도 없으며 루트가 아니다.
     bool stripped = false;
@@ -38,27 +42,46 @@ struct AddedNodePlan {
     bool reviewed = false;
 };
 
+// 층 묶음의 층 하나다(Docs/Design/Prefab 15.16절): 0번은 주 층(attach 빈 Guid), 그 뒤는 집합의
+// NestedInstance 추가 노드마다 그 펼친 원형(attach = 그 추가 노드 NodeGuid G)이다.
+struct OverridePlanLayer {
+    const PrefabArchetype* archetype = nullptr;
+    Guid attach;
+};
+
 // 집합 하나의 원형 대응이다(묶음 안 같은 집합 포인터는 대응 하나를 나눈다). 실효 노드 번호는
-// 원형 노드(Stage Nodes() 순서) 다음 추가 노드(주소 순)다(13.6.3절).
+// 층 순서대로 층 원형 노드(Stage Nodes() 순서) 다음 추가 노드(주소 순)다(13.6.3절·15.16절 — 층이
+// 하나면 원형 노드 다음 추가 노드).
 struct OverridePlan {
     explicit OverridePlan(Allocator& allocator) noexcept
         : nodes(allocator), skip(allocator), roots(allocator), rootGuids(allocator),
-          added(allocator) {
+          added(allocator), layerStarts(allocator) {
     }
 
     const PrefabOverrideSet* set = nullptr;
-    // 원형 노드 수(실효 노드 번호에서 추가 노드가 시작하는 곳)다.
+    // 층 원형 노드 수의 합(실효 노드 번호에서 추가 노드가 시작하는 곳)이다.
     uint32 archetypeCount = 0;
-    // 원형 노드 주소 k(1..archetypeNodes)마다 지금 원형 노드 번호다(없으면 MissingNode).
+    // 원형 노드 주소 k(1..archetypeNodes)마다 실효 노드 번호다(없으면 MissingNode).
     Array<uint32> nodes;
-    // 삭제 표지다(원형 노드 수 byte — WorldBodyLoadOptions::skipNodes, 삭제가 없으면 비었다).
+    // 삭제 표지다(층 원형 노드 수 합 byte — 층 l의 WorldBodyLoadOptions::skipNodes는
+    // [layerStarts[l], 다음 층 시작) 조각, 삭제가 없으면 비었다).
     Array<uint8> skip;
-    // 실효 루트의 실효 노드 번호다(원형 Roots() 순서에서 삭제한 루트를 뺀 것 + 추가 루트 주소 순 —
-    // 13.6.2·13.6.3절)와 그 NodeGuid다(Entity ID 파생).
+    // 실효 루트의 실효 노드 번호다(층마다 그 원형 Roots() 순서에서 삭제한 루트를 뺀 것, 그다음
+    // 추가 루트 주소 순 — 13.6.2·13.6.3절)와 그 주소 Entity다(Entity ID 파생 — 주 층은 원형
+    // NodeEntity, 추가 중첩 층은 DerivePrefabEntityId(G, 층 원형 NodeEntity), 추가 루트는
+    // NodeGuid).
     Array<uint32> roots;
     Array<Guid> rootGuids;
     // set.added와 같은 순서의 추가 노드 대응이다.
     Array<AddedNodePlan> added;
+    // 층마다 실효 노드 시작 번호다(층 수 — 0번은 0).
+    Array<uint32> layerStarts;
+
+    // 층 layer의 원형 노드 수다.
+    uint32 LayerCount(uint32 layer) const noexcept {
+        return (layer + 1 < layerStarts.Size() ? layerStarts[layer + 1] : archetypeCount) -
+               layerStarts[layer];
+    }
 };
 
 // set(검증한 집합)의 원형 노드 주소를 archetype 노드 번호로 풀고 삭제 표지·추가 노드 타입·실효
@@ -71,6 +94,20 @@ struct OverridePlan {
 Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& types,
                                const PrefabOverrideSet& set, bool cooked, OverridePlan& out,
                                AssetDiagnosticCode& rejection) noexcept;
+
+// 층 묶음판이다(Docs/Design/Prefab 15.16절 — 위 판은 층 하나로 감싼다). 원형 노드 주소는 경로 첫
+// 원소가 층 l(l ≥ 1)의 attach면 그 층에서 첫 원소를 뗀 주소로, 아니면 주 층에서 주소 그대로 푼다.
+// NestedInstance 추가 노드는 attach가 그 NodeGuid인 층에 묶이고(AddedNodePlan::layer — 객체를
+// 만들지 않는다) 층이 없으면 위 판처럼 Unsupported다. 위 판의 오류에 더해: 층 모양 위반(층 0개·
+// 주 층 원형 null·주 층 attach 있음·층 원형 null·attach 빔·attach가 NestedInstance 추가 노드가
+// 아님·두 층이 같은 attach·층을 둘 이상 넘겼는데 층 없는 NestedInstance 추가 노드 — 호출자 계약
+// 위반) InvalidArgument, 추가 노드 NodeGuid가 주 층 빈 경로
+// NodeGuid 또는 주 층 경로 머리와 같음 InvalidArgument(rejection = PrefabDuplicateNodeGuid,
+// 15.17절) — 모두 로그를 남긴다. 시험이 직접 부르므로 내보낸다(공개 헤더에는 없다).
+ROCKS_PREFAB_API Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers,
+                                                TypeRegistry& types, const PrefabOverrideSet& set,
+                                                bool cooked, OverridePlan& out,
+                                                AssetDiagnosticCode& rejection) noexcept;
 
 // 인스턴스 하나의 적용 문맥이다(afterApply user). issues가 null이면 진단을 자기 목록에 모으고
 // LogLocalIssues가 로그로 남긴다. nodeInfo는 원형 노드 정보, requiredHooks는 추가 노드 Required
@@ -101,10 +138,18 @@ public:
     // 여럿이어도). 오류: node가 실효 노드 밖이면 InvalidArgument, 할당 실패.
     Result<void> AddBodyIssue(usize node) noexcept;
 
-    // stage(삭제 표지로 Stage한 본문)에서 삭제 노드를 가리키던 값이 있는 남은 노드마다 본문 진단을
-    // 남긴다(GraphNodeSummary::removedReferences — 이벤트 바인딩 대상 포함). 오류: stage 노드 수가
-    // 원형 노드 정보 수와 다르면 InvalidArgument(계약 위반), 요약 조회, 할당 실패.
-    Result<void> ReportBodyReferences(const WorldBodyStage& stage) noexcept;
+    // stage(층 layer를 삭제 표지로 Stage한 본문)에서 삭제 노드를 가리키던 값이 있는 남은 노드마다
+    // 본문 진단을 남긴다(GraphNodeSummary::removedReferences — 이벤트 바인딩 대상 포함, 실효 노드
+    // 번호는 층 시작 번호를 더한 값). 오류: layer가 층 수 밖이거나 stage 노드 수가 그 층 원형 노드
+    // 수와 다르면 InvalidArgument(계약 위반), 요약 조회, 할당 실패.
+    Result<void> ReportBodyReferences(const WorldBodyStage& stage, uint32 layer = 0) noexcept;
+
+    // afterApply 밖에서 적용한다(펼치기 — 묶음의 층이 모두 staged인 뒤, 15.16절): nodes는 층
+    // 순서대로 이어 붙인 층 Stage 노드(plan.archetypeCount 개)다. AfterApply와 같은 일을 한다.
+    // 오류: nodes 수가 plan.archetypeCount와 다르면 InvalidArgument(계약 위반), 그 밖은
+    // AfterApply와 같다.
+    Result<void> ApplyStaged(ConstructionContext& transaction,
+                             Span<const ObjectHandle> nodes) noexcept;
 
     // 실효 노드다(원형 Stage 노드 + 추가 노드 — 만들지 않은 노드는 null). afterApply 뒤에 있다.
     Span<const ObjectHandle> EffectiveNodes() const noexcept {

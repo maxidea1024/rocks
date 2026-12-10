@@ -178,6 +178,13 @@ ROCKS_PREFAB_API bool IsPrefabKeyedMapValueKind(ValueKind kind) noexcept;
 //   if (IsPrefabKeyField(field)) { /* key 항목으로 기록 */ }
 ROCKS_PREFAB_API bool IsPrefabKeyField(const FieldSchema& field) noexcept;
 
+// set의 일곱 칸(주소·원형 노드 수·값·key·추가·지우기·타입 버전)이 모두 비었는지다(기준 없는
+// prefab의 overrides 판정). 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   if (!IsEmptyPrefabOverrideSet(asset.overrides)) { /* variant 또는 형식 위반 */ }
+ROCKS_PREFAB_API bool IsEmptyPrefabOverrideSet(const PrefabOverrideSet& set) noexcept;
+
 // 검증할 집합의 출처다(오류 코드를 고른다).
 enum class PrefabOverrideSource : uint8 {
     // 호출자가 만든 집합(spawn 인자·수집 결과) — 형식 위반은 InvalidArgument다.

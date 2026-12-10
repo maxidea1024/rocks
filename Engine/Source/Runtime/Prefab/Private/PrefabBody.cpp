@@ -1,3 +1,4 @@
+#include "PrefabBodyNodes.h"
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
@@ -64,8 +65,31 @@ public:
         return Result<const void*>::Success(in);
     }
 
+    // 처음 만난 Required null 위치를 기억한다(저장이 InvalidArgument로 끝날 때 로그에 쓴다).
+    Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
+        if (diagnostic.kind == FieldDiagnosticKind::RequiredMissing && !requiredMissing_) {
+            requiredMissing_ = true;
+            requiredNode_ = diagnostic.objectIndex;
+            requiredField_ = diagnostic.field;
+        }
+
+        return Result<void>::Success();
+    }
+
     bool Rejected() const noexcept {
         return rejected_;
+    }
+
+    bool RequiredMissing() const noexcept {
+        return requiredMissing_;
+    }
+
+    uint32 RequiredNode() const noexcept {
+        return requiredNode_;
+    }
+
+    Guid RequiredField() const noexcept {
+        return requiredField_;
     }
 
     TypeId RejectedType() const noexcept {
@@ -80,6 +104,9 @@ private:
     Array<Guid> entities_;
     bool rejected_ = false;
     TypeId rejectedType_{};
+    bool requiredMissing_ = false;
+    uint32 requiredNode_ = 0;
+    Guid requiredField_{};
 };
 
 // 정렬된 values 안에 value가 있는지다.
@@ -294,6 +321,129 @@ bool OwnerIndex(const GraphNodeTableEntry& entry, usize index, usize& owner) noe
     return true;
 }
 
+// 노드 집합 인코딩의 공통 본체 결과다(노드 순서 = 집합 순서).
+struct EncodedNodes {
+    explicit EncodedNodes(Allocator& allocator) noexcept
+        : encoded(allocator), table(allocator), actors(allocator), entities(allocator) {
+    }
+
+    WorldBodyEncodeResult encoded;
+    Array<GraphNodeTableEntry> table;
+    // 노드마다 Actor인지와 그 entityGuid(Actor가 아니면 0)다.
+    Array<bool> actors;
+    Array<Guid> entities;
+};
+
+// nodes(Outer가 앞)를 그 순서 그대로 인코딩한다: 노드 수 한도, 저장 가능 검사, 집합 밖 참조 거부
+// (PrefabExternalReference), 집합 안 Actor entity가 아닌 SoftEntityId 거부, NodeTable 읽기.
+// EncodePrefabBody와 EncodePrefabNodes가 함께 쓴다(Docs/Design/Prefab 15.16절).
+Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                             const ObjectAccessContext& access,
+                             ClassDefaultsConfiguration configuration,
+                             Span<const ObjectHandle> nodes, WorldBodySoftRewrite rewrite,
+                             EncodedNodes& out, AssetDiagnostic* failure) noexcept {
+    if (nodes.Size() > MaxPrefabNodes) {
+        return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabNodeLimit,
+                                ErrorCode::CapacityExceeded);
+    }
+
+    // Actor 노드(root와 그 밖 — World에는 Actor 아래 Actor가 없지만 정책 없는 Registry에는 있다)의
+    // entityGuid를 모은다.
+    if (!out.entities.TryResize(nodes.Size()) || !out.actors.TryResize(nodes.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Array<Guid> own(allocator);
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        auto actor = CheckSaveable(objects, types, access, nodes[index], failure);
+        if (!actor) {
+            return Result<void>::Failure(actor.Error());
+        }
+
+        out.actors[index] = actor.Value();
+        if (!actor.Value()) {
+            continue;
+        }
+
+        auto entity = ReadEntityGuid(objects, access, nodes[index]);
+        if (!entity) {
+            return Result<void>::Failure(entity.Error());
+        }
+
+        out.entities[index] = entity.Value();
+        if (!(entity.Value() == Guid{}) && !own.TryPushBack(entity.Value())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    algo::Sort(own.View(), &PrefabGuidLess);
+
+    PrefabEncodeHooks hooks(allocator);
+    WorldBodyEncodeOptions options;
+    options.configuration = configuration;
+    options.limits = MakePrefabGraphLimits();
+    options.nodes = WorldBodyNodePolicy::Fixed;
+    // 집합 밖 저장 불가 대상도 Admit에서 거부되게 한다(기본 Exclude는 묻기 전에 null로 쓴다).
+    options.unsaveable = UnsaveablePolicy::Keep;
+    options.rewrite = rewrite;
+    options.hooks = &hooks;
+    if (auto made = EncodeWorldBody(allocator, objects, types, access, nodes, options, out.encoded);
+        !made) {
+        if (hooks.Rejected()) {
+            Log::Error(LogPrefab,
+                       "Prefab archetype references an object of type {Type} outside the "
+                       "archetype; world references outside a prefab are not saved",
+                       hooks.RejectedType());
+            return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabExternalReference,
+                                    made.Error());
+        }
+
+        if (hooks.RequiredMissing() && made.Error() == ErrorCode::InvalidArgument) {
+            Log::Error(LogPrefab,
+                       "Prefab body node {Index} has an empty required field {Field}; a prefab "
+                       "body cannot be saved with a required value missing",
+                       hooks.RequiredNode(), hooks.RequiredField());
+        }
+
+        return made;
+    }
+
+    // SoftEntityId 값은 집합 안 Actor의 entity만 가리킨다.
+    for (const Guid& entity : hooks.Entities()) {
+        if (!ContainsSorted(own.View(), entity)) {
+            Log::Error(LogPrefab,
+                       "Prefab archetype has a soft entity reference to {Entity} outside the "
+                       "archetype; world references outside a prefab are not saved",
+                       entity);
+            return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabExternalReference,
+                                    ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 본문 NodeTable(노드 순서 = 집합 순서)이다.
+    if (auto read = ReadGraphNodeTable(allocator, out.encoded.bytes.View(), MakePrefabGraphLimits(),
+                                       out.table);
+        !read) {
+        return read;
+    }
+
+    if (out.table.Size() != nodes.Size()) {
+        Log::Error(LogPrefab, "Prefab body node count {Count} differs from the node set {Set}",
+                   out.table.Size(), nodes.Size());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+void MoveEncoded(EncodedNodes& encoded, Array<PrefabNodeInfo>&& nodeInfo,
+                 PrefabBodyEncodeResult& out) noexcept {
+    out.bytes = Move(encoded.encoded.bytes);
+    out.nodeInfo = Move(nodeInfo);
+    out.description = Move(encoded.encoded.description);
+    out.softUses = Move(encoded.encoded.softUses);
+}
+
 // EncodePrefabBody 본체다(out은 비어 있다 — 성공하면 채운다).
 Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
                                   TypeRegistry& types, const ObjectAccessContext& access,
@@ -325,90 +475,17 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
         }
     }
 
-    // Actor 노드(root와 그 밖 — World에는 Actor 아래 Actor가 없지만 정책 없는 Registry에는 있다)의
-    // NodeGuid는 entityGuid다. Actor가 아닌 노드는 0으로 둔다.
-    Array<Guid> entities(allocator);
-    Array<bool> actors(allocator);
-    if (!entities.TryResize(nodes.Size()) || !actors.TryResize(nodes.Size())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    Array<Guid> own(allocator);
-    for (usize index = 0; index < nodes.Size(); ++index) {
-        auto actor = CheckSaveable(objects, types, access, nodes[index], failure);
-        if (!actor) {
-            return Result<void>::Failure(actor.Error());
-        }
-
-        actors[index] = actor.Value();
-        if (!actor.Value()) {
-            continue;
-        }
-
-        auto entity = ReadEntityGuid(objects, access, nodes[index]);
-        if (!entity) {
-            return Result<void>::Failure(entity.Error());
-        }
-
-        entities[index] = entity.Value();
-        if (!(entity.Value() == Guid{}) && !own.TryPushBack(entity.Value())) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-    }
-
-    algo::Sort(own.View(), &PrefabGuidLess);
-
-    PrefabEncodeHooks hooks(allocator);
-    WorldBodyEncodeOptions options;
-    options.configuration = ClassDefaultsConfiguration::Editor;
-    options.limits = MakePrefabGraphLimits();
-    options.nodes = WorldBodyNodePolicy::Fixed;
-    // 집합 밖 저장 불가 대상도 Admit에서 거부되게 한다(기본 Exclude는 묻기 전에 null로 쓴다).
-    options.unsaveable = UnsaveablePolicy::Keep;
-    options.rewrite = rewrite;
-    options.hooks = &hooks;
-    WorldBodyEncodeResult encoded(allocator);
+    EncodedNodes encoded(allocator);
     if (auto made =
-            EncodeWorldBody(allocator, objects, types, access, nodes.View(), options, encoded);
+            EncodeNodesCore(allocator, objects, types, access, ClassDefaultsConfiguration::Editor,
+                            nodes.View(), rewrite, encoded, failure);
         !made) {
-        if (hooks.Rejected()) {
-            Log::Error(LogPrefab,
-                       "Prefab archetype references an object of type {Type} outside the "
-                       "archetype; world references outside a prefab are not saved",
-                       hooks.RejectedType());
-            return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabExternalReference,
-                                    made.Error());
-        }
-
         return made;
     }
 
-    // SoftEntityId 값은 집합 안 Actor의 entity만 가리킨다.
-    for (const Guid& entity : hooks.Entities()) {
-        if (!ContainsSorted(own.View(), entity)) {
-            Log::Error(LogPrefab,
-                       "Prefab archetype has a soft entity reference to {Entity} outside the "
-                       "archetype; world references outside a prefab are not saved",
-                       entity);
-            return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabExternalReference,
-                                    ErrorCode::InvalidArgument);
-        }
-    }
-
-    // 노드 정보: 본문 NodeTable(노드 순서 = 집합 순서)에서 종류·SubobjectGuid를 읽는다.
-    Array<GraphNodeTableEntry> table(allocator);
-    if (auto read =
-            ReadGraphNodeTable(allocator, encoded.bytes.View(), MakePrefabGraphLimits(), table);
-        !read) {
-        return read;
-    }
-
-    if (table.Size() != nodes.Size()) {
-        Log::Error(LogPrefab, "Prefab body node count {Count} differs from the node set {Set}",
-                   table.Size(), nodes.Size());
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
+    // 노드 정보: NodeTable의 종류·SubobjectGuid와 NodeGuid(Actor는 entityGuid, 선언 subobject는
+    // 소유 노드에서 파생, 나머지는 콜백). 선언 subobject 종류는 인코딩이 정하므로 뒤에 만든다.
+    const Array<GraphNodeTableEntry>& table = encoded.table;
     Array<PrefabNodeInfo> nodeInfo(allocator);
     if (!nodeInfo.TryReserve(table.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -426,9 +503,9 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
             info.kind = PrefabNodeKind::ClassSubobject;
             info.subobject = entry.subobject;
             info.node = PrefabSubobjectNodeGuid(nodeInfo[owner].node, entry.subobject);
-        } else if (actors[index]) {
+        } else if (encoded.actors[index]) {
             // entityGuid 0인 Actor는 뒤 0 검사가 PrefabDuplicateNodeGuid로 끝낸다.
-            info.node = entities[index];
+            info.node = encoded.entities[index];
         } else {
             if (guids.nodeGuid == nullptr) {
                 Log::Error(LogPrefab,
@@ -464,10 +541,66 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
                                 ErrorCode::InvalidArgument);
     }
 
-    out.bytes = Move(encoded.bytes);
-    out.nodeInfo = Move(nodeInfo);
-    out.description = Move(encoded.description);
-    out.softUses = Move(encoded.softUses);
+    MoveEncoded(encoded, Move(nodeInfo), out);
+    return Result<void>::Success();
+}
+
+// EncodePrefabNodes 본체다(out은 비어 있다 — 성공하면 채운다).
+Result<void> EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects,
+                                   TypeRegistry& types, const ObjectAccessContext& access,
+                                   ClassDefaultsConfiguration configuration,
+                                   Span<const ObjectHandle> nodes,
+                                   Span<const PrefabNodeInfo> nodeInfo,
+                                   Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
+                                   AssetDiagnostic* failure) noexcept {
+    if (nodeInfo.Size() != nodes.Size() || nodeEntities.Size() != nodes.Size()) {
+        Log::Error(LogPrefab,
+                   "Prefab body encode was given {Info} node info entries and {Entities} node "
+                   "entities for {Nodes} nodes",
+                   nodeInfo.Size(), nodeEntities.Size(), nodes.Size());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    EncodedNodes encoded(allocator);
+    if (auto made = EncodeNodesCore(allocator, objects, types, access, configuration, nodes, {},
+                                    encoded, failure);
+        !made) {
+        return made;
+    }
+
+    // Actor entityGuid는 그 노드의 주소 Entity다(펼친 본문의 SoftEntityId가 가리키는 값 — 어긋나면
+    // spawn이 Entity를 잘못 유도한다).
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        if (encoded.actors[index] && !(encoded.entities[index] == nodeEntities[index])) {
+            Log::Error(LogPrefab,
+                       "Prefab body node {Index} is an actor whose entity id {Entity} differs from "
+                       "its address entity {Expected}",
+                       index, encoded.entities[index], nodeEntities[index]);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // NodeTable 대조: 종류와 SubobjectGuid가 호출자의 노드 정보와 같아야 한다.
+    for (usize index = 0; index < nodeInfo.Size(); ++index) {
+        const GraphNodeTableEntry& entry = encoded.table[index];
+        const bool declared = entry.kind == GraphNodeKindDeclaredSubobject;
+        const bool expected = nodeInfo[index].kind == PrefabNodeKind::ClassSubobject;
+        if (declared != expected || (declared && !(entry.subobject == nodeInfo[index].subobject))) {
+            Log::Error(LogPrefab,
+                       "Prefab body node {Index} encoded as a {Kind} node, which differs from the "
+                       "given node info",
+                       index, declared ? "class subobject" : "object");
+            return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                    ErrorCode::InvalidArgument);
+        }
+    }
+
+    Array<PrefabNodeInfo> copied(allocator);
+    if (!copied.TryAppend(nodeInfo)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    MoveEncoded(encoded, Move(copied), out);
     return Result<void>::Success();
 }
 
@@ -490,6 +623,26 @@ Result<void> FinishWithDiagnostic(Result<void> result, AssetDiagnostic* failure)
 }
 
 } // namespace
+
+Result<void> EncodePrefabNodes(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                               const ObjectAccessContext& access,
+                               ClassDefaultsConfiguration configuration,
+                               Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
+                               Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
+                               AssetDiagnostic* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    ClearEncodeResult(out);
+    auto made = EncodePrefabNodesImpl(allocator, objects, types, access, configuration, nodes,
+                                      nodeInfo, nodeEntities, out, failure);
+    if (!made) {
+        ClearEncodeResult(out);
+    }
+
+    return FinishWithDiagnostic(Move(made), failure);
+}
 
 Guid PrefabSubobjectNodeGuid(const Guid& owner, const Guid& subobject) noexcept {
     return DeriveGuid(StringView(PrefabSubobjectNodeDomain), owner, subobject);

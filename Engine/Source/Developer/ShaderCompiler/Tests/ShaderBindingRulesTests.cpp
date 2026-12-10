@@ -124,7 +124,31 @@ constexpr char CubeSource[] =
     "    uint w, h, faces; Sky.GetDimensions(w, h, faces); Sky[id] = (float)(w + h + faces);\n"
     "}\n";
 
+// sampler와 짝지은 텍스처를 sampler 없이도 읽는 원문이다(16.1절 SSD101 — GetDimensions·Load).
+// Plain은 Load만 쓴다.
+constexpr char QuerySource[] =
+    "Texture2D Field;\n"
+    "SamplerState FieldSampler;\n"
+    "Texture2D Plain;\n"
+    "float4 QueryPS(float4 p : SV_Position) : SV_Target0 {\n"
+    "    float w, h;\n"
+    "    Field.GetDimensions(w, h);\n"
+    "    return Field.SampleLevel(FieldSampler, p.xy / float2(w, h), 0.0) +\n"
+    "           Field.Load(int3(p.xy, 0)) + Plain.Load(int3(p.xy, 0));\n"
+    "}\n"
+    "Texture2D Shadow;\n"
+    "SamplerComparisonState ShadowSampler;\n"
+    "float4 ShadowPS(float4 p : SV_Position) : SV_Target0 {\n"
+    "    return Shadow.SampleCmpLevelZero(ShadowSampler, p.xy, 0.5);\n"
+    "}\n"
+    "float4 ShadowQueryPS(float4 p : SV_Position) : SV_Target0 {\n"
+    "    float w, h;\n"
+    "    Shadow.GetDimensions(w, h);\n"
+    "    return Shadow.SampleCmpLevelZero(ShadowSampler, p.xy / float2(w, h), 0.5);\n"
+    "}\n";
+
 constexpr char BindEntry[] = "/Project/Bind.rsf";
+constexpr char QueryEntry[] = "/Project/Query.rsf";
 constexpr char CubeEntry[] = "/Project/Cube.rsf";
 constexpr char UnformattedEntry[] = "/Project/Unformatted.rsf";
 constexpr char MoreEntry[] = "/Project/More.rsf";
@@ -178,6 +202,7 @@ struct BindingCase {
         SHADER_MANAGER_TEST_REQUIRE(
             test.fixture.Write("Project/Shaders/Unformatted.rsf", UnformattedSource));
         SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Cube.rsf", CubeSource));
+        SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Query.rsf", QuerySource));
         SHADER_MANAGER_TEST_REQUIRE(
             LoadShaderFormatSnapshot(ShaderFormatDirectory, "D3D11_SM5", d3d11));
         return true;
@@ -238,6 +263,22 @@ const ShaderBindingResource* Named(const ShaderBindingLayout& layout, const char
     }
 
     return nullptr;
+}
+
+// text에서 needle이 든 줄이다. 없으면 빈 view다.
+StringView LineWith(const String& text, const char* needle) noexcept {
+    const char* found = strstr(text.CStr(), needle);
+    if (found == nullptr) {
+        return StringView();
+    }
+
+    const char* begin = found;
+    while (begin > text.CStr() && begin[-1] != '\n') {
+        --begin;
+    }
+
+    const char* end = strchr(found, '\n');
+    return StringView(begin, end != nullptr ? static_cast<usize>(end - begin) : strlen(begin));
 }
 
 // SPIR-V에서 이름에 part가 든 변수의 Location 장식이다. 없으면 NumericLimits<uint32>::Max().
@@ -756,6 +797,64 @@ TEST(ShaderBindingRules_WorkerGlesCubeStorageImages) {
     CHECK(esslOk);
     CHECK(Failed(results[3], "GetDimensions on RWTextureCube"));
     CHECK(results[4].status == ShaderCompileStatus::Success);
+}
+
+// sampler와 짝지은 텍스처의 sampler 없는 읽기(16.1절 SSD101): GLES는 dummy 결합(`ps0q`)에
+// 진짜 결합(`ps0`)과 같은 유닛을 주고, Load만 쓰는 텍스처는 dummy 결합 하나(`ps1`)다. 값 2
+// 샘플러 표는 진짜 결합만 든다. 비교 sampler와 결합한 텍스처는 크기 조회 없이는 컴파일되고
+// 크기를 조회하면 CompileError다(한 유닛에 sampler2DShadow와 sampler2D).
+TEST(ShaderBindingRules_WorkerGlesSampledTextureQueries) {
+    BindingCase binding;
+    const char* skip = nullptr;
+    if (!binding.Make("bindingquery", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderBindingRules_WorkerGlesSampledTextureQueries: %s\n", skip);
+        }
+
+        return;
+    }
+
+    ShaderFormatSnapshot gles(TestAllocator());
+    REQUIRE(LoadShaderFormatSnapshot(ShaderFormatDirectory, "GLES31_PC", gles));
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    REQUIRE(jobs.TryPushBack(binding.Job(gles, QueryEntry, "QueryPS", ShaderStagePixel)));
+    REQUIRE(jobs.TryPushBack(binding.Job(gles, QueryEntry, "ShadowPS", ShaderStagePixel)));
+    REQUIRE(jobs.TryPushBack(binding.Job(gles, QueryEntry, "ShadowQueryPS", ShaderStagePixel)));
+    Array<ShaderCompileJobResult> results(TestAllocator());
+    REQUIRE(Compile(binding, "QueryWork", jobs.View(), results));
+    PrintFailures(results, 2);
+    ShaderBindingLayout layout(TestAllocator());
+    REQUIRE(ReadLayout(results[0], layout));
+    CHECK(Named(layout, "Field")->slot == 0 && Named(layout, "Plain")->slot == 1);
+    CHECK(results[1].status == ShaderCompileStatus::Success);
+    CHECK(Failed(results[2], "comparison-sampled texture"));
+    const Array<uint8>& code = results[0].values.Part(ShaderNuggetValue::Code);
+    String essl(TestAllocator());
+    REQUIRE(essl.TryAssign(StringView(reinterpret_cast<const char*>(code.Data()), code.Size())));
+    const StringView sampled = LineWith(essl, " ps0;");
+    const StringView queried = LineWith(essl, " ps0q;");
+    const StringView loaded = LineWith(essl, " ps1;");
+    const auto bound = [](StringView line, const char* binding) noexcept {
+        return line.Find(StringView(binding)) != StringView::NotFound;
+    };
+    const bool esslOk = bound(sampled, "binding = 0") && bound(queried, "binding = 0") &&
+                        bound(loaded, "binding = 1") &&
+                        strstr(essl.CStr(), "textureSize(ps0q") != nullptr &&
+                        strstr(essl.CStr(), "texelFetch(ps0q") != nullptr &&
+                        strstr(essl.CStr(), "texelFetch(ps1") != nullptr;
+    if (!esslOk) {
+        fprintf(stderr, "GLES query ESSL:\n%s\n", essl.CStr());
+    }
+
+    CHECK(esslOk);
+    ShaderGlesBindingHeader header(TestAllocator());
+    REQUIRE(DecodeShaderGlesBindingHeader(
+        results[0].values.Part(ShaderNuggetValue::GlesCopyTable).View(), header));
+    REQUIRE(header.samplers.Size() == 2);
+    CHECK(header.samplers[0].unit == 0 && header.samplers[0].name == StringView("ps0") &&
+          header.samplers[0].source == ShaderSamplerSource::Own);
+    CHECK(header.samplers[1].unit == 1 && header.samplers[1].name == StringView("ps1") &&
+          header.samplers[1].source == ShaderSamplerSource::None);
 }
 
 } // namespace shader_binding_rules_tests_file

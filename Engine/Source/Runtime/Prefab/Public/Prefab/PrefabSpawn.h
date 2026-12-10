@@ -10,6 +10,7 @@
 #include <Core/Result.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabInstance.h>
+#include <Prefab/PrefabOverrideIssue.h>
 
 // 프리팹 실행 중 생성(spawn)이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 원형
 // 본문을 World registry에 해석하고(WorldBody — 생성 출처 PrefabNode, 복제 제외 필드는 생성자 값)
@@ -209,38 +210,6 @@ private:
     uint32 spawning_ = 0;
     bool bound_ = false;
 };
-
-// override 진단이 가리키는 항목 종류다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.6절).
-enum class PrefabOverrideEntryKind : uint8 {
-    // PrefabOverrideSet::values 항목이다.
-    Value,
-    // PrefabOverrideSet::keys 항목이다.
-    Key,
-    // PrefabOverrideSet::added 항목이다.
-    Added,
-    // PrefabOverrideSet::removed 항목이다.
-    Removed
-};
-
-// PrefabOverrideIssue::entry의 "항목이 아니라 원형 본문 값" 표지다(13.6.2절 — 삭제 노드를 가리키던
-// 본문 참조·SoftEntityId 값을 null로 쓴 진단, kind는 Removed).
-inline constexpr uint32 PrefabOverrideBodyEntry = NumericLimits<uint32>::Max();
-
-// override 적용 진단 하나다(spawn은 계속한다 — 실패 원인은 failure). code는 PrefabOverrideOrphaned·
-// PrefabOverrideNeedsReview·PrefabOverrideTypeMismatch·PrefabReferenceToRemovedNode 등,
-// kind·entry는 그 진단을 낸 항목(참조 진단은 참조를 담은 항목 — 원형 본문 값이면 Removed와
-// PrefabOverrideBodyEntry), node는 항목 대상 노드(참조 진단은 참조를 담은 노드)의 NodeGuid다.
-struct PrefabOverrideIssue {
-    AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    PrefabOverrideEntryKind kind = PrefabOverrideEntryKind::Value;
-    uint32 entry = 0;
-    Guid node;
-};
-
-// issues를 (종류, 코드)마다 Warning 로그 한 줄(개수와 첫 노드)로 남긴다(issues 받을 곳이 null인
-// spawn·수집의 진단 — 13.6절). asset은 로그의 원형이다. 어느 스레드에서나 부른다.
-ROCKS_PREFAB_API void LogPrefabOverrideIssues(AssetId asset,
-                                              Span<const PrefabOverrideIssue> issues) noexcept;
 
 // 인스턴스 하나의 spawn 인자다.
 struct SpawnPrefabParams {

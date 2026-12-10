@@ -4,6 +4,7 @@
 #include <Core/Math/Rect.h>
 #include <Core/Math/Vector4.h>
 #include <UiCore/Geometry.h>
+#include <UiCore/Rendering/UiTexture.h>
 #include <UiCore/Styles/GlassStyle.h>
 #include <UiCore/VectorImageKey.h>
 
@@ -37,15 +38,30 @@ struct GlassShapeField {
     bool operator==(const GlassShapeField&) const noexcept = default;
 };
 
+// 쿠킹된 거리장 텍스처 모양이다(43.8절 16 — 텍스처 에셋 거리장, AssetSystem 12.18 TP8).
+//   - texture: R16Float 거리장 텍스처의 UI id(null이면 텍스처 모양이 아니다). 크기는
+//   contentSize + 2·spreadPixels다.
+//   - contentSize: 여백을 뺀 원래 그림 크기(texel). rect에 이 영역을 잇는다.
+//   - spreadPixels: 둘레 여백 폭(texel). 바깥 거리는 이만큼까지만 정확하다.
+// 요소는 에셋 해석기(UiAssetState::distanceField)에서 받은 값을 그대로 넣는다.
+struct GlassFieldTexture {
+    UiTextureId texture{};
+    Vec2 contentSize{};
+    float spreadPixels = 0.0f;
+    bool operator==(const GlassFieldTexture&) const noexcept = default;
+};
+
 // 유리 모양 하나다(43.7절 2·43.8절 4). rect는 명령 공간(그룹 지역, 혼자면 자기 지역)의 사각형이고,
 // cornerRadius는 모서리 반경(왼쪽 위부터 시계 방향, 지역 단위), opacity는 이 모양의 효과 세기다.
-// fieldImage가 있으면 그 벡터 이미지를 rect에 그린 덮임의 거리장이 모양이다(cornerRadius는 0이어야
-// 한다). field는 기록이 채우는 칸이라 주는 값은 쓰지 않는다.
+// fieldImage가 있으면 그 벡터 이미지를 rect에 그린 덮임의 거리장이, fieldTexture가 있으면 그 쿠킹
+// 거리장 텍스처를 rect에 이은 것이 모양이다(둘 중 하나만, cornerRadius는 0이어야 한다). field는
+// 기록이 채우는 칸이라 주는 값은 쓰지 않는다.
 struct GlassShape {
     Box2<float> rect{};
     Vec4 cornerRadius{};
     float opacity = 1.0f;
     VectorImageKey fieldImage{};
+    GlassFieldTexture fieldTexture{};
     GlassShapeField field{};
     bool operator==(const GlassShape&) const noexcept = default;
 };
