@@ -45,7 +45,8 @@ struct ROCKS_CURVEASSETS_API VectorCurveSource {
                                 VectorCurveValue& out) const noexcept;
 
     ROCKS_PROPERTY() VectorCurveValue curves;
-    ROCKS_PROPERTY() ObjectRef<VectorCurveAsset> asset;
+    ROCKS_PROPERTY(Edit, Category = "Runtime Float Curve", DisplayName = "External Curve")
+    ObjectRef<VectorCurveAsset> asset;
 };
 
 } // namespace rocks

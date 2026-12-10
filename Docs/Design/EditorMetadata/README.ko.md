@@ -1,6 +1,6 @@
 # 편집 메타데이터(CU1)
 
-기준일: 2026-12-10 · 개정 13 · 상태: **설계 확정**(교차 검증 반영)
+기준일: 2026-12-10 · 개정 14 · 상태: **설계 확정**(교차 검증 반영)
 
 리플렉션 필드·타입이 Inspector(디테일 패널)·프로젝트 설정·선택 목록에 어떻게 보이고 편집되는지를 정하는 데이터다. UiToolkit [7장](../UiToolkit/07-CorePrerequisites.ko.md) CU1과 7.3절(편집 위치·도움말·타입 표시·분류 계층·타입 단위 지정자)의 세부 설계이고, Strata [SP-RF3](../RocksStrata/08-Prerequisites.ko.md)의 내용이다. 소비처는 Strata Inspector(ST6 — UiToolkit 35장 PropertyGrid에 원본 서술을 넘긴다), UiDemo 프로젝트 설정 창, 클래스·자산 선택 목록, Sparks 언어 서버다.
 
@@ -57,4 +57,5 @@ UE 기준은 5.8.4(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f09
 | 11 | 2026-12-09 | 5.29절 리뷰 반영(UE 행 번호는 `UPROPERTY` 매크로 줄 — 5.1절 열 설명에 적음). CU1f Texture 이관(5.30절): `UTexture` 편집 필드 전부(Adjustments·Compression·Texture·Level Of Detail·Compositing), `EditConditionHides`는 `ShowIf`, VT 우선순위 인라인 토글, 파생 텍스처 주소·원본, 색 관리 struct, 임포트 PNG infill. 클래스 조건(VT는 2D만, Downscale은 2D 재정의)과 PerPlatform 범위는 옮기지 못함 |
 | 12 | 2026-12-09 | 5.30절 리뷰 반영(임포트 옵션 Help, adaptation 조건은 sRGB 고정 작업 색 공간 기준, 쿠킹 거부 칸 기록). CU1f Mesh StaticMesh 몫(5.31절): UE 스태틱 메시 편집기 커스터마이즈(General Settings·LOD Settings·Material Slots·Build·Reduction·Nanite 레이아웃)의 범주·표시 이름·조건, BodySetup 자식은 Collision, Quadric 축소 행만, 바깥 필드 조건(자동 화면 크기·Nanite 켬)은 옮기지 못함 |
 | 13 | 2026-12-10 | 5.31절 리뷰 반영(`visibleInRayTracing` 표시 이름, 빌드·Nanite 레이아웃 spin 범위, LOD 배열 `FixedSize`, 슬롯·섹션 `ElementTitle`, 빌드 보존 칸·UE 숨김·빠진 UE 필드 기록). CU1f Mesh SkeletalMesh 몫(5.32절): Persona 커스터마이즈(LOD Settings·LOD Info·Skin Weights·Material Slots·Mesh·Physics)의 범주·표시 이름, 스킨 축소는 UE 기본 축소기 행만(종료 기준 `ShowIf`), 스킨 가중치 프로필 — PerPlatform bool 조건·LOD 번호 상한은 옮기지 못함 |
+| 14 | 2026-12-10 | 5.32절 리뷰 반영(스킨 가중치 프로필 행 번호, Persona LOD Info가 그리는 빠진 UE 필드). CU1f CurveAssets(5.33절): 색 커브 조정(Color, UE Clamp 범위), 인라인 커브 원천의 외부 커브 칸(Runtime Float Curve·"External Curve"), 커브 표 행 참조("Curve Table"·"Row Name"), CSV 보간 선택. 커브 키는 UE처럼 노출 안 함(커브 위젯은 Strata), 행 이름 combo는 struct 멤버 Options 문맥이 없어 Strata 몫. 에셋 모듈 CU1f 끝 |
 | 1 | 2026-12-04 | 초안: UE 5.8 Details 메타 조사(키 목록·소비처·UHT 검증·빈도)와 Rocks 현재 상태(`FieldSchema`의 `category`·`displayName`만, `Specifiers.cs:364-368`) 대조 |
