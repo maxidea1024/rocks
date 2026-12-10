@@ -1,13 +1,18 @@
 #include <MeshTools/PhysicsAssetCook.h>
 
 #include <AssetCooker/CookBulkSource.h>
+#include <AssetNugget/NuggetScc.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Encoding/ByteReader.h>
+#include <Core/Encoding/ByteWriter.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
+#include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAssetBody.generated.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAssetValidation.h>
+#include <Platform/Memory.h>
 
 #include "CookPhysicsSettings.h"
 #include "MeshCookCommon.h"
@@ -18,6 +23,10 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogPhysicsAssetCook{"PhysicsAssetCook"};
+
+// 너겟 머리 고정부(판·convex 수)와 convex마다 hull byte 수 칸의 byte다.
+constexpr usize NuggetHeaderFixedBytes = 4 + 4;
+constexpr usize NuggetHeaderConvexBytes = 8;
 
 // 쿠킹할 convex 하나다(에디터 객체에서 짧은 Borrow로 복사한다).
 struct PhysicsAssetConvexInput {
@@ -49,6 +58,129 @@ Result<void> RestorePhysicsAsset(ObjectRegistry& registry, const ObjectAccessCon
     return Result<void>::Success();
 }
 
+// 지역 키다(9.9.3절 PH9e4b — 머리, 타입, 쿠킹 형식 전체, convex마다 점·index bulk 정체성과
+// transform bit). body 경계·다른 형상은 hull byte에 닿지 않아 넣지 않는다.
+Result<ContentHash> LocalKey(const CookContext& context, Span<const PhysicsAssetConvexInput> inputs,
+                             const PhysicsSettings& physics) noexcept {
+    NuggetKeyWriter writer;
+    WriteNuggetKeyHeader(writer, PhysicsAssetNuggetProcessorId,
+                         context.nuggets->ProjectGeneration());
+    writer.WriteGuid(TypeIdOf<PhysicsAsset>());
+    cook_physics::WriteCookedShapeFormatKey(writer, physics);
+    writer.WriteList(inputs.Size());
+    for (const PhysicsAssetConvexInput& input : inputs) {
+        const CollisionConvex& convex = input.convex;
+        writer.WriteU64(convex.vertices.rawBytes);
+        writer.WriteDigest(convex.vertices.hash);
+        writer.WriteU64(convex.indices.rawBytes);
+        writer.WriteDigest(convex.indices.hash);
+        const Transform& transform = convex.transform;
+        const double values[] = {transform.translation.x, transform.translation.y,
+                                 transform.translation.z, transform.rotation.x,
+                                 transform.rotation.y,    transform.rotation.z,
+                                 transform.rotation.w,    transform.scale.x,
+                                 transform.scale.y,       transform.scale.z};
+        for (const double value : values) {
+            writer.WriteF64(value);
+        }
+    }
+
+    return writer.Finish();
+}
+
+// 너겟 머리다(판, convex 수, convex마다 hull byte 수).
+Result<void> WriteNuggetHeader(Span<const Array<uint8>> hulls, Array<uint8>& out) noexcept {
+    out.Clear();
+    if (auto reserved =
+            out.TryReserve(NuggetHeaderFixedBytes + hulls.Size() * NuggetHeaderConvexBytes);
+        !reserved) {
+        return reserved;
+    }
+
+    ByteWriter writer(out);
+    writer.WriteU32LE(PhysicsAssetNuggetHeaderVersion);
+    writer.WriteU32LE(static_cast<uint32>(hulls.Size()));
+    for (const Array<uint8>& hull : hulls) {
+        writer.WriteU64LE(hull.Size());
+    }
+
+    return writer.Status();
+}
+
+// 적중 값을 받아들일 수 있으면 hull byte를 out에 채운다(머리 판·convex 수·값 수·id·크기가 맞을 때 —
+// 아니면 false). 오류는 할당 실패뿐이다.
+Result<bool> AcceptHit(const NuggetCacheGetResult& got, usize convexCount, Allocator& allocator,
+                       Array<Array<uint8>>& out) noexcept {
+    if (got.values.IsEmpty() || got.values[0].id != NuggetSccValueId(0, 0)) {
+        return Result<bool>::Success(false);
+    }
+
+    const Span<const uint8> head = got.values[0].bytes.View();
+    if (head.Size() != NuggetHeaderFixedBytes + convexCount * NuggetHeaderConvexBytes) {
+        return Result<bool>::Success(false);
+    }
+
+    ByteReader reader(head);
+    if (reader.ReadU32LE() != PhysicsAssetNuggetHeaderVersion ||
+        reader.ReadU32LE() != convexCount) {
+        return Result<bool>::Success(false);
+    }
+
+    Array<Array<uint8>> hulls(allocator);
+    if (auto reserved = hulls.TryReserve(convexCount); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    usize next = 1;
+    for (usize index = 0; index < convexCount; ++index) {
+        const uint64 bytes = reader.ReadU64LE();
+        Array<uint8> hull(allocator);
+        if (bytes != 0) {
+            if (next >= got.values.Size()) {
+                return Result<bool>::Success(false);
+            }
+
+            const NuggetValue& value = got.values[next];
+            if (value.id != NuggetSccValueId(0, static_cast<uint32>(next)) ||
+                value.bytes.Size() != bytes) {
+                return Result<bool>::Success(false);
+            }
+
+            if (auto copied = hull.TryAppend(value.bytes.View()); !copied) {
+                return Result<bool>::Failure(copied.Error());
+            }
+
+            ++next;
+        }
+
+        (void)hulls.TryPushBack(Move(hull));
+    }
+
+    if (reader.Failed() || next != got.values.Size()) {
+        return Result<bool>::Success(false);
+    }
+
+    out = Move(hulls);
+    return Result<bool>::Success(true);
+}
+
+// 두 hull 목록이 같은지다(verify).
+bool SameHulls(Span<const Array<uint8>> left, Span<const Array<uint8>> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        const Span<const uint8> a = left[index].View();
+        const Span<const uint8> b = right[index].View();
+        if (a.Size() != b.Size() || !platform::MemoryEquals(a.Data(), b.Data(), a.Size())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 Result<void> PhysicsAssetCookProcessor::Cook(CookContext& context) const noexcept {
@@ -73,9 +205,11 @@ Result<void> PhysicsAssetCookProcessor::Cook(CookContext& context) const noexcep
         return CookFail(context, AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch);
     }
 
-    if (context.bulkSource == nullptr) {
+    if (context.bulkSource == nullptr || context.entry == nullptr) {
         return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
+
+    const AssetId assetId = context.entry->id;
 
     // 2. convex 입력과 body별 convex 수(짧은 Borrow — 점 읽기·hull 굽기는 Borrow 밖).
     Array<PhysicsAssetConvexInput> inputs(allocator);
@@ -115,52 +249,114 @@ Result<void> PhysicsAssetCookProcessor::Cook(CookContext& context) const noexcep
         }
     }
 
-    // 3. convex마다 점을 읽어 구워 hull을 굽는다(실행 중 로드와 같은 BakeConvexPoints). bulk를 못
-    // 읽으면 원본 오류(InvalidSource), hull 거부는 경고와 빈 형상이다.
-    Array<Array<uint8>> hulls(allocator);
-    if (auto reserved = hulls.TryReserve(inputs.Size()); !reserved) {
-        return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
+    // 3. 너겟(9.9.3절 PH9e4b). 손상 적중은 Reject하고 미적중처럼 굽는다.
+    NuggetCache* nuggets = context.nuggets;
+    ContentHash sccKey{};
+    Array<Array<uint8>> hitHulls(allocator);
+    bool hit = false;
+    if (nuggets != nullptr) {
+        auto localKey = LocalKey(context, inputs.View(), physics_);
+        if (!localKey) {
+            return CookFail(context, AssetDiagnosticCode::None, localKey.Error());
+        }
+
+        const NuggetSccMember member{assetId, localKey.Value()};
+        auto key = NuggetSccKey(allocator, Span<const NuggetSccMember>(&member, 1), {});
+        if (!key) {
+            return CookFail(context, AssetDiagnosticCode::None, key.Error());
+        }
+
+        sccKey = key.Value();
+        lastKey_ = sccKey;
+        NuggetCacheGetResult got = nuggets->GetSccMember(NuggetBucketPhysics, sccKey, assetId);
+        if (got.failed && nuggets->IsRequired()) {
+            return CookFail(context, AssetDiagnosticCode::None,
+                            got.error != ErrorCode::None ? got.error : ErrorCode::IoError);
+        }
+
+        if (got.status == NuggetStatus::Hit) {
+            auto accepted = AcceptHit(got, inputs.Size(), allocator, hitHulls);
+            if (!accepted) {
+                return CookFail(context, AssetDiagnosticCode::None, accepted.Error());
+            }
+
+            hit = accepted.Value();
+            if (!hit) {
+                auto rejected = nuggets->Reject(NuggetBucketPhysics, sccKey, got.digest);
+                if (!rejected && nuggets->IsRequired()) {
+                    return CookFail(context, AssetDiagnosticCode::None, rejected.Error());
+                }
+            }
+        }
     }
 
-    for (const PhysicsAssetConvexInput& input : inputs) {
+    // 4. 미적중이거나 verify면 convex마다 점을 읽어 구워 hull을 굽는다(실행 중 로드와 같은
+    // BakeConvexPoints). bulk를 못 읽으면 원본 오류(InvalidSource), hull 거부는 빈 형상이다.
+    Array<Array<uint8>> builtHulls(allocator);
+    const bool rebuild = !hit || context.verifyNuggets;
+    if (rebuild) {
+        if (auto reserved = builtHulls.TryReserve(inputs.Size()); !reserved) {
+            return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
+        }
+
+        for (const PhysicsAssetConvexInput& input : inputs) {
+            const uint32 setting = PhysicsAssetCookSetting(input.body, input.index);
+            ConvexGeometry geometry(allocator);
+            CollisionDiagnostic failure;
+            if (auto loaded =
+                    LoadConvexGeometry(input.convex, *context.bulkSource, geometry, &failure);
+                !loaded) {
+                return CookFail(context, AssetDiagnosticCode::InvalidSource, loaded.Error(),
+                                setting);
+            }
+
+            Array<Vec3d> points(allocator);
+            bool identity = false;
+            if (auto baked = BakeConvexPoints(input.convex, geometry, points, identity); !baked) {
+                return CookFail(context, AssetDiagnosticCode::None, baked.Error());
+            }
+
+            CookedShape shape(allocator);
+            Array<uint8> bytes(allocator);
+            ++builds_;
+            if (auto made = CookConvexShape(points.View(), physics_, shape); made) {
+                bytes = Move(shape.bytes);
+            } else if (made.Error() != ErrorCode::InvalidArgument) {
+                return CookFail(context, AssetDiagnosticCode::None, made.Error());
+            }
+
+            (void)builtHulls.TryPushBack(Move(bytes));
+        }
+
+        if (hit && !SameHulls(hitHulls.View(), builtHulls.View())) {
+            return CookFail(context, AssetDiagnosticCode::NuggetMismatch,
+                            ErrorCode::InvalidArgument);
+        }
+    }
+
+    const Array<Array<uint8>>& hulls = rebuild ? builtHulls : hitHulls;
+
+    // 5. 경고(적중도 같다 — convex 순): 무효 transform은 InvalidSetting(단위 transform으로 구웠다 —
+    // BakeConvexPoints 조건), 쿠킹하지 못한 convex는 InvalidSource. 위치는 PhysicsAssetCookSetting.
+    for (usize index = 0; index < inputs.Size(); ++index) {
+        const PhysicsAssetConvexInput& input = inputs[index];
         const uint32 setting = PhysicsAssetCookSetting(input.body, input.index);
-        ConvexGeometry geometry(allocator);
-        CollisionDiagnostic failure;
-        if (auto loaded = LoadConvexGeometry(input.convex, *context.bulkSource, geometry, &failure);
-            !loaded) {
-            return CookFail(context, AssetDiagnosticCode::InvalidSource, loaded.Error(), setting);
-        }
-
-        Array<Vec3d> points(allocator);
-        bool identity = false;
-        if (auto baked = BakeConvexPoints(input.convex, geometry, points, identity); !baked) {
-            return CookFail(context, AssetDiagnosticCode::None, baked.Error());
-        }
-
-        if (identity) {
+        if (!input.convex.transform.IsValid()) {
             if (auto warned = CookWarn(context, AssetDiagnosticCode::InvalidSetting, setting);
                 !warned) {
                 return CookFail(context, AssetDiagnosticCode::None, warned.Error());
             }
         }
 
-        CookedShape shape(allocator);
-        Array<uint8> bytes(allocator);
-        if (auto made = CookConvexShape(points.View(), physics_, shape); made) {
-            bytes = Move(shape.bytes);
-        } else if (made.Error() == ErrorCode::InvalidArgument) {
+        if (hulls[index].IsEmpty()) {
             if (auto warned = CookWarn(context, AssetDiagnosticCode::InvalidSource, setting);
                 !warned) {
                 return CookFail(context, AssetDiagnosticCode::None, warned.Error());
             }
-        } else {
-            return CookFail(context, AssetDiagnosticCode::None, made.Error());
         }
-
-        (void)hulls.TryPushBack(Move(bytes));
     }
 
-    // 4. 쿠킹 값을 채우고 쓰고, 성공·실패 모두 되돌린다.
+    // 6. 쿠킹 값을 채우고 쓰고, 성공·실패 모두 되돌린다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     Result<void> filled = Result<void>::Success();
     {
@@ -217,7 +413,36 @@ Result<void> PhysicsAssetCookProcessor::Cook(CookContext& context) const noexcep
         return CookFail(context, AssetDiagnosticCode::None, restored.Error());
     }
 
-    return Result<void>::Success();
+    // 7. 미적중이면 Put한다(머리, 그 뒤 0이 아닌 hull — 쓰기가 끝난 뒤 byte를 옮긴다). Put 실패는
+    // required일 때만 오류다.
+    if (nuggets == nullptr || hit) {
+        return Result<void>::Success();
+    }
+
+    Array<NuggetValue> values(allocator);
+    if (auto reserved = values.TryReserve(builtHulls.Size() + 1); !reserved) {
+        return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
+    }
+
+    NuggetValue head(allocator);
+    head.id = NuggetSccValueId(0, 0);
+    if (auto made = WriteNuggetHeader(builtHulls.View(), head.bytes); !made) {
+        return CookFail(context, AssetDiagnosticCode::None, made.Error());
+    }
+
+    (void)values.TryPushBack(Move(head));
+    for (Array<uint8>& hull : builtHulls) {
+        if (hull.IsEmpty()) {
+            continue;
+        }
+
+        NuggetValue part(allocator);
+        part.id = NuggetSccValueId(0, static_cast<uint32>(values.Size()));
+        part.bytes = Move(hull);
+        (void)values.TryPushBack(Move(part));
+    }
+
+    return mesh_cook::PutNuggets(context, sccKey, assetId, values.View(), NuggetBucketPhysics);
 }
 
 void PhysicsAssetCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,

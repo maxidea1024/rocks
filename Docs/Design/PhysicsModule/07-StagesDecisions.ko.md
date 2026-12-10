@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 80(2026-12-11): PH9e4b 설계·완료(9.9.3절 — physics asset 너겟: bucket `physics`, 지역 키는 형식·convex 입력만, 값은 머리와 hull, 적중 경고·손상 적중·verify 규칙).
 - 개정 79(2026-12-11): PH9e4a 리뷰 반영(9.9.3절 — body 수 상한 검사, bulk 실패 로그 중복 제거, 건너뜀 Warning 문구, 로드 시험 셋(형식 불일치 Warning·ref 수 불일치·빈 ref), 7.1.30절 PH6e3c에 정적 메시 재쿠킹 영향).
 - 개정 78(2026-12-11): PH9e4a 완료(9.9.3절 — 교차검증 반영: cookKey는 쿠킹 형식 전체 필드(정적 메시도 — 7.1.30절 PH6e3c 보강), 진단 위치 `PhysicsAssetCookSetting`, 장치 없는 프로파일도 굽기, 다른 메시 사이 사본 공유는 PH9e4c).
 - 개정 77(2026-12-11): PH9e4 설계(9.9.3절 — UE 5.8 body setup 쿠킹 데이터 확인, `PhysicsAsset::cookedFormat`·`PhysicsAssetBody::cookedConvexes`, 검증 `CookedCollision`, MeshTools `PhysicsAssetCookProcessor`, 공용 설정 꺼내기·쿠킹 bulk 읽기, 단계 PH9e4a·PH9e4b 너겟).
