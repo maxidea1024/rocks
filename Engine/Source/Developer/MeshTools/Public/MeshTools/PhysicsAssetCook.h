@@ -49,8 +49,9 @@ inline constexpr NuggetProcessorId PhysicsAssetCookProcessorId{
 
 // physics asset 쿠킹 처리기다(TypeIdOf<PhysicsAsset>()에 등록). 한 스레드에서 쓴다(쿠킹 실행기와
 // 같다). Cook 오류: PhysicsAsset이 아님 TypeMismatch, 원본 bulk 없음 InvalidArgument(진단 None),
-// convex 점 bulk를 못 읽음 InvalidSource(그 오류 — detail = convex 위치), 쿠킹 API의 거부가 아닌
-// 오류(할당 실패 등 — 진단 None), 쓰기 오류.
+// body 수가 PhysicsAssetMaxBodies 초과 InvalidArgument(진단 InvalidSource, detail = body 수 — 그
+// 밖의 에셋 규칙 검증은 로드가 한다), convex 점 bulk를 못 읽음 InvalidSource(그 오류 — detail =
+// convex 위치), 쿠킹 API의 거부가 아닌 오류(할당 실패 등 — 진단 None), 쓰기 오류.
 class ROCKS_MESHTOOLS_API PhysicsAssetCookProcessor final : public CookProcessor {
 public:
     NuggetProcessorId Identity() const noexcept override {

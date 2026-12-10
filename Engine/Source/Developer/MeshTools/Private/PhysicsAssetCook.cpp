@@ -7,6 +7,7 @@
 #include <Physics/PhysicsShapeCook.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAssetBody.generated.h>
+#include <PhysicsAssets/PhysicsAsset/PhysicsAssetValidation.h>
 
 #include "CookPhysicsSettings.h"
 #include "MeshCookCommon.h"
@@ -91,6 +92,14 @@ Result<void> PhysicsAssetCookProcessor::Cook(CookContext& context) const noexcep
         }
 
         const PhysicsAsset& physics = *value.Value();
+        // body 수 상한이다(진단 위치의 body 자리 — 정적 메시 LOD 수 상한과 같다). 나머지 규칙
+        // 검증(ValidatePhysicsAsset)은 패키지 bulk를 읽는 로드가 한다(쿠킹 문맥은 Package가 아니라
+        // bulk source다 — convex 점은 아래 LoadConvexGeometry가 검증한다).
+        if (physics.bodies.Size() > PhysicsAssetMaxBodies) {
+            return CookFail(context, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
+                            physics.bodies.Size());
+        }
+
         if (auto reserved = bodyConvexes.TryReserve(physics.bodies.Size()); !reserved) {
             return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
         }
@@ -119,11 +128,6 @@ Result<void> PhysicsAssetCookProcessor::Cook(CookContext& context) const noexcep
         CollisionDiagnostic failure;
         if (auto loaded = LoadConvexGeometry(input.convex, *context.bulkSource, geometry, &failure);
             !loaded) {
-            Log::Warning(LogPhysicsAssetCook,
-                         "Physics asset body {Body} convex {Convex} bulk could not be read: "
-                         "{Error} ({Issue})",
-                         static_cast<uint64>(input.body), static_cast<uint64>(input.index),
-                         ErrorCodeName(loaded.Error()), CollisionIssueName(failure.issue));
             return CookFail(context, AssetDiagnosticCode::InvalidSource, loaded.Error(), setting);
         }
 

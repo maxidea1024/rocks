@@ -33,8 +33,9 @@ constexpr double LoadFrameSeconds = 1.0 / 60.0;
 // 시험 패키지 id다(FixedId 하위 값 — 매니페스트는 id 오름차순, 참조되는 쪽을 먼저 쓴다).
 // Skeleton: 뼈 root → arm(x 10) → hand(x 10). PhysicsRagdoll: body root(Kinematic)·arm(Simulated)과
 // constraint arm → root. PhysicsHand: body hand(Simulated) 하나. MeshWithPhysics: PhysicsRagdoll을
-// 참조하는 메시. MeshBare: physics asset 없는 메시. PhysicsCookedHull·PhysicsStaleHull: hand body
-// 하나에 정육면체 convex와 쿠킹 hull(9.9.3절 PH9e4 — Stale은 형식 libraryPatch가 다르다).
+// 참조하는 메시. MeshBare: physics asset 없는 메시. PhysicsCookedHull·PhysicsStaleHull·
+// PhysicsCookedCount·PhysicsCookedEmpty: hand body 하나에 정육면체 convex와 쿠킹 hull(9.9.3절 PH9e4
+// — Stale은 형식 libraryPatch가 다르고, Count는 같은 ref 둘, Empty는 빈 ref 하나다).
 constexpr uint64 SkeletonPackage = 51;
 constexpr uint64 PhysicsRagdoll = 52;
 constexpr uint64 PhysicsHand = 53;
@@ -42,7 +43,9 @@ constexpr uint64 MeshWithPhysics = 54;
 constexpr uint64 MeshBare = 55;
 constexpr uint64 PhysicsCookedHull = 56;
 constexpr uint64 PhysicsStaleHull = 57;
-constexpr usize PackageCount = 7;
+constexpr uint64 PhysicsCookedCount = 58;
+constexpr uint64 PhysicsCookedEmpty = 59;
+constexpr usize PackageCount = 9;
 // 쿠킹 hull 정육면체 반폭(cm)과 점 수다.
 constexpr double CookedHullHalf = 3.0;
 constexpr usize CookedHullCorners = 8;
@@ -61,17 +64,27 @@ constexpr uint32 LoadMaxSteps = 8;
 // [0] loader, [1] 물리 장면, [2] 재질 해석 접점이다.
 constexpr usize LoadSubsystemCount = 3;
 
-// physics asset 로드 경고(WorldIntegration.PhysicsAssetLoad) 수와 그 가운데 로드 실패 통지 수다.
+// physics asset 로드 경고(WorldIntegration.PhysicsAssetLoad) 수와 그 가운데 로드 실패 통지 수·쿠킹
+// hull 검증 위반 수, 쿠킹 형식 불일치(Physics — libraryPatch) 수, 쿠킹 hull 없는 convex 건너뜀
+// (WorldIntegration.SkeletalPhysics) 수다.
 class PhysicsLoadWarnings final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.level == LogLevel::Warning &&
-            event.category == StringView("WorldIntegration.PhysicsAssetLoad")) {
+        if (event.level != LogLevel::Warning) {
+            return Result<void>::Success();
+        }
+
+        const StringView message(event.message);
+        constexpr StringComparison Exact = StringComparison::CaseSensitive;
+        if (event.category == StringView("WorldIntegration.PhysicsAssetLoad")) {
             ++count;
-            if (StringView(event.message)
-                    .Contains("failed to load: TypeMismatch", StringComparison::CaseSensitive)) {
-                ++typeMismatch;
-            }
+            typeMismatch += message.Contains("failed to load: TypeMismatch", Exact) ? 1 : 0;
+            cookedCollision += message.Contains("(CookedCollision,", Exact) ? 1 : 0;
+        } else if (event.category == StringView("Physics")) {
+            staleFormat +=
+                message.Contains("format differs from this build in libraryPatch", Exact) ? 1 : 0;
+        } else if (event.category == StringView("WorldIntegration.SkeletalPhysics")) {
+            skippedConvexes += message.Contains("have no cooked hull", Exact) ? 1 : 0;
         }
 
         return Result<void>::Success();
@@ -79,6 +92,43 @@ public:
 
     uint32 count = 0;
     uint32 typeMismatch = 0;
+    uint32 cookedCollision = 0;
+    uint32 staleFormat = 0;
+    uint32 skippedConvexes = 0;
+};
+
+// 시험 동안 Manual LogSystem을 설치하고 PhysicsLoadWarnings를 붙인다(앞 시험이 남긴 기록 알림은
+// 먼저 버린다). Pump로 기록을 sink에 보낸다.
+struct PhysicsLoadLogCapture {
+    PhysicsLoadLogCapture() noexcept
+        : drained(Drain(allocator)), logs(allocator, Config()), installed(logs) {
+        started = logs.Start().IsOk() && logs.AddSink(warnings).IsOk();
+    }
+
+    static bool Drain(Allocator& allocator) noexcept {
+        LogSystem reset(allocator, LogSystemConfig::ForTool());
+        (void)reset.Start();
+        LogInstallScope scope(reset);
+        return true;
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    void Pump() noexcept {
+        (void)logs.Pump();
+    }
+
+    PhysicsLoadWarnings warnings;
+    SystemAllocator allocator;
+    bool drained = false;
+    LogSystem logs;
+    LogInstallScope installed;
+    bool started = false;
 };
 
 // 컴포넌트 물리 상태 생성 통지 수다.
@@ -324,8 +374,22 @@ struct SkinnedLoadRig {
                 body.boneName = Intern("hand");
                 body.physicsType = BodyPhysicsType::Simulated;
                 asset.cookedFormat = format;
-                return body.geometry.convexes.TryPushBack(convex).IsOk() &&
-                       body.cookedConvexes.TryPushBack(hullRef.Value()).IsOk();
+                if (!body.geometry.convexes.TryPushBack(convex)) {
+                    return false;
+                }
+
+                if (id == PhysicsCookedEmpty) {
+                    return body.cookedConvexes.TryPushBack(BulkDataRef{}).IsOk();
+                }
+
+                const usize refs = id == PhysicsCookedCount ? 2 : 1;
+                for (usize index = 0; index < refs; ++index) {
+                    if (!body.cookedConvexes.TryPushBack(hullRef.Value())) {
+                        return false;
+                    }
+                }
+
+                return true;
             });
         if (!filled) {
             return false;
@@ -364,7 +428,8 @@ struct SkinnedLoadRig {
         if (!ready || !AddSkeleton() || !AddPhysics(PhysicsRagdoll, 1, ragdollPhysics) ||
             !AddPhysics(PhysicsHand, 2, handPhysics) || !AddMesh(MeshWithPhysics, 3, true) ||
             !AddMesh(MeshBare, 4, false) || !AddCookedPhysics(PhysicsCookedHull, 5) ||
-            !AddCookedPhysics(PhysicsStaleHull, 6)) {
+            !AddCookedPhysics(PhysicsStaleHull, 6) || !AddCookedPhysics(PhysicsCookedCount, 7) ||
+            !AddCookedPhysics(PhysicsCookedEmpty, 8)) {
             return false;
         }
 
@@ -737,21 +802,8 @@ TEST(SkeletalPhysicsLoad_OverrideAfterMesh) {
 // 통지(TypeMismatch)에서 Warning 하나 뒤 물리 상태가 없으며(메시 값으로 대신하지 않는다) Actor
 // 시작은 막지 않는다.
 TEST(SkeletalPhysicsLoad_OverrideFailure) {
-    PhysicsLoadWarnings warnings;
-    SystemAllocator logAllocator;
-    {
-        // 앞 시험이 남긴 기록 알림을 버린다.
-        LogSystem reset(logAllocator, LogSystemConfig::ForTool());
-        (void)reset.Start();
-        LogInstallScope drained(reset);
-    }
-
-    LogSystemConfig logConfig;
-    logConfig.mode = LogMode::Manual;
-    logConfig.globalMinimum = LogLevel::Debug;
-    LogSystem logs(logAllocator, logConfig);
-    REQUIRE(logs.Start() && logs.AddSink(warnings));
-    LogInstallScope installed(logs);
+    PhysicsLoadLogCapture logs;
+    REQUIRE(logs.started);
     SkinnedLoadRig rig;
     REQUIRE(rig.Start());
     ObjectHandle actor;
@@ -759,10 +811,10 @@ TEST(SkeletalPhysicsLoad_OverrideFailure) {
     REQUIRE(rig.Spawn(MeshWithPhysics, MeshBare, actor, mesh));
     CHECK(rig.View(mesh).physicsPending);
     REQUIRE(rig.Settle());
-    (void)logs.Pump();
+    logs.Pump();
     const PhysicsView view = rig.View(mesh);
     CHECK(rig.Loader()->Stats().failed == 1);
-    CHECK(warnings.count == 1u && warnings.typeMismatch == 1u);
+    CHECK(logs.warnings.count == 1u && logs.warnings.typeMismatch == 1u);
     CHECK(rig.Loader()->FindLease(mesh, ComponentPhysicsAssetSlot) == nullptr);
     CHECK(!view.physicsPending && view.meshPhysics != nullptr);
     CHECK(view.physics == nullptr && view.bodies == 0);
@@ -801,20 +853,74 @@ TEST(SkeletalPhysicsLoad_CookedHull) {
 }
 
 // 9.9.3절 PH9e4: 형식이 다른 쿠킹 hull은 개발 구성에서 원천 점으로 대체해 body를 만들고(원인
-// Warning — 7.1.30절 PH6e3a), Release에서는 거부해 물리 상태가 없다.
+// Warning — 7.1.30절 PH6e3a, 불일치 필드 libraryPatch), Release에서는 거부해(같은 원인 Warning)
+// 물리 상태가 없다.
 TEST(SkeletalPhysicsLoad_StaleCookedHull) {
+    PhysicsLoadLogCapture logs;
+    REQUIRE(logs.started);
     SkinnedLoadRig rig;
     REQUIRE(rig.Start());
     ObjectHandle actor;
     ObjectHandle mesh;
     REQUIRE(rig.Spawn(MeshWithPhysics, PhysicsStaleHull, actor, mesh));
     REQUIRE(rig.Settle());
+    logs.Pump();
     const PhysicsView view = rig.View(mesh);
     REQUIRE(view.physics != nullptr && view.physics->bodies.Size() == HandBodies);
-    CHECK(view.physics->bodies[0].elements.Size() == 1u);
+    const PhysicsAssetBodyShared& body = view.physics->bodies[0];
+    REQUIRE(body.elements.Size() == 1u);
+    CHECK(body.elements[0].cooked);
+    CHECK(logs.warnings.staleFormat == 1u);
 #if ROCKS_BUILD_RELEASE
+    CHECK(!body.elements[0].convex);
     CHECK(view.liveBodies == 0);
 #else
+    CHECK(body.elements[0].convex);
+    CHECK(view.liveBodies == HandBodies);
+#endif
+}
+
+// 9.9.3절 PH9e4: 쿠킹 ref 수가 convex 수와 다른 physics asset은 검증 위반(CookedCollision —
+// CorruptData)으로 쓰지 않는다: Warning 하나, 사본·물리 상태 없음(메시 값으로 대신하지 않는다).
+TEST(SkeletalPhysicsLoad_CookedCountMismatch) {
+    PhysicsLoadLogCapture logs;
+    REQUIRE(logs.started);
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshWithPhysics, PhysicsCookedCount, actor, mesh));
+    REQUIRE(rig.Settle());
+    logs.Pump();
+    const PhysicsView view = rig.View(mesh);
+    CHECK(logs.warnings.cookedCollision == 1u);
+    CHECK(!view.physicsPending && view.meshPhysics != nullptr);
+    CHECK(view.physics == nullptr && view.bodies == 0);
+}
+
+// 9.9.3절 PH9e4: 쿠킹하지 못한 convex(빈 ref — 처리기 hull 거부)는 쿠킹 형상이 없다. 개발 구성은
+// 원천 점으로 hull을 만들고, Release는 미뤄(deferredConvexes) 생성 때 건너뜀 Warning 하나다.
+TEST(SkeletalPhysicsLoad_EmptyCookedRef) {
+    PhysicsLoadLogCapture logs;
+    REQUIRE(logs.started);
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshWithPhysics, PhysicsCookedEmpty, actor, mesh));
+    REQUIRE(rig.Settle());
+    logs.Pump();
+    const PhysicsView view = rig.View(mesh);
+    REQUIRE(view.physics != nullptr && view.physics->bodies.Size() == HandBodies);
+    const PhysicsAssetBodyShared& body = view.physics->bodies[0];
+    CHECK(logs.warnings.cookedCollision == 0u);
+#if ROCKS_BUILD_RELEASE
+    CHECK(body.elements.IsEmpty() && body.deferredConvexes == 1u);
+    CHECK(logs.warnings.skippedConvexes == 1u);
+#else
+    REQUIRE(body.elements.Size() == 1u);
+    CHECK(body.elements[0].convex && !body.elements[0].cooked);
+    CHECK(body.deferredConvexes == 0u && logs.warnings.skippedConvexes == 0u);
     CHECK(view.liveBodies == HandBodies);
 #endif
 }
