@@ -127,6 +127,18 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     }
 
     const AssetId asset = input.asset;
+    // 0. 구성 칸은 PF6c 펼치기가 쓴다 — 그 전에는 버리고 본문만 해석하지 않는다(이중 방어 —
+    // GetPrefabArchetype이 먼저 거부한다).
+    if (!input.base.IsNull() || input.nested.Size() != 0 || input.crossReferences.Size() != 0 ||
+        !IsEmptyPrefabOverrideSet(input.overrides)) {
+        Log::Error(LogPrefabArchetype,
+                   "Prefab {Prefab} archetype input is a variant or holds nested prefabs; "
+                   "resolving such input arrives with nesting expansion (PF6c)",
+                   asset.value);
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::Unsupported,
+                                  asset);
+    }
+
     // 1. 표 판정(11.2절 — 해석된 원형은 spawn용이라 읽기 전용 열기가 없다).
     WorldBodyTableCheck check(allocator);
     {
