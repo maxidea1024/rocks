@@ -445,17 +445,17 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
     - 질량·관성·질량 중심 읽기
     - body 값 setter·getter: 질량 override·질량 scale·질량 중심·최대 각속도·중력·감쇠·CCD·자이로·DOF
     - 경고(`WarnInvalidPhysicsOperation`)의 시뮬레이션 판정
-  - `RootBodySettings()`가 null이면 setter는 아무것도 하지 않고 getter는 0·거짓이다. 경고는 Movable 검사만 한다. UE에서 `GetBodyInstance()`가 null일 때와 같다.
+  - `RootBodySettings()`가 null이면 setter는 아무것도 하지 않고 getter는 0·거짓이며 경고(Movable 검사 포함)도 하지 않는다. UE에서 `GetBodyInstance()`가 null일 때와 같다(UE는 그때 `WarnInvalidPhysicsOperations`를 부르지 않는다).
   - `GetBodySettings()`(영속 컴포넌트 값)와 `PhysicsBody()`(질의·constraint 컴포넌트·handle 컴포넌트가 쓰는 자기 body)는 그대로다. skeletal 컴포넌트 질의와 그 컴포넌트들의 뼈 고르기는 9.8절 미룬 항목이다.
   - 가상으로 바꾼다: `GetMass`, `AddRadialImpulse`, `AddRadialForce`, `SetEnableGravity`, `IsGravityEnabled`.
   - 새 가상 `GetBodyHandle(bone)`(UE `GetBodyInstance(BoneName)` — CM14d 요청): 기본은 이름과 상관없이 `PhysicsBody()`다(UE `UPrimitiveComponent`는 BoneName을 보지 않는다). skeletal은 이미 있는 `GetBodyHandle`(None이면 루트 body)이 재정의한다. World의 handle 컴포넌트·constraint 컴포넌트가 뼈를 고를 때 쓴다(CM14d).
 - SkeletalMeshComponent(재정의는 새 파일 `SkeletalMeshPhysicsBodies.cpp`):
-  - 상태 더하기 `bodyInstanceSettings_`: body마다 실행 값(UE body instance 값)이다. 생성 때 body 값에 컴포넌트 값을 겹친 값(1)이고, handle이 없는 body는 기본값이다. `simulatePhysics` 칸은 body 전환(3)과 함께 바꾼다.
-  - `RootPhysicsBody()` = 루트 body handle이다. `RootBodySettings()` = 루트 body 실행 값이고, 루트 body handle이 없으면(물리 상태 없음 포함) null이다.
+  - 상태 더하기 `bodyInstanceSettings_`: body마다 실행 값(UE body instance 값)이다. 뼈가 있는 body는 형상이 없어도 body 값에 컴포넌트 값을 겹친 값(1)이고(UE `InstantiatePhysicsAssetBodies_Internal`은 body instance를 만들고 장면 body만 만들지 않는다), 뼈가 없는 body는 기본값이다. `simulatePhysics` 칸은 body 전환(3)과 함께 바꾼다.
+  - `RootPhysicsBody()` = 루트 body handle이다. `RootBodySettings()` = 루트 body 실행 값이고, 루트 body가 없으면(물리 상태 없음 포함) null이다. 루트 body 형상이 없어 handle만 비면 값은 있다: setter는 값만 바꾸고(장면 body가 없어 넣지 않는다) getter는 그 값이다.
   - `GetMass()` = handle이 있는 body 질량의 합이다(UE — 경고 없음).
   - `AddRadialImpulse`·`AddRadialForce`(UE): ignore 표지면 무동작이다. 질량당 세기 = 세기 ÷ max(`GetMass()`, `KindaSmallNumber`)다. 시뮬레이션 중인 body마다 세기는 velocityChange(accelerationChange)면 그대로, 아니면 질량당 세기 × body 질량으로 radial 힘을 준다. 질량 무관 표지는 그대로 넘긴다. 그래서 질량과 상관없이 모든 body가 같은 속도 변화를 받는다.
   - `SetEnableGravity(b)`(UE): 컴포넌트 값 `enableGravity = b`, body마다 실행 값 = b && 에셋 body 중력이고, 바뀐 body만 장면에 넣는다. `IsGravityEnabled()` = 컴포넌트 값이다(UE).
-- 시험(`SkeletalMeshPhysicsRouteTests.cpp`): 루트 body로 가는 충격량·속도·깨움, 질량 합, 루트 body setter·getter(다른 body 불변), body 없음의 무동작·0, `RigidBodyIsAwake`(컴포넌트 표지 없이 body 전환), radial(질량 다른 body의 같은 속도 변화, kinematic body 불변, ignore 표지), 중력 AND, 이동 컴포넌트식 호출(`IsSimulatingPhysics` → `GetMass`·`AddImpulse`), `PrimitiveComponent&`로 부른 `GetBodyHandle`.
+- 시험(`SkeletalMeshPhysicsRouteTests.cpp`): 루트 body로 가는 충격량·속도·깨움, 질량 합, 루트 body setter·getter(장면 값 — 질량·감쇠 외, 다른 body 불변), 루트 body 형상 없음의 값만 바꿈, 물리 상태 없음의 무동작·0·경고 없음, 재생성 뒤 에셋 값, body 전환과 경고 판정, `RigidBodyIsAwake`(컴포넌트 표지 없이 body 전환), radial(질량 다른 body의 같은 속도 변화, kinematic body 불변, ignore 표지), 중력 AND, 이동 컴포넌트식 호출(`IsSimulatingPhysics` → `GetMass`·`AddImpulse`), `PrimitiveComponent&`로 부른 `GetBodyHandle`.
 
 ## 9.6 CM14 접점
 
@@ -480,7 +480,7 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | PH9d1 | 9.5절 1·2·7(찾기)·11·12, `physicsAssetOverride`·로드 사본 공유(9.3절). **끝(2026-12-09)** | 생성 조건·루트 body·운동 종류·무게 초기값, 충돌 값, constraint frame·한계 scale, 충돌 끔 쌍, Static 컴포넌트, follower 없음, override 로드·우선순위, 메시 사본의 physics asset, 찾기·Below 규칙, 생성·파괴 통지 |
 | PH9d2 | 9.5절 3·4·5·6·10. **끝(2026-12-10)**: 로더 경로 시험은 PH9e로 | kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, teleport |
 | PH9d3a | 9.5절 8, `GetBodyHandle` 가상(CM14d 요청). **끝(2026-12-10)** | 루트 body 경로, 질량 합, radial 질량 비례, 중력 AND, body 없음 |
-| PH9d3b | 9.5절 7(일괄)·8의 나머지 재정의(충돌 통지·object type·재질 override·충돌 값 바뀜) | Below 일괄, 모든 body 값 바꾸기 |
+| PH9d3b | 9.5절 7(일괄)·8의 나머지 재정의(충돌 통지·object type·재질 override·충돌 값 바뀜), 깨움·잠듦 이벤트의 body별 판정·뼈 이름(UE `ShouldDispatchWakeEvents(BoneName)`) | Below 일괄, 모든 body 값 바꾸기, 뼈 body 깨움 이벤트 |
 | PH9d3c | 9.5절 9, 9.8절 weld 루트 다시 보기 | 끊김 index·`BreakConstraint`, 프로필, 각도 읽기 |
 | PH9e | CM14 요청 보강(있으면), 9.8절 가운데 사용자가 고른 항목, skinned 메시 로더 시험 rig와 PH9d1 로더 경로 시험 | 요청별, 메시 로드 통지의 physics asset·override 로드 통지 |
 
@@ -514,5 +514,6 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 - `PhysicsHandleComponent`·`PhysicsConstraintComponent`에서 뼈 고르기
 - cloth 충돌 원천
 - `p.RagdollPhysics` CVar
+- radial 충격량·힘 쌓기(`PendingRadialForces` — RigidBody 애니메이션 노드가 읽는다, 그 노드가 없다)
 - `bAlwaysCreatePhysicsState`(충돌이 꺼져도 물리 상태를 만든다 — PrimitiveComponent 공통이라 따로 한다)
 - 전용 서버 규칙(`bNotForDedicatedServer`·`bEnablePhysicsOnDedicatedServer`) — World 서버 판정이 생기는 네트워크 단계

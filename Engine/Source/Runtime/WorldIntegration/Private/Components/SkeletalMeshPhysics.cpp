@@ -196,16 +196,11 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             bone >= 0 && body.physicsType == BodyPhysicsType::Simulated && simulate ? 1.0f : 0.0f;
         PhysicsBodyHandle handle;
         Vec3d scale = Vec3d::One();
-        // 실행 값 칸이다(용량을 잡아 두었으므로 넣기는 실패하지 않는다 — handle이 없는 body는
-        // 기본값으로 둔다).
+        // 실행 값 칸이다(용량을 잡아 두었으므로 넣기는 실패하지 않는다). UE처럼 뼈가 있는 body는
+        // 형상이 없어도 에셋 값에 컴포넌트 값을 겹친다(UE InstantiatePhysicsAssetBodies_Internal —
+        // body instance는 있고 장면 body만 없다). 뼈가 없는 body는 기본값이다.
         BodySettings& settings = *bodyInstanceSettings_.TryEmplaceBack(allocator).Value();
-        if (bone >= 0 && !body.elements.IsEmpty()) {
-            auto boneWorld = BoneWorldTransform(static_cast<uint32>(bone));
-            if (!boneWorld) {
-                DestroyArticulated();
-                return Result<void>::Failure(boneWorld.Error());
-            }
-
+        if (bone >= 0) {
             if (auto copied = detail::TryCopyValue(settings, body.settings, allocator); !copied) {
                 DestroyArticulated();
                 return copied;
@@ -216,6 +211,15 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             settings.notifyRigidBodyCollision = body.settings.notifyRigidBodyCollision &&
                                                 componentSettings.notifyRigidBodyCollision;
             ApplyComponentSettings(componentSettings, static_cast<int32>(index) == root, settings);
+        }
+
+        if (bone >= 0 && !body.elements.IsEmpty()) {
+            auto boneWorld = BoneWorldTransform(static_cast<uint32>(bone));
+            if (!boneWorld) {
+                DestroyArticulated();
+                return Result<void>::Failure(boneWorld.Error());
+            }
+
             deferredConvexes += body.deferredConvexes;
             BodyCreateDesc desc;
             desc.component = Handle();

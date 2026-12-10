@@ -250,19 +250,25 @@ TEST(PhysicsWeld_ApiGoesToRoot) {
         box.AddImpulse(Vec3d(KickImpulse, 0.0, 0.0));
         box.SetLinearDamping(0.0f);
         childMass = box.GetMass();
+        // 가상 SetEnableGravity·IsGravityEnabled도 weld 루트로 간다(PhysicsModule 9.5절 PH9d3a).
+        box.SetEnableGravity(false);
+        CHECK(!box.IsGravityEnabled());
     }));
     fixture.Step(1);
     float rootMass = 0.0f;
     float rootDamping = -1.0f;
+    bool rootGravity = true;
     Vec3d rootVelocity = Vec3d::Zero();
     REQUIRE(
         Apply<PrimitiveComponent>(*fixture.world, root, [&](PrimitiveComponent& sphere) noexcept {
             rootMass = sphere.GetMass();
             rootDamping = sphere.GetLinearDamping();
+            rootGravity = sphere.IsGravityEnabled();
             rootVelocity = sphere.GetPhysicsLinearVelocity();
         }));
     CHECK(childMass == rootMass);
     CHECK(rootDamping == 0.0f);
+    CHECK(!rootGravity);
     CHECK(rootVelocity.x > 0.0);
 }
 

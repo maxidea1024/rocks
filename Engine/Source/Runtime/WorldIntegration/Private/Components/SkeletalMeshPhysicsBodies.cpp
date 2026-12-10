@@ -41,9 +41,10 @@ PhysicsBodyHandle SkeletalMeshComponent::RootPhysicsBody() const noexcept {
 }
 
 BodySettings* SkeletalMeshComponent::RootBodySettings() noexcept {
-    // 루트 body handle이 없으면 UE GetBodyInstance()가 null인 것과 같다(setter 무동작).
-    if (RootPhysicsBody().IsNull() ||
-        static_cast<usize>(rootBody_) >= bodyInstanceSettings_.Size()) {
+    // 루트 body가 없으면(물리 상태 없음 포함) UE GetBodyInstance()가 null인 것과 같다(setter
+    // 무동작). 루트 body 형상이 없어 handle만 비면 UE처럼 값은 있다(값만 두고 장면에는 넣지
+    // 않는다).
+    if (rootBody_ < 0 || static_cast<usize>(rootBody_) >= bodyInstanceSettings_.Size()) {
         return nullptr;
     }
 
@@ -51,8 +52,7 @@ BodySettings* SkeletalMeshComponent::RootBodySettings() noexcept {
 }
 
 const BodySettings* SkeletalMeshComponent::RootBodySettings() const noexcept {
-    if (RootPhysicsBody().IsNull() ||
-        static_cast<usize>(rootBody_) >= bodyInstanceSettings_.Size()) {
+    if (rootBody_ < 0 || static_cast<usize>(rootBody_) >= bodyInstanceSettings_.Size()) {
         return nullptr;
     }
 

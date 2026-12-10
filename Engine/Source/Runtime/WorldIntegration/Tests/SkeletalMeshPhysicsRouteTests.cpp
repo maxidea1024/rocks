@@ -1,8 +1,12 @@
 // SkeletalMeshComponent의 PrimitiveComponent 경로 시험이다(Docs/Design/PhysicsModule 9.5절 8
 // PH9d3a): 컴포넌트 단위 body API가 루트 body로 가는지(충격량·속도·깨움·질량 중심), 루트 body 값
-// setter·getter, 루트 body가 없을 때의 무동작·0, 질량 합, radial 질량 비례·ignore 표지, 중력 AND,
-// 이동 컴포넌트식 호출.
+// setter·getter와 장면 값, 루트 body 형상이 없을 때 값만 바꿈, 물리 상태가 없을 때 무동작·0·경고
+// 없음, body 전환과 경고 판정, 재생성 뒤 에셋 값, 질량 합, radial 질량 비례·ignore 표지, 중력
+// AND, 이동 컴포넌트식 호출, 뼈 이름 body handle.
 #include "RagdollTestSupport.h"
+
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 
 namespace rocks::test::skeletal_mesh_physics_route_tests_file {
 
@@ -30,6 +34,11 @@ constexpr float RootOverrideMass = 5.0f;
 constexpr float RouteDamping = 0.5f;
 constexpr float RouteMassScale = 2.0f;
 constexpr float RouteMaxAngularDegrees = 90.0f;
+// 루트 body만 크게 감쇠해 arm과 속도가 갈리게 하는 값(1/s)과 그 판정 비율이다.
+constexpr float HighDamping = 10.0f;
+constexpr double DampedRatio = 0.9;
+// 질량 중심 이동(cm)이다.
+constexpr double CenterOfMassOffset = 1.0;
 // 감쇠·적분 오차를 넘는 상대 허용 오차다.
 constexpr double SpeedTolerance = 0.02;
 
@@ -45,6 +54,25 @@ PhysicsBodyHandle BodyOf(Ragdoll& rig, ObjectHandle mesh, int32 body) noexcept {
     });
     return handle;
 }
+
+// 잘못된 물리 호출 경고(PrimitiveComponent::WarnInvalidPhysicsOperation)의 진단 코드별 수다.
+class RouteWarnings final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        const StringView message(event.message);
+        if (message.Contains("(PhysicsOperationWithoutSimulation)",
+                             StringComparison::CaseSensitive)) {
+            ++withoutSimulation;
+        } else if (message.Contains("(StaticComponentMoved)", StringComparison::CaseSensitive)) {
+            ++notMovable;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 withoutSimulation = 0;
+    uint32 notMovable = 0;
+};
 
 // 중력이 없고 constraint가 없는 래그돌이다. arm·root body 질량은 서로 다르다.
 ObjectHandle SpawnFloating(Ragdoll& rig) noexcept {
@@ -141,8 +169,36 @@ TEST(SkeletalPhysics_RouteRootBodySettings) {
     });
 }
 
-// 질량 합은 handle이 있는 body 전부다. 루트 body handle이 없으면 body 값 setter는 무동작, getter는
-// 0·거짓이고 힘·속도는 무시된다(UE GetBodyInstance() null). 물리 상태가 없으면 질량도 0이다.
+// 감쇠·질량 중심 setter는 장면의 루트 body에만 닿는다(다른 body는 그대로다).
+TEST(SkeletalPhysics_RouteSettingsReachSceneRootBody) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnFloating(rig);
+    REQUIRE(!mesh.IsNull());
+    const PhysicsBodyHandle root = BodyOf(rig, mesh, RootBody);
+    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
+    const Vec3d rootCenter = rig.Read(root).centerOfMass;
+    const Vec3d armCenter = rig.Read(arm).centerOfMass;
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        component.SetSimulatePhysics(true);
+        component.SetLinearDamping(HighDamping);
+        component.SetCenterOfMass(Vec3d(0.0, 0.0, CenterOfMassOffset));
+    });
+    CHECK(Near(rig.Read(root).centerOfMass.z, rootCenter.z + CenterOfMassOffset));
+    CHECK(Near(rig.Read(arm).centerOfMass.z, armCenter.z));
+
+    rig.Scene().SetBodyLinearVelocity(root, Vec3d(SetSpeed, 0.0, 0.0), false);
+    rig.Scene().SetBodyLinearVelocity(arm, Vec3d(SetSpeed, 0.0, 0.0), false);
+    rig.Frames(1);
+    const double rootSpeed = rig.Read(root).linearVelocity.x;
+    const double armSpeed = rig.Read(arm).linearVelocity.x;
+    CHECK(rootSpeed < armSpeed * DampedRatio);
+    CHECK(NearSpeed(armSpeed, SetSpeed));
+}
+
+// 질량 합은 handle이 있는 body 전부다. 루트 body 형상이 없어 handle만 비면 body 값은 있어 setter가
+// 값만 바꾸고 getter는 그 값이며(UE body instance는 있고 장면 body만 없다), 힘·속도는 무시된다.
+// 물리 상태가 없으면 body 값이 없어 setter는 무동작, getter는 0이다(UE GetBodyInstance() null).
 TEST(SkeletalPhysics_RouteWithoutRootBody) {
     Ragdoll rig;
     REQUIRE(rig.ready);
@@ -161,9 +217,9 @@ TEST(SkeletalPhysics_RouteWithoutRootBody) {
         CHECK(Near(component.GetMass(), expectedMass));
 
         component.SetLinearDamping(RouteDamping);
-        CHECK(component.GetLinearDamping() == 0.0f);
-        CHECK(component.GetMassScale() == 0.0f);
-        CHECK(component.GetPhysicsMaxAngularVelocityInDegrees() == 0.0f);
+        CHECK(component.GetLinearDamping() == RouteDamping);
+        CHECK(component.GetMassScale() == 1.0f);
+        CHECK(component.GetPhysicsMaxAngularVelocityInDegrees() > 0.0f);
         CHECK(!component.GetGyroscopicTorqueEnabled());
         CHECK(!component.RigidBodyIsAwake());
         component.AddImpulse(Vec3d(0.0, 0.0, KickSpeed), true);
@@ -185,6 +241,82 @@ TEST(SkeletalPhysics_RouteWithoutRootBody) {
         CHECK(component.GetLinearDamping() == 0.0f);
         component.SetMassScale(RouteMassScale);
         CHECK(component.GetMassScale() == 0.0f);
+    });
+}
+
+// 경고 판정은 루트 body 실행 값이다: body 전환으로 루트 body를 켜면 컴포넌트 표지가 꺼져 있어도
+// 시뮬레이션 경고가 없고, 끄면 있다. 물리 상태가 없으면(body 값 없음) Static 컴포넌트라도 경고하지
+// 않는다(UE는 GetBodyInstance()가 null이면 WarnInvalidPhysicsOperations를 부르지 않는다).
+TEST(SkeletalPhysics_RouteWarningsFollowRootBody) {
+    RouteWarnings warnings;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(warnings));
+    LogInstallScope installed(logs);
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnFloating(rig);
+    const ObjectHandle still = rig.Spawn([](SkeletalMeshComponent& component) noexcept {
+        component.SetMobility(ComponentMobility::Static);
+        CHECK(component.SetCollisionEnabled(CollisionEnabled::NoCollision));
+    });
+    REQUIRE(!mesh.IsNull() && !still.IsNull());
+    (void)logs.Pump();
+    warnings.withoutSimulation = 0;
+    warnings.notMovable = 0;
+
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        component.SetBodySimulatePhysics(Name(), true);
+        CHECK(!component.GetBodySettings().simulatePhysics);
+        component.AddImpulse(Vec3d(0.0, 0.0, KickSpeed), true);
+    });
+    (void)logs.Pump();
+    CHECK(warnings.withoutSimulation == 0u);
+
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        component.SetBodySimulatePhysics(Name(), false);
+        component.AddImpulse(Vec3d(0.0, 0.0, KickSpeed), true);
+    });
+    (void)logs.Pump();
+#if !ROCKS_BUILD_RELEASE
+    CHECK(warnings.withoutSimulation == 1u);
+#else
+    CHECK(warnings.withoutSimulation == 0u);
+#endif
+
+    const uint32 before = warnings.withoutSimulation;
+    rig.Inspect(still, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.PhysicsBodies().IsEmpty());
+        component.AddImpulse(Vec3d(0.0, 0.0, KickSpeed), true);
+        component.SetPhysicsLinearVelocity(Vec3d(SetSpeed, 0.0, 0.0));
+        CHECK(component.GetMass() == 0.0f);
+    });
+    (void)logs.Pump();
+    CHECK(warnings.notMovable == 0u);
+    CHECK(warnings.withoutSimulation == before);
+}
+
+// 물리 상태를 다시 만들면 실행 값은 에셋 값(+ 컴포넌트 겹침)으로 돌아간다(UE body instance를 다시
+// 만든다). body 수와 실행 값 수는 같다.
+TEST(SkeletalPhysics_RouteRecreateRestoresAssetValues) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnFloating(rig);
+    REQUIRE(!mesh.IsNull());
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        const float assetDamping = component.GetLinearDamping();
+        component.SetLinearDamping(RouteDamping);
+        CHECK(component.GetLinearDamping() == RouteDamping);
+
+        CHECK(component.SetCollisionEnabled(CollisionEnabled::NoCollision));
+        CHECK(component.PhysicsBodies().IsEmpty());
+        CHECK(component.GetLinearDamping() == 0.0f);
+        CHECK(component.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics));
+        CHECK(component.PhysicsBodies().Size() == ragdoll_test_support::TestBodies);
+        CHECK(component.GetLinearDamping() == assetDamping);
     });
 }
 
