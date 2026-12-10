@@ -105,6 +105,18 @@ public:
         (void)out_.indices.TryPushBack(base_ + (flip ? b : c));
     }
 
+    // 더한 점이 모두 유한한지다(비유한 컴포넌트 transform — 그 원소만 뺀다).
+    bool WrittenFinite() const noexcept {
+        for (usize i = vertexCount_; i < out_.vertices.Size(); ++i) {
+            const Vec3d& point = out_.vertices[i];
+            if (!math::IsFinite(point.x) || !math::IsFinite(point.y) || !math::IsFinite(point.z)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     void Keep() noexcept {
         kept_ = true;
     }
@@ -121,22 +133,27 @@ private:
     bool kept_ = false;
 };
 
-bool ValidSize(double value) noexcept {
-    return math::IsFinite(value) && value >= 0.0;
+// 크기는 절댓값을 쓴다(물리 body와 같다 — JoltBodyBuild 원소 형상). 비유한이면 거부한다.
+bool FiniteSize(double value) noexcept {
+    return math::IsFinite(value);
 }
 
 Result<void> RejectElement(const char* kind) noexcept {
     Log::Warning(navigation::LogNavigation,
-                 "Navigation geometry skipped a {Kind} element: its size is negative or not finite",
+                 "Navigation geometry skipped a {Kind} element: a size, center or rotation is not "
+                 "finite",
                  StringView(kind, strlen(kind)));
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 Result<void> WriteBox(const BodyShapeElement& element, NavElementWriter& writer) noexcept {
-    const Vec3d& extent = element.halfExtent;
-    if (!ValidSize(extent.x) || !ValidSize(extent.y) || !ValidSize(extent.z)) {
+    if (!FiniteSize(element.halfExtent.x) || !FiniteSize(element.halfExtent.y) ||
+        !FiniteSize(element.halfExtent.z)) {
         return RejectElement("box");
     }
+
+    const Vec3d extent(math::Abs(element.halfExtent.x), math::Abs(element.halfExtent.y),
+                       math::Abs(element.halfExtent.z));
 
     if (auto reserved = writer.Reserve(NavExportBoxVertices, NavExportBoxTriangles); !reserved) {
         return reserved;
@@ -205,9 +222,12 @@ Result<void> WriteRound(double radius, double length, bool capsule,
 // 16변 원기둥이다(Rocks 추가 — UE 형상 원소에 없다). 꼭짓점: 아래 고리 16, 위 고리 16, 아래 중심,
 // 위 중심. 감김은 처음부터 바깥이다.
 Result<void> WriteCylinder(const BodyShapeElement& element, NavElementWriter& writer) noexcept {
-    if (!ValidSize(element.radius) || !ValidSize(element.halfHeight)) {
+    if (!FiniteSize(element.radius) || !FiniteSize(element.halfHeight)) {
         return RejectElement("cylinder");
     }
+
+    const double radius = math::Abs(element.radius);
+    const double halfHeight = math::Abs(element.halfHeight);
 
     if (auto reserved = writer.Reserve(NavExportCylinderVertices, NavExportCylinderTriangles);
         !reserved) {
@@ -215,17 +235,16 @@ Result<void> WriteCylinder(const BodyShapeElement& element, NavElementWriter& wr
     }
 
     for (uint32 level = 0; level < 2; ++level) {
-        const double z = level == 0 ? -element.halfHeight : element.halfHeight;
+        const double z = level == 0 ? -halfHeight : halfHeight;
         for (uint32 side = 0; side < NavExportRoundSides; ++side) {
             const double angle =
                 math::TwoPi<double> * static_cast<double>(side) / NavExportRoundSides;
-            writer.Point(
-                Vec3d(element.radius * math::Cos(angle), element.radius * math::Sin(angle), z));
+            writer.Point(Vec3d(radius * math::Cos(angle), radius * math::Sin(angle), z));
         }
     }
 
-    writer.Point(Vec3d(0.0, 0.0, -element.halfHeight));
-    writer.Point(Vec3d(0.0, 0.0, element.halfHeight));
+    writer.Point(Vec3d(0.0, 0.0, -halfHeight));
+    writer.Point(Vec3d(0.0, 0.0, halfHeight));
     const uint32 top = NavExportRoundSides;
     const uint32 bottomCenter = NavExportRoundSides * 2;
     const uint32 topCenter = bottomCenter + 1;
@@ -318,10 +337,9 @@ Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const T
     }
 
     auto rotation = element.rotation.TryNormalize();
-    if (!rotation) {
-        Log::Warning(navigation::LogNavigation,
-                     "Navigation geometry skipped an element: its rotation is invalid");
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    if (!rotation || !math::IsFinite(element.center.x) || !math::IsFinite(element.center.y) ||
+        !math::IsFinite(element.center.z)) {
+        return RejectElement("collision");
     }
 
     NavElementWriter writer(out, toWorld, element.center, rotation.Value());
@@ -331,23 +349,36 @@ Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const T
         written = WriteBox(element, writer);
         break;
     case BodyGeometryKind::Sphere:
-        written = ValidSize(element.radius) ? WriteRound(element.radius, 0.0, false, writer)
-                                            : RejectElement("sphere");
+        written = FiniteSize(element.radius)
+                      ? WriteRound(math::Abs(element.radius), 0.0, false, writer)
+                      : RejectElement("sphere");
         break;
-    case BodyGeometryKind::Capsule:
-        // Rocks halfHeight는 반구를 포함한다(UE Length = 2(halfHeight − radius)).
-        written = ValidSize(element.radius) && ValidSize(element.halfHeight)
-                      ? WriteRound(element.radius,
-                                   math::Max(0.0, 2.0 * (element.halfHeight - element.radius)),
-                                   true, writer)
-                      : RejectElement("capsule");
+    case BodyGeometryKind::Capsule: {
+        // Rocks halfHeight는 반구를 포함한다(UE Length = 2(halfHeight − radius)). 반경은 반높이를
+        // 넘지 않는다(물리 body와 같다).
+        if (!FiniteSize(element.radius) || !FiniteSize(element.halfHeight)) {
+            written = RejectElement("capsule");
+            break;
+        }
+
+        const double halfHeight = math::Abs(element.halfHeight);
+        const double radius = math::Min(math::Abs(element.radius), halfHeight);
+        written = WriteRound(radius, 2.0 * (halfHeight - radius), true, writer);
         break;
+    }
     case BodyGeometryKind::Cylinder:
         written = WriteCylinder(element, writer);
         break;
     default:
         written = WriteSurface(element, physics, writer);
         break;
+    }
+
+    if (written && !writer.WrittenFinite()) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation geometry skipped an element: the component transform gives "
+                     "non-finite points");
+        written = Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (written) {
@@ -370,6 +401,11 @@ Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
     Array<ObjectHandle> components(NavigationAllocator());
     BodyGeometry geometry(NavigationAllocator());
     for (const ObjectHandle actor : actors) {
+        // 파괴 요청된 Actor·컴포넌트는 정리 단계 전에도 빠진다(UE는 Destroy 때 등록을 푼다).
+        if (world.IsPendingDestroy(actor)) {
+            continue;
+        }
+
         auto count = world.GetComponents(actor, Span<ObjectHandle>());
         if (!count) {
             continue;
@@ -381,6 +417,10 @@ Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
 
         (void)world.GetComponents(actor, components.View());
         for (const ObjectHandle component : components) {
+            if (world.IsPendingDestroy(component)) {
+                continue;
+            }
+
             // 동적 장애물 Shape는 형상 대신 area modifier다(NV3).
             auto obstacle =
                 world.With<ShapeComponent>(component, [](ShapeComponent& shape) noexcept {

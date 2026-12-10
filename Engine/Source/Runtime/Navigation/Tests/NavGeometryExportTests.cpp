@@ -251,12 +251,23 @@ TEST(NavExport_SkippedAndRejectedElements) {
     REQUIRE(Export(queryOnly, geometry));
     CHECK(geometry.TriangleCount() == NavExportBoxTriangles + NavExportRoundTriangles);
 
-    // 음수·비유한 크기는 거부하고 배열은 그대로다.
+    // 음수 크기는 절댓값이다(물리와 같다).
+    REQUIRE(Export(BodyShapeElement::Sphere(-10.0), geometry));
+    CHECK(geometry.TriangleCount() == NavExportBoxTriangles + 2 * NavExportRoundTriangles);
+
+    // 비유한 크기·center·월드 transform은 그 원소만 거부하고 배열은 그대로다.
     const usize before = geometry.vertices.Size();
     const PhysicsSettings physics;
-    Result<void> negative =
-        AppendBodyElementTriangles(BodyShapeElement::Sphere(-1.0), Transform(), physics, geometry);
-    CHECK(!negative && negative.Error() == ErrorCode::InvalidArgument);
+    BodyShapeElement farAway = BodyShapeElement::Sphere(10.0);
+    farAway.center = Vec3d(platform::PlatformMath::QuietNaN<double>(), 0.0, 0.0);
+    Result<void> badCenter = AppendBodyElementTriangles(farAway, Transform(), physics, geometry);
+    CHECK(!badCenter && badCenter.Error() == ErrorCode::InvalidArgument);
+    const Transform broken(Quatd::Identity(),
+                           Vec3d(platform::PlatformMath::Infinity<double>(), 0.0, 0.0),
+                           Vec3d::One());
+    Result<void> badTransform =
+        AppendBodyElementTriangles(BodyShapeElement::Box(BoxHalf), broken, physics, geometry);
+    CHECK(!badTransform && badTransform.Error() == ErrorCode::InvalidArgument);
     Result<void> infinite = AppendBodyElementTriangles(
         BodyShapeElement::Box(Vec3d(platform::PlatformMath::Infinity<double>(), 1.0, 1.0)),
         Transform(), physics, geometry);
@@ -273,10 +284,13 @@ TEST(NavExport_TransformsAndMirror) {
     const Transform toWorld(turn.Value(), Vec3d(1000.0, 0.0, 50.0), Vec3d(2.0, 1.0, 1.0));
     NavGeometry geometry;
     REQUIRE(Export(box, geometry, toWorld));
+    // scale은 회전 앞(원소 X축)에 걸린다: 90° 뒤 월드 Y 반폭이 2 × BoxHalf.x, X 반폭이 BoxHalf.y다.
     const Vec3d center = toWorld.TransformPoint(box.center);
     for (usize corner = 0; corner < geometry.vertices.Size(); ++corner) {
-        const Vec3d local = geometry.vertices[corner];
-        CHECK(math::Abs(math::Abs(local.z - center.z) - BoxHalf.z) <= ExportTolerance);
+        const Vec3d offset = geometry.vertices[corner] - center;
+        CHECK(math::Abs(math::Abs(offset.x) - BoxHalf.y) <= ExportTolerance);
+        CHECK(math::Abs(math::Abs(offset.y) - 2.0 * BoxHalf.x) <= ExportTolerance);
+        CHECK(math::Abs(math::Abs(offset.z) - BoxHalf.z) <= ExportTolerance);
     }
 
     CHECK(OutwardFrom(geometry, 0, NavExportBoxTriangles, center));
