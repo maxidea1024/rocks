@@ -13,6 +13,7 @@
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <Renderer/RenderSubsurfaceProfileTable.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
@@ -116,7 +117,7 @@ struct RendererMaterialContext {
 // 살린다(RenderMaterialDesc 수명 규칙).
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
-        : textures(allocator), constants(allocator) {
+        : textures(allocator), subsurfaceProfiles(allocator), constants(allocator) {
     }
 
     Span<const material::MaterialParameterInfo> parameters;
@@ -126,6 +127,11 @@ struct RenderMaterial {
     uint32 parameterCollectionCount = 0;
     // Material::referencedTextures 순(복사본)이다.
     Array<RenderTextureRef> textures;
+    // artifact 주인 번호 공간 순 subsurface profile(복사본 — 살아 있는 profile마다 사용자 하나를
+    // 잡는다)과 검증 표 크기, override(null이면 없음 — 있으면 사용자 하나)다(32.6.5절).
+    Array<RenderSubsurfaceProfileId> subsurfaceProfiles;
+    uint32 subsurfaceProfileCount = 0;
+    RenderSubsurfaceProfileId subsurfaceProfileOverride;
     // 고른 artifact(formatArtifacts가 가리키는 artifacts 번호 — 판정 문맥이 없거나 없으면
     // nullptr)다.
     const material::MaterialArtifact* artifact = nullptr;
@@ -159,18 +165,28 @@ public:
     // 오류: 할당 실패(표는 그대로).
     Result<void> Reserve(Span<const RenderMaterialAdd> adds) noexcept;
 
+    // profile 표다(32.6.5절 — 렌더러가 생성 때 준다). 머티리얼이 가리키는 profile의 행을 상수
+    // 입력으로 쓰고 사용자 수를 잡는다. null이면 profile을 가리키는 머티리얼 추가·갱신이
+    // NotFound다. 머티리얼을 넣기 전에 정하고 바꾸지 않는다(잡은 사용자 수가 그 표에 있다).
+    void SetSubsurfaceProfiles(RenderSubsurfaceProfileTable* profiles) noexcept {
+        profiles_ = profiles;
+    }
+
     // 머티리얼을 넣고 판정한다. 오류: InvalidArgument(null id, RenderIdIndexLimit 이상 index,
-    // textures 수가 referencedTextureCount와 다름), AlreadyExists(같은 index가 살아 있음),
+    // textures 수가 referencedTextureCount와 다름, subsurfaceProfiles 수가 subsurfaceProfileCount와
+    // 다름), NotFound(살아 있지 않은 profile·override), AlreadyExists(같은 index가 살아 있음),
     // StaleHandle(그 index의 지난 generation 이하), 할당 실패(표는 그대로). 쿠킹 데이터 손상은
     // 오류가 아니라 자원 Failed(판정 Skip, Log Error 한 번)다.
     Result<void> Add(RenderMaterialId id, const RenderMaterialDesc& desc) noexcept;
 
-    // 파라미터·텍스처를 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id), InvalidArgument
-    // (textures 수가 referencedTextureCount와 다름), 할당 실패(머티리얼은 그대로).
+    // 파라미터·텍스처·profile을 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id),
+    // InvalidArgument(textures 수가 referencedTextureCount와, subsurfaceProfiles 수가 추가 때의
+    // subsurfaceProfileCount와 다름), NotFound(살아 있지 않은 profile·override), 할당
+    // 실패(머티리얼은 그대로).
     Result<void> Update(const RenderMaterialUpdate& update) noexcept;
 
-    // 머티리얼을 지운다. 오류: StaleHandle(살아 있지 않은 id), Busy(section 사용자가 남음 —
-    // 남는다).
+    // 머티리얼을 지우고 잡은 profile 사용자를 놓는다. 오류: StaleHandle(살아 있지 않은 id),
+    // Busy(section 사용자가 남음 — 남는다).
     Result<void> Remove(RenderMaterialId id) noexcept;
 
     // 판정이 Wait인 머티리얼을 다시 판정한다(텍스처 Pending → Ready 등 — 렌더러가 프레임마다
@@ -235,8 +251,20 @@ private:
                     RenderMaterialReason reason) noexcept;
     Result<void> CopyTextures(RenderMaterial& material,
                               Span<const RenderTextureRef> textures) noexcept;
+    // profiles·override가 모두 살아 있는가다(빈 표·null override는 참, profile 표가 없으면 빈 것만
+    // 참).
+    bool ProfilesLive(Span<const RenderSubsurfaceProfileId> profiles,
+                      RenderSubsurfaceProfileId override) const noexcept;
+    // material의 profile 표·override를 바꾸고 사용자 수를 옮긴다(ProfilesLive 전제). 오류: 할당
+    // 실패(그대로).
+    Result<void> ReplaceProfiles(RenderMaterial& material,
+                                 Span<const RenderSubsurfaceProfileId> profiles,
+                                 RenderSubsurfaceProfileId override) noexcept;
 
     Allocator* allocator_;
+    RenderSubsurfaceProfileTable* profiles_ = nullptr;
+    // 상수 평가의 profile 행 입력이다(Evaluate 작업 공간).
+    Array<uint32> profileRows_;
     RendererMaterialContext context_;
     bool hasContext_ = false;
     Array<uint32> generations_;

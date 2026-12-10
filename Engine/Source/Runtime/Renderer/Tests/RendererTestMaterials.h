@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <MaterialSchema/MaterialArtifact.h>
+#include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialFormatArtifact.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
@@ -46,6 +47,10 @@ struct TestMaterialOptions {
     bool usesTexture = false;
     // float4 하나를 이 값으로 채우는 상수 프로그램이다.
     float constant[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+    // subsurface profile 표 크기다(32.6.5절 — 0..3). 0이 아니면 두 번째 float4의 성분 k(< 수)가
+    // profile 번호 k의 행/255이고 성분 [수]가 기본 표지(DefaultSubsurfaceProfileReference)의
+    // 행/255다.
+    uint32 subsurfaceProfiles = 0;
 };
 
 // 쿠킹 머티리얼 하나(Material의 parameters·artifacts·formatArtifacts)다.
@@ -82,6 +87,26 @@ struct TestMaterial {
         artifact.floatVectors = 1;
         ready = ready && artifact.program.TryPushBack(constant).IsOk() &&
                 artifact.constants.TryPushBack(slot).IsOk();
+        if (options.subsurfaceProfiles != 0) {
+            artifact.floatVectors = 2;
+            subsurfaceProfileCount = options.subsurfaceProfiles;
+            for (uint32 index = 0; index <= options.subsurfaceProfiles; ++index) {
+                material::MaterialConstantInstruction profile;
+                profile.op = material::MaterialConstantOp::SubsurfaceProfile;
+                profile.components = 1;
+                profile.immediates[material::MaterialConstantTableImmediate] =
+                    index < options.subsurfaceProfiles
+                        ? index
+                        : material::DefaultSubsurfaceProfileReference;
+                material::MaterialConstantSlot profileSlot;
+                profileSlot.vector = 1;
+                profileSlot.firstComponent = static_cast<uint8>(index);
+                profileSlot.components = 1;
+                profileSlot.instruction = static_cast<uint32>(artifact.program.Size());
+                ready = ready && artifact.program.TryPushBack(profile).IsOk() &&
+                        artifact.constants.TryPushBack(profileSlot).IsOk();
+            }
+        }
         if (options.usesCollection) {
             ready = ready && artifact.collections.TryPushBack(0).IsOk();
             collectionCount = 1;
@@ -111,6 +136,7 @@ struct TestMaterial {
         desc.referencedTextureCount = referencedTextureCount;
         desc.parameterCollectionCount = collectionCount;
         desc.textures = textures.View();
+        desc.subsurfaceProfileCount = subsurfaceProfileCount;
         return desc;
     }
 
@@ -120,6 +146,7 @@ struct TestMaterial {
     Array<render::RenderTextureRef> textures;
     uint32 referencedTextureCount = 0;
     uint32 collectionCount = 0;
+    uint32 subsurfaceProfileCount = 0;
     bool ready = false;
 };
 

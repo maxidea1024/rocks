@@ -16,8 +16,8 @@ namespace rocks::render {
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
-      meshes_(allocator), materials_(allocator), scenes_(allocator), gpuScenes_(allocator),
-      instanceIndices_(allocator), instanceCandidates_(allocator),
+      meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator), scenes_(allocator),
+      gpuScenes_(allocator), instanceIndices_(allocator), instanceCandidates_(allocator),
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       lightGrid_(desc.lightGrid), maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator),
       history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
@@ -25,6 +25,7 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       reflectionCaptures_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
       reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
+    materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     // capture cube 크기(30.3절 — sky light와 같은 규칙: 2의 거듭제곱으로 올림, [16, 1024])다.
     bool clamped = false;
     reflectionCaptureResolution_ =
@@ -92,9 +93,19 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return reserved;
     }
 
-    // 23.4절 적용 순서: 머티리얼 추가·갱신 → 메시 추가 → 장면(인스턴스
-    // 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거.
+    if (auto reserved = subsurfaceProfiles_.Reserve(packet.changes.subsurfaceProfileAdds);
+        !reserved) {
+        return reserved;
+    }
+
+    // 23.4절 적용 순서: profile 추가·갱신(32.6.5절) → 머티리얼 추가·갱신 → 메시 추가 →
+    // 장면(인스턴스 제거·추가·변환·플래그·머티리얼 배정) → 메시 제거 → 머티리얼 제거 → profile
+    // 제거.
     const uint64 frame = frameNumber;
+    if (auto updated = AddAndUpdateSubsurfaceProfiles(packet.changes); !updated) {
+        return updated;
+    }
+
     if (auto updated = AddAndUpdateMaterials(packet.changes); !updated) {
         return updated;
     }
@@ -137,6 +148,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.Decals().Apply(packet.changes);
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
+    RemoveSubsurfaceProfiles(packet.changes);
     ApplyMaterialChanges();
     frame_ = frame;
     lastScene_ = packet.scene;
@@ -338,6 +350,57 @@ void Renderer::RemoveMaterials(const SceneChangeList& changes) noexcept {
             ++materialContractViolations_;
             Log::Error(LogRenderer,
                        "Render material remove ignored for material {Index}:{Generation}: {Error}",
+                       id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
+        }
+    }
+}
+
+Result<void> Renderer::AddAndUpdateSubsurfaceProfiles(const SceneChangeList& changes) noexcept {
+    for (const RenderSubsurfaceProfileAdd& add : changes.subsurfaceProfileAdds) {
+        auto added = subsurfaceProfiles_.Add(add.id, add.desc);
+        if (added) {
+            continue;
+        }
+
+        if (added.Error() == ErrorCode::OutOfMemory) {
+            return added;
+        }
+
+        ++materialContractViolations_;
+        Log::Error(LogRenderer,
+                   "Render subsurface profile add ignored for profile {Index}:{Generation}: "
+                   "{Error}",
+                   add.id.slot.index, add.id.slot.generation, ErrorCodeName(added.Error()));
+    }
+
+    for (const RenderSubsurfaceProfileUpdate& update : changes.subsurfaceProfileUpdates) {
+        auto updated = subsurfaceProfiles_.Update(update.id, update.desc);
+        if (updated) {
+            continue;
+        }
+
+        if (updated.Error() == ErrorCode::OutOfMemory) {
+            return updated;
+        }
+
+        ++materialContractViolations_;
+        Log::Error(LogRenderer,
+                   "Render subsurface profile update ignored for profile {Index}:{Generation}: "
+                   "{Error}",
+                   update.id.slot.index, update.id.slot.generation, ErrorCodeName(updated.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+void Renderer::RemoveSubsurfaceProfiles(const SceneChangeList& changes) noexcept {
+    for (const RenderSubsurfaceProfileId id : changes.subsurfaceProfileRemoves) {
+        if (auto removed = subsurfaceProfiles_.Remove(id); !removed) {
+            // Busy = 머티리얼이 쓰는 profile(남는다), StaleHandle = 없는 id.
+            ++materialContractViolations_;
+            Log::Error(LogRenderer,
+                       "Render subsurface profile remove ignored for profile "
+                       "{Index}:{Generation}: {Error}",
                        id.slot.index, id.slot.generation, ErrorCodeName(removed.Error()));
         }
     }

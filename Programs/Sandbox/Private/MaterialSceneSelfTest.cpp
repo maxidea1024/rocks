@@ -1849,8 +1849,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     const render::RenderSceneId idE{3, 3, 0};
     const Material& updated = *content.materials[static_cast<uint32>(TestMaterial::UnlitTexture)];
     const render::RenderMaterialUpdate update{
-        MaterialIdOf(TestMaterial::UnlitTexture), updated.parameters.View(),
-        Span<const render::RenderTextureRef>(&content.swapTexture, 1)};
+        MaterialIdOf(TestMaterial::UnlitTexture),
+        updated.parameters.View(),
+        Span<const render::RenderTextureRef>(&content.swapTexture, 1),
+        {},
+        {}};
     render::RenderHandle exportedDepth;
     render::RenderHandle exportedColor;
     render::RenderHandle exportedSwapped;

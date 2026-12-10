@@ -10,6 +10,7 @@
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
+#include <RenderData/RenderSubsurfaceProfileDesc.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: 머티리얼
@@ -78,6 +79,12 @@ struct RenderInstanceFlagsUpdate {
 };
 
 struct SceneChangeList {
+    // subsurface profile(렌더러 전역 표 — Docs/Design/Renderer 32.6.5절)이다. 추가·갱신은 머티리얼
+    // 추가·갱신 앞, 제거는 머티리얼 제거 뒤에 적용한다(머티리얼이 같은 packet의 새 profile을
+    // 가리키고, 지운 머티리얼이 놓은 profile을 지울 수 있게).
+    Span<const RenderSubsurfaceProfileAdd> subsurfaceProfileAdds;
+    Span<const RenderSubsurfaceProfileUpdate> subsurfaceProfileUpdates;
+    Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
     Span<const RenderMaterialAdd> materialAdds;
     Span<const RenderMaterialUpdate> materialUpdates;
     Span<const RenderMeshAdd> meshAdds;
