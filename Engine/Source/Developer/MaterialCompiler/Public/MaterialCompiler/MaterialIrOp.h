@@ -160,11 +160,16 @@ enum class IrOp : uint8 {
     CustomOutput = 96,
     // 사용자 aggregate 값이다(6.12절 개정 88). 즉시값 [0]은 번역기 aggregate 기록 번호다. 모듈에는
     // 남지 않는다(쓰는 곳이 칸을 읽는다).
-    AggregateRef = 97
+    AggregateRef = 97,
+    // subsurface profile 행 / 255다(Renderer 32.6.5절 — UE `__SubsurfaceProfile<Guid>` 파라미터).
+    // 즉시값 [0]·[1]은 profile asset id(null이면 머티리얼 기본 profile — 쿠킹이 번역 순서 첫
+    // profile 또는 기본 행으로 바꾼다)다. Float 스칼라, 빈도 Uniform, 상수 식 잎(쿠킹이 머티리얼
+    // profile 번호로 바꾼다). 접지 않는다.
+    SubsurfaceProfile = 98
 };
 
 // 연산 수다(마지막 값 + 1).
-inline constexpr uint32 IrOpCount = 98;
+inline constexpr uint32 IrOpCount = 99;
 
 // Pending 자리 값의 종류다.
 enum class IrPendingKind : uint8 {

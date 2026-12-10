@@ -32,6 +32,10 @@ namespace rocks::material::detail {
 
 namespace {
 
+// 속성 에셋 참조 선언이다(Docs/Design/MaterialSystem 19.4.3절 "참조 선언", Renderer 32.6.5절).
+constexpr MaterialAssetReferenceField SubsurfaceProfileReference[] = {
+    {"subsurfaceProfile", MaterialAssetReferenceRole::SubsurfaceProfile}};
+
 constexpr MaterialPinDefinition SurfaceSlabPins[] = {
     MaterialInput("DiffuseAlbedo", MaterialPinType::Float3, "Diffuse Albedo", {},
                   MaterialPinFlags::HideValue),
@@ -367,6 +371,7 @@ constexpr MaterialPinDefinition HairColorPins[] = {
 constexpr MaterialNodeDefinition SurfaceDefinitions[] = {
     MaterialNode("Material.SurfaceSlab")
         .Properties(&GeneratedType<SurfaceSlabProperties>::Schema)
+        .AssetReferences(SubsurfaceProfileReference)
         .Pins(SurfaceSlabPins)
         .Menu("Surface Slab", "Surface", "SubstrateSlabBSDF", "Surface Slab."),
     MaterialNode("Material.SurfaceSimpleClearCoat")
@@ -381,6 +386,7 @@ constexpr MaterialNodeDefinition SurfaceDefinitions[] = {
         .Menu("Surface Hair", "Surface", "SubstrateHairBSDF", "Surface Hair."),
     MaterialNode("Material.SurfaceEye")
         .Properties(&GeneratedType<SurfaceEyeProperties>::Schema)
+        .AssetReferences(SubsurfaceProfileReference)
         .Pins(SurfaceEyePins)
         .Menu("Surface Eye", "Surface", "SubstrateEyeBSDF", "Surface Eye."),
     MaterialNode("Material.SurfaceSingleLayerWater")
@@ -425,12 +431,14 @@ constexpr MaterialNodeDefinition SurfaceDefinitions[] = {
         .Menu("Surface Select", "Surface", "SubstrateSelect", "Surface Select."),
     MaterialNode("Material.SurfaceFromShadingModel")
         .Properties(&GeneratedType<SurfaceFromShadingModelProperties>::Schema)
+        .AssetReferences(SubsurfaceProfileReference)
         .Pins(SurfaceFromShadingModelPins)
         .DynamicPins(&SurfaceFromShadingModelDisplayNames)
         .Menu("Surface From Shading Model", "Surface", "SubstrateShadingModels",
               "Surface From Shading Model."),
     MaterialNode("Material.SurfaceFromAttributes")
         .Properties(&GeneratedType<SurfaceFromAttributesProperties>::Schema)
+        .AssetReferences(SubsurfaceProfileReference)
         .Pins(SurfaceFromAttributesPins)
         .Menu("Surface From Attributes", "Surface", "SubstrateConvertMaterialAttributes",
               "Surface From Attributes."),

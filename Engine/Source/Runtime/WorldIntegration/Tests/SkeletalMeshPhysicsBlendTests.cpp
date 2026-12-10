@@ -339,4 +339,72 @@ TEST(SkeletalPhysics_BlendRefreshesFollowers) {
     CHECK(Near(PoseZ(rig, follower, ArmBone), LiftHeight));
 }
 
+// 물리 상태를 지우면 섞인 pose가 애니메이션 pose로 돌아가고, 다음 Tick들이 미룬 마무리·skinning을
+// 끝낸다.
+TEST(SkeletalPhysics_DestroyRestoresAnimationPose) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnFloating(rig);
+    REQUIRE(!mesh.IsNull());
+    PlaceBody(rig, BodyOf(rig, mesh, ArmBody), BoneSpacing, LiftHeight);
+    rig.Frames(SettleFrames);
+    REQUIRE(Near(PoseZ(rig, mesh, ArmBone), LiftHeight));
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetCollisionEnabled(CollisionEnabled::NoCollision));
+        CHECK(!component.IsEndPhysicsRegistered());
+    });
+    CHECK(Near(PoseZ(rig, mesh, ArmBone), 0.0));
+    rig.Frames(SettleFrames);
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(!component.IsSkinningRefreshPending());
+    });
+    CHECK(Near(PoseZ(rig, mesh, ArmBone), 0.0));
+}
+
+// SkipAllBones면 보통 이동은 kinematic body를 옮기지 않는다(teleport 이동은 시뮬레이션 body가
+// 있으면 옮긴다 — UE).
+TEST(SkeletalPhysics_SkipAllBonesKeepsKinematicBodies) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnFloating(rig);
+    REQUIRE(!mesh.IsNull());
+    const PhysicsBodyHandle root = BodyOf(rig, mesh, RootBody);
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        component.SetKinematicBonesUpdateType(KinematicBonesUpdateToPhysics::SkipAllBones);
+        CHECK(component.MoveComponent(Vec3d(0.0, 0.0, MoveHeight), component.WorldQuaternion(),
+                                      false, nullptr, {}));
+    });
+    rig.Frames(1);
+    CHECK(Near(rig.Read(root).location.z, 0.0));
+
+    MoveOptions teleport;
+    teleport.teleport = TeleportMode::TeleportPhysics;
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.MoveComponent(Vec3d(0.0, 0.0, MoveHeight), component.WorldQuaternion(),
+                                      false, nullptr, teleport));
+    });
+    CHECK(Near(rig.Read(root).location.z, MoveHeight * 2.0));
+}
+
+// 루트 body가 시뮬레이션하면 그 아래 kinematic 뼈의 component 값은 body 자세를 루트 body 기준 새
+// 컴포넌트 transform으로 나타낸 값이다(UE PerformBlendPhysicsBones bSimulatedRootBody 갈래): 루트
+// body를 올린 프레임에는 컴포넌트가 따라 오르고, hand body는 아직 옛 자리라 그만큼 아래에 있다.
+TEST(SkeletalPhysics_KinematicBoneUnderSimulatedRoot) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnFloating(rig);
+    REQUIRE(!mesh.IsNull());
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        component.SetSimulatePhysics(true);
+        CHECK(component.IsSimulatingPhysics() && !component.IsBodySimulating(HandBody));
+    });
+    PlaceBody(rig, BodyOf(rig, mesh, RootBody), 0.0, LiftHeight);
+    rig.Frames(1);
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(Near(component.WorldLocation().z, LiftHeight));
+    });
+    CHECK(Near(PoseZ(rig, mesh, HandBone), -LiftHeight));
+    CHECK(Near(PoseZ(rig, mesh, RootBone), 0.0));
+}
+
 } // namespace rocks::test::skeletal_mesh_physics_blend_tests_file

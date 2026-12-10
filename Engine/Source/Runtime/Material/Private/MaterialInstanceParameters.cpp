@@ -330,13 +330,14 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
     // 주인 에셋이다(Warning Log용).
     AssetId ownerId{};
     // 주인 번호 공간이다(12.10절 MS7a 5항).
-    Array<ObjectHandle> referenced(textures.GetAllocator());
-    Array<ObjectHandle> collections(textures.GetAllocator());
-    if (auto tables = ResolveMaterialReferenceTables(registry, access, resolution.artifactOwner,
-                                                     referenced, collections);
+    MaterialReferenceTables owner(textures.GetAllocator());
+    if (auto tables =
+            ResolveMaterialReferenceTables(registry, access, resolution.artifactOwner, owner);
         !tables) {
         return ResolutionResult::Failure(tables.Error());
     }
+
+    const Array<ObjectHandle>& referenced = owner.textures;
 
     {
         auto lease = registry.Resolve<Material>(access, root);

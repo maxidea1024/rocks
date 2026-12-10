@@ -645,6 +645,12 @@ protected:
         return false;
     }
 
+    // 사본이 바뀌어 pose 상태를 참조 pose로 다시 잡기 직전에 부른다. 파생이 지난 pose에 묶은 값을
+    // 버린다(SkeletalMeshComponent 섞기 전 애니메이션 pose — PhysicsModule 9.5절 PH9d2). 기본은
+    // 무동작이다.
+    virtual void OnPoseStateReset() noexcept {
+    }
+
     // 대기 중인 skinning이 있으면 frame으로 한 번 다시 쓴다(Tick과 같은 차례 셈). 실패는
     // Warning이다.
     void RefreshPendingSkinning(uint64 frame) noexcept;

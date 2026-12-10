@@ -442,6 +442,7 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
 }
 
 Result<void> SkinnedMeshComponent::ResetPoseState() noexcept {
+    OnPoseStateReset();
     // 숨김은 사본을 놓아도 남는다(UE는 해제·재등록에 숨김을 버리지 않는다 — 다시 넣을 때 본 수가
     // 같으면 그대로 쓴다).
     componentSpace_.Clear();

@@ -336,6 +336,10 @@ void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
         return;
     }
 
+    // 평가는 필요 뼈만 쓰므로 섞기 결과를 먼저 애니메이션 pose로 되돌린다(Tick 밖 평가가 섞인 값을
+    // 빠진 뼈에 남겨 다음 섞기의 입력이 되지 않게 — PhysicsModule 9.5절 PH9d2).
+    RestoreAnimationPose();
+
     // binding이 없거나(클립 로드 전·스켈레톤 불일치·가산) forceRefPose면 참조 pose다.
     if (!hasClipBinding_ || !loadedClip_ || forceRefPose_) {
         clipCurves_.Clear();
@@ -365,9 +369,7 @@ void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
     clipPoseApplied_ = true;
     // 새 애니메이션 pose라 섞기 결과는 없어졌다(PhysicsModule 9.5절 PH9d2).
     poseBlended_ = false;
-    MarkSkinningDirty();
-    InvalidateBounds();
-    NotifyChildSocketsChanged();
+    OnPoseWritten();
 
     // 커브(UE allowAnimCurveEvaluation): 이름 순 묶음으로 둔다(morph 갈래가 읽는다). 용량은
     // binding 때 잡았다.
@@ -408,9 +410,7 @@ void SkeletalMeshComponent::RestoreReferencePose() noexcept {
     }
 
     poseBlended_ = false;
-    MarkSkinningDirty();
-    InvalidateBounds();
-    NotifyChildSocketsChanged();
+    OnPoseWritten();
 }
 
 } // namespace rocks

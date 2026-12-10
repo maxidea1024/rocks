@@ -20,6 +20,8 @@
 #include <Material/MaterialGraphReferences.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
+#include <Material/SubsurfaceProfile.generated.h>
+#include <Material/SubsurfaceProfile.h>
 #include <MaterialCompiler/MaterialColorCurveSnapshot.h>
 #include <MaterialCompiler/MaterialCurveAtlasSnapshot.h>
 #include <MaterialCompiler/MaterialGraphSnapshot.h>
@@ -350,6 +352,15 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
 
         reference.object = object.Value();
         return AddAggregate(context, asset, object.Value(), pending);
+    case MaterialAssetReferenceRole::SubsurfaceProfile:
+        // profile 내용은 번역에 들지 않는다(IR은 asset id만 — 행은 등록이 정한다,
+        // Renderer 32.6.5절).
+        if (!type.Value().IsA(TypeIdOf<SubsurfaceProfile>())) {
+            return Result<void>::Success();
+        }
+
+        reference.object = object.Value();
+        return Result<void>::Success();
     }
 
     return Result<void>::Success();

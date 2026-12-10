@@ -2100,6 +2100,7 @@ Result<void> SourceWriter::Surface() noexcept {
         {IrEntry::Surface, "CustomData1", "s.customData1"},
         {IrEntry::Surface, "ShadingModel", "s.shadingModel"},
         {IrEntry::Surface, "AmbientOcclusion", "s.ambientOcclusion"},
+        {IrEntry::Surface, "SubsurfaceProfile", "s.subsurfaceProfile"},
         {IrEntry::Surface, "SurfaceOpacity", "s.opacity"},
         {IrEntry::Opacity, "Opacity", "s.opacity"},
         {IrEntry::OpacityMask, "OpacityMask", "s.opacityMask"},

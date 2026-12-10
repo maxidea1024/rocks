@@ -55,7 +55,7 @@ public:
           userSceneTextureOverrides(allocator), staticSwitchOverrides(allocator),
           staticComponentMaskOverrides(allocator), staticEnumOverrides(allocator),
           traitOverrides(allocator), layerTextures(allocator), layerCollections(allocator),
-          staticPermutation(allocator)
+          layerSubsurfaceProfiles(allocator), staticPermutation(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           layerStack(allocator)
@@ -97,6 +97,10 @@ public:
     // 표 뒤에 사슬(루트 쪽 → 주인)의 이 표를 차례로 이은 것이다(ResolveMaterialReferenceTables).
     ROCKS_PROPERTY() ObjectRefArray<Texture> layerTextures;
     ROCKS_PROPERTY() ObjectRefArray<ParameterCollection> layerCollections;
+    // 같은 규칙의 subsurface profile 표다(Renderer 32.6.5절 — 루트 subsurfaceProfiles와 조상의
+    // 레이어 표에 없는 것). UE는 이 경우 profile 이름이 맞지 않아 기본값이 되는데 Rocks는 번호를
+    // 준다.
+    ROCKS_PROPERTY() ObjectRefArray<SubsurfaceProfile> layerSubsurfaceProfiles;
 
     // static 변형의 쿠킹 데이터다(12.9절 MS6b2 — 에디터 패키지에서는 빈다, 변형이 아니면 쿠킹
     // 패키지에서도 빈다).
@@ -126,10 +130,16 @@ public:
     // TODO(MPQ-VirtualizedGeometry): 가상화 geometry 대체 머티리얼 override.
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
     Optional<material::MaterialAssetReference> virtualizedGeometryOverride;
-    // TODO(MPQ-SubsurfaceProfile): subsurface profile override.
+    // subsurface profile override다(UE bOverrideSubsurfaceProfile·SubsurfaceProfile — Renderer
+    // 32.6.5절). overrideSubsurfaceProfile이 참이면 subsurfaceProfileOverride(null이면 override
+    // 없음 — 부모의 override도 끊는다), 거짓이면 부모
+    // 값이다(ResolveMaterialSubsurfaceProfileOverride). override가 있으면 머티리얼의 모든 profile
+    // 칸과 기본 칸이 그 profile이다(UE MaterialInstance.cpp:301–337).
+    ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", InlineToggle)
+    bool overrideSubsurfaceProfile = false;
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
-                   DisplayName = "Subsurface Profile")
-    Optional<material::MaterialAssetReference> subsurfaceProfileOverride;
+                   EnableIf = "overrideSubsurfaceProfile", DisplayName = "Subsurface Profile")
+    ObjectRef<SubsurfaceProfile> subsurfaceProfileOverride;
     // TODO(MPQ-SpecularProfile): specular profile override.
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides",
                    DisplayName = "Specular Profile")

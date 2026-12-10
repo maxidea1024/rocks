@@ -22,6 +22,7 @@
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
+#include <World/Physics/BodyForce.h>
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
@@ -422,7 +423,7 @@ public:
 
     // 뼈 이름의 body handle이다(UE GetBodyInstance). None이면 루트 body다. 물리 상태·body가
     // 없으면 빈 handle이다.
-    PhysicsBodyHandle GetBodyHandle(Name bone) const noexcept;
+    PhysicsBodyHandle GetBodyHandle(Name bone) const noexcept override;
 
     // 뼈 이름의 physics asset body 번호다(UE FindBodyIndex — 물리 상태와 상관없다). physics
     // asset이 없거나 그 뼈의 body가 없으면 NoPhysicsBody다.
@@ -467,6 +468,37 @@ public:
 
     // 루트 body가 시뮬레이션하는지다(UE GetBodyInstance() — 루트 body, 9.5절 8).
     bool IsSimulatingPhysics() const noexcept override;
+
+    // --- PrimitiveComponent 경로(9.5절 8 — PH9d3a, SkeletalMeshPhysicsBodies.cpp) ---
+    //
+    // 컴포넌트 단위 body API(힘·속도·깨움·body 값 setter·getter)는 루트 body로 간다(UE
+    // GetBodyInstance()). 아래는 UE가 모든 body로 넓히는 재정의다.
+    //
+    // 사용 예:
+    //   if (mesh.IsSimulatingPhysics()) {
+    //       mesh.AddImpulse(push * mesh.GetMass());   // 루트 body에 준다
+    //   }
+    //   mesh.AddRadialImpulse(blast, 500.0, 300.0, RadialFalloff::Constant);   // 모든 body
+
+    // handle이 있는 body 질량(kg)의 합이다(UE USkeletalMeshComponent::GetMass — 경고 없음).
+    float GetMass() const noexcept override;
+
+    // 시뮬레이션 중인 body마다 radial 충격량을 준다(UE). velocityChange면 strength 그대로, 아니면
+    // strength × body 질량 ÷ 전체 질량이라 모든 body가 같은 속도 변화를 받는다.
+    // ignoreRadialImpulse면 무시한다.
+    void AddRadialImpulse(const Vec3d& origin, double radius, double strength,
+                          RadialFalloff falloff, bool velocityChange = false) noexcept override;
+
+    // AddRadialImpulse와 같은 나눔으로 radial 힘을 준다(UE). ignoreRadialForce면 무시한다.
+    void AddRadialForce(const Vec3d& origin, double radius, double strength, RadialFalloff falloff,
+                        bool accelerationChange = false) noexcept override;
+
+    // 컴포넌트 값을 바꾸고 body마다 (enable && 에셋 body 중력)을 넣는다(UE — 에셋에서 끈 body는
+    // 켜지지 않는다). 값이 바뀐 body만 장면에 넣는다.
+    void SetEnableGravity(bool enable) noexcept override;
+
+    // 컴포넌트 값이다(UE USkeletalMeshComponent::IsGravityEnabled — body 값이 아니다).
+    bool IsGravityEnabled() const noexcept override;
 
     // 모든 body를 종류와 상관없이 전환한다(UE SetAllBodiesSimulatePhysics).
     void SetAllBodiesSimulatePhysics(bool simulate) noexcept;
@@ -568,8 +600,20 @@ protected:
     void OnTransformUpdated() noexcept override;
     // teleport 이동이면 physicsTeleported를 낸다.
     void OnMoveCompleted(TeleportMode teleport) noexcept override;
-    // 섞기가 있고 end physics에 등록돼 있으면 skinning을 end physics로 미룬다.
-    bool DefersSkinningRefresh() const noexcept override;
+    // Tick 앞에서 정한 값이다: 섞기가 있고 end physics에 등록돼 있으면 skinning·bounds·소켓 통지를
+    // end physics 마무리로 미룬다(UE PostAnimEvaluation이 FinalizeAnimationUpdate를 미룸).
+    bool DefersSkinningRefresh() const noexcept override {
+        return poseFinalizeDeferred_;
+    }
+
+    // 사본이 바뀌면 섞기 전 애니메이션 pose를 버린다(옛 메시 pose를 새 pose 위에 되돌리지 않는다).
+    void OnPoseStateReset() noexcept override;
+
+    // 컴포넌트 단위 body API의 대상은 루트 body와 그 실행 값이다(9.5절 8). 루트 body handle이
+    // 없으면(물리 상태 없음 포함) 빈 handle·null이다.
+    PhysicsBodyHandle RootPhysicsBody() const noexcept override;
+    BodySettings* RootBodySettings() noexcept override;
+    const BodySettings* RootBodySettings() const noexcept override;
 
 private:
     // ForEachBodyBelow의 판정 값이다.
@@ -592,6 +636,9 @@ private:
     bool CollisionHasPhysics() const noexcept;
     // 루트 body 장면 자세 기준 컴포넌트 transform을 다시 잰다(UE SetRootBodyIndex).
     void MeasureTransformToRoot() noexcept;
+    // 시뮬레이션 중인 body마다 radial 충격량·힘을 질량 비례로 나눠 준다(UE AddRadialImpulse·
+    // AddRadialForce의 공통 몫). force.strength는 컴포넌트 전체 세기다.
+    void ApplyRadialToBodies(const BodyForce& force) noexcept;
     // 루트 body가 시뮬레이션 중이면 MeasureTransformToRoot를 부른다.
     void MeasureTransformToRootIfSimulating() noexcept;
     bool IsRootBodyAwake() const noexcept;
@@ -605,6 +652,12 @@ private:
     bool BlendPhysicsBones() noexcept;
     // 섞기 결과가 올라가 있으면 애니메이션 pose로 되돌린다(skinning·bounds·소켓 갱신).
     void RestoreAnimationPose() noexcept;
+    // pose를 쓴 뒤 부른다: skinning을 표시하고, 마무리를 미루는 중이 아니면 bounds·소켓 자식을
+    // 바로 갱신한다(미루는 중이면 end physics 마무리가 한다 — 소켓 자식 body가 step 동안 섞기 전
+    // pose로 가지 않게).
+    void OnPoseWritten() noexcept;
+    // 미룬 마무리를 한다(UE FinalizeAnimationUpdate — skinning·소켓 자식·overlap·bounds·follower).
+    void FinalizeDeferredPose() noexcept;
     // 단일 노드 시간 진행·평가·이벤트다(OnPoseTick 본문 — SkeletalMeshClipPlayback.cpp).
     void TickSingleNodePose(const TickContext& context) noexcept;
     // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
@@ -791,6 +844,9 @@ private:
     ROCKS_NATIVE() Array<float> bodyWeights_;
     ROCKS_NATIVE() Array<bool> bodySimulating_;
     ROCKS_NATIVE() Array<Vec3d> bodyScales_;
+    // body마다 실행 값(UE body instance 값)이다. 생성 때 body 값에 컴포넌트 값을 겹친 값이고
+    // handle이 없는 body는 기본값이다. simulatePhysics는 body 전환과 함께 바꾼다(9.5절 PH9d3a).
+    ROCKS_NATIVE() Array<BodySettings> bodyInstanceSettings_;
     ROCKS_NATIVE() Array<PhysicsConstraintHandle> constraints_;
     ROCKS_NATIVE() double constraintScale_ = 1.0;
     ROCKS_NATIVE() int32 rootBody_ = NoPhysicsBody;
@@ -807,8 +863,8 @@ private:
     ROCKS_NATIVE() Array<Transform3d> blendWorld_;
     ROCKS_NATIVE() Array<bool> blendWorldReady_;
     ROCKS_NATIVE() bool endPhysicsRegistered_ = false;
-    // 마지막 Tick frame이다(end physics skinning 번호).
-    ROCKS_NATIVE() uint64 poseFrame_ = 0;
+    // 이번 Tick이 마무리를 end physics로 미뤘는지다(Tick 앞에서 정한다 — 9.5절 6).
+    ROCKS_NATIVE() bool poseFinalizeDeferred_ = false;
 };
 
 } // namespace rocks

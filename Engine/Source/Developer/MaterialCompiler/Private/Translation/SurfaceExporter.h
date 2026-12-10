@@ -75,6 +75,8 @@ private:
                             SurfaceRecord& out) noexcept;
     // 칸 하나의 기본값이다(Select가 한쪽만 쓴 칸을 채운다 — DefaultSurfaceAttributes).
     IrValueId FieldDefault(SurfaceField field) noexcept;
+    // 머티리얼 기본 subsurface profile 값이다(null asset id — 쿠킹이 기본 행으로 바꾼다).
+    IrValueId DefaultProfile() noexcept;
 
     Translator& translator_;
     LoweringContext& context_;

@@ -404,21 +404,56 @@ TEST(MaterialSurface_UnsupportedShadingModel) {
     CHECK(HasMessage(out, "Shading model is not supported: PreintegratedSkin"));
 }
 
-// 선행 없는 것: 값이 있는 subsurfaceProfile 속성, Toon 노드, Unlit 색 투과는 그 노드의 늦은
-// 진단이다.
+// 고전 subsurface profile(Renderer 32.6.5절): SubsurfaceProfile 모델은 노드 profile, 비었으면
+// 머티리얼 기본(null asset id — UE bSupportDefaultSSSProfile)이고, profile을 읽지 않는 모델은
+// profile 칸을 내지 않는다.
+TEST(MaterialSurface_ClassicSubsurfaceProfile) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const Guid asset{0x50524f46ull, 1};
+    const ShadingModelPreset presets[] = {ShadingModelPreset::SubsurfaceProfile,
+                                          ShadingModelPreset::SubsurfaceProfile,
+                                          ShadingModelPreset::DefaultLit};
+    const Guid profiles[] = {asset, Guid{}, asset};
+    for (usize index = 0; index < 3; ++index) {
+        GraphFixture fixture(env);
+        SurfaceFromShadingModelProperties properties;
+        properties.shadingModelOverride = presets[index];
+        properties.subsurfaceProfile.assetId = AssetId{profiles[index]};
+        const Guid preset = fixture.Add("Material.SurfaceFromShadingModel", env.Save(properties));
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out));
+        REQUIRE(out.succeeded);
+        const IrResult* result = FindEntry(out, IrEntry::Surface, "SubsurfaceProfile");
+        if (presets[index] == ShadingModelPreset::DefaultLit) {
+            CHECK(result == nullptr);
+            continue;
+        }
+
+        REQUIRE(result != nullptr);
+        const IrValue& value = ValueOf(out, result->value);
+        CHECK(value.op == IrOp::SubsurfaceProfile);
+        CHECK(value.immediate[0] == profiles[index].high);
+        CHECK(value.immediate[1] == profiles[index].low);
+    }
+
+    // 생성 원문은 profile 칸을 SurfaceAttributes에 쓴다.
+    GraphFixture written(env);
+    SurfaceFromShadingModelProperties properties;
+    properties.shadingModelOverride = ShadingModelPreset::SubsurfaceProfile;
+    const Guid preset = written.Add("Material.SurfaceFromShadingModel", env.Save(properties));
+    written.Connect(preset, "Result", OutputNodeId, "Surface");
+    MaterialTranslation out(env.allocator);
+    MaterialGeneratedSource source(env.allocator);
+    REQUIRE(Generate(written, Traits(), out, source));
+    CHECK(HasText(source.text.View(), "s.subsurfaceProfile = "));
+}
+
+// 선행 없는 것: Toon 노드, Unlit 색 투과는 그 노드의 늦은 진단이다.
 TEST(MaterialSurface_PrerequisiteMissing) {
     TranslatorEnv env;
     REQUIRE(env.ready);
-    GraphFixture profile(env);
-    SurfaceFromShadingModelProperties properties;
-    properties.shadingModelOverride = ShadingModelPreset::SubsurfaceProfile;
-    properties.subsurfaceProfile.assetId = AssetId{Guid{0x50524f46ull, 1}};
-    const Guid preset = profile.Add("Material.SurfaceFromShadingModel", env.Save(properties));
-    profile.Connect(preset, "Result", OutputNodeId, "Surface");
-    MaterialTranslation profiled(env.allocator);
-    REQUIRE(Translate(profile, Traits(), profiled));
-    CHECK(HasOnlyErrorAt(profiled, MaterialDiagnosticCode::PrerequisiteMissing, preset));
-
     GraphFixture toon(env);
     const Guid node = toon.Add("Material.SurfaceToon");
     toon.Connect(node, "Result", OutputNodeId, "Surface");

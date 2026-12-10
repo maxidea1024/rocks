@@ -82,8 +82,6 @@ MaterialPrerequisite BlendModePrerequisite(BlendMode mode) noexcept {
 Result<void> CollectUsedPrerequisites(const MaterialBase& base,
                                       Array<MaterialPrerequisiteUse>& out) noexcept {
     const Use uses[] = {
-        {!base.subsurfaceProfiles.IsEmpty(), MaterialPrerequisite::SubsurfaceProfile,
-         "subsurfaceProfiles"},
         {!base.specularProfiles.IsEmpty(), MaterialPrerequisite::SpecularProfile,
          "specularProfiles"},
         {!base.toonProfiles.IsEmpty(), MaterialPrerequisite::ToonShading, "toonProfiles"},
@@ -155,8 +153,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
         {HasOverride(instance.virtualizedGeometryOverride),
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
         {displacement, MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
-        {HasOverride(instance.subsurfaceProfileOverride), MaterialPrerequisite::SubsurfaceProfile,
-         "subsurfaceProfileOverride"},
         {HasOverride(instance.specularProfileOverride), MaterialPrerequisite::SpecularProfile,
          "specularProfileOverride"},
         {HasOverride(instance.toonProfileOverride), MaterialPrerequisite::ToonShading,
