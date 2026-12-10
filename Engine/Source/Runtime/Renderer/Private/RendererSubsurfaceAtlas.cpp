@@ -52,8 +52,24 @@ Result<void> RendererGpu::PrepareSubsurfaceProfileAtlas(graphics::Device& device
             return Result<void>::Success();
         }
 
-        // 지난 그래프가 실패해 텍스처가 없다 — 같은 값으로 다시 만든다.
-        Log::Warning(LogRenderer, "Subsurface profile atlas texture failed; it is recreated");
+        // 지난 그래프가 실패해 텍스처가 없거나 handle을 읽지 못했다 — 같은 값으로 다시 만든다.
+        if (state) {
+            Log::Warning(LogRenderer,
+                         "Subsurface profile atlas texture failed in its graph; it is recreated");
+        } else {
+            Log::Warning(LogRenderer,
+                         "Subsurface profile atlas handle state is unreadable ({Error}); the "
+                         "texture is recreated",
+                         ErrorCodeName(state.Error()));
+        }
+    }
+
+    // 옛 handle을 넘길 자리를 그래프에 무엇을 더하기 전에 잡는다(export 뒤에는 실패하지 않는다).
+    const RenderHandle previous = buffers.subsurfaceAtlas;
+    if (!previous.IsNull()) {
+        if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 1); !reserved) {
+            return reserved;
+        }
     }
 
     graphics::TextureDesc desc;
@@ -69,14 +85,6 @@ Result<void> RendererGpu::PrepareSubsurfaceProfileAtlas(graphics::Device& device
     if (auto uploaded = graph.UploadTexture(texture.Value(), 0, AsBytes(subsurfaceAtlas_.Values()));
         !uploaded) {
         return uploaded;
-    }
-
-    // 옛 handle을 넘길 자리를 export 전에 잡는다(export 뒤에는 실패하지 않는다).
-    const RenderHandle previous = buffers.subsurfaceAtlas;
-    if (!previous.IsNull()) {
-        if (auto reserved = retired.TryEnsureCapacity(retired.Size() + 1); !reserved) {
-            return reserved;
-        }
     }
 
     auto exported = graph.ExportTexture(texture.Value());
