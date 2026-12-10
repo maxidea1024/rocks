@@ -125,8 +125,8 @@ TEST(PrefabPlacement_DuplicateReissuesInstanceAndDerivedIds) {
         auto save = scene.author->SpawnActor<SaveActor>(params);
         REQUIRE(save);
         const ObjectHandle roots[] = {scene.authored, save.Value()};
-        REQUIRE(SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.author, roots,
-                           PrefabNodeGuids{}, FixedId(PrefabId)));
+        REQUIRE(SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.author,
+                           MakePrefabBodySaveInput(roots), FixedId(PrefabId)));
     }
 
     Guid keeperEntity;

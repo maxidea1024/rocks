@@ -57,8 +57,8 @@ bool LinkHolder(ResolveScene& scene, uint64 id) noexcept {
     }
 
     const ObjectHandle roots[] = {actor.Value()};
-    return SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.world, roots,
-                      PrefabNodeGuids{}, FixedId(id))
+    return SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.world,
+                      MakePrefabBodySaveInput(roots), FixedId(id))
                .IsOk() &&
            scene.AddNested(id, LeafFirst, FirstInstance);
 }

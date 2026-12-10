@@ -356,8 +356,9 @@ SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype
 // 열 수 없다).
 //
 // 오류: 원형 없음·nodes 길이 다름 InvalidArgument, 편집 World가 아니거나 PrefabWorld 구성이
-// Editor가 아님 Unsupported(해석 전), 원형 경로 표에 항등이 아닌 중첩 transform이 있음
-// Unsupported와 Error 로그(편집기 중첩 열기는 PF6e — Docs/Design/Prefab 15.27절), 원형 구성이
+// Editor가 아님 Unsupported(해석 전), 펼친 원형(경로 행이 둘 이상 — 중첩이 있음)
+// Unsupported와 Error 로그(구성 prefab은 OpenPrefabAssetForEditing이 연다 — Docs/Design/Prefab
+// 15.29.3절), 원형 구성이
 // PrefabWorld와 다름 InvalidArgument, 같은 Entity
 // ID(Actor NodeGuid)가 이미 World에 있음 AlreadyExists, 그 밖은 SpawnPrefabArchetype과 같다.
 ROCKS_PREFAB_API Result<PrefabSpawnResult>

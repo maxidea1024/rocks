@@ -113,6 +113,46 @@ CollectPrefabResolveInput(const PrefabResolveSources& sources, PrefabArchetypeCa
                           ClassDefaultsConfiguration configuration, AssetId root,
                           PrefabResolveInput& out, AssetDiagnostic* failure = nullptr) noexcept;
 
+// 머리 걷기의 뿌리 입력이다(저장할 새 칸 — 패키지 객체가 아니다, Docs/Design/Prefab 15.29.3절).
+// 가리키는 값이 살아 있는 동안 쓴다. overrides가 null이면 빈 집합이다. contentRevision은 키 계산
+// 입력일 뿐이다(저장 전이라 아직 세지 않았으면 0이어도 된다 — 판정에는 쓰지 않는다).
+struct PrefabChainRoot {
+    AssetId asset{};
+    ContentHash contentRevision{};
+    uint32 objectCount = 0;
+    Span<const WorldBodyType> bodyTypes;
+    Span<const WorldBodySubobject> bodySubobjects;
+    AssetId base{};
+    const PrefabOverrideSet* overrides = nullptr;
+    Span<const PrefabPlacement> nested;
+};
+
+// 저장 전 순환·깊이·노드 수 판정이다(Docs/Design/Prefab 15.29.3절 7 — CollectPrefabResolveInput의
+// 1단계 머리 걷기만). 뿌리 머리는 root 값이고(공급으로 읽지 않는다), 자식은 sources로 읽는다.
+// 자식이 root.asset에 다시 닿으면 뿌리가 스택에 있으므로 순환이다(저장할 새 칸으로 판정 — 패키지에
+// 있는 옛 칸이 아니다). 입력 복사(2단계 — 패키지 bulk 읽기)·키 메모·캐시는 없다(호출자 캐시를
+// 바꾸지 않는다). Game 스레드 전용이다(sources). 실패하면 Error 로그를 남긴다. failure는 들어올 때
+// 비운다.
+//
+// 사용 예(편집기 저장):
+//   PrefabChainRoot root{asset, ContentHash{}, objectCount, types, subobjects, base, &overrides,
+//                        nested.View()};
+//   if (auto checked = CheckPrefabResolveChain(sources, allocator, types, configuration, root,
+//                                              failure);
+//       !checked) {
+//       return checked;   // PrefabCycle은 CorruptData — 저장이 InvalidArgument로 바꾼다
+//   }
+//
+// 오류(failure 진단): sources.with null·root.asset 빔 InvalidArgument, CollectPrefabResolveInput
+// 1단계의 오류(공급 실패 PrefabMissingBase·PrefabMissingNested, 손상 CorruptPackage, 자식의
+// ValidatePrefabComposition 오류, 순환 CorruptData·PrefabCycle, 깊이 CapacityExceeded·
+// PrefabDepthExceeded, 노드 추정 CapacityExceeded·PrefabNodeLimit, 키 계산 오류), 할당 실패.
+ROCKS_PREFAB_API Result<void> CheckPrefabResolveChain(const PrefabResolveSources& sources,
+                                                      Allocator& allocator, TypeRegistry& types,
+                                                      ClassDefaultsConfiguration configuration,
+                                                      const PrefabChainRoot& root,
+                                                      AssetDiagnostic* failure = nullptr) noexcept;
+
 // 펼치기 결과다(15.16·15.20절). root는 뿌리 원형, resolved는 이 해석이 새로 만든 원형 전부(해석
 // 순서 — 자식 먼저, 뿌리가 마지막, 캐시에 넣을 몫)다. 뿌리가 캐시 원형이면 resolved는 비었다.
 struct PrefabResolveOutput {

@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Prefab/PrefabAsset.h>
 #include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabRevision.h>
 #include <WorldBody/WorldBody.h>
 
 // 프리팹 원형 본문 인코딩과 노드 정보 검증이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md
@@ -99,24 +100,28 @@ struct PrefabNormalizedRevision {
 };
 
 // roots 본문의 contentRevision이다(11.4절 정규화 — 저장과 복제가 함께 쓴다): self를 가리키는
-// Soft 값을 PrefabSelfReference로 바꿔 EncodePrefabBody로 인코딩하고, 그 byte와 nodeInfo를
-// ComputePrefabContentRevision으로 센다. expectedNodeInfo가 비어 있지 않으면 인코딩한 nodeInfo가
-// 그와 같아야 한다(저장 — 처음 인코딩의 노드 정보, 복제 — 원본 노드 정보). 소유 스레드 전용이다.
-// failure는 들어올 때 비운다.
+// Soft 값을 PrefabSelfReference로 바꿔 EncodePrefabBody로 인코딩하고, 그 byte와 nodeInfo와
+// composition(variant·중첩 칸 — Docs/Design/Prefab 15.12절 v2)을 ComputePrefabContentRevision으로
+// 센다(composition의 Name은 objects.Names()로 읽는다 — 집합의 Name이 발급된 pool이어야 한다).
+// expectedNodeInfo가 비어 있지 않으면 인코딩한 nodeInfo가 그와 같아야 한다(저장 — 처음 인코딩의
+// 노드 정보, 복제 — 원본 노드 정보). 소유 스레드 전용이다. failure는 들어올 때 비운다.
 //
 // 사용 예(복제 — 원본 본문이 지금 코드로 같은 byte가 되는지 확인):
 //   auto normalized = ComputePrefabNormalizedRevision(allocator, registry, types, access, roots,
-//                                                     guids, original, info.View(), &diagnostic);
+//                                                     guids, original, info.View(),
+//                                                     MakePrefabCompositionView(asset),
+//                                                     &diagnostic);
 //   if (normalized && !(normalized.Value().contentRevision == asset.contentRevision)) { ... }
 //
 // 오류(failure 진단): EncodePrefabBody의 오류, 노드 정보가 expectedNodeInfo와 다름
-// InvalidArgument·PrefabDuplicateNodeGuid(콜백이 결정적이지 않다 — Error 로그), 할당 실패.
-ROCKS_PREFAB_API Result<PrefabNormalizedRevision>
-ComputePrefabNormalizedRevision(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
-                                const ObjectAccessContext& access, Span<const ObjectHandle> roots,
-                                const PrefabNodeGuids& guids, AssetId self,
-                                Span<const PrefabNodeInfo> expectedNodeInfo,
-                                AssetDiagnostic* failure = nullptr) noexcept;
+// InvalidArgument·PrefabDuplicateNodeGuid(콜백이 결정적이지 않다 — Error 로그), composition이
+// 비지 않았는데 objects에 Name pool이 없음 InvalidArgument, Name 읽기 오류(HashPrefabOverrideSet),
+// 할당 실패.
+ROCKS_PREFAB_API Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
+    Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+    const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
+    AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo,
+    const PrefabCompositionView& composition, AssetDiagnostic* failure = nullptr) noexcept;
 
 // nodeInfo가 body NodeTable과 맞는지 본다(registry 없이 — ReadGraphNodeTable). 종류 0 노드의
 // NodeGuid는 registry 없이 대조할 수 없다(Actor 행을 맞바꿔도 통과 — 본문 Actor entityGuid 대조는

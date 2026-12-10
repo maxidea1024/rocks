@@ -261,6 +261,30 @@ public:
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+        return RunStack();
+    }
+
+    // 1단계를 값으로 받은 뿌리 머리에서 시작한다(저장 전 판정 — 15.29.3절 7). 뿌리 메모는 보지
+    // 않는다(저장할 칸은 메모가 센 칸이 아니다).
+    Result<void> WalkFromHead(AssetId root, Head&& head) noexcept {
+        if (!heads_.TryPushBack(Move(head))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        const usize index = heads_.Size() - 1;
+        if (auto counted = CountNodes(heads_[index].ownNodes, root, root); !counted) {
+            return counted;
+        }
+
+        if (!stack_.TryPushBack(Frame{root, index, 0, 0, 0})) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return RunStack();
+    }
+
+    // 명시 스택을 비울 때까지 걷는다(1단계 본체).
+    Result<void> RunStack() noexcept {
         while (!stack_.IsEmpty()) {
             Frame& frame = stack_[stack_.Size() - 1];
             const Head& current = heads_[frame.head];
@@ -914,6 +938,64 @@ Result<void> CollectPrefabResolveInput(const PrefabResolveSources& sources,
     }
 
     return result;
+}
+
+Result<void> CheckPrefabResolveChain(const PrefabResolveSources& sources, Allocator& allocator,
+                                     TypeRegistry& types, ClassDefaultsConfiguration configuration,
+                                     const PrefabChainRoot& root,
+                                     AssetDiagnostic* failure) noexcept {
+    AssetDiagnostic local;
+    auto finish = [&](Result<void> result) noexcept {
+        if (failure != nullptr) {
+            *failure = result ? AssetDiagnostic{} : local;
+        }
+
+        return result;
+    };
+    if (sources.with == nullptr || root.asset.IsNull()) {
+        local.error = ErrorCode::InvalidArgument;
+        local.asset = root.asset;
+        return finish(Result<void>::Failure(ErrorCode::InvalidArgument));
+    }
+
+    // 걷기 상태용 지역 캐시다(키 메모가 여기에만 남는다 — 호출자 캐시는 그대로).
+    PrefabArchetypeCache scratch(allocator);
+    prefab_resolve::Head head(allocator);
+    PrefabOverrideSet empty(allocator);
+    head.contentRevision = root.contentRevision;
+    head.objectCount = root.objectCount;
+    if (!head.bodyTypes.TryAppend(root.bodyTypes) ||
+        !head.bodySubobjects.TryAppend(root.bodySubobjects)) {
+        local.error = ErrorCode::OutOfMemory;
+        return finish(Result<void>::Failure(ErrorCode::OutOfMemory));
+    }
+
+    auto own = prefab_resolve::AppendChildren(root.base, root.objectCount,
+                                              root.overrides != nullptr ? *root.overrides : empty,
+                                              root.nested, head.children);
+    if (!own) {
+        local.error = own.Error();
+        return finish(Result<void>::Failure(own.Error()));
+    }
+
+    head.ownNodes = own.Value();
+    prefab_resolve::Walk walk(sources, scratch, allocator, types, configuration, local);
+    Result<void> result = walk.WalkFromHead(root.asset, Move(head));
+    if (!result) {
+        if (local.error == ErrorCode::None) {
+            local.error = result.Error();
+        }
+
+        if (local.asset.IsNull()) {
+            local.asset = root.asset;
+        }
+
+        if (local.error != ErrorCode::OutOfMemory) {
+            prefab_resolve::LogFailure(scratch, root.asset, local);
+        }
+    }
+
+    return finish(Move(result));
 }
 
 Result<SharedPtr<const PrefabArchetype>>
