@@ -2,6 +2,9 @@
 
 #include "Editors/DefaultValueEditors.h"
 
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <CoreTypeBindings/CoreValueTypes.h>
+
 namespace rocks::editor {
 
 namespace {
@@ -22,6 +25,30 @@ constexpr DefaultEditor DefaultEditors[] = {
     {ValueKind::Name, &MakeTextBoxValue},     {ValueKind::Enum, &MakeEnumValue},
     {ValueKind::Text, &MakeReadOnlyValue},    {ValueKind::Guid, &MakeReadOnlyValue},
     {ValueKind::AssetId, &MakeReadOnlyValue}, {ValueKind::Digest256, &MakeReadOnlyValue},
+};
+
+// 기본 struct 공장 표다(Core 값 타입 미러 TypeId → 공장 — 29장 ST6b3a 세부 4). Transform은 머리
+// 값 칸이 없고 자식 행이 이 공장을 쓴다(세부 5).
+struct DefaultStructEditor {
+    TypeId type;
+    InspectorValueFactory factory;
+};
+
+constexpr DefaultStructEditor DefaultStructEditors[] = {
+    {GeneratedType<Vec2>::Id(), &MakeVectorValue},
+    {GeneratedType<Vec2d>::Id(), &MakeVectorValue},
+    {GeneratedType<Vec3>::Id(), &MakeVectorValue},
+    {GeneratedType<Vec3d>::Id(), &MakeVectorValue},
+    {GeneratedType<Vec4>::Id(), &MakeVectorValue},
+    {GeneratedType<Vec4d>::Id(), &MakeVectorValue},
+    {GeneratedType<IntVec2>::Id(), &MakeVectorValue},
+    {GeneratedType<IntVec3>::Id(), &MakeVectorValue},
+    {GeneratedType<Rotator<float>>::Id(), &MakeRotatorValue},
+    {GeneratedType<Rotator<double>>::Id(), &MakeRotatorValue},
+    {GeneratedType<Quat>::Id(), &MakeQuatValue},
+    {GeneratedType<Quatd>::Id(), &MakeQuatValue},
+    {GeneratedType<Color>::Id(), &MakeColorValue},
+    {GeneratedType<LinearColor>::Id(), &MakeColorValue},
 };
 
 } // namespace
@@ -103,6 +130,14 @@ Result<void> RegisterDefaultValueEditors(InspectorValueEditors& editors) noexcep
     for (const DefaultEditor& entry : DefaultEditors) {
         if (auto registered =
                 editors.RegisterKind(entry.kind, InspectorDefaultEditorsOwner, entry.factory);
+            !registered) {
+            return registered;
+        }
+    }
+
+    for (const DefaultStructEditor& entry : DefaultStructEditors) {
+        if (auto registered =
+                editors.RegisterStruct(entry.type, InspectorDefaultEditorsOwner, entry.factory);
             !registered) {
             return registered;
         }

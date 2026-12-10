@@ -93,8 +93,8 @@ void JoltPhysicsScene::UpdateBodySettings(PhysicsBodyHandle handle, const BodySe
     case BodySettingsChange::Gravity:
         bodies.SetGravityFactor(slot.body, settings.enableGravity ? 1.0f : 0.0f);
         // 켜면 깨운다(UE SetEnableGravity → WakeInstance — Dynamic만). 이벤트는 없고 쌓인 것을
-        // 지운다(WakeUp_AssumesLocked — 7.1.19절).
-        if (settings.enableGravity && slot.motion == BodyMotion::Dynamic) {
+        // 지운다(WakeUp_AssumesLocked — 7.1.19절). 물리 끈 body는 깨우지 않는다(9.9.5절).
+        if (settings.enableGravity && slot.motion == BodyMotion::Dynamic && !slot.physicsDisabled) {
             WithoutWakeEvents(slot, true, [&]() noexcept { bodies.ActivateBody(slot.body); });
         }
 

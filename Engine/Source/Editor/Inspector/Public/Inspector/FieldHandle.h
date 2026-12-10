@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <Meta/TypeSchema.h>
@@ -17,6 +18,13 @@ class InspectorSource;
 enum class InspectorValueState : uint8 {
     Single,
     Multiple
+};
+
+// struct 멤버 하나의 새 값이다(FieldHandle::SetMembers — member는 멤버 필드 도구 이름, value는
+// 호출 동안 산다).
+struct InspectorMemberValue {
+    StringView member{};
+    const FieldValue* value = nullptr;
 };
 
 // Inspector 행 하나의 값 연결이다(Docs/Design/RocksStrata 29장 STD109 — UE IPropertyHandle). 원본과
@@ -79,6 +87,16 @@ public:
 
     // 이 행의 끌기가 진행 중인지다.
     bool IsDragging() const noexcept;
+
+    // struct 행의 멤버 행 handle이다(member는 멤버 필드 도구 이름 — 예: "x"). 없는 행·struct가
+    // 아닌 행·없는 멤버면 IsValid가 거짓인 handle이다(29장 ST6b3a 세부 2).
+    FieldHandle Child(StringView member) const noexcept;
+
+    // struct 행 하나의 여러 멤버를 Transaction 하나("Edit {Name}" — 이 행 이름)로 쓴다(ST6b3a 세부
+    // 3). 모든 대상이 이미 그 값인 멤버는 건너뛰고, 모두 같으면 명령 없이 성공이다. 멤버 쓰기가
+    // Success가 아니면 Transaction을 취소하고 그 결과를 돌려준다. 오류: struct가 아닌 행
+    // Unsupported, 없는 멤버 NotFound, 나머지는 Set과 같다.
+    Result<CommandResult> SetMembers(Span<const InspectorMemberValue> values) const noexcept;
 
     // 값 칸이 쓰는 대상 Registry 도움이다(29.4절 4).
     // enum 필드의 enum 스키마 lease다(Enum()으로 읽는다 — 쥐는 동안 스키마가 산다). 오류: 없는 행

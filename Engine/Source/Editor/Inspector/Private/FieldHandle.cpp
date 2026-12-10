@@ -56,6 +56,20 @@ bool FieldHandle::IsDragging() const noexcept {
     return source_ != nullptr && source_->DragKey() == key_ && key_ != 0;
 }
 
+FieldHandle FieldHandle::Child(StringView member) const noexcept {
+    if (source_ == nullptr) {
+        return FieldHandle{};
+    }
+
+    const uint64 key = source_->MemberKey(key_, member);
+    return key != 0 ? FieldHandle(*source_, key) : FieldHandle{};
+}
+
+Result<CommandResult>
+FieldHandle::SetMembers(Span<const InspectorMemberValue> values) const noexcept {
+    return source_ != nullptr ? source_->WriteMembers(key_, values) : NoSource();
+}
+
 Result<TypeLease> FieldHandle::AcquireEnum() const noexcept {
     if (source_ == nullptr) {
         return Result<TypeLease>::Failure(ErrorCode::NotFound);

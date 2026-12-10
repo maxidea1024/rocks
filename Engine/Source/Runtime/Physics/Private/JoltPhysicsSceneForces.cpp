@@ -207,8 +207,9 @@ void JoltPhysicsScene::ApplyBodyForce(PhysicsBodyHandle handle, const BodyForce&
     }
 
     BodySlot& slot = slots_[handle.index];
-    // Dynamic에만 효력이 있다(UE IsBodyDynamic — Static·Kinematic은 무시).
-    if (slot.motion != BodyMotion::Dynamic) {
+    // Dynamic에만 효력이 있다(UE IsBodyDynamic — Static·Kinematic은 무시). 물리 끈 body도
+    // 무시한다(Chaos가 끈 입자를 적분하지 않는다 — 9.9.5절).
+    if (slot.motion != BodyMotion::Dynamic || slot.physicsDisabled) {
         return;
     }
 
@@ -377,8 +378,9 @@ void JoltPhysicsScene::SetBodyLinearVelocity(PhysicsBodyHandle handle, const Vec
             motion.SetLinearVelocityClamped(joltTarget);
         }
 
-        // 잠든 body는 거의 0이 아닌 속도에 깨운다(UE SetVBase — IsNearlyZero 성분 기준).
-        wake = !invalid && !lock.GetBody().IsActive() &&
+        // 잠든 body는 거의 0이 아닌 속도에 깨운다(UE SetVBase — IsNearlyZero 성분 기준). 물리 끈
+        // body는 값만 넣는다(다시 켤 때 그 속도로 깨어난다 — 9.9.5절).
+        wake = !invalid && !slot.physicsDisabled && !lock.GetBody().IsActive() &&
                !target.IsNearlyZero(math::KindaSmallNumber<double>);
     }
 
@@ -429,7 +431,7 @@ void JoltPhysicsScene::SetBodyAngularVelocity(PhysicsBodyHandle handle,
             motion.SetAngularVelocityClamped(joltTarget);
         }
 
-        wake = !invalid && !lock.GetBody().IsActive() &&
+        wake = !invalid && !slot.physicsDisabled && !lock.GetBody().IsActive() &&
                !target.IsNearlyZero(math::KindaSmallNumber<double>);
     }
 

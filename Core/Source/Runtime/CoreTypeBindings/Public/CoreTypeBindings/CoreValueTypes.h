@@ -41,14 +41,14 @@ namespace rocks::core_type_bindings {
 
 ROCKS_STRUCT(Binds = "rocks::Vec2", Atomic, Version = 1)
 struct Vec2Binding {
-    ROCKS_PROPERTY() float x = 0;
-    ROCKS_PROPERTY() float y = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec2") float x = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec2") float y = 0;
 };
 
 ROCKS_STRUCT(Binds = "rocks::Vec2d", Atomic, Version = 1)
 struct Vec2dBinding {
-    ROCKS_PROPERTY() double x = 0;
-    ROCKS_PROPERTY() double y = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec2") double x = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec2") double y = 0;
 };
 
 // 3D 벡터다. 공간 위치·방향으로 쓰면 UE 5.8과 같은 왼손 +X 전방·+Y 오른쪽·+Z 위, 길이 cm다
@@ -56,105 +56,105 @@ struct Vec2dBinding {
 // UE FVector3f·FVector 값과 그대로 대응한다.
 ROCKS_STRUCT(Binds = "rocks::Vec3", Atomic, Version = 1)
 struct Vec3Binding {
-    ROCKS_PROPERTY() float x = 0;
-    ROCKS_PROPERTY() float y = 0;
-    ROCKS_PROPERTY() float z = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec3") float x = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec3") float y = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec3") float z = 0;
 };
 
 ROCKS_STRUCT(Binds = "rocks::Vec3d", Atomic, Version = 1)
 struct Vec3dBinding {
-    ROCKS_PROPERTY() double x = 0;
-    ROCKS_PROPERTY() double y = 0;
-    ROCKS_PROPERTY() double z = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec3") double x = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec3") double y = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec3") double z = 0;
 };
 
 ROCKS_STRUCT(Binds = "rocks::Vec4", Atomic, Version = 1)
 struct Vec4Binding {
-    ROCKS_PROPERTY() float x = 0;
-    ROCKS_PROPERTY() float y = 0;
-    ROCKS_PROPERTY() float z = 0;
-    ROCKS_PROPERTY() float w = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec4") float x = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec4") float y = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec4") float z = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec4") float w = 0;
 };
 
 ROCKS_STRUCT(Binds = "rocks::Vec4d", Atomic, Version = 1)
 struct Vec4dBinding {
-    ROCKS_PROPERTY() double x = 0;
-    ROCKS_PROPERTY() double y = 0;
-    ROCKS_PROPERTY() double z = 0;
-    ROCKS_PROPERTY() double w = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec4") double x = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec4") double y = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec4") double z = 0;
+    ROCKS_PROPERTY(Edit, Category = "Vec4") double w = 0;
 };
 
 // quaternion이다. 성분 순서 (x, y, z, w)와 회전 의미(양의 각은 왼손 회전)가 UE FQuat와 같다
 // (Core/Math/Quaternion.h).
 ROCKS_STRUCT(Binds = "rocks::Quat", Atomic, Version = 1)
 struct QuatBinding {
-    ROCKS_PROPERTY() float x = 0;
-    ROCKS_PROPERTY() float y = 0;
-    ROCKS_PROPERTY() float z = 0;
-    ROCKS_PROPERTY() float w = 1;
+    ROCKS_PROPERTY(Edit, Category = "Quat") float x = 0;
+    ROCKS_PROPERTY(Edit, Category = "Quat") float y = 0;
+    ROCKS_PROPERTY(Edit, Category = "Quat") float z = 0;
+    ROCKS_PROPERTY(Edit, Category = "Quat") float w = 1;
 };
 
 ROCKS_STRUCT(Binds = "rocks::Quatd", Atomic, Version = 1)
 struct QuatdBinding {
-    ROCKS_PROPERTY() double x = 0;
-    ROCKS_PROPERTY() double y = 0;
-    ROCKS_PROPERTY() double z = 0;
-    ROCKS_PROPERTY() double w = 1;
+    ROCKS_PROPERTY(Edit, Category = "Quat") double x = 0;
+    ROCKS_PROPERTY(Edit, Category = "Quat") double y = 0;
+    ROCKS_PROPERTY(Edit, Category = "Quat") double z = 0;
+    ROCKS_PROPERTY(Edit, Category = "Quat") double w = 1;
 };
 
 // 회전은 pitch·yaw·roll 도(degree)다. UE FRotator와 필드 순서·단위·의미가 같다
 // (Core/Math/Rotator.h).
 ROCKS_STRUCT(Binds = "rocks::Rotator<float>", Atomic, Version = 1)
 struct RotatorBinding {
-    ROCKS_PROPERTY() float pitch = 0;
-    ROCKS_PROPERTY() float yaw = 0;
-    ROCKS_PROPERTY() float roll = 0;
+    ROCKS_PROPERTY(Edit, Category = "Rotator") float pitch = 0;
+    ROCKS_PROPERTY(Edit, Category = "Rotator") float yaw = 0;
+    ROCKS_PROPERTY(Edit, Category = "Rotator") float roll = 0;
 };
 
 ROCKS_STRUCT(Binds = "rocks::Rotator<double>", Atomic, Version = 1)
 struct RotatordBinding {
-    ROCKS_PROPERTY() double pitch = 0;
-    ROCKS_PROPERTY() double yaw = 0;
-    ROCKS_PROPERTY() double roll = 0;
+    ROCKS_PROPERTY(Edit, Category = "Rotator") double pitch = 0;
+    ROCKS_PROPERTY(Edit, Category = "Rotator") double yaw = 0;
+    ROCKS_PROPERTY(Edit, Category = "Rotator") double roll = 0;
 };
 
 // 8비트 unorm RGBA 색이다(색 공간은 기록하지 않는다 — Color.h).
 ROCKS_STRUCT(Binds = "rocks::Color", Atomic, Version = 1)
 struct ColorBinding {
-    ROCKS_PROPERTY() uint8 r = 0;
-    ROCKS_PROPERTY() uint8 g = 0;
-    ROCKS_PROPERTY() uint8 b = 0;
-    ROCKS_PROPERTY() uint8 a = 0;
+    ROCKS_PROPERTY(Edit, Category = "Color") uint8 r = 0;
+    ROCKS_PROPERTY(Edit, Category = "Color") uint8 g = 0;
+    ROCKS_PROPERTY(Edit, Category = "Color") uint8 b = 0;
+    ROCKS_PROPERTY(Edit, Category = "Color") uint8 a = 0;
 };
 
 // 선형 float 색(RGBA, straight alpha)이다.
 ROCKS_STRUCT(Binds = "rocks::LinearColor", Atomic, Version = 1)
 struct LinearColorBinding {
-    ROCKS_PROPERTY() float r = 0;
-    ROCKS_PROPERTY() float g = 0;
-    ROCKS_PROPERTY() float b = 0;
-    ROCKS_PROPERTY() float a = 0;
+    ROCKS_PROPERTY(Edit, Category = "LinearColor") float r = 0;
+    ROCKS_PROPERTY(Edit, Category = "LinearColor") float g = 0;
+    ROCKS_PROPERTY(Edit, Category = "LinearColor") float b = 0;
+    ROCKS_PROPERTY(Edit, Category = "LinearColor") float a = 0;
 };
 
 ROCKS_STRUCT(Binds = "rocks::IntVec2", Atomic, Version = 1)
 struct IntVec2Binding {
-    ROCKS_PROPERTY() int32 x = 0;
-    ROCKS_PROPERTY() int32 y = 0;
+    ROCKS_PROPERTY(Edit, Category = "IntVec2") int32 x = 0;
+    ROCKS_PROPERTY(Edit, Category = "IntVec2") int32 y = 0;
 };
 
 ROCKS_STRUCT(Binds = "rocks::IntVec3", Atomic, Version = 1)
 struct IntVec3Binding {
-    ROCKS_PROPERTY() int32 x = 0;
-    ROCKS_PROPERTY() int32 y = 0;
-    ROCKS_PROPERTY() int32 z = 0;
+    ROCKS_PROPERTY(Edit, Category = "IntVec3") int32 x = 0;
+    ROCKS_PROPERTY(Edit, Category = "IntVec3") int32 y = 0;
+    ROCKS_PROPERTY(Edit, Category = "IntVec3") int32 z = 0;
 };
 
 // 축 정렬 상자(rocks::Box<double> — UE FBox의 Min·Max, IsValid 플래그는 두지 않는다 — Shapes.h)다.
 // 메시 쿠킹 bounds가 쓴다(Docs/Design/MeshAnimationAssets 5.5.1절 7). 길이는 cm다.
 ROCKS_STRUCT(Binds = "rocks::Box<double>", Atomic, Version = 1)
 struct BoxdBinding {
-    ROCKS_PROPERTY() Vec3d min;
-    ROCKS_PROPERTY() Vec3d max;
+    ROCKS_PROPERTY(Edit, Category = "Box") Vec3d min;
+    ROCKS_PROPERTY(Edit, Category = "Box") Vec3d max;
 };
 
 // 회전·이동·축별 scale이 모두 double인 TRS(rocks::Transform — UE FTransform)다. 멤버 순서는 UE
@@ -168,9 +168,9 @@ struct BoxdBinding {
 // (Docs/Design/WorldEditing.ko.md WE-D8).
 ROCKS_STRUCT(Binds = "rocks::Transform", Version = 1)
 struct TransformBinding {
-    ROCKS_PROPERTY(SaveGame) Quatd rotation;
-    ROCKS_PROPERTY(SaveGame) Vec3d translation;
-    ROCKS_PROPERTY(SaveGame) Vec3d scale = Vec3d::One();
+    ROCKS_PROPERTY(SaveGame, Edit, Category = "Transform") Quatd rotation;
+    ROCKS_PROPERTY(SaveGame, Edit, Category = "Transform") Vec3d translation;
+    ROCKS_PROPERTY(SaveGame, Edit, Category = "Transform") Vec3d scale = Vec3d::One();
 };
 
 // 모든 성분이 float인 TRS(rocks::Transform3<float> — UE FTransform3f)다. 멤버 순서는 Core·UE 선언
@@ -178,18 +178,18 @@ struct TransformBinding {
 // immutable 이진이라 반입은 멤버 이름으로 대응시킨다 — Transform.h 머리 주석).
 ROCKS_STRUCT(Binds = "rocks::Transform3f", Atomic, Version = 1)
 struct Transform3fBinding {
-    ROCKS_PROPERTY() Quat rotation;
-    ROCKS_PROPERTY() Vec3 translation;
-    ROCKS_PROPERTY() Vec3 scale = Vec3::One();
+    ROCKS_PROPERTY(Edit, Category = "Transform") Quat rotation;
+    ROCKS_PROPERTY(Edit, Category = "Transform") Vec3 translation;
+    ROCKS_PROPERTY(Edit, Category = "Transform") Vec3 scale = Vec3::One();
 };
 
 // 모든 성분이 double인 TRS(rocks::Transform3<double> — UE FTransform3d)다. 멤버 순서는
 // Transform3fBinding과 같다.
 ROCKS_STRUCT(Binds = "rocks::Transform3d", Atomic, Version = 1)
 struct Transform3dBinding {
-    ROCKS_PROPERTY() Quatd rotation;
-    ROCKS_PROPERTY() Vec3d translation;
-    ROCKS_PROPERTY() Vec3d scale = Vec3d::One();
+    ROCKS_PROPERTY(Edit, Category = "Transform") Quatd rotation;
+    ROCKS_PROPERTY(Edit, Category = "Transform") Vec3d translation;
+    ROCKS_PROPERTY(Edit, Category = "Transform") Vec3d scale = Vec3d::One();
 };
 
 // 프레임 속도(rocks::FrameRate — UE FFrameRate)다. 초당 numerator / denominator 프레임이고 두 값은
@@ -198,8 +198,8 @@ struct Transform3dBinding {
 // (FrameRate::TryCreate와 같은 불변식 — Docs/Design/MeshAnimationAssets 7.5절 3).
 ROCKS_STRUCT(Binds = "rocks::FrameRate", Atomic, Version = 1)
 struct FrameRateBinding {
-    ROCKS_PROPERTY(Name = "numerator") int32 numerator_ = 60000;
-    ROCKS_PROPERTY(Name = "denominator") int32 denominator_ = 1;
+    ROCKS_PROPERTY(Name = "numerator", Edit, Category = "FrameRate") int32 numerator_ = 60000;
+    ROCKS_PROPERTY(Name = "denominator", Edit, Category = "FrameRate") int32 denominator_ = 1;
 
     static Result<void> Validate(const FrameRate& rate) noexcept {
         if (rate.Numerator() <= 0 || rate.Denominator() <= 0) {

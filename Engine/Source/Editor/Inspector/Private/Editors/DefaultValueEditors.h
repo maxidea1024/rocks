@@ -20,6 +20,20 @@ Result<InspectorValueCell> MakeTextBoxValue(const InspectorValueArgs& args) noex
 // enum: 콤보(숨김 열거자 제외, 표시 이름 — UE SPropertyEditorCombo).
 Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcept;
 
+// 벡터(Vec2·Vec2d·Vec3·Vec3d·Vec4·Vec4d·IntVec2·IntVec3): 성분 칸(축 색 — 성분 확정은 그 멤버 Set,
+// 끌기는 그 멤버 끌기 — UE FMathStructCustomization, 29장 ST6b3a 세부 4).
+Result<InspectorValueCell> MakeVectorValue(const InspectorValueArgs& args) noexcept;
+
+// Rotator·Rotatord: Roll·Pitch·Yaw 칸(벡터와 같은 규칙).
+Result<InspectorValueCell> MakeRotatorValue(const InspectorValueArgs& args) noexcept;
+
+// Quat·Quatd: Euler 칸(확정은 새 quaternion 네 멤버 SetMembers, 끌기는 ST6d까지 끔).
+Result<InspectorValueCell> MakeQuatValue(const InspectorValueArgs& args) noexcept;
+
+// Color·LinearColor: 색 견본 + 선택기(닫힐 때 네 채널 SetMembers 한 번, 취소는 쓰지 않음 — UE
+// FColorStructCustomization).
+Result<InspectorValueCell> MakeColorValue(const InspectorValueArgs& args) noexcept;
+
 // Text·Guid·AssetId·Digest256: 읽기 전용 글자(Text 편집은 현지화 키 문맥이 필요해 후속 — 29.7절).
 Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept;
 

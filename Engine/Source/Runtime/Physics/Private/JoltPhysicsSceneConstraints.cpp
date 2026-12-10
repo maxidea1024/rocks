@@ -482,7 +482,8 @@ JoltPhysicsScene::CreateConstraint(const PhysicsConstraintDesc& desc) noexcept {
 
     // 생성은 두 body를 깨우고, 둘 다 잠든 Dynamic body였을 때만 다시 재운다(UE
     // ConstraintInstance.cpp:631–663 — AreAllSleeping은 월드·Static·Kinematic에 거짓이라 그 상대와
-    // 묶인 body는 깨어난다). 그래서 둘 다 잠든 Dynamic이면 그대로 두고 아니면 깨운다.
+    // 묶인 body는 깨어난다). 그래서 둘 다 잠든 Dynamic이면 그대로 두고 아니면 깨운다. 물리 끈
+    // body는 broadphase 밖이라 깨우지 않는다(9.9.5절).
     JPH::BodyInterface& bodies = system_.GetBodyInterface();
     const BodySlot& childSlot = slots_[child.index];
     const BodySlot* parentSlot = parent.IsNull() ? nullptr : &slots_[parent.index];
@@ -491,11 +492,12 @@ JoltPhysicsScene::CreateConstraint(const PhysicsConstraintDesc& desc) noexcept {
                !bodies.IsActive(body->body);
     };
     if (!sleepingDynamic(&childSlot) || !sleepingDynamic(parentSlot)) {
-        if (childSlot.motion != BodyMotion::Static) {
+        if (childSlot.motion != BodyMotion::Static && !childSlot.physicsDisabled) {
             bodies.ActivateBody(childSlot.body);
         }
 
-        if (parentSlot != nullptr && parentSlot->motion != BodyMotion::Static) {
+        if (parentSlot != nullptr && parentSlot->motion != BodyMotion::Static &&
+            !parentSlot->physicsDisabled) {
             bodies.ActivateBody(parentSlot->body);
         }
     }
@@ -754,6 +756,45 @@ void JoltPhysicsScene::AttachJoint(ConstraintSlot& slot) noexcept {
     SetJointRestitution(*slot.joint, limits);
     system_.AddConstraint(created);
     ApplyJointMotors(slot);
+    // 물리 끈 body에 붙은 구속은 꺼진 채 둔다(다시 켜면 SyncBodyJoints — 9.9.5절).
+    if (!JointRuns(slot)) {
+        slot.joint->SetEnabled(false);
+    }
+}
+
+bool JoltPhysicsScene::JointRuns(const ConstraintSlot& slot) const noexcept {
+    if (slot.broken || slots_[slot.child.index].physicsDisabled) {
+        return false;
+    }
+
+    return slot.parent.IsNull() || !slots_[slot.parent.index].physicsDisabled;
+}
+
+void JoltPhysicsScene::SyncBodyJoints(PhysicsBodyHandle body, bool wakePartners) noexcept {
+    if (slots_[body.index].constraints == 0) {
+        return;
+    }
+
+    JPH::BodyInterface& bodies = system_.GetBodyInterface();
+    for (ConstraintSlot& slot : constraints_) {
+        if (!slot.live || slot.joint == nullptr || (slot.child != body && slot.parent != body)) {
+            continue;
+        }
+
+        // Jolt 구속은 켜짐만 바꾼다(칸 값·충돌 끔 쌍·SLERP 표지는 둔다 — 꺼진 구속은 활성이 아니라
+        // MarkSolvingConstraints가 풀지 않는다).
+        slot.joint->SetEnabled(JointRuns(slot));
+        const PhysicsBodyHandle partner = slot.child == body ? slot.parent : slot.child;
+        if (!wakePartners || partner.IsNull()) {
+            continue;
+        }
+
+        // 상대 body를 깨운다(Chaos island 깨움 — 잠든 상대가 풀린 구속에 매달린 채 남지 않게).
+        const BodySlot& other = slots_[partner.index];
+        if (other.motion != BodyMotion::Static && !other.physicsDisabled) {
+            bodies.ActivateBody(other.body);
+        }
+    }
 }
 
 void JoltPhysicsScene::DetachJoint(ConstraintSlot& slot) noexcept {

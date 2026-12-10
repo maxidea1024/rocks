@@ -93,6 +93,10 @@ public:
     Result<CommandResult> BeginDrag(uint64 key) noexcept;
     Result<CommandResult> StepDrag(uint64 key, const FieldValue& value, bool commit) noexcept;
     Result<CommandResult> CancelDrag(uint64 key) noexcept;
+    // struct 행 key의 자식 중 필드 도구 이름이 member인 행의 키다(없으면 0 — ST6b3a 세부 2).
+    uint64 MemberKey(uint64 key, StringView member) const noexcept;
+    Result<CommandResult> WriteMembers(uint64 key,
+                                       Span<const InspectorMemberValue> values) noexcept;
 
     Result<TypeLease> AcquireEnum(uint64 key) const noexcept;
     Result<Name> MakeName(uint64 key, StringView text) const noexcept;
@@ -142,6 +146,8 @@ private:
                       StringView action) noexcept;
     // 진행 중인 끌기를 취소한다(대상을 바꾸거나 원본이 사라질 때 — Warning).
     void AbandonDrag() noexcept;
+    // 멤버 쓰기 Transaction을 취소한다(멤버 쓰기가 Success가 아닐 때 — 실패는 Warning).
+    void CancelMembers(const InspectorNode& node, uint64 transactionId) noexcept;
 
     // 다시 보일 값 칸이다(격자가 쥔다 — 약한 참조).
     struct LiveCell {

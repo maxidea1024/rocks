@@ -19,12 +19,12 @@ StringView FieldNameOf(const FieldHandle& handle) noexcept {
     return field != nullptr ? ViewOf(field->name) : StringView("(gone)");
 }
 
+} // namespace
+
 void WarnHandleError(const FieldHandle& handle, StringView action, ErrorCode error) noexcept {
     Log::Warning(LogInspector, "The Inspector could not {Action} {Field} ({Error})", action,
                  FieldNameOf(handle), ErrorCodeName(error));
 }
-
-} // namespace
 
 bool IsNumericValueKind(ValueKind kind) noexcept {
     switch (kind) {
@@ -173,6 +173,18 @@ Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& ou
     }
 
     return Result<void>::Success();
+}
+
+Optional<double> ReadMemberNumber(const FieldHandle& parent, StringView member,
+                                  Allocator& allocator) noexcept {
+    const FieldHandle child = parent.Child(member);
+    FieldValue value(allocator);
+    auto read = child.Read(value);
+    if (!read || read.Value() == InspectorValueState::Multiple) {
+        return {};
+    }
+
+    return FieldNumber(value);
 }
 
 void SubmitValue(const FieldHandle& handle, const FieldValue& value) noexcept {
