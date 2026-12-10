@@ -1767,11 +1767,6 @@ bool ExpandAppendChildren(const PrefabArchetypeInput& input, Array<AssetId>& out
     return true;
 }
 
-bool ExpandHasComposition(const PrefabArchetypeInput& input) noexcept {
-    return !input.base.IsNull() || !input.nested.IsEmpty() || !input.crossReferences.IsEmpty() ||
-           !IsEmptyPrefabOverrideSet(input.overrides);
-}
-
 } // namespace
 
 Result<void> ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types,
@@ -1878,7 +1873,7 @@ Result<void> ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types
         }
 
         auto resolveEntry = [&]() noexcept -> Result<Archetype> {
-            if (!ExpandHasComposition(*entry.input)) {
+            if (!HasPrefabComposition(*entry.input)) {
                 return ResolvePrefabArchetype(allocator, types, configuration, Move(*entry.input),
                                               failure);
             }

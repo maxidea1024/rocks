@@ -166,6 +166,28 @@ ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types,
                           ClassDefaultsConfiguration configuration, PrefabResolveInput&& input,
                           PrefabResolveOutput& out, AssetDiagnostic* failure = nullptr) noexcept;
 
+// id의 해석된 원형이다(조회 길 — Game 스레드, Docs/Design/Prefab 15.26절). 공급 with(id) 안에서
+// 구성 칸을 보고, 없으면 그 자리에서 GetPrefabArchetype(평범한 prefab — 키·캐시·복사·해석)이다.
+// 있으면 with를 나온 뒤 CollectPrefabResolveInput → 뿌리가 캐시 원형이면 그것, 아니면
+// ResolvePrefabResolveInput → 새로 해석한 원형 전부(안쪽 포함 — 안쪽도 따로 spawn한다)를 캐시에
+// 넣는다. 펼치기 실패는 뿌리 (id, 뿌리 키)로 기억한다(할당 실패 말고 — 뿌리 키가 안쪽 키를 담으므로
+// 안쪽을 고치면 풀린다). 안쪽 원형 넣기 실패는 Warning과 계속, 뿌리 넣기 실패는 조회 실패다. 해석
+// 진단 Warning은 해석 한 번에 한 번이다(다음 조회는 캐시 적중). failure는 들어올 때 비운다.
+//
+// 사용 예(편집기 배치 공급):
+//   auto archetype = GetPrefabArchetypeById(cache, MakeEditorPrefabResolveSources(source),
+//                                           allocator, types, ClassDefaultsConfiguration::Editor,
+//                                           asset, &diagnostic);
+//
+// 오류(failure 진단): sources.with null·id 빔 InvalidArgument, 공급 with의 오류,
+// GetPrefabArchetype의 오류, CollectPrefabResolveInput의 오류(기억한 실패 포함),
+// ResolvePrefabResolveInput의 오류, 뿌리 원형을 넣는 할당 실패.
+ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
+GetPrefabArchetypeById(PrefabArchetypeCache& cache, const PrefabResolveSources& sources,
+                       Allocator& allocator, TypeRegistry& types,
+                       ClassDefaultsConfiguration configuration, AssetId id,
+                       AssetDiagnostic* failure = nullptr) noexcept;
+
 // 게임 형태 공급이다(15.13절): with는 prefabs의 AssetManager에서 상주 lease를
 // 얻어(AcquireResidentLease — 기준·중첩은 바깥의 Hard 의존이라 상주다) AssetManager::With 안에서
 // visit를 부른다. memoRevisionsMayChange는 거짓이다. prefabs는 결과 공급보다 오래 산다.
