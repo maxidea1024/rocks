@@ -333,3 +333,12 @@ RS9b1b는 넷으로 나눈다: RS9b1b1(desc·변경·profile 표·머티리얼 �
   - `ApplyFrame` 계약 주석에 부분 적용 예외를 더했다: 머티리얼별 배열 할당 실패면 앞서 적용한 profile 추가·갱신이 남는다.
   - 256 한도를 넘은 profile은 추가되지 않으므로, 그 profile을 가리키는 머티리얼도 추가되지 않는다(`NotFound` — 계약 위반 둘). UE는 상한 검사가 `check`뿐이라 잘못된 번호가 된다. Rocks는 크게 알리는 쪽이다.
   - 시험을 더했다. `_OverrideOnlyMaterial`은 profile 칸 0과 기본 칸, override 행을 본다(UE `MaterialInstance.cpp:309–315`). `_AllocationFailures`는 표 생성자, 추가 Reserve, 머티리얼 Add·Update의 실패 시도를 하나씩 보고, 살아 있는 수·행·바뀐 행·사용자 수가 그대로인지 확인한다. 같은 집합 갱신과 실패한 갱신 뒤의 사용자 수도 본다.
+
+#### 32.6.9 구현 기록(RS9b1b2a — CPU atlas 행, 2026-12-10, 개정 173)
+
+RS9b1b2는 둘로 나눈다: RS9b1b2a(CPU 행 계산·golden), RS9b1b2b(GPU 텍스처·형식 판정·바뀐 행 업로드·표본 채널 설정).
+
+- **공유 배치.** `Engine/Shaders/Shared/SubsurfaceProfileLayout.h`: 열 번호(Tint·albedo·DMFP·투과·경계 번짐·이중 반사·커널 셋·투과 profile), 폭 66·최소 64행, 구현 표지, 인코딩 배율(UE `ENC_*` — float 식 그대로라 bit 같다), 커널 분모. HLSL 해독(RS9b2)과 CPU가 같은 값을 쓴다. UE는 C++와 셰이더에 따로 정의한다(`SubsurfaceProfile.cpp:368` TODO).
+- **행 계산.** Renderer `BuildSubsurfaceProfileRow(settings, channel, encoding, out)`(`SubsurfaceProfileAtlas.h`)은 UE `CreateTexture` 순서 그대로다: 색 bias 자름, DMFP(mm), 표본 채널 a, DMFP 인코딩 상한 자름, 커널 셋(`ComputeMirroredBSSSKernel`), 투과 profile(`ComputeTransmissionProfileBurley`), 커널 a 배율, `(uint16)(값 × 65535.996)`이다. 정밀도도 UE를 따른다: 커널 가중 곱·합·정규화와 투과 단위 역수는 double, 나머지는 float. Burley 함수는 RS9b1a의 MaterialSchema 식을 쓴다. Float16 갈래는 같은 uint16 × 1/65535의 half(RTNE)다. UE와 다른 점은 하나다: 양자화 전에 [0, 1]로 자른다(UE는 범위 밖이면 정의 안 된 변환).
+- **golden.** `Renderer/Tests/SubsurfaceProfileAtlasGolden.h`는 UE 식을 독립으로 옮긴 Python(scratchpad `sss_golden.py`·`rs9b1b2_golden.py`, numpy float32·float64)이 만든 생성 파일이다. 행 0, Scaled(Separable·world 단위 0.5·이중 반사), Wide(G DMFP가 500 mm 상한에서 잘리고 MFP 최대 채널 R과 DMFP 최대 채널 G가 다르다)를 두 표본 채널로 담는다. 양자화 경계 가까운 칸(배율 값과 정수의 거리 < 값 × 1e-6 + 1e-6, 정확한 0·1은 제외) 목록도 함께 둔다.
+- **시험.** `SubsurfaceProfileAtlas_GoldenRows`(경계 칸 ±1, 나머지 bit — 첫 실행에서 전부 일치), `_SamplingChannel`(a 두 칸만 다름, Wide DMFP a 65535), `_Float16Path`(numpy float16 확인 칸 + 칸마다 Unorm 변환), `_ClampsOutOfRange`(1 초과·음수 자름, 투과 마지막 칸 0), `_RejectsWrongSize`.
