@@ -30,6 +30,7 @@ class ConstructionContext;
 class ObjectSlotHold;
 class WorldCreationPermit;
 class PhysicsScene;
+class NavigationSystem;
 class BodyMaterialResolver;
 class RenderLightScene;
 class World;
@@ -487,6 +488,18 @@ public:
     PhysicsScene* GetPhysicsScene() const noexcept {
         return physicsScene_;
     }
+
+    // 이 World의 내비게이션 접점이다(Docs/Design/Navigation 4.6절 NV2a — UE
+    // UWorld::GetNavigationSystem). Navigation 모듈의 NavigationWorldSubsystem이 꽂고, 없으면
+    // nullptr이다(내비게이션 없는 World).
+    NavigationSystem* GetNavigationSystem() const noexcept {
+        return navigationSystem_;
+    }
+
+    // 내비게이션 접점을 꽂거나(system) 뗀다(nullptr). 규칙은 SetPhysicsScene과 같다: Initialized·
+    // TearingDown에서만 받고 다른 상태는 InvalidArgument, 다른 접점이 꽂혀 있으면 AlreadyExists다.
+    // 접점은 뗄 때까지 살아 있어야 한다.
+    Result<void> SetNavigationSystem(NavigationSystem* system) noexcept;
 
     // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/EngineRuntime 34.2절 ERD82): 물리 장면이
     // 있으면 그 설정 값(시뮬레이션 body와 같다), 없으면 DefaultGravityZ(−980). World 설정
@@ -2131,6 +2144,8 @@ private:
     config::ConfigContext* settings_ = nullptr;
     // 물리 장면 접점이다(빌림 — PhysicsWorldSubsystem이 소유).
     PhysicsScene* physicsScene_ = nullptr;
+    // 내비게이션 접점이다(빌림 — NavigationWorldSubsystem이 소유).
+    NavigationSystem* navigationSystem_ = nullptr;
     // body 물리 재질 해석 접점이다(빌림 — BodyMaterialResolverSubsystem이 소유).
     BodyMaterialResolver* bodyMaterialResolver_ = nullptr;
     // 광원 렌더 장면 접점이다(빌림 — RenderSceneSubsystem이 소유).

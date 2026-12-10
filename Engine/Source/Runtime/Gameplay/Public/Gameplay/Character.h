@@ -204,6 +204,9 @@ protected:
 
     // 처음 등록 때 capsule 크기를 기억한다.
     Result<void> OnAwake() noexcept override;
+    // capsule에 canAffectNavigationGeneration을 전한다(UE ACharacter::UpdateNavigationRelevance —
+    // Character.cpp:255–259).
+    void UpdateNavigationRelevance() noexcept override;
 
     virtual void OnWalkingOffLedge(const Vec3d& previousFloorImpactNormal,
                                    const Vec3d& previousFloorContactNormal,

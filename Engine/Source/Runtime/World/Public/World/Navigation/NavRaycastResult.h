@@ -1,8 +1,8 @@
 #pragma once
 
 #include <Core/Math/Vector3.h>
-#include <Navigation/NavPolyRef.h>
-#include <Navigation/NavQueryResult.h>
+#include <World/Navigation/NavPolyRef.h>
+#include <World/Navigation/NavQueryResult.h>
 
 namespace rocks {
 

@@ -343,6 +343,8 @@ SkinnedMeshComponent::SkinnedMeshComponent(Allocator& allocator) noexcept
       leaderBoneMap_(allocator), followerVisibility_(allocator) {
     // UE SkinnedMeshComponent.cpp:480 CanCharacterStepUpOn = ECB_Owner.
     canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Owner;
+    // UE SkinnedMeshComponent.cpp:505 SetCanEverAffectNavigation(false).
+    canEverAffectNavigation_ = false;
     // UE TG_PrePhysics·bCanEverTick(SkinnedMeshComponent.cpp:463–537 — ERD107): LOD 갱신.
     TickSettings& tick = PrimaryTick();
     tick.tick = true;
