@@ -137,10 +137,11 @@ Result<void> SkeletalMeshComponent::ReserveArticulated(usize bodies, usize const
     const usize bones = NumBones();
     const bool reserved = bodies_.TryReserve(bodies) && bodyBones_.TryReserve(bodies) &&
                           bodyWeights_.TryReserve(bodies) && bodySimulating_.TryReserve(bodies) &&
-                          bodyScales_.TryReserve(bodies) && constraints_.TryReserve(constraints) &&
-                          boneBodies_.TryReserve(bones) && animationPose_.TryReserve(bones) &&
-                          blendLocal_.TryReserve(bones) && blendWorld_.TryReserve(bones) &&
-                          blendWorldReady_.TryReserve(bones);
+                          bodyScales_.TryReserve(bodies) &&
+                          bodyInstanceSettings_.TryReserve(bodies) &&
+                          constraints_.TryReserve(constraints) && boneBodies_.TryReserve(bones) &&
+                          animationPose_.TryReserve(bones) && blendLocal_.TryReserve(bones) &&
+                          blendWorld_.TryReserve(bones) && blendWorldReady_.TryReserve(bones);
     return reserved ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
 
@@ -195,6 +196,9 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             bone >= 0 && body.physicsType == BodyPhysicsType::Simulated && simulate ? 1.0f : 0.0f;
         PhysicsBodyHandle handle;
         Vec3d scale = Vec3d::One();
+        // 실행 값 칸이다(용량을 잡아 두었으므로 넣기는 실패하지 않는다 — handle이 없는 body는
+        // 기본값으로 둔다).
+        BodySettings& settings = *bodyInstanceSettings_.TryEmplaceBack(allocator).Value();
         if (bone >= 0 && !body.elements.IsEmpty()) {
             auto boneWorld = BoneWorldTransform(static_cast<uint32>(bone));
             if (!boneWorld) {
@@ -202,13 +206,12 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
                 return Result<void>::Failure(boneWorld.Error());
             }
 
-            BodySettings settings(allocator);
             if (auto copied = detail::TryCopyValue(settings, body.settings, allocator); !copied) {
                 DestroyArticulated();
                 return copied;
             }
 
-            settings.simulatePhysics = false;
+            settings.simulatePhysics = simulate;
             settings.startAwake = componentSettings.startAwake;
             settings.notifyRigidBodyCollision = body.settings.notifyRigidBodyCollision &&
                                                 componentSettings.notifyRigidBodyCollision;
@@ -357,6 +360,7 @@ void SkeletalMeshComponent::DestroyArticulated() noexcept {
     bodyWeights_.Clear();
     bodySimulating_.Clear();
     bodyScales_.Clear();
+    bodyInstanceSettings_.Clear();
     boneBodies_.Clear();
     rootBody_ = NoPhysicsBody;
     transformToRoot_ = Transform::Identity();

@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 57(2026-12-10): PH9d3을 PH9d3a–PH9d3c로 나누고 PH9d3a 완료(9.5절 8 — 컴포넌트 단위 body API의 루트 body 경로 `RootPhysicsBody`·`RootBodySettings`, body별 실행 값, skeletal `GetMass`·radial·중력 재정의, 가상 `GetBodyHandle(bone)` — CM14d 요청).
 - 개정 56(2026-12-10): PH9d2 리뷰 반영(9.5절 — 메시 교체 때 `OnPoseStateReset`, 클립 평가 앞 섞기 되돌림, 미루는 중 bounds·소켓 통지는 end physics 마무리, 미룸은 Tick 앞에서 정하고 조건이 바뀌어도 해소, frame은 `World::LastStep`).
 - 개정 55(2026-12-10): PH9d2 완료(9.5절 — 시뮬레이션 전환·섞기 무게·end physics 등록, 애니메이션 → body, 루트 이동·섞기·마무리, `physicsTeleported`, `AnimationComponentPose`·`AnimationLocalPose`, 로더 경로 시험은 PH9e로).
 - 개정 54(2026-12-10): PH9d1 리뷰 반영(9.1·9.5절 — solver 반복 수·중력 AND·루트 COMNudge, `transformToRoot_` scale 없음, 뼈 없는 body, Static constraint 빈 칸, convex Warning 한 번, 9.8절 선형 한계 scale·body 재질 순서·weld 루트).

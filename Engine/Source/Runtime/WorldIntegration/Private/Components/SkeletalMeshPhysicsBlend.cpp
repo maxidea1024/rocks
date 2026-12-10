@@ -148,6 +148,8 @@ bool SkeletalMeshComponent::CollisionHasPhysics() const noexcept {
 void SkeletalMeshComponent::SetBodySimulate(usize body, bool simulate) noexcept {
     bodySimulating_[body] = simulate;
     bodyWeights_[body] = simulate ? 1.0f : 0.0f;
+    // 실행 값도 같은 표지다(UE body instance bSimulatePhysics — 경고 판정이 읽는다).
+    bodyInstanceSettings_[body].simulatePhysics = simulate;
     const PhysicsBodyHandle handle = bodies_[body];
     if (handle.IsNull()) {
         return;

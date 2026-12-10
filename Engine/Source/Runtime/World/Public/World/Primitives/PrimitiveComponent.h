@@ -3,6 +3,7 @@
 #include <Collision/BodySettings.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Collision/CollisionTypes.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
@@ -522,6 +523,18 @@ public:
         return IsWelded() ? weldBody_ : bodyHandle_;
     }
 
+    // 뼈 이름의 body handle이다(UE GetBodyInstance(BoneName) — PhysicsModule 9.5절 8). 기본은
+    // 이름과 상관없이 PhysicsBody()다(UE UPrimitiveComponent는 BoneName을 보지 않는다). 여러 body를
+    // 가진 파생(SkeletalMeshComponent)은 None이면 루트 body, 아니면 그 뼈의 body(없으면 빈
+    // handle)다. handle 컴포넌트·constraint 컴포넌트가 뼈를 고를 때 쓴다.
+    //
+    // 사용 예:
+    //   const PhysicsBodyHandle body = target.GetBodyHandle(handName);   // 래그돌 손 body
+    virtual PhysicsBodyHandle GetBodyHandle(Name bone) const noexcept {
+        (void)bone;
+        return PhysicsBody();
+    }
+
     // parent의 socket에 붙어 있지 않으면 월드 transform을 유지하며 붙이고 weld한다(UE WeldTo).
     // weldToKinematicParent면 시뮬레이션하지 않는 루트에도 합친다. 루트가 없거나 합칠 수 없으면
     // 자기 body로 남는다.
@@ -607,9 +620,10 @@ public:
     void AddVelocityChangeImpulseAtLocation(const Vec3d& velocityChange,
                                             const Vec3d& location) noexcept;
     // origin에서 radius(cm) 안의 이 body를 바깥으로 민다(질량 중심 기준, 거리 < radius). strength는
-    // 충격량 크기(kg·cm/s, velocityChange면 cm/s)다. ignoreRadialImpulse면 무시한다.
-    void AddRadialImpulse(const Vec3d& origin, double radius, double strength,
-                          RadialFalloff falloff, bool velocityChange = false) noexcept;
+    // 충격량 크기(kg·cm/s, velocityChange면 cm/s)다. ignoreRadialImpulse면 무시한다. 여러 body를
+    // 가진 파생(SkeletalMeshComponent)은 모든 body에 질량 비례로 나눠 준다(PhysicsModule 9.5절 8).
+    virtual void AddRadialImpulse(const Vec3d& origin, double radius, double strength,
+                                  RadialFalloff falloff, bool velocityChange = false) noexcept;
     // 질량 중심에 힘(kg·cm/s²)을 준다. accelerationChange면 값이 가속도(cm/s²)다.
     void AddForce(const Vec3d& force, bool accelerationChange = false) noexcept;
     // location(월드 cm)에 힘을 준다.
@@ -617,9 +631,10 @@ public:
     // body 공간 location·힘을 준다(body 원점 transform으로 월드로 바꾼다).
     void AddForceAtLocationLocal(const Vec3d& force, const Vec3d& location) noexcept;
     // origin에서 radius 안(거리 <= radius)의 이 body를 바깥으로 미는 힘이다. strength는 힘
-    // 크기(kg·cm/s², accelerationChange면 cm/s²)다. ignoreRadialForce면 무시한다.
-    void AddRadialForce(const Vec3d& origin, double radius, double strength, RadialFalloff falloff,
-                        bool accelerationChange = false) noexcept;
+    // 크기(kg·cm/s², accelerationChange면 cm/s²)다. ignoreRadialForce면 무시한다. 여러 body를 가진
+    // 파생은 AddRadialImpulse와 같이 질량 비례로 나눠 준다.
+    virtual void AddRadialForce(const Vec3d& origin, double radius, double strength,
+                                RadialFalloff falloff, bool accelerationChange = false) noexcept;
     // 토크(kg·cm²/s² — rad 기준, 월드 축)를 준다. accelerationChange면 각가속도(rad/s²)다.
     void AddTorqueInRadians(const Vec3d& torque, bool accelerationChange = false) noexcept;
     // 토크를 도 기준으로 준다.
@@ -646,6 +661,9 @@ public:
     //
     // setter는 bodySettings(영속)를 바꾸고 body가 있으면 바로 넣는다(없으면 값만 — 다음 body가
     // 쓴다). 비유한 값·음수 감쇠·음수 각속도 상한은 값을 바꾸지 않고 Warning InvalidBodyValue다.
+    // 여러 body를 가진 파생(SkeletalMeshComponent)은 루트 body 값을 바꾸고 읽는다(UE
+    // GetBodyInstance() — PhysicsModule 9.5절 8). 루트 body가 없으면 setter는 아무것도 하지 않고
+    // getter는 0·거짓이다.
     //
     // 사용 예:
     //   crate.SetMassOverrideInKg(2.0f);        // 2 kg(다음 스텝부터 그 질량)
@@ -653,8 +671,8 @@ public:
     //   crate.SetEnableGravity(false);
 
     // 질량(kg)이다(UE 규칙 — 7.1.15절). body가 없거나 Static이면 0이다. 시뮬레이션하지 않으면
-    // 경고한다(UE GetMass).
-    float GetMass() const noexcept;
+    // 경고한다(UE GetMass). SkeletalMeshComponent는 모든 body 질량의 합이다.
+    virtual float GetMass() const noexcept;
     // overrideMass면 질량을 massInKg로 둔다(아니면 형상 질량 규칙으로 돌아간다 — UE
     // SetMassOverrideInKg). 질량·관성을 다시 계산하고 깨우지 않는다.
     void SetMassOverrideInKg(float massInKg, bool overrideMass = true) noexcept;
@@ -680,9 +698,10 @@ public:
     float GetPhysicsMaxAngularVelocityInDegrees() const noexcept;
     float GetPhysicsMaxAngularVelocityInRadians() const noexcept;
 
-    // 중력을 켜거나 끈다(켜면 Dynamic body를 깨운다 — UE SetEnableGravity).
-    void SetEnableGravity(bool enable) noexcept;
-    bool IsGravityEnabled() const noexcept;
+    // 중력을 켜거나 끈다(켜면 Dynamic body를 깨운다 — UE SetEnableGravity). SkeletalMeshComponent는
+    // 컴포넌트 값을 바꾸고 모든 body에 (값 && 에셋 body 중력)을 넣으며, 읽기는 컴포넌트 값이다.
+    virtual void SetEnableGravity(bool enable) noexcept;
+    virtual bool IsGravityEnabled() const noexcept;
 
     // 선형·각 감쇠(1/s — 음수 거부)다.
     void SetLinearDamping(float damping) noexcept;
@@ -1184,6 +1203,10 @@ protected:
     // 재정의하는 파생이 쓴다, PhysicsModule 9.5절 PH9d2).
     void SetSimulatePhysicsValue(bool simulate) noexcept;
 
+    // bodySettings.enableGravity 값만 바꾼다(body 변경 없음 — SetEnableGravity를 재정의하는 파생이
+    // 쓴다, PhysicsModule 9.5절 PH9d3a).
+    void SetEnableGravityValue(bool enable) noexcept;
+
     // 결과 반영(ApplyPhysicsTransform)이나 skipPhysicsMove 이동 안인지다. 참이면 transform 변경을
     // body로 되돌려 보내지 않는다(UE EUpdateTransformFlags::SkipPhysicsUpdate).
     bool IsApplyingPhysicsResult() const noexcept {
@@ -1199,6 +1222,22 @@ protected:
     // 순간이동 통지 — PhysicsModule 9.5절 10).
     virtual void OnMoveCompleted(TeleportMode teleport) noexcept {
         (void)teleport;
+    }
+
+    // 컴포넌트 단위 body API(힘·속도·깨움·질량·body 값 setter·getter)가 쓰는 body와 그 값이다(UE
+    // GetBodyInstance() — PhysicsModule 9.5절 8). weld 전달은 이 앞에서 한다. 기본은 자기 body와
+    // 영속 bodySettings다. 여러 body를 가진 파생은 루트 body와 그 실행 값을 돌려주고, body가 없으면
+    // 빈 handle·null이다(null이면 setter는 무동작, getter는 0·거짓).
+    virtual PhysicsBodyHandle RootPhysicsBody() const noexcept {
+        return bodyHandle_;
+    }
+
+    virtual BodySettings* RootBodySettings() noexcept {
+        return &bodySettings_;
+    }
+
+    virtual const BodySettings* RootBodySettings() const noexcept {
+        return &bodySettings_;
     }
 
 private:

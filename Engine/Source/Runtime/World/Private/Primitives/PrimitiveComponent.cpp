@@ -684,6 +684,10 @@ void PrimitiveComponent::SetSimulatePhysicsValue(bool simulate) noexcept {
     bodySettings_.simulatePhysics = simulate;
 }
 
+void PrimitiveComponent::SetEnableGravityValue(bool enable) noexcept {
+    bodySettings_.enableGravity = enable;
+}
+
 TeleportMode PrimitiveComponent::CurrentMoveTeleport() noexcept {
     return t_moveTeleport;
 }

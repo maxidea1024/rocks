@@ -27,9 +27,9 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       clipAllBones_(allocator), clipCurveValues_(allocator), clipCurves_(allocator),
       morphOverrideNames_(allocator), morphOverrideValues_(allocator), bodies_(allocator),
       bodyBones_(allocator), bodyWeights_(allocator), bodySimulating_(allocator),
-      bodyScales_(allocator), constraints_(allocator), boneBodies_(allocator),
-      animationPose_(allocator), blendLocal_(allocator), blendWorld_(allocator),
-      blendWorldReady_(allocator) {
+      bodyScales_(allocator), bodyInstanceSettings_(allocator), constraints_(allocator),
+      boneBodies_(allocator), animationPose_(allocator), blendLocal_(allocator),
+      blendWorld_(allocator), blendWorldReady_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
 }
