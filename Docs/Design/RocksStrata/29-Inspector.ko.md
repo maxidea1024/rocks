@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 5(2026-12-11 — ST6b2c 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 6(2026-12-11 — ST6b2c 끝, ST6b3 나눔·ST6b3a 세부). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -94,11 +94,23 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | ST6b2a | `FieldHandle` 쓰기(`Set`·끌기 네 단계·`IsEditable`), `InspectorTargets.commands`(없으면 읽기 전용), 명령 header(읽은 revision)·결과 Warning·충돌 다시 읽기, 끌기 하나·대상 바꿈 취소, 18장 이름 함수 | EditorTests |
 | ST6b2b | 값 칸 등록부(`InspectorValueEditors`)와 기본 공장(bool·수·문자열·Name·Text·enum), `MakeValueElement` | EditorTests |
 | ST6b2c | `InspectorView`·Inspector 패널(레벨 선택), 다시 읽기(revision·선택 통지 — STD113) | EditorTests, self-test·캡처 |
-| ST6b3 | struct 사용자 정의(Vector·Rotator·Transform·Color), 컨테이너(배열·정적 배열·Set·Map·Optional·InstancedStruct)와 `EditContainer`, 참조 고르기(객체·에셋·클래스) | EditorTests, self-test |
+| ST6b3a | struct 값 칸(벡터·정수 벡터·Rotator·Quat·색 — 아래 세부), `FieldHandle::Child`·`SetMembers` | EditorTests |
+| ST6b3b | 컨테이너 행(배열·정적 배열·Set·Map — 머리·원소·원소 수 다름·원소 상한)과 `EditContainer`(Add·Clear·Insert·Delete·Duplicate), 원소 수 변화 → `Refresh` | EditorTests, self-test |
+| ST6b3c | Optional(체크 상자 + 내부)·InstancedStruct(형 콤보 + 멤버) — `EditContainer` op 확장 | EditorTests |
+| ST6b3d | 참조 고르기(객체·에셋·Soft 참조·클래스) | EditorTests, self-test |
 | ST6c1 | 편집 조건·`ShowIf`·`InlineToggle`, 범위·단위, 편집 위치 숨김, 검색·보기 설정 연결 | EditorTests |
 | ST6c2 | 기본값 다름·되돌리기(SP-RF9, `ResetToDefault`), Show Only Modified, 복사·붙여넣기(단일 값) | EditorTests, self-test |
 | ST6d | 클래스 배치 등록(`InspectorClassLayout`), Actor 배치(STD116), 단일 속성 view | EditorTests, self-test·캡처 |
 | ST6e | 부품 갤러리 패널에 Inspector | 캡처 |
+
+**ST6b3a 세부(struct 값 칸 — UE `FMathStructCustomization`·`FColorStructCustomization`).**
+
+1. 확인한 사실: Core 값 타입은 CoreTypeBindings 미러(`ROCKS_STRUCT(Binds = ...)`)로 리플렉션된다 — Vec2·Vec2d·Vec3·Vec3d·Vec4·Vec4d(x·y·z·w), IntVec2·IntVec3, Rotator·Rotatord(pitch·yaw·roll), Quat·Quatd(x·y·z·w), Color(r·g·b·a uint8)·LinearColor(r·g·b·a float), Transform(rotation Quatd·translation·scale). `Atomic`은 차이 저장 단위일 뿐 경로 접근은 멤버 단위 그대로다. `FieldValue`는 스칼라만 담는다 — struct 통째 쓰기는 멤버 쓰기 여럿을 `BeginTransaction`·`EndTransaction`으로 묶는다(18장).
+2. `FieldHandle::Child(member)`: struct 행의 자식 중 필드 도구 이름이 member인 행의 handle이다(없으면 IsValid 거짓). 값 칸이 멤버 단위로 읽고 쓴다(대상마다 다른 멤버는 그 성분만 "Multiple Values").
+3. `FieldHandle::SetMembers(Span<const InspectorMemberValue>)`(`{member, value}`): struct 행 하나의 여러 멤버를 Transaction 하나("Edit {struct 행 이름}")로 쓴다. 모든 대상이 이미 그 값인 멤버는 건너뛰고, 모두 같으면 명령 없이 성공이다. 멤버 쓰기가 거부·실패하면 Transaction을 취소하고(`CancelTransaction`) 그 결과를 돌려준다(Warning은 `Set`과 같다). 오류는 `Set`과 같고 없는 멤버는 NotFound다.
+4. 기본 struct 공장(Inspector 모듈 기본 등록): 벡터 여덟(Vec2·Vec2d·Vec3·Vec3d·Vec4·Vec4d·IntVec2·IntVec3)은 `VectorInputBox`(성분 X·Y·Z·W, 축 색, 정수 벡터는 정수 칸) — 성분 확정은 그 멤버 `Set`, 성분 끌기는 그 멤버 끌기(`Child(member)`의 끌기 — Transaction 제목은 멤버 행 이름, UE 자식 handle과 같다). Rotator·Rotatord는 `RotatorInputBox`(Roll·Pitch·Yaw)로 같은 규칙이다. Quat·Quatd는 `RotatorInputBox`에 Euler로 보이고(UE FQuat 사용자 정의와 같다) 확정은 새 quaternion 네 멤버 `SetMembers`다 — 끌기는 성분 하나가 멤버 넷을 바꾸므로 ST6d(Transform 행 묶음 끌기)까지 끈다(입력만). LinearColor·Color는 `ColorPickerButton`(Color는 sRGB 바이트 ↔ 선형 변환, 알파 사용)이고 확정은 네 채널 `SetMembers`, 선택기 실시간 반영은 끝에 한 번 쓴다(취소는 쓰지 않는다). 다르면 첫 대상 색을 보이고 툴팁에 "Multiple Values"다.
+5. struct 행은 값 칸과 함께 자식 행(멤버)을 그대로 펼칠 수 있다(UE 벡터 행과 같다). Transform 필드는 머리 값 칸이 없고 자식 행(rotation·translation·scale)이 위 공장을 쓴다 — UE Location·Rotation·Scale 순서·이름과 Actor Transform 묶음은 ST6d(STD116)다.
+6. 다시 보이기(sync)는 멤버마다 다시 읽는다. 시험: 성분 확정·끌기가 Transaction 하나·제목, 다른 성분 다름, Quat Euler 왕복, 색 `SetMembers` 하나·같은 색 생략·멤버 실패 시 취소.
 
 ### 29.9 개정 이력
 
@@ -109,3 +121,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 3 | 2026-12-11 | ST6b2를 ST6b2a(쓰기)·ST6b2b(값 칸 공장)·ST6b2c(보기·패널·다시 읽기)로 나눔. ST6b2a: 쓰기 오류(NotFound·Unsupported·PermissionDenied·Busy·WrongContext)와 명령 결과는 성공 안의 `CommandResult`, Rejected 말고는 쓴 뒤 다시 읽기, 끌기 갱신은 그 행만 다시 읽기 |
 | 4 | 2026-12-11 | ST6b2b 구현 기록(29.4절 12항): 값 칸 공장 형식·기본 공장 18개·끌기 취소·글자 상자 쓰기 조건·같은 값 Set 생략·공장 없는 종류 Warning, 29.7절 Text 편집·enum 다름 머리 글자 후속 |
 | 5 | 2026-12-11 | ST6b2c 구현 기록(29.4절 13항): 공장 결과 `InspectorValueCell`(값 칸 + 다시 보이기 위임), 원본 `SyncCells`(초점·끌기 칸 제외)·지워진 대상 빼기, `InspectorView` 다시 읽기 순서·안내 글, `InspectorPanel`·모듈 등록·셸 배치 판 5, 패널 검사 캡처 함수. self-test: 레벨을 만들어 Actor를 고르고 Enabled를 바꿔 "Edit Enabled"·캡처(Inspector.ppm)·Undo·선택 비움·레벨 닫기 |
+| 6 | 2026-12-11 | ST6b3을 a(struct 값 칸)·b(컨테이너·`EditContainer`)·c(Optional·InstancedStruct)·d(참조 고르기)로 나눔, ST6b3a 세부(Core 값 타입 미러, `Child`·`SetMembers`, 기본 struct 공장, Quat 끌기는 ST6d, Transform 머리 없음) |
