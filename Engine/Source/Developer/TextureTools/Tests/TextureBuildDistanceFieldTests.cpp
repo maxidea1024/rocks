@@ -217,6 +217,12 @@ TEST(TextureBuild_DistanceFieldMaxSize) {
     REQUIRE(TextureBuildTopMipSize(settings, sizeX, sizeY));
     CHECK(sizeX == result.mips[0].sizeX && sizeY == result.mips[0].sizeY);
 
+    // 상한이 원본 크기와 같으면 여백 때문에 절반으로 준다(32 → 16, 출력 24 — Texture.h 안내).
+    settings.maxTextureSize = static_cast<int32>(Large);
+    TextureBuildResult halved(allocator);
+    REQUIRE(BuildTexture(allocator, settings, pixels.View(), halved));
+    CHECK(halved.mips[0].sizeX == Large / 2 + Spread * 2);
+
     settings.maxTextureSize = static_cast<int32>(Spread * 2);
     TextureBuildResult tight(allocator);
     CHECK(!BuildTexture(allocator, settings, pixels.View(), tight) &&
@@ -494,9 +500,24 @@ TEST(TextureBuild_DistanceFieldMetaValidate) {
         d.sizeX = Spread * 2;
     }));
     CHECK(!validWith([](TexturePlatformData& d) noexcept { d.distanceField.spread = 0; }));
+    CHECK(!validWith([](TexturePlatformData& d) noexcept {
+        d.distanceField.spread = TextureDistanceFieldMaxSpread + 1;
+        d.sizeX = Side + d.distanceField.spread * 2;
+        d.sizeY = Side / 2 + d.distanceField.spread * 2;
+    }));
     // 거리장이 아니면 메타는 모두 0이다.
     CHECK(validWith(
         [](TexturePlatformData& d) noexcept { d.distanceField = TextureDistanceFieldMeta{}; }));
+    // 쿠킹 전(형식 0) 데이터도 메타는 기본값이어야 한다.
+    CHECK(validWith([](TexturePlatformData& d) noexcept {
+        d.pixelFormat = 0;
+        d.distanceField = TextureDistanceFieldMeta{};
+    }));
+    CHECK(!validWith([](TexturePlatformData& d) noexcept { d.pixelFormat = 0; }));
+    CHECK(!validWith([](TexturePlatformData& d) noexcept {
+        d.pixelFormat = 0;
+        d.distanceField.spread = 0;
+    }));
 }
 
 } // namespace texture_build_distance_field_tests_file

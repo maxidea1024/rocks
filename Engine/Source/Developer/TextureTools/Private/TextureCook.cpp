@@ -483,8 +483,9 @@ Result<void> CookFillPlatformData(TexturePlatformData& data, TextureDimension di
     data.distanceField = TextureDistanceFieldMeta{};
     if (output.distanceFieldSpread != 0) {
         data.distanceField.spread = output.distanceFieldSpread;
-        data.distanceField.contentSizeX = mips[0].sizeX - output.distanceFieldSpread * 2;
-        data.distanceField.contentSizeY = mips[0].sizeY - output.distanceFieldSpread * 2;
+        const uint64 margin = uint64{output.distanceFieldSpread} * 2;
+        data.distanceField.contentSizeX = static_cast<uint32>(mips[0].sizeX - margin);
+        data.distanceField.contentSizeY = static_cast<uint32>(mips[0].sizeY - margin);
     }
 
     // 앞 값이 남아 있어도 이번 mip만 둔다(되돌리기가 늘 기본값을 보장하지만 채우기가 그것에 기대지

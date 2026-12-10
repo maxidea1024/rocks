@@ -2,6 +2,8 @@
 #include <RasterCodec/RasterDistanceField.h>
 #include "TextureBuildSteps.h"
 
+#include <math.h>
+
 // 텍스처 거리장 쿠킹 단계다(Docs/Design/AssetSystem 12.18 TP8 — Rocks 확장, UI 유리 임의 모양이
 // 쓴다). 거리 계산은 RasterCodec raster::BuildSignedDistanceField 하나다(쿠킹에서 다시 구현하지
 // 않는다).
@@ -81,10 +83,10 @@ Result<void> BuildDistanceFieldLevel(Allocator& allocator, Level& level, uint32 
         return built;
     }
 
-    // 안쪽 texel이 있고 둘레가 덮임 0이라 경계는 늘 있다. 그래도 닿지 않은 값이 남으면 계약
-    // 위반이라 빈 거리장을 내지 않는다.
+    // 안쪽 texel이 있고 둘레가 덮임 0이라 경계는 늘 있다. 그래도 닿지 않은 값(바깥 +, 안쪽 −)이
+    // 남으면 계약 위반이라 빈 거리장을 내지 않는다.
     for (const float distance : distances) {
-        if (!(distance < raster::DistanceFieldUnreached)) {
+        if (!(fabsf(distance) < raster::DistanceFieldUnreached)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
