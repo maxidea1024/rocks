@@ -44,7 +44,10 @@ constexpr int SettleSteps = 120;
 constexpr double TraceHalfLength = 50.0;
 constexpr double Speed = 100.0; // cm/s
 constexpr double TeleportDistance = 50.0;
-constexpr double ImpulseValue = 1.0e5;    // kg·cm/s
+constexpr double ImpulseValue = 1.0e5; // kg·cm/s
+constexpr double ForceValue = 1.0e7;   // kg·cm/s²
+constexpr double Spin = 2.0;           // rad/s
+constexpr double GrownScale = 1.5;
 constexpr double FellAtLeast = 50.0;      // cm(1.5초 자유 낙하는 1000 cm 넘게)
 constexpr double LooseFallAtLeast = 5.0;  // cm
 constexpr double HoldTolerance = 1.0;     // cm(solver 오차)
@@ -98,15 +101,17 @@ struct DisableScene {
         return Body(BodyShapeElement::Sphere(SphereRadius), location, settings, motion);
     }
 
-    PhysicsBodyHandle Body(const BodyShapeElement& element, const Vec3d& location,
-                           const BodySettings& settings, BodyMotion motion) noexcept {
+    PhysicsBodyHandle
+    Body(const BodyShapeElement& element, const Vec3d& location, const BodySettings& settings,
+         BodyMotion motion,
+         CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics) noexcept {
         BodyCreateDesc desc;
         desc.component = Component(++tags);
         desc.actor = desc.component;
         desc.geometry = Span<const BodyShapeElement>(&element, 1);
         desc.worldTransform.translation = location;
         desc.motion = motion;
-        desc.collision.collisionEnabled = CollisionEnabled::QueryAndPhysics;
+        desc.collision.collisionEnabled = collisionEnabled;
         desc.settings = &settings;
         desc.startAwake = settings.startAwake;
         auto created = scene->CreateBody(desc);
@@ -220,7 +225,8 @@ TEST(Physics_DisabledBodyLeavesSimulationAndQueries) {
         world.Body(start + Vec3d(0.0, 0.0, DropHeight), world.falling);
     world.Steps(FallSteps);
     CHECK(Near(world.Read(ball).location, start, StillTolerance));
-    CHECK(!world.Read(ball).awake);
+    // 끈 Dynamic은 깨어 있다고 읽힌다(UE IsInstanceAwake — Chaos는 잠듦 상태를 바꾸지 않는다).
+    CHECK(world.Read(ball).awake);
     // 끈 body에 막히지 않고 아래로 지나갔다.
     CHECK(world.Read(dropper).location.z < start.z - FellAtLeast);
     CHECK(world.TraceThrough(start).IsNull());
@@ -245,14 +251,114 @@ TEST(Physics_DisabledBodyWakesRestingBodies) {
                    shelfAt, world.floating, BodyMotion::Kinematic);
     const PhysicsBodyHandle resting =
         world.Body(shelfAt + Vec3d(0.0, 0.0, ShelfHalfHeight + SphereRadius), world.falling);
+    // 선반 상자 안에 있지만 충돌하지 않는(질의 전용) 잠든 body다 — island가 아니라 깨지 않는다.
+    BodySettings asleep(world.allocator);
+    asleep.enableGravity = false;
+    asleep.startAwake = false;
+    const PhysicsBodyHandle ghost =
+        world.Body(BodyShapeElement::Sphere(SphereRadius),
+                   shelfAt + Vec3d(ShelfHalfExtent - SphereRadius, 0.0, 0.0), asleep,
+                   BodyMotion::Dynamic, CollisionEnabled::QueryOnly);
     world.Steps(SettleSteps);
     REQUIRE(!world.Read(resting).awake);
+    REQUIRE(!world.Read(ghost).awake);
     const double restZ = world.Read(resting).location.z;
+    (void)world.WakeEvents();
 
     world.SetDisabled(shelf, true);
     CHECK(world.Read(resting).awake);
+    CHECK(!world.Read(ghost).awake);
+    // 깨움 이벤트는 깨어난 body 하나의 것이다(끈 선반은 Kinematic이라 이벤트가 없다).
+    const Span<const physics::WakeEvent> events = world.scene->TakeWakeEvents();
+    REQUIRE(events.Size() == 1u);
+    CHECK(events[0].component == DisableScene::Component(2));
+    CHECK(events[0].awake);
     world.Steps(FallSteps);
     CHECK(world.Read(resting).location.z < restZ - FellAtLeast);
+    CHECK(!world.Read(ghost).awake);
+}
+
+// Static은 끄지 않는다(UE SetPhysicsDisabled는 rigid body만): 무동작 성공이고 질의에 남는다. 끄기
+// 전에 쌓인 충격량·힘(한 번·고정 스텝마다)과 Kinematic 목표는 버려 다시 켠 뒤 적용되지 않는다.
+TEST(Physics_DisableSkipsStaticAndDropsPending) {
+    DisableScene world;
+    REQUIRE(world.scene);
+    const Vec3d floorAt = DisableScene::Location(0);
+    const PhysicsBodyHandle floor =
+        world.Body(BodyShapeElement::Box(Vec3d(ShelfHalfExtent, ShelfHalfExtent, ShelfHalfHeight)),
+                   floorAt, world.floating, BodyMotion::Static);
+    CHECK(world.scene->SetBodyPhysicsDisabled(floor, true));
+    CHECK(!world.Disabled(floor));
+    CHECK(world.TraceThrough(floorAt) == DisableScene::Component(1));
+
+    const PhysicsBodyHandle ball = world.Sphere(1, world.floating);
+    const Vec3d start = world.Read(ball).location;
+    BodyForce impulse;
+    impulse.kind = BodyForceKind::Impulse;
+    impulse.value = Vec3d(0.0, 0.0, ImpulseValue);
+    world.scene->ApplyBodyForce(ball, impulse);
+    BodyForce push;
+    push.kind = BodyForceKind::Force;
+    push.value = Vec3d(0.0, 0.0, ForceValue);
+    world.scene->ApplyBodyForce(ball, push);
+    push.everyFixedStep = true;
+    world.scene->ApplyBodyForce(ball, push);
+    world.SetDisabled(ball, true);
+    world.SetDisabled(ball, false);
+    world.Steps(HoldSteps);
+    CHECK(Near(world.Read(ball).location, start, StillTolerance));
+    CHECK(Near(world.Read(ball).linearVelocity, Vec3d::Zero(), VelocityTolerance));
+
+    // 목표를 준 Kinematic을 step 전에 끄면 목표가 없어진다(그 자리, 속도 0).
+    const PhysicsBodyHandle mover = world.Sphere(2, world.floating, BodyMotion::Kinematic);
+    const Vec3d target = DisableScene::Location(2) + Vec3d(0.0, 0.0, TeleportDistance);
+    world.scene->SetBodyTransform(mover, At(target), TeleportMode::None);
+    world.SetDisabled(mover, true);
+    world.Steps(1);
+    CHECK(Near(world.Read(mover).location, target, StillTolerance));
+    CHECK(Near(world.Read(mover).linearVelocity, Vec3d::Zero(), VelocityTolerance));
+    world.SetDisabled(mover, false);
+    world.Steps(1);
+    CHECK(Near(world.Read(mover).location, target, StillTolerance));
+    CHECK(Near(world.Read(mover).linearVelocity, Vec3d::Zero(), VelocityTolerance));
+}
+
+// 끈 body에 깨우는 setter를 모두 불러도 Jolt assert가 없고(broadphase 밖 body를 깨우지 않는다)
+// 시뮬레이션하지 않으며 이벤트가 없다: 충돌 응답 변경, 중력 켬, 각속도, 힘, 운동 종류 전환(깨움),
+// scale 변경(형상 다시 만듦). 다시 켜면 바뀐 값(중력)으로 떨어진다.
+TEST(Physics_DisabledBodyIgnoresWakingSetters) {
+    DisableScene world;
+    REQUIRE(world.scene);
+    const PhysicsBodyHandle ball = world.Sphere(0, world.floating);
+    const Vec3d start = world.Read(ball).location;
+    world.SetDisabled(ball, true);
+    (void)world.WakeEvents();
+
+    ResolvedCollision collision;
+    collision.collisionEnabled = CollisionEnabled::QueryAndPhysics;
+    collision.objectType = CollisionChannel::WorldStatic;
+    world.scene->SetBodyCollision(ball, collision);
+    world.scene->UpdateBodySettings(ball, world.falling, BodySettingsChange::Gravity);
+    world.scene->SetBodyAngularVelocity(ball, Vec3d(0.0, 0.0, Spin), false);
+    BodyForce push;
+    push.kind = BodyForceKind::Force;
+    push.value = Vec3d(ForceValue, 0.0, 0.0);
+    world.scene->ApplyBodyForce(ball, push);
+    world.scene->SetBodyMotion(ball, BodyMotion::Kinematic, true);
+    world.scene->SetBodyMotion(ball, BodyMotion::Dynamic, true);
+    Transform grown = At(start);
+    grown.scale = Vec3d(GrownScale, GrownScale, GrownScale);
+    world.scene->SetBodyTransform(ball, grown, TeleportMode::TeleportPhysics);
+    world.Steps(HoldSteps);
+    CHECK(world.Disabled(ball));
+    CHECK(Near(world.Read(ball).location, start, StillTolerance));
+    CHECK(world.WakeEvents() == 0u);
+    CHECK(world.TraceThrough(start).IsNull());
+
+    world.SetDisabled(ball, false);
+    CHECK(world.TraceThrough(start) == DisableScene::Component(1));
+    world.Steps(FallSteps);
+    CHECK(world.Read(ball).location.z < start.z - FellAtLeast);
 }
 
 // 끈 동안 속도는 남고(다시 켜면 그 속도로 움직인다) 충격량·깨우기·재우기는 무시하며, 속도 setter와
@@ -278,16 +384,16 @@ TEST(Physics_DisabledBodyKeepsValuesWithoutWaking) {
     world.Steps(HoldSteps);
     CHECK(Near(world.Read(ball).location, parked, StillTolerance));
     CHECK(Near(world.Read(ball).linearVelocity, Vec3d(Speed, 0.0, 0.0), VelocityTolerance));
-    CHECK(!world.Read(ball).awake);
     world.scene->SetBodyAwake(ball, false);
+    CHECK(world.Read(ball).awake);
 
-    // 속도 setter는 값만 넣고 깨우지 않는다. transform은 그 자리로 옮긴다.
+    // 속도 setter는 값만 넣고 깨우지 않는다(시뮬레이션 없음). transform은 그 자리로 옮긴다.
     world.scene->SetBodyLinearVelocity(ball, Vec3d(0.0, Speed, 0.0), false);
-    CHECK(!world.Read(ball).awake);
     const Vec3d moved = parked + Vec3d(0.0, 0.0, TeleportDistance);
     world.scene->SetBodyTransform(ball, At(moved), TeleportMode::None);
     CHECK(Near(world.Read(ball).location, moved, StillTolerance));
-    CHECK(!world.Read(ball).awake);
+    world.Steps(1);
+    CHECK(Near(world.Read(ball).location, moved, StillTolerance));
     CHECK(world.WakeEvents() == 0u);
 
     world.SetDisabled(ball, false);
@@ -384,13 +490,12 @@ TEST(Physics_DisabledBodyJointRules) {
     world.SetDisabled(second, false);
     CHECK(world.EnabledJoints() == 1u);
 
-    // 끈 body에 만든 constraint는 꺼진 채 생기고 그 body를 깨우지 않는다. 다시 만든 frame도 꺼진
-    // 채다.
+    // 끈 body에 만든 constraint는 꺼진 채 생긴다(끈 body는 깨우지 않는다 — Jolt assert 없음). 다시
+    // 만든 frame도 꺼진 채다.
     const PhysicsBodyHandle late = world.Sphere(3, world.falling);
     world.SetDisabled(late, true);
     const PhysicsConstraintHandle pinned = world.Join(late, PhysicsBodyHandle{});
     CHECK(world.EnabledJoints() == 1u);
-    CHECK(!world.Read(late).awake);
     CHECK(
         world.scene->SetConstraintFrames(pinned, At(Vec3d::Zero()), At(DisableScene::Location(3))));
     CHECK(world.EnabledJoints() == 1u);

@@ -117,7 +117,9 @@ struct ShadingModelSceneReadback {
           gbufferD(allocator), shadowedForward(allocator), shadowedDeferred(allocator),
           indirectForward(allocator), indirectDeferred(allocator), indirectGbufferA(allocator),
           indirectGbufferB(allocator), indirectGbufferC(allocator), indirectGbufferD(allocator),
-          skyCube(allocator), skyIrradiance(allocator), subsurfaceAtlas(allocator) {
+          skyCube(allocator), skyIrradiance(allocator), subsurfaceAtlas(allocator),
+          directScatterLit(allocator), directScatterFinal(allocator), indirectScatterLit(allocator),
+          indirectScatterFinal(allocator) {
     }
 
     bool present = false;
@@ -170,6 +172,26 @@ struct ShadingModelSceneReadback {
     rocks::Array<rocks::uint8> subsurfaceAtlas;
     rocks::uint32 subsurfaceAtlasHeight = 0;
     rocks::graphics::PixelFormat subsurfaceAtlasFormat = rocks::graphics::PixelFormat::Unknown;
+    // 장면 I 산란(32.6.13절 RS9b2b): directDeferred·indirectDeferred는 산란 끔 Deferred view(같은
+    // 카메라, ViewDesc::subsurfaceEnable 거짓 — 실제 base color 조명)의 장면 색이다. scatter*는
+    // 산란 켬 Deferred view의 재합성 전 장면 색(sceneColorBeforeSubsurface — profile 픽셀은 base
+    // color 1 조명, 알파 = 산란 휘도 × preExposure)과 재합성 뒤 장면 색이다(직접광·간접광 프레임).
+    rocks::Array<rocks::uint8> directScatterLit;
+    rocks::Array<rocks::uint8> directScatterFinal;
+    rocks::Array<rocks::uint8> indirectScatterLit;
+    rocks::Array<rocks::uint8> indirectScatterFinal;
+    // 직접광 프레임 view마다 재합성 pass가 붙었는가(sceneColorBeforeSubsurface 유무)다: Deferred
+    // view(장면 I는 산란 켬), 장면 I 산란 끔 Deferred view, Forward+ view.
+    bool deferredRecombined = false;
+    bool scatterOffRecombined = false;
+    bool forwardRecombined = false;
+    // 장면 I pass 순서 프레임(height fog 켬 — 픽셀은 대조하지 않는다)의 graph 대조다: 그 프레임을
+    // 그렸는가, 재합성 pass 수, 재합성 pass 바로 앞 pass가 Deferred 조명인가, 재합성 뒤에 height
+    // fog pass가 있는가.
+    bool passOrderPresent = false;
+    rocks::uint32 recombinePasses = 0;
+    bool recombineAfterLighting = false;
+    bool fogAfterRecombine = false;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).

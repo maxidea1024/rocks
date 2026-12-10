@@ -33,6 +33,10 @@ struct ReferenceSurface {
     // Roughness1 / 2, LobeMix를 장치 형식으로 해독한 값)와 opacity로 이중 lobe, 아니면 단일 lobe다.
     bool subsurfaceProfileDualLobe = false;
     rocks::Vec3d subsurfaceProfileDualSpecular;
+    // SubsurfaceProfile 산란 켬 Deferred view(32.6.13절 RS9b2b — UE GBuffer.BaseColor 1)다: 켜지면
+    // F0는 baseColor로 구하고 확산 색은 (1, 1, 1) × (1 − metallic)이다. 표면 규칙 뒤 모델이
+    // SubsurfaceProfile일 때만 듣는다(opacity 문턱으로 DefaultLit이 된 표면은 그대로).
+    bool subsurfaceScatterAlbedo = false;
 };
 
 // 이중 반사 lobe 0의 거칠기 하한이다(UE GetSubsurfaceProfileDualSpecular — CPU 기준 상수, 셰이더는
@@ -73,6 +77,29 @@ rocks::Vec3d ReferenceLightContribution(const ReferenceSurface& surface,
                                         const rocks::render::RenderLightDesc& light,
                                         const ReferenceLightShadow& shadow,
                                         const ReferenceLightingInputs& inputs) noexcept;
+
+// 광원 하나의 기여를 확산·반사로 나눈 값이다(셰이더 LightingSplit — UE LightAccumulator_AddSplit).
+// diffuse = 색 × mask × (확산 × surface + 투과 × transmission) × diffuseScale, specular = 색 ×
+// mask × 반사 × surface × specularScale이고 합이 ReferenceLightContribution이다.
+struct ReferenceLightSplit {
+    rocks::Vec3d diffuse;
+    rocks::Vec3d specular;
+};
+
+ReferenceLightSplit ReferenceLightContributionSplit(
+    const ReferenceSurface& surface, const rocks::Vec3d& position, const rocks::Vec3d& normal,
+    const rocks::Vec3d& toCamera, const rocks::render::RenderLightDesc& light,
+    const ReferenceLightShadow& shadow, const ReferenceLightingInputs& inputs) noexcept;
+
+// 작업 색 공간(Rec.709) 휘도다(셰이더 ColorSpaces.rsh Luminance — UE LuminanceFactors).
+double ReferenceLuminance(const rocks::Vec3d& linearRgb) noexcept;
+
+// SubsurfaceProfile Bypass 재합성(셰이더 SubsurfaceRecombine.rsf — UE SubsurfaceRecombinePS의
+// NO_SCATTERING 갈래)이다: L = 휘도(color), DF = L > 0 ? saturate(alpha / L) : 0, 결과 = color × DF
+// × storedBaseColor + color × (1 − DF). color·alpha는 base color 1로 조명한 SceneColor와 그
+// 알파(확산 몫 휘도), storedBaseColor는 GBuffer에 저장된 base color다.
+rocks::Vec3d ReferenceSubsurfaceRecombine(const rocks::Vec3d& color, double alpha,
+                                          const rocks::Vec3d& storedBaseColor) noexcept;
 
 // Forward+ 직접광의 CPU 참조다(Docs/Design/Renderer 24.5절 RS1d·32.3절 RS9a1): 모든 광원의
 // ReferenceLightContribution 합이다(그림자 없음 — grid는 보지 않는다, 모든 광원 — grid는 보수적이라

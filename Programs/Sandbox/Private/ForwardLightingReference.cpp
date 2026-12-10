@@ -39,6 +39,10 @@ constexpr double HsvBranchlessEpsilon = 1.0e-10;
 constexpr double SubsurfaceDualSpecularOpacityThreshold = 0.1;
 constexpr double SubsurfaceDualSpecularFadeScale = 10.0;
 constexpr double SubsurfaceMaxDualSpecularRoughness = 2.0;
+// Rec.709 휘도 가중이다(Color/ColorSpaces.rsh Rec709LuminanceWeights).
+constexpr double LuminanceRed = 0.2126390059;
+constexpr double LuminanceGreen = 0.7151686788;
+constexpr double LuminanceBlue = 0.0721923154;
 
 double Saturate(double value) noexcept {
     return math::Clamp(value, 0.0, 1.0);
@@ -237,6 +241,12 @@ Shading MakeShading(const ReferenceSurface& surface) noexcept {
     shading.diffuseColor = surface.baseColor * (1.0 - shading.metallic);
     shading.f0 = Vec3d(dielectric, dielectric, dielectric) * (1.0 - shading.metallic) +
                  surface.baseColor * shading.metallic;
+    // 산란 켬 Deferred view의 profile 픽셀은 F0 뒤 base color 1이다(32.6.13절 RS9b2b).
+    if (surface.subsurfaceScatterAlbedo &&
+        surface.shadingModel == ShadingModel::SubsurfaceProfile) {
+        shading.diffuseColor = Vec3d(1.0, 1.0, 1.0) * (1.0 - shading.metallic);
+    }
+
     shading.roughness = math::Max(Saturate(surface.roughness), MinimumGgxRoughness);
     return shading;
 }
@@ -543,13 +553,13 @@ ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& source) noex
     return surface;
 }
 
-Vec3d ReferenceLightContribution(const ReferenceSurface& source, const Vec3d& position,
-                                 const Vec3d& normal, const Vec3d& toCamera,
-                                 const render::RenderLightDesc& light,
-                                 const ReferenceLightShadow& shadow,
-                                 const ReferenceLightingInputs& inputs) noexcept {
+ReferenceLightSplit ReferenceLightContributionSplit(
+    const ReferenceSurface& source, const Vec3d& position, const Vec3d& normal,
+    const Vec3d& toCamera, const render::RenderLightDesc& light, const ReferenceLightShadow& shadow,
+    const ReferenceLightingInputs& inputs) noexcept {
+    ReferenceLightSplit split;
     if ((light.lightingChannels & 1u) == 0 || source.shadingModel == ShadingModel::Unlit) {
-        return Vec3d();
+        return split;
     }
 
     const ReferenceSurface surface = ApplyReferenceSurfaceRules(source);
@@ -578,7 +588,7 @@ Vec3d ReferenceLightContribution(const ReferenceSurface& source, const Vec3d& po
     }
 
     if (!(mask > 0.0)) {
-        return Vec3d();
+        return split;
     }
 
     // BxDF 법선이다(셰이더 bxdfNormal — 아래 법선 설정이 켜진 ClearCoat는 아래 법선).
@@ -611,10 +621,34 @@ Vec3d ReferenceLightContribution(const ReferenceSurface& source, const Vec3d& po
         break;
     }
 
-    const Vec3d lit = (terms.diffuse * light.diffuseScale + terms.specular * light.specularScale) *
-                          shadow.surface +
-                      terms.transmission * (light.diffuseScale * shadow.transmission);
-    return Multiply(light.color, lit) * mask;
+    const Vec3d diffuse =
+        (terms.diffuse * shadow.surface + terms.transmission * shadow.transmission) *
+        light.diffuseScale;
+    const Vec3d specular = terms.specular * (shadow.surface * light.specularScale);
+    split.diffuse = Multiply(light.color, diffuse) * mask;
+    split.specular = Multiply(light.color, specular) * mask;
+    return split;
+}
+
+Vec3d ReferenceLightContribution(const ReferenceSurface& surface, const Vec3d& position,
+                                 const Vec3d& normal, const Vec3d& toCamera,
+                                 const render::RenderLightDesc& light,
+                                 const ReferenceLightShadow& shadow,
+                                 const ReferenceLightingInputs& inputs) noexcept {
+    const ReferenceLightSplit split =
+        ReferenceLightContributionSplit(surface, position, normal, toCamera, light, shadow, inputs);
+    return split.diffuse + split.specular;
+}
+
+double ReferenceLuminance(const Vec3d& linearRgb) noexcept {
+    return linearRgb.x * LuminanceRed + linearRgb.y * LuminanceGreen + linearRgb.z * LuminanceBlue;
+}
+
+Vec3d ReferenceSubsurfaceRecombine(const Vec3d& color, double alpha,
+                                   const Vec3d& storedBaseColor) noexcept {
+    const double luminance = ReferenceLuminance(color);
+    const double diffuseFactor = luminance > 0.0 ? Saturate(alpha / luminance) : 0.0;
+    return Multiply(color * diffuseFactor, storedBaseColor) + color * (1.0 - diffuseFactor);
 }
 
 Vec3d ReferenceDirectLighting(const ReferenceSurface& surface, const Vec3d& position,

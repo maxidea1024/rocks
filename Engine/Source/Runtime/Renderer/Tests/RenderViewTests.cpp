@@ -446,9 +446,12 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     desc.renderPath = render::RenderPath::Deferred;
     CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
-    CHECK(constants.subsurfaceViewFlags == render::SubsurfaceViewDualSpecular);
+    CHECK(constants.subsurfaceViewFlags ==
+          (render::SubsurfaceViewDualSpecular | render::SubsurfaceViewScattering));
     desc.subsurfaceEnable = false;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK(constants.subsurfaceViewFlags == render::SubsurfaceViewDualSpecular);
     desc.subsurfaceEnable = true;
     desc.subsurfaceScale = 0.0f;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);

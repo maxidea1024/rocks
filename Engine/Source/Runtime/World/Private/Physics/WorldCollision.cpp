@@ -87,6 +87,19 @@ struct BodyQueryPose {
     Quatd rotation;
 };
 
+// 컴포넌트 sweep에서 뺄 body인지다: 빈 칸과 장면에서 물리를 끈 body다(UE ComponentSweepMulti가
+// GetAllPhysicsObjects를 AreAllDisabled로 거른다 — WorldCollision.cpp:507, PhysicsModule 9.9.5절).
+// overlap은 거르지 않는다(UE skeletal ComponentOverlapMultiImpl은 모든 body — SMP:3095). 끔 읽기가
+// 실패하면(없는 handle) 빼지 않아 뒤 장면 호출이 오류를 낸다.
+bool SkipsSweepBody(const PhysicsScene& scene, PhysicsBodyHandle body) noexcept {
+    if (body.IsNull()) {
+        return true;
+    }
+
+    auto disabled = scene.IsBodyPhysicsDisabled(body);
+    return disabled && disabled.Value();
+}
+
 // body의 지금 월드 자세를 지금 컴포넌트 자세(scale 없음) 기준 상대로 두고 질의 회전에 붙인다:
 // 질의 위치 + offset, rotation이다. 오류: 없는 handle·옛 세대(ReadKinematics).
 Result<BodyQueryPose> PoseBodyForQuery(const PhysicsScene& scene, PhysicsBodyHandle body,
@@ -463,7 +476,7 @@ Result<bool> ComponentTraceAll(World& world, ObjectHandle component, const Vec3d
         const Quatd queryRotation = rotation.TryNormalize().Value();
         bool blocked = false;
         for (const PhysicsBodyHandle body : query.bodies) {
-            if (body.IsNull()) {
+            if (SkipsSweepBody(*scene, body)) {
                 continue;
             }
 
@@ -500,7 +513,7 @@ Result<bool> ComponentTraceAll(World& world, ObjectHandle component, const Vec3d
 
     // weld된 컴포넌트는 자기 물리 객체가 없어 쓸 형상이 없다(UE GetPhysicsObjectById가 null —
     // PrimitiveComponentPhysics.cpp:1598-1611, 7.1.23절). 크기 0 line trace는 그 앞이다(UE 순서).
-    if (!query.part.IsNull()) {
+    if (!query.part.IsNull() || SkipsSweepBody(*scene, query.body)) {
         return Result<bool>::Success(false);
     }
 
