@@ -126,11 +126,12 @@ bool SetWalkerResponse(BoxComponent& box, CollisionResponse response) noexcept {
 } // namespace
 
 TEST(WorldNavigation_SetNavigationSystemRules) {
+    SystemAllocator navigationAllocator;
+    CountingNavigation first(navigationAllocator);
+    CountingNavigation second(navigationAllocator);
     Fixture fixture;
     REQUIRE(fixture.registered);
     World& world = *fixture.world;
-    CountingNavigation first(fixture.allocator);
-    CountingNavigation second(fixture.allocator);
 
     // Created 상태는 거부한다.
     Result<void> early = world.SetNavigationSystem(&first);
@@ -204,10 +205,11 @@ TEST(WorldNavigation_PrimitiveRelevance) {
 }
 
 TEST(WorldNavigation_GeometryChangeNotifies) {
+    SystemAllocator navigationAllocator;
+    CountingNavigation navigation(navigationAllocator);
     Fixture fixture;
     REQUIRE(fixture.registered);
     World& world = *fixture.world;
-    CountingNavigation navigation(fixture.allocator);
     REQUIRE(world.Initialize());
     REQUIRE(world.SetNavigationSystem(&navigation));
     const ObjectHandle box = fixture.AddBox();
