@@ -34,6 +34,11 @@ int32 SkeletalMeshComponent::BodyInstanceIndex(Name bone) const noexcept {
                                                                                 : NoPhysicsBody;
 }
 
+const BodySettings* SkeletalMeshComponent::GetBodyInstanceSettings(Name bone) const noexcept {
+    const int32 body = BodyInstanceIndex(bone);
+    return body == NoPhysicsBody ? nullptr : &bodyInstanceSettings_[static_cast<usize>(body)];
+}
+
 void SkeletalMeshComponent::SetBodyNotifyValue(usize body, bool notify) noexcept {
     // 실행 값은 실효 값(body && 컴포넌트)이다(UE BuildBodyFilterData의 AND — 9.5절 PH9d3b).
     const bool value = notify && GetBodySettings().notifyRigidBodyCollision;
@@ -109,7 +114,15 @@ bool SkeletalMeshComponent::IsAnyRigidBodyAwake() const noexcept {
         }
 
         auto read = scene->ReadKinematics(bodies_[body]);
-        if (read && read.Value().awake) {
+        if (!read) {
+            Log::Warning(LogSkeletalPhysicsBulk,
+                         "Skeletal mesh component #{Slot} could not read ragdoll body {Body} to "
+                         "check whether it is awake ({Error})",
+                         Handle().slot, body, read.Error());
+            continue;
+        }
+
+        if (read.Value().awake) {
             return true;
         }
     }
@@ -178,7 +191,15 @@ Vec3d SkeletalMeshComponent::GetBoneLinearVelocity(Name bone) const noexcept {
     }
 
     auto read = scene->ReadKinematics(bodies_[static_cast<usize>(body)]);
-    return read ? read.Value().linearVelocity : Vec3d::Zero();
+    if (!read) {
+        Log::Warning(LogSkeletalPhysicsBulk,
+                     "Skeletal mesh component #{Slot} could not read the velocity of ragdoll body "
+                     "{Body} ({Error})",
+                     Handle().slot, body, read.Error());
+        return Vec3d::Zero();
+    }
+
+    return read.Value().linearVelocity;
 }
 
 void SkeletalMeshComponent::SetAllPhysicsLinearVelocity(const Vec3d& velocity,

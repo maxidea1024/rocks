@@ -485,14 +485,17 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
     - `GetTotalMassBelowBone(bone)`: `ForEachBodyBelow(bone, true, false)` body 질량의 합이다.
     - `SetEnableBodyGravity(b, bone)`·`IsBodyGravityEnabled(bone)`: body 하나의 실행 값이다(에셋 AND 없음 — UE `FBodyInstance::SetEnableGravity`, 같은 값이면 무동작).
     - `SetEnableGravityOnAllBodiesBelow(b, bone, includeSelf = true)`.
-  - 충돌 통지: 실행 값 `notifyRigidBodyCollision`은 실효 값(body && 컴포넌트)을 둔다. UE `BuildBodyFilterData`는 body 값과 컴포넌트 `BodyInstance` 값의 AND로 거른다. 컴포넌트 값은 `SetAllBodiesNotifyRigidBodyCollision`에서만 모든 body와 함께 바뀌므로 결과가 같다.
+    - `GetBodyInstanceSettings(bone = None)`: body 하나의 실행 값 읽기다(UE `GetBodyInstance(bone)`의 값 — 물리 상태·body가 없으면 null).
+    - 루트 body·body 상태 읽기가 실패하면(`IsAnyRigidBodyAwake`·`GetBoneLinearVelocity`·자세 이동) Warning을 남기고 그 body를 건너뛴다.
+    - UE `SetAllBodiesCollisionObjectType`은 따로 두지 않는다. UE도 skeletal body 필터는 컴포넌트 object type을 쓰므로(`BuildBodyFilterData`) body별 object type 값은 효력이 없다. `SetCollisionObjectType`이 모든 body 필터를 바꾼다.
+  - 충돌 통지: 실행 값 `notifyRigidBodyCollision`은 실효 값(body && 컴포넌트)을 둔다. UE `BuildBodyFilterData`는 body 값과 컴포넌트 `BodyInstance` 값의 AND로 거른다. 컴포넌트 값은 `SetAllBodiesNotifyRigidBodyCollision`에서만 모든 body와 함께 바뀌므로 UE 의도와 같다(UE는 body 값이 같으면 그 body 필터를 갱신하지 않아 세부 순서에 따라 결과가 다를 수 있지만, Rocks는 늘 실효 값을 넣는다).
     - `SetNotifyRigidBodyCollision(b)` 재정의(UE): 뼈 있는 body마다 b && 컴포넌트 값이다. 컴포넌트 값은 바꾸지 않는다(UE — 컴포넌트 값이 거짓이면 hit가 없다).
     - `SetBodyNotifyRigidBodyCollision(b, bone = None)`, `SetNotifyRigidBodyCollisionBelow(b, bone = None, includeSelf = true)`: 같은 규칙으로 body 하나·Below다.
     - `SetAllBodiesNotifyRigidBodyCollision(b)`: 컴포넌트 값과 모든 body를 b로 둔다(UE).
     - 바뀐 body는 `SetBodyNotifyContacts`로 장면에 넣는다.
   - `PushBodyCollision` 재정의: 컴포넌트 실효 충돌로 body마다 생성 규칙(1 — body 응답 Disabled면 Ignore·PhysicsOnly)의 필터를 넣는다.
   - `OnBodyMaterialRefreshed` 재정의: body마다 생성 규칙의 재질(받은 override가 있으면 컴포넌트 실효 재질, 없으면 body 재질)을 장면에 넣는다.
-- 시험(`SkeletalMeshPhysicsBulkTests.cpp`): 재움·깨움·`IsAnyRigidBodyAwake`(Kinematic만이면 거짓), Below 힘·충격량(뼈·includeSelf·kinematic 불변), Below 속도·뼈 속도, 모든 body 선·각속도, 모든 body 위치·회전·delta(루트 기준·컴포넌트 따라옴·비유한 무동작), 질량 합·질량 scale·body 중력, 충돌 통지(컴포넌트 값 AND, 모든 body, 뼈 하나 끔 — 바닥 hit item), object type·응답 바뀜(질의), 재질 override(질의 hit 표면), 깨움 이벤트(body마다 하나, 루트 body 값으로 거름, `SetGenerateWakeEvents`).
+- 시험(`SkeletalMeshPhysicsBulkTests.cpp`): 재움·깨움·`IsAnyRigidBodyAwake`(Kinematic만이면 거짓), Below 힘·충격량(뼈·includeSelf·kinematic 불변), Below 속도·뼈 속도, 모든 body 선·각속도, 모든 body 위치·회전·delta(루트 기준·컴포넌트 따라옴·비유한 무동작), 질량 합·질량 scale·body 중력, 충돌 통지(컴포넌트 값 AND, 모든 body, 뼈 하나 끔 — 바닥 hit item), object type·응답 바뀜(질의), 재질 override(질의 hit 표면), 깨움 이벤트(body마다 하나, 루트 body 값으로 거름, `SetGenerateWakeEvents`). 리뷰 반영: 회전 곱 순서(루트·arm을 다른 축으로 미리 돌림), CCD 값, 물리 상태 없음(무동작·0·null). 컴포넌트 영속 깨움 값은 skeletal API로 참이 되지 않아 "컴포넌트 참·루트 거짓"은 시험하지 않는다(직렬화 값으로만 생긴다).
 
 ## 9.6 CM14 접점
 
@@ -538,6 +541,7 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | 선형 한계 scale 선택 | constraint `bScaleLinearLimits`가 거짓이면 생성 scale을 곱하지 않는다 | 늘 곱한다 | Rocks physics asset constraint에 그 칸이 아직 없다. 에셋 칸을 더할 때 따른다 |
 | skeletal body 재질 | body `PhysMaterialOverride` → 컴포넌트 override → 슬롯 0 머티리얼의 물리 재질 → body setup 재질 순 | 컴포넌트 override가 있으면 그것, 없으면 body 재질 | body별 override 칸과 skeletal 슬롯 0 머티리얼 해석이 없다. 칸을 더할 때 UE 순서로 맞춘다 |
 | weld 루트 | 부착 부모가 skeletal이면 뼈 body에 weld한다 | skeletal 컴포넌트는 `bodyHandle_`이 없어 weld 대상이 되지 않는다 | 뼈 body weld는 미룬 항목이다. PH9d3에서 weld 루트 찾기가 skeletal을 건너뛰는지 다시 본다 |
+| skeletal 재질 override 질량 | `UpdatePhysicalMaterials`는 재질만 바꾸고 질량은 다시 계산하지 않는다 | 장면 `SetBodyMaterial`이 형상을 다시 만들어 밀도에 따라 질량이 바뀐다(밀도가 같으면 그대로) | 단일 body 재질 경로(7.1.31절)와 같은 규칙이다. 재질 밀도로 질량을 정하는 Rocks 규칙을 skeletal에도 쓴다 |
 | 모든 body 자세 입력 | `SetAllPhysicsPosition`·`Rotation`·`ApplyDelta`는 NaN 진단만 한다 | 비유한 값·영 quaternion은 Warning 뒤 무동작 | 장면이 잘못된 transform을 조용히 버리지 않게 앞에서 거른다 |
 | 미룸 | — | 후속(PH9e 또는 사용자 결정) | 래그돌과 CM14에 필요한 핵심부터 한다 |
 
