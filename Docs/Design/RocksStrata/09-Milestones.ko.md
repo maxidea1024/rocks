@@ -13,7 +13,7 @@
 | ST2 | 도구 부품 분리: `ToolElements` 신설과 이동 | 조율 | 전부(시점 합의 뒤) | SP-UI0 |
 | ST3 | Strata 뼈대: Editor 타깃, 호스트, `EditorFramework` 셸, 부트·종료 | 가능 | 전부 | SP-B2(D3D backend는 검증하며 진행), SP-AS4·SP-AP4(이 단계에서 정함) |
 | ST4 | 편집 기반: `EditorBackend` Transaction·선택·명령·문서 | 일부 가능 | ST4a 스펙, ST4b 값 변경 Transaction, ST4e 중 에셋 문서 | SP-WD1(c·d), SP-AS2(e의 World 문서), SP-NG1(f) |
-| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e(SP-UI5·SP-UI7·SP-UI8 있음 — 2026-12-09 확인) | SP-AP3(ST5f 진행 표시) |
+| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장) | SP-AP3(ST5f 진행 표시) |
 | ST6 | Inspector | 대기 | — | SP-UI6·SP-RF3·SP-WD2, ST4b |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 대기 | — | SP-B3·SP-B4 |
 | ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
@@ -59,7 +59,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
-| ST5 셸 기능 | **ST5a** 배치 저장·복원(이름 + 버전, 사용자 층)과 패널 메뉴 — 가능(ST3 뒤). **ST5b** 로그 패널(로그 sink 연결, 필터·검색) — 가능(ST3 뒤). **ST5c** `MenuRegistry`와 툴바(확장 지점·소유자 해제) — 완료(25장 — ST5c1–ST5c3). **ST5d** 에디터 명령 집합, 단축키 재지정 저장, 전역 명령 — 완료(26장 — ST5d1–ST5d3). **ST5e** 알림·modal·파일 대화상자 — 진행 중(27장 — ST5e1·ST5e2 끝, ST5e3). **ST5f** 설정 화면, 진행 표시(SP-AP3), UI 트리 검사기, 자동 저장 복구 화면 | 일부 가능 | 배치가 재시작 뒤 복원되고 버전을 올리면 기본 배치로 돌아간다. 모듈이 내려가면 그 모듈이 등록한 메뉴·패널이 사라진다. 단축키 충돌을 알린다 |
+| ST5 셸 기능 | **ST5a** 배치 저장·복원(이름 + 버전, 사용자 층)과 패널 메뉴 — 가능(ST3 뒤). **ST5b** 로그 패널(로그 sink 연결, 필터·검색) — 가능(ST3 뒤). **ST5c** `MenuRegistry`와 툴바(확장 지점·소유자 해제) — 완료(25장 — ST5c1–ST5c3). **ST5d** 에디터 명령 집합, 단축키 재지정 저장, 전역 명령 — 완료(26장 — ST5d1–ST5d3). **ST5e** 알림·modal·파일 대화상자 — 완료(27장 — ST5e1–ST5e3). **ST5f** 설정 화면, 진행 표시(SP-AP3), UI 트리 검사기, 자동 저장 복구 화면 | 일부 가능 | 배치가 재시작 뒤 복원되고 버전을 올리면 기본 배치로 돌아간다. 모듈이 내려가면 그 모듈이 등록한 메뉴·패널이 사라진다. 단축키 충돌을 알린다 |
 | ST6 Inspector | **ST6a** 상세 스펙(행 생성, `FieldHandle`, 다중 객체, 형식별 편집기 등록). **ST6b** `Engine/Source/Editor/Inspector` 모듈: 기본 형식(bool·수·문자열·enum·벡터·색·객체 참조·배열·구조체). **ST6c** 범주·고급 표시·편집 조건·검색·기본값 복원. **ST6d** 클래스별 배치 사용자 정의, 단일 속성 view. **ST6e** 부품 갤러리 패널에 노출 | 대기 | 리플렉션 fixture 객체의 모든 필드 형식을 편집하고 각 편집이 Transaction 하나다. 여러 객체의 다른 값 표시. 편집 메타데이터(범위·단위·조건)가 화면에 반영된다. 실제 컴포넌트(변환 등)를 편집한다(SP-WD2) |
 
 #### 묶음 D — 프로젝트와 콘텐츠
@@ -169,3 +169,4 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST5d3 | 완료 — 셸 패널 `KeyboardShortcuts`(Window 메뉴, 기본 배치 없음): `KeyboardShortcutsView`가 등록부 관찰자로 셋 전부의 `CommandBindingTable`을 짓고(이름 칸 300) 셋이 바뀌면 새 표로 바꿈(짓기 실패는 Error와 빈 패널), `ShellModuleName` 공유 — self-test(표 행·패널 글자·캡처 `KeyboardShortcuts.ppm`·시험 셋 등록/놓기 다시 짓기·Save 덮어쓰기를 표 칸·메뉴 단축키·`FindByChord`가 따름·`Serialize`→Reset All→`Deserialize` 왕복·Undo 충돌 조회·닫으면 본체 사라짐), snapshot 같음 | 26장 |
 | ST5e1 | 완료 — 셸 주 창 알림 목록(루트 Overlay 맨 위, `Application::SetNotificationList`), EditorFramework 공개 `EditorNotifications`(목록 없으면 NotReady + Warning, Show Log 링크는 Output Log 패널 열기), `EditorShell::Notifications()`·`PanelContext::notifications` — EditorTests `EditorNotifications_*` 2, self-test(목록이 주 창에 달림·Add로 하나 늘어남·Show Log가 닫힌 Output Log를 엶), snapshot 같음 | 27장 |
 | ST5e2 | 완료 — 사용자 파일 저장 실패 알림: `EditorCommandsListener::OnKeyBindingsSaved`(파일 쓰기 결과), 셸 `ShellFileNotices`(파일마다 `UserFileFailureNotice` — 처음 실패만 Fail 알림·오류 이름·Show Log, 성공이 막음을 풂), Window › Save Layout 결과 연결 — EditorTests(`EditorCommands_SaveResultReachesListeners`·`EditorNotifications_UserFileFailureNoticeOncePerFailureRun`), self-test(실패 둘에 알림 하나·성공 뒤 다시·배치 실패·Fail 상태), snapshot 같음 | 27장 |
+| ST5e3 | 완료 — DesktopDialogs `ShowSaveFileDialog`·`ShowOpenDirectoryDialog`(Windows IFileSaveDialog·FOS_PICKFOLDERS, 그 밖 Unsupported + Warning), 열기 대화상자와 공용 Windows 도우미로 정리, 인자 검사 공용 — EngineTests `SaveFileDialog_*` 2(잘못된 필터·폴더 든 이름은 열지 않고 InvalidArgument), 대화상자는 사람 확인 | 27장 |
