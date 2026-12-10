@@ -241,8 +241,57 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkActor::editorWeak",
+      "id": "fadb75563d75484dba32681c52453017",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkActor::group",
+      "id": "14d779aa43134ea18d0c2673f9ee42ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkActor::keyed",
+      "id": "e6e93087704a4025a070ddef0f2605e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkActor::maybe",
+      "id": "e072038a0fb74819ada75bf3f9b3a2d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkActor::payload",
+      "id": "4aede3b411304c52b4610f53a4e43898",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabLinkActor::plain",
       "id": "c75b735384a54fa5b2d8e24aecd53a68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkActor::slot",
+      "id": "8c19df95a1184a799669219d965159c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkActor::slots",
+      "id": "2529cc3c6c52435cb54b04e33068ad8d",
       "aliases": [],
       "retired": false
     },
@@ -262,6 +311,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkActor::typedCrew",
+      "id": "8a8f4c09f41449ea9b40b18a905c2737",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkActor::typedWeak",
+      "id": "968ac7a3412a4bbabe6f6c1210e024eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabLinkActor::weak",
       "id": "8c2c772be5ba4dacbd331b3d0574fd39",
       "aliases": [],
@@ -271,6 +334,27 @@
       "kind": "field",
       "name": "rocks::world_fixture::PrefabLinkActor::weakList",
       "id": "607f14706d8841b78e3737001342c551",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkGroup::members",
+      "id": "2bfa4882626b4dae873a4862b3662983",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkSlot::target",
+      "id": "33aee7f14ec540a1b363615245f2e374",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabLinkSlot::weak",
+      "id": "c03cfd61636c4348a278c6c6b1461273",
       "aliases": [],
       "retired": false
     },
@@ -847,6 +931,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::PrefabLinkActor",
       "id": "26806f0f83604d8fae7fd61813f7eddb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabLinkGroup",
+      "id": "84ff278b4c1a4d4d9b5f1b9d0b06bf5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabLinkSlot",
+      "id": "e856aacb86404dde9ee0d0d5231336b7",
       "aliases": [],
       "retired": false
     },

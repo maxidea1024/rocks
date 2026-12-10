@@ -2,11 +2,15 @@
 
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/OrderedMap.h>
+#include <Core/Optional.h>
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
+#include <Object/InstancedStruct.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
+#include <Object/StructRefArray.h>
 #include <World/Actor.h>
 #include <World/Component.h>
 
@@ -149,17 +153,40 @@ protected:
     ROCKS_WORLDTESTFIXTURES_API Result<void> OnRegister() noexcept override;
 };
 
+// 참조 행의 struct 자리다(struct 멤버 slot·StructRefArray 원소 slots — 15.25절).
+ROCKS_STRUCT()
+struct PrefabLinkSlot {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() ObjectRef<Actor> target;
+    ROCKS_PROPERTY() WeakObjectRef<Object> weak;
+};
+
+// Registry 컨테이너를 담은 struct다(여러 단계 경로의 ObjectRefArray 원소 — 15.25절).
+ROCKS_STRUCT()
+struct PrefabLinkGroup {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabLinkGroup(Allocator& allocator) noexcept : members(allocator) {
+    }
+
+    ROCKS_PROPERTY() ObjectRefArray<Actor> members;
+};
+
 // 중첩 노드로 가는 참조 행(crossReferences) 시험
-// 대상이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.24절 PF6c2b2): 행이 채우는 자리 셋(강한
-// 단일 strong·typed, 강한 배열 원소 crew, weak 단일 weak·weak 배열 원소 weakList)과 참조가 아닌
-// 끝(plain — 타입 진단)이다. typed는 대상 타입이 다르면 타입 진단을 본다.
+// 대상이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.24·15.25절 PF6c2b2): 행이 채우는 자리
+// (강한 단일 strong·typed·slot.target·slots[i].target, 강한 배열 원소 crew·typedCrew·
+// group.members, weak 단일 weak·typedWeak·slot.weak·slots[i].weak, weak 배열 원소 weakList)와 타입
+// 진단을 내는 끝(plain·maybe·keyed·payload 안), Cooked가 건너뛰는 EditorOnly 자리(editorWeak)다.
+// typed·typedCrew·typedWeak는 대상 타입이 다르면 타입 진단을 본다.
 ROCKS_CLASS()
 class PrefabLinkActor final : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
     explicit PrefabLinkActor(Allocator& allocator) noexcept
-        : Actor(allocator), crew(allocator), weakList(allocator) {
+        : Actor(allocator), crew(allocator), weakList(allocator), slots(allocator),
+          group(allocator), typedCrew(allocator), keyed(allocator) {
     }
 
     ROCKS_PROPERTY() ObjectRef<Actor> strong;
@@ -168,6 +195,17 @@ public:
     ROCKS_PROPERTY() WeakObjectRef<Object> weak;
     ROCKS_PROPERTY() Array<WeakObjectRef<Object>> weakList;
     ROCKS_PROPERTY() int32 plain = 0;
+    ROCKS_PROPERTY() PrefabLinkSlot slot;
+    ROCKS_PROPERTY() StructRefArray<PrefabLinkSlot> slots;
+    ROCKS_PROPERTY() PrefabLinkGroup group;
+    ROCKS_PROPERTY() ObjectRefArray<PrefabCacheActor> typedCrew;
+    ROCKS_PROPERTY() WeakObjectRef<PrefabCacheActor> typedWeak;
+    ROCKS_PROPERTY() Optional<int32> maybe;
+    ROCKS_PROPERTY() OrderedMap<int32, WeakObjectRef<Object>> keyed;
+    ROCKS_PROPERTY() InstancedStruct<> payload;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) WeakObjectRef<Object> editorWeak;
+#endif
 };
 
 } // namespace rocks::world_fixture
