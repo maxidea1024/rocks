@@ -339,7 +339,26 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 - **경로 transform이 있는 원형의 spawn 거부**(권장 4): 중첩 transform은 PF6d 앵커·구움이 적용한다. 그 전에는 경로 표에 항등이 아닌 transform이 있는 원형을 spawn하면 `Unsupported`와 Error 로그다(중첩 Actor를 원점에 조용히 두지 않는다). PF6d가 이 거부를 지운다.
 - **시험 보강**(중요 1·2와 참고): `PrefabResolve_FinalCheckClearsUnmatched`(바깥 본문을 가리키는 중첩 값은 남고 없는 Entity를 가리키는 값은 끝 검사가 비움, 진단 path는 그 노드 경로 — 묶음 둘의 path 구분), `PrefabNesting_TwoLevelsAndVariantOfNested`(두 단 중첩 `[N, M]` 주소 Entity·`FindNode`·높이 2, 중첩을 가진 prefab을 기준으로 둔 variant의 `instancePath` 주소), `PrefabResolve_NestedTransformsAndSpawnGuard`(경로 transform 잇기, spawn 거부), 추가 노드 frame 겹침, 원형도 입력도 없는 항목, 캐시 자식으로 성공, 추가 Object 선언 subobject handle spawn 확인.
 
-### 15.22 개정 기록
+### 15.22 PF6c2b1 상세(개정 14)
+
+15.20절 PF6c2b를 둘로 나눈다. PF6c2b1은 추가 중첩 층과 G 다시 매기기, 층 수 단언, Cooked 시험이다. PF6c2b2는 `crossReferences` 행(강한 단일·컨테이너 원소는 staged 쓰기, weak는 Commit 뒤 쓰기)이고 쓰기 API 조사가 필요해 착수 때 세부를 쓴다. PF6c2b1은 `crossReferences`가 있는 입력을 지금처럼 `Unsupported`로 거부하고, 추가 NestedInstance 거부는 지운다. 앞 절과 다르면 이 절이 맞다.
+
+- **추가 중첩 층**: 묶음의 주 층 뒤에 집합의 NestedInstance 추가 노드마다(추가 노드 순서) 층 하나를 둔다. 원형은 그 `prefab`의 해석 원형이고, attach G는 그 추가 노드의 주소 NodeGuid다. 접두는 주 층 접두 + `[G]`, transforms는 주 층 접두 transforms + 그 추가 노드 `transform`이다. 층 묶음 plan에는 `{원형, G}` 층으로 넘긴다(주 층은 `{원형, 빈 Guid}`).
+- **층 수 단언**: plan을 만들기 전에 묶음 층 수가 "집합의 NestedInstance 수 + 1"인지 본다. 다르면 계약 위반 `InvalidArgument`와 Error 로그다.
+- **G 다시 매기기**(15.17절 순서): 모든 층 Stage 뒤, 묶음 적용 전에 추가 중첩 층마다 그 층 staged 노드만 `RemapStagedEntities`로 다시 매긴다. issue는 `Derive(G, old)`이다. `deriveExpanded`는 그 층에서 만들지 않은 노드(null 자리)의 `NodeEntity` → `Derive(G, NodeEntity)`다. 지운 Actor를 가리키는 층 안 값도 G frame으로 옮겨 두면, 뒤의 N 다시 매기기 `deriveExpanded`(`Derive(G, a_del)` → 빈 값)가 묶음 진단으로 비운다. variant 묶음은 N 다시 매기기가 없어 끝 검사가 비운다. 집합 payload는 건드리지 않는다(순수 G frame).
+- **N 다시 매기기의 지운 노드**: 추가 중첩 층에서 만들지 않은 원형 노드의 from은 `Derive(G, NodeEntity)`다(주 층은 지금처럼 `NodeEntity`, 추가 노드는 그 NodeGuid).
+- **frame 겹침**: F_N에 추가 중첩 층 노드의 `Derive(G, NodeEntity)`를 더한다. O에서는 자기 묶음의 층(주 층과 추가 중첩 층)을 모두 뺀다.
+- **출력·귀속**: 묶음 실효 노드 순서는 주 층 → 추가 중첩 층(추가 노드 순서) → 추가 노드 주소 순이다(plan 실효 번호 순서와 같다). 추가 중첩 층 노드의 경로는 그 층 접두를 이은 경로이고, 진단 path도 그 노드의 펼친 경로다. 집합 추가 Object·선언 subobject의 경로는 부모가 추가 중첩 층 노드여도 묶음 주 층 접두다(추가 노드는 그 집합의 층에 속한다 — 15.3절).
+- **시험**:
+  - `PrefabResolve_EntriesInsideAddedNestedInstance`: variant와 nested 집합의 추가 중첩 층, 그 안 노드 값 항목의 `[G]` 주소, 주소 Entity `Derive(N, Derive(G, g))`, 같은 prefab이 주 층과 추가 층에 있어도 frame 겹침 아님, parent가 추가 중첩 층 노드인 추가 Component(경로는 주 층 접두).
+  - `PrefabResolve_AddedNestedRemovedActorCleared`: 추가 중첩 층에서 지운 Actor를 층 안 값과 payload가 가리킴. 둘 다 비고 진단 path가 갈린다.
+  - `PrefabResolve_CookedExpansion`: Cooked 해석 입력, spawn 값, Cooked 고아 항목 `InvalidArgument`.
+  - `PrefabResolve_NestedTransformsAndSpawnGuard`에 추가 중첩 층 transform을 더했다.
+  - `PrefabResolve_ExpansionContractAndLaterStage`의 추가 NestedInstance 거부를 성공 단언으로 바꿨다.
+
+### 15.23 개정 기록
+
+- 개정 14(2026-12-10): PF6c2b1 상세(15.22절).
 
 - 개정 13(2026-12-10): PF6c2a 리뷰 반영(15.21절).
 

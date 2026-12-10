@@ -52,6 +52,11 @@ constexpr AssetId MidAsset{Guid{0x504558504d490000ull, 6}};
 constexpr Guid NestedFirst{0x4e45535431000000ull, 1};
 constexpr Guid NestedSecond{0x4e45535432000000ull, 2};
 constexpr Guid NestedInner{0x4e45535449000000ull, 3};
+// 추가 중첩 인스턴스 G다(AddedNestedOuter는 variant 집합, AddedNestedInner는 nested 집합의 것).
+constexpr Guid AddedNestedOuter{0x4144444e4f000000ull, 1};
+constexpr Guid AddedNestedInner{0x4144444e49000000ull, 2};
+// 두 Actor(남김·지움)를 담은 안쪽 prefab이다.
+constexpr AssetId PairAsset{Guid{0x5045585050410000ull, 7}};
 // 추가 노드 NodeGuid다.
 constexpr Guid AddedActor{0x4144444541000000ull, 1};
 constexpr Guid AddedComponent{0x4144444543000000ull, 2};
@@ -165,6 +170,17 @@ struct SetBuilder {
         return number;
     }
 
+    // 추가 중첩 인스턴스(NestedInstance — G = node)다.
+    uint32 AddNested(Guid node, AssetId prefab, double offset = 0.0) noexcept {
+        PrefabAddedNode added(allocator);
+        added.kind = PrefabAddedNodeKind::NestedInstance;
+        CHECK(added.prefab.TryAssign(prefab, ""));
+        added.transform.translation.x = offset;
+        const uint32 number = Address(node);
+        CHECK(set.added.TryPushBack(Move(added)));
+        return number;
+    }
+
     void Version(PrefabTypeVersion version) noexcept {
         for (const PrefabTypeVersion& existing : set.typeVersions) {
             if (existing.type == version.type) {
@@ -241,7 +257,9 @@ struct ExpandScene {
         return made ? Move(made.Value()) : UniquePtr<World>();
     }
 
-    bool Ready() noexcept {
+    // wanted는 PrefabWorld와 PlainInput 입력의 구성이다.
+    bool Ready(ClassDefaultsConfiguration wanted = ClassDefaultsConfiguration::Editor) noexcept {
+        configuration = wanted;
         if (!registered || source.Get() == nullptr || target.Get() == nullptr) {
             return false;
         }
@@ -258,7 +276,7 @@ struct ExpandScene {
         PrefabWorldDesc desc;
         desc.world = target.Get();
         desc.cache = &cache;
-        desc.configuration = ClassDefaultsConfiguration::Editor;
+        desc.configuration = configuration;
         auto made = PrefabWorld::Create(allocator, desc);
         if (!made) {
             return false;
@@ -302,17 +320,30 @@ struct ExpandScene {
             return {};
         }
 
+        // Cooked면 타입 표를 Cooked 구성으로 다시 센다(쿠킹 본문의 표와 같다).
+        WorldBodyDescription description(allocator);
+        if (configuration == ClassDefaultsConfiguration::Cooked) {
+            if (!DescribeWorldBody(allocator, source->Objects(), types, source->Access(),
+                                   encoded.bytes.View(), configuration, MakePrefabGraphLimits(),
+                                   description)) {
+                CHECK(false);
+                return {};
+            }
+        } else {
+            description = Move(encoded.description);
+        }
+
         PrefabArchetypeInput& input = *made.Value();
         input.asset = asset;
         input.contentRevision =
             ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View());
-        input.objectCount = encoded.description.objectCount;
+        input.objectCount = description.objectCount;
         input.body = Move(encoded.bytes);
         input.nodeInfo = Move(encoded.nodeInfo);
-        input.bodyTypes = Move(encoded.description.types);
-        input.bodySubobjects = Move(encoded.description.subobjects);
+        input.bodyTypes = Move(description.types);
+        input.bodySubobjects = Move(description.subobjects);
         auto key = ComputePrefabResolvedRevision(
-            allocator, types, ClassDefaultsConfiguration::Editor,
+            allocator, types, configuration,
             PrefabResolveKeyInput{input.contentRevision, input.objectCount, input.bodyTypes.View(),
                                   input.bodySubobjects.View()});
         if (!key) {
@@ -403,6 +434,7 @@ struct ExpandScene {
     bool registered = false;
     bool sourceReady = false;
     bool targetReady = false;
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Editor;
     UniquePtr<World> source;
     UniquePtr<World> target;
     UniquePtr<PrefabWorld> prefabs;
@@ -777,6 +809,25 @@ TEST(PrefabResolve_NestedTransformsAndSpawnGuard) {
     auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 1));
     CHECK(!made && made.Error() == ErrorCode::Unsupported);
     CHECK(scene.SpawnedCount() == 0);
+
+    // 추가 중첩 층의 transform도 경로 행에 담긴다(variant가 Inner를 G로 더 둔다 — 15.22절).
+    SetBuilder set(scene.allocator);
+    (void)set.Archetype(scene.NodeOf(leaf));
+    REQUIRE(set.AddNested(AddedNestedOuter, InnerAsset, NestedOffset) != 0);
+    auto variant = scene.Composite(AssetB, 2);
+    variant->base = InnerAsset;
+    variant->overrides = Move(set.set);
+    InputBuilder layered(scene, AssetB);
+    layered.Add(Move(variant));
+    layered.Add(scene.PlainInput(innerRoots, InnerAsset));
+    PrefabResolveOutput added(scene.allocator);
+    AssetDiagnostic addedFailure;
+    REQUIRE(Resolve(scene, layered, added, addedFailure));
+    REQUIRE(added.root->NodeCount() == 2);
+    const PrefabArchetypePath& addedRow = added.root->Paths()[added.root->NodePaths()[1]];
+    REQUIRE(addedRow.path.Size() == 1 && addedRow.transforms.Size() == 1);
+    CHECK(addedRow.path[0] == AddedNestedOuter);
+    CHECK(addedRow.transforms[0].translation.x == NestedOffset);
 }
 
 // 끝 검사(15.16절 5): 바깥 본문 Actor를 가리키는 중첩 값(P6-D9)은 남고, 펼친 Actor가 아닌
@@ -836,6 +887,192 @@ TEST(PrefabResolve_FinalCheckClearsUnmatched) {
     REQUIRE(made);
     CHECK(scene.TargetOf(spawned[1]) == DerivePrefabEntityId(made.Value().instanceGuid, bodyNode));
     CHECK(scene.TargetOf(spawned[2]) == Guid{});
+}
+
+// 추가 중첩 층(15.22절): nested 집합이 같은 Inner를 G2로 더 두고 variant 집합이 Inner를 G1로 더
+// 둔다. 층 안 노드 주소는 [G] 경로이고 주소 Entity는 접두를 잇는다(Derive(N, Derive(G2, g))). 같은
+// prefab이 주 층과 추가 층에 있어도 frame 겹침이 아니다. variant의 추가 Component는 parent가 G1 층
+// 노드여도 집합 층(빈 경로)에 속한다.
+TEST(PrefabResolve_EntriesInsideAddedNestedInstance) {
+    ExpandScene scene(14);
+    REQUIRE(scene.Ready());
+    const ObjectHandle leaf = scene.Scored(BaseScore);
+    const Guid leafNode = scene.NodeOf(leaf);
+    const ObjectHandle innerRoots[] = {leaf};
+    const ObjectHandle body = scene.Scored(0);
+    const Guid bodyNode = scene.NodeOf(body);
+    const ObjectHandle bodyRoots[] = {body};
+    auto outerRecord = scene.Record(scene.Scored(OuterScore));
+    auto topRecord = scene.Record(scene.Scored(TopScore));
+    auto middleRecord = scene.Record(scene.Scored(MiddleScore));
+    REQUIRE(outerRecord && topRecord && middleRecord);
+
+    // Outer = 본문 body + Inner 중첩 N(집합: 주 층 g는 5, 추가 G2 층 [G2] g는 3).
+    const Guid innerStep[] = {AddedNestedInner};
+    SetBuilder nestedSet(scene.allocator);
+    const uint32 mainLeaf = nestedSet.Address(leafNode);
+    const uint32 addedLeaf = nestedSet.ArchetypeAt(Span<const Guid>(innerStep, 1), leafNode);
+    REQUIRE(nestedSet.AddNested(AddedNestedInner, InnerAsset) != 0);
+    nestedSet.ValueFrom(outerRecord.Value().View(), mainLeaf, FieldOf<SaveActor>("score"));
+    nestedSet.ValueFrom(topRecord.Value().View(), addedLeaf, FieldOf<SaveActor>("score"));
+    nestedSet.Version(VersionOf<SaveActor>());
+    auto outerInput = scene.PlainInput(bodyRoots, OuterAsset);
+    PrefabPlacement placement = scene.Nested(NestedFirst, InnerAsset);
+    placement.overrides = Move(nestedSet.set);
+    REQUIRE(outerInput->nested.TryPushBack(Move(placement)));
+    // B = Outer의 variant(추가 G1 층 [G1] g는 2, 그 g 아래 추가 Component).
+    const Guid outerStep[] = {AddedNestedOuter};
+    SetBuilder variantSet(scene.allocator);
+    const uint32 variantLeaf = variantSet.ArchetypeAt(Span<const Guid>(outerStep, 1), leafNode);
+    REQUIRE(variantSet.AddNested(AddedNestedOuter, InnerAsset) != 0);
+    REQUIRE(variantSet.Add(PrefabAddedNodeKind::Object, variantLeaf,
+                           GeneratedType<SaveComponent>::Id(), scene.Intern("Extra"),
+                           AddedComponent, GeneratedType<SaveComponent>::Schema().version) != 0);
+    variantSet.ValueFrom(middleRecord.Value().View(), variantLeaf, FieldOf<SaveActor>("score"));
+    variantSet.Version(VersionOf<SaveActor>());
+    auto variantInput = scene.Composite(AssetB, 2);
+    variantInput->base = OuterAsset;
+    variantInput->overrides = Move(variantSet.set);
+
+    InputBuilder builder(scene, AssetB);
+    builder.Add(Move(variantInput));
+    builder.Add(Move(outerInput));
+    builder.Add(scene.PlainInput(innerRoots, InnerAsset));
+    PrefabResolveOutput out(scene.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(Resolve(scene, builder, out, failure));
+    const PrefabArchetype& root = *out.root;
+    // 본문 → [N] g → [N, G2] g → [G1] g → 추가 Component.
+    REQUIRE(root.NodeCount() == 5);
+    CHECK(root.NodeEntity(0) == bodyNode);
+    CHECK(root.NodeEntity(1) == DerivePrefabEntityId(NestedFirst, leafNode));
+    CHECK(root.NodeEntity(2) ==
+          DerivePrefabEntityId(NestedFirst, DerivePrefabEntityId(AddedNestedInner, leafNode)));
+    CHECK(root.NodeEntity(3) == DerivePrefabEntityId(AddedNestedOuter, leafNode));
+    CHECK(root.NodeInfo()[4].node == AddedComponent);
+    CHECK(root.NodePaths()[4] == 0);
+    const PrefabArchetypePath& row = root.Paths()[root.NodePaths()[2]];
+    REQUIRE(row.path.Size() == 2);
+    CHECK(row.path[0] == NestedFirst && row.path[1] == AddedNestedInner);
+    CHECK(row.transforms.Size() == 2);
+    const Guid deepPath[] = {NestedFirst, AddedNestedInner};
+    auto deep = root.FindNode(Span<const Guid>(deepPath, 2), leafNode);
+    CHECK(deep && deep.Value() == 2);
+    auto added = root.FindNode(Span<const Guid>(outerStep, 1), leafNode);
+    CHECK(added && added.Value() == 3);
+    CHECK(root.MaxNestingHeight() == 2);
+    CHECK(root.ResolveIssues().IsEmpty());
+
+    ObjectHandle spawned[5];
+    auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 5));
+    REQUIRE(made);
+    CHECK(scene.ScoreOf(spawned[1]) == OuterScore);
+    CHECK(scene.ScoreOf(spawned[2]) == TopScore);
+    CHECK(scene.ScoreOf(spawned[3]) == MiddleScore);
+    CHECK(!spawned[4].IsNull());
+}
+
+// 추가 중첩 층에서 지운 Actor(15.22절): 층 안 값(남긴 Actor → 지운 Actor)과 집합 payload 값(주 층
+// g → Derive(G, 지운 Actor))이 N 다시 매기기에서 비고, 진단은 그 값을 담은 노드의 펼친 경로다.
+TEST(PrefabResolve_AddedNestedRemovedActorCleared) {
+    ExpandScene scene(15);
+    REQUIRE(scene.Ready());
+    const ObjectHandle leaf = scene.Scored(BaseScore);
+    const Guid leafNode = scene.NodeOf(leaf);
+    const ObjectHandle innerRoots[] = {leaf};
+    const ObjectHandle kept = scene.Scored(BaseScore);
+    const ObjectHandle removed = scene.Scored(MiddleScore);
+    const Guid removedNode = scene.NodeOf(removed);
+    REQUIRE(scene.source->With<SaveActor>(
+        kept, [&](SaveActor& value) noexcept { value.target.entity = removedNode; }));
+    const ObjectHandle pairRoots[] = {kept, removed};
+    const ObjectHandle donor = scene.Scored(0);
+    REQUIRE(scene.source->With<SaveActor>(donor, [&](SaveActor& value) noexcept {
+        value.target.entity = DerivePrefabEntityId(AddedNestedInner, removedNode);
+    }));
+    auto record = scene.Record(donor);
+    REQUIRE(record);
+
+    const Guid layerStep[] = {AddedNestedInner};
+    SetBuilder set(scene.allocator);
+    const uint32 mainLeaf = set.Address(leafNode);
+    const uint32 gone = set.ArchetypeAt(Span<const Guid>(layerStep, 1), removedNode);
+    REQUIRE(set.set.removed.TryPushBack(gone));
+    REQUIRE(set.AddNested(AddedNestedInner, PairAsset) != 0);
+    set.TargetFrom(record.Value().View(), mainLeaf);
+    set.Version(VersionOf<SaveActor>());
+    auto outerInput = scene.Composite(OuterAsset, 5);
+    PrefabPlacement placement = scene.Nested(NestedFirst, InnerAsset);
+    placement.overrides = Move(set.set);
+    REQUIRE(outerInput->nested.TryPushBack(Move(placement)));
+
+    InputBuilder builder(scene, OuterAsset);
+    builder.Add(Move(outerInput));
+    builder.Add(scene.PlainInput(innerRoots, InnerAsset));
+    builder.Add(scene.PlainInput(pairRoots, PairAsset));
+    PrefabResolveOutput out(scene.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(Resolve(scene, builder, out, failure));
+    const PrefabArchetype& root = *out.root;
+    REQUIRE(root.NodeCount() == 2);
+    CHECK(root.NodeInfo()[1].node == scene.NodeOf(kept));
+    CHECK(root.NodePaths()[0] != root.NodePaths()[1]);
+    const Span<const PrefabArchetypeIssue> issues = root.ResolveIssues();
+    CHECK(issues.Size() == 2);
+    CHECK(HasResolveIssue(issues, OuterAsset, AssetDiagnosticCode::PrefabReferenceToRemovedNode,
+                          PrefabOverrideEntryKind::Removed, PrefabOverrideBodyEntry,
+                          root.NodePaths()[0]));
+    CHECK(HasResolveIssue(issues, OuterAsset, AssetDiagnosticCode::PrefabReferenceToRemovedNode,
+                          PrefabOverrideEntryKind::Removed, PrefabOverrideBodyEntry,
+                          root.NodePaths()[1]));
+
+    ObjectHandle spawned[2];
+    auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 2));
+    REQUIRE(made);
+    CHECK(scene.TargetOf(spawned[0]) == Guid{});
+    CHECK(scene.TargetOf(spawned[1]) == Guid{});
+}
+
+// Cooked 펼치기: Cooked 해석 입력으로 펼쳐 Cooked PrefabWorld에 spawn한 값이 바깥 override다.
+// Cooked의 고아 값 항목은 해석 실패 InvalidArgument다(13.6.4절).
+TEST(PrefabResolve_CookedExpansion) {
+    ExpandScene scene(16);
+    REQUIRE(scene.Ready(ClassDefaultsConfiguration::Cooked));
+    const ObjectHandle leaf = scene.Scored(BaseScore);
+    const Guid leafNode = scene.NodeOf(leaf);
+    const ObjectHandle innerRoots[] = {leaf};
+    auto record = scene.Record(scene.Scored(OuterScore));
+    REQUIRE(record);
+
+    auto resolveWith = [&](Guid address, PrefabResolveOutput& out, AssetDiagnostic& failure) {
+        SetBuilder set(scene.allocator);
+        set.ValueFrom(record.Value().View(), set.Archetype(address), FieldOf<SaveActor>("score"));
+        set.Version(VersionOf<SaveActor>());
+        auto outerInput = scene.Composite(OuterAsset, 5);
+        PrefabPlacement placement = scene.Nested(NestedFirst, InnerAsset);
+        placement.overrides = Move(set.set);
+        CHECK(outerInput->nested.TryPushBack(Move(placement)));
+        InputBuilder builder(scene, OuterAsset);
+        builder.Add(Move(outerInput));
+        builder.Add(scene.PlainInput(innerRoots, InnerAsset));
+        return Resolve(scene, builder, out, failure, ClassDefaultsConfiguration::Cooked);
+    };
+
+    PrefabResolveOutput out(scene.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(resolveWith(leafNode, out, failure));
+    REQUIRE(out.root->NodeCount() == 1);
+    CHECK(out.root->NodeEntity(0) == DerivePrefabEntityId(NestedFirst, leafNode));
+    ObjectHandle spawned[1];
+    auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 1));
+    REQUIRE(made);
+    CHECK(scene.ScoreOf(spawned[0]) == OuterScore);
+
+    PrefabResolveOutput orphan(scene.allocator);
+    AssetDiagnostic orphanFailure;
+    auto rejected = resolveWith(VanishedNode, orphan, orphanFailure);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(orphanFailure.asset == OuterAsset);
 }
 
 // 펼친 노드 수가 MaxPrefabNodes를 넘으면 Stage 전에 CapacityExceeded·PrefabNodeLimit다(진단
@@ -1129,8 +1366,8 @@ TEST(PrefabResolve_ChangedDefaultsPropagate) {
 }
 
 // 계약 위반과 PF6c2b 몫 거부: 항목 0개·원형도 입력도 없는 항목·자식 항목 없음·캐시 원형 구성
-// 다름·이름 pool 없음·입력 모양(15.21절)은 InvalidArgument, 참조 행·추가 NestedInstance는
-// Unsupported다. 캐시 자식으로는 성공한다.
+// 다름·이름 pool 없음·입력 모양(15.21절)은 InvalidArgument, 참조 행은 Unsupported다(PF6c2b2 몫).
+// 캐시 자식과 추가 NestedInstance로는 성공한다.
 TEST(PrefabResolve_ExpansionContractAndLaterStage) {
     ExpandScene scene(10);
     REQUIRE(scene.Ready());
@@ -1258,13 +1495,10 @@ TEST(PrefabResolve_ExpansionContractAndLaterStage) {
     }
 
     {
+        // 추가 NestedInstance는 PF6c2b1부터 펼친다(같은 NodeGuid라도 G 층 주소 Entity가 다르다).
         SetBuilder set(scene.allocator);
         (void)set.Archetype(scene.NodeOf(actor));
-        PrefabAddedNode added(scene.allocator);
-        added.kind = PrefabAddedNodeKind::NestedInstance;
-        REQUIRE(added.prefab.TryAssign(InnerAsset, ""));
-        (void)set.Address(AddedActor);
-        REQUIRE(set.set.added.TryPushBack(Move(added)));
+        (void)set.AddNested(AddedActor, InnerAsset);
         auto variant = scene.Composite(AssetB, 2);
         variant->base = AssetA;
         variant->overrides = Move(set.set);
@@ -1273,9 +1507,10 @@ TEST(PrefabResolve_ExpansionContractAndLaterStage) {
         nested.Add(scene.PlainInput(roots, AssetA));
         nested.Add(scene.PlainInput(roots, InnerAsset));
         AssetDiagnostic failure;
-        auto made = Resolve(scene, nested, out, failure);
-        CHECK(!made && made.Error() == ErrorCode::Unsupported);
-        CHECK(failure.asset == AssetB);
+        REQUIRE(Resolve(scene, nested, out, failure));
+        REQUIRE(out.root->NodeCount() == 2);
+        CHECK(out.root->NodeEntity(0) == scene.NodeOf(actor));
+        CHECK(out.root->NodeEntity(1) == DerivePrefabEntityId(AddedActor, scene.NodeOf(actor)));
     }
 }
 
