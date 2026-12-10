@@ -1,0 +1,100 @@
+## 29. Inspector(ST6 상세 설계)
+
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 1(2026-12-11 — 설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+
+### 29.1 확인한 사실
+
+- UE 5.8(로컬 클론 `C:\github\UnrealEngine`, 경로는 `Engine/Source/Editor/` 아래, 접두 `PE` = `PropertyEditor`):
+  - 보기와 원본: `IDetailsView`(`PE/Public/IDetailsView.h`) — `SDetailsView::SetObjects`(`PE/Private/SDetailsView.cpp` 609–631행)가 객체 목록을 받아 `FObjectPropertyNode` 트리를 짓는다. 여러 객체의 기준 클래스는 공통 조상이다(`FObjectPropertyNode::SetBestBaseClass` — `PE/Private/ObjectPropertyNode.cpp` 877–905행: 첫 객체 클래스에서 시작해 다음 객체가 자식이 아니면 부모로 올라간다).
+  - 값 읽기·쓰기는 `IPropertyHandle`(`PE/Public/PropertyHandle.h`)이다. 대상마다 값이 다르면 `FPropertyAccess::MultipleValues`이고 글자는 "Multiple Values"(`PE/Private/PropertyHandleImpl.cpp` 154·227행). 쓰기는 모든 대상에 같은 글자를 넣는다(`FPropertyValueImpl::ImportText` 320–700행).
+  - Transaction: 값이 바뀔 때만 `"Edit {0}"`(속성 표시 이름 — 553–555행)를 연다. 끌기는 `EPropertyValueSetFlags::InteractiveChange`로 첫 걸음에서 열고 끝 걸음(InteractiveChange 없음)에서 닫는다(369–370·545–570·678행). 되돌리기 "Reset to Default"(1173행), 배열 "Add Child"(1272행)·"Clear Children"(1487행)·"Insert Child"(1672행)·"Delete Child"(1776행)·"Duplicate Child"(2358행).
+  - 기본값: `FPropertyNode::GetDiffersFromDefault`(`PE/Private/PropertyNode.cpp` 2574–2760행)가 archetype(템플릿·CDO) 값과 비교하고, 되돌리기는 archetype 값을 쓴다.
+  - 사용자 정의 등록: `FPropertyEditorModule::RegisterCustomClassLayout`(클래스 이름 → `IDetailCustomization::CustomizeDetails` — `PE/Public/PropertyEditorModule.h` 284행, `IDetailCustomization.h` 20행)·`RegisterCustomPropertyTypeLayout`(struct 이름 → `IPropertyTypeCustomization::CustomizeHeader`·`CustomizeChildren` — 301행, `IPropertyTypeCustomization.h` 41·50행). 단일 속성 view `CreateSingleProperty`(400행), 헤드리스 행 생성기 `IPropertyRowGenerator`.
+  - 레벨 편집기 Details 탭 `LevelEditorSelectionDetails`(`LevelEditor/Private/LevelEditor.cpp` 69행)는 `SActorDetails`(`LevelEditor/Private/SActorDetails.cpp`)다 — 위에 구성 요소 트리(`SSubobjectInstanceEditor`), 아래 디테일. Actor를 고르면 루트 구성 요소의 Transform이 Actor 디테일의 첫 범주로 나온다.
+- Rocks 지금:
+  - 겉모습: `PropertyGrid`·`PropertyGridSource`·`PropertyGridItem`(UiToolkit 35장 — 범주·고급·배열 머리·원소·편집 조건 세 상태·되돌리기 열·검색·보기 설정·복사 붙여넣기·HighlightItem). 원본은 호출자가 구현한다(갤러리 견본·프로젝트 설정 견본이 표 기반 원본).
+  - 편집 명령(18장 18.6절): `EditCommands::SetProperty(header, targets, path, value, conflictValues)`(제목 "Set Property"), 끌기 `BeginInteractive`·`UpdateInteractive`·`CommitInteractive`·`CancelInteractive`, 묶음 `BeginTransaction`·`EndTransaction`. 검증 1–8단계가 노출(`Edit`)·쓰기 가능·`canEdit` hook·편집 위치(`WrongScope`)·`EnableIf`(False만 `Disabled`)·형식·범위(`User`는 `ClampToEditRange`로 자름)·문서 규칙·revision을 본다. 컨테이너 구조 변경 명령은 없다.
+  - 경로: `PropertyPath`(필드 → struct 멤버 → 원소 `[i]` → Map 키), `PathRead`·`PathWrite`·`PathCount`·`PathInsertElement`·`PathRemoveElement`·`PathClear`·`PathInsertKey`·`PathEraseKey`·`PathEmplaceOptional`·`PathResetOptional`·`PathSetInstancedType`·`PathRestoreValue`(`ObjectRuntime/Object/PropertyPath.h`). 값은 `FieldValue`(단일 값 종류 — `ValueKind`)이고 struct·배열·Map·Set·정적 배열·InstancedStruct는 aggregate(통째 FieldValue가 없다 — 멤버·원소 경로).
+  - 편집 메타(EditorMetadata 4.2절 — CU1a–CU1f 끝): `EditorMetaOf`, `EffectiveSliderRange`, `ClampToEditRange`, `EvaluateEditCondition`(여러 대상 — Indeterminate), `CallEditOptions`, `FieldDisplayName`·`FieldHelpText`·`FieldCategoryText`, `MergeTypeCategories`, `DisplayUnit`.
+  - 기본값: 클래스 기본값 레코드(`AcquireClassDefaults`)·노드 기준(`AcquireNodeBaseline` — 선언 subobject는 소유 클래스의 subobject 기본값), 다른 위치 모으기 `FindChangedFields`(저장 차이와 같은 같음 — `ObjectSerialization/ClassDefaults.h`). 경로 하나의 기준 값을 읽는 함수는 없다.
+  - 선택·통지: `SelectionSet`(`Elements`·`Serial`·`SelectionListener`), `EditDocument::Revision`·`DocumentListener::OnRevisionChanged`, 셸 `EditorLevelSession`(`Document`·`Commands`·`EditorLevelSessionListener`). Outliner는 Actor만 행으로 보인다(24장).
+  - 값 부품: UiFramework `CheckBox`·`NumericEntryBox`·`VectorInputBox`·`RotatorInputBox`·`ComboBox`·`EditableTextBox`, ToolElements `ColorPickerButton`·`TransformInputBox`(35.6절 행별 API)·`ResetToDefaultButton`·`SearchableComboBox`.
+
+### 29.2 결정
+
+| ID | 결정 | 대안 | 상태 |
+|---|---|---|---|
+| STD107 | **모듈과 패널.** Editor 모듈 `Inspector`(`Engine/Source/Editor/Inspector` — 04장)가 리플렉션 → 격자 원본·값 칸 공장·등록부를 갖는다. 셸 패널 "Inspector"(ID `Inspector`, UE Details 탭)는 Inspector 모듈이 셸 확장으로 등록하고 기본 배치는 Outliner 아래다(UE 기본 오른쪽 아래). 패널은 열린 레벨 문서의 선택을 따른다(`EditorLevelSession` — 레벨이 바뀌면 다시 묶는다) | LevelEditor 모듈 안에 둔다 — 에셋 편집기·프로젝트 설정도 같은 Inspector를 쓴다(UE PropertyEditor가 따로인 것과 같다) | 확정(권장안) |
+| STD108 | **보기 객체.** `InspectorView`(Element — `PropertyGrid`를 담는다)와 `InspectorSource`(`PropertyGridSource` 구현)로 나눈다. 원본은 대상 목록(같은 Registry·문서의 `ObjectHandle` 여럿)을 받아 행 마디 표를 짓는다. 기준 타입은 대상 타입들의 가장 깊은 공통 조상이고(UE `SetBestBaseClass`), 그 타입이 선언한 필드만 보인다. 대상이 없으면 빈 문구 "Select an object to view details."(UE `SDetailNameArea.cpp` 196행과 같은 문구) | 대상마다 따로 보이기 | 확정(권장안) |
+| STD109 | **`FieldHandle`.** 행 하나의 값 연결이다: 원본·마디 번호·`PropertyPath`(기준 타입 기준)·잎 스키마·편집 메타. 읽기 `Read(out)` → 하나(`FieldValue`)·여럿 다름(`MultipleValues`)·읽기 실패, 쓰기 `Set(value)`·`BeginDrag`·`UpdateDrag(value)`·`CommitDrag(value)`·`CancelDrag`, 컨테이너 `Add`·`Clear`·`Insert(i)`·`Delete(i)`·`Duplicate(i)`, `ResetToDefault`, `DiffersFromDefault`. 값 칸 공장·사용자 정의가 이것만 쓴다(행 Element는 handle을 값으로 쥐고, 부를 때 원본이 마디를 다시 찾는다 — 35.11.36) | 값 칸이 경로·명령을 직접 다룬다 | 확정(권장안) |
+| STD110 | **쓰기는 편집 명령만.** 값 바꿈은 `SetProperty`(Transaction 제목 "Edit {Name}" — UE와 같다, 18장 명령에 제목 인자를 더한다), 끌기(숫자 끌기·색 끌기·벡터 축 끌기)는 `BeginInteractive`·`UpdateInteractive`·`CommitInteractive`(제목 같음, Esc는 `CancelInteractive`). 컨테이너 구조 변경은 새 명령 `EditContainer(header, targets, path, op)`(op: Add·Clear·Insert·Delete·Duplicate, 제목 UE와 같음 — "Add Element"·"Clear Elements"·"Insert Element"·"Delete Element"·"Duplicate Element"으로 원소 낱말만 Rocks 식), Optional 켜기·끄기·InstancedStruct 형 바꾸기도 같은 명령의 op다. 되돌리기는 `ResetToDefault(header, targets, path)`(제목 "Reset to Default"). 모두 18.6절 검증과 범위 규칙을 그대로 쓴다. 대상 문서 revision은 원본이 마지막으로 읽은 값이다(다르면 `Conflict` → 다시 읽고 Warning) | Inspector가 `EditObjects`를 직접 부른다 — 검증이 둘로 갈린다 | 확정(권장안) |
+| STD111 | **행 생성 규칙.** 노출(`Edit`·`DisplayOnly`)만 보인다(`DisplayOnly`는 읽기 전용 행). 범주는 `FieldCategoryText`(경로 "A\|B"는 묶음 — 35장 Group)와 타입 단위 `MergeTypeCategories`(Hide·Show·AutoExpand·Prioritize) 순서, 범주 안은 선언 순서와 `DisplayAfter`. 고급은 `Advanced`, 숨김은 `ShowIf`(모든 대상 False면 숨김 — Indeterminate는 보임), 편집 조건 체크 상자는 `InlineToggle`. struct는 펼침 마디(멤버가 자식 — `FlattenStruct`면 바깥 마디 없이 멤버를 그 자리에, UE `ShowOnlyInnerProperties`), 배열·정적 배열·Set은 머리 + 원소, Map은 머리 + 원소(이름 칸 = 키 글자, 값 칸 = 값), Optional은 체크 상자 + 내부, InstancedStruct는 형 콤보 + 담긴 struct 멤버, Event 필드는 보이지 않는다 | — | 확정(권장안) |
+| STD112 | **값 칸 공장 등록부.** `InspectorValueEditors`: `ValueKind`마다 기본 공장(bool `CheckBox`, 정수·실수 `NumericEntryBox` — 끌기 범위·`Units`·`Step`, 문자열·Name `EditableTextBox`, Text 글자 상자, enum `ComboBox`(`Options` 함수가 있으면 그 목록), Guid 읽기 전용 글자, AssetId·Soft 참조 에셋 고르기, 객체 참조 객체 고르기, ClassRef 클래스 고르기)와 struct `TypeId`마다 사용자 정의 공장(Vector·Rotator·Transform·Color·LinearColor — UE `RegisterCustomPropertyTypeLayout`). 클래스 `TypeId`마다 배치 사용자 정의(`InspectorClassLayout` — UE `RegisterCustomClassLayout`: 범주 순서·숨김·행 더하기·한 행 전체 공장). 등록은 모듈 이름을 owner로 두고 모듈이 내릴 때 함께 지운다(셸 확장 등록과 같은 lease) | 값 칸을 원본 switch로 고정 | 확정(권장안) |
+| STD113 | **다시 읽기.** 원본은 문서 `OnRevisionChanged`와 선택 `OnSelectionChanged`를 듣는다. 선택이 바뀌면 대상·기준 타입을 다시 짓고 `Refresh`, revision만 바뀌면 컨테이너 원소 수·Optional·InstancedStruct 형이 바뀐 마디가 있으면 `Refresh`, 아니면 `UpdateItemStates`(값 칸은 다음 그리기에서 자기 handle을 다시 읽는다 — 값 칸이 초점·편집 중이면 그 칸은 바꾸지 않는다, UE와 같다). 끌기 중에는 자기 끌기의 revision 변화를 무시한다 | 프레임마다 전부 다시 읽기 | 확정(권장안) |
+| STD114 | **기본값.** "다름"과 되돌리기 값은 저장 차이와 같은 기준이다(노드 기준 — `AcquireNodeBaseline`, 프리팹 인스턴스는 Prefab 13.4절 override 기준). 다름은 대상마다 `FindChangedFields` 결과에 그 경로(또는 그 조상 경로)가 있는지이고, 되돌리기는 기준 값을 경로에 다시 쓴다. 선행: ObjectSerialization에 경로 하나의 기준 값을 읽는 `ReadBaselineValue(registry, access, object, path, DetachedValue&)`(노드 기준 레코드 decode — SP-RF9, 29.6절) | UE처럼 archetype 객체를 둔다 — Rocks는 살아 있는 기본 객체가 없다(A5a) | 확정(권장안) |
+| STD115 | **편집 위치.** 원본은 문서가 주는 편집 문맥(레벨 = 배치 인스턴스, 프리팹·variant 편집 = 원형 — UiToolkit 7.3 (a))으로 문맥 밖 필드를 숨긴다. 쓰기 거부는 명령 6단계 `WrongScope`가 한다(숨김과 같은 규칙 — 두 곳이 같은 판정 함수를 쓴다) | 숨기지 않고 비활성 | 확정(권장안) |
+| STD116 | **Actor 배치.** Actor 대상이면 Actor 배치 사용자 정의(Inspector 모듈 기본 등록)가 루트 구성 요소의 `relativeTransform`을 Transform 범주 맨 위 세 행(`TransformInputBox` 행 API — 35.6절)으로 넣는다(대상 handle은 루트 구성 요소 — UE Actor 디테일과 같다). 구성 요소 트리(UE `SSubobjectInstanceEditor`)는 ST9b(viewport·구성 요소 선택)와 함께 한다 — 그 전에는 구성 요소 필드를 루트 Transform 말고는 보이지 않는다 | 구성 요소 트리를 ST6에서 | 확정(권장안) |
+| STD117 | **복사·붙여넣기.** 단일 값 행은 값 글자(`FieldValueParse` 왕복 — 리플렉션 텍스트 형식)를 클립보드에 두고 붙여넣기는 그 글자를 파싱해 `SetProperty`다(UE `ExportText`·`ImportText`). struct·컨테이너 행·범주 복사는 ST6c 뒤(경로별 텍스트 형식이 정해지면) | — | 확정(권장안) |
+| STD118 | **헤드리스 행 생성.** `InspectorSource`는 Element 없이 행 마디·`FieldHandle`을 만든다(EditorTests가 창 없이 행·쓰기를 본다 — UE `IPropertyRowGenerator`). 값 칸 공장만 UI를 만든다 | — | 확정(권장안) |
+
+### 29.3 구조
+
+- 모듈 `Engine/Source/Editor/Inspector`(이름공간 `rocks::editor`, 의존 EditorBackend·EditorFramework·ToolElements·ObjectRuntime·ObjectSerialization·MetaSchema). 공개 헤더는 `Inspector/` 아래 — 다른 Editor 모듈이 사용자 정의를 등록한다.
+- 공개: `InspectorModule`(모듈 객체 — 등록부 소유, 셸 패널 등록), `InspectorValueEditors`·`InspectorClassLayout`(등록부와 공장 인자), `FieldHandle`, `InspectorTargets`(대상 목록·문서·Registry·편집 문맥), `InspectorView`.
+- private: `InspectorSource`(원본), `InspectorNode`(행 마디 — 종류·부모·경로·스키마·메타·자식 범위), `InspectorBuilder`(대상 → 마디 표 — 범주·고급·ShowIf·사용자 정의 적용), `InspectorValues`(대상마다 읽기·같음·Multiple), 값 칸 `Editors/`(종류마다 파일 하나), `InspectorPanel`(셸 패널 — 레벨 세션·선택 연결).
+- EditorBackend 추가(18장 개정): `SetProperty`·`BeginInteractive`의 제목 인자, `EditContainer`, `ResetToDefault`. ObjectSerialization 추가: `ReadBaselineValue`(SP-RF9).
+
+### 29.4 세부
+
+1. **대상.** `InspectorTargets`: 문서(`EditDocument*` — 명령 header용), Registry, handle 목록(중복 제거·선택 순서), 편집 문맥. 대상 handle이 풀리지 않으면(삭제) 그 대상을 빼고 다시 짓는다(모두 빠지면 빈 문구). 대상 수 상한 `InspectorMaxTargets`(1024 — 넘으면 앞 1024개만, Warning 한 번).
+2. **마디 표.** 마디 키는 원본 안 번호가 아니라 경로 해시(기준 타입 TypeId + 경로 단계 + 원소 번호 — 다시 지어도 같은 자리는 같은 키, 펼침이 이어진다). `persistId`는 "타입 도구 이름/범주/필드/멤버" 글자(펼침 저장 — 35.10.7). 마디 수 상한 `InspectorMaxNodes`(100000 — 넘으면 자르고 Warning, 배열 원소가 많으면 `InspectorMaxElementRows`(1000)개만 보이고 마지막 행 "{Count} more elements"(읽기 전용)).
+3. **읽기.** 마디마다 대상 수만큼 `PathRead`해 같음을 `FieldValueSame`로 본다. 다르면 `undetermined`(값 칸은 Multiple 모양 — 숫자·글자 칸 빈 글자 + 힌트 "Multiple Values", 체크 상자 미정, 콤보 "Multiple Values"). 컨테이너 머리는 원소 수가 다르면 "Multiple Values"이고 원소 행은 보이지 않는다(UE와 같다). 읽기 실패한 대상이 있으면 그 행은 읽기 전용 + 값 글자 "(unreadable)" + Warning 한 번(마디·오류마다).
+4. **값 칸.** 공장은 `(FieldHandle, PropertyGridItem, Allocator)`를 받는다. 공장이 만든 칸은 값 바꿈을 handle로만 보낸다. 숫자 칸 끌기 시작·끝은 `BeginDrag`·`CommitDrag`, 글자 확정(Enter·초점 잃음)은 `Set`. 읽기 전용·편집 조건 꺼짐은 격자가 흐리고 칸은 입력을 받지 않는다.
+5. **명령 header.** `requestId`는 원본이 늘리는 번호, `document`는 대상 문서, `expectedRevision`은 마지막 다시 읽기의 revision, `origin` User. 결과가 `Conflict`면 다시 읽고(Refresh) Warning "The value changed while editing; the Inspector shows the current value", `Rejected`·`Failed`는 Warning(이유 이름)이다. `clamped`면 다시 읽어 잘린 값을 보인다.
+6. **편집 조건.** `EnableIf`는 `EvaluateEditCondition`(모든 대상)으로 False면 `enabled = false`, Indeterminate는 켜짐(35.12). `InlineToggle` 필드는 그 bool 필드를 `editConditionToggle`로 보이고 누름은 그 bool 필드 `SetProperty`(Indeterminate → true — 35.12)다. `ShowIf` False인 행은 마디를 만들지 않는다(revision 변화 때 다시 판정 — 결과가 바뀌면 Refresh).
+7. **범위·단위.** 숫자 칸은 `EffectiveSliderRange`의 끌기 범위·`Min`·`Max`·`Step`·`SliderExponent`를 받고, `Units`가 있으면 표시 단위로 환산해 보이고 입력 식을 파싱한다(DisplayUnit). 쓰기 전 자르기는 명령이 한다(29.4.5).
+8. **사용자 정의 적용 순서.** 기준 타입부터 조상으로 올라가며 처음 찾은 클래스 배치 하나(UE도 가장 가까운 등록 하나 — 여러 등록 합치기는 후속), 그 뒤 필드마다 struct 사용자 정의(필드 타입 TypeId), 없으면 `ValueKind` 기본 공장.
+9. **패널.** Inspector 패널은 열린 레벨 문서의 선택을 따르고 레벨이 없으면 빈 문구 "No level is open"(Outliner와 같은 문구 — ShellText), 선택이 없으면 STD108 빈 문구. 잠금(UE 자물쇠 — 선택을 따르지 않음)·여러 Inspector 탭은 ST6d.
+
+### 29.5 시험
+
+- EditorTests(창 없음, 리플렉션 시험 fixture — 모든 `ValueKind`·struct·배열·Map·Set·Optional·InstancedStruct·편집 메타 지정자를 가진 fixture 클래스 둘(부모·자식)):
+  - 행 생성: 노출만, 범주 순서·묶음·고급·`ShowIf`·`DisplayOnly` 읽기 전용, struct·컨테이너 자식, 공통 조상 기준 타입(부모·자식 대상 → 부모 필드만), Event 없음, 상한 자르기.
+  - 읽기: 한 대상 값, 여럿 같음·다름(Multiple), 컨테이너 원소 수 다름, 읽기 실패 행.
+  - 쓰기: 종류마다 `Set`이 Transaction 하나("Edit {Name}")이고 undo로 돌아감, 끌기가 Transaction 하나, 컨테이너 op마다 Transaction 하나·undo, Optional·InstancedStruct op, 되돌리기, `Conflict` 뒤 다시 읽기, 범위 자르기, 편집 조건 False 거부(명령)·숨김, `WrongScope` 숨김.
+  - 다시 읽기: revision 변화 → `UpdateItemStates`, 원소 수 변화 → `Refresh`, 선택 변화 → 다시 짓기, 대상 삭제 → 뺌.
+  - 등록부: struct 사용자 정의가 기본보다 먼저, 클래스 배치 가장 가까운 것, 모듈 내림이 등록을 지움.
+- 셸 self-test: Inspector 패널이 레벨의 선택 Actor를 보이고(Transform 세 행), 값 칸에 값을 넣으면 Actor 값이 바뀌고 Edit 메뉴 Undo 제목이 "Edit {Name}", Undo로 돌아감, 캡처(Inspector.ppm).
+- 갤러리(ST6e): Strata 부품 갤러리 패널에 fixture 객체 Inspector.
+
+### 29.6 선행
+
+| ID | 내용 | 소유 | 단계 |
+|---|---|---|---|
+| SP-RF9 | `ReadBaselineValue` — 경로 하나의 노드 기준 값(클래스 기본값 레코드·선언 subobject 기본값 decode, 프리팹 인스턴스는 Prefab 13.4절 기준) | ObjectSerialization(이 세션이 더한다 — 작은 변경) | ST6c2 |
+| — | 18장 명령 추가(제목 인자·`EditContainer`·`ResetToDefault`) | EditorBackend(이 세션) | ST6b1·ST6b3·ST6c2 |
+
+### 29.7 한계와 후속
+
+- 구성 요소 트리(STD116)·여러 Inspector 탭·잠금은 ST6d·ST9b. Property Matrix·즐겨찾기·Keyable 거르기(35.7 미룸)는 후속.
+- struct·컨테이너·범주 복사 붙여넣기(STD117)는 ST6c 뒤.
+- Set 원소·Map 키 편집은 원소 삭제·추가만(키 글자 바꾸기는 후속 — UE도 키 칸이 따로다).
+- 여러 클래스 배치 합치기, 사용자 정의의 자식 행 공장(UE `CustomizeChildren` 전체 — 지금은 머리 행 공장과 멤버 숨김만)은 후속.
+
+### 29.8 단계
+
+| 단계 | 내용 | 검증 |
+|---|---|---|
+| ST6b1 | Inspector 모듈 골격, `InspectorTargets`·`InspectorBuilder`·`InspectorSource`(행 생성 — 단일 값 종류·struct·범주·고급·읽기 전용, 읽기·Multiple), `FieldHandle::Read`, 18장 `SetProperty`·끌기 제목 인자 | EditorTests |
+| ST6b2 | 값 칸 등록부와 기본 공장(bool·수·문자열·Name·Text·enum), `Set`·끌기, Inspector 패널(레벨 선택), 다시 읽기 | EditorTests, self-test·캡처 |
+| ST6b3 | struct 사용자 정의(Vector·Rotator·Transform·Color), 컨테이너(배열·정적 배열·Set·Map·Optional·InstancedStruct)와 `EditContainer`, 참조 고르기(객체·에셋·클래스) | EditorTests, self-test |
+| ST6c1 | 편집 조건·`ShowIf`·`InlineToggle`, 범위·단위, 편집 위치 숨김, 검색·보기 설정 연결 | EditorTests |
+| ST6c2 | 기본값 다름·되돌리기(SP-RF9, `ResetToDefault`), Show Only Modified, 복사·붙여넣기(단일 값) | EditorTests, self-test |
+| ST6d | 클래스 배치 등록(`InspectorClassLayout`), Actor 배치(STD116), 단일 속성 view | EditorTests, self-test·캡처 |
+| ST6e | 부품 갤러리 패널에 Inspector | 캡처 |
+
+### 29.9 개정 이력
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2026-12-11 | 설계: 확인한 사실(UE `SDetailsView`·`IPropertyHandle`·Transaction 제목·기본값·사용자 정의 등록·`SActorDetails`, Rocks 격자·편집 명령·경로·편집 메타·기본값·선택), STD107–STD118, 구조·세부·시험·선행 SP-RF9·한계, 단계 ST6b1–ST6e |
