@@ -78,7 +78,7 @@ ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 �
    - 세부(트리 아래 글): 고른 행 하나의 형식 계보(`ElementType` 부모 사슬 — "TextLabel > Element"), 위치·크기, 자식 수(Localized "{Lineage}  ·  Position {Position}  ·  Size {Size}  ·  Children {Count}"). 요소가 이미 사라졌으면 "(released)"만, 고른 행이 없으면 빈 글이다.
    - 명령: `Strata.MainFrame`에 `MainFrameOpenElementTreeCommand`(id 2, "Open Element Tree", "Opens the Element Tree", Ctrl+Shift+W — UE `FMainFrameCommands::OpenWidgetReflector`)를 더한다. `ShellElementTree`가 그 명령을 매핑한 창 단위 목록을 만들어 주 창 Application(`AddWindowCommands` — 레벨 목록과 따로)과 메뉴 막대 명령 목록에 단다. 실행은 `PanelRegistry::Open(ElementTreePanelId)`(실패 Warning). Window 메뉴 항목은 패널 목록 동적 묶음이 이미 보인다(기본 배치에는 없다 — Keyboard Shortcuts와 같다).
    - 실시간이 아니다: Refresh 단추·창 바꿈 때만 다시 뜬다. 다시 뜨면 키가 행 번호라 펼침·고름이 풀린다(펼침 유지·실시간 추적은 후속).
-8. **고르기·강조(ST5f6).** Pick을 누르면 모든 셸 창 Application의 입력 전처리(새 기반 아님 — 있으면 쓰고, 없으면 UiToolkit 개정)에 고르기 상태를 건다: 포인터 이동은 그 위치 `HitTest` 요소를 강조, 누름은 그 요소를 트리에서 골라(트리를 다시 뜨고 조상을 펼침) 고르기를 끝낸다, Esc는 끝낸다. 고르기 중 누름·키는 그 창 요소로 가지 않는다. 강조는 UiToolkit `Application::SetDebugHighlight(WeakPtr<Element>)`(새 기반 — 루트 그리기 뒤 그 요소 geometry에 테두리 한 겹, 입력 없음)다. 고르기를 멈추면 고른 행의 요소를 강조로 남긴다.
+8. **고르기·강조(ST5f6).** Pick을 누르면 모든 셸 창 Application의 입력 전처리기(UiToolkit 44.2절 `AddInputPreprocessor` — 새 기반, 없어서 더한다)에 고르기 상태를 건다: 포인터 이동은 그 위치 `HitTest` 요소를 강조, 누름은 그 요소를 트리에서 골라(트리를 다시 뜨고 조상을 펼침) 고르기를 끝낸다, Esc는 끝낸다. 고르기 중 누름·키는 그 창 요소로 가지 않는다. 강조는 UiToolkit 44.3절 `Application::SetDebugHighlight(WeakPtr<Element>)`(새 기반 — 그 요소를 anchor로 한 닫히지 않는 팝업 층이 지금 geometry에 테두리 한 겹, 입력 없음)다. 고르기를 멈추면 고른 행의 요소를 강조로 남긴다.
 
 ### 28.6 시험
 
