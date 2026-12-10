@@ -4,7 +4,7 @@
 
 15장(PF6 — [12-Pf6NestingVariant](12-Pf6NestingVariant.ko.md))의 계속이다. 15.8절(편집기 개요)을 구현 단위로 내리고, 다르면 이 절이 정본이다. 근거 코드는 2026-12-11 `feature/engine-runtime`(a2c8e3d55)이다. 개정 기록은 15.28절에 이어 쓴다.
 
-### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33)
+### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33, PF6e2a 구현 개정 34)
 
 #### 15.29.1 15.8절과 달라진 점
 
@@ -265,3 +265,20 @@ struct PrefabPlaceReferences {
   - `PrefabEditing_SaveNestedAddedSubobjectRow`: 같은 중첩 Actor를 두 자리(strong·crew[0])가 가리키면 행 둘, weak 배열 원소(weakList[0])가 spawn한 중첩 추가 Actor의 선언 subobject를 가리키면 `[N]`·`PrefabSubobjectNodeGuid(G, part)` 행, spawn 왕복과 해석 진단 없음.
   - `PrefabEditing_NestedTargetTableEncode`: 표 입력 검사(null object·빈 경로·0 원소·0 node·같은 object 두 번·0 Entity), 행 대상 깊이 초과 `PrefabDepthExceeded`, 한도 길이는 행 하나.
   - `PrefabEditing_SaveNestedReferenceRows` 왕복이 여섯 자리 모두 비지 않음과 해석 진단 없음을 본다.
+
+#### 15.29.12 PF6e2a 구현 기록(개정 34)
+
+15.29.10절에서 달라지거나 더 정한 점:
+
+- **공용 부품**: `prefab_row_write::RowWriter`(`Prefab/Private/PrefabRowWrite.h`·`.cpp`)는 `Prepare(rows)`로 행을 받고 `Classify(…, row, referrer, target)`가 행마다 referrer handle을 받는다(펼치기는 펼친 노드, 열기는 놓인 본문 staged 노드). 행 경로 옮기기(`RowPath`)·없는 단계 갈래·이웃 원소 판정도 옮겼다. 펼치기는 주소 Entity 표로 대상을 찾아 부품에 넘기고 진단 콜백이 `PrefabArchetypeIssue`를 만든다(Cooked 거부는 부품 몫).
+- **놓기**: `SpawnChunk`가 끝 인자 `references`를 받는다(placed만 쓴다). 행 계약은 해석 전에 보고(`CheckPlaceRows`), 대상 찾기·분류·강한 쓰기는 본문 Stage 뒤 `PrepareActorCluster` 앞, weak는 `FinishWorldBodyCommit` 뒤 `ObjectAccessScope` 안에서 편입 전이다. 진단은 `PlaceRowIssues`가 `references->issues`에 붙이거나(null이면) 끝날 때 로그로 남긴다.
+- **`FindPrefabNode`**: 빈 경로에서 원형 노드·추가 노드로 못 찾으면 추가 Object 노드 G마다 그 클래스 선언 subobject id로 `PrefabSubobjectNodeGuid(G, id)`를 대조해 G 아래 소유 필드 실효 이름의 자식을 돌려준다(15.29.11절 대상의 열기 — 행 대상 찾기가 이 함수를 쓴다).
+- **세션**: `PrefabEditOpenAccess`(세션 friend)가 본문 놓기(`PlaceBody` — out을 비우지 않고 용량만 더 잡는다)와 열기를 맡는다. `OpenPrefabForEditing`도 같은 놓기를 행 없이 부른다. 세션에 `Nested()`가 생겼다(`Variant()`·`Base()`·`SaveInput`은 PF6e2b).
+- **열기 실패 정리**: 중첩 spawn·본문 해석·놓기 실패는 세션에 넣은 중첩 id의 살아 있는 Actor를 `DestroyActor`로 파괴 요청하고(실패는 Error 로그) out을 비운다.
+- 시험(`PrefabOpenTests.cpp` — 같은 패키지 집합의 두 번째 편집 World `OpenWorld`):
+  - `PrefabEditing_NestedRoundTrip`: 회전한 중첩·항등 중첩, strong·weak(중첩 part)·crew[0] 행과 본문 `SoftEntityId` → 열면 월드 행렬·행 대상·`SoftEntityId` 대상(`FindActorByEntityId`) 같음·진단 없음, 다시 저장하면 같은 칸.
+  - `PrefabEditing_NestedOnlyRoundTrip`: 본문 Actor 없음·중첩 둘, 다시 저장하면 같은 칸.
+  - `PrefabEditing_OpenRowTargetRemoved`: 두 Actor prefab Pair의 둘째 Actor를 가리킨 뒤 Pair를 첫 Actor만으로 다시 저장 → 열면 자리 null·`CrossReference` `PrefabReferenceToRemovedNode` 하나(entry 0·node = 본문 link), 다시 저장하면 행 0.
+  - `PrefabEditing_OpenFailureCleansUp`: 본문 Actor가 남은 World에 다시 열기 → `AlreadyExists`·out 빔·새 중첩 Actor 파괴 대기, Settle 전 다시 열기 `AlreadyExists`, 막던 본문을 치우고 Settle 뒤 성공.
+  - `PrefabEditing_OpenRejectsUnsupportedComposition`: 중첩 배치 overrides의 NestedInstance 추가 노드·variant(base) → `Unsupported`, 추적 인스턴스 없음. `PlacePrefabArchetype` 펼친 원형 거부는 PF6e1a 시험(놓기 가드)이 본다.
+  - `PrefabEditing_SaveNestedAddedSubobjectRow`에 `FindPrefabNode`의 선언 subobject 조회 단언을 더했다.

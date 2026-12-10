@@ -686,6 +686,12 @@ TEST(PrefabEditing_SaveNestedAddedSubobjectRow) {
         return true;
     }));
     REQUIRE(!addedPart.IsNull());
+    // 추적 항목 조회도 그 선언 subobject를 펼친 원형 NodeGuid로 찾는다(편집 열기 행 대상 —
+    // 15.29.10절 5).
+    const Guid partNode = PrefabSubobjectNodeGuid(FirstAdded, FieldOf<SubobjectActor>("part"));
+    auto foundPart = FindPrefabNode(*save.side.prefabs, fourth.Value(), partNode);
+    REQUIRE(foundPart);
+    CHECK(foundPart.Value() == addedPart);
 
     const ObjectHandle link = save.Spawn<PrefabLinkActor>();
     const Guid strong = FieldOf<PrefabLinkActor>("strong");

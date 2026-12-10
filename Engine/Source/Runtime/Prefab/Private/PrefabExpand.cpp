@@ -2,6 +2,7 @@
 #include "PrefabBodyNodes.h"
 #include "PrefabOverrideApply.h"
 #include "PrefabRowShape.h"
+#include "PrefabRowWrite.h"
 #include <Base/NumericLimits.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
@@ -209,76 +210,6 @@ Result<void> ExpandMarkFinalCleared(void* user, usize node, ObjectHandle, Guid) 
     return Result<void>::Success();
 }
 
-// 행 경로를 경로 단계로 옮긴다(입력 계약이 단계 수 1..MaxPropertyPathSteps를 보장한다).
-PropertyPath ExpandRowPath(const PrefabCrossReference& row,
-                           PathStep (&steps)[MaxPropertyPathSteps]) noexcept {
-    for (usize index = 0; index < row.path.Size(); ++index) {
-        const LevelExpandedReferenceStep& saved = row.path[index];
-        steps[index].fieldId = saved.field;
-        steps[index].index = saved.indexed ? saved.index : 0;
-        steps[index].selector = saved.indexed ? PathSelector::Index : PathSelector::None;
-    }
-
-    return PropertyPath{Span<const PathStep>(steps, row.path.Size())};
-}
-
-// ResolvePathFields NotFound의 갈래다(15.25절).
-enum class ExpandMissingStep : uint8 {
-    // 에디터 데이터를 뺀 빌드의 EditorOnly 필드다(행을 진단 없이 건너뛴다).
-    EditorOnly,
-    // 스키마에 없는 필드다(클래스가 바뀜 — 고아).
-    Unknown,
-    // 앞 단계가 struct가 아니다(비어 있는 InstancedStruct 등 — 타입 진단).
-    Shape
-};
-
-// referrer 클래스 스키마를 최상위 → struct 멤버·struct 원소 순서로 따라가 없는 단계를 가른다.
-ExpandMissingStep ExpandFindMissingStep(const TypeLease& lease,
-                                        const PrefabCrossReference& row) noexcept {
-    StructView view{};
-    for (usize step = 0; step < row.path.Size(); ++step) {
-        const bool top = step == 0;
-        const TypeSchema& owner = top ? lease.Schema() : view.Schema();
-        const Guid id = row.path[step].field;
-        const usize index = top ? lease.FieldIndex(id) : view.FieldIndex(id);
-        if (index == TypeLease::NoField) {
-            return IsEditorOnlyFieldId(owner, id) ? ExpandMissingStep::EditorOnly
-                                                  : ExpandMissingStep::Unknown;
-        }
-
-        if (step + 1 == row.path.Size()) {
-            break;
-        }
-
-        view = top ? lease.FieldStruct(index) : view.FieldStruct(index);
-        if (view.IsEmpty()) {
-            return ExpandMissingStep::Shape;
-        }
-    }
-
-    return ExpandMissingStep::Shape;
-}
-
-// 두 행이 같은 referrer의 같은 컨테이너 원소인지다(마지막 단계 index만 다르다).
-bool ExpandSameContainer(const PrefabCrossReference& left,
-                         const PrefabCrossReference& right) noexcept {
-    if (left.referrer != right.referrer || left.path.Size() != right.path.Size()) {
-        return false;
-    }
-
-    const usize last = left.path.Size() - 1;
-    for (usize index = 0; index < last; ++index) {
-        const LevelExpandedReferenceStep& a = left.path[index];
-        const LevelExpandedReferenceStep& b = right.path[index];
-        if (!(a.field == b.field) || a.indexed != b.indexed || a.index != b.index) {
-            return false;
-        }
-    }
-
-    return left.path[last].field == right.path[last].field &&
-           left.path[last].indexed == right.path[last].indexed;
-}
-
 // 항목 하나의 펼치기다(기준·중첩 칸이 있는 입력).
 class PrefabExpander {
 public:
@@ -292,7 +223,9 @@ public:
           input_(input), lookup_(lookup), lookupUser_(lookupUser), failure_(failure),
           layers_(allocator), bundles_(allocator), paths_(allocator), nodes_(allocator),
           info_(allocator), nodePaths_(allocator), entities_(allocator), roots_(allocator),
-          finalCleared_(allocator), rowSlots_(allocator), rowTargets_(allocator),
+          finalCleared_(allocator),
+          rows_(allocator, configuration != ClassDefaultsConfiguration::Editor, input.asset,
+                failure, &PrefabExpander::OnRowIssue, this),
           rowIssues_(allocator), issues_(allocator) {
     }
 
@@ -340,18 +273,12 @@ private:
     Result<void> RunFinalCheck(ConstructionContext& transaction) noexcept;
     // 참조 행(15.24절): 입력 계약, 분류와 강한 자리 쓰기(Commit 전), weak 자리 쓰기(Commit 뒤).
     Result<void> CheckCrossReferences() const noexcept;
+    // 대상 찾기(주소 Entity → 펼친 노드)·분류·강한 자리 쓰기다(쓰기는 공용 부품 rows_ —
+    // Docs/Design/Prefab 15.29.10절).
     Result<void> WriteCrossReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
                                       ConstructionContext& transaction) noexcept;
-    Result<void> WriteRowElements(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                  ConstructionContext& transaction, usize first,
-                                  usize end) noexcept;
-    Result<void> RestoreWeakCrossReferences(ObjectRegistry& registry,
-                                            const ObjectAccessContext& access) noexcept;
-    Result<void> AddRowIssue(AssetDiagnosticCode code, usize row) noexcept;
-    Result<void> RowFailed(usize row, ErrorCode error, PropertyPathError reason) noexcept;
-    Result<void> ClassifyRow(ConstructionContext& transaction, ObjectRegistry& registry,
-                             const ObjectAccessContext& access, usize row,
-                             ExpandRowSlot& slot) noexcept;
+    // 행 진단을 펼친 원형 진단으로 남긴다(rows_의 진단 콜백 — user = 이 펼치기).
+    static Result<void> OnRowIssue(void* user, AssetDiagnosticCode code, usize row) noexcept;
     Result<void> CheckNodeSet(ObjectRegistry& registry, const ObjectAccessContext& access,
                               Span<const RootRef<Object>> held) noexcept;
     Result<void> CollectIssues() noexcept;
@@ -378,9 +305,8 @@ private:
     Array<ObjectHandle> roots_;
     // 끝 검사가 값을 지운 펼친 노드 표지다(nodes_ 길이).
     Array<uint8> finalCleared_;
-    // 참조 행마다 자리 종류와 대상 handle, 행 진단이다(input_.crossReferences 길이).
-    Array<ExpandRowSlot> rowSlots_;
-    Array<ObjectHandle> rowTargets_;
+    // 참조 행 쓰기 상태와 행 진단이다.
+    prefab_row_write::RowWriter rows_;
     Array<PrefabArchetypeIssue> rowIssues_;
     Array<PrefabArchetypeIssue> issues_;
     bool layerChangedDefaults_ = false;
@@ -793,7 +719,7 @@ Result<void> PrefabExpander::Expand(ObjectRegistry& registry, const ObjectAccess
     }
 
     // staged weak 대상은 게시된 객체만 되므로 weak 행은 Commit 뒤에 쓴다(15.24절).
-    if (auto restored = RestoreWeakCrossReferences(registry, access); !restored) {
+    if (auto restored = rows_.RestoreWeak(registry, access); !restored) {
         return restored;
     }
 
@@ -1282,117 +1208,19 @@ Result<void> PrefabExpander::CheckCrossReferences() const noexcept {
     return Result<void>::Success();
 }
 
-Result<void> PrefabExpander::AddRowIssue(AssetDiagnosticCode code, usize row) noexcept {
-    const uint32 referrer = input_.crossReferences[row].referrer;
+Result<void> PrefabExpander::OnRowIssue(void* user, AssetDiagnosticCode code, usize row) noexcept {
+    auto& self = *static_cast<PrefabExpander*>(user);
+    const uint32 referrer = self.input_.crossReferences[row].referrer;
     PrefabArchetypeIssue entry;
-    entry.layer = PrefabArchetypeLayer{Asset(), nodePaths_[referrer]};
+    entry.layer = PrefabArchetypeLayer{self.Asset(), self.nodePaths_[referrer]};
     entry.issue.code = code;
     entry.issue.kind = PrefabOverrideEntryKind::CrossReference;
     entry.issue.entry = static_cast<uint32>(row);
-    entry.issue.node = info_[referrer].node;
-    if (!rowIssues_.TryPushBack(entry)) {
-        return Fail(ErrorCode::OutOfMemory);
+    entry.issue.node = self.info_[referrer].node;
+    if (!self.rowIssues_.TryPushBack(entry)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // Cooked는 고아·타입 진단을 실패로 바꾼다(override 항목과 같은 13.6.4절 규칙 — 지운 대상은
-    // 진단만).
-    const bool rejected = code == AssetDiagnosticCode::PrefabOverrideOrphaned ||
-                          code == AssetDiagnosticCode::PrefabOverrideTypeMismatch;
-    if (Cooked() && rejected) {
-        Log::Error(LogPrefabExpand,
-                   "Prefab {Prefab} reference row {Row} is orphaned or mismatched ({Code}); a "
-                   "cooked expansion rejects it",
-                   Asset().value, row, AssetDiagnosticName(code));
-        return Fail(ErrorCode::InvalidArgument, code);
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> PrefabExpander::RowFailed(usize row, ErrorCode error,
-                                       PropertyPathError reason) noexcept {
-    // 쓰기의 TypeMismatch는 대상 타입이 자리 기대 타입과 다름이고(모양은 분류가 이미 봤다), 경로가
-    // 닿을 수 없는 값·묶음 값은 참조가 아닌 자리다.
-    const bool unreachable =
-        error == ErrorCode::Unsupported &&
-        (reason == PropertyPathError::NoPathAccess || reason == PropertyPathError::AggregateValue);
-    if (error == ErrorCode::TypeMismatch || unreachable) {
-        return AddRowIssue(AssetDiagnosticCode::PrefabOverrideTypeMismatch, row);
-    }
-
-    if (error == ErrorCode::OutOfMemory) {
-        return Fail(error);
-    }
-
-    if (error == ErrorCode::InvalidArgument && reason == PropertyPathError::IndexOutOfRange) {
-        Log::Error(LogPrefabExpand,
-                   "Prefab {Prefab} reference row {Row} does not fit its referrer's body (an "
-                   "element index past the end)",
-                   Asset().value, row);
-        return Fail(ErrorCode::CorruptData);
-    }
-
-    Log::Error(LogPrefabExpand,
-               "Prefab {Prefab} reference row {Row} could not be written: {Error} (path reason "
-               "{Reason})",
-               Asset().value, row, ErrorCodeName(error), static_cast<uint32>(reason));
-    return Fail(error);
-}
-
-Result<void> PrefabExpander::ClassifyRow(ConstructionContext& transaction, ObjectRegistry& registry,
-                                         const ObjectAccessContext& access, usize row,
-                                         ExpandRowSlot& slot) noexcept {
-    slot = ExpandRowSlot::Skip;
-    const PrefabCrossReference& saved = input_.crossReferences[row];
-    const ObjectHandle referrer = nodes_[saved.referrer];
-    PathStep steps[MaxPropertyPathSteps];
-    PathFieldChain chain;
-    auto resolved = ResolvePathFields(registry, access, PathTarget::Staged(transaction, referrer),
-                                      ExpandRowPath(saved, steps), chain);
-    if (!resolved) {
-        const ErrorCode error = resolved.Error();
-        if (error == ErrorCode::TypeMismatch || error == ErrorCode::Unsupported) {
-            return AddRowIssue(AssetDiagnosticCode::PrefabOverrideTypeMismatch, row);
-        }
-
-        if (error != ErrorCode::NotFound) {
-            return RowFailed(row, error, PropertyPathError::None);
-        }
-
-        auto lease = transaction.AcquireType(referrer);
-        if (!lease) {
-            return Fail(lease.Error());
-        }
-
-        switch (ExpandFindMissingStep(lease.Value(), saved)) {
-        case ExpandMissingStep::EditorOnly:
-            return Result<void>::Success();
-        case ExpandMissingStep::Unknown:
-            return AddRowIssue(AssetDiagnosticCode::PrefabOverrideOrphaned, row);
-        case ExpandMissingStep::Shape:
-            break;
-        }
-
-        return AddRowIssue(AssetDiagnosticCode::PrefabOverrideTypeMismatch, row);
-    }
-
-    // 사슬 플래그(15.25절): Cooked의 EditorOnly는 진단 없이 건너뛰고, Transient(저장하지 않는
-    // 자리)는 타입 진단이다.
-    uint32 flags = 0;
-    for (usize step = 0; step < chain.count; ++step) {
-        flags |= chain.fields[step]->flags;
-    }
-
-    if (Cooked() && HasFlag(flags, FieldFlags::EditorOnly)) {
-        return Result<void>::Success();
-    }
-
-    const ExpandRowSlot classified = ExpandClassifyRow(chain, saved);
-    if (HasFlag(flags, FieldFlags::Transient) || classified == ExpandRowSlot::Mismatch) {
-        return AddRowIssue(AssetDiagnosticCode::PrefabOverrideTypeMismatch, row);
-    }
-
-    slot = classified;
     return Result<void>::Success();
 }
 
@@ -1400,12 +1228,12 @@ Result<void> PrefabExpander::WriteCrossReferences(ObjectRegistry& registry,
                                                   const ObjectAccessContext& access,
                                                   ConstructionContext& transaction) noexcept {
     const Span<const PrefabCrossReference> rows = input_.crossReferences.View();
-    if (rows.IsEmpty()) {
-        return Result<void>::Success();
+    if (auto prepared = rows_.Prepare(rows); !prepared) {
+        return prepared;
     }
 
-    if (!rowSlots_.TryResize(rows.Size()) || !rowTargets_.TryResize(rows.Size())) {
-        return Fail(ErrorCode::OutOfMemory);
+    if (rows.IsEmpty()) {
+        return Result<void>::Success();
     }
 
     // 펼친 노드 표다(주소 Entity → 펼친 노드 번호 — 추가 노드·추가 중첩 층 노드도 담는다).
@@ -1424,140 +1252,20 @@ Result<void> PrefabExpander::WriteCrossReferences(ObjectRegistry& registry,
         }
     }
 
-    // 1. 대상 찾기와 분류.
+    // 대상 찾기와 분류(지운 대상은 null — 공용 부품이 진단한다), 그 뒤 강한 자리(staged 간선).
     for (usize index = 0; index < rows.Size(); ++index) {
         const PrefabCrossReference& row = rows[index];
-        rowSlots_[index] = ExpandRowSlot::Skip;
         const uint32* found = addressed.Find(
             DerivePrefabAddressEntity(row.target.instancePath.View(), row.target.node));
-        if (found == nullptr) {
-            if (auto added = AddRowIssue(AssetDiagnosticCode::PrefabReferenceToRemovedNode, index);
-                !added) {
-                return added;
-            }
-
-            continue;
-        }
-
-        if (auto classified = ClassifyRow(transaction, registry, access, index, rowSlots_[index]);
+        const ObjectHandle target = found != nullptr ? nodes_[*found] : ObjectHandle{};
+        if (auto classified =
+                rows_.Classify(transaction, registry, access, index, nodes_[row.referrer], target);
             !classified) {
             return classified;
         }
-
-        rowTargets_[index] = nodes_[*found];
     }
 
-    // 2. 강한 자리(staged 간선). 같은 컨테이너의 이웃 원소 행은 준비 사본 하나로 모은다.
-    PathStep steps[MaxPropertyPathSteps];
-    FieldValue value(allocator_);
-    value.kind = ValueKind::ObjectReference;
-    for (usize index = 0; index < rows.Size();) {
-        if (rowSlots_[index] == ExpandRowSlot::Strong) {
-            value.reference = rowTargets_[index];
-            PropertyPathFailure reason;
-            if (auto written = PathWrite(
-                    registry, access, PathTarget::Staged(transaction, nodes_[rows[index].referrer]),
-                    ExpandRowPath(rows[index], steps), value, nullptr, &reason);
-                !written) {
-                if (auto failed = RowFailed(index, written.Error(), reason.reason); !failed) {
-                    return failed;
-                }
-            }
-
-            ++index;
-            continue;
-        }
-
-        if (rowSlots_[index] != ExpandRowSlot::StrongElement) {
-            ++index;
-            continue;
-        }
-
-        usize end = index + 1;
-        while (end < rows.Size() && rowSlots_[end] == ExpandRowSlot::StrongElement &&
-               ExpandSameContainer(rows[index], rows[end])) {
-            ++end;
-        }
-
-        if (auto written = WriteRowElements(registry, access, transaction, index, end); !written) {
-            return written;
-        }
-
-        index = end;
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> PrefabExpander::WriteRowElements(ObjectRegistry& registry,
-                                              const ObjectAccessContext& access,
-                                              ConstructionContext& transaction, usize first,
-                                              usize end) noexcept {
-    const Span<const PrefabCrossReference> rows = input_.crossReferences.View();
-    PreparedReferences stage(allocator_);
-    const PathTarget target =
-        PathTarget::Staged(transaction, nodes_[rows[first].referrer]).WithReferences(stage);
-    FieldValue value(allocator_);
-    value.kind = ValueKind::ObjectReference;
-    PathStep steps[MaxPropertyPathSteps];
-    for (usize index = first; index < end; ++index) {
-        value.reference = rowTargets_[index];
-        PropertyPathFailure reason;
-        if (auto written = PathWrite(registry, access, target, ExpandRowPath(rows[index], steps),
-                                     value, nullptr, &reason);
-            !written) {
-            if (auto failed = RowFailed(index, written.Error(), reason.reason); !failed) {
-                return failed;
-            }
-        }
-    }
-
-    // 모든 원소가 타입 진단이면 사본이 묶이지 않았다(바꿀 것이 없다).
-    if (!stage.IsReady()) {
-        return Result<void>::Success();
-    }
-
-    if (auto prepared = stage.PreparePublish(); !prepared) {
-        return Fail(prepared.Error());
-    }
-
-    // 원소마다 검증을 마친 뒤의 게시 실패는 묶음 전체가 빠지므로 해석 실패다(15.25절).
-    if (auto published = stage.Publish(); !published) {
-        if (published.Error() != ErrorCode::OutOfMemory) {
-            Log::Error(LogPrefabExpand,
-                       "Prefab {Prefab} reference rows {First}..{Last} could not publish their "
-                       "array: {Error}",
-                       Asset().value, first, end - 1, ErrorCodeName(published.Error()));
-        }
-
-        return Fail(published.Error());
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void>
-PrefabExpander::RestoreWeakCrossReferences(ObjectRegistry& registry,
-                                           const ObjectAccessContext& access) noexcept {
-    const Span<const PrefabCrossReference> rows = input_.crossReferences.View();
-    PathStep steps[MaxPropertyPathSteps];
-    for (usize index = 0; index < rowSlots_.Size(); ++index) {
-        if (rowSlots_[index] != ExpandRowSlot::Weak) {
-            continue;
-        }
-
-        PropertyPathFailure reason;
-        if (auto restored = PathRestoreWeakReference(registry, access, nodes_[rows[index].referrer],
-                                                     ExpandRowPath(rows[index], steps),
-                                                     rowTargets_[index], &reason);
-            !restored) {
-            if (auto failed = RowFailed(index, restored.Error(), reason.reason); !failed) {
-                return failed;
-            }
-        }
-    }
-
-    return Result<void>::Success();
+    return rows_.WriteStrong(registry, access, transaction);
 }
 
 Result<void> PrefabExpander::CheckNodeSet(ObjectRegistry& registry,
