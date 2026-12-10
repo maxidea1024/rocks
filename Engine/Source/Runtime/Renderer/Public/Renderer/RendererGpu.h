@@ -568,11 +568,13 @@ private:
                                           GraphTexture& scratch) noexcept;
     // profile 표를 atlas 값에 반영하고, 장면 텍스처가 올린 revision과 다르면 새 텍스처를 만들어
     // 올리고 export한다(옛 handle은 retired — UE도 profile이 바뀌면 텍스처 전체를 다시 만든다).
-    // 32.6.10절 RS9b1b2b. 값 반영 실패는 Error 로그 뒤 옛 값을 쓴다(장면은 계속 그린다).
+    // 32.6.10절 RS9b1b2b. 값 반영 실패는 Error 로그 뒤 옛 값을 쓴다(장면은 계속 그린다). out은
+    // 이번 프레임 셰이딩이 읽는 atlas다(32.6.13절 RS9b2a — 한 번도 만들지 못했으면 기본 profile 한
+    // 행 atlas).
     Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
                                                const RenderHandleTable& handles, RenderGraph& graph,
-                                               SceneBuffers& buffers,
-                                               Array<RenderHandle>& retired) noexcept;
+                                               SceneBuffers& buffers, Array<RenderHandle>& retired,
+                                               GraphTexture& out) noexcept;
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
                                  SceneBuffers& buffers, Array<RenderHandle>& retired,

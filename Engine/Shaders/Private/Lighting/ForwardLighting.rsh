@@ -16,6 +16,7 @@
 #define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
 #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
 #define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler

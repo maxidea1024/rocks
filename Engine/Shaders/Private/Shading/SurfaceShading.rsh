@@ -4,8 +4,8 @@
 // metallic)(Karis 2013 — specular 0.5 → 4%), F90 = 1(Schlick).
 //
 // shading model 분기: 렌더러가 평가하는 모델은 Unlit·DefaultLit과 GBuffer D 모델 다섯(Subsurface·ClearCoat·
-// TwoSidedFoliage·Cloth — Docs/Design/Renderer 32.3절 RS9a1, SubsurfaceProfile — 32.6.5절 RS9b1b3, 확산 분리·
-// 화면 공간 SSS 전까지 조명은 DefaultLit 식)이다. 다른 번호는 #error가 아니라 DefaultLit
+// TwoSidedFoliage·Cloth — Docs/Design/Renderer 32.3절 RS9a1, SubsurfaceProfile — 32.6.5절 RS9b1b3, 조명은
+// 32.6.13절 RS9b2 profile BxDF)이다. 다른 번호는 #error가 아니라 DefaultLit
 // 값으로 채우고 supported = false로 알린다(진단 — 호출자가 디버그 색으로 표시할 수 있다).
 #pragma once
 
@@ -39,6 +39,9 @@ struct ShadingParameters {
     float opacity;
     float customData0;
     float customData1;
+    // SubsurfaceProfile의 profile 값(행/255 — Deferred는 GBuffer D r, Forward+는 머티리얼 profile 칸, 32.6.13절
+    // RS9b2a)이다.
+    float subsurfaceProfile;
     // ClearCoat 아래 법선(단위 world — 32.4절 RS9a2)이다. CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat에서만 조명이
     // 읽는다(Deferred는 D 해독 값, Forward+는 ForwardShadingParameters의 float 왕복 값).
     float3 clearCoatBottomNormal;
@@ -99,6 +102,7 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.opacity = surface.opacity;
     shading.customData0 = surface.customData0;
     shading.customData1 = surface.customData1;
+    shading.subsurfaceProfile = surface.subsurfaceProfile;
     shading.clearCoatBottomNormal = surface.clearCoatBottomNormal;
     if (surface.shadingModel == ShadingModelUnlit) {
         // Unlit은 조명을 받지 않는다(emissive만).

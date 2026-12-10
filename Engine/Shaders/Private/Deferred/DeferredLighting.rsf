@@ -18,6 +18,7 @@
 #define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
 #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
 // UE Deferred 수신자 bias(26.7절 — Forward+는 쓰지 않는다).
 #define DIRECT_LIGHTING_RECEIVER_BIAS 1
 #include "/Engine/Private/Lighting/DirectLighting.rsh"

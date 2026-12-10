@@ -492,6 +492,7 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 
 ### 15.28 개정 기록
 
+- 개정 27(2026-12-11): PF6e 상세(15.29절 — [13-Pf6eEditor](13-Pf6eEditor.ko.md), 15.8절과 달라진 점 셋).
 - 개정 26(2026-12-11): PF6d3 리뷰 반영(15.27절 — 고아 진단 `PrefabIssueNoPath`, 경로 frame 공용 함수·편집기 떼기 절차, 수집 frame 불일치 Warning, EditScope 주소 계약, 레벨 인스턴스 도메인 시험).
 
 - 개정 25(2026-12-11): PF6d3 상세·구현(15.27절 — root 판정 확인, `PrefabNodeRef` 명시 열쇠·주소 Entity 내부 열쇠, `PrefabOverrideIssue::path` 경로 번호(수집·spawn), 시험 넷, subsystem 중첩 배치 시험은 PF8로).

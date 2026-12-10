@@ -8,11 +8,13 @@
 // (UE도 clustered deferred가 같은 ForwardLightData를 읽는다 — 이름은 그대로 둔다).
 //
 // include하기 전에 광원 데이터(float4 Buffer — 그림자 view 데이터가 광원들 뒤에 붙는다, 26.7절),
-// grid(uint Buffer), 그림자 atlas(Texture2D<float>)·그 짝 샘플러 이름을 정의한다:
+// grid(uint Buffer), 그림자 atlas(Texture2D<float>)·그 짝 샘플러, subsurface profile atlas(Texture2D float4 —
+// 32.6.13절 RS9b2a) 이름을 정의한다:
 //   #define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
 //   #define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
 //   #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 //   #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+//   #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
 //   #define DIRECT_LIGHTING_RECEIVER_BIAS 1   // Deferred 조명만(UE Deferred 수신자 bias — 26.7절)
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
 //
@@ -30,6 +32,7 @@
 #include "/Engine/Private/Shading/DiffuseTerms.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
+#include "/Engine/Private/Shading/SubsurfaceProfileShading.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 
 #ifndef DIRECT_LIGHTING_RECEIVER_BIAS
@@ -308,6 +311,30 @@ float3 ForwardSpecularGgx(float roughness, float3 specularColor, ForwardBxDFCont
     return (distribution * visibility) * ForwardFresnelSchlick(specularColor, context.VoH);
 }
 
+// UE DualSpecularGGX(ShadingModels.ush:194–208): lobe마다 α²·EnergyNormalization, D = lerp(D_GGX(α0²)·E0,
+// D_GGX(α1²)·E1, mix), Vis = Vis_SmithJointApprox(평균 거칠기 α² — EnergyNormalization 전), F = F_Schlick다.
+float3 ForwardDualSpecularGgx(float averageRoughness, SubsurfaceProfileLobes lobes, float3 specularColor,
+                              ForwardBxDFContext context, ForwardAreaLight area) {
+    const float averageA2 = Pow4(averageRoughness);
+    float lobe0A2 = Pow4(lobes.roughness0);
+    float lobe1A2 = Pow4(lobes.roughness1);
+    const float lobe0Energy = ForwardEnergyNormalization(lobe0A2, context.VoH, area);
+    const float lobe1Energy = ForwardEnergyNormalization(lobe1A2, context.VoH, area);
+    const float distribution = lerp(ForwardDistributionGgx(lobe0A2, context.NoH) * lobe0Energy,
+                                    ForwardDistributionGgx(lobe1A2, context.NoH) * lobe1Energy, lobes.mix);
+    const float visibility = ForwardVisibilitySmithJointApprox(averageA2, context.NoV, area.NoL);
+    return (distribution * visibility) * ForwardFresnelSchlick(specularColor, context.VoH);
+}
+
+// UE Diffuse_Burley(BRDF.ush:160–167 — 재정규화 없는 Burley 2012)다. DiffuseTerms.rsh DiffuseBurley(Lagarde 재정규화)와
+// 다르다.
+float3 ForwardDiffuseBurley(float3 diffuseColor, float roughness, float NoV, float NoL, float VoH) {
+    const float fd90 = 0.5 + 2.0 * VoH * VoH * roughness;
+    const float fdV = 1.0 + (fd90 - 1.0) * Pow5(1.0 - NoV);
+    const float fdL = 1.0 + (fd90 - 1.0) * Pow5(1.0 - NoL);
+    return diffuseColor * (InversePi * fdV * fdL);
+}
+
 // UE DefaultLitBxDF(등방·rough diffuse 없음)의 확산·반사다.
 void ForwardDefaultLitBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area,
                            out float3 diffuse, out float3 specular) {
@@ -464,6 +491,35 @@ ForwardDirectLightingTerms ForwardSubsurfaceBxDF(ShadingParameters shading, floa
         HsvToRgb(float3(RgbToHsvBranchless(rawTransmittedColor).xy, RgbToHsvBranchless(subsurfaceColor).z));
     terms.transmission = area.falloff * lerp(backScatter, 1.0, inScatter) *
                          lerp(transmittedColor, subsurfaceColor, transmittance);
+    return terms;
+}
+
+// UE SubsurfaceProfileBxDF(ShadingModels.ush:592–669, 32.6.13절 RS9b2a)다: Burley 확산과 profile 반사(View
+// subsurfaceViewFlags SubsurfaceViewDualSpecular면 atlas 이중 lobe — Deferred view, 아니면 단일 lobe — UE
+// FORWARD_SHADING). rect·rough diffuse·energy 항은 Rocks에 없다(다른 모델과 같다). 투과는 RS9b2c다.
+ForwardDirectLightingTerms ForwardSubsurfaceProfileBxDF(ShadingParameters shading, float3 N, float3 V,
+                                                        ForwardAreaLight area) {
+    ForwardDirectLightingTerms terms;
+    terms.diffuse = float3(0.0, 0.0, 0.0);
+    terms.specular = float3(0.0, 0.0, 0.0);
+    terms.transmission = float3(0.0, 0.0, 0.0);
+    if (area.NoL > 0.0) {
+        ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
+        ForwardSphereMaxNoH(context, area.sphereSinAlpha, true);
+        context.NoV = saturate(abs(context.NoV) + 1e-5);
+        SubsurfaceProfileLobes lobes = SubsurfaceProfileSingleLobe(shading.roughness);
+        if ((subsurfaceViewFlags & SubsurfaceViewDualSpecular) != 0u) {
+            lobes = SubsurfaceProfileDualSpecular(SubsurfaceProfileRow(shading.subsurfaceProfile), shading.roughness,
+                                                  shading.opacity);
+        }
+
+        const float averageRoughness = lerp(lobes.roughness0, lobes.roughness1, lobes.mix);
+        const float weight = area.falloff * area.NoL;
+        terms.diffuse =
+            weight * ForwardDiffuseBurley(shading.diffuseColor, shading.roughness, context.NoV, area.NoL, context.VoH);
+        terms.specular = weight * ForwardDualSpecularGgx(averageRoughness, lobes, shading.f0, context, area);
+    }
+
     return terms;
 }
 
@@ -771,6 +827,8 @@ float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, f
         terms = ForwardClearCoatBxDF(shading, bxdfNormal, N, V, area);
     } else if (shading.shadingModel == ShadingModelSubsurface) {
         terms = ForwardSubsurfaceBxDF(shading, N, V, area, shadow.y, gbufferAo);
+    } else if (shading.shadingModel == ShadingModelSubsurfaceProfile) {
+        terms = ForwardSubsurfaceProfileBxDF(shading, N, V, area);
     } else if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
         terms = ForwardTwoSidedBxDF(shading, N, V, area);
     } else if (shading.shadingModel == ShadingModelCloth) {
@@ -817,7 +875,7 @@ struct DirectLightingSurface {
     float gbufferAmbientOcclusion;
 };
 
-// 표면의 직접광 합이다(32.3절 — DefaultLit과 GBuffer D 모델 넷. Unlit과 렌더러가 평가하지 않는 모델은 0 —
+// 표면의 직접광 합이다(32.3절 — DefaultLit과 GBuffer D 모델 다섯(SubsurfaceProfile — 32.6.13절). Unlit과 렌더러가 평가하지 않는 모델은 0 —
 // emissive는 호출자가 더한다).
 float3 EvaluateDirectLighting(DirectLightingSurface surface) {
     if (surface.shading.shadingModel == ShadingModelUnlit || !surface.shading.supported) {
