@@ -46,6 +46,11 @@ public:
 
 // 가짜 렌더 자원이다: 메시 하나(section 하나 → slot 0), 머티리얼은 id마다 상태를 시험이 정한다.
 struct FakeResources final : public RenderSceneResources {
+    // 항목 하나의 profile 칸 상한이다.
+    static constexpr usize MaxProfileSlots = 4;
+    // 항목 상한이다(메시·머티리얼·텍스처 합).
+    static constexpr usize MaxEntries = 12;
+
     struct Entry {
         AssetId asset{};
         int32 users = 0;
@@ -56,6 +61,13 @@ struct FakeResources final : public RenderSceneResources {
         // 쿠킹 mip 수와 건너뛴 선택 mip 수다(GPU mip 수 = 차).
         uint32 textureMips = 3;
         uint32 textureBaseMip = 1;
+        // Ready 머티리얼의 subsurface profile 칸·값과 override다(Renderer 32.6.12절 — 캐시처럼
+        // Ready일 때만 정보에 싣는다).
+        AssetId profiles[MaxProfileSlots] = {};
+        material::SubsurfaceProfileSettings profileSettings[MaxProfileSlots] = {};
+        usize profileCount = 0;
+        AssetId profileOverride{};
+        material::SubsurfaceProfileSettings overrideSettings{};
     };
 
     Result<void> AcquireMesh(AssetId mesh) noexcept override {
@@ -93,7 +105,15 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         out.state = entry->state;
-        out.desc = entry->state == MaterialRenderState::Ready ? &materialDesc : nullptr;
+        const bool ready = entry->state == MaterialRenderState::Ready;
+        out.desc = ready ? &materialDesc : nullptr;
+        out.subsurfaceProfileAssets =
+            Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
+        out.subsurfaceProfileSettings = Span<const material::SubsurfaceProfileSettings>(
+            entry->profileSettings, ready ? entry->profileCount : 0);
+        out.subsurfaceProfileOverride = ready ? entry->profileOverride : AssetId{};
+        out.subsurfaceProfileOverrideSettings =
+            ready && !entry->profileOverride.IsNull() ? &entry->overrideSettings : nullptr;
         return true;
     }
 
@@ -165,7 +185,7 @@ struct FakeResources final : public RenderSceneResources {
         return const_cast<FakeResources*>(this)->Find(asset);
     }
 
-    Entry entries[8];
+    Entry entries[MaxEntries];
     usize count = 0;
     bool meshReady = true;
     uint32 sectionSlots[1] = {0};
@@ -221,6 +241,7 @@ struct SceneRig {
     }
 
     ~SceneRig() {
+        secondWorld.Reset();
         world.Reset();
         connection.Reset();
         if (laneStarted) {
@@ -236,13 +257,23 @@ struct SceneRig {
 
     // 월드를 시작하고 연결을 붙인다.
     bool Begin() noexcept {
-        auto made =
-            UniquePtr<RenderSceneConnection>::TryMake(allocator, allocator, resources, lane);
+        return StartConnection() && AttachWorld();
+    }
+
+    // 연결만 만들고 시작한다(connectionAllocator가 있으면 그것으로 — 할당 실패 주입).
+    bool StartConnection() noexcept {
+        Allocator& owner = connectionAllocator != nullptr ? *connectionAllocator : allocator;
+        auto made = UniquePtr<RenderSceneConnection>::TryMake(allocator, owner, resources, lane);
         if (!registered || !laneStarted || !world || !made || !made.Value()->Start()) {
             return false;
         }
 
         connection = Move(made.Value());
+        return true;
+    }
+
+    // 월드를 시작하고 이미 시작한 연결을 붙인다.
+    bool AttachWorld() noexcept {
         if (!world->Initialize()) {
             return false;
         }
@@ -251,27 +282,51 @@ struct SceneRig {
         return scene != nullptr && scene->AttachConnection(connection.Get()) && world->BeginPlay();
     }
 
+    // 두 번째 월드를 만들어 시작하고 같은 연결을 붙인다(Frame이 함께 Tick한다).
+    bool AttachSecondWorld() noexcept {
+        WorldDesc desc;
+        desc.name = "RenderSceneSecond";
+        desc.context = {0x52534345ull, 2};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.kind = WorldKind::Game;
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (!created || !created.Value()->Initialize()) {
+            return false;
+        }
+
+        secondWorld = Move(created.Value());
+        secondScene = secondWorld->GetSubsystem<RenderSceneSubsystem>();
+        return secondScene != nullptr && secondScene->AttachConnection(connection.Get()) &&
+               secondWorld->BeginPlay();
+    }
+
     // 메시(slot 0 기본 머티리얼 MaterialAsset)를 가진 컴포넌트를 더한다.
     ObjectHandle AddMesh(ObjectHandle& actor) noexcept {
-        auto spawned = world->SpawnActor<SceneActor>();
+        return AddMeshTo(*world, actor, MaterialAsset);
+    }
+
+    // target 월드에 메시(slot 0 머티리얼 material)를 가진 컴포넌트를 더한다.
+    ObjectHandle AddMeshTo(World& target, ObjectHandle& actor, AssetId material) noexcept {
+        auto spawned = target.SpawnActor<SceneActor>();
         if (!spawned) {
             return {};
         }
 
         actor = spawned.Value();
-        auto added = world->AddComponent<StaticMeshComponent>(actor);
+        auto added = target.AddComponent<StaticMeshComponent>(actor);
         if (!added) {
             return {};
         }
 
-        const bool applied = IsTrue(world->With<StaticMeshComponent>(
+        const bool applied = IsTrue(target.With<StaticMeshComponent>(
             added.Value(), [&](StaticMeshComponent& component) noexcept {
                 SoftObjectRef<StaticMesh> mesh(allocator);
                 mesh.asset = MeshAsset;
                 StaticMeshLoadInfo info(allocator);
                 info.materialSlotCount = 1;
                 return component.SetStaticMesh(mesh).IsOk() &&
-                       info.renderSlotMaterials.TryPushBack(MaterialAsset).IsOk() &&
+                       info.renderSlotMaterials.TryPushBack(material).IsOk() &&
                        component.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
             }));
         return applied ? added.Value() : ObjectHandle{};
@@ -299,7 +354,7 @@ struct SceneRig {
     // 한 프레임: Tick(시스템 상태 다시 만들기) → 연결 Update → BuildFrame.
     bool Frame(RenderSceneFrame& frame) noexcept {
         (void)arena.Reset();
-        if (!world->Tick(1.0 / 60.0)) {
+        if (!world->Tick(1.0 / 60.0) || (secondWorld && !secondWorld->Tick(1.0 / 60.0))) {
             return false;
         }
 
@@ -323,9 +378,13 @@ struct SceneRig {
     FakeResources resources;
     FrameArena arena{allocator};
     WorldSubsystemType subsystems[1];
+    // 연결의 allocator다(null이면 allocator — StartConnection 전에 정한다).
+    Allocator* connectionAllocator = nullptr;
     UniquePtr<RenderSceneConnection> connection;
     UniquePtr<World> world;
     RenderSceneSubsystem* scene = nullptr;
+    UniquePtr<World> secondWorld;
+    RenderSceneSubsystem* secondScene = nullptr;
 };
 
 } // namespace rocks::test::render_scene_test_support
