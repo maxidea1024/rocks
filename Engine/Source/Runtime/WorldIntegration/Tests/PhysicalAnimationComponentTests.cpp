@@ -34,8 +34,10 @@ constexpr float MaxLinear = 7.0f;
 constexpr float MaxAngular = 9.0f;
 constexpr float ProfileOrientation = 30.0f;
 constexpr int WarmFrames = 2;
-constexpr double MoveHeight = 50.0; // cm
-constexpr double Step = 10.0;       // cm
+constexpr double MoveHeight = 50.0;  // cm
+constexpr double Step = 10.0;        // cm
+constexpr double MovingSpeed = 1.0;  // cm/s(kinematic 이동 속도 하한 — 실제는 Step / 프레임)
+constexpr double QuarterTurn = 90.0; // 도
 // Jolt 끌림 시험: 강한 월드 drive(가속도 방식 — 중력 980 cm/s²에 0.1 cm 남짓 처짐)와 시간.
 constexpr float HoldStrength = 10000.0f;
 constexpr float HoldDamping = 200.0f;
@@ -158,6 +160,26 @@ struct Floating {
                                                  false, nullptr, options);
             CHECK(moved && moved.Value());
         });
+    }
+
+    // 메시를 yaw 도만큼 돌린다(순간이동 — 시뮬레이션하는 body도 함께 돈다).
+    void Turn(double yaw) noexcept {
+        MoveOptions options;
+        options.teleport = TeleportMode::TeleportPhysics;
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            auto moved = component.MoveComponent(Vec3d::Zero(),
+                                                 Rotator<double>(0.0, yaw, 0.0).ToQuaternion(),
+                                                 false, nullptr, options);
+            CHECK(moved && moved.Value());
+        });
+    }
+
+    Vec3d AnchorVelocity(usize index) noexcept {
+        PhysicsBodyHandle anchor;
+        Inspect(
+            [&](PhysicalAnimationComponent& value) noexcept { anchor = value.AnchorBody(index); });
+        CHECK(!anchor.IsNull());
+        return anchor.IsNull() ? Vec3d::Zero() : rig.Read(anchor).linearVelocity;
     }
 
     Vec3d AnchorLocation(usize index) noexcept {
@@ -648,13 +670,16 @@ TEST(PhysicalAnimation_InstancesAndTargets) {
     scene.rig.Frames(1);
     CHECK(NearVec(scene.AnchorLocation(0), spacing, MoveHeight + Step));
 
-    // 순간이동은 표지를 세우고 다음 Tick이 옮긴다.
+    // kinematic 이동은 스텝이 속도를 준다.
+    CHECK(scene.AnchorVelocity(0).z > MovingSpeed);
+
+    // 순간이동은 PA Tick 뒤라도 통지 안에서 바로 옮긴다(속도 0, 표지 없음).
     scene.Move(Step, TeleportMode::TeleportPhysics);
     scene.Inspect(
-        [](PhysicalAnimationComponent& value) noexcept { CHECK(value.TeleportPending()); });
-    scene.rig.Frames(1);
-    scene.Inspect(
         [](PhysicalAnimationComponent& value) noexcept { CHECK(!value.TeleportPending()); });
+    CHECK(NearVec(scene.AnchorLocation(0), spacing, MoveHeight + Step * 2.0));
+    CHECK(Near(scene.AnchorVelocity(0).z, 0.0));
+    scene.rig.Frames(1);
     CHECK(NearVec(scene.AnchorLocation(0), spacing, MoveHeight + Step * 2.0));
 
     // 물리 상태 재생성: 파괴 통지가 instance를 놓고(옛 anchor 지움) 다음 Tick에 다시 만든다.
@@ -686,6 +711,26 @@ TEST(PhysicalAnimation_PullsBodyToAnimation) {
     const double held = SwingArm(true);
     CHECK(free < -SwungDistance);
     CHECK(math::Abs(held) < HeldTolerance);
+}
+
+// 곱 순서: 컴포넌트를 yaw 90° 돌리면 월드 목표는 pose × 컴포넌트 월드(arm x 10 → y 10)이고, local
+// 목표는 local pose × 돌아간 부모 body 월드(hand → y 20)다.
+TEST(PhysicalAnimation_RotatedTargets) {
+    Floating scene;
+    REQUIRE(scene.ready);
+    scene.Turn(QuarterTurn);
+    scene.rig.Frames(WarmFrames);
+    const double spacing = ragdoll_test_support::BoneSpacing;
+    scene.Inspect([&](PhysicalAnimationComponent& value) noexcept {
+        CHECK(
+            value.ApplyPhysicalAnimationSettings(scene.Bone("arm"), Strength(Orientation, false)));
+        CHECK(value.ApplyPhysicalAnimationSettings(scene.Bone("hand"), Strength(Orientation)));
+    });
+    scene.rig.Frames(1);
+    const Vec3d arm = scene.AnchorLocation(0);
+    CHECK(Near(arm.x, 0.0) && Near(arm.y, spacing) && Near(arm.z, 0.0));
+    const Vec3d hand = scene.AnchorLocation(1);
+    CHECK(Near(hand.x, 0.0) && Near(hand.y, spacing * 2.0) && Near(hand.z, 0.0));
 }
 
 } // namespace rocks::test::physical_animation_tests_file
