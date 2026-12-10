@@ -4,6 +4,7 @@
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetOpenRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 
@@ -42,6 +43,10 @@ public:
         return commands_;
     }
 
+    EditorNotifications& Notifications() noexcept override {
+        return notifications_;
+    }
+
 private:
     // 셸 글꼴 묶음이다. ICU 데이터를 쥐므로 텍스트 라이브러리를 쓰는 동안 — 이 모듈이 내려갈 때까지
     // — 산다(InitializeTextLibraries 계약, 16.4절).
@@ -60,6 +65,8 @@ private:
     // 명령 등록부와 셸 명령 셋이다(26장 STD84·STD85 — 셋 등록이 등록부보다 먼저 놓인다).
     EditorCommands commands_;
     ShellCommandSets shellCommands_;
+    // 셸 알림 서비스다(27장 STD93 — 셸 실행이 주 창 목록을 달고 끝날 때 뗀다).
+    EditorNotifications notifications_;
 };
 
 } // namespace rocks::editor

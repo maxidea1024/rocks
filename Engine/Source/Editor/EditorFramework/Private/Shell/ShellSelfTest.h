@@ -18,6 +18,7 @@ class LogSystem;
 
 namespace rocks::editor {
 
+class EditorNotifications;
 class ShellLevels;
 
 // 셸 self-test다(Docs/Design/RocksStrata 16.6·16.14절): 몇 프레임을 그린 뒤 구조 검사(메뉴 수·패널
@@ -38,7 +39,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        const ShellOutputLog& outputLog, LogSystem* logs, ShellMenuBar& menuBar,
                        MenuRegistry& menus, ShellExtensions& extensions, ShellAssets& assets,
                        ShellLevels& levels, EditorCommands& commands,
-                       const ShellKeyboardShortcuts& shortcuts, bool scratchProject) noexcept;
+                       const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
+                       bool scratchProject) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.
