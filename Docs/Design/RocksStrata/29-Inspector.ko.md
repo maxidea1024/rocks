@@ -97,7 +97,10 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | ST6b2b | 값 칸 등록부(`InspectorValueEditors`)와 기본 공장(bool·수·문자열·Name·Text·enum), `MakeValueElement` | EditorTests |
 | ST6b2c | `InspectorView`·Inspector 패널(레벨 선택), 다시 읽기(revision·선택 통지 — STD113) | EditorTests, self-test·캡처 |
 | ST6b3a | struct 값 칸(벡터·정수 벡터·Rotator·Quat·색 — 아래 세부), `FieldHandle::Child`·`SetMembers` | EditorTests |
-| ST6b3b | 컨테이너 행(배열·정적 배열·Set·Map — 머리·원소·원소 수 다름·원소 상한)과 `EditContainer`(Add·Clear·Insert·Delete·Duplicate), 원소 수 변화 → `Refresh` | EditorTests, self-test |
+| ST6b3b1 | 18장 `EditContainer`(Add·Clear·Insert·Delete·Duplicate — 아래 세부 2) | EditorTests |
+| ST6b3b2 | 배열·정적 배열 행(머리·원소·원소 수 다름·원소 상한), `FieldHandle` 컨테이너 op·원본 격자 hook, 원소 수 변화 → `Refresh` | EditorTests |
+| ST6b3b3 | Set·Map 행(키 행 이름·Map 값 칸·Set 키 글자) | EditorTests, self-test |
+| ST6b3b4 | struct 원소 Duplicate(코어 경로 값 복사 — STD117 struct 복사와 같이 쓴다) | EditorTests |
 | ST6b3c | Optional(체크 상자 + 내부)·InstancedStruct(형 콤보 + 멤버) — `EditContainer` op 확장 | EditorTests |
 | ST6b3d | 참조 고르기(객체·에셋·Soft 참조·클래스) | EditorTests, self-test |
 | ST6c1 | 편집 조건·`ShowIf`·`InlineToggle`, 범위·단위, 편집 위치 숨김, 검색·보기 설정 연결 | EditorTests |
@@ -114,6 +117,13 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 5. struct 행은 값 칸과 함께 자식 행(멤버)을 그대로 펼칠 수 있다(UE 벡터 행과 같다). Transform 필드는 머리 값 칸이 없고 자식 행(rotation·translation·scale)이 위 공장을 쓴다 — UE Location·Rotation·Scale 순서·이름과 Actor Transform 묶음은 ST6d(STD116)다.
 6. 다시 보이기(sync)는 멤버마다 다시 읽는다. 시험: 성분 확정·끌기가 Transaction 하나·제목, 다른 성분 다름, Quat Euler 왕복, 색 `SetMembers` 하나·같은 색 생략·멤버 실패 시 취소.
 
+**ST6b3b 세부(컨테이너 — UE `FPropertyHandleArray`·`Set`·`Map`, `SPropertyEditorArray`).**
+
+1. 확인한 사실(UE 5.8 `PropertyHandleImpl.cpp`·`PropertyEditorHelpers.cpp`): 범위 제목은 "Add Child"·"Clear Children"·"Insert Child"·"Delete Child"·"Duplicate Child"이고 Duplicate는 배열만이다. Set·Map 추가는 기본 키 원소가 이미 있으면 거부한다("Cannot add a new element to the set while an element with the same value exists"). 고정 길이 배열(C 배열)은 추가·지우기 단추가 없다. 머리 글자는 "{n} Array element(s)"·"Set"·"Map"이고 대상마다 원소 수가 다르면 "Multiple Values"다. Rocks 코어: 경로 연산 `PathInsertElement`·`PathRemoveElement`·`PathClear`·`PathInsertKey`·`PathEraseKey`·`PathContains`·`PathCount`가 있고, 기록부는 편집 항목마다 최상위 필드를 통째로 잡으므로(`TransactionRecorder`) 명령의 쓰기 함수가 이 연산을 불러도 undo가 된다. `PathDetach`는 원소를 대상으로 받지 않아 struct 원소를 깊게 복사하는 공용 연산이 없다(ST6b3b4).
+2. **`EditContainer(header, targets, path, op, title)`**(18장 개정 14 — 18.6절 명령 표). op는 `ContainerOp` Add·Clear·Insert·Delete·Duplicate다. path는 Add·Clear면 컨테이너 필드 경로(끝 단계 선택자 없음), Insert·Delete·Duplicate면 원소 경로(배열은 Index, Set·Map Delete는 Key)다. 검증은 18.6절 1–6단계의 필드 몫(컨테이너 필드 경로로 — 원소 경로면 끝 선택자를 뗀다)과 8단계이고 7단계 `CheckEdit`는 값 검사라 보지 않는다. 모양 검사: 컨테이너가 아니거나 op·선택자가 그 종류에 맞지 않으면(Set·Map의 Insert·Duplicate, 배열의 Key 선택자) `TypeMismatch`, 정적 배열·struct 원소 Duplicate(ST6b3b4까지)는 `NotEditable`(원인 Unsupported), 대상마다 원소 번호가 원소 수 이상 `InvalidValue`(InvalidArgument), 원소 수가 상한(`maxElements`)이면 Add·Insert·Duplicate가 `InvalidValue`(CapacityExceeded), Set·Map Add에 기본 키가 이미 있으면 `InvalidValue`(AlreadyExists), Set·Map Delete에 그 키가 없으면 `InvalidValue`(NotFound)다. 거부한 대상 색인을 결과에 둔다. 적용은 자기 범위(제목 title, 비면 "Add Element"·"Clear Elements"·"Insert Element"·"Delete Element"·"Duplicate Element" — STD110) 안 `EditObjects` 한 번이고 편집 항목은 컨테이너 경로 + 종류(ElementAdded·Cleared·ElementAdded·ElementRemoved·ElementDuplicated)다. 대상마다: 배열 Add는 끝에 기본 원소, Insert는 그 번호 앞에 기본 원소, Delete는 그 원소 지움, Duplicate는 그 원소 값을 읽어 다음 자리에 넣음, Clear는 비움(이미 빈 대상은 바뀌지 않음), Set Add는 기본 키, Map Add는 기본 키 + 기본 값(값 struct는 `PathInsertKey`, 단일 값은 키 경로 `PathWrite`), Set·Map Delete는 `PathEraseKey`다. 기본 값은 UE처럼 영(0·false·빈 글자·Name None·null 참조·영 Guid)이고 enum은 값 0 열거자가 있으면 그것, 없으면 첫 열거자다(Rocks 경로 쓰기는 열거자가 아닌 값을 받지 않는다 — UE는 영 메모리라 0).
+3. 배열·정적 배열 행(ST6b3b2): 머리 값 칸은 "{Count} Array element(s)"(다르면 "Multiple Values"), 원소 행 이름은 번호("0"·"1" — UE와 같다), 원소 행은 원소 수가 모든 대상에서 같을 때만 만든다. `InspectorMaxElementRows`(1000)개 뒤는 "{Count} more elements" 읽기 전용 행이다. 격자 머리 단추(추가·지우기)와 원소 메뉴(Insert·Delete·Duplicate)는 원본 hook이 `FieldHandle` 컨테이너 op를 부르고, 정적 배열은 단추·메뉴가 없다. 결과 원소 수가 바뀌면 원본이 `Refresh`(STD113).
+4. Set·Map 행(ST6b3b3): 원소 경로 키는 마디 표가 소유한다(경로 해시에 키 wire). Map 원소 행 이름은 키 글자(`FieldValueText`), 값 칸은 값 종류 공장이다. Set 원소 행은 키 글자 읽기 전용 칸이다(키 바꾸기는 29.7절 후속). Insert·Duplicate 메뉴는 없다.
+
 ### 29.9 개정 이력
 
 | 개정 | 날짜 | 내용 |
@@ -125,3 +135,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 5 | 2026-12-11 | ST6b2c 구현 기록(29.4절 13항): 공장 결과 `InspectorValueCell`(값 칸 + 다시 보이기 위임), 원본 `SyncCells`(초점·끌기 칸 제외)·지워진 대상 빼기, `InspectorView` 다시 읽기 순서·안내 글, `InspectorPanel`·모듈 등록·셸 배치 판 5, 패널 검사 캡처 함수. self-test: 레벨을 만들어 Actor를 고르고 Enabled를 바꿔 "Edit Enabled"·캡처(Inspector.ppm)·Undo·선택 비움·레벨 닫기 |
 | 6 | 2026-12-11 | ST6b3을 a(struct 값 칸)·b(컨테이너·`EditContainer`)·c(Optional·InstancedStruct)·d(참조 고르기)로 나눔, ST6b3a 세부(Core 값 타입 미러, `Child`·`SetMembers`, 기본 struct 공장, Quat 끌기는 ST6d, Transform 머리 없음) |
 | 7 | 2026-12-11 | ST6b3a 구현 기록(29.4절 14항): Core 값 타입 미러 멤버 `Edit`·범주 노출, `SetMembers` 순서·취소, 기본 공장 32개, 성분·색 편집 상태, Quat 같은 Euler 확정 생략, 29.7절 Quat 다른 회전의 각 하나 확정은 ST6d |
+| 8 | 2026-12-11 | ST6b3b를 b1(`EditContainer`)·b2(배열 행)·b3(Set·Map 행)·b4(struct 원소 Duplicate)로 나눔, ST6b3b 세부(UE 확인 사실·명령 검증과 적용·기본 원소 값·행 모양) |

@@ -3,6 +3,69 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandContainerEntry::weight",
+      "id": "549b28f8cbfb45e38710fa69da8317cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandContainerProbeComponent::entries",
+      "id": "39c35a69124541088bb4168031e9035b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandContainerProbeComponent::fixed",
+      "id": "ab1fef61175b4b83b3803f4bfea9fafb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandContainerProbeComponent::labels",
+      "id": "73a2450c326a452d98d6f23a1ac31af5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandContainerProbeComponent::modes",
+      "id": "4a52aff0da9e43cda90d736c6417c377",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandContainerProbeComponent::numbers",
+      "id": "68953e171f90490dba80bff59cbfc869",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandContainerProbeComponent::scores",
+      "id": "2e87d83ab1cc4d9ab7279c8ac463aa1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandContainerProbeComponent::shownOnly",
+      "id": "af2f1574a35e47d8a456b6a93b8ee24e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandContainerProbeComponent::slots",
+      "id": "b00dfe9f7c4849679a470a69c6131722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandProbeComponent::archetypeOnly",
       "id": "028bd00553e140f681c83ca87073fa57",
       "aliases": [],
@@ -1015,6 +1078,27 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::TunableActor::logic",
       "id": "3e653827219845dcb11bc80f857c6cb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandContainerEntry",
+      "id": "546a01ba813e4e9785144fd18918d42f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandContainerMode",
+      "id": "c02fe6fbfeb243aa8a7b3b3a0083c5c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandContainerProbeComponent",
+      "id": "d893898258e94f0a86aaccef2eddb97e",
       "aliases": [],
       "retired": false
     },

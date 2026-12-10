@@ -54,6 +54,23 @@ public:
                               Array<FieldValue>* conflictValues = nullptr,
                               StringView title = {}) noexcept;
 
+    // targets의 컨테이너를 op로 바꾼다(18.6절 명령 표, Docs/Design/RocksStrata 29장 ST6b3b
+    // 세부 2). path는 Add·Clear면 컨테이너 필드 경로(끝 선택자 없음), Insert·Delete·Duplicate면
+    // 원소 경로(배열 Index, Set·Map Delete Key)다. 1–6단계의 필드 몫(컨테이너 필드로)과 8단계를
+    // 본다. 거부: 컨테이너가 아님·op나 선택자가 종류에 맞지 않음 TypeMismatch, 정적 배열·struct
+    // 원소 Duplicate NotEditable, 원소 번호가 원소 수 이상·상한 도달·기본 키가 이미 있음·지울 키
+    // 없음 InvalidValue(원인 오류 InvalidArgument·CapacityExceeded·AlreadyExists·NotFound, 대상
+    // 색인). 새 원소는 영 값이고 enum은 값 0 열거자(없으면 첫 열거자)다. title은 자기 범위
+    // 제목이다(비면 "Add Element"·"Clear Elements"·"Insert Element"·"Delete Element"·"Duplicate
+    // Element").
+    //
+    // 사용 예(Inspector 배열 머리 추가 단추):
+    //   const PathStep steps[] = {{NumbersId}};
+    //   auto result = commands.EditContainer(header, selected, PropertyPath{steps},
+    //                                        ContainerOp::Add);
+    CommandResult EditContainer(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                PropertyPath path, ContainerOp op, StringView title = {}) noexcept;
+
     // 기록부 Undo·Redo다(revision을 검사한다). 되돌릴 것이 없거나 적용이 실패하면 Failed(그
     // 오류)다. 첫 단계를 쓴 뒤의 실패(구조 단계를 되쓰지 못함 — 그 오류, 대상별 실패 — 첫 오류)도
     // Failed이고 outcome이 객체별 수를 알린다(18.9절 "쓴 뒤 실패").
