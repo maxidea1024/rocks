@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress"];
@@ -179,6 +179,8 @@ public abstract class TestsModule : ModuleRules
         // Input asset tests (InputActions IA6a) cook input asset packages with the asset test scene support; the function binding tests
         // (IA7) bind to the reflected handlers of InputActionsTestFixtures.
         ["InputActions"] = ["AssetTestFixtures", "InputActionsTestFixtures", "ContentHashing"],
+        // The Inspector row tests show the world fixture components in an editor world document (Docs/Design/RocksStrata section 29.5).
+        ["Inspector"] = ["WorldTestFixtures"],
         // MemoryFileSystem.h(AssetDatabase Tests — header only): the profile tests read layered JSON from memory.
         ["TargetProfiles"] = ["AssetDatabase"],
         ["Texture"] = ["ObjectSerialization"],

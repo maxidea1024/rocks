@@ -68,6 +68,9 @@ struct TypeEditorMeta {
     Span<const char> hideCategories{}, showCategories{}, autoExpandCategories{},
         autoCollapseCategories{}, prioritizeCategories{};
     uint32 flags = 0;  // TypeEditFlags: HiddenInPicker, NotPlaceable
+    // 자기 선언 필드 중 편집 블록이 있는 필드의 ID를 선언 순서로 둔다(개정 16). 상속하지
+    // 않는다 — 표시 순서(2.2절)는 소비자가 조상부터 이어 만든다. 비면 순서 정보가 없다.
+    Span<const Guid> fieldOrder{};
 };
 
 struct EnumEditorMeta {
@@ -78,6 +81,7 @@ struct EnumEditorMeta {
 ```
 
 - `FieldSchema`·`TypeSchema`·`EnumSchema`에 `const FieldEditorMeta* editor = nullptr`(타입·enum도 같은 꼴)를 더한다. 함수 표시 메타(CU2 — UiToolkit 7.3 (c))는 `FunctionSchema`에 같은 꼴로 두되 FR2 단계에서 넣는다.
+- **선언 순서(`fieldOrder`):** 스키마 `fields`는 안정 ID 순으로 정렬되어(MetaCompiler `SchemaValidator.BuildFields`) 선언 순서를 잃는다. 2.2절 표시 순서는 이 목록으로 되살린다. 등록은 각 ID가 그 타입 필드 표(상속 포함)에 있고 반복되지 않는지 검사하고(`InvalidArgument`) 깊게 복사한다. 범주 목록 병합(2.9절)은 own 목록을 그대로 둔다. 소비자(Strata Inspector 29장)는 조상부터 각 타입의 목록을 잇고, 목록에 없는 필드는 그 뒤에 스키마 순서로 둔다.
 - 상속 필드 판정(편집 조건 대상·`DisplayAfter`)은 필드 ID로 한다. 이름은 바뀌어도 ID는 안정이다([리플렉션 안정 ID](../ReflectionFoundations.ko.md)).
 - **등록이 깊게 복사한다.** 지금 `displayName`·`category`를 등록이 복사하는 것과 같다(클래스 `TypeRegistryRegister.cpp:576, 981`, struct `TypeRegistryRegisterStruct.cpp:285, 443`). 블록과 그 안 Span·편집 조건 표를 한 할당 안에 복사한다.
 - **등록이 의미까지 검사한다.** 형식(종류에 맞지 않는 EditNumber, 알 수 없는 플래그 비트)뿐 아니라 1.7절 의미 규칙(범위 순서, 단위 대상, 편집 조건 표의 형식·필드 ID 존재)도 등록 `InvalidArgument`다. MetaCompiler를 거치지 않는 발급자(Sparks·수동 등록)가 있기 때문이다.

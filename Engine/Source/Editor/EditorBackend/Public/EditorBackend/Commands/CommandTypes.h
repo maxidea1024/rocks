@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <EditorBackend/Documents/DocumentId.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
 #include <Object/EditObjects.h>
@@ -98,6 +99,14 @@ struct CommandResult {
         return status == CommandStatus::Success;
     }
 };
+
+// 상태·거부 이유의 영어 이름이다(로그·알림용 — 열거자 이름과 같다, 예 "Conflict", "WrongScope").
+// 범위 밖 값은 "Unknown"이다.
+//
+// 사용 예:
+//   Log::Warning(LogInspector, "The edit was rejected ({Issue})", CommandIssueName(result.issue));
+ROCKS_EDITORBACKEND_API StringView CommandStatusName(CommandStatus status) noexcept;
+ROCKS_EDITORBACKEND_API StringView CommandIssueName(CommandIssue issue) noexcept;
 
 // 출처를 코어 편집 출처로 바꾼다.
 constexpr EditOrigin ToEditOrigin(CommandOrigin origin) noexcept {

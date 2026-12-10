@@ -1234,7 +1234,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     // StaticMeshCookedTriangleWarningSetting).
     for (usize index = 0; index < convexInputs.Size(); ++index) {
         const auto setting = static_cast<uint32>(index);
-        if (!convexInputs[index].transform.IsValid()) {
+        if (ConvexBakeUsesIdentity(convexInputs[index].transform)) {
             if (auto warned =
                     mesh_cook::CookWarn(context, AssetDiagnosticCode::InvalidSetting, setting);
                 !warned) {

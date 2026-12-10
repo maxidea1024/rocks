@@ -1,0 +1,85 @@
+#pragma once
+
+#include <Core/Result.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <Meta/TypeSchema.h>
+#include <Object/RuntimeTypeOps.h>
+
+namespace rocks::editor {
+
+class InspectorSource;
+
+// 여러 대상 값 읽기의 결과다(Docs/Design/RocksStrata 29.4절 3 — UE FPropertyAccess). Single이면
+// 모든 대상의 값이 같고, Multiple이면 대상마다 값이 다르다(값 칸은 "Multiple Values" 모양).
+enum class InspectorValueState : uint8 {
+    Single,
+    Multiple
+};
+
+// Inspector 행 하나의 값 연결이다(Docs/Design/RocksStrata 29장 STD109 — UE IPropertyHandle). 원본과
+// 행 키만 쥐고, 부를 때마다 원본이 지금 마디를 다시 찾는다(원본이 다시 지어 행이 없어졌으면
+// NotFound). 값 칸 공장·사용자 정의는 이것만으로 값을 읽고 쓴다. 원본보다 오래 쓰지 않는다(값
+// 칸은 원본이 만든 격자 행 안에 산다). 컨테이너·되돌리기는 ST6b3·ST6c2가 더한다.
+//
+// 쓰기는 편집 명령으로만 간다(STD110): Set은 SetProperty 하나(Transaction 제목 "Edit {Name}" — UE와
+// 같다), 끌기는 BeginDrag → UpdateDrag… → CommitDrag(undo 하나) 또는 CancelDrag(시작 값으로
+// 되돌림). 결과가 Success가 아니면 원본이 Warning을 내고(Conflict면 다시 읽는다) 명령 결과를
+// 그대로 돌려준다. 성공한 쓰기 뒤 원본은 값을 다시 읽는다.
+//
+// 사용 예:
+//   FieldValue value(allocator);
+//   auto read = handle.Read(value);
+//   if (read && read.Value() == InspectorValueState::Multiple) { /* "Multiple Values" */ }
+//   value.float32 = 3.0f;
+//   auto set = handle.Set(value);                                   // 확정
+//   if (set && !set.Value().IsSuccess()) { /* 원본이 이미 Warning을 냈다 */ }
+//   if (handle.BeginDrag()) { (void)handle.UpdateDrag(v1); (void)handle.CommitDrag(v2); }
+class ROCKS_INSPECTOR_API FieldHandle {
+public:
+    FieldHandle() noexcept = default;
+    FieldHandle(InspectorSource& source, uint64 key) noexcept : source_(&source), key_(key) {
+    }
+
+    // 원본에 이 키의 필드 행(단일 값·struct)이 있는지다.
+    bool IsValid() const noexcept;
+
+    uint64 Key() const noexcept {
+        return key_;
+    }
+
+    // 잎 필드 스키마다(없는 행·범주 행은 null). 원본이 다시 지을 때까지 유효하다.
+    const FieldSchema* Field() const noexcept;
+
+    // 쓸 수 있는 값 행인지다(아래 쓰기 오류가 없을 때 참 — 명령 검증은 따로다).
+    bool IsEditable() const noexcept;
+
+    // 모든 대상의 값을 읽는다. 성공하면 out은 첫 대상의 값이고(out의 allocator로 복사) 결과는 같음
+    // 여부다. 오류: 없는 행 NotFound, 값이 아닌 행(범주·struct) Unsupported, 대상 하나라도 읽지
+    // 못하면 그 경로 읽기 오류(PathRead — out은 그대로).
+    Result<InspectorValueState> Read(FieldValue& out) const noexcept;
+
+    // value를 모든 대상에 쓴다(SetProperty — Transaction 하나). 오류(명령을 부르지 않음): 없는 행
+    // NotFound, 값이 아닌 행 Unsupported, 읽기 전용 행(DisplayOnly·ReadOnly·읽기 실패·원본에 편집
+    // 명령 없음) PermissionDenied, 원본에 진행 중인 끌기 Busy, 할당 실패. 명령 거부·충돌·실패는
+    // 성공 결과 안의 CommandResult다.
+    Result<CommandResult> Set(const FieldValue& value) const noexcept;
+
+    // 이 행의 끌기를 시작한다(BeginInteractive). 오류는 Set과 같다(다른 행·같은 행 끌기가 이미
+    // 있으면 Busy).
+    Result<CommandResult> BeginDrag() const noexcept;
+
+    // 끌기 중 값·마지막 값·취소다. 이 행의 끌기가 없으면 WrongContext다. CommitDrag가 Failed면
+    // 끌기가 남는다(다시 Commit하거나 Cancel한다 — EditCommands와 같다).
+    Result<CommandResult> UpdateDrag(const FieldValue& value) const noexcept;
+    Result<CommandResult> CommitDrag(const FieldValue& value) const noexcept;
+    Result<CommandResult> CancelDrag() const noexcept;
+
+    // 이 행의 끌기가 진행 중인지다.
+    bool IsDragging() const noexcept;
+
+private:
+    InspectorSource* source_ = nullptr;
+    uint64 key_ = 0;
+};
+
+} // namespace rocks::editor

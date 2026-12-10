@@ -105,6 +105,17 @@ TEST(EditorCategories_MergeFollowsUhtRules) {
     CHECK(Is(merged.meta.prioritizeCategories, "P1;P2"));
     CHECK(merged.meta.flags == static_cast<uint32>(TypeEditFlags::NotPlaceable));
 
+    // 선언 순서 목록은 상속하지 않고 own 것을 그대로 둔다(소비자가 조상 순서를 잇는다).
+    TypeEditorMeta parentOrdered = parent;
+    const Guid parentOrder[] = {Guid{1u, 1u}};
+    parentOrdered.fieldOrder = {parentOrder, 1};
+    TypeEditorMeta ownOrdered = Lists("", "", "", "", "");
+    const Guid ownOrder[] = {Guid{2u, 2u}, Guid{3u, 3u}};
+    ownOrdered.fieldOrder = {ownOrder, 2};
+    MergedTypeCategories ordered;
+    REQUIRE(MergeTypeCategories(&parentOrdered, ownOrdered, ordered));
+    CHECK(ordered.meta.fieldOrder.Data() == ownOrder && ordered.meta.fieldOrder.Size() == 2);
+
     // 자기 우선 범주가 있으면 부모 것을 버린다. 부모 없음은 own 그대로다.
     MergedTypeCategories own;
     REQUIRE(MergeTypeCategories(nullptr, Lists("H", "", "", "", "P3"), own));

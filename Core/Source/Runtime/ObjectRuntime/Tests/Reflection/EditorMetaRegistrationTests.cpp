@@ -313,6 +313,66 @@ TEST(EditorMeta_TypeAndEnumBlocksAreCopiedAndChecked) {
     }
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 타입 블록의 필드 선언 순서(fieldOrder)는 생성기가 자기 편집 필드를 선언 순서로 채우고, 등록이
+// 깊게 복사하며, 타입에 없는 ID·반복 ID는 거부한다(EditorMetadata 1.1절).
+TEST(EditorMeta_FieldOrderIsCopiedAndChecked) {
+    using reflection_fixture::EditorMetaEntry;
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    TypeSchema entry = GeneratedType<EditorMetaEntry>::Schema();
+    REQUIRE(entry.editor != nullptr);
+    REQUIRE(entry.editor->fieldOrder.Size() == 2);
+    const auto nameOf = [&](const Guid& id) noexcept {
+        for (const FieldSchema& field : entry.fields) {
+            if (field.id == id) {
+                return StringView(field.name.Data(), field.name.Size());
+            }
+        }
+
+        return StringView();
+    };
+    CHECK(nameOf(entry.editor->fieldOrder[0]) == StringView("rank"));
+    CHECK(nameOf(entry.editor->fieldOrder[1]) == StringView("weight"));
+
+    // 등록은 순서를 깊게 복사한다.
+    TypeEditorMeta meta = *entry.editor;
+    Guid order[2] = {entry.editor->fieldOrder[0], entry.editor->fieldOrder[1]};
+    meta.fieldOrder = {order, 2};
+    entry.editor = &meta;
+    auto registered = types.RegisterStruct(entry, GeneratedType<EditorMetaEntry>::Ops());
+    REQUIRE(registered);
+    order[0] = Guid{};
+    {
+        auto lease = types.AcquireValueType(entry.id, TypeKind::Struct);
+        REQUIRE(lease);
+        const TypeEditorMeta* copied = lease.Value().Schema().editor;
+        REQUIRE(copied != nullptr);
+        CHECK(copied->fieldOrder.Data() != order);
+        REQUIRE(copied->fieldOrder.Size() == 2);
+        CHECK(nameOf(copied->fieldOrder[0]) == StringView("rank"));
+        CHECK(nameOf(copied->fieldOrder[1]) == StringView("weight"));
+    }
+
+    REQUIRE(types.Unregister(registered.Value()));
+
+    // 타입에 없는 ID는 거부한다.
+    order[0] = Guid{0x1234u, 0x5678u};
+    CHECK(types.RegisterStruct(entry, GeneratedType<EditorMetaEntry>::Ops()).Error() ==
+          ErrorCode::InvalidArgument);
+    // 같은 ID를 두 번 적으면 거부한다.
+    order[0] = order[1];
+    CHECK(types.RegisterStruct(entry, GeneratedType<EditorMetaEntry>::Ops()).Error() ==
+          ErrorCode::InvalidArgument);
+    // 비어 있으면 순서 정보가 없다는 뜻이며 받는다.
+    meta.fieldOrder = {};
+    auto empty = types.RegisterStruct(entry, GeneratedType<EditorMetaEntry>::Ops());
+    REQUIRE(empty);
+    REQUIRE(types.Unregister(empty.Value()));
+    CHECK(types.Shutdown());
+}
+#endif
+
 TEST(EditorMeta_DisplayUnitNamesRoundTrip) {
     CHECK(DisplayUnitName(DisplayUnit::None).IsEmpty());
     CHECK(DisplayUnitName(DisplayUnit::Centimeters) == StringView("Centimeters"));

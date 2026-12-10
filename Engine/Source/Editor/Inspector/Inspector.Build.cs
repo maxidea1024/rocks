@@ -1,0 +1,22 @@
+using Rocks.Build;
+using Rocks.Build.Descriptors;
+using Rocks.Build.Rules;
+
+// Rocks Strata Inspector (Docs/Design/RocksStrata section 29, UE PropertyEditor): turns the reflected fields of the selected objects into property grid
+// rows (InspectorSource) and sends every edit through the editor commands (Docs/Design/RocksStrata section 18.6). Other editor modules register value
+// editor and class layout customizations through its public headers. Loaded at run time by the RocksStrata host (DynamicModules).
+public sealed class Inspector : EngineModuleRules
+{
+    protected override string Group => "Editor";
+
+    protected override string ModuleName => "Inspector";
+
+    // Loaded after the shell module, like the other editor feature modules (Docs/Design/RocksStrata section 6.3 step 4).
+    protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
+
+    // Public: the targets name a document and the field handle carries reflection values and paths; the source implements the property grid source.
+    protected override string[] PublicDependencies => ["Core", "EditorBackend", "ObjectRuntime", "MetaSchema", "ToolElements"];
+
+    // UiFramework and UiCore: the grid elements. ModuleLoader: the module entry.
+    protected override string[] PrivateDependencies => ["UiFramework", "UiCore", "ModuleLoader"];
+}
