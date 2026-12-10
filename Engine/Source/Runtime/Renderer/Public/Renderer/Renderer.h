@@ -19,6 +19,7 @@
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphere.h>
+#include <Renderer/SubsurfaceProfileAtlas.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을 적용하고
@@ -323,6 +324,23 @@ public:
         return subsurfaceProfiles_;
     }
 
+    // atlas를 만드는 쪽(RendererGpu — 바뀐 행을 반영한 뒤 비운다)이 쓰는 표다.
+    RenderSubsurfaceProfileTable& SubsurfaceProfiles() noexcept {
+        return subsurfaceProfiles_;
+    }
+
+    // atlas 표면 albedo·DMFP 열의 a 채널 기준이다(32.6.5절 — 설정
+    // render.subsurface.profile.sampling_channel, UE r.SSProfilesSamplingChannelSelection).
+    // 호스트가 프레임마다 준다(RendererLaneScenes::SetSubsurfaceSamplingChannel). 바뀌면 atlas가
+    // 모든 행을 다시 만든다.
+    void SetSubsurfaceSamplingChannel(SubsurfaceSamplingChannel channel) noexcept {
+        subsurfaceSamplingChannel_ = channel;
+    }
+
+    SubsurfaceSamplingChannel GetSubsurfaceSamplingChannel() const noexcept {
+        return subsurfaceSamplingChannel_;
+    }
+
     // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
     // 판정·텍스처 상태 hook; null이면 문맥 없음, 모든 머티리얼이 Wait). 바뀐 판정은 다음
     // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
@@ -445,6 +463,8 @@ private:
     RenderMeshTable meshes_;
     // 머티리얼 표가 행을 읽고 사용자 수를 잡으므로 머티리얼 표보다 먼저 만들고 나중에 지운다.
     RenderSubsurfaceProfileTable subsurfaceProfiles_;
+    SubsurfaceSamplingChannel subsurfaceSamplingChannel_ =
+        SubsurfaceSamplingChannel::MaxMeanFreePath;
     RenderMaterialTable materials_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;

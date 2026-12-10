@@ -253,8 +253,9 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
     // 자기 그래프에 UI pass를 더하므로 집합 판으로 열고 교체는 프레임 처음에 스스로
     // 받는다(UiToolkit 18.4절).
     if (auto opened = ui_.Open(device, *resources_.Shaders(), OutputFormat); !opened) {
-        Log::Error(LogSandboxScreen, "The UI renderer could not be opened: {Error}",
-                   ErrorCodeName(opened.Error()));
+        // 파이프라인 생성 실패(셰이더 컴파일·link 로그)는 장치의 마지막 오류에 남는다.
+        Log::Error(LogSandboxScreen, "The UI renderer could not be opened: {Error} ({Device})",
+                   ErrorCodeName(opened.Error()), device.LastError());
         return opened;
     }
 
@@ -328,6 +329,7 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     display.swapChain = swapChain;
     display.format = OutputFormat;
     display.clear = packet.clear;
+    scenes_.SetSubsurfaceSamplingChannel(packet.subsurfaceSamplingChannel);
     if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
                                        context.FrameNumber(), packet.scenes, packet.removedScenes,
                                        sceneOutputs_, sceneRetired_, &display);

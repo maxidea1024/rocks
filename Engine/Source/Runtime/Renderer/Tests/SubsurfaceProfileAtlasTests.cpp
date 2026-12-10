@@ -12,7 +12,8 @@
 // 옮긴 Python 값(golden)과 같다 — 행 0(기본 사람 피부)과 시험 profile 둘(Scaled: Separable·
 // world 단위·이중 반사, Wide: DMFP 인코딩 상한 자름·표본 채널에 따라 a가 갈림), 표본 채널 둘.
 // 양자화 경계 가까운 칸(golden의 NearBoundary — libm·연산 순서의 1 ulp가 잘라낸 값을 옮길 수
-// 있다)은 ±1, 나머지는 bit 같다. Float16 갈래, 범위 밖 값 자름, 크기 검사.
+// 있다)은 ±1, 나머지는 bit 같다(이 profile들은 자른 값이 없다). Float16 갈래, 범위 밖 값 자름과
+// 그 수(UE 설정 범위 안의 커널 반지름 포화, NaN), 크기 검사.
 using namespace rocks;
 
 namespace subsurface_profile_atlas_tests_file {
@@ -93,8 +94,9 @@ usize CountMismatches(const material::SubsurfaceProfileSettings& settings,
                       SubsurfaceSamplingChannel channel, Span<const uint16> expected,
                       Span<const uint16> nearBoundary) noexcept {
     uint16 row[render::SubsurfaceAtlasRowValues] = {};
-    if (!render::BuildSubsurfaceProfileRow(settings, channel, SubsurfaceAtlasEncoding::Unorm16,
-                                           row)) {
+    auto built =
+        render::BuildSubsurfaceProfileRow(settings, channel, SubsurfaceAtlasEncoding::Unorm16, row);
+    if (!built || built.Value() != 0) {
         return render::SubsurfaceAtlasRowValues;
     }
 
@@ -184,16 +186,20 @@ TEST(SubsurfaceProfileAtlas_Float16Path) {
     }
 }
 
-// 1을 넘는 값은 양자화 전에 [0, 1]로 자른다(UE는 정의 안 된 float→uint16 변환 — 차이). 행 0·열
-// 배치가 그대로인지 함께 본다.
+// [0, 1] 밖 값은 양자화 전에 자르고 그 수를 돌려준다(UE는 정의 안 된 float→uint16 변환 — 차이).
+// 경계 번짐 r·g, LobeMix, NormalScale 넷이다(거칠기 열은 UE도 자른다 — 세지 않는다). 열 배치가
+// 그대로인지 함께 본다.
 TEST(SubsurfaceProfileAtlas_ClampsOutOfRange) {
     material::SubsurfaceProfileSettings settings = ScaledProfile();
     settings.boundaryColorBleed = LinearColor(2.0f, -1.0f, 0.5f, 1.0f);
     settings.lobeMix = 1.5f;
     settings.normalScale = 3.0f;
     uint16 row[render::SubsurfaceAtlasRowValues] = {};
-    REQUIRE(render::BuildSubsurfaceProfileRow(settings, SubsurfaceSamplingChannel::MaxMeanFreePath,
-                                              SubsurfaceAtlasEncoding::Unorm16, row));
+    auto built =
+        render::BuildSubsurfaceProfileRow(settings, SubsurfaceSamplingChannel::MaxMeanFreePath,
+                                          SubsurfaceAtlasEncoding::Unorm16, row);
+    REQUIRE(built);
+    CHECK(built.Value() == 4);
     const usize bleed = render::SubsurfaceBoundaryColorBleedColumn * 4;
     CHECK(row[bleed + 0] == 65535);
     CHECK(row[bleed + 1] == 0);
@@ -207,6 +213,56 @@ TEST(SubsurfaceProfileAtlas_ClampsOutOfRange) {
                        4;
     for (usize component = 0; component < 4; ++component) {
         CHECK(row[last + component] == 0);
+    }
+}
+
+// UE 설정 범위 안(MFP 거리·world 단위 배율 ClampMax 50)에서도 커널 a 열은 1을 넘을 수 있다(최대
+// DMFP(cm) × world 단위 배율 > 51.2). 바깥 표본의 a가 65535로 포화하고 자른 수가 0보다 크다.
+TEST(SubsurfaceProfileAtlas_KernelRadiusSaturates) {
+    material::SubsurfaceProfileSettings settings;
+    settings.surfaceAlbedo = LinearColor(0.95f, 0.95f, 0.95f, 1.0f);
+    settings.meanFreePathColor = LinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+    settings.meanFreePathDistance = 50.0f;
+    settings.worldUnitScale = 1.1f;
+    uint16 row[render::SubsurfaceAtlasRowValues] = {};
+    auto built =
+        render::BuildSubsurfaceProfileRow(settings, SubsurfaceSamplingChannel::MaxMeanFreePath,
+                                          SubsurfaceAtlasEncoding::Unorm16, row);
+    REQUIRE(built);
+    CHECK(built.Value() > 0);
+    uint32 saturated = 0;
+    for (uint32 column = render::SubsurfaceKernel0Column;
+         column < render::SubsurfaceKernel0Column + render::SubsurfaceKernelTotalSize; ++column) {
+        saturated += row[column * 4 + 3] == 65535 ? 1u : 0u;
+    }
+
+    CHECK(saturated > 0);
+    CHECK(saturated <= built.Value());
+
+    // 같은 profile을 world 단위 배율 0.01로 줄이면 포화가 없다.
+    settings.worldUnitScale = 0.01f;
+    auto small =
+        render::BuildSubsurfaceProfileRow(settings, SubsurfaceSamplingChannel::MaxMeanFreePath,
+                                          SubsurfaceAtlasEncoding::Unorm16, row);
+    REQUIRE(small);
+    CHECK(small.Value() == 0);
+}
+
+// MFP 거리 0(UE ClampMin 0.1을 코드로 우회)은 커널 정규화가 0/0이다. NaN은 0으로 자르고 세며 정의
+// 안 된 변환이 없다.
+TEST(SubsurfaceProfileAtlas_NaNBecomesZero) {
+    material::SubsurfaceProfileSettings settings;
+    settings.meanFreePathDistance = 0.0f;
+    uint16 row[render::SubsurfaceAtlasRowValues] = {};
+    auto built =
+        render::BuildSubsurfaceProfileRow(settings, SubsurfaceSamplingChannel::MaxMeanFreePath,
+                                          SubsurfaceAtlasEncoding::Unorm16, row);
+    REQUIRE(built);
+    CHECK(built.Value() > 0);
+    // 커널 중심 RGB는 정규화 결과(NaN → 0 또는 1)라 0·65535 둘 중 하나다.
+    const usize center = render::SubsurfaceKernel0Column * 4;
+    for (usize component = 0; component < 3; ++component) {
+        CHECK((row[center + component] == 0 || row[center + component] == 65535));
     }
 }
 
