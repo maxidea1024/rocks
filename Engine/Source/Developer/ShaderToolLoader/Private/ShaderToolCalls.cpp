@@ -175,6 +175,77 @@ constexpr uint32 StageVertex = 1u << 0;
 constexpr uint32 StagePixel = 1u << 1;
 // 셰이더 하나에서 register를 정하는 자원 수 상한이다.
 constexpr usize MaxHlslResources = 256;
+// SPIR-V 머리 word 수다.
+constexpr usize SpirvHeaderWords = 5;
+// SPIR-V 명령 첫 word의 opcode 비트와 word 수 shift다.
+constexpr uint32 SpirvOpcodeMask = 0xFFFFu;
+constexpr uint32 SpirvWordCountShift = 16;
+
+// 비교 표본(Dref) opcode다. 셋째 operand(0부터 셈 — 결과 타입, 결과 다음)가 sampled image다.
+bool IsDrefOpcode(uint32 op) noexcept {
+    switch (op) {
+    case SpvOpImageSampleDrefImplicitLod:
+    case SpvOpImageSampleDrefExplicitLod:
+    case SpvOpImageSampleProjDrefImplicitLod:
+    case SpvOpImageSampleProjDrefExplicitLod:
+    case SpvOpImageDrefGather:
+    case SpvOpImageSparseSampleDrefImplicitLod:
+    case SpvOpImageSparseSampleDrefExplicitLod:
+    case SpvOpImageSparseSampleProjDrefImplicitLod:
+    case SpvOpImageSparseSampleProjDrefExplicitLod:
+    case SpvOpImageSparseDrefGather:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// words에서 opcode op이고 결과 id가 result인 명령의 시작 위치다. 없으면 words.Size()다(결과
+// id는 둘째 word — 결과 타입이 있는 명령만 부른다).
+usize FindResult(Span<const SpvId> words, uint32 op, SpvId result) noexcept {
+    for (usize at = SpirvHeaderWords; at < words.Size();) {
+        const uint32 count = words[at] >> SpirvWordCountShift;
+        if (count == 0 || at + count > words.Size()) {
+            break;
+        }
+
+        if ((words[at] & SpirvOpcodeMask) == op && count >= 3 && words[at + 2] == result) {
+            return at;
+        }
+
+        at += count;
+    }
+
+    return words.Size();
+}
+
+// sampler 변수가 비교 표본(Dref)에 쓰이는지 본다(16.1절 SSD101). DXC 합법화 뒤 SPIR-V에서
+// Dref의 sampled image는 OpSampledImage 결과이고 그 sampler operand는 변수의 OpLoad 결과다(함수
+// 인자·복사를 거치면 찾지 못한다 — 그 경우는 런타임 GL 오류로 남는다).
+bool UsedForComparison(Span<const SpvId> words, SpvId sampler) noexcept {
+    for (usize at = SpirvHeaderWords; at < words.Size();) {
+        const uint32 count = words[at] >> SpirvWordCountShift;
+        if (count == 0 || at + count > words.Size()) {
+            break;
+        }
+
+        if (IsDrefOpcode(words[at] & SpirvOpcodeMask) && count >= 4) {
+            // OpSampledImage: 결과 타입, 결과, image, sampler.
+            const usize sampled = FindResult(words, SpvOpSampledImage, words[at + 3]);
+            // OpLoad: 결과 타입, 결과, pointer.
+            const usize load = sampled + 4 < words.Size()
+                                   ? FindResult(words, SpvOpLoad, words[sampled + 4])
+                                   : words.Size();
+            if (load + 3 < words.Size() && words[load + 3] == sampler) {
+                return true;
+            }
+        }
+
+        at += count;
+    }
+
+    return false;
+}
 
 SpvExecutionModel ExecutionModel(uint32 stage) noexcept {
     switch (stage) {
@@ -435,6 +506,9 @@ bool AssignGlslBindings(const SpirvCrossFunctions& cross, spvc_compiler compiler
         return false;
     }
 
+    const Span<const SpvId> words(reinterpret_cast<const SpvId*>(request.spirv.Data()),
+                                  request.spirv.Size() / SpirvWordBytes);
+
     for (size_t index = 0; index < count; ++index) {
         const char* texture = nameOf(compiler, pairs[index].image_id);
         const bool dummy = dummySampler != 0 && pairs[index].sampler_id == dummySampler;
@@ -449,6 +523,21 @@ bool AssignGlslBindings(const SpirvCrossFunctions& cross, spvc_compiler compiler
                               static_cast<SpvDecoration>(cross_binding_detail::DecorationBinding),
                               entry.unit);
                 assigned = true;
+            }
+        }
+
+        // 비교 sampler와 결합한 텍스처를 sampler 없이도 읽으면 한 유닛에 sampler2DShadow와
+        // sampler2D가 함께 묶여 GL 그리기 오류다(GLES 3.1 7.10절) — 쿠킹에서 막는다(SSD101).
+        for (size_t other = 0; dummy && other < count; ++other) {
+            if (other != index && pairs[other].image_id == pairs[index].image_id &&
+                pairs[other].sampler_id != dummySampler &&
+                UsedForComparison(words, pairs[other].sampler_id)) {
+                Note(diagnostics,
+                     "GLES cannot read a comparison-sampled texture without its sampler "
+                     "(GetDimensions or Load would bind sampler2D and sampler2DShadow to one "
+                     "unit); pass the size as a constant",
+                     StringView(texture != nullptr ? texture : "<unnamed>"));
+                return false;
             }
         }
 

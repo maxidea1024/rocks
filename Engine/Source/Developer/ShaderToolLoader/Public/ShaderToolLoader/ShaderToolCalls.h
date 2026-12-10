@@ -147,8 +147,10 @@ struct SpirvCrossRequest {
     Span<const SpirvGlslCombined> glslCombined;
     // ESSL: 샘플러 없는 읽기(texelFetch·textureSize)를 위해 dummy 샘플러를 만든다
     // (build_dummy_sampler_for_combined_images, 16.1절 SH2e2 메모·SSD101). glslCombined의 sampler가
-    // 빈 항목이 그 텍스처와 dummy 샘플러 결합의 이름·유닛이다. GLSL 결합 짝이 glslCombined의 어느
-    // 항목과도 맞지 않으면 CompileError다(텍스처·sampler 이름 진단).
+    // 빈 항목이 그 텍스처와 dummy 샘플러 결합의 이름·유닛이다 — Load만 쓰는 텍스처와 sampler와
+    // 짝지은 텍스처의 sampler 없는 읽기 둘이다(ShaderCompilerCommon GlesPlan::queries). GLSL 결합
+    // 짝이 glslCombined의 어느 항목과도 맞지 않거나, 비교 sampler와 결합한 텍스처를 sampler 없이도
+    // 읽으면 CompileError다(텍스처·sampler 이름 진단).
     bool glslDummySampler = false;
 };
 
