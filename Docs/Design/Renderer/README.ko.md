@@ -61,4 +61,4 @@
 - [29. RS6 설계(후처리 사슬 1차)](29-RS6Design.ko.md)
 - [30. RS7 설계(G0 기준 조명)](30-RS7Design.ko.md)
 - [31. RS8 설계(Forward+ MSAA)](31-RS8Design.ko.md)
-- [32. RS9 설계(고급 shading model·광원)](32-RS9Design.ko.md)
+- [32. RS9 설계(고급 shading model·광원)](32-RS9Design/README.ko.md)

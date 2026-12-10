@@ -1,6 +1,6 @@
 #pragma once
 
-// navmesh tile 데이터 byte 꺼내기다(모듈 안·시험 전용 — Detour 형식을 드러내지 않는다).
+// navmesh tile 데이터 byte 꺼내기다(결정성 비교·진단 — Detour 형식을 드러내지 않는다).
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Navigation/NavMesh.h>

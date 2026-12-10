@@ -439,9 +439,13 @@ Mat4d SceneComponent::ParentFrameMatrix() const noexcept {
         }
     }
 
-    // 앵커는 부모 frame 앞이다(Docs/Design/Prefab 14.6절 — 상대 × 앵커 × 부모 frame).
+    // 앵커는 부모 frame 앞이고 앵커 frame은 그 앞이다(Docs/Design/Prefab 14.6절·15.27절 — 상대 ×
+    // 앵커 frame × 앵커 × 부모 frame, 앵커 frame은 행렬이라 shear도 정확하다).
     if (anchored_) {
         matrix = AnchorTransform().ToMatrix() * matrix;
+        if (const ComponentAnchorFrame* frame = GetWorld().FindComponentAnchorFrame(Handle())) {
+            matrix = frame->matrix * matrix;
+        }
     }
 
     return matrix;
@@ -456,11 +460,20 @@ Transform SceneComponent::AnchorTransform() const noexcept {
     return anchor != nullptr ? *anchor : Transform::Identity();
 }
 
+Transform SceneComponent::AnchorFrameComponents() const noexcept {
+    if (!anchored_ || !HasWorld()) {
+        return Transform::Identity();
+    }
+
+    const ComponentAnchorFrame* frame = GetWorld().FindComponentAnchorFrame(Handle());
+    return frame != nullptr ? frame->components : Transform::Identity();
+}
+
 void SceneComponent::DropAnchor() noexcept {
     // 표지가 아직 서지 않은 항목(SetComponentAnchors 3단계 전 — 통지 hook이 부착을 바꾼 경우)도
     // 지운다. Erase는 할당하지 않는다.
     if (HasWorld()) {
-        (void)GetWorld().componentAnchors_.Erase(Handle().slot);
+        GetWorld().EraseComponentAnchor(Handle().slot);
     }
 
     anchored_ = false;
@@ -722,7 +735,7 @@ Vec3d SceneComponent::WorldScale3D() const noexcept {
     // UE Relative * Socket * Parent: scale은 성분별 곱이다(socket은 이름이 비어도 묻는다 — 한 번의
     // 빌림으로 부모 월드 scale과 socket scale을 함께 얻는다). 앵커 scale도 성분별로 곱한다(앵커는
     // 부모 frame 앞 — Docs/Design/Prefab 14.6절).
-    Vec3d frame = AnchorTransform().scale;
+    Vec3d frame = AnchorTransform().scale * AnchorFrameComponents().scale;
     if (!parent_.IsNull()) {
         const StringView socket = attachSocket_.View();
         auto parentScale =
@@ -761,7 +774,8 @@ Quatd SceneComponent::FrameQuaternion() const noexcept {
         }
     }
 
-    return anchored_ ? rotation * AnchorTransform().rotation : rotation;
+    return anchored_ ? rotation * AnchorTransform().rotation * AnchorFrameComponents().rotation
+                     : rotation;
 }
 
 Quatd SceneComponent::WorldQuaternion() const noexcept {

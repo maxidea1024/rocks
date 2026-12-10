@@ -1,8 +1,10 @@
 // SkeletalMeshComponent 컴포넌트 질의의 body별 판정 시험이다(Docs/Design/PhysicsModule 9.9.2절
 // PH9e3 — UE ComponentSweepMulti·ComponentOverlapMultiImpl): sweep 이동은 뼈 body의 실제 자리로
 // 쓸려 컴포넌트 원점 경로 밖의 뼈 body로도 막히고, body마다 결과를 시간순으로 합친다. 컴포넌트를
-// 돌리면 뼈 자리도 돈다. overlap·채널 overlap은 body마다 하고 같은 상대는 하나로 합친다. physics
-// asset body가 없으면 결과가 없다. 시험 뼈는 root(0)·arm(x 10)·hand(x 20), body는 반경 2 구다.
+// 돌리면 뼈 자리도 돈다. overlap·채널 overlap은 body마다 하고 같은 상대는 하나로 합친다. body
+// 상대 자세는 질의 회전과 순서대로 합성하고(긴 상자 body), 시뮬레이션 중이면 시뮬레이션 자세를
+// 쓴다. 서로 겹친 자기 body는 결과에 없다. physics asset body가 없으면 결과가 없고 per-poly는
+// body별 경로가 아니다. 시험 뼈는 root(0)·arm(x 10)·hand(x 20), body는 반경 2 구다.
 #include "RagdollTestSupport.h"
 
 #include <World/Physics/HitResult.h>
@@ -15,8 +17,11 @@
 
 namespace rocks::test::skeletal_mesh_component_query_tests_file {
 
+using ragdoll_test_support::ArmBody;
 using ragdoll_test_support::BodyRadius;
 using ragdoll_test_support::BoneSpacing;
+using ragdoll_test_support::HandBody;
+using ragdoll_test_support::MissingBody;
 using ragdoll_test_support::Near;
 using ragdoll_test_support::Ragdoll;
 using skinned_mesh_component_tests_file::EmptyActor;
@@ -32,8 +37,20 @@ constexpr double FarObstacle = 50.0;
 constexpr double NearObstacle = 30.0;
 // 다른 자세 overlap 질의 거리다.
 constexpr double FarPoseY = 200.0;
-// 돌린 컴포넌트의 yaw(도)다.
+// 돌린 컴포넌트의 yaw(도)와 질의 pitch(도)다.
 constexpr double TurnYaw = 90.0;
+constexpr double QueryPitch = 90.0;
+// 긴 상자 hand body 반폭(뼈 x축으로 길다)과, 그 긴 축 위 장애물 중심 거리(body 끝과 조금 겹친다)다.
+constexpr double LongHalf = 8.0;
+constexpr double ThinHalf = 1.0;
+constexpr double LongAxisObstacle = 12.0;
+// 돌린 질의 자세 자리(z)다.
+constexpr double QueryHeight = 300.0;
+// arm이 떨어지는 프레임 수와 떨어졌다고 볼 거리 하한이다.
+constexpr int FallFrames = 30;
+constexpr double FallenDepth = 20.0;
+// 서로 겹치게 키운 hand 구 반경(arm과 거리 10)이다.
+constexpr double OverlappingHandRadius = 9.0;
 
 // 장애물 면에 body 구가 닿는 이동 거리다(면 = 중심 − 반폭, 구 반경만큼 앞).
 constexpr double ContactDistance(double center) noexcept {
@@ -77,6 +94,18 @@ ObjectHandle SpawnQueryRagdoll(Ragdoll& rig,
         Move(physics));
 }
 
+// hand body 원소를 element로 바꾼 시험 physics asset이다(constraint는 withConstraint).
+SharedPtr<const PhysicsAssetShared> PhysicsWithHand(Ragdoll& rig, const BodyShapeElement& element,
+                                                    bool withConstraint = true) noexcept {
+    auto physics = rig.MakeMutablePhysics(BodyCollisionResponse::Enabled, withConstraint);
+    if (!physics) {
+        return {};
+    }
+
+    physics->bodies[HandBody].elements[0] = element;
+    return SharedPtr<const PhysicsAssetShared>(Move(physics));
+}
+
 Result<bool> TraceRagdoll(Ragdoll& rig, ObjectHandle mesh, const Vec3d& delta,
                           Array<HitResult>& hits) noexcept {
     return ComponentTraceAll(*rig.fixture.world, mesh, Vec3d::Zero(), delta, Quatd(), {}, hits);
@@ -101,8 +130,16 @@ TEST(SkeletalQuery_SweepBlockedByBoneBody) {
     REQUIRE(hits.Size() == 1u);
     CHECK(hits[0].component == obstacle);
     CHECK(Near(hits[0].time * SweepDistance, ContactDistance(FarObstacle)));
+    // 위치 칸은 질의(컴포넌트) 궤적 기준이고 접촉점은 hand body 쪽 월드 자리다.
+    CHECK(hits[0].traceStart == Vec3d::Zero());
+    CHECK(hits[0].traceEnd == Vec3d(0.0, SweepDistance, 0.0));
+    CHECK(Near(hits[0].location.x, 0.0) && Near(hits[0].location.z, 0.0));
+    CHECK(Near(hits[0].location.y, ContactDistance(FarObstacle)));
+    CHECK(Near(hits[0].impactPoint.x, HandX));
 
     rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        // 메시에 뼈가 없는 body(missing)는 빈 칸이고 건너뛴다.
+        CHECK(component.PhysicsBodies()[MissingBody].IsNull());
         HitResult hit;
         auto moved = component.MoveComponent(Vec3d(0.0, SweepDistance, 0.0), Quatd(), true, &hit,
                                              MoveOptions{});
@@ -206,6 +243,12 @@ TEST(SkeletalQuery_NoBodiesNoResults) {
     REQUIRE(!mesh.IsNull() && !obstacle.IsNull());
     rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
         CHECK(component.PhysicsBodies().IsEmpty());
+        Span<const PhysicsBodyHandle> bodies;
+        CHECK(component.QueryBodies(bodies));
+        // per-poly면 자기 삼각형 body 경로다(body별이 아니다).
+        component.SetEnablePerPolyCollision(true);
+        CHECK(!component.QueryBodies(bodies));
+        component.SetEnablePerPolyCollision(false);
     });
 
     Array<HitResult> hits(rig.fixture.allocator);
@@ -218,6 +261,125 @@ TEST(SkeletalQuery_NoBodiesNoResults) {
         ComponentOverlapAll(*rig.fixture.world, mesh, Vec3d::Zero(), Quatd(), {}, overlaps);
     REQUIRE(found);
     CHECK(!found.Value());
+    CHECK(overlaps.IsEmpty());
+}
+
+// 9.9.2절 PH9e3: body 상대 자세는 질의 회전과 순서대로 합성한다(질의 회전 · 컴포넌트 역 · body).
+// 컴포넌트를 yaw 90 돌린 뒤 pitch 90 자세로 질의하면 hand의 긴 상자는 그 자세의 긴 축 위에 있다.
+// 다른 회전으로 질의하면 만나지 않는다.
+TEST(SkeletalQuery_OverlapComposesRotations) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.Spawn(
+        [](SkeletalMeshComponent& component) noexcept { (void)ConfigureQueryCollision(component); },
+        PhysicsWithHand(rig, BodyShapeElement::Box(Vec3d(LongHalf, ThinHalf, ThinHalf))));
+    REQUIRE(!mesh.IsNull());
+    const Quatd turned = Rotator<double>(0.0, TurnYaw, 0.0).ToQuaternion();
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetWorldLocationAndRotation(Vec3d::Zero(), turned));
+    });
+
+    // 컴포넌트 공간 hand 자리는 (20, 0, 0)이고 긴 축은 +X다.
+    const Quatd query = Rotator<double>(QueryPitch, 0.0, 0.0).ToQuaternion();
+    const Vec3d position(0.0, 0.0, QueryHeight);
+    const Vec3d handCenter = position + query.RotateVector(Vec3d(HandX, 0.0, 0.0));
+    const Vec3d longAxis = query.RotateVector(Vec3d(1.0, 0.0, 0.0));
+    const ObjectHandle obstacle = SpawnObstacle(rig, handCenter + longAxis * LongAxisObstacle);
+    REQUIRE(!obstacle.IsNull());
+
+    World& world = *rig.fixture.world;
+    Array<OverlapResult> overlaps(rig.fixture.allocator);
+    REQUIRE(ComponentOverlapAll(world, mesh, position, query, {}, overlaps));
+    REQUIRE(overlaps.Size() == 1u);
+    CHECK(overlaps[0].component == obstacle);
+
+    REQUIRE(ComponentOverlapAll(world, mesh, position, turned, {}, overlaps));
+    CHECK(overlaps.IsEmpty());
+}
+
+// 9.9.2절 PH9e3: 시뮬레이션 중인 body는 애니메이션 자리가 아니라 시뮬레이션 자세로 질의한다(UE
+// GetUnrealWorldTransform). constraint 없는 arm(Simulated)이 떨어진 자리의 상자와 겹친다.
+TEST(SkeletalQuery_SimulatedBodyUsesBodyPose) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.Spawn(
+        [](SkeletalMeshComponent& component) noexcept { (void)ConfigureQueryCollision(component); },
+        rig.MakePhysics(BodyCollisionResponse::Enabled, false));
+    REQUIRE(!mesh.IsNull());
+    rig.Frames(FallFrames);
+    PhysicsBodyHandle arm;
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        arm = component.PhysicsBodies()[ArmBody];
+    });
+    REQUIRE(!arm.IsNull());
+    const Vec3d fallen = rig.Read(arm).location;
+    REQUIRE(fallen.z < -FallenDepth);
+
+    const ObjectHandle obstacle = SpawnObstacle(rig, fallen);
+    REQUIRE(!obstacle.IsNull());
+    Array<OverlapResult> overlaps(rig.fixture.allocator);
+    REQUIRE(ComponentOverlapAll(*rig.fixture.world, mesh, Vec3d::Zero(), Quatd(), {}, overlaps));
+    REQUIRE(overlaps.Size() == 1u);
+    CHECK(overlaps[0].component == obstacle);
+}
+
+// 9.9.2절 PH9e3: 서로 겹친 자기 body(hand 구를 키워 arm과 겹침)는 overlap·sweep 결과에 없다(자기
+// 컴포넌트·소유 Actor를 뺀다).
+TEST(SkeletalQuery_OwnBodiesExcluded) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.Spawn(
+        [](SkeletalMeshComponent& component) noexcept { (void)ConfigureQueryCollision(component); },
+        PhysicsWithHand(rig, BodyShapeElement::Sphere(OverlappingHandRadius)));
+    REQUIRE(!mesh.IsNull());
+
+    Array<OverlapResult> overlaps(rig.fixture.allocator);
+    auto found =
+        ComponentOverlapAll(*rig.fixture.world, mesh, Vec3d::Zero(), Quatd(), {}, overlaps);
+    REQUIRE(found);
+    CHECK(!found.Value());
+    CHECK(overlaps.IsEmpty());
+    Array<HitResult> hits(rig.fixture.allocator);
+    REQUIRE(TraceRagdoll(rig, mesh, Vec3d(0.0, SweepDistance, 0.0), hits));
+    CHECK(hits.IsEmpty());
+}
+
+// 9.9.2절 개정 76: 채널 overlap의 질의 응답은 자기 응답 묶음이다(UE 5.8
+// ComponentOverlapMultiByChannel — BodyInstance::GetResponseToChannels). 자기가 상대 object
+// type(PhysicsBody)을 Ignore하면 skeletal (body별)·상자(body 하나) 모두 찾지 않는다.
+TEST(SkeletalQuery_OverlapByChannelUsesOwnResponses) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnQueryRagdoll(rig);
+    const ObjectHandle box = SpawnObstacle(rig, Vec3d(HandX, 0.0, 0.0));
+    const ObjectHandle probe = SpawnObstacle(rig, Vec3d(HandX, 0.0, ObstacleHalf));
+    REQUIRE(!mesh.IsNull() && !box.IsNull() && !probe.IsNull());
+
+    World& world = *rig.fixture.world;
+    Array<OverlapResult> overlaps(rig.fixture.allocator);
+    REQUIRE(ComponentOverlapAllByChannel(world, mesh, Vec3d::Zero(), Quatd(),
+                                         CollisionChannel::PhysicsBody, {}, overlaps));
+    CHECK(overlaps.Size() == 2u);
+    REQUIRE(ComponentOverlapAllByChannel(world, probe, Vec3d(HandX, 0.0, ObstacleHalf), Quatd(),
+                                         CollisionChannel::PhysicsBody, {}, overlaps));
+    CHECK(overlaps.Size() == 2u);
+
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetCollisionResponseToChannel(CollisionChannel::PhysicsBody,
+                                                      CollisionResponse::Ignore));
+    });
+    (void)world.With<BoxComponent>(probe, [](BoxComponent& component) noexcept {
+        CHECK(component.SetCollisionResponseToChannel(CollisionChannel::PhysicsBody,
+                                                      CollisionResponse::Ignore));
+    });
+    auto found = ComponentOverlapAllByChannel(world, mesh, Vec3d::Zero(), Quatd(),
+                                              CollisionChannel::PhysicsBody, {}, overlaps);
+    REQUIRE(found);
+    CHECK(!found.Value());
+    CHECK(overlaps.IsEmpty());
+    found = ComponentOverlapAllByChannel(world, probe, Vec3d(HandX, 0.0, ObstacleHalf), Quatd(),
+                                         CollisionChannel::PhysicsBody, {}, overlaps);
+    REQUIRE(found);
     CHECK(overlaps.IsEmpty());
 }
 

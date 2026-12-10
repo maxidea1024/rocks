@@ -118,7 +118,8 @@ ROCKS_WORLD_API Result<bool> OverlapAll(const World& world, const Vec3d& positio
 // 자기 컴포넌트만 뺀다 — UE의 크기 0 형상은 맞을 수 없다). body가 없는 컴포넌트는 hit 없음이다.
 // body별 질의 컴포넌트(PrimitiveComponent::QueryBodies — 래그돌 skeletal, PhysicsModule 9.9.2절)는
 // body마다 그 body의 컴포넌트 상대 자리를 start·end에 붙여 쓸고, 결과를 이어 붙여 시간순 안정
-// 정렬한다. hits·반환 값은 ShapeTraceAll과 같다.
+// 정렬한다(hit 위치·traceStart·traceEnd는 질의 start·end 기준). hits·반환 값은 ShapeTraceAll과
+// 같다. 오류: ShapeTraceAll의 오류, body 자세 읽기 실패(StaleHandle).
 ROCKS_WORLD_API Result<bool> ComponentTraceAll(World& world, ObjectHandle component,
                                                const Vec3d& start, const Vec3d& end,
                                                const Quatd& rotation, const QueryParams& params,
@@ -135,11 +136,11 @@ ROCKS_WORLD_API Result<bool> ComponentOverlapAll(World& world, ObjectHandle comp
                                                  const QueryParams& params,
                                                  Array<OverlapResult>& overlaps) noexcept;
 
-// 컴포넌트 자기 형상의 채널 overlap이다(UE ComponentOverlapMultiByChannel — 응답 인자 기본값).
-// ComponentOverlapAll과 같되 질의 채널은 channel, 질의 응답은 모든 채널 Block(UE
-// FCollisionResponseParams::DefaultResponseParam)이라 결과는 상대의 channel 응답만으로 정해진다.
-// 자기 컴포넌트의 응답 묶음은 보지 않는다. body별 질의 컴포넌트는 ComponentOverlapAll처럼 body마다
-// 한다. 오류: overlaps 할당 실패, body 자세 읽기 실패(StaleHandle).
+// 컴포넌트 자기 형상의 채널 overlap이다(UE ComponentOverlapMultiByChannel). ComponentOverlapAll과
+// 같되 질의 채널만 channel이다. 질의 응답은 자기 컴포넌트의 응답 묶음이라(UE 5.8 — body 경로
+// BodyInstance::GetResponseToChannels) 자기가 상대 object type을 Ignore하면 찾지 않는다. body별
+// 질의 컴포넌트는 ComponentOverlapAll처럼 body마다 한다. 오류: overlaps 할당 실패, body 자세 읽기
+// 실패(StaleHandle).
 //
 // 사용 예(물리 볼륨 고르기 — Docs/Design/EngineRuntime 35.14절):
 //   QueryParams params;

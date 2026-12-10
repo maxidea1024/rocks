@@ -610,6 +610,176 @@ TEST(World_AdoptActorsAnchorsTopRoots) {
     REQUIRE(world.Shutdown());
 }
 
+// 앵커 frame 편입(Docs/Design/Prefab 15.27절 PF6d2): rootFrames의 Actor frame은 Anchor 구간에서
+// 앵커 frame이 되어 월드 행렬 = 상대 × frame × 앵커이고(회전 뒤 비균일 scale의 shear도 정확), Bake
+// 구간에서는 TryFromMatrix(상대 × frame × transform)로 굽는다(shear면 Unsupported·
+// BakeNotRepresentable). 항등 frame은 항목을 두지 않는다. 길이가 다르거나 None 구간에 항등이 아닌
+// frame이 있으면 InvalidArgument다.
+TEST(World_AdoptActorsRootFrames) {
+    AdoptWorld env(10);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    // 안쪽: z축 0.7 rad 회전·(10, 0, 0), 바깥: 비균일 scale (1, 3, 1)·(100, 0, 0) — shear.
+    Transform inner;
+    inner.rotation = Quatd::TryFromAxisAngle(Vec3d(0.0, 0.0, 1.0), 0.7).Value();
+    inner.translation = Vec3d(10.0, 0.0, 0.0);
+    Transform outer;
+    outer.translation = Vec3d(100.0, 0.0, 0.0);
+    outer.scale = Vec3d(1.0, 3.0, 1.0);
+    const Transform shearChain[] = {inner, outer};
+    auto shear = MakeComponentAnchorFrame(shearChain);
+    REQUIRE(shear);
+    REQUIRE(!shear.Value().identity);
+    Transform uniformOuter = outer;
+    uniformOuter.scale = Vec3d(2.0, 2.0, 2.0);
+    const Transform uniformChain[] = {inner, uniformOuter};
+    auto uniform = MakeComponentAnchorFrame(uniformChain);
+    REQUIRE(uniform);
+    Transform instance;
+    instance.translation = Vec3d(0.0, 0.0, 50.0);
+    Transform relative;
+    relative.translation = Vec3d(5.0, 0.0, 0.0);
+    auto prepare = [&](RootRef<Object>* held) noexcept {
+        if (!env.Build(ObjectTypeIdOf<SubobjectActor>(), 1, held)) {
+            return ObjectHandle{};
+        }
+
+        const ObjectHandle root = env.RootOf(held[0].Handle());
+        const bool set = world
+                             .With<SceneComponent>(root,
+                                                   [&](SceneComponent& value) noexcept {
+                                                       return value.SetRelativeTransform(relative);
+                                                   })
+                             .IsOk();
+        return set ? root : ObjectHandle{};
+    };
+
+    // 앵커: 월드 행렬 = 상대 × frame × 앵커, 앵커는 인스턴스 transform 그대로.
+    {
+        RootRef<Object> held[1];
+        const ObjectHandle root = prepare(held);
+        REQUIRE(!root.IsNull());
+        const Guid ids[] = {Guid{0xE4, 1}};
+        ActorAdoptGroup group = Group(1);
+        group.transformMode = ActorAdoptTransform::Anchor;
+        group.transform = instance;
+        const ActorAdoptGroup groups[] = {group};
+        ActorAdoptOptions options = Options(ids, groups);
+        const ComponentAnchorFrame frames[] = {shear.Value()};
+        options.rootFrames = frames;
+        REQUIRE(world.AdoptActors(held, options));
+        auto anchor = world.GetComponentAnchor(root);
+        REQUIRE(anchor);
+        CHECK(anchor.Value().translation == instance.translation);
+        auto frame = world.GetComponentAnchorFrame(root);
+        REQUIRE(frame);
+        CHECK(!frame.Value().identity);
+        auto exact = world.With<SceneComponent>(root, [&](SceneComponent& value) noexcept {
+            const Mat4d expected = relative.ToMatrix() * shear.Value().matrix * instance.ToMatrix();
+            const Mat4d actual = value.WorldMatrix();
+            bool same = value.RelativeTransform().translation == relative.translation;
+            for (usize index = 0; index < 16; ++index) {
+                const double delta = actual.m[index] - expected.m[index];
+                same = same && delta < MatrixTolerance && delta > -MatrixTolerance;
+            }
+
+            return same;
+        });
+        REQUIRE(exact);
+        CHECK(exact.Value());
+    }
+
+    // 항등 frame: 항목 없음(GetComponentAnchorFrame은 항등).
+    {
+        RootRef<Object> held[1];
+        const ObjectHandle root = prepare(held);
+        REQUIRE(!root.IsNull());
+        const Guid ids[] = {Guid{0xE4, 2}};
+        ActorAdoptGroup group = Group(1);
+        group.transformMode = ActorAdoptTransform::Anchor;
+        group.transform = instance;
+        const ActorAdoptGroup groups[] = {group};
+        ActorAdoptOptions options = Options(ids, groups);
+        const ComponentAnchorFrame frames[] = {ComponentAnchorFrame{}};
+        options.rootFrames = frames;
+        REQUIRE(world.AdoptActors(held, options));
+        auto frame = world.GetComponentAnchorFrame(root);
+        REQUIRE(frame);
+        CHECK(frame.Value().identity);
+    }
+
+    // 구움(균일 frame): relative = TryFromMatrix(상대 × frame × transform).
+    {
+        RootRef<Object> held[1];
+        const ObjectHandle root = prepare(held);
+        REQUIRE(!root.IsNull());
+        const Guid ids[] = {Guid{0xE4, 3}};
+        ActorAdoptGroup group = Group(1);
+        group.transformMode = ActorAdoptTransform::Bake;
+        group.transform = instance;
+        const ActorAdoptGroup groups[] = {group};
+        ActorAdoptOptions options = Options(ids, groups);
+        const ComponentAnchorFrame frames[] = {uniform.Value()};
+        options.rootFrames = frames;
+        REQUIRE(world.AdoptActors(held, options));
+        auto expected = Transform::TryFromMatrix(relative.ToMatrix() * uniform.Value().matrix *
+                                                 instance.ToMatrix());
+        REQUIRE(expected);
+        auto baked = world.With<SceneComponent>(
+            root, [](SceneComponent& value) noexcept { return value.RelativeTransform(); });
+        REQUIRE(baked);
+        const Vec3d delta = baked.Value().translation - expected.Value().translation;
+        CHECK(delta.x < MatrixTolerance && delta.x > -MatrixTolerance &&
+              delta.y < MatrixTolerance && delta.y > -MatrixTolerance &&
+              delta.z < MatrixTolerance && delta.z > -MatrixTolerance);
+        CHECK(world.GetComponentAnchor(root).Error() == ErrorCode::NotFound);
+    }
+
+    // 구움(shear frame): Unsupported·BakeNotRepresentable, 장부에 없다.
+    {
+        RootRef<Object> held[1];
+        const ObjectHandle root = prepare(held);
+        REQUIRE(!root.IsNull());
+        const ObjectHandle actor = held[0].Handle();
+        const Guid ids[] = {Guid{0xE4, 4}};
+        ActorAdoptGroup group = Group(1);
+        group.transformMode = ActorAdoptTransform::Bake;
+        group.transform = instance;
+        const ActorAdoptGroup groups[] = {group};
+        ActorAdoptOptions options = Options(ids, groups);
+        const ComponentAnchorFrame frames[] = {shear.Value()};
+        options.rootFrames = frames;
+        ActorAdoptFailure cause = ActorAdoptFailure::None;
+        options.failureCause = &cause;
+        auto adopted = world.AdoptActors(held, options);
+        CHECK(!adopted && adopted.Error() == ErrorCode::Unsupported);
+        CHECK(cause == ActorAdoptFailure::BakeNotRepresentable);
+        CHECK(!world.GetActorState(actor));
+    }
+
+    // 길이 위반·None 구간의 항등 아닌 frame: InvalidArgument.
+    for (const bool none : {false, true}) {
+        RootRef<Object> held[1];
+        const ObjectHandle root = prepare(held);
+        REQUIRE(!root.IsNull());
+        const ObjectHandle actor = held[0].Handle();
+        const Guid ids[] = {Guid{0xE4, none ? 6u : 5u}};
+        ActorAdoptGroup group = Group(1);
+        group.transformMode = none ? ActorAdoptTransform::None : ActorAdoptTransform::Anchor;
+        group.transform = instance;
+        const ActorAdoptGroup groups[] = {group};
+        ActorAdoptOptions options = Options(ids, groups);
+        const ComponentAnchorFrame frames[] = {shear.Value(), shear.Value()};
+        options.rootFrames = Span<const ComponentAnchorFrame>(frames, none ? 1 : 2);
+        auto adopted = world.AdoptActors(held, options);
+        CHECK(!adopted && adopted.Error() == ErrorCode::InvalidArgument);
+        CHECK(!world.GetActorState(actor));
+    }
+
+    REQUIRE(env.Frame());
+    REQUIRE(world.Shutdown());
+}
+
 // Level 클러스터: Commit 전에 PrepareActorCluster로 가입시키면 Actor와 선언 subobject가 소속이
 // 되고, 레코드가 소속을 적어 뒤의 AddComponent도 가입한다.
 TEST(World_AdoptActorsJoinsLevelCluster) {

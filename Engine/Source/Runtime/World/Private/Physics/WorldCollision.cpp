@@ -172,6 +172,9 @@ Result<bool> OverlapPerBody(const PhysicsScene& scene, const ComponentQuery& que
             return Result<bool>::Failure(pose.Error());
         }
 
+        // 장면 overlap은 결과를 이어 붙이므로 body마다 비운다. 합친 결과는 body 순으로 처음 나온
+        // 순서다.
+        found.Clear();
         auto overlapped = scene.OverlapBody(body, ObjectHandle{}, position + pose.Value().offset,
                                             pose.Value().rotation, filter, params, found);
         if (!overlapped) {
@@ -470,12 +473,22 @@ Result<bool> ComponentTraceAll(World& world, ObjectHandle component, const Vec3d
                 return Result<bool>::Failure(pose.Error());
             }
 
+            const usize first = hits.Size();
             auto traced =
                 scene->TraceBody(body, start + pose.Value().offset, end + pose.Value().offset,
                                  pose.Value().rotation, query.filter, params, hits);
             if (!traced) {
                 hits.Clear();
                 return traced;
+            }
+
+            // 위치 칸은 질의(컴포넌트) 궤적 기준이다(HitResult 계약 — UE도 형상을 Start에 두어
+            // Location이 컴포넌트 궤적 위다). 접촉점·법선은 월드 값이라 그대로다.
+            for (usize index = first; index < hits.Size(); ++index) {
+                HitResult& hit = hits[index];
+                hit.location -= pose.Value().offset;
+                hit.traceStart = start;
+                hit.traceEnd = end;
             }
 
             blocked = blocked || traced.Value();
@@ -537,14 +550,16 @@ Result<bool> ComponentOverlapAllByChannel(World& world, ObjectHandle component,
         return Result<bool>::Success(false);
     }
 
-    // UE ComponentOverlapMultiByChannel: 채널은 인자, 응답은 기본(모두 Block)이다.
+    // UE ComponentOverlapMultiByChannel: 채널은 인자, 응답은 자기 응답 묶음이다(body 경로
+    // BodyInstance::GetResponseToChannels, 일반 경로 GetCollisionResponseToChannels — 둘 다
+    // 컴포넌트 해석 값).
+    const QueryFilter filter = QueryFilter::ByChannel(channel, query.filter.responses);
     if (query.perBody) {
-        return OverlapPerBody(*scene, query, position, rotation, QueryFilter::ByChannel(channel),
-                              params, overlaps);
+        return OverlapPerBody(*scene, query, position, rotation, filter, params, overlaps);
     }
 
-    auto overlapped = scene->OverlapBody(query.body, query.part, position, rotation,
-                                         QueryFilter::ByChannel(channel), params, overlaps);
+    auto overlapped =
+        scene->OverlapBody(query.body, query.part, position, rotation, filter, params, overlaps);
     if (!overlapped) {
         overlaps.Clear();
         return overlapped;
