@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 77(2026-12-11): PH9e4 설계(9.9.3절 — UE 5.8 body setup 쿠킹 데이터 확인, `PhysicsAsset::cookedFormat`·`PhysicsAssetBody::cookedConvexes`, 검증 `CookedCollision`, MeshTools `PhysicsAssetCookProcessor`, 공용 설정 꺼내기·쿠킹 bulk 읽기, 단계 PH9e4a·PH9e4b 너겟).
 - 개정 76(2026-12-11): 채널 overlap 응답 정정(9.9.2절 — `ComponentOverlapAllByChannel` 질의 응답은 자기 컴포넌트 응답 묶음, UE 5.8 `BodyInstance->GetResponseToChannels()` — 그 전 모든 채널 Block 기본값, 엔진 런타임 35장 물리 볼륨 고르기 문구도 정정).
 - 개정 75(2026-12-11): PH9e3 리뷰 반영(9.9.2절 — sweep hit `location`·`traceStart`·`traceEnd`는 질의 궤적 기준, body마다 겹침 버퍼 비움, 루트 body 조건이 같은 이유, 합친 순서, 시험 보강).
 - 개정 74(2026-12-10): PH9e3 설계·완료(9.9.2절 — UE 5.8 skeletal 컴포넌트 sweep·overlap·채널 overlap 확인, `QueryBodies` 가상, 모든 질의가 body 실제 형상 자리를 씀, 결과 합치기 규칙, 9.8절 차이 셋).
