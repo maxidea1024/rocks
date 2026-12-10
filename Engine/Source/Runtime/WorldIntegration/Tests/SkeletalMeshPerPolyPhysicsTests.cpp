@@ -243,8 +243,9 @@ TEST(SkeletalPerPoly_DoesNotWeld) {
     }));
 }
 
-// 9.9.1절 PH9e2b2: 시뮬레이션을 켠 채 만들면 body는 Dynamic이라 떨어지지만 컴포넌트는 그
-// 자리다(UE SyncComponentToRBPhysics — GetBodyInstance null). 컴포넌트 충격량은 body에 닿지 않는다.
+// 9.9.1절 PH9e2b2·PH9e2c: 시뮬레이션을 켠 채 만들면 body는 Dynamic이지만 컴포넌트는 그 자리다(UE
+// SyncComponentToRBPhysics — GetBodyInstance null). pose Tick이 body를 컴포넌트 자리로 되돌리고
+// 속도는 그대로라 낙하 속도가 쌓인다(UE SetGlobalPose). 컴포넌트 충격량은 body에 닿지 않는다.
 TEST(SkeletalPerPoly_SimulatedBodyResultsStayOff) {
     Ragdoll rig;
     REQUIRE(rig.ready);
@@ -261,7 +262,9 @@ TEST(SkeletalPerPoly_SimulatedBodyResultsStayOff) {
     });
     rig.Frames(PerPolyFrames);
     const BodyKinematics after = rig.Read(body);
-    CHECK(after.location.z < before.location.z);
+    CHECK(after.location.z <= before.location.z);
+    CHECK(after.location.z > before.location.z - PerPolySingleStepFallBound);
+    CHECK(after.linearVelocity.z < -PerPolyAccumulatedFallSpeed);
     CHECK(after.linearVelocity.x == 0.0);
     rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
         CHECK(component.WorldLocation() == Vec3d::Zero());
