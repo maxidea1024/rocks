@@ -10,6 +10,7 @@
 #include <Renderer/RenderSubsurfaceProfileTable.h>
 #include <Renderer/Renderer.h>
 #include <Task/WorkerScheduler.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // RS9b1b1 시험이다(Docs/Design/Renderer 32.6.5절): profile 표(기본 행 0, 빈 행 재사용, 256 상한, id
@@ -85,11 +86,14 @@ TEST(RenderSubsurfaceProfile_RowsReuseAndLimit) {
     CHECK(SameRows(table.ChangedRows(), {1, 2}));
     table.ClearChangedRows();
 
-    // 지운 행은 기본 값으로 비고, 다음 추가가 그 행을 다시 쓴다(끝에 붙이지 않는다).
+    // 지운 행은 설정 구조체 기본값(UE Invalidate 뒤 업그레이드한 값 — 기본 사람 피부 행 0이 아니다)
+    // 으로 비고, 다음 추가가 그 행을 다시 쓴다(끝에 붙이지 않는다).
     REQUIRE(table.Remove(Profile(0)));
     CHECK(!table.RowUsed(1));
-    CHECK(table.RowSettings(1).meanFreePathDistance ==
-          material::DefaultSkinSubsurfaceProfile().meanFreePathDistance);
+    CHECK(table.RowSettings(1).extinctionScale ==
+          material::SubsurfaceProfileSettings{}.extinctionScale);
+    CHECK(table.RowSettings(1).extinctionScale !=
+          material::DefaultSkinSubsurfaceProfile().extinctionScale);
     REQUIRE(table.Add(Profile(2), {&c}));
     CHECK(table.RowOf(Profile(2)) == 1);
     CHECK(table.RowCount() == 3);
@@ -181,6 +185,16 @@ TEST(RenderSubsurfaceProfile_MaterialRowsAndOverride) {
     CHECK(profiles.Remove(Profile(0)).Error() == ErrorCode::Busy);
     CHECK(profiles.Contains(Profile(0)));
 
+    // 같은 profile 집합으로 갱신해도 사용자 수는 그대로다(새 것을 먼저 잡고 옛 것을 놓는다).
+    render::RenderMaterialUpdate same;
+    same.id = Material(0);
+    same.parameters = skin.parameters.View();
+    same.textures = skin.textures.View();
+    same.subsurfaceProfiles = ids;
+    REQUIRE(materials.Update(same));
+    CHECK(profiles.UserCount(Profile(0)) == 1);
+    CHECK(profiles.UserCount(Profile(1)) == 1);
+
     // override는 모든 칸과 기본을 덮는다.
     render::RenderMaterialUpdate update;
     update.id = Material(0);
@@ -201,6 +215,10 @@ TEST(RenderSubsurfaceProfile_MaterialRowsAndOverride) {
     wrong.subsurfaceProfileOverride = Profile(8);
     CHECK(materials.Update(wrong).Error() == ErrorCode::NotFound);
     CHECK(material->constants[4] == RowValue(3));
+    // 실패한 갱신은 사용자 수를 바꾸지 않는다.
+    CHECK(profiles.UserCount(Profile(0)) == 1);
+    CHECK(profiles.UserCount(Profile(1)) == 1);
+    CHECK(profiles.UserCount(Profile(2)) == 1);
 
     // profile 0을 놓으면 지울 수 있고, 새 profile이 그 행(1)을 다시 쓴다 — 머티리얼이 새 id로
     // 갱신하면 상수가 그 행이다.
@@ -314,6 +332,160 @@ TEST(RenderSubsurfaceProfile_RendererApplyOrder) {
     REQUIRE(renderer.ApplyFrame(fourth, 4));
     CHECK(renderer.MaterialContractViolations() == 4);
     CHECK(renderer.Materials().Find(Material(1)) == nullptr);
+}
+
+// profile 칸이 0이고 기본 칸만 있는 머티리얼은 override가 있으면 기본이 override 행, 없으면 행
+// 0이다 (UE MaterialInstance.cpp:309–315 — override가 기본 파라미터 값을 채운다).
+TEST(RenderSubsurfaceProfile_OverrideOnlyMaterial) {
+    SystemAllocator allocator;
+    RenderSubsurfaceProfileTable profiles(allocator);
+    render::RenderMaterialTable materials(allocator);
+    materials.SetSubsurfaceProfiles(&profiles);
+    renderer_test::TestMaterialContext context;
+    materials.SetContext(&context.context);
+    renderer_test::TestMaterialOptions options;
+    options.subsurfaceDefaultOnly = true;
+    renderer_test::TestMaterial skin(allocator, options);
+    REQUIRE(skin.ready);
+    const material::SubsurfaceProfileSettings a = Settings(1.0f);
+    const material::SubsurfaceProfileSettings b = Settings(2.0f);
+    REQUIRE(profiles.Add(Profile(0), {&a}));
+    REQUIRE(profiles.Add(Profile(1), {&b}));
+
+    render::RenderMaterialDesc desc = skin.Desc();
+    REQUIRE(desc.subsurfaceProfileCount == 0);
+    desc.subsurfaceProfileOverride = Profile(1);
+    REQUIRE(materials.Add(Material(0), desc));
+    const render::RenderMaterial* material = materials.Find(Material(0));
+    REQUIRE(material != nullptr && material->verdict == render::RenderMaterialVerdict::Draw);
+    REQUIRE(material->constants.Size() == 8);
+    CHECK(material->constants[4] == RowValue(2));
+    CHECK(profiles.UserCount(Profile(1)) == 1);
+
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.parameters = skin.parameters.View();
+    update.textures = skin.textures.View();
+    REQUIRE(materials.Update(update));
+    CHECK(material->constants[4] == RowValue(render::DefaultSubsurfaceProfileRow));
+    CHECK(profiles.UserCount(Profile(1)) == 0);
+}
+
+// 할당 실패 원자성(32.6.5절): 표 생성자가 기본 행을 못 만들면 Ready가 거짓이고 다음 Reserve가
+// 만든다. 추가(Reserve)가 실패하면 살아 있는 수·행·바뀐 행이 그대로다. 머티리얼 Add·Update가
+// 실패하면 profile 사용자 수가 그대로다. 실패 시도 번호를 1부터 올려 성공할 때까지 모든 할당
+// 지점을 지난다.
+TEST(RenderSubsurfaceProfile_AllocationFailures) {
+    SystemAllocator system;
+    test::NFailAllocator allocator(system);
+    constexpr uint64 MaxAttempts = 32;
+
+    uint64 constructorFailures = 0;
+    for (uint64 attempt = 1; attempt <= MaxAttempts; ++attempt) {
+        allocator.FailOnAttempt(attempt);
+        RenderSubsurfaceProfileTable table(allocator);
+        if (table.Ready()) {
+            allocator.DisableFailure();
+            break;
+        }
+
+        ++constructorFailures;
+        allocator.DisableFailure();
+        CHECK(table.RowCount() == 0);
+        REQUIRE(table.Reserve({}));
+        CHECK(table.Ready());
+        CHECK(table.RowCount() == 1);
+        CHECK(SameRows(table.ChangedRows(), {0}));
+    }
+
+    CHECK(constructorFailures > 0);
+
+    const material::SubsurfaceProfileSettings a = Settings(1.0f);
+    const material::SubsurfaceProfileSettings b = Settings(2.0f);
+    RenderSubsurfaceProfileTable table(allocator);
+    REQUIRE(table.Ready());
+    REQUIRE(table.Add(Profile(0), {&a}));
+    table.ClearChangedRows();
+    uint64 reserveFailures = 0;
+    for (uint64 attempt = 1; attempt <= MaxAttempts; ++attempt) {
+        allocator.FailOnAttempt(attempt);
+        const auto added = table.Add(Profile(40), {&b});
+        allocator.DisableFailure();
+        if (added) {
+            break;
+        }
+
+        ++reserveFailures;
+        CHECK(added.Error() == ErrorCode::OutOfMemory);
+        CHECK(table.LiveCount() == 1);
+        CHECK(table.RowCount() == 2);
+        CHECK(table.ChangedRows().IsEmpty());
+        CHECK(!table.Contains(Profile(40)));
+        CHECK(table.RowOf(Profile(0)) == 1);
+    }
+
+    CHECK(reserveFailures > 0);
+    REQUIRE(table.Contains(Profile(40)));
+    CHECK(table.RowOf(Profile(40)) == 2);
+
+    // 머티리얼 표만 실패시킨다(profile 표는 따로 둔다).
+    RenderSubsurfaceProfileTable profiles(system);
+    REQUIRE(profiles.Add(Profile(0), {&a}));
+    REQUIRE(profiles.Add(Profile(1), {&b}));
+    renderer_test::TestMaterialContext context;
+    renderer_test::TestMaterialOptions options;
+    options.subsurfaceProfiles = 2;
+    options.usesTexture = true;
+    renderer_test::TestMaterial skin(system, options);
+    REQUIRE(skin.ready);
+    const RenderSubsurfaceProfileId ids[] = {Profile(0), Profile(1)};
+    render::RenderMaterialDesc desc = skin.Desc();
+    desc.subsurfaceProfiles = ids;
+    render::RenderMaterialTable materials(allocator);
+    materials.SetSubsurfaceProfiles(&profiles);
+    materials.SetContext(&context.context);
+    uint64 addFailures = 0;
+    for (uint64 attempt = 1; attempt <= MaxAttempts; ++attempt) {
+        allocator.FailOnAttempt(attempt);
+        const auto added = materials.Add(Material(0), desc);
+        allocator.DisableFailure();
+        if (added) {
+            break;
+        }
+
+        ++addFailures;
+        CHECK(added.Error() == ErrorCode::OutOfMemory);
+        CHECK(materials.Find(Material(0)) == nullptr);
+        CHECK(profiles.UserCount(Profile(0)) == 0);
+        CHECK(profiles.UserCount(Profile(1)) == 0);
+    }
+
+    CHECK(addFailures > 0);
+    REQUIRE(materials.Find(Material(0)) != nullptr);
+    CHECK(profiles.UserCount(Profile(0)) == 1);
+    CHECK(profiles.UserCount(Profile(1)) == 1);
+
+    const RenderSubsurfaceProfileId twice[] = {Profile(1), Profile(1)};
+    render::RenderMaterialUpdate update;
+    update.id = Material(0);
+    update.parameters = skin.parameters.View();
+    update.textures = skin.textures.View();
+    update.subsurfaceProfiles = twice;
+    for (uint64 attempt = 1; attempt <= MaxAttempts; ++attempt) {
+        allocator.FailOnAttempt(attempt);
+        const auto updated = materials.Update(update);
+        allocator.DisableFailure();
+        if (updated) {
+            break;
+        }
+
+        CHECK(updated.Error() == ErrorCode::OutOfMemory);
+        CHECK(profiles.UserCount(Profile(0)) == 1);
+        CHECK(profiles.UserCount(Profile(1)) == 1);
+    }
+
+    CHECK(profiles.UserCount(Profile(0)) == 0);
+    CHECK(profiles.UserCount(Profile(1)) == 2);
 }
 
 } // namespace render_subsurface_profile_tests_file
