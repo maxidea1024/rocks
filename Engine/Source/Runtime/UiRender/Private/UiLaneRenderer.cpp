@@ -292,6 +292,10 @@ struct UiLaneRenderer::Pipelines {
     uint32 blurSourceSlot = graphics::MaxResourceSlots;
     // 유리 모양 배열 상수 버퍼 slot이다(43.7절 4).
     uint32 glassShapesSlot = graphics::MaxConstantBufferSlots;
+    // 유리가 읽는 원본 배경·사슬 결과 slot이다. slot은 backend 위치라 Vulkan에서는 상수 버퍼
+    // UiGlassShapes 뒤로 밀려 흐림 합성 slot과 다르다(43.8절 15).
+    uint32 glassBackdropSlot = graphics::MaxResourceSlots;
+    uint32 glassResultSlot = graphics::MaxResourceSlots;
     // 유리 거리장 페이지 slot과 거리장 모양이 없는 유리가 묶는 1x1 R16Float 더미다(43.8절 6).
     uint32 glassFieldSlot = graphics::MaxResourceSlots;
     graphics::TextureHandle glassFieldDummy{};
@@ -430,6 +434,8 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
     current.blurResultSlot = next.blurResultSlot;
     current.blurSourceSlot = next.blurSourceSlot;
     current.glassShapesSlot = next.glassShapesSlot;
+    current.glassBackdropSlot = next.glassBackdropSlot;
+    current.glassResultSlot = next.glassResultSlot;
     current.glassFieldSlot = next.glassFieldSlot;
     // 거리장 더미는 셰이더와 무관해 옛 것을 그대로 쓰고 새로 만든 것을 놓는다.
     if (!next.glassFieldDummy.IsNull()) {
@@ -558,11 +564,11 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
         }
     }
 
-    // 사슬 두 셰이더는 입력 하나(UiBlurSource)를 같은 slot에 선언해야 한다. 유리는 흐림 합성과 같은
-    // slot에 배경·결과를 선언해야 한다(같은 묶기 코드를 쓴다).
+    // 사슬 두 셰이더는 입력 하나(UiBlurSource)를 같은 slot에 선언해야 한다(같은 묶기 코드를 쓴다).
+    // 유리는 자기 slot을 따로 묶는다 — 상수 버퍼가 있어 Vulkan에서 텍스처 binding이 밀린다(43.8절
+    // 15).
     if (mask.Value() != image.Value() || retained.Value() != image.Value() ||
-        upsampleSource.Value() != resampleSource.Value() || glassBackdrop.Value() != blur.Value() ||
-        glassResult.Value() != blurResult.Value()) {
+        upsampleSource.Value() != resampleSource.Value()) {
         return fail(ErrorCode::InvalidArgument);
     }
 
@@ -570,6 +576,8 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
     pipelines.backdropSlot = blur.Value();
     pipelines.blurResultSlot = blurResult.Value();
     pipelines.blurSourceSlot = resampleSource.Value();
+    pipelines.glassBackdropSlot = glassBackdrop.Value();
+    pipelines.glassResultSlot = glassResult.Value();
     auto glassShapes = UiPixelConstantBufferSlot(shaders, UiGlassPixelType, UiGlassShapesName);
     if (!glassShapes) {
         return fail(glassShapes.Error());
@@ -1134,6 +1142,15 @@ Result<void> UiLaneRenderer::AddBatchPass(
                         backdropCopyError = error;
                     }
                 };
+                // 배경 텍스처를 복사 대상으로 쓰기 전에 그것을 묶었을 수 있는 읽기 slot에서 모두
+                // 내린다(흰 텍스처를 묶는다). 세기 0 유리는 결과 slot에도 배경을 묶는다(43.8절 15).
+                const auto unbindBackdrop = [&]() noexcept {
+                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.backdropSlot, {});
+                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.glassBackdropSlot,
+                                        {});
+                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.glassResultSlot,
+                                        {});
+                };
                 for (usize index = begin; index < end; ++index) {
                     const DrawCommand& command = batch.commands[index];
                     // 흐림·유리는 구간 첫 명령의 합성만 그린다(18.9절 1). 그 밖의 흐림·유리(빈
@@ -1194,9 +1211,7 @@ Result<void> UiLaneRenderer::AddBatchPass(
                     }
 
                     if (command.operation == PaintOperation::CopyBackdrop) {
-                        // 복사 대상 텍스처를 읽기 slot에서 내린다(흰 텍스처를 묶는다).
-                        commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.backdropSlot,
-                                            {});
+                        unbindBackdrop();
                         if (auto copied = commands.CopyPassTarget(texture); !copied) {
                             copyFailed(copied.Error());
                         }
@@ -1253,9 +1268,9 @@ Result<void> UiLaneRenderer::AddBatchPass(
                         const GlassShaderConstants constants = MakeGlassShaderConstants(
                             screen, blur.resultRect, blur.downsample, draw);
                         (void)commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
-                        commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.backdropSlot,
-                                            backdropTexture);
-                        commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.blurResultSlot,
+                        commands.SetTexture(graphics::ShaderStage::Pixel,
+                                            pipelines.glassBackdropSlot, backdropTexture);
+                        commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.glassResultSlot,
                                             blur.chain ? pass.Texture(blur.result)
                                                        : backdropTexture);
                         // 거리장 페이지는 명령 resource로 풀었다(준비 안 된 페이지는 위에서
@@ -1293,7 +1308,7 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
                 if (copyAtEnd) {
                     // 다음 흐림 사슬의 입력이다(18.9절 1). 배경 텍스처를 읽기 slot에서 내린다.
-                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.backdropSlot, {});
+                    unbindBackdrop();
                     if (auto copied = commands.CopyPassTarget(backdropTexture); !copied) {
                         copyFailed(copied.Error());
                     }
