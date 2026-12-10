@@ -9,7 +9,36 @@ TypeId GlassSurfaceWidget::SlotType() const noexcept {
     return GeneratedType<GlassSurfaceWidgetSlot>::Id();
 }
 
-GlassSurfaceWidget::GlassSurfaceWidget(Allocator& allocator) noexcept : ContentWidget(allocator) {
+GlassSurfaceWidget::GlassSurfaceWidget(Allocator& allocator) noexcept
+    : ContentWidget(allocator), shapeImage_(allocator) {
+}
+
+Result<void> GlassSurfaceWidget::SetShapeImage(StringView path) noexcept {
+    if (path.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto stored = shapeImage_.TryAssign(path);
+    if (!stored) {
+        return stored;
+    }
+
+    if (auto live = CachedElement()) {
+        return StaticElementCast<GlassSurface>(*live).SetShapeImage(VectorImageKey::FromPath(path));
+    }
+
+    return Result<void>::Success();
+}
+
+void GlassSurfaceWidget::ClearShapeImage() noexcept {
+    shapeImage_.Clear();
+    if (auto live = CachedElement()) {
+        StaticElementCast<GlassSurface>(*live).ClearShapeImage();
+    }
+}
+
+StringView GlassSurfaceWidget::GetShapeImage() const noexcept {
+    return shapeImage_.View();
 }
 
 Result<SharedPtr<Element>> GlassSurfaceWidget::CreatePanel(Allocator& allocator) noexcept {
@@ -74,6 +103,12 @@ Result<void> GlassSurfaceWidget::SetLowQualityFallbackBrush(const Brush& brush) 
 void GlassSurfaceWidget::ApplyProperties(Element& element) noexcept {
     auto& native = StaticElementCast<GlassSurface>(element);
     (void)native.SetCornerRadius(cornerRadius_);
+    if (shapeImage_.View().IsEmpty()) {
+        native.ClearShapeImage();
+    } else {
+        (void)native.SetShapeImage(VectorImageKey::FromPath(shapeImage_.View()));
+    }
+
     if (styleExplicit_) {
         (void)native.SetStyle(style_);
     } else {

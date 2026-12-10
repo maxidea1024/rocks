@@ -55,4 +55,45 @@ TEST(UiWidget_GlassSurfacePropertiesReachElement) {
     CHECK(again.IsThemeStyle());
 }
 
+// shapeImage는 경로로 보존되고 요소에는 그 경로의 키로 간다(43.8절 8). 빈 경로는 거부하고, 지우면
+// 해석 모양이다.
+TEST(UiWidget_GlassSurfaceShapeImageReachesElement) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWidgetTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x474C54, 1});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto object =
+        objects.NewObject<GlassSurfaceWidget>(access, GeneratedType<GlassSurfaceWidget>::Id());
+    REQUIRE(object);
+    auto borrowed = objects.ResolveForWrite<GlassSurfaceWidget>(access, object.Value().Handle());
+    REQUIRE(borrowed);
+    auto* widget = borrowed.Value().Get().Value();
+    constexpr StringView star = "UiDemo/GlassStar";
+    REQUIRE(widget->SetShapeImage(star));
+    CHECK(widget->GetShapeImage() == star);
+    CHECK(widget->SetShapeImage("").Error() == ErrorCode::InvalidArgument);
+    CHECK(widget->GetShapeImage() == star);
+
+    auto element = widget->TakeElement(objects);
+    REQUIRE(element);
+    auto& native = StaticElementCast<GlassSurface>(*element.Value());
+    CHECK(native.GetShapeImage() == VectorImageKey::FromPath(star));
+
+    constexpr StringView heart = "UiDemo/GlassHeart";
+    REQUIRE(widget->SetShapeImage(heart));
+    CHECK(native.GetShapeImage() == VectorImageKey::FromPath(heart));
+    widget->ClearShapeImage();
+    CHECK(native.GetShapeImage().IsNull() && widget->GetShapeImage().IsEmpty());
+
+    REQUIRE(widget->SetShapeImage(star));
+    widget->ReleaseElements();
+    auto rebuilt = widget->TakeElement(objects);
+    REQUIRE(rebuilt);
+    CHECK(StaticElementCast<GlassSurface>(*rebuilt.Value()).GetShapeImage() ==
+          VectorImageKey::FromPath(star));
+}
+
 } // namespace rocks::ui

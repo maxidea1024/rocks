@@ -3057,7 +3057,7 @@ Result<void> AssignDroppedSample(String& out, StringView name) noexcept {
 } // namespace
 
 int VerifyGallery(Allocator& allocator, GalleryWindow& gallery, const SharedPtr<DockManager>& area,
-                  GalleryMaterials* materials) noexcept {
+                  GalleryMaterials* materials, VectorImageResolver& icons) noexcept {
     if (!VerifyProjectSettings(allocator, gallery)) {
         Log::Error(LogGallerySelfTest, "Project Settings verification failed");
         return ProjectSettingsFailed;
@@ -3072,6 +3072,8 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery, const SharedPtr<
     ManualClock clock;
     Application app(allocator);
     app.SetClock(clock.Function());
+    // 실제 창처럼 벡터 이미지 resolver를 단다(유리 모양 이미지 행 — 43.8절 8).
+    app.SetVectorImageResolver(&icons);
     // 실제 창처럼 에셋 해석기를 단다(41.16절 10항 — 없으면 에셋 줄이 해석기 없음 Warning을 남긴다).
     if (materials != nullptr && !app.SetAssetResolver(materials->AssetResolver())) {
         return LayoutFailed;

@@ -51,6 +51,14 @@ constexpr float GroupMoverTop = 35;
 constexpr float GroupMoverNearX = 130;
 constexpr float GroupMoverFarX = 206;
 constexpr float GroupMergeDistance = 24;
+// 임의 모양 유리 행(43.8절 8): 별·하트 SVG 유리와, 그룹 안에서 원과 이어지는 별(틈 6, 합칠 거리
+// 24).
+constexpr VectorImageKey GlassStarImage = VectorImageKey::FromPath("UiDemo/GlassStar");
+constexpr VectorImageKey GlassHeartImage = VectorImageKey::FromPath("UiDemo/GlassHeart");
+constexpr Vec4 ShapeStarRect{14, 8, 94, 94};
+constexpr Vec4 ShapeHeartRect{116, 12, 90, 90};
+constexpr Vec4 ShapeCircleRect{218, 36, 40, 40};
+constexpr Vec4 ShapeGroupStarRect{264, 16, 80, 80};
 // 흐림 뒤 줄무늬 색 순서다.
 constexpr ThemeSlot StripeColors[] = {ThemeSlot::AccentBlue,   ThemeSlot::AccentGreen,
                                       ThemeSlot::AccentOrange, ThemeSlot::AccentPurple,
@@ -278,6 +286,78 @@ Result<SharedPtr<Element>> MakeGlassGroupStage(GalleryContext& context,
     return MakeEffectStage(context, backdrop.Value(), GlassStageSize);
 }
 
+// 모양 이미지 유리 하나를 만든다(반경 없음 — 그림 덮임이 모양이다).
+Result<SharedPtr<GlassSurface>> MakeShapedGlass(GalleryContext& context,
+                                                VectorImageKey image) noexcept {
+    auto glass = SharedPtr<GlassSurface>::TryMake(context.allocator, context.allocator);
+    if (!glass) {
+        return glass;
+    }
+
+    auto built = glass.Value()->Construct({.shapeImage = image});
+    if (!built) {
+        return Result<SharedPtr<GlassSurface>>::Failure(built.Error());
+    }
+
+    return glass;
+}
+
+// 별·하트 SVG 유리와, GlassGroup 안에서 원과 이어지는 별을 둔 무대다(43.8절 8).
+Result<SharedPtr<Element>> MakeGlassShapeStage(GalleryContext& context) noexcept {
+    Allocator& allocator = context.allocator;
+    auto backdrop = MakeEffectBackdrop(context);
+    auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    auto group = SharedPtr<GlassGroup>::TryMake(allocator, allocator);
+    auto groupCanvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    auto star = MakeShapedGlass(context, GlassStarImage);
+    auto heart = MakeShapedGlass(context, GlassHeartImage);
+    auto circle = MakeGlass(context, ShapeCircleRect.w * 0.5f, {}, {});
+    auto groupStar = MakeShapedGlass(context, GlassStarImage);
+    if (const ErrorCode error =
+            FirstError(backdrop, canvas, group, groupCanvas, star, heart, circle, groupStar);
+        error != ErrorCode::None) {
+        return Result<SharedPtr<Element>>::Failure(error);
+    }
+
+    const auto place = [](AnchorCanvas& target, const SharedPtr<Element>& glass,
+                          Vec4 rect) noexcept {
+        return target.TryAddSlot(
+            glass, {.anchorMin = {0, 0}, .anchorMax = {0, 0}, .offset = rect, .alignment = {0, 0}});
+    };
+    GlassStyle style;
+    style.mergeDistance = GroupMergeDistance;
+    Result<void> result = place(*canvas.Value(), star.Value(), ShapeStarRect);
+    if (result) {
+        result = place(*canvas.Value(), heart.Value(), ShapeHeartRect);
+    }
+
+    if (result) {
+        result = place(*groupCanvas.Value(), circle.Value(), ShapeCircleRect);
+    }
+
+    if (result) {
+        result = place(*groupCanvas.Value(), groupStar.Value(), ShapeGroupStarRect);
+    }
+
+    if (result) {
+        result = group.Value()->Construct({.content = groupCanvas.Value(), .style = style});
+    }
+
+    if (result) {
+        result = backdrop.Value()->TryAddSlot(canvas.Value(), 2);
+    }
+
+    if (result) {
+        result = backdrop.Value()->TryAddSlot(group.Value(), 3);
+    }
+
+    if (!result) {
+        return Result<SharedPtr<Element>>::Failure(result.Error());
+    }
+
+    return MakeEffectStage(context, backdrop.Value(), GlassStageSize);
+}
+
 } // namespace
 
 Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost& host) noexcept {
@@ -361,6 +441,13 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost&
                 const SharedPtr<Element> parts[] = {groupStage.Value(), sized.Value()};
                 rows.AddRow("Liquid Glass (group)", "GlassGroup (mergeDistance 24)", parts);
             }
+        }
+
+        // 임의 모양(43.8절 8): SVG 덮임의 거리장이 유리 모양이다.
+        auto shapeStage = MakeGlassShapeStage(context);
+        if (status.Take(shapeStage)) {
+            rows.AddRow("Liquid Glass (shape)", "GlassSurface::SetShapeImage (SVG star, heart)",
+                        shapeStage.Value());
         }
     }
 

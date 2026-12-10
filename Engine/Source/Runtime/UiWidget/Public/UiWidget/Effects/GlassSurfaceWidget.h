@@ -17,6 +17,13 @@ public:
 
     // 음수·유한하지 않은 반경은 InvalidArgument이고 그대로다.
     Result<void> SetCornerRadius(Vec4 corners) noexcept;
+    // 벡터 이미지 덮임을 유리 모양으로 쓴다(Docs/Design/UiToolkit 43.8절 8 — GlassSurface::
+    // SetShapeImage). path는 벡터 이미지 키 경로(아이콘 루트 기준, 확장자 없음, '/' 구분 — 예
+    // "UiDemo/GlassStar")이고 애셋에 경로로 보존한다. 빈 경로는 InvalidArgument(지우기는
+    // ClearShapeImage), 메모리 부족은 OutOfMemory이고 그대로다.
+    Result<void> SetShapeImage(StringView path) noexcept;
+    void ClearShapeImage() noexcept;
+    StringView GetShapeImage() const noexcept;
     // IsValidGlassStyle이 아니면 InvalidArgument이고 그대로다.
     Result<void> SetStyle(const GlassStyle& style) noexcept;
     void UseThemeStyle() noexcept;
@@ -30,6 +37,8 @@ protected:
 
 private:
     ROCKS_PROPERTY(Name = "cornerRadius") Vec4 cornerRadius_ {};
+    // 벡터 이미지 키 경로다(비면 해석 모양).
+    ROCKS_PROPERTY(Name = "shapeImage") String shapeImage_;
     ROCKS_PROPERTY(Name = "lowQuality") bool lowQuality_ = false;
     ROCKS_PROPERTY(Name = "fallbackTint") LinearColor fallbackTint_ { 0, 0, 0, 0 };
     ROCKS_NATIVE() Brush fallback_ {};

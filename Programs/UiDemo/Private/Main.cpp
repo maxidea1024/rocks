@@ -596,9 +596,9 @@ int Run(launch::ApplicationContext& context) noexcept {
                                     "density itself)");
         }
 
-        return SelfTestExitCode(
-            gallery::VerifyGallery(allocator, gallery, area.Value(),
-                                   galleryMaterials.IsLoaded() ? &galleryMaterials : nullptr));
+        return SelfTestExitCode(gallery::VerifyGallery(
+            allocator, gallery, area.Value(),
+            galleryMaterials.IsLoaded() ? &galleryMaterials : nullptr, icons));
     }
 
     if (snapshot) {
