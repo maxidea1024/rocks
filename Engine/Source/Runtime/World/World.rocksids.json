@@ -1396,6 +1396,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavAgentProperties::height",
+      "id": "c874c9f7b2ec493a818a65d708d908d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentProperties::preferredAgent",
+      "id": "7b4879d6011545e180596ea19b144f35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentProperties::radius",
+      "id": "96011a21c8d542238f8293e6223d4a28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavMovementComponent::navMovementProperties_",
       "id": "9b5a223d42cd4c41a5f113973f62ee2c",
       "aliases": [],
@@ -2511,6 +2532,13 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::canCharacterStepUpOn_",
       "id": "240fba52d59f42249902748b4fe5f79b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::canEverAffectNavigation_",
+      "id": "6c01f6a1dba3432caf6333ef1da5523a",
       "aliases": [],
       "retired": false
     },
@@ -4282,6 +4310,13 @@
       "kind": "type",
       "name": "rocks::NamedPlateCropPreset",
       "id": "0589d00086904fb0b505a469196f2892",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavAgentProperties",
+      "id": "b6ffa534781c4c12affab731dfe02e5e",
       "aliases": [],
       "retired": false
     },

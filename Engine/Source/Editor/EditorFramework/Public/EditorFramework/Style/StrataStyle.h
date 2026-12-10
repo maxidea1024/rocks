@@ -24,6 +24,17 @@ inline constexpr StringView StatusBarProgressWidth = "Strata.StatusBar.Progress.
 inline constexpr StringView StatusBarProgressBarHeight = "Strata.StatusBar.Progress.BarHeight";
 // 진행 영역 글과 막대 사이(float — UE 4)다.
 inline constexpr StringView StatusBarProgressSpacing = "Strata.StatusBar.Progress.Spacing";
+// 진행 창(Docs/Design/RocksStrata 28장 STD102 — UE SSlowTaskWidget) 바탕(StyleBrush — UE
+// "Brushes.Header")이다.
+inline constexpr StringView ProgressWindowBackground = "Strata.ProgressWindow.Background";
+// 진행 창 내용 폭(float — UE FixedWidth 600)이다.
+inline constexpr StringView ProgressWindowWidth = "Strata.ProgressWindow.Width";
+// 진행 창 안쪽 여백(Vec4 — UE FixedPaddingH 24 사방)이다.
+inline constexpr StringView ProgressWindowPadding = "Strata.ProgressWindow.Padding";
+// 진행 창 주 막대·보조 막대 높이(float — UE MainBarHeight 12·SecondaryBarHeight 3)다.
+inline constexpr StringView ProgressWindowMainBarHeight = "Strata.ProgressWindow.MainBarHeight";
+inline constexpr StringView ProgressWindowSecondaryBarHeight =
+    "Strata.ProgressWindow.SecondaryBarHeight";
 // 빈 패널 안내 글자의 여백(Vec4)이다.
 inline constexpr StringView PanelHintPadding = "Strata.Panel.Hint.Padding";
 

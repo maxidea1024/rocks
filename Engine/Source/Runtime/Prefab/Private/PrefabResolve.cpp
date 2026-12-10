@@ -223,6 +223,12 @@ public:
         return stale_;
     }
 
+    // 실패가 캐시에 기억한 실패를 돌려준 것인지다(첫 실패가 이미 로그를 남겼다 — 다시 남기지
+    // 않는다, 15.26절).
+    bool Remembered() const noexcept {
+        return remembered_;
+    }
+
     // 1단계: 머리 걷기와 키.
     Result<void> WalkHeads(AssetId root) noexcept {
         {
@@ -313,6 +319,7 @@ public:
             AssetDiagnosticCode remembered = AssetDiagnosticCode::None;
             if (const ErrorCode error = cache_.FindFailure(asset, key, &remembered);
                 error != ErrorCode::None) {
+                remembered_ = true;
                 return Fail(error, remembered, asset, AssetId{});
             }
 
@@ -703,6 +710,7 @@ private:
     Array<Frame> stack_;
     uint64 nodes_ = 0;
     bool stale_ = false;
+    bool remembered_ = false;
 };
 
 // 실패를 (root, 코드, related)마다 한 번 Error 로그로 남긴다.
@@ -862,6 +870,7 @@ Result<void> CollectPrefabResolveInput(const PrefabResolveSources& sources,
     }
 
     Result<void> result = Result<void>::Failure(ErrorCode::InvalidArgument);
+    bool remembered = false;
     for (uint32 attempt = 0; attempt < prefab_resolve::MaxResolveAttempts; ++attempt) {
         local = AssetDiagnostic{};
         out.entries.Clear();
@@ -871,6 +880,7 @@ Result<void> CollectPrefabResolveInput(const PrefabResolveSources& sources,
             result = walk.CollectInputs(root, out);
         }
 
+        remembered = !result && walk.Remembered();
         if (result || !walk.Stale()) {
             break;
         }
@@ -891,7 +901,8 @@ Result<void> CollectPrefabResolveInput(const PrefabResolveSources& sources,
                        "Prefab {Prefab} kept changing while its nested prefabs were collected "
                        "(at prefab {Asset}); resolve it again",
                        root.value, local.asset.value);
-        } else if (local.error != ErrorCode::OutOfMemory) {
+        } else if (local.error != ErrorCode::OutOfMemory && !remembered) {
+            // 기억한 실패는 첫 해석이 이미 로그를 남겼다(평범한 길 GetPrefabArchetype과 같다).
             prefab_resolve::LogFailure(cache, root, local);
         }
     } else {

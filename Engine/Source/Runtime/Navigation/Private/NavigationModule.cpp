@@ -10,7 +10,6 @@
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavGeometry.h>
 #include <Navigation/NavMeshGenerationSettings.h>
-#include <Navigation/NavPath.h>
 #include <Navigation/Navigation.module.generated.h>
 #include <Navigation/NavigationAllocator.h>
 #include <Navigation/NavigationModule.h>
@@ -94,18 +93,6 @@ Result<void> NavGeometry::AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3
     (void)indices.TryPushBack(first + 1);
     (void)indices.TryPushBack(first + 2);
     return Result<void>::Success();
-}
-
-NavPath::NavPath() noexcept : points(NavigationAllocator()) {
-}
-
-double NavPath::Length() const noexcept {
-    double length = 0.0;
-    for (usize i = 1; i < points.Size(); ++i) {
-        length += (points[i].location - points[i - 1].location).Length();
-    }
-
-    return length;
 }
 
 Result<void> RegisterNavigationTypes(ModuleRegistration& registration) noexcept {

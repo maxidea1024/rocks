@@ -11,6 +11,7 @@
 #include <World/Component.generated.h>
 #include <World/Physics/HitResult.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Navigation/NavigationSystem.h>
 #include <World/Physics/BodyCreateDesc.h>
 #include <World/Physics/BodyMaterialResolver.h>
 #include <World/Physics/PhysicsScene.h>
@@ -1054,6 +1055,7 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     if (IsWelded()) {
         ReweldToRoot();
         UpdateOverlaps();
+        NotifyNavigationGeometryChanged();
         return;
     }
 
@@ -1076,6 +1078,35 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // 형상 크기가 바뀌면 겹침이 달라진다(UE SetBoxExtent·SetSphereRadius·SetCapsuleSize의
     // bUpdateOverlaps 기본 참 — 7.1.11절).
     UpdateOverlaps();
+    NotifyNavigationGeometryChanged();
+}
+
+bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
+    if (!canEverAffectNavigation_) {
+        return false;
+    }
+
+    Result<ResolvedCollision> resolved = TryResolveCollision();
+    if (!resolved) {
+        return false;
+    }
+
+    const ResolvedCollision& collision = resolved.Value();
+    return CollisionEnabledHasQuery(collision.collisionEnabled) &&
+           (collision.responses.Get(CollisionChannel::Pawn) == CollisionResponse::Block ||
+            collision.responses.Get(CollisionChannel::Vehicle) == CollisionResponse::Block);
+}
+
+void PrimitiveComponent::NotifyNavigationGeometryChanged() noexcept {
+    // 등록 전(레벨 채우기 중 값 설정)은 아직 수집 대상이 아니다.
+    if (!HasWorld() || !IsRegistered()) {
+        return;
+    }
+
+    NavigationSystem* navigation = GetWorld().GetNavigationSystem();
+    if (navigation != nullptr && IsNavigationRelevant()) {
+        navigation->OnNavigationGeometryChanged(*this);
+    }
 }
 
 void PrimitiveComponent::OnStart() noexcept {

@@ -2888,4 +2888,38 @@ TEST(CharacterMovement_RadialForceComponentSteadyForce) {
     }
 }
 
+// Docs/Design/Navigation 4.6절 NV2a: Pawn canAffectNavigationGeneration 기본 거짓이 capsule을
+// navmesh 관여에서 뺀다(UE ACharacter::UpdateNavigationRelevance). 켜면 capsule이 관여할 수 있다.
+TEST(CharacterMovement_CapsuleSkipsNavigation) {
+    Fixture fixture(false);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    auto spawned = world.SpawnActor<Character>();
+    REQUIRE(spawned);
+    const ObjectHandle character = spawned.Value();
+    auto capsuleHandle = world.With<Character>(
+        character, [](Character& value) noexcept { return value.CapsuleComponentHandle(); });
+    REQUIRE(capsuleHandle);
+    auto affects = [&]() noexcept {
+        auto value = world.With<CapsuleComponent>(
+            capsuleHandle.Value(),
+            [](CapsuleComponent& capsule) noexcept { return capsule.CanEverAffectNavigation(); });
+        return value && value.Value();
+    };
+    CHECK(world
+              .With<Character>(
+                  character,
+                  [](Character& value) noexcept { return !value.CanAffectNavigationGeneration(); })
+              .Value());
+    CHECK(!affects());
+    REQUIRE(world.With<Character>(character, [](Character& value) noexcept {
+        value.SetCanAffectNavigationGeneration(true);
+    }));
+    CHECK(affects());
+    REQUIRE(world.With<Character>(character, [](Character& value) noexcept {
+        value.SetCanAffectNavigationGeneration(false);
+    }));
+    CHECK(!affects());
+}
+
 } // namespace gameplay_character_movement_tests_file

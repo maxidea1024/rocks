@@ -643,7 +643,18 @@ void Pawn::FaceRotation(const Rotator<double>& controlRotation, double) noexcept
     }
 }
 
+void Pawn::SetCanAffectNavigationGeneration(bool affect, bool force) noexcept {
+    if (canAffectNavigationGeneration_ == affect && !force) {
+        return;
+    }
+
+    canAffectNavigationGeneration_ = affect;
+    UpdateNavigationRelevance();
+}
+
 Result<void> Pawn::OnFrameworkPostAwake() noexcept {
+    // UE APawn::PostInitializeComponents — Pawn.cpp:131.
+    UpdateNavigationRelevance();
     World& world = GetWorld();
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
     placedInWorld_ = gameplay != nullptr && gameplay->IsPopulating();
