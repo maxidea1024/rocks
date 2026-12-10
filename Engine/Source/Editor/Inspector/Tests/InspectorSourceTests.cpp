@@ -96,7 +96,7 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
     // Limits는 첫 필드 자리.
     String names(fixture.allocator);
     ChildNames(source, behavior, names);
-    CHECK(names.View() == StringView("Speed,Acceleration,Verbose,Fixed Limit,Limits"));
+    CHECK(names.View() == StringView("Speed,Acceleration,Verbose,Fixed Limit,Limits,Mode"));
     CHECK(Describe(source, source.ChildKey(behavior, 2)).advanced);
     CHECK(!Describe(source, source.ChildKey(behavior, 0)).advanced);
     CHECK(Describe(source, source.ChildKey(behavior, 3)).readOnly);

@@ -227,6 +227,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::mode",
+      "id": "7462b61428524273a10b4620171bb18f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorProbeComponent::notShown",
       "id": "db2ebb42239d471d83e505ee02c95002",
       "aliases": [],
@@ -1036,6 +1043,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::InspectorProbeComponent",
       "id": "97f4ef3da3a8472d98eabe433a014515",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorProbeMode",
+      "id": "924c21a4d0eb4a71b5f37507c8537e2b",
       "aliases": [],
       "retired": false
     },

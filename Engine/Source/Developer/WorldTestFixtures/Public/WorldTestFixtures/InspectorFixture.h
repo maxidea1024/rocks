@@ -30,6 +30,14 @@ struct InspectorProbeTint {
     ROCKS_PROPERTY(Edit) float green = 1.0f;
 };
 
+// enum 값 칸 fixture다(29.5절 — 표시 이름 있는 열거자, 숨김 열거자는 콤보에 없다).
+ROCKS_ENUM()
+enum class InspectorProbeMode : uint8 {
+    Idle = 0,
+    Run ROCKS_ENUMERATOR(DisplayName = "Running") = 1,
+    Debug ROCKS_ENUMERATOR(Hidden) = 2,
+};
+
 // Inspector 행 생성 fixture다(29.5절): 범주·묶음(Behavior|Limits)·PrioritizeCategories(Behavior가
 // 먼저)·HideCategories(Internal)·고급·DisplayOnly·setter 없는 ReadOnly·DisplayAfter·struct
 // 펼침·FlattenStruct·범주 없는 필드(타입 표시 이름 범주)·노출 없는 필드·컨테이너(ST6b3 전에는 행
@@ -55,6 +63,7 @@ public:
     ROCKS_PROPERTY(Edit) String note;
     ROCKS_PROPERTY(Edit) Name tag;
     ROCKS_PROPERTY(Edit, Category = "Behavior") Array<int32> values;
+    ROCKS_PROPERTY(Edit, Category = "Behavior") InspectorProbeMode mode = InspectorProbeMode::Idle;
     ROCKS_PROPERTY() int32 notShown = 0;
 };
 

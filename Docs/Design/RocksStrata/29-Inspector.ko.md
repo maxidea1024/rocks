@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 3(2026-12-11 — ST6b2a 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 4(2026-12-11 — ST6b2b 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -57,6 +57,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 9. **패널.** Inspector 패널은 열린 레벨 문서의 선택을 따르고 레벨이 없으면 빈 문구 "No level is open"(Outliner와 같은 문구 — ShellText), 선택이 없으면 STD108 빈 문구. 잠금(UE 자물쇠 — 선택을 따르지 않음)·여러 Inspector 탭은 ST6d.
 10. **행 순서와 범주(ST6b1 구현).** 스키마 필드는 안정 ID 순이라 선언 순서는 편집 메타 `TypeEditorMeta::fieldOrder`(EditorMetadata 개정 16 — 자기 선언 필드만)로 되살린다. 클래스는 공통 조상부터 기준 타입까지 각 타입 목록을 잇고, 목록에 없는 필드는 그 뒤에 스키마 순서로 둔다. struct 멤버도 그 struct 목록을 따른다. 범주 순서는 `PrioritizeCategories` 목록 먼저, 그 뒤 첫 등장 순서다. 범주가 빈 필드는 그 필드를 선언한 타입의 표시 이름 범주에 둔다(UE `FObjectEditorUtils::GetCategoryFName`과 같다). `FlattenStruct` 멤버는 자기 범주가 있고 struct 표시 이름과 다르면 그 범주, 아니면 바깥 필드 범주에 둔다(EditorMetadata 2.2절). `DisplayAfter`는 같은 범주·같은 부모 안에서만 옮긴다. 고급은 최상위 행만 표시한다(struct 멤버의 고급은 ST6c1 보기 설정과 함께).
 11. **읽기 실패 알림(ST6b1 구현).** 다시 읽기 한 번에 읽지 못한 행을 모아 Warning 하나로 낸다 — "The Inspector could not read {Count} rows of the selection, first {Field} ({Error}); the rows are read-only". 같은 (첫 행, 오류)는 다시 알리지 않는다(행마다 내면 1만 행 선택이 로그를 덮는다). 값 칸 공장(`MakeValueElement`)은 ST6b2까지 `Unsupported`이고 컨테이너 행은 ST6b3에서 만든다.
+12. **값 칸(ST6b2b 구현).** 공장은 함수 포인터 `InspectorValueFactory(const InspectorValueArgs&)`이고 인자는 handle·격자 서술·행 allocator·UI 문맥(`InspectorUiContext` — 셰이퍼·플랫폼·글자 크기 `InspectorValueFontSize`)이다. 기본 공장 18개(bool·숫자 10·String·Name·enum·Text·Guid·AssetId·Digest256). 숫자 끌기는 시작 값으로 끝나면 기록 없이 취소한다(SpinBox Esc도 시작 값으로 끝난다). 글자 상자는 Esc(Cleared)와 처음 글자 그대로 초점 잃음을 쓰지 않는다. `Set`은 모든 대상이 이미 그 값이면 명령을 부르지 않는다(UE도 값이 바뀔 때만 Transaction — 빈 undo가 쌓이지 않는다). 공장 없는 종류(참조·컨테이너 — ST6b3)는 빈 칸 + 종류마다 Warning 한 번이다.
 
 ### 29.5 시험
 
@@ -82,6 +83,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 - struct·컨테이너·범주 복사 붙여넣기(STD117)는 ST6c 뒤.
 - Set 원소·Map 키 편집은 원소 삭제·추가만(키 글자 바꾸기는 후속 — UE도 키 칸이 따로다).
 - 여러 클래스 배치 합치기, 사용자 정의의 자식 행 공장(UE `CustomizeChildren` 전체 — 지금은 머리 행 공장과 멤버 숨김만)은 후속.
+- Text 값 칸은 읽기 전용 글자다(ST6b2b) — 편집은 현지화 키·namespace 문맥(UE `STextPropertyEditableTextBox`)이 필요해 후속. enum 콤보는 대상 값이 다르면 고름 없음(빈 머리)이다 — 머리 글자 "Multiple Values"는 `TextComboBox`에 빈 고름 글자가 생기면 붙인다.
 
 ### 29.8 단계
 
@@ -104,3 +106,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 1 | 2026-12-11 | 설계: 확인한 사실(UE `SDetailsView`·`IPropertyHandle`·Transaction 제목·기본값·사용자 정의 등록·`SActorDetails`, Rocks 격자·편집 명령·경로·편집 메타·기본값·선택), STD107–STD118, 구조·세부·시험·선행 SP-RF9·한계, 단계 ST6b1–ST6e |
 | 2 | 2026-12-11 | ST6b1 구현 기록(29.4절 10·11항): 선언 순서는 기반 변경 `TypeEditorMeta::fieldOrder`(EditorMetadata 개정 16)로, 빈 범주는 선언 타입 표시 이름, `FlattenStruct` 멤버 범주, 읽기 실패 Warning 묶음, 값 칸·컨테이너 행은 ST6b2·ST6b3 |
 | 3 | 2026-12-11 | ST6b2를 ST6b2a(쓰기)·ST6b2b(값 칸 공장)·ST6b2c(보기·패널·다시 읽기)로 나눔. ST6b2a: 쓰기 오류(NotFound·Unsupported·PermissionDenied·Busy·WrongContext)와 명령 결과는 성공 안의 `CommandResult`, Rejected 말고는 쓴 뒤 다시 읽기, 끌기 갱신은 그 행만 다시 읽기 |
+| 4 | 2026-12-11 | ST6b2b 구현 기록(29.4절 12항): 값 칸 공장 형식·기본 공장 18개·끌기 취소·글자 상자 쓰기 조건·같은 값 Set 생략·공장 없는 종류 Warning, 29.7절 Text 편집·enum 다름 머리 글자 후속 |

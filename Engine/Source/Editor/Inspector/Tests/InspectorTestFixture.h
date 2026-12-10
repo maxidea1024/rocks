@@ -4,6 +4,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -11,6 +12,10 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShapeRun.h>
+#include <UiFramework/Text/TextShaper.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
@@ -36,9 +41,9 @@ public:
 // 소멸: 문서 등록 해제 → 편집 명령 → 문서 → World → 등록 순이다.
 struct Fixture {
     Fixture() noexcept
-        : types(allocator), modules(types, allocator), documents(allocator),
+        : types(allocator), modules(types, allocator), names(allocator), documents(allocator),
           commands(allocator, documents) {
-        registered = RegisterWorldTypes(modules).IsOk() &&
+        registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
                      generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
         auto token = RegisterNativeClass<InspectorActor>(types);
         registered = registered && token.IsOk();
@@ -52,6 +57,7 @@ struct Fixture {
         desc.context = {0x494e5350ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = WorldKind::Editor;
+        desc.objects.names = &names;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created) {
             return;
@@ -76,6 +82,7 @@ struct Fixture {
         }
 
         CHECK(modules.Unregister().IsOk());
+        CHECK(names.Shutdown().IsOk());
     }
 
     bool Start() noexcept {
@@ -121,6 +128,8 @@ struct Fixture {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
+    // 대상 Registry의 이름 pool이다(Name 값 칸 — World보다 오래 산다).
+    NamePool names;
     TypeRegistrationToken actorToken;
     bool hasToken = false;
     bool registered = false;
@@ -130,6 +139,59 @@ struct Fixture {
     editor::EditDocuments documents;
     editor::EditCommands commands;
     ObjectHandle lastActor{};
+};
+
+// 시험 셰이퍼다: 코드 포인트마다 폭 InspectorTestGlyphAdvance인 클러스터 하나(값 칸 글자 —
+// 굵기·양식은 무시).
+inline constexpr float InspectorTestGlyphAdvance = 7.0f;
+
+class InspectorTestShaper final : public ui::TextShaper {
+public:
+    explicit InspectorTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> ShapeStyled(ui::TextLabel& label, StringView resolved,
+                             const ui::FontStyle& style) noexcept override {
+        return Shape(label, Text::FromValue(resolved), style.size);
+    }
+
+    Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        auto got = text.TryGetPersistentForm(view);
+        if (!got) {
+            return got;
+        }
+
+        return ShapePlain(label, view.source, size);
+    }
+
+    Result<void> ShapeRuns(Allocator&, ui::TextLabel& label, StringView plain,
+                           Span<const ui::TextShapeRun> runs,
+                           const ui::ParagraphShapeOptions&) noexcept override {
+        return ShapePlain(label, plain, runs.IsEmpty() ? ui::SmallFontSize : runs[0].font.size);
+    }
+
+private:
+    Result<void> ShapePlain(ui::TextLabel& label, StringView plain, float size) noexcept {
+        Array<text::TextCluster> clusters(allocator_);
+        for (usize i = 0; i < plain.ByteCount(); ++i) {
+            const bool continuation = (static_cast<uint8>(plain.Data()[i]) & 0xC0) == 0x80;
+            if (continuation && !clusters.IsEmpty()) {
+                clusters[clusters.Size() - 1].byteEnd = i + 1;
+                continue;
+            }
+
+            if (auto added =
+                    clusters.TryPushBack({.byteEnd = i + 1, .advance = InspectorTestGlyphAdvance});
+                !added) {
+                return added;
+            }
+        }
+
+        return label.SetShapedText(plain, clusters.View(), {}, size + 4, false);
+    }
+
+    Allocator& allocator_;
 };
 
 inline ui::PropertyGridItem Describe(const editor::InspectorSource& source, uint64 key) noexcept {

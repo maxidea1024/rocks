@@ -5,6 +5,7 @@
 #include <Core/Containers/HashSet.h>
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorTargets.h>
+#include <Inspector/InspectorValueEditors.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
@@ -71,6 +72,14 @@ public:
     Result<CommandResult> StepDrag(uint64 key, const FieldValue& value, bool commit) noexcept;
     Result<CommandResult> CancelDrag(uint64 key) noexcept;
 
+    Result<TypeLease> AcquireEnum(uint64 key) const noexcept;
+    Result<Name> MakeName(uint64 key, StringView text) const noexcept;
+    Result<void> NameText(uint64 key, Name name, String& out) const noexcept;
+
+    // 값 칸 공장 등록부와 UI 문맥이다(29장 STD112 — 보기가 준다, null이면 MakeValueElement가
+    // NotReady). 등록부는 원본보다 오래 산다.
+    void SetValueEditors(const InspectorValueEditors* editors, InspectorUiContext context) noexcept;
+
     // 진행 중인 끌기의 행 키다(없으면 0).
     uint64 DragKey() const noexcept {
         return dragKey_;
@@ -87,7 +96,8 @@ public:
     uint32 ChildCount(uint64 parent) const noexcept override;
     uint64 ChildKey(uint64 parent, uint32 index) const noexcept override;
     bool Describe(uint64 key, ui::PropertyGridItem& out) const noexcept override;
-    // 값 칸 공장은 ST6b2(값 칸 등록부)가 채운다. 지금은 Unsupported다.
+    // 값 칸은 등록부 공장이 만든다(struct 행은 struct 공장, 없으면 빈 칸 — 29장 STD112). 오류:
+    // 등록부 없음 NotReady, 없는 키 NotFound, 범주·묶음 행 Unsupported, 공장 오류.
     Result<SharedPtr<ui::Element>> MakeValueElement(const ui::PropertyGridItem& item,
                                                     Allocator& allocator) noexcept override;
 
@@ -119,6 +129,10 @@ private:
     // 진행 중인 끌기의 행 키와 명령 끌기 번호다(없으면 0).
     uint64 dragKey_ = 0;
     uint64 dragTransaction_ = 0;
+    const InspectorValueEditors* editors_ = nullptr;
+    InspectorUiContext ui_{};
+    // 공장이 없다고 알린 값 종류다(종류마다 Warning 한 번).
+    HashSet<uint32> warnedKinds_;
     Array<ObjectHandle> targets_;
     TypeLease base_;
     InspectorTable table_;

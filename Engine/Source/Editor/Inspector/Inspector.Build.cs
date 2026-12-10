@@ -14,9 +14,10 @@ public sealed class Inspector : EngineModuleRules
     // Loaded after the shell module, like the other editor feature modules (Docs/Design/RocksStrata section 6.3 step 4).
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // Public: the targets name a document and the field handle carries reflection values and paths; the source implements the property grid source.
-    protected override string[] PublicDependencies => ["Core", "EditorBackend", "ObjectRuntime", "MetaSchema", "ToolElements"];
+    // Public: the targets name a document and the field handle carries reflection values and paths; the source implements the property grid source;
+    // the value editor registry hands factories the UI context (UiCore styles, UiFramework platform).
+    protected override string[] PublicDependencies => ["Core", "EditorBackend", "ObjectRuntime", "MetaSchema", "ToolElements", "UiFramework", "UiCore"];
 
-    // UiFramework and UiCore: the grid elements. ModuleLoader: the module entry.
-    protected override string[] PrivateDependencies => ["UiFramework", "UiCore", "ModuleLoader"];
+    // Localization: the value editor texts. ModuleLoader: the module entry.
+    protected override string[] PrivateDependencies => ["Localization", "ModuleLoader"];
 }
