@@ -157,24 +157,64 @@ ObjectHandle PhysicsConstraintComponent::ResolveTarget(ConstraintFrame frame) no
 }
 
 void PhysicsConstraintComponent::SetConstrainedComponents(ObjectHandle component1,
-                                                          ObjectHandle component2) noexcept {
-    // UE SetConstrainedComponents: null이 아닌 쪽만 덮어쓴다(이름은 그대로 — 36.8절 12항).
+                                                          rocks::Name bone1,
+                                                          ObjectHandle component2,
+                                                          rocks::Name bone2) noexcept {
+    // UE SetConstrainedComponents: null이 아닌 쪽만 덮어쓴다(컴포넌트 이름은 그대로 — 36.8절
+    // 12항, 뼈 이름은 UE처럼 바꾼다).
     const ObjectHandle components[TargetCount] = {component1, component2};
+    rocks::Name* const bones[TargetCount] = {&constraintBone1_, &constraintBone2_};
+    const rocks::Name names[TargetCount] = {bone1, bone2};
     for (uint32 slot = 0; slot < TargetCount; ++slot) {
         if (components[slot].IsNull()) {
             continue;
         }
 
         overrideComponents_[slot] = components[slot];
+        *bones[slot] = names[slot];
     }
 
     InitComponentConstraint();
 }
 
 void PhysicsConstraintComponent::GetConstrainedComponents(ObjectHandle& component1,
-                                                          ObjectHandle& component2) noexcept {
+                                                          rocks::Name& bone1,
+                                                          ObjectHandle& component2,
+                                                          rocks::Name& bone2) noexcept {
     component1 = HasWorld() ? ResolveTarget(ConstraintFrame::Child) : ObjectHandle{};
     component2 = HasWorld() ? ResolveTarget(ConstraintFrame::Parent) : ObjectHandle{};
+    bone1 = constraintBone1_;
+    bone2 = constraintBone2_;
+}
+
+PhysicsBodyHandle PhysicsConstraintComponent::TargetBody(ObjectHandle target,
+                                                         uint32 slot) noexcept {
+    // UE GetBodyInstance(ConstraintBone): skeletal은 그 뼈 body(None이면 루트 body), 다른
+    // Primitive는 이름과 상관없이 자기 body(weld면 weld 루트 — UE GetBodyInstance(bGetWelded))다.
+    World& world = GetWorld();
+    const rocks::Name bone = slot == ChildSlot ? constraintBone1_ : constraintBone2_;
+    PhysicsBodyHandle root;
+    auto body = world.With<PrimitiveComponent>(target, [&](PrimitiveComponent& value) noexcept {
+        root = value.GetBodyHandle(rocks::Name());
+        return value.GetBodyHandle(bone);
+    });
+    if (!body) {
+        return {};
+    }
+
+    // 루트 body는 있는데 뼈 body가 없으면 이름이 틀렸거나 그 뼈에 body가 없다(36.8절 11항).
+    if (body.Value().IsNull() && !root.IsNull() && !bone.IsNone() && !boneWarned_[slot]) {
+        boneWarned_[slot] = true;
+        NamePool* pool = world.Objects().Names();
+        auto lease = pool != nullptr ? pool->Acquire(bone)
+                                     : Result<NameLease>::Failure(ErrorCode::Unsupported);
+        Log::Warning(LogWorld,
+                     "Constraint component #{Slot} waits for a body of bone '{Bone}' on its "
+                     "target: the bone has no body",
+                     Handle().slot, lease ? lease.Value().View() : StringView("?"));
+    }
+
+    return body.Value();
 }
 
 // --- 수명 ---
@@ -185,6 +225,7 @@ void PhysicsConstraintComponent::InitComponentConstraint() noexcept {
     brokenLocal_ = false;
     physicsBroken_ = false;
     framesValid_ = false;
+    boneWarned_[ChildSlot] = boneWarned_[ParentSlot] = false;
     if (!IsRegistered() || GetWorld().GetPhysicsScene() == nullptr) {
         return;
     }
@@ -243,14 +284,13 @@ bool PhysicsConstraintComponent::UpdateConstraintFrames(ObjectHandle child,
             continue;
         }
 
-        // weld된 대상은 weld 루트 body 공간이다(UE GetBodyInstance(bGetWelded)).
-        auto body = world.With<PrimitiveComponent>(
-            bodies[slot], [](PrimitiveComponent& value) noexcept { return value.PhysicsBody(); });
-        if (!body || body.Value().IsNull()) {
+        // weld된 대상은 weld 루트 body, 뼈 대상은 그 뼈 body 공간이다(36.8절 11항).
+        const PhysicsBodyHandle body = TargetBody(bodies[slot], slot);
+        if (body.IsNull()) {
             return false;
         }
 
-        auto pose = scene->ReadKinematics(body.Value());
+        auto pose = scene->ReadKinematics(body);
         if (!pose) {
             Log::Warning(LogWorld,
                          "Constraint component #{Slot} could not read its target body pose: "
@@ -291,14 +331,11 @@ void PhysicsConstraintComponent::TryCreate() noexcept {
             continue;
         }
 
-        auto body = world.With<PrimitiveComponent>(
-            targets[slot], [](PrimitiveComponent& value) noexcept { return value.PhysicsBody(); });
         // 36.8절 9항: 대상 컴포넌트에 body가 아직 없으면 Created를 기다린다.
-        if (!body || body.Value().IsNull()) {
+        bodies[slot] = TargetBody(targets[slot], slot);
+        if (bodies[slot].IsNull()) {
             return;
         }
-
-        bodies[slot] = body.Value();
     }
 
     if (!framesValid_ && !UpdateConstraintFrames(child, parent)) {

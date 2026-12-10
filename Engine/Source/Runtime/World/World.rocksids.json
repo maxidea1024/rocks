@@ -1599,6 +1599,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintBone1_",
+      "id": "4d0c658c9c474bbdafbd9fcad0bba284",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintBone2_",
+      "id": "bedc76382406434b8775889c8537e5a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PhysicsConstraintComponent::constraintBreak_",
       "id": "f547be13fd6444239aae617920cbeba1",
       "aliases": [],
