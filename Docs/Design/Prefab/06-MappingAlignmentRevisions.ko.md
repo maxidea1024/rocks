@@ -97,6 +97,7 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 5(2026-11-20): [레벨 스크립트](../LevelScript.ko.md) 확정에 맞춰 D22(레벨에 저장하는 참조가 펼친 노드를 가리킬 때 — LD17)를 더하고 3.6절에 배치 노드 참조 표, 3.11절에 `PrefabPlacementReferenceOrphaned`와 `PrefabUnsaveableNode`의 LevelScript 원인, 1.3절에 LevelScript 비범위(prefab·Level Instance 불가, Level Instance 도입 때 재검토), 7절 Level 행을 고쳤다.
 - 개정 40(2026-12-10): PF6 구현 명세(15절 — 12-Pf6NestingVariant). 3.1·3.4·3.6·3.8·3.10절과 달라진 점은 15.10절(중첩 = 배치 기록, 주소 접기, 본문 행, 합성 앵커, 추가 중첩은 원형 저장물만, 분할은 PF8).
 - 개정 42(2026-12-10): PF6a 구현 반영(15.12절 — 헤더 구조, NestedInstance 추가 노드는 값·key·Object 부모 대상이 아님, `ValidatePrefabComposition` 진단, `HashPrefabOverrideSet`·`PrefabCompositionView` 해시 API).
+- 개정 46(2026-12-10): PF6c 상세(15.16절 — 집합 나누기 대신 층 묶음 plan, 적용은 Commit 전·다시 매기기는 Commit 뒤 묶음 후위, 임시 Registry는 입력 Name pool, frame 겹침 검사, `EncodePrefabNodes`·`clearUnmatched`, 조회 길 `GetPrefabArchetype(sources)`, 단계 PF6c1–3).
 - 개정 45(2026-12-10): PF6b 구현 리뷰 반영(15.15절 — 메모 어긋남은 모두 조용히 버림·지역 사본, 공급별 메모 대조 `memoRevisionsMayChange`(게임 거짓), 성공은 뿌리 실패 로그 기록을 지움, visit 실패 asset 채움, 시험 둘 더함).
 - 개정 44(2026-12-10): PF6b 구현·리뷰 반영(15.14절 — 키 메모는 구성·의존별 판정 자료·contentRevision을 담고 쓸 때 대조, 2단계 contentRevision 대조와 한 번 다시 걷기, 공급 실패 분류, 로그 기록 (뿌리, 코드, related), PF6a 남은 권장 셋, 시험 일곱).
 - 개정 43(2026-12-10): PF6b 상세(15.13절 — 공급은 빌린 동안 visit, 머리 걷기 → 입력 모으기 두 단계, 키 메모·로그 기록은 캐시, 조회 길 변경은 PF6c).
