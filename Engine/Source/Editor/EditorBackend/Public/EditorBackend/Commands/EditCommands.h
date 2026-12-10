@@ -45,12 +45,14 @@ public:
     // Transaction 안에 중첩된 범위(깊이 2 이상)는 취소할 수 없다 — TransactionMismatch.
     CommandResult CancelTransaction(const CommandHeader& header) noexcept;
 
-    // targets의 path를 value로 쓴다(EditField — kind Committed, 자기 범위 "Set Property"). 18.6절
-    // 1–8단계를 모두 본다. Conflict면 conflictValues(주면)에 대상 순서로 지금 값을 채운다. 일부
-    // 대상만 쓰였으면 Failed이고 outcome이 대상별 수를 알린다.
+    // targets의 path를 value로 쓴다(EditField — kind Committed). 18.6절 1–8단계를 모두 본다.
+    // Conflict면 conflictValues(주면)에 대상 순서로 지금 값을 채운다. 일부 대상만 쓰였으면
+    // Failed이고 outcome이 대상별 수를 알린다. title은 자기 범위 제목이다(비면 "Set Property" —
+    // Inspector는 "Edit {Name}", Docs/Design/RocksStrata 29장 STD110. 복사해 둔다).
     CommandResult SetProperty(const CommandHeader& header, Span<const ObjectHandle> targets,
                               PropertyPath path, const FieldValue& value,
-                              Array<FieldValue>* conflictValues = nullptr) noexcept;
+                              Array<FieldValue>* conflictValues = nullptr,
+                              StringView title = {}) noexcept;
 
     // 기록부 Undo·Redo다(revision을 검사한다). 되돌릴 것이 없거나 적용이 실패하면 Failed(그
     // 오류)다. 첫 단계를 쓴 뒤의 실패(구조 단계를 되쓰지 못함 — 그 오류, 대상별 실패 — 첫 오류)도
@@ -66,9 +68,10 @@ public:
     // 끌기를 시작한다(18.6절 명령 표 — 기록부 토큰을 열고 InteractiveEdit::Begin). 결과의
     // transactionId가 끌기 번호다(뒤 Update·Commit·Cancel의 header.transactionId). 끝날 때까지 그
     // Registry의 다른 명령은 Busy다(끌기 자신의 Update·Commit·Cancel은 빠진다). 값은 보지 않고
-    // 18.6절 1–6단계(필드 몫)·8단계(revision)를 본다. targets·path는 복사해 둔다.
+    // 18.6절 1–6단계(필드 몫)·8단계(revision)를 본다. targets·path는 복사해 둔다. title은 토큰
+    // 제목이다(비면 "Set Property" — SetProperty와 같다).
     CommandResult BeginInteractive(const CommandHeader& header, Span<const ObjectHandle> targets,
-                                   PropertyPath path) noexcept;
+                                   PropertyPath path, StringView title = {}) noexcept;
 
     // 끌기 중의 값을 쓴다(kind Interactive — 기록은 Commit 때 하나). 값마다 형식·범위를 다시 본다
     // (사용자 출처는 자른다). 거부된 갱신은 Rejected이고 끌기는 계속된다. revision은 검사하지
