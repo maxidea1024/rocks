@@ -400,6 +400,8 @@ public:
 
     // body 번호 없음 표지다(UE INDEX_NONE).
     static constexpr int32 NoPhysicsBody = -1;
+    // constraint 번호 없음 표지다(UE INDEX_NONE).
+    static constexpr int32 NoConstraintIndex = -1;
 
     // physics asset body 순 handle이다(물리 상태가 없으면 빈다). 뼈가 없거나 형상이 없어 만들지
     // 않은 body는 빈 handle이다.
@@ -585,7 +587,7 @@ public:
     //   }
 
     // joint 이름 constraint 번호다(UE FindConstraintIndex — physics asset 사본에서 찾으므로 물리
-    // 상태가 없어도 된다). 없거나 사본이 없으면 -1이다.
+    // 상태가 없어도 된다). 없거나 사본이 없으면 NoConstraintIndex다.
     int32 FindConstraintIndex(Name joint) const noexcept;
 
     // index constraint의 자식 뼈 이름이다(UE FindConstraintBoneName). 범위 밖이면 None이다.
@@ -800,10 +802,10 @@ protected:
     // SetPhysMaterialOverride → UpdatePhysicalMaterials — PH9d3b).
     void OnBodyMaterialRefreshed() noexcept override;
     // weld 루트 찾기는 여기서 멈춘다(UE GetRootWelded — skeletal GetBodyInstance(socket)). socket을
-    // 뼈 이름, 없으면 메시 socket의 뼈로 풀고 그 body handle을 boneBody에 쓴다. 뼈 body 칸은
-    // 있는데 handle이 비었으면(UE 무효 body) 거짓이다(PH9d3c).
-    bool StopsWeldRootSearch(StringView socket,
-                             PhysicsBodyHandle& boneBody) const noexcept override;
+    // 뼈 이름, 없으면 메시 socket의 뼈로 풀고 그 body handle과 시뮬레이션 여부를 쓴다. 뼈 body
+    // 칸은 있는데 handle이 비었으면(UE 무효 body) 거짓이다(PH9d3c).
+    bool StopsWeldRootSearch(StringView socket, PhysicsBodyHandle& boneBody,
+                             bool& boneSimulating) const noexcept override;
 
 private:
     // ForEachBodyBelow의 판정 값이다.

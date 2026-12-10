@@ -1231,13 +1231,15 @@ protected:
 
     // weld 루트 찾기(WeldToImplementation)가 이 컴포넌트에서 멈추는지다(UE GetRootWelded의
     // GetBodyInstance(socket) 판정 — PhysicsModule 9.5절 PH9d3c). socket은 아래 컴포넌트가 이
-    // 컴포넌트에 붙은 socket이다. 멈추면 boneBody에 socket 자리 body(없으면 빈 handle)를 쓰고,
-    // 찾기는 weld하지 않는다. 기본은 거짓이다(자기 body가 없거나 weld면 지나친다). 뼈마다 body를
-    // 가진 파생(SkeletalMeshComponent)이 재정의한다.
-    virtual bool StopsWeldRootSearch(StringView socket,
-                                     PhysicsBodyHandle& boneBody) const noexcept {
+    // 컴포넌트에 붙은 socket이다. 멈추면 boneBody에 socket 자리 body(없으면 빈 handle)를,
+    // boneSimulating에 그 body가 시뮬레이션 중인지(UE IsSimulatingPhysics(bone))를 쓰고, 찾기는
+    // weld하지 않는다. 기본은 거짓이다(자기 body가 없거나 weld면 지나친다). 뼈마다 body를 가진
+    // 파생(SkeletalMeshComponent)이 재정의한다.
+    virtual bool StopsWeldRootSearch(StringView socket, PhysicsBodyHandle& boneBody,
+                                     bool& boneSimulating) const noexcept {
         (void)socket;
         (void)boneBody;
+        (void)boneSimulating;
         return false;
     }
 

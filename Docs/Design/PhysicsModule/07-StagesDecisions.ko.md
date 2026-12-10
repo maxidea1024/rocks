@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 62(2026-12-10): PH9d3c 리뷰 반영(9.5절 9 — weld 루트의 kinematic 뼈 body는 UE처럼 자식 시뮬레이션 끔·경고 없음, 끊기 drive 조건은 UE `angularMode`별 표지, `SetAngularLimits`는 장면 먼저·거부면 무변경, `NoConstraintIndex`, 시험 보강).
 - 개정 61(2026-12-10): PH9d3c 완료(9.5절 9 — skeletal constraint 찾기·각 읽기·각 한계·끊기·프로필·`constraintBroken`, instance 프로필 값 `constraintValues_`·`GetConstraintInstanceValues`, weld 루트 찾기는 UE처럼 skeletal에서 멈춤 — `StopsWeldRootSearch`·Warning `WeldToBoneBodyUnsupported`, 9.8절 weld 루트·각 한계 행).
 - 개정 60(2026-12-10): PH9d3b 리뷰 반영(9.5절 — `GetBodyInstanceSettings`, 읽기 실패 Warning, `SetAllBodiesCollisionObjectType` 두지 않음, 통지 AND 문구, 9.8절 재질 override 질량).
 - 개정 59(2026-12-10): PH9d3b 완료(9.5절 — skeletal 일괄 API, 충돌 통지·충돌 값 바뀜·재질 override의 모든 body 경로 `PushBodyCollision`·`OnBodyMaterialRefreshed`, 깨움 이벤트는 UE 5.8처럼 body마다 루트 body 값으로 거름, 9.8절 모든 body 자세 입력).

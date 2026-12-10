@@ -117,6 +117,7 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
     BodyMotion rootMotion = BodyMotion::Static;
     bool stoppedAtBoneBodies = false;
     PhysicsBodyHandle boneBody;
+    bool boneSimulating = false;
     StringView socket = AttachSocketName();
     ObjectHandle current = parent;
     while (!current.IsNull()) {
@@ -127,7 +128,7 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
         (void)world.With<PrimitiveComponent>(current, [&](PrimitiveComponent& component) noexcept {
             primitive = true;
             root = current;
-            if (component.StopsWeldRootSearch(socket, boneBody)) {
+            if (component.StopsWeldRootSearch(socket, boneBody, boneSimulating)) {
                 stoppedAtBoneBodies = true;
                 return;
             }
@@ -148,9 +149,21 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
     }
 
     if (stoppedAtBoneBodies) {
-        // UE는 뼈 body가 있으면 거기에 합친다. Rocks는 뼈 body weld가 아직 없어 자기 body로 남는다
-        // (9.8절). 뼈 body가 없으면 UE도 합치지 않는다.
-        if (!boneBody.IsNull()) {
+        // 뼈 body가 없으면 UE도 합치지 않는다.
+        if (boneBody.IsNull()) {
+            return false;
+        }
+
+        // 뼈 body가 시뮬레이션하지 않으면 UE도 합치지 않고 자기도 시뮬레이션을 끈다(아래 루트
+        // 규칙과 같다 — UE WeldToImplementation IsSimulatingPhysics(BoneName)).
+        if (!boneSimulating && !weldToKinematicParent) {
+            SetSimulatePhysics(false);
+            return false;
+        }
+
+        // UE는 시뮬레이션 뼈 body에 합친다. Rocks는 뼈 body weld가 아직 없어 자기 body로 남는다
+        // (9.8절).
+        {
             LogContextScope context("World", world.Name());
             Log::Warning(LogWorld,
                          "Primitive component #{Slot} keeps its own body: welding to ragdoll bone "

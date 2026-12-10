@@ -37,9 +37,22 @@ constexpr double LockedSlack = 1.0;
 constexpr double FreeTurn = 5.0;
 // 섞기 무게 시험 값이다.
 constexpr float HalfWeight = 0.5f;
-// 끊기 충격량(kg·cm/s)과 상대 허용 오차다.
+// 끊기 충격량(kg·cm/s)·작용점의 질량 중심 밖 거리(cm)와 상대 허용 오차다.
 constexpr double BreakImpulse = 1.0;
+constexpr double ImpulseOffset = 1.0;
 constexpr double SpeedTolerance = 0.02;
+// 끊기 drive 효과 시험: hand twist 속도 drive 목표(rev/s)·감쇠, 프레임 수와 drive가 돌리는
+// 각(도)이다.
+constexpr double DriveRevolutions = 0.5;
+constexpr double DriveDamping = 100.0;
+constexpr int DriveFrames = 20;
+constexpr double DrivenTurn = 10.0;
+// 선형 한계 scale 시험: 컴포넌트 scale, arm을 미는 속도(cm/s)와 프레임 수, 한계 판정 여유(배)다.
+constexpr double MeshScale = 2.0;
+constexpr double PushSpeed = 100.0;
+constexpr int PushFrames = 30;
+constexpr double ScaledLimitLow = 1.5;
+constexpr double ScaledLimitHigh = 2.5;
 // stiff 프로필의 선형 한계(cm)와 물리 끊김 문턱(아주 작음 — 매단 무게로 곧 끊긴다)이다.
 constexpr double StiffLinearLimit = 3.0;
 constexpr double TinyBreakThreshold = 1.0e-3;
@@ -53,6 +66,10 @@ constexpr double WeldBoxHalf = 1.0;
 struct Counts {
     static inline int broken = 0;
     static inline int brokenIndex = -1;
+    // 재진입 시험: 처리기가 컴포넌트를 부를 World와 끊을 joint, 불렀는지다.
+    static inline World* world = nullptr;
+    static inline Name joint;
+    static inline bool reentered = false;
 };
 
 bool NearAngle(double value, double expected) noexcept {
@@ -68,33 +85,9 @@ PhysicsBodyHandle BodyOf(Ragdoll& rig, ObjectHandle mesh, int32 body) noexcept {
     return handle;
 }
 
-// constraint 둘(arm → root, hand → arm)의 사본이다. hand constraint 기본 값은 선형 X 속도·twist
-// 위치·Slerp 위치 drive를 켠다. arm constraint에 프로필 "stiff"(각 모두 Locked, 선형 X Limited)를
-// 둔다.
-SharedPtr<PhysicsAssetShared> ChainPhysics(Ragdoll& rig) noexcept {
-    SharedPtr<PhysicsAssetShared> physics = rig.MakeMutablePhysics();
-    if (!physics) {
-        return {};
-    }
-
-    auto added = physics->constraints.TryEmplaceBack(rig.fixture.allocator);
-    if (!added) {
-        return {};
-    }
-
-    PhysicsAssetConstraint& hand = *added.Value();
-    hand.jointName = rig.assets.Intern("hand");
-    hand.childBone = hand.jointName;
-    hand.parentBone = rig.assets.Intern("arm");
-    hand.parentFrame.translation = Vec3d(BoneSpacing, 0.0, 0.0);
-    hand.defaults.drives.linearX.velocityDrive = true;
-    hand.defaults.drives.twist.positionDrive = true;
-    hand.defaults.drives.slerp.positionDrive = true;
-    if (!physics->constraintIndices.Insert(hand.jointName, 1)) {
-        return {};
-    }
-
-    PhysicsAssetConstraint& arm = physics->constraints[0];
+// arm constraint(번호 0)에 프로필 "stiff"(각 모두 Locked, 선형 X Limited)를 둔다.
+bool AddStiffProfile(Ragdoll& rig, PhysicsAssetShared& physics) noexcept {
+    PhysicsAssetConstraint& arm = physics.constraints[0];
     ConstraintProfile stiff;
     stiff.profileName = rig.assets.Intern("stiff");
     stiff.values = arm.defaults;
@@ -103,10 +96,40 @@ SharedPtr<PhysicsAssetShared> ChainPhysics(Ragdoll& rig) noexcept {
     stiff.values.limits.twist = ConstraintMotion::Locked;
     stiff.values.limits.linearX = ConstraintMotion::Limited;
     stiff.values.limits.linearLimit = StiffLinearLimit;
-    if (!arm.profiles.TryPushBack(stiff)) {
+    return arm.profiles.TryPushBack(stiff).IsOk();
+}
+
+// hand → arm constraint(번호 1)를 더하고 그 기본 값을 돌려준다(실패면 null).
+ConstraintProfileValues* AddHandConstraint(Ragdoll& rig, PhysicsAssetShared& physics) noexcept {
+    auto added = physics.constraints.TryEmplaceBack(rig.fixture.allocator);
+    if (!added) {
+        return nullptr;
+    }
+
+    PhysicsAssetConstraint& hand = *added.Value();
+    hand.jointName = rig.assets.Intern("hand");
+    hand.childBone = hand.jointName;
+    hand.parentBone = rig.assets.Intern("arm");
+    hand.parentFrame.translation = Vec3d(BoneSpacing, 0.0, 0.0);
+    return physics.constraintIndices.Insert(hand.jointName, 1) ? &hand.defaults : nullptr;
+}
+
+// constraint 둘(arm → root, hand → arm)의 사본이다. hand constraint 기본 값은 선형 X 속도·twist
+// 위치·Slerp 위치 drive를 켠다(Slerp 모드). arm constraint에 프로필 "stiff"를 둔다.
+SharedPtr<PhysicsAssetShared> ChainPhysics(Ragdoll& rig) noexcept {
+    SharedPtr<PhysicsAssetShared> physics = rig.MakeMutablePhysics();
+    if (!physics) {
         return {};
     }
 
+    ConstraintProfileValues* hand = AddHandConstraint(rig, *physics);
+    if (hand == nullptr || !AddStiffProfile(rig, *physics)) {
+        return {};
+    }
+
+    hand->drives.linearX.velocityDrive = true;
+    hand->drives.twist.positionDrive = true;
+    hand->drives.slerp.positionDrive = true;
     return physics;
 }
 
@@ -185,7 +208,8 @@ TEST(SkeletalPhysics_ConstraintFindWithoutPhysicsState) {
         REQUIRE(component.PhysicsConstraints().IsEmpty());
         CHECK(component.FindConstraintIndex(arm) == 0);
         CHECK(component.FindConstraintIndex(hand) == 1);
-        CHECK(component.FindConstraintIndex(rig.assets.Intern("nobody")) == -1);
+        CHECK(component.FindConstraintIndex(rig.assets.Intern("nobody")) ==
+              SkeletalMeshComponent::NoConstraintIndex);
         CHECK(component.FindConstraintBoneName(0) == arm);
         CHECK(component.FindConstraintBoneName(1) == hand);
         CHECK(component.FindConstraintBoneName(2).IsNone());
@@ -286,22 +310,18 @@ TEST(SkeletalPhysics_ConstraintAngularLimits) {
 }
 
 // 끊기: 장면 constraint를 지우고, 자식 뼈 아래 body(hand Kinematic)를 시뮬레이션으로 켜고, 그 body
-// 뼈 constraint의 선형·twist drive를 끈다(Slerp는 그대로 — UE). joint 뼈 body에 충격량을 주고
-// 이벤트는 없다. 두 번째 끊기는 무동작이다.
+// 뼈 constraint의 선형·twist drive를 끈다(Slerp 모드의 slerp는 그대로 — UE). 이벤트는 없다.
 TEST(SkeletalPhysics_ConstraintBreak) {
     Ragdoll rig;
     REQUIRE(rig.ready);
     Counts::broken = 0;
     const ObjectHandle mesh = SpawnChain(rig);
     REQUIRE(!mesh.IsNull());
-    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
     const Name armName = rig.assets.Intern("arm");
-    const double armMass = rig.Read(arm).mass;
-    REQUIRE(armMass > 0.0);
     rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
         CHECK(!component.IsBodySimulating(HandBody));
         CHECK(!component.IsBodySimulating(RootBody));
-        component.BreakConstraint(Vec3d(0.0, 0.0, BreakImpulse), rig.Read(arm).location, armName);
+        component.BreakConstraint(Vec3d::Zero(), Vec3d::Zero(), armName);
         CHECK(component.PhysicsConstraints()[0].IsNull());
         CHECK(!component.PhysicsConstraints()[1].IsNull());
         CHECK(component.IsBodySimulating(ArmBody));
@@ -321,25 +341,86 @@ TEST(SkeletalPhysics_ConstraintBreak) {
         CHECK(component.GetCurrentJointAngles(armName, swing1, twist, swing2));
         CHECK(swing1 == 0.0f && twist == 0.0f && swing2 == 0.0f);
     });
-    // 끊긴 뒤 hand도 Dynamic이고 hand constraint로 arm에 묶여 있어 충격량은 둘이 나눠 갖는다(z
-    // 운동량 합 = 충격량).
-    const PhysicsBodyHandle hand = BodyOf(rig, mesh, HandBody);
-    const auto momentum = [&]() noexcept {
-        const BodyKinematics armState = rig.Read(arm);
-        const BodyKinematics handState = rig.Read(hand);
-        return armState.mass * armState.linearVelocity.z +
-               handState.mass * handState.linearVelocity.z;
-    };
     rig.Frames(1);
-    CHECK(math::Abs(momentum() - BreakImpulse) <= BreakImpulse * SpeedTolerance);
-    CHECK(rig.Read(arm).linearVelocity.z > 0.0);
+    CHECK(Counts::broken == 0);
+}
 
+// 끊기 충격량은 joint 이름 뼈 body(arm)의 작용점에 준다: 질량 중심 밖이면 각속도도 생긴다. 끊긴
+// 사슬 아래 hand(이제 Dynamic, arm과 묶이지 않음)는 받지 않는다. 두 번째 끊기는 무동작이다.
+TEST(SkeletalPhysics_ConstraintBreakImpulse) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.Spawn(
+        [](SkeletalMeshComponent& component) noexcept { component.SetEnableGravity(false); });
+    REQUIRE(!mesh.IsNull());
+    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
+    const PhysicsBodyHandle hand = BodyOf(rig, mesh, HandBody);
+    const Name armName = rig.assets.Intern("arm");
+    const BodyKinematics start = rig.Read(arm);
+    REQUIRE(start.mass > 0.0);
+    const Vec3d point = start.centerOfMass + Vec3d(0.0, ImpulseOffset, 0.0);
     rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
-        component.BreakConstraint(Vec3d(0.0, 0.0, BreakImpulse), rig.Read(arm).location, armName);
+        component.BreakConstraint(Vec3d(0.0, 0.0, BreakImpulse), point, armName);
     });
     rig.Frames(1);
-    CHECK(math::Abs(momentum() - BreakImpulse) <= BreakImpulse * SpeedTolerance);
-    CHECK(Counts::broken == 0);
+    const BodyKinematics kicked = rig.Read(arm);
+    const double expected = BreakImpulse / start.mass;
+    CHECK(math::Abs(kicked.linearVelocity.z - expected) <= expected * SpeedTolerance);
+    // 작용점이 +Y로 비켜 있어 +Z 충격량은 +X 축 회전을 낸다(r × J).
+    CHECK(kicked.angularVelocityRadians.x > 0.0);
+    CHECK(rig.Read(hand).linearVelocity.Length() <= expected * SpeedTolerance);
+
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        component.BreakConstraint(Vec3d(0.0, 0.0, BreakImpulse), point, armName);
+    });
+    rig.Frames(1);
+    CHECK(math::Abs(rig.Read(arm).linearVelocity.z - kicked.linearVelocity.z) <=
+          expected * SpeedTolerance);
+}
+
+// 끊기가 끈 drive는 장면에도 들어간다: hand constraint의 twist 속도 drive(TwistAndSwing)는 끊지
+// 않고 모두 시뮬레이션하면 hand를 arm에 대해 돌리고, arm constraint를 끊으면 꺼져 돌리지 않는다.
+TEST(SkeletalPhysics_ConstraintBreakDisablesDrives) {
+    const auto measure = [](bool breakArm, double& turn) noexcept {
+        Ragdoll rig;
+        REQUIRE(rig.ready);
+        SharedPtr<PhysicsAssetShared> physics = rig.MakeMutablePhysics();
+        REQUIRE(physics);
+        ConstraintProfileValues* hand = AddHandConstraint(rig, *physics);
+        REQUIRE(hand != nullptr);
+        hand->drives.angularMode = AngularDriveMode::TwistAndSwing;
+        hand->drives.twist.velocityDrive = true;
+        hand->drives.twist.damping = DriveDamping;
+        hand->drives.angularVelocityTarget = Vec3d(DriveRevolutions, 0.0, 0.0);
+        const ObjectHandle mesh = rig.Spawn(
+            [](SkeletalMeshComponent& component) noexcept { component.SetEnableGravity(false); },
+            SharedPtr<const PhysicsAssetShared>(Move(physics)));
+        REQUIRE(!mesh.IsNull());
+        const Name handName = rig.assets.Intern("hand");
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            if (breakArm) {
+                component.BreakConstraint(Vec3d::Zero(), Vec3d::Zero(), rig.assets.Intern("arm"));
+                CHECK(!component.GetConstraintInstanceValues(1)->drives.twist.velocityDrive);
+            } else {
+                component.SetAllBodiesSimulatePhysics(true);
+            }
+        });
+        rig.Frames(DriveFrames);
+        float swing1 = 0.0f;
+        float twist = 0.0f;
+        float swing2 = 0.0f;
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            CHECK(component.GetCurrentJointAngles(handName, swing1, twist, swing2));
+        });
+        turn = math::Abs(static_cast<double>(twist));
+    };
+
+    double driven = 0.0;
+    double broken = 0.0;
+    measure(false, driven);
+    measure(true, broken);
+    CHECK(driven > DrivenTurn);
+    CHECK(broken < LockedSlack);
 }
 
 // 프로필: None이면 기본 값, 이름이 있으면 그 값, 없으면 defaultIfNotFound일 때만 기본 값이다.
@@ -382,6 +463,35 @@ TEST(SkeletalPhysics_ConstraintProfiles) {
     CHECK(SpinTwist(rig, mesh, arm) < LockedSlack);
 }
 
+// 프로필 선형 한계에는 생성 scale(컴포넌트 scale 절대 최소)을 곱해 넣는다: scale 2 메시에서 stiff
+// 프로필(선형 X 한계 3 cm)은 arm을 부모 frame에서 6 cm까지만 보낸다(곱하지 않으면 3, 두 번이면 12).
+TEST(SkeletalPhysics_ConstraintProfileLinearScale) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    SharedPtr<PhysicsAssetShared> physics = rig.MakeMutablePhysics();
+    REQUIRE(physics);
+    REQUIRE(AddStiffProfile(rig, *physics));
+    const ObjectHandle mesh = rig.Spawn(
+        [](SkeletalMeshComponent& component) noexcept {
+            component.SetEnableGravity(false);
+            CHECK(component.SetRelativeScale(Vec3d(MeshScale, MeshScale, MeshScale)));
+        },
+        SharedPtr<const PhysicsAssetShared>(Move(physics)));
+    REQUIRE(!mesh.IsNull());
+    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
+    const double rest = rig.Read(arm).location.x;
+    CHECK(math::Abs(rest - BoneSpacing * MeshScale) <= SpeedTolerance);
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        component.SetConstraintProfile(rig.assets.Intern("arm"), rig.assets.Intern("stiff"));
+        CHECK(component.GetConstraintInstanceValues(0)->limits.linearLimit == StiffLinearLimit);
+    });
+    rig.Scene().SetBodyLinearVelocity(arm, Vec3d(PushSpeed, 0.0, 0.0), false);
+    rig.Frames(PushFrames);
+    const double reach = rig.Read(arm).location.x - rest;
+    CHECK(reach > StiffLinearLimit * ScaledLimitLow);
+    CHECK(reach < StiffLinearLimit * ScaledLimitHigh);
+}
+
 // 장면이 끊으면 constraintBroken이 physics asset 번호와 함께 한 번 난다. 장면 constraint는 남는다
 // (끊긴 상태 — UE 물리 끊김은 terminated가 아니다).
 TEST(SkeletalPhysics_ConstraintBrokenEvent) {
@@ -389,6 +499,7 @@ TEST(SkeletalPhysics_ConstraintBrokenEvent) {
     REQUIRE(rig.ready);
     SharedPtr<PhysicsAssetShared> physics = rig.MakeMutablePhysics();
     REQUIRE(physics);
+    REQUIRE(AddStiffProfile(rig, *physics));
     physics->constraints[0].defaults.breaking.linearBreakable = true;
     physics->constraints[0].defaults.breaking.linearThreshold = TinyBreakThreshold;
     Counts::broken = 0;
@@ -411,13 +522,56 @@ TEST(SkeletalPhysics_ConstraintBrokenEvent) {
         auto state = rig.Scene().ReadConstraint(component.PhysicsConstraints()[0]);
         REQUIRE(state);
         CHECK(state.Value().broken);
-        component.SetConstraintProfile(rig.assets.Intern("arm"), Name());
+        // 끊긴 constraint에는 값만 둔다(UE ExecuteOnUnbrokenConstraint).
+        component.SetConstraintProfile(rig.assets.Intern("arm"), rig.assets.Intern("stiff"));
+        CHECK(component.GetConstraintInstanceValues(0)->limits.twist == ConstraintMotion::Locked);
+        state = rig.Scene().ReadConstraint(component.PhysicsConstraints()[0]);
+        REQUIRE(state);
+        CHECK(state.Value().broken);
     });
 }
 
+// 끊김 처리기는 컴포넌트 API를 다시 불러도 된다: 처리기가 그 constraint를 BreakConstraint로 끊으면
+// 장면 constraint가 지워지고 hand가 시뮬레이션으로 바뀐다(이벤트는 한 번).
+TEST(SkeletalPhysics_ConstraintBrokenEventReentry) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    SharedPtr<PhysicsAssetShared> physics = rig.MakeMutablePhysics();
+    REQUIRE(physics);
+    physics->constraints[0].defaults.breaking.linearBreakable = true;
+    physics->constraints[0].defaults.breaking.linearThreshold = TinyBreakThreshold;
+    Counts::broken = 0;
+    Counts::world = rig.fixture.world.Get();
+    Counts::joint = rig.assets.Intern("arm");
+    Counts::reentered = false;
+    const ObjectHandle mesh = rig.Spawn(
+        [](SkeletalMeshComponent& component) noexcept {
+            (void)component.constraintBroken.TryAddLambda(
+                [](WeakObjectRef<SkeletalMeshComponent> source, int32) noexcept {
+                    ++Counts::broken;
+                    (void)Counts::world->With<SkeletalMeshComponent>(
+                        source.Handle(), [](SkeletalMeshComponent& broken) noexcept {
+                            broken.BreakConstraint(Vec3d::Zero(), Vec3d::Zero(), Counts::joint);
+                            Counts::reentered = true;
+                        });
+                });
+        },
+        SharedPtr<const PhysicsAssetShared>(Move(physics)));
+    REQUIRE(!mesh.IsNull());
+    rig.Frames(BreakFrames);
+    CHECK(Counts::broken == 1);
+    CHECK(Counts::reentered);
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.PhysicsConstraints()[0].IsNull());
+        CHECK(component.IsBodySimulating(HandBody));
+    });
+    Counts::world = nullptr;
+}
+
 // weld 루트 찾기는 skeletal에서 멈춘다(UE GetRootWelded): skeletal 아래 autoWeld 상자는 그 위의
-// 시뮬레이션 루트에 합쳐지지 않는다. 래그돌 뼈 body가 있으면(socket 뼈·루트 body) Warning 뒤 자기
-// body로 남고, 물리 상태가 없으면 경고 없이 남는다.
+// 시뮬레이션 루트에 합쳐지지 않는다. 물리 상태가 없으면 경고 없이 자기 body로 남는다.
+// 시뮬레이션하지 않는 뼈 body(루트 None·hand)면 UE처럼 합치지 않고 자식 시뮬레이션을 끈다(경고
+// 없음). 시뮬레이션하는 뼈 body(arm)면 UE는 합치지만 Rocks는 Warning 뒤 자기 body로 남는다.
 TEST(SkeletalPhysics_WeldStopsAtSkeletalMesh) {
     WeldWarnings warnings;
     SystemAllocator logAllocator;
@@ -464,19 +618,26 @@ TEST(SkeletalPhysics_WeldStopsAtSkeletalMesh) {
     CHECK(warnings.boneBody == 0u);
 
     REQUIRE(rig.ApplyMesh(mesh, rig.MakePhysics()));
+    const auto weldSimulating = [&](StringView socket) noexcept {
+        bool simulating = true;
+        CHECK(world.With<BoxComponent>(leaf, [&](BoxComponent& box) noexcept {
+            box.SetSimulatePhysics(true);
+            box.WeldTo(mesh, socket);
+            simulating = box.IsSimulatingPhysics();
+        }));
+        (void)logs.Pump();
+        return simulating;
+    };
     (void)logs.Pump();
-    uint32 before = warnings.boneBody;
-    CHECK(world.With<BoxComponent>(leaf,
-                                   [&](BoxComponent& box) noexcept { box.WeldTo(mesh, "arm"); }));
-    (void)logs.Pump();
+    CHECK(!weldSimulating(StringView()));
     CHECK(!welded());
-    CHECK(warnings.boneBody > before);
+    CHECK(!weldSimulating("hand"));
+    CHECK(!welded());
+    CHECK(warnings.boneBody == 0u);
 
-    before = warnings.boneBody;
-    CHECK(world.With<BoxComponent>(leaf, [&](BoxComponent& box) noexcept { box.WeldTo(mesh); }));
-    (void)logs.Pump();
+    CHECK(weldSimulating("arm"));
     CHECK(!welded());
-    CHECK(warnings.boneBody > before);
+    CHECK(warnings.boneBody > 0u);
 }
 
 } // namespace rocks::test::skeletal_mesh_physics_constraint_tests_file

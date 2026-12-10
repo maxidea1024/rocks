@@ -53,31 +53,43 @@ bool IsValidAngularLimit(float degrees) noexcept {
     return math::IsFinite(degrees) && degrees >= 0.0f;
 }
 
-// UE UpdateMeshForBrokenConstraints의 drive 끄기다: 선형 위치·속도(X·Y·Z), twist·swing 위치·속도.
-// Slerp drive는 UE처럼 그대로다(SetOrientationDriveTwistAndSwing은 twist·swing만 끈다). 바뀌었으면
-// 참이다.
+// UE UpdateMeshForBrokenConstraints의 drive 끄기다. 판정과 끄기를 UE 그대로 옮긴다:
+// - 선형 위치(속도) drive가 켜져 있으면(X·Y·Z 가운데 하나) X·Y·Z 위치(속도)를 끈다.
+// - 각 자세(속도) drive가 켜져 있으면(UE IsOrientationDriveEnabled·IsVelocityDriveEnabled —
+//   TwistAndSwing 모드면 twist·swing, Slerp 모드면 slerp 표지를 본다) twist·swing 위치(속도)만
+//   끈다(SetOrientationDriveTwistAndSwing·SetAngularVelocityDriveTwistAndSwing). 그래서 Slerp
+//   모드의 slerp drive는 켜진 채 남는다.
+// 바뀌었으면 참이다.
 bool DisableBrokenChainDrives(ConstraintDrives& drives) noexcept {
-    bool changed = false;
+    const bool twistAndSwing = drives.angularMode == AngularDriveMode::TwistAndSwing;
+    const bool linearPosition = drives.linearX.positionDrive || drives.linearY.positionDrive ||
+                                drives.linearZ.positionDrive;
+    const bool linearVelocity = drives.linearX.velocityDrive || drives.linearY.velocityDrive ||
+                                drives.linearZ.velocityDrive;
+    const bool orientation = twistAndSwing
+                                 ? drives.twist.positionDrive || drives.swing.positionDrive
+                                 : drives.slerp.positionDrive;
+    const bool angularVelocity = twistAndSwing
+                                     ? drives.twist.velocityDrive || drives.swing.velocityDrive
+                                     : drives.slerp.velocityDrive;
     for (ConstraintDrive* drive : {&drives.linearX, &drives.linearY, &drives.linearZ}) {
-        changed = changed || drive->positionDrive || drive->velocityDrive;
-        drive->positionDrive = false;
-        drive->velocityDrive = false;
+        drive->positionDrive = drive->positionDrive && !linearPosition;
+        drive->velocityDrive = drive->velocityDrive && !linearVelocity;
     }
 
     for (ConstraintDrive* drive : {&drives.twist, &drives.swing}) {
-        changed = changed || drive->positionDrive || drive->velocityDrive;
-        drive->positionDrive = false;
-        drive->velocityDrive = false;
+        drive->positionDrive = drive->positionDrive && !orientation;
+        drive->velocityDrive = drive->velocityDrive && !angularVelocity;
     }
 
-    return changed;
+    return linearPosition || linearVelocity || orientation || angularVelocity;
 }
 
 } // namespace
 
 int32 SkeletalMeshComponent::FindConstraintIndex(Name joint) const noexcept {
     const PhysicsAssetShared* asset = GetPhysicsAsset();
-    return asset != nullptr ? asset->FindConstraintIndex(joint) : -1;
+    return asset != nullptr ? asset->FindConstraintIndex(joint) : NoConstraintIndex;
 }
 
 Name SkeletalMeshComponent::FindConstraintBoneName(int32 index) const noexcept {
@@ -200,19 +212,12 @@ Result<void> SkeletalMeshComponent::SetAngularLimits(Name joint, float swing1Deg
 
     const usize slot = static_cast<usize>(index);
     const PhysicsAssetShared* asset = GetPhysicsAsset();
-
-    // UE: 자식 body가 시뮬레이션 중이면 SetInstanceSimulatePhysics(true, false)다(무게 1).
-    if (const int32 child = BodyInstanceIndex(asset->constraints[slot].childBone);
-        child != NoPhysicsBody && IsBodySimulating(child)) {
-        SetBodySimulate(static_cast<usize>(child), true);
-        UpdateEndPhysicsRegistration();
-    }
-
     ConstraintLimits limits = constraintValues_[slot].limits;
     SetAngularAxis(limits.swing1, limits.swing1LimitDegrees, swing1Degrees);
     SetAngularAxis(limits.twist, limits.twistLimitDegrees, twistDegrees);
     SetAngularAxis(limits.swing2, limits.swing2LimitDegrees, swing2Degrees);
 
+    // 장면에 먼저 넣는다: 거부되면 아무것도 바꾸지 않고 그 오류다.
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
     if (scene != nullptr && !IsConstraintBroken(slot)) {
         ConstraintLimits scaled = limits;
@@ -223,6 +228,14 @@ Result<void> SkeletalMeshComponent::SetAngularLimits(Name joint, float swing1Deg
     }
 
     constraintValues_[slot].limits = limits;
+
+    // UE: 자식 body가 시뮬레이션 중이면 SetInstanceSimulatePhysics(true, false)다(무게 1).
+    if (const int32 child = BodyInstanceIndex(asset->constraints[slot].childBone);
+        child != NoPhysicsBody && IsBodySimulating(child)) {
+        SetBodySimulate(static_cast<usize>(child), true);
+        UpdateEndPhysicsRegistration();
+    }
+
     return Result<void>::Success();
 }
 
@@ -376,9 +389,10 @@ void SkeletalMeshComponent::OnRagdollConstraintBroken(World& world, ObjectHandle
     });
 }
 
-bool SkeletalMeshComponent::StopsWeldRootSearch(StringView socket,
-                                                PhysicsBodyHandle& boneBody) const noexcept {
+bool SkeletalMeshComponent::StopsWeldRootSearch(StringView socket, PhysicsBodyHandle& boneBody,
+                                                bool& boneSimulating) const noexcept {
     boneBody = PhysicsBodyHandle{};
+    boneSimulating = false;
     // UE GetRootBodyAndBoneName: 뼈 이름으로 찾고, 없으면 메시 socket의 뼈로 찾는다. 이름은 사본
     // 이름 pool에서 찾는다(intern하지 않는다 — 없는 원문이면 그런 뼈·socket도 없다).
     Name bone;
@@ -417,6 +431,7 @@ bool SkeletalMeshComponent::StopsWeldRootSearch(StringView socket,
     }
 
     boneBody = bodies_[static_cast<usize>(body)];
+    boneSimulating = IsBodySimulating(body);
     return true;
 }
 
