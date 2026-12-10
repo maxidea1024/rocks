@@ -382,6 +382,34 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
                                    SharedShapeCache* cache) noexcept {
     const usize vertexCount = element.triangles ? element.triangles->vertices.Size() : 0;
     const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    // deformable 원소(9.9.1절 PH9e2b1): 쿠킹 없이 Release에서도 실행 중 만들고, 캐시에 넣지 않고,
+    // 처음 만들 때만 Warning을 남긴다.
+    if (element.deformable) {
+        if (element.cooked) {
+            return RejectTriangleMesh("a deformable element cannot have a cooked shape",
+                                      vertexCount, ErrorCode::InvalidArgument);
+        }
+
+        const TriangleMeshReport report =
+            options.initialBuild ? TriangleMeshReport::Warn : TriangleMeshReport::Quiet;
+        return WrapSharedInner(
+            element, SharedShapeKey{}, net, nullptr,
+            [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
+                auto created = CreateTriangleMesh(
+                    element.triangles ? element.triangles->vertices.View() : Span<const Vec3d>(),
+                    element.triangles ? element.triangles->indices.View() : Span<const uint32>(),
+                    element.triangles ? element.triangles->materialSlots.View()
+                                      : Span<const uint16>(),
+                    element.center, element.rotation, report);
+                if (!created) {
+                    return Result<JPH::RefConst<JPH::Shape>>::Failure(created.Error());
+                }
+
+                return Result<JPH::RefConst<JPH::Shape>>::Success(
+                    JPH::RefConst<JPH::Shape>(created.Value()));
+            });
+    }
+
     // 원천 삼각형에 슬롯 번호가 있는데 쿠킹 메시에 없으면(슬롯 32개 초과로 슬롯 없이 구운 것 —
     // 7.1.32절 PH7b2b) 복원 대신 원천으로 만든다(복원하면 슬롯 재질이 사라진다). 형식
     // 판정·Warning은 그대로 한다. Release는 실행 중 만들지 않으므로 쿠킹 형상이다.
@@ -429,8 +457,8 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
                 element.triangles ? element.triangles->indices.View() : Span<const uint32>();
             const Span<const uint16> slots =
                 element.triangles ? element.triangles->materialSlots.View() : Span<const uint16>();
-            auto created =
-                CreateTriangleMesh(vertices, indices, slots, element.center, element.rotation);
+            auto created = CreateTriangleMesh(vertices, indices, slots, element.center,
+                                              element.rotation, TriangleMeshReport::Warn);
             if (!created) {
                 return Result<JPH::RefConst<JPH::Shape>>::Failure(created.Error());
             }
@@ -453,6 +481,15 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
             "Collision element of kind {Kind} has a cooked shape; only convex and triangle "
             "mesh elements take cooked shapes",
             static_cast<uint32>(element.kind));
+        return Result<LeafShape>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // deformable 표지는 삼각형 메시만 받는다(BodyShapeElement 계약 — 9.9.1절 PH9e2b1).
+    if (element.deformable && element.kind != BodyGeometryKind::TriangleMesh) {
+        Log::Warning(LogPhysics,
+                     "Collision element of kind {Kind} is marked deformable; only triangle mesh "
+                     "elements can be deformable",
+                     static_cast<uint32>(element.kind));
         return Result<LeafShape>::Failure(ErrorCode::InvalidArgument);
     }
 
