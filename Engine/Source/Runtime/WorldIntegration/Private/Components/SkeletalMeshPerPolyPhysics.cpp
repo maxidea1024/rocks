@@ -80,8 +80,8 @@ Result<void> SkeletalMeshComponent::CreatePerPolyState() noexcept {
     return SkinnedMeshComponent::CreateSystemState(SystemStateKind::Physics);
 }
 
-void SkeletalMeshComponent::UpdatePerPolyToAnim(TeleportMode teleport,
-                                                bool needsSkinning) noexcept {
+void SkeletalMeshComponent::UpdatePerPolyToAnim(TeleportMode teleport, bool needsSkinning,
+                                                KinematicDeferral deferral) noexcept {
     // body가 없으면(원천 없음·충돌 끔) 할 일이 없다. SkipAllBones면 teleport여도 하지 않는다(UE —
     // per-poly는 Bodies가 비어 IsAnySimulatingPhysics가 거짓).
     const PhysicsBodyHandle body = BodyHandle();
@@ -93,6 +93,11 @@ void SkeletalMeshComponent::UpdatePerPolyToAnim(TeleportMode teleport,
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     if (scene == nullptr || mesh == nullptr || !mesh->perPolyCollision) {
+        return;
+    }
+
+    // UE는 per-poly 갈래 앞에서 미룬다(9.9.6절 — 반영 때 이 함수를 Disallow로 다시 부른다).
+    if (deferral == KinematicDeferral::Allow && DeferKinematicUpdate(teleport, needsSkinning)) {
         return;
     }
 

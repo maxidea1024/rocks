@@ -86,8 +86,10 @@ struct PrefabInstanceRecord {
     uint32 liveActors = 0;
 };
 
-// 추적 인스턴스 instance의 노드 node(NodeGuid — 원형 노드 또는 추가 노드)가 World 안에서 갖는
-// 객체다. Game 스레드에서 부른다. 할당하지 않는다.
+// 추적 인스턴스 instance의 노드 node(NodeGuid — 원형 노드, 추가 노드, 또는 집합 항목이 없는 추가
+// Object 노드 G의 선언 subobject PrefabSubobjectNodeGuid(G, id) — 펼친 원형 노드와 같은 값,
+// Docs/Design/Prefab 15.29.11절)가 World 안에서 갖는 객체다. Game 스레드에서 부른다. 할당하지
+// 않는다(선언 subobject 이름은 ASCII 필드 이름이다).
 //
 // 오류: 추적하지 않은 spawn의 id(무효) Unsupported(PrefabNodeLookupUntracked 로그), 낡은 id
 // StaleHandle, 모르는 NodeGuid·지운 노드·만들지 않은 노드 NotFound, 그 객체가 회수됨 StaleHandle,

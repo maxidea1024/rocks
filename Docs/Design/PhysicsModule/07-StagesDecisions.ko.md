@@ -89,6 +89,8 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 92(2026-12-11): PH9e7 리뷰 반영(9.9.6절 — 부모 이동 지연은 Tick 안 물리 루프 끝 전만(`World::FramePhysicsPending`), Tick 밖은 UE처럼 바로 갱신, 시험 보강, 9.8절 행 갱신).
+- 개정 91(2026-12-11): PH9e7 설계·완료(9.9.6절 — 지연 kinematic 갱신: 장면 표시·합치기, World가 Physics 단계 진입·고정 스텝마다 반영, 뼈 body는 늘 순간이동, 물리 루프 뒤 부모 이동은 바로 갱신, 9.8절 차이 둘).
 - 개정 90(2026-12-11): PH9e6b 리뷰 반영(9.9.5절 — 끈 body 거르기는 UE처럼 컴포넌트 sweep만, overlap은 모든 body, body 하나 sweep 경로도 거름, 시험 보강).
 - 개정 89(2026-12-11): PH9e6b 완료(9.9.5절 — skeletal `SetAllBodiesBelowPhysicsDisabled`·`IsBodyPhysicsDisabled(bone)`, 켤 때 뼈 자세 순간이동, 컴포넌트 body별 질의가 끈 body를 건너뜀 — PH9e6 끝).
 - 개정 88(2026-12-11): PH9e6a 리뷰 반영(9.9.5절 — Static 끄기 무동작(UE `IsRigidBody`), 끌 때 깨움을 충돌하는 층으로 좁힘, 끈 Dynamic awake 읽기 참, 시험 보강).

@@ -1,13 +1,357 @@
+#include <AssetRuntime/Package.generated.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <Prefab/PrefabArchetype.h>
+#include <Prefab/PrefabAsset.generated.h>
+#include <Prefab/PrefabRevision.h>
 #include <PrefabEditor/PrefabEditSession.h>
 #include <World/World.h>
 
-// 프리팹 편집 열기·NodeGuid 세션이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.7절 PF3d).
+// 프리팹 편집 열기·NodeGuid 세션이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.7절 PF3d,
+// 13-Pf6eEditor.ko.md 15.29.10절 PF6e2).
 namespace rocks {
 
+namespace {
+
+constexpr LogCategory LogPrefabEditSession{"Prefab"};
+
+Result<void> OpenFail(AssetDiagnostic* failure, ErrorCode error, AssetId asset,
+                      AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept {
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+        failure->code = error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
+        failure->error = error;
+        failure->asset = asset;
+    }
+
+    return Result<void>::Failure(error);
+}
+
+// 아래 단계가 채운 진단을 넘긴다(error·asset이 비었으면 채운다).
+Result<void> OpenForward(AssetDiagnostic* failure, ErrorCode error, AssetId asset) noexcept {
+    if (failure != nullptr) {
+        if (failure->error == ErrorCode::None) {
+            failure->error = error;
+        }
+
+        if (failure->asset.IsNull()) {
+            failure->asset = asset;
+        }
+    }
+
+    return Result<void>::Failure(error);
+}
+
+bool HasNestedInstance(const PrefabOverrideSet& set) noexcept {
+    for (const PrefabAddedNode& node : set.added) {
+        if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 행 대상 찾기 문맥이다(대상 주소 머리 = 연 중첩 NodeGuid — 15.29.10절 5).
+struct RowTargets {
+    PrefabWorld* prefabs = nullptr;
+    // 연 Level의 레벨 인스턴스 Guid다(아니면 0 — PrefabInstanceKey가 instanceGuid 그대로).
+    Guid levelInstance;
+    AssetId asset{};
+};
+
+Result<ObjectHandle> ResolveRowTarget(const PrefabNodeAddress& target, void* user) noexcept {
+    using Out = Result<ObjectHandle>;
+    const RowTargets& context = *static_cast<const RowTargets*>(user);
+    const Span<const Guid> path = target.instancePath.View();
+    const PrefabInstanceId id = path.IsEmpty()
+                                    ? PrefabInstanceId{}
+                                    : context.prefabs->FindInstanceByGuid(
+                                          PrefabInstanceKey(context.levelInstance, path[0]));
+    if (!id.IsValid()) {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} reference row targets {Node}, which is not under an opened "
+                   "nested instance",
+                   context.asset.value, target.node);
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto found = FindPrefabNode(*context.prefabs, id, path.Slice(1, path.Size() - 1), target.node);
+    if (!found) {
+        // 중첩 prefab에서 지운 노드다(놓기가 null과 PrefabReferenceToRemovedNode 진단으로 둔다).
+        if (found.Error() == ErrorCode::NotFound) {
+            return Out::Success(ObjectHandle{});
+        }
+
+        return Out::Failure(found.Error());
+    }
+
+    return found;
+}
+
+} // namespace
+
+// 세션 내부 칸에 닿는 열기 함수들의 문이다.
+struct PrefabEditOpenAccess {
+    // archetype(구성 칸 없는 본문 원형)을 놓고 out의 대응표·Actor 목록을 채운다(out을 비우지 않고
+    // asset도 두지 않는다 — 부르는 쪽 몫). 할당은 놓기 전에 끝낸다.
+    static Result<void> PlaceBody(PrefabWorld& prefabs,
+                                  const SharedPtr<const PrefabArchetype>& archetype,
+                                  ObjectHandle level, PrefabEditSession& out,
+                                  const PrefabPlaceReferences* references,
+                                  AssetDiagnostic* failure) noexcept {
+        const AssetId asset = archetype ? archetype->Asset() : AssetId{};
+        // 대응표 대상은 선언 subobject가 아니고 root가 아닌 노드다 — World 본문에서 root ⇔ Actor라
+        // (저장이 Outer 없는 Actor만 root로 받고 World에는 Actor 아래 Actor가 없다) 저장이
+        // NodeGuid를 묻는 노드와 같다.
+        const usize nodeCount = archetype ? archetype->NodeInfo().Size() : 0;
+        Array<ObjectHandle> nodes(prefabs.GetAllocator());
+        Array<uint8> isRoot(prefabs.GetAllocator());
+        if (!nodes.TryResize(nodeCount) || !isRoot.TryResize(nodeCount)) {
+            return OpenFail(failure, ErrorCode::OutOfMemory, asset);
+        }
+
+        if (archetype) {
+            for (const uint32 at : archetype->Roots()) {
+                if (at < nodeCount) {
+                    isRoot[at] = 1;
+                }
+            }
+
+            usize mapped = 0;
+            const Span<const PrefabNodeInfo> info = archetype->NodeInfo();
+            for (usize index = 0; index < nodeCount; ++index) {
+                if (info[index].kind == PrefabNodeKind::Object && isRoot[index] == 0) {
+                    ++mapped;
+                }
+            }
+
+            if (!out.nodes_.Reserve(out.nodes_.Count() + mapped) ||
+                !out.actors_.TryReserve(out.actors_.Size() + archetype->Roots().Size())) {
+                return OpenFail(failure, ErrorCode::OutOfMemory, asset);
+            }
+        }
+
+        auto placed =
+            PlacePrefabArchetype(prefabs, archetype, level, nodes.View(), failure, references);
+        if (!placed) {
+            return Result<void>::Failure(placed.Error());
+        }
+
+        // 용량을 확보했으므로 아래는 실패하지 않는다.
+        const Span<const PrefabNodeInfo> info = archetype->NodeInfo();
+        for (usize index = 0; index < nodeCount; ++index) {
+            if (info[index].kind == PrefabNodeKind::Object && isRoot[index] == 0) {
+                (void)out.nodes_.Insert(nodes[index], info[index].node);
+            }
+        }
+
+        (void)out.actors_.TryAppend(placed.Value().actors.View());
+        return Result<void>::Success();
+    }
+
+    // 이미 spawn한 중첩 인스턴스의 살아 있는 Actor를 파괴 요청한다(열기 실패 정리 — 15.29.4 4).
+    static void DestroyNested(PrefabWorld& prefabs, const PrefabEditSession& out,
+                              AssetId asset) noexcept {
+        World& world = prefabs.GetWorld();
+        for (const PrefabInstanceId id : out.nested_) {
+            const PrefabInstanceRecord* record = prefabs.FindInstance(id);
+            if (record == nullptr) {
+                continue;
+            }
+
+            for (const ObjectHandle actor : record->actors) {
+                if (world.IsPendingDestroy(actor)) {
+                    continue;
+                }
+
+                if (auto destroyed = world.DestroyActor(actor); !destroyed) {
+                    Log::Error(LogPrefabEditSession,
+                               "Prefab {Prefab} open failed and could not destroy a nested "
+                               "instance actor: {Error}",
+                               asset.value, ErrorCodeName(destroyed.Error()));
+                }
+            }
+        }
+    }
+
+    static Result<void> OpenAsset(const PrefabEditOpenInput& input, PrefabEditSession& out,
+                                  AssetDiagnostic* failure) noexcept;
+};
+
+Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
+                                             PrefabEditSession& out,
+                                             AssetDiagnostic* failure) noexcept {
+    const AssetId asset = input.asset;
+    if (input.set == nullptr || input.placements == nullptr || asset.IsNull() ||
+        input.level.IsNull()) {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} open needs a package set, placements, an asset and a level",
+                   asset.value);
+        return OpenFail(failure, ErrorCode::InvalidArgument, asset);
+    }
+
+    EditorPackageSet& set = *input.set;
+    PrefabLevelPlacements& placements = *input.placements;
+    PrefabWorld& prefabs = placements.Prefabs();
+    World& world = prefabs.GetWorld();
+    Allocator& allocator = prefabs.GetAllocator();
+
+    // 1. 패키지와 대표 PrefabAsset(빌린 동안 모양 검사와 입력 복사).
+    ObjectHandle package;
+    if (const EditorPackageInfo* info = set.Find(asset)) {
+        package = info->package;
+    } else {
+        auto opened = set.Open(asset, nullptr, failure);
+        if (!opened) {
+            return OpenForward(failure, opened.Error(), asset);
+        }
+
+        package = opened.Value();
+    }
+
+    PrefabArchetypeInput copied(allocator);
+    {
+        ObjectRegistry& registry = set.Registry();
+        const ObjectAccessContext access = set.Access();
+        auto representative = registry.FindChild(access, package, StringView());
+        if (!representative) {
+            return OpenFail(failure, representative.Error(), asset);
+        }
+
+        auto owner = registry.Resolve<Package>(access, package);
+        if (!owner) {
+            return OpenFail(failure, owner.Error(), asset);
+        }
+
+        auto borrowed = registry.Resolve<PrefabAsset>(access, representative.Value());
+        if (!borrowed) {
+            if (borrowed.Error() == ErrorCode::TypeMismatch) {
+                Log::Error(LogPrefabEditSession,
+                           "Asset {Asset} is not a prefab; it cannot be opened for prefab editing",
+                           asset.value);
+                return OpenFail(failure, ErrorCode::TypeMismatch, asset,
+                                AssetDiagnosticCode::TypeMismatch);
+            }
+
+            return OpenFail(failure, borrowed.Error(), asset);
+        }
+
+        auto ownerPointer = owner.Value().Get();
+        if (!ownerPointer) {
+            return OpenFail(failure, ownerPointer.Error(), asset);
+        }
+
+        auto assetPointer = borrowed.Value().Get();
+        if (!assetPointer) {
+            return OpenFail(failure, assetPointer.Error(), asset);
+        }
+
+        const PrefabAsset& value = *assetPointer.Value();
+        if (auto valid =
+                ValidatePrefabComposition(allocator, value, PrefabOverrideSource::Loaded, failure);
+            !valid) {
+            return OpenForward(failure, valid.Error(), asset);
+        }
+
+        if (auto made = CopyPrefabArchetypeInput(*ownerPointer.Value(), value, asset, ContentHash{},
+                                                 copied, failure);
+            !made) {
+            return OpenForward(failure, made.Error(), asset);
+        }
+    }
+
+    // 2. 추가 중첩(층 인스턴스)은 PF6e3에서 연다.
+    bool addedNested = HasNestedInstance(copied.overrides);
+    for (const PrefabPlacement& nested : copied.nested) {
+        addedNested = addedNested || HasNestedInstance(nested.overrides);
+    }
+
+    if (addedNested) {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} holds added nested prefab instances; added nested prefab "
+                   "instances open with PF6e3",
+                   asset.value);
+        return OpenFail(failure, ErrorCode::Unsupported, asset);
+    }
+
+    // 3. variant 편집은 PF6e2b에서 연다.
+    if (!copied.base.IsNull()) {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} is a variant; variant editing opens with PF6e2b", asset.value);
+        return OpenFail(failure, ErrorCode::Unsupported, asset);
+    }
+
+    auto levelInstance = world.GetLevelInstanceGuid(input.level);
+    if (!levelInstance) {
+        return OpenFail(failure, levelInstance.Error(), asset);
+    }
+
+    if (!out.nested_.TryReserve(copied.nested.Size())) {
+        return OpenFail(failure, ErrorCode::OutOfMemory, asset);
+    }
+
+    auto fail = [&](ErrorCode error) noexcept {
+        DestroyNested(prefabs, out, asset);
+        out.Clear();
+        return OpenForward(failure, error, asset);
+    };
+
+    // 4. 중첩 추적 spawn(저장 순서 — instanceGuid 순).
+    for (const PrefabPlacement& nested : copied.nested) {
+        auto spawned = SpawnPrefabPlacement(placements, input.level, nested, input.issues, failure);
+        if (!spawned) {
+            return fail(spawned.Error());
+        }
+
+        (void)out.nested_.TryPushBack(spawned.Value());
+    }
+
+    // 5. 본문(구성 칸을 뺀 본문만의 평범한 해석 — 캐시하지 않는다)과 행 채우기.
+    if (copied.objectCount != 0) {
+        PrefabArchetypeInput body(allocator);
+        body.asset = asset;
+        body.contentRevision = copied.contentRevision;
+        body.objectCount = copied.objectCount;
+        body.body = Move(copied.body);
+        body.nodeInfo = Move(copied.nodeInfo);
+        body.bodyTypes = Move(copied.bodyTypes);
+        body.bodySubobjects = Move(copied.bodySubobjects);
+        TypeRegistry& types = world.Objects().Types();
+        auto key = ComputePrefabResolvedRevision(
+            allocator, types, ClassDefaultsConfiguration::Editor,
+            PrefabResolveKeyInput{body.contentRevision, body.objectCount, body.bodyTypes.View(),
+                                  body.bodySubobjects.View()});
+        if (!key) {
+            return fail(key.Error());
+        }
+
+        body.resolvedRevision = key.Value();
+        auto archetype = ResolvePrefabArchetype(
+            allocator, types, ClassDefaultsConfiguration::Editor, Move(body), failure);
+        if (!archetype) {
+            return fail(archetype.Error());
+        }
+
+        RowTargets targets{&prefabs, levelInstance.Value(), asset};
+        PrefabPlaceReferences references;
+        references.rows = copied.crossReferences.View();
+        references.resolve = &ResolveRowTarget;
+        references.user = &targets;
+        references.issues = input.issues;
+        if (auto placed =
+                PlaceBody(prefabs, archetype.Value(), input.level, out, &references, failure);
+            !placed) {
+            return fail(placed.Error());
+        }
+    }
+
+    out.asset_ = asset;
+    return Result<void>::Success();
+}
+
 PrefabEditSession::PrefabEditSession(Allocator& allocator) noexcept
-    : actors_(allocator), nodes_(allocator) {
+    : actors_(allocator), nodes_(allocator), nested_(allocator) {
 }
 
 Result<Guid> PrefabEditSession::NodeGuid(ObjectHandle node) noexcept {
@@ -43,6 +387,7 @@ void PrefabEditSession::Clear() noexcept {
     asset_ = AssetId{};
     actors_.Clear();
     nodes_.Clear();
+    nested_.Clear();
 }
 
 Result<Guid> PrefabEditSession::Lookup(ObjectHandle node, void* user) noexcept {
@@ -54,66 +399,25 @@ Result<void> OpenPrefabForEditing(PrefabWorld& prefabs,
                                   ObjectHandle level, PrefabEditSession& out,
                                   AssetDiagnostic* failure) noexcept {
     out.Clear();
-    const AssetId asset = archetype ? archetype->Asset() : AssetId{};
-    auto outOfMemory = [&]() noexcept {
+    if (auto placed =
+            PrefabEditOpenAccess::PlaceBody(prefabs, archetype, level, out, nullptr, failure);
+        !placed) {
         out.Clear();
-        if (failure != nullptr) {
-            *failure = AssetDiagnostic{};
-            failure->error = ErrorCode::OutOfMemory;
-            failure->asset = asset;
-        }
-
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    };
-
-    // 할당은 모두 편입 전에 끝낸다(편입 뒤 실패하면 연 Actor가 안전 지점까지 남는다). 대응표
-    // 대상은 선언 subobject가 아니고 root가 아닌 노드다 — World 본문에서 root ⇔ Actor라(저장이
-    // Outer 없는 Actor만 root로 받고 World에는 Actor 아래 Actor가 없다) 저장이 NodeGuid를 묻는
-    // 노드와 같다.
-    const usize nodeCount = archetype ? archetype->NodeInfo().Size() : 0;
-    Array<ObjectHandle> nodes(prefabs.GetAllocator());
-    Array<uint8> isRoot(prefabs.GetAllocator());
-    if (!nodes.TryResize(nodeCount) || !isRoot.TryResize(nodeCount)) {
-        return outOfMemory();
+        return placed;
     }
 
-    usize mapped = 0;
-    if (archetype) {
-        for (const uint32 at : archetype->Roots()) {
-            if (at < nodeCount) {
-                isRoot[at] = 1;
-            }
-        }
-
-        const Span<const PrefabNodeInfo> info = archetype->NodeInfo();
-        for (usize index = 0; index < nodeCount; ++index) {
-            if (info[index].kind == PrefabNodeKind::Object && isRoot[index] == 0) {
-                ++mapped;
-            }
-        }
-
-        if (!out.nodes_.Reserve(mapped) || !out.actors_.TryReserve(archetype->Roots().Size())) {
-            return outOfMemory();
-        }
-    }
-
-    auto placed = PlacePrefabArchetype(prefabs, archetype, level, nodes.View(), failure);
-    if (!placed) {
-        out.Clear();
-        return Result<void>::Failure(placed.Error());
-    }
-
-    // 용량을 확보했으므로 아래는 실패하지 않는다.
-    const Span<const PrefabNodeInfo> info = archetype->NodeInfo();
-    for (usize index = 0; index < nodeCount; ++index) {
-        if (info[index].kind == PrefabNodeKind::Object && isRoot[index] == 0) {
-            (void)out.nodes_.Insert(nodes[index], info[index].node);
-        }
-    }
-
-    (void)out.actors_.TryAppend(placed.Value().actors.View());
-    out.asset_ = asset;
+    out.asset_ = archetype->Asset();
     return Result<void>::Success();
+}
+
+Result<void> OpenPrefabAssetForEditing(const PrefabEditOpenInput& input, PrefabEditSession& out,
+                                       AssetDiagnostic* failure) noexcept {
+    out.Clear();
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    return PrefabEditOpenAccess::OpenAsset(input, out, failure);
 }
 
 } // namespace rocks
