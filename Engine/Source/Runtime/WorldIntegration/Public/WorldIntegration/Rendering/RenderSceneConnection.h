@@ -159,6 +159,8 @@ private:
         bool added = false;
         // 이번 BuildFrame에 추가를 실었다.
         bool addInFlight = false;
+        // 머티리얼 profile 잡기 실패를 알렸다(성공하면 지운다 — 실패가 이어져도 한 번만 알린다).
+        bool profileFailureReported = false;
     };
 
     // profile 하나다(값은 첫 사용자 머티리얼의 것 — 추가 때 arena로 복사한다).

@@ -25,6 +25,19 @@ struct StatusBarProgressSummary {
     uint32 moreCount = 0;
 };
 
+// 진행 영역 펼침 목록의 한 줄이다(28장 28.5절 4 — 살아 있는 최상위 Background 작업, 시작 순).
+struct BackgroundTaskRow {
+    ProgressTaskId id = NoProgressTask;
+    Text title;
+    // DisplayMessage 복제다. 제목으로 대체된 문구면 비었다(줄에 제목이 이미 있다).
+    Text message;
+    // Indeterminate면 참이다(막대는 marquee).
+    bool marquee = false;
+    float fraction = 0.0f;
+    bool cancellable = false;
+    bool cancelRequested = false;
+};
+
 // 알림으로 남길 실패 끝이다(28장 STD101).
 struct ProgressFailureNotice {
     Text title;
@@ -60,6 +73,11 @@ public:
         return statusBar_;
     }
 
+    // 살아 있는 최상위 Background 작업 줄이다(시작 순 — 지연과 상관없이 모두).
+    Span<const BackgroundTaskRow> BackgroundTasks() const noexcept {
+        return {backgroundTasks_.Data(), backgroundTasks_.Size()};
+    }
+
     // 이번 Update에서 끝난 실패다(다음 Update가 비운다).
     Span<const ProgressFailureNotice> Failures() const noexcept {
         return {failures_.Data(), failures_.Size()};
@@ -91,6 +109,7 @@ private:
 
     Array<TrackedTask> tracked_;
     Array<ProgressFailureNotice> failures_;
+    Array<BackgroundTaskRow> backgroundTasks_;
     StatusBarProgressSummary statusBar_;
     bool hasLiveTasks_ = false;
 };

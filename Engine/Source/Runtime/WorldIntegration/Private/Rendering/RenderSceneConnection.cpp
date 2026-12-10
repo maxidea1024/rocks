@@ -118,8 +118,12 @@ RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind
         return meshSlots_;
     case RetiringKind::SubsurfaceProfile:
         return profileSlots_;
-    case RetiringKind::Material:
     case RetiringKind::Texture:
+        // 텍스처 Retiring은 연결 id가 없다 — 여기 오면 다른 표의 index를 더럽힌다.
+        Log::Fatal(LogRenderSceneConnection,
+                   "Render scene texture retirement has no id slot to free");
+        break;
+    case RetiringKind::Material:
         break;
     }
 
@@ -549,11 +553,18 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         if (shared.addInFlight && materialProfiles_.Find(asset) == nullptr &&
             (!info.subsurfaceProfileAssets.IsEmpty() || !info.subsurfaceProfileOverride.IsNull())) {
             if (auto used = UseProfiles(asset, info); !used) {
-                Log::Error(LogRenderSceneConnection,
-                           "Render material {Asset} could not take its subsurface profiles "
-                           "({Error}); its add waits for the next frame",
-                           asset, ErrorCodeName(used.Error()));
+                // 실패가 이어지면(id 한도 등) 매 프레임 다시 시도하므로 머티리얼마다 한 번 알린다.
+                if (!shared.profileFailureReported) {
+                    shared.profileFailureReported = true;
+                    Log::Error(LogRenderSceneConnection,
+                               "Render material {Asset} could not take its subsurface profiles "
+                               "({Error}); its add is retried every frame",
+                               asset, ErrorCodeName(used.Error()));
+                }
+
                 shared.addInFlight = false;
+            } else {
+                shared.profileFailureReported = false;
             }
         }
 
@@ -684,6 +695,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         RenderSceneSubsystem& world = *worlds_[index];
         render::RendererFramePacket& packet = packets.Value()[index];
         if (auto built = world.BuildChanges(arena, packet.changes); !built) {
+            ClearAddsInFlight();
             return built;
         }
 
@@ -716,6 +728,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         if (views != nullptr && host != nullptr && views(user, *host, view)) {
             auto copied = arena.TryNewArray<render::ViewDesc>(1);
             if (!copied) {
+                ClearAddsInFlight();
                 return Result<void>::Failure(copied.Error());
             }
 

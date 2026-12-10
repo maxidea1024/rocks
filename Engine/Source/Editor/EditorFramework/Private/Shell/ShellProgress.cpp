@@ -45,7 +45,20 @@ ShellProgress::ShellProgress(Allocator& allocator, EditorNotifications& notifica
       snapshot_(allocator), model_(allocator), kept_(allocator) {
 }
 
+ShellProgress::~ShellProgress() noexcept {
+    if (statusBar_ != nullptr) {
+        statusBar_->ClearTaskSource();
+    }
+}
+
 Result<void> ShellProgress::Initialize() noexcept {
+    if (statusBar_ != nullptr) {
+        statusBar_->SetTaskSource(StatusBarProgressArea::TaskSource::CreateLambda(
+                                      [this]() noexcept { return model_.BackgroundTasks(); }),
+                                  StatusBarProgressList::CancelAction::CreateLambda(
+                                      [this](ProgressTaskId id) noexcept { CancelTask(id); }));
+    }
+
     auto format = MakeLocalizedText(ProgressMoreFormatText);
     if (!format) {
         Log::Warning(LogEditorFramework,
@@ -85,6 +98,11 @@ bool ShellProgress::Pull() noexcept {
         applied_.fraction = summary.fraction;
         applied_.message = summary.message.IsValid() ? summary.message.Clone() : Text{};
         applied_.moreCount = summary.moreCount;
+    }
+
+    // 펼친 목록은 프레임마다 맞춘다(막대·문구가 움직인다 — 닫혀 있으면 아무 일 없다).
+    if (statusBar_ != nullptr) {
+        statusBar_->UpdateList(model_.BackgroundTasks());
     }
 
     for (const ProgressFailureNotice& failure : model_.Failures()) {
@@ -171,6 +189,13 @@ void ShellProgress::Dismiss(uint64 key) noexcept {
 
         (void)kept_.TryRemoveAtSwap(index);
         return;
+    }
+}
+
+void ShellProgress::CancelTask(ProgressTaskId id) noexcept {
+    if (auto requested = ProgressHub::Get().RequestCancel(id); !requested) {
+        Log::Warning(LogEditorFramework, "A task could not be cancelled ({Error})",
+                     ErrorCodeName(requested.Error()));
     }
 }
 

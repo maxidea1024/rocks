@@ -7,6 +7,8 @@
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MenuStyle.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -23,6 +25,8 @@ constexpr int32 ShellContentLayer = 0;
 constexpr int32 ShellNotificationLayer = 1;
 // 기본 배치에서 아래 Output Log가 차지하는 높이 비율이다.
 constexpr float ShellLogPanelShare = 0.3f;
+// 진행 펼침 목록의 작업 사이 간격이다(UE SStatusBarProgressArea 목록 줄 사이 여백).
+constexpr float StatusBarProgressListRowSpacing = 8.0f;
 
 // StrataStyle 값을 찾는다(부모 EditorStyle까지). 없으면 계약 위반이라 Error와 NotFound다.
 template <typename T>
@@ -148,14 +152,27 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(statusLabel.Error());
     }
 
-    auto progress = SharedPtr<StatusBarProgressArea>::TryMake(allocator, shaper);
+    // 펼침 목록은 메뉴 패널 모양을 따른다(UE 진행 펼침 목록도 메뉴 바탕 — 28.5절 4).
+    auto menuStyle = FindShellStyle<ui::MenuStyle>(resources, ui::MenuStyleName);
+    if (!menuStyle) {
+        return Result<ShellContent>::Failure(menuStyle.Error());
+    }
+
+    auto progress = SharedPtr<StatusBarProgressArea>::TryMake(allocator, allocator, shaper);
     if (!progress) {
         return Result<ShellContent>::Failure(progress.Error());
     }
 
-    if (auto built = progress.Value()->Build(allocator, {.width = progressWidth.Value(),
-                                                         .barHeight = progressBarHeight.Value(),
-                                                         .spacing = progressSpacing.Value()});
+    const StatusBarProgressListStyle listStyle{.background = menuStyle.Value().background,
+                                               .padding = menuStyle.Value().panelPadding,
+                                               .width = progressWidth.Value(),
+                                               .barHeight = progressBarHeight.Value(),
+                                               .rowSpacing = StatusBarProgressListRowSpacing};
+    if (auto built =
+            progress.Value()->Build({.width = progressWidth.Value(),
+                                     .barHeight = progressBarHeight.Value(),
+                                     .spacing = progressSpacing.Value()},
+                                    listStyle, resources.texts.Get(ShellText::ProgressCancel));
         !built) {
         return Result<ShellContent>::Failure(built.Error());
     }

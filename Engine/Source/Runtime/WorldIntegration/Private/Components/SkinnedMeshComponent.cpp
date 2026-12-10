@@ -23,12 +23,14 @@
 #include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/WorldLog.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinCacheUsage.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "MeshSlotBodyMaterial.h"
 #include "MeshSlotRenderMaterial.h"
 #include "SkinnedMeshPerPolySource.h"
 #include "SkinnedMeshSettings.h"
@@ -58,6 +60,37 @@ Result<void> ReadSkinnedSlotMaterials(ObjectRegistry* registry, const SkeletalMe
         // 용량을 앞에서 잡았다.
         (void)out.renderSlotMaterials.TryPushBack(
             registry != nullptr ? MeshSlotRenderMaterialAsset(*registry, handle) : AssetId{});
+    }
+
+    return Result<void>::Success();
+}
+
+// per-poly 원천이 있으면 슬롯 머티리얼마다 물리 재질 값을 읽는다(PhysicsModule 9.9.1절 PH9e2b2 —
+// 정적 메시 슬롯 재질과 같은 공용 도우미). 못 쓰는 슬롯은 기본 재질과 Warning이다. 오류: 할당 실패.
+Result<void> ReadSkinnedPerPolySlotMaterials(ObjectRegistry* registry, const SkeletalMesh& mesh,
+                                             SkinnedMeshShared& out) noexcept {
+    if (!out.perPolyCollision || registry == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = out.perPolySlotMaterials.TryReserve(mesh.materialSlots.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < mesh.materialSlots.Size(); ++index) {
+        BodyMaterial value;
+        if (const ErrorCode error = ReadMeshSlotBodyMaterial(
+                *registry, mesh.materialSlots[index].material.Handle(), value);
+            error != ErrorCode::None) {
+            Log::Warning(LogSkinnedMeshLoad,
+                         "Skinned mesh {Mesh} material slot {Slot} physical material is not used "
+                         "by per-poly collision: {Error} ({Code})",
+                         mesh.Id(), static_cast<uint64>(index), ErrorCodeName(error),
+                         DiagPhysMaterialUnresolved);
+        }
+
+        // 용량을 앞에서 잡았다.
+        (void)out.perPolySlotMaterials.TryPushBack(value);
     }
 
     return Result<void>::Success();
@@ -225,6 +258,10 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
     // per-poly 충돌 원천(PhysicsModule 9.9.1절 — 렌더 몫을 읽은 뒤, Release에서도)이다.
     if (auto perPoly = ReadSkinnedPerPolySource(mesh, package, out); !perPoly) {
         return perPoly;
+    }
+
+    if (auto slots = ReadSkinnedPerPolySlotMaterials(registry, mesh, out); !slots) {
+        return slots;
     }
 
     out.generation = platform::AtomicFetchAdd(&skinnedMeshSharedGenerations, uint64{1}) + 1;
