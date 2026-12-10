@@ -16,7 +16,7 @@ constexpr LogCategory LogComponentAssetLoader{"EngineAssets.ComponentAssetLoader
 } // namespace
 
 ComponentAssetLoader::ComponentAssetLoader(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator), shared_(allocator) {
+    : allocator_(allocator), entries_(allocator), shared_(allocator), objectShared_(allocator) {
 }
 
 ComponentAssetLoader::~ComponentAssetLoader() {
@@ -29,6 +29,7 @@ ComponentAssetLoader::~ComponentAssetLoader() {
 
         entries_.Clear();
         shared_.Clear();
+        objectShared_.Clear();
     }
 }
 
@@ -74,6 +75,7 @@ void ComponentAssetLoader::Deinitialize(World& world) noexcept {
     // 티켓을 놓으면 AssetManager가 다음 Pump에 Cancelled를 보내지만 inbox가 닫혀 무동작이다.
     entries_.Clear();
     shared_.Clear();
+    objectShared_.Clear();
     stats_.pending = 0;
     stats_.held = 0;
     stats_.sharedValues = 0;
@@ -234,6 +236,38 @@ void ComponentAssetLoader::ReleaseHolder(ObjectHandle object) noexcept {
     (void)shared_.Erase(object);
 }
 
+SharedPtr<ComponentAssetShared>
+ComponentAssetLoader::FindObjectSharedValue(ObjectHandle object, const void* type) const noexcept {
+    if (object.IsNull()) {
+        return SharedPtr<ComponentAssetShared>();
+    }
+
+    const WeakPtr<ComponentAssetShared>* found = objectShared_.Find(ObjectSharedKey{object, type});
+    return found != nullptr ? found->Lock() : SharedPtr<ComponentAssetShared>();
+}
+
+Result<void>
+ComponentAssetLoader::AddObjectSharedValue(ObjectHandle object, const void* type,
+                                           const SharedPtr<ComponentAssetShared>& value) noexcept {
+    if (object.IsNull() || !value) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 가진 쪽이 모두 사라진 값을 치운다(표는 쓰이는 의존 객체 수만큼만 남는다).
+    auto swept = objectShared_.EraseIf(
+        [](const ObjectSharedKey&, const WeakPtr<ComponentAssetShared>& weak) noexcept {
+            return weak.IsExpired();
+        });
+    (void)swept;
+    const ObjectSharedKey key{object, type};
+    if (objectShared_.Find(key) != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto inserted = objectShared_.Insert(key, WeakPtr<ComponentAssetShared>(value));
+    return inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
+}
+
 void ComponentAssetLoader::Release(ObjectHandle component, uint32 slot) noexcept {
     const Key key{component, slot};
     Entry* entry = entries_.Find(key);
@@ -278,7 +312,12 @@ bool ComponentAssetLoader::IsPending(ObjectHandle component, uint32 slot) const 
 }
 
 ComponentAssetLoaderStats ComponentAssetLoader::Stats() const noexcept {
-    return stats_;
+    ComponentAssetLoaderStats stats = stats_;
+    objectShared_.ForEach(
+        [&stats](const ObjectSharedKey&, const WeakPtr<ComponentAssetShared>& weak) noexcept {
+            stats.objectSharedValues += weak.IsExpired() ? 0 : 1;
+        });
+    return stats;
 }
 
 void ComponentAssetLoader::OnReady(Key key, uint64 serial, Result<AssetLease> lease) noexcept {

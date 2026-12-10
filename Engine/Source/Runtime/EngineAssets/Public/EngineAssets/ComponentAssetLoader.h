@@ -88,6 +88,8 @@ struct ComponentAssetLoaderStats {
     uint64 staleNotices = 0;
     // 지금 쥔 공유 값 수다(33.5절).
     uint32 sharedValues = 0;
+    // 살아 있는 객체 공유 값 수다(33.5절 ERD82 — 약하게 쥔 값 가운데 아직 가진 쪽이 있는 것).
+    uint32 objectSharedValues = 0;
 };
 
 class ROCKS_ENGINEASSETS_API ComponentAssetLoader final : public WorldSubsystem {
@@ -170,6 +172,36 @@ public:
                               SharedPtr<ComponentAssetShared>(Move(value)));
     }
 
+    // object(대표 에셋이 hard 참조로 상주시키는 객체 등 — 대표 객체가 아니어도 된다)에 붙은 T 객체
+    // 공유 값이다(33.5절 ERD82). loader는 값을 약하게 쥐므로, 값을 가진 쪽이 모두 사라졌거나 없으면
+    // 빈 포인터다. T는 ComponentAssetShared에서 파생한다(키는 (object, TypeKeyOf<T>)).
+    //
+    // 사용 예(통지 함수 안 — 메시가 참조하는 physics asset 사본):
+    //   SharedPtr<const PhysicsAssetShared> found =
+    //       ready.loader->FindObjectShared<PhysicsAssetShared>(physicsObject);
+    //   if (!found) { /* 읽어 만들고 */ (void)ready.loader->AddObjectShared(physicsObject, made); }
+    template <class T>
+    SharedPtr<const T> FindObjectShared(ObjectHandle object) const noexcept {
+        static_assert(IsBaseOfV<ComponentAssetShared, T>,
+                      "shared values derive from ComponentAssetShared");
+        SharedPtr<ComponentAssetShared> found = FindObjectSharedValue(object, TypeKeyOf<T>());
+        if (!found) {
+            return SharedPtr<const T>();
+        }
+
+        return SharedPtr<const T>(found, static_cast<const T*>(found.Get()));
+    }
+
+    // object에 T 객체 공유 값을 약하게 넣는다(값은 호출자와 값을 나눠 가진 쪽이 있는 동안 산다 —
+    // loader는 쥐지 않는다). 만료된 항목은 여기서 치운다. 오류: null object·빈 값은
+    // InvalidArgument, 같은 키에 살아 있는 값이 있으면 AlreadyExists, 할당 실패.
+    template <class T>
+    Result<void> AddObjectShared(ObjectHandle object, const SharedPtr<T>& value) noexcept {
+        static_assert(IsBaseOfV<ComponentAssetShared, T>,
+                      "shared values derive from ComponentAssetShared");
+        return AddObjectSharedValue(object, TypeKeyOf<T>(), SharedPtr<ComponentAssetShared>(value));
+    }
+
     // 준비 callback이 잡는 공유 통지 창이다(구현 세부 — loader가 사라진 뒤 온 callback이 확인한다).
     struct Inbox {
         ComponentAssetLoader* owner = nullptr;
@@ -236,12 +268,34 @@ private:
     // holder 하나를 놓고, 마지막이면 그 객체의 공유 값을 놓는다.
     void ReleaseHolder(ObjectHandle object) noexcept;
 
+    // 객체 공유 값 키다(객체 handle + 값 타입 키 — ERD82).
+    struct ObjectSharedKey {
+        ObjectHandle object;
+        const void* type = nullptr;
+
+        bool operator==(const ObjectSharedKey&) const noexcept = default;
+    };
+
+    struct ObjectSharedKeyHash {
+        uint64 operator()(const ObjectSharedKey& key) const noexcept {
+            return HashCombine(Hash<ObjectHandle>{}(key.object),
+                               MixHash(static_cast<uint64>(reinterpret_cast<uptr>(key.type))));
+        }
+    };
+
+    SharedPtr<ComponentAssetShared> FindObjectSharedValue(ObjectHandle object,
+                                                          const void* type) const noexcept;
+    Result<void> AddObjectSharedValue(ObjectHandle object, const void* type,
+                                      const SharedPtr<ComponentAssetShared>& value) noexcept;
+
     Allocator& allocator_;
     World* world_ = nullptr;
     AssetManager* manager_ = nullptr;
     SharedPtr<Inbox> inbox_;
     HashMap<Key, Entry, KeyHash> entries_;
     HashMap<ObjectHandle, SharedObject> shared_;
+    // 객체 공유 값(약한 참조 — ERD82)이다.
+    HashMap<ObjectSharedKey, WeakPtr<ComponentAssetShared>, ObjectSharedKeyHash> objectShared_;
     uint64 nextSerial_ = 1;
     ComponentAssetLoaderStats stats_;
     bool closed_ = false;
