@@ -463,6 +463,46 @@ bool SkeletalMeshComponent::IsBodyBelow(const BodiesBelow& below, usize body) co
     return false;
 }
 
+void SkeletalMeshComponent::PushBodyCollision() noexcept {
+    // UE OnComponentCollisionSettingsChanged: body마다 UpdatePhysicsFilterData(생성과 같은 규칙).
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    const PhysicsAssetShared* asset = GetPhysicsAsset();
+    if (scene == nullptr || asset == nullptr || bodies_.IsEmpty()) {
+        return;
+    }
+
+    auto resolved = TryResolveCollision();
+    if (!resolved) {
+        return;
+    }
+
+    for (usize body = 0; body < bodies_.Size() && body < asset->bodies.Size(); ++body) {
+        if (!bodies_[body].IsNull()) {
+            scene->SetBodyCollision(
+                bodies_[body],
+                BodyCollision(resolved.Value(), asset->bodies[body].collisionResponse));
+        }
+    }
+}
+
+void SkeletalMeshComponent::OnBodyMaterialRefreshed() noexcept {
+    // UE SetPhysMaterialOverride → body마다 UpdatePhysicalMaterials(생성과 같은 우선순위 — 9.8절).
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    const PhysicsAssetShared* asset = GetPhysicsAsset();
+    if (scene == nullptr || asset == nullptr) {
+        return;
+    }
+
+    const bool hasOverrideMaterial = HasOverrideBodyMaterial();
+    for (usize body = 0; body < bodies_.Size() && body < asset->bodies.Size(); ++body) {
+        if (!bodies_[body].IsNull()) {
+            scene->SetBodyMaterial(bodies_[body], Handle(),
+                                   hasOverrideMaterial ? GetBodyMaterial()
+                                                       : asset->bodies[body].material);
+        }
+    }
+}
+
 void SkeletalMeshComponent::WakeAllRigidBodies() noexcept {
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
     if (scene == nullptr) {
