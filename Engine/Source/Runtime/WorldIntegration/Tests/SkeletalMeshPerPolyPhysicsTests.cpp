@@ -2,14 +2,11 @@
 // PH9e2b2 — UE bEnablePerPolyCollision): physics asset이 없어도 메시 삼각형 body 하나를 만들고 뼈
 // body는 없다. line trace가 삼각형과 만나고, 원천이 없으면 Warning 한 번 뒤 body가 없다. 모드
 // 전환은 다시 만들고, follower에는 상태가 없다. 컴포넌트 단위 API는 body에 닿지 않지만 object
-// type은 들어간다. 자기 overlap은 없고 다른 질의는 만난다. weld하지 않고(Warning) transform을
-// 따라가지 않는다. 시뮬레이션하는 body의 결과도 컴포넌트에 되돌리지 않는다. 삼각형 재질은 슬롯
-// 물리 재질이고 body 대체 재질은 슬롯 0이다.
-#include "RagdollTestSupport.h"
+// type은 들어간다. 자기 overlap은 없고 다른 질의는 만난다. weld하지 않는다(Warning). 시뮬레이션하는
+// body의 결과도 컴포넌트에 되돌리지 않는다. 삼각형 재질은 슬롯 물리 재질이고 body 대체 재질은
+// 슬롯 0이다. 공용 도우미는 SkeletalMeshPerPolyTestSupport.h다.
+#include "SkeletalMeshPerPolyTestSupport.h"
 
-#include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
-#include <Mesh/SkeletalMesh/SkeletalMeshPerPolySource.h>
 #include <Collision/CollisionShape.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/MtdResult.h>
@@ -28,214 +25,7 @@ using ragdoll_test_support::Ragdoll;
 using ragdoll_test_support::TestBodies;
 using skinned_mesh_component_tests_file::EmptyActor;
 using skinned_mesh_component_tests_file::HeroAsset;
-
-namespace {
-
-// 원천 사각형: 메시 공간 x = PerPolyX 평면, y·z ∈ [−PerPolyHalf, PerPolyHalf], 앞면 −X(삼각형 둘
-// — index는 이미 기하 앞면 순서다).
-constexpr double PerPolyX = 30.0;
-constexpr double PerPolyHalf = 20.0;
-constexpr usize PerPolyVertices = 4;
-constexpr uint32 PerPolyIndices[] = {1u, 0u, 2u, 2u, 0u, 3u};
-constexpr uint32 PerPolyInfluences = 4;
-// 삼각형 수다(삼각형 t의 머티리얼 슬롯은 t — 삼각형 0은 y > z 쪽, 1은 z > y 쪽).
-constexpr usize PerPolyTriangles = 2;
-// 삼각형마다 맞힐 자리(y, z — 대각선에서 비킨다)다.
-constexpr double PerPolyOffDiagonal = 10.0;
-// 슬롯 물리 재질 에셋 id다.
-constexpr AssetId PerPolySlotAsset0{Guid{0x5050534c00000000ull, 1}};
-constexpr AssetId PerPolySlotAsset1{Guid{0x5050534c00000000ull, 2}};
-// 사각형 안의 trace 자리와 trace 끝 x다.
-constexpr double PerPolyProbe = 5.0;
-constexpr double PerPolyRayEnd = 100.0;
-// 옮긴 컴포넌트 자리(z)와 겹침 구 반경이다.
-constexpr double PerPolyMoveZ = 300.0;
-constexpr double PerPolySphere = 5.0;
-constexpr int PerPolyFrames = 10;
-constexpr double PerPolyImpulse = 1000.0;
-// weld 시험 상자 반폭이다.
-constexpr double PerPolyBoxHalf = 5.0;
-
-// 메시지에 code가 든 Warning 수다.
-class CodeWarnings final : public RuntimeLogSink {
-public:
-    explicit CodeWarnings(StringView code) noexcept : code_(code) {
-    }
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.level == LogLevel::Warning &&
-            StringView(event.message).Contains(code_, StringComparison::CaseSensitive)) {
-            ++count;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 count = 0;
-
-private:
-    StringView code_;
-};
-
-struct PerPolyLogs {
-    explicit PerPolyLogs(StringView code) noexcept : warnings(code), logs(allocator, Config()) {
-        started = logs.Start().IsOk() && logs.AddSink(warnings).IsOk();
-    }
-
-    static LogSystemConfig Config() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    uint32 Count() noexcept {
-        (void)logs.Pump();
-        return warnings.count;
-    }
-
-    CodeWarnings warnings;
-    SystemAllocator allocator;
-    LogSystem logs;
-    bool started = false;
-};
-
-SharedPtr<const SkeletalMeshPerPolySource> MakeQuadSource(Allocator& allocator) noexcept {
-    auto made = SharedPtr<SkeletalMeshPerPolySource>::TryMake(allocator, allocator);
-    if (!made) {
-        return {};
-    }
-
-    SkeletalMeshPerPolySource& source = *made.Value();
-    source.influencesPerVertex = PerPolyInfluences;
-    bool filled = true;
-    for (usize corner = 0; corner < PerPolyVertices; ++corner) {
-        const double y = corner == 1 || corner == 2 ? PerPolyHalf : -PerPolyHalf;
-        const double z = corner >= 2 ? PerPolyHalf : -PerPolyHalf;
-        filled = filled && source.vertices.TryPushBack(Vec3d(PerPolyX, y, z)).IsOk();
-        for (uint32 slot = 0; slot < PerPolyInfluences; ++slot) {
-            filled = filled && source.influenceBones.TryPushBack(uint16{0}).IsOk() &&
-                     source.influenceWeights.TryPushBack(slot == 0 ? 1.0f : 0.0f).IsOk();
-        }
-    }
-
-    for (const uint32 index : PerPolyIndices) {
-        filled = filled && source.indices.TryPushBack(index).IsOk();
-    }
-
-    for (usize triangle = 0; triangle < PerPolyTriangles; ++triangle) {
-        filled = filled && source.materialSlots.TryPushBack(static_cast<uint16>(triangle)).IsOk();
-    }
-
-    return filled ? SharedPtr<const SkeletalMeshPerPolySource>(Move(made.Value()))
-                  : SharedPtr<const SkeletalMeshPerPolySource>{};
-}
-
-// 메시 사본에 per-poly 원천(withSource면 사각형, 아니면 메시 칸 끔)과 physics asset을 붙여 넣는다.
-// slotMaterials가 있으면 슬롯 수와 슬롯 물리 재질 값으로 쓴다.
-bool ApplyPerPolyMesh(Ragdoll& rig, ObjectHandle mesh, bool withSource,
-                      SharedPtr<const PhysicsAssetShared> physics,
-                      Span<const BodyMaterial> slotMaterials = {}) noexcept {
-    Allocator& allocator = rig.fixture.allocator;
-    auto made = SharedPtr<SkinnedMeshShared>::TryMake(allocator, allocator);
-    auto borrowed = rig.assets.Write();
-    SkeletalMesh* skeletal =
-        borrowed ? skinned_mesh_component_tests_file::Get(borrowed.Value()) : nullptr;
-    if (!made || skeletal == nullptr ||
-        !ReadSkinnedMeshShared(*skeletal, rig.assets.skeleton, nullptr, &rig.assets.registry,
-                               *made.Value())) {
-        return false;
-    }
-
-    SkinnedMeshShared& shared = *made.Value();
-    shared.physicsAsset = Move(physics);
-    if (withSource) {
-        shared.perPolyCollisionEnabled = true;
-        shared.perPolyCollision = MakeQuadSource(allocator);
-        if (!shared.perPolyCollision) {
-            return false;
-        }
-    }
-
-    if (!slotMaterials.IsEmpty()) {
-        shared.materialSlotCount = slotMaterials.Size();
-        if (!shared.perPolySlotMaterials.TryAppend(slotMaterials).IsOk()) {
-            return false;
-        }
-    }
-
-    SharedPtr<const SkinnedMeshShared> loaded(Move(made.Value()));
-    return rig.With(mesh, [&](SkeletalMeshComponent& component) noexcept {
-        return component.SetSkinnedAsset(rig.hero).IsOk() &&
-               component.ApplyLoadedSkinnedMesh(HeroAsset, loaded).IsOk();
-    });
-}
-
-// 새 Actor에 per-poly 컴포넌트를 더한다(perPoly면 모드를 켜고, setup은 메시를 넣기 전에 부른다).
-template <class Setup>
-ObjectHandle SpawnPerPoly(Ragdoll& rig, bool perPoly, bool withSource,
-                          SharedPtr<const PhysicsAssetShared> physics, Setup&& setup,
-                          Span<const BodyMaterial> slotMaterials = {}) noexcept {
-    auto spawned = rig.fixture.world->SpawnActor<EmptyActor>(SpawnParams{});
-    if (!spawned) {
-        return {};
-    }
-
-    auto added = rig.fixture.world->AddComponent<SkeletalMeshComponent>(spawned.Value());
-    if (!added) {
-        return {};
-    }
-
-    const ObjectHandle mesh = added.Value();
-    const bool configured = rig.With(mesh, [&](SkeletalMeshComponent& component) noexcept {
-        component.SetEnablePerPolyCollision(perPoly);
-        setup(component);
-        return true;
-    });
-    return configured && ApplyPerPolyMesh(rig, mesh, withSource, Move(physics), slotMaterials)
-               ? mesh
-               : ObjectHandle{};
-}
-
-ObjectHandle SpawnPerPoly(Ragdoll& rig, bool withSource = true,
-                          SharedPtr<const PhysicsAssetShared> physics = {}) noexcept {
-    return SpawnPerPoly(rig, true, withSource, Move(physics),
-                        [](SkeletalMeshComponent&) noexcept {});
-}
-
-// (0, probe, probe)에서 +X로 쏜 Visibility trace다.
-bool TracePerPoly(Ragdoll& rig, const QueryFilter& filter, HitResult& hit,
-                  double z = 0.0) noexcept {
-    return LineTraceFirst(*rig.fixture.world, Vec3d(0.0, PerPolyProbe, z + PerPolyProbe),
-                          Vec3d(PerPolyRayEnd, PerPolyProbe, z + PerPolyProbe), filter, {}, hit);
-}
-
-PhysicsBodyHandle OwnBody(Ragdoll& rig, ObjectHandle mesh) noexcept {
-    PhysicsBodyHandle body;
-    rig.Inspect(mesh,
-                [&](SkeletalMeshComponent& component) noexcept { body = component.BodyHandle(); });
-    return body;
-}
-
-// (0, y, z)에서 +X로 쏜 trace가 맞힌 물리 재질이다(못 맞히면 null).
-AssetId TraceMaterialAt(Ragdoll& rig, double y, double z) noexcept {
-    QueryParams params;
-    params.returnPhysicalMaterial = true;
-    HitResult hit;
-    const bool found =
-        LineTraceFirst(*rig.fixture.world, Vec3d(0.0, y, z), Vec3d(PerPolyRayEnd, y, z),
-                       QueryFilter::ByChannel(CollisionChannel::Visibility), params, hit);
-    return found ? hit.physicalMaterial : AssetId{};
-}
-
-bool ConfigurePerPolyBox(BoxComponent& box) noexcept {
-    return box.SetBoxExtent(Vec3d(PerPolyBoxHalf, PerPolyBoxHalf, PerPolyBoxHalf)).IsOk() &&
-           box.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics).IsOk() &&
-           box.SetCollisionObjectType(CollisionChannel::PhysicsBody).IsOk() &&
-           box.SetCollisionResponseToAllChannels(CollisionResponse::Block).IsOk();
-}
-
-} // namespace
+using namespace skeletal_mesh_per_poly_test_support;
 
 // 9.9.1절 PH9e2b2: physics asset이 없어도 body 하나를 만들고 뼈 body·constraint는 없다(뼈 이름
 // API는 body 없음). physics asset이 있어도 그 body를 만들지 않는다. line trace가 삼각형 자리에서
@@ -333,9 +123,9 @@ TEST(SkeletalPerPoly_ToggleAndFollower) {
 }
 
 // 9.9.1절 PH9e2b2: 컴포넌트 단위 API(시뮬레이션·충격량)는 루트 body 경로라 body에 닿지 않는다
-// (body는 Kinematic 그대로 — 떨어지지 않고 속도 0). object type은 body에 들어간다. 컴포넌트를
-// 옮겨도 body는 따라가지 않는다(UE SkipPhysicsUpdate).
-TEST(SkeletalPerPoly_ComponentApiAndTransform) {
+// (body는 Kinematic 그대로 — 떨어지지 않고 속도 0). object type은 body에 들어간다. 컴포넌트
+// 이동은 PH9e2c 시험(SkeletalMeshPerPolySkinningTests)이 본다.
+TEST(SkeletalPerPoly_ComponentApi) {
     Ragdoll rig;
     REQUIRE(rig.ready);
     const ObjectHandle mesh = SpawnPerPoly(rig);
@@ -362,13 +152,6 @@ TEST(SkeletalPerPoly_ComponentApiAndTransform) {
     });
     REQUIRE(TracePerPoly(rig, physicsBodies, hit));
     CHECK(hit.component == mesh);
-
-    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
-        CHECK(component.SetWorldLocationAndRotation(Vec3d(0.0, 0.0, PerPolyMoveZ), Quatd()));
-    });
-    CHECK(rig.Read(body).location == before.location);
-    CHECK(TracePerPoly(rig, physicsBodies, hit));
-    CHECK(!TracePerPoly(rig, physicsBodies, hit, PerPolyMoveZ));
 }
 
 // 9.9.1절 PH9e2b2: 컴포넌트 자기 overlap은 결과가 없다(UE — 삼각형 메시는 질의 형상이 아니다).
