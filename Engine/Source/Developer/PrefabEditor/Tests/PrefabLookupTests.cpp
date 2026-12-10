@@ -250,10 +250,14 @@ TEST(PrefabResolve_InnerFailureRememberedUnderRootKey) {
     }
 
     CHECK(cache.FindFailure(FixedId(FailRoot), rootKey) == ErrorCode::CorruptData);
+    // 기억한 실패는 모으기 실패 Error 로그를 남기지 않는다(첫 해석이 남겼다).
+    LogCount collectLogs("could not be collected");
+    REQUIRE(collectLogs.started);
     auto remembered = Lookup(scene, cache, FailRoot, &failure);
     REQUIRE(!remembered);
     CHECK(remembered.Error() == ErrorCode::CorruptData);
     CHECK(failure.asset == FixedId(FailRoot));
+    CHECK(collectLogs.Count() == 0);
 
     // 고치기: 행을 지우고 저장을 흉내 낸다(holder 키 → 뿌리 키가 바뀐다).
     PrefabAsset* holder = scene.Mutable(FailHolder);
