@@ -292,7 +292,7 @@ RS9b1은 두 묶음으로 나눈다. RS9b1a는 에셋·머티리얼·번역·쿠
 - **desc·변경.** RenderData `RenderSubsurfaceProfileDesc`(`SubsurfaceProfileSettings`)·`RenderSubsurfaceProfileId`, `SceneChangeList`의 `subsurfaceProfileAdds`·`subsurfaceProfileUpdates`·`subsurfaceProfileRemoves`(머티리얼 변경과 같은 자리 — 렌더러 전역 표). `RenderMaterialDesc`에 `subsurfaceProfiles`(artifact 주인 번호 공간 순 id)·`subsurfaceProfileCount`(검증 표 크기)·`subsurfaceProfileOverride`(무효 id = 없음)를, `RenderMaterialUpdate`에 같은 둘을 더한다(빈 span은 "새 값", 수는 추가 때와 같다 — 기존 규칙).
 - **적용·실패.** profile 추가·갱신은 `AddAndUpdateMaterials` 앞, profile 제거는 `RemoveMaterials` 뒤에 적용하고, 할당은 Reserve 단계(22.3절 개정 23)에 넣어 실패 때 packet 전체가 바뀌지 않는다. 실패 처리는 기존 규칙(Error 로그, `materialContractViolations_`, 그 change 무시): 한도 초과·같은 id 두 번 추가·없는 id 갱신은 그 profile change, 없는 profile을 가리키는 머티리얼은 그 머티리얼 Add·Update 실패다. 머티리얼이 참조 중인 profile 제거는 머티리얼 선례대로 사용자 수로 `Busy` 거부다(행 재사용이 다른 profile을 조용히 가리키지 않게).
 - **표.** Renderer `RenderSubsurfaceProfileTable`: 행 0은 `DefaultSkinSubsurfaceProfile()`(제거 불가), 추가는 빈 행(1부터) 재사용 → 끝, 최대 `MaxSubsurfaceProfiles` 256. 머티리얼 상수 입력: override가 있으면 모든 칸과 기본 = override 행, 아니면 칸마다 그 행이고 기본 = 쿠킹이 정한 첫 profile 칸(없으면 0) — UE `Material.cpp:473–505`, `MaterialInstance.cpp:301–337`.
-- **atlas.** Renderer `SubsurfaceProfileAtlas.cpp`: `BuildSubsurfaceProfileRow(settings, samplingChannel, format, out uint16[66 × 4])` — 32.6.1절 행 계산(UE `CreateTexture` 순서, bias·`(uint16)(C × 65535.996)` 잘라내기·TableMaxA·ScatterRadius)과 커널·투과. 텍스처는 폭 66 × max(행 수, 64). 형식은 `RGBA16Unorm`이 표본·선형 필터 가능하면 그것(투과 열은 bilinear로 읽는다 — `TransmissionCommon.ush:50`), 아니면 `RGBA16Float`에 UE 순서(`(uint16)(C × 65535.996)` → float32 × 1/65535 → half RTNE, `SubsurfaceProfile.cpp:633–643`)이고 Info 로그를 한 번 남긴다. 1을 넘는 값은 [0, 1]로 자른다(UE는 정의 안 된 변환 — 차이). profile 갱신은 그 행만, `render.subsurface.profile.sampling_channel`(0·1, 기본 1) 변경은 전체를 다시 올린다. view에는 아직 묶지 않는다(RS9b2).
+- **atlas.** Renderer `SubsurfaceProfileAtlas.cpp`: `BuildSubsurfaceProfileRow(settings, samplingChannel, format, out uint16[66 × 4])` — 32.6.1절 행 계산(UE `CreateTexture` 순서, bias·`(uint16)(C × 65535.996)` 잘라내기·TableMaxA·ScatterRadius)과 커널·투과. 텍스처는 폭 66 × max(행 수, 64). 형식은 `RGBA16Unorm`이 표본·선형 필터 가능하면 그것(투과 열은 bilinear로 읽는다 — `TransmissionCommon.ush:50`), 아니면 `RGBA16Float`에 UE 순서(`(uint16)(C × 65535.996)` → float32 × 1/65535 → half RTNE, `SubsurfaceProfile.cpp:633–643`)이고 Info 로그를 한 번 남긴다. [0, 1] 밖 값은 자르고 그 행에 Warning을 남긴다(UE는 정의 안 된 변환 — 차이, 32.6.10절). profile 갱신은 그 행만 다시 계산하고 텍스처는 통째로 다시 올린다(32.6.10절 — UE도 텍스처 전체를 다시 만든다). `render.subsurface.profile.sampling_channel`(0·1, 기본 1) 변경은 모든 행을 다시 계산한다. view에는 아직 묶지 않는다(RS9b2).
 - **GBuffer D·조명.** `SHADINGMODEL_SUBSURFACE_PROFILE`을 HLSL `SHADINGMODEL_CUSTOM_DATA_MASK`·`IsShadingModelSupported`와 C++ `GBufferCustomDataShadingModels`·`RendererSupportedShadingModels`(static_assert 대조)에 더한다. D rgb = (subsurfaceProfile, 0, 0), a = opacity, 해독은 `surface.subsurfaceProfile`·`opacity`로 되돌린다. 조명은 RS9b2 전까지 직접광·sky 갈래에서 DefaultLit 식이다(검게 나오지 않는다). CPU `GBufferEncoding`도 같다.
 - **월드 연결.** WorldIntegration `MaterialRenderCache`(`Private/Materials/MaterialRenderCache.cpp:225–285`)가 머티리얼 desc에 profile id 표(artifact 주인 번호 공간)와 override 사슬 결과를 넣고, profile 에셋을 렌더러에 등록·해제한다(텍스처 사용자 수 선례 — 마지막 사용자가 사라지면 제거 change).
 - **Sandbox.** TestContent에 profile 에셋 둘(UE 기본값 하나, 색·거리·Separable·이중 반사를 바꾼 하나)과 머티리얼 넷(profile A, profile B, profile 없음, opacity 0.05인 profile A — 문턱). 호스트는 월드 경로와 같은 규칙으로 등록한다. 장면 I(장면 G 틀 — 큐브 넷): D r = 행/255(A·B는 등록 행, 없음은 0), a = opacity가 CPU 인코딩과 bit, 문턱 큐브는 DefaultLit bit·D 0, 네 큐브 직접광·sky가 DefaultLit CPU 참조와 허용 안(32.3절 허용). atlas readback이 CPU `BuildSubsurfaceProfileRow`(그 장치 형식 갈래)와 bit.
@@ -339,6 +339,39 @@ RS9b1b는 넷으로 나눈다: RS9b1b1(desc·변경·profile 표·머티리얼 �
 RS9b1b2는 둘로 나눈다: RS9b1b2a(CPU 행 계산·golden), RS9b1b2b(GPU 텍스처·형식 판정·바뀐 행 업로드·표본 채널 설정).
 
 - **공유 배치.** `Engine/Shaders/Shared/SubsurfaceProfileLayout.h`: 열 번호(Tint·albedo·DMFP·투과·경계 번짐·이중 반사·커널 셋·투과 profile), 폭 66·최소 64행, 구현 표지, 인코딩 배율(UE `ENC_*` — float 식 그대로라 bit 같다), 커널 분모. HLSL 해독(RS9b2)과 CPU가 같은 값을 쓴다. UE는 C++와 셰이더에 따로 정의한다(`SubsurfaceProfile.cpp:368` TODO).
-- **행 계산.** Renderer `BuildSubsurfaceProfileRow(settings, channel, encoding, out)`(`SubsurfaceProfileAtlas.h`)은 UE `CreateTexture` 순서 그대로다: 색 bias 자름, DMFP(mm), 표본 채널 a, DMFP 인코딩 상한 자름, 커널 셋(`ComputeMirroredBSSSKernel`), 투과 profile(`ComputeTransmissionProfileBurley`), 커널 a 배율, `(uint16)(값 × 65535.996)`이다. 정밀도도 UE를 따른다: 커널 가중 곱·합·정규화와 투과 단위 역수는 double, 나머지는 float. Burley 함수는 RS9b1a의 MaterialSchema 식을 쓴다. Float16 갈래는 같은 uint16 × 1/65535의 half(RTNE)다. UE와 다른 점은 하나다: 양자화 전에 [0, 1]로 자른다(UE는 범위 밖이면 정의 안 된 변환).
+- **행 계산.** Renderer `BuildSubsurfaceProfileRow(settings, channel, encoding, out)`(`SubsurfaceProfileAtlas.h`)은 UE `CreateTexture` 순서 그대로다: 색 bias 자름, DMFP(mm), 표본 채널 a, DMFP 인코딩 상한 자름, 커널 셋(`ComputeMirroredBSSSKernel`), 투과 profile(`ComputeTransmissionProfileBurley`), 커널 a 배율, `(uint16)(값 × 65535.996)`이다. 정밀도도 UE를 따른다: 커널 가중 곱·합·정규화와 투과 단위 역수는 double, 나머지는 float. Burley 함수는 RS9b1a의 MaterialSchema 식을 쓴다. Float16 갈래는 같은 uint16 × 1/65535의 half(RTNE)다. UE와 다른 점은 양자화 전 [0, 1] 자름이다(UE는 범위 밖이면 정의 안 된 변환). 이 자름은 UE 설정 범위 안에서도 일어난다(32.6.10절 — 커널 a 포화).
 - **golden.** `Renderer/Tests/SubsurfaceProfileAtlasGolden.h`는 UE 식을 독립으로 옮긴 Python(scratchpad `sss_golden.py`·`rs9b1b2_golden.py`, numpy float32·float64)이 만든 생성 파일이다. 행 0, Scaled(Separable·world 단위 0.5·이중 반사), Wide(G DMFP가 500 mm 상한에서 잘리고 MFP 최대 채널 R과 DMFP 최대 채널 G가 다르다)를 두 표본 채널로 담는다. 양자화 경계 가까운 칸(배율 값과 정수의 거리 < 값 × 1e-6 + 1e-6, 정확한 0·1은 제외) 목록도 함께 둔다.
 - **시험.** `SubsurfaceProfileAtlas_GoldenRows`(경계 칸 ±1, 나머지 bit — 첫 실행에서 전부 일치), `_SamplingChannel`(a 두 칸만 다름, Wide DMFP a 65535), `_Float16Path`(numpy float16 확인 칸 + 칸마다 Unorm 변환), `_ClampsOutOfRange`(1 초과·음수 자름, 투과 마지막 칸 0), `_RejectsWrongSize`.
+
+#### 32.6.10 구현 기록(RS9b1b2b — atlas GPU 텍스처·형식·표본 채널, RS9b1b2a 리뷰 반영, 2026-12-10, 개정 174)
+
+- **설계 정정(32.6.5절).** "바뀐 행만 올린다"를 "바뀐 행만 다시 계산하고 텍스처는 통째로 다시 올린다"로 바꿨다. 렌더 그래프는 import 자원에 부분 업로드를 두지 않고(Sampled 그래프 텍스처는 mip 전체 업로드만), UE도 profile이 바뀌면 `FSubsurfaceProfileTexture`가 텍스처 전체를 다시 만든다. 크기는 66 × 64 × 8 byte(33 KB)라 profile 변경 때만 올리면 비용이 작다.
+- **CPU 값.** Renderer `SubsurfaceProfileAtlasCache`(`SubsurfaceProfileAtlasCache.h`): `Update(table, channel, encoding)`이 profile 표의 `ChangedRows`만 다시 계산하고 표의 바뀐 행을 비운다. 처음, 표본 채널·인코딩이 바뀔 때, 높이(max(행 수, 64))가 바뀔 때는 새 배열에 모든 행을 계산한 뒤 바꾼다(표 밖 행은 0). 값이 바뀌면 `Revision`이 오르고, 바뀐 것이 없으면 그대로다. 표가 준비되지 않았으면 `NotReady`, 할당 실패는 `OutOfMemory`이고 둘 다 값·높이·revision·표의 바뀐 행을 바꾸지 않는다.
+- **형식.** `SubsurfaceProfileAtlasFormat(RGBA16Unorm 능력)`: 표본·선형 필터가 되면 `RGBA16Unorm`, 아니면 `RGBA16Float`. `SubsurfaceAtlasEncodingFor(format)`이 값 인코딩을 준다. RendererGpu는 처음 준비할 때 한 번 고르고, Float이면 Info 로그를 남긴다. 장치를 닫으면 다시 고른다.
+- **GPU 텍스처.** 값은 렌더러 전역이고 텍스처는 장면마다 하나다(`SceneBuffers::subsurfaceAtlas`·높이·올린 revision). 한 프레임 그래프에 장면이 여럿이어서, 전역 텍스처 하나를 두면 같은 그래프 안에서 export한 handle과 import할 handle을 구분해야 하기 때문이다. `RendererGpu::PrepareSubsurfaceProfileAtlas`(`RendererSubsurfaceAtlas.cpp` — sky light 준비 뒤)는 다음 순서로 일한다.
+  - 캐시를 갱신한다. 실패하면 Error 로그를 한 번 남기고(성공하면 다시 알린다) 옛 값을 쓴다.
+  - 장면 텍스처가 없거나, revision이 다르거나, handle이 Failed이면 `CreateTexture`(66 × 높이, Sampled, `SubsurfaceProfileAtlas`)·`UploadTexture`·`ExportTexture`를 한다. 옛 handle은 retired로 보내는데, 그 자리는 export 전에 잡는다.
+  - 장면을 지우면 handle을 retired로 보낸다.
+  - `LatestSubsurfaceProfileAtlas(scene)`(handle·높이·형식)는 readback용이다(RS9b1b4 장면 I). view에는 RS9b2부터 묶는다.
+- **표본 채널.** 렌더 lane은 설정을 읽지 않는다(32.6.2절). 그래서 호스트가 게임 lane에서 `SubsurfaceSamplingChannelSetting()`(설정 `render.subsurface.profile.sampling_channel`, 실행 중 변경, 0·1, 기본 1)을 읽어 lane packet에 싣는다(Sandbox `ScreenPacket::subsurfaceSamplingChannel`). 렌더 lane은 `Record` 전에 `RendererLaneScenes::SetSubsurfaceSamplingChannel`로 넘긴다(→ `Renderer::SetSubsurfaceSamplingChannel`). 채널이 바뀌면 다음 Update가 모든 행을 다시 계산한다. 호스트는 다른 렌더 설정처럼 게임 월드 장면이 있을 때만 읽는다(장면 없는 화면 시험은 CVar snapshot이 없어 읽으면 Fatal이다).
+- **검증에서 고친 것.**
+  - Sandbox `--renderer-self-test`의 `RendererGpu::Close` 반환 수에 장면마다 atlas 하나를 더했다.
+  - 엔진 셰이더 probe `SurfaceShading.RoughnessModel`의 지원 표지 기대값이 RS9a1(Subsurface 지원) 전 그대로였다. 0–3 중 PreintegratedSkin만 지원하지 않는다로 고쳤다.
+  - TestContent 쿠킹은 ShaderSystem 16.1절 SSD101(개정 80 — GLES 결합 sampler)이 있어야 게시된다.
+- **RS9b1b2a 리뷰 반영.**
+  - `BuildSubsurfaceProfileRow`는 `Result<uint32>`로, 양자화 전에 [0, 1] 밖이라 자른 값 수를 돌려준다. NaN은 0으로 자르고 센다. 예전에는 `math::Clamp`가 NaN을 그대로 넘겨 uint16 변환이 정의되지 않았다(MFP 거리 0이면 커널 정규화가 0/0이다).
+  - 캐시는 자른 값이 있는 행마다 Warning을 남긴다. 행을 다시 계산할 때만 남기므로 프레임마다 반복되지 않는다.
+  - 자름은 UE 설정 범위 안에서도 일어난다. 커널 a 열은 위치 × 1/3 × 반지름 / 1024이고, 반지름은 최대 DMFP(cm) × world 단위 배율 × 10이다. 그래서 최대 DMFP(cm) × world 단위 배율이 51.2를 넘으면 1을 넘는다(예: MFP 50 cm, albedo 0.95, world 단위 배율 1.1). UE는 x64에서 16 bit로 감긴 값이 되고 Rocks는 65535로 포화한다.
+  - 헤더 주석과 32.6.9절의 "정상 범위에서는 같은 값"·"다른 점은 하나"를 고쳤다.
+  - 나머지 지적(golden 생성기를 저장소로 옮기기, 설정 기본 MFP 색 1 ulp, 생성기의 역수 곱 업그레이드, half subnormal 확인 칸, 시험 include 경로)은 따로 반영한다.
+- **시험.**
+  - `SubsurfaceProfileAtlasCache_FirstUpdateBuildsAllRows`(64행, 표 밖 0, 바뀐 행 비움)
+  - `_RebuildsOnlyChangedRows`(추가·갱신·제거한 행만, 바뀐 것이 없으면 revision 그대로, 지운 행은 설정 기본값)
+  - `_ChannelOrEncodingRebuildsAll`
+  - `_GrowsPastMinimumRows`(65행)
+  - `_FailuresChangeNothing`(준비 안 된 표 `NotReady`, 첫 할당과 높이를 키우는 할당 실패 뒤 그대로, 다시 하면 성공)
+  - `_FormatFollowsDeviceCaps`
+  - `SubsurfaceProfileAtlas_KernelRadiusSaturates`(UE 범위 안 커널 a 포화와 자른 수, 배율을 줄이면 0)
+  - `_NaNBecomesZero`(MFP 거리 0)
+  - `_ClampsOutOfRange`(자른 수 4 — 거칠기 열은 UE도 자르므로 세지 않는다)
+  - `_GoldenRows`는 golden profile의 자른 수가 0인지도 본다.

@@ -17,7 +17,7 @@ UE 기준은 5.8.4다. 경로 약어: `PT` = `Engine/Source/Runtime/Engine/Priva
 | CM14b2 | constraint drive(36.7절 drive API), `PhysicsHandleComponent`(36.10절) | 물리 PH8c(drive·anchor body) |
 | CM14b3 | 끊김 임계·`constraintBroken` 이벤트·물리 끊김 `IsBroken`·`GetConstraintForce`(36.7절) | 물리 PH8d(끊김·통지·힘 읽기) |
 | CM14c1 | `PhysicalAnimationComponent`(WorldIntegration — 36.11절) 중 pose가 필요 없는 몫: 데이터, Tick 설정·선행, 연결·해제·재등록, Apply 셋·사본 전 대기(ERD120), `UpdatePhysicsEngine`, `SetMotorStrength` drive 값, `SetStrengthMultiplier`, 물리 상태 생성·파괴 통지, `GetBodyTargetTransform` | CM7(끝), 물리 PH9a·PH9b·PH9c·PH9d1(body 질의·생성·파괴 통지) |
-| CM14c2 | 36.11절 나머지: instance 생성(anchor·constraint), 목표 두 갈래, Tick 목표 옮기기, 순간이동 통지, Jolt 끌림 확인 | CM14c1, 물리 PH9d2(`AnimationLocalPose`·`AnimationComponentPose`·`physicsTeleported` 이벤트 — [PhysicsModule 9장](../PhysicsModule/09-Ragdoll.ko.md) 9.6절) |
+| CM14c2 | 36.11절 나머지: instance 생성(anchor·constraint), 목표 두 갈래, Tick 목표 옮기기, 순간이동 통지, Jolt 끌림 확인 | CM14c1, 물리 PH9d2(`AnimationLocalPose`·`AnimationComponentPose`·`physicsTeleported` 이벤트 — [PhysicsModule 9장](../PhysicsModule/09-Ragdoll/README.ko.md) 9.6절) |
 | CM14d | 뼈 이름 인자: `PhysicsHandleComponent` 잡기(36.10절)·`PhysicsConstraintComponent` 대상 뼈 `constraintBone1/2`(36.7절, 36.8절 11항) | 물리 PH9d(`GetBodyHandle(bone)`) |
 
 세 컴포넌트는 `World/Physics/`(UE `PhysicsEngine` 폴더에 대응)에 둔다. UE의 `APhysicsThruster`·`ARadialForceActor`(컴포넌트 하나를 root로 둔 편의 Actor)는 들이지 않는다(36.6절).
@@ -77,7 +77,7 @@ UE `UPhysicsConstraintComponent`(`PC` = `Engine/Source/Runtime/Engine/Private/Ph
 - `disableCollision`(거짓 — `CI:190`), `scaleLinearLimits`(참 — `CI:351`), `angularRotationOffset`(`Rotator`, 0 — `CI:350`).
 - 실행 상태(영속하지 않음): 대상 덮어쓰기 handle 둘(UE `OverrideComponent1/2` — `SetConstrainedComponents`가 둔다), constraint handle, 계산한 frame 둘, 스스로 끊음 표지(UE `bIsBrokenLocal`), 물리 끊김 표지(CM14b3), 대상 body의 물리 상태 구독 둘.
 
-**대상 해석**(UE `GetComponentInternal` — `PC:50–150`): 덮어쓰기 handle이 살아 있으면 그것이다. 아니면 Actor·이름이 둘 다 비면 월드(null)다. Actor가 비고 이름만 있으면 소유 Actor를 쓴다. 이름이 비면 그 Actor의 root가 Primitive일 때 root다. 이름이 있으면 그 Actor 컴포넌트 가운데 이름이 같은 첫 것(UE FName 비교 — 대소문자 무시·번호 접미사, `NameTextEquals`)이 Primitive일 때 그것이다. 해석한 컴포넌트의 body는 `GetBodyHandle(constraintBone)`(UE `GetBodyInstance(ConstraintBone)` — [물리 9.5절](../PhysicsModule/09-Ragdoll.ko.md) 8: skeletal은 그 뼈의 body·None이면 루트 body, 다른 Primitive는 이름과 상관없이 `PhysicsBody()`이고 weld된 컴포넌트는 weld 루트 body — UE `GetBodyInstance(bGetWelded)`)다.
+**대상 해석**(UE `GetComponentInternal` — `PC:50–150`): 덮어쓰기 handle이 살아 있으면 그것이다. 아니면 Actor·이름이 둘 다 비면 월드(null)다. Actor가 비고 이름만 있으면 소유 Actor를 쓴다. 이름이 비면 그 Actor의 root가 Primitive일 때 root다. 이름이 있으면 그 Actor 컴포넌트 가운데 이름이 같은 첫 것(UE FName 비교 — 대소문자 무시·번호 접미사, `NameTextEquals`)이 Primitive일 때 그것이다. 해석한 컴포넌트의 body는 `GetBodyHandle(constraintBone)`(UE `GetBodyInstance(ConstraintBone)` — [물리 9.5절](../PhysicsModule/09-Ragdoll/README.ko.md) 8: skeletal은 그 뼈의 body·None이면 루트 body, 다른 Primitive는 이름과 상관없이 `PhysicsBody()`이고 weld된 컴포넌트는 weld 루트 body — UE `GetBodyInstance(bGetWelded)`)다.
 
 **frame**(UE `UpdateConstraintFrames` — `PC:605–646`): body 자세(물리 장면이 읽은 body 원점 위치·회전, scale 없음)의 역변환으로 자기 월드 위치를 옮긴 것이 frame 위치다. 자식 frame 축은 자기 월드 회전, 부모 frame 축은 자기 월드 회전 · `angularRotationOffset`이다. 대상이 월드면 그쪽 frame은 월드 공간 그대로다. scale은 frame에 넣지 않는다 — `scaleLinearLimits`면 `linearLimit`에 constraint scale(자기 월드 scale 성분 절댓값의 최솟값, UE `GetConstraintScale`)을 곱해 넘긴다(UE `bScaleLinearLimits`·`LastKnownScale` — 하한 없다). frame 위치는 실제 월드 위치라 UE가 Pos를 하한 0.01 scale로 나눴다 하한 없는 scale로 다시 곱하는 계산과 scale 0.01 이상에서 같다(36.8절 14항).
 
@@ -183,7 +183,7 @@ UE `UPhysicsHandleComponent`(`PH` = `Engine/Source/Runtime/Engine/Private/Physic
 
 UE `UPhysicalAnimationComponent`(`PA` = `Engine/Source/Runtime/Engine/Private/PhysicsEngine/PhysicalAnimationComponent.cpp` 551줄·`Classes/PhysicsEngine/PhysicalAnimationComponent.h` 145줄 전체)다. skeletal 메시 body마다 숨은 kinematic 끝점을 애니메이션 pose 자리에 두고 drive constraint로 body를 끌어, 시뮬레이션하는 래그돌이 애니메이션을 따라가게 한다(맞으면 흔들리고 다시 자세로 돌아오는 캐릭터). `ActorComponent`(UE `UActorComponent`)이고 skeletal 메시가 WorldIntegration에 있으므로 `WorldIntegration/Components/PhysicalAnimationComponent.h`에 둔다.
 
-물리 쪽 접점은 [PhysicsModule 9.5·9.6절](../PhysicsModule/09-Ragdoll.ko.md)이다: physics asset 사본의 body별 `physicalAnimationProfiles`, `SkeletalMeshComponent`의 `BodyIndex`·`GetBodyHandle`·`ForEachBodyBelow`·`WakeAllRigidBodies`·`AnimationLocalPose`·`AnimationComponentPose`, 물리 상태 생성·파괴 통지, `physicsTeleported` 이벤트(UE `OnSkelMeshPhysicsTeleported`), 장면 `CreateAnchorBody`·`SetBodyTransform`·`CreateConstraint`·`SetConstraintDrives`·`DestroyConstraint`·`DestroyBody`·`ReadKinematics`. 값 구조체 `PhysicalAnimationData`(UE `FPhysicalAnimationData`)는 PhysicsAssets 모듈 것을 쓴다.
+물리 쪽 접점은 [PhysicsModule 9.5·9.6절](../PhysicsModule/09-Ragdoll/README.ko.md)이다: physics asset 사본의 body별 `physicalAnimationProfiles`, `SkeletalMeshComponent`의 `BodyIndex`·`GetBodyHandle`·`ForEachBodyBelow`·`WakeAllRigidBodies`·`AnimationLocalPose`·`AnimationComponentPose`, 물리 상태 생성·파괴 통지, `physicsTeleported` 이벤트(UE `OnSkelMeshPhysicsTeleported`), 장면 `CreateAnchorBody`·`SetBodyTransform`·`CreateConstraint`·`SetConstraintDrives`·`DestroyConstraint`·`DestroyBody`·`ReadKinematics`. 값 구조체 `PhysicalAnimationData`(UE `FPhysicalAnimationData`)는 PhysicsAssets 모듈 것을 쓴다.
 
 **데이터**
 - `strengthMultiplier`(`float`, 1, `Min = 0` — UE `StrengthMultiplyer`, 이름 오타는 고친다 ERD116). 편집·저장한다. 바꾸는 것은 `SetStrengthMultiplier`다.

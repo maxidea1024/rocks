@@ -373,8 +373,9 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), decalSkipReports_(allocator),
-      aoRandom_(allocator), preintegratedGf_(allocator), scenes_(allocator), pipelines_(allocator),
-      meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator) {
+      aoRandom_(allocator), preintegratedGf_(allocator), subsurfaceAtlas_(allocator),
+      scenes_(allocator), pipelines_(allocator), meshStates_(allocator), materials_(allocator),
+      retiringMaterials_(allocator) {
 }
 
 RendererGpu::~RendererGpu() = default;
@@ -697,6 +698,19 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.skyCube = RenderHandle{};
     scene.skyIrradiance = RenderHandle{};
     scene.skyCubeSize = 0;
+    // subsurface profile atlas(32.6.10절 RS9b1b2b)다.
+    if (!scene.subsurfaceAtlas.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.subsurfaceAtlas); !pushed) {
+            Log::Error(LogRenderer,
+                       "Subsurface profile atlas handle {Index} could not be handed back for "
+                       "retire: {Error}",
+                       scene.subsurfaceAtlas.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.subsurfaceAtlas = RenderHandle{};
+    scene.subsurfaceAtlasHeight = 0;
+    scene.subsurfaceAtlasRevision = 0;
     // 반사 capture cube array(30.3절 RS7b2)다.
     if (!scene.reflectionArray.IsNull()) {
         if (auto pushed = retired.TryPushBack(scene.reflectionArray); !pushed) {
@@ -1062,6 +1076,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
     preintegratedGfFormat_ = graphics::PixelFormat::Unknown;
+    // atlas 형식도 장치 능력이다. 값은 형식(인코딩)이 바뀌면 다음 Update가 모두 다시 만든다.
+    subsurfaceAtlasFormat_ = graphics::PixelFormat::Unknown;
     post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
     shaders_ = nullptr;
@@ -3146,6 +3162,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     SkyLightGraphResources sky;
     if (auto prepared = PrepareSkyLight(device, handles, graph, cache, scene, buffers, retired,
                                         skySceneLuts, skySceneLutsReady, sky);
+        !prepared) {
+        return prepared;
+    }
+
+    // subsurface profile atlas(32.6.10절 RS9b1b2b — 셰이딩이 읽는 것은 RS9b2부터)다.
+    if (auto prepared = PrepareSubsurfaceProfileAtlas(device, handles, graph, buffers, retired);
         !prepared) {
         return prepared;
     }

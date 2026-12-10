@@ -369,8 +369,11 @@ bool AssignMslBindings(const SpirvCrossFunctions& cross, spvc_compiler compiler,
 }
 
 // ESSL binding·결합 sampler 이름(SSD42)이다. 결합 sampler를 만든 뒤 부른다.
+// 실패는 false다. 결합 짝이 glslCombined에 없으면 diagnostics에 이름을 적는다(그 밖의 실패는
+// 비워 두고 호출자가 SPIRV-Cross 오류를 적는다).
 bool AssignGlslBindings(const SpirvCrossFunctions& cross, spvc_compiler compiler,
-                        const SpirvCrossRequest& request, spvc_variable_id dummySampler) noexcept {
+                        const SpirvCrossRequest& request, spvc_variable_id dummySampler,
+                        String& diagnostics) noexcept {
     using namespace tool_calls_detail;
     using Index = SpirvCrossFunctions;
     const auto createResources = ToolFunction<decltype(&spvc_compiler_create_shader_resources)>(
@@ -436,6 +439,7 @@ bool AssignGlslBindings(const SpirvCrossFunctions& cross, spvc_compiler compiler
         const char* texture = nameOf(compiler, pairs[index].image_id);
         const bool dummy = dummySampler != 0 && pairs[index].sampler_id == dummySampler;
         const char* sampler = dummy ? "" : nameOf(compiler, pairs[index].sampler_id);
+        bool assigned = false;
         for (const SpirvGlslCombined& entry : request.glslCombined) {
             if (texture != nullptr && sampler != nullptr && entry.texture == StringView(texture) &&
                 entry.sampler == StringView(sampler)) {
@@ -444,7 +448,18 @@ bool AssignGlslBindings(const SpirvCrossFunctions& cross, spvc_compiler compiler
                 setDecoration(compiler, pairs[index].combined_id,
                               static_cast<SpvDecoration>(cross_binding_detail::DecorationBinding),
                               entry.unit);
+                assigned = true;
             }
+        }
+
+        // 이름·binding 없는 결합은 유닛 0을 읽는다(조용한 실패 — 16.1절 SSD101).
+        if (!assigned) {
+            Note(diagnostics, "GLES combined sampler has no unit for texture",
+                 StringView(texture != nullptr ? texture : "<unnamed>"));
+            (void)(diagnostics.TryAppend(" with sampler ") &&
+                   diagnostics.TryAppend(StringView(
+                       dummy ? "<dummy>" : (sampler != nullptr ? sampler : "<unnamed>"))));
+            return false;
         }
     }
 
@@ -647,9 +662,8 @@ ShaderToolOutcome CrossCompileSpirv(const SpirvCrossFunctions& cross,
         ok = combine(compiler) == SPVC_SUCCESS;
     }
 
-    if (ok && backend == SPVC_BACKEND_GLSL &&
-        (!request.glslBindings.IsEmpty() || !request.glslCombined.IsEmpty())) {
-        ok = AssignGlslBindings(cross, compiler, request, dummySampler);
+    if (ok && backend == SPVC_BACKEND_GLSL) {
+        ok = AssignGlslBindings(cross, compiler, request, dummySampler, diagnostics);
     }
 
     const char* source = nullptr;
@@ -661,9 +675,12 @@ ShaderToolOutcome CrossCompileSpirv(const SpirvCrossFunctions& cross,
             outcome = ShaderToolOutcome::ToolError;
         }
     } else {
-        const char* message = lastError(context);
-        Note(diagnostics, "SPIRV-Cross failed",
-             StringView(message != nullptr ? message : "unknown error"));
+        if (diagnostics.IsEmpty()) {
+            const char* message = lastError(context);
+            Note(diagnostics, "SPIRV-Cross failed",
+                 StringView(message != nullptr ? message : "unknown error"));
+        }
+
         outcome = ShaderToolOutcome::CompileError;
     }
 
