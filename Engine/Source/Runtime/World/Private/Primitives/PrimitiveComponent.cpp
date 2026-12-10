@@ -1055,6 +1055,7 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     if (IsWelded()) {
         ReweldToRoot();
         UpdateOverlaps();
+        NotifyNavigationGeometryChanged();
         return;
     }
 
@@ -1097,7 +1098,8 @@ bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
 }
 
 void PrimitiveComponent::NotifyNavigationGeometryChanged() noexcept {
-    if (!HasWorld()) {
+    // 등록 전(레벨 채우기 중 값 설정)은 아직 수집 대상이 아니다.
+    if (!HasWorld() || !IsRegistered()) {
         return;
     }
 

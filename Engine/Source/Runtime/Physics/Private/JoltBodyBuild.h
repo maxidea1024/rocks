@@ -172,6 +172,33 @@ Result<JPH::Ref<JPH::Shape>>
 CreateTriangleMesh(Span<const Vec3d> vertices, Span<const uint32> indices, Span<const uint16> slots,
                    const Vec3d& center, const Quatd& rotation, TriangleMeshReport report) noexcept;
 
+// Release 구성(UE Shipping)은 실행 중 hull·메시 형상을 만들지 않는다(계획 16.4절 — 쿠킹 형상만
+// 복원한다, 7.1.30절 PH6e3a).
+inline constexpr bool RuntimeShapeBuilding = ROCKS_BUILD_RELEASE == 0;
+
+// 쿠킹 형상을 어떻게 쓸지다(7.1.30절 PH6e3a).
+enum class CookedUse : uint8 {
+    // 형식이 맞아 byte를 복원한다.
+    Restore,
+    // 형식이 달라 점·삼각형 원천으로 실행 중 만든다(개발 구성 — 원인 Warning을 남겼다).
+    Build,
+    // 쓸 수 없다(error — 원인 Warning을 남겼다).
+    Reject
+};
+
+struct CookedDecision {
+    CookedUse use = CookedUse::Reject;
+    ErrorCode error = ErrorCode::None;
+};
+
+// 원소의 쿠킹 형상을 쓸지 정한다(body 경로와 navmesh 표면 꺼내기가 같이 쓴다 — Navigation
+// 4.6절 NV2b). 쿠킹 원소는 center 0·rotation 단위여야 한다(아니면 InvalidArgument). 형식이 다르면
+// 다른 첫 필드를 Warning으로 남기고(cache가 있으면 쿠킹 형상마다 한 번), 개발 구성에 원천이
+// 있으면 Build, 아니면 Unsupported다. kind는 로그 이름이다.
+CookedDecision DecideCooked(const BodyShapeElement& element, bool hasSource,
+                            const BodyShapeOptions& options, SharedShapeCache* cache,
+                            const char* kind) noexcept;
+
 // 하위 형상 경로(루트부터)의 삼각형 슬롯 번호다(7.1.32절 PH7b2 — 슬롯 재질이 없는 잎이면 거짓).
 bool TriangleSlotAt(const JPH::Shape& root, const JPH::SubShapeID& subShape, uint16& slot) noexcept;
 

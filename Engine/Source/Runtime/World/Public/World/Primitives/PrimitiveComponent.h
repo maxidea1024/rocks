@@ -420,8 +420,10 @@ public:
         return canEverAffectNavigation_;
     }
 
+    // 렌더와 무관하므로 렌더 상태를 건드리지 않는다. 관여가 바뀐 navmesh 갱신은 NV4다(UE
+    // UpdateNavigationData).
     void SetCanEverAffectNavigation(bool affect) noexcept {
-        Change(canEverAffectNavigation_, affect);
+        canEverAffectNavigation_ = affect;
     }
 
     // navmesh 수집 대상인지다(UE IsNavigationRelevant — PrimitiveComponent.cpp:3672–3687):

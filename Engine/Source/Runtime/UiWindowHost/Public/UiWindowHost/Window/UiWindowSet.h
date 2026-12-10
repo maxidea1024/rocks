@@ -224,6 +224,19 @@ public:
     // ShouldProcessUserInputMessages).
     bool IsInputBlocked(const UiWindow& window) const noexcept;
 
+    // 막는 작업 중 모달 한 프레임을 돈다(Docs/Design/UiToolkit 33.17절 — UE 슬로 작업의
+    // FSlateApplication::Tick). 프레임 갱신 hook(창 여닫기) 뒤 맨 위 모달이 있으면 OS 메시지를
+    // 처리하고 그 모달만 입력·배치·그리기를 한다. 막힌 창은 사용자 입력을 버리고(창 상태 이벤트는
+    // 다음 Step으로 미룸) 그리지 않는다 — 그 창의 입력 처리 안에서 불릴 수 있다. 창 정리·닫기
+    // guard·시스템 모달 task는 다음 Step이다. 그린 창이 있으면 참이다. 주 창이 없거나, 모달 프레임·
+    // 바로 그리기·시스템 모달 task 안이거나, 맨 위 모달이 없으면 아무 일도 없이 거짓이다. 오류: 큐
+    // 할당·모달 창 갱신·제출 오류는 그 오류.
+    //
+    // 사용 예(진행 hub UI 펌프 — 막는 작업의 진행 보고가 UI 스레드에서 부른다):
+    //   (void)progress.Pull();
+    //   if (auto pumped = windows.PumpModalFrame(); !pumped) { /* Warning */ }
+    Result<bool> PumpModalFrame() noexcept;
+
     // owner를 owner로 시스템 모달 task를 맡긴다(Docs/Design/RocksStrata 23장 STD59 — 보통은 요소가
     // UiHostServices의 SystemModalService로 부른다). task는 Step 끝(제출·닫힌 창 정리 뒤)에 맡긴
     // 차례로 돈다: 모든 창의 팝업을 닫고 바로 그린 뒤, owner 밖 창의 OS 입력을 끄고(owner는 OS 모달
@@ -338,6 +351,12 @@ private:
     void RemoveOwnedModals(SlotHandle owner) noexcept;
     // 내용에 맞춘 모달 창의 크기·자리를 정하고 보인다(첫 배치 뒤).
     void FitModal(ModalEntry& entry, UiWindow& window) noexcept;
+    // 모달 창의 한 프레임 뒤 일이다: 첫 배치 뒤 크기 맞춤, 그다음 보이기, 닫기 요청(Step과 모달
+    // 프레임이 같이 쓴다). 닫는 중이면 아무 일도 하지 않는다.
+    void SettleModal(usize index, UiWindow& window) noexcept;
+    // 모달 프레임 동안 막힌 창의 대기 입력을 비운다(33.17절 — 사용자 입력은 버리고 창 상태 이벤트는
+    // 그 창에 쥐어 둔다).
+    void HoldBlockedEvents(UiWindow& window) noexcept;
     // 모달 창의 닫기 요청(X·Alt+F4)을 요청 콜백이나 닫기로 바꾼다.
     void HandleModalCloseRequest(usize index) noexcept;
     // 빠진 창이 모달이면 스택에서 빼고 다음 창을 앞으로 가져온다.
@@ -394,6 +413,12 @@ private:
     Array<SlotHandle> systemModalDisabled_;
     bool systemModal_ = false;
     bool systemModalUnsupportedLogged_ = false;
+    // 모달 프레임 안(재진입 막음)·바로 그리기 안(RenderNow — 모달 프레임을 돌지 않는다)이다.
+    bool modalFramePumping_ = false;
+    bool immediateRendering_ = false;
+    // 모달 프레임이 막힌 창의 대기 입력을 받는 큐다(처음 쓸 때 초기화).
+    input::InputQueue pumpQueue_;
+    bool pumpQueueReady_ = false;
     // 막힌 창의 걸러 낸 입력이다(Update마다 다시 쓴다).
     Array<input::InputEvent> filtered_;
     FrameStats submitStats_;
