@@ -69,18 +69,18 @@ public:
     ROCKS_PROPERTY() TangentCurve a;
     // 색 조정(UE Category="Color" — 편집 범위는 UE ClampMin·ClampMax, 평가는 값을 그대로 쓴다).
     // 색상 이동(도, 편집 0–359).
-    ROCKS_PROPERTY() float adjustHue = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Color", Min = 0, Max = 359) float adjustHue = 0.0f;
     // 채도 배율(편집 0–1).
-    ROCKS_PROPERTY() float adjustSaturation = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Color", Min = 0, Max = 1) float adjustSaturation = 1.0f;
     // 명도 배율(편집 0–1).
-    ROCKS_PROPERTY() float adjustBrightness = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Color", Min = 0, Max = 1) float adjustBrightness = 1.0f;
     // 명도 지수(편집 0–1, 1이면 그대로).
-    ROCKS_PROPERTY() float adjustBrightnessCurve = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Color", Min = 0, Max = 1) float adjustBrightnessCurve = 1.0f;
     // 낮은 채도를 올리는 활기(편집 0–1).
-    ROCKS_PROPERTY() float adjustVibrance = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Color", Min = 0, Max = 1) float adjustVibrance = 0.0f;
     // 알파 재매핑 범위(편집 0–1 — A = lerp(min, max, 커브 A)).
-    ROCKS_PROPERTY() float adjustMinAlpha = 0.0f;
-    ROCKS_PROPERTY() float adjustMaxAlpha = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Color", Min = 0, Max = 1) float adjustMinAlpha = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Color", Min = 0, Max = 1) float adjustMaxAlpha = 1.0f;
 };
 
 } // namespace rocks

@@ -54,7 +54,8 @@ struct ROCKS_CURVEASSETS_API FloatCurveSource {
                                 TangentCurve& out) const noexcept;
 
     ROCKS_PROPERTY() TangentCurve curve;
-    ROCKS_PROPERTY() ObjectRef<FloatCurveAsset> asset;
+    ROCKS_PROPERTY(Edit, Category = "Runtime Float Curve", DisplayName = "External Curve")
+    ObjectRef<FloatCurveAsset> asset;
 };
 
 } // namespace rocks

@@ -2,6 +2,20 @@
   "schema": 1,
   "entries": [
     {
+      "kind": "field",
+      "name": "rocks::ScriptWorldContext::gameStarted",
+      "id": "31f92d747a634d66b9adc825474ed8c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptWorldContext",
+      "id": "6cae19ba54e14d3f99e3b082ed5e3389",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ScriptableComponent",
       "id": "73b8cba9c01d4762819f554ee1e687a5",

@@ -47,7 +47,9 @@ constexpr StringView SchemaText =
 { "name": "Component", "id": @{Component}, "kind": "object", "functions": [
   { "name": "SetEnabled", "id": @{Component:SetEnabled}, "parameters": [ { "name": "enabled", "type": "bool" } ], "returns": "Result<void>", "deferred": true },
   { "name": "RequestDestroy", "id": @{Component:RequestDestroy}, "deferred": true } ] },
-{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true }
+{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
+{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "events": [
+  { "name": "GameStarted", "id": @{ScriptWorldContext.gameStarted} } ] }
 ] })";
 
 // Trace는 hook 순서의 십진 기록이다: Awake 1, Enable 2, Start 3(정지 뒤 4), Disable 5, Destroy 6.
@@ -414,10 +416,19 @@ class Faulter : Actor {
         }
     }
 }
+
+// World 이벤트 proxy(15-EI3f 19.1절 f1): BeginPlay 뒤 첫 스크립트 단계에 한 번 받는다.
+class Greeter : Actor {
+    var Started: int = 0;
+
+    on World.GameStarted() {
+        Started = Started + 1;
+    }
+}
 )";
 
-// Program의 클래스 수다(Mover·Spinner·Rig·Bomber·Pacer·PacedRig·Faulter).
-constexpr uint32 ProgramClassCount = 7;
+// Program의 클래스 수다(Mover·Spinner·Rig·Bomber·Pacer·PacedRig·Faulter·Greeter).
+constexpr uint32 ProgramClassCount = 8;
 constexpr TypeId MoverType{0, 0x701};
 constexpr TypeId SpinnerType{0, 0x702};
 constexpr TypeId RigType{0, 0x703};
@@ -464,6 +475,8 @@ constexpr Guid FaulterBlastOnAwakeId{0, 0x778};
 constexpr Guid FaulterSpinId{0, 0x779};
 constexpr Guid FaulterCheckOrderId{0, 0x77a};
 constexpr Guid PacedTicksId{0, 0x741};
+constexpr TypeId GreeterType{0, 0x708};
+constexpr Guid GreeterStartedId{0, 0x781};
 constexpr Guid PacedPartId{0, 0x742};
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
@@ -519,7 +532,9 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Faulter.Notes", "id": "00000000000000000000000000000777", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Faulter.BlastOnAwake", "id": "00000000000000000000000000000778", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Faulter.Spin", "id": "00000000000000000000000000000779", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Faulter.CheckOrder", "id": "0000000000000000000000000000077a", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Faulter.CheckOrder", "id": "0000000000000000000000000000077a", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Greeter", "id": "00000000000000000000000000000708", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Greeter.Started", "id": "00000000000000000000000000000781", "aliases": [], "retired": false }
 ] })json";
 
 // Warning 이상 기록을 모은다(조용한 실패·불필요한 경고가 없는지). 크기가 커서 정적 객체 하나를
@@ -838,6 +853,45 @@ TEST(ScriptWorld_HookOrder) {
     REQUIRE(fixture.Tick());
     // 파괴 뒤 instance가 떨어져 경로 읽기는 Destroyed다(hook이 돈 것은 경고 없음으로 본다).
     CHECK(!fixture.ReadInt(actor.Value(), TraceId).IsOk());
+    CHECK(logs.Warnings() == 0);
+}
+
+// World 문맥과 World 이벤트 proxy(15-EI3f 19.1절 f1): BeginPlay 전에 spawn한 Sparks Actor의
+// `on World.GameStarted()`는 첫 Tick(ScriptInput 단계)에 한 번 오고 다시 오지 않는다. 문맥 객체는
+// World마다 하나이고 runtime 문맥이 그것이다. 정리(Deinitialize) 뒤 runtime 문맥은 비어 있다.
+TEST(ScriptWorld_GameStartedReachesActors) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.session.AddModule(*fixture.module, fixture.reason));
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto* service = world.GetSubsystem<ScriptWorldSubsystem>();
+    REQUIRE(service != nullptr);
+    const ObjectHandle context = service->Context();
+    CHECK(!context.IsNull());
+    CHECK(fixture.session.Runtime()->Host().Context(ScriptContextKind::World) == context);
+    auto greeter = world.SpawnActor(GreeterType);
+    REQUIRE(greeter);
+    REQUIRE(world.BeginPlay());
+    CHECK(fixture.IntIs(greeter.Value(), GreeterStartedId, 0));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(greeter.Value(), GreeterStartedId, 1));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(greeter.Value(), GreeterStartedId, 1));
+
+    // BeginPlay 뒤에 spawn한 Actor는 이미 지난 발행을 받지 않는다.
+    auto late = world.SpawnActor(GreeterType);
+    REQUIRE(late);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(late.Value(), GreeterStartedId, 0));
+    // Shutdown이 subsystem을 소멸하므로 정리 결과는 runtime 문맥으로만 본다.
+    REQUIRE(world.Shutdown());
+    CHECK(fixture.session.Runtime()->Host().Context(ScriptContextKind::World).IsNull());
+    REQUIRE(fixture.session.EndWorld(world));
+    fixture.world.Reset();
     CHECK(logs.Warnings() == 0);
 }
 

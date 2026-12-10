@@ -6,7 +6,7 @@
 #include <Meta/Annotations.h>
 
 // 스킨 가중치 프로필 정보다(Docs/Design/MeshAnimationAssets 6.3절·6.7.1절 5, UE
-// FSkinWeightProfileInfo — E/Public/Rendering/SkinWeightProfile.h:41). 이름은 원본
+// FSkinWeightProfileInfo — E/Public/Rendering/SkinWeightProfile.h:36). 이름은 원본
 // SkinWeights-<profile> 속성의 profile이다.
 namespace rocks {
 
