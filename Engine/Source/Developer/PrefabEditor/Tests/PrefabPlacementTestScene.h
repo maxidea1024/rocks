@@ -133,8 +133,9 @@ struct PlacementScene {
         desc.name = name;
         desc.kind = kind;
         desc.context = {0x504c4357ull, salt};
-        // 추가 노드 이름을 수집한다(이름 풀 필요 — 편집기 World와 같다).
-        desc.objects.names = &names;
+        // 추가 노드 이름을 수집한다(이름 풀 필요 — 편집기 World와 같다). worldNames가 있으면 그
+        // pool이다(prefab 중첩 저장은 패키지 집합과 같은 pool을 요구한다 — 15.29.3절).
+        desc.objects.names = worldNames != nullptr ? worldNames : &names;
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
         if (!made || !made.Value()->Initialize()) {
@@ -171,7 +172,7 @@ struct PlacementScene {
 
     bool SaveAuthored() noexcept {
         const ObjectHandle roots[] = {authored};
-        return SavePrefab(env.allocator, *set, lock, *author, roots, PrefabNodeGuids{},
+        return SavePrefab(env.allocator, *set, lock, *author, MakePrefabBodySaveInput(roots),
                           FixedId(PrefabId))
             .IsOk();
     }
@@ -215,6 +216,8 @@ struct PlacementScene {
     UniquePtr<EditorPackageSet> set;
     AssetDatabaseLock lock;
     NamePool names;
+    // 뒤에 만드는 World의 이름 pool이다(null이면 names — 저작 World는 생성자에서 만든다).
+    NamePool* worldNames = nullptr;
     UniquePtr<World> author;
     ObjectHandle authored{};
     bool ready = false;

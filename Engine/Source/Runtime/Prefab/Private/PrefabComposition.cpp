@@ -44,9 +44,14 @@ Result<void> FailComposition(AssetDiagnostic* failure, PrefabOverrideSource sour
 }
 
 // 본문 칸이 모두 비었는지다(variant).
-bool HasEmptyBody(const PrefabAsset& asset) noexcept {
-    return asset.objectCount == 0 && asset.body.IsEmpty() && asset.nodeInfo.Size() == 0 &&
-           asset.bodyTypes.Size() == 0 && asset.bodySubobjects.Size() == 0;
+bool HasEmptyBody(const PrefabCompositionShape& shape) noexcept {
+    return shape.objectCount == 0 && shape.bodyEmpty && shape.nodeInfo.Size() == 0 &&
+           shape.bodyTypes == 0 && shape.bodySubobjects == 0;
+}
+
+// 집합 포인터의 빈 판정이다(null = 빈 집합).
+bool EmptySet(const PrefabOverrideSet* set) noexcept {
+    return set == nullptr || IsEmptyPrefabOverrideSet(*set);
 }
 
 // 정렬된 guids에 value가 있는지다.
@@ -136,6 +141,23 @@ bool ValidCrossReference(const PrefabCrossReference& row, uint32 objectCount,
 Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& asset,
                                        PrefabOverrideSource source,
                                        AssetDiagnostic* failure) noexcept {
+    PrefabCompositionShape shape;
+    shape.base = asset.base.asset;
+    shape.baseSet = !asset.base.IsNull();
+    shape.overrides = &asset.overrides;
+    shape.nested = asset.nested.View();
+    shape.crossReferences = asset.crossReferences.View();
+    shape.objectCount = asset.objectCount;
+    shape.bodyEmpty = asset.body.IsEmpty();
+    shape.nodeInfo = asset.nodeInfo.View();
+    shape.bodyTypes = asset.bodyTypes.Size();
+    shape.bodySubobjects = asset.bodySubobjects.Size();
+    return ValidatePrefabComposition(allocator, shape, source, failure);
+}
+
+Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabCompositionShape& shape,
+                                       PrefabOverrideSource source,
+                                       AssetDiagnostic* failure) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
@@ -143,24 +165,28 @@ Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& 
     auto fail = [&](CompositionFailure kind) noexcept {
         return FailComposition(failure, source, kind);
     };
-    if (asset.nested.Size() > MaxPrefabNestedInstances) {
+    if (shape.nested.Size() > MaxPrefabNestedInstances) {
         return fail(CompositionFailure::NestedLimit);
     }
 
-    if (asset.crossReferences.Size() > MaxPrefabCrossReferences) {
+    if (shape.crossReferences.Size() > MaxPrefabCrossReferences) {
         return fail(CompositionFailure::CrossReferenceLimit);
     }
 
-    if (!asset.base.asset.IsNull()) {
-        if (!HasEmptyBody(asset) || asset.nested.Size() != 0 || asset.crossReferences.Size() != 0) {
+    if (!shape.base.IsNull()) {
+        if (!HasEmptyBody(shape) || shape.nested.Size() != 0 || shape.crossReferences.Size() != 0) {
             return fail(CompositionFailure::Malformed);
         }
 
-        return ValidatePrefabOverrideSet(allocator, asset.overrides, source, failure);
+        if (shape.overrides == nullptr) {
+            return Result<void>::Success();
+        }
+
+        return ValidatePrefabOverrideSet(allocator, *shape.overrides, source, failure);
     }
 
-    if (!asset.base.IsNull() || !IsEmptyPrefabOverrideSet(asset.overrides) ||
-        (asset.objectCount == 0 && (asset.nested.Size() == 0 || !HasEmptyBody(asset)))) {
+    if (shape.baseSet || !EmptySet(shape.overrides) ||
+        (shape.objectCount == 0 && (shape.nested.Size() == 0 || !HasEmptyBody(shape)))) {
         return fail(CompositionFailure::Malformed);
     }
 
@@ -174,20 +200,20 @@ Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& 
     };
     Array<Guid> bodyNodes(allocator);
     Array<Guid> nestedGuids(allocator);
-    if (!bodyNodes.TryReserve(asset.nodeInfo.Size()) ||
-        !nestedGuids.TryReserve(asset.nested.Size())) {
+    if (!bodyNodes.TryReserve(shape.nodeInfo.Size()) ||
+        !nestedGuids.TryReserve(shape.nested.Size())) {
         return outOfMemory();
     }
 
-    for (const PrefabNodeInfo& info : asset.nodeInfo) {
+    for (const PrefabNodeInfo& info : shape.nodeInfo) {
         (void)bodyNodes.TryPushBack(info.node);
     }
 
     algo::Sort(bodyNodes.View(), &GuidLess);
-    for (usize index = 0; index < asset.nested.Size(); ++index) {
-        const PrefabPlacement& nested = asset.nested[index];
+    for (usize index = 0; index < shape.nested.Size(); ++index) {
+        const PrefabPlacement& nested = shape.nested[index];
         if (nested.instanceGuid == Guid{} ||
-            (index != 0 && !GuidLess(asset.nested[index - 1].instanceGuid, nested.instanceGuid)) ||
+            (index != 0 && !GuidLess(shape.nested[index - 1].instanceGuid, nested.instanceGuid)) ||
             ContainsSortedGuid(bodyNodes.View(), nested.instanceGuid)) {
             return fail(CompositionFailure::DuplicateNode);
         }
@@ -204,10 +230,10 @@ Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& 
         (void)nestedGuids.TryPushBack(nested.instanceGuid);
     }
 
-    for (usize index = 0; index < asset.crossReferences.Size(); ++index) {
-        const PrefabCrossReference& row = asset.crossReferences[index];
-        if (!ValidCrossReference(row, asset.objectCount, nestedGuids.View()) ||
-            (index != 0 && CompareCrossReference(asset.crossReferences[index - 1], row) >= 0)) {
+    for (usize index = 0; index < shape.crossReferences.Size(); ++index) {
+        const PrefabCrossReference& row = shape.crossReferences[index];
+        if (!ValidCrossReference(row, shape.objectCount, nestedGuids.View()) ||
+            (index != 0 && CompareCrossReference(shape.crossReferences[index - 1], row) >= 0)) {
             return fail(CompositionFailure::Malformed);
         }
     }

@@ -768,7 +768,8 @@ bool SameNodeInfo(Span<const PrefabNodeInfo> left, Span<const PrefabNodeInfo> ri
 Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
     Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
     const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
-    AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo, AssetDiagnostic* failure) noexcept {
+    AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo,
+    const PrefabCompositionView& composition, AssetDiagnostic* failure) noexcept {
     using Out = PrefabNormalizedRevision;
     PrefabBodyEncodeResult normalized(allocator);
     if (auto made = EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized,
@@ -793,8 +794,32 @@ Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
         result.selfReference = result.selfReference || use.value.asset == PrefabSelfReference;
     }
 
-    result.contentRevision =
-        ComputePrefabContentRevision(normalized.bytes.View(), normalized.nodeInfo.View());
+    const bool composed =
+        !composition.base.IsNull() || !composition.nested.IsEmpty() ||
+        !composition.crossReferences.IsEmpty() ||
+        (composition.overrides != nullptr && !IsEmptyPrefabOverrideSet(*composition.overrides));
+    if (!composed) {
+        result.contentRevision =
+            ComputePrefabContentRevision(normalized.bytes.View(), normalized.nodeInfo.View());
+        return Result<Out>::Success(result);
+    }
+
+    NamePool* names = objects.Names();
+    if (names == nullptr) {
+        Log::Error(LogPrefab,
+                   "Prefab {Prefab} revision needs a name pool to read its nested and variant "
+                   "override names",
+                   self.value);
+        return PrefabFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    auto revision = ComputePrefabContentRevision(*names, normalized.bytes.View(),
+                                                 normalized.nodeInfo.View(), composition);
+    if (!revision) {
+        return PrefabFail<Out>(failure, AssetDiagnosticCode::None, revision.Error());
+    }
+
+    result.contentRevision = revision.Value();
     return Result<Out>::Success(result);
 }
 
