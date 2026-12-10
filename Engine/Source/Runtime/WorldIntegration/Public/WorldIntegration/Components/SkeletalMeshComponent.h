@@ -11,6 +11,7 @@
 #include <Core/Math/RandomStream.h>
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
+#include <PhysicsAssets/PhysicsAsset/ConstraintProfileValues.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Containers/Array.h>
@@ -570,6 +571,59 @@ public:
     // 컴포넌트 값과 모든 body 값을 바꾼다(UE SetAllBodiesNotifyRigidBodyCollision).
     void SetAllBodiesNotifyRigidBodyCollision(bool notify) noexcept;
 
+    // --- constraint(9.5절 9 — PH9d3c, SkeletalMeshPhysicsConstraints.cpp) ---
+    //
+    // UE USkeletalMeshComponent 같은 이름 함수다. joint은 constraint 이름(UE JointName — 보통 자식
+    // 뼈 이름)이다. constraint 번호는 physics asset 순이다. 장면 constraint가 없는 칸(두 body 중
+    // 하나가 없음, BreakConstraint로 끊음)은 UE terminated다.
+    //
+    // 사용 예:
+    //   mesh.SetConstraintProfileForAll(limpName);   // 모든 관절을 늘어진 프로필로
+    //   float swing1 = 0.0f, twist = 0.0f, swing2 = 0.0f;
+    //   if (mesh.GetCurrentJointAngles(elbowName, swing1, twist, swing2) && twist > 90.0f) {
+    //       mesh.BreakConstraint(hitImpulse, hitLocation, elbowName);   // 팔이 떨어진다
+    //   }
+
+    // joint 이름 constraint 번호다(UE FindConstraintIndex — physics asset 사본에서 찾으므로 물리
+    // 상태가 없어도 된다). 없거나 사본이 없으면 -1이다.
+    int32 FindConstraintIndex(Name joint) const noexcept;
+
+    // index constraint의 자식 뼈 이름이다(UE FindConstraintBoneName). 범위 밖이면 None이다.
+    Name FindConstraintBoneName(int32 index) const noexcept;
+
+    // index constraint instance의 지금 프로필 값이다(UE GetConstraintInstanceByIndex의
+    // ProfileInstance 읽기 — 선형 한계는 scale 전 값). 물리 상태가 없거나 범위 밖이면 null이다.
+    // 포인터는 물리 상태를 다시 만들거나 constraint 값을 바꾸기 전까지만 쓴다.
+    const ConstraintProfileValues* GetConstraintInstanceValues(int32 index) const noexcept;
+
+    // joint constraint의 지금 각(도)을 쓴다(UE GetCurrentJointAngles). 장면 constraint가 없으면
+    // 0이다. 물리 상태가 없거나 이름이 없으면 거짓이고 값을 바꾸지 않는다. 장면 읽기가 실패하면
+    // Warning 뒤 거짓이다.
+    bool GetCurrentJointAngles(Name joint, float& swing1Degrees, float& twistDegrees,
+                               float& swing2Degrees) const noexcept;
+
+    // joint constraint의 각 한계(도)를 바꾼다(UE SetAngularLimits — 0이면 Locked, 180 이상이면
+    // Free, 아니면 Limited). UE처럼 자식 body가 시뮬레이션 중이면 다시 켠다(그 body 무게 1).
+    // 물리 상태·이름·장면 constraint가 없으면 무동작 성공이다. 끊긴 constraint는 값만 둔다.
+    // 오류: 음수·비유한 각(InvalidArgument), 장면 거부(그 오류 — 값은 그대로).
+    Result<void> SetAngularLimits(Name joint, float swing1Degrees, float twistDegrees,
+                                  float swing2Degrees) noexcept;
+
+    // joint constraint를 끊는다(UE BreakConstraint): 자식 body를 시뮬레이션으로 켜고 장면
+    // constraint를 지운 뒤, 장면 constraint가 없는 모든 constraint의 자식 뼈와 그 아래 body를
+    // 시뮬레이션으로 켜고 그 body 뼈 constraint의 drive를 끈다(Slerp drive는 그대로 — UE). 마지막에
+    // joint 이름 뼈 body의 location(월드 cm)에 impulse(kg·cm/s)를 준다. 이미 끊었거나 없으면
+    // 무동작이다. constraintBroken은 내지 않는다(UE).
+    void BreakConstraint(const Vec3d& impulse, const Vec3d& location, Name joint) noexcept;
+
+    // joint constraint에 프로필 값을 넣는다(UE SetConstraintProfile — None이면 기본 값, 이름이
+    // 없으면 defaultIfNotFound일 때만 기본 값). 선형 한계에 생성 scale을 곱한다. 끊긴
+    // constraint는 값만 둔다. 장면이 거부하면 Warning이다.
+    void SetConstraintProfile(Name joint, Name profile, bool defaultIfNotFound = false) noexcept;
+
+    // 모든 constraint에 같은 규칙으로 프로필을 넣는다(UE SetConstraintProfileForAll).
+    void SetConstraintProfileForAll(Name profile, bool defaultIfNotFound = false) noexcept;
+
     // --- 시뮬레이션 전환·무게·섞기(9.5절 3·4·6 — PH9d2, SkeletalMeshPhysicsBlend.cpp) ---
 
     // 컴포넌트 simulatePhysics를 바꾸고 섞기(blendPhysics)를 같은 값으로 둔 뒤 Default body만
@@ -692,6 +746,16 @@ public:
     ROCKS_PROPERTY(Category = "Physics", Params = "mesh")
     Event<WeakObjectRef<SkeletalMeshComponent>> physicsTeleported;
 
+    // 물리 장면이 래그돌 constraint를 끊었다(UE OnConstraintBroken — 9.5절 9). constraintIndex는
+    // physics asset 순 번호다. BreakConstraint는 내지 않는다. 결과 반영 중 자세 반영 전에 나며
+    // 받는 쪽은 컴포넌트 API를 불러도 된다.
+    //
+    // 사용 예:
+    //   (void)mesh.constraintBroken.TryAddLambda(
+    //       [](WeakObjectRef<SkeletalMeshComponent> source, int32 index) noexcept { ... });
+    ROCKS_PROPERTY(Category = "Physics", Params = "mesh,constraintIndex")
+    Event<WeakObjectRef<SkeletalMeshComponent>, int32> constraintBroken;
+
 protected:
     // 등록 때 단일 노드 조건이면 시작한다(클립 요청). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
@@ -735,6 +799,11 @@ protected:
     // 실효 재질이 바뀌면 body마다 생성 규칙의 재질(받은 override, 없으면 body 재질)을 넣는다(UE
     // SetPhysMaterialOverride → UpdatePhysicalMaterials — PH9d3b).
     void OnBodyMaterialRefreshed() noexcept override;
+    // weld 루트 찾기는 여기서 멈춘다(UE GetRootWelded — skeletal GetBodyInstance(socket)). socket을
+    // 뼈 이름, 없으면 메시 socket의 뼈로 풀고 그 body handle을 boneBody에 쓴다. 뼈 body 칸은
+    // 있는데 handle이 비었으면(UE 무효 body) 거짓이다(PH9d3c).
+    bool StopsWeldRootSearch(StringView socket,
+                             PhysicsBodyHandle& boneBody) const noexcept override;
 
 private:
     // ForEachBodyBelow의 판정 값이다.
@@ -767,6 +836,20 @@ private:
     void SetBodyNotifyValue(usize body, bool notify) noexcept;
     // body 하나의 중력 실행 값을 바꾸고 바뀌면 장면에 넣는다(UE FBodyInstance::SetEnableGravity).
     void SetBodyGravityValue(usize body, bool enable) noexcept;
+    // 장면 constraint 칸 index가 끊겼는지다(handle 없음은 거짓). 읽기 실패면 Warning 뒤 참(값을
+    // 넣지 않게)이다.
+    bool IsConstraintBroken(usize index) const noexcept;
+    // constraintValues_[index]를 장면 constraint에 넣는다(선형 한계 × constraintScale_ — handle이
+    // 없거나 끊겼으면 무동작). 장면이 거부하면 Warning이다.
+    void PushConstraintValues(usize index) noexcept;
+    // index constraint에 physics asset 프로필을 넣는다(UE ApplyConstraintProfile).
+    void ApplyConstraintProfile(usize index, Name profile, bool defaultIfNotFound) noexcept;
+    // 장면 constraint가 없는 constraint의 자식 뼈 아래 body를 켜고 drive를 끈다(UE
+    // UpdateMeshForBrokenConstraints).
+    void UpdateMeshForBrokenConstraints() noexcept;
+    // 래그돌 constraint 끊김 통지다(PhysicsConstraintBrokenFn — constraintBroken을 낸다).
+    static void OnRagdollConstraintBroken(World& world, ObjectHandle owner,
+                                          PhysicsConstraintHandle constraint) noexcept;
     // 루트 body handle이 있으면 그 장면 자세를 읽는다(없거나 읽기 실패면 거짓).
     bool ReadRootBodyPose(BodyKinematics& out) const noexcept;
     // handle 있는 body마다 위치에 deltaLocation을 더하고 회전을 left × 회전 × right로 두어
@@ -983,6 +1066,9 @@ private:
     ROCKS_NATIVE() Array<BodySettings> bodyInstanceSettings_;
     ROCKS_NATIVE() Array<PhysicsConstraintHandle> constraints_;
     ROCKS_NATIVE() double constraintScale_ = 1.0;
+    // constraint instance 프로필 값이다(UE FConstraintInstance::ProfileInstance — 에셋 순,
+    // constraints_와 같은 길이). 선형 한계는 scale 전 값이다.
+    ROCKS_NATIVE() Array<ConstraintProfileValues> constraintValues_;
     ROCKS_NATIVE() int32 rootBody_ = NoPhysicsBody;
     ROCKS_NATIVE() Transform transformToRoot_;
     ROCKS_NATIVE() bool blendPhysics_ = false;

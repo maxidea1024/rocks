@@ -497,6 +497,32 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
   - `OnBodyMaterialRefreshed` 재정의: body마다 생성 규칙의 재질(받은 override가 있으면 컴포넌트 실효 재질, 없으면 body 재질)을 장면에 넣는다.
 - 시험(`SkeletalMeshPhysicsBulkTests.cpp`): 재움·깨움·`IsAnyRigidBodyAwake`(Kinematic만이면 거짓), Below 힘·충격량(뼈·includeSelf·kinematic 불변), Below 속도·뼈 속도, 모든 body 선·각속도, 모든 body 위치·회전·delta(루트 기준·컴포넌트 따라옴·비유한 무동작), 질량 합·질량 scale·body 중력, 충돌 통지(컴포넌트 값 AND, 모든 body, 뼈 하나 끔 — 바닥 hit item), object type·응답 바뀜(질의), 재질 override(질의 hit 표면), 깨움 이벤트(body마다 하나, 루트 body 값으로 거름, `SetGenerateWakeEvents`). 리뷰 반영: 회전 곱 순서(루트·arm을 다른 축으로 미리 돌림), CCD 값, 물리 상태 없음(무동작·0·null). 컴포넌트 영속 깨움 값은 skeletal API로 참이 되지 않아 "컴포넌트 참·루트 거짓"은 시험하지 않는다(직렬화 값으로만 생긴다).
 
+**구현(PH9d3c)**: constraint(9)와 weld 루트(9.8절)다. 새 파일 `SkeletalMeshPhysicsConstraints.cpp`에 쓴다.
+
+- 확인한 UE 5.8(`SkeletalMeshComponentPhysics.cpp:1092–1176`, `:2072–2160`, `:2406–2490`, `PhysicsConstraintTemplate.h:75–98`, `ConstraintInstance.cpp:684–716`, `PhysicsAsset.cpp:493–501`, `PrimitiveComponentPhysics.cpp:960–1038`):
+  - constraint instance는 에셋 constraint마다 늘 있다. 두 body가 다 있을 때만 장면 constraint(handle)를 만든다. handle이 없으면 `IsTerminated`다(만들지 못한 것과 `BreakConstraint`로 끊은 것이 같다). 물리 끊김은 handle을 두고 끊긴 상태만 된다.
+  - `FindConstraintIndex`·`FindConstraintBoneName`은 물리 상태가 아니라 physics asset으로 찾는다. 뼈 이름은 자식 뼈다.
+  - `GetCurrentJointAngles`: index가 instance 범위 밖이면 출력을 그대로 둔다. 아니면 도로 바꾼 지금 각이다(handle이 없으면 0).
+  - `SetAngularLimits`: 범위 밖·terminated면 무동작이다. 자식 body가 **시뮬레이션 중이면** `SetInstanceSimulatePhysics(true, false)`를 부른다(UE 주석은 "Unfix body"지만 조건이 반대다 — 결과는 그 body 무게를 1로 되돌리는 것뿐이다). 0이면 Locked, 180 이상이면 Free, 아니면 Limited다. 값은 instance 프로필에 두고 끊기지 않은 constraint에만 넣는다.
+  - `BreakConstraint(impulse, location, bone)`: 범위 밖·이미 terminated면 무동작이다. 자식 body가 시뮬레이션하지 않으면 켠다(무게 1). `TermConstraint`로 handle을 놓는다(`OnConstraintBroken`은 내지 않는다). `UpdateMeshForBrokenConstraints`: terminated인 모든 constraint마다 자식 뼈와 그 자손 뼈의 body를 시뮬레이션으로 켜고, 그 body 뼈 이름의 constraint drive를 끈다(선형 위치·속도 X·Y·Z, twist·swing 위치·속도 — Slerp drive는 그대로다). 마지막으로 `bone` body에 `AddImpulseAtLocation`이다.
+  - `SetConstraintProfile(joint, profile, defaultIfNotFound)`·`ForAll`: physics asset이 있어야 하고 instance마다 `ApplyConstraintProfile` — None이면 기본 프로필, 이름이 없으면 `defaultIfNotFound`일 때만 기본 프로필이다. 프로필 값은 instance에 두고(끊긴 것 포함) 끊기지 않은 constraint에만 넣는다. 선형 한계에 생성 scale을 곱한다(`bScaleLinearLimits`).
+  - 물리 끊김 통지 `OnConstraintBroken(index)`는 장면 끊김에서만 낸다(`OnConstraintBrokenWrapper`).
+  - weld 루트(`GetRootWelded`): 부모 쪽으로 오르며 `GetBodyInstance(socket)`을 본다. 있고 무효거나 weld면 지나친다. skeletal은 그 뼈 body가 없으면 null이라 찾기가 거기서 멈추고, 뼈 body가 있으면 그 body에 weld한다(`GetRootBodyAndBoneName`은 socket 이름을 뼈로 풀어 본다). 그래서 UE는 skeletal을 지나쳐 그 위 컴포넌트에 weld하지 않는다.
+- 상태: `constraintValues_`(`Array<ConstraintProfileValues>`, ROCKS_NATIVE)는 constraint instance의 프로필 값이다. 생성 때 에셋 순으로 기본 값을 채운다(Static 컴포넌트와 만들지 못한 constraint도). 선형 한계는 scale 전 값이고 장면에 넣을 때 `constraintScale_`를 곱한다. 파괴 때 비운다.
+- 함수(UE 이름·기본값 — `joint`은 constraint 이름):
+  - `FindConstraintIndex(joint)`: physics asset 사본에서 찾는다(없으면 −1). `FindConstraintBoneName(index)`: 자식 뼈 이름(범위 밖·사본 없음은 None).
+  - `GetConstraintInstanceValues(index)`: instance 프로필 값 읽기다(UE `GetConstraintInstanceByIndex`의 `ProfileInstance` — 선형 한계는 scale 전, 물리 상태 없음·범위 밖은 null).
+  - `GetCurrentJointAngles(joint, swing1, twist, swing2)`: 도 단위다. 참을 돌려주면 값을 썼다. 범위 밖(물리 상태 없음 포함)이면 거짓이고 값을 두지 않는다. handle이 없으면 0이다. 읽기 실패는 Warning 뒤 거짓이다.
+  - `SetAngularLimits(joint, swing1, twist, swing2)` → `Result<void>`: 비유한·음수 각은 `InvalidArgument`(무동작)다. 범위 밖·handle 없음은 무동작 성공이다. UE처럼 자식 body가 시뮬레이션 중이면 다시 켠다(무게 1). Free의 각은 `ConstraintMaxAngularLimitDegrees`로 자른다(Free는 각을 쓰지 않는다 — 장면 검증 범위 안에 둔다). 장면이 거부하면 값을 그대로 두고 그 오류다.
+  - `BreakConstraint(impulse, location, joint)`: 위 UE 순서다. drive 끄기는 `constraintValues_`를 바꾸고 handle이 있으면 넣는다. 충격량은 `joint` 이름 뼈 body에 `ImpulseAtLocation`이다. body 전환 뒤 루트 측정·end physics 등록을 다시 평가한다(다른 전환 함수와 같다). `constraintBroken`은 내지 않는다.
+  - `SetConstraintProfile(joint, profile, defaultIfNotFound = false)`, `SetConstraintProfileForAll(profile, defaultIfNotFound = false)`: 값을 두고, handle이 있고 끊기지 않았으면 한계·drive·끊김·충돌 끔을 넣는다. 장면이 거부하면 Warning이다(앞서 넣은 부분은 남는다).
+  - 끊긴 constraint 판정은 장면 `ReadConstraint().broken`이다. 읽기 실패는 Warning 뒤 넣지 않는다.
+- 이벤트 `constraintBroken(mesh, constraintIndex)`: constraint 생성 desc의 `onBroken`이 컴포넌트를 찾아 handle의 index를 낸다(UE `OnConstraintBroken` — 그 사이 물리 상태를 다시 만들어 handle이 없으면 내지 않는다).
+- weld 루트(9.8절 행 닫음): PrimitiveComponent에 protected 가상 `StopsWeldRootSearch(socket, boneBody)`(기본 거짓)를 둔다. `WeldToImplementation`의 루트 찾기는 컴포넌트마다 (첫 부모는 자기 부착 socket, 그 위는 아래 컴포넌트의 부착 socket으로) 이 함수를 먼저 부른다.
+  - skeletal 재정의: socket 이름을 뼈 이름으로, 없으면 메시 socket의 뼈로 푼다(None은 루트 body). 그 body 칸이 있는데 handle이 비었으면(뼈 없음 — UE 무효 body) 거짓(지나침)이다. 그 밖에는 참이고 boneBody는 그 handle(없으면 빈 handle)이다.
+  - 멈추면 weld하지 않는다. 뼈 body가 있으면(UE는 그 body에 weld한다) Warning `WeldToBoneBodyUnsupported` 뒤 자기 body로 남는다. 뼈 body weld는 미룬 항목이다.
+- 시험(`SkeletalMeshPhysicsConstraintTests.cpp`): 찾기(물리 상태 없이도), 각 읽기(돌린 자식·없는 이름·물리 상태 없음), 각 한계(Locked·Limited·Free 효과, 잘못된 각, 시뮬레이션 자식 무게 1), 끊기(자식·자손 body 시뮬레이션, 아래 drive 끔·Slerp 그대로, 충격량, 두 번째 무동작, 이벤트 없음), 프로필(이름·None·없는 이름·`defaultIfNotFound`, 선형 한계 scale, ForAll), 물리 끊김 이벤트 index, weld(skeletal 자식은 위 컴포넌트에 weld하지 않음, 뼈 body 있으면 Warning).
+
 ## 9.6 CM14 접점
 
 `PhysicalAnimationComponent`(컴포넌트 세션)가 쓰는 것은 다음뿐이다.
@@ -521,7 +547,7 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | PH9d2 | 9.5절 3·4·5·6·10. **끝(2026-12-10)**: 로더 경로 시험은 PH9e로 | kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, teleport |
 | PH9d3a | 9.5절 8, `GetBodyHandle` 가상(CM14d 요청). **끝(2026-12-10)** | 루트 body 경로, 질량 합, radial 질량 비례, 중력 AND, body 없음 |
 | PH9d3b | 9.5절 7(일괄)·8의 나머지 재정의(충돌 통지·object type·재질 override·충돌 값 바뀜), 깨움·잠듦 이벤트의 루트 body 판정(UE 5.8 `OnSyncBodies` — body마다 이벤트, 뼈 이름 없음). **끝(2026-12-10)** | Below 일괄, 모든 body 값 바꾸기, 뼈 body 깨움 이벤트 |
-| PH9d3c | 9.5절 9, 9.8절 weld 루트 다시 보기 | 끊김 index·`BreakConstraint`, 프로필, 각도 읽기 |
+| PH9d3c | 9.5절 9, 9.8절 weld 루트 다시 보기 | 끊김 index·`BreakConstraint`, 프로필, 각도 읽기. weld 루트 찾기는 skeletal에서 멈춤(뼈 body weld는 미룸). **끝(2026-12-10)** |
 | PH9e | CM14 요청 보강(있으면), 9.8절 가운데 사용자가 고른 항목, skinned 메시 로더 시험 rig와 PH9d1 로더 경로 시험 | 요청별, 메시 로드 통지의 physics asset·override 로드 통지 |
 
 ## 9.8 UE와 다른 점·미룬 것
@@ -540,7 +566,9 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | handle 없는 body 뼈의 섞기 | 무효 body 자세를 읽을 수 있다 | body 없는 뼈처럼 local × 부모 | 무효 값을 읽지 않는다 |
 | 선형 한계 scale 선택 | constraint `bScaleLinearLimits`가 거짓이면 생성 scale을 곱하지 않는다 | 늘 곱한다 | Rocks physics asset constraint에 그 칸이 아직 없다. 에셋 칸을 더할 때 따른다 |
 | skeletal body 재질 | body `PhysMaterialOverride` → 컴포넌트 override → 슬롯 0 머티리얼의 물리 재질 → body setup 재질 순 | 컴포넌트 override가 있으면 그것, 없으면 body 재질 | body별 override 칸과 skeletal 슬롯 0 머티리얼 해석이 없다. 칸을 더할 때 UE 순서로 맞춘다 |
-| weld 루트 | 부착 부모가 skeletal이면 뼈 body에 weld한다 | skeletal 컴포넌트는 `bodyHandle_`이 없어 weld 대상이 되지 않는다 | 뼈 body weld는 미룬 항목이다. PH9d3에서 weld 루트 찾기가 skeletal을 건너뛰는지 다시 본다 |
+| weld 루트 | 부착 부모가 skeletal이면 socket 뼈 body에 weld한다. 뼈 body가 없으면 weld하지 않는다(skeletal을 지나치지 않는다) | 찾기는 UE처럼 skeletal에서 멈추고 weld하지 않는다. 뼈 body가 있으면 Warning `WeldToBoneBodyUnsupported` 뒤 자기 body로 남는다 | 뼈 body weld(형상을 뼈 body에 합치고 뼈를 따라 움직임)는 미룬 항목이다(PH9d3c에서 찾기만 UE와 맞춤) |
+| 각 한계 Free 각 | `SetAngularLimits`의 180 이상 각을 그대로 둔다 | `ConstraintMaxAngularLimitDegrees`로 자른다 | Free는 각을 쓰지 않는다. 장면 검증 범위 안에 둔다 |
+| 각 한계 잘못된 값 | 음수·비유한 각도 그대로 넣는다 | `InvalidArgument`·무동작 | 장면에 잘못된 값을 넣지 않는다 |
 | skeletal 재질 override 질량 | `UpdatePhysicalMaterials`는 재질만 바꾸고 질량은 다시 계산하지 않는다 | 장면 `SetBodyMaterial`이 형상을 다시 만들어 밀도에 따라 질량이 바뀐다(밀도가 같으면 그대로) | 단일 body 재질 경로(7.1.31절)와 같은 규칙이다. 재질 밀도로 질량을 정하는 Rocks 규칙을 skeletal에도 쓴다 |
 | 모든 body 자세 입력 | `SetAllPhysicsPosition`·`Rotation`·`ApplyDelta`는 NaN 진단만 한다 | 비유한 값·영 quaternion은 Warning 뒤 무동작 | 장면이 잘못된 transform을 조용히 버리지 않게 앞에서 거른다 |
 | 미룸 | — | 후속(PH9e 또는 사용자 결정) | 래그돌과 CM14에 필요한 핵심부터 한다 |

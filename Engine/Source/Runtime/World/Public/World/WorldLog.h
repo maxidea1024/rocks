@@ -66,6 +66,9 @@ inline constexpr char DiagBodyShapeUpdateFailed[] = "BodyShapeUpdateFailed";
 // - WeldFailed: 물리 body를 루트 body에 합치지(weld) 못했거나 weld를 푼 뒤 자기 body를 다시 만들지
 //   못했다(Warning — Docs/Design/PhysicsModule 7.1.23절). 합치기 실패면 자기 body로 남는다.
 inline constexpr char DiagWeldFailed[] = "WeldFailed";
+// - WeldToBoneBodyUnsupported: 부착 부모 쪽 weld 루트가 래그돌 뼈 body다. UE는 그 body에 합치지만
+//   Rocks는 아직 뼈 body weld가 없어 자기 body로 남는다(Warning — Docs/Design/PhysicsModule 9.8절).
+inline constexpr char DiagWeldToBoneBodyUnsupported[] = "WeldToBoneBodyUnsupported";
 // - PhysMaterialUnresolved: body 물리 재질 override를 쓰지 못했다 — World에 해석 접점이 없음, 요청
 //   실패, 로드·해석 실패(다른 클래스·범위 밖 값). 실효 재질은 다음 우선순위다(Warning —
 //   Docs/Design/ PhysicsModule 7.1.31절 PH7a2).
