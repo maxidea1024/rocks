@@ -92,11 +92,11 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
     REQUIRE(rendering != 0);
     REQUIRE(typeCategory != 0);
 
-    // 범주 안: 선언 순서와 DisplayAfter(acceleration은 speed 뒤), 컨테이너 values는 아직 없다, 묶음
-    // Limits는 첫 필드 자리.
+    // 범주 안: 선언 순서와 DisplayAfter(acceleration은 speed 뒤), 배열 values는 머리 행(ST6b3b2),
+    // 묶음 Limits는 첫 필드 자리.
     String names(fixture.allocator);
     ChildNames(source, behavior, names);
-    CHECK(names.View() == StringView("Speed,Acceleration,Verbose,Fixed Limit,Limits,Mode"));
+    CHECK(names.View() == StringView("Speed,Acceleration,Verbose,Fixed Limit,Limits,Values,Mode"));
     CHECK(Describe(source, source.ChildKey(behavior, 2)).advanced);
     CHECK(!Describe(source, source.ChildKey(behavior, 0)).advanced);
     CHECK(Describe(source, source.ChildKey(behavior, 3)).readOnly);
@@ -134,10 +134,12 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
     CHECK(note.internalName == StringView("note"));
     CHECK(note.persistId == StringView("InspectorProbeComponent/Inspector Probe Component/note"));
 
-    // 노출 없는 필드·숨김 범주 필드·컨테이너는 행이 없다.
+    // 노출 없는 필드·숨김 범주 필드는 행이 없다. 배열은 머리 행이다(원소 0개).
     CHECK(source.FindKey("InspectorProbeComponent/Inspector Probe Component/notShown") == 0);
     CHECK(source.FindKey("InspectorProbeComponent/Internal/secret") == 0);
-    CHECK(source.FindKey("InspectorProbeComponent/Behavior/values") == 0);
+    const uint64 values = source.FindKey("InspectorProbeComponent/Behavior/values");
+    CHECK(Describe(source, values).kind == ui::PropertyGridItemKind::ArrayHeader);
+    CHECK(source.ChildCount(values) == 0u);
 
     Array<uint64> seen(fixture.allocator);
     CheckKeys(source, 0, seen);

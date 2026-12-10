@@ -478,7 +478,10 @@ TEST(PrefabEditing_SaveNestedReferenceRows) {
     CHECK(spawned.slot == SpawnedTarget(*record, RowAt(*asset, slot)->target));
     CHECK(spawned.slots == SpawnedTarget(*record, RowAt(*asset, slots)->target));
     CHECK(spawned.members == SpawnedTarget(*record, RowAt(*asset, group)->target));
-    CHECK(!spawned.strong.IsNull() && !spawned.weak.IsNull() && !spawned.slots.IsNull());
+    CHECK(!spawned.strong.IsNull() && !spawned.crew.IsNull() && !spawned.weak.IsNull());
+    CHECK(!spawned.slot.IsNull() && !spawned.slots.IsNull() && !spawned.members.IsNull());
+    // 행 진단이 조용히 섞이지 않는다(대상이 모두 펼친 원형에 있다).
+    CHECK(record->archetype->ResolveIssues().IsEmpty());
 
     // 복제: 정규화 v2 대조를 지나고(본문 SoftEntityId의 중첩 Entity는 다시 검사하지 않는다) 행을
     // 옮긴다.
@@ -660,6 +663,185 @@ TEST(PrefabEditing_SaveRejectsShearedNestedRoot) {
     auto saved = save.Save(save.Input(ids));
     REQUIRE(saved);
     CHECK(saved.Value().nested == 1);
+}
+
+// 추가 Actor의 선언 subobject·같은 대상 두 자리(15.29.11절): 본문 strong과 crew[0]이 같은 중첩
+// Actor를 가리키면 행 둘이고, weakList[0](weak 배열 원소)이 spawn한 중첩 추가 Actor의 선언
+// subobject(part — 수집 번호 없음)를 가리키면 대상 [N]·PrefabSubobjectNodeGuid(G, part) 행이다.
+// 저장한 Outer를 spawn하면 세 자리가 모두 그 대상이다.
+TEST(PrefabEditing_SaveNestedAddedSubobjectRow) {
+    SaveScene save("prefab-save-added-subobject-row");
+    REQUIRE(save.ready);
+    World& world = *save.side.world;
+    Allocator& allocator = save.scene.env.allocator;
+    auto first = save.Place(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0));
+    const Guid addedNodes[] = {FirstAdded};
+    auto fourth = PlaceWithAdded(save, FourthInstance, PrefabId, At(0.0, SecondY, 0.0), addedNodes);
+    REQUIRE(first && fourth);
+    const ObjectHandle leafActor = save.side.ActorOf(first.Value());
+    const ObjectHandle added = AddedOf(save, fourth.Value(), FirstAdded);
+    ObjectHandle addedPart{};
+    REQUIRE(world.With<SubobjectActor>(added, [&](SubobjectActor& value) noexcept {
+        addedPart = value.Part();
+        return true;
+    }));
+    REQUIRE(!addedPart.IsNull());
+
+    const ObjectHandle link = save.Spawn<PrefabLinkActor>();
+    const Guid strong = FieldOf<PrefabLinkActor>("strong");
+    const Guid crew = FieldOf<PrefabLinkActor>("crew");
+    const Guid weakList = FieldOf<PrefabLinkActor>("weakList");
+    {
+        const PathStep strongPath[] = {{strong, 0, PathSelector::None}};
+        const PathStep crewPath[] = {{crew, 0, PathSelector::Index}};
+        const PathStep weakListPath[] = {{weakList, 0, PathSelector::Index}};
+        REQUIRE(WriteReference(allocator, world, link, strongPath, leafActor,
+                               ValueKind::ObjectReference));
+        REQUIRE(WriteReference(allocator, world, link, crewPath, leafActor,
+                               ValueKind::ObjectReference, true));
+        REQUIRE(WriteReference(allocator, world, link, weakListPath, addedPart,
+                               ValueKind::WeakObjectReference, true));
+    }
+
+    const PrefabInstanceId ids[] = {first.Value(), fourth.Value()};
+    const ObjectHandle roots[] = {link};
+    auto saved = save.Save(save.Input(ids, roots));
+    REQUIRE(saved);
+    CHECK(saved.Value().crossReferences == 3);
+    const PrefabAsset* asset = save.Asset(OuterId);
+    REQUIRE(asset != nullptr);
+    REQUIRE(asset->crossReferences.Size() == 3);
+    const PrefabCrossReference* strongRow = RowAt(*asset, strong);
+    const PrefabCrossReference* crewRow = RowAt(*asset, crew);
+    const PrefabCrossReference* weakRow = RowAt(*asset, weakList);
+    REQUIRE(strongRow != nullptr && crewRow != nullptr && weakRow != nullptr);
+    CHECK(strongRow->target.node == crewRow->target.node);
+    CHECK(SameGuids(strongRow->target.instancePath.View(), crewRow->target.instancePath.View()));
+    const Guid fourthPath[] = {FourthInstance};
+    CHECK(SameGuids(weakRow->target.instancePath.View(), fourthPath));
+    CHECK(weakRow->target.node ==
+          PrefabSubobjectNodeGuid(FirstAdded, FieldOf<SubobjectActor>("part")));
+    CHECK(weakRow->path[0].indexed);
+
+    uint32 linkNode = 0;
+    bool foundLink = false;
+    for (usize index = 0; index < asset->nodeInfo.Size(); ++index) {
+        if (asset->nodeInfo[index].node == EntityOf(world, link)) {
+            linkNode = static_cast<uint32>(index);
+            foundLink = true;
+        }
+    }
+
+    REQUIRE(foundLink);
+    auto again = save.Place(FifthInstance, OuterId, At(0.0, 0.0, SecondY));
+    REQUIRE(again);
+    const PrefabInstanceRecord* record = save.side.prefabs->FindInstance(again.Value());
+    REQUIRE(record != nullptr);
+    REQUIRE(linkNode < record->nodes.Size());
+    asset = save.Asset(OuterId);
+    REQUIRE(asset != nullptr);
+    ObjectHandle spawnedStrong{};
+    ObjectHandle spawnedCrew{};
+    ObjectHandle spawnedWeak{};
+    REQUIRE(
+        world.With<PrefabLinkActor>(record->nodes[linkNode], [&](PrefabLinkActor& value) noexcept {
+            spawnedStrong = value.strong.Handle();
+            spawnedCrew = value.crew.Size() == 1 ? value.crew[0] : ObjectHandle{};
+            spawnedWeak = value.weakList.Size() == 1 ? value.weakList[0].Handle() : ObjectHandle{};
+            return true;
+        }));
+    CHECK(!spawnedStrong.IsNull() && spawnedStrong == spawnedCrew);
+    CHECK(spawnedStrong == SpawnedTarget(*record, RowAt(*asset, strong)->target));
+    CHECK(!spawnedWeak.IsNull());
+    CHECK(spawnedWeak == SpawnedTarget(*record, RowAt(*asset, weakList)->target));
+    CHECK(record->archetype->ResolveIssues().IsEmpty());
+}
+
+// 본문 root가 중첩 인스턴스의 노드(15.29.11절): 중첩 원형 Actor나 세션에서 그 인스턴스에 더한
+// Actor를 본문 root로도 넘기면 InvalidArgument·PrefabUnsaveableNode이고 패키지는 그대로다.
+TEST(PrefabEditing_SaveRejectsBodyRootInNestedInstance) {
+    SaveScene save("prefab-save-root-in-nested");
+    REQUIRE(save.ready);
+    auto first = save.Place(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0));
+    REQUIRE(first);
+    const PrefabInstanceId ids[] = {first.Value()};
+    {
+        const ObjectHandle roots[] = {save.side.ActorOf(first.Value())};
+        CheckRefused(save, save.Input(ids, roots), OuterId, ErrorCode::InvalidArgument,
+                     AssetDiagnosticCode::PrefabUnsaveableNode, "nested archetype actor as root");
+    }
+
+    SessionFill session;
+    session.instance = first.Value();
+    session.roots[0] = save.Spawn<SaveActor>();
+    session.guids.Add(session.roots[0], SessionAdded);
+    const ObjectHandle roots[] = {session.roots[0]};
+    PrefabSaveInput input = save.Input(ids, roots);
+    input.inputs = session.Inputs();
+    CheckRefused(save, input, OuterId, ErrorCode::InvalidArgument,
+                 AssetDiagnosticCode::PrefabUnsaveableNode, "session added nested actor as root");
+}
+
+// 중첩 대상 표 직접 인코딩(15.29.3절 4): AddObject·AddEntity 입력 검사(null object·빈 경로·0 원소·0
+// node·같은 object 두 번·0 Entity — InvalidArgument), 행 대상 경로가 MaxPrefabNestingDepth를 넘으면
+// CapacityExceeded·PrefabDepthExceeded, 한도 길이면 행 하나다.
+TEST(PrefabEditing_NestedTargetTableEncode) {
+    SaveScene save("prefab-nested-target-table");
+    REQUIRE(save.ready);
+    World& world = *save.side.world;
+    Allocator& allocator = save.scene.env.allocator;
+    const ObjectHandle target = save.Spawn<SaveActor>();
+    const ObjectHandle other = save.Spawn<SaveActor>();
+    const Guid node{0x54424c45ull, 1};
+    Guid deep[MaxPrefabNestingDepth + 1];
+    for (usize index = 0; index < MaxPrefabNestingDepth + 1; ++index) {
+        deep[index] = Guid{0x44455045ull, index + 1};
+    }
+
+    {
+        PrefabNestedTargets table(allocator);
+        const Guid zeroStep[] = {deep[0], Guid{}};
+        const auto rejected = [](const Result<void>& result) noexcept {
+            return SaveErrorOf(result) == ErrorCode::InvalidArgument;
+        };
+        CHECK(rejected(table.AddObject(ObjectHandle{}, Span<const Guid>(deep, 1), node)));
+        CHECK(rejected(table.AddObject(target, Span<const Guid>(), node)));
+        CHECK(rejected(table.AddObject(target, zeroStep, node)));
+        CHECK(rejected(table.AddObject(target, Span<const Guid>(deep, 1), Guid{})));
+        REQUIRE(table.AddObject(target, Span<const Guid>(deep, 1), node));
+        CHECK(rejected(table.AddObject(target, Span<const Guid>(deep, 2), node)));
+        CHECK(rejected(table.AddEntity(Guid{})));
+        CHECK(table.Find(other) == nullptr);
+        CHECK(table.Find(target) != nullptr);
+    }
+
+    const ObjectHandle link = save.Spawn<PrefabLinkActor>();
+    REQUIRE(world.With<PrefabLinkActor>(link, [&](PrefabLinkActor& value) noexcept {
+        return world.Objects().SetReference(world.Access(), link, value.strong, target);
+    }));
+    const ObjectHandle roots[] = {link};
+    const auto encode = [&](usize depth, AssetDiagnostic& failure,
+                            PrefabBodyEncodeResult& encoded) noexcept {
+        PrefabNestedTargets table(allocator);
+        CHECK(table.AddObject(target, Span<const Guid>(deep, depth), node));
+        return EncodePrefabBody(allocator, world.Objects(), world.Objects().Types(), world.Access(),
+                                roots, {}, encoded, &failure, {}, &table);
+    };
+
+    {
+        AssetDiagnostic failure;
+        PrefabBodyEncodeResult encoded(allocator);
+        auto made = encode(MaxPrefabNestingDepth + 1, failure, encoded);
+        CHECK(SaveErrorOf(made) == ErrorCode::CapacityExceeded);
+        CHECK(failure.code == AssetDiagnosticCode::PrefabDepthExceeded);
+    }
+
+    AssetDiagnostic failure;
+    PrefabBodyEncodeResult encoded(allocator);
+    REQUIRE(encode(MaxPrefabNestingDepth, failure, encoded));
+    REQUIRE(encoded.crossReferences.Size() == 1);
+    CHECK(encoded.crossReferences[0].target.instancePath.Size() == MaxPrefabNestingDepth);
+    CHECK(encoded.crossReferences[0].target.node == node);
 }
 
 } // namespace rocks::prefab_placement_test::save_cross_reference_file

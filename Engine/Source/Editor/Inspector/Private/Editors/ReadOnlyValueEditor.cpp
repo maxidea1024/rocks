@@ -14,14 +14,13 @@ namespace rocks::editor {
 namespace {
 
 // 값의 정규 글자다(Guid·AssetId·Digest256 — ValueText 규칙).
-Result<Text> ScalarText(const FieldSchema& field, const FieldValue& value,
-                        Allocator& allocator) noexcept {
+Result<Text> ScalarText(ValueType type, const FieldValue& value, Allocator& allocator) noexcept {
     PathKeyValue scalar;
     scalar.kind = value.kind;
     scalar.guid = value.guid;
     scalar.digest = value.digest;
     StringBuilder<> text(allocator);
-    if (auto written = AppendScalarText(field.value, nullptr, scalar, text); !written) {
+    if (auto written = AppendScalarText(type, nullptr, scalar, text); !written) {
         return Result<Text>::Failure(written.Error());
     }
 
@@ -44,11 +43,11 @@ Result<Text> ReadShown(const InspectorValueArgs& args) noexcept {
         return Result<Text>::Success(Text::FromValue(""));
     }
 
-    if (field->value.kind == ValueKind::Text) {
+    if (args.handle.Type().kind == ValueKind::Text) {
         return Result<Text>::Success(ui::BlankIfEmpty(value.text));
     }
 
-    return ScalarText(*field, value, args.allocator);
+    return ScalarText(args.handle.Type(), value, args.allocator);
 }
 
 Result<void> SyncReadOnly(ui::Element& element, const InspectorValueArgs& args) noexcept {

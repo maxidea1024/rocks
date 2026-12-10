@@ -228,7 +228,9 @@ MakeComponentAnchorFrame(Span<const Transform> chain) noexcept;
 // 편입 구움(ActorAdoptTransform::Bake)의 합성이다: frame이 null이거나 항등이면
 // TryMultiply(relative, transform), 아니면 TryFromMatrix(M(relative) × frame.matrix ×
 // M(transform)). 편입과 편집기 저장의 중첩 root shear 검사(Docs/Design/Prefab 15.29.3절)가 같은
-// 판정을 쓴다. 순수 함수라 어느 스레드에서나 부른다.
+// 판정을 쓴다. 순수 함수라 어느 스레드에서나 부른다. 항등 frame을 곱셈 길로 보내는 것은 판정을
+// 바꾸지 않는다(둘 다 행렬 곱을 분해한다 — 반올림만 다를 수 있다). 실패 코드는 늘 Unsupported로
+// 모은다(분해의 다른 코드를 넘기지 않는다).
 //
 // 사용 예(앵커 둔 root를 앵커 값으로 구울 수 있는지):
 //   auto frame = world.GetComponentAnchorFrame(root);

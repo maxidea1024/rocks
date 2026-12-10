@@ -88,7 +88,7 @@ Result<InspectorValueCell> MakeTextBoxValue(const InspectorValueArgs& args) noex
         return Result<InspectorValueCell>::Failure(ErrorCode::NotFound);
     }
 
-    const ValueKind kind = field->value.kind;
+    const ValueKind kind = args.handle.Type().kind;
     if (kind != ValueKind::Utf8String && kind != ValueKind::Name) {
         return Result<InspectorValueCell>::Failure(ErrorCode::TypeMismatch);
     }
