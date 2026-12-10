@@ -1,3 +1,4 @@
+#include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
@@ -817,6 +818,7 @@ Result<void> CollectPrefabResolveInput(const PrefabResolveSources& sources,
     out.entries.Clear();
     out.root = AssetId{};
     out.rootKey = ContentHash{};
+    out.names = sources.names;
     AssetDiagnostic local;
     if (sources.with == nullptr || root.IsNull()) {
         local.error = ErrorCode::InvalidArgument;
@@ -878,6 +880,8 @@ PrefabResolveSources MakeResidentPrefabResolveSources(PrefabWorld& prefabs) noex
     sources.user = &prefabs;
     // 게임 내용은 패키지 Discard로만 바뀌고 그것이 캐시 Forget을 부른다.
     sources.memoRevisionsMayChange = false;
+    // 편집기 형태(AssetManager 없음)는 with가 Unsupported라 pool도 없다.
+    sources.names = prefabs.Assets() != nullptr ? prefabs.Assets()->Registry().Names() : nullptr;
     return sources;
 }
 

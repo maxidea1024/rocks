@@ -1,6 +1,9 @@
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Object/ConstructionContext.h>
+#include <Object/PathTarget.h>
+#include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -630,6 +633,227 @@ TEST(WorldEntityRemap_LevelPlacementsAndRows) {
                             issued)
                   .Error() == ErrorCode::InvalidArgument);
     }
+}
+
+namespace {
+
+// 편입하지 않은 Registry의 트랜잭션에 만든 SaveActor 둘이다(첫째: entity first·target second, 둘째:
+// entity second·target OtherLevelEntity). staged 다시 매기기와 게시 다시 매기기를 같은 꼴로
+// 비교한다.
+struct StagedPair {
+    static constexpr Guid FirstEntity{0x57a6ed0000aa0000ull, 0x1};
+    static constexpr Guid SecondEntity{0x57a6ed0000aa0000ull, 0x2};
+
+    StagedPair(RemapFixture& fixture, uint32 salt) noexcept
+        : registry(fixture.allocator, fixture.types, {0x52454d53ull, salt}),
+          transaction(registry, registry.OwnerAccess()) {
+        made = Make(fixture.allocator);
+    }
+
+    ~StagedPair() {
+        for (RootRef<Object>& root : held) {
+            root.Reset();
+        }
+
+        if (!committed) {
+            transaction.Rollback();
+        }
+
+        CHECK(registry.Shutdown(registry.OwnerAccess()));
+    }
+
+    bool Make(Allocator& allocator) noexcept {
+        for (usize index = 0; index < 2; ++index) {
+            auto actor = transaction.Create<SaveActor>(ObjectTypeIdOf<SaveActor>());
+            if (!actor) {
+                return false;
+            }
+
+            actors[index] = actor.Value();
+        }
+
+        return SetEntity(allocator, actors[0], FirstEntity) &&
+               SetEntity(allocator, actors[1], SecondEntity) &&
+               SetTarget(actors[0], SecondEntity) && SetTarget(actors[1], OtherLevelEntity);
+    }
+
+    // entityGuid는 ReadOnly라 staged 경로 쓰기(ReadOnly 허용)로 둔다.
+    bool SetEntity(Allocator& allocator, ObjectHandle actor, Guid entity) noexcept {
+        // 기반 클래스 필드는 Actor 스키마에 있다(실효 도구 이름으로 찾는다).
+        Guid field{};
+        for (const FieldSchema& schema : GeneratedType<Actor>::Schema().fields) {
+            const Span<const char> tool = EffectiveToolName(schema);
+            if (StringView(tool.Data(), tool.Size()) == "entityGuid") {
+                field = schema.id;
+            }
+        }
+
+        if (field == Guid{}) {
+            return false;
+        }
+
+        const PathStep steps[] = {{field}};
+        FieldValue value(allocator);
+        value.kind = ValueKind::Guid;
+        value.guid = entity;
+        return PathWrite(registry, registry.OwnerAccess(), PathTarget::Staged(transaction, actor),
+                         PropertyPath{steps}, value)
+            .IsOk();
+    }
+
+    bool SetTarget(ObjectHandle actor, Guid entity) noexcept {
+        auto value = transaction.GetForWrite<SaveActor>(actor);
+        if (!value) {
+            return false;
+        }
+
+        value.Value()->target.entity = entity;
+        return true;
+    }
+
+    bool Commit() noexcept {
+        committed = transaction.Commit(actors, held).IsOk();
+        return committed;
+    }
+
+    // 게시된 Actor의 (entityGuid, target)이다.
+    bool Read(Guid (&entities)[2], Guid (&targets)[2]) noexcept {
+        for (usize index = 0; index < 2; ++index) {
+            auto value = registry.Resolve<SaveActor>(registry.OwnerAccess(), actors[index]);
+            if (!value) {
+                return false;
+            }
+
+            entities[index] = value.Value().Get().Value()->GetEntityGuid();
+            targets[index] = value.Value().Get().Value()->target.entity;
+        }
+
+        return true;
+    }
+
+    ObjectRegistry registry;
+    ConstructionContext transaction;
+    ObjectHandle actors[2] = {};
+    RootRef<Object> held[2];
+    bool made = false;
+    bool committed = false;
+};
+
+} // namespace
+
+// staged 판(Prefab 15.17절)은 게시 판과 같은 결과다: 트랜잭션 안에서 다시 매긴 뒤 Commit한 값과
+// Commit 뒤 게시 판으로 다시 매긴 값이 같다(Actor entityGuid·같은 그래프 값은 새 값, 다른 값은
+// 그대로). staged 판은 Level 노드를 거부한다(배치 원소는 게시 판만).
+TEST(EntityRemap_StagedMatchesPublished) {
+    RemapFixture fixture;
+    REQUIRE(fixture.registered);
+    const Guid asset = NewAsset;
+    EntityRemapCallbacks callbacks;
+    callbacks.issue = &IssueDuplicated;
+    callbacks.user = const_cast<Guid*>(&asset);
+    Guid stagedEntities[2];
+    Guid stagedTargets[2];
+    {
+        StagedPair pair(fixture, 1);
+        REQUIRE(pair.made);
+        Array<EntityRemap> issued(fixture.allocator);
+        REQUIRE(
+            RemapStagedEntities(pair.transaction, fixture.types, pair.actors, callbacks, issued));
+        CHECK(issued.Size() == 2);
+        REQUIRE(pair.Commit());
+        REQUIRE(pair.Read(stagedEntities, stagedTargets));
+    }
+
+    Guid publishedEntities[2];
+    Guid publishedTargets[2];
+    {
+        StagedPair pair(fixture, 2);
+        REQUIRE(pair.made);
+        REQUIRE(pair.Commit());
+        Array<EntityRemap> issued(fixture.allocator);
+        REQUIRE(RemapEntities(pair.registry, fixture.types, pair.registry.OwnerAccess(),
+                              pair.actors, callbacks, issued));
+        REQUIRE(pair.Read(publishedEntities, publishedTargets));
+    }
+
+    const Guid newFirst = DeriveGuid(World::DuplicatedEntityDomain, asset, StagedPair::FirstEntity);
+    const Guid newSecond =
+        DeriveGuid(World::DuplicatedEntityDomain, asset, StagedPair::SecondEntity);
+    CHECK(stagedEntities[0] == newFirst && stagedEntities[1] == newSecond);
+    CHECK(stagedTargets[0] == newSecond && stagedTargets[1] == OtherLevelEntity);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(stagedEntities[index] == publishedEntities[index]);
+        CHECK(stagedTargets[index] == publishedTargets[index]);
+    }
+
+    // Level 노드는 거부한다(아무것도 바꾸지 않는다).
+    {
+        StagedPair pair(fixture, 3);
+        REQUIRE(pair.made);
+        auto level = pair.transaction.Create<Level>(ObjectTypeIdOf<Level>());
+        REQUIRE(level);
+        const ObjectHandle nodes[] = {pair.actors[0], level.Value()};
+        Array<EntityRemap> issued(fixture.allocator);
+        auto rejected =
+            RemapStagedEntities(pair.transaction, fixture.types, nodes, callbacks, issued);
+        CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+        auto actor = pair.transaction.Get<SaveActor>(pair.actors[0]);
+        REQUIRE(actor);
+        CHECK(actor.Value()->GetEntityGuid() == StagedPair::FirstEntity);
+    }
+}
+
+// clearUnmatched(Prefab 15.16절 끝 검사): 대응표에 없는 빈 아닌 값을 빈 Guid로 쓰고 cleared를
+// 부른다(게시·staged 모두). 거짓이면 그대로다. identity issue(from = to)와 함께 쓴다.
+TEST(EntityRemap_ClearUnmatchedSoftEntityIds) {
+    RemapFixture fixture;
+    REQUIRE(fixture.registered);
+    ClearingUser user;
+    EntityRemapCallbacks callbacks;
+    callbacks.issue = [](void*, Guid old) noexcept { return Result<Guid>::Success(old); };
+    callbacks.cleared = &CountCleared;
+    callbacks.user = &user;
+    callbacks.clearUnmatched = true;
+    for (uint32 staged = 0; staged < 2; ++staged) {
+        user = ClearingUser{};
+        StagedPair pair(fixture, 4 + staged);
+        REQUIRE(pair.made);
+        Array<EntityRemap> issued(fixture.allocator);
+        if (staged != 0) {
+            REQUIRE(RemapStagedEntities(pair.transaction, fixture.types, pair.actors, callbacks,
+                                        issued));
+            REQUIRE(pair.Commit());
+        } else {
+            REQUIRE(pair.Commit());
+            REQUIRE(RemapEntities(pair.registry, fixture.types, pair.registry.OwnerAccess(),
+                                  pair.actors, callbacks, issued));
+        }
+
+        Guid entities[2];
+        Guid targets[2];
+        REQUIRE(pair.Read(entities, targets));
+        CHECK(entities[0] == StagedPair::FirstEntity && entities[1] == StagedPair::SecondEntity);
+        CHECK(targets[0] == StagedPair::SecondEntity);
+        CHECK(targets[1] == Guid{});
+        CHECK(user.cleared == 1);
+        CHECK(user.from == OtherLevelEntity);
+        CHECK(user.object == pair.actors[1]);
+        CHECK(user.node == 1);
+    }
+
+    // 거짓이면 대응표에 없는 값은 그대로다.
+    callbacks.clearUnmatched = false;
+    user = ClearingUser{};
+    StagedPair pair(fixture, 6);
+    REQUIRE(pair.made);
+    Array<EntityRemap> issued(fixture.allocator);
+    REQUIRE(RemapStagedEntities(pair.transaction, fixture.types, pair.actors, callbacks, issued));
+    REQUIRE(pair.Commit());
+    Guid entities[2];
+    Guid targets[2];
+    REQUIRE(pair.Read(entities, targets));
+    CHECK(targets[1] == OtherLevelEntity);
+    CHECK(user.cleared == 0);
 }
 
 } // namespace world_entity_remap_tests_file

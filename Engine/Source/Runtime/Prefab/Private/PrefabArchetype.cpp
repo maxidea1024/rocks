@@ -1,8 +1,12 @@
+#include "PrefabArchetypeFinish.h"
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabPlacement.generated.h>
+#include <Prefab/PrefabSpawn.h>
 #include <World/EntityRemap.h>
 #include <WorldBody/WorldBody.h>
 
@@ -46,16 +50,70 @@ Result<T> ArchetypeForward(AssetDiagnostic* failure, ErrorCode error, AssetId as
 
 PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
     : body_(allocator), nodeInfo_(allocator), bodyTypes_(allocator), bodySubobjects_(allocator),
-      nodeIndex_(allocator), roots_(allocator), types_(allocator), judged_(allocator) {
+      nodePaths_(allocator), nodeEntities_(allocator), paths_(allocator), nodeIndex_(allocator),
+      roots_(allocator), issues_(allocator), types_(allocator), judged_(allocator) {
+}
+
+Guid PrefabArchetype::NodeEntity(uint32 node) const noexcept {
+    if (node >= nodeEntities_.Size()) {
+        platform::Fatal("PrefabArchetype::NodeEntity node out of range");
+    }
+
+    return nodeEntities_[node];
+}
+
+uint32 PrefabArchetype::RootAnchorPath(uint32 root) const noexcept {
+    if (root >= roots_.Size()) {
+        platform::Fatal("PrefabArchetype::RootAnchorPath root out of range");
+    }
+
+    return nodePaths_[roots_[root]];
 }
 
 Result<uint32> PrefabArchetype::FindNode(const Guid& node) const noexcept {
-    if (const uint32* index = nodeIndex_.Find(node)) {
-        return Result<uint32>::Success(*index);
+    return FindNode(Span<const Guid>{}, node);
+}
+
+Result<uint32> PrefabArchetype::FindNode(const PrefabNodeAddress& address) const noexcept {
+    return FindNode(address.instancePath.View(), address.node);
+}
+
+Result<uint32> PrefabArchetype::FindNode(Span<const Guid> path, const Guid& node) const noexcept {
+    if (path.Size() > MaxPrefabNestingDepth) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
     }
 
-    return Result<uint32>::Failure(ErrorCode::NotFound);
+    // 색인은 주소 Entity 키다 — 찾은 노드의 경로·NodeGuid가 정말 같은지 본다(다른 주소의 파생
+    // 값이 우연히 같아도 그 주소로 답하지 않는다).
+    const uint32* index = nodeIndex_.Find(DerivePrefabAddressEntity(path, node));
+    if (index == nullptr || nodeInfo_[*index].node != node) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
+    }
+
+    const Array<Guid>& stored = paths_[nodePaths_[*index]].path;
+    if (stored.Size() != path.Size()) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
+    }
+
+    for (usize step = 0; step < path.Size(); ++step) {
+        if (stored[step] != path[step]) {
+            return Result<uint32>::Failure(ErrorCode::NotFound);
+        }
+    }
+
+    return Result<uint32>::Success(*index);
 }
+
+namespace detail {
+
+// FinishPrefabArchetype이 원형의 비공개 칸을 채우는 문이다.
+struct PrefabArchetypeAccess {
+    static Result<SharedPtr<const PrefabArchetype>>
+    Finish(Allocator& allocator, TypeRegistry& types, PrefabArchetypeParts&& parts,
+           Span<const GraphNodeTableEntry> table, AssetDiagnostic* failure) noexcept;
+};
+
+} // namespace detail
 
 Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset& asset, AssetId id,
                                       const ContentHash& resolvedRevision,
@@ -208,20 +266,100 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
         }
     }
 
-    // 3. 타입 lease, NodeGuid 색인, root 목록.
+    // 3. 타입 lease, 주소 색인, root 목록(평범한 원형은 경로가 모두 빈 경로다).
+    PrefabArchetypeParts parts(allocator);
+    parts.asset = asset;
+    parts.resolvedRevision = input.resolvedRevision;
+    parts.configuration = configuration;
+    parts.judged = Move(check);
+    parts.body = Move(input.body);
+    parts.nodeInfo = Move(input.nodeInfo);
+    parts.bodyTypes = Move(input.bodyTypes);
+    parts.bodySubobjects = Move(input.bodySubobjects);
+    return FinishPrefabArchetype(allocator, types, Move(parts), table.View(), failure);
+}
+
+Result<SharedPtr<const PrefabArchetype>>
+FinishPrefabArchetype(Allocator& allocator, TypeRegistry& types, PrefabArchetypeParts&& parts,
+                      Span<const GraphNodeTableEntry> table, AssetDiagnostic* failure) noexcept {
+    return detail::PrefabArchetypeAccess::Finish(allocator, types, Move(parts), table, failure);
+}
+
+namespace detail {
+
+Result<SharedPtr<const PrefabArchetype>>
+PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
+                              PrefabArchetypeParts&& parts, Span<const GraphNodeTableEntry> table,
+                              AssetDiagnostic* failure) noexcept {
+    using Out = SharedPtr<const PrefabArchetype>;
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    const AssetId asset = parts.asset;
+    const usize count = parts.nodeInfo.Size();
+    // 부품 모양은 호출자(해석·펼치기)의 계약이다 — 어기면 크게 실패한다.
+    auto contract = [&](const char* what) noexcept {
+        Log::Error(LogPrefabArchetype, "Prefab {Prefab} archetype parts are malformed: {What}",
+                   asset.value, what);
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                                  asset);
+    };
+
+    if (table.Size() != count) {
+        return contract("node table and node info differ in length");
+    }
+
+    if (parts.paths.IsEmpty() && !parts.paths.TryPushBack(PrefabArchetypePath(allocator))) {
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                  asset);
+    }
+
+    if (parts.nodePaths.IsEmpty() && !parts.nodePaths.TryResize(count)) {
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                  asset);
+    }
+
+    if (parts.nodePaths.Size() != count) {
+        return contract("node paths and node info differ in length");
+    }
+
+    if (!parts.paths[0].path.IsEmpty()) {
+        return contract("path 0 is not the empty path");
+    }
+
+    uint32 height = 0;
+    for (const PrefabArchetypePath& row : parts.paths) {
+        if (row.transforms.Size() != row.path.Size()) {
+            return contract("a path and its transforms differ in length");
+        }
+
+        if (row.path.Size() > MaxPrefabNestingDepth) {
+            return contract("a path is longer than MaxPrefabNestingDepth");
+        }
+
+        height = row.path.Size() > height ? static_cast<uint32>(row.path.Size()) : height;
+    }
+
+    for (const uint32 number : parts.nodePaths) {
+        if (number >= parts.paths.Size()) {
+            return contract("a node path number is out of range");
+        }
+    }
+
     auto made = SharedPtr<PrefabArchetype>::TryMake(allocator, allocator);
     if (!made) {
         return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, made.Error(), asset);
     }
 
     PrefabArchetype& archetype = *made.Value();
-    if (!archetype.types_.TryReserve(input.bodyTypes.Size()) ||
-        !archetype.nodeIndex_.Reserve(input.nodeInfo.Size())) {
+    if (!archetype.types_.TryReserve(parts.bodyTypes.Size()) ||
+        !archetype.nodeIndex_.Reserve(count) || !archetype.nodeEntities_.TryReserve(count)) {
         return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
                                   asset);
     }
 
-    for (const WorldBodyType& row : input.bodyTypes) {
+    for (const WorldBodyType& row : parts.bodyTypes) {
         auto lease = types.Acquire(row.type);
         if (!lease) {
             return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, lease.Error(), asset);
@@ -232,11 +370,25 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
         (void)archetype.types_.TryPushBack(Move(lease.Value()));
     }
 
-    for (usize index = 0; index < input.nodeInfo.Size(); ++index) {
-        auto inserted =
-            archetype.nodeIndex_.Insert(input.nodeInfo[index].node, static_cast<uint32>(index));
+    for (usize index = 0; index < count; ++index) {
+        const Guid entity = DerivePrefabAddressEntity(
+            parts.paths[parts.nodePaths[index]].path.View(), parts.nodeInfo[index].node);
+        (void)archetype.nodeEntities_.TryPushBack(entity);
+        auto inserted = archetype.nodeIndex_.Insert(entity, static_cast<uint32>(index));
         if (!inserted) {
             return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, inserted.Error(), asset);
+        }
+
+        // 주소(경로, NodeGuid)가 같은 노드 둘은 주소로 가를 수 없다(15.17절 — 평범한 원형은
+        // ValidatePrefabNodeInfo가 NodeGuid 겹침을 먼저 거부한다).
+        if (inserted.Value() == InsertOutcome::AlreadyPresent) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} archetype has two nodes at the same address (node "
+                       "{NodeHigh}:{NodeLow}, path length {Length})",
+                       asset.value, parts.nodeInfo[index].node.high, parts.nodeInfo[index].node.low,
+                       parts.paths[parts.nodePaths[index]].path.Size());
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabDuplicateNodeGuid,
+                                      ErrorCode::InvalidArgument, asset);
         }
 
         if (table[index].outer == 0 && !archetype.roots_.TryPushBack(static_cast<uint32>(index))) {
@@ -246,14 +398,21 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     }
 
     archetype.asset_ = asset;
-    archetype.resolvedRevision_ = input.resolvedRevision;
-    archetype.configuration_ = configuration;
-    archetype.judged_ = Move(check);
-    archetype.body_ = Move(input.body);
-    archetype.nodeInfo_ = Move(input.nodeInfo);
-    archetype.bodyTypes_ = Move(input.bodyTypes);
-    archetype.bodySubobjects_ = Move(input.bodySubobjects);
+    archetype.resolvedRevision_ = parts.resolvedRevision;
+    archetype.configuration_ = parts.configuration;
+    archetype.judged_ = Move(parts.judged);
+    archetype.body_ = Move(parts.body);
+    archetype.nodeInfo_ = Move(parts.nodeInfo);
+    archetype.bodyTypes_ = Move(parts.bodyTypes);
+    archetype.bodySubobjects_ = Move(parts.bodySubobjects);
+    archetype.nodePaths_ = Move(parts.nodePaths);
+    archetype.paths_ = Move(parts.paths);
+    archetype.issues_ = Move(parts.issues);
+    archetype.maxNestingHeight_ = height;
+    archetype.layerChangedDefaults_ = parts.layerChangedDefaults;
     return Result<Out>::Success(Out(Move(made.Value())));
 }
+
+} // namespace detail
 
 } // namespace rocks

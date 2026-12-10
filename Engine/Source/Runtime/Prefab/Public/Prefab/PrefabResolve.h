@@ -19,6 +19,7 @@
 // (PF6c)가 어느 스레드에서나 쓴다.
 namespace rocks {
 
+class NamePool;
 class PrefabWorld;
 
 // prefab 공급이다(Game 스레드). with는 asset의 대표 PrefabAsset과 소속 Package를 빌린 동안 visit를
@@ -40,6 +41,11 @@ struct PrefabResolveSources {
                          void* user) noexcept = nullptr;
     void* user = nullptr;
     bool memoRevisionsMayChange = true;
+    // 공급 Registry의 Name 토큰 pool이다(펼치기의 임시 Registry가 쓴다 — override 집합의 Name과
+    // 본문 intern이 같은 pool이어야 한다, 15.16절). 게임은 AssetManager Registry, 편집기는
+    // EditorPackageSet Registry의 pool이다. 해석이 끝날 때까지 살아야 하고, 다른 스레드의 펼치기에
+    // 넘기려면 그 pool의 allocator가 thread-safe여야 한다(NamePool 계약 — 15.17절).
+    NamePool* names = nullptr;
 };
 
 // 모은 입력 하나다: 캐시에 있던 원형(archetype) 또는 복사한 입력(input) 가운데 하나다.
@@ -59,6 +65,8 @@ struct PrefabResolveInput {
     AssetId root{};
     ContentHash rootKey{};
     Array<PrefabResolveEntry> entries;
+    // 걷기가 sources.names를 옮긴 값이다(쥐지 않는다 — 펼치기가 끝날 때까지 살아야 한다).
+    NamePool* names = nullptr;
 };
 
 // root의 해석 입력을 모은다(15.13절 두 단계). Game 스레드 전용이다(sources·cache). out은 들어올 때

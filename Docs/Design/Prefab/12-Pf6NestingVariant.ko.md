@@ -284,7 +284,23 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
   - 본문 층 입력은 base·overrides·nested·crossReferences를 비운 사본이다.
 - **시험 더함**(권장 11 — PF6c2·3에 나눠 둔다): 선언 subobject를 가진 클래스의 추가 노드를 펼쳐 왕복 spawn, 형제 묶음·추가 중첩 층과의 겹침(SoftEntityId 없는 값 override는 성공), 추가 NestedInstance G = 주 층 경로 머리 거부, weak 행·강한 배열 원소 행·weak 배열 원소 행, Cooked 펼치기(Cooked 기본값 대비 Record·EditorOnly 없음·judged 구성), 추가 중첩 층에서 지운 Actor를 주 층·payload가 가리킴(비움·진단 귀속), 추가 Component의 parent가 추가 중첩 층 노드, ChangedDefaults 전파와 빈 `Judged()`, 안쪽 원형 캐시 넣기 뒤 다른 뿌리 적중, 안쪽 실패가 뿌리 키로 기억되고 고치면 풀림, `ResolveIssues` layer 귀속. PF6c1에 `EntityRemap_StagedMatchesPublished`(World — staged와 게시 판이 같은 결과, Level 노드 거부)를 더한다.
 
-### 15.18 개정 기록
+### 15.18 PF6c1 구현 반영(개정 9)
+
+15.16·15.17절 PF6c1을 구현하며 정한 것이다. 앞 절과 다르면 이 절이 맞다.
+
+- **World**: `RemapEntities`·`RemapStagedEntities`가 훑기 본체(`RemapImpl`)와 객체 자리(`RemapSite` — 게시는 `PathRestoreValue`·Resolve, staged는 `PathWrite(PathTarget::Staged)`·트랜잭션 `Get`/`GetForWrite`)를 함께 쓴다. staged 판의 Level 노드 거부는 트랜잭션 `AcquireType`이 `Level`이면 `InvalidArgument`와 Error 로그다. staged에서는 편입 여부를 보지 않는다(공개 전 객체는 편입될 수 없다).
+- **override 진단 헤더**: `PrefabOverrideEntryKind`·`PrefabOverrideBodyEntry`·`PrefabOverrideIssue`·`LogPrefabOverrideIssues`를 `Prefab/PrefabSpawn.h`에서 새 `Prefab/PrefabOverrideIssue.h`로 옮기고 `PrefabArchetypeLayer{asset, path}`·`PrefabArchetypeIssue`를 같이 둔다(원형 헤더가 spawn 헤더를 품지 않게 — `PrefabSpawn.h`가 그 헤더를 품는다).
+- **원형**: `FindNode(Span<const Guid> path, const Guid& node)`를 공개한다(층 묶음 plan이 경로 머리를 떼어 찾는다). `FindNode`는 색인(주소 Entity) 적중 뒤 경로·NodeGuid가 정말 같은지 대조한다. `RootAnchorPath(r)`의 r은 `Roots()` 번호다. `NodeEntity`·`RootAnchorPath`의 범위 밖 번호는 fatal(계약 위반)이다.
+- **`FinishPrefabArchetype`**(Private `PrefabArchetypeFinish.h` — `PrefabArchetypeParts`를 옮겨 받고 NodeTable을 따로 받는다): 경로 칸이 비면 평범한 원형(빈 경로 하나·모두 0)이다. 부품 계약(NodeTable·노드 경로 길이, 경로 번호 범위, 0번 빈 경로, 경로·transforms 길이, `MaxPrefabNestingDepth`)은 `InvalidArgument`와 Error 로그, 주소 겹침은 `InvalidArgument`·`PrefabDuplicateNodeGuid`와 Error 로그다. `ResolvePrefabArchetype` 3단계가 이것을 부른다(0단계 구성 칸 거부는 PF6c3까지 둔다).
+- **`EncodePrefabNodes`**(Private `PrefabBodyNodes.h`): `EncodePrefabBody`와 공통 본체(노드 수 한도·저장 가능 검사·`EncodeWorldBody`·집합 밖 참조·Entity 거부·NodeTable 읽기)를 함께 쓴다. `EncodePrefabBody`는 선언 subobject 종류·SubobjectGuid를 인코딩한 NodeTable에서 읽어야 하므로 이 함수를 부르지 않고 공통 본체 뒤에 노드 정보를 만든다(15.16절 "정한 뒤 부른다"를 고친다 — byte는 그대로). Required null은 인코딩 hook이 처음 `RequiredMissing`(노드 번호·필드)을 기억해 Error 로그로 남긴다(`EncodePrefabBody`도 같다).
+- **층 묶음 plan**: `AddedNodePlan::layer`(NestedInstance가 묶인 층 번호)를 더하고 그 노드는 객체를 만들지 않는다(`CreateAdded`가 건너뛴다 — 그 층이 노드다). 층 없는 NestedInstance는 지금처럼 `Unsupported`다. 원형 주소는 이제 늘 `FindNode(경로, NodeGuid)`로 푼다(15.7절 PF6d 항목을 앞당겼다 — 평범한 원형의 빈 경로 주소는 같은 결과). 실효 루트 Entity(`rootGuids`)는 주 층이면 원형 `NodeEntity`, 추가 중첩 층이면 `DerivePrefabEntityId(G, NodeEntity)`다. 층 계약 위반(층 없음·주 층 null 또는 attach·층 원형 null·attach 빔·attach가 NestedInstance 추가 노드가 아님·같은 attach 둘)은 `InvalidArgument`와 Error 로그다. 주소 모호성은 모든 추가 노드(Object·DeclaredSubobject·NestedInstance)의 NodeGuid를 본다. `ApplyStaged`는 staged 노드 수·노드 정보 수가 `archetypeCount`와 다르면 `InvalidArgument`와 Error 로그다. `ReportBodyReferences(stage, layer)`의 layer 기본값은 0이다(spawn 그대로).
+- **공급 Name pool**: 게임 공급은 `PrefabWorld::Assets()`의 `AssetManager::Registry().Names()`(AssetManager 없으면 null), 편집기 공급은 `EditorPackageSet::Registry().Names()`(set 없으면 null)다. 걷기는 들어올 때 `out.names = sources.names`다. 시험의 감싼 공급은 원 공급을 통째로 복사한 뒤 `with`·`user`만 바꾼다.
+- 시험이 직접 부르는 Private 함수(`FinishPrefabArchetype`·`EncodePrefabNodes`·층 묶음 `BuildOverridePlan`)는 `ROCKS_PREFAB_API`로 내보낸다(공개 헤더에는 없다 — `<Prefab/Private/...>`로 품는다).
+- **시험**(World 둘·Prefab 여섯): `EntityRemap_StagedMatchesPublished`·`EntityRemap_ClearUnmatchedSoftEntityIds`, `PrefabArchetype_PlainAddressModel`, `PrefabArchetype_FinishNestedAddresses`(경로 표·주소 Entity·다른 경로 같은 NodeGuid·root 앵커 경로·진단·층 기본값 변경), `PrefabArchetype_FinishRejectsMalformedParts`(부품 계약 일곱 경우), `PrefabBody_EncodeNodesExplicitOrder`(같은 byte·다른 순서·겹친 NodeGuid·종류·SubobjectGuid 대조·집합 밖 참조·Entity·Required·한도·Cooked), `PrefabOverridePlan_LayeredAddresses`(층 주소 풀이·삭제 조각·실효 루트·한 원형 판), `PrefabOverridePlan_LayerContractAndAmbiguity`. `PrefabResolve_CollectsEachInputOnce`에 입력 Name pool 단언을 더했다.
+
+### 15.19 개정 기록
+
+- 개정 9(2026-12-10): PF6c1 구현 반영(15.18절).
 
 - 개정 8(2026-12-10): PF6c 상세 교차검증 반영(15.17절).
 
