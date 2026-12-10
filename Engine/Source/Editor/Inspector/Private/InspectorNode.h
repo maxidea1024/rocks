@@ -71,6 +71,11 @@ struct InspectorTable {
         return found != nullptr ? &nodes[*found] : nullptr;
     }
 
+    InspectorNode* Find(uint64 key) noexcept {
+        const uint32* found = index.Find(key);
+        return found != nullptr ? &nodes[*found] : nullptr;
+    }
+
     // node의 경로다(표가 바뀔 때까지 유효하다).
     PropertyPath PathOf(const InspectorNode& node) const noexcept {
         return PropertyPath{Span<const PathStep>(steps.Data() + node.pathStart, node.pathCount)};
