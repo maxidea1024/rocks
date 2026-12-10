@@ -77,12 +77,23 @@ public:
     // 백그라운드 갱신이다(33.13절): Step 맨 앞과 modal 루프 안 바로 그리기(크기 조절·OS 파일
     // 끌기) 앞에서 부르고, 참(비동기 작업이 남음)이면 Run의 유휴 대기 상한을
     // BackgroundUpdateMilliseconds로 줄인다. 원격 이미지 완료 반영 같은 일에 쓴다. 잡은 대상은
-    // 집합보다 오래 살아야 한다. 갱신 안에서 창을 더하거나 빼지 않는다.
+    // 집합보다 오래 살아야 한다. 갱신 안에서 창을 더하거나 빼지 않는다(그 일은 SetFrameUpdate).
     //
     // 사용 예:
     //   windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda(
     //       [&presenter]() noexcept { return presenter.Pump(); }));
     void SetBackgroundUpdate(Delegate<bool()>&& update) noexcept;
+
+    // 프레임 갱신이다(Docs/Design/UiToolkit 33.16절): Step 맨 앞, 백그라운드 갱신 바로 뒤에 한 번
+    // 부른다(OS 메시지 처리·창 갱신 전). live resize·OS 파일 끌기의 바로 그리기에서는 부르지
+    // 않으므로 안에서 창을 더하거나(Add·AddModalWindow) 모달을 닫아도(CloseModalWindow) 된다 — 더한
+    // 창은 같은 Step에서 갱신되고 닫은 모달은 같은 Step에서 빠진다. 잡은 대상은 집합보다 오래
+    // 산다. 비우면 부르지 않는다.
+    //
+    // 사용 예(백그라운드 갱신이 당긴 상태로 창을 여닫기):
+    //   windows.SetFrameUpdate(Delegate<void()>::CreateLambda(
+    //       [&progress]() noexcept { progress.SyncWindow(); }));
+    void SetFrameUpdate(Delegate<void()>&& update) noexcept;
 
     // OS 파일 끌기를 켠다(33.13·36.10절 DT3 — 기본 끔). 창을 더하기 전에 부른다 — Add가 창마다 OS
     // drop·drag 처리기를 건다. 단계는 그 창 Application의 외부 끌기(BeginExternalDrag·Update·Leave·
@@ -353,6 +364,8 @@ private:
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
     Delegate<bool()> backgroundUpdate_;
+    // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).
+    Delegate<void()> frameUpdate_;
     // 주 창 닫기 guard다(SetCloseGuard — 비면 묻지 않는다).
     Delegate<bool()> closeGuard_;
     bool osFileDragEnabled_ = false;

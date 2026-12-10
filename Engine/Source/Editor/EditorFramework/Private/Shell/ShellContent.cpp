@@ -153,6 +153,25 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     }
 
     // 펼침 목록은 메뉴 패널 모양을 따른다(UE 진행 펼침 목록도 메뉴 바탕 — 28.5절 4).
+    auto windowBackground =
+        FindShellStyle<ui::StyleBrush>(resources, StrataStyleKeys::ProgressWindowBackground);
+    auto windowWidth = FindShellStyle<float>(resources, StrataStyleKeys::ProgressWindowWidth);
+    auto windowPadding = FindShellStyle<Vec4>(resources, StrataStyleKeys::ProgressWindowPadding);
+    auto windowMainBar =
+        FindShellStyle<float>(resources, StrataStyleKeys::ProgressWindowMainBarHeight);
+    auto windowSecondaryBar =
+        FindShellStyle<float>(resources, StrataStyleKeys::ProgressWindowSecondaryBarHeight);
+    if (!windowBackground || !windowWidth || !windowPadding || !windowMainBar ||
+        !windowSecondaryBar) {
+        return Result<ShellContent>::Failure(ErrorCode::NotFound);
+    }
+
+    content.progressWindowStyle =
+        ProgressWindowStyle{.background = windowBackground.Value(),
+                            .padding = windowPadding.Value(),
+                            .width = windowWidth.Value(),
+                            .mainBarHeight = windowMainBar.Value(),
+                            .secondaryBarHeight = windowSecondaryBar.Value()};
     auto menuStyle = FindShellStyle<ui::MenuStyle>(resources, ui::MenuStyleName);
     if (!menuStyle) {
         return Result<ShellContent>::Failure(menuStyle.Error());

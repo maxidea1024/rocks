@@ -59,6 +59,7 @@ constexpr StringView KeyboardShortcutsFileName = "KeyboardShortcuts.ppm";
 // 상태 표시줄 진행 영역 캡처 파일 이름이다(28장 28.6절 — 사람 대신 직접 보는 그림).
 constexpr StringView StatusBarProgressFileName = "StatusBarProgress.ppm";
 constexpr StringView StatusBarProgressListFileName = "StatusBarProgressList.ppm";
+constexpr StringView ProgressWindowFileName = "ProgressWindow.ppm";
 // Keyboard Shortcuts 검사의 시험 셋 이름·명령이다(26.6절 — "STRATEST" 영역, 파일에 남지 않는다).
 constexpr StringView ShortcutsSelfTestSetName = "Strata.SelfTest";
 constexpr uint64 ShortcutsSelfTestDomain = 0x5354524154455354ull;
@@ -722,6 +723,78 @@ void CheckProgressList(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     expect(!content.progress->IsShown(), "the status bar progress area folds after cancel");
 }
 
+// 진행 창 검사다(28장 28.6절 ST5f3). 지연 0인 취소 가능한 Blocking 작업과 하위 작업을 열고 프레임을
+// 돌면 진행 창이 열려 그 작업(보조 막대 포함)을 보인다. 창을 캡처하고, Cancel이 hub 취소 요청으로
+// token에 닿고 다음 프레임에 단추가 꺼지며, 작업이 Cancelled로 끝나면 창이 닫히고 알림이 없다.
+void CheckProgressWindow(Allocator& allocator, ui::UiWindowSet& windows,
+                         const ShellContent& content, ShellProgress& progress,
+                         const auto& expect) noexcept {
+    ui::NotificationList& list = *content.notifications;
+    const usize before = list.Count();
+    const Text title = Text::FromValue("Self-test blocking task");
+    auto task = ProgressHub::Get().Begin({.title = &title,
+                                          .parent = NoProgressTask,
+                                          .presentation = ProgressPresentation::Blocking,
+                                          .cancel = ProgressCancel::UserCancellable,
+                                          .externalCancel = {},
+                                          .weightInParent = 1.0,
+                                          .selfWeight = 1.0,
+                                          .modalDelaySeconds = 0.0});
+    expect(task.IsOk(), "a blocking task starts");
+    if (!task) {
+        return;
+    }
+
+    const Text message = Text::FromValue("Saving packages");
+    const Text childTitle = Text::FromValue("Writing Main.level");
+    auto child = ProgressHub::Get().Begin({.title = &childTitle,
+                                           .parent = task.Value().Id(),
+                                           .presentation = ProgressPresentation::Blocking,
+                                           .cancel = ProgressCancel::NotCancellable,
+                                           .externalCancel = {},
+                                           .weightInParent = 1.0,
+                                           .selfWeight = 1.0,
+                                           .modalDelaySeconds = 0.0});
+    expect(child.IsOk() && task.Value().SetMessage(message).IsOk() &&
+               child.Value().SetExternalProgress(ProgressShape::Fraction, 0.5, 0, 0).IsOk(),
+           "the blocking task reports a message and a child task");
+    (void)DrawShellFrames(windows);
+    ProgressWindowView* view = progress.OpenedWindow();
+    expect(view != nullptr && view->ItemCount() == 1 && view->ItemTask(0) == task.Value().Id() &&
+               view->ShowsSecondary(0) && view->CanCancel(0),
+           "the progress window shows the blocking task with its child");
+    ui::UiWindow* window = windows.FindModalWindow(progress.WindowId());
+    expect(window != nullptr && windows.ActiveModalWindow() == window,
+           "the progress window is the active modal window");
+    ShellImage image(allocator);
+    if (window != nullptr && Capture(windows, *window, image)) {
+        const PixelRect rect{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the progress window is drawn");
+        expect(WriteCapture(allocator, image, ProgressWindowFileName),
+               "the progress window capture is written");
+    } else {
+        expect(false, "the progress window is captured");
+    }
+
+    if (view != nullptr) {
+        expect(view->PressCancel(0), "the progress window Cancel is pressed");
+        expect(task.Value().Token().IsCancellationRequested(),
+               "the progress window Cancel requests the task cancellation");
+        (void)DrawShellFrames(windows);
+        view = progress.OpenedWindow();
+        expect(view != nullptr && view->ItemCount() == 1 && !view->CanCancel(0),
+               "the progress window Cancel is disabled after the request");
+    }
+
+    expect(task.Value().Finish(ProgressOutcome::Cancelled).IsOk(),
+           "the cancelled blocking task finishes");
+    (void)DrawShellFrames(windows);
+    expect(progress.OpenedWindow() == nullptr && windows.ActiveModalWindow() == nullptr,
+           "the progress window closes without blocking tasks");
+    expect(list.Count() == before && progress.KeptFailureCount() == 0,
+           "a cancelled blocking task shows no failure notification");
+}
+
 // 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
 // (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
@@ -789,6 +862,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckFileNotices(content, fileNotices, expect);
     CheckProgress(allocator, windows, primary, content, progress, expect);
     CheckProgressList(allocator, windows, primary, content, progress, expect);
+    CheckProgressWindow(allocator, windows, content, progress, expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");

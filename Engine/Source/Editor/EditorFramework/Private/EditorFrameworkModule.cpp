@@ -384,6 +384,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             shellLevels->Tick();
             return shellProgress->Pull();
         }));
+    // 진행 창은 창 집합을 바꿔도 되는 프레임 갱신에서 열고 닫는다(28.5절 5 — 백그라운드 갱신은
+    // live resize 바로 그리기에서도 불린다). 창 집합이 부서지기 전에 창을 닫고 뗀다.
+    progress.AttachWindows(windows, shaper.Value(), content.Value().progressWindowStyle);
+    windows.SetFrameUpdate(Delegate<void()>::CreateLambda(
+        [shellProgress]() noexcept { shellProgress->SyncWindow(); }));
+    ROCKS_ON_SCOPE_EXIT {
+        progress.DetachWindows();
+    };
     // 주 창 닫기는 저장 물음을 거친다(UE FMainFrameHandler::CanCloseEditor).
     windows.SetCloseGuard(Delegate<bool()>::CreateLambda(
         [shellLevels]() noexcept { return shellLevels->RequestExit(); }));

@@ -147,6 +147,10 @@ TEST(UiWindowHost_OsFileDragRoutesToElements) {
         ++backgroundCalls;
         return false;
     }));
+    // 프레임 갱신은 Step에서만 불린다(33.16절 — 바로 그리기는 부르지 않는다).
+    int frameCalls = 0;
+    windows.SetFrameUpdate(
+        Delegate<void()>::CreateLambda([&frameCalls]() noexcept { ++frameCalls; }));
     RemovedCounter counter;
     REQUIRE(windows.AddListener(counter));
 
@@ -162,6 +166,7 @@ TEST(UiWindowHost_OsFileDragRoutesToElements) {
     REQUIRE(primary.Value()->App().RegisterDragCandidate(candidate.Value()));
     REQUIRE(windows.Step());
     CHECK(backgroundCalls == 1);
+    CHECK(frameCalls == 1);
 
     // Enter: 대상이 거부하면 OS 효과는 없고 표시는 거부다.
     FileCandidate& target = *candidate.Value();
@@ -170,6 +175,7 @@ TEST(UiWindowHost_OsFileDragRoutesToElements) {
     target.accept = true;
     CHECK(primaryFake.Send(platform::OsFileDragPhase::Over, {3, 3}));
     CHECK(target.hint == DropHintState::Active);
+    CHECK(backgroundCalls > 1 && frameCalls == 1);
     // 같은 표시로 다시 오는 Over는 바로 그리지 않는다(36.4절 — 바로 그리기는 백그라운드 갱신을
     // 부른다).
     const int rendered = backgroundCalls;

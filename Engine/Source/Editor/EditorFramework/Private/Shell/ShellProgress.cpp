@@ -10,6 +10,9 @@
 #include <UiFramework/Notifications/NotificationButtonInfo.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 #include <UiFramework/Notifications/NotificationItem.h>
+#include <UiFramework/Application/Application.h>
+#include <UiWindowHost/Window/UiWindow.h>
+#include <UiWindowHost/Window/UiWindowSet.h>
 
 namespace rocks::editor {
 
@@ -189,6 +192,131 @@ void ShellProgress::Dismiss(uint64 key) noexcept {
 
         (void)kept_.TryRemoveAtSwap(index);
         return;
+    }
+}
+
+void ShellProgress::AttachWindows(ui::UiWindowSet& windows, SharedPtr<ui::TextShaper> shaper,
+                                  const ProgressWindowStyle& style) noexcept {
+    windows_ = &windows;
+    windowShaper_ = Move(shaper);
+    windowStyle_ = style;
+}
+
+void ShellProgress::DetachWindows() noexcept {
+    CloseWindow();
+    windows_ = nullptr;
+    windowShaper_.Reset();
+}
+
+void ShellProgress::SyncWindow() noexcept {
+    if (windows_ == nullptr) {
+        return;
+    }
+
+    const Span<const ProgressWindowItem> items = model_.WindowItems();
+    if (items.IsEmpty()) {
+        CloseWindow();
+        windowDeferred_ = false;
+        return;
+    }
+
+    if (window_) {
+        window_->Update(items);
+        return;
+    }
+
+    ui::UiWindow* primary = windows_->Primary();
+    if (primary == nullptr) {
+        return;
+    }
+
+    // 끌기 중에는 모달이 입력을 빼앗아 끌기가 어정쩡하게 남는다 — 끝난 뒤 연다(UE는 열지 않는다).
+    ui::Application& app = primary->App();
+    if (app.IsDragging(0) || app.IsExternalDragging()) {
+        if (!windowDeferred_) {
+            windowDeferred_ = true;
+            Log::Debug(LogEditorFramework, "The progress window waits for the drag to end");
+        }
+
+        return;
+    }
+
+    windowDeferred_ = false;
+    // 열린 메뉴·콤보는 모달 뒤에 남지 않게 닫는다(시스템 모달과 같다 — UE DismissAllMenus).
+    app.DismissPopups();
+    if (auto opened = OpenWindow(items); !opened) {
+        if (opened.Error() != windowError_) {
+            windowError_ = opened.Error();
+            Log::Warning(LogEditorFramework,
+                         "The progress window could not be opened ({Error}); blocking tasks show "
+                         "no progress",
+                         ErrorCodeName(opened.Error()));
+        }
+
+        return;
+    }
+
+    windowError_ = ErrorCode::None;
+}
+
+Result<void> ShellProgress::OpenWindow(Span<const ProgressWindowItem> items) noexcept {
+    auto view = SharedPtr<ProgressWindowView>::TryMake(
+        allocator_, allocator_, windowShaper_, windowStyle_, texts_.Get(ShellText::ProgressCancel),
+        ProgressWindowView::CancelAction::CreateLambda(
+            [this](ProgressTaskId id) noexcept { CancelTask(id); }));
+    if (!view) {
+        return Result<void>::Failure(view.Error());
+    }
+
+    auto root = view.Value()->Build();
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    view.Value()->Update(items);
+    auto opened = windows_->AddModalWindow(
+        ui::ModalWindowRequest{.title = Text::FromValue(texts_.Get(ShellText::ProgressWindowTitle)),
+                               .size = {},
+                               .minSize = {},
+                               .maxSize = {},
+                               .resizable = false,
+                               .onCloseRequested = Delegate<void()>::CreateLambda(
+                                   [this]() noexcept { RequestWindowClose(); }),
+                               // 창 집합 정리 등으로 CloseModal 없이 빠졌다 — 잊는다(다음 프레임에
+                               // 작업이 남아 있으면 다시 연다).
+                               .onRemoved = Delegate<void()>::CreateLambda([this]() noexcept {
+                                   windowId_ = 0;
+                                   window_.Reset();
+                               })},
+        root.Value(), *windows_->Primary());
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    window_ = view.Value();
+    windowId_ = opened.Value();
+    return Result<void>::Success();
+}
+
+void ShellProgress::CloseWindow() noexcept {
+    if (windowId_ == 0 || windows_ == nullptr) {
+        return;
+    }
+
+    if (auto closed = windows_->CloseModalWindow(windowId_); !closed) {
+        Log::Warning(LogEditorFramework, "The progress window could not be closed ({Error})",
+                     ErrorCodeName(closed.Error()));
+    }
+
+    windowId_ = 0;
+    window_.Reset();
+}
+
+void ShellProgress::RequestWindowClose() noexcept {
+    for (const ProgressWindowItem& item : model_.WindowItems()) {
+        if (item.cancellable && !item.cancelRequested) {
+            CancelTask(item.id);
+        }
     }
 }
 

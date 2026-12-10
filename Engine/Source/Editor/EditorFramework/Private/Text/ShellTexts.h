@@ -29,6 +29,7 @@ enum class ShellText : uint8 {
     LayoutSaveFailed,
     ProgressDismiss,
     ProgressCancel,
+    ProgressWindowTitle,
     Count
 };
 
@@ -59,6 +60,7 @@ inline constexpr LocalizedTextDesc ShellTextTable[] = {
     {ShellTextNamespace, "Notification.LayoutSaveFailed", "The panel layout could not be saved"},
     {ShellTextNamespace, "Progress.Dismiss", "Dismiss"},
     {ShellTextNamespace, "Progress.Cancel", "Cancel"},
+    {ShellTextNamespace, "Progress.WindowTitle", "Working"},
 };
 
 static_assert(sizeof(ShellTextTable) / sizeof(ShellTextTable[0]) ==
