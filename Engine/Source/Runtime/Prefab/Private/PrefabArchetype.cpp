@@ -328,6 +328,22 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
         return contract("path 0 is not the empty path");
     }
 
+    auto samePath = [](const Array<Guid>& left, const Array<Guid>& right) noexcept {
+        bool same = left.Size() == right.Size();
+        for (usize step = 0; same && step < left.Size(); ++step) {
+            same = left[step] == right[step];
+        }
+
+        return same;
+    };
+    // 경로 행 키(빈 Guid 노드의 주소 Entity) → 행 번호다. 행 수는 노드 수보다 많을 수 있어(지운
+    // 층의 접두 행 — 15.20절) 두 겹 훑기 대신 해시로 찾는다.
+    HashMap<Guid, uint32> rowKeys(allocator);
+    if (!rowKeys.Reserve(parts.paths.Size())) {
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                  asset);
+    }
+
     uint32 height = 0;
     for (usize index = 0; index < parts.paths.Size(); ++index) {
         const PrefabArchetypePath& row = parts.paths[index];
@@ -350,17 +366,22 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
             }
         }
 
-        // 같은 경로 행 둘은 경로 번호로 노드를 가를 수 없다(경로 수는 노드 수 이하라 두 겹 훑기로
-        // 충분하다).
-        for (usize earlier = 1; earlier < index; ++earlier) {
-            const Array<Guid>& other = parts.paths[earlier].path;
-            bool same = other.Size() == row.path.Size();
-            for (usize step = 0; same && step < other.Size(); ++step) {
-                same = other[step] == row.path[step];
+        // 같은 경로 행 둘은 경로 번호로 노드를 가를 수 없다. 키가 같으면 실제 경로를 대조하고, 키만
+        // 우연히 같으면 그 행만 앞 행 전부와 선형으로 대조한다.
+        if (index != 0) {
+            auto inserted = rowKeys.Insert(DerivePrefabAddressEntity(row.path.View(), Guid{}),
+                                           static_cast<uint32>(index));
+            if (!inserted) {
+                return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, inserted.Error(),
+                                          asset);
             }
 
-            if (same) {
-                return contract("two path rows hold the same path");
+            if (inserted.Value() == InsertOutcome::AlreadyPresent) {
+                for (usize earlier = 1; earlier < index; ++earlier) {
+                    if (samePath(parts.paths[earlier].path, row.path)) {
+                        return contract("two path rows hold the same path");
+                    }
+                }
             }
         }
 
