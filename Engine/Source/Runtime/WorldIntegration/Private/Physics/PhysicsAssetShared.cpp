@@ -14,6 +14,8 @@
 #include <World/WorldLog.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PhysicsAssetShared)
+
 // physics asset 로드 사본이다(Docs/Design/PhysicsModule 9.3절).
 namespace rocks {
 

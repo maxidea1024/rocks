@@ -6,6 +6,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/TypeKey.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -112,3 +113,7 @@ AcquirePhysicsAssetShared(ComponentAssetLoader& loader, ObjectRegistry& registry
                           Allocator& allocator) noexcept;
 
 } // namespace rocks
+
+// 공유 값 키(ComponentAssetLoader FindObjectShared·FindShared)가 모듈 사이에서 같도록 export
+// 키를 쓴다(엔진 런타임 33.5절 ERD82).
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::PhysicsAssetShared, ROCKS_WORLDINTEGRATION_API)
