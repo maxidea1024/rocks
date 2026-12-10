@@ -55,6 +55,8 @@ public:
     static constexpr double AngularDriveScale = 1.5;
     // 선형 drive Chaos 배율이다(LinearDriveStiffnessScale·LinearDriveDampingScale).
     static constexpr double LinearDriveScale = 1.0;
+    // strengthMultiplier 기본값이다(UE StrengthMultiplyer 1). 저장값이 잘못되면 이 값으로 되돌린다.
+    static constexpr float DefaultStrengthMultiplier = 1.0f;
 
     explicit PhysicalAnimationComponent(Allocator& allocator) noexcept;
 
@@ -168,13 +170,15 @@ private:
     };
 
     Result<void> Apply(const PendingApply& call) noexcept;
+    // 사본·물리 상태가 준비됐으면 넣고, 아니면 대기 목록에 넣는다.
+    Result<void> ApplyOrDefer(SkeletalMeshComponent& mesh, const PendingApply& call) noexcept;
     Result<void> ApplyWithAsset(SkeletalMeshComponent& mesh, const PhysicsAssetShared& asset,
                                 const PendingApply& call) noexcept;
     // drive 목록에 넣는다(UE UpdatePhysicalAnimationSettings).
     Result<void> UpdateDrive(Name bodyName, const PhysicalAnimationData& data) noexcept;
     // 메시 body를 깨우고 갱신 대기를 세운다(UE UpdatePhysicsEngine).
     void UpdatePhysicsEngine(SkeletalMeshComponent& mesh) noexcept;
-    // 대기 Apply를 넣은 순서대로 다시 부른다(사본이 있을 때만).
+    // 대기 Apply를 넣은 순서대로 다시 부른다(아직 준비 안 된 부름은 다시 대기).
     void ReplayPendingApplies(SkeletalMeshComponent& mesh) noexcept;
     // constraint를 갱신한다(UE UpdatePhysicsEngineImp — 만들기는 CM14c2).
     void UpdateInstances() noexcept;
@@ -183,11 +187,11 @@ private:
     void Disconnect() noexcept;
     // constraint를 먼저, 그다음 anchor를 지운다(World 철거 중이면 비우기만).
     void ReleaseInstances() noexcept;
-    void OnMeshPhysicsStateChanged(bool created) noexcept;
+    void OnMeshPhysicsStateChanged(ObjectHandle source, bool created) noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "strengthMultiplier", Edit, Category = "Physical Animation",
                    Min = 0, Help = "Multiplies the strength of all drives.")
-    float strengthMultiplier_ = 1.0f;
+    float strengthMultiplier_ = DefaultStrengthMultiplier;
     ROCKS_PROPERTY(ReadOnly, Name = "skeletalMeshComponent")
     WeakObjectRef<SkeletalMeshComponent> skeletalMeshComponent_;
 
@@ -197,6 +201,8 @@ private:
     ROCKS_NATIVE() Array<PendingApply> pendingApplies_;
     ROCKS_NATIVE() bool needsUpdate_ = false;
     ROCKS_NATIVE() bool awoken_ = false;
+    // instance 배열 늘리기 실패를 이미 알렸는지다(매 Tick 같은 Warning 반복 방지).
+    ROCKS_NATIVE() bool growFailureReported_ = false;
     // 구독·Tick 선행을 건 메시와 구독 handle이다.
     ROCKS_NATIVE() ObjectHandle connectedMesh_;
     ROCKS_NATIVE() DelegateHandle stateSubscription_;

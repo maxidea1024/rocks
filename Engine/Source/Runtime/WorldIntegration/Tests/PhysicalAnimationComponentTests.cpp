@@ -1,7 +1,8 @@
 // PhysicalAnimationComponent 시험이다(Docs/Design/EngineRuntime 36.11절 CM14c1): 기본값·리플렉션,
 // Tick 설정·메시 뒤 선행, Apply 셋(이름·None·includeSelf·프로필·clearNotFound·덮기·값 검사·메시
 // 없음), 사본 전 Apply 대기(순서·실패 Warning), drive 값(회전 1.5배·local 선형 0·최대 힘 배율
-// 없음), 배율 검사, 메시 바꿈·죽은 메시, 물리 상태 생성 통지, GetBodyTargetTransform.
+// 없음), 배율 검사, 메시 바꿈·죽은 메시, 물리 상태 생성 통지, GetBodyTargetTransform, body 없는 뼈
+// 아래 Below·물리 상태 전 Below 대기·지연 spawn 연결.
 #include "RagdollTestSupport.h"
 
 #include <PhysicsAssets/PhysicsAsset/PhysicalAnimationData.generated.h>
@@ -42,6 +43,27 @@ PhysicalAnimationData Strength(float orientation, bool local = true) noexcept {
     data.maxLinearForce = MaxLinear;
     data.maxAngularForce = MaxAngular;
     return data;
+}
+
+// 메시의 Actor에 physical animation 컴포넌트를 더하고 메시를 잇는다. 실패하면 빈 handle이다.
+ObjectHandle AddAnimation(Ragdoll& rig, ObjectHandle mesh) noexcept {
+    World& world = *rig.fixture.world;
+    auto owner = world.With<SkeletalMeshComponent>(
+        mesh, [](SkeletalMeshComponent& value) noexcept { return value.GetOwner(); });
+    if (!owner) {
+        return {};
+    }
+
+    auto added = world.AddComponent<PhysicalAnimationComponent>(owner.Value());
+    if (!added) {
+        return {};
+    }
+
+    auto linked = world.With<PhysicalAnimationComponent>(
+        added.Value(), [&](PhysicalAnimationComponent& value) noexcept {
+            return value.SetSkeletalMeshComponent(mesh).IsOk();
+        });
+    return linked && linked.Value() ? added.Value() : ObjectHandle{};
 }
 
 // 래그돌 장면에 physical animation 컴포넌트를 더한다(메시와 같은 Actor).
@@ -242,14 +264,10 @@ TEST(PhysicalAnimation_ProfileBelow) {
     const ObjectHandle mesh = rig.Spawn([](SkeletalMeshComponent&) noexcept {},
                                         SharedPtr<const PhysicsAssetShared>(Move(physics)));
     REQUIRE(!mesh.IsNull());
-    auto owner = rig.fixture.world->With<SkeletalMeshComponent>(
-        mesh, [](SkeletalMeshComponent& value) noexcept { return value.GetOwner(); });
-    REQUIRE(owner);
-    auto added = rig.fixture.world->AddComponent<PhysicalAnimationComponent>(owner.Value());
-    REQUIRE(added);
+    const ObjectHandle animation = AddAnimation(rig, mesh);
+    REQUIRE(!animation.IsNull());
     CHECK(rig.fixture.world->With<PhysicalAnimationComponent>(
-        added.Value(), [&](PhysicalAnimationComponent& value) noexcept {
-            REQUIRE(value.SetSkeletalMeshComponent(mesh));
+        animation, [&](PhysicalAnimationComponent& value) noexcept {
             CHECK(value.ApplyPhysicalAnimationProfileBelow(rig.assets.Intern("root"),
                                                            walk.profileName));
             REQUIRE(value.Drives().Size() == 1u);
@@ -346,6 +364,119 @@ TEST(PhysicalAnimation_BodyTargetTransform) {
         const Transform none = value.GetBodyTargetTransform(scene.Bone("nope"));
         CHECK(none.translation == Vec3d::Zero());
     });
+}
+
+// Below의 시작 이름은 뼈다: body 없는 뼈(tip) 아래 body(nail)에 넣는다. 단일 Apply는 body 이름이라
+// tip은 NotFound다. 프로필 값이 잘못된 body는 Warning 뒤 건너뛴다.
+TEST(PhysicalAnimation_BelowBodylessBone) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    {
+        auto borrowed = rig.assets.Write();
+        REQUIRE(borrowed);
+        SkeletalMesh* skeletal = skinned_mesh_component_tests_file::Get(borrowed.Value());
+        REQUIRE(skeletal != nullptr);
+        const Vec3d offset(ragdoll_test_support::BoneSpacing, 0.0, 0.0);
+        REQUIRE(rig.assets.AddBone(*skeletal, "tip", 2, offset));
+        REQUIRE(rig.assets.AddBone(*skeletal, "nail", 3, offset));
+    }
+
+    auto physics = rig.MakeMutablePhysics();
+    REQUIRE(physics);
+    auto added = physics->bodies.TryEmplaceBack(rig.fixture.allocator);
+    REQUIRE(added);
+    PhysicsAssetBodyShared& nail = *added.Value();
+    nail.boneName = rig.assets.Intern("nail");
+    nail.physicsType = BodyPhysicsType::Kinematic;
+    REQUIRE(nail.elements.TryPushBack(BodyShapeElement::Sphere(ragdoll_test_support::BodyRadius)));
+    REQUIRE(physics->bodyIndices.Insert(nail.boneName,
+                                        static_cast<int32>(ragdoll_test_support::TestBodies)));
+    PhysicalAnimationProfile walk;
+    walk.profileName = rig.assets.Intern("Walk");
+    walk.data = Strength(ProfileOrientation);
+    walk.data.positionStrength = -1.0f;
+    REQUIRE(nail.physicalAnimationProfiles.TryPushBack(walk));
+    const ObjectHandle mesh = rig.Spawn([](SkeletalMeshComponent&) noexcept {},
+                                        SharedPtr<const PhysicsAssetShared>(Move(physics)));
+    REQUIRE(!mesh.IsNull());
+    const ObjectHandle animation = AddAnimation(rig, mesh);
+    REQUIRE(!animation.IsNull());
+    const Name tip = rig.assets.Intern("tip");
+    CHECK(rig.fixture.world->With<PhysicalAnimationComponent>(
+        animation, [&](PhysicalAnimationComponent& value) noexcept {
+            CHECK(ErrorOf(value.ApplyPhysicalAnimationSettings(tip, Strength(Orientation))) ==
+                  ErrorCode::NotFound);
+            // 프로필 값(음수 위치 강도)이 잘못돼 nail을 건너뛰므로 무동작 성공이다.
+            CHECK(value.ApplyPhysicalAnimationProfileBelow(tip, walk.profileName));
+            CHECK(value.Drives().IsEmpty());
+            CHECK(value.ApplyPhysicalAnimationSettingsBelow(tip, Strength(Orientation)));
+            REQUIRE(value.Drives().Size() == 1u);
+            CHECK(value.Drives()[0].bodyName == rig.assets.Intern("nail"));
+        }));
+}
+
+// 사본은 있어도 물리 상태가 없으면(충돌 끔) Below는 미루고 단일 Apply는 바로 넣는다. 물리 상태가
+// 생기면 다음 Tick이 미룬 부름을 넣는다.
+TEST(PhysicalAnimation_DefersBelowWithoutPhysicsState) {
+    Animated scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.rig.With(scene.mesh, [](SkeletalMeshComponent& component) noexcept {
+        return component.SetCollisionEnabled(CollisionEnabled::NoCollision).IsOk() &&
+               !component.HasSystemState(SystemStateKind::Physics);
+    }));
+    const Name arm = scene.Bone("arm");
+    scene.Inspect([&](PhysicalAnimationComponent& value) noexcept {
+        CHECK(value.ApplyPhysicalAnimationSettingsBelow(arm, Strength(Orientation), false));
+        CHECK(value.PendingApplyCount() == 1u);
+        CHECK(value.ApplyPhysicalAnimationSettings(arm, Strength(Orientation)));
+        CHECK(value.PendingApplyCount() == 1u);
+        REQUIRE(value.Drives().Size() == 1u);
+    });
+    scene.rig.Frames(1);
+    scene.Inspect([](PhysicalAnimationComponent& value) noexcept {
+        CHECK(value.PendingApplyCount() == 1u);
+        CHECK(value.Drives().Size() == 1u);
+    });
+    REQUIRE(scene.rig.With(scene.mesh, [](SkeletalMeshComponent& component) noexcept {
+        return component.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics).IsOk() &&
+               component.HasSystemState(SystemStateKind::Physics);
+    }));
+    scene.rig.Frames(1);
+    scene.Inspect([&](PhysicalAnimationComponent& value) noexcept {
+        CHECK(value.PendingApplyCount() == 0u);
+        REQUIRE(value.Drives().Size() == 2u);
+        CHECK(value.Drives()[1].bodyName == scene.Bone("hand"));
+    });
+}
+
+// 지연 spawn: OnAwake 전에 메시를 이으면 OnAwake가 연결한다(Tick 선행 — 거꾸로 건 선행은 순환).
+TEST(PhysicalAnimation_ConnectsOnAwake) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    World& world = *rig.fixture.world;
+    auto actor = world.SpawnActorDeferred<EmptyActor>();
+    REQUIRE(actor);
+    auto mesh = world.AddComponent<SkeletalMeshComponent>(actor.Value());
+    auto animation = world.AddComponent<PhysicalAnimationComponent>(actor.Value());
+    REQUIRE(mesh && animation);
+    const Name arm = rig.assets.Intern("arm");
+    CHECK(world.With<PhysicalAnimationComponent>(
+        animation.Value(), [&](PhysicalAnimationComponent& value) noexcept {
+            REQUIRE(value.SetSkeletalMeshComponent(mesh.Value()));
+            CHECK(value.ApplyPhysicalAnimationSettings(arm, Strength(Orientation)));
+            CHECK(value.PendingApplyCount() == 1u);
+        }));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    CHECK(ErrorOf(world.AddTickPrerequisite(
+              TickPoint{mesh.Value()}, TickPoint{animation.Value()})) == ErrorCode::CycleDetected);
+    REQUIRE(rig.ApplyMesh(mesh.Value(), rig.MakePhysics()));
+    rig.Frames(1);
+    CHECK(world.With<PhysicalAnimationComponent>(animation.Value(),
+                                                 [&](PhysicalAnimationComponent& value) noexcept {
+                                                     CHECK(value.PendingApplyCount() == 0u);
+                                                     REQUIRE(value.Drives().Size() == 1u);
+                                                     CHECK(value.Drives()[0].bodyName == arm);
+                                                 }));
 }
 
 } // namespace rocks::test::physical_animation_tests_file
