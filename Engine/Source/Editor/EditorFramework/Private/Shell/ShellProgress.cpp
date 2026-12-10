@@ -1,0 +1,185 @@
+#include "ShellProgress.h"
+
+#include "StatusBarProgressArea.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Progress/ProgressHub.h>
+#include <UiFramework/Notifications/NotificationButtonInfo.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
+#include <UiFramework/Notifications/NotificationItem.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 사유 없는 실패의 보조 글이다(진단 이름이라 영어 그대로 — 원인은 Show Log가 여는 Output Log).
+StringView FailureOutcomeName(ProgressOutcome outcome) noexcept {
+    switch (outcome) {
+    case ProgressOutcome::Succeeded:
+        return "Succeeded";
+    case ProgressOutcome::Failed:
+        return "Failed";
+    case ProgressOutcome::Cancelled:
+        return "Cancelled";
+    case ProgressOutcome::Abandoned:
+        return "Abandoned";
+    }
+
+    return "Unknown";
+}
+
+// 두 요약이 같은 표시인지다(문구는 이력 비교 — 같은 작업의 같은 문구면 같다).
+bool SameSummary(const StatusBarProgressSummary& a, const StatusBarProgressSummary& b) noexcept {
+    return a.visible == b.visible && a.marquee == b.marquee && a.fraction == b.fraction &&
+           a.moreCount == b.moreCount && a.message.IsIdentical(b.message);
+}
+
+} // namespace
+
+ShellProgress::ShellProgress(Allocator& allocator, EditorNotifications& notifications,
+                             const ShellTexts& texts, StatusBarProgressArea* statusBar) noexcept
+    : allocator_(allocator), notifications_(notifications), texts_(texts), statusBar_(statusBar),
+      snapshot_(allocator), model_(allocator), kept_(allocator) {
+}
+
+Result<void> ShellProgress::Initialize() noexcept {
+    auto format = MakeLocalizedText(ProgressMoreFormatText);
+    if (!format) {
+        Log::Warning(LogEditorFramework,
+                     "The progress summary format could not be made ({Error}); the status bar "
+                     "shows only the latest task",
+                     ErrorCodeName(format.Error()));
+        return Result<void>::Failure(format.Error());
+    }
+
+    moreFormat_ = Move(format.Value());
+    return Result<void>::Success();
+}
+
+bool ShellProgress::Pull() noexcept {
+    PruneKept();
+    auto taken = ProgressHub::Get().Snapshot(snapshot_, cursor_);
+    if (!taken) {
+        if (!hubWarned_) {
+            hubWarned_ = true;
+            Log::Warning(LogEditorFramework,
+                         "Task progress cannot be read ({Error}); progress is not shown",
+                         ErrorCodeName(taken.Error()));
+        }
+
+        return false;
+    }
+
+    // 실패는 모델이 Warning으로 남겼다 — 요약과 남은 알림은 그대로 쓴다.
+    (void)model_.Update(snapshot_);
+    // 요약이 바뀐 때만 옮긴다(프레임마다 글을 다시 묶지 않는다 — self-test가 직접 준 요약도 모델이
+    // 바뀔 때까지 남는다).
+    const StatusBarProgressSummary& summary = model_.StatusBar();
+    if (!SameSummary(summary, applied_)) {
+        ApplyStatusBar(summary);
+        applied_.visible = summary.visible;
+        applied_.marquee = summary.marquee;
+        applied_.fraction = summary.fraction;
+        applied_.message = summary.message.IsValid() ? summary.message.Clone() : Text{};
+        applied_.moreCount = summary.moreCount;
+    }
+
+    for (const ProgressFailureNotice& failure : model_.Failures()) {
+        Notify(failure);
+    }
+
+    return model_.HasLiveTasks();
+}
+
+void ShellProgress::ApplyStatusBar(const StatusBarProgressSummary& summary) noexcept {
+    if (statusBar_ != nullptr) {
+        statusBar_->Apply(summary, moreFormat_);
+    }
+}
+
+void ShellProgress::DismissAll() noexcept {
+    while (!kept_.IsEmpty()) {
+        Dismiss(kept_.Last().key);
+    }
+}
+
+void ShellProgress::Notify(const ProgressFailureNotice& failure) noexcept {
+    ui::NotificationInfo info(allocator_);
+    info.text = failure.title.Clone();
+    info.subText = failure.detail.IsValid() ? failure.detail.Clone()
+                                            : Text::FromValue(FailureOutcomeName(failure.outcome));
+    info.defaultState = ui::NotificationCompletionState::Fail;
+    // 사람이 닫을 때까지 남는다(UE bKeepOpenOnFailure — 28장 STD101).
+    info.fireAndForget = false;
+    const uint64 key = nextKey_++;
+    auto dismiss = info.buttons.TryPushBack(ui::NotificationButtonInfo{
+        .text = Text::FromValue(texts_.Get(ShellText::ProgressDismiss)),
+        .toolTip = {},
+        .onClicked = Delegate<void()>::CreateLambda([this, key]() noexcept { Dismiss(key); }),
+        .visibleIn = ui::NotificationCompletionState::Fail,
+        .isVisible = {},
+        .isEnabled = {}});
+    if (!dismiss) {
+        // 닫을 단추가 없으면 남는 알림이 쌓이므로 기본 시간 뒤 사라지게 한다.
+        Log::Warning(LogEditorFramework,
+                     "The dismiss button of a task failure notification could not be made "
+                     "({Error}); the notification expires instead",
+                     ErrorCodeName(dismiss.Error()));
+        info.fireAndForget = true;
+    }
+
+    (void)notifications_.AddShowLogLink(info);
+    auto added = notifications_.Add(Move(info));
+    if (!added) {
+        // 목록이 없을 때(NotReady)는 Add가 Warning을 남겼다.
+        if (added.Error() != ErrorCode::NotReady) {
+            Log::Warning(LogEditorFramework,
+                         "A task failure notification could not be shown ({Error})",
+                         ErrorCodeName(added.Error()));
+        }
+
+        return;
+    }
+
+    if (!dismiss) {
+        return;
+    }
+
+    if (auto kept = kept_.TryPushBack(
+            KeptFailure{.key = key, .item = WeakPtr<ui::NotificationItem>(added.Value())});
+        !kept) {
+        // 기억하지 못하면 Dismiss가 닿지 않으므로 사라지게 한다.
+        Log::Warning(LogEditorFramework,
+                     "A task failure notification could not be kept ({Error}); it expires instead",
+                     ErrorCodeName(kept.Error()));
+        added.Value()->ExpireAndFadeout();
+    }
+}
+
+void ShellProgress::Dismiss(uint64 key) noexcept {
+    for (usize index = 0; index < kept_.Size(); ++index) {
+        if (kept_[index].key != key) {
+            continue;
+        }
+
+        if (SharedPtr<ui::NotificationItem> item = kept_[index].item.Lock()) {
+            item->Fadeout();
+        }
+
+        (void)kept_.TryRemoveAtSwap(index);
+        return;
+    }
+}
+
+void ShellProgress::PruneKept() noexcept {
+    for (usize index = kept_.Size(); index != 0; --index) {
+        if (!kept_[index - 1].item.Lock()) {
+            (void)kept_.TryRemoveAtSwap(index - 1);
+        }
+    }
+}
+
+} // namespace rocks::editor
