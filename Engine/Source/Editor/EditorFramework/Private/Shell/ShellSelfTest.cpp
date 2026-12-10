@@ -8,6 +8,8 @@
 #include "ShellLevels.h"
 #include "ShellMenus.h"
 #include "ShellPixelChecks.h"
+#include "ShellProgress.h"
+#include "StatusBarProgressArea.h"
 
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -18,8 +20,10 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
+#include <Progress/ProgressHub.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
 #include <ToolElements/Menus/MenuBar.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
 #include <ToolElements/Logs/OutputLog.h>
@@ -52,6 +56,8 @@ constexpr StringView MenuSelfTestEntry = "SelfTest";
 constexpr StringView MenuSelfTestMenuName = "Shell.MainMenu.SelfTest";
 // Keyboard Shortcuts 패널 캡처 파일이다(26.6절 — 사람·도구가 본다).
 constexpr StringView KeyboardShortcutsFileName = "KeyboardShortcuts.ppm";
+// 상태 표시줄 진행 영역 캡처 파일 이름이다(28장 28.6절 — 사람 대신 직접 보는 그림).
+constexpr StringView StatusBarProgressFileName = "StatusBarProgress.ppm";
 // Keyboard Shortcuts 검사의 시험 셋 이름·명령이다(26.6절 — "STRATEST" 영역, 파일에 남지 않는다).
 constexpr StringView ShortcutsSelfTestSetName = "Strata.SelfTest";
 constexpr uint64 ShortcutsSelfTestDomain = 0x5354524154455354ull;
@@ -574,6 +580,71 @@ void CheckFileNotices(const ShellContent& content, ShellFileNotices& fileNotices
     fileNotices.ReportLayout(ErrorCode::None);
 }
 
+// 진행 표시 검사다(28장 28.6절 ST5f1). 진짜 hub에 Background 작업을 열어 Pull이 그 작업을 보고
+// (시작 직후라 지연 전 — 영역은 접힌 채, 시간 의존 없음), Finish(Failed) 뒤 Pull이 Fail 알림을 하나
+// 더하는지 본다. 영역 글·막대는 지연이 지난 요약을 직접 주어 본다. 끝에 알림을 닫고 영역을 접는다.
+void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                   const ShellContent& content, ShellProgress& progress,
+                   const auto& expect) noexcept {
+    ui::NotificationList& list = *content.notifications;
+    const usize before = list.Count();
+    const Text title = Text::FromValue("Self-test background task");
+    auto task = ProgressHub::Get().Begin({.title = &title,
+                                          .parent = NoProgressTask,
+                                          .presentation = ProgressPresentation::Background,
+                                          .cancel = ProgressCancel::NotCancellable,
+                                          .externalCancel = {},
+                                          .weightInParent = 1.0,
+                                          .selfWeight = 1.0,
+                                          .modalDelaySeconds = DefaultModalProgressDelay});
+    expect(task.IsOk(), "the host started the progress hub");
+    if (!task) {
+        return;
+    }
+
+    expect(progress.Pull() && progress.Model().TrackedCount() != 0,
+           "the shell progress consumer sees a live task");
+    expect(!content.progress->IsShown(), "a new background task is not shown before the delay");
+    const Text detail = Text::FromValue("Self-test failure");
+    expect(task.Value().Finish(ProgressOutcome::Failed, detail).IsOk(),
+           "the self-test task finishes as failed");
+    (void)progress.Pull();
+    expect(list.Count() == before + 1 && progress.KeptFailureCount() == 1,
+           "a failed background task shows one notification");
+    const ui::NotificationItem* last = list.Item(list.Count() - 1);
+    expect(last != nullptr && last->GetCompletionState() == ui::NotificationCompletionState::Fail,
+           "the task failure notification is in the Fail state");
+    progress.DismissAll();
+    expect(progress.KeptFailureCount() == 0, "Dismiss closes the task failure notification");
+
+    StatusBarProgressSummary summary;
+    summary.visible = true;
+    summary.fraction = 0.5f;
+    summary.message = Text::FromValue("Cooking packages");
+    summary.moreCount = 2;
+    progress.ApplyStatusBar(summary);
+    expect(content.progress->IsShown() && !content.progress->IsMarquee() &&
+               content.progress->BarValue() == 0.5f,
+           "the status bar progress area shows the summary bar");
+    expect(content.progress->ShownText() == "Cooking packages (+2 more)",
+           "the status bar progress text counts the other tasks");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+        auto bounds = content.progress->Root()->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect),
+               "the status bar progress area is drawn");
+        expect(WriteCapture(allocator, image, StatusBarProgressFileName),
+               "the status bar progress capture is written");
+    } else {
+        expect(false, "the main window is captured with the status bar progress area");
+    }
+
+    progress.ApplyStatusBar(StatusBarProgressSummary{});
+    expect(!content.progress->IsShown(), "the status bar progress area folds without tasks");
+}
+
 // 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
 // (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
@@ -604,7 +675,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        MenuRegistry& menus, ShellExtensions& extensions, ShellAssets& assets,
                        ShellLevels& levels, EditorCommands& commands,
                        const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
-                       ShellFileNotices& fileNotices, bool scratchProject) noexcept {
+                       ShellFileNotices& fileNotices, ShellProgress& progress,
+                       bool scratchProject) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -638,6 +710,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                            shortcuts, expect);
     CheckNotifications(allocator, content, panels, layout, notifications, expect);
     CheckFileNotices(content, fileNotices, expect);
+    CheckProgress(allocator, windows, primary, content, progress, expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");

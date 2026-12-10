@@ -132,7 +132,8 @@ struct PrefabResolveOutput {
 // 다시 인코딩한다(EncodePrefabNodes·FinishPrefabArchetype). 행 대상이 펼침에 없으면 그 자리는
 // null이고 진단 {PrefabReferenceToRemovedNode, CrossReference, 행 번호}, 경로 필드가 없으면
 // PrefabOverrideOrphaned, 자리가 참조가 아니거나 대상 타입이 다르면 PrefabOverrideTypeMismatch
-// 진단이다(Cooked는 뒤 둘을 실패로 바꾼다). 새 원형의 Asset()·ResolvedRevision()은
+// 진단이다(Cooked는 뒤 둘을 실패로 바꾸고, EditorOnly 자리 행은 진단 없이 건너뛴다 — 15.25절).
+// 새 원형의 Asset()·ResolvedRevision()은
 // 그 항목의 (AssetId, 키)다. input 바이트와 types만 쓰므로 어느 스레드에서나 부른다(input.names
 // pool은 끝날 때까지 살아야 하고, Game 스레드가 아니면 그 pool allocator가 thread-safe여야 한다).
 // out은 들어올 때 비운다. failure는 들어올 때 비운다(asset은 실패한 항목). 한 항목이라도
@@ -150,7 +151,8 @@ struct PrefabResolveOutput {
 // - 계약 위반 InvalidArgument와 Error 로그: 항목 0개, 자식 항목 없음, 캐시 원형 구성 다름,
 //   원형도 입력도 없는 항목, input.names null, 입력 모양(기준과 본문·nested·참조 행이 함께 있음,
 //   기준 없이 overrides가 있음 — Docs/Design/Prefab 15.21절), 참조 행 모양(본문 없음·referrer
-//   범위·경로 단계 수·정규형·대상 경로 길이, 같은 주소 Entity의 펼친 노드 둘 — 15.24절).
+//   범위·경로 단계 수·정규형·대상 경로 길이·대상 경로 첫 원소가 nested가 아님, 같은 주소
+//   Entity의 펼친 노드 둘 — 15.24·15.25절).
 // - Cooked 해석의 참조 행 고아·타입 진단 InvalidArgument(failure.code가 그 진단)와 Error 로그,
 //   참조 행 배열 index가 본문 길이를 넘음 CorruptData와 Error 로그.
 // - 펼친 노드 수 MaxPrefabNodes 초과 CapacityExceeded·PrefabNodeLimit와 Error 로그.
