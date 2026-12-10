@@ -71,9 +71,9 @@ struct PrefabResolveInput {
 
 // root의 해석 입력을 모은다(15.13절 두 단계). Game 스레드 전용이다(sources·cache). out은 들어올 때
 // 비운다. failure는 들어올 때 비운다. 걷기 실패는 캐시가 기억하지 않고, 캐시의 (root, 진단 코드,
-// related) 기록으로 Error 로그를 한 번만 남긴다. 걷기가 성공하면 root의 기록을 지운다 — 고친 뒤
-// 다시 깨지면 다시 남긴다. 캐시 하나는 구성 하나에 쓴다 — 키 메모는 센 구성을 담아 다른 구성의
-// 걷기가 쓰지 않는다.
+// related) 기록으로 Error 로그를 한 번만 남긴다(캐시에 기억한 해석 실패를 돌려줄 때는 로그 없음 —
+// 첫 해석이 남겼다). 걷기가 성공하면 root의 기록을 지운다 — 고친 뒤 다시 깨지면 다시 남긴다. 캐시
+// 하나는 구성 하나에 쓴다 — 키 메모는 센 구성을 담아 다른 구성의 걷기가 쓰지 않는다.
 //
 // 1. 머리 걷기(깊이 우선 — 기준 → nested 순 → overrides.added NestedInstance 순 →
 //    nested[i].overrides.added NestedInstance): 처음 만난 AssetId마다 ValidatePrefabComposition
