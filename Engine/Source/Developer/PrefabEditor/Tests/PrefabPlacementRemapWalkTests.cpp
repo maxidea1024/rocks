@@ -44,8 +44,20 @@ constexpr Guid SecondNest{0x4e32000000000000ull, 2};
 constexpr Guid AddedNest{0x4147000000000000ull, 3};
 constexpr Guid MissingNest{0x4d47000000000000ull, 4};
 constexpr Guid SelfNest{0x5345000000000000ull, 5};
+// 순환 시험 prefab이다(PingAsset·PongAsset은 서로를 기준으로 둔 variant, ForkAsset은 본문 없이
+// 자기를 셋 중첩, OuterAsset은 Leaf와 Fork를 중첩).
+constexpr AssetId PingAsset{Guid{0x5750494e47000000ull, 5}};
+constexpr AssetId PongAsset{Guid{0x57504f4e47000000ull, 6}};
+constexpr AssetId ForkAsset{Guid{0x57464f524b000000ull, 7}};
+constexpr AssetId OuterAsset{Guid{0x574f555445520000ull, 8}};
+constexpr Guid PingNode{0x5049000000000000ull, 9};
+constexpr Guid PongNode{0x504f000000000000ull, 10};
+constexpr Guid OuterNode{0x4f55000000000000ull, 11};
+constexpr Guid ForkNests[] = {
+    {0x4631000000000000ull, 1}, {0x4632000000000000ull, 2}, {0x4633000000000000ull, 3}};
+constexpr Guid LeafNest{0x4c4e000000000000ull, 12};
 // 시험 catalog 칸 수다.
-constexpr usize CatalogSlots = 4;
+constexpr usize CatalogSlots = 8;
 
 struct WalkScene {
     WalkScene() noexcept : types(allocator), modules(types, allocator) {
@@ -68,12 +80,19 @@ struct Catalog {
     ObjectHandle objects[CatalogSlots]{};
     usize count = 0;
     AssetId hidden{};
+    // 찾기가 failingError로 실패하는 prefab이다(NotFound가 아닌 조회 오류).
+    AssetId failing{};
+    ErrorCode failingError = ErrorCode::None;
 };
 
 Result<ObjectHandle> FindInCatalog(void* user, AssetId asset) noexcept {
     const auto& catalog = *static_cast<const Catalog*>(user);
     if (asset == catalog.hidden) {
         return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    if (asset == catalog.failing) {
+        return Result<ObjectHandle>::Failure(catalog.failingError);
     }
 
     for (usize index = 0; index < catalog.count; ++index) {
@@ -274,6 +293,98 @@ TEST(PrefabPlacementRemap_DeriveWalksVariantAndNestedNodes) {
             }
 
             CHECK(!HasAddress(out.View(), path.View(), CycleNode));
+        }
+
+        CHECK(registry.Shutdown(access));
+    }
+}
+
+// 걷기 한도와 가지 오류: 서로를 기준으로 둔 variant 둘(Ping ↔ Pong)은 기준 사슬 한도에서 멈춰 두
+// 집합 주소만 대응한다. 본문 없이 자기를 셋 중첩한 Fork는 out이 늘지 않아도 일 수 상한에서 멈춘다.
+// Outer(본문 + Leaf·Fork 중첩)에서 중첩 Leaf 찾기가 NotFound가 아닌 오류(Busy)면 그 가지만 Warning
+// 뒤 건너뛰고(복제는 계속), 배치 prefab 자신의 같은 오류는 실패다.
+TEST(PrefabPlacementRemap_DeriveWalkLimitsAndBranchErrors) {
+    WalkScene scene;
+    REQUIRE(scene.registered);
+    Allocator& allocator = scene.allocator;
+    const EntityRemapPlacementHook& hook = PrefabPlacementRemapHook();
+    {
+        ObjectRegistry registry(allocator, scene.types, WalkContext);
+        const ObjectAccessContext access = registry.OwnerAccess();
+        {
+            Catalog catalog;
+            const auto put = [&](AssetId id, ObjectHandle object) noexcept {
+                catalog.ids[catalog.count] = id;
+                catalog.objects[catalog.count] = object;
+                ++catalog.count;
+            };
+
+            put(LeafAsset, MakePrefab(registry, access,
+                                      [&](PrefabAsset& leaf) noexcept { AddInfo(leaf, LeafA); }));
+            put(PingAsset, MakePrefab(registry, access, [&](PrefabAsset& ping) noexcept {
+                    ping.base.asset = PongAsset;
+                    REQUIRE(
+                        ping.overrides.addresses.TryPushBack(AddressOf(allocator, {}, PingNode)));
+                    ping.overrides.archetypeNodes = 1;
+                }));
+            put(PongAsset, MakePrefab(registry, access, [&](PrefabAsset& pong) noexcept {
+                    pong.base.asset = PingAsset;
+                    REQUIRE(
+                        pong.overrides.addresses.TryPushBack(AddressOf(allocator, {}, PongNode)));
+                    pong.overrides.archetypeNodes = 1;
+                }));
+            put(ForkAsset, MakePrefab(registry, access, [&](PrefabAsset& fork) noexcept {
+                    for (const Guid& nest : ForkNests) {
+                        REQUIRE(fork.nested.TryPushBack(PlacementOf(allocator, nest, ForkAsset)));
+                    }
+                }));
+            put(OuterAsset, MakePrefab(registry, access, [&](PrefabAsset& outer) noexcept {
+                    AddInfo(outer, OuterNode);
+                    REQUIRE(outer.nested.TryPushBack(PlacementOf(allocator, LeafNest, LeafAsset)));
+                }));
+
+            EntityRemapAssets assets;
+            assets.registry = &registry;
+            assets.access = &access;
+            assets.find = &FindInCatalog;
+            assets.user = &catalog;
+
+            InstancedStruct<> element;
+            REQUIRE(element.Emplace<PrefabPlacement>(scene.types, allocator));
+            PrefabPlacement& placement = *element.Get<PrefabPlacement>();
+            placement.instanceGuid = OldInstance;
+
+            // 기준 사슬 순환: 두 집합 주소만(중복 제거).
+            placement.prefab.asset = PingAsset;
+            Array<EntityRemap> out(allocator);
+            REQUIRE(hook.derive(&assets, element, FreshInstance, out));
+            CHECK(out.Size() == 2);
+            CHECK(HasAddress(out.View(), {}, PingNode));
+            CHECK(HasAddress(out.View(), {}, PongNode));
+
+            // 분기 순환(본문 없음): 일 수 상한에서 멈추고 대응은 없다.
+            placement.prefab.asset = ForkAsset;
+            out.Clear();
+            REQUIRE(hook.derive(&assets, element, FreshInstance, out));
+            CHECK(out.IsEmpty());
+
+            // 가지 조회 오류: Leaf 가지만 빠지고 본문 노드는 대응한다.
+            placement.prefab.asset = OuterAsset;
+            catalog.failing = LeafAsset;
+            catalog.failingError = ErrorCode::Busy;
+            out.Clear();
+            REQUIRE(hook.derive(&assets, element, FreshInstance, out));
+            CHECK(out.Size() == 1);
+            CHECK(HasAddress(out.View(), {}, OuterNode));
+            const Guid leafStep[] = {LeafNest};
+            CHECK(!HasAddress(out.View(), leafStep, LeafA));
+
+            // 배치 prefab 자신의 조회 오류는 실패다.
+            catalog.failing = OuterAsset;
+            out.Clear();
+            auto failed = hook.derive(&assets, element, FreshInstance, out);
+            REQUIRE(!failed);
+            CHECK(failed.Error() == ErrorCode::Busy);
         }
 
         CHECK(registry.Shutdown(access));
