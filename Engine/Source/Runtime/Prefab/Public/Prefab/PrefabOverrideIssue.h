@@ -42,8 +42,11 @@ struct PrefabOverrideIssue {
 ROCKS_PREFAB_API void LogPrefabOverrideIssues(AssetId asset,
                                               Span<const PrefabOverrideIssue> issues) noexcept;
 
-// 펼친 원형 진단이 난 층 묶음이다(Docs/Design/Prefab 15.16절): asset은 그 override 집합을 가진
-// prefab, path는 묶음 주 층의 경로 번호(PrefabArchetype::Paths() 번호 — 0 = 빈 경로)다.
+// 펼친 원형 진단이 난 자리다(Docs/Design/Prefab 15.20절): asset은 진단을 낸 저장 값(override
+// 집합·본문)의 prefab — 펼친 원형 자신의 Asset()이다(안쪽 prefab의 진단은 안쪽 원형에 있다). path는
+// 진단 노드를 품은 층의 경로 번호(PrefabArchetype::Paths() 번호 — 0 = 빈 경로)이고, 대상 노드가
+// 없으면 그 묶음 주 층 접두의 경로 번호다. 항목 진단의 집합은 path 머리로 가린다(빈 경로면 기준
+// 묶음·본문, [N]으로 시작하면 nested 중 instanceGuid N의 집합).
 struct PrefabArchetypeLayer {
     AssetId asset{};
     uint32 path = 0;

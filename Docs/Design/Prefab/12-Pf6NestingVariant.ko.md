@@ -309,7 +309,28 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 - **PF6c2 규칙(진단 층 번호)**: 추가 중첩 층 노드의 진단 `PrefabArchetypeIssue.layer.path`는 그 노드를 품은 층의 경로 번호(펼친 원형의 경로 표 번호)다. 층 asset은 그 층 원형 asset이다.
 - **시험 보강**: `PrefabArchetype_FinishRejectsMalformedParts`에 세 경우(뒤 경로 빔·0 인스턴스·같은 경로 행), `PrefabBody_EncodeNodesExplicitOrder`에 주소 Entity 불일치·Actor 아닌 칸 무시·Outer가 Inner 뒤·Cooked가 Editor보다 짧음, `PrefabOverridePlan_LayeredAddresses`에 주 층 삭제·중첩 선언 subobject 삭제(`PrefabRemoveNotAllowed`), `PrefabOverridePlan_LayerContractAndAmbiguity`에 층 없는 NestedInstance·DeclaredSubobject 모호성, 새 `PrefabOverride_AddedNodeGuidClashRejected`(평범한 원형 spawn의 NodeGuid 겹침 실패).
 
-### 15.20 개정 기록
+### 15.20 PF6c2 상세(개정 11)
+
+15.16·15.17절 PF6c2를 둘로 나누고 PF6c1 재확인 리뷰(권장 1·참고 1)를 반영한다. 앞 절과 다르면 이 절이 맞다.
+
+- **나누기**: PF6c2a(펼치기 뼈대 — 항목 후위 해석, 기준 묶음·본문 층·`nested` 묶음, 경로 표, 노드 한도, frame 겹침, 임시 Registry·Stage·적용·N 다시 매기기·끝 검사·인코딩·마무리, 추가 Object의 선언 subobject 노드, 진단 귀속) → PF6c2b(추가 중첩 층과 G 다시 매기기, `crossReferences` 행, weak 행 Commit 뒤 쓰기, Cooked 시험 보강). PF6c2a는 추가 NestedInstance나 `crossReferences`가 있는 입력을 `Unsupported`와 Error 로그로 거부한다(조용히 버리지 않는다 — PF6c2b가 이 거부를 지운다). PF6c2b는 묶음 층 수가 "집합의 NestedInstance 수 + 1"인지 단언한다(계약 위반 `InvalidArgument` — 주 층만 넘기는 실수가 spawn의 `Unsupported`로 보이지 않게).
+- **진단 귀속**(재확인 권장 A — 15.19절 "층 asset은 그 층 원형 asset"을 고친다): `PrefabArchetypeLayer.asset`은 진단을 낸 저장 값의 prefab이다. 펼친 원형의 진단은 늘 펼친 prefab 자신의 집합·본문에서 나므로 그 원형의 `Asset()`이다(안쪽 prefab의 진단은 안쪽 원형에 있고 다시 담지 않는다). `path`는 진단 노드를 품은 층의 경로 번호다. 노드가 있으면 그 노드의 펼친 경로 번호이고, 대상 노드가 없으면(사라진 노드·고아·만들지 않은 추가 노드) 그 묶음 주 층 접두의 경로 번호다. 항목 진단의 집합은 path 머리로 가린다(기준 묶음·본문 층은 빈 경로, `nested[i]` 묶음은 [N_i]로 시작). 그래서 경로 표는 쓰는 노드가 없어도 층 접두 행과 층 원형 경로 행을 모두 둔다. `OverrideApply`는 진단마다 실효 노드 번호(없으면 표지 `MissingNode`)를 따로 기억해 펼치기가 경로 번호를 정한다(`IssueNodes()` — 진단 수신 목록에 이 적용이 더한 진단과 같은 순서).
+- **Finish 같은 경로 행 검사**(재확인 참고): 경로 행 수는 노드 수보다 많을 수 있다(지운 층의 접두 행). 그래서 두 겹 훑기 대신 행 키 해시(`DerivePrefabAddressEntity(path, 빈 Guid)`)로 찾고, 적중하면 실제 경로를 대조한다. 키가 우연히 같고 경로가 다르면 그 행만 앞 행과 선형으로 대조한다.
+- **항목 후위 해석**: 항목을 AssetId 색인으로 두고 뿌리부터 명시 스택으로 깊이 우선 걷는다. 자식은 기준, `nested[i].prefab`, 집합들의 NestedInstance prefab이다. 자식 항목이 없으면 계약 위반(`InvalidArgument`와 Error 로그)이다. 걷기가 순환을 이미 거부했으므로 스택은 사슬 길이 이하다. 캐시 원형 항목의 구성이 다르면 계약 위반이다. 새로 해석한 원형의 `Asset()`·`ResolvedRevision()`은 그 항목의 (AssetId, 키)이고, `out.resolved`에 해석 순서로 담긴다(뿌리가 마지막, `out.root`도 뿌리).
+- **본문 층 원형**: 입력의 본문 칸(body·nodeInfo·표·objectCount)을 옮긴 입력을 `ResolvePrefabArchetype`으로 해석한다(asset은 그 prefab, 키는 빈 값 — 캐시하지 않는다).
+- **임시 Registry**: 문맥 ID는 `{PrefabExpandContextHigh, 프로세스 원자 순번}`이고, `RegistryOptions::names`는 입력 pool이다(null이면 계약 위반 `InvalidArgument` — Name 값을 담은 집합을 쓸 수 없다). 정책은 없다. transaction은 Registry보다 먼저 끝내고, Commit 뒤 쥔 root를 놓은 뒤 `Shutdown`한다. `Shutdown` 실패는 해석 실패다(Error 로그).
+- **적용 문맥**: `OverrideApply`의 skippedFlags는 spawn과 같은 `PrefabSpawnSkippedFlags`다(같은 집합을 spawn과 같이 판정). Required hooks는 null이다(끝 인코딩이 판정). Stage의 `skippedFlags`는 0이다.
+- **추가 Object의 선언 subobject 노드**(15.17절 필수 1): `OverrideApply::AddedSubobjects(index)`가 추가 Object index가 만든 선언 subobject handle을 소유 타입 선언 표 순서로 준다(만들지 않은 Object는 빈 목록). 펼친 노드 순서에서 그 Object 바로 뒤에 둔다(DeclaredSubobject 항목이 있으면 그 항목은 같은 handle이라 따로 두지 않는다).
+- **frame 겹침**: 15.17절대로 N 다시 매기기 묶음마다 본다. O는 본문 층 `NodeEntity`와 다른 묶음의 펼친 주소 Entity다. SoftEntityId를 담을 수 있는 항목은 대상 노드 타입이 `MayHoldSoftEntityIds`인 값·key 항목과 그런 타입의 추가 노드다.
+- **시험(PF6c2a)**:
+  - `PrefabVariant_ChainAppliesBaseFirst`, `PrefabVariant_AddedNodesOnlyInOverrides`, `PrefabNesting_OuterOverrideBeatsInner`
+  - `PrefabResolve_NodeLimitAfterExpansion`, `PrefabResolve_NestedAddedActorAndPayloadEntityPrefixed`, `PrefabResolve_RemovedNestedNodeSoftEntityCleared`, `PrefabResolve_RequiredMissingAfterExpansion`, `PrefabResolve_FrameCollisionRejected`
+  - 선언 subobject를 가진 추가 Object 펼쳐 spawn 왕복, `ChangedDefaults` 전파와 빈 `Judged()`, `ResolveIssues` 귀속(asset·path), PF6c2b 몫 입력 거부, 캐시 원형 항목 구성 다름 거부
+- **시험(PF6c2b)**: `PrefabResolve_EntriesInsideAddedNestedInstance`, `PrefabNesting_CrossReferencesFilled`, weak 행·강한 배열 원소 행·weak 배열 원소 행, Cooked 펼치기, 추가 중첩 층에서 지운 Actor를 주 층·payload가 가리킴, 추가 Component의 parent가 추가 중첩 층 노드, 형제 묶음·추가 중첩 층과의 겹침.
+
+### 15.21 개정 기록
+
+- 개정 11(2026-12-10): PF6c2 상세(15.20절).
 
 - 개정 10(2026-12-10): PF6c1 리뷰 반영(15.19절).
 
