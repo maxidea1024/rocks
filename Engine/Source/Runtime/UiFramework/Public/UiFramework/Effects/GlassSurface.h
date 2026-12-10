@@ -3,6 +3,7 @@
 #include <Core/Optional.h>
 #include <UiCore/Declarative.h>
 #include <UiCore/Styles/GlassStyle.h>
+#include <UiCore/VectorImageKey.h>
 #include <UiFramework/Layout/SizeBox.h>
 
 namespace rocks::ui {
@@ -30,6 +31,8 @@ public:
     struct Args {
         ElementChild content{};
         Vec4 cornerRadius{};
+        // 비지 않으면 이 벡터 이미지 덮임이 유리 모양이다(SetShapeImage).
+        VectorImageKey shapeImage{};
         Optional<GlassStyle> style{};
         bool lowQuality = false;
         Brush fallback{.mode = BrushMode::None};
@@ -45,6 +48,18 @@ public:
     // InvalidArgument이고 그대로다.
     Result<void> SetCornerRadius(Vec4 corners) noexcept;
     Vec4 GetCornerRadius() const noexcept;
+    // 벡터 이미지(SVG·생성 이미지) 덮임을 유리 모양으로 쓴다(Docs/Design/UiToolkit 43.8절 8 —
+    // 별·하트 같은 임의 모양). 그림은 자기 사각형에 늘려 그리고, 굴절·반사광·그룹 합치기는 해석
+    // 모양과 같다. 거리장 모양이면 반경은 쓰지 않는다(값은 남아 ClearShapeImage 뒤 다시 쓴다). 빈
+    // 키는 InvalidArgument다(지우기는 ClearShapeImage). 모르는 키·거리장을 만들지 않는 resolver는
+    // 그릴 때 그리기 목록 오류다(PaintList::TryAddGlass).
+    //
+    // 사용 예:
+    //   (void)glass->SetShapeImage(VectorImageKey::FromPath("UiDemo/GlassStar"));
+    Result<void> SetShapeImage(VectorImageKey key) noexcept;
+    // 해석 모양(둥근 사각형)으로 돌린다.
+    void ClearShapeImage() noexcept;
+    VectorImageKey GetShapeImage() const noexcept;
     // 명시 스타일이다(테마를 따르지 않는다). IsValidGlassStyle이 아니면 InvalidArgument이고
     // 그대로다.
     Result<void> SetStyle(const GlassStyle& style) noexcept;
@@ -62,6 +77,7 @@ protected:
 
 private:
     Vec4 cornerRadius_{};
+    VectorImageKey shapeImage_{};
     GlassStyle style_{};
     bool styleExplicit_ = false;
     bool lowQuality_ = false;

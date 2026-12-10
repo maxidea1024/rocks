@@ -856,8 +856,9 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
 
     // 거리장의 넓힌 격자(계획의 상위 mip)는 거리장 한 변 상한(출력 상한이 맞춰 두지만 계약으로 다시
     // 본다)과 작업 byte 상한 안이어야 한다. 거리장 단계는 결과 Level에 덮임·거리 격자와 RasterCodec
-    // 작업 버퍼(화소당 16 byte)를 더 쓰므로 Level 셋 몫으로 판정한다.
-    constexpr uint32 DistanceFieldWorkingLevels = 3;
+    // 작업 버퍼(화소당 16 byte)를 더 쓴다. 원래 처리 Level(16)·덮임과 거리(8)·RasterCodec(16)·결과
+    // Level(16)이 함께 사는 정점이 넓힌 격자 기준 화소당 56 byte 이하라 Level 넷 몫으로 판정한다.
+    constexpr uint32 DistanceFieldWorkingLevels = 4;
     if (distanceField &&
         (plan.fitX > raster::MaxDistanceFieldDimension ||
          plan.fitY > raster::MaxDistanceFieldDimension ||

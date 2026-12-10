@@ -441,6 +441,10 @@ int Run(launch::ApplicationContext& context) noexcept {
             return groupChecked;
         }
 
+        if (const int fieldChecked = VerifyGlassField(allocator, renderer); fieldChecked != 0) {
+            return fieldChecked;
+        }
+
         const int checked = VerifyWidgetSurfaces(allocator, renderer, lane);
         if (checked != 0 || surfaceTest) {
             return checked;
@@ -592,9 +596,9 @@ int Run(launch::ApplicationContext& context) noexcept {
                                     "density itself)");
         }
 
-        return SelfTestExitCode(
-            gallery::VerifyGallery(allocator, gallery, area.Value(),
-                                   galleryMaterials.IsLoaded() ? &galleryMaterials : nullptr));
+        return SelfTestExitCode(gallery::VerifyGallery(
+            allocator, gallery, area.Value(),
+            galleryMaterials.IsLoaded() ? &galleryMaterials : nullptr, icons));
     }
 
     if (snapshot) {
