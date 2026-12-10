@@ -120,7 +120,8 @@ private:
 };
 
 // 기본 공장을 InspectorDefaultEditorsOwner 이름으로 등록한다(29장 STD112 — bool 체크 상자,
-// 정수·실수 숫자 칸, 문자열·Name 글자 상자, enum 콤보, Text·Guid·AssetId·Digest256 읽기 전용 글자).
+// 정수·실수 숫자 칸, 문자열·Name 글자 상자, enum 콤보, Text·Guid·AssetId·Digest256 읽기 전용 글자,
+// struct는 Core 값 타입 벡터·정수 벡터 성분 칸, Rotator 칸, Quat Euler 칸, 색 견본 — ST6b3a).
 // 오류는 등록 오류다(앞서 등록한 것은 남는다 — UnregisterOwner로 지운다).
 ROCKS_INSPECTOR_API Result<void>
 RegisterDefaultValueEditors(InspectorValueEditors& editors) noexcept;

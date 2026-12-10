@@ -504,6 +504,143 @@ Result<CommandResult> InspectorSource::CancelDrag(uint64 key) noexcept {
     return Result<CommandResult>::Success(result);
 }
 
+uint64 InspectorSource::MemberKey(uint64 key, StringView member) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || node->kind != InspectorNodeKind::Struct) {
+        return 0;
+    }
+
+    for (const uint32 child : node->children) {
+        if (table_.nodes[child].internalName == member) {
+            return table_.nodes[child].key;
+        }
+    }
+
+    return 0;
+}
+
+Result<CommandResult>
+InspectorSource::WriteMembers(uint64 key, Span<const InspectorMemberValue> values) noexcept {
+    const InspectorNode* parent = table_.Find(key);
+    if (parent == nullptr) {
+        return Result<CommandResult>::Failure(ErrorCode::NotFound);
+    }
+
+    if (parent->kind != InspectorNodeKind::Struct) {
+        return Result<CommandResult>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (commands_ == nullptr || parent->readOnly) {
+        return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    if (dragKey_ != 0) {
+        return Result<CommandResult>::Failure(ErrorCode::Busy);
+    }
+
+    // 명령 전에 멤버 행을 모두 검증하고, 모든 대상이 이미 그 값인 멤버는 뺀다(WriteField와 같다).
+    // 명령은 표를 다시 짓지 않으므로(다시 짓기는 대상 바꿈·지워진 대상 빼기뿐) 마디 주소는 이 호출
+    // 동안 유효하다.
+    Array<const InspectorNode*> members(allocator_);
+    Array<const FieldValue*> changed(allocator_);
+    FieldValue current(allocator_);
+    for (const InspectorMemberValue& entry : values) {
+        if (entry.value == nullptr) {
+            return Result<CommandResult>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const uint64 memberKey = MemberKey(key, entry.member);
+        if (memberKey == 0) {
+            return Result<CommandResult>::Failure(ErrorCode::NotFound);
+        }
+
+        auto member = WritableNode(memberKey);
+        if (!member) {
+            return Result<CommandResult>::Failure(member.Error());
+        }
+
+        if (!member.Value()->undetermined) {
+            auto read = ReadNode(*member.Value(), current);
+            if (read && read.Value() == InspectorValueState::Single &&
+                SameFieldValue(current, *entry.value)) {
+                continue;
+            }
+        }
+
+        if (auto kept = members.TryPushBack(member.Value()); !kept) {
+            return Result<CommandResult>::Failure(kept.Error());
+        }
+
+        if (auto kept = changed.TryPushBack(entry.value); !kept) {
+            return Result<CommandResult>::Failure(kept.Error());
+        }
+    }
+
+    if (members.IsEmpty()) {
+        return Result<CommandResult>::Success(
+            CommandResult{.status = CommandStatus::Success, .revision = readRevision_});
+    }
+
+    String title(allocator_);
+    if (auto titled = EditTitle(*parent, title); !titled) {
+        return Result<CommandResult>::Failure(titled.Error());
+    }
+
+    const CommandResult begun = commands_->BeginTransaction(Header(readRevision_, 0), title.View());
+    if (!begun.IsSuccess()) {
+        AfterCommand(*parent, begun, "edit");
+        return Result<CommandResult>::Success(begun);
+    }
+
+    const uint64 transaction = begun.transactionId;
+    uint64 revision = begun.revision;
+    for (usize index = 0; index < members.Size(); ++index) {
+        const CommandResult written = commands_->SetProperty(
+            Header(revision, transaction), targets_.View(), table_.PathOf(*members[index]),
+            *changed[index], nullptr, title.View());
+        if (!written.IsSuccess()) {
+            CancelMembers(*parent, transaction);
+            AfterCommand(*members[index], written, "edit");
+            return Result<CommandResult>::Success(written);
+        }
+
+        revision = written.revision;
+    }
+
+    const CommandResult ended = commands_->EndTransaction(Header(AnyRevision, transaction));
+    if (!ended.IsSuccess()) {
+        CancelMembers(*parent, transaction);
+    }
+
+    AfterCommand(*parent, ended, "edit");
+    return Result<CommandResult>::Success(ended);
+}
+
+void InspectorSource::CancelMembers(const InspectorNode& node, uint64 transactionId) noexcept {
+    const CommandResult cancelled =
+        commands_->CancelTransaction(Header(AnyRevision, transactionId));
+    if (!cancelled.IsSuccess()) {
+        // 다른 쪽 Transaction 안에 중첩된 범위는 취소할 수 없다 — 범위만 닫는다(쓴 멤버는 그
+        // Transaction에 남는다).
+        Log::Warning(LogInspector,
+                     "The Inspector could not cancel the partial edit of {Field} ({Status}, "
+                     "{Issue}, {Error}); the written members stay in the open transaction",
+                     node.persistId.View(), CommandStatusName(cancelled.status),
+                     CommandIssueName(cancelled.issue), ErrorCodeName(cancelled.error));
+        const CommandResult ended = commands_->EndTransaction(Header(AnyRevision, transactionId));
+        if (!ended.IsSuccess()) {
+            Log::Warning(LogInspector,
+                         "The Inspector could not close the edit range of {Field} ({Status}, "
+                         "{Issue}, {Error})",
+                         node.persistId.View(), CommandStatusName(ended.status),
+                         CommandIssueName(ended.issue), ErrorCodeName(ended.error));
+        }
+    }
+
+    // 취소가 앞서 쓴 멤버를 되돌렸다 — 지금 값을 다시 읽는다.
+    ReadValues();
+}
+
 void InspectorSource::AbandonDrag() noexcept {
     if (dragKey_ == 0) {
         return;

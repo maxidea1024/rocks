@@ -192,6 +192,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorMathProbeComponent::cell",
+      "id": "80ca65503e524ded9055e5cbce193739",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorMathProbeComponent::glow",
+      "id": "12d3e468dda44c48a67e85b7446e87c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorMathProbeComponent::offset",
+      "id": "c3bb83ef2d304489afd6fb95aff4f609",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorMathProbeComponent::place",
+      "id": "d49df3f25c4049b28ab6676fce8909b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorMathProbeComponent::spin",
+      "id": "d3d67ab999e4418281c49e95b97a07b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorMathProbeComponent::tint",
+      "id": "9267ef1f4670494caddecac0a7022c06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorMathProbeComponent::turn",
+      "id": "3e31d8ecfa004db3bc0d043868c2b1d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorProbeChildComponent::extra",
       "id": "f21c4305c7754671946eb0553d8b7ff4",
       "aliases": [],
@@ -1029,6 +1078,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::ExpandedReferenceProbe",
       "id": "6b82467ecc4148c3b1f7ab80a493afbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorMathProbeComponent",
+      "id": "6243d6e8fb554da18fde425b532350bb",
       "aliases": [],
       "retired": false
     },

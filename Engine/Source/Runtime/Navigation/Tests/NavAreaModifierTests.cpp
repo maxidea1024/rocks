@@ -49,10 +49,10 @@ Transform Yaw(double degrees) noexcept {
                      Vec3d::One());
 }
 
-// (x, y)를 품는 poly의 area 번호다(poly가 없으면 MissingPoly).
-int AreaAt(NavMesh& navMesh, double x, double y) noexcept {
+// (x, y, z)를 품는 poly의 area 번호다(poly가 없으면 MissingPoly).
+int AreaAt(NavMesh& navMesh, double x, double y, double z = 0.0) noexcept {
     Result<NavLocation> found =
-        navMesh.ProjectPoint(Vec3d(x, y, 0.0), Vec3d(ProbeExtent, ProbeExtent, ProbeHeight));
+        navMesh.ProjectPoint(Vec3d(x, y, z), Vec3d(ProbeExtent, ProbeExtent, ProbeHeight));
     if (!found) {
         return MissingPoly;
     }
@@ -195,6 +195,10 @@ TEST(NavArea_ProjectTableRejected) {
     const NavAreaDefinition infinite[] = {
         names.Area("Road", platform::PlatformMath::Infinity<float>())};
     CHECK(!NavAreaTable::ValidateProject(infinite));
+    // 기본 이름 겹침은 pool로 보므로 pool 없는 project 표는 거부한다.
+    const NavAreaDefinition road[] = {names.Area("Road", 1.0f)};
+    Result<NavAreaTable> noPool = NavAreaTable::Create(nullptr, road);
+    CHECK(!noPool && noPool.Error() == ErrorCode::InvalidArgument);
 }
 
 TEST(NavArea_NullModifierMakesHole) {
@@ -336,6 +340,13 @@ TEST(NavArea_CylinderShapes) {
     CHECK(upright.bounds.max.z == 110.0);
     CHECK(upright.bounds.min.x == -20.0);
     CHECK(upright.bounds.max.y == 170.0);
+
+    // 거울 scale.z(음수)도 원기둥이 아래로 뻗는다.
+    const Transform mirrored(Quatd(), Vec3d(0.0, 0.0, 300.0), Vec3d(1.0, 1.0, -1.0));
+    NavGeometry mirror;
+    REQUIRE(mirror.AddCylinderModifier(50.0, 100.0, mirrored, NavAreaObstacle));
+    CHECK(mirror.modifiers[0].bounds.min.z == 200.0);
+    CHECK(mirror.modifiers[0].bounds.max.z == 300.0);
 
     // Z축이 아래를 향하면 밑면은 원점에서 높이만큼 아래다.
     const Transform down(Rotator<double>(0.0, 0.0, 180.0).ToQuaternion(), Vec3d(0.0, 0.0, 300.0),
@@ -491,6 +502,113 @@ TEST(NavArea_InvalidModifiersRejected) {
         REQUIRE(navMesh.IsValid());
         CHECK(AreaAt(navMesh, 0.0, 0.0) == NavAreaDefault);
     }
+}
+
+TEST(NavArea_AsymmetricModifierKeepsAxes) {
+    // X·Y 모두 원점에 대칭이 아닌 상자다(Recast x·z 부호 바뀜을 잡는다).
+    NavGeometry geometry = Floor();
+    REQUIRE(
+        geometry.AddBoxModifier(Slab(200.0, 300.0, 500.0, 600.0), Transform(), NavAreaObstacle));
+    NavMesh navMesh = BuildWith(geometry);
+    REQUIRE(navMesh.IsValid());
+    CHECK(AreaAt(navMesh, 350.0, 450.0) == NavAreaObstacle);
+    CHECK(AreaAt(navMesh, 350.0, -450.0) == NavAreaDefault);
+    CHECK(AreaAt(navMesh, -350.0, 450.0) == NavAreaDefault);
+    CHECK(AreaAt(navMesh, -350.0, -450.0) == NavAreaDefault);
+}
+
+TEST(NavArea_ModifierHeightRange) {
+    // 아래층(z 0) 위에 위층(z 300, y 0–1000)이 있다.
+    NavGeometry geometry = Floor();
+    REQUIRE(AddFloor(geometry, -FloorHalf, 0.0, FloorHalf, FloorHalf, 300.0));
+    // 위층만 품는 상자와 아래층만 품는 원기둥이다.
+    REQUIRE(geometry.AddBoxModifier(
+        Box<double>(Vec3d(-600.0, 300.0, 250.0), Vec3d(-200.0, 700.0, 350.0)), Transform(),
+        NavAreaObstacle));
+    REQUIRE(geometry.AddCylinderModifier(
+        150.0, 100.0, Transform(Quatd(), Vec3d(400.0, 500.0, -50.0), Vec3d::One()),
+        NavAreaObstacle));
+    NavMesh navMesh = BuildWith(geometry);
+    REQUIRE(navMesh.IsValid());
+    CHECK(AreaAt(navMesh, -400.0, 500.0, 300.0) == NavAreaObstacle);
+    CHECK(AreaAt(navMesh, -400.0, 500.0, 0.0) == NavAreaDefault);
+    CHECK(AreaAt(navMesh, 400.0, 500.0, 0.0) == NavAreaObstacle);
+    CHECK(AreaAt(navMesh, 400.0, 500.0, 300.0) == NavAreaDefault);
+}
+
+TEST(NavArea_CylinderAndConvexGrowByAgentRadius) {
+    NavGeometry geometry = Floor();
+    // 반경 100 원기둥(중심 x −400)과 x 400–600 · y −100–100 Convex다. agent 반경 100만큼 넓힌다.
+    REQUIRE(geometry.AddCylinderModifier(
+        100.0, 100.0, Transform(Quatd(), Vec3d(-400.0, 0.0, -50.0), Vec3d::One()),
+        NavAreaObstacle));
+    const Vec3d square[] = {
+        {400.0, -100.0, -50.0}, {600.0, -100.0, -50.0}, {600.0, 100.0, 50.0}, {400.0, 100.0, 50.0}};
+    REQUIRE(geometry.AddConvexModifier(square, Transform(), NavAreaObstacle));
+    NavAgentSettings agent;
+    agent.radius = 100.0f;
+    NavMesh navMesh = BuildWith(geometry, NavAreaTable(), agent);
+    REQUIRE(navMesh.IsValid());
+    CHECK(AreaAt(navMesh, -400.0 + 170.0, 0.0) == NavAreaObstacle);
+    CHECK(AreaAt(navMesh, -400.0, -170.0) == NavAreaObstacle);
+    CHECK(AreaAt(navMesh, -400.0 + 260.0, 0.0) == NavAreaDefault);
+    CHECK(AreaAt(navMesh, 670.0, 0.0) == NavAreaObstacle);
+    CHECK(AreaAt(navMesh, 500.0, 170.0) == NavAreaObstacle);
+    CHECK(AreaAt(navMesh, 760.0, 0.0) == NavAreaDefault);
+}
+
+TEST(NavArea_SameCostLaterModifierWins) {
+    AreaNames names;
+    const NavAreaDefinition project[] = {names.Area("First", 2.0f), names.Area("Second", 2.0f)};
+    REQUIRE(names.ready);
+    Result<NavAreaTable> table = NavAreaTable::Create(&names.pool, project);
+    REQUIRE(table);
+    constexpr uint8 First = NavFirstProjectArea;
+    constexpr uint8 Second = NavFirstProjectArea + 1;
+    for (int order = 0; order < 2; ++order) {
+        const bool firstLast = order == 1;
+        NavGeometry geometry = Floor();
+        const uint8 earlier = firstLast ? Second : First;
+        const uint8 later = firstLast ? First : Second;
+        REQUIRE(geometry.AddBoxModifier(Slab(-300.0, -300.0, 300.0, 300.0), Transform(), earlier));
+        REQUIRE(geometry.AddBoxModifier(Slab(-300.0, -300.0, 300.0, 300.0), Transform(), later));
+        NavMesh navMesh = BuildWith(geometry, table.Value());
+        REQUIRE(navMesh.IsValid());
+        CHECK(AreaAt(navMesh, 0.0, 0.0) == later);
+    }
+}
+
+TEST(NavArea_ProjectAreaFlags) {
+    AreaNames names;
+    NavAreaDefinition swim = names.Area("Swim", 3.0f);
+    swim.areaFlags = 4;
+    const NavAreaDefinition project[] = {swim};
+    REQUIRE(names.ready);
+    Result<NavAreaTable> table = NavAreaTable::Create(&names.pool, project);
+    REQUIRE(table);
+    NavGeometry geometry = Floor();
+    REQUIRE(geometry.AddBoxModifier(Slab(-300.0, -300.0, 300.0, 300.0), Transform(),
+                                    NavFirstProjectArea));
+    NavMesh navMesh = BuildWith(geometry, table.Value());
+    REQUIRE(navMesh.IsValid());
+    Result<NavLocation> found =
+        navMesh.ProjectPoint(Vec3d(0.0, 0.0, 0.0), Vec3d(ProbeExtent, ProbeExtent, ProbeHeight));
+    REQUIRE(found);
+    Result<uint16> flags = navMesh.PolyFlags(found.Value().polyRef);
+    REQUIRE(flags);
+    CHECK(flags.Value() == 4);
+}
+
+TEST(NavArea_NullCylinderMakesHole) {
+    NavGeometry geometry = Floor();
+    REQUIRE(geometry.AddCylinderModifier(
+        200.0, 100.0, Transform(Quatd(), Vec3d(0.0, 0.0, -50.0), Vec3d::One()), NavAreaNull));
+    NavMesh navMesh = BuildWith(geometry);
+    REQUIRE(navMesh.IsValid());
+    const NavRaycastResult ray = navMesh.Raycast(Vec3d(-600.0, 0.0, 0.0), Vec3d(600.0, 0.0, 0.0));
+    CHECK(ray.result == NavQueryResult::Success);
+    CHECK(ray.hit);
+    CHECK(ray.hitLocation.x < -200.0);
 }
 
 TEST(NavArea_PolyQueriesOnEmptyMesh) {

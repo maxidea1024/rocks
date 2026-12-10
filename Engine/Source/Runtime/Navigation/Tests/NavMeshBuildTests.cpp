@@ -6,6 +6,7 @@
 #include "NavTestGeometry.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavMeshGenerationSettings.h>
@@ -458,6 +459,18 @@ TEST(Navigation_SchedulerMatchesSerial) {
     REQUIRE(AddFloor(geometry, -2500.0, -2500.0, 2500.0, 2500.0, 0.0));
     REQUIRE(nav_test_geometry::AddBox(geometry, 0.0, 0.0, 300.0, 0.0, 200.0));
     REQUIRE(nav_test_geometry::AddBox(geometry, 1100.0, -600.0, 400.0, 0.0, 120.0));
+    // tile에 걸친 area modifier(상자·돌린 상자 Convex·원기둥)도 같다.
+    REQUIRE(geometry.AddBoxModifier(
+        Box<double>(Vec3d(-1500.0, 500.0, -50.0), Vec3d(-500.0, 900.0, 50.0)), Transform(),
+        NavAreaObstacle));
+    REQUIRE(geometry.AddBoxModifier(
+        Box<double>(Vec3d(-300.0, -300.0, -50.0), Vec3d(300.0, 300.0, 50.0)),
+        Transform(Rotator<double>(0.0, 30.0, 0.0).ToQuaternion(), Vec3d(-1200.0, -1200.0, 0.0),
+                  Vec3d::One()),
+        NavAreaNull));
+    REQUIRE(geometry.AddCylinderModifier(
+        250.0, 100.0, Transform(Quatd(), Vec3d(1200.0, 1200.0, -50.0), Vec3d::One()),
+        NavAreaObstacle));
     const Box<double> bounds[] = {Bounds(-2500.0, -2500.0, -200.0, 2500.0, 2500.0, 600.0)};
     const NavAgentSettings agent;
     const NavMeshGenerationSettings generation;

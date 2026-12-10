@@ -86,6 +86,13 @@ Result<NavAreaTable> NavAreaTable::Create(NamePool* names,
         return Result<NavAreaTable>::Failure(valid.Error());
     }
 
+    if (names == nullptr && !project.IsEmpty()) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation areas rejected: project areas need a name pool to be checked "
+                     "against the built-in area names");
+        return Result<NavAreaTable>::Failure(ErrorCode::InvalidArgument);
+    }
+
     NavAreaTable table;
     if (names != nullptr) {
         for (const NavBuiltInArea& builtIn : NavBuiltInAreas) {

@@ -2,6 +2,8 @@
 // dtMark*Area·dtReplace*Area·SortAreasForGenerator).
 #include "NavAreaMarking.h"
 
+#include "NavCoordinates.h"
+
 #include "NavValidation.h"
 #include "NavigationLog.h"
 
@@ -74,15 +76,6 @@ Result<void> RejectModifier(usize index, const char* reason) noexcept {
     Log::Warning(LogNavigation, "Navmesh build rejected: area modifier {Index} {Reason}", index,
                  StringView(reason, strlen(reason)));
     return Result<void>::Failure(ErrorCode::InvalidArgument);
-}
-
-// Rocks 월드 수평 점 → 원점 상대 Recast x·z(1.3절).
-double RecastX(double worldX, const Vec3d& origin) noexcept {
-    return -(worldX - origin.x);
-}
-
-double RecastZ(double worldY, const Vec3d& origin) noexcept {
-    return -(worldY - origin.y);
 }
 
 // 점이 x·z 다각형 안인지다(UE TileCacheFunc::pointInPoly — 교차 수 홀짝).
@@ -279,19 +272,20 @@ Result<void> PrepareAreaModifiers(const NavGeometry& geometry, const NavAreaTabl
         switch (modifier.shape) {
         case NavAreaShape::Box:
             // 수평 ±r, 아래·위로 cellHeight(UE bUseExtraTopCellWhenMarkingAreas 기본 참).
-            mark.bmin[0] = RecastX(bounds.max.x + agentRadius, origin);
-            mark.bmin[1] = bounds.min.z - cellHeight - origin.z;
-            mark.bmin[2] = RecastZ(bounds.max.y + agentRadius, origin);
-            mark.bmax[0] = RecastX(bounds.min.x - agentRadius, origin);
-            mark.bmax[1] = bounds.max.z + cellHeight - origin.z;
-            mark.bmax[2] = RecastZ(bounds.min.y - agentRadius, origin);
+            // Recast x·z는 Rocks X·Y의 부호를 바꾸므로 Rocks 최대 모서리가 Recast 최소다.
+            navigation::ToRecastPoint(Vec3d(bounds.max.x + agentRadius, bounds.max.y + agentRadius,
+                                            bounds.min.z - cellHeight),
+                                      origin, mark.bmin);
+            navigation::ToRecastPoint(Vec3d(bounds.min.x - agentRadius, bounds.min.y - agentRadius,
+                                            bounds.max.z + cellHeight),
+                                      origin, mark.bmax);
             break;
         case NavAreaShape::Cylinder: {
             // 반경 + r. 위·아래 넓힘이 같아 UE 중심 이동((위 − 아래) / 2)과 높이 늘림은 0이다.
             mark.radius = modifier.radius + agentRadius;
-            mark.center[0] = RecastX((bounds.min.x + bounds.max.x) * 0.5, origin);
-            mark.center[1] = bounds.min.z - origin.z;
-            mark.center[2] = RecastZ((bounds.min.y + bounds.max.y) * 0.5, origin);
+            navigation::ToRecastPoint(Vec3d((bounds.min.x + bounds.max.x) * 0.5,
+                                            (bounds.min.y + bounds.max.y) * 0.5, bounds.min.z),
+                                      origin, mark.center);
             mark.bmin[0] = mark.center[0] - mark.radius;
             mark.bmin[1] = mark.center[1];
             mark.bmin[2] = mark.center[2] - mark.radius;
@@ -320,23 +314,22 @@ Result<void> PrepareAreaModifiers(const NavGeometry& geometry, const NavAreaTabl
                 return Result<void>::Failure(ErrorCode::Overflow);
             }
 
-            if (!plan.points.TryReserve(plan.points.Size() + grown.Size() * 2)) {
+            if (!plan.points.TryEnsureCapacity(plan.points.Size() + grown.Size() * 2)) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
             mark.firstPoint = static_cast<uint32>(first);
             mark.pointCount = static_cast<uint32>(grown.Size());
-            mark.bmin[0] = mark.bmax[0] = RecastX(grown[0].x, origin);
-            mark.bmin[2] = mark.bmax[2] = RecastZ(grown[0].y, origin);
-            for (const Vec2d& point : grown) {
-                const double x = RecastX(point.x, origin);
-                const double z = RecastZ(point.y, origin);
-                (void)plan.points.TryPushBack(x);
-                (void)plan.points.TryPushBack(z);
-                mark.bmin[0] = math::Min(mark.bmin[0], x);
-                mark.bmin[2] = math::Min(mark.bmin[2], z);
-                mark.bmax[0] = math::Max(mark.bmax[0], x);
-                mark.bmax[2] = math::Max(mark.bmax[2], z);
+            for (usize i = 0; i < grown.Size(); ++i) {
+                double point[3];
+                navigation::ToRecastPoint(Vec3d(grown[i].x, grown[i].y, bounds.min.z), origin,
+                                          point);
+                (void)plan.points.TryPushBack(point[0]);
+                (void)plan.points.TryPushBack(point[2]);
+                mark.bmin[0] = i == 0 ? point[0] : math::Min(mark.bmin[0], point[0]);
+                mark.bmin[2] = i == 0 ? point[2] : math::Min(mark.bmin[2], point[2]);
+                mark.bmax[0] = i == 0 ? point[0] : math::Max(mark.bmax[0], point[0]);
+                mark.bmax[2] = i == 0 ? point[2] : math::Max(mark.bmax[2], point[2]);
             }
 
             mark.bmin[1] = bounds.min.z - cellHeight - origin.z;

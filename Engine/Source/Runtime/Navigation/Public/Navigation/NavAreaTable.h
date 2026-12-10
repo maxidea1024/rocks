@@ -44,13 +44,15 @@ public:
     NavAreaTable() noexcept;
 
     // 기본 area 넷과 project area를 담은 표를 만든다. names가 있으면 기본 area 이름을 그 pool에
-    // 넣는다(없으면 기본 area는 이름으로 찾을 수 없다). 오류: InvalidArgument(ValidateProject
-    // 실패 — Warning), names intern 실패의 오류.
+    // 넣는다(없으면 기본 area는 이름으로 찾을 수 없다). project area 이름이 기본 이름과 같은지는
+    // pool로 보므로 project area가 있으면 names가 있어야 한다. 오류: InvalidArgument
+    // (ValidateProject 실패, 기본 이름을 쓴 project area, project area가 있는데 names 없음 —
+    // Warning), names intern 실패의 오류.
     static Result<NavAreaTable> Create(NamePool* names,
                                        Span<const NavAreaDefinition> project) noexcept;
 
-    // project area 목록을 검사한다: 60개 이하, 이름이 비지 않고 겹치지 않으며 기본 이름이 아님,
-    // 비용이 0 이상 유한. 오류: InvalidArgument(Warning).
+    // project area 목록을 검사한다: 60개 이하, 이름이 비지 않고 겹치지 않음, 비용이 0 이상 유한.
+    // 기본 이름과 겹침은 pool이 필요해 Create가 본다. 오류: InvalidArgument(Warning).
     static Result<void> ValidateProject(Span<const NavAreaDefinition> project) noexcept;
 
     // 번호에 area가 있는지다.
