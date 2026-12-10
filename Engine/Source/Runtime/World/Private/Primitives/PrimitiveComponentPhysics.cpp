@@ -43,6 +43,13 @@ bool PrimitiveComponent::ForwardToWeldRoot(Call&& call) const noexcept {
 
 void PrimitiveComponent::WarnInvalidPhysicsOperation(const char* action,
                                                      bool checkBody) const noexcept {
+    // body 값이 없으면(여러 body를 가진 파생의 루트 body 없음 — 9.5절 8) 경고하지 않는다. UE는
+    // GetBodyInstance()가 null이면 WarnInvalidPhysicsOperations를 부르지 않는다. weld 자식은 자기
+    // 값이 늘 있다(파생은 weld되지 않는다).
+    if (RootBodySettings() == nullptr) {
+        return;
+    }
+
     // 모든 물리 호출은 Movable이어야 한다(UE CheckStaticMobilityAndWarn — 경고는 CheckMovable).
     if (!CheckMovable(action)) {
         return;
@@ -55,19 +62,16 @@ void PrimitiveComponent::WarnInvalidPhysicsOperation(const char* action,
 
     // body 검사는 weld면 루트 것이고 경고는 부른 컴포넌트로 남긴다(UE
     // WarnInvalidPhysicsOperations_Internal — GetBodyInstance(BoneName), 7.1.23절).
-    // 여러 body를 가진 파생은 루트 body 값이다(9.5절 8). 값이 없으면 UE GetBodyInstance()가 null일
-    // 때처럼 Movable 검사만 한다.
-    const BodySettings* settings = RootBodySettings();
+    // 여러 body를 가진 파생은 루트 body 값이다(9.5절 8). weld면 루트 컴포넌트 값을 빌린 동안
+    // 복사한다.
+    bool simulating = RootBodySettings()->simulatePhysics;
     auto resolved = TryResolveCollision();
     (void)ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
-        settings = root.RootBodySettings();
+        const BodySettings* rootSettings = root.RootBodySettings();
+        simulating = rootSettings != nullptr && rootSettings->simulatePhysics;
         resolved = root.TryResolveCollision();
     });
-    if (settings == nullptr) {
-        return;
-    }
-
-    if (!settings->simulatePhysics) {
+    if (!simulating) {
         LogContextScope context("World", GetWorld().Name());
         Log::Warning(LogWorld,
                      "Primitive component #{Slot} must simulate physics to {Action} ({Code})",

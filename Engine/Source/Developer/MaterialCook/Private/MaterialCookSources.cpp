@@ -356,6 +356,11 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
         // profile 내용은 번역에 들지 않는다(IR은 asset id만 — 행은 등록이 정한다,
         // Renderer 32.6.5절).
         if (!type.Value().IsA(TypeIdOf<SubsurfaceProfile>())) {
+            // 표에 넣지 않으므로 쿠킹이 "not in the material's subsurface profiles"로 실패한다 —
+            // 원인(클래스 불일치)을 먼저 남긴다.
+            Log::Warning(LogMaterialCook,
+                         "Subsurface profile reference {Asset} is not a SubsurfaceProfile asset",
+                         reference.asset);
             return Result<void>::Success();
         }
 

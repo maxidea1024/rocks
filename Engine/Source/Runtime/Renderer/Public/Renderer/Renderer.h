@@ -315,6 +315,11 @@ public:
         return materials_;
     }
 
+    // subsurface profile 표다(32.6.5절 — 렌더러 전역, 머티리얼이 행을 쓴다).
+    const RenderSubsurfaceProfileTable& SubsurfaceProfiles() const noexcept {
+        return subsurfaceProfiles_;
+    }
+
     // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
     // 판정·텍스처 상태 hook; null이면 문맥 없음, 모든 머티리얼이 Wait). 바뀐 판정은 다음
     // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
@@ -399,6 +404,10 @@ private:
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
     Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
     void RemoveMaterials(const SceneChangeList& changes) noexcept;
+    // subsurface profile 추가·갱신(머티리얼 추가 앞)과 제거(머티리얼 제거 뒤)다(32.6.5절). 계약
+    // 위반은 그 change만 무시한다(Error 로그, materialContractViolations_). 오류: 할당 실패.
+    Result<void> AddAndUpdateSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
+    void RemoveSubsurfaceProfiles(const SceneChangeList& changes) noexcept;
     // 바뀐 머티리얼을 쓰는 모든 장면 행을 다시 만들고 바뀐 목록을 비운다.
     void ApplyMaterialChanges() noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
@@ -431,6 +440,8 @@ private:
     WorkerScheduler* scheduler_;
     uint32 frameSlots_;
     RenderMeshTable meshes_;
+    // 머티리얼 표가 행을 읽고 사용자 수를 잡으므로 머티리얼 표보다 먼저 만들고 나중에 지운다.
+    RenderSubsurfaceProfileTable subsurfaceProfiles_;
     RenderMaterialTable materials_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
