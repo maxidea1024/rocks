@@ -2,6 +2,7 @@
 
 #include "ShellAssets.h"
 #include "ShellContent.h"
+#include "ShellElementTree.h"
 #include "ShellKeyboardShortcuts.h"
 #include "ShellMenuBar.h"
 
@@ -35,7 +36,7 @@ class ShellProgress;
 // 메뉴가 자리에 놓였다가 놓으면 빠지는지다. 명령 검사(26장 STD91)는 commands의 셸 셋, 막대 채우기
 // 문맥의 창 명령 목록, File Save Current Level 명령 항목과 그 단축키다. Keyboard Shortcuts
 // 검사(26.6절 ST5d3)는 shortcuts 패널을 panels로 열어 표·다시 짓기·덮어쓰기·왕복·충돌 조회를 보고
-// 닫는다.
+// 닫는다. Element Tree 검사(28.6절 ST5f5)는 Ctrl+Shift+W 명령으로 패널을 열어 주 창 트리를 본다.
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
                        const ShellOutputLog& outputLog, LogSystem* logs, ShellMenuBar& menuBar,
@@ -43,7 +44,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        ShellLevels& levels, EditorCommands& commands,
                        const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
                        ShellFileNotices& fileNotices, ShellProgress& progress,
-                       bool scratchProject) noexcept;
+                       const ShellElementTree& elementTree, bool scratchProject) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.

@@ -4,6 +4,7 @@
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
 #include "Shell/ShellFileNotices.h"
+#include "Shell/ShellElementTree.h"
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
@@ -404,11 +405,23 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 주 메뉴 막대는 창 조립 때 등록부에서 짓는다(제목 막대 왼쪽 — 25장 STD80). 창 집합보다 나중에
     // 만들어 먼저 부순다(막대가 쥔 메뉴 문맥이 창의 Application을 가리킨다). self-test가 막대를
     // 본다.
+    // Element Tree 명령 목록·본체 약한 참조다(28장 STD105). 메뉴 막대가 목록을 가리키므로 막대보다
+    // 먼저 만든다.
+    ShellElementTree elementTree;
     ShellMenuBar menuBar(allocator, menus, makeLabel);
     // 막대 메뉴의 명령 항목(Save Current Level)이 찾을 창 단위 목록이다(26장 STD89).
     Result<void> menuCommands = menuBar.AddCommands(*levels.MainFrameCommands());
     if (menuCommands) {
         menuCommands = menuBar.AddCommands(*levels.GenericCommands());
+    }
+
+    if (menuCommands) {
+        menuCommands = MakeElementTreeCommands(allocator, shellCommands.MainFrame(),
+                                               commands.Bindings(), panels, elementTree);
+    }
+
+    if (menuCommands) {
+        menuCommands = menuBar.AddCommands(*elementTree.commands);
     }
 
     if (!menuCommands) {
@@ -422,8 +435,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellMenus& menus;
         ShellMenuBar& bar;
         ShellLevels& levels;
+        ShellElementTree& elementTree;
     };
-    MenuParts menuParts{.menus = shellMenus, .bar = menuBar, .levels = levels};
+    MenuParts menuParts{
+        .menus = shellMenus, .bar = menuBar, .levels = levels, .elementTree = elementTree};
     windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
         [&menuParts](ui::Application& app,
                      platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
@@ -439,6 +454,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             // 레벨 명령(Ctrl+S·Ctrl+Z·Ctrl+Y)은 주 창의 창 단위 명령이다.
             if (auto attached = parts.levels.AttachCommands(app); !attached) {
                 Log::Error(LogEditorFramework, "The level commands could not be attached ({Error})",
+                           ErrorCodeName(attached.Error()));
+                return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
+            }
+
+            // Open Element Tree(Ctrl+Shift+W)도 주 창의 창 단위 명령이다(28.5절 7).
+            if (auto attached = app.AddWindowCommands(parts.elementTree.commands); !attached) {
+                Log::Error(LogEditorFramework,
+                           "The Element Tree command could not be attached ({Error})",
                            ErrorCodeName(attached.Error()));
                 return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
             }
@@ -514,6 +537,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // Element Tree 패널이다(28장 STD105 — 기본 배치에 열지 않는다, Window 메뉴에 든다).
+    if (auto registered = RegisterShellElementTree(panels, windows, elementTree); !registered) {
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 등록부보다
     // 먼저 끊는다.
     extensions.Attach(panels);
@@ -539,7 +567,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
                                 levels, commands, shortcuts, notifications, fileNotices, progress,
-                                scratchProject);
+                                elementTree, scratchProject);
     }
 
     if (args.snapshot) {

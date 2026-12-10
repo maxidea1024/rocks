@@ -61,6 +61,12 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                 {.primary = SaveLevelChord, .secondary = {}}, MainFrameCommandCategory);
         }
 
+        if (added) {
+            added = mainFrame_.Add(
+                MainFrameOpenElementTreeCommand, "Open Element Tree", "Opens the Element Tree",
+                {.primary = OpenElementTreeChord, .secondary = {}}, MainFrameCommandCategory);
+        }
+
         if (!added) {
             return added;
         }

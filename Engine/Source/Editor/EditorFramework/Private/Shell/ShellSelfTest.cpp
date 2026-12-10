@@ -1,5 +1,7 @@
 #include "ShellSelfTest.h"
 
+#include "../ElementTree/ElementTreeSource.h"
+#include "../ElementTree/ElementTreeView.h"
 #include "ShellCommandSets.h"
 #include "KeyboardShortcutsView.h"
 #include "ShellExit.h"
@@ -24,6 +26,7 @@
 #include <ToolElements/Controls/CommandBindingTable.h>
 #include <ToolElements/Menus/MenuBar.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
 #include <ToolElements/Logs/OutputLog.h>
@@ -62,6 +65,7 @@ constexpr StringView KeyboardShortcutsFileName = "KeyboardShortcuts.ppm";
 constexpr StringView StatusBarProgressFileName = "StatusBarProgress.ppm";
 constexpr StringView StatusBarProgressListFileName = "StatusBarProgressList.ppm";
 constexpr StringView ProgressWindowFileName = "ProgressWindow.ppm";
+constexpr StringView ElementTreeFileName = "ElementTree.ppm";
 // Keyboard Shortcuts 검사의 시험 셋 이름·명령이다(26.6절 — "STRATEST" 영역, 파일에 남지 않는다).
 constexpr StringView ShortcutsSelfTestSetName = "Strata.SelfTest";
 constexpr uint64 ShortcutsSelfTestDomain = 0x5354524154455354ull;
@@ -533,6 +537,71 @@ void CheckKeyboardShortcuts(Allocator& allocator, ui::UiWindowSet& windows, ui::
            "closing the Keyboard Shortcuts panel destroys its view");
 }
 
+// Element Tree 검사다(28.6절 ST5f5). Ctrl+Shift+W(창 단위 목록의 Process)가 패널을 연다. 패널이
+// 화면에 붙은 뒤 Refresh하면 주 창 트리가 루트부터 들고(첫 행 = 주 창 루트), 상태 표시줄 글
+// 레이블과 패널 자신의 본체도 행이다(UE 반사기와 같다). 상태 표시줄 행을 고르면 세부 글이 생긴다.
+// 모두 펼쳐 캡처를 ElementTree.ppm에 쓰고 패널을 닫는다.
+void CheckElementTree(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                      const ShellContent& content, PanelRegistry& panels,
+                      const ShellElementTree& elementTree, const auto& expect) noexcept {
+    const bool processed =
+        elementTree.commands && elementTree.commands->Process(OpenElementTreeChord, false);
+    expect(processed && panels.IsOpen(ElementTreePanelId),
+           "Ctrl+Shift+W opens the Element Tree panel");
+    const bool drawn = processed && DrawShellFrames(windows);
+    SharedPtr<ElementTreeView> view = elementTree.view.Lock();
+    expect(drawn && view.Get() != nullptr, "the Element Tree panel content is the tree view");
+    if (!view) {
+        return;
+    }
+
+    view->Refresh();
+    const ElementTreeSource& source = view->Source();
+    const SharedPtr<ui::Element>& root = primary.App().GetRoot();
+    expect(view->CapturedWindow() == &primary && source.EntryCount() != 0 && root &&
+               source.Entry(0).type == &root->GetType() &&
+               source.Entry(0).element.Lock().Get() == root.Get(),
+           "the Element Tree lists the main window tree from its root");
+    usize statusRow = ElementTreeNoEntry;
+    bool listsSelf = false;
+    for (usize index = 0; index < source.EntryCount(); ++index) {
+        const ui::Element* element = source.Entry(index).element.Lock().Get();
+        if (element == content.statusText.Get()) {
+            statusRow = index;
+        }
+
+        listsSelf = listsSelf || element == view.Get();
+    }
+
+    expect(statusRow != ElementTreeNoEntry &&
+               StringView(source.Entry(statusRow).type->name) == StringView("TextLabel"),
+           "the Element Tree has the status bar label row");
+    expect(listsSelf, "the Element Tree lists its own view");
+    ui::TreeView* tree = view->Tree();
+    const bool expanded = tree != nullptr && tree->ExpandAll().IsOk();
+    const bool selected = expanded && statusRow != ElementTreeNoEntry &&
+                          tree->SetItemSelection(ElementTreeSource::KeyOf(statusRow), true).IsOk();
+    expect(selected && !view->DetailsText().IsEmpty(),
+           "choosing the status bar label row shows its details");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+        auto bounds = view->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the Element Tree rows are drawn");
+        expect(WriteCapture(allocator, image, ElementTreeFileName),
+               "the Element Tree capture is written");
+    } else {
+        expect(false, "the main window is captured with the Element Tree panel");
+    }
+
+    view = {};
+    const bool closed = content.area->CloseTab(ElementTreePanelId).IsOk();
+    expect(closed && !panels.IsOpen(ElementTreePanelId) && DrawShellFrames(windows) &&
+               elementTree.view.Lock().Get() == nullptr,
+           "closing the Element Tree panel destroys its view");
+}
+
 // 셸 알림 검사다(27장 27.6절 ST5e1). 주 창 Application에 셸 목록이 달렸고, 서비스 Add가 목록 수를
 // 하나 늘리며, Show Log 링크가 달리고 그 동작이 닫아 둔 Output Log 패널을 연다. 시험 알림은
 // ExpireAndFadeout만 부른다(사라짐 시간을 기다리지 않는다). 끝에 기본 배치로 돌린다.
@@ -875,7 +944,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        ShellLevels& levels, EditorCommands& commands,
                        const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
                        ShellFileNotices& fileNotices, ShellProgress& progress,
-                       bool scratchProject) noexcept {
+                       const ShellElementTree& elementTree, bool scratchProject) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -907,6 +976,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     CheckKeyboardShortcuts(allocator, windows, primary, content, panels, commands, levels,
                            shortcuts, expect);
+    CheckElementTree(allocator, windows, primary, content, panels, elementTree, expect);
     CheckNotifications(allocator, content, panels, layout, notifications, expect);
     CheckFileNotices(content, fileNotices, expect);
     CheckProgress(allocator, windows, primary, content, progress, expect);

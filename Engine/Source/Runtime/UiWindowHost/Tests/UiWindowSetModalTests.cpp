@@ -733,6 +733,30 @@ TEST(UiWindowHost_FrameUpdateOpensAndClosesModalWindows) {
     bench.windows.RemoveListener(order);
 }
 
+// 창 목록(33.18절)은 주 창 먼저이고, 모달을 닫은 Step 뒤에는 주 창만 남는다.
+TEST(UiWindowHost_CollectWindowsListsPrimaryFirst) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    ModalContent content;
+    REQUIRE(content.Build(bench.allocator));
+    auto opened =
+        bench.windows.AddModalWindow({.title = Invariant("List")}, content.root, *bench.primary);
+    REQUIRE(opened);
+    UiWindow* modal = bench.windows.FindModalWindow(opened.Value());
+    REQUIRE(modal);
+    Array<UiWindow*> list(bench.allocator);
+    // 앞 내용은 지운다.
+    REQUIRE(list.TryPushBack(nullptr));
+    REQUIRE(bench.windows.CollectWindows(list));
+    REQUIRE(list.Size() == 2);
+    CHECK(list[0] == bench.primary && list[1] == modal);
+    REQUIRE(bench.windows.CloseModalWindow(opened.Value()));
+    REQUIRE(bench.Step());
+    REQUIRE(bench.windows.CollectWindows(list));
+    REQUIRE(list.Size() == 1);
+    CHECK(list[0] == bench.primary);
+}
+
 // 막는 작업의 모달 프레임(33.17절): 모달이 없으면 아무 일도 없고 주 창 입력은 다음 Step에 간다.
 // 모달이 있으면 그 모달만 입력을 받고 주 창 누름은 버려진다(모달이 닫힌 뒤에도 오지 않는다). 모달
 // 단추 콜백 안의 재진입은 아무 일도 하지 않는다.
