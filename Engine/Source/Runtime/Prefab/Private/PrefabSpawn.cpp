@@ -509,6 +509,8 @@ struct PrefabSpawnAccess {
                 }
 
                 current = apply.Value().Get();
+                // 진단 경로 번호는 원형 경로 표에서 정한다(15.27절 PF6d3).
+                current->SetNodePaths(archetype.NodePaths());
                 (void)applies.TryPushBack(Move(apply.Value()));
                 applyOf[instance] = static_cast<uint32>(applies.Size());
                 load.afterApply = &prefab_override_apply::OverrideApply::AfterApply;

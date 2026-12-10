@@ -38,6 +38,10 @@ struct PrefabOverrideIssue {
     PrefabOverrideEntryKind kind = PrefabOverrideEntryKind::Value;
     uint32 entry = 0;
     Guid node;
+    // node 주소를 품은 원형 경로 번호다(PrefabArchetype::Paths() 번호 — 0 = 빈 경로·추가 노드,
+    // Docs/Design/Prefab 15.27절 PF6d3). 같은 prefab 두 사본의 같은 NodeGuid를 가른다. 수집과 spawn
+    // 적용 진단이 채우고, 펼친 원형의 해석 진단은 0이다(PrefabArchetypeLayer.path가 맡는다).
+    uint32 path = 0;
 };
 
 // issues를 (종류, 코드)마다 Warning 로그 한 줄(개수와 첫 노드)로 남긴다(issues 받을 곳이 null인
