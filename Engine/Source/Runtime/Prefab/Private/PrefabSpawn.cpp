@@ -8,6 +8,7 @@
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabAsset.generated.h>
+#include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabSpawn.h>
@@ -18,6 +19,7 @@
 #include <WorldBody/WorldBody.h>
 
 #include "PrefabOverrideApply.h"
+#include "PrefabRowWrite.h"
 
 // 프리팹 실행 중 생성이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 한 묶음(인스턴스
 // 여럿 — 일괄 spawn이 노드 합 한도로 나눈 단위)은 transaction 하나로 만들고 Commit 한 번에 공개한
@@ -117,6 +119,150 @@ Result<void> AddRemovedEntities(void* user, Array<EntityRemap>& out) noexcept {
 Result<void> ReportClearedEntity(void* user, usize node, ObjectHandle, Guid) noexcept {
     const auto& remap = *static_cast<const InstanceRemap*>(user);
     return remap.apply->AddBodyIssue(node);
+}
+
+// record의 추가 Object 노드 G마다 그 클래스 선언 subobject id로 PrefabSubobjectNodeGuid(G, id)가
+// node인 것을 찾는다(15.29.11절). 찾으면 known이고 handle은 G 아래 소유 필드 실효 이름(도구 이름,
+// 없으면 C++ 이름 — 수집·graph와 같은 판정)의 자식이다(없으면 null). G가 만들어지지 않았으면
+// 건너뛴다.
+Result<ObjectHandle> FindAddedSubobject(World& world, const PrefabInstanceRecord& record,
+                                        const Guid& node, bool& known) noexcept {
+    ObjectRegistry& objects = world.Objects();
+    for (usize index = 0; index < record.added.Size(); ++index) {
+        const ObjectHandle owner = record.added[index].handle;
+        if (owner.IsNull() || index >= record.overrides.added.Size() ||
+            record.overrides.added[index].kind != PrefabAddedNodeKind::Object) {
+            continue;
+        }
+
+        auto type = objects.AcquireType(world.Access(), owner);
+        if (!type) {
+            return Result<ObjectHandle>::Failure(type.Error());
+        }
+
+        const TypeSchema& schema = type.Value().Schema();
+        for (const SubobjectSchema& declared : schema.subobjects) {
+            if (!(PrefabSubobjectNodeGuid(record.added[index].node, declared.id) == node)) {
+                continue;
+            }
+
+            known = true;
+            for (const FieldSchema& field : schema.fields) {
+                if (!(field.id == declared.id)) {
+                    continue;
+                }
+
+                const Span<const char> name =
+                    field.toolName.IsEmpty() ? field.name : field.toolName;
+                auto child =
+                    objects.FindChild(world.Access(), owner, StringView(name.Data(), name.Size()));
+                if (!child) {
+                    return child.Error() == ErrorCode::NotFound
+                               ? Result<ObjectHandle>::Success(ObjectHandle{})
+                               : Result<ObjectHandle>::Failure(child.Error());
+                }
+
+                return child;
+            }
+
+            return Result<ObjectHandle>::Success(ObjectHandle{});
+        }
+    }
+
+    return Result<ObjectHandle>::Success(ObjectHandle{});
+}
+
+// 편집 열기 행 채우기 입력 계약이다(15.29.10절 — 행이 없으면 늘 성공).
+Result<void> CheckPlaceRows(Span<const PrefabCrossReference> rows,
+                            const PrefabPlaceReferences* references, usize nodeCount,
+                            AssetId asset) noexcept {
+    if (rows.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (references->resolve == nullptr) {
+        Log::Error(LogPrefabSpawn, "Prefab {Prefab} open has reference rows but no target resolver",
+                   asset.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < rows.Size(); ++index) {
+        const PrefabCrossReference& row = rows[index];
+        if (row.referrer >= nodeCount || row.path.IsEmpty() ||
+            row.path.Size() > MaxPropertyPathSteps) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab {Prefab} open reference row {Row} does not fit the body (referrer "
+                       "{Referrer} of {Nodes} nodes, {Steps} path steps)",
+                       asset.value, index, row.referrer, nodeCount, row.path.Size());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 편집 열기 행 진단을 받는 곳이다(받을 곳이 없으면 끝날 때 종류·코드마다 Warning 로그).
+struct PlaceRowIssues {
+    PlaceRowIssues(Allocator& allocator, const PrefabPlaceReferences* references,
+                   Span<const PrefabNodeInfo> nodeInfo, AssetId asset) noexcept
+        : references(references), nodeInfo(nodeInfo), asset(asset), local(allocator) {
+    }
+
+    PlaceRowIssues(const PlaceRowIssues&) = delete;
+    PlaceRowIssues& operator=(const PlaceRowIssues&) = delete;
+
+    ~PlaceRowIssues() {
+        if (!local.IsEmpty()) {
+            LogPrefabOverrideIssues(asset, local.View());
+        }
+    }
+
+    static Result<void> Add(void* user, AssetDiagnosticCode code, usize row) noexcept {
+        auto& self = *static_cast<PlaceRowIssues*>(user);
+        PrefabOverrideIssue issue;
+        issue.code = code;
+        issue.kind = PrefabOverrideEntryKind::CrossReference;
+        issue.entry = static_cast<uint32>(row);
+        issue.node = self.nodeInfo[self.references->rows[row].referrer].node;
+        Array<PrefabOverrideIssue>& out =
+            self.references->issues != nullptr ? *self.references->issues : self.local;
+        if (!out.TryPushBack(issue)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<void>::Success();
+    }
+
+    const PrefabPlaceReferences* references = nullptr;
+    Span<const PrefabNodeInfo> nodeInfo;
+    AssetId asset{};
+    Array<PrefabOverrideIssue> local;
+};
+
+// 편집 열기 행의 대상 찾기·분류·강한 자리 쓰기다(Stage 뒤·Commit 전 — nodes는 본문 staged 노드).
+Result<void> WritePlaceRows(prefab_row_write::RowWriter& writer,
+                            const PrefabPlaceReferences& references, World& world,
+                            ConstructionContext& transaction,
+                            Span<const ObjectHandle> nodes) noexcept {
+    const Span<const PrefabCrossReference> rows = references.rows;
+    if (auto prepared = writer.Prepare(rows); !prepared) {
+        return prepared;
+    }
+
+    for (usize index = 0; index < rows.Size(); ++index) {
+        auto target = references.resolve(rows[index].target, references.user);
+        if (!target) {
+            return Result<void>::Failure(target.Error());
+        }
+
+        if (auto classified = writer.Classify(transaction, world.Objects(), world.Access(), index,
+                                              nodes[rows[index].referrer], target.Value());
+            !classified) {
+            return classified;
+        }
+    }
+
+    return writer.WriteStrong(world.Objects(), world.Access(), transaction);
 }
 
 } // namespace
@@ -233,8 +379,8 @@ struct PrefabSpawnAccess {
                                    const AssetLease* lease, Span<const SpawnPrefabParams> params,
                                    Span<PrefabSpawnResult> results, Span<ObjectHandle> nodesOut,
                                    Array<PrefabSpawnedNode>* addedOut, bool failGroupIsError,
-                                   bool placed, usize& chunkDone,
-                                   AssetDiagnostic* failure) noexcept {
+                                   bool placed, usize& chunkDone, AssetDiagnostic* failure,
+                                   const PrefabPlaceReferences* references = nullptr) noexcept {
         chunkDone = 0;
         // spawn 중(hook 안 포함) PrefabWorld 소멸을 막는다(소멸자가 깊이를 본다).
         struct SpawningScope {
@@ -270,6 +416,14 @@ struct PrefabSpawnAccess {
                        "OpenPrefabAssetForEditing",
                        asset.value);
             return SpawnFail<void>(failure, ErrorCode::Unsupported, asset);
+        }
+
+        // 편집 열기 행 채우기(15.29.10절)의 입력 계약이다(placed 하나만 — 해석 전에 본다).
+        const Span<const PrefabCrossReference> placeRows =
+            placed && references != nullptr ? references->rows : Span<const PrefabCrossReference>{};
+        if (auto checked = CheckPlaceRows(placeRows, references, nodeInfo.Size(), asset);
+            !checked) {
+            return SpawnFail<void>(failure, checked.Error(), asset);
         }
 
         // 경로 행마다의 앵커 frame이다(편집기 root 떼기와 같은 함수 — MakePrefabPathAnchorFrame).
@@ -496,6 +650,10 @@ struct PrefabSpawnAccess {
                 }
             }
         } issueLog{applies, asset};
+        // 편집 열기 행 쓰기(15.29.10절 — 편집기 구성이라 Cooked 규칙은 꺼 둔다).
+        PlaceRowIssues rowIssues(allocator, references, nodeInfo, asset);
+        prefab_row_write::RowWriter rowWriter(allocator, false, asset, failure,
+                                              &PlaceRowIssues::Add, &rowIssues);
         prefab_override_apply::OverrideApply* current = nullptr;
         auto failBody = [&](ErrorCode error) noexcept {
             Release(prefabs, slot.Value(), 0);
@@ -555,6 +713,15 @@ struct PrefabSpawnAccess {
                 }
             }
 
+            if (!placeRows.IsEmpty()) {
+                if (auto written =
+                        WritePlaceRows(rowWriter, *references, world, transaction, nodes);
+                    !written) {
+                    (void)transaction.Fail(written.Error());
+                    return failBody(written.Error());
+                }
+            }
+
             if (auto joined = world.PrepareActorCluster(transaction, params[instance].level, nodes);
                 !joined) {
                 (void)transaction.Fail(joined.Error());
@@ -589,6 +756,14 @@ struct PrefabSpawnAccess {
         for (const UniquePtr<WorldBodyStage>& stage : stages) {
             if (auto bound = FinishWorldBodyCommit(*stage); !bound) {
                 return discard(bound.Error());
+            }
+        }
+
+        // 편집 열기 weak 행은 게시된 객체에 쓴다(편입 전 — 실패하면 장부 밖에서 버린다).
+        if (!placeRows.IsEmpty()) {
+            ObjectAccessScope scope(world.Access());
+            if (auto restored = rowWriter.RestoreWeak(world.Objects(), world.Access()); !restored) {
+                return discard(restored.Error());
             }
         }
 
@@ -1430,6 +1605,17 @@ Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId
                 break;
             }
         }
+
+        // 추가 Object 노드의 선언 subobject(집합 항목이 없는 것 — 펼치기 노드
+        // PrefabSubobjectNodeGuid(G, id), Docs/Design/Prefab 15.29.11절)다.
+        if (!known) {
+            auto found = FindAddedSubobject(prefabs.GetWorld(), *record, node, known);
+            if (!found) {
+                return Out::Failure(found.Error());
+            }
+
+            handle = found.Value();
+        }
     }
 
     if (!known || handle.IsNull()) {
@@ -1586,7 +1772,8 @@ SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype
 Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
                                                const SharedPtr<const PrefabArchetype>& archetype,
                                                ObjectHandle level, Span<ObjectHandle> nodes,
-                                               AssetDiagnostic* failure) noexcept {
+                                               AssetDiagnostic* failure,
+                                               const PrefabPlaceReferences* references) noexcept {
     using Out = Result<PrefabSpawnResult>;
     ClearFailure(failure);
     if (!archetype) {
@@ -1619,8 +1806,9 @@ Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
 
     usize done = 0;
     const Span<const SpawnPrefabParams> one(&params, 1);
-    if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, archetype, nullptr, one, results.View(),
-                                                  nodes, nullptr, true, true, done, failure);
+    if (auto made =
+            PrefabSpawnAccess::SpawnChunk(prefabs, archetype, nullptr, one, results.View(), nodes,
+                                          nullptr, true, true, done, failure, references);
         !made) {
         return Out::Failure(made.Error());
     }
