@@ -93,7 +93,7 @@ struct GBufferTexels {
 ROCKS_RENDERER_API bool ShadingModelUsesGBufferD(uint32 shadingModel) noexcept;
 
 // SubsurfaceProfile 표면이 DefaultLit로 바뀌는 opacity 문턱이다(이 값 이하 — UE
-// SSSS_OPACITY_THRESHOLD_EPS, 셰이더 SUBSURFACE_PROFILE_OPACITY_THRESHOLD와 같다).
+// SSSS_OPACITY_THRESHOLD_EPS, 셰이더 SUBSURFACE_PROFILE_OPACITY_EPS와 같다 — static_assert).
 inline constexpr float SubsurfaceProfileOpacityThreshold = 0.1f;
 
 // 표면을 GBuffer가 담는 범위로 맞춘다(셰이더 SurfaceShading.rsh ApplyShadingModelSurfaceRules와

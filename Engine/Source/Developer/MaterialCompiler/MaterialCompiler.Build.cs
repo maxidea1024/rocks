@@ -21,4 +21,8 @@ public sealed class MaterialCompiler : EngineModuleRules
 
     // DeterministicMath gives constant folding the same bytes on every host (floor, truncation and rounding — section 6.5).
     protected override string[] PrivateDependencies => ["ContentHashing", "DeterministicMath"];
+
+    // C++ and HLSL shared shading model definitions (Engine/Shaders/Shared, included as <Shared/ShadingModelDefinitions.h>): the
+    // Substrate export uses the same SubsurfaceProfile opacity threshold as the shader surface rules (Docs/Design/Renderer 32.6.11).
+    protected override IReadOnlyList<string> PrivateIncludeDirectories(BuildContext context) => [context.PathInRoot("Engine/Shaders")];
 }

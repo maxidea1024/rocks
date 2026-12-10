@@ -76,7 +76,7 @@ Vec2 WedgeWithNormal(const AmbientOcclusionReferenceInputs& inputs,
                                 (positions[side].y * depth - viewPosition[1]) * invFovFix[1],
                                 (depth - viewPosition[2]) * invFovFix[2]};
         result[side] =
-            detail::AoSaturate(detail::Dot3(delta, scaledNormal) / detail::Dot3(delta, delta));
+            detail::HlslSaturate(detail::Dot3(delta, scaledNormal) / detail::Dot3(delta, delta));
     }
 
     return Vec2(result[0], result[1]);
@@ -106,13 +106,13 @@ float UpsampleContribution(const AmbientOcclusionPassParameters& parameters,
         const float sampleDepth =
             detail::FetchImage(images.normals, normalTexel.x, normalTexel.y, 3) *
             AmbientOcclusionDepthScale;
-        float weight = detail::AoSaturate(1.0f - math::Abs(sampleDepth - sceneDepth) *
-                                                     AmbientOcclusionUpsampleDepthTweak);
+        float weight = detail::HlslSaturate(1.0f - math::Abs(sampleDepth - sceneDepth) *
+                                                       AmbientOcclusionUpsampleDepthTweak);
         const float normal[3] = {
             detail::FetchImage(images.normals, normalTexel.x, normalTexel.y, 0) * 2.0f - 1.0f,
             detail::FetchImage(images.normals, normalTexel.x, normalTexel.y, 1) * 2.0f - 1.0f,
             detail::FetchImage(images.normals, normalTexel.x, normalTexel.y, 2) * 2.0f - 1.0f};
-        weight *= detail::AoSaturate(detail::Dot3(normal, centerNormal));
+        weight *= detail::HlslSaturate(detail::Dot3(normal, centerNormal));
         accumulated += ao * weight;
         weightSum += weight;
     }
@@ -250,7 +250,7 @@ CenterPixel ComputeCenterPixel(const AmbientOcclusionReferenceInputs& inputs,
 
     if (!parameters.setupAsInput) {
         ao = detail::LerpHlsl(
-            ao, 1.0f, detail::AoSaturate(sceneDepth * parameters.fadeMul + parameters.fadeAdd));
+            ao, 1.0f, detail::HlslSaturate(sceneDepth * parameters.fadeMul + parameters.fadeAdd));
         ao = 1.0f - (1.0f - platform::PlatformMath::Pow(math::Abs(ao), parameters.power)) *
                         parameters.intensity;
     }
@@ -636,8 +636,8 @@ bool ComputeAmbientOcclusionSetupReference(const AmbientOcclusionReferenceInputs
             float average[4] = {AmbientOcclusionWeightEpsilon, AmbientOcclusionWeightEpsilon,
                                 AmbientOcclusionWeightEpsilon, AmbientOcclusionWeightEpsilon};
             for (uint32 tap = 0; tap < 4; ++tap) {
-                const float weight = detail::AoSaturate(1.0f - math::Abs(samples[tap][3] - maxZ) *
-                                                                   parameters.thresholdInverse);
+                const float weight = detail::HlslSaturate(1.0f - math::Abs(samples[tap][3] - maxZ) *
+                                                                     parameters.thresholdInverse);
                 average[0] += samples[tap][0] * weight;
                 average[1] += samples[tap][1] * weight;
                 average[2] += samples[tap][2] * weight;
@@ -718,11 +718,11 @@ bool ComputeAmbientOcclusionPassReference(const AmbientOcclusionReferenceInputs&
                         ReconstructNormal(pixB[2], pixB[3], normalB);
                         ReconstructNormal(pixC[2], pixC[3], normalC);
                         float weightA = 1.0f;
-                        float weightB = detail::AoSaturate(platform::PlatformMath::Pow(
-                            detail::AoSaturate(detail::Dot3(normalA, normalB)),
+                        float weightB = detail::HlslSaturate(platform::PlatformMath::Pow(
+                            detail::HlslSaturate(detail::Dot3(normalA, normalB)),
                             AmbientOcclusionQuadNormalPower));
-                        float weightC = detail::AoSaturate(platform::PlatformMath::Pow(
-                            detail::AoSaturate(detail::Dot3(normalA, normalC)),
+                        float weightC = detail::HlslSaturate(platform::PlatformMath::Pow(
+                            detail::HlslSaturate(detail::Dot3(normalA, normalC)),
                             AmbientOcclusionQuadNormalPower));
                         const float inverse = 1.0f / (weightA + weightB + weightC);
                         weightA *= inverse;

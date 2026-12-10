@@ -222,8 +222,9 @@ void OpenGLShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
     Array<SpirvGlslBinding> glslBindings(allocator);
     Array<SpirvGlslCombined> glslCombined(allocator);
     for (const GlesResourceBinding& entry : bound.gles.bindings) {
-        if (!glslBindings.TryPushBack(SpirvGlslBinding{entry.set, entry.binding, entry.glBinding,
-                                                       StringView(entry.name.CStr())})) {
+        if (!glslBindings.TryPushBack(
+                SpirvGlslBinding{entry.set, entry.binding, entry.glBinding,
+                                 entry.name.IsEmpty() ? nullptr : entry.name.CStr()})) {
             FailShaderJob(result, ShaderWorkerJobStatus::ToolError, "out of memory");
             return;
         }

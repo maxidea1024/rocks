@@ -3,6 +3,7 @@
 #include <MaterialSchema/MaterialTraitEnums.h>
 #include <Platform/Memory.h>
 #include <RenderData/MaterialEnums.h>
+#include <Shared/ShadingModelDefinitions.h>
 
 #include "LoweringContext.h"
 #include "SurfaceShadingModels.h"
@@ -27,7 +28,8 @@ constexpr float ExportMetalF0Range = 0.4f - 0.08f;
 constexpr float ExportF90FresnelShift = 1.2f;
 constexpr float ExportF90RoughnessFade = 2.0f;
 // SSS profile 반경 배율의 하한(UE SSSS_OPACITY_THRESHOLD_EPS — SubsurfaceProfileCommon.ush:32)이다.
-constexpr float ExportProfileThreshold = 0.1f;
+// 셰이더 표면 규칙(ApplyShadingModelSurfaceRules)과 같은 공용 정의다.
+constexpr float ExportProfileThreshold = SUBSURFACE_PROFILE_OPACITY_EPS;
 // 두 slab이 모두 Profile일 때 전경 profile을 고르는 saturate(Mix) 문턱이다(UE Substrate.ush:2947).
 constexpr float HorizontalProfileMixThreshold = 0.5f;
 // 고전 기본값이다(DefaultSurfaceAttributes — SurfaceAttributes.rsh).
