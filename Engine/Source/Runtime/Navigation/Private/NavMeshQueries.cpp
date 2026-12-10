@@ -97,10 +97,12 @@ ResolveFilter(NavMesh::State& state, const NavQueryFilter* filter, const char* q
         return &state.filter;
     }
 
-    switch (navigation::ApplyQueryFilter(state.filter, state.areas, *filter, state.queryFilter)) {
+    switch (navigation::ApplyQueryFilter(state.filter.Costs(), state.areas, *filter,
+                                         state.queryCosts)) {
     case navigation::NavFilterResolution::Default:
         return &state.filter;
     case navigation::NavFilterResolution::Applied:
+        state.queryFilter.Assign(state.queryCosts);
         return &state.queryFilter;
     case navigation::NavFilterResolution::Invalid:
         break;
@@ -152,15 +154,10 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     }
 
     State& state = *state_;
-    const navigation::NavDetourFilter* filter = ResolveFilter(state, query.filter, "FindPath");
-    if (filter == nullptr) {
-        out.result = NavQueryResult::Invalid;
-        return out;
-    }
-
     out.path.navMeshVersion = state.version;
 
-    // 0. 시작점과 끝점이 거의 같으면 끝점 하나짜리 경로다(UE RecastNavMesh.cpp:3870–3884).
+    // 0. 시작점과 끝점이 거의 같으면 끝점 하나짜리 경로다(UE RecastNavMesh.cpp:3870–3884 — filter를
+    //    보기 전이다).
     if ((query.end - query.start).IsNearlyZero(NavSamePointTolerance)) {
         if (!out.path.points.TryPushBack(
                 NavPathPoint{query.end, InvalidNavPolyRef, NavPathPointStart | NavPathPointEnd})) {
@@ -170,6 +167,12 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
         }
 
         out.result = NavQueryResult::Success;
+        return out;
+    }
+
+    const navigation::NavDetourFilter* filter = ResolveFilter(state, query.filter, "FindPath");
+    if (filter == nullptr) {
+        out.result = NavQueryResult::Invalid;
         return out;
     }
 
@@ -286,10 +289,12 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
             state.straightRefs[index], PathPointFlags(state.straightFlags[index])});
     }
 
-    // 경로 비용(3.2절): A* 누적 filter 비용(끝 node — 부분 경로는 가장 가까운 node). 시작·끝이 같은
-    // 다각형이면 A*를 하지 않으므로 직선 거리 × 그 area 이동 비용이다(UE CalcSegmentCostOnPoly).
+    // 경로 비용(3.2절): A* 누적 filter 비용(끝 node — 부분 경로는 가장 가까운 node). corridor가
+    // 다각형 하나면(같은 다각형, 또는 시작 다각형에서 멈춘 부분 경로) 투영한 시작점과 끝점(끝
+    // poly가 없으면 투영하지 않은 끝점)의 직선 거리 × 시작 area 이동 비용이다(UE PostProcessPath
+    // PImplRecastNavMesh.cpp:1547–1551 CalcSegmentCostOnPoly).
     out.path.cost = static_cast<double>(corridorCost);
-    if (startRef == endRef) {
+    if (corridorCount == 1) {
         const dtMeshTile* tile = nullptr;
         const dtPoly* poly = nullptr;
         status = state.mesh->getTileAndPolyByRef(startRef, &tile, &poly);
@@ -299,8 +304,8 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
             return out;
         }
 
-        const double distance = (out.path.points[static_cast<usize>(pointCount - 1)].location -
-                                 out.path.points[0].location)
+        const double distance = (navigation::FromRecastPoint(endPoint, state.origin) -
+                                 navigation::FromRecastPoint(startPoint, state.origin))
                                     .Length();
         out.path.cost = distance * static_cast<double>(filter->TravelCost(poly->getArea()));
     }

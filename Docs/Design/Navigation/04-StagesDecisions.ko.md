@@ -139,6 +139,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 **NV3b filter·질의**
 - World 공개 `NavQueryFilter`·`NavFilterArea`(리플렉션 struct, ids — 3.6절). `NavPathQuery::filter`·`NavigationSystem` 질의 인자 `filter`.
 - `Navigation` 비공개 Rocks Detour filter(ND10 — `Recast.Build.cs` 공개 정의 `DT_VIRTUAL_QUERYFILTER`, `ThirdParty.json` 정의 목록, 비공개 헤더 `#error` 가드), navmesh 기본 filter(빌드 때 표에서), 질의마다 filter 해석(덮어쓰기 없으면 기본 filter를 그대로 쓴다 — 할당 없음, 덮어쓰기는 navmesh의 질의 filter 자리에 기본 filter를 복사해 적용). 측정(Release, 12000 × 12000 cm 바닥·상자 121개, `maxSearchNodes` 8192, 대각 경로 2000회 평균의 다섯 번 최소): 비가상 Detour 기본 filter 87.0 µs → 가상 Rocks filter 90.8 µs(+4%, A* `passFilter`·`getCost` 가상 호출 — 진입 비용·제외 area를 위해 받아들인다).
+- filter 규칙은 Detour 형식 없는 비공개 `NavFilterCosts`(비용·flag·lowest 이력·`ApplyQueryFilter`)이고 `NavDetourFilter`는 Detour 가상 함수에서 그 규칙을 부르는 얇은 층이다(NV3b 리뷰 반영 — 시험이 Detour 헤더 없이 규칙을 직접 본다. Recast는 Navigation 비공개 의존이라 시험 대상에 헤더가 없다). 질의 filter는 navmesh의 `queryCosts`에 적용한 뒤 `queryFilter`에 옮긴다.
 - Rocks.patch: `findPath`가 누적 비용(`float* pathCost`, null 허용)을 돌려준다(끝 node — 부분 경로면 가장 가까운 node의 누적 비용). `NavPath::cost`는 이 값이다(3.2절).
 
 **NV3c 수집·설정**
@@ -155,6 +156,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 표: 기본 area 번호·값, 프로젝트 area 번호 2부터, 61개째 거부, 이름 겹침·기본 이름·빈 이름·음수 비용 거부, pool 없는 project 표 거부(기본 이름 겹침은 pool로 본다 — `ValidateProject`는 이름 문자열을 볼 수 없어 NV3c 설정 검사 훅도 기본 이름 겹침은 못 잡고 subsystem 표 만들기가 Warning으로 거부한다).
 - NV3a 리뷰 반영 시험: X·Y 비대칭 modifier(Recast 축 부호), 두 층 높이 범위(위층만·아래층만), Cylinder·Convex agent 반경 넓힘, 같은 비용이면 나중 modifier, project area flag(4), Null 원기둥 구멍, modifier 있는 병렬 빌드 = 직렬, 거울 scale.z 원기둥. 위 넓힘 한 cell은 span 높이 양자화(ceil·float)로 경계가 흔들려 결정적 시험을 두지 않는다.
 - filter: 비싼 area를 돌아가는 경로(기본 filter) — 이동 비용 덮어쓰기 1이면 가로지른다. 제외 area는 지나지 않는다(다른 길 없으면 부분 경로). 진입 비용이 경로를 바꾼다. include·exclude flag. 모르는 area 이름·NaN 덮어쓰기는 `Invalid`. 투영·raycast·임의 점이 제외 area poly를 쓰지 않는다. 경로 비용: 한 area 경로는 corridor 거리 × 비용, 진입 비용이 더해진다(끝 구간에는 없다), 다각형 하나 경로는 진입 비용 없음, 부분 경로의 누적 비용. 기본 비용 1 미만 area(0.5 도로)에서 heuristic 배율이 적용되고 경로가 그 area를 탄다. 모르는 이름 Warning은 navmesh마다 한 번(로그 수는 시험하지 않는다). 구현 반영: A* 비용은 node(변 중점) 사이 거리라 시험은 꺾이는 점 길이 이상·1.3배 미만으로 본다. heuristic 시험은 가운데 구멍을 위·아래 같은 길이로 돌 수 있을 때 Road(0.5)를 칠한 쪽으로 도는지(양쪽 다)로 본다.
+- NV3b 리뷰 반영 시험: 다각형 하나 바닥의 같은 다각형 경로 비용(REQUIRE로 다각형 하나 보장)과 끝 poly 없는 corridor 하나 부분 경로 비용, 끝점이 진입 비용 area 안인 경로(진입 비용 한 번), 이름 없는 filter 항목 건너뜀, 같은 점 경로는 잘못된 filter도 `Success`, `NavFilterCosts` 단위(lowest 이력 — 덮어쓰기·제외 뒤에도 0.5, 제외 뒤 이동 비용 덮어쓰기가 제외를 품, 제외 항목 진입 비용 무시, 비용 next 없음·같은 area·다른 area, flag). 같은 다각형 경로는 두 점의 투영 polyRef가 같은지로 보장하고(작은 바닥도 다각형이 여럿일 수 있다), 끝 poly 없는 경로는 작은 질의 범위로 만든다. 끝점이 Gate 안인 경로는 같은 navmesh에서 진입 비용만 0으로 덮어쓴 경로와 비교한다(다른 형상은 corridor node 위치가 달라 비용이 어긋난다).
 - 수집·subsystem: 장애물 상자·구·캡슐 Shape가 Obstacle modifier를 낸다(형상 삼각형 없음), `dynamicObstacleArea` 프로젝트 area, 모르는 이름은 빠진다. `NavModifierVolume` 기본은 구멍, Default·바꾸기 없음은 modifier 없음, 바꾸기. 설정 area로 filter 이름 해석. 충돌 없음(NoCollision) 장애물 Shape도 modifier를 낸다. 설정 문맥 pool과 World pool이 다르면 Warning. Sandbox 등록은 그대로. 구현 반영: 원소 모양(90° 돌린 상자 AABB·center 있는 구·반경이 반높이로 줄어드는 캡슐·원기둥·Convex 네 점)과 비유한 크기 거부는 원소 단위로, 충돌 없음은 원소 `collisionEnabled` NoCollision으로 본다. volume은 Default로 되돌리는 바꾸기·모르는 바꾸기 이름·파괴 요청도 본다. 설정 area 시험은 Road volume을 제외한 filter가 다리를 건너지 못하는지(설정 → 표 → 수집 → 빌드 → filter 이름)로 본다. World pool이 없는 경우의 Warning은 시험하지 않는다(시험 World는 설정 문맥 pool을 준다).
 
 ### 4.10 개정 이력
@@ -170,3 +172,4 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 개정 9(2026-12-11): NV3a 리뷰 반영 — 배열 성장은 `TryEnsureCapacity`(제곱 복사 없앰), double Recast 변환 공용(`NavCoordinates.h`), 거울 scale.z 원기둥, pool 없는 project 표 거부, Convex 점 전제, tile 고르기 문장·NV4 메모, NV3c 수집이 빌드 검사 조건을 모두 거름, 시험 보강.
 - 개정 10(2026-12-11): NV3b 구현 반영 — 가상 filter 측정(+4%), 경로 비용은 node(변 중점) 사이 거리, 잘못된 filter 결과 상태, `NavigationSystem` filter 인자 위치, `NavQueryFilter` 할당기 생성자, 시험 기대 정정.
 - 개정 11(2026-12-11): NV3c 구현 반영 — 원소 modifier 공개 함수, transform 합성, 등록 안 된 상자 제외, subsystem `Areas()`·표 실패 시 기본 area, 시험 범위.
+- 개정 12(2026-12-11): NV3b 리뷰 반영 — corridor 하나 경로 비용(UE `PostProcessPath` — 투영 점 사이, 부분 경로 포함), 이름 없는 filter 항목 건너뜀, 같은 점 경로는 filter 앞, lowest 0 주의·NV6 질의 filter 저장소·잘린 경로 비용 메모, 시험 보강.
