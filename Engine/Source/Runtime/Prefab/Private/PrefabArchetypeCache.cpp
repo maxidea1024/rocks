@@ -121,6 +121,14 @@ bool PrefabArchetypeCache::NoteFirstFailure(AssetId asset, AssetDiagnosticCode c
     return true;
 }
 
+void PrefabArchetypeCache::ForgetFailureLog(AssetId asset) noexcept {
+    for (usize index = loggedFailures_.Size(); index > 0; --index) {
+        if (loggedFailures_[index - 1].asset == asset) {
+            (void)loggedFailures_.TryRemoveAt(index - 1);
+        }
+    }
+}
+
 void PrefabArchetypeCache::Forget(AssetId asset) noexcept {
     (void)entries_.Erase(asset.value);
     // 메모 지우기는 순회 중이 아니므로 Busy가 나지 않는다.

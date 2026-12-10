@@ -217,7 +217,19 @@ struct PrefabCrossReference {
 - **공급 구현**: 편집기 `MakeEditorPrefabResolveSources`는 PF5e2 배치 공급과 열기·대표 판정 몸체(`WithEditor`)를 함께 쓴다(배치 공급은 그 visit에서 `GetPrefabArchetype`). 게임 공급은 15.13절 그대로다 — 상주가 아닐 때의 `NotReady` 시험은 게임 조회 길을 바꾸는 PF6c에 둔다.
 - **시험**(`PrefabEditor/Tests/PrefabResolveTests.cpp`, 일곱): `PrefabRevision_ResolvedChangesWithBaseAndNested`(잎 다시 저장·기준 바꾸기·중첩 더하기, 새 캐시와 같은 키), `PrefabChain_CycleRejected`(15.9절 로드 몫 — 중첩 둘·자기 기준·+2 간선 순환), `PrefabChain_LimitsStopIncrementally`(사슬·중첩 16 통과·17 실패·넘는 잎을 열지 않음, +2 간선 16·17, 층마다 사슬), `PrefabChain_MissingBaseAndNested`(없음 셋·타입·형식 위반·뿌리·빈 인자), `PrefabChain_DiagonalReuseStillChecksDepthAndNodes`(배가 사슬 노드 한도 — 완료 표·메모 경로, 메모로 건너뛴 16단을 감싸 깊이 초과, 메모에서 옮긴 의존을 같은 걷기 더 깊은 자리에서 다시 만남), `PrefabRevision_KeyMemoInvalidatedOnSaveAndDiscard`(구성 둘, contentRevision만 바뀐 저장, 의존·자기 Forget, 로그 기록), `PrefabResolve_CollectsEachInputOnce`(마름모 항목 하나씩, 중첩만 prefab 입력 깊은 사본, PF6c 전 거부 둘, 캐시 적중 잎, 기억한 실패).
 
-### 15.15 개정 기록
+### 15.15 PF6b 구현 리뷰 반영(개정 6)
+
+PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다르면 이 절이 맞다.
+
+- **메모 어긋남은 모두 조용하다**: 15.14절의 "있어선 안 되는 어긋남"은 정상 흐름에서 생긴다 — 메모 없는 잎을 다시 저장하고 그 잎을 먼저 중첩한 prefab을 걸면 끝난 잎의 키가 메모와 다르고, 넓게 센 의존을 사용자가 위쪽으로 옮기면 의존이 스택에 있다. 둘 다 Warning 없이 그 메모를 버리고 처음 만남으로 걷는다(정말 순환이면 처음 만남이 판정한다). 메모는 캐시에서 지역 배열로 복사한 뒤 대조·채택한다 — 대조 중 공급 `with`가 캐시를 바꿔도 매달린 참조가 없다.
+- **대조는 공급이 정한다**: `PrefabResolveSources::memoRevisionsMayChange`(기본 참)가 거짓이면 메모 대조를 건너뛴다. 게임 공급은 거짓이다 — 게임에서 prefab 내용은 패키지 Discard로만 바뀌고 그것이 캐시 `Forget`을 부르므로 대조는 spawn마다 의존 수만큼의 `with`일 뿐이다. 거짓이어도 2단계 복사의 contentRevision 대조가 낡은 메모를 잡아 한 번 더 걷는다. 편집기 공급은 참(저장이 `Forget`을 부르지 않는다).
+- **성공은 실패 로그 기록을 지운다**: 걷기가 성공하면 뿌리의 기록(`ForgetFailureLog(root)`)을 지운다 — 고친 뒤 다시 깨지면 다시 Error 로그가 남는다. 15.14절 "닫기 → `Forget`"은 틀렸다(편집기 닫기는 `Forget`을 부르지 않는다) — 이 규칙이 그 몫을 한다.
+- **visit 실패의 asset**: 검증 함수는 진단의 asset을 채우지 않으므로 visit 안 실패면 asset이 빈 경우 그 prefab으로 채운다.
+- **시험**(둘 더해 아홉): `PrefabRevision_KeyMemoDroppedWhenWalkOrderDisagrees`(끝난 잎 키가 메모와 다름 — 새 캐시 키와 같고 메모는 지금 잎으로 다시 남음), `PrefabResolve_StaleMemoWalksAgainOnce`(대조 끈 공급의 2단계 다시 걷기·with 수, 걷는 사이 한 번 바뀌면 성공, 매번 바뀌면 `Busy`). `PrefabChain_MissingBaseAndNested`에 형식 위반 asset과 성공 뒤 로그 기록 지움을 더했다.
+
+### 15.16 개정 기록
+
+- 개정 6(2026-12-10): PF6b 구현 리뷰 반영(15.15절).
 
 - 개정 5(2026-12-10): PF6b 구현·리뷰 반영(15.14절).
 
