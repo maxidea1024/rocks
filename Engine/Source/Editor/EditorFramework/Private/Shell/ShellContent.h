@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Text/ShellTexts.h"
+#include "ProgressWindowView.h"
 #include "ShellLayout.h"
 #include "StatusBarProgressArea.h"
 
@@ -31,6 +32,9 @@ struct ShellContent {
     SharedPtr<ui::TextLabel> statusText;
     // 상태 표시줄 진행 영역이다(28장 STD100 — ShellProgress가 갱신한다).
     SharedPtr<StatusBarProgressArea> progress;
+    // 진행 창 모양이다(StrataStyle Strata.ProgressWindow.* — 28장 STD102, 셸 진행 소비자가 창을 열
+    // 때 쓴다).
+    ProgressWindowStyle progressWindowStyle;
     // 주 창 알림 목록이다(27장 STD92 — root Overlay 맨 위, 입력을 받지 않는다).
     SharedPtr<ui::NotificationList> notifications;
     SharedPtr<ui::Element> root;

@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 71(2026-12-10): PH9e2b2 리뷰 반영(9.9.1절 — per-poly body 결과를 컴포넌트에 되돌리지 않음(`CouplesTransformWithBody`), `ComputePenetration`은 루트 body 경로, weld Warning 한 번, 메시 변경 때 원천 없음 다시 알림, 장면 `deformableOrigin`).
 - 개정 70(2026-12-10): PH9e2b2 완료(9.9.1절 — per-poly 물리 상태, PrimitiveComponent `AllowsWeldToParent`·`SendsTransformToBody` hook, 슬롯 물리 재질 공용 도우미·`perPolySlotMaterials`, 9.8절 per-poly 차이 셋).
 - 개정 69(2026-12-10): PH9e2b1 리뷰 반영(9.9.1절 — 새 deformable 원천을 넣으면 진단, 정점 교체는 자유도 구속·constraint frame을 다시 맞추지 않음, 슬롯 조회표 축소, 시험 보강).
 - 개정 68(2026-12-10): PH9e2b1 완료(9.9.1절 — `BodyShapeElement::deformable`·`DeformableTriangleMesh`, 장면 `ReplaceDeformableVertices`, Release 실행 중 만들기·캐시 밖·처음만 진단, `TriangleMeshReport`, 모두 퇴화한 나눈 메시는 빼고 만듦).

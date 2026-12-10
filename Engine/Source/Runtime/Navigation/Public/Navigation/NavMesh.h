@@ -6,11 +6,11 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Navigation/NavAgentSettings.h>
-#include <Navigation/NavLocation.h>
+#include <World/Navigation/NavLocation.h>
 #include <Navigation/NavMeshGenerationSettings.h>
-#include <Navigation/NavPathQuery.h>
-#include <Navigation/NavPathResult.h>
-#include <Navigation/NavRaycastResult.h>
+#include <World/Navigation/NavPathQuery.h>
+#include <World/Navigation/NavPathResult.h>
+#include <World/Navigation/NavRaycastResult.h>
 
 namespace rocks {
 

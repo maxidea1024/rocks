@@ -772,6 +772,10 @@ void UiWindowSet::SetBackgroundUpdate(Delegate<bool()>&& update) noexcept {
     backgroundUpdate_ = Move(update);
 }
 
+void UiWindowSet::SetFrameUpdate(Delegate<void()>&& update) noexcept {
+    frameUpdate_ = Move(update);
+}
+
 void UiWindowSet::SetOsFileDragEnabled(bool enabled) noexcept {
     osFileDragEnabled_ = enabled;
 }
@@ -950,6 +954,8 @@ Result<bool> UiWindowSet::Step() noexcept {
 
     // 비동기 작업의 완료를 이번 바퀴에 반영한다(33.13절 — 남은 작업이 있으면 Run이 짧게 기다린다).
     backgroundPending_ = backgroundUpdate_.IsBound() && backgroundUpdate_.Execute();
+    // 창 집합을 바꿔도 되는 자리다(33.16절 — 아직 창을 돌지 않는다).
+    frameUpdate_.ExecuteIfBound();
     bool painted = false;
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();

@@ -150,16 +150,22 @@ bool SkeletalMeshComponent::AllowsWeldToParent() noexcept {
     }
 
     // UE는 weld한다. Rocks는 deformable 형상 교체가 부분 형상이 돼야 해서 미룬다(9.8절 차이).
-    LogContextScope context("World", GetWorld().Name());
-    Log::Warning(LogSkeletalPerPolyPhysics,
-                 "Skeletal mesh component #{Slot} uses per-poly collision and does not weld to its "
-                 "parent; it keeps its own body ({Code})",
-                 Handle().slot, DiagPerPolyWeldUnsupported);
+    // 다시 만들 때마다 weld를 시도하므로 컴포넌트마다 한 번 알린다.
+    if (!perPolyWeldReported_) {
+        perPolyWeldReported_ = true;
+        LogContextScope context("World", GetWorld().Name());
+        Log::Warning(LogSkeletalPerPolyPhysics,
+                     "Skeletal mesh component #{Slot} uses per-poly collision and does not weld to "
+                     "its parent; it keeps its own body ({Code})",
+                     Handle().slot, DiagPerPolyWeldUnsupported);
+    }
+
     return false;
 }
 
-bool SkeletalMeshComponent::SendsTransformToBody() const noexcept {
-    // per-poly body는 애니메이션 갱신 자리만 옮긴다(UE SkipPhysicsUpdate — PH9e2c).
+bool SkeletalMeshComponent::CouplesTransformWithBody() const noexcept {
+    // per-poly body는 애니메이션 갱신 자리만 옮기고(UE SkipPhysicsUpdate — PH9e2c), 그 결과는
+    // 컴포넌트에 되돌리지 않는다(UE SyncComponentToRBPhysics — GetBodyInstance null).
     return !EnablesPerPolyCollision();
 }
 

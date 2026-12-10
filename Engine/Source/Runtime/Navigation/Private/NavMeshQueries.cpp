@@ -109,7 +109,7 @@ uint8 PathPointFlags(unsigned char detourFlags) noexcept {
 } // namespace
 
 NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
-    NavPathResult out;
+    NavPathResult out(NavigationAllocator());
     if (!navigation::IsFiniteVector(query.start) || !navigation::IsFiniteVector(query.end) ||
         !(query.costLimit >= 0.0) ||
         (query.queryExtent.HasValue() && !navigation::IsValidExtent(query.queryExtent.Value()))) {

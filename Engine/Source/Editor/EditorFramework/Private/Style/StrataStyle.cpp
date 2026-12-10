@@ -12,6 +12,11 @@ constexpr Vec4 StatusBarPaddingValue{8, 3, 8, 3};
 constexpr float StatusBarProgressWidthValue = 300.0f;
 constexpr float StatusBarProgressBarHeightValue = 8.0f;
 constexpr float StatusBarProgressSpacingValue = 4.0f;
+// 진행 창 치수(논리 픽셀 — UE SSlowTaskWidget 값, 28장 STD102)다.
+constexpr float ProgressWindowWidthValue = 600.0f;
+constexpr Vec4 ProgressWindowPaddingValue{24, 24, 24, 24};
+constexpr float ProgressWindowMainBarHeightValue = 12.0f;
+constexpr float ProgressWindowSecondaryBarHeightValue = 3.0f;
 // 빈 패널 안내 글자 여백이다.
 constexpr Vec4 PanelHintPaddingValue{12, 12, 12, 12};
 
@@ -45,6 +50,34 @@ Result<void> AddStrataStyles(ui::StyleSet& styles) noexcept {
 
     if (auto set =
             styles.Set(StrataStyleKeys::StatusBarProgressSpacing, StatusBarProgressSpacingValue);
+        !set) {
+        return set;
+    }
+
+    if (auto set = styles.Set(StrataStyleKeys::ProgressWindowBackground,
+                              ui::StyleBrush::Color(ui::ThemeSlot::Header));
+        !set) {
+        return set;
+    }
+
+    if (auto set = styles.Set(StrataStyleKeys::ProgressWindowWidth, ProgressWindowWidthValue);
+        !set) {
+        return set;
+    }
+
+    if (auto set = styles.Set(StrataStyleKeys::ProgressWindowPadding, ProgressWindowPaddingValue);
+        !set) {
+        return set;
+    }
+
+    if (auto set = styles.Set(StrataStyleKeys::ProgressWindowMainBarHeight,
+                              ProgressWindowMainBarHeightValue);
+        !set) {
+        return set;
+    }
+
+    if (auto set = styles.Set(StrataStyleKeys::ProgressWindowSecondaryBarHeight,
+                              ProgressWindowSecondaryBarHeightValue);
         !set) {
         return set;
     }

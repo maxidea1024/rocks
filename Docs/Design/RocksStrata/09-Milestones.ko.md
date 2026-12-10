@@ -13,7 +13,7 @@
 | ST2 | 도구 부품 분리: `ToolElements` 신설과 이동 | 조율 | 전부(시점 합의 뒤) | SP-UI0 |
 | ST3 | Strata 뼈대: Editor 타깃, 호스트, `EditorFramework` 셸, 부트·종료 | 가능 | 전부 | SP-B2(D3D backend는 검증하며 진행), SP-AS4·SP-AP4(이 단계에서 정함) |
 | ST4 | 편집 기반: `EditorBackend` Transaction·선택·명령·문서 | 일부 가능 | ST4a 스펙, ST4b 값 변경 Transaction, ST4e 중 에셋 문서 | SP-WD1(c·d), SP-AS2(e의 World 문서), SP-NG1(f) |
-| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장), ST5f 진행 표시·Element Tree(ST5f1·ST5f2 끝 — 28장) | SP-AP3(ST5f 진행 표시) |
+| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장), ST5f 진행 표시·Element Tree(ST5f1–ST5f3 끝 — 28장) | SP-AP3(ST5f 진행 표시) |
 | ST6 | Inspector | 대기 | — | SP-UI6·SP-RF3·SP-WD2, ST4b |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 대기 | — | SP-B3·SP-B4 |
 | ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
@@ -172,3 +172,4 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST5e3 | 완료 — DesktopDialogs `ShowSaveFileDialog`·`ShowOpenDirectoryDialog`(Windows IFileSaveDialog·FOS_PICKFOLDERS, 그 밖 Unsupported + Warning), 열기 대화상자와 공용 Windows 도우미로 정리, 인자 검사 공용 — EngineTests `SaveFileDialog_*` 2(잘못된 필터·폴더 든 이름은 열지 않고 InvalidArgument), 대화상자는 사람 확인 | 27장 |
 | ST5f1 | 완료 — Strata 호스트가 진행 hub를 켬(시작 화면 앞·셸 뒤 끔), 셸 `ShellProgress`가 프레임마다 스냅샷을 당겨 상태 표시줄 진행 영역(최상위 Background 작업이 3초를 넘기면 글 "+N more"·평균 막대, 모두 불확정이면 marquee)과 실패 알림(Failed·Abandoned — 남는 Fail 알림, Show Log·Dismiss)을 맞춤 — EditorTests `ProgressDisplayModel_*` 6, self-test(진짜 hub 작업 추적·실패 알림 하나·영역 글·막대, StatusBarProgress.ppm 캡처), snapshot 같음 | 28장 |
 | ST5f2 | 완료 — 상태 표시줄 진행 영역을 누르면 위쪽에 펼침 목록(메뉴 바탕, 최상위 Background 작업마다 제목·문구·막대·Cancel)이 열리고, Cancel은 hub 취소 요청 뒤 꺼짐, 작업이 없으면 닫힘 — EditorTests `ProgressDisplayModel_*` 7, self-test(목록 줄·Cancel → token 취소·단추 꺼짐·Cancelled 뒤 닫힘·알림 없음, StatusBarProgressList.ppm 캡처) | 28장 |
+| ST5f3 | 완료 — 최상위 Blocking 작업이 자기 modal 지연을 넘기면 주 창 위 모달 진행 창(UE SSlowTaskWidget — 폭 600, 주 글·백분율·주 막대, 첫 하위 작업 보조 글·막대, Cancel)이 열리고 작업이 끝나면 닫힘, 창 여닫기는 UiToolkit 프레임 갱신 hook(33.16절)에서 — EditorTests `ProgressDisplayModel_*` 9, UiWindowHost 시험(프레임 갱신), self-test(진행 창 열림·Cancel → token 취소·단추 꺼짐·Cancelled 뒤 닫힘·알림 없음, ProgressWindow.ppm 캡처) | 28장 |

@@ -187,6 +187,21 @@ Result<void> World::SetPhysicsScene(PhysicsScene* scene) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> World::SetNavigationSystem(NavigationSystem* system) noexcept {
+    // 물리 장면 접점과 같은 규칙이다(Docs/Design/Navigation 4.6절 NV2a — 진행 중에 바뀌면 질의가
+    // 다른 navmesh를 본다).
+    if (state_ != WorldState::Initialized && state_ != WorldState::TearingDown) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (system != nullptr && navigationSystem_ != nullptr && navigationSystem_ != system) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    navigationSystem_ = system;
+    return Result<void>::Success();
+}
+
 Result<void> World::SetBodyMaterialResolver(BodyMaterialResolver* resolver) noexcept {
     // 물리 장면 접점과 같은 규칙이다(PhysicsModule 7.1.31절 PH7a2 — 진행 중에 바뀌면 요청이 다른
     // 접점에 남는다).
@@ -401,6 +416,7 @@ Result<void> World::Initialize() noexcept {
         persistentLevel_ = {};
         ReleaseCVarScope();
         physicsScene_ = nullptr;
+        navigationSystem_ = nullptr;
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
         outerOpen_ = false;
@@ -770,6 +786,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
 
         // 장면을 소유한 Subsystem이 정리됐으므로 남은 접점은 빌린 포인터일 뿐이다.
         physicsScene_ = nullptr;
+        navigationSystem_ = nullptr;
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
         outerOpen_ = false;

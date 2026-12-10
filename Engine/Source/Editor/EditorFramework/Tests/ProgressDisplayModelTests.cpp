@@ -5,8 +5,8 @@
 
 // 셸 진행 표시 모델 시험이다(Docs/Design/RocksStrata/28-ProgressAndElementTree.ko.md 28.6절 ST5f1):
 // 손으로 만든 스냅샷으로 상태 표시줄 지연·"+N more"·평균 비율·marquee·하위 작업과 Hidden 무시,
-// 실패 끝(Failed·Abandoned만, 최상위만) 알림 목록, 펼침 목록 줄(ST5f2)을 본다. 진짜 hub 연결은 셸
-// self-test가 본다.
+// 실패 끝(Failed·Abandoned만, 최상위만) 알림 목록, 펼침 목록 줄(ST5f2), 진행 창 항목(ST5f3)을 본다.
+// 진짜 hub 연결은 셸 self-test가 본다.
 
 namespace progress_display_model_tests_file {
 
@@ -18,6 +18,8 @@ namespace {
 // 지연을 넘긴 시각과 넘기지 않은 시각이다(작업은 0에 시작한다).
 constexpr uint64 AfterDelay = StatusBarProgressDelayNanoseconds;
 constexpr uint64 BeforeDelay = StatusBarProgressDelayNanoseconds - 1;
+// 진행 창 지연 1초다(나노초).
+constexpr uint64 OneSecond = 1'000'000'000;
 
 struct TaskSpec {
     ProgressTaskId id = NoProgressTask;
@@ -30,6 +32,7 @@ struct TaskSpec {
     bool cancellable = false;
     bool cancelRequested = false;
     StringView taskMessage = {};
+    double modalDelay = DefaultModalProgressDelay;
 };
 
 void AddTask(ProgressSnapshot& snapshot, const TaskSpec& spec) noexcept {
@@ -43,6 +46,7 @@ void AddTask(ProgressSnapshot& snapshot, const TaskSpec& spec) noexcept {
     view.startNanoseconds = spec.start;
     view.cancellable = spec.cancellable;
     view.cancelRequested = spec.cancelRequested;
+    view.modalDelaySeconds = spec.modalDelay;
     if (!spec.taskMessage.IsEmpty()) {
         view.taskMessage = Text::FromValue(spec.taskMessage);
     }
@@ -255,6 +259,99 @@ TEST(ProgressDisplayModel_LostEndForgetsTask) {
     REQUIRE(model.Update(snapshot).IsOk());
     CHECK(model.TrackedCount() == 0);
     CHECK(model.Failures().Size() == 0);
+}
+
+TEST(ProgressDisplayModel_WindowItemsWaitForOwnModalDelay) {
+    SystemAllocator allocator;
+    ProgressDisplayModel model(allocator);
+    ProgressSnapshot snapshot(allocator);
+    // 진행 창은 최상위 Blocking 작업이 자기 지연을 넘긴 뒤다(Background·Hidden·하위 작업은 아님).
+    const auto addTasks = [&snapshot]() noexcept {
+        AddTask(snapshot, {.id = 1,
+                           .title = "Saving",
+                           .presentation = ProgressPresentation::Blocking,
+                           .fraction = 0.25,
+                           .cancellable = true,
+                           .taskMessage = "Saving packages",
+                           .modalDelay = 1.0});
+        AddTask(snapshot, {.id = 2, .title = "Cooking"});
+        AddTask(snapshot, {.id = 3,
+                           .parent = 1,
+                           .title = "Writing",
+                           .presentation = ProgressPresentation::Blocking,
+                           .fraction = 0.5});
+        AddTask(snapshot, {.id = 4,
+                           .parent = 1,
+                           .title = "Second child",
+                           .presentation = ProgressPresentation::Blocking});
+    };
+    Reset(snapshot, OneSecond - 1);
+    addTasks();
+    REQUIRE(model.Update(snapshot).IsOk());
+    CHECK(model.WindowItems().Size() == 0);
+    CHECK(model.HasLiveTasks());
+
+    Reset(snapshot, OneSecond);
+    addTasks();
+    REQUIRE(model.Update(snapshot).IsOk());
+    REQUIRE(model.WindowItems().Size() == 1);
+    const ProgressWindowItem& item = model.WindowItems()[0];
+    CHECK(item.id == 1);
+    CHECK(item.message.SourcePattern() == "Saving packages");
+    CHECK(!item.marquee);
+    CHECK(item.fraction == 0.25f);
+    CHECK(item.cancellable && !item.cancelRequested);
+    // 보조 막대는 시작 순 첫 하위 작업 하나다(UE MaxNumSecondaryBars 1).
+    CHECK(item.hasSecondary);
+    CHECK(item.secondaryMessage.SourcePattern() == "Writing");
+    CHECK(item.secondaryFraction == 0.5f);
+
+    // 한 번 들어간 작업은 시각이 되돌아가도 남는다(깜빡이지 않게).
+    Reset(snapshot, 0);
+    addTasks();
+    REQUIRE(model.Update(snapshot).IsOk());
+    CHECK(model.WindowItems().Size() == 1);
+
+    // 끝나면 빠지고, 같은 id가 다시 와도 지연을 다시 잰다.
+    Reset(snapshot, OneSecond);
+    REQUIRE(model.Update(snapshot).IsOk());
+    CHECK(model.WindowItems().Size() == 0);
+    Reset(snapshot, 0);
+    addTasks();
+    REQUIRE(model.Update(snapshot).IsOk());
+    CHECK(model.WindowItems().Size() == 0);
+}
+
+TEST(ProgressDisplayModel_WindowItemsWithoutDelayOrChild) {
+    SystemAllocator allocator;
+    ProgressDisplayModel model(allocator);
+    ProgressSnapshot snapshot(allocator);
+    // 지연 0(과 음수)은 바로 들어간다. 하위 작업이 없으면 보조 막대가 없다. 취소 요청은 옮겨진다.
+    Reset(snapshot, 0);
+    AddTask(snapshot, {.id = 1,
+                       .title = "Loading",
+                       .presentation = ProgressPresentation::Blocking,
+                       .shape = ProgressShape::Indeterminate,
+                       .cancellable = true,
+                       .cancelRequested = true,
+                       .modalDelay = 0.0});
+    AddTask(snapshot, {.id = 2,
+                       .title = "Building",
+                       .presentation = ProgressPresentation::Blocking,
+                       .start = 0,
+                       .modalDelay = -1.0});
+    REQUIRE(model.Update(snapshot).IsOk());
+    REQUIRE(model.WindowItems().Size() == 2);
+    CHECK(model.WindowItems()[0].id == 1);
+    CHECK(model.WindowItems()[0].marquee);
+    CHECK(model.WindowItems()[0].message.SourcePattern() == "Loading");
+    CHECK(!model.WindowItems()[0].hasSecondary);
+    CHECK(model.WindowItems()[0].cancelRequested);
+    CHECK(model.WindowItems()[1].id == 2);
+    CHECK(!model.WindowItems()[1].cancellable);
+    // 상태 표시줄 줄과 요약에는 들어가지 않는다.
+    CHECK(model.BackgroundTasks().Size() == 0);
+    CHECK(!model.StatusBar().visible);
 }
 
 } // namespace progress_display_model_tests_file

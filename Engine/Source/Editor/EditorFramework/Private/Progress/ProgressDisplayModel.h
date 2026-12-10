@@ -38,6 +38,22 @@ struct BackgroundTaskRow {
     bool cancelRequested = false;
 };
 
+// 진행 창의 한 작업이다(28장 STD102 — 자기 modal 지연을 넘긴 최상위 Blocking 작업, 시작 순).
+struct ProgressWindowItem {
+    ProgressTaskId id = NoProgressTask;
+    // DisplayMessage 복제다(UE SSlowTaskWidget 주 글 — 문구가 없으면 제목).
+    Text message;
+    bool marquee = false;
+    float fraction = 0.0f;
+    // 첫 살아 있는 하위 작업이다(UE MaxNumSecondaryBars 1 — 없으면 hasSecondary 거짓).
+    bool hasSecondary = false;
+    Text secondaryMessage;
+    bool secondaryMarquee = false;
+    float secondaryFraction = 0.0f;
+    bool cancellable = false;
+    bool cancelRequested = false;
+};
+
 // 알림으로 남길 실패 끝이다(28장 STD101).
 struct ProgressFailureNotice {
     Text title;
@@ -64,9 +80,9 @@ public:
     ProgressDisplayModel(const ProgressDisplayModel&) = delete;
     ProgressDisplayModel& operator=(const ProgressDisplayModel&) = delete;
 
-    // snapshot을 반영한다: 사건으로 실패 끝을 모으고 상태 표시줄 요약을 다시 만든다. 사건이
-    // 유실됐으면 Warning이다(실패를 놓쳤을 수 있다). 오류: 할당 실패(그 작업의 실패 알림을 잃을 수
-    // 있다 — Warning을 남긴다, 요약은 그래도 만든다).
+    // snapshot을 반영한다: 사건으로 실패 끝을 모으고 상태 표시줄 요약·진행 창 작업을 다시 만든다.
+    // 사건이 유실됐으면 Warning이다(실패를 놓쳤을 수 있다). 오류: 할당 실패(그 작업의 실패 알림을
+    // 잃을 수 있다 — Warning을 남긴다, 요약은 그래도 만든다).
     Result<void> Update(const ProgressSnapshot& snapshot) noexcept;
 
     const StatusBarProgressSummary& StatusBar() const noexcept {
@@ -76,6 +92,11 @@ public:
     // 살아 있는 최상위 Background 작업 줄이다(시작 순 — 지연과 상관없이 모두).
     Span<const BackgroundTaskRow> BackgroundTasks() const noexcept {
         return {backgroundTasks_.Data(), backgroundTasks_.Size()};
+    }
+
+    // 진행 창 작업이다(시작 순 — 한 번 들어간 작업은 끝날 때까지 남는다). 비면 창을 닫는다.
+    Span<const ProgressWindowItem> WindowItems() const noexcept {
+        return {windowItems_.Data(), windowItems_.Size()};
     }
 
     // 이번 Update에서 끝난 실패다(다음 Update가 비운다).
@@ -106,10 +127,15 @@ private:
     // (끝 사건 유실)을 잊는다.
     Result<void> SyncTracked(const ProgressSnapshot& snapshot) noexcept;
     void SummarizeStatusBar(const ProgressSnapshot& snapshot) noexcept;
+    // 진행 창 작업을 다시 만든다(28.5절 2 — 들어간 작업 표도 살아 있는 항목으로 줄인다).
+    void SummarizeWindow(const ProgressSnapshot& snapshot) noexcept;
 
     Array<TrackedTask> tracked_;
     Array<ProgressFailureNotice> failures_;
     Array<BackgroundTaskRow> backgroundTasks_;
+    Array<ProgressWindowItem> windowItems_;
+    // 진행 창에 들어간 작업이다(지연이 다시 계산돼도 빠지지 않게 — 시작 순).
+    Array<ProgressTaskId> windowEntered_;
     StatusBarProgressSummary statusBar_;
     bool hasLiveTasks_ = false;
 };

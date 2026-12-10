@@ -15,7 +15,7 @@ public sealed class Navigation : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // ObjectRuntime: reflection of the settings structs. CoreTypeBindings: the Vec3d mirror of the query extent.
-    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings"];
+    protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "World"];
 
     // Recast: navigation mesh generation (Recast) and queries (Detour).
     protected override string[] PrivateDependencies => ["Recast"];
