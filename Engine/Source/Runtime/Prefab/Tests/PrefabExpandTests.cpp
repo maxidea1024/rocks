@@ -17,6 +17,7 @@
 #include <World/SoftEntityId.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
+#include <WorldTestFixtures/PrefabOverrideFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SkipFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
@@ -26,11 +27,13 @@
 // PF6c2a): variant 사슬(기준 먼저), variant 추가 노드와 그 선언 subobject, 중첩의 안쪽·바깥
 // override, 두 단 중첩과 중첩 기준 variant, 경로 transform과 spawn 거부, 끝 검사, 펼친 노드 한도,
 // 중첩 추가 Actor·payload Entity 접두, 지운 중첩 노드 SoftEntityId 비움과 진단 귀속, 펼친 뒤
-// Required null, frame 겹침, 기본값 변경 전파, PF6c2b 몫·계약 위반 거부.
+// Required null, frame 겹침, 기본값 변경 전파, PF6c2b 몫·계약 위반 거부, 같은 prefab의 주 층·추가
+// 층 지우기 구분과 경로를 가진 원형의 추가 중첩(15.23절).
 using namespace rocks;
 using world_fixture::NeedyActor;
 using world_fixture::NeedyComponent;
 using world_fixture::PrefabCacheActor;
+using world_fixture::PrefabOverrideActor;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
 using world_fixture::SubobjectActor;
@@ -483,6 +486,21 @@ bool HasResolveIssue(Span<const PrefabArchetypeIssue> issues, AssetId want,
     for (const PrefabArchetypeIssue& issue : issues) {
         if (issue.layer.asset == want && issue.layer.path == path && issue.issue.code == code &&
             issue.issue.kind == kind && issue.issue.entry == entry) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 지운 노드 참조 진단(본문 항목)이 path의 node에 있는지다(같은 path에 둘 이상일 때 노드로 가른다).
+bool HasRemovedReference(Span<const PrefabArchetypeIssue> issues, AssetId want, uint32 path,
+                         Guid node) noexcept {
+    for (const PrefabArchetypeIssue& issue : issues) {
+        if (issue.layer.asset == want && issue.layer.path == path &&
+            issue.issue.code == AssetDiagnosticCode::PrefabReferenceToRemovedNode &&
+            issue.issue.kind == PrefabOverrideEntryKind::Removed &&
+            issue.issue.entry == PrefabOverrideBodyEntry && issue.issue.node == node) {
             return true;
         }
     }
@@ -1033,6 +1051,196 @@ TEST(PrefabResolve_AddedNestedRemovedActorCleared) {
     CHECK(scene.TargetOf(spawned[1]) == Guid{});
 }
 
+// 같은 prefab이 주 층과 추가 중첩 층에 함께 있을 때(15.23절): G 사본의 Actor를 지우면 G 층의 남은
+// Actor 값은 주 층의 같은 Actor로 묶이지 않고 빈다 — G 다시 매기기가 지운 노드를 Derive(G, ·)
+// frame으로 옮기기 때문이다. nested 묶음은 N 다시 매기기가, variant 묶음은 끝 검사가 SoftEntityId를
+// 비운다. 객체 참조(partner)는 G 층 본문 참조 진단(층 번호 1)이 남는다. 진단 path는 G 층 노드의
+// 펼친 경로다.
+TEST(PrefabResolve_SamePrefabMainAndAddedLayerRemoval) {
+    ExpandScene scene(17);
+    REQUIRE(scene.Ready());
+    const ObjectHandle kept = scene.Scored(BaseScore);
+    const ObjectHandle removed = scene.Scored(MiddleScore);
+    const ObjectHandle linked = scene.Author<PrefabOverrideActor>();
+    const Guid keptNode = scene.NodeOf(kept);
+    const Guid removedNode = scene.NodeOf(removed);
+    const Guid linkedNode = scene.NodeOf(linked);
+    REQUIRE(scene.source->With<SaveActor>(
+        kept, [&](SaveActor& value) noexcept { value.target.entity = removedNode; }));
+    REQUIRE(
+        scene.source->With<PrefabOverrideActor>(linked, [&](PrefabOverrideActor& value) noexcept {
+            return scene.source->Objects().SetReference(scene.source->Access(), linked,
+                                                        value.partner, removed);
+        }));
+    const ObjectHandle pairRoots[] = {kept, removed, linked};
+    const Guid layerStep[] = {AddedNestedInner};
+    // Pair 사본을 G 층으로 더 두고 그 사본의 removed만 지우는 집합이다.
+    auto layerSet = [&]() noexcept {
+        SetBuilder set(scene.allocator);
+        CHECK(set.set.removed.TryPushBack(
+            set.ArchetypeAt(Span<const Guid>(layerStep, 1), removedNode)));
+        CHECK(set.AddNested(AddedNestedInner, PairAsset) != 0);
+        return Move(set.set);
+    };
+    auto partnerOf = [&](ObjectHandle actor) noexcept {
+        auto partner = scene.target->With<PrefabOverrideActor>(
+            actor, [](PrefabOverrideActor& value) noexcept { return value.partner.Handle(); });
+        CHECK(partner);
+        return partner ? partner.Value() : ObjectHandle{};
+    };
+
+    // nested 묶음: Outer = Pair 중첩 N(집합이 G 층을 둔다).
+    {
+        auto outerInput = scene.Composite(OuterAsset, 5);
+        PrefabPlacement placement = scene.Nested(NestedFirst, PairAsset);
+        placement.overrides = layerSet();
+        REQUIRE(outerInput->nested.TryPushBack(Move(placement)));
+        InputBuilder builder(scene, OuterAsset);
+        builder.Add(Move(outerInput));
+        builder.Add(scene.PlainInput(pairRoots, PairAsset));
+        PrefabResolveOutput out(scene.allocator);
+        AssetDiagnostic failure;
+        REQUIRE(Resolve(scene, builder, out, failure));
+        const PrefabArchetype& root = *out.root;
+        REQUIRE(root.NodeCount() == 5);
+        const Guid mainPath[] = {NestedFirst};
+        const Guid layerPath[] = {NestedFirst, AddedNestedInner};
+        const Span<const Guid> prefix(mainPath, 1);
+        const Span<const Guid> layer(layerPath, 2);
+        auto mainKept = root.FindNode(prefix, keptNode);
+        auto mainRemoved = root.FindNode(prefix, removedNode);
+        auto mainLinked = root.FindNode(prefix, linkedNode);
+        auto layerKept = root.FindNode(layer, keptNode);
+        auto layerLinked = root.FindNode(layer, linkedNode);
+        REQUIRE(mainKept && mainRemoved && mainLinked && layerKept && layerLinked);
+        CHECK(!root.FindNode(layer, removedNode));
+        CHECK(root.NodeEntity(layerKept.Value()) ==
+              DerivePrefabEntityId(NestedFirst, DerivePrefabEntityId(AddedNestedInner, keptNode)));
+        const uint32 layerRow = root.NodePaths()[layerKept.Value()];
+        CHECK(root.NodePaths()[layerLinked.Value()] == layerRow);
+        CHECK(root.NodePaths()[mainKept.Value()] != layerRow);
+        const Span<const PrefabArchetypeIssue> issues = root.ResolveIssues();
+        CHECK(issues.Size() == 2);
+        CHECK(HasRemovedReference(issues, OuterAsset, layerRow, keptNode));
+        CHECK(HasRemovedReference(issues, OuterAsset, layerRow, linkedNode));
+
+        ObjectHandle spawned[5];
+        auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 5));
+        REQUIRE(made);
+        const Guid instance = made.Value().instanceGuid;
+        CHECK(scene.TargetOf(spawned[mainKept.Value()]) ==
+              DerivePrefabEntityId(instance, DerivePrefabEntityId(NestedFirst, removedNode)));
+        CHECK(partnerOf(spawned[mainLinked.Value()]) == spawned[mainRemoved.Value()]);
+        CHECK(scene.TargetOf(spawned[layerKept.Value()]) == Guid{});
+        CHECK(partnerOf(spawned[layerLinked.Value()]).IsNull());
+    }
+
+    // variant 묶음: B = Pair의 variant(집합이 G 층을 둔다).
+    {
+        auto variantInput = scene.Composite(AssetB, 2);
+        variantInput->base = PairAsset;
+        variantInput->overrides = layerSet();
+        InputBuilder builder(scene, AssetB);
+        builder.Add(Move(variantInput));
+        builder.Add(scene.PlainInput(pairRoots, PairAsset));
+        PrefabResolveOutput out(scene.allocator);
+        AssetDiagnostic failure;
+        REQUIRE(Resolve(scene, builder, out, failure));
+        const PrefabArchetype& root = *out.root;
+        REQUIRE(root.NodeCount() == 5);
+        const Span<const Guid> layer(layerStep, 1);
+        auto mainKept = root.FindNode(keptNode);
+        auto mainRemoved = root.FindNode(removedNode);
+        auto mainLinked = root.FindNode(linkedNode);
+        auto layerKept = root.FindNode(layer, keptNode);
+        auto layerLinked = root.FindNode(layer, linkedNode);
+        REQUIRE(mainKept && mainRemoved && mainLinked && layerKept && layerLinked);
+        CHECK(!root.FindNode(layer, removedNode));
+        const uint32 layerRow = root.NodePaths()[layerKept.Value()];
+        CHECK(layerRow != 0);
+        const Span<const PrefabArchetypeIssue> issues = root.ResolveIssues();
+        CHECK(issues.Size() == 2);
+        CHECK(HasRemovedReference(issues, AssetB, layerRow, keptNode));
+        CHECK(HasRemovedReference(issues, AssetB, layerRow, linkedNode));
+
+        ObjectHandle spawned[5];
+        auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 5));
+        REQUIRE(made);
+        CHECK(scene.TargetOf(spawned[mainKept.Value()]) ==
+              DerivePrefabEntityId(made.Value().instanceGuid, removedNode));
+        CHECK(partnerOf(spawned[mainLinked.Value()]) == spawned[mainRemoved.Value()]);
+        CHECK(scene.TargetOf(spawned[layerKept.Value()]) == Guid{});
+        CHECK(partnerOf(spawned[layerLinked.Value()]).IsNull());
+    }
+}
+
+// 경로를 가진 원형의 추가 중첩(15.23절): Outer의 nested 집합이 Mid(Inner를 M으로 중첩)를 G로 더
+// 둔다. 층 노드 주소는 [N, G, M]이고 주소 Entity는 접두를 끝까지 잇는다. 그 안 값 항목이 적용되고,
+// [G] 층에 없는 노드를 겨눈 값 항목은 고아이며 묶음 주 층 경로로 귀속한다.
+TEST(PrefabResolve_AddedNestedLayerWithInnerPath) {
+    ExpandScene scene(18);
+    REQUIRE(scene.Ready());
+    const ObjectHandle leaf = scene.Scored(BaseScore);
+    const Guid leafNode = scene.NodeOf(leaf);
+    const ObjectHandle innerRoots[] = {leaf};
+    auto record = scene.Record(scene.Scored(TopScore));
+    REQUIRE(record);
+
+    auto midInput = scene.Composite(MidAsset, 6);
+    REQUIRE(midInput->nested.TryPushBack(scene.Nested(NestedInner, InnerAsset)));
+    const Guid deepStep[] = {AddedNestedInner, NestedInner};
+    const Guid layerStep[] = {AddedNestedInner};
+    SetBuilder set(scene.allocator);
+    const uint32 deep = set.ArchetypeAt(Span<const Guid>(deepStep, 2), leafNode);
+    const uint32 vanished = set.ArchetypeAt(Span<const Guid>(layerStep, 1), VanishedNode);
+    REQUIRE(set.AddNested(AddedNestedInner, MidAsset) != 0);
+    set.ValueFrom(record.Value().View(), deep, FieldOf<SaveActor>("score"));
+    set.ValueFrom(record.Value().View(), vanished, FieldOf<SaveActor>("score"));
+    set.Version(VersionOf<SaveActor>());
+    set.Sort();
+    auto outerInput = scene.Composite(OuterAsset, 5);
+    PrefabPlacement placement = scene.Nested(NestedFirst, InnerAsset);
+    placement.overrides = Move(set.set);
+    REQUIRE(outerInput->nested.TryPushBack(Move(placement)));
+
+    InputBuilder builder(scene, OuterAsset);
+    builder.Add(Move(outerInput));
+    builder.Add(Move(midInput));
+    builder.Add(scene.PlainInput(innerRoots, InnerAsset));
+    PrefabResolveOutput out(scene.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(Resolve(scene, builder, out, failure));
+    const PrefabArchetype& root = *out.root;
+    REQUIRE(root.NodeCount() == 2);
+    const Guid fullPath[] = {NestedFirst, AddedNestedInner, NestedInner};
+    const Span<const Guid> full(fullPath, 3);
+    CHECK(root.NodeEntity(0) == DerivePrefabEntityId(NestedFirst, leafNode));
+    CHECK(root.NodeEntity(1) == DerivePrefabAddressEntity(full, leafNode));
+    CHECK(root.NodeEntity(1) ==
+          DerivePrefabEntityId(
+              NestedFirst,
+              DerivePrefabEntityId(AddedNestedInner, DerivePrefabEntityId(NestedInner, leafNode))));
+    auto found = root.FindNode(full, leafNode);
+    CHECK(found && found.Value() == 1);
+    const PrefabArchetypePath& row = root.Paths()[root.NodePaths()[1]];
+    REQUIRE(row.path.Size() == 3);
+    CHECK(row.path[0] == NestedFirst && row.path[1] == AddedNestedInner &&
+          row.path[2] == NestedInner);
+    CHECK(row.transforms.Size() == 3);
+    CHECK(root.MaxNestingHeight() == 3);
+    const Span<const PrefabArchetypeIssue> issues = root.ResolveIssues();
+    REQUIRE(issues.Size() == 1);
+    CHECK(HasResolveIssue(issues, OuterAsset, AssetDiagnosticCode::PrefabOverrideOrphaned,
+                          PrefabOverrideEntryKind::Value, 1, root.NodePaths()[0]));
+    CHECK(issues[0].issue.node == VanishedNode);
+
+    ObjectHandle spawned[2];
+    auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 2));
+    REQUIRE(made);
+    CHECK(scene.ScoreOf(spawned[0]) == BaseScore);
+    CHECK(scene.ScoreOf(spawned[1]) == TopScore);
+}
+
 // Cooked 펼치기: Cooked 해석 입력으로 펼쳐 Cooked PrefabWorld에 spawn한 값이 바깥 override다.
 // Cooked의 고아 값 항목은 해석 실패 InvalidArgument다(13.6.4절).
 TEST(PrefabResolve_CookedExpansion) {
@@ -1073,6 +1281,7 @@ TEST(PrefabResolve_CookedExpansion) {
     auto rejected = resolveWith(VanishedNode, orphan, orphanFailure);
     CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
     CHECK(orphanFailure.asset == OuterAsset);
+    CHECK(orphanFailure.code == AssetDiagnosticCode::PrefabOverrideOrphaned);
 }
 
 // 펼친 노드 수가 MaxPrefabNodes를 넘으면 Stage 전에 CapacityExceeded·PrefabNodeLimit다(진단

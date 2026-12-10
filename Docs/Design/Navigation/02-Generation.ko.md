@@ -10,14 +10,13 @@
 
 | 필드 | 기본 | 범위(UE meta) | UE |
 |---|---|---|---|
-| `name` | `Default` | — | `FNavDataConfig::Name` |
 | `radius` | 34 cm | 0–100000 | `AgentRadius` |
 | `height` | 144 cm | 0–100000 | `AgentHeight` |
 | `maxStepHeight` | 35 cm | ≥ 0 | `AgentMaxStepHeight` |
 | `maxSlope` | 44° | 0–89 | `AgentMaxSlope` |
 | `defaultQueryExtent` | (50, 50, 250) cm | 성분 ≥ 0 | `FNavDataConfig::DefaultQueryExtent`(`E/Private/AI/Navigation/NavigationTypes.cpp:96`) |
 
-범위 밖·비유한 값은 빌드가 `InvalidArgument`로 거부한다(UE는 편집기 clamp — 4.4절 차이 2).
+범위 밖·비유한 값은 빌드가 `InvalidArgument`로 거부한다(UE는 편집기 clamp — 4.4절 차이 2). 검사는 `NavAgentSettings::Validate`다. agent 이름(UE `FNavDataConfig::Name`)은 지원 agent 목록과 함께 NV2에서 더한다.
 
 ### 2.2 생성 설정 `NavMeshGenerationSettings`
 
@@ -32,7 +31,7 @@
 | `mergeRegionSize` | 400 cm | ≥ 0 | `MergeRegionSize` |
 | `maxSimplificationError` | 1.3 | ≥ 0 | `MaxSimplificationError` |
 | `partitioning` | `Watershed` | `Watershed`·`Monotone`·`Layers` | `RegionPartitioning`·`LayerPartitioning`(둘 다 기본 Watershed — UE는 layer와 tile cache 두 단계에 따로 쓴다, ND6). UE `ChunkyMonotone`은 UE 고친 몫이라 없다 |
-| `maxSearchNodes` | 2048 | 1–65535(Detour node 번호가 16 bit — UE meta는 없다) | `DefaultMaxSearchNodes`(`RECAST_MAX_SEARCH_NODES`) |
+| `maxSearchNodes` | 2048 | 4–65535(하한: Detour node hash 크기가 maxNodes / 4라 4보다 작으면 hash가 비어 깨진다. 상한: node 번호가 16 bit — UE meta는 없다) | `DefaultMaxSearchNodes`(`RECAST_MAX_SEARCH_NODES`) |
 | `heuristicScale` | 0.999 | ≥ 0.1 | `HeuristicScale`(`RecastNavMesh.h:983` ClampMin 0.1, 상한 없음) |
 | `verticalDeviationFromGroundCompensation` | 0 cm | ≥ 0 | 같은 이름(질의 높이 범위에 더한다 — 3.1절) |
 
@@ -45,15 +44,16 @@
 - `walkableHeight` = ceil(height / ch), `walkableClimb` = ceil(maxStepHeight / ch), `walkableRadius` = ceil(radius / cs).
 - `minRegionArea` = trunc((minRegionArea / cs)²), `mergeRegionArea` = trunc((mergeRegionSize / cs)²).
 - `tileSize`(voxel) = max(trunc(tileSize / cs), 1). 1이면 Warning(UE Error 로그). `borderSize` = walkableRadius + 3(upstream RecastDemo·UE 링크 생성 없을 때).
+- Recast 한도: voxel 값은 double로 먼저 재고 `walkableHeight`·`walkableClimb` > 8191(upstream `RC_SPAN_MAX_HEIGHT` — span 높이 13 bit), tile heightfield 한 변(tileSize voxel + 2·borderSize) > 16381(UE `MaxHeightfieldSize` — `RecastNavMeshGenerator.cpp:96`), 빌드 경계 높이 범위 / ch > 8191이면 `InvalidArgument`(Warning)로 거부한다(int 변환 넘침·위쪽 형상이 소리 없이 잘림 대신 — ND5). UE는 span 높이를 29 bit로 넓혀 쓴다(4.4절 차이 7).
 - maxStepHeight가 maxSlope 경사를 오르기에 낮으면(ceil(cs · tan(maxSlope) / ch) > walkableClimb) Warning(UE Log — 경사에 구멍이 난다).
 
 **tile 격자**: navmesh 원점(1.3절) 기준 Recast x·z 평면의 tileSize·cs 정사각형 격자다. tile (tx, ty)는 Recast x ∈ [tx·w, (tx+1)·w), z ∈ [ty·w, (ty+1)·w)다(w = tileSize voxel × cs). 빌드 경계와 겹치는 tile만 짓는다.
 
 **tile 하나 빌드**(upstream `Sample_TileMesh::buildTileMesh` 순서 — ND6. UE 생성기는 정적 빌드도 heightfield layer를 만들고 tile cache builder로 layer마다 다각형화한다 — `RecastNavMeshGenerator.cpp:3355–3395`·`4171–4324`, 4.4절 차이 5):
 1. tile 경계를 borderSize·cs만큼 넓힌 영역에 heightfield를 만든다(높이 범위는 입력 경계).
-2. 영역과 겹치는 삼각형에 `rcMarkWalkableTriangles`(경사) 뒤 `rcRasterizeTriangles`(병합 문턱 walkableClimb).
+2. 영역과 겹치는 삼각형에 `rcMarkWalkableTriangles`(경사) 뒤 `rcRasterizeTriangles`(병합 문턱 walkableClimb). (NV1은 tile마다 전체 삼각형의 x·z 경계를 훑는다 — O(tile × 삼각형). NV2 수집에서 tile별 삼각형 분배로 바꾼다.) 바로 뒤 경계 거르기(UE `ApplyVoxelFilter` — `RecastNavMeshGenerator.cpp:2282–2356`, `bPerformVoxelFiltering` 기본 참): 빌드 경계를 walkableRadius·cs만큼 모든 축으로 넓힌 상자 밖 span(아래 앞 모서리와 위 뒤 모서리가 모두 밖)을 걸을 수 없게 한다. 넓힌 만큼은 4의 침식이 깎으므로 navmesh 가장자리가 경계에 온다.
 3. 거르기: `rcFilterLowHangingWalkableObstacles`·`rcFilterLedgeSpans`·`rcFilterWalkableLowHeightSpans`.
-4. `rcBuildCompactHeightfield`·`rcErodeWalkableArea`(walkableRadius). (NV3: area modifier `rcMarkConvexPolyArea`.) UE 고친 거르기(`bPerformVoxelFiltering` 참·`LedgeSlopeFilterMode::Recast`·`bMarkLowHeightAreas` 거짓 — `RecastNavMesh.cpp:524–544`)는 upstream 기본 거르기로 대신한다(4.4절 차이 3).
+4. `rcBuildCompactHeightfield`·`rcErodeWalkableArea`(walkableRadius). (NV3: area modifier `rcMarkConvexPolyArea`.) UE 고친 거르기 가운데 ledge 경사 거르기 방식(`LedgeSlopeFilterMode::Recast`)·낮은 높이 area 표시(`bMarkLowHeightAreas` 거짓 — `RecastNavMesh.cpp:524–544`)는 upstream 기본 거르기로 대신한다(4.4절 차이 6). voxel 거르기는 2에서 UE처럼 한다.
 5. 분할: Watershed는 `rcBuildDistanceField` + `rcBuildRegions`, Monotone은 `rcBuildRegionsMonotone`, Layers는 `rcBuildLayerRegions`.
 6. `rcBuildContours`(maxSimplificationError, maxEdgeLen) → `rcBuildPolyMesh`(6) → `rcBuildPolyMeshDetail`.
 7. 다각형이 없으면 tile이 없다(빈 tile — 오류 아님). 있으면 poly area는 그대로(Recast 걸을 수 있음 63 = UE `RECAST_DEFAULT_AREA`), poly flag는 걷기(NV3에서 area별 flag). `dtCreateNavMeshData`(agent 높이·반경·오르기 cm, tile 좌표, BV tree 켬) → `dtNavMesh::addTile`.
@@ -62,7 +62,7 @@
 
 **실패**: 설정 검사 실패는 `InvalidArgument`, Recast 할당 실패는 `OutOfMemory`이고 그 navmesh는 만들지 않는다(조용히 tile을 건너뛰지 않는다). Recast `rcContext` 로그(경고·오류)는 Rocks 로그 범주 `LogNavigation`으로 넘긴다.
 
-**메모리**: `rcAllocSetCustom`·`dtAllocSetCustom`으로 모듈 소유 allocator를 쓴다(쓰는 쪽은 allocator를 넘기지 않는다). 할당 hook은 전역이라 모듈 초기화에서 한 번 꽂는다.
+**메모리**: `rcAllocSetCustom`·`dtAllocSetCustom`으로 Core `LibraryHeap`(C 라이브러리 hook용 공용 프로세스 수명 힙 — 해제가 크기를 받지 않으므로 블록 앞 크기 머리를 그 힙이 둔다)을 쓴다. `NavGeometry`·`NavPath` 배열과 navmesh 내부 상태는 모듈 소유 `NavigationAllocator()`다(쓰는 쪽은 allocator를 넘기지 않는다). 할당·assert hook은 전역이라 처음 지을 때 한 번 건다(지역 정적 초기화 — 모듈 시작 전에 짓는 시험·도구도 같다, 물리 Jolt hook과 같은 방식). assert 실패는 Fatal이다(NDEBUG 구성은 upstream assert가 컴파일되지 않는다).
 
 ### 2.4 수집 입력(NV2)
 
