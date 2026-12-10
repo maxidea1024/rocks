@@ -35,7 +35,9 @@ constexpr double LoadFrameSeconds = 1.0 / 60.0;
 // constraint arm → root. PhysicsHand: body hand(Simulated) 하나. MeshWithPhysics: PhysicsRagdoll을
 // 참조하는 메시. MeshBare: physics asset 없는 메시. PhysicsCookedHull·PhysicsStaleHull·
 // PhysicsCookedCount·PhysicsCookedEmpty: hand body 하나에 정육면체 convex와 쿠킹 hull(9.9.3절 PH9e4
-// — Stale은 형식 libraryPatch가 다르고, Count는 같은 ref 둘, Empty는 빈 ref 하나다).
+// — Stale은 형식 libraryPatch가 다르고, Count는 같은 ref 둘, Empty는 빈 ref 하나다). MeshTwin:
+// PhysicsRagdoll을 참조하는 다른 메시. MeshCookedA·MeshCookedB: PhysicsCookedHull을 참조하는 메시
+// 둘(9.9.3절 PH9e4c — 객체마다 사본 하나).
 constexpr uint64 SkeletonPackage = 51;
 constexpr uint64 PhysicsRagdoll = 52;
 constexpr uint64 PhysicsHand = 53;
@@ -45,7 +47,10 @@ constexpr uint64 PhysicsCookedHull = 56;
 constexpr uint64 PhysicsStaleHull = 57;
 constexpr uint64 PhysicsCookedCount = 58;
 constexpr uint64 PhysicsCookedEmpty = 59;
-constexpr usize PackageCount = 9;
+constexpr uint64 MeshTwin = 60;
+constexpr uint64 MeshCookedA = 61;
+constexpr uint64 MeshCookedB = 62;
+constexpr usize PackageCount = 12;
 // 쿠킹 hull 정육면체 반폭(cm)과 점 수다.
 constexpr double CookedHullHalf = 3.0;
 constexpr usize CookedHullCorners = 8;
@@ -99,6 +104,9 @@ public:
 
 // 시험 동안 Manual LogSystem을 설치하고 PhysicsLoadWarnings를 붙인다(앞 시험이 남긴 기록 알림은
 // 먼저 버린다). Pump로 기록을 sink에 보낸다.
+// 같은 객체의 다른 값 타입 키를 보는 시험 공유 값이다.
+struct OtherObjectShared final : ComponentAssetShared {};
+
 struct PhysicsLoadLogCapture {
     PhysicsLoadLogCapture() noexcept
         : drained(Drain(allocator)), logs(allocator, Config()), installed(logs) {
@@ -334,6 +342,10 @@ struct SkinnedLoadRig {
             return false;
         }
 
+        if (id == PhysicsCookedHull) {
+            cookedPhysics = handle;
+        }
+
         Vec3d corners[CookedHullCorners];
         for (usize corner = 0; corner < CookedHullCorners; ++corner) {
             corners[corner] = Vec3d((corner & 1) != 0 ? CookedHullHalf : -CookedHullHalf,
@@ -400,8 +412,8 @@ struct SkinnedLoadRig {
         return AddFile(id, asset_test::Write(allocator, *source, packages[slot].Handle(), options));
     }
 
-    // 메시 패키지다(스켈레톤 hard 참조, physics면 PhysicsRagdoll hard 참조).
-    bool AddMesh(uint64 id, usize slot, bool withPhysics) noexcept {
+    // 메시 패키지다(스켈레톤 hard 참조, physics가 null이 아니면 그 physics asset hard 참조).
+    bool AddMesh(uint64 id, usize slot, ObjectHandle physics) noexcept {
         const ObjectHandle mesh = NewAsset<SkeletalMesh>(id, slot);
         if (mesh.IsNull()) {
             return false;
@@ -415,10 +427,10 @@ struct SkinnedLoadRig {
                     return false;
                 }
 
-                return !withPhysics || registry
-                                           .SetReference(registry.OwnerAccess(), mesh,
-                                                         value.physicsAsset, ragdollPhysics)
-                                           .IsOk();
+                return physics.IsNull() ||
+                       registry
+                           .SetReference(registry.OwnerAccess(), mesh, value.physicsAsset, physics)
+                           .IsOk();
             });
         return filled && WritePackage(id, slot);
     }
@@ -426,10 +438,12 @@ struct SkinnedLoadRig {
     // 패키지를 쓰고 AssetManager를 시작한다.
     bool StartAssets() noexcept {
         if (!ready || !AddSkeleton() || !AddPhysics(PhysicsRagdoll, 1, ragdollPhysics) ||
-            !AddPhysics(PhysicsHand, 2, handPhysics) || !AddMesh(MeshWithPhysics, 3, true) ||
-            !AddMesh(MeshBare, 4, false) || !AddCookedPhysics(PhysicsCookedHull, 5) ||
-            !AddCookedPhysics(PhysicsStaleHull, 6) || !AddCookedPhysics(PhysicsCookedCount, 7) ||
-            !AddCookedPhysics(PhysicsCookedEmpty, 8)) {
+            !AddPhysics(PhysicsHand, 2, handPhysics) ||
+            !AddMesh(MeshWithPhysics, 3, ragdollPhysics) || !AddMesh(MeshBare, 4, {}) ||
+            !AddCookedPhysics(PhysicsCookedHull, 5) || !AddCookedPhysics(PhysicsStaleHull, 6) ||
+            !AddCookedPhysics(PhysicsCookedCount, 7) || !AddCookedPhysics(PhysicsCookedEmpty, 8) ||
+            !AddMesh(MeshTwin, 9, ragdollPhysics) || !AddMesh(MeshCookedA, 10, cookedPhysics) ||
+            !AddMesh(MeshCookedB, 11, cookedPhysics)) {
             return false;
         }
 
@@ -654,6 +668,7 @@ struct SkinnedLoadRig {
     ObjectHandle skeleton;
     ObjectHandle ragdollPhysics;
     ObjectHandle handPhysics;
+    ObjectHandle cookedPhysics;
     CookedManifest manifest;
     Array<Array<uint8>> files;
     Array<String> paths;
@@ -896,6 +911,16 @@ TEST(SkeletalPhysicsLoad_CookedCountMismatch) {
     CHECK(logs.warnings.cookedCollision == 1u);
     CHECK(!view.physicsPending && view.meshPhysics != nullptr);
     CHECK(view.physics == nullptr && view.bodies == 0);
+    // 9.9.3절 PH9e4c: 실패한 읽기는 넣지 않아 다음 요청이 다시 읽는다(Warning도 다시). 남은
+    // 객체 공유 값은 메시의 PhysicsRagdoll 사본 하나다.
+    CHECK(rig.Loader()->Stats().objectSharedValues == 1u);
+    ObjectHandle otherActor;
+    ObjectHandle other;
+    REQUIRE(rig.Spawn(MeshWithPhysics, PhysicsCookedCount, otherActor, other));
+    REQUIRE(rig.Settle());
+    logs.Pump();
+    CHECK(logs.warnings.cookedCollision == 2u);
+    CHECK(rig.View(other).physics == nullptr);
 }
 
 // 9.9.3절 PH9e4: 쿠킹하지 못한 convex(빈 ref — 처리기 hull 거부)는 쿠킹 형상이 없다. 개발 구성은
@@ -923,6 +948,118 @@ TEST(SkeletalPhysicsLoad_EmptyCookedRef) {
     CHECK(body.deferredConvexes == 0u && logs.warnings.skippedConvexes == 0u);
     CHECK(view.liveBodies == HandBodies);
 #endif
+}
+
+// 9.9.3절 PH9e4c: 같은 physics asset을 hard 참조하는 두 메시는 사본 하나를 나누고, 그 physics
+// asset을 override로 쓴 컴포넌트도 같은 사본이다. 컴포넌트를 모두 없애고 Settle하면 객체 공유 값이
+// 남지 않는다.
+TEST(SkeletalPhysicsLoad_SharedAcrossMeshes) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle actors[3];
+    ObjectHandle components[3];
+    REQUIRE(rig.Spawn(MeshWithPhysics, 0, actors[0], components[0]));
+    REQUIRE(rig.Spawn(MeshTwin, 0, actors[1], components[1]));
+    REQUIRE(rig.Spawn(MeshBare, PhysicsRagdoll, actors[2], components[2]));
+    REQUIRE(rig.Settle());
+    const PhysicsView one = rig.View(components[0]);
+    const PhysicsView twin = rig.View(components[1]);
+    const PhysicsView overridden = rig.View(components[2]);
+    REQUIRE(one.mesh != nullptr && twin.mesh != nullptr && one.mesh != twin.mesh);
+    REQUIRE(one.physics != nullptr);
+    CHECK(twin.physics == one.physics && twin.meshPhysics == one.physics);
+    CHECK(overridden.physics == one.physics && overridden.meshPhysics == nullptr);
+    CHECK(one.bodies == RagdollBodies && twin.bodies == RagdollBodies);
+    CHECK(overridden.bodies == RagdollBodies);
+    CHECK(rig.Loader()->Stats().objectSharedValues == 1u);
+
+    for (const ObjectHandle actor : actors) {
+        REQUIRE(rig.world->DestroyActor(actor));
+    }
+
+    rig.Frames(1);
+    REQUIRE(rig.Settle());
+    CHECK(rig.Loader()->Stats().objectSharedValues == 0u);
+    CHECK(rig.Loader()->Stats().sharedValues == 0u);
+}
+
+// 9.9.3절 PH9e4c: override로 먼저 읽은 사본을 나중에 받은 메시도 쓴다(순서 무관).
+TEST(SkeletalPhysicsLoad_OverrideFirstThenMesh) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle overrideActor;
+    ObjectHandle overridden;
+    REQUIRE(rig.Spawn(MeshBare, PhysicsRagdoll, overrideActor, overridden));
+    REQUIRE(rig.Settle());
+    const PhysicsView first = rig.View(overridden);
+    REQUIRE(first.physics != nullptr && first.meshPhysics == nullptr);
+    CHECK(rig.Loader()->Stats().objectSharedValues == 1u);
+
+    ObjectHandle meshActor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshWithPhysics, 0, meshActor, mesh));
+    REQUIRE(rig.Settle());
+    const PhysicsView second = rig.View(mesh);
+    CHECK(second.physics == first.physics && second.meshPhysics == first.physics);
+    CHECK(second.bodies == RagdollBodies);
+    CHECK(rig.Loader()->Stats().objectSharedValues == 1u);
+}
+
+// 엔진 런타임 33.5절 ERD82: 객체 공유 값은 약하게 쥔다. null 객체·빈 값은 InvalidArgument, 같은
+// 키의 살아 있는 값은 AlreadyExists, 가진 쪽이 놓으면 찾기가 빈 포인터이고 같은 키에 다시 넣는다.
+TEST(SkeletalPhysicsLoad_ObjectSharedRules) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle actor;
+    ObjectHandle component;
+    REQUIRE(rig.Spawn(MeshBare, 0, actor, component));
+    ComponentAssetLoader& loader = *rig.Loader();
+    auto made = SharedPtr<PhysicsAssetShared>::TryMake(rig.allocator, rig.allocator);
+    REQUIRE(made);
+    SharedPtr<PhysicsAssetShared> value = Move(made.Value());
+    CHECK(loader.AddObjectShared(ObjectHandle{}, value).Error() == ErrorCode::InvalidArgument);
+    CHECK(loader.AddObjectShared(actor, SharedPtr<PhysicsAssetShared>{}).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(loader.AddObjectShared(actor, value));
+    CHECK(loader.AddObjectShared(actor, value).Error() == ErrorCode::AlreadyExists);
+    CHECK(loader.FindObjectShared<PhysicsAssetShared>(actor).Get() == value.Get());
+    CHECK(loader.FindObjectShared<PhysicsAssetShared>(component).Get() == nullptr);
+    CHECK(loader.FindObjectShared<OtherObjectShared>(actor).Get() == nullptr);
+    auto other = SharedPtr<OtherObjectShared>::TryMake(rig.allocator);
+    REQUIRE(other);
+    CHECK(loader.AddObjectShared(actor, other.Value()));
+    CHECK(loader.FindObjectShared<OtherObjectShared>(actor).Get() == other.Value().Get());
+    CHECK(loader.FindObjectShared<PhysicsAssetShared>(actor).Get() == value.Get());
+    CHECK(loader.Stats().objectSharedValues == 2u);
+    other.Value().Reset();
+    CHECK(loader.Stats().objectSharedValues == 1u);
+
+    value.Reset();
+    CHECK(loader.FindObjectShared<PhysicsAssetShared>(actor).Get() == nullptr);
+    CHECK(loader.Stats().objectSharedValues == 0u);
+    auto again = SharedPtr<PhysicsAssetShared>::TryMake(rig.allocator, rig.allocator);
+    REQUIRE(again);
+    CHECK(loader.AddObjectShared(actor, again.Value()));
+    CHECK(loader.FindObjectShared<PhysicsAssetShared>(actor).Get() == again.Value().Get());
+}
+
+// 9.9.3절 PH9e4c: 쿠킹 hull physics asset을 두 메시가 쓰면 사본 하나라 장면 공유 형상도 하나다.
+TEST(SkeletalPhysicsLoad_CookedSharedAcrossMeshes) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle firstActor;
+    ObjectHandle first;
+    ObjectHandle secondActor;
+    ObjectHandle second;
+    REQUIRE(rig.Spawn(MeshCookedA, 0, firstActor, first));
+    REQUIRE(rig.Spawn(MeshCookedB, 0, secondActor, second));
+    REQUIRE(rig.Settle());
+    const PhysicsView one = rig.View(first);
+    const PhysicsView two = rig.View(second);
+    REQUIRE(one.mesh != nullptr && two.mesh != nullptr && one.mesh != two.mesh);
+    REQUIRE(one.physics != nullptr && one.physics == two.physics);
+    CHECK(one.liveBodies == HandBodies && two.liveBodies == HandBodies);
+    CHECK(rig.world->GetPhysicsScene()->Stats().sharedShapes == 1u);
 }
 
 } // namespace rocks::test::skeletal_mesh_physics_load_tests_file

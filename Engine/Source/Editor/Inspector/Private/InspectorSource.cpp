@@ -5,11 +5,14 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Text/NamePool.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/FieldValueSame.h>
 #include <Object/PropertyPath.h>
+#include <Object/TypeRegistry.h>
+#include <UiFramework/Layout/Frame.h>
 
 namespace rocks::editor {
 
@@ -18,10 +21,27 @@ namespace {
 // 값 쓰기 Transaction 제목 앞말이다(UE FPropertyValueImpl "Edit {0}" — 29장 STD110).
 constexpr StringView InspectorEditTitlePrefix = "Edit ";
 
+// 비어 있는 값 칸이다(struct 머리 — UE 구조체 머리 행은 값 칸이 비고 자식 행이 값이다).
+Result<SharedPtr<ui::Element>> EmptyValue(Allocator& allocator) noexcept {
+    auto empty = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
+    if (!empty) {
+        return Result<SharedPtr<ui::Element>>::Failure(empty.Error());
+    }
+
+    ui::Brush none;
+    none.mode = ui::BrushMode::None;
+    if (auto cleared = empty.Value()->SetBrush(none); !cleared) {
+        return Result<SharedPtr<ui::Element>>::Failure(cleared.Error());
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success(empty.Value());
+}
+
 } // namespace
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
-    : allocator_(allocator), targets_(allocator), table_(allocator), warnedReads_(allocator) {
+    : allocator_(allocator), warnedKinds_(allocator), targets_(allocator), table_(allocator),
+      warnedReads_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
@@ -346,6 +366,17 @@ Result<CommandResult> InspectorSource::WriteField(uint64 key, const FieldValue& 
         return Result<CommandResult>::Failure(ErrorCode::Busy);
     }
 
+    // 모든 대상이 이미 그 값이면 명령을 부르지 않는다(UE도 값이 바뀔 때만 Transaction을 연다 —
+    // 초점을 잃을 때마다 빈 undo가 쌓이지 않는다).
+    if (!node.Value()->undetermined) {
+        FieldValue current(allocator_);
+        auto read = ReadNode(*node.Value(), current);
+        if (read && read.Value() == InspectorValueState::Single && SameFieldValue(current, value)) {
+            return Result<CommandResult>::Success(
+                CommandResult{.status = CommandStatus::Success, .revision = readRevision_});
+        }
+    }
+
     String title(allocator_);
     if (auto titled = EditTitle(*node.Value(), title); !titled) {
         return Result<CommandResult>::Failure(titled.Error());
@@ -512,9 +543,91 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
 
 Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::PropertyGridItem& item,
                                                                  Allocator& allocator) noexcept {
-    (void)item;
-    (void)allocator;
-    return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::Unsupported);
+    if (editors_ == nullptr) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    }
+
+    const InspectorNode* node = table_.Find(item.key);
+    if (node == nullptr) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    if (node->kind == InspectorNodeKind::Category || node->kind == InspectorNodeKind::Group) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::Unsupported);
+    }
+
+    const InspectorValueFactory factory = editors_->Find(*node->field);
+    if (factory == nullptr) {
+        if (node->kind == InspectorNodeKind::Struct) {
+            return EmptyValue(allocator);
+        }
+
+        // 공장이 없는 종류는 빈 칸으로 두고 종류마다 한 번 알린다(참조·컨테이너는 ST6b3).
+        const auto kind = static_cast<uint32>(node->field->value.kind);
+        auto added = warnedKinds_.Add(kind);
+        if (added && added.Value() == InsertOutcome::Inserted) {
+            Log::Warning(LogInspector,
+                         "The Inspector has no value editor for {Field} (value kind {Kind}); the "
+                         "row shows no value",
+                         node->persistId.View(), kind);
+        }
+
+        return EmptyValue(allocator);
+    }
+
+    const FieldHandle handle(*this, item.key);
+    return factory(
+        InspectorValueArgs{.handle = handle, .item = item, .allocator = allocator, .ui = ui_});
+}
+
+void InspectorSource::SetValueEditors(const InspectorValueEditors* editors,
+                                      InspectorUiContext context) noexcept {
+    editors_ = editors;
+    ui_ = Move(context);
+}
+
+Result<TypeLease> InspectorSource::AcquireEnum(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || node->field == nullptr) {
+        return Result<TypeLease>::Failure(ErrorCode::NotFound);
+    }
+
+    if (node->field->value.kind != ValueKind::Enum) {
+        return Result<TypeLease>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return Registry().Types().AcquireValueType(node->field->value.type, TypeKind::Enum);
+}
+
+Result<Name> InspectorSource::MakeName(uint64 key, StringView text) const noexcept {
+    if (table_.Find(key) == nullptr) {
+        return Result<Name>::Failure(ErrorCode::NotFound);
+    }
+
+    NamePool* names = Registry().Names();
+    if (names == nullptr) {
+        return Result<Name>::Failure(ErrorCode::Unsupported);
+    }
+
+    return names->TryIntern(text);
+}
+
+Result<void> InspectorSource::NameText(uint64 key, Name name, String& out) const noexcept {
+    if (table_.Find(key) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    NamePool* names = Registry().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto lease = names->Acquire(name);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    return out.TryAssign(lease.Value().View());
 }
 
 } // namespace rocks::editor

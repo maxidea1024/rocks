@@ -16,40 +16,29 @@ namespace {
 
 constexpr LogCategory LogPhysicsAssetLoad{"WorldIntegration.PhysicsAssetLoad"};
 
-// 로드 통지에서 공유 사본을 읽는다(에셋 범위 안 — 엔진 런타임 33.4절). 오류: 열기·읽기 오류
-// (ReadPhysicsAssetShared — 다른 클래스면 TypeMismatch), 할당 실패. 공유 값 넣기 실패는 Warning 뒤
-// 읽은 사본을 돌려준다.
+// 로드 통지에서 그 physics asset 객체의 사본을 얻는다(에셋 범위 안 — 엔진 런타임 33.4절, 객체마다
+// 하나 — AcquirePhysicsAssetShared). 오류: 열기·읽기 오류(ReadPhysicsAssetShared — 다른 클래스면
+// TypeMismatch), 할당 실패.
 Result<SharedPtr<const PhysicsAssetShared>>
 ReadSharedPhysicsAsset(const ComponentAssetReady& ready) noexcept {
     using ReadResult = Result<SharedPtr<const PhysicsAssetShared>>;
-    auto made = SharedPtr<PhysicsAssetShared>::TryMake(*ready.allocator, *ready.allocator);
-    if (!made) {
-        return ReadResult::Failure(made.Error());
+    // 이미 있는 사본이면 lease를 열지 않는다.
+    if (SharedPtr<const PhysicsAssetShared> found =
+            ready.loader->FindObjectShared<PhysicsAssetShared>(ready.object)) {
+        return ReadResult::Success(Move(found));
     }
 
-    ErrorCode error = ErrorCode::None;
+    ReadResult result = ReadResult::Failure(ErrorCode::InvalidArgument);
     auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
         ObjectRegistry& registry = ready.manager->Registry();
-        if (auto read =
-                ReadPhysicsAssetShared(registry, registry.OwnerAccess(), object, *made.Value());
-            !read) {
-            error = read.Error();
-        }
+        result = AcquirePhysicsAssetShared(*ready.loader, registry, registry.OwnerAccess(), object,
+                                           *ready.allocator);
     });
     if (!opened) {
-        error = opened.Error();
+        return ReadResult::Failure(opened.Error());
     }
 
-    if (error != ErrorCode::None) {
-        return ReadResult::Failure(error);
-    }
-
-    if (auto added = ready.loader->AddShared(ready, made.Value()); !added) {
-        Log::Warning(LogPhysicsAssetLoad, "Physics asset {Asset} load copy is not shared: {Error}",
-                     ready.asset, ErrorCodeName(added.Error()));
-    }
-
-    return ReadResult::Success(SharedPtr<const PhysicsAssetShared>(Move(made.Value())));
+    return result;
 }
 
 } // namespace
@@ -174,18 +163,16 @@ void SkinnedMeshComponent::RecreatePhysicsForAsset() noexcept {
 }
 
 void SkinnedMeshComponent::OnPhysicsAssetReady(const ComponentAssetReady& ready) noexcept {
-    // 1) 같은 에셋 객체의 공유 사본을 찾고, 없으면 에셋 범위에서 읽어 넣는다(9.3절).
+    // 1) 같은 physics asset 객체의 사본(메시 경로와 공용 — 9.9.3절 PH9e4c)을 찾고, 없으면 에셋
+    // 범위에서 읽어 넣는다(9.3절).
     ErrorCode error = ready.error;
     SharedPtr<const PhysicsAssetShared> shared;
     if (error == ErrorCode::None) {
-        shared = ready.loader->FindShared<PhysicsAssetShared>(ready);
-        if (!shared) {
-            auto read = ReadSharedPhysicsAsset(ready);
-            if (read) {
-                shared = Move(read.Value());
-            } else {
-                error = read.Error();
-            }
+        auto read = ReadSharedPhysicsAsset(ready);
+        if (read) {
+            shared = Move(read.Value());
+        } else {
+            error = read.Error();
         }
     }
 

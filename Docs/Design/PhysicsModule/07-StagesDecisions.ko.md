@@ -89,6 +89,8 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 83(2026-12-11): PH9e4c 리뷰 반영(9.9.3절 — `PhysicsAssetShared` export 타입 키, override 경로는 먼저 찾고 없을 때만 lease 범위, 읽기는 access 무관 전제, 시험 보강). PH9e4 끝.
+- 개정 82(2026-12-11): PH9e4c 설계(9.9.3절 — physics asset 로드 사본을 객체 단위로: loader 객체 공유 값 ERD82(약한 참조), `AcquirePhysicsAssetShared`로 메시·override 경로 통일).
 - 개정 81(2026-12-11): PH9e4b 리뷰 반영(9.9.3절 — 공용 `ConvexBakeUsesIdentity`, 적중·미적중 진단 차이와 시험 빈칸을 한계로 기록).
 - 개정 80(2026-12-11): PH9e4b 설계·완료(9.9.3절 — physics asset 너겟: bucket `physics`, 지역 키는 형식·convex 입력만, 값은 머리와 hull, 적중 경고·손상 적중·verify 규칙).
 - 개정 79(2026-12-11): PH9e4a 리뷰 반영(9.9.3절 — body 수 상한 검사, bulk 실패 로그 중복 제거, 건너뜀 Warning 문구, 로드 시험 셋(형식 불일치 Warning·ref 수 불일치·빈 ref), 7.1.30절 PH6e3c에 정적 메시 재쿠킹 영향).

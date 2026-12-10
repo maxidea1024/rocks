@@ -14,6 +14,8 @@
 #include <World/WorldLog.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PhysicsAssetShared)
+
 // physics asset 로드 사본이다(Docs/Design/PhysicsModule 9.3절).
 namespace rocks {
 
@@ -201,6 +203,33 @@ Result<void> ReadPhysicsAssetShared(ObjectRegistry& registry, const ObjectAccess
 
     return detail::TryCopyValue(out.collisionDisabledPairs, asset.collisionDisabledPairs,
                                 allocator);
+}
+
+Result<SharedPtr<const PhysicsAssetShared>>
+AcquirePhysicsAssetShared(ComponentAssetLoader& loader, ObjectRegistry& registry,
+                          const ObjectAccessContext& access, ObjectHandle object,
+                          Allocator& allocator) noexcept {
+    using AcquireResult = Result<SharedPtr<const PhysicsAssetShared>>;
+    if (SharedPtr<const PhysicsAssetShared> found =
+            loader.FindObjectShared<PhysicsAssetShared>(object)) {
+        return AcquireResult::Success(Move(found));
+    }
+
+    auto made = SharedPtr<PhysicsAssetShared>::TryMake(allocator, allocator);
+    if (!made) {
+        return AcquireResult::Failure(made.Error());
+    }
+
+    if (auto read = ReadPhysicsAssetShared(registry, access, object, *made.Value()); !read) {
+        return AcquireResult::Failure(read.Error());
+    }
+
+    if (auto added = loader.AddObjectShared(object, made.Value()); !added) {
+        Log::Warning(LogPhysicsAssetLoad, "Physics asset {Asset} load copy is not shared: {Error}",
+                     made.Value()->asset, ErrorCodeName(added.Error()));
+    }
+
+    return AcquireResult::Success(SharedPtr<const PhysicsAssetShared>(Move(made.Value())));
 }
 
 } // namespace rocks

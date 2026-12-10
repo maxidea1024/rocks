@@ -17,7 +17,7 @@
 
 `FindPath(const NavPathQuery&) → NavPathResult`(UE `ARecastNavMesh::FindPath`·`FPImplRecastNavMesh::FindPath`).
 
-`NavPathQuery`(UE `FPathFindingQueryData` — `NS/Public/NavigationSystemTypes.h:36–47`): `start`·`end`, `filter`(없으면 기본 filter — NV3), `costLimit`(기본 최대 — UE `TNumericLimits::Max`), `allowPartialPaths`(참), `requireNavigableEndLocation`(참), `queryExtent`(없으면 3.1절).
+`NavPathQuery`(UE `FPathFindingQueryData` — `NS/Public/NavigationSystemTypes.h:36–47`): `start`·`end`, `filter`(`const NavQueryFilter*` — null이면 navmesh 기본 filter, 3.6절), `costLimit`(기본 최대 — UE `TNumericLimits::Max`), `allowPartialPaths`(참), `requireNavigableEndLocation`(참), `queryExtent`(없으면 3.1절).
 
 순서(UE `RecastNavMesh.cpp:3870–3884`, `PImplRecastNavMesh.cpp:1326–1354`·`1465–1504`):
 0. 시작점과 끝점이 거의 같으면(UE `IsNearlyZero` — 성분 1e-4) 끝점 하나짜리 경로로 `Success`다.
@@ -26,7 +26,7 @@
 3. `findPath`(heuristicScale, costLimit) → poly 통로. 끝에 닿지 못하면(Detour `DT_PARTIAL_RESULT`) 부분 경로다. `allowPartialPaths`가 거짓이면 `Fail`. node pool이 모자라면(`DT_OUT_OF_NODES`) 부분 경로이고 결과 표지 `outOfNodes`를 세운다(EIP 19절 — 한도 초과를 명시 결과로).
 4. `findStraightPath`(string pulling — UE 기본 `bWantsStringPulling`) → 경로 점. 부분 경로의 끝점은 마지막 poly 위 끝점에 가장 가까운 점이고(`closestPointOnPoly`), 통로가 poly 하나뿐이면 그 poly 경계 위 가장 가까운 점이다(UE `closestPointOnPolyBoundary` — `PImplRecastNavMesh.cpp:1347–1354`).
 
-`NavPath`: 점 배열 `NavPathPoint{location, polyRef, flags(Start·End·OffMeshLink)}`, `cost`(꺾이는 점 구간마다 거리 × 구간 시작 다각형의 area 비용 — filter `getCost`, NV1 기본 filter면 길이와 같다. area가 섞이면 UE 경로 비용과 다를 수 있어 NV3 area 비용 때 UE 정의로 맞춘다), `Length()`(점 사이 3차원 거리 합), `partial`, 지은 navmesh 판(`navMeshVersion`). 비유한 위치·음수 범위·음수(NaN) 비용 상한은 `Invalid`, 빈 navmesh·Detour 내부 실패는 `Error`(Warning)다. 경로 무효화 통지(UE `FNavigationPath` 관찰자)는 NV6이다.
+`NavPath`: 점 배열 `NavPathPoint{location, polyRef, flags(Start·End·OffMeshLink)}`, `cost`(UE `FNavMeshPath::GetCost` — A* corridor의 누적 비용: 다각형 사이 이동 거리 × area 이동 비용 + area 진입 비용, 끝점 구간 포함. 다각형 하나 경로는 직선 거리 × 그 area 이동 비용 — UE `CalcSegmentCostOnPoly`. 부분 경로는 마지막 다각형까지의 누적 비용. NV1·NV2는 꺾이는 점 구간 식이었다), `Length()`(점 사이 3차원 거리 합), `partial`, 지은 navmesh 판(`navMeshVersion`). 비유한 위치·음수 범위·음수(NaN) 비용 상한은 `Invalid`, 빈 navmesh·Detour 내부 실패는 `Error`(Warning)다. 경로 무효화 통지(UE `FNavigationPath` 관찰자)는 NV6이다.
 
 ### 3.3 점 투영
 
@@ -47,6 +47,11 @@
 
 ### 3.6 area·filter(NV3)
 
-- `NavArea`(UE `UNavArea`): `defaultCost`(1), `fixedAreaEnteringCost`(0), 표시 색, 지원 agent. 기본 area: Null(Recast 0 — 걸을 수 없음), LowHeight(62), Default(63), Obstacle. area 번호 64개(`RECAST_MAX_AREAS`)를 navmesh가 나눠 준다.
-- `NavQueryFilter`(UE `FRecastQueryFilter`): area별 비용·진입 비용 덮어쓰기, 제외 area, 포함·제외 poly flag. 기본 filter는 area 기본 비용이다.
-- area 값·filter 기본값은 NV3 설계에서 UE 줄로 확인한다.
+- area(UE `UNavArea` — `NS/Public/NavAreas/NavArea.h`, `NS/Private/NavAreas/NavArea*.cpp`): `NavAreaDefinition{name, defaultCost(1, 0 이상), fixedAreaEnteringCost(0, 0 이상), drawColor, areaFlags(uint16, 1 — 0이면 걸을 수 없음)}`.
+- 기본 area 넷(값 UE와 같다): Null(번호 0, 비용 FLT_MAX, flag 0, 색 (38, 38, 38, 64)), Obstacle(1, 1000000, flag 1, 색 (127, 51, 0)), LowHeight(62, `BIG_NUMBER` 3.4e38, flag 0, 색 (0, 0, 128)), Default(63, 1, flag 1, 색 (140, 255, 0, 164)). Default·Null 색은 `BaseEngine.ini`(3068–3072), 나머지는 생성자다. 기본 걷기 area는 Default, 기본 장애물 area는 Obstacle이다(UE `SetDefaultWalkableArea`·`SetDefaultObstacleArea` — `NavigationSystem.cpp:966–967`).
+- 프로젝트 area는 `NavigationSettings::areas`에 더한다(UE는 `UNavArea` 하위 클래스 — ND9). 번호는 설정 순서로 2부터 61까지다(UE `GetNewAreaID`는 빈 번호를 차례로 주고 0·62·63을 건너뛴다 — `RecastNavMesh.cpp:1109–1134`). 60개를 넘거나, 이름이 비거나 겹치거나(기본 이름 포함), 비용이 음수·비유한이면 설정 검사 실패다.
+- area 표 `NavAreaTable`(번호 → 정의, 이름 → 번호): 빌드가 받아 navmesh가 사본을 쥔다(기본 filter·filter 이름 해석). 이름 비교는 `Name` 같음(pool domain 포함)이라 프로젝트 area 이름(설정 문맥 Registry pool)·modifier·filter 이름(World·레벨 객체 pool)·기본 area 이름(표를 만들 때 넘긴 pool에 넣는다)이 한 pool이어야 한다. subsystem은 Initialize에서 설정 문맥 pool(`ConfigContext::Names()`)과 World registry pool이 같은지 보고, 다르거나 World pool이 없으면 Warning이다(agent·area 이름이 맞지 않는다 — 엔진은 한 pool을 쓴다).
+- filter `NavQueryFilter`(World 값 형식 — UE `UNavigationQueryFilter`·`FRecastQueryFilter`): `areas`(`NavFilterArea{area, excluded, overrideTravelCost·travelCostOverride, overrideEnteringCost·enteringCostOverride}`), `includeFlags`(0xffff), `excludeFlags`(0).
+- 적용(UE `InitializeFilter` — `NS/Private/NavFilters/NavigationQueryFilter.cpp:58–92`): navmesh 기본 filter(area마다 defaultCost·fixedAreaEnteringCost, Null 제외 — UE `FRecastQueryFilter::Reset`)에서 시작해 차례로 적용한다. 제외는 이동 비용 FLT_MAX, 덮어쓰기는 이동 비용 max(1, 값)·진입 비용 max(0, 값)이다. 같은 area가 여러 번이면 뒤의 것이 이긴다. 모르는 area 이름·비유한 덮어쓰기 값은 질의 `Invalid`다(UE는 모르는 이름을 건너뛴다 — 4.4절 차이 14). Warning은 navmesh마다 한 번이다(AI가 프레임마다 질의한다). 이름 해석은 질의마다 한다(area 수가 적다 — UE는 navdata마다 filter 클래스별 사본을 둔다, `NavigationQueryFilter.cpp:50`).
+- 통과(UE Detour `passInlineFilter` — `Navmesh/Public/Detour/DetourNavMeshQuery.h:109–118`): poly flag & include ≠ 0, flag & exclude = 0, area 이동·진입 비용 < FLT_MAX. 비용(UE `getInlineCost`): 거리 × 현재 poly area 이동 비용 + (다음 poly area가 다르면 그 area 진입 비용). heuristic 배율 = `heuristicScale` × (lowest > 0이면 lowest, 아니면 1)(UE `getModifiedHeuristicScale`). lowest는 UE `lowestAreaCost` 이력 그대로다: 1에서 시작해 filter에 이동 비용을 넣을 때마다(기본 filter의 area 기본 비용, 덮어쓰기, 제외의 FLT_MAX) 최솟값을 남긴다 — 나중에 덮어쓰거나 제외한 area의 낮은 기본 비용도 남는다. 경로 비용·다각형 하나 경로 비용은 Rocks filter 표에서 읽는다(Detour 기본 `getAreaCost` 표와 같게 둔다).
+- 질의 filter 인자: `NavPathQuery::filter`, `ProjectPoint`·`Raycast`·`RandomReachablePointInRadius`의 마지막 인자 `filter`(`const NavQueryFilter*` — null이면 기본 filter, 호출 동안 살아 있어야 한다. UE 질의도 filter를 받는다). `NavigationSystem` 질의도 같은 인자를 넘긴다.
