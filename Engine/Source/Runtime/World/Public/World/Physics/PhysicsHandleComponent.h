@@ -3,6 +3,7 @@
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefs.h>
 #include <World/Component.h>
@@ -20,15 +21,17 @@ struct ConstraintLimits;
 // Docs/Design/EngineRuntime 36.10절, 물리 장면 API는 PhysicsModule 8장).
 // - 잡기: 잡은 지점(location)에 anchor를 만들고, 잡은 body 공간의 그 지점을 anchor에 drive로
 //   끈다. 회전 잡기면 목표 회전도 따른다. 잡자마자 constraint를 만든다(UE는 다음 Tick).
+//   skeletal 메시는 뼈 이름으로 그 뼈의 body를 잡는다(None이면 루트 body).
 // - PrePhysics Tick마다 현재 transform을 목표 쪽으로 보간하고(interpolateTarget) anchor를 옮긴다.
-// - 놓으면 잡은 body를 깨운다. 잡은 body가 지워지면(물리 상태 재생성·파괴) 다음 Tick에 놓는다
+// - 놓으면 잡은 body를 깨운다(뼈를 잡았으면 그 뼈 body — UE는 루트 body만). 잡은 body가
+// 지워지면(물리 상태 재생성·파괴) 다음 Tick에 놓는다
 //   (꺼져 있는 동안은 Tick이 없어 다시 켜지거나 해제될 때까지 놓지 않는다).
 // - Static body도 잡는다(UE와 같다 — 끌리지 않을 뿐이다).
 // - drive 값은 Chaos solver 값 그대로다(UE와 같은 750·200·1500·500).
 //
 // 사용 예:
 //   world.With<PhysicsHandleComponent>(handle, [&](PhysicsHandleComponent& value) {
-//       if (value.GrabComponentAtLocation(crate, hitLocation)) {
+//       if (value.GrabComponentAtLocation(crate, Name(), hitLocation)) {
 //           value.SetTargetLocation(hitLocation + Vec3d(0.0, 0.0, 100.0));   // 1 m 들어 올린다
 //       }
 //   });
@@ -53,22 +56,36 @@ public:
 
     // --- 잡기·놓기 ---
 
-    // component의 body(weld면 weld 루트)를 location에서 잡는다. 회전은 잡지 않는다(UE
-    // GrabComponentAtLocation). 잡고 있던 것은 먼저 놓는다. 잡았으면 참이다. body가 없거나(물리
-    // 상태 없음·장면 없음) anchor·constraint를 만들지 못하면 거짓이다(실패 원인은 Warning 로그).
-    bool GrabComponentAtLocation(ObjectHandle component, const Vec3d& location) noexcept;
+    // component의 body를 location에서 잡는다. 회전은 잡지 않는다(UE GrabComponentAtLocation).
+    // body는 component.GetBodyHandle(bone)이다(UE GetBodyInstance(InBoneName)): skeletal 메시는
+    // 그 뼈의 body(None이면 루트 body), 다른 Primitive는 이름과 상관없이 자기 body(weld면 weld
+    // 루트)다. 잡고 있던 것은 먼저 놓는다. 잡았으면 참이다. body가 없거나(물리 상태 없음·장면
+    // 없음·없는 뼈·body 없는 뼈) anchor·constraint를 만들지 못하면 거짓이다(만들지 못한 원인은
+    // Warning 로그).
+    //
+    // 사용 예:
+    //   value.GrabComponentAtLocation(ragdoll, handBone, hit.location);   // 래그돌 손을 잡는다
+    bool GrabComponentAtLocation(ObjectHandle component, rocks::Name bone,
+                                 const Vec3d& location) noexcept;
 
     // 회전도 잡는다(UE GrabComponentAtLocationWithRotation): 잡은 body는 rotation 기준으로 목표
     // 회전을 따른다(softAngularConstraint면 drive, 아니면 고정).
-    bool GrabComponentAtLocationWithRotation(ObjectHandle component, const Vec3d& location,
+    bool GrabComponentAtLocationWithRotation(ObjectHandle component, rocks::Name bone,
+                                             const Vec3d& location,
                                              const Rotator<double>& rotation) noexcept;
 
-    // 놓는다(UE ReleaseComponent): constraint·anchor를 지우고 잡은 body를 깨운다. 잡지 않았으면
+    // 놓는다(UE ReleaseComponent): constraint·anchor를 지우고 잡은 body를 깨운다(뼈를 잡았으면
+    // 그 뼈 body, 아니면 WakeRigidBody — 36.10절 차이 4항). 잡지 않았으면
     // 아무것도 하지 않는다.
     void ReleaseComponent() noexcept;
 
     // 잡은 컴포넌트다(없으면 null — UE GetGrabbedComponent).
     ObjectHandle GetGrabbedComponent() const noexcept;
+
+    // 잡은 뼈 이름이다(잡지 않았거나 이름 없이 잡았으면 None — UE GrabbedBoneName).
+    rocks::Name GrabbedBoneName() const noexcept {
+        return grabbedBone_;
+    }
 
     // --- 목표 ---
 
@@ -139,8 +156,8 @@ protected:
     void OnUnregister() noexcept override;
 
 private:
-    bool Grab(ObjectHandle component, const Vec3d& location, const Rotator<double>& rotation,
-              bool constrainRotation) noexcept;
+    bool Grab(ObjectHandle component, rocks::Name bone, const Vec3d& location,
+              const Rotator<double>& rotation, bool constrainRotation) noexcept;
     void BuildSettings(ConstraintLimits& limits, ConstraintDrives& drives) const noexcept;
     Result<void> UpdateDriveSettings() noexcept;
     Result<void> ApplyDriveValue(double& field, double value) noexcept;
@@ -175,6 +192,7 @@ private:
 
     // 실행 상태(영속하지 않는다).
     ROCKS_NATIVE() WeakObjectRef<PrimitiveComponent> grabbedComponent_;
+    ROCKS_NATIVE() rocks::Name grabbedBone_;
     ROCKS_NATIVE() PhysicsBodyHandle grabbedBody_;
     ROCKS_NATIVE() PhysicsBodyHandle anchorBody_;
     ROCKS_NATIVE() PhysicsConstraintHandle constraint_;
