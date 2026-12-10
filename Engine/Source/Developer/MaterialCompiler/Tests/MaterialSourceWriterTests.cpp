@@ -317,11 +317,32 @@ TEST(MaterialSourceWriter_Definitions) {
     CHECK(Contains(text, "#define MATERIAL_BLEND_ALPHA_COMPOSITE 1\n"));
     CHECK(Contains(text, "#define MATERIAL_BLEND_OPAQUE 0\n"));
     CHECK(Contains(text, "#define MATERIAL_TWO_SIDED 1\n"));
+    CHECK(Contains(text, "#define MATERIAL_TANGENT_SPACE_NORMAL 1\n"));
     CHECK(Contains(text, "#define MATERIAL_USES_WPO 0\n"));
     CHECK(Contains(text, "#define MATERIAL_OPACITY_MASK_CLIP 0.5\n"));
     // UI·AlphaComposite는 Opacity를 쓴다(기본 1.0).
     CHECK(
         Contains(text, "float EvaluateMaterialOpacity(in MaterialInputs c) {\n    return 1.0;\n}"));
+}
+
+// tangent 공간 노멀 정의(UE MATERIAL_TANGENTSPACENORMAL — Renderer 32.4절 RS9a2)는 traits
+// tangentSpaceNormal만 본다(UE FMaterialResource::IsTangentSpaceNormal). DeferredDecal도 traits를
+// 따른다 — decal의 tangent 공간 Normal 변환은 번역기 규칙이라 정의와 따로다.
+TEST(MaterialSourceWriter_TangentSpaceNormalDefinition) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    MaterialTraitsDesc world = Traits(BlendMode::Opaque);
+    world.tangentSpaceNormal = false;
+    Generated worldGenerated(env.allocator);
+    REQUIRE(Generate(fixture, world, worldGenerated));
+    CHECK(Contains(worldGenerated.source.text.View(), "#define MATERIAL_TANGENT_SPACE_NORMAL 0\n"));
+
+    MaterialTraitsDesc decal = Traits(BlendMode::Translucent, MaterialDomain::DeferredDecal);
+    decal.tangentSpaceNormal = false;
+    Generated decalGenerated(env.allocator);
+    REQUIRE(Generate(fixture, decal, decalGenerated));
+    CHECK(Contains(decalGenerated.source.text.View(), "#define MATERIAL_TANGENT_SPACE_NORMAL 0\n"));
 }
 
 // Double 값은 LWC 표현(tile + offset — 6.9절)으로 생성된다. LWC 표현이 없는 연산(UE IR 전용

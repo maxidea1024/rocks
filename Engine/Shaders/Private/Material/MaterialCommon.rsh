@@ -166,3 +166,22 @@ MATERIAL_COMPONENTWISE_UNARY(MaterialAtanh)
 
 // 번역 결과다(job마다 메모리 텍스트로 연결된다 — 7.2절).
 #include "/Engine/Generated/Material.rsh"
+// 생성 정의 CLEAR_COAT_BOTTOM_NORMAL(ClearCoat 머티리얼만) 뒤라 여기서 기본값 0을 둔다.
+#include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
+
+// ClearCoat 아래 법선(world)이다(Docs/Design/Renderer 32.4절 RS9a2 — UE ShadingModelsMaterial.ush:105–115): custom 출력
+// ClearCoatBottomNormal이 있으면 그 값(tangent 공간 노멀 머티리얼은 tangent → world 변환·정규화, 아니면 원값 —
+// 양면 부호는 곱하지 않는다), 없으면 픽셀 법선이다(UE는 D z·a = 128/255 — 해독이 위 법선이 된다). pass는
+// MeshPassMaterialPixelInputs 뒤(pixelNormal이 채워진 뒤)에 부른다.
+float3 EvaluateMaterialClearCoatBottomNormal(in MaterialInputs c) {
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_CLEARCOATBOTTOMNORMAL0)
+    const float3 normal = EvaluateMaterialCustomOutput_ClearCoatBottomNormal0(c).xyz;
+#if MATERIAL_TANGENT_SPACE_NORMAL
+    return MaterialContextTransformTangentNormalToWorld(c, normal);
+#else
+    return normal;
+#endif
+#else
+    return c.pixelNormal;
+#endif
+}

@@ -7,6 +7,7 @@
 #include <AssetBrowser/AssetBrowserIds.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -108,12 +109,12 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
             AssetBrowserActions::HistoryLabel(allocator_, history.PeekUndo(), true),
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->UndoChange(); }),
              .canExecute = AssetMenuEnabled(idle && history.CanUndo())},
-            ui::KeyChord{.key = input::Key::Z, .control = true});
+            ShortcutOf(GenericUndoCommand));
         menu.AddEntry(
             AssetBrowserActions::HistoryLabel(allocator_, history.PeekRedo(), false),
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RedoChange(); }),
              .canExecute = AssetMenuEnabled(idle && history.CanRedo())},
-            ui::KeyChord{.key = input::Key::Y, .control = true});
+            ShortcutOf(GenericRedoCommand));
         break;
     }
     case AssetBrowserMenuSection::Create:
@@ -144,17 +145,17 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
                       {.execute = Delegate<void()>::CreateLambda(
                            [self, user]() noexcept { self->BeginRename(user); }),
                        .canExecute = AssetMenuEnabled(state.rename)},
-                      ui::KeyChord{.key = input::Key::F2});
+                      ShortcutOf(GenericRenameCommand));
         menu.AddEntry(DuplicateMenuText,
                       {.execute = Delegate<void()>::CreateLambda(
                            [self, user]() noexcept { self->DuplicateSelection(user); }),
                        .canExecute = AssetMenuEnabled(state.duplicate)},
-                      ui::KeyChord{.key = input::Key::D, .control = true});
+                      ShortcutOf(GenericDuplicateCommand));
         menu.AddEntry(DeleteMenuText,
                       {.execute = Delegate<void()>::CreateLambda(
                            [self]() noexcept { self->DeleteSelection(); }),
                        .canExecute = AssetMenuEnabled(state.remove)},
-                      ui::KeyChord{.key = input::Key::Delete});
+                      ShortcutOf(GenericDeleteCommand));
         break;
     }
     case AssetBrowserMenuSection::Reimport: {

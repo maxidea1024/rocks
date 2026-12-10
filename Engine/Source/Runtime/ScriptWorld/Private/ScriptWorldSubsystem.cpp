@@ -2,6 +2,7 @@
 #include "ScriptWorldLog.h"
 
 #include <ScriptWorld/ScriptSession.h>
+#include <ScriptWorld/ScriptWorldContext.generated.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptWorldSubsystem)
@@ -72,6 +73,27 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
     // 창은 정리 단계에서 닫히므로 찾은 session을 둔다.
     session_ = session;
     pendingReported_ = false;
+    // `World` 문맥 객체(19.1절 f1-D3): 레벨 Actor의 Awake·Enable이 맺는 `on World.X` 연결이
+    // 처음부터 원천을 찾도록 자리보다 먼저 둔다.
+    auto made = world.Objects().NewObject<ScriptWorldContext>(world.Access(),
+                                                              ObjectTypeIdOf<ScriptWorldContext>());
+    Result<void> placed = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
+    if (made) {
+        context_ = Move(made.Value());
+        placed = session->Runtime()->Host().SetContext(ScriptContextKind::World, context_.Handle());
+    }
+
+    if (!placed) {
+        Log::Error(LogScriptWorld,
+                   "World {World} could not create its 'World' script context ({Error}); the "
+                   "session stays bound until EndWorld",
+                   world.Name(), ErrorCodeName(placed.Error()));
+        ReleaseContext();
+        session->Runtime()->SetStartObserver(nullptr, nullptr);
+        session_ = nullptr;
+        return placed;
+    }
+
     constexpr EngineStageFunction Functions[] = {&RunInput, &RunFixedResume, &RunResume,
                                                  &RunFrameEnd};
     for (usize index = 0; index < sizeof(ScriptStages) / sizeof(ScriptStages[0]); ++index) {
@@ -85,6 +107,7 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
                        "World {World} could not take a script engine stage ({Error}); the "
                        "session stays bound until EndWorld",
                        world.Name(), ErrorCodeName(staged.Error()));
+            ReleaseContext();
             session->Runtime()->SetStartObserver(nullptr, nullptr);
             session_ = nullptr;
             return staged;
@@ -100,12 +123,42 @@ void ScriptWorldSubsystem::ClearStages(World& world) noexcept {
     }
 }
 
+void ScriptWorldSubsystem::ReleaseContext() noexcept {
+    if (ScriptRuntime* runtime = session_ != nullptr ? session_->Runtime() : nullptr;
+        runtime != nullptr) {
+        // null은 늘 받는다(Registry 검사 없음).
+        static_cast<void>(runtime->Host().SetContext(ScriptContextKind::World, ObjectHandle{}));
+    }
+
+    context_.Reset();
+}
+
+void ScriptWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
+    if (!context_.IsValid()) {
+        return;
+    }
+
+    const ObjectAccessContext access = world.Access();
+    auto borrow = world.Objects().Resolve<ScriptWorldContext>(access, context_.Handle());
+    if (!borrow || !borrow.Value().Get()) {
+        Log::Error(LogScriptWorld,
+                   "World {World} could not reach its 'World' script context to publish "
+                   "GameStarted",
+                   world.Name());
+        return;
+    }
+
+    borrow.Value().Get().Value()->gameStarted.Broadcast(
+        EventContext{world.Objects(), access, context_.Handle()});
+}
+
 void ScriptWorldSubsystem::Deinitialize(World& world) noexcept {
     if (session_ == nullptr) {
         return;
     }
 
     ClearStages(world);
+    ReleaseContext();
     // 뒤의 GC 회수 중 관찰자가 World를 부르지 않게 뗀다(runtime은 EndWorld가 놓는다).
     if (ScriptRuntime* runtime = session_->Runtime(); runtime != nullptr) {
         runtime->SetStartObserver(nullptr, nullptr);

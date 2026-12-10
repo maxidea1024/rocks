@@ -38,6 +38,9 @@ struct ShadingParameters {
     float opacity;
     float customData0;
     float customData1;
+    // ClearCoat 아래 법선(단위 world — 32.4절 RS9a2)이다. CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat에서만 조명이
+    // 읽는다(Deferred는 D 해독 값, Forward+는 ForwardShadingParameters의 float 왕복 값).
+    float3 clearCoatBottomNormal;
 };
 
 bool IsShadingModelSupported(uint shadingModel) {
@@ -85,6 +88,7 @@ ShadingParameters MakeShadingParameters(SurfaceAttributes surface) {
     shading.opacity = surface.opacity;
     shading.customData0 = surface.customData0;
     shading.customData1 = surface.customData1;
+    shading.clearCoatBottomNormal = surface.clearCoatBottomNormal;
     if (surface.shadingModel == ShadingModelUnlit) {
         // Unlit은 조명을 받지 않는다(emissive만).
         shading.diffuseColor = float3(0.0, 0.0, 0.0);

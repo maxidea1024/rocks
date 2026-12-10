@@ -29,6 +29,14 @@ struct MathMirror;
 
 } // namespace script_math
 
+// Sparks 문맥 이름의 종류다(ScriptRuntime 19.1절 f1-D1). 지금은 World뿐이다(Session·Input·Time은
+// EI5, Caller는 네트워크 단계). host의 Context 묶기가 참조 이름으로 종류를 찾고, 종류마다 문맥
+// 객체를 하나 둔다(ScriptHost::SetContext).
+enum class ScriptContextKind : uint8 {
+    World,
+    Count
+};
+
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md — EI2). ObjectRegistry 하나에
 // 묶이고 그 Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든
 // 함수는 Registry 소유 스레드에서만 부른다(SR-D11).
@@ -129,9 +137,17 @@ public:
     // 거부한다)와 expected 0(Object)은 거짓이다.
     bool IsOtherTypeObject(ObjectHandle object, TypeId expected) const noexcept;
 
-    // GetContext가 돌려줄 문맥 객체다(EI3가 ScriptableComponent를 준다). null이면 문맥이 없다
-    // (GetContext가 ContractViolation). 이 Registry의 handle이어야 한다(아니면 WrongContext).
-    Result<void> SetContext(ObjectHandle context) noexcept;
+    // 문맥 이름 kind(`World` 등)가 가리킬 객체를 둔다(19.1절 f1-D2 — ScriptWorld가 World마다 문맥
+    // 객체를 둔다). null이면 비운다: 그 문맥을 읽는 명령은 ContractViolation fault이고(원인 Error는
+    // 종류마다 한 번), 경로 원천(`on World.X`)은 연결이 없다. 이미 맺은 연결은 그대로다(다시 풀 때
+    // 바뀐다). 실패: 이 Registry의 handle이 아님 WrongContext, kind가 Count 이상 InvalidArgument.
+    //
+    // 사용 예:
+    //   (void)runtime.Host().SetContext(ScriptContextKind::World, worldContext);
+    Result<void> SetContext(ScriptContextKind kind, ObjectHandle context) noexcept;
+
+    // 문맥 이름 kind에 둔 객체다(없으면 null).
+    ObjectHandle Context(ScriptContextKind kind) const noexcept;
 
     // World의 파괴 지연 대상인지 묻는 함수다(SparksBinding B12 PendingDestroy — Registry로는 Alive,
     // FunctionReflection FD8). 할당하지 않고 사용자 코드를 부르지 않는 조회여야 한다. EI3가 World로
@@ -426,6 +442,8 @@ private:
         uint32 flags = 0;
         // 진단 로그의 표시 이름이다(모듈 문자열 — 모듈은 runtime보다 오래 산다).
         StringView name;
+        // Context: 문맥 종류(19.1절 f1-D1).
+        ScriptContextKind context = ScriptContextKind::World;
         // NativeFunction: 함수를 찾은 타입의 lease와 그 함수 schema·연산표.
         TypeLease functionOwner;
         const FunctionSchema* function = nullptr;
@@ -734,7 +752,9 @@ private:
     Allocator* allocator_;
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
-    ObjectHandle context_{};
+    // 문맥 종류별 객체와, 비어 있음을 이미 알렸는지다(종류마다 Error 한 번).
+    ObjectHandle contexts_[static_cast<usize>(ScriptContextKind::Count)] = {};
+    bool contextMissingReported_[static_cast<usize>(ScriptContextKind::Count)] = {};
     PendingDestroyQuery pendingQuery_ = nullptr;
     void* pendingContext_ = nullptr;
     LifetimeBundleQuery bundleQuery_ = nullptr;

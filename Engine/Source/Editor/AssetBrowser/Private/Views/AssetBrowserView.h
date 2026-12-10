@@ -3,12 +3,14 @@
 #include "../Model/AssetBrowserModel.h"
 #include "AssetBrowserFileDialogPurpose.h"
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Localization/TextContext.h>
 #include <UiCore/Element.h>
+#include <UiCore/KeyChord.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Lists/ColumnSortMode.h>
 
@@ -22,6 +24,7 @@ namespace rocks::ui {
 
 class Breadcrumb;
 class Button;
+class CommandList;
 class HeaderRow;
 class ListView;
 class MenuAnchor;
@@ -49,6 +52,7 @@ class AssetBrowserImportDialog;
 class AssetBrowserScrollPanel;
 class AssetOpenRegistry;
 class EditorAssetSession;
+class EditorCommands;
 class MenuRegistry;
 enum class AssetBrowserMenuSection : uint8;
 class ShellAssetEvents;
@@ -105,6 +109,18 @@ public:
     // 메뉴가 열리지 않는다(Warning).
     void SetMenus(MenuRegistry* menus) noexcept {
         menus_ = menus;
+    }
+
+    // 범위 명령 목록을 만들 셸 명령 등록부다(셸 PanelContext::commands — 이 부품보다 오래 산다,
+    // Initialize 전에 준다). null이거나 Generic 셋이 없으면 Initialize가 Warning 뒤 목록 없이
+    // 간다(Rename·Duplicate·Delete·Undo·Redo 키가 빠지고 메뉴 단축키 표시가 빈다 — 26장 STD88).
+    void SetCommands(EditorCommands* commands) noexcept {
+        shellCommands_ = commands;
+    }
+
+    // 범위 명령 목록이다(없을 수 있다 — self-test·메뉴 단축키 표시).
+    const ui::CommandList* Commands() const noexcept {
+        return commands_.Get();
     }
 
     // 문맥 메뉴 묶음 하나를 채운다(등록부 동적 묶음이 부른다 — 25장 STD82). 메뉴를 연 항목·
@@ -239,6 +255,13 @@ public:
 
 private:
     Result<void> BuildActions() noexcept;
+    // 범위 명령 목록을 만들어 Generic Rename·Duplicate·Delete·Undo·Redo를 매핑한다(Initialize —
+    // 26.5절 4).
+    Result<void> BuildCommands() noexcept;
+    // 명령을 부른 사용자다(Application::LastInputUser — 화면 트리 밖이면 0).
+    uint32 CommandUser() const noexcept;
+    // 범위 목록 바인딩의 표시 단축키다(목록이 없으면 빈 chord — STD89).
+    ui::KeyChord ShortcutOf(Guid id) const noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
     Result<void> OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept;
     AssetBrowserAssetRow* AssetRowFor(uint64 key) const noexcept;
@@ -359,6 +382,8 @@ private:
     SharedPtr<ui::TextLabel> footer_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
     MenuRegistry* menus_ = nullptr;
+    EditorCommands* shellCommands_ = nullptr;
+    SharedPtr<ui::CommandList> commands_;
     SharedPtr<AssetBrowserDialogPrompter> prompter_;
     SharedPtr<AssetBrowserActions> actions_;
     // 파일 열기 대화상자다(시스템 모달 task가 약하게 잡는다).

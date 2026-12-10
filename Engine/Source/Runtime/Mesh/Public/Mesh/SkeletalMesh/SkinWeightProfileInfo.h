@@ -27,9 +27,10 @@ struct SkinWeightProfileInfo {
         : defaultProfile(allocator), defaultProfileFromLod(allocator) {
     }
 
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() PerPlatformBool defaultProfile;
-    ROCKS_PROPERTY() PerPlatformInt32 defaultProfileFromLod;
+    ROCKS_PROPERTY(Edit, Category = "Skin Weights") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Skin Weights") PerPlatformBool defaultProfile;
+    ROCKS_PROPERTY(Edit, Category = "Skin Weights", DisplayName = "Default Profile from LOD Index")
+    PerPlatformInt32 defaultProfileFromLod;
 };
 
 } // namespace rocks

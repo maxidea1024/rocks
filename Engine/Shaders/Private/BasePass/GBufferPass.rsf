@@ -41,7 +41,9 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     MeshPassClipMask(inputs);
     // shading model별 범위 규칙(UE SetGBufferForShadingModel — Forward+도 같은 값을 쓴다)이다.
-    const SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    // ClearCoat 아래 법선(32.4절 RS9a2 — CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat만 D z·a에 쓴다)이다.
+    surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
@@ -59,7 +61,7 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
     data.shadingModel = surface.shadingModel;
     data.perObjectData = 0.0;
-    data.customData = EncodeGBufferCustomData(surface);
+    data.customData = EncodeGBufferCustomData(surface, inputs.pixelNormal);
     const GBufferTargets targets = EncodeGBuffer(data);
     gbufferA = targets.a;
     gbufferB = targets.b;

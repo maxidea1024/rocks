@@ -23,6 +23,11 @@ struct ReferenceSurface {
     double opacity = 1.0;
     double customData0 = 0.0;
     double customData1 = 0.0;
+    // ClearCoat 아래 법선(32.4절 RS9a2 — 셰이더 CLEAR_COAT_BOTTOM_NORMAL)이다. 켜지면
+    // clearCoatBottomNormal(단위 world 벡터)이 바닥층 BxDF·area 법선이고 normal 인자는 위층
+    // 법선이다. 꺼지면 둘 다 normal이다.
+    bool clearCoatBottomNormalEnabled = false;
+    rocks::Vec3d clearCoatBottomNormal{0.0, 0.0, 1.0};
 };
 
 // 광원 하나의 그림자 항이다(UE SurfaceShadow·TransmissionShadow — 그림자 없는 광원은 surface =
