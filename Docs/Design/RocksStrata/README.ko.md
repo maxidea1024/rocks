@@ -51,3 +51,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [25. 메뉴 등록 `MenuRegistry`와 툴바(ST5c 상세 설계)](25-MenuRegistry.ko.md)
 - [26. 에디터 명령 집합과 단축키 재지정(ST5d 상세 설계)](26-EditorCommands.ko.md)
 - [27. 셸 알림·modal·파일 대화상자(ST5e 상세 설계)](27-NotificationsDialogs.ko.md)
+- [28. 셸 진행 표시·Element Tree(ST5f 상세 설계)](28-ProgressAndElementTree.ko.md)
