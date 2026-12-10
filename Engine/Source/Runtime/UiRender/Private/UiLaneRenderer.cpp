@@ -113,6 +113,9 @@ struct BlurChainPipelines {
     uint32 sourceSlot = graphics::MaxResourceSlots;
 };
 
+// 1x1 R16Float 유리 거리장 더미의 byte 수다(half 하나).
+constexpr usize GlassFieldDummyBytes = 2;
+
 // 흐림 배경·사슬 텍스처의 샘플러다(UE SF_Bilinear clamp — 18.9절 3).
 graphics::SamplerDesc BlurSampler() noexcept {
     graphics::SamplerDesc sampler;
@@ -289,6 +292,9 @@ struct UiLaneRenderer::Pipelines {
     uint32 blurSourceSlot = graphics::MaxResourceSlots;
     // 유리 모양 배열 상수 버퍼 slot이다(43.7절 4).
     uint32 glassShapesSlot = graphics::MaxConstantBufferSlots;
+    // 유리 거리장 페이지 slot과 거리장 모양이 없는 유리가 묶는 1x1 R16Float 더미다(43.8절 6).
+    uint32 glassFieldSlot = graphics::MaxResourceSlots;
+    graphics::TextureHandle glassFieldDummy{};
 
     struct Backdrop {
         graphics::TextureHandle texture{};
@@ -321,6 +327,11 @@ struct UiLaneRenderer::Pipelines {
                 device.Retire(*pipeline);
                 *pipeline = {};
             }
+        }
+
+        if (!glassFieldDummy.IsNull()) {
+            device.Retire(glassFieldDummy);
+            glassFieldDummy = {};
         }
 
         for (Backdrop& backdrop : backdrops) {
@@ -418,6 +429,14 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
     current.backdropSlot = next.backdropSlot;
     current.blurResultSlot = next.blurResultSlot;
     current.blurSourceSlot = next.blurSourceSlot;
+    current.glassShapesSlot = next.glassShapesSlot;
+    current.glassFieldSlot = next.glassFieldSlot;
+    // 거리장 더미는 셰이더와 무관해 옛 것을 그대로 쓰고 새로 만든 것을 놓는다.
+    if (!next.glassFieldDummy.IsNull()) {
+        device.Retire(next.glassFieldDummy);
+        next.glassFieldDummy = {};
+    }
+
     // 머티리얼 파이프라인도 다시 만든다(41.11절 10항 — 실패로 기억한 키도 지운다).
     RetireMaterialPipelines(device);
     // 옛 파이프라인을 Retire한 뒤에 옛 집합의 lease를 놓는다(그 뒤 CollectRetired가 파괴한다).
@@ -557,6 +576,25 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
     }
 
     pipelines.glassShapesSlot = glassShapes.Value();
+    auto glassField = UiPixelTextureSlot(shaders, UiGlassPixelType, UiGlassFieldName);
+    if (!glassField) {
+        return fail(glassField.Error());
+    }
+
+    pipelines.glassFieldSlot = glassField.Value();
+    // 거리장 모양이 없는 유리도 slot에 실제 텍스처를 묶는다(null handle은 흰 텍스처로 대신 묶이며
+    // 장치가 센다). 값 0은 거리 0이지만 어느 모양도 읽지 않는다.
+    graphics::TextureDesc dummy;
+    dummy.width = 1;
+    dummy.height = 1;
+    dummy.format = graphics::PixelFormat::R16Float;
+    const uint8 zero[GlassFieldDummyBytes]{};
+    auto created = device.CreateTexture(dummy, Span<const uint8>(zero, GlassFieldDummyBytes));
+    if (!created) {
+        return fail(created.Error());
+    }
+
+    pipelines.glassFieldDummy = created.Value();
     return Result<void>::Success();
 }
 
@@ -1220,6 +1258,10 @@ Result<void> UiLaneRenderer::AddBatchPass(
                         commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.blurResultSlot,
                                             blur.chain ? pass.Texture(blur.result)
                                                        : backdropTexture);
+                        // 거리장 페이지는 명령 resource로 풀었다(준비 안 된 페이지는 위에서
+                        // 건너뛰었다 — 43.8절 5).
+                        commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.glassFieldSlot,
+                                            textured ? texture : pipelines.glassFieldDummy);
                     } else if (backdrop) {
                         // 사슬 결과와 원본 배경(이 pass 대상의 복사본)을 함께 읽는다(18.9절 4).
                         const BlurConstants composite{transform, command.cornerRadius,

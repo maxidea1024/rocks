@@ -517,6 +517,16 @@ Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& 
         recorded.space = geometry;
     }
 
+    recorded.shape.field = {};
+    if (!paint.shape.fieldImage.IsNull()) {
+        auto field = ResolveGlassField(recorded);
+        if (!field) {
+            return Result<void>::Failure(field.Error());
+        }
+
+        recorded.shape.field = field.Value();
+    }
+
     recorded.opacity *= disabled_ && !disabledExempt_ ? opacity_ * DisabledEffectOpacity : opacity_;
     const usize index = glass_.Size();
     auto pushed = glass_.TryPushBack(recorded);
@@ -534,6 +544,55 @@ Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& 
     }
 
     return added;
+}
+
+Result<GlassShapeField> PaintList::ResolveGlassField(const GlassPaint& paint) noexcept {
+    using ResultType = Result<GlassShapeField>;
+    const GlassShape& shape = paint.shape;
+    const Vec4 radius = shape.cornerRadius;
+    if (radius.x != 0 || radius.y != 0 || radius.z != 0 || radius.w != 0) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (vectorImages_ == nullptr) {
+        return ResultType::Failure(ErrorCode::Unsupported);
+    }
+
+    // 화소 크기는 벡터 brush와 같다(rect 크기 x 공간 render 두 열 길이, 반올림).
+    const AffineTransform2D& render = paint.space.render;
+    const float scaleX = math::Sqrt(render.m00 * render.m00 + render.m10 * render.m10);
+    const float scaleY = math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11);
+    const Vec2 size = shape.rect.Size();
+    const float drawnWidth = size.x * scaleX;
+    const float drawnHeight = size.y * scaleY;
+    const GlassStyle& style = paint.style;
+    const float reach =
+        math::Max(style.bezelWidth, math::Max(style.rimWidth, style.mergeDistance)) *
+        math::Max(scaleX, scaleY);
+    if (!math::IsFinite(drawnWidth) || !math::IsFinite(drawnHeight) || !math::IsFinite(reach)) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 안쪽은 턱·띠 폭만큼, 바깥은 합칠 거리만큼 거리가 정확해야 한다(43.8절 4).
+    const uint32 spread = static_cast<uint32>(
+        math::Clamp(math::Ceil(reach) + static_cast<float>(GlassFieldSpreadMarginPixels),
+                    static_cast<float>(MinGlassFieldSpreadPixels),
+                    static_cast<float>(MaxGlassFieldSpreadPixels)));
+    const float limit = static_cast<float>(MaxVectorImagePixels - 2 * spread);
+    const float width = math::Clamp(math::Round(drawnWidth), 1.0f, limit);
+    const float height = math::Clamp(math::Round(drawnHeight), 1.0f, limit);
+    auto resolved = vectorImages_->ResolveDistanceField(
+        shape.fieldImage, static_cast<uint32>(width), static_cast<uint32>(height), spread);
+    if (!resolved) {
+        return ResultType::Failure(resolved.Error());
+    }
+
+    GlassShapeField field;
+    field.resource = resolved.Value().resource;
+    field.uv = resolved.Value().uv;
+    field.distanceScale = 0.5f * (size.x / width + size.y / height);
+    field.spreadPixels = static_cast<float>(resolved.Value().spreadPixels);
+    return ResultType::Success(field);
 }
 
 Result<void> PaintList::AddPointRecord(const Geometry& geometry, Span<const Vec2> points,

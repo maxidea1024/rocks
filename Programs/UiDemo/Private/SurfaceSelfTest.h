@@ -34,4 +34,9 @@ int VerifyGlassQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept;
 // 실패하면 104–109다.
 int VerifyGlassGroup(Allocator& allocator, LaneUiRenderer& renderer) noexcept;
 
+// 거리장 모양 유리(SVG 원 거리장 유리가 같은 크기 해석 원과 같게 보이고, 원 밖 모서리는 원본이고,
+// 해석 상자와 그룹에서 이어지고, 페이지가 다른 멤버는 명령을 나눈다)를 실제 장치에서 본다(Docs/
+// Design/UiToolkit 43.8절 9). 실패하면 190–194다.
+int VerifyGlassField(Allocator& allocator, LaneUiRenderer& renderer) noexcept;
+
 } // namespace rocks::ui

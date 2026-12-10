@@ -1,26 +1,52 @@
 #pragma once
 
+#include <Core/Containers/SlotArray.h>
 #include <Core/Math/Rect.h>
 #include <Core/Math/Vector4.h>
 #include <UiCore/Geometry.h>
 #include <UiCore/Styles/GlassStyle.h>
+#include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
 
 // 유리 명령 하나가 합치는 모양 수 상한이다(Docs/Design/UiToolkit 43.7절 — 넘으면 명령을 나눈다).
 inline constexpr uint32 MaxGlassGroupShapes = 8;
 
+// 거리장 모양의 spread(필드 화소)를 정하는 여유와 하한이다(43.8절 4 — 상한은
+// MaxGlassFieldSpreadPixels). spread = clamp(ceil(max(턱 폭, 띠 폭, 합칠 거리) x 배율) + 여유,
+// 하한, 상한)이다.
+inline constexpr uint32 GlassFieldSpreadMarginPixels = 2;
+inline constexpr uint32 MinGlassFieldSpreadPixels = 4;
+
 // 합쳐지는 유리 그룹의 키다(43.7절 2). 0은 혼자 그리는 유리이고, 그룹 요소마다 0 아닌 번호 하나를
 // 받는다.
 using GlassGroupKey = uint64;
 inline constexpr GlassGroupKey NoGlassGroup = 0;
 
-// 유리 모양 하나다(43.7절 2). rect는 명령 공간(그룹 지역, 혼자면 자기 지역)의 사각형이고,
+// 거리장 모양의 풀린 거리장 자리다(43.8절 4 — PaintList::TryAddGlass가 채운다).
+//   - resource: R16Float 거리장 페이지(값은 필드 화소 단위 부호 거리, 안쪽 음수).
+//   - uv: 페이지 안 그림 영역(가장자리 spread 띠 제외)의 정규 좌표. 띠는 uv 바깥 같은 페이지에
+//   있다.
+//   - distanceScale: 필드 화소 → 명령 공간 단위(두 축 평균 rect 크기 / 화소 크기).
+//   - spreadPixels: 띠 폭(필드 화소). 셰이더는 uv를 이만큼 넓혀 자른다.
+struct GlassShapeField {
+    SlotHandle resource{};
+    Box2<float> uv{};
+    float distanceScale = 0.0f;
+    float spreadPixels = 0.0f;
+    bool operator==(const GlassShapeField&) const noexcept = default;
+};
+
+// 유리 모양 하나다(43.7절 2·43.8절 4). rect는 명령 공간(그룹 지역, 혼자면 자기 지역)의 사각형이고,
 // cornerRadius는 모서리 반경(왼쪽 위부터 시계 방향, 지역 단위), opacity는 이 모양의 효과 세기다.
+// fieldImage가 있으면 그 벡터 이미지를 rect에 그린 덮임의 거리장이 모양이다(cornerRadius는 0이어야
+// 한다). field는 기록이 채우는 칸이라 주는 값은 쓰지 않는다.
 struct GlassShape {
     Box2<float> rect{};
     Vec4 cornerRadius{};
     float opacity = 1.0f;
+    VectorImageKey fieldImage{};
+    GlassShapeField field{};
     bool operator==(const GlassShape&) const noexcept = default;
 };
 
@@ -39,9 +65,11 @@ struct GlassPaint {
 };
 
 // batch의 유리 명령 하나다(DrawBatch::Glass — 43.7절 3). 모양마다 기록 opacity를 곱해 두고,
-// 앞 shapeCount개만 의미가 있다.
+// 앞 shapeCount개만 의미가 있다. fieldResource는 거리장 모양들이 읽는 페이지 하나다(해석 모양만이면
+// 빈 값 — 43.8절 5).
 struct GlassDraw {
     GlassStyle style{};
+    SlotHandle fieldResource{};
     uint32 shapeCount = 0;
     GlassShape shapes[MaxGlassGroupShapes]{};
     bool operator==(const GlassDraw&) const noexcept = default;

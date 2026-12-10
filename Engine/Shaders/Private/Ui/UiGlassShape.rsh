@@ -39,6 +39,46 @@ float GlassBoxDistance(float2 local, float2 size, float4 radii, float smoothing,
     return max(q.x, q.y) - radius;
 }
 
+// 거리장 uv를 자를 때 들이는 텍셀 수이자 텍셀 가운데 위치다(GlassFieldTexelInset).
+static const float GlassFieldTexelInset = 0.5;
+
+// 거리장 모양의 부호 거리와 바깥 법선이다(43.8절 6 — SampleGlassFieldShape). local은 명령 공간,
+// rect는 모양 사각형(최소 xy, 최대 zw), uvRect는 페이지 안 그림 영역 uv, scale은 필드 화소 →
+// 명령 공간 단위, spread는 띠 폭(필드 화소)이다. uv를 띠까지 넓히고 반 텍셀 들여 자르고(atlas 여백
+// 0을 읽지 않게) bilinear로 읽는다. 법선은 ±1 텍셀 중심 차분이고 짧으면 0 벡터다. rect 상자
+// 거리(반경 0)가 크면 상자 쪽을 쓴다 — 모양은 rect 안이라 바깥에서 참 거리의 하한이다.
+float GlassFieldDistance(Texture2D field, SamplerState fieldSampler, float2 local, float4 rect,
+                         float4 uvRect, float scale, float spread, out float2 normal) {
+    const float2 size = rect.zw - rect.xy;
+    float2 boxNormal;
+    const float boxDistance = GlassBoxDistance(local - rect.xy, size, float4(0.0, 0.0, 0.0, 0.0), 0.0, boxNormal);
+    if (size.x <= 0.0 || size.y <= 0.0) {
+        normal = boxNormal;
+        return boxDistance;
+    }
+
+    float2 dimensions;
+    field.GetDimensions(dimensions.x, dimensions.y);
+    const float2 texel = 1.0 / dimensions;
+    const float2 low = uvRect.xy - texel * (spread - GlassFieldTexelInset);
+    const float2 high = uvRect.zw + texel * (spread - GlassFieldTexelInset);
+    const float2 uv = lerp(uvRect.xy, uvRect.zw, (local - rect.xy) / size);
+    const float distance = field.SampleLevel(fieldSampler, clamp(uv, low, high), 0.0).r * scale;
+    if (boxDistance > distance) {
+        normal = boxNormal;
+        return boxDistance;
+    }
+
+    const float right = field.SampleLevel(fieldSampler, clamp(uv + float2(texel.x, 0.0), low, high), 0.0).r;
+    const float left = field.SampleLevel(fieldSampler, clamp(uv - float2(texel.x, 0.0), low, high), 0.0).r;
+    const float down = field.SampleLevel(fieldSampler, clamp(uv + float2(0.0, texel.y), low, high), 0.0).r;
+    const float up = field.SampleLevel(fieldSampler, clamp(uv - float2(0.0, texel.y), low, high), 0.0).r;
+    const float2 gradient = float2(right - left, down - up);
+    const float gradientLength = length(gradient);
+    normal = gradientLength >= GlassMinNormalLength ? gradient / gradientLength : float2(0.0, 0.0);
+    return distance;
+}
+
 // 합친 모양의 거리·법선·불투명도다(43.7절 1 — SampleGlassGroup의 한 걸음).
 struct GlassMerged {
     float distance;
