@@ -56,6 +56,8 @@ struct DeferredLightingInputs {
     GraphTexture preintegratedGf;
     // 반사 capture cube array(30.3절 RS7b3)다.
     GraphTexture reflectionCubeArray;
+    // subsurface profile atlas(32.6.13절 RS9b2a — profile BxDF가 Load로 읽는다)다.
+    GraphTexture subsurfaceProfileAtlas;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;

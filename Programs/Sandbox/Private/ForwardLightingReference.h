@@ -28,6 +28,11 @@ struct ReferenceSurface {
     // 법선이다. 꺼지면 둘 다 normal이다.
     bool clearCoatBottomNormalEnabled = false;
     rocks::Vec3d clearCoatBottomNormal{0.0, 0.0, 1.0};
+    // SubsurfaceProfile(32.6.13절 RS9b2a)의 반사 lobe다: subsurfaceProfileDualLobe(Deferred view —
+    // UE FORWARD_SHADING 0)면 subsurfaceProfileDualSpecular(atlas 열 5의 xyz — Roughness0 / 2,
+    // Roughness1 / 2, LobeMix를 장치 형식으로 해독한 값)와 opacity로 이중 lobe, 아니면 단일 lobe다.
+    bool subsurfaceProfileDualLobe = false;
+    rocks::Vec3d subsurfaceProfileDualSpecular;
 };
 
 // 광원 하나의 그림자 항이다(UE SurfaceShadow·TransmissionShadow — 그림자 없는 광원은 surface =
@@ -47,12 +52,14 @@ struct ReferenceLightingInputs {
 
 // shading model 범위 규칙을 적용한 표면이다(셰이더 SurfaceShading.rsh ApplyShadingModelSurfaceRules
 // — UE SetGBufferForShadingModel): ClearCoat customData0·1 saturate·바닥 roughness ≤ 254/255, Cloth
-// customData0 saturate, GBuffer D 모델의 subsurfaceColor·opacity saturate. 다른 칸은 그대로다.
+// customData0 saturate, GBuffer D 모델의 subsurfaceColor·opacity saturate, SubsurfaceProfile은
+// opacity가 문턱(0.1) 이하면 DefaultLit. 다른 칸은 그대로다.
 ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& surface) noexcept;
 
 // 광원 하나의 직접광 기여의 CPU 참조다(Engine/Shaders/Private/Lighting/DirectLighting.rsh
 // ForwardLightContribution과 같은 식을 double로: UE DefaultLitBxDF·ClearCoatBxDF·SubsurfaceBxDF·
-// TwoSidedBxDF·ClothBxDF, SpecularGGX·EnergyNormalization·SphereMaxNoH·SphereHorizonCosWrap·
+// TwoSidedBxDF·ClothBxDF·SubsurfaceProfileBxDF(투과 없음 — RS9b2a), SpecularGGX·DualSpecularGGX·
+// Diffuse_Burley·EnergyNormalization·SphereMaxNoH·SphereHorizonCosWrap·
 // GetLocalLightAttenuation). light는 렌더러에 보낸 desc 그대로(world 위치), position은 world
 // 위치, normal·toCamera는 단위 벡터다. lighting channel 0(bit 0)이 없는 광원은 0이다. 반환은 광원
 // 색 × mask × (surface × (확산 + 반사) + transmission × 투과)다(emissive 제외).
