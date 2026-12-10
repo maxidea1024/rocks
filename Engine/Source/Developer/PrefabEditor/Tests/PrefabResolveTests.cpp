@@ -93,10 +93,10 @@ struct Counting {
     }
 
     PrefabResolveSources Sources() noexcept {
-        PrefabResolveSources sources;
+        // 감싼 공급의 칸(메모 대조·Name pool)은 그대로 두고 with만 바꾼다.
+        PrefabResolveSources sources = inner;
         sources.with = &Counting::With;
         sources.user = this;
-        sources.memoRevisionsMayChange = inner.memoRevisionsMayChange;
         return sources;
     }
 
@@ -391,10 +391,9 @@ struct Touching {
     }
 
     PrefabResolveSources Sources() noexcept {
-        PrefabResolveSources sources;
+        PrefabResolveSources sources = inner;
         sources.with = &Touching::With;
         sources.user = this;
-        sources.memoRevisionsMayChange = inner.memoRevisionsMayChange;
         return sources;
     }
 
@@ -866,6 +865,10 @@ TEST(PrefabResolve_CollectsEachInputOnce) {
         REQUIRE(scene.Collect(cache, DiamondRoot, input, &failure, &counting));
         REQUIRE(input.entries.Size() == 4);
         CHECK(input.entries[0].asset == FixedId(DiamondRoot));
+        // 편집기 공급의 Name pool(편집 패키지 Registry의 pool)을 걷기가 입력에 옮긴다(감싼 공급도
+        // 그대로 넘긴다 — 15.16절).
+        CHECK(input.names != nullptr);
+        CHECK(input.names == scene.source.set->Registry().Names());
         CHECK(counting.Count(LeafFirst) == 2);
         for (const PrefabResolveEntry& entry : input.entries) {
             CHECK(entry.input.Get() != nullptr);

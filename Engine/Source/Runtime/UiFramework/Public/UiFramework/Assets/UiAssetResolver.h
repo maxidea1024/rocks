@@ -31,6 +31,22 @@ enum class UiAssetKind : uint8 {
     Material,
 };
 
+// 텍스처 에셋의 거리장 메타다(Docs/Design/UiToolkit 43.8절 16 — 텍스처 모듈의
+// TextureDistanceFieldMeta를 UI 값으로 옮긴 것). spread가 0이면 거리장이 아니다. 거리장이면
+// 텍스처는 R16Float 부호 거리(texel 단위, 안쪽 음수)이고, 크기는 contentSize + 2·spread, 원래
+// 그림은 둘레 spread texel을 뺀 안쪽이다. 예: GlassSurface::SetShapeAsset이 유리 모양 uv를 잇는다.
+struct UiAssetDistanceField {
+    uint32 spread = 0;
+    Vec2 contentSize{};
+
+    bool IsDistanceField() const noexcept {
+        return spread != 0;
+    }
+
+    friend bool operator==(const UiAssetDistanceField&,
+                           const UiAssetDistanceField&) noexcept = default;
+};
+
 // 키 하나의 지금 상태다(UiAssetResolver::Find).
 struct UiAssetState {
     UiAssetStatus status = UiAssetStatus::Loading;
@@ -39,8 +55,10 @@ struct UiAssetState {
     UiTextureId texture = NoUiTexture;
     // Ready 머티리얼의 UI id다(그 밖 NoUiMaterial).
     UiMaterialId material = NoUiMaterial;
-    // Ready 텍스처의 논리 크기다(머티리얼과 그 밖은 0).
+    // Ready 텍스처의 논리 크기다(머티리얼과 그 밖은 0). 거리장이면 여백을 더한 크기다.
     Vec2 size{};
+    // Ready 텍스처의 거리장 메타다(거리장이 아니거나 그 밖은 spread 0).
+    UiAssetDistanceField distanceField{};
     // Failed의 원인이다(그 밖 None).
     ErrorCode error = ErrorCode::None;
 };

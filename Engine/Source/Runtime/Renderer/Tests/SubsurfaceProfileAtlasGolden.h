@@ -1,6 +1,6 @@
-// 생성 파일이다(scratchpad rs9b1b2_golden.py — UE SubsurfaceProfile.cpp CreateTexture·
-// BurleyNormalizedSSS.cpp를 독립으로 옮긴 Python, float32·double 정밀도를 UE와 같게). 고치지 말고
-// 다시 생성한다.
+// 생성 파일이다(Tools/SubsurfaceProfileGolden/make_atlas_golden.py — UE SubsurfaceProfile.cpp
+// CreateTexture·BurleyNormalizedSSS.cpp를 독립으로 옮긴 Python, float32·double 정밀도를 UE와
+// 같게). 고치지 말고 다시 생성한다.
 #pragma once
 
 #include <Base/Types.h>
@@ -173,6 +173,12 @@ inline constexpr uint16 WideChannel1NearBoundary[] = {16,  17,  39,  51,  63,  6
 inline constexpr uint16 ScaledChannel1Half[][2] = {
     {0, 15155},  {3, 8478},    {5, 14131},   {9, 13243},   {14, 14848},  {26, 10412},
     {63, 11327}, {101, 10856}, {139, 15360}, {140, 15144}, {147, 14408},
+};
+// Float16 갈래의 half subnormal 확인 칸(DefaultSkin, 채널 1 — 양자화 값 1–3): (칸 번호,
+// half bit).
+inline constexpr uint16 DefaultSkinChannel1HalfSubnormal[][2] = {
+    {31, 256},
+    {49, 768},
 };
 
 } // namespace rocks::render::subsurface_atlas_golden

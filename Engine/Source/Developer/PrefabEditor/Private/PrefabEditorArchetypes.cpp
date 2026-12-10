@@ -125,6 +125,8 @@ PrefabResolveSources MakeEditorPrefabResolveSources(PrefabEditorArchetypes& sour
     PrefabResolveSources sources;
     sources.with = &prefab_editor_archetypes::WithEditor;
     sources.user = &source;
+    // 편집 패키지 Registry의 pool이다(set이 없으면 with가 InvalidArgument라 pool도 없다).
+    sources.names = source.set != nullptr ? source.set->Registry().Names() : nullptr;
     return sources;
 }
 

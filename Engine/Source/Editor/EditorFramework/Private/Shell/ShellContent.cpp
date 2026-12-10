@@ -14,8 +14,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 셸이 쓰는 모듈 이름(패널 소유자)이다.
-constexpr StringView ShellModuleName = "EditorFramework";
 // 기본 배치에서 아래 Output Log가 차지하는 높이 비율이다.
 constexpr float ShellLogPanelShare = 0.3f;
 

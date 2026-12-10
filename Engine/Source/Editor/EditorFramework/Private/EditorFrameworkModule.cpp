@@ -3,6 +3,7 @@
 #include "Shell/ShellAssets.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
+#include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
 #include "Shell/ShellMenuBar.h"
@@ -464,6 +465,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // Keyboard Shortcuts 패널이다(26.5절 6 — 기본 배치에 열지 않는다, Window 메뉴에 든다).
+    ShellKeyboardShortcuts shortcuts;
+    if (auto registered = RegisterShellKeyboardShortcuts(panels, commands, shortcuts);
+        !registered) {
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 등록부보다
     // 먼저 끊는다.
     extensions.Attach(panels);
@@ -488,7 +496,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
-                                levels, commands, scratchProject);
+                                levels, commands, shortcuts, scratchProject);
     }
 
     if (args.snapshot) {

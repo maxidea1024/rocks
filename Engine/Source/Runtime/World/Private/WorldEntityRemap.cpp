@@ -1,7 +1,9 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
+#include <Object/ConstructionContext.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PathTarget.h>
 #include <Object/PathKey.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
@@ -69,18 +71,138 @@ const EntityRemap* FindRemap(Span<const EntityRemap> table, const Guid& value) n
     return low < table.Size() && table[low].from == value ? &table[low] : nullptr;
 }
 
+// node의 Actor 판정과 Entity ID다.
+struct ActorEntity {
+    bool actor = false;
+    Guid entity;
+};
+
+// 다시 매기는 객체가 있는 곳이다: 게시된(편입하지 않은) 객체 또는 트랜잭션의 공개 전 객체(15.17절).
+class RemapSite {
+public:
+    RemapSite(ObjectRegistry& registry, const ObjectAccessContext& access) noexcept
+        : registry_(registry), access_(access) {
+    }
+
+    explicit RemapSite(ConstructionContext& transaction) noexcept
+        : registry_(transaction.Registry()), access_(transaction.Access()),
+          transaction_(&transaction) {
+    }
+
+    ObjectRegistry& Registry() const noexcept {
+        return registry_;
+    }
+
+    const ObjectAccessContext& Access() const noexcept {
+        return access_;
+    }
+
+    bool Staged() const noexcept {
+        return transaction_ != nullptr;
+    }
+
+    PathTarget Target(ObjectHandle object) const noexcept {
+        return transaction_ != nullptr ? PathTarget::Staged(*transaction_, object)
+                                       : PathTarget(object);
+    }
+
+    // 편입 전 사본·공개 전 객체의 로드 fixup이라 ReadOnly 자리도 쓰고 setter·통지를 부르지 않는다
+    // (14.9절 — staged 경로 쓰기는 ReadOnly를 막지 않고 통지가 없다).
+    Result<void> WriteValue(ObjectHandle object, PropertyPath path,
+                            const FieldValue& value) const noexcept {
+        if (transaction_ != nullptr) {
+            return PathWrite(registry_, access_, Target(object), path, value);
+        }
+
+        return PathRestoreValue(registry_, access_, object, path, value);
+    }
+
+    Result<TypeLease> AcquireType(ObjectHandle object) const noexcept {
+        return transaction_ != nullptr ? transaction_->AcquireType(object)
+                                       : registry_.AcquireType(access_, object);
+    }
+
+    Result<ActorEntity> ReadActor(ObjectHandle node) const noexcept {
+        ActorEntity out;
+        if (transaction_ != nullptr) {
+            auto actor = transaction_->Get<Actor>(node);
+            if (!actor) {
+                return actor.Error() == ErrorCode::TypeMismatch
+                           ? Result<ActorEntity>::Success(out)
+                           : Result<ActorEntity>::Failure(actor.Error());
+            }
+
+            out.actor = true;
+            out.entity = detail::EntityRemapAccess::EntityGuid(*actor.Value());
+            return Result<ActorEntity>::Success(out);
+        }
+
+        auto actor = registry_.Resolve<Actor>(access_, node);
+        if (!actor) {
+            return actor.Error() == ErrorCode::TypeMismatch
+                       ? Result<ActorEntity>::Success(out)
+                       : Result<ActorEntity>::Failure(actor.Error());
+        }
+
+        auto pointer = actor.Value().Get();
+        if (!pointer) {
+            return Result<ActorEntity>::Failure(pointer.Error());
+        }
+
+        if (detail::EntityRemapAccess::IsAdopted(*pointer.Value())) {
+            Log::Error(LogEntityRemap,
+                       "Entity remap was given an actor that is adopted by a world; remap only "
+                       "copies that are not in a world");
+            return Result<ActorEntity>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        out.actor = true;
+        out.entity = detail::EntityRemapAccess::EntityGuid(*pointer.Value());
+        return Result<ActorEntity>::Success(out);
+    }
+
+    Result<void> WriteActor(ObjectHandle node, Guid value) const noexcept {
+        if (transaction_ != nullptr) {
+            auto actor = transaction_->GetForWrite<Actor>(node);
+            if (!actor) {
+                return Result<void>::Failure(actor.Error());
+            }
+
+            detail::EntityRemapAccess::SetEntityGuid(*actor.Value(), value);
+            return Result<void>::Success();
+        }
+
+        auto actor = registry_.ResolveForWrite<Actor>(access_, node);
+        if (!actor) {
+            return Result<void>::Failure(actor.Error());
+        }
+
+        auto pointer = actor.Value().Get();
+        if (!pointer) {
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        detail::EntityRemapAccess::SetEntityGuid(*pointer.Value(), value);
+        return Result<void>::Success();
+    }
+
+private:
+    ObjectRegistry& registry_;
+    const ObjectAccessContext& access_;
+    ConstructionContext* transaction_ = nullptr;
+};
+
 // 객체 하나의 SoftEntityId 값을 리플렉션 경로로 찾아 대응표로 고친다(struct 멤버·배열·StaticArray·
 // Map 값·Optional·InstancedStruct 안 — 경로 단계는 struct 깊이만큼, 원소 index·key는 단계를 늘리지
 // 않는다).
 class SoftEntityRewriter {
 public:
-    SoftEntityRewriter(Allocator& allocator, ObjectRegistry& registry,
-                       const ObjectAccessContext& access, Span<const EntityRemap> table,
+    SoftEntityRewriter(Allocator& allocator, const RemapSite& site, Span<const EntityRemap> table,
                        TypeId softEntityType, Guid entityField,
                        const EntityRemapCallbacks& callbacks) noexcept
-        : allocator_(allocator), registry_(registry), access_(access), table_(table),
-          softEntityType_(softEntityType), entityField_(entityField), callbacks_(callbacks),
-          keyWires_(allocator), keys_(allocator) {
+        : allocator_(allocator), site_(site), registry_(site.Registry()), access_(site.Access()),
+          table_(table), softEntityType_(softEntityType), entityField_(entityField),
+          callbacks_(callbacks), keyWires_(allocator), keys_(allocator) {
     }
 
     Result<void> Rewrite(usize node, ObjectHandle object, const TypeLease& lease) noexcept {
@@ -131,7 +253,8 @@ private:
             }
 
             if (kind == ValueKind::Optional) {
-                auto set = PathIsOptionalSet(registry_, access_, object_, Path(depth + 1));
+                auto set =
+                    PathIsOptionalSet(registry_, access_, site_.Target(object_), Path(depth + 1));
                 if (!set) {
                     return Result<void>::Failure(set.Error());
                 }
@@ -162,7 +285,7 @@ private:
             }
 
             // 배열(Array·StaticArray)이다.
-            auto count = PathCount(registry_, access_, object_, Path(depth + 1));
+            auto count = PathCount(registry_, access_, site_.Target(object_), Path(depth + 1));
             if (!count) {
                 return Result<void>::Failure(count.Error());
             }
@@ -196,7 +319,8 @@ private:
 
     // steps_[0..depth]가 가리키는 InstancedStruct 값의 내용으로 들어간다(비어 있으면 건너뛴다).
     Result<void> EnterInstanced(uint32 depth) noexcept {
-        auto content = PathReadInstancedType(registry_, access_, object_, Path(depth + 1));
+        auto content =
+            PathReadInstancedType(registry_, access_, site_.Target(object_), Path(depth + 1));
         if (!content) {
             // 비어 있는 InstancedStruct다.
             if (content.Error() == ErrorCode::NotFound) {
@@ -220,7 +344,9 @@ private:
     Result<void> VisitMap(const FieldSchema& field, const StructView& inner, TypeId innerType,
                           uint32 depth) noexcept {
         Array<FieldValue> keys(allocator_);
-        if (auto read = PathReadKeys(registry_, access_, object_, Path(depth + 1), keys); !read) {
+        if (auto read =
+                PathReadKeys(registry_, access_, site_.Target(object_), Path(depth + 1), keys);
+            !read) {
             return read;
         }
 
@@ -281,25 +407,25 @@ private:
 
         steps_[depth + 1] = PathStep{entityField_, 0, PathSelector::None};
         FieldValue value(allocator_);
-        if (auto read = PathRead(registry_, access_, object_, Path(depth + 2), value); !read) {
+        if (auto read = PathRead(registry_, access_, site_.Target(object_), Path(depth + 2), value);
+            !read) {
             return read;
         }
 
-        const EntityRemap* remap = FindRemap(table_, value.guid);
-        if (remap == nullptr) {
+        const Guid from = value.guid;
+        const EntityRemap* remap = FindRemap(table_, from);
+        if (remap == nullptr && !(callbacks_.clearUnmatched && !(from == Guid{}))) {
             return Result<void>::Success();
         }
 
-        value.guid = remap->to;
-        // 편입 전 사본의 로드 fixup이라 ReadOnly 자리도 쓰고 setter·통지를 부르지 않는다(14.9절).
-        if (auto written = PathRestoreValue(registry_, access_, object_, Path(depth + 2), value);
-            !written) {
+        value.guid = remap != nullptr ? remap->to : Guid{};
+        if (auto written = site_.WriteValue(object_, Path(depth + 2), value); !written) {
             return written;
         }
 
         ++rewritten_;
-        if (remap->to == Guid{} && callbacks_.cleared != nullptr) {
-            return callbacks_.cleared(callbacks_.user, node_, object_, remap->from);
+        if (value.guid == Guid{} && callbacks_.cleared != nullptr) {
+            return callbacks_.cleared(callbacks_.user, node_, object_, from);
         }
 
         return Result<void>::Success();
@@ -310,6 +436,7 @@ private:
     }
 
     Allocator& allocator_;
+    const RemapSite& site_;
     ObjectRegistry& registry_;
     const ObjectAccessContext& access_;
     Span<const EntityRemap> table_;
@@ -366,21 +493,16 @@ bool MayHold(const Source& source, TypeId softEntityType, uint32 depth) noexcept
     return false;
 }
 
-} // namespace
-
-bool MayHoldSoftEntityIds(const TypeLease& type) noexcept {
-    return MayHold(type, GeneratedType<SoftEntityId>::Id(), 0);
-}
-
-Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
-                           const ObjectAccessContext& access, Span<const ObjectHandle> nodes,
-                           const EntityRemapCallbacks& callbacks,
-                           Array<EntityRemap>& issued) noexcept {
+// RemapEntities·RemapStagedEntities의 본체다(site가 게시·staged를 정한다).
+Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const ObjectHandle> nodes,
+                       const EntityRemapCallbacks& callbacks, Array<EntityRemap>& issued) noexcept {
     issued.Clear();
     if (callbacks.issue == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    ObjectRegistry& registry = site.Registry();
+    const ObjectAccessContext& access = site.Access();
     Allocator& allocator = issued.GetAllocator();
     // 1. Actor entityGuid의 새 값(바꾸기 전에 모두 정하고 검사한다).
     Array<ObjectHandle> actors(allocator);
@@ -389,28 +511,16 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
             continue;
         }
 
-        auto actor = registry.Resolve<Actor>(access, node);
+        auto actor = site.ReadActor(node);
         if (!actor) {
-            if (actor.Error() == ErrorCode::TypeMismatch) {
-                continue;
-            }
-
             return Result<void>::Failure(actor.Error());
         }
 
-        auto pointer = actor.Value().Get();
-        if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
+        if (!actor.Value().actor) {
+            continue;
         }
 
-        if (detail::EntityRemapAccess::IsAdopted(*pointer.Value())) {
-            Log::Error(LogEntityRemap,
-                       "Entity remap was given an actor that is adopted by a world; remap only "
-                       "copies that are not in a world");
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        const Guid old = detail::EntityRemapAccess::EntityGuid(*pointer.Value());
+        const Guid old = actor.Value().entity;
         if (old == Guid{}) {
             continue;
         }
@@ -435,6 +545,23 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
     Array<EntityRemap> instances(allocator);
     for (const ObjectHandle node : nodes) {
         if (node.IsNull()) {
+            continue;
+        }
+
+        if (site.Staged()) {
+            // 배치 원소 hook은 게시된 Level만 다룬다(staged 판은 프리팹 펼치기용 — Level이 없다).
+            auto type = site.AcquireType(node);
+            if (!type) {
+                return Result<void>::Failure(type.Error());
+            }
+
+            if (type.Value().IsNativeA(NativeTypeKey<Level>())) {
+                Log::Error(LogEntityRemap,
+                           "Staged entity remap was given a level; level placements are remapped "
+                           "only on published copies");
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
             continue;
         }
 
@@ -581,20 +708,16 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
 
     // 4. Actor entityGuid를 바꾼다.
     for (const ObjectHandle node : actors) {
-        auto actor = registry.ResolveForWrite<Actor>(access, node);
+        auto actor = site.ReadActor(node);
         if (!actor) {
             return Result<void>::Failure(actor.Error());
         }
 
-        auto pointer = actor.Value().Get();
-        if (!pointer) {
-            return Result<void>::Failure(pointer.Error());
-        }
-
-        const EntityRemap* remap =
-            FindRemap(issued.View(), detail::EntityRemapAccess::EntityGuid(*pointer.Value()));
+        const EntityRemap* remap = FindRemap(issued.View(), actor.Value().entity);
         if (remap != nullptr) {
-            detail::EntityRemapAccess::SetEntityGuid(*pointer.Value(), remap->to);
+            if (auto written = site.WriteActor(node, remap->to); !written) {
+                return written;
+            }
         }
     }
 
@@ -636,15 +759,15 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    SoftEntityRewriter rewriter(allocator, registry, access, issued.View(),
-                                GeneratedType<SoftEntityId>::Id(), entityField, callbacks);
+    SoftEntityRewriter rewriter(allocator, site, issued.View(), GeneratedType<SoftEntityId>::Id(),
+                                entityField, callbacks);
     for (usize index = 0; index < nodes.Size(); ++index) {
         const ObjectHandle node = nodes[index];
         if (node.IsNull()) {
             continue;
         }
 
-        auto lease = registry.AcquireType(access, node);
+        auto lease = site.AcquireType(node);
         if (!lease) {
             return Result<void>::Failure(lease.Error());
         }
@@ -655,6 +778,26 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
     }
 
     return Result<void>::Success();
+}
+
+} // namespace
+
+bool MayHoldSoftEntityIds(const TypeLease& type) noexcept {
+    return MayHold(type, GeneratedType<SoftEntityId>::Id(), 0);
+}
+
+Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
+                           const ObjectAccessContext& access, Span<const ObjectHandle> nodes,
+                           const EntityRemapCallbacks& callbacks,
+                           Array<EntityRemap>& issued) noexcept {
+    return RemapImpl(RemapSite(registry, access), types, nodes, callbacks, issued);
+}
+
+Result<void> RemapStagedEntities(ConstructionContext& transaction, TypeRegistry& types,
+                                 Span<const ObjectHandle> nodes,
+                                 const EntityRemapCallbacks& callbacks,
+                                 Array<EntityRemap>& issued) noexcept {
+    return RemapImpl(RemapSite(transaction), types, nodes, callbacks, issued);
 }
 
 } // namespace rocks

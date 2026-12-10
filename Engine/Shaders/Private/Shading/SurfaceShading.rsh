@@ -3,8 +3,9 @@
 // SLD3, MS MD1). 식: DiffuseColor = baseColor·(1 − metallic), F0 = lerp(0.08·specular, baseColor,
 // metallic)(Karis 2013 — specular 0.5 → 4%), F90 = 1(Schlick).
 //
-// shading model 분기: 렌더러가 평가하는 모델은 Unlit·DefaultLit과 GBuffer D 모델 넷(Subsurface·ClearCoat·
-// TwoSidedFoliage·Cloth — Docs/Design/Renderer 32.3절 RS9a1)이다. 다른 번호는 #error가 아니라 DefaultLit
+// shading model 분기: 렌더러가 평가하는 모델은 Unlit·DefaultLit과 GBuffer D 모델 다섯(Subsurface·ClearCoat·
+// TwoSidedFoliage·Cloth — Docs/Design/Renderer 32.3절 RS9a1, SubsurfaceProfile — 32.6.5절 RS9b1b3, 확산 분리·
+// 화면 공간 SSS 전까지 조명은 DefaultLit 식)이다. 다른 번호는 #error가 아니라 DefaultLit
 // 값으로 채우고 supported = false로 알린다(진단 — 호출자가 디버그 색으로 표시할 수 있다).
 #pragma once
 
@@ -46,13 +47,16 @@ struct ShadingParameters {
 bool IsShadingModelSupported(uint shadingModel) {
     return shadingModel == ShadingModelUnlit || shadingModel == ShadingModelDefaultLit ||
            shadingModel == ShadingModelSubsurface || shadingModel == ShadingModelClearCoat ||
-           shadingModel == ShadingModelTwoSidedFoliage || shadingModel == ShadingModelCloth;
+           shadingModel == ShadingModelSubsurfaceProfile || shadingModel == ShadingModelTwoSidedFoliage ||
+           shadingModel == ShadingModelCloth;
 }
 
 // GBuffer에 담기는 값의 범위로 표면을 맞춘다(UE SetGBufferForShadingModel의 saturate·자름 — 두 경로가 같은 값을
 // 쓰도록 GBuffer base pass와 Forward+가 모두 부른다, 32.3절): ClearCoat는 customData0·1을 [0, 1]로, 바닥층
 // roughness를 254/255 아래로, Cloth는 customData0을 [0, 1]로, D를 쓰는 모델은 subsurfaceColor·opacity를
-// [0, 1]로 자른다.
+// [0, 1]로 자른다. SubsurfaceProfile은 profile 값을 [0, 1]로 자르고, opacity가 문턱
+// (SUBSURFACE_PROFILE_OPACITY_THRESHOLD) 이하이면 DefaultLit이 된다(UE SetGBufferForShadingModel — D는 0,
+// 32.6.5절).
 SurfaceAttributes ApplyShadingModelSurfaceRules(SurfaceAttributes surface) {
     if (surface.shadingModel == ShadingModelClearCoat) {
         surface.customData0 = saturate(surface.customData0);
@@ -65,6 +69,13 @@ SurfaceAttributes ApplyShadingModelSurfaceRules(SurfaceAttributes surface) {
     if (ShadingModelUsesCustomData(surface.shadingModel)) {
         surface.subsurfaceColor = saturate(surface.subsurfaceColor);
         surface.opacity = saturate(surface.opacity);
+    }
+
+    if (surface.shadingModel == ShadingModelSubsurfaceProfile) {
+        surface.subsurfaceProfile = saturate(surface.subsurfaceProfile);
+        if (!(surface.opacity > SUBSURFACE_PROFILE_OPACITY_THRESHOLD)) {
+            surface.shadingModel = ShadingModelDefaultLit;
+        }
     }
 
     return surface;

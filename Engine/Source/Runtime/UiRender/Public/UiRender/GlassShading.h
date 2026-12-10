@@ -59,7 +59,7 @@ struct GlassFieldPage {
     uint32 height = 0;
 };
 
-// 거리장 모양(shape.fieldImage — field가 풀린 값)의 명령 공간 위치 local에서 거리·법선이다(43.8절
+// 거리장 모양(IsGlassFieldShape — field가 풀린 값)의 명령 공간 위치 local에서 거리·법선이다(43.8절
 // 6·7 — UiGlassShape.rsh GlassFieldDistance와 같은 식). uv = lerp(field.uv, (local - rect.min) /
 // rect 크기)를 field.uv를 spread 텍셀 넓히고 반 텍셀 들인 사각형으로 자르고 bilinear(텍셀 가운데
 // 기준)로 읽어 distanceScale을 곱한다. 법선은 ±1 텍셀 네 표본의 중심 차분을 정규화한 것이고(길이가
@@ -71,7 +71,8 @@ ROCKS_UIRENDER_API GlassShapeSample SampleGlassFieldShape(Vec2 local, const Glas
 
 // 명령 공간 위치 local에서 모양들(GlassShape::rect는 명령 공간)을 다항 smooth min(합칠 거리
 // mergeDistance, 0이면 min)으로 차례로 접은 거리·법선·불투명도다(43.7절 1). 해석 모양은
-// SampleGlassShape(local - rect.min, rect 크기, 반경, smoothing), 거리장 모양(fieldImage)은
+// SampleGlassShape(local - rect.min, rect 크기, 반경, smoothing), 거리장 모양(IsGlassFieldShape —
+// 벡터 이미지·텍스처 출처 모두)은
 // SampleGlassFieldShape(local, 모양, fieldPage)를 쓴다. 모양이 없으면 거리
 // NumericLimits<float>::Max(), 불투명도 0이다.
 ROCKS_UIRENDER_API GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes,
