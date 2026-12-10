@@ -167,13 +167,13 @@ float3 SkyLightingBackfaceDiffuse(ShadingParameters shading, float3 normal) {
     return SkyLightingShDiffuse(-normal) * skyLightColor.rgb * shading.subsurfaceColor;
 }
 
-// Forward(불투명·투명 — UE forward base pass) 간접광이다: sky diffuse + (반사 capture 합성 + 남은 알파 × sky
+// Forward(불투명·투명 — UE forward base pass) 간접광의 확산·반사 몫이다: sky diffuse + (반사 capture 합성 + 남은 알파 × sky
 // 반사) × EnvBRDFApprox × AOMultiBounce(30.3절 RS7b3 — UE GetImageBasedReflectionLighting, 시작 알파 1). ao는 재질
 // AO, roughness는 바닥층 roughness, P는 translated world 셰이딩 위치, svPosition·viewDepth는 grid 셀이다. sky light도
 // capture도 없으면 0이다. clearCoatLayers면 Deferred와 같은 두 층(위층 반사 + (1 − F) 바닥층)과 색 remap을 쓴다 —
 // UE forward 반사에는 없다(32.3절 차이, EnvBRDF는 Forward 근사). ClearCoat 아래 법선(32.4절 RS9a2)이 켜지면 확산 SH
 // 방향과 두 층의 바닥층 반사 방향이 아래 법선의 거울 방향이고, 위층·NoV는 위 법선이다.
-float3 ForwardSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness, float ao,
+LightingSplit ForwardSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness, float ao,
                           float indirectOcclusion, float3 P, float4 svPosition, float viewDepth,
                           bool clearCoatLayers) {
     const bool sky = SkyLightingPresent();
@@ -213,7 +213,7 @@ float3 ForwardSkyLighting(ShadingParameters shading, float3 normal, float3 camer
         specular = bottom * SkyLightingEnvBrdfApprox(colors.specular, roughness, noV);
     }
 
-    return diffuse + specular * indirectOcclusion * AmbientOcclusionMultiBounce(colors.specular, ao);
+    return MakeLightingSplit(diffuse, specular * indirectOcclusion * AmbientOcclusionMultiBounce(colors.specular, ao));
 }
 
 #ifdef SKY_LIGHTING_PREINTEGRATED_GF
@@ -238,7 +238,7 @@ float3 SkyLightingEnvBrdf(float3 specularColor, float roughness, float noV) {
     return SkyLightingEnvBrdfF90(specularColor, saturate(SkyLightingF90Scale * specularColor.g), roughness, noV);
 }
 
-// Deferred(UE movable sky light 경로) sky 기여다. gbufferAo는 GBuffer AO, screenAo는 화면 AO(30.4절 RS7c1 — 꺼지면
+// Deferred(UE movable sky light 경로) sky 기여의 확산·반사 몫이다. gbufferAo는 GBuffer AO, screenAo는 화면 AO(30.4절 RS7c1 — 꺼지면
 // 1)다. diffuse는 min(GBuffer AO, 화면 AO)(UE GetSkyLightVisibilityData OcclusionCombineMode 0), specular occlusion·반사
 // 합성의 AO는 곱(UE ReflectionEnvironment — GBufferAO × AmbientOcclusion)이다. P·svPosition·viewDepth는 반사 capture
 // 합성 입력이다(30.3절 RS7b3 — UE ReflectionEnvironmentPixelShader: 시작 알파 = specular occlusion, off-specular
@@ -248,7 +248,7 @@ float3 SkyLightingEnvBrdf(float3 specularColor, float roughness, float noV) {
 // occlusion, F = EnvBRDF(0.04, coat roughness).x × coat). ClearCoat 아래 법선(32.4절 RS9a2)이 켜지면 확산 SH 방향은
 // 아래 법선, 바닥층 반사 방향은 아래 법선의 거울 방향(off-specular 없음 — ReflectionEnvironmentPixelShader.usf:
 // 201–208)이고, 위층·NoV·specular occlusion은 위 법선이다.
-float3 DeferredSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
+LightingSplit DeferredSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
                            float gbufferAo, float screenAo, float3 P, float4 svPosition, float viewDepth) {
     const bool sky = SkyLightingPresent();
     const float ao = gbufferAo * screenAo;
@@ -294,7 +294,7 @@ float3 DeferredSkyLighting(ShadingParameters shading, float3 normal, float3 came
         specular = bottom * SkyLightingEnvBrdf(colors.specular, roughness, noV);
     }
 
-    return diffuse + specular;
+    return MakeLightingSplit(diffuse, specular);
 }
 #endif
 
