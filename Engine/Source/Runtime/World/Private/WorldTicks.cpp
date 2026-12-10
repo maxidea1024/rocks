@@ -429,8 +429,8 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
             fixed.unscaledDeltaSeconds = lastStep_.fixedStepSeconds;
             fixed.fixedStepCount = lastStep_.fixedSteps;
             // 미룬 kinematic 갱신은 물리 진행 전 프레임에 한 번 반영한다(UE StartPhysics —
-            // pause 중에는 돌지 않는다, PhysicsModule 9.9.6절). 고정 스텝 루프 밖이라 바로
-            // 갱신과 같은 목표 나눔이다.
+            // pause 중에는 돌지 않는다, PhysicsModule 9.9.6절). 뼈 body 반영은 늘 순간이동이다
+            // (UE SetX·SetR).
             if (!frame.paused) {
                 FlushDeferredKinematicUpdates();
             }
