@@ -14,13 +14,17 @@ namespace rocks {
 // - Convex: 점의 hull 삼각형, 또는 쿠킹 형상을 복원한 hull 삼각형.
 // - TriangleMesh: 원소 삼각형 그대로, 또는 쿠킹 형상을 복원한 메시 삼각형.
 // 결과는 원소 공간(center·rotation을 적용한 scale 전 cm)이고 vertices·indices 뒤에 더한다(index는
-// 더하기 전 vertices 수부터). 감김은 대수 cross(v1 − v0, v2 − v0)가 바깥(앞면)을 향한다.
+// 더하기 전 vertices 수부터). 감김은 대수 cross(v1 − v0, v2 − v0)가 바깥(앞면)을 향한다. 정점은
+// 삼각형 사이에 공유되지 않을 수 있다(hull·쿠킹 형상은 삼각형마다 꼭짓점 셋). 원천 삼각형 메시의
+// 퇴화 삼각형은 그대로 남는다(쿠킹 형상은 쿠킹 때 걸러져 있다).
 //
 // 쿠킹 형상 규칙은 body 경로와 같다(PhysicsModule 7.1.30절): 형식이 settings 값과 맞으면 복원하고,
-// 다르면 Warning 뒤 개발 구성은 점·삼각형 원천으로 만들고 Release·원천 없음은 거부한다. Release는
-// 점으로 hull을 만들지 않는다.
+// 다르면 Warning(부를 때마다) 뒤 개발 구성은 점·삼각형 원천으로 만들고 Release·원천 없음은
+// 거부한다. Release는 점으로 hull을 만들지 않는다. 쿠킹 형상이 없는 삼각형 메시는 Release에서도
+// 원천 삼각형을 낸다(Jolt 형상을 만들지 않으므로 — body 경로는 거부한다).
 //
-// 오류(Warning을 남긴다): 다른 원소 종류·점 부족·비유한 값·hull 실패(InvalidArgument), 쿠킹 형상
+// 오류(Warning을 남긴다): 다른 원소 종류·점 부족·비유한 값·hull 실패·index가 uint32를 넘음·쿠킹
+// 원소의 center·rotation(InvalidArgument), 쿠킹 형상
 // 형식 불일치에 쓸 원천 없음·Release 실행 중 만들기(Unsupported), 쿠킹 byte 손상(CorruptData),
 // 할당 실패(OutOfMemory). 실패하면 배열은 부른 앞의 크기로 돌아간다.
 //

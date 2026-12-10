@@ -74,15 +74,27 @@ public:
     // 남은 실패 알림을 모두 닫는다(self-test 정리 — 사라짐 시간을 기다리지 않는다).
     void DismissAll() noexcept;
 
-    // 진행 창(28장 STD102)을 열 창 집합과 모양을 단다(창 집합을 만든 뒤). 창 집합을 부수기 전에
-    // DetachWindows를 부른다.
+    // 진행 창(28장 STD102)을 열 창 집합과 모양을 달고, 이 스레드(UI 스레드)를 hub UI 펌프로
+    // 등록한다(STD103 — 막는 작업의 진행 보고가 PumpUi를 부른다). 등록 실패는 Warning이고 UI
+    // 스레드의 막는 작업은 진행 창이 보이지 않는다. 창 집합을 부수기 전에 DetachWindows를 부른다.
     void AttachWindows(ui::UiWindowSet& windows, SharedPtr<ui::TextShaper> shaper,
                        const ProgressWindowStyle& style) noexcept;
-    // 열린 진행 창을 닫고 창 집합을 뗀다.
+    // UI 펌프를 풀고 열린 진행 창을 닫고 창 집합을 뗀다.
     void DetachWindows() noexcept;
 
+    // hub UI 펌프다(28.5절 6): 스냅샷을 당기고 창 집합의 모달 프레임을 한 번 돈다(프레임 갱신이
+    // 진행 창을 열고, 진행 창이 없으면 그리지 않는다). 모달 프레임 오류는 처음 한 번 Warning이다.
+    // self-test가 hub 간격(시계) 대신 직접 부른다.
+    void PumpUi() noexcept;
+    static void PumpFromHub(void* context) noexcept;
+
+    // hub UI 펌프로 등록돼 있는지다(self-test).
+    bool IsUiPumpAttached() const noexcept {
+        return uiPumpAttached_;
+    }
+
     // 진행 창을 모델 작업에 맞춰 열고·고치고·닫는다(28.5절 5 — 창 집합의 프레임 갱신, Pull 뒤).
-    // 주 창에 끌기가 있으면 연기를 미루고(Debug), 열 때 주 창 팝업을 닫는다. 창을 만들지 못하면
+    // 주 창에 끌기가 있으면 열기를 미루고(Debug), 열 때 주 창 팝업을 닫는다. 창을 만들지 못하면
     // Warning이고 다음 프레임에 다시 해 본다(같은 오류는 한 번만 알린다).
     void SyncWindow() noexcept;
 
@@ -135,6 +147,9 @@ private:
     ui::ModalWindowId windowId_ = 0;
     // 끌기 때문에 열기를 미뤘다(Debug를 미룸이 시작될 때 한 번만 남긴다).
     bool windowDeferred_ = false;
+    bool uiPumpAttached_ = false;
+    // 모달 프레임 오류를 알렸다(펌프마다 알리지 않는다).
+    bool pumpWarned_ = false;
     // 마지막으로 알린 열기 오류다(같은 오류를 프레임마다 알리지 않는다).
     ErrorCode windowError_ = ErrorCode::None;
 };

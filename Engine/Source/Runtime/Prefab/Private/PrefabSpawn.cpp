@@ -1326,6 +1326,16 @@ Result<void> SetPrefabInstanceTransform(PrefabWorld& prefabs, PrefabInstanceId i
 
 Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance,
                                     const Guid& node) noexcept {
+    return FindPrefabNode(prefabs, instance, Span<const Guid>(), node);
+}
+
+Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance,
+                                    const PrefabNodeAddress& address) noexcept {
+    return FindPrefabNode(prefabs, instance, address.instancePath.View(), address.node);
+}
+
+Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance,
+                                    Span<const Guid> path, const Guid& node) noexcept {
     using Out = Result<ObjectHandle>;
     if (!instance.IsValid()) {
         Log::Error(LogPrefabSpawn,
@@ -1339,14 +1349,14 @@ Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId
         return Out::Failure(ErrorCode::StaleHandle);
     }
 
-    // 원형 노드는 원형 노드 표로, 추가 노드는 added의 NodeGuid로 찾는다.
+    // 원형 노드는 원형 주소(경로, NodeGuid)로, 추가 노드(빈 경로만)는 added의 NodeGuid로 찾는다.
     ObjectHandle handle;
     bool known = false;
-    if (auto index = record->archetype->FindNode(node)) {
+    if (auto index = record->archetype->FindNode(path, node)) {
         known = true;
         handle =
             index.Value() < record->nodes.Size() ? record->nodes[index.Value()] : ObjectHandle{};
-    } else {
+    } else if (path.IsEmpty()) {
         for (const PrefabSpawnedNode& added : record->added) {
             if (added.node == node) {
                 known = true;

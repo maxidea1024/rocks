@@ -2,6 +2,7 @@
 
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
+#include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/SubsurfaceProfileMath.h>
 #include <Platform/Memory.h>
 #include <Renderer/GBufferEncoding.h>
@@ -201,9 +202,6 @@ constexpr double SkippedDrawVisibleColor = 4.0 * PathAbsoluteTolerance;
 constexpr uint32 MinimumOverlapPixels = 100;
 // 출력할 첫 어긋남 수다.
 constexpr uint32 PrintedMismatches = 3;
-// 장면 I(32.6.12절)의 profile 값 = 행 / SubsurfaceProfileRowScale이다(GBuffer D r 8 bit
-// — 32.6.5절).
-constexpr float SubsurfaceProfileRowScale = 255.0f;
 // 장면 H(32.4절 RS9a2b2)다: 아래 법선 = 위 법선이면 D z·a는 정확히 128이다(Encode(n, n) = 128/255).
 // 출력 큐브는 z·a가 128에서 ShiftedCodeBytes보다 멀고, 아래 법선 켬 CPU 값이 끔 갈래와 참조 허용
 // 두 배보다 크게 다른(아래 법선이 결과를 바꾸는) 안쪽 픽셀이 큐브마다 MinimumBottomShiftedPixels
@@ -717,6 +715,51 @@ void CheckTransmission(const char* label, const ShadingModelSceneReadback& run,
     }
 }
 
+bool SameProfileColor(const LinearColor& a, const LinearColor& b) noexcept {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+// 두 profile 설정의 모든 칸이 같은가다(텍스트 원본의 같은 십진 값은 같은 float로 읽힌다).
+bool SameProfileSettings(const material::SubsurfaceProfileSettings& a,
+                         const material::SubsurfaceProfileSettings& b) noexcept {
+    return SameProfileColor(a.surfaceAlbedo, b.surfaceAlbedo) &&
+           SameProfileColor(a.meanFreePathColor, b.meanFreePathColor) &&
+           a.meanFreePathDistance == b.meanFreePathDistance &&
+           a.worldUnitScale == b.worldUnitScale && SameProfileColor(a.tint, b.tint) &&
+           SameProfileColor(a.boundaryColorBleed, b.boundaryColorBleed) &&
+           a.implementation == b.implementation && a.extinctionScale == b.extinctionScale &&
+           a.normalScale == b.normalScale && a.distanceScale == b.distanceScale &&
+           a.scatteringDistribution == b.scatteringDistribution && a.ior == b.ior &&
+           a.roughness0 == b.roughness0 && a.roughness1 == b.roughness1 && a.lobeMix == b.lobeMix &&
+           SameProfileColor(a.transmissionTintColor, b.transmissionTintColor);
+}
+
+// TestContent SP_SkinCustom(장면 I profile B)이 기본값에서 바꾼 칸이다(asset-new 인자와 같다).
+constexpr LinearColor SkinCustomSurfaceAlbedo{0.7f, 0.5f, 0.4f, 1.0f};
+constexpr LinearColor SkinCustomMeanFreePathColor{0.5f, 0.3f, 0.15f, 1.0f};
+constexpr float SkinCustomMeanFreePathDistance = 0.4f;
+constexpr LinearColor SkinCustomTint{0.6f, 0.5f, 0.4f, 1.0f};
+constexpr float SkinCustomRoughness0 = 0.9f;
+constexpr float SkinCustomRoughness1 = 1.6f;
+constexpr float SkinCustomLobeMix = 0.6f;
+
+// 장면 I profile(0 = A SP_SkinDefault — UE 기본 에셋 값, 1 = B SP_SkinCustom)의 콘텐츠 정의 값이다.
+material::SubsurfaceProfileSettings SubsurfaceProfileSceneSettings(uint32 profile) noexcept {
+    material::SubsurfaceProfileSettings settings;
+    if (profile == 1) {
+        settings.surfaceAlbedo = SkinCustomSurfaceAlbedo;
+        settings.meanFreePathColor = SkinCustomMeanFreePathColor;
+        settings.meanFreePathDistance = SkinCustomMeanFreePathDistance;
+        settings.tint = SkinCustomTint;
+        settings.implementation = material::SubsurfaceImplementation::Separable;
+        settings.roughness0 = SkinCustomRoughness0;
+        settings.roughness1 = SkinCustomRoughness1;
+        settings.lobeMix = SkinCustomLobeMix;
+    }
+
+    return settings;
+}
+
 } // namespace
 
 ReferenceSurface ShadingModelCubeSurface(uint32 cube) noexcept {
@@ -992,8 +1035,10 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
     const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
     const usize colorBytes = pixelCount * 4 * sizeof(uint16);
     const usize rowBytes = render::SubsurfaceAtlasRowValues * sizeof(uint16);
-    const bool targets = !run.deferredCustomData || (run.gbufferD.Size() == pixelCount * 4 &&
-                                                     run.indirectGbufferB.Size() == pixelCount * 4);
+    const bool targets =
+        !run.deferredCustomData ||
+        (run.gbufferD.Size() == pixelCount * 4 && run.indirectGbufferB.Size() == pixelCount * 4 &&
+         run.indirectGbufferD.Size() == pixelCount * 4);
     const bool ready = run.present && run.kind == ShadingModelSceneKind::SubsurfaceProfile &&
                        run.pixels.Size() == pixelCount && run.directForward.Size() == colorBytes &&
                        run.directDeferred.Size() == colorBytes && targets &&
@@ -1011,6 +1056,14 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
                       rowB < run.subsurfaceTableRows &&
                       run.subsurfaceTableRows <= run.subsurfaceAtlasHeight;
     check(rows, "scene I profiles have distinct registered rows inside the profile table");
+    // 쿠킹된 profile 값이 콘텐츠 정의와 같다(atlas 대조는 같은 값의 CPU 행이라 값 자체는 여기서
+    // 본다): A는 UE 기본 에셋 값(SubsurfaceProfileSettings 기본값), B는
+    // SubsurfaceProfileSceneSettings.
+    check(SameProfileSettings(run.subsurfaceProfiles[0], SubsurfaceProfileSceneSettings(0)),
+          "scene I profile A holds the UE default asset values");
+    check(SameProfileSettings(run.subsurfaceProfiles[1], SubsurfaceProfileSceneSettings(1)),
+          "scene I profile B holds its changed mean free path, Separable and dual specular "
+          "values");
     check(run.deferredHasCustomData == run.deferredCustomData,
           "scene I Deferred view creates GBuffer D when the format takes it");
 
@@ -1047,24 +1100,30 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
             const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
             if (run.deferredCustomData) {
                 // D(r = 행/255, a = opacity)와 B의 shading model이 셰이더와 같은 규칙의 CPU
-                // 인코딩과 bit다. 문턱 큐브는 규칙이 DefaultLit으로 바꿔 D가 0이다.
+                // 인코딩과 bit다. 문턱 큐브는 규칙이 DefaultLit으로 바꿔 D가 0이다. D는 두
+                // 프레임(직접광·간접광) 모두 보고, shading model·문턱은 간접광 프레임의 B·D(한
+                // 프레임의 GBuffer)로 본다.
                 render::GBufferSurface encoded = EncodedSurface(surface, pixel.normal);
                 encoded.shadingModel = static_cast<uint32>(ShadingModel::SubsurfaceProfile);
                 encoded.opacity = static_cast<float>(cubeOpacity[cube]);
                 encoded.subsurfaceProfile =
-                    static_cast<float>(cubeRows[cube]) / SubsurfaceProfileRowScale;
+                    static_cast<float>(cubeRows[cube]) / material::SubsurfaceProfileRowDivisor;
                 const render::GBufferSurface applied =
                     render::ApplyShadingModelSurfaceRules(encoded);
                 const render::GBufferTexels texels = render::EncodeGBuffer(applied, false);
-                const uint8* stored = run.gbufferD.Data() + index * 4;
-                const bool same = memcmp(stored, texels.d, sizeof(texels.d)) == 0;
-                if (!same && codeMismatches++ < PrintedMismatches) {
-                    printf("    %s scene I GBuffer D (%d, %d) cube %u = (%u, %u, %u, %u), expected "
-                           "(%u, %u, %u, %u)\n",
-                           label, x, y, cube, stored[0], stored[1], stored[2], stored[3],
-                           texels.d[0], texels.d[1], texels.d[2], texels.d[3]);
+                const Array<uint8>* frames[] = {&run.gbufferD, &run.indirectGbufferD};
+                for (const Array<uint8>* frame : frames) {
+                    const uint8* code = frame->Data() + index * 4;
+                    if (memcmp(code, texels.d, sizeof(texels.d)) != 0 &&
+                        codeMismatches++ < PrintedMismatches) {
+                        printf("    %s scene I GBuffer D (%d, %d) cube %u = (%u, %u, %u, %u), "
+                               "expected (%u, %u, %u, %u)\n",
+                               label, x, y, cube, code[0], code[1], code[2], code[3], texels.d[0],
+                               texels.d[1], texels.d[2], texels.d[3]);
+                    }
                 }
 
+                const uint8* stored = run.indirectGbufferD.Data() + index * 4;
                 const uint32 storedModel =
                     run.indirectGbufferB[index * 4 + 3] & render::GBufferShadingModelMask;
                 modelMismatches += storedModel != applied.shadingModel ? 1u : 0u;

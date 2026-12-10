@@ -733,4 +733,98 @@ TEST(UiWindowHost_FrameUpdateOpensAndClosesModalWindows) {
     bench.windows.RemoveListener(order);
 }
 
+// 막는 작업의 모달 프레임(33.17절): 모달이 없으면 아무 일도 없고 주 창 입력은 다음 Step에 간다.
+// 모달이 있으면 그 모달만 입력을 받고 주 창 누름은 버려진다(모달이 닫힌 뒤에도 오지 않는다). 모달
+// 단추 콜백 안의 재진입은 아무 일도 하지 않는다.
+TEST(UiWindowHost_ModalFramePumpsOnlyTheTopModal) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    // 모달이 없으면 거짓이고 주 창 입력은 남는다.
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    auto idle = bench.windows.PumpModalFrame();
+    REQUIRE(idle);
+    CHECK(!idle.Value());
+    CHECK(!bench.primaryFake->pending.IsEmpty());
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 1);
+
+    ModalContent modal;
+    REQUIRE(modal.Build(bench.allocator));
+    auto opened =
+        bench.windows.AddModalWindow({.title = Invariant("Pump")}, modal.root, *bench.primary);
+    REQUIRE(opened);
+    REQUIRE(bench.made.Size() == 1);
+    FakeModalWindow& modalFake = *bench.made[0];
+    // 모달 프레임 두 번에 크기를 맞추고 보인다(Step과 같다).
+    auto first = bench.windows.PumpModalFrame();
+    REQUIRE(first);
+    CHECK(modalFake.resizes == 1 && !modalFake.visible);
+    REQUIRE(bench.windows.PumpModalFrame());
+    CHECK(modalFake.visible);
+    // 모달 단추는 눌리고 주 창 누름은 버려진다.
+    Result<bool> nested = Result<bool>::Success(true);
+    UiWindowSet* windows = &bench.windows;
+    modal.onClick = Delegate<void()>::CreateLambda(
+        [windows, &nested]() noexcept { nested = windows->PumpModalFrame(); });
+    REQUIRE(modalFake.Click(10, 10));
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    auto pumped = bench.windows.PumpModalFrame();
+    REQUIRE(pumped);
+    CHECK(modal.clicks == 1);
+    // 콜백 안 재진입은 아무 일도 없이 거짓이다.
+    CHECK(nested.IsOk() && !nested.Value());
+    CHECK(bench.primaryFake->pending.IsEmpty());
+    REQUIRE(bench.windows.CloseModalWindow(opened.Value()));
+    REQUIRE(bench.Step());
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 1);
+    // 모달이 닫힌 뒤에는 다시 아무 일도 없다.
+    auto closed = bench.windows.PumpModalFrame();
+    REQUIRE(closed);
+    CHECK(!closed.Value());
+}
+
+// 모달 프레임은 맨 앞에서 프레임 갱신 hook을 부른다(33.17절): 주 창 단추 콜백(Step 안의 막는
+// 작업)에서 모달 프레임을 돌면 hook이 연 모달이 그 프레임에 갱신되고, 바깥 Step은 이어진다.
+TEST(UiWindowHost_ModalFrameOpensFromFrameUpdateInsideStep) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    ModalContent content;
+    REQUIRE(content.Build(bench.allocator));
+    bool wantOpen = false;
+    ModalWindowId opened = 0;
+    int frameCalls = 0;
+    bench.windows.SetFrameUpdate(Delegate<void()>::CreateLambda([&]() noexcept {
+        ++frameCalls;
+        if (wantOpen && opened == 0) {
+            auto added = bench.windows.AddModalWindow({.title = Invariant("Blocking")},
+                                                      content.root, *bench.primary);
+            opened = added ? added.Value() : 0;
+        }
+    }));
+    int pumpsWithModal = 0;
+    bench.primaryContent.onClick = Delegate<void()>::CreateLambda([&]() noexcept {
+        // 막는 작업: 진행 보고마다 모달 프레임을 돈다.
+        wantOpen = true;
+        for (int pass = 0; pass < 3; ++pass) {
+            auto pumped = bench.windows.PumpModalFrame();
+            pumpsWithModal += pumped.IsOk() && bench.windows.ActiveModalWindow() != nullptr;
+        }
+    });
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    const int before = frameCalls;
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 1);
+    REQUIRE(opened != 0);
+    CHECK(pumpsWithModal == 3);
+    // Step 한 번 + 모달 프레임 세 번이다.
+    CHECK(frameCalls == before + 4);
+    REQUIRE(bench.made.Size() == 1);
+    CHECK(bench.made[0]->visible);
+    CHECK(bench.windows.ActiveModalWindow() == bench.windows.FindModalWindow(opened));
+    REQUIRE(bench.windows.CloseModalWindow(opened));
+    REQUIRE(bench.Step());
+    bench.windows.SetFrameUpdate({});
+}
+
 } // namespace rocks::ui

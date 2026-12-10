@@ -7,6 +7,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/ScopeExit.h>
 #include <UiWindowHost/Services/NativeWindowAttention.h>
 
 // UiWindowSet의 모달 창 몫이다(Docs/Design/UiToolkit 41.3절 — UE FSlateApplication::AddModalWindow·
@@ -50,6 +51,9 @@ bool IsBlockedUserInput(input::InputEventType type) noexcept {
 }
 
 // 막힌 창을 누르려 한 입력이다(모달을 앞으로 가져온다 — UE ProcessWindowActivatedEvent).
+// 모달 프레임이 막힌 창 하나의 대기 입력을 받는 큐 크기다(창 입력 큐와 같다).
+constexpr usize ModalFrameQueueCapacity = 1024;
+
 bool IsBlockedPress(input::InputEventType type) noexcept {
     return type == input::InputEventType::MouseDown || type == input::InputEventType::TouchBegan ||
            type == input::InputEventType::NonClientPressed;
@@ -447,6 +451,116 @@ void UiWindowSet::OnWindowRemovedForModal(SlotHandle slot) noexcept {
     } else if (auto* window = windows_.Find(owner)) {
         (*window)->window_->ShowAndActivate();
     }
+}
+
+void UiWindowSet::SettleModal(usize index, UiWindow& window) noexcept {
+    ModalEntry& entry = modals_[index];
+    if (entry.closing || window.removePending_) {
+        return;
+    }
+
+    if (!entry.sized) {
+        FitModal(entry, window);
+    } else if (entry.showPending) {
+        entry.showPending = false;
+        window.window_->ShowAndActivate();
+    }
+
+    if (window.window_->IsCloseRequested()) {
+        window.window_->ClearCloseRequest();
+        HandleModalCloseRequest(index);
+    }
+}
+
+void UiWindowSet::HoldBlockedEvents(UiWindow& window) noexcept {
+    pumpQueue_.Clear();
+    window.window_->TakeEvents(pumpQueue_);
+    bool pressed = false;
+    bool heldAll = true;
+    for (const input::InputEvent& event : pumpQueue_.Events()) {
+        if (IsBlockedUserInput(event.type)) {
+            pressed = pressed || IsBlockedPress(event.type);
+            continue;
+        }
+
+        heldAll = window.held_.TryPushBack(event) && heldAll;
+    }
+
+    pumpQueue_.Clear();
+    if (!heldAll) {
+        Log::Warning(LogUiWindowHost, "Window events were dropped during a modal frame");
+    }
+
+    // 닫기 요청은 지우고 모달을 앞으로 가져온다(Step의 막힌 창과 같다 — 모달 동안 닫히지 않게).
+    if (pressed || window.window_->IsCloseRequested()) {
+        window.window_->ClearCloseRequest();
+        BringModalToFront();
+    }
+}
+
+Result<bool> UiWindowSet::PumpModalFrame() noexcept {
+    if (primary_.IsNull() || modalFramePumping_ || immediateRendering_ || systemModal_) {
+        return Result<bool>::Success(false);
+    }
+
+    modalFramePumping_ = true;
+    ROCKS_ON_SCOPE_EXIT {
+        modalFramePumping_ = false;
+    };
+    // 창을 여닫는 자리다(33.16절 — 진행 창이 여기서 열린다).
+    frameUpdate_.ExecuteIfBound();
+    const ModalEntry* top = TopModal();
+    if (top == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    if (!pumpQueueReady_) {
+        if (auto initialized = pumpQueue_.TryInitialize(ModalFrameQueueCapacity); !initialized) {
+            return Result<bool>::Failure(initialized.Error());
+        }
+
+        pumpQueueReady_ = true;
+    }
+
+    const SlotHandle topWindow = top->window;
+    platform::PumpMessages();
+    // Step의 공용 버퍼는 바깥 Step이 쓰는 중일 수 있어 지역 버퍼로 그린다.
+    UiDrawBuffer buffer(allocator_);
+    bool painted = false;
+    const usize count = windows_.SlotCount();
+    for (usize i = 0; i < count; ++i) {
+        const SlotHandle handle = windows_.HandleAt(i);
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        UiWindow& window = *windows_[handle];
+        if (window.removePending_) {
+            continue;
+        }
+
+        if (handle != topWindow) {
+            HoldBlockedEvents(window);
+            continue;
+        }
+
+        auto updated = Update(window, buffer);
+        if (!updated) {
+            buffer.DiscardPending();
+            return Result<bool>::Failure(updated.Error());
+        }
+
+        painted = updated.Value();
+        if (const usize modal = FindModalIndex(handle); modal < modals_.Size()) {
+            SettleModal(modal, window);
+        }
+    }
+
+    if (auto drawn = DrawFrame(buffer); !drawn) {
+        return Result<bool>::Failure(drawn.Error());
+    }
+
+    return Result<bool>::Success(painted);
 }
 
 } // namespace rocks::ui
