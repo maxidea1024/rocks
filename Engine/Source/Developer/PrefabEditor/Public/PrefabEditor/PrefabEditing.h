@@ -93,11 +93,13 @@ ROCKS_PREFABEDITOR_API WorldBodyReferenceRules PrefabReferenceRules(AssetId asse
 // Name pool이 다름 InvalidArgument — Error 로그), 서로 다른 Level 소속 root·중첩
 // InvalidArgument·PrefabUnsaveableNode(이 World의 Actor가 아닌 root는 인코딩 입력 검사가 그 코드로
 // 거부한다), CapturePrefabPlacement의 오류(중첩 객체가 다른 객체를 가리킴 PrefabExternalReference
-// 등), 중첩 root가 그 배치로 shear Unsupported·PrefabTransformShear, EncodePrefabBody의 오류(행으로
-// 담을 수 없는 본문 → 중첩 참조 PrefabExternalReference, 행 대상 깊이 초과 PrefabDepthExceeded, 행
-// 수 초과 PrefabCrossReferenceLimit 등), 노드 정보 자기 검사 실패, ValidatePrefabComposition의
-// 오류, 순환 InvalidArgument·PrefabCycle, CheckPrefabResolveChain의 그 밖 오류(깊이·노드 수·없는
-// 중첩), Required Soft 대상 없음 MissingDependency, 의존 패키지 열기 오류, 저장 오류, 할당 실패.
+// 등), 중첩 root가 그 배치로 shear Unsupported·PrefabTransformShear, 본문 root가 중첩 인스턴스의
+// 노드(원형 Actor·세션 추가 Actor) InvalidArgument·PrefabUnsaveableNode, EncodePrefabBody의
+// 오류(행으로 담을 수 없는 본문 → 중첩 참조 PrefabExternalReference, 행 대상 깊이 초과
+// PrefabDepthExceeded, 행 수 초과 PrefabCrossReferenceLimit 등), 노드 정보 자기 검사 실패,
+// ValidatePrefabComposition의 오류, 순환 InvalidArgument·PrefabCycle, CheckPrefabResolveChain의 그
+// 밖 오류(깊이·노드 수·없는 중첩), Required Soft 대상 없음 MissingDependency, 의존 패키지 열기
+// 오류, 저장 오류, 할당 실패.
 ROCKS_PREFABEDITOR_API Result<PrefabSaveResult>
 SavePrefab(Allocator& allocator, EditorPackageSet& set, AssetDatabaseLock& lock, World& world,
            const PrefabSaveInput& input, AssetId asset,

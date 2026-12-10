@@ -4,7 +4,7 @@
 
 15장(PF6 — [12-Pf6NestingVariant](12-Pf6NestingVariant.ko.md))의 계속이다. 15.8절(편집기 개요)을 구현 단위로 내리고, 다르면 이 절이 정본이다. 근거 코드는 2026-12-11 `feature/engine-runtime`(a2c8e3d55)이다. 개정 기록은 15.28절에 이어 쓴다.
 
-### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31)
+### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33)
 
 #### 15.29.1 15.8절과 달라진 점
 
@@ -190,12 +190,78 @@ PF6e1을 1a(구성 칸 저장)·1b(본문 → 중첩 참조 행·shear)로 나�
 - **사후 판정 순서**(위치마다, hook이 받은 순서): `attachParent` → 경로 풀기·Transient·분류(weak 자리와 hook의 weak가 같아야 한다) → 되읽기(강한 자리는 `ObjectReference`, weak는 `WeakObjectReference`와 `PathCheckRestoreWeakReference`) → 대상 경로 길이. 행은 옮기지 않고 번호로 정렬한다.
 - **공용 헤더**: 펼치기 분류(`ExpandClassifyRow`)와 행 비교(`CompareCrossReference`)를 `Prefab/Private/PrefabRowShape.h`로 옮겨 펼치기·모양 규칙·저장이 함께 쓴다.
 - **표 만들기의 Entity**: Entity 집합에는 **다시 열면 그 Actor가 갖는 값** `Derive(N, DerivePrefabAddressEntity(instancePath, node))`를 넣는다. 원형 노드(수집 번호 ≤ 원형 노드 수)의 `entityGuid`가 그 값과 다르면 spawn 다시 매기기 계약 위반이라 Fatal이다. 세션에서 새로 더한(spawn하지 않은) 중첩 추가 Actor는 아직 지금 `entityGuid`라 그 값을 가리키는 본문 `SoftEntityId`는 표 밖으로 거부된다(본문 값을 바꾸지 않는다 — 다시 열면 그 Actor는 `Derive(N, G)`라 값이 어긋난다). 같은 Actor의 `Derive(N, G)`를 가리키는 값은 저장된다.
-- **행 대상이 되는 객체**: 수집 번호가 있는 객체(살아 있는 원형 노드와 추가 노드)다. 추가 Actor의 선언 subobject는 추가 노드 기록 안이라 주소가 없어 표 밖이다(그것을 가리키는 본문 자리는 거부).
+- **행 대상이 되는 객체**: 수집 번호가 있는 객체(살아 있는 원형 노드와 추가 노드)다. ~~추가 Actor의 선언 subobject는 표 밖이다~~ — 개정 33에서 넣는다(15.29.11절).
 - **shear 검사의 root**: 수집 번호 대응의 Actor마다 그 root component에 앵커가 있으면 본다(추가 Actor는 Actor만 번호가 있다). `World::GetComponentAnchor`가 `NotFound`인 root(부착된 root·앵커를 지운 root)는 건너뛴다. 판정은 World 공용 함수 `BakeAnchoredRelative(relative, frame, transform)`(편입 구움과 같다 — `World/World.h`)다.
 - **저장 흐름**: 수집(인스턴스마다 번호 대응을 (인스턴스, 번호) 순으로 모음) → shear 검사 → 표 만들기 → 본문 인코딩(표가 비면 null) → 모양 규칙(`shape.crossReferences`) → 걷기 → 의존 → revision v2(구성 view에 행) → 칸 쓰기(`crossReferences`). 결과 `PrefabSaveResult::crossReferences`는 행 수다.
 - **복제 hook**: 구성에 중첩이 있으면 `TrustSoftEntities()` 표를 정규화·사본 인코딩에 넘긴다(본문 `SoftEntityId`가 가리키는 중첩 Entity는 임시 Registry에 없다 — 행 자리는 본문에 이미 null이다).
 - 시험(`PrefabSaveCrossReferenceTests.cpp`, 장면은 `PrefabSaveTestScene.h`로 옮겨 1a 시험과 함께 쓴다):
   - `PrefabEditing_SaveNestedReferenceRows`: 강한 단일·`ObjectRefArray` 원소·weak 단일(중첩 Component)·struct 멤버(깊이 2 대상 `[N, M]`)·struct 배열 원소 멤버(앞 추가 노드를 지운 뒤 뒤 추가 노드)·struct 안 `ObjectRefArray` 원소(세션에서 더한 Actor) → 행 여섯의 순서·대상, 같은 prefab 두 번 중첩, 본문 `SoftEntityId`(중첩 Actor·spawn한 중첩 추가 Actor), 저장한 prefab spawn 왕복, 본문 자기 참조가 있는 구성 prefab 복제.
-  - `PrefabEditing_SaveRejectsUnstorableNestedReference`: `attachParent`·Map 값 자리·표 밖 객체·지운 중첩 추가 Actor의 Entity·세션 추가 Actor의 지금 Entity(그 `Derive(N, G)`는 저장). Set 원소 자리는 고정 장치에 객체 참조 Set이 없어 Map 값으로 같은 갈래(Index 단계 → 경로 풀기 실패)를 본다.
+  - `PrefabEditing_SaveRejectsUnstorableNestedReference`: `attachParent`·Map 값 자리·표 밖 객체·지운 중첩 추가 Actor의 Entity·세션 추가 Actor의 지금 Entity(그 `Derive(N, G)`는 저장). Map·Set 자리는 두 갈래로 거부된다 — selector가 None·Index가 아닌 단계(Key 등)는 hook이, Index 단계로 오는 자리는 사후 판정의 경로 풀기가(둘 다 까닭 slot). 고정 장치에 객체 참조 Set이 없어 Map 값으로 본다.
   - `PrefabEditing_SaveRejectsRequiredNestedReference`(본문 Actor를 가리키면 저장), `PrefabEditing_SaveRejectsShearedNestedRoot`(회전한 원형 root·spawn한 추가 Actor root, 균일 scale은 저장).
-  - 행 대상 깊이 초과와 행 수 한도는 장면 비용(깊이 17 사슬의 살아 있는 인스턴스·행 65537개)이 커 시험하지 않는다(판정은 hook·사후 판정 한 줄씩).
+  - 행 수 한도는 장면 비용(행 65537개 — 배열 MaxElements 밖)이 커 시험하지 않는다(판정은 hook 한 줄). 행 대상 깊이 초과는 개정 33에서 표를 직접 넘긴 인코딩으로 시험한다(15.29.11절).
+
+#### 15.29.10 PF6e2 상세(개정 32)
+
+15.29.4절을 구현 단위로 내린다. 다르면 이 절이 정본이다.
+
+| 단계 | 내용 | 시험 |
+|---|---|---|
+| PF6e2a | 행 쓰기 공용 부품, `PlacePrefabArchetype` 행 채우기, `OpenPrefabAssetForEditing`(본문·중첩), 세션 중첩 목록 | `NestedRoundTrip`·`NestedOnlyRoundTrip`·`OpenRowTargetRemoved`·`OpenFailureCleansUp`·`OpenRejectsUnsupportedComposition` |
+| PF6e2b | variant 열기·저장, 세션 `SaveInput` | `VariantRoundTrip` |
+
+**행 쓰기 공용 부품**(`Prefab/Private/PrefabRowWrite.h`·`.cpp` — `prefab_row_write::RowWriter`): 펼치기의 `rowSlots_`·`rowTargets_`·`ClassifyRow`·강한 자리 쓰기(이웃 원소 묶음 `WriteRowElements`)·`RestoreWeakCrossReferences`·`RowFailed`·Cooked 거부 규칙을 옮긴다.
+
+- 입력: allocator, Cooked 여부, 로그 prefab AssetId, failure, 행(`Span<const PrefabCrossReference>`), referrer 표(행 `referrer` 번호 → handle), 진단 콜백 `issue(user, code, row)`(펼치기는 `PrefabArchetypeIssue`, 열기는 `PrefabOverrideIssue`를 만든다 — Cooked 거부는 부품이 콜백 뒤에 본다).
+- 단계: `Prepare()`(자리 확보) → 행마다 `Classify(transaction, registry, access, row, target)`(target null이면 `PrefabReferenceToRemovedNode` 진단과 건너뜀) → `WriteStrong(registry, access, transaction)` → (Commit) → `RestoreWeak(registry, access)`.
+- 대상 찾기(주소 Entity → 펼친 노드)는 쓰는 쪽 몫이다(펼치기는 지금 표, 열기는 resolve 콜백).
+
+**`PlacePrefabArchetype` 행 채우기**(`Prefab/PrefabSpawn.h`):
+
+```cpp
+// 편집 열기 행 채우기 입력이다(Docs/Design/Prefab 15.29.10절).
+struct PrefabPlaceReferences {
+    // 놓을 본문 원형 노드 번호 기준 행이다(모양 검사를 지난 PrefabAsset::crossReferences).
+    Span<const PrefabCrossReference> rows{};
+    // 행 대상 주소의 객체다. null handle은 지운 노드(PrefabReferenceToRemovedNode 진단)이고 오류는
+    // 놓기 실패다.
+    Result<ObjectHandle> (*resolve)(const PrefabNodeAddress& target, void* user) noexcept = nullptr;
+    void* user = nullptr;
+    // 행 진단(CrossReference 종류, path 0)을 받는다(null이면 Warning 로그).
+    Array<PrefabOverrideIssue>* issues = nullptr;
+};
+```
+
+- 끝 인자 `const PrefabPlaceReferences* references = nullptr`. 행이 있는데 resolve가 null이거나 referrer가 원형 노드 수 밖이면 `InvalidArgument`(계약 — Error 로그).
+- 시점: 대상 찾기·분류·강한 자리 쓰기는 Stage 뒤·`PrepareActorCluster`/Commit 전, weak는 `FinishWorldBodyCommit` 뒤·편입 **전**이다(15.29.4절의 "편입 뒤"를 당긴다 — 편입 전 실패는 `DiscardUnadopted`로 아무것도 남기지 않는다. weak 복원은 Commit된 객체면 되고 편입과 무관하다).
+- 편집 열기는 Editor 구성이라 Cooked 거부·EditorOnly 건너뛰기는 일어나지 않는다(부품은 그대로 지닌다).
+
+**`OpenPrefabAssetForEditing`**(`PrefabEditor/PrefabEditSession.h`): `Result<void> OpenPrefabAssetForEditing(const PrefabEditOpenInput& input, PrefabEditSession& out, AssetDiagnostic* failure = nullptr)`.
+
+1. out을 비우고 입력 모양(set·placements null, asset 0, level null — `InvalidArgument`)을 본다. 편집 World·Editor 구성 검사는 놓기·spawn이 한다.
+2. 패키지를 열고(열려 있으면 그대로) 대표 `PrefabAsset`을 빌려(아니면 `TypeMismatch`·Error 로그) `ValidatePrefabComposition(Loaded)` → `CopyPrefabArchetypeInput`(키 0) → NestedInstance 추가 노드 검사(15.29.4 2).
+3. variant(PF6e2b — 그 전에는 `Unsupported`와 Error 로그).
+4. 중첩마다 `SpawnPrefabPlacement(placements, level, nested[i], issues, failure)` — 저장 순서(instanceGuid 순). id를 세션 목록에 넣는다(용량은 spawn 전에 확보).
+5. 본문(objectCount ≠ 0): 입력의 구성 칸을 비우고 `resolvedRevision = ComputePrefabResolvedRevision(Editor, 입력 키 칸)` → `ResolvePrefabArchetype(Editor)` → 지금 `OpenPrefabForEditing`의 놓기(대응표·Actor 목록 용량 확보 → `PlacePrefabArchetype(…, references)`)를 공용 함수로 뽑아 쓴다. resolve: 대상 주소 첫 원소 N으로 `FindInstanceByGuid(PrefabInstanceKey(level의 레벨 인스턴스 Guid, N))` — 없으면 계약 위반 `InvalidArgument`(Error 로그 — 모양 검사가 행 대상 머리를 중첩 NodeGuid로 묶는다) — 뒤 `FindPrefabNode(prefabs, id, 나머지 경로, node)`(빈 경로면 추가 노드 포함)의 값, `NotFound`면 null(지운 노드), 그 밖 오류는 그대로. 추가 Actor의 선언 subobject 대상(`PrefabSubobjectNodeGuid(G, id)` — 15.29.11절)도 찾도록 `FindPrefabNode`의 빈 경로 판이 추가 노드 다음으로 "추가 Object 노드 G의 선언 subobject id"를 본다(추적 항목에 추가 노드 선언 subobject 표가 없으면 Actor 아래 이름으로 찾는다 — 수집·저장과 같은 실효 이름 판정).
+6. 4·5가 실패하면 이미 spawn한 중첩 인스턴스의 살아 있는 Actor를 `World::DestroyActor`로 파괴 요청하고 out을 비운다(15.29.4 4 — 같은 World 다시 열기는 Settle 뒤).
+7. 성공하면 세션 asset·본문 Actor·대응표·중첩 id를 둔다.
+
+- 세션: `Nested()`(중첩 추적 id — 열 때 순서), `Variant()`·`Base()`(PF6e2b). `Clear`가 모두 비운다. 세션은 편집 중 중첩을 더하거나 빼는 것을 따라가지 않는다(본문 Actor와 같은 한계 — 더하는 편집은 PF6e3·ST).
+- `OpenPrefabForEditing(prefabs, archetype, …)`은 5의 공용 놓기를 행 없이 부른다.
+
+**PF6e2b**(variant):
+
+- 열기 3: 기준 원형을 `placements.Archetypes().resolve(base)`로 얻어 `SpawnPrefabArchetype`(tracked, instanceGuid = `DeriveGuid("Rocks.Prefab.VariantEdit.v1", AssetId)`, overrides = 입력 `overrides`(비면 null), level, 원점·부착 없음, issues). 세션 `Variant()`·`Base()`를 둔다. variant는 본문·nested가 없으므로 4·5를 건너뛴다.
+- 저장(`PrefabSaveInput::variant`): 입력 모양(15.29.3 1)을 지난 뒤 그 인스턴스를 `inputs.fill`로 채워 `CapturePrefabPlacement` → `overrides`(그 집합), `base` = 추적 항목 asset. 본문·nested·crossReferences는 빈다. shear·표·인코딩은 없다. 모양 규칙·걷기·의존(base Hard·overrides의 NestedInstance prefab)·revision v2·칸 쓰기는 15.29.3 그대로다.
+- `PrefabEditSession::SaveInput(PrefabWorld&) → PrefabSaveInput`: roots = 본문 Actor, guids = 세션 콜백, prefabs, nested = `Nested()`, variant = `Variant()`(variant면 roots·nested 빔). inputs는 비운다(세션 추가 노드 콜백은 호출자가 채운다).
+
+#### 15.29.11 PF6e1b 리뷰 반영(개정 33)
+
+- **본문 root가 중첩 노드(필수)**: 표를 만든 뒤 본문 root가 표에 있으면(중첩 원형 Actor·세션 fill로 그 인스턴스에 더한 Actor) `InvalidArgument`·`PrefabUnsaveableNode`와 Error 로그("... root actor also belongs to a nested prefab instance ..."). 원형 Actor면 펼친 원형에서 본문 노드와 중첩 노드의 주소 Entity가 겹쳐 해석이 실패하고, 세션 Actor면 같은 Actor가 이중으로 저장되던 것을 막는다. World Actor의 Inner는 소유 Actor를 따르므로 root만 본다.
+- **추가 Actor의 선언 subobject를 표에 넣는다**: 수집 번호가 있는 추가 Actor(번호 > `archetypeNodes`)마다 그 클래스의 선언 subobject를 소유 필드 실효 이름으로 찾아(수집·graph와 같은 판정) 번호가 없으면 `AddObject([N], PrefabSubobjectNodeGuid(G, id))`로 넣는다 — 펼치기가 그 subobject를 같은 NodeGuid 노드로 만든다(값이 달라 수집이 따로 번호를 준 subobject는 그 번호로 이미 들어 있다). 그런 subobject를 가리키는 본문 자리는 이제 행이다. 편집 열기의 행 대상 찾기도 그 노드를 찾아야 한다(15.29.10절 5).
+- **문서·주석**: Map·Set 자리 거부 갈래를 두 갈래로 적는다(15.29.9절). `BakeAnchoredRelative` 주석에 항등 frame의 곱셈 길(판정 같음·반올림만 다름)과 실패 코드를 늘 `Unsupported`로 모음을 적는다. 원형 노드 수는 집합 `archetypeNodes`로 센다.
+- **Entity 계약**: 원형 노드 Entity 불일치 Fatal은 그대로다. 편집 World의 Entity를 다시 매기는 도구(레벨 복제 remap·`DuplicatePrefabPlacement`·undo)는 추적 인스턴스 노드의 Entity를 `Derive(instanceGuid, 주소 Entity)` 규칙대로 일관되게 다시 매겨야 한다(어기면 저장이 Fatal로 알린다).
+- 시험:
+  - `PrefabEditing_SaveRejectsBodyRootInNestedInstance`: 중첩 원형 Actor·세션 추가 Actor를 본문 root로 → `PrefabUnsaveableNode`.
+  - `PrefabEditing_SaveNestedAddedSubobjectRow`: 같은 중첩 Actor를 두 자리(strong·crew[0])가 가리키면 행 둘, weak 배열 원소(weakList[0])가 spawn한 중첩 추가 Actor의 선언 subobject를 가리키면 `[N]`·`PrefabSubobjectNodeGuid(G, part)` 행, spawn 왕복과 해석 진단 없음.
+  - `PrefabEditing_NestedTargetTableEncode`: 표 입력 검사(null object·빈 경로·0 원소·0 node·같은 object 두 번·0 Entity), 행 대상 깊이 초과 `PrefabDepthExceeded`, 한도 길이는 행 하나.
+  - `PrefabEditing_SaveNestedReferenceRows` 왕복이 여섯 자리 모두 비지 않음과 해석 진단 없음을 본다.

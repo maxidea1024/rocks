@@ -99,8 +99,9 @@ public:
             return Reject(info, NestedRejectReason::Required);
         }
 
-        // 행 단계(LevelExpandedReferenceStep)는 selector가 없다 — Map 키·Set 원소 자리는 담지
-        // 못한다.
+        // 행 단계(LevelExpandedReferenceStep)는 selector가 없다 — None·Index가 아닌 단계(Key 등)는
+        // 여기서 거부하고, Index 단계로 오는 Map·Set 자리는 사후 판정의 경로 풀기가 거부한다(둘 다
+        // 까닭 slot).
         for (const PathStep& step : info.path) {
             if (step.selector != PathSelector::None && step.selector != PathSelector::Index) {
                 return Reject(info, NestedRejectReason::Slot);
