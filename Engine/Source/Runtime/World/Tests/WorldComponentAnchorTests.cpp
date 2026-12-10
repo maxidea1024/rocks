@@ -334,4 +334,115 @@ TEST(ComponentAnchor_ErrorsMobilityAndCleanup) {
     }
 }
 
+// 앵커 frame(Docs/Design/Prefab 15.27절 PF6d2): MakeComponentAnchorFrame은 사슬(안쪽 먼저)의 행렬
+// 곱과 성분별 합성을 만든다(빈 사슬·항등만이면 identity, 무효 Transform InvalidArgument). 앵커와
+// frame을 두면 월드 행렬 = 상대 × frame × 앵커(shear 그대로), 자식이 따라오고 WorldScale3D·
+// WorldQuaternion은 성분별 합성을 쓴다. 앵커만 바꾸면 frame은 남고, ClearComponentAnchor·AttachTo는
+// frame도 지운다. 항등 frame을 두면 frame을 지운다. 앵커가 없으면 GetComponentAnchorFrame
+// NotFound다.
+TEST(ComponentAnchor_FrameMatrixAndLifetime) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    // 안쪽: yaw 90·(10, 0, 0), 바깥: scale (2, 1, 1)·(100, 0, 0) — 회전 뒤 비균일 scale(shear 없음
+    // — 축 정렬 회전이라 성분별 합성과 행렬이 같다), 둘째 사슬은 0.7 rad 회전이라 shear다.
+    const Transform inner(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion(), Vec3d(10.0, 0.0, 0.0),
+                          Vec3d::One());
+    const Transform outer(Quatd::Identity(), Vec3d(100.0, 0.0, 0.0), Vec3d(2.0, 1.0, 1.0));
+    const Transform chain[] = {inner, outer};
+    auto frame = MakeComponentAnchorFrame(chain);
+    REQUIRE(frame);
+    CHECK(!frame.Value().identity);
+    auto empty = MakeComponentAnchorFrame({});
+    REQUIRE(empty);
+    CHECK(empty.Value().identity);
+    const Transform identities[] = {Transform::Identity(), Transform::Identity()};
+    auto still = MakeComponentAnchorFrame(identities);
+    REQUIRE(still);
+    CHECK(still.Value().identity);
+    Transform invalid;
+    invalid.scale = Vec3d(NAN, 1.0, 1.0);
+    const Transform broken[] = {inner, invalid};
+    CHECK(MakeComponentAnchorFrame(broken).Error() == ErrorCode::InvalidArgument);
+
+    auto actor = world.SpawnActor<AnchorActor>();
+    REQUIRE(actor);
+    const ObjectHandle root = fixture.AddScene(actor.Value(), At(5.0, 0.0, 0.0));
+    const ObjectHandle child = fixture.AddScene(actor.Value(), At(0.0, 1.0, 0.0));
+    const ObjectHandle other = fixture.AddScene(actor.Value(), Transform::Identity());
+    REQUIRE(!root.IsNull() && !child.IsNull() && !other.IsNull());
+    REQUIRE(world.With<SceneComponent>(
+        child, [&](SceneComponent& value) noexcept { return value.AttachTo(root); }));
+    CHECK(world.GetComponentAnchorFrame(root).Error() == ErrorCode::NotFound);
+
+    REQUIRE(world.SetComponentAnchor(root, At(0.0, 0.0, 50.0), frame.Value()));
+    auto anchor = world.GetComponentAnchor(root);
+    REQUIRE(anchor);
+    CHECK(NearVector(anchor.Value().translation, 0.0, 0.0, 50.0));
+    auto stored = world.GetComponentAnchorFrame(root);
+    REQUIRE(stored);
+    CHECK(!stored.Value().identity);
+    // root: (5, 0, 0) → yaw 90 (0, 5, 0) + (10, 0, 0) → scale (20, 5, 0) + (100, 0, 0) → + (0, 0,
+    // 50).
+    CHECK(NearVector(fixture.WorldOf(root).translation, 120.0, 5.0, 50.0));
+    // child: (0, 1, 0) → yaw 90 (−1, 0, 0) → scale (−2, 0, 0) → + root.
+    CHECK(NearVector(fixture.WorldOf(child).translation, 118.0, 5.0, 50.0));
+    CHECK(NearVector(fixture.ScaleOf(child), 2.0, 1.0, 1.0));
+    CHECK(
+        NearVector(fixture.QuaternionOf(child).RotateVector(Vec3d(1.0, 0.0, 0.0)), 0.0, 1.0, 0.0));
+
+    // 앵커만 바꾸면 frame은 남는다.
+    REQUIRE(world.SetComponentAnchor(root, At(0.0, 0.0, 70.0)));
+    CHECK(NearVector(fixture.WorldOf(root).translation, 120.0, 5.0, 70.0));
+    CHECK(world.GetComponentAnchorFrame(root));
+
+    // shear frame: 월드 행렬 = 상대 × frame × 앵커 그대로.
+    Transform tilted = inner;
+    tilted.rotation = Quatd::TryFromAxisAngle(Vec3d(0.0, 0.0, 1.0), 0.7).Value();
+    const Transform shearChain[] = {tilted, outer};
+    auto shear = MakeComponentAnchorFrame(shearChain);
+    REQUIRE(shear);
+    REQUIRE(world.SetComponentAnchor(root, At(0.0, 0.0, 50.0), shear.Value()));
+    auto exact = world.With<SceneComponent>(root, [&](SceneComponent& value) noexcept {
+        const Mat4d expected =
+            At(5.0, 0.0, 0.0).ToMatrix() * shear.Value().matrix * At(0.0, 0.0, 50.0).ToMatrix();
+        const Mat4d actual = value.WorldMatrix();
+        bool same = true;
+        for (usize index = 0; index < 16; ++index) {
+            same = same && Near(actual.m[index], expected.m[index]);
+        }
+
+        return same;
+    });
+    REQUIRE(exact);
+    CHECK(exact.Value());
+
+    // 항등 frame을 두면 frame이 지워진다.
+    REQUIRE(world.SetComponentAnchor(root, At(0.0, 0.0, 50.0), ComponentAnchorFrame{}));
+    auto plain = world.GetComponentAnchorFrame(root);
+    REQUIRE(plain);
+    CHECK(plain.Value().identity);
+    CHECK(NearVector(fixture.WorldOf(root).translation, 5.0, 0.0, 50.0));
+
+    // ClearComponentAnchor는 frame도 지운다.
+    REQUIRE(world.SetComponentAnchor(root, At(0.0, 0.0, 50.0), frame.Value()));
+    REQUIRE(world.ClearComponentAnchor(root));
+    CHECK(world.GetComponentAnchorFrame(root).Error() == ErrorCode::NotFound);
+    CHECK(NearVector(fixture.WorldOf(root).translation, 5.0, 0.0, 0.0));
+    REQUIRE(world.SetComponentAnchor(root, At(0.0, 0.0, 50.0)));
+    auto cleared = world.GetComponentAnchorFrame(root);
+    REQUIRE(cleared);
+    CHECK(cleared.Value().identity);
+
+    // AttachTo는 앵커와 frame을 지운다.
+    REQUIRE(world.SetComponentAnchor(root, At(0.0, 0.0, 50.0), frame.Value()));
+    REQUIRE(world.With<SceneComponent>(
+        root, [&](SceneComponent& value) noexcept { return value.AttachTo(other); }));
+    CHECK(world.GetComponentAnchorFrame(root).Error() == ErrorCode::NotFound);
+    CHECK(NearVector(fixture.WorldOf(root).translation, 5.0, 0.0, 0.0));
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace world_component_anchor_tests_file

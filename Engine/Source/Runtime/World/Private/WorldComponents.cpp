@@ -751,6 +751,20 @@ const Transform* World::FindComponentAnchor(ObjectHandle component) const noexce
     return componentAnchors_.Find(component.slot);
 }
 
+const ComponentAnchorFrame* World::FindComponentAnchorFrame(ObjectHandle component) const noexcept {
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return nullptr;
+    }
+
+    return componentAnchorFrames_.Find(component.slot);
+}
+
+void World::EraseComponentAnchor(uint32 slot) noexcept {
+    (void)componentAnchors_.Erase(slot);
+    (void)componentAnchorFrames_.Erase(slot);
+}
+
 Result<void> World::CheckComponentAnchorRecord(ObjectHandle component) const noexcept {
     const ComponentRecord* entry = componentRecords_.Find(component.slot);
     if (entry == nullptr || entry->component != component) {
@@ -766,6 +780,75 @@ Result<void> World::CheckComponentAnchorRecord(ObjectHandle component) const noe
 
 Result<void> World::SetComponentAnchor(ObjectHandle component, const Transform& anchor) noexcept {
     return SetComponentAnchors(Span<const ObjectHandle>(&component, 1), anchor);
+}
+
+Result<void> World::SetComponentAnchor(ObjectHandle component, const Transform& anchor,
+                                       const ComponentAnchorFrame& frame) noexcept {
+    if (!frame.identity && !frame.components.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // frame 항목을 먼저 마련한다(새 키 삽입은 할당할 수 있다 — 실패하면 아무것도 바꾸지 않는다).
+    // 앵커 설정이 실패하면 frame을 앞 상태로 되돌린다.
+    const ComponentAnchorFrame* existing = componentAnchorFrames_.Find(component.slot);
+    const bool hadFrame = existing != nullptr;
+    const ComponentAnchorFrame previous = hadFrame ? *existing : ComponentAnchorFrame{};
+    if (auto recorded = CheckComponentAnchorRecord(component); !recorded) {
+        return recorded;
+    }
+
+    if (frame.identity) {
+        (void)componentAnchorFrames_.Erase(component.slot);
+    } else if (auto inserted = componentAnchorFrames_.InsertOrAssign(component.slot, frame);
+               !inserted) {
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    auto anchored = SetComponentAnchors(Span<const ObjectHandle>(&component, 1), anchor);
+    if (!anchored) {
+        if (hadFrame) {
+            // 덮어쓰기라 할당하지 않는다.
+            (void)componentAnchorFrames_.InsertOrAssign(component.slot, previous);
+        } else {
+            (void)componentAnchorFrames_.Erase(component.slot);
+        }
+    }
+
+    return anchored;
+}
+
+Result<ComponentAnchorFrame> World::GetComponentAnchorFrame(ObjectHandle component) const noexcept {
+    if (FindComponentAnchor(component) == nullptr) {
+        return Result<ComponentAnchorFrame>::Failure(ErrorCode::NotFound);
+    }
+
+    const ComponentAnchorFrame* frame = FindComponentAnchorFrame(component);
+    return Result<ComponentAnchorFrame>::Success(frame != nullptr ? *frame
+                                                                  : ComponentAnchorFrame{});
+}
+
+Result<ComponentAnchorFrame> MakeComponentAnchorFrame(Span<const Transform> chain) noexcept {
+    ComponentAnchorFrame frame;
+    Transform3d components = Transform3d::Identity();
+    const Transform identity = Transform::Identity();
+    for (const Transform& step : chain) {
+        if (!step.IsValid()) {
+            return Result<ComponentAnchorFrame>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (step.rotation == identity.rotation && step.translation == identity.translation &&
+            step.scale == identity.scale) {
+            continue;
+        }
+
+        // 먼저 적용하는 것이 앞이다(행 벡터 — 상대 × 안쪽 × 바깥).
+        frame.matrix = frame.matrix * step.ToMatrix();
+        components = Transform3d::MultiplyDiscardShear(components, step.ToTransform3d());
+        frame.identity = false;
+    }
+
+    frame.components = components.ToTransform();
+    return Result<ComponentAnchorFrame>::Success(frame);
 }
 
 Result<void> World::SetComponentAnchors(Span<const ObjectHandle> components,
@@ -860,7 +943,7 @@ Result<void> World::ClearComponentAnchor(ObjectHandle component) noexcept {
                 return movable;
             }
 
-            (void)componentAnchors_.Erase(component.slot);
+            EraseComponentAnchor(component.slot);
             scene.anchored_ = false;
             scene.ApplyEditEffects(EditEffectBit(EditEffect::Transform));
             return Result<void>::Success();
@@ -883,7 +966,7 @@ void World::ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) 
         return;
     }
 
-    (void)componentAnchors_.Erase(component.slot);
+    EraseComponentAnchor(component.slot);
 
     --componentCount_;
     if (ActorRecord* record = FindActorRecord(actor)) {

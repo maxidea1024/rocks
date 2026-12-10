@@ -107,9 +107,23 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::NavMeshBoundsVolume::boundsComponent",
+      "id": "bca82295417144a99b901cf28f6e2a53",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::NavAgentSettings",
       "id": "6ab2ece8bc96435a9d117825f2ae4c0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavMeshBoundsVolume",
+      "id": "99bf47fc5fdb4435b3935d3e1538c1dd",
       "aliases": [],
       "retired": false
     },

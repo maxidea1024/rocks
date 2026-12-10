@@ -1,0 +1,454 @@
+// navmesh 입력 형상 수집(Docs/Design/Navigation 4.6절 NV2d — UE ExportRigidBodySetup,
+// RecastNavMeshGenerator.cpp:787–1021).
+#include <Navigation/NavGeometryExport.h>
+
+#include "NavigationLog.h"
+
+#include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Navigation/NavMeshBoundsVolume.generated.h>
+#include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavigationAllocator.h>
+#include <Physics/PhysicsElementSurface.h>
+#include <Physics/PhysicsSettings.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/Physics/BodyGeometry.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
+#include <World/Primitives/ShapeComponent.generated.h>
+#include <World/Primitives/ShapeComponent.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <string.h>
+
+namespace rocks {
+
+namespace {
+
+// 상자 꼭짓점 수다.
+constexpr uint32 NavExportBoxVertices = 8;
+// 구·캡슐 arc 점 수(고리 + 1)와 arc를 돌린 수(변 + 1 — 처음과 끝이 겹친다, UE와 같다)다.
+constexpr uint32 NavExportArcVertices = NavExportRoundRings + 1;
+constexpr uint32 NavExportArcCopies = NavExportRoundSides + 1;
+// 원기둥 꼭짓점 수다(위·아래 고리와 두 뚜껑 중심).
+constexpr uint32 NavExportCylinderVertices = NavExportRoundSides * 2 + 2;
+
+// UE 상자 꼭짓점 부호(x, y, z)와 삼각형이다(RecastNavMeshGenerator.cpp:832–861 — 감김은 UE 규약).
+constexpr double BoxCornerSigns[NavExportBoxVertices][3] = {
+    {-1.0, -1.0, 1.0}, {1.0, -1.0, 1.0}, {-1.0, -1.0, -1.0}, {1.0, -1.0, -1.0},
+    {-1.0, 1.0, 1.0},  {1.0, 1.0, 1.0},  {-1.0, 1.0, -1.0},  {1.0, 1.0, -1.0}};
+constexpr uint32 BoxTriangles[NavExportBoxTriangles][3] = {
+    {3, 2, 0}, {3, 0, 1}, {7, 3, 1}, {7, 1, 5}, {6, 7, 5}, {6, 5, 4},
+    {2, 6, 4}, {2, 4, 0}, {1, 0, 4}, {1, 4, 5}, {7, 6, 2}, {7, 2, 3}};
+
+// 원소를 월드로 옮기며 out 뒤에 더한다. 실패하면 부르기 전 크기로 되돌린다.
+class NavElementWriter {
+public:
+    NavElementWriter(NavGeometry& out, const Transform& toWorld, const Vec3d& center,
+                     const Quatd& rotation) noexcept
+        : out_(out), toWorld_(toWorld), center_(center), rotation_(rotation),
+          vertexCount_(out.vertices.Size()), indexCount_(out.indices.Size()),
+          mirrored_(toWorld.scale.x * toWorld.scale.y * toWorld.scale.z < 0.0) {
+    }
+
+    ~NavElementWriter() {
+        if (!kept_) {
+            (void)out_.vertices.TryResize(vertexCount_);
+            (void)out_.indices.TryResize(indexCount_);
+        }
+    }
+
+    NavElementWriter(const NavElementWriter&) = delete;
+    NavElementWriter& operator=(const NavElementWriter&) = delete;
+
+    // vertices·triangles개를 더할 자리를 잡는다. index가 uint32를 넘으면 InvalidArgument다.
+    Result<void> Reserve(usize vertices, usize triangles) noexcept {
+        const usize limit = static_cast<usize>(NumericLimits<uint32>::Max());
+        if (out_.vertices.Size() > limit || vertices > limit - out_.vertices.Size()) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navigation geometry does not fit 32-bit indices after {Vertices} "
+                         "vertices",
+                         out_.vertices.Size());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!out_.vertices.TryReserve(out_.vertices.Size() + vertices) ||
+            !out_.indices.TryReserve(out_.indices.Size() + triangles * 3)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        base_ = static_cast<uint32>(out_.vertices.Size());
+        return Result<void>::Success();
+    }
+
+    // 원소 공간 점이다(center·rotation 뒤 컴포넌트 transform).
+    void Point(const Vec3d& local) noexcept {
+        (void)out_.vertices.TryPushBack(
+            toWorld_.TransformPoint(center_ + rotation_.RotateVector(local)));
+    }
+
+    // 원소 transform을 이미 적용한 점이다(물리 표면).
+    void PlacedPoint(const Vec3d& placed) noexcept {
+        (void)out_.vertices.TryPushBack(toWorld_.TransformPoint(placed));
+    }
+
+    // Reserve 뒤 상대 번호 삼각형이다. ueWinding이면 UE 규약(대수 cross 안쪽)이라 뒤집는다. 거울
+    // transform이면 한 번 더 뒤집는다.
+    void Triangle(uint32 a, uint32 b, uint32 c, bool ueWinding) noexcept {
+        const bool flip = ueWinding != mirrored_;
+        (void)out_.indices.TryPushBack(base_ + a);
+        (void)out_.indices.TryPushBack(base_ + (flip ? c : b));
+        (void)out_.indices.TryPushBack(base_ + (flip ? b : c));
+    }
+
+    void Keep() noexcept {
+        kept_ = true;
+    }
+
+private:
+    NavGeometry& out_;
+    const Transform& toWorld_;
+    Vec3d center_;
+    Quatd rotation_;
+    usize vertexCount_;
+    usize indexCount_;
+    uint32 base_ = 0;
+    bool mirrored_;
+    bool kept_ = false;
+};
+
+bool ValidSize(double value) noexcept {
+    return math::IsFinite(value) && value >= 0.0;
+}
+
+Result<void> RejectElement(const char* kind) noexcept {
+    Log::Warning(navigation::LogNavigation,
+                 "Navigation geometry skipped a {Kind} element: its size is negative or not finite",
+                 StringView(kind, strlen(kind)));
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> WriteBox(const BodyShapeElement& element, NavElementWriter& writer) noexcept {
+    const Vec3d& extent = element.halfExtent;
+    if (!ValidSize(extent.x) || !ValidSize(extent.y) || !ValidSize(extent.z)) {
+        return RejectElement("box");
+    }
+
+    if (auto reserved = writer.Reserve(NavExportBoxVertices, NavExportBoxTriangles); !reserved) {
+        return reserved;
+    }
+
+    for (const auto& sign : BoxCornerSigns) {
+        writer.Point(Vec3d(sign[0] * extent.x, sign[1] * extent.y, sign[2] * extent.z));
+    }
+
+    for (const auto& triangle : BoxTriangles) {
+        writer.Triangle(triangle[0], triangle[1], triangle[2], true);
+    }
+
+    return Result<void>::Success();
+}
+
+// UE 구·캡슐 arc(x = 0 평면)를 Z축으로 돌려 더한다(RecastNavMeshGenerator.cpp:863–1003).
+// capsule이면 위 반구 고리(번호 ≤ 변 / 4)는 +length/2, 나머지는 −length/2로 옮긴다.
+Result<void> WriteRound(double radius, double length, bool capsule,
+                        NavElementWriter& writer) noexcept {
+    if (auto reserved =
+            writer.Reserve(NavExportArcVertices * NavExportArcCopies, NavExportRoundTriangles);
+        !reserved) {
+        return reserved;
+    }
+
+    Vec3d arc[NavExportArcVertices];
+    for (uint32 ring = 0; ring < NavExportArcVertices; ++ring) {
+        double angle = 0.0;
+        double offset = 0.0;
+        if (!capsule) {
+            angle = static_cast<double>(ring) / NavExportRoundRings * math::Pi<double>;
+        } else if (ring <= NavExportRoundSides / 4) {
+            angle = static_cast<double>(ring) / (NavExportRoundRings - 1) * math::Pi<double>;
+            offset = 0.5 * length;
+        } else {
+            angle = static_cast<double>(ring - 1) / (NavExportRoundRings - 1) * math::Pi<double>;
+            offset = -0.5 * length;
+        }
+
+        arc[ring] = Vec3d(0.0, radius * math::Sin(angle), radius * math::Cos(angle) + offset);
+    }
+
+    // UE FRotator(0, yaw, 0) 행렬로 (0, y, z) → (−y sin, y cos, z)다.
+    for (uint32 side = 0; side < NavExportArcCopies; ++side) {
+        const double yaw = math::TwoPi<double> * static_cast<double>(side) / NavExportRoundSides;
+        const double sine = math::Sin(yaw);
+        const double cosine = math::Cos(yaw);
+        for (const Vec3d& point : arc) {
+            writer.Point(Vec3d(-point.y * sine, point.y * cosine, point.z));
+        }
+    }
+
+    for (uint32 side = 0; side < NavExportRoundSides; ++side) {
+        const uint32 a0 = side * NavExportArcVertices;
+        const uint32 a1 = (side + 1) * NavExportArcVertices;
+        for (uint32 ring = 0; ring < NavExportRoundRings; ++ring) {
+            writer.Triangle(a0 + ring, a1 + ring, a0 + ring + 1, true);
+            writer.Triangle(a1 + ring, a1 + ring + 1, a0 + ring + 1, true);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 16변 원기둥이다(Rocks 추가 — UE 형상 원소에 없다). 꼭짓점: 아래 고리 16, 위 고리 16, 아래 중심,
+// 위 중심. 감김은 처음부터 바깥이다.
+Result<void> WriteCylinder(const BodyShapeElement& element, NavElementWriter& writer) noexcept {
+    if (!ValidSize(element.radius) || !ValidSize(element.halfHeight)) {
+        return RejectElement("cylinder");
+    }
+
+    if (auto reserved = writer.Reserve(NavExportCylinderVertices, NavExportCylinderTriangles);
+        !reserved) {
+        return reserved;
+    }
+
+    for (uint32 level = 0; level < 2; ++level) {
+        const double z = level == 0 ? -element.halfHeight : element.halfHeight;
+        for (uint32 side = 0; side < NavExportRoundSides; ++side) {
+            const double angle =
+                math::TwoPi<double> * static_cast<double>(side) / NavExportRoundSides;
+            writer.Point(
+                Vec3d(element.radius * math::Cos(angle), element.radius * math::Sin(angle), z));
+        }
+    }
+
+    writer.Point(Vec3d(0.0, 0.0, -element.halfHeight));
+    writer.Point(Vec3d(0.0, 0.0, element.halfHeight));
+    const uint32 top = NavExportRoundSides;
+    const uint32 bottomCenter = NavExportRoundSides * 2;
+    const uint32 topCenter = bottomCenter + 1;
+    for (uint32 side = 0; side < NavExportRoundSides; ++side) {
+        const uint32 next = (side + 1) % NavExportRoundSides;
+        writer.Triangle(side, next, top + next, false);
+        writer.Triangle(side, top + next, top + side, false);
+        writer.Triangle(topCenter, top + side, top + next, false);
+        writer.Triangle(bottomCenter, next, side, false);
+    }
+
+    return Result<void>::Success();
+}
+
+// 물리 표면(원소 공간 — center·rotation 적용, 바깥 감김)을 월드로 옮겨 더한다.
+Result<void> WriteSurface(const BodyShapeElement& element, const PhysicsSettings& physics,
+                          NavElementWriter& writer) noexcept {
+    Array<Vec3d> vertices(NavigationAllocator());
+    Array<uint32> indices(NavigationAllocator());
+    if (auto extracted = ExtractBodyElementSurface(element, physics, vertices, indices);
+        !extracted) {
+        return extracted;
+    }
+
+    if (auto reserved = writer.Reserve(vertices.Size(), indices.Size() / 3); !reserved) {
+        return reserved;
+    }
+
+    for (const Vec3d& vertex : vertices) {
+        writer.PlacedPoint(vertex);
+    }
+
+    for (usize i = 0; i + 2 < indices.Size(); i += 3) {
+        writer.Triangle(indices[i], indices[i + 1], indices[i + 2], false);
+    }
+
+    return Result<void>::Success();
+}
+
+bool ExportsElement(const BodyShapeElement& element) noexcept {
+    if (!CollisionEnabledHasQuery(element.collisionEnabled)) {
+        return false;
+    }
+
+    switch (element.kind) {
+    case BodyGeometryKind::Box:
+    case BodyGeometryKind::Sphere:
+    case BodyGeometryKind::Capsule:
+    case BodyGeometryKind::Cylinder:
+    case BodyGeometryKind::Convex:
+        return true;
+    case BodyGeometryKind::TriangleMesh:
+        return element.simpleQuery;
+    default:
+        return false;
+    }
+}
+
+// 등록된 내비 관여 Primitive 하나의 원소를 더한다. 할당 실패만 돌려주고, 원소 오류는 Warning 뒤
+// 건너뛴다.
+Result<void> CollectPrimitive(const PrimitiveComponent& primitive, const PhysicsSettings& physics,
+                              BodyGeometry& geometry, NavGeometry& out) noexcept {
+    if (!primitive.IsRegistered() || !primitive.IsNavigationRelevant()) {
+        return Result<void>::Success();
+    }
+
+    geometry.Clear();
+    if (auto built = primitive.BuildBodyGeometry(geometry); !built) {
+        return built;
+    }
+
+    const Transform toWorld(primitive.WorldQuaternion(), primitive.WorldLocation(),
+                            primitive.WorldScale3D());
+    for (const BodyShapeElement& element : geometry.View()) {
+        Result<void> appended = AppendBodyElementTriangles(element, toWorld, physics, out);
+        if (!appended && appended.Error() == ErrorCode::OutOfMemory) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const Transform& toWorld,
+                                        const PhysicsSettings& physics, NavGeometry& out) noexcept {
+    if (!ExportsElement(element)) {
+        return Result<void>::Success();
+    }
+
+    auto rotation = element.rotation.TryNormalize();
+    if (!rotation) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation geometry skipped an element: its rotation is invalid");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    NavElementWriter writer(out, toWorld, element.center, rotation.Value());
+    Result<void> written = Result<void>::Success();
+    switch (element.kind) {
+    case BodyGeometryKind::Box:
+        written = WriteBox(element, writer);
+        break;
+    case BodyGeometryKind::Sphere:
+        written = ValidSize(element.radius) ? WriteRound(element.radius, 0.0, false, writer)
+                                            : RejectElement("sphere");
+        break;
+    case BodyGeometryKind::Capsule:
+        // Rocks halfHeight는 반구를 포함한다(UE Length = 2(halfHeight − radius)).
+        written = ValidSize(element.radius) && ValidSize(element.halfHeight)
+                      ? WriteRound(element.radius,
+                                   math::Max(0.0, 2.0 * (element.halfHeight - element.radius)),
+                                   true, writer)
+                      : RejectElement("capsule");
+        break;
+    case BodyGeometryKind::Cylinder:
+        written = WriteCylinder(element, writer);
+        break;
+    default:
+        written = WriteSurface(element, physics, writer);
+        break;
+    }
+
+    if (written) {
+        writer.Keep();
+    }
+
+    return written;
+}
+
+Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
+                                NavGeometry& out) noexcept {
+    Array<ObjectHandle> actors(NavigationAllocator());
+    bool listed = true;
+    world.ForEachActor(
+        [&](ObjectHandle actor) noexcept { listed = listed && actors.TryPushBack(actor).IsOk(); });
+    if (!listed) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Array<ObjectHandle> components(NavigationAllocator());
+    BodyGeometry geometry(NavigationAllocator());
+    for (const ObjectHandle actor : actors) {
+        auto count = world.GetComponents(actor, Span<ObjectHandle>());
+        if (!count) {
+            continue;
+        }
+
+        if (!components.TryResize(count.Value())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        (void)world.GetComponents(actor, components.View());
+        for (const ObjectHandle component : components) {
+            // 동적 장애물 Shape는 형상 대신 area modifier다(NV3).
+            auto obstacle =
+                world.With<ShapeComponent>(component, [](ShapeComponent& shape) noexcept {
+                    return shape.IsDynamicObstacle();
+                });
+            if (obstacle && obstacle.Value()) {
+                continue;
+            }
+
+            Result<void> collected = Result<void>::Success();
+            (void)world.With<PrimitiveComponent>(
+                component, [&](PrimitiveComponent& primitive) noexcept {
+                    collected = CollectPrimitive(primitive, physics, geometry, out);
+                });
+            if (!collected) {
+                return collected;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> CollectNavBounds(World& world, Array<Box<double>>& out) noexcept {
+    Array<ObjectHandle> boxes(NavigationAllocator());
+    bool listed = true;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        (void)world.With<NavMeshBoundsVolume>(actor, [&](NavMeshBoundsVolume& volume) noexcept {
+            listed = listed && boxes.TryPushBack(volume.BoundsComponentHandle()).IsOk();
+        });
+    });
+    if (!listed) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const ObjectHandle handle : boxes) {
+        Result<void> added = Result<void>::Success();
+        (void)world.With<BoxComponent>(handle, [&](BoxComponent& box) noexcept {
+            if (!box.IsRegistered()) {
+                return;
+            }
+
+            const Transform toWorld(box.WorldQuaternion(), box.WorldLocation(), box.WorldScale3D());
+            const Vec3d& extent = box.UnscaledBoxExtent();
+            Vec3d minimum;
+            Vec3d maximum;
+            for (uint32 corner = 0; corner < NavExportBoxVertices; ++corner) {
+                const Vec3d point = toWorld.TransformPoint(Vec3d(
+                    BoxCornerSigns[corner][0] * extent.x, BoxCornerSigns[corner][1] * extent.y,
+                    BoxCornerSigns[corner][2] * extent.z));
+                minimum = corner == 0
+                              ? point
+                              : Vec3d(math::Min(minimum.x, point.x), math::Min(minimum.y, point.y),
+                                      math::Min(minimum.z, point.z));
+                maximum = corner == 0
+                              ? point
+                              : Vec3d(math::Max(maximum.x, point.x), math::Max(maximum.y, point.y),
+                                      math::Max(maximum.z, point.z));
+            }
+
+            added = out.TryPushBack(Box<double>(minimum, maximum));
+        });
+        if (!added) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks

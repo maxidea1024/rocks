@@ -512,7 +512,7 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
         const ComponentRecord* entry = componentRecords_.Find(component.handle.slot);
         if (entry != nullptr && entry->component == component.handle) {
             componentRecords_.Erase(component.handle.slot);
-            (void)componentAnchors_.Erase(component.handle.slot);
+            EraseComponentAnchor(component.handle.slot);
             --componentCount_;
         }
 
