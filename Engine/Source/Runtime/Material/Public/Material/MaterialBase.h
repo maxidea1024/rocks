@@ -4,9 +4,9 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Material/MaterialLightBakeSettings.h>
+#include <Material/SubsurfaceProfile.h>
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialTextureSamplingScale.h>
-#include <Material/SubsurfaceProfile.h>
 #include <Object/ObjectRefs.h>
 
 // 그리기에 쓸 수 있는 머티리얼 에셋의 공통 기반이다(Docs/Design/MaterialSystem 4.2·4.6·19.11절, UE

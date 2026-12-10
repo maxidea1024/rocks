@@ -123,9 +123,12 @@ void UpgradeSeparableToBurley(SubsurfaceProfileLegacySettings& settings) noexcep
     // MFP 색을 1 이하로 정규화하고 그 배율을 거리로 옮긴다.
     const float maximum = Max3(meanFreePathColor.r, meanFreePathColor.g, meanFreePathColor.b);
     if (maximum > 1.0f) {
+        // UE FLinearColor::operator/=는 역수를 곱한다(Color.h:308–316 — 나눗셈과 1 ulp 다를 수
+        // 있다).
+        const float inverse = 1.0f / maximum;
         meanFreePathColor =
-            LinearColor(meanFreePathColor.r / maximum, meanFreePathColor.g / maximum,
-                        meanFreePathColor.b / maximum, 1.0f);
+            LinearColor(meanFreePathColor.r * inverse, meanFreePathColor.g * inverse,
+                        meanFreePathColor.b * inverse, 1.0f);
         settings.meanFreePathDistance =
             math::Clamp(settings.scatterRadius * maximum, LegacyMeanFreePathDistanceMin,
                         LegacyMeanFreePathDistanceMax);
@@ -147,7 +150,9 @@ void UpgradeDiffuseMeanFreePathToMeanFreePath(SubsurfaceProfileLegacySettings& s
     const LinearColor mfp = BurleyMeanFreePathFromDiffuse(settings.surfaceAlbedo, oldDmfp);
 
     float newDistance = Max3(mfp.r, mfp.g, mfp.b);
-    LinearColor color(mfp.r / newDistance, mfp.g / newDistance, mfp.b / newDistance, 1.0f);
+    // UE FLinearColor::operator/(float)처럼 역수를 곱한다(Color.h:298–306).
+    const float inverse = 1.0f / newDistance;
+    LinearColor color(mfp.r * inverse, mfp.g * inverse, mfp.b * inverse, 1.0f);
 
     // MFP 거리가 하한보다 작으면 색에 비율을 넣고 거리를 하한으로 둔다.
     if (newDistance < MeanFreePathDistanceMin) {

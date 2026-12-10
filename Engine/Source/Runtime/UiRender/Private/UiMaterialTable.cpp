@@ -423,7 +423,9 @@ void UiMaterialTable::Evaluate(uint32 index, bool texturesChanged) noexcept {
     }
 
     const UiMaterialSource& source = row.source;
-    // UI 머티리얼에는 subsurface profile 표가 없다(profile 번호를 가리키는 artifact는 손상이다).
+    // UI 머티리얼에는 subsurface profile 표가 없다. UI 영역은 profile 모델에 닿지 않아 번역이
+    // profile 칸을 내지 않으므로, profile 번호를 가리키는 artifact는 UI 머티리얼이 아니라 손상으로
+    // 거부한다.
     if (!material::ValidateCookedMaterial(
             source.parameters.View(), source.artifacts.View(), source.formatArtifacts.View(),
             source.referencedTextureCount, source.parameterCollectionCount, 0)) {
