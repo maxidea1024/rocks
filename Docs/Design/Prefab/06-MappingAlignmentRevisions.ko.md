@@ -99,6 +99,8 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 42(2026-12-10): PF6a 구현 반영(15.12절 — 헤더 구조, NestedInstance 추가 노드는 값·key·Object 부모 대상이 아님, `ValidatePrefabComposition` 진단, `HashPrefabOverrideSet`·`PrefabCompositionView` 해시 API).
 - 개정 50(2026-12-10): PF6c2 상세(15.20절 — PF6c2a 펼치기 뼈대·PF6c2b 추가 중첩 층·참조 행, `PrefabArchetypeLayer` asset = 펼친 prefab·path = 진단 노드 층 경로, `OverrideApply::IssueNodes`·`AddedSubobjects`, Finish 같은 경로 행 해시 검사, 임시 Registry 문맥 `PrefabExpandContextHigh`).
 - 개정 51(2026-12-10): PF6c2a 구현 반영(15.20절 — 집합 없는 spawn root Entity와 spawn 지우기 대응을 원형 `NodeEntity`로, 시험 목록).
+- 개정 57(2026-12-10): PF6c3 조회 길(15.26절 — `GetPrefabArchetypeById`·`HasPrefabComposition`, 편집기 배치 공급·게임 lease 조회 전환, 펼치기 실패 뿌리 키 기억, 안쪽 원형 캐시, 시험 다섯·시험 장면 헤더 분리), 15.25절 재확인 뒤 남긴 범위.
+- 개정 56(2026-12-10): PF6c2b2 리뷰 반영(15.25절 — Cooked EditorOnly 행 건너뜀, PropertyPathFailure 분류, 게시 실패, 계약·시험 보강).
 - 개정 55(2026-12-10): PF6c2b2 상세(15.24절 — 행 분류·쓰기 시점·진단 종류 CrossReference).
 - 개정 54(2026-12-10): PF6c2b1 리뷰 반영(15.23절 — 시험 보강만).
 - 개정 53(2026-12-10): PF6c2b1 상세(15.22절 — PF6c2b를 c2b1 추가 중첩 층·c2b2 참조 행으로 나눔, G 다시 매기기 `deriveExpanded`, 층 수 단언).

@@ -743,14 +743,15 @@ void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
 bool PrimitiveComponent::ComputePenetration(MtdResult& out, const CollisionShape& shape,
                                             const Vec3d& position,
                                             const Quatd& rotation) const noexcept {
-    // UE: body가 없으면 거짓이다.
-    if (bodyHandle_.IsNull() || !HasWorld()) {
+    // UE: 컴포넌트 body(GetBodyInstance — 9.5절 8의 루트 body 경로)가 없으면 거짓이다. per-poly
+    // skeletal은 루트 body가 없어 거짓이다(9.9.1절 PH9e2b2).
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull() || !HasWorld()) {
         return false;
     }
 
     const PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    return scene != nullptr &&
-           scene->ComputePenetration(bodyHandle_, shape, position, rotation, out);
+    return scene != nullptr && scene->ComputePenetration(body, shape, position, rotation, out);
 }
 
 CollisionShape PrimitiveComponent::GetCollisionShape(double inflation) const noexcept {
@@ -1788,6 +1789,11 @@ void PrimitiveComponent::DispatchPhysicsHit(World& world, const PhysicsContactHi
 
 Result<void> PrimitiveComponent::ApplyPhysicsTransform(const Vec3d& location,
                                                        const Quatd& rotation) noexcept {
+    // body 결과를 컴포넌트에 되돌리지 않는 파생(per-poly — PhysicsModule 9.9.1절 PH9e2b2)이다.
+    if (!CouplesTransformWithBody()) {
+        return Result<void>::Success();
+    }
+
     // overlap은 옮기기를 끝내고 표지를 되돌린 뒤 갱신한다: hook이 이 컴포넌트를 옮기면 body도
     // 따라가야 한다(UE MOVECOMP_SkipPhysicsMove는 인자라 hook에 새지 않는다 — 7.1.11절).
     const bool previousDeferred = overlapUpdateDeferred_;
@@ -1817,7 +1823,8 @@ void PrimitiveComponent::OnTransformUpdated() noexcept {
         return;
     }
 
-    if (bodyHandle_.IsNull() || applyingPhysicsResult_) {
+    // 파생이 따로 옮기는 body(per-poly — PhysicsModule 9.9.1절 PH9e2b2)는 옮기지 않는다.
+    if (bodyHandle_.IsNull() || applyingPhysicsResult_ || !CouplesTransformWithBody()) {
         return;
     }
 

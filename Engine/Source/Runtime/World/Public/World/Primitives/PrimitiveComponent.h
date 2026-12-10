@@ -1266,6 +1266,22 @@ protected:
         return false;
     }
 
+    // 이 컴포넌트가 부모 쪽 루트 body에 weld해도 되는지다(PhysicsModule 9.9.1절 PH9e2b2).
+    // WeldToImplementation(자동 weld·WeldTo·부착 weld가 모두 지난다)이 weld 조건(시뮬레이션·충돌
+    // 켬)을 확인한 뒤 루트를 찾기 전에 부른다. 거짓이면 weld하지 않고 자기 body로 남는다(거부
+    // 진단은 재정의가 남긴다). 기본은 참이다. per-poly SkeletalMeshComponent가 재정의한다.
+    virtual bool AllowsWeldToParent() noexcept {
+        return true;
+    }
+
+    // 자기 body와 컴포넌트 transform이 서로 따르는지다(PhysicsModule 9.9.1절 PH9e2b2). 거짓이면
+    // OnTransformUpdated가 자기 body를 옮기지 않고(UE SkipPhysicsUpdate — 파생이 따로 옮긴다),
+    // ApplyPhysicsTransform이 body 결과를 컴포넌트에 쓰지 않는다(UE SyncComponentToRBPhysics의
+    // GetBodyInstance가 null). 기본은 참이다. per-poly SkeletalMeshComponent가 재정의한다.
+    virtual bool CouplesTransformWithBody() const noexcept {
+        return true;
+    }
+
     // 잘못된 body 값을 경고한다(InvalidBodyValue — 7.1.18절).
     void WarnInvalidBodyValue(const char* property) const noexcept;
 

@@ -687,4 +687,50 @@ TEST(UiWindowHost_ModalWindowServiceOpensFromElements) {
     CHECK(CloseModalWindow(*loose.button, opened.Value()).Error() == ErrorCode::NotReady);
 }
 
+// 프레임 갱신은 Step마다 한 번, 창을 돌기 전에 불린다(33.16절): 안에서 연 모달은 같은 Step에
+// 갱신되고(내용 크기 맞춤), 안에서 닫은 모달은 같은 Step에 빠진다.
+TEST(UiWindowHost_FrameUpdateOpensAndClosesModalWindows) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    RemovalOrder order(bench.allocator);
+    REQUIRE(bench.windows.AddListener(order));
+    ModalContent content;
+    REQUIRE(content.Build(bench.allocator));
+    int calls = 0;
+    bool wantOpen = false;
+    ModalWindowId opened = 0;
+    bench.windows.SetFrameUpdate(Delegate<void()>::CreateLambda([&]() noexcept {
+        ++calls;
+        if (wantOpen && opened == 0) {
+            auto added = bench.windows.AddModalWindow({.title = Invariant("Frame")}, content.root,
+                                                      *bench.primary);
+            opened = added ? added.Value() : 0;
+        } else if (!wantOpen && opened != 0) {
+            (void)bench.windows.CloseModalWindow(opened);
+            opened = 0;
+        }
+    }));
+    REQUIRE(bench.Step());
+    CHECK(calls == 1 && opened == 0);
+    wantOpen = true;
+    REQUIRE(bench.Step());
+    CHECK(calls == 2);
+    REQUIRE(opened != 0);
+    REQUIRE(bench.made.Size() == 1);
+    FakeModalWindow& fake = *bench.made[0];
+    UiWindow* modal = bench.windows.FindModalWindow(opened);
+    REQUIRE(modal);
+    // 같은 Step에서 크기를 맞췄고 다음 Step에 보인다.
+    CHECK(fake.resizes == 1 && !fake.visible);
+    REQUIRE(bench.Step());
+    CHECK(fake.visible && bench.windows.ActiveModalWindow() == modal);
+    wantOpen = false;
+    REQUIRE(bench.Step());
+    CHECK(calls == 4 && opened == 0);
+    CHECK(order.kept && order.removed.Size() == 1 && order.removed[0] == modal);
+    CHECK(bench.windows.ActiveModalWindow() == nullptr);
+    bench.windows.SetFrameUpdate({});
+    bench.windows.RemoveListener(order);
+}
+
 } // namespace rocks::ui

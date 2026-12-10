@@ -25,6 +25,7 @@
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
 #include "../Physics/SimpleCollisionElements.h"
+#include "MeshSlotBodyMaterial.h"
 #include "MeshSlotRenderMaterial.h"
 
 // 정적 메시 컴포넌트다(Docs/Design/EngineRuntime 30.3절, D2b). 메시 로드는 33장
@@ -319,30 +320,13 @@ Result<void> ReadSlotMaterials(ObjectRegistry& registry, const StaticMesh& mesh,
         const ObjectHandle material = mesh.materialSlots[index].material.Handle();
         // 렌더 몫: 슬롯 머티리얼 에셋 id다(공용 도우미 — 38.5절과 같다).
         (void)info.renderSlotMaterials.TryPushBack(MeshSlotRenderMaterialAsset(registry, material));
-        if (!material.IsNull()) {
-            ErrorCode error = ErrorCode::None;
-            auto physical =
-                ResolveMaterialPhysicalMaterial(registry, registry.OwnerAccess(), material);
-            if (!physical) {
-                error = physical.Error();
-            } else if (!physical.Value().IsNull()) {
-                BodyMaterial read;
-                if (auto made = ReadPhysicalBodyMaterial(registry, registry.OwnerAccess(),
-                                                         physical.Value(), read);
-                    made) {
-                    value = read;
-                } else {
-                    error = made.Error();
-                }
-            }
-
-            if (error != ErrorCode::None) {
-                Log::Warning(LogStaticMeshLoad,
-                             "Static mesh {Asset} material slot {Slot} physical material is not "
-                             "used: {Error} ({Code})",
-                             asset, static_cast<uint64>(index), ErrorCodeName(error),
-                             DiagPhysMaterialUnresolved);
-            }
+        if (const ErrorCode error = ReadMeshSlotBodyMaterial(registry, material, value);
+            error != ErrorCode::None) {
+            Log::Warning(LogStaticMeshLoad,
+                         "Static mesh {Asset} material slot {Slot} physical material is not "
+                         "used: {Error} ({Code})",
+                         asset, static_cast<uint64>(index), ErrorCodeName(error),
+                         DiagPhysMaterialUnresolved);
         }
 
         // 용량을 앞에서 잡았으므로 실패하지 않는다.

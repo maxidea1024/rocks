@@ -9,6 +9,7 @@
 #include "Shell/ShellLevels.h"
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
+#include "Shell/ShellProgress.h"
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellSelfTestProject.h"
 
@@ -338,6 +339,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 작업 진행 표시다(28장 STD99 — 상태 표시줄 진행 영역·실패 알림). 실패 알림 단추가 가리키므로
+    // 창 집합보다 먼저 만들어 나중에 부순다. 서식을 못 만들면 Warning이고 글만 줄어든다.
+    ShellProgress progress(allocator, notifications, texts, content.Value().progress.Get());
+    (void)progress.Initialize();
     ShellMenus shellMenus(menus, panels, layout, levels, texts, fileNotices);
     if (auto registered = shellMenus.Register(); !registered) {
         Log::Error(LogEditorFramework, "The shell menus could not be registered ({Error})",
@@ -368,14 +373,25 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 에셋 세션 감시는 프레임 맨 앞에서 돈다(22.4절 2 — 디스크 변경을 색인에 반영하고 revision이
     // 바뀌면 패널에 알린다). 감시가 일을 미뤄 두지 않으므로 대기 시간을 줄이지 않는다.
     // 창 제목은 같은 자리에서 레벨 상태를 따른다(24.5절 세부 9 — 바뀔 때만 SetTitle).
+    // 진행 표시는 그 뒤에 스냅샷을 당기고, 살아 있는 작업이 있으면 유휴 대기를 줄인다(28.5절 3 —
+    // 막대가 움직이게).
     ShellAssets* shellAssets = &assets;
     ShellLevels* shellLevels = &levels;
+    ShellProgress* shellProgress = &progress;
     windows.SetBackgroundUpdate(
-        Delegate<bool()>::CreateLambda([shellAssets, shellLevels]() noexcept {
+        Delegate<bool()>::CreateLambda([shellAssets, shellLevels, shellProgress]() noexcept {
             shellAssets->Tick();
             shellLevels->Tick();
-            return false;
+            return shellProgress->Pull();
         }));
+    // 진행 창은 창 집합을 바꿔도 되는 프레임 갱신에서 열고 닫는다(28.5절 5 — 백그라운드 갱신은
+    // live resize 바로 그리기에서도 불린다). 창 집합이 부서지기 전에 창을 닫고 뗀다.
+    progress.AttachWindows(windows, shaper.Value(), content.Value().progressWindowStyle);
+    windows.SetFrameUpdate(Delegate<void()>::CreateLambda(
+        [shellProgress]() noexcept { shellProgress->SyncWindow(); }));
+    ROCKS_ON_SCOPE_EXIT {
+        progress.DetachWindows();
+    };
     // 주 창 닫기는 저장 물음을 거친다(UE FMainFrameHandler::CanCloseEditor).
     windows.SetCloseGuard(Delegate<bool()>::CreateLambda(
         [shellLevels]() noexcept { return shellLevels->RequestExit(); }));
@@ -522,7 +538,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
-                                levels, commands, shortcuts, notifications, fileNotices,
+                                levels, commands, shortcuts, notifications, fileNotices, progress,
                                 scratchProject);
     }
 

@@ -1,6 +1,6 @@
 ## 33. 창 호스트(UiWindowHost — 19장 후속)
 
-- 상태: 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
+- 상태: 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
 - 목표: `ui::Application`을 PlatformWindow 창에 붙이는 일(입력 전달, 텍스트 입력·커서·화면 색·링크·클립보드 서비스, 창 영역 지도, DPI, 여러 창 프레임 루프, UI 렌더 제출)을 한 모듈로 모은다. 지금 이 일은 UiDemo 데모 코드(`Demo*`·`DockWindows`)에만 있다(19장 "서비스 구현은 창 호스트가 한다 — UiDemo `DemoTextInput`"). Strata·Rocks Lens·게임(채팅 입력·IME)이 같은 것을 쓰므로 복사하지 않고 모듈로 뺀다.
 - 범위 밖: 게임 viewport 쪽 화면 layer(UiWorld), Widget 층 화면 스택(UiScreens), 장면 렌더(Strata EditorViewport — RocksStrata ST9b), 접근성 브리지(Element `AccessibleNode`·`AccessibleState` → OS UIA·NSAccessibility — PW8, 창 호스트 후속 단계), 창을 넘는 일반 끌어 놓기(33.5절 확장 지점).
 
@@ -108,6 +108,7 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 | 4 | http-web-image 병합(33.13절): 백그라운드 갱신 hook, 창마다 OS 파일 드래그 처리기, 독 없는 독립 창(프로젝트 설정) |
 | 5 | CJK 대체 글꼴(33.14절): DroidSansFallback 시험 글꼴, 대체 typeface 교체, 박스 그리기·블록·전각 보조 typeface, ToolFontSet 시험, 갤러리 행 |
 | 6 | 창 제목 바꾸기·주 창 닫기 guard(33.15절 — Rocks Strata 24장 세부 9) |
+| 7 | 프레임 갱신 hook `SetFrameUpdate`(33.16절 — Rocks Strata 28장 ST5f3 진행 창) |
 
 ### 33.12 구현 기록(WH2)
 
@@ -150,3 +151,10 @@ Rocks Strata가 열린 레벨 이름과 저장 상태를 창 제목에 보이고
 1. **`UiWindowSet::SetTitle(UiWindow& window, const Text& title)`**: 창이 쥔 제목을 바꾼다(복제). 직접 그린 테두리면 제목 막대 레이블을 `TitleFactory`로 새로 만들어 `WindowTitleBar::SetTitle`로 넣고, OS 제목은 다음 Step이 그 창의 언어로 풀어 넘긴다(풀린 revision을 지운다 — 같은 글자면 넘기지 않는 규칙은 그대로). 무효 Text면 막대 제목을 비우고 OS 제목은 건드리지 않는다. 오류: 이 집합의 창이 아님 NotFound, 레이블 만들기 오류(제목은 바뀐 채 — 막대만 옛 글자). UE `SWindow::SetTitle`.
 2. **`UiWindowSet::SetCloseGuard(Delegate<bool()> guard)`**: `Run`이 주 창 닫기 요청을 보면 guard를 부른다. 참이면 루프를 끝내고(지금과 같다), 거짓이면 닫기 요청을 지우고 계속 돈다 — guard가 물음을 열고 답에 따라 `RequestClose`를 다시 부른다. 비우면 묻지 않는다. guard는 그 Step 밖에서 불리므로 창을 더해도 된다(모달 물음). `Step`만 부르는 호스트는 스스로 본다. UE `SWindow::SetRequestDestroyWindowOverride`(MainFrame `FMainFrameHandler::CloseRootWindowOverride` → `CanCloseEditor`).
 3. **시험**: UiDemo 창 시험(가짜 창)에 제목 바꾸기(막대 레이블 글자·OS 제목이 다음 Step에 바뀜)와 guard(거짓이면 닫기 요청이 지워지고 Run이 계속, 참이면 끝남)를 더한다.
+
+### 33.16 프레임 갱신 hook(개정 7)
+
+Rocks Strata 진행 창(RocksStrata 28장 STD102 — ST5f3)은 hub 스냅샷을 보고 모달 창을 열고 닫는다. 스냅샷은 백그라운드 갱신(33.13절)이 당기지만 그 hook은 live resize·OS 파일 끌기의 바로 그리기(OS 모달 루프 안)에서도 불려 창을 더하거나 빼면 안 된다. 창 집합 변경이 안전한 한 지점을 따로 둔다.
+
+1. **`UiWindowSet::SetFrameUpdate(Delegate<void()> update)`**: `Step` 맨 앞, 백그라운드 갱신 바로 뒤에 한 번 부른다(OS 메시지 처리·미룬 Remove·창 갱신 전). 바로 그리기(`RenderNow`)에서는 부르지 않는다. 안에서 창을 더하거나(`Add`·`AddModalWindow`) 모달을 닫아도(`CloseModalWindow`) 된다 — 더한 창은 같은 Step에서 갱신되고, 닫은 모달은 같은 Step의 미룬 Remove가 뺀다. 잡은 대상은 집합보다 오래 산다. 비우면 부르지 않는다. UE는 `FSlateApplication::Tick` 앞 게임 스레드 Tick(`FEngineLoop::Tick` → 에디터 `Tick`)에서 창을 여닫는다 — Rocks는 창 집합이 루프를 쥐므로 hook으로 그 자리를 준다.
+2. **시험**: 모달 시험(가짜 창)에서 hook이 Step마다 한 번 불리고, 안에서 연 모달 창이 같은 Step에 더해져 내용 크기로 보이며, 안에서 닫은 모달이 같은 Step에 빠진다. OS 파일 끌기 시험에서 바로 그리기는 백그라운드 갱신만 부르고 프레임 갱신은 부르지 않는다.

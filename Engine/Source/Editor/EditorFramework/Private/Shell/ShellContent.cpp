@@ -7,8 +7,12 @@
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MenuStyle.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Notifications/NotificationList.h>
 
@@ -21,6 +25,8 @@ constexpr int32 ShellContentLayer = 0;
 constexpr int32 ShellNotificationLayer = 1;
 // 기본 배치에서 아래 Output Log가 차지하는 높이 비율이다.
 constexpr float ShellLogPanelShare = 0.3f;
+// 진행 펼침 목록의 작업 사이 간격이다(UE SStatusBarProgressArea 목록 줄 사이 여백).
+constexpr float StatusBarProgressListRowSpacing = 8.0f;
 
 // StrataStyle 값을 찾는다(부모 EditorStyle까지). 없으면 계약 위반이라 Error와 NotFound다.
 template <typename T>
@@ -35,32 +41,33 @@ Result<T> FindShellStyle(const ShellResources& resources, StringView key) noexce
     return Result<T>::Success(*found);
 }
 
-// text 레이블을 만들어 여백 Frame에 담는다. labelOut을 주면 레이블을 돌려준다(self-test 표본 영역).
-Result<SharedPtr<ui::Frame>>
-MakeFramedLabel(Allocator& allocator, const PanelLabelFactory& makeLabel, StringView text,
-                const ui::Brush& brush, Vec4 padding,
-                SharedPtr<ui::TextLabel>* labelOut = nullptr) noexcept {
-    auto label = makeLabel.Execute(text, ui::FontStyle{});
-    if (!label) {
-        return Result<SharedPtr<ui::Frame>>::Failure(label.Error());
-    }
-
-    if (labelOut != nullptr) {
-        *labelOut = label.Value();
-    }
-
+// content를 여백 Frame에 담는다.
+Result<SharedPtr<ui::Frame>> MakeFrame(Allocator& allocator, SharedPtr<ui::Element> content,
+                                       const ui::Brush& brush, Vec4 padding) noexcept {
     auto frame = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
     if (!frame) {
         return frame;
     }
 
     if (auto built = frame.Value()->Construct(
-            {.content = label.Value(), .brush = brush, .padding = padding});
+            {.content = Move(content), .brush = brush, .padding = padding});
         !built) {
         return Result<SharedPtr<ui::Frame>>::Failure(built.Error());
     }
 
     return frame;
+}
+
+// text 레이블을 만들어 여백 Frame에 담는다.
+Result<SharedPtr<ui::Frame>> MakeFramedLabel(Allocator& allocator,
+                                             const PanelLabelFactory& makeLabel, StringView text,
+                                             const ui::Brush& brush, Vec4 padding) noexcept {
+    auto label = makeLabel.Execute(text, ui::FontStyle{});
+    if (!label) {
+        return Result<SharedPtr<ui::Frame>>::Failure(label.Error());
+    }
+
+    return MakeFrame(allocator, label.Value(), brush, padding);
 }
 
 ui::Brush NoBrush() noexcept {
@@ -129,11 +136,87 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(ErrorCode::NotFound);
     }
 
-    auto status = MakeFramedLabel(allocator, makeLabel, resources.texts.Get(ShellText::StatusReady),
-                                  NoBrush(), statusPadding.Value(), &content.statusText);
+    auto progressWidth = FindShellStyle<float>(resources, StrataStyleKeys::StatusBarProgressWidth);
+    auto progressBarHeight =
+        FindShellStyle<float>(resources, StrataStyleKeys::StatusBarProgressBarHeight);
+    auto progressSpacing =
+        FindShellStyle<float>(resources, StrataStyleKeys::StatusBarProgressSpacing);
+    if (!progressWidth || !progressBarHeight || !progressSpacing) {
+        return Result<ShellContent>::Failure(ErrorCode::NotFound);
+    }
+
+    // 상태 표시줄 한 줄: 왼쪽 상태 글, 오른쪽 진행 영역(28장 STD100 — 보일 작업이 없으면 접힌다).
+    auto statusLabel =
+        makeLabel.Execute(resources.texts.Get(ShellText::StatusReady), ui::FontStyle{});
+    if (!statusLabel) {
+        return Result<ShellContent>::Failure(statusLabel.Error());
+    }
+
+    // 펼침 목록은 메뉴 패널 모양을 따른다(UE 진행 펼침 목록도 메뉴 바탕 — 28.5절 4).
+    auto windowBackground =
+        FindShellStyle<ui::StyleBrush>(resources, StrataStyleKeys::ProgressWindowBackground);
+    auto windowWidth = FindShellStyle<float>(resources, StrataStyleKeys::ProgressWindowWidth);
+    auto windowPadding = FindShellStyle<Vec4>(resources, StrataStyleKeys::ProgressWindowPadding);
+    auto windowMainBar =
+        FindShellStyle<float>(resources, StrataStyleKeys::ProgressWindowMainBarHeight);
+    auto windowSecondaryBar =
+        FindShellStyle<float>(resources, StrataStyleKeys::ProgressWindowSecondaryBarHeight);
+    if (!windowBackground || !windowWidth || !windowPadding || !windowMainBar ||
+        !windowSecondaryBar) {
+        return Result<ShellContent>::Failure(ErrorCode::NotFound);
+    }
+
+    content.progressWindowStyle =
+        ProgressWindowStyle{.background = windowBackground.Value(),
+                            .padding = windowPadding.Value(),
+                            .width = windowWidth.Value(),
+                            .mainBarHeight = windowMainBar.Value(),
+                            .secondaryBarHeight = windowSecondaryBar.Value()};
+    auto menuStyle = FindShellStyle<ui::MenuStyle>(resources, ui::MenuStyleName);
+    if (!menuStyle) {
+        return Result<ShellContent>::Failure(menuStyle.Error());
+    }
+
+    auto progress = SharedPtr<StatusBarProgressArea>::TryMake(allocator, allocator, shaper);
+    if (!progress) {
+        return Result<ShellContent>::Failure(progress.Error());
+    }
+
+    const StatusBarProgressListStyle listStyle{.background = menuStyle.Value().background,
+                                               .padding = menuStyle.Value().panelPadding,
+                                               .width = progressWidth.Value(),
+                                               .barHeight = progressBarHeight.Value(),
+                                               .rowSpacing = StatusBarProgressListRowSpacing};
+    if (auto built =
+            progress.Value()->Build({.width = progressWidth.Value(),
+                                     .barHeight = progressBarHeight.Value(),
+                                     .spacing = progressSpacing.Value()},
+                                    listStyle, resources.texts.Get(ShellText::ProgressCancel));
+        !built) {
+        return Result<ShellContent>::Failure(built.Error());
+    }
+
+    auto statusRow = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
+    if (!statusRow) {
+        return Result<ShellContent>::Failure(statusRow.Error());
+    }
+
+    Result<void> rowAdded = statusRow.Value()->TryAddSlot(statusLabel.Value(), ui::Fill(1));
+    if (rowAdded) {
+        rowAdded = statusRow.Value()->TryAddSlot(progress.Value()->Root(), ui::Auto);
+    }
+
+    if (!rowAdded) {
+        return Result<ShellContent>::Failure(rowAdded.Error());
+    }
+
+    auto status = MakeFrame(allocator, statusRow.Value(), NoBrush(), statusPadding.Value());
     if (!status) {
         return Result<ShellContent>::Failure(status.Error());
     }
+
+    content.statusText = statusLabel.Value();
+    content.progress = progress.Value();
 
     // 테마를 따르는 바탕이다(테마가 바뀌면 다시 풀린다).
     if (auto styled = status.Value()->SetStyleBrush(statusBrush.Value()); !styled) {

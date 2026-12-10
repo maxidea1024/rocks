@@ -30,8 +30,14 @@ struct RenderSceneFrame {
 using RenderSceneViewSource = bool (*)(void* user, World& world, render::ViewDesc& out) noexcept;
 
 // 게임 lane과 렌더러 사이의 장면 연결이다(Docs/Design/Renderer 23.7절 RS0b4b). 렌더러 전역 메시·
-// 머티리얼 id 표(모든 월드의 사용자 수)를 갖고, 월드마다 RenderSceneSubsystem의 변경을 모아 프레임
-// packet을 만든다.
+// 머티리얼·subsurface profile id 표(모든 월드의 사용자 수)를 갖고, 월드마다 RenderSceneSubsystem의
+// 변경을 모아 프레임 packet을 만든다.
+//
+// - subsurface profile(Renderer 32.6.12절)의 사용자는 머티리얼이다. 머티리얼 추가를 처음 실을 때
+//   그 머티리얼의 profile 칸마다·override에 하나씩 사용자를 잡고 그 목록을 기록하며, 머티리얼
+//   사용자가 0이 될 때 기록한 목록으로 놓는다. profile 추가는 머티리얼 추가와 같은 packet(렌더러는
+//   profile 추가를 먼저 적용한다)이고, 제거는 그 profile의 마지막 사용자 머티리얼 제거와 같은
+//   packet이거나(렌더러는 머티리얼 제거를 먼저 적용한다) 그보다 뒤의 packet이다.
 //
 // - 변경은 Commit(true)가 올 때까지 쌓인다(제출 실패·건너뛴 프레임은 다음 packet에 다시 싣는다).
 // - 전역 제거(메시·머티리얼)를 실은 packet이 받아들여지면 그 뒤 lane 표지를 달고, 표지가 도달한
@@ -126,6 +132,13 @@ public:
         return static_cast<uint32>(textures_.Count());
     }
 
+    uint32 LiveSubsurfaceProfiles() const noexcept {
+        return static_cast<uint32>(profiles_.Count());
+    }
+
+    // profile 사용자 수다(머티리얼 칸·override 수의 합 — 없으면 0).
+    uint32 SubsurfaceProfileUsers(AssetId profile) const noexcept;
+
     // Release를 기다리는 자원 수다(표지 대기).
     uint32 PendingReleases() const noexcept {
         return static_cast<uint32>(releases_.Size());
@@ -138,7 +151,7 @@ private:
         }
     };
 
-    // 전역 자원 하나(메시 또는 머티리얼)다.
+    // 전역 자원 하나(메시·머티리얼·profile)다.
     struct Shared {
         SlotHandle slot;
         uint32 users = 0;
@@ -146,15 +159,41 @@ private:
         bool added = false;
         // 이번 BuildFrame에 추가를 실었다.
         bool addInFlight = false;
+        // 머티리얼 profile 잡기 실패를 알렸다(성공하면 지운다 — 실패가 이어져도 한 번만 알린다).
+        bool profileFailureReported = false;
+    };
+
+    // profile 하나다(값은 첫 사용자 머티리얼의 것 — 추가 때 arena로 복사한다).
+    struct ProfileShared {
+        Shared shared;
+        material::SubsurfaceProfileSettings settings;
+    };
+
+    // 머티리얼이 사용자를 잡은 profile이다(잡을 때 기록 — 놓을 때 캐시 항목을 다시 읽지 않는다).
+    struct MaterialProfiles {
+        explicit MaterialProfiles(Allocator& allocator) noexcept : slots(allocator) {
+        }
+
+        // artifact 주인 번호 공간 순 칸이다.
+        Array<AssetId> slots;
+        // null이면 override 없음이다.
+        AssetId override;
+    };
+
+    enum class RetiringKind : uint8 {
+        Mesh,
+        Material,
+        // 렌더러 제거 없음 — 다음 Commit(true)의 표지 뒤 놓는다.
+        Texture,
+        // 놓을 자원 없음 — 렌더러 제거와 id index 재사용만이다.
+        SubsurfaceProfile
     };
 
     // 사용자가 0이 된 뒤 렌더러 제거·자원 Release를 기다리는 항목이다.
     struct Retiring {
         AssetId asset{};
         SlotHandle slot;
-        bool mesh = false;
-        // 텍스처다(렌더러 제거 없음 — 다음 Commit(true)의 표지 뒤 놓는다).
-        bool texture = false;
+        RetiringKind kind = RetiringKind::Mesh;
         // 렌더러에 제거를 실어야 한다(추가를 보냈던 것).
         bool removeNeeded = false;
         // 이번 BuildFrame에 제거를 실었다.
@@ -179,6 +218,21 @@ private:
                      bool mesh, SlotHandle& out) noexcept;
     void Unuse(HashMap<AssetId, Shared, AssetIdHash>& table, AssetId asset, bool mesh) noexcept;
     void ReleaseResource(const Retiring& entry) noexcept;
+    SlotPool& PoolOf(RetiringKind kind) noexcept;
+    // 머티리얼의 profile 칸·override마다 사용자를 잡고 목록을 기록한다. 원자적이다(실패하면 이번에
+    // 잡은 것을 되돌린다). 오류: id 한도, 할당 실패.
+    Result<void> UseProfiles(AssetId material, const MaterialRenderInfo& info) noexcept;
+    Result<void> UseProfile(AssetId profile,
+                            const material::SubsurfaceProfileSettings& settings) noexcept;
+    // 기록한 목록으로 사용자를 놓고 기록을 지운다(기록이 없으면 아무것도 하지 않는다).
+    void UnuseProfiles(AssetId material) noexcept;
+    void UnuseProfile(AssetId profile) noexcept;
+    // 머티리얼 추가 desc 복사본에 기록한 profile의 연결 id를 채운다(arena).
+    Result<void> FillProfileIds(FrameArena& arena, AssetId material,
+                                render::RenderMaterialDesc& desc) const noexcept;
+    // 이번 BuildFrame의 추가 표지를 지운다(추가를 실은 월드 packet이 없는 프레임 — Commit(true)가
+    // 보내지 않은 추가를 added로 만들지 않게).
+    void ClearAddsInFlight() noexcept;
 
     Allocator& allocator_;
     RenderSceneResources& resources_;
@@ -188,8 +242,12 @@ private:
     HashMap<AssetId, Shared, AssetIdHash> materials_;
     // 텍스처 사용자 수다(Shared::users만 쓴다).
     HashMap<AssetId, Shared, AssetIdHash> textures_;
+    HashMap<AssetId, ProfileShared, AssetIdHash> profiles_;
+    // 머티리얼 에셋 → 사용자를 잡은 profile 목록이다.
+    HashMap<AssetId, MaterialProfiles, AssetIdHash> materialProfiles_;
     SlotPool meshSlots_;
     SlotPool materialSlots_;
+    SlotPool profileSlots_;
     Array<Retiring> releases_;
     Array<render::RenderSceneId> removedScenes_;
     // 이번 BuildFrame에 실은 사라진 장면 수다(Commit(true)가 앞에서 그만큼 지운다).

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../Text/ShellTexts.h"
+#include "ProgressWindowView.h"
 #include "ShellLayout.h"
+#include "StatusBarProgressArea.h"
 
 #include <EditorFramework/Panels/PanelRegistry.h>
 
@@ -21,13 +23,18 @@ class TextShaper;
 
 namespace rocks::editor {
 
-// 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92): 주 독 영역과 아래 한 줄 상태 표시줄을
-// 세로로 쌓고 그 위에 알림 목록을 겹친 루트(Overlay).
+// 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92·28장 STD100): 주 독 영역과 아래 한 줄
+// 상태 표시줄(상태 글 + 진행 영역)을 세로로 쌓고 그 위에 알림 목록을 겹친 루트(Overlay).
 struct ShellContent {
     SharedPtr<ui::DockManager> area;
     SharedPtr<ui::Frame> statusBar;
     // 상태 표시줄 글자 레이블이다(self-test가 글자를 그렸는지 본다).
     SharedPtr<ui::TextLabel> statusText;
+    // 상태 표시줄 진행 영역이다(28장 STD100 — ShellProgress가 갱신한다).
+    SharedPtr<StatusBarProgressArea> progress;
+    // 진행 창 모양이다(StrataStyle Strata.ProgressWindow.* — 28장 STD102, 셸 진행 소비자가 창을 열
+    // 때 쓴다).
+    ProgressWindowStyle progressWindowStyle;
     // 주 창 알림 목록이다(27장 STD92 — root Overlay 맨 위, 입력을 받지 않는다).
     SharedPtr<ui::NotificationList> notifications;
     SharedPtr<ui::Element> root;

@@ -185,15 +185,14 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
     }
 
     const AssetId asset = input.asset;
-    // 0. 구성 칸은 PF6c 펼치기가 쓴다 — 그 전에는 버리고 본문만 해석하지 않는다(이중 방어 —
-    // GetPrefabArchetype이 먼저 거부한다).
-    if (!input.base.IsNull() || input.nested.Size() != 0 || input.crossReferences.Size() != 0 ||
-        !IsEmptyPrefabOverrideSet(input.overrides)) {
+    // 0. 구성 칸 있는 입력은 펼치기(ResolvePrefabResolveInput)가 맡는다 — 구성 칸을 버리고 본문만
+    // 해석하지 않는다(계약 위반, 15.26절).
+    if (HasPrefabComposition(input)) {
         Log::Error(LogPrefabArchetype,
-                   "Prefab {Prefab} archetype input is a variant or holds nested prefabs; "
-                   "resolving such input arrives with nesting expansion (PF6c)",
+                   "Prefab {Prefab} archetype input is a variant or holds nested prefabs; expand "
+                   "it with ResolvePrefabResolveInput",
                    asset.value);
-        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::Unsupported,
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
                                   asset);
     }
 

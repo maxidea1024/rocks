@@ -2,12 +2,14 @@
 // 메시 per-poly 충돌의 정점 교체, UE UpdateTriMeshVertices): 교체한 정점을 질의가 따르고, 깨우지
 // 않고, 질량이 그대로이고, 공유 형상 캐시 밖이다. 처음 만들 때만 Warning이고 교체·다시 만들기는
 // 조용하며 그 자세에서 퇴화한 삼각형만 빠진다. 조건을 어기면 이전 형상을 둔다. Release에서도
-// 만든다(실행 중 메시 금지의 예외).
+// 만든다(실행 중 메시 금지의 예외). 운동·재질 다시 만들기도 조용하고, 새 원천을 넣으면 다시
+// Warning이다.
 #include "../Private/JoltPhysicsScene.h"
 
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Text/StringView.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -50,6 +52,10 @@ constexpr double DeformBoxZ = 500.0;
 constexpr usize DeformQuadVertices = 4;
 constexpr uint32 DeformQuadIndices[] = {1u, 0u, 2u, 2u, 0u, 3u};
 constexpr uint32 DeformDegenerateIndices[] = {0u, 1u, 1u};
+// 질량 다시 계산을 부르는 밀도(g/cm^3 — 기본 값과 다르다)다.
+constexpr double DeformDenseMaterial = 7.0;
+// Release는 실행 중 삼각형 메시를 만들지 않는다(deformable만 예외 — 9.9.1절).
+constexpr bool DeformRuntimeMeshes = ROCKS_BUILD_RELEASE == 0;
 
 Allocator& DeformAllocator() noexcept {
     static SystemAllocator allocator;
@@ -91,12 +97,18 @@ public:
     Result<void> Write(const LogEvent& event) noexcept override {
         if (event.level == LogLevel::Warning) {
             ++count;
+            if (StringView(event.message)
+                    .Contains("Triangle mesh collision", StringComparison::CaseSensitive)) {
+                ++triangleMesh;
+            }
         }
 
         return Result<void>::Success();
     }
 
     uint32 count = 0;
+    // 삼각형 메시 만들기의 Warning(거부·나눔·버린 삼각형)이다.
+    uint32 triangleMesh = 0;
 };
 
 struct DeformScene {
@@ -181,6 +193,11 @@ struct DeformLogs {
         return warnings.count;
     }
 
+    uint32 TriangleMeshCount() noexcept {
+        (void)logs.Pump();
+        return warnings.triangleMesh;
+    }
+
     DeformWarnings warnings;
     SystemAllocator allocator;
     LogSystem logs;
@@ -190,7 +207,7 @@ struct DeformLogs {
 } // namespace
 
 // 9.9.1절 PH9e2b1: 교체한 정점을 trace가 따르고(scale을 바꿔 다시 만들어도 교체 값), 공유 형상
-// 캐시에 들지 않는다. 동적 body는 재운 채 그대로이고 질량도 그대로다.
+// 캐시에 들지 않는다. 동적 body는 재운 채 그대로이고 자리·질량·질량 중심·속도도 그대로다.
 TEST(Physics_DeformableReplaceFollowsVertices) {
     DeformScene scene;
     REQUIRE(scene.scene);
@@ -227,6 +244,74 @@ TEST(Physics_DeformableReplaceFollowsVertices) {
     CHECK(!after.Value().awake);
     CHECK(after.Value().mass == before.Value().mass);
     CHECK(after.Value().inertia == before.Value().inertia);
+    CHECK(after.Value().location == before.Value().location);
+    CHECK(after.Value().centerOfMass == before.Value().centerOfMass);
+    CHECK(after.Value().linearVelocity == before.Value().linearVelocity);
+    CHECK(after.Value().angularVelocityRadians == before.Value().angularVelocityRadians);
+}
+
+// 9.9.1절 PH9e2b1: Kinematic body도 교체를 따른다. 운동 전환·재질(밀도) 다시 만들기와 같은 원천을
+// 다시 넣는 형상 교체는 퇴화 Warning을 다시 내지 않는다. 새 원천을 넣으면 처음 만들기처럼 한 번
+// 낸다.
+TEST(Physics_DeformableQuietRebuilds) {
+    DeformLogs logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    DeformScene scene;
+    REQUIRE(scene.scene);
+    BodyShapeElement element = BodyShapeElement::DeformableTriangleMesh(DeformQuad(true));
+    REQUIRE(element.triangles);
+    element.simpleQuery = true;
+    element.motionRule = BodyElementMotionRule::NoSimpleWhenDynamic;
+    const BodyShapeElement mesh[] = {element};
+    auto created = scene.TryAdd(mesh, BodyMotion::Kinematic);
+    REQUIRE(created);
+    const PhysicsBodyHandle body = created.Value();
+    const ObjectHandle component{DeformRegistry, scene.tags, DeformGeneration};
+    CHECK(logs.TriangleMeshCount() == 1u);
+
+    scene.scene->SetBodyMotion(body, BodyMotion::Dynamic, false);
+    scene.scene->SetBodyMotion(body, BodyMotion::Kinematic, false);
+    BodyMaterial dense;
+    dense.density = DeformDenseMaterial;
+    scene.scene->SetBodyMaterial(body, component, dense);
+    REQUIRE(scene.scene->SetBodyGeometry(body, mesh));
+    CHECK(logs.TriangleMeshCount() == 1u);
+    CHECK(scene.HitsAt(DeformFar, DeformNear, DeformMeshX));
+
+    Vec3d moved[DeformQuadVertices];
+    DeformPose(DeformMeshX + DeformShift, moved);
+    REQUIRE(scene.scene->ReplaceDeformableVertices(body, Span<const Vec3d>(moved)));
+    CHECK(scene.HitsAt(DeformNear, DeformFar, DeformMeshX + DeformShift));
+    CHECK(logs.TriangleMeshCount() == 1u);
+    // 정점을 바꾼 뒤 처음 원천을 다시 넣어도 조용하다(칸 원소는 장면 사본이다).
+    REQUIRE(scene.scene->SetBodyGeometry(body, mesh));
+    CHECK(logs.TriangleMeshCount() == 1u);
+
+    BodyShapeElement fresh = element;
+    fresh.triangles = DeformQuad(true);
+    REQUIRE(fresh.triangles);
+    REQUIRE(scene.scene->SetBodyGeometry(body, Span<const BodyShapeElement>(&fresh, 1)));
+    CHECK(logs.TriangleMeshCount() == 2u);
+    CHECK(scene.HitsAt(DeformFar, DeformNear, DeformMeshX));
+}
+
+// 9.9.1절 PH9e2b1: Release는 실행 중 삼각형 메시를 만들지 않지만 deformable 원소는 만든다(개발
+// 구성은 둘 다 만든다).
+TEST(Physics_DeformableReleaseException) {
+    DeformScene scene;
+    REQUIRE(scene.scene);
+    const BodyShapeElement deformable[] = {BodyShapeElement::DeformableTriangleMesh(DeformQuad())};
+    REQUIRE(deformable[0].triangles);
+    CHECK(scene.TryAdd(deformable).IsOk());
+    const BodyShapeElement plain[] = {BodyShapeElement::TriangleMesh(DeformQuad())};
+    REQUIRE(plain[0].triangles);
+    auto made = scene.TryAdd(plain);
+    if constexpr (DeformRuntimeMeshes) {
+        CHECK(made.IsOk());
+    } else {
+        CHECK(made.Error() == ErrorCode::Unsupported);
+    }
 }
 
 // 9.9.1절 PH9e2b1: 처음 만들 때 퇴화 삼각형 Warning은 한 번이다. 교체 자세에서 퇴화한 삼각형은

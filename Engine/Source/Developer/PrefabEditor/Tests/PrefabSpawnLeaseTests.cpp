@@ -1,5 +1,9 @@
 #include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
 
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <string.h>
+
 #include <Core/Memory/UniquePtr.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabAsset.generated.h>
@@ -9,6 +13,7 @@
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabModule.h>
 #include <Prefab/PrefabOverride.h>
+#include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabRevision.h>
 #include <Prefab/PrefabSpawn.h>
 #include <Serialization/Record.h>
@@ -1026,6 +1031,89 @@ TEST(PrefabPlacement_GameSupplyHoldsLease) {
     CHECK(placements.Value()->Stats().failed == 1);
     CHECK(!scene.rig.IsLoaded(PrefabId));
     placements.Value().Reset();
+}
+
+namespace {
+
+// 상주가 아닌 prefab 공급의 Error 로그 수를 센다.
+class NotResidentCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        const char needle[] = "(PrefabPlacementNotResident)";
+        const usize bytes = sizeof(needle) - 1;
+        const StringView text = event.message;
+        for (usize start = 0; start + bytes <= text.ByteCount(); ++start) {
+            if (memcmp(text.Data() + start, needle, bytes) == 0) {
+                ++count;
+                break;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
+
+LogSystemConfig ManualLogs() noexcept {
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Debug;
+    return config;
+}
+
+} // namespace
+
+// 게임 공급 조회 길(Docs/Design/Prefab 15.26절 — 15.14절이 미룬 시험): 상주 prefab의
+// GetPrefabArchetypeById는 GetLeasedPrefabArchetype과 같은 원형(같은 캐시)이고, 대표가 prefab이
+// 아니면 TypeMismatch, 상주가 끝난 prefab은 NotReady와 Error 로그(PrefabPlacementNotResident)다.
+TEST(PrefabResolve_GameSourceNotResident) {
+    NotResidentCounter counter;
+    SystemAllocator logAllocator;
+    LogSystem logs(logAllocator, ManualLogs());
+    LogInstallScope installed(logs);
+    REQUIRE(logs.Start());
+    REQUIRE(logs.AddSink(counter));
+
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LeaseScene scene(env);
+    REQUIRE(scene.Start());
+    const PrefabResolveSources sources = MakeResidentPrefabResolveSources(*scene.prefabs);
+    CHECK(!sources.memoRevisionsMayChange);
+    CHECK(sources.names == scene.rig.manager->Registry().Names());
+    auto lookup = [&](uint64 id, AssetDiagnostic* failure) noexcept {
+        return GetPrefabArchetypeById(scene.prefabs->Cache(), sources, env.allocator, env.types,
+                                      ClassDefaultsConfiguration::Editor, FixedId(id), failure);
+    };
+
+    AssetDiagnostic diagnostic;
+    auto leased = GetLeasedPrefabArchetype(*scene.prefabs, scene.PrefabLease());
+    REQUIRE(leased);
+    auto resident = lookup(PrefabId, &diagnostic);
+    REQUIRE(resident);
+    CHECK(resident.Value().Get() == leased.Value().Get());
+
+    auto plain = lookup(PlainId, &diagnostic);
+    REQUIRE(!plain);
+    CHECK(plain.Error() == ErrorCode::TypeMismatch);
+    CHECK(diagnostic.error == ErrorCode::TypeMismatch && diagnostic.asset == FixedId(PlainId));
+
+    // 호출자 lease를 놓으면 다음 Pump가 단위를 Discard한다(통지가 캐시 항목을 버린다).
+    leased.Value().Reset();
+    resident.Value().Reset();
+    scene.ready.leases[0] = AssetLease();
+    REQUIRE(scene.rig.Pump());
+    REQUIRE(!scene.rig.UnitOf(PrefabId).found);
+    (void)logs.Pump();
+    const uint32 before = counter.count;
+    auto late = lookup(PrefabId, &diagnostic);
+    REQUIRE(!late);
+    CHECK(late.Error() == ErrorCode::NotReady);
+    CHECK(diagnostic.error == ErrorCode::NotReady && diagnostic.asset == FixedId(PrefabId));
+    CHECK(!scene.rig.IsLoaded(PrefabId));
+    (void)logs.Pump();
+    CHECK(counter.count == before + 1);
 }
 
 } // namespace prefab_spawn_lease_tests_file

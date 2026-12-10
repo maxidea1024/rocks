@@ -21,6 +21,7 @@ namespace rocks::editor {
 class EditorNotifications;
 class ShellFileNotices;
 class ShellLevels;
+class ShellProgress;
 
 // 셸 self-test다(Docs/Design/RocksStrata 16.6·16.14절): 몇 프레임을 그린 뒤 구조 검사(메뉴 수·패널
 // 둘·배치 관계·상태 표시줄 스타일)와 픽셀 표본 검사(주 창 캡처 — 영역마다 그렸는지, 글자를
@@ -41,7 +42,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        MenuRegistry& menus, ShellExtensions& extensions, ShellAssets& assets,
                        ShellLevels& levels, EditorCommands& commands,
                        const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
-                       ShellFileNotices& fileNotices, bool scratchProject) noexcept;
+                       ShellFileNotices& fileNotices, ShellProgress& progress,
+                       bool scratchProject) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.

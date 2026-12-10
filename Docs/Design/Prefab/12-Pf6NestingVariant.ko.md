@@ -382,7 +382,49 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
   - `PrefabNesting_CrossReferenceIssues`: 지운 대상(null·진단·Cooked 진단만), 없는 필드(고아), 참조가 아닌 끝·대상 타입 다름(타입 진단), Cooked 고아·타입 실패 `failure.code`, 입력 계약(variant 행·referrer 범위), 배열 index 범위 `CorruptData`.
   - `PrefabResolve_ExpansionContractAndLaterStage`의 crossReferences 거부 단언을 지운다.
 
-### 15.25 개정 기록
+### 15.25 PF6c2b2 리뷰 반영(개정 17)
+
+구현 리뷰는 치명 0·중요 2·권장 3이다. 15.24절을 아래처럼 고친다.
+
+- **EditorOnly 자리**(중요 1 — override key 항목과 같은 13.6.4절 규칙): Cooked 해석에서 경로 사슬 필드 플래그의 합에 EditorOnly가 있으면 그 행은 진단 없이 건너뛴다. 에디터 데이터를 뺀 빌드에서 `ResolvePathFields`가 `NotFound`이고 없는 단계가 EditorOnly 필드 ID면(referrer 클래스 스키마를 최상위 → struct 멤버·struct 원소 순서로 따라감) 역시 건너뛴다. 없는 단계가 그 밖의 필드면 고아, 그 앞 단계가 struct가 아니면(비어 있는 InstancedStruct 등) 타입 진단이다. 사슬에 Transient 필드가 있으면 타입 진단이다(저장하지 않는 자리 — 클래스가 바뀜). spawn이 건너뛰는 플래그(복제 제외)는 따로 막지 않는다(펼친 본문은 원형 값 전부를 지닌다 — 15.6절 1).
+- **오류 분류는 `PropertyPathFailure::reason`으로**(권장 1): 쓰기(`PathWrite`·`PathRestoreWeakReference`)의 `TypeMismatch`와 `Unsupported`(`NoPathAccess`·`AggregateValue`)는 타입 진단, `InvalidArgument`(`IndexOutOfRange`)만 `CorruptData`, 그 밖은 그 오류와 Error 로그다. `ResolvePathFields`(failure 인자가 없다)의 `TypeMismatch`·`Unsupported`는 타입 진단, `NotFound`는 위 스키마 따라가기로 가른다.
+- **준비 사본 게시 실패**(권장 2): 원소마다 검증을 마친 뒤의 `Publish()` 실패는 묶음 전체가 빠지므로 해석 실패(그 오류와 Error 로그)다.
+- **그 밖**(권장 3): 입력 계약에 "대상 경로 첫 원소가 `nested` instanceGuid"를 더한다. Cooked 거부 로그는 진단 이름(`AssetDiagnosticName`)을 쓴다. 행 진단은 행 번호 순으로 담는다(분류·강한 쓰기·weak 단계 순서와 무관).
+- **fixture**: `PrefabLinkActor`에 struct 멤버 `slot`(`PrefabLinkSlot{ObjectRef<Actor> target; WeakObjectRef<Object> weak}`), `StructRefArray<PrefabLinkSlot> slots`, Registry 컨테이너를 담은 struct `group`(`PrefabLinkGroup{ObjectRefArray<Actor> members}`), `ObjectRefArray<PrefabCacheActor> typedCrew`, `WeakObjectRef<PrefabCacheActor> typedWeak`, `Optional<int32> maybe`, `OrderedMap<int32, WeakObjectRef<Object>> keyed`, `InstancedStruct<> payload`, EditorOnly `editorWeak`를 더한다.
+- **시험**:
+  - `PrefabNesting_CrossReferenceNestedPaths`: struct 멤버 강한·weak, StructRefArray 원소 멤버 강한·weak, struct 안 ObjectRefArray 원소 둘(여러 단계 접두 묶음).
+  - `PrefabNesting_CrossReferenceLateFailures`: 한 묶음 안 원소 하나만 대상 타입 다름(나머지는 써짐), Commit 뒤 weak 대상 타입 다름(Editor 진단·Cooked 실패), weak 배열 index 범위 `CorruptData`, 끝이 Optional·Map·빈 InstancedStruct 뒤 단계(타입 진단), EditorOnly 자리(Editor는 씀, Cooked는 진단 없이 건너뜀).
+  - `PrefabNesting_CrossReferenceContract`에 대상 경로 첫 원소가 중첩이 아닌 경우를 더한다.
+- **재확인 뒤 남긴 범위**(권장 둘 — key 항목 선례 `MissingEditorOnlyStep`과 같은 한계): `NotFound` 분류의 스키마 따라가기는 정적 스키마만 본다 — 비어 있지 않은 InstancedStruct 안에서 담긴 struct에 없는 멤버는 고아가 아니라 타입 진단이고, 에디터 데이터를 뺀 빌드에서 담긴 struct의 EditorOnly 멤버로 가는 행은 건너뛰지 않고 타입 진단(Cooked 실패)이다. 담긴 형식을 따라가는 분류는 key 항목과 함께 고친다(PF8 쿠킹 평탄화 전). `NotFound`의 EditorOnly 건너뛰기 갈래와 중첩 단계의 없는 필드(고아) 갈래는 에디터 데이터를 뺀 빌드에서만 타므로 그 빌드의 시험 대상이 생길 때 더한다.
+
+### 15.26 PF6c3 상세(개정 18)
+
+15.16절 PF6c3과 15.17절 "조회 길"(권장 10)을 코드 단위로 정한다. 앞 절과 다르면 이 절이 맞다.
+
+- **`GetPrefabArchetypeById(cache, const PrefabResolveSources& sources, allocator, types, configuration, AssetId id, AssetDiagnostic* failure)`**(`PrefabResolve.h` — Game 스레드): 들어올 때 failure를 비운다. `sources.with` null·id 빔은 `InvalidArgument`다.
+  1. 공급 `with(id)` 안에서 구성 칸(base·nested·crossReferences·비지 않은 overrides — 공개 `HasPrefabComposition(const PrefabAsset&)`·`HasPrefabComposition(const PrefabArchetypeInput&)`, 펼치기·지금 길·`ResolvePrefabArchetype` 판정도 이것으로 바꾼다)을 본다. 없으면 그 자리에서 지금 길 `GetPrefabArchetype(package, asset)`(키 → 캐시 → 기억한 실패 → 입력 복사 → 해석 → 넣기)을 하고 그 결과다. 있으면 표지만 남기고 나온다(borrow 안에서 걷기·펼치기를 하지 않는다 — 공급 재진입).
+  2. 구성 칸이 있으면 `with` 밖에서 `CollectPrefabResolveInput`. 첫 항목이 캐시 원형이면 그것이다(뿌리 키 적중). 뿌리의 기억한 실패는 걷기가 그 오류로 돌려준다.
+  3. 아니면 `ResolvePrefabResolveInput`. 실패는 뿌리 (id, rootKey)로 기억한다(`RememberFailure` — 할당 실패는 기억하지 않는다, 기억 할당 실패는 Warning과 해석 오류 그대로). 뿌리 키가 안쪽 키를 담으므로 안쪽을 고치면 뿌리 키가 바뀌어 풀린다. 안쪽 항목의 실패도 뿌리 키로만 기억한다(안쪽 prefab 따로 조회는 따로 해석한다).
+  4. 성공이면 `resolved`의 안쪽 원형(뿌리 앞 전부)을 먼저 `Insert`한다 — 실패는 Warning(`Prefab {Prefab} nested archetype {Nested} was not cached ({Error}); the next lookup resolves it again`)과 계속. 뿌리 넣기 실패는 조회 실패(진단 비움 — 지금 길과 같다). 결과는 `out.root`다.
+  - 해석 진단 Warning(`LogPrefabOverrideIssues`)은 해석 한 번에 한 번이다 — 다음 조회는 캐시 적중이라 다시 남지 않는다.
+- **지금 길의 계약**: `GetPrefabArchetype(package, asset)`은 평범한 prefab만 받는다. 구성 칸이 있으면 계약 위반 `InvalidArgument`와 Error 로그(`Prefab {Prefab} is a variant or holds nested prefabs; look it up with GetPrefabArchetypeById`)이고 기억하지 않는다(PF6a 가드와 그 `NoteFirstFailure` 기록을 지운다). `ResolvePrefabArchetype`의 0단계도 계약 위반 `InvalidArgument`·Error 로그(`... expand it with ResolvePrefabResolveInput`)다.
+- **호출자**:
+  - 편집기 배치 공급(`MakePrefabPlacementArchetypes`의 resolve)은 `GetPrefabArchetypeById(cache, MakeEditorPrefabResolveSources(source), …, Editor, asset)`로 바꾼다(`VisitArchetype` 지움 — 대표 판정·열기는 `WithEditor`가 그대로 한다).
+  - 게임 `ArchetypeOf`(lease spawn·`GetLeasedPrefabArchetype`)는 lease 검사(`AssetManager::With(lease)` 안에서 대표가 `PrefabAsset`인지 — 빈 lease·다른 AssetManager `StaleHandle`, 타입 `TypeMismatch`, 지금 오류 그대로)만 하고 나와서 `GetPrefabArchetypeById(prefabs.Cache(), MakeResidentPrefabResolveSources(prefabs), …, lease.Asset())`를 부른다. 호출자가 lease를 쥐고 있으므로 공급의 `AcquireResidentLease`는 성공한다.
+- **spawn**: 펼친 원형의 경로 transform이 항등이 아니면 PF6d 전까지 spawn이 `Unsupported`다(15.21절 가드 그대로 — PF6d가 지운다). 항등 transform 중첩은 지금 spawn된다.
+- **시험**:
+  - `PrefabResolve_CollectsEachInputOnce`: "PF6c 전 거부" 둘을 계약 위반 `InvalidArgument`로 바꾸고, `GetPrefabArchetypeById(DiamondRoot)`가 노드 둘의 원형을 내고 캐시에 네 항목(뿌리·왼·오·잎)이 들어감을 더한다.
+  - `PrefabResolve_LookupCachesInnerArchetypes`: 뿌리 조회 뒤 안쪽(DiamondLeft) 조회가 같은 원형 포인터(캐시 적중 — 해석 없음, 공급 `with` 수로 확인)이고, 배치 공급도 같은 원형을 준다.
+  - `PrefabResolve_InnerFailureRememberedUnderRootKey`: 안쪽 holder(본문 `PrefabLinkActor` + 잎 중첩 + 범위 밖 `crew` index 행 — `CorruptData`)를 중첩한 뿌리 조회가 실패하고 `FindFailure(뿌리, rootKey)`가 그 오류다. 다시 조회해도 같은 오류(해석 없음 — 입력 복사 `with` 없음). 행을 지워 고치면(contentRevision 바뀜) 뿌리 조회가 성공한다.
+  - `PrefabResolve_IssuesLoggedOncePerResolve`: 지운 대상 행 진단을 가진 holder를 세 번 조회(ById 둘·배치 공급 하나)해도 Warning 한 줄(로그 sink로 센다), 원형 `ResolveIssues()` 하나.
+  - `PrefabResolve_WorkerUsesCopiedBytesOnly`: 입력을 모은 뒤 잎 패키지를 닫고 다른 스레드(`platform::Thread` — join으로 끝을 기다린다, 시간 의존 없음)에서 `ResolvePrefabResolveInput`을 돌린다(시험 allocator는 `SystemAllocator` — thread-safe). 결과가 새 캐시의 Game 스레드 `GetPrefabArchetypeById`와 본문 byte·노드 정보·키·노드 수가 같다.
+  - `PrefabResolve_GameSourceNotResident`(`PrefabSpawnLeaseTests.cpp`): 게임 공급의 `with`가 상주가 아닌 prefab에 `NotReady`와 Error 로그(`PrefabPlacementNotResident` — sink로 확인), prefab이 아닌 대표에 `TypeMismatch`이고, 상주 prefab의 `GetPrefabArchetypeById`는 `GetLeasedPrefabArchetype`과 같은 원형(같은 캐시)이다.
+
+### 15.27 개정 기록
+
+- 개정 18(2026-12-10): PF6c3 상세(15.26절), PF6c2b2 재확인 뒤 남긴 범위(15.25절).
+
+- 개정 17(2026-12-10): PF6c2b2 리뷰 반영(15.25절).
 
 - 개정 16(2026-12-10): PF6c2b2 상세(15.24절).
 

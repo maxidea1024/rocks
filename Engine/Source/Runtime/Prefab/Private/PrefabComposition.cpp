@@ -1,6 +1,7 @@
 #include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Meta/PropertyPathSchema.h>
+#include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabAsset.h>
 #include <Prefab/PrefabLimits.h>
 
@@ -212,6 +213,16 @@ Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& 
     }
 
     return Result<void>::Success();
+}
+
+bool HasPrefabComposition(const PrefabAsset& asset) noexcept {
+    return !asset.base.IsNull() || !asset.nested.IsEmpty() || !asset.crossReferences.IsEmpty() ||
+           !IsEmptyPrefabOverrideSet(asset.overrides);
+}
+
+bool HasPrefabComposition(const PrefabArchetypeInput& input) noexcept {
+    return !input.base.IsNull() || !input.nested.IsEmpty() || !input.crossReferences.IsEmpty() ||
+           !IsEmptyPrefabOverrideSet(input.overrides);
 }
 
 } // namespace rocks
