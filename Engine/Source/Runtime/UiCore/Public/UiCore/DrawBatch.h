@@ -75,6 +75,9 @@ public:
     Span<const GlassDraw> Glass() const noexcept;
     // 한 명령에 MaxGlassGroupShapes를 넘어 그룹을 나눈 횟수 누계다(처음 한 번 Warning을 남긴다).
     uint64 GlassGroupOverflows() const noexcept;
+    // 같은 그룹 멤버의 거리장 페이지가 달라 명령을 나눈 횟수 누계다(43.8절 5 — 처음 한 번
+    // Warning을 남긴다).
+    uint64 GlassFieldPageSplits() const noexcept;
     uint64 Revision() const noexcept;
     uint64 TopologyRevision() const noexcept;
     Span<const DrawVertexRange> ChangedVertices() const noexcept;
@@ -109,6 +112,8 @@ private:
     Array<uint32> scratchGlassChunkOf_;
     uint64 glassGroupOverflows_ = 0;
     bool glassOverflowWarned_ = false;
+    uint64 glassFieldPageSplits_ = 0;
+    bool glassFieldPageWarned_ = false;
     Array<PaintOrder> scratchOrder_;
     Array<uint32> firstVertex_, scratchFirstVertex_;
     const CacheRoot* cache_ = nullptr;

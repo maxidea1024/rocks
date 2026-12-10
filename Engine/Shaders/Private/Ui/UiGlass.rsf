@@ -1,4 +1,4 @@
-// UI liquid glass 합성 셰이더다(Docs/Design/UiToolkit 43장 — LQ1, 합쳐지는 모양 LQ3b). 흐림 사슬 결과(UiBlurResult —
+// UI liquid glass 합성 셰이더다(Docs/Design/UiToolkit 43장 — LQ1, 합쳐지는 모양 LQ3b, 거리장 모양 LQ4b). 흐림 사슬 결과(UiBlurResult —
 // 흐림 0이면 원본 배경)를 SDF 모양의 가장자리 턱에서 굴절해 읽고, 채도·밝기·색조·반사광을 더해
 // 원본 배경(UiBackdrop — 이 pass 대상의 복사본)과 lerp해 블렌드 없이 쓴다. CPU 기준은
 // UiRender/GlassShading.h이고 식이 같아야 한다.
@@ -25,13 +25,16 @@ struct UiGlassConstants {
 
 ROCKS_ROOT_CONSTANTS(UiGlassConstants, Draw);
 
-// 모양 배열이다(43.7절 4 — 그리기별 상수 버퍼, GlassShading.h GlassShapeConstants와 같은 배치).
-// rect = 명령 공간 (최소 x, 최소 y, 최대 x, 최대 y), 반경은 왼쪽 위부터 시계 방향, 불투명도는 x다.
+// 모양 배열이다(43.7절 4·43.8절 6 — 그리기별 상수 버퍼, GlassShading.h GlassShapeConstants와 같은
+// 배치). rect = 명령 공간 (최소 x, 최소 y, 최대 x, 최대 y), 반경은 왼쪽 위부터 시계 방향, 불투명도는
+// (불투명도, 거리장 모양이면 1, 필드 화소 → 명령 공간 배율, spread 화소), 거리장은 페이지 안 그림
+// 영역 uv다.
 static const uint GlassMaxShapes = 8;
 cbuffer UiGlassShapes {
     float4 GlassShapeRects[GlassMaxShapes];
     float4 GlassShapeRadii[GlassMaxShapes];
     float4 GlassShapeOpacity[GlassMaxShapes];
+    float4 GlassShapeField[GlassMaxShapes];
 };
 
 struct UiGlassInput {
@@ -48,6 +51,9 @@ Texture2D UiBackdrop;
 SamplerState UiBackdropSampler;
 Texture2D UiBlurResult;
 SamplerState UiBlurResultSampler;
+// 거리장 모양이 읽는 R16Float 페이지다(43.8절 6 — 없으면 더미, 어느 모양도 읽지 않는다).
+Texture2D UiGlassField;
+SamplerState UiGlassFieldSampler;
 
 // GlassShading.h GlassMinProfile·GlassMaxSlope와 같은 값이다.
 static const float GlassMinProfile = 1.0e-6;
@@ -77,10 +83,19 @@ GlassMerged GlassGroupShape(float2 local) {
     [unroll] for (uint i = 0; i < GlassMaxShapes; ++i) {
         if (i < count) {
             const float4 rect = GlassShapeRects[i];
+            const float4 opacityField = GlassShapeOpacity[i];
             float2 normal;
-            const float distance = GlassBoxDistance(local - rect.xy, rect.zw - rect.xy,
-                                                    GlassShapeRadii[i], Draw.shape.x, normal);
-            const float opacity = GlassShapeOpacity[i].x;
+            float distance;
+            if (opacityField.y > 0.0) {
+                distance = GlassFieldDistance(UiGlassField, UiGlassFieldSampler, local, rect,
+                                              GlassShapeField[i], opacityField.z, opacityField.w,
+                                              normal);
+            } else {
+                distance = GlassBoxDistance(local - rect.xy, rect.zw - rect.xy, GlassShapeRadii[i],
+                                            Draw.shape.x, normal);
+            }
+
+            const float opacity = opacityField.x;
             if (i == 0) {
                 merged.distance = distance;
                 merged.normal = normal;

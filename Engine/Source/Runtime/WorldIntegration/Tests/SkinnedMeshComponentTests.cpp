@@ -156,7 +156,7 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // SkeletalMeshComponent가 28(38.9절)을 더한다.
     constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields = 71 + 32 + SkinnedEditorFields;
-    constexpr usize SkeletalFields = SkinnedFields + 28;
+    constexpr usize SkeletalFields = SkinnedFields + 29;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
          rocks::ObjectTypeIdOf<rocks::MeshComponent>(), SkinnedFields, true},

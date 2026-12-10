@@ -19,15 +19,17 @@
 namespace rocks {
 
 SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
-    : SkinnedMeshComponent(allocator), clipEvent(allocator), animationToPlay_(allocator),
-      currentClip_(allocator), clipBinding_(allocator), clipBindingReport_(allocator),
-      clipLocal_(allocator), clipRequired_(allocator), clipExcludedBones_(allocator),
-      clipEventHits_(allocator), clipEventQueue_(allocator), clipEventTracker_(allocator),
-      clipEventDispatch_(allocator), clipEventEndDispatch_(allocator), clipAllBones_(allocator),
-      clipCurveValues_(allocator), clipCurves_(allocator), morphOverrideNames_(allocator),
-      morphOverrideValues_(allocator), bodies_(allocator), bodyBones_(allocator),
-      bodyWeights_(allocator), bodySimulating_(allocator), bodyScales_(allocator),
-      constraints_(allocator) {
+    : SkinnedMeshComponent(allocator), clipEvent(allocator), physicsTeleported(allocator),
+      animationToPlay_(allocator), currentClip_(allocator), clipBinding_(allocator),
+      clipBindingReport_(allocator), clipLocal_(allocator), clipRequired_(allocator),
+      clipExcludedBones_(allocator), clipEventHits_(allocator), clipEventQueue_(allocator),
+      clipEventTracker_(allocator), clipEventDispatch_(allocator), clipEventEndDispatch_(allocator),
+      clipAllBones_(allocator), clipCurveValues_(allocator), clipCurves_(allocator),
+      morphOverrideNames_(allocator), morphOverrideValues_(allocator), bodies_(allocator),
+      bodyBones_(allocator), bodyWeights_(allocator), bodySimulating_(allocator),
+      bodyScales_(allocator), constraints_(allocator), boneBodies_(allocator),
+      animationPose_(allocator), blendLocal_(allocator), blendWorld_(allocator),
+      blendWorldReady_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
 }
@@ -218,6 +220,10 @@ void SkeletalMeshComponent::RefreshMorphTargets() noexcept {
 }
 
 void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
+    // end physics 등록은 Tick 앞에서 다시 평가한다(UE TickComponent →
+    // UpdateEndPhysicsTickRegisteredState — 9.5절 6). skinning 미룸 판정이 이 값을 본다.
+    poseFrame_ = context.frameIndex;
+    UpdateEndPhysicsRegistration();
     SkinnedMeshComponent::OnTick(context);
     RefreshMorphTargets();
 }

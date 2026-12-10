@@ -234,7 +234,7 @@ void SkeletalMeshComponent::ClampClipTime() noexcept {
     }
 }
 
-void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
+void SkeletalMeshComponent::TickSingleNodePose(const TickContext& context) noexcept {
     // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
     // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절).
     if (!singleNodeActive_ || !enableAnimation_ || noSkeletonUpdate_) {
@@ -363,6 +363,8 @@ void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
                      clipLocal_.View(), component);
     FillComponentSpace(mesh->bones, clipLocal_.View(), clipRequired_.Component(), component);
     clipPoseApplied_ = true;
+    // 새 애니메이션 pose라 섞기 결과는 없어졌다(PhysicsModule 9.5절 PH9d2).
+    poseBlended_ = false;
     MarkSkinningDirty();
     InvalidateBounds();
     NotifyChildSocketsChanged();
@@ -405,6 +407,7 @@ void SkeletalMeshComponent::RestoreReferencePose() noexcept {
         component[bone] = reference[bone];
     }
 
+    poseBlended_ = false;
     MarkSkinningDirty();
     InvalidateBounds();
     NotifyChildSocketsChanged();

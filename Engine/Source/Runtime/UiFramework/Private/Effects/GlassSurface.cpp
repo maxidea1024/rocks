@@ -28,6 +28,10 @@ const GlassGroup* FindGlassGroup(const Element& element) noexcept {
 
 Result<void> GlassSurface::Construct(Args&& args) noexcept {
     auto attached = SetCornerRadius(args.cornerRadius);
+    if (attached && !args.shapeImage.IsNull()) {
+        attached = SetShapeImage(args.shapeImage);
+    }
+
     if (attached && args.style) {
         attached = SetStyle(args.style.Value());
     }
@@ -62,6 +66,30 @@ Result<void> GlassSurface::SetCornerRadius(Vec4 corners) noexcept {
 
 Vec4 GlassSurface::GetCornerRadius() const noexcept {
     return cornerRadius_;
+}
+
+Result<void> GlassSurface::SetShapeImage(VectorImageKey key) noexcept {
+    if (key.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (shapeImage_ != key) {
+        shapeImage_ = key;
+        InvalidatePaint();
+    }
+
+    return Result<void>::Success();
+}
+
+void GlassSurface::ClearShapeImage() noexcept {
+    if (!shapeImage_.IsNull()) {
+        shapeImage_ = {};
+        InvalidatePaint();
+    }
+}
+
+VectorImageKey GlassSurface::GetShapeImage() const noexcept {
+    return shapeImage_;
 }
 
 Result<void> GlassSurface::SetStyle(const GlassStyle& style) noexcept {
@@ -138,8 +166,12 @@ Result<void> GlassSurface::OnPaint(PaintList& list, int32 layer) const noexcept 
         return list.TryAddBrush(GetGeometry(), fallback_, {1, 1, 1, 1}, layer);
     }
 
+    // 거리장 모양은 반경을 쓰지 않는다(43.8절 4 — 기록은 0이어야 한다).
+    const bool shaped = !shapeImage_.IsNull();
+    const Vec4 radius = shaped ? Vec4{} : cornerRadius_;
     GlassPaint paint;
-    paint.shape.cornerRadius = cornerRadius_;
+    paint.shape.cornerRadius = radius;
+    paint.shape.fieldImage = shapeImage_;
     paint.style = style_;
     const GlassGroup* group = FindGlassGroup(*this);
     if (group == nullptr) {
@@ -169,7 +201,7 @@ Result<void> GlassSurface::OnPaint(PaintList& list, int32 layer) const noexcept 
     paint.space = space;
     paint.shape.rect = {{relative.tx, relative.ty},
                         {relative.tx + relative.m00 * size.x, relative.ty + relative.m11 * size.y}};
-    paint.shape.cornerRadius = cornerRadius_ * math::Min(relative.m00, relative.m11);
+    paint.shape.cornerRadius = radius * math::Min(relative.m00, relative.m11);
     return list.TryAddGlass(GetGeometry(), paint, layer);
 }
 

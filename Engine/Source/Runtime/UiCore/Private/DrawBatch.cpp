@@ -229,6 +229,8 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             command.clip = chunk.clip;
             command.operation = PaintOperation::Glass;
             command.cornerRadius = chunk.draw.shapes[0].cornerRadius;
+            // 거리장 페이지는 텍스처 명령과 같은 길로 장치 텍스처를 푼다(43.8절 5).
+            command.resource = chunk.draw.fieldResource;
             command.glassIndex = static_cast<uint32>(glass.Size());
             auto copied = glass.TryPushBack(chunk.draw);
             if (!copied) {
@@ -431,6 +433,10 @@ uint64 DrawBatch::GlassGroupOverflows() const noexcept {
     return glassGroupOverflows_;
 }
 
+uint64 DrawBatch::GlassFieldPageSplits() const noexcept {
+    return glassFieldPageSplits_;
+}
+
 Result<void> DrawBatch::GroupGlass(const PaintList& list) noexcept {
     const Span<const PaintBox> boxes = list.Boxes();
     const Span<const GlassPaint> pool = list.Glass();
@@ -469,8 +475,22 @@ Result<void> DrawBatch::GroupGlass(const PaintList& list) noexcept {
             }
         }
 
-        if (chunk < scratchGlassChunks_.Size() &&
-            scratchGlassChunks_[chunk].draw.shapeCount == MaxGlassGroupShapes) {
+        // 한 명령은 거리장 페이지 하나만 묶는다(43.8절 5). 다른 페이지의 멤버는 새 명령을 시작한다.
+        const SlotHandle fieldPage = paint.shape.field.resource;
+        if (chunk < scratchGlassChunks_.Size() && !fieldPage.IsNull() &&
+            !scratchGlassChunks_[chunk].draw.fieldResource.IsNull() &&
+            scratchGlassChunks_[chunk].draw.fieldResource != fieldPage) {
+            chunk = scratchGlassChunks_.Size();
+            ++glassFieldPageSplits_;
+            if (!glassFieldPageWarned_) {
+                glassFieldPageWarned_ = true;
+                Log::Warning(LogUiDrawBatch,
+                             "A glass group has shapes on different distance field pages in one "
+                             "clip; the shapes on another page are drawn as a separate glass "
+                             "command and do not merge with the first");
+            }
+        } else if (chunk < scratchGlassChunks_.Size() &&
+                   scratchGlassChunks_[chunk].draw.shapeCount == MaxGlassGroupShapes) {
             chunk = scratchGlassChunks_.Size();
             ++glassGroupOverflows_;
             if (!glassOverflowWarned_) {
@@ -497,6 +517,10 @@ Result<void> DrawBatch::GroupGlass(const PaintList& list) noexcept {
         }
 
         GlassChunk& target = scratchGlassChunks_[chunk];
+        if (!fieldPage.IsNull()) {
+            target.draw.fieldResource = fieldPage;
+        }
+
         GlassShape shape = paint.shape;
         shape.opacity *= paint.opacity;
         target.draw.shapes[target.draw.shapeCount++] = shape;

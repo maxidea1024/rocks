@@ -454,6 +454,97 @@ public:
     // 모든 body를 깨운다(UE WakeAllRigidBodies — 물리 상태가 없으면 무동작).
     void WakeAllRigidBodies() noexcept;
 
+    // --- 시뮬레이션 전환·무게·섞기(9.5절 3·4·6 — PH9d2, SkeletalMeshPhysicsBlend.cpp) ---
+
+    // 컴포넌트 simulatePhysics를 바꾸고 섞기(blendPhysics)를 같은 값으로 둔 뒤 Default body만
+    // 전환한다(UE USkeletalMeshComponent::SetSimulatePhysics). 부모에서 떼지 않는다. body 전환은
+    // 표지와 무게(켜면 1, 끄면 0)를 함께 바꾸고 Kinematic ↔ Dynamic으로 옮긴다(켜면 startAwake일 때
+    // 깨운다). Static·Stationary 컴포넌트에서 켜면 Warning SimulateOnStaticBody 뒤 body는 그대로다.
+    //
+    // 사용 예:
+    //   mesh.SetSimulatePhysics(true);   // 래그돌 — 다음 고정 스텝부터 쓰러진다
+    void SetSimulatePhysics(bool simulate) noexcept override;
+
+    // 루트 body가 시뮬레이션하는지다(UE GetBodyInstance() — 루트 body, 9.5절 8).
+    bool IsSimulatingPhysics() const noexcept override;
+
+    // 모든 body를 종류와 상관없이 전환한다(UE SetAllBodiesSimulatePhysics).
+    void SetAllBodiesSimulatePhysics(bool simulate) noexcept;
+
+    // bone(includeSelf면 그 뼈 포함) 아래 body를 전환한다(UE SetAllBodiesBelowSimulatePhysics —
+    // 찾기 규칙은 ForEachBodyBelow).
+    //
+    // 사용 예:
+    //   mesh.SetAllBodiesBelowSimulatePhysics(upperArmName, true);   // 팔만 늘어뜨린다
+    void SetAllBodiesBelowSimulatePhysics(Name bone, bool simulate,
+                                          bool includeSelf = true) noexcept;
+
+    // bone의 body 하나를 전환한다(UE SetBodySimulatePhysics — None이면 루트 body). 없으면 무동작.
+    void SetBodySimulatePhysics(Name bone, bool simulate) noexcept;
+
+    // 컴포넌트 충돌에 물리가 있으면 Default가 아닌 body를 종류대로(Simulated는 켬, Kinematic은 끔)
+    // 되돌린다(UE ResetAllBodiesSimulatePhysics).
+    void ResetAllBodiesSimulatePhysics() noexcept;
+
+    // 물리 섞기 무게(9.1절 "무게" 행 — UE SetPhysicsBlendWeight). weight > 0과 시뮬레이션 여부가
+    // 다르면 SetSimulatePhysics를 부르고, weight < 1이면 blendPhysics를 끄고 Default body 무게를
+    // weight로 둔다. 오류: 비유한 weight(InvalidArgument — 상태 그대로).
+    //
+    // 사용 예:
+    //   (void)mesh.SetPhysicsBlendWeight(0.5f);   // 애니메이션과 물리를 반씩
+    Result<void> SetPhysicsBlendWeight(float weight) noexcept;
+
+    // 모든 body(skipCustomType이면 Default만)의 무게를 weight로 두고 blendPhysics를 끈다(UE
+    // SetAllBodiesPhysicsBlendWeight). 오류: 비유한 weight(InvalidArgument).
+    Result<void> SetAllBodiesPhysicsBlendWeight(float weight, bool skipCustomType = false) noexcept;
+
+    // bone 아래 body의 무게를 weight로 둔다. 하나라도 찾으면 blendPhysics를 끈다(UE
+    // SetAllBodiesBelowPhysicsBlendWeight). 오류: 비유한 weight(InvalidArgument).
+    Result<void> SetAllBodiesBelowPhysicsBlendWeight(Name bone, float weight,
+                                                     bool skipCustomType = false,
+                                                     bool includeSelf = true) noexcept;
+
+    // bone과 그 아래 body의 무게에 weight를 더한다(1에서 자른다 — UE
+    // AccumulateAllBodiesBelowPhysicsBlendWeight). 하나라도 찾으면 blendPhysics를 끈다. 오류:
+    // 비유한 weight(InvalidArgument).
+    Result<void> AccumulateAllBodiesBelowPhysicsBlendWeight(Name bone, float weight,
+                                                            bool skipCustomType = false) noexcept;
+
+    // body 무게와 상관없이 모든 body를 물리 값으로 쓸지다(UE
+    // bBlendPhysics·SetEnablePhysicsBlending).
+    void SetEnablePhysicsBlending(bool enable) noexcept;
+
+    bool IsPhysicsBlendingEnabled() const noexcept {
+        return blendPhysics_;
+    }
+
+    // end physics에서 섞을지다(UE ShouldBlendPhysicsBones): body가 있고, 컴포넌트 충돌에 물리가
+    // 있고, blendPhysics이거나 무게 > 0인 body가 있다.
+    bool ShouldBlendPhysicsBones() const noexcept;
+
+    // end physics 콜백에 등록돼 있는지다(9.5절 6 — 루트 body 시뮬레이션·깨어 있음 또는 섞기 필요).
+    bool IsEndPhysicsRegistered() const noexcept {
+        return endPhysicsRegistered_;
+    }
+
+    // 섞기 전 component 공간 pose다(UE BoneSpaceTransforms에서 만든 애니메이션 pose — CM14 목표가
+    // 읽는다). 섞기 결과가 올라가 있으면 잡아 둔 애니메이션 pose, 아니면 지금 pose다. 길이는 뼈
+    // 수(사본이 없으면 빈다). pose가 바뀌면 무효다.
+    Span<const Transform3f> AnimationComponentPose() const noexcept;
+
+    // AnimationComponentPose의 부모 상대 local pose를 out에 쓴다(UE GetBoneSpaceTransforms). 오류:
+    // out 길이가 뼈 수와 다름(InvalidArgument).
+    Result<void> AnimationLocalPose(Span<Transform3f> out) const noexcept;
+
+    // teleport 이동(MoveOptions::teleport ≠ None)이 끝나면 낸다(UE OnSkelMeshPhysicsTeleported —
+    // 움직임 없는 이동 포함, 9.5절 10). PhysicalAnimationComponent가 목표를 다시 잡는다.
+    //
+    // 사용 예:
+    //   (void)mesh.physicsTeleported.TryAddLambda(
+    //       [](WeakObjectRef<SkeletalMeshComponent> source) noexcept { ... });
+    ROCKS_PROPERTY(Category = "Physics", Params = "mesh")
+    Event<WeakObjectRef<SkeletalMeshComponent>> physicsTeleported;
+
 protected:
     // 등록 때 단일 노드 조건이면 시작한다(클립 요청). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
@@ -470,6 +561,15 @@ protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
+    // end physics(9.5절 6): 루트 이동 → 섞기 → 마무리(skinning·bounds·소켓·overlap·follower).
+    void OnEndPhysics() noexcept override;
+    // transform이 바뀌면 애니메이션 pose로 body를 옮긴다(UE OnUpdateTransform —
+    // UpdateKinematicBonesToAnim, 결과 반영·skipPhysicsMove 이동은 건너뛴다).
+    void OnTransformUpdated() noexcept override;
+    // teleport 이동이면 physicsTeleported를 낸다.
+    void OnMoveCompleted(TeleportMode teleport) noexcept override;
+    // 섞기가 있고 end physics에 등록돼 있으면 skinning을 end physics로 미룬다.
+    bool DefersSkinningRefresh() const noexcept override;
 
 private:
     // ForEachBodyBelow의 판정 값이다.
@@ -483,6 +583,30 @@ private:
 
     BodiesBelow BeginBodiesBelow(Name bone, bool includeSelf, bool skipCustomType) const noexcept;
     bool IsBodyBelow(const BodiesBelow& below, usize body) const noexcept;
+    // body 하나를 전환한다(UE SetInstanceSimulatePhysics(b, false, true) — 표지·무게·운동 종류).
+    void SetBodySimulate(usize body, bool simulate) noexcept;
+    // body 전환을 해도 되는지다. Movable이 아닌 컴포넌트에서 켜기는 Warning
+    // SimulateOnStaticBody 뒤 거짓이다(9.8절 — 전환 함수마다 한 번).
+    bool AllowsBodySimulation(bool simulate) const noexcept;
+    // 컴포넌트 실효 충돌에 물리가 있는지다(UE CollisionEnabledHasPhysics(GetCollisionEnabled())).
+    bool CollisionHasPhysics() const noexcept;
+    // 루트 body 장면 자세 기준 컴포넌트 transform을 다시 잰다(UE SetRootBodyIndex).
+    void MeasureTransformToRoot() noexcept;
+    // 루트 body가 시뮬레이션 중이면 MeasureTransformToRoot를 부른다.
+    void MeasureTransformToRootIfSimulating() noexcept;
+    bool IsRootBodyAwake() const noexcept;
+    // end physics 등록을 조건(9.5절 6)에 맞춘다.
+    void UpdateEndPhysicsRegistration() noexcept;
+    // 지금 componentSpace_로 body를 옮긴다(UE UpdateKinematicBonesToAnim — 9.5절 5).
+    void UpdateKinematicBonesToAnim(TeleportMode teleport) noexcept;
+    // 루트 body 자세로 컴포넌트를 옮긴다(UE SyncComponentToRBPhysics).
+    void SyncComponentToRootBody() noexcept;
+    // 물리 자세를 애니메이션 pose에 섞는다(UE PerformBlendPhysicsBones). 섞었으면 참이다.
+    bool BlendPhysicsBones() noexcept;
+    // 섞기 결과가 올라가 있으면 애니메이션 pose로 되돌린다(skinning·bounds·소켓 갱신).
+    void RestoreAnimationPose() noexcept;
+    // 단일 노드 시간 진행·평가·이벤트다(OnPoseTick 본문 — SkeletalMeshClipPlayback.cpp).
+    void TickSingleNodePose(const TickContext& context) noexcept;
     // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
     int32 FindRootBodyIndex(const PhysicsAssetShared& asset) const noexcept;
     // 래그돌 body·constraint·쌍을 만든다(실패하면 만든 것을 지운다).
@@ -672,6 +796,19 @@ private:
     ROCKS_NATIVE() int32 rootBody_ = NoPhysicsBody;
     ROCKS_NATIVE() Transform transformToRoot_;
     ROCKS_NATIVE() bool blendPhysics_ = false;
+    // 뼈 → body 번호(없으면 NoPhysicsBody — 생성 때 만든다)다.
+    ROCKS_NATIVE() Array<int32> boneBodies_;
+    // 섞기 전 애니메이션 pose다. poseBlended_면 componentSpace_에 섞기 결과가 있고 이 값이
+    // 애니메이션 pose다(pose를 쓰는 쪽이 쓰면 거짓).
+    ROCKS_NATIVE() Array<Transform3f> animationPose_;
+    ROCKS_NATIVE() bool poseBlended_ = false;
+    // 섞기 작업 배열(local·월드 캐시·캐시 유효 — 재사용)이다.
+    ROCKS_NATIVE() Array<Transform3d> blendLocal_;
+    ROCKS_NATIVE() Array<Transform3d> blendWorld_;
+    ROCKS_NATIVE() Array<bool> blendWorldReady_;
+    ROCKS_NATIVE() bool endPhysicsRegistered_ = false;
+    // 마지막 Tick frame이다(end physics skinning 번호).
+    ROCKS_NATIVE() uint64 poseFrame_ = 0;
 };
 
 } // namespace rocks

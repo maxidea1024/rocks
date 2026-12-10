@@ -166,4 +166,67 @@ TEST(UiFramework_GlassGroupThemeAndInvalidStyle) {
     CHECK(group.IsThemeStyle());
 }
 
+namespace {
+
+constexpr VectorImageKey GroupFieldKey = VectorImageKey::FromPath("Test/GroupStar");
+constexpr SlotHandle GroupFieldPage{5, 1};
+
+// 거리장을 한 페이지로 푸는 시험 대역이다.
+class GroupFieldResolver final : public VectorImageResolver {
+public:
+    Result<ResolvedVectorImage> Resolve(VectorImageKey, uint32, uint32) noexcept override {
+        return Result<ResolvedVectorImage>::Success({});
+    }
+
+    Result<ResolvedDistanceField> ResolveDistanceField(VectorImageKey key, uint32 width,
+                                                       uint32 height,
+                                                       uint32 spreadPixels) noexcept override {
+        if (key != GroupFieldKey) {
+            return Result<ResolvedDistanceField>::Failure(ErrorCode::NotFound);
+        }
+
+        ResolvedDistanceField field;
+        field.resource = GroupFieldPage;
+        field.width = width;
+        field.height = height;
+        field.spreadPixels = spreadPixels;
+        return Result<ResolvedDistanceField>::Success(field);
+    }
+
+    uint64 Revision() const noexcept override {
+        return 0;
+    }
+};
+
+} // namespace
+
+// 모양 이미지가 있는 멤버는 반경 0의 거리장 모양으로 기록되고 같은 그룹 명령에 든다. 반경 값은
+// 남아 지우면 다시 둥근 사각형이다. 빈 키는 거부한다(43.8절 8).
+TEST(UiFramework_GlassSurfaceShapeImageRecordsFieldShape) {
+    GroupFieldResolver resolver;
+    GroupBench bench;
+    REQUIRE(bench.Setup());
+    bench.app.SetVectorImageResolver(&resolver);
+    CHECK(bench.first->SetShapeImage({}).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(bench.first->SetShapeImage(GroupFieldKey));
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.batch.Glass().Size() == 1);
+    const GlassDraw& draw = bench.batch.Glass()[0];
+    REQUIRE(draw.shapeCount == 2);
+    CHECK(draw.fieldResource == GroupFieldPage);
+    CHECK(draw.shapes[0].fieldImage == GroupFieldKey);
+    CHECK(draw.shapes[0].cornerRadius == Vec4{});
+    CHECK(draw.shapes[0].field.resource == GroupFieldPage);
+    CHECK(draw.shapes[0].rect == RectBox(FirstMemberRect));
+    CHECK(draw.shapes[1].fieldImage.IsNull() && draw.shapes[1].cornerRadius == MemberRadius);
+    CHECK(bench.first->GetCornerRadius() == MemberRadius);
+
+    bench.first->ClearShapeImage();
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.batch.Glass().Size() == 1);
+    CHECK(bench.batch.Glass()[0].shapes[0].fieldImage.IsNull());
+    CHECK(bench.batch.Glass()[0].shapes[0].cornerRadius == MemberRadius);
+    CHECK(bench.batch.Glass()[0].fieldResource.IsNull());
+}
+
 } // namespace rocks::ui
