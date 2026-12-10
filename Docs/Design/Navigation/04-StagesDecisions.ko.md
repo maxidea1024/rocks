@@ -63,6 +63,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 9. 질의 충돌이 없는 원소는 내지 않는다(UE는 원소별 충돌 켬을 보지 않는다).
 10. 거울 transform에서 기본 도형·convex도 감김을 뒤집는다(UE는 삼각형 메시만 뒤집는다 — 거울 상자 윗면이 걸을 수 없게 되는 UE 동작을 고친다).
 11. 정적 메시는 body 충돌 원소를 낸다. UE는 `UStaticMesh::bHasNavigationData`로 거르고 `NavCollision`이 있으면 그것을 먼저 낸다(`StaticMeshComponentHelper.h:353–358`·`446–457`) — 메시 내비 전용 충돌은 필요해지면 메시 에셋 단계에서 더한다.
+12. 경계 밖 voxel 거르기는 넓힌 경계와 가장자리 포함 heightfield의 겹침으로 경계 목록을 고르고, 경계값을 포함하며(UE `FBox::IsInside`는 엄격), span 모서리 쌍이 Recast (x, y)·(x + 1, y + 1)이고, 경계가 tile을 다 품어도 거른다(UE는 넓히지 않은 경계·border 없는 tile로 고르고 다 품으면 건너뛴다 — `RecastNavMeshGenerator.cpp:1820–1834`·`2338–2384`). 차이는 경계 가장자리 한 cell·침식 여유 안이다.
 
 ### 4.5 시험(NV1)
 
@@ -93,7 +94,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - `NavMeshBuilder::Build(geometry, Span<const Box<double>> bounds, agent, generation, WorkerScheduler* scheduler = nullptr)`: 경계 여럿(UE `InclusionBounds`). 원점은 합 상자 중심(1.3절), 높이 한도는 합 상자 Z 범위(2.3절). 어느 경계와 겹치는 tile만 짓는다. 경계 거르기는 span이 넓힌 경계 **모두**의 밖일 때 지운다(UE `ApplyVoxelFilter`는 tile과 겹치는 경계 목록을 본다 — `RecastNavMeshGenerator.cpp:2282–2356`).
 - tile별 삼각형 분배: 삼각형 x·z 경계를 borderSize·cs만큼 넓혀 걸치는 tile마다 삼각형 번호를 넣는다(NV1의 tile마다 전체 훑기 대신).
 - scheduler가 있으면 tile을 `ParallelFor`로 짓는다(tile마다 Recast 문맥·작업 buffer). `addTile`은 부른 스레드에서 tile 순서대로 한다 — 결과가 scheduler 유무와 같다. tile 하나라도 실패하면 빌드 전체가 첫 오류로 실패한다.
-- 구현: 경계마다 tile 범위를 모아 (ty, tx) 순서로 정렬하고 겹친 tile을 합친다(겹친 경계도 tile은 한 번). tile 수 한도(2^28)는 경계마다 더한 값으로 보고, 경계끼리 너무 멀어 tile 번호가 ±2^30을 넘으면 거부한다(`InvalidArgument`). 경계 없음도 거부한다. 삼각형 분배는 두 번 훑는 CSR이고 겹침 판정은 tile 빌드와 같은 float 범위다(NV1과 같은 tile 삼각형 목록). 넓은 삼각형은 후보 격자 대신 지을 tile을 차례로 본다. 시험용 비공개 export `navigation::AppendTileBytes`(Private/NavMeshTileBytes.h)가 tile byte를 꺼낸다 — Recast는 전역 상태 라이브러리라 시험 실행 파일이 그 헤더를 보지 않는다.
+- 구현: 경계마다 tile 범위를 모아 (ty, tx) 순서로 정렬하고 겹친 tile을 합친다(겹친 경계도 tile은 한 번). tile 수 한도(2^28)는 경계마다 더한 값으로 본다(겹친 경계는 보수적으로 거부될 수 있다). 경계의 tile 범위(가장자리 포함)가 원점에서 2^22 cm(1.3절 float 정밀도 한도)를 넘으면 거부한다(`InvalidArgument` — 떨어진 경계 여럿이면 원점이 그 사이 빈 곳에 놓여 모두 멀 수 있다. UE는 Recast를 double로 쓴다). 경계 없음도 거부한다. 삼각형 분배는 두 번 훑는 CSR이고 겹침 판정은 tile 빌드와 같은 float 범위다(NV1과 같은 tile 삼각형 목록). 넓은 삼각형은 후보 격자 대신 지을 tile을 차례로 본다. 시험용 비공개 export `navigation::AppendTileBytes`(Private/NavMeshTileBytes.h)가 tile byte를 꺼낸다 — Recast는 전역 상태 라이브러리라 시험 실행 파일이 그 헤더를 보지 않는다.
 
 **NV2d 수집**
 - 수집기(`Navigation` 비공개, 시험용 공개 함수 `CollectNavGeometry(world, out)`): World의 Actor·PrimitiveComponent 가운데 `IsNavigationRelevant`인 것의 `BuildBodyGeometry` 원소를 월드 삼각형으로 `NavGeometry`에 더한다.
