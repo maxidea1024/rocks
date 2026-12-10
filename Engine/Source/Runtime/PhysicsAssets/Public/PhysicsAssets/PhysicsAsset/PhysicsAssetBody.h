@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetRuntime/BulkData.h>
 #include <Collision/BodySettings.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
@@ -30,7 +31,8 @@ struct PhysicsAssetBody {
     ROCKS_GENERATED_BODY()
 
     explicit PhysicsAssetBody(Allocator& allocator) noexcept
-        : geometry(allocator), settings(allocator), physicalAnimationProfiles(allocator) {
+        : geometry(allocator), settings(allocator), physicalAnimationProfiles(allocator),
+          cookedConvexes(allocator) {
     }
 
     // body를 붙일 뼈 이름이다(UE BoneName — 에셋 안에서 하나, 빈 이름 불가).
@@ -59,6 +61,10 @@ struct PhysicsAssetBody {
     // 이름 붙은 physical animation 값이다(UE PhysicalAnimationData — 같은 이름 두 번 불가).
     ROCKS_PROPERTY(Edit, Category = "Physical Animation")
     Array<PhysicalAnimationProfile> physicalAnimationProfiles;
+    // geometry.convexes와 같은 순서·같은 수의 쿠킹 hull이다(쿠킹 패키지 — UE body setup
+    // CookedFormatData, Docs/Design/PhysicsModule 9.9.3절 PH9e4). 쿠킹하지 못한 convex는 빈 ref다.
+    // 에디터 패키지는 비어 있고 형식은 PhysicsAsset::cookedFormat이다.
+    ROCKS_PROPERTY() Array<BulkDataRef> cookedConvexes;
 };
 
 } // namespace rocks

@@ -393,9 +393,9 @@ inline Result<void> ApplyText(World& world, ObjectHandle object,
 
     for (usize index = 0; explicitOverrides != nullptr && index < published.Value().UnitCount();
          ++index) {
-        if (auto recorded = RecordPrefabKeyChanges(*explicitOverrides, node, registry, access,
-                                                   object, published.Value().UnitPath(index),
-                                                   published.Value().OldValue(index));
+        if (auto recorded = RecordPrefabKeyChanges(
+                *explicitOverrides, PrefabNodeRef(node), registry, access, object,
+                published.Value().UnitPath(index), published.Value().OldValue(index));
             !recorded) {
             return recorded;
         }

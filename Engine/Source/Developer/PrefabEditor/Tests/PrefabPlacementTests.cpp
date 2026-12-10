@@ -450,7 +450,7 @@ TEST(PrefabPlacement_SyncFillSessionInputs) {
     const Guid settingField = FieldOf<SubobjectSceneComponent>("setting");
     REQUIRE(settingField != Guid{});
     const PathStep steps[] = {{settingField}};
-    REQUIRE(explicitOverrides.Add(partNode, lease.Value(), steps));
+    REQUIRE(explicitOverrides.Add(PrefabNodeRef(partNode), lease.Value(), steps));
     REQUIRE(side.Save());
     CHECK(session.fills == 1 && session.lookups != 0);
 

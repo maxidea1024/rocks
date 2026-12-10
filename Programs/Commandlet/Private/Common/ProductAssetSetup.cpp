@@ -19,6 +19,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return set;
     }
 
+    if (auto set = ConfigurePhysicsAssetCookPhysics(processors.physicsAsset, processors.settings);
+        !set) {
+        return set;
+    }
+
     if (auto registered = RegisterTextureCookProcessors(&processors.texture, table); !registered) {
         return registered;
     }
@@ -29,6 +34,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     }
 
     if (auto registered = RegisterSkeletalMeshCookProcessors(&processors.skeletalMesh, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterPhysicsAssetCookProcessor(&processors.physicsAsset, table);
         !registered) {
         return registered;
     }

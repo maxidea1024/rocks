@@ -37,7 +37,7 @@ struct PrefabCollectInput {
     // 새로 모은 추가 노드(대응에 없는 노드 — Actor 포함, 선언 subobject는 파생 식이라 묻지
     // 않는다)의 NodeGuid를 묻는 콜백이다(편집 세션이 기억한다 — 같은 노드에 늘 같은 값).
     PrefabNodeGuids guids;
-    // 명시 override다(null 가능 — 노드는 NodeGuid로 찾는다, 수집 동안 바꾸지 않는다).
+    // 명시 override다(null 가능 — 노드는 주소(경로 + NodeGuid)로 찾는다, 수집 동안 바꾸지 않는다).
     const PrefabExplicitOverrides* explicitOverrides = nullptr;
 };
 
