@@ -231,7 +231,7 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
 | `bodyBones_` | body마다 뼈 번호 |
 | `bodyWeights_` | body마다 무게. 초기값은 9.1절 생성 규칙대로 |
 | `bodySimulating_` | body마다 시뮬레이션 여부 |
-| `bodyScales_` | 생성 때 body scale(프로필 적용 때 쓴다) |
+| `bodyScales_` | body의 지금 scale(생성 값으로 시작, 애니메이션 → body가 바꾼다) |
 | `constraints_` | `Array<PhysicsConstraintHandle>`, 에셋 순 |
 | `constraintScale_` | 생성 때 선형 한계 scale |
 | `rootBody_`·`transformToRoot_` | UE `RootBodyData` |
@@ -340,8 +340,8 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
 
 **10. 순간이동 통지**
 
-- `RegisterOnTeleport(callback)`·`UnregisterOnTeleport`: UE `RegisterOnTeleportDelegate`이고 CM14가 쓴다.
-- teleport 이동 때 부른다.
+- 이벤트 `physicsTeleported`: UE `OnSkelMeshPhysicsTeleported`(`RegisterOnTeleportDelegate`)이고 CM14가 구독한다.
+- teleport 이동 때 낸다(움직임 없는 이동 포함).
 
 **11. 다시 만들기**
 
@@ -380,7 +380,58 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
   - 생성·파괴 통지는 이미 있는 `componentPhysicsStateChanged`(`OnSystemStateChanged`)다. articulated 상태가 만들어지거나 지워질 때 Created·Destroyed가 한 번씩 나간다.
   - 찾기: `GetBodyHandle(bone)`, `BodyIndex(bone)`(physics asset body 번호 — 물리 상태와 상관없다), `ForEachBodyBelow(bone, includeSelf, skipCustomType, fn)`(9.1절 규칙, 물리 상태가 없으면 Warning 뒤 0), `WakeAllRigidBodies()`, `PhysicsBodies()`·`PhysicsConstraints()`(에셋 순 handle 열람), `RootBodyIndex()`, `IsBodySimulating(body)`·`BodyBlendWeight(body)`(UE body instance 값 — 범위 밖은 거짓·0).
   - 상태 표의 `physicsAsset_`은 두지 않는다. body 값은 `GetPhysicsAsset()`에서 읽고, 사본이 바뀌면 물리 상태를 곧바로 다시 만든다.
-  - 시험(`SkeletalMeshPhysicsTests.cpp`)은 사본을 직접 넣는다. 메시 로드 통지가 메시 physics asset을 읽는 경로와 override 로드 통지는 AssetManager 로더 시험 rig가 필요해 PH9d2 시험에서 함께 본다.
+  - 시험(`SkeletalMeshPhysicsTests.cpp`)은 사본을 직접 넣는다. 메시 로드 통지가 메시 physics asset을 읽는 경로와 override 로드 통지는 AssetManager 로더 시험 rig가 필요하다. skinned 메시 로더 시험 rig가 아직 없어(로더 시험은 StaticMesh·텍스처뿐이다) rig와 함께 PH9e로 넘긴다.
+
+**구현(PH9d2)**: 전환·무게·애니메이션 ↔ body·end physics·순간이동 통지다.
+
+- PrimitiveComponent(World):
+  - `SetSimulatePhysics`·`IsSimulatingPhysics`를 가상으로 바꾼다(8의 첫 두 함수 — 나머지 넓히기는 PH9d3).
+  - protected `SetSimulatePhysicsValue(b)`: `bodySettings.simulatePhysics`만 바꾼다(떼기·body 변경 없음 — skeletal 재정의가 쓴다).
+  - protected `IsApplyingPhysicsResult()`(결과 반영·`skipPhysicsMove` 이동 안), static protected `CurrentMoveTeleport()`(지금 `MoveComponent`의 teleport 방식, 밖이면 None).
+  - protected 가상 `OnMoveCompleted(TeleportMode)`: `MoveComponent`가 참을 돌려줄 때(움직임 없는 이동의 참 포함 — UE `MoveComponentImpl` 반환 값) 끝에서 부른다. 기본은 무동작이다.
+- SkinnedMeshComponent:
+  - protected 가상 `DefersSkinningRefresh()`(기본 거짓): 참이면 Tick이 pose 평가 뒤 skinning을 하지 않고 대기로 둔다(UE `PostAnimEvaluation`이 섞기 때 `FinalizeBoneTransform`을 미룸).
+  - protected `RefreshPendingSkinning(frame)`: 대기 중이면 skinning을 한 번 다시 쓴다.
+  - protected `RefreshFollowersFromLeader(frame)`: follower마다 이 컴포넌트 pose를 복사하고 bounds 무효·skinning을 다시 쓴다(UE `RefreshFollowerComponents`). leader 콜백 안에서도 쓸 수 있게 leader를 다시 빌리지 않는다.
+- SkeletalMeshComponent 상태 더하기:
+  - `boneBodies_`(뼈 → body 번호, 없으면 −1 — 생성 때 만든다), `animationPose_`·`poseBlended_`(아래 섞기), 섞기 작업 배열(local·월드 캐시 — 재사용), `endPhysicsRegistered_`, `poseFrame_`(마지막 Tick frame — end physics skinning 번호).
+  - `bodyScales_`는 body의 지금 scale이다. 생성 값으로 시작하고 애니메이션 → body가 바꾼다(`skipScaleFromAnimation`이 지금 값을 넘긴다).
+- 전환(3):
+  - `SetSimulatePhysics(b)` 재정의: 컴포넌트 값(`SetSimulatePhysicsValue`), `blendPhysics_ = b`, Default body만 body 전환, 루트 body가 시뮬레이션 중이면 `transformToRoot_`를 다시 잰다. 떼지 않는다.
+  - body 전환(UE `SetInstanceSimulatePhysics(b, false, true)`): 표지 = b, 무게 = b ? 1 : 0, handle이 있으면 `SetBodyMotion(Dynamic·Kinematic, 깨움 = 컴포넌트 startAwake)`. Static·Stationary 컴포넌트에서 켜기는 Warning `SimulateOnStaticBody` 한 번 뒤 body를 바꾸지 않는다(9.8절).
+  - `SetAllBodiesSimulatePhysics(b)`, `SetAllBodiesBelowSimulatePhysics(bone, b, includeSelf = true)`, `SetBodySimulatePhysics(bone, b)`, `ResetAllBodiesSimulatePhysics()`: 9.1절 "전환" 행 그대로다(`transformToRoot_` 재기 조건 포함).
+  - `transformToRoot_` 재기는 루트 body의 장면 자세(`ReadKinematics` 위치·회전, scale 없음)로 한다. 생성 때도 같은 함수다.
+  - 바뀐 뒤 end physics 등록을 다시 평가한다.
+- 무게(4):
+  - `SetPhysicsBlendWeight(w)`, `SetAllBodiesPhysicsBlendWeight(w, skipCustomType = false)`, `SetAllBodiesBelowPhysicsBlendWeight(bone, w, skipCustomType = false, includeSelf = true)`, `AccumulateAllBodiesBelowPhysicsBlendWeight(bone, w, skipCustomType = false)`, `SetEnablePhysicsBlending(b)`, 읽기 `IsPhysicsBlendingEnabled()`.
+  - 무게 함수는 비유한 w면 InvalidArgument다(값 그대로). 범위는 자르지 않는다(UE — 섞기가 0 이하·1 이상을 끝값으로 본다).
+- end physics 등록(6):
+  - 조건 = (루트 body 시뮬레이션 && 루트 body 깨어 있음) || 섞기 필요. 섞기 필요 = body가 있고 && 컴포넌트 충돌에 물리가 있고 && (`blendPhysics_` || 무게 > 0인 body가 있음)이다.
+  - Tick마다, 생성 끝, 전환·무게 바뀜 뒤에 평가한다. 등록 실패(할당)는 Warning이다.
+  - `IsSimulatingPhysics()` 재정의 = 루트 body 시뮬레이션이다(UE `GetBodyInstance()` — 루트 body).
+- 애니메이션 → body(5, `UpdateKinematicBonesToAnim(teleport)`):
+  - 입력은 지금 `componentSpace_`다(UE는 pose 평가 뒤·`OnUpdateTransform` 모두 `GetComponentSpaceTransforms`).
+  - 대상: handle이 있고 컴포넌트가 Movable이며 (teleport이거나 시뮬레이션하지 않는) body다. `SkipAllBones`이면 (teleport && 시뮬레이션 body가 있음)일 때만 돈다. teleport = `TeleportPhysics`다(`ResetPhysics`는 보통 이동 — UE `bTeleport`).
+  - 목표 = 뼈 component × 컴포넌트 월드(성분별)다. 비유한 값이면 Warning 뒤 그 body를 건너뛴다. 뼈가 범위 밖이면 Log 뒤 건너뛴다.
+  - scale: `skipScaleFromAnimation`이면 지금 body scale, 아니면 컴포넌트 scale이 균등(`KindaSmallNumber`)일 때 뼈 월드 scale, 비균등이면 컴포넌트 scale이다.
+  - 부르는 곳: pose Tick 끝(`OnPoseTick` 재정의 — 평가가 없어도 부른다), `OnTransformUpdated` 재정의(`IsApplyingPhysicsResult`이면 건너뜀, teleport는 `CurrentMoveTeleport`).
+- end physics(6, `OnEndPhysics` 재정의 — 새 파일 `SkeletalMeshPhysicsBlend.cpp`):
+  1. 루트 이동: 루트 body가 시뮬레이션 중이고 깨어 있으면 새 transform = `SimulationUpdatesComponentTransform`이면 `transformToRoot_ × 루트 body 자세`, 아니면 지금 값이다. 위치·회전이 `KindaSmallNumber` 안에서 같지 않으면 `MoveComponent(delta, 회전, sweep 없음, skipPhysicsMove)`.
+  2. 섞기 필요면 섞는다(아래). 아니면 끝이다.
+  3. 마무리: skinning 대기 해소(`RefreshPendingSkinning(poseFrame_)`), bounds 무효, 소켓 자식(`NotifyChildSocketsChanged`), `updateOverlapsOnAnimationFinalize`면 overlap, follower(`RefreshFollowersFromLeader`).
+- 섞기(UE `PerformBlendPhysicsBones` — 9.1절 "섞기" 행):
+  - 시작: `poseBlended_`가 거짓이면 `animationPose_ = componentSpace_`(애니메이션 pose를 잡는다), 참이면 `componentSpace_ = animationPose_`(지난 섞기 결과를 버린다). 애니메이션 local은 `animationPose_`에서 부모 역(`RelativeToDiscardShear`)으로 구한다.
+  - 뼈 순서는 본 번호 순 전부다(필요 뼈 목록이 아니다 — 9.8절). body 없는 뼈와 handle이 없는 body 뼈는 local × 부모로 다시 쌓는다.
+  - 물리 local = (body 자세 ÷ 부모 월드)에서 scale을 빼고 위치에 전체 scale 역수를 곱한 값, scale은 애니메이션 local 값이다. 부모 월드는 루트 뼈면 scale 뺀 컴포넌트, 아니면 캐시(물리 body 뼈는 물리 자세, 나머지는 섞인 local × 부모로 늦게 채움 — UE `UpdateWorldBoneTM`, 위치에 전체 scale)다. 루트 뼈 scale 보정·`bLocalSpaceKinematics`(없음 — 거짓)는 9.1절 그대로다.
+  - `Transform` 섞기는 UE `FTransform::Blend`다: 무게 ≤ 1e-5면 애니메이션, ≥ 1 − 1e-5면 물리, 그 사이는 위치·scale lerp와 회전 FastLerp(짧은 쪽 부호) 뒤 정규화다.
+  - 끝: `poseBlended_ = true`, skinning 갱신 표시.
+  - pose를 쓰는 쪽(단일 클립 평가·참조 pose 되돌리기)은 쓴 뒤 `poseBlended_ = false`다. pose Tick 시작에 `poseBlended_`면 `componentSpace_ = animationPose_`로 되돌리고(skinning·bounds·소켓 갱신) 거짓으로 둔다. 그래서 애니메이션이 평가되지 않는 프레임에도 섞인 결과가 다음 입력이 되지 않는다. 물리 상태를 지울 때도 같은 되돌리기를 한다.
+  - `DefersSkinningRefresh()` = 섞기 필요 && end physics 등록이다.
+- 읽기(7의 끝 행): `AnimationComponentPose()` = `poseBlended_`면 `animationPose_`, 아니면 `componentSpace_`다. `AnimationLocalPose(out)`은 그 값의 부모 상대 local을 out(뼈 수 길이)에 쓴다. 오류: 길이 다름(InvalidArgument).
+- 순간이동 통지(10): 이벤트 `physicsTeleported(mesh)`(UE `OnSkelMeshPhysicsTeleported`, Physics 범주). `OnMoveCompleted` 재정의가 teleport ≠ None이면 낸다.
+- 새 속성 ID: `physicsTeleported`.
+- 시험(`SkeletalMeshPhysicsBlendTests.cpp`): 9.7절 PH9d2 완료 기준이다. PH9d1에서 넘긴 로더 경로(메시 로드 통지의 physics asset, override 로드 통지)는 skinned 메시 로더 시험 rig가 아직 없어(로더 시험은 StaticMesh·텍스처뿐이다) rig와 함께 PH9e로 넘긴다.
+- teleport 이동의 입력도 지금 `componentSpace_`(섞인 값)라 래그돌은 자세를 유지한 채 함께 옮겨진다(UE와 같다). 컴포넌트가 루트 body를 따라가면 Kinematic body도 그 애니메이션 pose를 따라간다(PH9d1 시험 `SkeletalPhysics_MotionAndBodyCollision` 기대값을 이 규칙으로 고쳤다).
 
 ## 9.6 CM14 접점
 
@@ -403,9 +454,9 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | PH9b2 | 9.3절 로드 사본 `PhysicsAssetShared`, `ReadCollisionElements` 공용화 | 변환 값, 검증 실패 에셋 거부, 쓸 수 없는 재질 Warning, 다른 클래스 거부, 정적 메시 충돌 시험 불변 |
 | PH9c | 9.4절 장면 확장, 스텝 나눔(PMD34 — 엔진 런타임 `fixedStepCount`) | hit·overlap item·boneName(`multiBodyOverlap` 둘 다), articulated body 결과 반영 제외, PhysicsResults 순서, 쌍 몫, 스텝 2·3번 프레임의 kinematic 속도 |
 | PH9d1 | 9.5절 1·2·7(찾기)·11·12, `physicsAssetOverride`·로드 사본 공유(9.3절). **끝(2026-12-09)** | 생성 조건·루트 body·운동 종류·무게 초기값, 충돌 값, constraint frame·한계 scale, 충돌 끔 쌍, Static 컴포넌트, follower 없음, override 로드·우선순위, 메시 사본의 physics asset, 찾기·Below 규칙, 생성·파괴 통지 |
-| PH9d2 | 9.5절 3·4·5·6·10 | kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, teleport |
+| PH9d2 | 9.5절 3·4·5·6·10. **끝(2026-12-10)**: 로더 경로 시험은 PH9e로 | kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, teleport |
 | PH9d3 | 9.5절 7(일괄)·8·9 | Below 일괄, PrimitiveComponent 넓히기, 끊김 index·`BreakConstraint`, 프로필 |
-| PH9e | CM14 요청 보강(있으면), 9.8절 가운데 사용자가 고른 항목 | 요청별 |
+| PH9e | CM14 요청 보강(있으면), 9.8절 가운데 사용자가 고른 항목, skinned 메시 로더 시험 rig와 PH9d1 로더 경로 시험 | 요청별, 메시 로드 통지의 physics asset·override 로드 통지 |
 
 ## 9.8 UE와 다른 점·미룬 것
 
@@ -417,6 +468,10 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | 질의 overlap 단위 | `FOverlapKey`에 PhysicsObject가 들어가 body마다 결과가 나오고, 컴포넌트 overlap 층이 합친다 | `multiBodyOverlap`이 아니면 장면 질의가 컴포넌트마다 하나로 합친다 | 컴포넌트 단위 결과가 대부분의 쓰는 쪽(RadialForce·overlap 장부)과 맞는다. `multiBodyOverlap`이면 body마다이므로 컴포넌트 단위로 다루는 쪽은 component로 거른다 |
 | end physics와 pause | `EndPhysicsTickFunction`은 pause 중 돌지 않는다 | 같다(PhysicsResults가 pause 프레임에 end physics만 건너뛴다) | — |
 | aggregate | 형상 수가 문턱을 넘으면 Chaos aggregate | 없음 | Jolt broadphase는 필요 없다 |
+| 섞기 뼈 목록 | LOD·보이기에 따른 `RequiredBones` | 모든 뼈 | 섞기 결과를 쓰는 쪽(소켓·follower·CM14)이 모든 뼈를 읽는다. 값은 같고 일이 조금 많다 |
+| end physics 등록 | 컴포넌트 tick이 등록돼 있어야 한다 | tick 등록과 상관없다(상태 변경 때도 평가) | 등록 판정을 Tick 밖에서도 한다. Tick이 없는 프레임의 skinning 번호는 마지막 Tick frame이다 |
+| Static 컴포넌트 전환 | body 표지·무게를 바꾸고 PIE 경고 | Warning 뒤 바꾸지 않는다 | Static body가 시뮬레이션 중으로 보이지 않게 한다 |
+| handle 없는 body 뼈의 섞기 | 무효 body 자세를 읽을 수 있다 | body 없는 뼈처럼 local × 부모 | 무효 값을 읽지 않는다 |
 | 선형 한계 scale 선택 | constraint `bScaleLinearLimits`가 거짓이면 생성 scale을 곱하지 않는다 | 늘 곱한다 | Rocks physics asset constraint에 그 칸이 아직 없다. 에셋 칸을 더할 때 따른다 |
 | skeletal body 재질 | body `PhysMaterialOverride` → 컴포넌트 override → 슬롯 0 머티리얼의 물리 재질 → body setup 재질 순 | 컴포넌트 override가 있으면 그것, 없으면 body 재질 | body별 override 칸과 skeletal 슬롯 0 머티리얼 해석이 없다. 칸을 더할 때 UE 순서로 맞춘다 |
 | weld 루트 | 부착 부모가 skeletal이면 뼈 body에 weld한다 | skeletal 컴포넌트는 `bodyHandle_`이 없어 weld 대상이 되지 않는다 | 뼈 body weld는 미룬 항목이다. PH9d3에서 weld 루트 찾기가 skeletal을 건너뛰는지 다시 본다 |

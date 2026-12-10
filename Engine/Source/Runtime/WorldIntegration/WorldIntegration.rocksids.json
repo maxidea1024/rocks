@@ -283,6 +283,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::physicsTeleported",
+      "id": "7ca8f0903b8e4fb2b8e43fdaa75b2730",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::physicsTransformUpdateMode_",
       "id": "50ba2e1a6cb9491bb5a8a3f4c64c687e",
       "aliases": [],

@@ -552,7 +552,9 @@ public:
 
     // body가 있고 시뮬레이션하는지다(UE IsSimulatingPhysics — body가 있고 운동 종류가 Dynamic).
     // 이동 컴포넌트는 시뮬레이션하는 대상을 움직이지 않는다(Docs/Design/EngineRuntime 34.3절).
-    bool IsSimulatingPhysics() const noexcept {
+    // 여러 body를 가진 파생(SkeletalMeshComponent)은 루트 body 값으로 재정의한다(PhysicsModule
+    // 9.5절 PH9d2).
+    virtual bool IsSimulatingPhysics() const noexcept {
         return !PhysicsBody().IsNull() && PhysicsBodyMotion() == BodyMotion::Dynamic;
     }
 
@@ -560,11 +562,12 @@ public:
     // PhysicsModule 2.3.1·7.1.5절). 켤 때 등록돼 있고 부모가 있으면 먼저 월드 transform을 유지하며
     // 뗀다(시뮬레이션하는 컴포넌트는 부착될 수 없다). body가 있으면 다시 만들지 않고 Kinematic ↔
     // Dynamic으로 바꾼다: 끄면 그 자리에서 속도 0, 켜면 startAwake일 때 깨운다. Movable이 아니면
-    // 값만 바꾸고 Warning SimulateOnStaticBody다(Static body 그대로).
+    // 값만 바꾸고 Warning SimulateOnStaticBody다(Static body 그대로). SkeletalMeshComponent는
+    // 떼지 않고 뼈 body를 바꾸도록 재정의한다(PhysicsModule 9.5절 PH9d2).
     //
     // 사용 예:
     //   ball.SetSimulatePhysics(true);   // 다음 고정 스텝부터 떨어진다
-    void SetSimulatePhysics(bool simulate) noexcept;
+    virtual void SetSimulatePhysics(bool simulate) noexcept;
 
     // 시뮬레이션 접촉 hit를 받을지 바꾼다(UE SetNotifyRigidBodyCollision —
     // bodySettings.notifyRigidBodyCollision, PhysicsModule 5.4절·7.1.12절). 켜면 이 컴포넌트의
@@ -1176,6 +1179,27 @@ protected:
     // BodyShapeUpdateFailed다. 그다음 overlap을 갱신한다(UE 형상 setter의 bUpdateOverlaps —
     // 7.1.11절).
     void UpdateBodyGeometry() noexcept;
+
+    // bodySettings.simulatePhysics 값만 바꾼다(떼기·body 변경 없음 — SetSimulatePhysics를
+    // 재정의하는 파생이 쓴다, PhysicsModule 9.5절 PH9d2).
+    void SetSimulatePhysicsValue(bool simulate) noexcept;
+
+    // 결과 반영(ApplyPhysicsTransform)이나 skipPhysicsMove 이동 안인지다. 참이면 transform 변경을
+    // body로 되돌려 보내지 않는다(UE EUpdateTransformFlags::SkipPhysicsUpdate).
+    bool IsApplyingPhysicsResult() const noexcept {
+        return applyingPhysicsResult_;
+    }
+
+    // 지금 MoveComponent가 옮기는 중이면 그 teleport 방식, 밖이면 None이다(7.1.10절 — 자손의
+    // transform hook에서도 같다).
+    static TeleportMode CurrentMoveTeleport() noexcept;
+
+    // MoveComponent가 참을 돌려줄 때(움직임 없는 이동의 참 포함 — UE MoveComponentImpl 반환 값)
+    // 끝에서 부른다. teleport는 그 이동의 방식이다. 기본은 무동작이다(SkeletalMeshComponent
+    // 순간이동 통지 — PhysicsModule 9.5절 10).
+    virtual void OnMoveCompleted(TeleportMode teleport) noexcept {
+        (void)teleport;
+    }
 
 private:
     // 재질 값을 실효 값으로 두고 body가 있으면 장면에 반영한다(weld면 루트 body의 이 부분).
