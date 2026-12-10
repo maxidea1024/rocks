@@ -1,6 +1,6 @@
 ## 27. 셸 알림·modal·파일 대화상자(ST5e 상세 설계)
 
-ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모듈이 셸을 거쳐 알림을 띄우게 하며, 사람이 모르고 지나가던 사용자 파일 저장 실패를 알림으로 알린다. modal 대화상자는 있는 부품을 그대로 쓰고, OS 파일 대화상자에 저장·폴더 고르기를 더한다. 상태: 개정 1(2026-12-10 — 설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모듈이 셸을 거쳐 알림을 띄우게 하며, 사람이 모르고 지나가던 사용자 파일 저장 실패를 알림으로 알린다. modal 대화상자는 있는 부품을 그대로 쓰고, OS 파일 대화상자에 저장·폴더 고르기를 더한다. 상태: 개정 2(2026-12-10 — ST5e1 구현: 셸 루트 Overlay에 알림 목록, `EditorNotifications`·`EditorShell::Notifications()`·`PanelContext::notifications`, Show Log). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 27.1 확인한 사실
 
@@ -78,3 +78,4 @@ ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모�
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-10 | 설계: 확인한 사실(UE `FSlateNotificationManager`·에디터 알림 용도·`IDesktopPlatform`), STD92–STD97, 구조·세부·시험·한계, 단계 ST5e1–ST5e3 |
+| 2 | 2026-12-10 | ST5e1 구현: `BuildShellContent`가 shaper를 받아 루트 Overlay(층 0 내용·층 1 알림 목록)를 짓고 RunShell이 주 창 `Application`에 단다, `EditorNotifications`(Attach·Detach·Add·AddShowLogLink·ShowLog), EditorTests `EditorNotifications_*` 2, self-test 알림 검사 |

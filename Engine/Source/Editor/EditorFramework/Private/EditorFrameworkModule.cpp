@@ -178,7 +178,8 @@ void EnableKeyBindingsFile(Allocator& allocator, EditorCommands& commands) noexc
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
 int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
                  ShellExtensions& extensions, AssetOpenRegistry& openers, MenuRegistry& menus,
-                 EditorCommands& commands, const ShellCommandSets& shellCommands) noexcept {
+                 EditorCommands& commands, const ShellCommandSets& shellCommands,
+                 EditorNotifications& notifications) noexcept {
     Allocator& allocator = *args.allocator;
     const PanelLabelFactory makeLabel = MakeLabelFactory(allocator, font);
     // 셸 문자열 문맥이다. 번역 catalog 파일·culture 설정은 SO10 후속(현지화 LZ3 TextService)이라
@@ -286,7 +287,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    auto content = BuildShellContent(allocator, makeLabel, resources);
+    auto content = BuildShellContent(allocator, makeLabel, resources, shaper.Value());
     if (!content) {
         Log::Error(LogEditorFramework, "The shell content could not be built ({Error})",
                    ErrorCodeName(content.Error()));
@@ -311,7 +312,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .openers = &openers,
                                        .levels = &levels.Session(),
                                        .menus = &menus,
-                                       .commands = &commands});
+                                       .commands = &commands,
+                                       .notifications = &notifications});
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -452,6 +454,21 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
 
+    // 주 창 알림 목록을 달고 셸 알림 서비스에 붙인다(27장 STD92·STD94 — Show Log는 Output Log
+    // 패널을 연다). 등록부보다 먼저 뗀다.
+    primary.Value()->App().SetNotificationList(content.Value().notifications);
+    notifications.Attach(content.Value().notifications,
+                         EditorNotifications::ShowLogAction::CreateLambda([&panels]() noexcept {
+                             if (auto opened = panels.Open(LogPanelId); !opened) {
+                                 Log::Warning(LogEditorFramework,
+                                              "Show Log could not open the Output Log ({Error})",
+                                              ErrorCodeName(opened.Error()));
+                             }
+                         }));
+    ROCKS_ON_SCOPE_EXIT {
+        notifications.Detach();
+    };
+
     // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6절). 집합보다 먼저 부서진다.
     ui::DockWindowController docks(allocator, windows);
     if (auto attached = docks.Attach(*primary.Value(), content.Value().area); !attached) {
@@ -496,7 +513,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
-                                levels, commands, shortcuts, scratchProject);
+                                levels, commands, shortcuts, notifications, scratchProject);
     }
 
     if (args.snapshot) {
@@ -646,7 +663,7 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     }
 
     return RunWindows(args, renderer, font, extensions_, openers_, menus_, commands_,
-                      shellCommands_);
+                      shellCommands_, notifications_);
 }
 
 EditorFrameworkModule::EditorFrameworkModule() noexcept
