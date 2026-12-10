@@ -133,7 +133,7 @@ Result<void> ExtractSkeletalMeshPerPolySource(const SkinnedRenderLod& lod, Span<
     out.influenceBones.Clear();
     out.influenceWeights.Clear();
     out.influencesPerVertex = lod.influencesPerVertex;
-    if (data.IsEmpty() || lod.data.IsEmpty()) {
+    if (data.IsEmpty() || lod.data.IsEmpty() || data.Size() != lod.data.rawBytes) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

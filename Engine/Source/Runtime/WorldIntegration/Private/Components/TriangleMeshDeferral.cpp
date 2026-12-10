@@ -16,6 +16,8 @@ const char* TriangleMeshDeferralName(TriangleMeshDeferral deferral) noexcept {
         return "NoRenderLods";
     case TriangleMeshDeferral::CorruptRenderData:
         return "CorruptRenderData";
+    case TriangleMeshDeferral::NoTriangles:
+        return "NoTriangles";
     }
 
     return "Unknown";
