@@ -1,6 +1,6 @@
 ## 33. 창 호스트(UiWindowHost — 19장 후속)
 
-- 상태: 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
+- 상태: 개정 9(2026-12-10 — 창 목록 33.18절, Rocks Strata ST5f5). 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
 - 목표: `ui::Application`을 PlatformWindow 창에 붙이는 일(입력 전달, 텍스트 입력·커서·화면 색·링크·클립보드 서비스, 창 영역 지도, DPI, 여러 창 프레임 루프, UI 렌더 제출)을 한 모듈로 모은다. 지금 이 일은 UiDemo 데모 코드(`Demo*`·`DockWindows`)에만 있다(19장 "서비스 구현은 창 호스트가 한다 — UiDemo `DemoTextInput`"). Strata·Rocks Lens·게임(채팅 입력·IME)이 같은 것을 쓰므로 복사하지 않고 모듈로 뺀다.
 - 범위 밖: 게임 viewport 쪽 화면 layer(UiWorld), Widget 층 화면 스택(UiScreens), 장면 렌더(Strata EditorViewport — RocksStrata ST9b), 접근성 브리지(Element `AccessibleNode`·`AccessibleState` → OS UIA·NSAccessibility — PW8, 창 호스트 후속 단계), 창을 넘는 일반 끌어 놓기(33.5절 확장 지점).
 
@@ -171,3 +171,10 @@ UI 스레드에서 도는 막는 작업(레벨 저장처럼 UI 상태를 만지�
    - 창 닫기·미룬 Remove·닫기 guard·listener 닫기 판정·시스템 모달 task는 돌지 않는다(다음 Step). 프레임 갱신 hook이 닫은 모달은 그 창을 건너뛴다.
    - 오류: 모달 창 갱신·제출 오류는 그 오류(호출자가 Warning — 막는 작업은 계속된다).
 2. **시험**: 모달 시험(가짜 창)에서 모달이 없으면 거짓이고 주 창 입력이 남아 다음 Step에 간다. 모달이 있으면 모달 입력만 처리되고 주 창 누름은 버려진다(모달 프레임이 주 창 대기 입력을 비우고, 모달이 닫힌 뒤 Step에도 오지 않는다). 모달 단추 콜백 안에서 다시 부르면 거짓이다. 프레임 갱신 hook이 모달 프레임 안에서 연 모달이 그 프레임에 갱신된다. 주 창 단추 콜백(Step 안)에서 모달을 열고 모달 프레임을 돌아도 바깥 Step이 이어진다.
+
+### 33.18 창 목록(개정 9)
+
+Rocks Strata Element Tree(RocksStrata 28장 STD105 — ST5f5)가 셸 창 하나를 골라 Element 트리를 본다. 창 집합은 창을 slot으로 쥐고 주 창만 내보여 바깥에서 창을 셀 수 없었다.
+
+1. **`Result<void> UiWindowSet::CollectWindows(Array<UiWindow*>& out)`**: out을 비우고 집합의 창을 넣는다 — 주 창 먼저, 나머지는 집합 slot 순서(떠 있는 독 창·모달 창 포함, 닫기를 기다리는 창도 빠지기 전까지 든다). 포인터는 다음 창 빼기(Step의 미룬 Remove·`Remove`)까지만 유효하다 — 더 오래 쥐려면 다음에 다시 모은 목록과 주소로만 비교한다. 오류: 할당 실패(out은 그때까지 넣은 창). UE `FSlateApplication::GetTopLevelWindows`.
+2. **시험**: 모달 시험(가짜 창)에서 주 창과 모달 창이 주 창 먼저 들고, 모달을 닫은 Step 뒤에는 주 창만 남는다.

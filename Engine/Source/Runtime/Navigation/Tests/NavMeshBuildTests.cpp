@@ -1,12 +1,16 @@
 // navmesh 빌드 시험이다(Docs/Design/Navigation 4.5절 NV1): 설정 기본값·거부, 좌표·감김(앞면 바닥,
 // 뒤집은 감김, 먼 원점, 축 부호, 범위 높이 성분), 여러 tile·빈 경계, agent(침식·단 높이·경사·낮은
-// 천장), 경계 밖 거르기, Recast 한도 거부, 분할 방식.
+// 천장), 경계 밖 거르기, Recast 한도 거부, 분할 방식. NV2c(4.7절): 떨어진 경계 사이 tile 없음,
+// 겹친 경계, scheduler 빌드와 직렬 빌드의 tile byte 같음.
+#include "../Private/NavMeshTileBytes.h"
 #include "NavTestGeometry.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <Platform/PlatformMath.h>
+#include <Task/WorkerScheduler.h>
 
 namespace rocks::test::nav_mesh_build_tests_file {
 
@@ -14,6 +18,7 @@ using nav_test_geometry::AddFloor;
 using nav_test_geometry::AddQuad;
 using nav_test_geometry::Bounds;
 using nav_test_geometry::BuildDefault;
+using nav_test_geometry::BuildIn;
 using nav_test_geometry::PathQuery;
 using nav_test_geometry::Succeeded;
 
@@ -40,7 +45,7 @@ Box<double> FloorBounds(double offsetX = 0.0, double offsetY = 0.0) noexcept {
 
 bool Rejected(const NavAgentSettings& agent, const NavMeshGenerationSettings& generation) noexcept {
     const NavGeometry geometry = Floor();
-    Result<NavMesh> built = NavMeshBuilder::Build(geometry, FloorBounds(), agent, generation);
+    Result<NavMesh> built = BuildIn(geometry, FloorBounds(), agent, generation);
     return !built && built.Error() == ErrorCode::InvalidArgument;
 }
 
@@ -114,14 +119,14 @@ TEST(Navigation_SettingsRejectOutOfRange) {
     // 형상·경계 거부.
     NavGeometry broken = Floor();
     (void)broken.indices.TryPushBack(0);
-    CHECK(!NavMeshBuilder::Build(broken, FloorBounds(), agent, generation));
+    CHECK(!BuildIn(broken, FloorBounds(), agent, generation));
     NavGeometry outOfRange = Floor();
     outOfRange.indices[0] = 99;
-    CHECK(!NavMeshBuilder::Build(outOfRange, FloorBounds(), agent, generation));
+    CHECK(!BuildIn(outOfRange, FloorBounds(), agent, generation));
     NavGeometry notFinite = Floor();
     notFinite.vertices[0].x = platform::PlatformMath::QuietNaN<double>();
-    CHECK(!NavMeshBuilder::Build(notFinite, FloorBounds(), agent, generation));
-    CHECK(!NavMeshBuilder::Build(Floor(), Bounds(10, 0, 0, -10, 0, 0), agent, generation));
+    CHECK(!BuildIn(notFinite, FloorBounds(), agent, generation));
+    CHECK(!BuildIn(Floor(), Bounds(10, 0, 0, -10, 0, 0), agent, generation));
 }
 
 TEST(Navigation_FloorProjectsToFloorHeight) {
@@ -350,26 +355,26 @@ TEST(Navigation_RecastLimitsRejected) {
     wideTile.cellSize = MinNavCellSize;
     wideTile.tileSize = 20000.0f;
     REQUIRE(static_cast<bool>(NavMeshGenerationSettings::Validate(wideTile)));
-    Result<NavMesh> wide = NavMeshBuilder::Build(floor, FloorBounds(), agent, wideTile);
+    Result<NavMesh> wide = BuildIn(floor, FloorBounds(), agent, wideTile);
     CHECK(!wide && wide.Error() == ErrorCode::InvalidArgument);
 
     // 아주 큰 tile도 int 변환 전에 거부한다.
     NavMeshGenerationSettings hugeTile;
     hugeTile.tileSize = 1.0e30f;
-    Result<NavMesh> huge = NavMeshBuilder::Build(floor, FloorBounds(), agent, hugeTile);
+    Result<NavMesh> huge = BuildIn(floor, FloorBounds(), agent, hugeTile);
     CHECK(!huge && huge.Error() == ErrorCode::InvalidArgument);
 
     // agent 높이가 span 높이 한도(8191 cell)를 넘는다.
     NavAgentSettings tall;
     tall.height = 90000.0f;
     REQUIRE(static_cast<bool>(NavAgentSettings::Validate(tall)));
-    Result<NavMesh> tallBuilt = NavMeshBuilder::Build(floor, FloorBounds(), tall, generation);
+    Result<NavMesh> tallBuilt = BuildIn(floor, FloorBounds(), tall, generation);
     CHECK(!tallBuilt && tallBuilt.Error() == ErrorCode::InvalidArgument);
 
     // 경계 높이 범위가 span 높이 한도를 넘는다(위쪽 형상이 잘리는 대신 거부).
-    Result<NavMesh> high = NavMeshBuilder::Build(
-        floor, Bounds(-FloorHalf, -FloorHalf, -200.0, FloorHalf, FloorHalf, 90000.0), agent,
-        generation);
+    Result<NavMesh> high =
+        BuildIn(floor, Bounds(-FloorHalf, -FloorHalf, -200.0, FloorHalf, FloorHalf, 90000.0), agent,
+                generation);
     CHECK(!high && high.Error() == ErrorCode::InvalidArgument);
 }
 
@@ -389,6 +394,96 @@ TEST(Navigation_PartitioningVariantsBuild) {
         CHECK(!path.partial);
         CHECK(path.path.points.Size() > 2u);
     }
+}
+
+TEST(Navigation_DisjointBoundsSkipGap) {
+    // 긴 바닥에 떨어진 경계 둘이다. 사이 tile은 짓지 않는다(UE InclusionBounds).
+    constexpr double LongHalf = 3000.0; // cm
+    constexpr double GapHalf = 1000.0;  // cm
+    NavGeometry floor;
+    REQUIRE(AddFloor(floor, -LongHalf, -FloorHalf, LongHalf, FloorHalf, 0.0));
+    const Box<double> pair[] = {Bounds(-LongHalf, -FloorHalf, -200.0, -GapHalf, FloorHalf, 600.0),
+                                Bounds(GapHalf, -FloorHalf, -200.0, LongHalf, FloorHalf, 600.0)};
+    Result<NavMesh> built =
+        NavMeshBuilder::Build(floor, pair, NavAgentSettings{}, NavMeshGenerationSettings{});
+    REQUIRE(built);
+    NavMesh& navMesh = built.Value();
+    CHECK(static_cast<bool>(navMesh.ProjectPoint({-2000.0, 0.0, 0.0})));
+    CHECK(static_cast<bool>(navMesh.ProjectPoint({2000.0, 0.0, 0.0})));
+    Result<NavLocation> gap = navMesh.ProjectPoint({0.0, 0.0, 0.0});
+    CHECK(!gap && gap.Error() == ErrorCode::NotFound);
+
+    // 합 상자 하나로 지으면 사이도 걷는다(사이 tile이 실제로 빠졌는지 대조).
+    const Box<double> whole = Bounds(-LongHalf, -FloorHalf, -200.0, LongHalf, FloorHalf, 600.0);
+    NavMesh united = BuildDefault(floor, whole);
+    REQUIRE(united.IsValid());
+    CHECK(static_cast<bool>(united.ProjectPoint({0.0, 0.0, 0.0})));
+    CHECK(navMesh.TileCount() < united.TileCount());
+
+    // 같은 경계를 두 번 주면 tile은 한 번만 짓는다.
+    const Box<double> twice[] = {whole, whole};
+    Result<NavMesh> doubled =
+        NavMeshBuilder::Build(floor, twice, NavAgentSettings{}, NavMeshGenerationSettings{});
+    REQUIRE(doubled);
+    CHECK(doubled.Value().TileCount() == united.TileCount());
+
+    // 맞닿은 경계 둘은 이음매에서 길이 끊기지 않는다(넓힌 경계 하나라도 품으면 span을 둔다).
+    const Box<double> halves[] = {Bounds(-LongHalf, -FloorHalf, -200.0, 0.0, FloorHalf, 600.0),
+                                  Bounds(0.0, -FloorHalf, -200.0, LongHalf, FloorHalf, 600.0)};
+    Result<NavMesh> joined =
+        NavMeshBuilder::Build(floor, halves, NavAgentSettings{}, NavMeshGenerationSettings{});
+    REQUIRE(joined);
+    CHECK(Succeeded(joined.Value().FindPath(PathQuery({-2000.0, 0.0, 0.0}, {2000.0, 0.0, 0.0}))));
+
+    // 원점(합 상자 중심)에서 2^22 cm 넘게 떨어진 경계는 float 정밀도 때문에 거부한다.
+    const Box<double> apart[] = {Bounds(-5.0e6, -100.0, -100.0, -4.9e6, 100.0, 100.0),
+                                 Bounds(4.9e6, -100.0, -100.0, 5.0e6, 100.0, 100.0)};
+    Result<NavMesh> far =
+        NavMeshBuilder::Build(floor, apart, NavAgentSettings{}, NavMeshGenerationSettings{});
+    CHECK(!far && far.Error() == ErrorCode::InvalidArgument);
+
+    // 경계 없음은 거부한다.
+    Result<NavMesh> none = NavMeshBuilder::Build(floor, Span<const Box<double>>(),
+                                                 NavAgentSettings{}, NavMeshGenerationSettings{});
+    CHECK(!none && none.Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(Navigation_SchedulerMatchesSerial) {
+    // 장애물이 있는 여러 tile 바닥을 worker와 함께(병렬일 수 있는 경로 — helper가 batch를
+    // 가져가는지는 단언하지 않는다) 지어도 tile 데이터 byte가 직렬과 같다.
+    NavGeometry geometry;
+    REQUIRE(AddFloor(geometry, -2500.0, -2500.0, 2500.0, 2500.0, 0.0));
+    REQUIRE(nav_test_geometry::AddBox(geometry, 0.0, 0.0, 300.0, 0.0, 200.0));
+    REQUIRE(nav_test_geometry::AddBox(geometry, 1100.0, -600.0, 400.0, 0.0, 120.0));
+    const Box<double> bounds[] = {Bounds(-2500.0, -2500.0, -200.0, 2500.0, 2500.0, 600.0)};
+    const NavAgentSettings agent;
+    const NavMeshGenerationSettings generation;
+    Result<NavMesh> serial = NavMeshBuilder::Build(geometry, bounds, agent, generation);
+    REQUIRE(serial);
+
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = 3;
+    REQUIRE(scheduler.Start(config));
+    Result<NavMesh> parallel =
+        NavMeshBuilder::Build(geometry, bounds, agent, generation, &scheduler);
+    REQUIRE(parallel);
+    REQUIRE(serial.Value().TileCount() > 1u);
+    REQUIRE(parallel.Value().TileCount() == serial.Value().TileCount());
+
+    Array<uint8> left(allocator);
+    Array<uint8> right(allocator);
+    REQUIRE(navigation::AppendTileBytes(serial.Value(), left));
+    REQUIRE(navigation::AppendTileBytes(parallel.Value(), right));
+    REQUIRE(!left.IsEmpty());
+    REQUIRE(left.Size() == right.Size());
+    usize differing = 0;
+    for (usize i = 0; i < left.Size(); ++i) {
+        differing += left[i] != right[i] ? 1u : 0u;
+    }
+
+    CHECK(differing == 0u);
 }
 
 } // namespace rocks::test::nav_mesh_build_tests_file

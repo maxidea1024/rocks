@@ -24,5 +24,7 @@ inline constexpr Guid GenericDuplicateCommand{GenericCommandDomain, 5};
 
 // Strata.MainFrame 명령이다(UE FMainFrameCommands).
 inline constexpr Guid MainFrameSaveLevelCommand{MainFrameCommandDomain, 1};
+// Element Tree 패널을 연다(UE FMainFrameCommands::OpenWidgetReflector — RocksStrata 28장 STD105).
+inline constexpr Guid MainFrameOpenElementTreeCommand{MainFrameCommandDomain, 2};
 
 } // namespace rocks::editor

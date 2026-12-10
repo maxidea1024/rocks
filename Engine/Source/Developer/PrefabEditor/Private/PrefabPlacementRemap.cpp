@@ -78,6 +78,8 @@ struct RemapWalkItem {
 // 펼친 노드 주소 Entity 상위 집합의 상한이다(펼침은 MaxPrefabNodes를 넘을 수 없다 — 넘으면 그
 // 배치는 펼쳐지지 않으므로 더 걷지 않는다).
 constexpr usize MaxRemapEntities = usize{MaxPrefabNodes} * 2;
+// 걷기가 꺼내는 일 수의 상한이다(펼침은 중첩 인스턴스도 노드 한도 안이라 이만큼이면 넉넉하다).
+constexpr usize MaxRemapSteps = MaxRemapEntities;
 
 // 걷기 상태다(쌓인 일·주소 Entity 결과).
 struct RemapWalk {
@@ -150,11 +152,27 @@ struct RemapWalk {
 
 // 걷기 일 하나(item)의 PrefabAsset을 읽어 그 층의 주소 Entity를 더하고 자식 일을 쌓는다(variant면
 // 기준을 같은 접두로, 아니면 본문 Object 노드와 nested마다 접두 + [N]). 원형이 없으면 Warning 뒤
-// 성공(더하지 않는다).
+// 성공(더하지 않는다). 배치 prefab 자신(뿌리 일)의 조회 오류는 실패이고, 기준·중첩 가지의 조회
+// 오류는 그 가지만 Warning 뒤 건너뛴다(15.27절 — 해석의 PrefabMissingNested와 같은 범위).
 Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem& item,
                            RemapWalk& walk) noexcept {
     const PrefabPlacement& placement = walk.placement;
     const AssetId prefab = item.prefab;
+    const bool root = item.prefix.IsEmpty() && item.baseDepth == 0;
+    // 가지 일의 조회 오류는 Warning 뒤 건너뛴다(뿌리 일이면 error를 그대로 돌려준다).
+    auto branchFailure = [&](ErrorCode error) noexcept -> Result<void> {
+        if (root) {
+            return Result<void>::Failure(error);
+        }
+
+        Log::Warning(LogPrefabPlacementRemap,
+                     "Prefab {Nested} nested in prefab {Prefab} of placement "
+                     "{InstanceHigh}:{InstanceLow} could not be read ({Error}); entity references "
+                     "to its expanded actors keep the original ids (PrefabPlacementRemapNoPrefab)",
+                     prefab.value, placement.prefab.asset.value, placement.instanceGuid.high,
+                     placement.instanceGuid.low, ErrorCodeName(error));
+        return Result<void>::Success();
+    };
     // 원형을 찾을 수 없는 까닭이다(Warning 문구 — 원인마다 다르게 남긴다).
     const char* missing = nullptr;
     Result<ObjectHandle> found = Result<ObjectHandle>::Failure(ErrorCode::NotFound);
@@ -181,6 +199,10 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
     }
 
     if (!found) {
+        if (!root) {
+            return branchFailure(found.Error());
+        }
+
         Log::Error(LogPrefabPlacementRemap,
                    "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} lookup failed: "
                    "{Error}",
@@ -191,6 +213,10 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
 
     // 찾기가 성공했는데 null handle이면 assets 계약 위반이다(없으면 NotFound여야 한다).
     if (found.Value().IsNull()) {
+        if (!root) {
+            return branchFailure(ErrorCode::InvalidArgument);
+        }
+
         Log::Error(LogPrefabPlacementRemap,
                    "Asset lookup for prefab {Prefab} returned a null object; it must return "
                    "NotFound when the prefab is not open",
@@ -200,6 +226,10 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
 
     auto asset = assets->registry->Resolve<PrefabAsset>(*assets->access, found.Value());
     if (!asset) {
+        if (!root) {
+            return branchFailure(asset.Error());
+        }
+
         if (asset.Error() == ErrorCode::TypeMismatch) {
             Log::Error(LogPrefabPlacementRemap,
                        "Placement {InstanceHigh}:{InstanceLow} names asset {Prefab} whose "
@@ -218,7 +248,7 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
 
     auto pointer = asset.Value().Get();
     if (!pointer) {
-        return Result<void>::Failure(pointer.Error());
+        return root ? Result<void>::Failure(pointer.Error()) : branchFailure(pointer.Error());
     }
 
     const PrefabAsset& read = *pointer.Value();
@@ -275,6 +305,10 @@ Result<void> AddExpandedEntities(const EntityRemapAssets* assets, const PrefabPl
         return pushed;
     }
 
+    // 꺼낸 일 수다(본문 없는 prefab의 분기 순환은 out을 늘리지 않으므로 일 수로도 멈춘다).
+    usize steps = 0;
+    // 한도 Warning은 배치마다 한 번이다(분기 순환이 경계마다 남기지 않게).
+    bool warned = false;
     while (!walk.stack.IsEmpty()) {
         auto popped = walk.stack.TryPopBack();
         if (!popped) {
@@ -282,16 +316,21 @@ Result<void> AddExpandedEntities(const EntityRemapAssets* assets, const PrefabPl
         }
 
         const RemapWalkItem item = Move(popped.Value());
-        if (item.prefix.Size() > MaxPrefabNestingDepth || item.baseDepth > MaxPrefabBaseDepth ||
-            out.Size() > MaxRemapEntities) {
-            Log::Warning(LogPrefabPlacementRemap,
-                         "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} nests prefabs "
-                         "deeper or wider than a prefab can expand (or in a cycle); entity "
-                         "references under prefab {Nested} keep the original ids "
-                         "(PrefabPlacementRemapNoPrefab)",
-                         placement.prefab.asset.value, placement.instanceGuid.high,
-                         placement.instanceGuid.low, item.prefab.value);
-            if (out.Size() > MaxRemapEntities) {
+        const bool exhausted = out.Size() > MaxRemapEntities || ++steps > MaxRemapSteps;
+        if (exhausted || item.prefix.Size() > MaxPrefabNestingDepth ||
+            item.baseDepth > MaxPrefabBaseDepth) {
+            if (!warned) {
+                Log::Warning(LogPrefabPlacementRemap,
+                             "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} nests "
+                             "prefabs deeper or wider than a prefab can expand (or in a cycle); "
+                             "entity references under prefab {Nested} keep the original ids "
+                             "(PrefabPlacementRemapNoPrefab)",
+                             placement.prefab.asset.value, placement.instanceGuid.high,
+                             placement.instanceGuid.low, item.prefab.value);
+                warned = true;
+            }
+
+            if (exhausted) {
                 break;
             }
 

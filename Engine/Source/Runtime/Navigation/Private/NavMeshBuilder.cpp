@@ -10,8 +10,12 @@
 #include "RecastRuntime.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Task/ParallelFor.h>
+#include <Task/WorkerScheduler.h>
 #include <string.h>
 
 #include <DetourNavMeshBuilder.h>
@@ -39,6 +43,14 @@ constexpr unsigned short NavPolyFlagWalk = 1;
 constexpr double NavMaxHeightfieldSize = 16381.0;
 // span 높이 상한(voxel)이다(upstream RC_SPAN_HEIGHT_BITS 13 — 넘는 높이는 rasterize가 잘라 버린다).
 constexpr double NavMaxSpanHeight = static_cast<double>(RC_SPAN_MAX_HEIGHT);
+// tile 번호 절댓값 상한이다(int tile 번호와 tx + 1이 넘치지 않게).
+constexpr double NavMaxTileCoordinate = static_cast<double>(1 << 30);
+// 원점에서 tile 범위(가장자리 포함)까지의 거리 상한(cm)이다. Recast는 float라 이 안에서 좌표 간격이
+// 0.5 cm 이하다(1.3절 — 2^22 cm, 약 41 km). 떨어진 경계 여럿이면 원점이 그 사이 빈 곳에 놓여
+// 경계가 모두 멀 수 있으므로 정밀도가 무너지기 전에 거부한다(UE는 Recast를 double로 쓴다).
+constexpr double NavMaxRecastCoordinate = 4194304.0;
+// 넓힌 경계 상자 하나의 float 수다(min x·y·z, max x·y·z).
+constexpr usize NavFilterBoxFloats = 6;
 
 // 한 tile을 짓는 동안의 Recast 중간 결과다(끝나면 푼다).
 struct NavTileWork {
@@ -74,15 +86,58 @@ struct NavRecastInput {
     Array<float> triangleBounds;
 };
 
-// tile 빌드 공통 값이다. boundsMin·boundsMax는 빌드 경계를 agent 반경만큼 넓힌 Recast 상자다(경계
-// 밖 span 거르기 — UE ApplyVoxelFilter).
+// tile 빌드 공통 값이다. filterBounds는 빌드 경계마다 agent 반경만큼 넓힌 Recast 상자(min x·y·z,
+// max x·y·z — NavFilterBoxFloats개씩)다(경계 밖 span 거르기 — UE ApplyVoxelFilter).
 struct NavBuildPlan {
+    NavBuildPlan() noexcept : filterBounds(NavigationAllocator()) {
+    }
+
     rcConfig config{};
     float tileWidth = 0.0f;
     float minHeight = 0.0f;
     float maxHeight = 0.0f;
-    float boundsMin[3] = {};
-    float boundsMax[3] = {};
+    Array<float> filterBounds;
+};
+
+// 지을 tile 하나다. firstTriangle·triangleCount는 NavTileList::triangles의 이 tile 삼각형 번호
+// 범위다. data는 지은 Detour tile 데이터다(addTile이 넘겨받기 전까지 NavTileList가 푼다).
+struct NavTileTask {
+    int tx = 0;
+    int ty = 0;
+    usize firstTriangle = 0;
+    usize triangleCount = 0;
+    unsigned char* data = nullptr;
+    int dataSize = 0;
+};
+
+// 지을 tile 목록((ty, tx) 순서 — NV1 직렬 순서)과 tile별 삼각형 번호다.
+struct NavTileList {
+    NavTileList() noexcept : tasks(NavigationAllocator()), triangles(NavigationAllocator()) {
+    }
+
+    NavTileList(const NavTileList&) = delete;
+    NavTileList& operator=(const NavTileList&) = delete;
+
+    ~NavTileList() {
+        for (NavTileTask& task : tasks) {
+            dtFree(task.data);
+        }
+    }
+
+    Array<NavTileTask> tasks;
+    Array<uint32> triangles;
+};
+
+// 빌드 경계 하나가 덮는 tile 범위(tile 번호, 양 끝 포함)와 Recast x·z 범위다.
+struct NavBoundsTiles {
+    double minX = 0.0;
+    double maxX = 0.0;
+    double minZ = 0.0;
+    double maxZ = 0.0;
+    double firstX = 0.0;
+    double lastX = 0.0;
+    double firstY = 0.0;
+    double lastY = 0.0;
 };
 
 Result<NavMesh> BuildFailure(ErrorCode error) noexcept {
@@ -213,16 +268,17 @@ Result<void> MakeConfig(const NavAgentSettings& agent, const NavMeshGenerationSe
     return Result<void>::Success();
 }
 
-bool InsideBuildBounds(const NavBuildPlan& plan, float x, float y, float z) noexcept {
-    return x >= plan.boundsMin[0] && x <= plan.boundsMax[0] && y >= plan.boundsMin[1] &&
-           y <= plan.boundsMax[1] && z >= plan.boundsMin[2] && z <= plan.boundsMax[2];
+// 넓힌 경계 상자(Recast min x·y·z, max x·y·z)가 점을 품는지 본다.
+bool InsideFilterBox(const float* box, float x, float y, float z) noexcept {
+    return x >= box[0] && x <= box[3] && y >= box[1] && y <= box[4] && z >= box[2] && z <= box[5];
 }
 
-// 빌드 경계(agent 반경만큼 넓힌 상자) 밖 span을 걸을 수 없게 표시한다(UE ApplyVoxelFilter —
+// 빌드 경계(agent 반경만큼 넓힌 상자들) 밖 span을 걸을 수 없게 표시한다(UE ApplyVoxelFilter —
 // RecastNavMeshGenerator.cpp:2282–2356, bPerformVoxelFiltering 기본 참). span의 두 모서리(아래
-// 앞·위 뒤)가 모두 밖일 때만 지운다. 넓힌 만큼은 뒤의 침식이 깎으므로 navmesh 가장자리가 경계에
-// 온다.
-void FilterOutsideBounds(rcHeightfield& solid, const NavBuildPlan& plan) noexcept {
+// 앞·위 뒤)가 tile과 겹치는 넓힌 경계 모두의 밖일 때만 지운다. 넓힌 만큼은 뒤의 침식이 깎으므로
+// navmesh 가장자리가 경계에 온다.
+void FilterOutsideBounds(rcHeightfield& solid, const NavBuildPlan& plan,
+                         Span<const uint32> boxes) noexcept {
     for (int y = 0; y < solid.height; ++y) {
         for (int x = 0; x < solid.width; ++x) {
             const float x0 = solid.bmin[0] + static_cast<float>(x) * solid.cs;
@@ -235,8 +291,17 @@ void FilterOutsideBounds(rcHeightfield& solid, const NavBuildPlan& plan) noexcep
 
                 const float low = solid.bmin[1] + static_cast<float>(span->smin) * solid.ch;
                 const float high = solid.bmin[1] + static_cast<float>(span->smax) * solid.ch;
-                if (!InsideBuildBounds(plan, x0, low, z0) &&
-                    !InsideBuildBounds(plan, x0 + solid.cs, high, z0 + solid.cs)) {
+                bool inside = false;
+                for (const uint32 box : boxes) {
+                    const float* bounds = &plan.filterBounds[box * NavFilterBoxFloats];
+                    if (InsideFilterBox(bounds, x0, low, z0) ||
+                        InsideFilterBox(bounds, x0 + solid.cs, high, z0 + solid.cs)) {
+                        inside = true;
+                        break;
+                    }
+                }
+
+                if (!inside) {
                     span->area = RC_NULL_AREA;
                 }
             }
@@ -252,46 +317,222 @@ ErrorCode StepFailed(const char* step, int tx, int ty) noexcept {
     return ErrorCode::OutOfMemory;
 }
 
-// tile (tx, ty) 하나를 지어 navmesh에 더한다. 다각형이 없으면 false다(빈 tile — 오류 아님).
-Result<bool> BuildTile(int tx, int ty, const NavBuildPlan& plan, const NavRecastInput& input,
-                       const NavAgentSettings& agent, NavRegionPartitioning partitioning,
-                       rcContext& context, Array<int>& tileTriangles, Array<unsigned char>& areas,
-                       dtNavMesh& mesh) noexcept {
-    rcConfig config = plan.config;
-    const float border = static_cast<float>(config.borderSize) * config.cs;
-    config.bmin[0] = static_cast<float>(tx) * plan.tileWidth - border;
-    config.bmin[1] = plan.minHeight;
-    config.bmin[2] = static_cast<float>(ty) * plan.tileWidth - border;
-    config.bmax[0] = static_cast<float>(tx + 1) * plan.tileWidth + border;
-    config.bmax[1] = plan.maxHeight;
-    config.bmax[2] = static_cast<float>(ty + 1) * plan.tileWidth + border;
+// tile (tx, ty)의 Recast heightfield 범위(가장자리 borderSize·cs 포함)다.
+void TileRecastBounds(int tx, int ty, const NavBuildPlan& plan, float* bmin, float* bmax) noexcept {
+    const float border = static_cast<float>(plan.config.borderSize) * plan.config.cs;
+    bmin[0] = static_cast<float>(tx) * plan.tileWidth - border;
+    bmin[1] = plan.minHeight;
+    bmin[2] = static_cast<float>(ty) * plan.tileWidth - border;
+    bmax[0] = static_cast<float>(tx + 1) * plan.tileWidth + border;
+    bmax[1] = plan.maxHeight;
+    bmax[2] = static_cast<float>(ty + 1) * plan.tileWidth + border;
+}
 
-    // tile 영역(가장자리 포함)과 x·z 경계가 겹치는 삼각형만 모은다.
-    tileTriangles.Clear();
+// 삼각형 x·z 경계(minX, minZ, maxX, maxZ)가 tile 범위와 겹치는지 본다(경계 닿음 포함).
+bool TriangleTouchesTile(const float* triangle, const float* bmin, const float* bmax) noexcept {
+    return triangle[0] <= bmax[0] && triangle[2] >= bmin[0] && triangle[1] <= bmax[2] &&
+           triangle[3] >= bmin[2];
+}
+
+bool TileBefore(const NavTileTask& a, const NavTileTask& b) noexcept {
+    return a.ty != b.ty ? a.ty < b.ty : a.tx < b.tx;
+}
+
+// 빌드 경계 하나의 Recast 범위와 tile 범위다(x = −(X − ox), z = −(Y − oy)).
+NavBoundsTiles TilesOf(const Box<double>& box, const Vec3d& origin, double tileWidth) noexcept {
+    NavBoundsTiles tiles;
+    tiles.minX = -(box.max.x - origin.x);
+    tiles.maxX = -(box.min.x - origin.x);
+    tiles.minZ = -(box.max.y - origin.y);
+    tiles.maxZ = -(box.min.y - origin.y);
+    tiles.firstX = math::Floor(tiles.minX / tileWidth);
+    tiles.lastX = math::Floor(tiles.maxX / tileWidth);
+    tiles.firstY = math::Floor(tiles.minZ / tileWidth);
+    tiles.lastY = math::Floor(tiles.maxZ / tileWidth);
+    return tiles;
+}
+
+// tile 번호가 int에 들고 tile 범위(가장자리 border 포함)가 float 정밀도 한도 안인지 본다.
+bool TileRangeInLimits(const NavBoundsTiles& tiles, double tileWidth, double border) noexcept {
+    if (!math::IsFinite(tiles.firstX) || !math::IsFinite(tiles.lastX) ||
+        !math::IsFinite(tiles.firstY) || !math::IsFinite(tiles.lastY) ||
+        tiles.firstX < -NavMaxTileCoordinate || tiles.lastX > NavMaxTileCoordinate ||
+        tiles.firstY < -NavMaxTileCoordinate || tiles.lastY > NavMaxTileCoordinate) {
+        return false;
+    }
+
+    const double reach = math::Max(math::Max(math::Abs(tiles.firstX * tileWidth - border),
+                                             math::Abs((tiles.lastX + 1.0) * tileWidth + border)),
+                                   math::Max(math::Abs(tiles.firstY * tileWidth - border),
+                                             math::Abs((tiles.lastY + 1.0) * tileWidth + border)));
+    return reach <= NavMaxRecastCoordinate;
+}
+
+int ClampTile(double tile, int minimum, int maximum) noexcept {
+    return static_cast<int>(
+        math::Clamp(tile, static_cast<double>(minimum), static_cast<double>(maximum)));
+}
+
+// 삼각형 번호를 tile마다 나눈다(tasks[i].firstTriangle·triangleCount가 triangles 범위, 삼각형
+// 번호 오름차순). 후보 tile은 삼각형 x·z 경계를 borderSize·cs만큼 넓혀 tile 격자로 센다(float
+// 반올림에 한 칸 여유). 겹침 판정은 tile 빌드와 같은 float 범위다. 후보가 지을 tile보다 많으면(넓은
+// 삼각형) 지을 tile을 차례로 본다.
+Result<void> BucketTriangles(const NavBuildPlan& plan, const NavRecastInput& input,
+                             NavTileList& tiles) noexcept {
+    Array<NavTileTask>& tasks = tiles.tasks;
+    const Span<const NavTileTask> sorted(tasks.Data(), tasks.Size());
+    int minTileX = tasks[0].tx;
+    int maxTileX = tasks[0].tx;
+    for (const NavTileTask& task : tasks) {
+        minTileX = math::Min(minTileX, task.tx);
+        maxTileX = math::Max(maxTileX, task.tx);
+    }
+
+    const int minTileY = tasks[0].ty;
+    const int maxTileY = tasks[tasks.Size() - 1].ty;
+    const double border =
+        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
+    const double width = static_cast<double>(plan.tileWidth);
     const usize triangleCount = input.triangles.Size() / 3;
-    for (usize t = 0; t < triangleCount; ++t) {
-        const float* bounds = &input.triangleBounds[t * 4];
-        if (bounds[0] > config.bmax[0] || bounds[2] < config.bmin[0] ||
-            bounds[1] > config.bmax[2] || bounds[3] < config.bmin[2]) {
-            continue;
+
+    auto visit = [&](usize triangle, auto&& onTile) noexcept {
+        const float* bounds = &input.triangleBounds[triangle * 4];
+        const double firstX = math::Floor((static_cast<double>(bounds[0]) - border) / width) - 1.0;
+        const double lastX = math::Floor((static_cast<double>(bounds[2]) + border) / width) + 1.0;
+        const double firstY = math::Floor((static_cast<double>(bounds[1]) - border) / width) - 1.0;
+        const double lastY = math::Floor((static_cast<double>(bounds[3]) + border) / width) + 1.0;
+        if (lastX < minTileX || firstX > maxTileX || lastY < minTileY || firstY > maxTileY) {
+            return;
         }
 
-        if (!tileTriangles.TryReserve(tileTriangles.Size() + 3)) {
-            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        const int x0 = ClampTile(firstX, minTileX, maxTileX);
+        const int x1 = ClampTile(lastX, minTileX, maxTileX);
+        const int y0 = ClampTile(firstY, minTileY, maxTileY);
+        const int y1 = ClampTile(lastY, minTileY, maxTileY);
+        float bmin[3];
+        float bmax[3];
+        auto touch = [&](usize index) noexcept {
+            TileRecastBounds(tasks[index].tx, tasks[index].ty, plan, bmin, bmax);
+            if (TriangleTouchesTile(bounds, bmin, bmax)) {
+                onTile(index);
+            }
+        };
+
+        const double candidates =
+            (static_cast<double>(x1 - x0) + 1.0) * (static_cast<double>(y1 - y0) + 1.0);
+        if (candidates > static_cast<double>(tasks.Size())) {
+            for (usize index = 0; index < tasks.Size(); ++index) {
+                const NavTileTask& task = tasks[index];
+                if (task.tx >= x0 && task.tx <= x1 && task.ty >= y0 && task.ty <= y1) {
+                    touch(index);
+                }
+            }
+
+            return;
         }
 
+        for (int ty = y0; ty <= y1; ++ty) {
+            for (int tx = x0; tx <= x1; ++tx) {
+                NavTileTask key;
+                key.tx = tx;
+                key.ty = ty;
+                const usize index = algo::LowerBound(
+                    sorted, key, [](const NavTileTask& a, const NavTileTask& b) noexcept {
+                        return TileBefore(a, b);
+                    });
+                if (index < tasks.Size() && tasks[index].tx == tx && tasks[index].ty == ty) {
+                    touch(index);
+                }
+            }
+        }
+    };
+
+    usize total = 0;
+    for (usize triangle = 0; triangle < triangleCount; ++triangle) {
+        visit(triangle, [&](usize index) noexcept {
+            ++tasks[index].triangleCount;
+            ++total;
+        });
+    }
+
+    if (!tiles.triangles.TryResize(total)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    usize offset = 0;
+    for (NavTileTask& task : tasks) {
+        task.firstTriangle = offset;
+        offset += task.triangleCount;
+        task.triangleCount = 0;
+    }
+
+    for (usize triangle = 0; triangle < triangleCount; ++triangle) {
+        visit(triangle, [&](usize index) noexcept {
+            NavTileTask& task = tasks[index];
+            tiles.triangles[task.firstTriangle + task.triangleCount] =
+                static_cast<uint32>(triangle);
+            ++task.triangleCount;
+        });
+    }
+
+    return Result<void>::Success();
+}
+
+// 한 batch의 tile 작업 buffer다(batch 안 tile마다 다시 쓴다).
+struct NavTileBuffers {
+    NavTileBuffers() noexcept
+        : triangles(NavigationAllocator()), areas(NavigationAllocator()),
+          boxes(NavigationAllocator()) {
+    }
+
+    Array<int> triangles;
+    Array<unsigned char> areas;
+    Array<uint32> boxes;
+};
+
+// tile 하나를 지어 task.data에 Detour tile 데이터를 둔다. 다각형이 없으면 data는 null이다(빈 tile —
+// 오류 아님). 다른 tile과 공유하는 것은 읽기만 하므로 worker에서 동시에 불러도 된다.
+ErrorCode BuildTile(NavTileTask& task, const NavBuildPlan& plan, const NavRecastInput& input,
+                    Span<const uint32> triangleNumbers, const NavAgentSettings& agent,
+                    NavRegionPartitioning partitioning, rcContext& context,
+                    NavTileBuffers& buffers) noexcept {
+    if (triangleNumbers.IsEmpty()) {
+        return ErrorCode::None;
+    }
+
+    const int tx = task.tx;
+    const int ty = task.ty;
+    rcConfig config = plan.config;
+    TileRecastBounds(tx, ty, plan, config.bmin, config.bmax);
+
+    Array<int>& tileTriangles = buffers.triangles;
+    tileTriangles.Clear();
+    if (!tileTriangles.TryReserve(triangleNumbers.Size() * 3)) {
+        return ErrorCode::OutOfMemory;
+    }
+
+    for (const uint32 triangle : triangleNumbers) {
         for (usize k = 0; k < 3; ++k) {
-            (void)tileTriangles.TryPushBack(input.triangles[t * 3 + k]);
+            (void)tileTriangles.TryPushBack(input.triangles[triangle * 3 + k]);
         }
     }
 
-    if (tileTriangles.IsEmpty()) {
-        return Result<bool>::Success(false);
+    // tile과 겹치는 넓힌 경계만 거르기에 쓴다(UE도 tile과 겹치는 경계 목록을 본다).
+    buffers.boxes.Clear();
+    const usize boxCount = plan.filterBounds.Size() / NavFilterBoxFloats;
+    for (usize box = 0; box < boxCount; ++box) {
+        const float* bounds = &plan.filterBounds[box * NavFilterBoxFloats];
+        if (bounds[0] <= config.bmax[0] && bounds[3] >= config.bmin[0] &&
+            bounds[2] <= config.bmax[2] && bounds[5] >= config.bmin[2] &&
+            !buffers.boxes.TryPushBack(static_cast<uint32>(box))) {
+            return ErrorCode::OutOfMemory;
+        }
     }
 
     const int tileTriangleCount = static_cast<int>(tileTriangles.Size() / 3);
+    Array<unsigned char>& areas = buffers.areas;
     if (!areas.TryResize(static_cast<usize>(tileTriangleCount))) {
-        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        return ErrorCode::OutOfMemory;
     }
 
     memset(areas.Data(), 0, areas.Size());
@@ -300,7 +541,7 @@ Result<bool> BuildTile(int tx, int ty, const NavBuildPlan& plan, const NavRecast
     if (work.solid == nullptr ||
         !rcCreateHeightfield(&context, *work.solid, config.width, config.height, config.bmin,
                              config.bmax, config.cs, config.ch)) {
-        return Result<bool>::Failure(StepFailed("heightfield", tx, ty));
+        return StepFailed("heightfield", tx, ty);
     }
 
     const int vertexCount = static_cast<int>(input.vertices.Size() / 3);
@@ -308,10 +549,10 @@ Result<bool> BuildTile(int tx, int ty, const NavBuildPlan& plan, const NavRecast
                             tileTriangles.Data(), tileTriangleCount, areas.Data());
     if (!rcRasterizeTriangles(&context, input.vertices.Data(), vertexCount, tileTriangles.Data(),
                               areas.Data(), tileTriangleCount, *work.solid, config.walkableClimb)) {
-        return Result<bool>::Failure(StepFailed("rasterize", tx, ty));
+        return StepFailed("rasterize", tx, ty);
     }
 
-    FilterOutsideBounds(*work.solid, plan);
+    FilterOutsideBounds(*work.solid, plan, buffers.boxes.View());
     rcFilterLowHangingWalkableObstacles(&context, config.walkableClimb, *work.solid);
     rcFilterLedgeSpans(&context, config.walkableHeight, config.walkableClimb, *work.solid);
     rcFilterWalkableLowHeightSpans(&context, config.walkableHeight, *work.solid);
@@ -320,13 +561,13 @@ Result<bool> BuildTile(int tx, int ty, const NavBuildPlan& plan, const NavRecast
     if (work.compact == nullptr ||
         !rcBuildCompactHeightfield(&context, config.walkableHeight, config.walkableClimb,
                                    *work.solid, *work.compact)) {
-        return Result<bool>::Failure(StepFailed("compact heightfield", tx, ty));
+        return StepFailed("compact heightfield", tx, ty);
     }
 
     rcFreeHeightField(work.solid);
     work.solid = nullptr;
     if (!rcErodeWalkableArea(&context, config.walkableRadius, *work.compact)) {
-        return Result<bool>::Failure(StepFailed("erode", tx, ty));
+        return StepFailed("erode", tx, ty);
     }
 
     bool partitioned = false;
@@ -347,35 +588,35 @@ Result<bool> BuildTile(int tx, int ty, const NavBuildPlan& plan, const NavRecast
     }
 
     if (!partitioned) {
-        return Result<bool>::Failure(StepFailed("regions", tx, ty));
+        return StepFailed("regions", tx, ty);
     }
 
     work.contours = rcAllocContourSet();
     if (work.contours == nullptr ||
         !rcBuildContours(&context, *work.compact, config.maxSimplificationError, config.maxEdgeLen,
                          *work.contours)) {
-        return Result<bool>::Failure(StepFailed("contours", tx, ty));
+        return StepFailed("contours", tx, ty);
     }
 
     if (work.contours->nconts == 0) {
-        return Result<bool>::Success(false);
+        return ErrorCode::None;
     }
 
     work.polyMesh = rcAllocPolyMesh();
     if (work.polyMesh == nullptr ||
         !rcBuildPolyMesh(&context, *work.contours, config.maxVertsPerPoly, *work.polyMesh)) {
-        return Result<bool>::Failure(StepFailed("poly mesh", tx, ty));
+        return StepFailed("poly mesh", tx, ty);
     }
 
     if (work.polyMesh->npolys == 0) {
-        return Result<bool>::Success(false);
+        return ErrorCode::None;
     }
 
     work.detailMesh = rcAllocPolyMeshDetail();
     if (work.detailMesh == nullptr ||
         !rcBuildPolyMeshDetail(&context, *work.polyMesh, *work.compact, config.detailSampleDist,
                                config.detailSampleMaxError, *work.detailMesh)) {
-        return Result<bool>::Failure(StepFailed("detail mesh", tx, ty));
+        return StepFailed("detail mesh", tx, ty);
     }
 
     if (work.polyMesh->nverts >= NavMaxTileVertices) {
@@ -383,7 +624,7 @@ Result<bool> BuildTile(int tx, int ty, const NavBuildPlan& plan, const NavRecast
                    "Navmesh tile ({TileX}, {TileY}) has {Vertices} vertices (limit {Limit}): "
                    "reduce the tile size",
                    tx, ty, work.polyMesh->nverts, NavMaxTileVertices);
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        return ErrorCode::InvalidArgument;
     }
 
     // area는 그대로 둔다(Recast 걸을 수 있음 63 = UE RECAST_DEFAULT_AREA), flag는 걷기.
@@ -419,26 +660,26 @@ Result<bool> BuildTile(int tx, int ty, const NavBuildPlan& plan, const NavRecast
     params.ch = config.ch;
     params.buildBvTree = true;
 
-    unsigned char* data = nullptr;
-    int dataSize = 0;
-    if (!dtCreateNavMeshData(&params, &data, &dataSize)) {
-        return Result<bool>::Failure(StepFailed("tile data", tx, ty));
+    if (!dtCreateNavMeshData(&params, &task.data, &task.dataSize)) {
+        task.data = nullptr;
+        return StepFailed("tile data", tx, ty);
     }
 
-    const dtStatus added = mesh.addTile(data, dataSize, DT_TILE_FREE_DATA, 0, nullptr);
-    if (dtStatusFailed(added)) {
-        dtFree(data);
-        return Result<bool>::Failure(StepFailed("add tile", tx, ty));
-    }
+    return ErrorCode::None;
+}
 
-    return Result<bool>::Success(true);
+Result<NavMesh> RejectBounds(const char* reason) noexcept {
+    Log::Warning(navigation::LogNavigation, "Navmesh build rejected: {Reason}",
+                 StringView(reason, strlen(reason)));
+    return BuildFailure(ErrorCode::InvalidArgument);
 }
 
 } // namespace
 
-Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, const Box<double>& bounds,
+Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Box<double>> bounds,
                                       const NavAgentSettings& agent,
-                                      const NavMeshGenerationSettings& generation) noexcept {
+                                      const NavMeshGenerationSettings& generation,
+                                      WorkerScheduler* scheduler) noexcept {
     navigation::EnsureRecastRuntime();
     if (!NavAgentSettings::Validate(agent) || !NavMeshGenerationSettings::Validate(generation)) {
         Log::Warning(navigation::LogNavigation,
@@ -446,10 +687,20 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, const Box<dou
         return BuildFailure(ErrorCode::InvalidArgument);
     }
 
-    if (!bounds.IsValid()) {
-        Log::Warning(navigation::LogNavigation,
-                     "Navmesh build rejected: the bounds are empty or not finite");
-        return BuildFailure(ErrorCode::InvalidArgument);
+    if (bounds.IsEmpty()) {
+        return RejectBounds("no build bounds were given");
+    }
+
+    Box<double> united = bounds[0];
+    for (const Box<double>& box : bounds) {
+        if (!box.IsValid()) {
+            return RejectBounds("a build bounds box is empty or not finite");
+        }
+
+        united.min = Vec3d(math::Min(united.min.x, box.min.x), math::Min(united.min.y, box.min.y),
+                           math::Min(united.min.z, box.min.z));
+        united.max = Vec3d(math::Max(united.max.x, box.max.x), math::Max(united.max.y, box.max.y),
+                           math::Max(united.max.z, box.max.z));
     }
 
     NavBuildPlan plan;
@@ -458,8 +709,8 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, const Box<dou
     }
 
     // 높이 범위가 span 높이 한도를 넘으면 위쪽 형상이 소리 없이 잘리므로 거부한다(UE는 span 높이를
-    // 29 bit로 넓혀 쓴다 — upstream은 13 bit).
-    const double heightVoxels = (bounds.max.z - bounds.min.z) / generation.cellHeight;
+    // 29 bit로 넓혀 쓴다 — upstream은 13 bit). 경계 여럿이면 합 상자의 높이다.
+    const double heightVoxels = (united.max.z - united.min.z) / generation.cellHeight;
     if (heightVoxels > NavMaxSpanHeight) {
         Log::Warning(navigation::LogNavigation,
                      "Navmesh build rejected: the bounds are {Voxels} cells high (limit {Limit})",
@@ -467,44 +718,95 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, const Box<dou
         return BuildFailure(ErrorCode::InvalidArgument);
     }
 
-    // 원점: 경계 중심을 tile 격자(X·Y)와 cell 높이(Z)에 맞춘 점(1.3절).
+    // 원점: 합 상자 중심을 tile 격자(X·Y)와 cell 높이(Z)에 맞춘 점(1.3절).
     const double tileWidth = static_cast<double>(plan.tileWidth);
     const double cellHeight = static_cast<double>(generation.cellHeight);
-    const Vec3d center = (bounds.min + bounds.max) * 0.5;
+    const Vec3d center = (united.min + united.max) * 0.5;
     const Vec3d origin(math::Floor(center.x / tileWidth + 0.5) * tileWidth,
                        math::Floor(center.y / tileWidth + 0.5) * tileWidth,
                        math::Floor(center.z / cellHeight + 0.5) * cellHeight);
+    plan.minHeight = static_cast<float>(united.min.z - origin.z);
+    plan.maxHeight = static_cast<float>(united.max.z - origin.z);
 
-    // 경계의 Recast 범위: x = −(X − ox), y = Z − oz, z = −(Y − oy).
-    const double minX = -(bounds.max.x - origin.x);
-    const double maxX = -(bounds.min.x - origin.x);
-    const double minZ = -(bounds.max.y - origin.y);
-    const double maxZ = -(bounds.min.y - origin.y);
-    plan.minHeight = static_cast<float>(bounds.min.z - origin.z);
-    plan.maxHeight = static_cast<float>(bounds.max.z - origin.z);
+    // 경계마다 넓힌 거르기 상자와 tile 범위다. tile 수는 경계마다 더한 값으로 한도를 본다.
     const double filterMargin =
         static_cast<double>(plan.config.walkableRadius) * static_cast<double>(plan.config.cs);
-    plan.boundsMin[0] = static_cast<float>(minX - filterMargin);
-    plan.boundsMin[1] = static_cast<float>(bounds.min.z - origin.z - filterMargin);
-    plan.boundsMin[2] = static_cast<float>(minZ - filterMargin);
-    plan.boundsMax[0] = static_cast<float>(maxX + filterMargin);
-    plan.boundsMax[1] = static_cast<float>(bounds.max.z - origin.z + filterMargin);
-    plan.boundsMax[2] = static_cast<float>(maxZ + filterMargin);
-    const double firstTileX = math::Floor(minX / tileWidth);
-    const double lastTileX = math::Floor(maxX / tileWidth);
-    const double firstTileY = math::Floor(minZ / tileWidth);
-    const double lastTileY = math::Floor(maxZ / tileWidth);
-    const double tileCount = (lastTileX - firstTileX + 1.0) * (lastTileY - firstTileY + 1.0);
-    if (!math::IsFinite(tileCount) || tileCount > static_cast<double>(NavMaxTiles)) {
+    if (!plan.filterBounds.TryReserve(bounds.Size() * NavFilterBoxFloats)) {
+        return BuildFailure(ErrorCode::OutOfMemory);
+    }
+
+    const double border =
+        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
+    double requestedTiles = 0.0;
+    for (const Box<double>& box : bounds) {
+        const NavBoundsTiles tiles = TilesOf(box, origin, tileWidth);
+        if (!TileRangeInLimits(tiles, tileWidth, border)) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh build rejected: a build bounds box reaches farther than "
+                         "{Limit} cm from the navmesh origin (float precision limit)",
+                         NavMaxRecastCoordinate);
+            return BuildFailure(ErrorCode::InvalidArgument);
+        }
+
+        const float filter[NavFilterBoxFloats] = {
+            static_cast<float>(tiles.minX - filterMargin),
+            static_cast<float>(box.min.z - origin.z - filterMargin),
+            static_cast<float>(tiles.minZ - filterMargin),
+            static_cast<float>(tiles.maxX + filterMargin),
+            static_cast<float>(box.max.z - origin.z + filterMargin),
+            static_cast<float>(tiles.maxZ + filterMargin)};
+        for (const float value : filter) {
+            (void)plan.filterBounds.TryPushBack(value);
+        }
+
+        requestedTiles += (tiles.lastX - tiles.firstX + 1.0) * (tiles.lastY - tiles.firstY + 1.0);
+    }
+
+    if (requestedTiles > static_cast<double>(NavMaxTiles)) {
         Log::Warning(navigation::LogNavigation,
                      "Navmesh build rejected: the bounds need {Tiles} tiles (limit {Limit})",
-                     tileCount, NavMaxTiles);
+                     requestedTiles, NavMaxTiles);
         return BuildFailure(ErrorCode::InvalidArgument);
     }
+
+    NavTileList tiles;
+    if (!tiles.tasks.TryReserve(static_cast<usize>(requestedTiles))) {
+        return BuildFailure(ErrorCode::OutOfMemory);
+    }
+
+    for (const Box<double>& box : bounds) {
+        const NavBoundsTiles range = TilesOf(box, origin, tileWidth);
+        for (int ty = static_cast<int>(range.firstY); ty <= static_cast<int>(range.lastY); ++ty) {
+            for (int tx = static_cast<int>(range.firstX); tx <= static_cast<int>(range.lastX);
+                 ++tx) {
+                NavTileTask task;
+                task.tx = tx;
+                task.ty = ty;
+                (void)tiles.tasks.TryPushBack(task);
+            }
+        }
+    }
+
+    // 겹친 경계가 함께 덮는 tile은 한 번만 짓는다.
+    algo::Sort(tiles.tasks.View(), [](const NavTileTask& a, const NavTileTask& b) noexcept {
+        return TileBefore(a, b);
+    });
+    usize unique = 0;
+    for (usize i = 0; i < tiles.tasks.Size(); ++i) {
+        if (unique == 0 || TileBefore(tiles.tasks[unique - 1], tiles.tasks[i])) {
+            tiles.tasks[unique++] = tiles.tasks[i];
+        }
+    }
+
+    (void)tiles.tasks.TryResize(unique);
 
     NavRecastInput input;
     if (Result<void> converted = ConvertInput(geometry, origin, input); !converted) {
         return BuildFailure(converted.Error());
+    }
+
+    if (Result<void> bucketed = BucketTriangles(plan, input, tiles); !bucketed) {
+        return BuildFailure(bucketed.Error());
     }
 
     auto state = UniquePtr<NavMesh::State>::TryMake(NavigationAllocator());
@@ -526,27 +828,56 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, const Box<dou
     memset(&meshParams, 0, sizeof(meshParams));
     meshParams.tileWidth = plan.tileWidth;
     meshParams.tileHeight = plan.tileWidth;
-    meshParams.maxTiles = static_cast<int>(tileCount);
+    meshParams.maxTiles = static_cast<int>(tiles.tasks.Size());
     meshParams.maxPolys = 1 << DT_POLY_BITS;
     if (dtStatusFailed(built.mesh->init(&meshParams))) {
         return BuildFailure(ErrorCode::OutOfMemory);
     }
 
-    navigation::RecastLogContext context;
-    Array<int> tileTriangles(NavigationAllocator());
-    Array<unsigned char> areas(NavigationAllocator());
-    for (int ty = static_cast<int>(firstTileY); ty <= static_cast<int>(lastTileY); ++ty) {
-        for (int tx = static_cast<int>(firstTileX); tx <= static_cast<int>(lastTileX); ++tx) {
-            Result<bool> tile = BuildTile(tx, ty, plan, input, agent, generation.partitioning,
-                                          context, tileTriangles, areas, *built.mesh);
-            if (!tile) {
-                return BuildFailure(tile.Error());
-            }
-
-            if (tile.Value()) {
-                ++built.tileCount;
+    // tile을 짓는다(scheduler가 있으면 worker와 함께 — batch마다 Recast 문맥·buffer). 첫 실패
+    // tile의 오류가 빌드 결과다(ParallelFor는 순차 실행에서 처음 만나는 실패를 돌려준다).
+    auto buildTiles = [&](usize begin, usize end) noexcept -> ErrorCode {
+        navigation::RecastLogContext context;
+        NavTileBuffers buffers;
+        for (usize i = begin; i < end; ++i) {
+            NavTileTask& task = tiles.tasks[i];
+            const Span<const uint32> numbers(tiles.triangles.Data() + task.firstTriangle,
+                                             task.triangleCount);
+            const ErrorCode error = BuildTile(task, plan, input, numbers, agent,
+                                              generation.partitioning, context, buffers);
+            if (error != ErrorCode::None) {
+                return error;
             }
         }
+
+        return ErrorCode::None;
+    };
+
+    if (scheduler != nullptr) {
+        if (Result<void> done =
+                ParallelFor(*scheduler, NavigationAllocator(), tiles.tasks.Size(), buildTiles);
+            !done) {
+            return BuildFailure(done.Error());
+        }
+    } else if (const ErrorCode error = buildTiles(0, tiles.tasks.Size());
+               error != ErrorCode::None) {
+        return BuildFailure(error);
+    }
+
+    // navmesh에 더하기는 부른 스레드에서 tile 순서대로 한다(결과가 scheduler 유무와 같다).
+    for (NavTileTask& task : tiles.tasks) {
+        if (task.data == nullptr) {
+            continue;
+        }
+
+        const dtStatus added =
+            built.mesh->addTile(task.data, task.dataSize, DT_TILE_FREE_DATA, 0, nullptr);
+        if (dtStatusFailed(added)) {
+            return BuildFailure(StepFailed("add tile", task.tx, task.ty));
+        }
+
+        task.data = nullptr;
+        ++built.tileCount;
     }
 
     // 게임 스레드 질의 context와 질의 버퍼(3.1절).
