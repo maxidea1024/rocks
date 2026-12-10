@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 2(2026-12-11 — ST6b1 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 3(2026-12-11 — ST6b2a 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -88,7 +88,9 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 단계 | 내용 | 검증 |
 |---|---|---|
 | ST6b1 | Inspector 모듈 골격, `InspectorTargets`·`InspectorBuilder`·`InspectorSource`(행 생성 — 단일 값 종류·struct·범주·고급·읽기 전용, 읽기·Multiple), `FieldHandle::Read`, 18장 `SetProperty`·끌기 제목 인자 | EditorTests |
-| ST6b2 | 값 칸 등록부와 기본 공장(bool·수·문자열·Name·Text·enum), `Set`·끌기, Inspector 패널(레벨 선택), 다시 읽기 | EditorTests, self-test·캡처 |
+| ST6b2a | `FieldHandle` 쓰기(`Set`·끌기 네 단계·`IsEditable`), `InspectorTargets.commands`(없으면 읽기 전용), 명령 header(읽은 revision)·결과 Warning·충돌 다시 읽기, 끌기 하나·대상 바꿈 취소, 18장 이름 함수 | EditorTests |
+| ST6b2b | 값 칸 등록부(`InspectorValueEditors`)와 기본 공장(bool·수·문자열·Name·Text·enum), `MakeValueElement` | EditorTests |
+| ST6b2c | `InspectorView`·Inspector 패널(레벨 선택), 다시 읽기(revision·선택 통지 — STD113) | EditorTests, self-test·캡처 |
 | ST6b3 | struct 사용자 정의(Vector·Rotator·Transform·Color), 컨테이너(배열·정적 배열·Set·Map·Optional·InstancedStruct)와 `EditContainer`, 참조 고르기(객체·에셋·클래스) | EditorTests, self-test |
 | ST6c1 | 편집 조건·`ShowIf`·`InlineToggle`, 범위·단위, 편집 위치 숨김, 검색·보기 설정 연결 | EditorTests |
 | ST6c2 | 기본값 다름·되돌리기(SP-RF9, `ResetToDefault`), Show Only Modified, 복사·붙여넣기(단일 값) | EditorTests, self-test |
@@ -101,3 +103,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 |---|---|---|
 | 1 | 2026-12-11 | 설계: 확인한 사실(UE `SDetailsView`·`IPropertyHandle`·Transaction 제목·기본값·사용자 정의 등록·`SActorDetails`, Rocks 격자·편집 명령·경로·편집 메타·기본값·선택), STD107–STD118, 구조·세부·시험·선행 SP-RF9·한계, 단계 ST6b1–ST6e |
 | 2 | 2026-12-11 | ST6b1 구현 기록(29.4절 10·11항): 선언 순서는 기반 변경 `TypeEditorMeta::fieldOrder`(EditorMetadata 개정 16)로, 빈 범주는 선언 타입 표시 이름, `FlattenStruct` 멤버 범주, 읽기 실패 Warning 묶음, 값 칸·컨테이너 행은 ST6b2·ST6b3 |
+| 3 | 2026-12-11 | ST6b2를 ST6b2a(쓰기)·ST6b2b(값 칸 공장)·ST6b2c(보기·패널·다시 읽기)로 나눔. ST6b2a: 쓰기 오류(NotFound·Unsupported·PermissionDenied·Busy·WrongContext)와 명령 결과는 성공 안의 `CommandResult`, Rejected 말고는 쓴 뒤 다시 읽기, 끌기 갱신은 그 행만 다시 읽기 |

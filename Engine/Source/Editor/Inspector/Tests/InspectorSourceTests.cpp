@@ -1,17 +1,6 @@
-#include "../Private/InspectorSource.h"
+#include "InspectorTestFixture.h"
 
-#include <Core/Memory/SystemAllocator.h>
-#include <Core/Memory/UniquePtr.h>
-#include <EditorBackend/WorldEditing/WorldDocument.h>
-#include <Object/ModuleRegistration.h>
-#include <Object/TypeRegistry.h>
-#include <TestSupport/Test.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
-#include <World/Actor.generated.h>
-#include <World/Component.generated.h>
-#include <World/World.h>
-#include <WorldTestFixtures/InspectorFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // Inspector 원본 시험이다(Docs/Design/RocksStrata 29.5절 ST6b1 — 창 없이 행·읽기): 노출만 행,
 // 범주 순서(PrioritizeCategories)·묶음·숨김 범주·고급·DisplayOnly·ReadOnly(setter 없음) 읽기
@@ -27,103 +16,13 @@ namespace inspector_source_tests_file {
 using editor::FieldHandle;
 using editor::InspectorSource;
 using editor::InspectorValueState;
-using editor::WorldDocument;
+using inspector_test_fixture::Describe;
+using inspector_test_fixture::Fixture;
+using inspector_test_fixture::FrameSeconds;
 using world_fixture::InspectorProbeChildComponent;
 using world_fixture::InspectorProbeComponent;
 
 namespace {
-
-constexpr double FrameSeconds = 1.0 / 60.0;
-
-class InspectorActor final : public Actor {
-    ROCKS_NATIVE_TYPE(InspectorActor, Actor, 0x5d0f2a7c94e13b68ull, 0xb2c6e41f08a97d35ull)
-
-public:
-    explicit InspectorActor(Allocator& allocator) noexcept : Actor(allocator) {
-    }
-};
-
-// 편집 World 하나와 그 문서다(소멸: 문서 → World → 등록).
-struct Fixture {
-    Fixture() noexcept : types(allocator), modules(types, allocator) {
-        registered = RegisterWorldTypes(modules).IsOk() &&
-                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
-        auto token = RegisterNativeClass<InspectorActor>(types);
-        registered = registered && token.IsOk();
-        if (token) {
-            actorToken = token.Value();
-            hasToken = true;
-        }
-
-        WorldDesc desc;
-        desc.name = "InspectorSource";
-        desc.context = {0x494e5350ull, 1};
-        desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.kind = WorldKind::Editor;
-        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
-        if (!created) {
-            return;
-        }
-
-        world = Move(created.Value());
-        auto made = UniquePtr<WorldDocument>::TryMake(allocator, allocator, *world);
-        if (made) {
-            document = Move(made.Value());
-        }
-    }
-
-    ~Fixture() {
-        document.Reset();
-        world.Reset();
-        if (hasToken) {
-            CHECK(types.Unregister(actorToken).IsOk());
-        }
-
-        CHECK(modules.Unregister().IsOk());
-    }
-
-    bool Start() noexcept {
-        return registered && world && document && world->Initialize().IsOk() &&
-               document->Start().IsOk();
-    }
-
-    template <class T>
-    ObjectHandle MakeProbe() noexcept {
-        auto actor = world->SpawnActor<InspectorActor>();
-        if (!actor) {
-            return {};
-        }
-
-        lastActor = actor.Value();
-        auto added = world->AddComponent<T>(actor.Value());
-        return added ? added.Value() : ObjectHandle{};
-    }
-
-    template <class Body>
-    void WithProbe(ObjectHandle probe, Body&& body) noexcept {
-        (void)world->With<InspectorProbeComponent>(probe,
-                                                   [&](InspectorProbeComponent& value) noexcept {
-                                                       body(value);
-                                                       return Result<void>::Success();
-                                                   });
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    ModuleRegistration modules;
-    TypeRegistrationToken actorToken;
-    bool hasToken = false;
-    bool registered = false;
-    UniquePtr<World> world;
-    UniquePtr<WorldDocument> document;
-    ObjectHandle lastActor{};
-};
-
-ui::PropertyGridItem Describe(const InspectorSource& source, uint64 key) noexcept {
-    ui::PropertyGridItem item;
-    CHECK(source.Describe(key, item));
-    return item;
-}
 
 // parent(0이면 루트)의 자식 표시 이름을 차례로 이어 붙인다("a,b,c").
 void ChildNames(const InspectorSource& source, uint64 parent, String& out) noexcept {
@@ -175,7 +74,7 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
 
     InspectorSource source(fixture.allocator);
     const ObjectHandle targets[] = {probe};
-    REQUIRE(source.SetTargets({.document = fixture.document.Get(), .objects = targets}).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
     CHECK(source.HasBaseType());
     CHECK(source.BaseType() == GeneratedType<InspectorProbeComponent>::Id());
 
@@ -245,7 +144,7 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
 
     // 다시 지어도 같은 자리는 같은 키다(펼침이 이어진다 — 29.4절 2).
     const uint64 brightness = source.ChildKey(rendering, 0);
-    REQUIRE(source.SetTargets({.document = fixture.document.Get(), .objects = targets}).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
     CHECK(source.FindKey("InspectorProbeComponent/Rendering/brightness") == brightness);
     CHECK(RootNamed(source, "Rendering") == rendering);
 }
@@ -261,14 +160,14 @@ TEST(InspectorSource_CommonBaseAndTargetFilter) {
     InspectorSource source(fixture.allocator);
     // 자식만이면 자식 타입이 기준이고 파생 범주가 보인다.
     const ObjectHandle childOnly[] = {child};
-    REQUIRE(source.SetTargets({.document = fixture.document.Get(), .objects = childOnly}).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(childOnly)).IsOk());
     CHECK(source.BaseType() == GeneratedType<InspectorProbeChildComponent>::Id());
     CHECK(RootNamed(source, "Child") != 0);
     CHECK(source.FindKey("InspectorProbeChildComponent/Child/extra") != 0);
 
     // 자식·부모(그리고 중복·null)면 기준은 공통 조상(부모)이고 파생 필드는 없다.
     const ObjectHandle mixed[] = {child, parent, child, ObjectHandle{}};
-    REQUIRE(source.SetTargets({.document = fixture.document.Get(), .objects = mixed}).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(mixed)).IsOk());
     CHECK(source.Targets().Size() == 2u);
     CHECK(source.Targets()[0] == child);
     CHECK(source.Targets()[1] == parent);
@@ -281,7 +180,7 @@ TEST(InspectorSource_CommonBaseAndTargetFilter) {
     CHECK(source.RootCount() == 0u);
     CHECK(!source.HasBaseType());
     const ObjectHandle none[] = {ObjectHandle{}};
-    REQUIRE(source.SetTargets({.document = fixture.document.Get(), .objects = none}).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(none)).IsOk());
     CHECK(source.RootCount() == 0u);
     CHECK(source.Targets().IsEmpty());
 }
@@ -304,7 +203,7 @@ TEST(InspectorSource_ReadsSingleAndMultipleValues) {
 
     InspectorSource source(fixture.allocator);
     const ObjectHandle one[] = {first};
-    REQUIRE(source.SetTargets({.document = fixture.document.Get(), .objects = one}).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
     const uint64 speed = source.FindKey("InspectorProbeComponent/Behavior/speed");
     REQUIRE(speed != 0);
     FieldValue value(fixture.allocator);
@@ -320,7 +219,7 @@ TEST(InspectorSource_ReadsSingleAndMultipleValues) {
 
     // 두 대상: speed는 다르고(Multiple — 값은 첫 대상) range.low는 같다.
     const ObjectHandle both[] = {first, second};
-    REQUIRE(source.SetTargets({.document = fixture.document.Get(), .objects = both}).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(both)).IsOk());
     CHECK(Describe(source, speed).undetermined);
     read = source.Handle(speed).Read(value);
     REQUIRE(read.IsOk());
@@ -362,7 +261,7 @@ TEST(InspectorSource_DestroyedTargetRowIsReadOnly) {
 
     InspectorSource source(fixture.allocator);
     const ObjectHandle both[] = {first, second};
-    REQUIRE(source.SetTargets({.document = fixture.document.Get(), .objects = both}).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(both)).IsOk());
     const uint64 speed = source.FindKey("InspectorProbeComponent/Behavior/speed");
     REQUIRE(speed != 0);
     CHECK(!Describe(source, speed).readOnly);
@@ -374,9 +273,10 @@ TEST(InspectorSource_DestroyedTargetRowIsReadOnly) {
     CHECK(Describe(source, speed).readOnly);
     FieldValue value(fixture.allocator);
     CHECK(!source.Handle(speed).Read(value).IsOk());
+    CHECK(source.Handle(speed).Set(value).Error() == ErrorCode::PermissionDenied);
 
     // 다시 고르면 파괴된 대상은 빠지고 읽기 전용이 풀린다.
-    REQUIRE(source.SetTargets({.document = fixture.document.Get(), .objects = both}).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(both)).IsOk());
     CHECK(source.Targets().Size() == 1u);
     CHECK(!Describe(source, source.FindKey("InspectorProbeComponent/Behavior/speed")).readOnly);
 }
