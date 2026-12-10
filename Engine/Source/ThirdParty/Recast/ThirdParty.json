@@ -42,11 +42,13 @@
     "recastnavigation-1.6.0/Recast/Include"
   ],
   "defines": [
-    "DT_POLYREF64"
+    "DT_POLYREF64",
+    "DT_VIRTUAL_QUERYFILTER"
   ],
   "platformDefines": {},
   "consumerDefines": [
-    "DT_POLYREF64"
+    "DT_POLYREF64",
+    "DT_VIRTUAL_QUERYFILTER"
   ],
   "adapterHeaders": [
     "recastnavigation-1.6.0/Detour/Include/DetourAlloc.h",
@@ -69,7 +71,7 @@
     "Detour/Include/DetourMath.h": "f8c4e9d51a526ec5c38c01e48a035e50c6acaa1d0dd69ffa66209cb092d4cac7",
     "Detour/Include/DetourNavMesh.h": "09e9bf590eea65048eb4646f5561023e2894d53cb774a869f175d17e96a735cb",
     "Detour/Include/DetourNavMeshBuilder.h": "39fde320de4931e85949215ca9395e1027980572afe4962dfbc7d02804131798",
-    "Detour/Include/DetourNavMeshQuery.h": "a355fe32c2d34bdc1b6ca889762cb473fdf53fd9e7342947fdbd049b06543413",
+    "Detour/Include/DetourNavMeshQuery.h": "f9103200f1f3f8e40478485c15b056e8ca85ff152796098bd70c439ea02d139b",
     "Detour/Include/DetourNode.h": "7c295c61f09dff0de42bdcc873a5d698d687bb2052aca8b293425c0ef0444a9e",
     "Detour/Include/DetourStatus.h": "7255e33173c4bdb26f4224514d098fdc5c31e19cd80263a4e56475627602ade9",
     "Detour/Source/DetourAlloc.cpp": "ddf4d9857e9e1714daa9dd9b687ac8139085cc602359db0dba4f1dedbedc69c1",
@@ -77,7 +79,7 @@
     "Detour/Source/DetourCommon.cpp": "c28eb2d5fd251e1b2e24a7c03a679ff82684e51a0ce95db3cf457fda60362008",
     "Detour/Source/DetourNavMesh.cpp": "39e19ac8f42e94804fa9c7b3feb146aa282f231cec7197f636818c277afd1cf5",
     "Detour/Source/DetourNavMeshBuilder.cpp": "bbe5adf461cae282291e498db50550eb3a12706e352dd83021165d38950119f3",
-    "Detour/Source/DetourNavMeshQuery.cpp": "f3a654ab2d76e0857f45086bf531d473a7ac87628aba07c5448099360be4fb35",
+    "Detour/Source/DetourNavMeshQuery.cpp": "0a571a3cd99d841b9e2e6e94dd550aa7fe399ca7789631dac0274f9c5287d60b",
     "Detour/Source/DetourNode.cpp": "067ffb9a81f7315f2253ff217263acb1c01590d130e01d4de4500308d756132b",
     "License.txt": "ffad87821cce7cfd3be00b63ffadd01b04e83a4c6a0bcc68f06362ffd42d705e",
     "Recast/Include/Recast.h": "dea734c3ae3b0f436c7734ea2c911e2f5d9e333243d541204b9181d054cf90d2",
@@ -99,6 +101,7 @@
   "notes": [
     "Navigation mesh generation (Recast) and queries (Detour) for the Navigation module (Docs/Design/Navigation, CR30, stage NV1). Upstream recastnavigation is used instead of the Unreal Engine fork (decision ND1); Rocks <-> Recast coordinate conversion (Recast = (-X, Z, -Y), origin relative float) happens only in the Navigation module.",
     "DT_POLYREF64 (64 bit dtPolyRef: salt 16, tile 28, poly 20 bits, as in Unreal Engine) changes dtPolyRef and dtTileRef, so the library and every consumer translation unit get the same definition.",
+    "DT_VIRTUAL_QUERYFILTER makes dtQueryFilter::passFilter and getCost virtual (upstream extension point); the Navigation module derives its query filter from it for area entering costs and excluded areas (Docs/Design/Navigation decision ND10). It changes the dtQueryFilter layout, so the library and every consumer get the same definition; the Navigation private filter header fails to compile without it.",
     "Global state: rcAllocSetCustom, dtAllocSetCustom, rcAssertFailSetCustom and dtAssertFailSetCustom set process wide function pointers; the Navigation module sets them once, before its first build (allocation through the Core LibraryHeap, assertion failures are fatal).",
     "Assertions use the upstream rcAssert/dtAssert (the CRT assert unless a custom handler is set); RC_DISABLE_ASSERTS and DT_DISABLE_ASSERTS are not defined."
   ],
@@ -107,7 +110,7 @@
     {
       "file": "Detour/Include/DetourNavMeshQuery.h",
       "upstreamSha256": "7fec77b2d0f0ed8d588fb271a01da41943d4cd9b33d0809e761083950e2d625d",
-      "reason": "Add a dtNavMeshQuery::findPath overload with a heuristic scale and a cost limit (upstream fixes the heuristic scale at H_SCALE 0.999 and has no cost limit; Unreal Engine HeuristicScale and CostLimit, Docs/Design/Navigation decision ND4)."
+      "reason": "Add a dtNavMeshQuery::findPath overload with a heuristic scale, a cost limit and an accumulated path cost output (upstream fixes the heuristic scale at H_SCALE 0.999 and has no cost limit or path cost; Unreal Engine HeuristicScale, CostLimit and FNavMeshPath cost, Docs/Design/Navigation decisions ND4 and ND10)."
     },
     {
       "file": "Detour/Source/DetourNavMesh.cpp",
@@ -117,7 +120,7 @@
     {
       "file": "Detour/Source/DetourNavMeshQuery.cpp",
       "upstreamSha256": "fb3f040b35633ad01dfec2a18e1dd1433b10ede69780dddf65bd0a016af0183b",
-      "reason": "Implement the findPath overload with a heuristic scale and a cost limit (a node whose total exceeds the limit is not expanded); the upstream entry point forwards with H_SCALE and FLT_MAX. findPath accepts endRef 0 and then searches toward the unprojected end position, returning the path to the polygon nearest to it as a partial result (Unreal Engine requireNavigableEndLocation false, Docs/Design/Navigation decision ND4 and section 3.2)."
+      "reason": "Implement the findPath overload with a heuristic scale and a cost limit (a node whose total exceeds the limit is not expanded); the upstream entry point forwards with H_SCALE and FLT_MAX. findPath accepts endRef 0 and then searches toward the unprojected end position, returning the path to the polygon nearest to it as a partial result (Unreal Engine requireNavigableEndLocation false, Docs/Design/Navigation decision ND4 and section 3.2). The overload writes the accumulated cost of the end node (the nearest node of a partial path, 0 when startRef equals endRef) to pathCost (decision ND10)."
     }
   ]
 }

@@ -1417,6 +1417,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavFilterArea::area",
+      "id": "ec694753a04f4dbcb4fb74adceefb3ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::enteringCostOverride",
+      "id": "7306b244dcdc4edf81a788c4e85e310e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::excluded",
+      "id": "568b36ed72b24c6c936c112efbe8abb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::overrideEnteringCost",
+      "id": "195d7e57e3e948d08360005411ed3c7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::overrideTravelCost",
+      "id": "40005c6e2ca34193a0efaa21c1f15355",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::travelCostOverride",
+      "id": "b09bcbf08fb24459846e3f4ddb0e2ac6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavMovementComponent::navMovementProperties_",
       "id": "9b5a223d42cd4c41a5f113973f62ee2c",
       "aliases": [],
@@ -1454,6 +1496,27 @@
       "kind": "field",
       "name": "rocks::NavMovementProperties::useFixedBrakingDistanceForPaths",
       "id": "ab999407549c4737b9509a0d24404b00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavQueryFilter::areas",
+      "id": "2e8b4bfa12de42d3887890f3b77eea24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavQueryFilter::excludeFlags",
+      "id": "7f059d213474461c972a89e21edeefac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavQueryFilter::includeFlags",
+      "id": "a9355e98e6104624b68fd69a0be6b1c0",
       "aliases": [],
       "retired": false
     },
@@ -4322,6 +4385,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::NavFilterArea",
+      "id": "7e5edd6783464b2d8ef0de08977db2ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::NavMovementComponent",
       "id": "70b6ae535639485aa8c2572355086330",
       "aliases": [],
@@ -4331,6 +4401,13 @@
       "kind": "type",
       "name": "rocks::NavMovementProperties",
       "id": "2dd3c4ddc60d4876b45e3690b1145f0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavQueryFilter",
+      "id": "53c120fcb420473a8639b54e61d548ca",
       "aliases": [],
       "retired": false
     },

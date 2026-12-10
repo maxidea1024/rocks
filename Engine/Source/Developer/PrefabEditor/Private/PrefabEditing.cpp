@@ -1,6 +1,7 @@
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabArchetypeCache.h>
@@ -495,6 +496,53 @@ Result<void> CheckNestedShear(World& world, Span<const PrefabPlacement> placemen
     return Result<void>::Success();
 }
 
+// 번호 있는 추가 Actor actor(NodeGuid node, 중첩 instance)의 선언 subobject 중 수집 번호가 없는
+// 것을 표에 더한다(15.29.11절 — 펼치기가 그 subobject를 PrefabSubobjectNodeGuid(node, id) 노드로
+// 만든다). subobject 이름은 소유 필드의 실효 이름(도구 이름, 없으면 C++ 이름)이다(수집·graph와 같은
+// 판정).
+Result<void> AddAddedSubobjectTargets(World& world, const TypeSchema& schema, ObjectHandle actor,
+                                      const Guid& instance, const Guid& node,
+                                      const HashSet<ObjectHandle>& numbered,
+                                      PrefabNestedTargets& targets) noexcept {
+    const ObjectRegistry& objects = world.Objects();
+    for (const SubobjectSchema& declared : schema.subobjects) {
+        const FieldSchema* field = nullptr;
+        for (const FieldSchema& candidate : schema.fields) {
+            if (candidate.id == declared.id) {
+                field = &candidate;
+                break;
+            }
+        }
+
+        if (field == nullptr) {
+            continue;
+        }
+
+        const Span<const char> name = field->toolName.IsEmpty() ? field->name : field->toolName;
+        auto child = objects.FindChild(world.Access(), actor, StringView(name.Data(), name.Size()));
+        if (!child) {
+            if (child.Error() == ErrorCode::NotFound) {
+                continue;
+            }
+
+            return Result<void>::Failure(child.Error());
+        }
+
+        if (numbered.Contains(child.Value())) {
+            continue;
+        }
+
+        const Guid path[] = {instance};
+        if (auto added = targets.AddObject(child.Value(), Span<const Guid>(path, 1),
+                                           PrefabSubobjectNodeGuid(node, declared.id));
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 수집 번호 대응으로 중첩 대상 표를 만든다(15.29.3절 4): handle → 번호 a → 수집 집합
 // addresses[a - 1] → 표 주소 [N] + instancePath·node. Actor면 entityGuid 필드 값을 Entity 집합에
 // 넣는다(spawn 다시 매기기 규칙의 값과 같아야 한다 — 다르면 계약 위반).
@@ -503,6 +551,16 @@ Result<void> BuildNestedTargets(Allocator& allocator, World& world,
                                 Span<const NestedNumber> numbers, AssetId asset,
                                 PrefabNestedTargets& targets, AssetDiagnostic* failure) noexcept {
     ObjectRegistry& objects = world.Objects();
+    // 번호 있는 객체 전부다(추가 Actor의 선언 subobject 중 수집이 따로 번호를 준 것은 그 번호로
+    // 표에 들어간다).
+    HashSet<ObjectHandle> numbered(allocator);
+    for (const NestedNumber& entry : numbers) {
+        if (!numbered.Add(entry.handle)) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                        asset);
+        }
+    }
+
     Array<Guid> path(allocator);
     for (const NestedNumber& entry : numbers) {
         const PrefabPlacement& placement = placements[entry.instance];
@@ -555,7 +613,7 @@ Result<void> BuildNestedTargets(Allocator& allocator, World& world,
         const Guid expected = DerivePrefabEntityId(
             placement.instanceGuid,
             DerivePrefabAddressEntity(address.instancePath.View(), address.node));
-        const usize archetypeNodes = addresses.Size() - placement.overrides.added.Size();
+        const uint32 archetypeNodes = placement.overrides.archetypeNodes;
         if (!(entity == expected) && entry.number <= archetypeNodes) {
             Log::Error(LogPrefabEditing,
                        "Prefab {Prefab} nested instance {Instance} actor has entity {Entity}, "
@@ -566,6 +624,16 @@ Result<void> BuildNestedTargets(Allocator& allocator, World& world,
 
         if (auto added = targets.AddEntity(expected); !added) {
             return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, added.Error(), asset);
+        }
+
+        if (entry.number > archetypeNodes) {
+            if (auto declared = AddAddedSubobjectTargets(world, type.Value().Schema(), entry.handle,
+                                                         placement.instanceGuid, address.node,
+                                                         numbered, targets);
+                !declared) {
+                return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, declared.Error(),
+                                            asset);
+            }
         }
     }
 
@@ -770,6 +838,20 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
                                         targets, failure);
         !built) {
         return Result<Out>::Failure(built.Error());
+    }
+
+    // 본문 root가 중첩 인스턴스의 노드(원형 Actor·세션 추가 Actor)면 같은 Actor가 본문과 중첩에
+    // 이중으로 저장된다(원형 Actor면 펼친 원형에서 주소 Entity가 겹쳐 해석이 실패한다
+    // — 15.29.11절). World Actor의 Inner는 소유 Actor를 따르므로 root만 본다.
+    for (const ObjectHandle root : input.roots) {
+        if (targets.Find(root) != nullptr) {
+            Log::Error(LogPrefabEditing,
+                       "Prefab {Prefab} root actor also belongs to a nested prefab instance; a "
+                       "body actor cannot be a node of a nested instance",
+                       asset.value);
+            return PrefabEditFail<Out>(failure, AssetDiagnosticCode::PrefabUnsaveableNode,
+                                       ErrorCode::InvalidArgument, asset);
+        }
     }
 
     const PrefabNestedTargets* nestedTargets = targets.IsEmpty() ? nullptr : &targets;

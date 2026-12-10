@@ -832,6 +832,7 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
     built.agent = agent;
     built.generation = generation;
     built.areas = areas;
+    built.filter.Reset(areas);
     built.version = 1;
     built.mesh = dtAllocNavMesh();
     if (built.mesh == nullptr) {

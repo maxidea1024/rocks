@@ -242,7 +242,9 @@ TEST(Navigation_MultiTileFloorPath) {
     CHECK((path.path.points[0].flags & NavPathPointStart) != 0);
     CHECK(math::Abs(last.location.x - end.x) < 1.0 && math::Abs(last.location.y - end.y) < 1.0);
     CHECK(path.path.Length() > 6000.0);
-    CHECK(math::Abs(path.path.cost - path.path.Length()) < 1.0);
+    // 비용은 A* 누적 비용(다각형 변 위 node 사이 거리 × area 비용 1)이라 꺾이는 점 길이 이상이다.
+    CHECK(path.path.cost >= path.path.Length() - 1.0);
+    CHECK(path.path.cost < path.path.Length() * 1.2);
     CHECK(path.path.navMeshVersion == 1u);
 }
 

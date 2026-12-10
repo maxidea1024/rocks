@@ -80,12 +80,15 @@ public:
     NavPathResult FindPath(const NavPathQuery& query,
                            const NavAgentProperties& agent = {}) noexcept override;
     Result<NavLocation> ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent = {},
-                                     const NavAgentProperties& agent = {}) noexcept override;
+                                     const NavAgentProperties& agent = {},
+                                     const NavQueryFilter* filter = nullptr) noexcept override;
     NavRaycastResult Raycast(const Vec3d& start, const Vec3d& end,
-                             const NavAgentProperties& agent = {}) noexcept override;
+                             const NavAgentProperties& agent = {},
+                             const NavQueryFilter* filter = nullptr) noexcept override;
     Result<NavLocation>
     RandomReachablePointInRadius(const Vec3d& origin, double radius, RandomStream& random,
-                                 const NavAgentProperties& agent = {}) noexcept override;
+                                 const NavAgentProperties& agent = {},
+                                 const NavQueryFilter* filter = nullptr) noexcept override;
     void OnNavigationGeometryChanged(PrimitiveComponent& primitive) noexcept override;
 
 private:
