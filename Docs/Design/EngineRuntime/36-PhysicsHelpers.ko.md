@@ -18,7 +18,7 @@ UE 기준은 5.8.4다. 경로 약어: `PT` = `Engine/Source/Runtime/Engine/Priva
 | CM14b3 | 끊김 임계·`constraintBroken` 이벤트·물리 끊김 `IsBroken`·`GetConstraintForce`(36.7절) | 물리 PH8d(끊김·통지·힘 읽기) |
 | CM14c1 | `PhysicalAnimationComponent`(WorldIntegration — 36.11절) 중 pose가 필요 없는 몫: 데이터, Tick 설정·선행, 연결·해제·재등록, Apply 셋·사본 전 대기(ERD120), `UpdatePhysicsEngine`, `SetMotorStrength` drive 값, `SetStrengthMultiplier`, 물리 상태 생성·파괴 통지, `GetBodyTargetTransform` | CM7(끝), 물리 PH9a·PH9b·PH9c·PH9d1(body 질의·생성·파괴 통지) |
 | CM14c2 | 36.11절 나머지: instance 생성(anchor·constraint), 목표 두 갈래, Tick 목표 옮기기, 순간이동 통지, Jolt 끌림 확인 | CM14c1, 물리 PH9d2(`AnimationLocalPose`·`AnimationComponentPose`·`physicsTeleported` 이벤트 — [PhysicsModule 9장](../PhysicsModule/09-Ragdoll.ko.md) 9.6절) |
-| CM14d | 뼈 이름 인자: `PhysicsHandleComponent` 잡기(36.10절 차이 4항)·`PhysicsConstraintComponent` 대상 뼈(36.8절 11항) | 물리 PH9d(`GetBodyHandle(bone)`) |
+| CM14d | 뼈 이름 인자: `PhysicsHandleComponent` 잡기(36.10절)·`PhysicsConstraintComponent` 대상 뼈 `constraintBone1/2`(36.7절, 36.8절 11항) | 물리 PH9d(`GetBodyHandle(bone)`) |
 
 세 컴포넌트는 `World/Physics/`(UE `PhysicsEngine` 폴더에 대응)에 둔다. UE의 `APhysicsThruster`·`ARadialForceActor`(컴포넌트 하나를 root로 둔 편의 Actor)는 들이지 않는다(36.6절).
 
@@ -70,19 +70,20 @@ UE `UPhysicsConstraintComponent`(`PC` = `Engine/Source/Runtime/Engine/Private/Ph
 
 **데이터(편집, `World/Physics/PhysicsConstraintComponent.h`)**
 - `constraintActor1`·`constraintActor2`(`WeakObjectRef<Actor>`), `componentName1`·`componentName2`(`Name`): 묶을 대상(UE `ConstraintActor1/2`·`ComponentName1/2`). 1이 자식(UE body 1), 2가 부모(UE body 2)다.
+- `constraintBone1`·`constraintBone2`(`Name`, CM14d): 대상이 skeletal 메시일 때 묶을 뼈다(UE `ConstraintInstance.ConstraintBone1/2`). None이면 루트 body다. 다른 Primitive는 이름을 보지 않는다(UE `UPrimitiveComponent::GetBodyInstance`가 BoneName을 보지 않는 것과 같다).
 - `constraintLimits`(`ConstraintLimits` — 물리 8.1절 값 형식, 리플렉션 struct): 선형 X·Y·Z·각 Swing1·Swing2·Twist의 Free·Limited·Locked, 한계, soft limit. 기본값은 UE와 같다(선형 Locked, 각 Free 45°).
 - `constraintDrives`(`ConstraintDrives` — 물리 8.1·8.4절, 리플렉션 struct, CM14b2): 선형 X·Y·Z·twist·swing·slerp drive(stiffness·damping·maxForce·위치·속도 표지), 목표 위치·속도·자세(`Rotator`)·각속도(rev/s), 각 drive 방식(Slerp·TwistAndSwing), 가속도 방식 둘. 기본값은 UE(모든 drive 꺼짐, stiffness 50·damping 1, 가속도 방식, Slerp — UE `FConstraintProfileProperties`의 `LinearDrive`·`AngularDrive`)다. 생성 때 `PhysicsConstraintDesc::drives`로 넘긴다.
 - `constraintBreak`(`ConstraintBreakSettings` — 물리 8.1·8.5절, 리플렉션 struct, CM14b3): 선형·각 끊김 표지와 문턱(kg·cm/s²·kg·cm²/s²). 기본값은 UE(둘 다 꺼짐, 300·500 — `CI:185–187`)다. 생성 때 `PhysicsConstraintDesc::breaking`으로 넘긴다.
 - `disableCollision`(거짓 — `CI:190`), `scaleLinearLimits`(참 — `CI:351`), `angularRotationOffset`(`Rotator`, 0 — `CI:350`).
 - 실행 상태(영속하지 않음): 대상 덮어쓰기 handle 둘(UE `OverrideComponent1/2` — `SetConstrainedComponents`가 둔다), constraint handle, 계산한 frame 둘, 스스로 끊음 표지(UE `bIsBrokenLocal`), 물리 끊김 표지(CM14b3), 대상 body의 물리 상태 구독 둘.
 
-**대상 해석**(UE `GetComponentInternal` — `PC:50–150`): 덮어쓰기 handle이 살아 있으면 그것이다. 아니면 Actor·이름이 둘 다 비면 월드(null)다. Actor가 비고 이름만 있으면 소유 Actor를 쓴다. 이름이 비면 그 Actor의 root가 Primitive일 때 root다. 이름이 있으면 그 Actor 컴포넌트 가운데 이름이 같은 첫 것(UE FName 비교 — 대소문자 무시·번호 접미사, `NameTextEquals`)이 Primitive일 때 그것이다. 해석한 컴포넌트의 body는 `PhysicsBody()`(weld된 컴포넌트는 weld 루트 body — UE `GetBodyInstance(bGetWelded)`)다.
+**대상 해석**(UE `GetComponentInternal` — `PC:50–150`): 덮어쓰기 handle이 살아 있으면 그것이다. 아니면 Actor·이름이 둘 다 비면 월드(null)다. Actor가 비고 이름만 있으면 소유 Actor를 쓴다. 이름이 비면 그 Actor의 root가 Primitive일 때 root다. 이름이 있으면 그 Actor 컴포넌트 가운데 이름이 같은 첫 것(UE FName 비교 — 대소문자 무시·번호 접미사, `NameTextEquals`)이 Primitive일 때 그것이다. 해석한 컴포넌트의 body는 `GetBodyHandle(constraintBone)`(UE `GetBodyInstance(ConstraintBone)` — [물리 9.5절](../PhysicsModule/09-Ragdoll.ko.md) 8: skeletal은 그 뼈의 body·None이면 루트 body, 다른 Primitive는 이름과 상관없이 `PhysicsBody()`이고 weld된 컴포넌트는 weld 루트 body — UE `GetBodyInstance(bGetWelded)`)다.
 
 **frame**(UE `UpdateConstraintFrames` — `PC:605–646`): body 자세(물리 장면이 읽은 body 원점 위치·회전, scale 없음)의 역변환으로 자기 월드 위치를 옮긴 것이 frame 위치다. 자식 frame 축은 자기 월드 회전, 부모 frame 축은 자기 월드 회전 · `angularRotationOffset`이다. 대상이 월드면 그쪽 frame은 월드 공간 그대로다. scale은 frame에 넣지 않는다 — `scaleLinearLimits`면 `linearLimit`에 constraint scale(자기 월드 scale 성분 절댓값의 최솟값, UE `GetConstraintScale`)을 곱해 넘긴다(UE `bScaleLinearLimits`·`LastKnownScale` — 하한 없다). frame 위치는 실제 월드 위치라 UE가 Pos를 하한 0.01 scale로 나눴다 하한 없는 scale로 다시 곱하는 계산과 scale 0.01 이상에서 같다(36.8절 14항).
 
 **수명**
 - `OnAwake`(UE `InitializeComponent` — Spawn Transform은 그 전에 root에 쓴다, 17.3절)에 `InitComponentConstraint`: 있던 constraint를 지우고, 대상을 해석하고, frame을 계산하고, 대상 Primitive의 `componentPhysicsStateChanged`를 구독한 뒤 `CreateConstraint`한다. 둘 다 월드면 만들지 않는다(UE `Object1 || Object2`). 실패하면 원인 Warning이다.
-- 해석한 대상 컴포넌트에 아직 body가 없으면 만들지 않고 기다린다(UE는 그쪽을 월드에 묶는다 — 36.8절 9항).
+- 해석한 대상 컴포넌트에 아직 body가 없으면 만들지 않고 기다린다(UE는 그쪽을 월드에 묶는다 — 36.8절 9항). 뼈 이름이 있고 대상의 루트 body(`GetBodyHandle(None)`)는 있는데 그 뼈 body가 없으면(메시에 없는 뼈·body 없는 뼈) 원인 Warning을 내고(`InitComponentConstraint`까지 칸마다 한 번) 기다린다(36.8절 11항).
 - 대상의 물리 상태가 Destroyed면 constraint를 지우고, Created면(스스로 끊지 않았으면) 처음 계산한 frame으로 다시 만든다(UE `InitComponentConstraintWithoutUpdatingFrames` — UE는 원격 객체 이동 때만 한다, 36.8절 10항). 물리 장면은 body를 지우면 constraint를 떼어 두기만 하므로(물리 8.3절) 소유자가 다시 만든다.
 - `OnUnregister`(UE `OnUnregister`·`EndPlay`)에 `TermComponentConstraint`: constraint를 지우고 구독을 풀고 해석한 대상을 비운다(36.8절 13항 — 편집기 `OnRegister` 재초기화 없음).
 - weld·unweld는 물리 상태 통지를 내지 않으므로(UE와 같다 — `WeldToImplementation`은 `OnComponentPhysicsStateChanged`를 내지 않는다) 묶은 뒤 대상의 weld 상태가 바뀌면 constraint는 떨어진 채다(물리 8.3절 `attached` 거짓). 다시 묶으려면 `InitComponentConstraint`를 부른다. 두 칸이 같은 대상이면 한 번만 구독한다.
@@ -91,7 +92,7 @@ UE `UPhysicsConstraintComponent`(`PC` = `Engine/Source/Runtime/Engine/Private/Ph
 - constraint를 지우거나 끊어도(`Term`·`BreakConstraint`·컴포넌트 삭제) 잠든 body를 깨우지 않는다. UE도 joint 제거는 island 잠듦을 다시 보기만 하고 노드가 모두 잠들어 있으면 그대로 둔다(Chaos `FPBDIslandManager::RemoveConstraint`·`EnqueueIslandCheckSleep`). 풀린 body를 떨어뜨리려면 `WakeRigidBody`를 부른다.
 
 **API**(UE 이름 대응)
-- `SetConstrainedComponents(component1, component2)`: null이 아닌 쪽의 덮어쓰기 handle을 두고 다시 만든다(이름은 그대로 — 36.8절 12항). `GetConstrainedComponents`.
+- `SetConstrainedComponents(component1, bone1, component2, bone2)`: null이 아닌 쪽의 덮어쓰기 handle과 뼈 이름(UE `ConstraintBone1/2`)을 두고 다시 만든다(컴포넌트 이름은 그대로 — 36.8절 12항). `GetConstrainedComponents(component1, bone1, component2, bone2)`는 해석한 대상과 저장된 뼈 이름이다. `SetConstraintBone1`·`SetConstraintBone2`는 이름 setter처럼 다음 `InitComponentConstraint`부터 쓴다.
 - `BreakConstraint`(지우고 스스로 끊음 표지 — 다시 등록·body 재생성에도 다시 만들지 않는다, `InitComponentConstraint`·`SetConstrainedComponents`가 표지를 지운다), `IsBroken`(스스로 끊음 또는 물리 끊김 — UE `bIsBrokenLocal || ConstraintInstance.IsBroken()`, `PC:668`).
 - 끊김(CM14b3 — UE `SetLinearBreakable`·`SetAngularBreakable`, `ConstraintInstance.h:605·673`): `SetLinearBreakable(breakable, threshold)`·`SetAngularBreakable(breakable, threshold)`·`SetConstraintBreak(묶음)`, `BreakSettings()`. 문턱을 검사하고(음수·비유한은 InvalidArgument — 36.8절 19항) constraint가 있으면 장면에 넘긴 뒤 저장한다. 다음 고정 스텝부터 보고 body를 깨우지 않는다. 장면이 거부하면 그 오류이고 값은 그대로다.
 - 이벤트 `constraintBroken(brokenComponent)`(UE `OnConstraintBroken(ConstraintIndex)` — 36.8절 18항): 물리 장면이 끊었을 때만 낸다(`BreakConstraint`는 내지 않는다 — UE와 같다). 결과 반영 중 게임 스레드에서 자세 반영 전에 난다(물리 8.5절). 받는 쪽은 constraint·body·컴포넌트를 지워도 된다.
@@ -124,7 +125,7 @@ UE `UPhysicsConstraintComponent`(`PC` = `Engine/Source/Runtime/Engine/Private/Ph
 8. `SetRadius`는 음수를 거부한다(UE `Radius`에는 ClampMin이 없다 — 음수 반경 overlap은 무의미하다).
 9. Constraint: 해석한 대상 컴포넌트에 body가 아직 없으면 constraint를 만들지 않고 body Created를 기다린다. UE는 그 대상을 null로 보고 다른 body를 월드에 묶어, 대상 body가 늦게 생기는 순서(편입·등록 순서)에 따라 결과가 달라진다.
 10. Constraint: 대상 body가 다시 만들어지면(물리 상태 재생성 — 충돌·시뮬레이션 설정 변경 등) 처음 frame으로 constraint를 다시 만든다. UE는 원격 객체 이동 빌드에서만 다시 만들고, 보통은 지워진 body와 함께 constraint도 사라진다.
-11. Constraint: 대상 bone 이름(UE `ConstraintBone1/2`)과 ChildActorComponent 대상은 없다(CM7·ChildActor 미도입). frame은 이름이 아니라 body 자세(weld 루트)로 계산한다.
+11. Constraint: ChildActorComponent 대상은 없다(ChildActor 미도입). frame은 고른 body의 물리 자세(weld 루트·뼈 body)로 계산한다 — UE skeletal은 뼈 transform(`GetBoneTransform` — 섞은 pose)으로 계산해, 시뮬레이션 중 body가 뼈와 어긋나 있으면 pivot이 다르다. 뼈 이름이 가리키는 body가 없으면 Warning 뒤 body를 기다린다. UE는 없는 뼈면 Warning, body 없는 뼈면 경고 없이 그쪽을 월드에 묶는다(9항과 같은 이유).
 12. Constraint: `SetConstrainedComponents`는 덮어쓰기 handle만 두고 `componentName1/2`는 바꾸지 않는다. UE는 이름도 그 컴포넌트 이름으로 바꾸지만 덮어쓰기가 살아 있는 동안 이름은 쓰이지 않고, Rocks `Name`을 만들려면 이름 pool이 필요하다. 덮어쓴 컴포넌트가 사라지면 저장된 Actor·이름 규칙으로 돌아간다.
 13. Constraint: 다시 등록될 때 다시 묶지 않는다. UE는 편집기 빌드(`WITH_EDITOR`)의 `OnRegister`에서 끊긴 상태여도 다시 묶는다. Rocks 편집 World는 `OnAwake`가 없어 constraint를 만들지 않는다(편집기 미리보기는 Strata 몫).
 14. Constraint: scale이 0.01 미만이면 UE는 frame 위치를 하한 scale로 나눴다 실제 scale로 곱해 pivot이 body 쪽으로 줄어든다. Rocks frame은 늘 실제 월드 위치다(한계 곱은 UE처럼 하한 없는 scale).
@@ -146,19 +147,20 @@ UE `UPhysicsConstraintComponent`(`PC` = `Engine/Source/Runtime/Engine/Private/Ph
 - Constraint(CM14b1): 월드에 고정한 시뮬레이션 상자는 떨어지지 않고 묶지 않은 상자는 떨어진다, 정적 상자에 매단 상자는 축까지 거리를 지키며 흔들린다(진자), 이름·소유 Actor·root 해석과 `SetConstrainedComponents` 덮어쓰기, `BreakConstraint`면 떨어지고 body 재생성에도 다시 묶지 않는다, 대상 body 재생성 뒤 다시 묶는다, `SetLinearZLimit(Free)`면 Z로만 떨어진다, constraint 컴포넌트 파괴면 (깨운 뒤) 떨어진다, 진자 부모 해석(떨어지고 돈 정적 anchor), 대상 body가 늦게 생기면(충돌 끔 → 켬) 그때 묶는다, `disableCollision`(겹친 두 상자 — 켜면 통과해 떨어지고 끄면 얹힌다, 살아 있는 constraint에서 바꾸기), `scaleLinearLimits`(scale 2 컴포넌트의 Limited 선형 한계는 두 배), `angularRotationOffset`·각도 읽기(각 Locked면 오프셋만큼 돌아 맞춰지고 twist가 0으로 돌아온다), `SpawnParams::At`으로 놓은 constraint Actor는 그 위치에서 묶는다, frame setter 계산 전 거부, setter 검사(비유한·음수·각 범위·restitution), constraint 없을 때 각도 0.
 - Constraint 끊김(CM14b3): UE 기본값, 매단 상자의 `GetConstraintForce`는 위쪽 무게(m·g, 각 토크 거의 0)·constraint 없으면 0, 무게보다 낮은 선형 문턱이면 끊겨 떨어지고 `constraintBroken`이 한 번 나며 `IsBroken`이 참·`BreakConstraint`는 이벤트를 내지 않는다, 무게보다 높은 문턱이면 매달린 채다, 묶은 뒤 `SetLinearBreakable`로 낮추면 그때 끊긴다, 끊긴 뒤 setter는 값만 저장하고 성공한다(같은 스텝에 끊긴 다른 constraint의 통지 처리기에서 부른 setter도 — 통지 전 장면 상태), 끊긴 뒤 대상 body 재생성에도 다시 묶지 않고 `TermComponentConstraint` 뒤에도 `IsBroken`이 참이다, `InitComponentConstraint`·`SetConstrainedComponents`면 다시 묶고 끊긴 동안 저장한 값(높인 문턱)이 쓰인다, 각 문턱(팔 끝에 매단 상자의 각 구속 토크 m·g·팔)으로도 끊긴다, 통지 안에서 컴포넌트 Actor를 지워도 된다, 문턱 검사(음수·비유한).
 - Constraint drive(CM14b2): 선형 Free·위치 drive면 목표 위치로 끌려가 머문다(묶은 뒤 바꾼 목표, 생성 전에 둔 목표 둘 다), 위치 drive가 꺼지면 떨어진다, twist Free·속도 drive면 목표 각속도로 돈다(rev/s), 묶음 setter·params setter가 세 축에 같은 값을 둔다, setter 검사(음수·비유한), 장면이 거부한 값은 그대로.
+- 뼈 대상(CM14d — `WorldIntegration/Tests/PhysicsBoneTargetTests.cpp`, 래그돌 fixture): handle이 arm 뼈를 잡으면 그 body가 목표로 끌려가 머물고 root body는 그대로다, 재워 둔 arm도 놓으면 깨어 떨어진다, 회전 잡기도 뼈를 받는다, None은 루트 body를 잡는다, 없는 뼈·body 없는 뼈는 잡지 않는다(거짓). constraint 자식 뼈 arm을 월드에 묶으면 떨어지지 않는다, `SetConstrainedComponents`의 뼈 이름과 `GetConstrainedComponents`, 메시 물리 상태 재생성 뒤 새 arm body에 다시 묶는다, 없는 뼈면 묶지 않고 arm이 떨어진다, 부모 뼈(`constraintBone2`)·`SetConstraintBone2` 뒤 `InitComponentConstraint`, 뼈 이름은 skeletal이 아닌 Primitive에서 무시된다(`Physics/Tests` 이름·덮어쓰기 시험).
 - PhysicsHandle(CM14b2): UE 기본값, 잡은 상자가 목표 위치로 끌려가 머문다(보간 끔·켬), 잡은 지점 offset(상자 모서리를 잡으면 그 점이 목표로), 회전 잡기(`GrabComponentAtLocationWithRotation`)면 목표 회전을 따른다·`GrabComponentAtLocation`이면 회전은 자유, 놓으면 떨어진다(깨운다), 다시 잡으면 앞의 것을 놓는다, body 없는 컴포넌트·null은 잡지 않고 Static은 잡지만 끌리지 않는다, 돌려 둔 상자(잡은 body 공간 역회전), 회전 Locked 잡기(`softAngularConstraint` 거짓), 잡은 body가 사라지면 다음 tick에 놓는다, 컴포넌트 해제(Actor 파괴)면 놓는다, setter 검사.
 
 ### 36.10 PhysicsHandleComponent(CM14b2)
 
 UE `UPhysicsHandleComponent`(`PH` = `Engine/Source/Runtime/Engine/Private/PhysicsEngine/PhysicsHandleComponent.cpp`, 337줄 전체). 시뮬레이션 body 하나를 숨은 kinematic 끝점에 drive constraint로 묶어 목표 transform으로 끌고 다니는 컴포넌트다(물건 집기). `ActorComponent`(Scene이 아님 — UE와 같다)이고 `World/Physics/PhysicsHandleComponent.h`에 둔다.
 
-**데이터(편집, UE 기본값 — `PH:16–35`)**: `softLinearConstraint`(참), `softAngularConstraint`(참), `interpolateTarget`(참), `linearStiffness`(750), `linearDamping`(200), `angularStiffness`(1500), `angularDamping`(500), `interpolationSpeed`(50, 1/s). 실행 상태(영속하지 않음): 잡은 컴포넌트(`WeakObjectRef<PrimitiveComponent>`), 잡은 body, anchor body, constraint, 목표·현재·직전 transform, 잡은 body 공간의 constraint 위치·회전(UE `ConstraintLocalPosition`·`ConstraintLocalRotation`), 회전 잡기 표지(UE `bRotationConstrained`).
+**데이터(편집, UE 기본값 — `PH:16–35`)**: `softLinearConstraint`(참), `softAngularConstraint`(참), `interpolateTarget`(참), `linearStiffness`(750), `linearDamping`(200), `angularStiffness`(1500), `angularDamping`(500), `interpolationSpeed`(50, 1/s). 실행 상태(영속하지 않음): 잡은 컴포넌트(`WeakObjectRef<PrimitiveComponent>`), 잡은 뼈 이름(UE `GrabbedBoneName`), 잡은 body, anchor body, constraint, 목표·현재·직전 transform, 잡은 body 공간의 constraint 위치·회전(UE `ConstraintLocalPosition`·`ConstraintLocalRotation`), 회전 잡기 표지(UE `bRotationConstrained`).
 
 **Tick**: PrePhysics(UE `TG_PrePhysics`), Tick 켜짐. 활성(`IsEnabled`)이 꺼지면 Tick이 돌지 않아 끝점이 멈춘다(UE도 비활성 컴포넌트는 Tick하지 않는다).
 
 **잡기**(UE `GrabComponentImp` — `PH:85–147`)
-- `GrabComponentAtLocation(component, location)`: 회전은 잡지 않는다(UE 회전 0). `GrabComponentAtLocationWithRotation(component, location, rotation)`: 회전도 잡는다. UE의 옛 `GrabComponent(…, bConstrainRotation)`(body 회전을 쓰는 하위호환)은 두지 않는다.
-- 이미 잡고 있으면 먼저 놓는다. 컴포넌트의 `PhysicsBody()`(weld면 weld 루트 — UE `WeldParent`)가 없으면 아무것도 하지 않는다(UE와 같다 — 실패 값 `false`를 돌려준다). Static body도 잡는다(참 — UE와 같다, 끌리지 않을 뿐이다). anchor·constraint를 만들지 못하면 Warning과 거짓이고 아무 상태도 남기지 않는다(앞서 잡던 것은 이미 놓았다).
+- `GrabComponentAtLocation(component, bone, location)`: 회전은 잡지 않는다(UE 회전 0). `GrabComponentAtLocationWithRotation(component, bone, location, rotation)`: 회전도 잡는다. bone은 UE `InBoneName`이다(skeletal 뼈 — None이면 루트 body, CM14d). UE의 옛 `GrabComponent(…, bConstrainRotation)`(body 회전을 쓰는 하위호환)은 두지 않는다.
+- 이미 잡고 있으면 먼저 놓는다. 컴포넌트의 `GetBodyHandle(bone)`(UE `GetBodyInstance(InBoneName)` — skeletal은 그 뼈 body, 다른 Primitive는 `PhysicsBody()`이고 weld면 weld 루트 — UE `WeldParent`)가 없으면(없는 뼈·body 없는 뼈 포함) 아무것도 하지 않는다(UE와 같다 — 실패 값 `false`를 돌려준다). Static body도 잡는다(참 — UE와 같다, 끌리지 않을 뿐이다). anchor·constraint를 만들지 못하면 Warning과 거짓이고 아무 상태도 남기지 않는다(앞서 잡던 것은 이미 놓았다).
 - anchor body를 (rotation, location)에 만든다(물리 `CreateAnchorBody`). 목표 = 현재 = 직전 = 그 transform이다.
 - constraint 위치·회전은 잡은 body 자세(body 원점)의 역으로 옮긴 location·rotation이다.
 - constraint를 바로 만든다(36.10 차이 1항): child = anchor(UE body 1), parent = 잡은 body, child frame = 단위, parent frame = (constraint 회전, constraint 위치), `disableCollision` 참.
@@ -166,7 +168,7 @@ UE `UPhysicsHandleComponent`(`PH` = `Engine/Source/Runtime/Engine/Private/Physic
 
 **Tick**(UE `TickComponent` — `PH:250–305`): constraint가 있으면 `interpolateTarget`이면 현재 = Blend(현재, 목표, clamp(dt × interpolationSpeed, 0, 1)), 아니면 현재 = 목표다. Blend는 UE `FTransform::Blend`(위치 선형, 회전 `FQuat::FastLerp` 뒤 정규화)다. 현재가 직전과 다르면(UE `FTransform::Equals` 기본 허용 1e-4) anchor를 `SetBodyTransform(…, TeleportMode::None)`(kinematic 목표)으로 옮기고 직전 = 현재다. constraint가 떨어졌으면(잡은 body가 지워짐 — `ReadConstraint().attached` 거짓) 놓는다(36.10 차이 2항).
 
-**놓기**(UE `ReleaseComponent` — `PH:192–215`): constraint를 지우고, 잡은 컴포넌트를 깨우고(`WakeRigidBody`), anchor body를 지우고 상태를 비운다. `OnUnregister`에 잡고 있으면 놓는다.
+**놓기**(UE `ReleaseComponent` — `PH:192–215`): constraint를 지우고, 잡은 컴포넌트를 깨우고(`WakeRigidBody` — 뼈를 잡았으면 그 뼈 body, 차이 4항), anchor body를 지우고 상태를 비운다. `OnUnregister`에 잡고 있으면 놓는다.
 
 **API**: `SetTargetLocation`·`SetTargetRotation`(`Rotator`)·`SetTargetLocationAndRotation`·`GetTargetLocationAndRotation`, `GetGrabbedComponent`, `SetLinearStiffness`·`SetLinearDamping`·`SetAngularStiffness`·`SetAngularDamping`(음수·비유한 InvalidArgument — 잡고 있으면 drive를 다시 넘긴다), `SetInterpolationSpeed`(음수·비유한 거부), `SetSoftLinearConstraint`·`SetSoftAngularConstraint`(UE는 Blueprint 읽기 전용 편집 속성 — 잡고 있으면 한계·drive를 바로 다시 넘기고, 장면이 거부하면 그 오류와 함께 값을 되돌린다), `SetInterpolateTarget`(바로).
 
@@ -174,7 +176,7 @@ UE `UPhysicsHandleComponent`(`PH` = `Engine/Source/Runtime/Engine/Private/Physic
 1. constraint를 잡는 즉시 만든다. UE는 다음 Tick에 만들고(`bPendingConstraint` — Chaos 물리 스레드 proxy 생성 대기) 그 사이 한 Tick은 끝점을 옮기지 않는다. Rocks 장면은 게임 스레드에서 바로 만든다.
 2. 잡은 body가 지워지면(물리 상태 재생성·컴포넌트 파괴 — 물리 8.3절 `attached` 거짓) 다음 Tick에 놓는다(꺼져 있는 동안은 Tick이 없어 켜지거나 해제될 때까지 그대로다). UE는 지워진 body handle을 그대로 들고 있어 잡은 것이 남아 있는 것처럼 보인다.
 3. 잡기 함수는 잡았는지(`bool`)를 돌려준다. UE는 `void`라 실패를 알 수 없다.
-4. bone 이름 인자(UE `InBoneName`)는 없다(CM7 skeletal body 미도입 — 36.8절 11항과 같다).
+4. 뼈를 잡았다 놓으면 그 뼈 body를 깨운다. UE는 `WakeRigidBody()`(이름 없음 — skeletal은 루트 body)만 깨운다. 놓인 body가 떨어지게 하는 것이 놓기의 목적이라 잡은 body를 깨운다.
 5. stiffness·damping·보간 속도 setter는 음수·비유한을 거부한다(UE는 그대로 넘긴다).
 
 ### 36.11 PhysicalAnimationComponent(CM14c)
