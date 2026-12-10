@@ -40,20 +40,35 @@ constexpr double LoadBoneSpacing = 10.0; // cm
 constexpr float LoadBodyRadius = 2.0f;   // cm
 constexpr usize RagdollBodies = 2;
 constexpr usize HandBodies = 1;
+constexpr usize RagdollConstraints = 1;
+constexpr int32 LoadBoneCount = 3;
+// 패키지 path 순서(AddFile 순 — 위 id 순)에서 PhysicsHand의 자리다.
+constexpr usize PhysicsHandFile = 2;
+// World 시험 문맥과 고정 스텝(초당 60, 최대 0.25초, 프레임당 최대 8스텝)이다.
+constexpr uint64 LoadWorldContext = 0x534b4c4f4144ull;
+constexpr double LoadMaxFrameSeconds = 0.25;
+constexpr uint32 LoadMaxSteps = 8;
+// [0] loader, [1] 물리 장면, [2] 재질 해석 접점이다.
+constexpr usize LoadSubsystemCount = 3;
 
-// physics asset 로드 경고(WorldIntegration.PhysicsAssetLoad) 수다.
+// physics asset 로드 경고(WorldIntegration.PhysicsAssetLoad) 수와 그 가운데 로드 실패 통지 수다.
 class PhysicsLoadWarnings final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
         if (event.level == LogLevel::Warning &&
             event.category == StringView("WorldIntegration.PhysicsAssetLoad")) {
             ++count;
+            if (StringView(event.message)
+                    .Contains("failed to load: TypeMismatch", StringComparison::CaseSensitive)) {
+                ++typeMismatch;
+            }
         }
 
         return Result<void>::Success();
     }
 
     uint32 count = 0;
+    uint32 typeMismatch = 0;
 };
 
 // 컴포넌트 물리 상태 생성 통지 수다.
@@ -172,7 +187,7 @@ struct SkinnedLoadRig {
     // 시험 뼈 root → arm → hand를 hierarchy에 넣는다.
     bool FillBones(BoneHierarchy& hierarchy) noexcept {
         const StringView bones[] = {"root", "arm", "hand"};
-        for (int32 index = 0; index < 3; ++index) {
+        for (int32 index = 0; index < LoadBoneCount; ++index) {
             BoneInfo bone(allocator);
             bone.name = Intern(bones[index]);
             bone.parentIndex = index - 1;
@@ -193,7 +208,7 @@ struct SkinnedLoadRig {
                asset_test::WithBorrow<Skeleton>(
                    *source, skeleton,
                    [&](Skeleton& value) noexcept {
-                       for (int index = 0; index < 3; ++index) {
+                       for (int32 index = 0; index < LoadBoneCount; ++index) {
                            if (!value.retargetModes.TryPushBack(
                                    BoneTranslationRetarget::Animation)) {
                                return false;
@@ -317,10 +332,10 @@ struct SkinnedLoadRig {
     bool StartWorld() noexcept {
         WorldDesc desc;
         desc.name = "SkinnedLoads";
-        desc.context = {0x534b4c4f4144ull, 1};
-        desc.timeStep = {LoadFrameSeconds, 0.25, 8};
+        desc.context = {LoadWorldContext, 1};
+        desc.timeStep = {LoadFrameSeconds, LoadMaxFrameSeconds, LoadMaxSteps};
         desc.kind = WorldKind::Game;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, 3);
+        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, LoadSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created) {
             return false;
@@ -357,6 +372,46 @@ struct SkinnedLoadRig {
 
             if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
                 io.active == 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Settle과 같되 withheld 패키지 읽기 완료만 쥐고 나머지를 돌린다(io.hold가 켜져 있어야
+    // 한다). withheld 읽기만 쥔 채 남았고 로더 단위도 그 하나뿐이면 참이다(횟수 상한 — 다른
+    // 읽기가 아직 시작하지 않은 첫 Pump에서 멈추지 않게 단위 수까지 본다).
+    bool SettleExcept(StringView withheld) noexcept {
+        constexpr uint32 SettleRounds = 1000;
+        for (uint32 round = 0; round < SettleRounds; ++round) {
+            bool released = true;
+            while (released) {
+                released = false;
+                for (usize index = 0; index < io.held.Size(); ++index) {
+                    const CookedPackageRead& read = *io.held[index].read;
+                    const StringView heldPath(read.path, read.pathBytes);
+                    if (heldPath != withheld) {
+                        released = io.CompletePath(heldPath);
+                        break;
+                    }
+                }
+            }
+
+            worker.RunAll();
+            if (!manager->Pump()) {
+                return false;
+            }
+
+            const bool onlyWithheld =
+                io.held.Size() == 1 &&
+                StringView(io.held[0].read->path, io.held[0].read->pathBytes) == withheld;
+            AssetManagerSnapshot snapshot(allocator);
+            if (!manager->Describe(snapshot)) {
+                return false;
+            }
+
+            if (onlyWithheld && worker.pending.IsEmpty() && snapshot.loader.units.Size() == 1) {
                 return true;
             }
         }
@@ -470,8 +525,7 @@ struct SkinnedLoadRig {
     asset_test::TestPackageIo io;
     asset_test::TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
-    // [0] loader, [1] 물리 장면, [2] 재질 해석 접점이다.
-    WorldSubsystemType subsystemTypes[3];
+    WorldSubsystemType subsystemTypes[LoadSubsystemCount];
     UniquePtr<World> world;
     bool ready = false;
 };
@@ -494,17 +548,18 @@ TEST(SkeletalPhysicsLoad_MeshPhysicsAsset) {
     view = rig.View(mesh);
     REQUIRE(view.mesh != nullptr);
     CHECK(!view.meshPending && !view.physicsPending);
-    CHECK(view.physics != nullptr && view.physics == view.meshPhysics);
+    REQUIRE(view.physics != nullptr);
+    CHECK(view.physics == view.meshPhysics);
     CHECK(view.physics->bodies.Size() == RagdollBodies);
     CHECK(view.bodies == RagdollBodies && view.liveBodies == RagdollBodies);
-    CHECK(view.constraints == 1);
+    CHECK(view.constraints == RagdollConstraints);
     CHECK(PhysicsLoadReceived::created == 1);
     rig.Frames(1);
     CHECK(rig.Playing(actor));
 }
 
-// 같은 메시를 넣은 두 컴포넌트는 메시 사본과 그 physics asset 사본을 나눈다. physics asset이 없는
-// 메시는 물리 상태가 없다.
+// 같은 메시를 넣은 두 컴포넌트는 메시 사본을 나누고, 그래서 메시 사본의 physics asset 사본도
+// 나눈다(메시마다 하나 — 9.3절). physics asset이 없는 메시는 물리 상태가 없다.
 TEST(SkeletalPhysicsLoad_SharedCopyAndBareMesh) {
     SkinnedLoadRig rig;
     REQUIRE(rig.Start());
@@ -531,11 +586,14 @@ TEST(SkeletalPhysicsLoad_SharedCopyAndBareMesh) {
     CHECK(rig.Playing(bareActor));
 }
 
-// override를 등록 전에 둔다: 메시와 override를 함께 기다리는 동안 Actor는 시작하지 않고, override가
-// 오면 그 사본(hand body 하나)으로 만든다. override를 null로 되돌리면 메시 physics asset이다.
+// override를 등록 전에 둔다: 메시와 override를 함께 기다리는 동안 Actor는 시작하지 않는다. override
+// 읽기만 쥐어 메시가 먼저 오게 하면, override를 기다리는 동안 물리 상태가 없고(메시 값으로 대신하지
+// 않는다) Actor도 시작하지 않는다. override가 오면 그 사본(hand body 하나)으로 한 번 만든다.
+// override를 null로 되돌리면 메시 physics asset이다.
 TEST(SkeletalPhysicsLoad_OverrideBeforeRegister) {
     SkinnedLoadRig rig;
     REQUIRE(rig.Start());
+    rig.io.hold = true;
     ObjectHandle actor;
     ObjectHandle mesh;
     REQUIRE(rig.Spawn(MeshWithPhysics, PhysicsHand, actor, mesh));
@@ -545,12 +603,22 @@ TEST(SkeletalPhysicsLoad_OverrideBeforeRegister) {
     rig.Frames(1);
     CHECK(!rig.Playing(actor));
 
+    REQUIRE(rig.SettleExcept(rig.paths[PhysicsHandFile].View()));
+    view = rig.View(mesh);
+    CHECK(view.mesh != nullptr && view.meshPhysics != nullptr && !view.meshPending);
+    CHECK(view.physicsPending && view.physics == nullptr);
+    CHECK(view.bodies == 0 && PhysicsLoadReceived::created == 0);
+    rig.Frames(1);
+    CHECK(!rig.Playing(actor));
+
+    rig.io.hold = false;
     REQUIRE(rig.Settle());
     view = rig.View(mesh);
     REQUIRE(view.physics != nullptr);
     CHECK(view.physics != view.meshPhysics && view.meshPhysics != nullptr);
     CHECK(view.physics->bodies.Size() == HandBodies);
     CHECK(view.bodies == HandBodies && view.liveBodies == HandBodies && view.constraints == 0);
+    CHECK(PhysicsLoadReceived::created == 1);
     const AssetLease* lease = rig.Loader()->FindLease(mesh, ComponentPhysicsAssetSlot);
     REQUIRE(lease != nullptr);
     CHECK(lease->Asset() == FixedId(PhysicsHand));
@@ -560,7 +628,7 @@ TEST(SkeletalPhysicsLoad_OverrideBeforeRegister) {
     REQUIRE(rig.SetOverride(mesh, 0));
     view = rig.View(mesh);
     CHECK(!view.physicsPending && view.physics == view.meshPhysics);
-    CHECK(view.bodies == RagdollBodies && view.constraints == 1);
+    CHECK(view.bodies == RagdollBodies && view.constraints == RagdollConstraints);
     CHECK(rig.Loader()->FindLease(mesh, ComponentPhysicsAssetSlot) == nullptr);
 }
 
@@ -590,15 +658,23 @@ TEST(SkeletalPhysicsLoad_OverrideAfterMesh) {
     const PhysicsView second = rig.View(other);
     REQUIRE(view.physics != nullptr);
     CHECK(view.physics->bodies.Size() == HandBodies && view.bodies == HandBodies);
-    CHECK(second.physics == view.physics);
+    CHECK(second.physics == view.physics && second.bodies == HandBodies);
     CHECK(PhysicsLoadReceived::created == createdBefore + 2);
 }
 
-// override 로드 실패(PhysicsAsset이 아닌 메시 id): Warning 뒤 물리 상태가 없고(메시 값으로 대신하지
-// 않는다), Actor 시작은 막지 않는다.
+// override 로드 실패(PhysicsAsset이 아닌 메시 id): 요청은 받아 대기하고, 실패
+// 통지(TypeMismatch)에서 Warning 하나 뒤 물리 상태가 없으며(메시 값으로 대신하지 않는다) Actor
+// 시작은 막지 않는다.
 TEST(SkeletalPhysicsLoad_OverrideFailure) {
     PhysicsLoadWarnings warnings;
     SystemAllocator logAllocator;
+    {
+        // 앞 시험이 남긴 기록 알림을 버린다.
+        LogSystem reset(logAllocator, LogSystemConfig::ForTool());
+        (void)reset.Start();
+        LogInstallScope drained(reset);
+    }
+
     LogSystemConfig logConfig;
     logConfig.mode = LogMode::Manual;
     logConfig.globalMinimum = LogLevel::Debug;
@@ -610,10 +686,13 @@ TEST(SkeletalPhysicsLoad_OverrideFailure) {
     ObjectHandle actor;
     ObjectHandle mesh;
     REQUIRE(rig.Spawn(MeshWithPhysics, MeshBare, actor, mesh));
+    CHECK(rig.View(mesh).physicsPending);
     REQUIRE(rig.Settle());
     (void)logs.Pump();
     const PhysicsView view = rig.View(mesh);
-    CHECK(warnings.count >= 1u);
+    CHECK(rig.Loader()->Stats().failed == 1);
+    CHECK(warnings.count == 1u && warnings.typeMismatch == 1u);
+    CHECK(rig.Loader()->FindLease(mesh, ComponentPhysicsAssetSlot) == nullptr);
     CHECK(!view.physicsPending && view.meshPhysics != nullptr);
     CHECK(view.physics == nullptr && view.bodies == 0);
     rig.Frames(1);
