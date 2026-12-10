@@ -74,14 +74,15 @@ ROCKS_PREFABEDITOR_API WorldBodyReferenceRules PrefabReferenceRules(AssetId asse
 
 // input을 asset 프리팹 패키지에 원형으로 저장한다(asset이 열려 있지 않으면 연다 — 15.29.3절).
 // lock은 쥔 에셋 DB 잠금이다. 순서: 색인·hook 표 → 패키지 열기 → 대표 타입 → 읽기 전용 → 안전
-// 지점 → 입력 모양 → Level 소속 → 중첩 수집(CapturePrefabPlacement — instanceGuid 순) → 본문
-// 인코딩(roots가 있을 때) → 노드 정보 자기 검사 → 모양 규칙(ValidatePrefabComposition Caller) →
-// 순환·깊이·노드 수(CheckPrefabResolveChain — 저장할 새 칸으로) → 의존 분류(본문 Soft 쓰임 + 중첩
-// prefab·중첩 override의 추가 중첩 prefab은 Hard) → contentRevision v2(자기 참조는
-// PrefabSelfReference로 바꾼 본문) → bulk·칸 쓰기 → 저장. 칸 쓰기 전 실패는 패키지 객체를 바꾸지
-// 않는다. 칸 쓰기 뒤 디스크 저장이 실패하면 메모리 객체는 새 값이고 dirty로 남는다. roots가 비면
-// 본문 칸(body·nodeInfo·표·objectCount)은 빈다. failure는 들어올 때 비우고, 진단 없는 실패도
-// failure.error에 담는다.
+// 지점 → 입력 모양 → Level 소속 → 중첩 수집(CapturePrefabPlacement — instanceGuid 순, 주소 번호
+// 대응) → 중첩 root shear 검사 → 본문 인코딩(roots가 있을 때 — 수집 번호로 만든 중첩 대상 표를
+// 넘겨 본문 → 중첩 참조를 crossReferences 행으로) → 노드 정보 자기 검사 → 모양
+// 규칙(ValidatePrefabComposition Caller) → 순환·깊이·노드 수(CheckPrefabResolveChain — 저장할 새
+// 칸으로) → 의존 분류(본문 Soft 쓰임 + 중첩 prefab·중첩 override의 추가 중첩 prefab은 Hard) →
+// contentRevision v2(자기 참조는 PrefabSelfReference로 바꾼 본문) → bulk·칸 쓰기 → 저장. 칸 쓰기 전
+// 실패는 패키지 객체를 바꾸지 않는다. 칸 쓰기 뒤 디스크 저장이 실패하면 메모리 객체는 새 값이고
+// dirty로 남는다. roots가 비면 본문 칸(body·nodeInfo·표·objectCount)은 빈다. failure는 들어올 때
+// 비우고, 진단 없는 실패도 failure.error에 담는다.
 //
 // 오류(처음 걸린 것, failure 진단): set에 색인·hook 표 없음·asset 0 InvalidArgument, 패키지 열기
 // 오류, 대표 타입이 PrefabAsset이 아님 TypeMismatch·TypeMismatch, 읽기 전용 패키지
@@ -92,10 +93,11 @@ ROCKS_PREFABEDITOR_API WorldBodyReferenceRules PrefabReferenceRules(AssetId asse
 // Name pool이 다름 InvalidArgument — Error 로그), 서로 다른 Level 소속 root·중첩
 // InvalidArgument·PrefabUnsaveableNode(이 World의 Actor가 아닌 root는 인코딩 입력 검사가 그 코드로
 // 거부한다), CapturePrefabPlacement의 오류(중첩 객체가 다른 객체를 가리킴 PrefabExternalReference
-// 등), EncodePrefabBody의 오류(본문이 중첩 객체를 가리킴 PrefabExternalReference — 참조 행은
-// PF6e1b), 노드 정보 자기 검사 실패, ValidatePrefabComposition의 오류, 순환
-// InvalidArgument·PrefabCycle, CheckPrefabResolveChain의 그 밖 오류(깊이·노드 수·없는 중첩),
-// Required Soft 대상 없음 MissingDependency, 의존 패키지 열기 오류, 저장 오류, 할당 실패.
+// 등), 중첩 root가 그 배치로 shear Unsupported·PrefabTransformShear, EncodePrefabBody의 오류(행으로
+// 담을 수 없는 본문 → 중첩 참조 PrefabExternalReference, 행 대상 깊이 초과 PrefabDepthExceeded, 행
+// 수 초과 PrefabCrossReferenceLimit 등), 노드 정보 자기 검사 실패, ValidatePrefabComposition의
+// 오류, 순환 InvalidArgument·PrefabCycle, CheckPrefabResolveChain의 그 밖 오류(깊이·노드 수·없는
+// 중첩), Required Soft 대상 없음 MissingDependency, 의존 패키지 열기 오류, 저장 오류, 할당 실패.
 ROCKS_PREFABEDITOR_API Result<PrefabSaveResult>
 SavePrefab(Allocator& allocator, EditorPackageSet& set, AssetDatabaseLock& lock, World& world,
            const PrefabSaveInput& input, AssetId asset,

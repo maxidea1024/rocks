@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Result.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabBody.h>
@@ -39,6 +40,11 @@ struct PrefabCollectInput {
     PrefabNodeGuids guids;
     // 명시 override다(null 가능 — 노드는 주소(경로 + NodeGuid)로 찾는다, 수집 동안 바꾸지 않는다).
     const PrefabExplicitOverrides* explicitOverrides = nullptr;
+    // 선택 출력: 주소 번호 대응이다(null 가능 — Docs/Design/Prefab 15.29.3절 PF6e1). 들어올 때
+    // 비우고, 성공하면 살아 있는 원형 노드·모은 추가 노드 handle → 수집 집합 주소 번호(1부터 —
+    // out.addresses[번호 - 1])를 담는다. 실패하면 빈다. 추가 노드 번호는 spawn added 순번과 다를
+    // 수 있다(죽은 추가 노드 건너뜀·추가 Actor 아래 새 객체·addedRoots).
+    HashMap<ObjectHandle, uint32>* numbers = nullptr;
 };
 
 // prefabs World에 spawn한 archetype 인스턴스 하나의 override 집합을 out에 만든다(13.7.1절). out은

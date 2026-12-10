@@ -18,6 +18,10 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
                                     const PrefabPlacementCaptureInput& input, PrefabPlacement& out,
                                     Array<PrefabOverrideIssue>* issues,
                                     AssetDiagnostic* failure) noexcept {
+    if (input.numbers != nullptr) {
+        input.numbers->Clear();
+    }
+
     if (!instance.IsValid()) {
         Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
                    "Prefab placement capture needs a tracked instance; an untracked spawn keeps no "
@@ -53,6 +57,7 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
     collect.addedRoots = input.addedRoots;
     collect.guids = input.guids;
     collect.explicitOverrides = input.explicitOverrides;
+    collect.numbers = input.numbers;
     return CollectPrefabOverrides(prefabs, *record->archetype, collect, out.overrides, issues,
                                   failure);
 }

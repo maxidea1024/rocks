@@ -396,6 +396,17 @@ struct alignas(16) DeferredLightingParameters {
     ForwardLightResources forwardLight;
 };
 
+// SubsurfaceProfile 재합성 pass 파라미터 구조체다(Renderer 32.6.13절 RS9b2b — 엔진 타입
+// SubsurfaceRecombinePixel). 텍스처는 Load로 읽는다(같은 extent — 짝 샘플러는 묶이지 않는다).
+ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceRecombine")
+struct alignas(16) SubsurfaceRecombineParameters {
+    // Deferred 조명 pass 뒤 SceneColor(rgb 조명 × preExposure, a = 산란 휘도 × preExposure)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
+    // GBuffer B(shading model)·C(저장 base color — Renderer/GBufferEncoding.h 배치)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+};
+
 // height fog pass 파라미터 구조체다(Renderer 28.2절 RS5a — 엔진 타입 HeightFogPixel). 깊이는 Load로
 // 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "HeightFog")

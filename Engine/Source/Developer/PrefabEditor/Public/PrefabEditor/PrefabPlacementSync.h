@@ -25,6 +25,9 @@ struct PrefabPlacementCaptureInput {
     PrefabNodeGuids guids;
     // 명시 override다(null 가능).
     const PrefabExplicitOverrides* explicitOverrides = nullptr;
+    // 선택 출력: 주소 번호 대응이다(null 가능 — PrefabCollectInput::numbers와 같다, 들어올 때
+    // 비우고 실패하면 빈다).
+    HashMap<ObjectHandle, uint32>* numbers = nullptr;
 };
 
 // 추적 인스턴스 instance를 배치 기록 out으로 만든다(sync의 한 인스턴스 몫, 편집 undo의 삭제 전

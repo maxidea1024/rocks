@@ -106,6 +106,14 @@ TEST(RenderGraph_CullsUnusedChainsAndKeepsOutputs) {
     CHECK(!graph.IsCulled(GraphPass{3}));
     CHECK(!graph.IsCulled(GraphPass{4}));
     CHECK(graph.IsCulled(GraphPass{5}));
+    // pass 이름은 제거된 pass도 선언 순서로 남는다(진단 — 렌더러 pass 순서 대조).
+    CHECK(graph.PassCount() == 6);
+    for (uint32 index = 0; index < 6; ++index) {
+        CHECK(graph.PassName(GraphPass{index}) == StringView(PassNames[index].Name()));
+    }
+
+    CHECK(graph.PassName(GraphPass{6}).IsEmpty());
+    CHECK(graph.PassName(GraphPass{}).IsEmpty());
     const uint32 executed[] = {2, 3, 4};
     CHECK(passLog.Equals(Span<const uint32>(executed)));
     CHECK(graph.Stats().culledPasses == 3);

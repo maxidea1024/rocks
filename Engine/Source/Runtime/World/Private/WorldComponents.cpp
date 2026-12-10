@@ -869,6 +869,19 @@ Result<ComponentAnchorFrame> MakeComponentAnchorFrame(Span<const Transform> chai
     return Result<ComponentAnchorFrame>::Success(frame);
 }
 
+Result<Transform> BakeAnchoredRelative(const Transform& relative, const ComponentAnchorFrame* frame,
+                                       const Transform& transform) noexcept {
+    auto baked = frame != nullptr && !frame->identity
+                     ? Transform::TryFromMatrix(relative.ToMatrix() * frame->matrix *
+                                                transform.ToMatrix())
+                     : Transform::TryMultiply(relative, transform);
+    if (!baked) {
+        return Result<Transform>::Failure(ErrorCode::Unsupported);
+    }
+
+    return baked;
+}
+
 Result<void> World::SetComponentAnchors(Span<const ObjectHandle> components,
                                         const Transform& anchor) noexcept {
     if (!anchor.IsValid()) {

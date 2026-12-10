@@ -1388,6 +1388,19 @@ GraphPassPipe RenderGraph::PassPipe(GraphPass pass) const noexcept {
     return state_->passes[pass.index].async ? GraphPassPipe::AsyncCompute : GraphPassPipe::Graphics;
 }
 
+uint32 RenderGraph::PassCount() const noexcept {
+    return state_ == nullptr ? 0u : static_cast<uint32>(state_->passes.Size());
+}
+
+StringView RenderGraph::PassName(GraphPass pass) const noexcept {
+    if (state_ == nullptr || pass.index >= state_->passes.Size() ||
+        state_->passes[pass.index].name == nullptr) {
+        return StringView();
+    }
+
+    return StringView(state_->passes[pass.index].name->Name());
+}
+
 namespace {
 
 GraphLifetime LifetimeOf(const GraphState* state, GraphResourceKind kind, uint32 index,

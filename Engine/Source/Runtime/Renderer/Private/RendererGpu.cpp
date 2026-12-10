@@ -477,6 +477,18 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         }
     }
 
+    // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b): Deferred와 같이 쿠킹된다. 없으면(NotFound — 옛
+    // 쿠킹) 재합성이 필요한 view를 만날 때 Error 한 번이다.
+    SubsurfaceRecombineShaders recombine;
+    bool recombineOpen = false;
+    if (deferredOpen) {
+        if (auto opened = OpenSubsurfaceRecombine(*allocator_, shaders, recombine); opened) {
+            recombineOpen = true;
+        } else if (opened.Error() != ErrorCode::NotFound) {
+            return opened;
+        }
+    }
+
     if (aoRandom_.IsEmpty()) {
         if (auto sized =
                 aoRandom_.TryResize(static_cast<usize>(AmbientOcclusionRandomSize) *
@@ -536,6 +548,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     ambientOcclusion_ = Move(ambientOcclusion);
     ambientOcclusionOpen_ = ambientOcclusionOpen;
     ambientOcclusionMissingReported_ = false;
+    subsurfaceRecombine_ = Move(recombine);
+    subsurfaceRecombineOpen_ = recombineOpen;
+    subsurfaceRecombineMissingReported_ = false;
     platform::AtomicStore(&ambientOcclusionBindFailures_, 0u);
     ambientOcclusionDisabledReported_ = false;
     ambientOcclusionForwardPrepassReported_ = false;
@@ -1071,6 +1086,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     deferredLightingOpen_ = false;
     ambientOcclusion_ = AmbientOcclusionShaders{};
     ambientOcclusionOpen_ = false;
+    subsurfaceRecombine_ = SubsurfaceRecombineShaders{};
+    subsurfaceRecombineOpen_ = false;
     heightFog_ = HeightFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
@@ -1727,6 +1744,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         return nullptr;
     };
 
+    // view shading model mask(32.6.13절 RS9b2b)가 읽는다.
+    entry->shadingModels = found->traits.shadingModels;
     // ClearCoat 아래 법선 설정이 렌더러와 다르면 그리지 않는다(32.4절 RS9a2 — 예: /Engine ClearCoat
     // 머티리얼은 늘 끔으로 쿠킹된다).
     if (ClearCoatBottomNormalMismatch(found->traits, desc_.clearCoatBottomNormal)) {
@@ -4132,6 +4151,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphPassAccesses baseAccesses(graph);
             // GBuffer D는 이 view의 GBuffer PS 가운데 D를 쓰는 것이 있을 때만 붙인다(32.3절 RS9a1).
             const bool gbufferD = deferred && ViewNeedsGBufferD(device, view.baseBatches.View());
+            // view shading model mask(32.6.13절 RS9b2b — 재합성 pass 요구)다.
+            output.shadingModelMask =
+                deferred ? ViewShadingModelMask(device, view.baseBatches.View()) : 0u;
             auto baseDraws = recordMaterialDraws(MeshPass::BasePass, view.baseBatches.View(),
                                                  baseAccesses, deferred, gbufferD);
             if (!baseDraws) {
@@ -4517,6 +4539,39 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     AddDeferredLightingPass(graph, cache, *shaders_, deferredLighting_, lighting);
                 !added) {
                 return added;
+            }
+
+            // SubsurfaceProfile 재합성(32.6.13절 RS9b2b — UE AddSubsurfacePass의 Bypass): 산란 켬
+            // view의 mask에 profile 모델이 있으면 조명 pass 바로 뒤(sky atmosphere·height fog
+            // 앞)다. 셰이더가 없으면 base color 1 조명이 그대로 남으므로 Error 한 번이다.
+            const uint32 profileModel = 1u << static_cast<uint32>(ShadingModel::SubsurfaceProfile);
+            if (view.view.subsurfaceScattering && (output.shadingModelMask & profileModel) != 0) {
+                if (!subsurfaceRecombineOpen_) {
+                    if (!subsurfaceRecombineMissingReported_) {
+                        subsurfaceRecombineMissingReported_ = true;
+                        Log::Error(LogRenderer,
+                                   "Renderer subsurface scattering needs "
+                                   "SubsurfaceRecombinePixel in the engine shader set; "
+                                   "SubsurfaceProfile pixels stay lit with base color 1");
+                    }
+                } else {
+                    SubsurfaceRecombineInputs recombine;
+                    recombine.sceneColor = output.sceneColor;
+                    recombine.gbufferB = output.gbufferB;
+                    recombine.gbufferC = output.gbufferC;
+                    recombine.extent = IntVec2(static_cast<int32>(depthDesc.width),
+                                               static_cast<int32>(depthDesc.height));
+                    recombine.viewRectMin = view.view.viewRectMin;
+                    recombine.renderSize = view.view.renderSize;
+                    auto recombined = AddSubsurfaceRecombinePass(graph, cache, *shaders_,
+                                                                 subsurfaceRecombine_, recombine);
+                    if (!recombined) {
+                        return Result<void>::Failure(recombined.Error());
+                    }
+
+                    output.sceneColorBeforeSubsurface = output.sceneColor;
+                    output.sceneColor = recombined.Value();
+                }
             }
         }
 

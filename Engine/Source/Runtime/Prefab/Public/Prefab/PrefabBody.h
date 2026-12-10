@@ -2,6 +2,8 @@
 
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Result.h>
 #include <Prefab/PrefabAsset.h>
 #include <Prefab/PrefabLimits.h>
@@ -31,10 +33,62 @@ struct PrefabNodeGuids {
     void* user = nullptr;
 };
 
+// 본문 밖이지만 저장할 수 있는 참조 대상(편집 World의 중첩 인스턴스 객체)의 표다(Docs/Design/
+// Prefab/13-Pf6eEditor.ko.md 15.29.3절 4 — UE에는 없는 자리: 중첩 노드는 본문에 없다).
+// EncodePrefabBody가 표에 있는 대상을 가리키는 본문 자리를 null로 쓰고 crossReferences 행을
+// 만든다. 편집기 저장이 중첩 인스턴스 수집의 주소 번호 대응(PrefabCollectInput::numbers)으로
+// 채운다. 소유 스레드 전용이고 인코딩 동안 바꾸지 않는다.
+//
+// 사용 예(편집기 저장 — 중첩 NodeGuid N의 수집 집합 주소 a를 표 주소 [N] + 경로로):
+//   PrefabNestedTargets targets(allocator);
+//   targets.AddObject(handle, path.View(), address.node);   // path = [N] + address.instancePath
+//   targets.AddEntity(actorEntityGuid);                     // Actor면 entityGuid 필드 값
+//   EncodePrefabBody(allocator, objects, types, access, roots, guids, out, &failure, {}, &targets);
+class ROCKS_PREFAB_API PrefabNestedTargets {
+public:
+    explicit PrefabNestedTargets(Allocator& allocator) noexcept;
+    PrefabNestedTargets(const PrefabNestedTargets&) = delete;
+    PrefabNestedTargets& operator=(const PrefabNestedTargets&) = delete;
+
+    // object의 펼친 원형 기준 주소(path 비지 않음 — 첫 원소 = 중첩 NodeGuid)를 둔다. 오류: null
+    // object·빈 path·0 원소·0 node·이미 둔 object InvalidArgument, 할당 실패.
+    Result<void> AddObject(ObjectHandle object, Span<const Guid> path, const Guid& node) noexcept;
+    // 본문 SoftEntityId가 가리켜도 되는 중첩 Actor Entity(편집 World의 entityGuid 필드 값 — 주소
+    // Entity를 중첩 instanceGuid로 파생한 값)를 둔다. 같은 값은 한 번만 남는다. 오류: 0
+    // InvalidArgument, 할당 실패.
+    Result<void> AddEntity(const Guid& entity) noexcept;
+    // 이미 저장한 본문을 다시 인코딩할 때(복제 hook — 원본 본문을 임시 Registry에 되살린 것) 본문
+    // 밖 SoftEntityId 검사를 건너뛴다(중첩 Entity는 저장 때 검사했다 — 임시 Registry에는 중첩
+    // 인스턴스가 없다).
+    void TrustSoftEntities() noexcept {
+        trustSoftEntities_ = true;
+    }
+
+    // object의 주소다(없으면 null — 포인터는 다음 AddObject까지 유효하다).
+    const PrefabNodeAddress* Find(ObjectHandle object) const noexcept;
+    bool HasEntity(const Guid& entity) const noexcept;
+
+    bool TrustsSoftEntities() const noexcept {
+        return trustSoftEntities_;
+    }
+
+    bool IsEmpty() const noexcept {
+        return addresses_.IsEmpty();
+    }
+
+private:
+    Allocator& allocator_;
+    HashMap<ObjectHandle, uint32> objects_;
+    Array<PrefabNodeAddress> addresses_;
+    HashSet<Guid> entities_;
+    bool trustSoftEntities_ = false;
+};
+
 // EncodePrefabBody의 결과다.
 struct PrefabBodyEncodeResult {
     explicit PrefabBodyEncodeResult(Allocator& allocator) noexcept
-        : bytes(allocator), nodeInfo(allocator), description(allocator), softUses(allocator) {
+        : bytes(allocator), nodeInfo(allocator), description(allocator), softUses(allocator),
+          crossReferences(allocator) {
     }
 
     // graph v2 Editor 본문(NodeTable 있음, BaseOuter 없음, 외부 참조 0)이다.
@@ -45,6 +99,8 @@ struct PrefabBodyEncodeResult {
     WorldBodyDescription description;
     // 본문 Soft 값과 쓰임 표지다(EncodeWorldBody와 같다).
     Array<WorldBodySoftUse> softUses;
+    // 본문 → 중첩 참조 행이다((referrer, path) 순 — 중첩 대상 표가 있을 때만 생긴다).
+    Array<PrefabCrossReference> crossReferences;
 };
 
 // 선언 subobject 노드의 NodeGuid다: DeriveGuid(PrefabSubobjectNodeDomain, 소유 노드 NodeGuid,
@@ -85,11 +141,21 @@ ROCKS_PREFAB_API Guid PrefabSubobjectNodeGuid(const Guid& owner, const Guid& sub
 // rewrite: 본문 Soft 값의 AssetId 바꾸기다(복제 — 원본 자신을 사본 id로, contentRevision — 자기
 // 자신을 PrefabSelfReference로). softUses는 바꾼 뒤 값이다(Core
 // FieldEncodeContext가 치환한 id로 수집한다).
+//
+// nested: 중첩 대상 표다(null이면 집합 밖 참조는 모두 거부 — 15.29.3절 4). 표에 있는 대상을
+// 가리키는 자리는 null로 쓰고 out.crossReferences 행((referrer, path) 순)이 된다. 본문 SoftEntityId
+// 허용 집합에 표의 Entity를 더한다(TrustSoftEntities면 그 검사를 건너뛴다). 표가 있을 때 더 붙는
+// 오류(failure 진단, Error 로그에 노드 번호·맨 위 필드·까닭): Required 자리·Map·Set 항목 자리·
+// attachParent·행으로 다시 쓸 수 없는 자리(풀리지 않음·Transient·강한 단일·ObjectRefArray 원소·
+// weak가 아님·되읽기 다름) InvalidArgument·PrefabExternalReference, 대상 경로 길이가
+// MaxPrefabNestingDepth 초과 CapacityExceeded·PrefabDepthExceeded, 행 수가 MaxPrefabCrossReferences
+// 초과 CapacityExceeded·PrefabCrossReferenceLimit.
 ROCKS_PREFAB_API Result<void>
 EncodePrefabBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                  const ObjectAccessContext& access, Span<const ObjectHandle> roots,
                  const PrefabNodeGuids& guids, PrefabBodyEncodeResult& out,
-                 AssetDiagnostic* failure = nullptr, WorldBodySoftRewrite rewrite = {}) noexcept;
+                 AssetDiagnostic* failure = nullptr, WorldBodySoftRewrite rewrite = {},
+                 const PrefabNestedTargets* nested = nullptr) noexcept;
 
 // ComputePrefabNormalizedRevision의 결과다.
 struct PrefabNormalizedRevision {
@@ -117,11 +183,15 @@ struct PrefabNormalizedRevision {
 // InvalidArgument·PrefabDuplicateNodeGuid(콜백이 결정적이지 않다 — Error 로그), composition이
 // 비지 않았는데 objects에 Name pool이 없음 InvalidArgument, Name 읽기 오류(HashPrefabOverrideSet),
 // 할당 실패.
+//
+// nested: EncodePrefabBody에 그대로 넘긴다(저장 — 처음 인코딩과 같은 표, 복제 — TrustSoftEntities
+// 표). 인코딩한 행은 버린다(revision은 composition의 crossReferences로 센다).
 ROCKS_PREFAB_API Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
     Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
     const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
     AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo,
-    const PrefabCompositionView& composition, AssetDiagnostic* failure = nullptr) noexcept;
+    const PrefabCompositionView& composition, AssetDiagnostic* failure = nullptr,
+    const PrefabNestedTargets* nested = nullptr) noexcept;
 
 // nodeInfo가 body NodeTable과 맞는지 본다(registry 없이 — ReadGraphNodeTable). 종류 0 노드의
 // NodeGuid는 registry 없이 대조할 수 없다(Actor 행을 맞바꿔도 통과 — 본문 Actor entityGuid 대조는

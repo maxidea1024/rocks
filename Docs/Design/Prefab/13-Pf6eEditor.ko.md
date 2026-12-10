@@ -4,7 +4,7 @@
 
 15장(PF6 — [12-Pf6NestingVariant](12-Pf6NestingVariant.ko.md))의 계속이다. 15.8절(편집기 개요)을 구현 단위로 내리고, 다르면 이 절이 정본이다. 근거 코드는 2026-12-11 `feature/engine-runtime`(a2c8e3d55)이다. 개정 기록은 15.28절에 이어 쓴다.
 
-### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30)
+### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31)
 
 #### 15.29.1 15.8절과 달라진 점
 
@@ -180,3 +180,22 @@ PF6e1을 1a(구성 칸 저장)·1b(본문 → 중첩 참조 행·shear)로 나�
   - `PrefabChain_DepthRejectedOnSave`에 경계 대조(깊이 `MaxPrefabNestingDepth`의 없는 prefab은 `PrefabMissingNested`)를 넣는다.
   - `PrefabEditing_SaveInputShape`에 부착 부모가 있는 중첩과 중첩 NodeGuid = 본문 NodeGuid(`PrefabDuplicateNodeGuid`)를 넣는다.
 - 수집 진단이 있는 저장(`issues` > 0) 시험은 override 고아를 만들 스키마 바꾸기가 필요해 PF8 끝 시험에 둔다.
+
+#### 15.29.9 PF6e1b 구현 기록(개정 31)
+
+1b(본문 → 중첩 참조 행·shear)에서 15.29.3절과 달라지거나 더 정한 점:
+
+- **중첩 대상 표**: `PrefabNestedTargets`(`Prefab/PrefabBody.h`)를 더하고 `EncodePrefabBody`·`ComputePrefabNormalizedRevision`이 끝 인자 `nested`(null이면 지금과 같다)로 받는다. 결과 행은 `PrefabBodyEncodeResult::crossReferences`다. `EncodePrefabNodes`(펼치기)는 표 없이 부른다.
+- **hook 거부 까닭**: 처음 거부한 위치의 노드 번호·맨 위 필드·까닭(`required`·`slot`)을 남기고 그대로 지금 거부 갈래가 `PrefabExternalReference`를 낸다(Error 로그 문구 "... references a nested prefab object through a slot a cross reference cannot restore ({Reason})"). 행 수 한도는 hook이 위치를 받을 때 본다(넘으면 hook이 `CapacityExceeded`를 돌려 저장이 그 코드로 끝나고 `PrefabCrossReferenceLimit` 진단).
+- **사후 판정 순서**(위치마다, hook이 받은 순서): `attachParent` → 경로 풀기·Transient·분류(weak 자리와 hook의 weak가 같아야 한다) → 되읽기(강한 자리는 `ObjectReference`, weak는 `WeakObjectReference`와 `PathCheckRestoreWeakReference`) → 대상 경로 길이. 행은 옮기지 않고 번호로 정렬한다.
+- **공용 헤더**: 펼치기 분류(`ExpandClassifyRow`)와 행 비교(`CompareCrossReference`)를 `Prefab/Private/PrefabRowShape.h`로 옮겨 펼치기·모양 규칙·저장이 함께 쓴다.
+- **표 만들기의 Entity**: Entity 집합에는 **다시 열면 그 Actor가 갖는 값** `Derive(N, DerivePrefabAddressEntity(instancePath, node))`를 넣는다. 원형 노드(수집 번호 ≤ 원형 노드 수)의 `entityGuid`가 그 값과 다르면 spawn 다시 매기기 계약 위반이라 Fatal이다. 세션에서 새로 더한(spawn하지 않은) 중첩 추가 Actor는 아직 지금 `entityGuid`라 그 값을 가리키는 본문 `SoftEntityId`는 표 밖으로 거부된다(본문 값을 바꾸지 않는다 — 다시 열면 그 Actor는 `Derive(N, G)`라 값이 어긋난다). 같은 Actor의 `Derive(N, G)`를 가리키는 값은 저장된다.
+- **행 대상이 되는 객체**: 수집 번호가 있는 객체(살아 있는 원형 노드와 추가 노드)다. 추가 Actor의 선언 subobject는 추가 노드 기록 안이라 주소가 없어 표 밖이다(그것을 가리키는 본문 자리는 거부).
+- **shear 검사의 root**: 수집 번호 대응의 Actor마다 그 root component에 앵커가 있으면 본다(추가 Actor는 Actor만 번호가 있다). `World::GetComponentAnchor`가 `NotFound`인 root(부착된 root·앵커를 지운 root)는 건너뛴다. 판정은 World 공용 함수 `BakeAnchoredRelative(relative, frame, transform)`(편입 구움과 같다 — `World/World.h`)다.
+- **저장 흐름**: 수집(인스턴스마다 번호 대응을 (인스턴스, 번호) 순으로 모음) → shear 검사 → 표 만들기 → 본문 인코딩(표가 비면 null) → 모양 규칙(`shape.crossReferences`) → 걷기 → 의존 → revision v2(구성 view에 행) → 칸 쓰기(`crossReferences`). 결과 `PrefabSaveResult::crossReferences`는 행 수다.
+- **복제 hook**: 구성에 중첩이 있으면 `TrustSoftEntities()` 표를 정규화·사본 인코딩에 넘긴다(본문 `SoftEntityId`가 가리키는 중첩 Entity는 임시 Registry에 없다 — 행 자리는 본문에 이미 null이다).
+- 시험(`PrefabSaveCrossReferenceTests.cpp`, 장면은 `PrefabSaveTestScene.h`로 옮겨 1a 시험과 함께 쓴다):
+  - `PrefabEditing_SaveNestedReferenceRows`: 강한 단일·`ObjectRefArray` 원소·weak 단일(중첩 Component)·struct 멤버(깊이 2 대상 `[N, M]`)·struct 배열 원소 멤버(앞 추가 노드를 지운 뒤 뒤 추가 노드)·struct 안 `ObjectRefArray` 원소(세션에서 더한 Actor) → 행 여섯의 순서·대상, 같은 prefab 두 번 중첩, 본문 `SoftEntityId`(중첩 Actor·spawn한 중첩 추가 Actor), 저장한 prefab spawn 왕복, 본문 자기 참조가 있는 구성 prefab 복제.
+  - `PrefabEditing_SaveRejectsUnstorableNestedReference`: `attachParent`·Map 값 자리·표 밖 객체·지운 중첩 추가 Actor의 Entity·세션 추가 Actor의 지금 Entity(그 `Derive(N, G)`는 저장). Set 원소 자리는 고정 장치에 객체 참조 Set이 없어 Map 값으로 같은 갈래(Index 단계 → 경로 풀기 실패)를 본다.
+  - `PrefabEditing_SaveRejectsRequiredNestedReference`(본문 Actor를 가리키면 저장), `PrefabEditing_SaveRejectsShearedNestedRoot`(회전한 원형 root·spawn한 추가 Actor root, 균일 scale은 저장).
+  - 행 대상 깊이 초과와 행 수 한도는 장면 비용(깊이 17 사슬의 살아 있는 인스턴스·행 65537개)이 커 시험하지 않는다(판정은 hook·사후 판정 한 줄씩).

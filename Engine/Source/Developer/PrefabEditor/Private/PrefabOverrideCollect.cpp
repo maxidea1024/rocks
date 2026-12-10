@@ -131,6 +131,11 @@ public:
 
     Result<void> Run(AssetDiagnosticCode& code) noexcept;
 
+    // 주소 번호 대응(handle → 주소 번호)이다 — Run 성공 뒤 수집 입력의 numbers로 옮긴다.
+    HashMap<ObjectHandle, uint32>& Numbers() noexcept {
+        return numbers_;
+    }
+
 private:
     Result<void> CheckNodes(AssetDiagnosticCode& code) noexcept;
     Result<void> CollectRemoved(AssetDiagnosticCode& code) noexcept;
@@ -2050,8 +2055,16 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
     }
 
     ClearSet(out);
+    if (input.numbers != nullptr) {
+        input.numbers->Clear();
+    }
+
     auto fail = [&](ErrorCode error, AssetDiagnosticCode code) noexcept {
         ClearSet(out);
+        if (input.numbers != nullptr) {
+            input.numbers->Clear();
+        }
+
         if (failure != nullptr) {
             failure->code = error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
             failure->error = error;
@@ -2095,12 +2108,20 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
         if (auto ran = collector.Run(code); !ran) {
             return fail(ran.Error(), code);
         }
+
+        if (input.numbers != nullptr) {
+            *input.numbers = Move(collector.Numbers());
+        }
     }
 
     if (auto valid =
             ValidatePrefabOverrideSet(allocator, out, PrefabOverrideSource::Caller, failure);
         !valid) {
         ClearSet(out);
+        if (input.numbers != nullptr) {
+            input.numbers->Clear();
+        }
+
         return valid;
     }
 

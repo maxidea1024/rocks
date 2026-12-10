@@ -1,10 +1,6 @@
 #include <Core/Text/StringBuilder.h>
-#include <Prefab/PrefabLimits.h>
-#include <Prefab/PrefabRevision.h>
-#include <PrefabEditor/PrefabEditSession.h>
-#include <TestSupport/Test.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
-#include "PrefabPlacementTestScene.h"
+#include "PrefabSaveTestScene.h"
 
 // 편집기 중첩 저장 시험이다(Docs/Design/Prefab/13-Pf6eEditor.ko.md 15.29.3절 PF6e1a): 추적
 // 인스턴스를 중첩으로 저장하면 instanceGuid 순 배치 기록·Hard 의존·v2 contentRevision이 남고 펼친
@@ -14,14 +10,11 @@ namespace rocks::prefab_placement_test::save_composition_file {
 
 namespace {
 
+using namespace save_test;
 using world_fixture::PrefabLinkActor;
 
-// 시험 prefab 에셋이다(Outer가 PrefabId를 중첩한다, Link는 PrefabLinkActor 하나).
-constexpr uint64 OuterId = 5731;
-constexpr uint64 LinkId = 5732;
+// 복제 사본 prefab이다.
 constexpr uint64 CopyId = 5733;
-constexpr const char* OuterPath = "/Game/Prefabs/Outer";
-constexpr const char* LinkPath = "/Game/Prefabs/Link";
 constexpr const char* CopyPath = "/Game/Prefabs/OuterCopy";
 // 항등 transform 중첩 하나만 있는 prefab이다(편집 놓기 가드).
 constexpr uint64 IdentityId = 5734;
@@ -34,139 +27,12 @@ constexpr uint64 DeepBase = 5740;
 constexpr uint64 DeepChain = MaxPrefabNestingDepth - 1;
 // 깊이 사슬 배치의 instanceGuid다.
 constexpr Guid DeepInstance{0x44454550ull, 1};
-// SubobjectActor 원형 노드 수다(Actor + 선언 subobject 셋).
-constexpr usize LeafNodes = 4;
 // 다른 이름 pool World의 문맥 salt다.
 constexpr uint64 PoolSalt = 77;
 
 template <class T>
 ErrorCode ErrorOf(const Result<T>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
-}
-
-// 저장 전후를 대조할 패키지 칸이다.
-struct Snapshot {
-    ContentHash revision{};
-    uint32 objects = 0;
-    usize nested = 0;
-    bool bodyEmpty = true;
-
-    friend bool operator==(const Snapshot&, const Snapshot&) = default;
-};
-
-// 중첩 저장 장면이다: 배치 장면(편집 World는 패키지 집합과 같은 이름 pool)과 열린 빈 레벨,
-// 빈 Outer 패키지.
-struct SaveScene {
-    explicit SaveScene(const char* name) noexcept : scene(name), side(scene) {
-        scene.worldNames = &scene.env.names;
-        ready = scene.ready && side.Start(1) && side.Open().IsOk() && NewPrefab(OuterId, OuterPath);
-    }
-
-    bool NewPrefab(uint64 id, StringView path) noexcept {
-        auto logical = ParseLogicalPath(scene.env.allocator, path);
-        return logical &&
-               scene.set->Create(logical.Value(), GeneratedType<PrefabAsset>::Id(), FixedId(id))
-                   .IsOk();
-    }
-
-    PrefabAsset* Asset(uint64 id) noexcept {
-        auto package = scene.set->Open(FixedId(id));
-        if (!package) {
-            return nullptr;
-        }
-
-        auto representative =
-            scene.set->Registry().FindChild(scene.set->Access(), package.Value(), StringView());
-        return representative ? Pointer<PrefabAsset>(scene.set->Registry(), representative.Value())
-                              : nullptr;
-    }
-
-    Snapshot Take(uint64 id) noexcept {
-        const PrefabAsset* asset = Asset(id);
-        CHECK(asset != nullptr);
-        if (asset == nullptr) {
-            return Snapshot{};
-        }
-
-        return Snapshot{asset->contentRevision, asset->objectCount, asset->nested.Size(),
-                        asset->body.IsEmpty()};
-    }
-
-    // asset 원형 인스턴스를 편집 레벨에 추적 spawn한다.
-    Result<PrefabInstanceId> Place(Guid instance, uint64 asset, const Transform& at) noexcept {
-        PrefabPlacement placement(scene.env.allocator);
-        placement.instanceGuid = instance;
-        placement.transform = at;
-        if (!placement.prefab.TryAssign(FixedId(asset), StringView())) {
-            return Result<PrefabInstanceId>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        return SpawnPrefabPlacement(*side.placements, side.level, placement);
-    }
-
-    template <class T>
-    ObjectHandle Spawn(ObjectHandle level = {}) noexcept {
-        SpawnParams params;
-        params.level = level.IsNull() ? side.level : level;
-        auto actor = side.world->SpawnActor<T>(params);
-        CHECK(actor);
-        return actor ? actor.Value() : ObjectHandle{};
-    }
-
-    PrefabSaveInput Input(Span<const PrefabInstanceId> nested,
-                          Span<const ObjectHandle> roots = {}) noexcept {
-        PrefabSaveInput input;
-        input.roots = roots;
-        input.prefabs = side.prefabs.Get();
-        input.nested = nested;
-        return input;
-    }
-
-    Result<PrefabSaveResult> Save(const PrefabSaveInput& input, uint64 id = OuterId,
-                                  AssetDiagnostic* failure = nullptr) noexcept {
-        if (auto settled = side.world->Settle(); !settled) {
-            return Result<PrefabSaveResult>::Failure(settled.Error());
-        }
-
-        return SavePrefab(scene.env.allocator, *scene.set, scene.lock, *side.world, input,
-                          FixedId(id), failure);
-    }
-
-    // asset의 펼친 원형이다(편집기 배치 공급).
-    Result<PrefabPlacementSource> Archetype(uint64 asset) noexcept {
-        const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(side.source);
-        return archetypes.resolve(FixedId(asset), nullptr, archetypes.user);
-    }
-
-    PackageDependencyKind DependencyOf(uint64 from, uint64 to) noexcept {
-        auto entry = scene.project.index.FindById(FixedId(from));
-        if (!entry) {
-            return static_cast<PackageDependencyKind>(0);
-        }
-
-        for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
-            if (dependency.asset == FixedId(to)) {
-                return dependency.kind;
-            }
-        }
-
-        return static_cast<PackageDependencyKind>(0);
-    }
-
-    PlacementScene scene;
-    EditorSide side;
-    bool ready = false;
-};
-
-// 저장 실패의 오류·진단 코드와 패키지 불변을 본다.
-void CheckRefused(SaveScene& save, const PrefabSaveInput& input, uint64 id, ErrorCode error,
-                  AssetDiagnosticCode code, const char* label) noexcept {
-    const Snapshot before = save.Take(id);
-    AssetDiagnostic failure;
-    const ErrorCode actual = ErrorOf(save.Save(input, id, &failure));
-    if (actual != error || failure.code != code || !(save.Take(id) == before)) {
-        test::RecordFailure(label, __FILE__, __LINE__);
-    }
 }
 
 } // namespace
