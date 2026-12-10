@@ -1,0 +1,39 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Result.h>
+#include <Physics/PhysicsSettings.h>
+#include <World/Physics/BodyShapeElement.h>
+
+namespace rocks {
+
+// 충돌 원소의 표면 삼각형을 꺼낸다(Docs/Design/Navigation 4.6절 NV2b·ND8 — UE는 Chaos convex·
+// 삼각형 메시에서 꺼낸다, RecastNavMeshGenerator.cpp:394–543). navmesh 수집이 쓴다.
+//
+// - Convex: 점의 hull 삼각형, 또는 쿠킹 형상을 복원한 hull 삼각형.
+// - TriangleMesh: 원소 삼각형 그대로, 또는 쿠킹 형상을 복원한 메시 삼각형.
+// 결과는 원소 공간(center·rotation을 적용한 scale 전 cm)이고 vertices·indices 뒤에 더한다(index는
+// 더하기 전 vertices 수부터). 감김은 대수 cross(v1 − v0, v2 − v0)가 바깥(앞면)을 향한다.
+//
+// 쿠킹 형상 규칙은 body 경로와 같다(PhysicsModule 7.1.30절): 형식이 settings 값과 맞으면 복원하고,
+// 다르면 Warning 뒤 개발 구성은 점·삼각형 원천으로 만들고 Release·원천 없음은 거부한다. Release는
+// 점으로 hull을 만들지 않는다.
+//
+// 오류(Warning을 남긴다): 다른 원소 종류·점 부족·비유한 값·hull 실패(InvalidArgument), 쿠킹 형상
+// 형식 불일치에 쓸 원천 없음·Release 실행 중 만들기(Unsupported), 쿠킹 byte 손상(CorruptData),
+// 할당 실패(OutOfMemory). 실패하면 배열은 부른 앞의 크기로 돌아간다.
+//
+// 사용 예:
+//   Array<Vec3d> vertices(allocator);
+//   Array<uint32> indices(allocator);
+//   if (auto extracted = ExtractBodyElementSurface(element, settings, vertices, indices);
+//       !extracted) { ... }
+//
+// 스레드: 어느 스레드에서나 부를 수 있다(호출마다 물리 라이브러리 프로세스 자원 참조를 쥔다).
+ROCKS_PHYSICS_API Result<void> ExtractBodyElementSurface(const BodyShapeElement& element,
+                                                         const PhysicsSettings& settings,
+                                                         Array<Vec3d>& vertices,
+                                                         Array<uint32>& indices) noexcept;
+
+} // namespace rocks
