@@ -258,9 +258,13 @@ public:
         return enablePerPolyCollision_;
     }
 
-    void SetEnablePerPolyCollision(bool value) noexcept {
-        Change(enablePerPolyCollision_, value);
-    }
+    // per-poly 충돌 모드를 바꾼다(UE bEnablePerPolyCollision — PhysicsModule 9.9.1절 PH9e2b2). 켜면
+    // physics asset body 대신 메시 LOD 0 삼각형 body 하나를 만든다(메시 칸이 켜져 원천이 있어야
+    // 한다). 재질 값을 다시 정하고 등록돼 있으면 물리 상태를 다시 만든다(실패는 Warning).
+    //
+    // 사용 예:
+    //   mesh.SetEnablePerPolyCollision(true);   // 다음 trace가 메시 삼각형과 만난다
+    void SetEnablePerPolyCollision(bool value) noexcept;
 
     bool SkipsKinematicUpdateWhenInterpolating() const noexcept {
         return skipKinematicUpdateWhenInterpolating_;
@@ -806,6 +810,17 @@ protected:
     // 칸은 있는데 handle이 비었으면(UE 무효 body) 거짓이다(PH9d3c).
     bool StopsWeldRootSearch(StringView socket, PhysicsBodyHandle& boneBody,
                              bool& boneSimulating) const noexcept override;
+    // per-poly 모드(SkeletalMeshPerPolyPhysics.cpp — 9.9.1절 PH9e2b2)의 body 형상(쉬는 자세
+    // deformable 삼각형 원소 하나, complex-as-simple — UE GetBodySetup), 삼각형 재질(슬롯 물리
+    // 재질 — UE GetComplexPhysicalMaterials), 대체 재질(슬롯 0 — UE GetSimplePhysicalMaterial)이다.
+    // per-poly 모드가 아니거나 원천이 없으면 기반 값이다.
+    Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
+    Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept override;
+    BodyMaterial FallbackBodyMaterial() const noexcept override;
+    // per-poly 모드면 weld하지 않고 Warning PerPolyWeldUnsupported를 남긴다(9.8절 차이).
+    bool AllowsWeldToParent() noexcept override;
+    // per-poly 모드면 transform 따라가기로 body를 옮기지 않는다(UE SkipPhysicsUpdate).
+    bool SendsTransformToBody() const noexcept override;
 
 private:
     // ForEachBodyBelow의 판정 값이다.
@@ -885,6 +900,9 @@ private:
     Result<void> CreateArticulated(PhysicsScene& scene, const PhysicsAssetShared& asset) noexcept;
     // 래그돌 body·constraint를 지우고 상태 배열을 비운다.
     void DestroyArticulated() noexcept;
+    // per-poly 물리 상태를 만든다(9.9.1절 PH9e2b2): 원천이 있으면 PrimitiveComponent 경로의 body
+    // 하나, 없으면 Warning PerPolyCollisionUnavailable(한 번) 뒤 body 없이 성공한다.
+    Result<void> CreatePerPolyState() noexcept;
     // 상태 배열을 body·constraint 수에 맞춰 잡는다. 오류: 할당 실패.
     Result<void> ReserveArticulated(usize bodies, usize constraints) noexcept;
 
@@ -1087,6 +1105,8 @@ private:
     ROCKS_NATIVE() bool endPhysicsRegistered_ = false;
     // 이번 Tick이 마무리를 end physics로 미뤘는지다(Tick 앞에서 정한다 — 9.5절 6).
     ROCKS_NATIVE() bool poseFinalizeDeferred_ = false;
+    // per-poly 원천 없음 Warning을 이미 남겼는지다(컴포넌트마다 한 번 — 9.9.1절 PH9e2b2).
+    ROCKS_NATIVE() bool perPolyUnavailableReported_ = false;
 };
 
 } // namespace rocks

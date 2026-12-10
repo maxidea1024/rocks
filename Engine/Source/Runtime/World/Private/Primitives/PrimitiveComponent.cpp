@@ -1788,7 +1788,8 @@ void PrimitiveComponent::OnTransformUpdated() noexcept {
         return;
     }
 
-    if (bodyHandle_.IsNull() || applyingPhysicsResult_) {
+    // 파생이 따로 옮기는 body(per-poly — PhysicsModule 9.9.1절 PH9e2b2)는 옮기지 않는다.
+    if (bodyHandle_.IsNull() || applyingPhysicsResult_ || !SendsTransformToBody()) {
         return;
     }
 
