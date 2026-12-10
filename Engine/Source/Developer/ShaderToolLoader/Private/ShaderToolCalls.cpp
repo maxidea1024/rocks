@@ -494,9 +494,8 @@ bool AssignGlslBindings(const SpirvCrossFunctions& cross, spvc_compiler compiler
                             compiler, list[index].id,
                             static_cast<SpvDecoration>(cross_binding_detail::DecorationBinding),
                             entry.glBinding);
-                        // set_name은 NUL 종료 문자열을 받는다(이름은 호출자가 NUL로 끝낸다).
-                        if (!entry.name.IsEmpty()) {
-                            setName(compiler, list[index].id, entry.name.Data());
+                        if (entry.name != nullptr) {
+                            setName(compiler, list[index].id, entry.name);
                         }
                     }
                 }
