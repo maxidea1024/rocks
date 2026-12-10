@@ -74,7 +74,9 @@ Result<void> SkeletalMeshComponent::CreatePerPolyState() noexcept {
 
     // 갱신은 생성 scale을 쓴다(UE UpdateRigidBodyScaling이 per-poly에서 return — PH9e2c). per-poly
     // body는 weld하지 않으므로 이 경로만 body를 만든다. 자동 weld는 AllowsWeldToParent가 거부한다.
+    // 새 body의 갱신 실패는 다시 알린다(원인이 바뀌었을 수 있다).
     perPolyScale_ = WorldScale3D();
+    perPolySkinningReported_ = false;
     return SkinnedMeshComponent::CreateSystemState(SystemStateKind::Physics);
 }
 
@@ -109,17 +111,15 @@ void SkeletalMeshComponent::UpdatePerPolyToAnim(TeleportMode teleport,
             LogContextScope context("World", GetWorld().Name());
             Log::Warning(LogSkeletalPerPolyPhysics,
                          "Skeletal mesh component #{Slot} could not update its per-poly collision "
-                         "to the current pose; it keeps the previous shape: {Error}",
-                         Handle().slot, ErrorCodeName(updated.Error()));
+                         "to the current pose; it keeps the previous shape: {Error} ({Code})",
+                         Handle().slot, ErrorCodeName(updated.Error()), DiagPerPolySkinningFailed);
         }
     }
 
-    // 동적 body도 컴포넌트 자리로 놓는다(UE SetBodyTransform — ResetPhysics는 보통 이동).
-    const TeleportMode mode = teleport == TeleportMode::TeleportPhysics
-                                  ? TeleportMode::TeleportPhysics
-                                  : TeleportMode::None;
+    // 동적 body도 컴포넌트 자리로 놓는다(속도는 그대로 — UE SetGlobalPose). teleport 값은 그대로
+    // 넘긴다(UE per-poly 갈래 — 뼈 갈래와 달리 ResetPhysics도 순간이동이다).
     scene->SetBodyTransform(body, Transform(WorldQuaternion(), WorldLocation(), perPolyScale_),
-                            mode);
+                            teleport);
 }
 
 Result<void> SkeletalMeshComponent::SkinPerPolyVertices(const SkinnedMeshShared& mesh) noexcept {

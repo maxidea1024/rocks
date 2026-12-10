@@ -49,4 +49,11 @@ struct NavMesh::State {
     Array<dtPolyRef> straightRefs;
 };
 
+// NavMesh 내부 상태 접근이다(모듈 안·시험 전용).
+struct NavMeshInternal {
+    static const NavMesh::State* StateOf(const NavMesh& navMesh) noexcept {
+        return navMesh.state_.Get();
+    }
+};
+
 } // namespace rocks

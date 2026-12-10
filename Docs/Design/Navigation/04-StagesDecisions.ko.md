@@ -93,6 +93,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - `NavMeshBuilder::Build(geometry, Span<const Box<double>> bounds, agent, generation, WorkerScheduler* scheduler = nullptr)`: 경계 여럿(UE `InclusionBounds`). 원점은 합 상자 중심(1.3절), 높이 한도는 합 상자 Z 범위(2.3절). 어느 경계와 겹치는 tile만 짓는다. 경계 거르기는 span이 넓힌 경계 **모두**의 밖일 때 지운다(UE `ApplyVoxelFilter`는 tile과 겹치는 경계 목록을 본다 — `RecastNavMeshGenerator.cpp:2282–2356`).
 - tile별 삼각형 분배: 삼각형 x·z 경계를 borderSize·cs만큼 넓혀 걸치는 tile마다 삼각형 번호를 넣는다(NV1의 tile마다 전체 훑기 대신).
 - scheduler가 있으면 tile을 `ParallelFor`로 짓는다(tile마다 Recast 문맥·작업 buffer). `addTile`은 부른 스레드에서 tile 순서대로 한다 — 결과가 scheduler 유무와 같다. tile 하나라도 실패하면 빌드 전체가 첫 오류로 실패한다.
+- 구현: 경계마다 tile 범위를 모아 (ty, tx) 순서로 정렬하고 겹친 tile을 합친다(겹친 경계도 tile은 한 번). tile 수 한도(2^28)는 경계마다 더한 값으로 보고, 경계끼리 너무 멀어 tile 번호가 ±2^30을 넘으면 거부한다(`InvalidArgument`). 경계 없음도 거부한다. 삼각형 분배는 두 번 훑는 CSR이고 겹침 판정은 tile 빌드와 같은 float 범위다(NV1과 같은 tile 삼각형 목록). 넓은 삼각형은 후보 격자 대신 지을 tile을 차례로 본다. 시험용 비공개 export `navigation::AppendTileBytes`(Private/NavMeshTileBytes.h)가 tile byte를 꺼낸다 — Recast는 전역 상태 라이브러리라 시험 실행 파일이 그 헤더를 보지 않는다.
 
 **NV2d 수집**
 - 수집기(`Navigation` 비공개, 시험용 공개 함수 `CollectNavGeometry(world, out)`): World의 Actor·PrimitiveComponent 가운데 `IsNavigationRelevant`인 것의 `BuildBodyGeometry` 원소를 월드 삼각형으로 `NavGeometry`에 더한다.

@@ -967,8 +967,8 @@ void RetireHandle(graphics::Device& device, render::RenderHandleTable& handles,
 // 장면 실행
 // ---------------------------------------------------------------------------------------------
 
-// 시험 머티리얼 하나의 profile 칸 상한이다(시험 머티리얼은 많아야 하나를 쓴다 — 넘으면 로드
-// 실패로 알린다).
+// 시험 머티리얼 하나의 profile 칸을 담는 고정 배열 크기다(지금 시험 머티리얼은 칸이 많아야 하나 —
+// 이 크기를 넘는 머티리얼은 로드 실패로 알린다).
 constexpr uint32 MaxTestMaterialProfiles = 4;
 
 // 쿠킹 콘텐츠에서 읽은 subsurface profile 하나다(에셋 id와 설정 값 복사).
@@ -3919,7 +3919,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     }
 
     // 장면 I: 렌더러 profile 표 상태(A·B 행, 행 수)와 atlas readback이다(32.6.12절 — 기대값은 행
-    // 번호를 가정하지 않고 이 표 상태로 만든다).
+    // 번호를 가정하지 않고 이 표 상태로 만든다). profile 변경은 첫 프레임에만 실으므로 마지막
+    // 프레임 뒤의 표는 그 프레임 atlas가 반영한 표와 같다.
     if (out.kind == ShadingModelSceneKind::SubsurfaceProfile) {
         const render::RenderSubsurfaceProfileTable& table = renderer.SubsurfaceProfiles();
         const TestMaterial profileMaterials[SubsurfaceProfileSceneProfiles] = {
