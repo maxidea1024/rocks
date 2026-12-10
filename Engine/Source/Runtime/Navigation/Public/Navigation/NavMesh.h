@@ -6,6 +6,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Navigation/NavAgentSettings.h>
+#include <Navigation/NavAreaTable.h>
 #include <World/Navigation/NavLocation.h>
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <World/Navigation/NavPathQuery.h>
@@ -26,7 +27,7 @@ namespace rocks {
 // NV6).
 //
 // 사용 예:
-//   Result<NavMesh> built = NavMeshBuilder::Build(geometry, bounds, agent, generation);
+//   Result<NavMesh> built = NavMeshBuilder::Build(geometry, bounds, agent, generation, areas);
 //   if (!built) { ... }
 //   NavMesh navMesh = Move(built.Value());
 //   NavPathQuery query;
@@ -56,6 +57,12 @@ public:
     // 지을 때 쓴 설정이다. 빈 navmesh는 기본값이다.
     NavAgentSettings Agent() const noexcept;
     NavMeshGenerationSettings Generation() const noexcept;
+    // 지을 때 쓴 area 표다(3.6절). 빈 navmesh는 기본 area만 있는 표다.
+    const NavAreaTable& Areas() const noexcept;
+    // 다각형의 area 번호·flag다(UE ARecastNavMesh::GetPolyAreaID·GetPolyFlags). 실패:
+    // InvalidArgument(이 navmesh의 다각형이 아닌 ref), NotReady(빈 navmesh).
+    Result<uint8> PolyArea(NavPolyRef poly) const noexcept;
+    Result<uint16> PolyFlags(NavPolyRef poly) const noexcept;
     // 다각형이 있는 tile 수다.
     uint32 TileCount() const noexcept;
     // navmesh 판이다(지을 때 1 — tile 다시 짓기는 NV4에서 올린다). 빈 navmesh는 0이다.

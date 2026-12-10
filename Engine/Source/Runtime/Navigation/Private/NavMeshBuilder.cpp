@@ -2,6 +2,7 @@
 // 결정 ND6).
 #include <Navigation/NavMeshBuilder.h>
 
+#include "NavAreaMarking.h"
 #include "NavCoordinates.h"
 #include "NavMeshState.h"
 #include "NavValidation.h"
@@ -36,8 +37,6 @@ constexpr int NavBorderPadding = 3;
 constexpr uint64 NavMaxTiles = uint64{1} << 28;
 // 한 tile 꼭짓점 상한이다(Detour 다각형 꼭짓점 번호 unsigned short).
 constexpr int NavMaxTileVertices = 0xffff;
-// 걸을 수 있는 다각형 flag다(NV3에서 area별 flag).
-constexpr unsigned short NavPolyFlagWalk = 1;
 // heightfield 한 변 voxel 상한이다(UE MaxHeightfieldSize — RecastNavMeshGenerator.cpp:96. 넘으면
 // Recast 안 int 넓이 계산이 넘칠 수 있다).
 constexpr double NavMaxHeightfieldSize = 16381.0;
@@ -494,7 +493,8 @@ struct NavTileBuffers {
 // 오류 아님). 다른 tile과 공유하는 것은 읽기만 하므로 worker에서 동시에 불러도 된다.
 ErrorCode BuildTile(NavTileTask& task, const NavBuildPlan& plan, const NavRecastInput& input,
                     Span<const uint32> triangleNumbers, const NavAgentSettings& agent,
-                    NavRegionPartitioning partitioning, rcContext& context,
+                    NavRegionPartitioning partitioning, const navigation::NavMarkPlan& marks,
+                    const NavAreaTable& areaTable, rcContext& context,
                     NavTileBuffers& buffers) noexcept {
     if (triangleNumbers.IsEmpty()) {
         return ErrorCode::None;
@@ -570,6 +570,13 @@ ErrorCode BuildTile(NavTileTask& task, const NavBuildPlan& plan, const NavRecast
         return StepFailed("erode", tx, ty);
     }
 
+    // area modifier를 칠할 순서대로 칠한다(2.6절 — 분할 전).
+    for (const navigation::NavMarkModifier& modifier : marks.modifiers) {
+        if (navigation::ModifierTouchesTile(modifier, config.bmin, config.bmax)) {
+            navigation::MarkAreaModifier(modifier, marks, *work.compact);
+        }
+    }
+
     bool partitioned = false;
     switch (partitioning) {
     case NavRegionPartitioning::Watershed:
@@ -627,11 +634,9 @@ ErrorCode BuildTile(NavTileTask& task, const NavBuildPlan& plan, const NavRecast
         return ErrorCode::InvalidArgument;
     }
 
-    // area는 그대로 둔다(Recast 걸을 수 있음 63 = UE RECAST_DEFAULT_AREA), flag는 걷기.
+    // area는 그대로 둔다(Recast 걸을 수 있음 63 = Default), flag는 area 표의 area flag다.
     for (int i = 0; i < work.polyMesh->npolys; ++i) {
-        work.polyMesh->flags[i] = work.polyMesh->areas[i] == RC_NULL_AREA
-                                      ? static_cast<unsigned short>(0)
-                                      : NavPolyFlagWalk;
+        work.polyMesh->flags[i] = areaTable.Flags(work.polyMesh->areas[i]);
     }
 
     dtNavMeshCreateParams params;
@@ -679,6 +684,7 @@ Result<NavMesh> RejectBounds(const char* reason) noexcept {
 Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Box<double>> bounds,
                                       const NavAgentSettings& agent,
                                       const NavMeshGenerationSettings& generation,
+                                      const NavAreaTable& areas,
                                       WorkerScheduler* scheduler) noexcept {
     navigation::EnsureRecastRuntime();
     if (!NavAgentSettings::Validate(agent) || !NavMeshGenerationSettings::Validate(generation)) {
@@ -809,6 +815,13 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
         return BuildFailure(bucketed.Error());
     }
 
+    navigation::NavMarkPlan marks;
+    if (Result<void> prepared = navigation::PrepareAreaModifiers(
+            geometry, areas, origin, agent.radius, generation.cellHeight, marks);
+        !prepared) {
+        return BuildFailure(prepared.Error());
+    }
+
     auto state = UniquePtr<NavMesh::State>::TryMake(NavigationAllocator());
     if (!state) {
         return BuildFailure(ErrorCode::OutOfMemory);
@@ -818,6 +831,7 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
     built.origin = origin;
     built.agent = agent;
     built.generation = generation;
+    built.areas = areas;
     built.version = 1;
     built.mesh = dtAllocNavMesh();
     if (built.mesh == nullptr) {
@@ -843,8 +857,9 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
             NavTileTask& task = tiles.tasks[i];
             const Span<const uint32> numbers(tiles.triangles.Data() + task.firstTriangle,
                                              task.triangleCount);
-            const ErrorCode error = BuildTile(task, plan, input, numbers, agent,
-                                              generation.partitioning, context, buffers);
+            const ErrorCode error =
+                BuildTile(task, plan, input, numbers, agent, generation.partitioning, marks, areas,
+                          context, buffers);
             if (error != ErrorCode::None) {
                 return error;
             }
