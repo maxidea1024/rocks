@@ -55,7 +55,7 @@ bool IsShadingModelSupported(uint shadingModel) {
 // 쓰도록 GBuffer base pass와 Forward+가 모두 부른다, 32.3절): ClearCoat는 customData0·1을 [0, 1]로, 바닥층
 // roughness를 254/255 아래로, Cloth는 customData0을 [0, 1]로, D를 쓰는 모델은 subsurfaceColor·opacity를
 // [0, 1]로 자른다. SubsurfaceProfile은 profile 값을 [0, 1]로 자르고, opacity가 문턱
-// (SUBSURFACE_PROFILE_OPACITY_THRESHOLD) 이하이면 DefaultLit이 된다(UE SetGBufferForShadingModel — D는 0,
+// (SUBSURFACE_PROFILE_OPACITY_EPS) 이하이면 DefaultLit이 된다(UE SetGBufferForShadingModel — D는 0,
 // 32.6.5절).
 SurfaceAttributes ApplyShadingModelSurfaceRules(SurfaceAttributes surface) {
     if (surface.shadingModel == ShadingModelClearCoat) {
@@ -73,7 +73,7 @@ SurfaceAttributes ApplyShadingModelSurfaceRules(SurfaceAttributes surface) {
 
     if (surface.shadingModel == ShadingModelSubsurfaceProfile) {
         surface.subsurfaceProfile = saturate(surface.subsurfaceProfile);
-        if (!(surface.opacity > SUBSURFACE_PROFILE_OPACITY_THRESHOLD)) {
+        if (!(surface.opacity > SUBSURFACE_PROFILE_OPACITY_EPS)) {
             surface.shadingModel = ShadingModelDefaultLit;
         }
     }

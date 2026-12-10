@@ -386,10 +386,16 @@ RS9b1b2는 둘로 나눈다: RS9b1b2a(CPU 행 계산·golden), RS9b1b2b(GPU 텍�
 #### 32.6.11 구현 기록(RS9b1b3 — GBuffer D·지원 집합·문턱, 2026-12-10, 개정 176)
 
 - **지원 집합.** `SHADINGMODEL_SUBSURFACE_PROFILE`을 HLSL `SHADINGMODEL_CUSTOM_DATA_MASK`·`IsShadingModelSupported`와 C++ `GBufferCustomDataShadingModels`(→ `RendererSupportedShadingModels`, 기존 static_assert 대조)에 더했다. SubsurfaceProfile 머티리얼이 이제 렌더러 traits 검사를 통과하고 GBuffer PS가 D를 쓴다.
-- **문턱.** 공용 정의 `SUBSURFACE_PROFILE_OPACITY_THRESHOLD` 0.1f(`Shared/ShadingModelDefinitions.h` — UE `SSSS_OPACITY_THRESHOLD_EPS`)와 C++ `SubsurfaceProfileOpacityThreshold`(static_assert로 같은 값)다. 셰이더 `ApplyShadingModelSurfaceRules`는 SubsurfaceProfile이면 `subsurfaceProfile`을 [0, 1]로 자르고, opacity가 문턱 초과가 아니면(NaN 포함) DefaultLit로 바꾼다. 그래서 D는 0이다(DefaultLit는 D를 쓰지 않는다). forward 경로도 같은 함수를 거친다.
+- **문턱.** 공용 정의 `SUBSURFACE_PROFILE_OPACITY_EPS` 0.1f(`Shared/ShadingModelDefinitions.h` — UE `SSSS_OPACITY_THRESHOLD_EPS`)와 C++ `SubsurfaceProfileOpacityThreshold`(static_assert로 같은 값)다. 셰이더 `ApplyShadingModelSurfaceRules`는 SubsurfaceProfile이면 `subsurfaceProfile`을 [0, 1]로 자르고, opacity가 문턱 초과가 아니면(NaN 포함) DefaultLit로 바꾼다. 그래서 D는 0이다(DefaultLit는 D를 쓰지 않는다). forward 경로도 같은 함수를 거친다.
 - **인코딩.** D = (subsurfaceProfile, 0, 0, opacity), 해독은 `surface.subsurfaceProfile = d.r`·`opacity = d.a`다(`Deferred/GBufferEncoding.rsh`). CPU `GBufferEncoding`도 같은 칸 `GBufferSurface::subsurfaceProfile`과 `ApplyShadingModelSurfaceRules`(셰이더와 같은 규칙 — 공개 함수, RS9b1b4 장면 I의 CPU 참조용)를 둔다. CPU saturate는 NaN을 0으로 둔다(HLSL saturate와 같다).
 - **조명.** RS9b2 전까지 직접광·sky 갈래에서 DefaultLit 식 그대로다(별도 갈래가 없으므로 기본 갈래).
 - **검증에서 고친 것.**
   - 엔진·TestContent 전체 재쿠킹에서 GLES 머티리얼 장면이 링크 오류였다. 머티리얼 pass PS가 PRIMITIVE 문맥 값으로 GPU Scene 인스턴스 typed buffer를 읽으면 VS와 PS에 같은 이름의 `samplerBuffer`가 다른 유닛으로 선언된다. ShaderSystem 16.1절 SSD102(개정 82)로 typed buffer 이름을 단계별 `<단계>s<순번>`으로 바꿨다(처리기 버전 OpenGL 9).
   - 그리기 기록 실패 Error 로그에 장치 이유를 더했다(`device: ...` — 파이프라인이 `DependencyFailed`면 `Device::LastError`, GLSL 컴파일·링크 로그). 전에는 `DependencyFailed`만 남아 원인을 알 수 없었다.
-- **시험.** `GBufferEncoding_SubsurfaceProfile`(행 0·1·7·128·255와 opacity 0.75 → D = {행, 0, 0, 191}, 해독 왕복), `GBufferEncoding_SurfaceRules`(opacity 0·0.05·0.1·−1·NaN → DefaultLit·D 0, 0.1001·0.5·1 유지, profile 값 자름, ClearCoat·Cloth·DefaultLit는 그대로), 지원 집합 기대값에 SubsurfaceProfile. Sandbox `--renderer-self-test`(D3D12·D3D11·WARP·OpenGL ES·GL core·Vulkan)·`--self-test`, UiDemo `--self-test` 통과. 장면 I(D readback·문턱 큐브·atlas readback)는 RS9b1b4다.
+- **시험.** `GBufferEncoding_SubsurfaceProfile`(행 0·1·7·128·255와 opacity 0.75 → D = {행, 0, 0, 191}, 해독 왕복), `GBufferEncoding_SurfaceRules`(opacity 0·0.05·0.1·−1·NaN → DefaultLit·D 0, 0.1001·0.5·1 유지, profile 값 자름, ClearCoat·Cloth·DefaultLit는 모델이 그대로(ClearCoat·Cloth 칸은 자름)), 지원 집합 기대값에 SubsurfaceProfile. Sandbox `--renderer-self-test`(D3D12·D3D11·WARP·OpenGL ES·GL core·Vulkan)·`--self-test`, UiDemo `--self-test` 통과. 장면 I(D readback·문턱 큐브·atlas readback)는 RS9b1b4다.
+- **리뷰 반영(개정 177).**
+  - 문턱 정의 이름을 `SUBSURFACE_PROFILE_OPACITY_EPS`로 바꿨다. UE의 `SUBSURFACE_PROFILE_OPACITY_THRESHOLD`는 이 검사를 켜는 스위치(1)라 같은 이름에 값을 두면 UE식 `#if`를 옮길 때 뜻이 엇갈린다.
+  - 머티리얼 exporter `ExportProfileThreshold`가 공용 정의를 쓴다(MaterialCompiler private include `Engine/Shaders` — Renderer와 같다). 전에는 같은 0.1을 따로 적었다.
+  - CPU `ApplyShadingModelSurfaceRules`의 ClearCoat roughness 자름이 NaN을 0으로 둔다(셰이더 clamp는 fmax → fmin). 전에는 `math::Clamp`가 NaN을 그대로 넘겨 "셰이더와 같은 규칙"이 아니었다.
+  - HLSL saturate·clamp의 CPU 흉내를 Renderer `Private/HlslMathReference.h`(`detail::HlslSaturate`·`HlslClamp`) 한 곳에 두고 GBuffer 인코딩과 화면 AO 참조(전 `AoSaturate`)가 함께 쓴다.
+  - 시험: NaN opacity의 D가 0, ClearCoat NaN roughness가 0.
