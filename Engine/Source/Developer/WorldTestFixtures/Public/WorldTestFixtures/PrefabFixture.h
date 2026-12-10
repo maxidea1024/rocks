@@ -1,8 +1,11 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
+#include <Object/ObjectRefArray.h>
+#include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
 #include <World/Actor.h>
 #include <World/Component.h>
@@ -144,6 +147,27 @@ public:
 
 protected:
     ROCKS_WORLDTESTFIXTURES_API Result<void> OnRegister() noexcept override;
+};
+
+// 중첩 노드로 가는 참조 행(crossReferences) 시험
+// 대상이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.24절 PF6c2b2): 행이 채우는 자리 셋(강한
+// 단일 strong·typed, 강한 배열 원소 crew, weak 단일 weak·weak 배열 원소 weakList)과 참조가 아닌
+// 끝(plain — 타입 진단)이다. typed는 대상 타입이 다르면 타입 진단을 본다.
+ROCKS_CLASS()
+class PrefabLinkActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit PrefabLinkActor(Allocator& allocator) noexcept
+        : Actor(allocator), crew(allocator), weakList(allocator) {
+    }
+
+    ROCKS_PROPERTY() ObjectRef<Actor> strong;
+    ROCKS_PROPERTY() ObjectRef<PrefabCacheActor> typed;
+    ROCKS_PROPERTY() ObjectRefArray<Actor> crew;
+    ROCKS_PROPERTY() WeakObjectRef<Object> weak;
+    ROCKS_PROPERTY() Array<WeakObjectRef<Object>> weakList;
+    ROCKS_PROPERTY() int32 plain = 0;
 };
 
 } // namespace rocks::world_fixture
