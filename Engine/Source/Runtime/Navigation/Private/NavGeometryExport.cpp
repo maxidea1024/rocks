@@ -9,6 +9,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavModifierVolume.generated.h>
+#include <Navigation/NavModifierVolume.h>
 #include <Navigation/NavigationAllocator.h>
 #include <Physics/PhysicsElementSurface.h>
 #include <Physics/PhysicsSettings.h>
@@ -303,6 +305,32 @@ bool ExportsElement(const BodyShapeElement& element) noexcept {
     }
 }
 
+// UE FTransform 곱(first 먼저 — shear 버림)이다.
+Transform ComposeTransforms(const Transform& first, const Transform& second) noexcept {
+    return Transform3d::MultiplyDiscardShear(first.ToTransform3d(), second.ToTransform3d())
+        .ToTransform();
+}
+
+// 원소 transform(center·rotation)이다.
+Transform ElementTransform(const BodyShapeElement& element, const Quatd& rotation) noexcept {
+    return Transform(rotation, element.center, Vec3d::One());
+}
+
+Result<void> SkipModifier(const char* reason, ErrorCode error) noexcept {
+    Log::Warning(navigation::LogNavigation, "Navigation area modifier skipped: {Reason} ({Error})",
+                 StringView(reason, strlen(reason)), ErrorCodeName(error));
+    return Result<void>::Failure(error);
+}
+
+// 모양 도우미 결과를 수집 규칙으로 바꾼다(거부는 Warning).
+Result<void> ModifierAdded(Result<void> added, const char* shape) noexcept {
+    if (added || added.Error() == ErrorCode::OutOfMemory) {
+        return added;
+    }
+
+    return SkipModifier(shape, added.Error());
+}
+
 // 등록된 내비 관여 Primitive 하나의 원소를 더한다. 할당 실패만 돌려주고, 원소 오류는 Warning 뒤
 // 건너뛴다.
 Result<void> CollectPrimitive(const PrimitiveComponent& primitive, const PhysicsSettings& physics,
@@ -388,8 +416,205 @@ Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const T
     return written;
 }
 
+Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Transform& toWorld,
+                                       const PhysicsSettings& physics, uint8 area,
+                                       NavGeometry& out) noexcept {
+    switch (element.kind) {
+    case BodyGeometryKind::Box:
+    case BodyGeometryKind::Sphere:
+    case BodyGeometryKind::Capsule:
+    case BodyGeometryKind::Cylinder:
+    case BodyGeometryKind::Convex:
+        break;
+    default:
+        return Result<void>::Success();
+    }
+
+    auto rotation = element.rotation.TryNormalize();
+    if (!rotation || !math::IsFinite(element.center.x) || !math::IsFinite(element.center.y) ||
+        !math::IsFinite(element.center.z)) {
+        return SkipModifier("the element center or rotation is not finite",
+                            ErrorCode::InvalidArgument);
+    }
+
+    const Transform elementToComponent = ElementTransform(element, rotation.Value());
+    switch (element.kind) {
+    case BodyGeometryKind::Box: {
+        if (!FiniteSize(element.halfExtent.x) || !FiniteSize(element.halfExtent.y) ||
+            !FiniteSize(element.halfExtent.z)) {
+            return SkipModifier("the box size is not finite", ErrorCode::InvalidArgument);
+        }
+
+        const Vec3d half(math::Abs(element.halfExtent.x), math::Abs(element.halfExtent.y),
+                         math::Abs(element.halfExtent.z));
+        Vec3d minimum;
+        Vec3d maximum;
+        for (uint32 corner = 0; corner < NavExportBoxVertices; ++corner) {
+            const Vec3d point = elementToComponent.TransformPoint(
+                Vec3d(BoxCornerSigns[corner][0] * half.x, BoxCornerSigns[corner][1] * half.y,
+                      BoxCornerSigns[corner][2] * half.z));
+            minimum = corner == 0
+                          ? point
+                          : Vec3d(math::Min(minimum.x, point.x), math::Min(minimum.y, point.y),
+                                  math::Min(minimum.z, point.z));
+            maximum = corner == 0
+                          ? point
+                          : Vec3d(math::Max(maximum.x, point.x), math::Max(maximum.y, point.y),
+                                  math::Max(maximum.z, point.z));
+        }
+
+        return ModifierAdded(out.AddBoxModifier(Box<double>(minimum, maximum), toWorld, area),
+                             "the obstacle box was rejected");
+    }
+    case BodyGeometryKind::Sphere: {
+        if (!FiniteSize(element.radius)) {
+            return SkipModifier("the sphere size is not finite", ErrorCode::InvalidArgument);
+        }
+
+        const double radius = math::Abs(element.radius);
+        const Transform offset(Quatd::Identity(), element.center - Vec3d(0.0, 0.0, radius),
+                               Vec3d::One());
+        return ModifierAdded(
+            out.AddCylinderModifier(radius, 2.0 * radius, ComposeTransforms(offset, toWorld), area),
+            "the obstacle sphere was rejected");
+    }
+    case BodyGeometryKind::Capsule:
+    case BodyGeometryKind::Cylinder: {
+        if (!FiniteSize(element.radius) || !FiniteSize(element.halfHeight)) {
+            return SkipModifier("the capsule or cylinder size is not finite",
+                                ErrorCode::InvalidArgument);
+        }
+
+        const double halfHeight = math::Abs(element.halfHeight);
+        const double radius = element.kind == BodyGeometryKind::Capsule
+                                  ? math::Min(math::Abs(element.radius), halfHeight)
+                                  : math::Abs(element.radius);
+        const Transform down(Quatd::Identity(), Vec3d(0.0, 0.0, -halfHeight), Vec3d::One());
+        const Transform placed =
+            ComposeTransforms(ComposeTransforms(down, elementToComponent), toWorld);
+        return ModifierAdded(out.AddCylinderModifier(radius, 2.0 * halfHeight, placed, area),
+                             "the obstacle capsule or cylinder was rejected");
+    }
+    default:
+        break;
+    }
+
+    // Convex: 원소 공간 점(center·rotation 적용) → 컴포넌트 transform.
+    Array<Vec3d> points(NavigationAllocator());
+    if (element.convex && !element.convex->points.IsEmpty()) {
+        if (!points.TryEnsureCapacity(element.convex->points.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const Vec3d& point : element.convex->points) {
+            (void)points.TryPushBack(elementToComponent.TransformPoint(point));
+        }
+    } else {
+        Array<uint32> indices(NavigationAllocator());
+        if (auto extracted = ExtractBodyElementSurface(element, physics, points, indices);
+            !extracted) {
+            if (extracted.Error() == ErrorCode::OutOfMemory) {
+                return extracted;
+            }
+
+            return SkipModifier("the obstacle convex has no points", extracted.Error());
+        }
+    }
+
+    return ModifierAdded(out.AddConvexModifier(points.View(), toWorld, area),
+                         "the obstacle convex was rejected");
+}
+
+namespace {
+
+// 동적 장애물 Shape 하나의 원소마다 modifier를 더한다. 할당 실패만 돌려준다.
+Result<void> CollectObstacle(const ShapeComponent& shape, const PhysicsSettings& physics,
+                             const NavAreaTable& areas, BodyGeometry& geometry,
+                             NavGeometry& out) noexcept {
+    if (!shape.IsRegistered() || !shape.IsNavigationRelevant()) {
+        return Result<void>::Success();
+    }
+
+    const Name areaName = shape.DynamicObstacleArea();
+    const int area = areaName.IsNone() ? static_cast<int>(NavAreaObstacle) : areas.Find(areaName);
+    if (area < 0) {
+        (void)SkipModifier("the dynamic obstacle area name is not in the navigation area table",
+                           ErrorCode::NotFound);
+        return Result<void>::Success();
+    }
+
+    geometry.Clear();
+    if (auto built = shape.BuildBodyGeometry(geometry); !built) {
+        return built;
+    }
+
+    const Transform toWorld(shape.WorldQuaternion(), shape.WorldLocation(), shape.WorldScale3D());
+    for (const BodyShapeElement& element : geometry.View()) {
+        Result<void> added =
+            AppendBodyElementModifier(element, toWorld, physics, static_cast<uint8>(area), out);
+        if (!added && added.Error() == ErrorCode::OutOfMemory) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// NavModifierVolume 하나를 더한다(UE ANavModifierVolume::GetNavigationData). 할당 실패만 돌려준다.
+Result<void> CollectModifierVolume(World& world, const NavModifierVolume& volume,
+                                   const NavAreaTable& areas, NavGeometry& out) noexcept {
+    const Name areaName = volume.Area();
+    const Name replaceName = volume.AreaToReplace();
+    const int area = areaName.IsNone() ? static_cast<int>(NavAreaNull) : areas.Find(areaName);
+    const int replace = replaceName.IsNone() ? NavNoReplaceArea : areas.Find(replaceName);
+    if (area < 0 || (!replaceName.IsNone() && replace < 0)) {
+        (void)SkipModifier("the modifier volume names an area that is not in the navigation area "
+                           "table",
+                           ErrorCode::NotFound);
+        return Result<void>::Success();
+    }
+
+    if (replace == static_cast<int>(NavAreaNull) || replace == static_cast<int>(NavAreaLowHeight)) {
+        (void)SkipModifier("the modifier volume replaces Null or LowHeight",
+                           ErrorCode::InvalidArgument);
+        return Result<void>::Success();
+    }
+
+    if (area == static_cast<int>(NavAreaDefault) && replace == NavNoReplaceArea) {
+        return Result<void>::Success();
+    }
+
+    Result<void> added = Result<void>::Success();
+    (void)world.With<BoxComponent>(volume.VolumeComponentHandle(), [&](BoxComponent& box) noexcept {
+        if (!box.IsRegistered()) {
+            return;
+        }
+
+        const Vec3d& extent = box.UnscaledBoxExtent();
+        Vec3d corners[NavExportBoxVertices];
+        for (uint32 corner = 0; corner < NavExportBoxVertices; ++corner) {
+            corners[corner] =
+                Vec3d(BoxCornerSigns[corner][0] * extent.x, BoxCornerSigns[corner][1] * extent.y,
+                      BoxCornerSigns[corner][2] * extent.z);
+        }
+
+        const Transform toWorld(box.WorldQuaternion(), box.WorldLocation(), box.WorldScale3D());
+        added =
+            ModifierAdded(out.AddConvexModifier(Span<const Vec3d>(corners, NavExportBoxVertices),
+                                                toWorld, static_cast<uint8>(area), replace),
+                          "the modifier volume box was rejected");
+    });
+    if (!added && added.Error() == ErrorCode::OutOfMemory) {
+        return added;
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
-                                NavGeometry& out) noexcept {
+                                const NavAreaTable& areas, NavGeometry& out) noexcept {
     Array<ObjectHandle> actors(NavigationAllocator());
     bool listed = true;
     world.ForEachActor(
@@ -404,6 +629,14 @@ Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
         // 파괴 요청된 Actor·컴포넌트는 정리 단계 전에도 빠진다(UE는 Destroy 때 등록을 푼다).
         if (world.IsPendingDestroy(actor)) {
             continue;
+        }
+
+        Result<void> volumeAdded = Result<void>::Success();
+        (void)world.With<NavModifierVolume>(actor, [&](NavModifierVolume& volume) noexcept {
+            volumeAdded = CollectModifierVolume(world, volume, areas, out);
+        });
+        if (!volumeAdded) {
+            return volumeAdded;
         }
 
         auto count = world.GetComponents(actor, Span<ObjectHandle>());
@@ -421,12 +654,20 @@ Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
                 continue;
             }
 
-            // 동적 장애물 Shape는 형상 대신 area modifier다(NV3).
-            auto obstacle =
-                world.With<ShapeComponent>(component, [](ShapeComponent& shape) noexcept {
-                    return shape.IsDynamicObstacle();
-                });
-            if (obstacle && obstacle.Value()) {
+            // 동적 장애물 Shape는 형상 대신 area modifier다(NV3c).
+            bool obstacle = false;
+            Result<void> modified = Result<void>::Success();
+            (void)world.With<ShapeComponent>(component, [&](ShapeComponent& shape) noexcept {
+                obstacle = shape.IsDynamicObstacle();
+                if (obstacle) {
+                    modified = CollectObstacle(shape, physics, areas, geometry, out);
+                }
+            });
+            if (!modified) {
+                return modified;
+            }
+
+            if (obstacle) {
                 continue;
             }
 

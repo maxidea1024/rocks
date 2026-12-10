@@ -147,6 +147,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - `NavModifierVolume`(`Navigation` 모듈 Actor — UE `ANavModifierVolume`, `NS/Private/NavModifierVolume.cpp`): 선언 root `BoxComponent`(충돌 없음·`canEverAffectNavigation` 거짓·Static — `NavMeshBoundsVolume`과 같다), `area`(`Name` — 비면 Null, UE 기본 `UNavArea_Null`), `areaToReplace`(`Name` — 비면 없음). area가 Default이고 바꾸기가 없으면 modifier를 내지 않는다(UE). 모양은 상자 꼭짓점 8개(반 크기 · 컴포넌트 transform)의 Convex다 — UE brush는 convex 원소로 칠하므로 cell 중심이 안쪽인 cell만 칠한다(축 정렬 상자 판정보다 가장자리 한 cell 좁다). 배치 Actor라 stable ID를 등록한다.
 - 수집 `CollectNavGeometry(world, physics, areas, out)`: 형상 삼각형과 modifier를 함께 모은다. 빌드는 잘못된 modifier 하나로 전체를 거부하므로(모든 agent의 navmesh가 갱신되지 않는다) 수집이 빌드 검사 조건을 모두 먼저 거른다 — 모르는 area 이름·Null 바꾸기·모양 도우미 `InvalidArgument`(3점 미만 Convex·비유한 transform 등 — 도우미는 로그가 없다)는 Warning 뒤 그 modifier만 빼고, LowHeight 바꾸기는 Warning 뒤 뺀다(효과가 없다 — 2.6절). 파괴 요청된 Actor·컴포넌트는 빠진다.
 - 장애물 이동·volume 생김·바뀜은 통지가 없다(NV4 dirty 영역). 장애물 형상 크기 바뀜은 NV2 통지로 다시 짓는다.
+- 구현 반영: 원소 하나의 modifier는 공개 `AppendBodyElementModifier(element, toWorld, physics, area, out)`(시험이 원소별로 본다 — `AppendBodyElementTriangles`와 짝)다. transform 합성은 UE `FTransform` 곱과 같은 `Transform3d::MultiplyDiscardShear`다. 등록되지 않은 volume 상자·장애물 Shape는 빠진다. subsystem `Areas()`가 표를 보인다. 설정 area가 표를 만들지 못하면(기본 이름 겹침 — 설정 검사 훅이 못 잡는 경우) Warning 뒤 기본 area만의 표다(설정 문맥은 검사를 통과한 값만 게시하므로 나머지 거부는 생기지 않는다). Deinitialize는 표를 비운다.
 
 ### 4.9 시험(NV3)
 
@@ -154,7 +155,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 표: 기본 area 번호·값, 프로젝트 area 번호 2부터, 61개째 거부, 이름 겹침·기본 이름·빈 이름·음수 비용 거부, pool 없는 project 표 거부(기본 이름 겹침은 pool로 본다 — `ValidateProject`는 이름 문자열을 볼 수 없어 NV3c 설정 검사 훅도 기본 이름 겹침은 못 잡고 subsystem 표 만들기가 Warning으로 거부한다).
 - NV3a 리뷰 반영 시험: X·Y 비대칭 modifier(Recast 축 부호), 두 층 높이 범위(위층만·아래층만), Cylinder·Convex agent 반경 넓힘, 같은 비용이면 나중 modifier, project area flag(4), Null 원기둥 구멍, modifier 있는 병렬 빌드 = 직렬, 거울 scale.z 원기둥. 위 넓힘 한 cell은 span 높이 양자화(ceil·float)로 경계가 흔들려 결정적 시험을 두지 않는다.
 - filter: 비싼 area를 돌아가는 경로(기본 filter) — 이동 비용 덮어쓰기 1이면 가로지른다. 제외 area는 지나지 않는다(다른 길 없으면 부분 경로). 진입 비용이 경로를 바꾼다. include·exclude flag. 모르는 area 이름·NaN 덮어쓰기는 `Invalid`. 투영·raycast·임의 점이 제외 area poly를 쓰지 않는다. 경로 비용: 한 area 경로는 corridor 거리 × 비용, 진입 비용이 더해진다(끝 구간에는 없다), 다각형 하나 경로는 진입 비용 없음, 부분 경로의 누적 비용. 기본 비용 1 미만 area(0.5 도로)에서 heuristic 배율이 적용되고 경로가 그 area를 탄다. 모르는 이름 Warning은 navmesh마다 한 번(로그 수는 시험하지 않는다). 구현 반영: A* 비용은 node(변 중점) 사이 거리라 시험은 꺾이는 점 길이 이상·1.3배 미만으로 본다. heuristic 시험은 가운데 구멍을 위·아래 같은 길이로 돌 수 있을 때 Road(0.5)를 칠한 쪽으로 도는지(양쪽 다)로 본다.
-- 수집·subsystem: 장애물 상자·구·캡슐 Shape가 Obstacle modifier를 낸다(형상 삼각형 없음), `dynamicObstacleArea` 프로젝트 area, 모르는 이름은 빠진다. `NavModifierVolume` 기본은 구멍, Default·바꾸기 없음은 modifier 없음, 바꾸기. 설정 area로 filter 이름 해석. 충돌 없음(NoCollision) 장애물 Shape도 modifier를 낸다. 설정 문맥 pool과 World pool이 다르면 Warning. Sandbox 등록은 그대로.
+- 수집·subsystem: 장애물 상자·구·캡슐 Shape가 Obstacle modifier를 낸다(형상 삼각형 없음), `dynamicObstacleArea` 프로젝트 area, 모르는 이름은 빠진다. `NavModifierVolume` 기본은 구멍, Default·바꾸기 없음은 modifier 없음, 바꾸기. 설정 area로 filter 이름 해석. 충돌 없음(NoCollision) 장애물 Shape도 modifier를 낸다. 설정 문맥 pool과 World pool이 다르면 Warning. Sandbox 등록은 그대로. 구현 반영: 원소 모양(90° 돌린 상자 AABB·center 있는 구·반경이 반높이로 줄어드는 캡슐·원기둥·Convex 네 점)과 비유한 크기 거부는 원소 단위로, 충돌 없음은 원소 `collisionEnabled` NoCollision으로 본다. volume은 Default로 되돌리는 바꾸기·모르는 바꾸기 이름·파괴 요청도 본다. 설정 area 시험은 Road volume을 제외한 filter가 다리를 건너지 못하는지(설정 → 표 → 수집 → 빌드 → filter 이름)로 본다. World pool이 없는 경우의 Warning은 시험하지 않는다(시험 World는 설정 문맥 pool을 준다).
 
 ### 4.10 개정 이력
 
@@ -168,3 +169,4 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 개정 8(2026-12-11): NV3a 구현 반영 — 모양 도우미는 `NavGeometry::Add*Modifier` 멤버, tile 선택은 tile 범위 훑기(분배 표 없음), `NavMesh::PolyArea`·`PolyFlags` 추가, cell 단위 판정 시험은 모양 단위로 갈음, 기본 표는 `NavAreaTable()`.
 - 개정 9(2026-12-11): NV3a 리뷰 반영 — 배열 성장은 `TryEnsureCapacity`(제곱 복사 없앰), double Recast 변환 공용(`NavCoordinates.h`), 거울 scale.z 원기둥, pool 없는 project 표 거부, Convex 점 전제, tile 고르기 문장·NV4 메모, NV3c 수집이 빌드 검사 조건을 모두 거름, 시험 보강.
 - 개정 10(2026-12-11): NV3b 구현 반영 — 가상 filter 측정(+4%), 경로 비용은 node(변 중점) 사이 거리, 잘못된 filter 결과 상태, `NavigationSystem` filter 인자 위치, `NavQueryFilter` 할당기 생성자, 시험 기대 정정.
+- 개정 11(2026-12-11): NV3c 구현 반영 — 원소 modifier 공개 함수, transform 합성, 등록 안 된 상자 제외, subsystem `Areas()`·표 실패 시 기본 area, 시험 범위.

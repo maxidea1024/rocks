@@ -164,6 +164,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavModifierVolume::area",
+      "id": "810a9c50089f4f18a1fece4e01e3dbee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavModifierVolume::areaToReplace",
+      "id": "26219cb9f335403db793703334a2bd49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettings::areas",
+      "id": "69bbc0eeb0d9437d975fe1787026a3f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::skipAgentHeightCheckWhenPickingNavData",
       "id": "154b932b29e44648b3ede6d51506710c",
       "aliases": [],
@@ -180,6 +201,13 @@
       "kind": "subobject",
       "name": "rocks::NavMeshBoundsVolume::boundsComponent",
       "id": "bca82295417144a99b901cf28f6e2a53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::NavModifierVolume::volumeComponent",
+      "id": "24ac641db6db4316849c2066c73c5f49",
       "aliases": [],
       "retired": false
     },
@@ -215,6 +243,13 @@
       "kind": "type",
       "name": "rocks::NavMeshGenerationSettings",
       "id": "3e9eeaff1da64073abb52aea157b48b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavModifierVolume",
+      "id": "4c21ce7b15c644fc92411c65dab27dde",
       "aliases": [],
       "retired": false
     },
