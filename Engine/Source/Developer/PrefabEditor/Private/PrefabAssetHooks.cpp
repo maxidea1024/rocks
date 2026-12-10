@@ -2,8 +2,9 @@
 #include <Core/Guid.h>
 #include <Object/ConstructionContext.h>
 #include <Prefab/PrefabAsset.generated.h>
-#include <PrefabEditor/PrefabAssetHooks.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabPlacement.generated.h>
+#include <PrefabEditor/PrefabAssetHooks.h>
 
 // PrefabAsset 에셋 hook이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절).
 namespace rocks {
@@ -96,7 +97,9 @@ Result<void> DuplicateFailed(AssetId original, const char* step, ErrorCode error
 //      바꾼다. 다르면(저장 뒤 graph writer·클래스 배치·기본값이 바뀌어 같은 값이 다른 byte가 된다 —
 //      사본 contentRevision이 본문과 어긋난다) Unsupported와 "원본을 다시 저장" 로그다.
 // NodeGuid는 바꾸지 않는다(원본 nodeInfo — 주소는 원형마다라 겹쳐도 된다). 의존 표는 그대로다
-// (자기 대상은 의존에 넣지 않는다). 모르는 타입은 건너뛰지 않는다(NotFound).
+// (자기 대상은 의존에 넣지 않는다). 모르는 타입은 건너뛰지 않는다(NotFound). 구성 칸(base·
+// overrides·nested·crossReferences)은 그대로 옮기고(행의 referrer·대상 주소는 본문 노드 번호·중첩
+// NodeGuid라 그대로 맞다) revision은 v2(구성 포함)로 대조한다(Docs/Design/Prefab 15.29.3절).
 Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                              AssetDuplicateSink& sink) noexcept {
     ObjectRegistry& registry = context.registry;
@@ -107,6 +110,11 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
     Array<PrefabNodeInfo> info(allocator);
     Array<WorldBodyType> types(allocator);
     Array<WorldBodySubobject> subobjects(allocator);
+    // 구성 칸 사본이다(revision v2 대조 — 사본 칸은 복제가 그대로 옮긴다, 15.29.3절).
+    AssetId base{};
+    PrefabOverrideSet overrides(allocator);
+    Array<PrefabPlacement> nested(allocator);
+    Array<PrefabCrossReference> crossReferences(allocator);
     {
         auto asset = registry.Resolve<PrefabAsset>(context.access, context.object);
         if (!asset) {
@@ -118,15 +126,38 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
             return Result<void>::Failure(value.Error());
         }
 
-        body = value.Value()->body;
-        original = value.Value()->Id();
-        revision = value.Value()->contentRevision;
-        if (!info.TryAppend(value.Value()->nodeInfo.View()) ||
-            !types.TryAppend(value.Value()->bodyTypes.View()) ||
-            !subobjects.TryAppend(value.Value()->bodySubobjects.View())) {
+        const PrefabAsset& prefab = *value.Value();
+        body = prefab.body;
+        original = prefab.Id();
+        revision = prefab.contentRevision;
+        base = prefab.base.asset;
+        bool copied = info.TryAppend(prefab.nodeInfo.View()) &&
+                      types.TryAppend(prefab.bodyTypes.View()) &&
+                      subobjects.TryAppend(prefab.bodySubobjects.View()) &&
+                      CopyPrefabOverrideSet(prefab.overrides, overrides) &&
+                      nested.TryReserve(prefab.nested.Size()) &&
+                      crossReferences.TryReserve(prefab.crossReferences.Size());
+        for (usize index = 0; copied && index < prefab.nested.Size(); ++index) {
+            PrefabPlacement placement(allocator);
+            copied = GeneratedType<PrefabPlacement>::CopyValue(placement, prefab.nested[index],
+                                                               allocator) &&
+                     nested.TryPushBack(Move(placement));
+        }
+
+        for (usize index = 0; copied && index < prefab.crossReferences.Size(); ++index) {
+            PrefabCrossReference row(allocator);
+            copied = GeneratedType<PrefabCrossReference>::CopyValue(
+                         row, prefab.crossReferences[index], allocator) &&
+                     crossReferences.TryPushBack(Move(row));
+        }
+
+        if (!copied) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
+
+    const PrefabCompositionView composition{base, &overrides, nested.View(),
+                                            crossReferences.View()};
 
     // 저장 전 빈 프리팹은 본문이 없다 — 바꿀 것이 없다.
     if (info.IsEmpty()) {
@@ -201,7 +232,7 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                     step = "checking the content revision";
                     auto normalized = ComputePrefabNormalizedRevision(
                         allocator, temporary, context.types, access, roots.View(), lookup, original,
-                        info.View(), nullptr);
+                        info.View(), composition, nullptr);
                     if (!normalized) {
                         error = normalized.Error();
                     } else if (normalized.Value().selfReference) {

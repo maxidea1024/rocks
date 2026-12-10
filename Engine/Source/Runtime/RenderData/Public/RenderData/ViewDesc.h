@@ -31,6 +31,10 @@ inline constexpr double DefaultOrthoFarPlane = 2097152.0;
 inline constexpr float DefaultSubsurfaceTransmittanceDistance = 0.15f;
 inline constexpr float MinSubsurfaceTransmittanceDistance = 0.05f;
 inline constexpr float MaxSubsurfaceTransmittanceDistance = 1.0f;
+// SubsurfaceProfile 산란 배율의 기본값과 범위다(UE r.SSS.Scale 기본 1, Renderer 32.6.13절 RS9b2b).
+inline constexpr float DefaultSubsurfaceScale = 1.0f;
+inline constexpr float MinSubsurfaceScale = 0.0f;
+inline constexpr float MaxSubsurfaceScale = 1.0f;
 
 struct ViewDesc {
     ViewId id;
@@ -75,6 +79,13 @@ struct ViewDesc {
     // render.subsurface.transmittance_distance를 준다. 렌더러가 [0.05, 1]로 자른다(UE와 같다),
     // 유한해야 한다.
     float subsurfaceTransmittanceDistance = DefaultSubsurfaceTransmittanceDistance;
+    // SubsurfaceProfile 화면 공간 산란을 켜는가(UE r.SubsurfaceScattering)와 그 배율(UE r.SSS.Scale
+    // — 32.6.13절 RS9b2b)이다. 호스트가 설정 render.subsurface.enable·render.subsurface.scale을
+    // 준다. 렌더러는 Deferred view ∧ subsurfaceEnable ∧ subsurfaceScale > 0이면 산란을 켠다(조명
+    // pass의 확산 분리·재합성 pass). 배율은 유한해야 하고 렌더러가 [0, 1]로 자른다. 예: 산란을 끈
+    // 비교 view는 desc.subsurfaceEnable = false.
+    bool subsurfaceEnable = true;
+    float subsurfaceScale = DefaultSubsurfaceScale;
 };
 
 } // namespace rocks::render

@@ -436,14 +436,30 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
           render::MaxSubsurfaceTransmittanceDistance);
     desc.subsurfaceTransmittanceDistance = NumericLimits<float>::Max() * 2.0f;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
-    // subsurface view 표지(32.6.13절 RS9b2a): Deferred view만 profile 이중 반사 lobe다.
+    // subsurface view 표지(32.6.13절 RS9b2a·RS9b2b): Deferred view만 profile 이중 반사 lobe이고,
+    // 산란은 Deferred ∧ enable ∧ 배율 > 0이다(Forward+는 enable이어도 끔).
     desc.subsurfaceTransmittanceDistance = render::DefaultSubsurfaceTransmittanceDistance;
     desc.renderPath = render::RenderPath::ForwardPlus;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.subsurfaceViewFlags == 0u);
     desc.renderPath = render::RenderPath::Deferred;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.subsurfaceViewFlags == render::SubsurfaceViewDualSpecular);
+    desc.subsurfaceEnable = false;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    desc.subsurfaceEnable = true;
+    desc.subsurfaceScale = 0.0f;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    desc.subsurfaceScale = -2.0f;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScale == render::MinSubsurfaceScale);
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    desc.subsurfaceScale = 4.0f;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScale == render::MaxSubsurfaceScale);
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
+    desc.subsurfaceScale = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
 }
 
 // 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight

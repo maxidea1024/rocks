@@ -104,6 +104,9 @@ public:
 
 // 시험 동안 Manual LogSystem을 설치하고 PhysicsLoadWarnings를 붙인다(앞 시험이 남긴 기록 알림은
 // 먼저 버린다). Pump로 기록을 sink에 보낸다.
+// 같은 객체의 다른 값 타입 키를 보는 시험 공유 값이다.
+struct OtherObjectShared final : ComponentAssetShared {};
+
 struct PhysicsLoadLogCapture {
     PhysicsLoadLogCapture() noexcept
         : drained(Drain(allocator)), logs(allocator, Config()), installed(logs) {
@@ -908,6 +911,16 @@ TEST(SkeletalPhysicsLoad_CookedCountMismatch) {
     CHECK(logs.warnings.cookedCollision == 1u);
     CHECK(!view.physicsPending && view.meshPhysics != nullptr);
     CHECK(view.physics == nullptr && view.bodies == 0);
+    // 9.9.3절 PH9e4c: 실패한 읽기는 넣지 않아 다음 요청이 다시 읽는다(Warning도 다시). 남은
+    // 객체 공유 값은 메시의 PhysicsRagdoll 사본 하나다.
+    CHECK(rig.Loader()->Stats().objectSharedValues == 1u);
+    ObjectHandle otherActor;
+    ObjectHandle other;
+    REQUIRE(rig.Spawn(MeshWithPhysics, PhysicsCookedCount, otherActor, other));
+    REQUIRE(rig.Settle());
+    logs.Pump();
+    CHECK(logs.warnings.cookedCollision == 2u);
+    CHECK(rig.View(other).physics == nullptr);
 }
 
 // 9.9.3절 PH9e4: 쿠킹하지 못한 convex(빈 ref — 처리기 hull 거부)는 쿠킹 형상이 없다. 개발 구성은
@@ -970,6 +983,28 @@ TEST(SkeletalPhysicsLoad_SharedAcrossMeshes) {
     CHECK(rig.Loader()->Stats().sharedValues == 0u);
 }
 
+// 9.9.3절 PH9e4c: override로 먼저 읽은 사본을 나중에 받은 메시도 쓴다(순서 무관).
+TEST(SkeletalPhysicsLoad_OverrideFirstThenMesh) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle overrideActor;
+    ObjectHandle overridden;
+    REQUIRE(rig.Spawn(MeshBare, PhysicsRagdoll, overrideActor, overridden));
+    REQUIRE(rig.Settle());
+    const PhysicsView first = rig.View(overridden);
+    REQUIRE(first.physics != nullptr && first.meshPhysics == nullptr);
+    CHECK(rig.Loader()->Stats().objectSharedValues == 1u);
+
+    ObjectHandle meshActor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshWithPhysics, 0, meshActor, mesh));
+    REQUIRE(rig.Settle());
+    const PhysicsView second = rig.View(mesh);
+    CHECK(second.physics == first.physics && second.meshPhysics == first.physics);
+    CHECK(second.bodies == RagdollBodies);
+    CHECK(rig.Loader()->Stats().objectSharedValues == 1u);
+}
+
 // 엔진 런타임 33.5절 ERD82: 객체 공유 값은 약하게 쥔다. null 객체·빈 값은 InvalidArgument, 같은
 // 키의 살아 있는 값은 AlreadyExists, 가진 쪽이 놓으면 찾기가 빈 포인터이고 같은 키에 다시 넣는다.
 TEST(SkeletalPhysicsLoad_ObjectSharedRules) {
@@ -989,6 +1024,14 @@ TEST(SkeletalPhysicsLoad_ObjectSharedRules) {
     CHECK(loader.AddObjectShared(actor, value).Error() == ErrorCode::AlreadyExists);
     CHECK(loader.FindObjectShared<PhysicsAssetShared>(actor).Get() == value.Get());
     CHECK(loader.FindObjectShared<PhysicsAssetShared>(component).Get() == nullptr);
+    CHECK(loader.FindObjectShared<OtherObjectShared>(actor).Get() == nullptr);
+    auto other = SharedPtr<OtherObjectShared>::TryMake(rig.allocator);
+    REQUIRE(other);
+    CHECK(loader.AddObjectShared(actor, other.Value()));
+    CHECK(loader.FindObjectShared<OtherObjectShared>(actor).Get() == other.Value().Get());
+    CHECK(loader.FindObjectShared<PhysicsAssetShared>(actor).Get() == value.Get());
+    CHECK(loader.Stats().objectSharedValues == 2u);
+    other.Value().Reset();
     CHECK(loader.Stats().objectSharedValues == 1u);
 
     value.Reset();

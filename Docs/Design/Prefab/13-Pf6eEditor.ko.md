@@ -4,7 +4,7 @@
 
 15장(PF6 — [12-Pf6NestingVariant](12-Pf6NestingVariant.ko.md))의 계속이다. 15.8절(편집기 개요)을 구현 단위로 내리고, 다르면 이 절이 정본이다. 근거 코드는 2026-12-11 `feature/engine-runtime`(a2c8e3d55)이다. 개정 기록은 15.28절에 이어 쓴다.
 
-### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28)
+### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29)
 
 #### 15.29.1 15.8절과 달라진 점
 
@@ -153,3 +153,17 @@ struct PrefabEditOpenInput {
 - 필수 넷: 가상 뿌리 걷기가 2단계에서 패키지 bulk를 읽음 → 머리 걷기 `CheckPrefabResolveChain`(1단계만), Required 표 대상은 hook이 `Reject`(Null이면 graph Required 검사가 먼저 실패해 진단 코드가 비었다), 중첩 대상 표의 추가 노드 번호는 수집 주소 번호 대응에서(추적 항목 순번은 수집 번호와 다르다), variant 원형 Entity frame 모드 뺌(층 인스턴스에서는 근거가 없고 되돌리기·remap·spawn 다시 매기기 단계까지 바꿔야 했다).
 - 권장 다섯: 중첩 → 본문 참조는 수집 거부 그대로(시험), 열기 강한 행 staged 쓰기의 위치·Alive 조건과 공용 부품, shear는 편입 구움 함수를 공용으로(추가 루트 시험), 시험 보강, 열기 실패 뒤 다시 열기는 Settle 뒤.
 - 사소 다섯: Entity 집합은 `entityGuid` 필드 값(레벨 지역 값)과 계약 대조, 행 단계 옮기기의 selector 규칙, 행 대상 경로 깊이 초과는 `PrefabDepthExceeded`를 먼저, PF6e3 착수 때 추적 항목 소비자 목록, 행 쓰기 공용 부품에 구성 인자.
+
+#### 15.29.7 PF6e1a 구현 기록(개정 29)
+
+PF6e1을 1a(구성 칸 저장)·1b(본문 → 중첩 참조 행·shear)로 나눈다. 1a에서 달라진 점:
+
+- **뿌리 머리는 값이다**: `CheckPrefabResolveChain(sources, allocator, types, configuration, PrefabChainRoot, failure)` — 뿌리 머리(키 입력 표·base·overrides·nested)를 값으로 받고 자식만 공급으로 읽는다. 자식이 뿌리 AssetId에 닿으면 뿌리가 스택에 있어 순환이다. 공급 감싸개·임시 `PrefabAsset`이 필요 없다. 걷기 상태는 지역 캐시라 호출자 캐시는 그대로고, 실패는 Error 로그를 남긴다.
+- **모양 규칙 view**: `ValidatePrefabComposition(allocator, PrefabCompositionShape, source, failure)`를 더하고 `PrefabAsset` 판이 이를 부른다(저장은 패키지 객체를 바꾸기 전 새 칸을 본다).
+- **Name pool 대조는 nested가 있을 때만**이다(본문만 저장은 집합 Name을 쓰지 않는다 — 기존 시험 장면의 World는 pool이 다르다).
+- **의존 쓰임**: 구성 대상은 plain·Required 쓰임이고, 본문에 같은 값(경로 없음)이 있으면 그 쓰임에 표지만 더한다.
+- **본문만 입력 도우미** `MakePrefabBodySaveInput(roots, guids)`. 세션 `SaveInput`은 세션이 중첩·variant를 기억하는 PF6e2에서 더한다.
+- 1a에서 본문이 중첩 객체를 가리키면 인코더가 지금처럼 `PrefabExternalReference`로 거부한다(행은 1b). variant 저장은 PF6e2 전까지 `Unsupported`다.
+- `ComputePrefabNormalizedRevision`이 구성 view를 받는다(Name은 `objects.Names()`, 빈 구성이면 v1 2인자 판과 같은 값). 복제 hook은 구성 칸 사본으로 v2를 대조한다.
+- `PlacePrefabArchetype` 가드는 경로 행 둘 이상이면 `Unsupported`다.
+- 시험: `PrefabSaveCompositionTests.cpp`(장면은 배치 장면 + 편집 World pool = 패키지 집합 pool — `PlacementScene::worldNames`) — `PrefabEditing_SaveNestedOnlyPrefab`(놓기 가드 포함)·`PrefabEditing_SaveDependenciesIncludeChain`·`PrefabChain_CycleRejectedOnSave`·`PrefabChain_DepthRejectedOnSave`·`PrefabEditing_SaveInputShape`·`PrefabEditing_SaveRejectsNestedToBodyReference`·`PrefabAssetHooks_DuplicateComposedPrefab`. 1b 시험은 15.29.3절 목록의 나머지 넷이다.

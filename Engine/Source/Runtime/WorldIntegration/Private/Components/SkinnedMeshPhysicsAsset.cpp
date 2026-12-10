@@ -22,6 +22,12 @@ constexpr LogCategory LogPhysicsAssetLoad{"WorldIntegration.PhysicsAssetLoad"};
 Result<SharedPtr<const PhysicsAssetShared>>
 ReadSharedPhysicsAsset(const ComponentAssetReady& ready) noexcept {
     using ReadResult = Result<SharedPtr<const PhysicsAssetShared>>;
+    // 이미 있는 사본이면 lease를 열지 않는다.
+    if (SharedPtr<const PhysicsAssetShared> found =
+            ready.loader->FindObjectShared<PhysicsAssetShared>(ready.object)) {
+        return ReadResult::Success(Move(found));
+    }
+
     ReadResult result = ReadResult::Failure(ErrorCode::InvalidArgument);
     auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
         ObjectRegistry& registry = ready.manager->Registry();

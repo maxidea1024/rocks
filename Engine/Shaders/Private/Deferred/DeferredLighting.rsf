@@ -96,7 +96,7 @@ float4 DeferredLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
     lit.gbufferAmbientOcclusion = gbuffer.ambientOcclusion;
     // sky light(30.2절 RS7a2 — UE의 별도 가산 pass ReflectionEnvironmentSkyLighting을 같은 가산 PS에서)다.
     const float viewDepth = mul(float4(position, 1.0), translatedWorldToView).z;
-    const float3 sky = DeferredSkyLighting(lit.shading, gbuffer.normal, cameraVector, saturate(surface.roughness),
+    const LightingSplit sky = DeferredSkyLighting(lit.shading, gbuffer.normal, cameraVector, saturate(surface.roughness),
                                            gbuffer.ambientOcclusion, screenAo, position, svPosition, viewDepth);
-    return float4((EvaluateDirectLighting(lit) + sky) * preExposure, 0.0);
+    return float4((LightingSplitSum(EvaluateDirectLighting(lit)) + LightingSplitSum(sky)) * preExposure, 0.0);
 }

@@ -514,6 +514,10 @@ void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
     RestoreAnimationPose();
     TickSingleNodePose(context);
     UpdateKinematicBonesToAnim(TeleportMode::None, true);
+    // UE: body가 있으면 애니메이션 자세를 motor 목표로 넘긴다(9.9.4절 PH9e5).
+    if (!bodies_.IsEmpty()) {
+        UpdateRBJointMotors();
+    }
 }
 
 void SkeletalMeshComponent::OnTransformUpdated() noexcept {
