@@ -61,7 +61,10 @@ constexpr uint64 MemoRoot = 6518;
 constexpr uint64 DiamondRoot = 6519;
 constexpr uint64 DiamondLeft = 6520;
 constexpr uint64 DiamondRight = 6521;
+constexpr uint64 OrderRoot = 6522;
 constexpr uint64 Missing = 6599;
+// 공급 감싸개가 touch할 호출 번호다(1부터 — 1단계 머리 다음의 2단계 복사).
+constexpr uint32 SecondCall = 2;
 // 기준 사슬·중첩 깊이 한도를 한 칸 넘는 길이다.
 constexpr uint32 BaseOver = MaxPrefabBaseDepth + 1;
 constexpr uint32 NestOver = MaxPrefabNestingDepth + 1;
@@ -93,6 +96,7 @@ struct Counting {
         PrefabResolveSources sources;
         sources.with = &Counting::With;
         sources.user = this;
+        sources.memoRevisionsMayChange = inner.memoRevisionsMayChange;
         return sources;
     }
 
@@ -365,6 +369,42 @@ struct ResolveScene {
     bool ready = false;
 };
 
+// target을 열 때 저장을 흉내 내는 공급 감싸개다(target의 touchOn번째 호출만, EveryCall이면 매번).
+struct Touching {
+    static constexpr uint32 EveryCall = 0;
+
+    Touching(ResolveScene& owner, PrefabResolveSources sources, uint64 id, uint32 on) noexcept
+        : scene(owner), inner(sources), target(id), touchOn(on) {
+    }
+
+    static Result<void> With(AssetId asset, PrefabResolveSources::Visit visit, void* context,
+                             AssetDiagnostic* failure, void* user) noexcept {
+        auto* self = static_cast<Touching*>(user);
+        if (asset == FixedId(self->target)) {
+            ++self->calls;
+            if (self->touchOn == EveryCall || self->calls == self->touchOn) {
+                CHECK(self->scene.Touch(self->target));
+            }
+        }
+
+        return self->inner.with(asset, visit, context, failure, self->inner.user);
+    }
+
+    PrefabResolveSources Sources() noexcept {
+        PrefabResolveSources sources;
+        sources.with = &Touching::With;
+        sources.user = this;
+        sources.memoRevisionsMayChange = inner.memoRevisionsMayChange;
+        return sources;
+    }
+
+    ResolveScene& scene;
+    PrefabResolveSources inner;
+    uint64 target = 0;
+    uint32 touchOn = EveryCall;
+    uint32 calls = 0;
+};
+
 const PrefabResolveEntry* EntryOf(const PrefabResolveInput& input, uint64 id) noexcept {
     for (const PrefabResolveEntry& entry : input.entries) {
         if (entry.asset == FixedId(id)) {
@@ -586,6 +626,22 @@ TEST(PrefabChain_MissingBaseAndNested) {
     CHECK(failure.asset == FixedId(MissingNestedHolder));
     CHECK(failure.related == FixedId(Missing));
 
+    // 실패 로그 기록이 남았다. 고쳐서 걷기가 성공하면 뿌리의 기록이 지워진다(다시 깨지면 다시
+    // 로그).
+    const AssetId nestedRoot = FixedId(MissingNestedHolder);
+    CHECK(!cache.NoteFirstFailure(nestedRoot, AssetDiagnosticCode::PrefabMissingNested,
+                                  FixedId(Missing)));
+    {
+        PrefabAsset* holder = scene.Mutable(MissingNestedHolder);
+        REQUIRE(holder != nullptr);
+        holder->nested[0].prefab.asset = FixedId(LeafFirst);
+        scene.Touch(*holder);
+    }
+
+    REQUIRE(scene.Collect(cache, MissingNestedHolder, input, &failure));
+    CHECK(cache.NoteFirstFailure(nestedRoot, AssetDiagnosticCode::PrefabMissingNested,
+                                 FixedId(Missing)));
+
     auto added = scene.Collect(cache, MissingAddedHolder, input, &failure);
     REQUIRE(!added);
     CHECK(failure.code == AssetDiagnosticCode::PrefabMissingNested);
@@ -602,6 +658,7 @@ TEST(PrefabChain_MissingBaseAndNested) {
     REQUIRE(!broken);
     CHECK(broken.Error() == ErrorCode::CorruptData);
     CHECK(failure.code == AssetDiagnosticCode::CorruptPackage);
+    CHECK(failure.asset == FixedId(BrokenChild));
 
     auto root = scene.Collect(cache, Missing, input, &failure);
     REQUIRE(!root);
@@ -874,6 +931,100 @@ TEST(PrefabResolve_CollectsEachInputOnce) {
         CHECK(remembered.Error() == ErrorCode::CorruptData);
         CHECK(failure.code == AssetDiagnosticCode::CorruptPackage);
         CHECK(failure.asset == FixedId(LeafFirst));
+        CHECK(input.entries.IsEmpty());
+    }
+}
+
+// 걷기 순서가 메모와 어긋나면 메모를 조용히 버리고 처음 만남으로 걷는다: Holder(잎 중첩)를 걸어
+// 메모를 남기고 잎을 다시 저장한 뒤, 잎을 먼저 중첩한 OrderRoot를 걸면 잎이 먼저 끝나 Holder 메모의
+// 잎 키와 다르다. 결과 키는 새 캐시로 건 키와 같고 Holder 메모는 지금 잎으로 다시 남는다.
+TEST(PrefabRevision_KeyMemoDroppedWhenWalkOrderDisagrees) {
+    ResolveScene scene("prefab-resolve-order");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Leaf(LeafFirst, FirstScore));
+    REQUIRE(scene.Empty(Holder));
+    REQUIRE(scene.AddNested(Holder, LeafFirst, FirstInstance));
+    REQUIRE(scene.Empty(OrderRoot));
+    REQUIRE(scene.AddNested(OrderRoot, LeafFirst, FirstInstance));
+    REQUIRE(scene.AddNested(OrderRoot, Holder, SecondInstance));
+
+    PrefabArchetypeCache cache(scene.env.allocator);
+    const ContentHash holderFirst = scene.RootKey(cache, Holder);
+    REQUIRE(scene.Resave(LeafFirst, ChangedScore));
+    PrefabResolveInput input(scene.env.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(scene.Collect(cache, OrderRoot, input, &failure));
+    const PrefabResolveEntry* holder = EntryOf(input, Holder);
+    REQUIRE(holder != nullptr);
+    CHECK(!(holder->key == holderFirst));
+    {
+        PrefabArchetypeCache fresh(scene.env.allocator);
+        CHECK(scene.RootKey(fresh, OrderRoot) == input.rootKey);
+        CHECK(scene.RootKey(fresh, Holder) == holder->key);
+    }
+
+    const PrefabKeyMemo* memo =
+        cache.FindKeyMemo(FixedId(Holder), ClassDefaultsConfiguration::Editor);
+    REQUIRE(memo != nullptr);
+    bool leafCurrent = false;
+    for (const PrefabKeyMemoDependency& dependency : memo->dependencies) {
+        leafCurrent = leafCurrent ||
+                      (dependency.asset == FixedId(LeafFirst) &&
+                       dependency.contentRevision == scene.Mutable(LeafFirst)->contentRevision);
+    }
+
+    CHECK(leafCurrent);
+}
+
+// 2단계 복사가 낡은 메모를 잡으면 처음부터 한 번 더 걷는다:
+// - 대조를 끈 공급(게임 형태)은 다시 저장을 메모로 놓친다 — 1차는 메모만 옮기고(머리 with 없음)
+//   복사에서 잎이 어긋나 다시 걷는다(잎 with 1 + 2). 결과 키는 새 캐시 키와 같다.
+// - 걷는 사이 잎이 한 번 바뀌면(2단계 복사 때) 다시 걸어 성공한다.
+// - 걸을 때마다 바뀌면 Busy다(입력 비움).
+TEST(PrefabResolve_StaleMemoWalksAgainOnce) {
+    ResolveScene scene("prefab-resolve-stale");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Leaf(LeafFirst, FirstScore));
+    REQUIRE(scene.Empty(Holder));
+    REQUIRE(scene.AddNested(Holder, LeafFirst, FirstInstance));
+
+    PrefabResolveInput input(scene.env.allocator);
+    AssetDiagnostic failure;
+    {
+        PrefabArchetypeCache cache(scene.env.allocator);
+        (void)scene.RootKey(cache, Holder);
+        REQUIRE(scene.Resave(LeafFirst, ChangedScore));
+        PrefabResolveSources unchecked = scene.EditorSources(cache);
+        unchecked.memoRevisionsMayChange = false;
+        Counting counting(scene.env.allocator, unchecked);
+        REQUIRE(CollectPrefabResolveInput(counting.Sources(), cache, scene.env.allocator,
+                                          scene.env.types, ClassDefaultsConfiguration::Editor,
+                                          FixedId(Holder), input, &failure));
+        CHECK(counting.Count(LeafFirst) == 3);
+        CHECK(counting.Count(Holder) == 3);
+        PrefabArchetypeCache fresh(scene.env.allocator);
+        CHECK(scene.RootKey(fresh, Holder) == input.rootKey);
+    }
+    {
+        PrefabArchetypeCache cache(scene.env.allocator);
+        Touching touching(scene, scene.EditorSources(cache), LeafFirst, SecondCall);
+        REQUIRE(CollectPrefabResolveInput(touching.Sources(), cache, scene.env.allocator,
+                                          scene.env.types, ClassDefaultsConfiguration::Editor,
+                                          FixedId(Holder), input, &failure));
+        CHECK(touching.calls == SecondCall * 2);
+        CHECK(input.entries.Size() == 2);
+        PrefabArchetypeCache fresh(scene.env.allocator);
+        CHECK(scene.RootKey(fresh, Holder) == input.rootKey);
+    }
+    {
+        PrefabArchetypeCache cache(scene.env.allocator);
+        Touching touching(scene, scene.EditorSources(cache), LeafFirst, Touching::EveryCall);
+        auto busy = CollectPrefabResolveInput(touching.Sources(), cache, scene.env.allocator,
+                                              scene.env.types, ClassDefaultsConfiguration::Editor,
+                                              FixedId(Holder), input, &failure);
+        REQUIRE(!busy);
+        CHECK(busy.Error() == ErrorCode::Busy);
+        CHECK(failure.error == ErrorCode::Busy);
         CHECK(input.entries.IsEmpty());
     }
 }

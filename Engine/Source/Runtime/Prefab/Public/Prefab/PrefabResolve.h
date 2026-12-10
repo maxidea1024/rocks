@@ -25,6 +25,10 @@ class PrefabWorld;
 // 한 번 부르고 그 결과를 돌려준다 — 포인터를 visit 밖으로 내보내지 않는다(객체 Borrow 규칙).
 // 찾지 못하면 그 오류(편집기 열기·게임 상주 lease의 오류), 대표 객체가 PrefabAsset이 아니면
 // TypeMismatch다. failure는 공급이 채우는 진단이다(visit의 실패는 visit가 채운다).
+// memoRevisionsMayChange는 캐시가 모르는 사이 prefab 내용이 바뀔 수 있는지다(편집기 — 저장이
+// Forget을 부르지 않는다). 참이면 키 메모를 쓸 때 끝나지 않은 의존마다 지금 contentRevision을
+// 대조한다(with 한 번씩). 거짓이면 대조하지 않는다(게임 — 내용은 패키지 Discard로만 바뀌고 그것이
+// Forget을 부른다). 어느 쪽이든 2단계 복사가 낡은 메모를 잡는다(15.13절 다시 걷기).
 //
 // 사용 예(시험 공급 감싸개 — 걸은 prefab 수를 센다):
 //   PrefabResolveSources counted{&CountingWith, &state};
@@ -35,6 +39,7 @@ struct PrefabResolveSources {
     Result<void> (*with)(AssetId asset, Visit visit, void* context, AssetDiagnostic* failure,
                          void* user) noexcept = nullptr;
     void* user = nullptr;
+    bool memoRevisionsMayChange = true;
 };
 
 // 모은 입력 하나다: 캐시에 있던 원형(archetype) 또는 복사한 입력(input) 가운데 하나다.
@@ -58,8 +63,9 @@ struct PrefabResolveInput {
 
 // root의 해석 입력을 모은다(15.13절 두 단계). Game 스레드 전용이다(sources·cache). out은 들어올 때
 // 비운다. failure는 들어올 때 비운다. 걷기 실패는 캐시가 기억하지 않고, 캐시의 (root, 진단 코드,
-// related) 기록으로 Error 로그를 한 번만 남긴다. 캐시 하나는 구성 하나에 쓴다 — 키 메모는 센 구성을
-// 담아 다른 구성의 걷기가 쓰지 않는다.
+// related) 기록으로 Error 로그를 한 번만 남긴다. 걷기가 성공하면 root의 기록을 지운다 — 고친 뒤
+// 다시 깨지면 다시 남긴다. 캐시 하나는 구성 하나에 쓴다 — 키 메모는 센 구성을 담아 다른 구성의
+// 걷기가 쓰지 않는다.
 //
 // 1. 머리 걷기(깊이 우선 — 기준 → nested 순 → overrides.added NestedInstance 순 →
 //    nested[i].overrides.added NestedInstance): 처음 만난 AssetId마다 ValidatePrefabComposition
@@ -67,11 +73,11 @@ struct PrefabResolveInput {
 //    표 — 캐시 키 메모에서 옮긴 의존 포함)는 내려가지 않고 그 높이·사슬 길이·노드 추정으로
 //    판정한다. 캐시 적중 원형은 이 단계에서 보지 않는다(키를 알아야 찾는다 — 메모가 그 몫이다).
 //    자식이 끝나면 키를 센다(ComputePrefabResolvedRevision — 기준 키·참조 키). 기준·중첩 있는
-//    prefab은 키 메모를 캐시에 남긴다(할당 실패는 메모 없이 계속). 메모를 쓸 때는 아직 끝나지 않은
-//    의존마다 지금 contentRevision을 대조한다(with 한 번 — 키 재계산·머리 복사 없음).
-//    바뀌었으면(저장) 그 의존을 Forget하고 처음 만남으로 걷는다. 메모가 지금 걷기와 어긋나면(의존이
-//    스택에 있음·끝난 의존의 키가 다름) Warning 로그를 남기고 그 메모를 버린 뒤 처음 만남으로
-//    걷는다.
+//    prefab은 키 메모를 캐시에 남긴다(할당 실패는 메모 없이 계속). 메모를 쓸 때는(sources.
+//    memoRevisionsMayChange면) 아직 끝나지 않은 의존마다 지금 contentRevision을 대조한다(with 한
+//    번 — 키 재계산·머리 복사 없음). 바뀌었으면(저장) 그 의존을 Forget하고 처음 만남으로 걷는다.
+//    메모가 지금 걷기와 어긋나면(의존이 스택에 있음·끝난 의존의 키가 다름) 그 메모를 조용히 버리고
+//    처음 만남으로 걷는다(정상 흐름이다 — 로그 없음).
 // 2. 입력 모으기(뿌리부터 너비 우선): (AssetId, 키) 원형이 캐시에 있으면 담고 내려가지 않는다.
 //    기억한 실패면 그 오류다. 없으면 CopyPrefabArchetypeInput으로 복사하고, 복사한 입력의 자식으로
 //    내려간다(자식 키는 완료 표). 복사한 contentRevision이 키를 센 값과 다르면 메모가 낡았다 — 그
@@ -101,7 +107,7 @@ CollectPrefabResolveInput(const PrefabResolveSources& sources, PrefabArchetypeCa
 
 // 게임 형태 공급이다(15.13절): with는 prefabs의 AssetManager에서 상주 lease를
 // 얻어(AcquireResidentLease — 기준·중첩은 바깥의 Hard 의존이라 상주다) AssetManager::With 안에서
-// visit를 부른다. prefabs는 결과 공급보다 오래 산다.
+// visit를 부른다. memoRevisionsMayChange는 거짓이다. prefabs는 결과 공급보다 오래 산다.
 //
 // 사용 예:
 //   const PrefabResolveSources sources = MakeResidentPrefabResolveSources(prefabs);

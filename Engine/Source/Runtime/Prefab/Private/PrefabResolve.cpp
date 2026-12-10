@@ -224,13 +224,20 @@ public:
 
     // 1단계: 머리 걷기와 키.
     Result<void> WalkHeads(AssetId root) noexcept {
-        if (const PrefabKeyMemo* memo = cache_.FindKeyMemo(root, configuration_)) {
-            if (const PrefabKeyMemoDependency* self = FreshMemo(root, *memo)) {
-                if (auto counted = CountNodes(self->nodes, root, root); !counted) {
+        {
+            Array<PrefabKeyMemoDependency> dependencies(allocator_);
+            PrefabKeyMemoDependency self{};
+            auto usable = UsableMemo(root, dependencies, self);
+            if (!usable) {
+                return Result<void>::Failure(usable.Error());
+            }
+
+            if (usable.Value()) {
+                if (auto counted = CountNodes(self.nodes, root, root); !counted) {
                     return counted;
                 }
 
-                return AdoptMemo(*memo);
+                return AdoptMemo(Move(dependencies));
             }
         }
 
@@ -387,9 +394,13 @@ private:
         if (auto visited = With(asset, &CopyHead, &visit); !visited) {
             const ErrorCode error = visited.Error();
             if (visit.entered || kind == nullptr || error == ErrorCode::OutOfMemory) {
-                // visit 안 실패(검증 진단)·뿌리 공급 실패는 진단을 그대로 둔다.
+                // visit 안 실패(검증 진단)·뿌리 공급 실패는 진단을 그대로 두고 빈 칸만 채운다
+                // (검증 함수는 asset을 채우지 않는다 — 그 prefab이다).
                 if (failure_.error == ErrorCode::None) {
                     failure_.error = error;
+                }
+
+                if (failure_.asset.IsNull()) {
                     failure_.asset = asset;
                 }
             } else if (error == ErrorCode::TypeMismatch || error == ErrorCode::CorruptData) {
@@ -455,39 +466,54 @@ private:
         return read && current == dependency.contentRevision;
     }
 
-    // 메모를 이 걷기에 쓸 수 있으면 자기 항목이다(어긋나면 버리고 null — 처음 만남으로 걷는다).
-    // 어긋남: 의존의 지금 contentRevision이 다르다(저장 — 편집기는 저장에 Forget이 없다), 의존이
-    // 지금 스택에 있다(이 걷기의 조상 — 정말 순환이면 처음 만남이 순환으로 판정한다), 또는 이미
-    // 끝난 의존의 키가 다르다. 내용이 바뀐 것은 정상 경로라 조용히, 나머지는 Warning 로그를 남긴다.
-    const PrefabKeyMemoDependency* FreshMemo(AssetId asset, const PrefabKeyMemo& memo) noexcept {
-        const PrefabKeyMemoDependency* self = nullptr;
+    // asset의 키 메모를 이 걷기에 쓸 수 있으면 참이고 dependencies에 의존 사본, self에 자기 항목을
+    // 채운다(캐시 메모를 지역으로 복사한 뒤 본다 — 공급 콜백이 캐시를 바꿔도 매달리지 않는다).
+    // 메모가 없거나 어긋나면 거짓이다(어긋난 메모는 버린다 — 처음 만남으로 걷는다). 어긋남은 모두
+    // 정상 흐름이라 로그가 없다: 의존의 지금 contentRevision이 다름(저장 — 편집기는 저장에 Forget이
+    // 없다), 이미 끝난 의존의 키가 다름(메모 없는 잎을 다시 저장하고 먼저 걸었다), 의존이 지금
+    // 스택에 있음(넓게 센 의존을 사용자가 위쪽으로 옮겼다 — 정말 순환이면 처음 만남이 판정한다).
+    Result<bool> UsableMemo(AssetId asset, Array<PrefabKeyMemoDependency>& dependencies,
+                            PrefabKeyMemoDependency& self) noexcept {
+        const PrefabKeyMemo* memo = cache_.FindKeyMemo(asset, configuration_);
+        if (memo == nullptr) {
+            return Result<bool>::Success(false);
+        }
+
+        dependencies.Clear();
+        if (!dependencies.TryAppend(memo->dependencies.View())) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        bool found = false;
         bool consistent = true;
-        for (const PrefabKeyMemoDependency& dependency : memo.dependencies) {
-            self = dependency.asset == asset ? &dependency : self;
+        for (const PrefabKeyMemoDependency& dependency : dependencies) {
+            if (dependency.asset == asset) {
+                self = dependency;
+                found = true;
+            }
+
             const PrefabKeyMemoDependency* known = Known(dependency.asset);
             consistent = consistent && !OnStack(dependency.asset) &&
                          (known == nullptr || known->key == dependency.key);
         }
 
-        if (consistent && self != nullptr) {
-            for (const PrefabKeyMemoDependency& dependency : memo.dependencies) {
+        if (!found || !consistent) {
+            cache_.Forget(asset);
+            return Result<bool>::Success(false);
+        }
+
+        if (sources_.memoRevisionsMayChange) {
+            for (const PrefabKeyMemoDependency& dependency : dependencies) {
                 if (Known(dependency.asset) == nullptr && !SameRevision(dependency)) {
                     // 바뀐 의존을 Forget하면 그 의존을 담은 메모(이 메모 포함)가 모두 사라진다.
                     cache_.Forget(dependency.asset);
                     cache_.Forget(asset);
-                    return nullptr;
+                    return Result<bool>::Success(false);
                 }
             }
-
-            return self;
         }
 
-        Log::Warning(LogPrefabResolve,
-                     "Prefab {Prefab} key memo disagrees with the current walk; walking its "
-                     "nested prefabs again",
-                     asset.value);
-        cache_.Forget(asset);
-        return nullptr;
+        return Result<bool>::Success(true);
     }
 
     // 자식 하나로 나아간다: 순환 → 완료 표 → 키 메모 → 처음 만남.
@@ -507,21 +533,25 @@ private:
             return CountNodes(known->nodes, parent, child.asset);
         }
 
-        if (const PrefabKeyMemo* memo = cache_.FindKeyMemo(child.asset, configuration_)) {
-            if (const PrefabKeyMemoDependency* self = FreshMemo(child.asset, *memo)) {
-                if (auto checked =
-                        CheckDepth(uint64{depth} + self->height, uint64{chain} + self->baseLength,
-                                   parent, child.asset);
-                    !checked) {
-                    return checked;
-                }
+        Array<PrefabKeyMemoDependency> dependencies(allocator_);
+        PrefabKeyMemoDependency self{};
+        auto usable = UsableMemo(child.asset, dependencies, self);
+        if (!usable) {
+            return Result<void>::Failure(usable.Error());
+        }
 
-                if (auto counted = CountNodes(self->nodes, parent, child.asset); !counted) {
-                    return counted;
-                }
-
-                return AdoptMemo(*memo);
+        if (usable.Value()) {
+            if (auto checked = CheckDepth(uint64{depth} + self.height,
+                                          uint64{chain} + self.baseLength, parent, child.asset);
+                !checked) {
+                return checked;
             }
+
+            if (auto counted = CountNodes(self.nodes, parent, child.asset); !counted) {
+                return counted;
+            }
+
+            return AdoptMemo(Move(dependencies));
         }
 
         if (auto checked = CheckDepth(depth, chain, parent, child.asset); !checked) {
@@ -547,14 +577,13 @@ private:
 
     // 키 메모의 의존을 모두 완료 표로 옮긴다(각자 판정 자료 그대로 — 같은 걷기에서 다시 만나도
     // 판정한다). 잎은 자기 하나, 기준·중첩 있는 의존은 메모 전체를 의존 목록으로 쓴다.
-    Result<void> AdoptMemo(const PrefabKeyMemo& memo) noexcept {
-        Array<PrefabKeyMemoDependency> list(allocator_);
-        if (!list.TryAppend(memo.dependencies.View()) || !lists_.TryPushBack(Move(list))) {
+    Result<void> AdoptMemo(Array<PrefabKeyMemoDependency>&& dependencies) noexcept {
+        if (!lists_.TryPushBack(Move(dependencies))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
         const usize shared = lists_.Size() - 1;
-        for (const PrefabKeyMemoDependency& dependency : memo.dependencies) {
+        for (const PrefabKeyMemoDependency& dependency : lists_[shared]) {
             if (Known(dependency.asset) != nullptr) {
                 continue;
             }
@@ -832,6 +861,8 @@ Result<void> CollectPrefabResolveInput(const PrefabResolveSources& sources,
         } else if (local.error != ErrorCode::OutOfMemory) {
             prefab_resolve::LogFailure(cache, root, local);
         }
+    } else {
+        cache.ForgetFailureLog(root);
     }
 
     if (failure != nullptr) {
@@ -845,6 +876,8 @@ PrefabResolveSources MakeResidentPrefabResolveSources(PrefabWorld& prefabs) noex
     PrefabResolveSources sources;
     sources.with = &prefab_resolve::WithResident;
     sources.user = &prefabs;
+    // 게임 내용은 패키지 Discard로만 바뀌고 그것이 캐시 Forget을 부른다.
+    sources.memoRevisionsMayChange = false;
     return sources;
 }
 

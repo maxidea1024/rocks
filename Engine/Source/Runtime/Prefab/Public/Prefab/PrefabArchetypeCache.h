@@ -114,6 +114,10 @@ public:
     // 로그를 남긴다, 이미 보았으면 거짓). 기록 할당이 실패하면 참이다(로그가 한 번 더 남는다).
     bool NoteFirstFailure(AssetId asset, AssetDiagnosticCode code, AssetId related) noexcept;
 
+    // asset이 뿌리인 실패 로그 기록을 모두 버린다(걷기 성공 뒤 — 고친 뒤 다시 깨지면 다시 로그가
+    // 남는다). 없으면 아무것도 하지 않는다.
+    void ForgetFailureLog(AssetId asset) noexcept;
+
     // asset 항목·asset의 키 메모·의존에 asset이 든 키 메모·asset이 뿌리거나 related인 실패 로그
     // 기록을 버린다(없으면 아무것도 하지 않는다 — 없던 기준·중첩이 생겼다 다시 사라지면 다시
     // 로그가 남는다).
