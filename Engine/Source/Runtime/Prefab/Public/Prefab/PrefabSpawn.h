@@ -33,6 +33,7 @@
 namespace rocks {
 
 class World;
+struct ComponentAnchorFrame;
 struct PrefabOverrideSet;
 
 // 프리팹 파생 Entity ID 도메인이다(12.4절 — 형식을 바꾸면 버전을 올린다).
@@ -57,6 +58,23 @@ ROCKS_PREFAB_API Guid DerivePrefabEntityId(const Guid& instance, const Guid& nod
 //   const Guid entity = DerivePrefabEntityId(instanceGuid,
 //                                            DerivePrefabAddressEntity(path.View(), node));
 ROCKS_PREFAB_API Guid DerivePrefabAddressEntity(Span<const Guid> path, const Guid& node) noexcept;
+
+// archetype 경로 표 path번 행(PrefabArchetype::Paths() — 노드의 경로 번호는 NodePaths())의 앵커
+// frame이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.27절 PF6d3 리뷰 반영): 그 행 중첩
+// transform을 가장 안쪽부터 MakeComponentAnchorFrame(World/World.h)으로 합성한다. 추적 spawn이
+// root마다 두는 frame이 이 값이고, 편집기가 원형에서 붙어 있던 중첩 root를 인스턴스에서 뗄 때도 이
+// 값을 둔다(relative = 월드 행렬 × (frame × 인스턴스 앵커)의 역, 그다음 SetComponentAnchor(root,
+// 인스턴스 앵커, frame) — 붙어 있던 root는 앵커가 없어 GetComponentAnchorFrame으로 읽을 frame이
+// 없다). 0번 행(빈 경로)은 항등이다. 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   auto frame = MakePrefabPathAnchorFrame(archetype, archetype.NodePaths()[node]);
+//   if (!frame) { return frame.Error(); }
+//
+// 오류: path가 행 수 이상 InvalidArgument, 행 깊이가 MaxPrefabNestingDepth 초과 CorruptData,
+// MakeComponentAnchorFrame의 오류(유효하지 않은 transform InvalidArgument).
+ROCKS_PREFAB_API Result<ComponentAnchorFrame>
+MakePrefabPathAnchorFrame(const PrefabArchetype& archetype, uint32 path) noexcept;
 
 // 추적 인스턴스의 World 안 열쇠다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 — 같은 레벨
 // 패키지를 레벨 인스턴스 여럿으로 편입해도 겹치지 않게): levelInstanceGuid(World::

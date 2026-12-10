@@ -162,6 +162,28 @@ Guid DerivePrefabAddressEntity(Span<const Guid> path, const Guid& node) noexcept
     return entity;
 }
 
+Result<ComponentAnchorFrame> MakePrefabPathAnchorFrame(const PrefabArchetype& archetype,
+                                                       uint32 path) noexcept {
+    const Span<const PrefabArchetypePath> paths = archetype.Paths();
+    if (path >= paths.Size()) {
+        return Result<ComponentAnchorFrame>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 경로 transforms의 마지막 원소가 가장 안쪽이다(먼저 적용).
+    const Span<const Transform> transforms = paths[path].transforms.View();
+    const usize depth = transforms.Size();
+    if (depth > MaxPrefabNestingDepth) {
+        return Result<ComponentAnchorFrame>::Failure(ErrorCode::CorruptData);
+    }
+
+    Transform chain[MaxPrefabNestingDepth];
+    for (usize step = 0; step < depth; ++step) {
+        chain[step] = transforms[depth - 1 - step];
+    }
+
+    return MakeComponentAnchorFrame(Span<const Transform>(chain, depth));
+}
+
 Guid DerivePrefabEntityId(const Guid& instance, const Guid& node) noexcept {
     // 주소 = 경로 원소 수(u32 LE — PF3은 0) + NodeGuid(12.4절).
     constexpr usize CountBytes = 4;
@@ -249,26 +271,16 @@ struct PrefabSpawnAccess {
             return SpawnFail<void>(failure, ErrorCode::Unsupported, asset);
         }
 
-        // 경로 행마다의 앵커 frame이다(경로 transforms의 마지막 원소가 가장 안쪽 — 먼저 적용).
+        // 경로 행마다의 앵커 frame이다(편집기 root 떼기와 같은 함수 — MakePrefabPathAnchorFrame).
         Array<ComponentAnchorFrame> pathFrames(allocator);
         if (pathTransforms) {
-            const Span<const PrefabArchetypePath> paths = archetype.Paths();
-            if (!pathFrames.TryReserve(paths.Size())) {
+            const usize rows = archetype.Paths().Size();
+            if (!pathFrames.TryReserve(rows)) {
                 return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
             }
 
-            Transform chain[MaxPrefabNestingDepth];
-            for (const PrefabArchetypePath& row : paths) {
-                const usize depth = row.transforms.Size();
-                if (depth > MaxPrefabNestingDepth) {
-                    return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
-                }
-
-                for (usize step = 0; step < depth; ++step) {
-                    chain[step] = row.transforms[depth - 1 - step];
-                }
-
-                auto frame = MakeComponentAnchorFrame(Span<const Transform>(chain, depth));
+            for (usize row = 0; row < rows; ++row) {
+                auto frame = MakePrefabPathAnchorFrame(archetype, static_cast<uint32>(row));
                 if (!frame) {
                     return SpawnFail<void>(failure, frame.Error(), asset);
                 }

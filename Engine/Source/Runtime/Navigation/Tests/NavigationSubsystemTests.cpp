@@ -55,6 +55,17 @@ constexpr const char* TwoAgentsLayer = R"({
   }
 })";
 
+// 큰 agent의 빌드가 실패하는 설정이다(검사는 통과 — tile heightfield 한 변이 Recast 한도를 넘는다).
+constexpr const char* LargeFailsLayer = R"({
+  "Navigation": {
+    "supportedAgents": [
+      { "name": "Small", "agent": { "radius": 20, "height": 100 } },
+      { "name": "Large", "agent": { "radius": 120, "height": 200 },
+        "generation": { "cellSize": 1, "tileSize": 20000 } }
+    ]
+  }
+})";
+
 // 이름이 겹친 설정이다(층을 얹을 때 Validate 훅이 거부한다 — 문맥은 기본값, 기본 agent 하나로
 // 짓는다).
 constexpr const char* DuplicateAgentsLayer = R"({
@@ -271,11 +282,25 @@ TEST(NavSubsystem_EditorWorldBuildsOnRequest) {
     REQUIRE(world.Initialize());
     NavigationWorldSubsystem* navigation = fixture.Navigation();
     REQUIRE(navigation != nullptr);
-    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    const ObjectHandle bridge = fixture.AddFloors(WideBridge);
+    REQUIRE(!bridge.IsNull());
     REQUIRE(fixture.AddVolume());
+
+    // 처음에는 통지가 있어도 Tick이 짓지 않는다.
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 0u);
     CHECK(!navigation->AgentNavMesh(0).IsValid());
     REQUIRE(navigation->Rebuild());
+    CHECK(navigation->BuildCount() == 1u);
     CHECK(Crosses(*navigation));
+
+    // 한 번 지은 뒤에는 통지가 다음 Tick 재빌드를 부른다.
+    REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& box) noexcept {
+        return box.SetBoxExtent(Vec3d(BridgeHalfX, NarrowBridge, SlabHalfZ)).IsOk();
+    }));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(!Crosses(*navigation));
 }
 
 TEST(NavSubsystem_PreviewWorldHasNone) {
@@ -299,12 +324,18 @@ TEST(NavSubsystem_GeometryChangeRebuildsOnTick) {
     REQUIRE(navigation != nullptr);
     CHECK(!Crosses(*navigation));
 
+    // 상자를 놓을 때(BeginPlay 전)의 통지는 BeginPlay 빌드가 담는다 — Tick이 다시 짓지 않는다.
+    CHECK(navigation->BuildCount() == 1u);
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 1u);
+
     // 다리를 넓히면 통지가 오고 다음 Tick에 다시 짓는다(그 전에는 옛 navmesh).
     REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& box) noexcept {
         return box.SetBoxExtent(Vec3d(BridgeHalfX, WideBridge, SlabHalfZ)).IsOk();
     }));
     CHECK(!Crosses(*navigation));
     REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 2u);
     CHECK(Crosses(*navigation));
 }
 
@@ -339,6 +370,56 @@ TEST(NavSubsystem_TwoAgentsBuildDifferently) {
     CHECK(!Crosses(*navigation, named));
 }
 
+TEST(NavSubsystem_OneAgentBuildFails) {
+    SubsystemFixture fixture{StringView(LargeFailsLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.layered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentCount() == 2u);
+
+    // 작은 agent는 지어지고 큰 agent는 비어 있다.
+    CHECK(navigation->AgentNavMesh(0).IsValid());
+    CHECK(!navigation->AgentNavMesh(1).IsValid());
+    CHECK(Crosses(*navigation, Sized(10.0f, 90.0f)));
+
+    // 큰 Pawn은 작은 agent navmesh로 대신 가지 않는다(UE — 고른 navmesh가 비면 빈 결과).
+    CHECK(navigation->SelectAgent(Sized(100.0f, 150.0f)) == 1u);
+    CHECK(navigation
+              ->FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0}),
+                         Sized(100.0f, 150.0f))
+              .result == NavQueryResult::Error);
+}
+
+TEST(NavSubsystem_QueriesAfterDeinitialize) {
+    SubsystemFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->Rebuild());
+    REQUIRE(Crosses(*navigation));
+
+    // 떼면(World가 접점을 받는 Initialized 상태 — 보통은 정리 단계) World에서 빠지고, 직접 쥔
+    // subsystem의 질의는 빈 navmesh 결과다.
+    navigation->Deinitialize(world);
+    CHECK(world.GetNavigationSystem() == nullptr);
+    CHECK(navigation->AgentCount() == 0u);
+    CHECK(navigation->FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0})).result ==
+          NavQueryResult::Error);
+    CHECK(navigation->ProjectPoint({0.0, 0.0, 0.0}).Error() == ErrorCode::NotReady);
+    CHECK(navigation->Rebuild().Error() == ErrorCode::NotReady);
+}
+
 TEST(NavSubsystem_RejectedSettingsUseDefaultAgent) {
     SubsystemFixture fixture{StringView(DuplicateAgentsLayer)};
     REQUIRE(fixture.registered);
@@ -356,38 +437,54 @@ TEST(NavSubsystem_RejectedSettingsUseDefaultAgent) {
 TEST(NavSubsystem_SelectNavAgentRules) {
     AgentNames names;
     REQUIRE(names.ready);
-    const bool both[] = {true, true};
-    const bool smallOnly[] = {true, false};
+    const auto pick = [](Span<const NavAgentConfig> agents, const NavAgentProperties& properties,
+                         bool skipHeightCheck = false) noexcept {
+        return SelectNavAgent(agents, properties, skipHeightCheck).index;
+    };
 
-    // agent 하나 이하면 항상 0이다.
+    // agent 하나 이하면 항상 0이다(표지도 없다).
     const NavAgentConfig single[] = {Agent(names.small, 20.0f, 100.0f)};
-    CHECK(SelectNavAgent(Span<const NavAgentConfig>(single), Span<const bool>(both, 1),
-                         Sized(500.0f, 500.0f), false) == 0u);
+    const NavAgentSelection lone =
+        SelectNavAgent(Span<const NavAgentConfig>(single), NavAgentProperties{}, false);
+    CHECK(lone.index == 0u);
+    CHECK(!lone.unknownSize);
+    CHECK(pick(Span<const NavAgentConfig>(), Sized(10.0f, 10.0f)) == 0u);
 
     const NavAgentConfig agents[] = {Agent(names.small, 20.0f, 100.0f),
                                      Agent(names.large, 120.0f, 200.0f)};
     const Span<const NavAgentConfig> view(agents);
 
     // 크기: 초과분 0이 먼저, 다음 양수 가장 작은 것(반경 먼저).
-    CHECK(SelectNavAgent(view, both, Sized(20.0f, 100.0f), false) == 0u);
-    CHECK(SelectNavAgent(view, both, Sized(10.0f, 90.0f), false) == 0u);
-    CHECK(SelectNavAgent(view, both, Sized(30.0f, 90.0f), false) == 1u);
-    CHECK(SelectNavAgent(view, both, Sized(120.0f, 300.0f), false) == 1u);
+    CHECK(pick(view, Sized(20.0f, 100.0f)) == 0u);
+    CHECK(pick(view, Sized(10.0f, 90.0f)) == 0u);
+    CHECK(pick(view, Sized(30.0f, 90.0f)) == 1u);
+    CHECK(pick(view, Sized(120.0f, 300.0f)) == 1u);
+    CHECK(pick(view, Sized(500.0f, 500.0f)) == 1u);
     // 높이 검사를 건너뛰면 반경만 본다.
-    CHECK(SelectNavAgent(view, both, Sized(10.0f, 300.0f), true) == 0u);
-    // 모르는 크기(−1)는 Warning 뒤 가장 작은 agent다.
-    CHECK(SelectNavAgent(view, both, NavAgentProperties{}, false) == 0u);
-    // 맞는 것이 navmesh 없음이면 다른 후보이거나 0이다.
-    CHECK(SelectNavAgent(view, smallOnly, Sized(100.0f, 150.0f), false) == 0u);
+    CHECK(pick(view, Sized(10.0f, 300.0f), true) == 0u);
+    // 모르는 크기(−1)는 표지와 함께 가장 작은 agent다.
+    const NavAgentSelection unsized = SelectNavAgent(view, NavAgentProperties{}, false);
+    CHECK(unsized.index == 0u);
+    CHECK(unsized.unknownSize);
+    CHECK(!unsized.unknownName);
 
-    // 이름: 맞으면 그것, navmesh가 없으면 0, 모르는 이름은 크기로 고른다.
+    // 같은 크기 agent 둘이면 뒤의 것이다(UE map 순서).
+    const NavAgentConfig twins[] = {Agent(names.small, 50.0f, 100.0f),
+                                    Agent(names.large, 50.0f, 100.0f)};
+    CHECK(pick(Span<const NavAgentConfig>(twins), Sized(50.0f, 100.0f)) == 1u);
+    CHECK(pick(Span<const NavAgentConfig>(twins), Sized(10.0f, 10.0f)) == 1u);
+
+    // 이름: 맞으면 크기와 관계없이 그것, 모르는 이름은 표지와 함께 크기로 고른다.
     NavAgentProperties named = Sized(10.0f, 90.0f);
     named.preferredAgent = names.large;
-    CHECK(SelectNavAgent(view, both, named, false) == 1u);
-    CHECK(SelectNavAgent(view, smallOnly, named, false) == 0u);
+    const NavAgentSelection byName = SelectNavAgent(view, named, false);
+    CHECK(byName.index == 1u);
+    CHECK(!byName.unknownName);
     NavAgentProperties unknown = Sized(100.0f, 150.0f);
     unknown.preferredAgent = names.other;
-    CHECK(SelectNavAgent(view, both, unknown, false) == 1u);
+    const NavAgentSelection fallback = SelectNavAgent(view, unknown, false);
+    CHECK(fallback.index == 1u);
+    CHECK(fallback.unknownName);
 }
 
 TEST(NavSubsystem_SettingsValidate) {
