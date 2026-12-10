@@ -158,6 +158,11 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
             return Result<void>::Failure(ErrorCode::StaleHandle);
         }
 
+        Result<void> ReplaceDeformableVertices(PhysicsBodyHandle,
+                                               Span<const Vec3d>) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
         void SetBodyNotifyContacts(PhysicsBodyHandle, bool) noexcept override {
         }
 

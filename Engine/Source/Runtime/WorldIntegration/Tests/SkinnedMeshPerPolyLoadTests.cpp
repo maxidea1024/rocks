@@ -3,6 +3,8 @@
 #include <AssetRuntime/BulkStore.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Mesh/Tests/SkinnedLodTestBytes.h>
 
 // 스킨 메시 per-poly 충돌 원천 로드 시험이다(Docs/Design/PhysicsModule 9.9.1절 PH9e2a): 메시 칸이
@@ -20,6 +22,47 @@ constexpr uint32 PerPolyBindBulkId = 2;
 constexpr usize PerPolyBoneCount = 2;
 // 칸 0의 영향 번호를 bone map 밖으로 바꾼 값이다(bulk 값 손상).
 constexpr uint8 PerPolyBadBoneSlot = 5;
+// uint16 밖 섹션 머티리얼 슬롯이다(꺼내기 실패).
+constexpr uint32 PerPolyTooLargeSlot = 0x10000;
+
+// per-poly 원천 읽기의 Warning 수다.
+class PerPolyWarnings final : public rocks::RuntimeLogSink {
+public:
+    rocks::Result<void> Write(const rocks::LogEvent& event) noexcept override {
+        if (event.level == rocks::LogLevel::Warning &&
+            rocks::StringView(event.message)
+                .Contains("per-poly", rocks::StringComparison::CaseSensitive)) {
+            ++count;
+        }
+
+        return rocks::Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
+
+struct PerPolyLogs {
+    PerPolyLogs() noexcept : logs(allocator, Config()) {
+        started = logs.Start().IsOk() && logs.AddSink(warnings).IsOk();
+    }
+
+    static rocks::LogSystemConfig Config() noexcept {
+        rocks::LogSystemConfig config;
+        config.mode = rocks::LogMode::Manual;
+        config.globalMinimum = rocks::LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Count() noexcept {
+        (void)logs.Pump();
+        return warnings.count;
+    }
+
+    PerPolyWarnings warnings;
+    rocks::SystemAllocator allocator;
+    rocks::LogSystem logs;
+    bool started = false;
+};
 
 // 렌더 LOD·inverse bind bulk를 주는 저장소다. 스트리밍(Unsupported)·없음(NotFound)을 흉내 낸다.
 class PerPolyBulkStore final : public rocks::PackageBulkStore {
@@ -164,7 +207,8 @@ TEST(SkinnedMeshPerPoly_ReadSource) {
 
 // 9.9.1절 미룸 이유: 렌더 LOD 없음, stream 없는 LOD(렌더 몫 실패보다 먼저), 렌더 몫을 버림
 // (패키지 없음), 스트리밍 bulk, bulk 읽기 실패, bulk 값 손상(영향 번호가 bone map 밖). 모두
-// 원천 없이 성공한다.
+// 원천 없이 성공한다. bulk 읽기 실패·bulk 값 손상·꺼내기 실패(슬롯 번호 범위)는 Warning을 하나씩
+// 남긴다.
 TEST(SkinnedMeshPerPoly_Deferrals) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -189,6 +233,9 @@ TEST(SkinnedMeshPerPoly_Deferrals) {
         CHECK(HasNoSource(*shared, rocks::TriangleMeshDeferral::NoRenderStreams));
     }
 
+    PerPolyLogs logs;
+    REQUIRE(logs.started);
+    rocks::LogInstallScope installed(logs.logs);
     PerPolyRig rig(fixture, true);
     REQUIRE(rig.ready);
     rig.SetPerPoly(true);
@@ -201,23 +248,76 @@ TEST(SkinnedMeshPerPoly_Deferrals) {
     REQUIRE(shared);
     CHECK(shared->HasRenderData());
     CHECK(HasNoSource(*shared, rocks::TriangleMeshDeferral::StreamedLod));
+    CHECK(logs.Count() == 0u);
+    // 아래 셋은 per-poly 읽기가 원인 Warning을 하나씩 남긴다(no silent fallback).
     rig.store->streamedLod = false;
     rig.store->lostLod = true;
     shared = rig.Read(fixture.allocator, rig.package);
     REQUIRE(shared);
     CHECK(HasNoSource(*shared, rocks::TriangleMeshDeferral::CorruptRenderData));
+    CHECK(logs.Count() == 1u);
     rig.store->lostLod = false;
+    usize boneSlot = 0;
     {
         auto borrowed = rig.assets.Write();
         rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
         REQUIRE(mesh != nullptr);
-        rig.store->lod[mesh->renderData.lods[0].boneIndices.offset] = PerPolyBadBoneSlot;
+        boneSlot = mesh->renderData.lods[0].boneIndices.offset;
+        rig.store->lod[boneSlot] = PerPolyBadBoneSlot;
     }
 
     shared = rig.Read(fixture.allocator, rig.package);
     REQUIRE(shared);
     CHECK(shared->HasRenderData());
     CHECK(HasNoSource(*shared, rocks::TriangleMeshDeferral::CorruptRenderData));
+    CHECK(logs.Count() == 2u);
+    rig.store->lod[boneSlot] = 0;
+    // 슬롯 번호가 uint16 밖이면 렌더 검증은 통과하고 꺼내기가 실패한다.
+    {
+        auto borrowed = rig.assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        mesh->renderData.lods[0].sections[1].materialIndex = PerPolyTooLargeSlot;
+    }
+
+    shared = rig.Read(fixture.allocator, rig.package);
+    REQUIRE(shared);
+    CHECK(HasNoSource(*shared, rocks::TriangleMeshDeferral::CorruptRenderData));
+    CHECK(logs.Count() == 3u);
+}
+
+// 9.9.1절: 삼각형이 없는 LOD 0은 원천을 두지 않는다(UE GetPhysicsTriMeshData 거짓 — 이유
+// NoTriangles, Warning 없음). 이유 이름은 로그용이다.
+TEST(SkinnedMeshPerPoly_NoTrianglesAndNames) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    PerPolyLogs logs;
+    REQUIRE(logs.started);
+    rocks::LogInstallScope installed(logs.logs);
+    PerPolyRig rig(fixture, true);
+    REQUIRE(rig.ready);
+    rig.SetPerPoly(true);
+    {
+        auto borrowed = rig.assets.Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        REQUIRE(mesh != nullptr);
+        for (rocks::MeshRenderSection& section : mesh->renderData.lods[0].sections) {
+            // 빈 섹션은 정점 범위 0, 0이다(렌더 검증 규칙).
+            section.triangleCount = 0;
+            section.minVertex = 0;
+            section.maxVertex = 0;
+        }
+    }
+
+    auto shared = rig.Read(fixture.allocator, rig.package);
+    REQUIRE(shared);
+    CHECK(HasNoSource(*shared, rocks::TriangleMeshDeferral::NoTriangles));
+    CHECK(logs.Count() == 0u);
+    CHECK(rocks::StringView(
+              rocks::TriangleMeshDeferralName(rocks::TriangleMeshDeferral::CorruptRenderData)) ==
+          rocks::StringView("CorruptRenderData"));
+    CHECK(rocks::StringView(rocks::TriangleMeshDeferralName(
+              rocks::TriangleMeshDeferral::NoTriangles)) == rocks::StringView("NoTriangles"));
 }
 
 } // namespace skinned_mesh_per_poly_load_tests_file

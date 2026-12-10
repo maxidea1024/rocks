@@ -19,7 +19,10 @@ enum class PrefabOverrideEntryKind : uint8 {
     // PrefabOverrideSet::added 항목이다.
     Added,
     // PrefabOverrideSet::removed 항목이다.
-    Removed
+    Removed,
+    // PrefabAsset::crossReferences 행이다(펼치기 — Docs/Design/Prefab/12-Pf6NestingVariant.ko.md
+    // 15.24절, entry는 행 번호).
+    CrossReference
 };
 
 // PrefabOverrideIssue::entry의 "항목이 아니라 원형 본문 값" 표지다(13.6.2절 — 삭제 노드를 가리키던
