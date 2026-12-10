@@ -356,7 +356,17 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
   - `PrefabResolve_NestedTransformsAndSpawnGuard`에 추가 중첩 층 transform을 더했다.
   - `PrefabResolve_ExpansionContractAndLaterStage`의 추가 NestedInstance 거부를 성공 단언으로 바꿨다.
 
-### 15.23 개정 기록
+### 15.23 PF6c2b1 리뷰 반영(개정 15)
+
+구현 리뷰는 치명 0·중요 1·권장 2이고 코드는 15.22절과 맞다. 시험만 보강한다.
+
+- **G frame 옮기기를 가려내는 시험**(중요 1): 같은 prefab이 주 층과 추가 중첩 층에 함께 있고 G 사본의 Actor를 지울 때, G 층의 남은 Actor 값이 주 층의 같은 Actor로 잘못 묶이지 않고 빈다. nested 묶음(N 다시 매기기가 비움)과 variant 묶음(끝 검사가 비움) 둘 다 본다 — `PrefabResolve_SamePrefabMainAndAddedLayerRemoval`. 같은 시험에서 추가 중첩 층 안 객체 참조가 지운 노드를 가리키면 `ReportBodyReferences`(층 번호 1 이상)의 진단 path가 그 노드의 펼친 경로인지 본다.
+- **경로를 가진 원형의 추가 중첩**(권장 1): `PrefabResolve_AddedNestedLayerWithInnerPath` — 주소 `[N, G, M]`, Entity `Derive(N, Derive(G, Derive(M, g)))`, 그 안 값 항목, `[G, 없는 노드]` 고아 항목은 묶음 주 층 접두 경로로 귀속.
+- **작은 빈틈**(권장 2): Cooked 고아 실패의 `failure.code`. G 층을 거친 frame 겹침 양성 경우는 본문 Actor Entity를 `Derive(G, x)`로 저장할 길이 복사·붙여넣기(PF7) 뿐이라 그때 시험한다.
+
+### 15.24 개정 기록
+
+- 개정 15(2026-12-10): PF6c2b1 리뷰 반영(15.23절).
 
 - 개정 14(2026-12-10): PF6c2b1 상세(15.22절).
 
