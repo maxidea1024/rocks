@@ -976,14 +976,15 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
 								  dtPolyRef* path, int* pathCount, const int maxPath) const
 {
 	// ROCKS: the upstream entry point keeps its behaviour (fixed H_SCALE, no cost limit).
-	return findPath(startRef, endRef, startPos, endPos, H_SCALE, FLT_MAX, filter, path, pathCount, maxPath);
+	return findPath(startRef, endRef, startPos, endPos, H_SCALE, FLT_MAX, filter, path, pathCount, maxPath, 0);
 }
 
 dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
 								  const float* startPos, const float* endPos,
 								  const float heuristicScale, const float costLimit, // ROCKS: caller heuristic scale and cost limit
 								  const dtQueryFilter* filter,
-								  dtPolyRef* path, int* pathCount, const int maxPath) const
+								  dtPolyRef* path, int* pathCount, const int maxPath,
+								  float* pathCost) const // ROCKS: accumulated path cost
 {
 	dtAssert(m_nav);
 	dtAssert(m_nodePool);
@@ -993,6 +994,8 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
 		return DT_FAILURE | DT_INVALID_PARAM;
 
 	*pathCount = 0;
+	if (pathCost) // ROCKS: accumulated path cost
+		*pathCost = 0;
 	
 	// Validate input
 	// ROCKS: endRef 0 searches toward the unprojected endPos; the scale must be positive and the limit not negative (NaN fails both).
@@ -1169,6 +1172,8 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
 	}
 
 	dtStatus status = getPathToNode(lastBestNode, path, pathCount, maxPath);
+	if (pathCost) // ROCKS: accumulated cost of the end node (the nearest node of a partial path)
+		*pathCost = lastBestNode->cost;
 
 	if (lastBestNode->id != endRef)
 		status |= DT_PARTIAL_RESULT;

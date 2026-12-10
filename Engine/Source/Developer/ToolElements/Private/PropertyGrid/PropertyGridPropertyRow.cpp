@@ -215,36 +215,16 @@ PropertyGridPropertyRow::MakeArrayHeaderValue(PropertyGrid& grid,
     auto stack = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
     auto count = MakeGridLabel(allocator, grid.Shaper(), text.View(), Typeface::Regular,
                                ColorRef::FromTheme(ThemeSlot::Foreground));
-    auto add = MakeIconButton(grid, icons::PlusCircle, PropertyGridAddElementToolTip);
-    auto clear = MakeIconButton(grid, icons::Delete, PropertyGridClearElementsToolTip);
-    if (!stack || !count || !add || !clear) {
-        return Result<SharedPtr<Element>>::Failure(!stack   ? stack.Error()
-                                                   : !count ? count.Error()
-                                                   : !add   ? add.Error()
-                                                            : clear.Error());
+    if (!stack || !count) {
+        return Result<SharedPtr<Element>>::Failure(!stack ? stack.Error() : count.Error());
     }
 
     count.Value()->SetEllipsisMarker(grid.EllipsisMarker());
-    arrayAdd_ = add.Value();
-    arrayClear_ = clear.Value();
-    const uint64 key = item.key;
-    PropertyGrid* owner = &grid;
-    arrayAdd_->SetOnClicked(Delegate<void()>::CreateLambda([owner, key]() noexcept {
-        owner->Source().OnArrayAdd(key);
-        owner->ArrayElementAdded(key);
-    }));
-    arrayClear_->SetOnClicked(Delegate<void()>::CreateLambda([owner, key]() noexcept {
-        owner->Source().OnArrayClear(key);
-        RefreshStructure(*owner);
-    }));
     auto built = stack.Value()->TryAddSlot(
         count.Value(), {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
-    if (built) {
-        built = stack.Value()->TryAddSlot(arrayAdd_, {.alignment = StackAlignment::Center});
-    }
-
-    if (built) {
-        built = stack.Value()->TryAddSlot(arrayClear_, {.alignment = StackAlignment::Center});
+    // 고정 길이 컨테이너는 원소 수 글자만이다(35.14 — UE C 배열).
+    if (built && !item.fixedCount) {
+        built = AddArrayButtons(grid, item, *stack.Value());
     }
 
     if (!built) {
@@ -266,6 +246,35 @@ PropertyGridPropertyRow::MakeArrayHeaderValue(PropertyGrid& grid,
 
     box.Value()->SetDesiredSize({PropertyGridArrayValueWidth, 0});
     return Result<SharedPtr<Element>>::Success(box.Value());
+}
+
+Result<void> PropertyGridPropertyRow::AddArrayButtons(PropertyGrid& grid,
+                                                      const PropertyGridItem& item,
+                                                      HorizontalStack& stack) noexcept {
+    auto add = MakeIconButton(grid, icons::PlusCircle, PropertyGridAddElementToolTip);
+    auto clear = MakeIconButton(grid, icons::Delete, PropertyGridClearElementsToolTip);
+    if (!add || !clear) {
+        return Result<void>::Failure(!add ? add.Error() : clear.Error());
+    }
+
+    arrayAdd_ = add.Value();
+    arrayClear_ = clear.Value();
+    const uint64 key = item.key;
+    PropertyGrid* owner = &grid;
+    arrayAdd_->SetOnClicked(Delegate<void()>::CreateLambda([owner, key]() noexcept {
+        owner->Source().OnArrayAdd(key);
+        owner->ArrayElementAdded(key);
+    }));
+    arrayClear_->SetOnClicked(Delegate<void()>::CreateLambda([owner, key]() noexcept {
+        owner->Source().OnArrayClear(key);
+        RefreshStructure(*owner);
+    }));
+    auto built = stack.TryAddSlot(arrayAdd_, {.alignment = StackAlignment::Center});
+    if (built) {
+        built = stack.TryAddSlot(arrayClear_, {.alignment = StackAlignment::Center});
+    }
+
+    return built;
 }
 
 Result<SharedPtr<Element>> PropertyGridPropertyRow::MakeElementMenu(PropertyGrid& grid) noexcept {
@@ -388,7 +397,7 @@ PropertyGridPropertyRow::MakeValue(PropertyGrid& grid, const PropertyGridItem& i
     }
 
     auto built = stack.Value()->TryAddSlot(content, slot);
-    if (built && item.kind == PropertyGridItemKind::ArrayElement) {
+    if (built && item.kind == PropertyGridItemKind::ArrayElement && !item.fixedCount) {
         auto menu = MakeElementMenu(grid);
         built =
             menu ? stack.Value()->TryAddSlot(menu.Value(), {.before = grid.Spacing().elementMenuGap,

@@ -40,17 +40,19 @@ public:
     }
 
     Result<NavLocation> ProjectPoint(const Vec3d&, const Optional<Vec3d>&,
-                                     const NavAgentProperties&) noexcept override {
+                                     const NavAgentProperties&,
+                                     const NavQueryFilter*) noexcept override {
         return Result<NavLocation>::Failure(ErrorCode::NotReady);
     }
 
-    NavRaycastResult Raycast(const Vec3d&, const Vec3d&,
-                             const NavAgentProperties&) noexcept override {
+    NavRaycastResult Raycast(const Vec3d&, const Vec3d&, const NavAgentProperties&,
+                             const NavQueryFilter*) noexcept override {
         return {};
     }
 
     Result<NavLocation> RandomReachablePointInRadius(const Vec3d&, double, RandomStream&,
-                                                     const NavAgentProperties&) noexcept override {
+                                                     const NavAgentProperties&,
+                                                     const NavQueryFilter*) noexcept override {
         return Result<NavLocation>::Failure(ErrorCode::NotReady);
     }
 

@@ -6,6 +6,7 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Navigation/NavAreaDefinition.generated.h>
 #include <Navigation/NavGeometryExport.h>
 #include <Navigation/NavMeshBuilder.h>
 #include <Navigation/NavigationAllocator.h>
@@ -41,6 +42,34 @@ const T* FindRegisteredSettings(World& world) noexcept {
     return nullptr;
 }
 
+// 설정 area로 표를 만든다. 이름은 World registry pool로 해석하므로 설정 문맥 pool이 다르면 설정
+// 이름과 질의 이름이 어긋날 수 있다(Warning). 설정 area가 표를 만들지 못하면 기본 area만 쓴다.
+Result<NavAreaTable> CreateAreaTable(World& world, const NavigationSettings* settings) noexcept {
+    NamePool* worldNames = world.Objects().Names();
+    const config::ConfigContext* context = world.Settings();
+    if (worldNames == nullptr) {
+        Log::Warning(navigation::LogNavigation,
+                     "The world object registry has no name pool; navigation areas cannot be "
+                     "found by name");
+    } else if (context != nullptr && context->Names() != worldNames) {
+        Log::Warning(navigation::LogNavigation,
+                     "The settings context uses a different name pool from the world object "
+                     "registry; navigation area names may not match");
+    }
+
+    const Span<const NavAreaDefinition> project =
+        settings != nullptr ? settings->areas.View() : Span<const NavAreaDefinition>();
+    Result<NavAreaTable> table = NavAreaTable::Create(worldNames, project);
+    if (table || project.IsEmpty() || table.Error() == ErrorCode::OutOfMemory) {
+        return table;
+    }
+
+    Log::Warning(navigation::LogNavigation,
+                 "Navigation settings areas were rejected ({Error}); using the built-in areas only",
+                 ErrorCodeName(table.Error()));
+    return NavAreaTable::Create(worldNames, Span<const NavAreaDefinition>());
+}
+
 } // namespace
 
 NavigationWorldSubsystem::NavigationWorldSubsystem(Allocator& allocator) noexcept
@@ -71,8 +100,14 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     // 값만 게시한다(어긴 층은 얹을 때 거부한다).
     agents_.Clear();
     skipHeightCheck_ = false;
-    if (const NavigationSettings* settings = FindRegisteredSettings<NavigationSettings>(world);
-        settings != nullptr) {
+    const NavigationSettings* settings = FindRegisteredSettings<NavigationSettings>(world);
+    Result<NavAreaTable> areas = CreateAreaTable(world, settings);
+    if (!areas) {
+        return Result<void>::Failure(areas.Error());
+    }
+
+    areas_ = areas.Value();
+    if (settings != nullptr) {
         if (auto copied = agents_.TryAppend(settings->supportedAgents.View()); !copied) {
             return copied;
         }
@@ -132,6 +167,7 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
 
     navMeshes_.Clear();
     agents_.Clear();
+    areas_ = NavAreaTable();
     world_ = nullptr;
     buildCount_ = 0;
     built_ = false;
@@ -164,8 +200,8 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
     const PhysicsSettings defaultPhysics;
     const PhysicsSettings* physics = FindRegisteredSettings<PhysicsSettings>(world);
     NavGeometry geometry;
-    if (auto collected =
-            CollectNavGeometry(world, physics != nullptr ? *physics : defaultPhysics, geometry);
+    if (auto collected = CollectNavGeometry(world, physics != nullptr ? *physics : defaultPhysics,
+                                            areas_, geometry);
         !collected) {
         return collected;
     }
@@ -187,7 +223,7 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
     for (usize i = 0; i < agents_.Size(); ++i) {
         Result<NavMesh> built =
             NavMeshBuilder::Build(geometry, bounds.View(), agents_[i].agent, agents_[i].generation,
-                                  NavAreaTable(), world.GcScheduler());
+                                  areas_, world.GcScheduler());
         if (!built) {
             // 일시 실패(할당 등)로 쓰던 navmesh를 잃지 않게 이전 것을 둔다.
             Log::Warning(navigation::LogNavigation,
@@ -237,22 +273,23 @@ NavPathResult NavigationWorldSubsystem::FindPath(const NavPathQuery& query,
     return Selected(agent).FindPath(query);
 }
 
-Result<NavLocation>
-NavigationWorldSubsystem::ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent,
-                                       const NavAgentProperties& agent) noexcept {
-    return Selected(agent).ProjectPoint(point, extent);
+Result<NavLocation> NavigationWorldSubsystem::ProjectPoint(const Vec3d& point,
+                                                           const Optional<Vec3d>& extent,
+                                                           const NavAgentProperties& agent,
+                                                           const NavQueryFilter* filter) noexcept {
+    return Selected(agent).ProjectPoint(point, extent, filter);
 }
 
 NavRaycastResult NavigationWorldSubsystem::Raycast(const Vec3d& start, const Vec3d& end,
-                                                   const NavAgentProperties& agent) noexcept {
-    return Selected(agent).Raycast(start, end);
+                                                   const NavAgentProperties& agent,
+                                                   const NavQueryFilter* filter) noexcept {
+    return Selected(agent).Raycast(start, end, filter);
 }
 
-Result<NavLocation>
-NavigationWorldSubsystem::RandomReachablePointInRadius(const Vec3d& origin, double radius,
-                                                       RandomStream& random,
-                                                       const NavAgentProperties& agent) noexcept {
-    return Selected(agent).RandomReachablePointInRadius(origin, radius, random);
+Result<NavLocation> NavigationWorldSubsystem::RandomReachablePointInRadius(
+    const Vec3d& origin, double radius, RandomStream& random, const NavAgentProperties& agent,
+    const NavQueryFilter* filter) noexcept {
+    return Selected(agent).RandomReachablePointInRadius(origin, radius, random, filter);
 }
 
 void NavigationWorldSubsystem::OnNavigationGeometryChanged(PrimitiveComponent&) noexcept {

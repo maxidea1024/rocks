@@ -1,20 +1,25 @@
 // World 내비게이션 시스템 시험이다(Docs/Design/Navigation 4.6절 NV2e·4.7절): BeginPlay 빌드와 질의,
 // 경계 volume 없음, 형상 바뀜의 다음 Tick 재빌드, agent 둘의 다른 navmesh, agent 고르기 규칙(UE
-// GetNavDataForProps), 설정 검사.
+// GetNavDataForProps), 설정 검사, 설정 area 표와 이름 pool(4.8절 NV3c).
 #include "NavTestGeometry.h"
 
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
 #include <Collision/CollisionTypes.generated.h>
 #include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Navigation/NavAgentConfig.generated.h>
+#include <Navigation/NavAreaDefinition.generated.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavModifierVolume.generated.h>
+#include <Navigation/NavModifierVolume.h>
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
@@ -26,7 +31,11 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Navigation/NavFilterArea.generated.h>
+#include <World/Navigation/NavQueryFilter.generated.h>
+#include <World/Navigation/NavQueryFilter.h>
 #include <World/World.h>
+#include <string.h>
 
 namespace rocks::test::navigation_subsystem_tests_file {
 
@@ -34,16 +43,17 @@ using nav_test_geometry::PathQuery;
 
 namespace {
 
-constexpr double FloorHalfX = 450.0;      // cm(양쪽 바닥 반 길이)
-constexpr double FloorHalfY = 500.0;      // cm
-constexpr double FloorCenterX = 600.0;    // cm(바닥 사이 틈 300)
-constexpr double SlabHalfZ = 10.0;        // cm(윗면 z = 0)
-constexpr double BridgeHalfX = 200.0;     // cm
-constexpr double NarrowBridge = 5.0;      // cm(반 폭 — 어떤 agent도 못 지난다)
-constexpr double WideBridge = 150.0;      // cm(반 폭 — 기본 agent가 지난다)
-constexpr double MiddleBridge = 100.0;    // cm(반 폭 — 작은 agent만 지난다)
-constexpr double PathEndX = 800.0;        // cm
-const Vec3d VolumeScale(15.0, 10.0, 3.0); // 기본 반 크기 100 → 1500 × 1000 × 300
+constexpr double FloorHalfX = 450.0;        // cm(양쪽 바닥 반 길이)
+constexpr double FloorHalfY = 500.0;        // cm
+constexpr double FloorCenterX = 600.0;      // cm(바닥 사이 틈 300)
+constexpr double SlabHalfZ = 10.0;          // cm(윗면 z = 0)
+constexpr double BridgeHalfX = 200.0;       // cm
+constexpr double NarrowBridge = 5.0;        // cm(반 폭 — 어떤 agent도 못 지난다)
+constexpr double WideBridge = 150.0;        // cm(반 폭 — 기본 agent가 지난다)
+constexpr double MiddleBridge = 100.0;      // cm(반 폭 — 작은 agent만 지난다)
+constexpr double PathEndX = 800.0;          // cm
+const Vec3d VolumeScale(15.0, 10.0, 3.0);   // 기본 반 크기 100 → 1500 × 1000 × 300
+const Vec3d RoadVolumeScale(2.5, 2.0, 0.5); // 다리와 바닥 끝을 덮는 500 × 400 × 100
 
 // 작은·큰 agent 둘의 설정이다(이름 Small·Large).
 constexpr const char* TwoAgentsLayer = R"({
@@ -77,6 +87,13 @@ constexpr const char* DuplicateAgentsLayer = R"({
   }
 })";
 
+// project area Road 하나의 설정이다.
+constexpr const char* RoadAreaLayer = R"({
+  "Navigation": {
+    "areas": [ { "name": "Road", "defaultCost": 0.5 } ]
+  }
+})";
+
 Allocator& DataAllocator() noexcept {
     static SystemAllocator allocator;
     return allocator;
@@ -92,7 +109,9 @@ public:
 
 struct SubsystemFixture {
     // layer가 비어 있지 않으면 NavigationSettings를 등록하고 그 층을 얹은 설정 문맥을 World에 준다.
-    explicit SubsystemFixture(StringView layer = {}, WorldKind kind = WorldKind::Game) noexcept
+    // World registry 이름 pool은 worldNames(없으면 설정 문맥 pool)다.
+    explicit SubsystemFixture(StringView layer = {}, WorldKind kind = WorldKind::Game,
+                              NamePool* worldNames = nullptr) noexcept
         : types(allocator), modules(types, allocator) {
         if (RegisterWorldTypes(modules).IsOk() && RegisterNavigationTypes(modules).IsOk()) {
             auto token = RegisterNativeClass<NavSubsystemActor>(types);
@@ -122,6 +141,7 @@ struct SubsystemFixture {
         desc.kind = kind;
         desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes);
         desc.settings = layer.IsEmpty() ? nullptr : &settings.Context();
+        desc.objects.names = worldNames != nullptr ? worldNames : &settings.names;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -209,6 +229,31 @@ NavAgentConfig Agent(Name name, float radius, float height) noexcept {
     config.agent.height = height;
     return config;
 }
+
+bool Contains(StringView text, const char* needle) noexcept {
+    const usize needleBytes = strlen(needle);
+    for (usize start = 0; start + needleBytes <= text.ByteCount(); ++start) {
+        if (memcmp(text.Data() + start, needle, needleBytes) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 이름 pool 불일치 Warning 수다.
+class AreaLogCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning && Contains(event.message, "different name pool")) {
+            ++mismatches;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 mismatches = 0;
+};
 
 struct AgentNames {
     AgentNames() noexcept : pool(DataAllocator()) {
@@ -508,6 +553,75 @@ TEST(NavSubsystem_SettingsValidate) {
     // agent 칸 검사 실패도 거부한다.
     settings.supportedAgents[1].agent.radius = -1.0f;
     CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(NavSubsystem_SettingsAreasReachFilters) {
+    // 설정 area가 표에 들어가고(World registry pool), modifier volume과 질의 filter가 같은 이름을
+    // 쓴다(Docs/Design/Navigation 4.8절 NV3c).
+    SubsystemFixture fixture{StringView(RoadAreaLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.layered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    auto road = fixture.settings.names.TryIntern("Road");
+    REQUIRE(road);
+    REQUIRE(navigation->Areas().Find(road.Value()) == static_cast<int>(NavFirstProjectArea));
+    auto obstacle = fixture.settings.names.TryIntern(NavAreaObstacleName);
+    REQUIRE(obstacle);
+    CHECK(navigation->Areas().Find(obstacle.Value()) == static_cast<int>(NavAreaObstacle));
+
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    auto spawned = world.SpawnActor<NavModifierVolume>(SpawnParams::At(
+        Transform(Quatd::Identity(), Vec3d(0.0, 0.0, -SlabHalfZ), RoadVolumeScale)));
+    REQUIRE(spawned);
+    REQUIRE(world.With<NavModifierVolume>(spawned.Value(), [&](NavModifierVolume& volume) noexcept {
+        volume.SetArea(road.Value());
+    }));
+    REQUIRE(world.BeginPlay());
+    CHECK(Crosses(*navigation));
+
+    // Road를 제외한 filter는 다리를 건너지 못한다.
+    NavQueryFilter filter(DataAllocator());
+    NavFilterArea excluded;
+    excluded.area = road.Value();
+    excluded.excluded = true;
+    REQUIRE(filter.areas.TryPushBack(excluded));
+    NavPathQuery query = PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0});
+    query.filter = &filter;
+    const NavPathResult blocked = navigation->FindPath(query);
+    CHECK(blocked.result == NavQueryResult::Success);
+    CHECK(blocked.partial);
+}
+
+TEST(NavSubsystem_NamePoolMismatchWarns) {
+    // 설정 문맥과 World registry의 이름 pool이 다르면 Warning 한 번이다.
+    AreaLogCounter counter;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+    AgentNames other;
+    REQUIRE(other.ready);
+    {
+        SubsystemFixture matched{StringView(RoadAreaLayer)};
+        REQUIRE(matched.registered);
+        REQUIRE(matched.world->Initialize());
+        (void)logs.Pump();
+        CHECK(counter.mismatches == 0u);
+    }
+
+    SubsystemFixture fixture{StringView(RoadAreaLayer), WorldKind::Game, &other.pool};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.world->Initialize());
+    (void)logs.Pump();
+    CHECK(counter.mismatches == 1u);
 }
 
 } // namespace rocks::test::navigation_subsystem_tests_file

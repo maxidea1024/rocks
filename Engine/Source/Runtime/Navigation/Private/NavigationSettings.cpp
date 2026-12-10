@@ -2,6 +2,8 @@
 #include <Navigation/NavAgentConfig.generated.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
+#include <Navigation/NavAreaDefinition.generated.h>
+#include <Navigation/NavAreaTable.h>
 
 #include "NavigationLog.h"
 
@@ -49,7 +51,7 @@ Result<void> NavigationSettings::Validate(const NavigationSettings& settings) no
         }
     }
 
-    return Result<void>::Success();
+    return NavAreaTable::ValidateProject(settings.areas.View());
 }
 
 NavAgentSelection SelectNavAgent(Span<const NavAgentConfig> agents,

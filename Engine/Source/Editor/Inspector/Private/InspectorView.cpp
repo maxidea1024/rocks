@@ -250,6 +250,18 @@ void InspectorView::Reread() noexcept {
     }
 
     source_->ReadValues();
+    // 원소 수가 바뀌었으면(undo·다른 쪽 편집) 표를 다시 짓고 격자도 다시 짓는다(29장 ST6b3b 세부
+    // 3 — STD113).
+    if (source_->StructureChanged()) {
+        if (auto rebuilt = source_->Rebuild(); !rebuilt) {
+            Log::Warning(LogInspector, "The Inspector could not rebuild its rows ({Error})",
+                         ErrorCodeName(rebuilt.Error()));
+        }
+
+        ShowTargets();
+        return;
+    }
+
     if (auto updated = grid_->UpdateItemStates(); !updated) {
         Log::Warning(LogInspector, "The Inspector could not update its rows ({Error})",
                      ErrorCodeName(updated.Error()));

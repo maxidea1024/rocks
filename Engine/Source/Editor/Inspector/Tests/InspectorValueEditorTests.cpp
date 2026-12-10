@@ -107,22 +107,22 @@ TEST(InspectorValueEditors_RegistryRules) {
           ErrorCode::AlreadyRegistered);
     FieldSchema structField;
     structField.value = {ValueKind::Struct, rangeType};
-    CHECK(editors.Find(structField) == InspectorValueFactory(&NoValue));
+    CHECK(editors.Find(structField.value) == InspectorValueFactory(&NoValue));
     structField.value.type = GeneratedType<world_fixture::InspectorProbeTint>::Id();
-    CHECK(editors.Find(structField) == nullptr);
+    CHECK(editors.Find(structField.value) == nullptr);
     FieldSchema intField;
     intField.value = {ValueKind::Int32, {}};
-    CHECK(editors.Find(intField) != nullptr);
+    CHECK(editors.Find(intField.value) != nullptr);
     FieldSchema referenceField;
     referenceField.value = {ValueKind::ObjectReference, {}};
-    CHECK(editors.Find(referenceField) == nullptr);
+    CHECK(editors.Find(referenceField.value) == nullptr);
 
     // 주인마다 지운다.
     CHECK(editors.UnregisterOwner("Custom") == 1u);
     CHECK(editors.UnregisterOwner("Custom") == 0u);
     CHECK(editors.UnregisterOwner(editor::InspectorDefaultEditorsOwner) == DefaultEditorCount);
     CHECK(editors.Size() == 0u);
-    CHECK(editors.Find(intField) == nullptr);
+    CHECK(editors.Find(intField.value) == nullptr);
 }
 
 TEST(InspectorValueEditors_DefaultElementsShowValues) {

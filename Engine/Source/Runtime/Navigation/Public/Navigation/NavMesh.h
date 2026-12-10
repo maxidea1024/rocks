@@ -11,6 +11,7 @@
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <World/Navigation/NavPathQuery.h>
 #include <World/Navigation/NavPathResult.h>
+#include <World/Navigation/NavQueryFilter.h>
 #include <World/Navigation/NavRaycastResult.h>
 
 namespace rocks {
@@ -25,6 +26,10 @@ namespace rocks {
 //
 // 스레드: 질의는 내부 질의 context를 고치므로 한 스레드(게임 스레드)에서만 부른다(비동기 질의는
 // NV6).
+//
+// filter(3.6절): 질의 filter 인자(경로는 NavPathQuery::filter)가 null이면 지을 때 area 표로 만든
+// 기본 filter다(area마다 기본 이동·진입 비용, Null 제외). 모르는 area 이름·비유한 덮어쓰기 값은
+// 경로·raycast Invalid, 투영·임의 점 InvalidArgument다(Warning은 navmesh마다 한 번).
 //
 // 사용 예:
 //   Result<NavMesh> built = NavMeshBuilder::Build(geometry, bounds, agent, generation, areas);
@@ -69,27 +74,30 @@ public:
     uint64 Version() const noexcept;
 
     // 경로를 찾는다(3.2절 — 시작·끝 투영, A*, string pulling). 결과 상태와 표지는 NavPathResult를
-    // 본다. 비유한 위치·음수 범위·음수(또는 NaN) 비용 상한은 Invalid다.
+    // 본다. 비유한 위치·음수 범위·음수(또는 NaN) 비용 상한·잘못된 filter는 Invalid다. 경로 비용은
+    // A* 누적 filter 비용이다(다각형 하나 경로는 직선 거리 × 그 area 이동 비용).
     NavPathResult FindPath(const NavPathQuery& query) noexcept;
 
     // 점을 범위 안 가장 가까운 다각형 위 가장 가까운 점에 투영한다(3.3절 — UE
     // ProjectPointToNavigation). extent가 없으면 agent 기본 범위(높이에 수직 보정을 더한다).
     // 실패: InvalidArgument(비유한 점·음수 범위), NotFound(범위 안에 다각형 없음), NotReady(빈
     // navmesh).
-    Result<NavLocation> ProjectPoint(const Vec3d& point,
-                                     const Optional<Vec3d>& extent = {}) noexcept;
+    Result<NavLocation> ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent = {},
+                                     const NavQueryFilter* filter = nullptr) noexcept;
 
     // start에서 end로 navmesh 위를 걷는 raycast다(3.4절 — UE NavMeshRaycast). 시작점은 기본 범위
     // 안에서 그 점을 수평으로 품는 다각형에 놓는다. 비유한 위치는 Invalid, 빈 navmesh는 Error다.
-    NavRaycastResult Raycast(const Vec3d& start, const Vec3d& end) noexcept;
+    NavRaycastResult Raycast(const Vec3d& start, const Vec3d& end,
+                             const NavQueryFilter* filter = nullptr) noexcept;
 
     // origin에서 이어진 다각형 가운데 반경 radius(cm) 원과 닿는 것을 면적 비례로 골라 그 안 임의
     // 점을 돌려준다(3.5절 — UE GetRandomReachablePointInRadius). 점은 원 밖일 수 있다(고른 다각형이
     // 원과 닿기만 하면 된다). random은 호출 동안만 쓴다(같은 상태면 같은 점). 실패:
     // InvalidArgument(비유한 origin·음수·비유한 반경), NotFound(origin 투영 실패·Detour 실패),
     // NotReady(빈 navmesh).
-    Result<NavLocation> RandomReachablePointInRadius(const Vec3d& origin, double radius,
-                                                     RandomStream& random) noexcept;
+    Result<NavLocation>
+    RandomReachablePointInRadius(const Vec3d& origin, double radius, RandomStream& random,
+                                 const NavQueryFilter* filter = nullptr) noexcept;
 
 private:
     // 모듈 안과 시험이 Detour 상태를 본다(Private/NavMeshState.h).

@@ -1,7 +1,7 @@
 // navmesh 입력 형상 수집 시험이다(Docs/Design/Navigation 4.6절 NV2d·4.7절): 원소마다 삼각형 수(UE
 // 분할 수)와 바깥 감김, 회전·scale·거울 transform, 빠지는 원소(simpleQuery 거짓 삼각형 메시·
 // TaperedCapsule·질의 없음), 거부와 되돌림, 상자 윗면 걷기, World 수집(관여·동적 장애물)과
-// NavMeshBoundsVolume 경계.
+// NavMeshBoundsVolume 경계, 동적 장애물·NavModifierVolume area modifier(4.8절 NV3c).
 #include "NavTestGeometry.h"
 
 #include <Collision/BodySettings.generated.h>
@@ -12,9 +12,14 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
+#include <Navigation/NavAreaDefinition.generated.h>
+#include <Navigation/NavAreaDefinition.h>
 #include <Navigation/NavGeometryExport.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavModifierVolume.generated.h>
+#include <Navigation/NavModifierVolume.h>
 #include <Navigation/NavigationModule.h>
 #include <Physics/PhysicsSettings.h>
 #include <Platform/PlatformMath.h>
@@ -28,6 +33,7 @@
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <string.h>
 
 namespace rocks::test::nav_geometry_export_tests_file {
 
@@ -351,7 +357,7 @@ TEST(NavExport_CollectWorld) {
     // 관여 상자 하나만 낸다(경계 volume 상자는 내비 형상이 아니다).
     const PhysicsSettings physics;
     NavGeometry geometry;
-    REQUIRE(CollectNavGeometry(world, physics, geometry));
+    REQUIRE(CollectNavGeometry(world, physics, NavAreaTable(), geometry));
     CHECK(geometry.TriangleCount() == NavExportBoxTriangles);
     CHECK(OutwardFrom(geometry, 0, NavExportBoxTriangles, Vec3d(300.0, 0.0, 0.0)));
 
@@ -363,7 +369,7 @@ TEST(NavExport_CollectWorld) {
     CHECK((bounds[0].min - Vec3d(500.0 - half, -half, -half)).Length() <= ExportTolerance);
     CHECK((bounds[0].max - Vec3d(500.0 + half, half, half)).Length() <= ExportTolerance);
 
-    // 동적 장애물 Shape는 형상을 내지 않는다. 관여 아님도 빠진다.
+    // 동적 장애물 Shape는 형상 대신 Obstacle modifier다. 관여 아님도 빠진다.
     auto obstacleSet = world.With<BoxComponent>(box, [](BoxComponent& value) noexcept {
         value.SetDynamicObstacle(true);
         return value.IsNavigationRelevant();
@@ -371,15 +377,225 @@ TEST(NavExport_CollectWorld) {
     REQUIRE(obstacleSet);
     CHECK(obstacleSet.Value());
     NavGeometry obstacle;
-    REQUIRE(CollectNavGeometry(world, physics, obstacle));
+    REQUIRE(CollectNavGeometry(world, physics, NavAreaTable(), obstacle));
     CHECK(obstacle.TriangleCount() == 0u);
+    CHECK(obstacle.modifiers.Size() == 1u);
     REQUIRE(world.With<BoxComponent>(box, [](BoxComponent& value) noexcept {
         value.SetDynamicObstacle(false);
         value.SetCanEverAffectNavigation(false);
     }));
     NavGeometry irrelevant;
-    REQUIRE(CollectNavGeometry(world, physics, irrelevant));
+    REQUIRE(CollectNavGeometry(world, physics, NavAreaTable(), irrelevant));
     CHECK(irrelevant.TriangleCount() == 0u);
+}
+
+TEST(NavExport_ObstacleElementModifiers) {
+    // 원소마다 UE CreateAreaModifiers 모양이다(Docs/Design/Navigation 4.8절 NV3c).
+    const PhysicsSettings physics;
+    const Transform toWorld(Quatd::Identity(), Vec3d(100.0, 0.0, 0.0), Vec3d::One());
+    auto modifierOf = [&](const BodyShapeElement& element, NavGeometry& geometry) noexcept {
+        return AppendBodyElementModifier(element, toWorld, physics, NavAreaObstacle, geometry);
+    };
+
+    // 상자: 원소 회전·center를 적용한 컴포넌트 AABB.
+    BodyShapeElement box = BodyShapeElement::Box(BoxHalf);
+    box.center = Vec3d(10.0, 0.0, 0.0);
+    box.rotation = Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), 0.5 * math::Pi<double>);
+    NavGeometry boxGeometry;
+    REQUIRE(modifierOf(box, boxGeometry));
+    REQUIRE(boxGeometry.modifiers.Size() == 1u);
+    CHECK(boxGeometry.TriangleCount() == 0u);
+    const NavAreaModifier& boxModifier = boxGeometry.modifiers[0];
+    CHECK(boxModifier.shape == NavAreaShape::Box);
+    CHECK(boxModifier.area == NavAreaObstacle);
+    CHECK((boxModifier.bounds.min - Vec3d(80.0, -50.0, -20.0)).Length() <= ExportTolerance);
+    CHECK((boxModifier.bounds.max - Vec3d(140.0, 50.0, 20.0)).Length() <= ExportTolerance);
+
+    // 구: 반경 r·높이 2r 원기둥, 밑면은 center 아래 r(Rocks는 center를 넣는다 — 차이 16).
+    BodyShapeElement sphere = BodyShapeElement::Sphere(40.0);
+    sphere.center = Vec3d(0.0, 0.0, 50.0);
+    NavGeometry sphereGeometry;
+    REQUIRE(modifierOf(sphere, sphereGeometry));
+    REQUIRE(sphereGeometry.modifiers.Size() == 1u);
+    const NavAreaModifier& sphereModifier = sphereGeometry.modifiers[0];
+    CHECK(sphereModifier.shape == NavAreaShape::Cylinder);
+    CHECK(math::Abs(sphereModifier.radius - 40.0) <= ExportTolerance);
+    CHECK(math::Abs(sphereModifier.bounds.min.z - 10.0) <= ExportTolerance);
+    CHECK(math::Abs(sphereModifier.bounds.max.z - 90.0) <= ExportTolerance);
+    CHECK(math::Abs(0.5 * (sphereModifier.bounds.min.x + sphereModifier.bounds.max.x) - 100.0) <=
+          ExportTolerance);
+
+    // 캡슐: 높이 2 × halfHeight(반구 포함), 반경은 반높이를 넘지 않는다.
+    NavGeometry capsuleGeometry;
+    REQUIRE(modifierOf(BodyShapeElement::Capsule(30.0, 80.0), capsuleGeometry));
+    REQUIRE(modifierOf(BodyShapeElement::Capsule(100.0, 50.0), capsuleGeometry));
+    REQUIRE(capsuleGeometry.modifiers.Size() == 2u);
+    CHECK(math::Abs(capsuleGeometry.modifiers[0].radius - 30.0) <= ExportTolerance);
+    CHECK(math::Abs(capsuleGeometry.modifiers[0].bounds.min.z + 80.0) <= ExportTolerance);
+    CHECK(math::Abs(capsuleGeometry.modifiers[0].bounds.max.z - 80.0) <= ExportTolerance);
+    CHECK(math::Abs(capsuleGeometry.modifiers[1].radius - 50.0) <= ExportTolerance);
+
+    // 원기둥(Rocks — center가 가운데).
+    BodyShapeElement cylinder = BodyShapeElement::Cylinder(25.0, 40.0);
+    cylinder.center = Vec3d(0.0, 0.0, 10.0);
+    NavGeometry cylinderGeometry;
+    REQUIRE(modifierOf(cylinder, cylinderGeometry));
+    REQUIRE(cylinderGeometry.modifiers.Size() == 1u);
+    CHECK(math::Abs(cylinderGeometry.modifiers[0].radius - 25.0) <= ExportTolerance);
+    CHECK(math::Abs(cylinderGeometry.modifiers[0].bounds.min.z + 30.0) <= ExportTolerance);
+    CHECK(math::Abs(cylinderGeometry.modifiers[0].bounds.max.z - 50.0) <= ExportTolerance);
+
+    // Convex: 수평 hull 네 점과 Z 범위.
+    SharedPtr<ConvexHullPoints> cube = CubePoints();
+    REQUIRE(cube);
+    NavGeometry convexGeometry;
+    REQUIRE(modifierOf(BodyShapeElement::Convex(cube), convexGeometry));
+    REQUIRE(convexGeometry.modifiers.Size() == 1u);
+    CHECK(convexGeometry.modifiers[0].shape == NavAreaShape::Convex);
+    CHECK(convexGeometry.modifiers[0].pointCount == 4u);
+    CHECK((convexGeometry.modifiers[0].bounds.min - Vec3d(60.0, -40.0, -40.0)).Length() <=
+          ExportTolerance);
+    CHECK((convexGeometry.modifiers[0].bounds.max - Vec3d(140.0, 40.0, 40.0)).Length() <=
+          ExportTolerance);
+
+    // 질의 충돌 없는 원소도 낸다(UE는 충돌 설정을 보지 않는다). 삼각형 메시는 내지 않는다.
+    BodyShapeElement silent = BodyShapeElement::Box(BoxHalf);
+    silent.collisionEnabled = CollisionEnabled::NoCollision;
+    NavGeometry silentGeometry;
+    REQUIRE(modifierOf(silent, silentGeometry));
+    CHECK(silentGeometry.modifiers.Size() == 1u);
+    SharedPtr<TriangleMeshData> ground = GroundMesh();
+    REQUIRE(ground);
+    NavGeometry meshGeometry;
+    REQUIRE(modifierOf(BodyShapeElement::TriangleMesh(ground), meshGeometry));
+    CHECK(meshGeometry.modifiers.IsEmpty());
+
+    // 비유한 크기는 거부하고 아무것도 더하지 않는다.
+    NavGeometry rejected;
+    Result<void> nan =
+        modifierOf(BodyShapeElement::Sphere(platform::PlatformMath::QuietNaN<double>()), rejected);
+    REQUIRE(!nan);
+    CHECK(nan.Error() == ErrorCode::InvalidArgument);
+    CHECK(rejected.modifiers.IsEmpty());
+}
+
+TEST(NavExport_CollectAreaModifiers) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    NamePool pool(DataAllocator());
+    REQUIRE(pool.Initialize());
+    auto intern = [&](const char* text) noexcept {
+        auto interned = pool.TryIntern(StringView(text, strlen(text)));
+        return interned ? interned.Value() : Name();
+    };
+    NavAreaDefinition mud;
+    mud.name = intern("Mud");
+    auto table = NavAreaTable::Create(&pool, Span<const NavAreaDefinition>(&mud, 1));
+    REQUIRE(table);
+    const NavAreaTable& areas = table.Value();
+    const uint8 mudArea = static_cast<uint8>(areas.Find(mud.name));
+    REQUIRE(mudArea == NavFirstProjectArea);
+    const PhysicsSettings physics;
+
+    // 동적 장애물 상자: 삼각형 대신 Obstacle modifier다.
+    const ObjectHandle box = fixture.AddBox(Vec3d(300.0, 0.0, 0.0));
+    REQUIRE(!box.IsNull());
+    auto setObstacle = [&](Name area) noexcept {
+        REQUIRE(world.With<BoxComponent>(box, [&](BoxComponent& value) noexcept {
+            value.SetDynamicObstacle(true);
+            value.SetDynamicObstacleArea(area);
+        }));
+    };
+    setObstacle(Name());
+    NavGeometry obstacle;
+    REQUIRE(CollectNavGeometry(world, physics, areas, obstacle));
+    CHECK(obstacle.TriangleCount() == 0u);
+    REQUIRE(obstacle.modifiers.Size() == 1u);
+    CHECK(obstacle.modifiers[0].area == NavAreaObstacle);
+    CHECK((obstacle.modifiers[0].bounds.min - Vec3d(250.0, -30.0, -20.0)).Length() <=
+          ExportTolerance);
+
+    // project area 이름을 쓴다. 모르는 이름은 그 컴포넌트만 뺀다(Warning).
+    setObstacle(mud.name);
+    NavGeometry mudObstacle;
+    REQUIRE(CollectNavGeometry(world, physics, areas, mudObstacle));
+    REQUIRE(mudObstacle.modifiers.Size() == 1u);
+    CHECK(mudObstacle.modifiers[0].area == mudArea);
+    setObstacle(intern("Unknown"));
+    NavGeometry unknownObstacle;
+    REQUIRE(CollectNavGeometry(world, physics, areas, unknownObstacle));
+    CHECK(unknownObstacle.modifiers.IsEmpty());
+    CHECK(unknownObstacle.TriangleCount() == 0u);
+    REQUIRE(world.With<BoxComponent>(
+        box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(false); }));
+
+    // NavModifierVolume: 기본은 Null 구멍(상자 꼭짓점 Convex), Default이고 바꾸기 없으면 없다.
+    auto spawned = world.SpawnActor<NavModifierVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), Vec3d(2.0, 1.0, 1.0))));
+    REQUIRE(spawned);
+    const ObjectHandle volume = spawned.Value();
+    auto setVolume = [&](Name area, Name replace) noexcept {
+        REQUIRE(world.With<NavModifierVolume>(volume, [&](NavModifierVolume& value) noexcept {
+            value.SetArea(area);
+            value.SetAreaToReplace(replace);
+        }));
+    };
+    auto volumeModifiers = [&](NavGeometry& geometry) noexcept {
+        CHECK(CollectNavGeometry(world, physics, areas, geometry).IsOk());
+        CHECK(geometry.TriangleCount() == NavExportBoxTriangles);
+        return geometry.modifiers.Size();
+    };
+    const double half = NavModifierVolume::DefaultVolumeHalfExtent;
+    NavGeometry hole;
+    REQUIRE(volumeModifiers(hole) == 1u);
+    CHECK(hole.modifiers[0].shape == NavAreaShape::Convex);
+    CHECK(hole.modifiers[0].area == NavAreaNull);
+    CHECK(hole.modifiers[0].replaceArea == NavNoReplaceArea);
+    CHECK(hole.modifiers[0].pointCount == 4u);
+    CHECK((hole.modifiers[0].bounds.min - Vec3d(-2.0 * half, -half, -half)).Length() <=
+          ExportTolerance);
+    CHECK((hole.modifiers[0].bounds.max - Vec3d(2.0 * half, half, half)).Length() <=
+          ExportTolerance);
+
+    const Name defaultName = intern(NavAreaDefaultName);
+    setVolume(defaultName, Name());
+    NavGeometry nothing;
+    CHECK(volumeModifiers(nothing) == 0u);
+
+    setVolume(mud.name, defaultName);
+    NavGeometry replaced;
+    REQUIRE(volumeModifiers(replaced) == 1u);
+    CHECK(replaced.modifiers[0].area == mudArea);
+    CHECK(replaced.modifiers[0].replaceArea == static_cast<int>(NavAreaDefault));
+
+    setVolume(defaultName, mud.name);
+    NavGeometry restored;
+    REQUIRE(volumeModifiers(restored) == 1u);
+    CHECK(restored.modifiers[0].area == NavAreaDefault);
+    CHECK(restored.modifiers[0].replaceArea == static_cast<int>(mudArea));
+
+    // 빌드가 거부할 modifier는 수집이 먼저 뺀다(Warning): Null·LowHeight 바꾸기, 모르는 이름.
+    setVolume(mud.name, intern(NavAreaNullName));
+    NavGeometry replaceNull;
+    CHECK(volumeModifiers(replaceNull) == 0u);
+    setVolume(mud.name, intern(NavAreaLowHeightName));
+    NavGeometry replaceLow;
+    CHECK(volumeModifiers(replaceLow) == 0u);
+    setVolume(intern("Unknown"), Name());
+    NavGeometry unknownArea;
+    CHECK(volumeModifiers(unknownArea) == 0u);
+    setVolume(mud.name, intern("Unknown"));
+    NavGeometry unknownReplace;
+    CHECK(volumeModifiers(unknownReplace) == 0u);
+
+    // 파괴 요청된 volume은 빠진다.
+    setVolume(Name(), Name());
+    REQUIRE(world.DestroyActor(volume));
+    NavGeometry destroyed;
+    CHECK(volumeModifiers(destroyed) == 0u);
+    CHECK(pool.Shutdown());
 }
 
 } // namespace rocks::test::nav_geometry_export_tests_file

@@ -40,7 +40,7 @@ Result<InspectorValueCell> MakeNumericValue(const InspectorValueArgs& args) noex
         return Result<InspectorValueCell>::Failure(ErrorCode::NotFound);
     }
 
-    if (!IsNumericValueKind(field->value.kind)) {
+    if (!IsNumericValueKind(args.handle.Type().kind)) {
         return Result<InspectorValueCell>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -53,7 +53,7 @@ Result<InspectorValueCell> MakeNumericValue(const InspectorValueArgs& args) noex
     ui::NumericEntryBox& entry = *box.Value();
     auto made = entry.Initialize(args.ui.fontSize, true);
     if (made) {
-        made = entry.SetNumericKind(NumericKindOf(field->value.kind));
+        made = entry.SetNumericKind(NumericKindOf(args.handle.Type().kind));
     }
 
     if (made) {
@@ -74,7 +74,7 @@ Result<InspectorValueCell> MakeNumericValue(const InspectorValueArgs& args) noex
     }
 
     edit.Value()->handle = args.handle;
-    edit.Value()->kind = field->value.kind;
+    edit.Value()->kind = args.handle.Type().kind;
     edit.Value()->allocator = &args.allocator;
     const SharedPtr<InspectorNumericEdit> state = edit.Value();
     // 끌기: 시작 → 값마다 갱신 → 놓기(확정 사건 — 시작 값이면 취소). 끌기 밖 확정(Enter·초점

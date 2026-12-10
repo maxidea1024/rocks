@@ -6,11 +6,13 @@
 
 namespace rocks {
 
+struct NavQueryFilter;
+
 // 비용 상한 기본값이다(상한 없음 — UE TNumericLimits<FVector::FReal>::Max).
 inline constexpr double UnlimitedNavPathCost = NumericLimits<double>::Max();
 
 // 경로 찾기 입력이다(Docs/Design/Navigation 3.2절 — UE FPathFindingQueryData). 위치는 Rocks 월드
-// 좌표(cm)다. query filter는 NV3에서 더한다(NV1은 기본 filter).
+// 좌표(cm)다.
 //
 // 사용 예:
 //   NavPathQuery query;
@@ -21,6 +23,8 @@ inline constexpr double UnlimitedNavPathCost = NumericLimits<double>::Max();
 struct NavPathQuery {
     Vec3d start{};
     Vec3d end{};
+    // 질의 filter다(3.6절 — null이면 navmesh 기본 filter). 질의 동안 살아 있어야 한다.
+    const NavQueryFilter* filter = nullptr;
     // 이 비용(거리 × area 비용)을 넘는 다각형은 펼치지 않는다. 0 이상.
     double costLimit = UnlimitedNavPathCost;
     // 끝점에 닿지 못할 때 가장 가까이 간 부분 경로를 돌려줄지다(거짓이면 Fail).

@@ -2,10 +2,20 @@
 
 #include "InspectorNode.h"
 
+#include <Core/Optional.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 
 namespace rocks::editor {
+
+// 컨테이너 원소 수 질의다(29장 ST6b3b 세부 3 — 원본이 대상마다 PathCount로 답한다): 모든 대상의
+// 원소 수가 같으면 그 수, 다르거나 읽지 못하면 빈 값(원소 행을 만들지 않는다)이다.
+using InspectorCountFunction = Optional<uint32> (*)(void* user, PropertyPath path) noexcept;
+
+struct InspectorCounter {
+    InspectorCountFunction function = nullptr;
+    void* user = nullptr;
+};
 
 // 기준 타입 → 마디 표다(Docs/Design/RocksStrata 29장 STD111, 29.3절 InspectorBuilder — UE
 // DetailLayoutHelpers::UpdateSinglePropertyMapRecursive). 노출(Edit·DisplayOnly) 필드만 마디가 되고
@@ -15,13 +25,16 @@ namespace rocks::editor {
 // DisplayAfter다. struct 필드는 펼침 마디(멤버가 자식)이고 FlattenStruct면 바깥 마디 없이 멤버를 그
 // 자리에 둔다(최상위에서는 멤버가 자기 범주에, 범주가 없거나 struct 표시 이름이면 바깥 필드 범주에
 // — EditorMetadata 2.2절). 범주가 없는 필드는 선언한 타입의 표시 이름 범주다(UE와 같다 — 범주
-// 없는 속성은 소유 클래스 이름 범주). 컨테이너(배열·정적 배열·Set·Map·Optional·InstancedStruct)는
-// ST6b3이 더한다 — 지금은 마디를 만들지 않는다. 고급(Advanced)은 범주에 놓이는 필드만 본다(struct
-// 멤버 행의 고급은 후속 — 29.7절).
+// 없는 속성은 소유 클래스 이름 범주). 배열·정적 배열은 머리 마디(Container) 아래 원소 마디(번호
+// 이름 — struct 원소는 멤버가 자식)이고, 원소 수는 counter가 답한다(ST6b3b2). Set·Map·Optional·
+// InstancedStruct는 ST6b3b3·ST6b3c가 더한다 — 지금은 마디를 만들지 않는다. 고급(Advanced)은 범주에
+// 놓이는 필드만 본다(struct 멤버 행의 고급은 후속 — 29.7절).
 class InspectorBuilder {
 public:
-    InspectorBuilder(Allocator& allocator, TypeRegistry& types, InspectorTable& table) noexcept
-        : allocator_(allocator), types_(types), table_(table), ancestors_(allocator) {
+    InspectorBuilder(Allocator& allocator, TypeRegistry& types, InspectorTable& table,
+                     InspectorCounter counter = {}) noexcept
+        : allocator_(allocator), types_(types), table_(table), counter_(counter),
+          ancestors_(allocator) {
     }
 
     // base(클래스 lease)로 표를 다시 짓는다. 마디가 InspectorMaxNodes에 이르면 그 뒤 마디를 만들지
@@ -62,12 +75,18 @@ private:
     Result<void> FillFieldNode(uint32 index, const FieldSchema& field, const Frame& frame,
                                bool topLevel) noexcept;
     Result<void> AddMembers(StructView view, uint32 parent, Frame& frame) noexcept;
+    // 배열 머리 container 아래 원소 마디를 짓는다(seed는 머리 키 씨앗).
+    Result<void> AddElements(const FieldSchema& field, StructView elementStruct, uint32 container,
+                             uint64 seed, Frame& frame) noexcept;
+    Result<void> FillElementNode(uint32 index, uint32 container, uint32 element,
+                                 const Frame& frame) noexcept;
     Result<uint32> AddNode(InspectorNodeKind kind, uint32 parent, uint64 seed) noexcept;
     uint64 UniqueKey(uint64 seed) const noexcept;
 
     Allocator& allocator_;
     TypeRegistry& types_;
     InspectorTable& table_;
+    InspectorCounter counter_;
     // 기준 타입부터 조상으로 올라가는 lease다(표시 순서·범주 없는 필드의 선언 타입 판정).
     Array<TypeLease> ancestors_;
     const TypeEditorMeta* typeMeta_ = nullptr;

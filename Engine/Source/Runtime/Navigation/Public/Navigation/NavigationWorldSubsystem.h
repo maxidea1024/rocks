@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/TypeKey.h>
 #include <Navigation/NavAgentConfig.h>
+#include <Navigation/NavAreaTable.h>
 #include <Navigation/NavMesh.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
@@ -69,6 +70,12 @@ public:
         return navMeshes_[index];
     }
 
+    // Initialize가 만든 area 표다(기본 area 넷과 NavigationSettings::areas — 기본 이름은 World
+    // registry pool). 설정 area가 표를 만들지 못하면 기본 area만이다(Warning).
+    const NavAreaTable& Areas() const noexcept {
+        return areas_;
+    }
+
     // Rebuild가 형상을 모아 지은 횟수다(시험·진단 — 경계 volume이 없어 비운 것도 센다).
     uint64 BuildCount() const noexcept {
         return buildCount_;
@@ -80,12 +87,15 @@ public:
     NavPathResult FindPath(const NavPathQuery& query,
                            const NavAgentProperties& agent = {}) noexcept override;
     Result<NavLocation> ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent = {},
-                                     const NavAgentProperties& agent = {}) noexcept override;
+                                     const NavAgentProperties& agent = {},
+                                     const NavQueryFilter* filter = nullptr) noexcept override;
     NavRaycastResult Raycast(const Vec3d& start, const Vec3d& end,
-                             const NavAgentProperties& agent = {}) noexcept override;
+                             const NavAgentProperties& agent = {},
+                             const NavQueryFilter* filter = nullptr) noexcept override;
     Result<NavLocation>
     RandomReachablePointInRadius(const Vec3d& origin, double radius, RandomStream& random,
-                                 const NavAgentProperties& agent = {}) noexcept override;
+                                 const NavAgentProperties& agent = {},
+                                 const NavQueryFilter* filter = nullptr) noexcept override;
     void OnNavigationGeometryChanged(PrimitiveComponent& primitive) noexcept override;
 
 private:
@@ -96,6 +106,7 @@ private:
     World* world_ = nullptr;
     Array<NavAgentConfig> agents_;
     Array<NavMesh> navMeshes_;
+    NavAreaTable areas_;
     // 지원 agent가 없을 때(Initialize 전·Deinitialize 뒤) 질의가 쓰는 빈 navmesh다.
     NavMesh empty_;
     uint64 buildCount_ = 0;
