@@ -8,6 +8,12 @@ namespace rocks::editor {
 
 namespace {
 
+// 펼침 목록 줄 문구다. DisplayMessage가 제목으로 대체됐으면 비운다(줄이 제목을 이미 보인다).
+Text RowMessage(const ProgressTaskView& task) noexcept {
+    const Text& message = task.DisplayMessage();
+    return &message == &task.title ? Text{} : message.Clone();
+}
+
 // 셸이 보이는 최상위 작업이다(Hidden은 받는 쪽이 보이지 않는다 — ProgressReporting 5.1절).
 bool IsShownTopLevel(ProgressTaskId parent, ProgressPresentation presentation) noexcept {
     return parent == NoProgressTask && presentation != ProgressPresentation::Hidden;
@@ -20,7 +26,7 @@ bool IsFailureOutcome(ProgressOutcome outcome) noexcept {
 } // namespace
 
 ProgressDisplayModel::ProgressDisplayModel(Allocator& allocator) noexcept
-    : tracked_(allocator), failures_(allocator) {
+    : tracked_(allocator), failures_(allocator), backgroundTasks_(allocator) {
 }
 
 Result<void> ProgressDisplayModel::Update(const ProgressSnapshot& snapshot) noexcept {
@@ -134,7 +140,9 @@ Result<void> ProgressDisplayModel::SyncTracked(const ProgressSnapshot& snapshot)
 
 void ProgressDisplayModel::SummarizeStatusBar(const ProgressSnapshot& snapshot) noexcept {
     statusBar_ = StatusBarProgressSummary{};
+    backgroundTasks_.Clear();
     hasLiveTasks_ = false;
+    bool rowWarned = false;
     const ProgressTaskView* latest = nullptr;
     uint32 incomplete = 0;
     uint32 determinate = 0;
@@ -148,6 +156,21 @@ void ProgressDisplayModel::SummarizeStatusBar(const ProgressSnapshot& snapshot) 
         hasLiveTasks_ = true;
         if (task.presentation != ProgressPresentation::Background) {
             continue;
+        }
+
+        // 펼침 목록 줄이다. 넣지 못하면 그 줄만 빠진다(처음 한 번 Warning).
+        auto row = backgroundTasks_.TryPushBack(
+            BackgroundTaskRow{.id = task.id,
+                              .title = task.title.Clone(),
+                              .message = RowMessage(task),
+                              .marquee = task.shape == ProgressShape::Indeterminate,
+                              .fraction = static_cast<float>(task.fraction),
+                              .cancellable = task.cancellable,
+                              .cancelRequested = task.cancelRequested});
+        if (!row && !rowWarned) {
+            rowWarned = true;
+            Log::Warning(LogEditorFramework, "A background task row could not be listed ({Error})",
+                         ErrorCodeName(row.Error()));
         }
 
         // 스냅샷은 시작 순이라 마지막이 가장 나중에 시작한 작업이다(UE LastIncompleteTask).

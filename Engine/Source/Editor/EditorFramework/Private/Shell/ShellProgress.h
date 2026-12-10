@@ -36,10 +36,14 @@ public:
     ShellProgress(Allocator& allocator, EditorNotifications& notifications, const ShellTexts& texts,
                   StatusBarProgressArea* statusBar) noexcept;
 
+    // 상태 표시줄 목록 공급을 뗀다(영역이 더 오래 산다).
+    ~ShellProgress() noexcept;
+
     ShellProgress(const ShellProgress&) = delete;
     ShellProgress& operator=(const ShellProgress&) = delete;
 
-    // "+N more" 서식을 만든다. 실패하면 Warning이고 글은 작업 문구만 보인다(오류는 그 오류).
+    // "+N more" 서식을 만들고 상태 표시줄 펼침 목록에 작업 줄·Cancel을 단다(28.5절 4). 서식이
+    // 실패하면 Warning이고 글은 작업 문구만 보인다(오류는 그 오류 — 목록은 그래도 단다).
     Result<void> Initialize() noexcept;
 
     // 스냅샷을 당겨 상태 표시줄(요약이 바뀐 때만)·실패 알림을 맞춘다(28.5절 3). 살아 있는 최상위
@@ -71,6 +75,9 @@ private:
 
     void Notify(const ProgressFailureNotice& failure) noexcept;
     void Dismiss(uint64 key) noexcept;
+    // 펼침 목록 Cancel이다. hub가 거절하면 Warning이다(끝난 작업 StaleHandle 포함 — 목록이 한
+    // 프레임 늦은 경우라 다음 Pull이 줄을 뺀다).
+    void CancelTask(ProgressTaskId id) noexcept;
     void PruneKept() noexcept;
 
     Allocator& allocator_;

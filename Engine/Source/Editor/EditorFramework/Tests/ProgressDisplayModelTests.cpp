@@ -5,7 +5,8 @@
 
 // 셸 진행 표시 모델 시험이다(Docs/Design/RocksStrata/28-ProgressAndElementTree.ko.md 28.6절 ST5f1):
 // 손으로 만든 스냅샷으로 상태 표시줄 지연·"+N more"·평균 비율·marquee·하위 작업과 Hidden 무시,
-// 실패 끝(Failed·Abandoned만, 최상위만) 알림 목록을 본다. 진짜 hub 연결은 셸 self-test가 본다.
+// 실패 끝(Failed·Abandoned만, 최상위만) 알림 목록, 펼침 목록 줄(ST5f2)을 본다. 진짜 hub 연결은 셸
+// self-test가 본다.
 
 namespace progress_display_model_tests_file {
 
@@ -26,6 +27,9 @@ struct TaskSpec {
     ProgressShape shape = ProgressShape::Fraction;
     double fraction = 0.0;
     uint64 start = 0;
+    bool cancellable = false;
+    bool cancelRequested = false;
+    StringView taskMessage = {};
 };
 
 void AddTask(ProgressSnapshot& snapshot, const TaskSpec& spec) noexcept {
@@ -37,6 +41,12 @@ void AddTask(ProgressSnapshot& snapshot, const TaskSpec& spec) noexcept {
     view.shape = spec.shape;
     view.fraction = spec.fraction;
     view.startNanoseconds = spec.start;
+    view.cancellable = spec.cancellable;
+    view.cancelRequested = spec.cancelRequested;
+    if (!spec.taskMessage.IsEmpty()) {
+        view.taskMessage = Text::FromValue(spec.taskMessage);
+    }
+
     REQUIRE(snapshot.tasks.TryPushBack(Move(view)).IsOk());
 }
 
@@ -136,6 +146,46 @@ TEST(ProgressDisplayModel_StatusBarMarqueeWhenAllIndeterminate) {
     REQUIRE(model.Update(snapshot).IsOk());
     CHECK(!model.StatusBar().visible);
     CHECK(!model.HasLiveTasks());
+}
+
+TEST(ProgressDisplayModel_BackgroundTasksListTopLevelBackgroundBeforeDelay) {
+    SystemAllocator allocator;
+    ProgressDisplayModel model(allocator);
+    ProgressSnapshot snapshot(allocator);
+    // 펼침 목록 줄은 지연과 무관하다(영역이 접혀 있으면 목록도 열 수 없다). 하위·Hidden·Blocking은
+    // 줄이 아니다.
+    Reset(snapshot, BeforeDelay);
+    AddTask(snapshot, {.id = 1, .title = "Cooking", .fraction = 0.5, .cancellable = true});
+    AddTask(snapshot, {.id = 2, .parent = 1, .title = "Child"});
+    AddTask(snapshot, {.id = 3, .title = "Hidden", .presentation = ProgressPresentation::Hidden});
+    AddTask(snapshot, {.id = 4, .title = "Modal", .presentation = ProgressPresentation::Blocking});
+    AddTask(snapshot, {.id = 5,
+                       .title = "Scanning",
+                       .shape = ProgressShape::Indeterminate,
+                       .cancellable = true,
+                       .cancelRequested = true,
+                       .taskMessage = "Reading files"});
+    REQUIRE(model.Update(snapshot).IsOk());
+    CHECK(!model.StatusBar().visible);
+    const Span<const BackgroundTaskRow> rows = model.BackgroundTasks();
+    REQUIRE(rows.Size() == 2);
+    CHECK(rows[0].id == 1);
+    CHECK(rows[0].title.SourcePattern() == "Cooking");
+    CHECK(!rows[0].marquee);
+    CHECK(rows[0].fraction == 0.5f);
+    CHECK(rows[0].cancellable);
+    CHECK(!rows[0].cancelRequested);
+    CHECK(rows[1].id == 5);
+    CHECK(rows[1].marquee);
+    CHECK(rows[1].cancelRequested);
+    CHECK(rows[1].message.SourcePattern() == "Reading files");
+    // 문구 없는 작업은 줄 문구가 비었다(제목만 보인다).
+    CHECK(!rows[0].message.IsValid());
+
+    // 작업이 끝나면 줄도 빠진다.
+    Reset(snapshot, AfterDelay);
+    REQUIRE(model.Update(snapshot).IsOk());
+    CHECK(model.BackgroundTasks().Size() == 0);
 }
 
 TEST(ProgressDisplayModel_FailuresAreTopLevelFailedOrAbandoned) {
