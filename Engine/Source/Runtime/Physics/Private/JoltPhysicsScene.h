@@ -286,6 +286,9 @@ private:
         // 부분 표(7.1.22절)다: geometry는 부분 순서로 이은 원소, parts[0]은 루트 자신이다.
         Array<BodyPart> parts;
         bool updateMassOnShapeChange = true;
+        // 루트 deformable 원소의 처음 원천이다(정점 교체 뒤에도 남는다 — SetBodyGeometry가 같은
+        // 원천을 다시 넣는지 판정, 9.9.1절 PH9e2b1). 없으면 null이다.
+        SharedPtr<TriangleMeshData> deformableOrigin;
         // 질량 계산 입력이다(형상을 바꿀 때 UE 질량 규칙으로 다시 계산 — 7.1.15절).
         BodyMassValues mass;
         // 지금 질량 속성이다(운동 종류 전환 때 자유도와 함께 다시 넣는다 — 7.1.16절).
