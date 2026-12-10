@@ -3,7 +3,10 @@
 #include <Core/Result.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <Meta/TypeSchema.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/String.h>
 #include <Object/RuntimeTypeOps.h>
+#include <Object/TypeLease.h>
 
 namespace rocks::editor {
 
@@ -76,6 +79,17 @@ public:
 
     // 이 행의 끌기가 진행 중인지다.
     bool IsDragging() const noexcept;
+
+    // 값 칸이 쓰는 대상 Registry 도움이다(29.4절 4).
+    // enum 필드의 enum 스키마 lease다(Enum()으로 읽는다 — 쥐는 동안 스키마가 산다). 오류: 없는 행
+    // NotFound, enum 필드가 아님 TypeMismatch, 조회 오류.
+    Result<TypeLease> AcquireEnum() const noexcept;
+    // text를 대상 Registry 이름 pool의 Name으로 만든다(intern). 오류: 없는 행 NotFound, pool 없음
+    // Unsupported, intern 오류.
+    Result<Name> MakeName(StringView text) const noexcept;
+    // name의 원문을 out에 쓴다. 오류: 없는 행 NotFound, pool 없음 Unsupported, Acquire 오류(다른
+    // pool 토큰 StaleHandle), 할당 실패.
+    Result<void> NameText(Name name, String& out) const noexcept;
 
 private:
     InspectorSource* source_ = nullptr;

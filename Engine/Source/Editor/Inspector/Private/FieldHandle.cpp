@@ -56,4 +56,28 @@ bool FieldHandle::IsDragging() const noexcept {
     return source_ != nullptr && source_->DragKey() == key_ && key_ != 0;
 }
 
+Result<TypeLease> FieldHandle::AcquireEnum() const noexcept {
+    if (source_ == nullptr) {
+        return Result<TypeLease>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->AcquireEnum(key_);
+}
+
+Result<Name> FieldHandle::MakeName(StringView text) const noexcept {
+    if (source_ == nullptr) {
+        return Result<Name>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->MakeName(key_, text);
+}
+
+Result<void> FieldHandle::NameText(Name name, String& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->NameText(key_, name, out);
+}
+
 } // namespace rocks::editor

@@ -49,6 +49,9 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 | ND6 | 빌드 경로 | 정적·동적 모두 upstream 직접 경로(heightfield → region → contour → poly mesh → detail mesh) 하나로 tile 전체를 짓는다. DetourTileCache(압축 layer)는 쓰지 않는다 | 정적 tile과 동적 tile의 다각형화가 같아야 한다. upstream tile cache builder에는 detail mesh가 없다(UE가 더했다). modifier만 바뀌어도 tile을 다시 짓는 비용은 NV4에서 재서 필요하면 그때 layer 경로를 더한다 |
 | ND7 | 질의 값 형식 자리 | `NavPathQuery`·`NavPathResult`·`NavPath`·`NavPathPoint`·`NavLocation`·`NavRaycastResult`·`NavQueryResult`·`NavPolyRef`·`NavAgentProperties`는 World 모듈(`World/Navigation/`)에 둔다. `Navigation` 모듈이 그 형식을 쓴다 | World 접점 `NavigationSystem`과 이동·AI 컴포넌트(CM16)가 `Navigation` 모듈 없이 질의한다(물리 `HitResult`가 World에 있는 것과 같다) |
 | ND8 | convex·쿠킹 형상 표면 | convex 점의 hull 삼각형과 쿠킹 형상(convex·삼각형 메시)의 삼각형은 Physics 모듈 함수가 낸다(Jolt hull·형상 복원) | UE도 Chaos 형상에서 꺼낸다(`RecastNavMeshGenerator.cpp:394–543`). hull 생성을 따로 구현하지 않는다(공용 기능 중복 금지). Release 쿠킹 원소는 점이 없어 물리 형상만 원천이다 |
+| ND9 | area 정의 | 기본 area 넷은 고정 값이고 프로젝트 area는 `NavigationSettings::areas` 표에 이름으로 더한다. 번호는 설정 순서다 | Rocks에는 UClass 기본 객체 config가 없다. 데이터 표면 번호가 결정적이고 쿠킹·도구가 읽기 쉽다 |
+| ND10 | Detour filter | `DT_VIRTUAL_QUERYFILTER`로 `dtQueryFilter`를 상속한 Rocks filter가 진입 비용·제외 area를 낸다. `findPath`는 누적 비용을 더 돌려준다(ND4 수정 확장) | upstream 확장점을 쓰고 Detour 본문 수정을 늘리지 않는다. UE는 Detour filter 본문을 고쳤다 |
+| ND11 | area 참조 | modifier·filter는 area를 `Name`으로 가리킨다(빈 이름의 뜻은 쓰는 자리가 정한다 — volume은 Null, 장애물은 Obstacle) | 지원 agent 이름과 같은 방식. UE의 클래스 참조 대신 설정 표 이름 |
 
 ### 4.4 UE와 다른 점
 
@@ -64,6 +67,12 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 10. 거울 transform에서 기본 도형·convex도 감김을 뒤집는다(UE는 삼각형 메시만 뒤집는다 — 거울 상자 윗면이 걸을 수 없게 되는 UE 동작을 고친다).
 11. 정적 메시는 body 충돌 원소를 낸다. UE는 `UStaticMesh::bHasNavigationData`로 거르고 `NavCollision`이 있으면 그것을 먼저 낸다(`StaticMeshComponentHelper.h:353–358`·`446–457`) — 메시 내비 전용 충돌은 필요해지면 메시 에셋 단계에서 더한다.
 12. 경계 밖 voxel 거르기는 넓힌 경계와 가장자리 포함 heightfield의 겹침으로 경계 목록을 고르고, 경계값을 포함하며(UE `FBox::IsInside`는 엄격), span 모서리 쌍이 Recast (x, y)·(x + 1, y + 1)이고, 경계가 tile을 다 품어도 거른다(UE는 넓히지 않은 경계·border 없는 tile로 고르고 다 품으면 건너뛴다 — `RecastNavMeshGenerator.cpp:1820–1834`·`2338–2384`). 차이는 경계 가장자리 한 cell·침식 여유 안이다.
+
+13. 기본 area 값과 기본 장애물 area(Obstacle)는 고정이다(ND9). UE는 config로 기본 area 클래스 값도 바꾸고 `SetDefaultObstacleArea`로 장애물 area를 바꾼다. meta area(`NavAreaMeta_SwitchByAgent`)·area 지원 agent 마스크는 없다.
+14. filter의 모르는 area 이름은 질의 `Invalid`다(3.6절). UE는 그 항목을 건너뛴다.
+15. modifier 순서에서 같은 값은 수집 순서다(2.6절). UE 정렬은 불안정하다.
+16. 장애물 구 원소 modifier는 원소 center를 쓴다. UE `CreateAreaModifiers`는 구 center를 빠뜨린다(`NavigationModifier.cpp:1024–1029`).
+17. `NavModifierVolume`에 `bMaskFillCollisionUnderneathForNavmesh`·`NavMeshResolution`이 없고, `UNavModifierComponent`·modifier `bIncludeAgentHeight`·`bExpandTopByCellHeight`(위 넓힘은 UE 기본 `bUseExtraTopCellWhenMarkingAreas` 참으로 늘 한다)는 필요해지면 더한다.
 
 ### 4.5 시험(NV1)
 
@@ -118,10 +127,37 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 수집: Box·Sphere·Capsule·Cylinder·Convex·TriangleMesh 원소마다 삼각형 수(UE 분할 수)와 바깥 감김(상자 윗면이 걸을 수 있다), 회전·scale transform, 거울 scale도 바깥 감김, `simpleQuery` 거짓 삼각형 메시·TaperedCapsule·질의 없는 원소·`dynamicObstacle` 형상은 빠진다. ComplexAsSimple 메시는 삼각형 메시와 단순 원소가 함께 나온다. 관여 아닌 Primitive는 빠진다.
 - subsystem: World에 바닥 상자·경계 volume을 두고 BeginPlay 뒤 `GetNavigationSystem()->FindPath`가 `Success`. 경계 volume이 없으면 질의가 `Error`. BeginPlay 뒤 관여 Primitive의 형상이 바뀌면(상자 크기 — 늦게 읽힌 메시와 같은 경로) 다음 Tick에 다시 지어 반영된다. agent 둘(반경 다름)이면 `NavAgentProperties`가 고른 navmesh로 좁은 틈 통과가 갈린다. agent 고르기: 설정 하나면 언제나 그것, −1 속성, 모르는 이름(Warning 뒤 최적 맞춤). 설정 검사(빈 이름·중복).
 
-### 4.8 개정 이력
+### 4.8 NV3 구현 세부
+
+**NV3a area 표·modifier 빌드**
+- 공개(`Navigation/`): `NavAreaDefinition`(리플렉션 struct — 3.6절, ids), 기본 area 상수(번호·이름 문자열·값), `NavAreaTable`(이동만 되는 값 — `Create(NamePool*, Span<const NavAreaDefinition>) → Result`, 번호·이름 찾기, 이동·진입 비용·flag 배열), `NavAreaModifier`·`NavAreaShape`(리플렉션 없음), `NavGeometry::modifiers`, 모양 도우미 `MakeBoxAreaModifier(box, transform, area, replace)`·`MakeCylinderAreaModifier(radius, height, transform, ...)`·`MakeConvexAreaModifier(points, transform, ...)`(2.6절 모양 규칙 — 시험과 수집이 같이 쓴다).
+- `NavMeshBuilder::Build(geometry, bounds, agent, generation, areas, scheduler)`: area 표를 받는다(기본 인자 없음 — 기본 area만이면 `NavAreaTable::Create(nullptr, {})`). modifier 분배·정렬·칠하기(2.6절)와 poly flag. navmesh가 표 사본을 쥐고 `Areas()`로 보인다.
+- 비공개: 바꾸기 칠하기 셋(Recast 판정과 같은 cell·높이 규칙), `GrowConvexHull` 이식.
+
+**NV3b filter·질의**
+- World 공개 `NavQueryFilter`·`NavFilterArea`(리플렉션 struct, ids — 3.6절). `NavPathQuery::filter`·`NavigationSystem` 질의 인자 `filter`.
+- `Navigation` 비공개 Rocks Detour filter(ND10 — `Recast.Build.cs` 공개 정의 `DT_VIRTUAL_QUERYFILTER`, `ThirdParty.json` 정의 목록), navmesh 기본 filter(빌드 때 표에서), 질의마다 filter 해석(덮어쓰기 없으면 기본 filter를 그대로 쓴다 — 할당 없음).
+- Rocks.patch: `findPath`가 누적 비용(`float* pathCost`, null 허용)을 돌려준다(끝 node — 부분 경로면 가장 가까운 node의 누적 비용). `NavPath::cost`는 이 값이다(3.2절).
+
+**NV3c 수집·설정**
+- `NavigationSettings::areas`(`Array<NavAreaDefinition>` — 검사는 3.6절). subsystem은 Initialize에서 area 표를 만든다(World registry name pool — 없으면 Warning 뒤 기본 area 이름 없음).
+- ShapeComponent `dynamicObstacleArea`(`Name`, Category Navigation — 비면 Obstacle. UE `bUseSystemDefaultObstacleAreaClass`·`AreaClassOverride`를 하나로). 원소마다 modifier(UE `CreateAreaModifiers` — `NavigationModifier.cpp:971–1035`): 상자는 원소 center·rotation을 적용한 컴포넌트 공간 AABB를 컴포넌트 transform으로(UE `CalcAABB(Identity)`), 캡슐은 원기둥(반경 r, 높이 2 × halfHeight — Rocks halfHeight는 반구 포함, transform은 아래로 halfHeight · 원소 · 컴포넌트), 구는 원기둥(반경 r, 높이 2r, 원소 center 아래로 r — 차이 16), 실린더(Rocks)는 원기둥, Convex는 점(원소 · 컴포넌트 transform — 점 없는 쿠킹 convex는 NV2b 표면 정점). 삼각형 메시·TaperedCapsule은 없다(UE와 같다). 질의 충돌 없는 원소도 낸다(UE는 body setup 원소를 그대로 쓴다).
+- `NavModifierVolume`(`Navigation` 모듈 Actor — UE `ANavModifierVolume`, `NS/Private/NavModifierVolume.cpp`): 선언 root `BoxComponent`(충돌 없음·`canEverAffectNavigation` 거짓·Static — `NavMeshBoundsVolume`과 같다), `area`(`Name` — 비면 Null, UE 기본 `UNavArea_Null`), `areaToReplace`(`Name` — 비면 없음). area가 Default이고 바꾸기가 없으면 modifier를 내지 않는다(UE). 모양은 상자 반 크기 · 컴포넌트 transform 상자(2.6절). 배치 Actor라 stable ID를 등록한다.
+- 수집 `CollectNavGeometry(world, physics, areas, out)`: 형상 삼각형과 modifier를 함께 모은다. 모르는 area 이름은 Warning 뒤 그 modifier만 뺀다(원소 오류와 같다). 파괴 요청된 Actor·컴포넌트는 빠진다.
+- 장애물 이동·volume 생김·바뀜은 통지가 없다(NV4 dirty 영역). 장애물 형상 크기 바뀜은 NV2 통지로 다시 짓는다.
+
+### 4.9 시험(NV3)
+
+- 빌드(World 없음): Null 상자 modifier는 구멍(가운데 점 투영 `NotFound`, 경로가 돌아간다). Obstacle modifier 자리 poly의 area가 Obstacle이고 flag가 1. 칠한 넓이가 agent 반경만큼 넓다(모양 경계 밖 r 안의 점도 그 area). 순서: 겹친 두 modifier는 비싼 area가 이긴다, 바꾸기는 칠하기 뒤. 바꾸기는 바꿀 area span만 바꾼다. 회전 상자(45°)는 Convex로 칠한다(꼭짓점 쪽 점이 칠해지고 AABB 모서리 점은 아니다). 수직 아닌 원기둥은 상자. LowHeight 바꾸기는 칠하지 않는다. 잘못된 번호·비유한 modifier는 `InvalidArgument`.
+- 표: 기본 area 번호·값, 프로젝트 area 번호 2부터, 61개째 거부, 이름 겹침·기본 이름·빈 이름·음수 비용 거부.
+- filter: 비싼 area를 돌아가는 경로(기본 filter) — 이동 비용 덮어쓰기 1이면 가로지른다. 제외 area는 지나지 않는다(다른 길 없으면 부분 경로). 진입 비용이 경로를 바꾼다. include·exclude flag. 모르는 area 이름·NaN 덮어쓰기는 `Invalid`. 투영·raycast·임의 점이 제외 area poly를 쓰지 않는다. 경로 비용: 한 area 경로는 corridor 거리 × 비용, 진입 비용이 더해진다, 다각형 하나 경로.
+- 수집·subsystem: 장애물 상자·구·캡슐 Shape가 Obstacle modifier를 낸다(형상 삼각형 없음), `dynamicObstacleArea` 프로젝트 area, 모르는 이름은 빠진다. `NavModifierVolume` 기본은 구멍, Default·바꾸기 없음은 modifier 없음, 바꾸기. 설정 area로 filter 이름 해석. Sandbox 등록은 그대로.
+
+### 4.10 개정 이력
 
 - 개정 1(2026-12-10): 처음 설계 — 범위·모듈·좌표(1장), 생성 설정과 tile 빌드(2장), 질의(3장), 단계 NV1–NV8·NV1 세부·결정 ND1–ND6(4장). 리뷰어 1명 교차 검증 반영(끝점 밖 부분 경로 Detour 수정, 빌드 경로 하나 ND6, 감김·거울·범위 축 규칙, 시작점 밖 `Error`·같은 점·한 poly 끝점, 경로 버퍼 `truncated`, 점을 품는 poly 찾기, 임의 점은 원 밖일 수 있음, 값 범위 정정, 시험 보강).
 - 개정 2(2026-12-10): NV1 구현 반영 — agent 이름은 NV2로, `maxSearchNodes` 하한 4(Detour node hash), 할당 hook은 Core `LibraryHeap`·처음 지을 때 한 번, `truncated`는 방어 표지(시험 없음), 경로 비용 정의(구간 거리 × area 비용), raycast 결과 상태, 질의 오류 코드, 모듈 의존(ObjectRuntime·CoreTypeBindings).
 - 개정 3(2026-12-10): NV1 리뷰 반영 — 경계 밖 voxel 거르기(UE `ApplyVoxelFilter`), Recast 한도 거부(span 높이 8191·heightfield 16381·경계 높이 — 4.4절 차이 7), raycast buffer 모자랄 때 `hitPoly` 다시 찾기, 임의 점 Detour 실패 Warning, 삼각형 훑기 O(tile × 삼각형)은 NV2·섞인 area 경로 비용은 NV3, 시험 보강.
 - 개정 4(2026-12-10): NV2 설계 세부(4.6·4.7절) — 질의 값 형식 World로(ND7), convex·쿠킹 표면은 Physics(ND8), 경계 여럿·tile별 삼각형 분배·병렬 tile, 수집 원소 규칙(UE `ExportRigidBodySetup`), `NavMeshBoundsVolume`, `NavigationSettings`·`NavAgentConfig`, subsystem·agent 고르기. 정적 메시 수집 원천 대신 `BuildBodyGeometry`(1.2·2.4절), 이름 대응 정정(1.4절). 리뷰어 교차 검증 반영(UE 기본 도형 감김은 반대로, Jolt 삼각형 꺼내기 질량 중심, 늦게 읽힌 메시는 형상 바뀜 통지로 다시 짓기, Pawn 관여 규칙, 결과 할당기는 `NavigationAllocator`, `dynamicObstacle` 형상 제외, agent 고르기 세부, 차이 9–11).
 - 개정 5(2026-12-11): NV2 구현 반영(NV2a–NV2e) — tile 범위 float 정밀도 한도 2^22 cm(차이 12), 수집 원소의 비유한 값·파괴 요청 제외, NV4로 미룬 것(경계 안만 수집·경계 바뀜 통지·표면 cache), 설정 검사는 설정 문맥 `Validate` 훅, `SelectNavAgent`의 navmesh 있음 배열, Sandbox·쿠커 등록. 리뷰 반영 — 설정된 agent 모두 후보(UE), 고르기 Warning 한 번, 빈 subsystem 질의, 실패 시 이전 navmesh 유지·다음 Tick 재시도, 경계 수집의 파괴 요청 제외.
+- 개정 6(2026-12-11): NV3 설계 세부(2.6·3.6·4.8·4.9절) — area 정의 표·기본 area 값(ND9), Rocks Detour filter·누적 경로 비용(ND10), area 이름 참조(ND11), modifier 모양·칠하기·순서(UE `MarkDynamicArea`·`SortAreasForGenerator`), 장애물 Shape·`NavModifierVolume` 수집, 차이 13–17.
