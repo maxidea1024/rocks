@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 87(2026-12-11): PH9e6a 완료(9.9.5절 — 장면 `SetBodyPhysicsDisabled`·`IsBodyPhysicsDisabled`, Jolt broadphase 빼기·Dynamic 속도 유지·닿는 body와 joint 상대 깨움(Chaos `WakeNodeIslands`)·joint 켜짐 `JointRuns`·깨움 경로 막기, PH9e6b에 컴포넌트 질의의 꺼진 body 거르기 더함).
 - 개정 86(2026-12-11): PH9e5 리뷰 반영(9.9.4절 — 시험 보강: 그래픽 부모 누적 순서·complement 거짓·위치 skipCustom·Slerp 모드 twist만·장면 drive 효과, 9.8절 차이 두 행).
 - 개정 85(2026-12-11): PH9e6 설계(9.9.5절 — UE 5.8 `SetAllBodiesBelowPhysicsDisabled`·Chaos 입자 끔 확인, PH9e6a 장면 `SetBodyPhysicsDisabled`(Jolt broadphase 빼기·joint 끔·깨움 막기)와 PH9e6b skeletal로 나눔).
 - 개정 84(2026-12-11): PH9e5 설계·완료(9.9.4절 — UE 5.8 `UpdateRBJointMotors`·`SetAll*Motors*`·`SetNamedMotors*` 확인, instance 프로필 drive 값과 `PushConstraintDrives`, 목표 quaternion 순서, 루트 멈춤 UE 그대로, drive 값 검증).

@@ -149,6 +149,8 @@ public:
     void UpdateBodySettings(PhysicsBodyHandle body, const BodySettings& settings,
                             BodySettingsChange change) noexcept override;
     void SetBodyAwake(PhysicsBodyHandle body, bool awake) noexcept override;
+    Result<void> SetBodyPhysicsDisabled(PhysicsBodyHandle body, bool disabled) noexcept override;
+    Result<bool> IsBodyPhysicsDisabled(PhysicsBodyHandle body) const noexcept override;
     double DefaultMaxAngularVelocityDegrees() const noexcept override {
         return maxAngularVelocityDegrees_;
     }
@@ -273,6 +275,9 @@ private:
         uint32 generation = 1;
         BodyMotion motion = BodyMotion::Static;
         bool live = false;
+        // SetBodyPhysicsDisabled로 껐는지다(9.9.5절 PH9e6a — 참이면 broadphase 밖이라 Jolt
+        // ActivateBody를 부르면 안 된다).
+        bool physicsDisabled = false;
         // 응답 묶음 표 색인이다(object 층 bit 11–31 — 7.1.6절).
         uint32 responseSet = 0;
         // 형상을 다시 만들 때 쓰는 값이다(7.1.5절): scale 전 형상 원소, 지금 형상에 구운 월드
@@ -693,6 +698,12 @@ private:
     const ConstraintSlot* FindConstraint(PhysicsConstraintHandle constraint) const noexcept;
     // 칸 값으로 Jolt 구속을 만들어 장면에 넣는다(두 body가 살아 있어야 한다).
     void AttachJoint(ConstraintSlot& slot) noexcept;
+    // 칸의 Jolt 구속이 돌아야 하는지다: 끊기지 않았고 두 body가 모두 물리 켜짐이다(9.9.5절
+    // PH9e6a — UE EnableParticle은 두 particle이 켜지고 끊기지 않은 joint만 다시 켠다).
+    bool JointRuns(const ConstraintSlot& slot) const noexcept;
+    // body를 쓰는 붙은 Jolt 구속의 켜짐을 JointRuns로 맞춘다(물리 끔·켬 뒤). wakePartners면 구속
+    // 상대 body(Static·물리 끈 body 빼고)를 깨운다(끌 때 — Chaos island 깨움).
+    void SyncBodyJoints(PhysicsBodyHandle body, bool wakePartners) noexcept;
     // Jolt 구속을 장면에서 뗀다(칸 값은 둔다).
     void DetachJoint(ConstraintSlot& slot) noexcept;
     // 지울 body를 쓰는 constraint를 떼고 충돌 끔 쌍을 뺀다(8.3절 — 칸 재사용 body에 남지 않게).
