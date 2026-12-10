@@ -27,7 +27,7 @@ struct SubsurfaceProfileSettings {
     LinearColor surfaceAlbedo{0.90604f, 0.33526f, 0.27184f, 1.0f};
     // 채널별 평균 자유 경로 비율(UE MeanFreePathColor — meanFreePathDistance에 곱한다).
     ROCKS_PROPERTY(Edit, Category = "Burley Normalized", NoAlpha, Min = 0.001, Max = 1)
-    LinearColor meanFreePathColor{0.21203695f, 0.18212552f, 0.173584f, 1.0f};
+    LinearColor meanFreePathColor{0.21203695f, 0.18212554f, 0.17358401f, 1.0f};
     // 평균 자유 경로 거리(cm, UE MeanFreePathDistance).
     ROCKS_PROPERTY(Edit, Category = "Burley Normalized", Min = 0.1, Max = 50)
     float meanFreePathDistance = 0.1f;
