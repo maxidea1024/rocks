@@ -271,14 +271,14 @@ struct PrefabSpawnResult {
 // InvalidArgument, payload 안 참조 번호가 주소 수 밖 CorruptData, 그 밖의 항목 적용
 // 오류(그 오류), transform 무효 InvalidArgument, 편집기 형태
 // Unsupported, 대표 에셋이 PrefabAsset 아님 TypeMismatch, lease 회수·다른 AssetManager StaleHandle,
-// 원형 조회의 오류(GetPrefabArchetype — 그 진단), 원형 구성이 PrefabWorld와 다름 InvalidArgument,
-// 같은 instanceGuid로 이미 spawn함·같은 instanceGuid의 추적 인스턴스가 살아 있음 AlreadyExists,
-// World 종료 이후 ShuttingDown, Game 스레드 밖
-// WrongThread, 본문 해석·Commit의 오류, 원형 안 SoftEntityId 다시 매기기의 오류, Transform 합성이
-// shear Unsupported·PrefabTransformShear, 원형 경로 표에 항등이 아닌 중첩 transform이 있음
-// Unsupported와 Error 로그(PF6d 앵커 전 — Docs/Design/Prefab 15.21절), 편입의 오류(Level·owner·
-// attachParent StaleHandle·Destroyed·InvalidArgument), 인스턴스 hook 구간 실패
-// InvalidArgument(원인은 hook 로그), 할당 실패.
+// 원형 조회의 오류(GetPrefabArchetypeById — 그 진단), 원형 구성이 PrefabWorld와 다름
+// InvalidArgument, 같은 instanceGuid로 이미 spawn함·같은 instanceGuid의 추적 인스턴스가 살아 있음
+// AlreadyExists, World 종료 이후 ShuttingDown, Game 스레드 밖 WrongThread, 본문 해석·Commit의 오류,
+// 원형 안 SoftEntityId 다시 매기기의 오류, Transform 합성이 shear Unsupported·PrefabTransformShear,
+// 원형 경로 표에 항등이 아닌 중첩 transform이 있음 Unsupported와 Error 로그(PF6d 앵커 전 —
+// Docs/Design/Prefab 15.21절), 편입의 오류(Level·owner· attachParent
+// StaleHandle·Destroyed·InvalidArgument), 인스턴스 hook 구간 실패 InvalidArgument(원인은 hook
+// 로그), 할당 실패.
 ROCKS_PREFAB_API Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs,
                                                        const AssetLease& lease,
                                                        const SpawnPrefabParams& params,
@@ -293,8 +293,8 @@ ROCKS_PREFAB_API Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs,
 //   if (archetype) { const ContentHash revision = archetype.Value()->ResolvedRevision(); }
 //
 // 오류(failure 진단): 편집기 형태(AssetManager 없음) Unsupported, 대표 에셋이 PrefabAsset 아님
-// TypeMismatch, lease 회수·다른 AssetManager StaleHandle, 원형 조회의 오류(GetPrefabArchetype — 그
-// 진단), 원형 구성이 PrefabWorld와 다름 InvalidArgument.
+// TypeMismatch, lease 회수·다른 AssetManager StaleHandle, 원형 조회의 오류(GetPrefabArchetypeById —
+// 그 진단), 원형 구성이 PrefabWorld와 다름 InvalidArgument.
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 GetLeasedPrefabArchetype(PrefabWorld& prefabs, const AssetLease& lease,
                          AssetDiagnostic* failure = nullptr) noexcept;

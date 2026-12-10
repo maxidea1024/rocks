@@ -77,39 +77,25 @@ Result<void> WithEditor(AssetId asset, PrefabResolveSources::Visit visit, void* 
     return visit(*ownerPointer.Value(), *assetPointer.Value(), context);
 }
 
-// 배치 원형 visit의 문맥이다.
-struct ArchetypeVisit {
-    const PrefabEditorArchetypes* source = nullptr;
-    AssetId asset{};
-    AssetDiagnostic* failure = nullptr;
-    SharedPtr<const PrefabArchetype> archetype;
-};
-
-Result<void> VisitArchetype(const Package& package, const PrefabAsset& asset,
-                            void* context) noexcept {
-    ArchetypeVisit& visit = *static_cast<ArchetypeVisit*>(context);
-    auto archetype = GetPrefabArchetype(*visit.source->cache, *visit.source->allocator,
-                                        *visit.source->types, ClassDefaultsConfiguration::Editor,
-                                        package, asset, visit.asset, visit.failure);
-    if (!archetype) {
-        return Result<void>::Failure(archetype.Error());
-    }
-
-    visit.archetype = Move(archetype.Value());
-    return Result<void>::Success();
-}
-
-// 편집기 형태는 lease가 없다(연 패키지 수명은 EditorPackageSet이 갖는다).
+// 편집기 형태는 lease가 없다(연 패키지 수명은 EditorPackageSet이 갖는다). 원형은 조회 길
+// GetPrefabArchetypeById로 구한다(구성 칸 있는 prefab은 걷고 펼친다 — 15.26절).
 Result<PrefabPlacementSource> Resolve(AssetId asset, AssetDiagnostic* failure,
                                       void* user) noexcept {
-    ArchetypeVisit visit{static_cast<const PrefabEditorArchetypes*>(user), asset, failure, {}};
-    if (auto visited = WithEditor(asset, &VisitArchetype, &visit, failure, user); !visited) {
-        return Result<PrefabPlacementSource>::Failure(visited.Error());
+    auto* source = static_cast<PrefabEditorArchetypes*>(user);
+    if (!Complete(source)) {
+        return Result<PrefabPlacementSource>::Failure(ErrorCode::InvalidArgument);
     }
 
-    PrefabPlacementSource source;
-    source.archetype = Move(visit.archetype);
-    return Result<PrefabPlacementSource>::Success(Move(source));
+    auto archetype = GetPrefabArchetypeById(*source->cache, MakeEditorPrefabResolveSources(*source),
+                                            *source->allocator, *source->types,
+                                            ClassDefaultsConfiguration::Editor, asset, failure);
+    if (!archetype) {
+        return Result<PrefabPlacementSource>::Failure(archetype.Error());
+    }
+
+    PrefabPlacementSource placement;
+    placement.archetype = Move(archetype.Value());
+    return Result<PrefabPlacementSource>::Success(Move(placement));
 }
 
 } // namespace prefab_editor_archetypes
