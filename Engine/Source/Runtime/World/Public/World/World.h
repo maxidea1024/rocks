@@ -574,6 +574,14 @@ public:
         return inFixedSteps_;
     }
 
+    // 이번 Tick의 Physics 고정 스텝 루프가 끝났는지다(루프 끝부터 Tick 끝까지 참, Tick 밖은
+    // 거짓). 미룬 kinematic 갱신이 이번 프레임에 더 반영되지 않는 구간이라, skeletal이 부모에서
+    // 전해진 이동을 미루지 않고 바로 갱신할 때 본다(PhysicsModule 9.9.6절 — UE
+    // PropagateFromParent deferral 조건).
+    bool FramePhysicsDone() const noexcept {
+        return framePhysicsDone_;
+    }
+
     // 물리 장면 접점을 꽂거나(scene) 뗀다(nullptr). PhysicsWorldSubsystem만 부른다. World가
     // Initialized(Subsystem 초기화 중과 BeginPlay 전)·TearingDown(정리 중)일 때만 받고 다른 상태는
     // InvalidArgument, 이미 다른 장면이 꽂혀 있으면 AlreadyExists다(먼저 뗀다). 떼기는 body가 남아
@@ -2096,6 +2104,9 @@ private:
                                ObjectHandle newParent) noexcept;
     Result<void> RunEngineStage(EngineStage stage, TickPhase phase,
                                 const TickPhaseFrame& frame) noexcept;
+    // 물리 장면의 미룬 kinematic 갱신을 꺼내 컴포넌트마다 반영시킨다(UE StartFrame의
+    // UpdateKinematicsOnDeferredSkelMeshes — PhysicsModule 9.9.6절).
+    void FlushDeferredKinematicUpdates() noexcept;
     static void CloseOuterSubsystems(World& world) noexcept;
     // Spawn 인자 Transform을 root에 쓴다(FinishSpawning — UE MultiplyWithRoot).
     Result<void> ApplySpawnTransform(ObjectHandle actor) noexcept;
@@ -2231,6 +2242,8 @@ private:
     RenderLightScene* renderLightScene_ = nullptr;
     // Physics 단계의 고정 스텝 루프 안이다(InFixedSteps).
     bool inFixedSteps_ = false;
+    // 이번 Tick의 Physics 고정 스텝 루프가 끝났다(FramePhysicsDone).
+    bool framePhysicsDone_ = false;
     cvar::CVarScopeId cvarScope_{};
     CollisionProfileTable collisionProfiles_;
     StepPlan lastStep_;

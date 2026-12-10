@@ -101,6 +101,60 @@ Result<void> JoltPhysicsScene::SetEndPhysicsCallback(ObjectHandle component,
     return enabled ? endPhysics_.TryPushBack(component) : Result<void>::Success();
 }
 
+Result<void> JoltPhysicsScene::MarkDeferredKinematicUpdate(ObjectHandle component,
+                                                           TeleportMode teleport,
+                                                           bool needsSkinning) noexcept {
+    if (component.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 표시 순서를 지킨다(결정적 — 9.9.6절). 수는 미룬 skeletal 컴포넌트 수라 선형 탐색이다.
+    for (DeferredKinematicUpdate& update : deferredKinematics_) {
+        if (update.component == component) {
+            // UE MarkForPreSimKinematicUpdate: None만 TeleportPhysics로 올린다(ResetPhysics는
+            // 올리지 않고, 먼저 표시한 ResetPhysics는 그대로다).
+            if (update.teleport == TeleportMode::None &&
+                teleport == TeleportMode::TeleportPhysics) {
+                update.teleport = TeleportMode::TeleportPhysics;
+            }
+
+            update.needsSkinning = update.needsSkinning || needsSkinning;
+            return Result<void>::Success();
+        }
+    }
+
+    return deferredKinematics_.TryPushBack(
+        DeferredKinematicUpdate{component, teleport, needsSkinning});
+}
+
+void JoltPhysicsScene::ClearDeferredKinematicUpdate(ObjectHandle component) noexcept {
+    for (usize at = 0; at < deferredKinematics_.Size(); ++at) {
+        if (deferredKinematics_[at].component == component) {
+            (void)deferredKinematics_.TryRemoveAt(at);
+            return;
+        }
+    }
+}
+
+bool JoltPhysicsScene::HasDeferredKinematicUpdate(ObjectHandle component) const noexcept {
+    for (const DeferredKinematicUpdate& update : deferredKinematics_) {
+        if (update.component == component) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Span<const DeferredKinematicUpdate> JoltPhysicsScene::TakeDeferredKinematicUpdates() noexcept {
+    // 두 버퍼를 바꿔 쥐어 표시 쪽이 지난 용량을 다시 쓴다.
+    Array<DeferredKinematicUpdate> previous = Move(takenKinematics_);
+    takenKinematics_ = Move(deferredKinematics_);
+    deferredKinematics_ = Move(previous);
+    deferredKinematics_.Clear();
+    return takenKinematics_.View();
+}
+
 void JoltPhysicsScene::SetBodyAwake(PhysicsBodyHandle handle, bool awake) noexcept {
     AssertNotStepping();
     if (FindSlot(handle) == nullptr) {

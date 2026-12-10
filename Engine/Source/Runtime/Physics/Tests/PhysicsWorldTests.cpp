@@ -297,6 +297,22 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
         void SetFixedStepLoop(bool) noexcept override {
         }
 
+        Result<void> MarkDeferredKinematicUpdate(ObjectHandle, TeleportMode,
+                                                 bool) noexcept override {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        void ClearDeferredKinematicUpdate(ObjectHandle) noexcept override {
+        }
+
+        bool HasDeferredKinematicUpdate(ObjectHandle) const noexcept override {
+            return false;
+        }
+
+        Span<const DeferredKinematicUpdate> TakeDeferredKinematicUpdates() noexcept override {
+            return {};
+        }
+
         Result<void> SetEndPhysicsCallback(ObjectHandle, bool) noexcept override {
             return Result<void>::Success();
         }
