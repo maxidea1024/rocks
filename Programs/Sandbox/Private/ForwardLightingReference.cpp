@@ -38,7 +38,6 @@ constexpr double HsvBranchlessEpsilon = 1.0e-10;
 // SubsurfaceMaxDualSpecularRoughness — UE GetSubsurfaceProfileDualSpecular).
 constexpr double SubsurfaceDualSpecularOpacityThreshold = 0.1;
 constexpr double SubsurfaceDualSpecularFadeScale = 10.0;
-constexpr double SubsurfaceDualSpecularMinRoughness = 0.02;
 constexpr double SubsurfaceMaxDualSpecularRoughness = 2.0;
 
 double Saturate(double value) noexcept {
@@ -422,9 +421,9 @@ Terms ClothTerms(const ReferenceSurface& surface, const Shading& shading, const 
     return terms;
 }
 
-// UE Diffuse_Burley(재정규화 없음)다.
-Vec3d DiffuseBurley(const Vec3d& diffuseColor, double roughness, double NoV, double NoL,
-                    double VoH) noexcept {
+// UE Diffuse_Burley(재정규화 없는 Burley 2012 원식 — Lagarde 재정규화 식과 다르다)다.
+Vec3d DiffuseBurley2012(const Vec3d& diffuseColor, double roughness, double NoV, double NoL,
+                        double VoH) noexcept {
     const double fd90 = 0.5 + 2.0 * VoH * VoH * roughness;
     const double fdV = 1.0 + (fd90 - 1.0) * Pow5(1.0 - NoV);
     const double fdL = 1.0 + (fd90 - 1.0) * Pow5(1.0 - NoL);
@@ -453,7 +452,7 @@ Terms SubsurfaceProfileTerms(const ReferenceSurface& surface, const Shading& sha
         const double scale1 = Lerp(1.0, data.y * SubsurfaceMaxDualSpecularRoughness, fade);
         mix = data.z;
         roughness0 =
-            math::Max(Saturate(shading.roughness * scale0), SubsurfaceDualSpecularMinRoughness);
+            math::Max(Saturate(shading.roughness * scale0), ReferenceSubsurfaceMinDualRoughness);
         roughness1 = Saturate(shading.roughness * scale1);
     }
 
@@ -468,9 +467,9 @@ Terms SubsurfaceProfileTerms(const ReferenceSurface& surface, const Shading& sha
                                      DistributionGgx(lobe1A2, context.NoH) * lobe1Energy, mix);
     const double visibility = VisibilitySmithJointApprox(averageA2, context.NoV, area.NoL);
     const double weight = area.falloff * area.NoL;
-    terms.diffuse =
-        DiffuseBurley(shading.diffuseColor, shading.roughness, context.NoV, area.NoL, context.VoH) *
-        weight;
+    terms.diffuse = DiffuseBurley2012(shading.diffuseColor, shading.roughness, context.NoV,
+                                      area.NoL, context.VoH) *
+                    weight;
     terms.specular = FresnelSchlick(shading.f0, context.VoH) * (distribution * visibility * weight);
     return terms;
 }
