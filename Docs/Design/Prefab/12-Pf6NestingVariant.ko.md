@@ -364,7 +364,27 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 - **경로를 가진 원형의 추가 중첩**(권장 1): `PrefabResolve_AddedNestedLayerWithInnerPath` — 주소 `[N, G, M]`, Entity `Derive(N, Derive(G, Derive(M, g)))`, 그 안 값 항목, `[G, 없는 노드]` 고아 항목은 묶음 주 층 접두 경로로 귀속.
 - **작은 빈틈**(권장 2): Cooked 고아 실패의 `failure.code`. G 층을 거친 frame 겹침 양성 경우는 본문 Actor Entity를 `Derive(G, x)`로 저장할 길이 복사·붙여넣기(PF7) 뿐이라 그때 시험한다.
 
-### 15.24 개정 기록
+### 15.24 PF6c2b2 상세(개정 16)
+
+`crossReferences` 행을 펼치기에 넣고 15.22절의 `Unsupported` 거부를 지운다. 15.16·15.17절의 행 규칙을 쓰기 API(2026-12-10 Core `PropertyPath.h`·`PathTarget.h`·`PreparedReferences.h`)에 맞춰 고친다. 앞 절과 다르면 이 절이 맞다.
+
+- **입력 계약**(어기면 `InvalidArgument`와 Error 로그 — 손으로 만든 입력): variant 입력(`base` 있음)에 행이 있음, 본문 층 없이 행이 있음, referrer ≥ 본문 노드 수, 경로 단계 0개·`MaxPropertyPathSteps` 초과·정규형 아님(indexed가 아닌데 index ≠ 0), 대상 경로 0개·`MaxPrefabNestingDepth` 초과. 본문 층은 삭제가 없어 referrer 번호가 곧 staged 노드 번호이고 펼친 노드 번호다(본문 층이 맨 앞).
+- **대상 찾기**: 펼친 노드 표(주소 Entity → 펼친 노드 번호 — `CollectOutput`이 만든 주소 Entity로 만든다)에서 `DerivePrefabAddressEntity(target.instancePath, target.node)`를 찾는다. 같은 주소 Entity가 둘이면 계약 위반 `InvalidArgument`다. 중첩 집합의 추가 노드(`[N]` + 추가 NodeGuid)·추가 중첩 층 노드(`[N, G, ...]`)도 같은 표에서 찾는다.
+- **분류**(`ResolvePathFields` — referrer의 staged 시작 위치): 중간 단계는 struct 필드(index 없음)나 원소가 struct인 Array의 원소(index 있음)만 된다. 끝은 셋이다.
+  - 강한 단일: `ObjectReference`, index 없음(최상위·struct 멤버·struct 배열 원소의 멤버). staged `PathWrite`(트랜잭션 staged 간선)로 쓴다.
+  - 강한 배열 원소: 원소가 `ObjectReference`인 Array(ObjectRefArray), index 있음. 이웃한 행이 같은 referrer·같은 컨테이너(마지막 단계 index만 다름)면 `PreparedReferences` 하나로 모아 `PathWrite(PathTarget::Staged(...).WithReferences(stage))`로 쓴 뒤 `PreparePublish`·`Publish()`(트랜잭션 `AssignReferences`)로 한 번에 바꾼다.
+  - weak: `WeakObjectReference`(index 없음)나 원소가 `WeakObjectReference`인 Array의 원소(index 있음). staged weak 대상은 게시된 객체만 되므로 Commit·`FinishWorldBodyCommit` 뒤, 노드 집합 검사 전에 `PathRestoreWeakReference`로 쓴다.
+- **진단**(새 항목 종류 `PrefabOverrideEntryKind::CrossReference`, entry = 행 번호, node = referrer NodeGuid, path = referrer의 펼친 경로 — 본문 층이라 0): 대상이 펼침에 없으면 그 자리는 null 그대로이고 `PrefabReferenceToRemovedNode`(Cooked도 진단만). 경로 필드가 없으면(`ResolvePathFields` `NotFound` — 클래스가 바뀜) `PrefabOverrideOrphaned`, 모양이 다르거나(`TypeMismatch`) 끝이 위 셋이 아니면(Map 값·Set·Optional·InstancedStruct 안·정적 배열·참조가 아닌 값) `PrefabOverrideTypeMismatch`, 대상 타입이 자리 기대 타입과 다르면(쓰기의 `TypeMismatch`) null 그대로와 `PrefabOverrideTypeMismatch`다. Cooked는 고아·타입 진단을 override 항목처럼 해석 실패 `InvalidArgument`로 바꾼다(13.6.4절 — `failure.code`가 그 코드). 15.16절의 "참조 자리가 아니면 `CorruptData`"는 이 진단으로 바꾼다(클래스 변경은 손상이 아니다). 배열 index가 길이를 넘으면(본문과 행이 어긋남) `CorruptData`와 Error 로그, 그 밖의 쓰기 오류는 그 오류와 Error 로그다.
+- **Required**: 행은 따로 막지 않는다. 대상이 있으면 쓰고, 없어서 Required가 비면 끝 인코딩이 해석 실패로 낸다(15.11절 — 저장이 Required 자리 행을 거부하므로 정상 자료에서는 생기지 않는다).
+- **fixture**: `WorldTestFixtures/PrefabFixture.h`에 `PrefabLinkActor`(Actor — `ObjectRef<Actor> strong`, `ObjectRef<SaveActor> typed`, `ObjectRefArray<Actor> crew`, `WeakObjectRef<Object> weak`, `Array<WeakObjectRef<Object>> weakList`, `int32 plain`)를 둔다.
+- **시험**:
+  - `PrefabNesting_CrossReferencesFilled`: 강한 단일·ObjectRefArray 원소 둘(한 묶음)·weak 단일·weak 배열 원소가 중첩 노드, 중첩 집합의 추가 Actor, 추가 중첩 층 노드를 가리킴. 펼친 원형을 spawn한 값이 그 노드의 spawn handle이다.
+  - `PrefabNesting_CrossReferenceIssues`: 지운 대상(null·진단·Cooked 진단만), 없는 필드(고아), 참조가 아닌 끝·대상 타입 다름(타입 진단), Cooked 고아·타입 실패 `failure.code`, 입력 계약(variant 행·referrer 범위), 배열 index 범위 `CorruptData`.
+  - `PrefabResolve_ExpansionContractAndLaterStage`의 crossReferences 거부 단언을 지운다.
+
+### 15.25 개정 기록
+
+- 개정 16(2026-12-10): PF6c2b2 상세(15.24절).
 
 - 개정 15(2026-12-10): PF6c2b1 리뷰 반영(15.23절).
 
