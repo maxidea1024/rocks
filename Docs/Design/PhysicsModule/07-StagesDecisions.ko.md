@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 76(2026-12-11): 채널 overlap 응답 정정(9.9.2절 — `ComponentOverlapAllByChannel` 질의 응답은 자기 컴포넌트 응답 묶음, UE 5.8 `BodyInstance->GetResponseToChannels()` — 그 전 모든 채널 Block 기본값, 엔진 런타임 35장 물리 볼륨 고르기 문구도 정정).
 - 개정 75(2026-12-11): PH9e3 리뷰 반영(9.9.2절 — sweep hit `location`·`traceStart`·`traceEnd`는 질의 궤적 기준, body마다 겹침 버퍼 비움, 루트 body 조건이 같은 이유, 합친 순서, 시험 보강).
 - 개정 74(2026-12-10): PH9e3 설계·완료(9.9.2절 — UE 5.8 skeletal 컴포넌트 sweep·overlap·채널 overlap 확인, `QueryBodies` 가상, 모든 질의가 body 실제 형상 자리를 씀, 결과 합치기 규칙, 9.8절 차이 셋).
 - 개정 73(2026-12-10): PH9e2c 리뷰 반영(9.9.1절 — 컴포넌트 이동 teleport 값을 그대로 넘김(`ResetPhysics`도 순간이동, UE per-poly 갈래), 동적 body 속도 유지 기록, Warning `PerPolySkinningFailed`·다시 만들 때 다시 알림, 비용 기록, 시험 보강).

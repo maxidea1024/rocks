@@ -550,14 +550,16 @@ Result<bool> ComponentOverlapAllByChannel(World& world, ObjectHandle component,
         return Result<bool>::Success(false);
     }
 
-    // UE ComponentOverlapMultiByChannel: 채널은 인자, 응답은 기본(모두 Block)이다.
+    // UE ComponentOverlapMultiByChannel: 채널은 인자, 응답은 자기 응답 묶음이다(body 경로
+    // BodyInstance::GetResponseToChannels, 일반 경로 GetCollisionResponseToChannels — 둘 다
+    // 컴포넌트 해석 값).
+    const QueryFilter filter = QueryFilter::ByChannel(channel, query.filter.responses);
     if (query.perBody) {
-        return OverlapPerBody(*scene, query, position, rotation, QueryFilter::ByChannel(channel),
-                              params, overlaps);
+        return OverlapPerBody(*scene, query, position, rotation, filter, params, overlaps);
     }
 
-    auto overlapped = scene->OverlapBody(query.body, query.part, position, rotation,
-                                         QueryFilter::ByChannel(channel), params, overlaps);
+    auto overlapped =
+        scene->OverlapBody(query.body, query.part, position, rotation, filter, params, overlaps);
     if (!overlapped) {
         overlaps.Clear();
         return overlapped;

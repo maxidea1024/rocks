@@ -1399,8 +1399,7 @@ void PrimitiveComponent::UpdatePhysicsVolume(bool notify) noexcept {
     }
 
     if (anyPotentialOverlap && resolved) {
-        // UE ComponentOverlapMultiByChannel(채널 = 자기 object type, 응답 기본 — 자기 응답 묶음은
-        // 보지 않는다).
+        // UE ComponentOverlapMultiByChannel(채널 = 자기 object type, 응답 = 자기 응답 묶음).
         const ObjectHandle owner = GetOwner();
         QueryParams params;
         params.ignoreBlocks = true;

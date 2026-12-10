@@ -344,4 +344,43 @@ TEST(SkeletalQuery_OwnBodiesExcluded) {
     CHECK(hits.IsEmpty());
 }
 
+// 9.9.2절 개정 76: 채널 overlap의 질의 응답은 자기 응답 묶음이다(UE 5.8
+// ComponentOverlapMultiByChannel — BodyInstance::GetResponseToChannels). 자기가 상대 object
+// type(PhysicsBody)을 Ignore하면 skeletal (body별)·상자(body 하나) 모두 찾지 않는다.
+TEST(SkeletalQuery_OverlapByChannelUsesOwnResponses) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnQueryRagdoll(rig);
+    const ObjectHandle box = SpawnObstacle(rig, Vec3d(HandX, 0.0, 0.0));
+    const ObjectHandle probe = SpawnObstacle(rig, Vec3d(HandX, 0.0, ObstacleHalf));
+    REQUIRE(!mesh.IsNull() && !box.IsNull() && !probe.IsNull());
+
+    World& world = *rig.fixture.world;
+    Array<OverlapResult> overlaps(rig.fixture.allocator);
+    REQUIRE(ComponentOverlapAllByChannel(world, mesh, Vec3d::Zero(), Quatd(),
+                                         CollisionChannel::PhysicsBody, {}, overlaps));
+    CHECK(overlaps.Size() == 2u);
+    REQUIRE(ComponentOverlapAllByChannel(world, probe, Vec3d(HandX, 0.0, ObstacleHalf), Quatd(),
+                                         CollisionChannel::PhysicsBody, {}, overlaps));
+    CHECK(overlaps.Size() == 2u);
+
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetCollisionResponseToChannel(CollisionChannel::PhysicsBody,
+                                                      CollisionResponse::Ignore));
+    });
+    (void)world.With<BoxComponent>(probe, [](BoxComponent& component) noexcept {
+        CHECK(component.SetCollisionResponseToChannel(CollisionChannel::PhysicsBody,
+                                                      CollisionResponse::Ignore));
+    });
+    auto found = ComponentOverlapAllByChannel(world, mesh, Vec3d::Zero(), Quatd(),
+                                              CollisionChannel::PhysicsBody, {}, overlaps);
+    REQUIRE(found);
+    CHECK(!found.Value());
+    CHECK(overlaps.IsEmpty());
+    found = ComponentOverlapAllByChannel(world, probe, Vec3d(HandX, 0.0, ObstacleHalf), Quatd(),
+                                         CollisionChannel::PhysicsBody, {}, overlaps);
+    REQUIRE(found);
+    CHECK(overlaps.IsEmpty());
+}
+
 } // namespace rocks::test::skeletal_mesh_component_query_tests_file
