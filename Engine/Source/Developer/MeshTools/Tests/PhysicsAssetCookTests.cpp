@@ -1,5 +1,8 @@
+#include "MeshCookNuggetScene.h"
+
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetNugget/NuggetScc.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageLoad.h>
@@ -31,8 +34,10 @@
 // physics asset 쿠킹 처리기 시험이다(Docs/Design/PhysicsModule 9.9.3절 PH9e4): body 순·convex 순
 // 쿠킹 hull과 빈 ref·거부 경고 위치, 무효 transform 경고, 장치 없는 프로파일, 프로젝트 margin·형식
 // cookKey(정적 메시와 같은 키), 점 bulk 손상·대상 타입 실패, 에디터 객체 되돌리기, 설정 문맥 전달과
-// 처리기 등록.
+// 처리기 등록, 너겟 캐시(PH9e4b — 적중·verify·손상 적중·키 입력).
 namespace rocks::test::physics_asset_cook_tests_file {
+
+using mesh_cook_nugget_test::NuggetScene;
 
 namespace {
 
@@ -243,7 +248,9 @@ struct PhysicsCookScene {
         });
     }
 
-    Result<void> Cook(const PhysicsAssetCookProcessor& processor, CookOut& out) noexcept {
+    // nuggets가 있으면 너겟 캐시를 쓰고, verify면 적중도 다시 굽는다.
+    Result<void> Cook(const PhysicsAssetCookProcessor& processor, CookOut& out,
+                      NuggetCache* nuggets = nullptr, bool verify = false) noexcept {
         entry.id = asset;
         CookContext context;
         context.allocator = &allocator;
@@ -257,6 +264,8 @@ struct PhysicsCookScene {
         context.sink = &out.sink;
         context.failure = &out.failure;
         context.warnings = &out.warnings;
+        context.nuggets = nuggets;
+        context.verifyNuggets = verify;
         return processor.Cook(context);
     }
 
@@ -334,6 +343,26 @@ struct PhysicsCookScene {
     ObjectHandle loadedAsset{};
     bool ready = false;
 };
+
+// 너겟 값 values를 복사하되 change(차례, byte)로 고친다(손상·내용만 다른 적중 만들기).
+template <class Change>
+bool CopyValues(Allocator& allocator, const Array<NuggetValue>& values, Array<NuggetValue>& out,
+                Change&& change) noexcept {
+    for (usize index = 0; index < values.Size(); ++index) {
+        NuggetValue copy(allocator);
+        copy.id = values[index].id;
+        if (!copy.bytes.TryAppend(values[index].bytes.View())) {
+            return false;
+        }
+
+        change(index, copy.bytes);
+        if (!out.TryPushBack(Move(copy))) {
+            return false;
+        }
+    }
+
+    return true;
+}
 
 // 같은 점·설정으로 쿠킹 API가 만든 hull과 ref의 byte·해시가 같은지다.
 bool MatchesHull(const Package& package, const BulkDataRef& ref, Span<const Vec3d> points,
@@ -554,6 +583,185 @@ TEST(PhysicsAssetCook_Failures) {
     CHECK(many.failure.code == AssetDiagnosticCode::InvalidSource);
     CHECK(many.failure.detail == PhysicsAssetMaxBodies + 1u);
     CHECK(many.sink.Bytes().IsEmpty());
+}
+
+// 9.9.3절 PH9e4b: 미적중 → Put → 적중(굽지 않음, 같은 패키지 byte·같은 경고) → verify(다시 굽고
+// 일치). 손상 적중(머리만, hull 크기가 머리와 다름)은 Reject하고 다시 굽는다. 내용만 다른 적중은
+// 보통 쿠킹이 받고(hull byte를 보지 않는다) verify가 NuggetMismatch로 실패한다.
+TEST(PhysicsAssetCook_Nuggets) {
+    Vec3d cube[8];
+    Corners(CubeHalf, cube);
+    PhysicsCookScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.allocator, "physics-asset-cook-nuggets");
+    REQUIRE(nuggets.ready);
+    REQUIRE(scene.Make(20));
+    REQUIRE(FillThreeBodies(scene, cube));
+    PhysicsAssetCookProcessor processor;
+    NuggetCache* cache = nuggets.cache.Get();
+    CookOut first(scene.allocator);
+    REQUIRE(scene.Cook(processor, first, cache));
+    CHECK(processor.Builds() == 3);
+    const ContentHash key = processor.LastNuggetKey();
+
+    CookOut second(scene.allocator);
+    REQUIRE(scene.Cook(processor, second, cache));
+    CHECK(processor.Builds() == 3);
+    CHECK(Same(first.sink.Bytes(), second.sink.Bytes()));
+    CHECK(CountWarnings(second, AssetDiagnosticCode::InvalidSource) == 1);
+    CHECK(WarningSetting(second, AssetDiagnosticCode::InvalidSource) ==
+          PhysicsAssetCookSetting(2, 1));
+    CHECK(scene.Untouched());
+
+    CookOut verify(scene.allocator);
+    REQUIRE(scene.Cook(processor, verify, cache, true));
+    CHECK(processor.Builds() == 6);
+    CHECK(Same(first.sink.Bytes(), verify.sink.Bytes()));
+
+    // 저장된 값: 머리와 0이 아닌 hull 둘(거부된 hull은 값이 없다).
+    NuggetCacheGetResult stored = cache->GetSccMember(NuggetBucketPhysics, key, scene.asset);
+    REQUIRE(stored.status == NuggetStatus::Hit && stored.values.Size() == 3u);
+    Array<NuggetValue> original(scene.allocator);
+    REQUIRE(
+        CopyValues(scene.allocator, stored.values, original, [](usize, Array<uint8>&) noexcept {}));
+
+    // 손상 적중 하나: 머리만.
+    Array<NuggetValue> headOnly(scene.allocator);
+    REQUIRE(CopyValues(scene.allocator, original, headOnly, [](usize, Array<uint8>&) noexcept {}));
+    REQUIRE(headOnly.TryRemoveAt(1, headOnly.Size() - 1));
+
+    REQUIRE(nuggets.Replace(key, scene.asset, headOnly, NuggetBucketPhysics));
+    cache = nuggets.cache.Get();
+    CookOut rebuilt(scene.allocator);
+    REQUIRE(scene.Cook(processor, rebuilt, cache));
+    CHECK(processor.Builds() == 9);
+    CHECK(Same(first.sink.Bytes(), rebuilt.sink.Bytes()));
+
+    // 손상 적중 둘: 둘째 hull 값이 머리 크기보다 짧다.
+    Array<NuggetValue> shortened(scene.allocator);
+    REQUIRE(CopyValues(scene.allocator, original, shortened,
+                       [](usize index, Array<uint8>& bytes) noexcept {
+                           if (index == 2) {
+                               // 축소는 실패하지 않는다.
+                               (void)bytes.TryResize(bytes.Size() - 1);
+                           }
+                       }));
+    REQUIRE(nuggets.Replace(key, scene.asset, shortened, NuggetBucketPhysics));
+    cache = nuggets.cache.Get();
+    CookOut resized(scene.allocator);
+    REQUIRE(scene.Cook(processor, resized, cache));
+    CHECK(processor.Builds() == 12);
+    CHECK(Same(first.sink.Bytes(), resized.sink.Bytes()));
+
+    // 내용만 다른 적중: 첫 hull byte 하나를 바꾼다. 보통 쿠킹은 받아 그 byte로 쓰고, verify는
+    // NuggetMismatch로 실패한다(에디터 객체는 되돌린 그대로).
+    Array<NuggetValue> flipped(scene.allocator);
+    REQUIRE(CopyValues(scene.allocator, original, flipped,
+                       [](usize index, Array<uint8>& bytes) noexcept {
+                           if (index == 1) {
+                               const usize last = bytes.Size() - 1;
+                               bytes[last] = static_cast<uint8>(bytes[last] ^ 0xFFu);
+                           }
+                       }));
+    REQUIRE(nuggets.Replace(key, scene.asset, flipped, NuggetBucketPhysics));
+    cache = nuggets.cache.Get();
+    CookOut tampered(scene.allocator);
+    REQUIRE(scene.Cook(processor, tampered, cache));
+    CHECK(processor.Builds() == 12);
+    CHECK(!Same(first.sink.Bytes(), tampered.sink.Bytes()));
+    CookOut mismatch(scene.allocator);
+    const auto checked = scene.Cook(processor, mismatch, cache, true);
+    CHECK(!checked && checked.Error() == ErrorCode::InvalidArgument);
+    CHECK(mismatch.failure.code == AssetDiagnosticCode::NuggetMismatch);
+    CHECK(processor.Builds() == 15);
+    CHECK(mismatch.sink.Bytes().IsEmpty());
+    CHECK(scene.Untouched());
+}
+
+// 9.9.3절 PH9e4b: 지역 키 입력. 구를 더하거나 convex를 다른 body로 옮기면 적중이다(ref는 새
+// body에). margin·convex transform·점 bulk가 바뀌면 미적중이라 다시 굽는다. 무효 transform 경고는
+// 적중도 같다.
+TEST(PhysicsAssetCook_NuggetKeys) {
+    Vec3d cube[8];
+    Corners(CubeHalf, cube);
+    Vec3d larger[8];
+    Corners(CubeHalf * 2.0, larger);
+    PhysicsCookScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.allocator, "physics-asset-cook-keys");
+    REQUIRE(nuggets.ready);
+    REQUIRE(scene.Make(21));
+    REQUIRE(scene.AddBody("pelvis") && scene.AddBody("spine"));
+    REQUIRE(scene.AddConvex(0, Span<const Vec3d>(cube, 8), Transform::Identity()));
+    PhysicsAssetCookProcessor processor;
+    NuggetCache* cache = nuggets.cache.Get();
+    CookOut base(scene.allocator);
+    REQUIRE(scene.Cook(processor, base, cache));
+    CHECK(processor.Builds() == 1);
+    const ContentHash baseKey = processor.LastNuggetKey();
+
+    REQUIRE(scene.AddSphere(1));
+    CookOut sphere(scene.allocator);
+    REQUIRE(scene.Cook(processor, sphere, cache));
+    CHECK(processor.Builds() == 1 && processor.LastNuggetKey() == baseKey);
+
+    REQUIRE(scene.Edit([](PhysicsAsset& value) noexcept {
+        const CollisionConvex moved = value.bodies[0].geometry.convexes[0];
+        value.bodies[0].geometry.convexes.Clear();
+        return value.bodies[1].geometry.convexes.TryPushBack(moved).IsOk();
+    }));
+    CookOut moved(scene.allocator);
+    REQUIRE(scene.Cook(processor, moved, cache));
+    CHECK(processor.Builds() == 1 && processor.LastNuggetKey() == baseKey);
+    REQUIRE(scene.Load(moved.sink.Bytes()));
+    const PhysicsAsset* asset = scene.Loaded();
+    const Package* package = scene.LoadedPackage();
+    REQUIRE(asset != nullptr && package != nullptr && asset->bodies.Size() == 2u);
+    CHECK(asset->bodies[0].cookedConvexes.IsEmpty());
+    REQUIRE(asset->bodies[1].cookedConvexes.Size() == 1u);
+    const PhysicsSettings defaults;
+    CHECK(MatchesHull(*package, asset->bodies[1].cookedConvexes[0], Span<const Vec3d>(cube, 8),
+                      defaults, scene.allocator));
+
+    PhysicsAssetCookProcessor project;
+    PhysicsSettings changed;
+    changed.collisionMarginFraction = ProjectMarginFraction;
+    REQUIRE(project.SetPhysicsSettings(changed));
+    CookOut margin(scene.allocator);
+    REQUIRE(scene.Cook(project, margin, cache));
+    CHECK(project.Builds() == 1 && project.LastNuggetKey() != baseKey);
+
+    REQUIRE(scene.Edit([](PhysicsAsset& value) noexcept {
+        value.bodies[1].geometry.convexes[0].transform.translation = Vec3d(1.0, 0.0, 0.0);
+        return true;
+    }));
+    CookOut shifted(scene.allocator);
+    REQUIRE(scene.Cook(processor, shifted, cache));
+    CHECK(processor.Builds() == 2 && processor.LastNuggetKey() != baseKey);
+
+    REQUIRE(scene.Edit([](PhysicsAsset& value) noexcept {
+        value.bodies[1].geometry.convexes[0].transform.rotation = Quatd(0.0, 0.0, 0.0, 2.0);
+        return true;
+    }));
+    // 첫 번은 미적중(굽는다), 둘째는 적중이다 — 경고는 둘 다 같다.
+    for (int round = 0; round < 2; ++round) {
+        CookOut invalid(scene.allocator);
+        REQUIRE(scene.Cook(processor, invalid, cache));
+        CHECK(processor.Builds() == 3);
+        CHECK(CountWarnings(invalid, AssetDiagnosticCode::InvalidSetting) == 1);
+        CHECK(WarningSetting(invalid, AssetDiagnosticCode::InvalidSetting) ==
+              PhysicsAssetCookSetting(1, 0));
+    }
+
+    // 점 bulk만 다른 convex(단위 transform — 옮긴 base convex와 transform이 같다)는 미적중이다.
+    REQUIRE(scene.Edit([](PhysicsAsset& value) noexcept {
+        value.bodies[1].geometry.convexes.Clear();
+        return true;
+    }));
+    REQUIRE(scene.AddConvex(1, Span<const Vec3d>(larger, 8), Transform::Identity()));
+    CookOut points(scene.allocator);
+    REQUIRE(scene.Cook(processor, points, cache));
+    CHECK(processor.Builds() == 4 && processor.LastNuggetKey() != baseKey);
 }
 
 // 9.9.3절 PH9e4 제품 등록: 설정 문맥이 null이면 InvalidArgument, PhysicsSettings가 없는 문맥이면
