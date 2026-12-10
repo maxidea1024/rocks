@@ -415,8 +415,8 @@ CommandResult EditCommands::CancelTransaction(const CommandHeader& header) noexc
 
 CommandResult EditCommands::SetProperty(const CommandHeader& header,
                                         Span<const ObjectHandle> targets, PropertyPath path,
-                                        const FieldValue& value,
-                                        Array<FieldValue>* conflictValues) noexcept {
+                                        const FieldValue& value, Array<FieldValue>* conflictValues,
+                                        StringView title) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
     if (!CheckDocument(documents_, header, true, document, result)) {
@@ -469,7 +469,7 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
         return result;
     }
 
-    auto begun = history.Begin(SetPropertyTitle);
+    auto begun = history.Begin(title.IsEmpty() ? SetPropertyTitle : title);
     if (!begun) {
         Fail(result, begun.Error());
         result.revision = document->Revision();
@@ -687,8 +687,8 @@ void EditCommands::RemoveDrag(const Drag* drag) noexcept {
 }
 
 CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
-                                             Span<const ObjectHandle> targets,
-                                             PropertyPath path) noexcept {
+                                             Span<const ObjectHandle> targets, PropertyPath path,
+                                             StringView title) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
     if (!CheckDocument(documents_, header, true, document, result)) {
@@ -737,7 +737,7 @@ CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
     }
 
     drag.item = EditItem{drag.Path(), EditChangeKind::Interactive};
-    auto token = history.BeginToken(SetPropertyTitle);
+    auto token = history.BeginToken(title.IsEmpty() ? SetPropertyTitle : title);
     if (!token) {
         Fail(result, token.Error());
         result.revision = document->Revision();

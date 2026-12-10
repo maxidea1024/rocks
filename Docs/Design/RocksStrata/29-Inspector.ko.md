@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 1(2026-12-11 — 설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 2(2026-12-11 — ST6b1 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -55,6 +55,8 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 7. **범위·단위.** 숫자 칸은 `EffectiveSliderRange`의 끌기 범위·`Min`·`Max`·`Step`·`SliderExponent`를 받고, `Units`가 있으면 표시 단위로 환산해 보이고 입력 식을 파싱한다(DisplayUnit). 쓰기 전 자르기는 명령이 한다(29.4.5).
 8. **사용자 정의 적용 순서.** 기준 타입부터 조상으로 올라가며 처음 찾은 클래스 배치 하나(UE도 가장 가까운 등록 하나 — 여러 등록 합치기는 후속), 그 뒤 필드마다 struct 사용자 정의(필드 타입 TypeId), 없으면 `ValueKind` 기본 공장.
 9. **패널.** Inspector 패널은 열린 레벨 문서의 선택을 따르고 레벨이 없으면 빈 문구 "No level is open"(Outliner와 같은 문구 — ShellText), 선택이 없으면 STD108 빈 문구. 잠금(UE 자물쇠 — 선택을 따르지 않음)·여러 Inspector 탭은 ST6d.
+10. **행 순서와 범주(ST6b1 구현).** 스키마 필드는 안정 ID 순이라 선언 순서는 편집 메타 `TypeEditorMeta::fieldOrder`(EditorMetadata 개정 16 — 자기 선언 필드만)로 되살린다. 클래스는 공통 조상부터 기준 타입까지 각 타입 목록을 잇고, 목록에 없는 필드는 그 뒤에 스키마 순서로 둔다. struct 멤버도 그 struct 목록을 따른다. 범주 순서는 `PrioritizeCategories` 목록 먼저, 그 뒤 첫 등장 순서다. 범주가 빈 필드는 그 필드를 선언한 타입의 표시 이름 범주에 둔다(UE `FObjectEditorUtils::GetCategoryFName`과 같다). `FlattenStruct` 멤버는 자기 범주가 있고 struct 표시 이름과 다르면 그 범주, 아니면 바깥 필드 범주에 둔다(EditorMetadata 2.2절). `DisplayAfter`는 같은 범주·같은 부모 안에서만 옮긴다. 고급은 최상위 행만 표시한다(struct 멤버의 고급은 ST6c1 보기 설정과 함께).
+11. **읽기 실패 알림(ST6b1 구현).** 다시 읽기 한 번에 읽지 못한 행을 모아 Warning 하나로 낸다 — "The Inspector could not read {Count} rows of the selection, first {Field} ({Error}); the rows are read-only". 같은 (첫 행, 오류)는 다시 알리지 않는다(행마다 내면 1만 행 선택이 로그를 덮는다). 값 칸 공장(`MakeValueElement`)은 ST6b2까지 `Unsupported`이고 컨테이너 행은 ST6b3에서 만든다.
 
 ### 29.5 시험
 
@@ -98,3 +100,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-11 | 설계: 확인한 사실(UE `SDetailsView`·`IPropertyHandle`·Transaction 제목·기본값·사용자 정의 등록·`SActorDetails`, Rocks 격자·편집 명령·경로·편집 메타·기본값·선택), STD107–STD118, 구조·세부·시험·선행 SP-RF9·한계, 단계 ST6b1–ST6e |
+| 2 | 2026-12-11 | ST6b1 구현 기록(29.4절 10·11항): 선언 순서는 기반 변경 `TypeEditorMeta::fieldOrder`(EditorMetadata 개정 16)로, 빈 범주는 선언 타입 표시 이름, `FlattenStruct` 멤버 범주, 읽기 실패 Warning 묶음, 값 칸·컨테이너 행은 ST6b2·ST6b3 |

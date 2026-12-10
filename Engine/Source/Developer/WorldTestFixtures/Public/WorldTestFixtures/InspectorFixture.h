@@ -1,0 +1,74 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/String.h>
+#include <Meta/Annotations.h>
+#include <World/Component.h>
+
+namespace rocks::world_fixture {
+
+// Inspector 행 생성 시험의 struct 멤버 fixture다(Docs/Design/RocksStrata 29.5절): 노출 멤버 둘,
+// 노출 없는 멤버, DisplayOnly 멤버, DisplayAfter로 앞당긴 멤버.
+ROCKS_STRUCT()
+struct InspectorProbeRange {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(Edit, DisplayAfter = "low") int32 step = 1;
+    ROCKS_PROPERTY(Edit) int32 low = 0;
+    ROCKS_PROPERTY(Edit) int32 high = 10;
+    ROCKS_PROPERTY() int32 internal = 0;
+    ROCKS_PROPERTY(DisplayOnly) float ratio = 0.5f;
+};
+
+// FlattenStruct 시험 struct다(멤버가 바깥 마디 없이 범주에 놓인다).
+ROCKS_STRUCT()
+struct InspectorProbeTint {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(Edit) float red = 1.0f;
+    ROCKS_PROPERTY(Edit) float green = 1.0f;
+};
+
+// Inspector 행 생성 fixture다(29.5절): 범주·묶음(Behavior|Limits)·PrioritizeCategories(Behavior가
+// 먼저)·HideCategories(Internal)·고급·DisplayOnly·setter 없는 ReadOnly·DisplayAfter·struct
+// 펼침·FlattenStruct·범주 없는 필드(타입 표시 이름 범주)·노출 없는 필드·컨테이너(ST6b3 전에는 행
+// 없음). 파생 시험을 위해 final이 아니다(InspectorProbeChildComponent).
+ROCKS_CLASS(PrioritizeCategories = "Behavior", HideCategories = "Internal")
+class InspectorProbeComponent : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit InspectorProbeComponent(Allocator& allocator) noexcept
+        : Component(allocator), note(allocator), values(allocator) {
+    }
+
+    ROCKS_PROPERTY(Edit, Category = "Rendering") float brightness = 1.0f;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Rendering") int32 drawCount = 0;
+    ROCKS_PROPERTY(Edit, Category = "Rendering", FlattenStruct) InspectorProbeTint tint;
+    ROCKS_PROPERTY(Edit, Category = "Behavior", DisplayAfter = "speed") int32 acceleration = 2;
+    ROCKS_PROPERTY(Edit, Category = "Behavior") int32 speed = 3;
+    ROCKS_PROPERTY(Edit, Category = "Behavior", Advanced) bool verbose = false;
+    ROCKS_PROPERTY(ReadOnly, Edit, Category = "Behavior") int32 fixedLimit = 4;
+    ROCKS_PROPERTY(Edit, Category = "Behavior|Limits") InspectorProbeRange range;
+    ROCKS_PROPERTY(Edit, Category = "Internal") int32 secret = 0;
+    ROCKS_PROPERTY(Edit) String note;
+    ROCKS_PROPERTY(Edit) Name tag;
+    ROCKS_PROPERTY(Edit, Category = "Behavior") Array<int32> values;
+    ROCKS_PROPERTY() int32 notShown = 0;
+};
+
+// 파생 대상 fixture다(부모·자식 대상의 기준 타입은 부모 — 자식 필드 extra는 보이지 않는다).
+ROCKS_CLASS()
+class InspectorProbeChildComponent final : public InspectorProbeComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit InspectorProbeChildComponent(Allocator& allocator) noexcept
+        : InspectorProbeComponent(allocator) {
+    }
+
+    ROCKS_PROPERTY(Edit, Category = "Child") int32 extra = 0;
+};
+
+} // namespace rocks::world_fixture

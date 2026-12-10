@@ -1,0 +1,79 @@
+#pragma once
+
+#include "InspectorNode.h"
+
+#include <Object/TypeLease.h>
+#include <Object/TypeRegistry.h>
+
+namespace rocks::editor {
+
+// 기준 타입 → 마디 표다(Docs/Design/RocksStrata 29장 STD111, 29.3절 InspectorBuilder — UE
+// DetailLayoutHelpers::UpdateSinglePropertyMapRecursive). 노출(Edit·DisplayOnly) 필드만 마디가 되고
+// Event·노출 없음·숨김 범주는 빠진다. 루트는 범주(첫 범주 마디)이고 범주 경로의 나머지 마디는
+// 묶음이다. 범주 순서는 타입의 PrioritizeCategories 목록 순서 다음 처음 나온 순서, 범주 안은 표시
+// 순서(기반부터 각 타입의 선언 순서 — TypeEditorMeta::fieldOrder, EditorMetadata 2.2절)와
+// DisplayAfter다. struct 필드는 펼침 마디(멤버가 자식)이고 FlattenStruct면 바깥 마디 없이 멤버를 그
+// 자리에 둔다(최상위에서는 멤버가 자기 범주에, 범주가 없거나 struct 표시 이름이면 바깥 필드 범주에
+// — EditorMetadata 2.2절). 범주가 없는 필드는 선언한 타입의 표시 이름 범주다(UE와 같다 — 범주
+// 없는 속성은 소유 클래스 이름 범주). 컨테이너(배열·정적 배열·Set·Map·Optional·InstancedStruct)는
+// ST6b3이 더한다 — 지금은 마디를 만들지 않는다. 고급(Advanced)은 범주에 놓이는 필드만 본다(struct
+// 멤버 행의 고급은 후속 — 29.7절).
+class InspectorBuilder {
+public:
+    InspectorBuilder(Allocator& allocator, TypeRegistry& types, InspectorTable& table) noexcept
+        : allocator_(allocator), types_(types), table_(table), ancestors_(allocator) {
+    }
+
+    // base(클래스 lease)로 표를 다시 짓는다. 마디가 InspectorMaxNodes에 이르면 그 뒤 마디를 만들지
+    // 않고 Truncated()가 참이다. 오류: 조상 타입 조회 오류, 할당 실패(OutOfMemory — 표는 비워진다).
+    Result<void> Build(const TypeLease& base) noexcept;
+
+    bool Truncated() const noexcept {
+        return truncated_;
+    }
+
+    // 필드를 내려가는 동안의 경로·상태다: 경로 단계와 그 도구 이름, 범주 경로, 바깥 마디에서
+    // 이어지는 DisplayOnly·ReadOnly flag, 최상위 필드의 setter 여부(있으면 ReadOnly가 편집을 막지
+    // 않는다 — 명령 6단계와 같다, PathFieldChain::topSetter).
+    struct Frame {
+        PathStep steps[MaxPropertyPathSteps];
+        StringView tools[MaxPropertyPathSteps];
+        uint32 depth = 0;
+        StringView category{};
+        bool displayOnly = false;
+        bool flagReadOnly = false;
+        bool topSetter = false;
+    };
+
+private:
+    struct Entry;
+
+    Result<void> BuildTable(const TypeLease& base) noexcept;
+    Result<void> CollectAncestors(const TypeLease& base) noexcept;
+    Result<void> ClassOrder(const TypeLease& base, Array<uint32>& order) const noexcept;
+    Result<void> CollectEntry(const FieldSchema& field, StructView fieldStruct, Frame frame,
+                              StringView category, Array<Entry>& entries) noexcept;
+    Result<void> CategoryOf(const FieldSchema& field, String& out) noexcept;
+    bool CategoryHidden(StringView category) const noexcept;
+    Result<void> AddCategoryFields(StringView top, Span<const Entry> entries) noexcept;
+    Result<uint32> FindOrAddGroups(uint32 category, StringView path) noexcept;
+    Result<void> AddField(const FieldSchema& field, StructView fieldStruct, uint32 parent,
+                          Frame& frame, bool topLevel) noexcept;
+    Result<void> FillFieldNode(uint32 index, const FieldSchema& field, const Frame& frame,
+                               bool topLevel) noexcept;
+    Result<void> AddMembers(StructView view, uint32 parent, Frame& frame) noexcept;
+    Result<uint32> AddNode(InspectorNodeKind kind, uint32 parent, uint64 seed) noexcept;
+    uint64 UniqueKey(uint64 seed) const noexcept;
+
+    Allocator& allocator_;
+    TypeRegistry& types_;
+    InspectorTable& table_;
+    // 기준 타입부터 조상으로 올라가는 lease다(표시 순서·범주 없는 필드의 선언 타입 판정).
+    Array<TypeLease> ancestors_;
+    const TypeEditorMeta* typeMeta_ = nullptr;
+    uint64 typeHash_ = 0;
+    StringView typeTool_{};
+    bool truncated_ = false;
+};
+
+} // namespace rocks::editor

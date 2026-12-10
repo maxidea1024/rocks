@@ -1,0 +1,28 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks::editor {
+
+class EditDocument;
+
+// Inspector가 한 번에 보이는 대상의 상한이다(Docs/Design/RocksStrata 29.4절 1 — 넘으면 앞 이만큼만
+// 보이고 Warning 한 번).
+inline constexpr uint32 InspectorMaxTargets = 1024;
+
+// Inspector 원본에 넘기는 대상 목록이다(Docs/Design/RocksStrata 29.4절 1 — UE
+// SDetailsView::SetObjects). document는 대상을 담은 편집 문서이고(명령 header·Registry·접근
+// 문맥을 여기서 얻는다) objects는 선택 순서의 대상 handle이다. 원본이 받을 때 복사하므로 view는
+// 부르는 동안만 유효하면 된다. 중복 handle은 처음 것만 남고, 문서가 담지 않거나 풀리지 않는
+// handle은 빠진다. document가 null이거나 남은 대상이 없으면 빈 Inspector다.
+//
+// 사용 예:
+//   const ObjectHandle selected[] = {actor};
+//   auto set = source.SetTargets({.document = &document, .objects = selected});
+struct InspectorTargets {
+    EditDocument* document = nullptr;
+    Span<const ObjectHandle> objects{};
+};
+
+} // namespace rocks::editor
