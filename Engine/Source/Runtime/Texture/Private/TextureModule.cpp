@@ -116,6 +116,25 @@ Result<void> TexturePlatformData::Validate(const TexturePlatformData& data) noex
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 거리장 메타(12.18 TP8): 거리장이면 R16F 한 mip의 2D이고 크기가 원래 크기 + 둘레 여백 둘이다.
+    // 거리장이 아니면 원래 크기 칸도 0이다.
+    const TextureDistanceFieldMeta& field = data.distanceField;
+    if (field.spread == 0) {
+        if (field.contentSizeX != 0 || field.contentSizeY != 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Result<void>::Success();
+    }
+
+    const uint64 margin = uint64{field.spread} * 2;
+    if (data.dimension != TextureDimension::Texture2D || format.Value() != PixelFormat::R16Float ||
+        data.numMips != 1 || field.contentSizeX == 0 || field.contentSizeY == 0 ||
+        uint64{data.sizeX} != field.contentSizeX + margin ||
+        uint64{data.sizeY} != field.contentSizeY + margin) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return Result<void>::Success();
 }
 

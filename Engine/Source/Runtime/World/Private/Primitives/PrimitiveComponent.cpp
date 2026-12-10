@@ -680,6 +680,14 @@ void PrimitiveComponent::DispatchWakeEvents(bool awake) noexcept {
     }
 }
 
+void PrimitiveComponent::SetSimulatePhysicsValue(bool simulate) noexcept {
+    bodySettings_.simulatePhysics = simulate;
+}
+
+TeleportMode PrimitiveComponent::CurrentMoveTeleport() noexcept {
+    return t_moveTeleport;
+}
+
 void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
     // 켤 때 부모에서 뗀다(UE FBodyInstance::SetInstanceSimulatePhysics —
     // BodyInstance.cpp:2671-2686). 떼기가 실패하면(KeepWorld를 표현할 수 없는 부모 scale) 붙은 채
@@ -1098,6 +1106,7 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
     const double minMovementSquared = sweep ? minSweepDistance * minSweepDistance : 0.0;
     if (deltaSizeSquared <= minMovementSquared) {
         if (SameMoveRotation(unit.Value(), initialRotation)) {
+            OnMoveCompleted(options.teleport);
             return Result<bool>::Success(true);
         }
 
@@ -1239,6 +1248,10 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
 
     if (outHit != nullptr && hasBlocking) {
         *outHit = blocking;
+    }
+
+    if (moved) {
+        OnMoveCompleted(options.teleport);
     }
 
     return Result<bool>::Success(moved);
