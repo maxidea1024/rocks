@@ -203,10 +203,13 @@ Result<void> Reverter::RemapEntities(RevertPlan& plan) noexcept {
             continue;
         }
 
+        // 원형 값의 SoftEntityId는 펼친 본문 frame(주소 Entity)이다 — 주소 Entity → 노드로 찾는다
+        // (15.27절, 빈 경로면 NodeGuid).
         if (nodeIndex_.IsEmpty()) {
-            const Span<const PrefabNodeInfo> info = archetype_.NodeInfo();
-            for (usize index = 0; index < info.Size(); ++index) {
-                if (auto added = nodeIndex_.InsertOrAssign(info[index].node, index); !added) {
+            const usize count = archetype_.NodeInfo().Size();
+            for (usize index = 0; index < count; ++index) {
+                const Guid entity = archetype_.NodeEntity(static_cast<uint32>(index));
+                if (auto added = nodeIndex_.InsertOrAssign(entity, index); !added) {
                     return Result<void>::Failure(added.Error());
                 }
             }
