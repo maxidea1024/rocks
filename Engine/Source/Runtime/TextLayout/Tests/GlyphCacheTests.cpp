@@ -174,6 +174,39 @@ TEST(TextLayout_AtlasPageEdgeCases) {
     }
 }
 
+// 화소 byte 수를 직접 주는 페이지(UI 거리장 R16Float는 2)다.
+TEST(TextLayout_AtlasPageExplicitBytesPerPixel) {
+    SystemAllocator allocator;
+    constexpr uint32 halfFloatBytes = 2;
+    CHECK(text::FontAtlasPage::TryCreate(allocator, SmallAtlas, SmallAtlas, uint32{0}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(text::FontAtlasPage::TryCreate(allocator, SmallAtlas, SmallAtlas,
+                                         text::MaxFontAtlasBytesPerPixel + 1)
+              .Error() == ErrorCode::InvalidArgument);
+    auto page = text::FontAtlasPage::TryCreate(allocator, SmallAtlas, SmallAtlas, halfFloatBytes);
+    if (!page) {
+        CHECK(false);
+        return;
+    }
+
+    CHECK(page.Value()->BytesPerPixel() == halfFloatBytes);
+    CHECK(page.Value()->Pixels().Size() == usize{SmallAtlas} * SmallAtlas * halfFloatBytes);
+    // 2×1 화소 = 4 byte다. 3 byte는 InvalidArgument다.
+    const uint8 pixels[4] = {11, 12, 13, 14};
+    text::AtlasRect slot;
+    CHECK(page.Value()->Add(2, 1, Span<const uint8>(pixels, 3), slot).Error() ==
+          ErrorCode::InvalidArgument);
+    auto added = page.Value()->Add(2, 1, Span<const uint8>(pixels, 4), slot);
+    CHECK(added && added.Value());
+    // 칸 안쪽(여백 1 다음)에 화소 byte가 그대로 들어간다.
+    const usize row = usize{SmallAtlas} * halfFloatBytes;
+    const usize start = (slot.y + text::FontAtlasPadding) * row +
+                        (slot.x + text::FontAtlasPadding) * halfFloatBytes;
+    const Span<const uint8> stored = page.Value()->Pixels();
+    CHECK(stored[start] == 11 && stored[start + 1] == 12 && stored[start + 2] == 13 &&
+          stored[start + 3] == 14);
+}
+
 TEST(TextLayout_GlyphCacheFindsAndRemembers) {
     SystemAllocator allocator;
     FakeFace face;
