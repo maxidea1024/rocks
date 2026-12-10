@@ -28,9 +28,12 @@
 
 // SubsurfaceProfile 표면의 opacity가 이 값 이하이면 DefaultLit로 바꾸고 D를 0으로 둔다(UE
 // SSSS_OPACITY_THRESHOLD_EPS — SubsurfaceProfileCommon.ush:32, SetGBufferForShadingModel
-// ShadingModelsMaterial.ush:61–88, Docs/Design/Renderer 32.6.5절). float 접미사는 HLSL·C++ 비교가
-// 같은 float 값이 되게 한다(머티리얼 exporter ExportProfileThreshold와 같은 값).
-#define SUBSURFACE_PROFILE_OPACITY_THRESHOLD 0.1f
+// ShadingModelsMaterial.ush:61–88, Docs/Design/Renderer 32.6.5절). 값이다(UE의
+// SUBSURFACE_PROFILE_OPACITY_THRESHOLD는 이 검사를 켜는 스위치라 이름을 따르지 않는다). float
+// 접미사는 HLSL·C++ 비교가 같은 float 값이 되게 한다. 머티리얼 exporter(MaterialCompiler
+// SurfaceExporter.cpp ExportProfileThreshold)와 렌더러 CPU 규칙(GBufferEncoding.cpp)이 이 정의를
+// 쓴다.
+#define SUBSURFACE_PROFILE_OPACITY_EPS 0.1f
 
 // SSS 투과 그림자를 받는 shading model의 비트 집합이다(UE IsSubsurfaceModel 가운데 렌더러가
 // 평가하는 모델 — DeferredShadingCommon.ush:325–333, 32.3절). 광원 그림자 표본 때 opacity로 정한

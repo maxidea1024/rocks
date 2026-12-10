@@ -30,6 +30,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "MeshSlotRenderMaterial.h"
+#include "SkinnedMeshPerPolySource.h"
 #include "SkinnedMeshSettings.h"
 
 namespace rocks {
@@ -219,6 +220,11 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
                      mesh.Id(), ErrorCodeName(read.Error()));
         out.lods.Clear();
         out.inverseBindMatrices.Clear();
+    }
+
+    // per-poly 충돌 원천(PhysicsModule 9.9.1절 — 렌더 몫을 읽은 뒤, Release에서도)이다.
+    if (auto perPoly = ReadSkinnedPerPolySource(mesh, package, out); !perPoly) {
+        return perPoly;
     }
 
     out.generation = platform::AtomicFetchAdd(&skinnedMeshSharedGenerations, uint64{1}) + 1;

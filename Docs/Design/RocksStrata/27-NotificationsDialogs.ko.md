@@ -1,6 +1,6 @@
 ## 27. 셸 알림·modal·파일 대화상자(ST5e 상세 설계)
 
-ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모듈이 셸을 거쳐 알림을 띄우게 하며, 사람이 모르고 지나가던 사용자 파일 저장 실패를 알림으로 알린다. modal 대화상자는 있는 부품을 그대로 쓰고, OS 파일 대화상자에 저장·폴더 고르기를 더한다. 상태: 개정 2(2026-12-10 — ST5e1 구현: 셸 루트 Overlay에 알림 목록, `EditorNotifications`·`EditorShell::Notifications()`·`PanelContext::notifications`, Show Log). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모듈이 셸을 거쳐 알림을 띄우게 하며, 사람이 모르고 지나가던 사용자 파일 저장 실패를 알림으로 알린다. modal 대화상자는 있는 부품을 그대로 쓰고, OS 파일 대화상자에 저장·폴더 고르기를 더한다. 상태: 개정 4(2026-12-10 — ST5e3 구현: DesktopDialogs 저장·폴더 대화상자, Windows 공용 도우미, 세부 5 인자 이름 정정). 개정 3(ST5e2 구현: `ShellFileNotices`, `EditorCommandsListener::OnKeyBindingsSaved`, 세부 4·시험 정정). 개정 2(ST5e1 구현: 셸 루트 Overlay에 알림 목록, `EditorNotifications`·`EditorShell::Notifications()`·`PanelContext::notifications`, Show Log). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 27.1 확인한 사실
 
@@ -47,14 +47,15 @@ ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모�
 1. **목록 달기.** `BuildShellContent`가 Overlay를 만들고 슬롯 0에 VerticalStack, 슬롯 1에 `NotificationList`(셸 shaper, 클립보드 플랫폼)를 둔다. 목록은 입력을 받지 않으므로 독 영역·상태 표시줄 입력은 그대로다(41.2절). RunShell이 주 창 `Application::SetNotificationList`로 단다.
 2. **`EditorNotifications::Add`.** 목록이 살아 있으면 `NotificationList::AddNotification` 결과를 그대로 돌려준다(목록이 창 트리에 붙기 전이면 그 NotReady). 목록이 없으면 NotReady와 Warning("A notification was dropped because the shell window is not ready: {Text}") — 글은 지역화 문구를 푼 값. 알림은 UI 스레드(게임 lane)에서만 부른다(다른 스레드 대응은 27.7).
 3. **`AddShowLogLink(NotificationInfo& info)`.** `info.onHyperlink`를 Show Log 동작으로 묶는다(`hyperlinkText`는 비워 둬 UE 기본 "Show Log"). Show Log 동작은 셸이 `Attach`로 준 delegate다 — `PanelRegistry::Open(LogPanelId)`. 셸이 붙지 않았으면 하이퍼링크를 달지 않고 Warning이다.
-4. **사용자 파일 실패 알림.** `UserFileFailureNotice`가 파일 하나의 상태(알림 낸 뒤 성공 전까지 막음)를 쥔다. `OnFailure()`가 참이면(처음) 알림을 내고, `OnSuccess()`가 막음을 푼다. 키 바인딩: `EditorCommands`가 쓰기 실패마다 바뀜 관찰자 `EditorCommandsListener::OnKeyBindingsSaveFailed(error)`를 부르고(새 가상 함수 — 기본 빈 구현) 셸 모듈이 알림을 낸다. 배치: `ShellLayout` 저장 실패 경로가 같은 상태로 알린다. 알림 글: "Keyboard shortcuts could not be saved"·"The panel layout could not be saved", 보조 글은 파일 경로, Fail 상태, `UserFileFailureExpire`, Show Log.
-5. **OS 대화상자(ST5e3).** `SaveFileDialogArgs{parent, title, defaultDirectory, defaultFileName, filters}` → `Result<bool>`과 `String& path`(취소면 거짓·빈 경로). `OpenDirectoryDialogArgs{parent, title, defaultDirectory}` → `Result<bool>`과 `String& directory`. 잘못된 필터·빈 필터 확장자 InvalidArgument(대화상자를 열지 않는다). 기본 폴더가 없거나 쓸 수 없으면 OS 기본 폴더와 Warning(열기와 같다). 부르는 쪽은 `SystemModalService`로 맡긴다.
+4. **사용자 파일 실패 알림.** `UserFileFailureNotice`가 파일 하나의 상태(알림 낸 뒤 성공 전까지 막음)를 쥔다. `OnFailure()`가 참이면(처음) 알림을 내고, `OnSuccess()`가 막음을 푼다. 키 바인딩: `EditorCommands`가 바인딩 바뀜으로 파일을 쓸 때마다 관찰자 `EditorCommandsListener::OnKeyBindingsSaved(commands, error)`를 부른다(새 가상 함수 — 기본 빈 구현, 성공은 `ErrorCode::None`, 읽지 못한 파일로 막힌 쓰기는 Unsupported). 배치: Window › Save Layout 실패. 둘 다 셸 private `Shell/ShellFileNotices`(명령 등록부 관찰자 + 배치 저장 결과 입구, 파일마다 `UserFileFailureNotice`)가 알린다. 알림 글: "Keyboard shortcuts could not be saved"·"The panel layout could not be saved"(ShellText), 보조 글은 오류 이름(경로·원인은 Show Log가 여는 Output Log의 Warning), Fail 상태, `UserFileFailureExpire`, Show Log. 종료 때 배치 저장 실패는 창이 없어 알리지 않는다(종료 코드 `LayoutSaveFailed`).
+5. **OS 대화상자(ST5e3).** `SaveFileDialogArgs{parent, title, initialDirectory, defaultFileName, filters}`(열기 인자 이름과 같다) → `Result<bool>`과 `String& path`(취소면 거짓·빈 경로). `OpenDirectoryDialogArgs{parent, title, initialDirectory}` → `Result<bool>`과 `String& directory`. 잘못된 필터·폴더(`/`·`\`)가 든 기본 파일 이름은 InvalidArgument(대화상자를 열지 않는다 — 검사는 private `Common/FileDialogArgsChecks`로 플랫폼마다 같다). 기본 폴더가 없거나 쓸 수 없으면 OS 기본 폴더와 Warning(열기와 같다). 부르는 쪽은 `SystemModalService`로 맡긴다.
 
 ### 27.6 시험
 
 - EditorTests: `UserFileFailureNotice`(처음 실패만 참, 성공 뒤 다시 참, 성공만 되풀이는 거짓), `EditorNotifications` 목록 없이 `Add` → NotReady, `AddShowLogLink` 붙기 전 → 하이퍼링크 없음.
 - 셸 self-test ST5e1 몫: 주 창 `Application`에 셸 목록이 달렸고(`NotificationList::Find(content.root)`), `Notifications().Add`가 목록 수를 하나 늘리며, 그 알림의 Show Log 동작을 부르면 Output Log 패널이 열려 앞에 온다(Output Log를 닫아 둔 뒤 확인하고 기본 배치로 돌린다). 시험 알림은 검사 끝에 `ExpireAndFadeout`만 부른다(사라짐 시간을 기다리지 않는다 — 시간 의존 없음).
-- 셸 self-test ST5e2 몫: 막힌 사용자 파일 자리로 키 바인딩 저장을 실패시키면 알림이 하나 생기고, 두 번째 실패는 더하지 않는다(사람 없는 실행은 파일을 켜지 않으므로 self-test 전용 시험 자리 — 임시 폴더 아래 읽기 전용 파일).
+- EditorTests ST5e2 몫: 파일을 켠 등록부에서 바인딩을 바꾸면 관찰자가 `OnKeyBindingsSaved`를 None으로 받고, 읽지 못한 파일(이름이 폴더)로 막힌 등록부는 Unsupported로 받는다.
+- 셸 self-test ST5e2 몫: 셸 `ShellFileNotices`에 키 바인딩 실패를 두 번 주면 알림이 하나만 늘고, 성공 뒤 실패는 다시 하나 늘며, 배치 실패도 하나 늘린다(사람 없는 실행은 사용자 파일을 켜지 않으므로 입구에 결과를 직접 준다 — 파일 쓰기와 관찰자 연결은 EditorTests가 본다).
 - DesktopDialogs 시험 ST5e3: 잘못된 필터 InvalidArgument(창 없이), Unsupported 플랫폼 경로. 실제 대화상자는 사람 확인(열기와 같다).
 - snapshot: 알림이 없으므로 같다.
 
@@ -79,3 +80,5 @@ ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모�
 |---|---|---|
 | 1 | 2026-12-10 | 설계: 확인한 사실(UE `FSlateNotificationManager`·에디터 알림 용도·`IDesktopPlatform`), STD92–STD97, 구조·세부·시험·한계, 단계 ST5e1–ST5e3 |
 | 2 | 2026-12-10 | ST5e1 구현: `BuildShellContent`가 shaper를 받아 루트 Overlay(층 0 내용·층 1 알림 목록)를 짓고 RunShell이 주 창 `Application`에 단다, `EditorNotifications`(Attach·Detach·Add·AddShowLogLink·ShowLog), EditorTests `EditorNotifications_*` 2, self-test 알림 검사 |
+| 3 | 2026-12-10 | ST5e2 구현: 27.5절 4 정정(관찰자 `OnKeyBindingsSaved(commands, error)` — 성공 None, 셸 `ShellFileNotices`가 단축키·배치 실패를 받고 보조 글은 오류 이름, 종료 때 배치 실패는 알리지 않음), 27.6절 정정(EditorTests가 파일 쓰기→관찰자, self-test는 입구에 결과를 직접), ShellText 둘, Save Layout 메뉴가 결과를 알림 |
+| 4 | 2026-12-10 | ST5e3 구현: `ShowSaveFileDialog`(IFileSaveDialog — 덮어쓰기 물음, 첫 필터 첫 확장자를 기본 확장자)·`ShowOpenDirectoryDialog`(FOS_PICKFOLDERS), 열기와 공용 `Win64FileDialogShared`(COM 짝·형식 표·준비·경로 읽기), `FileDialogArgsChecks`, Unsupported 둘, 27.5절 5 인자 이름을 `initialDirectory`로 정정, EngineTests `SaveFileDialog_*` 2 |

@@ -45,6 +45,20 @@ struct CountingListener final : EditorCommandsListener {
     uint32 calls = 0;
 };
 
+// 단축키 파일 쓰기 결과를 센다(27장 STD95).
+struct SaveResultListener final : EditorCommandsListener {
+    void OnCommandSetsChanged(EditorCommands&) noexcept override {
+    }
+
+    void OnKeyBindingsSaved(EditorCommands&, ErrorCode error) noexcept override {
+        ++saves;
+        last = error;
+    }
+
+    uint32 saves = 0;
+    ErrorCode last = ErrorCode::None;
+};
+
 // 시험 명령 셋 둘을 정의한다.
 bool DefineCommands(ui::CommandSet& set) noexcept {
     return set.Add(FirstCommand, "First", "The first command",
@@ -298,6 +312,60 @@ TEST(EditorCommands_UnreadableFileIsNotOverwritten) {
     Array<uint8> bytes(allocator);
     bool existed = false;
     CHECK(!ReadCommandFile(allocator, dir, KeyBindingsFileName, bytes, existed));
+}
+
+// 바인딩이 바뀌어 파일을 쓴 결과가 관찰자에게 간다(27장 27.6절 ST5e2): 쓸 수 있으면 None, 읽지
+// 못한 파일로 막혔으면 Unsupported. 파일이 꺼진 등록부는 알리지 않는다.
+TEST(EditorCommands_SaveResultReachesListeners) {
+    SystemAllocator allocator;
+    ui::CommandSet set(allocator);
+    REQUIRE(DefineCommands(set));
+    const ui::CommandInfo* first = set.Find(FirstCommand);
+    REQUIRE(first != nullptr);
+
+    {
+        EditorCommands commands(allocator);
+        auto token = commands.RegisterSet("Test.Commands", set);
+        REQUIRE(token.IsOk());
+        SaveResultListener listener;
+        REQUIRE(commands.AddListener(listener).IsOk());
+        REQUIRE(commands.Bindings().SetChord(*first, ui::CommandPrimarySlot, FirstOverride).IsOk());
+        CHECK(listener.saves == 0);
+        commands.RemoveListener(listener);
+    }
+
+    {
+        TempCommandFiles dir("saveresult");
+        REQUIRE(dir.made);
+        EditorCommands commands(allocator);
+        auto token = commands.RegisterSet("Test.Commands", set);
+        REQUIRE(token.IsOk());
+        SaveResultListener listener;
+        REQUIRE(commands.AddListener(listener).IsOk());
+        REQUIRE(commands.EnableFile(dir.Root()).IsOk());
+        REQUIRE(commands.Bindings().SetChord(*first, ui::CommandPrimarySlot, FirstOverride).IsOk());
+        CHECK(listener.saves == 1);
+        CHECK(listener.last == ErrorCode::None);
+        commands.RemoveListener(listener);
+    }
+
+    TempCommandFiles dir("saveblocked");
+    REQUIRE(dir.made);
+    char blocker[160] = {};
+    const int count = snprintf(blocker, sizeof(blocker), "%s/EditorKeyBindings.json", dir.root);
+    REQUIRE(count > 0 && static_cast<usize>(count) < sizeof(blocker));
+    REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), blocker,
+                                        static_cast<usize>(count)));
+    EditorCommands commands(allocator);
+    auto token = commands.RegisterSet("Test.Commands", set);
+    REQUIRE(token.IsOk());
+    SaveResultListener listener;
+    REQUIRE(commands.AddListener(listener).IsOk());
+    REQUIRE(commands.EnableFile(dir.Root()).IsOk());
+    REQUIRE(commands.Bindings().SetChord(*first, ui::CommandPrimarySlot, FirstOverride).IsOk());
+    CHECK(listener.saves == 1);
+    CHECK(listener.last == ErrorCode::Unsupported);
+    commands.RemoveListener(listener);
 }
 
 } // namespace editor_commands_tests_file

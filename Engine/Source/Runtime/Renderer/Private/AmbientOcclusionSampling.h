@@ -5,15 +5,12 @@
 #include <Platform/PlatformMath.h>
 #include <Renderer/AmbientOcclusion.h>
 
+#include "HlslMathReference.h"
+
 // 화면 AO CPU 참조의 공용 표본 함수다(Renderer/AmbientOcclusion.cpp SSAO·GroundTruthOcclusion.cpp
 // GTAO가 함께 쓴다 — Docs/Design/Renderer 30.4절). GPU 셰이더의 정수 Load·saturate·lerp와 같은
 // 순서로 float 계산한다.
 namespace rocks::render::detail {
-
-inline float AoSaturate(float value) noexcept {
-    // NaN은 0이다(HLSL saturate와 같다).
-    return value > 0.0f ? (value < 1.0f ? value : 1.0f) : 0.0f;
-}
 
 inline float LerpHlsl(float a, float b, float t) noexcept {
     return a + t * (b - a);

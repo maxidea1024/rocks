@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Error.h>
+
 namespace rocks::editor {
 
 class EditorCommands;
@@ -12,6 +14,14 @@ public:
     virtual ~EditorCommandsListener() = default;
 
     virtual void OnCommandSetsChanged(EditorCommands& commands) noexcept = 0;
+
+    // 바인딩이 바뀌어 사용자 단축키 파일을 쓴 결과다(27장 STD95 — 파일이 켜진 등록부만). 성공은
+    // ErrorCode::None, 읽지 못한 파일로 막힌 쓰기는 Unsupported, 그 밖은 쓰기 오류다. 원인은
+    // 등록부가 Warning으로 남긴다.
+    virtual void OnKeyBindingsSaved(EditorCommands& commands, ErrorCode error) noexcept {
+        (void)commands;
+        (void)error;
+    }
 };
 
 } // namespace rocks::editor
