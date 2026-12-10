@@ -1,7 +1,11 @@
+#include <AnimationRuntime/PoseSkeleton.h>
+#include <AnimationRuntime/SkinningMatrices.h>
 #include <Collision/BodyMaterial.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshPerPolySource.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshRenderData.h>
+#include <World/Physics/PhysicsScene.h>
 #include <World/Physics/BodyGeometry.h>
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/TriangleMeshData.h>
@@ -19,6 +23,8 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogSkeletalPerPolyPhysics{"WorldIntegration.SkeletalPhysics"};
+// skinning 뼈 번호(uint16 — 원천 영향·boneMap 형식)로 셀 수 있는 메시 본 수다.
+constexpr uint32 PerPolyMaxBones = 65536u;
 
 } // namespace
 
@@ -66,8 +72,121 @@ Result<void> SkeletalMeshComponent::CreatePerPolyState() noexcept {
         return Result<void>::Success();
     }
 
-    // 자동 weld는 AllowsWeldToParent가 거부한다(자기 body로 남는다).
+    // 갱신은 생성 scale을 쓴다(UE UpdateRigidBodyScaling이 per-poly에서 return — PH9e2c). per-poly
+    // body는 weld하지 않으므로 이 경로만 body를 만든다. 자동 weld는 AllowsWeldToParent가 거부한다.
+    perPolyScale_ = WorldScale3D();
     return SkinnedMeshComponent::CreateSystemState(SystemStateKind::Physics);
+}
+
+void SkeletalMeshComponent::UpdatePerPolyToAnim(TeleportMode teleport,
+                                                bool needsSkinning) noexcept {
+    // body가 없으면(원천 없음·충돌 끔) 할 일이 없다. SkipAllBones면 teleport여도 하지 않는다(UE —
+    // per-poly는 Bodies가 비어 IsAnySimulatingPhysics가 거짓).
+    const PhysicsBodyHandle body = BodyHandle();
+    if (body.IsNull() || !HasWorld() ||
+        kinematicBonesUpdateType_ == KinematicBonesUpdateToPhysics::SkipAllBones) {
+        return;
+    }
+
+    PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    if (scene == nullptr || mesh == nullptr || !mesh->perPolyCollision) {
+        return;
+    }
+
+    // 렌더 상태와 상관없이 한다(UE는 MeshObject가 없으면 하지 않는다 — 9.8절 차이). 실패면 이전
+    // 형상을 두고 연속 실패마다 한 번 알린다.
+    if (needsSkinning) {
+        Result<void> updated = SkinPerPolyVertices(*mesh);
+        if (updated) {
+            updated = scene->ReplaceDeformableVertices(body, perPolyVertices_.View());
+        }
+
+        if (updated) {
+            perPolySkinningReported_ = false;
+        } else if (!perPolySkinningReported_) {
+            perPolySkinningReported_ = true;
+            LogContextScope context("World", GetWorld().Name());
+            Log::Warning(LogSkeletalPerPolyPhysics,
+                         "Skeletal mesh component #{Slot} could not update its per-poly collision "
+                         "to the current pose; it keeps the previous shape: {Error}",
+                         Handle().slot, ErrorCodeName(updated.Error()));
+        }
+    }
+
+    // 동적 body도 컴포넌트 자리로 놓는다(UE SetBodyTransform — ResetPhysics는 보통 이동).
+    const TeleportMode mode = teleport == TeleportMode::TeleportPhysics
+                                  ? TeleportMode::TeleportPhysics
+                                  : TeleportMode::None;
+    scene->SetBodyTransform(body, Transform(WorldQuaternion(), WorldLocation(), perPolyScale_),
+                            mode);
+}
+
+Result<void> SkeletalMeshComponent::SkinPerPolyVertices(const SkinnedMeshShared& mesh) noexcept {
+    const SkeletalMeshPerPolySource& source = *mesh.perPolyCollision;
+    const PoseSkeleton& bones = mesh.bones;
+    const uint32 meshBones = bones.RawBoneCount();
+    // 뼈 행렬은 inverse bind × 지금 component 공간 pose다(UE CacheRefToLocalMatrices — 가시성
+    // 접기 없음, 지금 LOD에 필요 없는 뼈도 마지막 값). inverse bind는 렌더 몫이다.
+    const Span<const Transform3f> pose = ComponentSpaceTransforms();
+    if (meshBones == 0 || meshBones > PerPolyMaxBones ||
+        mesh.inverseBindMatrices.Size() !=
+            static_cast<usize>(meshBones) * SkinnedInverseBindMatrixBytes ||
+        pose.Size() != bones.BoneCount()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (perPolyBones_.Size() != meshBones) {
+        if (auto resized = perPolyBones_.TryResize(meshBones); !resized) {
+            return resized;
+        }
+
+        for (uint32 bone = 0; bone < meshBones; ++bone) {
+            perPolyBones_[bone] = static_cast<uint16>(bone);
+        }
+    }
+
+    if (auto resized = perPolyMatrices_.TryResize(meshBones); !resized) {
+        return resized;
+    }
+
+    if (auto resized = perPolyVertices_.TryResize(source.vertices.Size()); !resized) {
+        return resized;
+    }
+
+    ComputeSkinningMatrices(bones, pose, mesh.inverseBindMatrices.View(), perPolyBones_.View(), {},
+                            Span<SkinningMatrix>(perPolyMatrices_.Data(), perPolyMatrices_.Size()));
+
+    // 정점 = Σ 가중치 × (쉬는 자세 정점 · 뼈 행렬)이다(가중치 정규화·morph 없음 — UE
+    // ComputeSkinnedPositions).
+    const usize influences = source.influencesPerVertex;
+    for (usize vertex = 0; vertex < source.vertices.Size(); ++vertex) {
+        const Vec3d& rest = source.vertices[vertex];
+        double skinned[SkinningMatrixColumns] = {};
+        for (usize slot = 0; slot < influences; ++slot) {
+            const usize at = vertex * influences + slot;
+            const double weight = source.influenceWeights[at];
+            if (weight == 0.0) {
+                continue;
+            }
+
+            const uint16 bone = source.influenceBones[at];
+            if (bone >= meshBones) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            const SkinningMatrix& matrix = perPolyMatrices_[bone];
+            for (int axis = 0; axis < SkinningMatrixColumns; ++axis) {
+                const float* column = matrix.columns[axis];
+                skinned[axis] += weight * (column[0] * rest.x + column[1] * rest.y +
+                                           column[2] * rest.z + column[3]);
+            }
+        }
+
+        perPolyVertices_[vertex] = Vec3d(skinned[0], skinned[1], skinned[2]);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> SkeletalMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) const noexcept {

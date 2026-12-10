@@ -435,7 +435,15 @@ void SkeletalMeshComponent::UpdateEndPhysicsRegistration() noexcept {
 
 // --- 애니메이션 → body(9.5절 5) ---
 
-void SkeletalMeshComponent::UpdateKinematicBonesToAnim(TeleportMode teleport) noexcept {
+void SkeletalMeshComponent::UpdateKinematicBonesToAnim(TeleportMode teleport,
+                                                       bool needsSkinning) noexcept {
+    // per-poly는 뼈 body 대신 삼각형 body 하나를 갱신한다(9.9.1절 PH9e2c — UE는 Mobility를 보지
+    // 않는다).
+    if (EnablesPerPolyCollision()) {
+        UpdatePerPolyToAnim(teleport, needsSkinning);
+        return;
+    }
+
     if (bodies_.IsEmpty() || !HasWorld() || Mobility() != ComponentMobility::Movable) {
         return;
     }
@@ -505,14 +513,14 @@ void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
     // 지난 섞기 결과가 다음 입력이 되지 않게 애니메이션 pose로 되돌린 뒤 평가한다.
     RestoreAnimationPose();
     TickSingleNodePose(context);
-    UpdateKinematicBonesToAnim(TeleportMode::None);
+    UpdateKinematicBonesToAnim(TeleportMode::None, true);
 }
 
 void SkeletalMeshComponent::OnTransformUpdated() noexcept {
     SkinnedMeshComponent::OnTransformUpdated();
     // 결과 반영·skipPhysicsMove 이동은 body로 되돌려 보내지 않는다(UE SkipPhysicsUpdate).
     if (!IsApplyingPhysicsResult()) {
-        UpdateKinematicBonesToAnim(CurrentMoveTeleport());
+        UpdateKinematicBonesToAnim(CurrentMoveTeleport(), false);
     }
 }
 
