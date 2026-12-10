@@ -16,7 +16,7 @@
 | `maxSlope` | 44° | 0–89 | `AgentMaxSlope` |
 | `defaultQueryExtent` | (50, 50, 250) cm | 성분 ≥ 0 | `FNavDataConfig::DefaultQueryExtent`(`E/Private/AI/Navigation/NavigationTypes.cpp:96`) |
 
-범위 밖·비유한 값은 빌드가 `InvalidArgument`로 거부한다(UE는 편집기 clamp — 4.4절 차이 2). 검사는 `NavAgentSettings::Validate`다. agent 이름(UE `FNavDataConfig::Name`)은 지원 agent 목록과 함께 NV2에서 더한다.
+범위 밖·비유한 값은 빌드가 `InvalidArgument`로 거부한다(UE는 편집기 clamp — 4.4절 차이 2). 검사는 `NavAgentSettings::Validate`다. agent 이름(UE `FNavDataConfig::Name`)은 지원 agent 한 칸 `NavAgentConfig`가 가진다(4.6절 NV2e).
 
 ### 2.2 생성 설정 `NavMeshGenerationSettings`
 
@@ -67,10 +67,10 @@
 ### 2.4 수집 입력(NV2)
 
 - 내비 관여(UE `UPrimitiveComponent::IsNavigationRelevant` — `E/Private/Components/PrimitiveComponent.cpp:3672–3687`): `canEverAffectNavigation`이 참이고, 질의 충돌이 켜져 있고, Pawn 또는 Vehicle 채널 응답이 Block이다. 기본값(UE): Primitive 거짓, MeshComponent·ShapeComponent·Brush 참, SkinnedMesh 거짓.
-- 형상: 그 Primitive body의 충돌 원소(상자·구·캡슐·실린더·convex·삼각형 메시)를 월드 삼각형으로 낸다(UE `FRecastGeometryExport` — 단순 충돌, `ComplexAsSimple`이면 복합 삼각형). 정적 메시 원소는 `WorldIntegration`이 등록하는 수집 원천이 낸다(1.2절). 캡슐·구는 UE처럼 정해진 분할 수의 다면체로 근사한다(NV2 세부에서 UE 값 확인).
+- 형상: 그 Primitive의 `BuildBodyGeometry` 원소(상자·구·캡슐·실린더·convex·삼각형 메시 — 정적 메시도 같은 가상 함수)를 월드 삼각형으로 낸다(UE `ExportRigidBodySetup` — `RecastNavMeshGenerator.cpp:1008–1021`). 원소별 모양·고르기 규칙은 4.6절 NV2d다.
 - `dynamicObstacle`(ShapeComponent — 이미 있는 필드)이 참이면 형상 대신 Obstacle area modifier로 낸다(NV3).
-- 경계: `NavMeshBoundsVolume` 상자들의 합. 경계가 없으면 navmesh를 짓지 않는다(UE와 같다).
-- 수집은 게임 스레드에서 원소를 복사하고(형상 사본), 삼각형 만들기·rasterize는 worker에서 한다(EIP 19절 — 빌드가 World 객체를 직접 읽지 않는다).
+- 경계: `NavMeshBoundsVolume` 상자 목록(합 상자가 아니다 — 경계 사이 빈 곳에는 tile을 짓지 않는다, UE `InclusionBounds`). 경계가 없으면 navmesh를 짓지 않는다(UE와 같다).
+- 수집은 게임 스레드에서 원소를 월드 삼각형으로 복사하고(형상 사본 `NavGeometry`), rasterize부터는 worker에서 한다(EIP 19절 — 빌드가 World 객체를 직접 읽지 않는다).
 
 ### 2.5 동적 갱신(NV4)
 

@@ -127,6 +127,17 @@ struct BodyShapeOptions {
     // 상자 margin = min(2 × 가장 작은 반폭 × 비율, 상한 cm)(UE ChaosInterfaceUtils.cpp:156).
     double collisionMarginFraction = static_cast<double>(DefaultPhysicsCollisionMarginFraction);
     double collisionMarginMax = static_cast<double>(DefaultPhysicsCollisionMarginMax);
+    // body를 처음 만드는 중인지다(CreateBody — deformable 원소는 이때만 Warning을 남긴다, 9.9.1절
+    // PH9e2b1).
+    bool initialBuild = false;
+};
+
+// 삼각형 메시 만들기의 진단이다(9.9.1절 PH9e2b1).
+enum class TriangleMeshReport : uint8 {
+    // 거부·나눔·버린 삼각형을 Warning으로 남긴다.
+    Warn,
+    // 남기지 않는다(deformable 원소 다시 만들기 — 거부는 오류로만 돌아온다).
+    Quiet
 };
 
 // ---- hull·삼각형 메시 안쪽 형상(실행 중 만들기와 쿠킹이 같이 쓴다 — 7.1.30절 PH6e3a) ----
@@ -154,12 +165,12 @@ Result<JPH::Ref<JPH::Shape>> CreateHull(const HullInput& input, usize count) noe
 // 삼각형 메시 안쪽 형상이다(점에 원소 변환 적용, 기하 앞면 순서 — 7.1.29절). slots가 있으면
 // 삼각형마다 슬롯 재질(SlotPhysicsMaterial)을 단다(7.1.32절 PH7b2 — Jolt 메시 재질은 32개까지라
 // 쓰는 슬롯을 압축 번호로 바꾸고, 넘으면 32개씩 나눈 메시를 StaticCompound에 담는다).
-// 오류(Warning을 남긴다): 정점·index 부족·범위 밖 index·슬롯 수가 삼각형 수와 다름·회전 무효·비유한
-// 정점·Jolt 실패(InvalidArgument).
-Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertices,
-                                                Span<const uint32> indices,
-                                                Span<const uint16> slots, const Vec3d& center,
-                                                const Quatd& rotation) noexcept;
+// Jolt가 버리는 퇴화·중복 삼각형은 빼고 만든다(Warn이면 Warning). 나눈 메시 하나가 모두 빠지면 그
+// 메시만 뺀다. 오류(Warn이면 Warning을 남긴다): 정점·index 부족·범위 밖 index·슬롯 수가 삼각형 수와
+// 다름·회전 무효·비유한 정점·남은 삼각형 없음·Jolt 실패(InvalidArgument).
+Result<JPH::Ref<JPH::Shape>>
+CreateTriangleMesh(Span<const Vec3d> vertices, Span<const uint32> indices, Span<const uint16> slots,
+                   const Vec3d& center, const Quatd& rotation, TriangleMeshReport report) noexcept;
 
 // 하위 형상 경로(루트부터)의 삼각형 슬롯 번호다(7.1.32절 PH7b2 — 슬롯 재질이 없는 잎이면 거짓).
 bool TriangleSlotAt(const JPH::Shape& root, const JPH::SubShapeID& subShape, uint16& slot) noexcept;

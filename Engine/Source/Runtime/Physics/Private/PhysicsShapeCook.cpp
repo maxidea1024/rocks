@@ -219,8 +219,9 @@ Result<void> CookTriangleMeshShape(Span<const Vec3d> vertices, Span<const uint32
         cookedSlots = Span<const uint16>();
     }
 
-    auto created = physics::CreateTriangleMesh(vertices, indices, cookedSlots, Vec3d::Zero(),
-                                               Quatd::Identity());
+    auto created =
+        physics::CreateTriangleMesh(vertices, indices, cookedSlots, Vec3d::Zero(),
+                                    Quatd::Identity(), physics::TriangleMeshReport::Warn);
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
@@ -319,11 +320,16 @@ Result<JPH::Ref<JPH::Shape>> CreateHull(const HullInput& input, usize count) noe
 Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
                                                 Span<const uint32> indices,
                                                 Span<const uint16> slots, const Vec3d& center,
-                                                const Quatd& rotation) noexcept {
+                                                const Quatd& rotation,
+                                                TriangleMeshReport report) noexcept {
     using MeshResult = Result<JPH::Ref<JPH::Shape>>;
     const usize vertexCount = vertexValues.Size();
+    const bool warn = report == TriangleMeshReport::Warn;
     auto reject = [&](const char* reason) noexcept {
-        WarnTriangleMeshRejected(reason, vertexCount);
+        if (warn) {
+            WarnTriangleMeshRejected(reason, vertexCount);
+        }
+
         return MeshResult::Failure(ErrorCode::InvalidArgument);
     };
 
@@ -357,12 +363,18 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
     }
 
     // 쓰는 슬롯을 처음 나온 순서로 압축 번호에 놓는다(7.1.32절 PH7b2 — Jolt 메시 재질 한도).
-    // 조회표는 슬롯 번호 전체(uint16)다.
+    // 조회표는 가장 큰 슬롯 번호까지다(deformable 원소는 자세마다 다시 만들므로 슬롯 번호 전체
+    // 크기 표를 매번 잡지 않는다 — 9.9.1절 PH9e2b1).
     constexpr uint32 Unassigned = NumericLimits<uint32>::Max();
     JPH::Array<uint32> compactOf;
     JPH::Array<uint16> distinct;
     if (!slots.IsEmpty()) {
-        compactOf.resize(static_cast<usize>(NumericLimits<uint16>::Max()) + 1, Unassigned);
+        uint16 largest = 0;
+        for (const uint16 slot : slots) {
+            largest = slot > largest ? slot : largest;
+        }
+
+        compactOf.resize(static_cast<usize>(largest) + 1, Unassigned);
         for (const uint16 slot : slots) {
             if (compactOf[slot] == Unassigned) {
                 compactOf[slot] = static_cast<uint32>(distinct.size());
@@ -390,7 +402,7 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
             JPH::IndexedTriangle(a, b, c, material % MaxMeshShapeMaterials));
     }
 
-    if (groups > 1) {
+    if (groups > 1 && warn) {
         // 메시를 나누면 나뉜 경계 모서리를 이웃 없는 모서리로 본다(Jolt active edge는 메시 하나
         // 안에서만 — 미끄러질 때 걸릴 수 있다, 7.1.32절 한계).
         Log::Warning(LogPhysics,
@@ -415,11 +427,19 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
         JPH::Ref<JPH::MeshShapeSettings> settings =
             new JPH::MeshShapeSettings(vertices, Move(grouped[group]), Move(materials));
         kept += settings->mIndexedTriangles.size();
-        meshes.push_back(settings);
+        // 모두 빠진 메시는 넣지 않는다(Jolt는 빈 메시를 거부한다 — 다른 메시는 쓸 수 있다).
+        if (!settings->mIndexedTriangles.empty()) {
+            meshes.push_back(settings);
+        }
     }
 
-    // Jolt가 퇴화·중복 삼각형을 버린다(MeshShapeSettings::Sanitize) — 조용히 넘기지 않는다.
-    if (kept != given) {
+    if (meshes.empty()) {
+        return reject("every triangle is degenerate or duplicate");
+    }
+
+    // Jolt가 퇴화·중복 삼각형을 버린다(MeshShapeSettings::Sanitize) — 조용히 넘기지 않는다
+    // (deformable 원소 다시 만들기는 그 자세의 퇴화라 남기지 않는다 — 9.9.1절 PH9e2b1).
+    if (kept != given && warn) {
         Log::Warning(LogPhysics,
                      "Triangle mesh collision element dropped {Dropped} degenerate or duplicate "
                      "triangles of {Triangles}",

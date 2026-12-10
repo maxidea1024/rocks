@@ -82,6 +82,13 @@ struct BodyShapeElement {
     // 삼각형 메시를 양면으로 다룬다(UE BodySetup bDoubleSidedGeometry — 7.1.29절 PH6d2). 거짓이면
     // ray와 길이 있는 sweep이 뒷면 삼각형을 건너뛴다. 다른 종류는 뜻이 없다.
     bool doubleSided = false;
+    // 정점이 실행 중 바뀌는 삼각형 메시다(PhysicsModule 9.9.1절 PH9e2b1 — 스킨 메시 per-poly 충돌,
+    // UE UpdateTriMeshVertices). TriangleMesh·쿠킹 없음만 받는다(아니면 body 거부·Warning).
+    // Release에서도 실행 중 만들고, 공유 형상 캐시에 넣지 않는다. 삼각형 집합은 원소 값 그대로이고
+    // 정점은 PhysicsScene::ReplaceDeformableVertices로 바꾼다. 퇴화·거부 Warning은 처음 만들 때만
+    // 낸다(다시 만들 때 그 자세에서 퇴화한 삼각형은 조용히 빠진다 — Jolt 메시는 퇴화 삼각형을
+    // 받지 않는다).
+    bool deformable = false;
 
     static BodyShapeElement Box(const Vec3d& halfExtent) noexcept {
         BodyShapeElement element;
@@ -134,6 +141,13 @@ struct BodyShapeElement {
         BodyShapeElement element;
         element.kind = BodyGeometryKind::TriangleMesh;
         element.triangles = Move(mesh);
+        return element;
+    }
+
+    // 정점이 바뀌는 삼각형 메시 원소다(deformable 설명).
+    static BodyShapeElement DeformableTriangleMesh(SharedPtr<TriangleMeshData> mesh) noexcept {
+        BodyShapeElement element = TriangleMesh(Move(mesh));
+        element.deformable = true;
         return element;
     }
 

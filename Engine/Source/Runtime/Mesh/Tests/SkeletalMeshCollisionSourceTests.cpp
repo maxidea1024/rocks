@@ -45,7 +45,7 @@ struct Lod {
 bool Matches(const SkeletalMeshPerPolySource& source, const SkinnedLodBytesShape& shape) noexcept {
     using namespace mesh_test;
     if (source.vertices.Size() != SkinnedLodTestVertices ||
-        source.influencesPerVertex != SkinnedLodTestInfluences) {
+        source.influencesPerVertex != shape.influences) {
         return false;
     }
 
@@ -57,40 +57,42 @@ bool Matches(const SkeletalMeshPerPolySource& source, const SkinnedLodBytesShape
         }
     }
 
-    // v0·v1을 바꾼다: {0, 1, 2} → {1, 0, 2}, {2, 1, 3} → {1, 2, 3}.
-    const uint32 flipped[] = {1, 0, 2, 1, 2, 3};
-    if (source.indices.Size() != 6 || source.materialSlots.Size() != 2) {
+    // 섹션 순서로 v0·v1을 바꾼다: {0, 1, 2} → {1, 0, 2}, {2, 1, 3} → {1, 2, 3}.
+    uint32 flipped[SkinnedLodTestIndexCount];
+    SkinnedLodTestFlippedIndices(shape, flipped);
+    if (source.indices.Size() != SkinnedLodTestIndexCount ||
+        source.materialSlots.Size() != SkinnedLodTestTriangleCount) {
         return false;
     }
 
-    for (usize at = 0; at < 6; ++at) {
+    for (usize at = 0; at < SkinnedLodTestIndexCount; ++at) {
         if (source.indices[at] != flipped[at]) {
             return false;
         }
     }
 
-    if (source.materialSlots[0] != SkinnedLodTestMaterials[0] ||
-        source.materialSlots[1] != SkinnedLodTestMaterials[1]) {
-        return false;
+    for (usize section = 0; section < SkinnedLodTestTriangleCount; ++section) {
+        if (source.materialSlots[section] != SkinnedLodTestMaterials[section]) {
+            return false;
+        }
     }
 
-    const float total = shape.wideWeights ? 65535.0f : 255.0f;
+    const auto total = static_cast<float>(shape.wideWeights ? BoneWeightTotal : SkinWeightTotal8);
     const float heavy = (shape.wideWeights ? SkinnedLodTestHeavy16 : SkinnedLodTestHeavy8) / total;
     const float light = (shape.wideWeights ? SkinnedLodTestLight16 : SkinnedLodTestLight8) / total;
-    // 칸 0 = 마지막 칸 → 뼈 base + size - 1, 칸 1 = 칸 0 → 뼈 base, 칸 2·3 = 가중치 0 → 뼈 0(bone
+    // 칸 0 = 마지막 칸 → 뼈 base + size - 1, 칸 1 = 칸 0 → 뼈 base, 나머지 = 가중치 0 → 뼈 0(bone
     // map이 주는 base가 아님).
     const auto last = static_cast<uint16>(shape.boneMapBase + shape.boneMapSize - 1);
-    const uint16 bones[] = {last, shape.boneMapBase, 0, 0};
-    const float weights[] = {heavy, light, 0.0f, 0.0f};
-    const usize slots = static_cast<usize>(SkinnedLodTestVertices) * SkinnedLodTestInfluences;
+    const usize slots = static_cast<usize>(SkinnedLodTestVertices) * shape.influences;
     if (source.influenceBones.Size() != slots || source.influenceWeights.Size() != slots) {
         return false;
     }
 
     for (usize at = 0; at < slots; ++at) {
-        const usize slot = at % SkinnedLodTestInfluences;
-        if (source.influenceBones[at] != bones[slot] ||
-            source.influenceWeights[at] != weights[slot]) {
+        const usize slot = at % shape.influences;
+        const uint16 bone = slot == 0 ? last : slot == 1 ? shape.boneMapBase : uint16{0};
+        const float weight = slot == 0 ? heavy : slot == 1 ? light : 0.0f;
+        if (source.influenceBones[at] != bone || source.influenceWeights[at] != weight) {
             return false;
         }
     }
@@ -98,15 +100,21 @@ bool Matches(const SkeletalMeshPerPolySource& source, const SkinnedLodBytesShape
     return true;
 }
 
-// 9.9.1절: 위치·index 순서·슬롯·영향을 형식 셋(기본, 32비트 index와 16비트 가중치, 16비트 영향
-// 번호)으로 꺼낸다. 같은 out에 다시 꺼내면 앞 값을 지운다.
+// 9.9.1절: 위치·index 순서·슬롯·영향을 형식마다(기본, 32비트 index와 16비트 가중치, 16비트 영향
+// 번호, 영향 8칸, 섹션이 index 순서와 반대 — firstIndex를 따른다) 꺼낸다. 같은 out에 다시 꺼내면
+// 앞 값을 지운다.
 TEST(SkeletalMeshCollisionSource_Extract) {
     SkinnedLodBytesShape wide;
     wide.wideIndices = true;
     wide.wideWeights = true;
     SkinnedLodBytesShape manyBones;
     manyBones.boneMapSize = WideBoneMapSize;
-    const SkinnedLodBytesShape shapes[] = {SkinnedLodBytesShape{}, wide, manyBones};
+    SkinnedLodBytesShape eight;
+    eight.influences = MeshCookedInfluencesHigh;
+    SkinnedLodBytesShape reversed;
+    reversed.reversedSections = true;
+    const SkinnedLodBytesShape shapes[] = {SkinnedLodBytesShape{}, wide, manyBones, eight,
+                                           reversed};
     for (const SkinnedLodBytesShape& shape : shapes) {
         Lod lod(shape);
         REQUIRE(lod.built);
@@ -117,13 +125,17 @@ TEST(SkeletalMeshCollisionSource_Extract) {
     }
 }
 
-// 9.9.1절 오류: 빈 data·bulk 없는 LOD는 InvalidArgument, uint16 밖 섹션 슬롯은 CorruptData.
+// 9.9.1절 오류: 빈 data·크기가 bulk 참조와 다른 data·bulk 없는 LOD는 InvalidArgument, uint16 밖
+// 섹션 슬롯은 CorruptData.
 TEST(SkeletalMeshCollisionSource_Errors) {
     Lod lod(SkinnedLodBytesShape{});
     REQUIRE(lod.built);
     CHECK(ExtractSkeletalMeshPerPolySource(lod.Get(), Span<const uint8>(), lod.source).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(lod.source.vertices.IsEmpty() && lod.source.indices.IsEmpty());
+    CHECK(ExtractSkeletalMeshPerPolySource(
+              lod.Get(), Span<const uint8>(lod.bytes.Data(), lod.bytes.Size() - 1), lod.source)
+              .Error() == ErrorCode::InvalidArgument);
     const BulkDataRef data = lod.Get().data;
     lod.Get().data = BulkDataRef{};
     CHECK(ExtractSkeletalMeshPerPolySource(lod.Get(), lod.bytes.View(), lod.source).Error() ==
