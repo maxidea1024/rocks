@@ -200,12 +200,45 @@ void ShellProgress::AttachWindows(ui::UiWindowSet& windows, SharedPtr<ui::TextSh
     windows_ = &windows;
     windowShaper_ = Move(shaper);
     windowStyle_ = style;
+    if (auto pumped = ProgressHub::Get().SetUiPump({.pump = &PumpFromHub, .context = this});
+        !pumped) {
+        Log::Warning(LogEditorFramework,
+                     "The progress UI pump could not be set ({Error}); blocking tasks on the UI "
+                     "thread show no progress window",
+                     ErrorCodeName(pumped.Error()));
+        return;
+    }
+
+    uiPumpAttached_ = true;
 }
 
 void ShellProgress::DetachWindows() noexcept {
+    if (uiPumpAttached_) {
+        ProgressHub::Get().ClearUiPump();
+        uiPumpAttached_ = false;
+    }
+
     CloseWindow();
     windows_ = nullptr;
     windowShaper_.Reset();
+}
+
+void ShellProgress::PumpFromHub(void* context) noexcept {
+    static_cast<ShellProgress*>(context)->PumpUi();
+}
+
+void ShellProgress::PumpUi() noexcept {
+    if (windows_ == nullptr) {
+        return;
+    }
+
+    (void)Pull();
+    if (auto pumped = windows_->PumpModalFrame(); !pumped && !pumpWarned_) {
+        pumpWarned_ = true;
+        Log::Warning(LogEditorFramework,
+                     "The progress window could not be drawn during a blocking task ({Error})",
+                     ErrorCodeName(pumped.Error()));
+    }
 }
 
 void ShellProgress::SyncWindow() noexcept {

@@ -36,6 +36,8 @@ namespace {
 
 // 셸을 그리는 프레임 수다(배치·표면 기록이 자리 잡을 만큼).
 constexpr uint32 ShellCheckFrames = 3;
+// UI 펌프 검사가 진행 창을 열어 크기를 맞추고 보이기까지 펌프를 부르는 수다(모달 프레임 두 번).
+constexpr uint32 UiPumpSettleCount = 2;
 // 캡처가 NotReady(아이콘 atlas가 비워졌거나 크기 조절이 아직 반영되지 않음)면 한 프레임 더 그리고
 // 다시 찍는 횟수다.
 constexpr uint32 MaxCaptureAttempts = 3;
@@ -795,6 +797,53 @@ void CheckProgressWindow(Allocator& allocator, ui::UiWindowSet& windows,
            "a cancelled blocking task shows no failure notification");
 }
 
+// UI 펌프 검사다(28장 28.6절 ST5f4). 셸이 hub UI 펌프로 등록돼 있고, UI 스레드가 Step으로 돌아오지
+// 않는 막는 작업을 흉내 내어(진행 보고 간격 대신 펌프를 직접 부른다 — 시계 없음) 지연 0인 Blocking
+// 작업 동안 펌프만으로 진행 창이 열려 보이고, Cancel이 token에 닿아 다음 펌프에 꺼지며, 작업이
+// 끝나면 펌프가 창을 닫는다.
+void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& expect) noexcept {
+    expect(progress.IsUiPumpAttached(), "the shell is the progress UI pump");
+    const Text title = Text::FromValue("Self-test UI thread task");
+    auto task = ProgressHub::Get().Begin({.title = &title,
+                                          .parent = NoProgressTask,
+                                          .presentation = ProgressPresentation::Blocking,
+                                          .cancel = ProgressCancel::UserCancellable,
+                                          .externalCancel = {},
+                                          .weightInParent = 1.0,
+                                          .selfWeight = 1.0,
+                                          .modalDelaySeconds = 0.0});
+    expect(task.IsOk(), "a UI thread blocking task starts");
+    if (!task) {
+        return;
+    }
+
+    // 첫 펌프가 창을 열어 크기를 맞추고, 다음 펌프가 보인다(모달 프레임 — Step과 같다).
+    for (uint32 pump = 0; pump < UiPumpSettleCount; ++pump) {
+        progress.PumpUi();
+    }
+
+    ProgressWindowView* view = progress.OpenedWindow();
+    ui::UiWindow* window = windows.FindModalWindow(progress.WindowId());
+    expect(view != nullptr && window != nullptr && windows.ActiveModalWindow() == window,
+           "the UI pump opens the progress window");
+    if (view != nullptr) {
+        expect(view->PressCancel(0), "the UI pump progress window Cancel is pressed");
+        expect(task.Value().Token().IsCancellationRequested(),
+               "the UI pump progress window Cancel requests the cancellation");
+        progress.PumpUi();
+        view = progress.OpenedWindow();
+        expect(view != nullptr && !view->CanCancel(0),
+               "the UI pump disables the Cancel after the request");
+    }
+
+    expect(task.Value().Finish(ProgressOutcome::Cancelled).IsOk(),
+           "the UI thread blocking task finishes");
+    progress.PumpUi();
+    expect(progress.OpenedWindow() == nullptr && windows.ActiveModalWindow() == nullptr,
+           "the UI pump closes the progress window");
+    (void)DrawShellFrames(windows);
+}
+
 // 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
 // (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
@@ -863,6 +912,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckProgress(allocator, windows, primary, content, progress, expect);
     CheckProgressList(allocator, windows, primary, content, progress, expect);
     CheckProgressWindow(allocator, windows, content, progress, expect);
+    CheckUiPump(windows, progress, expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");
