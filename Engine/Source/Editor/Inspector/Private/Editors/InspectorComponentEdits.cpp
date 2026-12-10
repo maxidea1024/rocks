@@ -16,12 +16,12 @@ Result<void> InspectorComponentEdits::Bind(const FieldHandle& parent,
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        if (!IsNumericValueKind(field->value.kind)) {
+        if (!IsNumericValueKind(child.Type().kind)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
         components[index].handle = child;
-        components[index].kind = field->value.kind;
+        components[index].kind = child.Type().kind;
         components[index].allocator = &allocator;
     }
 

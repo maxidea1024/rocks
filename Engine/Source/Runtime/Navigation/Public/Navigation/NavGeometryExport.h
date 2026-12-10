@@ -4,6 +4,7 @@
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
+#include <Navigation/NavAreaTable.h>
 #include <Navigation/NavGeometry.h>
 #include <World/Physics/BodyShapeElement.h>
 
@@ -50,15 +51,40 @@ ROCKS_NAVIGATION_API Result<void> AppendBodyElementTriangles(const BodyShapeElem
                                                              const PhysicsSettings& physics,
                                                              NavGeometry& out) noexcept;
 
+// body 원소 하나를 동적 장애물 area modifier로 out 뒤에 더한다(UE FCompositeNavModifier::
+// CreateAreaModifiers — NavigationModifier.cpp:971–1035, Docs/Design/Navigation 4.8절 NV3c).
+// toWorld는 컴포넌트 월드 transform이다.
+// - Box: 원소 center·rotation을 적용한 컴포넌트 공간 AABB를 toWorld로(UE CalcAABB(Identity)).
+// - Capsule: 원기둥(반경 r, 높이 2 × halfHeight — Rocks halfHeight는 반구 포함), transform은
+//   아래로 halfHeight · 원소 · 컴포넌트.
+// - Sphere: 원기둥(반경 r, 높이 2r), 원소 center 아래로 r · 컴포넌트(UE는 center를 빠뜨린다 — 차이
+//   16).
+// - Cylinder(Rocks — center가 가운데): 원기둥, 아래로 halfHeight · 원소 · 컴포넌트.
+// - Convex: 점(원소 · 컴포넌트). 점 없는 쿠킹 convex는 물리 표면 정점(ExtractBodyElementSurface).
+// - TriangleMesh·TaperedCapsule·종류 없음: 더하지 않고 성공(UE와 같다). 질의 충돌 없는 원소도 낸다.
+// transform 합성은 UE FTransform 곱(shear 버림)이다. 크기는 절댓값이고 캡슐 반경은 반높이를
+// 넘지 않는다. 오류(Warning을 남긴다): 비유한 크기·center·rotation, 모양 도우미 거부
+// (InvalidArgument — 3점 미만 Convex·비유한 transform 등), 표면 꺼내기 오류, 할당
+// 실패(OutOfMemory).
+ROCKS_NAVIGATION_API Result<void> AppendBodyElementModifier(const BodyShapeElement& element,
+                                                            const Transform& toWorld,
+                                                            const PhysicsSettings& physics,
+                                                            uint8 area, NavGeometry& out) noexcept;
+
 // World의 등록된 PrimitiveComponent 가운데 내비 관여(IsNavigationRelevant)인 것의 body 형상
-// (파괴 요청된 Actor·컴포넌트는 뺀다)
-// (BuildBodyGeometry)을 월드 삼각형으로 out 뒤에 더한다. ShapeComponent `dynamicObstacle`은
-// 형상을 내지 않는다(UE ShapeComponent.cpp:168–171 — NV3이 area modifier로 낸다). 원소 하나의
-// 오류는 Warning 뒤 그 원소만 뺀다(다른 원소·컴포넌트는 계속). 오류: 할당 실패(OutOfMemory — out은
-// 더하던 중일 수 있다).
+// (BuildBodyGeometry)을 월드 삼각형으로, 동적 장애물 ShapeComponent와 NavModifierVolume을 area
+// modifier로 out 뒤에 더한다(파괴 요청된 Actor·컴포넌트는 뺀다).
+// - ShapeComponent `dynamicObstacle`은 형상 대신 원소마다 modifier다(UE ShapeComponent.cpp:168–171,
+//   AppendBodyElementModifier). area는 `dynamicObstacleArea`(비면 Obstacle).
+// - NavModifierVolume은 상자 꼭짓점 8개의 Convex다(area 비면 Null, Default이고 바꾸기 없으면 없음).
+// 빌드는 잘못된 modifier 하나로 전체를 거부하므로 빌드 검사 조건을 여기서 먼저 거른다: 모르는
+// area 이름(areas에 없음)·Null 바꾸기·LowHeight 바꾸기(효과 없음)·모양 도우미 거부는 Warning 뒤 그
+// modifier만 뺀다. 원소 하나의 형상 오류도 Warning 뒤 그 원소만 뺀다. 오류: 할당 실패(OutOfMemory —
+// out은 더하던 중일 수 있다).
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_NAVIGATION_API Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
+                                                     const NavAreaTable& areas,
                                                      NavGeometry& out) noexcept;
 
 // World의 NavMeshBoundsVolume마다 선언 상자의 월드 AABB를 out 뒤에 더한다(UE

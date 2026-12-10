@@ -64,6 +64,16 @@ public:
     // SetTargets와 같다.
     Result<void> DropMissingTargets() noexcept;
 
+    // 마지막 ReadValues가 지을 때와 다른 컨테이너 원소 수(또는 같음·다름)를 보았는지다(29장 ST6b3b
+    // 세부 3 — 표를 다시 지어야 한다, STD113). Rebuild·SetTargets가 끈다.
+    bool StructureChanged() const noexcept {
+        return structureChanged_;
+    }
+
+    // 같은 대상으로 표를 다시 짓는다(원소 수가 바뀐 뒤 — 펼침은 키가 같아 이어진다). 오류는
+    // SetTargets와 같다.
+    Result<void> Rebuild() noexcept;
+
     Span<const ObjectHandle> Targets() const noexcept {
         return targets_.View();
     }
@@ -87,6 +97,8 @@ public:
 
     // FieldHandle의 몫이다(29장 STD109·STD110 — 오류·결과 규칙은 FieldHandle 주석).
     const FieldSchema* FieldOf(uint64 key) const noexcept;
+    ValueType TypeOf(uint64 key) const noexcept;
+    Result<CommandResult> EditContainer(uint64 key, ContainerOp op) noexcept;
     Result<InspectorValueState> ReadField(uint64 key, FieldValue& out) const noexcept;
     bool CanWrite(uint64 key) const noexcept;
     Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
@@ -126,8 +138,31 @@ public:
     // 등록부 없음 NotReady, 없는 키 NotFound, 범주·묶음 행 Unsupported, 공장 오류.
     Result<SharedPtr<ui::Element>> MakeValueElement(const ui::PropertyGridItem& item,
                                                     Allocator& allocator) noexcept override;
+    // 배열 머리 단추·원소 메뉴다(29장 ST6b3b 세부 3 — EditContainer 뒤 원소 수가 바뀌었으면 바로
+    // 다시 짓는다, 격자가 hook 뒤 Refresh한다). 실패는 Warning이다.
+    void OnArrayAdd(uint64 key) noexcept override;
+    void OnArrayClear(uint64 key) noexcept override;
+    void OnArrayInsert(uint64 key) noexcept override;
+    void OnArrayDelete(uint64 key) noexcept override;
+    void OnArrayDuplicate(uint64 key) noexcept override;
+    // 쓸 수 있는 원소 행이고 원소 수가 상한 미만이다(Duplicate는 struct 원소가 아님 — ST6b3b4).
+    bool CanArrayDuplicate(uint64 key) const noexcept override;
+    bool CanArrayInsert(uint64 key) const noexcept override;
 
 private:
+    // 컨테이너 path의 대상별 원소 수를 읽는다(모두 같으면 same, 첫 대상 수는 count). 오류는 첫
+    // 실패 대상의 PathCount 오류다.
+    Result<void> ReadCount(PropertyPath path, uint32& count, bool& same) const noexcept;
+    // InspectorCounter 질의다(user는 원본 — 같은 수만 답한다).
+    static Optional<uint32> CountElements(void* user, PropertyPath path) noexcept;
+    // 머리 마디의 원소 수를 다시 읽어 다름·읽기 실패·구조 바뀜을 고친다.
+    void ReadContainer(InspectorNode& node) noexcept;
+    // key 원소 행의 머리 마디다(원소 행이 아니면 null).
+    const InspectorNode* ContainerOf(const InspectorNode& node) const noexcept;
+    // 원소 행 key에 원소를 하나 더 넣을 수 있는지다(Insert·Duplicate).
+    bool CanGrow(uint64 key) const noexcept;
+    // 격자 hook 공용 몫이다(EditContainer → 바뀌었으면 Rebuild).
+    void ContainerHook(uint64 key, ContainerOp op) noexcept;
     ObjectRegistry& Registry() const noexcept;
     const ObjectAccessContext& Access() const noexcept;
     Result<void> AcceptTargets(const InspectorTargets& targets) noexcept;
@@ -161,6 +196,8 @@ private:
     EditCommands* commands_ = nullptr;
     uint64 readRevision_ = 0;
     uint64 requestId_ = 0;
+    // 마지막 ReadValues가 원소 수 바뀜을 보았다(StructureChanged).
+    bool structureChanged_ = false;
     // 진행 중인 끌기의 행 키와 명령 끌기 번호다(없으면 0).
     uint64 dragKey_ = 0;
     uint64 dragTransaction_ = 0;

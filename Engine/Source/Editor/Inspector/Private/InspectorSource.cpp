@@ -114,7 +114,8 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
 
     if (base_.IsValid()) {
         TypeRegistry& types = Registry().Types();
-        InspectorBuilder builder(allocator_, types, table_);
+        InspectorBuilder builder(allocator_, types, table_,
+                                 InspectorCounter{.function = &CountElements, .user = this});
         if (auto built = builder.Build(base_); !built) {
             Log::Warning(LogInspector, "The Inspector could not build the rows of {Type} ({Error})",
                          base_.Name(), ErrorCodeName(built.Error()));
@@ -215,6 +216,15 @@ Result<void> InspectorSource::AcceptTargets(const InspectorTargets& targets) noe
 
 void InspectorSource::ReadValues() noexcept {
     readRevision_ = document_ != nullptr ? document_->Revision() : 0;
+    // 머리 먼저: 원소 수가 지을 때와 다르면 표를 다시 지어야 한다(원소 행 읽기 실패는 알리지
+    // 않는다 — 다시 짓기가 고친다, 29장 ST6b3b 세부 3).
+    structureChanged_ = false;
+    for (InspectorNode& node : table_.nodes) {
+        if (node.kind == InspectorNodeKind::Container) {
+            ReadContainer(node);
+        }
+    }
+
     FieldValue value(allocator_);
     // 실패는 오류 하나로 묶어 알린다(첫 행과 행 수 — 대상 하나가 사라지면 모든 행이 실패한다).
     const InspectorNode* firstFailed = nullptr;
@@ -237,7 +247,7 @@ void InspectorSource::ReadValues() noexcept {
         }
     }
 
-    if (firstFailed != nullptr) {
+    if (firstFailed != nullptr && !structureChanged_) {
         WarnReadFailure(*firstFailed, firstError, failed);
     }
 }
@@ -362,7 +372,10 @@ Result<void> InspectorSource::EditTitle(const InspectorNode& node, String& out) 
         return assigned;
     }
 
-    return out.TryAppend(node.displayName.View());
+    // 원소 행은 컨테이너 이름이다("Edit Numbers" — 원소 이름은 번호뿐이다).
+    const InspectorNode* container = ContainerOf(node);
+    return out.TryAppend(container != nullptr ? container->displayName.View()
+                                              : node.displayName.View());
 }
 
 void InspectorSource::AfterCommand(const InspectorNode& node, const CommandResult& result,
@@ -702,9 +715,22 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
         break;
     case InspectorNodeKind::Value:
     case InspectorNodeKind::Struct:
+        out.kind = node->element != InspectorNoElement ? ui::PropertyGridItemKind::ArrayElement
+                                                       : ui::PropertyGridItemKind::Property;
+        out.arrayIndex = node->element != InspectorNoElement ? node->element : 0;
+        break;
+    case InspectorNodeKind::Container:
+        out.kind = ui::PropertyGridItemKind::ArrayHeader;
+        out.containerKind = ui::PropertyGridContainerKind::Array;
+        out.arrayCount = node->count;
+        break;
+    case InspectorNodeKind::More:
         out.kind = ui::PropertyGridItemKind::Property;
         break;
     }
+
+    // 정적 배열은 원소 수를 바꾸지 않는다(머리 단추·원소 메뉴 없음 — UiToolkit 35.14).
+    out.fixedCount = node->field != nullptr && node->field->value.kind == ValueKind::StaticArray;
 
     out.advanced = node->advanced;
     out.displayName = node->displayName.View();
@@ -727,18 +753,24 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
     }
 
-    if (node->kind == InspectorNodeKind::Category || node->kind == InspectorNodeKind::Group) {
+    if (node->kind == InspectorNodeKind::Category || node->kind == InspectorNodeKind::Group ||
+        node->kind == InspectorNodeKind::Container) {
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::Unsupported);
     }
 
-    const InspectorValueFactory factory = editors_->Find(*node->field);
+    // 남은 원소 수 행은 이름만이다("{Count} more elements").
+    if (node->kind == InspectorNodeKind::More) {
+        return EmptyValue(allocator);
+    }
+
+    const InspectorValueFactory factory = editors_->Find(node->value);
     if (factory == nullptr) {
         if (node->kind == InspectorNodeKind::Struct) {
             return EmptyValue(allocator);
         }
 
-        // 공장이 없는 종류는 빈 칸으로 두고 종류마다 한 번 알린다(참조·컨테이너는 ST6b3).
-        const auto kind = static_cast<uint32>(node->field->value.kind);
+        // 공장이 없는 종류는 빈 칸으로 두고 종류마다 한 번 알린다(참조는 ST6b3d).
+        const auto kind = static_cast<uint32>(node->value.kind);
         auto added = warnedKinds_.Add(kind);
         if (added && added.Value() == InsertOutcome::Inserted) {
             Log::Warning(LogInspector,
@@ -855,11 +887,11 @@ Result<TypeLease> InspectorSource::AcquireEnum(uint64 key) const noexcept {
         return Result<TypeLease>::Failure(ErrorCode::NotFound);
     }
 
-    if (node->field->value.kind != ValueKind::Enum) {
+    if (node->value.kind != ValueKind::Enum) {
         return Result<TypeLease>::Failure(ErrorCode::TypeMismatch);
     }
 
-    return Registry().Types().AcquireValueType(node->field->value.type, TypeKind::Enum);
+    return Registry().Types().AcquireValueType(node->value.type, TypeKind::Enum);
 }
 
 Result<Name> InspectorSource::MakeName(uint64 key, StringView text) const noexcept {

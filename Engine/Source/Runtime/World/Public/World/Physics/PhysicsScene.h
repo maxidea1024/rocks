@@ -44,6 +44,17 @@ struct PhysicsSceneStats {
     uint32 sharedShapes = 0;
 };
 
+// 물리 진행 전으로 미룬 kinematic 갱신 표시 하나다(PhysicsScene::MarkDeferredKinematicUpdate —
+// UE FDeferredKinematicUpdateInfo, PhysicsModule 9.9.6절).
+struct DeferredKinematicUpdate {
+    // 표시한 컴포넌트다(반영 때 PrimitiveComponent::OnDeferredKinematicUpdate를 받는다).
+    ObjectHandle component;
+    // 합친 순간이동 종류다(None 뒤 TeleportPhysics는 올리고 ResetPhysics는 올리지 않는다).
+    TeleportMode teleport = TeleportMode::None;
+    // 합친 skinning 필요 여부다(OR).
+    bool needsSkinning = false;
+};
+
 // World가 부르는 물리 장면 접점이다(Docs/Design/PhysicsModule 2.2절 — UE UWorld::GetPhysicsScene이
 // 돌려주는 자리). World 모듈은 물리 엔진을 모르므로 이 추상 클래스만 알고, 구현은 Physics 모듈의
 // Jolt 장면이다. 접점은 Physics 모듈의 PhysicsWorldSubsystem이 World 초기화 때 꽂고(World::
@@ -370,6 +381,29 @@ public:
     // 부른다(PhysicsModule 3.3절 PMD34). 루프 안에서 준 Kinematic 목표는 그 스텝에 닿고, 루프
     // 밖(PrePhysics Tick 등)에서 준 목표는 프레임의 남은 고정 스텝에 나뉜다.
     virtual void SetFixedStepLoop(bool inside) noexcept = 0;
+
+    // kinematic 갱신을 물리 진행 전으로 미뤄 표시한다(UE MarkForPreSimKinematicUpdate —
+    // PhysicsModule 9.9.6절). 처음이면 표시 순서 끝에 넣고, 이미 있으면 합친다: teleport는
+    // None일 때 새 값이 TeleportPhysics면 올리고(ResetPhysics는 올리지 않는다), needsSkinning은
+    // OR다. World가 Physics 단계에 들어갈 때와 고정 스텝마다 PhysicsSimulate 앞에서
+    // TakeDeferredKinematicUpdates로 꺼내 컴포넌트에 반영시킨다. 오류: null handle
+    // (InvalidArgument), 할당 실패.
+    //
+    // 사용 예(skeletal 애니메이션 갱신):
+    //   if (scene.MarkDeferredKinematicUpdate(Handle(), teleport, needsSkinning)) { return; }
+    virtual Result<void> MarkDeferredKinematicUpdate(ObjectHandle component, TeleportMode teleport,
+                                                     bool needsSkinning) noexcept = 0;
+
+    // 컴포넌트의 표시를 지운다(UE ClearPreSimKinematicUpdate). 없으면 무동작이다. 물리 상태를
+    // 지울 때 부른다.
+    virtual void ClearDeferredKinematicUpdate(ObjectHandle component) noexcept = 0;
+
+    // 컴포넌트에 반영 전 표시가 있는지다.
+    virtual bool HasDeferredKinematicUpdate(ObjectHandle component) const noexcept = 0;
+
+    // 표시를 표시 순서대로 꺼내고 목록을 비운다. 꺼낸 span은 다음 Take까지 그대로다(반영 중
+    // 새 표시는 다음 꺼내기 몫이다).
+    virtual Span<const DeferredKinematicUpdate> TakeDeferredKinematicUpdates() noexcept = 0;
 
 protected:
     PhysicsScene() noexcept = default;

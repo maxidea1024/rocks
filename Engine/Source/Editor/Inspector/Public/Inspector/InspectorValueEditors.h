@@ -97,8 +97,9 @@ public:
     // owner가 등록한 공장을 모두 지우고 지운 수를 돌려준다.
     usize UnregisterOwner(StringView owner) noexcept;
 
-    // field의 공장이다(없으면 null).
-    InspectorValueFactory Find(const FieldSchema& field) const noexcept;
+    // 값 형식 type의 공장이다(struct는 그 TypeId, 그 밖은 종류 — 행 값 형식은 FieldHandle::Type,
+    // 없으면 null).
+    InspectorValueFactory Find(ValueType type) const noexcept;
 
     usize Size() const noexcept {
         return entries_.Size();

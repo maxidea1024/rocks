@@ -435,12 +435,12 @@ void SkeletalMeshComponent::UpdateEndPhysicsRegistration() noexcept {
 
 // --- 애니메이션 → body(9.5절 5) ---
 
-void SkeletalMeshComponent::UpdateKinematicBonesToAnim(TeleportMode teleport,
-                                                       bool needsSkinning) noexcept {
+void SkeletalMeshComponent::UpdateKinematicBonesToAnim(TeleportMode teleport, bool needsSkinning,
+                                                       KinematicDeferral deferral) noexcept {
     // per-poly는 뼈 body 대신 삼각형 body 하나를 갱신한다(9.9.1절 PH9e2c — UE는 Mobility를 보지
     // 않는다).
     if (EnablesPerPolyCollision()) {
-        UpdatePerPolyToAnim(teleport, needsSkinning);
+        UpdatePerPolyToAnim(teleport, needsSkinning, deferral);
         return;
     }
 
@@ -461,7 +461,61 @@ void SkeletalMeshComponent::UpdateKinematicBonesToAnim(TeleportMode teleport,
         }
     }
 
-    PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    // SkipAllBones 판정 뒤 미룬다(UE PA:588 순서 — 9.9.6절).
+    if (deferral == KinematicDeferral::Allow && DeferKinematicUpdate(teleport, needsSkinning)) {
+        return;
+    }
+
+    PushBonesToBodies(teleporting ? TeleportMode::TeleportPhysics : TeleportMode::None,
+                      teleporting);
+}
+
+bool SkeletalMeshComponent::DeferKinematicUpdate(TeleportMode teleport,
+                                                 bool needsSkinning) noexcept {
+    // 물리에만 쓰는 body(PhysicsOnly — 질의에 안 나온다)는 칸이 꺼져도 미룬다(UE).
+    auto resolved = TryResolveCollision();
+    const bool physicsOnly =
+        resolved && resolved.Value().collisionEnabled == CollisionEnabled::PhysicsOnly;
+    if (!deferKinematicBoneUpdate_ && !physicsOnly) {
+        return false;
+    }
+
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    if (scene == nullptr) {
+        return false;
+    }
+
+    if (auto marked = scene->MarkDeferredKinematicUpdate(Handle(), teleport, needsSkinning);
+        !marked) {
+        Log::Warning(LogSkeletalPhysicsBlend,
+                     "Skeletal mesh component #{Slot} could not defer its kinematic bone update; "
+                     "it updates the physics bodies now: {Error}",
+                     Handle().slot, ErrorCodeName(marked.Error()));
+        return false;
+    }
+
+    return true;
+}
+
+void SkeletalMeshComponent::OnDeferredKinematicUpdate(TeleportMode teleport,
+                                                      bool needsSkinning) noexcept {
+    // per-poly는 미루지 않고 바로 갱신한다(UE DisallowDeferral 호출).
+    if (EnablesPerPolyCollision()) {
+        UpdatePerPolyToAnim(teleport, needsSkinning, KinematicDeferral::Disallow);
+        return;
+    }
+
+    if (bodies_.IsEmpty() || !HasWorld()) {
+        return;
+    }
+
+    // UE는 kinematic 목표 없이 늘 순간이동한다(SetX·SetR — "TODO: Kinematic targets"). 표시 때 본
+    // SkipAllBones·Mobility는 다시 보지 않는다.
+    PushBonesToBodies(TeleportMode::TeleportPhysics, teleport != TeleportMode::None);
+}
+
+void SkeletalMeshComponent::PushBonesToBodies(TeleportMode mode, bool moveSimulating) noexcept {
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
     const PhysicsAssetShared* asset = GetPhysicsAsset();
     if (scene == nullptr || asset == nullptr) {
         return;
@@ -473,10 +527,9 @@ void SkeletalMeshComponent::UpdateKinematicBonesToAnim(TeleportMode teleport,
     // 않는다).
     const bool uniformScale = componentWorld.HasUniformScale(math::KindaSmallNumber<double>);
     Span<const Transform3f> pose = ComponentSpaceTransforms();
-    const TeleportMode mode = teleporting ? TeleportMode::TeleportPhysics : TeleportMode::None;
     for (usize body = 0; body < bodies_.Size(); ++body) {
         const PhysicsBodyHandle handle = bodies_[body];
-        if (handle.IsNull() || (!teleporting && IsBodySimulating(static_cast<int32>(body)))) {
+        if (handle.IsNull() || (!moveSimulating && IsBodySimulating(static_cast<int32>(body)))) {
             continue;
         }
 
@@ -524,7 +577,13 @@ void SkeletalMeshComponent::OnTransformUpdated() noexcept {
     SkinnedMeshComponent::OnTransformUpdated();
     // 결과 반영·skipPhysicsMove 이동은 body로 되돌려 보내지 않는다(UE SkipPhysicsUpdate).
     if (!IsApplyingPhysicsResult()) {
-        UpdateKinematicBonesToAnim(CurrentMoveTeleport(), false);
+        // 부모에서 전해진 이동은 이번 프레임 물리 루프가 끝났으면 미루지 않는다(반영이 다음
+        // 프레임까지 밀린다 — UE PropagateFromParent 조건, 9.9.6절).
+        const bool lateFromParent =
+            IsTransformUpdateFromParent() && HasWorld() && GetWorld().FramePhysicsDone();
+        UpdateKinematicBonesToAnim(CurrentMoveTeleport(), false,
+                                   lateFromParent ? KinematicDeferral::Disallow
+                                                  : KinematicDeferral::Allow);
     }
 }
 

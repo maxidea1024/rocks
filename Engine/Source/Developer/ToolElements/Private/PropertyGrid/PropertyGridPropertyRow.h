@@ -62,6 +62,9 @@ private:
     Result<SharedPtr<Element>> MakeValue(PropertyGrid& grid, const PropertyGridItem& item) noexcept;
     Result<SharedPtr<Element>> MakeArrayHeaderValue(PropertyGrid& grid,
                                                     const PropertyGridItem& item) noexcept;
+    // 배열 머리의 더하기·비우기 단추를 stack 끝에 둔다(고정 길이가 아닐 때 — 35.14).
+    Result<void> AddArrayButtons(PropertyGrid& grid, const PropertyGridItem& item,
+                                 HorizontalStack& stack) noexcept;
     Result<SharedPtr<Button>> MakeIconButton(PropertyGrid& grid, VectorImageKey icon,
                                              StringView toolTip) noexcept;
     Result<SharedPtr<Element>> MakeElementMenu(PropertyGrid& grid) noexcept;

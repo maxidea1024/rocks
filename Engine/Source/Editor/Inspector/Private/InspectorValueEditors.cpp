@@ -111,14 +111,14 @@ usize InspectorValueEditors::UnregisterOwner(StringView owner) noexcept {
     return removed;
 }
 
-InspectorValueFactory InspectorValueEditors::Find(const FieldSchema& field) const noexcept {
-    const bool isStruct = field.value.kind == ValueKind::Struct;
+InspectorValueFactory InspectorValueEditors::Find(ValueType type) const noexcept {
+    const bool isStruct = type.kind == ValueKind::Struct;
     for (const Entry& entry : entries_) {
-        if (entry.kind != field.value.kind) {
+        if (entry.kind != type.kind) {
             continue;
         }
 
-        if (!isStruct || entry.type == field.value.type) {
+        if (!isStruct || entry.type == type.type) {
             return entry.factory;
         }
     }

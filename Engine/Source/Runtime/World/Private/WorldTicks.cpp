@@ -6,8 +6,10 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
-#include <World/SceneComponent.generated.h>
 #include <World/Physics/PhysicsScene.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 
@@ -387,6 +389,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
 
     const uint64 start = platform::MonotonicNanoseconds();
     inTick_ = true;
+    framePhysicsDone_ = false;
     ObjectAccessScope scope(Access());
     HookScope hooks(*this);
     lastStep_ = plan.Value();
@@ -425,6 +428,13 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
             fixed.deltaSeconds = lastStep_.fixedStepSeconds;
             fixed.unscaledDeltaSeconds = lastStep_.fixedStepSeconds;
             fixed.fixedStepCount = lastStep_.fixedSteps;
+            // 미룬 kinematic 갱신은 물리 진행 전 프레임에 한 번 반영한다(UE StartPhysics —
+            // pause 중에는 돌지 않는다, PhysicsModule 9.9.6절). 고정 스텝 루프 밖이라 바로
+            // 갱신과 같은 목표 나눔이다.
+            if (!frame.paused) {
+                FlushDeferredKinematicUpdates();
+            }
+
             inFixedSteps_ = true;
             if (PhysicsScene* scene = GetPhysicsScene(); scene != nullptr) {
                 scene->SetFixedStepLoop(true);
@@ -448,6 +458,8 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                     }
                 }
 
+                // Fixed hook이 한 kinematic 갱신 표시는 그 스텝에 닿게 반영한다(9.9.6절).
+                FlushDeferredKinematicUpdates();
                 // 그 스텝의 사용자 Fixed hook 뒤 물리 진행(15.4절 — 고정 스텝마다).
                 auto simulated = RunEngineStage(EngineStage::PhysicsSimulate, phase, fixed);
                 if (!simulated && outcome) {
@@ -456,6 +468,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
             }
 
             inFixedSteps_ = false;
+            framePhysicsDone_ = true;
             if (PhysicsScene* scene = GetPhysicsScene(); scene != nullptr) {
                 scene->SetFixedStepLoop(false);
             }
@@ -537,9 +550,34 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     }
 
     StepGarbageCollection();
+    framePhysicsDone_ = false;
     inTick_ = false;
     tickNanoseconds_ = platform::MonotonicNanoseconds() - start;
     return outcome;
+}
+
+void World::FlushDeferredKinematicUpdates() noexcept {
+    PhysicsScene* scene = GetPhysicsScene();
+    if (scene == nullptr) {
+        return;
+    }
+
+    // 꺼낸 span은 다음 Take까지 그대로다(반영 hook이 한 새 표시는 다음 반영 몫).
+    for (const DeferredKinematicUpdate& update : scene->TakeDeferredKinematicUpdates()) {
+        // 반영 hook은 장면을 떼면 안 된다 — 떼었으면 남은 표시를 버리고 크게 알린다.
+        if (GetPhysicsScene() != scene) {
+            Log::Error(LogWorld,
+                       "A deferred kinematic update detached the physics scene; the remaining "
+                       "deferred kinematic updates were dropped");
+            return;
+        }
+
+        // 사라진 컴포넌트는 건너뛴다(UE weak 포인터).
+        (void)With<PrimitiveComponent>(
+            update.component, [&](PrimitiveComponent& primitive) noexcept {
+                primitive.OnDeferredKinematicUpdate(update.teleport, update.needsSkinning);
+            });
+    }
 }
 
 } // namespace rocks

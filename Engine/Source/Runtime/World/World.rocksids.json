@@ -3328,6 +3328,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ShapeComponent::dynamicObstacleArea_",
+      "id": "f13d659adbfd467f86ecb4be879c2e71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ShapeComponent::dynamicObstacle_",
       "id": "15da756fde0949e49c8bf767c9367e0a",
       "aliases": [],

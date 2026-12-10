@@ -791,6 +791,15 @@ public:
     virtual void OnEndPhysics() noexcept {
     }
 
+    // 미룬 kinematic 갱신을 반영하라는 hook이다(PhysicsScene::MarkDeferredKinematicUpdate로
+    // 표시한 컴포넌트만 — UE UpdateKinematicsOnDeferredSkelMeshes, PhysicsModule 9.9.6절).
+    // World가 Physics 단계에 들어갈 때(pause 중 제외)와 고정 스텝마다 PhysicsSimulate 앞에서
+    // 표시 순서대로 부른다. teleport·needsSkinning은 합친 표시 값이다. 기본은 무동작이다.
+    virtual void OnDeferredKinematicUpdate(TeleportMode teleport, bool needsSkinning) noexcept {
+        (void)teleport;
+        (void)needsSkinning;
+    }
+
     // 방사 충격량·힘을 무시하는지다(UE bIgnoreRadialImpulse·bIgnoreRadialForce — 영속, 기본 거짓).
     bool GetIgnoreRadialImpulse() const noexcept {
         return ignoreRadialImpulse_;

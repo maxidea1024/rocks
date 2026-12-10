@@ -20,6 +20,14 @@ const FieldSchema* FieldHandle::Field() const noexcept {
     return source_ != nullptr ? source_->FieldOf(key_) : nullptr;
 }
 
+ValueType FieldHandle::Type() const noexcept {
+    return source_ != nullptr ? source_->TypeOf(key_) : ValueType{};
+}
+
+Result<CommandResult> FieldHandle::EditContainer(ContainerOp op) const noexcept {
+    return source_ != nullptr ? source_->EditContainer(key_, op) : NoSource();
+}
+
 bool FieldHandle::IsEditable() const noexcept {
     return source_ != nullptr && source_->CanWrite(key_);
 }

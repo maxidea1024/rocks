@@ -61,6 +61,22 @@ public:
     // 잎 필드 스키마다(없는 행·범주 행은 null). 원본이 다시 지을 때까지 유효하다.
     const FieldSchema* Field() const noexcept;
 
+    // 행 값 형식이다(필드 행은 필드 값 형식, 배열 원소 행은 원소 형식 — 29장 ST6b3b 세부 3. 값 칸
+    // 공장은 이것으로 고르고 읽는다). 없는 행·범주 행은 Opaque다. Field()는 원소 행에서도 컨테이너
+    // 필드다(메타 — 범위·단위·노출).
+    ValueType Type() const noexcept;
+
+    // 컨테이너 구조를 바꾼다(18장 EditContainer — 29장 ST6b3b 세부 3). 컨테이너 머리 행 handle은
+    // Add·Clear, 원소 행 handle은 Insert·Delete·Duplicate다(제목은 명령 기본 — "Add Element" 등).
+    // 원소 수가 바뀌면 원본 StructureChanged가 켜진다(격자 hook이면 원본이 바로 다시 짓는다).
+    // 오류: 없는 행 NotFound, 컨테이너·원소 행이 아니거나 op가 그 행에 맞지 않음 Unsupported,
+    // 읽기 전용·명령 없음·정적 배열 PermissionDenied, 끌기 중 Busy. 명령 거부·실패는 결과로
+    // 돌려준다(Warning은 Set과 같다).
+    //
+    // 사용 예(배열 머리에 원소 하나 더하기):
+    //   auto added = source.Handle(numbersKey).EditContainer(ContainerOp::Add);
+    Result<CommandResult> EditContainer(ContainerOp op) const noexcept;
+
     // 쓸 수 있는 값 행인지다(아래 쓰기 오류가 없을 때 참 — 명령 검증은 따로다).
     bool IsEditable() const noexcept;
 
