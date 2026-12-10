@@ -2900,12 +2900,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (!recorded) {
                 if (!material->recordFailureReported) {
+                    // 장치가 셰이더·파이프라인을 거부하면(DependencyFailed) 그 이유(GLSL
+                    // 컴파일·링크 로그 등)는 장치 LastError에만 있다.
+                    const StringView deviceReason =
+                        !pipeline && pipeline.Error() == ErrorCode::DependencyFailed
+                            ? device.LastError()
+                            : StringView();
                     Log::Error(LogRenderer,
                                "Render material {Index}:{Generation} draw could not be recorded "
-                               "(mesh {Mesh}, {Step}: {Error}{Link}); its draws are skipped",
+                               "(mesh {Mesh}, {Step}: {Error}{Link}; device: {Device}); its draws "
+                               "are skipped",
                                batch.material.slot.index, batch.material.slot.generation,
                                batch.mesh.slot.index, failedStep, ErrorCodeName(failedError),
-                               cache.LastLinkFailure());
+                               cache.LastLinkFailure(), deviceReason);
                     material->recordFailureReported = true;
                 }
 

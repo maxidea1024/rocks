@@ -1,6 +1,6 @@
 ## 43. Liquid glass(LQ)
 
-- 상태: 개정 17(2026-12-10 — LQ4d1 구현 기록 43.8절 17: 위젯 애셋의 출처 둘은 Warning 뒤 에셋을 씀, 요소는 상태·텍스처·메타가 바뀌면 다시 그림). 개정 16(2026-12-10 — LQ4d 세부 설계 43.8절 16: 텍스처 렌더 정보·UI 에셋 상태에 거리장 메타, 모양 값 `GlassShape::fieldTexture`, `GlassSurface::SetShapeAsset`·위젯 `shapeAsset`(모양 출처는 하나), 읽는 중·거리장이 아닌 텍스처는 그리지 않음, 갤러리 텍스처 `T_UiGlassDrop`, self-test 195–197, 단계 LQ4d1·LQ4d2). 개정 15(2026-12-10 — 43.8절 15: 유리 PS의 배경·결과 텍스처 slot을 흐림 합성과 따로 찾는다. Vulkan은 상수 버퍼 `UiGlassShapes` 뒤로 텍스처 binding이 밀려 같은 slot 요구가 Open을 InvalidArgument로 막았다). 개정 14(2026-12-10 — LQ4c 구현 기록 43.8절 14: 갤러리 self-test Application에 실제 창과 같은 벡터 resolver를 단다). 개정 13(2026-12-10 — LQ4c 세부 결정 43.8절 8: `SetShapeImage`는 빈 키를 거부하고 지우기는 `ClearShapeImage`, 위젯 `shapeImage`는 벡터 이미지 키 경로 문자열(기존 경로 속성이 없어 새로 정함), 갤러리 SVG 둘을 데모 아이콘에 더함). 개정 12(2026-12-10 — LQ4b 구현 기록 43.8절 13: self-test 191의 경계 띠는 느슨한 허용 차(측정), 셰이더 다시 만들기가 유리 slot을 옮기지 않던 것을 고침). 개정 11(2026-12-10 — LQ4b 세부 결정 43.8절 4·5·6·9: 화소 크기는 `MaxVectorImagePixels` − 2·spread로 자르고 spread 배율은 두 열 길이 중 큰 값, 유리 명령의 `DrawCommand::resource`가 거리장 페이지(텍스처 풀기 경로 공유), 텍셀 크기는 셰이더 `GetDimensions`, self-test 191은 같은 자리 두 번 그려 비교·194는 batch만). 개정 10(2026-12-10 — LQ4a2 구현 기록 43.8절 12: `ResolveDistanceField` 기본 구현은 Unsupported, 띠를 더한 변도 `MaxVectorImagePixels` 안, `FontAtlasPage` 화소 byte 수 판, 오류 이름 NotSupported → Unsupported). 개정 9(2026-12-10 — LQ4a1 구현 기록 43.8절 11: 거리장 만들기는 TinySDF 대신 경계 조각 dead reckoning(0·1 화소는 화소 변, 부분 덮임은 Gustavson 덮임-거리 관계의 접선 조각), 측정 오차, LQ4a를 LQ4a1·LQ4a2로 나눔). 개정 8(2026-12-10 — LQ4 세부 설계 43.8절: 거리장은 R16Float 부호 거리(필드 화소), TinySDF식 덮임 EDT `raster::BuildSignedDistanceField`, 벡터 atlas 거리장 페이지·`ResolveDistanceField`, 모양마다 거리장 칸·명령당 거리장 페이지 하나, 상수 버퍼 512 byte, self-test 190–194, 단계 LQ4a–d). 개정 7(2026-12-09 — LQ3c 구현 기록 43.7절 10: 멤버는 그리기 때 조상 그룹을 찾고, 그룹 배치·스타일 변경이 멤버를 다시 기록, 갤러리 행은 움직이는 원). 개정 6(2026-12-09 — LQ3b 구현 기록 43.7절 9: 루트 상수 112 byte, 모양 상수 버퍼 묶기 실패는 그리지 않고 Error). 개정 5(2026-12-09 — LQ3a 구현 기록 43.7절 8: 명령 불투명도는 모양마다 곱해 두고 GlassDraw에 따로 두지 않음). 개정 4(2026-12-09 — LQ3 세부 설계 43.7절: smooth min 식·법선·모양별 α, 그룹 키로 batch에서 합치기, 모양 상수 버퍼 384 byte, GlassGroup 요소, self-test 104–109, 단계 LQ3a–c). 개정 3(2026-12-09 — LQ2 구현 기록 43.6절 끝: 테마 이름은 "Glass" 하나, 명시 스타일·`UseThemeStyle`, 갤러리 두 행, 43.2절 매끄러움을 남는 자리만큼 줄여 원·캡슐은 원호). 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
+- 상태: 개정 18(2026-12-10 — LQ4d2 구현 기록 43.8절 18: 렌더 상수·CPU 기준의 거리장 판정을 출처 칸이 아니라 풀린 자원 `IsGlassFieldShape`로, 물방울 spread 32, self-test는 에셋 brush self-test 안). 개정 17(2026-12-10 — LQ4d1 구현 기록 43.8절 17: 위젯 애셋의 출처 둘은 Warning 뒤 에셋을 씀, 요소는 상태·텍스처·메타가 바뀌면 다시 그림). 개정 16(2026-12-10 — LQ4d 세부 설계 43.8절 16: 텍스처 렌더 정보·UI 에셋 상태에 거리장 메타, 모양 값 `GlassShape::fieldTexture`, `GlassSurface::SetShapeAsset`·위젯 `shapeAsset`(모양 출처는 하나), 읽는 중·거리장이 아닌 텍스처는 그리지 않음, 갤러리 텍스처 `T_UiGlassDrop`, self-test 195–197, 단계 LQ4d1·LQ4d2). 개정 15(2026-12-10 — 43.8절 15: 유리 PS의 배경·결과 텍스처 slot을 흐림 합성과 따로 찾는다. Vulkan은 상수 버퍼 `UiGlassShapes` 뒤로 텍스처 binding이 밀려 같은 slot 요구가 Open을 InvalidArgument로 막았다). 개정 14(2026-12-10 — LQ4c 구현 기록 43.8절 14: 갤러리 self-test Application에 실제 창과 같은 벡터 resolver를 단다). 개정 13(2026-12-10 — LQ4c 세부 결정 43.8절 8: `SetShapeImage`는 빈 키를 거부하고 지우기는 `ClearShapeImage`, 위젯 `shapeImage`는 벡터 이미지 키 경로 문자열(기존 경로 속성이 없어 새로 정함), 갤러리 SVG 둘을 데모 아이콘에 더함). 개정 12(2026-12-10 — LQ4b 구현 기록 43.8절 13: self-test 191의 경계 띠는 느슨한 허용 차(측정), 셰이더 다시 만들기가 유리 slot을 옮기지 않던 것을 고침). 개정 11(2026-12-10 — LQ4b 세부 결정 43.8절 4·5·6·9: 화소 크기는 `MaxVectorImagePixels` − 2·spread로 자르고 spread 배율은 두 열 길이 중 큰 값, 유리 명령의 `DrawCommand::resource`가 거리장 페이지(텍스처 풀기 경로 공유), 텍셀 크기는 셰이더 `GetDimensions`, self-test 191은 같은 자리 두 번 그려 비교·194는 batch만). 개정 10(2026-12-10 — LQ4a2 구현 기록 43.8절 12: `ResolveDistanceField` 기본 구현은 Unsupported, 띠를 더한 변도 `MaxVectorImagePixels` 안, `FontAtlasPage` 화소 byte 수 판, 오류 이름 NotSupported → Unsupported). 개정 9(2026-12-10 — LQ4a1 구현 기록 43.8절 11: 거리장 만들기는 TinySDF 대신 경계 조각 dead reckoning(0·1 화소는 화소 변, 부분 덮임은 Gustavson 덮임-거리 관계의 접선 조각), 측정 오차, LQ4a를 LQ4a1·LQ4a2로 나눔). 개정 8(2026-12-10 — LQ4 세부 설계 43.8절: 거리장은 R16Float 부호 거리(필드 화소), TinySDF식 덮임 EDT `raster::BuildSignedDistanceField`, 벡터 atlas 거리장 페이지·`ResolveDistanceField`, 모양마다 거리장 칸·명령당 거리장 페이지 하나, 상수 버퍼 512 byte, self-test 190–194, 단계 LQ4a–d). 개정 7(2026-12-09 — LQ3c 구현 기록 43.7절 10: 멤버는 그리기 때 조상 그룹을 찾고, 그룹 배치·스타일 변경이 멤버를 다시 기록, 갤러리 행은 움직이는 원). 개정 6(2026-12-09 — LQ3b 구현 기록 43.7절 9: 루트 상수 112 byte, 모양 상수 버퍼 묶기 실패는 그리지 않고 Error). 개정 5(2026-12-09 — LQ3a 구현 기록 43.7절 8: 명령 불투명도는 모양마다 곱해 두고 GlassDraw에 따로 두지 않음). 개정 4(2026-12-09 — LQ3 세부 설계 43.7절: smooth min 식·법선·모양별 α, 그룹 키로 batch에서 합치기, 모양 상수 버퍼 384 byte, GlassGroup 요소, self-test 104–109, 단계 LQ3a–c). 개정 3(2026-12-09 — LQ2 구현 기록 43.6절 끝: 테마 이름은 "Glass" 하나, 명시 스타일·`UseThemeStyle`, 갤러리 두 행, 43.2절 매끄러움을 남는 자리만큼 줄여 원·캡슐은 원호). 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
 - 요청: 사용자 2026-12-09 — "맥 UI처럼 liquid glass 효과를 줄수 있겠지? 네모 영역이 아니더라도?". BQ1(18.9절)과 Core math 정수 지원 뒤 "순서대로"로 착수.
 - 순서: LQ1 렌더 경로 → LQ2 요소·위젯·테마·갤러리 → LQ3 합쳐지는 유리 → LQ4 임의 모양. 단계마다 리뷰어 하나.
 
@@ -336,7 +336,7 @@
       - 출처는 하나다. 모양 에셋을 넣으면 `shapeImage`를 비우고, `SetShapeImage`는 모양 에셋을 비운다.
       - `ApplyProperties`에서 두 속성이 모두 차 있으면(손으로 고친 애셋) 위젯 Warning 한 번(`UiWidget.Glass`)을 남기고 모양 에셋을 쓴다. 원인을 알리는 대체다(개정 17 — 요소에 "그리지 않음" 상태를 따로 두지 않는다). 세터는 서로 비우므로 코드로는 생기지 않는다.
     - **갤러리.**
-      - GalleryContent 텍스처 `/Game/Textures/T_UiGlassDrop`. 원본은 `Sources/GlassDrop.png`, 128×128 물방울 알파이고 RGB는 흰색이다. 설정은 `distanceField` true, spread 16, `maxTextureSize` 0이다. id는 `0b70a001-5c3e-4d21-9f6a-0000000000a3`이다.
+      - GalleryContent 텍스처 `/Game/Textures/T_UiGlassDrop`. 원본은 `Sources/GlassDrop.png`, 128×128 물방울 알파이고 RGB는 흰색이다. 설정은 `distanceField` true, spread 32(개정 18 — 그룹 합칠 거리 24를 덮도록), `maxTextureSize` 0이다. id는 `0b70a001-5c3e-4d21-9f6a-0000000000a3`이다.
       - Effects "Liquid Glass (asset)" 행:
         - 줄무늬 배경 위에 물방울 유리 하나.
         - 그룹 안에서 원과 합쳐지는 물방울 하나.
@@ -368,6 +368,27 @@
       - `UiWorld_AssetBrushesDistanceFieldTexture`: R16Float 한 mip 쿠킹 패키지를 실제 캐시로 읽어 메타·여백 포함 크기가 상태에 옴, 보통 텍스처는 메타 없음.
       - UI 시험 804, `TextureRenderCache` 시험 7 통과.
     - CorruptData 갈래는 시험하지 않는다. 쿠킹 로드 검증(`TexturePlatformData::Validate`)이 그 조합을 먼저 거부해, 실제 캐시로는 닿지 않는 방어다.
+
+18. **LQ4d2 상태(2026-12-10).**
+    - 갤러리 콘텐츠:
+      - `Sources/GlassDrop.png`: 원 (64, 80)·반경 42와, 꼭짓점 (64, 10)에서 원에 접하는 원뿔의 합이다. 4×4 표본 덮임을 알파로 둔다.
+      - `T_UiGlassDrop`(id `…a3`): `distanceField` true, spread 32이고, 192×192 R16Float로 쿠킹된다.
+      - spread를 16에서 32로 올렸다. 그룹 물방울(90 단위)의 배율은 약 0.7이라, 16이면 바깥 거리가 11 단위까지만 정확해 합칠 거리 24에 못 미친다.
+      - README 표와 다시 임포트 명령에 더했다.
+    - UiDemo:
+      - `GalleryAsset::GlassDropTexture`를 더하고, `StartAssetBrushes`가 T_UiSample과 함께 미리 상주시킨다. 그래서 self-test의 `SettleAssets`가 IO를 시간으로 기다리지 않는다.
+      - Effects "Liquid Glass (asset)" 행: 물방울 유리 하나와, 그룹 안에서 원과 이어지는 물방울이다. 쿠킹이 없으면 행을 두지 않는다. 쿠킹 안내는 Asset Brush 묶음이 보인다.
+    - self-test: 에셋 brush self-test(`VerifyAssetBrushes`)가 Warning 없음 검사 뒤 `VerifyGlassAsset`을 부른다(같은 Capture 길·같은 로그 계수기, `UiFramework.Glass` Warning을 따로 센다).
+      - 장면: T_UiSample을 96×96으로 늘린 배경 위에 같은 크기 유리 하나다.
+      - 판정: 유리가 없는 그림과 비교한다. 196은 몸통 안쪽 두 자리의 세 채널 차 합이 12 이상, 사각형 모서리와 몸통 왼쪽 밖 4.5 자리는 채널당 2 안이다. 197은 T_UiSample 모양의 그림 전체가 원본이고 유리 Warning이 한 번이다.
+      - 설계의 "텍스처가 정해진 프레임 안에 Ready가 아님"은 `SettleAssets` 실패로 195에 든다.
+    - 찾아 고친 결함: 첫 self-test가 196(모서리가 27만큼 바뀜)으로 실패했고, 스냅샷의 물방울이 사각형이었다.
+      - 원인: UiRender `MakeGlassShapeConstants`와 `SampleGlassGroup`이 "거리장 모양인가"를 `fieldImage`(벡터 이미지 출처)로 판정했다. 텍스처 출처 모양은 상수에서 해석 상자(반경 0)가 됐다.
+      - 고침: UiCore `IsGlassFieldShape`(풀린 `field.resource`가 있는가)로 두 곳이 같이 판정한다. 기록이 두 출처 모두 field를 채우기 때문이다.
+      - 시험: CPU 기준 시험 도우미는 출처 칸 대신 자원을 채운다. `UiRender_GlassShapeConstantsPackFields`에 텍스처 출처는 거리장, 풀리지 않은 출처 칸만 있으면 해석 모양을 더했다.
+    - 확인:
+      - UI 시험 804 통과, UiDemo self-test 0(195–197 포함).
+      - Effects 스냅샷: 물방울 안쪽이 흐리고 굴절하며 반사광이 윤곽을 따른다. 그룹의 원과 물방울이 목으로 이어진다. 기존 유리 행은 그대로다.
 
 ### 43.9 버린 대안
 

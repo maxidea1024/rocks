@@ -196,7 +196,8 @@ constexpr float FieldEdgeColumn = 8;
 GlassShape FieldTestShape() noexcept {
     GlassShape shape;
     shape.rect = {{10, 20}, {34, 76}};
-    shape.fieldImage = VectorImageKey::FromPath("Test/Edge");
+    // 거리장 모양 판정은 풀린 자원이다(IsGlassFieldShape — 출처 칸은 보지 않는다).
+    shape.field.resource = SlotHandle(0, 1);
     shape.field.uv = {{2.0f / FieldPageWidth, 2.0f / FieldPageHeight},
                       {14.0f / FieldPageWidth, 30.0f / FieldPageHeight}};
     shape.field.distanceScale = 2;
@@ -261,6 +262,17 @@ TEST(UiRender_GlassShapeConstantsPackFields) {
     CHECK(shapes.fields[0] == Vec4(2.0f / FieldPageWidth, 2.0f / FieldPageHeight,
                                    14.0f / FieldPageWidth, 30.0f / FieldPageHeight));
     CHECK(shapes.opacity[1] == Vec4(1, 0, 0, 0) && shapes.fields[1] == Vec4{});
+
+    // 텍스처 출처(fieldImage 없음)도 풀린 자원이 있으면 거리장이고, 출처만 있고 풀리지 않은 값은
+    // 해석 모양이다(43.8절 16).
+    draw.shapeCount = 4;
+    draw.shapes[2] = FieldTestShape();
+    draw.shapes[2].fieldTexture.texture = SlotHandle(0, 1);
+    draw.shapes[3].rect = {{0, 0}, {8, 8}};
+    draw.shapes[3].fieldImage = VectorImageKey::FromPath("Test/Edge");
+    const GlassShapeConstants mixed = MakeGlassShapeConstants(draw);
+    CHECK(mixed.opacity[2] == Vec4(1, 1, 2, FieldPageSpread));
+    CHECK(mixed.opacity[3] == Vec4(1, 0, 0, 0));
 }
 
 } // namespace rocks::ui

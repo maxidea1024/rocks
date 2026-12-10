@@ -20,11 +20,17 @@
 // 구조체로 낸 것)을 그 계획대로 고쳐 쓴다. 바꾼 뒤 버퍼 이름이 남으면(통째 읽기) false다.
 namespace rocks::shader {
 
-// SPIR-V (set, binding) 자원의 GLES binding이다(storage block·image·typed buffer).
+// SPIR-V (set, binding) 자원의 GLES binding이다(storage block·image·typed buffer). name은 ESSL
+// 변수 이름이다: typed buffer는 결합 sampler와 같은 `<단계>s<순번>`이고(VS·PS가 함께 읽는 버퍼가
+// 단계마다 다른 유닛의 같은 이름 uniform이 되지 않게 — 16.1절 SSD102), 빈 이름은 바꾸지 않는다.
 struct GlesResourceBinding {
+    explicit GlesResourceBinding(Allocator& allocator) noexcept : name(allocator) {
+    }
+
     uint32 set = 0;
     uint32 binding = 0;
     uint32 glBinding = 0;
+    String name;
 };
 
 // (텍스처, 샘플러) 결합 하나의 이름과 텍스처 유닛이다.

@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 65(2026-12-10): 9.9절 미룬 항목 순서(사용자 지시 "순서대로" — 9.8절 목록 순, 막힌 cloth·radial 쌓기·전용 서버는 건너뜀)와 PH9e2 per-poly 충돌 설계(UE 5.8 확인, 메시·컴포넌트 칸, LOD 0 원천, 컴포넌트 body 하나, CPU skinning 갱신, Release 실행 중 삼각형 예외 `deformable`·`ReplaceDeformableVertices`, 리뷰어 1명 교차검증 반영 — 자기 overlap 없음·컴포넌트 단위 API·weld 없음·위상 고정·렌더 상태 무관 갱신).
 - 개정 64(2026-12-10): PH9e1 리뷰 반영(9.5절 — 시험 4는 override 읽기만 쥐어 메시가 먼저 온 상태를 보고, 시험 6은 비동기 실패 통지 경로를 정확히 셈).
 - 개정 63(2026-12-10): PH9 문서를 절 파일로 나눔(09-Ragdoll/), PH9e를 PH9e1·PH9e2로 나누고 PH9e1 완료(9.5절 — skinned 메시 로더 시험 rig `SkeletalMeshPhysicsLoadTests.cpp`, 메시 로드 통지의 physics asset·사본 나눔·physics 없는 메시, override 먼저·나중·null·로드 실패).
 - 개정 62(2026-12-10): PH9d3c 리뷰 반영(9.5절 9 — weld 루트의 kinematic 뼈 body는 UE처럼 자식 시뮬레이션 끔·경고 없음, 끊기 drive 조건은 UE `angularMode`별 표지, `SetAngularLimits`는 장면 먼저·거부면 무변경, `NoConstraintIndex`, 시험 보강).
