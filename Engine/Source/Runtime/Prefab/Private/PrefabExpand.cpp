@@ -1,0 +1,1268 @@
+#include "PrefabArchetypeFinish.h"
+#include "PrefabBodyNodes.h"
+#include "PrefabOverrideApply.h"
+#include <Base/NumericLimits.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
+#include <Core/Diagnostics/Log.h>
+#include <Object/ConstructionContext.h>
+#include <Platform/Atomics.h>
+#include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabResolve.h>
+#include <Prefab/PrefabSpawn.h>
+#include <World/EntityRemap.h>
+#include <WorldBody/WorldBody.h>
+
+// 기준·중첩 있는 prefab의 펼치기다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.16·15.17·
+// 15.20절 PF6c2). 걷기(PrefabResolve.cpp)가 모은 입력을 임시 Registry에 층마다 올려 묶음 집합을
+// 적용하고 다시 인코딩한다.
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogPrefabExpand{"Prefab"};
+
+// 펼치기 임시 Registry 문맥 ID의 high다(ASCII "PFEXPAND" — low는 프로세스 원자 순번).
+constexpr uint64 PrefabExpandContextHigh = 0x5046455850414e44ull;
+uint64 NextPrefabExpandContext = 0;
+
+// 묶음에 속하지 않은 층(본문 층)과 여러 층에 같은 값이 있음의 표지다.
+constexpr uint32 ExpandNoBundle = NumericLimits<uint32>::Max();
+
+template <class T>
+Result<T> ExpandFail(AssetDiagnostic* failure, ErrorCode error, AssetId asset,
+                     AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept {
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+        failure->code = error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
+        failure->error = error;
+        failure->asset = asset;
+    }
+
+    return Result<T>::Failure(error);
+}
+
+// 아래 단계가 채운 진단을 넘긴다(error·asset이 비었으면 채운다).
+template <class T>
+Result<T> ExpandForward(AssetDiagnostic* failure, ErrorCode error, AssetId asset) noexcept {
+    if (failure != nullptr) {
+        if (failure->error == ErrorCode::None) {
+            failure->error = error;
+        }
+
+        if (failure->asset.IsNull()) {
+            failure->asset = asset;
+        }
+    }
+
+    return Result<T>::Failure(error);
+}
+
+bool ExpandHasNestedInstance(const PrefabOverrideSet& set) noexcept {
+    for (const PrefabAddedNode& node : set.added) {
+        if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 펼칠 층 하나다(본문 층 또는 묶음의 주 층 — 15.16절).
+struct ExpandLayer {
+    explicit ExpandLayer(Allocator& allocator) noexcept
+        : prefix(allocator), prefixTransforms(allocator), paths(allocator) {
+    }
+
+    const PrefabArchetype* archetype = nullptr;
+    uint32 bundle = ExpandNoBundle;
+    // 층 접두 경로(바깥부터)와 원소마다 그 중첩 노드 transform이다.
+    Array<Guid> prefix;
+    Array<Transform> prefixTransforms;
+    // 층 원형 경로 번호 → 펼친 경로 번호다.
+    Array<uint32> paths;
+    UniquePtr<WorldBodyStage> stage;
+    Span<const ObjectHandle> staged;
+};
+
+// 집합 하나의 층 묶음이다(15.16절 — PF6c2a는 주 층 하나).
+struct ExpandBundle {
+    explicit ExpandBundle(Allocator& allocator) noexcept
+        : nodeInfo(allocator), stagedNodes(allocator), issues(allocator), issueNodes(allocator) {
+    }
+
+    const PrefabOverrideSet* set = nullptr;
+    // nested 묶음의 instanceGuid N이다(기준 묶음은 빈 Guid — 다시 매기지 않는다).
+    Guid attach;
+    uint32 firstLayer = 0;
+    uint32 layerCount = 0;
+    UniquePtr<prefab_override_apply::OverridePlan> plan;
+    // 묶음 층 노드 정보·Stage 노드를 층 순서로 이은 것이다.
+    Array<PrefabNodeInfo> nodeInfo;
+    Array<ObjectHandle> stagedNodes;
+    UniquePtr<prefab_override_apply::OverrideApply> apply;
+    // 적용 진단과 진단마다 실효 노드 번호다(적용 문맥은 임시 Registry와 함께 놓으므로 옮겨 둔다).
+    Array<PrefabOverrideIssue> issues;
+    Array<uint32> issueNodes;
+};
+
+// plan의 실효 노드 node(원형 노드 — archetypeCount 미만)가 속한 묶음 안 층 번호다.
+uint32 ExpandLocalLayer(const prefab_override_apply::OverridePlan& plan, usize node) noexcept {
+    uint32 local = 0;
+    while (local + 1 < plan.layerStarts.Size() && plan.layerStarts[local + 1] <= node) {
+        ++local;
+    }
+
+    return local;
+}
+
+// nested 묶음 N 다시 매기기 문맥이다(RemapStagedEntities user).
+struct ExpandBundleRemap {
+    const ExpandBundle* bundle = nullptr;
+    const ExpandLayer* layers = nullptr;
+};
+
+Result<Guid> ExpandIssueUnderAttach(void* user, Guid old) noexcept {
+    const auto& remap = *static_cast<const ExpandBundleRemap*>(user);
+    return Result<Guid>::Success(DerivePrefabEntityId(remap.bundle->attach, old));
+}
+
+// 만들지 않은 실효 노드(삭제·만들지 않은 추가 노드)의 층 Entity → 빈 Guid다(그 SoftEntityId 값을
+// 지운다 — 13.6.2절).
+Result<void> ExpandAddMissingEntities(void* user, Array<EntityRemap>& out) noexcept {
+    const auto& remap = *static_cast<const ExpandBundleRemap*>(user);
+    const ExpandBundle& bundle = *remap.bundle;
+    const prefab_override_apply::OverridePlan& plan = *bundle.plan;
+    const Span<const ObjectHandle> nodes = bundle.apply->EffectiveNodes();
+    for (usize node = 0; node < nodes.Size(); ++node) {
+        if (!nodes[node].IsNull()) {
+            continue;
+        }
+
+        Guid from;
+        if (node < plan.archetypeCount) {
+            const uint32 local = ExpandLocalLayer(plan, node);
+            from = remap.layers[bundle.firstLayer + local].archetype->NodeEntity(
+                static_cast<uint32>(node - plan.layerStarts[local]));
+        } else {
+            from = bundle.apply->NodeGuid(node);
+        }
+
+        if (!out.TryPushBack(EntityRemap{from, Guid{}})) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ExpandReportBundleCleared(void* user, usize node, ObjectHandle, Guid) noexcept {
+    return static_cast<const ExpandBundleRemap*>(user)->bundle->apply->AddBodyIssue(node);
+}
+
+Result<Guid> ExpandIssueSame(void*, Guid old) noexcept {
+    return Result<Guid>::Success(old);
+}
+
+// 끝 검사가 값을 지운 펼친 노드를 표지한다(user = 표지 배열).
+Result<void> ExpandMarkFinalCleared(void* user, usize node, ObjectHandle, Guid) noexcept {
+    (*static_cast<Array<uint8>*>(user))[node] = 1;
+    return Result<void>::Success();
+}
+
+// 항목 하나의 펼치기다(기준·중첩 칸이 있는 입력).
+class PrefabExpander {
+public:
+    using Lookup = const PrefabArchetype* (*)(void* user, AssetId asset) noexcept;
+
+    PrefabExpander(Allocator& allocator, TypeRegistry& types,
+                   ClassDefaultsConfiguration configuration, NamePool* names,
+                   PrefabArchetypeInput& input, Lookup lookup, void* lookupUser,
+                   AssetDiagnostic* failure) noexcept
+        : allocator_(allocator), types_(types), configuration_(configuration), names_(names),
+          input_(input), lookup_(lookup), lookupUser_(lookupUser), failure_(failure),
+          layers_(allocator), bundles_(allocator), paths_(allocator), nodes_(allocator),
+          info_(allocator), nodePaths_(allocator), entities_(allocator), roots_(allocator),
+          finalCleared_(allocator), issues_(allocator) {
+    }
+
+    Result<SharedPtr<const PrefabArchetype>> Run() noexcept;
+
+private:
+    using Out = SharedPtr<const PrefabArchetype>;
+
+    AssetId Asset() const noexcept {
+        return input_.asset;
+    }
+
+    bool Cooked() const noexcept {
+        return configuration_ != ClassDefaultsConfiguration::Editor;
+    }
+
+    Result<void> Fail(ErrorCode error,
+                      AssetDiagnosticCode code = AssetDiagnosticCode::None) const noexcept {
+        return ExpandFail<void>(failure_, error, Asset(), code);
+    }
+
+    Result<void> Contract(const char* what) const noexcept;
+    Result<void> BuildLayers() noexcept;
+    Result<void> AddBundle(const PrefabOverrideSet& set, AssetId prefab, Guid attach,
+                           const Transform* transform) noexcept;
+    Result<void> BuildPaths() noexcept;
+    Result<void> CheckNodeLimit() const noexcept;
+    Result<void> BuildPlans() noexcept;
+    // 임시 Registry 안의 단계 전부다(Stage → 적용 → 다시 매기기 → 끝 검사 → Commit → 인코딩).
+    Result<void> Expand(ObjectRegistry& registry, const ObjectAccessContext& access,
+                        Array<RootRef<Object>>& held, PrefabBodyEncodeResult& encoded) noexcept;
+    Result<void> StageLayers(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             ConstructionContext& transaction) noexcept;
+    Result<void> CheckFrameCollision(ConstructionContext& transaction) noexcept;
+    Result<bool> TargetMayHoldSoftEntityIds(ConstructionContext& transaction,
+                                            const ExpandBundle& bundle,
+                                            uint32 address) const noexcept;
+    Result<void> ApplyBundles(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ConstructionContext& transaction) noexcept;
+    Result<void> RemapBundles(ConstructionContext& transaction) noexcept;
+    Result<void> CollectOutput() noexcept;
+    Result<void> CollectBundleOutput(const ExpandBundle& bundle) noexcept;
+    Result<void> PushOutput(ObjectHandle handle, const PrefabNodeInfo& info, uint32 path) noexcept;
+    Result<void> RunFinalCheck(ConstructionContext& transaction) noexcept;
+    Result<void> CheckNodeSet(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              Span<const RootRef<Object>> held) noexcept;
+    Result<void> CollectIssues() noexcept;
+    uint32 BundleNodePath(const ExpandBundle& bundle, uint32 node) const noexcept;
+
+    Allocator& allocator_;
+    TypeRegistry& types_;
+    ClassDefaultsConfiguration configuration_;
+    NamePool* names_ = nullptr;
+    PrefabArchetypeInput& input_;
+    Lookup lookup_ = nullptr;
+    void* lookupUser_ = nullptr;
+    AssetDiagnostic* failure_ = nullptr;
+    // 본문 층 원형이다(캐시하지 않는다 — 층이 가리킨다).
+    SharedPtr<const PrefabArchetype> body_;
+    Array<ExpandLayer> layers_;
+    Array<ExpandBundle> bundles_;
+    Array<PrefabArchetypePath> paths_;
+    // 펼친 노드(순서), 노드 정보, 펼친 경로 번호, 주소 Entity, root handle이다.
+    Array<ObjectHandle> nodes_;
+    Array<PrefabNodeInfo> info_;
+    Array<uint32> nodePaths_;
+    Array<Guid> entities_;
+    Array<ObjectHandle> roots_;
+    // 끝 검사가 값을 지운 펼친 노드 표지다(nodes_ 길이).
+    Array<uint8> finalCleared_;
+    Array<PrefabArchetypeIssue> issues_;
+    bool layerChangedDefaults_ = false;
+};
+
+Result<void> PrefabExpander::Contract(const char* what) const noexcept {
+    Log::Error(LogPrefabExpand, "Prefab {Prefab} expansion input is malformed: {What}",
+               Asset().value, what);
+    return Fail(ErrorCode::InvalidArgument);
+}
+
+Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
+    // PF6c2b 몫은 조용히 버리지 않고 거부한다(15.20절).
+    bool later = !input_.crossReferences.IsEmpty() || ExpandHasNestedInstance(input_.overrides);
+    for (const PrefabPlacement& nested : input_.nested) {
+        later = later || ExpandHasNestedInstance(nested.overrides);
+    }
+
+    if (later) {
+        Log::Error(LogPrefabExpand,
+                   "Prefab {Prefab} adds nested prefab instances in overrides or holds "
+                   "references into nested prefabs; expanding those arrives with PF6c2b",
+                   Asset().value);
+        return ExpandFail<Out>(failure_, ErrorCode::Unsupported, Asset());
+    }
+
+    if (names_ == nullptr) {
+        (void)Contract("the input has no name pool");
+        return Result<Out>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto built = BuildLayers(); !built) {
+        return Result<Out>::Failure(built.Error());
+    }
+
+    if (auto built = BuildPaths(); !built) {
+        return Result<Out>::Failure(built.Error());
+    }
+
+    if (auto checked = CheckNodeLimit(); !checked) {
+        return Result<Out>::Failure(checked.Error());
+    }
+
+    if (auto built = BuildPlans(); !built) {
+        return Result<Out>::Failure(built.Error());
+    }
+
+    PrefabBodyEncodeResult encoded(allocator_);
+    Result<void> expanded = Result<void>::Success();
+    {
+        RegistryOptions options;
+        options.names = names_;
+        const uint64 sequence = platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(
+            &NextPrefabExpandContext, uint64{1});
+        ObjectRegistry registry(allocator_, types_,
+                                ContextId{PrefabExpandContextHigh, sequence + 1}, options);
+        const ObjectAccessContext access = registry.OwnerAccess();
+        Array<RootRef<Object>> held(allocator_);
+        expanded = Expand(registry, access, held, encoded);
+        // Registry를 닫기 전에 그것을 가리키는 것을 모두 놓는다(쥔 root·적용 문맥·Stage).
+        for (RootRef<Object>& root : held) {
+            root.Reset();
+        }
+
+        for (ExpandBundle& bundle : bundles_) {
+            bundle.apply = UniquePtr<prefab_override_apply::OverrideApply>();
+        }
+
+        for (ExpandLayer& layer : layers_) {
+            layer.stage = UniquePtr<WorldBodyStage>();
+            layer.staged = {};
+        }
+
+        if (auto closed = registry.Shutdown(access); !closed) {
+            Log::Error(LogPrefabExpand,
+                       "Prefab {Prefab} expansion could not close its temporary registry: {Error}",
+                       Asset().value, ErrorCodeName(closed.Error()));
+            if (expanded) {
+                return ExpandFail<Out>(failure_, closed.Error(), Asset());
+            }
+        }
+    }
+
+    if (!expanded) {
+        return Result<Out>::Failure(expanded.Error());
+    }
+
+    // 다시 인코딩한 표의 판정(15.17절 — 지금 기본값으로 인코딩했으므로 기본값 변경은 없다)과
+    // NodeTable이다.
+    PrefabArchetypeParts parts(allocator_);
+    {
+        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        WorldBodyTableOptions options;
+        options.configuration = configuration_;
+        options.label = "Prefab body";
+        options.diagnostic = &code;
+        const WorldBodyTables tables{encoded.description.types.View(),
+                                     encoded.description.subobjects.View()};
+        if (auto judged = CheckWorldBodyTables(allocator_, types_, tables, options, parts.judged);
+            !judged) {
+            return ExpandFail<Out>(failure_, judged.Error(), Asset(), code);
+        }
+    }
+
+    Array<GraphNodeTableEntry> table(allocator_);
+    if (auto read =
+            ReadGraphNodeTable(allocator_, encoded.bytes.View(), MakePrefabGraphLimits(), table);
+        !read) {
+        return ExpandFail<Out>(failure_, read.Error(), Asset());
+    }
+
+    if (auto collected = CollectIssues(); !collected) {
+        return Result<Out>::Failure(collected.Error());
+    }
+
+    parts.asset = input_.asset;
+    parts.resolvedRevision = input_.resolvedRevision;
+    parts.configuration = configuration_;
+    parts.body = Move(encoded.bytes);
+    parts.nodeInfo = Move(info_);
+    parts.bodyTypes = Move(encoded.description.types);
+    parts.bodySubobjects = Move(encoded.description.subobjects);
+    parts.nodePaths = Move(nodePaths_);
+    parts.paths = Move(paths_);
+    parts.issues = Move(issues_);
+    parts.layerChangedDefaults = layerChangedDefaults_;
+    return FinishPrefabArchetype(allocator_, types_, Move(parts), table.View(), failure_);
+}
+
+Result<void> PrefabExpander::AddBundle(const PrefabOverrideSet& set, AssetId prefab, Guid attach,
+                                       const Transform* transform) noexcept {
+    const PrefabArchetype* archetype = lookup_(lookupUser_, prefab);
+    if (archetype == nullptr) {
+        return Contract("a base or nested prefab has no resolved archetype");
+    }
+
+    ExpandLayer layer(allocator_);
+    layer.archetype = archetype;
+    layer.bundle = static_cast<uint32>(bundles_.Size());
+    if (transform != nullptr &&
+        (!layer.prefix.TryPushBack(attach) || !layer.prefixTransforms.TryPushBack(*transform))) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    ExpandBundle bundle(allocator_);
+    bundle.set = &set;
+    bundle.attach = attach;
+    bundle.firstLayer = static_cast<uint32>(layers_.Size());
+    bundle.layerCount = 1;
+    if (!layers_.TryPushBack(Move(layer)) || !bundles_.TryPushBack(Move(bundle))) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    layerChangedDefaults_ = layerChangedDefaults_ || archetype->ChangedDefaults();
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::BuildLayers() noexcept {
+    // 묶음 적용 문맥이 묶음 칸(노드 정보)을 가리키므로 미리 자리를 잡아 옮겨지지 않게 한다.
+    const usize bundleCount = input_.base.IsNull() ? input_.nested.Size() : 1;
+    if (!layers_.TryReserve(bundleCount + 1) || !bundles_.TryReserve(bundleCount)) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    // 기준이 있으면 묶음 하나다(주 층 = 기준 펼침, 접두 없음 — 다시 매기지 않는다).
+    if (!input_.base.IsNull()) {
+        return AddBundle(input_.overrides, input_.base, Guid{}, nullptr);
+    }
+
+    // 본문 층(본문만 담은 입력의 평범한 해석 — 캐시하지 않는다).
+    if (input_.objectCount != 0) {
+        PrefabArchetypeInput body(allocator_);
+        body.asset = input_.asset;
+        body.contentRevision = input_.contentRevision;
+        body.objectCount = input_.objectCount;
+        body.body = Move(input_.body);
+        body.nodeInfo = Move(input_.nodeInfo);
+        body.bodyTypes = Move(input_.bodyTypes);
+        body.bodySubobjects = Move(input_.bodySubobjects);
+        auto made =
+            ResolvePrefabArchetype(allocator_, types_, configuration_, Move(body), failure_);
+        if (!made) {
+            return ExpandForward<void>(failure_, made.Error(), Asset());
+        }
+
+        body_ = Move(made.Value());
+        ExpandLayer layer(allocator_);
+        layer.archetype = body_.Get();
+        if (!layers_.TryPushBack(Move(layer))) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+
+        layerChangedDefaults_ = layerChangedDefaults_ || body_->ChangedDefaults();
+    }
+
+    for (const PrefabPlacement& nested : input_.nested) {
+        if (auto added = AddBundle(nested.overrides, nested.prefab.asset, nested.instanceGuid,
+                                   &nested.transform);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::BuildPaths() noexcept {
+    if (!paths_.TryPushBack(PrefabArchetypePath(allocator_))) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    // 층 접두 행과 층 원형 경로 행을 모두 둔다(쓰는 노드가 없어도 — 진단 path가 가리킨다,
+    // 15.20절). 접두가 빈 층의 빈 경로만 0번이다.
+    for (ExpandLayer& layer : layers_) {
+        const Span<const PrefabArchetypePath> inner = layer.archetype->Paths();
+        if (!layer.paths.TryReserve(inner.Size())) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+
+        for (const PrefabArchetypePath& row : inner) {
+            if (layer.prefix.IsEmpty() && row.path.IsEmpty()) {
+                (void)layer.paths.TryPushBack(0u);
+                continue;
+            }
+
+            if (layer.prefix.Size() + row.path.Size() > MaxPrefabNestingDepth) {
+                return Contract("an expanded path is longer than MaxPrefabNestingDepth");
+            }
+
+            PrefabArchetypePath full(allocator_);
+            if (!full.path.TryAppend(layer.prefix.View()) ||
+                !full.path.TryAppend(row.path.View()) ||
+                !full.transforms.TryAppend(layer.prefixTransforms.View()) ||
+                !full.transforms.TryAppend(row.transforms.View()) ||
+                !paths_.TryPushBack(Move(full))) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+
+            (void)layer.paths.TryPushBack(static_cast<uint32>(paths_.Size() - 1));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::CheckNodeLimit() const noexcept {
+    usize total = 0;
+    for (const ExpandLayer& layer : layers_) {
+        total += layer.archetype->NodeCount();
+    }
+
+    for (const ExpandBundle& bundle : bundles_) {
+        for (const PrefabAddedNode& node : bundle.set->added) {
+            total += node.kind != PrefabAddedNodeKind::NestedInstance ? 1 : 0;
+        }
+    }
+
+    if (total > MaxPrefabNodes) {
+        Log::Error(LogPrefabExpand,
+                   "Prefab {Prefab} expands to {Count} nodes, more than the prefab node limit "
+                   "{Limit}",
+                   Asset().value, total, MaxPrefabNodes);
+        return Fail(ErrorCode::CapacityExceeded, AssetDiagnosticCode::PrefabNodeLimit);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::BuildPlans() noexcept {
+    for (ExpandBundle& bundle : bundles_) {
+        auto plan = UniquePtr<prefab_override_apply::OverridePlan>::TryMake(allocator_, allocator_);
+        if (!plan) {
+            return Fail(plan.Error());
+        }
+
+        bundle.plan = Move(plan.Value());
+        const prefab_override_apply::OverridePlanLayer layers[] = {
+            {layers_[bundle.firstLayer].archetype, Guid{}}};
+        AssetDiagnosticCode rejection = AssetDiagnosticCode::None;
+        if (auto built = prefab_override_apply::BuildOverridePlan(
+                Span<const prefab_override_apply::OverridePlanLayer>(layers, 1), types_,
+                *bundle.set, Cooked(), *bundle.plan, rejection);
+            !built) {
+            return Fail(built.Error(), rejection);
+        }
+
+        for (uint32 layer = 0; layer < bundle.layerCount; ++layer) {
+            if (!bundle.nodeInfo.TryAppend(
+                    layers_[bundle.firstLayer + layer].archetype->NodeInfo())) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::Expand(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    Array<RootRef<Object>>& held,
+                                    PrefabBodyEncodeResult& encoded) noexcept {
+    {
+        // transaction은 Registry보다 먼저 끝난다(Commit하지 않고 나가면 생성 역순 Rollback).
+        ConstructionContext transaction(registry, access);
+        if (auto staged = StageLayers(registry, access, transaction); !staged) {
+            return staged;
+        }
+
+        if (auto checked = CheckFrameCollision(transaction); !checked) {
+            return checked;
+        }
+
+        if (auto applied = ApplyBundles(registry, access, transaction); !applied) {
+            return applied;
+        }
+
+        if (auto remapped = RemapBundles(transaction); !remapped) {
+            return remapped;
+        }
+
+        if (auto collected = CollectOutput(); !collected) {
+            return collected;
+        }
+
+        if (auto checked = RunFinalCheck(transaction); !checked) {
+            return checked;
+        }
+
+        if (!held.TryResize(roots_.Size())) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+
+        if (auto committed = transaction.Commit(roots_.View(), held.View()); !committed) {
+            return Fail(committed.Error());
+        }
+
+        for (ExpandLayer& layer : layers_) {
+            if (auto bound = FinishWorldBodyCommit(*layer.stage); !bound) {
+                return Fail(bound.Error());
+            }
+        }
+    }
+
+    if (auto checked = CheckNodeSet(registry, access, held.View()); !checked) {
+        return checked;
+    }
+
+    if (auto made =
+            EncodePrefabNodes(allocator_, registry, types_, access, configuration_, nodes_.View(),
+                              info_.View(), entities_.View(), encoded, failure_);
+        !made) {
+        return ExpandForward<void>(failure_, made.Error(), Asset());
+    }
+
+    for (ExpandBundle& bundle : bundles_) {
+        if (!bundle.issueNodes.TryAppend(bundle.apply->IssueNodes())) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::StageLayers(ObjectRegistry& registry,
+                                         const ObjectAccessContext& access,
+                                         ConstructionContext& transaction) noexcept {
+    for (usize index = 0; index < layers_.Size(); ++index) {
+        ExpandLayer& layer = layers_[index];
+        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        WorldBodyLoadOptions load;
+        load.limits = MakePrefabGraphLimits();
+        load.configuration = configuration_;
+        // 펼친 원형을 편집기가 다시 저장해도 못 찾은 바인딩을 잃지 않는다(15.17절).
+        load.keepUnresolvedEventBindings = !Cooked();
+        load.judged = &layer.archetype->Judged();
+        load.label = "Prefab body";
+        load.diagnostic = &code;
+        if (layer.bundle != ExpandNoBundle) {
+            const ExpandBundle& bundle = bundles_[layer.bundle];
+            const prefab_override_apply::OverridePlan& plan = *bundle.plan;
+            if (!plan.skip.IsEmpty()) {
+                const uint32 local = static_cast<uint32>(index) - bundle.firstLayer;
+                load.skipNodes =
+                    plan.skip.View().Slice(plan.layerStarts[local], plan.LayerCount(local));
+            }
+        }
+
+        const PrefabArchetype& archetype = *layer.archetype;
+        const WorldBodyTables tables{archetype.BodyTypes(), archetype.BodySubobjects()};
+        auto stage =
+            BeginWorldBody(allocator_, registry, types_, access, archetype.Body(), tables, load);
+        if (!stage) {
+            return Fail(stage.Error(), code);
+        }
+
+        if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
+            return Fail(valid.Error(), code);
+        }
+
+        auto staged = StageWorldBodyObjects(*stage.Value(), transaction);
+        if (!staged) {
+            return Fail(staged.Error(), code);
+        }
+
+        layer.staged = staged.Value();
+        layer.stage = Move(stage.Value());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> PrefabExpander::TargetMayHoldSoftEntityIds(ConstructionContext& transaction,
+                                                        const ExpandBundle& bundle,
+                                                        uint32 address) const noexcept {
+    const PrefabOverrideSet& set = *bundle.set;
+    if (address > set.archetypeNodes) {
+        const prefab_override_apply::AddedNodePlan& added =
+            bundle.plan->added[address - set.archetypeNodes - 1];
+        return Result<bool>::Success(added.known && MayHoldSoftEntityIds(added.lease));
+    }
+
+    const uint32 node = bundle.plan->nodes[address - 1];
+    if (node == prefab_override_apply::MissingNode || node >= bundle.plan->archetypeCount) {
+        return Result<bool>::Success(false);
+    }
+
+    const uint32 local = ExpandLocalLayer(*bundle.plan, node);
+    const ExpandLayer& layer = layers_[bundle.firstLayer + local];
+    const ObjectHandle handle = layer.staged[node - bundle.plan->layerStarts[local]];
+    if (handle.IsNull()) {
+        return Result<bool>::Success(false);
+    }
+
+    auto lease = transaction.AcquireType(handle);
+    if (!lease) {
+        return Result<bool>::Failure(lease.Error());
+    }
+
+    return Result<bool>::Success(MayHoldSoftEntityIds(lease.Value()));
+}
+
+Result<void> PrefabExpander::CheckFrameCollision(ConstructionContext& transaction) noexcept {
+    // 펼친 주소 Entity → 그 값을 가진 층 번호다(여러 층이면 ExpandNoBundle).
+    HashMap<Guid, uint32> outer(allocator_);
+    for (usize index = 0; index < layers_.Size(); ++index) {
+        const ExpandLayer& layer = layers_[index];
+        const PrefabArchetype& archetype = *layer.archetype;
+        for (uint32 node = 0; node < archetype.NodeCount(); ++node) {
+            const Guid entity =
+                DerivePrefabAddressEntity(layer.prefix.View(), archetype.NodeEntity(node));
+            uint32* existing = outer.Find(entity);
+            if (existing != nullptr) {
+                *existing = *existing == index ? *existing : ExpandNoBundle;
+            } else if (!outer.Insert(entity, static_cast<uint32>(index))) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    for (const ExpandBundle& bundle : bundles_) {
+        if (bundle.attach == Guid{}) {
+            continue;
+        }
+
+        // F_N(다시 매기기 from 후보 — 주 층 노드 Entity·추가 노드 NodeGuid, 15.17절)와 바깥 집합 O
+        // (본문 층·다른 묶음의 펼친 주소 Entity)의 첫 공통 값이다. 노드 종류를 가리지 않는다(보수적
+        // — 저장된 Actor Entity와만 겹칠 수 있다).
+        const uint32 own = bundle.firstLayer;
+        const PrefabArchetype& main = *layers_[own].archetype;
+        const PrefabOverrideSet& set = *bundle.set;
+        Guid shared;
+        bool collides = false;
+        auto test = [&](const Guid& value) noexcept {
+            const uint32* found = outer.Find(value);
+            if (!collides && found != nullptr && *found != own) {
+                shared = value;
+                collides = true;
+            }
+        };
+        for (uint32 node = 0; node < main.NodeCount(); ++node) {
+            test(main.NodeEntity(node));
+        }
+
+        for (uint32 index = 0; index < set.added.Size(); ++index) {
+            test(set.addresses[set.archetypeNodes + index].node);
+        }
+
+        if (!collides) {
+            continue;
+        }
+
+        // SoftEntityId를 담을 수 있는 항목이 있을 때만 실패한다(색 하나 바꾼 override는 통과).
+        bool holds = false;
+        for (usize index = 0; index < set.values.Size() && !holds; ++index) {
+            auto target =
+                TargetMayHoldSoftEntityIds(transaction, bundle, set.values[index].address);
+            if (!target) {
+                return Fail(target.Error());
+            }
+
+            holds = target.Value();
+        }
+
+        for (usize index = 0; index < set.keys.Size() && !holds; ++index) {
+            auto target = TargetMayHoldSoftEntityIds(transaction, bundle, set.keys[index].address);
+            if (!target) {
+                return Fail(target.Error());
+            }
+
+            holds = target.Value();
+        }
+
+        for (uint32 index = 0; index < set.added.Size() && !holds; ++index) {
+            auto target =
+                TargetMayHoldSoftEntityIds(transaction, bundle, set.archetypeNodes + index + 1);
+            if (!target) {
+                return Fail(target.Error());
+            }
+
+            holds = target.Value();
+        }
+
+        if (holds) {
+            Log::Error(LogPrefabExpand,
+                       "Prefab {Prefab}: nested prefab {Nested} (instance {InstanceHigh}:"
+                       "{InstanceLow}) shares node ids with the prefab that overrides it (first "
+                       "shared id {High}:{Low}); its overrides could point at the wrong node",
+                       Asset().value, main.Asset().value, bundle.attach.high, bundle.attach.low,
+                       shared.high, shared.low);
+            return Fail(ErrorCode::Unsupported, AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::ApplyBundles(ObjectRegistry& registry,
+                                          const ObjectAccessContext& access,
+                                          ConstructionContext& transaction) noexcept {
+    for (ExpandBundle& bundle : bundles_) {
+        for (uint32 layer = 0; layer < bundle.layerCount; ++layer) {
+            if (!bundle.stagedNodes.TryAppend(layers_[bundle.firstLayer + layer].staged)) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+        }
+
+        auto apply = UniquePtr<prefab_override_apply::OverrideApply>::TryMake(
+            allocator_, allocator_, registry, access, *bundle.plan, bundle.nodeInfo.View(),
+            PrefabSpawnSkippedFlags, Cooked(), nullptr, &bundle.issues);
+        if (!apply) {
+            return Fail(apply.Error());
+        }
+
+        bundle.apply = Move(apply.Value());
+        if (auto applied = bundle.apply->ApplyStaged(transaction, bundle.stagedNodes.View());
+            !applied) {
+            return Fail(applied.Error(), bundle.apply->FailureCode());
+        }
+
+        if (bundle.plan->skip.IsEmpty()) {
+            continue;
+        }
+
+        for (uint32 layer = 0; layer < bundle.layerCount; ++layer) {
+            if (auto reported = bundle.apply->ReportBodyReferences(
+                    *layers_[bundle.firstLayer + layer].stage, layer);
+                !reported) {
+                return Fail(reported.Error());
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::RemapBundles(ConstructionContext& transaction) noexcept {
+    Array<EntityRemap> issued(allocator_);
+    for (const ExpandBundle& bundle : bundles_) {
+        if (bundle.attach == Guid{}) {
+            continue;
+        }
+
+        ExpandBundleRemap remap;
+        remap.bundle = &bundle;
+        remap.layers = layers_.Data();
+        EntityRemapCallbacks callbacks;
+        callbacks.issue = &ExpandIssueUnderAttach;
+        callbacks.deriveExpanded = &ExpandAddMissingEntities;
+        callbacks.cleared = &ExpandReportBundleCleared;
+        callbacks.user = &remap;
+        if (auto remapped = RemapStagedEntities(transaction, types_, bundle.apply->EffectiveNodes(),
+                                                callbacks, issued);
+            !remapped) {
+            return Fail(remapped.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::PushOutput(ObjectHandle handle, const PrefabNodeInfo& info,
+                                        uint32 path) noexcept {
+    if (!nodes_.TryPushBack(handle) || !info_.TryPushBack(info) || !nodePaths_.TryPushBack(path) ||
+        !entities_.TryPushBack(DerivePrefabAddressEntity(paths_[path].path.View(), info.node))) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::CollectOutput() noexcept {
+    // 펼친 노드 순서 = 층 순서(본문 층, 묶음마다 주 층 노드 → 추가 노드 주소 순 — 추가 Object
+    // 바로 뒤에 그 선언 subobject, 15.16·15.20절). 만들지 않은 노드는 뺀다.
+    for (usize index = 0; index < layers_.Size(); ++index) {
+        const ExpandLayer& layer = layers_[index];
+        if (layer.bundle != ExpandNoBundle) {
+            // 묶음은 첫 층에서 한 번에 모은다.
+            const ExpandBundle& bundle = bundles_[layer.bundle];
+            if (bundle.firstLayer == index) {
+                if (auto collected = CollectBundleOutput(bundle); !collected) {
+                    return collected;
+                }
+            }
+
+            continue;
+        }
+
+        const PrefabArchetype& archetype = *layer.archetype;
+        for (uint32 node = 0; node < archetype.NodeCount(); ++node) {
+            if (auto pushed = PushOutput(layer.staged[node], archetype.NodeInfo()[node],
+                                         layer.paths[archetype.NodePaths()[node]]);
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        for (const uint32 root : archetype.Roots()) {
+            if (!roots_.TryPushBack(layer.staged[root])) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::CollectBundleOutput(const ExpandBundle& bundle) noexcept {
+    const prefab_override_apply::OverridePlan& plan = *bundle.plan;
+    const Span<const ObjectHandle> effective = bundle.apply->EffectiveNodes();
+    for (uint32 local = 0; local < bundle.layerCount; ++local) {
+        const ExpandLayer& member = layers_[bundle.firstLayer + local];
+        const PrefabArchetype& archetype = *member.archetype;
+        const uint32 start = plan.layerStarts[local];
+        for (uint32 node = 0; node < archetype.NodeCount(); ++node) {
+            const ObjectHandle handle = effective[start + node];
+            if (handle.IsNull()) {
+                continue;
+            }
+
+            if (auto pushed = PushOutput(handle, archetype.NodeInfo()[node],
+                                         member.paths[archetype.NodePaths()[node]]);
+                !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    const PrefabOverrideSet& set = *bundle.set;
+    const uint32 mainPath = layers_[bundle.firstLayer].paths[0];
+    for (uint32 index = 0; index < set.added.Size(); ++index) {
+        const ObjectHandle handle = bundle.apply->AddedNodes()[index];
+        // 선언 subobject 항목은 소유 추가 Object 뒤에 이미 둔다(같은 handle).
+        if (handle.IsNull() || set.added[index].kind != PrefabAddedNodeKind::Object) {
+            continue;
+        }
+
+        const Guid node = set.addresses[set.archetypeNodes + index].node;
+        PrefabNodeInfo info;
+        info.node = node;
+        info.kind = PrefabNodeKind::Object;
+        if (auto pushed = PushOutput(handle, info, mainPath); !pushed) {
+            return pushed;
+        }
+
+        const Span<const ObjectHandle> declared = bundle.apply->AddedSubobjects(index);
+        const Span<const SubobjectSchema> schema = plan.added[index].lease.Schema().subobjects;
+        if (declared.Size() > schema.Size()) {
+            return Contract("an added node made more declared subobjects than its class has");
+        }
+
+        for (usize slot = 0; slot < declared.Size(); ++slot) {
+            PrefabNodeInfo inner;
+            inner.subobject = schema[slot].id;
+            inner.node = PrefabSubobjectNodeGuid(node, inner.subobject);
+            inner.kind = PrefabNodeKind::ClassSubobject;
+            if (auto pushed = PushOutput(declared[slot], inner, mainPath); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    for (const uint32 root : plan.roots) {
+        if (!roots_.TryPushBack(effective[root])) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::RunFinalCheck(ConstructionContext& transaction) noexcept {
+    // 펼친 Actor의 주소 Entity가 아닌 SoftEntityId 값을 비운다(15.16절 5 — Cooked도 진단만).
+    if (!finalCleared_.TryResize(nodes_.Size())) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    EntityRemapCallbacks callbacks;
+    callbacks.issue = &ExpandIssueSame;
+    callbacks.cleared = &ExpandMarkFinalCleared;
+    callbacks.user = &finalCleared_;
+    callbacks.clearUnmatched = true;
+    Array<EntityRemap> issued(allocator_);
+    if (auto remapped = RemapStagedEntities(transaction, types_, nodes_.View(), callbacks, issued);
+        !remapped) {
+        return Fail(remapped.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::CheckNodeSet(ObjectRegistry& registry,
+                                          const ObjectAccessContext& access,
+                                          Span<const RootRef<Object>> held) noexcept {
+    // 안전장치(15.17절): 펼친 root들과 그 Inner 합이 펼친 노드 집합과 같아야 한다(빠진 객체는
+    // 인코딩에서 조용히 빠진다).
+    HashSet<ObjectHandle> listed(allocator_);
+    if (!listed.Reserve(nodes_.Size())) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    for (const ObjectHandle node : nodes_) {
+        if (!listed.Add(node)) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+    }
+
+    Array<ObjectHandle> reached(allocator_);
+    for (const RootRef<Object>& root : held) {
+        if (!reached.TryPushBack(root.Handle())) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+
+        if (auto collected =
+                registry.CollectInners(access, root.Handle(), InnerOrder::DepthFirst, reached);
+            !collected) {
+            return Fail(collected.Error());
+        }
+    }
+
+    bool same = reached.Size() == nodes_.Size();
+    for (usize index = 0; same && index < reached.Size(); ++index) {
+        same = listed.Contains(reached[index]);
+    }
+
+    if (!same) {
+        Log::Error(LogPrefabExpand,
+                   "Prefab {Prefab} expansion reached {Reached} objects from its roots but lists "
+                   "{Listed} nodes",
+                   Asset().value, reached.Size(), nodes_.Size());
+        return Fail(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+uint32 PrefabExpander::BundleNodePath(const ExpandBundle& bundle, uint32 node) const noexcept {
+    const prefab_override_apply::OverridePlan& plan = *bundle.plan;
+    if (node == prefab_override_apply::MissingNode || node >= plan.archetypeCount) {
+        return layers_[bundle.firstLayer].paths[0];
+    }
+
+    const uint32 local = ExpandLocalLayer(plan, node);
+    const ExpandLayer& layer = layers_[bundle.firstLayer + local];
+    return layer.paths[layer.archetype->NodePaths()[node - plan.layerStarts[local]]];
+}
+
+Result<void> PrefabExpander::CollectIssues() noexcept {
+    // 진단 귀속(15.20절): asset은 펼친 prefab, path는 진단 노드의 펼친 경로 번호다.
+    Array<PrefabOverrideIssue> logged(allocator_);
+    auto add = [&](const PrefabOverrideIssue& issue, uint32 path) noexcept {
+        PrefabArchetypeIssue entry;
+        entry.layer = PrefabArchetypeLayer{Asset(), path};
+        entry.issue = issue;
+        return issues_.TryPushBack(entry).IsOk() && logged.TryPushBack(issue).IsOk();
+    };
+    for (const ExpandBundle& bundle : bundles_) {
+        const Span<const PrefabOverrideIssue> issues = bundle.issues.View();
+        if (issues.IsEmpty()) {
+            continue;
+        }
+
+        // 적용 문맥은 Registry와 함께 놓았으므로 진단 노드 번호는 묶음 칸에 옮겨 둔 값이다.
+        if (bundle.issueNodes.Size() != issues.Size()) {
+            return Contract("override issues and their nodes differ in length");
+        }
+
+        for (usize index = 0; index < issues.Size(); ++index) {
+            if (!add(issues[index], BundleNodePath(bundle, bundle.issueNodes[index]))) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    for (usize node = 0; node < finalCleared_.Size(); ++node) {
+        if (finalCleared_[node] == 0) {
+            continue;
+        }
+
+        PrefabOverrideIssue issue;
+        issue.code = AssetDiagnosticCode::PrefabReferenceToRemovedNode;
+        issue.kind = PrefabOverrideEntryKind::Removed;
+        issue.entry = PrefabOverrideBodyEntry;
+        issue.node = info_[node].node;
+        if (!add(issue, nodePaths_[node])) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 해석 한 번에 (종류, 코드)마다 Warning 한 줄이다(15.16절).
+    LogPrefabOverrideIssues(Asset(), logged.View());
+    return Result<void>::Success();
+}
+
+// 후위 해석 문맥이다: AssetId → 항목 번호와 항목마다 원형(해석 전 null)이다.
+struct ExpandResolveTable {
+    HashMap<Guid, uint32>* index = nullptr;
+    Array<SharedPtr<const PrefabArchetype>>* archetypes = nullptr;
+};
+
+const PrefabArchetype* ExpandFindResolved(void* user, AssetId asset) noexcept {
+    const auto& table = *static_cast<const ExpandResolveTable*>(user);
+    const uint32* found = table.index->Find(asset.value);
+    return found != nullptr ? (*table.archetypes)[*found].Get() : nullptr;
+}
+
+// 항목 input의 자식 AssetId를 out에 더한다(기준, nested prefab, 집합들의 NestedInstance prefab).
+bool ExpandAppendChildren(const PrefabArchetypeInput& input, Array<AssetId>& out) noexcept {
+    auto addSet = [&](const PrefabOverrideSet& set) noexcept {
+        for (const PrefabAddedNode& node : set.added) {
+            if (node.kind == PrefabAddedNodeKind::NestedInstance &&
+                !out.TryPushBack(node.prefab.asset)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    if (!input.base.IsNull() && !out.TryPushBack(input.base)) {
+        return false;
+    }
+
+    if (!addSet(input.overrides)) {
+        return false;
+    }
+
+    for (const PrefabPlacement& nested : input.nested) {
+        if (!out.TryPushBack(nested.prefab.asset) || !addSet(nested.overrides)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool ExpandHasComposition(const PrefabArchetypeInput& input) noexcept {
+    return !input.base.IsNull() || !input.nested.IsEmpty() || !input.crossReferences.IsEmpty() ||
+           !IsEmptyPrefabOverrideSet(input.overrides);
+}
+
+} // namespace
+
+Result<void> ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types,
+                                       ClassDefaultsConfiguration configuration,
+                                       PrefabResolveInput&& input, PrefabResolveOutput& out,
+                                       AssetDiagnostic* failure) noexcept {
+    using Archetype = SharedPtr<const PrefabArchetype>;
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    out.root = Archetype();
+    out.resolved.Clear();
+    const AssetId rootAsset = input.root;
+    auto contract = [&](AssetId asset, const char* what) noexcept {
+        Log::Error(LogPrefabExpand, "Prefab {Prefab} resolve input is malformed: {What}",
+                   asset.value, what);
+        return ExpandFail<void>(failure, ErrorCode::InvalidArgument, asset);
+    };
+
+    if (input.entries.IsEmpty()) {
+        return contract(rootAsset, "it has no entries");
+    }
+
+    HashMap<Guid, uint32> index(allocator);
+    Array<Archetype> archetypes(allocator);
+    // 항목 상태다: 0 = 아직, 1 = 스택에 있음, 2 = 해석함.
+    constexpr uint8 Open = 1;
+    constexpr uint8 Done = 2;
+    Array<uint8> state(allocator);
+    Array<Archetype> resolved(allocator);
+    if (!index.Reserve(input.entries.Size()) || !archetypes.TryResize(input.entries.Size()) ||
+        !state.TryResize(input.entries.Size())) {
+        return ExpandFail<void>(failure, ErrorCode::OutOfMemory, rootAsset);
+    }
+
+    for (uint32 entry = 0; entry < input.entries.Size(); ++entry) {
+        if (!index.Insert(input.entries[entry].asset.value, entry)) {
+            return ExpandFail<void>(failure, ErrorCode::OutOfMemory, rootAsset);
+        }
+    }
+
+    ExpandResolveTable table{&index, &archetypes};
+    // 명시 스택 깊이 우선(자식 먼저). 걷기가 순환을 거부했으므로 스택에 있는 항목을 다시 만나지
+    // 않는다(만나면 계약 위반).
+    Array<uint32> stack(allocator);
+    Array<AssetId> children(allocator);
+    if (!stack.TryPushBack(0u)) {
+        return ExpandFail<void>(failure, ErrorCode::OutOfMemory, rootAsset);
+    }
+
+    state[0] = Open;
+    while (!stack.IsEmpty()) {
+        const uint32 current = stack[stack.Size() - 1];
+        PrefabResolveEntry& entry = input.entries[current];
+        // 캐시 원형은 그대로 쓴다(자식으로 내려가지 않는다).
+        if (entry.archetype.Get() != nullptr) {
+            if (entry.archetype->Configuration() != configuration) {
+                return contract(entry.asset, "a cached archetype has another configuration");
+            }
+
+            archetypes[current] = entry.archetype;
+            state[current] = Done;
+            (void)stack.TryPopBack();
+            continue;
+        }
+
+        if (entry.input.Get() == nullptr) {
+            return contract(entry.asset, "an entry has neither an archetype nor an input");
+        }
+
+        // 아직 해석하지 않은 자식이 있으면 먼저 내려간다.
+        children.Clear();
+        if (!ExpandAppendChildren(*entry.input, children)) {
+            return ExpandFail<void>(failure, ErrorCode::OutOfMemory, entry.asset);
+        }
+
+        bool descended = false;
+        for (const AssetId child : children) {
+            const uint32* found = index.Find(child.value);
+            if (found == nullptr) {
+                return contract(entry.asset, "a child prefab has no entry");
+            }
+
+            if (state[*found] == Done) {
+                continue;
+            }
+
+            if (state[*found] == Open) {
+                return contract(entry.asset, "the entries form a cycle");
+            }
+
+            if (!stack.TryPushBack(*found)) {
+                return ExpandFail<void>(failure, ErrorCode::OutOfMemory, entry.asset);
+            }
+
+            state[*found] = Open;
+            descended = true;
+            break;
+        }
+
+        if (descended) {
+            continue;
+        }
+
+        auto resolveEntry = [&]() noexcept -> Result<Archetype> {
+            if (!ExpandHasComposition(*entry.input)) {
+                return ResolvePrefabArchetype(allocator, types, configuration, Move(*entry.input),
+                                              failure);
+            }
+
+            PrefabExpander expander(allocator, types, configuration, input.names, *entry.input,
+                                    &ExpandFindResolved, &table, failure);
+            return expander.Run();
+        };
+        auto made = resolveEntry();
+        if (!made) {
+            return ExpandForward<void>(failure, made.Error(), entry.asset);
+        }
+
+        if (!resolved.TryPushBack(made.Value())) {
+            return ExpandFail<void>(failure, ErrorCode::OutOfMemory, entry.asset);
+        }
+
+        archetypes[current] = Move(made.Value());
+        state[current] = Done;
+        (void)stack.TryPopBack();
+    }
+
+    out.root = archetypes[0];
+    out.resolved = Move(resolved);
+    return Result<void>::Success();
+}
+
+} // namespace rocks

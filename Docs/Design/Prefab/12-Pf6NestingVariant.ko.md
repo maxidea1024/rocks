@@ -322,13 +322,16 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 - **적용 문맥**: `OverrideApply`의 skippedFlags는 spawn과 같은 `PrefabSpawnSkippedFlags`다(같은 집합을 spawn과 같이 판정). Required hooks는 null이다(끝 인코딩이 판정). Stage의 `skippedFlags`는 0이다.
 - **추가 Object의 선언 subobject 노드**(15.17절 필수 1): `OverrideApply::AddedSubobjects(index)`가 추가 Object index가 만든 선언 subobject handle을 소유 타입 선언 표 순서로 준다(만들지 않은 Object는 빈 목록). 펼친 노드 순서에서 그 Object 바로 뒤에 둔다(DeclaredSubobject 항목이 있으면 그 항목은 같은 handle이라 따로 두지 않는다).
 - **frame 겹침**: 15.17절대로 N 다시 매기기 묶음마다 본다. O는 본문 층 `NodeEntity`와 다른 묶음의 펼친 주소 Entity다. SoftEntityId를 담을 수 있는 항목은 대상 노드 타입이 `MayHoldSoftEntityIds`인 값·key 항목과 그런 타입의 추가 노드다.
+- **spawn의 주소 Entity**(PF6c2a 구현에서 확인 — 15.7절 목록 이행): 집합 없는 spawn의 root Entity(`rootGuidOf`)는 원형 `NodeEntity(root)`다(같은 안쪽 prefab을 두 번 중첩하면 NodeGuid가 같아 Entity가 겹친다). spawn 집합의 지우기 대응(`AddRemovedEntities`)도 원형 노드는 `NodeEntity`, 추가 노드는 그 NodeGuid다(펼친 원형에서 지운 중첩 노드를 가리키는 값은 `Derive(N, NodeGuid)`다). 평범한 원형은 `NodeEntity` = NodeGuid라 결과가 같다.
 - **시험(PF6c2a)**:
-  - `PrefabVariant_ChainAppliesBaseFirst`, `PrefabVariant_AddedNodesOnlyInOverrides`, `PrefabNesting_OuterOverrideBeatsInner`
-  - `PrefabResolve_NodeLimitAfterExpansion`, `PrefabResolve_NestedAddedActorAndPayloadEntityPrefixed`, `PrefabResolve_RemovedNestedNodeSoftEntityCleared`, `PrefabResolve_RequiredMissingAfterExpansion`, `PrefabResolve_FrameCollisionRejected`
-  - 선언 subobject를 가진 추가 Object 펼쳐 spawn 왕복, `ChangedDefaults` 전파와 빈 `Judged()`, `ResolveIssues` 귀속(asset·path), PF6c2b 몫 입력 거부, 캐시 원형 항목 구성 다름 거부
+  - `PrefabVariant_ChainAppliesBaseFirst`, `PrefabVariant_AddedNodesOnlyInOverrides`(선언 subobject를 가진 추가 Object 펼쳐 spawn 왕복), `PrefabNesting_OuterOverrideBeatsInner`(같은 prefab 중첩 둘 spawn)
+  - `PrefabResolve_NodeLimitAfterExpansion`, `PrefabResolve_NestedAddedActorAndPayloadEntityPrefixed`(spawn 집합으로 중첩 노드 지우기 포함), `PrefabResolve_RemovedNestedNodeSoftEntityCleared`(`ResolveIssues` 귀속 asset·path), `PrefabResolve_RequiredMissingAfterExpansion`, `PrefabResolve_FrameCollisionRejected`
+  - `PrefabResolve_ChangedDefaultsPropagate`(전파와 빈 `Judged()`), `PrefabResolve_ExpansionContractAndLaterStage`(항목 0개·자식 항목 없음·캐시 원형 구성 다름·이름 pool 없음, PF6c2b 몫 입력 거부)
 - **시험(PF6c2b)**: `PrefabResolve_EntriesInsideAddedNestedInstance`, `PrefabNesting_CrossReferencesFilled`, weak 행·강한 배열 원소 행·weak 배열 원소 행, Cooked 펼치기, 추가 중첩 층에서 지운 Actor를 주 층·payload가 가리킴, 추가 Component의 parent가 추가 중첩 층 노드, 형제 묶음·추가 중첩 층과의 겹침.
 
 ### 15.21 개정 기록
+
+- 개정 12(2026-12-10): PF6c2a 구현 반영 — spawn의 주소 Entity·시험 목록(15.20절).
 
 - 개정 11(2026-12-10): PF6c2 상세(15.20절).
 

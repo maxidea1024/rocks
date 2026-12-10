@@ -161,6 +161,18 @@ public:
         return added_.View();
     }
 
+    // 추가 Object index가 만든 선언 subobject handle이다(소유 타입 Schema().subobjects 순서 —
+    // 만들지 않았거나 Object가 아니면 빈 목록, Docs/Design/Prefab 15.20절). afterApply 뒤에 있다.
+    // index는 set.added 수 미만이어야 한다(밖이면 빈 목록).
+    Span<const ObjectHandle> AddedSubobjects(uint32 index) const noexcept;
+
+    // 이 적용이 진단 수신 목록에 더한 진단마다 실효 노드 번호다(더한 순서 — 원형 노드 주소가 지금
+    // 원형에 없으면 MissingNode, 추가 노드는 만들지 않았어도 그 실효 번호, 15.20절 — 펼치기가 진단
+    // 경로 번호를 정한다).
+    Span<const uint32> IssueNodes() const noexcept {
+        return issueNodes_.View();
+    }
+
     // WorldBodyLoadOptions::afterApply 콜백이다(user = OverrideApply).
     static Result<void> AfterApply(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
                                    void* user) noexcept;
@@ -170,6 +182,18 @@ private:
         PrefabOverrideEntryKind kind = PrefabOverrideEntryKind::Value;
         uint32 index = 0;
     };
+
+    // 추가 Object 하나가 만든 선언 subobject의 created_ 안 자리다(start부터 count개).
+    struct CreatedRange {
+        uint32 start = 0;
+        uint32 count = 0;
+    };
+
+    // 주소의 실효 노드 번호다(원형 노드 주소는 plan.nodes — 없으면 MissingNode, 추가 노드는 원형
+    // 노드 수 뒤 추가 순).
+    uint32 EffectiveOf(uint32 address) const noexcept;
+    // 진단 하나를 수신 목록에 더하고 그 실효 노드 번호를 기억한다.
+    Result<void> PushIssue(const PrefabOverrideIssue& issue, uint32 node) noexcept;
 
     static Result<ObjectHandle> ResolveReference(uint32 wire, bool weak, void* user) noexcept;
 
@@ -222,6 +246,9 @@ private:
     Array<ObjectHandle> added_;
     Array<ObjectHandle> created_;
     Array<ObjectHandle> effective_;
+    // set.added 순서의 선언 subobject 자리(created_ 안)와 진단마다 실효 노드 번호다.
+    Array<CreatedRange> addedSubobjects_;
+    Array<uint32> issueNodes_;
     // 이름 겹침 접미의 다음 후보다(키 = 부모 주소·Name — ChooseName이 같은 이름 k개를 선형으로
     // 정한다).
     HashMap<Guid, uint32> suffixes_;
