@@ -509,6 +509,19 @@ public:
     // sweep이 line trace로 바뀐다(UE ComponentSweepMultiByChannel).
     virtual bool IsZeroExtent() const noexcept;
 
+    // 컴포넌트 질의(ComponentTraceAll·ComponentOverlapAll·ComponentOverlapAllByChannel)를 body마다
+    // 나눠 하는지와 그 body 목록이다(UE GetAllPhysicsObjects — Docs/Design/PhysicsModule 9.9.2절).
+    // 참이면 질의가 out의 body마다 body 실제 형상 자리로 하고(null 칸은 건너뜀), 거짓이면 자기
+    // body(weld면 루트 body의 내 부분) 하나로 한다. 기본은 거짓이다. out은 컴포넌트 상태가 바뀌기
+    // 전까지만 유효하다.
+    //
+    // 사용 예(뼈 body가 여럿인 파생):
+    //   bool QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept override {
+    //       out = boneBodies_.View();
+    //       return true;
+    //   }
+    virtual bool QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept;
+
     // 물리 body handle이다. World에 물리 장면이 있고 형상과 충돌이 있으면 등록 때 생기고 등록 해제
     // 때 없어진다(없으면 IsNull). weld된 컴포넌트는 자기 body가 없다(PhysicsBody가 루트 body).
     PhysicsBodyHandle BodyHandle() const noexcept {
