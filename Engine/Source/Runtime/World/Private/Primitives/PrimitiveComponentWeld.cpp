@@ -107,31 +107,58 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
     UnWeldFromParent();
 
     // 루트: 부모부터 위로 primitive를 따라가며 자기 body가 없거나 weld된 것은 지나친다(UE
-    // GetRootWelded — :960-998).
+    // GetRootWelded — :960-998). 뼈마다 body를 가진 컴포넌트(skeletal)에서는 멈춘다(UE
+    // GetBodyInstance(socket)가 그 뼈 body나 null이다 — PhysicsModule 9.5절 PH9d3c). socket은 아래
+    // 컴포넌트가 그 컴포넌트에 붙은 socket이다.
     World& world = GetWorld();
     ObjectHandle root;
     PhysicsBodyHandle rootBody;
     Transform rootWorld;
     BodyMotion rootMotion = BodyMotion::Static;
+    bool stoppedAtBoneBodies = false;
+    PhysicsBodyHandle boneBody;
+    StringView socket = AttachSocketName();
     ObjectHandle current = parent;
     while (!current.IsNull()) {
         bool primitive = false;
         bool skip = false;
         ObjectHandle next;
+        StringView nextSocket;
         (void)world.With<PrimitiveComponent>(current, [&](PrimitiveComponent& component) noexcept {
             primitive = true;
             root = current;
+            if (component.StopsWeldRootSearch(socket, boneBody)) {
+                stoppedAtBoneBodies = true;
+                return;
+            }
+
             rootBody = component.bodyHandle_;
             rootWorld = component.BodyWorldTransform();
             rootMotion = component.PhysicsBodyMotion();
             skip = component.bodyHandle_.IsNull() || component.IsWelded();
             next = component.Parent();
+            nextSocket = component.AttachSocketName();
         });
         if (!primitive || !skip) {
             break;
         }
 
         current = next;
+        socket = nextSocket;
+    }
+
+    if (stoppedAtBoneBodies) {
+        // UE는 뼈 body가 있으면 거기에 합친다. Rocks는 뼈 body weld가 아직 없어 자기 body로 남는다
+        // (9.8절). 뼈 body가 없으면 UE도 합치지 않는다.
+        if (!boneBody.IsNull()) {
+            LogContextScope context("World", world.Name());
+            Log::Warning(LogWorld,
+                         "Primitive component #{Slot} keeps its own body: welding to ragdoll bone "
+                         "body of component #{Root} is not supported ({Code})",
+                         Handle().slot, root.slot, DiagWeldToBoneBodyUnsupported);
+        }
+
+        return false;
     }
 
     if (root.IsNull() || rootBody.IsNull()) {
