@@ -21,8 +21,7 @@ uint8 ChannelByte(double number) noexcept {
 } // namespace
 
 ValueKind InspectorColorChannelKind(const FieldHandle& handle) noexcept {
-    const FieldSchema* field = handle.Child(InspectorColorMembers[0]).Field();
-    return field != nullptr ? field->value.kind : ValueKind::Opaque;
+    return handle.Child(InspectorColorMembers[0]).Type().kind;
 }
 
 Result<InspectorShownColor> ReadInspectorColor(const FieldHandle& handle, ValueKind kind,
