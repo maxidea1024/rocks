@@ -101,6 +101,24 @@ public:
     virtual Result<void> SetBodyGeometry(PhysicsBodyHandle body,
                                          Span<const BodyShapeElement> geometry) noexcept = 0;
 
+    // deformable 삼각형 메시 원소(BodyShapeElement::deformable)의 정점을 바꾼다(PhysicsModule
+    // 9.9.1절 PH9e2b1 — UE UpdateTriMeshVertices, 스킨 메시 per-poly 충돌의 자세 갱신). body는 부분
+    // 하나(weld 없음)·원소 하나여야 하고, vertices는 원소 공간(원소 center·rotation 전) cm이고 수가
+    // 원소 정점 수와 같다. 삼각형 집합은 그대로이고 이 자세에서 퇴화한 삼각형만 형상에서 빠진다.
+    // 깨우지 않고, 질량·질량 중심을 다시 계산하지 않고, Warning을 남기지 않는다. vertices는 호출
+    // 동안만 읽는다.
+    //
+    // 사용 예(애니메이션 뒤):
+    //   Skin(source, pose, skinned);   // 원천 정점을 지금 자세로
+    //   if (auto replaced = scene.ReplaceDeformableVertices(body, skinned.View()); !replaced) {
+    //       // 이전 형상이 남는다 — 호출자가 원인을 남긴다
+    //   }
+    //
+    // 오류(이전 형상을 둔다): 없는 handle·옛 세대(StaleHandle), 조건 어김·정점 수 다름·비유한
+    // 값·모든 삼각형 퇴화(InvalidArgument), 할당 실패.
+    virtual Result<void> ReplaceDeformableVertices(PhysicsBodyHandle body,
+                                                   Span<const Vec3d> vertices) noexcept = 0;
+
     // 부분(part — body의 컴포넌트 또는 weld 자식 컴포넌트, 7.1.22절)의 물리 재질 값을 바꾼다
     // (PhysicsModule 7.1.31절 PH7a1 — 형상을 다시 만들어 밀도·질량을 고치고 다음 접촉부터 결합에
     // 쓴다 — 밀도·질량 거듭제곱이 같으면 형상을 다시 만들지 않는다). 없는 handle·옛 세대·body에

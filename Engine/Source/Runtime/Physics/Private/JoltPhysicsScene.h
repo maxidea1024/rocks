@@ -103,6 +103,8 @@ public:
                           const ResolvedCollision& collision) noexcept override;
     Result<void> SetBodyGeometry(PhysicsBodyHandle body,
                                  Span<const BodyShapeElement> geometry) noexcept override;
+    Result<void> ReplaceDeformableVertices(PhysicsBodyHandle body,
+                                           Span<const Vec3d> vertices) noexcept override;
     Result<void> WeldBody(PhysicsBodyHandle root, const BodyWeldDesc& child) noexcept override;
     void UnweldBody(PhysicsBodyHandle root, ObjectHandle child) noexcept override;
     Result<PhysicsConstraintHandle>
@@ -251,7 +253,10 @@ private:
         Motion,
         // 부분 물리 재질이 바뀜(7.1.31절 PH7a1 — 밀도, 깨우지 않고 질량을 늘 다시 계산, 진단
         // 없음).
-        Material
+        Material,
+        // deformable 원소의 정점이 바뀜(9.9.1절 PH9e2b1 — UE UpdateTriMeshVertices: 깨우지 않고
+        // 질량을 다시 계산하지 않고 진단 없음).
+        Deform
     };
 
     // body 칸이다. 세대 0은 쓰지 않는다(PhysicsBodyHandle의 "없음").

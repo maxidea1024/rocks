@@ -36,12 +36,12 @@ EngineImplementationPlan 28.4절의 "stdout은 선택 JSONL/progress protocol"�
 - `ProgressJsonlWriter`(PG3): `Pump`(사건 줄 바로, progress는 간격마다 바뀐 작업만)와 `Flush`(간격 무시 — 명령이 끝나기 직전). 스냅샷에 처음 보이는 작업은 begin 사건을 놓쳤어도(writer보다 먼저 시작) begin 줄을 먼저 쓴다 — 받는 쪽이 모르는 id를 받지 않게. progress의 `msg`는 구간 문구 → 작업 문구(제목은 begin 줄에 있다). 기본 출력은 표준 출력이고 줄 하나를 한 번에 쓴다(줄이 섞이지 않게).
 - 읽는 쪽은 `v`가 다르면 `Unsupported`로 거부하고 그 자식의 진행을 끊는다(자식 프로세스 자체는 계속).
 
-### 9.4 에디터(나중 — UiToolkit·에디터 단계)
+### 9.4 에디터(Rocks Strata 28장 — ST5f)
 
-계약만 정한다.
-- `Blocking` 작업이 `modalDelaySeconds` 뒤에도 살아 있으면 진행 창(깊이별 문구 줄, 최상위 막대, 취소 단추). 여러 막는 작업은 하나의 창에 쌓는다(UE와 같다).
-- `Background` 작업은 알림(제목·막대·취소, 끝나면 결과 표시 후 사라짐, 실패는 남김 — UE `bKeepOpenOnFailure`).
-- 대기 작업 등록소 합계는 상태 표시줄.
+계약만 정한다. 셸 쪽 상세는 [Rocks Strata 28장](../RocksStrata/28-ProgressAndElementTree.ko.md)이다.
+- `Blocking` 작업이 `modalDelaySeconds` 뒤에도 살아 있으면 진행 창(작업 문구, 최상위 막대, 하위 작업 보조 막대 하나, 취소 단추). 여러 막는 작업은 하나의 창에 쌓는다(UE와 같다).
+- `Background` 작업은 상태 표시줄 진행 영역(시작 뒤 3초부터, 미완 작업 글과 "+N more", 누르면 작업마다 막대·취소 목록 — UE 5 `UStatusBarSubsystem`이 `IProgressNotificationHandler`다). 성공·취소 끝은 조용히 사라지고, 실패(Abandoned 포함)는 알림으로 남긴다(UE `bKeepOpenOnFailure`).
+- 대기 작업 등록소 합계는 상태 표시줄(에디터가 Engine을 띄우는 단계부터 — Strata에는 아직 등록소가 없다).
 - UI 스레드는 프레임마다 스냅샷을 당기고, 막는 작업 중에는 UI 펌프 hook으로 그린다.
 
 ### 9.5 명령 연결(`CommandProgress`, PG5)

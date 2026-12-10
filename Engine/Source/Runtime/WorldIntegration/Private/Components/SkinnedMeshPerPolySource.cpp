@@ -42,9 +42,23 @@ Result<void> ReadSkinnedPerPolySource(const SkeletalMesh& mesh, const Package* p
         return Result<void>::Success();
     }
 
-    // 렌더 몫을 버렸으면 손상·bulk 없음이다(그쪽이 Warning을 남겼다).
-    if (out.lods.IsEmpty() || package == nullptr) {
+    // 꺼내기의 전제(구간·형식·섹션 범위)를 여기서 직접 본다. 손상·패키지 없음은 렌더 몫 읽기가
+    // 이미 Warning을 남겼다(ReadSkinnedRenderData — 같은 판정).
+    if (package == nullptr ||
+        !ValidateSkeletalMeshRenderData(mesh.renderData, mesh.bones.bones.Size()).IsOk()) {
         DeferPerPoly(out, TriangleMeshDeferral::CorruptRenderData);
+        return Result<void>::Success();
+    }
+
+    // 삼각형이 없으면 원천을 두지 않는다(UE GetPhysicsTriMeshData가 거짓 — 정점·index가 있어야
+    // 한다).
+    usize triangles = 0;
+    for (const MeshRenderSection& section : lod.sections) {
+        triangles += section.triangleCount;
+    }
+
+    if (triangles == 0) {
+        DeferPerPoly(out, TriangleMeshDeferral::NoTriangles);
         return Result<void>::Success();
     }
 

@@ -18,7 +18,9 @@ enum class TriangleMeshDeferral : uint8 {
     NoRenderLods = 4,
     // 렌더 데이터가 손상이다(skinned per-poly 원천 — PhysicsModule 9.9.1절, 손상 Warning은 읽은
     // 쪽이 이미 남겼다).
-    CorruptRenderData = 5
+    CorruptRenderData = 5,
+    // LOD에 삼각형이 없다(skinned per-poly 원천 — UE GetPhysicsTriMeshData 거짓, 9.9.1절).
+    NoTriangles = 6
 };
 
 // 로그용 이름이다(모르는 값은 "Unknown").

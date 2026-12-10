@@ -1,0 +1,99 @@
+diff --git a/Detour/Include/DetourNavMeshQuery.h b/Detour/Include/DetourNavMeshQuery.h
+index 101b3c8..709374b 100644
+--- a/Detour/Include/DetourNavMeshQuery.h
++++ b/Detour/Include/DetourNavMeshQuery.h
+@@ -192,6 +192,18 @@ public:
+ 					  const dtQueryFilter* filter,
+ 					  dtPolyRef* path, int* pathCount, const int maxPath) const;
+ 
++	/// ROCKS: Finds a path like the overload above with a caller heuristic scale and cost limit (Rocks.patch,
++	/// Docs/Design/Navigation decision ND4; Unreal Engine changed the same function). The overload above uses
++	/// heuristicScale 0.999 and no cost limit. Both overloads accept endRef 0: the search then heads for the
++	/// unprojected endPos and returns the path to the polygon nearest to it with DT_PARTIAL_RESULT.
++	///  @param[in]		heuristicScale	Scale of the straight distance heuristic. [Limit: > 0]
++	///  @param[in]		costLimit		A node whose total (cost plus heuristic) exceeds this is not expanded. [Limit: >= 0]
++	dtStatus findPath(dtPolyRef startRef, dtPolyRef endRef,
++					  const float* startPos, const float* endPos,
++					  const float heuristicScale, const float costLimit,
++					  const dtQueryFilter* filter,
++					  dtPolyRef* path, int* pathCount, const int maxPath) const;
++
+ 	/// Finds the straight path from the start to the end position within the polygon corridor.
+ 	///  @param[in]		startPos			Path start position. [(x, y, z)]
+ 	///  @param[in]		endPos				Path end position. [(x, y, z)]
+diff --git a/Detour/Source/DetourNavMesh.cpp b/Detour/Source/DetourNavMesh.cpp
+index 2240526..dae32c3 100644
+--- a/Detour/Source/DetourNavMesh.cpp
++++ b/Detour/Source/DetourNavMesh.cpp
+@@ -240,7 +240,8 @@ dtStatus dtNavMesh::init(const dtNavMeshParams* params)
+ 	m_posLookup = (dtMeshTile**)dtAlloc(sizeof(dtMeshTile*)*m_tileLutSize, DT_ALLOC_PERM);
+ 	if (!m_posLookup)
+ 		return DT_FAILURE | DT_OUT_OF_MEMORY;
+-	memset(m_tiles, 0, sizeof(dtMeshTile)*m_maxTiles);
++	// ROCKS: dtMeshTile is not trivially copyable (private copy); clear the raw storage through void* (-Wnontrivial-memcall).
++	memset((void*)m_tiles, 0, sizeof(dtMeshTile)*m_maxTiles);
+ 	memset(m_posLookup, 0, sizeof(dtMeshTile*)*m_tileLutSize);
+ 	m_nextFree = 0;
+ 	for (int i = m_maxTiles-1; i >= 0; --i)
+diff --git a/Detour/Source/DetourNavMeshQuery.cpp b/Detour/Source/DetourNavMeshQuery.cpp
+index cebe26b..6b2f4a2 100644
+--- a/Detour/Source/DetourNavMeshQuery.cpp
++++ b/Detour/Source/DetourNavMeshQuery.cpp
+@@ -974,6 +974,16 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
+ 								  const float* startPos, const float* endPos,
+ 								  const dtQueryFilter* filter,
+ 								  dtPolyRef* path, int* pathCount, const int maxPath) const
++{
++	// ROCKS: the upstream entry point keeps its behaviour (fixed H_SCALE, no cost limit).
++	return findPath(startRef, endRef, startPos, endPos, H_SCALE, FLT_MAX, filter, path, pathCount, maxPath);
++}
++
++dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
++								  const float* startPos, const float* endPos,
++								  const float heuristicScale, const float costLimit, // ROCKS: caller heuristic scale and cost limit
++								  const dtQueryFilter* filter,
++								  dtPolyRef* path, int* pathCount, const int maxPath) const
+ {
+ 	dtAssert(m_nav);
+ 	dtAssert(m_nodePool);
+@@ -985,9 +995,11 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
+ 	*pathCount = 0;
+ 	
+ 	// Validate input
+-	if (!m_nav->isValidPolyRef(startRef) || !m_nav->isValidPolyRef(endRef) ||
++	// ROCKS: endRef 0 searches toward the unprojected endPos; the scale must be positive and the limit not negative (NaN fails both).
++	if (!m_nav->isValidPolyRef(startRef) || (endRef && !m_nav->isValidPolyRef(endRef)) ||
+ 		!startPos || !dtVisfinite(startPos) ||
+ 		!endPos || !dtVisfinite(endPos) ||
++		!(heuristicScale > 0.0f) || !(costLimit >= 0.0f) ||
+ 		!filter || !path || maxPath <= 0)
+ 	{
+ 		return DT_FAILURE | DT_INVALID_PARAM;
+@@ -1007,7 +1019,7 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
+ 	dtVcopy(startNode->pos, startPos);
+ 	startNode->pidx = 0;
+ 	startNode->cost = 0;
+-	startNode->total = dtVdist(startPos, endPos) * H_SCALE;
++	startNode->total = dtVdist(startPos, endPos) * heuristicScale; // ROCKS: caller heuristic scale
+ 	startNode->id = startRef;
+ 	startNode->flags = DT_NODE_OPEN;
+ 	m_openList->push(startNode);
+@@ -1113,7 +1125,7 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
+ 													  bestRef, bestTile, bestPoly,
+ 													  neighbourRef, neighbourTile, neighbourPoly);
+ 				cost = bestNode->cost + curCost;
+-				heuristic = dtVdist(neighbourNode->pos, endPos)*H_SCALE;
++				heuristic = dtVdist(neighbourNode->pos, endPos)*heuristicScale; // ROCKS: caller heuristic scale
+ 			}
+ 
+ 			const float total = cost + heuristic;
+@@ -1124,6 +1136,9 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
+ 			// The node is already visited and process, and the new result is worse, skip.
+ 			if ((neighbourNode->flags & DT_NODE_CLOSED) && total >= neighbourNode->total)
+ 				continue;
++			// ROCKS: a node past the cost limit is not expanded (Unreal Engine CostLimit).
++			if (total > costLimit)
++				continue;
+ 			
+ 			// Add or update the node.
+ 			neighbourNode->pidx = m_nodePool->getNodeIdx(bestNode);

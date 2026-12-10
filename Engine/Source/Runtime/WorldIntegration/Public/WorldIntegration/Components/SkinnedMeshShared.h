@@ -85,8 +85,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 쓴다).
     SharedPtr<const PhysicsAssetShared> physicsAsset;
     // 메시 per-poly 충돌 칸(UE USkeletalMesh::bEnablePerPolyCollision)과 그 원천이다(PhysicsModule
-    // 9.9.1절). 칸이 참이고 LOD 0을 읽었으면 원천이 있고, 못 읽었으면 null이며 이유가
-    // perPolyDeferral이다(칸이 거짓이면 None).
+    // 9.9.1절). 칸이 참이고 LOD 0을 읽었으면 원천(삼각형 하나 이상)이 있고, 못 읽었으면 null이며
+    // 이유가 perPolyDeferral이다(칸이 거짓이면 None).
     bool perPolyCollisionEnabled = false;
     SharedPtr<const SkeletalMeshPerPolySource> perPolyCollision;
     TriangleMeshDeferral perPolyDeferral = TriangleMeshDeferral::None;
