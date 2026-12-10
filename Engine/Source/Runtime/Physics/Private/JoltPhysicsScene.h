@@ -255,7 +255,8 @@ private:
         // 없음).
         Material,
         // deformable 원소의 정점이 바뀜(9.9.1절 PH9e2b1 — UE UpdateTriMeshVertices: 깨우지 않고
-        // 질량을 다시 계산하지 않고 진단 없음).
+        // 질량·질량 중심을 다시 계산하지 않고 자유도 구속·constraint frame을 다시 잡지 않으며 진단
+        // 없음).
         Deform
     };
 
@@ -725,16 +726,19 @@ private:
     void UpdateSlerpVelocityTargets() noexcept;
 
     // 루트 형상 값·scale로 형상을 다시 만들어 바꾸고 깨운다(7.1.5절 — weld 부분은 그대로 둔다).
-    // 실패하면 이전 형상을 둔다. geometry가 slot.geometry 자신이어도 된다. 오류: 형상 없음·비유한
-    // 값(InvalidArgument), 할당 실패.
+    // 실패하면 이전 형상을 둔다. geometry가 slot.geometry 자신이어도 된다. deformableReport는
+    // deformable 원소 다시 만들기의 진단이다(새 원천이면 Warn — 9.9.1절 PH9e2b1). 오류: 형상 없음·
+    // 비유한 값(InvalidArgument), 할당 실패.
     Result<void> ReplaceShape(BodySlot& slot, Span<const BodyShapeElement> geometry,
-                              const Vec3d& scale) noexcept;
+                              const Vec3d& scale, TriangleMeshReport deformableReport) noexcept;
 
     // 원소 값·부분 표·scale로 형상을 만들어 칸에 넣는다(성공해야 바꾼다 — 7.1.22절). change가
-    // 깨움·질량 규칙을 고른다. 오류: MakeBodyShape와 같다.
-    Result<void> ApplyShape(BodySlot& slot, Array<BodyShapeElement>&& values,
-                            Array<BodyPart>&& parts, const Vec3d& scale,
-                            ShapeChange change) noexcept;
+    // 깨움·질량 규칙을 고른다. deformableReport는 deformable 원소의 진단이다(처음 보는 원천만
+    // Warn, 나머지는 Quiet — 9.9.1절 PH9e2b1). 오류: MakeBodyShape와 같다.
+    Result<void>
+    ApplyShape(BodySlot& slot, Array<BodyShapeElement>&& values, Array<BodyPart>&& parts,
+               const Vec3d& scale, ShapeChange change,
+               TriangleMeshReport deformableReport = TriangleMeshReport::Quiet) noexcept;
 
     // 칸의 부분 표에서 skip 부분을 뺀 원소 값·부분 표 사본을 values·parts 끝에 만든다(범위를 다시
     // 매긴다). replaceRoot가 null이 아니면 루트 원소를 그것으로 바꾼다. 오류: 할당 실패.

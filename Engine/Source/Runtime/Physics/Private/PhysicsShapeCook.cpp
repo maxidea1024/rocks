@@ -363,12 +363,18 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
     }
 
     // 쓰는 슬롯을 처음 나온 순서로 압축 번호에 놓는다(7.1.32절 PH7b2 — Jolt 메시 재질 한도).
-    // 조회표는 슬롯 번호 전체(uint16)다.
+    // 조회표는 가장 큰 슬롯 번호까지다(deformable 원소는 자세마다 다시 만들므로 슬롯 번호 전체
+    // 크기 표를 매번 잡지 않는다 — 9.9.1절 PH9e2b1).
     constexpr uint32 Unassigned = NumericLimits<uint32>::Max();
     JPH::Array<uint32> compactOf;
     JPH::Array<uint16> distinct;
     if (!slots.IsEmpty()) {
-        compactOf.resize(static_cast<usize>(NumericLimits<uint16>::Max()) + 1, Unassigned);
+        uint16 largest = 0;
+        for (const uint16 slot : slots) {
+            largest = slot > largest ? slot : largest;
+        }
+
+        compactOf.resize(static_cast<usize>(largest) + 1, Unassigned);
         for (const uint16 slot : slots) {
             if (compactOf[slot] == Unassigned) {
                 compactOf[slot] = static_cast<uint32>(distinct.size());

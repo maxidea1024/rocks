@@ -23,9 +23,10 @@ public sealed class EditorFramework : EngineModuleRules
     // EditorBackend, ProductAssetHooks and AssetRuntime: the shell opens the asset type session, product type hooks and the editor asset session
     // that panels read (section 22.4). ProductAssetImporters and TextureTools: the session's importer table and the single-source importer
     // translator (section 23 STD50 and STD51). LevelAssets: the shell registers the level opener for the level asset type (section 24).
+    // Progress: the shell reads task progress snapshots for the status bar and failure notifications (section 28).
     protected override string[] PrivateDependencies =>
         [
             "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
-            "EditorBackend", "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets",
+            "EditorBackend", "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets", "Progress",
         ];
 }

@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 69(2026-12-10): PH9e2b1 리뷰 반영(9.9.1절 — 새 deformable 원천을 넣으면 진단, 정점 교체는 자유도 구속·constraint frame을 다시 맞추지 않음, 슬롯 조회표 축소, 시험 보강).
 - 개정 68(2026-12-10): PH9e2b1 완료(9.9.1절 — `BodyShapeElement::deformable`·`DeformableTriangleMesh`, 장면 `ReplaceDeformableVertices`, Release 실행 중 만들기·캐시 밖·처음만 진단, `TriangleMeshReport`, 모두 퇴화한 나눈 메시는 빼고 만듦).
 - 개정 67(2026-12-10): PH9e2a 리뷰 반영(9.9.1절 — 삼각형 없는 LOD 0은 원천 없음 `NoTriangles`, per-poly 읽기가 렌더 검증을 직접 부름, 꺼내기 data 크기 확인, 시험 보강 — 영향 8칸·섹션 역순·꺼내기 실패·Warning 수)과 PH9e2b1 구현 세부(deformable 원소 진단은 처음만, 다시 만들 때 그 자세의 퇴화 삼각형은 Jolt가 받지 않아 뺌, `ShapeChange::Deform`).
 - 개정 66(2026-12-10): PH9e2a 완료(9.9.1절 — 메시 `enablePerPolyCollision`, LOD 0 per-poly 원천 `ExtractSkeletalMeshPerPolySource`·`ReadSkinnedPerPolySource`, 미룸 이유 `TriangleMeshDeferral`을 자기 헤더로 옮기고 `CorruptRenderData` 더함, 0 가중치 칸은 뼈 0으로 담음, PH9d3c 때 놓친 SkeletalMeshComponent 칸 수 시험 정정).

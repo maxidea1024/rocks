@@ -17,6 +17,13 @@ namespace StrataStyleKeys {
 inline constexpr StringView StatusBarBackground = "Strata.StatusBar.Background";
 // 상태 표시줄 안쪽 여백(Vec4 — 왼·위·오른·아래, 논리 픽셀)이다.
 inline constexpr StringView StatusBarPadding = "Strata.StatusBar.Padding";
+// 상태 표시줄 진행 영역 폭(float — UE SStatusBarProgressArea 300, Docs/Design/RocksStrata
+// 28장)이다.
+inline constexpr StringView StatusBarProgressWidth = "Strata.StatusBar.Progress.Width";
+// 진행 영역 막대 높이(float — UE SStatusBarProgressWidget 8)다.
+inline constexpr StringView StatusBarProgressBarHeight = "Strata.StatusBar.Progress.BarHeight";
+// 진행 영역 글과 막대 사이(float — UE 4)다.
+inline constexpr StringView StatusBarProgressSpacing = "Strata.StatusBar.Progress.Spacing";
 // 빈 패널 안내 글자의 여백(Vec4)이다.
 inline constexpr StringView PanelHintPadding = "Strata.Panel.Hint.Padding";
 
