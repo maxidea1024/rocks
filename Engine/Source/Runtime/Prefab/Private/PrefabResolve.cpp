@@ -808,6 +808,37 @@ Result<void> WithResident(AssetId asset, PrefabResolveSources::Visit visit, void
     return visited;
 }
 
+// 조회 길 visit의 문맥이다(구성 칸이 없으면 visit 안에서 평범한 조회를 끝낸다).
+struct LookupVisit {
+    PrefabArchetypeCache* cache = nullptr;
+    Allocator* allocator = nullptr;
+    TypeRegistry* types = nullptr;
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Editor;
+    AssetId id{};
+    AssetDiagnostic* failure = nullptr;
+    bool composed = false;
+    SharedPtr<const PrefabArchetype> archetype;
+};
+
+Result<void> VisitLookup(const Package& package, const PrefabAsset& asset, void* context) noexcept {
+    LookupVisit& visit = *static_cast<LookupVisit*>(context);
+    // 구성 칸이 있으면 borrow 밖에서 걷고 펼친다(공급 재진입 — 15.17절).
+    if (HasPrefabComposition(asset)) {
+        visit.composed = true;
+        return Result<void>::Success();
+    }
+
+    auto archetype =
+        GetPrefabArchetype(*visit.cache, *visit.allocator, *visit.types, visit.configuration,
+                           package, asset, visit.id, visit.failure);
+    if (!archetype) {
+        return Result<void>::Failure(archetype.Error());
+    }
+
+    visit.archetype = Move(archetype.Value());
+    return Result<void>::Success();
+}
+
 } // namespace prefab_resolve
 
 Result<void> CollectPrefabResolveInput(const PrefabResolveSources& sources,
@@ -872,6 +903,97 @@ Result<void> CollectPrefabResolveInput(const PrefabResolveSources& sources,
     }
 
     return result;
+}
+
+Result<SharedPtr<const PrefabArchetype>>
+GetPrefabArchetypeById(PrefabArchetypeCache& cache, const PrefabResolveSources& sources,
+                       Allocator& allocator, TypeRegistry& types,
+                       ClassDefaultsConfiguration configuration, AssetId id,
+                       AssetDiagnostic* failure) noexcept {
+    using Out = SharedPtr<const PrefabArchetype>;
+    AssetDiagnostic local;
+    auto finish = [&](Result<Out> result) noexcept {
+        if (!result) {
+            if (local.error == ErrorCode::None) {
+                local.error = result.Error();
+            }
+
+            if (local.asset.IsNull()) {
+                local.asset = id;
+            }
+        }
+
+        if (failure != nullptr) {
+            *failure = result ? AssetDiagnostic{} : local;
+        }
+
+        return result;
+    };
+    if (sources.with == nullptr || id.IsNull()) {
+        return finish(Result<Out>::Failure(ErrorCode::InvalidArgument));
+    }
+
+    prefab_resolve::LookupVisit visit;
+    visit.cache = &cache;
+    visit.allocator = &allocator;
+    visit.types = &types;
+    visit.configuration = configuration;
+    visit.id = id;
+    visit.failure = &local;
+    if (auto visited = sources.with(id, &prefab_resolve::VisitLookup, &visit, &local, sources.user);
+        !visited) {
+        return finish(Result<Out>::Failure(visited.Error()));
+    }
+
+    if (!visit.composed) {
+        return finish(Result<Out>::Success(Move(visit.archetype)));
+    }
+
+    PrefabResolveInput input(allocator);
+    if (auto collected = CollectPrefabResolveInput(sources, cache, allocator, types, configuration,
+                                                   id, input, &local);
+        !collected) {
+        return finish(Result<Out>::Failure(collected.Error()));
+    }
+
+    // 뿌리 키 적중이면 걷기가 그 원형 하나만 담는다.
+    if (input.entries[0].archetype) {
+        return finish(Result<Out>::Success(Move(input.entries[0].archetype)));
+    }
+
+    const ContentHash rootKey = input.rootKey;
+    PrefabResolveOutput resolved(allocator);
+    if (auto made = ResolvePrefabResolveInput(allocator, types, configuration, Move(input),
+                                              resolved, &local);
+        !made) {
+        // 안쪽 항목의 실패도 뿌리 키로 기억한다 — 뿌리 키가 안쪽 키를 담는다(15.26절).
+        if (auto kept = cache.RememberFailure(id, rootKey, made.Error(), local.code); !kept) {
+            Log::Warning(prefab_resolve::LogPrefabResolve,
+                         "Prefab {Prefab} resolve failure was not remembered ({Error}); the next "
+                         "lookup resolves it again",
+                         id.value, ErrorCodeName(kept.Error()));
+        }
+
+        return finish(Result<Out>::Failure(made.Error()));
+    }
+
+    // 안쪽 원형을 먼저 넣는다(뿌리는 resolved의 끝 — 안쪽도 따로 spawn한다).
+    for (usize index = 0; index + 1 < resolved.resolved.Size(); ++index) {
+        const SharedPtr<const PrefabArchetype>& inner = resolved.resolved[index];
+        if (auto inserted = cache.Insert(inner); !inserted) {
+            Log::Warning(prefab_resolve::LogPrefabResolve,
+                         "Prefab {Prefab} nested archetype {Nested} was not cached ({Error}); the "
+                         "next lookup resolves it again",
+                         id.value, inner->Asset().value, ErrorCodeName(inserted.Error()));
+        }
+    }
+
+    if (auto inserted = cache.Insert(resolved.root); !inserted) {
+        local = AssetDiagnostic{};
+        return finish(Result<Out>::Failure(inserted.Error()));
+    }
+
+    return finish(Result<Out>::Success(Move(resolved.root)));
 }
 
 PrefabResolveSources MakeResidentPrefabResolveSources(PrefabWorld& prefabs) noexcept {

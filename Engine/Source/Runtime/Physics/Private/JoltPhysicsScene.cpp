@@ -212,6 +212,17 @@ void WarnCookedTrianglesWithoutSlots(Span<const BodyShapeElement> geometry,
     }
 }
 
+// 원소 가운데 처음 deformable 원소의 삼각형 원천이다(없으면 null — 9.9.1절 PH9e2b1).
+SharedPtr<TriangleMeshData> FirstDeformableSource(Span<const BodyShapeElement> elements) noexcept {
+    for (const BodyShapeElement& element : elements) {
+        if (element.deformable && element.triangles) {
+            return element.triangles;
+        }
+    }
+
+    return {};
+}
+
 } // namespace
 
 JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runtime,
@@ -502,6 +513,7 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     slot.live = true;
     slot.responseSet = responseSet.Value();
     slot.geometry = Move(geometry);
+    slot.deformableOrigin = FirstDeformableSource(slot.geometry.View());
     slot.elementShapes = Move(elementShapes);
     slot.parts = Move(parts);
     slot.parts[0].responseSet = slot.responseSet;
@@ -576,6 +588,7 @@ void JoltPhysicsScene::DestroyBody(PhysicsBodyHandle body) noexcept {
     // body·묶음 형상을 놓은 뒤라 쓰는 body가 없는 공유 항목이 지워진다(7.1.30절).
     ReleaseElementShapes(&sharedShapes_, slot.elementShapes);
     slot.geometry.Clear();
+    slot.deformableOrigin = {};
     slot.parts.Clear();
     slot.hasTarget = false;
     slot.movedLastStep = false;
@@ -956,15 +969,16 @@ Result<void> JoltPhysicsScene::SetBodyGeometry(PhysicsBodyHandle body,
     }
 
     BodySlot& slot = slots_[body.index];
-    // 새 deformable 원천(칸에 없는 삼각형 원천)이면 처음 만들기처럼 진단을 남긴다(9.9.1절
-    // PH9e2b1 — 버린 삼각형을 조용히 넘기지 않는다). 같은 원천을 다시 넣으면 조용하다.
+    // 새 deformable 원천(칸에 없고 처음 원천도 아닌 삼각형 원천)이면 처음 만들기처럼 진단을
+    // 남긴다(9.9.1절 PH9e2b1 — 버린 삼각형을 조용히 넘기지 않는다). 같은 원천을 다시 넣으면
+    // 조용하다(정점을 바꾼 뒤에도 — 칸 원소는 장면이 만든 사본이다).
     TriangleMeshReport report = TriangleMeshReport::Quiet;
     for (const BodyShapeElement& element : geometry) {
         if (!element.deformable || !element.triangles) {
             continue;
         }
 
-        bool known = false;
+        bool known = element.triangles.Get() == slot.deformableOrigin.Get();
         for (const BodyShapeElement& current : slot.geometry) {
             known = known || current.triangles.Get() == element.triangles.Get();
         }
@@ -975,7 +989,12 @@ Result<void> JoltPhysicsScene::SetBodyGeometry(PhysicsBodyHandle body,
         }
     }
 
-    return ReplaceShape(slot, geometry, slot.scale, report);
+    auto replaced = ReplaceShape(slot, geometry, slot.scale, report);
+    if (replaced) {
+        slot.deformableOrigin = FirstDeformableSource(geometry);
+    }
+
+    return replaced;
 }
 
 Result<void> JoltPhysicsScene::ReplaceDeformableVertices(PhysicsBodyHandle body,

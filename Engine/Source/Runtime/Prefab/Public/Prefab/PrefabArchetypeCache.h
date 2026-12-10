@@ -156,7 +156,8 @@ private:
     AssetDiscardObserverId observer_{};
 };
 
-// asset(package의 대표 PrefabAsset, id)의 해석된 원형이다(PF3 spawn이 쓰는 조회 길 — Game 전용):
+// asset(package의 대표 PrefabAsset, id — 구성 칸 없는 평범한 prefab)의 해석된 원형이다(평범한
+// prefab의 조회 길 — Game 전용, 구성 칸이 있을 수 있으면 GetPrefabArchetypeById가 이것을 부른다):
 // resolvedRevision 키를 구하고 캐시를 본다. 적중하면 본문을 복사하지 않는다. 기억한 실패면 그
 // 오류다. 없으면 입력을 복사해 해석하고 결과를 넣는다(키를 구한 뒤의 해석 실패는 할당 실패 말고는
 // 기억한다 — 키 전 실패(미등록 타입·지문 실패)와 입력 복사 실패(지연 읽기)는 기억하지 않는다).
@@ -170,7 +171,9 @@ private:
 //                                       &diagnostic);
 //   if (!archetype) { return Fail(archetype.Error(), diagnostic); }
 //
-// 오류(failure 진단): ComputePrefabResolvedRevision의 오류, 기억한 실패(그 오류·진단 코드),
+// 오류(failure 진단): 구성 칸 있는 prefab은 계약 위반 InvalidArgument와 Error 로그(기억하지
+// 않는다 — Docs/Design/Prefab 15.26절), ComputePrefabResolvedRevision의 오류, 기억한 실패(그
+// 오류·진단 코드),
 // CopyPrefabArchetypeInput의 오류, ResolvePrefabArchetype의 오류, 원형을 넣는 할당 실패.
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 GetPrefabArchetype(PrefabArchetypeCache& cache, Allocator& allocator, TypeRegistry& types,

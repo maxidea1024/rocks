@@ -9,6 +9,7 @@
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabSpawn.h>
 #include <World/Actor.generated.h>
 #include <World/EntityRemap.h>
@@ -934,7 +935,10 @@ struct PrefabSpawnAccess {
         return Result<void>::Success();
     }
 
-    // lease의 원형을 캐시에서 얻는다(대표 에셋이 PrefabAsset이어야 한다).
+    // lease의 원형을 조회 길에서 얻는다(대표 에셋이 PrefabAsset이어야 한다). lease 검사만 lease
+    // borrow 안에서 하고, 원형은 borrow 밖에서 GetPrefabArchetypeById로 구한다(구성 칸 있는
+    // prefab의 걷기·펼치기가 공급 borrow를 다시 연다 — 15.26절). 호출자가 lease를 쥐므로 게임
+    // 공급의 상주 lease는 성공한다.
     static Result<SharedPtr<const PrefabArchetype>>
     ArchetypeOf(PrefabWorld& prefabs, const AssetLease& lease, AssetDiagnostic* failure) noexcept {
         using Out = SharedPtr<const PrefabArchetype>;
@@ -943,39 +947,29 @@ struct PrefabSpawnAccess {
             return SpawnFail<Out>(failure, ErrorCode::Unsupported, lease.Asset());
         }
 
-        Result<Out> found = Result<Out>::Failure(ErrorCode::StaleHandle);
+        Result<void> checked = Result<void>::Failure(ErrorCode::StaleHandle);
         auto opened = assets->With(lease, [&](ObjectHandle object) noexcept {
             ObjectRegistry& registry = assets->Registry();
             const ObjectAccessContext access = registry.OwnerAccess();
             auto prefab = registry.Resolve<PrefabAsset>(access, object);
             if (!prefab) {
-                found = SpawnFail<Out>(failure, prefab.Error(), lease.Asset());
+                checked = Result<void>::Failure(prefab.Error());
                 return;
             }
 
-            auto package = registry.Resolve<Package>(access, lease.Package());
-            if (!package) {
-                found = SpawnFail<Out>(failure, package.Error(), lease.Asset());
-                return;
-            }
-
-            auto prefabValue = prefab.Value().Get();
-            auto packageValue = package.Value().Get();
-            if (!prefabValue || !packageValue) {
-                found = SpawnFail<Out>(failure, ErrorCode::StaleHandle, lease.Asset());
-                return;
-            }
-
-            found = GetPrefabArchetype(prefabs.Cache(), prefabs.allocator_,
-                                       prefabs.GetWorld().Objects().Types(),
-                                       prefabs.Configuration(), *packageValue.Value(),
-                                       *prefabValue.Value(), lease.Asset(), failure);
+            checked = Result<void>::Success();
         });
         if (!opened) {
             return SpawnFail<Out>(failure, opened.Error(), lease.Asset());
         }
 
-        return found;
+        if (!checked) {
+            return SpawnFail<Out>(failure, checked.Error(), lease.Asset());
+        }
+
+        return GetPrefabArchetypeById(prefabs.Cache(), MakeResidentPrefabResolveSources(prefabs),
+                                      prefabs.allocator_, prefabs.GetWorld().Objects().Types(),
+                                      prefabs.Configuration(), lease.Asset(), failure);
     }
 
     // 원형 구성이 PrefabWorld 구성과 같은지다(판정이 구성에 묶인다 — 12.3절).

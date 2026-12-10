@@ -152,4 +152,11 @@ ROCKS_PREFAB_API Result<void>
 ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& asset,
                           PrefabOverrideSource source, AssetDiagnostic* failure = nullptr) noexcept;
 
+// asset이 구성 칸(base·nested·crossReferences·비지 않은 overrides)을 가지는지다 — 가지면 원형은
+// 펼쳐서 구한다(GetPrefabArchetypeById — Docs/Design/Prefab 15.26절), 없으면 본문만 해석한다.
+//
+// 사용 예:
+//   if (HasPrefabComposition(asset)) { /* 걷기·펼치기 */ }
+ROCKS_PREFAB_API bool HasPrefabComposition(const PrefabAsset& asset) noexcept;
+
 } // namespace rocks

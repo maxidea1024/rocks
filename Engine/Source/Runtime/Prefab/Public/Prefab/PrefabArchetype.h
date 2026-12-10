@@ -48,6 +48,13 @@ struct PrefabArchetypeInput {
     Array<PrefabCrossReference> crossReferences;
 };
 
+// input이 구성 칸(base·nested·crossReferences·비지 않은 overrides)을 가지는지다 — 가지면
+// ResolvePrefabResolveInput이 펼치고, ResolvePrefabArchetype은 받지 않는다.
+//
+// 사용 예:
+//   if (!HasPrefabComposition(input)) { return ResolvePrefabArchetype(...); }
+ROCKS_PREFAB_API bool HasPrefabComposition(const PrefabArchetypeInput& input) noexcept;
+
 class PrefabArchetype;
 
 namespace detail {
@@ -66,21 +73,23 @@ struct PrefabArchetypePath {
     Array<Transform> transforms;
 };
 
-// input을 해석된 원형으로 만든다(11.5절): 1. 표 판정(CheckWorldBodyTables — label "Prefab body",
-// 읽기 전용 열기 없음) 2. NodeTable과 objectCount 대조, ValidatePrefabNodeInfo 3. 본문 타입 lease,
-// NodeGuid 색인, root 목록. 입력 byte와 types만 쓰므로 어느 스레드에서나 부른다. failure는 들어올
-// 때 비우고, 진단 없는 실패도 failure.error에 담는다.
+// input(구성 칸 없는 평범한 prefab — HasPrefabComposition 거짓)을 해석된 원형으로 만든다(11.5절):
+// 1. 표 판정(CheckWorldBodyTables — label "Prefab body", 읽기 전용 열기 없음) 2. NodeTable과
+// objectCount 대조, ValidatePrefabNodeInfo 3. 본문 타입 lease, NodeGuid 색인, root 목록. 입력
+// byte와 types만 쓰므로 어느 스레드에서나 부른다. failure는 들어올 때 비우고, 진단 없는 실패도
+// failure.error에 담는다.
 //
 // 사용 예(캐시가 없을 때 — GetPrefabArchetype 안):
 //   auto made = ResolvePrefabArchetype(allocator, types, configuration, Move(input), &diagnostic);
 //
-// 오류(failure 진단): 표 정렬·중복 CorruptData·CorruptPackage, 미등록 타입 NotFound, 낮은 스키마
-// Unsupported·UnsupportedVersion, Cooked의 높은 스키마·지문 다름 Unsupported·UnsupportedVersion,
-// Editor의 높은 스키마 Unsupported·NewerVersion(Editor 지문 다름은 Warning과 계속 —
-// ChangedDefaults), NodeTable 읽기 오류(그 코드 — 형식 Unsupported·한도 CapacityExceeded·손상
-// CorruptData)·PrefabNodeTableMismatch, 노드 수가 objectCount와 다름 CorruptData·
-// PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단), 종류 0 노드의 타입이 bodyTypes에
-// 없음 CorruptData·PrefabNodeTableMismatch, 할당 실패.
+// 오류(failure 진단): 구성 칸 있는 입력은 계약 위반 InvalidArgument와 Error 로그(펼치기는
+// ResolvePrefabResolveInput — 15.26절), 표 정렬·중복 CorruptData·CorruptPackage, 미등록 타입
+// NotFound, 낮은 스키마 Unsupported·UnsupportedVersion, Cooked의 높은 스키마·지문 다름
+// Unsupported·UnsupportedVersion, Editor의 높은 스키마 Unsupported·NewerVersion(Editor 지문 다름은
+// Warning과 계속 — ChangedDefaults), NodeTable 읽기 오류(그 코드 — 형식 Unsupported·한도
+// CapacityExceeded·손상 CorruptData)·PrefabNodeTableMismatch, 노드 수가 objectCount와 다름
+// CorruptData· PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단), 종류 0 노드의
+// 타입이 bodyTypes에 없음 CorruptData·PrefabNodeTableMismatch, 할당 실패.
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
                        ClassDefaultsConfiguration configuration, PrefabArchetypeInput&& input,

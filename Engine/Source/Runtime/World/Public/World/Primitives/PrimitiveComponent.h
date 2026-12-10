@@ -1251,10 +1251,11 @@ protected:
         return true;
     }
 
-    // transform이 바뀔 때 자기 body를 컴포넌트 transform으로 옮기는지다(PhysicsModule 9.9.1절
-    // PH9e2b2 — UE SkipPhysicsUpdate). 거짓이면 OnTransformUpdated가 자기 body를 옮기지
-    // 않는다(파생이 따로 옮긴다). 기본은 참이다. per-poly SkeletalMeshComponent가 재정의한다.
-    virtual bool SendsTransformToBody() const noexcept {
+    // 자기 body와 컴포넌트 transform이 서로 따르는지다(PhysicsModule 9.9.1절 PH9e2b2). 거짓이면
+    // OnTransformUpdated가 자기 body를 옮기지 않고(UE SkipPhysicsUpdate — 파생이 따로 옮긴다),
+    // ApplyPhysicsTransform이 body 결과를 컴포넌트에 쓰지 않는다(UE SyncComponentToRBPhysics의
+    // GetBodyInstance가 null). 기본은 참이다. per-poly SkeletalMeshComponent가 재정의한다.
+    virtual bool CouplesTransformWithBody() const noexcept {
         return true;
     }
 

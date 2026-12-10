@@ -284,6 +284,9 @@ TEST(Physics_DeformableQuietRebuilds) {
     REQUIRE(scene.scene->ReplaceDeformableVertices(body, Span<const Vec3d>(moved)));
     CHECK(scene.HitsAt(DeformNear, DeformFar, DeformMeshX + DeformShift));
     CHECK(logs.TriangleMeshCount() == 1u);
+    // 정점을 바꾼 뒤 처음 원천을 다시 넣어도 조용하다(칸 원소는 장면 사본이다).
+    REQUIRE(scene.scene->SetBodyGeometry(body, mesh));
+    CHECK(logs.TriangleMeshCount() == 1u);
 
     BodyShapeElement fresh = element;
     fresh.triangles = DeformQuad(true);

@@ -817,10 +817,12 @@ protected:
     Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
     Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept override;
     BodyMaterial FallbackBodyMaterial() const noexcept override;
-    // per-poly 모드면 weld하지 않고 Warning PerPolyWeldUnsupported를 남긴다(9.8절 차이).
+    // per-poly 모드면 weld하지 않고 Warning PerPolyWeldUnsupported를 남긴다(컴포넌트마다 한 번 —
+    // 9.8절 차이).
     bool AllowsWeldToParent() noexcept override;
-    // per-poly 모드면 transform 따라가기로 body를 옮기지 않는다(UE SkipPhysicsUpdate).
-    bool SendsTransformToBody() const noexcept override;
+    // per-poly 모드면 transform 따라가기로 body를 옮기지 않고(UE SkipPhysicsUpdate) body 결과를
+    // 컴포넌트에 되돌리지 않는다(UE GetBodyInstance null).
+    bool CouplesTransformWithBody() const noexcept override;
 
 private:
     // ForEachBodyBelow의 판정 값이다.
@@ -1107,6 +1109,8 @@ private:
     ROCKS_NATIVE() bool poseFinalizeDeferred_ = false;
     // per-poly 원천 없음 Warning을 이미 남겼는지다(컴포넌트마다 한 번 — 9.9.1절 PH9e2b2).
     ROCKS_NATIVE() bool perPolyUnavailableReported_ = false;
+    // per-poly weld 거부 Warning을 이미 남겼는지다(컴포넌트마다 한 번).
+    ROCKS_NATIVE() bool perPolyWeldReported_ = false;
 };
 
 } // namespace rocks

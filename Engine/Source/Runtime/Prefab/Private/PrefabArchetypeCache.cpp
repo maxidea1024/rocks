@@ -228,17 +228,14 @@ GetPrefabArchetype(PrefabArchetypeCache& cache, Allocator& allocator, TypeRegist
         return result;
     };
 
-    // 기준·중첩 있는 prefab의 펼치기는 PF6c다(15.6절) — 구성 칸을 버리고 본문만 해석하지 않는다.
-    if (!asset.base.IsNull() || asset.nested.Size() != 0 || asset.crossReferences.Size() != 0 ||
-        !IsEmptyPrefabOverrideSet(asset.overrides)) {
-        if (cache.NoteFirstFailure(id, AssetDiagnosticCode::None, AssetId{})) {
-            Log::Error(LogPrefabArchetypeCache,
-                       "Prefab {Prefab} is a variant or holds nested prefabs; resolving such a "
-                       "prefab arrives with nesting expansion (PF6c)",
-                       id.value);
-        }
-
-        return finish(Result<Out>::Failure(ErrorCode::Unsupported));
+    // 기준·중첩 있는 prefab은 걷기·펼치기(GetPrefabArchetypeById)가 맡는다 — 구성 칸을 버리고
+    // 본문만 해석하지 않는다(계약 위반, 15.26절).
+    if (HasPrefabComposition(asset)) {
+        Log::Error(LogPrefabArchetypeCache,
+                   "Prefab {Prefab} is a variant or holds nested prefabs; look it up with "
+                   "GetPrefabArchetypeById",
+                   id.value);
+        return finish(Result<Out>::Failure(ErrorCode::InvalidArgument));
     }
 
     auto key = ComputePrefabResolvedRevision(allocator, types, configuration,
