@@ -58,6 +58,7 @@ constexpr StringView MenuSelfTestMenuName = "Shell.MainMenu.SelfTest";
 constexpr StringView KeyboardShortcutsFileName = "KeyboardShortcuts.ppm";
 // 상태 표시줄 진행 영역 캡처 파일 이름이다(28장 28.6절 — 사람 대신 직접 보는 그림).
 constexpr StringView StatusBarProgressFileName = "StatusBarProgress.ppm";
+constexpr StringView StatusBarProgressListFileName = "StatusBarProgressList.ppm";
 // Keyboard Shortcuts 검사의 시험 셋 이름·명령이다(26.6절 — "STRATEST" 영역, 파일에 남지 않는다).
 constexpr StringView ShortcutsSelfTestSetName = "Strata.SelfTest";
 constexpr uint64 ShortcutsSelfTestDomain = 0x5354524154455354ull;
@@ -645,6 +646,82 @@ void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(!content.progress->IsShown(), "the status bar progress area folds without tasks");
 }
 
+// 진행 펼침 목록 검사다(28장 28.6절 ST5f2). 취소 가능한 Background 작업을 열고 영역을 보인 채
+// 목록을 펼쳐 그 작업 줄이 있는지, Cancel이 hub 취소 요청으로 token에 닿는지, 다음 Pull에서 단추가
+// 꺼지는지 본다. 작업이 Cancelled로 끝나면 알림 없이 목록이 닫힌다. 끝에 영역을 접는다.
+void CheckProgressList(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                       const ShellContent& content, ShellProgress& progress,
+                       const auto& expect) noexcept {
+    ui::NotificationList& list = *content.notifications;
+    const usize before = list.Count();
+    const Text title = Text::FromValue("Self-test cancellable task");
+    auto task = ProgressHub::Get().Begin({.title = &title,
+                                          .parent = NoProgressTask,
+                                          .presentation = ProgressPresentation::Background,
+                                          .cancel = ProgressCancel::UserCancellable,
+                                          .externalCancel = {},
+                                          .weightInParent = 1.0,
+                                          .selfWeight = 1.0,
+                                          .modalDelaySeconds = DefaultModalProgressDelay});
+    expect(task.IsOk(), "a cancellable background task starts");
+    if (!task) {
+        return;
+    }
+
+    const ProgressTaskId id = task.Value().Id();
+    const Text message = Text::FromValue("Reading files");
+    expect(task.Value().SetMessage(message).IsOk(), "the cancellable task message is set");
+    (void)progress.Pull();
+    StatusBarProgressSummary summary;
+    summary.visible = true;
+    summary.marquee = true;
+    summary.message = Text::FromValue("Self-test cancellable task");
+    progress.ApplyStatusBar(summary);
+    (void)DrawShellFrames(windows);
+    expect(content.progress->OpenList().IsOk(), "the status bar progress list opens");
+    StatusBarProgressList* opened = content.progress->OpenedList();
+    usize row = 0;
+    while (opened != nullptr && row < opened->RowCount() && opened->RowTask(row) != id) {
+        ++row;
+    }
+
+    expect(opened != nullptr && row < opened->RowCount(), "the progress list shows the task");
+    if (opened == nullptr || row >= opened->RowCount()) {
+        (void)task.Value().Finish(ProgressOutcome::Cancelled);
+        content.progress->CloseList();
+        progress.ApplyStatusBar(StatusBarProgressSummary{});
+        return;
+    }
+
+    expect(opened->CanCancel(row), "the progress list task can be cancelled");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+        auto bounds = opened->Root()->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the progress list is drawn");
+        expect(WriteCapture(allocator, image, StatusBarProgressListFileName),
+               "the progress list capture is written");
+    } else {
+        expect(false, "the main window is captured with the progress list");
+    }
+
+    expect(opened->PressCancel(row), "the progress list Cancel is pressed");
+    expect(task.Value().Token().IsCancellationRequested(),
+           "the progress list Cancel requests the task cancellation");
+    (void)progress.Pull();
+    opened = content.progress->OpenedList();
+    expect(opened != nullptr && opened->RowCount() > row && !opened->CanCancel(row),
+           "the progress list Cancel is disabled after the request");
+    expect(task.Value().Finish(ProgressOutcome::Cancelled).IsOk(), "the cancelled task finishes");
+    (void)progress.Pull();
+    expect(content.progress->OpenedList() == nullptr, "the progress list closes without tasks");
+    expect(list.Count() == before && progress.KeptFailureCount() == 0,
+           "a cancelled task shows no failure notification");
+    progress.ApplyStatusBar(StatusBarProgressSummary{});
+    expect(!content.progress->IsShown(), "the status bar progress area folds after cancel");
+}
+
 // 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
 // (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
@@ -711,6 +788,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckNotifications(allocator, content, panels, layout, notifications, expect);
     CheckFileNotices(content, fileNotices, expect);
     CheckProgress(allocator, windows, primary, content, progress, expect);
+    CheckProgressList(allocator, windows, primary, content, progress, expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");

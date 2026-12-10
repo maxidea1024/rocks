@@ -28,6 +28,7 @@ enum class ShellText : uint8 {
     KeyBindingsSaveFailed,
     LayoutSaveFailed,
     ProgressDismiss,
+    ProgressCancel,
     Count
 };
 
@@ -57,6 +58,7 @@ inline constexpr LocalizedTextDesc ShellTextTable[] = {
      "Keyboard shortcuts could not be saved"},
     {ShellTextNamespace, "Notification.LayoutSaveFailed", "The panel layout could not be saved"},
     {ShellTextNamespace, "Progress.Dismiss", "Dismiss"},
+    {ShellTextNamespace, "Progress.Cancel", "Cancel"},
 };
 
 static_assert(sizeof(ShellTextTable) / sizeof(ShellTextTable[0]) ==

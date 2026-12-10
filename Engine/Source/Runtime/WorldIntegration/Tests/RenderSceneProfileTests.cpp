@@ -524,6 +524,47 @@ TEST(WorldIntegration_RenderSceneProfileTakeIsAtomic) {
     CHECK(failures >= MinimumFailurePoints);
 }
 
+// 잡기 실패가 이어지면 매 프레임 다시 시도하지만 Error는 머티리얼마다 한 번이다. 성공한 뒤에는
+// 표지를 지운다.
+TEST(WorldIntegration_RenderSceneProfileTakeFailureReportedOnce) {
+    SystemAllocator inner;
+    test::NFailAllocator gate(inner);
+    ConnectionErrors errors;
+    REQUIRE(errors.started);
+    SceneRig rig;
+    rig.connectionAllocator = &gate;
+    REQUIRE(rig.Begin());
+    REQUIRE(Prime(rig));
+    ObjectHandle actor;
+    REQUIRE(!rig.AddMesh(actor).IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+    const AssetId slots[1] = {ProfileP};
+    ReadyWith(rig.resources, MaterialAsset, Span<const AssetId>(slots, 1));
+
+    // 매 프레임 BuildFrame의 첫 할당(잡은 목록 기록)이 실패한다.
+    constexpr uint32 FailingFrames = 3;
+    for (uint32 attempt = 0; attempt < FailingFrames; ++attempt) {
+        (void)rig.arena.Reset();
+        REQUIRE(rig.world->Tick(1.0 / 60.0));
+        rig.connection->Update();
+        gate.FailOnAttempt(1);
+        auto built = rig.connection->BuildFrame(rig.arena, nullptr, nullptr, frame);
+        gate.DisableFailure();
+        REQUIRE(built);
+        CHECK(frame.packets[0].changes.materialAdds.IsEmpty());
+        rig.connection->Commit(true);
+    }
+
+    CHECK(errors.Count() == 1);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.materialAdds.Size() == 1);
+    CHECK(rig.connection->SubsurfaceProfileUsers(ProfileP) == 1);
+    rig.connection->Commit(true);
+    CHECK(errors.Count() == 1);
+}
+
 // 월드가 없는 프레임에 Ready인 엔진 기본 머티리얼은 추가로 받아들여진 것이 아니다: 그 프레임을
 // 받아들여도 첫 월드 packet에 기본 머티리얼 추가가 실린다(32.6.12절 — 추가 표지를 지운다).
 TEST(WorldIntegration_RenderSceneNoWorldFrameKeepsAdds) {

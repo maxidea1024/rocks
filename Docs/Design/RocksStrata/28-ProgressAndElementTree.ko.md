@@ -1,6 +1,6 @@
 ## 28. 셸 진행 표시·Element Tree(ST5f 상세 설계)
 
-ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 소비자를 셸에 달고(SP-AP3, PG6), 개발용 UI 트리 검사기(UE Widget Reflector)를 셸 패널로 더한다. ST5f의 나머지 둘 — 설정 화면과 자동 저장 복구 화면 — 은 선행이 없어 막힘으로 남긴다(28.8절). 상태: 개정 2(2026-12-10 — ST5f1 구현: Strata 호스트 hub, `ProgressDisplayModel`·`ShellProgress`·`StatusBarProgressArea`, 실패 알림 Dismiss 단추, 28.5절 2·3 정정). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 소비자를 셸에 달고(SP-AP3, PG6), 개발용 UI 트리 검사기(UE Widget Reflector)를 셸 패널로 더한다. ST5f의 나머지 둘 — 설정 화면과 자동 저장 복구 화면 — 은 선행이 없어 막힘으로 남긴다(28.8절). 상태: 개정 3(2026-12-10 — ST5f2 구현: 진행 영역 펼침 목록과 작업별 Cancel, 28.5절 4 구체화). 개정 2(ST5f1 구현: Strata 호스트 hub, `ProgressDisplayModel`·`ShellProgress`·`StatusBarProgressArea`, 실패 알림 Dismiss 단추, 28.5절 2·3 정정). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 28.1 확인한 사실
 
@@ -61,7 +61,11 @@ ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 �
 3. **소비자(ST5f1).** `ShellProgress::Pull()`이 스냅샷 → 모델 → 상태 표시줄 영역 갱신(요약이 바뀐 때만 — 문구는 `Text::IsIdentical`, 프레임마다 글을 다시 묶지 않는다)·실패 알림·진행 창 맞추기(ST5f3)를 한다. 백그라운드 갱신 lambda가 에셋·레벨 Tick 뒤에 부르고, 살아 있는 최상위 Background·Blocking 작업이 있으면 참을 돌려준다. hub가 꺼져 있으면(스냅샷 오류) 처음 한 번 Warning이다.
    - 실패 알림: 글은 작업 제목, 보조 글은 detail(없으면 outcome 이름 "Failed"·"Abandoned"), Fail 상태, fire-and-forget 아님, Show Log, 그리고 Fail 상태에서 보이는 Dismiss 단추(ShellText `ProgressDismiss` — UE 에디터 알림의 "Dismiss"). `NotificationInfo`에 닫기 단추가 없어 남는 알림은 Dismiss로 닫는다(누르면 `Fadeout`). 단추를 만들거나 알림을 기억하지 못하면 Warning과 함께 기본 시간 뒤 사라지게 한다(쌓이지 않게).
    - 상태 표시줄 영역(`StatusBarProgressArea`): `SizeBox`(폭 300) 안 가로 쌓기 — 글(몫 2, 말줄임 "…", 잘리면 전체 글 툴팁)과 막대(몫 1, 높이 8, 줄 가운데). 치수는 StrataStyle float 값 `Strata.StatusBar.Progress.Width`·`BarHeight`·`Spacing`이다(UE 300·8·4). 상태 표시줄은 상태 글(몫 1) + 영역(Auto) 한 줄이다.
-4. **진행 영역 펼침 목록(ST5f2).** 영역을 누르면 위쪽 팝업(UE `MenuPlacement_AboveAnchor`)에 보이는 Background 작업마다 제목·문구·막대·Cancel(취소 가능할 때)을 쌓는다. 목록은 열린 동안 프레임마다 같은 모델 결과로 갱신하고, 작업이 모두 끝나면 닫는다.
+4. **진행 영역 펼침 목록(ST5f2).** 영역은 `MenuAnchor`(UE SimpleComboButton 모양 — 세로 여백 0, `MenuPlacement::Above`)라 누르면 위쪽 팝업(UE `MenuPlacement_AboveAnchor`)에 `StatusBarProgressList`가 열린다. 목록은 살아 있는 최상위 Background 작업마다(시작 순, 3초 지연과 무관 — 영역이 접혀 있으면 열 수 없다) 제목·문구·막대·Cancel(취소 가능할 때)을 쌓는다.
+   - 모델 `BackgroundTasks()` 줄: id·제목·문구·marquee·비율·취소 가능·취소 요청. 문구는 `DisplayMessage`이되 제목으로 대체된 문구면 비고, 목록은 빈 문구 줄을 접는다(제목이 두 번 보이지 않게).
+   - 목록 모양: 메뉴 바탕(`MenuStyle::background`·`panelPadding`), 폭은 영역 폭(300), 작업 사이 8(`StatusBarProgressListRowSpacing`), 한 작업 안 줄 사이 2, 막대 오른쪽 Cancel 단추(간격 8, 글 ShellText `ProgressCancel` "Cancel").
+   - `ShellProgress::Pull`이 열린 목록을 프레임마다 맞춘다: 작업 id·취소 가능 여부가 같으면 글·막대만 다시 묶고, 다르면 줄을 다시 짓는다. 작업이 없으면 목록을 닫는다. 영역을 접어도 닫는다.
+   - Cancel → `ProgressHub::RequestCancel(id)`, 실패하면 Warning(끝난 작업 StaleHandle 포함). 요청 뒤 다음 Pull에서 그 단추는 꺼진다(UE `GetCancelEnabledState`). 취소로 끝난 작업(Cancelled)은 실패 알림이 없다.
 5. **진행 창(ST5f3).** 모델 항목이 생기면 `UiWindowSet::AddModalWindow`(주 창 owner, 크기 0 — 내용 크기, 제목 ShellText `ProgressWindowTitle` "Working")로 연다. 열기 전 `Application`에 끌기 세션이나 열린 팝업이 있으면 미루고 Debug 로그. 항목 목록이 바뀌면 줄을 다시 쌓고(같은 id 줄은 재사용), 비면 창을 닫는다. Cancel → `ProgressHub::RequestCancel(id)`, 실패하면 Warning.
 6. **UI 펌프(ST5f4).** 셸이 RunWindows 시작 때 `SetUiPump({ShellProgress::PumpFromHub, this})`, 끝날 때 `ClearUiPump`. 펌프는 `Pull` 뒤 진행 창이 열려 있으면 `UiWindowSet::PumpModalFrame()`(새 API — UiToolkit 33장 개정으로 먼저 정한다: OS 메시지 비우기, 입력은 맨 위 모달 창으로만, 다른 창은 그리기만, 백그라운드 갱신·창 집합 변경·닫기 guard 없음, 재진입 표시가 있으면 아무 일도 안 함)를 부른다. 진행 창이 없으면(modal 지연 전) 그리지 않는다 — 1초 안에 끝나는 막는 작업은 화면을 건드리지 않는다.
 7. **Element Tree 패널(ST5f5).** 창 콤보는 `UiWindowSet`의 창 목록(주 창·떠 있는 독 창·모달 창 — 제목으로 보임)이다. Refresh가 고른 창 루트부터 깊이 우선으로 행을 만든다(행 = 요소 약한 참조·깊이·형식 이름·보이기·원하는 크기·geometry). 행 수 상한 `ElementTreeMaxRows` 100000(넘으면 자르고 Warning — 무한 트리 방지). 요소가 사라진 행은 세부에 "(released)"만 보인다. 셸 명령 집합 MainFrame에 `OpenElementTree`(Ctrl+Shift+W)와 Window 메뉴 항목을 더한다.
@@ -71,6 +75,8 @@ ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 �
 
 - EditorTests ST5f1: `ProgressDisplayModel`에 손으로 만든 스냅샷을 넣는다 — 지연 전 숨김·지연 뒤 보임, "(+N more)" 글, 평균 비율, 모두 Indeterminate면 marquee, 하위 작업은 세지 않음, Hidden 무시, Failed·Abandoned End만 실패 알림(Succeeded·Cancelled 없음, 하위 작업 End 없음), 유실 사건 Warning.
 - 셸 self-test ST5f1: 진짜 hub에 Background 작업을 열어 `Pull` 뒤 모델이 그 작업을 본다(지연 전이라 영역 숨김 — 시간 의존 없이), `Finish(Failed)` 뒤 `Pull`이 알림을 하나 늘리고 Fail 상태다. 상태 표시줄 영역은 모델 요약을 직접 주어(지연 지난 시각) 보이고 글이 맞는지 본다.
+- EditorTests ST5f2: 펼침 목록 줄은 지연 전에도 최상위 Background 작업만(하위·Hidden·Blocking 없음), 취소 가능·취소 요청·marquee가 옮겨지고, 문구 없는 작업은 줄 문구가 비며, 작업이 끝나면 줄이 빠진다.
+- 셸 self-test ST5f2: 진짜 hub에 취소 가능한 Background 작업(문구 "Reading files")을 열고 영역을 보인 채 목록을 연다 — 그 작업 줄이 있고 Cancel이 켜져 있다, 목록 캡처(StatusBarProgressList.ppm), Cancel → 작업 token 취소됨, 다음 Pull에서 단추 꺼짐, `Finish(Cancelled)` 뒤 Pull에서 목록 닫힘·알림 없음.
 - EditorTests ST5f3: 진행 창 항목 규칙(자기 modal 지연, 한 번 들어가면 남음, 보조 막대 = 첫 자식, 취소 요청 뒤 비활성).
 - 셸 self-test ST5f3: Blocking 작업(지연 0)을 열고 `Pull` → 진행 창이 열림, Cancel 동작 → 작업 token 취소됨, `Finish` → 창 닫힘. snapshot에 진행 창 그림을 따로 남긴다.
 - UiToolkit 시험 ST5f4: 모달 프레임이 맨 위 모달 창에만 입력을 보내고, 재진입 때 아무 일도 하지 않는다(가짜 창).
@@ -103,3 +109,4 @@ ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 �
 |---|---|---|
 | 1 | 2026-12-10 | 설계: 확인한 사실(UE `FFeedbackContextEditor`·`SSlowTaskWidget`·`UStatusBarSubsystem`·Widget Reflector, Rocks hub·스냅샷·셸 상태 표시줄), STD98–STD106, 구조·세부·시험·한계, 단계 ST5f1–ST5f6 |
 | 2 | 2026-12-10 | ST5f1 구현: Main `StrataProgressHub`(시작 화면 앞 켜기·셸 뒤 끄기), `ProgressDisplayModel`(사건·행으로 최상위 작업 추적, 실패 끝 목록, 상태 표시줄 요약), `ShellProgress`(백그라운드 갱신에서 Pull — 요약이 바뀐 때만 옮김, 실패 알림 Dismiss 단추), `StatusBarProgressArea`(글 2 : 막대 1, 말줄임·툴팁), StrataStyle 진행 치수 셋, 28.5절 2·3 정정(시각 인자 없음, 서식은 Localized `ProgressMoreFormatText`), EditorTests `ProgressDisplayModel_*` 6, self-test 진행 검사와 StatusBarProgress.ppm 캡처 |
+| 3 | 2026-12-10 | ST5f2 구현: 진행 영역 `MenuAnchor`, `StatusBarProgressList`(메뉴 바탕, 작업마다 제목·문구·막대·Cancel), 모델 `BackgroundTasks()` 줄(제목으로 대체된 문구는 비움), `ShellProgress` 목록 공급·`CancelTask`, ShellText `ProgressCancel`, 28.5절 4·28.6절 구체화, EditorTests 1 더함(7), self-test 목록 검사와 StatusBarProgressList.ppm 캡처 |
