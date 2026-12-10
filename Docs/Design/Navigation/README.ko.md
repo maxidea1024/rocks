@@ -1,0 +1,19 @@
+# Rocks 내비게이션(Navigation) 상세 설계
+
+기준일: 2026-12-10, 개정 1(처음 설계 — CR30, 단계 NV1–NV8, NV1 구현 세부, 리뷰 반영).
+
+이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 8.5절 선행 CR30(내비게이션)의 상세 설계다. CR30은 AI·내비 컴포넌트 묶음 CM16의 첫 선행이다(나머지 선행은 AI 컨트롤러 CR39, AI 런타임 CR31). 구조와 기본값은 UE 5.8.4 `NavigationSystem` 모듈(`UNavigationSystemV1`·`ARecastNavMesh`)을 따르고, navmesh 생성·질의는 Recast·Detour를 쓴다([전체 구현 계획](../EngineImplementationPlan.ko.md) 19절).
+
+근거 문서:
+
+- [전체 구현 계획](../EngineImplementationPlan.ko.md) 19절(Recast cook·Detour query, agent profile별 tile, versioned view, query context 대여, 결과 상태 NeedsStreaming·Partial·Blocked·Complete).
+- [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 8.4–8.6절(CM16 범위와 선행).
+- [물리 모듈](../PhysicsModule/README.ko.md)(충돌 형상 원소 — 수집 입력), [엔진 런타임](../EngineRuntime/README.ko.md) 8·15장(World Tick 단계·subsystem).
+- UE 5.8.4 원본(로컬 클론). 경로 약어: `NS/` = `Engine/Source/Runtime/NavigationSystem/`, `NM/` = `Engine/Source/Runtime/Navmesh/`(UE가 고친 Recast·Detour), `E/` = `Engine/Source/Runtime/Engine/`, `CFG` = `Engine/Config/BaseEngine.ini`.
+
+| 장 | 내용 |
+|---|---|
+| [1. 범위·모듈·좌표](01-ScopeModules.ko.md) | 범위, 모듈 배치와 의존, Recast 반입, 좌표·단위·원점, 이름 대응 |
+| [2. 생성](02-Generation.ko.md) | agent·생성 설정(UE 기본값), Recast 설정 사상, tile 빌드, 수집 입력, 동적 갱신 |
+| [3. 질의](03-Queries.ko.md) | 경로·투영·raycast·임의 점, 결과 상태, query context, area·filter |
+| [4. 단계·결정](04-StagesDecisions.ko.md) | 단계 NV1–NV8, NV1 구현 세부, 시험, 결정 ND1–, UE와 다른 점, 개정 이력 |
