@@ -144,17 +144,7 @@ Result<void> PhysicalAnimationComponent::Apply(const PendingApply& call) noexcep
     Result<void> applied = Result<void>::Success();
     auto borrowed = GetWorld().With<SkeletalMeshComponent>(
         mesh, [&](SkeletalMeshComponent& value) noexcept -> Result<void> {
-            const PhysicsAssetShared* asset = value.GetPhysicsAsset();
-            if (asset == nullptr) {
-                // ERD120: 사본 전 부름은 인자 그대로 미룬다.
-                if (!pendingApplies_.TryPushBack(call)) {
-                    applied = Result<void>::Failure(ErrorCode::OutOfMemory);
-                }
-
-                return Result<void>::Success();
-            }
-
-            applied = ApplyWithAsset(value, *asset, call);
+            applied = ApplyOrDefer(value, call);
             return Result<void>::Success();
         });
     if (!borrowed) {
@@ -165,11 +155,32 @@ Result<void> PhysicalAnimationComponent::Apply(const PendingApply& call) noexcep
     return applied;
 }
 
+Result<void> PhysicalAnimationComponent::ApplyOrDefer(SkeletalMeshComponent& mesh,
+                                                      const PendingApply& call) noexcept {
+    // ERD120: 사본 전 부름은 인자 그대로 미룬다. Below·Profile은 물리 상태의 body를 돌므로 물리
+    // 상태가 없을 때도 미룬다(override 사본이 메시 사본보다 먼저 온 경우 등).
+    const PhysicsAssetShared* asset = mesh.GetPhysicsAsset();
+    const bool walksBodies = call.kind != ApplyKind::Settings;
+    if (asset == nullptr || (walksBodies && !mesh.HasSystemState(SystemStateKind::Physics))) {
+        if (!pendingApplies_.TryPushBack(call)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<void>::Success();
+    }
+
+    return ApplyWithAsset(mesh, *asset, call);
+}
+
 Result<void> PhysicalAnimationComponent::ApplyWithAsset(SkeletalMeshComponent& mesh,
                                                         const PhysicsAssetShared& asset,
                                                         const PendingApply& call) noexcept {
+    // 단일 Apply는 body 이름, Below·Profile은 뼈 이름이다(UE ForEachBodyBelow는 뼈 계층을 따라
+    // 가므로 body 없는 뼈 아래 body에도 넣는다).
     const bool named = !call.bodyName.IsNone();
-    if (named && asset.FindBodyIndex(call.bodyName) < 0) {
+    const bool missing = call.kind == ApplyKind::Settings ? asset.FindBodyIndex(call.bodyName) < 0
+                                                          : mesh.BoneIndex(call.bodyName) < 0;
+    if (named && missing) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
@@ -208,6 +219,13 @@ Result<void> PhysicalAnimationComponent::ApplyWithAsset(SkeletalMeshComponent& m
                     }
 
                     data = &cleared;
+                } else if (!IsValidData(*data)) {
+                    // 에셋 값이 잘못됐다 — 이 body만 건너뛰고 알린다.
+                    Log::Warning(LogPhysicalAnimation,
+                                 "Physical animation profile on body {Body} has a negative or "
+                                 "non-finite strength; skipped",
+                                 static_cast<int64>(body));
+                    return;
                 }
             }
 
@@ -247,15 +265,15 @@ void PhysicalAnimationComponent::UpdatePhysicsEngine(SkeletalMeshComponent& mesh
 }
 
 void PhysicalAnimationComponent::ReplayPendingApplies(SkeletalMeshComponent& mesh) noexcept {
-    const PhysicsAssetShared* asset = mesh.GetPhysicsAsset();
-    if (pendingApplies_.IsEmpty() || asset == nullptr) {
+    if (pendingApplies_.IsEmpty()) {
         return;
     }
 
-    // 다시 부르는 동안 목록이 바뀌지 않게 옮겨 둔다(사본이 있으니 다시 쌓이지 않는다).
+    // 옮겨 둔 목록을 넣은 순서대로 다시 부른다. 아직 준비 안 된 부름은 ApplyOrDefer가 같은
+    // 순서로 다시 대기 목록에 넣는다.
     Array<PendingApply> calls = Move(pendingApplies_);
     for (const PendingApply& call : calls) {
-        if (auto applied = ApplyWithAsset(mesh, *asset, call); !applied) {
+        if (auto applied = ApplyOrDefer(mesh, call); !applied) {
             Log::Warning(LogPhysicalAnimation,
                          "Physical animation deferred apply of kind {Kind} failed: {Error}",
                          static_cast<uint32>(call.kind), ErrorCodeName(applied.Error()));
@@ -269,12 +287,18 @@ void PhysicalAnimationComponent::UpdateInstances() noexcept {
     // UE UpdatePhysicsEngineImp(PA:397–479): instance 배열을 drive 수로 늘리고(줄이지 않는다 —
     // ERD118) constraint가 있는 항목에 drive 값을 다시 넣는다. 만들기는 CM14c2다.
     if (instances_.Size() < drives_.Size() && !instances_.TryResize(drives_.Size())) {
-        Log::Warning(LogPhysicalAnimation,
-                     "Physical animation could not grow its drive instances to {Count}",
-                     drives_.Size());
+        // 다음 Tick에 다시 시도한다. 같은 실패를 매 Tick 알리지 않는다.
+        if (!growFailureReported_) {
+            Log::Warning(LogPhysicalAnimation,
+                         "Physical animation could not grow its drive instances to {Count}",
+                         drives_.Size());
+            growFailureReported_ = true;
+        }
+
         return;
     }
 
+    growFailureReported_ = false;
     needsUpdate_ = false;
     RefreshConstraintDrives();
 }
@@ -352,19 +376,31 @@ Transform PhysicalAnimationComponent::GetBodyTargetTransform(Name bodyName) cons
         return Transform{};
     }
 
+    // 이름이 맞는 첫 항목에서 끝낸다(UE break). anchor가 있으면 그 위치, 없으면 뼈 위치다.
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    for (usize index = 0; index < drives_.Size() && index < instances_.Size(); ++index) {
-        if (drives_[index].bodyName != bodyName || instances_[index].anchor.IsNull() ||
-            scene == nullptr) {
+    for (usize index = 0; index < drives_.Size(); ++index) {
+        if (drives_[index].bodyName != bodyName) {
             continue;
         }
 
-        if (auto read = scene->ReadKinematics(instances_[index].anchor); read) {
-            Transform target;
-            target.rotation = read.Value().rotation;
-            target.translation = read.Value().location;
-            return target;
+        const PhysicsBodyHandle anchor =
+            index < instances_.Size() ? instances_[index].anchor : PhysicsBodyHandle{};
+        if (anchor.IsNull() || scene == nullptr) {
+            break;
         }
+
+        auto read = scene->ReadKinematics(anchor);
+        if (!read) {
+            Log::Warning(LogPhysicalAnimation,
+                         "Physical animation could not read the target of drive {Index}: {Error}",
+                         static_cast<uint64>(index), ErrorCodeName(read.Error()));
+            break;
+        }
+
+        Transform target;
+        target.rotation = read.Value().rotation;
+        target.translation = read.Value().location;
+        return target;
     }
 
     auto bone = GetWorld().With<SkeletalMeshComponent>(
@@ -396,6 +432,15 @@ Result<void> PhysicalAnimationComponent::OnRegister() noexcept {
 }
 
 Result<void> PhysicalAnimationComponent::OnAwake() noexcept {
+    // 저장·편집 값은 SetStrengthMultiplier 검사를 거치지 않는다(Min은 편집 메타일 뿐).
+    if (!IsValidStrength(strengthMultiplier_)) {
+        Log::Warning(LogPhysicalAnimation,
+                     "Physical animation #{Slot} strength multiplier {Value} is negative or "
+                     "non-finite; using {Default}",
+                     Handle().slot, strengthMultiplier_, DefaultStrengthMultiplier);
+        strengthMultiplier_ = DefaultStrengthMultiplier;
+    }
+
     awoken_ = true;
     Connect();
     return Result<void>::Success();
@@ -419,12 +464,12 @@ void PhysicalAnimationComponent::Connect() noexcept {
     auto connected = world->With<SkeletalMeshComponent>(
         mesh, [&](SkeletalMeshComponent& value) noexcept -> Result<void> {
             auto added = value.componentPhysicsStateChanged.TryAddLambda(
-                [world, self](WeakObjectRef<PrimitiveComponent>,
+                [world, self](WeakObjectRef<PrimitiveComponent> source,
                               ComponentPhysicsStateChange change) noexcept {
                     (void)world->With<PhysicalAnimationComponent>(
-                        self, [change](PhysicalAnimationComponent& animation) noexcept {
+                        self, [&](PhysicalAnimationComponent& animation) noexcept {
                             animation.OnMeshPhysicsStateChanged(
-                                change == ComponentPhysicsStateChange::Created);
+                                source.Handle(), change == ComponentPhysicsStateChange::Created);
                         });
                 });
             if (!added) {
@@ -501,9 +546,15 @@ void PhysicalAnimationComponent::ReleaseInstances() noexcept {
     }
 }
 
-void PhysicalAnimationComponent::OnMeshPhysicsStateChanged(bool created) noexcept {
+void PhysicalAnimationComponent::OnMeshPhysicsStateChanged(ObjectHandle source,
+                                                           bool created) noexcept {
     // 36.11절 물리 상태 통지(차이 2항): 파괴는 constraint·anchor를 놓고(drive 목록은 둔다), 생성은
     // 다음 Tick에 대기 Apply를 다시 부르고 drive 목록 그대로 다시 만든다.
+    // 구독을 떼지 못한 옛 메시의 통지가 새 메시의 instance를 놓지 않게 출처를 본다.
+    if (source != connectedMesh_) {
+        return;
+    }
+
     if (!created) {
         ReleaseInstances();
         return;
