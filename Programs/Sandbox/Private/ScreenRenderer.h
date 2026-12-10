@@ -129,6 +129,9 @@ struct ScreenPacket {
     // map한다.
     Span<const render::RendererFramePacket> scenes;
     Span<const render::RenderSceneId> removedScenes;
+    // subsurface profile atlas 표본 채널이다(Renderer 32.6.10절 — 게임 lane이 설정을 읽어 싣는다).
+    render::SubsurfaceSamplingChannel subsurfaceSamplingChannel =
+        render::SubsurfaceSamplingChannel::MaxMeanFreePath;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8UnormSrgb RenderTarget,

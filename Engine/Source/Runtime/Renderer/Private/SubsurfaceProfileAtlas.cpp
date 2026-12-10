@@ -11,6 +11,8 @@ namespace rocks::render {
 
 static_assert(SubsurfaceAtlasRowValues == static_cast<usize>(SubsurfaceAtlasWidth) * 4,
               "public row size must match the shared atlas layout");
+static_assert(SubsurfaceAtlasMinRowCount == SubsurfaceAtlasMinRows,
+              "public minimum row count must match the shared atlas layout");
 
 namespace {
 
@@ -173,12 +175,26 @@ void TransmissionProfile(AtlasTexel* target, uint32 size, float extinctionScale,
 
 } // namespace
 
-Result<void> BuildSubsurfaceProfileRow(const material::SubsurfaceProfileSettings& settings,
-                                       SubsurfaceSamplingChannel channel,
-                                       SubsurfaceAtlasEncoding encoding,
-                                       Span<uint16> out) noexcept {
+graphics::PixelFormat
+SubsurfaceProfileAtlasFormat(graphics::PixelFormatCaps rgba16UnormCaps) noexcept {
+    constexpr graphics::PixelFormatCaps Needed =
+        graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Filterable;
+    return graphics::HasPixelFormatCaps(rgba16UnormCaps, Needed)
+               ? graphics::PixelFormat::RGBA16Unorm
+               : graphics::PixelFormat::RGBA16Float;
+}
+
+SubsurfaceAtlasEncoding SubsurfaceAtlasEncodingFor(graphics::PixelFormat format) noexcept {
+    return format == graphics::PixelFormat::RGBA16Unorm ? SubsurfaceAtlasEncoding::Unorm16
+                                                        : SubsurfaceAtlasEncoding::Float16;
+}
+
+Result<uint32> BuildSubsurfaceProfileRow(const material::SubsurfaceProfileSettings& settings,
+                                         SubsurfaceSamplingChannel channel,
+                                         SubsurfaceAtlasEncoding encoding,
+                                         Span<uint16> out) noexcept {
     if (out.Size() != SubsurfaceAtlasRowValues) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
     AtlasTexel row[SubsurfaceAtlasWidth];
@@ -253,6 +269,7 @@ Result<void> BuildSubsurfaceProfileRow(const material::SubsurfaceProfileSettings
 
     const float kernelAlphaScale = 1.0f / SubsurfaceKernelTableMaxA;
     const float kernelRadiusScale = scatterRadius / SubsurfaceRadiusScale;
+    uint32 clampedCount = 0;
     for (uint32 position = 0; position < SubsurfaceAtlasWidth; ++position) {
         AtlasTexel texel = row[position];
         if (position >= SubsurfaceKernel0Column &&
@@ -263,7 +280,17 @@ Result<void> BuildSubsurfaceProfileRow(const material::SubsurfaceProfileSettings
 
         const float values[4] = {texel.r, texel.g, texel.b, texel.a};
         for (uint32 component = 0; component < 4; ++component) {
-            const float clamped = math::Clamp(values[component], 0.0f, 1.0f);
+            // NaN은 0이다(비교가 거짓 — 정의되지 않는 변환을 막는다).
+            const float value = values[component];
+            float clamped = value;
+            if (!(value >= 0.0f)) {
+                clamped = 0.0f;
+                ++clampedCount;
+            } else if (value > 1.0f) {
+                clamped = 1.0f;
+                ++clampedCount;
+            }
+
             const auto quantized = static_cast<uint16>(clamped * QuantizeScale);
             out[position * 4 + component] =
                 encoding == SubsurfaceAtlasEncoding::Unorm16
@@ -273,7 +300,7 @@ Result<void> BuildSubsurfaceProfileRow(const material::SubsurfaceProfileSettings
         }
     }
 
-    return Result<void>::Success();
+    return Result<uint32>::Success(clampedCount);
 }
 
 } // namespace rocks::render

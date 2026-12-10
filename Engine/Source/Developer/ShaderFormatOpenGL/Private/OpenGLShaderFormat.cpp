@@ -1,5 +1,6 @@
 #include <ShaderFormatOpenGL/OpenGLShaderFormat.h>
 
+#include <Base/InitializerList.h>
 #include <Platform/Memory.h>
 #include <ShaderCompilerCommon/ShaderSpirvBindings.h>
 #include <ShaderCompilerCommon/SpirvRewrite.h>
@@ -228,12 +229,14 @@ void OpenGLShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
         }
     }
 
-    for (const GlesCombinedSampler& entry : bound.gles.samplers) {
-        if (!glslCombined.TryPushBack(SpirvGlslCombined{entry.texture.View(), entry.sampler.View(),
-                                                        StringView(entry.name.CStr()),
-                                                        entry.unit})) {
-            FailShaderJob(result, ShaderWorkerJobStatus::ToolError, "out of memory");
-            return;
+    for (const Array<GlesCombinedSampler>* list : {&bound.gles.samplers, &bound.gles.queries}) {
+        for (const GlesCombinedSampler& entry : *list) {
+            if (!glslCombined.TryPushBack(
+                    SpirvGlslCombined{entry.texture.View(), entry.sampler.View(),
+                                      StringView(entry.name.CStr()), entry.unit})) {
+                FailShaderJob(result, ShaderWorkerJobStatus::ToolError, "out of memory");
+                return;
+            }
         }
     }
 
@@ -247,7 +250,8 @@ void OpenGLShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
     cross.glslPlainUniforms = true;
     cross.glslBindings = glslBindings.View();
     cross.glslCombined = glslCombined.View();
-    cross.glslDummySampler = bound.gles.dummySampler;
+    // UE처럼 늘 만든다(필요 없으면 SPIRV-Cross가 만들지 않는다 — 16.1절 SSD101).
+    cross.glslDummySampler = true;
     String essl(allocator);
     const ShaderToolOutcome crossed =
         CrossCompileSpirv(context.tools->SpirvCross(), cross, essl, diagnostics);
