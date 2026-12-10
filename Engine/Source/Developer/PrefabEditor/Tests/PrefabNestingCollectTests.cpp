@@ -218,4 +218,64 @@ TEST(PrefabNesting_CollectRevertOnNestedNode) {
     CHECK(removed.removed[0] == secondPointee + 1);
 }
 
+// 추가 노드 NodeGuid 겹침 검사는 적용(15.17절)과 같다: 중첩 층 노드(pointer)와 같은 NodeGuid의
+// 추가 Actor는 주소가 갈려 수집되고 그 집합으로 spawn도 된다. 경로 머리(N1)나 빈 경로 원형
+// 노드(body)와 같으면 PrefabDuplicateNodeGuid다.
+TEST(PrefabNesting_AddedNodeGuidAgainstNestedNodes) {
+    CollectScene scene(306);
+    REQUIRE(scene.ready);
+    const ObjectHandle pointer = scene.Author<world_fixture::SaveActor>();
+    const ObjectHandle pointee = scene.Author<world_fixture::SaveActor>();
+    const Guid pointerNode = scene.NodeOf(pointer);
+    const ObjectHandle body = scene.Author<world_fixture::SaveActor>();
+    const Guid bodyNode = scene.NodeOf(body);
+    const ObjectHandle innerRoots[] = {pointer, pointee};
+    const ObjectHandle bodyRoots[] = {body};
+    const SharedPtr<const PrefabArchetype> archetype = ResolveTwice(scene, innerRoots, bodyRoots);
+    REQUIRE(archetype.Get() != nullptr);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(archetype, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle extra = scene.Outside<world_fixture::SaveActor>();
+    const ObjectHandle addedRoots[] = {extra};
+
+    // 중첩 층 NodeGuid와 같음: 수집되고 그 집합으로 spawn된다.
+    {
+        AddedGuids guids;
+        guids.Add(extra, pointerNode);
+        PrefabCollectInput input;
+        input.instanceGuid = spawned.Value().instanceGuid;
+        input.nodes = nodes.View();
+        input.addedRoots = addedRoots;
+        input.guids = guids.Guids();
+        PrefabOverrideSet set(scene.allocator);
+        REQUIRE(CollectPrefabOverrides(*scene.prefabs, *archetype, input, set, &scene.issues));
+        REQUIRE(!set.added.IsEmpty());
+        CHECK(set.added[0].kind == PrefabAddedNodeKind::Object);
+        CHECK(set.addresses[set.archetypeNodes].node == pointerNode);
+        CHECK(set.addresses[set.archetypeNodes].instancePath.IsEmpty());
+        Array<ObjectHandle> copies(scene.allocator);
+        CHECK(scene.Spawn(archetype, copies, &set));
+    }
+
+    // 경로 머리·빈 경로 원형 노드와 같음: PrefabDuplicateNodeGuid.
+    const Guid clashes[] = {NestingFirst, bodyNode};
+    for (const Guid& clash : clashes) {
+        AddedGuids guids;
+        guids.Add(extra, clash);
+        PrefabCollectInput input;
+        input.instanceGuid = spawned.Value().instanceGuid;
+        input.nodes = nodes.View();
+        input.addedRoots = addedRoots;
+        input.guids = guids.Guids();
+        PrefabOverrideSet set(scene.allocator);
+        AssetDiagnostic failure;
+        auto collected =
+            CollectPrefabOverrides(*scene.prefabs, *archetype, input, set, &scene.issues, &failure);
+        REQUIRE(!collected);
+        CHECK(collected.Error() == ErrorCode::InvalidArgument);
+        CHECK(failure.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+    }
+}
+
 } // namespace rocks::prefab_override_test::nesting_collect_file
