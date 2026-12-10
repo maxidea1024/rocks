@@ -42,13 +42,6 @@ Result<void> FailComposition(AssetDiagnostic* failure, PrefabOverrideSource sour
     return Result<void>::Failure(error);
 }
 
-// 빈 override 집합인지다(base 없는 prefab의 overrides).
-bool IsEmptyOverrideSet(const PrefabOverrideSet& set) noexcept {
-    return set.addresses.Size() == 0 && set.archetypeNodes == 0 && set.values.Size() == 0 &&
-           set.keys.Size() == 0 && set.added.Size() == 0 && set.removed.Size() == 0 &&
-           set.typeVersions.Size() == 0;
-}
-
 // 본문 칸이 모두 비었는지다(variant).
 bool HasEmptyBody(const PrefabAsset& asset) noexcept {
     return asset.objectCount == 0 && asset.body.IsEmpty() && asset.nodeInfo.Size() == 0 &&
@@ -165,7 +158,7 @@ Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& 
         return ValidatePrefabOverrideSet(allocator, asset.overrides, source, failure);
     }
 
-    if (!asset.base.IsNull() || !IsEmptyOverrideSet(asset.overrides) ||
+    if (!asset.base.IsNull() || !IsEmptyPrefabOverrideSet(asset.overrides) ||
         (asset.objectCount == 0 && (asset.nested.Size() == 0 || !HasEmptyBody(asset)))) {
         return fail(CompositionFailure::Malformed);
     }

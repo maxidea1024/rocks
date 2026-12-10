@@ -201,7 +201,25 @@ struct PrefabCrossReference {
 - **조회 길은 PF6c**: `GetPrefabArchetype`·lease spawn은 PF6b에서 바꾸지 않는다(기준·중첩 있는 prefab의 펼치기는 PF6c). 그때 서명에 `PrefabResolveSources&`가 들어간다.
 - **시험**(PrefabEditor/Tests — 편집기 공급으로 `EditorPackageSet`에 만든 prefab의 칸을 바꿔 쓴다): 15.9절 PF6b 여섯. 걸은 prefab 수는 시험 공급 감싸개가 센다.
 
-### 15.14 개정 기록
+### 15.14 PF6b 구현·리뷰 반영(개정 5)
+
+15.13절 상세 리뷰(필수 2·권장 6)와 구현에서 정한 점이다. 15.13절과 다르면 이 절이 맞다.
+
+- **키 메모는 구성을 담는다**(필수 1): 키에 구성 byte와 그 구성의 클래스 기본값 지문이 들어가므로 메모가 `configuration`을 기록하고, `FindKeyMemo(asset, configuration)`은 구성이 다르면 null이다. "캐시 하나 = 구성 하나" 계약(11.5절)은 그대로이고 메모는 어겨도 틀린 키를 주지 않는다.
+- **메모 의존은 판정 자료를 담는다**(필수 2): 의존 항목 `PrefabKeyMemoDependency`는 (AssetId, 키, contentRevision, 높이, 사슬 길이, 노드 추정)이고 자기 자신을 포함한다(`RememberKeyMemo`는 자기가 없으면 `InvalidArgument`). 메모를 쓰면 의존 전부가 각자 판정 자료와 함께 완료 표로 옮겨지므로, 같은 걷기의 다른 가지에서 다시 만나도 (깊이 + 높이, 사슬 위치 + 사슬 길이)·노드 판정을 한다. 높이는 간선 깊이 증가(중첩 +1, 중첩 안 추가 중첩 +2) 합의 최댓값, 사슬 길이는 기준 간선 수다.
+- **의존 목록은 넓을 수 있다**: 메모에서 옮긴 기준·중첩 있는 의존의 의존 목록은 옮긴 메모 전체로 센다(잎은 자기 하나). 그 위에서 처음 끝난 prefab의 메모가 실제보다 넓어지지만 `Forget`이 더 지울 뿐 틀리지 않는다 — 넓게 든 AssetId도 그 자신의 판정 자료는 맞다.
+- **메모 대조**(권장 1 — Forget이 빠진 길의 방어): 메모를 쓸 때 아직 끝나지 않은 의존마다 공급 `with`로 지금 contentRevision만 읽어 대조한다(키 재계산·머리 복사 없음 — 의존 수만큼 `with`). 다르면 그 의존과 메모 주인을 `Forget`하고 처음 만남으로 걷는다(정상 경로라 로그 없음). 그래서 편집기 저장(지금 `Forget`이 없다)·되돌리기·외부 변경 다시 읽기도 맞는 키를 준다 — 15.13절 "편집기 저장은 `Forget`한다"는 필요 없다. 의존이 지금 스택에 있거나 이미 끝난 의존의 키가 다르면(있어선 안 되는 어긋남) Warning 로그를 남기고 메모를 버린다. 입력 모으기도 복사한 contentRevision을 대조해 다르면 그 prefab을 `Forget`하고 처음부터 한 번 더 걷고, 또 어긋나면 `Busy`·Error 로그다.
+- **캐시 적중 원형의 판정 자리**(권장 4): 머리 걷기는 키를 알기 전이라 캐시 원형을 찾을 수 없다 — 판정은 완료 표와 키 메모가 맡고, 캐시 원형은 2단계에서만 본다. 15.11절 "캐시 적중 원형은 `MaxNestingHeight()`·`NodeCount()`로 같은 판정"과 15.9절 시험 문구 "캐시 적중 원형도 같은 판정"은 "키 메모 경로도 같은 판정"으로 읽는다.
+- **2단계 자식**(권장 5): 입력 모으기는 너비 우선이고 자식은 복사한 입력(base·nested·overrides)에서, 자식 키는 완료 표에서 얻는다.
+- **공급 실패 분류**(권장 6): visit가 불리기 전 실패만 분류한다. `TypeMismatch`·`CorruptData`는 그 진단(공급이 준 코드 — 편집기 공급은 `TypeMismatch` — 없으면 `CorruptPackage`, asset = 그 prefab, related = 가리킨 쪽), 그 밖은 `PrefabMissingBase`·`PrefabMissingNested`(asset = 가리킨 쪽, related = 그 AssetId — 공급 진단 코드를 덮는다). visit 안 실패(`ValidatePrefabComposition(Loaded)`)와 뿌리 공급 실패는 진단 그대로다.
+- **로그 기록**(권장 1 참고): 기록 열쇠는 (뿌리, 코드, related)이고 `Forget(x)`은 뿌리나 related가 x인 기록을 지운다 — 없던 중첩이 생겼다 다시 사라지면(닫기 → `Forget`) 다시 로그가 남는다. PF6a 구성 칸 거부 로그도 이 기록으로 한 번만 남긴다.
+- **PF6a 남은 권장**: `PathHeadsAreNestedInstances`는 정렬한 주소에서 빈 경로 구간을 이진 탐색한다(이중 루프 제거). `GetPrefabArchetype` 가드는 새 공개 함수 `IsEmptyPrefabOverrideSet`(일곱 칸)으로 판정한다. `ResolvePrefabArchetype`도 PF6c 전까지 구성 칸이 있는 입력을 `Unsupported`·Error 로그로 거부한다(이중 방어).
+- **공급 구현**: 편집기 `MakeEditorPrefabResolveSources`는 PF5e2 배치 공급과 열기·대표 판정 몸체(`WithEditor`)를 함께 쓴다(배치 공급은 그 visit에서 `GetPrefabArchetype`). 게임 공급은 15.13절 그대로다 — 상주가 아닐 때의 `NotReady` 시험은 게임 조회 길을 바꾸는 PF6c에 둔다.
+- **시험**(`PrefabEditor/Tests/PrefabResolveTests.cpp`, 일곱): `PrefabRevision_ResolvedChangesWithBaseAndNested`(잎 다시 저장·기준 바꾸기·중첩 더하기, 새 캐시와 같은 키), `PrefabChain_CycleRejected`(15.9절 로드 몫 — 중첩 둘·자기 기준·+2 간선 순환), `PrefabChain_LimitsStopIncrementally`(사슬·중첩 16 통과·17 실패·넘는 잎을 열지 않음, +2 간선 16·17, 층마다 사슬), `PrefabChain_MissingBaseAndNested`(없음 셋·타입·형식 위반·뿌리·빈 인자), `PrefabChain_DiagonalReuseStillChecksDepthAndNodes`(배가 사슬 노드 한도 — 완료 표·메모 경로, 메모로 건너뛴 16단을 감싸 깊이 초과, 메모에서 옮긴 의존을 같은 걷기 더 깊은 자리에서 다시 만남), `PrefabRevision_KeyMemoInvalidatedOnSaveAndDiscard`(구성 둘, contentRevision만 바뀐 저장, 의존·자기 Forget, 로그 기록), `PrefabResolve_CollectsEachInputOnce`(마름모 항목 하나씩, 중첩만 prefab 입력 깊은 사본, PF6c 전 거부 둘, 캐시 적중 잎, 기억한 실패).
+
+### 15.15 개정 기록
+
+- 개정 5(2026-12-10): PF6b 구현·리뷰 반영(15.14절).
 
 - 개정 4(2026-12-10): PF6b 상세(15.13절).
 
