@@ -38,37 +38,6 @@ constexpr LogCategory LogStaticMeshLoad{"WorldIntegration.StaticMeshLoad"};
 
 // 쿠킹 형상 하나를 읽는다(PhysicsModule 7.1.30절 PH6e3b — 형식·byte 사본·해시 = bulk 해시).
 // 오류: bulk를 못 읽음(그 오류 — Warning), 할당 실패.
-Result<SharedPtr<CookedShape>> ReadCookedShape(const StaticMeshCookedCollision& cooked,
-                                               const BulkDataRef& ref, const Package& package,
-                                               Allocator& allocator, const char* what, usize index,
-                                               Span<const uint16> materialSlots = {}) noexcept {
-    using ShapeResult = Result<SharedPtr<CookedShape>>;
-    auto bytes = package.BulkBytes(ref);
-    if (!bytes) {
-        Log::Warning(LogStaticMeshLoad,
-                     "Static mesh cooked {What} shape {Index} bulk could not be read: {Error}",
-                     what, static_cast<uint64>(index), ErrorCodeName(bytes.Error()));
-        return ShapeResult::Failure(bytes.Error());
-    }
-
-    auto made = SharedPtr<CookedShape>::TryMake(allocator, allocator);
-    if (!made) {
-        return ShapeResult::Failure(made.Error());
-    }
-
-    if (auto copied = made.Value()->bytes.TryAppend(bytes.Value()); !copied) {
-        return ShapeResult::Failure(copied.Error());
-    }
-
-    made.Value()->format = cooked.format;
-    made.Value()->hash = ref.hash;
-    if (auto copied = made.Value()->materialSlots.TryAppend(materialSlots); !copied) {
-        return ShapeResult::Failure(copied.Error());
-    }
-
-    return ShapeResult::Success(Move(made.Value()));
-}
-
 // Release 구성은 실행 중 메시 형상을 만들지 않으므로 삼각형도 읽지 않는다(7.1.29절 PH6d1b).
 constexpr bool RuntimeTriangleMeshes = !ROCKS_BUILD_RELEASE;
 
@@ -175,9 +144,9 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto shape =
-        ReadCookedShape(cooked, cooked.triangles, *package, out.collisionElements.GetAllocator(),
-                        "triangle mesh", 0, cooked.triangleSlots.View());
+    auto shape = ReadCookedShapeBulk(
+        cooked.format, cooked.triangles, *package, out.collisionElements.GetAllocator(),
+        LogStaticMeshLoad, "Static mesh", "triangle mesh", 0, cooked.triangleSlots.View());
     if (!shape) {
         return Result<void>::Failure(shape.Error());
     }
@@ -457,26 +426,10 @@ Result<void> ReadCollisionElements(const SimpleCollision& collision,
     Allocator& allocator = out.collisionElements.GetAllocator();
     Array<SharedPtr<CookedShape>> shapes(allocator);
     if (hasCooked) {
-        if (auto resized = shapes.TryResize(collision.convexes.Size()); !resized) {
-            return resized;
-        }
-
-        for (usize index = 0; index < collision.convexes.Size(); ++index) {
-            if (cooked.convexes[index].IsEmpty()) {
-                continue;
-            }
-
-            if (package == nullptr) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            auto read = ReadCookedShape(cooked, cooked.convexes[index], *package, allocator,
-                                        "convex", index);
-            if (!read) {
-                return Result<void>::Failure(read.Error());
-            }
-
-            shapes[index] = Move(read.Value());
+        if (auto read = ReadCookedConvexShapes(cooked.format, cooked.convexes.View(), package,
+                                               allocator, LogStaticMeshLoad, "Static mesh", shapes);
+            !read) {
+            return read;
         }
     }
 

@@ -97,8 +97,9 @@ public:
 
     Result<void> Cook(CookContext& context) const noexcept override;
 
-    // 쿠킹이 읽는 물리 설정 값(margin 비율·상한 — UE GetGeometryDDCKey와 같이)을 패키지 cookKey에
-    // 넣는다(PhysicsModule 7.1.30절 PH6e3c — 프로젝트가 margin을 바꾸면 메시 패키지를 다시 굽는다).
+    // 쿠킹 형상 형식(물리 라이브러리 판·commit·patch·schema·축·단위와 margin 비율·상한 — UE
+    // GetGeometryDDCKey와 같이)을 패키지 cookKey에 넣는다(PhysicsModule 7.1.30절 PH6e3c·9.9.3절 —
+    // 프로젝트가 margin을 바꾸거나 물리 라이브러리 형식이 바뀌면 메시 패키지를 다시 굽는다).
     void WriteSettingsKey(NuggetKeyWriter& writer,
                           const AssetIndexEntry& entry) const noexcept override;
 

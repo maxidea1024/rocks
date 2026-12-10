@@ -30,7 +30,8 @@ enum class PhysicsAssetIssue : uint8 {
     ConstraintValue,      // 한계·drive·끊김 값이 장면 범위 밖(related = 프로필, 기본 값은 NoIndex)
     DuplicateConstraintProfile, // constraint 안 같은 프로필 이름 둘(related = 뒤 프로필)
     PairRange,                  // 쌍 번호가 body 범위 밖이거나 first ≥ second
-    PairOrder                   // 쌍이 사전 순이 아니거나 중복(related = 앞 쌍)
+    PairOrder,                  // 쌍이 사전 순이 아니거나 중복(related = 앞 쌍)
+    CookedCollision // 쿠킹 hull 수가 형식과 맞지 않음(형식 없이 ref, 형식 있고 convex 수와 다름)
 };
 
 // 이름이다(정적 수명, 모르는 값은 "Unknown").

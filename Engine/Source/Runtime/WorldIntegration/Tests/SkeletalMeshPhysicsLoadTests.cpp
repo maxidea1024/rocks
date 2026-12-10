@@ -1,6 +1,7 @@
 #include "SkinnedMeshTestSupport.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
@@ -8,9 +9,12 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
+#include <Physics/PhysicsSettings.h>
+#include <Physics/PhysicsShapeCook.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
+#include <PhysicsAssets/SimpleCollision.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
@@ -29,13 +33,19 @@ constexpr double LoadFrameSeconds = 1.0 / 60.0;
 // 시험 패키지 id다(FixedId 하위 값 — 매니페스트는 id 오름차순, 참조되는 쪽을 먼저 쓴다).
 // Skeleton: 뼈 root → arm(x 10) → hand(x 10). PhysicsRagdoll: body root(Kinematic)·arm(Simulated)과
 // constraint arm → root. PhysicsHand: body hand(Simulated) 하나. MeshWithPhysics: PhysicsRagdoll을
-// 참조하는 메시. MeshBare: physics asset 없는 메시.
+// 참조하는 메시. MeshBare: physics asset 없는 메시. PhysicsCookedHull·PhysicsStaleHull: hand body
+// 하나에 정육면체 convex와 쿠킹 hull(9.9.3절 PH9e4 — Stale은 형식 libraryPatch가 다르다).
 constexpr uint64 SkeletonPackage = 51;
 constexpr uint64 PhysicsRagdoll = 52;
 constexpr uint64 PhysicsHand = 53;
 constexpr uint64 MeshWithPhysics = 54;
 constexpr uint64 MeshBare = 55;
-constexpr usize PackageCount = 5;
+constexpr uint64 PhysicsCookedHull = 56;
+constexpr uint64 PhysicsStaleHull = 57;
+constexpr usize PackageCount = 7;
+// 쿠킹 hull 정육면체 반폭(cm)과 점 수다.
+constexpr double CookedHullHalf = 3.0;
+constexpr usize CookedHullCorners = 8;
 constexpr double LoadBoneSpacing = 10.0; // cm
 constexpr float LoadBodyRadius = 2.0f;   // cm
 constexpr usize RagdollBodies = 2;
@@ -266,6 +276,66 @@ struct SkinnedLoadRig {
         return filled && WritePackage(id, slot);
     }
 
+    // 쿠킹 hull physics asset 패키지다(위 PhysicsCookedHull·PhysicsStaleHull 설명). 점과 hull은
+    // 패키지 안 bulk다.
+    bool AddCookedPhysics(uint64 id, usize slot) noexcept {
+        const ObjectHandle handle = NewAsset<PhysicsAsset>(id, slot);
+        if (handle.IsNull()) {
+            return false;
+        }
+
+        Vec3d corners[CookedHullCorners];
+        for (usize corner = 0; corner < CookedHullCorners; ++corner) {
+            corners[corner] = Vec3d((corner & 1) != 0 ? CookedHullHalf : -CookedHullHalf,
+                                    (corner & 2) != 0 ? CookedHullHalf : -CookedHullHalf,
+                                    (corner & 4) != 0 ? CookedHullHalf : -CookedHullHalf);
+        }
+
+        MemoryBulkSource bulk(allocator);
+        ConvexGeometry geometry(allocator);
+        CollisionConvex convex;
+        const PhysicsSettings settings;
+        CookedShape hull(allocator);
+        if (!geometry.vertices.TryAppend(Span<const Vec3d>(corners, CookedHullCorners)) ||
+            !StoreConvexGeometry(geometry, bulk, convex) ||
+            !CookConvexShape(Span<const Vec3d>(corners, CookedHullCorners), settings, hull)) {
+            return false;
+        }
+
+        CookedShapeFormat format = hull.format;
+        if (id == PhysicsStaleHull) {
+            ++format.libraryPatch;
+        }
+
+        auto hullRef = bulk.Add(Move(hull.bytes));
+        if (!hullRef) {
+            return false;
+        }
+
+        ObjectRegistry& registry = *source;
+        const bool filled = asset_test::WithBorrow<PhysicsAsset>(
+            registry, handle, [&](PhysicsAsset& asset) noexcept {
+                auto added = registry.AddElement(registry.OwnerAccess(), handle, asset.bodies);
+                if (!added) {
+                    return false;
+                }
+
+                PhysicsAssetBody& body = asset.bodies[added.Value()];
+                body.boneName = Intern("hand");
+                body.physicsType = BodyPhysicsType::Simulated;
+                asset.cookedFormat = format;
+                return body.geometry.convexes.TryPushBack(convex).IsOk() &&
+                       body.cookedConvexes.TryPushBack(hullRef.Value()).IsOk();
+            });
+        if (!filled) {
+            return false;
+        }
+
+        PackageWriteOptions options = asset_test::CookedOptions();
+        options.bulkSource = &bulk;
+        return AddFile(id, asset_test::Write(allocator, *source, packages[slot].Handle(), options));
+    }
+
     // 메시 패키지다(스켈레톤 hard 참조, physics면 PhysicsRagdoll hard 참조).
     bool AddMesh(uint64 id, usize slot, bool withPhysics) noexcept {
         const ObjectHandle mesh = NewAsset<SkeletalMesh>(id, slot);
@@ -293,7 +363,8 @@ struct SkinnedLoadRig {
     bool StartAssets() noexcept {
         if (!ready || !AddSkeleton() || !AddPhysics(PhysicsRagdoll, 1, ragdollPhysics) ||
             !AddPhysics(PhysicsHand, 2, handPhysics) || !AddMesh(MeshWithPhysics, 3, true) ||
-            !AddMesh(MeshBare, 4, false)) {
+            !AddMesh(MeshBare, 4, false) || !AddCookedPhysics(PhysicsCookedHull, 5) ||
+            !AddCookedPhysics(PhysicsStaleHull, 6)) {
             return false;
         }
 
@@ -697,6 +768,55 @@ TEST(SkeletalPhysicsLoad_OverrideFailure) {
     CHECK(view.physics == nullptr && view.bodies == 0);
     rig.Frames(1);
     CHECK(rig.Playing(actor));
+}
+
+// 9.9.3절 PH9e4: 쿠킹 hull이 있는 physics asset은 convex 원소에 쿠킹 형상을 붙이고(개발 구성은
+// 원천 점도 함께 — 형식 불일치 대체), 래그돌 body를 그 hull로 만든다. 같은 override 사본을 나눈
+// 컴포넌트 둘은 장면 공유 형상 하나를 쓴다.
+TEST(SkeletalPhysicsLoad_CookedHull) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle firstActor;
+    ObjectHandle first;
+    ObjectHandle secondActor;
+    ObjectHandle second;
+    REQUIRE(rig.Spawn(MeshWithPhysics, PhysicsCookedHull, firstActor, first));
+    REQUIRE(rig.Spawn(MeshWithPhysics, PhysicsCookedHull, secondActor, second));
+    REQUIRE(rig.Settle());
+    const PhysicsView one = rig.View(first);
+    const PhysicsView two = rig.View(second);
+    REQUIRE(one.physics != nullptr && one.physics == two.physics);
+    REQUIRE(one.physics->bodies.Size() == HandBodies);
+    const PhysicsAssetBodyShared& body = one.physics->bodies[0];
+    CHECK(body.deferredConvexes == 0);
+    REQUIRE(body.elements.Size() == 1u);
+    CHECK(body.elements[0].cooked);
+#if ROCKS_BUILD_RELEASE
+    CHECK(!body.elements[0].convex);
+#else
+    CHECK(body.elements[0].convex);
+#endif
+    CHECK(one.liveBodies == HandBodies && two.liveBodies == HandBodies);
+    CHECK(rig.world->GetPhysicsScene()->Stats().sharedShapes == 1u);
+}
+
+// 9.9.3절 PH9e4: 형식이 다른 쿠킹 hull은 개발 구성에서 원천 점으로 대체해 body를 만들고(원인
+// Warning — 7.1.30절 PH6e3a), Release에서는 거부해 물리 상태가 없다.
+TEST(SkeletalPhysicsLoad_StaleCookedHull) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshWithPhysics, PhysicsStaleHull, actor, mesh));
+    REQUIRE(rig.Settle());
+    const PhysicsView view = rig.View(mesh);
+    REQUIRE(view.physics != nullptr && view.physics->bodies.Size() == HandBodies);
+    CHECK(view.physics->bodies[0].elements.Size() == 1u);
+#if ROCKS_BUILD_RELEASE
+    CHECK(view.liveBodies == 0);
+#else
+    CHECK(view.liveBodies == HandBodies);
+#endif
 }
 
 } // namespace rocks::test::skeletal_mesh_physics_load_tests_file

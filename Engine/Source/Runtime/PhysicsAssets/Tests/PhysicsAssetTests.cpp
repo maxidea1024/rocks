@@ -440,6 +440,32 @@ TEST(PhysicsAsset_ValidateRejectsEachRule) {
         PhysicsAssetIssue::PairOrder, 1, 0));
 }
 
+// 9.9.3절 PH9e4: 쿠킹 hull 수는 형식이 있으면 body convex 수, 없으면 0이다. 형식 없이 ref가 있는
+// body, 형식이 있는데 convex 수와 다른 body는 CookedCollision(body 번호)이고, 형식만 있고 convex가
+// 없는 에셋은 통과한다(convex마다 ref가 있는 경우는 쿠킹 처리기 시험이 로드로 본다).
+TEST(PhysicsAsset_ValidateCookedCollision) {
+    constexpr uint32 CookedLibraryVersion = 1;
+    const BulkDataRef empty{};
+    CHECK(ExpectIssue(
+        0x9b40,
+        [&empty](AssetRig& rig) noexcept {
+            return rig.asset->bodies[1].cookedConvexes.TryPushBack(empty).IsOk();
+        },
+        PhysicsAssetIssue::CookedCollision, 1));
+    CHECK(ExpectIssue(
+        0x9b41,
+        [&empty](AssetRig& rig) noexcept {
+            rig.asset->cookedFormat.libraryVersion = CookedLibraryVersion;
+            return rig.asset->bodies[2].cookedConvexes.TryPushBack(empty).IsOk();
+        },
+        PhysicsAssetIssue::CookedCollision, 2));
+
+    AssetRig rig(0x9b42);
+    REQUIRE(rig.Ready() && FillBaseline(rig));
+    rig.asset->cookedFormat.libraryVersion = CookedLibraryVersion;
+    CHECK(rig.Validate());
+}
+
 // 수 상한: body·constraint가 상한보다 많으면 TooManyBodies·TooManyConstraints(번호 없음), 상한과
 // 같으면 그 규칙은 통과한다.
 TEST(PhysicsAsset_ValidateCountLimits) {
@@ -664,7 +690,8 @@ TEST(PhysicsAsset_IssueNames) {
                                         PhysicsAssetIssue::ConstraintValue,
                                         PhysicsAssetIssue::DuplicateConstraintProfile,
                                         PhysicsAssetIssue::PairRange,
-                                        PhysicsAssetIssue::PairOrder};
+                                        PhysicsAssetIssue::PairOrder,
+                                        PhysicsAssetIssue::CookedCollision};
     for (PhysicsAssetIssue issue : issues) {
         CHECK(StringView(PhysicsAssetIssueName(issue)) != StringView("Unknown"));
     }
