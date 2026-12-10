@@ -464,9 +464,20 @@ public:
     // 규칙이다(힘·속도는 Dynamic body만).
     //
     // 사용 예:
-    //   mesh.AddImpulseToAllBodiesBelow(Vec3d(0.0, 0.0, 300.0), spineName, true);   // 상체를
-    //   띄운다 mesh.SetAllPhysicsPosition(respawnPoint);   // 래그돌을 통째로 옮긴다 if
-    //   (!mesh.IsAnyRigidBodyAwake()) { ... }    // 래그돌이 멈췄다
+    //   // 상체를 띄운다
+    //   mesh.AddImpulseToAllBodiesBelow(Vec3d(0.0, 0.0, 300.0), spineName, true);
+    //   mesh.SetAllPhysicsPosition(respawnPoint);   // 래그돌을 통째로 옮긴다
+    //   if (!mesh.IsAnyRigidBodyAwake()) { ... }   // 래그돌이 멈췄다
+
+    // bone body의 실행 값이다(UE GetBodyInstance(bone)의 값 읽기 — None이면 루트 body). 물리
+    // 상태·body가 없으면 null이다. 포인터는 물리 상태를 다시 만들거나 body 값을 바꾸기 전까지만
+    // 쓴다.
+    //
+    // 사용 예:
+    //   if (const BodySettings* hand = mesh.GetBodyInstanceSettings(handName)) {
+    //       const bool ccd = hand->continuousCollision;
+    //   }
+    const BodySettings* GetBodyInstanceSettings(Name bone = Name()) const noexcept;
 
     // handle 있는 모든 body를 재운다(UE PutAllRigidBodiesToSleep — 이벤트 없음).
     void PutAllRigidBodiesToSleep() noexcept;

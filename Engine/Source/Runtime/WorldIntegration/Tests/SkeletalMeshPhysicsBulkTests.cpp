@@ -31,8 +31,10 @@ namespace {
 constexpr double KickSpeed = 100.0;
 constexpr double SetSpeed = 50.0;
 constexpr double PushAcceleration = 600.0;
-// 각속도(도/s)다.
+// 각속도(도/s)이자 회전 시험의 목표 각(도)이다.
 constexpr double SpinDegrees = 90.0;
+// 회전 곱 순서를 가르려고 루트·arm을 미리 돌리는 각(도)이다.
+constexpr double TiltDegrees = 30.0;
 // 감쇠·적분 오차를 넘는 상대 허용 오차다.
 constexpr double SpeedTolerance = 0.02;
 // 모든 body 자세 시험의 목표 높이와 delta(cm)다.
@@ -289,7 +291,8 @@ TEST(SkeletalPhysics_BulkAllVelocities) {
 }
 
 // 모든 body 자세는 루트 body 기준이다: 위치는 같은 차로 옮기고, 회전은 다른 body 회전 오른쪽에
-// 루트 기준 차를 곱하며 위치는 그대로 두고(UE), delta는 회전 왼쪽 곱과 위치 더하기다. 컴포넌트는
+// inv(루트 회전) × 목표를 곱하며 위치는 그대로 두고(UE), delta는 회전 왼쪽 곱과 위치 더하기다.
+// 루트·arm을 서로 다른 축으로 미리 돌려 두어 곱 순서가 틀리면 arm 회전이 달라진다. 컴포넌트는
 // 루트 body를 따라온다. 비유한 입력은 아무것도 옮기지 않는다.
 TEST(SkeletalPhysics_BulkAllTransforms) {
     Ragdoll rig;
@@ -299,25 +302,38 @@ TEST(SkeletalPhysics_BulkAllTransforms) {
     const PhysicsBodyHandle root = BodyOf(rig, mesh, RootBody);
     const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
     auto turn = Quatd::TryFromAxisAngle(Vec3d(0.0, 0.0, 1.0), math::DegreesToRadians(SpinDegrees));
-    REQUIRE(turn);
+    auto rootTilt =
+        Quatd::TryFromAxisAngle(Vec3d(0.0, 1.0, 0.0), math::DegreesToRadians(TiltDegrees));
+    auto armTilt =
+        Quatd::TryFromAxisAngle(Vec3d(1.0, 0.0, 0.0), math::DegreesToRadians(TiltDegrees));
+    REQUIRE(turn && rootTilt && armTilt);
+    rig.Scene().SetBodyTransform(root, Transform(rootTilt.Value(), Vec3d::Zero(), Vec3d::One()),
+                                 TeleportMode::TeleportPhysics);
+    rig.Scene().SetBodyTransform(
+        arm, Transform(armTilt.Value(), Vec3d(BoneSpacing, 0.0, 0.0), Vec3d::One()),
+        TeleportMode::TeleportPhysics);
+
     rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
         component.SetAllPhysicsPosition(Vec3d(0.0, 0.0, LiftHeight));
         CHECK(NearLocation(rig.Read(root).location, Vec3d(0.0, 0.0, LiftHeight)));
         CHECK(NearLocation(rig.Read(arm).location, Vec3d(BoneSpacing, 0.0, LiftHeight)));
         CHECK(NearLocation(component.WorldLocation(), Vec3d(0.0, 0.0, LiftHeight)));
+        CHECK(SameRotation(rig.Read(arm).rotation, armTilt.Value()));
 
         component.SetAllPhysicsRotation(turn.Value());
+        const Quatd armTurned = armTilt.Value() * rootTilt.Value().Conjugate() * turn.Value();
         CHECK(SameRotation(rig.Read(root).rotation, turn.Value()));
-        CHECK(SameRotation(rig.Read(arm).rotation, turn.Value()));
+        CHECK(SameRotation(rig.Read(arm).rotation, armTurned));
         CHECK(NearLocation(rig.Read(arm).location, Vec3d(BoneSpacing, 0.0, LiftHeight)));
         CHECK(SameRotation(component.WorldQuaternion(), turn.Value()));
 
-        component.ApplyDeltaToAllPhysicsTransforms(Vec3d(0.0, 0.0, DropDelta),
-                                                   turn.Value().Conjugate());
+        const Quatd delta = turn.Value().Conjugate();
+        component.ApplyDeltaToAllPhysicsTransforms(Vec3d(0.0, 0.0, DropDelta), delta);
         CHECK(NearLocation(rig.Read(root).location, Vec3d(0.0, 0.0, LiftHeight + DropDelta)));
         CHECK(
             NearLocation(rig.Read(arm).location, Vec3d(BoneSpacing, 0.0, LiftHeight + DropDelta)));
-        CHECK(SameRotation(rig.Read(arm).rotation, Quatd::Identity()));
+        CHECK(SameRotation(rig.Read(root).rotation, Quatd::Identity()));
+        CHECK(SameRotation(rig.Read(arm).rotation, delta * armTurned));
         CHECK(NearLocation(component.WorldLocation(), Vec3d(0.0, 0.0, LiftHeight + DropDelta)));
 
         const double nan = platform::PlatformMath::QuietNaN<double>();
@@ -326,6 +342,46 @@ TEST(SkeletalPhysics_BulkAllTransforms) {
         component.ApplyDeltaToAllPhysicsTransforms(Vec3d(0.0, nan, 0.0), Quatd::Identity());
         CHECK(NearLocation(rig.Read(root).location, Vec3d(0.0, 0.0, LiftHeight + DropDelta)));
         CHECK(SameRotation(rig.Read(root).rotation, Quatd::Identity()));
+    });
+}
+
+// 물리 상태가 없으면(NoCollision) 일괄 API는 무동작·0·거짓·null이다. 루트 body 값이 없어
+// SetGenerateWakeEvents·SetNotifyRigidBodyCollision도 아무것도 바꾸지 않는다.
+TEST(SkeletalPhysics_BulkWithoutPhysicsState) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.Spawn([](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetCollisionEnabled(CollisionEnabled::NoCollision));
+    });
+    REQUIRE(!mesh.IsNull());
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        REQUIRE(component.PhysicsBodies().IsEmpty());
+        const Vec3d start = component.WorldLocation();
+        const Quatd startRotation = component.WorldQuaternion();
+        auto turn =
+            Quatd::TryFromAxisAngle(Vec3d(0.0, 0.0, 1.0), math::DegreesToRadians(SpinDegrees));
+        REQUIRE(turn);
+
+        component.SetAllPhysicsPosition(Vec3d(0.0, 0.0, LiftHeight));
+        component.SetAllPhysicsRotation(turn.Value());
+        component.ApplyDeltaToAllPhysicsTransforms(Vec3d(0.0, 0.0, DropDelta), turn.Value());
+        CHECK(NearLocation(component.WorldLocation(), start));
+        CHECK(SameRotation(component.WorldQuaternion(), startRotation));
+
+        component.PutAllRigidBodiesToSleep();
+        component.SetAllPhysicsLinearVelocity(Vec3d(SetSpeed, 0.0, 0.0));
+        component.SetAllMassScale(BulkMassScale);
+        component.SetAllUseCCD(true);
+        CHECK(!component.IsAnyRigidBodyAwake());
+        CHECK(component.GetBoneLinearVelocity(Name()) == Vec3d::Zero());
+        CHECK(component.GetBodyInstanceSettings() == nullptr);
+        CHECK(!component.IsBodyGravityEnabled(Name()));
+
+        component.SetGenerateWakeEvents(true);
+        CHECK(!component.GetGenerateWakeEvents());
+        component.SetNotifyRigidBodyCollision(true);
+        component.SetBodyNotifyRigidBodyCollision(true);
+        CHECK(!component.GetBodySettings().notifyRigidBodyCollision);
     });
 }
 
@@ -354,7 +410,13 @@ TEST(SkeletalPhysics_BulkMassAndGravity) {
         CHECK(Near(rig.Read(arm).mass, armMass * BulkMassScale));
         component.SetAllMassScale(platform::PlatformMath::QuietNaN<float>());
         CHECK(Near(rig.Read(root).mass, rootMass * BulkMassScale));
+        REQUIRE(component.GetBodyInstanceSettings(armName) != nullptr);
+        CHECK(Near(component.GetBodyInstanceSettings(armName)->massScale, BulkMassScale));
+        CHECK(!component.GetBodyInstanceSettings(armName)->continuousCollision);
         component.SetAllUseCCD(true);
+        CHECK(component.GetBodyInstanceSettings(rootName)->continuousCollision);
+        CHECK(component.GetBodyInstanceSettings(armName)->continuousCollision);
+        CHECK(component.GetBodyInstanceSettings(rig.assets.Intern("nobody")) == nullptr);
 
         component.SetEnableBodyGravity(false, armName);
         CHECK(!component.IsBodyGravityEnabled(armName));
@@ -489,7 +551,9 @@ TEST(SkeletalPhysics_BulkMaterialOverride) {
 
 // 깨움·잠듦 이벤트는 body마다 하나다(UE 5.8 OnSyncBodies). 거르는 값은 루트 body의
 // generateWakeEvents다(다른 body 값·컴포넌트 영속 값이 아니다). SetGenerateWakeEvents는 루트 body
-// 값을 바꾼다.
+// 값을 바꾼다. 컴포넌트 영속 값은 skeletal API로 참이 되지 않아(setter가 루트 body로 간다)
+// "컴포넌트 참·루트 거짓" 방향은 직렬화 값으로만 생긴다 — 여기서는 "루트 참·컴포넌트 거짓"과 "arm
+// 참·루트 거짓"으로 판정 값이 루트 body임을 본다.
 TEST(SkeletalPhysics_BulkWakeEvents) {
     {
         Ragdoll rig;
