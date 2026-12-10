@@ -35,8 +35,11 @@ inline constexpr uint32 NavExportCylinderTriangles = NavExportRoundSides * 4;
 // 더하지 않고 성공하는 원소(UE와 같다): 질의가 없는 collisionEnabled, simpleQuery 거짓
 // TriangleMesh(UE는 ComplexAsSimple 메시만 낸다), TaperedCapsule(physics asset 전용), 종류 없음.
 //
-// 오류(Warning을 남긴다 — out은 부르기 전 크기로 돌아간다): 비유한·음수 크기(InvalidArgument),
-// index가 uint32를 넘음(InvalidArgument), 표면 꺼내기 오류(그 오류 그대로), 할당 실패(OutOfMemory).
+// 크기는 절댓값이고 캡슐 반경은 반높이를 넘지 않는다(물리 body와 같다).
+//
+// 오류(Warning을 남긴다 — out은 부르기 전 크기로 돌아간다): 비유한 크기·center·rotation, 월드 점이
+// 비유한(비유한 toWorld), index가 uint32를 넘음(InvalidArgument), 표면 꺼내기 오류(그 오류 그대로),
+// 할당 실패(OutOfMemory).
 //
 // 사용 예:
 //   NavGeometry geometry;
@@ -48,6 +51,7 @@ ROCKS_NAVIGATION_API Result<void> AppendBodyElementTriangles(const BodyShapeElem
                                                              NavGeometry& out) noexcept;
 
 // World의 등록된 PrimitiveComponent 가운데 내비 관여(IsNavigationRelevant)인 것의 body 형상
+// (파괴 요청된 Actor·컴포넌트는 뺀다)
 // (BuildBodyGeometry)을 월드 삼각형으로 out 뒤에 더한다. ShapeComponent `dynamicObstacle`은
 // 형상을 내지 않는다(UE ShapeComponent.cpp:168–171 — NV3이 area modifier로 낸다). 원소 하나의
 // 오류는 Warning 뒤 그 원소만 뺀다(다른 원소·컴포넌트는 계속). 오류: 할당 실패(OutOfMemory — out은
