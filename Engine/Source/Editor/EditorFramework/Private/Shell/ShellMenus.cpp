@@ -1,5 +1,6 @@
 #include "ShellMenus.h"
 
+#include "ShellFileNotices.h"
 #include "ShellLayout.h"
 #include "ShellLevels.h"
 
@@ -16,8 +17,10 @@
 namespace rocks::editor {
 
 ShellMenus::ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
-                       ShellLevels& levels, const ShellTexts& texts) noexcept
-    : registry_(registry), panels_(panels), layout_(layout), levels_(levels), texts_(texts) {
+                       ShellLevels& levels, const ShellTexts& texts,
+                       ShellFileNotices& fileNotices) noexcept
+    : registry_(registry), panels_(panels), layout_(layout), levels_(levels), texts_(texts),
+      fileNotices_(fileNotices) {
 }
 
 Result<void> ShellMenus::Register() noexcept {
@@ -152,18 +155,23 @@ Result<void> ShellMenus::RegisterWindow() noexcept {
                  return Result<void>::Success();
              })});
     ShellLayout* layouts = &layout_;
+    ShellFileNotices* notices = &fileNotices_;
     if (added) {
         added = registry_.AddEntry(
             owner_, ShellWindowMenuName, ShellWindowLayoutSection,
             {.kind = MenuEntryKind::Action,
              .name = "SaveLayout",
              .label = Text::FromValue(texts_.Get(ShellText::WindowSaveLayout)),
-             .action = {.execute = Delegate<void()>::CreateLambda([layouts]() noexcept {
-                            if (auto saved = layouts->Save(); !saved) {
+             .action = {.execute = Delegate<void()>::CreateLambda([layouts, notices]() noexcept {
+                            // 실패는 처음 한 번 알림으로도 알린다(27장 STD95).
+                            auto saved = layouts->Save();
+                            if (!saved) {
                                 Log::Warning(LogEditorFramework,
                                              "The panel layout could not be saved ({Error})",
                                              ErrorCodeName(saved.Error()));
                             }
+
+                            notices->ReportLayout(saved ? ErrorCode::None : saved.Error());
                         }),
                         .canExecute = Delegate<bool()>::CreateLambda(
                             [layouts]() noexcept { return layouts->CanSave(); }),

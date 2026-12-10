@@ -311,10 +311,12 @@ TEST(GBufferEncoding_SurfaceRules) {
         CHECK(texels.d[0] == 3 && texels.d[3] == static_cast<uint8>(opacity * 255.0f + 0.5f));
     }
 
-    // NaN opacity는 0으로 잘려 문턱 아래다. 범위 밖 profile·opacity는 [0, 1]이다.
+    // NaN opacity는 0으로 잘려 문턱 아래다(DefaultLit·D 0). 범위 밖 profile·opacity는 [0, 1]이다.
     profile.opacity = platform::PlatformMath::QuietNaN<float>();
-    CHECK(render::ApplyShadingModelSurfaceRules(profile).shadingModel ==
-          static_cast<uint32>(ShadingModel::DefaultLit));
+    const GBufferSurface nanRuled = render::ApplyShadingModelSurfaceRules(profile);
+    CHECK(nanRuled.shadingModel == static_cast<uint32>(ShadingModel::DefaultLit));
+    const GBufferTexels nanTexels = EncodeGBuffer(nanRuled, false);
+    CHECK(nanTexels.d[0] == 0 && nanTexels.d[1] == 0 && nanTexels.d[2] == 0 && nanTexels.d[3] == 0);
     profile.opacity = 2.0f;
     profile.subsurfaceProfile = 1.5f;
     GBufferSurface ruled = render::ApplyShadingModelSurfaceRules(profile);
@@ -328,6 +330,9 @@ TEST(GBufferEncoding_SurfaceRules) {
     ruled = render::ApplyShadingModelSurfaceRules(coat);
     CHECK(ruled.customData0 == 1.0f && ruled.customData1 == 0.0f);
     CHECK(ruled.roughness == 254.0f / 255.0f);
+    // NaN roughness는 셰이더 clamp(fmax → fmin)처럼 0이다.
+    coat.roughness = platform::PlatformMath::QuietNaN<float>();
+    CHECK(render::ApplyShadingModelSurfaceRules(coat).roughness == 0.0f);
 
     GBufferSurface cloth = Lit(Vec3(0.0f, 0.0f, 1.0f));
     cloth.shadingModel = static_cast<uint32>(ShadingModel::Cloth);

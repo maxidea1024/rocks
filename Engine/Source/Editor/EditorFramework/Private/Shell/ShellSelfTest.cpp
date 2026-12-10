@@ -3,6 +3,7 @@
 #include "ShellCommandSets.h"
 #include "KeyboardShortcutsView.h"
 #include "ShellExit.h"
+#include "ShellFileNotices.h"
 #include "ShellKeyboardShortcuts.h"
 #include "ShellLevels.h"
 #include "ShellMenus.h"
@@ -11,6 +12,7 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -18,6 +20,8 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
 #include <ToolElements/Menus/MenuBar.h>
+#include <UiFramework/Notifications/NotificationItem.h>
+#include <UiFramework/Notifications/NotificationList.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
@@ -54,6 +58,8 @@ constexpr uint64 ShortcutsSelfTestDomain = 0x5354524154455354ull;
 constexpr Guid ShortcutsSelfTestCommand{ShortcutsSelfTestDomain, 1};
 constexpr StringView ShortcutsSelfTestLabel = "Self-Test Command";
 constexpr StringView ShortcutsSelfTestCategory = "Self Test";
+// 셸 알림 검사의 시험 알림 글이다(27.6절).
+constexpr StringView NotificationSelfTestText = "Shell self-test notification";
 // Save Current Level 주 칸을 덮어쓸 chord다(셸 셋 기본과 겹치지 않는 Ctrl+Alt+S).
 constexpr ui::KeyChord ShortcutsOverrideChord{.key = input::Key::S, .control = true, .alt = true};
 
@@ -517,6 +523,57 @@ void CheckKeyboardShortcuts(Allocator& allocator, ui::UiWindowSet& windows, ui::
            "closing the Keyboard Shortcuts panel destroys its view");
 }
 
+// 셸 알림 검사다(27장 27.6절 ST5e1). 주 창 Application에 셸 목록이 달렸고, 서비스 Add가 목록 수를
+// 하나 늘리며, Show Log 링크가 달리고 그 동작이 닫아 둔 Output Log 패널을 연다. 시험 알림은
+// ExpireAndFadeout만 부른다(사라짐 시간을 기다리지 않는다). 끝에 기본 배치로 돌린다.
+void CheckNotifications(Allocator& allocator, const ShellContent& content, PanelRegistry& panels,
+                        ShellLayout& layout, EditorNotifications& notifications,
+                        const auto& expect) noexcept {
+    expect(notifications.IsAttached() &&
+               ui::NotificationList::Find(*content.root) == content.notifications.Get(),
+           "the main window has the shell notification list");
+    const usize before = content.notifications->Count();
+    ui::NotificationInfo info(allocator);
+    info.text = Text::FromValue(NotificationSelfTestText);
+    info.fireAndForget = false;
+    const bool linked = notifications.AddShowLogLink(info) && info.onHyperlink.IsBound();
+    auto item = notifications.Add(Move(info));
+    expect(linked, "a shell notification gets the Show Log link");
+    expect(item.IsOk() && content.notifications->Count() == before + 1,
+           "a shell notification is added to the main window list");
+    const bool closed = content.area->CloseTab(LogPanelId).IsOk() && !panels.IsOpen(LogPanelId);
+    expect(closed && notifications.ShowLog() && panels.IsOpen(LogPanelId),
+           "Show Log opens the closed Output Log panel");
+    if (item) {
+        item.Value()->ExpireAndFadeout();
+    }
+
+    expect(layout.Reset().IsOk(), "Reset Layout returns to the default layout after Show Log");
+}
+
+// 사용자 파일 저장 실패 알림 검사다(27장 27.6절 ST5e2). 단축키 파일 실패 두 번은 알림 하나, 성공
+// 뒤 실패는 다시 하나, 배치 실패도 하나다(사람 없는 실행은 파일을 켜지 않아 입구에 결과를 직접
+// 준다). 끝에 성공을 줘 막음을 푼다.
+void CheckFileNotices(const ShellContent& content, ShellFileNotices& fileNotices,
+                      const auto& expect) noexcept {
+    ui::NotificationList& list = *content.notifications;
+    const usize before = list.Count();
+    fileNotices.ReportKeyBindings(ErrorCode::IoError);
+    fileNotices.ReportKeyBindings(ErrorCode::IoError);
+    expect(list.Count() == before + 1, "repeated key bindings save failures show one notification");
+    fileNotices.ReportKeyBindings(ErrorCode::None);
+    fileNotices.ReportKeyBindings(ErrorCode::Unsupported);
+    expect(list.Count() == before + 2,
+           "a key bindings save failure after a success shows a notification again");
+    fileNotices.ReportLayout(ErrorCode::IoError);
+    expect(list.Count() == before + 3, "a layout save failure shows a notification");
+    const ui::NotificationItem* last = list.Item(list.Count() - 1);
+    expect(last != nullptr && last->GetCompletionState() == ui::NotificationCompletionState::Fail,
+           "the user file failure notification is in the Fail state");
+    fileNotices.ReportKeyBindings(ErrorCode::None);
+    fileNotices.ReportLayout(ErrorCode::None);
+}
+
 // 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
 // (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
@@ -546,7 +603,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        const ShellOutputLog& outputLog, LogSystem* logs, ShellMenuBar& menuBar,
                        MenuRegistry& menus, ShellExtensions& extensions, ShellAssets& assets,
                        ShellLevels& levels, EditorCommands& commands,
-                       const ShellKeyboardShortcuts& shortcuts, bool scratchProject) noexcept {
+                       const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
+                       ShellFileNotices& fileNotices, bool scratchProject) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -578,6 +636,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     CheckKeyboardShortcuts(allocator, windows, primary, content, panels, commands, levels,
                            shortcuts, expect);
+    CheckNotifications(allocator, content, panels, layout, notifications, expect);
+    CheckFileNotices(content, fileNotices, expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");

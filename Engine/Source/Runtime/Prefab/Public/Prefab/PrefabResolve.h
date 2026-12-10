@@ -143,10 +143,10 @@ struct PrefabResolveOutput {
 //   }
 //
 // 오류(failure 진단):
-// - 계약 위반 InvalidArgument와 Error 로그: 항목 0개, 자식 항목 없음, 캐시 원형 구성이
-// configuration과
-//   다름, 원형도 입력도 없는 항목, input.names null.
-// - PF6c2b 몫(추가 NestedInstance·crossReferences)이 있는 입력 Unsupported와 Error 로그.
+// - 계약 위반 InvalidArgument와 Error 로그: 항목 0개, 자식 항목 없음, 캐시 원형 구성 다름,
+//   원형도 입력도 없는 항목, input.names null, 입력 모양(기준과 본문·nested가 함께 있음, 기준
+//   없이 overrides가 있음 — Docs/Design/Prefab 15.21절).
+// - PF6c2b2 몫(crossReferences)이 있는 입력 Unsupported와 Error 로그.
 // - 펼친 노드 수 MaxPrefabNodes 초과 CapacityExceeded·PrefabNodeLimit와 Error 로그.
 // - nested 묶음의 다시 매기기 대상 Entity가 바깥 Entity와 겹치고 SoftEntityId를 담을 수 있는 항목이
 //   있음 Unsupported·PrefabDuplicateNodeGuid와 Error 로그.

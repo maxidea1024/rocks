@@ -73,6 +73,22 @@ struct InstanceRemap {
     Span<const ObjectHandle> nodes;
 };
 
+// 경로 표에 항등이 아닌 transform이 있는지다(성분 비교 — 저장한 항등 값은 정확히 항등이다).
+bool PrefabPathsHoldTransforms(const PrefabArchetype& archetype) noexcept {
+    const Transform identity = Transform::Identity();
+    for (const PrefabArchetypePath& row : archetype.Paths()) {
+        for (const Transform& transform : row.transforms) {
+            if (!(transform.rotation == identity.rotation) ||
+                !(transform.translation == identity.translation) ||
+                !(transform.scale == identity.scale)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 // RemapEntities의 새 값 콜백이다.
 Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
     return Result<Guid>::Success(
@@ -218,6 +234,16 @@ struct PrefabSpawnAccess {
         const usize rootCount = rootNodes.Size();
         if (rootCount == 0 || rootCount > NumericLimits<uint32>::Max()) {
             return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
+        }
+
+        // 중첩 transform은 PF6d 앵커·구움이 적용한다 — 그 전에는 중첩 Actor를 원점에 조용히
+        // 두지 않고 거부한다(Docs/Design/Prefab 15.21절).
+        if (PrefabPathsHoldTransforms(archetype)) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab {Prefab} places nested prefabs with transforms; spawning such a "
+                       "prefab arrives with nested anchors (PF6d)",
+                       asset.value);
+            return SpawnFail<void>(failure, ErrorCode::Unsupported, asset);
         }
 
         // 묶음 노드 수(원형 노드 + 추가 노드 — 13.6.3절)는 MaxPrefabInstanceNodes 이하다.
