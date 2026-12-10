@@ -96,6 +96,7 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 4(2026-11-19): [UI 툴킷](../UiToolkit/README.ko.md) 7.3절 (a) 편집 위치(`EditScope`) 규칙 반영 — 3.7절 Apply to source와 3.13절 Make variant는 `"Instance"` 필드 override를 옮기지 않는다, 3.11절에 편집 위치 위반 원인과 `PrefabEditScopeViolation`을 더했다. 편집 문맥은 저장 위치로 정한다(`PrefabAsset` = 원형, `PrefabPlacement` = 배치 인스턴스).
 - 개정 5(2026-11-20): [레벨 스크립트](../LevelScript.ko.md) 확정에 맞춰 D22(레벨에 저장하는 참조가 펼친 노드를 가리킬 때 — LD17)를 더하고 3.6절에 배치 노드 참조 표, 3.11절에 `PrefabPlacementReferenceOrphaned`와 `PrefabUnsaveableNode`의 LevelScript 원인, 1.3절에 LevelScript 비범위(prefab·Level Instance 불가, Level Instance 도입 때 재검토), 7절 Level 행을 고쳤다.
 - 개정 40(2026-12-10): PF6 구현 명세(15절 — 12-Pf6NestingVariant). 3.1·3.4·3.6·3.8·3.10절과 달라진 점은 15.10절(중첩 = 배치 기록, 주소 접기, 본문 행, 합성 앵커, 추가 중첩은 원형 저장물만, 분할은 PF8).
+- 개정 42(2026-12-10): PF6a 구현 반영(15.12절 — 헤더 구조, NestedInstance 추가 노드는 값·key·Object 부모 대상이 아님, `ValidatePrefabComposition` 진단, `HashPrefabOverrideSet`·`PrefabCompositionView` 해시 API).
 - 개정 7(2026-12-07): PF2 구현 명세(11절 — 08-Pf2ArchetypeData). 3.6·3.9·3.11절과 달라진 점은 11.9절(native 파생 저장, 본문 값 칸, ContentHash, PF2에 없는 칸).
 - 개정 6(2026-11-28): PF0 — 교차검증 2차 반영(치명 2·중요 8·사소 9).
   - 치명 C1: subobject 생성 규칙을 ObjectRuntime `ConstructionContext`로, prefab을 World 위 `Prefab` 모듈로, World는 staged 묶음 등록 키만(3.2·3.3절). C2: ERD37 엔진 Actor root 이전을 PF1 범위로(3.2절).

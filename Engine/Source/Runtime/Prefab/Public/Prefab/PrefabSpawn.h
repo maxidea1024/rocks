@@ -45,6 +45,18 @@ inline constexpr char PrefabNodeIdDomain[] = "Rocks.Prefab.NodeId.v1";
 //   const Guid entity = DerivePrefabEntityId(spawned.instanceGuid, archetype.NodeInfo()[0].node);
 ROCKS_PREFAB_API Guid DerivePrefabEntityId(const Guid& instance, const Guid& node) noexcept;
 
+// 중첩 주소 (path, node)의 주소 entity다(Docs/Design/Prefab 15.2절 P6-D3 접기):
+// AddressEntity([], X) = X, AddressEntity([N1] + rest, X) = DerivePrefabEntityId(N1,
+// AddressEntity(rest, X)) — 뒤에서부터 감싼다. 인스턴스 I 안 Entity ID는
+// DerivePrefabEntityId(I, AddressEntity(path, node))다(중첩 인스턴스 N 안 노드 X를 N의 인스턴스
+// Guid로 spawn한 값과 같다). 펼친 본문의 Actor entityGuid·SoftEntityId가 이 값이다. 어느
+// 스레드에서나 부른다.
+//
+// 사용 예:
+//   const Guid entity = DerivePrefabEntityId(instanceGuid,
+//                                            DerivePrefabAddressEntity(path.View(), node));
+ROCKS_PREFAB_API Guid DerivePrefabAddressEntity(Span<const Guid> path, const Guid& node) noexcept;
+
 // 추적 인스턴스의 World 안 열쇠다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 — 같은 레벨
 // 패키지를 레벨 인스턴스 여럿으로 편입해도 겹치지 않게): levelInstanceGuid(World::
 // GetLevelInstanceGuid)가 비면 instanceGuid 그대로, 아니면 DeriveGuid(World::

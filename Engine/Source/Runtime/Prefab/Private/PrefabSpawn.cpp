@@ -131,6 +131,15 @@ Guid PrefabInstanceKey(const Guid& levelInstanceGuid, const Guid& instanceGuid) 
                : DeriveGuid(World::LevelInstanceEntityDomain, levelInstanceGuid, instanceGuid);
 }
 
+Guid DerivePrefabAddressEntity(Span<const Guid> path, const Guid& node) noexcept {
+    Guid entity = node;
+    for (usize index = path.Size(); index > 0; --index) {
+        entity = DerivePrefabEntityId(path[index - 1], entity);
+    }
+
+    return entity;
+}
+
 Guid DerivePrefabEntityId(const Guid& instance, const Guid& node) noexcept {
     // 주소 = 경로 원소 수(u32 LE — PF3은 0) + NodeGuid(12.4절).
     constexpr usize CountBytes = 4;

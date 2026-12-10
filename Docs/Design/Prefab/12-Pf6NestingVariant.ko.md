@@ -161,7 +161,20 @@ struct PrefabCrossReference {
 - **키 전 실패 로그**(참고): 키 전 실패(`PrefabMissingBase`·`PrefabMissingNested`·순환·깊이)는 기억하지 않으므로 캐시가 (AssetId, 진단 코드)마다 Error 로그를 한 번만 남긴다(다음 같은 실패는 로그 없이 같은 오류).
 - **UE 대조**(참고): D6 이월·D8·D9 제한과 순환 검사(UE `CheckForLoop`)는 맞다고 확인됐다.
 
-### 15.12 개정 기록
+### 15.12 PF6a 구현 반영(개정 3)
+
+구현하며 정한 점(15.3절 형식을 고치지 않고 빈칸을 채운다):
+
+- **헤더 구조**: `PrefabAsset.h`가 `PrefabPlacement.h`·`PrefabOverride.h`·`World/LevelExpandedReference.h`를 포함하고, `PrefabPlacement.h`·`PrefabOverride.h`는 `PrefabAsset`을 전방 선언해 `SoftObjectRef<PrefabAsset>`만 쓴다(`LevelAsset.h`의 `SoftObjectRef<LevelAsset>`와 같은 꼴 — 생성 코드는 TypeId 리터럴이라 완전 타입이 필요 없다). `PrefabCrossReference`는 `PrefabAsset.h`에 둔다.
+- **NestedInstance 추가 노드의 쓰임 제한**(`ValidatePrefabOverrideSet`): 15.3절 모양 칸 말고 `schemaVersion` 0도 본다. 중첩 인스턴스는 노드가 아니므로 값·key 항목의 주소와 추가 Object의 `parent`가 될 수 없다(형식 위반 — 그 안 노드는 경로로 가리킨다). Object·DeclaredSubobject의 "transform 기본값"은 성분 값 비교(회전 (0,0,0,1)·이동 0·scale 1)다. 내용 byte 합에 추가 노드마다 prefab Guid 16 + 경로 byte + transform 80을 더한다.
+- **주소 중복**: (instancePath 사전 순, NodeGuid) 정렬 뒤 이웃 비교다. 원형 노드 주소의 경로 원소 0·길이 초과는 형식 위반(`PrefabOverridePathInvalid`), NodeGuid 0·(경로, NodeGuid) 중복은 `PrefabDuplicateNodeGuid`다.
+- **`ValidatePrefabComposition(allocator, asset, source, failure)`**(`PrefabAsset.h`): Caller 모양 위반의 진단은 `PrefabUnsaveableNode`(저장할 수 없는 원형 — 편집기 저장 입력 오류), Loaded는 `CorruptPackage`다. nested NodeGuid 0·순서·중복·`nodeInfo`와 겹침은 `PrefabDuplicateNodeGuid`, nested 수 초과는 `CapacityExceeded`·`PrefabNodeLimit`, 행 수 초과는 `PrefabCrossReferenceLimit`, override 집합 오류는 `ValidatePrefabOverrideSet` 그대로다. `base`가 null인데 경로만 있으면 위반이다. 참조 행 단계는 필드 ID 0 없음, indexed가 아니면 index 0이다. 경로 끝이 참조 자리인지는 타입 스키마가 필요해 펼치기(PF6c)가 본다.
+- **해시 API**(`PrefabRevision.h`): `HashPrefabOverrideSet(ContentHasher&, NamePool&, set)`(Name 원문을 읽으려고 pool을 받는다 — 읽지 못하면 그 오류), `ComputePrefabContentRevision(NamePool&, body, nodeInfo, PrefabCompositionView)`(`MakePrefabCompositionView(asset)`), 기존 2인자 `ComputePrefabContentRevision(body, nodeInfo)`는 빈 구성의 v2 값(실패 없음 — 빈 override 집합 입력은 u32 0 일곱)이다. Prefab 모듈은 `ContentHasher`가 공개 헤더에 나와 ContentHashing을 공개 의존으로 옮긴다.
+- **시험**: `DeriveGuid_DomainAndLengthPrefixSeparateInputs`는 기존 `DeriveGuid_DomainOrderAndBoundariesMatter`(Core — 도메인·입력 경계)가 이미 맡아 새로 두지 않는다. 나머지 다섯은 `PrefabCompositionTests.cpp`(접기·모양 규칙 39경우 × 출처 둘·contentRevision golden 셋·MaxElements)와 `PrefabOverrideSetTests.cpp`(`PrefabOverrideSet_InstancePathRules` — 경로 규칙·NestedInstance 모양 13경우·Record 왕복·깊은 사본)에 있다. v1 golden(`PrefabAsset_ContentRevisionDeterministic`)은 v2 값으로 바꿨다.
+
+### 15.13 개정 기록
+
+- 개정 3(2026-12-10): PF6a 구현 반영(15.12절).
 
 - 개정 2(2026-12-10): 설계 교차검증 반영(15.11절).
 

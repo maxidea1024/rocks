@@ -25,6 +25,15 @@ inline constexpr uint32 MaxPrefabOverrides = 65536;
 inline constexpr uint32 MaxPrefabOverrideAddresses = 65536;
 inline constexpr usize MaxPrefabOverrideValueBytes = usize{1} * 1024 * 1024;
 inline constexpr usize MaxPrefabOverrideSetBytes = usize{64} * 1024 * 1024;
+// variant·중첩 한도다(Docs/Design/Prefab 15.3절 — PF6): 기준 사슬 길이(층마다 센다), 중첩 경로
+// 깊이(instancePath 길이), 본문 중첩 인스턴스 수(PrefabAsset::nested MaxElements와 같다), 본문에서
+// 중첩 노드로 가는 참조 행 수(PrefabAsset::crossReferences MaxElements와 같다). 사슬·깊이를 넘으면
+// CapacityExceeded·PrefabDepthExceeded, 행 수를 넘으면
+// CapacityExceeded·PrefabCrossReferenceLimit다.
+inline constexpr uint32 MaxPrefabBaseDepth = 16;
+inline constexpr uint32 MaxPrefabNestingDepth = 16;
+inline constexpr uint32 MaxPrefabNestedInstances = 4096;
+inline constexpr uint32 MaxPrefabCrossReferences = 65536;
 
 // 원형 본문 graph 한도다(노드 MaxPrefabNodes, 외부 참조 0, byte MaxPrefabBodyBytes).
 // 인코딩·NodeTable 읽기·해석이 같은 값을 쓴다.

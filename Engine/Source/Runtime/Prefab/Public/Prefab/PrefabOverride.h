@@ -4,23 +4,31 @@
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Meta/TypeSchema.h>
+#include <Object/SoftObjectRef.h>
 
 // 프리팹 인스턴스 override 집합 형식이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.3절 PF4c — UE
 // 인스턴스 property override·추가·삭제 컴포넌트 대응). 원형과 다른 값(단위 경로 + 값), Map·Set key
 // 하나, 추가 노드, 삭제한 원형 노드, 값·key 항목 대상 노드 타입의 저장 버전을 담는다. 노드는 주소
 // 번호(1부터)로 가리킨다: 1..archetypeNodes는 수집 때 원형 노드(그 NodeGuid), 그 뒤는 추가 노드다.
 // payload 안 참조도 주소 번호(U32, 0 = null)라 원형 본문 Record와 byte로 비교된다(13.2절 P4-D2).
-// PF5 배치(PrefabPlacement)·PF6 variant(PrefabAsset.overrides)가 이 struct를 필드로 쓴다.
+// PF5 배치(PrefabPlacement)·PF6
+// variant(PrefabAsset.overrides)·중첩(PrefabAsset.nested[i].overrides)이 이 struct를 필드로 쓴다.
+// 중첩 노드는 주소의 instancePath(중첩 인스턴스 NodeGuid 사슬 — 15.3절)로 가리킨다.
 //
 // 스레드: 값 형식이다(검증은 어느 스레드에서나 — 입력만 읽는다).
 namespace rocks {
 
+class PrefabAsset;
+
 // 노드 주소다(NodeGuid — 원형 노드면 원형의 노드 정보 NodeGuid, 추가 노드면 수집이 정한 NodeGuid).
+// 중첩 노드는 instancePath(바깥부터 중첩 인스턴스 NodeGuid 사슬)와 그 중첩 prefab 안 NodeGuid로
+// 가리킨다. 주소 중복 판정은 (instancePath, node) 쌍이다.
 ROCKS_STRUCT()
 struct PrefabNodeAddress {
     ROCKS_GENERATED_BODY()
@@ -28,7 +36,8 @@ struct PrefabNodeAddress {
     explicit PrefabNodeAddress(Allocator& allocator) noexcept : instancePath(allocator) {
     }
 
-    // 중첩 인스턴스 경로다(PF6 — PF4에서는 비어 있어야 한다).
+    // 중첩 인스턴스 경로다(Docs/Design/Prefab 15.3절): 원형 노드 주소는 0..MaxPrefabNestingDepth
+    // 원소(0 없음), 추가 노드 주소는 빈 경로(추가 노드는 그 집합의 층에 속한다).
     ROCKS_PROPERTY() Array<Guid> instancePath;
     ROCKS_PROPERTY() Guid node;
 };
@@ -82,7 +91,12 @@ enum class PrefabAddedNodeKind : uint8 {
     Object = 0,
     // 추가 Object 노드가 instancing으로 만든 선언 subobject다(묶기만 한다 — graph 노드 종류 1과
     // 같다).
-    DeclaredSubobject = 1
+    DeclaredSubobject = 1,
+    // 추가 중첩 인스턴스다(Docs/Design/Prefab 15.3절 — prefab·transform만 쓴다). prefab 에셋의
+    // 집합(variant overrides·nested[i].overrides)에만 있을 수 있다(spawn·레벨 배치 집합은 spawn이
+    // Unsupported로 거부한다 — P6-D8). 그 안 노드는 같은 집합의 원형 노드 주소처럼 경로
+    // [이 추가 노드 NodeGuid, ...]로 가리킨다.
+    NestedInstance = 2
 };
 
 // 추가 노드 하나다(addresses[archetypeNodes + i]의 노드).
@@ -90,7 +104,7 @@ ROCKS_STRUCT()
 struct PrefabAddedNode {
     ROCKS_GENERATED_BODY()
 
-    explicit PrefabAddedNode(Allocator& allocator) noexcept : record(allocator) {
+    explicit PrefabAddedNode(Allocator& allocator) noexcept : record(allocator), prefab(allocator) {
     }
 
     ROCKS_PROPERTY() PrefabAddedNodeKind kind = PrefabAddedNodeKind::Object;
@@ -106,6 +120,10 @@ struct PrefabAddedNode {
     ROCKS_PROPERTY() uint32 schemaVersion = 0;
     // 저장 Record 전부다(참조 = 주소 번호, 소유 목록 필드 없음).
     ROCKS_PROPERTY(MaxElements = 1048576) Array<uint8> record;
+    // NestedInstance의 중첩 prefab이다(비지 않는다 — Object·DeclaredSubobject는 null).
+    ROCKS_PROPERTY() SoftObjectRef<PrefabAsset> prefab;
+    // NestedInstance의 원점이다(그 집합 층의 prefab 공간 — Object·DeclaredSubobject는 기본값).
+    ROCKS_PROPERTY() Transform transform;
 };
 
 // 값·key 항목 대상 노드 타입의 저장 스키마 버전이다(다르면 그 노드 항목은 검토 — P4-D4).
@@ -176,16 +194,19 @@ enum class PrefabOverrideSource : uint8 {
 // 주소 수 MaxPrefabOverrideAddresses 이하, typeVersions 수 MaxPrefabOverrides 이하,
 // payload·key·value·record 하나 MaxPrefabOverrideValueBytes 이하, 내용 byte 합
 // MaxPrefabOverrideSetBytes 이하) → 주소(archetypeNodes ≤ 주소 수, added 수 = 주소 수 −
-// archetypeNodes, instancePath 비어 있음) → NodeGuid 0·중복 → 값 항목(주소 1..주소 수, 사슬이 비지
-// 않고 MaxPropertyPathSteps 이하이며 필드 ID 0 없음, WireType이 알려진 값, 정렬·같은 (주소, 사슬)
-// 하나, 같은 주소에서 한 사슬이 다른 사슬의 접두 아님) → key 항목(주소·사슬 같은 규칙, keyKind가
-// Map 키 종류이고 key가 그 정규형, removed면 값 칸 빔, valueWireType 0이면 value 빔(빈 String처럼
-// 빈 값은 있다), valueWireType이 0이 아니면 알려진 값, 정렬·같은 (주소, 사슬, keyKind, key) 하나) →
-// 값·key 공존(같은 주소에서 값 사슬과 key 사슬이 같거나 한쪽이 다른 쪽의 접두) → 추가 노드(Object는
-// type이 0 아님·subobject 0·parent가 0 또는 자기보다 앞 주소, DeclaredSubobject는 parent가 자기보다
-// 앞 추가 Object 노드·subobject 0 아님·type 0·같은 (parent, subobject) 하나) →
-// removed(1..archetypeNodes, 오름차순·중복 없음) → typeVersions(type 0 아님, TypeId 오름차순·중복
-// 없음).
+// archetypeNodes, 원형 노드 주소의 instancePath는 MaxPrefabNestingDepth 이하·원소 0 없음, 추가 노드
+// 주소의 instancePath는 빔) → NodeGuid 0·(instancePath, NodeGuid) 중복 → 값 항목(주소 1..주소
+// 수이고 NestedInstance 추가 노드가 아님, 사슬이 비지 않고 MaxPropertyPathSteps 이하이며 필드 ID 0
+// 없음, WireType이 알려진 값, 정렬·같은 (주소, 사슬) 하나, 같은 주소에서 한 사슬이 다른 사슬의 접두
+// 아님) → key 항목(주소·사슬 같은 규칙, keyKind가 Map 키 종류이고 key가 그 정규형, removed면 값 칸
+// 빔, valueWireType 0이면 value 빔(빈 String처럼 빈 값은 있다), valueWireType이 0이 아니면 알려진
+// 값, 정렬·같은 (주소, 사슬, keyKind, key) 하나) → 값·key 공존(같은 주소에서 값 사슬과 key 사슬이
+// 같거나 한쪽이 다른 쪽의 접두) → 추가 노드(Object는 type이 0 아님·subobject 0·parent가 0 또는
+// 자기보다 앞의 NestedInstance 아닌 주소, DeclaredSubobject는 parent가 자기보다 앞 추가 Object
+// 노드·subobject 0 아님·type 0·같은 (parent, subobject) 하나, NestedInstance는
+// parent·type·subobject 0·name None·schemaVersion 0·record 빔·prefab 비지 않음· transform 유효,
+// Object·DeclaredSubobject는 prefab null·transform 기본값) → removed(1..archetypeNodes,
+// 오름차순·중복 없음) → typeVersions(type 0 아님, TypeId 오름차순·중복 없음).
 //
 // 오류(failure 진단): 한도 CapacityExceeded·PrefabOverrideLimit, NodeGuid 0·중복은 Caller
 // InvalidArgument·Loaded CorruptData와 PrefabDuplicateNodeGuid, 그 밖의 규칙 위반은 Caller

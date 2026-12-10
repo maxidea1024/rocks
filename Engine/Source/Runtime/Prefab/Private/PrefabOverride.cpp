@@ -19,6 +19,8 @@ constexpr uint32 LastOverrideWireType = static_cast<uint32>(WireType::Text);
 constexpr usize OverrideGuidBytes = sizeof(Guid);
 constexpr usize OverrideU32Bytes = sizeof(uint32);
 constexpr usize OverrideByteBytes = 1;
+// 추가 노드 transform의 byte다(회전 4·이동 3·scale 3 double).
+constexpr usize OverrideTransformBytes = 10 * sizeof(double);
 
 // 검증 실패의 종류다.
 enum class OverrideFailure : uint8 {
@@ -169,9 +171,11 @@ bool WithinOverrideLimits(const PrefabOverrideSet& set) noexcept {
     for (const PrefabAddedNode& node : set.added) {
         fits = fits && node.record.Size() <= MaxPrefabOverrideValueBytes &&
                AddOverrideBytes(total,
-                                OverrideByteBytes + OverrideU32Bytes * 2 + OverrideGuidBytes * 2,
+                                OverrideByteBytes + OverrideU32Bytes * 2 + OverrideGuidBytes * 3 +
+                                    OverrideTransformBytes,
                                 limit) &&
-               AddOverrideBytes(total, node.record.Size(), limit);
+               AddOverrideBytes(total, node.record.Size(), limit) &&
+               AddOverrideBytes(total, node.prefab.objectPath.ByteCount(), limit);
     }
 
     fits = fits && AddOverrideBytes(total, set.removed.Size() * OverrideU32Bytes, limit) &&
@@ -275,6 +279,32 @@ bool ValidKeyOverrides(const PrefabOverrideSet& set) noexcept {
     return true;
 }
 
+// address가 NestedInstance 추가 노드 주소인지다(범위 밖이면 거짓).
+bool IsNestedInstanceAddress(const PrefabOverrideSet& set, uint32 address) noexcept {
+    if (address <= set.archetypeNodes || address > set.addresses.Size()) {
+        return false;
+    }
+
+    return set.added[address - set.archetypeNodes - 1].kind == PrefabAddedNodeKind::NestedInstance;
+}
+
+// 값·key 항목이 NestedInstance 추가 노드를 가리키지 않는지다(중첩 인스턴스는 노드가 아니다).
+bool EntriesAvoidNestedInstances(const PrefabOverrideSet& set) noexcept {
+    for (const PrefabValueOverride& value : set.values) {
+        if (IsNestedInstanceAddress(set, value.address)) {
+            return false;
+        }
+    }
+
+    for (const PrefabKeyOverride& key : set.keys) {
+        if (IsNestedInstanceAddress(set, key.address)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 선언 subobject 추가 노드의 (parent, subobject) 쌍이다(중복 검사용).
 struct AddedSubobjectKey {
     uint32 parent = 0;
@@ -286,16 +316,39 @@ bool AddedSubobjectLess(const AddedSubobjectKey& left, const AddedSubobjectKey& 
                                        : GuidLess(left.subobject, right.subobject);
 }
 
+// transform이 기본값(항등)인지다(비트가 아니라 성분 값 비교 — -0.0도 0이다).
+bool IsDefaultOverrideTransform(const Transform& transform) noexcept {
+    return transform.rotation == Quatd{} && transform.translation == Vec3d{} &&
+           transform.scale == Vec3d::One();
+}
+
 // 추가 노드 규칙이다. 할당 실패는 OutOfMemory다.
 Result<bool> ValidAddedNodes(Allocator& allocator, const PrefabOverrideSet& set) noexcept {
     Array<AddedSubobjectKey> subobjects(allocator);
     for (usize index = 0; index < set.added.Size(); ++index) {
         const PrefabAddedNode& node = set.added[index];
         const uint32 address = set.archetypeNodes + static_cast<uint32>(index) + 1;
+        if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+            // 중첩 인스턴스는 노드가 아니다 — prefab·transform만 쓴다(15.3절).
+            if (node.parent != 0 || !(node.type == Guid{}) || !(node.subobject == Guid{}) ||
+                !node.name.IsNone() || node.schemaVersion != 0 || node.record.Size() != 0 ||
+                node.prefab.asset.IsNull() || !node.transform.IsValid()) {
+                return Result<bool>::Success(false);
+            }
+
+            continue;
+        }
+
+        if (!node.prefab.IsNull() || !IsDefaultOverrideTransform(node.transform)) {
+            return Result<bool>::Success(false);
+        }
+
         if (node.kind == PrefabAddedNodeKind::Object) {
-            // 부모 있는 Object는 이름으로 묶인다(빈 이름은 묶을 수 없다 — 13.6.3절).
+            // 부모 있는 Object는 이름으로 묶인다(빈 이름은 묶을 수 없다 — 13.6.3절). 중첩
+            // 인스턴스는 부모가 될 수 없다(그 안 노드를 경로로 가리킨다).
             if (node.type == Guid{} || !(node.subobject == Guid{}) || node.parent >= address ||
-                (node.parent != 0 && node.name.IsNone())) {
+                (node.parent != 0 && node.name.IsNone()) ||
+                IsNestedInstanceAddress(set, node.parent)) {
                 return Result<bool>::Success(false);
             }
 
@@ -367,15 +420,42 @@ Result<void> FailOverride(AssetDiagnostic* failure, PrefabOverrideSource source,
     return Result<void>::Failure(error);
 }
 
-// 정렬된 values에 0이나 이웃 중복이 있는지다.
-bool HasZeroOrDuplicateNode(Span<const Guid> values) noexcept {
-    for (usize index = 0; index < values.Size(); ++index) {
-        if (values[index] == Guid{} || (index != 0 && values[index - 1] == values[index])) {
+// 주소의 (instancePath, node) 사전 순이다(중복 검사 정렬).
+bool AddressLess(const PrefabNodeAddress* left, const PrefabNodeAddress* right) noexcept {
+    const int path = CompareOverridePath(left->instancePath.View(), right->instancePath.View());
+    return path != 0 ? path < 0 : GuidLess(left->node, right->node);
+}
+
+// 정렬된 주소에 NodeGuid 0이나 이웃 (instancePath, node) 중복이 있는지다.
+bool HasZeroOrDuplicateNode(Span<const PrefabNodeAddress* const> addresses) noexcept {
+    for (usize index = 0; index < addresses.Size(); ++index) {
+        if (addresses[index]->node == Guid{} ||
+            (index != 0 && !AddressLess(addresses[index - 1], addresses[index]))) {
             return true;
         }
     }
 
     return false;
+}
+
+// 주소의 instancePath 규칙이다(15.3절 — 원형 노드는 MaxPrefabNestingDepth 이하·원소 0 없음, 추가
+// 노드는 빔).
+bool ValidAddressPath(const PrefabNodeAddress& address, bool archetype) noexcept {
+    if (!archetype) {
+        return address.instancePath.Size() == 0;
+    }
+
+    if (address.instancePath.Size() > MaxPrefabNestingDepth) {
+        return false;
+    }
+
+    for (const Guid& step : address.instancePath) {
+        if (step == Guid{}) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -420,7 +500,7 @@ Result<void> ValidatePrefabOverrideSet(Allocator& allocator, const PrefabOverrid
         return fail(OverrideFailure::Limit);
     }
 
-    // 주소: 원형 노드 수·추가 노드 수가 주소 표와 맞고 중첩 경로는 비어 있다(PF6).
+    // 주소: 원형 노드 수·추가 노드 수가 주소 표와 맞는다.
     if (set.archetypeNodes > set.addresses.Size() ||
         set.added.Size() != set.addresses.Size() - set.archetypeNodes) {
         return fail(OverrideFailure::Malformed);
@@ -434,25 +514,26 @@ Result<void> ValidatePrefabOverrideSet(Allocator& allocator, const PrefabOverrid
 
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     };
-    Array<Guid> nodes(allocator);
+    Array<const PrefabNodeAddress*> nodes(allocator);
     if (!nodes.TryReserve(set.addresses.Size())) {
         return outOfMemory();
     }
 
-    for (const PrefabNodeAddress& address : set.addresses) {
-        if (address.instancePath.Size() != 0) {
+    for (usize index = 0; index < set.addresses.Size(); ++index) {
+        const PrefabNodeAddress& address = set.addresses[index];
+        if (!ValidAddressPath(address, index < set.archetypeNodes)) {
             return fail(OverrideFailure::Malformed);
         }
 
-        (void)nodes.TryPushBack(address.node);
+        (void)nodes.TryPushBack(&address);
     }
 
-    algo::Sort(nodes.View(), &GuidLess);
+    algo::Sort(nodes.View(), &AddressLess);
     if (HasZeroOrDuplicateNode(nodes.View())) {
         return fail(OverrideFailure::DuplicateNode);
     }
 
-    if (!ValidValueOverrides(set) || !ValidKeyOverrides(set)) {
+    if (!ValidValueOverrides(set) || !ValidKeyOverrides(set) || !EntriesAvoidNestedInstances(set)) {
         return fail(OverrideFailure::Malformed);
     }
 
@@ -536,7 +617,8 @@ Result<void> CopyOverrideEntries(const PrefabOverrideSet& source, PrefabOverride
         copy.type = node.type;
         copy.name = node.name;
         copy.schemaVersion = node.schemaVersion;
-        if (!copy.record.TryAppend(node.record.View())) {
+        copy.transform = node.transform;
+        if (!copy.record.TryAppend(node.record.View()) || !copy.prefab.TryAssign(node.prefab)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 

@@ -5,7 +5,6 @@
 #include <Core/Math/Transform.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
-#include <Prefab/PrefabAsset.h>
 #include <Prefab/PrefabOverride.h>
 #include <World/Level.h>
 
@@ -14,10 +13,14 @@
 // Actor는 저장하지 않는다(실행 중 생성 목록 — 12.2.1절).
 namespace rocks {
 
+class PrefabAsset;
+
 // 레벨 하나의 프리팹 배치 수 한도다(3.8절 — World Level 배치 기록 한도와 같다).
 inline constexpr uint32 MaxPrefabPlacementsPerLevel = MaxLevelPlacements;
 
-// 레벨에 놓은 추적 프리팹 인스턴스 하나다. World Level::Placements의 InstancedStruct 원소로
+// 레벨에 놓은 추적 프리팹 인스턴스 하나다(prefab 에셋의 본문 중첩 인스턴스 PrefabAsset::nested도
+// 같은 struct다 — 15.3절, instanceGuid = 중첩 NodeGuid, transform은 바깥 prefab 공간, overrides는
+// 중첩 prefab 기준). World Level::Placements의 InstancedStruct 원소로
 // 저장된다(World는 이 타입을 모른다 — Prefab 배치 hook이 읽는다). 저장 직전 동기화가 추적
 // 인스턴스 항목에서 만들고(편집기), 레벨 편입 뒤 spawn hook이 이 값으로 추적 spawn한다.
 //

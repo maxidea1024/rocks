@@ -1,10 +1,11 @@
 #include <ContentHashing/ContentHasher.h>
 #include <ContentHashing/DeriveGuid.h>
+#include <Platform/Memory.h>
 #include <Prefab/PrefabRevision.h>
 #include <WorldBody/WorldBody.h>
 
-// 프리팹 contentRevision 해시다(Docs/Design/Prefab 11.4절 — 도메인·길이 접두는 DeriveGuid와 같은
-// 꼴).
+// 프리팹 contentRevision 해시다(Docs/Design/Prefab 11.4절·15.3절 형식 v2 — 도메인·길이 접두는
+// DeriveGuid와 같은 꼴).
 namespace rocks {
 
 namespace {
@@ -28,23 +29,206 @@ void UpdateDomain(ContentHasher& hasher, const char* domain, usize bytes) noexce
 constexpr uint8 NoBase = 0;
 constexpr uint32 NoNested = 0;
 
-} // namespace
+void UpdateByte(ContentHasher& hasher, uint8 value) noexcept {
+    hasher.Update(Span<const uint8>(&value, 1));
+}
 
-ContentHash ComputePrefabContentRevision(Span<const uint8> body,
-                                         Span<const PrefabNodeInfo> nodeInfo) noexcept {
+void UpdateGuid(ContentHasher& hasher, const Guid& value) noexcept {
+    hasher.Update(GuidBytes(value).View());
+}
+
+void UpdateGuids(ContentHasher& hasher, Span<const Guid> values) noexcept {
+    UpdateLittle<sizeof(uint32)>(hasher, values.Size());
+    for (const Guid& value : values) {
+        UpdateGuid(hasher, value);
+    }
+}
+
+void UpdateBytes(ContentHasher& hasher, Span<const uint8> bytes) noexcept {
+    UpdateLittle<sizeof(uint64)>(hasher, bytes.Size());
+    hasher.Update(bytes);
+}
+
+void UpdateText(ContentHasher& hasher, StringView text) noexcept {
+    UpdateBytes(hasher,
+                Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
+}
+
+// double 하나의 비트다(-0.0은 0.0으로 — 같은 값이 같은 해시).
+void UpdateDouble(ContentHasher& hasher, double value) noexcept {
+    const double normalized = value == 0.0 ? 0.0 : value;
+    UpdateLittle<sizeof(uint64)>(hasher, platform::BitCast<uint64>(normalized));
+}
+
+void UpdateTransform(ContentHasher& hasher, const Transform& transform) noexcept {
+    UpdateDouble(hasher, transform.rotation.x);
+    UpdateDouble(hasher, transform.rotation.y);
+    UpdateDouble(hasher, transform.rotation.z);
+    UpdateDouble(hasher, transform.rotation.w);
+    UpdateDouble(hasher, transform.translation.x);
+    UpdateDouble(hasher, transform.translation.y);
+    UpdateDouble(hasher, transform.translation.z);
+    UpdateDouble(hasher, transform.scale.x);
+    UpdateDouble(hasher, transform.scale.y);
+    UpdateDouble(hasher, transform.scale.z);
+}
+
+// Name 원문(None은 길이 0)이다. names가 null이면 None만 받는다(빈 집합 길 — InvalidArgument).
+Result<void> UpdateName(ContentHasher& hasher, NamePool* names, Name name) noexcept {
+    if (name.IsNone()) {
+        UpdateLittle<sizeof(uint64)>(hasher, 0);
+        return Result<void>::Success();
+    }
+
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto lease = names->Acquire(name);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    UpdateText(hasher, lease.Value().View());
+    return Result<void>::Success();
+}
+
+Result<void> HashOverrideSet(ContentHasher& hasher, NamePool* names,
+                             const PrefabOverrideSet& set) noexcept {
+    UpdateLittle<sizeof(uint32)>(hasher, set.addresses.Size());
+    for (const PrefabNodeAddress& address : set.addresses) {
+        UpdateGuids(hasher, address.instancePath.View());
+        UpdateGuid(hasher, address.node);
+    }
+
+    UpdateLittle<sizeof(uint32)>(hasher, set.archetypeNodes);
+    UpdateLittle<sizeof(uint32)>(hasher, set.values.Size());
+    for (const PrefabValueOverride& value : set.values) {
+        UpdateLittle<sizeof(uint32)>(hasher, value.address);
+        UpdateGuids(hasher, value.path.View());
+        UpdateLittle<sizeof(uint32)>(hasher, value.wireType);
+        UpdateBytes(hasher, value.payload.View());
+    }
+
+    UpdateLittle<sizeof(uint32)>(hasher, set.keys.Size());
+    for (const PrefabKeyOverride& key : set.keys) {
+        UpdateLittle<sizeof(uint32)>(hasher, key.address);
+        UpdateGuids(hasher, key.path.View());
+        UpdateLittle<sizeof(uint32)>(hasher, key.keyKind);
+        UpdateBytes(hasher, key.key.View());
+        UpdateByte(hasher, key.removed ? 1 : 0);
+        UpdateLittle<sizeof(uint32)>(hasher, key.valueWireType);
+        UpdateBytes(hasher, key.value.View());
+    }
+
+    UpdateLittle<sizeof(uint32)>(hasher, set.added.Size());
+    for (const PrefabAddedNode& node : set.added) {
+        UpdateByte(hasher, static_cast<uint8>(node.kind));
+        UpdateLittle<sizeof(uint32)>(hasher, node.parent);
+        UpdateGuid(hasher, node.subobject);
+        UpdateGuid(hasher, node.type);
+        if (auto named = UpdateName(hasher, names, node.name); !named) {
+            return named;
+        }
+
+        UpdateLittle<sizeof(uint32)>(hasher, node.schemaVersion);
+        UpdateBytes(hasher, node.record.View());
+        UpdateGuid(hasher, node.prefab.asset.value);
+        UpdateText(hasher, node.prefab.objectPath.View());
+        UpdateTransform(hasher, node.transform);
+    }
+
+    UpdateLittle<sizeof(uint32)>(hasher, set.removed.Size());
+    for (const uint32 address : set.removed) {
+        UpdateLittle<sizeof(uint32)>(hasher, address);
+    }
+
+    UpdateLittle<sizeof(uint32)>(hasher, set.typeVersions.Size());
+    for (const PrefabTypeVersion& version : set.typeVersions) {
+        UpdateGuid(hasher, version.type);
+        UpdateLittle<sizeof(uint32)>(hasher, version.version);
+    }
+
+    return Result<void>::Success();
+}
+
+// 빈 override 집합의 해시 입력이다(HashOverrideSet과 같은 byte — 배열 수 6개와 archetypeNodes가
+// 모두 0).
+void HashEmptyOverrideSet(ContentHasher& hasher) noexcept {
+    constexpr usize EmptyOverrideSetCounts = 7;
+    for (usize index = 0; index < EmptyOverrideSetCounts; ++index) {
+        UpdateLittle<sizeof(uint32)>(hasher, 0);
+    }
+}
+
+Result<ContentHash> ComputeContentRevision(NamePool* names, Span<const uint8> body,
+                                           Span<const PrefabNodeInfo> nodeInfo,
+                                           const PrefabCompositionView& composition) noexcept {
     ContentHasher hasher;
     UpdateDomain(hasher, PrefabContentRevisionDomain, sizeof(PrefabContentRevisionDomain) - 1);
     UpdateLittle<sizeof(uint64)>(hasher, body.Size());
     hasher.Update(body);
     UpdateLittle<sizeof(uint32)>(hasher, nodeInfo.Size());
     for (const PrefabNodeInfo& info : nodeInfo) {
-        hasher.Update(GuidBytes(info.node).View());
-        const uint8 kind = static_cast<uint8>(info.kind);
-        hasher.Update(Span<const uint8>(&kind, 1));
-        hasher.Update(GuidBytes(info.subobject).View());
+        UpdateGuid(hasher, info.node);
+        UpdateByte(hasher, static_cast<uint8>(info.kind));
+        UpdateGuid(hasher, info.subobject);
     }
 
-    return hasher.Finish();
+    UpdateGuid(hasher, composition.base.value);
+    if (composition.overrides == nullptr) {
+        HashEmptyOverrideSet(hasher);
+    } else if (auto hashed = HashOverrideSet(hasher, names, *composition.overrides); !hashed) {
+        return Result<ContentHash>::Failure(hashed.Error());
+    }
+
+    UpdateLittle<sizeof(uint32)>(hasher, composition.nested.Size());
+    for (const PrefabPlacement& nested : composition.nested) {
+        UpdateGuid(hasher, nested.instanceGuid);
+        UpdateGuid(hasher, nested.prefab.asset.value);
+        hasher.Update(Span<const uint8>(nested.baseRevision.bytes, ContentHash::Bytes));
+        UpdateTransform(hasher, nested.transform);
+        if (auto hashed = HashOverrideSet(hasher, names, nested.overrides); !hashed) {
+            return Result<ContentHash>::Failure(hashed.Error());
+        }
+    }
+
+    UpdateLittle<sizeof(uint32)>(hasher, composition.crossReferences.Size());
+    for (const PrefabCrossReference& row : composition.crossReferences) {
+        UpdateLittle<sizeof(uint32)>(hasher, row.referrer);
+        UpdateLittle<sizeof(uint32)>(hasher, row.path.Size());
+        for (const LevelExpandedReferenceStep& step : row.path) {
+            UpdateGuid(hasher, step.field);
+            UpdateLittle<sizeof(uint32)>(hasher, step.index);
+            UpdateByte(hasher, step.indexed ? 1 : 0);
+        }
+
+        UpdateGuids(hasher, row.target.instancePath.View());
+        UpdateGuid(hasher, row.target.node);
+    }
+
+    return Result<ContentHash>::Success(hasher.Finish());
+}
+
+} // namespace
+
+Result<void> HashPrefabOverrideSet(ContentHasher& hasher, NamePool& names,
+                                   const PrefabOverrideSet& set) noexcept {
+    return HashOverrideSet(hasher, &names, set);
+}
+
+Result<ContentHash>
+ComputePrefabContentRevision(NamePool& names, Span<const uint8> body,
+                             Span<const PrefabNodeInfo> nodeInfo,
+                             const PrefabCompositionView& composition) noexcept {
+    return ComputeContentRevision(&names, body, nodeInfo, composition);
+}
+
+ContentHash ComputePrefabContentRevision(Span<const uint8> body,
+                                         Span<const PrefabNodeInfo> nodeInfo) noexcept {
+    // 빈 구성에는 Name이 없어 실패하지 않는다.
+    auto revision = ComputeContentRevision(nullptr, body, nodeInfo, PrefabCompositionView{});
+    return revision ? revision.Value() : ContentHash{};
 }
 
 Result<ContentHash> ComputePrefabResolvedRevision(Allocator& allocator, TypeRegistry& types,
