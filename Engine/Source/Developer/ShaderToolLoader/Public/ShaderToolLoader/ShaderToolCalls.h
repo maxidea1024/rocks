@@ -101,11 +101,13 @@ inline constexpr uint32 SpirvMslNoIndex = NumericLimits<uint32>::Max();
 inline constexpr uint32 SpirvMslPushConstantSet = NumericLimits<uint32>::Max();
 
 // ESSL 자원 binding 하나다(SPIR-V (set, binding) → GLES binding — storage block·image·typed
-// buffer).
+// buffer). name이 비어 있지 않으면 그 변수 이름도 바꾼다(NUL로 끝나는 문자열 — typed buffer의
+// `<단계>s<순번>`, ShaderSystem 16.1절 SSD102).
 struct SpirvGlslBinding {
     uint32 set = 0;
     uint32 binding = 0;
     uint32 glBinding = 0;
+    StringView name;
 };
 
 // ESSL 결합 sampler 하나의 이름과 텍스처 유닛이다((텍스처, 샘플러) 변수 이름으로 찾는다).
