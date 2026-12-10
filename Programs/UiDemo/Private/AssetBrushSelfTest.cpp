@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/NamePool.h>
 #include <Platform/Atomics.h>
@@ -11,6 +12,8 @@
 #include <UiCore/Rendering/SurfaceRecorder.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Image.h>
+#include <UiFramework/Effects/GlassSurface.h>
+#include <UiFramework/Layout/Overlay.h>
 
 namespace rocks::ui {
 
@@ -25,6 +28,8 @@ constexpr uint32 LogFlushTimeoutMilliseconds = 10000;
 // 세는 로그 범주다(Image의 해석기 없음·얻기 실패, 해석기의 에셋 실패).
 constexpr StringView ImageLogCategory = "UiFramework.Image";
 constexpr StringView ResolverLogCategory = "UiWorld.AssetBrushes";
+// 유리 모양 에셋 Warning 범주다(따로 센다 — 197은 한 번을 기대한다).
+constexpr StringView GlassLogCategory = "UiFramework.Glass";
 
 // T_UiSample(GalleryContent/Sources/UiSample.png): 64×64, 사분면 가운데를 읽는다.
 constexpr uint32 SampleSide = 64;
@@ -55,10 +60,38 @@ constexpr uint8 BackgroundMaxGreen = 140;
 constexpr uint32 MissingSide = 32;
 constexpr UiAssetKey MissingKey{Guid{0xAB4B, 1}};
 
-// Image·해석기 범주의 Warning·Error를 센다.
+// 텍스처 거리장 유리 self-test 실패 코드다(Docs/Design/UiToolkit 43.8절 16 — 190–194는
+// VerifyGlassField).
+enum GlassAssetFailure : int {
+    GlassAssetDrawFailed = 195,
+    GlassAssetShapeWrong = 196,
+    GlassAssetPlainDrawn = 197
+};
+
+// 유리 장면: T_UiSample을 96 x 96으로 늘린 배경 위에 같은 크기 유리 하나다. 물방울(128 그림)은
+// 0.75배라 둥근 몸통이 가운데 (48, 60)·반경 31.5다.
+constexpr uint32 GlassAssetSide = 96;
+// 바깥 검사 자리: 사각형 모서리와 몸통 왼쪽 경계(x 16.5) 밖 4.5다.
+constexpr uint32 GlassCornerX = 2;
+constexpr uint32 GlassCornerY = 2;
+constexpr uint32 GlassOutsideX = 12;
+// 안쪽 검사 자리: 몸통 가운데 근처와 왼쪽 경계 안 3.5다.
+constexpr uint32 GlassInsideX = 40;
+constexpr uint32 GlassInsideEdgeX = 20;
+constexpr uint32 GlassBodyY = 60;
+// 원본 그대로로 볼 채널당 허용 차와, 유리가 그렸다고 볼 세 채널 차 합의 하한(기본 스타일 색조
+// 8% 흰색만으로 약 40)이다.
+constexpr int GlassOriginalSlack = 2;
+constexpr int GlassChangedMinimum = 12;
+
+// Image·해석기 범주의 Warning·Error와 유리 범주 Warning을 센다.
 class AssetLogCounter final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category == GlassLogCategory && event.level == LogLevel::Warning) {
+            (void)glassWarnings.FetchAdd<platform::MemoryOrder::Relaxed>(1);
+        }
+
         if (event.category == ImageLogCategory || event.category == ResolverLogCategory) {
             if (event.level == LogLevel::Warning) {
                 (void)warnings.FetchAdd<platform::MemoryOrder::Relaxed>(1);
@@ -72,6 +105,7 @@ public:
 
     platform::Atomic<uint32> warnings{0};
     platform::Atomic<uint32> errors{0};
+    platform::Atomic<uint32> glassWarnings{0};
 };
 
 // 판정 동안 sink를 붙인다.
@@ -110,6 +144,16 @@ public:
 
         warnings = counter_.warnings.Load<platform::MemoryOrder::Acquire>();
         errors = counter_.errors.Load<platform::MemoryOrder::Acquire>();
+        return true;
+    }
+
+    // 지금까지의 유리 Warning 수다(Read와 같이 기다린다).
+    bool ReadGlass(uint32& glassWarnings) noexcept {
+        if (!attached_ || !logs_->Flush(LogFlushTimeoutMilliseconds)) {
+            return false;
+        }
+
+        glassWarnings = counter_.glassWarnings.Load<platform::MemoryOrder::Acquire>();
         return true;
     }
 
@@ -329,6 +373,143 @@ int VerifyMaterial(Allocator& allocator, UiRenderer& renderer,
     return 0;
 }
 
+// 유리 장면을 만든다: T_UiSample 배경 Image 위에 shape 모양 에셋 유리(null이면 유리 없음)다.
+Result<SharedPtr<Element>> MakeGlassAssetScene(Allocator& allocator,
+                                               gallery::GalleryMaterials& materials,
+                                               UiAssetKey shape) noexcept {
+    using ResultType = Result<SharedPtr<Element>>;
+    const Vec2 side{static_cast<float>(GlassAssetSide), static_cast<float>(GlassAssetSide)};
+    auto backdrop =
+        MakeAssetImage(allocator, materials.AssetKey(gallery::GalleryAsset::SampleTexture), side);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    if (!backdrop || !root) {
+        return ResultType::Failure(!backdrop ? backdrop.Error() : root.Error());
+    }
+
+    if (auto added = root.Value()->TryAddChild(backdrop.Value()); !added) {
+        return ResultType::Failure(added.Error());
+    }
+
+    if (!shape.IsNull()) {
+        auto glass = SharedPtr<GlassSurface>::TryMake(allocator, allocator);
+        if (!glass) {
+            return ResultType::Failure(glass.Error());
+        }
+
+        if (auto built = glass.Value()->Construct({.shapeAsset = shape}); !built) {
+            return ResultType::Failure(built.Error());
+        }
+
+        if (auto added = root.Value()->TryAddChild(glass.Value()); !added) {
+            return ResultType::Failure(added.Error());
+        }
+    }
+
+    return ResultType::Success(root.Value());
+}
+
+// shape 유리 장면을 그려 RGBA를 읽는다(null이면 배경만).
+bool CaptureGlassAssetScene(Allocator& allocator, UiRenderer& renderer,
+                            gallery::GalleryMaterials& materials, UiAssetKey shape,
+                            Array<uint8>& rgba) noexcept {
+    auto scene = MakeGlassAssetScene(allocator, materials, shape);
+    return scene && Capture(allocator, renderer, materials.AssetResolver(), materials,
+                            scene.Value(), GlassAssetSide, GlassAssetSide, NothingBefore, rgba);
+}
+
+// 두 그림의 (x, y) 세 채널 차 합이다(채널마다 가장 큰 차는 maxChannel).
+int GlassPixelDifference(const Array<uint8>& a, const Array<uint8>& b, uint32 x, uint32 y,
+                         int& maxChannel) noexcept {
+    const uint8* first = Pixel(a, GlassAssetSide, x, y);
+    const uint8* second = Pixel(b, GlassAssetSide, x, y);
+    int sum = 0;
+    maxChannel = 0;
+    for (usize channel = 0; channel < 3; ++channel) {
+        const int difference = ByteDifference(first[channel], second[channel]);
+        sum += difference;
+        maxChannel = math::Max(maxChannel, difference);
+    }
+
+    return sum;
+}
+
+// 텍스처 거리장 유리(Docs/Design/UiToolkit 43.8절 16): 물방울 유리는 몸통 안쪽만 바꾸고 바깥은
+// 원본이다(196). 거리장이 아닌 텍스처(T_UiSample)를 모양으로 주면 그리지 않고 유리 Warning이 한
+// 번이다(197).
+int VerifyGlassAsset(Allocator& allocator, UiRenderer& renderer,
+                     gallery::GalleryMaterials& materials, CounterScope& counter) noexcept {
+    Array<uint8> original(allocator);
+    Array<uint8> glass(allocator);
+    const UiAssetKey drop = materials.AssetKey(gallery::GalleryAsset::GlassDropTexture);
+    if (!CaptureGlassAssetScene(allocator, renderer, materials, {}, original) ||
+        !CaptureGlassAssetScene(allocator, renderer, materials, drop, glass)) {
+        Log::Error(LogAssetBrushSelfTest, "Asset brush self-test failed: {Step}",
+                   "distance field glass draw");
+        return GlassAssetDrawFailed;
+    }
+
+    struct Probe {
+        uint32 x;
+        uint32 y;
+        bool inside;
+        const char* name;
+    };
+
+    const Probe probes[] = {{GlassCornerX, GlassCornerY, false, "rect corner"},
+                            {GlassOutsideX, GlassBodyY, false, "left of the drop body"},
+                            {GlassInsideX, GlassBodyY, true, "drop body"},
+                            {GlassInsideEdgeX, GlassBodyY, true, "inside the drop edge"}};
+    for (const Probe& probe : probes) {
+        int maxChannel = 0;
+        const int sum = GlassPixelDifference(original, glass, probe.x, probe.y, maxChannel);
+        const bool wrong =
+            probe.inside ? sum < GlassChangedMinimum : maxChannel > GlassOriginalSlack;
+        if (wrong) {
+            Log::Error(LogAssetBrushSelfTest,
+                       "Distance field glass at ({X}, {Y}) {Where} differs from the backdrop by "
+                       "{Sum} (largest channel {Max}); expected {Expected}",
+                       probe.x, probe.y, StringView(probe.name), sum, maxChannel,
+                       StringView(probe.inside ? "a change" : "no change"));
+            return GlassAssetShapeWrong;
+        }
+    }
+
+    // 거리장이 아닌 텍스처 모양: 그리지 않고 Warning 한 번이다.
+    uint32 glassWarnings = 0;
+    Array<uint8> plain(allocator);
+    const UiAssetKey sample = materials.AssetKey(gallery::GalleryAsset::SampleTexture);
+    if (!counter.ReadGlass(glassWarnings) ||
+        !CaptureGlassAssetScene(allocator, renderer, materials, sample, plain)) {
+        Log::Error(LogAssetBrushSelfTest, "Asset brush self-test failed: {Step}",
+                   "plain texture glass draw");
+        return GlassAssetDrawFailed;
+    }
+
+    for (uint32 y = 0; y < GlassAssetSide; ++y) {
+        for (uint32 x = 0; x < GlassAssetSide; ++x) {
+            int maxChannel = 0;
+            (void)GlassPixelDifference(original, plain, x, y, maxChannel);
+            if (maxChannel > GlassOriginalSlack) {
+                Log::Error(LogAssetBrushSelfTest,
+                           "Glass with a plain texture shape drew at ({X}, {Y}) (largest channel "
+                           "difference {Max})",
+                           x, y, maxChannel);
+                return GlassAssetPlainDrawn;
+            }
+        }
+    }
+
+    uint32 nowGlassWarnings = 0;
+    if (!counter.ReadGlass(nowGlassWarnings) || nowGlassWarnings - glassWarnings != 1) {
+        Log::Error(LogAssetBrushSelfTest,
+                   "Glass with a plain texture shape logged {Warnings} glass warnings, expected 1",
+                   nowGlassWarnings - glassWarnings);
+        return GlassAssetPlainDrawn;
+    }
+
+    return 0;
+}
+
 // 쿠킹 없음: 해석기 없는 Application의 에셋 Image는 그리지 않고 Warning을 한 번만 남긴다.
 int VerifyWithoutResolver(Allocator& allocator, UiRenderer& renderer,
                           gallery::GalleryMaterials& materials, CounterScope& counter) noexcept {
@@ -404,7 +585,7 @@ int VerifyAssetBrushes(Allocator& allocator, LaneUiRenderer& renderer,
         return Fail("asset brushes draw without warnings");
     }
 
-    return 0;
+    return VerifyGlassAsset(allocator, renderer, materials, counter);
 }
 
 } // namespace rocks::ui

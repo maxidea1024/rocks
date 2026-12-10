@@ -66,6 +66,12 @@ struct GlassShape {
     bool operator==(const GlassShape&) const noexcept = default;
 };
 
+// 기록된 모양이 거리장 모양인지다(43.8절 16). 출처(fieldImage·fieldTexture)가 무엇이든 기록이
+// field를 채우므로 풀린 거리장 자원으로 판정한다 — 렌더 상수·CPU 기준이 같은 판정을 쓴다.
+inline bool IsGlassFieldShape(const GlassShape& shape) noexcept {
+    return !shape.field.resource.IsNull();
+}
+
 // 유리 기록 하나의 값이다(PaintList 유리 풀 — 43.5절 1·43.7절 2).
 //   - shape: 자기 모양. 혼자(group 0)면 TryAddGlass가 rect를 (0, 0, 기록 크기)로 채운다.
 //   - opacity: 상속 불투명도를 곱한 효과 세기다(0 = 원본 그대로).

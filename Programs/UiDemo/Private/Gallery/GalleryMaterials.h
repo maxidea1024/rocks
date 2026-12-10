@@ -56,6 +56,8 @@ enum class GalleryMaterial : uint32 {
 enum class GalleryAsset : uint32 {
     SampleTexture,
     ProgressMaterial,
+    // 거리장 텍스처(T_UiGlassDrop — 유리 모양, UiToolkit 43.8절 16)다.
+    GlassDropTexture,
     Count
 };
 
@@ -91,10 +93,10 @@ public:
 
     // root의 머티리얼 셋과 엔진 기본 머티리얼을 읽고, 기본 머티리얼을 renderer에 등록해
     // SetDefaultMaterial로 둔다. 에셋 brush 해석기(텍스처·머티리얼 렌더 캐시와 UiAssetBrushes —
-    // lane·device 위)를 만들고 T_UiSample을 미리 상주시킨다(41.16절 10항). 오류: 설정·엔진 시작
-    // 실패, 머티리얼·에셋이 없거나 읽지 못함 NotFound, 렌더러 등록 오류. 실패하면 원인을 Error로
-    // 남기고 엔진 문맥을 정리한다(조용히 대체하지 않는다 — 41.15절 개정 22 4항). 한 번만 부른다.
-    // lane·device는 이 객체보다 오래 산다.
+    // lane·device 위)를 만들고 T_UiSample·T_UiGlassDrop을 미리 상주시킨다(41.16절 10항). 오류:
+    // 설정·엔진 시작 실패, 머티리얼·에셋이 없거나 읽지 못함 NotFound, 렌더러 등록 오류. 실패하면
+    // 원인을 Error로 남기고 엔진 문맥을 정리한다(조용히 대체하지 않는다 — 41.15절 개정 22 4항). 한
+    // 번만 부른다. lane·device는 이 객체보다 오래 산다.
     Result<void> Load(ModuleLoader& modules, StringView root, LaneUiRenderer& renderer,
                       render::RenderLane& lane, const graphics::Device& device) noexcept;
 

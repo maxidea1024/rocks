@@ -179,9 +179,9 @@ GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes, flo
     for (usize i = 0; i < shapes.Size(); ++i) {
         const GlassShape& shape = shapes[i];
         const GlassShapeSample sample =
-            shape.fieldImage.IsNull() ? SampleGlassShape(local - shape.rect.min, shape.rect.Size(),
-                                                         shape.cornerRadius, smoothing)
-                                      : SampleGlassFieldShape(local, shape, fieldPage);
+            IsGlassFieldShape(shape) ? SampleGlassFieldShape(local, shape, fieldPage)
+                                     : SampleGlassShape(local - shape.rect.min, shape.rect.Size(),
+                                                        shape.cornerRadius, smoothing);
         if (i == 0) {
             merged = {sample.distance, sample.normal, shape.opacity};
             continue;
@@ -229,7 +229,7 @@ GlassShapeConstants MakeGlassShapeConstants(const GlassDraw& draw) noexcept {
         constants.rects[i] = {shape.rect.min.x, shape.rect.min.y, shape.rect.max.x,
                               shape.rect.max.y};
         constants.radii[i] = shape.cornerRadius;
-        const bool field = !shape.fieldImage.IsNull();
+        const bool field = IsGlassFieldShape(shape);
         constants.opacity[i] = {shape.opacity, field ? 1.0f : 0.0f,
                                 field ? shape.field.distanceScale : 0.0f,
                                 field ? shape.field.spreadPixels : 0.0f};
