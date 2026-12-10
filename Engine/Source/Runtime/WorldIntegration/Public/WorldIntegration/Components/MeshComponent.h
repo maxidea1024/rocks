@@ -53,6 +53,8 @@ public:
           overrideSlotStates_(allocator) {
         castShadow_ = true;
         useAsOccluder_ = true;
+        // UE MeshComponent.cpp:32 bCanEverAffectNavigation = true.
+        canEverAffectNavigation_ = true;
     }
 
     // --- 머티리얼 override ---

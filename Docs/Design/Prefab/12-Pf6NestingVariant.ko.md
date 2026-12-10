@@ -404,7 +404,7 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 - **`GetPrefabArchetypeById(cache, const PrefabResolveSources& sources, allocator, types, configuration, AssetId id, AssetDiagnostic* failure)`**(`PrefabResolve.h` — Game 스레드): 들어올 때 failure를 비운다. `sources.with` null·id 빔은 `InvalidArgument`다.
   1. 공급 `with(id)` 안에서 구성 칸(base·nested·crossReferences·비지 않은 overrides — 공개 `HasPrefabComposition(const PrefabAsset&)`·`HasPrefabComposition(const PrefabArchetypeInput&)`, 펼치기·지금 길·`ResolvePrefabArchetype` 판정도 이것으로 바꾼다)을 본다. 없으면 그 자리에서 지금 길 `GetPrefabArchetype(package, asset)`(키 → 캐시 → 기억한 실패 → 입력 복사 → 해석 → 넣기)을 하고 그 결과다. 있으면 표지만 남기고 나온다(borrow 안에서 걷기·펼치기를 하지 않는다 — 공급 재진입).
   2. 구성 칸이 있으면 `with` 밖에서 `CollectPrefabResolveInput`. 첫 항목이 캐시 원형이면 그것이다(뿌리 키 적중). 뿌리의 기억한 실패는 걷기가 그 오류로 돌려준다.
-  3. 아니면 `ResolvePrefabResolveInput`. 실패는 뿌리 (id, rootKey)로 기억한다(`RememberFailure` — 할당 실패는 기억하지 않는다, 기억 할당 실패는 Warning과 해석 오류 그대로). 뿌리 키가 안쪽 키를 담으므로 안쪽을 고치면 뿌리 키가 바뀌어 풀린다. 안쪽 항목의 실패도 뿌리 키로만 기억한다(안쪽 prefab 따로 조회는 따로 해석한다).
+  3. 아니면 `ResolvePrefabResolveInput`. 실패는 뿌리 (id, rootKey)로 기억한다(`RememberFailure` — 할당 실패는 기억하지 않는다, 기억 할당 실패는 Warning과 해석 오류 그대로). 뿌리 키가 안쪽 키를 담으므로 안쪽을 고치면 뿌리 키가 바뀌어 풀린다. 안쪽 항목의 실패도 뿌리 키로만 기억한다(안쪽 prefab 따로 조회는 따로 해석한다). 기억한 실패를 다시 돌려줄 때는 로그를 남기지 않는다(첫 해석이 남겼다 — 평범한 길과 같다, 걷기의 모으기 실패 로그도 건너뛴다). 그 진단은 (오류, 기억한 코드, asset = 뿌리)다 — 첫 실패의 asset(실패한 안쪽 항목)·related는 기억하지 않는다.
   4. 성공이면 `resolved`의 안쪽 원형(뿌리 앞 전부)을 먼저 `Insert`한다 — 실패는 Warning(`Prefab {Prefab} nested archetype {Nested} was not cached ({Error}); the next lookup resolves it again`)과 계속. 뿌리 넣기 실패는 조회 실패(진단 비움 — 지금 길과 같다). 결과는 `out.root`다.
   - 해석 진단 Warning(`LogPrefabOverrideIssues`)은 해석 한 번에 한 번이다 — 다음 조회는 캐시 적중이라 다시 남지 않는다.
 - **지금 길의 계약**: `GetPrefabArchetype(package, asset)`은 평범한 prefab만 받는다. 구성 칸이 있으면 계약 위반 `InvalidArgument`와 Error 로그(`Prefab {Prefab} is a variant or holds nested prefabs; look it up with GetPrefabArchetypeById`)이고 기억하지 않는다(PF6a 가드와 그 `NoteFirstFailure` 기록을 지운다). `ResolvePrefabArchetype`의 0단계도 계약 위반 `InvalidArgument`·Error 로그(`... expand it with ResolvePrefabResolveInput`)다.
@@ -414,13 +414,43 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 - **spawn**: 펼친 원형의 경로 transform이 항등이 아니면 PF6d 전까지 spawn이 `Unsupported`다(15.21절 가드 그대로 — PF6d가 지운다). 항등 transform 중첩은 지금 spawn된다.
 - **시험**:
   - `PrefabResolve_CollectsEachInputOnce`: "PF6c 전 거부" 둘을 계약 위반 `InvalidArgument`로 바꾸고, `GetPrefabArchetypeById(DiamondRoot)`가 노드 둘의 원형을 내고 캐시에 네 항목(뿌리·왼·오·잎)이 들어감을 더한다.
-  - `PrefabResolve_LookupCachesInnerArchetypes`: 뿌리 조회 뒤 안쪽(DiamondLeft) 조회가 같은 원형 포인터(캐시 적중 — 해석 없음, 공급 `with` 수로 확인)이고, 배치 공급도 같은 원형을 준다.
-  - `PrefabResolve_InnerFailureRememberedUnderRootKey`: 안쪽 holder(본문 `PrefabLinkActor` + 잎 중첩 + 범위 밖 `crew` index 행 — `CorruptData`)를 중첩한 뿌리 조회가 실패하고 `FindFailure(뿌리, rootKey)`가 그 오류다. 다시 조회해도 같은 오류(해석 없음 — 입력 복사 `with` 없음). 행을 지워 고치면(contentRevision 바뀜) 뿌리 조회가 성공한다.
+  - `PrefabResolve_LookupCachesInnerArchetypes`: 뿌리 조회 뒤 안쪽 조회가 캐시에 든 그 원형과 같은 포인터(캐시 적중 — 다시 해석하면 새 포인터)이고, 배치 공급도 같은 뿌리 원형을 준다.
+  - `PrefabResolve_InnerFailureRememberedUnderRootKey`: 안쪽 holder(본문 `PrefabLinkActor` + 잎 중첩 + 범위 밖 `crew` index 행 — `CorruptData`, asset = holder)를 중첩한 뿌리 조회가 실패하고 `FindFailure(뿌리, rootKey)`가 그 오류다. 다시 조회하면 기억한 실패(asset = 뿌리 — 해석하지 않았다)이고 모으기 실패 Error 로그가 없다. 행을 지워 고치면(contentRevision 바뀜) 뿌리 조회가 성공한다.
+  - `PrefabResolve_GameSourceExpandsNested`(`PrefabSpawnLeaseTests.cpp` — 리뷰 권장 2): 중첩만 prefab의 쿠킹 패키지를 상주시켜 lease 조회가 게임 공급으로 펼치고(경로 [N]의 노드 하나), 안쪽 원형도 캐시에 들며, 추적 spawn Actor Entity가 `Derive(I, NodeEntity)`다.
   - `PrefabResolve_IssuesLoggedOncePerResolve`: 지운 대상 행 진단을 가진 holder를 세 번 조회(ById 둘·배치 공급 하나)해도 Warning 한 줄(로그 sink로 센다), 원형 `ResolveIssues()` 하나.
   - `PrefabResolve_WorkerUsesCopiedBytesOnly`: 입력을 모은 뒤 잎 패키지를 닫고 다른 스레드(`platform::Thread` — join으로 끝을 기다린다, 시간 의존 없음)에서 `ResolvePrefabResolveInput`을 돌린다(시험 allocator는 `SystemAllocator` — thread-safe). 결과가 새 캐시의 Game 스레드 `GetPrefabArchetypeById`와 본문 byte·노드 정보·키·노드 수가 같다.
   - `PrefabResolve_GameSourceNotResident`(`PrefabSpawnLeaseTests.cpp`): 게임 공급의 `with`가 상주가 아닌 prefab에 `NotReady`와 Error 로그(`PrefabPlacementNotResident` — sink로 확인), prefab이 아닌 대표에 `TypeMismatch`이고, 상주 prefab의 `GetPrefabArchetypeById`는 `GetLeasedPrefabArchetype`과 같은 원형(같은 캐시)이다.
 
-### 15.27 개정 기록
+### 15.27 PF6d 상세(개정 19)
+
+15.7절을 코드 단위로 정하고 셋으로 나눈다. 15.7절과 다르면 이 절이 맞다.
+
+**PF6d1 — 주소·Entity 유도 자리**:
+
+- **수집 되돌림 표**(`PrefabOverrideCollect.cpp` `BuildTables`): 원형 Actor 노드 k마다 `Derive(I, NodeEntity(k))` → 그 노드 주소다(지금은 `NodeInfo()[k].node` — 빈 경로만 맞다). 표의 값이 NodeGuid 하나가 아니라 노드 번호가 되고, `SoftEntityId` 값을 되돌릴 때는 그 노드의 원형 frame 값 `NodeEntity(k)`를 쓴다(펼친 본문 값과 같은 frame — 원형 값과 비교하는 수집 규칙 13.7절이 그대로 맞다). 추가 Actor(빈 경로)는 지금 그대로다.
+- **되돌리기**(`PrefabOverrideRevert.cpp`): 원형 값의 `SoftEntityId`(펼친 본문의 주소 Entity e)를 인스턴스 값으로 바꾸는 자리는 `nodeIndex_`(NodeGuid → 노드)를 주소 Entity → 노드 색인(`FindNode`가 쓰는 색인 — `NodeEntity`)으로 바꾸고 `Derive(I, e)`로 쓴다.
+- **조회**: `FindPrefabNode(prefabs, instance, const PrefabNodeAddress&)`를 더한다(원형 `FindNode(주소)` → 기록 `nodes[k]`). 기존 Guid 판은 빈 경로 주소다.
+- **레벨 복제 배치 다시 매기기**(`PrefabPlacementRemap.cpp`): hook은 `EntityRemapAssets`(열린 패키지 찾기)만 받으므로 원형을 해석하지 않고 **구성 걷기**로 노드 Entity 상위 집합을 만든다 — 배치 prefab P에서 시작해, P가 variant면 기준을 같은 접두로, 아니면 본문 Object 노드 NodeGuid를 접두 주소 Entity로, `nested[i]`마다 접두 + [N_i]로, 집합(`overrides`·`nested[i].overrides`)의 추가 Object는 그 집합 접두의 주소 Entity로, 추가 NestedInstance G는 접두 + [G]로 내려간다. 지운 노드도 넣는다(대응이 남아도 그 값이 없으면 바뀌지 않는다 — 지금 규칙). override 주소는 경로가 있어도 `DerivePrefabAddressEntity(경로, node)`로 더한다. 열리지 않은 prefab·순환(걷는 스택에 다시 나옴)·깊이 `MaxPrefabNestingDepth` 초과는 그 가지만 Warning(`PrefabPlacementRemapNoPrefab` 문구에 까닭)과 건너뜀이다(복제 자체는 계속 — 지금 규칙). 상위 집합인 까닭: 대응은 값이 그 from과 같을 때만 쓰이고 from은 `Derive(옛 I, 주소 Entity)`라 서로 겹치지 않는다.
+- 시험: `PrefabNesting_SamePrefabTwiceHasDistinctAddresses`(같은 잎을 두 번 중첩한 원형을 추적 spawn — 두 Actor Entity가 다르고 `Derive(I, NodeEntity)`이며 `FindPrefabNode(주소)`가 각 Actor, 빈 경로 Guid 판은 NotFound), `PrefabNesting_CollectRevertOnNestedNode`(중첩 노드 Actor의 `SoftEntityId`가 다른 중첩 노드를 가리킨 값을 수집하면 원형 값과 같아 항목 없음, 값을 바꾸면 그 노드 주소 항목, 되돌리면 `Derive(I, e)`로 돌아옴), `PrefabPlacement_DuplicateRemapsVariantAndNestedNodes`(variant 배치·중첩 배치를 담은 레벨 복제 — 펼친 Actor를 가리키던 `SoftEntityId`가 새 인스턴스 값으로).
+
+**PF6d2 — 앵커·구움**(P6-D5):
+
+- **World**: `ActorAdoptOptions::rootFrames`(`Span<const Transform>` — 비면 지금 그대로, 아니면 Actor마다 하나)를 더한다. 앵커 모드는 root 앵커 = `frame × group.transform`(`TryMultiply` — Rocks/UE 순서: 자식 × 부모), 구움 모드는 relative = `relative × frame × group.transform`이다. 합성이 shear면 `Unsupported`·`BakeNotRepresentable`(앵커도 같은 원인 — 이름은 그대로 둔다). 길이가 Actor 수와 다르면 `InvalidArgument`다. `SetComponentAnchors(roots, Span<const Transform> anchors)` 판을 더한다(root마다 앵커 — 모두 검사한 뒤 바꾼다).
+- **spawn**: root r의 frame = 경로 transforms를 안쪽부터 곱한 값(`Paths()[RootAnchorPath(r)].transforms` — 마지막 원소가 가장 안쪽: frame = t_k × … × t_1)이고 추가 root는 항등이다. 경로 transform이 모두 항등이면 `rootFrames`를 비운다(지금 byte 그대로). `PrefabPathsHoldTransforms` 가드를 지운다. 추적 항목에 root마다 frame을 담는다(`PrefabInstanceRecord::rootFrames` — 실효 root 순서).
+- **옮기기**(`SetPrefabInstanceTransform`): 앵커 있는 root마다 `frame × transform`으로 `SetComponentAnchors`(앵커 판)다.
+- 시험: `PrefabNesting_AnchorsComposeNestedTransform`(이동·회전·균일 scale을 가진 중첩 둘 — 추적 spawn의 root 월드 transform = relative × frame × 인스턴스, 옮기기 뒤도 같은 식, 추적 않는 spawn은 relative에 구움, 비균일 scale + 회전 중첩이 shear면 `Unsupported`·`PrefabTransformShear`), World `World_AdoptActorsRootFrames`(앵커·구움·길이 위반·shear).
+
+**PF6d3 — 수집 경로·배치**:
+
+- **수집 주소**: 원형 노드 주소를 쓰는 자리(값·key·삭제·`relativeTransform`)는 `instancePath`를 `Paths()[NodePaths()[k]].path`로 채운다. 최상위 root 판정(13.7.1절)은 중첩 root를 포함한다(원형 attachParent가 null인 root component — 앵커 frame 아래의 `relativeTransform`은 override 단위). 주소 정렬은 13.3절 규칙 그대로((instancePath 사전 순, NodeGuid)).
+- 시험: `PrefabNesting_InstanceOverrideOnNestedNodeRoundTrips`(중첩 노드 값을 고쳐 수집 → 경로 있는 주소 → 그 집합으로 spawn한 인스턴스가 같은 값, 중첩 root relativeTransform override 왕복), `PrefabSubsystem_NestedPrefabPlacementInTwoLevelInstances`(PF5e3과 같은 꼴 — 중첩 prefab 배치를 두 Level 인스턴스에서 펼쳐 Entity가 겹치지 않음).
+- `PrefabSpawn_NestedInstanceOverrideRejected`는 PF6a에 이미 있다(15.12절).
+
+### 15.28 개정 기록
+
+- 개정 20(2026-12-10): PF6c3 리뷰 반영(15.26절 — 기억한 실패의 로그·진단 asset 규칙, 시험 문구, 게임 공급 펼치기 시험).
+
+- 개정 19(2026-12-10): PF6d 상세(15.27절 — PF6d1–3 나누기, 구성 걷기 복제 대응, World root frame).
 
 - 개정 18(2026-12-10): PF6c3 상세(15.26절), PF6c2b2 재확인 뒤 남긴 범위(15.25절).
 

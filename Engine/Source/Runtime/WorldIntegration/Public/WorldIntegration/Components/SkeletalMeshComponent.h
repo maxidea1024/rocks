@@ -13,6 +13,7 @@
 #include <Object/ObjectRefs.h>
 #include <PhysicsAssets/PhysicsAsset/ConstraintProfileValues.h>
 #include <AnimationRuntime/RequiredBones.h>
+#include <AnimationRuntime/SkinningMatrix.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
@@ -881,7 +882,16 @@ private:
     // end physics 등록을 조건(9.5절 6)에 맞춘다.
     void UpdateEndPhysicsRegistration() noexcept;
     // 지금 componentSpace_로 body를 옮긴다(UE UpdateKinematicBonesToAnim — 9.5절 5).
-    void UpdateKinematicBonesToAnim(TeleportMode teleport) noexcept;
+    // needsSkinning은 애니메이션 평가 뒤 호출인지다(per-poly 정점 갱신 — 9.9.1절 PH9e2c).
+    void UpdateKinematicBonesToAnim(TeleportMode teleport, bool needsSkinning) noexcept;
+    // per-poly body를 갱신한다(9.9.1절 PH9e2c — UE UpdateKinematicBonesToAnim의 per-poly 갈래):
+    // needsSkinning이면 원천 정점을 지금 pose로 skinning해 형상 정점을 바꾸고, 그다음 body를
+    // 컴포넌트 자리(생성 scale)로 옮긴다.
+    void UpdatePerPolyToAnim(TeleportMode teleport, bool needsSkinning) noexcept;
+    // per-poly 원천 정점을 지금 pose로 skinning해 perPolyVertices_에 쓴다(component 공간). 오류:
+    // inverse bind·pose 길이가 메시 본 수와 다름(NotReady), 영향 뼈가 범위 밖(CorruptData),
+    // 할당 실패.
+    Result<void> SkinPerPolyVertices(const SkinnedMeshShared& mesh) noexcept;
     // 루트 body 자세로 컴포넌트를 옮긴다(UE SyncComponentToRBPhysics).
     void SyncComponentToRootBody() noexcept;
     // 물리 자세를 애니메이션 pose에 섞는다(UE PerformBlendPhysicsBones). 섞었으면 참이다.
@@ -1111,6 +1121,14 @@ private:
     ROCKS_NATIVE() bool perPolyUnavailableReported_ = false;
     // per-poly weld 거부 Warning을 이미 남겼는지다(컴포넌트마다 한 번).
     ROCKS_NATIVE() bool perPolyWeldReported_ = false;
+    // per-poly 갱신 실패 Warning을 이미 남겼는지다(성공하면 다시 알릴 수 있게 되돌린다).
+    ROCKS_NATIVE() bool perPolySkinningReported_ = false;
+    // per-poly body 생성 scale이다(UE UpdateRigidBodyScaling이 per-poly에서 return — 9.9.1절).
+    ROCKS_NATIVE() Vec3d perPolyScale_ = Vec3d(1.0, 1.0, 1.0);
+    // per-poly skinning 작업 배열(메시 본 순 번호·행렬, skinning한 정점 — 재사용)이다.
+    ROCKS_NATIVE() Array<uint16> perPolyBones_;
+    ROCKS_NATIVE() Array<SkinningMatrix> perPolyMatrices_;
+    ROCKS_NATIVE() Array<Vec3d> perPolyVertices_;
 };
 
 } // namespace rocks

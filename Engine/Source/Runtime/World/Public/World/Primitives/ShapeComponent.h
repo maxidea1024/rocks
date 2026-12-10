@@ -27,7 +27,15 @@ public:
 
     explicit ShapeComponent(Allocator& allocator) noexcept : PrimitiveComponent(allocator) {
         castDynamicShadow_ = false;
+        canEverAffectNavigation_ = true;
         InitializeHiddenInGame(true);
+    }
+
+    // 동적 장애물이면 충돌과 관계없이 관여다(UE UShapeComponent::IsNavigationRelevant —
+    // ShapeComponent.cpp:183–189, canEverAffectNavigation이 먼저다).
+    bool IsNavigationRelevant() const noexcept override {
+        return (dynamicObstacle_ && CanEverAffectNavigation()) ||
+               PrimitiveComponent::IsNavigationRelevant();
     }
 
     StringView DefaultCollisionProfileName() const noexcept override {

@@ -48,6 +48,12 @@ constexpr uint64 LeasePackageContextHigh = 0x50534c50ull;
 // 장면 id다: 프리팹 패키지와 프리팹 아닌 시험 에셋.
 constexpr uint64 PrefabId = 1;
 constexpr uint64 PlainId = 2;
+// 프리팹을 중첩 하나로 둔 중첩만 prefab id·그 중첩 instanceGuid·고정 contentRevision 표지다.
+constexpr uint64 HolderId = 3;
+constexpr Guid HolderInstance{0x484f4c44ull, 1};
+constexpr uint8 HolderRevisionMark = 0x48;
+// holder까지 받은 lease 수다(프리팹·시험 에셋·holder).
+constexpr usize HolderLeaseCount = 3;
 // 원형 body bulk id다.
 constexpr uint32 BodyBulkId = 1;
 // 일괄 spawn 인스턴스 수와 hook으로 실패시킬 인스턴스(깨우기 순서 번호)다.
@@ -214,18 +220,63 @@ struct LeaseScene {
         return !bytes.IsEmpty() && package.TryAppend(bytes.View());
     }
 
-    // 장면을 쿠킹·시작하고 두 에셋 lease를 받아(ready.leases 0 프리팹, 1 시험 에셋) PrefabWorld를
-    // 만든다(캐시 Discard 통지를 건다).
-    bool Start(Authored kind = Authored::Save, usize actorCount = 1) noexcept {
+    // 본문 없이 프리팹(PrefabId)을 중첩 하나(HolderInstance)로 둔 PrefabAsset 쿠킹 패키지 byte를
+    // 쓴다(중첩만 prefab — 게임 공급의 펼치기 길, Docs/Design/Prefab 15.26절).
+    bool WriteHolderPackage() noexcept {
+        RegistryOptions options;
+        options.names = &env.names;
+        options.policy.packageNativeType = NativeTypeKey<Package>();
+        options.policy.rejectWorldOnly = true;
+        auto registry = UniquePtr<ObjectRegistry>::TryMake(
+            env.allocator, env.allocator, env.types, ContextId{LeasePackageContextHigh, HolderId},
+            options);
+        if (!registry) {
+            return false;
+        }
+
+        ObjectRegistry& objects = *registry.Value();
+        auto made =
+            NewPackage(objects, objects.OwnerAccess(), FixedId(HolderId), PackageKind::Cooked);
+        if (!made) {
+            return false;
+        }
+
+        const ObjectHandle asset =
+            Make<PrefabAsset>(objects, GeneratedType<PrefabAsset>::Id(), made.Value().Handle(), "");
+        PrefabAsset* prefab = Pointer<PrefabAsset>(objects, asset);
+        if (prefab == nullptr) {
+            return false;
+        }
+
+        PrefabPlacement placement(prefab->nested.GetAllocator());
+        placement.instanceGuid = HolderInstance;
+        if (!placement.prefab.TryAssign(FixedId(PrefabId), StringView()) ||
+            !prefab->nested.TryPushBack(Move(placement))) {
+            return false;
+        }
+
+        // 저장을 흉내 낸 고정 contentRevision이다(키 입력 — 내용과 대조하지 않는다).
+        prefab->contentRevision.bytes[0] = HolderRevisionMark;
+        Array<uint8> bytes = Write(env.allocator, objects, made.Value().Handle(), CookedOptions());
+        return !bytes.IsEmpty() && holderPackage.TryAppend(bytes.View());
+    }
+
+    // 장면을 쿠킹·시작하고 에셋 lease를 받아(ready.leases 0 프리팹, 1 시험 에셋, holder면 2 중첩
+    // holder) PrefabWorld를 만든다(캐시 Discard 통지를 건다).
+    bool Start(Authored kind = Authored::Save, usize actorCount = 1, bool holder = false) noexcept {
         registered = RegisterWorldTypes(env.modules).IsOk() &&
                      RegisterPrefabTypes(env.modules).IsOk() &&
                      generated::WorldTestFixtures::RegisterModuleTypes(env.modules).IsOk();
-        if (!registered || !Encode(kind, actorCount)) {
+        if (!registered || !Encode(kind, actorCount) || (holder && !WriteHolderPackage())) {
             return false;
         }
 
         rig.scene.Add(PrefabId).cookedPackage = package.View();
         rig.scene.Add(PlainId);
+        if (holder) {
+            rig.scene.Add(HolderId).cookedPackage = holderPackage.View();
+        }
+
         if (!rig.Cook() || !rig.Start()) {
             return false;
         }
@@ -244,6 +295,15 @@ struct LeaseScene {
         if (!rig.manager->OnReady(plainTicket, TaskLane::Game, RecordReady(env.allocator, ready)) ||
             !rig.Settle() || ready.leases.Size() != 2) {
             return false;
+        }
+
+        if (holder) {
+            LoadTicket holderTicket = rig.Request(HolderId);
+            if (!rig.manager->OnReady(holderTicket, TaskLane::Game,
+                                      RecordReady(env.allocator, ready)) ||
+                !rig.Settle() || ready.leases.Size() != HolderLeaseCount) {
+                return false;
+            }
         }
 
         auto made = UniquePtr<PrefabArchetypeCache>::TryMake(env.allocator, env.allocator);
@@ -317,6 +377,7 @@ struct LeaseScene {
     ManagerRig rig;
     PrefabBodyEncodeResult encoded;
     Array<uint8> package;
+    Array<uint8> holderPackage{env.allocator};
     ReadyRecord ready;
     bool registered = false;
     UniquePtr<World> source;
@@ -1114,6 +1175,49 @@ TEST(PrefabResolve_GameSourceNotResident) {
     CHECK(!scene.rig.IsLoaded(PrefabId));
     (void)logs.Pump();
     CHECK(counter.count == before + 1);
+}
+
+// 게임 공급 펼치기(15.26절): 중첩만 prefab의 lease 조회는 lease borrow 밖에서 상주 공급(게임 Name
+// pool)으로 걷고 펼친다 — 원형은 중첩 노드 하나(경로 [HolderInstance])이고 안쪽 프리팹 원형도
+// 캐시에 들어가 프리팹 lease 조회가 그것을 준다. 추적 spawn은 중첩 Actor 하나를 만들고 그 Entity는
+// Derive(인스턴스, 주소 Entity)다.
+TEST(PrefabResolve_GameSourceExpandsNested) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LeaseScene scene(env);
+    REQUIRE(scene.Start(Authored::Save, 1, true));
+    const AssetLease& holderLease = scene.ready.leases[HolderLeaseCount - 1];
+
+    AssetDiagnostic diagnostic;
+    auto holder = GetLeasedPrefabArchetype(*scene.prefabs, holderLease, &diagnostic);
+    REQUIRE(holder);
+    const PrefabArchetype& archetype = *holder.Value();
+    CHECK(archetype.Asset() == FixedId(HolderId));
+    REQUIRE(archetype.NodeCount() == 1);
+    REQUIRE(archetype.Paths().Size() == 2);
+    REQUIRE(archetype.Paths()[1].path.Size() == 1);
+    CHECK(archetype.Paths()[1].path[0] == HolderInstance);
+    CHECK(archetype.NodePaths()[0] == 1);
+    CHECK(scene.cache->Size() == 2);
+
+    auto inner = GetLeasedPrefabArchetype(*scene.prefabs, scene.PrefabLease());
+    REQUIRE(inner);
+    CHECK(scene.cache->Find(FixedId(PrefabId), inner.Value()->ResolvedRevision()).Get() ==
+          inner.Value().Get());
+    CHECK(inner.Value()->NodeInfo()[0].node == archetype.NodeInfo()[0].node);
+
+    auto again = GetLeasedPrefabArchetype(*scene.prefabs, holderLease);
+    REQUIRE(again);
+    CHECK(again.Value().Get() == holder.Value().Get());
+
+    auto spawned = SpawnPrefab(*scene.prefabs, holderLease, scene.Params(), &diagnostic);
+    REQUIRE(spawned);
+    REQUIRE(spawned.Value().actors.Size() == 1);
+    auto entity = scene.target->With<Actor>(
+        spawned.Value().actors[0], [](Actor& value) noexcept { return value.GetEntityGuid(); });
+    REQUIRE(entity);
+    CHECK(entity.Value() ==
+          DerivePrefabEntityId(spawned.Value().instanceGuid, archetype.NodeEntity(0)));
 }
 
 } // namespace prefab_spawn_lease_tests_file

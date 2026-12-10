@@ -2,6 +2,7 @@
 
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
+#include <MaterialSchema/SubsurfaceProfileMath.h>
 #include <Platform/Memory.h>
 #include <Renderer/GBufferEncoding.h>
 #include <stdio.h>
@@ -200,6 +201,9 @@ constexpr double SkippedDrawVisibleColor = 4.0 * PathAbsoluteTolerance;
 constexpr uint32 MinimumOverlapPixels = 100;
 // 출력할 첫 어긋남 수다.
 constexpr uint32 PrintedMismatches = 3;
+// 장면 I(32.6.12절)의 profile 값 = 행 / SubsurfaceProfileRowScale이다(GBuffer D r 8 bit
+// — 32.6.5절).
+constexpr float SubsurfaceProfileRowScale = 255.0f;
 // 장면 H(32.4절 RS9a2b2)다: 아래 법선 = 위 법선이면 D z·a는 정확히 128이다(Encode(n, n) = 128/255).
 // 출력 큐브는 z·a가 128에서 ShiftedCodeBytes보다 멀고, 아래 법선 켬 CPU 값이 끔 갈래와 참조 허용
 // 두 배보다 크게 다른(아래 법선이 결과를 바꾸는) 안쪽 픽셀이 큐브마다 MinimumBottomShiftedPixels
@@ -763,15 +767,25 @@ ReferenceSurface ShadingModelCubeSurface(uint32 cube) noexcept {
 ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
                                           const ShadingModelPixel& pixel) noexcept {
     const uint32 cube = pixel.id / 8;
+    if (run.kind == ShadingModelSceneKind::SubsurfaceProfile) {
+        ReferenceSurface surface;
+        surface.baseColor =
+            Vec3d(SubsurfaceProfileCubeBaseColor[0], SubsurfaceProfileCubeBaseColor[1],
+                  SubsurfaceProfileCubeBaseColor[2]);
+        surface.roughness = SubsurfaceProfileCubeRoughness;
+        return surface;
+    }
+
+    const bool clearCoatNormal = run.kind == ShadingModelSceneKind::ClearCoatNormal;
     ReferenceSurface surface =
-        ShadingModelCubeSurface(run.clearCoatNormalScene ? ShadingModelCubeClearCoat : cube);
+        ShadingModelCubeSurface(clearCoatNormal ? ShadingModelCubeClearCoat : cube);
     if (!run.clearCoatBottomNormal || surface.shadingModel != ShadingModel::ClearCoat) {
         return surface;
     }
 
     surface.clearCoatBottomNormalEnabled = true;
     surface.clearCoatBottomNormal = pixel.normal;
-    if (run.clearCoatNormalScene && cube == ClearCoatNormalCubeOutput) {
+    if (clearCoatNormal && cube == ClearCoatNormalCubeOutput) {
         const Vec3d bitangent = Cross(pixel.normal, pixel.tangent);
         surface.clearCoatBottomNormal = (pixel.tangent * ClearCoatNormalTangentBottom[0] +
                                          bitangent * ClearCoatNormalTangentBottom[1] +
@@ -784,15 +798,37 @@ ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
 }
 
 uint32 ShadingModelSceneCubeCount(const ShadingModelSceneReadback& run) noexcept {
-    return run.clearCoatNormalScene ? ClearCoatNormalCubeCount : ShadingModelCubeCount;
+    switch (run.kind) {
+    case ShadingModelSceneKind::ClearCoatNormal:
+        return ClearCoatNormalCubeCount;
+    case ShadingModelSceneKind::SubsurfaceProfile:
+        return SubsurfaceProfileCubeCount;
+    default:
+        return ShadingModelCubeCount;
+    }
+}
+
+bool ShadingModelCubeUsesGBufferD(const ShadingModelSceneReadback& run, uint32 cube) noexcept {
+    return run.kind != ShadingModelSceneKind::ShadingModels || cube < ShadingModelDModelCount;
+}
+
+const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept {
+    switch (run.kind) {
+    case ShadingModelSceneKind::ClearCoatNormal:
+        return "scene H";
+    case ShadingModelSceneKind::SubsurfaceProfile:
+        return "scene I";
+    default:
+        return "scene G";
+    }
 }
 
 void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadback& run,
                                ShadingModelSceneCheck check) noexcept {
     const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
     const usize colorBytes = pixelCount * 4 * sizeof(uint16);
-    const bool ready = run.present && run.clearCoatNormalScene && run.pixels.Size() == pixelCount &&
-                       run.directForward.Size() == colorBytes &&
+    const bool ready = run.present && run.kind == ShadingModelSceneKind::ClearCoatNormal &&
+                       run.pixels.Size() == pixelCount && run.directForward.Size() == colorBytes &&
                        run.directDeferred.Size() == colorBytes &&
                        (!run.deferredCustomData || run.gbufferD.Size() == pixelCount * 4);
     check(ready, "scene H frames read back");
@@ -949,6 +985,210 @@ void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadbac
           "scene H bottom normal output visibly changes the direct lighting");
     check(offMismatches == 0, "scene H cube without a bottom normal output matches the CPU "
                               "reference without the setting within tolerance");
+}
+
+void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadback& run,
+                                 ShadingModelSceneCheck check) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize colorBytes = pixelCount * 4 * sizeof(uint16);
+    const usize rowBytes = render::SubsurfaceAtlasRowValues * sizeof(uint16);
+    const bool targets = !run.deferredCustomData || (run.gbufferD.Size() == pixelCount * 4 &&
+                                                     run.indirectGbufferB.Size() == pixelCount * 4);
+    const bool ready = run.present && run.kind == ShadingModelSceneKind::SubsurfaceProfile &&
+                       run.pixels.Size() == pixelCount && run.directForward.Size() == colorBytes &&
+                       run.directDeferred.Size() == colorBytes && targets &&
+                       run.subsurfaceAtlasHeight >= render::SubsurfaceAtlasMinRowCount &&
+                       run.subsurfaceAtlas.Size() == run.subsurfaceAtlasHeight * rowBytes;
+    check(ready, "scene I frames and the subsurface profile atlas read back");
+    if (!ready) {
+        return;
+    }
+
+    // 행은 렌더러 표 상태에서 온다(번호를 가정하지 않는다 — 32.6.12절).
+    const uint32 rowA = run.subsurfaceProfileRows[0];
+    const uint32 rowB = run.subsurfaceProfileRows[1];
+    const bool rows = rowA != 0 && rowB != 0 && rowA != rowB && rowA < run.subsurfaceTableRows &&
+                      rowB < run.subsurfaceTableRows &&
+                      run.subsurfaceTableRows <= run.subsurfaceAtlasHeight;
+    check(rows, "scene I profiles have distinct registered rows inside the profile table");
+    check(run.deferredHasCustomData == run.deferredCustomData,
+          "scene I Deferred view creates GBuffer D when the format takes it");
+
+    const uint32 cubeRows[SubsurfaceProfileCubeCount] = {rowA, rowB, 0, rowA};
+    const double cubeOpacity[SubsurfaceProfileCubeCount] = {
+        SubsurfaceProfileCubeOpacity, SubsurfaceProfileCubeOpacity, SubsurfaceProfileCubeOpacity,
+        SubsurfaceProfileCubeThresholdOpacity};
+    uint32 compared[SubsurfaceProfileCubeCount] = {};
+    uint32 front[SubsurfaceProfileCubeCount] = {};
+    uint32 codeMismatches = 0;
+    uint32 modelMismatches = 0;
+    uint32 thresholdViolations = 0;
+    uint32 mismatches[2] = {};
+    uint32 pathMismatches = 0;
+    const uint32 allLights = (1u << ShadingModelLightCount) - 1;
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            if (!Interior(run.pixels, run.size, x, y)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            const uint32 cube = pixel.id / 8;
+            if (cube >= SubsurfaceProfileCubeCount) {
+                continue;
+            }
+
+            ++compared[cube];
+            front[cube] += math::Max(LightNoL(run, pixel, ShadingModelLightDirectional),
+                                     LightNoL(run, pixel, ShadingModelLightPoint)) > FrontNoL
+                               ? 1u
+                               : 0u;
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            if (run.deferredCustomData) {
+                // D(r = 행/255, a = opacity)와 B의 shading model이 셰이더와 같은 규칙의 CPU
+                // 인코딩과 bit다. 문턱 큐브는 규칙이 DefaultLit으로 바꿔 D가 0이다.
+                render::GBufferSurface encoded = EncodedSurface(surface, pixel.normal);
+                encoded.shadingModel = static_cast<uint32>(ShadingModel::SubsurfaceProfile);
+                encoded.opacity = static_cast<float>(cubeOpacity[cube]);
+                encoded.subsurfaceProfile =
+                    static_cast<float>(cubeRows[cube]) / SubsurfaceProfileRowScale;
+                const render::GBufferSurface applied =
+                    render::ApplyShadingModelSurfaceRules(encoded);
+                const render::GBufferTexels texels = render::EncodeGBuffer(applied, false);
+                const uint8* stored = run.gbufferD.Data() + index * 4;
+                const bool same = memcmp(stored, texels.d, sizeof(texels.d)) == 0;
+                if (!same && codeMismatches++ < PrintedMismatches) {
+                    printf("    %s scene I GBuffer D (%d, %d) cube %u = (%u, %u, %u, %u), expected "
+                           "(%u, %u, %u, %u)\n",
+                           label, x, y, cube, stored[0], stored[1], stored[2], stored[3],
+                           texels.d[0], texels.d[1], texels.d[2], texels.d[3]);
+                }
+
+                const uint32 storedModel =
+                    run.indirectGbufferB[index * 4 + 3] & render::GBufferShadingModelMask;
+                modelMismatches += storedModel != applied.shadingModel ? 1u : 0u;
+                if (cube == SubsurfaceProfileCubeBelowThreshold) {
+                    thresholdViolations +=
+                        applied.shadingModel != static_cast<uint32>(ShadingModel::DefaultLit) ||
+                                storedModel != static_cast<uint32>(ShadingModel::DefaultLit) ||
+                                stored[0] != 0 || stored[1] != 0 || stored[2] != 0 || stored[3] != 0
+                            ? 1u
+                            : 0u;
+                }
+            }
+
+            // 두 경로 직접광이 DefaultLit CPU 참조(Deferred는 GBuffer 양자화 표면)와 같다.
+            const Vec3d forward = ColorAt(run.directForward, index);
+            const Vec3d deferred = ColorAt(run.directDeferred, index);
+            const ReferenceLightShadow unshadowed;
+            const Vec3d expected[2] = {
+                ExpectedDirectOf(run, pixel, surface, 0, allLights, unshadowed),
+                ExpectedDirectOf(run, pixel, surface, 1, allLights, unshadowed)};
+            const Vec3d actual[2] = {forward, deferred};
+            for (uint32 path = 0; path < 2; ++path) {
+                if (path == 1 && !run.deferredCustomData) {
+                    continue;
+                }
+
+                if (!Within(actual[path], expected[path], ReferenceAbsoluteTolerance,
+                            ReferenceRelativeTolerance) &&
+                    mismatches[path]++ < PrintedMismatches) {
+                    printf("    %s scene I %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU (%.5f, "
+                           "%.5f, %.5f)\n",
+                           label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual[path].x,
+                           actual[path].y, actual[path].z, expected[path].x, expected[path].y,
+                           expected[path].z);
+                }
+            }
+
+            if (run.deferredCustomData) {
+                pathMismatches +=
+                    Within(deferred, forward, PathAbsoluteTolerance, PathRelativeTolerance) ? 0u
+                                                                                            : 1u;
+            }
+        }
+    }
+
+    // atlas: 표 안 행은 그 행 설정의 CPU 행(장치 형식 갈래), 표 밖 행은 0이다.
+    const render::SubsurfaceAtlasEncoding encoding =
+        render::SubsurfaceAtlasEncodingFor(run.subsurfaceAtlasFormat);
+    const bool atlasFormat = run.subsurfaceAtlasFormat == graphics::PixelFormat::RGBA16Unorm ||
+                             run.subsurfaceAtlasFormat == graphics::PixelFormat::RGBA16Float;
+    const material::SubsurfaceProfileSettings defaultSkin =
+        material::DefaultSkinSubsurfaceProfile();
+    uint16 expectedRow[render::SubsurfaceAtlasRowValues];
+    uint16 actualRow[render::SubsurfaceAtlasRowValues];
+    uint32 rowMismatches = 0;
+    bool built = true;
+    bool customDiffers = false;
+    for (uint32 row = 0; row < run.subsurfaceAtlasHeight; ++row) {
+        platform::MemoryCopy(actualRow, run.subsurfaceAtlas.Data() + row * rowBytes, rowBytes);
+        if (row < run.subsurfaceTableRows) {
+            const material::SubsurfaceProfileSettings settings =
+                row == 0      ? defaultSkin
+                : row == rowA ? run.subsurfaceProfiles[0]
+                : row == rowB ? run.subsurfaceProfiles[1]
+                              : material::SubsurfaceProfileSettings{};
+            built =
+                built && render::BuildSubsurfaceProfileRow(settings, SubsurfaceProfileSceneChannel,
+                                                           encoding, Span<uint16>(expectedRow))
+                             .IsOk();
+        } else {
+            platform::MemoryZero(expectedRow, rowBytes);
+        }
+
+        if (row == rowB) {
+            const uint8* first = run.subsurfaceAtlas.Data();
+            customDiffers = memcmp(first, actualRow, rowBytes) != 0;
+        }
+
+        if (memcmp(expectedRow, actualRow, rowBytes) == 0) {
+            continue;
+        }
+
+        if (rowMismatches++ < PrintedMismatches) {
+            for (usize value = 0; value < render::SubsurfaceAtlasRowValues; ++value) {
+                if (expectedRow[value] != actualRow[value]) {
+                    printf("    %s scene I atlas row %u value %zu = %u, CPU %u\n", label, row,
+                           value, actualRow[value], expectedRow[value]);
+                    break;
+                }
+            }
+        }
+    }
+
+    printf("    %s scene I: rows %u %u of %u (atlas %u, %s), compared %u %u %u %u, front %u %u %u "
+           "%u, D %u, model %u, threshold %u, mismatches %u/%u, path %u, atlas rows %u\n",
+           label, rowA, rowB, run.subsurfaceTableRows, run.subsurfaceAtlasHeight,
+           encoding == render::SubsurfaceAtlasEncoding::Unorm16 ? "Unorm16" : "Float16",
+           compared[0], compared[1], compared[2], compared[3], front[0], front[1], front[2],
+           front[3], codeMismatches, modelMismatches, thresholdViolations, mismatches[0],
+           mismatches[1], pathMismatches, rowMismatches);
+    bool covered = true;
+    for (uint32 cube = 0; cube < SubsurfaceProfileCubeCount; ++cube) {
+        covered =
+            covered && compared[cube] >= MinimumCubePixels && front[cube] >= MinimumFrontPixels;
+    }
+
+    check(covered, "scene I compares the front pixels of every cube");
+    if (run.deferredCustomData) {
+        check(codeMismatches == 0,
+              "scene I GBuffer D carries the profile row and opacity of the CPU encoding");
+        check(modelMismatches == 0, "scene I GBuffer B shading model matches the CPU rules");
+        check(thresholdViolations == 0,
+              "scene I cube at the opacity threshold shades as DefaultLit with GBuffer D 0");
+        check(mismatches[1] == 0,
+              "scene I Deferred direct lighting matches the DefaultLit CPU reference");
+        check(pathMismatches == 0, "scene I Forward+ and Deferred direct lighting match");
+    }
+
+    check(mismatches[0] == 0,
+          "scene I Forward+ direct lighting matches the DefaultLit CPU reference");
+    check(atlasFormat, "scene I atlas uses RGBA16Unorm or RGBA16Float");
+    check(built, "scene I CPU atlas rows build");
+    check(rowMismatches == 0, "scene I atlas matches the CPU rows of the profile table");
+    check(customDiffers, "scene I custom profile row differs from the default skin row");
 }
 
 void CheckShadingModelReferenceGolden(ShadingModelSceneCheck check) noexcept {

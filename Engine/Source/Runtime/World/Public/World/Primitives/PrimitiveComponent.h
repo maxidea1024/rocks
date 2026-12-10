@@ -414,6 +414,23 @@ public:
     // Actor의 CanBeBaseForCharacter(소유가 없으면 거짓).
     bool CanCharacterStepUp(ObjectHandle pawn) const noexcept;
 
+    // 내비게이션 형상에 관여할 수 있는지다(UE bCanEverAffectNavigation — Docs/Design/Navigation
+    // 4.6절 NV2a). 기본: Primitive 거짓, Shape·Mesh 참, Skinned 거짓.
+    bool CanEverAffectNavigation() const noexcept {
+        return canEverAffectNavigation_;
+    }
+
+    // 렌더와 무관하므로 렌더 상태를 건드리지 않는다. 관여가 바뀐 navmesh 갱신은 NV4다(UE
+    // UpdateNavigationData).
+    void SetCanEverAffectNavigation(bool affect) noexcept {
+        canEverAffectNavigation_ = affect;
+    }
+
+    // navmesh 수집 대상인지다(UE IsNavigationRelevant — PrimitiveComponent.cpp:3672–3687):
+    // canEverAffectNavigation이 참이고, 실효 충돌에 질의가 있고, Pawn 또는 Vehicle 응답이
+    // Block이다. World 장부 밖이면 거짓이다.
+    virtual bool IsNavigationRelevant() const noexcept;
+
     // 실효 충돌 profile 이름이다(저장 값이 비면 클래스 기본 — 24.3.4절).
     StringView CollisionProfileName() const noexcept;
 
@@ -1121,6 +1138,14 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "canCharacterStepUpOn", Edit, Category = "Collision",
                    Help = "Whether characters can step up onto the primitive.")
     rocks::CanBeCharacterBase canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Yes;
+    ROCKS_PROPERTY(ReadOnly, Name = "canEverAffectNavigation", Edit, Advanced,
+                   Category = "Navigation",
+                   Help = "Whether the primitive can ever affect navigation mesh generation.")
+    bool canEverAffectNavigation_ = false;
+
+    // 관여 Primitive의 충돌 형상이 바뀌었음을 World 내비게이션 접점에 알린다(4.6절 NV2a — 형상
+    // 크기 바뀜과 메시 읽기 끝). 관여가 아니거나 접점이 없으면 아무것도 하지 않는다.
+    void NotifyNavigationGeometryChanged() noexcept;
 
 protected:
     // SetCollisionProfileName이 성공한 뒤 부른다(파생이 profile에 딸린 자기 상태를 고친다 — UE
