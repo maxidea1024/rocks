@@ -65,15 +65,19 @@ struct GlesUniformBuffer {
 
 struct GlesPlan {
     explicit GlesPlan(Allocator& allocator) noexcept
-        : buffers(allocator), bindings(allocator), samplers(allocator), header(allocator) {
+        : buffers(allocator), bindings(allocator), samplers(allocator), queries(allocator),
+          header(allocator) {
     }
 
     Array<GlesUniformBuffer> buffers;
     Array<GlesResourceBinding> bindings;
+    // 텍스처 순번 순 결합이다. sampler가 빈 항목은 샘플러 없이 Load만 쓰는 텍스처(SPIRV-Cross dummy
+    // 샘플러와 결합)다. 값 2 샘플러 표의 결합 항목과 순서가 같다.
     Array<GlesCombinedSampler> samplers;
-    // 샘플러 없이 Load만 쓰는 텍스처가 있다(결합 항목의 sampler가 비었다 — SPIRV-Cross dummy
-    // 샘플러).
-    bool dummySampler = false;
+    // sampler와 짝지은 텍스처를 sampler 없이도 읽을 때(GetDimensions·Load — SPIRV-Cross dummy
+    // 샘플러 결합)의 이름(`<결합 이름>q`)과 같은 유닛이다(16.1절 SSD101). 값 2에는 들지 않는다.
+    // SPIRV-Cross가 그 결합을 만들지 않으면 쓰이지 않는다.
+    Array<GlesCombinedSampler> queries;
     // 값 2 byte다.
     Array<uint8> header;
 };

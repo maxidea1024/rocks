@@ -145,9 +145,10 @@ struct SpirvCrossRequest {
     // ESSL: 자원 binding과 결합 sampler 이름·유닛(SSD42)이다.
     Span<const SpirvGlslBinding> glslBindings;
     Span<const SpirvGlslCombined> glslCombined;
-    // ESSL: 샘플러 없이 Load만 쓰는 텍스처(texelFetch)를 위해 dummy 샘플러를 만든다
-    // (build_dummy_sampler_for_combined_images, 16.1절 SH2e2 메모). glslCombined의 sampler가 빈
-    // 항목이 그 텍스처의 결합 sampler 이름·유닛이다.
+    // ESSL: 샘플러 없는 읽기(texelFetch·textureSize)를 위해 dummy 샘플러를 만든다
+    // (build_dummy_sampler_for_combined_images, 16.1절 SH2e2 메모·SSD101). glslCombined의 sampler가
+    // 빈 항목이 그 텍스처와 dummy 샘플러 결합의 이름·유닛이다. GLSL 결합 짝이 glslCombined의 어느
+    // 항목과도 맞지 않으면 CompileError다(텍스처·sampler 이름 진단).
     bool glslDummySampler = false;
 };
 

@@ -27,6 +27,8 @@ constexpr char Swizzle[] = "xyzw";
 constexpr usize TextBytes = 256;
 // 행렬 열 수(float4x4)다.
 constexpr uint32 MatrixColumns = 4;
+// sampler와 짝지은 텍스처의 dummy 샘플러 결합 이름 접미사다(16.1절 SSD101).
+constexpr char QuerySuffix = 'q';
 // ESSL uniform 키워드다.
 constexpr StringView UniformKeyword("uniform");
 
@@ -174,7 +176,6 @@ private:
             }
 
             combined.Value()->unit = unit;
-            out_.dummySampler = true;
             return static_cast<bool>(samplers_.TryPushBack(ShaderGlesSampler{
                        static_cast<uint16>(unit), StringView(), ShaderSamplerSource::None})) ||
                    Fail(diagnostics_, "out of memory");
@@ -200,6 +201,18 @@ private:
         }
 
         combined.Value()->unit = unit;
+        // 같은 텍스처를 sampler 없이도 읽으면(GetDimensions·Load) SPIRV-Cross가 dummy 샘플러
+        // 결합을 하나 더 만든다. 같은 유닛의 다른 이름으로 둔다(16.1절 SSD101 — UE는 GL에서
+        // 텍스처마다 결합 하나로 합친다).
+        auto query = out_.queries.TryEmplaceBack(out_.header.GetAllocator());
+        char queryName[TextBytes];
+        (void)snprintf(queryName, sizeof(queryName), "%s%c", name, QuerySuffix);
+        if (!query || !query.Value()->texture.TryAssign(use->texture) ||
+            !query.Value()->name.TryAssign(StringView(queryName))) {
+            return Fail(diagnostics_, "out of memory");
+        }
+
+        query.Value()->unit = unit;
         // 이름은 머리를 만들 때 out_.samplers에서 가리킨다(배열이 다 찬 뒤).
         return static_cast<bool>(samplers_.TryPushBack(ShaderGlesSampler{
                    static_cast<uint16>(unit), StringView(), resource.samplerSource})) ||
@@ -580,12 +593,14 @@ private:
             return Fail(diagnostics_, "unbalanced brackets in the ESSL output");
         }
 
-        if (!Append(out, best->replacement.View()) || !Append(out, "(")) {
+        // 접근 함수는 int를 받는다. SPIRV-Cross는 uint 첨자(`0u`, uint 변수)도 내고 ESSL에는 암시
+        // 변환이 없으므로 늘 int(...)로 감싼다(16.1절 SSD101).
+        if (!Append(out, best->replacement.View()) || !Append(out, "(int(")) {
             return Fail(diagnostics_, "out of memory");
         }
 
         if (!Rewrite(StringView(text.Data() + open + 1, close - open - 1), out) ||
-            !Append(out, ")")) {
+            !Append(out, "))")) {
             return false;
         }
 
