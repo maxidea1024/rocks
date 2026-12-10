@@ -171,6 +171,12 @@ RS9a2b는 RS9a2b1(셰이더·CPU 짝·golden·단위 시험)과 RS9a2b2(켬 두 
   - `EncodeGBuffer`·`DecodeGBuffer`의 설정 인자는 기본값이 없다 — 호출자가 셰이더와 같은 설정을 늘 넘긴다(빠뜨린 배선이 허용 안에서 조용히 지나가지 않게). Sandbox DefaultLit 왕복은 이름 있는 상수 `DefaultLitBottomNormal`(거짓), 장면 G·H는 readback의 쿠킹 설정이다. CPU `EncodedSurface`는 아래 법선(설정 켬이면 표면 값, 아니면 픽셀 법선)을 채운다.
   - 접힘 선 설명에서 적도를 뺐다(팔면체 사상은 적도에서 연속 — 큰 오차는 아래 반구 x = 0·y = 0에서만). 단위 시험의 제외 조건도 아래 반구 축 근처만 남겨 적도 표본을 대조에 넣는다.
 
+### 32.4.5 리뷰 반영(RS9a2b2, 2026-12-10, 개정 167)
+
+- 사소: Forward+ 사용 예(`ForwardLighting.rsh` 머리)에 pass가 `surface.clearCoatBottomNormal`을 채우는 줄을 넣었다 — 새 Forward 계열 pass가 빠뜨리면 켬 ClearCoat 아래 법선이 기본값 +Z가 된다.
+- 사소: 장면 H 간접광 "아래 법선이 간접광을 바꾼다" 수의 근거는 Forward+다(Deferred 끔 표면은 바닥층 반사가 off-specular 방향이라 그 차이도 섞인다) — 주석에 적었다.
+- 사소: 장면 H는 그림자를 대조하지 않으므로 `RunShadingModelScene(shadowFrames = false)`로 그림자 두 프레임(켬·읽기)을 건너뛴다(렌더러는 프레임 번호의 단조 증가만 요구한다).
+
 ### 32.4.1 리뷰 반영(RS9a2 설계 교차검증, 2026-12-10, 개정 163)
 
 - 중요: 위층 간접 반사 방향은 위 법선의 거울 방향(UE `:278–279` — off-specular는 계산만 함), TestContent는 끔 유지·켬 두 번째 프로젝트(출력 없는 ClearCoat 머티리얼 포함).

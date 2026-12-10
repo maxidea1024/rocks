@@ -3493,13 +3493,14 @@ constexpr uint32 ShadingModelExportCount = 6;
 // 장면 G를 그려 세 프레임(직접광·그림자·간접광)을 읽는다(32.3절 RS9a1). view는 Forward+·같은 카메라
 // Deferred·(loneView면) DefaultLit만 보는 Deferred이고 prepass를 켠다. 화면 AO·AA는 끈다. cubes는
 // 대조 큐브(id 순 — 장면 G는 ShadingModelCubes, ClearCoat 아래 법선 콘텐츠는
-// ClearCoatNormalCubes)다.
+// ClearCoatNormalCubes)다. shadowFrames가 거짓이면 그림자 두 프레임(켬·읽기)을 건너뛴다(장면 H는
+// 그림자를 대조하지 않는다 — 프레임 번호는 단조 증가만 요구한다).
 void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                           render::ShaderSet& projectShaders,
                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
                           const MaterialMesh& cube, Span<const SceneInstance> cubes, bool loneView,
-                          Array<render::RenderHandle>& removals,
+                          bool shadowFrames, Array<render::RenderHandle>& removals,
                           ShadingModelSceneReadback& out) noexcept {
     const uint32 instanceCount = static_cast<uint32>(cubes.Size()) + (loneView ? 1u : 0u);
     const uint32 viewCount = loneView ? ShadingModelViewCount : ShadingModelLoneView;
@@ -3601,6 +3602,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     const render::RenderSceneId sceneId{5, 5, 0};
     out.present = true;
     for (uint64 frame = FirstFrame; frame <= ShadingModelIndirectFrame; ++frame) {
+        if (!shadowFrames &&
+            (frame == ShadingModelShadowFrame || frame == ShadingModelShadowedFrame)) {
+            continue;
+        }
+
         render::RendererFramePacket packet;
         packet.scene = sceneId;
         packet.views = Span<const render::ViewDesc>(views, viewCount);
@@ -6556,7 +6562,8 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                     LargestChannel(terms.top) * preExposure > 2.0 * SkyLightAbsoluteTolerance ? 1u
                                                                                               : 0u;
                 // 장면 H 출력 큐브: 아래 법선을 끈 같은 표면과 간접광이 허용 두 배보다 다른가
-                // (아래 법선이 SH 방향·바닥층 반사를 바꾸는가)다.
+                // (아래 법선이 SH 방향·바닥층 반사를 바꾸는가)다. 근거는 Forward+ 수다 — Deferred
+                // 끔 표면은 바닥층 반사가 off-specular 방향이라 off-specular 제거 차이도 섞인다.
                 if (run.clearCoatNormalScene && cube == ClearCoatNormalCubeOutput) {
                     ReferenceSurface off = shaded;
                     off.clearCoatBottomNormalEnabled = false;
@@ -7091,7 +7098,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube,
-                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), true,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), true, true,
                     removals, shadingRun);
                 CheckShadingModelScene(name, shadingRun, allocator, &Check);
                 CheckShadingModelIndirect(name, shadingRun, allocator);
@@ -7111,7 +7118,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube,
                     Span<const SceneInstance>(ClearCoatNormalCubes, ClearCoatNormalCubeCount),
-                    false, removals, normalRun);
+                    false, false, removals, normalRun);
                 CheckClearCoatNormalScene(name, normalRun, &Check);
                 CheckShadingModelIndirect(name, normalRun, allocator);
             }

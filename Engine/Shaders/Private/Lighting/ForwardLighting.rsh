@@ -2,7 +2,9 @@
 // 직접광 공용 함수(Lighting/DirectLighting.rsh — Deferred 조명 pass와 같다)의 입력으로 바꾼다. 광원
 // 데이터·grid는 base pass 파라미터(MeshPassParameters forwardLight — view별 사본)다.
 //
-// 사용 예(base pass PS):
+// 사용 예(base pass PS — 아래 법선은 DBuffer·ApplyShadingModelSurfaceRules 뒤에 pass가 반드시 채운다. 빠뜨리면
+// 켬 ClearCoat의 아래 법선이 기본값 +Z가 된다):
+//   surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
 //   const float3 direct = ForwardDirectLighting(inputs, surface);
 //   sceneColor = float4((surface.emissive + direct) * preExposure, 0.0);
 #pragma once
