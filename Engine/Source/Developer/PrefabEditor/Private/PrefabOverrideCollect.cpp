@@ -1235,6 +1235,7 @@ Result<void> Collector::AddBodyIssue(usize node, PrefabOverrideEntryKind kind,
     issue.kind = kind;
     issue.entry = PrefabOverrideBodyEntry;
     issue.node = archetype_.NodeInfo()[node].node;
+    issue.path = archetype_.NodePaths()[node];
     return issues_.TryPushBack(issue) ? Result<void>::Success()
                                       : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
@@ -1371,9 +1372,11 @@ Result<void> Collector::CollectNode(usize node, AssetDiagnosticCode& code) noexc
     explicitUnits_ = nullptr;
     explicitKeys_ = {};
     if (input_.explicitOverrides != nullptr) {
-        const Guid& guid = archetype_.NodeInfo()[node].node;
-        explicitUnits_ = input_.explicitOverrides->Units(guid);
-        explicitKeys_ = input_.explicitOverrides->Keys(guid);
+        // 주소로 찾는다(같은 prefab 두 사본은 경로가 달라 따로다 — 15.27절 PF6d3).
+        const PrefabNodeRef address(archetype_.Paths()[archetype_.NodePaths()[node]].path.View(),
+                                    archetype_.NodeInfo()[node].node);
+        explicitUnits_ = input_.explicitOverrides->Units(address);
+        explicitKeys_ = input_.explicitOverrides->Keys(address);
     }
 
     const usize explicitCount = explicitUnits_ != nullptr ? explicitUnits_->Count() : 0;
@@ -1936,6 +1939,7 @@ Result<void> Collector::ReportEditScope() noexcept {
         issue.kind = kind;
         issue.entry = static_cast<uint32>(entry);
         issue.node = archetype_.NodeInfo()[address - 1].node;
+        issue.path = archetype_.NodePaths()[address - 1];
         return issues_.TryPushBack(issue) ? Result<void>::Success()
                                           : Result<void>::Failure(ErrorCode::OutOfMemory);
     };

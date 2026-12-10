@@ -455,11 +455,13 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
         return Result<void>::Success();
     }
 
-    const Guid& guid = archetype_.NodeInfo()[index].node;
+    // 명시 항목은 노드 주소로 찾는다(15.27절 PF6d3).
+    const PrefabNodeRef address(archetype_.Paths()[archetype_.NodePaths()[index]].path.View(),
+                                archetype_.NodeInfo()[index].node);
     if (!keyed) {
         // 같은 lease·경로의 정규화(AddOverrideUnits)를 이미 통과했다 — 실패하면 계약 위반이다(값은
         // 이미 되돌렸으므로 실패로 돌려주지 않는다).
-        if (auto removed = explicitOverrides->Remove(guid, lease, path.steps); !removed) {
+        if (auto removed = explicitOverrides->Remove(address, lease, path.steps); !removed) {
             platform::Fatal("Prefab revert: explicit unit removal failed after normalization");
         }
     }
@@ -469,7 +471,7 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
     // RemoveKey는 key byte를 찾기에만 쓰므로 목록 안 byte를 넘겨도 된다).
     if (keyed || (count == 1 && IsPrefabKeyField(*top))) {
         for (;;) {
-            const Span<const PrefabExplicitKey> keys = explicitOverrides->Keys(guid);
+            const Span<const PrefabExplicitKey> keys = explicitOverrides->Keys(address);
             const PrefabExplicitKey* match = nullptr;
             for (const PrefabExplicitKey& entry : keys) {
                 const PathKey candidate{static_cast<ValueKind>(entry.keyKind), entry.key.View()};
@@ -485,7 +487,7 @@ Result<void> Reverter::Run(ObjectHandle node, PropertyPath path,
             }
 
             const PathKey key{static_cast<ValueKind>(match->keyKind), match->key.View()};
-            explicitOverrides->RemoveKey(guid, top->id, key);
+            explicitOverrides->RemoveKey(address, top->id, key);
         }
     }
 

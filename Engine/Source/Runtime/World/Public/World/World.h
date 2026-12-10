@@ -203,7 +203,10 @@ struct SpawnParams {
 // transform의 합성). 앵커를 가진 component의 월드 행렬 = 상대 × matrix × 앵커 × 부모 frame이다.
 // matrix는 행렬 곱이라 비균일 scale 아래 회전의 shear도 그대로 정확하고, components는 같은 사슬의
 // 성분별 합성(UE FTransform::Multiply — shear를 버린다)이라 WorldScale3D·WorldQuaternion 같은 성분
-// 값이 쓴다. MakeComponentAnchorFrame으로 만든다(두 값이 같은 사슬에서 온다). 기본값은 항등이다.
+// 값이 쓴다. 그래서 shear가 있는 frame 아래의 WorldScale3D·WorldQuaternion은 월드 행렬을 분해한
+// 값이 아니다 — 행렬을 쓰는 쪽(렌더)과 성분을 쓰는 쪽(물리·오디오 등)이 shear만큼 다를 수 있고,
+// 이는 부모 사슬의 성분별 합성과 같은 정책이다(UE와 같다). MakeComponentAnchorFrame으로 만든다(두
+// 값이 같은 사슬에서 온다). 기본값은 항등이다.
 struct ComponentAnchorFrame {
     Mat4d matrix;
     Transform components;
@@ -1607,6 +1610,9 @@ private:
     void EraseComponentAnchor(uint32 slot) noexcept;
     // 앵커 대상의 레코드 검사다(레코드 없음 InvalidArgument, 파괴 대기 Destroyed).
     Result<void> CheckComponentAnchorRecord(ObjectHandle component) const noexcept;
+    // 앵커를 둘 수 있는 대상인지다 — 레코드 검사에 SceneComponent·Mobility(이동과 같은 검사)를
+    // 더한다(SceneComponent 아님 InvalidArgument).
+    Result<void> CheckComponentAnchorTarget(ObjectHandle component) noexcept;
 
     // World가 만든 Component의 레코드다(componentRecords_). Component 객체가 World API 밖에서
     // 파괴되면 객체를 읽을 수 없으므로 정리에 필요한 것을 World 쪽에 둔다.

@@ -778,6 +778,24 @@ Result<void> World::CheckComponentAnchorRecord(ObjectHandle component) const noe
     return Result<void>::Success();
 }
 
+Result<void> World::CheckComponentAnchorTarget(ObjectHandle component) noexcept {
+    if (auto recorded = CheckComponentAnchorRecord(component); !recorded) {
+        return recorded;
+    }
+
+    auto movable = With<SceneComponent>(component, [](SceneComponent& scene) noexcept {
+        return scene.CheckMovable("move anchor");
+    });
+    if (!movable) {
+        const ErrorCode error = movable.Error() == ErrorCode::TypeMismatch
+                                    ? ErrorCode::InvalidArgument
+                                    : movable.Error();
+        return Result<void>::Failure(error);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> World::SetComponentAnchor(ObjectHandle component, const Transform& anchor) noexcept {
     return SetComponentAnchors(Span<const ObjectHandle>(&component, 1), anchor);
 }
@@ -788,16 +806,20 @@ Result<void> World::SetComponentAnchor(ObjectHandle component, const Transform& 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // frame 항목을 먼저 마련한다(새 키 삽입은 할당할 수 있다 — 실패하면 아무것도 바꾸지 않는다).
-    // 앵커 설정이 실패하면 frame을 앞 상태로 되돌린다.
-    const ComponentAnchorFrame* existing = componentAnchorFrames_.Find(component.slot);
-    const bool hadFrame = existing != nullptr;
-    const ComponentAnchorFrame previous = hadFrame ? *existing : ComponentAnchorFrame{};
-    if (auto recorded = CheckComponentAnchorRecord(component); !recorded) {
-        return recorded;
+    // 앵커 설정이 실패할 검사를 frame을 건드리기 전에 한다 — 그 뒤 SetComponentAnchors의
+    // 실패는 앵커 표 새 키 삽입의 할당뿐이다. frame은 앵커 통지(Transform 효과)보다 먼저 바뀌어
+    // 있어야 한다(통지가 월드 행렬을 읽는다).
+    if (!anchor.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto target = CheckComponentAnchorTarget(component); !target) {
+        return target;
     }
 
     if (frame.identity) {
+        // frame이 있으면 앵커도 있다(불변식) — 아래 앵커 설정은 덮어쓰기라 실패하지 않으므로
+        // 지운 frame을 되살릴 일이 없다.
         (void)componentAnchorFrames_.Erase(component.slot);
     } else if (auto inserted = componentAnchorFrames_.InsertOrAssign(component.slot, frame);
                !inserted) {
@@ -806,12 +828,8 @@ Result<void> World::SetComponentAnchor(ObjectHandle component, const Transform& 
 
     auto anchored = SetComponentAnchors(Span<const ObjectHandle>(&component, 1), anchor);
     if (!anchored) {
-        if (hadFrame) {
-            // 덮어쓰기라 할당하지 않는다.
-            (void)componentAnchorFrames_.InsertOrAssign(component.slot, previous);
-        } else {
-            (void)componentAnchorFrames_.Erase(component.slot);
-        }
+        // 새 앵커 키 삽입 실패다 — 앵커가 없었으니 frame도 없었다(불변식). 넣은 frame만 지운다.
+        (void)componentAnchorFrames_.Erase(component.slot);
     }
 
     return anchored;
@@ -860,18 +878,8 @@ Result<void> World::SetComponentAnchors(Span<const ObjectHandle> components,
     // 1) 모두 검사한다(레코드·파괴 대기·SceneComponent·Mobility) — 실패하면 아무것도 바꾸지
     // 않고 통지도 없다. 앵커는 월드 Transform을 바꾸므로 이동과 같은 Mobility 검사다.
     for (const ObjectHandle component : components) {
-        if (auto recorded = CheckComponentAnchorRecord(component); !recorded) {
-            return recorded;
-        }
-
-        auto movable = With<SceneComponent>(component, [](SceneComponent& scene) noexcept {
-            return scene.CheckMovable("move anchor");
-        });
-        if (!movable) {
-            const ErrorCode error = movable.Error() == ErrorCode::TypeMismatch
-                                        ? ErrorCode::InvalidArgument
-                                        : movable.Error();
-            return Result<void>::Failure(error);
+        if (auto target = CheckComponentAnchorTarget(component); !target) {
+            return target;
         }
     }
 

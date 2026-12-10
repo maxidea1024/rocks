@@ -125,6 +125,13 @@ public:
         return failure_;
     }
 
+    // 진단 경로 번호 표다(spawn은 원형 NodePaths() — 실효 노드가 그 길이 미만이면 그 번호, 추가
+    // 노드·MissingNode는 0, Docs/Design/Prefab 15.27절 PF6d3). 펼치기는 두지 않는다(0 — 층 경로는
+    // PrefabArchetypeLayer.path). 적용 전에 둔다.
+    void SetNodePaths(Span<const uint32> nodePaths) noexcept {
+        nodePaths_ = nodePaths;
+    }
+
     // 자기 목록에 모은 진단을 종류·코드마다 Warning 한 줄로 남긴다(수신자가 있으면 아무것도 하지
     // 않는다).
     void LogLocalIssues(AssetId asset) const noexcept;
@@ -249,6 +256,8 @@ private:
     // set.added 순서의 선언 subobject 자리(created_ 안)와 진단마다 실효 노드 번호다.
     Array<CreatedRange> addedSubobjects_;
     Array<uint32> issueNodes_;
+    // 진단 경로 번호 표다(SetNodePaths — 비면 늘 0).
+    Span<const uint32> nodePaths_;
     // 이름 겹침 접미의 다음 후보다(키 = 부모 주소·Name — ChooseName이 같은 이름 k개를 선형으로
     // 정한다).
     HashMap<Guid, uint32> suffixes_;

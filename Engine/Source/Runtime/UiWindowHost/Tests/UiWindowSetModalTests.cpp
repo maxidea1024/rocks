@@ -187,6 +187,46 @@ public:
     int keys = 0;
 };
 
+// 소멸자에서 창 목록을 모으는 창 내용이다(33.18절 3 — 창 소멸 중 목록에 그 창이 드는지 본다).
+class WindowListProbe final : public Element {
+    ROCKS_UI_ELEMENT(WindowListProbe, Element)
+
+public:
+    struct Seen {
+        bool destroyed = false;
+        bool listed = false;
+        usize count = 0;
+    };
+
+    WindowListProbe(Allocator& allocator, UiWindowSet& windows, Seen& seen) noexcept
+        : Element(allocator), allocator_(allocator), windows_(windows), seen_(seen) {
+    }
+
+    ~WindowListProbe() noexcept override {
+        seen_.destroyed = true;
+        Array<UiWindow*> list(allocator_);
+        if (!windows_.CollectWindows(list)) {
+            return;
+        }
+
+        seen_.count = list.Size();
+        for (const UiWindow* window : list) {
+            seen_.listed = seen_.listed || window == watched;
+        }
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return ModalContentSize;
+    }
+
+    const UiWindow* watched = nullptr;
+
+private:
+    Allocator& allocator_;
+    UiWindowSet& windows_;
+    Seen& seen_;
+};
+
 // 누름을 세는 단추 하나(와 키 요소)를 담은 창 내용이다.
 struct ModalContent {
     SharedPtr<Overlay> root;
@@ -755,6 +795,33 @@ TEST(UiWindowHost_CollectWindowsListsPrimaryFirst) {
     REQUIRE(bench.windows.CollectWindows(list));
     REQUIRE(list.Size() == 1);
     CHECK(list[0] == bench.primary);
+}
+
+// 창 빼기는 창을 slot에서 꺼낸 뒤 부순다(33.18절 3): 모달 창 내용의 소멸자가 모은 창 목록에는
+// 소멸 중인 모달이 없고 주 창만 있다.
+TEST(UiWindowHost_DestroyedWindowIsNotListed) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    WindowListProbe::Seen seen;
+    ModalWindowId id{};
+    {
+        // 내용은 창만 쥔다(이 scope를 나가면 시험 쪽 참조가 없다).
+        auto probe = SharedPtr<WindowListProbe>::TryMake(bench.allocator, bench.allocator,
+                                                         bench.windows, seen);
+        REQUIRE(probe);
+        auto opened = bench.windows.AddModalWindow({.title = Invariant("Probe")}, probe.Value(),
+                                                   *bench.primary);
+        REQUIRE(opened);
+        probe.Value()->watched = bench.windows.FindModalWindow(opened.Value());
+        REQUIRE(probe.Value()->watched);
+        id = opened.Value();
+    }
+
+    REQUIRE(bench.windows.CloseModalWindow(id));
+    REQUIRE(bench.Step());
+    CHECK(seen.destroyed);
+    CHECK(!seen.listed);
+    CHECK(seen.count == 1);
 }
 
 // 막는 작업의 모달 프레임(33.17절): 모달이 없으면 아무 일도 없고 주 창 입력은 다음 Step에 간다.

@@ -445,6 +445,7 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 - **옮기기**(`SetPrefabInstanceTransform`): 지금 그대로 단일 앵커 `SetComponentAnchors`다(frame은 World가 지닌다).
 - 시험: `PrefabNesting_AnchorsComposeNestedTransform`(이동·회전·균일 scale을 가진 중첩 둘 — 추적 spawn의 root 월드 행렬 = 상대 × frame × 인스턴스, 옮기기 뒤도 같은 식, 비균일 scale 인스턴스 아래 회전 중첩 root도 추적 spawn 성공·행렬 일치, 추적 않는 spawn은 relative에 구움, 구움이 shear면 `Unsupported`·`PrefabTransformShear`), World `World_AdoptActorsRootFrames`(앵커 frame·구움·길이 위반·구움 shear), World `World_ComponentAnchorFrame`(frame 유지·지우기·AttachTo가 지움·NotFound). override로 뗀 중첩 Actor의 월드 행렬은 PF6d3 왕복 시험으로 옮긴다(개정 23 — 뗀 override는 수집이 만들어야 자연스럽다).
 - **PF6d2 구현 반영**(개정 23): 공개 API는 `World/World.h`의 `ComponentAnchorFrame`·`MakeComponentAnchorFrame(Span<const Transform>)`(항등 단계는 건너뛰고, 유효하지 않은 단계는 `InvalidArgument`), `SetComponentAnchor(component, anchor, const ComponentAnchorFrame&)`(frame을 먼저 넣고 `SetComponentAnchors` 실패면 되돌림), `GetComponentAnchorFrame`, `ActorAdoptOptions::rootFrames`다. 앵커 지우기는 모두 한 내부 함수(`EraseComponentAnchor` — 앵커와 frame을 함께)를 거친다(Clear·AttachTo·Detach·GC·레벨 편입 되돌리기·편입 실패 되돌리기). 위 "`PrefabPathsHoldTransforms` 가드를 지운다"는 추적 spawn·추적 않는 spawn 몫이고, 편집 열기(`placed`)에 경로 transform이 있으면 `Unsupported`(로그에 PF6e)로 남는다. `PrefabResolve_NestedTransformsAndSpawnGuard`는 경로 transform 원형 spawn이 성공함을 본다. 실제 World 시험 이름은 `ComponentAnchor_FrameMatrixAndLifetime`이다(`World_ComponentAnchorFrame` 대신).
+- **PF6d2 리뷰 반영**(개정 24): frame 판 `SetComponentAnchor`는 앵커 설정이 실패할 검사(무효 앵커·레코드·SceneComponent·Mobility — `CheckComponentAnchorTarget`, `SetComponentAnchors` 1단계와 공유)를 frame을 건드리기 전에 한다. 그래서 항등 frame으로 바꿀 때 먼저 지운 frame을 되살릴 일이 없다(frame이 있으면 앵커도 있어 앵커 설정은 덮어쓰기다). frame은 앵커 통지 전에 바뀌어 있어야 한다(통지가 월드 행렬을 읽는다). `ComponentAnchorFrame` 주석에 shear frame 아래 성분 값(`WorldScale3D`·`WorldQuaternion`)이 월드 행렬 분해가 아니라는 정책(부모 사슬과 같다)을 적었다. 시험 `ComponentAnchor_FrameRollbackAndSlotReuse`(무효 앵커 실패 뒤 있던 frame 그대로, 게임 World Static 거부 뒤 NotFound, 파괴·전체 수집 뒤 같은 slot을 다시 쓴 component에 frame 없음)와 `SpawnPrefabBatch_RootFramesPerInstanceAndRoot`(같은 프리팹 두 번 중첩 — 회전·비균일 scale 경로와 항등 경로 — 을 인스턴스 둘로 한 묶음 추적 spawn, root마다 월드 행렬 = 상대 × 자기 경로 frame × 인스턴스)를 더했다.
 
 **PF6d3 — 수집 경로·배치**:
 
@@ -454,8 +455,39 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 - 시험: `PrefabNesting_InstanceOverrideOnNestedNodeRoundTrips`(**항등이 아닌** 중첩 transform 아래에서 중첩 노드 값을 고쳐 수집 → 경로 있는 주소 → 그 집합으로 spawn한 인스턴스가 같은 값, 중첩 root relativeTransform override 왕복이 안쪽 공간 값으로 남음, 수집한 부착 떼기 override로 spawn한 중첩 Actor의 월드 행렬 = 상대 × 자기 경로 frame × 인스턴스 — 개정 23에 PF6d2에서 옮김), `PrefabNesting_ExplicitOverrideOnOneCopy`(같은 잎 두 번 — 명시 단위가 한 사본에만), `PrefabSubsystem_NestedPrefabPlacementInTwoLevelInstances`(PF5e3과 같은 꼴 — 중첩 prefab 배치를 두 Level 인스턴스에서 펼쳐 Entity가 겹치지 않음).
 - `PrefabSpawn_NestedInstanceOverrideRejected`는 PF6a에 이미 있다(15.12절).
 
+**PF6d3 상세**(개정 25):
+
+- **root 판정은 이미 맞다**: `FindTopRoots`는 원형의 살아 있는 Actor 노드를 모두 돈다(펼친 원형의 중첩 Actor 포함). 그래서 중첩 root(원형 attachParent null)도 최상위 root이고, 앵커가 있으면 `relativeTransform`(안쪽 공간 값 — 월드 = 상대 × frame × 앵커)을 비교한다. 바꾸지 않고 시험으로 지킨다. 원형에서 붙어 있던 중첩 root를 뗀 경우도 지금 규칙과 같다. 앵커가 없으면 진단하고, 편집기가 뗄 때 인스턴스 앵커와 **그 노드 경로 frame**(`SetComponentAnchor(root, anchor, frame)`)을 두면 부착과 relative를 기록한다. 다시 spawn하면 그 Actor가 최상위 root가 되어 자기 노드 경로 frame을 받으므로 월드 행렬이 같다.
+- **명시 override 열쇠**: `PrefabNodeRef{Span<const Guid> instancePath; Guid node;}`(PrefabExplicitOverrides.h)를 받는다.
+  - 만드는 법: `PrefabNodeAddress`에서는 암시 변환이다. `explicit PrefabNodeRef(const Guid&)`는 빈 경로(본문·추가 노드)이고, `(Span<const Guid>, const Guid&)`도 있다. 호출 동안만 배열을 본다.
+  - 함께 바꾸는 함수: `Add/Remove/AddKey/AddKeys/RemoveKey/Forget/Units/Keys`와 `RecordPrefabKeyChanges`의 node 인자.
+  - 내부 열쇠는 주소 Entity `DerivePrefabAddressEntity(instancePath, node)`다(빈 경로면 NodeGuid라 지금 열쇠와 같다). 명시 항목은 열거하지 않고 찾기만 하므로, 주소를 되살릴 필요가 없다. 추가 노드 NodeGuid와 중첩 주소 Entity가 겹치는 것은 spawn Entity 도메인과 같은 해시 가정이다.
+  - 검사: node 0, 경로 길이 `MaxPrefabNestingDepth` 초과, 경로 원소 0은 바꾸는 연산(`Add/AddKey/AddKeys`)에서 `InvalidArgument`다. 찾기·지우기(`Remove/RemoveKey/Forget/Units/Keys`)에서는 없는 항목과 같다(`Remove`는 정규화 오류만 돌려준다).
+  - 수집 `CollectNode(k)`와 되돌리기 6단계는 `PrefabNodeRef(Paths()[NodePaths()[k]].path, NodeInfo()[k].node)`로 찾는다.
+- **진단 경로 번호**: `PrefabOverrideIssue`에 `uint32 path = 0`을 더한다. 진단 노드 주소를 품은 원형 경로 번호(`PrefabArchetype::Paths()` 번호 — 0은 빈 경로·추가 노드)다.
+  - 수집 진단: 원형 노드면 `NodePaths()[k]`, 추가 노드는 0이다.
+  - spawn 적용 진단: `OverrideApply`가 받은 `nodePaths`(spawn은 `archetype.NodePaths()`)로 실효 노드 번호에서 정한다. `MissingNode`와 추가 노드는 0이다.
+  - 펼치기 해석 진단은 0이고 `PrefabArchetypeLayer.path`가 그 자리를 맡는다.
+  - `LogPrefabOverrideIssues`는 바꾸지 않는다.
+  - (위 "`PrefabCollectIssue::instancePath`"를 이것으로 바꾼다. 배열 대신 번호라 POD가 그대로이고, 펼친 원형의 경로 표가 주소를 준다.)
+- 시험(PrefabEditor):
+  - `PrefabNesting_InstanceOverrideOnNestedNodeRoundTrips`: 위 내용에 더해, 중첩 노드 진단의 `path`가 그 경로 번호인지 본다.
+  - `PrefabNesting_ExplicitOverrideOnOneCopy`: 같은 잎을 두 번 중첩한다. 한 사본 주소의 명시 단위는 원형과 같은 값이어도 그 사본만 기록되고, 다른 사본은 항목이 없다. 되돌리면 그 사본의 명시 단위만 지운다.
+  - `PrefabNesting_DetachedNestedRootKeepsWorldMatrix`: 원형에서 붙어 있던 중첩 root를 앵커와 경로 frame을 두고 떼어 수집하면 attachParent와 relative가 기록된다. 그 집합으로 spawn한 Actor의 월드 행렬 = 상대 × 자기 경로 frame × 인스턴스다. 앵커 없이 떼면 진단이고 `path`가 그 경로 번호다.
+  - `PrefabExplicitOverrides_AddressValidation`: 경로 길이 초과·원소 0은 `InvalidArgument`, 빈 경로 판은 NodeGuid 열쇠와 같다.
+  - `PrefabSubsystem_NestedPrefabPlacementInTwoLevelInstances`는 PF8(프리팹 쿠킹)로 옮긴다.
+    - 까닭: 지금 subsystem 시험은 쿠킹 prefab 패키지를 손으로 쓴다(PF8 전까지 prefab 쿠킹은 Unsupported). 중첩 prefab은 편집기 저장과 손으로 쓴 쿠킹 패키지가 둘 더 필요해 PF8 쿠킹과 겹친다.
+    - 지금 이미 지키는 것: 같은 prefab 두 사본의 Entity 파생(`PrefabNesting_SamePrefabTwiceHasDistinctAddresses`), 게임 공급 중첩 펼치기(`PrefabResolve_GameSourceExpandsNested`), 레벨 복제의 구성 걷기(`PrefabPlacementRemap_*`).
+- **PF6d3 구현 반영**:
+  - 진단 경로 번호(`PrefabOverrideIssue::path`)는 수집이 `AddBodyIssue`·EditScope 진단에서 `NodePaths()[k]`로 채운다.
+  - spawn은 `OverrideApply::SetNodePaths(archetype.NodePaths())`로 채운다(`PushIssue`가 실효 노드 번호에서 정한다).
+  - `PrefabNesting_ExplicitOverrideOnOneCopy`는 없는 필드 항목의 spawn 진단 `path`도 본다.
+  - 테스트 호출의 노드 인자는 `PrefabNodeRef(guid)`로 감쌌다(빈 경로 — 뜻은 같다).
+
 ### 15.28 개정 기록
 
+- 개정 25(2026-12-11): PF6d3 상세·구현(15.27절 — root 판정 확인, `PrefabNodeRef` 명시 열쇠·주소 Entity 내부 열쇠, `PrefabOverrideIssue::path` 경로 번호(수집·spawn), 시험 넷, subsystem 중첩 배치 시험은 PF8로).
+- 개정 24(2026-12-11): PF6d2 리뷰 반영(15.27절 — frame 판 앵커 설정의 검사 먼저, shear 아래 성분 값 정책 주석, 시험 둘).
 - 개정 23(2026-12-10): PF6d2 구현 반영(15.27절 — `ComponentAnchorFrame` 값(행렬과 성분별 합성), 앵커 지우기 한 곳, 편집 열기 경로 transform 거부 유지, 실제 시험 이름, 뗀 중첩 Actor 시험을 PF6d3으로).
 - 개정 22(2026-12-10): PF6d1 리뷰 반영(15.27절 — 복제 걷기 일 수 상한·Warning 한 번, 가지 조회 오류 건너뜀, 시험 둘, 남은 범위).
 

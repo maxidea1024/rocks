@@ -508,7 +508,9 @@ uint32 OverrideApply::EffectiveOf(uint32 address) const noexcept {
 }
 
 Result<void> OverrideApply::PushIssue(const PrefabOverrideIssue& issue, uint32 node) noexcept {
-    if (!sink_->TryPushBack(issue) || !issueNodes_.TryPushBack(node)) {
+    PrefabOverrideIssue placed = issue;
+    placed.path = node < nodePaths_.Size() ? nodePaths_[node] : 0;
+    if (!sink_->TryPushBack(placed) || !issueNodes_.TryPushBack(node)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 

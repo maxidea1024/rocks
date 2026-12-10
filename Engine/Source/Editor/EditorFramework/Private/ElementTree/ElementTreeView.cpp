@@ -38,6 +38,10 @@ constexpr float ElementTreeRefreshGap = 4.0f;
 constexpr TextLiteral RefreshText = Loc("ElementTree.Refresh", "Refresh");
 constexpr TextLiteral RefreshToolTipText =
     Loc("ElementTree.Refresh.ToolTip", "Captures the element tree of the chosen window again");
+constexpr TextLiteral PickText = Loc("ElementTree.Pick", "Pick");
+constexpr TextLiteral PickingText = Loc("ElementTree.Picking", "Picking (Esc to stop)");
+constexpr TextLiteral PickToolTipText =
+    Loc("ElementTree.Pick.ToolTip", "Picks the element under the next press in a shell window");
 constexpr TextLiteral ElementColumnText = Loc("ElementTree.Column.Element", "Element");
 constexpr TextLiteral VisibilityColumnText = Loc("ElementTree.Column.Visibility", "Visibility");
 constexpr TextLiteral DesiredSizeColumnText = Loc("ElementTree.Column.DesiredSize", "Desired Size");
@@ -58,15 +62,36 @@ ui::StackSlot ElementTreePaddedSlot() noexcept {
             .crossAfter = ElementTreeBarPadding.z};
 }
 
+// HitTest가 준 요소의 소유 참조다(루트면 앱 루트, 아니면 부모가 쥔 자식 참조 — 없으면 빈 참조).
+SharedPtr<ui::Element> ElementRef(ui::UiWindow& window, ui::Element* element) noexcept {
+    if (element == nullptr) {
+        return {};
+    }
+
+    const SharedPtr<ui::Element>& root = window.App().GetRoot();
+    if (root.Get() == element) {
+        return root;
+    }
+
+    ui::Element* parent = element->Parent();
+    return parent != nullptr ? parent->FindChild(element) : SharedPtr<ui::Element>{};
+}
+
 } // namespace
 
 ElementTreeView::ElementTreeView(Allocator& allocator, ui::UiWindowSet& windows,
                                  SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), windows_(windows), shaper_(Move(shaper)),
-      windowList_(allocator), windowTitles_(allocator), windowOptions_(allocator) {
+      windowList_(allocator), windowTitles_(allocator), windowOptions_(allocator),
+      picker_(allocator, windows), live_(allocator) {
 }
 
-ElementTreeView::~ElementTreeView() noexcept = default;
+ElementTreeView::~ElementTreeView() noexcept {
+    // 멈춤 콜백(강조 다시 걸기)을 부르지 않게 먼저 뗀다.
+    picker_.SetCallbacks({});
+    picker_.Stop();
+    Highlight(nullptr, {});
+}
 
 Result<void> ElementTreeView::Initialize() noexcept {
     if (initialized_) {
@@ -114,6 +139,19 @@ Result<void> ElementTreeView::Initialize() noexcept {
         return built;
     }
 
+    ElementTreeView* self = this;
+    picker_.SetCallbacks({.onHover = ElementTreePicker::ElementHandler::CreateLambda(
+                              [self](ui::UiWindow& window, ui::Element* element) noexcept {
+                                  self->OnPickHover(window, element);
+                              }),
+                          .onPick = ElementTreePicker::ElementHandler::CreateLambda(
+                              [self](ui::UiWindow& window, ui::Element* element) noexcept {
+                                  self->OnPicked(window, element);
+                              }),
+                          .onStop = Delegate<void()>::CreateLambda([self]() noexcept {
+                              self->SyncPickLabel();
+                              self->HighlightSelected();
+                          })});
     initialized_ = true;
     Refresh();
     return Result<void>::Success();
@@ -123,8 +161,10 @@ Result<void> ElementTreeView::BuildTopBar() noexcept {
     auto combo = SharedPtr<ui::TextComboBox>::TryMake(allocator_, allocator_, shaper_);
     auto label = ui::MakePlainLabel(allocator_, shaper_, RefreshText, ui::NormalFontSize);
     auto refresh = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
+    auto pickLabel = ui::MakePlainLabel(allocator_, shaper_, PickText, ui::NormalFontSize);
+    auto pick = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
     auto bar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
-    if (!combo || !label || !refresh || !bar) {
+    if (!combo || !label || !refresh || !pickLabel || !pick || !bar) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -163,6 +203,29 @@ Result<void> ElementTreeView::BuildTopBar() noexcept {
         built = bar.Value()->TryAddSlot(refresh.Value(), refreshSlot);
     }
 
+    // Pick은 고르기를 켜고 끈다(고르기 중 누름은 고름이 되므로 실제로는 Esc로 멈춘다 — 28.5절 8).
+    if (built) {
+        built = pick.Value()->Construct(
+            ui::Button::Args{.content = pickLabel.Value(),
+                             .onClicked = Delegate<void()>::CreateLambda([self]() noexcept {
+                                 if (self->IsPicking()) {
+                                     self->StopPicking();
+                                 } else {
+                                     self->StartPicking();
+                                 }
+                             })});
+    }
+
+    if (built) {
+        built = ui::SetTextToolTip(*pick.Value(), allocator_, shaper_, PickToolTipText);
+    }
+
+    if (built) {
+        ui::StackSlot pickSlot = ui::Auto;
+        pickSlot.before = ElementTreeRefreshGap;
+        built = bar.Value()->TryAddSlot(pick.Value(), pickSlot);
+    }
+
     if (built) {
         built = stack_->TryAddSlot(bar.Value(), ElementTreePaddedSlot());
     }
@@ -173,6 +236,9 @@ Result<void> ElementTreeView::BuildTopBar() noexcept {
 
     combo_ = combo.Value();
     refresh_ = refresh.Value();
+    pick_ = pick.Value();
+    pickLabel_ = pickLabel.Value();
+    pickLabelText_ = Text(PickText);
     return Result<void>::Success();
 }
 
@@ -393,6 +459,155 @@ void ElementTreeView::UpdateDetails() noexcept {
                                         ui::NormalFontSize);
         !bound) {
         Log::Warning(LogEditorFramework, "The Element Tree details could not be shown ({Error})",
+                     ErrorCodeName(bound.Error()));
+    }
+
+    HighlightSelected();
+}
+
+void ElementTreeView::StartPicking() noexcept {
+    if (auto started = picker_.Start(); !started) {
+        Log::Warning(LogEditorFramework, "The Element Tree could not start picking ({Error})",
+                     ErrorCodeName(started.Error()));
+    }
+
+    SyncPickLabel();
+}
+
+void ElementTreeView::StopPicking() noexcept {
+    // 고르기 중이었으면 멈춤 콜백이 글·강조를 맞춘다.
+    picker_.Stop();
+    SyncPickLabel();
+}
+
+void ElementTreeView::OnPickHover(ui::UiWindow& window, ui::Element* element) noexcept {
+    Highlight(&window, WeakPtr<ui::Element>(ElementRef(window, element)));
+}
+
+void ElementTreeView::OnPicked(ui::UiWindow& window, ui::Element* element) noexcept {
+    // 고르기는 끝났다(고름 Up을 기다리는 중 — IsPicking 거짓).
+    SyncPickLabel();
+    captured_ = &window;
+    // 그 창을 뜨고(조상 행이 접힌 채) 고른 행을 찾는다. 앞 고름은 행 번호 키라 뜻이 없다.
+    Refresh();
+    tree_->ClearSelection();
+    usize found = ElementTreeNoEntry;
+    for (usize index = 0; element != nullptr && index < source_->EntryCount(); ++index) {
+        if (source_->Entry(index).element.Lock().Get() == element) {
+            found = index;
+            break;
+        }
+    }
+
+    if (found == ElementTreeNoEntry) {
+        if (element != nullptr) {
+            Log::Warning(LogEditorFramework,
+                         "The picked element is not listed in the Element Tree (more than {Max} "
+                         "elements)",
+                         ElementTreeMaxRows);
+        }
+
+        HighlightSelected();
+        return;
+    }
+
+    for (uint32 parent = source_->Entry(found).parent; parent != ElementTreeNoParent;
+         parent = source_->Entry(parent).parent) {
+        if (auto expanded = tree_->SetExpanded(ElementTreeSource::KeyOf(parent), true); !expanded) {
+            Log::Warning(LogEditorFramework,
+                         "The Element Tree could not expand the picked row's parent ({Error})",
+                         ErrorCodeName(expanded.Error()));
+        }
+    }
+
+    // 고름 콜백이 세부 글과 강조를 맞춘다.
+    const uint64 key = ElementTreeSource::KeyOf(found);
+    Result<void> revealed = tree_->SetItemSelection(key, true);
+    if (revealed) {
+        auto index = tree_->FindIndex(key);
+        revealed = index ? tree_->ScrollIndexIntoView(index.Value())
+                         : Result<void>::Failure(index.Error());
+    }
+
+    if (!revealed) {
+        Log::Warning(LogEditorFramework,
+                     "The Element Tree could not reveal the picked row ({Error})",
+                     ErrorCodeName(revealed.Error()));
+    }
+}
+
+void ElementTreeView::HighlightSelected() noexcept {
+    // 고르기 중에는 포인터 아래 요소가 강조다.
+    if (picker_.IsPicking() || !tree_) {
+        return;
+    }
+
+    const Span<const uint64> keys = tree_->SelectedKeys();
+    const usize index = keys.Size() == 1 ? source_->IndexOf(keys[0]) : ElementTreeNoEntry;
+    const WeakPtr<ui::Element> target =
+        index == ElementTreeNoEntry ? WeakPtr<ui::Element>{} : source_->Entry(index).element;
+    // 고른 행이 없으면 지우기만 한다(창 목록을 모으지 않는다).
+    if (!target.Lock()) {
+        Highlight(nullptr, {});
+        return;
+    }
+
+    Highlight(FindLiveWindow(captured_), target);
+}
+
+void ElementTreeView::Highlight(ui::UiWindow* window, const WeakPtr<ui::Element>& target) noexcept {
+    if (highlighted_ != nullptr && highlighted_ != window) {
+        if (ui::UiWindow* previous = FindLiveWindow(highlighted_)) {
+            previous->App().ClearDebugHighlight();
+        }
+    }
+
+    highlighted_ = nullptr;
+    if (window == nullptr) {
+        return;
+    }
+
+    if (auto set = window->App().SetDebugHighlight(target); !set) {
+        Log::Warning(LogEditorFramework,
+                     "The Element Tree could not highlight an element ({Error})",
+                     ErrorCodeName(set.Error()));
+    }
+
+    // 강조가 실제로 걸린 창만 기억한다(지운 창은 다시 건드릴 일이 없다).
+    if (window->App().DebugHighlightTarget()) {
+        highlighted_ = window;
+    }
+}
+
+ui::UiWindow* ElementTreeView::FindLiveWindow(const ui::UiWindow* window) noexcept {
+    if (window == nullptr) {
+        return nullptr;
+    }
+
+    if (auto collected = windows_.CollectWindows(live_); !collected) {
+        Log::Warning(LogEditorFramework, "The Element Tree could not list the windows ({Error})",
+                     ErrorCodeName(collected.Error()));
+        return nullptr;
+    }
+
+    for (ui::UiWindow* candidate : live_) {
+        if (candidate == window) {
+            return candidate;
+        }
+    }
+
+    return nullptr;
+}
+
+void ElementTreeView::SyncPickLabel() noexcept {
+    pickLabelText_ = picker_.IsPicking() ? Text(PickingText) : Text(PickText);
+    if (!pickLabel_) {
+        return;
+    }
+
+    if (auto bound = ui::BindPlainLabel(*pickLabel_, shaper_, pickLabelText_, ui::NormalFontSize);
+        !bound) {
+        Log::Warning(LogEditorFramework, "The Element Tree pick label could not be shown ({Error})",
                      ErrorCodeName(bound.Error()));
     }
 }

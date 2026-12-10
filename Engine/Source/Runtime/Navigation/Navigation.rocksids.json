@@ -3,6 +3,27 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::NavAgentConfig::agent",
+      "id": "4106e8fda14f492389af3fed957ad3ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentConfig::generation",
+      "id": "468d77c462414bc6ab12bbc40cb586ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentConfig::name",
+      "id": "d59bd80c185044d58aff39c06c4d3f76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavAgentSettings::defaultQueryExtent",
       "id": "9e7be5795b4841eab9d614bcda007d15",
       "aliases": [],
@@ -107,9 +128,30 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::NavigationSettings::skipAgentHeightCheckWhenPickingNavData",
+      "id": "154b932b29e44648b3ede6d51506710c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettings::supportedAgents",
+      "id": "b397a3739e2c470bb0154702fc6f8887",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::NavMeshBoundsVolume::boundsComponent",
       "id": "bca82295417144a99b901cf28f6e2a53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavAgentConfig",
+      "id": "ccb1afef59344038b66093eb4b1f67fd",
       "aliases": [],
       "retired": false
     },
@@ -138,6 +180,13 @@
       "kind": "type",
       "name": "rocks::NavRegionPartitioning",
       "id": "3ef859600b4148bb972e39a5f390a65d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavigationSettings",
+      "id": "6aebe9606e2549839243bec15b9ef942",
       "aliases": [],
       "retired": false
     }
