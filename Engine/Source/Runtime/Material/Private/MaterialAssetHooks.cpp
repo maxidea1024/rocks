@@ -109,6 +109,7 @@ Result<void> AddGraphReferences(const AssetTypeHookContext& context,
     for (const MaterialGraphReference& reference : references) {
         if (reference.role == material::MaterialAssetReferenceRole::Texture ||
             reference.role == material::MaterialAssetReferenceRole::Collection ||
+            reference.role == material::MaterialAssetReferenceRole::SubsurfaceProfile ||
             reference.asset == context.asset) {
             continue;
         }

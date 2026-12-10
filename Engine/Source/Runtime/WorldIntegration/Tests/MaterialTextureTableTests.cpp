@@ -85,13 +85,11 @@ bool Build(ObjectRegistry& source, ObjectHandle material,
         return false;
     }
 
-    Array<ObjectHandle> base(allocator);
-    Array<ObjectHandle> collections(allocator);
-    return ResolveMaterialReferenceTables(source, access, resolved.Value().artifactOwner, base,
-                                          collections)
+    MaterialReferenceTables owner(allocator);
+    return ResolveMaterialReferenceTables(source, access, resolved.Value().artifactOwner, owner)
                .IsOk() &&
-           BuildMaterialTextureTable(source, access, base.View(), textures.View(), parameters,
-                                     table)
+           BuildMaterialTextureTable(source, access, owner.textures.View(), textures.View(),
+                                     parameters, table)
                .IsOk();
 }
 

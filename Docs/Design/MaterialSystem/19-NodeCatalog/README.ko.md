@@ -167,7 +167,6 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-VirtualTexture` | 가상 텍스처 page table 바인딩(RVT·메시 페인트·머티리얼 캐시 공용) | `RuntimeVirtualTextureSample`·`…SampleParameter`, `MeshPaintTextureObject`, `MaterialCacheOutput`, 속성 `relaxVirtualTextureRestrictions` | 가상 텍스처 단계(TextureStreaming 후속) |
 | `MPQ-ExternalTexture` | 외부(영상) 텍스처 자원 종류 | 핀 타입 `TextureExternal`(UE `MCT_TextureExternal`) | 미디어 단계 |
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
-| `MPQ-SubsurfaceProfile` | subsurface profile 에셋(UE `RE/Classes/Engine/SubsurfaceProfile.h:177`) | `SurfaceSlab`·`SurfaceEye`·`SurfaceFromShadingModel`·`SurfaceFromAttributes` 속성 | Renderer SSS 단계(RS9) |
 | `MPQ-SpecularProfile` | specular profile 에셋(`SpecularProfile.h:73`) | `SurfaceSlab` 속성 | Renderer 단계 |
 | `MPQ-ToonShading` | Toon shading model(Renderer 14.2절 목록에 없음)과 toon profile 에셋(`ToonProfile.h:159`) | `SurfaceToon` | Renderer(16절 MRD14) |
 | `MPQ-NeuralProfile` | neural profile 에셋(`NeuralProfile.h:140`) | 머티리얼 속성 `neuralProfile`(19.9절) | 추론 백엔드 |

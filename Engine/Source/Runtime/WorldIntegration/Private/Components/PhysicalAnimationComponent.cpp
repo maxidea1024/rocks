@@ -12,11 +12,12 @@
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 // physical animation 컴포넌트다(Docs/Design/EngineRuntime 36.11절 — UE
 // UPhysicalAnimationComponent, Engine/Private/PhysicsEngine/PhysicalAnimationComponent.cpp).
-// CM14c1은 drive 목록·Apply·대기·drive 값·연결·물리 상태 통지다. instance 생성·목표는 CM14c2다.
+// drive 목록·Apply·대기·drive 값·연결·물리 상태 통지(CM14c1), instance 생성·목표·순간이동(CM14c2).
 namespace rocks {
 
 namespace {
@@ -54,10 +55,17 @@ const PhysicalAnimationData* FindProfile(const PhysicsAssetBodyShared& body,
     return nullptr;
 }
 
+// 메시 컴포넌트 월드 transform이다(UE GetComponentTransform — 회전·위치·scale 따로).
+Transform3d MeshWorld(const SkeletalMeshComponent& mesh) noexcept {
+    return Transform(mesh.WorldQuaternion(), mesh.WorldLocation(), mesh.WorldScale3D())
+        .ToTransform3d();
+}
+
 } // namespace
 
 PhysicalAnimationComponent::PhysicalAnimationComponent(Allocator& allocator) noexcept
-    : Component(allocator), drives_(allocator), instances_(allocator), pendingApplies_(allocator) {
+    : Component(allocator), drives_(allocator), instances_(allocator), pendingApplies_(allocator),
+      localPose_(allocator) {
     // UE 생성자(PA:44–54): Tick 켬, PrePhysics, 멈춤 중에도.
     PrimaryTick().tick = true;
     PrimaryTick().phase = TickPhase::PrePhysics;
@@ -90,6 +98,7 @@ Result<void> PhysicalAnimationComponent::SetSkeletalMeshComponent(ObjectHandle m
     instances_.Clear();
     pendingApplies_.Clear();
     needsUpdate_ = false;
+    teleportPending_ = false;
     skeletalMeshComponent_ = WeakObjectRef<SkeletalMeshComponent>(mesh);
     if (awoken_ && IsRegistered()) {
         Connect();
@@ -283,9 +292,21 @@ void PhysicalAnimationComponent::ReplayPendingApplies(SkeletalMeshComponent& mes
 
 // --- 갱신 ---
 
-void PhysicalAnimationComponent::UpdateInstances() noexcept {
-    // UE UpdatePhysicsEngineImp(PA:397–479): instance 배열을 drive 수로 늘리고(줄이지 않는다 —
-    // ERD118) constraint가 있는 항목에 drive 값을 다시 넣는다. 만들기는 CM14c2다.
+void PhysicalAnimationComponent::UpdateInstances(SkeletalMeshComponent& mesh) noexcept {
+    // UE UpdatePhysicsEngineImp(PA:397–479): 메시·physics asset 사본·메시 사본이 있을 때만이다.
+    PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    if (scene == nullptr || mesh.GetPhysicsAsset() == nullptr ||
+        mesh.LoadedSkinnedMesh() == nullptr) {
+        return;
+    }
+
+    // 빈 pose면 목표를 잡지 못하므로 갱신 대기를 두고 다음 Tick에 다시 한다(차이 7항).
+    const Span<const Transform3f> pose = mesh.AnimationComponentPose();
+    if (pose.IsEmpty()) {
+        return;
+    }
+
+    // instance 배열을 drive 수로 늘린다(줄이지 않는다 — ERD118).
     if (instances_.Size() < drives_.Size() && !instances_.TryResize(drives_.Size())) {
         // 다음 Tick에 다시 시도한다. 같은 실패를 매 Tick 알리지 않는다.
         if (!growFailureReported_) {
@@ -300,7 +321,184 @@ void PhysicalAnimationComponent::UpdateInstances() noexcept {
 
     growFailureReported_ = false;
     needsUpdate_ = false;
+    // 있는 constraint는 drive 값을 다시 넣는다(UE SetMotorStrength).
     RefreshConstraintDrives();
+    localPoseReady_ = false;
+    const Transform3d componentWorld = MeshWorld(mesh);
+    for (usize index = 0; index < drives_.Size(); ++index) {
+        DriveInstance& instance = instances_[index];
+        if (!instance.constraint.IsNull()) {
+            continue;
+        }
+
+        // body가 없으면(만들지 않은 body) 다음 물리 상태 생성 통지에서 다시 시도한다(차이 2항).
+        const PhysicalAnimationData& drive = drives_[index];
+        const PhysicsBodyHandle body = mesh.GetBodyHandle(drive.bodyName);
+        if (body.IsNull()) {
+            continue;
+        }
+
+        Transform target;
+        if (!ComputeTarget(mesh, pose, componentWorld, drive, target)) {
+            continue;
+        }
+
+        auto anchor = scene->CreateAnchorBody(target);
+        if (!anchor) {
+            Log::Warning(LogPhysicalAnimation,
+                         "Physical animation could not create the target of drive {Index}: "
+                         "{Error}",
+                         static_cast<uint64>(index), ErrorCodeName(anchor.Error()));
+            continue;
+        }
+
+        auto constraint = scene->CreateConstraint(
+            DriveConstraintDesc(body, anchor.Value(), drive, strengthMultiplier_));
+        if (!constraint) {
+            Log::Warning(LogPhysicalAnimation,
+                         "Physical animation could not create the constraint of drive {Index}: "
+                         "{Error}",
+                         static_cast<uint64>(index), ErrorCodeName(constraint.Error()));
+            scene->DestroyBody(anchor.Value());
+            continue;
+        }
+
+        instance.anchor = anchor.Value();
+        instance.constraint = constraint.Value();
+    }
+}
+
+void PhysicalAnimationComponent::UpdateTargetActors(SkeletalMeshComponent& mesh,
+                                                    TeleportMode mode) noexcept {
+    // UE UpdateTargetActors(PA:274–334): anchor가 있는 항목마다 목표로 옮긴다. None은 kinematic
+    // 목표(스텝 나눔), TeleportPhysics는 순간이동이다(UE SetKinematicTarget 뒤 SetGlobalPose).
+    PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    if (scene == nullptr || mesh.LoadedSkinnedMesh() == nullptr) {
+        return;
+    }
+
+    // 빈 pose(사본 없음)면 이 Tick은 옮기지 않는다(UE PA:285–301).
+    const Span<const Transform3f> pose = mesh.AnimationComponentPose();
+    if (pose.IsEmpty()) {
+        return;
+    }
+
+    localPoseReady_ = false;
+    const Transform3d componentWorld = MeshWorld(mesh);
+    for (usize index = 0; index < instances_.Size() && index < drives_.Size(); ++index) {
+        const PhysicsBodyHandle anchor = instances_[index].anchor;
+        if (anchor.IsNull()) {
+            continue;
+        }
+
+        Transform target;
+        if (ComputeTarget(mesh, pose, componentWorld, drives_[index], target)) {
+            scene->SetBodyTransform(anchor, target, mode);
+        }
+    }
+}
+
+bool PhysicalAnimationComponent::ComputeTarget(const SkeletalMeshComponent& mesh,
+                                               Span<const Transform3f> pose,
+                                               const Transform3d& componentWorld,
+                                               const PhysicalAnimationData& drive,
+                                               Transform& out) noexcept {
+    // UE ComputeTargetTM(PA:213–272). 메시에 그 뼈가 없으면 그 항목은 건너뛴다.
+    const int32 bone = mesh.BoneIndex(drive.bodyName);
+    if (bone < 0 || static_cast<usize>(bone) >= pose.Size()) {
+        return false;
+    }
+
+    Transform3d target = Transform3d::Identity();
+    if (!drive.isLocalSimulation) {
+        // UE ComputeWorldSpaceTargetTM: 애니메이션 component pose × 컴포넌트 월드.
+        target = Transform3d::MultiplyDiscardShear(pose[static_cast<usize>(bone)].ToTransform3d(),
+                                                   componentWorld);
+    } else {
+        // UE ComputeLocalSpaceTargetTM: local pose를 부모 뼈로 올라가며 쌓다가 body가 있는 뼈에서
+        // 그 body 월드 transform을 곱하고 끝낸다. 끝까지 body가 없으면 단위다.
+        const SkinnedMeshShared* shared = mesh.LoadedSkinnedMesh();
+        if (shared == nullptr || !PrepareLocalPose(mesh)) {
+            return false;
+        }
+
+        const PoseSkeleton& skeleton = shared->bones;
+        if (static_cast<usize>(bone) >= skeleton.BoneCount() ||
+            static_cast<usize>(bone) >= localPose_.Size()) {
+            return false;
+        }
+
+        Transform3d accumulated = localPose_[static_cast<usize>(bone)].ToTransform3d();
+        for (int32 parent = skeleton.ParentIndex(static_cast<uint32>(bone)); parent >= 0;
+             parent = skeleton.ParentIndex(static_cast<uint32>(parent))) {
+            const Name parentName = skeleton.BoneName(static_cast<uint32>(parent));
+            if (mesh.BodyIndex(parentName) >= 0) {
+                // 그 body handle이 비었으면(만들지 않은 body) 월드 transform은 단위다(UE
+                // GetUnrealWorldTransform — actor 없음).
+                Transform3d bodyWorld = Transform3d::Identity();
+                const PhysicsBodyHandle parentBody = mesh.GetBodyHandle(parentName);
+                PhysicsScene* scene = GetWorld().GetPhysicsScene();
+                if (!parentBody.IsNull() && scene != nullptr) {
+                    auto read = scene->ReadKinematics(parentBody);
+                    if (!read) {
+                        Log::Warning(LogPhysicalAnimation,
+                                     "Physical animation could not read the parent body of bone "
+                                     "{Bone}: {Error}",
+                                     bone, ErrorCodeName(read.Error()));
+                        return false;
+                    }
+
+                    bodyWorld =
+                        Transform(read.Value().rotation, read.Value().location, Vec3d::One())
+                            .ToTransform3d();
+                }
+
+                target = Transform3d::MultiplyDiscardShear(accumulated, bodyWorld);
+                break;
+            }
+
+            if (static_cast<usize>(parent) >= localPose_.Size()) {
+                break;
+            }
+
+            accumulated = Transform3d::MultiplyDiscardShear(
+                accumulated, localPose_[static_cast<usize>(parent)].ToTransform3d());
+        }
+    }
+
+    // anchor·목표는 scale 1이다(차이 5항).
+    out = Transform(target.rotation, target.translation, Vec3d::One());
+    if (!out.IsValid()) {
+        Log::Warning(LogPhysicalAnimation,
+                     "Physical animation skips bone {Bone}: its target transform is invalid", bone);
+        return false;
+    }
+
+    return true;
+}
+
+bool PhysicalAnimationComponent::PrepareLocalPose(const SkeletalMeshComponent& mesh) noexcept {
+    if (localPoseReady_) {
+        return true;
+    }
+
+    const usize count = mesh.AnimationComponentPose().Size();
+    if (!localPose_.TryResize(count)) {
+        Log::Warning(LogPhysicalAnimation,
+                     "Physical animation could not allocate the local pose of {Count} bones",
+                     count);
+        return false;
+    }
+
+    if (auto written = mesh.AnimationLocalPose(localPose_.View()); !written) {
+        Log::Warning(LogPhysicalAnimation,
+                     "Physical animation could not read the local pose: {Error}",
+                     ErrorCodeName(written.Error()));
+        return false;
+    }
+
+    localPoseReady_ = true;
+    return true;
 }
 
 void PhysicalAnimationComponent::RefreshConstraintDrives() noexcept {
@@ -360,6 +558,28 @@ ConstraintDrives PhysicalAnimationComponent::MotorDrives(const PhysicalAnimation
     // 장면이 회전 Chaos 배율을 한 번 더 곱한다(ERD119).
     drives.solverValues = false;
     return drives;
+}
+
+PhysicsConstraintDesc
+PhysicalAnimationComponent::DriveConstraintDesc(PhysicsBodyHandle body, PhysicsBodyHandle anchor,
+                                                const PhysicalAnimationData& data,
+                                                float multiplier) noexcept {
+    // UE UpdatePhysicsEngineImp: InitConstraint(ChildBody, TargetActor), SetRefFrame 둘 다 단위,
+    // 모든 축 Free, 프로필 기본(충돌 끔 없음·끊김 없음).
+    PhysicsConstraintDesc desc;
+    desc.child = body;
+    desc.parent = anchor;
+    desc.childFrame = Transform{};
+    desc.parentFrame = Transform{};
+    desc.limits.linearX = ConstraintMotion::Free;
+    desc.limits.linearY = ConstraintMotion::Free;
+    desc.limits.linearZ = ConstraintMotion::Free;
+    desc.limits.swing1 = ConstraintMotion::Free;
+    desc.limits.swing2 = ConstraintMotion::Free;
+    desc.limits.twist = ConstraintMotion::Free;
+    desc.drives = MotorDrives(data, multiplier);
+    desc.disableCollision = false;
+    return desc;
 }
 
 PhysicsBodyHandle PhysicalAnimationComponent::AnchorBody(usize index) const noexcept {
@@ -476,7 +696,20 @@ void PhysicalAnimationComponent::Connect() noexcept {
                 return Result<void>::Failure(added.Error());
             }
 
+            auto teleported = value.physicsTeleported.TryAddLambda(
+                [world, self](WeakObjectRef<SkeletalMeshComponent> source) noexcept {
+                    (void)world->With<PhysicalAnimationComponent>(
+                        self, [&](PhysicalAnimationComponent& animation) noexcept {
+                            animation.OnMeshTeleported(source.Handle());
+                        });
+                });
+            if (!teleported) {
+                (void)value.componentPhysicsStateChanged.Remove(added.Value());
+                return Result<void>::Failure(teleported.Error());
+            }
+
             stateSubscription_ = added.Value();
+            teleportSubscription_ = teleported.Value();
             UpdatePhysicsEngine(value);
             return Result<void>::Success();
         });
@@ -504,15 +737,18 @@ void PhysicalAnimationComponent::Disconnect() noexcept {
     if (mesh.IsNull() || !HasWorld()) {
         connectedMesh_ = {};
         stateSubscription_ = {};
+        teleportSubscription_ = {};
         return;
     }
 
     World& world = GetWorld();
     // 메시가 이미 파괴·회수됐으면 떼기 실패는 조용히 넘긴다(대상이 없다).
     const DelegateHandle subscription = stateSubscription_;
+    const DelegateHandle teleport = teleportSubscription_;
     (void)world.With<SkeletalMeshComponent>(
-        mesh, [subscription](SkeletalMeshComponent& value) noexcept {
+        mesh, [subscription, teleport](SkeletalMeshComponent& value) noexcept {
             (void)value.componentPhysicsStateChanged.Remove(subscription);
+            (void)value.physicsTeleported.Remove(teleport);
         });
     if (auto removed = world.RemoveTickPrerequisite(TickPoint{Handle()}, TickPoint{mesh},
                                                     TickEdgeSource::Framework);
@@ -525,6 +761,7 @@ void PhysicalAnimationComponent::Disconnect() noexcept {
 
     connectedMesh_ = {};
     stateSubscription_ = {};
+    teleportSubscription_ = {};
 }
 
 void PhysicalAnimationComponent::ReleaseInstances() noexcept {
@@ -563,18 +800,32 @@ void PhysicalAnimationComponent::OnMeshPhysicsStateChanged(ObjectHandle source,
     needsUpdate_ = true;
 }
 
+void PhysicalAnimationComponent::OnMeshTeleported(ObjectHandle source) noexcept {
+    // UE OnTeleport(PA:336–344). 통지는 메시 이동 안에서 나가 메시를 빌릴 수 없으므로 표지만 세우고
+    // 다음 Tick(물리 스텝 전)이 TeleportPhysics로 옮긴다(차이 10항).
+    if (source == connectedMesh_) {
+        teleportPending_ = true;
+    }
+}
+
 void PhysicalAnimationComponent::OnTick(const TickContext&) noexcept {
-    // UE TickComponent(PA:346–354).
+    // UE TickComponent(PA:346–354): 갱신 대기면 instance 갱신, 그 뒤 목표를 옮긴다.
     const ObjectHandle mesh = skeletalMeshComponent_.Handle();
     if (mesh.IsNull()) {
         return;
     }
 
-    (void)GetWorld().With<SkeletalMeshComponent>(
-        mesh, [&](SkeletalMeshComponent& value) noexcept { ReplayPendingApplies(value); });
-    if (needsUpdate_) {
-        UpdateInstances();
-    }
+    (void)GetWorld().With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& value) noexcept {
+        ReplayPendingApplies(value);
+        if (needsUpdate_) {
+            UpdateInstances(value);
+        }
+
+        const TeleportMode mode =
+            teleportPending_ ? TeleportMode::TeleportPhysics : TeleportMode::None;
+        teleportPending_ = false;
+        UpdateTargetActors(value, mode);
+    });
 }
 
 } // namespace rocks

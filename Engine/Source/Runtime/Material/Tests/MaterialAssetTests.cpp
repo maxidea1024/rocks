@@ -21,6 +21,9 @@
 #include <Material/MaterialPrerequisiteCheck.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
+#include <Material/MaterialReferenceTables.h>
+#include <Material/SubsurfaceProfile.generated.h>
+#include <Material/SubsurfaceProfile.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -1258,10 +1261,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
          },
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
         {[](Material& m) noexcept {
-             (void)m.subsurfaceProfiles.TryPushBack(material::MaterialAssetReference{});
-         },
-         MaterialPrerequisite::SubsurfaceProfile, "subsurfaceProfiles"},
-        {[](Material& m) noexcept {
              (void)m.specularProfiles.TryPushBack(material::MaterialAssetReference{});
          },
          MaterialPrerequisite::SpecularProfile, "specularProfiles"},
@@ -1329,10 +1328,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              i.traitOverrides.displacementCenter = 0.1f;
          },
          MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.subsurfaceProfileOverride = material::MaterialAssetReference{};
-         },
-         MaterialPrerequisite::SubsurfaceProfile, "subsurfaceProfileOverride"},
         {[](MaterialInstance& i, Allocator&) noexcept {
              i.specularProfileOverride = material::MaterialAssetReference{};
          },
@@ -1507,5 +1502,136 @@ TEST(Material_PhysicalMaterialChain) {
     CHECK(rootCopy->physicalMaterial.Handle() == loaded.assets[0]);
     CHECK(ResaveSame(env, files[1], loaded.packages[1]));
 }
+
+// subsurface profile 에셋(Renderer 32.6.5절): settings 왕복, Material::subsurfaceProfiles는 Hard
+// 참조다.
+TEST(Material_SubsurfaceProfileRoundTrip) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    CHECK(IsA(env.types, TypeOf<SubsurfaceProfile>(), GeneratedType<Asset>::Id()));
+    RootRef<Package> profilePackage;
+    const ObjectHandle profile = MakeAsset<SubsurfaceProfile>(env, 0x6b0, profilePackage);
+    RootRef<Package> materialPackage;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x6b1, materialPackage);
+    REQUIRE(!profile.IsNull() && !material.IsNull());
+    REQUIRE(asset_test::WithBorrow<SubsurfaceProfile>(
+        source, profile, [&](SubsurfaceProfile& value) noexcept {
+            value.settings.meanFreePathDistance = 2.5f;
+            value.settings.implementation = material::SubsurfaceImplementation::Separable;
+            value.settings.tint = LinearColor(0.25f, 0.5f, 0.75f, 1.0f);
+            value.settings.lobeMix = 0.5f;
+            return true;
+        }));
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return source.AddReference(access, material, value.subsurfaceProfiles, profile).IsOk();
+    }));
+
+    const Array<uint8> files[2] = {asset_test::Write(env.allocator, source, profilePackage.Handle(),
+                                                     asset_test::EditorOptions()),
+                                   asset_test::Write(env.allocator, source,
+                                                     materialPackage.Handle(),
+                                                     asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty());
+    CHECK(HasDependency(env, files[1], asset_test::FixedId(0x6b0), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const SubsurfaceProfile* profileCopy =
+        asset_test::Pointer<SubsurfaceProfile>(*env.target, loaded.assets[0]);
+    const Material* materialCopy = asset_test::Pointer<Material>(*env.target, loaded.assets[1]);
+    REQUIRE(profileCopy != nullptr && materialCopy != nullptr);
+    CHECK(profileCopy->settings.meanFreePathDistance == 2.5f);
+    CHECK(profileCopy->settings.implementation == material::SubsurfaceImplementation::Separable);
+    CHECK(profileCopy->settings.tint == LinearColor(0.25f, 0.5f, 0.75f, 1.0f));
+    CHECK(profileCopy->settings.lobeMix == 0.5f);
+    // 바꾸지 않은 칸은 UE 기본값 그대로다.
+    CHECK(profileCopy->settings.ior == material::SubsurfaceProfileSettings{}.ior);
+    REQUIRE(materialCopy->subsurfaceProfiles.Size() == 1);
+    CHECK(materialCopy->subsurfaceProfiles[0] == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[0], loaded.packages[0]));
+    CHECK(ResaveSame(env, files[1], loaded.packages[1]));
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// profile override 사슬(UE MaterialInstance.cpp:5357–5366): Material은 없음, 토글이 꺼진 인스턴스는
+// 부모 값, 켜진 인스턴스는 자기 값(null이면 부모 override도 끊는다). 부모가 없으면 NotFound, 순환은
+// CorruptData다.
+TEST(Material_SubsurfaceProfileOverrideChain) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> skinPackage;
+    const ObjectHandle skin = MakeAsset<SubsurfaceProfile>(env, 0x6c0, skinPackage);
+    RootRef<Package> waxPackage;
+    const ObjectHandle wax = MakeAsset<SubsurfaceProfile>(env, 0x6c1, waxPackage);
+    RootRef<Package> rootPackage;
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6c2, rootPackage);
+    RootRef<Package> ownPackage;
+    const ObjectHandle own = MakeAsset<MaterialInstance>(env, 0x6c3, ownPackage);
+    RootRef<Package> inheritPackage;
+    const ObjectHandle inherit = MakeAsset<MaterialInstance>(env, 0x6c4, inheritPackage);
+    RootRef<Package> replacePackage;
+    const ObjectHandle replace = MakeAsset<MaterialInstance>(env, 0x6c5, replacePackage);
+    RootRef<Package> cutPackage;
+    const ObjectHandle cut = MakeAsset<MaterialInstance>(env, 0x6c6, cutPackage);
+    RootRef<Package> orphanPackage;
+    const ObjectHandle orphan = MakeAsset<MaterialInstance>(env, 0x6c7, orphanPackage);
+    RootRef<Package> loopPackage;
+    const ObjectHandle loop = MakeAsset<MaterialInstance>(env, 0x6c8, loopPackage);
+    REQUIRE(!skin.IsNull() && !wax.IsNull() && !root.IsNull() && !own.IsNull() &&
+            !inherit.IsNull() && !replace.IsNull() && !cut.IsNull() && !orphan.IsNull() &&
+            !loop.IsNull());
+    const auto instance = [&](ObjectHandle target, ObjectHandle parent, bool override,
+                              ObjectHandle profile) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, target, [&](MaterialInstance& value) noexcept {
+                value.overrideSubsurfaceProfile = override;
+                return source.SetReference(access, target, value.parent, parent).IsOk() &&
+                       source.SetReference(access, target, value.subsurfaceProfileOverride, profile)
+                           .IsOk();
+            });
+    };
+    REQUIRE(instance(own, root, true, skin));
+    // 토글이 꺼져 있으면 자기 값(wax)은 쓰지 않는다.
+    REQUIRE(instance(inherit, own, false, wax));
+    REQUIRE(instance(replace, inherit, true, wax));
+    REQUIRE(instance(cut, own, true, ObjectHandle{}));
+    REQUIRE(instance(orphan, ObjectHandle{}, false, ObjectHandle{}));
+    REQUIRE(instance(loop, loop, false, ObjectHandle{}));
+
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialSubsurfaceProfileOverride(source, access, material);
+    };
+    CHECK(resolve(root) && resolve(root).Value().IsNull());
+    CHECK(resolve(own) && resolve(own).Value() == skin);
+    CHECK(resolve(inherit) && resolve(inherit).Value() == skin);
+    CHECK(resolve(replace) && resolve(replace).Value() == wax);
+    CHECK(resolve(cut) && resolve(cut).Value().IsNull());
+    CHECK(resolve(orphan).Error() == ErrorCode::NotFound);
+    CHECK(resolve(loop).Error() == ErrorCode::CorruptData);
+    CHECK(resolve(skin).Error() == ErrorCode::TypeMismatch);
+    CHECK(resolve(ObjectHandle{}).Error() == ErrorCode::InvalidArgument);
+
+    // override는 Hard 참조로 저장·로드된다.
+    const Array<uint8> files[3] = {
+        asset_test::Write(env.allocator, source, skinPackage.Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, rootPackage.Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, ownPackage.Handle(), asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[2], asset_test::FixedId(0x6c0), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const MaterialInstance* ownCopy =
+        asset_test::Pointer<MaterialInstance>(*env.target, loaded.assets[2]);
+    REQUIRE(ownCopy != nullptr);
+    CHECK(ownCopy->overrideSubsurfaceProfile);
+    CHECK(ownCopy->subsurfaceProfileOverride.Handle() == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[2], loaded.packages[2]));
+}
+#endif
 
 } // namespace material_asset_tests_file

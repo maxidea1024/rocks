@@ -40,6 +40,8 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
         return "Collection";
     case MaterialAssetReferenceRole::Aggregate:
         return "Aggregate";
+    case MaterialAssetReferenceRole::SubsurfaceProfile:
+        return "SubsurfaceProfile";
     }
 
     return "Unknown";
@@ -640,6 +642,8 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
             break;
         }
         case MaterialAssetReferenceRole::Texture:
+        // profile은 역할·AssetId만이다(번역은 asset id만 쓴다 — Renderer 32.6.5절).
+        case MaterialAssetReferenceRole::SubsurfaceProfile:
             break;
         }
     }

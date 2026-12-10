@@ -423,9 +423,10 @@ void UiMaterialTable::Evaluate(uint32 index, bool texturesChanged) noexcept {
     }
 
     const UiMaterialSource& source = row.source;
+    // UI 머티리얼에는 subsurface profile 표가 없다(profile 번호를 가리키는 artifact는 손상이다).
     if (!material::ValidateCookedMaterial(
             source.parameters.View(), source.artifacts.View(), source.formatArtifacts.View(),
-            source.referencedTextureCount, source.parameterCollectionCount)) {
+            source.referencedTextureCount, source.parameterCollectionCount, 0)) {
         set(UiMaterialVerdict::Skip, UiMaterialReason::Failed, "cooked material data is corrupt");
         return;
     }
@@ -512,7 +513,8 @@ void UiMaterialTable::Evaluate(uint32 index, bool texturesChanged) noexcept {
     // 상수는 렌더 lane에서 평가한다(결정적).
     if (!row.constants.TryResize(static_cast<usize>(artifact.floatVectors) * 4) ||
         !workspace_.Prepare(artifact.program.Size()) ||
-        !material::EvaluateMaterialConstants(artifact, {source.parameters.View(), extents_.View()},
+        !material::EvaluateMaterialConstants(artifact,
+                                             {source.parameters.View(), extents_.View(), {}, 0},
                                              workspace_, row.constants.View())) {
         row.constants.Clear();
         set(UiMaterialVerdict::Skip, UiMaterialReason::Failed,

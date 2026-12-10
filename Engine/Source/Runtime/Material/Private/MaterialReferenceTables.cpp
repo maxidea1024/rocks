@@ -1,13 +1,15 @@
 #include <Core/Diagnostics/Log.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialBase.generated.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Object/ObjectRegistry.h>
 
-// 텍스처·컬렉션 번호 공간이다(Docs/Design/MaterialSystem 12.10절 MS7a 5항).
+// 텍스처·컬렉션·profile 번호 공간과 profile override 사슬이다(Docs/Design/MaterialSystem 12.10절
+// MS7a 5항, Renderer 32.6.5절).
 namespace rocks {
 
 namespace {
@@ -29,10 +31,10 @@ Result<void> AppendHandles(const ObjectRefArray<T>& field, Array<ObjectHandle>& 
 
 Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
                                             const ObjectAccessContext& access, ObjectHandle owner,
-                                            Array<ObjectHandle>& textures,
-                                            Array<ObjectHandle>& collections) noexcept {
-    textures.Clear();
-    collections.Clear();
+                                            MaterialReferenceTables& out) noexcept {
+    out.textures.Clear();
+    out.collections.Clear();
+    out.subsurfaceProfiles.Clear();
     if (owner.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -79,11 +81,18 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
             return Result<void>::Failure(value.Error());
         }
 
-        if (auto appended = AppendHandles(value.Value()->referencedTextures, textures); !appended) {
+        if (auto appended = AppendHandles(value.Value()->referencedTextures, out.textures);
+            !appended) {
             return appended;
         }
 
-        if (auto appended = AppendHandles(value.Value()->parameterCollections, collections);
+        if (auto appended = AppendHandles(value.Value()->parameterCollections, out.collections);
+            !appended) {
+            return appended;
+        }
+
+        if (auto appended =
+                AppendHandles(value.Value()->subsurfaceProfiles, out.subsurfaceProfiles);
             !appended) {
             return appended;
         }
@@ -98,17 +107,68 @@ Result<void> ResolveMaterialReferenceTables(ObjectRegistry& registry,
             return Result<void>::Failure(value.Error());
         }
 
-        if (auto appended = AppendHandles(value.Value()->layerTextures, textures); !appended) {
+        if (auto appended = AppendHandles(value.Value()->layerTextures, out.textures); !appended) {
             return appended;
         }
 
-        if (auto appended = AppendHandles(value.Value()->layerCollections, collections);
+        if (auto appended = AppendHandles(value.Value()->layerCollections, out.collections);
+            !appended) {
+            return appended;
+        }
+
+        if (auto appended =
+                AppendHandles(value.Value()->layerSubsurfaceProfiles, out.subsurfaceProfiles);
             !appended) {
             return appended;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<ObjectHandle> ResolveMaterialSubsurfaceProfileOverride(ObjectRegistry& registry,
+                                                              const ObjectAccessContext& access,
+                                                              ObjectHandle material) noexcept {
+    using HandleResult = Result<ObjectHandle>;
+    if (material.IsNull()) {
+        return HandleResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectHandle current = material;
+    for (usize step = 0; step <= MaxMaterialInstanceChain; ++step) {
+        if (current.IsNull()) {
+            return HandleResult::Failure(ErrorCode::NotFound);
+        }
+
+        // 루트 머티리얼에는 override가 없다.
+        if (auto root = registry.Resolve<Material>(access, current)) {
+            return HandleResult::Success(ObjectHandle{});
+        } else if (root.Error() != ErrorCode::TypeMismatch) {
+            return HandleResult::Failure(root.Error());
+        }
+
+        if (step == MaxMaterialInstanceChain) {
+            Log::Error(LogMaterialReferences,
+                       "Material instance parent chain exceeds {Limit} steps",
+                       static_cast<uint64>(MaxMaterialInstanceChain));
+            return HandleResult::Failure(ErrorCode::CorruptData);
+        }
+
+        auto instance = registry.Resolve<MaterialInstance>(access, current);
+        auto value = instance ? instance.Value().Get()
+                              : Result<MaterialInstance*>::Failure(instance.Error());
+        if (!value) {
+            return HandleResult::Failure(value.Error());
+        }
+
+        if (value.Value()->overrideSubsurfaceProfile) {
+            return HandleResult::Success(value.Value()->subsurfaceProfileOverride.Handle());
+        }
+
+        current = value.Value()->parent.Handle();
+    }
+
+    return HandleResult::Failure(ErrorCode::CorruptData);
 }
 
 } // namespace rocks

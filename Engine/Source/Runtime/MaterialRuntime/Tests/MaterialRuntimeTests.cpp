@@ -328,8 +328,8 @@ TEST(MaterialRuntime_ParametersTexturesAndDoubles) {
     REQUIRE(program.artifact.textures.TryPushBack(MaterialTextureSlot{}));
     REQUIRE(program.artifact.textures.TryPushBack(MaterialTextureSlot{}));
     const MaterialTextureExtent extents[] = {{256, 128, 0}, {0, 0, 0}};
-    REQUIRE(
-        program.Run(allocator, {parameters.View(), Span<const MaterialTextureExtent>(extents)}));
+    REQUIRE(program.Run(allocator,
+                        {parameters.View(), Span<const MaterialTextureExtent>(extents), {}, 0}));
     const float* f = program.floats.Data();
     CHECK(f[0] == 1.25f && f[1] == 7.0f);
     CHECK(f[4] == 256.0f && f[5] == 128.0f);
@@ -342,16 +342,46 @@ TEST(MaterialRuntime_ParametersTexturesAndDoubles) {
     CHECK(f[32] == 1.0f && f[36] == static_cast<float>(-0.5 * MaterialDoubleTileSize));
 
     // 텍스처 크기 수가 slot 수와 다르면 InvalidArgument다(조용히 0으로 보지 않는다).
-    CHECK(program.Run(allocator, {parameters.View(), Span<const MaterialTextureExtent>(extents, 1)})
+    CHECK(program
+              .Run(allocator,
+                   {parameters.View(), Span<const MaterialTextureExtent>(extents, 1), {}, 0})
               .Error() == ErrorCode::InvalidArgument);
 
     // 같은 입력이면 같은 byte다.
     Array<float> first(allocator);
     REQUIRE(first.TryAppend(program.floats.View()));
-    REQUIRE(
-        program.Run(allocator, {parameters.View(), Span<const MaterialTextureExtent>(extents)}));
+    REQUIRE(program.Run(allocator,
+                        {parameters.View(), Span<const MaterialTextureExtent>(extents), {}, 0}));
     CHECK(platform::MemoryCompare(first.Data(), program.floats.Data(),
                                   first.Size() * sizeof(float)) == 0);
+}
+
+// SubsurfaceProfile 명령은 주인 profile 번호의 행 / 255이고, 기본 표지는 기본
+// 행이다(Renderer 32.6.5절). 번호가 입력 행 표 밖이면 입력 부족(InvalidArgument)이다.
+TEST(MaterialRuntime_EvaluatesSubsurfaceProfileRows) {
+    SystemAllocator allocator;
+    Program program(allocator);
+    MaterialConstantInstruction owned = Op(MaterialConstantOp::SubsurfaceProfile, 1, {});
+    owned.immediates[MaterialConstantTableImmediate] = 1;
+    REQUIRE(program.Add(owned)); // 0
+    MaterialConstantInstruction fallback = Op(MaterialConstantOp::SubsurfaceProfile, 1, {});
+    fallback.immediates[MaterialConstantTableImmediate] = DefaultSubsurfaceProfileReference;
+    REQUIRE(program.Add(fallback)); // 1
+    REQUIRE(program.Export(0, 1, 0, MaterialConstantSlotKind::Value, 0));
+    REQUIRE(program.Export(1, 1, 0, MaterialConstantSlotKind::Value, 1));
+    const uint32 rows[] = {3, 17};
+    REQUIRE(program.Run(allocator, {{}, {}, Span<const uint32>(rows), 5}));
+    CHECK(program.floats[0] == 17.0f / SubsurfaceProfileRowDivisor);
+    CHECK(program.floats[1] == 5.0f / SubsurfaceProfileRowDivisor);
+    CHECK(program.Run(allocator, {{}, {}, Span<const uint32>(rows, 1), 5}).Error() ==
+          ErrorCode::InvalidArgument);
+
+    // 기본 표지만 있으면 행 표가 없어도 된다(override 행이 기본 행 자리에 온다).
+    Program defaults(allocator);
+    REQUIRE(defaults.Add(fallback));
+    REQUIRE(defaults.Export(0, 1));
+    REQUIRE(defaults.Run(allocator, {{}, {}, {}, 9}));
+    CHECK(defaults.floats[0] == 9.0f / SubsurfaceProfileRowDivisor);
 }
 
 // 손상·잘못된 인자다.
@@ -392,6 +422,11 @@ TEST(MaterialRuntime_RejectsCorruptPrograms) {
     CHECK(corruptShape(Op(MaterialConstantOp::Negate, 1, {0}, MaterialConstantScalar::Texture)));
     CHECK(corruptShape(Op(MaterialConstantOp::Add, 1, {0})));
     CHECK(corruptShape(Op(MaterialConstantOp::TextureSize, 2, {0})));
+    // SubsurfaceProfile은 피연산자 없는 Float 스칼라다.
+    CHECK(corruptShape(Op(MaterialConstantOp::SubsurfaceProfile, 2, {})));
+    CHECK(corruptShape(Op(MaterialConstantOp::SubsurfaceProfile, 1, {0})));
+    CHECK(corruptShape(
+        Op(MaterialConstantOp::SubsurfaceProfile, 1, {}, MaterialConstantScalar::Double)));
     {
         // slot이 float4 밖으로 넘치거나 명령보다 많은 성분을 내면 손상이다.
         Program program(allocator);
