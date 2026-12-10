@@ -428,6 +428,10 @@ bool ValidShape(const MaterialConstantInstruction& instruction) noexcept {
         return instruction.scalar == MaterialConstantScalar::Texture && instruction.components == 0;
     }
 
+    if (instruction.op == MaterialConstantOp::SubsurfaceProfile) {
+        return instruction.scalar == MaterialConstantScalar::Float && instruction.components == 1;
+    }
+
     return (instruction.scalar == MaterialConstantScalar::Float ||
             instruction.scalar == MaterialConstantScalar::Double) &&
            instruction.components >= 1 && instruction.components <= MaxComponents;
@@ -506,6 +510,23 @@ Result<void> EvaluateMaterialConstants(const MaterialArtifact& artifact,
         workspace.Count(index) = instruction.components;
         if (texture) {
             // 텍스처는 slot 번호다(TextureSize의 피연산자 — 값으로 쓰이지 않는다).
+            continue;
+        }
+
+        if (instruction.op == MaterialConstantOp::SubsurfaceProfile) {
+            // 행은 입력을 만드는 쪽이 정한다(override·기본 — Renderer 32.6.5절). 번호가 입력 표
+            // 밖이면 손상이 아니라 입력 부족이다(profile을 주지 않는 쪽).
+            const uint64 table = instruction.immediates[MaterialConstantTableImmediate];
+            uint32 row = inputs.defaultSubsurfaceProfileRow;
+            if (table != DefaultSubsurfaceProfileReference) {
+                if (table >= inputs.subsurfaceProfileRows.Size()) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                row = inputs.subsurfaceProfileRows[static_cast<usize>(table)];
+            }
+
+            result[0] = static_cast<double>(static_cast<float>(row) / SubsurfaceProfileRowDivisor);
             continue;
         }
 

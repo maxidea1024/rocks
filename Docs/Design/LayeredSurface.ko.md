@@ -95,7 +95,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | 단계 | 범위 | 선행 |
 |---|---|---|
 | LS0 | 설계 확정: 저장 형식(Adaptive byte 배치), 타일 종류, closure 상한 기본값, Rocks 이름(UE 이름은 대응표에만). **Adaptive 화소당 byte 배치 = UE 5.8 그대로**(렌더 결정 2026-12-04 — 머리 1 uint, slab 2 uint + 기능별 uint, 공유 기저 stride 4, simple·single·complex·complexSpecial 분류, byte 예산 20–256 4 정렬, 플랫폼 closure 상한 8·프로젝트·품질별). 번역기 결과 계약은 MaterialSystem 6.11절 LS-G3(`MaterialSurfaceLayout` — traits.surface) | 6절 선행, 머티리얼 SF3 |
-| LS1 | 그래프·번역기: LS-G1–G3. 출력은 아직 closure 하나로 접는 경로. LS-G1(BSDF 노드·입력)은 MS2d·MS8에서 그래프·번역에 있고(profile 에셋 입력은 MPQ-SubsurfaceProfile·LS-F2를 기다린다), LS-G2 한도는 LS1a(MaterialSystem 6.11절 개정 82 — 연산 수 15·깊이 48 V9)에서 끝났다. LS-G3은 Blendable에서 끝났다(closure 상한 1·byte 20 — UE도 완전 단순화, MaterialSystem 6.11절 개정 83). **LS1 끝** | MS SF3 |
+| LS1 | 그래프·번역기: LS-G1–G3. 출력은 아직 closure 하나로 접는 경로. LS-G1(BSDF 노드·입력)은 MS2d·MS8에서 그래프·번역에 있고(subsurface profile 입력은 MaterialSystem 개정 94에서 번역된다, specular profile은 LS-F2를 기다린다), LS-G2 한도는 LS1a(MaterialSystem 6.11절 개정 82 — 연산 수 15·깊이 48 V9)에서 끝났다. LS-G3은 Blendable에서 끝났다(closure 상한 1·byte 20 — UE도 완전 단순화, MaterialSystem 6.11절 개정 83). **LS1 끝** | MS SF3 |
 | LS2 | Adaptive 저장 + 타일 분류 + closure별 deferred 조명(LS-S1·S2·R1·R2 deferred). 번역기의 Adaptive 예산 단순화(깊이 순 점진 parameter blending·BSDF 기능 끄기·실패 판정 — UE STC:624–1430)는 끝났다(MaterialSystem 6.11절 개정 84 — 예산 입력 `MaterialTranslationTarget.surfaceStorage`·`surfaceBytesPerPixel`·`surfaceClosuresPerPixel`, 결과 traits.surface). 여기서 남는 것은 렌더 저장·조명과, 부르는 쪽이 플랫폼·품질별 closure 수를 골라 넣는 것, 번역기의 closure 여럿 내보내기다 | Renderer RS2(Deferred)·RS9 |
 | LS3 | Forward+·모바일 forward, 반투명 closure 여럿(LS-R2 나머지·X2) | Renderer RS1·RS5 |
 | LS4 | 확률적 조명, DBuffer, rough refraction, 표면 산란(LS-R3–R5) | Renderer 데칼·SSS 단계 |

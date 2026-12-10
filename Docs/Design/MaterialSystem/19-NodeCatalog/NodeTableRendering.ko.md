@@ -123,11 +123,11 @@
 
 | UE 5.8 | Rocks 노드 | 상태 | 단계 | 공급·선행 | 비고 |
 |---|---|---|---|---|---|
-| `UMaterialExpressionSubstrateSlabBSDF` | `Material.SurfaceSlab` | 구현 | MS2d | `속성 TODO: MPQ-SubsurfaceProfile·MPQ-SpecularProfile` |  |
+| `UMaterialExpressionSubstrateSlabBSDF` | `Material.SurfaceSlab` | 구현 | MS2d | `속성 TODO: MPQ-SpecularProfile` |  |
 | `UMaterialExpressionSubstrateSimpleClearCoatBSDF` | `Material.SurfaceSimpleClearCoat` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateUnlitBSDF` | `Material.SurfaceUnlit` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateHairBSDF` | `Material.SurfaceHair` | 구현 | MS2d | — | Renderer hair 경로(P3) |
-| `UMaterialExpressionSubstrateEyeBSDF` | `Material.SurfaceEye` | 구현 | MS2d | `속성 TODO: MPQ-SubsurfaceProfile` |  |
+| `UMaterialExpressionSubstrateEyeBSDF` | `Material.SurfaceEye` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateSingleLayerWaterBSDF` | `Material.SurfaceSingleLayerWater` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateVolumetricFogCloudBSDF` | `Material.SurfaceVolumetricFogCloud` | 구현 | MS2d | — | Volume 영역 |
 | `UMaterialExpressionSubstrateHorizontalMixing` | `Material.SurfaceHorizontalMix` | 구현 | MS2d | — | closure 하나로 접기(MD1) |
@@ -135,8 +135,8 @@
 | `UMaterialExpressionSubstrateAdd` | `Material.SurfaceAdd` | 구현 | MS2d | — | closure 하나로 접기(MD1) |
 | `UMaterialExpressionSubstrateWeight` | `Material.SurfaceWeight` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateSelect` | `Material.SurfaceSelect` | 구현 | MS2d | — |  |
-| `UMaterialExpressionSubstrateShadingModels` | `Material.SurfaceFromShadingModel` | 구현 | MS2d | `속성 TODO: MPQ-SubsurfaceProfile` | 고전 shading model 입력 → 표면(preset) |
-| `UMaterialExpressionSubstrateConvertMaterialAttributes` | `Material.SurfaceFromAttributes` | 구현 | MS2e | `속성 TODO: MPQ-SubsurfaceProfile` |  |
+| `UMaterialExpressionSubstrateShadingModels` | `Material.SurfaceFromShadingModel` | 구현 | MS2d | — | 고전 shading model 입력 → 표면(preset) |
+| `UMaterialExpressionSubstrateConvertMaterialAttributes` | `Material.SurfaceFromAttributes` | 구현 | MS2e | — |  |
 | `UMaterialExpressionSubstrateLightFunction` | `Material.SurfaceLightFunction` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstratePostProcess` | `Material.SurfacePostProcess` | 구현 | MS2d | — |  |
 | `UMaterialExpressionSubstrateUI` | `Material.SurfaceUserInterface` | 구현 | MS2d | — |  |

@@ -11,6 +11,8 @@
 #include <Material/MaterialModule.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/MaterialStaticPermutation.h>
+#include <Material/SubsurfaceProfile.generated.h>
+#include <Material/SubsurfaceProfile.h>
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -290,15 +292,18 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
     const ObjectAccessContext access = source.OwnerAccess();
     InstanceWarnings warnings;
     REQUIRE(warnings.started);
-    RootRef<Package> packages[6];
+    RootRef<Package> packages[8];
     const ObjectHandle root = MakeAsset<Material>(env, 0x6d0, packages[0]);
     const ObjectHandle upper = MakeAsset<MaterialInstance>(env, 0x6d1, packages[1]);
     const ObjectHandle variant = MakeAsset<MaterialInstance>(env, 0x6d2, packages[2]);
     const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x6d3, packages[3]);
     const ObjectHandle rootTexture = MakeAsset<Texture2D>(env, 0x6d4, packages[4]);
     const ObjectHandle overrideTexture = MakeAsset<Texture2D>(env, 0x6d5, packages[5]);
+    const ObjectHandle rootProfile = MakeAsset<SubsurfaceProfile>(env, 0x6d6, packages[6]);
+    const ObjectHandle layerProfile = MakeAsset<SubsurfaceProfile>(env, 0x6d7, packages[7]);
     REQUIRE(!root.IsNull() && !upper.IsNull() && !variant.IsNull() && !leaf.IsNull() &&
-            !rootTexture.IsNull() && !overrideTexture.IsNull());
+            !rootTexture.IsNull() && !overrideTexture.IsNull() && !rootProfile.IsNull() &&
+            !layerProfile.IsNull());
 
     REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
         using material::MaterialParameterType;
@@ -446,12 +451,34 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
     auto layered = resolve(variant);
     REQUIRE(layered && layered.Value().artifactOwner == variant);
     CHECK(textures[1] == overrideTexture);
-    Array<ObjectHandle> tableTextures(env.allocator);
-    Array<ObjectHandle> tableCollections(env.allocator);
-    REQUIRE(ResolveMaterialReferenceTables(source, access, leaf, tableTextures, tableCollections));
+    MaterialReferenceTables tables(env.allocator);
+    REQUIRE(ResolveMaterialReferenceTables(source, access, leaf, tables));
+    const Array<ObjectHandle>& tableTextures = tables.textures;
     REQUIRE(tableTextures.Size() == 2);
     CHECK(tableTextures[0] == rootTexture);
     CHECK(tableTextures[1] == overrideTexture);
+
+    // profile 번호 공간도 같은 규칙이다(루트 subsurfaceProfiles ++ 사슬의 layerSubsurfaceProfiles
+    // — Renderer 32.6.5절): 레이어 override 인스턴스의 새 profile은 루트 표 뒤 번호다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        return source.AddReference(access, root, value.subsurfaceProfiles, rootProfile).IsOk();
+    }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, variant, [&](MaterialInstance& value) noexcept {
+            return source.AddReference(access, variant, value.layerSubsurfaceProfiles, layerProfile)
+                .IsOk();
+        }));
+    MaterialReferenceTables profileTables(env.allocator);
+    REQUIRE(ResolveMaterialReferenceTables(source, access, leaf, profileTables));
+    REQUIRE(profileTables.subsurfaceProfiles.Size() == 2);
+    CHECK(profileTables.subsurfaceProfiles[0] == rootProfile);
+    CHECK(profileTables.subsurfaceProfiles[1] == layerProfile);
+    CHECK(profileTables.textures.Size() == 2);
+    // 루트에서 풀면 레이어 표가 없다.
+    MaterialReferenceTables rootTables(env.allocator);
+    REQUIRE(ResolveMaterialReferenceTables(source, access, root, rootTables));
+    REQUIRE(rootTables.subsurfaceProfiles.Size() == 1);
+    CHECK(rootTables.subsurfaceProfiles[0] == rootProfile);
 
     // 변형 표의 텍스처 번호도 번호 공간 범위 안이어야 하고, 표는 정렬·유일이어야 한다.
     REQUIRE(fillPermutation(variant, 3, true));

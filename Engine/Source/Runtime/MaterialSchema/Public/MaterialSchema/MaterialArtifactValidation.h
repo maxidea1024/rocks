@@ -14,7 +14,8 @@
 // 사용 예:
 //   const MaterialArtifactTables tables{material.parameters.Size(),
 //                                       material.referencedTextures.Size(),
-//                                       material.parameterCollections.Size()};
+//                                       material.parameterCollections.Size(),
+//                                       material.subsurfaceProfiles.Size()};
 //   if (auto valid = ValidateMaterialArtifact(artifact, tables); !valid) { return valid; }
 namespace rocks::material {
 
@@ -23,12 +24,15 @@ struct MaterialArtifactTables {
     usize parameters = 0;
     usize textures = 0;
     usize collections = 0;
+    // artifact 주인의 subsurface profile 표 크기다(Renderer 32.6.5절).
+    usize subsurfaceProfiles = 0;
 };
 
 // artifact를 검증한다: 명령의 피연산자 수·번호(앞 명령)·연산·형, Parameter·Texture 즉시값 번호,
-// TextureSize의 피연산자(Texture 명령), 칸의 명령 번호·float4 번호·성분 범위·형(Double 명령은
-// DoubleTile·DoubleOffset), 파라미터·텍스처·컬렉션 번호(표 크기 안 — 텍스처 slot의 parameter는
-// 파라미터 slot일 때만). 오류: 위반 CorruptData.
+// TextureSize의 피연산자(Texture 명령), SubsurfaceProfile 번호(profile 표 크기 안 또는
+// DefaultSubsurfaceProfileReference — Float 성분 1), 칸의 명령 번호·float4 번호·성분 범위·형(Double
+// 명령은 DoubleTile·DoubleOffset), 파라미터·텍스처·컬렉션 번호(표 크기 안 — 텍스처 slot의
+// parameter는 파라미터 slot일 때만). 오류: 위반 CorruptData.
 ROCKS_MATERIALSCHEMA_API Result<void>
 ValidateMaterialArtifact(const MaterialArtifact& artifact,
                          const MaterialArtifactTables& tables) noexcept;
@@ -48,9 +52,12 @@ ValidateMaterialParameterTable(Span<const MaterialParameterInfo> parameters) noe
 //   if (!ValidateCookedMaterial(material.parameters.View(), material.artifacts.View(),
 //                               material.formatArtifacts.View(),
 //                               material.referencedTextures.Size(),
-//                               material.parameterCollections.Size())) { /* 기본 머티리얼 */ }
-ROCKS_MATERIALSCHEMA_API Result<void> ValidateCookedMaterial(
-    Span<const MaterialParameterInfo> parameters, Span<const MaterialArtifact> artifacts,
-    Span<const MaterialFormatArtifact> formatArtifacts, usize textures, usize collections) noexcept;
+//                               material.parameterCollections.Size(),
+//                               material.subsurfaceProfiles.Size())) { /* 기본 머티리얼 */ }
+ROCKS_MATERIALSCHEMA_API Result<void>
+ValidateCookedMaterial(Span<const MaterialParameterInfo> parameters,
+                       Span<const MaterialArtifact> artifacts,
+                       Span<const MaterialFormatArtifact> formatArtifacts, usize textures,
+                       usize collections, usize subsurfaceProfiles) noexcept;
 
 } // namespace rocks::material

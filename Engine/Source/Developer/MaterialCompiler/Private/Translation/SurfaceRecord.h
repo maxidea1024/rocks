@@ -86,10 +86,13 @@ enum class SurfaceField : uint8 {
     CustomData1 = 10,
     Opacity = 11,
     ShadingModel = 12,
-    AmbientOcclusion = 13
+    AmbientOcclusion = 13,
+    // subsurface profile 값(행 / 255 — SubsurfaceProfile·Eye 모델이 읽는다, Renderer 32.6.5절).
+    // 고전·Eye 기록에서 NoIrValue는 머티리얼 기본 profile이다(TranslateSurface가 필요할 때 채운다).
+    SubsurfaceProfile = 14
 };
 
-inline constexpr usize SurfaceFieldCount = 14;
+inline constexpr usize SurfaceFieldCount = 15;
 
 // 표면 노드의 연결된 핀 속성이다(UE FSubstrateMaterialInfo::AddPropertyConnected의 MP_* 가운데
 // decal desc가 읽는 것 — Renderer 30.5절 개정 133). DiffuseAlbedo는 UE MP_DiffuseColor, F0는
@@ -131,7 +134,7 @@ struct SurfaceRecord {
     Guid node;
     IrValueId fields[SurfaceFieldCount] = {NoIrValue, NoIrValue, NoIrValue, NoIrValue, NoIrValue,
                                            NoIrValue, NoIrValue, NoIrValue, NoIrValue, NoIrValue,
-                                           NoIrValue, NoIrValue, NoIrValue, NoIrValue};
+                                           NoIrValue, NoIrValue, NoIrValue, NoIrValue, NoIrValue};
     // Decal·연산의 자식 표면 값(SurfaceRef)이다. Decal·Weight는 [0]만 쓴다. HorizontalMix는
     // (Background, Foreground), VerticalLayer는 (Top, Base), Add·Select는 (A, B)다.
     IrValueId children[2] = {NoIrValue, NoIrValue};

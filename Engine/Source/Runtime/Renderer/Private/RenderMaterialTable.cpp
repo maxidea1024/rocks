@@ -428,9 +428,11 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     };
 
     // 쿠킹 데이터 전체를 한 번 검증한다(머티리얼 EC4c — 번호 필드를 믿기 전에).
+    // TODO(RS9b1b): profile 표 크기는 머티리얼 렌더 desc가 준다(그 전에는 profile 번호를 가리키는
+    // artifact가 손상으로 실패한다 — 기본 profile만 통과).
     if (!material::ValidateCookedMaterial(material.parameters, material.artifacts,
                                           material.formatArtifacts, material.referencedTextureCount,
-                                          material.parameterCollectionCount)) {
+                                          material.parameterCollectionCount, 0)) {
         fail("cooked material data is corrupt (ValidateCookedMaterial)");
         return;
     }
@@ -495,7 +497,8 @@ void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     // 상수는 렌더 lane에서 평가한다(결정적 — 결정 RB1).
     if (!material.constants.TryResize(static_cast<usize>(artifact.floatVectors) * 4) ||
         !workspace_.Prepare(artifact.program.Size()) ||
-        !material::EvaluateMaterialConstants(artifact, {material.parameters, extents_.View()},
+        !material::EvaluateMaterialConstants(artifact,
+                                             {material.parameters, extents_.View(), {}, 0},
                                              workspace_, material.constants.View())) {
         material.constants.Clear();
         fail("material constants could not be evaluated");
