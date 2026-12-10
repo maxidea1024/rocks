@@ -86,13 +86,14 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 형상 바뀜 통지: `NavigationSystem::OnNavigationGeometryChanged(primitive)`. `PrimitiveComponent::UpdateBodyGeometry`(형상 크기 바뀜)와 `StaticMeshComponent::OnLoadedMeshChanged`(메시 바뀜·비동기 읽기 끝 — 물리 상태를 다시 만드는 경로라 `UpdateBodyGeometry`를 지나지 않는다)가 관여 Primitive면 `NotifyNavigationGeometryChanged`로 부른다(weld된 Primitive의 다시 합치기 경로 포함, 등록 전 컴포넌트는 부르지 않는다). 관여 여부가 바뀌는 경로(`SetCanEverAffectNavigation`·충돌 바뀜·편집기 값 수정)의 갱신은 NV4다(UE `UpdateNavigationData`). NV2 구현은 다음 Tick에 모든 agent를 다시 짓는다(Info 로그 — BeginPlay 뒤에 도착한 메시가 조용히 빠지지 않게). NV4가 dirty tile로 바꾼다.
 
 **NV2b 물리 표면 꺼내기(ND8)**
-- Physics 공개 `ExtractBodyElementSurface(element, settings, vertices, indices)`: Convex(점 → hull, 또는 쿠킹 형상 복원)·TriangleMesh(삼각형 그대로, 또는 쿠킹 형상 복원)의 표면 삼각형을 원소 공간(center·rotation 적용, scale 전 cm)으로 배열 뒤에 더한다. 감김은 1.3절 입력 규칙(대수 cross가 바깥)이다. 쿠킹 형식 불일치 규칙은 body 경로와 같다(개발 구성은 점·삼각형으로, Release·원천 없음은 거부 — Warning). 다른 종류는 `InvalidArgument`다.
+- Physics 공개 `ExtractBodyElementSurface(element, settings, vertices, indices)`: Convex(점 → hull, 또는 쿠킹 형상 복원)·TriangleMesh(삼각형 그대로, 또는 쿠킹 형상 복원)의 표면 삼각형을 원소 공간(center·rotation 적용, scale 전 cm)으로 배열 뒤에 더한다. 감김은 1.3절 입력 규칙(대수 cross가 바깥)이다. 쿠킹 형식 불일치 규칙은 body 경로와 같다(개발 구성은 점·삼각형으로, Release·원천 없음은 거부 — Warning, 장면 cache가 없어 부를 때마다 남는다). 쿠킹 형상 없는 TriangleMesh는 Release에서도 원천 삼각형을 낸다(Jolt 형상을 만들지 않는다 — body 경로는 거부). 다른 종류와 index가 uint32를 넘는 결과는 `InvalidArgument`다. 정점은 삼각형 사이에 공유되지 않을 수 있고, 원천 메시의 퇴화 삼각형은 남는다(Recast가 걸을 수 없는 면으로 친다). 알려진 한계: hull 경로는 center·rotation을 점에 넣은 뒤 Jolt float(m)로 왕복하므로 center가 크면 정밀도가 준다(10km에 약 0.1cm).
 - 구현: 형상을 만들거나 복원한 뒤(`JoltRuntimeLease`를 쥔다 — 쿠킹 함수와 같다) `GetTrianglesStart`에 `inPositionCOM` = 형상 질량 중심(hull은 점을 질량 중심 기준으로 옮겨 저장한다), 회전 단위, scale 1, 상자는 모든 삼각형을 품는 큰 상자(MeshShape는 상자로 거른다)를 준다. 출력은 Jolt 축·m라 `FromJoltDisplacement`로 되돌린다. 축 사상은 행렬식 +1 순환 치환이라 감김이 보존된다. 쿠킹 메시는 언제나 단일 MeshShape다(CompoundShape는 삼각형 꺼내기를 지원하지 않는다).
 
 **NV2c 빌드 확장**
 - `NavMeshBuilder::Build(geometry, Span<const Box<double>> bounds, agent, generation, WorkerScheduler* scheduler = nullptr)`: 경계 여럿(UE `InclusionBounds`). 원점은 합 상자 중심(1.3절), 높이 한도는 합 상자 Z 범위(2.3절). 어느 경계와 겹치는 tile만 짓는다. 경계 거르기는 span이 넓힌 경계 **모두**의 밖일 때 지운다(UE `ApplyVoxelFilter`는 tile과 겹치는 경계 목록을 본다 — `RecastNavMeshGenerator.cpp:2282–2356`).
 - tile별 삼각형 분배: 삼각형 x·z 경계를 borderSize·cs만큼 넓혀 걸치는 tile마다 삼각형 번호를 넣는다(NV1의 tile마다 전체 훑기 대신).
 - scheduler가 있으면 tile을 `ParallelFor`로 짓는다(tile마다 Recast 문맥·작업 buffer). `addTile`은 부른 스레드에서 tile 순서대로 한다 — 결과가 scheduler 유무와 같다. tile 하나라도 실패하면 빌드 전체가 첫 오류로 실패한다.
+- 구현: 경계마다 tile 범위를 모아 (ty, tx) 순서로 정렬하고 겹친 tile을 합친다(겹친 경계도 tile은 한 번). tile 수 한도(2^28)는 경계마다 더한 값으로 보고, 경계끼리 너무 멀어 tile 번호가 ±2^30을 넘으면 거부한다(`InvalidArgument`). 경계 없음도 거부한다. 삼각형 분배는 두 번 훑는 CSR이고 겹침 판정은 tile 빌드와 같은 float 범위다(NV1과 같은 tile 삼각형 목록). 넓은 삼각형은 후보 격자 대신 지을 tile을 차례로 본다. 시험용 비공개 export `navigation::AppendTileBytes`(Private/NavMeshTileBytes.h)가 tile byte를 꺼낸다 — Recast는 전역 상태 라이브러리라 시험 실행 파일이 그 헤더를 보지 않는다.
 
 **NV2d 수집**
 - 수집기(`Navigation` 비공개, 시험용 공개 함수 `CollectNavGeometry(world, out)`): World의 Actor·PrimitiveComponent 가운데 `IsNavigationRelevant`인 것의 `BuildBodyGeometry` 원소를 월드 삼각형으로 `NavGeometry`에 더한다.

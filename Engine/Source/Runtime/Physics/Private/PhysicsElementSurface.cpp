@@ -6,6 +6,7 @@
 #include "JoltRuntime.h"
 #include "PhysicsLog.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 
@@ -55,6 +56,19 @@ Result<void> SurfaceOutOfMemory() noexcept {
     return Result<void>::Failure(ErrorCode::OutOfMemory);
 }
 
+// 정점 added개를 더해도 index가 uint32에 들어가는지 본다.
+bool FitsIndexRange(usize existing, usize added) noexcept {
+    const usize limit = static_cast<usize>(NumericLimits<uint32>::Max());
+    return existing <= limit && added <= limit - existing;
+}
+
+Result<void> SurfaceTooLarge(usize existing) noexcept {
+    Log::Warning(physics::LogPhysics,
+                 "Collision element surface does not fit 32-bit indices after {Vertices} vertices",
+                 existing);
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
 // Jolt 형상의 삼각형을 원소 공간 cm로 더한다. 형상 점은 질량 중심 기준으로 저장되므로 질량 중심을
 // 위치로 준다(hull — ConvexHullShape.cpp:96–153). 상자는 모든 삼각형을 품는다(MeshShape가 거른다).
 Result<void> AppendShapeTriangles(const JPH::Shape& shape, Array<Vec3d>& vertices,
@@ -69,8 +83,12 @@ Result<void> AppendShapeTriangles(const JPH::Shape& shape, Array<Vec3d>& vertice
             break;
         }
 
-        for (usize corner = 0; corner < static_cast<usize>(count) * SurfaceVerticesPerTriangle;
-             ++corner) {
+        const usize corners = static_cast<usize>(count) * SurfaceVerticesPerTriangle;
+        if (!FitsIndexRange(vertices.Size(), corners)) {
+            return SurfaceTooLarge(vertices.Size());
+        }
+
+        for (usize corner = 0; corner < corners; ++corner) {
             const JPH::Float3& point = batch[corner];
             const uint32 index = static_cast<uint32>(vertices.Size());
             if (!vertices.TryPushBack(physics::FromJoltDisplacement(JPH::Vec3(point))) ||
@@ -97,6 +115,10 @@ Result<void> AppendMeshTriangles(const BodyShapeElement& element, Array<Vec3d>& 
     if (!rotation) {
         physics::WarnTriangleMeshRejected("the element rotation is invalid", mesh.vertices.Size());
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!FitsIndexRange(vertices.Size(), mesh.vertices.Size())) {
+        return SurfaceTooLarge(vertices.Size());
     }
 
     const uint32 base = static_cast<uint32>(vertices.Size());

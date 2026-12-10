@@ -17,6 +17,6 @@ public sealed class Navigation : EngineModuleRules
     // ObjectRuntime: reflection of the settings structs. CoreTypeBindings: the Vec3d mirror of the query extent.
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "World"];
 
-    // Recast: navigation mesh generation (Recast) and queries (Detour).
-    protected override string[] PrivateDependencies => ["Recast"];
+    // Recast: navigation mesh generation (Recast) and queries (Detour). Task: tiles built on worker threads (ParallelFor).
+    protected override string[] PrivateDependencies => ["Recast", "Task"];
 }
