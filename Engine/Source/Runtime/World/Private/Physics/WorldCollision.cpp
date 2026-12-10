@@ -87,6 +87,18 @@ struct BodyQueryPose {
     Quatd rotation;
 };
 
+// body별 질의에서 뺄 body인지다: 빈 칸과 장면에서 물리를 끈 body다(UE가 GetAllPhysicsObjects를
+// AreAllDisabled로 거른다 — PrimitiveComponent.cpp:3741, PhysicsModule 9.9.5절). 끔 읽기가 실패하면
+// (없는 handle) 빼지 않아 자세 읽기가 오류를 낸다.
+bool SkipsQueryBody(const PhysicsScene& scene, PhysicsBodyHandle body) noexcept {
+    if (body.IsNull()) {
+        return true;
+    }
+
+    auto disabled = scene.IsBodyPhysicsDisabled(body);
+    return disabled && disabled.Value();
+}
+
 // body의 지금 월드 자세를 지금 컴포넌트 자세(scale 없음) 기준 상대로 두고 질의 회전에 붙인다:
 // 질의 위치 + offset, rotation이다. 오류: 없는 handle·옛 세대(ReadKinematics).
 Result<BodyQueryPose> PoseBodyForQuery(const PhysicsScene& scene, PhysicsBodyHandle body,
@@ -162,7 +174,7 @@ Result<bool> OverlapPerBody(const PhysicsScene& scene, const ComponentQuery& que
     const Quatd queryRotation = rotation.TryNormalize().Value();
     Array<OverlapResult> found(overlaps.GetAllocator());
     for (const PhysicsBodyHandle body : query.bodies) {
-        if (body.IsNull()) {
+        if (SkipsQueryBody(scene, body)) {
             continue;
         }
 
@@ -463,7 +475,7 @@ Result<bool> ComponentTraceAll(World& world, ObjectHandle component, const Vec3d
         const Quatd queryRotation = rotation.TryNormalize().Value();
         bool blocked = false;
         for (const PhysicsBodyHandle body : query.bodies) {
-            if (body.IsNull()) {
+            if (SkipsQueryBody(*scene, body)) {
                 continue;
             }
 

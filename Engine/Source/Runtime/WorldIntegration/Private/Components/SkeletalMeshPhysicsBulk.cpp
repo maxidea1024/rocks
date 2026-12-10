@@ -202,6 +202,72 @@ Vec3d SkeletalMeshComponent::GetBoneLinearVelocity(Name bone) const noexcept {
     return read.Value().linearVelocity;
 }
 
+void SkeletalMeshComponent::SetAllBodiesBelowPhysicsDisabled(Name bone, bool disabled,
+                                                             bool includeSelf) noexcept {
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    // UE SMP:1479: ForEachBodyBelow(skipCustomType 거짓)의 body마다 끄고, 다시 켜면 뼈 자세로
+    // 순간이동한다(SetBodyTransform TeleportPhysics·autoWake). 물리 상태가 없으면
+    // ForEachBodyBelow가 알린다.
+    const Transform3d componentWorld =
+        Transform(WorldQuaternion(), WorldLocation(), WorldScale3D()).ToTransform3d();
+    Span<const Transform3f> pose = ComponentSpaceTransforms();
+    (void)ForEachBodyBelow(
+        bone, includeSelf, false, [&](int32 body, PhysicsBodyHandle handle) noexcept {
+            if (scene == nullptr || handle.IsNull()) {
+                return;
+            }
+
+            if (auto set = scene->SetBodyPhysicsDisabled(handle, disabled); !set) {
+                Log::Warning(LogSkeletalPhysicsBulk,
+                             "Skeletal mesh component #{Slot} could not change physics disable of "
+                             "ragdoll body {Body} ({Error})",
+                             Handle().slot, body, set.Error());
+                return;
+            }
+
+            const usize index = static_cast<usize>(body);
+            const int32 poseBone = bodyBones_[index];
+            if (disabled || poseBone < 0 || static_cast<usize>(poseBone) >= pose.Size()) {
+                return;
+            }
+
+            const Transform3d boneWorld = Transform3d::MultiplyDiscardShear(
+                pose[static_cast<usize>(poseBone)].ToTransform3d(), componentWorld);
+            if (!boneWorld.IsValid()) {
+                Log::Warning(
+                    LogSkeletalPhysicsBulk,
+                    "Skeletal mesh component #{Slot} left re-enabled ragdoll body {Body} in "
+                    "place: its bone transform is invalid",
+                    Handle().slot, body);
+                return;
+            }
+
+            // scale은 body의 지금 값이다(뼈 scale로 형상을 다시 만들지 않는다 — 9.9.5절).
+            scene->SetBodyTransform(
+                handle, Transform(boneWorld.rotation, boneWorld.translation, bodyScales_[index]),
+                TeleportMode::TeleportPhysics);
+        });
+}
+
+bool SkeletalMeshComponent::IsBodyPhysicsDisabled(Name bone) const noexcept {
+    const int32 body = BodyInstanceIndex(bone);
+    const PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    if (body == NoPhysicsBody || scene == nullptr || bodies_[static_cast<usize>(body)].IsNull()) {
+        return false;
+    }
+
+    auto read = scene->IsBodyPhysicsDisabled(bodies_[static_cast<usize>(body)]);
+    if (!read) {
+        Log::Warning(LogSkeletalPhysicsBulk,
+                     "Skeletal mesh component #{Slot} could not read physics disable of ragdoll "
+                     "body {Body} ({Error})",
+                     Handle().slot, body, read.Error());
+        return false;
+    }
+
+    return read.Value();
+}
+
 void SkeletalMeshComponent::SetAllPhysicsLinearVelocity(const Vec3d& velocity,
                                                         bool addToCurrent) noexcept {
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
