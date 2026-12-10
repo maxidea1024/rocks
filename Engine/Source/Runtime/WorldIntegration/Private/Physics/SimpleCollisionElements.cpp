@@ -54,6 +54,67 @@ namespace {
 
 } // namespace
 
+Result<SharedPtr<CookedShape>>
+ReadCookedShapeBulk(const CookedShapeFormat& format, const BulkDataRef& ref, const Package& package,
+                    Allocator& allocator, const LogCategory& category, const char* source,
+                    const char* what, usize index, Span<const uint16> materialSlots) noexcept {
+    using ShapeResult = Result<SharedPtr<CookedShape>>;
+    auto bytes = package.BulkBytes(ref);
+    if (!bytes) {
+        Log::Warning(category,
+                     "{Source} cooked {What} shape {Index} bulk could not be read: {Error}", source,
+                     what, static_cast<uint64>(index), ErrorCodeName(bytes.Error()));
+        return ShapeResult::Failure(bytes.Error());
+    }
+
+    auto made = SharedPtr<CookedShape>::TryMake(allocator, allocator);
+    if (!made) {
+        return ShapeResult::Failure(made.Error());
+    }
+
+    if (auto copied = made.Value()->bytes.TryAppend(bytes.Value()); !copied) {
+        return ShapeResult::Failure(copied.Error());
+    }
+
+    made.Value()->format = format;
+    made.Value()->hash = ref.hash;
+    if (auto copied = made.Value()->materialSlots.TryAppend(materialSlots); !copied) {
+        return ShapeResult::Failure(copied.Error());
+    }
+
+    return ShapeResult::Success(Move(made.Value()));
+}
+
+Result<void> ReadCookedConvexShapes(const CookedShapeFormat& format, Span<const BulkDataRef> refs,
+                                    const Package* package, Allocator& allocator,
+                                    const LogCategory& category, const char* source,
+                                    Array<SharedPtr<CookedShape>>& out) noexcept {
+    out.Clear();
+    if (auto resized = out.TryResize(refs.Size()); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < refs.Size(); ++index) {
+        if (refs[index].IsEmpty()) {
+            continue;
+        }
+
+        if (package == nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto read = ReadCookedShapeBulk(format, refs[index], *package, allocator, category, source,
+                                        "convex", index);
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        out[index] = Move(read.Value());
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ReadSimpleCollisionElements(const SimpleCollision& collision,
                                          Span<const SharedPtr<CookedShape>> cookedConvexes,
                                          const Package* package, const LogCategory& category,

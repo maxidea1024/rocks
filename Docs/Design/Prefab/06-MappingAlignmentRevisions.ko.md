@@ -101,6 +101,10 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 51(2026-12-10): PF6c2a 구현 반영(15.20절 — 집합 없는 spawn root Entity와 spawn 지우기 대응을 원형 `NodeEntity`로, 시험 목록).
 - 개정 60(2026-12-10): PF6d1 리뷰 반영(15.27절 — 복제 걷기 일 수 상한·Warning 한 번, 기준·중첩 가지 조회 오류 건너뜀, 걷기 한도·추가 노드 겹침 시험, 명시 override 남은 범위).
 - 개정 61(2026-12-10): PF6d2 구현 반영(15.27절 — World `ComponentAnchorFrame`·`rootFrames`·앵커 지우기 한 곳, 중첩 경로 frame 추적 spawn·구움, 편집 열기 경로 transform 거부 유지, 뗀 중첩 Actor 시험을 PF6d3으로).
+- 개정 62(2026-12-11): PF6d2 리뷰 반영(15.27절 — frame 판 `SetComponentAnchor`의 실패 검사를 frame 변경 전에, shear 아래 성분 값 정책 주석, frame 되돌리기·slot 재사용·묶음 spawn root frame 시험).
+- 개정 63(2026-12-11): PF6d3 상세·구현(15.27절 — 명시 override 열쇠 `PrefabNodeRef`(주소 Entity), 진단 `PrefabOverrideIssue::path`, 중첩 왕복·사본별 명시·뗀 중첩 root·주소 검사 시험, subsystem 중첩 배치 시험은 PF8로).
+- 개정 64(2026-12-11): PF6d3 리뷰 반영(15.27절 — 고아 진단 `PrefabIssueNoPath`, 경로 frame 공용 함수 `MakePrefabPathAnchorFrame`·편집기 떼기 절차, 수집 frame 불일치 Warning, EditScope 주소 계약, 레벨 인스턴스 도메인 합성 시험).
+- 개정 65(2026-12-11): PF6e 상세(15.29절 — 새 장 파일 13-Pf6eEditor: 저장 입력 `PrefabSaveInput`(추적 인스턴스 id), 중첩 대상 표·참조 행 판정, 가상 뿌리 걷기, shear 검사, Hard 의존, revision v2, variant 편집 원형 Entity frame, 열기 `OpenPrefabAssetForEditing`·행 채우기 공용, 추가 중첩 층 인스턴스(PF6e3 개요)).
 - 개정 59(2026-12-10): PF6d 상세 교차검증 반영(15.27절 — World 앵커 frame(행렬)로 추적 spawn shear 실패 없앰, `removedActors_`·수집 주소 경로·겹침 검사를 PF6d1로, 복제 걷기 집합 접두·한도, 명시 override 주소 열쇠·진단 경로를 PF6d3로, 시험 보강).
 - 개정 58(2026-12-10): PF6c3 리뷰 반영(15.26절 — 기억한 실패를 돌려줄 때 로그 없음·진단 asset = 뿌리, 게임 공급 펼치기 시험), PF6d 상세(15.27절 — PF6d1 주소·Entity 유도 자리, PF6d2 앵커·구움 World root frame, PF6d3 수집 경로).
 - 개정 57(2026-12-10): PF6c3 조회 길(15.26절 — `GetPrefabArchetypeById`·`HasPrefabComposition`, 편집기 배치 공급·게임 lease 조회 전환, 펼치기 실패 뿌리 키 기억, 안쪽 원형 캐시, 시험 다섯·시험 장면 헤더 분리), 15.25절 재확인 뒤 남긴 범위.

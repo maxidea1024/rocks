@@ -427,9 +427,11 @@ TEST(Navigation_DisjointBoundsSkipGap) {
     REQUIRE(doubled);
     CHECK(doubled.Value().TileCount() == united.TileCount());
 
-    // 맞닿은 경계 둘은 이음매에서 길이 끊기지 않는다(넓힌 경계 하나라도 품으면 span을 둔다).
-    const Box<double> halves[] = {Bounds(-LongHalf, -FloorHalf, -200.0, 0.0, FloorHalf, 600.0),
-                                  Bounds(0.0, -FloorHalf, -200.0, LongHalf, FloorHalf, 600.0)};
+    // 맞닿은 경계 둘은 이음매에서 길이 끊기지 않는다(넓힌 경계 하나라도 품으면 span을 둔다 —
+    // 이음매를 tile 안 X = 300에 두어 tile 경계와 겹치지 않게 한다).
+    constexpr double Seam = 300.0; // cm
+    const Box<double> halves[] = {Bounds(-LongHalf, -FloorHalf, -200.0, Seam, FloorHalf, 600.0),
+                                  Bounds(Seam, -FloorHalf, -200.0, LongHalf, FloorHalf, 600.0)};
     Result<NavMesh> joined =
         NavMeshBuilder::Build(floor, halves, NavAgentSettings{}, NavMeshGenerationSettings{});
     REQUIRE(joined);

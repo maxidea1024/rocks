@@ -508,7 +508,18 @@ uint32 OverrideApply::EffectiveOf(uint32 address) const noexcept {
 }
 
 Result<void> OverrideApply::PushIssue(const PrefabOverrideIssue& issue, uint32 node) noexcept {
-    if (!sink_->TryPushBack(issue) || !issueNodes_.TryPushBack(node)) {
+    PrefabOverrideIssue placed = issue;
+    // 원형 노드는 그 경로 번호, 추가 노드는 0(그 집합 층), 원형에 없는 주소는 PrefabIssueNoPath다.
+    // 번호 표가 없으면(펼치기) 0이다.
+    if (nodePaths_.IsEmpty()) {
+        placed.path = 0;
+    } else if (node == MissingNode) {
+        placed.path = PrefabIssueNoPath;
+    } else {
+        placed.path = node < nodePaths_.Size() ? nodePaths_[node] : 0;
+    }
+
+    if (!sink_->TryPushBack(placed) || !issueNodes_.TryPushBack(node)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 

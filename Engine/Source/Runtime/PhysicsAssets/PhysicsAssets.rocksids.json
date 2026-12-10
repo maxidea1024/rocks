@@ -528,6 +528,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicsAsset::cookedFormat",
+      "id": "3f2ac3c8c85d486e806625feeda82d0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PhysicsAsset::notForDedicatedServer",
       "id": "069b2525a201430e9e0e1a0b6df0cbdb",
       "aliases": [],
@@ -551,6 +558,13 @@
       "kind": "field",
       "name": "rocks::PhysicsAssetBody::considerForBounds",
       "id": "6c89f875c1484b61b534b6ecbbf4d0a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsAssetBody::cookedConvexes",
+      "id": "f694611af43a4a58b71feaa81dd88a1c",
       "aliases": [],
       "retired": false
     },

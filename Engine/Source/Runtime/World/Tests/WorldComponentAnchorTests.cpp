@@ -445,4 +445,86 @@ TEST(ComponentAnchor_FrameMatrixAndLifetime) {
     REQUIRE(world.Shutdown());
 }
 
+// frame 판 SetComponentAnchor의 실패는 frame을 앞 상태로 둔다: 무효 앵커로 실패하면 있던 frame
+// (항등 frame으로 바꾸려던 경우도, 다른 frame으로 바꾸려던 경우도)이 그대로이고, 시작한 게임
+// World의 Static은 frame 없이 NotFound 그대로다. frame을 가진 component를 파괴·GC한 뒤 같은 slot을
+// 다시 쓴 component에는 frame이 없다.
+TEST(ComponentAnchor_FrameRollbackAndSlotReuse) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const Transform inner(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion(), Vec3d(10.0, 0.0, 0.0),
+                          Vec3d::One());
+    const Transform outer(Quatd::Identity(), Vec3d(100.0, 0.0, 0.0), Vec3d(2.0, 1.0, 1.0));
+    const Transform chain[] = {inner, outer};
+    auto frame = MakeComponentAnchorFrame(chain);
+    REQUIRE(frame);
+    const Transform otherChain[] = {outer};
+    auto otherFrame = MakeComponentAnchorFrame(otherChain);
+    REQUIRE(otherFrame);
+
+    auto actor = world.SpawnActor<AnchorActor>();
+    REQUIRE(actor);
+    const ObjectHandle scene = fixture.AddScene(actor.Value(), At(5.0, 0.0, 0.0));
+    REQUIRE(!scene.IsNull());
+    REQUIRE(world.SetComponentAnchor(scene, At(0.0, 0.0, 50.0), frame.Value()));
+    const Vec3d anchoredAt = fixture.WorldOf(scene).translation;
+    CHECK(NearVector(anchoredAt, 120.0, 5.0, 50.0));
+
+    Transform invalid;
+    invalid.rotation = Quatd(0.0, 0.0, 0.0, 0.0);
+    CHECK(world.SetComponentAnchor(scene, invalid, ComponentAnchorFrame{}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(world.SetComponentAnchor(scene, invalid, otherFrame.Value()).Error() ==
+          ErrorCode::InvalidArgument);
+    auto kept = world.GetComponentAnchorFrame(scene);
+    REQUIRE(kept);
+    CHECK(!kept.Value().identity);
+    bool sameMatrix = true;
+    for (usize index = 0; index < 16; ++index) {
+        sameMatrix = sameMatrix && kept.Value().matrix.m[index] == frame.Value().matrix.m[index];
+    }
+
+    CHECK(sameMatrix);
+    CHECK(NearVector(fixture.WorldOf(scene).translation, anchoredAt.x, anchoredAt.y, anchoredAt.z));
+
+    // 시작한 게임 World의 Static: 거부되고 frame도 앵커도 없다.
+    auto staticScene = world.AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(staticScene);
+    REQUIRE(world.With<SceneComponent>(staticScene.Value(), [](SceneComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Static);
+    }));
+    CHECK(world.SetComponentAnchor(staticScene.Value(), At(1.0, 0.0, 0.0), frame.Value()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(world.GetComponentAnchorFrame(staticScene.Value()).Error() == ErrorCode::NotFound);
+
+    // 파괴·GC 뒤 같은 slot을 다시 쓴 component에는 frame이 없다.
+    REQUIRE(world.DestroyComponent(scene));
+    REQUIRE(fixture.Frame());
+    // 전체 수집 뒤 회수 프레임이 slot을 free 목록에 돌려준다.
+    world.RequestFullCollection();
+    REQUIRE(fixture.Frame());
+    REQUIRE(fixture.Frame());
+    // slot을 다시 쓸 때까지 component를 더한다(재사용 차례는 registry 몫이라 정하지 않는다).
+    constexpr usize MaxReuseAttempts = 256;
+    ObjectHandle reused;
+    for (usize attempt = 0; attempt < MaxReuseAttempts && reused.IsNull(); ++attempt) {
+        const ObjectHandle added = fixture.AddScene(actor.Value(), At(5.0, 0.0, 0.0));
+        REQUIRE(!added.IsNull());
+        if (added.slot == scene.slot) {
+            reused = added;
+        }
+    }
+
+    REQUIRE(!reused.IsNull());
+    CHECK(world.GetComponentAnchorFrame(reused).Error() == ErrorCode::NotFound);
+    REQUIRE(world.SetComponentAnchor(reused, At(0.0, 0.0, 50.0)));
+    auto fresh = world.GetComponentAnchorFrame(reused);
+    REQUIRE(fresh);
+    CHECK(fresh.Value().identity);
+    CHECK(NearVector(fixture.WorldOf(reused).translation, 5.0, 0.0, 50.0));
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace world_component_anchor_tests_file

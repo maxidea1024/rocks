@@ -5,6 +5,7 @@
 #include <Platform/PlatformMath.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/ViewResolution.h>
+#include <Shared/SubsurfaceProfileLayout.h>
 
 namespace rocks::render {
 
@@ -338,6 +339,9 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.materialTextureDerivativeMultiply =
         static_cast<float>(platform::PlatformMath::Pow(2.0, mipBias));
     out.subsurfaceTransmittanceDistance = current.subsurfaceTransmittanceDistance;
+    // profile 반사는 Deferred view만 이중 lobe다(32.6.13절 RS9b2a — UE FORWARD_SHADING).
+    out.subsurfaceViewFlags =
+        current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u;
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
     out.postVolumeUserFlags = 0;

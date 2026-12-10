@@ -1,5 +1,7 @@
 #include "RendererTestMaterials.h"
 
+#include "../../../../Shaders/Shared/SubsurfaceProfileLayout.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Matrix4.h>
@@ -434,6 +436,14 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
           render::MaxSubsurfaceTransmittanceDistance);
     desc.subsurfaceTransmittanceDistance = NumericLimits<float>::Max() * 2.0f;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
+    // subsurface view 표지(32.6.13절 RS9b2a): Deferred view만 profile 이중 반사 lobe다.
+    desc.subsurfaceTransmittanceDistance = render::DefaultSubsurfaceTransmittanceDistance;
+    desc.renderPath = render::RenderPath::ForwardPlus;
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK(constants.subsurfaceViewFlags == 0u);
+    desc.renderPath = render::RenderPath::Deferred;
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK(constants.subsurfaceViewFlags == render::SubsurfaceViewDualSpecular);
 }
 
 // 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight

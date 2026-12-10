@@ -271,8 +271,8 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
     // 건너뛴 볼록 형상은 생성마다 한 번 알린다(body마다 내면 캐릭터가 많을 때 로그가 넘친다).
     if (deferredConvexes > 0) {
         Log::Warning(LogSkeletalPhysics,
-                     "Skeletal mesh component #{Slot} skips {Count} convex elements: cooked "
-                     "physics asset hulls are not supported yet",
+                     "Skeletal mesh component #{Slot} skips {Count} convex elements that have no "
+                     "cooked hull in this build",
                      Handle().slot, deferredConvexes);
     }
 

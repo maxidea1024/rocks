@@ -29,6 +29,11 @@ enum class PrefabOverrideEntryKind : uint8 {
 // 본문 참조·SoftEntityId 값을 null로 쓴 진단, kind는 Removed).
 inline constexpr uint32 PrefabOverrideBodyEntry = NumericLimits<uint32>::Max();
 
+// PrefabOverrideIssue::path의 "원형에 없는 주소" 값이다(고아 — 집합 주소가 원형에 없어 경로 번호가
+// 없다. 그 주소의 instancePath는 entry로 집합에서 찾는다, Docs/Design/Prefab 15.27절 PF6d3 리뷰
+// 반영). 0(빈 경로)과 갈린다.
+inline constexpr uint32 PrefabIssueNoPath = NumericLimits<uint32>::Max();
+
 // override 적용 진단 하나다(spawn은 계속한다 — 실패 원인은 failure). code는 PrefabOverrideOrphaned·
 // PrefabOverrideNeedsReview·PrefabOverrideTypeMismatch·PrefabReferenceToRemovedNode 등,
 // kind·entry는 그 진단을 낸 항목(참조 진단은 참조를 담은 항목 — 원형 본문 값이면 Removed와
@@ -38,6 +43,11 @@ struct PrefabOverrideIssue {
     PrefabOverrideEntryKind kind = PrefabOverrideEntryKind::Value;
     uint32 entry = 0;
     Guid node;
+    // node 주소를 품은 원형 경로 번호다(PrefabArchetype::Paths() 번호 — 0 = 빈 경로·추가 노드,
+    // 원형에 없는 주소(고아)는 PrefabIssueNoPath, Docs/Design/Prefab 15.27절 PF6d3). 같은 prefab 두
+    // 사본의 같은 NodeGuid를 가른다. 수집과 spawn 적용 진단이 채우고, 펼친 원형의 해석 진단은 0이다
+    // (PrefabArchetypeLayer.path가 맡는다).
+    uint32 path = 0;
 };
 
 // issues를 (종류, 코드)마다 Warning 로그 한 줄(개수와 첫 노드)로 남긴다(issues 받을 곳이 null인

@@ -149,6 +149,10 @@ private:
     Result<void> CheckRooted(AssetDiagnosticCode& code) noexcept;
     // 최상위 root(원형 기준)를 정하고 원형 최상위 root를 노드에 붙인 변경을 진단한다.
     Result<void> FindTopRoots() noexcept;
+    // 앵커 있는 원형 root(원형 노드 node)의 앵커 frame이 그 노드 경로 frame
+    // (MakePrefabPathAnchorFrame)과 다른지 보고 다르면 센다(15.27절 PF6d3 리뷰 반영 — 그 relative는
+    // 다른 공간 값이라 다시 spawn하면 다른 자리에 놓인다). 앵커가 없으면 아무것도 안 한다.
+    Result<void> CheckAnchorFrame(ObjectHandle root, usize node) noexcept;
     // 인스턴스 root component의 지금 부착 부모다.
     Result<ObjectHandle> InstanceParent(ObjectHandle root) noexcept;
     // 추가 노드 index의 Record를 만든다(Event 바인딩은 진단).
@@ -216,6 +220,9 @@ private:
     // 원형에서 붙어 있던 root 중 인스턴스에서 떼었고 앵커가 없는 것이다(배치를 기록하지 않는다 —
     // Docs/Design/Prefab 14.6절 PF5d3).
     HashSet<ObjectHandle> detachedRoots_;
+    // 앵커 frame이 경로 frame과 다른 원형 root 수와 처음 만난 노드다(CheckAnchorFrame).
+    usize frameMismatches_ = 0;
+    usize firstFrameMismatch_ = 0;
     RecordUnitIndex instanceIndex_;
     RecordUnitIndex bodyIndex_;
     RecordUnitIndex baseIndex_;
@@ -523,6 +530,10 @@ Result<void> Collector::FindTopRoots() noexcept {
                 if (auto reported = AddBodyIssue(rootNumber - 1); !reported) {
                     return reported;
                 }
+            } else if (parent.Value().IsNull()) {
+                if (auto checked = CheckAnchorFrame(root, rootNumber - 1); !checked) {
+                    return checked;
+                }
             }
 
             continue;
@@ -532,11 +543,59 @@ Result<void> Collector::FindTopRoots() noexcept {
             return Result<void>::Failure(added.Error());
         }
 
+        if (auto checked = CheckAnchorFrame(root, rootNumber - 1); !checked) {
+            return checked;
+        }
+
         if (!parent.Value().IsNull() && numbers_.Contains(parent.Value())) {
             if (auto reported = AddBodyIssue(rootNumber - 1); !reported) {
                 return reported;
             }
         }
+    }
+
+    // 조용히 넘기지 않는다: 값은 기록하되(앵커 공간 relative) 경로 frame과 다른 frame은 다시
+    // spawn한 자리를 바꾼다.
+    if (frameMismatches_ != 0) {
+        const Guid first = archetype_.NodeInfo()[firstFrameMismatch_].node;
+        Log::Warning(LogPrefabCollect,
+                     "Prefab collect: {Count} anchored roots have an anchor frame that differs "
+                     "from their nested path frame (first node {NodeHigh}:{NodeLow}); a respawn "
+                     "places them elsewhere. Set the frame with MakePrefabPathAnchorFrame",
+                     frameMismatches_, first.high, first.low);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Collector::CheckAnchorFrame(ObjectHandle root, usize node) noexcept {
+    auto frame = world_.GetComponentAnchorFrame(root);
+    if (!frame) {
+        if (frame.Error() == ErrorCode::NotFound) {
+            return Result<void>::Success();
+        }
+
+        return Result<void>::Failure(frame.Error());
+    }
+
+    // 원형은 해석·spawn이 같은 frame을 만들었다 — 만들 수 없으면 그 오류다.
+    auto expected = MakePrefabPathAnchorFrame(archetype_, archetype_.NodePaths()[node]);
+    if (!expected) {
+        return Result<void>::Failure(expected.Error());
+    }
+
+    // 같은 함수·같은 입력이면 같은 비트다(정확히 비교한다).
+    bool same = frame.Value().identity == expected.Value().identity;
+    for (usize index = 0; same && index < 16; ++index) {
+        same = frame.Value().matrix.m[index] == expected.Value().matrix.m[index];
+    }
+
+    if (!same) {
+        if (frameMismatches_ == 0) {
+            firstFrameMismatch_ = node;
+        }
+
+        ++frameMismatches_;
     }
 
     return Result<void>::Success();
@@ -1235,6 +1294,7 @@ Result<void> Collector::AddBodyIssue(usize node, PrefabOverrideEntryKind kind,
     issue.kind = kind;
     issue.entry = PrefabOverrideBodyEntry;
     issue.node = archetype_.NodeInfo()[node].node;
+    issue.path = archetype_.NodePaths()[node];
     return issues_.TryPushBack(issue) ? Result<void>::Success()
                                       : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
@@ -1371,9 +1431,11 @@ Result<void> Collector::CollectNode(usize node, AssetDiagnosticCode& code) noexc
     explicitUnits_ = nullptr;
     explicitKeys_ = {};
     if (input_.explicitOverrides != nullptr) {
-        const Guid& guid = archetype_.NodeInfo()[node].node;
-        explicitUnits_ = input_.explicitOverrides->Units(guid);
-        explicitKeys_ = input_.explicitOverrides->Keys(guid);
+        // 주소로 찾는다(같은 prefab 두 사본은 경로가 달라 따로다 — 15.27절 PF6d3).
+        const PrefabNodeRef address(archetype_.Paths()[archetype_.NodePaths()[node]].path.View(),
+                                    archetype_.NodeInfo()[node].node);
+        explicitUnits_ = input_.explicitOverrides->Units(address);
+        explicitKeys_ = input_.explicitOverrides->Keys(address);
     }
 
     const usize explicitCount = explicitUnits_ != nullptr ? explicitUnits_->Count() : 0;
@@ -1925,6 +1987,12 @@ Result<void> Collector::ReportEditScope() noexcept {
     // 뒤 항목 위치다.
     auto report = [&](PrefabOverrideEntryKind kind, usize entry, uint32 address,
                       const Guid& field) noexcept -> Result<void> {
+        // 수집의 값·key 항목은 모두 원형 노드 주소다(AddValue·AddKey가 node_ + 1로 만든다 — 추가
+        // 노드 값은 added Record다). 어기면 계약 위반이다.
+        if (address == 0 || address > out_.archetypeNodes) {
+            platform::Fatal("Prefab collect: value or key entry address is not an archetype node");
+        }
+
         const FieldSchema* found = FindField(expected_[address - 1].Schema(), field);
         if (found == nullptr || found->editor == nullptr ||
             found->editor->scope != EditScope::Archetype) {
@@ -1936,6 +2004,7 @@ Result<void> Collector::ReportEditScope() noexcept {
         issue.kind = kind;
         issue.entry = static_cast<uint32>(entry);
         issue.node = archetype_.NodeInfo()[address - 1].node;
+        issue.path = archetype_.NodePaths()[address - 1];
         return issues_.TryPushBack(issue) ? Result<void>::Success()
                                           : Result<void>::Failure(ErrorCode::OutOfMemory);
     };

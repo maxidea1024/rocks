@@ -1,7 +1,7 @@
-// subsurface profile atlas 배치와 인코딩 값이다(Docs/Design/Renderer 32.6.1·32.6.5절, UE
-// SubsurfaceProfile.cpp:368–437의 SSSS_*·ENC_* 정의). C++ atlas 행 계산(Renderer
-// SubsurfaceProfileAtlas)과 HLSL 해독(RS9b2부터)이 같은 값을 쓴다. 배치를 바꾸면 32.6.1절 표·
-// 셰이더·CPU 행 계산을 함께 바꾼다.
+// subsurface profile atlas 배치와 인코딩 값, profile 셰이딩 상수·view 표지다(Docs/Design/Renderer
+// 32.6.1·32.6.5·32.6.13절, UE SubsurfaceProfile.cpp:368–437의 SSSS_*·ENC_* 정의). C++ atlas 행
+// 계산(Renderer SubsurfaceProfileAtlas)·CPU 조명 기준과 HLSL 해독이 같은 값을 쓴다. 배치를
+// 바꾸면 32.6.1절 표· 셰이더·CPU 행 계산을 함께 바꾼다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -63,6 +63,19 @@ ROCKS_SUBSURFACE_FLOAT SubsurfaceMaxDualSpecularRoughness = 2.0f;
 // 커널 a를 [0, 1]에 넣는 분모 둘이다(UE TableMaxA·SUBSURFACE_RADIUS_SCALE).
 ROCKS_SUBSURFACE_FLOAT SubsurfaceKernelTableMaxA = 3.0f;
 ROCKS_SUBSURFACE_FLOAT SubsurfaceRadiusScale = 1024.0f;
+
+// 이중 반사 lobe 해독이다(32.6.13절 RS9b2a — UE GetSubsurfaceProfileDualSpecular,
+// SubsurfaceProfileCommon.ush:82–95): 배율 = lerp(1, 열 5 값 × 최대 거칠기, saturate((opacity −
+// 문턱) × fade 배율)), lobe 0 거칠기 하한(UE "specular explosion" 방지)이다.
+ROCKS_SUBSURFACE_FLOAT SubsurfaceDualSpecularOpacityThreshold = 0.1f;
+ROCKS_SUBSURFACE_FLOAT SubsurfaceDualSpecularFadeScale = 10.0f;
+ROCKS_SUBSURFACE_FLOAT SubsurfaceDualSpecularMinRoughness = 0.02f;
+
+// View 상수 subsurfaceViewFlags bit다(32.6.13절 RS9b2a). DualSpecular: profile 반사가 atlas의 이중
+// lobe다(Deferred view — UE FORWARD_SHADING 0, 그 view의 반투명 pass 포함). Forward+ view는 단일
+// lobe다. Scattering: 산란 분리·재합성이 켜진 view다(RS9b2b).
+ROCKS_SUBSURFACE_UINT SubsurfaceViewDualSpecular = 1;
+ROCKS_SUBSURFACE_UINT SubsurfaceViewScattering = 2;
 
 ROCKS_SHADER_STATIC_ASSERT(SubsurfaceKernel1Column ==
                                SubsurfaceKernel0Column + SubsurfaceKernel0Size,
