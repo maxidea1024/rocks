@@ -292,12 +292,13 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
         return Result<Out>::Failure(built.Error());
     }
 
-    if (auto checked = CheckNodeLimit(); !checked) {
-        return Result<Out>::Failure(checked.Error());
-    }
-
     if (auto built = BuildPlans(); !built) {
         return Result<Out>::Failure(built.Error());
+    }
+
+    // plan 뒤에 센다(추가 Object의 선언 subobject 수는 plan의 타입 lease가 안다 — 15.21절).
+    if (auto checked = CheckNodeLimit(); !checked) {
+        return Result<Out>::Failure(checked.Error());
     }
 
     PrefabBodyEncodeResult encoded(allocator_);
@@ -411,6 +412,16 @@ Result<void> PrefabExpander::AddBundle(const PrefabOverrideSet& set, AssetId pre
 }
 
 Result<void> PrefabExpander::BuildLayers() noexcept {
+    // 입력 모양(15.21절 — 손으로 만든 입력의 칸을 조용히 버리지 않는다).
+    if (!input_.base.IsNull() &&
+        (input_.objectCount != 0 || !input_.body.IsEmpty() || !input_.nested.IsEmpty())) {
+        return Contract("a variant input also holds a body or nested placements");
+    }
+
+    if (input_.base.IsNull() && !IsEmptyPrefabOverrideSet(input_.overrides)) {
+        return Contract("an input without a base holds variant overrides");
+    }
+
     // 묶음 적용 문맥이 묶음 칸(노드 정보)을 가리키므로 미리 자리를 잡아 옮겨지지 않게 한다.
     const usize bundleCount = input_.base.IsNull() ? input_.nested.Size() : 1;
     if (!layers_.TryReserve(bundleCount + 1) || !bundles_.TryReserve(bundleCount)) {
@@ -504,9 +515,15 @@ Result<void> PrefabExpander::CheckNodeLimit() const noexcept {
         total += layer.archetype->NodeCount();
     }
 
+    // 추가 Object와 그 선언 subobject(아는 타입)다. DeclaredSubobject 항목은 그 subobject와 같은
+    // 노드이고 NestedInstance는 층이 노드라 세지 않는다.
     for (const ExpandBundle& bundle : bundles_) {
-        for (const PrefabAddedNode& node : bundle.set->added) {
-            total += node.kind != PrefabAddedNodeKind::NestedInstance ? 1 : 0;
+        const PrefabOverrideSet& set = *bundle.set;
+        for (usize index = 0; index < set.added.Size(); ++index) {
+            if (set.added[index].kind == PrefabAddedNodeKind::Object) {
+                const prefab_override_apply::AddedNodePlan& planned = bundle.plan->added[index];
+                total += 1 + (planned.known ? planned.lease.Schema().subobjects.Size() : 0);
+            }
         }
     }
 
@@ -921,6 +938,27 @@ Result<void> PrefabExpander::CollectBundleOutput(const ExpandBundle& bundle) noe
 
     const PrefabOverrideSet& set = *bundle.set;
     const uint32 mainPath = layers_[bundle.firstLayer].paths[0];
+    // DeclaredSubobject 항목이 있는 자리는 그 항목의 주소 NodeGuid를 쓴다(항목 진단의 노드와
+    // 같게 — 15.21절). 키는 파생 NodeGuid(소유 Object NodeGuid, SubobjectGuid)다. 검증이 parent를
+    // 자기보다 앞 추가 Object 주소로 보장한다.
+    HashMap<Guid, Guid> entryGuids(allocator_);
+    for (uint32 index = 0; index < set.added.Size(); ++index) {
+        const PrefabAddedNode& added = set.added[index];
+        if (added.kind != PrefabAddedNodeKind::DeclaredSubobject) {
+            continue;
+        }
+
+        if (added.parent == 0 || added.parent > set.addresses.Size()) {
+            return Contract("a declared subobject entry has no owner address");
+        }
+
+        const Guid derived =
+            PrefabSubobjectNodeGuid(set.addresses[added.parent - 1].node, added.subobject);
+        if (!entryGuids.Insert(derived, set.addresses[set.archetypeNodes + index].node)) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+    }
+
     for (uint32 index = 0; index < set.added.Size(); ++index) {
         const ObjectHandle handle = bundle.apply->AddedNodes()[index];
         // 선언 subobject 항목은 소유 추가 Object 뒤에 이미 둔다(같은 handle).
@@ -945,7 +983,9 @@ Result<void> PrefabExpander::CollectBundleOutput(const ExpandBundle& bundle) noe
         for (usize slot = 0; slot < declared.Size(); ++slot) {
             PrefabNodeInfo inner;
             inner.subobject = schema[slot].id;
-            inner.node = PrefabSubobjectNodeGuid(node, inner.subobject);
+            const Guid derived = PrefabSubobjectNodeGuid(node, inner.subobject);
+            const Guid* entry = entryGuids.Find(derived);
+            inner.node = entry != nullptr ? *entry : derived;
             inner.kind = PrefabNodeKind::ClassSubobject;
             if (auto pushed = PushOutput(declared[slot], inner, mainPath); !pushed) {
                 return pushed;

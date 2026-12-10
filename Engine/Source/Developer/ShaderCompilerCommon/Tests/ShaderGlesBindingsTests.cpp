@@ -198,10 +198,12 @@ TEST(ShaderGlesBindings_PlanSlotsHeaderAndReferences) {
           sample.plan.queries[1].unit == 1 &&
           sample.plan.queries[1].texture.View() == StringView("Noise") &&
           sample.plan.queries[1].sampler.IsEmpty());
-    // typed buffer(사용 쌍 없음)는 SPIR-V binding을 유닛으로 바꾼다.
+    // typed buffer(사용 쌍 없음)는 SPIR-V binding을 유닛으로 바꾸고 이름을 결합과 같은
+    // `<단계>s<순번>`으로 바꾼다(SSD102).
     REQUIRE(sample.plan.bindings.Size() == 1);
     CHECK(sample.plan.bindings[0].set == 1 && sample.plan.bindings[0].binding == 3 &&
-          sample.plan.bindings[0].glBinding == 2);
+          sample.plan.bindings[0].glBinding == 2 &&
+          sample.plan.bindings[0].name.View() == StringView("ps2"));
 
     // 값 2 golden: 배열(View h 6·i 1, 루트 h 1), 샘플러 셋, 복사 표 셋.
     ShaderGlesBindingHeader header(TestAllocator());
@@ -217,7 +219,7 @@ TEST(ShaderGlesBindings_PlanSlotsHeaderAndReferences) {
     CHECK(header.samplers[0].source == ShaderSamplerSource::Own &&
           header.samplers[1].source == ShaderSamplerSource::SharedClamp &&
           header.samplers[2].source == ShaderSamplerSource::None &&
-          header.samplers[2].name == StringView("Lights"));
+          header.samplers[2].name == StringView("ps2"));
     // 슬롯 0–4 float → h[0..4], 5 int → i[0], 6·7 float(colors) → h[5..6].
     REQUIRE(header.copies.Size() == 4);
     CHECK(header.copies[0].sourceOffset == 0 && header.copies[0].bytes == 80 &&

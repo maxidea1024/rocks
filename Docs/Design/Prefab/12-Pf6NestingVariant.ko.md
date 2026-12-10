@@ -329,7 +329,19 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
   - `PrefabResolve_ChangedDefaultsPropagate`(전파와 빈 `Judged()`), `PrefabResolve_ExpansionContractAndLaterStage`(항목 0개·자식 항목 없음·캐시 원형 구성 다름·이름 pool 없음, PF6c2b 몫 입력 거부)
 - **시험(PF6c2b)**: `PrefabResolve_EntriesInsideAddedNestedInstance`, `PrefabNesting_CrossReferencesFilled`, weak 행·강한 배열 원소 행·weak 배열 원소 행, Cooked 펼치기, 추가 중첩 층에서 지운 Actor를 주 층·payload가 가리킴, 추가 Component의 parent가 추가 중첩 층 노드, 형제 묶음·추가 중첩 층과의 겹침.
 
-### 15.21 개정 기록
+### 15.21 PF6c2a 리뷰 반영(개정 13)
+
+구현 리뷰(치명 0·중요 2·권장 4)를 반영한다. 앞 절과 다르면 이 절이 맞다.
+
+- **노드 한도는 plan 뒤에 센다**(권장 1): 층 원형 노드 수 + 만드는 추가 노드 수(NestedInstance 제외) + 아는 타입 추가 Object마다 그 선언 subobject 수다. 그래서 검사는 `BuildOverridePlan` 뒤, Stage 전이다(넘치면 지금처럼 `CapacityExceeded`·`PrefabNodeLimit`와 Error 로그 — 끝 인코딩까지 가지 않는다).
+- **선언 subobject 노드 Guid**(권장 2): 추가 Object의 선언 subobject 자리에 DeclaredSubobject 항목이 있으면 펼친 노드 Guid는 그 항목의 주소 NodeGuid다(항목 진단의 `issue.node`와 같게). 항목이 없으면 `PrefabSubobjectNodeGuid(Object NodeGuid, SubobjectGuid)`다.
+- **입력 모양 계약**(권장 3): 기준이 있는데 본문 칸(body·objectCount)이나 `nested`가 있거나, 기준이 없는데 `overrides`가 비지 않았으면 계약 위반 `InvalidArgument`와 Error 로그다(손으로 만든 입력의 칸을 조용히 버리지 않는다 — 걷기는 `ValidatePrefabComposition`이 이미 막는다).
+- **경로 transform이 있는 원형의 spawn 거부**(권장 4): 중첩 transform은 PF6d 앵커·구움이 적용한다. 그 전에는 경로 표에 항등이 아닌 transform이 있는 원형을 spawn하면 `Unsupported`와 Error 로그다(중첩 Actor를 원점에 조용히 두지 않는다). PF6d가 이 거부를 지운다.
+- **시험 보강**(중요 1·2와 참고): `PrefabResolve_FinalCheckClearsUnmatched`(바깥 본문을 가리키는 중첩 값은 남고 없는 Entity를 가리키는 값은 끝 검사가 비움, 진단 path는 그 노드 경로 — 묶음 둘의 path 구분), `PrefabNesting_TwoLevelsAndVariantOfNested`(두 단 중첩 `[N, M]` 주소 Entity·`FindNode`·높이 2, 중첩을 가진 prefab을 기준으로 둔 variant의 `instancePath` 주소), `PrefabResolve_NestedTransformsAndSpawnGuard`(경로 transform 잇기, spawn 거부), 추가 노드 frame 겹침, 원형도 입력도 없는 항목, 캐시 자식으로 성공, 추가 Object 선언 subobject handle spawn 확인.
+
+### 15.22 개정 기록
+
+- 개정 13(2026-12-10): PF6c2a 리뷰 반영(15.21절).
 
 - 개정 12(2026-12-10): PF6c2a 구현 반영 — spawn의 주소 Entity·시험 목록(15.20절).
 
