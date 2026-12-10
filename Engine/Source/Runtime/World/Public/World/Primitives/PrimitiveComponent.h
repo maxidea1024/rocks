@@ -585,11 +585,12 @@ public:
     // 시뮬레이션 접촉 hit를 받을지 바꾼다(UE SetNotifyRigidBodyCollision —
     // bodySettings.notifyRigidBodyCollision, PhysicsModule 5.4절·7.1.12절). 켜면 이 컴포넌트의
     // body가 닿는 스텝마다(solver 충격량이 있거나 probe 접촉) 소유 Actor의 OnHit가 불린다. body가
-    // 있으면 다음 step부터 적용된다.
+    // 있으면 다음 step부터 적용된다. 여러 body를 가진 파생(SkeletalMeshComponent)은 모든 body
+    // 값을 바꾼다(PhysicsModule 9.5절 PH9d3b).
     //
     // 사용 예:
     //   ball.SetNotifyRigidBodyCollision(true);   // 바닥에 닿으면 Actor::OnHit
-    void SetNotifyRigidBodyCollision(bool notify) noexcept;
+    virtual void SetNotifyRigidBodyCollision(bool notify) noexcept;
 
     // --- 힘·충격량·속도(PhysicsModule 2.6절·7.1.17절 — UE PrimitiveComponentPhysics.cpp) ---
     //
@@ -734,18 +735,24 @@ public:
     bool RigidBodyIsAwake() const noexcept;
 
     // 깨움·잠듦 이벤트(componentWake·componentSleep)를 낼지다(UE bGenerateWakeEvents — 영속, 기본
-    // 거짓, 발행 때 본다).
+    // 거짓, 발행 때 본다). 값은 RootBodySettings()다(보통 컴포넌트는 자기 값, skeletal은 루트 body
+    // 실행 값 — UE ShouldDispatchWakeEvents(NAME_None), PhysicsModule 9.5절 PH9d3b). 그 값이
+    // 없으면 setter는 무동작이고 getter는 거짓이다.
     void SetGenerateWakeEvents(bool generate) noexcept {
-        bodySettings_.generateWakeEvents = generate;
+        if (BodySettings* settings = RootBodySettings(); settings != nullptr) {
+            settings->generateWakeEvents = generate;
+        }
     }
 
     bool GetGenerateWakeEvents() const noexcept {
-        return bodySettings_.generateWakeEvents;
+        const BodySettings* settings = RootBodySettings();
+        return settings != nullptr && settings->generateWakeEvents;
     }
 
     // 깨움(awake)·잠듦 이벤트를 발행한다(UE DispatchWakeEvents — Physics의 PhysicsResults만 부른다,
-    // 7.1.19절). generateWakeEvents가 거짓이거나 파괴 대기면 자기 발행은 하지 않는다. 그다음 이
-    // 컴포넌트에 직접 weld된 자식에 재귀로 전한다(7.1.23절).
+    // 7.1.19절). GetGenerateWakeEvents()가 거짓이거나 파괴 대기면 자기 발행은 하지 않는다. 그다음
+    // 이 컴포넌트에 직접 weld된 자식에 재귀로 전한다(7.1.23절). skeletal은 body마다 전이 하나씩
+    // 불린다(UE 5.8 OnSyncBodies — 뼈 이름 없음).
     void DispatchWakeEvents(bool awake) noexcept;
 
     // end physics 콜백이다(PhysicsScene::SetEndPhysicsCallback으로 등록한 컴포넌트만 — UE
@@ -1207,6 +1214,24 @@ protected:
     // 쓴다, PhysicsModule 9.5절 PH9d3a).
     void SetEnableGravityValue(bool enable) noexcept;
 
+    // bodySettings.notifyRigidBodyCollision 값만 바꾼다(body 변경 없음 —
+    // SetNotifyRigidBodyCollision을 재정의하는 파생이 쓴다, PhysicsModule 9.5절 PH9d3b).
+    void SetNotifyRigidBodyCollisionValue(bool notify) noexcept;
+
+    // 충돌 값이 바뀌었고 NoCollision 경계도 weld도 아닐 때 body 필터를 장면에 넣는다(UE
+    // OnComponentCollisionSettingsChanged → UpdatePhysicsFilterData — 2.3.1절). 기본은 자기 body다.
+    // 여러 body를 가진 파생은 모든 body를 바꾼다(PhysicsModule 9.5절 PH9d3b).
+    virtual void PushBodyCollision() noexcept;
+
+    // RefreshBodyMaterial이 실효 재질을 정해 자기 body에 넣은 뒤 부른다(override 설정·로드·해제가
+    // 모두 지난다). 기본은 무동작이다. 여러 body를 가진 파생이 모든 body 재질을 바꾼다(UE
+    // USkeletalMeshComponent::SetPhysMaterialOverride → UpdatePhysicalMaterials — 9.5절 PH9d3b).
+    virtual void OnBodyMaterialRefreshed() noexcept {
+    }
+
+    // 잘못된 body 값을 경고한다(InvalidBodyValue — 7.1.18절).
+    void WarnInvalidBodyValue(const char* property) const noexcept;
+
     // 결과 반영(ApplyPhysicsTransform)이나 skipPhysicsMove 이동 안인지다. 참이면 transform 변경을
     // body로 되돌려 보내지 않는다(UE EUpdateTransformFlags::SkipPhysicsUpdate).
     bool IsApplyingPhysicsResult() const noexcept {
@@ -1318,9 +1343,6 @@ private:
 
     // body 운동 상태를 읽는다(body·장면이 없으면 거짓).
     bool ReadBodyKinematics(BodyKinematics& out) const noexcept;
-
-    // 잘못된 body 값을 경고한다(InvalidBodyValue — 7.1.18절).
-    void WarnInvalidBodyValue(const char* property) const noexcept;
 
     // 잘못된 물리 호출을 경고한다(UE WarnInvalidPhysicsOperations — 7.1.17절). checkBody가 거짓이면
     // Mobility만 본다(UE 속도 setter).

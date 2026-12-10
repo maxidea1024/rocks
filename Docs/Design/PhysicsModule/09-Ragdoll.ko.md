@@ -457,6 +457,43 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
   - `SetEnableGravity(b)`(UE): 컴포넌트 값 `enableGravity = b`, body마다 실행 값 = b && 에셋 body 중력이고, 바뀐 body만 장면에 넣는다. `IsGravityEnabled()` = 컴포넌트 값이다(UE).
 - 시험(`SkeletalMeshPhysicsRouteTests.cpp`): 루트 body로 가는 충격량·속도·깨움, 질량 합, 루트 body setter·getter(장면 값 — 질량·감쇠 외, 다른 body 불변), 루트 body 형상 없음의 값만 바꿈, 물리 상태 없음의 무동작·0·경고 없음, 재생성 뒤 에셋 값, body 전환과 경고 판정, `RigidBodyIsAwake`(컴포넌트 표지 없이 body 전환), radial(질량 다른 body의 같은 속도 변화, kinematic body 불변, ignore 표지), 중력 AND, 이동 컴포넌트식 호출(`IsSimulatingPhysics` → `GetMass`·`AddImpulse`), `PrimitiveComponent&`로 부른 `GetBodyHandle`.
 
+**구현(PH9d3b)**: 일괄(7)·나머지 재정의(8)·깨움 이벤트다.
+
+- 깨움·잠듦 이벤트(UE 5.8 Chaos `OnSyncBodies`): 9.7절 처음 계획의 "body별 판정·뼈 이름"은 UE 5.8과 다르다. UE는 skeletal body마다 전이를 하나씩 소유 컴포넌트의 `DispatchWakeEvents(event, NAME_None)`로 보낸다. 그래서 이벤트는 body마다 하나씩 나가고 뼈 이름은 없으며, 거르는 값은 `ShouldDispatchWakeEvents(NAME_None)` = `GetBodyInstance()`(루트 body)의 `bGenerateWakeEvents`다(에셋 루트 body 값 — 컴포넌트 값이 아니다). Rocks 장면은 이미 body 칸마다 전이를 모아 소유 컴포넌트로 보내므로 장면은 바꾸지 않는다.
+- PrimitiveComponent(World):
+  - `DispatchWakeEvents`는 `RootBodySettings()`의 `generateWakeEvents`로 거른다(null이면 자기 발행 없음). `SetGenerateWakeEvents`·`GetGenerateWakeEvents`도 `RootBodySettings()`다(null이면 무동작·거짓). 보통 컴포넌트는 자기 값이라 동작이 같다.
+  - `SetNotifyRigidBodyCollision`을 가상으로 바꾼다. protected `SetNotifyRigidBodyCollisionValue(b)`는 컴포넌트 값만 바꾼다(skeletal `SetAllBodiesNotifyRigidBodyCollision`이 쓴다).
+  - 충돌 값 바뀜(`UpdateBodyCollision`)에서 NoCollision 경계도 weld도 아닌 갈래를 protected 가상 `PushBodyCollision()`으로 뺀다. 기본은 자기 body 필터다. skeletal은 모든 body다(UE `OnComponentCollisionSettingsChanged` → body마다 `UpdatePhysicsFilterData`). 그래서 충돌 켬·object type·응답·profile setter는 skeletal이 따로 재정의하지 않는다. `SetCollisionObjectType`은 컴포넌트 값을 바꾸고 이 경로로 모든 body 필터를 바꾼다(UE skeletal 필터는 body instance `ObjectType`이 아니라 컴포넌트 object type을 쓴다 — `BuildBodyFilterData`).
+  - `RefreshBodyMaterial` 끝에 protected 가상 `OnBodyMaterialRefreshed()`(기본 무동작)를 부른다. override 설정·로드·해제가 모두 이 경로를 지난다(UE `USkeletalMeshComponent::SetPhysMaterialOverride` → body마다 `UpdatePhysicalMaterials`).
+  - `WarnInvalidBodyValue`를 protected로 옮긴다(skeletal 일괄 setter가 같은 진단을 쓴다).
+- SkeletalMeshComponent(새 파일 `SkeletalMeshPhysicsBulk.cpp`):
+  - body 하나 찾기(UE `GetBodyInstance(bone)`): None이면 루트 body, 아니면 에셋 body 번호다. 실행 값 범위 밖(물리 상태 없음 포함)이면 없다.
+  - 깨움: `PutAllRigidBodiesToSleep()`(handle 있는 body), `IsAnyRigidBodyAwake()`(시뮬레이션 중이고 깨어 있는 body가 있음 — UE `IsInstanceAwake`는 Dynamic만 참).
+  - 힘: `AddForceToAllBodiesBelow(force, bone = None, accelChange = false, includeSelf = true)`, `AddImpulseToAllBodiesBelow(impulse, bone = None, velChange = false, includeSelf = true)`. `ForEachBodyBelow`(skipCustomType 거짓) body마다 장면 힘이고 Dynamic만 효력이 있다(UE `AddForce`·`AddImpulse`). 고정 스텝 밖의 힘은 그 프레임의 모든 고정 스텝에 준다(`ApplyBodyForce`와 같다).
+  - 속도:
+    - `SetAllBodiesBelowLinearVelocity(bone, v, includeSelf = true)`: 뼈의 body(UE `GetBodyInstance(bone)`)가 있을 때만 Below body마다 넣는다.
+    - `GetBoneLinearVelocity(bone)`: 그 body 선속도, handle이 없으면 0이다.
+    - `SetAllPhysicsLinearVelocity(v, add = false)`: handle 있는 모든 body다.
+    - `SetAllPhysicsAngularVelocityInRadians(v, add = false)`·`InDegrees`: 루트 body가 있을 때 모든 body다(UE).
+  - 자세: `SetAllPhysicsPosition(p)`, `SetAllPhysicsRotation(q)`, `ApplyDeltaToAllPhysicsTransforms(dp, dq)`(UE).
+    - 루트 body handle이 있을 때만 한다. 루트 body를 TeleportPhysics로 옮기고, handle 있는 나머지 body에 같은 변화를 준 뒤 컴포넌트를 루트 body로 옮긴다(`SyncComponentToRootBody` — UE `SyncComponentToRBPhysics`).
+    - 회전 규칙은 UE 그대로다. `SetAllPhysicsRotation`은 다른 body 회전의 오른쪽에 `inv(루트 회전) × q`를 곱하고 위치는 그대로 둔다. `ApplyDelta`는 회전 왼쪽에 dq를 곱하고 위치에 dp를 더한다(위치를 돌리지 않는다).
+    - scale은 지금 body scale이다. 비유한 값·영 quaternion은 Warning 뒤 무동작이다(9.8절).
+  - 값:
+    - `SetAllMassScale(s)`: handle 있는 body다. 비유한 값이면 `InvalidBodyValue` Warning 뒤 무동작이다(`SetMassScale` 규칙).
+    - `SetAllUseCCD(b)`: handle 있는 body 가운데 바뀐 것만이다.
+    - `GetTotalMassBelowBone(bone)`: `ForEachBodyBelow(bone, true, false)` body 질량의 합이다.
+    - `SetEnableBodyGravity(b, bone)`·`IsBodyGravityEnabled(bone)`: body 하나의 실행 값이다(에셋 AND 없음 — UE `FBodyInstance::SetEnableGravity`, 같은 값이면 무동작).
+    - `SetEnableGravityOnAllBodiesBelow(b, bone, includeSelf = true)`.
+  - 충돌 통지: 실행 값 `notifyRigidBodyCollision`은 실효 값(body && 컴포넌트)을 둔다. UE `BuildBodyFilterData`는 body 값과 컴포넌트 `BodyInstance` 값의 AND로 거른다. 컴포넌트 값은 `SetAllBodiesNotifyRigidBodyCollision`에서만 모든 body와 함께 바뀌므로 결과가 같다.
+    - `SetNotifyRigidBodyCollision(b)` 재정의(UE): 뼈 있는 body마다 b && 컴포넌트 값이다. 컴포넌트 값은 바꾸지 않는다(UE — 컴포넌트 값이 거짓이면 hit가 없다).
+    - `SetBodyNotifyRigidBodyCollision(b, bone = None)`, `SetNotifyRigidBodyCollisionBelow(b, bone = None, includeSelf = true)`: 같은 규칙으로 body 하나·Below다.
+    - `SetAllBodiesNotifyRigidBodyCollision(b)`: 컴포넌트 값과 모든 body를 b로 둔다(UE).
+    - 바뀐 body는 `SetBodyNotifyContacts`로 장면에 넣는다.
+  - `PushBodyCollision` 재정의: 컴포넌트 실효 충돌로 body마다 생성 규칙(1 — body 응답 Disabled면 Ignore·PhysicsOnly)의 필터를 넣는다.
+  - `OnBodyMaterialRefreshed` 재정의: body마다 생성 규칙의 재질(받은 override가 있으면 컴포넌트 실효 재질, 없으면 body 재질)을 장면에 넣는다.
+- 시험(`SkeletalMeshPhysicsBulkTests.cpp`): 재움·깨움·`IsAnyRigidBodyAwake`(Kinematic만이면 거짓), Below 힘·충격량(뼈·includeSelf·kinematic 불변), Below 속도·뼈 속도, 모든 body 선·각속도, 모든 body 위치·회전·delta(루트 기준·컴포넌트 따라옴·비유한 무동작), 질량 합·질량 scale·body 중력, 충돌 통지(컴포넌트 값 AND, 모든 body, 뼈 하나 끔 — 바닥 hit item), object type·응답 바뀜(질의), 재질 override(질의 hit 표면), 깨움 이벤트(body마다 하나, 루트 body 값으로 거름, `SetGenerateWakeEvents`).
+
 ## 9.6 CM14 접점
 
 `PhysicalAnimationComponent`(컴포넌트 세션)가 쓰는 것은 다음뿐이다.
@@ -480,7 +517,7 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | PH9d1 | 9.5절 1·2·7(찾기)·11·12, `physicsAssetOverride`·로드 사본 공유(9.3절). **끝(2026-12-09)** | 생성 조건·루트 body·운동 종류·무게 초기값, 충돌 값, constraint frame·한계 scale, 충돌 끔 쌍, Static 컴포넌트, follower 없음, override 로드·우선순위, 메시 사본의 physics asset, 찾기·Below 규칙, 생성·파괴 통지 |
 | PH9d2 | 9.5절 3·4·5·6·10. **끝(2026-12-10)**: 로더 경로 시험은 PH9e로 | kinematic 따라가기, 전환 무게·떼지 않음, 루트 이동, 섞기(무게 0·0.5·1, 부모 물리 값, kinematic 뼈, 애니메이션 없는 프레임 누적 없음), follower, teleport |
 | PH9d3a | 9.5절 8, `GetBodyHandle` 가상(CM14d 요청). **끝(2026-12-10)** | 루트 body 경로, 질량 합, radial 질량 비례, 중력 AND, body 없음 |
-| PH9d3b | 9.5절 7(일괄)·8의 나머지 재정의(충돌 통지·object type·재질 override·충돌 값 바뀜), 깨움·잠듦 이벤트의 body별 판정·뼈 이름(UE `ShouldDispatchWakeEvents(BoneName)`) | Below 일괄, 모든 body 값 바꾸기, 뼈 body 깨움 이벤트 |
+| PH9d3b | 9.5절 7(일괄)·8의 나머지 재정의(충돌 통지·object type·재질 override·충돌 값 바뀜), 깨움·잠듦 이벤트의 루트 body 판정(UE 5.8 `OnSyncBodies` — body마다 이벤트, 뼈 이름 없음). **끝(2026-12-10)** | Below 일괄, 모든 body 값 바꾸기, 뼈 body 깨움 이벤트 |
 | PH9d3c | 9.5절 9, 9.8절 weld 루트 다시 보기 | 끊김 index·`BreakConstraint`, 프로필, 각도 읽기 |
 | PH9e | CM14 요청 보강(있으면), 9.8절 가운데 사용자가 고른 항목, skinned 메시 로더 시험 rig와 PH9d1 로더 경로 시험 | 요청별, 메시 로드 통지의 physics asset·override 로드 통지 |
 
@@ -501,6 +538,7 @@ anchor 목표는 9.4절 나눔 규칙으로 스텝마다 부드럽게 움직인�
 | 선형 한계 scale 선택 | constraint `bScaleLinearLimits`가 거짓이면 생성 scale을 곱하지 않는다 | 늘 곱한다 | Rocks physics asset constraint에 그 칸이 아직 없다. 에셋 칸을 더할 때 따른다 |
 | skeletal body 재질 | body `PhysMaterialOverride` → 컴포넌트 override → 슬롯 0 머티리얼의 물리 재질 → body setup 재질 순 | 컴포넌트 override가 있으면 그것, 없으면 body 재질 | body별 override 칸과 skeletal 슬롯 0 머티리얼 해석이 없다. 칸을 더할 때 UE 순서로 맞춘다 |
 | weld 루트 | 부착 부모가 skeletal이면 뼈 body에 weld한다 | skeletal 컴포넌트는 `bodyHandle_`이 없어 weld 대상이 되지 않는다 | 뼈 body weld는 미룬 항목이다. PH9d3에서 weld 루트 찾기가 skeletal을 건너뛰는지 다시 본다 |
+| 모든 body 자세 입력 | `SetAllPhysicsPosition`·`Rotation`·`ApplyDelta`는 NaN 진단만 한다 | 비유한 값·영 quaternion은 Warning 뒤 무동작 | 장면이 잘못된 transform을 조용히 버리지 않게 앞에서 거른다 |
 | 미룸 | — | 후속(PH9e 또는 사용자 결정) | 래그돌과 CM14에 필요한 핵심부터 한다 |
 
 미루는 항목:

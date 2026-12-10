@@ -23,6 +23,7 @@
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
 #include <World/Physics/BodyForce.h>
+#include <World/Physics/BodyKinematics.h>
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
@@ -455,6 +456,109 @@ public:
     // 모든 body를 깨운다(UE WakeAllRigidBodies — 물리 상태가 없으면 무동작).
     void WakeAllRigidBodies() noexcept;
 
+    // --- 일괄(9.5절 7 — PH9d3b, SkeletalMeshPhysicsBulk.cpp) ---
+    //
+    // UE USkeletalMeshComponent 같은 이름 함수다. bone 인자의 body 하나는 UE GetBodyInstance(bone)
+    // 규칙(None이면 루트 body)이고, Below는 ForEachBodyBelow 규칙(skipCustomType 거짓)이다. 물리
+    // 상태가 없으면 무동작·0·거짓이다(Below 경로는 ForEachBodyBelow의 Warning). 장면 효력은 장면
+    // 규칙이다(힘·속도는 Dynamic body만).
+    //
+    // 사용 예:
+    //   mesh.AddImpulseToAllBodiesBelow(Vec3d(0.0, 0.0, 300.0), spineName, true);   // 상체를
+    //   띄운다 mesh.SetAllPhysicsPosition(respawnPoint);   // 래그돌을 통째로 옮긴다 if
+    //   (!mesh.IsAnyRigidBodyAwake()) { ... }    // 래그돌이 멈췄다
+
+    // handle 있는 모든 body를 재운다(UE PutAllRigidBodiesToSleep — 이벤트 없음).
+    void PutAllRigidBodiesToSleep() noexcept;
+
+    // 시뮬레이션 중이고 깨어 있는 body가 있는지다(UE IsAnyRigidBodyAwake — IsInstanceAwake는
+    // Dynamic만 참이다).
+    bool IsAnyRigidBodyAwake() const noexcept;
+
+    // bone 아래 body마다 힘·충격량을 준다(UE AddForceToAllBodiesBelow·AddImpulseToAllBodiesBelow).
+    // accelChange·velChange면 질량과 상관없다. bone None·includeSelf면 모든 body다.
+    void AddForceToAllBodiesBelow(const Vec3d& force, Name bone = Name(), bool accelChange = false,
+                                  bool includeSelf = true) noexcept;
+    void AddImpulseToAllBodiesBelow(const Vec3d& impulse, Name bone = Name(),
+                                    bool velChange = false, bool includeSelf = true) noexcept;
+
+    // bone의 body가 있으면 그 아래 body마다 선속도(cm/s)를 넣는다(UE
+    // SetAllBodiesBelowLinearVelocity).
+    void SetAllBodiesBelowLinearVelocity(Name bone, const Vec3d& velocity,
+                                         bool includeSelf = true) noexcept;
+
+    // bone body의 선속도(cm/s)다(UE GetBoneLinearVelocity — body·handle이 없으면 0).
+    Vec3d GetBoneLinearVelocity(Name bone) const noexcept;
+
+    // handle 있는 모든 body의 선속도(cm/s)를 넣는다(addToCurrent면 더한다 — UE
+    // SetAllPhysicsLinearVelocity).
+    void SetAllPhysicsLinearVelocity(const Vec3d& velocity, bool addToCurrent = false) noexcept;
+
+    // 루트 body가 있으면 handle 있는 모든 body의 각속도(rad/s·도/s, 월드 축)를 넣는다(UE
+    // SetAllPhysicsAngularVelocityInRadians·InDegrees).
+    void SetAllPhysicsAngularVelocityInRadians(const Vec3d& velocity,
+                                               bool addToCurrent = false) noexcept;
+    void SetAllPhysicsAngularVelocityInDegrees(const Vec3d& velocity,
+                                               bool addToCurrent = false) noexcept;
+
+    // 루트 body를 location(cm)으로 순간이동하고 다른 body에 같은 위치 차를 준 뒤 컴포넌트를 루트
+    // body로 옮긴다(UE SetAllPhysicsPosition). 루트 body handle이 없으면 무동작이다. 오류 없음 —
+    // 비유한 값은 Warning 뒤 무동작.
+    void SetAllPhysicsPosition(const Vec3d& location) noexcept;
+
+    // 루트 body 회전을 rotation으로 두고 다른 body 회전의 오른쪽에 inv(루트 회전) × rotation을
+    // 곱한다(위치는 그대로 — UE SetAllPhysicsRotation). 그다음 컴포넌트를 루트 body로 옮긴다.
+    // 비유한 값·영 quaternion은 Warning 뒤 무동작이다(정규화해 쓴다).
+    void SetAllPhysicsRotation(const Quatd& rotation) noexcept;
+
+    // 모든 body 회전 왼쪽에 deltaRotation을 곱하고 위치에 deltaLocation(cm)을 더한다(위치를 돌리지
+    // 않는다 — UE ApplyDeltaToAllPhysicsTransforms). 그다음 컴포넌트를 루트 body로 옮긴다. 입력
+    // 규칙은 SetAllPhysicsRotation과 같다.
+    void ApplyDeltaToAllPhysicsTransforms(const Vec3d& deltaLocation,
+                                          const Quatd& deltaRotation) noexcept;
+
+    // handle 있는 body의 질량 배율을 scale로 둔다(UE SetAllMassScale). 비유한 값이면 Warning
+    // InvalidBodyValue 뒤 무동작이다.
+    void SetAllMassScale(float scale) noexcept;
+
+    // handle 있는 body의 CCD를 바꾼다(UE SetAllUseCCD — 같은 값이면 그 body는 그대로).
+    void SetAllUseCCD(bool useCcd) noexcept;
+
+    // bone과 그 아래 body 질량(kg)의 합이다(UE GetTotalMassBelowBone — handle 없는 body는 0).
+    float GetTotalMassBelowBone(Name bone) const noexcept;
+
+    // bone body 하나의 중력을 바꾸고 읽는다(UE SetEnableBodyGravity·IsBodyGravityEnabled — 에셋
+    // 값과 AND하지 않는다, 같은 값이면 무동작).
+    void SetEnableBodyGravity(bool enable, Name bone) noexcept;
+    bool IsBodyGravityEnabled(Name bone) const noexcept;
+
+    // bone 아래 body마다 중력을 바꾼다(UE SetEnableGravityOnAllBodiesBelow).
+    void SetEnableGravityOnAllBodiesBelow(bool enable, Name bone, bool includeSelf = true) noexcept;
+
+    // --- 충돌 통지(9.5절 8 — PH9d3b) ---
+    //
+    // body 접촉 hit는 body 값과 컴포넌트 값(GetBodySettings().notifyRigidBodyCollision)이 모두
+    // 참일 때다(UE BuildBodyFilterData). 그래서 아래 body 함수는 컴포넌트 값이 거짓이면 hit를 켜지
+    // 못한다(UE와 같다). 둘을 함께 켜려면 SetAllBodiesNotifyRigidBodyCollision이다.
+    //
+    // 사용 예:
+    //   mesh.SetAllBodiesNotifyRigidBodyCollision(true);   // 모든 뼈 body가 hit를 낸다
+    //   mesh.SetBodyNotifyRigidBodyCollision(false, handName);   // 손만 끈다
+
+    // 모든 body 값을 바꾼다(UE USkeletalMeshComponent::SetNotifyRigidBodyCollision — 컴포넌트 값은
+    // 그대로).
+    void SetNotifyRigidBodyCollision(bool notify) noexcept override;
+
+    // bone body 하나의 값을 바꾼다(UE SetBodyNotifyRigidBodyCollision — None이면 루트 body).
+    void SetBodyNotifyRigidBodyCollision(bool notify, Name bone = Name()) noexcept;
+
+    // bone 아래 body 값을 바꾼다(UE SetNotifyRigidBodyCollisionBelow).
+    void SetNotifyRigidBodyCollisionBelow(bool notify, Name bone = Name(),
+                                          bool includeSelf = true) noexcept;
+
+    // 컴포넌트 값과 모든 body 값을 바꾼다(UE SetAllBodiesNotifyRigidBodyCollision).
+    void SetAllBodiesNotifyRigidBodyCollision(bool notify) noexcept;
+
     // --- 시뮬레이션 전환·무게·섞기(9.5절 3·4·6 — PH9d2, SkeletalMeshPhysicsBlend.cpp) ---
 
     // 컴포넌트 simulatePhysics를 바꾸고 섞기(blendPhysics)를 같은 값으로 둔 뒤 Default body만
@@ -614,6 +718,12 @@ protected:
     PhysicsBodyHandle RootPhysicsBody() const noexcept override;
     BodySettings* RootBodySettings() noexcept override;
     const BodySettings* RootBodySettings() const noexcept override;
+    // 충돌 값이 바뀌면 body마다 생성 규칙(9.5절 1 — body 응답 Disabled면 Ignore·PhysicsOnly)의
+    // 필터를 넣는다(UE OnComponentCollisionSettingsChanged — PH9d3b).
+    void PushBodyCollision() noexcept override;
+    // 실효 재질이 바뀌면 body마다 생성 규칙의 재질(받은 override, 없으면 body 재질)을 넣는다(UE
+    // SetPhysMaterialOverride → UpdatePhysicalMaterials — PH9d3b).
+    void OnBodyMaterialRefreshed() noexcept override;
 
 private:
     // ForEachBodyBelow의 판정 값이다.
@@ -639,6 +749,19 @@ private:
     // 시뮬레이션 중인 body마다 radial 충격량·힘을 질량 비례로 나눠 준다(UE AddRadialImpulse·
     // AddRadialForce의 공통 몫). force.strength는 컴포넌트 전체 세기다.
     void ApplyRadialToBodies(const BodyForce& force) noexcept;
+    // bone body 번호다(UE GetBodyInstance(bone) — None이면 루트 body). 실행 값 범위 밖(물리 상태
+    // 없음 포함)이면 NoPhysicsBody다.
+    int32 BodyInstanceIndex(Name bone) const noexcept;
+    // body 하나의 접촉 통지 실행 값을 notify && 컴포넌트 값으로 두고 바뀌면 장면에 넣는다.
+    void SetBodyNotifyValue(usize body, bool notify) noexcept;
+    // body 하나의 중력 실행 값을 바꾸고 바뀌면 장면에 넣는다(UE FBodyInstance::SetEnableGravity).
+    void SetBodyGravityValue(usize body, bool enable) noexcept;
+    // 루트 body handle이 있으면 그 장면 자세를 읽는다(없거나 읽기 실패면 거짓).
+    bool ReadRootBodyPose(BodyKinematics& out) const noexcept;
+    // handle 있는 body마다 위치에 deltaLocation을 더하고 회전을 left × 회전 × right로 두어
+    // TeleportPhysics로 옮긴 뒤 컴포넌트를 루트 body로 옮긴다(UE SetAllPhysicsPosition·Rotation·
+    // ApplyDeltaToAllPhysicsTransforms의 공통 몫).
+    void MoveAllBodies(const Vec3d& deltaLocation, const Quatd& left, const Quatd& right) noexcept;
     // 루트 body가 시뮬레이션 중이면 MeasureTransformToRoot를 부른다.
     void MeasureTransformToRootIfSimulating() noexcept;
     bool IsRootBodyAwake() const noexcept;
