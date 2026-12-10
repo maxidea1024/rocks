@@ -126,8 +126,8 @@ public:
     }
 
     // 진단 경로 번호 표다(spawn은 원형 NodePaths() — 실효 노드가 그 길이 미만이면 그 번호, 추가
-    // 노드·MissingNode는 0, Docs/Design/Prefab 15.27절 PF6d3). 펼치기는 두지 않는다(0 — 층 경로는
-    // PrefabArchetypeLayer.path). 적용 전에 둔다.
+    // 노드는 0, MissingNode는 PrefabIssueNoPath, Docs/Design/Prefab 15.27절 PF6d3). 펼치기는 두지
+    // 않는다(0 — 층 경로는 PrefabArchetypeLayer.path). 적용 전에 둔다.
     void SetNodePaths(Span<const uint32> nodePaths) noexcept {
         nodePaths_ = nodePaths;
     }

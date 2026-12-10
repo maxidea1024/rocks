@@ -1,3 +1,7 @@
+#include <ContentHashing/DeriveGuid.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabResolve.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
@@ -5,13 +9,15 @@
 #include <TestSupport/Test.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include "PrefabOverrideTestScene.h"
+#include <string.h>
 
 // 중첩 노드의 수집·되돌리기 시험이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.27절 PF6d1·
 // PF6d3): 펼친 원형의 SoftEntityId 값은 주소 Entity frame이라 수집 되돌림 표·지운 Actor
 // 집합·되돌리기 색인이 NodeEntity로 맞고, 수집 주소는 중첩 경로를 지닌다(같은 잎을 두 번 중첩해도
 // 갈린다). 항등이 아닌 중첩 transform 아래 왕복, 사본마다 따로인 명시 override, 뗀 중첩 root의 월드
-// 행렬도 본다.
+// 행렬·경로 frame, 레벨 인스턴스 도메인과 주소 Entity의 합성도 본다.
 namespace rocks::prefab_override_test::nesting_collect_file {
 
 namespace {
@@ -177,18 +183,18 @@ Transform RespawnAt() noexcept {
     return at;
 }
 
-// 추적 spawn이다(instance·transform·set, nodes는 원형 노드 순서).
+// 추적 spawn이다(instance·transform·set, nodes는 원형 노드 순서, level이 null이면 영속 Level).
 Result<PrefabSpawnResult> SpawnTracked(CollectScene& scene,
                                        const SharedPtr<const PrefabArchetype>& archetype,
                                        Array<ObjectHandle>& nodes, const Guid& instance,
-                                       const Transform& at,
-                                       const PrefabOverrideSet* set = nullptr) noexcept {
+                                       const Transform& at, const PrefabOverrideSet* set = nullptr,
+                                       ObjectHandle level = {}) noexcept {
     if (auto sized = nodes.TryResize(archetype->NodeInfo().Size()); !sized) {
         return Result<PrefabSpawnResult>::Failure(sized.Error());
     }
 
     SpawnPrefabParams params;
-    params.level = scene.target->PersistentLevel();
+    params.level = level.IsNull() ? scene.target->PersistentLevel() : level;
     params.instanceGuid = instance;
     params.tracked = true;
     params.transform = at;
@@ -240,6 +246,55 @@ bool MoveRelative(World& world, ObjectHandle scene, const Vec3d& location) noexc
             [&](SceneComponent& value) noexcept { return value.SetRelativeLocation(location); })
         .IsOk();
 }
+
+// 메시지에 needle이 든 로그 수를 센다.
+class NeedleCounter final : public RuntimeLogSink {
+public:
+    explicit NeedleCounter(const char* text) noexcept : needle(text) {
+    }
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        const usize bytes = strlen(needle);
+        const StringView text = event.message;
+        for (usize start = 0; start + bytes <= text.ByteCount(); ++start) {
+            if (memcmp(text.Data() + start, needle, bytes) == 0) {
+                ++count;
+                break;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    const char* needle = nullptr;
+    uint32 count = 0;
+};
+
+// 시험 하나 동안 로그를 NeedleCounter로 모은다.
+struct LogCount {
+    explicit LogCount(const char* needle) noexcept
+        : counter(needle), logs(logAllocator, Config()), installed(logs) {
+        started = logs.Start().IsOk() && logs.AddSink(counter).IsOk();
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Count() noexcept {
+        (void)logs.Pump();
+        return counter.count;
+    }
+
+    NeedleCounter counter;
+    SystemAllocator logAllocator;
+    LogSystem logs;
+    LogInstallScope installed;
+    bool started = false;
+};
 
 } // namespace
 
@@ -526,6 +581,24 @@ TEST(PrefabNesting_ExplicitOverrideOnOneCopy) {
 
     CHECK(located == 1);
 
+    // 원형에 없는 [N1] 주소(고아)는 경로 번호가 없다(PrefabIssueNoPath — 0 = 빈 경로와 갈린다).
+    constexpr Guid OrphanNode{0x4f525048, 1};
+    set.values[0].path[0] = FieldOf<world_fixture::PrefabOverrideActor>("value");
+    set.addresses[first].node = OrphanNode;
+    scene.spawnIssues.Clear();
+    Array<ObjectHandle> missing(scene.allocator);
+    REQUIRE(scene.Spawn(archetype, missing, &set));
+    usize orphans = 0;
+    for (const PrefabOverrideIssue& issue : scene.spawnIssues) {
+        if (issue.code == AssetDiagnosticCode::PrefabOverrideOrphaned) {
+            CHECK(issue.node == OrphanNode);
+            CHECK(issue.path == PrefabIssueNoPath);
+            ++orphans;
+        }
+    }
+
+    CHECK(orphans == 1);
+
     PrefabCollectInput input;
     input.instanceGuid = spawned.Value().instanceGuid;
     input.nodes = nodes.View();
@@ -640,14 +713,36 @@ TEST(PrefabNesting_DetachedNestedRootKeepsWorldMatrix) {
 
     CHECK(matched == 1);
 
-    // 인스턴스 앵커와 [N1] 경로 frame을 두고 뗌: 부착·relative를 기록한다.
+    // 편집기가 둘 frame은 spawn과 같은 함수(MakePrefabPathAnchorFrame)의 값이다 — 손으로 만든
+    // [N1] 사슬과 같고, 빈 경로 행은 항등, 없는 행은 InvalidArgument다.
+    auto pathFrame =
+        MakePrefabPathAnchorFrame(*archetype, archetype->NodePaths()[detachedAddress - 1]);
+    REQUIRE(pathFrame);
+    CHECK(!pathFrame.Value().identity);
+    CHECK(NearMatrix(pathFrame.Value().matrix, frame.Value().matrix));
+    auto emptyFrame = MakePrefabPathAnchorFrame(*archetype, 0);
+    REQUIRE(emptyFrame);
+    CHECK(emptyFrame.Value().identity);
+    CHECK(MakePrefabPathAnchorFrame(*archetype, static_cast<uint32>(archetype->Paths().Size()))
+              .Error() == ErrorCode::InvalidArgument);
+
+    // 경로 frame이 아닌 frame(항등)을 두고 떼면 기록은 하되 조용히 넘기지 않는다(Warning 한 줄).
+    LogCount mismatch("differs from their nested path frame");
+    REQUIRE(mismatch.started);
     const Vec3d moved(LeafMovedX, 0.0, LeafMovedHeight);
     REQUIRE(MoveRelative(*scene.target, detached, moved));
-    REQUIRE(scene.target->SetComponentAnchor(detached, instance, frame.Value()));
+    REQUIRE(scene.target->SetComponentAnchor(detached, instance, ComponentAnchorFrame{}));
+    PrefabOverrideSet wrong(scene.allocator);
+    REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), wrong));
+    CHECK(mismatch.Count() == 1);
+
+    // 인스턴스 앵커와 [N1] 경로 frame을 두고 뗌: 부착·relative를 기록하고 경고가 없다.
+    REQUIRE(scene.target->SetComponentAnchor(detached, instance, pathFrame.Value()));
     scene.issues.Clear();
     PrefabOverrideSet set(scene.allocator);
     REQUIRE(scene.Collect(*archetype, spawned.Value(), nodes.View(), set));
     CHECK(scene.issues.IsEmpty());
+    CHECK(mismatch.Count() == 1);
     bool attachRecorded = false;
     for (const PrefabValueOverride& value : set.values) {
         attachRecorded =
@@ -667,6 +762,117 @@ TEST(PrefabNesting_DetachedNestedRootKeepsWorldMatrix) {
     CHECK(NearMatrix(WorldMatrixOf(*scene.target, againChild),
                      At(LeafMovedX, 0.0, LeafMovedHeight).ToMatrix() * frame.Value().matrix *
                          respawnAt.ToMatrix()));
+}
+
+namespace {
+
+// 레벨 인스턴스 Guid다(같은 빈 Level 저장본을 두 번 편입한다).
+constexpr Guid NestingLevelFirst{0x4e434c31, 1};
+constexpr Guid NestingLevelSecond{0x4e434c32, 2};
+// 펼친 원형 하나를 놓는 곳 수(첫 레벨 인스턴스에 둘, 둘째에 하나)다.
+constexpr usize LevelInstanceSpawns = 3;
+
+// world의 빈 Level을 저장해 levelInstance로 다시 편입한 Level이다(실패하면 null).
+ObjectHandle AdoptLevelInstance(CollectScene& scene, ObjectHandle source,
+                                const Guid& levelInstance) noexcept {
+    World& world = *scene.target;
+    auto bytes = SaveObjectGraph(scene.allocator, world.Objects(), world.Access(), source);
+    if (!bytes) {
+        return {};
+    }
+
+    // World registry에 WorldOnly 객체를 다시 읽으려면 바깥 생성 허가가 있어야 한다.
+    auto permit = world.BeginExternalCreation();
+    if (!permit) {
+        return {};
+    }
+
+    ObjectGraphLoadOptions loadOptions;
+    loadOptions.worldOnlyCreationKey = permit.Value().CreationKey();
+    auto loaded = LoadObjectGraph(scene.allocator, world.Objects(), scene.types, world.Access(),
+                                  bytes.Value().View(), loadOptions);
+    if (!loaded) {
+        permit.Value().Release();
+        return {};
+    }
+
+    const ObjectHandle level = loaded.Value().Handle();
+    LevelAdoptOptions options;
+    options.levelInstanceGuid = levelInstance;
+    auto adopted = world.AdoptLevel(Move(loaded.Value()), Move(options));
+    permit.Value().Release();
+    return adopted ? level : ObjectHandle{};
+}
+
+} // namespace
+
+// 레벨 인스턴스 도메인과 중첩 주소 Entity의 합성(15.27절 PF6d3 리뷰 반영 — 쿠킹 패키지 없이):
+// 같은 빈 Level을 레벨 인스턴스 둘(L1·L2)로 편입하고 Inner를 두 번 중첩한 펼친 원형을 L1에 인스턴스
+// I1·I2로, L2에 I1로 추적 spawn한다. 펼친 Actor마다 World 안 Entity ID =
+// DeriveGuid(LevelInstanceEntityDomain, L, DerivePrefabEntityId(I, 주소 Entity))로 찾아지고 모두
+// 다르다(같은 Level 안 두 사본·두 Level의 같은 인스턴스 Guid). 추적 열쇠도 Level마다 갈린다.
+TEST(PrefabNesting_LevelInstanceDomainsKeepCopiesApart) {
+    CollectScene scene(311);
+    REQUIRE(scene.ready);
+    const ObjectHandle leaf = scene.Author<world_fixture::SaveActor>();
+    const Guid leafNode = scene.NodeOf(leaf);
+    const ObjectHandle body = scene.Author<world_fixture::SaveActor>();
+    const ObjectHandle innerRoots[] = {leaf};
+    const ObjectHandle bodyRoots[] = {body};
+    const SharedPtr<const PrefabArchetype> archetype =
+        ResolveTwice(scene, innerRoots, bodyRoots, NestedStep());
+    REQUIRE(archetype.Get() != nullptr);
+    const uint32 leaves[] = {NodeAt(*archetype, NestingFirst, leafNode),
+                             NodeAt(*archetype, NestingSecond, leafNode)};
+
+    auto host = scene.target->CreateLevel("NestingHost");
+    REQUIRE(host);
+    const ObjectHandle first = AdoptLevelInstance(scene, host.Value(), NestingLevelFirst);
+    const ObjectHandle second = AdoptLevelInstance(scene, host.Value(), NestingLevelSecond);
+    REQUIRE(!first.IsNull() && !second.IsNull());
+
+    struct Placement {
+        ObjectHandle level;
+        Guid levelInstance;
+        Guid instance;
+    };
+
+    const Placement placements[LevelInstanceSpawns] = {
+        {first, NestingLevelFirst, NestingTracked},
+        {first, NestingLevelFirst, NestingRespawned},
+        {second, NestingLevelSecond, NestingTracked},
+    };
+    Guid seen[LevelInstanceSpawns * 2];
+    usize seenCount = 0;
+    PrefabInstanceId ids[LevelInstanceSpawns];
+    for (usize at = 0; at < LevelInstanceSpawns; ++at) {
+        const Placement& placement = placements[at];
+        Array<ObjectHandle> nodes(scene.allocator);
+        auto spawned = SpawnTracked(scene, archetype, nodes, placement.instance,
+                                    At(SpawnX, SpawnY, 0.0), nullptr, placement.level);
+        REQUIRE(spawned);
+        ids[at] = scene.prefabs->FindInstanceByGuid(
+            PrefabInstanceKey(placement.levelInstance, placement.instance));
+        CHECK(ids[at].IsValid());
+        for (const uint32 node : leaves) {
+            const Guid local =
+                DerivePrefabEntityId(placement.instance, archetype->NodeEntity(node));
+            const Guid worldId =
+                DeriveGuid(World::LevelInstanceEntityDomain, placement.levelInstance, local);
+            CHECK(scene.target->FindActorByEntityId(worldId) == nodes[node]);
+            CHECK(scene.target->FindActorByEntityId(local).IsNull());
+            for (usize index = 0; index < seenCount; ++index) {
+                CHECK(!(seen[index] == worldId));
+            }
+
+            seen[seenCount++] = worldId;
+        }
+    }
+
+    CHECK(seenCount == LevelInstanceSpawns * 2);
+    CHECK(!(ids[0] == ids[1]));
+    CHECK(!(ids[0] == ids[2]));
+    CHECK(!(ids[1] == ids[2]));
 }
 
 } // namespace rocks::prefab_override_test::nesting_collect_file
