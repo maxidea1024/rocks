@@ -152,6 +152,11 @@ public:
     // 거리장을 만들지 않으면 Unsupported, 모르는 키는 NotFound, 풀기 실패는 그 오류이고 목록은
     // 그대로다.
     //
+    // shape.fieldTexture가 있으면 그 쿠킹 거리장 텍스처의 안쪽(여백 spread를 뺀 contentSize)을
+    // rect에 이은 것이 모양이다(43.8절 16 — resolver를 부르지 않는다). 반경이 0이 아니거나,
+    // contentSize·spread가 0 이하·유한하지 않으면 InvalidArgument다. fieldImage와 함께 주면
+    // InvalidArgument다(출처는 하나).
+    //
     // 사용 예:
     //   GlassPaint glass;
     //   glass.shape.cornerRadius = {16, 16, 16, 16};
