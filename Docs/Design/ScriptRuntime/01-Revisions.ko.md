@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 114(2026-12-10): EI3f f1 구현(15장 19.2절 — host 문맥 종류·설정, ScriptWorldContext·GameStarted, 시험) · f2 결정(19.3절 — 형식 17 service 표지, WorldService 기반·수명·Tick, 제네릭 엔진 함수 규약과 `World.Service<T>()`).
 - 개정 113(2026-12-09): EI3f 설계(15장 19절 — 하위 단계 f1 World 문맥·이벤트, f2 WorldService, f3 물리 hook. Actor 순서는 이미 충족, LevelScript는 엔진 Level 자리가 없어 LevelScript 단계로) · f1 결정(19.1절).
 - 개정 112(2026-12-09): EI3e2 설계·구현(14장 18.5절 — 엔진 경로로 쓴 Sparks 필드의 VM 쓰기 기록, 필드 key 기록, 실행 밖 쓰기는 다음 Drain 판정, reload 앞 판정).
 - 개정 111(2026-12-09): EI3e1a 리뷰 반영·e1b 구현(14장 18.4절 — 수리 재구독의 놓침, dirty 목록, sweep 상한, VM 조각 끝 hook으로 조각 안 엔진 변경 판정, 억제 조각은 판정 미룸).
