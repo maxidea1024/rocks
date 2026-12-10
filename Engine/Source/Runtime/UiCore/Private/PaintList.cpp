@@ -485,6 +485,48 @@ PaintRecordPools PaintList::Pools() const noexcept {
     return {points_.View(), glass_.View()};
 }
 
+namespace {
+
+// 거리장 모양은 반경을 쓰지 않는다(43.8절 4 — 0이 아니면 무시하지 않고 거부한다).
+bool HasGlassCornerRadius(const GlassShape& shape) noexcept {
+    const Vec4 radius = shape.cornerRadius;
+    return radius.x != 0 || radius.y != 0 || radius.z != 0 || radius.w != 0;
+}
+
+// 쿠킹 거리장 텍스처 모양의 거리장 자리를 만든다(43.8절 16). 오류: 반경·크기·여백이 잘못되면
+// InvalidArgument.
+Result<GlassShapeField> TextureGlassField(const GlassShape& shape) noexcept {
+    using ResultType = Result<GlassShapeField>;
+    if (HasGlassCornerRadius(shape)) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 쿠킹 거리장은 (content + 2·spread) 크기이고 그림은 둘레 spread를 뺀 안쪽이다(43.8절 16).
+    const GlassFieldTexture& texture = shape.fieldTexture;
+    const Vec2 content = texture.contentSize;
+    const float spread = texture.spreadPixels;
+    if (!content.IsFinite() || content.x <= 0 || content.y <= 0 || !math::IsFinite(spread) ||
+        spread <= 0) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Vec2 size = shape.rect.Size();
+    const Vec2 total = content + Vec2{2 * spread, 2 * spread};
+    GlassShapeField field;
+    field.resource = texture.texture;
+    field.uv = {{spread / total.x, spread / total.y},
+                {(spread + content.x) / total.x, (spread + content.y) / total.y}};
+    field.distanceScale = 0.5f * (size.x / content.x + size.y / content.y);
+    field.spreadPixels = spread;
+    if (!math::IsFinite(field.distanceScale)) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return ResultType::Success(field);
+}
+
+} // namespace
+
 Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
                                     int32 layer) noexcept {
     const Vec4 radius = paint.shape.cornerRadius;
@@ -517,9 +559,16 @@ Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& 
         recorded.space = geometry;
     }
 
+    // 거리장 출처는 하나다(43.8절 16 — 둘이면 어느 것을 쓸지 뜻이 둘이다).
+    const bool imageShape = !paint.shape.fieldImage.IsNull();
+    const bool textureShape = !paint.shape.fieldTexture.texture.IsNull();
+    if (imageShape && textureShape) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     recorded.shape.field = {};
-    if (!paint.shape.fieldImage.IsNull()) {
-        auto field = ResolveGlassField(recorded);
+    if (imageShape || textureShape) {
+        auto field = imageShape ? ResolveGlassField(recorded) : TextureGlassField(recorded.shape);
         if (!field) {
             return Result<void>::Failure(field.Error());
         }
@@ -549,8 +598,7 @@ Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& 
 Result<GlassShapeField> PaintList::ResolveGlassField(const GlassPaint& paint) noexcept {
     using ResultType = Result<GlassShapeField>;
     const GlassShape& shape = paint.shape;
-    const Vec4 radius = shape.cornerRadius;
-    if (radius.x != 0 || radius.y != 0 || radius.z != 0 || radius.w != 0) {
+    if (HasGlassCornerRadius(shape)) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 

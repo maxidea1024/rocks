@@ -6,6 +6,7 @@
 #include <GraphicsTypes/TextureDimension.h>
 #include <RenderBase/CookedTexture.h>
 #include <RenderBase/RenderHandle.h>
+#include <Texture/TextureSource.h>
 
 // 텍스처 렌더 캐시(TextureRenderCache)가 쓰는 쪽에 주는 값이다(Docs/Design/RenderBase 18.5절 8항).
 namespace rocks {
@@ -50,6 +51,10 @@ struct TextureRenderInfo {
     uint32 mips = 0;
     // GPU 텍스처의 맨 위 mip(건너뛴 선택 mip 수)이다. GPU mip i는 논리 mip baseMip + i다.
     uint32 baseMip = 0;
+    // 거리장 메타다(AssetSystem 12.18 TP8 — 거리장이 아니면 모두 0). 거리장이면 width·height는
+    // 여백을 더한 크기(contentSize + 2·spread)다. UI 유리 모양이 안쪽 uv를 잇는다(UiToolkit 43.8절
+    // 16).
+    TextureDistanceFieldMeta distanceField;
 };
 
 } // namespace rocks
