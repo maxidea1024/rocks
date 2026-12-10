@@ -30,12 +30,15 @@ SystemAllocator& CookedAllocator() noexcept {
     return allocator;
 }
 
-} // namespace
+// 시험 콘텐츠 프로젝트(저장소 루트 기준)와 엔진 디렉터리에서 저장소 루트, 프로젝트 쿠킹 루트
+// 폴더다.
+constexpr char TestContentProject[] = "Programs/Sandbox/TestContent";
+constexpr char ClearCoatNormalProject[] = "Programs/Sandbox/TestContentClearCoatNormal";
+constexpr char RepositoryFromEngine[] = "/../";
+constexpr char ProjectCookedFolder[] = "/Saved/Cooked/";
 
-// 시험 콘텐츠 프로젝트의 엔진 디렉터리 기준 상대 경로와 쿠킹 루트 아래 경로다.
-constexpr char TestContentFromEngine[] = "/../Programs/Sandbox/TestContent/Saved/Cooked/";
-
-bool FindTestContentCook(String& root) noexcept {
+// 프로젝트(저장소 루트 기준)의 실행 프로파일 쿠킹 루트를 root에 둔다. 매니페스트가 없으면 false다.
+bool FindProjectCook(const char* project, String& root) noexcept {
     char engine[CookedPathBytes];
     auto found = FindEngineDirectory(Span<char>(engine));
     if (!found) {
@@ -44,7 +47,8 @@ bool FindTestContentCook(String& root) noexcept {
 
     root.Clear();
     if (!root.TryAppend(StringView(engine, found.Value())) ||
-        !root.TryAppend(TestContentFromEngine) ||
+        !root.TryAppend(RepositoryFromEngine) || !root.TryAppend(project) ||
+        !root.TryAppend(ProjectCookedFolder) ||
         !root.TryAppend(ResolveRuntimeProfile(StringView()))) {
         return false;
     }
@@ -61,12 +65,22 @@ bool FindTestContentCook(String& root) noexcept {
            exists;
 }
 
+} // namespace
+
+bool FindTestContentCook(String& root) noexcept {
+    return FindProjectCook(TestContentProject, root);
+}
+
+bool FindClearCoatNormalCook(String& root) noexcept {
+    return FindProjectCook(ClearCoatNormalProject, root);
+}
+
 CookedSelfTestShaders& CookedSelfTestShaders::Get() noexcept {
     static CookedSelfTestShaders shaders(CookedAllocator());
     static bool prepared = false;
     if (!prepared) {
         prepared = true;
-        shaders.Prepare(false);
+        shaders.Prepare(nullptr);
     }
 
     return shaders;
@@ -77,7 +91,18 @@ CookedSelfTestShaders& CookedSelfTestShaders::TestContent() noexcept {
     static bool prepared = false;
     if (!prepared) {
         prepared = true;
-        shaders.Prepare(true);
+        shaders.Prepare(TestContentProject);
+    }
+
+    return shaders;
+}
+
+CookedSelfTestShaders& CookedSelfTestShaders::ClearCoatNormalContent() noexcept {
+    static CookedSelfTestShaders shaders(CookedAllocator());
+    static bool prepared = false;
+    if (!prepared) {
+        prepared = true;
+        shaders.Prepare(ClearCoatNormalProject);
     }
 
     return shaders;
@@ -129,7 +154,7 @@ bool CookedSelfTestShaders::SameShippingBackends(
     return same;
 }
 
-void CookedSelfTestShaders::Prepare(bool testContent) noexcept {
+void CookedSelfTestShaders::Prepare(const char* project) noexcept {
     char engine[CookedPathBytes] = {};
     auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
     if (!found) {
@@ -146,12 +171,11 @@ void CookedSelfTestShaders::Prepare(bool testContent) noexcept {
 
     const StringView profile = ResolveRuntimeProfile(StringView());
     String root(allocator_);
-    if (testContent) {
-        if (!FindTestContentCook(root)) {
+    if (project != nullptr) {
+        if (!FindProjectCook(project, root)) {
             snprintf(reason_, sizeof(reason_),
-                     "no test content cook (run asset-cook --profile=%.*s "
-                     "--project=Programs/Sandbox/TestContent)",
-                     static_cast<int>(profile.ByteCount()), profile.Data());
+                     "no test content cook (run asset-cook --profile=%.*s --project=%s)",
+                     static_cast<int>(profile.ByteCount()), profile.Data(), project);
             return;
         }
     } else if (!ResolveCookedRoot(StringView(), StringView(engine, found.Value()), profile,

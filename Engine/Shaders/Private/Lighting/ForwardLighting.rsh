@@ -29,13 +29,13 @@ static const float ForwardFullyRoughDiffuseScale = 0.45;
 // RenderingReflectionCaptureMask — 직접광·sky specular가 0, BasePassPixelShader.usf:1284–1289). ClearCoat 아래
 // 법선(32.4절 RS9a2)은 GBuffer D와 같은 차이 식을 float로 왕복한 값이다(UE forward도 GBuffer.CustomData를
 // 자르지 않고 지난다 — 차이가 [0, 1] 밖이면 Deferred만 잘린다). 왕복 기준은 DBuffer를 적용한 픽셀 법선이라 아래
-// 법선은 머티리얼 출력 그대로다.
+// 법선은 머티리얼 출력 그대로다. 아래 법선 원값은 pass가 surface.clearCoatBottomNormal에 한 번 채운다
+// (EvaluateMaterialClearCoatBottomNormal — 직접광·sky가 custom 출력을 다시 평가하지 않는다).
 ShadingParameters ForwardShadingParameters(MaterialInputs inputs, SurfaceAttributes surface) {
     ShadingParameters shading = MakeShadingParameters(surface);
 #if CLEAR_COAT_BOTTOM_NORMAL
     shading.clearCoatBottomNormal = DecodeClearCoatBottomNormal(
-        EncodeClearCoatBottomNormal(EvaluateMaterialClearCoatBottomNormal(inputs), inputs.pixelNormal),
-        inputs.pixelNormal);
+        EncodeClearCoatBottomNormal(surface.clearCoatBottomNormal, inputs.pixelNormal), inputs.pixelNormal);
 #else
     shading.clearCoatBottomNormal = inputs.pixelNormal;
 #endif

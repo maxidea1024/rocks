@@ -121,35 +121,46 @@ enum class TestMaterial : uint8 {
     Subsurface,
     TwoSidedFoliage,
     Cloth,
+    // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
+    // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
+    ClearCoatBottomNormal,
+    ClearCoatNoBottomNormal,
     Count
 };
 
 constexpr uint32 TestMaterialCount = static_cast<uint32>(TestMaterial::Count);
-constexpr const char* MaterialPaths[TestMaterialCount] = {"/Game/Materials/M_UnlitConstant",
-                                                          "/Game/Materials/M_UnlitTexture",
-                                                          "/Game/Materials/M_Masked",
-                                                          "/Game/Materials/M_TwoSided",
-                                                          "/Game/Materials/M_Wpo",
-                                                          "/Game/Materials/M_Pdo",
-                                                          "/Game/Materials/M_SharedSampler",
-                                                          "/Game/Materials/M_SharedSamplerClamp",
-                                                          "/Game/Materials/M_LitConstant",
-                                                          "/Game/Materials/M_Translucent",
-                                                          "/Game/Materials/M_Additive",
-                                                          "/Game/Materials/M_Modulate",
-                                                          "/Game/Materials/M_AlphaComposite",
-                                                          "/Game/Materials/M_Refraction2D",
-                                                          "/Game/Materials/M_RefractionIor",
-                                                          "/Game/Materials/M_LitOccluded",
-                                                          "/Game/Materials/M_DecalBaseColor",
-                                                          "/Game/Materials/M_DecalNormalRoughness",
-                                                          "/Game/Materials/M_DecalEmissive",
-                                                          "/Game/Materials/M_DecalOcclusion",
-                                                          "/Game/Materials/M_MaskedCoverage",
-                                                          "/Game/Materials/M_ClearCoat",
-                                                          "/Game/Materials/M_Subsurface",
-                                                          "/Game/Materials/M_TwoSidedFoliage",
-                                                          "/Game/Materials/M_Cloth"};
+// 쿠킹 콘텐츠마다 읽는 시험 머티리얼 범위다(TestContent는 처음부터, ClearCoat 아래 법선 콘텐츠는
+// 끝의 둘).
+constexpr uint32 TestContentMaterialEnd = static_cast<uint32>(TestMaterial::ClearCoatBottomNormal);
+constexpr uint32 ClearCoatNormalMaterialBegin = TestContentMaterialEnd;
+constexpr const char* MaterialPaths[TestMaterialCount] = {
+    "/Game/Materials/M_UnlitConstant",
+    "/Game/Materials/M_UnlitTexture",
+    "/Game/Materials/M_Masked",
+    "/Game/Materials/M_TwoSided",
+    "/Game/Materials/M_Wpo",
+    "/Game/Materials/M_Pdo",
+    "/Game/Materials/M_SharedSampler",
+    "/Game/Materials/M_SharedSamplerClamp",
+    "/Game/Materials/M_LitConstant",
+    "/Game/Materials/M_Translucent",
+    "/Game/Materials/M_Additive",
+    "/Game/Materials/M_Modulate",
+    "/Game/Materials/M_AlphaComposite",
+    "/Game/Materials/M_Refraction2D",
+    "/Game/Materials/M_RefractionIor",
+    "/Game/Materials/M_LitOccluded",
+    "/Game/Materials/M_DecalBaseColor",
+    "/Game/Materials/M_DecalNormalRoughness",
+    "/Game/Materials/M_DecalEmissive",
+    "/Game/Materials/M_DecalOcclusion",
+    "/Game/Materials/M_MaskedCoverage",
+    "/Game/Materials/M_ClearCoat",
+    "/Game/Materials/M_Subsurface",
+    "/Game/Materials/M_TwoSidedFoliage",
+    "/Game/Materials/M_Cloth",
+    "/Game/Materials/M_ClearCoatBottomNormal",
+    "/Game/Materials/M_ClearCoatNoBottomNormal"};
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[TestMaterialCount][3] = {
@@ -159,7 +170,7 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -167,6 +178,9 @@ constexpr double LitBaseColor[3] = {0.8, 0.5, 0.3};
 constexpr double LitMetallic = 0.25;
 constexpr double LitRoughness = 0.45;
 constexpr double LitSpecular = 0.5;
+// DefaultLit 표면 GBuffer 왕복의 ClearCoat 아래 법선 설정이다(DefaultLit은 D를 쓰지 않아 설정과
+// 무관하다 — 32.4절 RS9a2, EncodeGBuffer·DecodeGBuffer는 설정을 늘 받는다).
+constexpr bool DefaultLitBottomNormal = false;
 
 // M_Wpo의 world position offset(cm)이다.
 constexpr double WpoOffsetZ = 20.0;
@@ -779,8 +793,19 @@ int8 SnormByte(double value) noexcept {
     return static_cast<int8>(math::Round(clamped * 127.0));
 }
 
+// 면 법선(local)의 tangent다: X 축을 면에 투영한다(면이 X 축에 가까우면 Y 축). 면 안 모든 정점이
+// 같은 값이라 보간해도 그대로이고, 큐브·평면 면에서는 축 벡터라 Byte4Snorm에 정확히 들어간다 —
+// CPU 참조가 tangent 공간 머티리얼 법선(ClearCoat 아래 법선, 32.4절 RS9a2)을 같은 기저로 world로
+// 바꾼다.
+Vec3d FaceTangent(const Vec3d& normal) noexcept {
+    constexpr double AxisLimit = 0.9;
+    const Vec3d axis =
+        math::Abs(normal.x) < AxisLimit ? Vec3d(1.0, 0.0, 0.0) : Vec3d(0.0, 1.0, 0.0);
+    return (axis - normal * Dot(axis, normal)).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+}
+
 // 머티리얼 pass용 메시다(21.5절 location 표): 위치·UV는 내장 정점 버퍼(stride 36, offset 0·12),
-// tangent·법선은 따로 만든 Byte4Snorm 버퍼(면 법선, tangent는 면 위 한 축 — w = 1), 색은 없다(공용
+// tangent·법선은 따로 만든 Byte4Snorm 버퍼(면 법선, tangent는 FaceTangent — w = 1), 색은 없다(공용
 // 기본 stream 흰색).
 struct MaterialMesh {
     render::RenderHandle vertices;
@@ -809,7 +834,7 @@ Result<void> MakeMaterialMesh(graphics::Device& device, render::RenderHandleTabl
         const Vec3d e1 = PositionOf(data.vertices[data.indices[index + 1]]) - a;
         const Vec3d e2 = PositionOf(data.vertices[data.indices[index + 2]]) - a;
         const Vec3d normal = (Cross(e1, e2) * frontSign).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
-        const Vec3d tangent = e1.NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+        const Vec3d tangent = FaceTangent(normal);
         for (usize corner = 0; corner < 3; ++corner) {
             uint8* bytes = basis.Data() + static_cast<usize>(data.indices[index + corner]) * 8;
             const int8 values[8] = {
@@ -956,10 +981,13 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)} {
-        static_assert(TestMaterialCount == 25, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 27, "LoadedContent initializes one array per material");
     }
 
+    // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
     const Material* materials[TestMaterialCount] = {};
     // 엔진 기본 머티리얼(EngineDefaultSurfaceMaterialId — /Engine 마운트, 모든 쿠킹에 든다)이다.
     const Material* engineDefault = nullptr;
@@ -1617,16 +1645,23 @@ void ReadLitShadows(const render::Renderer& renderer, SceneRun& out) noexcept {
 // CheckerAlt로 바꾼다(같은 그래프에 먼저 기록한 장면 D는 옛 머티리얼 GPU 자원으로 그려져야 한다 —
 // 23.5절 개정 33 자원 놓기 지연). 둘째 프레임 장면 D의 깊이·장면 색과 셋째 프레임(교체 뒤) 장면
 // 색을 읽는다.
-// 시험 머티리얼과 엔진 기본 머티리얼(마지막)의 추가 목록이다(content의 쿠킹 데이터를 빌린다).
-void FillMaterialAdds(const LoadedContent& content,
-                      render::RenderMaterialAdd (&adds)[TestMaterialCount + 1]) noexcept {
+// 읽은 시험 머티리얼과 엔진 기본 머티리얼(마지막)의 추가 목록이다(content의 쿠킹 데이터를
+// 빌린다). 읽지 않은 머티리얼(다른 쿠킹 콘텐츠의 것)은 건너뛰고 채운 수를 돌려준다.
+uint32 FillMaterialAdds(const LoadedContent& content,
+                        render::RenderMaterialAdd (&adds)[TestMaterialCount + 1]) noexcept {
+    uint32 count = 0;
     for (uint32 index = 0; index <= TestMaterialCount; ++index) {
         const bool engineDefault = index == TestMaterialCount;
+        if (!engineDefault && content.materials[index] == nullptr) {
+            continue;
+        }
+
         const Material& material =
             engineDefault ? *content.engineDefault : *content.materials[index];
-        adds[index].id = engineDefault ? EngineDefaultMaterialId
-                                       : MaterialIdOf(static_cast<TestMaterial>(index));
-        render::RenderMaterialDesc& materialDesc = adds[index].desc;
+        render::RenderMaterialAdd& add = adds[count++];
+        add.id = engineDefault ? EngineDefaultMaterialId
+                               : MaterialIdOf(static_cast<TestMaterial>(index));
+        render::RenderMaterialDesc& materialDesc = add.desc;
         materialDesc.parameters = material.parameters.View();
         materialDesc.artifacts = material.artifacts.View();
         materialDesc.formatArtifacts = material.formatArtifacts.View();
@@ -1637,6 +1672,8 @@ void FillMaterialAdds(const LoadedContent& content,
         materialDesc.textures = engineDefault ? Span<const render::RenderTextureRef>{}
                                               : content.textureRefs[index].View();
     }
+
+    return count;
 }
 
 // 장면 E 인스턴스 추가 목록이다(모두 보이고 그림자를 드리운다). meshAdds는 cube·plane 순이다.
@@ -1708,7 +1745,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
     // 시험 머티리얼과 엔진 기본 머티리얼(마지막)이다.
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
-    FillMaterialAdds(content, materialAdds);
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
         {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
@@ -2094,7 +2131,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         if (frame == FirstFrame) {
             packetE.changes.adds = addsE;
             packetE.changes.lightAdds = lightsE;
-            packetD.changes.materialAdds = materialAdds;
+            packetD.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packetD.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packetD.changes.meshAdds = meshAdds;
             packetD.changes.adds = addsD;
@@ -2911,7 +2949,7 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
     }
 
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
-    FillMaterialAdds(content, materialAdds);
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
         {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
@@ -2954,7 +2992,8 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
                 Vec3d(0.0, MsaaSceneCubeStep * static_cast<double>(frame - FirstFrame), 0.0));
         moved.actorWorldPosition = moved.localToWorld.GetTranslation();
         if (frame == FirstFrame) {
-            packet.changes.materialAdds = materialAdds;
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.meshAdds = meshAdds;
             packet.changes.adds = addsE;
@@ -3150,7 +3189,7 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
     }
 
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
-    FillMaterialAdds(content, materialAdds);
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
                                         MeshDescOf(plane, true)};
     const render::RenderMaterialId section = MaterialIdOf(CoveragePlane.material);
@@ -3183,7 +3222,8 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
         packet.scene = sceneId;
         packet.views = Span<const render::ViewDesc>(views, CoverageSceneViewCount);
         if (frame == FirstFrame) {
-            packet.changes.materialAdds = materialAdds;
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(&instanceAdd, 1);
@@ -3296,6 +3336,13 @@ const SceneInstance ShadingModelLoneCube{
     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
           Rotator<double>(20.0, 45.0, 0.0), Vec3d(400.0, ShadingModelLoneViewY, 0.0))};
 constexpr uint32 ShadingModelInstanceCount = ShadingModelCubeCount + 1;
+// 장면 H 큐브다(32.4절 RS9a2b2 — 순서는 ClearCoatNormalCube*): 아래 법선 출력 큐브는 장면 G
+// ClearCoat 큐브 자리·회전, 출력 없는 큐브는 장면 G Subsurface 큐브 자리·회전이다.
+const SceneInstance ClearCoatNormalCubes[ClearCoatNormalCubeCount] = {
+    {Shape::Cube, TestMaterial::ClearCoatBottomNormal,
+     ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
+    {Shape::Cube, TestMaterial::ClearCoatNoBottomNormal,
+     ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
 
 // 장면 G 광원이다: directional은 큐브 뒤 위에서 와(광원 쪽 (1, 0.35, 0.45)) 카메라가 보는 면이 뒷면
 // 투과를 받고, 역제곱 point는 카메라 쪽 위에서 정면을 비춘다. shadows면 둘 다 그림자를 만든다.
@@ -3380,6 +3427,10 @@ void ReferenceShadingModelPixels(const render::RenderView& view,
             const double az = math::Abs(bestLocal.z);
             const uint32 axis = ax >= ay && ax >= az ? 0u : (ay >= az ? 1u : 2u);
             pixel.id += axis * 2 + (bestLocal[axis] > 0.0 ? 1u : 0u);
+            pixel.tangent = instances[pixel.id / 8]
+                                .localToWorld.TransformVector(FaceTangent(bestLocal))
+                                .TryNormalize()
+                                .Value();
             const Vec3d translated = origin + direction * bestT;
             pixel.position = translated + view.cameraLocation;
             pixel.toCamera = (direction * -1.0).TryNormalize().Value();
@@ -3440,16 +3491,27 @@ constexpr uint32 ShadingModelExportGBufferD = 5;
 constexpr uint32 ShadingModelExportCount = 6;
 
 // 장면 G를 그려 세 프레임(직접광·그림자·간접광)을 읽는다(32.3절 RS9a1). view는 Forward+·같은 카메라
-// Deferred·DefaultLit만 보는 Deferred이고 prepass를 켠다. 화면 AO·AA는 끈다.
+// Deferred·(loneView면) DefaultLit만 보는 Deferred이고 prepass를 켠다. 화면 AO·AA는 끈다. cubes는
+// 대조 큐브(id 순 — 장면 G는 ShadingModelCubes, ClearCoat 아래 법선 콘텐츠는
+// ClearCoatNormalCubes)다.
 void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                           render::ShaderSet& projectShaders,
                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                          const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                          const MaterialMesh& cube, Span<const SceneInstance> cubes, bool loneView,
+                          Array<render::RenderHandle>& removals,
                           ShadingModelSceneReadback& out) noexcept {
+    const uint32 instanceCount = static_cast<uint32>(cubes.Size()) + (loneView ? 1u : 0u);
+    const uint32 viewCount = loneView ? ShadingModelViewCount : ShadingModelLoneView;
+    if (instanceCount > ShadingModelInstanceCount) {
+        Check(false, "scene G cube list fits the instance table");
+        return;
+    }
+
     out.size = IntVec2(SceneSize, SceneSize);
     out.deferredCustomData = projectShaders.Library().Facts().limits.renderTargets >=
                              render::GBufferPassTargetsWithCustomData;
+    out.clearCoatBottomNormal = content.clearCoatBottomNormal;
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
         out.lights[index] = ShadingModelLight(index, false);
     }
@@ -3493,14 +3555,13 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     }
 
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
-    FillMaterialAdds(content, materialAdds);
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
                                         MeshDescOf(cube, false)};
     render::RenderMaterialId sections[ShadingModelInstanceCount];
     render::RenderInstanceAdd instanceAdds[ShadingModelInstanceCount];
-    for (uint32 index = 0; index < ShadingModelInstanceCount; ++index) {
-        const SceneInstance& instance =
-            index < ShadingModelCubeCount ? ShadingModelCubes[index] : ShadingModelLoneCube;
+    for (uint32 index = 0; index < instanceCount; ++index) {
+        const SceneInstance& instance = index < cubes.Size() ? cubes[index] : ShadingModelLoneCube;
         sections[index] = MaterialIdOf(instance.material);
         instanceAdds[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
         render::RenderInstanceDesc& instanceDesc = instanceAdds[index].desc;
@@ -3542,12 +3603,14 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     for (uint64 frame = FirstFrame; frame <= ShadingModelIndirectFrame; ++frame) {
         render::RendererFramePacket packet;
         packet.scene = sceneId;
-        packet.views = Span<const render::ViewDesc>(views, ShadingModelViewCount);
+        packet.views = Span<const render::ViewDesc>(views, viewCount);
         if (frame == FirstFrame) {
-            packet.changes.materialAdds = materialAdds;
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
-            packet.changes.adds = instanceAdds;
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instanceAdds, instanceCount);
             packet.changes.lightAdds = lightAdds;
         } else if (frame == ShadingModelShadowFrame) {
             packet.changes.lightUpdates = lightUpdates;
@@ -3581,10 +3644,10 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             const render::RendererSceneOutput* deferredOutput =
                 FindOutput(outputs, views[ShadingModelDeferredView].id);
             const render::RendererSceneOutput* loneOutput =
-                FindOutput(outputs, views[ShadingModelLoneView].id);
+                loneView ? FindOutput(outputs, views[ShadingModelLoneView].id) : nullptr;
             ok = ok && forwardOutput != nullptr && deferredOutput != nullptr &&
-                 loneOutput != nullptr;
-            Check(ok, "scene G applies, uploads and adds the scene passes of three views");
+                 (!loneView || loneOutput != nullptr);
+            Check(ok, "scene G applies, uploads and adds the scene passes of every view");
             if (!ok) {
                 printf("    scene G frame %llu: graph '%.*s'\n",
                        static_cast<unsigned long long>(frame),
@@ -3596,12 +3659,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     forwardOutput->sceneColor, deferredOutput->sceneColor, {}, {}, {}, {}};
                 if (frame == ShadingModelDirectFrame) {
                     out.view = renderer.Views()[ShadingModelForwardView].view;
-                    ReferenceShadingModelPixels(
-                        out.view,
-                        Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount),
-                        out.lights[ShadingModelLightDirectional].direction, out.pixels);
+                    ReferenceShadingModelPixels(out.view, cubes,
+                                                out.lights[ShadingModelLightDirectional].direction,
+                                                out.pixels);
                     out.deferredHasCustomData = !deferredOutput->gbufferD.IsNull();
-                    out.defaultLitViewHasCustomData = !loneOutput->gbufferD.IsNull();
+                    out.defaultLitViewHasCustomData =
+                        loneOutput != nullptr && !loneOutput->gbufferD.IsNull();
                     textures[ShadingModelExportGBufferD] = deferredOutput->gbufferD;
                 } else if (frame == ShadingModelShadowedFrame) {
                     for (const render::ShadowViewSetup& setup : renderer.Shadows().views) {
@@ -3863,7 +3926,7 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
     }
 
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
-    FillMaterialAdds(content, materialAdds);
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     // 같은 큐브 메시를 두 번호로 더한다(묶음 순서 — 메시 0이 먼저).
     const render::RenderMeshAdd meshAdds[2] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
@@ -3912,7 +3975,8 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
         packet.scene = sceneId;
         packet.views = Span<const render::ViewDesc>(&view, 1);
         if (frame == FirstFrame) {
-            packet.changes.materialAdds = materialAdds;
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.meshAdds = meshAdds;
             packet.changes.adds = instanceAdds;
@@ -4357,8 +4421,8 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
             encoded.metallic = static_cast<float>(surface.metallic);
             encoded.specular = static_cast<float>(surface.specular);
             encoded.roughness = static_cast<float>(surface.roughness);
-            const render::GBufferSurface stored =
-                render::DecodeGBuffer(render::EncodeGBuffer(encoded));
+            const render::GBufferSurface stored = render::DecodeGBuffer(
+                render::EncodeGBuffer(encoded, DefaultLitBottomNormal), DefaultLitBottomNormal);
             ReferenceSurface quantized = surface;
             quantized.baseColor = Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
             quantized.metallic = stored.metallic;
@@ -4506,7 +4570,7 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
             }
 
             const render::GBufferTexels texels{gbufferA[pixel], {}, {}};
-            const Vec3 decoded = render::DecodeGBuffer(texels).normal;
+            const Vec3 decoded = render::DecodeGBuffer(texels, DefaultLitBottomNormal).normal;
             const double cosine =
                 math::Clamp(decoded.x * normals[pixel].x + decoded.y * normals[pixel].y +
                                 decoded.z * normals[pixel].z,
@@ -6083,8 +6147,9 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
                     encoded.metallic = static_cast<float>(metallic);
                     encoded.specular = static_cast<float>(specular);
                     encoded.roughness = static_cast<float>(roughness);
-                    const render::GBufferSurface stored =
-                        render::DecodeGBuffer(render::EncodeGBuffer(encoded));
+                    const render::GBufferSurface stored = render::DecodeGBuffer(
+                        render::EncodeGBuffer(encoded, DefaultLitBottomNormal),
+                        DefaultLitBottomNormal);
                     normal = Vec3d(stored.normal.x, stored.normal.y, stored.normal.z);
                     base = Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
                     metallic = stored.metallic;
@@ -6289,12 +6354,17 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
                               surface.subsurfaceColor);
     }
 
-    const Vec3d sh = render::SkyShDiffuse(packed, normal);
+    // ClearCoat 아래 법선(32.4절 RS9a2 — 설정이 켜진 ClearCoat)이 SH 확산 방향과 바닥층 반사 방향을
+    // 정한다(셰이더 SkyLightingBottomNormal). 위층 반사·NoV·specular occlusion은 위 법선이다.
+    const bool bottomNormal = clearCoat && surface.clearCoatBottomNormalEnabled;
+    const Vec3d bottomDirection = bottomNormal ? surface.clearCoatBottomNormal : normal;
+    const Vec3d sh = render::SkyShDiffuse(packed, bottomDirection);
     // 재질 AO는 1이다(AOMultiBounce(·, 1) = 1). Deferred 확산은 min(GBuffer AO, 화면 AO 1)이다.
     const double diffuseScale = deferred ? math::Min(gbufferAo, 1.0) : 1.0;
     const Vec3d diffuse =
         (Multiply(Multiply(sh, run.skyColor), diffuseColor) + terms.back) * diffuseScale;
     const Vec3d mirror = normal * (2.0 * Dot(v, normal)) - v;
+    const Vec3d bottomMirror = bottomDirection * (2.0 * Dot(v, bottomDirection)) - v;
     const auto sample = [&](const Vec3d& direction, double sampleRoughness) noexcept {
         return Multiply(
             SampleSkyCube(run.skyCube.View(), run.skyCubeSize, direction,
@@ -6302,11 +6372,15 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
                           terms.valid),
             run.skyColor);
     };
-    Vec3d reflection = mirror;
+    // 바닥층 반사 방향이다: Forward+ 두 층은 아래 법선의 거울 방향(꺼졌으면 위 법선과 같다),
+    // Deferred는 off-specular 방향이고 아래 법선이 켜지면 그 거울 방향(off-specular 없음)이다.
+    Vec3d reflection = clearCoat ? bottomMirror : mirror;
     double occlusion = 1.0;
     if (deferred) {
         const double a = roughness * roughness;
-        reflection = normal + (mirror - normal) * ((1.0 - a) * (math::Sqrt(1.0 - a) + a));
+        reflection = bottomNormal
+                         ? bottomMirror
+                         : normal + (mirror - normal) * ((1.0 - a) * (math::Sqrt(1.0 - a) + a));
         occlusion = math::Clamp(
             platform::PlatformMath::Pow(noV + gbufferAo, roughness * roughness) - 1.0 + gbufferAo,
             0.0, 1.0);
@@ -6364,7 +6438,10 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
         run.indirectForward.Size() == pixelCount * 8 &&
         run.indirectDeferred.Size() == pixelCount * 8 && targets && !run.skyCube.IsEmpty() &&
         run.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float);
-    Check(ready, "scene G indirect frame, its GBuffer and the sky capture read back");
+    const char* sceneName = run.clearCoatNormalScene ? "scene H" : "scene G";
+    Check(ready, run.clearCoatNormalScene
+                     ? "scene H indirect frame, its GBuffer and the sky capture read back"
+                     : "scene G indirect frame, its GBuffer and the sky capture read back");
     if (!ready) {
         return;
     }
@@ -6390,6 +6467,7 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
     uint32 mismatches[2] = {};
     uint32 backVisible[2] = {};
     uint32 topVisible[2] = {};
+    uint32 bottomVisible[2] = {};
     const int32 width = run.size.x;
     for (int32 y = 1; y + 1 < run.size.y; ++y) {
         for (int32 x = 1; x + 1 < width; ++x) {
@@ -6411,9 +6489,10 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
             }
 
             const uint32 cube = pixel.id / 8;
-            const ReferenceSurface surface = ShadingModelCubeSurface(cube);
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            const bool dModel = run.clearCoatNormalScene || cube < ShadingModelDModelCount;
             for (uint32 path = 0; path < 2; ++path) {
-                if (path == 1 && !run.deferredCustomData && cube < ShadingModelDModelCount) {
+                if (path == 1 && !run.deferredCustomData && dModel) {
                     continue;
                 }
 
@@ -6429,8 +6508,12 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                         platform::MemoryCopy(texels.d, run.indirectGbufferD.Data() + index * 4, 4);
                     }
 
-                    const render::GBufferSurface stored = render::DecodeGBuffer(texels);
+                    const render::GBufferSurface stored =
+                        render::DecodeGBuffer(texels, run.clearCoatBottomNormal);
                     normal = Vec3d(stored.normal.x, stored.normal.y, stored.normal.z);
+                    shaded.clearCoatBottomNormal =
+                        Vec3d(stored.clearCoatBottomNormal.x, stored.clearCoatBottomNormal.y,
+                              stored.clearCoatBottomNormal.z);
                     shaded.baseColor =
                         Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
                     shaded.metallic = stored.metallic;
@@ -6472,26 +6555,64 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                 topVisible[path] +=
                     LargestChannel(terms.top) * preExposure > 2.0 * SkyLightAbsoluteTolerance ? 1u
                                                                                               : 0u;
+                // 장면 H 출력 큐브: 아래 법선을 끈 같은 표면과 간접광이 허용 두 배보다 다른가
+                // (아래 법선이 SH 방향·바닥층 반사를 바꾸는가)다.
+                if (run.clearCoatNormalScene && cube == ClearCoatNormalCubeOutput) {
+                    ReferenceSurface off = shaded;
+                    off.clearCoatBottomNormalEnabled = false;
+                    const IndirectTerms offTerms = ShadingModelIndirectTerm(
+                        run, packed, gf.View(), off, normal, pixel.toCamera, gbufferAo, path == 1);
+                    bottomVisible[path] +=
+                        offTerms.valid &&
+                                LargestChannel(Vec3d(math::Abs(terms.total.x - offTerms.total.x),
+                                                     math::Abs(terms.total.y - offTerms.total.y),
+                                                     math::Abs(terms.total.z - offTerms.total.z))) *
+                                        preExposure >
+                                    2.0 * SkyLightAbsoluteTolerance
+                            ? 1u
+                            : 0u;
+                }
+
                 if (!same && mismatches[path]++ < 3) {
-                    printf("    %s scene G indirect %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU "
+                    printf("    %s %s indirect %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU "
                            "(%.5f, %.5f, %.5f)\n",
-                           label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual.x,
-                           actual.y, actual.z, expected.x, expected.y, expected.z);
+                           label, sceneName, path == 0 ? "Forward+" : "Deferred", x, y, cube,
+                           actual.x, actual.y, actual.z, expected.x, expected.y, expected.z);
                 }
             }
         }
     }
 
+    const uint32 cubeCount = ShadingModelSceneCubeCount(run);
     for (uint32 path = 0; path < 2; ++path) {
         const bool deferredDrawn = path == 0 || run.deferredCustomData;
-        printf("    %s scene G indirect %s: compared %u %u %u %u %u, back SH %u, coat top %u, "
-               "mismatches %u\n",
-               label, path == 0 ? "Forward+" : "Deferred", compared[path][0], compared[path][1],
-               compared[path][2], compared[path][3], compared[path][4], backVisible[path],
-               topVisible[path], mismatches[path]);
-        bool covered = compared[path][ShadingModelCubeDefaultLit] >= IndirectMinimumCubePixels;
-        for (uint32 cube = 0; deferredDrawn && cube < ShadingModelDModelCount; ++cube) {
-            covered = covered && compared[path][cube] >= IndirectMinimumCubePixels;
+        printf("    %s %s indirect %s: compared %u %u %u %u %u, back SH %u, coat top %u, bottom "
+               "normal %u, mismatches %u\n",
+               label, sceneName, path == 0 ? "Forward+" : "Deferred", compared[path][0],
+               compared[path][1], compared[path][2], compared[path][3], compared[path][4],
+               backVisible[path], topVisible[path], bottomVisible[path], mismatches[path]);
+        bool covered = true;
+        for (uint32 cube = 0; cube < cubeCount; ++cube) {
+            const bool dModel = run.clearCoatNormalScene || cube < ShadingModelDModelCount;
+            if (!dModel || deferredDrawn) {
+                covered = covered && compared[path][cube] >= IndirectMinimumCubePixels;
+            }
+        }
+
+        if (run.clearCoatNormalScene) {
+            Check(covered, "scene H indirect frame compares both cubes");
+            Check(mismatches[path] == 0,
+                  path == 0 ? "scene H Forward+ sky lighting matches the CPU with the bottom normal"
+                            : "scene H Deferred sky lighting matches the CPU with the decoded "
+                              "bottom normal");
+            if (deferredDrawn) {
+                Check(topVisible[path] >= IndirectMinimumVisiblePixels,
+                      "scene H clear coat top-layer reflection is large enough to be checked");
+                Check(bottomVisible[path] >= IndirectMinimumVisiblePixels,
+                      "scene H bottom normal visibly changes the sky lighting");
+            }
+
+            continue;
         }
 
         Check(covered, "scene G indirect frame compares every cube");
@@ -6662,23 +6783,31 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
           "pixel depth offset pushes the depth 10 cm away from the camera");
 }
 
-} // namespace
+// 머티리얼 장면 콘텐츠다(32.4절 RS9a2b2): 시험 콘텐츠(TestContent — 텍스처, 장면 D–G)와 ClearCoat
+// 아래 법선 콘텐츠(TestContentClearCoatNormal — 셰이더 설정이 달라 따로 쿠킹한다, 장면 H)다.
+enum class SceneContent : uint8 {
+    TestContent,
+    ClearCoatNormal
+};
 
-uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Allocator& allocator,
-                              ModuleLoader& modules) noexcept {
-    failures = 0;
-    backendName = name;
-    CookedSelfTestShaders& cooked = CookedSelfTestShaders::TestContent();
+// 콘텐츠 하나의 쿠킹을 열어 그 장면들을 그리고 대조한다. 실패는 failures에 더하고 콘텐츠마다 결과
+// 한 줄을 출력한다. 쿠킹이 없거나 backend 형식이 없으면 [NOT RUN]과 원인을 출력한다.
+void RunContentChecks(const char* name, graphics::Device& device, Allocator& allocator,
+                      ModuleLoader& modules, SceneContent kind) noexcept {
+    const bool testContent = kind == SceneContent::TestContent;
+    const char* contentName = testContent ? "material scene" : "clear coat normal scene";
+    const uint32 failuresBefore = failures;
+    CookedSelfTestShaders& cooked = testContent ? CookedSelfTestShaders::TestContent()
+                                                : CookedSelfTestShaders::ClearCoatNormalContent();
     if (!cooked.IsReady()) {
-        printf("  [NOT RUN] %s material scene: %s\n", name, cooked.Reason());
-        return 0;
+        printf("  [NOT RUN] %s %s: %s\n", name, contentName, cooked.Reason());
+        return;
     }
 
     if (!cooked.Cooks(device.Info().backend)) {
-        printf("  [NOT RUN] %s material scene: the test content cook has no shader format for this "
-               "backend\n",
-               name);
-        return 0;
+        printf("  [NOT RUN] %s %s: the cook has no shader format for this backend\n", name,
+               contentName);
+        return;
     }
 
     // 시험 콘텐츠 프로필의 shaderFormats는 Replace라 출시 backend를 복사해 둔다(Renderer 31.10절
@@ -6690,7 +6819,7 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
 
     String root(allocator);
     String assignment(allocator);
-    const bool found = FindTestContentCook(root) &&
+    const bool found = (testContent ? FindTestContentCook(root) : FindClearCoatNormalCook(root)) &&
                        assignment.TryAppend("--set=asset.cooked_root=").IsOk() &&
                        assignment.TryAppend(root.View()).IsOk();
     HostSettings host(allocator);
@@ -6708,7 +6837,7 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                             host.CompleteStartup().IsOk();
     Check(configured, "the test content cooked root setting is accepted");
     if (!configured) {
-        return failures;
+        return;
     }
 
     const uint64 validationBefore = device.ValidationErrorCount();
@@ -6749,14 +6878,17 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
             };
 
             // 시험 텍스처 셋(고정 id — TestContent 임포트: 체커, 마스크, 교체 체커)을 올린다.
+            // ClearCoat 아래 법선 콘텐츠는 텍스처가 없다.
             const AssetId textureIds[] = {
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0001").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0002").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0003").Value()};
             constexpr usize SwapTextureIndex = 2;
             bool loaded = leases.TryEnsureCapacity(TestMaterialCount + 4).IsOk();
-            for (const AssetId id : textureIds) {
-                const AssetLease* lease = load(id, GeneratedType<Texture>::Id());
+            const usize textureCount = testContent ? sizeof(textureIds) / sizeof(textureIds[0]) : 0;
+            for (usize textureIndex = 0; textureIndex < textureCount; ++textureIndex) {
+                const AssetLease* lease =
+                    load(textureIds[textureIndex], GeneratedType<Texture>::Id());
                 loaded = loaded && lease != nullptr;
                 if (lease == nullptr) {
                     continue;
@@ -6789,11 +6921,14 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                 });
             }
 
-            // 시험 머티리얼 일곱을 경로로 찾아 읽는다.
+            // 콘텐츠의 시험 머티리얼을 경로로 찾아 읽는다(TestMaterial 범위 — 다른 콘텐츠의
+            // 머티리얼은 null로 남고 FillMaterialAdds가 건너뛴다).
             const CookedManifest& manifest = assets->Manifest();
             content.clearCoatBottomNormal =
                 (manifest.shaderSettings & CookedManifestShaderSettingClearCoatBottomNormal) != 0;
-            for (uint32 index = 0; index < TestMaterialCount; ++index) {
+            const uint32 materialBegin = testContent ? 0u : ClearCoatNormalMaterialBegin;
+            const uint32 materialEnd = testContent ? TestContentMaterialEnd : TestMaterialCount;
+            for (uint32 index = materialBegin; index < materialEnd; ++index) {
                 AssetId id{};
                 for (const CookedManifestEntry& entry : manifest.entries) {
                     if (entry.pathHint.View() == StringView(MaterialPaths[index])) {
@@ -6833,8 +6968,8 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                 }
             }
 
-            loaded = loaded && content.textures.Size() == SwapTextureIndex + 1;
-            if (loaded) {
+            loaded = loaded && (!testContent || content.textures.Size() == SwapTextureIndex + 1);
+            if (loaded && testContent) {
                 content.swapTexture =
                     render::RenderTextureRef{content.textures[SwapTextureIndex].handle.slot};
             }
@@ -6864,7 +6999,7 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                 MakeMaterialMesh(device, handles, allocator, render::BuiltinMesh::Plane, plane)
                     .IsOk();
             Check(!loaded || meshes, "the material scene meshes are created");
-            if (meshes) {
+            if (meshes && testContent) {
                 // 실행 셋(30.5절 개정 149): prepass 켬, prepass 끔 + DBuffer 켬(Forward+ view는
                 // prepass 강제 — Deferred만 base pass가 깊이를 쓴다), prepass·DBuffer 끔(Forward+도
                 // base pass가 깊이를 쓰고 DBuffer decal을 그리지 않는다)이다.
@@ -6919,7 +7054,7 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
             }
 
             // 장면 E를 렌더러 표본 수 1과 4로 그린 두 실행을 대조한다(31.9절 RS8b3).
-            if (meshes) {
+            if (meshes && testContent) {
                 MsaaSceneReadback msaaSingle(allocator);
                 MsaaSceneReadback msaaRun(allocator);
                 const uint32 msaaSamples[] = {1, MsaaSceneSampleCount};
@@ -6935,7 +7070,7 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
             }
 
             // 장면 F(masked coverage)를 렌더러 표본 수 1·2·4로 그려 대조한다(31.10절 RS8c1).
-            if (meshes) {
+            if (meshes && testContent) {
                 CoverageSceneReadback coverageRuns[CoverageSceneRunCount] = {
                     CoverageSceneReadback(allocator), CoverageSceneReadback(allocator),
                     CoverageSceneReadback(allocator)};
@@ -6950,12 +7085,14 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
             }
 
             // 장면 G(shading model — GBuffer D 모델 넷)를 그려 대조한다(32.3절 RS9a1).
-            if (meshes) {
+            if (meshes && testContent) {
                 CheckShadingModelReferenceGolden(&Check);
                 ShadingModelSceneReadback shadingRun(allocator);
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
-                    cooked.Host().SharedConstantSlots(), content, cube, removals, shadingRun);
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), true,
+                    removals, shadingRun);
                 CheckShadingModelScene(name, shadingRun, allocator, &Check);
                 CheckShadingModelIndirect(name, shadingRun, allocator);
                 ShadingModelOverlapReadback overlapRun(allocator);
@@ -6963,6 +7100,20 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals, overlapRun);
                 CheckShadingModelOverlap(name, overlapRun, &Check);
+            }
+
+            // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절
+            // RS9a2b2).
+            if (meshes && !testContent) {
+                ShadingModelSceneReadback normalRun(allocator);
+                normalRun.clearCoatNormalScene = true;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ClearCoatNormalCubes, ClearCoatNormalCubeCount),
+                    false, removals, normalRun);
+                CheckClearCoatNormalScene(name, normalRun, &Check);
+                CheckShadingModelIndirect(name, normalRun, allocator);
             }
 
             const render::RenderHandle meshHandles[] = {cube.vertices,  cube.basis,  cube.indices,
@@ -6988,8 +7139,18 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
 
     Check(device.ValidationErrorCount() == validationBefore,
           "no validation errors from the material scene");
-    printf("  [%s] %s material scene: cooked test materials draw and match the CPU reference\n",
-           failures == 0 ? "PASS" : "FAIL", name);
+    printf("  [%s] %s %s: cooked test materials draw and match the CPU reference\n",
+           failures == failuresBefore ? "PASS" : "FAIL", name, contentName);
+}
+
+} // namespace
+
+uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Allocator& allocator,
+                              ModuleLoader& modules) noexcept {
+    failures = 0;
+    backendName = name;
+    RunContentChecks(name, device, allocator, modules, SceneContent::TestContent);
+    RunContentChecks(name, device, allocator, modules, SceneContent::ClearCoatNormal);
     return failures;
 }
 

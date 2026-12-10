@@ -39,7 +39,7 @@ struct ShadingParameters {
     float customData0;
     float customData1;
     // ClearCoat 아래 법선(단위 world — 32.4절 RS9a2)이다. CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat에서만 조명이
-    // 읽는다(Deferred는 D 해독 값, Forward+는 ForwardMaterialShading의 float 왕복 값).
+    // 읽는다(Deferred는 D 해독 값, Forward+는 ForwardShadingParameters의 float 왕복 값).
     float3 clearCoatBottomNormal;
 };
 

@@ -21,7 +21,9 @@
 //   render::GBufferSurface surface;
 //   surface.normal = normal;
 //   surface.baseColor = baseColor;
-//   const render::GBufferSurface stored = render::DecodeGBuffer(render::EncodeGBuffer(surface));
+//   const bool bottomNormal = false; // 셰이더 설정 CLEAR_COAT_BOTTOM_NORMAL과 같은 값
+//   const render::GBufferSurface stored =
+//       render::DecodeGBuffer(render::EncodeGBuffer(surface, bottomNormal), bottomNormal);
 namespace rocks::render {
 
 // shading model 칸의 bit mask다(4 bit — UE SHADINGMODELID_MASK).
@@ -103,14 +105,16 @@ ROCKS_RENDERER_API Vec3 DecodeClearCoatBottomNormal(const ClearCoatBottomNormalC
 // 표면을 GBuffer 텍셀로 인코딩한다. 값은 UNORM 범위 [0, 1]로 자르고(NaN은 0) 가장 가까운 정수로
 // 반올림한다(GPU float → UNORM 변환). shading model은 mask 0xF를 적용한다. clearCoatBottomNormal은
 // 셰이더 설정 CLEAR_COAT_BOTTOM_NORMAL(UE r.ClearCoatNormal, 기본 꺼짐)이다 — 켜지면 ClearCoat의
-// D.z·a에 아래 법선을 위 법선 surface.normal(양자화 전) 기준으로 쓴다.
+// D.z·a에 아래 법선을 위 법선 surface.normal(양자화 전) 기준으로 쓴다. 기본값이 없다 — 호출자가
+// 셰이더와 같은 설정을 늘 넘긴다(빠뜨린 배선이 허용 오차 안에서 조용히 지나가지 않게).
 ROCKS_RENDERER_API GBufferTexels EncodeGBuffer(const GBufferSurface& surface,
-                                               bool clearCoatBottomNormal = false) noexcept;
+                                               bool clearCoatBottomNormal) noexcept;
 
 // 텍셀을 해독한다(UE DecodeGBufferData): 법선은 정규화, shading model은 round(B.a·255) & 0xF,
 // base color는 sRGB 해독(IEC 61966-2-1)이다. clearCoatBottomNormal이 켜지면 ClearCoat의 아래
-// 법선을 해독한 위 법선 기준으로 되돌린다. 꺼졌으면 아래 법선은 위 법선과 같다.
+// 법선을 해독한 위 법선 기준으로 되돌린다. 꺼졌으면 아래 법선은 위 법선과 같다. 설정은
+// EncodeGBuffer처럼 늘 넘긴다.
 ROCKS_RENDERER_API GBufferSurface DecodeGBuffer(const GBufferTexels& texels,
-                                                bool clearCoatBottomNormal = false) noexcept;
+                                                bool clearCoatBottomNormal) noexcept;
 
 } // namespace rocks::render

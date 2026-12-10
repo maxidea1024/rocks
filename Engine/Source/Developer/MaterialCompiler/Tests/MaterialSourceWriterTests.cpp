@@ -326,7 +326,8 @@ TEST(MaterialSourceWriter_Definitions) {
 }
 
 // tangent 공간 노멀 정의(UE MATERIAL_TANGENTSPACENORMAL — Renderer 32.4절 RS9a2)는 traits
-// tangentSpaceNormal이고 DeferredDecal은 늘 1이다(UE IsTangentSpaceNormal).
+// tangentSpaceNormal만 본다(UE FMaterialResource::IsTangentSpaceNormal). DeferredDecal도 traits를
+// 따른다 — decal의 tangent 공간 Normal 변환은 번역기 규칙이라 정의와 따로다.
 TEST(MaterialSourceWriter_TangentSpaceNormalDefinition) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -341,7 +342,7 @@ TEST(MaterialSourceWriter_TangentSpaceNormalDefinition) {
     decal.tangentSpaceNormal = false;
     Generated decalGenerated(env.allocator);
     REQUIRE(Generate(fixture, decal, decalGenerated));
-    CHECK(Contains(decalGenerated.source.text.View(), "#define MATERIAL_TANGENT_SPACE_NORMAL 1\n"));
+    CHECK(Contains(decalGenerated.source.text.View(), "#define MATERIAL_TANGENT_SPACE_NORMAL 0\n"));
 }
 
 // Double 값은 LWC 표현(tile + offset — 6.9절)으로 생성된다. LWC 표현이 없는 연산(UE IR 전용
