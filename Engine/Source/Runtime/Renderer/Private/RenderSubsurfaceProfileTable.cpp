@@ -162,9 +162,11 @@ Result<void> RenderSubsurfaceProfileTable::Remove(RenderSubsurfaceProfileId id) 
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    // 빈 행은 기본 profile 값으로 둔다(atlas가 빈 행도 결정적으로 채운다).
+    // 빈 행은 설정 구조체 기본값으로 둔다(atlas가 빈 행도 결정적으로 채운다). UE RemoveProfile은
+    // Settings.Invalidate()로 생성자 값을 두고 atlas가 행마다 업그레이드하므로, 업그레이드한 생성자
+    // 값인 Rocks 기본값과 같은 행이 나온다(SubsurfaceProfile.cpp:235, 525).
     const uint32 row = rowOf_[index];
-    rows_[row].settings = material::DefaultSkinSubsurfaceProfile();
+    rows_[row].settings = material::SubsurfaceProfileSettings{};
     rows_[row].used = false;
     alive_[index] = false;
     rowOf_[index] = NoProfileRow;

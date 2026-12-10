@@ -205,7 +205,15 @@ Result<void> RenderMaterialTable::Add(RenderMaterialId id,
         return reserved;
     }
 
+    // profile 표 용량을 텍스처 복사 전에 잡는다(Update와 같은 순서 — ReplaceProfiles는 이 용량이면
+    // 할당하지 않는다).
     RenderMaterial& material = materials_[row];
+    if (auto reserved =
+            material.subsurfaceProfiles.TryEnsureCapacity(desc.subsurfaceProfiles.Size());
+        !reserved) {
+        return reserved;
+    }
+
     if (auto copied = CopyTextures(material, desc.textures); !copied) {
         return copied;
     }

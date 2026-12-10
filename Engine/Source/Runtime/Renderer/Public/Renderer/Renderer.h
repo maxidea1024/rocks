@@ -249,9 +249,12 @@ public:
     // packet의 변경을 적용하고 view 결과를 만든다. frameNumber는 lane 프레임
     // 번호(RenderFrameContext:: FrameNumber — 22.9.2절)이고 그 장면의 직전 적용보다 커야
     // 한다(아니면 InvalidArgument, 아무것도 바꾸지 않는다). 장면 행·메시 표 용량을 먼저 확보하므로
-    // 할당 실패면 packet이 바뀌지 않는다. 예외: 메시 desc 목록 복사의 할당 실패는 앞선 메시 추가가
-    // 남고 그 뒤 변경은 적용하지 않는다(렌더러 프레임 실패). view 단계의 할당 실패는 장면 변경이
-    // 적용된 뒤라 프레임 번호를 올리고 실패를 돌려준다(view 결과 없음).
+    // 할당 실패면 packet이 바뀌지 않는다. 예외: 머티리얼 추가·갱신의 머티리얼별 배열(텍스처·profile
+    // id) 할당 실패는 앞서 적용한 subsurface profile 추가·갱신과 앞선 머티리얼이 남고, 메시 desc
+    // 목록 복사의 할당 실패는 앞선 메시 추가가 남는다. 둘 다 그 뒤 변경은 적용하지 않는다(렌더러
+    // 프레임 실패 — 같은 packet을 다시 보내면 남은 추가는 AlreadyExists 계약 위반이 된다). view
+    // 단계의 할당 실패는 장면 변경이 적용된 뒤라 프레임 번호를 올리고 실패를 돌려준다(view 결과
+    // 없음).
     Result<void> ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept;
 
     // light grid grid 버퍼 원소 상한(장치 texelBufferElements — 24.4절 RS1c2)을 바꾼다. 다음

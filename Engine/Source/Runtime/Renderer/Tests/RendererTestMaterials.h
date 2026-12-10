@@ -51,6 +51,9 @@ struct TestMaterialOptions {
     // profile 번호 k의 행/255이고 성분 [수]가 기본 표지(DefaultSubsurfaceProfileReference)의
     // 행/255다.
     uint32 subsurfaceProfiles = 0;
+    // profile 표 없이 기본 칸 하나만 둔다(subsurfaceProfiles가 0일 때 — 두 번째 float4 성분 0이
+    // 기본 표지의 행/255, instance override만 쓰는 머티리얼).
+    bool subsurfaceDefaultOnly = false;
 };
 
 // 쿠킹 머티리얼 하나(Material의 parameters·artifacts·formatArtifacts)다.
@@ -87,7 +90,7 @@ struct TestMaterial {
         artifact.floatVectors = 1;
         ready = ready && artifact.program.TryPushBack(constant).IsOk() &&
                 artifact.constants.TryPushBack(slot).IsOk();
-        if (options.subsurfaceProfiles != 0) {
+        if (options.subsurfaceProfiles != 0 || options.subsurfaceDefaultOnly) {
             artifact.floatVectors = 2;
             subsurfaceProfileCount = options.subsurfaceProfiles;
             for (uint32 index = 0; index <= options.subsurfaceProfiles; ++index) {
