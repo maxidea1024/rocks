@@ -448,6 +448,11 @@ Result<void> CollectNavBounds(World& world, Array<Box<double>>& out) noexcept {
     Array<ObjectHandle> boxes(NavigationAllocator());
     bool listed = true;
     world.ForEachActor([&](ObjectHandle actor) noexcept {
+        // 파괴 요청된 volume은 정리 단계 전에도 빠진다(형상 수집과 같다).
+        if (world.IsPendingDestroy(actor)) {
+            return;
+        }
+
         (void)world.With<NavMeshBoundsVolume>(actor, [&](NavMeshBoundsVolume& volume) noexcept {
             listed = listed && boxes.TryPushBack(volume.BoundsComponentHandle()).IsOk();
         });

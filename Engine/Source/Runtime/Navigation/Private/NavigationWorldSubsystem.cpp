@@ -13,6 +13,7 @@
 #include <Navigation/NavigationSettings.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
+#include <string.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::NavigationWorldSubsystem)
 
@@ -101,6 +102,8 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     world_ = &world;
     built_ = false;
     dirty_ = false;
+    warnedUnknownName_ = false;
+    warnedUnknownSize_ = false;
     return Result<void>::Success();
 }
 
@@ -110,9 +113,16 @@ void NavigationWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
     }
 
     if (Result<void> built = Rebuild(); !built) {
-        Log::Warning(navigation::LogNavigation, "Navmesh build at BeginPlay failed: {Error}",
-                     ErrorCodeName(built.Error()));
+        RetryOnNextTick("at BeginPlay", built.Error());
     }
+}
+
+void NavigationWorldSubsystem::RetryOnNextTick(const char* when, ErrorCode error) noexcept {
+    Log::Warning(navigation::LogNavigation,
+                 "Navmesh build {When} failed: {Error}; retrying on the next tick",
+                 StringView(when, strlen(when)), ErrorCodeName(error));
+    built_ = true;
+    dirty_ = true;
 }
 
 void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
@@ -123,6 +133,7 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     navMeshes_.Clear();
     agents_.Clear();
     world_ = nullptr;
+    buildCount_ = 0;
     built_ = false;
     dirty_ = false;
 }
@@ -135,8 +146,7 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext&) noexcept {
     Log::Info(navigation::LogNavigation,
               "Navigation geometry changed; rebuilding the navmesh of every agent");
     if (Result<void> built = Rebuild(); !built) {
-        Log::Warning(navigation::LogNavigation, "Navmesh rebuild failed: {Error}",
-                     ErrorCodeName(built.Error()));
+        RetryOnNextTick("on tick", built.Error());
     }
 }
 
@@ -163,6 +173,7 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
     // 이 빌드가 지금까지의 형상 바뀜을 담는다.
     built_ = true;
     dirty_ = false;
+    ++buildCount_;
     if (bounds.IsEmpty()) {
         Log::Info(navigation::LogNavigation,
                   "No NavMeshBoundsVolume in the world; no navmesh is built");
@@ -177,10 +188,12 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
         Result<NavMesh> built = NavMeshBuilder::Build(geometry, bounds.View(), agents_[i].agent,
                                                       agents_[i].generation, world.GcScheduler());
         if (!built) {
+            // 일시 실패(할당 등)로 쓰던 navmesh를 잃지 않게 이전 것을 둔다.
             Log::Warning(navigation::LogNavigation,
-                         "Navmesh of supported agent {Index} was not built: {Error}", i,
-                         ErrorCodeName(built.Error()));
-            navMeshes_[i] = NavMesh();
+                         "Navmesh of supported agent {Index} was not built: {Error}; keeping the "
+                         "previous navmesh ({Kept})",
+                         i, ErrorCodeName(built.Error()),
+                         navMeshes_[i].IsValid() ? StringView("valid") : StringView("none"));
             continue;
         }
 
@@ -190,27 +203,31 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
     return Result<void>::Success();
 }
 
-usize NavigationWorldSubsystem::SelectAgent(const NavAgentProperties& properties) const noexcept {
-    bool available[1] = {true};
-    Array<bool> availability(NavigationAllocator());
-    Span<const bool> view(available, 1);
-    if (navMeshes_.Size() > 1) {
-        if (!availability.TryResize(navMeshes_.Size())) {
-            return 0;
-        }
-
-        for (usize i = 0; i < navMeshes_.Size(); ++i) {
-            availability[i] = navMeshes_[i].IsValid();
-        }
-
-        view = Span<const bool>(availability.Data(), availability.Size());
+usize NavigationWorldSubsystem::SelectAgent(const NavAgentProperties& properties) noexcept {
+    const NavAgentSelection selection = SelectNavAgent(
+        Span<const NavAgentConfig>(agents_.Data(), agents_.Size()), properties, skipHeightCheck_);
+    if (selection.unknownName && !warnedUnknownName_) {
+        warnedUnknownName_ = true;
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation agent properties name an unknown supported agent; picking by "
+                     "size (reported once per world)");
     }
 
-    return SelectNavAgent(Span<const NavAgentConfig>(agents_.Data(), agents_.Size()), view,
-                          properties, skipHeightCheck_);
+    if (selection.unknownSize && !warnedUnknownSize_) {
+        warnedUnknownSize_ = true;
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation agent properties have an unknown radius or height; picking the "
+                     "closest supported agent (reported once per world)");
+    }
+
+    return selection.index;
 }
 
 NavMesh& NavigationWorldSubsystem::Selected(const NavAgentProperties& properties) noexcept {
+    if (navMeshes_.IsEmpty()) {
+        return empty_;
+    }
+
     return navMeshes_[SelectAgent(properties)];
 }
 

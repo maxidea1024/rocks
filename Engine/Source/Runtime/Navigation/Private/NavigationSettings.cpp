@@ -52,29 +52,26 @@ Result<void> NavigationSettings::Validate(const NavigationSettings& settings) no
     return Result<void>::Success();
 }
 
-usize SelectNavAgent(Span<const NavAgentConfig> agents, Span<const bool> available,
-                     const NavAgentProperties& properties, bool skipHeightCheck) noexcept {
-    if (agents.Size() <= 1 || available.Size() != agents.Size()) {
-        return 0;
+NavAgentSelection SelectNavAgent(Span<const NavAgentConfig> agents,
+                                 const NavAgentProperties& properties,
+                                 bool skipHeightCheck) noexcept {
+    NavAgentSelection selection;
+    if (agents.Size() <= 1) {
+        return selection;
     }
 
     if (!properties.preferredAgent.IsNone()) {
         for (usize i = 0; i < agents.Size(); ++i) {
             if (agents[i].name == properties.preferredAgent) {
-                return available[i] ? i : 0;
+                selection.index = i;
+                return selection;
             }
         }
 
-        Log::Warning(navigation::LogNavigation,
-                     "Navigation agent properties name an unknown supported agent; picking by "
-                     "size");
+        selection.unknownName = true;
     }
 
-    if (!properties.IsKnownSize()) {
-        Log::Warning(navigation::LogNavigation,
-                     "Navigation agent properties have an unknown radius or height; picking the "
-                     "closest supported agent");
-    }
+    selection.unknownSize = !properties.IsKnownSize();
 
     // UE는 −FLT_MAX에서 시작한다(첫 후보가 무엇이든 낫다).
     const float lowest = -NumericLimits<float>::Max();
@@ -83,10 +80,6 @@ usize SelectNavAgent(Span<const NavAgentConfig> agents, Span<const bool> availab
     usize best = NumericLimits<usize>::Max();
     const float height = skipHeightCheck ? 0.0f : properties.height;
     for (usize i = 0; i < agents.Size(); ++i) {
-        if (!available[i]) {
-            continue;
-        }
-
         const float excessRadius = agents[i].agent.radius - properties.radius;
         const float excessHeight = skipHeightCheck ? 0.0f : agents[i].agent.height - height;
         const bool radiusBetter = ExcessIsBetter(excessRadius, bestRadius);
@@ -106,7 +99,8 @@ usize SelectNavAgent(Span<const NavAgentConfig> agents, Span<const bool> availab
         }
     }
 
-    return best == NumericLimits<usize>::Max() ? 0 : best;
+    selection.index = best == NumericLimits<usize>::Max() ? 0 : best;
+    return selection;
 }
 
 } // namespace rocks
