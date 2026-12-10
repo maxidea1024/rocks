@@ -254,3 +254,55 @@ RS9b는 UE `USubsurfaceProfile` 에셋과 그 profile atlas, `SubsurfaceProfile`
 - 막음: Forward+는 profile 투과가 없다(UE `USE_TRANSMISSION`은 Deferred 광원 PS에만 — Rocks Forward+에는 SSS 그림자도 없어 두께 0으로 빛이 샌다). Bypass 기준은 UE 휘도 분리 식의 CPU 재구성이고 Forward+ 대조는 중성 광원 하나·유전체·투과 끔 조건에만.
 - 중요: 기본 행 0은 사람 피부(업그레이드 + 세 보정), `DistanceScale`·업그레이드 표지와 함수(Rocks는 업그레이드 뒤 값 저장 + 함수 이식), atlas·커널·투과 식 세부(TableMaxA·ScatterRadius·잘라내기 양자화·표본 채널 설정·Range·StepScale·양의 절반), 조명 분리(F0 순서·공용 함수 확산·반사 분리·알파 preExposure·끔 view 알파 0), 켬 조건(enable·Lighting·scale, show flag는 Bypass, profile 픽셀 있는 Deferred view만), 광원 `transmission` 플래그, SSS 그림자 광학 깊이 갈래(point 포함), Eye 그림자 갈래를 RS9b5로, Substrate profile 번호·병합과 profile마다 머티리얼 칸, 다른 문서 정정을 같은 개정에서.
 - 사소: UE 줄 번호, 설정 전부(enable·filter·num samples·mips tile count·subpixel·always update·quality −1·표본 채널)와 ViewDesc 전달, profile id cache 장치 판정·로그, 반투명 결정·시험, 재합성 알파 0, 행 재사용·제거 순서·실패, RS9b4 수치 기준(결정적 표본열 CPU 대조).
+
+#### 32.6.5 RS9b1 상세 — profile 에셋·머티리얼 profile 칸·렌더러 표·atlas·GBuffer D
+
+RS9b1은 두 묶음으로 나눈다. RS9b1a는 에셋·머티리얼·번역·쿠킹·상수 평가(렌더러 밖), RS9b1b는 렌더러 표·atlas·D·월드 연결·Sandbox다. 머티리얼 쪽 문서(MaterialSystem 4·6·9·12장)는 RS9b1a 구현 때 이 절을 가리키는 행을 더한다.
+
+**RS9b1a — 에셋·머티리얼 쪽.**
+
+- **값 구조체.** MaterialSchema `SubsurfaceProfileSettings`(ROCKS_STRUCT — 32.6.2절 필드, UE 기본값·편집 범위 메타): `surfaceAlbedo`·`meanFreePathColor`·`meanFreePathDistance`·`worldUnitScale`·`tint`·`boundaryColorBleed`·`implementation`(ROCKS_ENUM `SubsurfaceImplementation` — `Burley` 0 = UE SIH_AFIS, `Separable` 1)·`extinctionScale`·`normalScale`·`distanceScale`·`scatteringDistribution`·`ior`·`roughness0`·`roughness1`·`lobeMix`·`transmissionTintColor`. 에셋과 렌더러 desc가 같은 구조체를 쓴다. 새 타입·필드는 `ids add --type`·`--field`로 등록하고 EditorMetadata(편집 메타 — 범주·범위·표시 이름) 항목을 더한다.
+- **Burley·업그레이드 식.** MaterialSchema `SubsurfaceProfileMath.h`: UE `SubsurfaceScattering::BurleyNormalized`(`EN/Classes/Engine/SubsurfaceScatteringMath.h` — 확산·투과 profile, 세 scaling factor, MFP↔DMFP), `MapFallOffColor2SurfaceAlbedoAndDiffuseMeanFreePath`, 업그레이드 두 함수(`UpgradeSeparableToBurley` — 옛 값 구조체 `SubsurfaceProfileLegacySettings`를 받는다, `UpgradeDiffuseMeanFreePathToMeanFreePath`), 기본 행 0 값 `DefaultSkinSubsurfaceProfile()`(UE 생성자 기본값 → 업그레이드 → 세 보정). 정밀도는 UE와 같게 둔다: `FVector`(double)를 거치는 곳(scaling factor 묶음·MFP↔DMFP 나눗셈·커널 합)은 double, 나머지는 float.
+- **에셋.** Material 모듈 `SubsurfaceProfile`(ROCKS_CLASS, `Asset` — ParameterCollection과 같은 자리): `ROCKS_PROPERTY(Edit, Category = "Subsurface Profile", FlattenStruct) material::SubsurfaceProfileSettings settings`. 쿠킹 데이터는 settings 그대로다(atlas는 렌더러가 만든다). 에셋 타입 등록·쿠킹 처리기(리플렉션 그대로 쓰는 단순 에셋 경로)·AssetBrowser 아이콘 표를 더한다.
+- **참조 역할·필드.**
+  - `MaterialAssetReferenceRole::SubsurfaceProfile`(7 — Hard, 대상 클래스 `SubsurfaceProfile`)을 더하고, 노드 넷(`SurfaceSlab`·`SurfaceEye`·`SurfaceFromShadingModel`·`SurfaceFromAttributes`)의 `subsurfaceProfile` 속성을 그 역할의 에셋 참조로 선언한다(TODO 제거, 기대 클래스 검사).
+  - `MaterialBase::subsurfaceProfiles`를 `ObjectRefArray<SubsurfaceProfile>`(Hard)로 바꾼다. 참조 동기화(`SyncMaterialReferences`·`HandlesOf`·`MaterialReferencesInSync`)는 텍스처·컬렉션 선례대로 (역할, AssetId) 정렬·중복 제거로 채운다. Build 의존 hook의 Hard 역할 건너뛰기 목록(`Material/Private/MaterialAssetHooks.cpp:110`)에 넣는다.
+  - 레이어 override 인스턴스는 `MaterialInstance::layerSubsurfaceProfiles`(`layerTextures` 선례 — 루트 표와 조상 레이어 표에 없는 것)를 갖고, `ResolveMaterialReferenceTables`·`SyncMaterialInstanceReferences`·`MaterialInstanceReferencesInSync`가 profile 표를 같은 번호 공간 규칙(루트 표 뒤에 사슬 순)으로 다룬다. UE는 이 경우 이름이 맞지 않아 기본값 1.0(행 255)이 되는데, Rocks는 제대로 번호를 준다(차이).
+  - override는 다른 override 선례(`overridePhysicalMaterial`)처럼 `MaterialInstance::overrideSubsurfaceProfile`(InlineToggle bool)과 `subsurfaceProfileOverride`(`ObjectRef<SubsurfaceProfile>`)다. 사슬 풀기는 UE `MaterialInstance.cpp:5357–5366`과 같다: 자기부터 부모 쪽으로 처음 토글이 켜진 인스턴스의 값(null이면 override 없음 — 사슬을 끊는다), 없으면 override 없음.
+  - 번역 키(`MaterialTranslationKey`)에는 역할 이름과 Guid만 들어가고 profile 내용은 들어가지 않는다.
+- **IR·번역.**
+  - 새 `SlabValue::SubsurfaceProfileId`(26, `SlabValueCount` 27 — `SurfaceSlab.h`)를 더한다. 값은 IR 연산 `SubsurfaceProfileId(AssetId)` — 노드 profile의 AssetId, 없으면 null Guid(기본)다. 번역은 AssetId만 안다(번호는 쿠킹이 매긴다).
+  - `ProfilePending`의 SubsurfaceProfile 갈래(Slab·Eye·FromShadingModel·FromAttributes 호출)는 Pending을 내지 않고 profile을 읽어 표면 기록에 넣은 뒤 lowering을 이어 가는 함수로 바꾼다. `MaterialPrerequisite::SubsurfaceProfile`은 표에서 뺀다(MPQ 해제 — SpecularProfile 갈래는 그대로).
+  - 병합(06-IR Surface 개정 93): Horizontal은 `safeMix`(UE `ForegroundLightingMixFactor = saturate(HorizontalMixValue)` — coverage를 섞은 무게가 아니다, `Substrate.ush:2886–2887, 2944–2952`) > 0.5인 쪽, 한쪽만 Profile이면 그쪽, Add는 A 우선. Vertical은 SSS 종류를 min(Base, Diffusion)으로 낮춰 profile을 끈다(`Substrate.ush:3183` 부근 — 결과는 SubsurfaceProfile 모델이 아니다). Select는 slab 칸 전체를 고르므로 번호도 따라간다(`SelectSlab`). 결과는 `SurfaceAttributes.subsurfaceProfile`(float — 행/255)로 나간다(생성 원문 MaterialSourceWriter의 표면 칸).
+  - 문턱은 두 곳이다: exporter `ExportProfileThreshold`(slab → 고전 칸 변환 — UE Substrate export)와 셰이더 `ApplyShadingModelSurfaceRules`(고전 칸을 직접 쓰는 머티리얼·픽셀별 shading model 입력·Eye — UE `SetGBufferForShadingModel`, forward도 거친다).
+- **상수 연산.**
+  - `MaterialConstantOp::SubsurfaceProfile`(새 값, `LastMaterialConstantOp` 갱신 — leaf, 피연산자 0, Float 성분 1). 즉시값 [MaterialConstantTableImmediate]는 profile 표 번호 또는 `DefaultSubsurfaceProfileReference`(이름 있는 상수 — 머티리얼에 profile이 하나도 없음)다.
+  - 쿠킹 처리기(`MaterialCookProcessor`의 `ReferenceIndex` 선례)가 AssetId를 artifact 주인 번호 공간의 profile 번호로 바꾼다. 필드에 없으면 컬렉션처럼 "not in the field" 쿠킹 오류다. 기본(null Guid)은 번역이 만난 순서의 첫 profile 번호로 바꾼다(UE 기본 파라미터 = override, 없으면 `SubsurfaceProfiles[0]` — 번역에서 처음 만난 것, `Material.cpp:479–485, 5962`). profile이 없으면 `DefaultSubsurfaceProfileReference`다.
+  - 검증(`ValidateMaterialArtifact`·`MaterialArtifactTables`·`ValidateCookedMaterial`)은 번호 < profile 표 수 또는 기본 상수를 본다(손상은 CorruptData). `MaterialConstantProgramVersion`을 올린다(번역 키에 들어간다 — TestContent 재쿠킹).
+  - `MaterialConstantInputs`에 `Span<const uint32> subsurfaceProfileRows`(artifact 주인 번호 공간 순 행)와 `uint32 defaultSubsurfaceProfileRow`를 더한다. 평가 값은 행/255(UE `GetSubsurfaceProfileId`)다. 행 결정(override·기본)은 입력을 만드는 쪽이 한다. 번호가 표 밖이면 평가 실패다(UI 머티리얼 표처럼 profile 입력을 주지 않는 쪽이 이 연산을 만나면 실패로 크게 알린다). 상수 접기(9.4절)는 이 연산을 접지 않는다.
+- **시험(RS9b1a).**
+  - MaterialSchema: 업그레이드·기본 행 0·Burley 함수 golden(UE C++ 식을 독립으로 옮긴 Python 계산 값 — 상대 1e-6), 설정 구조체 기본값이 UE 기본값.
+  - Material: 에셋 저장·로드 왕복, 기대 클래스 거부, override 사슬(부모 override 상속, 자식 토글 켬 + null이 끊음).
+  - MaterialCompiler: slab 번호·병합(coverage가 다른 두 slab으로 `safeMix` 0.49·0.51, 한쪽만, Add, Vertical 꺼짐, Select 따라감), profile 없는 노드는 기본, 생성 원문 칸.
+  - MaterialCook: 참조 동기화 정렬·중복, 노드 profile이 필드에 없음 → 쿠킹 오류, 기본 = 번역 순서 첫 profile, 레이어 override 인스턴스의 새 profile 번호. profile 내용을 바꾸면 머티리얼 cookKey는 바뀌고(Hard 간선) 번역 키·artifact byte·셰이더 job 키는 같다.
+  - MaterialRuntime·Schema: 연산 평가, 범위 밖 번호·profile 입력 없음 → 평가 실패, 형태 오류(피연산자·성분) → CorruptData, 접지 않음.
+
+**RS9b1b — 렌더러·월드 쪽.**
+
+- **desc·변경.** RenderData `RenderSubsurfaceProfileDesc`(`SubsurfaceProfileSettings`)·`RenderSubsurfaceProfileId`, `SceneChangeList`의 `subsurfaceProfileAdds`·`subsurfaceProfileUpdates`·`subsurfaceProfileRemoves`(머티리얼 변경과 같은 자리 — 렌더러 전역 표). `RenderMaterialDesc`에 `subsurfaceProfiles`(artifact 주인 번호 공간 순 id)·`subsurfaceProfileCount`(검증 표 크기)·`subsurfaceProfileOverride`(무효 id = 없음)를, `RenderMaterialUpdate`에 같은 둘을 더한다(빈 span은 "새 값", 수는 추가 때와 같다 — 기존 규칙).
+- **적용·실패.** profile 추가·갱신은 `AddAndUpdateMaterials` 앞, profile 제거는 `RemoveMaterials` 뒤에 적용하고, 할당은 Reserve 단계(22.3절 개정 23)에 넣어 실패 때 packet 전체가 바뀌지 않는다. 실패 처리는 기존 규칙(Error 로그, `materialContractViolations_`, 그 change 무시): 한도 초과·같은 id 두 번 추가·없는 id 갱신은 그 profile change, 없는 profile을 가리키는 머티리얼은 그 머티리얼 Add·Update 실패다. 머티리얼이 참조 중인 profile 제거는 머티리얼 선례대로 사용자 수로 `Busy` 거부다(행 재사용이 다른 profile을 조용히 가리키지 않게).
+- **표.** Renderer `RenderSubsurfaceProfileTable`: 행 0은 `DefaultSkinSubsurfaceProfile()`(제거 불가), 추가는 빈 행(1부터) 재사용 → 끝, 최대 `MaxSubsurfaceProfiles` 256. 머티리얼 상수 입력: override가 있으면 모든 칸과 기본 = override 행, 아니면 칸마다 그 행이고 기본 = 쿠킹이 정한 첫 profile 칸(없으면 0) — UE `Material.cpp:473–505`, `MaterialInstance.cpp:301–337`.
+- **atlas.** Renderer `SubsurfaceProfileAtlas.cpp`: `BuildSubsurfaceProfileRow(settings, samplingChannel, format, out uint16[66 × 4])` — 32.6.1절 행 계산(UE `CreateTexture` 순서, bias·`(uint16)(C × 65535.996)` 잘라내기·TableMaxA·ScatterRadius)과 커널·투과. 텍스처는 폭 66 × max(행 수, 64). 형식은 `RGBA16Unorm`이 표본·선형 필터 가능하면 그것(투과 열은 bilinear로 읽는다 — `TransmissionCommon.ush:50`), 아니면 `RGBA16Float`에 UE 순서(`(uint16)(C × 65535.996)` → float32 × 1/65535 → half RTNE, `SubsurfaceProfile.cpp:633–643`)이고 Info 로그를 한 번 남긴다. 1을 넘는 값은 [0, 1]로 자른다(UE는 정의 안 된 변환 — 차이). profile 갱신은 그 행만, `render.subsurface.profile.sampling_channel`(0·1, 기본 1) 변경은 전체를 다시 올린다. view에는 아직 묶지 않는다(RS9b2).
+- **GBuffer D·조명.** `SHADINGMODEL_SUBSURFACE_PROFILE`을 HLSL `SHADINGMODEL_CUSTOM_DATA_MASK`·`IsShadingModelSupported`와 C++ `GBufferCustomDataShadingModels`·`RendererSupportedShadingModels`(static_assert 대조)에 더한다. D rgb = (subsurfaceProfile, 0, 0), a = opacity, 해독은 `surface.subsurfaceProfile`·`opacity`로 되돌린다. 조명은 RS9b2 전까지 직접광·sky 갈래에서 DefaultLit 식이다(검게 나오지 않는다). CPU `GBufferEncoding`도 같다.
+- **월드 연결.** WorldIntegration `MaterialRenderCache`(`Private/Materials/MaterialRenderCache.cpp:225–285`)가 머티리얼 desc에 profile id 표(artifact 주인 번호 공간)와 override 사슬 결과를 넣고, profile 에셋을 렌더러에 등록·해제한다(텍스처 사용자 수 선례 — 마지막 사용자가 사라지면 제거 change).
+- **Sandbox.** TestContent에 profile 에셋 둘(UE 기본값 하나, 색·거리·Separable·이중 반사를 바꾼 하나)과 머티리얼 넷(profile A, profile B, profile 없음, opacity 0.05인 profile A — 문턱). 호스트는 월드 경로와 같은 규칙으로 등록한다. 장면 I(장면 G 틀 — 큐브 넷): D r = 행/255(A·B는 등록 행, 없음은 0), a = opacity가 CPU 인코딩과 bit, 문턱 큐브는 DefaultLit bit·D 0, 네 큐브 직접광·sky가 DefaultLit CPU 참조와 허용 안(32.3절 허용). atlas readback이 CPU `BuildSubsurfaceProfileRow`(그 장치 형식 갈래)와 bit.
+- **시험(RS9b1b).**
+  - Renderer 단위: 행 0·시험 profile 둘의 atlas 행이 golden(UE 식을 옮긴 Python 계산 값, 두 표본 채널)과 양자화 값 ±1 LSB(경계 아닌 칸은 bit — libm·CPU마다 1 ulp가 잘라낸 값을 바꿀 수 있다), Unorm·Float 두 갈래를 장치와 무관하게.
+  - 표: 행 재사용 뒤 상수 값, 256 초과, 같은 id 두 번, 없는 profile 참조, 참조 중인 profile 제거 `Busy`, Reserve 실패 원자성, override·기본 행 결정, profile 갱신은 그 행만·표본 채널 변경은 전체.
+  - GBuffer: 문턱 경계(0.10·0.1001) CPU 왕복.
+
+#### 32.6.6 리뷰 반영(RS9b1 상세 교차검증, 2026-12-10, 개정 169)
+
+- 막음: 번역은 AssetId만 알고 번호는 쿠킹 처리기가 매긴다(`ReferenceIndex` 선례 — 필드에 없으면 쿠킹 오류), 새 `SlabValue`와 Pending 대신 계속 lowering, 참조 역할 `SubsurfaceProfile`·노드 속성 참조 선언·Hard 건너뛰기 목록, RS9b2 전 조명이 0이 되지 않게 셰이더·C++ 지원 집합에 5(DefaultLit 갈래) + 장면 I 단언.
+- 중요: 참조 표 정렬은 선례대로·기본은 번역 순서 첫 profile, 레이어 override 인스턴스 `layerSubsurfaceProfiles`, override InlineToggle + 사슬 풀기, 월드 `MaterialRenderCache` 연결·profile 수명, 참조 중 profile 제거 `Busy`, `SceneChangeList` 자리·적용 순서·Reserve 원자성·실패 규칙, Horizontal 무게는 `safeMix`(Vertical 꺼짐·Select 따라감), cookKey는 바뀌고 번역 키·artifact·job 키는 같음·`MaterialConstantProgramVersion` 올림, atlas golden ±1 LSB.
+- 사소: 새 연산 형태(leaf·피연산자 0·`LastMaterialConstantOp`), 기본 즉시값 이름 상수, 검증 표 크기 전달, Update 빈 span 규칙, 문턱 두 곳의 이유, Float 갈래 양자화 순서·[0, 1] 자름·필터 판정·두 갈래 CPU 시험, 에셋 메타·stable id·타입 등록.
