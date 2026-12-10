@@ -1,3 +1,5 @@
+#include "../Private/Notifications/UserFileFailureNotice.h"
+
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <Core/Memory/SystemAllocator.h>
@@ -59,6 +61,20 @@ TEST(EditorNotifications_ShowLogLinkFollowsShell) {
     notifications.Detach();
     CHECK(!notifications.ShowLog());
     CHECK(opened == 2);
+}
+
+// 사용자 파일 실패 알림 막음이다(27장 STD95): 처음 실패만 참, 성공 뒤 다시 참, 성공만 되풀이는
+// 알림이 없다.
+TEST(EditorNotifications_UserFileFailureNoticeOncePerFailureRun) {
+    UserFileFailureNotice notice;
+    CHECK(!notice.IsBlocked());
+    CHECK(notice.OnFailure());
+    CHECK(notice.IsBlocked());
+    CHECK(!notice.OnFailure());
+    notice.OnSuccess();
+    notice.OnSuccess();
+    CHECK(!notice.IsBlocked());
+    CHECK(notice.OnFailure());
 }
 
 } // namespace editor_notifications_tests_file

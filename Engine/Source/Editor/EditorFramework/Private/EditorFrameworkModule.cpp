@@ -3,6 +3,7 @@
 #include "Shell/ShellAssets.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
+#include "Shell/ShellFileNotices.h"
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
@@ -329,7 +330,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 셸 주 메뉴 등록이다(25장 STD81). 메뉴 동작이 패널 등록부·배치·레벨을 가리키므로 그보다 나중에
     // 만들어 먼저 놓는다(소멸이 소유자를 놓는다).
-    ShellMenus shellMenus(menus, panels, layout, levels, texts);
+    // 사용자 파일 저장 실패 알림이다(27장 STD95 — 메뉴 Save Layout이 가리키므로 메뉴보다 먼저).
+    ShellFileNotices fileNotices(allocator, commands, notifications, texts);
+    if (auto attached = fileNotices.Attach(); !attached) {
+        Log::Error(LogEditorFramework, "The user file notices could not attach ({Error})",
+                   ErrorCodeName(attached.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    ShellMenus shellMenus(menus, panels, layout, levels, texts, fileNotices);
     if (auto registered = shellMenus.Register(); !registered) {
         Log::Error(LogEditorFramework, "The shell menus could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
@@ -513,7 +522,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
-                                levels, commands, shortcuts, notifications, scratchProject);
+                                levels, commands, shortcuts, notifications, fileNotices,
+                                scratchProject);
     }
 
     if (args.snapshot) {
