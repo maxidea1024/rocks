@@ -20,6 +20,7 @@
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
+#include <Renderer/SubsurfaceRecombineGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -196,6 +197,13 @@ struct RendererSceneOutput {
     // Deferred view의 GBuffer D다(32.3절 RS9a1 — 그 view의 GBuffer PS 가운데 D를 쓰는 것이 있을
     // 때만, 아니면 비어 있다).
     GraphTexture gbufferD{};
+    // view shading model mask다(32.6.13절 RS9b2b — UE ShadingModelMaskInView): Deferred view에서
+    // GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR, Forward+ view·머티리얼 pass가
+    // 없으면 0이다.
+    uint32 shadingModelMask = 0;
+    // 재합성 전 SceneColor다(32.6.13절 RS9b2b — 재합성 pass가 있는 view만, 알파 = 산란 휘도 ×
+    // preExposure). 재합성이 있으면 sceneColor는 재합성 결과(새 텍스처)다.
+    GraphTexture sceneColorBeforeSubsurface{};
     // Forward+ view의 DBuffer A·B·C다(30.5절 RS7d3 — DBuffer decal이 없으면 비어 있다).
     GraphTexture dbufferA{};
     GraphTexture dbufferB{};
@@ -700,6 +708,9 @@ private:
         // GBuffer D 그리기를 뺀다고 알린 원인 bit다(GBufferDrawFailure* — 원인마다 revision마다 한
         // 번, 32.3절 RS9a1).
         uint8 gbufferFailuresReported = 0;
+        // 머티리얼 shading model 비트 집합이다(MaterialShaderTraitsFixed::shadingModels — view
+        // shading model mask, 32.6.13절 RS9b2b).
+        uint32 shadingModels = 0;
     };
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
@@ -760,6 +771,11 @@ private:
     // view의 base pass에 GBuffer D가 필요한가(그 view 묶음의 GBuffer PS 가운데 그릴 수 있고 D를
     // 쓰는 것이 있다)다. 머티리얼을 준비하므로 recordMaterialDraws 전에 부른다.
     bool ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches) noexcept;
+    // view의 GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR다(32.6.13절 RS9b2b — UE
+    // ShadingModelMaskInView). Deferred view에서 거부되는 머티리얼은 빼고, 열리지 않은 머티리얼은
+    // 그리지 않으므로 뺀다. 불변식: GBuffer를 쓰는 그리기 전부(불투명·masked 목록)의 상위 집합이다.
+    uint32 ViewShadingModelMask(graphics::Device& device,
+                                Span<const InstanceBatch> batches) noexcept;
     // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
     // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
     struct DecalStageInputs {
@@ -836,6 +852,11 @@ private:
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
     bool deferredLightingOpen_ = false;
+    // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와
+    // 재합성이 필요한 view에서 없음을 알렸는가(한 번)다.
+    SubsurfaceRecombineShaders subsurfaceRecombine_;
+    bool subsurfaceRecombineOpen_ = false;
+    bool subsurfaceRecombineMissingReported_ = false;
     // 화면 AO CS(30.4절 RS7c1 — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와 없음을 알렸는가(한
     // 번), 무작위 기저 텍스처 CPU 데이터(64×64 RG8 — 시작 때 한 번 만들고 프레임마다 올린다)다.
     AmbientOcclusionShaders ambientOcclusion_;

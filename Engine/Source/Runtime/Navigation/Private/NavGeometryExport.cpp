@@ -76,8 +76,8 @@ public:
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (!out_.vertices.TryReserve(out_.vertices.Size() + vertices) ||
-            !out_.indices.TryReserve(out_.indices.Size() + triangles * 3)) {
+        if (!out_.vertices.TryEnsureCapacity(out_.vertices.Size() + vertices) ||
+            !out_.indices.TryEnsureCapacity(out_.indices.Size() + triangles * 3)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 

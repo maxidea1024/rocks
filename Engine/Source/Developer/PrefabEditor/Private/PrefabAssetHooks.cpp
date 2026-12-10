@@ -229,10 +229,16 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                     }
 
                     const PrefabNodeGuids lookup{&DuplicateGuids::Lookup, &guids};
+                    // 본문 SoftEntityId가 가리키는 중첩 Entity는 임시 Registry에 없다 — 저장 때
+                    // 검사했으므로 다시 인코딩은 그 검사를 건너뛴다(행 자리는 본문에 이미 null).
+                    PrefabNestedTargets trusted(allocator);
+                    trusted.TrustSoftEntities();
+                    const PrefabNestedTargets* nested =
+                        composition.nested.IsEmpty() ? nullptr : &trusted;
                     step = "checking the content revision";
                     auto normalized = ComputePrefabNormalizedRevision(
                         allocator, temporary, context.types, access, roots.View(), lookup, original,
-                        info.View(), composition, nullptr);
+                        info.View(), composition, nullptr, nested);
                     if (!normalized) {
                         error = normalized.Error();
                     } else if (normalized.Value().selfReference) {
@@ -240,10 +246,10 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                         stale = !(normalized.Value().contentRevision == revision);
                         if (!stale) {
                             step = "encoding the copy body";
-                            if (auto made =
-                                    EncodePrefabBody(allocator, temporary, context.types, access,
-                                                     roots.View(), lookup, encoded, nullptr,
-                                                     WorldBodySoftRewrite{original, context.asset});
+                            if (auto made = EncodePrefabBody(
+                                    allocator, temporary, context.types, access, roots.View(),
+                                    lookup, encoded, nullptr,
+                                    WorldBodySoftRewrite{original, context.asset}, nested);
                                 !made) {
                                 error = made.Error();
                             }

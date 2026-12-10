@@ -97,7 +97,7 @@ Result<void> NavGeometry::AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3
         return Fail(ErrorCode::Overflow);
     }
 
-    if (!vertices.TryReserve(base + 3) || !indices.TryReserve(indices.Size() + 3)) {
+    if (!vertices.TryEnsureCapacity(base + 3) || !indices.TryEnsureCapacity(indices.Size() + 3)) {
         return Fail(ErrorCode::OutOfMemory);
     }
 
@@ -183,8 +183,9 @@ Result<void> NavGeometry::AddCylinderModifier(double radius, double height,
         radius * math::Max(math::Abs(toWorld.scale.x), math::Abs(toWorld.scale.y));
     const double scaledHeight = height * math::Abs(toWorld.scale.z);
     const Vec3d origin = toWorld.translation;
-    // Z축이 아래면 밑면은 원점에서 높이만큼 아래다(UE는 원점 위를 칠한다 — 4.4절 차이 18).
-    const double base = axis.z > 0.0 ? origin.z : origin.z - scaledHeight;
+    // 원기둥 축(회전한 Z에 scale.z 부호)이 아래면 밑면은 원점에서 높이만큼 아래다(UE는 원점 위를
+    // 칠한다 — 4.4절 차이 18). 거울 scale.z도 같다.
+    const double base = axis.z * toWorld.scale.z >= 0.0 ? origin.z : origin.z - scaledHeight;
     NavAreaModifier modifier;
     modifier.shape = NavAreaShape::Cylinder;
     modifier.bounds =
@@ -265,8 +266,8 @@ Result<void> NavGeometry::AddWorldConvex(Span<const Vec3d> worldPoints, uint8 ar
         return Fail(ErrorCode::Overflow);
     }
 
-    if (!modifierPoints.TryReserve(first + hullCount) ||
-        !modifiers.TryReserve(modifiers.Size() + 1)) {
+    if (!modifierPoints.TryEnsureCapacity(first + hullCount) ||
+        !modifiers.TryEnsureCapacity(modifiers.Size() + 1)) {
         return Fail(ErrorCode::OutOfMemory);
     }
 

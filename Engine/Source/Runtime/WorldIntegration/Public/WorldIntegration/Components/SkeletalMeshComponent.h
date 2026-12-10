@@ -521,6 +521,25 @@ public:
     // bone body의 선속도(cm/s)다(UE GetBoneLinearVelocity — body·handle이 없으면 0).
     Vec3d GetBoneLinearVelocity(Name bone) const noexcept;
 
+    // bone 아래 body마다 물리를 끄거나 다시 켠다(UE SetAllBodiesBelowPhysicsDisabled —
+    // PhysicsModule 9.9.5절 PH9e6b). 끈 body는 시뮬레이션·충돌·질의에서 빠지고(PhysicsScene::
+    // SetBodyPhysicsDisabled — Static body는 끄지 않는다), 다시 켜면 그 body 뼈의 지금
+    // 자세(component 공간 pose × 컴포넌트 월드 transform, scale은 body의 지금 값)로 순간이동하고
+    // Dynamic은 깨어난다. 뼈가 없는 body는 옮기지 않는다. bone None·includeSelf면 모든 body다. 물리
+    // 상태가 없으면 ForEachBodyBelow의 Warning 뒤 무동작이고, 장면 거부는 Warning이다. 물리 상태를
+    // 다시 만들면 모든 body가 켜져 있다.
+    //
+    // 사용 예(팔을 잠시 뺐다가 애니메이션 자세로 되돌린다):
+    //   mesh.SetAllBodiesBelowPhysicsDisabled(upperArm, true);
+    //   ...
+    //   mesh.SetAllBodiesBelowPhysicsDisabled(upperArm, false);
+    void SetAllBodiesBelowPhysicsDisabled(Name bone, bool disabled,
+                                          bool includeSelf = true) noexcept;
+
+    // bone body가 장면에서 물리 꺼졌는지다(UE GetBodyInstance(bone)->IsPhysicsDisabled() 자리 —
+    // None이면 루트 body). 물리 상태·body가 없거나 읽기가 실패하면 거짓이다.
+    bool IsBodyPhysicsDisabled(Name bone) const noexcept;
+
     // handle 있는 모든 body의 선속도(cm/s)를 넣는다(addToCurrent면 더한다 — UE
     // SetAllPhysicsLinearVelocity).
     void SetAllPhysicsLinearVelocity(const Vec3d& velocity, bool addToCurrent = false) noexcept;

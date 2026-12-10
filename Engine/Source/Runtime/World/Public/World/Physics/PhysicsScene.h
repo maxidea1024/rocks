@@ -200,8 +200,11 @@ public:
     // 남는다), 대기 충격량·프레임 힘·Kinematic 목표는 버린다. 끈 동안 힘·충격량과 깨우기·재우기는
     // 무시하고, 속도·자세·값 setter는 값만 바꾸며(SetBodyTransform은 순간이동) 어떤 경로도 깨우지
     // 않는다. 끈 body에 만든 constraint는 꺼진 채다. 다시 켜면 Dynamic은 깨어나고, 끊기지 않았고
-    // 상대 body도 켜진 constraint는 다시 풀린다. 끄기·켜기는 깨움·잠듦 이벤트를 내지 않는다. 같은
-    // 값이면 무동작이고, Static도 받는다(충돌·질의에서 빠진다). body를 다시 만들면 켜진 상태다.
+    // 상대 body도 켜진 constraint는 다시 풀린다. 끄기·켜기는 끈 body의 깨움·잠듦 이벤트를 내지
+    // 않는다. 끌 때 그 body에 닿을 수 있는 body와 constraint 상대는 깨운다(UE island 깨움 — 그
+    // body들의 이벤트는 난다). 끈 Dynamic은 ReadKinematics에서 깨어 있다고 읽힌다(UE
+    // IsInstanceAwake). 같은 값이면 무동작이고, Static을 끄는 것도 무동작이다(UE는 rigid body만
+    // 끈다 — 충돌·질의에 남는다). body를 다시 만들면 켜진 상태다.
     //
     // 사용 예(래그돌 팔을 잠시 뺀다):
     //   (void)scene.SetBodyPhysicsDisabled(arm, true);

@@ -416,12 +416,9 @@ Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
                 }
 
                 // 합성이 표현되지 않으면(shear — Transform.h) 변경 없이 실패한다(Prefab 3.10절).
-                // 앵커 frame이 있으면 그 행렬을 사이에 넣는다(TryMultiply와 같은 분해 — 15.27절).
-                auto baked =
-                    frame != nullptr
-                        ? Transform::TryFromMatrix(relative.Value().ToMatrix() * frame->matrix *
-                                                   group.transform.ToMatrix())
-                        : Transform::TryMultiply(relative.Value(), group.transform);
+                // 앵커 frame이 있으면 그 행렬을 사이에 넣는다(공용 판정 — 편집기 저장의 중첩
+                // shear 검사와 같은 함수, 15.27절·15.29.3절).
+                auto baked = BakeAnchoredRelative(relative.Value(), frame, group.transform);
                 if (!baked) {
                     batch.bakeNotRepresentable = true;
                     return Result<void>::Failure(ErrorCode::Unsupported);

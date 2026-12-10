@@ -1,12 +1,17 @@
 #include "PrefabBodyNodes.h"
+#include "PrefabRowShape.h"
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
+#include <Object/PathTarget.h>
+#include <Object/PropertyPath.h>
+#include <Platform/Fatal.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabRevision.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/SoftEntityId.generated.h>
 
 // 프리팹 원형 본문 인코딩과 노드 정보 검증이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md
@@ -34,21 +39,94 @@ Result<T> PrefabFail(AssetDiagnostic* failure, AssetDiagnosticCode code, ErrorCo
     return Result<T>::Failure(error);
 }
 
-// 인코딩 hook이다: 집합 밖 참조는 모두 거부하고(대상 타입을 남긴다) SoftEntityId 값의 entity를
-// 모은다(저장은 값을 바꾸지 않는다).
+// 본문 → 중첩 참조를 거부한 까닭이다(Error 로그 문구 — 15.29.3절 4).
+enum class NestedRejectReason : uint8 {
+    // 거부하지 않았다.
+    None,
+    // Required 자리다(행은 null을 거쳐 채우므로 Required 검사를 지날 수 없다).
+    Required,
+    // 행 단계로 담을 수 없는 자리(Map·Set 항목, 풀리지 않음·Transient·모양 다름·되읽기 다름)다.
+    Slot,
+    // World 부착 구조(attachParent)다.
+    Attachment
+};
+
+const char* NestedRejectReasonName(NestedRejectReason reason) noexcept {
+    switch (reason) {
+    case NestedRejectReason::None:
+        return "none";
+    case NestedRejectReason::Required:
+        return "required";
+    case NestedRejectReason::Slot:
+        return "slot";
+    case NestedRejectReason::Attachment:
+        return "attachment";
+    }
+
+    return "unknown";
+}
+
+// hook이 모은 본문 → 중첩 참조 위치 하나다(판정은 인코딩 뒤 — hook 안에서는 Registry를 만지지
+// 않는다).
+struct NestedReference {
+    uint32 objectIndex = 0;
+    ObjectHandle target;
+    // 경로 단계는 hook의 평평한 저장소에 있다.
+    uint32 pathOffset = 0;
+    uint32 pathCount = 0;
+    bool weak = false;
+};
+
+// 인코딩 hook이다: 집합 밖 참조는 중첩 대상 표에 있으면 null로 쓰고 위치를 모으며, 그 밖은 모두
+// 거부하고(처음 거부한 대상 타입·위치·까닭을 남긴다) SoftEntityId 값의 entity를 모은다(저장은 값을
+// 바꾸지 않는다).
 class PrefabEncodeHooks final : public FieldCodecHooks {
 public:
-    explicit PrefabEncodeHooks(Allocator& allocator) noexcept : entities_(allocator) {
+    PrefabEncodeHooks(Allocator& allocator, const PrefabNestedTargets* nested) noexcept
+        : entities_(allocator), nested_(nested), references_(allocator), steps_(allocator) {
     }
 
     Result<ExternalAdmission>
     AdmitExternalReference(const ExternalReferenceInfo& info) noexcept override {
-        if (!rejected_) {
-            rejected_ = true;
-            rejectedType_ = info.targetType;
+        const PrefabNodeAddress* address =
+            nested_ != nullptr ? nested_->Find(info.target) : nullptr;
+        if (address == nullptr) {
+            return Reject(info, NestedRejectReason::None);
         }
 
-        return Result<ExternalAdmission>::Success(ExternalAdmission::Reject);
+        // Null이면 graph가 Required null로 먼저 실패해 진단 코드가 빈다(15.29.6절).
+        if (info.required) {
+            return Reject(info, NestedRejectReason::Required);
+        }
+
+        // 행 단계(LevelExpandedReferenceStep)는 selector가 없다 — Map 키·Set 원소 자리는 담지
+        // 못한다.
+        for (const PathStep& step : info.path) {
+            if (step.selector != PathSelector::None && step.selector != PathSelector::Index) {
+                return Reject(info, NestedRejectReason::Slot);
+            }
+        }
+
+        if (references_.Size() >= MaxPrefabCrossReferences) {
+            overLimit_ = true;
+            return Result<ExternalAdmission>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        NestedReference reference;
+        reference.objectIndex = info.objectIndex;
+        reference.target = info.target;
+        reference.pathOffset = static_cast<uint32>(steps_.Size());
+        reference.pathCount = static_cast<uint32>(info.path.Size());
+        reference.weak = info.weak;
+        if (auto copied = steps_.TryAppend(info.path); !copied) {
+            return Result<ExternalAdmission>::Failure(copied.Error());
+        }
+
+        if (auto pushed = references_.TryPushBack(reference); !pushed) {
+            return Result<ExternalAdmission>::Failure(pushed.Error());
+        }
+
+        return Result<ExternalAdmission>::Success(ExternalAdmission::Null);
     }
 
     Result<const void*> SubstituteStruct(const FieldCodecFrame&, TypeId type, const void*,
@@ -96,14 +174,59 @@ public:
         return rejectedType_;
     }
 
+    // 처음 거부한 대상이 중첩 대상 표에 있었으면 그 까닭이다(None = 표 밖 대상).
+    NestedRejectReason RejectedReason() const noexcept {
+        return rejectedReason_;
+    }
+
+    uint32 RejectedNode() const noexcept {
+        return rejectedNode_;
+    }
+
+    Guid RejectedField() const noexcept {
+        return rejectedField_;
+    }
+
+    bool OverLimit() const noexcept {
+        return overLimit_;
+    }
+
     Array<Guid>& Entities() noexcept {
         return entities_;
     }
 
+    Span<const NestedReference> References() const noexcept {
+        return references_.View();
+    }
+
+    Span<const PathStep> PathOf(const NestedReference& reference) const noexcept {
+        return Span<const PathStep>(steps_.Data() + reference.pathOffset, reference.pathCount);
+    }
+
 private:
+    Result<ExternalAdmission> Reject(const ExternalReferenceInfo& info,
+                                     NestedRejectReason reason) noexcept {
+        if (!rejected_) {
+            rejected_ = true;
+            rejectedType_ = info.targetType;
+            rejectedReason_ = reason;
+            rejectedNode_ = info.objectIndex;
+            rejectedField_ = info.path.IsEmpty() ? Guid{} : info.path[0].fieldId;
+        }
+
+        return Result<ExternalAdmission>::Success(ExternalAdmission::Reject);
+    }
+
     Array<Guid> entities_;
+    const PrefabNestedTargets* nested_ = nullptr;
+    Array<NestedReference> references_;
+    Array<PathStep> steps_;
     bool rejected_ = false;
     TypeId rejectedType_{};
+    NestedRejectReason rejectedReason_ = NestedRejectReason::None;
+    uint32 rejectedNode_ = 0;
+    Guid rejectedField_{};
+    bool overLimit_ = false;
     bool requiredMissing_ = false;
     uint32 requiredNode_ = 0;
     Guid requiredField_{};
@@ -324,7 +447,8 @@ bool OwnerIndex(const GraphNodeTableEntry& entry, usize index, usize& owner) noe
 // 노드 집합 인코딩의 공통 본체 결과다(노드 순서 = 집합 순서).
 struct EncodedNodes {
     explicit EncodedNodes(Allocator& allocator) noexcept
-        : encoded(allocator), table(allocator), actors(allocator), entities(allocator) {
+        : encoded(allocator), table(allocator), actors(allocator), entities(allocator),
+          rows(allocator) {
     }
 
     WorldBodyEncodeResult encoded;
@@ -332,16 +456,183 @@ struct EncodedNodes {
     // 노드마다 Actor인지와 그 entityGuid(Actor가 아니면 0)다.
     Array<bool> actors;
     Array<Guid> entities;
+    // 본문 → 중첩 참조 행((referrer, path) 순 — 중첩 대상 표가 있을 때만)이다.
+    Array<PrefabCrossReference> rows;
 };
 
+// SceneComponent attachParent 필드 ID다(행으로 되살리지 않는 맨 위 필드 — 14.8절과 같다).
+Guid AttachParentFieldId() noexcept {
+    for (const FieldSchema& field : GeneratedType<SceneComponent>::Schema().fields) {
+        const Span<const char> effective = field.toolName.IsEmpty() ? field.name : field.toolName;
+        if (StringView(effective.Data(), effective.Size()) == "attachParent") {
+            return field.id;
+        }
+    }
+
+    platform::Fatal("Prefab body: reflected field missing from generated schema");
+}
+
+// 모은 위치 하나를 행으로 다시 쓸 수 있는지 본다(15.29.3절 4 — 펼치기 행 채우기가 같은 자리에
+// 같은 대상을 되쓸 수 있어야 한다). 할당 실패만 오류다.
+Result<NestedRejectReason>
+JudgeNestedReference(ObjectRegistry& objects, const ObjectAccessContext& access, ObjectHandle owner,
+                     const NestedReference& reference, Span<const PathStep> path,
+                     const PrefabCrossReference& row, const Guid& attachParent,
+                     Allocator& allocator) noexcept {
+    using Out = NestedRejectReason;
+    if (path[0].fieldId == attachParent) {
+        return Result<Out>::Success(NestedRejectReason::Attachment);
+    }
+
+    PathFieldChain chain;
+    if (auto resolved = ResolvePathFields(objects, access, owner, PropertyPath{path}, chain);
+        !resolved) {
+        if (resolved.Error() == ErrorCode::OutOfMemory) {
+            return Result<Out>::Failure(resolved.Error());
+        }
+
+        return Result<Out>::Success(NestedRejectReason::Slot);
+    }
+
+    uint32 flags = 0;
+    for (usize step = 0; step < chain.count; ++step) {
+        flags |= chain.fields[step]->flags;
+    }
+
+    const ExpandRowSlot slot = ExpandClassifyRow(chain, row);
+    const bool weak = slot == ExpandRowSlot::Weak;
+    if (HasFlag(flags, FieldFlags::Transient) || slot == ExpandRowSlot::Mismatch ||
+        weak != reference.weak) {
+        return Result<Out>::Success(NestedRejectReason::Slot);
+    }
+
+    FieldValue value(allocator);
+    if (auto read = PathRead(objects, access, owner, PropertyPath{path}, value); !read) {
+        if (read.Error() == ErrorCode::OutOfMemory) {
+            return Result<Out>::Failure(read.Error());
+        }
+
+        return Result<Out>::Success(NestedRejectReason::Slot);
+    }
+
+    const ValueKind expected = weak ? ValueKind::WeakObjectReference : ValueKind::ObjectReference;
+    if (value.kind != expected || value.reference != reference.target) {
+        return Result<Out>::Success(NestedRejectReason::Slot);
+    }
+
+    if (weak) {
+        if (auto restorable = PathCheckRestoreWeakReference(objects, access, owner,
+                                                            PropertyPath{path}, reference.target);
+            !restorable) {
+            if (restorable.Error() == ErrorCode::OutOfMemory) {
+                return Result<Out>::Failure(restorable.Error());
+            }
+
+            return Result<Out>::Success(NestedRejectReason::Slot);
+        }
+    }
+
+    return Result<Out>::Success(NestedRejectReason::None);
+}
+
+// hook이 모은 위치를 판정해 행을 만들고 (referrer, path) 순으로 out에 둔다(15.29.3절 4).
+Result<void> BuildNestedRows(Allocator& allocator, ObjectRegistry& objects,
+                             const ObjectAccessContext& access, Span<const ObjectHandle> nodes,
+                             const PrefabNestedTargets& nested, const PrefabEncodeHooks& hooks,
+                             Array<PrefabCrossReference>& out, AssetDiagnostic* failure) noexcept {
+    const Span<const NestedReference> references = hooks.References();
+    if (references.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const Guid attachParent = AttachParentFieldId();
+    Array<PrefabCrossReference> rows(allocator);
+    if (!rows.TryReserve(references.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const NestedReference& reference : references) {
+        const Span<const PathStep> path = hooks.PathOf(reference);
+        const PrefabNodeAddress* address = nested.Find(reference.target);
+        if (address == nullptr || path.IsEmpty() || reference.objectIndex >= nodes.Size()) {
+            platform::Fatal("Prefab body: collected nested reference lost its table entry");
+        }
+
+        PrefabCrossReference row(out.GetAllocator());
+        row.referrer = reference.objectIndex;
+        if (!row.path.TryReserve(path.Size()) ||
+            !row.target.instancePath.TryAppend(address->instancePath.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const PathStep& step : path) {
+            LevelExpandedReferenceStep saved;
+            saved.field = step.fieldId;
+            saved.indexed = step.selector == PathSelector::Index;
+            saved.index = saved.indexed ? step.index : 0;
+            (void)row.path.TryPushBack(saved);
+        }
+
+        row.target.node = address->node;
+        auto reason = JudgeNestedReference(objects, access, nodes[reference.objectIndex], reference,
+                                           path, row, attachParent, allocator);
+        if (!reason) {
+            return Result<void>::Failure(reason.Error());
+        }
+
+        if (reason.Value() != NestedRejectReason::None) {
+            Log::Error(LogPrefab,
+                       "Prefab body node {Index} field {Field} references a nested prefab object "
+                       "through a slot a cross reference cannot restore ({Reason})",
+                       reference.objectIndex, path[0].fieldId,
+                       NestedRejectReasonName(reason.Value()));
+            return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabExternalReference,
+                                    ErrorCode::InvalidArgument);
+        }
+
+        if (address->instancePath.Size() > MaxPrefabNestingDepth) {
+            Log::Error(LogPrefab,
+                       "Prefab body node {Index} field {Field} references a nested prefab object "
+                       "{Depth} instances deep; the nesting limit is {Limit}",
+                       reference.objectIndex, path[0].fieldId, address->instancePath.Size(),
+                       MaxPrefabNestingDepth);
+            return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabDepthExceeded,
+                                    ErrorCode::CapacityExceeded);
+        }
+
+        (void)rows.TryPushBack(Move(row));
+    }
+
+    // 행을 옮기지 않고 번호로 정렬한다.
+    Array<uint32> order(allocator);
+    if (!order.TryReserve(rows.Size()) || !out.TryReserve(rows.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < rows.Size(); ++index) {
+        (void)order.TryPushBack(static_cast<uint32>(index));
+    }
+
+    algo::Sort(order.View(), [&rows](uint32 left, uint32 right) noexcept {
+        return CompareCrossReference(rows[left], rows[right]) < 0;
+    });
+    for (const uint32 index : order) {
+        (void)out.TryPushBack(Move(rows[index]));
+    }
+
+    return Result<void>::Success();
+}
+
 // nodes(Outer가 앞)를 그 순서 그대로 인코딩한다: 노드 수 한도, 저장 가능 검사, 집합 밖 참조 거부
-// (PrefabExternalReference), 집합 안 Actor entity가 아닌 SoftEntityId 거부, NodeTable 읽기.
-// EncodePrefabBody와 EncodePrefabNodes가 함께 쓴다(Docs/Design/Prefab 15.16절).
+// (PrefabExternalReference — 중첩 대상 표에 있으면 행), 집합 안 Actor entity(와 표의 Entity)가
+// 아닌 SoftEntityId 거부, NodeTable 읽기. EncodePrefabBody와 EncodePrefabNodes가 함께 쓴다
+// (Docs/Design/Prefab 15.16절·15.29.3절).
 Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                              const ObjectAccessContext& access,
                              ClassDefaultsConfiguration configuration,
                              Span<const ObjectHandle> nodes, WorldBodySoftRewrite rewrite,
-                             EncodedNodes& out, AssetDiagnostic* failure) noexcept {
+                             const PrefabNestedTargets* nested, EncodedNodes& out,
+                             AssetDiagnostic* failure) noexcept {
     if (nodes.Size() > MaxPrefabNodes) {
         return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabNodeLimit,
                                 ErrorCode::CapacityExceeded);
@@ -378,7 +669,7 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
 
     algo::Sort(own.View(), &PrefabGuidLess);
 
-    PrefabEncodeHooks hooks(allocator);
+    PrefabEncodeHooks hooks(allocator, nested);
     WorldBodyEncodeOptions options;
     options.configuration = configuration;
     options.limits = MakePrefabGraphLimits();
@@ -389,11 +680,28 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
     options.hooks = &hooks;
     if (auto made = EncodeWorldBody(allocator, objects, types, access, nodes, options, out.encoded);
         !made) {
-        if (hooks.Rejected()) {
+        if (hooks.OverLimit()) {
             Log::Error(LogPrefab,
-                       "Prefab archetype references an object of type {Type} outside the "
-                       "archetype; world references outside a prefab are not saved",
-                       hooks.RejectedType());
+                       "Prefab body has more than {Limit} references to nested prefab objects",
+                       MaxPrefabCrossReferences);
+            return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabCrossReferenceLimit,
+                                    ErrorCode::CapacityExceeded);
+        }
+
+        if (hooks.Rejected()) {
+            if (hooks.RejectedReason() != NestedRejectReason::None) {
+                Log::Error(LogPrefab,
+                           "Prefab body node {Index} field {Field} references a nested prefab "
+                           "object through a slot a cross reference cannot restore ({Reason})",
+                           hooks.RejectedNode(), hooks.RejectedField(),
+                           NestedRejectReasonName(hooks.RejectedReason()));
+            } else {
+                Log::Error(LogPrefab,
+                           "Prefab archetype references an object of type {Type} outside the "
+                           "archetype; world references outside a prefab are not saved",
+                           hooks.RejectedType());
+            }
+
             return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabExternalReference,
                                     made.Error());
         }
@@ -408,9 +716,14 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
         return made;
     }
 
-    // SoftEntityId 값은 집합 안 Actor의 entity만 가리킨다.
-    for (const Guid& entity : hooks.Entities()) {
-        if (!ContainsSorted(own.View(), entity)) {
+    // SoftEntityId 값은 집합 안 Actor의 entity와 중첩 대상 표의 Entity만 가리킨다(이미 저장한
+    // 본문을 다시 인코딩하면 표가 검사를 건너뛰게 한다).
+    const bool trusted = nested != nullptr && nested->TrustsSoftEntities();
+    const Span<const Guid> softEntities =
+        trusted ? Span<const Guid>() : Span<const Guid>(hooks.Entities().View());
+    for (const Guid& entity : softEntities) {
+        if (!ContainsSorted(own.View(), entity) &&
+            !(nested != nullptr && nested->HasEntity(entity))) {
             Log::Error(LogPrefab,
                        "Prefab archetype has a soft entity reference to {Entity} outside the "
                        "archetype; world references outside a prefab are not saved",
@@ -433,7 +746,11 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Result<void>::Success();
+    if (nested == nullptr) {
+        return Result<void>::Success();
+    }
+
+    return BuildNestedRows(allocator, objects, access, nodes, *nested, hooks, out.rows, failure);
 }
 
 void MoveEncoded(EncodedNodes& encoded, Array<PrefabNodeInfo>&& nodeInfo,
@@ -442,6 +759,7 @@ void MoveEncoded(EncodedNodes& encoded, Array<PrefabNodeInfo>&& nodeInfo,
     out.nodeInfo = Move(nodeInfo);
     out.description = Move(encoded.encoded.description);
     out.softUses = Move(encoded.encoded.softUses);
+    out.crossReferences = Move(encoded.rows);
 }
 
 // EncodePrefabBody 본체다(out은 비어 있다 — 성공하면 채운다).
@@ -449,7 +767,8 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
                                   TypeRegistry& types, const ObjectAccessContext& access,
                                   Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
                                   PrefabBodyEncodeResult& out, AssetDiagnostic* failure,
-                                  WorldBodySoftRewrite rewrite) noexcept {
+                                  WorldBodySoftRewrite rewrite,
+                                  const PrefabNestedTargets* nested) noexcept {
     Array<PrefabRoot> sorted(allocator);
     if (auto checked = CheckRoots(allocator, objects, types, access, roots, sorted, failure);
         !checked) {
@@ -478,7 +797,7 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
     EncodedNodes encoded(allocator);
     if (auto made =
             EncodeNodesCore(allocator, objects, types, access, ClassDefaultsConfiguration::Editor,
-                            nodes.View(), rewrite, encoded, failure);
+                            nodes.View(), rewrite, nested, encoded, failure);
         !made) {
         return made;
     }
@@ -563,7 +882,7 @@ Result<void> EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects
 
     EncodedNodes encoded(allocator);
     if (auto made = EncodeNodesCore(allocator, objects, types, access, configuration, nodes, {},
-                                    encoded, failure);
+                                    nullptr, encoded, failure);
         !made) {
         return made;
     }
@@ -611,6 +930,7 @@ void ClearEncodeResult(PrefabBodyEncodeResult& out) noexcept {
     out.description.subobjects.Clear();
     out.description.objectCount = 0;
     out.softUses.Clear();
+    out.crossReferences.Clear();
 }
 
 // 진단 없는 실패에도 failure.error를 채운다(호출자가 진단을 다시 써도 앞 실패가 남지 않는다).
@@ -644,6 +964,68 @@ Result<void> EncodePrefabNodes(Allocator& allocator, ObjectRegistry& objects, Ty
     return FinishWithDiagnostic(Move(made), failure);
 }
 
+PrefabNestedTargets::PrefabNestedTargets(Allocator& allocator) noexcept
+    : allocator_(allocator), objects_(allocator), addresses_(allocator), entities_(allocator) {
+}
+
+Result<void> PrefabNestedTargets::AddObject(ObjectHandle object, Span<const Guid> path,
+                                            const Guid& node) noexcept {
+    bool zeroStep = false;
+    for (const Guid& step : path) {
+        zeroStep = zeroStep || step == Guid{};
+    }
+
+    if (object.IsNull() || path.IsEmpty() || zeroStep || node == Guid{}) {
+        Log::Error(LogPrefab,
+                   "Prefab nested target table got an empty object, path, path element or node "
+                   "for node {Node}",
+                   node);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (objects_.Contains(object)) {
+        Log::Error(LogPrefab, "Prefab nested target table already holds the object for node {Node}",
+                   node);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    PrefabNodeAddress address(allocator_);
+    if (!address.instancePath.TryAppend(path) || !addresses_.TryReserve(addresses_.Size() + 1)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    address.node = node;
+    if (auto inserted = objects_.Insert(object, static_cast<uint32>(addresses_.Size()));
+        !inserted) {
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    (void)addresses_.TryPushBack(Move(address));
+    return Result<void>::Success();
+}
+
+Result<void> PrefabNestedTargets::AddEntity(const Guid& entity) noexcept {
+    if (entity == Guid{}) {
+        Log::Error(LogPrefab, "Prefab nested target table got a zero entity");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto added = entities_.Add(entity); !added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+const PrefabNodeAddress* PrefabNestedTargets::Find(ObjectHandle object) const noexcept {
+    const uint32* index = objects_.Find(object);
+    return index != nullptr ? &addresses_[*index] : nullptr;
+}
+
+bool PrefabNestedTargets::HasEntity(const Guid& entity) const noexcept {
+    return entities_.Contains(entity);
+}
+
 Guid PrefabSubobjectNodeGuid(const Guid& owner, const Guid& subobject) noexcept {
     return DeriveGuid(StringView(PrefabSubobjectNodeDomain), owner, subobject);
 }
@@ -666,14 +1048,15 @@ ObjectGraphLimits MakePrefabGraphLimits() noexcept {
 Result<void> EncodePrefabBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                               const ObjectAccessContext& access, Span<const ObjectHandle> roots,
                               const PrefabNodeGuids& guids, PrefabBodyEncodeResult& out,
-                              AssetDiagnostic* failure, WorldBodySoftRewrite rewrite) noexcept {
+                              AssetDiagnostic* failure, WorldBodySoftRewrite rewrite,
+                              const PrefabNestedTargets* nested) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
 
     ClearEncodeResult(out);
     auto made = EncodePrefabBodyImpl(allocator, objects, types, access, roots, guids, out, failure,
-                                     rewrite);
+                                     rewrite, nested);
     if (!made) {
         ClearEncodeResult(out);
     }
@@ -765,15 +1148,18 @@ bool SameNodeInfo(Span<const PrefabNodeInfo> left, Span<const PrefabNodeInfo> ri
 
 } // namespace
 
-Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
-    Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
-    const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
-    AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo,
-    const PrefabCompositionView& composition, AssetDiagnostic* failure) noexcept {
+Result<PrefabNormalizedRevision>
+ComputePrefabNormalizedRevision(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                                const ObjectAccessContext& access, Span<const ObjectHandle> roots,
+                                const PrefabNodeGuids& guids, AssetId self,
+                                Span<const PrefabNodeInfo> expectedNodeInfo,
+                                const PrefabCompositionView& composition, AssetDiagnostic* failure,
+                                const PrefabNestedTargets* nested) noexcept {
     using Out = PrefabNormalizedRevision;
     PrefabBodyEncodeResult normalized(allocator);
-    if (auto made = EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized,
-                                     failure, WorldBodySoftRewrite{self, PrefabSelfReference});
+    if (auto made =
+            EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized, failure,
+                             WorldBodySoftRewrite{self, PrefabSelfReference}, nested);
         !made) {
         return Result<Out>::Failure(made.Error());
     }

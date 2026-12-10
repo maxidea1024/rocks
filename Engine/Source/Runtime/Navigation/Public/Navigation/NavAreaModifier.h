@@ -16,7 +16,9 @@ enum class NavAreaShape : uint8 {
     // radius다.
     Cylinder,
     // 수평 convex 다각형 기둥이다. 꼭짓점은 NavGeometry::modifierPoints[firstPoint,
-    // firstPoint + pointCount)의 월드 (x, y)이고 높이 범위는 bounds.min.z–bounds.max.z다.
+    // firstPoint + pointCount)의 월드 (x, y)이고 높이 범위는 bounds.min.z–bounds.max.z다. 점은
+    // 볼록 hull 차례(4 cm 안 점 합침, 연속 중복 없음)여야 한다 — AddConvexModifier·AddBoxModifier가
+    // 그렇게 만든다. 직접 넣은 오목·중복 점은 검사하지 않고 UE와 다른 모양을 칠할 수 있다.
     Convex
 };
 

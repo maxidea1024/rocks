@@ -145,6 +145,12 @@ Result<void> JoltPhysicsScene::SetBodyPhysicsDisabled(PhysicsBodyHandle handle,
         return Result<void>::Success();
     }
 
+    // Static은 끄지 않는다(UE SetPhysicsDisabled는 rigid body만 — BodyInstance.cpp:4181,
+    // IsRigidBody = !IsStatic). 충돌·질의에 그대로 남는다.
+    if (disabled && slot.motion == BodyMotion::Static) {
+        return Result<void>::Success();
+    }
+
     JPH::BodyInterface& bodies = system_.GetBodyInterface();
     if (disabled) {
         // broadphase에서 빼면 충돌·질의·overlap에 나오지 않고 시뮬레이션하지 않는다(Chaos
@@ -156,11 +162,15 @@ Result<void> JoltPhysicsScene::SetBodyPhysicsDisabled(PhysicsBodyHandle handle,
         JPH::AABox bounds = bodies.GetTransformedShape(slot.body).GetWorldSpaceBounds();
         bounds.ExpandBy(
             JPH::Vec3::sReplicate(system_.GetPhysicsSettings().mSpeculativeContactDistance));
+        const JPH::ObjectLayer layer = bodies.GetObjectLayer(slot.body);
         WithoutWakeEvents(slot, false, [&]() noexcept { bodies.RemoveBody(slot.body); });
         // 끈 body와 닿을 수 있는 body를 깨운다(Chaos RemoveParticle이 그 island를 깨운다 —
-        // IslandManager.cpp:979, 얹힌 body가 공중에 잠든 채 남지 않게). 뺀 뒤라 끈 body는 찾지
-        // 않는다. 깨움 이벤트는 깨어난 body의 것이다.
-        bodies.ActivateBodiesInAABox(bounds, {}, {});
+        // IslandManager.cpp:979, 얹힌 body가 공중에 잠든 채 남지 않게). 끈 body와 충돌하는 층만
+        // 찾는다(충돌하지 않는 이웃은 island가 아니다). 뺀 뒤라 끈 body는 찾지 않는다. 깨움
+        // 이벤트는 깨어난 body의 것이다.
+        const JPH::DefaultBroadPhaseLayerFilter broadPhaseFilter(objectVsBroadPhase_, layer);
+        const JPH::DefaultObjectLayerFilter objectFilter(layerPairs_, layer);
+        bodies.ActivateBodiesInAABox(bounds, broadPhaseFilter, objectFilter);
         // 대기 충격량·프레임 힘·kinematic 목표를 버린다(Chaos가 끈 입자를 적분하지 않고 움직이는
         // kinematic 표지를 지운다).
         DropPendingImpulse(slot);

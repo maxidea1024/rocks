@@ -1,15 +1,20 @@
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabOverrideIssue.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabRevision.h>
+#include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabEditing.h>
 #include <PrefabEditor/PrefabEditorArchetypes.h>
 #include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
 
 // 편집기 프리팹 저장이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절 PF2c,
 // 13-Pf6eEditor.ko.md 15.29.3절 PF6e1).
@@ -332,17 +337,33 @@ Result<void> CheckNestedInput(EditorPackageSet& set, World& world, const PrefabS
     return Result<void>::Success();
 }
 
-// 중첩 인스턴스를 instanceGuid 순으로 수집한다(15.29.3절 2). 진단은 인스턴스마다 그 중첩 prefab
-// 이름으로 Warning 로그를 남기고 issueCount에 수를 더한다.
+// 중첩 인스턴스 수집의 주소 번호 하나다(15.29.3절 2 — 살아 있는 노드 handle → 수집 집합 주소 번호).
+struct NestedNumber {
+    // placements 번호다.
+    uint32 instance = 0;
+    // 수집 집합 주소 번호다(1부터 — addresses[number - 1]).
+    uint32 number = 0;
+    ObjectHandle handle;
+};
+
+bool NestedNumberLess(const NestedNumber& left, const NestedNumber& right) noexcept {
+    return left.instance != right.instance ? left.instance < right.instance
+                                           : left.number < right.number;
+}
+
+// 중첩 인스턴스를 instanceGuid 순으로 수집하고 주소 번호 대응을 numbers에 (인스턴스, 번호) 순으로
+// 담는다(15.29.3절 2). 진단은 인스턴스마다 그 중첩 prefab 이름으로 Warning 로그를 남기고
+// issueCount에 수를 더한다.
 Result<void> CaptureNested(const PrefabSaveInput& input, Span<const NestedEntry> entries,
-                           AssetId asset, Array<PrefabPlacement>& out, uint32& issueCount,
-                           AssetDiagnostic* failure) noexcept {
+                           AssetId asset, Array<PrefabPlacement>& out, Array<NestedNumber>& numbers,
+                           uint32& issueCount, AssetDiagnostic* failure) noexcept {
     if (!out.TryReserve(entries.Size())) {
         return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
                                     asset);
     }
 
     Array<PrefabOverrideIssue> issues(out.GetAllocator());
+    HashMap<ObjectHandle, uint32> map(out.GetAllocator());
     for (const NestedEntry& entry : entries) {
         // 입력 검사 뒤라 항목이 있다(fill이 World를 바꾸지 않는 계약 — 없어지면 낡은 id).
         const PrefabInstanceRecord* record = input.prefabs->FindInstance(entry.id);
@@ -365,6 +386,7 @@ Result<void> CaptureNested(const PrefabSaveInput& input, Span<const NestedEntry>
         }
 
         issues.Clear();
+        capture.numbers = &map;
         PrefabPlacement placement(out.GetAllocator());
         auto captured =
             CapturePrefabPlacement(*input.prefabs, entry.id, capture, placement, &issues, failure);
@@ -382,7 +404,169 @@ Result<void> CaptureNested(const PrefabSaveInput& input, Span<const NestedEntry>
             return PrefabEditForward<void>(failure, captured.Error(), asset);
         }
 
+        const uint32 instance = static_cast<uint32>(out.Size());
+        if (!numbers.TryReserve(numbers.Size() + map.Count())) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                        asset);
+        }
+
+        map.ForEach([&numbers, instance](const ObjectHandle& handle, uint32 number) noexcept {
+            (void)numbers.TryPushBack(NestedNumber{instance, number, handle});
+        });
         (void)out.TryPushBack(Move(placement));
+    }
+
+    algo::Sort(numbers.View(), &NestedNumberLess);
+    return Result<void>::Success();
+}
+
+// 중첩 인스턴스의 앵커 있는 root(원형 최상위 root·앵커 두고 뗀 root·중첩 집합의 추가 루트)가 그
+// 배치로 구울 수 있는지 본다(15.29.3절 3 — World 편입 구움과 같은 판정). 편집 World에서 본문은
+// 원점이라 이 곱은 펼친 원형의 그 root를 인스턴스 Transform 항등으로 구울 때의 곱과 같다.
+Result<void> CheckNestedShear(World& world, Span<const PrefabPlacement> placements,
+                              Span<const NestedNumber> numbers, AssetId asset,
+                              AssetDiagnostic* failure) noexcept {
+    ObjectRegistry& objects = world.Objects();
+    for (const NestedNumber& entry : numbers) {
+        // 앵커는 Actor root component에 있다. 추가 Actor는 그 Actor만 번호가 있으므로(선언
+        // subobject는 추가 노드 기록 안이다) 번호 대응의 Actor에서 root를 찾는다.
+        auto type = objects.AcquireType(world.Access(), entry.handle);
+        if (!type) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, type.Error(), asset);
+        }
+
+        if (!type.Value().IsA(GeneratedType<Actor>::Id())) {
+            continue;
+        }
+
+        auto root = world.With<Actor>(entry.handle,
+                                      [](Actor& value) noexcept { return value.RootComponent(); });
+        if (!root) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, root.Error(), asset);
+        }
+
+        if (root.Value().IsNull()) {
+            continue;
+        }
+
+        const ObjectHandle component = root.Value();
+        auto anchor = world.GetComponentAnchor(component);
+        if (!anchor) {
+            // 앵커 없는 root(부착된 root·앵커를 지운 root)다.
+            if (anchor.Error() == ErrorCode::NotFound) {
+                continue;
+            }
+
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, anchor.Error(), asset);
+        }
+
+        auto frame = world.GetComponentAnchorFrame(component);
+        if (!frame) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, frame.Error(), asset);
+        }
+
+        Transform relative;
+        {
+            auto resolved = objects.Resolve<SceneComponent>(world.Access(), component);
+            if (!resolved) {
+                return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, resolved.Error(),
+                                            asset);
+            }
+
+            auto pointer = resolved.Value().Get();
+            if (!pointer) {
+                return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, pointer.Error(),
+                                            asset);
+            }
+
+            relative = pointer.Value()->RelativeTransform();
+        }
+
+        if (auto baked = BakeAnchoredRelative(relative, &frame.Value(), anchor.Value()); !baked) {
+            Log::Error(LogPrefabEditing,
+                       "Prefab {Prefab} nested prefab {Nested} root is sheared by its placement; a "
+                       "baked spawn could not place it",
+                       asset.value, placements[entry.instance].prefab.asset.value);
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::PrefabTransformShear,
+                                        ErrorCode::Unsupported, asset);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 수집 번호 대응으로 중첩 대상 표를 만든다(15.29.3절 4): handle → 번호 a → 수집 집합
+// addresses[a - 1] → 표 주소 [N] + instancePath·node. Actor면 entityGuid 필드 값을 Entity 집합에
+// 넣는다(spawn 다시 매기기 규칙의 값과 같아야 한다 — 다르면 계약 위반).
+Result<void> BuildNestedTargets(Allocator& allocator, World& world,
+                                Span<const PrefabPlacement> placements,
+                                Span<const NestedNumber> numbers, AssetId asset,
+                                PrefabNestedTargets& targets, AssetDiagnostic* failure) noexcept {
+    ObjectRegistry& objects = world.Objects();
+    Array<Guid> path(allocator);
+    for (const NestedNumber& entry : numbers) {
+        const PrefabPlacement& placement = placements[entry.instance];
+        const Span<const PrefabNodeAddress> addresses = placement.overrides.addresses.View();
+        if (entry.number == 0 || entry.number > addresses.Size()) {
+            platform::Fatal("Prefab save: nested collect number outside its address table");
+        }
+
+        const PrefabNodeAddress& address = addresses[entry.number - 1];
+        path.Clear();
+        if (!path.TryPushBack(placement.instanceGuid) ||
+            !path.TryAppend(address.instancePath.View())) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                        asset);
+        }
+
+        if (auto added = targets.AddObject(entry.handle, path.View(), address.node); !added) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, added.Error(), asset);
+        }
+
+        auto type = objects.AcquireType(world.Access(), entry.handle);
+        if (!type) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, type.Error(), asset);
+        }
+
+        if (!type.Value().IsA(GeneratedType<Actor>::Id())) {
+            continue;
+        }
+
+        Guid entity{};
+        {
+            auto resolved = objects.Resolve<Actor>(world.Access(), entry.handle);
+            if (!resolved) {
+                return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, resolved.Error(),
+                                            asset);
+            }
+
+            auto pointer = resolved.Value().Get();
+            if (!pointer) {
+                return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, pointer.Error(),
+                                            asset);
+            }
+
+            entity = pointer.Value()->GetEntityGuid();
+        }
+
+        // 다시 열면 그 Actor가 갖는 Entity다. 원형 노드는 spawn이 이미 이 값을 주었다(다르면 spawn
+        // 다시 매기기 계약 위반). 세션에서 새로 더한 추가 Actor는 아직 지금 entityGuid라 그 값을
+        // 가리키는 본문 SoftEntityId는 표 밖으로 거부된다(본문 값을 바꾸지 않는다 — 15.29.9절).
+        const Guid expected = DerivePrefabEntityId(
+            placement.instanceGuid,
+            DerivePrefabAddressEntity(address.instancePath.View(), address.node));
+        const usize archetypeNodes = addresses.Size() - placement.overrides.added.Size();
+        if (!(entity == expected) && entry.number <= archetypeNodes) {
+            Log::Error(LogPrefabEditing,
+                       "Prefab {Prefab} nested instance {Instance} actor has entity {Entity}, "
+                       "which differs from its address entity {Expected}",
+                       asset.value, placement.instanceGuid, entity, expected);
+            platform::Fatal("Prefab save: nested actor entity breaks the spawn renumbering rule");
+        }
+
+        if (auto added = targets.AddEntity(expected); !added) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, added.Error(), asset);
+        }
     }
 
     return Result<void>::Success();
@@ -566,19 +750,36 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
 
     // 중첩 수집(15.29.3절 2 — 진단은 Warning 로그와 결과 수).
     Array<PrefabPlacement> placements(allocator);
+    Array<NestedNumber> numbers(allocator);
     uint32 issueCount = 0;
     if (auto captured =
-            CaptureNested(input, entries.View(), asset, placements, issueCount, failure);
+            CaptureNested(input, entries.View(), asset, placements, numbers, issueCount, failure);
         !captured) {
         return Result<Out>::Failure(captured.Error());
     }
 
+    // shear 검사(15.29.3절 3).
+    if (auto sheared = CheckNestedShear(world, placements.View(), numbers.View(), asset, failure);
+        !sheared) {
+        return Result<Out>::Failure(sheared.Error());
+    }
+
+    // 중첩 대상 표(15.29.3절 4 — 본문 → 중첩 참조 행과 본문 SoftEntityId 허용 집합).
+    PrefabNestedTargets targets(allocator);
+    if (auto built = BuildNestedTargets(allocator, world, placements.View(), numbers.View(), asset,
+                                        targets, failure);
+        !built) {
+        return Result<Out>::Failure(built.Error());
+    }
+
+    const PrefabNestedTargets* nestedTargets = targets.IsEmpty() ? nullptr : &targets;
     TypeRegistry& types = world.Objects().Types();
     const bool hasBody = !input.roots.IsEmpty();
     PrefabBodyEncodeResult encoded(allocator);
     if (hasBody) {
-        if (auto made = EncodePrefabBody(allocator, world.Objects(), types, world.Access(),
-                                         input.roots, input.guids, encoded, failure);
+        if (auto made =
+                EncodePrefabBody(allocator, world.Objects(), types, world.Access(), input.roots,
+                                 input.guids, encoded, failure, {}, nestedTargets);
             !made) {
             return PrefabEditForward<Out>(failure, made.Error(), asset);
         }
@@ -595,6 +796,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     // 모양 규칙(15.29.3절 6 — 저장할 새 칸).
     PrefabCompositionShape shape;
     shape.nested = placements.View();
+    shape.crossReferences = encoded.crossReferences.View();
     shape.objectCount = encoded.description.objectCount;
     shape.bodyEmpty = !hasBody;
     shape.nodeInfo = encoded.nodeInfo.View();
@@ -613,7 +815,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
 
     // 순환·깊이·노드 수(15.29.3절 7 — 머리 걷기, 패키지 그대로).
     const PrefabCompositionView composition{AssetId{}, nullptr, placements.View(),
-                                            Span<const PrefabCrossReference>()};
+                                            encoded.crossReferences.View()};
     if (!placements.IsEmpty()) {
         // 편집기 공급 묶음이 캐시 칸을 요구해 두는 빈 캐시다(머리 걷기는 with만 부르고 자기 지역
         // 캐시를 쓴다 — 여기 남는 메모는 없다).
@@ -658,6 +860,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     result.objects = encoded.description.objectCount;
     result.roots = static_cast<uint32>(input.roots.Size());
     result.nested = static_cast<uint32>(placements.Size());
+    result.crossReferences = static_cast<uint32>(encoded.crossReferences.Size());
     result.issues = issueCount;
     result.missingReferences = dependencies.missing;
     for (const WorldBodySoftUse& use : encoded.softUses) {
@@ -671,7 +874,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     if (result.selfReference) {
         auto normalized = ComputePrefabNormalizedRevision(
             allocator, world.Objects(), types, world.Access(), input.roots, input.guids, asset,
-            encoded.nodeInfo.View(), composition, failure);
+            encoded.nodeInfo.View(), composition, failure, nestedTargets);
         if (!normalized) {
             return PrefabEditForward<Out>(failure, normalized.Error(), asset);
         }
@@ -708,6 +911,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     fields.soft = dependencies.soft.View();
     fields.contentRevision = revision;
     fields.nested = placements.View();
+    fields.crossReferences = encoded.crossReferences.View();
     if (auto written = set.WriteSaveFields(asset, &WritePrefabSaveFields, &fields); !written) {
         // 칸을 바꾸지 못했으면 둔 본문 bulk도 뗀다(패키지 그대로).
         if (hasBody) {
