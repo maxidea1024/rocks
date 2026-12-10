@@ -503,6 +503,11 @@ bool PrimitiveComponent::IsZeroExtent() const noexcept {
     return false;
 }
 
+bool PrimitiveComponent::QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept {
+    out = {};
+    return false;
+}
+
 Transform PrimitiveComponent::BodyWorldTransform() const noexcept {
     // 행렬 분해(TryWorldTransform)는 0 scale·shear에서 실패하고 반사 부호를 x축으로 옮긴다. UE처럼
     // 월드 위치·회전·scale을 따로 쓴다(shear·0 scale·반사에서도 값이 있다 — UE

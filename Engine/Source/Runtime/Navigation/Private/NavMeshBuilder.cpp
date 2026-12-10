@@ -45,6 +45,10 @@ constexpr double NavMaxHeightfieldSize = 16381.0;
 constexpr double NavMaxSpanHeight = static_cast<double>(RC_SPAN_MAX_HEIGHT);
 // tile 번호 절댓값 상한이다(int tile 번호와 tx + 1이 넘치지 않게).
 constexpr double NavMaxTileCoordinate = static_cast<double>(1 << 30);
+// 원점에서 tile 범위(가장자리 포함)까지의 거리 상한(cm)이다. Recast는 float라 이 안에서 좌표 간격이
+// 0.5 cm 이하다(1.3절 — 2^22 cm, 약 41 km). 떨어진 경계 여럿이면 원점이 그 사이 빈 곳에 놓여
+// 경계가 모두 멀 수 있으므로 정밀도가 무너지기 전에 거부한다(UE는 Recast를 double로 쓴다).
+constexpr double NavMaxRecastCoordinate = 4194304.0;
 // 넓힌 경계 상자 하나의 float 수다(min x·y·z, max x·y·z).
 constexpr usize NavFilterBoxFloats = 6;
 
@@ -348,11 +352,20 @@ NavBoundsTiles TilesOf(const Box<double>& box, const Vec3d& origin, double tileW
     return tiles;
 }
 
-bool TileRangeInLimits(const NavBoundsTiles& tiles) noexcept {
-    return math::IsFinite(tiles.firstX) && math::IsFinite(tiles.lastX) &&
-           math::IsFinite(tiles.firstY) && math::IsFinite(tiles.lastY) &&
-           tiles.firstX >= -NavMaxTileCoordinate && tiles.lastX <= NavMaxTileCoordinate &&
-           tiles.firstY >= -NavMaxTileCoordinate && tiles.lastY <= NavMaxTileCoordinate;
+// tile 번호가 int에 들고 tile 범위(가장자리 border 포함)가 float 정밀도 한도 안인지 본다.
+bool TileRangeInLimits(const NavBoundsTiles& tiles, double tileWidth, double border) noexcept {
+    if (!math::IsFinite(tiles.firstX) || !math::IsFinite(tiles.lastX) ||
+        !math::IsFinite(tiles.firstY) || !math::IsFinite(tiles.lastY) ||
+        tiles.firstX < -NavMaxTileCoordinate || tiles.lastX > NavMaxTileCoordinate ||
+        tiles.firstY < -NavMaxTileCoordinate || tiles.lastY > NavMaxTileCoordinate) {
+        return false;
+    }
+
+    const double reach = math::Max(math::Max(math::Abs(tiles.firstX * tileWidth - border),
+                                             math::Abs((tiles.lastX + 1.0) * tileWidth + border)),
+                                   math::Max(math::Abs(tiles.firstY * tileWidth - border),
+                                             math::Abs((tiles.lastY + 1.0) * tileWidth + border)));
+    return reach <= NavMaxRecastCoordinate;
 }
 
 int ClampTile(double tile, int minimum, int maximum) noexcept {
@@ -722,11 +735,17 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
         return BuildFailure(ErrorCode::OutOfMemory);
     }
 
+    const double border =
+        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
     double requestedTiles = 0.0;
     for (const Box<double>& box : bounds) {
         const NavBoundsTiles tiles = TilesOf(box, origin, tileWidth);
-        if (!TileRangeInLimits(tiles)) {
-            return RejectBounds("a build bounds box is too far from the others");
+        if (!TileRangeInLimits(tiles, tileWidth, border)) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh build rejected: a build bounds box reaches farther than "
+                         "{Limit} cm from the navmesh origin (float precision limit)",
+                         NavMaxRecastCoordinate);
+            return BuildFailure(ErrorCode::InvalidArgument);
         }
 
         const float filter[NavFilterBoxFloats] = {

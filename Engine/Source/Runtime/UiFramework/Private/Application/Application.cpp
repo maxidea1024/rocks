@@ -29,9 +29,9 @@ Application::Application(Allocator& allocator) noexcept
       drags_(allocator), allocator_(allocator), cache_(allocator), hitGrid_(allocator),
       timers_(allocator), toolTips_(allocator), hover_(allocator), captures_(allocator),
       pointerButtons_(allocator), focus_(allocator), modifiers_(allocator),
-      commandScopes_(allocator), pressObservers_(allocator), windowCommands_(allocator),
-      navigationConfigs_(allocator), appStyleName_(allocator), deferredFocus_(allocator),
-      deferredCaptures_(allocator) {
+      commandScopes_(allocator), pressObservers_(allocator), inputPreprocessors_(allocator),
+      windowCommands_(allocator), navigationConfigs_(allocator), appStyleName_(allocator),
+      deferredFocus_(allocator), deferredCaptures_(allocator) {
     cache_.SetTheme(&theme_);
 }
 
@@ -814,6 +814,7 @@ Result<void> Application::BuildPaintList(const Geometry& geometry, float layoutS
     }
 
     SyncVectorRevision();
+    RepaintMovedDebugHighlight();
     list.Clear();
     list.SetTheme(&theme_, themeRevision_);
     list.SetVectorImageResolver(vectorImages_);
@@ -847,6 +848,7 @@ Result<const CacheRoot*> Application::UpdateArrangedPaintCache() noexcept {
     }
 
     SyncVectorRevision();
+    RepaintMovedDebugHighlight();
     cache_.SetFrameTime(frameTime_);
     auto updated = cache_.Update(*root_, 0);
     if (updated) {
@@ -863,6 +865,8 @@ Result<const CacheRoot*> Application::UpdateArrangedPaintCache() noexcept {
 }
 
 Result<void> Application::PrepareLayout(const Geometry& geometry, float layoutScale) noexcept {
+    // 사라진 진단 강조는 배치 전에 뗀다(44.3절 — 떼면 배치가 바뀐다).
+    PruneDebugHighlight();
     // 암묵 시작 호스트면 여기서 프레임을 연다(20.3절). 이 배치가 그 프레임을 닫는다.
     EnsureFrame();
     frameBegun_ = false;
@@ -1338,6 +1342,11 @@ Result<bool> Application::RouteKeyWithin(uint32 userId, const input::InputEvent&
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 수정키·툴팁·명령 상태도 바꾸지 않는다).
+    if (PreviewInput(InputPreview{.pointer = nullptr, .key = &event, .user = userId})) {
+        return Result<bool>::Success(true);
+    }
+
     // 끌기 중 Escape는 다른 키 처리보다 먼저 끌기를 취소하고 소비한다(UE SlateApplication.cpp
     // 4992행).
     if (event.type == input::InputEventType::KeyDown && event.key == input::Key::Escape &&
@@ -1487,6 +1496,11 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
     TrackPointerButtons(event);
     if (cancelling_) {
         return Result<bool>::Failure(ErrorCode::Busy);
+    }
+
+    // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 아무 상태도 바꾸지 않는다).
+    if (PreviewInput(InputPreview{.pointer = &event, .key = nullptr, .user = event.userId})) {
+        return Result<bool>::Success(true);
     }
 
     SharedPtr<Element> root = scope ? scope : root_;

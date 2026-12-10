@@ -30,6 +30,7 @@ enum class ShellText : uint8 {
     ProgressDismiss,
     ProgressCancel,
     ProgressWindowTitle,
+    ElementTreeName,
     Count
 };
 
@@ -61,6 +62,7 @@ inline constexpr LocalizedTextDesc ShellTextTable[] = {
     {ShellTextNamespace, "Progress.Dismiss", "Dismiss"},
     {ShellTextNamespace, "Progress.Cancel", "Cancel"},
     {ShellTextNamespace, "Progress.WindowTitle", "Working"},
+    {ShellTextNamespace, "Panel.ElementTree.Name", "Element Tree"},
 };
 
 static_assert(sizeof(ShellTextTable) / sizeof(ShellTextTable[0]) ==

@@ -8,6 +8,9 @@ namespace rocks::editor {
 inline constexpr usize ShellCommandSetCount = 2;
 // Save Current Level 기본 단축키다(UE FMainFrameCommands::SaveCurrent와 같은 Ctrl+S).
 inline constexpr ui::KeyChord SaveLevelChord{.key = input::Key::S, .control = true};
+// Open Element Tree 기본 단축키다(UE FMainFrameCommands::OpenWidgetReflector와 같은 Ctrl+Shift+W).
+inline constexpr ui::KeyChord OpenElementTreeChord{
+    .key = input::Key::W, .shift = true, .control = true};
 
 // 셸 명령 셋 둘이다(Docs/Design/RocksStrata 26장 STD85): `Strata.Generic`(Undo·Redo·Rename·
 // Delete·Duplicate — UE FGenericCommands)과 `Strata.MainFrame`(Save Current Level — UE

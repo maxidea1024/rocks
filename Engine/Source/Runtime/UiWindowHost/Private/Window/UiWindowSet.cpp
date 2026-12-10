@@ -147,6 +147,28 @@ UiWindow* UiWindowSet::Primary() noexcept {
     return primary_.IsNull() ? nullptr : windows_[primary_].Get();
 }
 
+Result<void> UiWindowSet::CollectWindows(Array<UiWindow*>& out) noexcept {
+    out.Clear();
+    if (UiWindow* primary = Primary()) {
+        if (auto added = out.TryPushBack(primary); !added) {
+            return added;
+        }
+    }
+
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (handle.IsNull() || handle == primary_) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(windows_[handle].Get()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> UiWindowSet::SetTitle(UiWindow& window, const Text& title) noexcept {
     const UniquePtr<UiWindow>* found = windows_.Find(window.slot_);
     if (found == nullptr || found->Get() != &window) {

@@ -176,6 +176,17 @@ public:
     // 주 창이다(창이 없으면 nullptr).
     UiWindow* Primary() noexcept;
 
+    // out을 비우고 집합의 창을 넣는다(Docs/Design/UiToolkit 33.18절, UE
+    // FSlateApplication::GetTopLevelWindows): 주 창 먼저, 나머지는 집합 순서(떠 있는 독 창·모달
+    // 창, 닫기를 기다리는 창도 빠지기 전까지 든다). 포인터는 다음 창 빼기(Step의 미룬 Remove·
+    // Remove)까지만 유효하다 — 더 오래 쥐려면 다음에 다시 모은 목록과 주소로만 비교한다. 오류: 할당
+    // 실패(out은 그때까지 넣은 창).
+    //
+    // 사용 예:
+    //   Array<UiWindow*> list(allocator);
+    //   if (windows.CollectWindows(list)) { for (UiWindow* window : list) { ... } }
+    Result<void> CollectWindows(Array<UiWindow*>& out) noexcept;
+
     // window가 쥔 제목을 title로 바꾼다(복제 — Docs/Design/UiToolkit 33.15절 1, UE
     // SWindow::SetTitle). 직접 그린 테두리면 제목 막대 레이블을 TitleFactory로 새로 만들어 넣고, OS
     // 제목은 다음 Step이 그 창의 언어로 풀어 넘긴다. 무효 Text면 막대 제목을 비우고 OS 제목은

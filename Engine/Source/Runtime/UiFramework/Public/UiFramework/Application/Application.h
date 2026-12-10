@@ -15,6 +15,7 @@
 #include <UiCore/WindowAttentionService.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/AccessibleNode.h>
+#include <UiFramework/Application/InputPreview.h>
 #include <UiCore/FocusCause.h>
 #include <UiCore/NavigationConfig.h>
 #include <UiCore/StyleRegistry.h>
@@ -342,6 +343,43 @@ public:
     using PressObserver = Delegate<bool(const PointerEvent&, Element*)>;
     Result<uint64> AddPressObserver(PressObserver&& observer) noexcept;
     void RemovePressObserver(uint64 id) noexcept;
+
+    // 입력 전처리기다(Docs/Design/UiToolkit 44.2절 — UE
+    // FSlateApplication::RegisterInputPreProcessor). RoutePointer(Within)·RouteKey(Within)가
+    // 끌기·hover·명령·포커스 경로보다 먼저 등록 순서로 부르고, 하나라도 true를 돌려주면 그 사건을
+    // 소비한다(라우팅은 처리됨을 돌려주고 아무 상태도 바꾸지 않는다). 알림 중 붙이기는 Busy, 떼기는
+    // 그 사건부터 부르지 않는다. 알림 중 다시 들어온 라우팅은 전처리기를 부르지 않는다. 오류: 빈
+    // delegate InvalidArgument, 할당 실패.
+    //
+    // 사용 예(요소 고르기 — 누름을 삼키고 맞은 요소를 고른다):
+    //   auto id = app.AddInputPreprocessor(Application::InputPreprocessor::CreateLambda(
+    //       [&app, this](const InputPreview& input) noexcept {
+    //           if (!input.pointer || input.pointer->type != PointerEventType::Down) {
+    //               return false;
+    //           }
+    //           Pick(app.HitTest(input.pointer->position));
+    //           return true;
+    //       }));
+    //   ...
+    //   app.RemoveInputPreprocessor(id.Value());
+    using InputPreprocessor = Delegate<bool(const InputPreview&)>;
+    Result<uint64> AddInputPreprocessor(InputPreprocessor&& preprocessor) noexcept;
+    void RemoveInputPreprocessor(uint64 id) noexcept;
+
+    // 진단 강조다(Docs/Design/UiToolkit 44.3절 — UE 반사기 VisualizePickAsRectangles). target의 창
+    // geometry에 테두리 한 겹(DebugHighlightThickness, 테마 Select 색)을 내용 위에 그린다(입력
+    // 없음). target을 anchor로 한 닫히지 않는 팝업 층이고, 그리기 전에 target이 사라졌거나 루트
+    // 아래가 아니면 지운다. 같은 target이면 아무 일도 없고, 빈 target은 지우기다. 오류: target이 이
+    // 앱 루트 아래가 아님 NotFound, 팝업 붙이기·할당 오류(강조 없음).
+    //
+    // 사용 예:
+    //   (void)app.SetDebugHighlight(WeakPtr<Element>(picked));
+    //   ...
+    //   app.ClearDebugHighlight();
+    Result<void> SetDebugHighlight(const WeakPtr<Element>& target) noexcept;
+    void ClearDebugHighlight() noexcept;
+    // 강조 중인 요소다(없거나 사라졌으면 빈 포인터).
+    SharedPtr<Element> DebugHighlightTarget() const noexcept;
 
     // 창 포커스 상실 등으로 포인터 입력이 중단되면 모든 capture를 해제한다.
     void CancelAllPointers() noexcept;
@@ -758,6 +796,23 @@ private:
     Array<PressObserverEntry> pressObservers_;
     uint64 nextPressObserver_ = 1;
     bool notifyingPress_ = false;
+    struct InputPreprocessorEntry {
+        uint64 id;
+        InputPreprocessor preprocessor;
+        bool removed;
+    };
+    // 사건을 전처리기들에 보인다. 하나라도 소비하면 true다(알림 중 재진입은 false).
+    bool PreviewInput(const InputPreview& input) noexcept;
+    Array<InputPreprocessorEntry> inputPreprocessors_;
+    uint64 nextInputPreprocessor_ = 1;
+    bool previewingInput_ = false;
+    // 진단 강조 층·대상이다(44.3절). 층이 없으면 강조가 없다.
+    SharedPtr<Element> debugHighlightLayer_;
+    WeakPtr<Element> debugHighlightTarget_;
+    // 배치 전에 강조 대상을 본다(사라졌거나 루트에서 떨어졌거나 층이 닫혔으면 지운다).
+    void PruneDebugHighlight() noexcept;
+    // 배치 뒤·그리기 전에 대상 geometry가 앞 그리기와 다르면 층을 다시 그린다.
+    void RepaintMovedDebugHighlight() noexcept;
     SharedPtr<CommandList> globalCommands_;
     Array<SharedPtr<CommandList>> windowCommands_;
     Array<UserNavigation> navigationConfigs_;

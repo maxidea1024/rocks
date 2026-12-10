@@ -2,7 +2,7 @@
 // 뒤집은 감김, 먼 원점, 축 부호, 범위 높이 성분), 여러 tile·빈 경계, agent(침식·단 높이·경사·낮은
 // 천장), 경계 밖 거르기, Recast 한도 거부, 분할 방식. NV2c(4.7절): 떨어진 경계 사이 tile 없음,
 // 겹친 경계, scheduler 빌드와 직렬 빌드의 tile byte 같음.
-#include "../Private/NavMeshTileBytes.h"
+#include <Navigation/NavMeshTileBytes.h>
 #include "NavTestGeometry.h"
 
 #include <Core/Math/MathUtility.h>
@@ -427,6 +427,21 @@ TEST(Navigation_DisjointBoundsSkipGap) {
     REQUIRE(doubled);
     CHECK(doubled.Value().TileCount() == united.TileCount());
 
+    // 맞닿은 경계 둘은 이음매에서 길이 끊기지 않는다(넓힌 경계 하나라도 품으면 span을 둔다).
+    const Box<double> halves[] = {Bounds(-LongHalf, -FloorHalf, -200.0, 0.0, FloorHalf, 600.0),
+                                  Bounds(0.0, -FloorHalf, -200.0, LongHalf, FloorHalf, 600.0)};
+    Result<NavMesh> joined =
+        NavMeshBuilder::Build(floor, halves, NavAgentSettings{}, NavMeshGenerationSettings{});
+    REQUIRE(joined);
+    CHECK(Succeeded(joined.Value().FindPath(PathQuery({-2000.0, 0.0, 0.0}, {2000.0, 0.0, 0.0}))));
+
+    // 원점(합 상자 중심)에서 2^22 cm 넘게 떨어진 경계는 float 정밀도 때문에 거부한다.
+    const Box<double> apart[] = {Bounds(-5.0e6, -100.0, -100.0, -4.9e6, 100.0, 100.0),
+                                 Bounds(4.9e6, -100.0, -100.0, 5.0e6, 100.0, 100.0)};
+    Result<NavMesh> far =
+        NavMeshBuilder::Build(floor, apart, NavAgentSettings{}, NavMeshGenerationSettings{});
+    CHECK(!far && far.Error() == ErrorCode::InvalidArgument);
+
     // 경계 없음은 거부한다.
     Result<NavMesh> none = NavMeshBuilder::Build(floor, Span<const Box<double>>(),
                                                  NavAgentSettings{}, NavMeshGenerationSettings{});
@@ -434,7 +449,8 @@ TEST(Navigation_DisjointBoundsSkipGap) {
 }
 
 TEST(Navigation_SchedulerMatchesSerial) {
-    // 장애물이 있는 여러 tile 바닥을 worker와 함께 지어도 tile 데이터 byte가 직렬과 같다.
+    // 장애물이 있는 여러 tile 바닥을 worker와 함께(병렬일 수 있는 경로 — helper가 batch를
+    // 가져가는지는 단언하지 않는다) 지어도 tile 데이터 byte가 직렬과 같다.
     NavGeometry geometry;
     REQUIRE(AddFloor(geometry, -2500.0, -2500.0, 2500.0, 2500.0, 0.0));
     REQUIRE(nav_test_geometry::AddBox(geometry, 0.0, 0.0, 300.0, 0.0, 200.0));
