@@ -341,7 +341,7 @@ Result<void> PhysicsAssetCookProcessor::Cook(CookContext& context) const noexcep
     for (usize index = 0; index < inputs.Size(); ++index) {
         const PhysicsAssetConvexInput& input = inputs[index];
         const uint32 setting = PhysicsAssetCookSetting(input.body, input.index);
-        if (!input.convex.transform.IsValid()) {
+        if (ConvexBakeUsesIdentity(input.convex.transform)) {
             if (auto warned = CookWarn(context, AssetDiagnosticCode::InvalidSetting, setting);
                 !warned) {
                 return CookFail(context, AssetDiagnosticCode::None, warned.Error());
