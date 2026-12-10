@@ -20,6 +20,7 @@ namespace rocks::editor {
 
 class AssetOpenRegistry;
 class EditorAssetSession;
+class EditorCommands;
 class EditorLevelSession;
 class MenuRegistry;
 class ShellAssetEvents;
@@ -49,6 +50,9 @@ struct PanelContext {
     // 셸 메뉴 등록부다(문맥 메뉴 채우기 — 25장 STD82, 셸 모듈 수명). 패널보다 오래 산다. 없을 수
     // 있다.
     MenuRegistry* menus = nullptr;
+    // 셸 명령 등록부다(패널 범위 명령 목록의 Generic 정의·바인딩 — 26장 STD88, 셸 모듈 수명).
+    // 패널보다 오래 산다. 없을 수 있다(그때 패널은 Warning 뒤 명령 키·명령 항목 없이 돈다).
+    EditorCommands* commands = nullptr;
 };
 
 } // namespace rocks::editor

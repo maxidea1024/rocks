@@ -45,5 +45,7 @@ __pycache__/
 # Sandbox texture test content (Docs/Design/RenderBase section 18.5 item 7): cook output, locks and caches
 /Programs/Sandbox/TestContent/Saved/
 /Programs/Sandbox/TestContent/Intermediate/
+/Programs/Sandbox/TestContentClearCoatNormal/Saved/
+/Programs/Sandbox/TestContentClearCoatNormal/Intermediate/
 /Programs/UiDemo/GalleryContent/Saved/
 /Programs/UiDemo/GalleryContent/Intermediate/

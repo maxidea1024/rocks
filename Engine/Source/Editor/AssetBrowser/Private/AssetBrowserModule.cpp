@@ -40,6 +40,7 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
     panel.Value()->SetOpeners(context.openers);
     // 문맥 메뉴는 셸 메뉴 등록부로 채운다(25장 STD82).
     panel.Value()->SetMenus(context.menus);
+    panel.Value()->SetCommands(context.commands);
 
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogAssetBrowser, "The Asset Browser panel could not be built ({Error})",

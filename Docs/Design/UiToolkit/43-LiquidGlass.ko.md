@@ -1,6 +1,6 @@
 ## 43. Liquid glass(LQ)
 
-- 상태: 개정 8(2026-12-10 — LQ4 세부 설계 43.8절: 거리장은 R16Float 부호 거리(필드 화소), TinySDF식 덮임 EDT `raster::BuildSignedDistanceField`, 벡터 atlas 거리장 페이지·`ResolveDistanceField`, 모양마다 거리장 칸·명령당 거리장 페이지 하나, 상수 버퍼 512 byte, self-test 190–194, 단계 LQ4a–d). 개정 7(2026-12-09 — LQ3c 구현 기록 43.7절 10: 멤버는 그리기 때 조상 그룹을 찾고, 그룹 배치·스타일 변경이 멤버를 다시 기록, 갤러리 행은 움직이는 원). 개정 6(2026-12-09 — LQ3b 구현 기록 43.7절 9: 루트 상수 112 byte, 모양 상수 버퍼 묶기 실패는 그리지 않고 Error). 개정 5(2026-12-09 — LQ3a 구현 기록 43.7절 8: 명령 불투명도는 모양마다 곱해 두고 GlassDraw에 따로 두지 않음). 개정 4(2026-12-09 — LQ3 세부 설계 43.7절: smooth min 식·법선·모양별 α, 그룹 키로 batch에서 합치기, 모양 상수 버퍼 384 byte, GlassGroup 요소, self-test 104–109, 단계 LQ3a–c). 개정 3(2026-12-09 — LQ2 구현 기록 43.6절 끝: 테마 이름은 "Glass" 하나, 명시 스타일·`UseThemeStyle`, 갤러리 두 행, 43.2절 매끄러움을 남는 자리만큼 줄여 원·캡슐은 원호). 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
+- 상태: 개정 9(2026-12-10 — LQ4a1 구현 기록 43.8절 11: 거리장 만들기는 TinySDF 대신 경계 조각 dead reckoning(0·1 화소는 화소 변, 부분 덮임은 Gustavson 덮임-거리 관계의 접선 조각), 측정 오차, LQ4a를 LQ4a1·LQ4a2로 나눔). 개정 8(2026-12-10 — LQ4 세부 설계 43.8절: 거리장은 R16Float 부호 거리(필드 화소), TinySDF식 덮임 EDT `raster::BuildSignedDistanceField`, 벡터 atlas 거리장 페이지·`ResolveDistanceField`, 모양마다 거리장 칸·명령당 거리장 페이지 하나, 상수 버퍼 512 byte, self-test 190–194, 단계 LQ4a–d). 개정 7(2026-12-09 — LQ3c 구현 기록 43.7절 10: 멤버는 그리기 때 조상 그룹을 찾고, 그룹 배치·스타일 변경이 멤버를 다시 기록, 갤러리 행은 움직이는 원). 개정 6(2026-12-09 — LQ3b 구현 기록 43.7절 9: 루트 상수 112 byte, 모양 상수 버퍼 묶기 실패는 그리지 않고 Error). 개정 5(2026-12-09 — LQ3a 구현 기록 43.7절 8: 명령 불투명도는 모양마다 곱해 두고 GlassDraw에 따로 두지 않음). 개정 4(2026-12-09 — LQ3 세부 설계 43.7절: smooth min 식·법선·모양별 α, 그룹 키로 batch에서 합치기, 모양 상수 버퍼 384 byte, GlassGroup 요소, self-test 104–109, 단계 LQ3a–c). 개정 3(2026-12-09 — LQ2 구현 기록 43.6절 끝: 테마 이름은 "Glass" 하나, 명시 스타일·`UseThemeStyle`, 갤러리 두 행, 43.2절 매끄러움을 남는 자리만큼 줄여 원·캡슐은 원호). 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
 - 요청: 사용자 2026-12-09 — "맥 UI처럼 liquid glass 효과를 줄수 있겠지? 네모 영역이 아니더라도?". BQ1(18.9절)과 Core math 정수 지원 뒤 "순서대로"로 착수.
 - 순서: LQ1 렌더 경로 → LQ2 요소·위젯·테마·갤러리 → LQ3 합쳐지는 유리 → LQ4 임의 모양. 단계마다 리뷰어 하나.
 
@@ -222,7 +222,8 @@
    - `UiTextureFormat::R16Float`를 더한다(Graphics `R16Float`, 화소 2 byte). sampling 뜻은 쓰지 않는다(유리 셰이더만 읽는다).
 2. **만들기 `raster::BuildSignedDistanceField`(RasterCodec).**
    - 덮임(0..1) 격자에서 부호 거리를 만드는 공용 함수다. 벡터 atlas(UiRender)와 텍스처 쿠킹(TextureTools) 둘 다 쓰므로 Core만 의존하는 래스터 모듈에 둔다(공용 기능 중복 금지). 이름공간은 모듈과 같은 `rocks::raster`다.
-   - 식(TinySDF 방식): 화소 덮임 a에서 바깥 격자 = a ≥ 1이면 0, a ≤ 0이면 무한, 아니면 max(0, 0.5 − a)², 안쪽 격자 = a ≥ 1이면 무한, a ≤ 0이면 0, 아니면 max(0, a − 0.5)²다. 두 격자에 Felzenszwalb–Huttenlocher 1차원 제곱 거리 변환을 행·열로 돌리고 d = √바깥 − √안쪽을 부호를 뒤집어(안쪽 음수) 쓴다. 덮임의 부분 화소로 경계가 화소 아래 정밀도를 가진다.
+   - 식(경계 조각 dead reckoning — 개정 9에서 TinySDF를 바꿈, 아래 11): 경계를 품는 화소마다 경계 조각 하나를 둔다. 반대쪽 0·1 이웃(4 방향)과 맞닿은 0·1 화소는 맞닿은 화소 변 그 자체다. 부분 덮임 화소는 Sobel 덮임 기울기를 법선으로, 덮임과 법선 방향에서 경계까지 거리를 구해(Gustavson·Strand 2011 edgedf) 그만큼 옮긴 점을 지나는 반길이 0.5 화소의 접선 조각이다. 조각을 8 이웃으로 두 번 훑어(8SSEDT 순서) 퍼뜨리며 받은 조각까지의 실제 거리를 다시 재고, 안쪽(덮임 > 0.5) 화소는 부호를 뒤집는다. 격자 밖은 덮임 0이다.
+   - 정확도(경계에서 6 화소 띠): 축에 나란한 0·1 경계와 그 모서리는 float 오차 안에서 정확하다. 부분 덮임 원(반경 6.3·12.4·25.1)은 0.05 화소 안이다. 부분 덮임의 날카로운 바깥 모서리(0.4 rad 회전 정사각형)는 0.34 화소다 — 덮임만으로는 모서리가 얼마나 뾰족한지 알 수 없다.
    - 인자: 덮임 `Span<const float>`, 너비·높이, 출력 `Span<float>`(같은 크기). 크기 0·길이 불일치·비유한 덮임은 InvalidArgument다. 작업 버퍼는 호출자가 주는 allocator가 아니라 모듈 기본 allocator다.
    - 거리는 자르지 않는다. 자르기·half 변환은 쓰는 쪽이 한다.
 3. **벡터 atlas 거리장 페이지(UiRender `VectorImageAtlas`).**
@@ -259,10 +260,15 @@
    - 193 거리장 모양과 해석 상자가 그룹에서 합쳐져 틈이 이어지지 않음.
    - 194 거리장 페이지가 둘인 멤버를 명령 하나로 묶음.
 10. **단계.**
-    - LQ4a: `raster::BuildSignedDistanceField`·시험(원·상자·빈·꽉 찬 격자, 손 계산 거리 0.1 화소 안), `UiTextureFormat::R16Float`, atlas 거리장 페이지·`ResolveDistanceField`·시험. 텍스처 세션에 alpha → 거리장 쿠킹 선택 요청.
+    - LQ4a1: `raster::BuildSignedDistanceField`·시험(원 셋·상자·회전 정사각형·빈·꽉 찬 격자·잘못된 입력). 텍스처 세션에 push를 알린다(alpha → 거리장 쿠킹 선택은 그 세션이 이 함수로 만든다).
+    - LQ4a2: `UiTextureFormat::R16Float`, `FontAtlasPage` 화소 byte 수 지정, atlas 거리장 페이지·`ResolveDistanceField`·시험.
     - LQ4b: `GlassShape` 거리장 칸·`TryAddGlass` 풀기·batch 페이지 나눔, 셰이더·상수 512 byte·`UiGlassField`, CPU 기준·시험, `VerifyGlassField`. GalleryContent 다시 쿠킹.
     - LQ4c: `GlassSurface`·위젯 `shapeImage`, 갤러리 행, 스냅샷 확인.
     - LQ4d: 텍스처 에셋 거리장(쿠킹 선택이 생긴 뒤) — 에셋 brush(41.16절)처럼 텍스처 자원과 spread 메타를 모양에 연결한다.
+11. **LQ4a1 상태(2026-12-10).**
+    - 개정 8의 TinySDF식(바깥·안쪽 제곱 거리 격자 + Felzenszwalb 변환)을 구현해 재 보니 0·1 경계가 반 화소 밀리고(경계를 화소 중심 사이가 아니라 화소 중심에 둠) 안쪽 오차가 0.2 화소였다. 경계점 하나만 퍼뜨리는 dead reckoning으로 바꾸자 0·1 경계는 정확해졌으나, 굽은 경계 바로 밖에서 두 경계점 사이에 낀 화소가 0.3 화소 멀게 재졌다(점 간격 약 1.4 화소). 점마다 법선을 함께 두고 반길이 0.5의 접선 조각까지 재어 위 2의 정확도가 되었다. 반길이를 0.7·1.0으로 늘리면 원은 비슷하고 바깥 모서리가 0.47·0.59로 나빠졌다.
+    - 작업 버퍼는 화소당 16 byte(조각 점·법선 float 넷)이고 모듈 정적 `SystemAllocator`에서 호출 동안만 잡는다. 출력 칸을 거리 버퍼로 같이 쓴다.
+    - 시험 `RasterDistanceFieldTests.cpp` 다섯: 0·1 상자 전 화소 정확(1e-4), 원 셋 0.08, 회전 정사각형 0.4, 빈 격자는 모두 `DistanceFieldUnreached`·꽉 찬 격자는 격자 사각형, 잘못된 입력은 InvalidArgument와 출력 그대로.
 
 ### 43.9 버린 대안
 

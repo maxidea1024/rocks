@@ -71,6 +71,9 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     ForwardApplyDBuffer(inputs, surface);
     // shading model별 범위 규칙(UE SetGBufferForShadingModel — DBuffer 적용 뒤, GBuffer pass와 같은 값)이다.
     surface = ApplyShadingModelSurfaceRules(surface);
+    // ClearCoat 아래 법선(32.4절 RS9a2)을 한 번 평가한다 — DBuffer 적용 뒤라 출력이 없으면 decal을 적용한 픽셀
+    // 법선이다(UE SetGBufferForShadingModel이 ApplyDBufferData 뒤 GBuffer.WorldNormal을 쓴다).
+    surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
     // alpha는 0이다(UE 불투명 base pass alpha는 SSS 분리용 확산 세기 — SSS 모델이 생길 때 채운다).
     const float3 direct = ForwardDirectLighting(inputs, surface);
     // sky light(30.2절 RS7a2)다. 화면 AO는 불투명·마스크만 곱한다(30.4절 RS7c2 — UE MATERIALBLENDING_SOLID·MASKED).

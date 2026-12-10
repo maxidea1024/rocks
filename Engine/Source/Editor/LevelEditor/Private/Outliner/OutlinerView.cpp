@@ -120,7 +120,11 @@ Result<void> OutlinerView::Initialize() noexcept {
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &OutlinerView::MakeContextMenu));
     footer_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     empty_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
-    auto built = BuildTopBar();
+    auto built = BuildCommands();
+    if (built) {
+        built = BuildTopBar();
+    }
+
     if (built) {
         built = BuildHeader();
     }

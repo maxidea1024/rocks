@@ -1,5 +1,6 @@
 #include "ShellLevels.h"
 
+#include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -14,7 +15,6 @@
 #include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
-#include <UiFramework/Menus/MakeCommandAction.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -54,22 +54,6 @@ Text FailureText(const TextLiteral& pattern, ErrorCode error,
     return Text::Format(pattern,
                         {{"Error", Text::FromValue(ErrorCodeName(error))},
                          {"Diagnostic", Text::FromValue(AssetDiagnosticName(diagnostic.code))}});
-}
-
-// 명령 질의를 메뉴 동작으로 옮긴다(글은 메뉴가 따로 받는다).
-ui::MenuAction MenuActionOf(const ui::CommandList& commands, Guid id,
-                            const Text& toolTip) noexcept {
-    ui::CommandDelegates delegates = ui::MakeCommandAction(commands, id);
-    return ui::MenuAction{.execute = Move(delegates.execute),
-                          .canExecute = Move(delegates.canExecute),
-                          .toolTip = toolTip.Clone()};
-}
-
-// 명령의 첫 단축키다(메뉴 표시).
-ui::KeyChord ShortcutOf(const ui::CommandList& commands, Guid id) noexcept {
-    const ui::CommandInfo* info = commands.Definitions().Find(id);
-    return info != nullptr ? ui::FirstValidChord(commands.Bindings().Chords(*info))
-                           : ui::KeyChord{};
 }
 
 // 기록부 다음 제목이 있으면 "Undo <제목>", 없으면 "Undo"다.
@@ -370,11 +354,11 @@ void ShellLevels::AddEditEntries(ui::MenuBuilder& menu) const noexcept {
     const StringView undoTitle = document != nullptr ? document->History().NextUndoTitle() : "";
     const StringView redoTitle = document != nullptr ? document->History().NextRedoTitle() : "";
     menu.AddEntry(StepText(UndoText, UndoTitleText, undoTitle),
-                  MenuActionOf(*genericCommands_, GenericUndoCommand, Text()),
-                  ShortcutOf(*genericCommands_, GenericUndoCommand));
+                  CommandMenuAction(*genericCommands_, GenericUndoCommand, Text()),
+                  CommandShortcut(*genericCommands_, GenericUndoCommand));
     menu.AddEntry(StepText(RedoText, RedoTitleText, redoTitle),
-                  MenuActionOf(*genericCommands_, GenericRedoCommand, Text()),
-                  ShortcutOf(*genericCommands_, GenericRedoCommand));
+                  CommandMenuAction(*genericCommands_, GenericRedoCommand, Text()),
+                  CommandShortcut(*genericCommands_, GenericRedoCommand));
 }
 
 bool ShellLevels::IsPrompting() const noexcept {
