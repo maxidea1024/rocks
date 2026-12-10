@@ -222,8 +222,13 @@ void SkeletalMeshComponent::RefreshMorphTargets() noexcept {
 void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
     // end physics 등록은 Tick 앞에서 다시 평가한다(UE TickComponent →
     // UpdateEndPhysicsTickRegisteredState — 9.5절 6). skinning 미룸 판정이 이 값을 본다.
-    poseFrame_ = context.frameIndex;
     UpdateEndPhysicsRegistration();
+    // 지난 프레임 end physics가 돌지 않았으면(pause·등록 해제) 미룬 마무리를 여기서 끝낸다.
+    if (poseFinalizeDeferred_) {
+        FinalizeDeferredPose();
+    }
+
+    poseFinalizeDeferred_ = endPhysicsRegistered_ && ShouldBlendPhysicsBones();
     SkinnedMeshComponent::OnTick(context);
     RefreshMorphTargets();
 }

@@ -326,9 +326,14 @@ Result<void> SkeletalMeshComponent::SetAllBodiesPhysicsBlendWeight(float weight,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // physics asset이 없으면 무동작이다(UE — 섞기 표지도 그대로).
     const PhysicsAssetShared* asset = GetPhysicsAsset();
+    if (asset == nullptr) {
+        return Result<void>::Success();
+    }
+
     for (usize body = 0; body < bodyWeights_.Size(); ++body) {
-        if (skipCustomType && asset != nullptr && body < asset->bodies.Size() &&
+        if (skipCustomType && body < asset->bodies.Size() &&
             asset->bodies[body].physicsType != BodyPhysicsType::Default) {
             continue;
         }
@@ -519,27 +524,48 @@ void SkeletalMeshComponent::OnMoveCompleted(TeleportMode teleport) noexcept {
     physicsTeleported.Broadcast(context, WeakObjectRef<SkeletalMeshComponent>(Handle()));
 }
 
-bool SkeletalMeshComponent::DefersSkinningRefresh() const noexcept {
-    return endPhysicsRegistered_ && ShouldBlendPhysicsBones();
-}
-
 // --- end physics(9.5절 6) ---
 
 void SkeletalMeshComponent::OnEndPhysics() noexcept {
     SyncComponentToRootBody();
-    if (!ShouldBlendPhysicsBones() || !BlendPhysicsBones()) {
+    // Tick 뒤 조건이 바뀌어 섞지 않아도 미룬 마무리는 끝낸다(skinning이 낡지 않게).
+    const bool blended = ShouldBlendPhysicsBones() && BlendPhysicsBones();
+    if (blended || poseFinalizeDeferred_) {
+        FinalizeDeferredPose();
+    }
+}
+
+void SkeletalMeshComponent::FinalizeDeferredPose() noexcept {
+    poseFinalizeDeferred_ = false;
+    if (!HasWorld()) {
         return;
     }
 
     // UE FinalizeAnimationUpdate 순서다(skinning → 소켓 자식 → overlap → bounds → follower).
-    RefreshPendingSkinning(poseFrame_);
+    // frame은 이번 World Tick 번호다(Tick이 돌지 않은 프레임에도 같은 번호를 다시 쓰지 않는다).
+    const uint64 frame = GetWorld().LastStep().frameIndex;
+    RefreshPendingSkinning(frame);
     NotifyChildSocketsChanged();
     if (updateOverlapsOnAnimationFinalize_) {
         UpdateOverlaps();
     }
 
     InvalidateBounds();
-    RefreshFollowersFromLeader(poseFrame_);
+    RefreshFollowersFromLeader(frame);
+}
+
+void SkeletalMeshComponent::OnPoseWritten() noexcept {
+    MarkSkinningDirty();
+    if (poseFinalizeDeferred_) {
+        return;
+    }
+
+    InvalidateBounds();
+    NotifyChildSocketsChanged();
+}
+
+void SkeletalMeshComponent::OnPoseStateReset() noexcept {
+    poseBlended_ = false;
 }
 
 void SkeletalMeshComponent::SyncComponentToRootBody() noexcept {
@@ -586,7 +612,15 @@ bool SkeletalMeshComponent::BlendPhysicsBones() noexcept {
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     Span<Transform3f> pose = MutableComponentSpace();
     const usize bones = pose.Size();
-    if (scene == nullptr || mesh == nullptr || bones == 0 || boneBodies_.Size() != bones) {
+    if (scene == nullptr || mesh == nullptr || bones == 0) {
+        return false;
+    }
+
+    if (boneBodies_.Size() != bones) {
+        Log::Warning(LogSkeletalPhysicsBlend,
+                     "Skeletal mesh component #{Slot} skips physics blending: {Bones} pose bones "
+                     "but {Mapped} mapped bones",
+                     Handle().slot, bones, boneBodies_.Size());
         return false;
     }
 
@@ -633,6 +667,11 @@ bool SkeletalMeshComponent::BlendPhysicsBones() noexcept {
         if (auto root = scene->ReadKinematics(bodies_[static_cast<usize>(rootBody_)]); root) {
             newComponent = Transform3d::MultiplyDiscardShear(transformToRoot_.ToTransform3d(),
                                                              BodyPose(root.Value()));
+        } else {
+            Log::Warning(LogSkeletalPhysicsBlend,
+                         "Skeletal mesh component #{Slot} blends against its current transform: "
+                         "the root body pose is unreadable ({Error})",
+                         Handle().slot, ErrorCodeName(root.Error()));
         }
     }
 
@@ -721,6 +760,10 @@ bool SkeletalMeshComponent::BlendPhysicsBones() noexcept {
             if (!hasPhysicsPose) {
                 auto kinematics = scene->ReadKinematics(bodies_[static_cast<usize>(body)]);
                 if (!kinematics) {
+                    Log::Warning(LogSkeletalPhysicsBlend,
+                                 "Skeletal mesh component #{Slot} keeps the animated bone {Bone}: "
+                                 "{Error}",
+                                 Handle().slot, bone, ErrorCodeName(kinematics.Error()));
                     continue;
                 }
 
@@ -756,9 +799,7 @@ void SkeletalMeshComponent::RestoreAnimationPose() noexcept {
         pose[bone] = animationPose_[bone];
     }
 
-    MarkSkinningDirty();
-    InvalidateBounds();
-    NotifyChildSocketsChanged();
+    OnPoseWritten();
 }
 
 // --- 읽기(9.5절 7) ---

@@ -568,8 +568,14 @@ protected:
     void OnTransformUpdated() noexcept override;
     // teleport 이동이면 physicsTeleported를 낸다.
     void OnMoveCompleted(TeleportMode teleport) noexcept override;
-    // 섞기가 있고 end physics에 등록돼 있으면 skinning을 end physics로 미룬다.
-    bool DefersSkinningRefresh() const noexcept override;
+    // Tick 앞에서 정한 값이다: 섞기가 있고 end physics에 등록돼 있으면 skinning·bounds·소켓 통지를
+    // end physics 마무리로 미룬다(UE PostAnimEvaluation이 FinalizeAnimationUpdate를 미룸).
+    bool DefersSkinningRefresh() const noexcept override {
+        return poseFinalizeDeferred_;
+    }
+
+    // 사본이 바뀌면 섞기 전 애니메이션 pose를 버린다(옛 메시 pose를 새 pose 위에 되돌리지 않는다).
+    void OnPoseStateReset() noexcept override;
 
 private:
     // ForEachBodyBelow의 판정 값이다.
@@ -605,6 +611,12 @@ private:
     bool BlendPhysicsBones() noexcept;
     // 섞기 결과가 올라가 있으면 애니메이션 pose로 되돌린다(skinning·bounds·소켓 갱신).
     void RestoreAnimationPose() noexcept;
+    // pose를 쓴 뒤 부른다: skinning을 표시하고, 마무리를 미루는 중이 아니면 bounds·소켓 자식을
+    // 바로 갱신한다(미루는 중이면 end physics 마무리가 한다 — 소켓 자식 body가 step 동안 섞기 전
+    // pose로 가지 않게).
+    void OnPoseWritten() noexcept;
+    // 미룬 마무리를 한다(UE FinalizeAnimationUpdate — skinning·소켓 자식·overlap·bounds·follower).
+    void FinalizeDeferredPose() noexcept;
     // 단일 노드 시간 진행·평가·이벤트다(OnPoseTick 본문 — SkeletalMeshClipPlayback.cpp).
     void TickSingleNodePose(const TickContext& context) noexcept;
     // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
@@ -807,8 +819,8 @@ private:
     ROCKS_NATIVE() Array<Transform3d> blendWorld_;
     ROCKS_NATIVE() Array<bool> blendWorldReady_;
     ROCKS_NATIVE() bool endPhysicsRegistered_ = false;
-    // 마지막 Tick frame이다(end physics skinning 번호).
-    ROCKS_NATIVE() uint64 poseFrame_ = 0;
+    // 이번 Tick이 마무리를 end physics로 미뤘는지다(Tick 앞에서 정한다 — 9.5절 6).
+    ROCKS_NATIVE() bool poseFinalizeDeferred_ = false;
 };
 
 } // namespace rocks

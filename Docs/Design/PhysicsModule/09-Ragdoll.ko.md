@@ -392,9 +392,10 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
 - SkinnedMeshComponent:
   - protected 가상 `DefersSkinningRefresh()`(기본 거짓): 참이면 Tick이 pose 평가 뒤 skinning을 하지 않고 대기로 둔다(UE `PostAnimEvaluation`이 섞기 때 `FinalizeBoneTransform`을 미룸).
   - protected `RefreshPendingSkinning(frame)`: 대기 중이면 skinning을 한 번 다시 쓴다.
+  - protected 가상 `OnPoseStateReset()`(기본 무동작): 사본이 바뀌어 pose 상태를 참조 pose로 다시 잡기 직전에 부른다. skeletal은 `poseBlended_`를 거짓으로 둔다(옛 메시 애니메이션 pose를 새 참조 pose 위에 되돌리지 않는다 — 뼈 수가 같은 메시 교체).
   - protected `RefreshFollowersFromLeader(frame)`: follower마다 이 컴포넌트 pose를 복사하고 bounds 무효·skinning을 다시 쓴다(UE `RefreshFollowerComponents`). leader 콜백 안에서도 쓸 수 있게 leader를 다시 빌리지 않는다.
 - SkeletalMeshComponent 상태 더하기:
-  - `boneBodies_`(뼈 → body 번호, 없으면 −1 — 생성 때 만든다), `animationPose_`·`poseBlended_`(아래 섞기), 섞기 작업 배열(local·월드 캐시 — 재사용), `endPhysicsRegistered_`, `poseFrame_`(마지막 Tick frame — end physics skinning 번호).
+  - `boneBodies_`(뼈 → body 번호, 없으면 −1 — 생성 때 만든다), `animationPose_`·`poseBlended_`(아래 섞기), 섞기 작업 배열(local·월드 캐시 — 재사용), `endPhysicsRegistered_`, `poseFinalizeDeferred_`(이번 Tick이 마무리를 end physics로 미뤘는지 — Tick 앞에서 정한다).
   - `bodyScales_`는 body의 지금 scale이다. 생성 값으로 시작하고 애니메이션 → body가 바꾼다(`skipScaleFromAnimation`이 지금 값을 넘긴다).
 - 전환(3):
   - `SetSimulatePhysics(b)` 재정의: 컴포넌트 값(`SetSimulatePhysicsValue`), `blendPhysics_ = b`, Default body만 body 전환, 루트 body가 시뮬레이션 중이면 `transformToRoot_`를 다시 잰다. 떼지 않는다.
@@ -408,7 +409,7 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
 - end physics 등록(6):
   - 조건 = (루트 body 시뮬레이션 && 루트 body 깨어 있음) || 섞기 필요. 섞기 필요 = body가 있고 && 컴포넌트 충돌에 물리가 있고 && (`blendPhysics_` || 무게 > 0인 body가 있음)이다.
   - Tick마다, 생성 끝, 전환·무게 바뀜 뒤에 평가한다. 등록 실패(할당)는 Warning이다.
-  - `IsSimulatingPhysics()` 재정의 = 루트 body 시뮬레이션이다(UE `GetBodyInstance()` — 루트 body).
+  - `IsSimulatingPhysics()` 재정의 = 루트 body 시뮬레이션이다(UE `GetBodyInstance()` — 루트 body). 컴포넌트 단위 body API(질량·충격량·속도)를 루트 body로 보내는 것은 PH9d3(8)이라 그 전까지는 래그돌에서 참이어도 그 API가 자기 body(없음)를 본다.
 - 애니메이션 → body(5, `UpdateKinematicBonesToAnim(teleport)`):
   - 입력은 지금 `componentSpace_`다(UE는 pose 평가 뒤·`OnUpdateTransform` 모두 `GetComponentSpaceTransforms`).
   - 대상: handle이 있고 컴포넌트가 Movable이며 (teleport이거나 시뮬레이션하지 않는) body다. `SkipAllBones`이면 (teleport && 시뮬레이션 body가 있음)일 때만 돈다. teleport = `TeleportPhysics`다(`ResetPhysics`는 보통 이동 — UE `bTeleport`).
@@ -418,15 +419,15 @@ WorldIntegration `SkeletalMeshComponent`에 둔다. UE `SkeletalMeshComponentPhy
 - end physics(6, `OnEndPhysics` 재정의 — 새 파일 `SkeletalMeshPhysicsBlend.cpp`):
   1. 루트 이동: 루트 body가 시뮬레이션 중이고 깨어 있으면 새 transform = `SimulationUpdatesComponentTransform`이면 `transformToRoot_ × 루트 body 자세`, 아니면 지금 값이다. 위치·회전이 `KindaSmallNumber` 안에서 같지 않으면 `MoveComponent(delta, 회전, sweep 없음, skipPhysicsMove)`.
   2. 섞기 필요면 섞는다(아래). 아니면 끝이다.
-  3. 마무리: skinning 대기 해소(`RefreshPendingSkinning(poseFrame_)`), bounds 무효, 소켓 자식(`NotifyChildSocketsChanged`), `updateOverlapsOnAnimationFinalize`면 overlap, follower(`RefreshFollowersFromLeader`).
+  3. 마무리(섞었거나 이번 Tick이 미뤘으면 — Tick 뒤 조건이 바뀌어 섞지 않아도 미룬 것은 끝낸다): skinning 대기 해소(`RefreshPendingSkinning` — frame은 `World::LastStep().frameIndex`), 소켓 자식(`NotifyChildSocketsChanged`), `updateOverlapsOnAnimationFinalize`면 overlap, bounds 무효, follower(`RefreshFollowersFromLeader`). end physics가 돌지 않은 프레임(pause·등록 해제)의 미룬 마무리는 다음 Tick 앞에서 끝낸다.
 - 섞기(UE `PerformBlendPhysicsBones` — 9.1절 "섞기" 행):
   - 시작: `poseBlended_`가 거짓이면 `animationPose_ = componentSpace_`(애니메이션 pose를 잡는다), 참이면 `componentSpace_ = animationPose_`(지난 섞기 결과를 버린다). 애니메이션 local은 `animationPose_`에서 부모 역(`RelativeToDiscardShear`)으로 구한다.
   - 뼈 순서는 본 번호 순 전부다(필요 뼈 목록이 아니다 — 9.8절). body 없는 뼈와 handle이 없는 body 뼈는 local × 부모로 다시 쌓는다.
   - 물리 local = (body 자세 ÷ 부모 월드)에서 scale을 빼고 위치에 전체 scale 역수를 곱한 값, scale은 애니메이션 local 값이다. 부모 월드는 루트 뼈면 scale 뺀 컴포넌트, 아니면 캐시(물리 body 뼈는 물리 자세, 나머지는 섞인 local × 부모로 늦게 채움 — UE `UpdateWorldBoneTM`, 위치에 전체 scale)다. 루트 뼈 scale 보정·`bLocalSpaceKinematics`(없음 — 거짓)는 9.1절 그대로다.
   - `Transform` 섞기는 UE `FTransform::Blend`다: 무게 ≤ 1e-5면 애니메이션, ≥ 1 − 1e-5면 물리, 그 사이는 위치·scale lerp와 회전 FastLerp(짧은 쪽 부호) 뒤 정규화다.
   - 끝: `poseBlended_ = true`, skinning 갱신 표시.
-  - pose를 쓰는 쪽(단일 클립 평가·참조 pose 되돌리기)은 쓴 뒤 `poseBlended_ = false`다. pose Tick 시작에 `poseBlended_`면 `componentSpace_ = animationPose_`로 되돌리고(skinning·bounds·소켓 갱신) 거짓으로 둔다. 그래서 애니메이션이 평가되지 않는 프레임에도 섞인 결과가 다음 입력이 되지 않는다. 물리 상태를 지울 때도 같은 되돌리기를 한다.
-  - `DefersSkinningRefresh()` = 섞기 필요 && end physics 등록이다.
+  - 단일 클립 평가는 필요 뼈만 쓰므로 평가 앞에서 섞기 결과를 되돌린다(Tick 밖 평가가 빠진 뼈에 섞인 값을 남겨 다음 섞기 입력이 되지 않게). pose를 쓰는 쪽(단일 클립 평가·참조 pose 되돌리기·섞기 되돌리기)은 쓴 뒤 `poseBlended_ = false`이고, 마무리를 미루는 중이면 bounds·소켓 통지를 end physics 마무리로 넘긴다(UE는 섞기가 있으면 `FinalizeAnimationUpdate` 전체를 미룬다 — 소켓 자식 body가 step 동안 섞기 전 pose로 가지 않는다). pose Tick 시작에 `poseBlended_`면 `componentSpace_ = animationPose_`로 되돌리고(skinning·bounds·소켓 갱신) 거짓으로 둔다. 그래서 애니메이션이 평가되지 않는 프레임에도 섞인 결과가 다음 입력이 되지 않는다. 물리 상태를 지울 때도 같은 되돌리기를 한다.
+  - `DefersSkinningRefresh()` = Tick 앞에서 정한 (섞기 필요 && end physics 등록)이다.
 - 읽기(7의 끝 행): `AnimationComponentPose()` = `poseBlended_`면 `animationPose_`, 아니면 `componentSpace_`다. `AnimationLocalPose(out)`은 그 값의 부모 상대 local을 out(뼈 수 길이)에 쓴다. 오류: 길이 다름(InvalidArgument).
 - 순간이동 통지(10): 이벤트 `physicsTeleported(mesh)`(UE `OnSkelMeshPhysicsTeleported`, Physics 범주). `OnMoveCompleted` 재정의가 teleport ≠ None이면 낸다.
 - 새 속성 ID: `physicsTeleported`.
