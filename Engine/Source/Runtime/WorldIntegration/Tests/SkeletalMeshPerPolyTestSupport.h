@@ -45,6 +45,10 @@ inline constexpr double PerPolyRayEnd = 100.0;
 inline constexpr double PerPolyMoveZ = 300.0;
 inline constexpr double PerPolySphere = 5.0;
 inline constexpr int PerPolyFrames = 10;
+// Dynamic per-poly가 pose Tick마다 되돌아올 때 한 step에 내려갈 수 있는 거리 상한과, PerPolyFrames
+// 동안 쌓인 낙하 속도의 하한(cm, cm/s — 중력 980 cm/s²이면 약 163 cm/s)이다.
+inline constexpr double PerPolySingleStepFallBound = 5.0;
+inline constexpr double PerPolyAccumulatedFallSpeed = 100.0;
 inline constexpr double PerPolyImpulse = 1000.0;
 // weld 시험 상자 반폭이다.
 inline constexpr double PerPolyBoxHalf = 5.0;
@@ -93,9 +97,17 @@ struct PerPolyLogs {
     bool started = false;
 };
 
-// 사각형 원천이다. 모든 정점이 메시 뼈 bone 하나에 가중치 1로 묶인다.
-inline SharedPtr<const SkeletalMeshPerPolySource> MakeQuadSource(Allocator& allocator,
-                                                                 uint16 bone = 0) noexcept {
+// 원천 정점의 뼈 묶기와 사본 렌더 몫 선택이다. 정점마다 칸 0은 bone에 weight, 칸 1은 뼈 0에
+// 1 − weight다. inverseBinds가 거짓이면 사본에 inverse bind가 없다(skinning NotReady).
+struct PerPolyBinding {
+    uint16 bone = 0;
+    float weight = 1.0f;
+    bool inverseBinds = true;
+};
+
+// 사각형 원천이다(정점 묶기는 binding).
+inline SharedPtr<const SkeletalMeshPerPolySource>
+MakeQuadSource(Allocator& allocator, const PerPolyBinding& binding = {}) noexcept {
     auto made = SharedPtr<SkeletalMeshPerPolySource>::TryMake(allocator, allocator);
     if (!made) {
         return {};
@@ -109,9 +121,12 @@ inline SharedPtr<const SkeletalMeshPerPolySource> MakeQuadSource(Allocator& allo
         const double z = corner >= 2 ? PerPolyHalf : -PerPolyHalf;
         filled = filled && source.vertices.TryPushBack(Vec3d(PerPolyX, y, z)).IsOk();
         for (uint32 slot = 0; slot < PerPolyInfluences; ++slot) {
-            filled = filled &&
-                     source.influenceBones.TryPushBack(slot == 0 ? bone : uint16{0}).IsOk() &&
-                     source.influenceWeights.TryPushBack(slot == 0 ? 1.0f : 0.0f).IsOk();
+            const uint16 bone = slot == 0 ? binding.bone : uint16{0};
+            const float weight = slot == 0   ? binding.weight
+                                 : slot == 1 ? 1.0f - binding.weight
+                                             : 0.0f;
+            filled = filled && source.influenceBones.TryPushBack(bone).IsOk() &&
+                     source.influenceWeights.TryPushBack(weight).IsOk();
         }
     }
 
@@ -148,12 +163,12 @@ inline bool FillPerPolyInverseBinds(SkinnedMeshShared& shared) noexcept {
 }
 
 // 메시 사본에 per-poly 원천(withSource면 사각형, 아니면 메시 칸 끔)과 physics asset을 붙여 넣는다.
-// slotMaterials가 있으면 슬롯 수와 슬롯 물리 재질 값으로 쓴다. 원천 정점은 sourceBone에 묶이고,
-// 사본은 inverse bind와 스켈레톤 id(단일 클립 대조)를 가진다.
+// slotMaterials가 있으면 슬롯 수와 슬롯 물리 재질 값으로 쓴다. 원천 정점 묶기는 binding이고,
+// 사본은 스켈레톤 id(단일 클립 대조)와 (binding이 원하면) inverse bind를 가진다.
 inline bool ApplyPerPolyMesh(Ragdoll& rig, ObjectHandle mesh, bool withSource,
                              SharedPtr<const PhysicsAssetShared> physics,
                              Span<const BodyMaterial> slotMaterials = {},
-                             uint16 sourceBone = 0) noexcept {
+                             const PerPolyBinding& binding = {}) noexcept {
     Allocator& allocator = rig.fixture.allocator;
     auto made = SharedPtr<SkinnedMeshShared>::TryMake(allocator, allocator);
     auto borrowed = rig.assets.Write();
@@ -168,13 +183,13 @@ inline bool ApplyPerPolyMesh(Ragdoll& rig, ObjectHandle mesh, bool withSource,
     SkinnedMeshShared& shared = *made.Value();
     shared.physicsAsset = Move(physics);
     shared.skeleton = skinned_mesh_component_tests_file::SkeletonAsset;
-    if (!FillPerPolyInverseBinds(shared)) {
+    if (binding.inverseBinds && !FillPerPolyInverseBinds(shared)) {
         return false;
     }
 
     if (withSource) {
         shared.perPolyCollisionEnabled = true;
-        shared.perPolyCollision = MakeQuadSource(allocator, sourceBone);
+        shared.perPolyCollision = MakeQuadSource(allocator, binding);
         if (!shared.perPolyCollision) {
             return false;
         }
@@ -199,7 +214,7 @@ template <class Setup>
 ObjectHandle SpawnPerPoly(Ragdoll& rig, bool perPoly, bool withSource,
                           SharedPtr<const PhysicsAssetShared> physics, Setup&& setup,
                           Span<const BodyMaterial> slotMaterials = {},
-                          uint16 sourceBone = 0) noexcept {
+                          const PerPolyBinding& binding = {}) noexcept {
     auto spawned = rig.fixture.world->SpawnActor<EmptyActor>(SpawnParams{});
     if (!spawned) {
         return {};
@@ -217,7 +232,7 @@ ObjectHandle SpawnPerPoly(Ragdoll& rig, bool perPoly, bool withSource,
         return true;
     });
     return configured &&
-                   ApplyPerPolyMesh(rig, mesh, withSource, Move(physics), slotMaterials, sourceBone)
+                   ApplyPerPolyMesh(rig, mesh, withSource, Move(physics), slotMaterials, binding)
                ? mesh
                : ObjectHandle{};
 }

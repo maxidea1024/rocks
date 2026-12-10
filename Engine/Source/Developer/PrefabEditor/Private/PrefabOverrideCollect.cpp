@@ -241,9 +241,9 @@ private:
     // 지금 노드가 기록을 시작한 값·key 항목 위치다.
     usize valuesStart_ = 0;
     usize keysStart_ = 0;
-    // 주소 표의 NodeGuid다(겹침 검사).
+    // 추가 노드와 겹치면 안 되는 NodeGuid다(빈 경로 원형 노드·경로 머리·추가 노드 — 15.17절).
     HashSet<Guid> nodeGuids_;
-    // 지운 원형 Actor 노드의 NodeGuid다(CheckNodes 뒤 — RemovedTargetCleared가 찾는다).
+    // 지운 원형 Actor 노드의 주소 Entity다(CheckNodes 뒤 — RemovedTargetCleared가 찾는다).
     HashSet<Guid> removedActors_;
     // 모으지 않는 객체(지운 원형 노드·저장 불가·파괴 요청·원형 노드 아래 선언 subobject — 자손도
     // 뺀다)다.
@@ -274,8 +274,9 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
     }
 
     for (usize node = 0; node < table_.Size(); ++node) {
+        // 원형 값의 SoftEntityId는 펼친 본문 frame(주소 Entity)이다(15.27절).
         if (alive_[node] == 0 && expected_[node].IsNativeA(NativeTypeKey<Actor>()) &&
-            !removedActors_.Add(archetype_.NodeInfo()[node].node)) {
+            !removedActors_.Add(archetype_.NodeEntity(static_cast<uint32>(node)))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -288,11 +289,16 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
         return built;
     }
 
-    // 주소 표: 원형 NodeGuid 전부(원형 순서 — 본문 참조 번호 = 주소 번호).
-    for (const PrefabNodeInfo& info : archetype_.NodeInfo()) {
+    // 주소 표: 원형 노드 전부(원형 순서 — 본문 참조 번호 = 주소 번호). 중첩 층 노드는 경로를
+    // 지닌다(같은 prefab을 두 번 중첩해도 주소가 갈린다 — 15.27절).
+    const Span<const PrefabNodeInfo> infos = archetype_.NodeInfo();
+    const Span<const uint32> nodePaths = archetype_.NodePaths();
+    const Span<const PrefabArchetypePath> paths = archetype_.Paths();
+    for (usize node = 0; node < infos.Size(); ++node) {
         PrefabNodeAddress address(allocator_);
-        address.node = info.node;
-        if (!out_.addresses.TryPushBack(Move(address))) {
+        address.node = infos[node].node;
+        if (!address.instancePath.TryAppend(paths[nodePaths[node]].path.View()) ||
+            !out_.addresses.TryPushBack(Move(address))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -385,19 +391,34 @@ Result<void> Collector::CheckRooted(AssetDiagnosticCode& code) noexcept {
 
 Result<void> Collector::BuildTables() noexcept {
     const Span<const PrefabNodeInfo> info = archetype_.NodeInfo();
+    // 경로 머리(가장 바깥 중첩 인스턴스 Guid)도 추가 노드 NodeGuid와 겹치면 주소가 모호하다
+    // (적용의 15.17절 판정과 같다).
+    const Span<const PrefabArchetypePath> paths = archetype_.Paths();
+    for (usize row = 1; row < paths.Size(); ++row) {
+        if (auto kept = nodeGuids_.Add(paths[row].path[0]); !kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+    }
+
     for (usize node = 0; node < table_.Size(); ++node) {
         const bool actor = expected_[node].IsNativeA(NativeTypeKey<Actor>());
-        // 지운 Actor 노드도 넣는다(파생 ID가 남은 값은 없지만 표는 원형 전체다).
+        // 지운 Actor 노드도 넣는다(파생 ID가 남은 값은 없지만 표는 원형 전체다). 파생 ID는
+        // 인스턴스와 주소 Entity로 만들고 원형 frame 값(주소 Entity)으로 되돌린다(15.27절 — 빈
+        // 경로면 NodeGuid).
         if (actor) {
-            auto added = entities_.InsertOrAssign(
-                DerivePrefabEntityId(input_.instanceGuid, info[node].node), info[node].node);
+            const Guid entity = archetype_.NodeEntity(static_cast<uint32>(node));
+            auto added =
+                entities_.InsertOrAssign(DerivePrefabEntityId(input_.instanceGuid, entity), entity);
             if (!added) {
                 return Result<void>::Failure(added.Error());
             }
         }
 
-        if (auto kept = nodeGuids_.Add(info[node].node); !kept) {
-            return Result<void>::Failure(kept.Error());
+        // 겹침 검사는 빈 경로 노드만 본다(중첩 층 NodeGuid와 같아도 주소가 갈린다 — 15.17절).
+        if (archetype_.NodePaths()[node] == 0) {
+            if (auto kept = nodeGuids_.Add(info[node].node); !kept) {
+                return Result<void>::Failure(kept.Error());
+            }
         }
 
         if (alive_[node] == 0) {
