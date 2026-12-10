@@ -51,8 +51,10 @@
 | `FPathFindingQuery`·`FPathFindingResult` | `NavPathQuery`·`NavPathResult` |
 | `FNavMeshPath`·`FNavPathPoint` | `NavPath`·`NavPathPoint` |
 | `ENavigationQueryResult` | `NavQueryResult` |
-| `UNavArea` | `NavArea`(NV3) |
-| `UNavigationQueryFilter`·`FRecastQueryFilter` | `NavQueryFilter`(NV3) |
+| `UNavArea`(하위 클래스 기본값) | `NavAreaDefinition`(설정 표 한 칸 — ND9), 번호 표 `NavAreaTable`(NV3) |
+| `FAreaNavModifier` | `NavAreaModifier`(NV3) |
+| `UNavigationQueryFilter`·`FNavigationFilterArea`·`FRecastQueryFilter` | `NavQueryFilter`·`NavFilterArea`(World 값 형식)·Rocks Detour filter(비공개, NV3) |
+| `ANavModifierVolume` | `NavModifierVolume`(NV3) |
 | `ANavMeshBoundsVolume` | `NavMeshBoundsVolume`(NV2) |
 | `ERuntimeGenerationType` | `NavRuntimeGeneration`(NV4) |
 | `UCrowdManager` | `CrowdManager`(NV7) |
