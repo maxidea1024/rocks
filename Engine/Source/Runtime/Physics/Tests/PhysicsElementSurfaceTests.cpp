@@ -226,6 +226,81 @@ TEST(PhysicsElementSurface_RejectsOtherKinds) {
         ExtractBodyElementSurface(convex, settings, surface.vertices, surface.indices);
     CHECK(!tooFew && tooFew.Error() == ErrorCode::InvalidArgument);
     CHECK(surface.vertices.Size() == 1u && surface.indices.IsEmpty());
+
+    // 정점을 다 더한 뒤 범위 밖 index에서 실패해도 배열은 부르기 전 크기로 돌아간다.
+    SharedPtr<TriangleMeshData> broken = QuadMesh();
+    REQUIRE(broken);
+    broken->indices[broken->indices.Size() - 1] = static_cast<uint32>(broken->vertices.Size());
+    BodyShapeElement mesh;
+    mesh.kind = BodyGeometryKind::TriangleMesh;
+    mesh.triangles = broken;
+    Result<void> outOfRange =
+        ExtractBodyElementSurface(mesh, settings, surface.vertices, surface.indices);
+    CHECK(!outOfRange && outOfRange.Error() == ErrorCode::InvalidArgument);
+    CHECK(surface.vertices.Size() == 1u && surface.indices.IsEmpty());
+}
+
+TEST(PhysicsElementSurface_MeshPlacement) {
+    const PhysicsSettings settings;
+    SharedPtr<TriangleMeshData> quad = QuadMesh();
+    REQUIRE(quad);
+    BodyShapeElement mesh;
+    mesh.kind = BodyGeometryKind::TriangleMesh;
+    mesh.triangles = quad;
+    mesh.center = Vec3d(5.0, -7.0, 11.0);
+    auto turn = Quatd::TryFromAxisAngle(Vec3d(0.0, 0.0, 1.0), QuarterTurn);
+    REQUIRE(turn);
+    mesh.rotation = turn.Value();
+
+    // 앞에 있던 배열 뒤에 center·rotation을 적용한 정점과 base를 더한 index가 붙는다.
+    Surface surface;
+    REQUIRE(surface.vertices.TryPushBack(Vec3d(1.0, 2.0, 3.0)));
+    REQUIRE(surface.indices.TryPushBack(0u));
+    const usize base = surface.vertices.Size();
+    REQUIRE(ExtractBodyElementSurface(mesh, settings, surface.vertices, surface.indices));
+    REQUIRE(surface.vertices.Size() == base + quad->vertices.Size());
+    REQUIRE(surface.indices.Size() == 1u + quad->indices.Size());
+    for (usize i = 0; i < quad->vertices.Size(); ++i) {
+        const Vec3d expected = mesh.center + mesh.rotation.RotateVector(quad->vertices[i]);
+        CHECK((surface.vertices[base + i] - expected).Length() <= PointTolerance);
+    }
+
+    for (usize i = 0; i < quad->indices.Size(); ++i) {
+        CHECK(surface.indices[1 + i] == base + quad->indices[i]);
+    }
+}
+
+TEST(PhysicsElementSurface_CookedRules) {
+    const PhysicsSettings settings;
+    SharedPtr<ConvexHullPoints> cube = OffsetCube();
+    REQUIRE(cube);
+    auto cooked = SharedPtr<CookedShape>::TryMake(DataAllocator(), DataAllocator());
+    REQUIRE(cooked);
+    REQUIRE(CookConvexShape(cube->points.View(), settings, *cooked.Value()));
+
+    // 쿠킹 원소는 메시 공간이라 center가 있으면 거부한다.
+    BodyShapeElement placed;
+    placed.kind = BodyGeometryKind::Convex;
+    placed.cooked = cooked.Value();
+    placed.center = Vec3d(0.0, 0.0, 1.0);
+    Surface surface;
+    Result<void> rejected =
+        ExtractBodyElementSurface(placed, settings, surface.vertices, surface.indices);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+
+    // 잘린 쿠킹 byte는 CorruptData다.
+    auto truncated = SharedPtr<CookedShape>::TryMake(DataAllocator(), DataAllocator());
+    REQUIRE(truncated);
+    truncated.Value()->format = cooked.Value()->format;
+    REQUIRE(truncated.Value()->bytes.TryAppend(
+        cooked.Value()->bytes.View().Left(cooked.Value()->bytes.Size() / 2)));
+    BodyShapeElement corrupt;
+    corrupt.kind = BodyGeometryKind::Convex;
+    corrupt.cooked = Move(truncated.Value());
+    Result<void> damaged =
+        ExtractBodyElementSurface(corrupt, settings, surface.vertices, surface.indices);
+    CHECK(!damaged && damaged.Error() == ErrorCode::CorruptData);
+    CHECK(surface.vertices.IsEmpty() && surface.indices.IsEmpty());
 }
 
 } // namespace rocks::test::physics_element_surface_tests_file
