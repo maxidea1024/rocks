@@ -516,7 +516,8 @@ TEST(PhysicsAssetCook_SettingsKeyIsCookedFormat) {
 }
 
 // 9.9.3절 PH9e4: 뒤 body의 점 bulk를 못 읽으면 쿠킹 실패(InvalidSource, detail = 그 body 위치)이고
-// 에디터 객체는 되돌려진다. physics asset이 아닌 대상은 TypeMismatch다.
+// 에디터 객체는 되돌려진다. physics asset이 아닌 대상은 TypeMismatch, body 수 상한 초과는
+// InvalidSource다.
 TEST(PhysicsAssetCook_Failures) {
     Vec3d cube[8];
     Corners(CubeHalf, cube);
@@ -540,6 +541,19 @@ TEST(PhysicsAssetCook_Failures) {
     const auto mismatched = scene.Cook(processor, other);
     CHECK(!mismatched && mismatched.Error() == ErrorCode::TypeMismatch);
     CHECK(other.failure.code == AssetDiagnosticCode::TypeMismatch);
+
+    // body 수 상한을 넘으면 점을 읽기 전에 실패한다(InvalidSource, detail = body 수).
+    REQUIRE(scene.Make(5));
+    for (uint32 body = 0; body <= PhysicsAssetMaxBodies; ++body) {
+        REQUIRE(scene.AddBody("bone"));
+    }
+
+    CookOut many(scene.allocator);
+    const auto tooMany = scene.Cook(processor, many);
+    CHECK(!tooMany && tooMany.Error() == ErrorCode::InvalidArgument);
+    CHECK(many.failure.code == AssetDiagnosticCode::InvalidSource);
+    CHECK(many.failure.detail == PhysicsAssetMaxBodies + 1u);
+    CHECK(many.sink.Bytes().IsEmpty());
 }
 
 // 9.9.3절 PH9e4 제품 등록: 설정 문맥이 null이면 InvalidArgument, PhysicsSettings가 없는 문맥이면

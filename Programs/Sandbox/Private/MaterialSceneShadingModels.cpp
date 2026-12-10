@@ -209,6 +209,15 @@ constexpr uint32 PrintedMismatches = 3;
 constexpr uint8 ClearCoatBottomNormalCenterByte = 128;
 constexpr int32 ShiftedCodeBytes = 4;
 constexpr uint32 MinimumBottomShiftedPixels = 50;
+// 장면 I profile 반사(32.6.13절 RS9b2a)다: atlas 이중 반사 열(Shared/SubsurfaceProfileLayout.h
+// SubsurfaceDualSpecularColumn)과 Unorm16 해독 분모다. profile B 큐브는 CPU 이중 lobe와 단일 lobe의
+// 차가 참조 허용보다 큰 안쪽 픽셀이 MinimumDualLobePixels 이상이어야 한다(공허한 통과 방지 —
+// Deferred 대조가 단일 lobe로도 통과하지 않게).
+constexpr usize SubsurfaceAtlasDualSpecularColumn = 5;
+constexpr double ProfileAtlasUnormScale = 65535.0;
+constexpr uint32 MinimumDualLobePixels = 50;
+// 열 5 값이 이 값이면 lobe 배율이 1이다(값 × 최대 거칠기 2).
+constexpr double UnitDualSpecularScale = 0.5;
 
 // 세 값(x, y, z)의 단위 벡터다.
 Vec3d Normalized(const double* value) noexcept {
@@ -326,6 +335,9 @@ Vec3d ExpectedDirectOf(const ShadingModelSceneReadback& run, const ShadingModelP
     if (path == 1) {
         shaded = QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
     }
+
+    // profile 반사는 Deferred view만 이중 lobe다(32.6.13절 RS9b2a — UE FORWARD_SHADING).
+    shaded.subsurfaceProfileDualLobe = path == 1;
 
     Vec3d total;
     for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
@@ -760,6 +772,50 @@ material::SubsurfaceProfileSettings SubsurfaceProfileSceneSettings(uint32 profil
     return settings;
 }
 
+// 장면 I 큐브의 profile 행이다(A·문턱 큐브는 profile A 행, B는 B 행 — 렌더러 표 상태, 없음은 행 0).
+uint32 SubsurfaceProfileCubeRow(const ShadingModelSceneReadback& run, uint32 cube) noexcept {
+    switch (cube) {
+    case SubsurfaceProfileCubeSkinDefault:
+    case SubsurfaceProfileCubeBelowThreshold:
+        return run.subsurfaceProfileRows[0];
+    case SubsurfaceProfileCubeSkinCustom:
+        return run.subsurfaceProfileRows[1];
+    default:
+        return 0;
+    }
+}
+
+// atlas readback 행 row의 열 5(이중 반사 — Shared/SubsurfaceProfileLayout.h
+// SubsurfaceDualSpecularColumn) xyz를 셰이더처럼 해독한 값이다(Unorm16은 값 / 65535, Float16은
+// half). 행이 atlas 높이 밖이면 행 0이다(셰이더 SubsurfaceProfileRow).
+Vec3d SubsurfaceProfileDualSpecularOf(const ShadingModelSceneReadback& run, uint32 row) noexcept {
+    const usize rowValues = render::SubsurfaceAtlasRowValues;
+    const uint32 clampedRow = row < run.subsurfaceAtlasHeight ? row : 0u;
+    const usize first = clampedRow * rowValues + SubsurfaceAtlasDualSpecularColumn * 4;
+    if (run.subsurfaceAtlas.Size() < (first + 3) * sizeof(uint16)) {
+        return Vec3d();
+    }
+
+    const bool unorm = run.subsurfaceAtlasFormat == graphics::PixelFormat::RGBA16Unorm;
+    double values[3] = {};
+    for (usize channel = 0; channel < 3; ++channel) {
+        uint16 value = 0;
+        platform::MemoryCopy(
+            &value, run.subsurfaceAtlas.Data() + (first + channel) * sizeof(uint16), sizeof(value));
+        values[channel] = unorm ? value / ProfileAtlasUnormScale : Float16{value}.ToFloat();
+    }
+
+    return Vec3d(values[0], values[1], values[2]);
+}
+
+// 이중 반사 값을 단일 lobe와 같게(두 lobe 배율 1 — 열 값 × 최대 거칠기 2, mix 0) 바꾼 표면이다
+// (공허한 통과 방지 대조).
+ReferenceSurface SingleLobeSurface(const ReferenceSurface& surface) noexcept {
+    ReferenceSurface out = surface;
+    out.subsurfaceProfileDualSpecular = Vec3d(UnitDualSpecularScale, UnitDualSpecularScale, 0.0);
+    return out;
+}
+
 } // namespace
 
 ReferenceSurface ShadingModelCubeSurface(uint32 cube) noexcept {
@@ -811,11 +867,20 @@ ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
                                           const ShadingModelPixel& pixel) noexcept {
     const uint32 cube = pixel.id / 8;
     if (run.kind == ShadingModelSceneKind::SubsurfaceProfile) {
+        // profile 큐브(32.6.13절 RS9b2a): 이중 반사 값은 그 행의 atlas readback 열 5다(atlas는
+        // CheckSubsurfaceProfileScene이 CPU 행과 bit로 대조한다). 문턱 큐브는 기준 규칙이
+        // DefaultLit로 바꾼다.
         ReferenceSurface surface;
         surface.baseColor =
             Vec3d(SubsurfaceProfileCubeBaseColor[0], SubsurfaceProfileCubeBaseColor[1],
                   SubsurfaceProfileCubeBaseColor[2]);
         surface.roughness = SubsurfaceProfileCubeRoughness;
+        surface.shadingModel = ShadingModel::SubsurfaceProfile;
+        surface.opacity = cube == SubsurfaceProfileCubeBelowThreshold
+                              ? SubsurfaceProfileCubeThresholdOpacity
+                              : SubsurfaceProfileCubeOpacity;
+        surface.subsurfaceProfileDualSpecular =
+            SubsurfaceProfileDualSpecularOf(run, SubsurfaceProfileCubeRow(run, cube));
         return surface;
     }
 
@@ -1078,6 +1143,7 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
     uint32 thresholdViolations = 0;
     uint32 mismatches[2] = {};
     uint32 pathMismatches = 0;
+    uint32 dualLobeDiffers = 0;
     const uint32 allLights = (1u << ShadingModelLightCount) - 1;
     for (int32 y = 0; y < run.size.y; ++y) {
         for (int32 x = 0; x < run.size.x; ++x) {
@@ -1137,13 +1203,24 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
                 }
             }
 
-            // 두 경로 직접광이 DefaultLit CPU 참조(Deferred는 GBuffer 양자화 표면)와 같다.
+            // 두 경로 직접광이 profile BxDF CPU 참조(Forward+ 단일 lobe, Deferred 이중 lobe —
+            // GBuffer 양자화 표면, 32.6.13절 RS9b2a)와 같다. 문턱 큐브는 DefaultLit이다.
             const Vec3d forward = ColorAt(run.directForward, index);
             const Vec3d deferred = ColorAt(run.directDeferred, index);
             const ReferenceLightShadow unshadowed;
             const Vec3d expected[2] = {
                 ExpectedDirectOf(run, pixel, surface, 0, allLights, unshadowed),
                 ExpectedDirectOf(run, pixel, surface, 1, allLights, unshadowed)};
+            if (cube == SubsurfaceProfileCubeSkinCustom) {
+                // 같은 양자화 표면의 단일 lobe 값(Deferred 경로 표면에 이중 lobe만 끈다)이다.
+                const Vec3d singleLobe = ExpectedDirectOf(run, pixel, SingleLobeSurface(surface), 1,
+                                                          allLights, unshadowed);
+                dualLobeDiffers += Within(expected[1], singleLobe, ReferenceAbsoluteTolerance,
+                                          ReferenceRelativeTolerance)
+                                       ? 0u
+                                       : 1u;
+            }
+
             const Vec3d actual[2] = {forward, deferred};
             for (uint32 path = 0; path < 2; ++path) {
                 if (path == 1 && !run.deferredCustomData) {
@@ -1161,7 +1238,9 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
                 }
             }
 
-            if (run.deferredCustomData) {
+            // 두 경로가 같은 식인 문턱 큐브(DefaultLit)만 서로 대조한다(profile 큐브는 lobe 수가
+            // 다르다).
+            if (run.deferredCustomData && cube == SubsurfaceProfileCubeBelowThreshold) {
                 pathMismatches +=
                     Within(deferred, forward, PathAbsoluteTolerance, PathRelativeTolerance) ? 0u
                                                                                             : 1u;
@@ -1218,12 +1297,13 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
     }
 
     printf("    %s scene I: rows %u %u of %u (atlas %u, %s), compared %u %u %u %u, front %u %u %u "
-           "%u, D %u, model %u, threshold %u, mismatches %u/%u, path %u, atlas rows %u\n",
+           "%u, D %u, model %u, threshold %u, mismatches %u/%u, path %u, dual lobe %u, atlas rows "
+           "%u\n",
            label, rowA, rowB, run.subsurfaceTableRows, run.subsurfaceAtlasHeight,
            encoding == render::SubsurfaceAtlasEncoding::Unorm16 ? "Unorm16" : "Float16",
            compared[0], compared[1], compared[2], compared[3], front[0], front[1], front[2],
            front[3], codeMismatches, modelMismatches, thresholdViolations, mismatches[0],
-           mismatches[1], pathMismatches, rowMismatches);
+           mismatches[1], pathMismatches, dualLobeDiffers, rowMismatches);
     bool covered = true;
     for (uint32 cube = 0; cube < SubsurfaceProfileCubeCount; ++cube) {
         covered =
@@ -1237,13 +1317,16 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
         check(modelMismatches == 0, "scene I GBuffer B shading model matches the CPU rules");
         check(thresholdViolations == 0,
               "scene I cube at the opacity threshold shades as DefaultLit with GBuffer D 0");
-        check(mismatches[1] == 0,
-              "scene I Deferred direct lighting matches the DefaultLit CPU reference");
-        check(pathMismatches == 0, "scene I Forward+ and Deferred direct lighting match");
+        check(mismatches[1] == 0, "scene I Deferred direct lighting matches the dual lobe "
+                                  "subsurface profile CPU reference");
+        check(pathMismatches == 0,
+              "scene I Forward+ and Deferred direct lighting match on the DefaultLit cube");
     }
 
-    check(mismatches[0] == 0,
-          "scene I Forward+ direct lighting matches the DefaultLit CPU reference");
+    check(dualLobeDiffers >= MinimumDualLobePixels,
+          "scene I custom profile dual lobe differs visibly from a single lobe");
+    check(mismatches[0] == 0, "scene I Forward+ direct lighting matches the single lobe "
+                              "subsurface profile CPU reference");
     check(atlasFormat, "scene I atlas uses RGBA16Unorm or RGBA16Float");
     check(built, "scene I CPU atlas rows build");
     check(rowMismatches == 0, "scene I atlas matches the CPU rows of the profile table");
