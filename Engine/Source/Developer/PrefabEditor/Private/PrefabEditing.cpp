@@ -290,6 +290,10 @@ Result<void> CheckNestedInput(EditorPackageSet& set, World& world, const PrefabS
 
         const PrefabInstanceRecord* record = input.prefabs->FindInstance(id);
         if (record == nullptr) {
+            Log::Error(LogPrefabEditing,
+                       "Prefab {Prefab} save got a stale nested instance id; the instance was "
+                       "removed",
+                       asset.value);
             return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::StaleHandle,
                                         asset);
         }
@@ -328,24 +332,31 @@ Result<void> CheckNestedInput(EditorPackageSet& set, World& world, const PrefabS
     return Result<void>::Success();
 }
 
-// 중첩 인스턴스를 instanceGuid 순으로 수집한다(15.29.3절 2). 진단은 issues에 모은다.
+// 중첩 인스턴스를 instanceGuid 순으로 수집한다(15.29.3절 2). 진단은 인스턴스마다 그 중첩 prefab
+// 이름으로 Warning 로그를 남기고 issueCount에 수를 더한다.
 Result<void> CaptureNested(const PrefabSaveInput& input, Span<const NestedEntry> entries,
-                           AssetId asset, Array<PrefabPlacement>& out,
-                           Array<PrefabOverrideIssue>& issues, AssetDiagnostic* failure) noexcept {
+                           AssetId asset, Array<PrefabPlacement>& out, uint32& issueCount,
+                           AssetDiagnostic* failure) noexcept {
     if (!out.TryReserve(entries.Size())) {
         return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
                                     asset);
     }
 
+    Array<PrefabOverrideIssue> issues(out.GetAllocator());
     for (const NestedEntry& entry : entries) {
+        // 입력 검사 뒤라 항목이 있다(fill이 World를 바꾸지 않는 계약 — 없어지면 낡은 id).
+        const PrefabInstanceRecord* record = input.prefabs->FindInstance(entry.id);
+        if (record == nullptr) {
+            Log::Error(LogPrefabEditing,
+                       "Prefab {Prefab} nested instance {Instance} went away during the save",
+                       asset.value, entry.instanceGuid);
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::StaleHandle,
+                                        asset);
+        }
+
+        const AssetId nested = record->asset;
         PrefabPlacementCaptureInput capture;
         if (input.inputs.fill != nullptr) {
-            const PrefabInstanceRecord* record = input.prefabs->FindInstance(entry.id);
-            if (record == nullptr) {
-                return PrefabEditFail<void>(failure, AssetDiagnosticCode::None,
-                                            ErrorCode::StaleHandle, asset);
-            }
-
             if (auto filled = input.inputs.fill(entry.id, *record, capture, input.inputs.user);
                 !filled) {
                 return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, filled.Error(),
@@ -353,13 +364,21 @@ Result<void> CaptureNested(const PrefabSaveInput& input, Span<const NestedEntry>
             }
         }
 
+        issues.Clear();
         PrefabPlacement placement(out.GetAllocator());
-        if (auto captured = CapturePrefabPlacement(*input.prefabs, entry.id, capture, placement,
-                                                   &issues, failure);
-            !captured) {
+        auto captured =
+            CapturePrefabPlacement(*input.prefabs, entry.id, capture, placement, &issues, failure);
+        if (!issues.IsEmpty()) {
+            LogPrefabOverrideIssues(nested, issues.View());
+            issueCount += static_cast<uint32>(issues.Size());
+        }
+
+        if (!captured) {
             Log::Error(LogPrefabEditing,
-                       "Prefab {Prefab} nested instance {Instance} could not be recorded: {Error}",
-                       asset.value, entry.instanceGuid, ErrorCodeName(captured.Error()));
+                       "Prefab {Prefab} nested instance {Instance} of {Nested} could not be "
+                       "recorded: {Error}",
+                       asset.value, entry.instanceGuid, nested.value,
+                       ErrorCodeName(captured.Error()));
             return PrefabEditForward<void>(failure, captured.Error(), asset);
         }
 
@@ -513,6 +532,9 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     }
 
     if (input.roots.IsEmpty() && input.nested.IsEmpty()) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} save got neither root actors nor nested instances",
+                   asset.value);
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
                                    asset);
     }
@@ -544,14 +566,11 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
 
     // 중첩 수집(15.29.3절 2 — 진단은 Warning 로그와 결과 수).
     Array<PrefabPlacement> placements(allocator);
-    Array<PrefabOverrideIssue> issues(allocator);
-    if (auto captured = CaptureNested(input, entries.View(), asset, placements, issues, failure);
+    uint32 issueCount = 0;
+    if (auto captured =
+            CaptureNested(input, entries.View(), asset, placements, issueCount, failure);
         !captured) {
         return Result<Out>::Failure(captured.Error());
-    }
-
-    if (!issues.IsEmpty()) {
-        LogPrefabOverrideIssues(asset, issues.View());
     }
 
     TypeRegistry& types = world.Objects().Types();
@@ -596,6 +615,8 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     const PrefabCompositionView composition{AssetId{}, nullptr, placements.View(),
                                             Span<const PrefabCrossReference>()};
     if (!placements.IsEmpty()) {
+        // 편집기 공급 묶음이 캐시 칸을 요구해 두는 빈 캐시다(머리 걷기는 with만 부르고 자기 지역
+        // 캐시를 쓴다 — 여기 남는 메모는 없다).
         PrefabArchetypeCache scratch(allocator);
         PrefabEditorArchetypes source{&set, &scratch, &types, &allocator};
         PrefabChainRoot root;
@@ -608,9 +629,10 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
                 CheckPrefabResolveChain(MakeEditorPrefabResolveSources(source), allocator, types,
                                         ClassDefaultsConfiguration::Editor, root, failure);
             !walked) {
-            // 저장할 칸의 순환은 호출자 입력 오류다(패키지 손상이 아니다).
+            // 뿌리를 지나는 순환(다시 만난 prefab = 저장할 prefab)은 저장할 칸이 만든 호출자 입력
+            // 오류다. 뿌리와 무관한 순환(디스크의 B ⊃ C ⊃ B)은 패키지 손상 그대로 CorruptData다.
             if (walked.Error() == ErrorCode::CorruptData && failure != nullptr &&
-                failure->code == AssetDiagnosticCode::PrefabCycle) {
+                failure->code == AssetDiagnosticCode::PrefabCycle && failure->related == asset) {
                 failure->error = ErrorCode::InvalidArgument;
                 return Result<Out>::Failure(ErrorCode::InvalidArgument);
             }
@@ -636,7 +658,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     result.objects = encoded.description.objectCount;
     result.roots = static_cast<uint32>(input.roots.Size());
     result.nested = static_cast<uint32>(placements.Size());
-    result.issues = static_cast<uint32>(issues.Size());
+    result.issues = issueCount;
     result.missingReferences = dependencies.missing;
     for (const WorldBodySoftUse& use : encoded.softUses) {
         result.selfReference = result.selfReference || use.value.asset == asset;
@@ -687,6 +709,11 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     fields.contentRevision = revision;
     fields.nested = placements.View();
     if (auto written = set.WriteSaveFields(asset, &WritePrefabSaveFields, &fields); !written) {
+        // 칸을 바꾸지 못했으면 둔 본문 bulk도 뗀다(패키지 그대로).
+        if (hasBody) {
+            (void)set.UnstageBulk(asset, body);
+        }
+
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, written.Error(), asset);
     }
 
