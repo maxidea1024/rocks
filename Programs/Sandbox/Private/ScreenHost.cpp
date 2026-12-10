@@ -773,6 +773,9 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     // Subsurface 투과 기준 거리는 설정
     // render.subsurface.transmittance_distance다(Docs/Design/Renderer 32.3절 RS9a1).
     out.subsurfaceTransmittanceDistance = render::SubsurfaceTransmittanceDistanceSetting();
+    // SubsurfaceProfile 산란은 설정 render.subsurface.enable·scale이다(32.6.13절 RS9b2b).
+    out.subsurfaceEnable = render::SubsurfaceEnableSetting();
+    out.subsurfaceScale = render::SubsurfaceScaleSetting();
     return true;
 }
 

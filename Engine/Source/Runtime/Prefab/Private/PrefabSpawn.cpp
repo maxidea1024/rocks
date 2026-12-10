@@ -260,13 +260,14 @@ struct PrefabSpawnAccess {
         }
 
         // 중첩 transform은 root마다 앵커 frame(추적)·구움(추적 않음)으로 적용한다(15.27절 PF6d2).
-        // 편집 열기는 Transform을 쓰지 않으므로 중첩 Actor를 원점에 조용히 두지 않고 거부한다
-        // (편집기 중첩 열기는 PF6e).
+        // 편집 놓기는 펼친(경로 행이 둘 이상인) 원형을 받지 않는다 — 항등 중첩이어도 본문처럼
+        // 놓으면 저장이 중첩을 본문으로 굳힌다(편집 열기는 중첩을 추적 인스턴스로 연다
+        // — 15.29.3절).
         const bool pathTransforms = PrefabPathsHoldTransforms(archetype);
-        if (placed && pathTransforms) {
+        if (placed && archetype.Paths().Size() > 1) {
             Log::Error(LogPrefabSpawn,
-                       "Prefab {Prefab} places nested prefabs with transforms; opening such a "
-                       "prefab for editing arrives with nested prefab editing (PF6e)",
+                       "Prefab {Prefab} expands nested prefabs; open composed prefabs with "
+                       "OpenPrefabAssetForEditing",
                        asset.value);
             return SpawnFail<void>(failure, ErrorCode::Unsupported, asset);
         }

@@ -13,8 +13,10 @@
 //   PrefabEditSession session(allocator);
 //   if (auto opened = OpenPrefabForEditing(prefabs, archetype, level, session); !opened) { ... }
 //   ... 편집(AddComponent 등) ...
-//   auto saved = SavePrefab(allocator, set, lock, world, session.Actors(), session.Guids(),
-//                           session.Asset());
+//   PrefabSaveInput input;
+//   input.roots = session.Actors();
+//   input.guids = session.Guids();
+//   auto saved = SavePrefab(allocator, set, lock, world, input, session.Asset());
 //
 // 스레드: 편집기 게임 스레드(World 소유 스레드) 전용이다.
 namespace rocks {

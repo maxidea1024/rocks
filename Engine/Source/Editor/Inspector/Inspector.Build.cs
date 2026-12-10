@@ -4,7 +4,7 @@ using Rocks.Build.Rules;
 
 // Rocks Strata Inspector (Docs/Design/RocksStrata section 29, UE PropertyEditor): turns the reflected fields of the selected objects into property grid
 // rows (InspectorSource) and sends every edit through the editor commands (Docs/Design/RocksStrata section 18.6). Other editor modules register value
-// editor and class layout customizations through its public headers. Loaded at run time by the RocksStrata host (DynamicModules).
+// editor and class layout customizations through its public headers. Loaded at run time by the RocksStrata host (StrataFeatureModules, DynamicModules).
 public sealed class Inspector : EngineModuleRules
 {
     protected override string Group => "Editor";
@@ -15,9 +15,11 @@ public sealed class Inspector : EngineModuleRules
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
     // Public: the targets name a document and the field handle carries reflection values and paths; the source implements the property grid source;
-    // the value editor registry hands factories the UI context (UiCore styles, UiFramework platform).
-    protected override string[] PublicDependencies => ["Core", "EditorBackend", "ObjectRuntime", "MetaSchema", "ToolElements", "UiFramework", "UiCore"];
+    // the value editor registry hands factories the UI context (UiCore styles, UiFramework platform); the view shows a message text (Localization).
+    protected override string[] PublicDependencies =>
+        ["Core", "EditorBackend", "ObjectRuntime", "MetaSchema", "ToolElements", "UiFramework", "UiCore", "Localization"];
 
-    // Localization: the value editor texts. ModuleLoader: the module entry.
-    protected override string[] PrivateDependencies => ["Localization", "ModuleLoader"];
+    // ModuleLoader: the module entry. EditorFramework and EditorShellApi: the shell panel extension and its context. PlatformWindow: the value editor
+    // clipboard. World: the panel self-test spawns an actor in its level.
+    protected override string[] PrivateDependencies => ["ModuleLoader", "EditorFramework", "EditorShellApi", "PlatformWindow", "World"];
 }

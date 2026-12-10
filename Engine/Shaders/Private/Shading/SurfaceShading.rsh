@@ -18,6 +18,25 @@ static const float DielectricSpecularScale = 0.08;
 // ShadingModelsMaterial.ush ClearCoat 갈래)이다.
 static const float ClearCoatMaxBottomRoughness = 254.0 / 255.0;
 
+// 조명 결과의 확산·반사 몫이다(Docs/Design/Renderer 32.6.13절 RS9b2b — UE FLightAccumulator의 산란 휘도는 확산
+// 몫에서 만든다). 직접광(EvaluateDirectLighting)과 sky(ForwardSkyLighting·DeferredSkyLighting)가 돌려주고, 산란이
+// 없는 호출자는 LightingSplitSum으로 합을 쓴다. 예: const float3 color = LightingSplitSum(EvaluateDirectLighting(lit));
+struct LightingSplit {
+    float3 diffuse;
+    float3 specular;
+};
+
+LightingSplit MakeLightingSplit(float3 diffuse, float3 specular) {
+    LightingSplit split;
+    split.diffuse = diffuse;
+    split.specular = specular;
+    return split;
+}
+
+float3 LightingSplitSum(LightingSplit split) {
+    return split.diffuse + split.specular;
+}
+
 struct ShadingParameters {
     float3 diffuseColor;
     float3 f0;

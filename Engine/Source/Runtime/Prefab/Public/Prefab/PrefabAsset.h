@@ -152,6 +152,38 @@ ROCKS_PREFAB_API Result<void>
 ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& asset,
                           PrefabOverrideSource source, AssetDiagnostic* failure = nullptr) noexcept;
 
+// 모양 규칙의 입력 view다(PrefabAsset 칸과 같은 뜻 — 저장이 패키지 객체를 바꾸기 전 새 칸을
+// 본다, Docs/Design/Prefab 15.29.3절). 가리키는 값이 살아 있는 동안 쓴다. overrides가 null이면 빈
+// 집합이다.
+struct PrefabCompositionShape {
+    // 기준 prefab이다(base.asset).
+    AssetId base{};
+    // base Soft 값이 비지 않았는지다(asset 없이 경로만 있으면 참 — 모양 위반).
+    bool baseSet = false;
+    const PrefabOverrideSet* overrides = nullptr;
+    Span<const PrefabPlacement> nested;
+    Span<const PrefabCrossReference> crossReferences;
+    uint32 objectCount = 0;
+    // body가 빈 참조인지다.
+    bool bodyEmpty = true;
+    Span<const PrefabNodeInfo> nodeInfo;
+    usize bodyTypes = 0;
+    usize bodySubobjects = 0;
+};
+
+// shape의 모양 규칙을 본다(위 PrefabAsset 판과 같은 규칙·오류 — 그 판이 이 판을 부른다).
+//
+// 사용 예(저장 — 새 칸):
+//   PrefabCompositionShape shape;
+//   shape.nested = placements.View();
+//   shape.objectCount = encoded.description.objectCount;
+//   ...
+//   auto valid = ValidatePrefabComposition(allocator, shape, PrefabOverrideSource::Caller,
+//   failure);
+ROCKS_PREFAB_API Result<void>
+ValidatePrefabComposition(Allocator& allocator, const PrefabCompositionShape& shape,
+                          PrefabOverrideSource source, AssetDiagnostic* failure = nullptr) noexcept;
+
 // asset이 구성 칸(base·nested·crossReferences·비지 않은 overrides)을 가지는지다 — 가지면 원형은
 // 펼쳐서 구한다(GetPrefabArchetypeById — Docs/Design/Prefab 15.26절), 없으면 본문만 해석한다.
 //

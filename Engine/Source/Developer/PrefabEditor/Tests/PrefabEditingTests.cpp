@@ -155,7 +155,8 @@ struct PrefabScene {
     Result<PrefabSaveResult> Save(Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
                                   uint64 id = PrefabId,
                                   AssetDiagnostic* failure = nullptr) noexcept {
-        return SavePrefab(env.allocator, *set, lock, *world, roots, guids, FixedId(id), failure);
+        return SavePrefab(env.allocator, *set, lock, *world, MakePrefabBodySaveInput(roots, guids),
+                          FixedId(id), failure);
     }
 
     // id 패키지의 대표 PrefabAsset이다(열려 있지 않으면 연다).
@@ -494,8 +495,9 @@ TEST(PrefabAsset_SaveRejectsReadOnlyBusyAndWrongType) {
     const ObjectHandle actor = scene.Spawn<SaveActor>();
     const ObjectHandle roots[] = {actor};
     AssetDiagnostic failure;
-    CHECK(ErrorOf(SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.world, roots, {},
-                             AssetId{}, &failure)) == ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.world,
+                             MakePrefabBodySaveInput(roots), AssetId{}, &failure)) ==
+          ErrorCode::InvalidArgument);
     CHECK(failure.error == ErrorCode::InvalidArgument);
     CHECK(ErrorOf(scene.Save(roots, {}, BaseId, &failure)) == ErrorCode::TypeMismatch);
     CHECK(failure.code == AssetDiagnosticCode::TypeMismatch && failure.asset == FixedId(BaseId));
@@ -1151,8 +1153,9 @@ TEST(PrefabEditSession_OpenSaveRoundTripKeepsNodeGuids) {
     // Component 하나를 더해 저장한다.
     auto extra = edit.world->AddComponent<SaveComponent>(opened);
     REQUIRE(extra);
-    auto saved = SavePrefab(scene.env.allocator, *scene.set, scene.lock, *edit.world,
-                            session.Actors(), session.Guids(), session.Asset());
+    auto saved =
+        SavePrefab(scene.env.allocator, *scene.set, scene.lock, *edit.world,
+                   MakePrefabBodySaveInput(session.Actors(), session.Guids()), session.Asset());
     REQUIRE(saved);
     auto extraGuid = session.NodeGuid(extra.Value());
     REQUIRE(extraGuid);

@@ -780,15 +780,18 @@ float ForwardSubsurfaceShadowDensity(ShadingParameters shading) {
 }
 
 // 광원 하나의 기여다(UE GetDynamicLightingSplit — 색 × mask × (표면 그림자 × (확산·diffuseScale + 반사·
-// specularScale) + TransmissionShadow × 투과·diffuseScale), DeferredLightingCommon.ush:340–432). 그림자 없는
+// specularScale) + TransmissionShadow × 투과·diffuseScale), DeferredLightingCommon.ush:340–432). 확산 몫은 확산과
+// 투과, 반사 몫은 반사다(UE LightAccumulator_AddSplit — 32.6.13절 RS9b2b). 그림자 없는
 // 광원의 표면 그림자 항은 ambientOcclusion(UE SurfaceShadow 시작값 — Deferred는 화면 AO, Forward는 1)이고 SSS 항은
 // 1이다. gbufferAo는 GBuffer AO(Subsurface back scatter)다. profileLobes는 SubsurfaceProfile 반사 lobe
 // (ForwardSubsurfaceProfileLobes — 픽셀마다 한 번)다.
-float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, float3 P, float3 N, float3 V,
+LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters shading, float3 P, float3 N, float3 V,
                                 float viewDepth, float ambientOcclusion, float gbufferAo,
                                 SubsurfaceProfileLobes profileLobes) {
+    // 모든 return이 같은 변수다(FXC는 갈래마다 다른 struct 값을 return하면 초기화되지 않은 값으로 본다 — X4000).
+    LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     if ((light.channels & ForwardPrimitiveLightingChannels) == 0u) {
-        return float3(0.0, 0.0, 0.0);
+        return result;
     }
 
     float3 toLight = light.direction;
@@ -812,7 +815,7 @@ float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, f
     }
 
     if (!(mask > 0.0)) {
-        return float3(0.0, 0.0, 0.0);
+        return result;
     }
 
     // BxDF 법선이다: CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat는 아래 법선(UE GetDynamicLighting·forward
@@ -848,9 +851,10 @@ float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, f
         terms = ForwardDefaultLitTerms(shading, N, V, area);
     }
 
-    return light.color * mask *
-           (shadow.x * (terms.diffuse * light.diffuseScale + terms.specular * light.specularScale) +
-            shadow.y * terms.transmission * light.diffuseScale);
+    const float3 scale = light.color * mask;
+    result.diffuse = scale * (shadow.x * terms.diffuse + shadow.y * terms.transmission) * light.diffuseScale;
+    result.specular = scale * shadow.x * terms.specular * light.specularScale;
+    return result;
 }
 
 
@@ -886,26 +890,32 @@ struct DirectLightingSurface {
     float gbufferAmbientOcclusion;
 };
 
-// 표면의 직접광 합이다(32.3절 — DefaultLit과 GBuffer D 모델 다섯(SubsurfaceProfile — 32.6.13절). Unlit과
+// 광원 기여를 확산·반사 몫마다 더한다.
+void AccumulateLightingSplit(inout LightingSplit total, LightingSplit light) {
+    total.diffuse += light.diffuse;
+    total.specular += light.specular;
+}
+
+// 표면의 직접광 확산·반사 몫이다(32.3절 — DefaultLit과 GBuffer D 모델 다섯(SubsurfaceProfile — 32.6.13절). Unlit과
 // 렌더러가 평가하지 않는 모델은 0 — emissive는 호출자가 더한다).
-float3 EvaluateDirectLighting(DirectLightingSurface surface) {
+LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
+    LightingSplit lighting = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     if (surface.shading.shadingModel == ShadingModelUnlit || !surface.shading.supported) {
-        return float3(0.0, 0.0, 0.0);
+        return lighting;
     }
 
     const ShadingParameters shading = surface.shading;
     const float3 N = surface.normal;
     const float3 V = surface.cameraVector;
     const float3 P = surface.translatedWorldPosition;
-    float3 lighting = float3(0.0, 0.0, 0.0);
     // view 깊이(light grid 셀·CSM 단 선택)다.
     const float viewDepth = mul(float4(P, 1.0), translatedWorldToView).z;
     const SubsurfaceProfileLobes profileLobes = ForwardSubsurfaceProfileLobes(shading);
     const uint directionalCount = forwardLightCounts.x;
     for (uint index = 0u; index < directionalCount; ++index) {
-        lighting += ForwardLightContribution(LoadForwardLight(index), shading, P, N, V, viewDepth,
-                                             surface.ambientOcclusion, surface.gbufferAmbientOcclusion,
-                                                     profileLobes);
+        AccumulateLightingSplit(lighting, ForwardLightContribution(LoadForwardLight(index), shading, P, N, V,
+                                                                   viewDepth, surface.ambientOcclusion,
+                                                                   surface.gbufferAmbientOcclusion, profileLobes));
     }
 
     const uint localCount = forwardLightCounts.y;
@@ -917,9 +927,11 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
         if ((packed & ForwardLightGridOverflowBit) != 0u) {
             // 넘친 셀은 가시 local 전체다(8.1절 보수 대체).
             for (uint local = 0u; local < localCount; ++local) {
-                lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V,
-                                                     viewDepth, surface.ambientOcclusion, surface.gbufferAmbientOcclusion,
-                                                     profileLobes);
+                const ForwardLight light = LoadForwardLight(directionalCount + local);
+                AccumulateLightingSplit(lighting, ForwardLightContribution(light, shading, P, N, V, viewDepth,
+                                                                           surface.ambientOcclusion,
+                                                                           surface.gbufferAmbientOcclusion,
+                                                                           profileLobes));
             }
         } else {
             // 목록은 머리 전체 뒤다(반사 capture가 있으면 머리가 두 벌 — Renderer 30.3절 RS7b3).
@@ -927,9 +939,11 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
             const uint listBase = headerCells * ForwardLightGridHeaderUints + start;
             for (uint entry = 0u; entry < packed; ++entry) {
                 const uint local = DIRECT_LIGHTING_LIGHT_GRID[listBase + entry];
-                lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V,
-                                                     viewDepth, surface.ambientOcclusion, surface.gbufferAmbientOcclusion,
-                                                     profileLobes);
+                const ForwardLight light = LoadForwardLight(directionalCount + local);
+                AccumulateLightingSplit(lighting, ForwardLightContribution(light, shading, P, N, V, viewDepth,
+                                                                           surface.ambientOcclusion,
+                                                                           surface.gbufferAmbientOcclusion,
+                                                                           profileLobes));
             }
         }
     }

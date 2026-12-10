@@ -231,7 +231,8 @@ struct ResolveScene {
         }
 
         const ObjectHandle roots[] = {actor};
-        return SavePrefab(env.allocator, *set, lock, *world, roots, PrefabNodeGuids{}, FixedId(id))
+        return SavePrefab(env.allocator, *set, lock, *world, MakePrefabBodySaveInput(roots),
+                          FixedId(id))
             .IsOk();
     }
 
