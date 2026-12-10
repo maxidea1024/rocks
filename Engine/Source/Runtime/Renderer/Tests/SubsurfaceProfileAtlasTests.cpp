@@ -34,7 +34,7 @@ LinearColor Color(float r, float g, float b) noexcept {
     return LinearColor(r, g, b, 1.0f);
 }
 
-// rs9b1b2_golden.py scaled_profile과 같은 값이다.
+// Tools/SubsurfaceProfileGolden ue_subsurface.py scaled_profile과 같은 값이다.
 material::SubsurfaceProfileSettings ScaledProfile() noexcept {
     material::SubsurfaceProfileSettings s;
     s.surfaceAlbedo = Color(0.6f, 0.45f, 0.3f);
@@ -56,8 +56,8 @@ material::SubsurfaceProfileSettings ScaledProfile() noexcept {
     return s;
 }
 
-// rs9b1b2_golden.py wide_profile과 같은 값이다(G DMFP가 인코딩 상한 500 mm에서 잘리고, 가장 큰
-// MFP 채널 R과 가장 큰 DMFP 채널 G가 다르다).
+// Tools/SubsurfaceProfileGolden make_atlas_golden.py wide_profile과 같은 값이다(G DMFP가 인코딩
+// 상한 500 mm에서 잘리고, 가장 큰 MFP 채널 R과 가장 큰 DMFP 채널 G가 다르다).
 material::SubsurfaceProfileSettings WideProfile() noexcept {
     material::SubsurfaceProfileSettings s;
     s.surfaceAlbedo = Color(0.2f, 0.95f, 0.6f);
@@ -170,6 +170,13 @@ TEST(SubsurfaceProfileAtlas_Float16Path) {
     for (const auto& pick : golden::ScaledChannel1Half) {
         const float value =
             static_cast<float>(golden::ScaledChannel1[pick[0]]) * Float16FromUnormScale;
+        CHECK(platform::PlatformMath::FloatToHalf(value) == pick[1]);
+    }
+
+    // half subnormal 칸(양자화 값 1–3 — 2^-14 아래)도 RTNE가 같다.
+    for (const auto& pick : golden::DefaultSkinChannel1HalfSubnormal) {
+        const float value =
+            static_cast<float>(golden::DefaultSkinChannel1[pick[0]]) * Float16FromUnormScale;
         CHECK(platform::PlatformMath::FloatToHalf(value) == pick[1]);
     }
 

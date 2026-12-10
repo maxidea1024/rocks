@@ -340,7 +340,7 @@ RS9b1b2는 둘로 나눈다: RS9b1b2a(CPU 행 계산·golden), RS9b1b2b(GPU 텍�
 
 - **공유 배치.** `Engine/Shaders/Shared/SubsurfaceProfileLayout.h`: 열 번호(Tint·albedo·DMFP·투과·경계 번짐·이중 반사·커널 셋·투과 profile), 폭 66·최소 64행, 구현 표지, 인코딩 배율(UE `ENC_*` — float 식 그대로라 bit 같다), 커널 분모. HLSL 해독(RS9b2)과 CPU가 같은 값을 쓴다. UE는 C++와 셰이더에 따로 정의한다(`SubsurfaceProfile.cpp:368` TODO).
 - **행 계산.** Renderer `BuildSubsurfaceProfileRow(settings, channel, encoding, out)`(`SubsurfaceProfileAtlas.h`)은 UE `CreateTexture` 순서 그대로다: 색 bias 자름, DMFP(mm), 표본 채널 a, DMFP 인코딩 상한 자름, 커널 셋(`ComputeMirroredBSSSKernel`), 투과 profile(`ComputeTransmissionProfileBurley`), 커널 a 배율, `(uint16)(값 × 65535.996)`이다. 정밀도도 UE를 따른다: 커널 가중 곱·합·정규화와 투과 단위 역수는 double, 나머지는 float. Burley 함수는 RS9b1a의 MaterialSchema 식을 쓴다. Float16 갈래는 같은 uint16 × 1/65535의 half(RTNE)다. UE와 다른 점은 양자화 전 [0, 1] 자름이다(UE는 범위 밖이면 정의 안 된 변환). 이 자름은 UE 설정 범위 안에서도 일어난다(32.6.10절 — 커널 a 포화).
-- **golden.** `Renderer/Tests/SubsurfaceProfileAtlasGolden.h`는 UE 식을 독립으로 옮긴 Python(scratchpad `sss_golden.py`·`rs9b1b2_golden.py`, numpy float32·float64)이 만든 생성 파일이다. 행 0, Scaled(Separable·world 단위 0.5·이중 반사), Wide(G DMFP가 500 mm 상한에서 잘리고 MFP 최대 채널 R과 DMFP 최대 채널 G가 다르다)를 두 표본 채널로 담는다. 양자화 경계 가까운 칸(배율 값과 정수의 거리 < 값 × 1e-6 + 1e-6, 정확한 0·1은 제외) 목록도 함께 둔다.
+- **golden.** `Renderer/Tests/SubsurfaceProfileAtlasGolden.h`는 UE 식을 독립으로 옮긴 Python(`Tools/SubsurfaceProfileGolden/` — `ue_subsurface.py`·`make_atlas_golden.py`, numpy float32·float64)이 만든 생성 파일이다. 행 0, Scaled(Separable·world 단위 0.5·이중 반사), Wide(G DMFP가 500 mm 상한에서 잘리고 MFP 최대 채널 R과 DMFP 최대 채널 G가 다르다)를 두 표본 채널로 담는다. 양자화 경계 가까운 칸(배율 값과 정수의 거리 < 값 × 1e-6 + 1e-6, 정확한 0·1은 제외) 목록도 함께 둔다.
 - **시험.** `SubsurfaceProfileAtlas_GoldenRows`(경계 칸 ±1, 나머지 bit — 첫 실행에서 전부 일치), `_SamplingChannel`(a 두 칸만 다름, Wide DMFP a 65535), `_Float16Path`(numpy float16 확인 칸 + 칸마다 Unorm 변환), `_ClampsOutOfRange`(1 초과·음수 자름, 투과 마지막 칸 0), `_RejectsWrongSize`.
 
 #### 32.6.10 구현 기록(RS9b1b2b — atlas GPU 텍스처·형식·표본 채널, RS9b1b2a 리뷰 반영, 2026-12-10, 개정 174)
@@ -363,7 +363,7 @@ RS9b1b2는 둘로 나눈다: RS9b1b2a(CPU 행 계산·golden), RS9b1b2b(GPU 텍�
   - 캐시는 자른 값이 있는 행마다 Warning을 남긴다. 행을 다시 계산할 때만 남기므로 프레임마다 반복되지 않는다.
   - 자름은 UE 설정 범위 안에서도 일어난다. 커널 a 열은 위치 × 1/3 × 반지름 / 1024이고, 반지름은 최대 DMFP(cm) × world 단위 배율 × 10이다. 그래서 최대 DMFP(cm) × world 단위 배율이 51.2를 넘으면 1을 넘는다(예: MFP 50 cm, albedo 0.95, world 단위 배율 1.1). UE는 x64에서 16 bit로 감긴 값이 되고 Rocks는 65535로 포화한다.
   - 헤더 주석과 32.6.9절의 "정상 범위에서는 같은 값"·"다른 점은 하나"를 고쳤다.
-  - 나머지 지적(golden 생성기를 저장소로 옮기기, 설정 기본 MFP 색 1 ulp, 생성기의 역수 곱 업그레이드, half subnormal 확인 칸, 시험 include 경로)은 따로 반영한다.
+  - 나머지 지적은 개정 175에서 반영했다(아래 "RS9b1b2a 리뷰 남은 것").
 - **시험.**
   - `SubsurfaceProfileAtlasCache_FirstUpdateBuildsAllRows`(64행, 표 밖 0, 바뀐 행 비움)
   - `_RebuildsOnlyChangedRows`(추가·갱신·제거한 행만, 바뀐 것이 없으면 revision 그대로, 지운 행은 설정 기본값)
@@ -375,3 +375,10 @@ RS9b1b2는 둘로 나눈다: RS9b1b2a(CPU 행 계산·golden), RS9b1b2b(GPU 텍�
   - `_NaNBecomesZero`(MFP 거리 0)
   - `_ClampsOutOfRange`(자른 수 4 — 거칠기 열은 UE도 자르므로 세지 않는다)
   - `_GoldenRows`는 golden profile의 자른 수가 0인지도 본다.
+- **RS9b1b2a 리뷰 남은 것(개정 175).**
+  - golden 생성기를 저장소 `Tools/SubsurfaceProfileGolden/`로 옮겼다: UE 식 이식 `ue_subsurface.py`(진입점 없음), 머티리얼 식 시험 값 `make_math_golden.py`(C++ float 리터럴 출력), atlas golden 헤더 `make_atlas_golden.py`(인자 없이 헤더를 다시 쓰고 `explore`는 요약만). `Tools/NvttGolden`·`Tools/TextureProcessingProbe`와 같은 자리다.
+  - 생성기의 업그레이드도 `FLinearColor / float`를 float 역수 곱으로 한다(UE `Color.h`, C++는 de7dbe9eb부터). Separable 작은 profile의 MFP 색이 1 ulp 바뀌고(시험 값 고침), atlas golden 양자화 값은 그대로다.
+  - `SubsurfaceProfileSettings` 기본 MFP 색을 역수 곱 업그레이드 값 (0.21203695, 0.18212554, 0.17358401)로 고쳤다. `SubsurfaceProfileMath_SettingsDefaultsAreUpgradedUnrealDefaults`는 기본값과 `UpgradeSubsurfaceProfile` 결과가 bit 같음을 본다(다른 플랫폼 powf가 1 ulp 다르면 여기서 드러난다).
+  - 생성기 주석에 numpy float32 exp·power가 C runtime expf·powf와 2–3 ulp까지 다를 수 있음을 적었다(경계 칸 판정 여유 1e-6 안이고, 판정이 틀리면 거짓 실패 쪽이다).
+  - Float16 확인에 half subnormal 칸(DefaultSkin 채널 1의 양자화 값 1–3 칸 둘, `DefaultSkinChannel1HalfSubnormal`)을 더했다. Scaled 행에는 그런 칸이 없다.
+  - 시험의 `Shared/SubsurfaceProfileLayout.h` include는 상대 경로로 둔다. 시험 소스 묶음은 EngineTests 컴파일 환경이라 Renderer의 비공개 include 폴더(`Engine/Shaders`)가 보이지 않는다(`GpuSceneTests`와 같다).

@@ -5,8 +5,8 @@
 // subsurface profile 식 시험이다(Docs/Design/Renderer 32.6.5절 RS9b1a): Burley 식·falloff 근사·두
 // 업그레이드· 기본 skin(행 0)이 golden과 같고, 설정 구조체 기본값이 UE 생성자 기본값을 업그레이드한
 // 값이다. golden은 UE C++ 식을 독립으로 옮긴 Python 계산 값이다(float32·double 정밀도를 UE와 같게 —
-// scratchpad sss_golden.py· sss_math_golden.py). libm(expf·powf)이 플랫폼마다 1 ulp 다를 수 있어
-// 상대 1e-6으로 비교한다.
+// Tools/SubsurfaceProfileGolden/make_math_golden.py). libm(expf·powf)이 플랫폼마다 몇 ulp 다를 수
+// 있어 상대 1e-6으로 비교한다.
 using namespace rocks;
 using namespace rocks::material;
 namespace subsurface_profile_math_tests_file {
@@ -84,12 +84,14 @@ TEST(SubsurfaceProfileMath_SettingsDefaultsAreUpgradedUnrealDefaults) {
     const SubsurfaceProfileSettings defaults;
     const SubsurfaceProfileSettings upgraded =
         UpgradeSubsurfaceProfile(SubsurfaceProfileLegacySettings{});
-    CHECK(SameColor(defaults.surfaceAlbedo, upgraded.surfaceAlbedo));
-    CHECK(SameColor(defaults.meanFreePathColor, upgraded.meanFreePathColor));
-    CHECK(Near(defaults.meanFreePathDistance, upgraded.meanFreePathDistance));
-    CHECK(Near(defaults.worldUnitScale, upgraded.worldUnitScale));
-    CHECK(SameColor(defaults.tint, upgraded.tint));
-    CHECK(SameColor(defaults.boundaryColorBleed, upgraded.boundaryColorBleed));
+    // 같은 libm 위에서 bit 같다(기본 에셋 = UE 업그레이드 결과). 다른 플랫폼 powf가 1 ulp 다르면
+    // 여기서 드러난다.
+    CHECK(defaults.surfaceAlbedo == upgraded.surfaceAlbedo);
+    CHECK(defaults.meanFreePathColor == upgraded.meanFreePathColor);
+    CHECK(defaults.meanFreePathDistance == upgraded.meanFreePathDistance);
+    CHECK(defaults.worldUnitScale == upgraded.worldUnitScale);
+    CHECK(defaults.tint == upgraded.tint);
+    CHECK(defaults.boundaryColorBleed == upgraded.boundaryColorBleed);
     CHECK(defaults.implementation == upgraded.implementation);
     CHECK(defaults.extinctionScale == upgraded.extinctionScale);
     CHECK(defaults.normalScale == upgraded.normalScale);
@@ -99,11 +101,11 @@ TEST(SubsurfaceProfileMath_SettingsDefaultsAreUpgradedUnrealDefaults) {
     CHECK(defaults.roughness0 == upgraded.roughness0);
     CHECK(defaults.roughness1 == upgraded.roughness1);
     CHECK(defaults.lobeMix == upgraded.lobeMix);
-    CHECK(SameColor(defaults.transmissionTintColor, upgraded.transmissionTintColor));
+    CHECK(defaults.transmissionTintColor == upgraded.transmissionTintColor);
 
     // 업그레이드 값 자체도 golden과 같다(normalization·0.1 하한 두 갈래를 거친다).
     CHECK(NearColor(upgraded.surfaceAlbedo, 0.90604f, 0.33526f, 0.27184f));
-    CHECK(NearColor(upgraded.meanFreePathColor, 0.21203695f, 0.18212552f, 0.173584f));
+    CHECK(NearColor(upgraded.meanFreePathColor, 0.21203695f, 0.18212554f, 0.17358401f));
     CHECK(Near(upgraded.meanFreePathDistance, 0.1f));
     CHECK(Near(upgraded.worldUnitScale, 0.3333333f));
     CHECK(NearColor(upgraded.tint, 0.48f, 0.41f, 0.28f));
@@ -118,7 +120,7 @@ TEST(SubsurfaceProfileMath_UpgradeSeparableWithoutNormalization) {
     legacy.scatterRadius = 3.0f;
     const SubsurfaceProfileSettings upgraded = UpgradeSubsurfaceProfile(legacy);
     CHECK(NearColor(upgraded.surfaceAlbedo, 0.45304f, 0.27184f, 0.18124f));
-    CHECK(NearColor(upgraded.meanFreePathColor, 0.41858202f, 0.3869187f, 0.32799038f));
+    CHECK(NearColor(upgraded.meanFreePathColor, 0.418582f, 0.38691866f, 0.32799035f));
     CHECK(Near(upgraded.meanFreePathDistance, 0.1f));
     CHECK(Near(upgraded.worldUnitScale, 0.3333333f));
     CHECK(NearColor(upgraded.tint, 0.7f, 0.6f, 0.5f));
@@ -162,7 +164,7 @@ TEST(SubsurfaceProfileMath_UpgradeDiffuseMeanFreePathAboveFloor) {
 TEST(SubsurfaceProfileMath_DefaultSkinMatchesGolden) {
     const SubsurfaceProfileSettings skin = DefaultSkinSubsurfaceProfile();
     CHECK(NearColor(skin.surfaceAlbedo, 0.90604f, 0.33526f, 0.27184f));
-    CHECK(NearColor(skin.meanFreePathColor, 0.21203695f, 0.18212552f, 0.173584f));
+    CHECK(NearColor(skin.meanFreePathColor, 0.21203695f, 0.18212554f, 0.17358401f));
     CHECK(Near(skin.meanFreePathDistance, 0.1f));
     CHECK(Near(skin.worldUnitScale, 0.3333333f));
     CHECK(NearColor(skin.tint, 0.48f, 0.41f, 0.28f));
