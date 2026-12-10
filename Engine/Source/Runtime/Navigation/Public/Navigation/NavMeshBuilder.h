@@ -34,8 +34,9 @@ public:
     // 빌드 전체가 tile 순서로 처음 실패한 오류로 실패한다.
     //
     // 실패: InvalidArgument(설정 범위 밖·비유한, 비유한 꼭짓점, 3의 배수가 아닌 색인 수, 범위 밖
-    // 색인, 경계 없음·빈·비유한 경계, 합 높이가 span 한도를 넘음, 경계끼리 너무 멀어 tile 번호가
-    // 2^30을 넘음, tile 수 합이 Detour tile bit(2^28)를 넘음), OutOfMemory(Recast·Detour 할당 실패
+    // 색인, 경계 없음·빈·비유한 경계, 합 높이가 span 한도를 넘음, 경계가 원점(합 상자 중심)에서
+    // 2^22 cm(float 정밀도 한도 — 경계끼리 너무 멀어도 그렇다)를 넘음, 경계마다 더한 tile 수가
+    // Detour tile bit(2^28)를 넘음), OutOfMemory(Recast·Detour 할당 실패
     // — 그 navmesh는 만들지 않는다).
     static Result<NavMesh> Build(const NavGeometry& geometry, Span<const Box<double>> bounds,
                                  const NavAgentSettings& agent,

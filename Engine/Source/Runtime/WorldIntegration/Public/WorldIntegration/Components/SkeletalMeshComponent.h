@@ -414,6 +414,18 @@ public:
         return bodies_.View();
     }
 
+    // 컴포넌트 질의는 physics asset body마다다(PhysicsModule 9.9.2절 PH9e3 — UE
+    // GetAllPhysicsObjects). per-poly면 자기 삼각형 body 경로다(거짓).
+    bool QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept override {
+        if (EnablesPerPolyCollision()) {
+            out = {};
+            return false;
+        }
+
+        out = bodies_.View();
+        return true;
+    }
+
     // physics asset constraint 순 handle이다(만들지 않은 constraint는 빈 handle).
     Span<const PhysicsConstraintHandle> PhysicsConstraints() const noexcept {
         return constraints_.View();

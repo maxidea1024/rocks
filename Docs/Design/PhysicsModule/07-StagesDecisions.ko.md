@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 74(2026-12-10): PH9e3 설계·완료(9.9.2절 — UE 5.8 skeletal 컴포넌트 sweep·overlap·채널 overlap 확인, `QueryBodies` 가상, 모든 질의가 body 실제 형상 자리를 씀, 결과 합치기 규칙, 9.8절 차이 셋).
 - 개정 73(2026-12-10): PH9e2c 리뷰 반영(9.9.1절 — 컴포넌트 이동 teleport 값을 그대로 넘김(`ResetPhysics`도 순간이동, UE per-poly 갈래), 동적 body 속도 유지 기록, Warning `PerPolySkinningFailed`·다시 만들 때 다시 알림, 비용 기록, 시험 보강).
 - 개정 72(2026-12-10): PH9e2c 완료(9.9.1절 — per-poly CPU skinning 갱신 `UpdatePerPolyToAnim`·`SkinPerPolyVertices`, 컴포넌트 이동은 transform만, 생성 scale, 실패 Warning 규칙, 9.8절 렌더 상태 없음 차이).
 - 개정 71(2026-12-10): PH9e2b2 리뷰 반영(9.9.1절 — per-poly body 결과를 컴포넌트에 되돌리지 않음(`CouplesTransformWithBody`), `ComputePenetration`은 루트 body 경로, weld Warning 한 번, 메시 변경 때 원천 없음 다시 알림, 장면 `deformableOrigin`).
