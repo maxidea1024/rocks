@@ -17,6 +17,13 @@ inline void ToRecastPoint(const Vec3d& point, const Vec3d& origin, float* out) n
     out[2] = static_cast<float>(-(point.y - origin.y));
 }
 
+// Rocks 월드 점 → 원점 상대 Recast 점(double — area modifier 칠하기 판정이 double로 한다).
+inline void ToRecastPoint(const Vec3d& point, const Vec3d& origin, double* out) noexcept {
+    out[0] = -(point.x - origin.x);
+    out[1] = point.z - origin.z;
+    out[2] = -(point.y - origin.y);
+}
+
 // 원점 상대 Recast 점 → Rocks 월드 점.
 inline Vec3d FromRecastPoint(const float* point, const Vec3d& origin) noexcept {
     return Vec3d(origin.x - static_cast<double>(point[0]), origin.y - static_cast<double>(point[2]),
