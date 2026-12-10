@@ -1,19 +1,27 @@
 #include "ShellSelfTest.h"
 
 #include "ShellCommandSets.h"
+#include "KeyboardShortcutsView.h"
 #include "ShellExit.h"
+#include "ShellFileNotices.h"
+#include "ShellKeyboardShortcuts.h"
 #include "ShellLevels.h"
 #include "ShellMenus.h"
 #include "ShellPixelChecks.h"
 
+#include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
+#include <ToolElements/Controls/CommandBindingTable.h>
 #include <ToolElements/Menus/MenuBar.h>
+#include <UiFramework/Notifications/NotificationItem.h>
+#include <UiFramework/Notifications/NotificationList.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
@@ -42,6 +50,18 @@ constexpr StringView MenuSelfTestOwner = "ShellSelfTest";
 constexpr StringView MenuSelfTestSection = "SelfTestSection";
 constexpr StringView MenuSelfTestEntry = "SelfTest";
 constexpr StringView MenuSelfTestMenuName = "Shell.MainMenu.SelfTest";
+// Keyboard Shortcuts 패널 캡처 파일이다(26.6절 — 사람·도구가 본다).
+constexpr StringView KeyboardShortcutsFileName = "KeyboardShortcuts.ppm";
+// Keyboard Shortcuts 검사의 시험 셋 이름·명령이다(26.6절 — "STRATEST" 영역, 파일에 남지 않는다).
+constexpr StringView ShortcutsSelfTestSetName = "Strata.SelfTest";
+constexpr uint64 ShortcutsSelfTestDomain = 0x5354524154455354ull;
+constexpr Guid ShortcutsSelfTestCommand{ShortcutsSelfTestDomain, 1};
+constexpr StringView ShortcutsSelfTestLabel = "Self-Test Command";
+constexpr StringView ShortcutsSelfTestCategory = "Self Test";
+// 셸 알림 검사의 시험 알림 글이다(27.6절).
+constexpr StringView NotificationSelfTestText = "Shell self-test notification";
+// Save Current Level 주 칸을 덮어쓸 chord다(셸 셋 기본과 겹치지 않는 Ctrl+Alt+S).
+constexpr ui::KeyChord ShortcutsOverrideChord{.key = input::Key::S, .control = true, .alt = true};
 
 // 캡처한 주 창이다.
 struct ShellImage {
@@ -99,6 +119,36 @@ bool Capture(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellImage& image)
             return false;
         }
     }
+}
+
+// 캡처를 Saved/RocksStrata/fileName에 PPM으로 쓴다(원자 교체 — 실패해도 이전 파일이 반쯤 잘린 채
+// 남지 않는다). 실패는 Error 로그와 거짓이다.
+bool WriteCapture(Allocator& allocator, const ShellImage& image, StringView fileName) noexcept {
+    Array<uint8> ppm(allocator);
+    if (auto encoded = ui::EncodePpm(image.rgba.View(), image.width, image.height, ppm); !encoded) {
+        Log::Error(LogEditorFramework, "The capture {File} could not be encoded ({Error})",
+                   fileName, ErrorCodeName(encoded.Error()));
+        return false;
+    }
+
+    auto written = WriteFileAtomically(platform::PhysicalFileSystem(), allocator, SnapshotDirectory,
+                                       fileName, ppm.View());
+    if (!written) {
+        Log::Error(LogEditorFramework,
+                   "The capture could not be written to {Directory}/{File} ({Error})",
+                   SnapshotDirectory, fileName, ErrorCodeName(written.Error()));
+        return false;
+    }
+
+    if (written.Value().notDurable) {
+        Log::Warning(LogEditorFramework,
+                     "The capture {File} was written but the directory sync was not confirmed",
+                     fileName);
+    }
+
+    Log::Info(LogEditorFramework, "Capture written to {Directory}/{File} ({Width}x{Height})",
+              SnapshotDirectory, fileName, image.width, image.height);
+    return true;
 }
 
 // 구조 검사다(16.6절): 메뉴 막대, 기본 패널 둘이 열리고 탭 머리가 있음, 독 영역이 상태 표시줄 위에
@@ -361,6 +411,169 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
            "the Save Current Level chord finds that command");
 }
 
+// Keyboard Shortcuts 패널 검사다(26장 26.6절 ST5d3). 패널을 열면 표에 Generic Undo·MainFrame Save
+// 행이 있고 패널 영역에 글자를 그렸다(캡처를 KeyboardShortcuts.ppm에 쓴다). 시험 셋을 등록하면 표가
+// 다시 지어져 그 행이 생기고 놓으면 빠진다. Save 주 칸 덮어쓰기를 표 칸·메뉴 단축키·FindByChord가
+// 따르고, Serialize → 표 Reset All → Deserialize가 덮어쓰기를 되살린다(메모리 안). Undo 기본
+// chord를 Generic 범위에서 찾으면 Undo다(충돌 팝업의 조회). 끝에 기본으로 돌리고 패널을 닫는다.
+void CheckKeyboardShortcuts(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                            const ShellContent& content, PanelRegistry& panels,
+                            EditorCommands& commands, const ShellLevels& levels,
+                            const ShellKeyboardShortcuts& shortcuts, const auto& expect) noexcept {
+    const bool opened = panels.Open(KeyboardShortcutsPanelId).IsOk();
+    expect(opened && panels.IsOpen(KeyboardShortcutsPanelId), "the Keyboard Shortcuts panel opens");
+    const bool drawn = opened && DrawShellFrames(windows);
+    SharedPtr<KeyboardShortcutsView> view = shortcuts.view.Lock();
+    expect(drawn && view.Get() != nullptr,
+           "the Keyboard Shortcuts panel content is the shortcuts view");
+    if (!view) {
+        return;
+    }
+
+    const auto table = [&view]() noexcept { return view->Table(); };
+    expect(table() != nullptr && table()->FindRow(GenericUndoCommand) != nullptr &&
+               table()->FindRow(MainFrameSaveLevelCommand) != nullptr,
+           "the shortcuts table has the Generic Undo and MainFrame Save rows");
+
+    ShellImage image(allocator);
+    if (Capture(windows, primary, image)) {
+        auto bounds = view->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect),
+               "the Keyboard Shortcuts panel text is drawn");
+        expect(WriteCapture(allocator, image, KeyboardShortcutsFileName),
+               "the Keyboard Shortcuts capture is written");
+    } else {
+        expect(false, "the main window is captured with the Keyboard Shortcuts panel");
+    }
+
+    // 셋 목록이 바뀌면 표를 다시 짓는다(26.5절 6).
+    {
+        ui::CommandSet testSet(allocator);
+        auto added = testSet.Add(ShortcutsSelfTestCommand, ShortcutsSelfTestLabel, {}, {},
+                                 ShortcutsSelfTestCategory);
+        auto token = added ? commands.RegisterSet(ShortcutsSelfTestSetName, testSet)
+                           : Result<CommandSetToken>::Failure(added.Error());
+        expect(token.IsOk() && table() != nullptr &&
+                   table()->FindRow(ShortcutsSelfTestCommand) != nullptr &&
+                   table()->FindRow(GenericUndoCommand) != nullptr,
+               "registering a command set rebuilds the table with its row");
+        if (token) {
+            token.Value().Reset();
+        }
+
+        expect(table() != nullptr && table()->FindRow(ShortcutsSelfTestCommand) == nullptr &&
+                   table()->FindRow(MainFrameSaveLevelCommand) != nullptr,
+               "releasing the command set removes its row");
+    }
+
+    const ui::CommandSet* generic = commands.FindSet(GenericCommandSetName);
+    const ui::CommandSet* mainFrame = commands.FindSet(MainFrameCommandSetName);
+    const ui::CommandInfo* save =
+        mainFrame != nullptr ? mainFrame->Find(MainFrameSaveLevelCommand) : nullptr;
+    const ui::CommandInfo* undo = generic != nullptr ? generic->Find(GenericUndoCommand) : nullptr;
+    ui::CommandBindingTable* current = table();
+    if (save == nullptr || undo == nullptr || current == nullptr) {
+        expect(false, "the shell sets have Save Current Level and Undo");
+        return;
+    }
+
+    ui::BindingManager& bindings = commands.Bindings();
+    const auto saveCell = [&current]() noexcept {
+        const ui::CommandBindingTable::CommandRow* row =
+            current->FindRow(MainFrameSaveLevelCommand);
+        return row != nullptr ? row->primary->CurrentChord() : ui::KeyChord{};
+    };
+    const bool overridden =
+        bindings.SetChord(*save, ui::CommandPrimarySlot, ShortcutsOverrideChord).IsOk();
+    const auto saveMatch = bindings.FindByChord(ShortcutsOverrideChord, *mainFrame);
+    expect(overridden && saveCell() == ShortcutsOverrideChord,
+           "the shortcuts table cell follows a Save override");
+    expect(levels.MainFrameCommands() != nullptr &&
+               CommandShortcut(*levels.MainFrameCommands(), MainFrameSaveLevelCommand) ==
+                   ShortcutsOverrideChord,
+           "the menu shortcut follows a Save override");
+    expect(saveMatch.HasValue() && saveMatch.Value().command == MainFrameSaveLevelCommand,
+           "the overridden chord finds Save Current Level");
+
+    // 사용자 파일 왕복이다(파일 없이 메모리).
+    String saved(allocator);
+    const bool serialized = bindings.Serialize(saved).IsOk();
+    current->ResetAll();
+    expect(serialized && !bindings.DiffersFromDefault(*save) && saveCell() == SaveLevelChord,
+           "Reset All returns Save Current Level to its default chord");
+    expect(bindings.Deserialize(saved.View()).IsOk() &&
+               bindings.Chords(*save).primary == ShortcutsOverrideChord &&
+               saveCell() == ShortcutsOverrideChord,
+           "the serialized bindings restore the Save override");
+
+    // 충돌 조회다(ChordEditBox 충돌 팝업이 쓰는 FindByChord).
+    const auto undoMatch = bindings.FindByChord(undo->defaults.primary, *generic);
+    expect(undoMatch.HasValue() && undoMatch.Value().command == GenericUndoCommand,
+           "the Undo default chord is found as a conflict in the Generic scope");
+
+    current->ResetAll();
+    expect(!bindings.DiffersFromDefault(*save), "Reset All clears the self-test override");
+    current = nullptr;
+    view = {};
+    const bool closed = content.area->CloseTab(KeyboardShortcutsPanelId).IsOk();
+    expect(closed && !panels.IsOpen(KeyboardShortcutsPanelId) && DrawShellFrames(windows) &&
+               shortcuts.view.Lock().Get() == nullptr,
+           "closing the Keyboard Shortcuts panel destroys its view");
+}
+
+// 셸 알림 검사다(27장 27.6절 ST5e1). 주 창 Application에 셸 목록이 달렸고, 서비스 Add가 목록 수를
+// 하나 늘리며, Show Log 링크가 달리고 그 동작이 닫아 둔 Output Log 패널을 연다. 시험 알림은
+// ExpireAndFadeout만 부른다(사라짐 시간을 기다리지 않는다). 끝에 기본 배치로 돌린다.
+void CheckNotifications(Allocator& allocator, const ShellContent& content, PanelRegistry& panels,
+                        ShellLayout& layout, EditorNotifications& notifications,
+                        const auto& expect) noexcept {
+    expect(notifications.IsAttached() &&
+               ui::NotificationList::Find(*content.root) == content.notifications.Get(),
+           "the main window has the shell notification list");
+    const usize before = content.notifications->Count();
+    ui::NotificationInfo info(allocator);
+    info.text = Text::FromValue(NotificationSelfTestText);
+    info.fireAndForget = false;
+    const bool linked = notifications.AddShowLogLink(info) && info.onHyperlink.IsBound();
+    auto item = notifications.Add(Move(info));
+    expect(linked, "a shell notification gets the Show Log link");
+    expect(item.IsOk() && content.notifications->Count() == before + 1,
+           "a shell notification is added to the main window list");
+    const bool closed = content.area->CloseTab(LogPanelId).IsOk() && !panels.IsOpen(LogPanelId);
+    expect(closed && notifications.ShowLog() && panels.IsOpen(LogPanelId),
+           "Show Log opens the closed Output Log panel");
+    if (item) {
+        item.Value()->ExpireAndFadeout();
+    }
+
+    expect(layout.Reset().IsOk(), "Reset Layout returns to the default layout after Show Log");
+}
+
+// 사용자 파일 저장 실패 알림 검사다(27장 27.6절 ST5e2). 단축키 파일 실패 두 번은 알림 하나, 성공
+// 뒤 실패는 다시 하나, 배치 실패도 하나다(사람 없는 실행은 파일을 켜지 않아 입구에 결과를 직접
+// 준다). 끝에 성공을 줘 막음을 푼다.
+void CheckFileNotices(const ShellContent& content, ShellFileNotices& fileNotices,
+                      const auto& expect) noexcept {
+    ui::NotificationList& list = *content.notifications;
+    const usize before = list.Count();
+    fileNotices.ReportKeyBindings(ErrorCode::IoError);
+    fileNotices.ReportKeyBindings(ErrorCode::IoError);
+    expect(list.Count() == before + 1, "repeated key bindings save failures show one notification");
+    fileNotices.ReportKeyBindings(ErrorCode::None);
+    fileNotices.ReportKeyBindings(ErrorCode::Unsupported);
+    expect(list.Count() == before + 2,
+           "a key bindings save failure after a success shows a notification again");
+    fileNotices.ReportLayout(ErrorCode::IoError);
+    expect(list.Count() == before + 3, "a layout save failure shows a notification");
+    const ui::NotificationItem* last = list.Item(list.Count() - 1);
+    expect(last != nullptr && last->GetCompletionState() == ui::NotificationCompletionState::Fail,
+           "the user file failure notification is in the Fail state");
+    fileNotices.ReportKeyBindings(ErrorCode::None);
+    fileNotices.ReportLayout(ErrorCode::None);
+}
+
 // 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
 // (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
@@ -386,11 +599,12 @@ void CheckAssets(const ShellContent& content, ShellExtensions& extensions, Shell
 } // namespace
 
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                       const ShellContent& content, const PanelRegistry& panels,
-                       ShellLayout& layout, const ShellOutputLog& outputLog, LogSystem* logs,
-                       ShellMenuBar& menuBar, MenuRegistry& menus, ShellExtensions& extensions,
-                       ShellAssets& assets, ShellLevels& levels, EditorCommands& commands,
-                       bool scratchProject) noexcept {
+                       const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
+                       const ShellOutputLog& outputLog, LogSystem* logs, ShellMenuBar& menuBar,
+                       MenuRegistry& menus, ShellExtensions& extensions, ShellAssets& assets,
+                       ShellLevels& levels, EditorCommands& commands,
+                       const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
+                       ShellFileNotices& fileNotices, bool scratchProject) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -420,6 +634,10 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckAssets(content, extensions, assets, scratchProject, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
+    CheckKeyboardShortcuts(allocator, windows, primary, content, panels, commands, levels,
+                           shortcuts, expect);
+    CheckNotifications(allocator, content, panels, layout, notifications, expect);
+    CheckFileNotices(content, fileNotices, expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");
@@ -437,34 +655,11 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
 int32 WriteShellSnapshot(Allocator& allocator, ui::UiWindowSet& windows,
                          ui::UiWindow& primary) noexcept {
     ShellImage image(allocator);
-    if (!DrawShellFrames(windows) || !Capture(windows, primary, image)) {
+    if (!DrawShellFrames(windows) || !Capture(windows, primary, image) ||
+        !WriteCapture(allocator, image, SnapshotFileName)) {
         return ExitCode(ShellExit::SnapshotFailed);
     }
 
-    Array<uint8> ppm(allocator);
-    if (auto encoded = ui::EncodePpm(image.rgba.View(), image.width, image.height, ppm); !encoded) {
-        Log::Error(LogEditorFramework, "The shell snapshot could not be encoded ({Error})",
-                   ErrorCodeName(encoded.Error()));
-        return ExitCode(ShellExit::SnapshotFailed);
-    }
-
-    // 원자 교체로 쓴다(실패해도 이전 스냅샷이 반쯤 잘린 채 남지 않는다).
-    auto written = WriteFileAtomically(platform::PhysicalFileSystem(), allocator, SnapshotDirectory,
-                                       SnapshotFileName, ppm.View());
-    if (!written) {
-        Log::Error(LogEditorFramework,
-                   "The shell snapshot could not be written to {Directory}/{File} ({Error})",
-                   SnapshotDirectory, SnapshotFileName, ErrorCodeName(written.Error()));
-        return ExitCode(ShellExit::SnapshotFailed);
-    }
-
-    if (written.Value().notDurable) {
-        Log::Warning(LogEditorFramework,
-                     "The shell snapshot was written but the directory sync was not confirmed");
-    }
-
-    Log::Info(LogEditorFramework, "Shell snapshot written to {Directory}/{File} ({Width}x{Height})",
-              SnapshotDirectory, SnapshotFileName, image.width, image.height);
     return ExitCode(ShellExit::Success);
 }
 

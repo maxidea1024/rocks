@@ -433,8 +433,8 @@ OverrideApply::OverrideApply(Allocator& allocator, ObjectRegistry& registry,
       skippedFlags_(skippedFlags), cooked_(cooked),
       editorFlags_(cooked ? static_cast<uint32>(FieldFlags::EditorOnly) : 0u),
       requiredHooks_(requiredHooks), sink_(issues), local_(allocator), pending_(allocator),
-      added_(allocator), created_(allocator), effective_(allocator), suffixes_(allocator),
-      roots_(allocator), bodyReported_(allocator) {
+      added_(allocator), created_(allocator), effective_(allocator), addedSubobjects_(allocator),
+      issueNodes_(allocator), suffixes_(allocator), roots_(allocator), bodyReported_(allocator) {
     if (sink_ == nullptr) {
         sink_ = &local_;
     }
@@ -481,11 +481,37 @@ Result<void> OverrideApply::AddBodyIssue(usize node) noexcept {
     issue.kind = PrefabOverrideEntryKind::Removed;
     issue.entry = PrefabOverrideBodyEntry;
     issue.node = NodeGuid(node);
-    if (!sink_->TryPushBack(issue)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (auto pushed = PushIssue(issue, static_cast<uint32>(node)); !pushed) {
+        return pushed;
     }
 
     bodyReported_[node] = 1;
+    return Result<void>::Success();
+}
+
+Span<const ObjectHandle> OverrideApply::AddedSubobjects(uint32 index) const noexcept {
+    if (index >= addedSubobjects_.Size()) {
+        return {};
+    }
+
+    const CreatedRange range = addedSubobjects_[index];
+    return created_.View().Slice(range.start, range.count);
+}
+
+uint32 OverrideApply::EffectiveOf(uint32 address) const noexcept {
+    const uint32 archetypeNodes = plan_.set->archetypeNodes;
+    if (address > archetypeNodes) {
+        return plan_.archetypeCount + (address - archetypeNodes - 1);
+    }
+
+    return plan_.nodes[address - 1];
+}
+
+Result<void> OverrideApply::PushIssue(const PrefabOverrideIssue& issue, uint32 node) noexcept {
+    if (!sink_->TryPushBack(issue) || !issueNodes_.TryPushBack(node)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     return Result<void>::Success();
 }
 
@@ -704,8 +730,9 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
     const PrefabOverrideSet& set = *plan_.set;
     added_.Clear();
     created_.Clear();
+    addedSubobjects_.Clear();
     suffixes_.Clear();
-    if (!added_.TryResize(set.added.Size())) {
+    if (!added_.TryResize(set.added.Size()) || !addedSubobjects_.TryResize(set.added.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -784,6 +811,8 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
         }
 
         // Required 검사 대상은 만든 객체 전부다(선언 subobject는 노드로 묶지 않아도 만들어졌다).
+        addedSubobjects_[index] = CreatedRange{static_cast<uint32>(created_.Size() + 1),
+                                               static_cast<uint32>(made.Value())};
         if (!created_.TryPushBack(created.Value()) ||
             !created_.TryAppend(Span<const ObjectHandle>(declared, made.Value()))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -937,8 +966,8 @@ Result<void> OverrideApply::AddIssue(AssetDiagnosticCode code, EntryRef entry,
     issue.kind = entry.kind;
     issue.entry = entry.index;
     issue.node = plan_.set->addresses[address - 1].node;
-    if (!sink_->TryPushBack(issue)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (auto pushed = PushIssue(issue, EffectiveOf(address)); !pushed) {
+        return pushed;
     }
 
     // Cooked는 고아·검토를 spawn 실패로 바꾼다(13.6.4절 — 진단은 붙인 뒤다). 고치기(이름 겹침)·

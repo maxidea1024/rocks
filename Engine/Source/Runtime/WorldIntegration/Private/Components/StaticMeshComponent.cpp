@@ -71,23 +71,6 @@ Result<SharedPtr<CookedShape>> ReadCookedShape(const StaticMeshCookedCollision& 
 // Release 구성은 실행 중 메시 형상을 만들지 않으므로 삼각형도 읽지 않는다(7.1.29절 PH6d1b).
 constexpr bool RuntimeTriangleMeshes = !ROCKS_BUILD_RELEASE;
 
-const char* TriangleMeshDeferralName(TriangleMeshDeferral deferral) noexcept {
-    switch (deferral) {
-    case TriangleMeshDeferral::None:
-        return "None";
-    case TriangleMeshDeferral::RuntimeCooking:
-        return "RuntimeCooking";
-    case TriangleMeshDeferral::StreamedLod:
-        return "StreamedLod";
-    case TriangleMeshDeferral::NoRenderStreams:
-        return "NoRenderStreams";
-    case TriangleMeshDeferral::NoRenderLods:
-        return "NoRenderLods";
-    }
-
-    return "Unknown";
-}
-
 // 렌더 데이터 손상을 남기고 그 오류를 돌려준다. 손상 LOD는 진단의 index(LOD 수·bounds면
 // MeshNoIndex)이고 collisionLod는 읽던 충돌 LOD다.
 Result<void> ReportCorruptRenderData(Result<void> failed, uint32 collisionLod,

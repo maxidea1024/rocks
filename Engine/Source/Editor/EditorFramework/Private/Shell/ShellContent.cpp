@@ -8,14 +8,17 @@
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Notifications/NotificationList.h>
 
 namespace rocks::editor {
 
 namespace {
 
-// 셸이 쓰는 모듈 이름(패널 소유자)이다.
-constexpr StringView ShellModuleName = "EditorFramework";
+// 루트 Overlay 층이다(셸 내용 위에 알림 목록 — 27장 STD92).
+constexpr int32 ShellContentLayer = 0;
+constexpr int32 ShellNotificationLayer = 1;
 // 기본 배치에서 아래 Output Log가 차지하는 높이 비율이다.
 constexpr float ShellLogPanelShare = 0.3f;
 
@@ -111,7 +114,8 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
 } // namespace
 
 Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFactory& makeLabel,
-                                       const ShellResources& resources) noexcept {
+                                       const ShellResources& resources,
+                                       SharedPtr<ui::TextShaper> shaper) noexcept {
     ShellContent content;
     auto area = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
     if (!area) {
@@ -150,9 +154,30 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(added.Error());
     }
 
+    // 알림 목록은 맨 위에 겹친다(27장 STD92 — 목록 자신은 입력을 받지 않는다).
+    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                 .writeClipboardText = &platform::WriteClipboardText};
+    auto notifications =
+        SharedPtr<ui::NotificationList>::TryMake(allocator, allocator, Move(shaper), clipboard);
+    auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    if (!notifications || !overlay) {
+        return Result<ShellContent>::Failure(!notifications ? notifications.Error()
+                                                            : overlay.Error());
+    }
+
+    added = overlay.Value()->TryAddSlot(stack.Value(), ShellContentLayer);
+    if (added) {
+        added = overlay.Value()->TryAddSlot(notifications.Value(), ShellNotificationLayer);
+    }
+
+    if (!added) {
+        return Result<ShellContent>::Failure(added.Error());
+    }
+
     content.area = area.Value();
     content.statusBar = status.Value();
-    content.root = stack.Value();
+    content.notifications = notifications.Value();
+    content.root = overlay.Value();
     return Result<ShellContent>::Success(Move(content));
 }
 

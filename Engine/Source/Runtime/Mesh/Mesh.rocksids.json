@@ -521,6 +521,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMesh::enablePerPolyCollision",
+      "id": "34f3c381d3484aeaa9f0407abfe71d5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMesh::materialSlots",
       "id": "35295cccd6c84aa2848a362e740ba23a",
       "aliases": [],

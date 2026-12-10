@@ -113,6 +113,51 @@ CollectPrefabResolveInput(const PrefabResolveSources& sources, PrefabArchetypeCa
                           ClassDefaultsConfiguration configuration, AssetId root,
                           PrefabResolveInput& out, AssetDiagnostic* failure = nullptr) noexcept;
 
+// 펼치기 결과다(15.16·15.20절). root는 뿌리 원형, resolved는 이 해석이 새로 만든 원형 전부(해석
+// 순서 — 자식 먼저, 뿌리가 마지막, 캐시에 넣을 몫)다. 뿌리가 캐시 원형이면 resolved는 비었다.
+struct PrefabResolveOutput {
+    explicit PrefabResolveOutput(Allocator& allocator) noexcept : resolved(allocator) {
+    }
+
+    SharedPtr<const PrefabArchetype> root;
+    Array<SharedPtr<const PrefabArchetype>> resolved;
+};
+
+// input(CollectPrefabResolveInput 결과 — 옮겨 받는다)을 펼쳐 원형으로 만든다(15.16·15.17·15.20절).
+// 항목을 의존 후위(자식 먼저)로 해석한다: 캐시 원형 항목은 그대로 쓰고, 기준·중첩 칸이 없는 입력은
+// ResolvePrefabArchetype, 있으면 펼친다 — 임시 Registry(input.names pool)에 층마다 Stage하고 묶음
+// 집합을 적용하고(OverrideApply::ApplyStaged), nested 묶음 노드를 그 instanceGuid로 다시 매기고,
+// 끝 검사(펼친 Actor가 아닌 Entity를 가리키는 SoftEntityId를 비움)를 한 뒤 Commit해 펼친 노드를
+// 다시 인코딩한다(EncodePrefabNodes·FinishPrefabArchetype). 새 원형의 Asset()·ResolvedRevision()은
+// 그 항목의 (AssetId, 키)다. input 바이트와 types만 쓰므로 어느 스레드에서나 부른다(input.names
+// pool은 끝날 때까지 살아야 하고, Game 스레드가 아니면 그 pool allocator가 thread-safe여야 한다).
+// out은 들어올 때 비운다. failure는 들어올 때 비운다(asset은 실패한 항목). 한 항목이라도
+// 실패하면 전체 실패이고 아무것도 남기지 않는다.
+//
+// 사용 예(PF6c3 조회 길 — 걷기 뒤):
+//   PrefabResolveOutput resolved(allocator);
+//   if (auto made = ResolvePrefabResolveInput(allocator, types, configuration, Move(input),
+//                                             resolved, &diagnostic);
+//       !made) {
+//       return made;
+//   }
+//
+// 오류(failure 진단):
+// - 계약 위반 InvalidArgument와 Error 로그: 항목 0개, 자식 항목 없음, 캐시 원형 구성 다름,
+//   원형도 입력도 없는 항목, input.names null, 입력 모양(기준과 본문·nested가 함께 있음, 기준
+//   없이 overrides가 있음 — Docs/Design/Prefab 15.21절).
+// - PF6c2b2 몫(crossReferences)이 있는 입력 Unsupported와 Error 로그.
+// - 펼친 노드 수 MaxPrefabNodes 초과 CapacityExceeded·PrefabNodeLimit와 Error 로그.
+// - nested 묶음의 다시 매기기 대상 Entity가 바깥 Entity와 겹치고 SoftEntityId를 담을 수 있는 항목이
+//   있음 Unsupported·PrefabDuplicateNodeGuid와 Error 로그.
+// - ResolvePrefabArchetype·BuildOverridePlan(rejection 진단)·WorldBody 단계·OverrideApply
+//   (FailureCode)·RemapStagedEntities·EncodePrefabNodes(Required null 등)·FinishPrefabArchetype의
+//   오류, 임시 Registry 닫기 실패(Error 로그), 할당 실패.
+ROCKS_PREFAB_API Result<void>
+ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types,
+                          ClassDefaultsConfiguration configuration, PrefabResolveInput&& input,
+                          PrefabResolveOutput& out, AssetDiagnostic* failure = nullptr) noexcept;
+
 // 게임 형태 공급이다(15.13절): with는 prefabs의 AssetManager에서 상주 lease를
 // 얻어(AcquireResidentLease — 기준·중첩은 바깥의 Hard 의존이라 상주다) AssetManager::With 안에서
 // visit를 부른다. memoRevisionsMayChange는 거짓이다. prefabs는 결과 공급보다 오래 산다.

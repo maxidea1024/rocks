@@ -1,6 +1,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector3.h>
+#include <Platform/PlatformMath.h>
 #include <RenderData/MaterialEnums.h>
 #include <Renderer/GBufferEncoding.h>
 #include <TestSupport/Test.h>
@@ -8,7 +9,8 @@
 // RS2a GBuffer 인코딩 시험이다(Docs/Design/Renderer 25.3절·25.5절): 법선 10 bit 왕복(축·대각·구
 // 표본의 각 오차 상한, 해독 단위 길이), base color sRGB 8 bit 왕복(모든 byte와 선형 값),
 // metallic·specular· roughness 8 bit, shading model 0–15(4 bit mask), Unlit 인코딩(UE
-// SetGBufferForUnlit), UNORM 자르기 (범위 밖·NaN), RGB10A2 bit 배치.
+// SetGBufferForUnlit), UNORM 자르기 (범위 밖·NaN), RGB10A2 bit 배치, GBuffer D
+// 모델(SubsurfaceProfile 행·opacity와 문턱 — 32.6.5절 RS9b1b3)과 표면 규칙.
 using namespace rocks;
 
 namespace gbuffer_encoding_tests_file {
@@ -193,6 +195,7 @@ TEST(GBufferEncoding_CustomData) {
     for (uint32 model = 0; model < MaxShadingModelCount; ++model) {
         const bool expected = model == static_cast<uint32>(ShadingModel::Subsurface) ||
                               model == static_cast<uint32>(ShadingModel::ClearCoat) ||
+                              model == static_cast<uint32>(ShadingModel::SubsurfaceProfile) ||
                               model == static_cast<uint32>(ShadingModel::TwoSidedFoliage) ||
                               model == static_cast<uint32>(ShadingModel::Cloth);
         CHECK(render::ShadingModelUsesGBufferD(model) == expected);
@@ -247,6 +250,105 @@ TEST(GBufferEncoding_CustomData) {
     texels.d[3] = 255;
     decoded = DecodeGBuffer(texels, false);
     CHECK(decoded.subsurfaceColor.x == 0.0f && decoded.opacity == 0.0f);
+}
+
+// SubsurfaceProfile D(32.6.5절 RS9b1b3 — UE EncodeSubsurfaceProfile): r = profile 행 / 255(행 번호
+// 그대로 byte), g·b = 0, a = opacity. 해독은 행 값과 opacity를 되돌리고 subsurface 색은 읽지
+// 않는다.
+TEST(GBufferEncoding_SubsurfaceProfile) {
+    const uint32 rows[] = {0, 1, 7, 128, 255};
+    for (const uint32 row : rows) {
+        GBufferSurface surface = Lit(Vec3(0.0f, 0.0f, 1.0f));
+        surface.shadingModel = static_cast<uint32>(ShadingModel::SubsurfaceProfile);
+        surface.subsurfaceProfile = static_cast<float>(row) / 255.0f;
+        surface.opacity = 0.75f;
+        surface.subsurfaceColor = Vec3(1.0f, 1.0f, 1.0f);
+        const GBufferTexels texels = EncodeGBuffer(surface, false);
+        CHECK(texels.b[3] == static_cast<uint8>(ShadingModel::SubsurfaceProfile));
+        CHECK(texels.d[0] == row && texels.d[1] == 0 && texels.d[2] == 0 && texels.d[3] == 191);
+        const GBufferSurface decoded = DecodeGBuffer(texels, false);
+        CHECK(decoded.shadingModel == static_cast<uint32>(ShadingModel::SubsurfaceProfile));
+        CHECK(decoded.subsurfaceProfile == static_cast<float>(row) / 255.0f);
+        CHECK(math::Abs(decoded.opacity - 0.75f) <= ByteHalfStep);
+        CHECK(decoded.subsurfaceColor.x == 0.0f && decoded.customData0 == 0.0f);
+    }
+
+    // 다른 모델은 profile 값을 쓰지도 읽지도 않는다.
+    GBufferSurface lit = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    lit.subsurfaceProfile = 1.0f;
+    GBufferTexels texels = EncodeGBuffer(lit, false);
+    CHECK(texels.d[0] == 0);
+    texels.d[0] = 200;
+    CHECK(DecodeGBuffer(texels, false).subsurfaceProfile == 0.0f);
+}
+
+// 표면 규칙(셰이더 ApplyShadingModelSurfaceRules와 같다): SubsurfaceProfile은 opacity가 문턱 0.1
+// 이하이면 DefaultLit이 되어 D가 0이고(UE SSSS_OPACITY_THRESHOLD_EPS — 같은 float 값에서 경계),
+// 넘으면 그대로다. profile·opacity는 [0, 1]로, ClearCoat·Cloth 칸과 바닥층 roughness도 자른다.
+TEST(GBufferEncoding_SurfaceRules) {
+    CHECK(render::SubsurfaceProfileOpacityThreshold == 0.1f);
+    GBufferSurface profile = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    profile.shadingModel = static_cast<uint32>(ShadingModel::SubsurfaceProfile);
+    profile.subsurfaceProfile = 3.0f / 255.0f;
+
+    const float below[] = {0.0f, 0.05f, 0.1f, -1.0f};
+    for (const float opacity : below) {
+        profile.opacity = opacity;
+        const GBufferSurface ruled = render::ApplyShadingModelSurfaceRules(profile);
+        CHECK(ruled.shadingModel == static_cast<uint32>(ShadingModel::DefaultLit));
+        const GBufferTexels texels = EncodeGBuffer(ruled, false);
+        CHECK(texels.b[3] == static_cast<uint8>(ShadingModel::DefaultLit));
+        CHECK(texels.d[0] == 0 && texels.d[1] == 0 && texels.d[2] == 0 && texels.d[3] == 0);
+    }
+
+    const float above[] = {0.1001f, 0.5f, 1.0f};
+    for (const float opacity : above) {
+        profile.opacity = opacity;
+        const GBufferSurface ruled = render::ApplyShadingModelSurfaceRules(profile);
+        CHECK(ruled.shadingModel == static_cast<uint32>(ShadingModel::SubsurfaceProfile));
+        CHECK(ruled.opacity == opacity);
+        const GBufferTexels texels = EncodeGBuffer(ruled, false);
+        CHECK(texels.d[0] == 3 && texels.d[3] == static_cast<uint8>(opacity * 255.0f + 0.5f));
+    }
+
+    // NaN opacity는 0으로 잘려 문턱 아래다(DefaultLit·D 0). 범위 밖 profile·opacity는 [0, 1]이다.
+    profile.opacity = platform::PlatformMath::QuietNaN<float>();
+    const GBufferSurface nanRuled = render::ApplyShadingModelSurfaceRules(profile);
+    CHECK(nanRuled.shadingModel == static_cast<uint32>(ShadingModel::DefaultLit));
+    const GBufferTexels nanTexels = EncodeGBuffer(nanRuled, false);
+    CHECK(nanTexels.d[0] == 0 && nanTexels.d[1] == 0 && nanTexels.d[2] == 0 && nanTexels.d[3] == 0);
+    profile.opacity = 2.0f;
+    profile.subsurfaceProfile = 1.5f;
+    GBufferSurface ruled = render::ApplyShadingModelSurfaceRules(profile);
+    CHECK(ruled.opacity == 1.0f && ruled.subsurfaceProfile == 1.0f);
+
+    GBufferSurface coat = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    coat.shadingModel = static_cast<uint32>(ShadingModel::ClearCoat);
+    coat.customData0 = 1.5f;
+    coat.customData1 = -0.5f;
+    coat.roughness = 1.0f;
+    ruled = render::ApplyShadingModelSurfaceRules(coat);
+    CHECK(ruled.customData0 == 1.0f && ruled.customData1 == 0.0f);
+    CHECK(ruled.roughness == 254.0f / 255.0f);
+    // NaN roughness는 셰이더 clamp(fmax → fmin)처럼 0이다.
+    coat.roughness = platform::PlatformMath::QuietNaN<float>();
+    CHECK(render::ApplyShadingModelSurfaceRules(coat).roughness == 0.0f);
+
+    GBufferSurface cloth = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    cloth.shadingModel = static_cast<uint32>(ShadingModel::Cloth);
+    cloth.customData0 = 3.0f;
+    cloth.subsurfaceColor = Vec3(2.0f, -1.0f, 0.5f);
+    ruled = render::ApplyShadingModelSurfaceRules(cloth);
+    CHECK(ruled.customData0 == 1.0f);
+    CHECK(ruled.subsurfaceColor.x == 1.0f && ruled.subsurfaceColor.y == 0.0f &&
+          ruled.subsurfaceColor.z == 0.5f);
+
+    // DefaultLit은 그대로다(D 칸 값도 자르지 않는다 — 셰이더와 같다).
+    GBufferSurface lit = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    lit.opacity = 5.0f;
+    lit.roughness = 1.0f;
+    ruled = render::ApplyShadingModelSurfaceRules(lit);
+    CHECK(ruled.opacity == 5.0f && ruled.roughness == 1.0f);
 }
 
 // ClearCoat 아래 법선(32.4절 RS9a2 — UE r.ClearCoatNormal): 저장 값은 (oct(아래) − oct(위)) × 0.25

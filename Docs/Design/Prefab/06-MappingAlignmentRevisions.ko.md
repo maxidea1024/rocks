@@ -98,6 +98,11 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 40(2026-12-10): PF6 구현 명세(15절 — 12-Pf6NestingVariant). 3.1·3.4·3.6·3.8·3.10절과 달라진 점은 15.10절(중첩 = 배치 기록, 주소 접기, 본문 행, 합성 앵커, 추가 중첩은 원형 저장물만, 분할은 PF8).
 - 개정 42(2026-12-10): PF6a 구현 반영(15.12절 — 헤더 구조, NestedInstance 추가 노드는 값·key·Object 부모 대상이 아님, `ValidatePrefabComposition` 진단, `HashPrefabOverrideSet`·`PrefabCompositionView` 해시 API).
 - 개정 50(2026-12-10): PF6c2 상세(15.20절 — PF6c2a 펼치기 뼈대·PF6c2b 추가 중첩 층·참조 행, `PrefabArchetypeLayer` asset = 펼친 prefab·path = 진단 노드 층 경로, `OverrideApply::IssueNodes`·`AddedSubobjects`, Finish 같은 경로 행 해시 검사, 임시 Registry 문맥 `PrefabExpandContextHigh`).
+- 개정 51(2026-12-10): PF6c2a 구현 반영(15.20절 — 집합 없는 spawn root Entity와 spawn 지우기 대응을 원형 `NodeEntity`로, 시험 목록).
+- 개정 55(2026-12-10): PF6c2b2 상세(15.24절 — 행 분류·쓰기 시점·진단 종류 CrossReference).
+- 개정 54(2026-12-10): PF6c2b1 리뷰 반영(15.23절 — 시험 보강만).
+- 개정 53(2026-12-10): PF6c2b1 상세(15.22절 — PF6c2b를 c2b1 추가 중첩 층·c2b2 참조 행으로 나눔, G 다시 매기기 `deriveExpanded`, 층 수 단언).
+- 개정 52(2026-12-10): PF6c2a 리뷰 반영(15.21절 — 노드 한도에 선언 subobject, DeclaredSubobject 항목 Guid, 입력 모양 계약, PF6d 전 경로 transform 원형 spawn 거부).
 
 - 개정 49(2026-12-10): PF6c1 리뷰 반영(15.19절 — `FinishPrefabArchetype` 뒤 경로 빔·0 인스턴스·같은 경로 행 거부, `EncodePrefabNodes`의 `nodeEntities` 대조, 층 묶음 plan의 층 없는 NestedInstance 계약, spawn·레벨 배치에도 추가 노드 NodeGuid 겹침 거부, PF6c2 진단 층 번호 규칙).
 

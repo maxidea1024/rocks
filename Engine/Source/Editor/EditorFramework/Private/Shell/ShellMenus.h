@@ -11,6 +11,7 @@ class Window;
 namespace rocks::editor {
 
 class PanelRegistry;
+class ShellFileNotices;
 class ShellLayout;
 class ShellLevels;
 class ShellTexts;
@@ -39,7 +40,8 @@ inline constexpr StringView ShellSaveLevelEntry = "SaveCurrentLevel";
 class ShellMenus {
 public:
     ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
-               ShellLevels& levels, const ShellTexts& texts) noexcept;
+               ShellLevels& levels, const ShellTexts& texts,
+               ShellFileNotices& fileNotices) noexcept;
 
     ShellMenus(const ShellMenus&) = delete;
     ShellMenus& operator=(const ShellMenus&) = delete;
@@ -63,6 +65,7 @@ private:
     ShellLayout& layout_;
     ShellLevels& levels_;
     const ShellTexts& texts_;
+    ShellFileNotices& fileNotices_;
     MenuOwnerToken owner_;
     platform::Window* window_ = nullptr;
 };

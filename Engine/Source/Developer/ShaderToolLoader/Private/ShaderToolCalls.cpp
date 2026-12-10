@@ -494,6 +494,9 @@ bool AssignGlslBindings(const SpirvCrossFunctions& cross, spvc_compiler compiler
                             compiler, list[index].id,
                             static_cast<SpvDecoration>(cross_binding_detail::DecorationBinding),
                             entry.glBinding);
+                        if (entry.name != nullptr) {
+                            setName(compiler, list[index].id, entry.name);
+                        }
                     }
                 }
             }

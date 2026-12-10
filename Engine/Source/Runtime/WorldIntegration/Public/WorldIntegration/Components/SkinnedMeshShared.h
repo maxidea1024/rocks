@@ -4,8 +4,10 @@
 #include <Object/AssetId.h>
 #include <Core/Containers/Array.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshPerPolySource.h>
 #include <Mesh/SkeletalMesh/SkinnedMorphTarget.h>
 #include <World/SceneComponent.h>
+#include <WorldIntegration/Components/TriangleMeshDeferral.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 namespace rocks {
@@ -82,6 +84,12 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 범위에서 읽는다). 메시에 없거나 읽지 못하면 null이다(읽기 실패는 Warning — 메시는 그대로
     // 쓴다).
     SharedPtr<const PhysicsAssetShared> physicsAsset;
+    // 메시 per-poly 충돌 칸(UE USkeletalMesh::bEnablePerPolyCollision)과 그 원천이다(PhysicsModule
+    // 9.9.1절). 칸이 참이고 LOD 0을 읽었으면 원천이 있고, 못 읽었으면 null이며 이유가
+    // perPolyDeferral이다(칸이 거짓이면 None).
+    bool perPolyCollisionEnabled = false;
+    SharedPtr<const SkeletalMeshPerPolySource> perPolyCollision;
+    TriangleMeshDeferral perPolyDeferral = TriangleMeshDeferral::None;
 };
 
 // 메시·스켈레톤에서 공유 사본을 채운다(38.5절). package는 렌더 몫 bulk를 읽을 outermost

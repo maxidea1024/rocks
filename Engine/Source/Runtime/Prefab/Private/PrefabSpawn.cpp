@@ -69,8 +69,25 @@ void ClearFailure(AssetDiagnostic* failure) noexcept {
 struct InstanceRemap {
     Guid instance;
     prefab_override_apply::OverrideApply* apply = nullptr;
+    const PrefabArchetype* archetype = nullptr;
     Span<const ObjectHandle> nodes;
 };
+
+// 경로 표에 항등이 아닌 transform이 있는지다(성분 비교 — 저장한 항등 값은 정확히 항등이다).
+bool PrefabPathsHoldTransforms(const PrefabArchetype& archetype) noexcept {
+    const Transform identity = Transform::Identity();
+    for (const PrefabArchetypePath& row : archetype.Paths()) {
+        for (const Transform& transform : row.transforms) {
+            if (!(transform.rotation == identity.rotation) ||
+                !(transform.translation == identity.translation) ||
+                !(transform.scale == identity.scale)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
 
 // RemapEntities의 새 값 콜백이다.
 Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
@@ -78,12 +95,16 @@ Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
         DerivePrefabEntityId(static_cast<const InstanceRemap*>(user)->instance, old));
 }
 
-// 삭제 노드의 NodeGuid → 빈 Guid(그 SoftEntityId 값을 지운다)다.
+// 만들지 않은 노드의 주소 Entity → 빈 Guid(그 SoftEntityId 값을 지운다)다. 원형 노드는 원형
+// NodeEntity(펼친 원형의 중첩 노드는 경로로 감싼 값 — 15.16절), 추가 노드는 그 NodeGuid다.
 Result<void> AddRemovedEntities(void* user, Array<EntityRemap>& out) noexcept {
     const auto& remap = *static_cast<const InstanceRemap*>(user);
+    const usize archetypeCount = remap.archetype->NodeCount();
     for (usize node = 0; node < remap.nodes.Size(); ++node) {
-        if (remap.nodes[node].IsNull() &&
-            !out.TryPushBack(EntityRemap{remap.apply->NodeGuid(node), Guid{}})) {
+        const Guid entity = node < archetypeCount
+                                ? remap.archetype->NodeEntity(static_cast<uint32>(node))
+                                : remap.apply->NodeGuid(node);
+        if (remap.nodes[node].IsNull() && !out.TryPushBack(EntityRemap{entity, Guid{}})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -215,6 +236,16 @@ struct PrefabSpawnAccess {
             return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
         }
 
+        // 중첩 transform은 PF6d 앵커·구움이 적용한다 — 그 전에는 중첩 Actor를 원점에 조용히
+        // 두지 않고 거부한다(Docs/Design/Prefab 15.21절).
+        if (PrefabPathsHoldTransforms(archetype)) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab {Prefab} places nested prefabs with transforms; spawning such a "
+                       "prefab arrives with nested anchors (PF6d)",
+                       asset.value);
+            return SpawnFail<void>(failure, ErrorCode::Unsupported, asset);
+        }
+
         // 묶음 노드 수(원형 노드 + 추가 노드 — 13.6.3절)는 MaxPrefabInstanceNodes 이하다.
         usize chunkNodes = 0;
         for (const SpawnPrefabParams& param : params) {
@@ -274,13 +305,14 @@ struct PrefabSpawnAccess {
         }
 
         // 인스턴스 루트(실효 노드 번호 — 집합이 있으면 그 대응의 실효 루트, 13.6.2·13.6.3절)와
-        // 묶음 안 시작 위치다. root k의 NodeGuid는 rootGuidOf다.
+        // 묶음 안 시작 위치다. root k의 주소 Entity(파생 전 값 — 펼친 원형은 경로로 감싼 값,
+        // 15.16절)는 rootGuidOf다.
         auto rootsOf = [&](usize instance) noexcept -> Span<const uint32> {
             return planOf[instance] != 0 ? plans[planOf[instance] - 1]->roots.View() : rootNodes;
         };
         auto rootGuidOf = [&](usize instance, usize k) noexcept -> Guid {
             return planOf[instance] != 0 ? plans[planOf[instance] - 1]->rootGuids[k]
-                                         : nodeInfo[rootNodes[k]].node;
+                                         : archetype.NodeEntity(rootNodes[k]);
         };
         Array<usize> rootStart(allocator);
         if (!rootStart.TryReserve(count + 1)) {
@@ -539,6 +571,7 @@ struct PrefabSpawnAccess {
                 remap.nodes =
                     apply != nullptr ? apply->EffectiveNodes() : stages[instance]->Nodes();
                 remap.apply = apply;
+                remap.archetype = &archetype;
                 EntityRemapCallbacks callbacks;
                 callbacks.issue = &IssueInstanceEntity;
                 callbacks.user = &remap;

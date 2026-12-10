@@ -145,6 +145,20 @@ constexpr char QuerySource[] =
     "    float w, h;\n"
     "    Shadow.GetDimensions(w, h);\n"
     "    return Shadow.SampleCmpLevelZero(ShadowSampler, p.xy / float2(w, h), 0.5);\n"
+    "}\n"
+    // VS·PS가 함께 읽는 typed buffer다(16.1절 SSD102).
+    "Buffer<float4> Shared;\n"
+    "float4 SharedVS(uint id : SV_VertexID) : SV_Position {\n"
+    "    return Shared.Load(id);\n"
+    "}\n"
+    "float4 SharedPS(float4 p : SV_Position) : SV_Target0 {\n"
+    "    return Shared.Load(uint(p.x));\n"
+    "}\n"
+    // 같은 단계에 결합 텍스처와 typed buffer(크기 조회 포함)가 함께 있다.
+    "float4 MixedPS(float4 p : SV_Position) : SV_Target0 {\n"
+    "    uint count;\n"
+    "    Shared.GetDimensions(count);\n"
+    "    return Field.SampleLevel(FieldSampler, p.xy, 0.0) + Shared.Load(uint(p.x) % count);\n"
     "}\n";
 
 constexpr char BindEntry[] = "/Project/Bind.rsf";
@@ -855,6 +869,97 @@ TEST(ShaderBindingRules_WorkerGlesSampledTextureQueries) {
           header.samplers[0].source == ShaderSamplerSource::Own);
     CHECK(header.samplers[1].unit == 1 && header.samplers[1].name == StringView("ps1") &&
           header.samplers[1].source == ShaderSamplerSource::None);
+}
+
+// VS·PS가 함께 읽는 typed buffer(16.1절 SSD102): 원문 이름이 단계마다 다른 유닛의 같은 uniform이
+// 되면 GL 링크 오류이므로, 결합 sampler처럼 `vs0`(유닛 16)·`ps0`(유닛 0)으로 바꾸고 값 2 샘플러
+// 표의 이름도 같다.
+TEST(ShaderBindingRules_WorkerGlesTypedBufferStageNames) {
+    BindingCase binding;
+    const char* skip = nullptr;
+    if (!binding.Make("bindingtyped", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderBindingRules_WorkerGlesTypedBufferStageNames: %s\n", skip);
+        }
+
+        return;
+    }
+
+    ShaderFormatSnapshot gles(TestAllocator());
+    REQUIRE(LoadShaderFormatSnapshot(ShaderFormatDirectory, "GLES31_PC", gles));
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    REQUIRE(jobs.TryPushBack(binding.Job(gles, QueryEntry, "SharedVS", ShaderStageVertex)));
+    REQUIRE(jobs.TryPushBack(binding.Job(gles, QueryEntry, "SharedPS", ShaderStagePixel)));
+    REQUIRE(jobs.TryPushBack(binding.Job(gles, QueryEntry, "MixedPS", ShaderStagePixel)));
+    Array<ShaderCompileJobResult> results(TestAllocator());
+    REQUIRE(Compile(binding, "TypedWork", jobs.View(), results));
+    PrintFailures(results, results.Size());
+    struct Expected {
+        const char* name;
+        const char* unit;
+        uint16 headerUnit;
+    };
+
+    const Expected expected[] = {{"vs0", "binding = 16", 16}, {"ps0", "binding = 0", 0}};
+    for (usize index = 0; index < 2; ++index) {
+        REQUIRE(results[index].status == ShaderCompileStatus::Success);
+        const Array<uint8>& code = results[index].values.Part(ShaderNuggetValue::Code);
+        String essl(TestAllocator());
+        REQUIRE(
+            essl.TryAssign(StringView(reinterpret_cast<const char*>(code.Data()), code.Size())));
+        char declaration[32];
+        (void)snprintf(declaration, sizeof(declaration), "samplerBuffer %s;", expected[index].name);
+        const StringView line = LineWith(essl, declaration);
+        const bool esslOk = line.Find(StringView(expected[index].unit)) != StringView::NotFound &&
+                            strstr(essl.CStr(), "Shared") == nullptr;
+        if (!esslOk) {
+            fprintf(stderr, "GLES typed buffer ESSL:\n%s\n", essl.CStr());
+        }
+
+        CHECK(esslOk);
+        ShaderGlesBindingHeader header(TestAllocator());
+        REQUIRE(DecodeShaderGlesBindingHeader(
+            results[index].values.Part(ShaderNuggetValue::GlesCopyTable).View(), header));
+        REQUIRE(header.samplers.Size() == 1);
+        CHECK(header.samplers[0].unit == expected[index].headerUnit &&
+              header.samplers[0].name == StringView(expected[index].name) &&
+              header.samplers[0].source == ShaderSamplerSource::None);
+    }
+
+    // 결합 텍스처와 typed buffer가 같은 단계에 있으면 같은 유닛 공간의 다른 순번 이름이고, typed
+    // buffer 크기 조회(textureSize)도 바뀐 이름을 쓴다.
+    REQUIRE(results[2].status == ShaderCompileStatus::Success);
+    ShaderGlesBindingHeader mixed(TestAllocator());
+    REQUIRE(DecodeShaderGlesBindingHeader(
+        results[2].values.Part(ShaderNuggetValue::GlesCopyTable).View(), mixed));
+    REQUIRE(mixed.samplers.Size() == 2);
+    const usize typedIndex = mixed.samplers[0].source == ShaderSamplerSource::None ? 0 : 1;
+    const ShaderGlesSampler& typed = mixed.samplers[typedIndex];
+    const ShaderGlesSampler& sampled = mixed.samplers[1 - typedIndex];
+    CHECK(typed.source == ShaderSamplerSource::None && sampled.source == ShaderSamplerSource::Own &&
+          typed.unit != sampled.unit && typed.name != sampled.name);
+    const Array<uint8>& mixedCode = results[2].values.Part(ShaderNuggetValue::Code);
+    String mixedEssl(TestAllocator());
+    REQUIRE(mixedEssl.TryAssign(
+        StringView(reinterpret_cast<const char*>(mixedCode.Data()), mixedCode.Size())));
+    String typedName(TestAllocator());
+    REQUIRE(typedName.TryAssign(typed.name));
+    char typedDeclaration[32];
+    char typedQuery[32];
+    char typedUnit[32];
+    (void)snprintf(typedDeclaration, sizeof(typedDeclaration), "samplerBuffer %s;",
+                   typedName.CStr());
+    (void)snprintf(typedQuery, sizeof(typedQuery), "textureSize(%s", typedName.CStr());
+    (void)snprintf(typedUnit, sizeof(typedUnit), "binding = %u", static_cast<uint32>(typed.unit));
+    const StringView typedLine = LineWith(mixedEssl, typedDeclaration);
+    const bool mixedOk = typedLine.Find(StringView(typedUnit)) != StringView::NotFound &&
+                         strstr(mixedEssl.CStr(), typedQuery) != nullptr &&
+                         strstr(mixedEssl.CStr(), "Shared") == nullptr;
+    if (!mixedOk) {
+        fprintf(stderr, "GLES mixed ESSL:\n%s\n", mixedEssl.CStr());
+    }
+
+    CHECK(mixedOk);
 }
 
 } // namespace shader_binding_rules_tests_file

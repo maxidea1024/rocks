@@ -57,6 +57,7 @@ struct EditorShellArgs {
 
 class AssetOpenRegistry;
 class EditorCommands;
+class EditorNotifications;
 class MenuRegistry;
 class ShellExtensions;
 
@@ -98,6 +99,11 @@ public:
     // `Strata.Generic`·`Strata.MainFrame`은 이미 있다) 그 바인딩 관리자로 명령 목록을 만든다. 셸
     // 모듈이 살아 있는 동안 유효하다.
     virtual EditorCommands& Commands() noexcept = 0;
+
+    // 셸 알림 서비스다(Docs/Design/RocksStrata/27-NotificationsDialogs.ko.md STD93 — 정의는
+    // EditorFramework/Notifications/EditorNotifications.h). 셸 주 창 오른쪽 아래에 알림을 띄운다
+    // (셸 창이 없으면 NotReady). 셸 모듈이 살아 있는 동안 유효하다.
+    virtual EditorNotifications& Notifications() noexcept = 0;
 };
 
 } // namespace rocks::editor

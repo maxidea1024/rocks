@@ -13,6 +13,7 @@ static const uint ShadingModelUnlit = SHADINGMODEL_UNLIT;
 static const uint ShadingModelDefaultLit = SHADINGMODEL_DEFAULT_LIT;
 static const uint ShadingModelSubsurface = SHADINGMODEL_SUBSURFACE;
 static const uint ShadingModelClearCoat = SHADINGMODEL_CLEAR_COAT;
+static const uint ShadingModelSubsurfaceProfile = SHADINGMODEL_SUBSURFACE_PROFILE;
 static const uint ShadingModelTwoSidedFoliage = SHADINGMODEL_TWOSIDED_FOLIAGE;
 static const uint ShadingModelCloth = SHADINGMODEL_CLOTH;
 // RenderData ShadingModel::SingleLayerWater(UE MSM_SingleLayerWater) — DBuffer를 받지 않는다(30.5절

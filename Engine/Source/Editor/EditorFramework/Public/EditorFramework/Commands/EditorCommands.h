@@ -96,6 +96,9 @@ private:
     };
 
     void Release(uint64 handle) noexcept;
+    // 관찰자마다 call(listener)을 부른다(사본으로 돈다 — 알림 안에서 떼도 된다).
+    template <class Call>
+    void NotifyListeners(const Call& call) noexcept;
     void NotifySetsChanged() noexcept;
     void OnBindingsChanged() noexcept;
 

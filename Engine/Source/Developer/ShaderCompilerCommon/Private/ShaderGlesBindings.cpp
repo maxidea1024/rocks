@@ -70,7 +70,8 @@ public:
             Span<const ShaderSamplerUse> uses, GlesPlan& out, String& diagnostics) noexcept
         : reflection_(reflection), layout_(layout), uses_(uses), out_(out),
           diagnostics_(diagnostics), arrays_(out.header.GetAllocator()),
-          samplers_(out.header.GetAllocator()), copies_(out.header.GetAllocator()) {
+          samplers_(out.header.GetAllocator()), copies_(out.header.GetAllocator()),
+          typedNames_(out.header.GetAllocator()) {
     }
 
     bool Run() noexcept {
@@ -110,16 +111,16 @@ public:
                 break;
             }
             case ShaderResourceKind::StorageImage:
-                if (!out_.bindings.TryPushBack(GlesResourceBinding{stageSet, binding, images})) {
-                    return Fail(diagnostics_, "out of memory");
+                if (!AddBinding(stageSet, binding, images, StringView())) {
+                    return false;
                 }
 
                 resource.slot = static_cast<uint16>(images++);
                 break;
             case ShaderResourceKind::StorageBufferRead:
             case ShaderResourceKind::StorageBufferReadWrite:
-                if (!out_.bindings.TryPushBack(GlesResourceBinding{stageSet, binding, storage})) {
-                    return Fail(diagnostics_, "out of memory");
+                if (!AddBinding(stageSet, binding, storage, StringView())) {
+                    return false;
                 }
 
                 resource.slot = static_cast<uint16>(storage++);
@@ -146,6 +147,24 @@ public:
     }
 
 private:
+    // typed buffer의 값 2 샘플러 항목과 그 이름을 가진 binding 항목이다.
+    struct TypedName {
+        usize sampler = 0;
+        usize binding = 0;
+    };
+
+    bool AddBinding(uint32 set, uint32 binding, uint32 glBinding, StringView name) noexcept {
+        auto entry = out_.bindings.TryEmplaceBack(out_.header.GetAllocator());
+        if (!entry || !entry.Value()->name.TryAssign(name)) {
+            return Fail(diagnostics_, "out of memory");
+        }
+
+        entry.Value()->set = set;
+        entry.Value()->binding = binding;
+        entry.Value()->glBinding = glBinding;
+        return true;
+    }
+
     const ShaderReflectedResource* FindBuffer(StringView name, bool root) const noexcept {
         for (const ShaderReflectedResource& resource : reflection_.resources) {
             if (resource.kind == ShaderResourceKind::ConstantBuffer &&
@@ -182,12 +201,21 @@ private:
         }
 
         if (use == nullptr) {
-            // typed buffer(samplerBuffer)는 결합 목록 밖: SPIR-V binding을 유닛으로 바꾼다.
+            // typed buffer(samplerBuffer)는 결합 목록 밖: SPIR-V binding을 유닛으로 바꾸고 이름을
+            // 결합과 같은 `<단계>s<순번>`으로 바꾼다(VS·PS가 함께 읽으면 원문 이름은 단계마다 다른
+            // 유닛의 같은 uniform이 되어 링크 오류다 — 16.1절 SSD102). 값 2 이름은 머리를 만들 때
+            // 그 binding 이름을 가리킨다(배열이 다 찬 뒤).
+            char name[TextBytes];
+            (void)snprintf(name, sizeof(name), "%cs%u", StageLetter(stage), ordinal);
+            const TypedName typed{samplers_.Size(), out_.bindings.Size()};
+            if (!AddBinding(stageSet, binding, unit, StringView(name))) {
+                return false;
+            }
+
             const bool pushed =
-                static_cast<bool>(
-                    out_.bindings.TryPushBack(GlesResourceBinding{stageSet, binding, unit})) &&
+                static_cast<bool>(typedNames_.TryPushBack(typed)) &&
                 static_cast<bool>(samplers_.TryPushBack(ShaderGlesSampler{
-                    static_cast<uint16>(unit), resource.name, ShaderSamplerSource::None}));
+                    static_cast<uint16>(unit), StringView(), ShaderSamplerSource::None}));
             return pushed || Fail(diagnostics_, "out of memory");
         }
 
@@ -398,6 +426,10 @@ private:
         ShaderGlesBindingHeader header(out_.header.GetAllocator());
         header.stage = layout_.stage;
         header.attributeMask = layout_.attributeMask;
+        for (const TypedName& typed : typedNames_) {
+            samplers_[typed.sampler].name = out_.bindings[typed.binding].name.View();
+        }
+
         usize combined = 0;
         for (ShaderGlesSampler& sampler : samplers_) {
             if (sampler.name.IsEmpty()) {
@@ -428,6 +460,7 @@ private:
     Array<ShaderGlesUniformArray> arrays_;
     Array<ShaderGlesSampler> samplers_;
     Array<ShaderGlesCopy> copies_;
+    Array<TypedName> typedNames_;
 };
 
 // 식별자 at에서 시작하는 토큰의 끝이다.

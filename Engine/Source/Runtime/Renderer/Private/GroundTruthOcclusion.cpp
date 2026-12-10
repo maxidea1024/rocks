@@ -69,7 +69,7 @@ void UpdateHorizon(const GtaoParameters& parameters, const Vec3& sampleView, con
     const Vec3 v = sampleView - viewPos;
     const float lengthSquared = Dot(v, v);
     const float inverseLength = GtaoRsqrtFast(lengthSquared + GtaoLengthEpsilon);
-    const float falloff = detail::AoSaturate(lengthSquared * attenFactor);
+    const float falloff = detail::HlslSaturate(lengthSquared * attenFactor);
     if (falloff < 1.0f) {
         float angle = Dot(v, viewDir) * inverseLength;
         angle = detail::LerpHlsl(angle, best, falloff);
@@ -204,8 +204,8 @@ float CombinedPixel(const AmbientOcclusionReferenceInputs& inputs, const GtaoPar
 
     float ao = sum / static_cast<float>(angleCount);
     ao *= 2.0f / math::Pi<float>;
-    ao = detail::LerpHlsl(ao, 1.0f,
-                          detail::AoSaturate(sceneDepth * parameters.fadeMul + parameters.fadeAdd));
+    ao = detail::LerpHlsl(
+        ao, 1.0f, detail::HlslSaturate(sceneDepth * parameters.fadeMul + parameters.fadeAdd));
     return ao;
 }
 
@@ -472,7 +472,7 @@ bool ComputeGtaoCombinedReference(const AmbientOcclusionReferenceInputs& inputs,
             const float value = CombinedPixel(inputs, parameters, x, y, pixelUncertain);
             const usize index = TexelIndex(extent, x, y);
             // RGBA8Unorm 저장(saturate — NaN은 0)과 같다.
-            out[index] = detail::AoSaturate(value);
+            out[index] = detail::HlslSaturate(value);
             uncertain[index] = pixelUncertain ? 1 : 0;
         }
     }
@@ -529,8 +529,8 @@ bool ComputeGtaoSpatialFilterReference(const AmbientOcclusionReferenceInputs& in
                     const int32 sy = y + dy;
                     const float sampleAo = aoAt(sx, sy);
                     const float sampleZ = depthAt(sx, sy);
-                    const float weight = 1.0f - detail::AoSaturate(math::Abs(planeZ - sampleZ) *
-                                                                   GtaoSpatialDepthWeight);
+                    const float weight = 1.0f - detail::HlslSaturate(math::Abs(planeZ - sampleZ) *
+                                                                     GtaoSpatialDepthWeight);
                     sumAo += sampleAo * weight;
                     sumWeight += weight;
                     planeZ += zDiffX;
@@ -551,7 +551,7 @@ bool ComputeGtaoSpatialFilterReference(const AmbientOcclusionReferenceInputs& in
                 1.0f - (1.0f - platform::PlatformMath::Pow(math::Abs(sumAo), power)) *
                            parameters.intensity;
             const usize index = TexelIndex(extent, x, y);
-            out[index] = detail::AoSaturate(adjusted);
+            out[index] = detail::HlslSaturate(adjusted);
             uncertain[index] = pixelUncertain ? 1 : 0;
         }
     }
@@ -597,7 +597,7 @@ bool ComputeGtaoUpsampleReference(const GtaoParameters& parameters, Span<const f
                     const int32 y0 = sy < 0 ? y - 1 : y;
                     const float top = axisLerp(at(x0, y0), at(x0 + 1, y0), sx);
                     const float bottom = axisLerp(at(x0, y0 + 1), at(x0 + 1, y0 + 1), sx);
-                    const float value = detail::AoSaturate(axisLerp(top, bottom, sy));
+                    const float value = detail::HlslSaturate(axisLerp(top, bottom, sy));
                     result = value < result ? value : result;
                 }
             }
@@ -705,9 +705,9 @@ bool ComputeGtaoTemporalReference(const GtaoTemporalParameters& parameters,
             const float deviceZ = inputs.sceneDepth[TexelIndex(extent, x, y)];
             const Vec2 prevUv = pixel.Reproject(uv, deviceZ, false);
             const Vec2 pixelVelocity(uv.x - prevUv.x, uv.y - prevUv.y);
-            const float velocityMagnitude =
-                detail::AoSaturate(platform::PlatformMath::Sqrt(Dot(pixelVelocity, pixelVelocity)) *
-                                   GtaoTemporalVelocityScale);
+            const float velocityMagnitude = detail::HlslSaturate(
+                platform::PlatformMath::Sqrt(Dot(pixelVelocity, pixelVelocity)) *
+                GtaoTemporalVelocityScale);
             bool edge = false;
             const int32 dx =
                 WrapTexel(TemporalFloor(prevUv.x * static_cast<float>(extent.x), edge), extent.x);
@@ -720,10 +720,10 @@ bool ComputeGtaoTemporalReference(const GtaoTemporalParameters& parameters,
             const float difference =
                 (pixelVelocity.x - destVelocity.x) + (pixelVelocity.y - destVelocity.y);
             const float compare =
-                1.0f - detail::AoSaturate(math::Abs(difference) * GtaoTemporalVelocityScale);
+                1.0f - detail::HlslSaturate(math::Abs(difference) * GtaoTemporalVelocityScale);
             const float rangeValue = detail::LerpHlsl(GtaoTemporalRange, 0.0f, velocityMagnitude);
-            const float minAo = detail::AoSaturate(newAo - rangeValue);
-            const float maxAo = detail::AoSaturate(newAo + rangeValue);
+            const float minAo = detail::HlslSaturate(newAo - rangeValue);
+            const float maxAo = detail::HlslSaturate(newAo + rangeValue);
             const float historyPrev = pixel.ReadHistoryClamp(prevUv, minAo, maxAo);
             bool thisEdge = false;
             const int32 hx = TemporalFloor(uv.x * static_cast<float>(historySize.x), thisEdge);
@@ -733,7 +733,7 @@ bool ComputeGtaoTemporalReference(const GtaoTemporalParameters& parameters,
             const float history = detail::LerpHlsl(historyThis, historyPrev, compare);
             const usize index = TexelIndex(extent, x, y);
             out[index] =
-                detail::AoSaturate(detail::LerpHlsl(history, newAo, parameters.blendWeight));
+                detail::HlslSaturate(detail::LerpHlsl(history, newAo, parameters.blendWeight));
             uncertain[index] = pixel.uncertain ? 1 : 0;
         }
     }

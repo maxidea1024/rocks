@@ -2,10 +2,10 @@ using Rocks.Build;
 using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
-// OS desktop dialogs for editor tools (Docs/Design/RocksStrata section 23 STD55): the open file dialog that the Asset Browser Import button
-// shows. Not a runtime module - games never open it. Private/Common is platform neutral (filter strings); Windows uses Private/Win64
-// (IFileOpenDialog), other platforms Private/Unsupported until their dialog exists (macOS NSOpenPanel and the Linux portal are follow-up
-// work).
+// OS desktop dialogs for editor tools (Docs/Design/RocksStrata sections 23 STD55 and 27 STD97): the open file dialog that the Asset Browser
+// Import button shows, the save file dialog and the folder picker. Not a runtime module - games never open it. Private/Common is platform
+// neutral (filter strings, argument checks); Windows uses Private/Win64 (IFileOpenDialog, IFileSaveDialog, FOS_PICKFOLDERS), other
+// platforms Private/Unsupported until their dialogs exist (macOS NSOpenPanel/NSSavePanel and the Linux portal are follow-up work).
 public sealed class DesktopDialogs : EngineModuleRules
 {
     protected override string Group => "Developer";

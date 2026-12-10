@@ -13,6 +13,7 @@
 
 namespace rocks::ui {
 
+class NotificationList;
 class OutputLog;
 class TextShaper;
 
@@ -20,15 +21,20 @@ class TextShaper;
 
 namespace rocks::editor {
 
-// 셸 내용이다(Docs/Design/RocksStrata 16.3절 4): 주 독 영역과 아래 한 줄 상태 표시줄을 세로로 쌓은
-// 루트.
+// 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92): 주 독 영역과 아래 한 줄 상태 표시줄을
+// 세로로 쌓고 그 위에 알림 목록을 겹친 루트(Overlay).
 struct ShellContent {
     SharedPtr<ui::DockManager> area;
     SharedPtr<ui::Frame> statusBar;
     // 상태 표시줄 글자 레이블이다(self-test가 글자를 그렸는지 본다).
     SharedPtr<ui::TextLabel> statusText;
+    // 주 창 알림 목록이다(27장 STD92 — root Overlay 맨 위, 입력을 받지 않는다).
+    SharedPtr<ui::NotificationList> notifications;
     SharedPtr<ui::Element> root;
 };
+
+// 셸이 쓰는 모듈 이름(패널 소유자)이다.
+inline constexpr StringView ShellModuleName = "EditorFramework";
 
 // 셸 기본 패널 ID다(16.3절 4 — Log 자리·부품 갤러리 자리).
 inline constexpr StringView LogPanelId = "OutputLog";
@@ -42,10 +48,12 @@ struct ShellResources {
     const ui::StyleSet& strata;
 };
 
-// 주 독 영역과 상태 표시줄로 셸 내용을 만든다. 오류는 할당·글자 셰이핑 오류, StrataStyle 값이
-// 없으면 NotFound(계약 위반 — Error를 남긴다)다.
+// 주 독 영역·상태 표시줄·알림 목록으로 셸 내용을 만든다. shaper는 알림 글자를 셰이핑한다(셸
+// 수명). 오류는 할당·글자 셰이핑 오류, StrataStyle 값이 없으면 NotFound(계약 위반 — Error를
+// 남긴다)다.
 Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFactory& makeLabel,
-                                       const ShellResources& resources) noexcept;
+                                       const ShellResources& resources,
+                                       SharedPtr<ui::TextShaper> shaper) noexcept;
 
 // 셸 Output Log 패널의 재료와 만든 부품이다(Docs/Design/RocksStrata 21.3절). sink가 없으면 안내
 // 패널이다(STD40). view는 마지막으로 만든 부품의 약한 참조다(self-test가 읽는다 — 탭을 닫으면

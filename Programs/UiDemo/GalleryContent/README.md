@@ -6,6 +6,7 @@ UiDemo Effects 탭 "UI Material"·"Asset Brush" 묶음이 쓰는 UI 머티리얼
 | --- | --- | --- |
 | `/Game/Textures/T_UiPlaceholder` | `Sources/Placeholder.png` | 4×4 흰색 자리표시 — `M_UiRetainerRipple` Surface 파라미터 기본값(텍스처 파라미터 노드는 기본 텍스처가 필요하다) |
 | `/Game/Textures/T_UiSample` | `Sources/UiSample.png` | 64×64 네 사분면(왼쪽 위 빨강·오른쪽 위 초록·왼쪽 아래 파랑·오른쪽 아래 흰색) — 텍스처 에셋 brush 줄과 self-test 픽셀 판정 |
+| `/Game/Textures/T_UiGlassDrop` | `Sources/GlassDrop.png` | 128×128 물방울 덮임(알파, RGB 흰색). `distanceField` 켬·spread 32라 192×192 R16Float 거리장으로 쿠킹된다 — "Liquid Glass (asset)" 줄과 self-test 195–197([UiToolkit 43.8절 16](../../../Docs/Design/UiToolkit/43-LiquidGlass.ko.md)) |
 | `/Game/Materials/M_UiTimeGradient` | `Sources/Materials/M_UiTimeGradient.rmaterial` | Translucent, 머티리얼 시간으로 흐르는 가로 그라디언트 |
 | `/Game/Materials/M_UiProgress` | `Sources/Materials/M_UiProgress.rmaterial` | Translucent, `Progress`(기본 0.5)까지 `FillColor`로 채운 진행 막대 |
 | `/Game/Materials/M_UiRetainerRipple` | `Sources/Materials/M_UiRetainerRipple.rmaterial` | AlphaComposite, retainer 표면(`Surface`)을 `Strength`(기본 0.02) 사인 물결로 흔든다(Clamp sampler) |
@@ -38,6 +39,8 @@ $CMD asset-reimport /Game/Materials/M_UiProgress
 ```sh
 $CMD asset-import /Game/Textures/T_UiPlaceholder Sources/Placeholder.png --asset-id=0b70a001-5c3e-4d21-9f6a-0000000000a1
 $CMD asset-import /Game/Textures/T_UiSample Sources/UiSample.png --asset-id=0b70a001-5c3e-4d21-9f6a-0000000000a2
+$CMD asset-import /Game/Textures/T_UiGlassDrop Sources/GlassDrop.png --asset-id=0b70a001-5c3e-4d21-9f6a-0000000000a3
+$CMD asset-set /Game/Textures/T_UiGlassDrop distanceField=true distanceFieldSpread=32
 $CMD asset-import /Game/Materials/M_UiTimeGradient Sources/Materials/M_UiTimeGradient.rmaterial --asset-id=9c303723-b73b-436d-912a-a595d7d1820f
 $CMD asset-import /Game/Materials/M_UiProgress Sources/Materials/M_UiProgress.rmaterial --asset-id=85351bfd-33ca-4311-9dc3-acfb7bf0d8ee
 $CMD asset-import /Game/Materials/M_UiRetainerRipple Sources/Materials/M_UiRetainerRipple.rmaterial --asset-id=5f0f35d9-cb09-43c2-b3fd-c81a0f89f034
