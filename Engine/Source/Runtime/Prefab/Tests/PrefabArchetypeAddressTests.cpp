@@ -13,6 +13,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SkipFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
@@ -25,6 +26,7 @@
 // 풀이·삭제 조각·실효 루트·주소 모호성·층 계약.
 using namespace rocks;
 using world_fixture::NeedyActor;
+using world_fixture::PrefabSoftActor;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
 using world_fixture::SubobjectActor;
@@ -48,6 +50,8 @@ constexpr double OuterOffset = 100.0;
 constexpr double InnerOffset = 25.0;
 // 노드 정보 순서를 바꾼 시험이 쓰는 임의 NodeGuid다(겹쳐도 된다 — 유일 검사 없음).
 constexpr Guid ArbitraryNode{0x4152424954000000ull, 9};
+// Soft 값 대상 에셋이다(EditorOnly 값이 Cooked 본문에서 빠지는지 본다).
+constexpr AssetId SoftTarget{Guid{0x534f465454000000ull, 1}};
 
 // World·Prefab·fixture 타입을 등록한 TypeRegistry와 World 하나다.
 struct AddressScene {
@@ -91,6 +95,24 @@ struct AddressScene {
         CHECK(world->With<Actor>(actor,
                                  [&](Actor& value) noexcept { entity = value.GetEntityGuid(); }));
         return entity;
+    }
+
+    // 노드마다 Actor면 entityGuid, 아니면 빈 Guid다(EncodePrefabNodes의 기대 주소 Entity — 빈
+    // 경로라 entityGuid 그대로).
+    Array<Guid> EntitiesOf(Span<const ObjectHandle> nodes) noexcept {
+        Array<Guid> out(allocator);
+        for (const ObjectHandle node : nodes) {
+            Guid entity{};
+            auto actor = world->Objects().Resolve<Actor>(world->Access(), node);
+            if (actor) {
+                auto pointer = actor.Value().Get();
+                entity = pointer ? pointer.Value()->GetEntityGuid() : Guid{};
+            }
+
+            CHECK(out.TryPushBack(entity));
+        }
+
+        return out;
     }
 
     // roots 본문을 인코딩해 Editor 해석 입력을 만든다.
@@ -231,11 +253,14 @@ void AddArchetypeAddress(PrefabOverrideSet& set, std::initializer_list<Guid> pat
 
 // 집합에 추가 노드 하나를 더한다(주소는 빈 경로의 node).
 void AddAddedNode(PrefabOverrideSet& set, PrefabAddedNodeKind kind, const Guid& node,
-                  const Guid& type = Guid{}) noexcept {
+                  const Guid& type = Guid{}, uint32 parent = 0,
+                  const Guid& subobject = Guid{}) noexcept {
     CHECK(set.addresses.TryPushBack(MakeAddress(set.addresses.GetAllocator(), {}, node)));
     PrefabAddedNode added(set.added.GetAllocator());
     added.kind = kind;
     added.type = type;
+    added.parent = parent;
+    added.subobject = subobject;
     CHECK(set.added.TryPushBack(Move(added)));
 }
 
@@ -378,9 +403,9 @@ TEST(PrefabArchetype_FinishNestedAddresses) {
 }
 
 // FinishPrefabArchetype의 부품 계약(15.16절): NodeTable·노드 경로 길이, 경로 번호 범위, 0번이 빈
-// 경로가 아님, 경로와 transforms 길이 다름, 경로가 MaxPrefabNestingDepth보다 김은 InvalidArgument
-// (진단 코드 없음)이고, 같은 주소의 노드 둘은 InvalidArgument·PrefabDuplicateNodeGuid다. 진단
-// asset은 부품의 asset이다.
+// 경로가 아님, 1번 이후가 빈 경로, 경로 원소가 빈 Guid, 같은 경로 행 둘, 경로와 transforms 길이
+// 다름, 경로가 MaxPrefabNestingDepth보다 김은 InvalidArgument (진단 코드 없음)이고, 같은 주소의
+// 노드 둘은 InvalidArgument·PrefabDuplicateNodeGuid다. 진단 asset은 부품의 asset이다.
 TEST(PrefabArchetype_FinishRejectsMalformedParts) {
     AddressScene scene;
     const ObjectHandle first = scene.Spawn<SaveActor>();
@@ -397,10 +422,14 @@ TEST(PrefabArchetype_FinishRejectsMalformedParts) {
         FirstPathNotEmpty,
         TransformsLength,
         PathTooLong,
+        LaterPathEmpty,
+        EmptyInstance,
+        SamePathRows,
         SameAddress
     };
     const Break cases[] = {Break::TableLength,       Break::NodePathsLength,  Break::PathNumber,
                            Break::FirstPathNotEmpty, Break::TransformsLength, Break::PathTooLong,
+                           Break::LaterPathEmpty,    Break::EmptyInstance,    Break::SamePathRows,
                            Break::SameAddress};
     for (const Break broken : cases) {
         PrefabArchetypeParts parts(scene.allocator);
@@ -435,6 +464,16 @@ TEST(PrefabArchetype_FinishRejectsMalformedParts) {
             }
 
             break;
+        case Break::LaterPathEmpty:
+            parts.paths[1].path.Clear();
+            parts.paths[1].transforms.Clear();
+            break;
+        case Break::EmptyInstance:
+            parts.paths[1].path[0] = Guid{};
+            break;
+        case Break::SamePathRows:
+            REQUIRE(PushPath(parts.paths, {OuterInstance}, {InnerOffset}));
+            break;
         case Break::SameAddress:
             parts.nodePaths[1] = 0;
             parts.nodeInfo[1].node = parts.nodeInfo[0].node;
@@ -466,10 +505,11 @@ TEST(PrefabArchetype_FinishRejectsMalformedParts) {
 
 // EncodePrefabNodes(15.16절): 호출자가 준 노드 순서·노드 정보 그대로 인코딩한다 —
 // EncodePrefabBody의 노드 순서·노드 정보를 주면 같은 byte이고, 다른 순서·겹친 NodeGuid도
-// 받는다(유일 검사 없음). NodeTable의 종류·SubobjectGuid가 노드 정보와 다르면
-// PrefabNodeTableMismatch, 길이 다름 InvalidArgument, 집합 밖 강한 참조·SoftEntityId
-// PrefabExternalReference, Required null InvalidArgument, 노드 수 한도 PrefabNodeLimit이고 실패하면
-// 결과를 비운다.
+// 받는다(유일 검사 없음). Cooked 구성은 EditorOnly 값을 뺀 본문이다. NodeTable의
+// 종류·SubobjectGuid가 노드 정보와 다르면 PrefabNodeTableMismatch, 길이 다름·Actor entityGuid가
+// 기대 주소 Entity와 다름 InvalidArgument, Outer가 뒤에 옴 graph 오류, 집합 밖 강한
+// 참조·SoftEntityId PrefabExternalReference, Required null InvalidArgument, 노드 수 한도
+// PrefabNodeLimit이고 실패하면 결과를 비운다.
 TEST(PrefabBody_EncodeNodesExplicitOrder) {
     AddressScene scene;
     ObjectRegistry& objects = scene.world->Objects();
@@ -494,10 +534,11 @@ TEST(PrefabBody_EncodeNodesExplicitOrder) {
     }
 
     REQUIRE(nodes.Size() == reference.nodeInfo.Size());
+    const Array<Guid> entities = scene.EntitiesOf(nodes.View());
     PrefabBodyEncodeResult same(scene.allocator);
     REQUIRE(EncodePrefabNodes(scene.allocator, objects, scene.types, access,
                               ClassDefaultsConfiguration::Editor, nodes.View(),
-                              reference.nodeInfo.View(), same, nullptr));
+                              reference.nodeInfo.View(), entities.View(), same, nullptr));
     REQUIRE(same.bytes.Size() == reference.bytes.Size());
     bool sameBytes = true;
     for (usize index = 0; index < same.bytes.Size(); ++index) {
@@ -521,10 +562,11 @@ TEST(PrefabBody_EncodeNodesExplicitOrder) {
         REQUIRE(info.TryPushBack(node));
     }
 
+    const Array<Guid> reversedEntities = scene.EntitiesOf(reversed.View());
     PrefabBodyEncodeResult other(scene.allocator);
     REQUIRE(EncodePrefabNodes(scene.allocator, objects, scene.types, access,
                               ClassDefaultsConfiguration::Editor, reversed.View(), info.View(),
-                              other, nullptr));
+                              reversedEntities.View(), other, nullptr));
     REQUIRE(other.nodeInfo.Size() == info.Size());
     for (const PrefabNodeInfo& node : other.nodeInfo) {
         CHECK(node.node == ArbitraryNode);
@@ -536,19 +578,13 @@ TEST(PrefabBody_EncodeNodesExplicitOrder) {
     REQUIRE(table.Size() == reversed.Size());
     CHECK(table[0].outer == 0);
 
-    // Cooked 구성도 같은 노드로 인코딩한다(Record는 그 구성의 기본값 대비).
-    PrefabBodyEncodeResult cooked(scene.allocator);
-    CHECK(EncodePrefabNodes(scene.allocator, objects, scene.types, access,
-                            ClassDefaultsConfiguration::Cooked, nodes.View(),
-                            reference.nodeInfo.View(), cooked, nullptr));
-
     auto expectFailure = [&](Span<const ObjectHandle> set, Span<const PrefabNodeInfo> nodeInfo,
-                             ErrorCode error, AssetDiagnosticCode code) {
+                             Span<const Guid> expected, ErrorCode error, AssetDiagnosticCode code) {
         PrefabBodyEncodeResult out(scene.allocator);
         AssetDiagnostic failure;
-        auto made =
-            EncodePrefabNodes(scene.allocator, objects, scene.types, access,
-                              ClassDefaultsConfiguration::Editor, set, nodeInfo, out, &failure);
+        auto made = EncodePrefabNodes(scene.allocator, objects, scene.types, access,
+                                      ClassDefaultsConfiguration::Editor, set, nodeInfo, expected,
+                                      out, &failure);
         REQUIRE(!made);
         CHECK(made.Error() == error);
         CHECK(failure.error == error);
@@ -557,16 +593,53 @@ TEST(PrefabBody_EncodeNodesExplicitOrder) {
         CHECK(out.nodeInfo.IsEmpty());
     };
 
-    // 길이 다름.
-    expectFailure(nodes.View(), reference.nodeInfo.View().Left(1), ErrorCode::InvalidArgument,
-                  AssetDiagnosticCode::None);
+    // 길이 다름(노드 정보·기대 Entity).
+    expectFailure(nodes.View(), reference.nodeInfo.View().Left(1), entities.View(),
+                  ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+    expectFailure(nodes.View(), reference.nodeInfo.View(), entities.View().Left(1),
+                  ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+
+    // Actor entityGuid가 기대 주소 Entity와 다름(Actor가 아닌 자리는 보지 않는다).
+    {
+        Array<Guid> wrong(scene.allocator);
+        REQUIRE(wrong.TryAppend(entities.View()));
+        wrong[0] = ArbitraryNode;
+        expectFailure(nodes.View(), reference.nodeInfo.View(), wrong.View(),
+                      ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+        Array<Guid> loose(scene.allocator);
+        REQUIRE(loose.TryAppend(entities.View()));
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            loose[index] = nodes[index] == component.Value() ? ArbitraryNode : loose[index];
+        }
+
+        PrefabBodyEncodeResult kept(scene.allocator);
+        CHECK(EncodePrefabNodes(scene.allocator, objects, scene.types, access,
+                                ClassDefaultsConfiguration::Editor, nodes.View(),
+                                reference.nodeInfo.View(), loose.View(), kept, nullptr));
+    }
+
+    // Outer가 Inner보다 뒤에 오면 graph가 거부한다.
+    {
+        Array<ObjectHandle> inverted(scene.allocator);
+        REQUIRE(inverted.TryPushBack(component.Value()));
+        REQUIRE(inverted.TryPushBack(second));
+        Array<PrefabNodeInfo> invertedInfo(scene.allocator);
+        REQUIRE(invertedInfo.TryResize(2));
+        const Array<Guid> invertedEntities = scene.EntitiesOf(inverted.View());
+        PrefabBodyEncodeResult out(scene.allocator);
+        auto made = EncodePrefabNodes(scene.allocator, objects, scene.types, access,
+                                      ClassDefaultsConfiguration::Editor, inverted.View(),
+                                      invertedInfo.View(), invertedEntities.View(), out, nullptr);
+        REQUIRE(!made);
+        CHECK(out.bytes.IsEmpty());
+    }
 
     // 종류 다름: Object 노드를 선언 subobject라 한다.
     {
         Array<PrefabNodeInfo> wrong(scene.allocator);
         REQUIRE(wrong.TryAppend(reference.nodeInfo.View()));
         wrong[0].kind = PrefabNodeKind::ClassSubobject;
-        expectFailure(nodes.View(), wrong.View(), ErrorCode::InvalidArgument,
+        expectFailure(nodes.View(), wrong.View(), entities.View(), ErrorCode::InvalidArgument,
                       AssetDiagnosticCode::PrefabNodeTableMismatch);
     }
 
@@ -580,6 +653,7 @@ TEST(PrefabBody_EncodeNodesExplicitOrder) {
         Array<ObjectHandle> ownerNodes(scene.allocator);
         REQUIRE(ownerNodes.TryPushBack(owner));
         REQUIRE(objects.CollectInners(access, owner, InnerOrder::DepthFirst, ownerNodes));
+        const Array<Guid> ownerEntities = scene.EntitiesOf(ownerNodes.View());
         usize declared = ownerBody.nodeInfo.Size();
         for (usize index = 0; index < ownerBody.nodeInfo.Size(); ++index) {
             if (ownerBody.nodeInfo[index].kind == PrefabNodeKind::ClassSubobject) {
@@ -593,17 +667,49 @@ TEST(PrefabBody_EncodeNodesExplicitOrder) {
         REQUIRE(asObject.TryAppend(ownerBody.nodeInfo.View()));
         asObject[declared].kind = PrefabNodeKind::Object;
         asObject[declared].subobject = Guid{};
-        expectFailure(ownerNodes.View(), asObject.View(), ErrorCode::InvalidArgument,
-                      AssetDiagnosticCode::PrefabNodeTableMismatch);
+        expectFailure(ownerNodes.View(), asObject.View(), ownerEntities.View(),
+                      ErrorCode::InvalidArgument, AssetDiagnosticCode::PrefabNodeTableMismatch);
         Array<PrefabNodeInfo> otherSubobject(scene.allocator);
         REQUIRE(otherSubobject.TryAppend(ownerBody.nodeInfo.View()));
         otherSubobject[declared].subobject = ArbitraryNode;
-        expectFailure(ownerNodes.View(), otherSubobject.View(), ErrorCode::InvalidArgument,
-                      AssetDiagnosticCode::PrefabNodeTableMismatch);
+        expectFailure(ownerNodes.View(), otherSubobject.View(), ownerEntities.View(),
+                      ErrorCode::InvalidArgument, AssetDiagnosticCode::PrefabNodeTableMismatch);
         PrefabBodyEncodeResult ownerAgain(scene.allocator);
         CHECK(EncodePrefabNodes(scene.allocator, objects, scene.types, access,
                                 ClassDefaultsConfiguration::Editor, ownerNodes.View(),
-                                ownerBody.nodeInfo.View(), ownerAgain, nullptr));
+                                ownerBody.nodeInfo.View(), ownerEntities.View(), ownerAgain,
+                                nullptr));
+    }
+
+    // Cooked 구성: EditorOnly 값이 빠져 Editor 본문보다 짧다(Record는 그 구성의 기본값 대비).
+    {
+        const ObjectHandle soft = scene.Spawn<PrefabSoftActor>();
+        REQUIRE(scene.world->With<PrefabSoftActor>(soft, [&](PrefabSoftActor& value) noexcept {
+            return
+#if ROCKS_WITH_EDITOR_DATA
+                value.editorOnly.TryAssign(SoftTarget, "").IsOk() &&
+#endif
+                value.required.TryAssign(SoftTarget, "").IsOk();
+        }));
+        Array<ObjectHandle> softNodes(scene.allocator);
+        REQUIRE(softNodes.TryPushBack(soft));
+        REQUIRE(objects.CollectInners(access, soft, InnerOrder::DepthFirst, softNodes));
+        const Array<Guid> softEntities = scene.EntitiesOf(softNodes.View());
+        Array<PrefabNodeInfo> softInfo(scene.allocator);
+        REQUIRE(softInfo.TryResize(softNodes.Size()));
+        PrefabBodyEncodeResult editor(scene.allocator);
+        PrefabBodyEncodeResult cooked(scene.allocator);
+        REQUIRE(EncodePrefabNodes(scene.allocator, objects, scene.types, access,
+                                  ClassDefaultsConfiguration::Editor, softNodes.View(),
+                                  softInfo.View(), softEntities.View(), editor, nullptr));
+        REQUIRE(EncodePrefabNodes(scene.allocator, objects, scene.types, access,
+                                  ClassDefaultsConfiguration::Cooked, softNodes.View(),
+                                  softInfo.View(), softEntities.View(), cooked, nullptr));
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(cooked.bytes.Size() < editor.bytes.Size());
+#else
+        CHECK(cooked.bytes.Size() == editor.bytes.Size());
+#endif
     }
 
     // 집합 밖 강한 참조와 SoftEntityId.
@@ -614,16 +720,16 @@ TEST(PrefabBody_EncodeNodesExplicitOrder) {
         return objects.SetReference(access, component.Value(), value.sibling,
                                     outsideComponent.Value());
     }));
-    expectFailure(nodes.View(), reference.nodeInfo.View(), ErrorCode::InvalidArgument,
-                  AssetDiagnosticCode::PrefabExternalReference);
+    expectFailure(nodes.View(), reference.nodeInfo.View(), entities.View(),
+                  ErrorCode::InvalidArgument, AssetDiagnosticCode::PrefabExternalReference);
     REQUIRE(scene.world->With<SaveComponent>(component.Value(), [&](SaveComponent& value) noexcept {
         return objects.SetReference(access, component.Value(), value.sibling, ObjectHandle{});
     }));
     const Guid outsideEntity = scene.EntityOf(outside);
     REQUIRE(scene.world->With<SaveActor>(
         first, [&](SaveActor& value) noexcept { value.target.entity = outsideEntity; }));
-    expectFailure(nodes.View(), reference.nodeInfo.View(), ErrorCode::InvalidArgument,
-                  AssetDiagnosticCode::PrefabExternalReference);
+    expectFailure(nodes.View(), reference.nodeInfo.View(), entities.View(),
+                  ErrorCode::InvalidArgument, AssetDiagnosticCode::PrefabExternalReference);
     REQUIRE(scene.world->With<SaveActor>(
         first, [&](SaveActor& value) noexcept { value.target.entity = Guid{}; }));
 
@@ -635,21 +741,24 @@ TEST(PrefabBody_EncodeNodesExplicitOrder) {
         REQUIRE(objects.CollectInners(access, needy, InnerOrder::DepthFirst, needyNodes));
         Array<PrefabNodeInfo> needyInfo(scene.allocator);
         REQUIRE(needyInfo.TryResize(needyNodes.Size()));
-        expectFailure(needyNodes.View(), needyInfo.View(), ErrorCode::InvalidArgument,
-                      AssetDiagnosticCode::None);
+        const Array<Guid> needyEntities = scene.EntitiesOf(needyNodes.View());
+        expectFailure(needyNodes.View(), needyInfo.View(), needyEntities.View(),
+                      ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
     }
 
     // 노드 수 한도(인코딩 전에 끝난다).
     {
         Array<ObjectHandle> many(scene.allocator);
         Array<PrefabNodeInfo> manyInfo(scene.allocator);
+        Array<Guid> manyEntities(scene.allocator);
         for (uint32 index = 0; index <= MaxPrefabNodes; ++index) {
             REQUIRE(many.TryPushBack(first));
         }
 
         REQUIRE(manyInfo.TryResize(many.Size()));
-        expectFailure(many.View(), manyInfo.View(), ErrorCode::CapacityExceeded,
-                      AssetDiagnosticCode::PrefabNodeLimit);
+        REQUIRE(manyEntities.TryResize(many.Size()));
+        expectFailure(many.View(), manyInfo.View(), manyEntities.View(),
+                      ErrorCode::CapacityExceeded, AssetDiagnosticCode::PrefabNodeLimit);
     }
 }
 
@@ -738,6 +847,49 @@ TEST(PrefabOverridePlan_LayeredAddresses) {
         CHECK(plan.roots[3] == plan.archetypeCount + 1);
     }
 
+    // 주 층 노드를 지우면 주 층 루트 하나·중첩 루트·추가 루트가 남는다.
+    {
+        PrefabOverrideSet set(scene.allocator);
+        makeSet(set, false);
+        CHECK(set.removed.TryPushBack(1u));
+        OverridePlan plan(scene.allocator);
+        AssetDiagnosticCode rejection = AssetDiagnosticCode::None;
+        REQUIRE(BuildOverridePlan(Span<const OverridePlanLayer>(layers, 2), scene.types, set, false,
+                                  plan, rejection));
+        REQUIRE(plan.skip.Size() == plan.archetypeCount);
+        CHECK(plan.skip[plan.nodes[0]] == 1);
+        REQUIRE(plan.roots.Size() == 3);
+        CHECK(plan.roots[0] != plan.nodes[0]);
+        CHECK(plan.roots[1] == main->NodeCount() + nested->Roots()[0]);
+        CHECK(plan.rootGuids[1] == DerivePrefabEntityId(AddedInstance, innerGuid));
+    }
+
+    // 추가 중첩 층의 선언 subobject 삭제는 주 층과 같이 거부한다(층 안 노드 정보로 판정).
+    {
+        const ObjectHandle owner = scene.Spawn<SubobjectActor>();
+        const ObjectHandle ownerRoots[] = {owner};
+        const SharedPtr<const PrefabArchetype> holder = scene.Resolve(ownerRoots);
+        REQUIRE(holder.Get() != nullptr);
+        Guid declared{};
+        for (const PrefabNodeInfo& node : holder->NodeInfo()) {
+            declared = node.kind == PrefabNodeKind::ClassSubobject ? node.node : declared;
+        }
+
+        REQUIRE(!(declared == Guid{}));
+        const OverridePlanLayer withHolder[] = {{main.Get(), Guid{}},
+                                                {holder.Get(), AddedInstance}};
+        PrefabOverrideSet set(scene.allocator);
+        AddArchetypeAddress(set, {AddedInstance}, declared);
+        AddAddedNode(set, PrefabAddedNodeKind::NestedInstance, AddedInstance);
+        CHECK(set.removed.TryPushBack(1u));
+        OverridePlan plan(scene.allocator);
+        AssetDiagnosticCode rejection = AssetDiagnosticCode::None;
+        auto built = BuildOverridePlan(withHolder, scene.types, set, false, plan, rejection);
+        REQUIRE(!built);
+        CHECK(built.Error() == ErrorCode::InvalidArgument);
+        CHECK(rejection == AssetDiagnosticCode::PrefabRemoveNotAllowed);
+    }
+
     // 한 원형 판은 층 하나로 감싼 것과 같다(추가 중첩 인스턴스는 층이 없어 Unsupported).
     {
         PrefabOverrideSet set(scene.allocator);
@@ -803,6 +955,15 @@ TEST(PrefabOverridePlan_LayerContractAndAmbiguity) {
         expect(emptyAttach, set, AssetDiagnosticCode::None);
         expect(strayAttach, set, AssetDiagnosticCode::None);
         expect(twice, set, AssetDiagnosticCode::None);
+
+        // 층을 둘 이상 넘겼는데 층 없는 NestedInstance가 있으면 계약 위반이다(spawn의 Unsupported가
+        // 아니다).
+        PrefabOverrideSet unlayered(scene.allocator);
+        AddArchetypeAddress(unlayered, {}, firstGuid);
+        AddAddedNode(unlayered, PrefabAddedNodeKind::NestedInstance, AddedInstance);
+        AddAddedNode(unlayered, PrefabAddedNodeKind::NestedInstance, StrayInstance);
+        const OverridePlanLayer partial[] = {{main.Get(), Guid{}}, {nested.Get(), AddedInstance}};
+        expect(partial, unlayered, AssetDiagnosticCode::None);
     }
 
     // 추가 노드 NodeGuid = 주 층 빈 경로 NodeGuid(추가 Actor·추가 중첩 인스턴스 모두).
@@ -818,6 +979,13 @@ TEST(PrefabOverridePlan_LayerContractAndAmbiguity) {
                      GeneratedType<SaveActor>::Id());
         const OverridePlanLayer only[] = {{main.Get(), Guid{}}};
         expect(only, actorClash, AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+        PrefabOverrideSet subobjectClash(scene.allocator);
+        AddArchetypeAddress(subobjectClash, {}, firstGuid);
+        AddAddedNode(subobjectClash, PrefabAddedNodeKind::Object, AddedActorNode,
+                     GeneratedType<SubobjectActor>::Id());
+        AddAddedNode(subobjectClash, PrefabAddedNodeKind::DeclaredSubobject, secondGuid, Guid{}, 2,
+                     ArbitraryNode);
+        expect(only, subobjectClash, AssetDiagnosticCode::PrefabDuplicateNodeGuid);
     }
 
     // 추가 노드 NodeGuid = 주 층 경로 머리(주 층이 중첩을 펼친 원형).

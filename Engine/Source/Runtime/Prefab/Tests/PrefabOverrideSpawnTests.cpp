@@ -1842,6 +1842,32 @@ TEST(PrefabOverride_AddedNodeNameConflictAndMissingParent) {
     CHECK(spawned.Value().actors.Size() == 2);
 }
 
+// 추가 노드 NodeGuid가 (주소 표에 없는) 원형 노드 NodeGuid와 같으면 주소가 어느 노드인지
+// 갈리지 않으므로 spawn은 InvalidArgument·PrefabDuplicateNodeGuid로 실패한다(15.18절 — 평범한
+// 원형에도 적용). 아무것도 남기지 않는다.
+TEST(PrefabOverride_AddedNodeGuidClashRejected) {
+    OverrideScene scene(27);
+    REQUIRE(scene.Ready());
+    const ObjectHandle kept = scene.Author<SubobjectActor>();
+    const ObjectHandle other = scene.Author<SubobjectActor>();
+    const ObjectHandle roots[] = {kept, other};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    OverrideBuilder builder(scene.allocator);
+    REQUIRE(builder.Address(scene.NodeOf(kept)));
+    builder.set.archetypeNodes = 1;
+    REQUIRE(builder.Add(PrefabAddedNodeKind::Object, 1,
+                        GeneratedType<SubobjectLogicComponent>::Id(), scene.Intern("Extra"),
+                        scene.NodeOf(other)) != 0);
+    REQUIRE(ValidatePrefabOverrideSet(scene.allocator, builder.set, PrefabOverrideSource::Caller));
+    AssetDiagnostic failure;
+    auto spawned = scene.Spawn(archetype, &builder.set, nullptr, {}, &failure);
+    CHECK(!spawned && spawned.Error() == ErrorCode::InvalidArgument &&
+          failure.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+    CHECK(scene.SpawnedCount() == 0);
+    CHECK(scene.prefabs->LiveActors(OverrideAsset) == 0);
+}
+
 // 원형 루트를 모두 지워도 추가 루트가 있으면 된다(P4-D5 루트 규칙 — 추가 루트도 센다).
 TEST(PrefabOverride_RemoveAllArchetypeRootsKeepsAddedRoot) {
     OverrideScene scene(20);

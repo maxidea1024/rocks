@@ -550,12 +550,14 @@ Result<void> EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects
                                    TypeRegistry& types, const ObjectAccessContext& access,
                                    ClassDefaultsConfiguration configuration,
                                    Span<const ObjectHandle> nodes,
-                                   Span<const PrefabNodeInfo> nodeInfo, PrefabBodyEncodeResult& out,
+                                   Span<const PrefabNodeInfo> nodeInfo,
+                                   Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
                                    AssetDiagnostic* failure) noexcept {
-    if (nodeInfo.Size() != nodes.Size()) {
+    if (nodeInfo.Size() != nodes.Size() || nodeEntities.Size() != nodes.Size()) {
         Log::Error(LogPrefab,
-                   "Prefab body encode was given {Info} node info entries for {Nodes} nodes",
-                   nodeInfo.Size(), nodes.Size());
+                   "Prefab body encode was given {Info} node info entries and {Entities} node "
+                   "entities for {Nodes} nodes",
+                   nodeInfo.Size(), nodeEntities.Size(), nodes.Size());
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -564,6 +566,18 @@ Result<void> EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects
                                     encoded, failure);
         !made) {
         return made;
+    }
+
+    // Actor entityGuid는 그 노드의 주소 Entity다(펼친 본문의 SoftEntityId가 가리키는 값 — 어긋나면
+    // spawn이 Entity를 잘못 유도한다).
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        if (encoded.actors[index] && !(encoded.entities[index] == nodeEntities[index])) {
+            Log::Error(LogPrefab,
+                       "Prefab body node {Index} is an actor whose entity id {Entity} differs from "
+                       "its address entity {Expected}",
+                       index, encoded.entities[index], nodeEntities[index]);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     // NodeTable 대조: 종류와 SubobjectGuid가 호출자의 노드 정보와 같아야 한다.
@@ -614,14 +628,15 @@ Result<void> EncodePrefabNodes(Allocator& allocator, ObjectRegistry& objects, Ty
                                const ObjectAccessContext& access,
                                ClassDefaultsConfiguration configuration,
                                Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
-                               PrefabBodyEncodeResult& out, AssetDiagnostic* failure) noexcept {
+                               Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
+                               AssetDiagnostic* failure) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
 
     ClearEncodeResult(out);
     auto made = EncodePrefabNodesImpl(allocator, objects, types, access, configuration, nodes,
-                                      nodeInfo, out, failure);
+                                      nodeInfo, nodeEntities, out, failure);
     if (!made) {
         ClearEncodeResult(out);
     }

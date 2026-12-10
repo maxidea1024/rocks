@@ -308,6 +308,11 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
                 plan.layer = layers[layer].attach == guid ? static_cast<uint32>(layer) : plan.layer;
             }
 
+            // 층을 넘긴 호출(펼치기)은 NestedInstance마다 층을 줘야 한다 — 빠지면 호출자 잘못이다.
+            if (plan.layer == MissingNode && layers.Size() > 1) {
+                return contract("a nested instance added node has no layer");
+            }
+
             if (plan.layer == MissingNode) {
                 Log::Error(LogPrefabOverride,
                            "Prefab override added node {Index} is a nested prefab instance, which "

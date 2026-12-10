@@ -97,6 +97,8 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 5(2026-11-20): [레벨 스크립트](../LevelScript.ko.md) 확정에 맞춰 D22(레벨에 저장하는 참조가 펼친 노드를 가리킬 때 — LD17)를 더하고 3.6절에 배치 노드 참조 표, 3.11절에 `PrefabPlacementReferenceOrphaned`와 `PrefabUnsaveableNode`의 LevelScript 원인, 1.3절에 LevelScript 비범위(prefab·Level Instance 불가, Level Instance 도입 때 재검토), 7절 Level 행을 고쳤다.
 - 개정 40(2026-12-10): PF6 구현 명세(15절 — 12-Pf6NestingVariant). 3.1·3.4·3.6·3.8·3.10절과 달라진 점은 15.10절(중첩 = 배치 기록, 주소 접기, 본문 행, 합성 앵커, 추가 중첩은 원형 저장물만, 분할은 PF8).
 - 개정 42(2026-12-10): PF6a 구현 반영(15.12절 — 헤더 구조, NestedInstance 추가 노드는 값·key·Object 부모 대상이 아님, `ValidatePrefabComposition` 진단, `HashPrefabOverrideSet`·`PrefabCompositionView` 해시 API).
+- 개정 49(2026-12-10): PF6c1 리뷰 반영(15.19절 — `FinishPrefabArchetype` 뒤 경로 빔·0 인스턴스·같은 경로 행 거부, `EncodePrefabNodes`의 `nodeEntities` 대조, 층 묶음 plan의 층 없는 NestedInstance 계약, spawn·레벨 배치에도 추가 노드 NodeGuid 겹침 거부, PF6c2 진단 층 번호 규칙).
+
 - 개정 48(2026-12-10): PF6c1 구현 반영(15.18절 — `RemapStagedEntities`·`clearUnmatched`, `Prefab/PrefabOverrideIssue.h`, 원형 주소 모델·`FinishPrefabArchetype`, `EncodePrefabNodes`(`EncodePrefabBody`는 공통 본체만 공유), 층 묶음 `BuildOverridePlan`·`ApplyStaged`·`AddedNodePlan::layer`, 공급·입력 Name pool).
 - 개정 47(2026-12-10): PF6c 상세 교차검증 반영(15.17절 — World `RemapStagedEntities`로 다시 매기기를 Commit 전 15.6절 순서로, frame 겹침은 N 다시 매기기·SoftEntityId 담을 수 있는 항목만, 주소 모호성·NodeEntity 유일 위반은 `PrefabDuplicateNodeGuid`, 추가 Object 선언 subobject 노드, weak 행은 Commit 뒤, 조회는 공급 borrow 밖 `GetPrefabArchetypeById`).
 - 개정 46(2026-12-10): PF6c 상세(15.16절 — 집합 나누기 대신 층 묶음 plan, 적용은 Commit 전·다시 매기기는 Commit 뒤 묶음 후위, 임시 Registry는 입력 Name pool, frame 겹침 검사, `EncodePrefabNodes`·`clearUnmatched`, 조회 길 `GetPrefabArchetype(sources)`, 단계 PF6c1–3).

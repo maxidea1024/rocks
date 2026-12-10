@@ -100,7 +100,8 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
 // NestedInstance 추가 노드는 attach가 그 NodeGuid인 층에 묶이고(AddedNodePlan::layer — 객체를
 // 만들지 않는다) 층이 없으면 위 판처럼 Unsupported다. 위 판의 오류에 더해: 층 모양 위반(층 0개·
 // 주 층 원형 null·주 층 attach 있음·층 원형 null·attach 빔·attach가 NestedInstance 추가 노드가
-// 아님·두 층이 같은 attach — 호출자 계약 위반) InvalidArgument, 추가 노드 NodeGuid가 주 층 빈 경로
+// 아님·두 층이 같은 attach·층을 둘 이상 넘겼는데 층 없는 NestedInstance 추가 노드 — 호출자 계약
+// 위반) InvalidArgument, 추가 노드 NodeGuid가 주 층 빈 경로
 // NodeGuid 또는 주 층 경로 머리와 같음 InvalidArgument(rejection = PrefabDuplicateNodeGuid,
 // 15.17절) — 모두 로그를 남긴다. 시험이 직접 부르므로 내보낸다(공개 헤더에는 없다).
 ROCKS_PREFAB_API Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers,

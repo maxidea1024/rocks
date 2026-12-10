@@ -298,7 +298,20 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
 - 시험이 직접 부르는 Private 함수(`FinishPrefabArchetype`·`EncodePrefabNodes`·층 묶음 `BuildOverridePlan`)는 `ROCKS_PREFAB_API`로 내보낸다(공개 헤더에는 없다 — `<Prefab/Private/...>`로 품는다).
 - **시험**(World 둘·Prefab 여섯): `EntityRemap_StagedMatchesPublished`·`EntityRemap_ClearUnmatchedSoftEntityIds`, `PrefabArchetype_PlainAddressModel`, `PrefabArchetype_FinishNestedAddresses`(경로 표·주소 Entity·다른 경로 같은 NodeGuid·root 앵커 경로·진단·층 기본값 변경), `PrefabArchetype_FinishRejectsMalformedParts`(부품 계약 일곱 경우), `PrefabBody_EncodeNodesExplicitOrder`(같은 byte·다른 순서·겹친 NodeGuid·종류·SubobjectGuid 대조·집합 밖 참조·Entity·Required·한도·Cooked), `PrefabOverridePlan_LayeredAddresses`(층 주소 풀이·삭제 조각·실효 루트·한 원형 판), `PrefabOverridePlan_LayerContractAndAmbiguity`. `PrefabResolve_CollectsEachInputOnce`에 입력 Name pool 단언을 더했다.
 
-### 15.19 개정 기록
+### 15.19 PF6c1 리뷰 반영(개정 10)
+
+15.18절 구현 리뷰에서 고친 것이다. 앞 절과 다르면 이 절이 맞다.
+
+- **`FinishPrefabArchetype` 부품 계약 추가**: 0번 뒤 경로가 비거나, 경로에 0 인스턴스 ID가 있거나, 같은 경로 행이 둘이면 `InvalidArgument`와 Error 로그다(빈 경로가 둘이면 같은 주소가 두 경로 번호로 갈리고, 0 ID는 실효 Entity 파생이 정의되지 않는다).
+- **`EncodePrefabNodes`의 주소 Entity 인자**: `nodeEntities`(노드마다 원형 `NodeEntity` — PF6c2는 그 주소 Entity를 넘긴다)를 받는다. 길이가 노드 수와 다르거나, Actor 노드의 인코딩 Entity ID가 그 칸과 다르면 `InvalidArgument`와 Error 로그다(본체의 Actor Entity가 주소 모형에서 벗어나지 않게 — Actor 아닌 칸은 보지 않는다).
+- **층 묶음 plan의 층 없는 NestedInstance**: 층을 둘 이상 넘겼는데 층에 묶이지 않은 NestedInstance 추가 노드가 있으면 계약 위반이다(`InvalidArgument`와 Error 로그 — 한 층 판은 지금처럼 `Unsupported`).
+- **주소 모호성 검사의 범위**: 추가 노드 NodeGuid와 원형 노드(빈 경로 NodeGuid·경로 머리)가 겹치면 거부하는 검사는 층 묶음 plan만이 아니라 한 원형 판(spawn·레벨 배치)에도 적용된다. 전에는 추가 노드가 원형 노드 NodeGuid를 써도 spawn이 됐으나 이제 `InvalidArgument`·`PrefabDuplicateNodeGuid`로 실패한다(행동 변경 — 그런 집합은 저장 주소가 어느 노드인지 갈리지 않는다).
+- **PF6c2 규칙(진단 층 번호)**: 추가 중첩 층 노드의 진단 `PrefabArchetypeIssue.layer.path`는 그 노드를 품은 층의 경로 번호(펼친 원형의 경로 표 번호)다. 층 asset은 그 층 원형 asset이다.
+- **시험 보강**: `PrefabArchetype_FinishRejectsMalformedParts`에 세 경우(뒤 경로 빔·0 인스턴스·같은 경로 행), `PrefabBody_EncodeNodesExplicitOrder`에 주소 Entity 불일치·Actor 아닌 칸 무시·Outer가 Inner 뒤·Cooked가 Editor보다 짧음, `PrefabOverridePlan_LayeredAddresses`에 주 층 삭제·중첩 선언 subobject 삭제(`PrefabRemoveNotAllowed`), `PrefabOverridePlan_LayerContractAndAmbiguity`에 층 없는 NestedInstance·DeclaredSubobject 모호성, 새 `PrefabOverride_AddedNodeGuidClashRejected`(평범한 원형 spawn의 NodeGuid 겹침 실패).
+
+### 15.20 개정 기록
+
+- 개정 10(2026-12-10): PF6c1 리뷰 반영(15.19절).
 
 - 개정 9(2026-12-10): PF6c1 구현 반영(15.18절).
 

@@ -40,7 +40,8 @@ struct PrefabArchetypeParts {
 // (본문 NodeTable — nodeInfo와 같은 길이)의 Outer 없는 노드로 root 목록. 어느 스레드에서나 부른다.
 //
 // 오류(failure 진단 — asset = parts.asset): 부품 모양 위반(nodePaths·table 길이, 경로 번호 범위,
-// 0번이 빈 경로가 아님, 경로와 transforms 길이 다름, 경로가 MaxPrefabNestingDepth보다 김 — 호출자
+// 0번이 빈 경로가 아님, 1번 이후가 빈 경로, 경로 원소가 빈 Guid, 같은 경로 행 둘, 경로와
+// transforms 길이 다름, 경로가 MaxPrefabNestingDepth보다 김 — 호출자
 // 계약 위반) InvalidArgument와 Error 로그, 노드 주소 Entity 겹침 InvalidArgument·
 // PrefabDuplicateNodeGuid와 Error 로그(15.17절), 미등록 타입 NotFound, 할당 실패.
 // 시험이 직접 부르므로 내보낸다(공개 헤더에는 없다).

@@ -329,13 +329,39 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     }
 
     uint32 height = 0;
-    for (const PrefabArchetypePath& row : parts.paths) {
+    for (usize index = 0; index < parts.paths.Size(); ++index) {
+        const PrefabArchetypePath& row = parts.paths[index];
         if (row.transforms.Size() != row.path.Size()) {
             return contract("a path and its transforms differ in length");
         }
 
         if (row.path.Size() > MaxPrefabNestingDepth) {
             return contract("a path is longer than MaxPrefabNestingDepth");
+        }
+
+        // 빈 경로는 0번 하나다(경로 머리를 읽는 쪽이 1번부터 비지 않음에 기댄다).
+        if (index != 0 && row.path.IsEmpty()) {
+            return contract("a path after path 0 is empty");
+        }
+
+        for (const Guid& step : row.path) {
+            if (step == Guid{}) {
+                return contract("a path holds an empty instance id");
+            }
+        }
+
+        // 같은 경로 행 둘은 경로 번호로 노드를 가를 수 없다(경로 수는 노드 수 이하라 두 겹 훑기로
+        // 충분하다).
+        for (usize earlier = 1; earlier < index; ++earlier) {
+            const Array<Guid>& other = parts.paths[earlier].path;
+            bool same = other.Size() == row.path.Size();
+            for (usize step = 0; same && step < other.Size(); ++step) {
+                same = other[step] == row.path[step];
+            }
+
+            if (same) {
+                return contract("two path rows hold the same path");
+            }
         }
 
         height = row.path.Size() > height ? static_cast<uint32>(row.path.Size()) : height;
