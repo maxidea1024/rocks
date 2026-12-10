@@ -15,6 +15,7 @@
 #include "/Engine/Private/Math/ScalarMath.rsh"
 #include "/Engine/Private/Shading/EnvironmentBrdf.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 #include "/Engine/Private/Lighting/ReflectionCaptures.rsh"
 
 // mip ↔ roughness 휴리스틱(UE REFLECTION_CAPTURE_ROUGHEST_MIP 1·ROUGHNESS_MIP_SCALE 1.2)이다.
@@ -93,6 +94,18 @@ bool SkyLightingUsesClearCoatLayers(ShadingParameters shading) {
     return shading.shadingModel == ShadingModelClearCoat;
 }
 
+// ClearCoat 바닥층 법선이다(32.4절 RS9a2 — CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat는 아래 법선, 나머지는 위 법선).
+// sky 확산 SH 방향(UE SkyLightDiffuse GetClearCoatBottomNormal·forward InputBentNormal)과 바닥층 반사 방향이 쓴다.
+float3 SkyLightingBottomNormal(ShadingParameters shading, float3 normal) {
+#if CLEAR_COAT_BOTTOM_NORMAL
+    if (shading.shadingModel == ShadingModelClearCoat) {
+        return shading.clearCoatBottomNormal;
+    }
+#endif
+
+    return normal;
+}
+
 // 간접광 확산·반사 색이다(Renderer 32.3절 RS9a1). ClearCoat 두 층이면 UE RemapClearCoatDiffuseAndSpecularColor
 // (ClearCoatCommon.ush:22–42 — 위층 감쇠·굴절 흡수로 base color·specular를 바꿔 다시 계산, SpecularOverride 없음)다.
 // roughness는 바닥층 roughness(UE GBuffer.Roughness)다. 확산 색의 모델별 덧셈은 SkyLightingIndirectDiffuseColor다.
@@ -158,7 +171,8 @@ float3 SkyLightingBackfaceDiffuse(ShadingParameters shading, float3 normal) {
 // 반사) × EnvBRDFApprox × AOMultiBounce(30.3절 RS7b3 — UE GetImageBasedReflectionLighting, 시작 알파 1). ao는 재질
 // AO, roughness는 바닥층 roughness, P는 translated world 셰이딩 위치, svPosition·viewDepth는 grid 셀이다. sky light도
 // capture도 없으면 0이다. clearCoatLayers면 Deferred와 같은 두 층(위층 반사 + (1 − F) 바닥층)과 색 remap을 쓴다 —
-// UE forward 반사에는 없다(32.3절 차이, EnvBRDF는 Forward 근사).
+// UE forward 반사에는 없다(32.3절 차이, EnvBRDF는 Forward 근사). ClearCoat 아래 법선(32.4절 RS9a2)이 켜지면 확산 SH
+// 방향과 두 층의 바닥층 반사 방향이 아래 법선의 거울 방향이고, 위층·NoV는 위 법선이다.
 float3 ForwardSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness, float ao,
                           float indirectOcclusion, float3 P, float4 svPosition, float viewDepth,
                           bool clearCoatLayers) {
@@ -166,14 +180,17 @@ float3 ForwardSkyLighting(ShadingParameters shading, float3 normal, float3 camer
     const float noV = saturate(dot(normal, cameraVector));
     const SkyLightingColors colors = SkyLightingSurfaceColors(shading, roughness, noV, clearCoatLayers);
     const float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, colors.diffuse);
-    const float3 diffuse = sky ? (SkyLightingShDiffuse(normal) * skyLightColor.rgb * diffuseColor +
+    const float3 bottomNormal = SkyLightingBottomNormal(shading, normal);
+    const float3 diffuse = sky ? (SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb * diffuseColor +
                                   SkyLightingBackfaceDiffuse(shading, normal)) *
                                      indirectOcclusion * AmbientOcclusionMultiBounce(shading.baseColor, ao)
                                : float3(0.0, 0.0, 0.0);
     const float3 reflection = 2.0 * dot(cameraVector, normal) * normal - cameraVector;
-    const float3 skyReflection = sky ? SkyLightingReflection(reflection, roughness) : float3(0.0, 0.0, 0.0);
+    const float3 bottomReflection =
+        clearCoatLayers ? 2.0 * dot(cameraVector, bottomNormal) * bottomNormal - cameraVector : reflection;
+    const float3 skyReflection = sky ? SkyLightingReflection(bottomReflection, roughness) : float3(0.0, 0.0, 0.0);
     const float3 bottom =
-        ReflectionCaptureComposite(P, reflection, roughness, 1.0, skyReflection, svPosition, viewDepth);
+        ReflectionCaptureComposite(P, bottomReflection, roughness, 1.0, skyReflection, svPosition, viewDepth);
     float3 specular;
     if (clearCoatLayers) {
         const float clearCoat = shading.customData0;
@@ -228,7 +245,9 @@ float3 SkyLightingEnvBrdf(float3 specularColor, float roughness, float noV) {
 // 방향, 결과 × EnvBRDF). roughness는 바닥층 roughness다. 모델별(32.3절 RS9a1): 확산 색 덧셈·TwoSidedFoliage 뒷면 SH
 // (UE SkyLightDiffuse), ClearCoat는 색 remap과 두 층(ReflectionEnvironmentPixelShader.usf:232–268 — 바닥층 합성 ×
 // (F0·A + F90·B·(1 − coat)) × (1 − F), 위층은 off-specular 없는 반사 방향·coat roughness·시작 알파 F × specular
-// occlusion, F = EnvBRDF(0.04, coat roughness).x × coat).
+// occlusion, F = EnvBRDF(0.04, coat roughness).x × coat). ClearCoat 아래 법선(32.4절 RS9a2)이 켜지면 확산 SH 방향은
+// 아래 법선, 바닥층 반사 방향은 아래 법선의 거울 방향(off-specular 없음 — ReflectionEnvironmentPixelShader.usf:
+// 201–208)이고, 위층·NoV·specular occlusion은 위 법선이다.
 float3 DeferredSkyLighting(ShadingParameters shading, float3 normal, float3 cameraVector, float roughness,
                            float gbufferAo, float screenAo, float3 P, float4 svPosition, float viewDepth) {
     const bool sky = SkyLightingPresent();
@@ -237,12 +256,19 @@ float3 DeferredSkyLighting(ShadingParameters shading, float3 normal, float3 came
     const bool clearCoatLayers = SkyLightingUsesClearCoatLayers(shading);
     const SkyLightingColors colors = SkyLightingSurfaceColors(shading, roughness, noV, clearCoatLayers);
     const float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, colors.diffuse);
-    const float3 diffuse = sky ? min(gbufferAo, screenAo) * (SkyLightingShDiffuse(normal) * skyLightColor.rgb *
+    const float3 bottomNormal = SkyLightingBottomNormal(shading, normal);
+    const float3 diffuse = sky ? min(gbufferAo, screenAo) * (SkyLightingShDiffuse(bottomNormal) * skyLightColor.rgb *
                                                                  diffuseColor +
                                                              SkyLightingBackfaceDiffuse(shading, normal))
                                : float3(0.0, 0.0, 0.0);
     const float3 mirror = 2.0 * dot(cameraVector, normal) * normal - cameraVector;
-    const float3 reflection = SkyLightingOffSpecularPeak(normal, mirror, roughness);
+    float3 reflection = SkyLightingOffSpecularPeak(normal, mirror, roughness);
+#if CLEAR_COAT_BOTTOM_NORMAL
+    if (clearCoatLayers) {
+        reflection = 2.0 * dot(cameraVector, bottomNormal) * bottomNormal - cameraVector;
+    }
+#endif
+
     const float3 skyReflection = sky ? SkyLightingReflection(reflection, roughness) : float3(0.0, 0.0, 0.0);
     const float occlusion = SkyLightingSpecularOcclusion(noV, roughness * roughness, ao);
     const float3 bottom =

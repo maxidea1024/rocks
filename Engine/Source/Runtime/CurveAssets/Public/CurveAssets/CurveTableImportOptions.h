@@ -18,7 +18,9 @@ ROCKS_STRUCT()
 struct CurveTableImportOptions {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() CurveInterp interp = CurveInterp::Linear;
+    ROCKS_PROPERTY(Edit, Category = "Import Settings",
+                   DisplayName = "Choose Curve Interpolation Type")
+    CurveInterp interp = CurveInterp::Linear;
 };
 
 } // namespace rocks

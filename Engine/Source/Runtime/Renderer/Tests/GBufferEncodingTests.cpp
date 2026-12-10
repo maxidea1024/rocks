@@ -54,7 +54,7 @@ TEST(GBufferEncoding_NormalRoundTrip) {
                           {0.70711f, -0.70711f, 0.0f},
                           {0.0f, 1.4f, 1.4f}};
     for (const Vec3& normal : fixed) {
-        const GBufferSurface decoded = DecodeGBuffer(EncodeGBuffer(Lit(normal)));
+        const GBufferSurface decoded = DecodeGBuffer(EncodeGBuffer(Lit(normal), false), false);
         CHECK(Angle(decoded.normal, normal) <= NormalAngleBound);
         CHECK(math::Abs(decoded.normal.Length() - 1.0f) <= 1e-5f);
     }
@@ -68,7 +68,7 @@ TEST(GBufferEncoding_NormalRoundTrip) {
             const float phi = 2.0f * math::Pi<float> * static_cast<float>(longitude) / Longitudes;
             const Vec3 normal(math::Sin(theta) * math::Cos(phi), math::Sin(theta) * math::Sin(phi),
                               math::Cos(theta));
-            const GBufferSurface decoded = DecodeGBuffer(EncodeGBuffer(Lit(normal)));
+            const GBufferSurface decoded = DecodeGBuffer(EncodeGBuffer(Lit(normal), false), false);
             worst = math::Max(worst, Angle(decoded.normal, normal));
         }
     }
@@ -87,12 +87,12 @@ TEST(GBufferEncoding_BaseColorSrgbRoundTrip) {
         GBufferSurface surface = Lit(Vec3(0.0f, 0.0f, 1.0f));
         surface.baseColor = Vec3(linear.r, linear.g, linear.b);
         surface.ambientOcclusion = static_cast<float>(byte) / 255.0f;
-        const GBufferTexels texels = EncodeGBuffer(surface);
+        const GBufferTexels texels = EncodeGBuffer(surface, false);
         CHECK(texels.c[0] == value);
         CHECK(texels.c[1] == value);
         CHECK(texels.c[2] == value);
         CHECK(texels.c[3] == value);
-        const GBufferSurface decoded = DecodeGBuffer(texels);
+        const GBufferSurface decoded = DecodeGBuffer(texels, false);
         CHECK(decoded.baseColor.x == linear.r);
         CHECK(math::Abs(decoded.ambientOcclusion - surface.ambientOcclusion) <= 1e-6f);
     }
@@ -101,10 +101,10 @@ TEST(GBufferEncoding_BaseColorSrgbRoundTrip) {
     for (const float value : linears) {
         GBufferSurface surface = Lit(Vec3(0.0f, 0.0f, 1.0f));
         surface.baseColor = Vec3(value, value, value);
-        const GBufferTexels texels = EncodeGBuffer(surface);
+        const GBufferTexels texels = EncodeGBuffer(surface, false);
         const LinearColor reference(value, value, value, 1.0f);
         CHECK(texels.c[0] == reference.ToSRGB().r);
-        const GBufferSurface decoded = DecodeGBuffer(texels);
+        const GBufferSurface decoded = DecodeGBuffer(texels, false);
         // sRGB 공간 반 단계 안이다(선형 공간에서 재면 어두운 쪽 단계가 더 작다).
         const float encoded =
             LinearColor(decoded.baseColor.x, 0.0f, 0.0f, 1.0f).ToSRGB().r / 255.0f;
@@ -120,7 +120,7 @@ TEST(GBufferEncoding_MaterialChannels) {
         surface.metallic = value;
         surface.specular = 1.0f - value;
         surface.roughness = value * 0.5f;
-        const GBufferSurface decoded = DecodeGBuffer(EncodeGBuffer(surface));
+        const GBufferSurface decoded = DecodeGBuffer(EncodeGBuffer(surface, false), false);
         CHECK(math::Abs(decoded.metallic - surface.metallic) <= ByteHalfStep);
         CHECK(math::Abs(decoded.specular - surface.specular) <= ByteHalfStep);
         CHECK(math::Abs(decoded.roughness - surface.roughness) <= ByteHalfStep);
@@ -132,7 +132,7 @@ TEST(GBufferEncoding_MaterialChannels) {
     clamped.roughness = platform::PlatformMath::QuietNaN<float>();
     clamped.baseColor = Vec3(4.0f, -1.0f, 0.5f);
     clamped.ambientOcclusion = 3.0f;
-    const GBufferTexels texels = EncodeGBuffer(clamped);
+    const GBufferTexels texels = EncodeGBuffer(clamped, false);
     CHECK(texels.b[0] == 255);
     CHECK(texels.b[1] == 0);
     CHECK(texels.b[2] == 0);
@@ -148,28 +148,28 @@ TEST(GBufferEncoding_ShadingModelAndUnlit) {
     for (uint32 model = 1; model < MaxShadingModelCount; ++model) {
         GBufferSurface surface = Lit(Vec3(0.0f, 0.0f, 1.0f));
         surface.shadingModel = model;
-        const GBufferTexels texels = EncodeGBuffer(surface);
+        const GBufferTexels texels = EncodeGBuffer(surface, false);
         CHECK(texels.b[3] == model);
-        CHECK(DecodeGBuffer(texels).shadingModel == model);
+        CHECK(DecodeGBuffer(texels, false).shadingModel == model);
     }
 
     GBufferSurface masked = Lit(Vec3(0.0f, 0.0f, 1.0f));
     masked.shadingModel = MaxShadingModelCount + static_cast<uint32>(ShadingModel::DefaultLit);
-    CHECK(DecodeGBuffer(EncodeGBuffer(masked)).shadingModel ==
+    CHECK(DecodeGBuffer(EncodeGBuffer(masked, false), false).shadingModel ==
           static_cast<uint32>(ShadingModel::DefaultLit));
 
     GBufferSurface unlit = Lit(Vec3(0.0f, 1.0f, 0.0f));
     unlit.shadingModel = static_cast<uint32>(ShadingModel::Unlit);
     unlit.metallic = 1.0f;
     unlit.ambientOcclusion = 0.5f;
-    const GBufferTexels texels = EncodeGBuffer(unlit);
+    const GBufferTexels texels = EncodeGBuffer(unlit, false);
     CHECK(texels.a == 0);
     for (uint32 channel = 0; channel < 4; ++channel) {
         CHECK(texels.b[channel] == 0);
         CHECK(texels.c[channel] == 0);
     }
 
-    const GBufferSurface decoded = DecodeGBuffer(GBufferTexels{});
+    const GBufferSurface decoded = DecodeGBuffer(GBufferTexels{}, false);
     CHECK(decoded.shadingModel == static_cast<uint32>(ShadingModel::Unlit));
     CHECK(decoded.baseColor.x == 0.0f);
 }
@@ -178,12 +178,12 @@ TEST(GBufferEncoding_ShadingModelAndUnlit) {
 TEST(GBufferEncoding_NormalBitLayout) {
     GBufferSurface surface = Lit(Vec3(1.0f, 0.0f, -1.0f));
     surface.perObjectData = 1.0f;
-    const GBufferTexels texels = EncodeGBuffer(surface);
+    const GBufferTexels texels = EncodeGBuffer(surface, false);
     CHECK((texels.a & render::GBufferNormalMax) == render::GBufferNormalMax);
     CHECK(((texels.a >> 10) & render::GBufferNormalMax) == 512u);
     CHECK(((texels.a >> 20) & render::GBufferNormalMax) == 0u);
     CHECK((texels.a >> 30) == render::GBufferAlphaMax);
-    CHECK(DecodeGBuffer(texels).perObjectData == 1.0f);
+    CHECK(DecodeGBuffer(texels, false).perObjectData == 1.0f);
 }
 
 // GBuffer D(32.3절 RS9a1 — UE SetGBufferForShadingModel 배치): Subsurface·TwoSidedFoliage rgb =
@@ -204,16 +204,16 @@ TEST(GBufferEncoding_CustomData) {
     subsurface.shadingModel = static_cast<uint32>(ShadingModel::Subsurface);
     subsurface.subsurfaceColor = Vec3(0.25f, 1.0f, 0.0f);
     subsurface.opacity = 0.5f;
-    GBufferTexels texels = EncodeGBuffer(subsurface);
+    GBufferTexels texels = EncodeGBuffer(subsurface, false);
     CHECK(texels.d[0] == 128 && texels.d[1] == 255 && texels.d[2] == 0 && texels.d[3] == 128);
-    GBufferSurface decoded = DecodeGBuffer(texels);
+    GBufferSurface decoded = DecodeGBuffer(texels, false);
     CHECK(math::Abs(math::Sqrt(decoded.subsurfaceColor.x) - 0.5f) <= ByteHalfStep);
     CHECK(decoded.subsurfaceColor.y == 1.0f && decoded.subsurfaceColor.z == 0.0f);
     CHECK(math::Abs(decoded.opacity - 0.5f) <= ByteHalfStep);
 
     subsurface.shadingModel = static_cast<uint32>(ShadingModel::TwoSidedFoliage);
     subsurface.subsurfaceColor = Vec3(2.0f, -1.0f, 0.36f);
-    texels = EncodeGBuffer(subsurface);
+    texels = EncodeGBuffer(subsurface, false);
     CHECK(texels.d[0] == 255 && texels.d[1] == 0 && texels.d[2] == 153);
 
     GBufferSurface coat = Lit(Vec3(0.0f, 0.0f, 1.0f));
@@ -221,9 +221,9 @@ TEST(GBufferEncoding_CustomData) {
     coat.customData0 = 1.0f;
     coat.customData1 = 0.2f;
     coat.subsurfaceColor = Vec3(1.0f, 1.0f, 1.0f);
-    texels = EncodeGBuffer(coat);
+    texels = EncodeGBuffer(coat, false);
     CHECK(texels.d[0] == 255 && texels.d[1] == 51 && texels.d[2] == 0 && texels.d[3] == 0);
-    decoded = DecodeGBuffer(texels);
+    decoded = DecodeGBuffer(texels, false);
     CHECK(decoded.customData0 == 1.0f && math::Abs(decoded.customData1 - 0.2f) <= ByteHalfStep);
     CHECK(decoded.subsurfaceColor.x == 0.0f && decoded.opacity == 0.0f);
 
@@ -232,21 +232,127 @@ TEST(GBufferEncoding_CustomData) {
     cloth.subsurfaceColor = Vec3(1.0f, 0.0f, 1.0f);
     cloth.customData0 = 0.75f;
     cloth.opacity = 1.0f;
-    texels = EncodeGBuffer(cloth);
+    texels = EncodeGBuffer(cloth, false);
     CHECK(texels.d[0] == 255 && texels.d[1] == 0 && texels.d[3] == 191);
-    decoded = DecodeGBuffer(texels);
+    decoded = DecodeGBuffer(texels, false);
     CHECK(math::Abs(decoded.customData0 - 0.75f) <= ByteHalfStep && decoded.opacity == 0.0f);
 
     // D를 쓰지 않는 모델은 0이고 D byte가 있어도 해독이 읽지 않는다(UE HasCustomGBufferData).
     GBufferSurface lit = Lit(Vec3(0.0f, 0.0f, 1.0f));
     lit.subsurfaceColor = Vec3(1.0f, 1.0f, 1.0f);
     lit.opacity = 1.0f;
-    texels = EncodeGBuffer(lit);
+    texels = EncodeGBuffer(lit, false);
     CHECK(texels.d[0] == 0 && texels.d[3] == 0);
     texels.d[0] = 255;
     texels.d[3] = 255;
-    decoded = DecodeGBuffer(texels);
+    decoded = DecodeGBuffer(texels, false);
     CHECK(decoded.subsurfaceColor.x == 0.0f && decoded.opacity == 0.0f);
+}
+
+// ClearCoat 아래 법선(32.4절 RS9a2 — UE r.ClearCoatNormal): 저장 값은 (oct(아래) − oct(위)) × 0.25
+// + 128/255이고 a = x, z = y다. 같은 법선은 128/255(byte 128)이고 해독이 위 법선을 되돌린다. 차이가
+// 크면 UNORM이 자른다. 설정이 꺼지면 z·a는 0이고 해독 아래 법선은 위 법선이다. 인코딩은 양자화 전
+// 위 법선, 해독은 GBuffer A 해독 법선 기준이다(비대칭 — 오차는 byte 반 단계 × 4의 팔면체 거리 안).
+TEST(GBufferEncoding_ClearCoatBottomNormal) {
+    constexpr float CodeTolerance = 1e-6f;
+    constexpr float CenterCode = 128.0f / 255.0f;
+    // byte 반 단계(0.5/255) × 해독 배율 4의 팔면체 좌표 오차에 GBuffer A 위 법선 오차와 팔면체
+    // 사상의 늘어남을 더한 각 상한이다(표본 구에서 잰 최댓값 약 0.029 rad).
+    constexpr float BottomNormalAngleBound = 0.035f;
+    // 위 법선이 아래 반구의 팔면체 접힘 선(x = 0·y = 0) 가까이면 GBuffer A 10 bit 양자화가 접힘
+    // 쪽을 바꿔 oct(위)가 크게 달라진다 — 인코딩·해독 비대칭이 UE에서도 아래 법선을 크게 틀리게
+    // 하는 자리다(32.4.3절). 적도는 팔면체 사상이 연속이라 해당하지 않는다. 그 거리(성분 범위
+    // [−1, 1]의 10 bit 한 code 단계 — 뒤집힘이 생기는 반 단계를 덮는다) 안의 표본은 상한 대조에서
+    // 뺀다.
+    constexpr float FoldSeamDistance = 2.0f / 1023.0f;
+    const Vec3 up(0.0f, 0.0f, 1.0f);
+
+    const render::ClearCoatBottomNormalCode same = render::EncodeClearCoatBottomNormal(up, up);
+    CHECK(math::Abs(same.a - CenterCode) <= CodeTolerance);
+    CHECK(math::Abs(same.z - CenterCode) <= CodeTolerance);
+    CHECK(Angle(render::DecodeClearCoatBottomNormal(same, up), up) <= 1e-6f);
+
+    // oct((0.35, −0.25, 0.9)) = (0.35, −0.25) / 1.5, oct(+Z) = 0.
+    const Vec3 tilted = Vec3(0.35f, -0.25f, 0.9f) / Vec3(0.35f, -0.25f, 0.9f).Length();
+    const render::ClearCoatBottomNormalCode code = render::EncodeClearCoatBottomNormal(tilted, up);
+    CHECK(math::Abs(code.a - (0.35f / 1.5f * 0.25f + CenterCode)) <= CodeTolerance);
+    CHECK(math::Abs(code.z - (-0.25f / 1.5f * 0.25f + CenterCode)) <= CodeTolerance);
+    CHECK(Angle(render::DecodeClearCoatBottomNormal(code, up), tilted) <= 1e-5f);
+    // 정규화하지 않은 아래 법선도 같은 값이다(팔면체 사상의 L1 정규화).
+    const render::ClearCoatBottomNormalCode scaled =
+        render::EncodeClearCoatBottomNormal(tilted * 3.0f, up);
+    CHECK(math::Abs(scaled.a - code.a) <= CodeTolerance);
+
+    GBufferSurface coat = Lit(up);
+    coat.shadingModel = static_cast<uint32>(ShadingModel::ClearCoat);
+    coat.customData0 = 1.0f;
+    coat.customData1 = 0.2f;
+    coat.clearCoatBottomNormal = up;
+    GBufferTexels texels = EncodeGBuffer(coat, true);
+    CHECK(texels.d[0] == 255 && texels.d[1] == 51 && texels.d[2] == 128 && texels.d[3] == 128);
+    GBufferSurface decoded = DecodeGBuffer(texels, true);
+    CHECK(Angle(decoded.clearCoatBottomNormal, decoded.normal) <= 1e-5f);
+
+    // 설정이 꺼지면 z·a는 0이고(UE 기본) 해독 아래 법선은 위 법선이다.
+    coat.clearCoatBottomNormal = tilted;
+    texels = EncodeGBuffer(coat, false);
+    CHECK(texels.d[2] == 0 && texels.d[3] == 0);
+    decoded = DecodeGBuffer(texels, false);
+    CHECK(decoded.clearCoatBottomNormal.x == decoded.normal.x &&
+          decoded.clearCoatBottomNormal.y == decoded.normal.y &&
+          decoded.clearCoatBottomNormal.z == decoded.normal.z);
+    texels = EncodeGBuffer(coat, true);
+    decoded = DecodeGBuffer(texels, true);
+    CHECK(Angle(decoded.clearCoatBottomNormal, tilted) <= BottomNormalAngleBound);
+    // ClearCoat가 아닌 모델은 설정이 켜져도 D z·a를 쓰지 않고 아래 법선은 위 법선이다.
+    GBufferSurface lit = Lit(up);
+    lit.clearCoatBottomNormal = tilted;
+    texels = EncodeGBuffer(lit, true);
+    CHECK(texels.d[2] == 0 && texels.d[3] == 0);
+    CHECK(DecodeGBuffer(texels, true).clearCoatBottomNormal.z ==
+          DecodeGBuffer(texels, false).normal.z);
+
+    // 차이가 범위를 넘으면 UNORM이 자른다: oct(−X) = (−1, 0), oct(+X) = (1, 0) — 차이 2면 저장 값
+    // 0.5 + 128/255 > 1이다(차이 −2는 0.5/255라 아래로는 잘리지 않는다).
+    coat.normal = Vec3(-1.0f, 0.0f, 0.0f);
+    coat.clearCoatBottomNormal = Vec3(1.0f, 0.0f, 0.0f);
+    CHECK(render::EncodeClearCoatBottomNormal(coat.clearCoatBottomNormal, coat.normal).a > 1.0f);
+    texels = EncodeGBuffer(coat, true);
+    CHECK(texels.d[3] == 255 && texels.d[2] == 128);
+
+    // 구 위 위 법선과 기울인 아래 법선의 GBuffer 왕복(인코딩은 양자화 전 위 법선, 해독은 GBuffer A
+    // 해독 법선)이다. 저장 값이 잘리는 표본과 접힘 선 가까운 위 법선은 건너뛴다.
+    constexpr uint32 Latitudes = 17;
+    constexpr uint32 Longitudes = 32;
+    const Vec3 offset(0.2f, -0.15f, 0.1f);
+    float worst = 0.0f;
+    uint32 compared = 0;
+    for (uint32 latitude = 0; latitude < Latitudes; ++latitude) {
+        const float theta = math::Pi<float> * static_cast<float>(latitude) / (Latitudes - 1);
+        for (uint32 longitude = 0; longitude < Longitudes; ++longitude) {
+            const float phi = 2.0f * math::Pi<float> * static_cast<float>(longitude) / Longitudes;
+            const Vec3 top(math::Sin(theta) * math::Cos(phi), math::Sin(theta) * math::Sin(phi),
+                           math::Cos(theta));
+            const Vec3 bottom = (top + offset) / (top + offset).Length();
+            const render::ClearCoatBottomNormalCode raw =
+                render::EncodeClearCoatBottomNormal(bottom, top);
+            const bool foldSeam =
+                top.z < 0.0f && math::Min(math::Abs(top.x), math::Abs(top.y)) < FoldSeamDistance;
+            if (raw.a < 0.0f || raw.a > 1.0f || raw.z < 0.0f || raw.z > 1.0f || foldSeam) {
+                continue;
+            }
+
+            coat.normal = top;
+            coat.clearCoatBottomNormal = bottom;
+            const GBufferSurface stored = DecodeGBuffer(EncodeGBuffer(coat, true), true);
+            worst = math::Max(worst, Angle(stored.clearCoatBottomNormal, bottom));
+            ++compared;
+        }
+    }
+
+    CHECK(compared >= Latitudes * Longitudes / 2);
+    CHECK(worst <= BottomNormalAngleBound);
+    CHECK(worst > 0.0f);
 }
 
 } // namespace gbuffer_encoding_tests_file

@@ -2,7 +2,9 @@
 // 직접광 공용 함수(Lighting/DirectLighting.rsh — Deferred 조명 pass와 같다)의 입력으로 바꾼다. 광원
 // 데이터·grid는 base pass 파라미터(MeshPassParameters forwardLight — view별 사본)다.
 //
-// 사용 예(base pass PS):
+// 사용 예(base pass PS — 아래 법선은 DBuffer·ApplyShadingModelSurfaceRules 뒤에 pass가 반드시 채운다. 빠뜨리면
+// 켬 ClearCoat의 아래 법선이 기본값 +Z가 된다):
+//   surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
 //   const float3 direct = ForwardDirectLighting(inputs, surface);
 //   sceneColor = float4((surface.emissive + direct) * preExposure, 0.0);
 #pragma once
@@ -26,9 +28,19 @@
 static const float ForwardFullyRoughDiffuseScale = 0.45;
 
 // view에 맞춘 셰이딩 값이다: 반사 capture face view면 roughness 1·diffuse += 0.45 F0·F0 = F90 = 0(UE
-// RenderingReflectionCaptureMask — 직접광·sky specular가 0, BasePassPixelShader.usf:1284–1289).
-ShadingParameters ForwardShadingParameters(SurfaceAttributes surface) {
+// RenderingReflectionCaptureMask — 직접광·sky specular가 0, BasePassPixelShader.usf:1284–1289). ClearCoat 아래
+// 법선(32.4절 RS9a2)은 GBuffer D와 같은 차이 식을 float로 왕복한 값이다(UE forward도 GBuffer.CustomData를
+// 자르지 않고 지난다 — 차이가 [0, 1] 밖이면 Deferred만 잘린다). 왕복 기준은 DBuffer를 적용한 픽셀 법선이라 아래
+// 법선은 머티리얼 출력 그대로다. 아래 법선 원값은 pass가 surface.clearCoatBottomNormal에 한 번 채운다
+// (EvaluateMaterialClearCoatBottomNormal — 직접광·sky가 custom 출력을 다시 평가하지 않는다).
+ShadingParameters ForwardShadingParameters(MaterialInputs inputs, SurfaceAttributes surface) {
     ShadingParameters shading = MakeShadingParameters(surface);
+#if CLEAR_COAT_BOTTOM_NORMAL
+    shading.clearCoatBottomNormal = DecodeClearCoatBottomNormal(
+        EncodeClearCoatBottomNormal(surface.clearCoatBottomNormal, inputs.pixelNormal), inputs.pixelNormal);
+#else
+    shading.clearCoatBottomNormal = inputs.pixelNormal;
+#endif
     if (reflectionCaptureParameters.x != 0u) {
         shading.diffuseColor += ForwardFullyRoughDiffuseScale * shading.f0;
         shading.f0 = float3(0.0, 0.0, 0.0);
@@ -48,7 +60,7 @@ float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     lit.normal = inputs.pixelNormal;
     lit.cameraVector = inputs.cameraVector;
     lit.svPosition = inputs.svPosition;
-    lit.shading = ForwardShadingParameters(surface);
+    lit.shading = ForwardShadingParameters(inputs, surface);
     // UE forward는 직접광에 AO 1을 넘긴다(ForwardLightingCommon.ush:357).
     lit.ambientOcclusion = 1.0;
     // GBuffer AO와 같은 식이다(Subsurface back scatter — 두 경로 같은 값, 32.3절).
@@ -74,7 +86,7 @@ float ForwardIndirectOcclusion(float4 svPosition) {
 // — 머티리얼 AO와 곱). 모델별 간접광은 32.3절 RS9a1이다(반사 capture face view는 specular를 지우므로 ClearCoat 두
 // 층을 쓰지 않는다).
 float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion) {
-    const ShadingParameters shading = ForwardShadingParameters(surface);
+    const ShadingParameters shading = ForwardShadingParameters(inputs, surface);
     if (shading.shadingModel == ShadingModelUnlit || !shading.supported) {
         return float3(0.0, 0.0, 0.0);
     }

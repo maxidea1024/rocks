@@ -376,6 +376,20 @@ TEST(UiRender_LaneRendererValidatesTargetsAndTextures) {
                                   .usage = UiTextureUsage::RenderTarget},
                                  {})
                   .Error() == ErrorCode::InvalidArgument);
+        // 거리장 페이지 형식(R16Float)은 화소 2 byte다 — 2×2는 8 byte, 7 byte는 거부한다.
+        CHECK(UiTextureBytesPerPixel(UiTextureFormat::R16Float) == 2);
+        const uint8 field[8]{};
+        const UiTextureDesc fieldDesc{.width = 2,
+                                      .height = 2,
+                                      .format = UiTextureFormat::R16Float,
+                                      .usage = UiTextureUsage::Dynamic};
+        CHECK(renderer.CreateTexture(fieldDesc, Span<const uint8>(field, 7)).Error() ==
+              ErrorCode::InvalidArgument);
+        auto fieldTexture = renderer.CreateTexture(fieldDesc, field);
+        REQUIRE(fieldTexture);
+        CHECK(renderer.UpdateTexture(fieldTexture.Value(), field));
+        REQUIRE(bench.Settle());
+        renderer.ReleaseTexture(fieldTexture.Value());
         // 크기를 바꾼 렌더 타깃은 id가 그대로이고 새 렌더 handle을 쓴다(옛 handle은 Retire).
         auto target = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Premultiplied);
         REQUIRE(target);

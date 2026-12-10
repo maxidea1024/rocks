@@ -6,7 +6,7 @@
 #include <Meta/Annotations.h>
 
 // 스킨 가중치 프로필 정보다(Docs/Design/MeshAnimationAssets 6.3절·6.7.1절 5, UE
-// FSkinWeightProfileInfo — E/Public/Rendering/SkinWeightProfile.h:41). 이름은 원본
+// FSkinWeightProfileInfo — E/Public/Rendering/SkinWeightProfile.h:36). 이름은 원본
 // SkinWeights-<profile> 속성의 profile이다.
 namespace rocks {
 
@@ -27,9 +27,10 @@ struct SkinWeightProfileInfo {
         : defaultProfile(allocator), defaultProfileFromLod(allocator) {
     }
 
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() PerPlatformBool defaultProfile;
-    ROCKS_PROPERTY() PerPlatformInt32 defaultProfileFromLod;
+    ROCKS_PROPERTY(Edit, Category = "Skin Weights") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Skin Weights") PerPlatformBool defaultProfile;
+    ROCKS_PROPERTY(Edit, Category = "Skin Weights", DisplayName = "Default Profile from LOD Index")
+    PerPlatformInt32 defaultProfileFromLod;
 };
 
 } // namespace rocks

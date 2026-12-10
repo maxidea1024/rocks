@@ -88,6 +88,40 @@ TEST(UiFramework_CommandsBubbleBeforeGlobalAndIsolatePlayerModifiers) {
     REQUIRE(!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F4)).Value());
 }
 
+// 명령 동작이 읽는 마지막 입력 사용자다(Docs/Design/RocksStrata 26장 STD88): 처음엔 0, 키 누름·
+// 포인터 누름을 보낸 사용자로 바뀌고, 키 뗌·포인터 이동은 바꾸지 않는다. 키 명령 실행 중에도 그
+// 키의 사용자다.
+TEST(UiFramework_CommandsLastInputUserFollowsKeyAndPress) {
+    SystemAllocator allocator;
+    CommandSet set(allocator);
+    BindingManager bindings(allocator);
+    constexpr Guid id{1, 3};
+    REQUIRE(set.Add(id, "Command", "", {{input::Key::F6}, {}}));
+    auto global = SharedPtr<CommandList>::TryMake(allocator, allocator, set, bindings);
+    auto root = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(global && root);
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    uint32 seen = 99;
+    REQUIRE(global.Value()->Map(id, {.execute = Delegate<void()>::CreateLambda(
+                                         [&]() noexcept { seen = app.LastInputUser(); })}));
+    REQUIRE(app.SetCommands({}, global.Value()));
+    CHECK(app.LastInputUser() == 0);
+    REQUIRE(app.RouteKey(3, input::InputEvent::KeyDown(input::Key::F6)).Value());
+    CHECK(seen == 3);
+    CHECK(app.LastInputUser() == 3);
+    (void)app.RouteKey(1, input::InputEvent::KeyUp(input::Key::F6));
+    CHECK(app.LastInputUser() == 3);
+    PointerEvent move{PointerEventType::Move, {5, 5}};
+    move.userId = 2;
+    (void)app.RoutePointer(move);
+    CHECK(app.LastInputUser() == 3);
+    PointerEvent press{PointerEventType::Down, {5, 5}};
+    press.userId = 2;
+    (void)app.RoutePointer(press);
+    CHECK(app.LastInputUser() == 2);
+}
+
 // 명령 기반 보강(Docs/Design/UiToolkit 34.5절): 나열·범주, 칸 단위 지정과 기본값이면 덮어쓰기 지움,
 // 바뀜 알림, 문맥 범위 역조회, JSON5 왕복과 모르는 명령 건너뜀, 겹친 단축키 경고.
 TEST(UiFramework_BindingManagerSetsSlotsFindsChordsAndRoundTripsJson5) {

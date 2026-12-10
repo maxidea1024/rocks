@@ -26,13 +26,13 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
     Result<void> added = Result<void>::Success();
     if (!defined_) {
         added = generic_.Add(GenericUndoCommand, "Undo", "Undoes the last action",
-                             {.primary = {.key = input::Key::Z, .control = true},
-                              .secondary = {.key = input::Key::Z, .shift = true, .control = true}},
+                             {.primary = {.key = input::Key::Z, .control = true}, .secondary = {}},
                              GenericCommandCategory);
         if (added) {
             added =
                 generic_.Add(GenericRedoCommand, "Redo", "Redoes the last undone action",
-                             {.primary = {.key = input::Key::Y, .control = true}, .secondary = {}},
+                             {.primary = {.key = input::Key::Y, .control = true},
+                              .secondary = {.key = input::Key::Z, .shift = true, .control = true}},
                              GenericCommandCategory);
         }
 

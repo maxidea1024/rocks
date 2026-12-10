@@ -53,7 +53,8 @@ struct ROCKS_CURVEASSETS_API ColorCurveSource {
     ROCKS_PROPERTY() TangentCurve g;
     ROCKS_PROPERTY() TangentCurve b;
     ROCKS_PROPERTY() TangentCurve a;
-    ROCKS_PROPERTY() ObjectRef<ColorCurveAsset> asset;
+    ROCKS_PROPERTY(Edit, Category = "Runtime Float Curve", DisplayName = "External Curve")
+    ObjectRef<ColorCurveAsset> asset;
 };
 
 } // namespace rocks

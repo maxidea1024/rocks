@@ -54,16 +54,39 @@ struct SkeletalMeshReductionSettings {
     static constexpr int32 DefaultMaxBonesPerVertex = 4;
     static constexpr float DefaultVolumeImportance = 1.0f;
 
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings")
     SkeletalMeshReductionTermination terminationCriterion =
         SkeletalMeshReductionTermination::Triangles;
-    ROCKS_PROPERTY() float percentTriangles = DefaultPercent;
-    ROCKS_PROPERTY() float percentVertices = DefaultPercent;
-    ROCKS_PROPERTY() uint32 maxTriangles = DefaultMaxTriangles;
-    ROCKS_PROPERTY() uint32 maxVertices = DefaultMaxVertices;
+    ROCKS_PROPERTY(
+        Edit, Category = "Reduction Settings", DisplayName = "Percent of Triangles",
+        ShowIf = "terminationCriterion == SkeletalMeshReductionTermination::Triangles || "
+                 "terminationCriterion == SkeletalMeshReductionTermination::TrianglesOrVertices")
+    float percentTriangles = DefaultPercent;
+    ROCKS_PROPERTY(
+        Edit, Category = "Reduction Settings", DisplayName = "Percent of Vertices",
+        ShowIf = "terminationCriterion == SkeletalMeshReductionTermination::Vertices || "
+                 "terminationCriterion == SkeletalMeshReductionTermination::TrianglesOrVertices")
+    float percentVertices = DefaultPercent;
+    ROCKS_PROPERTY(
+        Edit, Category = "Reduction Settings", DisplayName = "Max Triangle Count", Min = 4,
+        ShowIf =
+            "terminationCriterion == SkeletalMeshReductionTermination::AbsoluteTriangles || "
+            "terminationCriterion == SkeletalMeshReductionTermination::AbsoluteTrianglesOrVertices")
+    uint32 maxTriangles = DefaultMaxTriangles;
+    ROCKS_PROPERTY(
+        Edit, Category = "Reduction Settings", DisplayName = "Max Vertex Count", Min = 6,
+        ShowIf =
+            "terminationCriterion == SkeletalMeshReductionTermination::AbsoluteVertices || "
+            "terminationCriterion == SkeletalMeshReductionTermination::AbsoluteTrianglesOrVertices")
+    uint32 maxVertices = DefaultMaxVertices;
     // 비율 기준의 절대 상한이다(UE MaxNumOfTrianglesPercentage·MaxNumOfVertsPercentage).
-    ROCKS_PROPERTY() uint32 maxTrianglesFromPercent = NumericLimits<uint32>::Max();
-    ROCKS_PROPERTY() uint32 maxVerticesFromPercent = NumericLimits<uint32>::Max();
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Max Triangle Count",
+                   Min = 4,
+                   ShowIf = "terminationCriterion == SkeletalMeshReductionTermination::Triangles")
+    uint32 maxTrianglesFromPercent = NumericLimits<uint32>::Max();
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Max Vertex Count", Min = 6,
+                   ShowIf = "terminationCriterion == SkeletalMeshReductionTermination::Vertices")
+    uint32 maxVerticesFromPercent = NumericLimits<uint32>::Max();
     ROCKS_PROPERTY() float maxDeviationPercent = DefaultMaxDeviationPercent;
     ROCKS_PROPERTY()
     SkeletalMeshReductionMethod reductionMethod = SkeletalMeshReductionMethod::Triangles;
@@ -71,19 +94,29 @@ struct SkeletalMeshReductionSettings {
     ROCKS_PROPERTY() MeshFeatureImportance textureImportance = MeshFeatureImportance::Normal;
     ROCKS_PROPERTY() MeshFeatureImportance shadingImportance = MeshFeatureImportance::Normal;
     ROCKS_PROPERTY() MeshFeatureImportance skinningImportance = MeshFeatureImportance::Normal;
-    ROCKS_PROPERTY() bool remapMorphTargets = false;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings") bool remapMorphTargets = false;
     ROCKS_PROPERTY() bool recalculateNormals = true;
     ROCKS_PROPERTY() float weldingThreshold = DefaultWeldingThreshold;
     ROCKS_PROPERTY() float normalsThreshold = DefaultNormalsThreshold;
-    ROCKS_PROPERTY() int32 maxBonesPerVertex = DefaultMaxBonesPerVertex;
-    ROCKS_PROPERTY() bool enforceBoneBoundaries = false;
-    ROCKS_PROPERTY() bool mergeCoincidentVertexBones = true;
-    ROCKS_PROPERTY() float volumeImportance = DefaultVolumeImportance;
-    ROCKS_PROPERTY() bool lockEdges = false;
-    ROCKS_PROPERTY() bool lockColorBoundaries = false;
-    ROCKS_PROPERTY() bool improveTrianglesForCloth = true;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Max Bones Influence",
+                   Min = 1)
+    int32 maxBonesPerVertex = DefaultMaxBonesPerVertex;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings") bool enforceBoneBoundaries = false;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings",
+                   DisplayName = "Merge Coincident Vertices Bones")
+    bool mergeCoincidentVertexBones = true;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Volumetric Correction",
+                   Min = 0, Max = 2)
+    float volumeImportance = DefaultVolumeImportance;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Lock Mesh Edges")
+    bool lockEdges = false;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings",
+                   DisplayName = "Lock Vertex Color Boundaries")
+    bool lockColorBoundaries = false;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings") bool improveTrianglesForCloth = true;
     // 축소 원본 LOD 번호다(UE BaseLOD — 자기 번호면 inline 축소).
-    ROCKS_PROPERTY() int32 baseLod = 0;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings", DisplayName = "Base LOD", Min = 0)
+    int32 baseLod = 0;
 };
 
 // 설정이 vertexCount·triangleCount 원본을 줄이는지다(UE 스킨 축소기 IsReductionActive —

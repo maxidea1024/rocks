@@ -83,8 +83,8 @@ Context InitContext(const Vec3d& N, const Vec3d& V, const Vec3d& L) noexcept {
     return context;
 }
 
-// UE SphereMaxNoH(Newton 한 번).
-void SphereMaxNoH(Context& context, double sinAlpha) noexcept {
+// UE SphereMaxNoH다(newton이면 Newton 한 번 — ClearCoat 위층은 아래 법선 설정이 켜지면 끈다).
+void SphereMaxNoH(Context& context, double sinAlpha, bool newton) noexcept {
     if (!(sinAlpha > 0.0)) {
         return;
     }
@@ -100,25 +100,28 @@ void SphereMaxNoH(Context& context, double sinAlpha) noexcept {
     const double rInvLengthT = sinAlpha / platform::PlatformMath::Sqrt(1.0 - RoL * RoL);
     double NoTr = rInvLengthT * (context.NoV - RoL * context.NoL);
     double VoTr = rInvLengthT * (2.0 * context.NoV * context.NoV - 1.0 - RoL * context.VoL);
-    const double NxLoV = platform::PlatformMath::Sqrt(
-        Saturate(1.0 - Pow2(context.NoL) - Pow2(context.NoV) - Pow2(context.VoL) +
-                 2.0 * context.NoL * context.NoV * context.VoL));
-    const double NoBr = rInvLengthT * NxLoV;
-    const double VoBr = rInvLengthT * NxLoV * 2.0 * context.NoV;
-    const double NoLVTr = context.NoL * cosAlpha + context.NoV + NoTr;
-    const double VoLVTr = context.VoL * cosAlpha + 1.0 + VoTr;
-    const double p = NoBr * VoLVTr;
-    const double q = NoLVTr * VoLVTr;
-    const double s = VoBr * NoLVTr;
-    const double xNum = q * (-0.5 * p + 0.25 * VoBr * NoLVTr);
-    const double xDenom = p * p + s * (s - 2.0 * p) +
-                          NoLVTr * ((context.NoL * cosAlpha + context.NoV) * Pow2(VoLVTr) +
-                                    q * (-0.5 * (VoLVTr + context.VoL * cosAlpha) - 0.5));
-    const double twoX1 = 2.0 * xNum / (Pow2(xDenom) + Pow2(xNum));
-    const double sinTheta = twoX1 * xDenom;
-    const double cosTheta = 1.0 - twoX1 * xNum;
-    NoTr = cosTheta * NoTr + sinTheta * NoBr;
-    VoTr = cosTheta * VoTr + sinTheta * VoBr;
+    if (newton) {
+        const double NxLoV = platform::PlatformMath::Sqrt(
+            Saturate(1.0 - Pow2(context.NoL) - Pow2(context.NoV) - Pow2(context.VoL) +
+                     2.0 * context.NoL * context.NoV * context.VoL));
+        const double NoBr = rInvLengthT * NxLoV;
+        const double VoBr = rInvLengthT * NxLoV * 2.0 * context.NoV;
+        const double NoLVTr = context.NoL * cosAlpha + context.NoV + NoTr;
+        const double VoLVTr = context.VoL * cosAlpha + 1.0 + VoTr;
+        const double p = NoBr * VoLVTr;
+        const double q = NoLVTr * VoLVTr;
+        const double s = VoBr * NoLVTr;
+        const double xNum = q * (-0.5 * p + 0.25 * VoBr * NoLVTr);
+        const double xDenom = p * p + s * (s - 2.0 * p) +
+                              NoLVTr * ((context.NoL * cosAlpha + context.NoV) * Pow2(VoLVTr) +
+                                        q * (-0.5 * (VoLVTr + context.VoL * cosAlpha) - 0.5));
+        const double twoX1 = 2.0 * xNum / (Pow2(xDenom) + Pow2(xNum));
+        const double sinTheta = twoX1 * xDenom;
+        const double cosTheta = 1.0 - twoX1 * xNum;
+        NoTr = cosTheta * NoTr + sinTheta * NoBr;
+        VoTr = cosTheta * VoTr + sinTheta * VoBr;
+    }
+
     context.NoL = context.NoL * cosAlpha + NoTr;
     context.VoL = context.VoL * cosAlpha + VoTr;
     const double invLenH = 1.0 / platform::PlatformMath::Sqrt(2.0 + 2.0 * context.VoL);
@@ -248,7 +251,7 @@ Terms DefaultLitTerms(const Shading& shading, const Vec3d& N, const Vec3d& V,
     }
 
     Context context = InitContext(N, V, area.specularL);
-    SphereMaxNoH(context, area.sinAlpha);
+    SphereMaxNoH(context, area.sinAlpha, true);
     context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
     const double weight = area.falloff * area.NoL;
     terms.diffuse = shading.diffuseColor * (weight / Pi);
@@ -274,22 +277,24 @@ Vec3d ClearCoatTransmittance(double NoL, double NoV, double metallic,
     return Lerp(Vec3d(1.0, 1.0, 1.0), absorbed, metallic);
 }
 
-// UE ClearCoatBxDF(셰이더 ForwardClearCoatBxDF와 같은 순서)다.
+// UE ClearCoatBxDF(셰이더 ForwardClearCoatBxDF와 같은 순서)다. N은 바닥층 법선(아래 법선 설정이
+// 켜지면 아래 법선 — area도 이 법선으로 만든다), Nspec은 위 법선이다.
 Terms ClearCoatTerms(const ReferenceSurface& surface, const Shading& shading, const Vec3d& N,
-                     const Vec3d& V, const AreaLight& area) noexcept {
+                     const Vec3d& Nspec, const Vec3d& V, const AreaLight& area) noexcept {
     Terms terms;
     if (!(area.NoL > 0.0)) {
         return terms;
     }
 
+    const bool bottomNormal = surface.clearCoatBottomNormalEnabled;
     const double clearCoat = surface.customData0;
     const double coatRoughness = math::Max(surface.customData1, ClearCoatMinRoughness);
-    Context context = InitContext(N, V, area.specularL);
+    Context context = InitContext(Nspec, V, area.specularL);
     const double coatAlpha = coatRoughness * coatRoughness;
     double compensation = 1.0 - Pow2(shading.roughness);
     compensation = compensation > 0.0 ? (1.0 - coatAlpha) / compensation : 0.0;
     const double coatSinAlpha = Saturate(area.sinAlpha * compensation);
-    SphereMaxNoH(context, coatSinAlpha);
+    SphereMaxNoH(context, coatSinAlpha, !bottomNormal);
     context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
     const double fc = Pow5(1.0 - context.VoH);
     const double coatFresnel = fc + (1.0 - fc) * ClearCoatF0;
@@ -303,6 +308,19 @@ Terms ClearCoatTerms(const ReferenceSurface& surface, const Shading& shading, co
     terms.specular = Vec3d(coatSpecular, coatSpecular, coatSpecular);
 
     const double fresnelCoeff = Pow2(1.0 - coatFresnel);
+    if (bottomNormal) {
+        // 바닥층 내적을 아래 법선으로 다시 계산한다(UE ShadingModels.ush:449–483 — 모두 saturate).
+        const Vec3d L = area.specularL;
+        const Vec3d H = (V + L).NormalizedOr(Vec3d(0.0, 0.0, 0.0));
+        context.NoH = Saturate(Dot(N, H));
+        context.NoV = Saturate(Dot(N, V));
+        context.NoL = Saturate(Dot(N, L));
+        context.VoL = Saturate(Dot(V, L));
+        context.VoH = Saturate(Dot(V, H));
+        SphereMaxNoH(context, area.sinAlpha, true);
+        context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
+    }
+
     const double refractionBlend = (0.63 - 0.22 * context.VoH) * context.VoH - 0.745;
     const double refractionProjection = refractionBlend * context.NoH;
     const double bottomNoV = math::Clamp(ClearCoatEta * context.NoV - refractionProjection,
@@ -385,7 +403,7 @@ Terms ClothTerms(const ReferenceSurface& surface, const Shading& shading, const 
     }
 
     Context context = InitContext(N, V, area.specularL);
-    SphereMaxNoH(context, area.sinAlpha);
+    SphereMaxNoH(context, area.sinAlpha, true);
     context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
     const double weight = area.falloff * area.NoL;
     const Vec3d specular1 = SpecularGgx(shading.roughness, shading.f0, context, area) * weight;
@@ -500,11 +518,17 @@ Vec3d ReferenceLightContribution(const ReferenceSurface& source, const Vec3d& po
         return Vec3d();
     }
 
-    const AreaLight area = MakeAreaLight(toLight, light, normal, shading.roughness, inverseSquared);
+    // BxDF 법선이다(셰이더 bxdfNormal — 아래 법선 설정이 켜진 ClearCoat는 아래 법선).
+    const Vec3d bxdfNormal =
+        surface.shadingModel == ShadingModel::ClearCoat && surface.clearCoatBottomNormalEnabled
+            ? surface.clearCoatBottomNormal
+            : normal;
+    const AreaLight area =
+        MakeAreaLight(toLight, light, bxdfNormal, shading.roughness, inverseSquared);
     Terms terms;
     switch (surface.shadingModel) {
     case ShadingModel::ClearCoat:
-        terms = ClearCoatTerms(surface, shading, normal, toCamera, area);
+        terms = ClearCoatTerms(surface, shading, bxdfNormal, normal, toCamera, area);
         break;
     case ShadingModel::Subsurface:
         terms =

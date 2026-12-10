@@ -180,6 +180,14 @@ public:
     // 더하면 AlreadyExists다. 목록 소유자가 사라지기 전에 RemoveWindowCommands로 뗀다.
     Result<void> AddWindowCommands(const SharedPtr<CommandList>& commands) noexcept;
     void RemoveWindowCommands(const CommandList& commands) noexcept;
+    // 마지막으로 키를 보냈거나 포인터를 누른 사용자다(처음엔 0 — UE
+    // FSlateApplication::GetUserIndexForKeyboard). 명령 동작(CommandAction)은 사용자 인자를 받지
+    // 않으므로, 초점·편집 상자를 열 사용자가 필요한 동작이 이것을 읽는다(키 명령이면 그 키의
+    // 사용자, 메뉴 클릭이면 누른 사용자 — Docs/Design/RocksStrata 26장 STD88).
+    uint32 LastInputUser() const noexcept {
+        return lastInputUser_;
+    }
+
     bool IsControlDown(uint32 userId) const noexcept;
     bool IsShiftDown(uint32 userId) const noexcept;
     bool IsAltDown(uint32 userId) const noexcept;
@@ -757,6 +765,7 @@ private:
     Result<KeyChord> UpdateChord(uint32 userId, const input::InputEvent& event) noexcept;
     bool ProcessCommands(const Element* scope, KeyChord chord, bool repeat) const noexcept;
     uint64 focusVersion_ = 0;
+    uint32 lastInputUser_ = 0;
     bool cancelling_ = false;
     bool focusChanging_ = false;
     Array<DeferredFocusRelease> deferredFocus_;

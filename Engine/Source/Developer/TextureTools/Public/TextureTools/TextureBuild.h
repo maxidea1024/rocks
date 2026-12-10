@@ -100,7 +100,8 @@ struct TextureBuildResult {
 // 8: Downscale 새·옛 두 경로(12.18 TP3).
 // 9: 합성(CompositeTexture — 법선 사슬·Toksvig, 12.18 TP4).
 // 10: TextureCube Angular 필터(12.18 TP6 — 다른 출력은 같다).
-inline constexpr uint32 TextureBuildVersion = 10;
+// 11: 거리장 쿠킹(12.18 TP8 — 새 칸이 키에 들어간다, 꺼진 출력은 같다).
+inline constexpr uint32 TextureBuildVersion = 11;
 
 // 빌드 경고 수
 // 상한이다(SrgbIgnored·PreserveBorderWithWrap·DownscaleIgnored·형식 경고 둘 —

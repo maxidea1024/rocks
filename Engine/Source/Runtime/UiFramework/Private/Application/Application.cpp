@@ -1376,6 +1376,10 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
     const uint32 userId = key.user;
     const input::InputEvent& event = key.input;
     const bool down = event.type == input::InputEventType::KeyDown;
+    if (down) {
+        lastInputUser_ = userId;
+    }
+
     SharedPtr<Element> target = GetFocus(userId);
     if (!target || !IsFocusablePath(target.Get())) {
         if (target) {
@@ -1475,6 +1479,10 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
     PointerEvent event = routed;
     event.hasDelta = false;
     event.delta = {};
+    if (event.type == PointerEventType::Down) {
+        lastInputUser_ = event.userId;
+    }
+
     EnsureFrame();
     TrackPointerButtons(event);
     if (cancelling_) {

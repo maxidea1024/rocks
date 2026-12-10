@@ -80,6 +80,15 @@ struct Ragdoll {
     SharedPtr<const PhysicsAssetShared>
     MakePhysics(BodyCollisionResponse handResponse = BodyCollisionResponse::Enabled,
                 bool withConstraint = true) noexcept {
+        auto made = MakeMutablePhysics(handResponse, withConstraint);
+        return made ? SharedPtr<const PhysicsAssetShared>(Move(made))
+                    : SharedPtr<const PhysicsAssetShared>{};
+    }
+
+    // MakePhysics와 같은 사본을 고칠 수 있게 돌려준다(시험이 프로필 등을 더한 뒤 넘긴다).
+    SharedPtr<PhysicsAssetShared>
+    MakeMutablePhysics(BodyCollisionResponse handResponse = BodyCollisionResponse::Enabled,
+                       bool withConstraint = true) noexcept {
         Allocator& allocator = fixture.allocator;
         auto made = SharedPtr<PhysicsAssetShared>::TryMake(allocator, allocator);
         if (!made) {
@@ -131,7 +140,7 @@ struct Ragdoll {
             return {};
         }
 
-        return SharedPtr<const PhysicsAssetShared>(Move(made.Value()));
+        return Move(made.Value());
     }
 
     // 메시 사본(physics를 붙인)을 component에 넣는다.
