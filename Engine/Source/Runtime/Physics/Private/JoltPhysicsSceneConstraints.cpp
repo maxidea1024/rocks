@@ -487,8 +487,9 @@ JoltPhysicsScene::CreateConstraint(const PhysicsConstraintDesc& desc) noexcept {
     JPH::BodyInterface& bodies = system_.GetBodyInterface();
     const BodySlot& childSlot = slots_[child.index];
     const BodySlot* parentSlot = parent.IsNull() ? nullptr : &slots_[parent.index];
+    // 물리 끈 Dynamic은 깨어 있다고 본다(ReadKinematics와 같다 — 9.9.5절).
     const auto sleepingDynamic = [&](const BodySlot* body) noexcept {
-        return body != nullptr && body->motion == BodyMotion::Dynamic &&
+        return body != nullptr && body->motion == BodyMotion::Dynamic && !body->physicsDisabled &&
                !bodies.IsActive(body->body);
     };
     if (!sleepingDynamic(&childSlot) || !sleepingDynamic(parentSlot)) {

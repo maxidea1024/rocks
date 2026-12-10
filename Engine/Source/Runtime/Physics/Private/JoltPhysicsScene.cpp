@@ -1384,7 +1384,10 @@ Result<BodyKinematics> JoltPhysicsScene::ReadKinematics(PhysicsBodyHandle body) 
     kinematics.linearVelocity = FromJoltLinearVelocity(bodies.GetLinearVelocity(slot->body));
     kinematics.angularVelocityRadians =
         FromJoltAngularVelocity(bodies.GetAngularVelocity(slot->body));
-    kinematics.awake = bodies.IsActive(slot->body);
+    // 물리 끈 Dynamic은 깨어 있다고 읽는다(Chaos DisableParticle은 자기 island를 깨우고 잠듦 상태를
+    // 바꾸지 않아 UE IsInstanceAwake가 참 — Jolt에서는 broadphase 밖이라 비활성이다, 9.9.5절).
+    kinematics.awake = bodies.IsActive(slot->body) ||
+                       (slot->physicsDisabled && slot->motion == BodyMotion::Dynamic);
     return Result<BodyKinematics>::Success(kinematics);
 }
 
