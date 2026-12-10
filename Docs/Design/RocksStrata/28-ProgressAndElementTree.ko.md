@@ -1,6 +1,6 @@
 ## 28. 셸 진행 표시·Element Tree(ST5f 상세 설계)
 
-ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 소비자를 셸에 달고(SP-AP3, PG6), 개발용 UI 트리 검사기(UE Widget Reflector)를 셸 패널로 더한다. ST5f의 나머지 둘 — 설정 화면과 자동 저장 복구 화면 — 은 선행이 없어 막힘으로 남긴다(28.8절). 상태: 개정 5(2026-12-10 — ST5f4 구현: UiToolkit 모달 프레임과 셸 UI 펌프, 28.5절 6 정정). 개정 4(ST5f3 구현: 진행 창, UiToolkit 프레임 갱신 hook, 28.5절 5 구체화). 개정 3(ST5f2 구현: 진행 영역 펼침 목록과 작업별 Cancel, 28.5절 4 구체화). 개정 2(ST5f1 구현: Strata 호스트 hub, `ProgressDisplayModel`·`ShellProgress`·`StatusBarProgressArea`, 실패 알림 Dismiss 단추, 28.5절 2·3 정정). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 소비자를 셸에 달고(SP-AP3, PG6), 개발용 UI 트리 검사기(UE Widget Reflector)를 셸 패널로 더한다. ST5f의 나머지 둘 — 설정 화면과 자동 저장 복구 화면 — 은 선행이 없어 막힘으로 남긴다(28.8절). 상태: 개정 7(2026-12-11 — ST5f6 구현: Element Tree 고르기·강조, ST5f 가능한 단계 끝). 개정 6(ST5f5 구현: Element Tree 패널). 개정 5(ST5f4 구현: UiToolkit 모달 프레임과 셸 UI 펌프, 28.5절 6 정정). 개정 4(ST5f3 구현: 진행 창, UiToolkit 프레임 갱신 hook, 28.5절 5 구체화). 개정 3(ST5f2 구현: 진행 영역 펼침 목록과 작업별 Cancel, 28.5절 4 구체화). 개정 2(ST5f1 구현: Strata 호스트 hub, `ProgressDisplayModel`·`ShellProgress`·`StatusBarProgressArea`, 실패 알림 Dismiss 단추, 28.5절 2·3 정정). 개정 1(설계). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 28.1 확인한 사실
 
@@ -79,6 +79,10 @@ ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 �
    - 명령: `Strata.MainFrame`에 `MainFrameOpenElementTreeCommand`(id 2, "Open Element Tree", "Opens the Element Tree", Ctrl+Shift+W — UE `FMainFrameCommands::OpenWidgetReflector`)를 더한다. `ShellElementTree`가 그 명령을 매핑한 창 단위 목록을 만들어 주 창 Application(`AddWindowCommands` — 레벨 목록과 따로)과 메뉴 막대 명령 목록에 단다. 실행은 `PanelRegistry::Open(ElementTreePanelId)`(실패 Warning). Window 메뉴 항목은 패널 목록 동적 묶음이 이미 보인다(기본 배치에는 없다 — Keyboard Shortcuts와 같다).
    - 실시간이 아니다: Refresh 단추·창 바꿈 때만 다시 뜬다. 다시 뜨면 키가 행 번호라 펼침·고름이 풀린다(펼침 유지·실시간 추적은 후속).
 8. **고르기·강조(ST5f6).** Pick을 누르면 모든 셸 창 Application의 입력 전처리기(UiToolkit 44.2절 `AddInputPreprocessor` — 새 기반, 없어서 더한다)에 고르기 상태를 건다: 포인터 이동은 그 위치 `HitTest` 요소를 강조, 누름은 그 요소를 트리에서 골라(트리를 다시 뜨고 조상을 펼침) 고르기를 끝낸다, Esc는 끝낸다. 고르기 중 누름·키는 그 창 요소로 가지 않는다. 강조는 UiToolkit 44.3절 `Application::SetDebugHighlight(WeakPtr<Element>)`(새 기반 — 그 요소를 anchor로 한 닫히지 않는 팝업 층이 지금 geometry에 테두리 한 겹, 입력 없음)다. 고르기를 멈추면 고른 행의 요소를 강조로 남긴다.
+   - 고르기 상태(`ElementTreePicker`): `Start`가 그때 모은 셸 창마다(`CollectWindows`) 전처리기 하나를 단다(뒤에 연 창은 고르기 대상이 아니다). 포인터 Move는 그 창 `HitTest` 요소를 넘기고 소비하지 않는다(hover는 그대로). Down은 그 요소를 고른 뒤 그 포인터의 Up(또는 Cancel)까지 기다려 Up을 소비하고 전처리기를 뗀다(누른 자리 단추가 놓음으로 눌리지 않게 — 그 사이 다른 Down이 오면 기다림을 끝내고 그 사건은 지나간다). 키는 모두 소비하고 Esc KeyDown은 고르기를 끝낸다. 휠·Cancel은 지나간다. `Stop`은 다시 모은 창 목록에 남은 창에서만 뗀다(주소 비교). 본체 소멸자가 `Stop`을 부른다.
+   - 강조 주인은 본체다: 고르기 중 Move는 hover 요소, 그 밖에는 고른 행 요소를 그 창에 강조한다. 강조한 창이 바뀌면 앞 창(아직 있으면)의 강조를 지운다. 고른 행이 없거나 요소가 사라졌으면 지운다. 본체 소멸 때 지운다.
+   - 고름: 그 창을 뜬 창으로 하고 Refresh(트리를 다시 뜸), 그 요소의 행을 찾아 조상 행을 펼치고 그 행을 골라 보이게 스크롤한다(`FindIndex`·`ScrollIndexIntoView`). 행이 없으면(상한으로 잘림) Warning이다.
+   - Pick 단추는 Refresh 뒤에 있고 고르기 중에는 글이 "Picking (Esc to stop)"이다(툴팁 "Picks the element under the next press in a shell window"). 다시 누르면 멈추지만 고르기 중 누름은 고름이 되므로 실제로는 Esc로 멈춘다(UE와 같다).
 
 ### 28.6 시험
 
@@ -91,7 +95,7 @@ ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 �
 - 셸 self-test ST5f3: 진짜 hub에 지연 0인 취소 가능한 Blocking 작업(문구 "Saving packages")과 하위 작업(비율 0.5)을 열고 프레임을 돌면 진행 창이 열려 맨 위 모달이고 그 작업·보조 막대·Cancel이 보인다, 창 캡처(ProgressWindow.ppm), Cancel → 작업 token 취소됨, 다음 프레임에 단추 꺼짐, `Finish(Cancelled)` 뒤 창 닫힘·알림 없음.
 - UiToolkit 시험 ST5f4: 모달 프레임이 맨 위 모달 창에만 입력을 보내고(주 창 누름은 모달이 닫힌 뒤에도 오지 않음), 모달이 없거나 재진입 때 아무 일도 하지 않으며, 주 창 단추 콜백(Step 안) 안에서 프레임 갱신이 연 모달이 모달 프레임으로 보인다(가짜 창).
 - 셸 self-test ST5f4: 셸이 hub UI 펌프로 등록돼 있다. 지연 0인 취소 가능한 Blocking 작업 동안 Step 없이 `PumpUi`만으로(hub 간격 시계 대신 직접 — 시간 의존 없음) 진행 창이 열려 맨 위 모달이 되고, Cancel → token 취소, 다음 펌프에 단추 꺼짐, 작업이 끝나면 펌프가 창을 닫는다.
-- 셸 self-test ST5f5: Ctrl+Shift+W(창 단위 목록 Process)로 Element Tree를 열고 Refresh하면 첫 행이 주 창 루트(형식·요소)이고, 상태 표시줄 글 레이블 행과 패널 자신의 본체 행이 있으며, 상태 표시줄 행을 고르면 세부 글이 생긴다. 모두 펼친 캡처(ElementTree.ppm), 탭을 닫으면 본체가 사라진다. ST5f6: 지정 점 고르기가 `HitTest`와 같은 요소를 고르고 강조가 걸린다(포인터 사건을 직접 넣는다).
+- 셸 self-test ST5f5: Ctrl+Shift+W(창 단위 목록 Process)로 Element Tree를 열고 Refresh하면 첫 행이 주 창 루트(형식·요소)이고, 상태 표시줄 글 레이블 행과 패널 자신의 본체 행이 있으며, 상태 표시줄 행을 고르면 세부 글이 생긴다. 모두 펼친 캡처(ElementTree.ppm), 탭을 닫으면 본체가 사라진다. ST5f6: Pick 뒤 주 창 Application에 상태 표시줄 글 가운데 Move를 넣으면 그 점 `HitTest` 요소가 강조되고 고르기가 이어진다, Down을 넣으면 그 요소 행이 골라지고(세부 글) Down이 소비되며 고르기가 끝나고 Up도 소비되어 전처리기가 떨어진다, 강조는 남는다. 고른 채 캡처(ElementTreePick.ppm — 상태 표시줄 줄 테두리, 그 행이 펼쳐져 보임). 다시 Pick 뒤 Esc KeyDown은 소비되고 고르기를 끝낸다. 탭을 닫으면 강조가 지워진다.
 - snapshot: 상태 표시줄은 작업이 없으면 같다. Element Tree·진행 창은 별도 캡처를 직접 본다.
 
 ### 28.7 한계와 후속
@@ -99,7 +103,7 @@ ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 �
 - 진행 창 보조 막대는 하위 작업 하나만 보인다(UE와 같다). 깊이별 문구 줄 전부는 보이지 않는다.
 - 상태 표시줄 비율은 작업마다 같은 몫의 평균이다(UE는 작업량 합 — Rocks 작업은 공통 작업량 단위가 없다).
 - 다른 프로세스 자식(`ChildProgressReader`)의 진행은 hub에 하위 작업으로 들어오므로 따로 할 일이 없다.
-- Element Tree: 실시간 추적·무효화 사유·hit grid·이벤트 기록·스냅샷 저장(UE 탭들)은 후속이다. Painted 고르기(그린 요소 기준)도 후속이다.
+- Element Tree: 실시간 추적·무효화 사유·hit grid·이벤트 기록·스냅샷 저장(UE 탭들)은 후속이다. Painted 고르기(그린 요소 기준)도 후속이다. 강조 층(`DebugHighlightLayer`)은 루트 팝업 층이라 트리에 한 행으로 보인다(감추지 않는다). 고르기 시작 뒤 연 창은 고르기 대상이 아니다.
 - 대기 작업 합계(STD104), 설정 화면·자동 저장 복구(STD106).
 
 ### 28.8 단계
@@ -124,3 +128,4 @@ ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 �
 | 4 | 2026-12-10 | ST5f3 구현: 모델 `WindowItems()`(자기 modal 지연·한 번 들어가면 남음·첫 하위 작업 보조), `ProgressWindowView`(UE `SSlowTaskWidget` 치수 — StrataStyle `Strata.ProgressWindow.*`, 백분율 Localized 서식), `ShellProgress::SyncWindow`(프레임 갱신에서 열기·고치기·닫기, 끌기 중 미룸, 팝업 닫고 열기, X는 모두 Cancel), UiToolkit 33.16절 `UiWindowSet::SetFrameUpdate`(개정 7), ShellText `ProgressWindowTitle`, 28.5절 5·28.6절 구체화(팝업은 미루지 않고 닫음으로 정정), EditorTests 2 더함(9), self-test 진행 창 검사와 ProgressWindow.ppm 캡처 |
 | 5 | 2026-12-10 | ST5f4 구현: UiToolkit 33.17절 `UiWindowSet::PumpModalFrame`(개정 8 — 프레임 갱신 hook 뒤 맨 위 모달만 입력·그리기, 막힌 창은 사용자 입력 버림·창 상태 이벤트는 다음 Step, 재진입·바로 그리기·시스템 모달 안은 아무 일 없음), `ShellProgress` UI 펌프(`AttachWindows`의 `SetUiPump`, `PumpUi`), 28.5절 6 정정(막힌 창은 그리지 않음), UiWindowHost 시험 2, self-test UI 펌프 검사 |
 | 6 | 2026-12-10 | ST5f5 구현: UiToolkit 33.18절 `UiWindowSet::CollectWindows`(개정 9 — 주 창 먼저), `ElementTreeSource`(명시 stack 전위 뜨기·자식 목록·상한 Warning)·`ElementTreeEntry`·`ElementTreeRow`(열 머리 칸)·`ElementTreeView`(창 콤보·Refresh·열 머리·트리·세부)·`ElementTreeText`(Loc 서식), `ShellElementTree`(패널 등록·창 단위 명령 목록), `Strata.MainFrame` Open Element Tree(Ctrl+Shift+W), ShellText `ElementTreeName`, 28.5절 7 구체화(문구는 Loc, Visibility 열 150·칸 자르기), UiWindowHost 시험 1, self-test Element Tree 검사와 ElementTree.ppm 캡처 |
+| 7 | 2026-12-11 | ST5f6 구현: `ElementTreePicker`(셸 창마다 입력 전처리기 — Move 강조·Down 고름과 그 Up 소비·키 소비·Esc 멈춤, 남은 창에서만 떼기), `ElementTreeView` Pick 단추("Picking (Esc to stop)" 글)·고름(뜬 창 바꿈·조상 펼침·스크롤)·강조 주인(고르기 중 hover, 그 밖에는 고른 행, 소멸 때 지움), UiToolkit 44장 `SetDebugHighlight` 소비, UiToolkit 33.18절 3(개정 10 — 창 빼기는 slot에서 꺼낸 뒤 부숨, 소멸 중인 창은 창 목록에 없음), 28.5절 8·28.6절 구체화, UiWindowHost 시험 1, self-test 고르기 검사와 ElementTreePick.ppm 캡처 |
