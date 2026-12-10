@@ -240,6 +240,11 @@ Result<ContentHash> CookLocalKey(const CookContext& context, TypeId type,
     // Downscale(12.18 TP3): 버린 값은 경고 입력일 뿐이고(너겟 밖에서 계산), 1 이하(NaN 포함 — TCM
     // `> 1` 판정)는 옵션과 함께 결과를 바꾸지 않는다.
     keyed.ignoredDownscale = defaults.ignoredDownscale;
+    // 거리장이 아니면 채널은 결과를 바꾸지 않는다(12.18 TP8).
+    if (keyed.distanceFieldSpread == 0) {
+        keyed.distanceFieldChannel = defaults.distanceFieldChannel;
+    }
+
     if (!(keyed.downscale > 1.0f)) {
         keyed.downscale = defaults.downscale;
         keyed.downscaleOptions = defaults.downscaleOptions;
@@ -307,6 +312,12 @@ Result<bool> CookAcceptHit(const NuggetCacheGetResult& got, const TextureBuildSe
     bool same = got.values.Size() == header.mips.Size() + 1 &&
                 header.output.pixelFormat == expected.pixelFormat &&
                 header.output.srgb == expected.srgb && header.numSlices == slices;
+    // 거리장 메타는 spread와 mip 0 크기에서 되살린다(12.18 TP8) — mip 0이 둘레 여백보다 커야 한다.
+    if (same && settings.distanceFieldSpread != 0) {
+        const uint64 margin = uint64{settings.distanceFieldSpread} * 2;
+        same = header.mips.Size() == 1 && header.mips[0].sizeX > margin &&
+               header.mips[0].sizeY > margin;
+    }
     for (uint32 channel = 0; same && channel < CookSwizzleCount; ++channel) {
         same = header.output.swizzle[channel] == expected.swizzle[channel];
     }
@@ -381,6 +392,8 @@ bool CookSameResult(Span<const uint8> leftHeader, Span<const TextureCookMip> lef
 struct CookOutput {
     TextureBuildOutputInfo info;
     uint32 numSlices = 1;
+    // 거리장 둘레 여백이다(12.18 TP8 — 0이면 거리장 아님, 설정 값).
+    uint32 distanceFieldSpread = 0;
 };
 
 // floor(log2(value))·ceil(log2(value))다(UE FloorLog2·CeilLogTwo — 0은 0).
@@ -465,6 +478,15 @@ Result<void> CookFillPlatformData(TexturePlatformData& data, TextureDimension di
     data.numSlices = output.numSlices;
     data.residentTailMips = resident;
     data.sampler = sampler;
+    // 거리장 메타(12.18 TP8): 원래 크기는 mip 0에서 둘레 여백을 뺀 크기다(빌드·적중 검사가 여백보다
+    // 큰 mip 0을 보장한다).
+    data.distanceField = TextureDistanceFieldMeta{};
+    if (output.distanceFieldSpread != 0) {
+        data.distanceField.spread = output.distanceFieldSpread;
+        data.distanceField.contentSizeX = mips[0].sizeX - output.distanceFieldSpread * 2;
+        data.distanceField.contentSizeY = mips[0].sizeY - output.distanceFieldSpread * 2;
+    }
+
     // 앞 값이 남아 있어도 이번 mip만 둔다(되돌리기가 늘 기본값을 보장하지만 채우기가 그것에 기대지
     // 않는다).
     data.mips.Clear();
@@ -1046,6 +1068,8 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         output.info = TextureBuildOutput(settings, hitAlpha);
         output.numSlices = dimension == TextureDimension::Volume ? 1u : settings.numSlices;
     }
+
+    output.distanceFieldSpread = settings.distanceFieldSpread;
 
     // 10. 경고(설정과 알파 판정으로 정한다 — 적중은 머리 형식에 맞는 알파라 미적중과 같다. BC7
     // 적중의 알파는 되살리지 못하지만 BC7 경고는 알파에 달려 있지 않다).

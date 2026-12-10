@@ -113,6 +113,12 @@ struct TextureBuildSettings {
     // YCoCg 블록 스케일(UE bApplyYCoCgBlockScale — 텍스처 compressionYCoCg, 12.18 TP7): 4×4
     // 블록마다 R·G를 128/255 둘레로 늘리고 배율을 B에 쓴다.
     ROCKS_PROPERTY() bool applyYCoCgBlockScale = false;
+    // 거리장(Rocks 확장 — 12.18 TP8): 0이 아니면 처리한 상위 mip의 distanceFieldChannel을 덮임으로
+    // 읽어 둘레 이만큼 texel을 넓힌 부호 거리장 한 mip을 낸다. 해석은 Texture2D distanceField일
+    // 때만 쓰고 압축 HalfFloat·NoMipmaps·srgb false를 같이 쓴다(빌드가 그 조합을 검사한다).
+    ROCKS_PROPERTY() uint32 distanceFieldSpread = 0;
+    ROCKS_PROPERTY()
+    TextureDistanceFieldChannel distanceFieldChannel = TextureDistanceFieldChannel::Alpha;
 };
 
 } // namespace rocks

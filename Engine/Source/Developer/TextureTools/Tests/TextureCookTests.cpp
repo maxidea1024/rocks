@@ -1747,6 +1747,137 @@ TEST(TextureCook_SourceMips) {
     }));
 }
 
+// 거리장 쿠킹(12.18 TP8 6): 쿠킹 패키지의 platformData가 R16F 한 mip(원래 크기 + 둘레 여백 둘)이고
+// 메타 distanceField가 {spread, 원래 크기}다. 다시 쿠킹(너겟 적중)도 같은 byte·메타이고,
+// spread·채널은 너겟 키를 바꾼다.
+TEST(TextureCook_DistanceField) {
+    constexpr uint32 Side = 8;
+    constexpr uint32 Spread = 4;
+    CookScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.allocator, "texture-cook-distance-field");
+    REQUIRE(nuggets.ready);
+    TextureCookProcessor processor;
+    // RGBA8 Side×Side, 가운데 4×4만 알파 255(빨강은 모든 texel 255).
+    Array<uint8> pixels(scene.allocator);
+    REQUIRE(pixels.TryResize(usize{Side} * Side * 4));
+    for (uint32 y = 0; y < Side; ++y) {
+        for (uint32 x = 0; x < Side; ++x) {
+            uint8* texel = pixels.Data() + (usize{y} * Side + x) * 4;
+            texel[0] = 255;
+            texel[3] = x >= 2 && x < 6 && y >= 2 && y < 6 ? 255 : 0;
+        }
+    }
+
+    REQUIRE(scene.Make(1, TypeIdOf<Texture2D>(), TextureSourceFormat::RGBA8, Side, Side, 1,
+                       pixels.View()));
+    REQUIRE(scene.Edit([&](Texture& texture) noexcept {
+        auto& plane = static_cast<Texture2D&>(texture);
+        plane.distanceField = true;
+        plane.distanceFieldSpread = Spread;
+        return true;
+    }));
+    const auto checkMeta = [&](const TexturePlatformData& data) noexcept {
+        return data.pixelFormat == static_cast<uint8>(PixelFormat::R16Float) && !data.srgb &&
+               data.numMips == 1 && data.sizeX == Side + Spread * 2 &&
+               data.sizeY == Side + Spread * 2 && data.distanceField.spread == Spread &&
+               data.distanceField.contentSizeX == Side && data.distanceField.contentSizeY == Side &&
+               static_cast<bool>(TexturePlatformData::Validate(data));
+    };
+
+    CookOut first(scene.allocator);
+    REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
+    const ContentHash key = processor.LastNuggetKey();
+    Loaded firstLoaded;
+    REQUIRE(scene.Load(first.sink.Bytes(), firstLoaded));
+    const Texture* firstTexture = scene.LoadedTexture(firstLoaded);
+    REQUIRE(firstTexture != nullptr);
+    CHECK(checkMeta(firstTexture->platformData));
+    CHECK(scene.EditorUntouched());
+
+    // 새 캐시 객체(디스크만)로 다시 쿠킹하면 적중이고 같은 byte·메타다.
+    REQUIRE(nuggets.Reopen());
+    CookOut again(scene.allocator);
+    REQUIRE(scene.Cook(processor, again, nuggets.cache.Get()));
+    CHECK(processor.LastNuggetKey() == key);
+    CHECK(again.sink.Bytes().Size() == first.sink.Bytes().Size() &&
+          platform::MemoryEquals(again.sink.Bytes().Data(), first.sink.Bytes().Data(),
+                                 first.sink.Bytes().Size()));
+    Loaded againLoaded;
+    REQUIRE(scene.Load(again.sink.Bytes(), againLoaded));
+    const Texture* againTexture = scene.LoadedTexture(againLoaded);
+    REQUIRE(againTexture != nullptr);
+    CHECK(checkMeta(againTexture->platformData));
+
+    REQUIRE(scene.Edit([](Texture& texture) noexcept {
+        static_cast<Texture2D&>(texture).distanceFieldSpread = Spread + 1;
+        return true;
+    }));
+    CookOut wider(scene.allocator);
+    REQUIRE(scene.Cook(processor, wider, nuggets.cache.Get()));
+    const ContentHash widerKey = processor.LastNuggetKey();
+    CHECK(widerKey != key);
+    REQUIRE(scene.Edit([](Texture& texture) noexcept {
+        auto& plane = static_cast<Texture2D&>(texture);
+        plane.distanceFieldSpread = Spread;
+        plane.distanceFieldChannel = TextureDistanceFieldChannel::Red;
+        return true;
+    }));
+    CookOut red(scene.allocator);
+    REQUIRE(scene.Cook(processor, red, nuggets.cache.Get()));
+    CHECK(processor.LastNuggetKey() != key && processor.LastNuggetKey() != widerKey);
+
+    // 적중 머리의 mip 0이 둘레 여백 이하(8×32 — byte 수는 16×16과 같다)면 미적중·거부·다시
+    // 빌드이고 결과는 처음과 같다.
+    REQUIRE(scene.Edit([](Texture& texture) noexcept {
+        static_cast<Texture2D&>(texture).distanceFieldChannel = TextureDistanceFieldChannel::Alpha;
+        return true;
+    }));
+    REQUIRE(nuggets.Reopen());
+    {
+        NuggetCacheGetResult good =
+            nuggets.cache->GetSccMember(NuggetBucketTexture, key, scene.asset);
+        REQUIRE(good.status == NuggetStatus::Hit && good.values.Size() == 2);
+        Array<NuggetValue> values = CopyValues(scene.allocator, good);
+        // 머리 고정부 21 byte 뒤 mip 0의 sizeX·sizeY(LE u32)다.
+        constexpr usize HeaderFixed = 21;
+        values[0].bytes[HeaderFixed] = 8;
+        values[0].bytes[HeaderFixed + 4] = 32;
+        REQUIRE(nuggets.Replace(key, scene.asset, values));
+        const uint64 builds = processor.Builds();
+        CookOut rebuilt(scene.allocator);
+        REQUIRE(scene.Cook(processor, rebuilt, nuggets.cache.Get()));
+        CHECK(processor.Builds() == builds + 1 && nuggets.cache->Stats().rejected == 1);
+        CHECK(rebuilt.sink.Bytes().Size() == first.sink.Bytes().Size() &&
+              platform::MemoryEquals(rebuilt.sink.Bytes().Data(), first.sink.Bytes().Data(),
+                                     first.sink.Bytes().Size()));
+    }
+
+    // 끄면 거리장 메타가 없다(원래 크기, 압축 설정대로). 거리장이 아니면 채널은 키를 바꾸지 않는다.
+    REQUIRE(scene.Edit([](Texture& texture) noexcept {
+        static_cast<Texture2D&>(texture).distanceField = false;
+        return true;
+    }));
+    CookOut plain(scene.allocator);
+    Loaded plainLoaded;
+    const TexturePlatformData* data = CookAndLoad(scene, processor, plain, plainLoaded);
+    REQUIRE(data != nullptr);
+    CHECK(data->distanceField.spread == 0 && data->distanceField.contentSizeX == 0 &&
+          data->sizeX == Side);
+    // 키는 너겟 캐시를 준 쿠킹에서만 정해진다.
+    CookOut plainKeyed(scene.allocator);
+    REQUIRE(scene.Cook(processor, plainKeyed, nuggets.cache.Get()));
+    const ContentHash plainKey = processor.LastNuggetKey();
+    CHECK(plainKey != key);
+    REQUIRE(scene.Edit([](Texture& texture) noexcept {
+        static_cast<Texture2D&>(texture).distanceFieldChannel = TextureDistanceFieldChannel::Blue;
+        return true;
+    }));
+    CookOut plainBlue(scene.allocator);
+    REQUIRE(scene.Cook(processor, plainBlue, nuggets.cache.Get()));
+    CHECK(processor.LastNuggetKey() == plainKey);
+}
+
 // 너겟(12.14절 5·6번): 미적중 → Put(SCC meta 구성원 0·ValueId 0..N) → 같은 키 적중(빌드 없음·같은
 // byte), 키 밖 입력(샘플러 filter·neverStream·같은 값의 그룹·프로파일 id·주소·8비트 원본의 norm16 —
 // 적중), 키 변이(LODBias·압축 기록·원본·16비트 원본의 norm16 — 미적중), verify 일치(빌드하고 Put
