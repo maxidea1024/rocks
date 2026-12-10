@@ -404,8 +404,8 @@ TEST(Navigation_DisjointBoundsSkipGap) {
     REQUIRE(AddFloor(floor, -LongHalf, -FloorHalf, LongHalf, FloorHalf, 0.0));
     const Box<double> pair[] = {Bounds(-LongHalf, -FloorHalf, -200.0, -GapHalf, FloorHalf, 600.0),
                                 Bounds(GapHalf, -FloorHalf, -200.0, LongHalf, FloorHalf, 600.0)};
-    Result<NavMesh> built =
-        NavMeshBuilder::Build(floor, pair, NavAgentSettings{}, NavMeshGenerationSettings{});
+    Result<NavMesh> built = NavMeshBuilder::Build(floor, pair, NavAgentSettings{},
+                                                  NavMeshGenerationSettings{}, NavAreaTable());
     REQUIRE(built);
     NavMesh& navMesh = built.Value();
     CHECK(static_cast<bool>(navMesh.ProjectPoint({-2000.0, 0.0, 0.0})));
@@ -422,8 +422,8 @@ TEST(Navigation_DisjointBoundsSkipGap) {
 
     // 같은 경계를 두 번 주면 tile은 한 번만 짓는다.
     const Box<double> twice[] = {whole, whole};
-    Result<NavMesh> doubled =
-        NavMeshBuilder::Build(floor, twice, NavAgentSettings{}, NavMeshGenerationSettings{});
+    Result<NavMesh> doubled = NavMeshBuilder::Build(floor, twice, NavAgentSettings{},
+                                                    NavMeshGenerationSettings{}, NavAreaTable());
     REQUIRE(doubled);
     CHECK(doubled.Value().TileCount() == united.TileCount());
 
@@ -432,21 +432,22 @@ TEST(Navigation_DisjointBoundsSkipGap) {
     constexpr double Seam = 300.0; // cm
     const Box<double> halves[] = {Bounds(-LongHalf, -FloorHalf, -200.0, Seam, FloorHalf, 600.0),
                                   Bounds(Seam, -FloorHalf, -200.0, LongHalf, FloorHalf, 600.0)};
-    Result<NavMesh> joined =
-        NavMeshBuilder::Build(floor, halves, NavAgentSettings{}, NavMeshGenerationSettings{});
+    Result<NavMesh> joined = NavMeshBuilder::Build(floor, halves, NavAgentSettings{},
+                                                   NavMeshGenerationSettings{}, NavAreaTable());
     REQUIRE(joined);
     CHECK(Succeeded(joined.Value().FindPath(PathQuery({-2000.0, 0.0, 0.0}, {2000.0, 0.0, 0.0}))));
 
     // 원점(합 상자 중심)에서 2^22 cm 넘게 떨어진 경계는 float 정밀도 때문에 거부한다.
     const Box<double> apart[] = {Bounds(-5.0e6, -100.0, -100.0, -4.9e6, 100.0, 100.0),
                                  Bounds(4.9e6, -100.0, -100.0, 5.0e6, 100.0, 100.0)};
-    Result<NavMesh> far =
-        NavMeshBuilder::Build(floor, apart, NavAgentSettings{}, NavMeshGenerationSettings{});
+    Result<NavMesh> far = NavMeshBuilder::Build(floor, apart, NavAgentSettings{},
+                                                NavMeshGenerationSettings{}, NavAreaTable());
     CHECK(!far && far.Error() == ErrorCode::InvalidArgument);
 
     // 경계 없음은 거부한다.
-    Result<NavMesh> none = NavMeshBuilder::Build(floor, Span<const Box<double>>(),
-                                                 NavAgentSettings{}, NavMeshGenerationSettings{});
+    Result<NavMesh> none =
+        NavMeshBuilder::Build(floor, Span<const Box<double>>(), NavAgentSettings{},
+                              NavMeshGenerationSettings{}, NavAreaTable());
     CHECK(!none && none.Error() == ErrorCode::InvalidArgument);
 }
 
@@ -460,7 +461,8 @@ TEST(Navigation_SchedulerMatchesSerial) {
     const Box<double> bounds[] = {Bounds(-2500.0, -2500.0, -200.0, 2500.0, 2500.0, 600.0)};
     const NavAgentSettings agent;
     const NavMeshGenerationSettings generation;
-    Result<NavMesh> serial = NavMeshBuilder::Build(geometry, bounds, agent, generation);
+    Result<NavMesh> serial =
+        NavMeshBuilder::Build(geometry, bounds, agent, generation, NavAreaTable());
     REQUIRE(serial);
 
     SystemAllocator allocator;
@@ -469,7 +471,7 @@ TEST(Navigation_SchedulerMatchesSerial) {
     config.workerCount = 3;
     REQUIRE(scheduler.Start(config));
     Result<NavMesh> parallel =
-        NavMeshBuilder::Build(geometry, bounds, agent, generation, &scheduler);
+        NavMeshBuilder::Build(geometry, bounds, agent, generation, NavAreaTable(), &scheduler);
     REQUIRE(parallel);
     REQUIRE(serial.Value().TileCount() > 1u);
     REQUIRE(parallel.Value().TileCount() == serial.Value().TileCount());

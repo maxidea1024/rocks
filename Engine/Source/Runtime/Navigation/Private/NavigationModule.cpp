@@ -8,7 +8,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Navigation/NavAgentSettings.h>
-#include <Navigation/NavGeometry.h>
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <Navigation/Navigation.module.generated.h>
 #include <Navigation/NavigationAllocator.h>
@@ -67,31 +66,6 @@ NavMeshGenerationSettings::Validate(const NavMeshGenerationSettings& settings) n
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Result<void>::Success();
-}
-
-NavGeometry::NavGeometry() noexcept
-    : vertices(NavigationAllocator()), indices(NavigationAllocator()) {
-}
-
-Result<void> NavGeometry::AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept {
-    const usize base = vertices.Size();
-    if (base > static_cast<usize>(NumericLimits<uint32>::Max()) - 3) {
-        return Result<void>::Failure(ErrorCode::Overflow);
-    }
-
-    if (!vertices.TryReserve(base + 3) || !indices.TryReserve(indices.Size() + 3)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    // 용량을 잡았으므로 아래 추가는 실패하지 않는다.
-    (void)vertices.TryPushBack(a);
-    (void)vertices.TryPushBack(b);
-    (void)vertices.TryPushBack(c);
-    const uint32 first = static_cast<uint32>(base);
-    (void)indices.TryPushBack(first);
-    (void)indices.TryPushBack(first + 1);
-    (void)indices.TryPushBack(first + 2);
     return Result<void>::Success();
 }
 

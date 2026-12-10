@@ -107,6 +107,7 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 65(2026-12-11): PF6e 상세(15.29절 — 새 장 파일 13-Pf6eEditor: 저장 입력 `PrefabSaveInput`(추적 인스턴스 id), 중첩 대상 표·참조 행 판정, 가상 뿌리 걷기, shear 검사, Hard 의존, revision v2, variant 편집 원형 Entity frame, 열기 `OpenPrefabAssetForEditing`·행 채우기 공용, 추가 중첩 층 인스턴스(PF6e3 개요)).
 - 개정 66(2026-12-11): PF6e 상세 교차검증 반영(15.29절 — 머리 걷기 `CheckPrefabResolveChain`, Required 표 대상은 hook `Reject`, 중첩 대상 표는 수집 주소 번호 대응에서, variant 편집은 평범한 추적 spawn, 열기 강한 행 staged 쓰기, shear는 편입 구움 공용 함수, 다시 열기는 Settle 뒤, 시험 보강).
 - 개정 67(2026-12-11): PF6e1a 구현(15.29.7절 — `PrefabSaveInput`·중첩 수집 저장, `CheckPrefabResolveChain`(뿌리 머리 값), `ValidatePrefabComposition` view 판, 구성 대상 Hard 의존, revision v2·복제 hook v2, 편집 놓기 가드, 시험 일곱).
+- 개정 68(2026-12-11): PF6e1a 리뷰 반영(15.29.8절 — 뿌리를 지나는 순환만 InvalidArgument, 중첩별 수집 진단 로그, 무로그 실패 둘에 로그, 칸 쓰기 실패 시 bulk 떼기, 놓기 가드·다시 저장·깊이 경계·입력 모양 시험).
 - 개정 59(2026-12-10): PF6d 상세 교차검증 반영(15.27절 — World 앵커 frame(행렬)로 추적 spawn shear 실패 없앰, `removedActors_`·수집 주소 경로·겹침 검사를 PF6d1로, 복제 걷기 집합 접두·한도, 명시 override 주소 열쇠·진단 경로를 PF6d3로, 시험 보강).
 - 개정 58(2026-12-10): PF6c3 리뷰 반영(15.26절 — 기억한 실패를 돌려줄 때 로그 없음·진단 asset = 뿌리, 게임 공급 펼치기 시험), PF6d 상세(15.27절 — PF6d1 주소·Entity 유도 자리, PF6d2 앵커·구움 World root frame, PF6d3 수집 경로).
 - 개정 57(2026-12-10): PF6c3 조회 길(15.26절 — `GetPrefabArchetypeById`·`HasPrefabComposition`, 편집기 배치 공급·게임 lease 조회 전환, 펼치기 실패 뿌리 키 기억, 안쪽 원형 캐시, 시험 다섯·시험 장면 헤더 분리), 15.25절 재확인 뒤 남긴 범위.

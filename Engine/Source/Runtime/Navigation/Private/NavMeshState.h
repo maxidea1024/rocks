@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Navigation/NavAreaTable.h>
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavigationAllocator.h>
 
@@ -40,6 +41,7 @@ struct NavMesh::State {
     Vec3d origin{};
     NavAgentSettings agent;
     NavMeshGenerationSettings generation;
+    NavAreaTable areas;
     uint32 tileCount = 0;
     uint64 version = 0;
 

@@ -578,6 +578,8 @@ void JoltPhysicsScene::DestroyBody(PhysicsBodyHandle body) noexcept {
     slot.component = {};
     slot.actor = {};
     slot.live = false;
+    // 끈 body도 지운다(RemoveBody는 broadphase 밖 body에 무동작 — 9.9.5절).
+    slot.physicsDisabled = false;
     slot.pendingResult = false;
     if (slot.notifyContacts) {
         --notifyBodies_;
@@ -631,8 +633,9 @@ void JoltPhysicsScene::SetBodyTransform(PhysicsBodyHandle body, const Transform&
     const JPH::Quat rotation = ToJoltRotation(worldTransform.rotation);
     if (slot.motion == BodyMotion::Kinematic) {
         // 그 자리에서 옮긴다(질의가 바로 본다). step하는 장면의 물리적 이동은 시작 자세를 기록해
-        // 다음 step이 MoveKinematic으로 속도를 준다(3.3절). teleport·step 없는 장면은 속도 0.
-        if (simulates_ && mode == TeleportMode::None) {
+        // 다음 step이 MoveKinematic으로 속도를 준다(3.3절). teleport·step 없는 장면·물리 끈 body는
+        // 속도 0(끈 body는 질의·step에 안 나와 순간이동과 같다 — 9.9.5절).
+        if (simulates_ && mode == TeleportMode::None && !slot.physicsDisabled) {
             if (!slot.hasTarget) {
                 // 목록에 한 번만 넣고, 다음 step에 움직임 목록에 옮길 용량도 함께 잡는다. 용량을
                 // 잡지 못하면 넣은 항목을 뺀다(목록과 표지가 어긋나지 않게).
@@ -951,8 +954,9 @@ void JoltPhysicsScene::SetBodyCollision(PhysicsBodyHandle body,
     slot.parts[0].objectType = collision.objectType;
     RefreshPartLayers(slot);
     JPH::BodyInterface& bodies = system_.GetBodyInterface();
-    // 깨움 이벤트는 없고 쌓인 이벤트를 지운다(UE WakeUp_AssumesLocked — 7.1.19절).
-    if (slot.motion != BodyMotion::Static) {
+    // 깨움 이벤트는 없고 쌓인 이벤트를 지운다(UE WakeUp_AssumesLocked — 7.1.19절). 물리 끈 body는
+    // broadphase 밖이라 깨우지 않는다(9.9.5절).
+    if (slot.motion != BodyMotion::Static && !slot.physicsDisabled) {
         WithoutWakeEvents(slot, true, [&]() noexcept { bodies.ActivateBody(slot.body); });
     }
 
