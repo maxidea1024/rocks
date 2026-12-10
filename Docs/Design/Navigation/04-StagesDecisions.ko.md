@@ -47,6 +47,8 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 | ND4 | Detour 수정 | `findPath`의 heuristic 배율·비용 상한만 고친다(UE `HeuristicScale`·`CostLimit`) | UE 동작을 맞추는 최소 수정 |
 | ND5 | 설정 값 검사 | 범위 밖·비유한은 빌드가 `InvalidArgument`로 거부한다 | 잘못된 값을 조용히 고치지 않는다 |
 | ND6 | 빌드 경로 | 정적·동적 모두 upstream 직접 경로(heightfield → region → contour → poly mesh → detail mesh) 하나로 tile 전체를 짓는다. DetourTileCache(압축 layer)는 쓰지 않는다 | 정적 tile과 동적 tile의 다각형화가 같아야 한다. upstream tile cache builder에는 detail mesh가 없다(UE가 더했다). modifier만 바뀌어도 tile을 다시 짓는 비용은 NV4에서 재서 필요하면 그때 layer 경로를 더한다 |
+| ND7 | 질의 값 형식 자리 | `NavPathQuery`·`NavPathResult`·`NavPath`·`NavPathPoint`·`NavLocation`·`NavRaycastResult`·`NavQueryResult`·`NavPolyRef`·`NavAgentProperties`는 World 모듈(`World/Navigation/`)에 둔다. `Navigation` 모듈이 그 형식을 쓴다 | World 접점 `NavigationSystem`과 이동·AI 컴포넌트(CM16)가 `Navigation` 모듈 없이 질의한다(물리 `HitResult`가 World에 있는 것과 같다) |
+| ND8 | convex·쿠킹 형상 표면 | convex 점의 hull 삼각형과 쿠킹 형상(convex·삼각형 메시)의 삼각형은 Physics 모듈 함수가 낸다(Jolt hull·형상 복원) | UE도 Chaos 형상에서 꺼낸다(`RecastNavMeshGenerator.cpp:394–543`). hull 생성을 따로 구현하지 않는다(공용 기능 중복 금지). Release 쿠킹 원소는 점이 없어 물리 형상만 원천이다 |
 
 ### 4.4 UE와 다른 점
 
@@ -57,6 +59,10 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 5. 빌드 경로가 upstream 직접 경로다(ND6). UE는 heightfield layer를 만들고 tile cache builder로 layer마다 다각형화한다 — 같은 입력에서 다각형 모양이 다를 수 있다(경로 결과는 같은 걸을 수 있는 영역).
 6. UE 고친 거르기 가운데 ledge 경사 거르기 방식·낮은 높이 area 표시는 없다(2.3절 4). 경계 밖 voxel 거르기는 UE와 같다(2.3절 2).
 7. span 높이가 upstream 13 bit라 빌드 경계 높이 범위가 8191 cell(기본 cellHeight 10이면 약 819 m)을 넘으면 거부한다(2.3절). UE는 29 bit로 넓혀 쓴다.
+8. `NavMeshBoundsVolume`에 지원 agent 마스크(UE `SupportedAgents`)가 없어 모든 경계가 모든 agent에 쓰인다(필요해지면 NV3에 더한다).
+9. 질의 충돌이 없는 원소는 내지 않는다(UE는 원소별 충돌 켬을 보지 않는다).
+10. 거울 transform에서 기본 도형·convex도 감김을 뒤집는다(UE는 삼각형 메시만 뒤집는다 — 거울 상자 윗면이 걸을 수 없게 되는 UE 동작을 고친다).
+11. 정적 메시는 body 충돌 원소를 낸다. UE는 `UStaticMesh::bHasNavigationData`로 거르고 `NavCollision`이 있으면 그것을 먼저 낸다(`StaticMeshComponentHelper.h:353–358`·`446–457`) — 메시 내비 전용 충돌은 필요해지면 메시 에셋 단계에서 더한다.
 
 ### 4.5 시험(NV1)
 
@@ -69,8 +75,47 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 투영: 범위 밖이면 `NotFound`. raycast: 막힘(`hitPoly` 있음)·안 막힘·시작점이 navmesh 밖(시작점에서 hit)·두 층이 겹친 곳에서 시작점을 품는 층(수평으로 더 가까운 이웃 poly가 아닌)에서 시작. 임의 점: navmesh 위이고 원과 닿는 이어진 poly 위(끊어진 섬에는 나오지 않는다), 같은 seed면 같은 점, 음수 반경 거부.
 - NV2 시험 목록에 넣을 것: 거울 transform(음수 행렬식) 바닥도 걸을 수 있다.
 
-### 4.6 개정 이력
+### 4.6 NV2 구현 세부
+
+**NV2a World 접점**
+- 질의 값 형식을 `World/Navigation/`으로 옮긴다(ND7, 이름·필드 그대로). `Navigation` 모듈은 `World`에 의존하고 NV1 시험 include를 함께 고친다. `NavPath`·`NavPathResult`는 할당기를 받는 생성자만 둔다(`Array`에 기본 생성자가 없다). 결과는 언제나 구현이 프로세스 수명 `NavigationAllocator()`로 만든다(World 수명 할당기는 World 밖으로 나간 경로의 해제 시점이 위험하다). 결과를 멤버로 쥐는 쪽(CM16 경로 추종)은 `Optional<NavPath>`에 이동해 넣는다 — 할당기를 넘기지 않는다.
+- `NavAgentProperties`(UE `FNavAgentProperties` — `E/Classes/AI/Navigation/NavigationTypes.h`): `radius`·`height`(cm, 기본 −1 = 모름 — UE와 같다), `preferredAgent`(`Name` — 지원 agent 이름, 비면 없음. UE `PreferredNavData`는 navigation data 클래스라 Rocks는 agent 이름으로 고른다).
+- 추상 `NavigationSystem`(UE `UNavigationSystemV1` 질의 몫): `FindPath(query, agent)`·`ProjectPoint(point, extent, agent)`·`Raycast(start, end, agent)`·`RandomReachablePointInRadius(origin, radius, random, agent)` — 뜻은 3장과 같다. 고른 agent의 navmesh가 없으면 경로·raycast는 `Error`, 투영·임의 점은 `NotReady`다(Warning). `World::GetNavigationSystem`·`SetNavigationSystem`(규칙은 `SetPhysicsScene`과 같다 — Initialized·TearingDown에서만, 다른 접점이 있으면 `AlreadyExists`).
+- `PrimitiveComponent::canEverAffectNavigation`(리플렉션 필드, Category Navigation — UE `UActorComponent::bCanEverAffectNavigation`). 기본: Primitive 거짓, ShapeComponent·StaticMeshComponent 참(UE `UShapeComponent`·`UMeshComponent` 생성자), SkinnedMesh 거짓(UE `USkinnedMeshComponent` 생성자가 끈다). `SetCanEverAffectNavigation`·`IsNavigationRelevant()`(2.4절 규칙 — body 충돌 켬에 질의가 있고 Pawn 또는 Vehicle 응답이 Block. ShapeComponent `dynamicObstacle`이면 충돌과 관계없이 관여다 — UE `ShapeComponent.cpp:183–189`).
+- Pawn(`Gameplay`): `canAffectNavigationGeneration`(리플렉션 필드, 기본 거짓 — UE `APawn::bCanAffectNavigationGeneration`)과 가상 `UpdateNavigationRelevance()`를 둔다. 컴포넌트 초기화 뒤(UE `PostInitializeComponents` — `Pawn.cpp:131`)와 setter가 부른다. Character는 캡슐에 `SetCanEverAffectNavigation(그 값)`을 한다(UE `Character.cpp:255–259`). 그래서 캐릭터 캡슐은 기본으로 navmesh 장애물이 아니다.
+- 형상 바뀜 통지: `NavigationSystem::OnNavigationGeometryChanged(primitive)`. `PrimitiveComponent::UpdateBodyGeometry`(형상 크기·메시 바뀜 — 비동기로 읽힌 정적 메시 포함)가 관여 Primitive면 부른다. NV2 구현은 다음 Tick에 모든 agent를 다시 짓는다(Info 로그 — BeginPlay 뒤에 도착한 메시가 조용히 빠지지 않게). NV4가 dirty tile로 바꾼다.
+
+**NV2b 물리 표면 꺼내기(ND8)**
+- Physics 공개 `ExtractBodyElementSurface(element, settings, vertices, indices)`: Convex(점 → hull, 또는 쿠킹 형상 복원)·TriangleMesh(삼각형 그대로, 또는 쿠킹 형상 복원)의 표면 삼각형을 원소 공간(center·rotation 적용, scale 전 cm)으로 배열 뒤에 더한다. 감김은 1.3절 입력 규칙(대수 cross가 바깥)이다. 쿠킹 형식 불일치 규칙은 body 경로와 같다(개발 구성은 점·삼각형으로, Release·원천 없음은 거부 — Warning). 다른 종류는 `InvalidArgument`다.
+- 구현: 형상을 만들거나 복원한 뒤(`JoltRuntimeLease`를 쥔다 — 쿠킹 함수와 같다) `GetTrianglesStart`에 `inPositionCOM` = 형상 질량 중심(hull은 점을 질량 중심 기준으로 옮겨 저장한다), 회전 단위, scale 1, 상자는 모든 삼각형을 품는 큰 상자(MeshShape는 상자로 거른다)를 준다. 출력은 Jolt 축·m라 `FromJoltDisplacement`로 되돌린다. 축 사상은 행렬식 +1 순환 치환이라 감김이 보존된다. 쿠킹 메시는 언제나 단일 MeshShape다(CompoundShape는 삼각형 꺼내기를 지원하지 않는다).
+
+**NV2c 빌드 확장**
+- `NavMeshBuilder::Build(geometry, Span<const Box<double>> bounds, agent, generation, WorkerScheduler* scheduler = nullptr)`: 경계 여럿(UE `InclusionBounds`). 원점은 합 상자 중심(1.3절), 높이 한도는 합 상자 Z 범위(2.3절). 어느 경계와 겹치는 tile만 짓는다. 경계 거르기는 span이 넓힌 경계 **모두**의 밖일 때 지운다(UE `ApplyVoxelFilter`는 tile과 겹치는 경계 목록을 본다 — `RecastNavMeshGenerator.cpp:2282–2356`).
+- tile별 삼각형 분배: 삼각형 x·z 경계를 borderSize·cs만큼 넓혀 걸치는 tile마다 삼각형 번호를 넣는다(NV1의 tile마다 전체 훑기 대신).
+- scheduler가 있으면 tile을 `ParallelFor`로 짓는다(tile마다 Recast 문맥·작업 buffer). `addTile`은 부른 스레드에서 tile 순서대로 한다 — 결과가 scheduler 유무와 같다. tile 하나라도 실패하면 빌드 전체가 첫 오류로 실패한다.
+
+**NV2d 수집**
+- 수집기(`Navigation` 비공개, 시험용 공개 함수 `CollectNavGeometry(world, out)`): World의 Actor·PrimitiveComponent 가운데 `IsNavigationRelevant`인 것의 `BuildBodyGeometry` 원소를 월드 삼각형으로 `NavGeometry`에 더한다.
+- 원소(UE `ExportRigidBodySetup` 순서·정점 배치·분할 수 — `RecastNavMeshGenerator.cpp:787–1021`): Box는 8점 12삼각형, Sphere는 16변·9고리 반원 회전(288삼각형 — 극의 퇴화 삼각형 포함, UE와 같다), Capsule은 16변 반구 arc 회전(288삼각형, UE `ExportRigidBodySphylElements` — Rocks `halfHeight`는 반구 포함이라 UE Length = 2(halfHeight − radius)), Cylinder(Rocks 추가 — UE에 없다)는 16변 옆면과 두 뚜껑, Convex·TriangleMesh는 NV2b. **감김**: UE 상자·구·캡슐 index 목록은 대수 cross가 안쪽인 UE 규약으로 쓰여 있으므로 삼각형마다 둘째·셋째 index를 바꿔 1.3절 입력 규약(바깥)으로 낸다. TriangleMesh는 `simpleQuery`가 참일 때만 낸다(UE는 `CTF_UseComplexAsSimple`일 때만 삼각형 메시를 낸다). 그 밖의 원소는 운동 규칙(`DynamicOnly` 포함)과 관계없이 낸다(UE는 ComplexAsSimple에서도 단순 원소를 함께 낸다). TaperedCapsule은 내지 않는다(UE와 같다 — physics asset 전용). 원소 `collisionEnabled`에 질의가 없으면 뺀다(4.4절 차이 9). ShapeComponent `dynamicObstacle`이면 형상을 내지 않는다(UE `ShapeComponent.cpp:168–171` — NV3이 area modifier로 낸다).
+- transform: 기본 도형은 원소 transform(center·rotation) 뒤 컴포넌트 월드 transform(scale 포함 — UE `ToMatrixWithScale`). Convex·TriangleMesh는 NV2b가 이미 center·rotation을 적용했으므로 컴포넌트 transform만 한다. 행렬식이 음수면 감김을 한 번 더 뒤집는다(1.3절 — UE는 기본 도형·convex를 뒤집지 않는다, 4.4절 차이 10).
+- `NavMeshBoundsVolume`(`Navigation` 모듈 Actor — UE `ANavMeshBoundsVolume`, `NS/Private/NavMesh/NavMeshBoundsVolume.cpp:35–50`): 선언 root `BoxComponent`(충돌 없음·`canEverAffectNavigation` 거짓 — UE NoCollision profile, Mobility Static). 배치 Actor라 리플렉션 stable ID를 등록한다. 경계는 상자의 월드 AABB다. UE `SupportedAgents` 마스크는 없다(모든 agent — 4.4절 차이 8).
+
+**NV2e 설정·subsystem**
+- `NavigationSettings`(설정 branch Engine, 섹션 Navigation — UE `UNavigationSystemV1` config): `supportedAgents`(`Array<NavAgentConfig>` — 비면 기본 agent 하나, UE와 같다), `skipAgentHeightCheckWhenPickingNavData`(거짓 — UE 같은 이름). `NavAgentConfig`: `name`(`Name`), `agent`(`NavAgentSettings`), `generation`(`NavMeshGenerationSettings`). 빈 이름·이름 중복·칸 검사 실패는 `Validate`가 `InvalidArgument`다.
+- `NavigationWorldSubsystem`(이름 "Navigation" — 호스트가 World Subsystem 목록에 넣는다, 물리와 같다): 만드는 World는 Game·Tryout·Editor다. Initialize에서 `NavigationSystem` 구현을 꽂고 Deinitialize에서 뗀다. Game·Tryout은 `OnWorldBeginPlay`에서 수집하고 agent마다 짓는다(scheduler는 World GC scheduler — 물리 job과 같다). tickable이고 Tick에서 형상 바뀜 통지(NV2a)가 있었으면 다시 짓는다. 공개 `Rebuild()`(편집기·시험 — Editor World는 BeginPlay하지 않는다). agent 하나의 빌드 실패는 그 navmesh 없음 + Warning이고 다른 agent는 계속한다.
+- agent 고르기(UE `GetNavDataForProps` — `NS/Private/NavigationSystem.cpp:2341–2420`): 지원 agent 설정이 하나 이하면 첫 agent(UE `MainNavData` — 지어진 수가 아니라 설정 수). `preferredAgent` 이름이 맞으면 그것. 모르는 이름이면 Warning 뒤 최적 맞춤. 최적 맞춤은 UE 비교식 그대로다(반경·높이 초과분이 0 → 양수 가장 작음 → 음수 가장 큼 — `skipAgentHeightCheckWhenPickingNavData`면 높이 0). 반경·높이가 −1(모름)이면 Warning이고 같은 비교식으로 고른다. 맞는 것이 없으면 첫 agent다(UE `:2418`). `bCanFly`는 없다(날기 agent는 후속).
+
+### 4.7 시험(NV2)
+
+- 접점: `SetNavigationSystem` 상태 규칙·중복 거부. Primitive 관여: 기본값(Primitive·Shape·StaticMesh), 충돌 끔·Pawn 응답 Ignore면 관여 아님, `dynamicObstacle`이면 충돌 없어도 관여. Pawn: Character 캡슐은 기본으로 관여 아님, `canAffectNavigationGeneration` 참이면 관여.
+- 물리 표면: 원점에서 벗어난 상자 점 8개 convex → 12삼각형, 정점이 입력 점과 같고(질량 중심 보정) 모든 삼각형 대수 cross가 바깥. center·rotation 있는 convex는 한 번만 변환된다. 쿠킹 convex·쿠킹 삼각형 메시가 원천과 같은 표면(정점 집합·삼각형 수). 다른 종류는 `InvalidArgument`.
+- 빌드: 떨어진 경계 둘이면 사이 tile이 없다(사이 점 투영 `NotFound`, 두 경계 안은 된다). scheduler로 지은 navmesh와 직렬로 지은 navmesh의 tile 데이터 byte가 같다.
+- 수집: Box·Sphere·Capsule·Cylinder·Convex·TriangleMesh 원소마다 삼각형 수(UE 분할 수)와 바깥 감김(상자 윗면이 걸을 수 있다), 회전·scale transform, 거울 scale도 바깥 감김, `simpleQuery` 거짓 삼각형 메시·TaperedCapsule·질의 없는 원소·`dynamicObstacle` 형상은 빠진다. ComplexAsSimple 메시는 삼각형 메시와 단순 원소가 함께 나온다. 관여 아닌 Primitive는 빠진다.
+- subsystem: World에 바닥 상자·경계 volume을 두고 BeginPlay 뒤 `GetNavigationSystem()->FindPath`가 `Success`. 경계 volume이 없으면 질의가 `Error`. BeginPlay 뒤 관여 Primitive의 형상이 바뀌면(상자 크기 — 늦게 읽힌 메시와 같은 경로) 다음 Tick에 다시 지어 반영된다. agent 둘(반경 다름)이면 `NavAgentProperties`가 고른 navmesh로 좁은 틈 통과가 갈린다. agent 고르기: 설정 하나면 언제나 그것, −1 속성, 모르는 이름(Warning 뒤 최적 맞춤). 설정 검사(빈 이름·중복).
+
+### 4.8 개정 이력
 
 - 개정 1(2026-12-10): 처음 설계 — 범위·모듈·좌표(1장), 생성 설정과 tile 빌드(2장), 질의(3장), 단계 NV1–NV8·NV1 세부·결정 ND1–ND6(4장). 리뷰어 1명 교차 검증 반영(끝점 밖 부분 경로 Detour 수정, 빌드 경로 하나 ND6, 감김·거울·범위 축 규칙, 시작점 밖 `Error`·같은 점·한 poly 끝점, 경로 버퍼 `truncated`, 점을 품는 poly 찾기, 임의 점은 원 밖일 수 있음, 값 범위 정정, 시험 보강).
 - 개정 2(2026-12-10): NV1 구현 반영 — agent 이름은 NV2로, `maxSearchNodes` 하한 4(Detour node hash), 할당 hook은 Core `LibraryHeap`·처음 지을 때 한 번, `truncated`는 방어 표지(시험 없음), 경로 비용 정의(구간 거리 × area 비용), raycast 결과 상태, 질의 오류 코드, 모듈 의존(ObjectRuntime·CoreTypeBindings).
 - 개정 3(2026-12-10): NV1 리뷰 반영 — 경계 밖 voxel 거르기(UE `ApplyVoxelFilter`), Recast 한도 거부(span 높이 8191·heightfield 16381·경계 높이 — 4.4절 차이 7), raycast buffer 모자랄 때 `hitPoly` 다시 찾기, 임의 점 Detour 실패 Warning, 삼각형 훑기 O(tile × 삼각형)은 NV2·섞인 area 경로 비용은 NV3, 시험 보강.
+- 개정 4(2026-12-10): NV2 설계 세부(4.6·4.7절) — 질의 값 형식 World로(ND7), convex·쿠킹 표면은 Physics(ND8), 경계 여럿·tile별 삼각형 분배·병렬 tile, 수집 원소 규칙(UE `ExportRigidBodySetup`), `NavMeshBoundsVolume`, `NavigationSettings`·`NavAgentConfig`, subsystem·agent 고르기. 정적 메시 수집 원천 대신 `BuildBodyGeometry`(1.2·2.4절), 이름 대응 정정(1.4절). 리뷰어 교차 검증 반영(UE 기본 도형 감김은 반대로, Jolt 삼각형 꺼내기 질량 중심, 늦게 읽힌 메시는 형상 바뀜 통지로 다시 짓기, Pawn 관여 규칙, 결과 할당기는 `NavigationAllocator`, `dynamicObstacle` 형상 제외, agent 고르기 세부, 차이 9–11).
