@@ -1126,12 +1126,12 @@ public:
     // component에 앵커 anchor와 앵커 frame frame을 함께 둔다(Docs/Design/Prefab 15.27절 PF6d2 —
     // 월드 행렬 = 상대 × frame.matrix × 앵커 × 부모 frame). 항등 frame이면 frame을 지운다. 앵커만
     // 바꾸는 SetComponentAnchor(s)는 frame을 그대로 두고, ClearComponentAnchor·AttachTo·부모 있는
-    // Detach는 frame도 지운다. 편집기가 중첩 prefab root를 다시 떼어 둘 때 GetComponentAnchorFrame
-    // 으로 읽은 frame을 옮기는 길이다. Game 스레드에서 부른다.
+    // Detach는 frame도 지운다. 편집기가 원형에서 붙어 있던 중첩 prefab root를 인스턴스에서 뗄 때
+    // 그 노드 경로 frame(Prefab MakePrefabPathAnchorFrame — 붙어 있던 root는 앵커가 없어 읽을
+    // frame이 없다)을 두는 길이다. Game 스레드에서 부른다.
     //
-    // 사용 예:
-    //   auto frame = world.GetComponentAnchorFrame(root);
-    //   if (auto anchored = world.SetComponentAnchor(root, instance, frame.Value()); !anchored) {
+    // 사용 예(frame = 그 노드 경로 frame):
+    //   if (auto anchored = world.SetComponentAnchor(root, instance, frame); !anchored) {
     //       return anchored;
     //   }
     //

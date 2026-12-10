@@ -282,12 +282,13 @@ inline Result<void> ReportWarnings(const CookContext& context, uint32 lodCount,
     return Result<void>::Success();
 }
 
-// 미적중 값을 Put한다(bucket mesh, 구성원 하나). 충돌은 NuggetConflict 경고, Put 실패는 required일
-// 때만 오류다.
+// 미적중 값을 Put한다(bucket — 기본 mesh, 구성원 하나). 충돌은 NuggetConflict 경고, Put 실패는
+// required일 때만 오류다.
 inline Result<void> PutNuggets(const CookContext& context, const ContentHash& key, AssetId asset,
-                               Span<NuggetValue> values) noexcept {
+                               Span<NuggetValue> values,
+                               StringView bucket = NuggetBucketMesh) noexcept {
     NuggetCachePut put;
-    put.bucket = NuggetBucketMesh;
+    put.bucket = bucket;
     put.key = key;
     put.values = values;
     const AssetId members[1] = {asset};

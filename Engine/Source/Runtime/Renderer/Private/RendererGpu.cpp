@@ -3173,8 +3173,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
-    // subsurface profile atlas(32.6.10절 RS9b1b2b — 셰이딩이 읽는 것은 RS9b2부터)다.
-    if (auto prepared = PrepareSubsurfaceProfileAtlas(device, handles, graph, buffers, retired);
+    // subsurface profile atlas(32.6.10절 RS9b1b2b — 직접광 pass가 읽는다, 32.6.13절 RS9b2a)다.
+    GraphTexture subsurfaceAtlas{};
+    if (auto prepared = PrepareSubsurfaceProfileAtlas(device, handles, graph, buffers, retired,
+                                                      subsurfaceAtlas);
         !prepared) {
         return prepared;
     }
@@ -4218,10 +4220,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseParameters->forwardLight.reflectionCubeArray.sampler =
                 SamplerOverride::Of(SkyLightCubeSampler());
             baseParameters->forwardLight.indirectOcclusion.texture = forwardIndirectOcclusion;
+            baseParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             baseAccesses.Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
-                .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics);
+                .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
+                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics);
             if (!deferred) {
                 // DBuffer(30.5절 RS7d3 — decal에 응답하는 머티리얼만 읽는다)다.
                 baseParameters->dbufferA.texture = dbuffer[0];
@@ -4505,6 +4509,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.skyIrradiance = sky.irradiance;
             lighting.preintegratedGf = sky.preintegratedGf;
             lighting.reflectionCubeArray = reflectionArray;
+            lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
             lighting.viewRectMin = view.view.viewRectMin;
             lighting.renderSize = view.view.renderSize;
             lighting.bindings = &bindings;
@@ -4668,6 +4673,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(SkyLightCubeSampler());
             // 투명은 화면 AO를 곱하지 않는다(30.4절 RS7c2 — 흰 자리).
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
+            translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
             GraphColorTarget translucentColor;
             translucentColor.texture = output.sceneColor;
@@ -4689,7 +4695,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
-                .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics);
+                .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics)
+                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord translucentRecord = record;
             translucentRecord.bindings = *fogBindings;
             translucentRecord.parameters = translucentParameters;

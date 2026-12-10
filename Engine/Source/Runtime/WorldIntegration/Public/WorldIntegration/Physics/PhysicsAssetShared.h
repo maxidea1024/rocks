@@ -94,4 +94,21 @@ ROCKS_WORLDINTEGRATION_API Result<void> ReadPhysicsAssetShared(ObjectRegistry& r
                                                                ObjectHandle object,
                                                                PhysicsAssetShared& out) noexcept;
 
+// object(PhysicsAsset)의 로드 사본을 얻는다(9.9.3절 PH9e4c — physics asset 객체마다 하나). loader의
+// 객체 공유 값(엔진 런타임 33.5절 ERD82)에 있으면 그 사본이고, 없으면 allocator로 만들어
+// ReadPhysicsAssetShared로 읽고 넣는다. 그래서 같은 World에서 같은 객체를 쓰는 메시 사본·override가
+// 사본 하나(쿠킹 hull 하나)를 나눈다. 통지 함수 안 에셋 범위(registry 소유 스레드)에서 부른다.
+//
+// 사용 예(스킨 메시 로드 통지 — 메시가 hard 참조하는 physics asset):
+//   auto physics = AcquirePhysicsAssetShared(*ready.loader, registry, access, physicsObject,
+//                                            *ready.allocator);
+//   if (physics) { made->physicsAsset = Move(physics.Value()); }
+//
+// 오류: ReadPhysicsAssetShared의 오류(실패한 사본은 넣지 않는다 — 다음 요청이 다시 읽는다), 할당
+// 실패. 넣기 실패(할당)는 Warning 뒤 읽은 사본을 돌려준다.
+ROCKS_WORLDINTEGRATION_API Result<SharedPtr<const PhysicsAssetShared>>
+AcquirePhysicsAssetShared(ComponentAssetLoader& loader, ObjectRegistry& registry,
+                          const ObjectAccessContext& access, ObjectHandle object,
+                          Allocator& allocator) noexcept;
+
 } // namespace rocks

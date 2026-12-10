@@ -154,6 +154,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     // Forward+ 화면 AO 칸은 읽지 않는다(Deferred는 screenAmbientOcclusion — 이미 읽는 자원을
     // 묶는다).
     parameters->forwardLight.indirectOcclusion.texture = inputs.screenAmbientOcclusion;
+    parameters->forwardLight.subsurfaceProfileAtlas.texture = inputs.subsurfaceProfileAtlas;
 
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
@@ -172,7 +173,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.skyLightCube, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.skyIrradiance, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.reflectionCubeArray, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.preintegratedGf, graphics::ResourceAccess::SrvGraphics);
+        .Texture(inputs.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.subsurfaceProfileAtlas, graphics::ResourceAccess::SrvGraphics);
 
     DeferredLightingRecord record{
         *inputs.bindings,

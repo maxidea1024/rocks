@@ -592,7 +592,8 @@ bool SameFieldEditorMeta(const FieldEditorMeta* left, const FieldEditorMeta* rig
 
 Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
                                                      Span<const char> typeName, uint32 typeFlags,
-                                                     bool isStruct) noexcept {
+                                                     bool isStruct,
+                                                     Span<const FieldSchema> fields) noexcept {
     EditorMetaBlockLayout layout;
     layout.metaSize = sizeof(TypeEditorMeta);
     layout.metaAlign = alignof(TypeEditorMeta);
@@ -628,7 +629,29 @@ Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
         return reject("unknown flags, display text, category path or category list syntax");
     }
 
+    // 선언 순서 목록: 그 타입 필드 표의 ID만, 겹치지 않게(EditorMetadata 1.1절).
+    for (usize index = 0; index < meta->fieldOrder.Size(); ++index) {
+        const Guid id = meta->fieldOrder[index];
+        bool known = false;
+        for (const FieldSchema& field : fields) {
+            if (field.id == id) {
+                known = true;
+                break;
+            }
+        }
+
+        bool repeated = false;
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            repeated = repeated || meta->fieldOrder[earlier] == id;
+        }
+
+        if (!known || repeated) {
+            return reject("the field order names a field the type does not have, or repeats one");
+        }
+    }
+
     layout.metas = 1;
+    layout.guids = meta->fieldOrder.Size();
     if (!AddText(layout, meta->displayName) || !AddText(layout, meta->category) ||
         !AddText(layout, meta->help) || !AddText(layout, meta->hideCategories) ||
         !AddText(layout, meta->showCategories) || !AddText(layout, meta->autoExpandCategories) ||
@@ -655,6 +678,8 @@ const TypeEditorMeta* CopyTypeEditorMeta(const EditorMetaBlockLayout& layout, ui
     copy->autoExpandCategories = CopyText(meta->autoExpandCategories, text);
     copy->autoCollapseCategories = CopyText(meta->autoCollapseCategories, text);
     copy->prioritizeCategories = CopyText(meta->prioritizeCategories, text);
+    auto* guids = reinterpret_cast<Guid*>(block + layout.guidOffset);
+    copy->fieldOrder = CopyGuids(meta->fieldOrder, guids);
     return copy;
 }
 

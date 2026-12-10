@@ -3455,9 +3455,14 @@ const SceneInstance ClearCoatNormalCubes[ClearCoatNormalCubeCount] = {
     {Shape::Cube, TestMaterial::ClearCoatNoBottomNormal,
      ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
 // 장면 I 큐브다(32.6.12절 RS9b1b4b — 순서는 SubsurfaceProfileCube*): 장면 G D 모델 넷의 자리·회전.
+// 단 B 큐브(SP_SkinCustom)는 -X 면 법선이 카메라와 point 광원의 half vector가 되게 돌려(32.6.13절
+// RS9b2a) 그 면에 반사 하이라이트가 생긴다 — 이중 lobe와 단일 lobe의 차가 보이는 자리다.
+constexpr Rotator<double> SubsurfaceProfileHighlightRotation(0.0, 21.6, 0.0);
 const SceneInstance SubsurfaceProfileCubes[SubsurfaceProfileCubeCount] = {
     {Shape::Cube, TestMaterial::ProfileSkinDefault, ShadingModelCubes[0].localToWorld},
-    {Shape::Cube, TestMaterial::ProfileSkinCustom, ShadingModelCubes[1].localToWorld},
+    {Shape::Cube, TestMaterial::ProfileSkinCustom,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           SubsurfaceProfileHighlightRotation, Vec3d(400.0, 110.0, 70.0))},
     {Shape::Cube, TestMaterial::ProfileNone, ShadingModelCubes[2].localToWorld},
     {Shape::Cube, TestMaterial::ProfileBelowThreshold, ShadingModelCubes[3].localToWorld}};
 

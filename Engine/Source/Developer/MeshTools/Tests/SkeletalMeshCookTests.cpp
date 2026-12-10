@@ -1,3 +1,4 @@
+#include "MeshCookNuggetScene.h"
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "SkinnedMeshTestSupport.h"
 
@@ -34,6 +35,8 @@
 // 화면 크기·전환 여유·minLod는 그대로), 너겟 머리 왕복·손상, 처리기 등록.
 using namespace rocks;
 namespace skeletal_mesh_cook_tests_file {
+
+using rocks::test::mesh_cook_nugget_test::NuggetScene;
 
 using graphics::VertexFormat;
 using rocks::asset_database_test::TempProject;
@@ -341,59 +344,6 @@ usize CountWarnings(const CookOut& out, AssetDiagnosticCode code) noexcept {
 bool SameBytes(Span<const uint8> a, Span<const uint8> b) noexcept {
     return a.Size() == b.Size() && platform::MemoryEquals(a.Data(), b.Data(), a.Size());
 }
-
-// 시험 캐시(임시 프로젝트의 Intermediate/AssetNuggets)다.
-struct NuggetScene {
-    NuggetScene(Allocator& sceneAllocator, const char* tag) noexcept
-        : allocator(sceneAllocator), project(tag), settings(sceneAllocator), root(sceneAllocator) {
-        ready = project.made &&
-                static_cast<bool>(settings.localPath.TryAssign(NuggetDefaultLocalPath)) &&
-                static_cast<bool>(ResolveNuggetLocalPath(settings, project.Root(), root)) &&
-                Reopen();
-    }
-
-    bool Reopen() noexcept {
-        cache.Reset();
-        auto made = UniquePtr<NuggetCache>::TryMake(allocator, allocator,
-                                                    platform::PhysicalFileSystem(), clock);
-        if (!made) {
-            return false;
-        }
-
-        cache = Move(made.Value());
-        return static_cast<bool>(cache->Open(settings, project.Root()));
-    }
-
-    // key 항목을 values로 바꿔 쓴다(지우고 새 캐시로 Put — 같은 키 다른 값의 적중).
-    bool Replace(const ContentHash& key, AssetId member, Array<NuggetValue>& values) noexcept {
-        char hex[ContentHash::HexBytes + 1];
-        key.ToHex(hex);
-        String path(allocator);
-        if (!path.TryAppend(root.View()) || !path.TryAppend("/") ||
-            !path.TryAppend(StringView(hex, 2)) || !path.TryAppend("/") ||
-            !path.TryAppend(StringView(hex, ContentHash::HexBytes)) || !path.TryAppend(".rnug") ||
-            !platform::PhysicalFileSystem().Delete(path.View().Data(), path.View().ByteCount()) ||
-            !Reopen()) {
-            return false;
-        }
-
-        NuggetCachePut put;
-        put.bucket = NuggetBucketMesh;
-        put.key = key;
-        put.values = values.View();
-        const AssetId members[1] = {member};
-        const NuggetCachePutResult stored = cache->PutScc(Span<const AssetId>(members), put);
-        return stored.status == NuggetStatus::Stored && Reopen();
-    }
-
-    Allocator& allocator;
-    TempProject project;
-    NuggetCacheSettings settings;
-    String root;
-    NuggetSystemClock clock;
-    UniquePtr<NuggetCache> cache;
-    bool ready = false;
-};
 
 } // namespace
 

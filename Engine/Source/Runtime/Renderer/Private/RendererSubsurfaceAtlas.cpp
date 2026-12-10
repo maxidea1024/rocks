@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
+#include <MaterialSchema/SubsurfaceProfileMath.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
@@ -9,10 +10,49 @@
 // subsurface profile atlas 텍스처다(Docs/Design/Renderer 32.6.10절 RS9b1b2b).
 namespace rocks::render {
 
+namespace {
+
+// 장면 atlas를 한 번도 만들지 못했을 때 셰이딩이 읽는 기본 profile 한 행 atlas다(32.6.13절 RS9b2a —
+// 1×1이면 열 3·5·34 이상 Load가 범위 밖이다). 원인(값 반영 실패)은 호출자가 이미 Error로 남겼다.
+Result<GraphTexture>
+CreateDefaultSubsurfaceProfileAtlas(RenderGraph& graph, graphics::PixelFormat format,
+                                    SubsurfaceSamplingChannel channel) noexcept {
+    uint16 row[SubsurfaceAtlasRowValues] = {};
+    // 행 0과 같은 값이다(RenderSubsurfaceProfileTable 기본 행 — UE 기본 사람 피부).
+    if (auto built = BuildSubsurfaceProfileRow(material::DefaultSkinSubsurfaceProfile(), channel,
+                                               SubsurfaceAtlasEncodingFor(format),
+                                               Span<uint16>(row, SubsurfaceAtlasRowValues));
+        !built) {
+        return Result<GraphTexture>::Failure(built.Error());
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(SubsurfaceAtlasRowValues / 4);
+    desc.height = 1;
+    desc.format = format;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "SubsurfaceProfileAtlasDefault");
+    if (!texture) {
+        return texture;
+    }
+
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0, AsBytes(Span<const uint16>(row, SubsurfaceAtlasRowValues)));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
+}
+
+} // namespace
+
 Result<void> RendererGpu::PrepareSubsurfaceProfileAtlas(graphics::Device& device,
                                                         const RenderHandleTable& handles,
                                                         RenderGraph& graph, SceneBuffers& buffers,
-                                                        Array<RenderHandle>& retired) noexcept {
+                                                        Array<RenderHandle>& retired,
+                                                        GraphTexture& out) noexcept {
+    out = GraphTexture{};
     // 형식은 장치 능력으로 한 번 고른다(투과 열을 선형 필터로 읽는다 — 32.6.2절).
     if (subsurfaceAtlasFormat_ == graphics::PixelFormat::Unknown) {
         subsurfaceAtlasFormat_ = SubsurfaceProfileAtlasFormat(
@@ -40,22 +80,40 @@ Result<void> RendererGpu::PrepareSubsurfaceProfileAtlas(graphics::Device& device
         subsurfaceAtlasUpdateReported_ = false;
     }
 
-    // 한 번도 만들지 못했으면 atlas가 없다(위 Error — 다음 프레임에 다시 한다).
+    // 한 번도 만들지 못했으면 장면 atlas가 없다(위 Error — 다음 프레임에 다시 한다). 셰이딩은 기본
+    // profile 한 행을 읽는다.
     if (subsurfaceAtlas_.Height() == 0) {
+        auto fallback = CreateDefaultSubsurfaceProfileAtlas(
+            graph, subsurfaceAtlasFormat_, renderer_->GetSubsurfaceSamplingChannel());
+        if (!fallback) {
+            return Result<void>::Failure(fallback.Error());
+        }
+
+        out = fallback.Value();
         return Result<void>::Success();
     }
 
     if (!buffers.subsurfaceAtlas.IsNull() &&
         buffers.subsurfaceAtlasRevision == subsurfaceAtlas_.Revision()) {
         auto state = handles.State(buffers.subsurfaceAtlas);
-        if (state && state.Value() != RenderResourceState::Failed) {
+        // 셰이딩이 읽으므로 장치 자원이 이어진 handle만 import한다(반사 capture 배열과 같다).
+        if (state && state.Value() == RenderResourceState::Ready) {
+            auto imported = graph.ImportTexture(buffers.subsurfaceAtlas, "SubsurfaceProfileAtlas");
+            if (!imported) {
+                return Result<void>::Failure(imported.Error());
+            }
+
+            out = imported.Value();
             return Result<void>::Success();
         }
 
-        // 지난 그래프가 실패해 텍스처가 없거나 handle을 읽지 못했다 — 같은 값으로 다시 만든다.
+        // 지난 그래프가 실패해 텍스처가 없거나(아직 이어지지 않은 것 포함) handle을 읽지 못했다 —
+        // 같은 값으로 다시 만든다.
         if (state) {
             Log::Warning(LogRenderer,
-                         "Subsurface profile atlas texture failed in its graph; it is recreated");
+                         "Subsurface profile atlas texture is not ready (state {State}); it is "
+                         "recreated",
+                         static_cast<uint32>(state.Value()));
         } else {
             Log::Warning(LogRenderer,
                          "Subsurface profile atlas handle state is unreadable ({Error}); the "
@@ -99,6 +157,7 @@ Result<void> RendererGpu::PrepareSubsurfaceProfileAtlas(graphics::Device& device
     buffers.subsurfaceAtlas = exported.Value();
     buffers.subsurfaceAtlasHeight = subsurfaceAtlas_.Height();
     buffers.subsurfaceAtlasRevision = subsurfaceAtlas_.Revision();
+    out = texture.Value();
     return Result<void>::Success();
 }
 

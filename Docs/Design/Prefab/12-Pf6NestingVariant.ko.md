@@ -483,8 +483,18 @@ PF6b 구현 리뷰(필수 없음·권장 넷)를 반영했다. 15.14절과 다�
   - spawn은 `OverrideApply::SetNodePaths(archetype.NodePaths())`로 채운다(`PushIssue`가 실효 노드 번호에서 정한다).
   - `PrefabNesting_ExplicitOverrideOnOneCopy`는 없는 필드 항목의 spawn 진단 `path`도 본다.
   - 테스트 호출의 노드 인자는 `PrefabNodeRef(guid)`로 감쌌다(빈 경로 — 뜻은 같다).
+- **PF6d3 리뷰 반영**(개정 26):
+  - 고아 진단의 경로 번호: 원형에 없는 주소(`MissingNode`)는 0이 아니라 `PrefabIssueNoPath`(u32 최대 — `PrefabOverrideIssue.h`)다. 0(빈 경로·추가 노드)과 갈리고, 그 주소의 `instancePath`는 `entry`로 집합에서 찾는다. 번호 표가 없는 펼치기 적용은 그대로 0이다.
+  - 경로 frame 공용 함수 `MakePrefabPathAnchorFrame(archetype, path)`(`Prefab/PrefabSpawn.h`)를 둔다. 추적 spawn의 root frame과 편집기의 root 떼기가 같은 함수를 쓴다. 편집기 떼기 절차: 원형에서 붙어 있던 root는 앵커가 없어 `GetComponentAnchorFrame`으로 읽을 frame이 없으므로, frame = 그 노드 경로 frame, relative = 월드 행렬 × (frame × 인스턴스 앵커)의 역으로 두고 `SetComponentAnchor(root, 인스턴스 앵커, frame)`을 부른다.
+  - 수집은 앵커 있는 원형 root(최상위 root와 앵커 두고 뗀 root)의 frame이 그 노드 경로 frame과 다르면(비트 비교 — 같은 함수·같은 입력) 값은 기록하되 Warning 한 줄(개수·첫 노드)을 남긴다(조용히 넘기지 않는다 — 다시 spawn하면 다른 자리에 놓인다). 추가 root component의 frame은 보지 않는다(추가 노드는 빈 경로라 항등 — 편집기가 frame을 둘 까닭이 없다).
+  - 수집 EditScope 진단의 주소가 원형 노드가 아니면 Fatal(계약 위반 — 값·key 항목은 원형 노드 주소다).
+  - 시험: `PrefabNesting_ExplicitOverrideOnOneCopy`에 [N1] 고아 주소 진단 `path == PrefabIssueNoPath`, `PrefabNesting_DetachedNestedRootKeepsWorldMatrix`에 공용 함수 frame(손 사슬과 같음·빈 경로 항등·없는 행 InvalidArgument)과 틀린 frame의 Warning, 새 `PrefabNesting_LevelInstanceDomainsKeepCopiesApart`(쿠킹 없이 같은 빈 Level을 레벨 인스턴스 둘로 편입하고 중첩 둘 펼친 원형을 L1에 둘·L2에 하나 추적 spawn — World 안 Entity = `DeriveGuid(LevelInstanceEntityDomain, L, DerivePrefabEntityId(I, 주소 Entity))`로 찾아지고 여섯이 모두 다름, 추적 열쇠도 갈림 — PF8 subsystem 시험 전 도메인 합성 축).
 
 ### 15.28 개정 기록
+
+- 개정 28(2026-12-11): PF6e 상세 교차검증 반영(15.29.6절).
+- 개정 27(2026-12-11): PF6e 상세(15.29절 — [13-Pf6eEditor](13-Pf6eEditor.ko.md), 15.8절과 달라진 점 셋).
+- 개정 26(2026-12-11): PF6d3 리뷰 반영(15.27절 — 고아 진단 `PrefabIssueNoPath`, 경로 frame 공용 함수·편집기 떼기 절차, 수집 frame 불일치 Warning, EditScope 주소 계약, 레벨 인스턴스 도메인 시험).
 
 - 개정 25(2026-12-11): PF6d3 상세·구현(15.27절 — root 판정 확인, `PrefabNodeRef` 명시 열쇠·주소 Entity 내부 열쇠, `PrefabOverrideIssue::path` 경로 번호(수집·spawn), 시험 넷, subsystem 중첩 배치 시험은 PF8로).
 - 개정 24(2026-12-11): PF6d2 리뷰 반영(15.27절 — frame 판 앵커 설정의 검사 먼저, shear 아래 성분 값 정책 주석, 시험 둘).

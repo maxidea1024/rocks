@@ -44,12 +44,14 @@ bool SameFieldEditorMeta(const FieldEditorMeta* left, const FieldEditorMeta* rig
 
 // 타입 블록(null이면 없음)을 검사한다. struct 블록은 표시 문자열만 갖고(범주 목록·플래그 없음),
 // NotPlaceable은 WorldOnly 클래스만이다(typeFlags — TypeFlags 비트, EditorMetadata 2.9절). 거부는
-// 원인을 Object.TypeRegistry Error 로그로 남긴다.
+// 원인을 Object.TypeRegistry Error 로그로 남긴다. 선언 순서 목록(fieldOrder)의 ID는 모두 fields(그
+// 타입의 필드 표)에 있고 겹치지 않아야 한다.
 Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
                                                      Span<const char> typeName, uint32 typeFlags,
-                                                     bool isStruct) noexcept;
+                                                     bool isStruct,
+                                                     Span<const FieldSchema> fields) noexcept;
 
-// 타입 블록 복사본을 돌려준다(null이면 null).
+// 타입 블록 복사본을 돌려준다(null이면 null — 선언 순서 목록은 layout의 Guid 칸에 복사한다).
 const TypeEditorMeta* CopyTypeEditorMeta(const EditorMetaBlockLayout& layout, uint8* block,
                                          const TypeEditorMeta* meta, uint8*& text) noexcept;
 

@@ -53,6 +53,8 @@ inline constexpr StringView NuggetBucketMesh = "mesh";
 inline constexpr StringView NuggetBucketShader = "shader";
 // 사운드 clip 쿠킹 플랫폼 데이터(Docs/Design/AudioSystem 3.37.3절)다.
 inline constexpr StringView NuggetBucketAudio = "audio";
+// physics asset 쿠킹 hull(Docs/Design/PhysicsModule 9.9.3절 PH9e4b)이다.
+inline constexpr StringView NuggetBucketPhysics = "physics";
 inline constexpr StringView NuggetBucketScc = "scc";
 
 // bucket 이름 규칙(`[a-z][a-z0-9_]{0,63}`)인지다.

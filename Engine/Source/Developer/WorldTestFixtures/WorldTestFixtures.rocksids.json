@@ -192,6 +192,153 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeChildComponent::extra",
+      "id": "f21c4305c7754671946eb0553d8b7ff4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::acceleration",
+      "id": "45b210510f60449ba7439da1da1728c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::brightness",
+      "id": "99c8ff92aa9e40c08bafe25b7779e28a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::drawCount",
+      "id": "7c84058f748a4567ae8730a1d5a15288",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::fixedLimit",
+      "id": "f2af8564bf0b4c18a830e1a9ce95674c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::notShown",
+      "id": "db2ebb42239d471d83e505ee02c95002",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::note",
+      "id": "d6e2fabfde67499f89651e5c6c43dcea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::range",
+      "id": "6d25a91d976744e98dd975b0fb167787",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::secret",
+      "id": "f37716da5b3945d5a0dd1c2446a6e546",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::speed",
+      "id": "7ac058ac9b1e48218959ffccb587bec8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::tag",
+      "id": "87b028691289458db85c15602ed221e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::tint",
+      "id": "1ea737794cec47b1b8ffd44134cfdb5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::values",
+      "id": "67edad9db3fe41158409b96c2324197d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeComponent::verbose",
+      "id": "c9af23cbd913416f99c4aefbf6823cff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeRange::high",
+      "id": "16fd1790269c4a0b81a2f785e913c891",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeRange::internal",
+      "id": "4655caffc6674047b293780768046e96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeRange::low",
+      "id": "0a25c012d6ec4773a30b4c82acd0353c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeRange::ratio",
+      "id": "58f5802d36364d959ce98ffcdf8bca87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeRange::step",
+      "id": "00a71fee92b2432e8bc96d48487c70e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeTint::green",
+      "id": "93b9567bfee6498782d5e14a634294cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorProbeTint::red",
+      "id": "54d1b129107d4f95ba643cad1f4b8b0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::NeedyComponent::needed",
       "id": "6cf66f7a989b4e579fab764ee617396e",
       "aliases": [],
@@ -875,6 +1022,34 @@
       "kind": "type",
       "name": "rocks::world_fixture::ExpandedReferenceProbe",
       "id": "6b82467ecc4148c3b1f7ab80a493afbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorProbeChildComponent",
+      "id": "cc6b206760c9402d96f13dd4110575a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorProbeComponent",
+      "id": "97f4ef3da3a8472d98eabe433a014515",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorProbeRange",
+      "id": "c5b5114a9bb64060af13a18a7b48f4a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorProbeTint",
+      "id": "6a8628d50be04402adb7840b767a895a",
       "aliases": [],
       "retired": false
     },

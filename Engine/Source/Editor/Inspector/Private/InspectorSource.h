@@ -1,0 +1,129 @@
+#pragma once
+
+#include "InspectorNode.h"
+
+#include <Core/Containers/HashSet.h>
+#include <Inspector/FieldHandle.h>
+#include <Inspector/InspectorTargets.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeLease.h>
+#include <ToolElements/PropertyGrid/PropertyGridSource.h>
+
+namespace rocks::editor {
+
+// 리플렉션 격자 원본이다(Docs/Design/RocksStrata 29장 STD108·STD118 — UE SDetailsView의 원본 몫과
+// IPropertyRowGenerator). 대상(InspectorTargets)을 받아 기준 타입(대상 타입들의 가장 깊은 공통
+// 조상 — UE FObjectPropertyNode::SetBestBaseClass)의 노출 필드로 마디 표를 짓고(InspectorBuilder),
+// 마디마다 모든 대상의 값을 읽어 같음·다름·읽기 실패를 둔다. Element 없이 쓸 수 있다(헤드리스 —
+// 시험이 창 없이 행·읽기·쓰기를 본다). 쓰기는 편집 명령으로만 간다(STD110 — 끌기는 한 번에
+// 하나). 값 칸 공장(MakeValueElement)·다시 읽기 연결은 ST6b2b·ST6b2c가 더한다. 소유 스레드(문서
+// 스레드) 전용이고, 대상 문서·편집 명령보다 오래 살지 않는다.
+//
+// 사용 예:
+//   InspectorSource source(allocator);
+//   const ObjectHandle selected[] = {component};
+//   if (auto set = source.SetTargets({.document = &document, .objects = selected}); set) {
+//       for (uint32 index = 0; index < source.RootCount(); ++index) { ... }
+//   }
+class InspectorSource final : public ui::PropertyGridSource {
+public:
+    explicit InspectorSource(Allocator& allocator) noexcept;
+    ~InspectorSource() override;
+
+    InspectorSource(const InspectorSource&) = delete;
+    InspectorSource& operator=(const InspectorSource&) = delete;
+
+    // 대상을 바꾸고 표를 다시 지은 뒤 값을 읽는다(29.4절 1). 문서가 담지 않거나 타입을 얻지 못하는
+    // handle은 빼고 Warning, InspectorMaxTargets를 넘는 대상은 버리고 Warning 한 번이다. 남은
+    // 대상이 없으면 빈 원본이다. 마디가 InspectorMaxNodes에 이르면 자르고 Warning이다. 오류: 기준
+    // 타입 조회·표 짓기 오류(원본은 빈 원본이 된다), 할당 실패.
+    Result<void> SetTargets(const InspectorTargets& targets) noexcept;
+
+    // 대상과 표를 비운다(빈 Inspector).
+    void ClearTargets() noexcept;
+
+    // 값 마디마다 모든 대상의 값을 다시 읽어 다름·읽기 실패를 고친다(표는 그대로 — STD113의 값
+    // 몫). 읽기 실패는 한 번 읽기에 Warning 한 줄(첫 행·행 수 — 같은 첫 행·오류는 한 번만)이다.
+    void ReadValues() noexcept;
+
+    Span<const ObjectHandle> Targets() const noexcept {
+        return targets_.View();
+    }
+
+    // 기준 타입이다(대상이 없으면 빈 lease — HasBaseType 거짓).
+    bool HasBaseType() const noexcept;
+    TypeId BaseType() const noexcept;
+
+    // persistId가 같은 마디의 키다(없으면 0 — 시험·펼침 복원).
+    uint64 FindKey(StringView persistId) const noexcept;
+
+    // key 행의 값 연결이다(없는 키도 handle은 만든다 — IsValid가 거짓).
+    FieldHandle Handle(uint64 key) noexcept {
+        return FieldHandle(*this, key);
+    }
+
+    // FieldHandle의 몫이다(29장 STD109·STD110 — 오류·결과 규칙은 FieldHandle 주석).
+    const FieldSchema* FieldOf(uint64 key) const noexcept;
+    Result<InspectorValueState> ReadField(uint64 key, FieldValue& out) const noexcept;
+    bool CanWrite(uint64 key) const noexcept;
+    Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
+    Result<CommandResult> BeginDrag(uint64 key) noexcept;
+    Result<CommandResult> StepDrag(uint64 key, const FieldValue& value, bool commit) noexcept;
+    Result<CommandResult> CancelDrag(uint64 key) noexcept;
+
+    // 진행 중인 끌기의 행 키다(없으면 0).
+    uint64 DragKey() const noexcept {
+        return dragKey_;
+    }
+
+    // 마지막으로 값을 읽은 문서 revision이다(명령 header의 expectedRevision — 29.4절 5).
+    uint64 ReadRevision() const noexcept {
+        return readRevision_;
+    }
+
+    // PropertyGridSource다(29.4절 — 범주 → 묶음 → 값·struct 마디).
+    uint32 RootCount() const noexcept override;
+    uint64 RootKey(uint32 index) const noexcept override;
+    uint32 ChildCount(uint64 parent) const noexcept override;
+    uint64 ChildKey(uint64 parent, uint32 index) const noexcept override;
+    bool Describe(uint64 key, ui::PropertyGridItem& out) const noexcept override;
+    // 값 칸 공장은 ST6b2(값 칸 등록부)가 채운다. 지금은 Unsupported다.
+    Result<SharedPtr<ui::Element>> MakeValueElement(const ui::PropertyGridItem& item,
+                                                    Allocator& allocator) noexcept override;
+
+private:
+    ObjectRegistry& Registry() const noexcept;
+    const ObjectAccessContext& Access() const noexcept;
+    Result<void> AcceptTargets(const InspectorTargets& targets) noexcept;
+    // 마디 하나를 대상마다 읽는다(첫 값은 out). 실패한 대상이 있으면 그 오류다.
+    Result<InspectorValueState> ReadNode(const InspectorNode& node, FieldValue& out) const noexcept;
+    void WarnReadFailure(const InspectorNode& node, ErrorCode error, uint32 rows) noexcept;
+    // 마디 하나만 다시 읽는다(끌기 중 갱신).
+    void ReadOne(InspectorNode& node) noexcept;
+    // 쓸 수 있는 값 마디다(오류는 FieldHandle::Set 주석).
+    Result<InspectorNode*> WritableNode(uint64 key) noexcept;
+    CommandHeader Header(uint64 expectedRevision, uint64 transactionId) noexcept;
+    // "Edit {Name}"이다(UE FPropertyValueImpl — 행 표시 이름).
+    Result<void> EditTitle(const InspectorNode& node, String& out) const noexcept;
+    // 명령 결과를 알리고(Success 말고는 Warning) 값을 다시 읽는다(29.4절 5).
+    void AfterCommand(const InspectorNode& node, const CommandResult& result,
+                      StringView action) noexcept;
+    // 진행 중인 끌기를 취소한다(대상을 바꾸거나 원본이 사라질 때 — Warning).
+    void AbandonDrag() noexcept;
+
+    Allocator& allocator_;
+    EditDocument* document_ = nullptr;
+    EditCommands* commands_ = nullptr;
+    uint64 readRevision_ = 0;
+    uint64 requestId_ = 0;
+    // 진행 중인 끌기의 행 키와 명령 끌기 번호다(없으면 0).
+    uint64 dragKey_ = 0;
+    uint64 dragTransaction_ = 0;
+    Array<ObjectHandle> targets_;
+    TypeLease base_;
+    InspectorTable table_;
+    // 읽기 실패 Warning을 한 번만 내려고 기억한 (첫 실패 행 키, 오류) 짝의 해시다.
+    HashSet<uint64> warnedReads_;
+};
+
+} // namespace rocks::editor
