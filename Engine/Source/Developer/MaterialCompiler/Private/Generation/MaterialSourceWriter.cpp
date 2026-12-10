@@ -2340,6 +2340,16 @@ Result<void> SourceWriter::Run() noexcept {
         return defined;
     }
 
+    // tangent 공간 노멀인가(UE MATERIAL_TANGENTSPACENORMAL — MaterialShared.cpp
+    // FMaterialResource::IsTangentSpaceNormal, traits만 본다)다. 노멀 계열 custom 출력은 원값이라
+    // 엔진 원문이 이 정의로 world로 바꾼다(ClearCoat 아래 법선 — Renderer 32.4절 RS9a2).
+    // "DeferredDecal은 늘 tangent 공간" 규칙은 Normal 입력 변환(번역기
+    // FHLSLMaterialTranslator::IsTangentSpaceNormal — LoweringContext)에만 있다.
+    if (auto defined = Flag("MATERIAL_TANGENT_SPACE_NORMAL", traits_.tangentSpaceNormal);
+        !defined) {
+        return defined;
+    }
+
     if (auto defined = Flag("MATERIAL_USES_WPO", usesOffset); !defined) {
         return defined;
     }
@@ -2356,6 +2366,15 @@ Result<void> SourceWriter::Run() noexcept {
 
     if (auto defined = Flag("MATERIAL_USES_OPACITY_MASK", traits_.blendMode == BlendMode::Masked);
         !defined) {
+        return defined;
+    }
+
+    // masked coverage다(Renderer 31.10절 RS8c1 — UE IsUsingAlphaToCoverage: Surface·Masked,
+    // masked면 모든 픽셀을 쓰지 않음은 늘 참).
+    const bool alphaToCoverage = traits_.alphaToCoverage &&
+                                 traits_.domain == MaterialDomain::Surface &&
+                                 traits_.blendMode == BlendMode::Masked;
+    if (auto defined = Flag("MATERIAL_USE_ALPHA_TO_COVERAGE", alphaToCoverage); !defined) {
         return defined;
     }
 

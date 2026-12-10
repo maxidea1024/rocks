@@ -52,18 +52,18 @@ ui::MenuAction ForwardAction(const SharedPtr<detail::MenuEntryRecord>& entry) no
     return action;
 }
 
-// 명령 항목의 명령이 문맥에 있는지다(없으면 Warning — 25.5절 4).
-bool HasCommand(StringView menu, const detail::MenuEntryRecord& entry,
-                const MenuFillContext& context) noexcept {
-    if (context.commands != nullptr && context.commands->Definitions().Find(entry.command)) {
-        return true;
+// 명령 항목의 명령이 든 문맥 목록이다(없으면 Warning 뒤 null — 25.5절 4).
+const ui::CommandList* FindEntryCommands(StringView menu, const detail::MenuEntryRecord& entry,
+                                         const MenuFillContext& context) noexcept {
+    if (const ui::CommandList* commands = context.FindCommands(entry.command)) {
+        return commands;
     }
 
     Log::Warning(LogEditorFramework,
                  "Menu '{Menu}' entry '{Name}' names command {Id} that the fill context does not "
                  "have; the entry is skipped",
                  menu, entry.name.View(), entry.command);
-    return false;
+    return nullptr;
 }
 
 // 툴바 글자다(ToolBarBuilder가 StringView를 받는다 — 원문 문맥으로 푼다, 25.5절 5).
@@ -208,8 +208,8 @@ Result<void> MenuRegistry::Fill(StringView menu, ui::MenuBuilder& builder,
                 builder.AddEntry(entry->label, ForwardAction(entry), entry->shortcut);
                 break;
             case MenuEntryKind::Command:
-                if (HasCommand(menu, *entry, context)) {
-                    builder.AddCommand(entry->command, *context.commands, entry->action.check,
+                if (const ui::CommandList* commands = FindEntryCommands(menu, *entry, context)) {
+                    builder.AddCommand(entry->command, *commands, entry->action.check,
                                        entry->action.icon);
                 }
 
@@ -278,7 +278,7 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
             }
 
             if (entry->kind == MenuEntryKind::Command) {
-                if (HasCommand(menu, *entry, context)) {
+                if (FindEntryCommands(menu, *entry, context) != nullptr) {
                     builder.AddCommand(entry->command, entry->action.check, entry->action.icon);
                 }
 

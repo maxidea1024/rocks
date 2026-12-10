@@ -2,6 +2,7 @@
 #include <Core/Math/Matrix4.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Renderer/DecalRendering.h>
+#include <Renderer/ReflectionCapture.h>
 #include <Renderer/RenderView.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <TestSupport/Test.h>
@@ -453,6 +454,36 @@ TEST(DecalRendering_SvPositionRoundTripAndRaster) {
                .inside);
 }
 
+// view 감김 반전(30.5절 개정 148 — UE bReverseCulling = WorldToView 행렬식 < 0): 일반 view와
+// capture face 여섯 view(UE CalcCubeFaceViewRotationMatrix — right = up × dir)는 반전이 아니고, 한
+// 축을 뒤집은 거울 view는 반전이며 그때 decal 래스터 감김이 뒤집힌다.
+TEST(DecalRendering_ViewReverseCulling) {
+    const RenderView view = MakeRenderView(PerspectiveView()).Value();
+    CHECK(!ViewReverseCulling(view));
+    ViewDesc face = PerspectiveView();
+    face.horizontalFov = math::HalfPi<double>;
+    face.renderSize = IntVec2(64, 64);
+    face.bufferSize = face.renderSize;
+    face.outputSize = face.renderSize;
+    for (uint32 index = 0; index < ReflectionCaptureFaceCount; ++index) {
+        auto made = MakeRenderView(face, ReflectionCaptureFaceRotation(index));
+        REQUIRE(made);
+        CHECK(!ViewReverseCulling(made.Value()));
+    }
+
+    // 행 벡터 회전 행렬의 view x 열(오른쪽)을 뒤집는다(행렬식 −1).
+    const Mat4d mirror = ReflectionCaptureFaceRotation(0) * Mat4d::Scale(Vec3d(-1.0, 1.0, 1.0));
+    auto mirrored = MakeRenderView(face, mirror);
+    REQUIRE(mirrored);
+    CHECK(ViewReverseCulling(mirrored.Value()));
+    const Mat4d decalToWorld = DecalMatrix(Vec3d(50.0, 100.0, 80.0), Vec3d(1000.0, 30.0, -20.0));
+    CHECK(ComputeDecalRasterState(decalToWorld, 150.0, mirrored.Value(),
+                                  ViewReverseCulling(mirrored.Value()))
+              .cull == graphics::CullMode::Back);
+    CHECK(ComputeDecalRasterState(decalToWorld, 150.0, view, ViewReverseCulling(view)).cull ==
+          graphics::CullMode::Front);
+}
+
 // 법선 변환(UE MT:4225–4237)과 DBuffer 인코딩·블렌드·적용(UE DBS).
 TEST(DecalRendering_NormalAndDBuffer) {
     const Mat4d decalToWorld = DecalMatrix(Vec3d(2.0, 4.0, 8.0), Vec3d(5.0, 0.0, 0.0));
@@ -510,6 +541,48 @@ TEST(DecalRendering_NormalAndDBuffer) {
     DBufferSurface noneApplied = surface;
     ApplyDBuffer(blended, 0, noneApplied);
     CHECK(noneApplied.baseColor.x == 1.0f);
+}
+
+// view의 DBuffer stage 판정(prepass 강제 — 30.5절 RS7d3)과 대상 블렌드 동일 판정(독립 블렌드가
+// 필요한가)이다.
+TEST(DecalRendering_ViewStageAndUniformBlend) {
+    const auto viewDecal = [](BlendMode blend, uint8 writes, RenderPath path) noexcept {
+        ViewDecal decal;
+        decal.desc = ComputeDecalBlendDesc(blend, writes, path);
+        return decal;
+    };
+    CHECK(!ViewHasDecalStage(Span<const ViewDecal>(), DecalRenderStage::BeforeBasePass));
+    // Forward+ emissive만이면 DBuffer가 없다(prepass를 강제하지 않는다).
+    ViewDecal decals[] = {viewDecal(BlendMode::Translucent, BaseColor, RenderPath::Deferred),
+                          viewDecal(BlendMode::Translucent, Emissive, RenderPath::ForwardPlus),
+                          viewDecal(BlendMode::Translucent, Roughness, RenderPath::ForwardPlus)};
+    CHECK(!ViewHasDecalStage(Span<const ViewDecal>(decals, 2), DecalRenderStage::BeforeBasePass));
+    CHECK(ViewHasDecalStage(Span<const ViewDecal>(decals, 2), DecalRenderStage::Emissive));
+    CHECK(ViewHasDecalStage(Span<const ViewDecal>(decals, 3), DecalRenderStage::BeforeBasePass));
+    CHECK(!ViewHasDecalStage(Span<const ViewDecal>(decals, 3), DecalRenderStage::AmbientOcclusion));
+
+    const auto uniform = [](const DecalBlendDesc& desc, DecalRenderStage stage) noexcept {
+        const DecalRenderTargetMode mode = DecalRenderTargetModeOf(desc, stage);
+        ColorTargetBlend blends[DecalMaxRenderTargets];
+        const uint32 count = DecalBlendStates(
+            desc, stage, mode, Span<ColorTargetBlend>(blends, DecalMaxRenderTargets));
+        return count != 0 && DecalBlendStatesUniform(Span<const ColorTargetBlend>(blends, count));
+    };
+    CHECK(DecalBlendStatesUniform(Span<const ColorTargetBlend>()));
+    // DBuffer 셋을 모두 쓰면 대상 상태가 같고, base color만이면 B·C 쓰기 mask가 None이라 다르다.
+    CHECK(uniform(ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor | Normal | Roughness,
+                                        RenderPath::ForwardPlus),
+                  DecalRenderStage::BeforeBasePass));
+    CHECK(
+        !uniform(ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor, RenderPath::ForwardPlus),
+                 DecalRenderStage::BeforeBasePass));
+    // GBuffer 모드는 장면 색(가산)과 GBuffer(lerp)가 다르다.
+    CHECK(!uniform(ComputeDecalBlendDesc(BlendMode::Translucent, BaseColor | Normal | Emissive,
+                                         RenderPath::Deferred),
+                   DecalRenderStage::BeforeLighting));
+    // Emissive stage는 대상 하나다.
+    CHECK(uniform(ComputeDecalBlendDesc(BlendMode::Translucent, Emissive, RenderPath::ForwardPlus),
+                  DecalRenderStage::Emissive));
 }
 
 // 셰이더 타입 거르기(RendererShaders stage 판정 — 생성 원문 전처리와 같은 규칙)가 C++ desc의

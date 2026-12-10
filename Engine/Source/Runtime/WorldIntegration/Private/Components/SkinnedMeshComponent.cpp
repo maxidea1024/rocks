@@ -283,7 +283,34 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
                                               packagePointer, &registry, *made.Value());
             !read) {
             error = read.Error();
+            return;
         }
+
+        // 메시 physics asset을 같은 범위에서 읽는다(PhysicsModule 9.5절 PH9d1 — hard 참조라
+        // 상주). 실패해도 메시는 쓴다(물리 상태만 없다).
+        const ObjectHandle physicsAsset = meshValue.Value()->physicsAsset.Handle();
+        if (physicsAsset.IsNull()) {
+            return;
+        }
+
+        auto physics = SharedPtr<PhysicsAssetShared>::TryMake(*ready.allocator, *ready.allocator);
+        ErrorCode physicsError = physics ? ErrorCode::None : physics.Error();
+        if (physics) {
+            if (auto readPhysics =
+                    ReadPhysicsAssetShared(registry, access, physicsAsset, *physics.Value());
+                !readPhysics) {
+                physicsError = readPhysics.Error();
+            }
+        }
+
+        if (physicsError != ErrorCode::None) {
+            Log::Warning(LogSkinnedMeshLoad,
+                         "Skinned mesh {Asset} physics asset is not used: {Error}", ready.asset,
+                         ErrorCodeName(physicsError));
+            return;
+        }
+
+        made.Value()->physicsAsset = SharedPtr<const PhysicsAssetShared>(Move(physics.Value()));
     });
     if (!opened) {
         error = opened.Error();
@@ -305,9 +332,9 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
 
 SkinnedMeshComponent::SkinnedMeshComponent(Allocator& allocator) noexcept
     : MeshComponent(allocator), skinnedAsset_(allocator), skinCacheUsage_(allocator),
-      componentSpace_(allocator), boneVisibility_(allocator), skinningHistory_(allocator),
-      morphWeights_(allocator), followers_(allocator), leaderBoneMap_(allocator),
-      followerVisibility_(allocator) {
+      physicsAssetOverride_(allocator), componentSpace_(allocator), boneVisibility_(allocator),
+      skinningHistory_(allocator), morphWeights_(allocator), followers_(allocator),
+      leaderBoneMap_(allocator), followerVisibility_(allocator) {
     // UE SkinnedMeshComponent.cpp:480 CanCharacterStepUpOn = ECB_Owner.
     canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Owner;
     // UE TG_PrePhysics·bCanEverTick(SkinnedMeshComponent.cpp:463–537 — ERD107): LOD 갱신.
@@ -994,6 +1021,7 @@ Result<void> SkinnedMeshComponent::OnRegister() noexcept {
     }
 
     RequestMeshLoad();
+    RequestPhysicsAssetLoad();
     return Result<void>::Success();
 }
 
@@ -1001,6 +1029,8 @@ void SkinnedMeshComponent::OnUnregister() noexcept {
     // follower는 사본을 놓기 전에 연결을 끊는다(사본 변경이 follower를 다시 맞추지 않게).
     ReleaseLeaderLinks();
     ReleaseMeshLoad();
+    ReleasePhysicsAssetLoad();
+    loadedPhysicsAsset_.Reset();
     ClearLoadedSkinnedMesh();
     MeshComponent::OnUnregister();
 }

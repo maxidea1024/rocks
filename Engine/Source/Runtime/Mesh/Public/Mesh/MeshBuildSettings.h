@@ -30,33 +30,43 @@ struct MeshBuildSettings {
     ROCKS_GENERATED_BODY()
 
     // 구현: 법선을 늘 다시 계산한다(꺼져 있어도 0 벡터 코너는 계산한다).
-    ROCKS_PROPERTY() bool recomputeNormals = true;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") bool recomputeNormals = true;
     // 구현: tangent를 늘 다시 계산한다(꺼져 있어도 0 벡터 코너는 계산한다).
-    ROCKS_PROPERTY() bool recomputeTangents = true;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") bool recomputeTangents = true;
     // 구현: 다시 계산하는 tangent를 MikkTSpace로 만든다(UV 채널이 없으면 평균 방식).
-    ROCKS_PROPERTY() bool useMikkTSpace = true;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", DisplayName = "Use MikkTSpace Tangent Space")
+    bool useMikkTSpace = true;
     // 구현: 코너 법선을 면적 × 코너 각으로 가중 평균한다.
-    ROCKS_PROPERTY() bool computeWeightedNormals = false;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") bool computeWeightedNormals = false;
     // 구현: 두 꼭짓점 위치가 MeshPointsSameThreshold 안에서 같은 삼각형을 빼고 용접 위치 임계값도
     // 그 값을 쓴다. 끄면 임계값이 0이다(정확히 같은 위치만 — UE와 같다).
-    ROCKS_PROPERTY() bool removeDegenerates = true;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") bool removeDegenerates = true;
     // 보존: 뒤집힌 index buffer(UE bBuildReversedIndexBuffer).
-    ROCKS_PROPERTY() bool buildReversedIndexBuffer = true;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") bool buildReversedIndexBuffer = true;
     // 구현(쿠킹 정점 형식 선택 — MA2b 패킹이 쓴다): tangent 기저 16비트, UV float.
-    ROCKS_PROPERTY() bool useHighPrecisionTangentBasis = false;
-    ROCKS_PROPERTY() bool useFullPrecisionUVs = false;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") bool useHighPrecisionTangentBasis = false;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") bool useFullPrecisionUVs = false;
     // 보존: lightmap UV 생성(라이트맵 단계, 계획 14.10절).
-    ROCKS_PROPERTY() bool generateLightmapUVs = true;
-    ROCKS_PROPERTY() int32 minLightmapResolution = 64;
-    ROCKS_PROPERTY() int32 srcLightmapIndex = 0;
-    ROCKS_PROPERTY() int32 dstLightmapIndex = 1;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") bool generateLightmapUVs = true;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 1, Max = 2048)
+    int32 minLightmapResolution = 64;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", DisplayName = "Source Lightmap Index",
+                   Min = 0, Max = 7)
+    int32 srcLightmapIndex = 0;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", DisplayName = "Destination Lightmap Index",
+                   Min = 0, Max = 7)
+    int32 dstLightmapIndex = 1;
     // 구현: 위치·tangent·법선에 곱하는 축별 크기(5.2절 8단계 — 음수 성분도 winding을 뒤집지
     // 않는다). 성분은 float로 바꿔 쓰며 0이 아닌 유한값이고 역수도 유한해야 한다.
-    ROCKS_PROPERTY() Vec3d buildScale = Vec3d(1.0, 1.0, 1.0);
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") Vec3d buildScale = Vec3d(1.0, 1.0, 1.0);
     // 보존: distance field·Lumen(GI 단계).
-    ROCKS_PROPERTY() bool generateDistanceFieldAsIfTwoSided = false;
-    ROCKS_PROPERTY() float distanceFieldResolutionScale = 1.0f;
-    ROCKS_PROPERTY() int32 maxLumenMeshCards = 12;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings",
+                   DisplayName = "Two-Sided Distance Field Generation")
+    bool generateDistanceFieldAsIfTwoSided = false;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 0, Max = 100)
+    float distanceFieldResolutionScale = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 0, Max = 32)
+    int32 maxLumenMeshCards = 12;
     // 보존: 면 번호 재매핑(물리 단계).
     ROCKS_PROPERTY() bool supportFaceRemap = false;
 };
@@ -77,18 +87,18 @@ struct SkinnedMeshBuildSettings : public MeshBuildSettings {
     ROCKS_GENERATED_BODY()
 
     // 쿠킹 가중치를 16비트(합 65535)로 둔다. 거짓이면 8비트(합 255)다.
-    ROCKS_PROPERTY() bool useHighPrecisionSkinWeights = false;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") bool useHighPrecisionSkinWeights = false;
     // 렌더 정점 용접에서 두 위치가 같다고 보는 축별 거리다(removeDegenerates면 퇴화 판정도 이 값).
     // 유한한 0 이상이어야 한다.
-    ROCKS_PROPERTY() float thresholdPosition = 0.00002f;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") float thresholdPosition = 0.00002f;
     // 렌더 정점 용접에서 두 법선·tangent·쌍법선이 같다고 보는 축별 거리다.
-    ROCKS_PROPERTY() float thresholdTangentNormal = 0.00002f;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") float thresholdTangentNormal = 0.00002f;
     // 렌더 정점 용접에서 두 UV가 같다고 보는 축별 거리다(UE 0.0009765625 = 1/1024).
-    ROCKS_PROPERTY() float thresholdUV = 0.0009765625f;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") float thresholdUV = 0.0009765625f;
     // morph 위치 변화량 길이가 이 값 이하인 렌더 정점은 그 morph target에서 뺀다.
-    ROCKS_PROPERTY() float morphThresholdPosition = 0.015f;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") float morphThresholdPosition = 0.015f;
     // 정점마다 남길 최대 영향 수다. 0이면 기본 상한(8)이고, 8을 넘는 값도 8이다. 0 이상이어야 한다.
-    ROCKS_PROPERTY() int32 boneInfluenceLimit = 0;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 0) int32 boneInfluenceLimit = 0;
 };
 
 // 빌드 설정 필드 하나를 가리키는 번호다(UnsupportedSetting 진단의 위치 — MeshDiagnostic::index).

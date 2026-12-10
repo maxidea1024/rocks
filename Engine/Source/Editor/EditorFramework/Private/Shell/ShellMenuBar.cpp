@@ -179,11 +179,10 @@ Result<SharedPtr<ui::MenuBar>> ShellMenuBar::MakeBar(Array<String>& signature) n
             break;
         }
 
-        MenuRegistry* registry = &registry_;
+        ShellMenuBar* self = this;
         auto fill = ui::MenuFill::TryCreateLambda(
-            allocator_,
-            [registry, owned = Move(name)](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                return registry->Fill(owned.View(), menu, MenuFillContext{});
+            allocator_, [self, owned = Move(name)](ui::MenuBuilder& menu) noexcept -> Result<void> {
+                return self->registry_.Fill(owned.View(), menu, self->fill_);
             });
         added = fill ? bar.Value()->AddMenu(items[index].label, Move(fill.Value()))
                      : Result<void>::Failure(fill.Error());

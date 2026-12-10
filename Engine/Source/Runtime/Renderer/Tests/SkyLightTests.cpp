@@ -1,5 +1,6 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/SkyLight.h>
 #include <TestSupport/Test.h>
@@ -54,7 +55,8 @@ void ProjectEnvironment(Radiance radiance, double (&red)[render::SkyShCoefficien
 } // namespace
 
 // PreintegratedGF: 거울에 가까운 roughness·정면이면 A ≈ 1·B ≈ 0, 스치는 각에서 B가 커진다. LUT는
-// 텍셀 중심 표본을 unorm16으로 반올림한 값이다.
+// 텍셀 중심 표본을 unorm16(RG8Unorm이면 unorm8)으로 반올림한 값이다. 형식은 RG16Unorm 필터 능력이
+// 정한다(UE SystemTextures.cpp:539–543).
 TEST(Renderer_SkyLightPreintegratedGf) {
     const Vec2 mirror = render::PreintegratedGfSample(0.999f, 0.02f);
     CHECK(Near(mirror.x, 1.0, 0.02) && mirror.y < 0.01f);
@@ -62,13 +64,37 @@ TEST(Renderer_SkyLightPreintegratedGf) {
     const Vec2 facing = render::PreintegratedGfSample(0.95f, 0.5f);
     CHECK(grazing.y > facing.y);
 
-    uint16 texels[render::PreintegratedGfWidth * render::PreintegratedGfHeight * 2];
-    REQUIRE(render::BuildPreintegratedGf(Span<uint16>(texels)));
+    using graphics::PixelFormat;
+    using graphics::PixelFormatCaps;
+    CHECK(render::PreintegratedGfFormat(PixelFormatCaps::Sampled | PixelFormatCaps::Filterable |
+                                        PixelFormatCaps::RenderTarget) == PixelFormat::RG16Unorm);
+    CHECK(render::PreintegratedGfFormat(PixelFormatCaps::Sampled) == PixelFormat::RG8Unorm);
+    CHECK(render::PreintegratedGfFormat(PixelFormatCaps::None) == PixelFormat::RG8Unorm);
+
+    constexpr usize Texels = usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight;
+    uint8 wide[Texels * 4];
+    REQUIRE(render::BuildPreintegratedGf(PixelFormat::RG16Unorm, Span<uint8>(wide)));
     const Vec2 corner = render::PreintegratedGfSample(0.5f / 128.0f, 0.5f / 32.0f);
-    CHECK(texels[0] == static_cast<uint16>(static_cast<int32>(
-                           math::Clamp(corner.x, 0.0f, 1.0f) * 65535.0f + 0.5f)));
-    uint16 small[4];
-    CHECK(!render::BuildPreintegratedGf(Span<uint16>(small)));
+    const float cornerA = math::Clamp(corner.x, 0.0f, 1.0f);
+    const float cornerB = math::Clamp(corner.y, 0.0f, 1.0f);
+    uint16 wideA = 0;
+    uint16 wideB = 0;
+    platform::MemoryCopy(&wideA, wide, sizeof(wideA));
+    platform::MemoryCopy(&wideB, wide + sizeof(wideA), sizeof(wideB));
+    CHECK(wideA == static_cast<uint16>(static_cast<int32>(cornerA * 65535.0f + 0.5f)));
+    CHECK(wideB == static_cast<uint16>(static_cast<int32>(cornerB * 65535.0f + 0.5f)));
+
+    uint8 narrow[Texels * 2];
+    REQUIRE(render::BuildPreintegratedGf(PixelFormat::RG8Unorm, Span<uint8>(narrow)));
+    CHECK(narrow[0] == static_cast<uint8>(static_cast<int32>(cornerA * 255.0f + 0.5f)));
+    CHECK(narrow[1] == static_cast<uint8>(static_cast<int32>(cornerB * 255.0f + 0.5f)));
+
+    // 크기가 형식과 맞지 않거나 다른 형식이면 만들지 않는다.
+    CHECK(!render::BuildPreintegratedGf(PixelFormat::RG16Unorm, Span<uint8>(narrow)));
+    CHECK(!render::BuildPreintegratedGf(PixelFormat::RG8Unorm, Span<uint8>(wide)));
+    CHECK(!render::BuildPreintegratedGf(PixelFormat::RGBA8Unorm, Span<uint8>(wide)));
+    uint8 small[4];
+    CHECK(!render::BuildPreintegratedGf(PixelFormat::RG16Unorm, Span<uint8>(small)));
 }
 
 // mip ↔ roughness: 왕복, 최상위 mip(1×1에서 1단 위)의 roughness 1.

@@ -1,5 +1,7 @@
 #include "ShellLevels.h"
 
+#include <EditorFramework/Commands/CommandMenuItems.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <AssetDatabase/LogicalPath.h>
@@ -13,7 +15,6 @@
 #include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
-#include <UiFramework/Menus/MakeCommandAction.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -23,18 +24,6 @@ namespace rocks::editor {
 
 namespace {
 
-// 명령 번호다(ShellLevels::CommandDomain과 GUID를 이룬다).
-constexpr uint64 SaveLevelCommandIndex = 1;
-constexpr uint64 UndoCommandIndex = 2;
-constexpr uint64 RedoCommandIndex = 3;
-
-constexpr Guid SaveLevelCommand{ShellLevels::CommandDomain, SaveLevelCommandIndex};
-constexpr Guid UndoCommand{ShellLevels::CommandDomain, UndoCommandIndex};
-constexpr Guid RedoCommand{ShellLevels::CommandDomain, RedoCommandIndex};
-
-// 명령 정의의 이름·설명이다(단축키 표 — 영어 식별 문자열, 화면 글은 아래 Loc 문구).
-constexpr StringView CommandCategory = "Level Editor";
-
 // 저장 물음 단추 번호다(CustomDialog 결과).
 constexpr int32 PromptSaveButton = 0;
 constexpr int32 PromptDiscardButton = 1;
@@ -43,9 +32,6 @@ constexpr int32 PromptDiscardButton = 1;
 constexpr StringView TitleSeparator = " - ";
 constexpr StringView TitleDirtyMark = "*";
 
-constexpr TextLiteral SaveLevelText = Loc("Strata.Levels.Menu.Save", "Save Current Level");
-constexpr TextLiteral SaveLevelToolTipText =
-    Loc("Strata.Levels.Menu.Save.ToolTip", "Saves the open level");
 constexpr TextLiteral UndoText = Loc("Strata.Levels.Menu.Undo", "Undo");
 constexpr TextLiteral UndoTitleText = Loc("Strata.Levels.Menu.UndoTitle", "Undo {Title}");
 constexpr TextLiteral RedoText = Loc("Strata.Levels.Menu.Redo", "Redo");
@@ -70,22 +56,6 @@ Text FailureText(const TextLiteral& pattern, ErrorCode error,
                          {"Diagnostic", Text::FromValue(AssetDiagnosticName(diagnostic.code))}});
 }
 
-// 명령 질의를 메뉴 동작으로 옮긴다(글은 메뉴가 따로 받는다).
-ui::MenuAction MenuActionOf(const ui::CommandList& commands, Guid id,
-                            const Text& toolTip) noexcept {
-    ui::CommandDelegates delegates = ui::MakeCommandAction(commands, id);
-    return ui::MenuAction{.execute = Move(delegates.execute),
-                          .canExecute = Move(delegates.canExecute),
-                          .toolTip = toolTip.Clone()};
-}
-
-// 명령의 첫 단축키다(메뉴 표시).
-ui::KeyChord ShortcutOf(const ui::CommandList& commands, Guid id) noexcept {
-    const ui::CommandInfo* info = commands.Definitions().Find(id);
-    return info != nullptr ? ui::FirstValidChord(commands.Bindings().Chords(*info))
-                           : ui::KeyChord{};
-}
-
 // 기록부 다음 제목이 있으면 "Undo <제목>", 없으면 "Undo"다.
 Text StepText(const TextLiteral& plain, const TextLiteral& titled, StringView title) noexcept {
     if (title.IsEmpty()) {
@@ -101,7 +71,7 @@ ShellLevels::ShellLevels(Allocator& allocator, ShellAssets& assets,
                          SharedPtr<ui::TextShaper> shaper) noexcept
     : allocator_(allocator), assets_(assets), shaper_(Move(shaper)),
       session_(allocator, {.assets = &assets.Session(), .types = &assets.Types()}),
-      commandSet_(allocator), bindings_(allocator), title_(allocator) {
+      title_(allocator) {
     // 에셋 흐름(삭제·이름 바꾸기·임포트 교체)이 열린 레벨 패키지를 세션 쪽으로 닫는다(24.4절).
     assets_.Session().SetPackageCloser(&session_);
 }
@@ -117,8 +87,9 @@ ShellLevels::~ShellLevels() noexcept {
     }
 
     opener_.Reset();
-    if (auto app = app_.Lock(); app && *app && commands_) {
-        (*app)->RemoveWindowCommands(*commands_);
+    if (auto app = app_.Lock(); app && *app && mainFrameCommands_) {
+        (*app)->RemoveWindowCommands(*mainFrameCommands_);
+        (*app)->RemoveWindowCommands(*genericCommands_);
     }
 
     // 나가기에서 Don't Save를 골랐으면 버린다(경고 없이 — 사용자가 고른 것이다). 물음 없이 끝나는
@@ -138,51 +109,37 @@ ShellLevels::~ShellLevels() noexcept {
     assets_.Session().SetPackageCloser(nullptr);
 }
 
-Result<void> ShellLevels::Initialize() noexcept {
-    if (commands_) {
+Result<void> ShellLevels::Initialize(const ui::CommandSet& generic, const ui::CommandSet& mainFrame,
+                                     const ui::BindingManager& bindings) noexcept {
+    if (mainFrameCommands_ || genericCommands_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, commandSet_, bindings_);
-    if (!list) {
-        return Result<void>::Failure(list.Error());
-    }
-
-    auto added = commandSet_.Add(
-        SaveLevelCommand, "Save Current Level", "Saves the open level",
-        {.primary = {.key = input::Key::S, .control = true}, .secondary = {}}, CommandCategory);
-    if (added) {
-        added = commandSet_.Add(
-            UndoCommand, "Undo", "Undoes the last level edit",
-            {.primary = {.key = input::Key::Z, .control = true}, .secondary = {}}, CommandCategory);
-    }
-
-    if (added) {
-        added = commandSet_.Add(
-            RedoCommand, "Redo", "Redoes the last undone level edit",
-            {.primary = {.key = input::Key::Y, .control = true}, .secondary = {}}, CommandCategory);
+    auto mainFrameList =
+        SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, mainFrame, bindings);
+    auto genericList =
+        SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, generic, bindings);
+    if (!mainFrameList || !genericList) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     ShellLevels* self = this;
+    auto added = mainFrameList.Value()->Map(
+        MainFrameSaveLevelCommand,
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { (void)self->SaveLevel(); }),
+         .canExecute =
+             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanSave(); })});
     if (added) {
-        added = list.Value()->Map(SaveLevelCommand,
-                                  {.execute = Delegate<void()>::CreateLambda(
-                                       [self]() noexcept { (void)self->SaveLevel(); }),
-                                   .canExecute = Delegate<bool()>::CreateLambda(
-                                       [self]() noexcept { return self->CanSave(); })});
-    }
-
-    if (added) {
-        added = list.Value()->Map(
-            UndoCommand,
+        added = genericList.Value()->Map(
+            GenericUndoCommand,
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Undo(); }),
              .canExecute =
                  Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanUndo(); })});
     }
 
     if (added) {
-        added = list.Value()->Map(
-            RedoCommand,
+        added = genericList.Value()->Map(
+            GenericRedoCommand,
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Redo(); }),
              .canExecute =
                  Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanRedo(); })});
@@ -192,7 +149,8 @@ Result<void> ShellLevels::Initialize() noexcept {
         return added;
     }
 
-    commands_ = Move(list.Value());
+    mainFrameCommands_ = Move(mainFrameList.Value());
+    genericCommands_ = Move(genericList.Value());
     return Result<void>::Success();
 }
 
@@ -211,7 +169,7 @@ Result<void> ShellLevels::RegisterOpener(AssetOpenRegistry& openers) noexcept {
 }
 
 Result<void> ShellLevels::AttachCommands(ui::Application& app) noexcept {
-    if (!commands_) {
+    if (!mainFrameCommands_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -224,7 +182,12 @@ Result<void> ShellLevels::AttachCommands(ui::Application& app) noexcept {
         return Result<void>::Failure(weak.Error());
     }
 
-    if (auto added = app.AddWindowCommands(commands_); !added) {
+    if (auto added = app.AddWindowCommands(mainFrameCommands_); !added) {
+        return added;
+    }
+
+    if (auto added = app.AddWindowCommands(genericCommands_); !added) {
+        app.RemoveWindowCommands(*mainFrameCommands_);
         return added;
     }
 
@@ -382,17 +345,8 @@ bool ShellLevels::CanRedo() const noexcept {
     return document != nullptr && document->History().CanRedo().allowed;
 }
 
-void ShellLevels::AddFileEntries(ui::MenuBuilder& menu) const noexcept {
-    if (!commands_) {
-        return;
-    }
-
-    menu.AddEntry(SaveLevelText, MenuActionOf(*commands_, SaveLevelCommand, SaveLevelToolTipText),
-                  ShortcutOf(*commands_, SaveLevelCommand));
-}
-
 void ShellLevels::AddEditEntries(ui::MenuBuilder& menu) const noexcept {
-    if (!commands_) {
+    if (!genericCommands_) {
         return;
     }
 
@@ -400,11 +354,11 @@ void ShellLevels::AddEditEntries(ui::MenuBuilder& menu) const noexcept {
     const StringView undoTitle = document != nullptr ? document->History().NextUndoTitle() : "";
     const StringView redoTitle = document != nullptr ? document->History().NextRedoTitle() : "";
     menu.AddEntry(StepText(UndoText, UndoTitleText, undoTitle),
-                  MenuActionOf(*commands_, UndoCommand, Text()),
-                  ShortcutOf(*commands_, UndoCommand));
+                  CommandMenuAction(*genericCommands_, GenericUndoCommand, Text()),
+                  CommandShortcut(*genericCommands_, GenericUndoCommand));
     menu.AddEntry(StepText(RedoText, RedoTitleText, redoTitle),
-                  MenuActionOf(*commands_, RedoCommand, Text()),
-                  ShortcutOf(*commands_, RedoCommand));
+                  CommandMenuAction(*genericCommands_, GenericRedoCommand, Text()),
+                  CommandShortcut(*genericCommands_, GenericRedoCommand));
 }
 
 bool ShellLevels::IsPrompting() const noexcept {

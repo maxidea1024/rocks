@@ -499,6 +499,9 @@ private:
             // 데스크톱 core는 GL_FRAMEBUFFER_SRGB를 켜야 sRGB 렌더 타깃에 쓸 때 인코딩한다(ES는
             // 늘 인코딩한다).
             gl_.Enable(GL_FRAMEBUFFER_SRGB);
+            // cube 표본은 D3D·Vulkan·ES처럼 면 경계를 넘어 이웃 면과 필터한다(UE OpenGLDrv.cpp
+            // InitDefaultGLContextState와 같다 — 데스크톱 core는 켜야 한다).
+            gl_.Enable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
         }
 
         return ErrorCode::None;

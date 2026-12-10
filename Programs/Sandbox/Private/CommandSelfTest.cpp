@@ -2,6 +2,7 @@
 #include "SandboxShaders.h"
 
 #include <Core/Containers/Array.h>
+#include <Graphics/DeviceCaps.h>
 #include <Platform/Memory.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <stdio.h>
@@ -707,6 +708,21 @@ void RunCopies(Bench& bench) noexcept {
     smallDesc.usage = TextureUsage::RenderTarget;
     auto small = device.CreateTexture(smallDesc, {});
     auto history = bench.Texture(PixelFormat::RGBA8Unorm, TextureUsage::RenderTarget);
+    // 4x MSAA 대상이다(표본 수가 다른 복사 거부 — 장치가 4x RGBA8을 받을 때만).
+    constexpr uint32 MsaaCopySamples = 4;
+    Result<TextureHandle> msaa = Result<TextureHandle>::Failure(ErrorCode::Unsupported);
+    if ((device.GetPixelFormatSampleCounts(PixelFormat::RGBA8Unorm) &
+         SampleCountBit(MsaaCopySamples)) != 0) {
+        TextureDesc msaaDesc;
+        msaaDesc.width = TargetSize;
+        msaaDesc.height = TargetSize;
+        msaaDesc.format = PixelFormat::RGBA8Unorm;
+        msaaDesc.usage = TextureUsage::RenderTarget;
+        msaaDesc.sampleCount = MsaaCopySamples;
+        msaa = device.CreateTexture(msaaDesc, {});
+        Check(msaa.IsOk(), "a 4x MSAA RGBA8 texture for the copy checks");
+    }
+
     Check(source && destination && raw && typed && structured && floats && textureSource &&
               textureDestination && small && history,
           "copy buffers and textures");
@@ -780,6 +796,14 @@ void RunCopies(Bench& bench) noexcept {
                   commands.CopyTexture(small.Value(), history.Value()).Error() ==
                       ErrorCode::InvalidArgument,
               "texture copies onto itself or of another size are rejected");
+        if (msaa) {
+            Check(commands.CopyTexture(msaa.Value(), history.Value()).Error() ==
+                          ErrorCode::InvalidArgument &&
+                      commands.CopyTexture(history.Value(), msaa.Value()).Error() ==
+                          ErrorCode::InvalidArgument,
+                  "texture copies between different sample counts are rejected");
+        }
+
         // attachment 없는 패스의 그리기는 무시된다.
         if (fill) {
             commands.SetPipeline(fill.Value());
@@ -790,6 +814,37 @@ void RunCopies(Bench& bench) noexcept {
     Check(frame && device.EndFrame(), "copy pass submits");
     Check(device.IgnoredDraws() - ignoredBefore == 1,
           "a draw in a pass without attachments is ignored");
+    // 표본 수가 다른 파이프라인의 그리기는 무시한다(RenderBase 개정 76): 4x 패스에서 1표본 fill은
+    // 무시하고 4x fill은 그린다(대조군).
+    if (msaa && fill) {
+        PipelineDesc msaaDesc;
+        msaaDesc.sampleCount = MsaaCopySamples;
+        auto msaaFill = bench.Fill(msaaDesc);
+        PassDesc msaaPass;
+        msaaPass.colorCount = 1;
+        msaaPass.colors[0].texture = msaa.Value();
+        const uint64 ignoredMsaa = device.IgnoredDraws();
+        auto msaaFrame = msaaFill ? device.BeginPass(msaaPass)
+                                  : Result<CommandContext*>::Failure(msaaFill.Error());
+        if (msaaFrame) {
+            CommandContext& commands = *msaaFrame.Value();
+            commands.SetPipeline(fill.Value());
+            SetFill(commands, Constants(0.5f, FullScreen, 1.0f, 0.0f, 0.0f, 1.0f));
+            commands.Draw(3);
+            commands.SetPipeline(msaaFill.Value());
+            SetFill(commands, Constants(0.5f, FullScreen, 0.0f, 1.0f, 0.0f, 1.0f));
+            commands.Draw(3);
+        }
+
+        Check(msaaFrame && device.EndFrame(), "a 4x MSAA pass with a 4x pipeline submits");
+        Check(device.IgnoredDraws() - ignoredMsaa == 1,
+              "a draw whose pipeline sample count differs from the pass is ignored, a matching "
+              "one is drawn");
+        if (msaaFill) {
+            device.Retire(msaaFill.Value());
+        }
+    }
+
     Array<uint8> read(allocator);
     bool copied =
         read.TryResize(256).IsOk() && device.ReadBuffer(destination.Value(), 0, read.View()).IsOk();
@@ -848,6 +903,10 @@ void RunCopies(Bench& bench) noexcept {
                                       small.Value(), history.Value()};
     for (TextureHandle texture : textures) {
         device.Retire(texture);
+    }
+
+    if (msaa) {
+        device.Retire(msaa.Value());
     }
 
     if (fill) {

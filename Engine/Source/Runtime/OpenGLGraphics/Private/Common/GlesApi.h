@@ -69,6 +69,8 @@ inline constexpr GLenum GL_BLEND = 0x0BE2;
 inline constexpr GLenum GL_SCISSOR_TEST = 0x0C11;
 // 데스크톱 GL core와 GL_EXT_sRGB_write_control의 sRGB 쓰기 변환 스위치다(같은 값).
 inline constexpr GLenum GL_FRAMEBUFFER_SRGB = 0x8DB9;
+// 데스크톱 GL(3.2부터 core)의 cube 면 경계를 넘는 필터 스위치다(ES 3.0부터는 늘 켜져 있다).
+inline constexpr GLenum GL_TEXTURE_CUBE_MAP_SEAMLESS = 0x884F;
 inline constexpr GLenum GL_DEBUG_OUTPUT = 0x92E0;
 inline constexpr GLenum GL_DEBUG_OUTPUT_SYNCHRONOUS = 0x8242;
 

@@ -110,7 +110,7 @@ Engine/Source/Runtime/OpenGLGraphics/
   | 확장 | `GlesFeature` | 쓰는 곳 |
   |---|---|---|
   | `GL_EXT_texture_norm16` | `TextureNorm16` | R16·RG16·RGBA16 UNORM |
-  | `GL_EXT_texture_format_BGRA8888` | `TextureBgra8` | BGRA8 |
+  | `GL_EXT_texture_format_BGRA8888` | `TextureBgra8` | BGRA8(없으면 RGBA8 + R·B swizzle 샘플 전용, PixelFormat 8.6절) |
   | `GL_OES_texture_float_linear` | `FloatLinearFilter` | 32-bit float 선형 필터 |
   | `GL_EXT_color_buffer_float` | `ColorBufferFloat` | float·half 렌더 타깃 |
   | `GL_EXT_texture_filter_anisotropic` | `Anisotropic` | 이방성 필터(없으면 Trilinear, 기존 규약) |
@@ -237,3 +237,4 @@ Engine/Source/Runtime/OpenGLGraphics/
 - 개정 4(2026-11-25): SH2e2 반영. 쿠킹된 ESSL을 장치 셰이더로 받고 파이프라인 생성 때 컴파일·link한다. 루트 상수는 값 2 복사 표로, 정점 입력·자원 위치는 값 1로 얻는다(1·2·5.5·5.8·7·8·9·10절). 손으로 쓴 GLSL 원문(`ShaderSource::glsl`) 경로 서술을 지웠다.
 - 개정 5(2026-11-25): RenderBase GX6 반영 — 상수 버퍼 배열을 값 2 복사 표로 올리는 묶기(1·10절).
 - 개정 6(2026-11-26): Android 장치 생성의 쿠킹 보장 샘플링 대조(5.7절, PixelFormat 7.1절).
+- 개정 7(2026-12-10): RenderBase RS8c2 — BGRA8 sRGB·확장 없는 BGRA8의 샘플 전용 swizzle 흉내(PixelFormat 개정 8), 형식 찾기가 장치 확장을 받는다(`FindTextureFormat(format, features)`), 형식 요구 `GL_clip_control`.

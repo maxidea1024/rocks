@@ -2,29 +2,78 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
+#include <RenderData/MaterialEnums.h>
 #include <RenderData/RenderLightDesc.h>
 
 namespace sandbox {
 
-// DefaultLit 표면 값이다(머티리얼 출력 — UE GBuffer 고전 칸).
+// 표면 값이다(머티리얼 출력 — UE GBuffer 칸). shadingModel이 GBuffer D 모델(Docs/Design/Renderer
+// 32.3절 RS9a1)이면 subsurfaceColor·opacity·customData0·1을 읽는다: Subsurface·TwoSidedFoliage는
+// subsurface 색·opacity, ClearCoat는 customData0 = coat·customData1 = coat roughness, Cloth는
+// subsurfaceColor = fuzz 색·customData0 = cloth다. 값은 셰이더 ApplyShadingModelSurfaceRules를 거친
+// 값으로 준다(범위 안).
 struct ReferenceSurface {
     rocks::Vec3d baseColor;
     double metallic = 0.0;
     double specular = 0.5;
     double roughness = 0.5;
     rocks::Vec3d emissive;
+    rocks::ShadingModel shadingModel = rocks::ShadingModel::DefaultLit;
+    rocks::Vec3d subsurfaceColor;
+    double opacity = 1.0;
+    double customData0 = 0.0;
+    double customData1 = 0.0;
+    // ClearCoat 아래 법선(32.4절 RS9a2 — 셰이더 CLEAR_COAT_BOTTOM_NORMAL)이다. 켜지면
+    // clearCoatBottomNormal(단위 world 벡터)이 바닥층 BxDF·area 법선이고 normal 인자는 위층
+    // 법선이다. 꺼지면 둘 다 normal이다.
+    bool clearCoatBottomNormalEnabled = false;
+    rocks::Vec3d clearCoatBottomNormal{0.0, 0.0, 1.0};
 };
 
-// Forward+ 직접광의 CPU 참조다(Docs/Design/Renderer 24.5절 RS1d — Engine/Shaders/Private/Lighting/
-// ForwardLighting.rsh와 같은 식을 double로: UE
-// DefaultLitBxDF·SpecularGGX·EnergyNormalization·SphereMaxNoH·
-// SphereHorizonCosWrap·GetLocalLightAttenuation). lights는 렌더러에 보낸 desc 그대로(world 위치),
-// position은 world 위치, normal·toCamera는 단위 벡터다. lighting channel 0(bit 0)이 없는 광원은
-// 빼고 grid는 보지 않는다 (모든 광원 — grid는 보수적이라 같은 결과다). 반환은 직접광만이다(emissive
-// 제외).
-rocks::Vec3d
-ReferenceDirectLighting(const ReferenceSurface& surface, const rocks::Vec3d& position,
-                        const rocks::Vec3d& normal, const rocks::Vec3d& toCamera,
-                        rocks::Span<const rocks::render::RenderLightDesc> lights) noexcept;
+// 광원 하나의 그림자 항이다(UE SurfaceShadow·TransmissionShadow — 그림자 없는 광원은 surface =
+// 그림자 없는 광원 항(Forward 1·Deferred 화면 AO), transmission = 1).
+struct ReferenceLightShadow {
+    double surface = 1.0;
+    double transmission = 1.0;
+};
+
+// 표면 밖 조명 입력이다: GBuffer AO(Subsurface back scatter — UE GBufferAO)와 Subsurface 투과 기준
+// 거리(m — view subsurfaceTransmittanceDistance, UE
+// r.SSS.SubSurfaceColorAsTansmittanceAtDistance)다.
+struct ReferenceLightingInputs {
+    double gbufferAmbientOcclusion = 1.0;
+    double subsurfaceTransmittanceDistance = 0.15;
+};
+
+// shading model 범위 규칙을 적용한 표면이다(셰이더 SurfaceShading.rsh ApplyShadingModelSurfaceRules
+// — UE SetGBufferForShadingModel): ClearCoat customData0·1 saturate·바닥 roughness ≤ 254/255, Cloth
+// customData0 saturate, GBuffer D 모델의 subsurfaceColor·opacity saturate. 다른 칸은 그대로다.
+ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& surface) noexcept;
+
+// 광원 하나의 직접광 기여의 CPU 참조다(Engine/Shaders/Private/Lighting/DirectLighting.rsh
+// ForwardLightContribution과 같은 식을 double로: UE DefaultLitBxDF·ClearCoatBxDF·SubsurfaceBxDF·
+// TwoSidedBxDF·ClothBxDF, SpecularGGX·EnergyNormalization·SphereMaxNoH·SphereHorizonCosWrap·
+// GetLocalLightAttenuation). light는 렌더러에 보낸 desc 그대로(world 위치), position은 world
+// 위치, normal·toCamera는 단위 벡터다. lighting channel 0(bit 0)이 없는 광원은 0이다. 반환은 광원
+// 색 × mask × (surface × (확산 + 반사) + transmission × 투과)다(emissive 제외).
+rocks::Vec3d ReferenceLightContribution(const ReferenceSurface& surface,
+                                        const rocks::Vec3d& position, const rocks::Vec3d& normal,
+                                        const rocks::Vec3d& toCamera,
+                                        const rocks::render::RenderLightDesc& light,
+                                        const ReferenceLightShadow& shadow,
+                                        const ReferenceLightingInputs& inputs) noexcept;
+
+// Forward+ 직접광의 CPU 참조다(Docs/Design/Renderer 24.5절 RS1d·32.3절 RS9a1): 모든 광원의
+// ReferenceLightContribution 합이다(그림자 없음 — grid는 보지 않는다, 모든 광원 — grid는 보수적이라
+// 같은 결과다).
+rocks::Vec3d ReferenceDirectLighting(const ReferenceSurface& surface, const rocks::Vec3d& position,
+                                     const rocks::Vec3d& normal, const rocks::Vec3d& toCamera,
+                                     rocks::Span<const rocks::render::RenderLightDesc> lights,
+                                     const ReferenceLightingInputs& inputs = {}) noexcept;
+
+// 분기 없는 RGB → HSV(셰이더 RgbToHsvBranchless — UE LinearRGB_2_HSV)와 HSV → RGB(셰이더
+// HsvToRgb)의 CPU 짝이다.
+rocks::Vec3d ReferenceRgbToHsvBranchless(const rocks::Vec3d& rgb) noexcept;
+rocks::Vec3d ReferenceHsvToRgb(const rocks::Vec3d& hsv) noexcept;
 
 } // namespace sandbox

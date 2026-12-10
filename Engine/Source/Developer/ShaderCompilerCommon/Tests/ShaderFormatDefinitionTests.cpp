@@ -231,8 +231,9 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
     // glClipControl(확장 요구)로 맞춘다.
     CHECK(!pc->compiler.fixupClipSpace && !pc->compiler.flipVertexY);
     CHECK(android->compiler.fixupClipSpace && android->compiler.flipVertexY);
-    CHECK((pc->deviceRequirements & DeviceRequiresGlArbEs32Compatibility) != 0);
-    CHECK((pc->deviceRequirements & DeviceRequiresGlArbClipControl) != 0);
+    // 미리보기는 ES 3.2 셰이더를 받고(ES context 또는 데스크톱 core + ARB_ES3_2_compatibility)
+    // 클립 공간을 glClipControl로 맞춘다(ARB·EXT — Renderer 31.10절 RS8c2).
+    CHECK(pc->deviceRequirements == (DeviceRequiresOpenGLES3_2 | DeviceRequiresGlClipControl));
 
     // 상한은 job 형식마다 따로다(7.2절 4항, 개정 13·14·17). 데스크톱 형식은 넓고 GLES·D3D11은
     // 16이다.
@@ -262,6 +263,13 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
     CHECK((pc->features & ShaderFeatureVertexViewportLayerOutput) == 0);
     CHECK((android->features & ShaderFeatureVertexViewportLayerOutput) == 0);
     CHECK(IsRuntimeCheckedShaderFeature(ShaderFeatureVertexViewportLayerOutput));
+    // 개정 77: PS 표본 번호 입력(표본 빈도 shading)은 모든 형식에 런타임 확인 기능으로 있다.
+    const ShaderFormatDefinition* const all[] = {d3d12, vulkan, d3d11, pc, android};
+    for (const ShaderFormatDefinition* format : all) {
+        CHECK((format->features & ShaderFeatureSampleRateShading) != 0);
+    }
+
+    CHECK(IsRuntimeCheckedShaderFeature(ShaderFeatureSampleRateShading));
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureCompute));
     CHECK(!IsRuntimeCheckedShaderFeature(ShaderFeatureWaveOperations));
 }

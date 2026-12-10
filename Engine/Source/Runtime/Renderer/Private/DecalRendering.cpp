@@ -438,6 +438,10 @@ Result<DecalTransforms> ComputeDecalTransforms(const Mat4d& decalToWorld,
     return Result<DecalTransforms>::Success(out);
 }
 
+bool ViewReverseCulling(const RenderView& view) noexcept {
+    return view.translatedWorldToView.Determinant() < 0.0;
+}
+
 DecalRasterState ComputeDecalRasterState(const Mat4d& decalToWorld, double conservativeRadius,
                                          const RenderView& view, bool viewReverseCulling) noexcept {
     DecalRasterState state;
@@ -671,6 +675,33 @@ uint32 DecalBatchEnd(Span<const ViewDecal> decals, Span<const uint32> order, Dec
     }
 
     return end;
+}
+
+bool ViewHasDecalStage(Span<const ViewDecal> decals, DecalRenderStage stage) noexcept {
+    for (const ViewDecal& decal : decals) {
+        if (DecalStageCompatible(decal.desc, stage)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool DecalBlendStatesUniform(Span<const graphics::ColorTargetBlend> blends) noexcept {
+    for (usize index = 1; index < blends.Size(); ++index) {
+        const graphics::ColorTargetBlend& first = blends[0];
+        const graphics::ColorTargetBlend& other = blends[index];
+        if (first.enable != other.enable || first.sourceColor != other.sourceColor ||
+            first.destinationColor != other.destinationColor ||
+            first.colorOperation != other.colorOperation ||
+            first.sourceAlpha != other.sourceAlpha ||
+            first.destinationAlpha != other.destinationAlpha ||
+            first.alphaOperation != other.alphaOperation || first.writeMask != other.writeMask) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace rocks::render

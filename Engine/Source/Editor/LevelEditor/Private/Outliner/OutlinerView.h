@@ -14,6 +14,7 @@
 #include <UiFramework/Lists/ColumnSortMode.h>
 
 namespace rocks::ui {
+class CommandList;
 class HeaderRow;
 class MenuAnchor;
 class MenuBuilder;
@@ -30,6 +31,7 @@ namespace rocks::editor {
 
 class EditDocument;
 class EditorAssetSession;
+class EditorCommands;
 class EditorLevelSession;
 class MenuRegistry;
 class OutlinerRow;
@@ -49,10 +51,12 @@ inline constexpr usize OutlinerTypeColumn = 1;
 // 바로 한다). 키가 안정이라 펼침·스크롤은 트리가 이어 간다.
 //
 // 편집(세부 11 화면): 트리 선택은 문서 선택 집합과 맞춘다(사용자가 바꾸면 Select, 집합이 바뀌면
-// 트리를 맞춘다). 이름 바꾸기(F2·메뉴·다시 누름)·지우기(Delete·메뉴)·끌어 부모 바꾸기(행에 놓기
-// Attach, 트리 빈 자리 Detach)·문맥 메뉴 Undo·Redo는 OutlinerActions와 레벨 세션 명령으로 한다.
-// 문맥 메뉴는 메뉴 등록부의 `LevelEditor.Outliner.ContextMenu`를 이 본체를 문맥 객체로 채운다
-// (Docs/Design/RocksStrata 25장 STD82 — 묶음은 FillMenuSection).
+// 트리를 맞춘다). 이름 바꾸기(Rename 명령·다시 누름)·지우기(Delete 명령)·끌어 부모 바꾸기(행에
+// 놓기 Attach, 트리 빈 자리 Detach)·문맥 메뉴 Undo·Redo는 OutlinerActions와 레벨 세션 명령으로
+// 한다. Rename·Delete는 셸 Generic 셋을 매핑한 범위 명령 목록이다(26장 STD88 — 키 누름은
+// OnKeyEvent가 목록에 Process, 사용자 재지정이 먹는다). 문맥 메뉴는 메뉴 등록부의
+// `LevelEditor.Outliner.ContextMenu`를 이 본체(문맥 객체)와 범위 목록(명령 항목)으로 채운다
+// (25장 STD82, 26장 STD89 — 동적 묶음은 FillMenuSection).
 //
 // 수명: session은 이 본체보다 오래 산다(셸이 독 영역보다 먼저 만든다 — PanelContext::levels).
 // 소멸자가 구독을 푼다. UI 스레드 전용이다.
@@ -82,8 +86,20 @@ public:
         menus_ = menus;
     }
 
-    // 문맥 메뉴 묶음 하나를 채운다(등록부 동적 묶음이 부른다 — 25장 STD82). 메뉴를 연 사용자·
-    // 지금 선택·기록 제목을 따른다.
+    // 범위 명령 목록을 만들 셸 명령 등록부다(셸 PanelContext::commands — 이 부품보다 오래 산다,
+    // Initialize 전에 준다). null이거나 Generic 셋이 없으면 Initialize가 Warning 뒤 목록 없이
+    // 간다(Rename·Delete 키와 명령 항목이 빠진다).
+    void SetCommands(EditorCommands* commands) noexcept {
+        shellCommands_ = commands;
+    }
+
+    // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
+    const ui::CommandList* Commands() const noexcept {
+        return commands_.Get();
+    }
+
+    // 문맥 메뉴 동적 묶음 하나를 채운다(등록부가 부른다 — 25장 STD82). 기록 제목과 범위 목록의
+    // 단축키를 따른다.
     void FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder& menu) noexcept;
 
     // 셸 self-test 검사다(24.5절 세부 7). 실패한 검사마다 Error 로그다. 레벨이 없으면 안내 글만
@@ -122,9 +138,10 @@ public:
     bool ValidateName(StringView text, Text& error) noexcept;
     // 이름 편집 확정이다(행 — Rename 명령, 취소는 무시).
     void CommitRename(uint64 key, StringView text, ui::TextCommitReason reason) noexcept;
-    // 고른 행 하나의 이름 편집을 연다(F2·메뉴 — deferred면 다음 프레임). 하나가 아니면 무시다.
+    // 고른 행 하나의 이름 편집을 연다(Rename 명령은 deferred — 다음 프레임). 하나가 아니면
+    // 무시다.
     void BeginRename(uint32 user, bool deferred) noexcept;
-    // 트리에서 고른 Actor들을 지운다(Delete·메뉴).
+    // 트리에서 고른 Actor들을 지운다(Delete 명령).
     void DeleteSelection() noexcept;
 
     // 행 놓기 판정·놓기다(행이 부른다 — 판정 글은 끌기 장식).
@@ -182,6 +199,10 @@ private:
     bool IsOverTree(const ui::DragEvent& event) const noexcept;
     ui::DragOverReply DragOverArea(const ui::DragEvent& event) noexcept;
 
+    // 범위 명령 목록을 만들어 Rename·Delete를 매핑한다(Initialize — 26.5절 4).
+    Result<void> BuildCommands() noexcept;
+    // 명령을 부른 사용자다(Application::LastInputUser — 화면 트리 밖이면 0).
+    uint32 CommandUser() const noexcept;
     Result<void> OpenContextMenu(Vec2 local, uint32 user) noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
     bool CanStep(bool undo) const noexcept;
@@ -206,6 +227,8 @@ private:
     SharedPtr<ui::TextLabel> empty_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
     MenuRegistry* menus_ = nullptr;
+    EditorCommands* shellCommands_ = nullptr;
+    SharedPtr<ui::CommandList> commands_;
     // 트리 빈 자리 놓기 표시다(행 위로 가면 지운다 — 활성 강조는 하나).
     EditorDropHint areaHint_;
     // 구독 중인 레벨 문서다(레벨이 없으면 null).
@@ -219,7 +242,6 @@ private:
     Optional<uint64> pendingRename_;
     uint32 pendingRenameUser_ = 0;
     uint32 pendingRenameFrames_ = 0;
-    uint32 menuUser_ = 0;
     uint64 requestId_ = 0;
     OutlinerActorCounts footerCounts_{};
     uint32 footerSelected_ = 0;

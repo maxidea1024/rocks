@@ -42,6 +42,17 @@ public:
         return bar_.Get();
     }
 
+    // 막대 메뉴를 채울 때 명령 항목이 찾을 명령 목록을 더한다(26장 STD89 — 창 단위 목록, 목록은
+    // 이 객체보다 오래 산다). 오류는 MenuFillContext::AddCommands의 것이다.
+    Result<void> AddCommands(const ui::CommandList& commands) noexcept {
+        return fill_.AddCommands(commands);
+    }
+
+    // 막대 메뉴 채우기 문맥이다(self-test — 명령 항목이 찾는 목록).
+    const MenuFillContext& FillContext() const noexcept {
+        return fill_;
+    }
+
     // 다음 프레임 다시 짓기를 기다리는지다(self-test).
     bool IsRebuildPending() const noexcept {
         return static_cast<bool>(rebuild_);
@@ -63,6 +74,8 @@ private:
     SharedPtr<ui::MenuBar> bar_;
     // 지금 막대의 최상위 목록(하위 메뉴 이름 + 줄바꿈 + 풀린 글자)이다.
     Array<String> signature_;
+    // 막대 메뉴 채우기 문맥이다(명령 목록).
+    MenuFillContext fill_;
     // 다음 프레임 다시 짓기 예약이다(놓으면 취소).
     SharedPtr<ui::UiTimer> rebuild_;
     bool listening_ = false;

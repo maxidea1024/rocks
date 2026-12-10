@@ -5,6 +5,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <GraphicsTypes/PixelFormat.h>
 
 // sky light의 CPU 몫이다(Docs/Design/Renderer 30.2절 RS7a — UE 5.8 SystemTextures.cpp
 // PreintegratedGF, ReflectionEnvironmentShared.ush mip ↔ roughness·GetSkySHDiffuse,
@@ -13,8 +14,11 @@
 // 쓴다.
 //
 // 사용 예(렌더러 시작 — LUT 올리기):
-//   uint16 texels[render::PreintegratedGfWidth * render::PreintegratedGfHeight * 2];
-//   render::BuildPreintegratedGf(Span<uint16>(texels));
+//   const graphics::PixelFormat format = render::PreintegratedGfFormat(
+//       device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm));
+//   uint8 texels[render::PreintegratedGfWidth * render::PreintegratedGfHeight * 4];
+//   render::BuildPreintegratedGf(format, Span<uint8>(texels, render::PreintegratedGfWidth *
+//       render::PreintegratedGfHeight * graphics::GetPixelFormatInfo(format).blockBytes));
 namespace rocks::render {
 
 // PreintegratedGF LUT 크기(UE 128×32 — x NoV, y roughness)와 적분 표본 수(UE 128)다.
@@ -31,9 +35,18 @@ inline constexpr uint32 SkyIrradianceElementCount = 8;
 // cube face 수다(UE CubeFace_MAX — +X·−X·+Y·−Y·+Z·−Z).
 inline constexpr uint32 CubeFaceCount = 6;
 
-// PreintegratedGF LUT를 만든다(UE SystemTextures.cpp — 행 y = roughness (y + 0.5) ÷ 32, 열 x = NoV
-// (x + 0.5) ÷ 128, 텍셀마다 (A, B) RG16Unorm). out은 128 × 32 × 2 원소다. 크기가 다르면 false다.
-ROCKS_RENDERER_API bool BuildPreintegratedGf(Span<uint16> out) noexcept;
+// PreintegratedGF 텍스처 형식이다(UE SystemTextures.cpp:539–543). rg16UnormCaps(장치의 RG16Unorm
+// 능력)에 Sampled·Filterable이 있으면 RG16Unorm, 아니면 RG8Unorm이다(낮은 roughness에서 띠가 질
+// 수 있다 — UE 주석).
+ROCKS_RENDERER_API graphics::PixelFormat
+PreintegratedGfFormat(graphics::PixelFormatCaps rg16UnormCaps) noexcept;
+
+// PreintegratedGF LUT를 format(RG16Unorm·RG8Unorm) 텍셀 배치의 byte로 만든다(UE SystemTextures.cpp
+// — 행 y = roughness (y + 0.5) ÷ 32, 열 x = NoV (x + 0.5) ÷ 128, 텍셀마다 (A, B)를
+// Clamp(v, 0, 1) × (2^n − 1) + 0.5 내림으로 양자화). out은 128 × 32 × 형식 텍셀 byte(4·2)다.
+// 다른 형식이거나 크기가 다르면 false다.
+ROCKS_RENDERER_API bool BuildPreintegratedGf(graphics::PixelFormat format,
+                                             Span<uint8> out) noexcept;
 
 // 한 텍셀의 (A, B) 적분값이다(UE 식, [0, 1]로 자르기 전 float). 단위 시험용이다.
 ROCKS_RENDERER_API Vec2 PreintegratedGfSample(float noV, float roughness) noexcept;

@@ -786,13 +786,10 @@ static_assert(StaticMeshNuggetMaxTriangleSlots == MaxCookedTriangleSlots,
               "the nugget slot limit must match the physics cooked slot limit");
 
 MeshColorFormat StaticMeshColorFormat(const TargetProfile& profile) noexcept {
-    for (const String& backend : profile.graphicsBackends) {
-        if (backend.View() == StringView("OpenGL")) {
-            return MeshColorFormat::UByte4Unorm;
-        }
-    }
-
-    return MeshColorFormat::Bgra8Unorm;
+    // 미리보기 OpenGL 장치도 쿠킹 메시를 그린다(GLES에 BGRA 정점 형식이 없다 — Renderer 31.10절
+    // RS8c2).
+    return TargetProfileServesBackend(profile, "OpenGL") ? MeshColorFormat::UByte4Unorm
+                                                         : MeshColorFormat::Bgra8Unorm;
 }
 
 bool StaticMeshProfileHasDevice(const TargetProfile& profile) noexcept {

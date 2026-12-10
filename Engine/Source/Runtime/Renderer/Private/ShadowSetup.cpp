@@ -523,12 +523,18 @@ void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& lig
                                   static_cast<float>((setup.atlasY + ShadowBorder) / atlas),
                                   static_cast<float>((setup.atlasX + tile - ShadowBorder) / atlas),
                                   static_cast<float>((setup.atlasY + tile - ShadowBorder) / atlas)};
+    // z는 정규화 깊이 1의 역수 깊이 범위(cm)다: local 1/(far − near), cascade 1/(2·depthRange) —
+    // SSS 투과 그림자가 정규화 깊이 차이를 거리로 바꾼다(32.3절 RS9a1, UE MaxSubjectZ −
+    // MinSubjectZ).
+    const double depthSpan = cascade ? 2.0 * setup.depthRange : setup.farZ - setup.nearZ;
     out[6] =
         shader::ShaderFloat4{cascade ? 1.0f : 0.0f, static_cast<float>(setup.nearZ),
-                             static_cast<float>(1.0 / math::Max(setup.farZ - setup.nearZ, 1.0e-3)),
+                             static_cast<float>(1.0 / math::Max(depthSpan, ShadowMinDepthSpan)),
                              static_cast<float>(ShadowTransitionScale(setup, light, settings))};
+    // w는 그림자 view 깊이 bias(정규화 — UE ProjectionDepthBiasParameters.x, SSS 수신 깊이에
+    // 더한다)다.
     out[8] = shader::ShaderFloat4{static_cast<float>(atlas), static_cast<float>(1.0 / atlas),
-                                  ShadowReceiverDepthBias(setup, settings), 0.0f};
+                                  ShadowReceiverDepthBias(setup, settings), setup.depthBias};
 }
 
 Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSetup> views,

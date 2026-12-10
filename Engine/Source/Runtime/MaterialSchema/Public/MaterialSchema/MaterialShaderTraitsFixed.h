@@ -84,6 +84,7 @@ struct MaterialShaderTraitsFixed {
     MaterialSurfaceLayout surface{};
     uint8 decalWrites = 0;
     DecalResponse decalResponse = DecalResponse::None;
+    bool clearCoatBottomNormal = false;
 };
 
 } // namespace rocks::material

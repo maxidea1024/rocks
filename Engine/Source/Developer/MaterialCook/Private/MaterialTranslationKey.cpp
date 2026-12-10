@@ -66,6 +66,8 @@ void WriteMaterialTranslationTarget(NuggetKeyWriter& writer,
     writer.WriteU32(static_cast<uint32>(target.surfaceStorage));
     writer.WriteU32(target.surfaceBytesPerPixel);
     writer.WriteU32(target.surfaceClosuresPerPixel);
+    // 프로젝트 셰이더 설정(Renderer 32.4절 RS9a2 — 키 layout 6).
+    writer.WriteBool(target.clearCoatBottomNormal);
 }
 
 namespace {

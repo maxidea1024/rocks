@@ -113,6 +113,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "unknown render path";
     }
 
+    if (!math::IsFinite(desc.subsurfaceTransmittanceDistance)) {
+        return "subsurface transmittance distance is not finite";
+    }
+
     if (desc.projection == ViewProjection::Perspective) {
         if (!(desc.horizontalFov > 0.0) || !(desc.horizontalFov < math::Pi<double>) ||
             !(desc.nearPlane > 0.0) || !math::IsFinite(desc.nearPlane)) {
@@ -146,6 +150,10 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.projection = desc.projection;
     view.renderPath = desc.renderPath;
     view.post = desc.post;
+    // UE도 [0.05, 1]로 자른다(SceneRendering.cpp — FViewInfo 설정).
+    view.subsurfaceTransmittanceDistance =
+        math::Clamp(desc.subsurfaceTransmittanceDistance, MinSubsurfaceTransmittanceDistance,
+                    MaxSubsurfaceTransmittanceDistance);
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;
     const double width = static_cast<double>(desc.renderSize.x);
@@ -329,6 +337,7 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.materialTextureMipBias = static_cast<float>(mipBias);
     out.materialTextureDerivativeMultiply =
         static_cast<float>(platform::PlatformMath::Pow(2.0, mipBias));
+    out.subsurfaceTransmittanceDistance = current.subsurfaceTransmittanceDistance;
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
     out.postVolumeUserFlags = 0;

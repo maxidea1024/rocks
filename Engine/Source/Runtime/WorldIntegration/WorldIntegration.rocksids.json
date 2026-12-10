@@ -94,6 +94,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicalAnimationComponent::skeletalMeshComponent_",
+      "id": "8691801e374845c9a4bace1b84d109a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationComponent::strengthMultiplier_",
+      "id": "3add21f1946049b5ae6401d1bf6e7600",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshActor::shouldDoAnimNotifies_",
       "id": "9586817e699644e38f8b672e0ee6f87e",
       "aliases": [],
@@ -488,6 +502,13 @@
       "kind": "field",
       "name": "rocks::SkinnedMeshComponent::perBoneMotionBlur_",
       "id": "e40c52ffd69e429593c549a324450062",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMeshComponent::physicsAssetOverride_",
+      "id": "4584ca52fedb45a98483fd270d5a32fd",
       "aliases": [],
       "retired": false
     },
@@ -1027,6 +1048,13 @@
       "kind": "type",
       "name": "rocks::MeshComponent",
       "id": "70d6a4d821104096959861418e8dbe11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicalAnimationComponent",
+      "id": "cea8d71e0de44690872ef08da655656e",
       "aliases": [],
       "retired": false
     },

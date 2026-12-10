@@ -29,10 +29,11 @@ constexpr uint64 Bundle = 11;
 constexpr uint8 Code[] = {1, 2, 3, 4};
 
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
-// renderPaths).
+// renderPaths, 형식의 MRT 수 renderTargets).
 struct BundleSet {
     explicit BundleSet(Span<const shader::ShaderTypeName> types,
-                       uint32 renderPaths = shader::ShaderRenderPathForwardPlus) noexcept
+                       uint32 renderPaths = shader::ShaderRenderPathForwardPlus,
+                       uint32 renderTargets = 0) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -83,6 +84,7 @@ struct BundleSet {
 
         library.facts.backend = shader::ShaderBackend::D3D12;
         library.facts.renderPaths = renderPaths;
+        library.facts.limits.renderTargets = renderTargets;
         library.typeSetHash = registry.TypeSetDigest();
         library.entries = entries.View();
         Array<uint8> bytes(Allocator_());
@@ -236,6 +238,35 @@ TEST(RendererShaders_MaterialBundleRenderPaths) {
     BundleSet deferredDefault(deferredAll, shader::ShaderRenderPathDeferred);
     REQUIRE(deferredDefault.ready);
     CHECK(Judge(deferredDefault, engineDefault) == render::MaterialBundleState::Complete);
+}
+
+// GBuffer D 모델 머티리얼은 MRT 4 형식(GLES)에 GBuffer pass가 없으므로 두 경로 라이브러리에서도
+// Forward+ base pass 둘로 완결이다(거르기와 같은 조건 — 32.3절 RS9a1 결정 RN4). D 모델이 아니거나
+// MRT 5 이상이면 GBuffer 둘을 그대로 요구한다.
+TEST(RendererShaders_MaterialBundleGBufferCustomDataFormat) {
+    constexpr uint32 FourTargets = 4;
+    constexpr uint32 EightTargets = 8;
+    material::MaterialShaderTraitsFixed subsurface = UnlitTraits();
+    subsurface.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
+    material::MaterialShaderTraitsFixed defaultLit = UnlitTraits();
+    defaultLit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+
+    const shader::ShaderTypeName forward[] = {render::ForwardOpaqueVertexType,
+                                              render::ForwardOpaquePixelType};
+    BundleSet gles(forward, shader::AllShaderRenderPaths, FourTargets);
+    REQUIRE(gles.ready);
+    CHECK(Judge(gles, subsurface) == render::MaterialBundleState::Complete);
+    CHECK(Judge(gles, defaultLit) == render::MaterialBundleState::Incomplete);
+    BundleSet wide(forward, shader::AllShaderRenderPaths, EightTargets);
+    REQUIRE(wide.ready);
+    CHECK(Judge(wide, subsurface) == render::MaterialBundleState::Incomplete);
+
+    const shader::ShaderTypeName basePasses[] = {
+        render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType, render::GBufferVertexType,
+        render::GBufferPixelType};
+    BundleSet wideBoth(basePasses, shader::AllShaderRenderPaths, EightTargets);
+    REQUIRE(wideBoth.ready);
+    CHECK(Judge(wideBoth, subsurface) == render::MaterialBundleState::Complete);
 }
 
 } // namespace material_bundle_tests_file

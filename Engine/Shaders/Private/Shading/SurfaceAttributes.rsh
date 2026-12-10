@@ -3,12 +3,31 @@
 // 법선·tangent는 world 공간 단위 벡터다(머티리얼 번역기가 tangent 공간 노멀을 바꿔 넣는다).
 // Material/MaterialCommon.rsh가 include한다(MS 7.2절).
 //
-// shading model 번호(RN 14.2절 결정 RN5)는 SL2에서 Shared/SurfaceEnums.h로 옮겨 C++ RenderData와
-// 공유한다. 그 전에는 여기 상수가 RN 14.2절 번호다.
+// shading model 번호(RN 14.2절 결정 RN5)는 C++ RenderData와 공유하는 Shared/ShadingModelDefinitions.h
+// 값이다(32.3절 RS9a1).
 #pragma once
 
-static const uint ShadingModelUnlit = 0u;
-static const uint ShadingModelDefaultLit = 1u;
+#include "/Engine/Shared/ShadingModelDefinitions.h"
+
+static const uint ShadingModelUnlit = SHADINGMODEL_UNLIT;
+static const uint ShadingModelDefaultLit = SHADINGMODEL_DEFAULT_LIT;
+static const uint ShadingModelSubsurface = SHADINGMODEL_SUBSURFACE;
+static const uint ShadingModelClearCoat = SHADINGMODEL_CLEAR_COAT;
+static const uint ShadingModelTwoSidedFoliage = SHADINGMODEL_TWOSIDED_FOLIAGE;
+static const uint ShadingModelCloth = SHADINGMODEL_CLOTH;
+// RenderData ShadingModel::SingleLayerWater(UE MSM_SingleLayerWater) — DBuffer를 받지 않는다(30.5절
+// RS7d3).
+static const uint ShadingModelSingleLayerWater = SHADINGMODEL_SINGLE_LAYER_WATER;
+
+// 이 모델이 GBuffer D(custom data)를 쓰는가(UE HasCustomGBufferData — 렌더러가 평가하는 모델만)다.
+bool ShadingModelUsesCustomData(uint shadingModel) {
+    return ((uint(SHADINGMODEL_CUSTOM_DATA_MASK) >> shadingModel) & 1u) != 0u;
+}
+
+// 이 모델이 SSS 투과 그림자를 받는가(UE IsSubsurfaceModel — 렌더러가 평가하는 모델만)다.
+bool ShadingModelUsesSubsurfaceShadow(uint shadingModel) {
+    return ((uint(SHADINGMODEL_SUBSURFACE_SHADOW_MASK) >> shadingModel) & 1u) != 0u;
+}
 
 // 기본값은 UE 5.8 머티리얼 속성 기본값과 같다(SRC/Runtime/Engine/Private/Materials/
 // MaterialAttributeDefinitionMap.cpp — BaseColor 0, Metallic 0, Specular 0.5, Roughness 0.5,
@@ -37,10 +56,14 @@ struct SurfaceAttributes {
     // UE MP_SubsurfaceColor(Subsurface·TwoSidedFoliage·Cloth의 색 — Docs/Design/MaterialSystem 6.11절,
     // 16절 MRD17).
     float3 subsurfaceColor;
+    // ClearCoat 아래 법선(world — Docs/Design/Renderer 32.4절 RS9a2, UE ClearCoatBottomNormal 출력)이다.
+    // CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat에서만 읽는다. GBuffer pass는 머티리얼 출력(정규화하지 않을 수
+    // 있다 — 없으면 픽셀 법선)을 넣고, Deferred 해독은 D z·a에서 되돌린 단위 벡터를 넣는다.
+    float3 clearCoatBottomNormal;
 };
 
-// 기본 표면(DefaultLit)이다. normal·tangent 기본값은 world 축이다 — 머티리얼 생성 코드가 정점 법선·
-// tangent로 바꾼다.
+// 기본 표면(DefaultLit)이다. normal·tangent·clearCoatBottomNormal 기본값은 world 축이다 — 머티리얼
+// 생성 코드가 정점 법선·tangent로 바꾼다.
 SurfaceAttributes DefaultSurfaceAttributes() {
     SurfaceAttributes surface;
     surface.baseColor = float3(0.0, 0.0, 0.0);
@@ -58,5 +81,6 @@ SurfaceAttributes DefaultSurfaceAttributes() {
     surface.tangent = float3(1.0, 0.0, 0.0);
     surface.anisotropy = 0.0;
     surface.subsurfaceColor = float3(1.0, 1.0, 1.0);
+    surface.clearCoatBottomNormal = float3(0.0, 0.0, 1.0);
     return surface;
 }

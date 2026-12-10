@@ -267,6 +267,17 @@ bool AddBackend(TargetProfile& profile, StringView backend,
            static_cast<bool>(profile.shaderFormats.Insert(Move(key), Move(list)));
 }
 
+// AddBackend를 미리보기 backend(previewGraphicsBackends — Renderer 31.10절 RS8c2)로 옮긴다.
+bool AddPreviewBackend(TargetProfile& profile, StringView backend,
+                       std::initializer_list<StringView> formats) noexcept {
+    if (!AddBackend(profile, backend, formats)) {
+        return false;
+    }
+
+    auto moved = profile.graphicsBackends.TryPopBack();
+    return moved && profile.previewGraphicsBackends.TryPushBack(Move(moved.Value()));
+}
+
 // 워커·도구·가짜 엔진 폴더(형식 정의·엔진 원문 사본)·시험 원문·너겟 캐시가 준비된 한 벌이다.
 struct StageCase {
     StageCase() noexcept : cache(TestAllocator(), platform::PhysicalFileSystem(), clock) {
@@ -537,22 +548,56 @@ TEST(ShaderLibraryCookStage_RejectsFormatsAgainstDefinitions) {
     REQUIRE(registry.Freeze());
     FixedRegistrySource source(registry);
     ShaderLibraryCookStage stage(test.Config(source));
-    // 순번 0 통과, 1 없는 형식, 2 자리만 둔 형식, 3 backend가 키와 다름, 4 GLES31_PC.
+    // 순번 0 통과, 1 없는 형식, 2 자리만 둔 형식, 3 backend가 키와 다름, 4 출시 backend의
+    // GLES31_PC, 5 미리보기 backend의 출시 형식(Renderer 31.10절 RS8c2 — 미리보기 backend는
+    // GLES31_PC만).
     TargetProfile profile(TestAllocator());
     REQUIRE(AddBackend(profile, "D3D12", {"D3D12_SM6", "D3D12_NOPE"}));
     REQUIRE(AddBackend(profile, "Vulkan", {"VULKAN_ANDROID"}));
     REQUIRE(AddBackend(profile, "D3D11", {"VULKAN_SM5"}));
     REQUIRE(AddBackend(profile, "OpenGL", {"GLES31_PC"}));
+    REQUIRE(AddPreviewBackend(profile, "Metal", {"METAL_SM5"}));
     CookSettings settings(TestAllocator());
     RecordingSink sink(test.staging);
     REQUIRE(stage.Run(test.Request(profile, settings), sink));
-    CHECK(sink.diagnostics.Size() == 4);
-    for (uint32 setting = 1; setting <= 4; ++setting) {
+    CHECK(sink.diagnostics.Size() == 5);
+    for (uint32 setting = 1; setting <= 5; ++setting) {
         CHECK(HasDiagnostic(sink, AssetDiagnosticCode::InvalidSetting, ErrorCode::None, setting));
     }
 
     // 위반이 있으면 등록부를 받지 않고 컴파일하지 않는다.
     CHECK(sink.produced.IsEmpty() && source.acquired == 0);
+}
+
+// 미리보기 backend(Renderer 31.10절 RS8c2): GLES31_PC는 미리보기 backend 아래에서 쿠킹하고, 형식
+// 순번은 출시 backend 뒤로 이어 센다.
+TEST(ShaderLibraryCookStage_CooksPreviewFormatUnderPreviewBackend) {
+    StageCase test;
+    const char* skip = nullptr;
+    if (!test.Make("cookstagepreview", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderLibraryCookStage_CooksPreviewFormatUnderPreviewBackend: %s\n",
+                   skip);
+        }
+
+        return;
+    }
+
+    ShaderTypeRegistry registry(TestAllocator());
+    const ShaderTypeDesc* const types[] = {&StagePixel};
+    REQUIRE(registry.Register(types));
+    REQUIRE(registry.Freeze());
+    FixedRegistrySource source(registry);
+    ShaderLibraryCookStage stage(test.Config(source));
+    TargetProfile profile(TestAllocator());
+    REQUIRE(AddBackend(profile, "D3D12", {"D3D12_SM6"}));
+    REQUIRE(AddPreviewBackend(profile, "OpenGL", {"GLES31_PC"}));
+    CookSettings settings(TestAllocator());
+    RecordingSink sink(test.staging);
+    REQUIRE(stage.Run(test.Request(profile, settings), sink));
+    CHECK(sink.diagnostics.IsEmpty());
+    CHECK(sink.produced.Size() == 2 && sink.Find("D3D12_SM6") != nullptr &&
+          sink.Find("GLES31_PC") != nullptr);
 }
 
 TEST(ShaderLibraryCookStage_DiagnosesUnavailableFormatsAndJobs) {

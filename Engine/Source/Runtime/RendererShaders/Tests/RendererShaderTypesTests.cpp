@@ -13,11 +13,13 @@
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Platform/File.h>
+#include <RenderBase/UtilityShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
 #include <ShaderCompiler/ShaderPreprocessor.h>
 #include <ShaderCompilerCommon/ShaderFormatDefinition.h>
+#include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderPermutation.h>
 #include <ShaderCore/ShaderType.h>
@@ -81,7 +83,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 62);
+    REQUIRE(types.Size() == 65);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -114,6 +116,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(deferredLighting->renderPaths == shader::ShaderRenderPathDeferred);
     CHECK(deferredLighting->stage == shader::ShaderStagePixel && deferredLighting->flags == 0);
     CHECK(deferredLighting->parameterLayouts.Size() == 3);
+    // ClearCoat 아래 법선 Bool 차원 하나다(32.4절 RS9a2 — 두 값 모두 출시, 켬이 퍼뮤테이션 id 1).
+    REQUIRE(deferredLighting->permutation.dimensions.Size() == 1);
+    CHECK(deferredLighting->permutation.dimensions[0].kind == shader::ShaderPermutationKind::Bool &&
+          deferredLighting->permutation.dimensions[0].defineName ==
+              StringView("CLEAR_COAT_BOTTOM_NORMAL") &&
+          !deferredLighting->permutation.dimensions[0].developmentOnly);
+    CHECK(render::DeferredLightingClearCoatBottomNormal == 1);
     const StringView ambientOcclusionTypes[] = {
         "AmbientOcclusionSetupCompute", "AmbientOcclusionCompute",   "GtaoCombinedCompute",
         "GtaoSpatialFilterCompute",     "GtaoTemporalFilterCompute", "GtaoUpsampleCompute"};
@@ -130,6 +139,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 
         return false;
     };
+    // 하늘·안개·굴절 적용 표본별 PS는 Forward+만이다(31.9절 RS8b1 — Deferred view는 1표본).
+    const auto forwardPlusOnly = [&](const shader::ShaderTypeDesc* type) noexcept {
+        return type->name == StringView("HeightFogMsaaPixel") ||
+               type->name == StringView("SkyAtmosphereMsaaPixel") ||
+               type->name == StringView("DistortionApplyMsaaPixel");
+    };
     for (const StringView name : ambientOcclusionTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -141,7 +156,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 
     for (const shader::ShaderTypeDesc* type : types) {
         if ((type->flags & shader::ShaderTypeMaterialShader) == 0 && !deferredOnly(type)) {
-            CHECK(type->renderPaths == 0);
+            CHECK(type->renderPaths ==
+                  (forwardPlusOnly(type) ? shader::ShaderRenderPathForwardPlus : 0u));
         }
     }
     const StringView engineTypes[] = {"DepthPositionOnlyVertex", "VelocityPositionOnlyVertex",
@@ -239,11 +255,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // deferred decal VS 하나(30.5절 개정 136 — 두 경로, 정점 입력 축 없음)다. decal PS는
         // 머티리얼 타입이라 엔진 열거에 없다.
         constexpr usize DecalVertexTypeCount = 1;
+        // 하늘·안개·굴절 적용 표본별 PS 셋 × 표본 수 퍼뮤테이션 둘(31.9절 RS8b1 — 두 형식 모두
+        // sampleRateShading, 기본 경로 Forward+)이다.
+        constexpr usize MsaaPassCombinationCount = 3 * 2;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() ==
-                5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
-                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount);
+        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
+                                           InstanceCullTypeCount + HeightFogTypeCount +
+                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+                                           PostChainTypeCount + SkyLightCaptureTypeCount +
+                                           DecalVertexTypeCount + MsaaPassCombinationCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -255,6 +275,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("DistortionApplyPixel") ||
                        combination.type == FindType("DeferredDecalVertex") ||
                        combination.type == FindType("SkyAtmospherePixel") ||
+                       combination.type == FindType("HeightFogMsaaPixel") ||
+                       combination.type == FindType("SkyAtmosphereMsaaPixel") ||
+                       combination.type == FindType("DistortionApplyMsaaPixel") ||
                        combination.type == FindType("PostTonemapPixel") ||
                        combination.type == FindType("PostFxaaPixel") ||
                        combination.type == FindType("PostUpscalePixel")) {
@@ -265,15 +288,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         }
 
         CHECK(hzbCombinations == expected.hzbPermutations);
-        // 두 경로를 쿠킹하면 Deferred 조명 PS 하나와 화면 AO CS 다섯이 더해진다(정점 입력 축
-        // 없음).
+        // 두 경로를 쿠킹하면 Deferred 조명 PS 퍼뮤테이션 둘(ClearCoat 아래 법선 — 32.4절 RS9a2)과
+        // 화면 AO CS 여섯이 더해진다(정점 입력 축 없음).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 7;
+        constexpr usize DeferredOnlyTypeCount = 8;
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 
@@ -283,6 +306,79 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         CHECK(type->shouldCompile(render::StaticMeshVertexInputName.hash, 0, d3d12));
         CHECK(!type->shouldCompile(shader::ShaderTypeNameHash("SkinnedMesh"), 0, d3d12));
+    }
+}
+
+TEST(RendererShaders_SampleRatePassTypes) {
+    // 하늘·안개·굴절 적용 표본별 PS(Renderer 31.9절 RS8b1): 1표본 판과 같은 원문, 진입점
+    // …MsaaPixel, 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}(RenderBase MSAA resolve와 같은 번호), 요구
+    // 기능 sampleRateShading, 정점 입력 축 없음, 렌더 경로 Forward+만(Deferred는 1표본), 파라미터는
+    // 1표본 판과 수가 같다.
+    const struct {
+        const char* msaa;
+        const char* single;
+        shader::ShaderTypeName name;
+    } pairs[] = {
+        {"HeightFogMsaaPixel", "HeightFogPixel", render::HeightFogMsaaPixelType},
+        {"SkyAtmosphereMsaaPixel", "SkyAtmospherePixel", render::SkyAtmosphereMsaaPixelType},
+        {"DistortionApplyMsaaPixel", "DistortionApplyPixel", render::DistortionApplyMsaaPixelType}};
+    for (const auto& pair : pairs) {
+        const shader::ShaderTypeDesc* msaa = FindType(pair.msaa);
+        const shader::ShaderTypeDesc* single = FindType(pair.single);
+        REQUIRE(msaa != nullptr && single != nullptr);
+        CHECK(msaa->nameHash == pair.name.hash);
+        CHECK(msaa->stage == shader::ShaderStagePixel && msaa->flags == 0);
+        CHECK(msaa->renderPaths == shader::ShaderRenderPathForwardPlus &&
+              msaa->owner == shader::ShaderTypeOwner::Engine);
+        CHECK(single->renderPaths == 0);
+        CHECK(msaa->entryPoint == StringView(pair.msaa));
+        CHECK(msaa->sourcePath == single->sourcePath);
+        CHECK(msaa->requiredFeatures == shader::ShaderFeatureSampleRateShading);
+        CHECK(single->requiredFeatures == 0);
+        CHECK(msaa->parameterLayouts.Size() == single->parameterLayouts.Size());
+        REQUIRE(msaa->permutation.dimensions.Size() == 1);
+        auto domain = shader::ValidateShaderPermutationDomain(msaa->permutation);
+        REQUIRE(domain);
+        CHECK(domain.Value() == render::MsaaShaderSampleCountCount);
+        const uint32 sampleCounts[] = {2, 4};
+        for (const uint32 samples : sampleCounts) {
+            CHECK(shader::ShaderPermutationValueId(msaa->permutation.dimensions[0],
+                                                   static_cast<int32>(samples))
+                      .Value() == render::MsaaSampleCountPermutation(samples));
+        }
+    }
+
+    // 형식에 sampleRateShading이 없으면 엔진 열거에서 빠진다(1표본 판은 남는다).
+    shader::ShaderTypeRegistry registry(manager_test::TestAllocator());
+    REQUIRE(registry.Register(render::RendererShaderTypes()));
+    REQUIRE(registry.RegisterVertexInputTypes(render::RendererVertexInputTypes()));
+    REQUIRE(registry.Freeze());
+    shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+    REQUIRE((facts.features & shader::ShaderFeatureSampleRateShading) != 0);
+    Array<shader::ShaderLibraryCombination> with(manager_test::TestAllocator());
+    REQUIRE(shader::EnumerateShaderLibraryCombinations(
+        registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
+        false, with));
+    facts.features &= ~shader::ShaderFeatureSampleRateShading;
+    Array<shader::ShaderLibraryCombination> without(manager_test::TestAllocator());
+    REQUIRE(shader::EnumerateShaderLibraryCombinations(
+        registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
+        false, without));
+    constexpr usize MsaaPassCombinationCount = 3 * 2;
+    CHECK(with.Size() == without.Size() + MsaaPassCombinationCount);
+    for (const shader::ShaderLibraryCombination& combination : without) {
+        CHECK(combination.type->requiredFeatures == 0);
+    }
+
+    // Deferred 경로만 쿠킹하면 기능이 있어도 표본별 PS가 빠진다.
+    facts.features |= shader::ShaderFeatureSampleRateShading;
+    facts.renderPaths = shader::ShaderRenderPathDeferred;
+    Array<shader::ShaderLibraryCombination> deferred(manager_test::TestAllocator());
+    REQUIRE(shader::EnumerateShaderLibraryCombinations(
+        registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
+        false, deferred));
+    for (const shader::ShaderLibraryCombination& combination : deferred) {
+        CHECK(combination.type->requiredFeatures == 0);
     }
 }
 
@@ -326,13 +422,24 @@ TEST(RendererShaders_MaterialFilterTable) {
                                       MaterialDomain::DeferredDecal};
     const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Masked, BlendMode::Translucent,
                                 BlendMode::Additive};
-    // RS1d(24.5절)부터 Unlit·DefaultLit을 지원한다 — Subsurface가 섞이면 지원하지 않는다.
+    // RS1d(24.5절)부터 Unlit·DefaultLit, RS9a1(32.3절)부터 GBuffer D 모델 넷을 지원한다 — Hair가
+    // 섞이면 지원하지 않는다. GBuffer D 모델은 MRT 4 형식(GLES)에서 GBuffer 타입을 컴파일하지
+    // 않는다.
     const uint32 shadingModels[] = {0u,
                                     Bit(ShadingModel::Unlit),
                                     Bit(ShadingModel::DefaultLit),
                                     Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit),
                                     Bit(ShadingModel::Subsurface),
-                                    Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Subsurface)};
+                                    Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Subsurface),
+                                    Bit(ShadingModel::ClearCoat) | Bit(ShadingModel::Cloth) |
+                                        Bit(ShadingModel::TwoSidedFoliage),
+                                    Bit(ShadingModel::Hair),
+                                    Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Hair)};
+    const uint32 supportedModels = Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit) |
+                                   Bit(ShadingModel::Subsurface) | Bit(ShadingModel::ClearCoat) |
+                                   Bit(ShadingModel::TwoSidedFoliage) | Bit(ShadingModel::Cloth);
+    const uint32 customDataModels =
+        supportedModels & ~(Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit));
     const MaterialCapabilityTier tiers[] = {
         MaterialCapabilityTier::Mobile, MaterialCapabilityTier::Sm5, MaterialCapabilityTier::Sm6};
     const uint64 staticMesh = render::StaticMeshVertexInputName.hash;
@@ -364,9 +471,7 @@ TEST(RendererShaders_MaterialFilterTable) {
                                 domain == MaterialDomain::Surface &&
                                 (blend == BlendMode::Opaque || blend == BlendMode::Masked ||
                                  translucent) &&
-                                models != 0 &&
-                                (models & ~(Bit(ShadingModel::Unlit) |
-                                            Bit(ShadingModel::DefaultLit))) == 0 &&
+                                models != 0 && (models & ~supportedModels) == 0 &&
                                 static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
                             const bool defaultMaterial = traits.engineDefaultMaterial;
                             const bool opaque = supported && (defaultMaterial || !translucent);
@@ -413,11 +518,17 @@ TEST(RendererShaders_MaterialFilterTable) {
                                       bytes.View(), staticMesh, 0, facts) == expectDistortion);
                             CHECK(distortionPixel->materialShouldCompile(
                                       bytes.View(), staticMesh, 0, facts) == expectDistortion);
-                            // GBuffer 거르기는 ForwardOpaque와 같다(경로 조건은 desc — 25.3절).
+                            // GBuffer 거르기는 ForwardOpaque에 형식 조건을 더한다(경로 조건은 desc
+                            // — 25.3절, D 모델은 MRT 5 형식만 — 32.3절 RS9a1).
+                            const bool gbufferFits =
+                                (models & customDataModels) == 0 || facts.limits.renderTargets >= 5;
                             CHECK(gbufferVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts) == opaque);
+                                                                       facts) ==
+                                  (opaque && gbufferFits));
                             CHECK(gbufferPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                      facts) == opaque);
+                                                                      facts) ==
+                                  (opaque && gbufferFits));
+                            CHECK(render::GBufferPassFitsFormat(fixed, facts) == gbufferFits);
                             // 그림자 depth는 WPO·PDO·마스크(UE MaterialModifiesMeshPosition·
                             // WritesEveryPixel)와 엔진 기본 머티리얼이다(26.5절).
                             const bool expectShadow =
@@ -439,7 +550,10 @@ TEST(RendererShaders_MaterialFilterTable) {
         }
     }
 
-    CHECK(checked == 5u * 3u * 4u * 6u * 3u * 32u);
+    CHECK(checked == 5u * 3u * 4u * 9u * 3u * 32u);
+    // 형식 조건의 두 갈래가 모두 표에 있다: GLES는 MRT 4(D 모델 GBuffer 없음), 나머지는 MRT 8.
+    CHECK(formats[4].limits.renderTargets < render::GBufferPassTargetsWithCustomData &&
+          formats[0].limits.renderTargets >= render::GBufferPassTargetsWithCustomData);
 
     // 손상 바이트(잘림·뒤에 남는 byte)는 false다(계약 위반 — Log Error).
     MaterialShaderTraits supported(manager_test::TestAllocator());
@@ -527,13 +641,17 @@ struct MaterialVariant {
     bool pdo;
     uint32 texCoords;
     uint32 interpolants;
+    // masked coverage(SV_Coverage 출력 — Renderer 31.10절 RS8c1)다.
+    bool alphaToCoverage = false;
 };
 
 constexpr MaterialVariant Variants[] = {
     {"OpaqueUnlit", false, false, false, false, 0, 0},
     {"MaskedTwoSidedUvInterpolants", true, true, false, false, 8, 4},
     {"WpoPdoOddUv", false, false, true, true, 3, 1},
-    {"MaskedWpoPdo", true, true, true, true, 1, 0}};
+    {"MaskedWpoPdo", true, true, true, true, 1, 0},
+    // coverage와 PDO SV_Depth를 함께 낸다.
+    {"MaskedCoveragePdo", true, false, false, true, 1, 0, true}};
 
 // 함수형 값의 시험 인자다(표의 모든 인자 있는 함수 — 없으면 시험 실패).
 struct ArgumentRule {
@@ -621,6 +739,7 @@ bool BuildMaterialSource(const MaterialVariant& variant, String& out) noexcept {
          << "#define MATERIAL_USES_PREVIOUS_WPO " << (variant.wpo ? 1 : 0) << "\n"
          << "#define MATERIAL_USES_PIXEL_DEPTH_OFFSET " << (variant.pdo ? 1 : 0) << "\n"
          << "#define MATERIAL_USES_OPACITY_MASK " << (variant.masked ? 1 : 0) << "\n"
+         << "#define MATERIAL_USE_ALPHA_TO_COVERAGE " << (variant.alphaToCoverage ? 1 : 0) << "\n"
          << "#define MATERIAL_SHADING_MODELS 1u\n#define MATERIAL_SINGLE_SHADING_MODEL 0\n"
          << "#define MATERIAL_NUM_TEXCOORDS " << variant.texCoords << "\n"
          << "#define MATERIAL_NUM_INTERPOLANT_VECTORS " << variant.interpolants << "\n"

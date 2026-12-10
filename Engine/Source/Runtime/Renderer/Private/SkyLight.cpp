@@ -1,6 +1,7 @@
 #include <Renderer/SkyLight.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks::render {
@@ -27,8 +28,11 @@ float SkyMaxF(float a, float b) noexcept {
 
 // 2³²(UE 0x100000000LL — Hammersley 둘째 성분 나눗수)다.
 constexpr double SkyReverseBitsScale = 4294967296.0;
-// unorm16 최댓값이다.
+// unorm16·unorm8 최댓값이다.
 constexpr float SkyUnorm16Max = 65535.0f;
+constexpr float SkyUnorm8Max = 255.0f;
+// PreintegratedGF 텍셀의 성분 수(A, B)다.
+constexpr usize PreintegratedGfChannels = 2;
 
 } // namespace
 
@@ -72,10 +76,26 @@ Vec2 PreintegratedGfSample(float noV, float roughness) noexcept {
                 b / static_cast<float>(PreintegratedGfSamples));
 }
 
-bool BuildPreintegratedGf(Span<uint16> out) noexcept {
-    if (out.Size() != usize{PreintegratedGfWidth} * PreintegratedGfHeight * 2) {
+graphics::PixelFormat PreintegratedGfFormat(graphics::PixelFormatCaps rg16UnormCaps) noexcept {
+    constexpr graphics::PixelFormatCaps Needed =
+        graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Filterable;
+    return graphics::HasPixelFormatCaps(rg16UnormCaps, Needed) ? graphics::PixelFormat::RG16Unorm
+                                                               : graphics::PixelFormat::RG8Unorm;
+}
+
+bool BuildPreintegratedGf(graphics::PixelFormat format, Span<uint8> out) noexcept {
+    const bool wide = format == graphics::PixelFormat::RG16Unorm;
+    if (!wide && format != graphics::PixelFormat::RG8Unorm) {
         return false;
     }
+
+    const usize channelBytes = wide ? sizeof(uint16) : sizeof(uint8);
+    if (out.Size() != usize{PreintegratedGfWidth} * PreintegratedGfHeight *
+                          PreintegratedGfChannels * channelBytes) {
+        return false;
+    }
+
+    const float maxValue = wide ? SkyUnorm16Max : SkyUnorm8Max;
 
     for (uint32 y = 0; y < PreintegratedGfHeight; ++y) {
         const float roughness =
@@ -84,12 +104,19 @@ bool BuildPreintegratedGf(Span<uint16> out) noexcept {
             const float noV =
                 (static_cast<float>(x) + 0.5f) / static_cast<float>(PreintegratedGfWidth);
             const Vec2 value = PreintegratedGfSample(noV, roughness);
-            const usize texel = (usize{y} * PreintegratedGfWidth + x) * 2;
+            const usize texel = (usize{y} * PreintegratedGfWidth + x) * PreintegratedGfChannels;
             const float channels[2] = {value.x, value.y};
             for (uint32 channel = 0; channel < 2; ++channel) {
                 const float clamped = math::Clamp(channels[channel], 0.0f, 1.0f);
-                out[texel + channel] =
-                    static_cast<uint16>(static_cast<int32>(clamped * SkyUnorm16Max + 0.5f));
+                const auto quantized =
+                    static_cast<uint32>(static_cast<int32>(clamped * maxValue + 0.5f));
+                uint8* destination = out.Data() + (texel + channel) * channelBytes;
+                if (wide) {
+                    const auto value = static_cast<uint16>(quantized);
+                    platform::MemoryCopy(destination, &value, sizeof(value));
+                } else {
+                    *destination = static_cast<uint8>(quantized);
+                }
             }
         }
     }

@@ -102,13 +102,19 @@ struct alignas(16) ViewConstants {
     // 머티리얼 텍스처 mip bias와 미분 배율이다(UE MaterialTextureMipBias 0·DerivativeMultiply 1).
     float materialTextureMipBias = 0.0f;
     float materialTextureDerivativeMultiply = 1.0f;
-    // 16 byte 칸 하나에 float과 uint를 섞지 않도록 채운다(셰이더 시스템 7.2절 5항).
-    float reserved0 = 0.0f;
+    // Subsurface 모델의 subsurface 색을 투과율로 보는 거리(m — Renderer 32.3절 RS9a1, UE
+    // SubSurfaceColorAsTransmittanceAtDistanceInMeters, CVar
+    // render.subsurface.transmittance_distance)다.
+    float subsurfaceTransmittanceDistance = 0.15f;
     // 프레임 번호(UE StateFrameIndex)와 mod 8, 후처리 볼륨 사용자 플래그 비트(UE
     // PostVolumeUserFlags)다.
     uint32 stateFrameIndex = 0;
     uint32 frameIndexMod8 = 0;
     uint32 postVolumeUserFlags = 0;
+    // 이 View로 그리는 mesh pass 대상의 표본 수다(UE NumSceneColorMSAASamples — Renderer 31.10절
+    // RS8c1, masked coverage). 대상 attachment 표본 수와 같아야 한다(14장 계약 — 다른 표본 수의
+    // 대상에 그리는 pass는 1로 채운 View를 쓴다).
+    uint32 msaaSampleCount = 1;
     // Forward+ 광원(Renderer 24.5절 RS1d): directional 수, local 수(0이면 grid를 읽지 않는다),
     // light grid pixel size, 예약 0이다(UE ForwardLightStruct NumDirectionalLights·NumLocalLights·
     // LightGridPixelSizeShift — 셀 좌표는 나눗셈).
@@ -259,6 +265,11 @@ struct alignas(16) SkyAtmosphereConstants {
     shader::ShaderFloat4 atmosphereLight1DiskLuminance;
 };
 
+// 그리기 flag bit: 이 base pass 묶음의 인스턴스가 decal을 받는다(Renderer 30.5절 RS7d3 — UE
+// PRIMITIVE_SCENE_DATA_FLAG_DECAL_RECEIVER, HLSL은 Shared/DecalDefinitions.h
+// MESH_DRAW_FLAG_RECEIVES_DECALS). Forward+ base pass가 DBuffer를 적용할지 정한다.
+inline constexpr uint32 MeshDrawFlagReceivesDecals = 1u << 0;
+
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshDraw", RootConstants)
@@ -268,8 +279,9 @@ struct alignas(16) MeshDrawConstants {
     // 이 그리기 메시의 UV 채널 수다(0–8). 셰이더가 머티리얼이 읽는 채널을 이 수로 clamp한다(UE
     // LocalVertexFactory의 VF_NumTexcoords — Renderer 21.5절).
     uint32 texCoordCount = 0;
+    // MeshDrawFlag* bit다(base pass 밖은 0).
+    uint32 drawFlags = 0;
     uint32 reserved0 = 0;
-    uint32 reserved1 = 0;
 };
 
 // HZB 생성 CS의 dispatch별 상수다(32 byte, Renderer 22.9.1절 개정 30 — 생성 HLSL
@@ -352,6 +364,11 @@ struct alignas(16) MeshPassParameters {
     // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지
     // 않는 1×1×1 빈 볼륨)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+    // DBuffer A·B·C(Forward+ base pass만 묶는다, Renderer 30.5절 RS7d3 — 정수 Load, DBuffer decal이
+    // 없는 view는 clear 값의 1×1). decal에 응답하는 머티리얼 셰이더만 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> dbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> dbufferC;
 };
 
 // Deferred 조명 pass 파라미터 구조체다(Renderer 25.4절 RS2b — 엔진 타입 DeferredLightingPixel).
@@ -365,6 +382,8 @@ struct alignas(16) DeferredLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+    // GBuffer D(RGBA8Unorm — Renderer 32.3절 RS9a1, D를 쓰는 그리기가 없는 view는 1×1 0 텍스처)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
     // 화면 AO(R — Renderer 30.4절 RS7c1, 꺼지면 1×1 흰 텍스처)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     ForwardLightResources forwardLight;
@@ -376,6 +395,14 @@ ROCKS_SHADER_PARAMETERS(Name = "HeightFog")
 struct alignas(16) HeightFogParameters {
     // 장면 깊이(reversed-Z — 0이면 하늘)다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+};
+
+// height fog pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
+// HeightFogMsaaPixel). HLSL 이름은 1표본 판과 같고 깊이가 MSAA다(표본 번호로 Load).
+ROCKS_SHADER_PARAMETERS(Name = "HeightFogMsaa")
+struct alignas(16) HeightFogMsaaParameters {
+    // MSAA 장면 깊이(reversed-Z — 0이면 하늘)다.
+    GraphTextureParameter<shader::ShaderTexture2DMS<float>> sceneDepth;
 };
 
 // sky atmosphere LUT CS 넷의 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입
@@ -413,6 +440,9 @@ struct alignas(16) SkyLightPassConstants {
     // 지정 cube 복사(30.3절 RS7b5b): (sin, cos — 원본 cube의 Z축 회전, 0, 0)이다(UE
     // SinCosSourceCubemapRotation).
     shader::ShaderFloat4 sourceRotation;
+    // cubeTarget 쓰기: (쓰기 view의 기준 slice — TextureViewBaseSlice, 0, 0, 0)이다. 셰이더는 쓰기
+    // 층 번호에 x를 더한다(30.3절 RS-T21 해결).
+    shader::ShaderUint4 target;
 };
 
 // sky light capture·축소·필터·SH CS의 자원이다(한 원문이라 구조체 하나 — CS마다 쓰는 멤버만
@@ -437,8 +467,10 @@ struct alignas(16) SkyLightParameters {
     // 반사 capture face view의 장면 색·깊이(30.3절 RS7b2 — Load, 깊이는 reversed-Z)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> captureSceneColor;
     GraphTextureParameter<shader::ShaderTexture2D<float>> captureSceneDepth;
-    // 반사 capture 배열 확장 복사의 원본(옛 cube array의 mip 하나 — 2D 배열 view)이다.
-    GraphTextureSrvParameter<shader::ShaderTexture2DArray<>> copySource;
+    // 반사 capture 배열 확장 복사의 원본(옛 cube array의 mip 하나 — cube array 그대로, point
+    // 표본)이다. 2D 배열 view는 texture view가 없는 장치에서 차원 바꾸기라 만들 수 없다(30.3절
+    // RS-T21 해결).
+    GraphTextureSrvParameter<shader::ShaderTextureCubeArray<>> copySource;
 };
 
 // 하늘 pass 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입 SkyAtmospherePixel). 모두 Load로
@@ -453,6 +485,18 @@ struct alignas(16) SkyAtmospherePassParameters {
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
 };
 
+// 하늘 pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
+// SkyAtmosphereMsaaPixel). HLSL 이름은 1표본 판과 같고 깊이만 MSAA다(LUT는 그대로).
+ROCKS_SHADER_PARAMETERS(Name = "SkyAtmospherePassMsaa")
+struct alignas(16) SkyAtmospherePassMsaaParameters {
+    // MSAA 장면 깊이(reversed-Z — 0이면 하늘)다.
+    GraphTextureParameter<shader::ShaderTexture2DMS<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> transmittanceLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyViewLut;
+    GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+};
+
 // 굴절 적용 pass 파라미터 구조체다(Renderer 28.4절 RS5c — 엔진 타입 DistortionApplyPixel). 둘 다
 // Load로 읽는다(bilinear는 셰이더가 직접 한다).
 ROCKS_SHADER_PARAMETERS(Name = "DistortionApply")
@@ -461,6 +505,15 @@ struct alignas(16) DistortionApplyParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> distortion;
     // 투명 뒤 SceneColor의 복사본이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorCopy;
+};
+
+// 굴절 적용 pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
+// DistortionApplyMsaaPixel). HLSL 이름은 1표본 판과 같고 둘 다 MSAA다(같은 표본 번호로 Load — UE
+// DistortApplyScreenPS의 표본별 판).
+ROCKS_SHADER_PARAMETERS(Name = "DistortionApplyMsaa")
+struct alignas(16) DistortionApplyMsaaParameters {
+    GraphTextureParameter<shader::ShaderTexture2DMS<>> distortion;
+    GraphTextureParameter<shader::ShaderTexture2DMS<>> sceneColorCopy;
 };
 
 // 화면 AO setup CS의 dispatch별 상수다(64 byte, Renderer 30.4절 RS7c1 — 셰이더는

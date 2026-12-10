@@ -31,6 +31,7 @@ inline constexpr StringView ShellWindowLayoutSection = "WindowLayout";
 inline constexpr StringView ShellHelpAboutSection = "HelpAbout";
 // 셸 항목 이름이다(막대 메뉴 항목은 하위 메뉴 이름의 끝 이름).
 inline constexpr StringView ShellExitEntry = "Exit";
+inline constexpr StringView ShellSaveLevelEntry = "SaveCurrentLevel";
 
 // 셸 주 메뉴 등록이다(STD81). 셸 소유자로 막대 `Shell.MainMenu`와 File·Edit·Window·Help 메뉴, 셸
 // 묶음(레벨 몫은 동적 묶음 — 글이 기록부 제목을 따른다)을 올린다. 소멸·Reset이 소유자를 놓는다.

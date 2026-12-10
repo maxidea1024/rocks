@@ -145,7 +145,8 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
                                .types = services_.types,
                                .openers = services_.openers,
                                .levels = services_.levels,
-                               .menus = services_.menus};
+                               .menus = services_.menus,
+                               .commands = services_.commands};
     auto content = entry->makeContent.Execute(context);
     if (!header || !content) {
         const ErrorCode error = !header ? header.Error() : content.Error();

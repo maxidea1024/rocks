@@ -9,6 +9,8 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Commands/CommandMenuItems.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -135,8 +137,14 @@ bool OutlinerView::CheckLevelFlow() noexcept {
     expect(tree_->SelectedKeys().Size() == 1 && tree_->IsSelected(keyOf(child)),
            "the tree follows the document selection");
 
-    // 지우기(고른 자식) → 행 하나, 문맥 메뉴 Undo → 둘.
-    DeleteSelection();
+    // 하나 고름 → Rename 켜짐(재지정 가능한 바인딩 — 26장 STD88).
+    expect(commands_ && commands_->IsEnabled(GenericRenameCommand),
+           "Rename is enabled with one selected actor");
+
+    // 지우기(고른 자식 — Delete 바인딩 chord를 범위 목록에 Process) → 행 하나, 문맥 메뉴 Undo → 둘.
+    expect(commands_ &&
+               commands_->Process(CommandShortcut(*commands_, GenericDeleteCommand), false),
+           "the Delete chord runs the Outliner Delete command");
     FlushRebuild();
     expect(model_.ItemCount() == 1, "deleting the selected actor leaves one row");
     expect(CanStep(true), "the Outliner menu can undo the delete");

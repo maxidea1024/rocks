@@ -5,6 +5,7 @@
 
 #include "../Text/ShellTexts.h"
 
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 
@@ -84,15 +85,12 @@ Result<void> ShellMenus::Register() noexcept {
 }
 
 Result<void> ShellMenus::RegisterFile() noexcept {
-    // File: 레벨 몫(Save Current Level — 24.5절 세부 9)과 맨 끝 Exit 묶음(UE "Exit" 묶음).
-    const ShellLevels* levels = &levels_;
-    auto added = registry_.AddDynamicSection(
-        owner_, ShellFileMenuName, {.name = ShellFileLevelSection},
-        {.menu = MenuDynamicFill::CreateLambda(
-             [levels](ui::MenuBuilder& menu, const MenuFillContext&) noexcept -> Result<void> {
-                 levels->AddFileEntries(menu);
-                 return Result<void>::Success();
-             })});
+    // File: Save Current Level 명령 항목(글·단축키·켜짐은 Strata.MainFrame 명령 — 26장 STD89)과 맨
+    // 끝 Exit 묶음(UE "Exit" 묶음).
+    auto added = registry_.AddEntry(owner_, ShellFileMenuName, ShellFileLevelSection,
+                                    {.kind = MenuEntryKind::Command,
+                                     .name = ShellSaveLevelEntry,
+                                     .command = MainFrameSaveLevelCommand});
     if (added) {
         added = registry_.AddSection(
             owner_, ShellFileMenuName,
