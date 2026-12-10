@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <Inspector/FieldHandle.h>
@@ -44,10 +45,25 @@ struct InspectorValueArgs {
     const InspectorUiContext& ui;
 };
 
+// 값 칸 다시 보이기다(Docs/Design/RocksStrata 29장 STD113 — UE 값 위젯이 매 그리기에 handle을
+// 다시 읽는 것과 같은 결과). 원본이 revision 변화로 값을 다시 읽은 뒤, 초점·끌기 밖의 살아 있는
+// 칸마다 부른다. element는 공장이 만든 칸, args는 그 행의 새 서술이다. 칸은 args.handle을 다시 읽어
+// 보이고 사용자 편집 사건(쓰기)을 내지 않는다. 실패는 그 오류다(원본이 Warning 하나 — 칸은 앞 값
+// 그대로).
+using InspectorValueSync =
+    Delegate<Result<void>(ui::Element& element, const InspectorValueArgs& args)>;
+
+// 공장이 만든 값 칸이다. sync가 비면 그 칸은 행을 다시 묶을 때(격자 Refresh)만 새 값을 보인다.
+struct InspectorValueCell {
+    SharedPtr<ui::Element> element{};
+    InspectorValueSync sync{};
+};
+
 // 값 칸 공장이다(UE IPropertyTypeCustomization::CustomizeHeader의 값 칸 몫). 실패는 그 오류다(행
-// 묶기가 실패한다). 함수는 등록한 모듈 안에 있으므로 모듈이 내리기 전에 UnregisterOwner로 지운다.
+// 묶기가 실패한다). 함수는 등록한 모듈 안에 있으므로 모듈이 내리기 전에 UnregisterOwner로 지운다
+// (sync 위임도 그 모듈 코드다 — 모듈을 내리기 전에 그 등록부를 쓰는 Inspector 보기를 닫는다).
 using InspectorValueFactory =
-    Result<SharedPtr<ui::Element>> (*)(const InspectorValueArgs& args) noexcept;
+    Result<InspectorValueCell> (*)(const InspectorValueArgs& args) noexcept;
 
 // 값 칸 공장 등록부다(Docs/Design/RocksStrata 29장 STD112 — UE FPropertyEditorModule의
 // RegisterCustomPropertyTypeLayout과 기본 값 위젯 고르기). 값 종류(ValueKind)마다 기본 공장 하나,

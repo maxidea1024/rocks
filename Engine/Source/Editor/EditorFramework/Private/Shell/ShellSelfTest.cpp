@@ -980,7 +980,9 @@ void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& 
 // 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
 // (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
-void CheckAssets(const ShellContent& content, ShellExtensions& extensions, ShellAssets& assets,
+// 확장 검사는 주 창 캡처를 쓸 수 있다(Inspector.ppm — 29장 29.5절).
+void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                 const ShellContent& content, ShellExtensions& extensions, ShellAssets& assets,
                  bool scratchProject, const auto& expect) noexcept {
     EditorAssetSession& session = assets.Session();
     expect(session.IsOpen() && !session.IsEngineOnly(), "the asset session is open with a project");
@@ -995,7 +997,14 @@ void CheckAssets(const ShellContent& content, ShellExtensions& extensions, Shell
     expect(hasType(LevelAssetToolName), "the shell type session has the level asset type");
     expect(hasType(PrefabAssetToolName), "the shell type session has the prefab asset type");
     expect(extensions.PanelCount() != 0, "a feature module registered a panel extension");
-    expect(extensions.RunSelfChecks(*content.area, {.scratchProject = scratchProject}),
+    const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
+        ShellImage image(allocator);
+        return DrawShellFrames(windows) && Capture(windows, primary, image) &&
+               WriteCapture(allocator, image, fileName);
+    };
+    expect(extensions.RunSelfChecks(*content.area,
+                                    {.scratchProject = scratchProject,
+                                     .capture = PanelSelfCheckCapture::CreateLambda(capture)}),
            "the panel extension checks pass");
 }
 
@@ -1035,7 +1044,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckPixels(image.View(), background, content, *menu, expect);
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, outputLog, logs, expect);
-    CheckAssets(content, extensions, assets, scratchProject, expect);
+    CheckAssets(allocator, windows, primary, content, extensions, assets, scratchProject, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     CheckKeyboardShortcuts(allocator, windows, primary, content, panels, commands, levels,

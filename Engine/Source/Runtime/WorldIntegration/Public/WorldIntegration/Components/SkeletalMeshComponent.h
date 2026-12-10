@@ -643,6 +643,50 @@ public:
     // 모든 constraint에 같은 규칙으로 프로필을 넣는다(UE SetConstraintProfileForAll).
     void SetConstraintProfileForAll(Name profile, bool defaultIfNotFound = false) noexcept;
 
+    // --- joint motor(9.9.4절 PH9e5 — SkeletalMeshPhysicsMotors.cpp) ---
+    //
+    // UE USkeletalMeshComponent 같은 이름 함수다. 물리 상태의 constraint instance 값을 바꾸고
+    // 끊기지 않은 장면 constraint에 넣는다(끊긴 것은 값만). 물리 상태가 없으면 무동작이다.
+    // skipCustom이면 자식 뼈 body의 physicsType이 Default가 아닌 constraint를 건너뛴다(body가
+    // 없으면 건너뛰지 않는다).
+    //
+    // 사용 예(애니메이션을 따르는 근육 래그돌):
+    //   mesh.SetUpdateJointsFromAnimation(true);
+    //   mesh.SetAllMotorsAngularPositionDrive(true, true);   // swing·twist(와 slerp) 자세 drive
+    //   (void)mesh.SetAllMotorsAngularDriveParams(5000.0f, 100.0f, 0.0f);
+    //   mesh.SetSimulatePhysics(true);   // 이제 매 pose tick 애니메이션 자세를 motor가 쫓는다
+
+    // 애니메이션 local 회전을 각 자세 drive 목표로 넣는다(UE UpdateRBJointMotors — 9.9.4절 규칙).
+    // updateJointsFromAnimation이 거짓이면 무동작이다. pose tick이 애니메이션 갱신 뒤 부른다.
+    void UpdateRBJointMotors() noexcept;
+
+    // 모든 constraint의 각 자세 drive를 켜거나 끈다(UE SetAllMotorsAngularPositionDrive): twist·
+    // swing 표지는 그대로, slerp는 twist || swing이다.
+    void SetAllMotorsAngularPositionDrive(bool enableSwing, bool enableTwist,
+                                          bool skipCustomPhysicsType = false) noexcept;
+
+    // 같은 규칙으로 각 속도 drive를 켜거나 끈다(UE SetAllMotorsAngularVelocityDrive).
+    void SetAllMotorsAngularVelocityDrive(bool enableSwing, bool enableTwist,
+                                          bool skipCustomPhysicsType = false) noexcept;
+
+    // 모든 constraint의 twist·swing·slerp drive에 같은 stiffness·damping·최대 힘(0이면 무제한)을
+    // 둔다(UE SetAllMotorsAngularDriveParams — 값 뜻은 ConstraintDrive). 오류: 음수·비유한
+    // 값(InvalidArgument — 아무것도 바꾸지 않는다).
+    Result<void> SetAllMotorsAngularDriveParams(float spring, float damping, float forceLimit,
+                                                bool skipCustomPhysicsType = false) noexcept;
+
+    // 자식 뼈가 bones에 있는 constraint의 각 자세 drive를 위 규칙으로 둔다(UE
+    // SetNamedMotorsAngularPositionDrive). complement면 나머지 constraint에 반대 값(twist·swing은
+    // 각각 반대, slerp는 !(twist || swing))을 둔다.
+    void SetNamedMotorsAngularPositionDrive(bool enableSwing, bool enableTwist,
+                                            Span<const Name> bones,
+                                            bool setOtherBodiesToComplement = false) noexcept;
+
+    // 같은 규칙으로 각 속도 drive를 둔다(UE SetNamedMotorsAngularVelocityDrive).
+    void SetNamedMotorsAngularVelocityDrive(bool enableSwing, bool enableTwist,
+                                            Span<const Name> bones,
+                                            bool setOtherBodiesToComplement = false) noexcept;
+
     // --- 시뮬레이션 전환·무게·섞기(9.5절 3·4·6 — PH9d2, SkeletalMeshPhysicsBlend.cpp) ---
 
     // 컴포넌트 simulatePhysics를 바꾸고 섞기(blendPhysics)를 같은 값으로 둔 뒤 Default body만
@@ -874,6 +918,11 @@ private:
     // constraintValues_[index]를 장면 constraint에 넣는다(선형 한계 × constraintScale_ — handle이
     // 없거나 끊겼으면 무동작). 장면이 거부하면 Warning이다.
     void PushConstraintValues(usize index) noexcept;
+    // constraintValues_[index]의 drive만 장면 constraint에 넣는다(handle이 없거나 끊겼으면
+    // 무동작 — 9.9.4절). 장면이 거부하면 Warning이다.
+    void PushConstraintDrives(usize index) noexcept;
+    // skipCustom일 때 index constraint를 건너뛰는지다(자식 뼈 body가 있고 Default가 아님).
+    bool SkipsCustomMotor(const PhysicsAssetShared& asset, usize index) const noexcept;
     // index constraint에 physics asset 프로필을 넣는다(UE ApplyConstraintProfile).
     void ApplyConstraintProfile(usize index, Name profile, bool defaultIfNotFound) noexcept;
     // 장면 constraint가 없는 constraint의 자식 뼈 아래 body를 켜고 drive를 끈다(UE

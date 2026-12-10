@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 4(2026-12-11 — ST6b2b 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 5(2026-12-11 — ST6b2c 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -58,6 +58,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 10. **행 순서와 범주(ST6b1 구현).** 스키마 필드는 안정 ID 순이라 선언 순서는 편집 메타 `TypeEditorMeta::fieldOrder`(EditorMetadata 개정 16 — 자기 선언 필드만)로 되살린다. 클래스는 공통 조상부터 기준 타입까지 각 타입 목록을 잇고, 목록에 없는 필드는 그 뒤에 스키마 순서로 둔다. struct 멤버도 그 struct 목록을 따른다. 범주 순서는 `PrioritizeCategories` 목록 먼저, 그 뒤 첫 등장 순서다. 범주가 빈 필드는 그 필드를 선언한 타입의 표시 이름 범주에 둔다(UE `FObjectEditorUtils::GetCategoryFName`과 같다). `FlattenStruct` 멤버는 자기 범주가 있고 struct 표시 이름과 다르면 그 범주, 아니면 바깥 필드 범주에 둔다(EditorMetadata 2.2절). `DisplayAfter`는 같은 범주·같은 부모 안에서만 옮긴다. 고급은 최상위 행만 표시한다(struct 멤버의 고급은 ST6c1 보기 설정과 함께).
 11. **읽기 실패 알림(ST6b1 구현).** 다시 읽기 한 번에 읽지 못한 행을 모아 Warning 하나로 낸다 — "The Inspector could not read {Count} rows of the selection, first {Field} ({Error}); the rows are read-only". 같은 (첫 행, 오류)는 다시 알리지 않는다(행마다 내면 1만 행 선택이 로그를 덮는다). 값 칸 공장(`MakeValueElement`)은 ST6b2까지 `Unsupported`이고 컨테이너 행은 ST6b3에서 만든다.
 12. **값 칸(ST6b2b 구현).** 공장은 함수 포인터 `InspectorValueFactory(const InspectorValueArgs&)`이고 인자는 handle·격자 서술·행 allocator·UI 문맥(`InspectorUiContext` — 셰이퍼·플랫폼·글자 크기 `InspectorValueFontSize`)이다. 기본 공장 18개(bool·숫자 10·String·Name·enum·Text·Guid·AssetId·Digest256). 숫자 끌기는 시작 값으로 끝나면 기록 없이 취소한다(SpinBox Esc도 시작 값으로 끝난다). 글자 상자는 Esc(Cleared)와 처음 글자 그대로 초점 잃음을 쓰지 않는다. `Set`은 모든 대상이 이미 그 값이면 명령을 부르지 않는다(UE도 값이 바뀔 때만 Transaction — 빈 undo가 쌓이지 않는다). 공장 없는 종류(참조·컨테이너 — ST6b3)는 빈 칸 + 종류마다 Warning 한 번이다.
+13. **보기·패널·다시 읽기(ST6b2c 구현).** 공장은 값 칸과 다시 보이기 위임을 함께 돌려준다(`InspectorValueCell{element, sync}` — `InspectorValueSync(Element&, const InspectorValueArgs&)`, 기본 공장 다섯 모두 위임이 있다). 원본은 위임이 있는 칸을 약한 참조로 기억하고(같은 행의 앞 칸은 바꾼다, 격자가 버린 칸은 다음 다시 보이기에서 뺀다), `SyncCells(focus)`가 초점 잎을 담은 칸과 끌기 중인 행의 칸 말고 모두 다시 보인다 — 위임은 사용자 편집 사건을 내지 않는다(체크·숫자 setter, 글자 `SetText`, 콤보는 번호가 바뀔 때만 `Direct` 고름). 실패한 칸은 다시 보이기 한 번에 Warning 한 줄이다. `InspectorView`(공개 Element — 격자 + 가운데 안내 글)는 대상 문서 revision 통지마다 다음 프레임에 한 번(창 밖이면 바로) 다시 읽는다: 자기 끌기 중이면 건너뛰고, 지워진 대상이 있으면 빼고 다시 짓고(`DropMissingTargets` — 모두 빠지면 STD108 안내), 아니면 `ReadValues` → `UpdateItemStates` → `SyncCells`다. `ShowMessage`는 대상을 비우고 그 글을 보이고, `ForgetDocument`는 이미 사라진 문서를 풀지 않고 잊는다. 패널 `InspectorPanel`(private)은 레벨 세션·선택을 듣고 선택이 바뀔 때마다 `SetTargets`(세션 편집 명령), 레벨이 없으면 "No level is open"이다. 모듈 객체가 등록부(기본 공장)를 갖고 패널을 등록한다(Outliner 아래 `DockSide::Bottom` 몫 0.6, 셸 배치 판 5 — 20장 STD32, 호스트 기능 모듈 목록에 Inspector). 셸 패널 검사 문맥에 캡처 함수(`PanelSelfCheckContext::capture` — 프레임을 그려 주 창을 `Saved/RocksStrata/{파일}`에 PPM으로 쓴다)를 더했다.
 
 ### 29.5 시험
 
@@ -107,3 +108,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 2 | 2026-12-11 | ST6b1 구현 기록(29.4절 10·11항): 선언 순서는 기반 변경 `TypeEditorMeta::fieldOrder`(EditorMetadata 개정 16)로, 빈 범주는 선언 타입 표시 이름, `FlattenStruct` 멤버 범주, 읽기 실패 Warning 묶음, 값 칸·컨테이너 행은 ST6b2·ST6b3 |
 | 3 | 2026-12-11 | ST6b2를 ST6b2a(쓰기)·ST6b2b(값 칸 공장)·ST6b2c(보기·패널·다시 읽기)로 나눔. ST6b2a: 쓰기 오류(NotFound·Unsupported·PermissionDenied·Busy·WrongContext)와 명령 결과는 성공 안의 `CommandResult`, Rejected 말고는 쓴 뒤 다시 읽기, 끌기 갱신은 그 행만 다시 읽기 |
 | 4 | 2026-12-11 | ST6b2b 구현 기록(29.4절 12항): 값 칸 공장 형식·기본 공장 18개·끌기 취소·글자 상자 쓰기 조건·같은 값 Set 생략·공장 없는 종류 Warning, 29.7절 Text 편집·enum 다름 머리 글자 후속 |
+| 5 | 2026-12-11 | ST6b2c 구현 기록(29.4절 13항): 공장 결과 `InspectorValueCell`(값 칸 + 다시 보이기 위임), 원본 `SyncCells`(초점·끌기 칸 제외)·지워진 대상 빼기, `InspectorView` 다시 읽기 순서·안내 글, `InspectorPanel`·모듈 등록·셸 배치 판 5, 패널 검사 캡처 함수. self-test: 레벨을 만들어 Actor를 고르고 Enabled를 바꿔 "Edit Enabled"·캡처(Inspector.ppm)·Undo·선택 비움·레벨 닫기 |

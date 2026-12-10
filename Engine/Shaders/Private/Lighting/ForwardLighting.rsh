@@ -67,7 +67,7 @@ float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     // GBuffer AO와 같은 식이다(Subsurface back scatter — 두 경로 같은 값, 32.3절).
     lit.gbufferAmbientOcclusion =
         GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
-    return EvaluateDirectLighting(lit);
+    return LightingSplitSum(EvaluateDirectLighting(lit));
 }
 
 // Forward+ 화면 AO 값이다(UE GetIndirectOcclusion — ForwardLightingCommon.ush:121–134, 30.4절 RS7c2). texel은
@@ -95,7 +95,7 @@ float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float i
     const bool captureFace = reflectionCaptureParameters.x != 0u;
     const float roughness = captureFace ? 1.0 : saturate(surface.roughness);
     const float viewDepth = mul(float4(inputs.translatedWorldPosition, 1.0), translatedWorldToView).z;
-    return ForwardSkyLighting(shading, inputs.pixelNormal, inputs.cameraVector, roughness,
+    return LightingSplitSum(ForwardSkyLighting(shading, inputs.pixelNormal, inputs.cameraVector, roughness,
                               saturate(surface.ambientOcclusion), indirectOcclusion, inputs.translatedWorldPosition,
-                              inputs.svPosition, viewDepth, !captureFace && SkyLightingUsesClearCoatLayers(shading));
+                              inputs.svPosition, viewDepth, !captureFace && SkyLightingUsesClearCoatLayers(shading)));
 }

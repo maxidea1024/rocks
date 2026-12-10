@@ -6,20 +6,48 @@
 
 namespace rocks::editor {
 
-Result<SharedPtr<ui::Element>> MakeNumericValue(const InspectorValueArgs& args) noexcept {
+namespace {
+
+// 행 값의 숫자다(다르면 값 없음 — 미정 글자, 읽지 못하면 값 없음 — 행은 읽기 전용).
+Optional<double> ReadNumber(const InspectorValueArgs& args) noexcept {
+    if (args.item.undetermined) {
+        return {};
+    }
+
+    FieldValue value(args.allocator);
+    if (auto read = args.handle.Read(value); !read) {
+        return {};
+    }
+
+    return FieldNumber(value);
+}
+
+// SetValue는 값 사건을 내지 않는다. 끌기 중인 칸은 원본이 부르지 않는다(STD113).
+Result<void> SyncNumeric(ui::Element& element, const InspectorValueArgs& args) noexcept {
+    auto* entry = ui::ElementCast<ui::NumericEntryBox>(&element);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return entry->SetValue(ReadNumber(args));
+}
+
+} // namespace
+
+Result<InspectorValueCell> MakeNumericValue(const InspectorValueArgs& args) noexcept {
     const FieldSchema* field = args.handle.Field();
     if (field == nullptr) {
-        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+        return Result<InspectorValueCell>::Failure(ErrorCode::NotFound);
     }
 
     if (!IsNumericValueKind(field->value.kind)) {
-        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::TypeMismatch);
+        return Result<InspectorValueCell>::Failure(ErrorCode::TypeMismatch);
     }
 
     auto box = SharedPtr<ui::NumericEntryBox>::TryMake(args.allocator, args.allocator,
                                                        args.ui.shaper, args.ui.platform);
     if (!box) {
-        return Result<SharedPtr<ui::Element>>::Failure(box.Error());
+        return Result<InspectorValueCell>::Failure(box.Error());
     }
 
     ui::NumericEntryBox& entry = *box.Value();
@@ -32,26 +60,17 @@ Result<SharedPtr<ui::Element>> MakeNumericValue(const InspectorValueArgs& args) 
         made = entry.SetUndeterminedText(Text(InspectorMultipleValuesText));
     }
 
-    // 다르면 값 없음(미정 글자), 읽지 못하면 값 없음이다(행은 읽기 전용).
-    Optional<double> shown{};
-    if (!args.item.undetermined) {
-        FieldValue value(args.allocator);
-        if (auto read = args.handle.Read(value); read) {
-            shown = FieldNumber(value);
-        }
-    }
-
     if (made) {
-        made = entry.SetValue(shown);
+        made = entry.SetValue(ReadNumber(args));
     }
 
     if (!made) {
-        return Result<SharedPtr<ui::Element>>::Failure(made.Error());
+        return Result<InspectorValueCell>::Failure(made.Error());
     }
 
     auto edit = SharedPtr<InspectorNumericEdit>::TryMake(args.allocator);
     if (!edit) {
-        return Result<SharedPtr<ui::Element>>::Failure(edit.Error());
+        return Result<InspectorValueCell>::Failure(edit.Error());
     }
 
     edit.Value()->handle = args.handle;
@@ -72,7 +91,8 @@ Result<SharedPtr<ui::Element>> MakeNumericValue(const InspectorValueArgs& args) 
             state->Committed(number);
         }
     }));
-    return Result<SharedPtr<ui::Element>>::Success(box.Value());
+    return Result<InspectorValueCell>::Success(InspectorValueCell{
+        .element = box.Value(), .sync = InspectorValueSync::CreateStatic(&SyncNumeric)});
 }
 
 } // namespace rocks::editor

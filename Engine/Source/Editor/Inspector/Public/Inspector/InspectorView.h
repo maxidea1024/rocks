@@ -1,0 +1,121 @@
+#pragma once
+
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/Documents/DocumentListener.h>
+#include <Inspector/FieldHandle.h>
+#include <Inspector/InspectorTargets.h>
+#include <Inspector/InspectorValueEditors.h>
+#include <Localization/Text.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks::ui {
+
+class PropertyGrid;
+class TextLabel;
+class TextShaper;
+class UiTimer;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class InspectorSource;
+
+// 기본 보기 식별자다(격자 펼침·열 폭 저장 키 앞말 — UE DetailsView 식별자).
+inline constexpr StringView InspectorDefaultViewId = "Inspector";
+
+// InspectorView::Initialize 인자다. editors는 보기보다 오래 산다(모듈 등록부). viewId는 보기보다
+// 오래 사는 글자다(상수).
+struct InspectorViewArgs {
+    const InspectorValueEditors* editors = nullptr;
+    StringView viewId = InspectorDefaultViewId;
+};
+
+// Inspector 보기다(Docs/Design/RocksStrata 29장 STD108·STD113 — UE SDetailsView).
+// 대상(InspectorTargets) 의 반사 필드를 속성 격자(PropertyGrid)로 보이고, 값 바꿈은 값 칸 →
+// FieldHandle → 편집 명령으로 간다. 대상이 없으면 가운데에 안내 글을 보인다("Select an object to
+// view details." — UE SDetailNameArea와 같은 글, 또는 ShowMessage 글).
+//
+// 다시 읽기(STD113): 대상 문서의 revision 통지마다 다음 프레임에 한 번(같은 프레임 통지는 합친다,
+// 화면 트리 밖이면 바로) 값을 다시 읽어 행 상태를 고치고(PropertyGrid::UpdateItemStates) 값 칸을
+// 다시 보인다 — 초점을 가진 칸은 그대로 둔다(편집 중인 글자를 덮지 않는다). 자기 끌기 중의
+// revision은 무시하고(끌기 행은 원본이 바로 다시 읽는다) 끝난 뒤의 revision에서 맞춘다. 대상이
+// 지워졌으면 빼고 다시 짓는다. 선택을 따르는 것은 호출자 몫이다(레벨 패널 — STD107). 소유
+// 스레드(편집기 UI 스레드) 전용이고 대상 문서보다 오래 살면 문서가 사라지기 전에 ForgetDocument나
+// SetTargets로 놓는다.
+//
+// 사용 예:
+//   auto view = SharedPtr<InspectorView>::TryMake(allocator, allocator, shaper, platform);
+//   (void)view.Value()->Initialize({.editors = &editors});
+//   const ObjectHandle selected[] = {actor};
+//   (void)view.Value()->SetTargets({.document = &document, .commands = &commands,
+//                                   .objects = selected});
+class ROCKS_INSPECTOR_API InspectorView final : public ui::Element, private DocumentListener {
+    ROCKS_UI_ELEMENT(InspectorView, ui::Element)
+
+public:
+    InspectorView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
+                  ui::Platform platform) noexcept;
+    ~InspectorView() noexcept override;
+
+    // 격자·안내 글을 만든다(처음은 대상 없음 안내). 한 번만 부른다(AlreadyExists). 오류: 셰이퍼나
+    // 등록부가 없으면 InvalidArgument, 격자 만들기 오류, 할당 실패.
+    Result<void> Initialize(const InspectorViewArgs& args) noexcept;
+
+    // 대상을 바꾸고 격자를 다시 묶는다(문서 구독도 바꾼다). 남은 대상이 없으면 대상 없음 안내다.
+    // 오류는 InspectorSource::SetTargets와 같다(보기는 대상 없음 안내가 된다).
+    Result<void> SetTargets(const InspectorTargets& targets) noexcept;
+
+    // 대상을 비우고 message를 안내 글로 보인다(예: 레벨이 없음). 오류: 초기화 전 NotReady, 글자
+    // 묶기 오류.
+    Result<void> ShowMessage(const Text& message) noexcept;
+
+    // 대상 문서가 이미 사라졌을 때(레벨 닫힘 — 세션이 닫은 뒤 알린다) 구독을 풀지 않고 잊고 대상을
+    // 비운다. 그 뒤 SetTargets나 ShowMessage로 새 상태를 보인다.
+    void ForgetDocument() noexcept;
+
+    // 밀린 다시 읽기를 지금 한다(시험·self-test가 프레임 없이 확인할 때).
+    void FlushPending() noexcept;
+
+    usize TargetCount() const noexcept;
+    // 격자를 보이는 중인지다(거짓이면 안내 글).
+    bool IsShowingGrid() const noexcept;
+    // persistId 행의 값 연결이다(없으면 IsValid 거짓 — self-test·시험).
+    FieldHandle FindField(StringView persistId) noexcept;
+    // 다시 보일 수 있는 값 칸 수다(시험).
+    usize LiveCellCount() const noexcept;
+
+    ui::PropertyGrid* Grid() const noexcept;
+    ui::TextLabel* Message() const noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+
+private:
+    void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
+
+    void Watch(EditDocument* document) noexcept;
+    Result<void> StartFrameWork() noexcept;
+    void RunFrameWork() noexcept;
+    void Reread() noexcept;
+    // 격자를 다시 묶고 대상 유무에 따라 격자·대상 없음 안내를 보인다.
+    void ShowTargets() noexcept;
+    Result<void> ShowLabel(const Text& message) noexcept;
+    void ShowGrid(bool shown) noexcept;
+    const ui::Element* FocusedElement() const noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    ui::Platform platform_;
+    UniquePtr<InspectorSource> source_;
+    SharedPtr<ui::PropertyGrid> grid_;
+    SharedPtr<ui::TextLabel> message_;
+    SharedPtr<ui::UiTimer> frameTimer_;
+    EditDocument* watched_ = nullptr;
+    bool rereadPending_ = false;
+    bool initialized_ = false;
+};
+
+} // namespace rocks::editor

@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 84(2026-12-11): PH9e5 설계·완료(9.9.4절 — UE 5.8 `UpdateRBJointMotors`·`SetAll*Motors*`·`SetNamedMotors*` 확인, instance 프로필 drive 값과 `PushConstraintDrives`, 목표 quaternion 순서, 루트 멈춤 UE 그대로, drive 값 검증).
 - 개정 83(2026-12-11): PH9e4c 리뷰 반영(9.9.3절 — `PhysicsAssetShared` export 타입 키, override 경로는 먼저 찾고 없을 때만 lease 범위, 읽기는 access 무관 전제, 시험 보강). PH9e4 끝.
 - 개정 82(2026-12-11): PH9e4c 설계(9.9.3절 — physics asset 로드 사본을 객체 단위로: loader 객체 공유 값 ERD82(약한 참조), `AcquirePhysicsAssetShared`로 메시·override 경로 통일).
 - 개정 81(2026-12-11): PH9e4b 리뷰 반영(9.9.3절 — 공용 `ConvexBakeUsesIdentity`, 적중·미적중 진단 차이와 시험 빈칸을 한계로 기록).
