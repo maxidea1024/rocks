@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 14(2026-12-11 — ST6b3c 끝, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 15(2026-12-11 — ST6b3d 세부, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -105,7 +105,9 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | ST6b3c1 | 18장 `SetOptional`·`SetInstancedType`(아래 ST6b3c 세부 2) | EditorTests |
 | ST6b3c2 | Optional 행(모양 질의·`Optional` 마디·단추·다름 콤보·안쪽 값 칸 — 세부 3) | EditorTests |
 | ST6b3c3 | InstancedStruct 행(`Instanced` 마디·담긴 struct 멤버·형 콤보 — 세부 4) | EditorTests, self-test |
-| ST6b3d | 참조 고르기(객체·에셋·Soft 참조·클래스) | EditorTests, self-test |
+| ST6b3d1 | 클래스 고르기(ClassRef 콤보·후보 필터), InstancedStruct 후보 필터(아래 ST6b3d 세부 3) | EditorTests |
+| ST6b3d2 | 객체 참조(Object·Weak — 레벨 객체 목록·Use Selected·레벨에서 고르기 — 세부 2) | EditorTests, self-test |
+| ST6b3d3 | 에셋 참조(AssetId·Soft — 에셋 목록·Use Selected·브라우저로 찾아가기 — 세부 2) | EditorTests, self-test |
 | ST6c1 | 편집 조건·`ShowIf`·`InlineToggle`, 범위·단위, 편집 위치 숨김, 검색·보기 설정 연결 | EditorTests |
 | ST6c2 | 기본값 다름·되돌리기(SP-RF9, `ResetToDefault`), Show Only Modified, 복사·붙여넣기(단일 값) | EditorTests, self-test |
 | ST6d | 클래스 배치 등록(`InspectorClassLayout`), Actor 배치(STD116), 단일 속성 view | EditorTests, self-test·캡처 |
@@ -162,6 +164,19 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - 범위 밖(29.7절 후속): 형 고정 메타(UE `StructTypeConst`)·후보 숨김 메타·검색 목록(UE struct viewer).
    - 구현 기록(ST6b3c3): 모양 질의는 대상마다 `PathReadInstancedType`이고 형이 모두 같으면 Same(`set`은 차 있음, `type`은 그 형 — 첫 대상 lease를 짓는 쪽에 준다), 다르면 Different(`set` 거짓·`type` 0·lease 없음)다. 담긴 struct 멤버 순서는 struct 필드와 같은 `MemberOrder`(자기 선언 순서 다음 상속 멤버)이고 UE와 같다(`StructurePropertyNode.cpp`·`ItemPropertyNode.cpp`의 `TFieldIterator`가 자기 멤버를 먼저, SuperStruct 멤버를 나중에 돈다). 모양 명령 공용 검사는 `ShapeCommandNode`다. 모두 빈 비우기는 명령 없이 성공이고, 같은 형 다시 고르기는 명령(기본 값으로 다시 만듦 — 모양은 그대로라 다시 짓지 않는다)이다. 거부 Warning 동작 글자는 "change the struct type of"다. 후보 순서는 표시 이름 byte 순, 같으면 TypeId 순이다. 표시 이름 함수 `TypeDisplayName`은 짓는 쪽과 원본 공용이다(InspectorBuilder.h). 배열·Map의 InstancedStruct 원소를 더하려고 18장 `EditContainer`를 고쳤다(개정 16 — struct처럼 aggregate: Add·Insert 빈 값, Duplicate `NotEditable`, `CanArrayDuplicate` 거짓). 형 콤보 칸은 `Editors/InstancedStructValueEditor.cpp`다. 시험 `InspectorInstanced_FieldRows`·`_ChoicesAndRestriction`·`_ElementsAndTargets`·`_ValueCell`, `EditContainer_InstancedElements`(EditorTests). 화면 확인은 ST6e 갤러리 캡처 때 한다(에디터 컴포넌트에 InstancedStruct 필드가 아직 없다).
 
+**ST6b3d 세부(참조 고르기 — UE `SPropertyEditorAsset`·`SPropertyMenuAssetPicker`·`SPropertyMenuActorPicker`·`SPropertyEditorClass`).**
+
+1. 확인한 사실:
+   - UE 에셋·객체 칸(`PE/Private/UserInterface/PropertyEditor/SPropertyEditorAsset.cpp`): 콤보 단추(썸네일·이름, 비면 "None" — 1236행) 뒤에 "Use Selected" 단추(`Icons.Use`, 툴팁 "Use Selected Asset from Content Browser"·Actor면 "Use Selected Actor from the Level Editor" — `PropertyCustomizationHelpers.cpp` 184–187행)와 찾아가기 단추(`Icons.BrowseContent`, "Browse to Asset in Content Browser"·Actor면 `Icons.SelectInViewport` "Select Actor in the viewport" — 606–617행, `SPropertyEditorAsset.cpp` 1760–1781행)가 붙고, Actor면 장면에서 고르는 스포이트(`MakeInteractiveActorPicker`)가 더 붙는다. 콤보 메뉴(`SPropertyMenuAssetPicker.cpp`)는 "Current Asset" 절(Edit·Copy·Paste·Clear — "Clears the asset set on this field", NoClear면 없음)과 "Browse" 절(에셋 고르기 목록 — `AllowedClasses` 파생 포함·`DisallowedClasses` 빼기, 검색 칸에 초점, 처음 고름은 지금 값)이다. Actor 메뉴(`SPropertyMenuActorPicker.cpp`)는 "Current Actor" 절(Use Selected·Edit·Copy·Paste·Clear)과 "Browse" 절(레벨 Actor 목록)이다.
+   - UE 클래스 칸(`SPropertyEditorClass.cpp` 299–314행): 클래스 고르기(Class Viewer)는 MetaClass 파생만이고 `bShowNoneOption`은 NoClear가 아닐 때, Abstract는 `AllowAbstract`일 때만, `HideDropDown`·Deprecated 클래스는 빠진다. 고르기는 속성 handle 쓰기 하나다(Rocks "Edit {Name}").
+   - Rocks: `FieldValue`의 참조 값은 `guid`(AssetId·Soft의 에셋·ClassRef 클래스), `reference`(Object·Weak handle), `string`(Soft 객체 경로)이다. 필터 메타는 EditorMetadata 2.6절(`AllowedTypes`·`ExcludedTypes`·`MustImplement`·`AllowAbstract`·`NoClear` — `FieldEditorMeta::allowedTypes` 등, InstancedStruct·컨테이너 원소에도 쓴다)이다. 타입 판정은 `TypeLease::IsA`·`Implements`·`SatisfiesReference`, 클래스 표지는 `TypeFlags::Abstract`·`Deprecated`·`TypeEditFlags::HiddenInPicker`(상속 안 함)다. 에셋 목록은 `EditorAssetSession::Service().Index()`(`AssetIndexEntry` — id·논리 경로·대표 타입)이고 에셋 브라우저 선택은 AssetBrowser 모듈 안에만 있다.
+2. 단계: **ST6b3d1** 클래스 고르기와 InstancedStruct 후보 필터(아래 3), **ST6b3d2** 객체 참조(Object·Weak — 레벨 객체 목록·Use Selected·레벨에서 고르기), **ST6b3d3** 에셋 참조(AssetId·Soft — 에셋 목록·Use Selected·브라우저로 찾아가기 — Inspector가 쓰는 에셋 문맥을 패널이 준다). d2·d3 세부(검색 목록 부품·선택 공급자·셸 서비스)는 그 단계 앞에 이 절에 더한다.
+3. **ST6b3d1.**
+   - 후보 형식은 `InspectorTypeChoice{type, displayName}`이다(ST6b3c3 `InspectorStructChoice`를 바꾼다 — struct·클래스 공용). `FieldHandle::ClassChoices(out)`: ClassReference 행(필드·원소·Map 값)이면 등록된 클래스 가운데 Base(`value.type`) 파생이고, Abstract가 아니고(`AllowAbstract`면 받는다), Deprecated·`HiddenInPicker`가 아니고, `AllowedTypes`가 있으면 그 하나라도 만족(`SatisfiesReference` — interface면 구현), `ExcludedTypes`는 하나도 만족하지 않고, `MustImplement`면 그것을 구현하는 것을 표시 이름 순(같으면 TypeId 순)으로 둔다. 오류: 없는 행 NotFound, ClassReference 행이 아님 Unsupported, 형 목록·조회 오류, 할당 실패.
+   - `StructChoices`도 `AllowedTypes`·`ExcludedTypes`를 따른다(2.6절 — ST6b3c3에서 빠졌다).
+   - 값 칸은 기본 공장(값 종류 ClassReference — 기본 공장 34개): `TextComboBox` "None"(NoClear면 없음) + 후보이고 고름은 지금 값(다르거나 후보가 아닌 값이면 고름 없음)이다. 고르면 `FieldHandle::Set`(ClassReference 값 — "None"은 0, 제목 "Edit {Name}")이다. 다시 보이기는 값을 다시 읽어 고름을 맞춘다.
+   - 시험 fixture(WorldTestFixtures `CommandShapeFixture`): Abstract 클래스 하나와 그 파생(보통·`HiddenInPicker`), ClassRef 필드 둘(보통·`AllowAbstract, NoClear`), `ExcludedTypes`를 단 InstancedStruct 필드 하나.
+
 ### 29.9 개정 이력
 
 | 개정 | 날짜 | 내용 |
@@ -180,3 +195,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 12 | 2026-12-11 | ST6b3c 세부와 ST6b3c1–3 나눔: UE Optional·InstancedStruct 확인 사실, 18장 `SetOptional`·`SetInstancedType`(STD110 — `ContainerOp` 확장 대신 명령 둘), Optional 행은 UE 단추 모양(STD111 — 체크 상자 대신), 모양 질의·`Optional`·`Instanced` 마디, 형 콤보 후보 |
 | 13 | 2026-12-11 | ST6b3c2 구현 기록(ST6b3c 세부 3항): `IsValueNode`·`HasMemberNodes`, 모양 질의 함수와 원본 파일, 다름 행은 미정 아님, `OptionalValueEditor`·`KeepCell`, 시험 다섯, 화면 확인은 ST6e |
 | 14 | 2026-12-11 | ST6b3c3 구현 기록(ST6b3c 세부 4항): InstancedStruct 모양 질의·lease, 멤버 순서(UE `TFieldIterator`와 같음), `ShapeCommandNode`, 같은 형 다시 고르기, 후보 순서, `TypeDisplayName` 공용, 18장 `EditContainer` InstancedStruct 원소(개정 16), 시험 다섯, 화면 확인은 ST6e — ST6b3c 끝 |
+| 15 | 2026-12-11 | ST6b3d 세부와 ST6b3d1–3 나눔: UE 에셋·Actor·클래스 칸 확인 사실, Rocks 참조 값·필터 메타·에셋 색인, ST6b3d1 상세(`InspectorTypeChoice`·`ClassChoices` 규칙, StructChoices 필터 보강, ClassRef 콤보, fixture) |
