@@ -289,12 +289,6 @@ void ProjectRebuildWindow::Dismiss() noexcept {
 
 void ProjectRebuildWindow::Quit() noexcept {
     exitCode_ = ShellProjectModulesIncompatibleExitCode;
-    if (dialog_ && dialog_->IsOpen()) {
-        closingByChoice_ = true;
-        (void)dialog_->Close();
-        closingByChoice_ = false;
-    }
-
     Log::Info(LogEditorFramework, "Quitting because the game modules of {Project} are not loaded",
               input_.projectName);
     RequestShellClose();
@@ -414,6 +408,14 @@ void ProjectRebuildWindow::RequestShellClose() noexcept {
     if (primary_ == nullptr) {
         Log::Error(LogEditorFramework, "The shell cannot close: no main window is attached");
         return;
+    }
+
+    // 모달이 열린 동안 막힌 창(주 창 포함)의 닫기 요청은 창 묶음이 지운다(41.3절). 그래서 창을 먼저
+    // 닫고 셸 닫기를 요청한다. 닫힘 콜백이 이 선택을 X 닫기로 오해하지 않게 표시를 세운다.
+    if (dialog_ && dialog_->IsOpen()) {
+        closingByChoice_ = true;
+        (void)dialog_->Close();
+        closingByChoice_ = false;
     }
 
     primary_->NativeWindow().RequestClose();
