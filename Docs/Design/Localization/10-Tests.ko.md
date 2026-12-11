@@ -34,6 +34,7 @@
 
 | 시험 | 확인 |
 |---|---|
+| 언어 태그(LZ3b) | 정규화(`_`·대소문자·변이형 정렬), 문법 거부(빈 값·4 글자 언어·extlang·확장·사용 범위·grandfathered·순서 어긋남·같은 변이형·ASCII 밖), 길이 CapacityExceeded, 언어·지역 별칭(`iw`·`sh`·`840`, 입력에 있는 문자 체계·지역 유지), 확장형(CLDR 49판 순서 — `ko`·`zh-TW`·`und-TW`·`und-Hant-JP`(언어-문자 먼저)·`Zzzz`·`ZZ`는 없는 것·다 있으면 그대로(`xx-Latn-US`)·변이형 유지·표에 없는 문자 체계 유지, `xx`·`xx-Latn`·`xx-Hant`(und-문자로 찾지 않음)·`pseudo` Unsupported, 64 byte 태그 확장 CapacityExceeded — 비교형·사슬·폴더 고르기도), 비교형, 사슬 예 전부(8.2절), parent가 und, 대표가 아닌 문자 체계는 짧은 키로 찾지 않음(`hi-Latn-IN`), 변이형 떼기(변이형 열 개 15단계), 폴더 고르기(같은 단계 여럿 순서 — subtag 수, 같으면 byte 순·없음·한도 8·중복 폴더·빈 폴더·표에 없는 폴더 언어), 생성 표가 원본과 같음과 결정성·손으로 고침 감지(도구 시험) |
 | 언어 고르기 순서 | 명령줄 > 사용자 설정 > OS > 원문, 명령줄 값의 catalog 없음은 시작 실패, 설정·OS 값은 Warning 뒤 다음 |
 | 사슬 해석 | `ko-KR`의 낡은 항목이 있어도 `ko`의 맞는 번역이 보임 |
 | SetCulture 실패 | InvalidArgument·NotFound·Unsupported·CorruptData·AlreadyExists(출처가 다른 같은 TextId)에서 지금 언어 유지 |

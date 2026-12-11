@@ -73,11 +73,13 @@ struct SaveScene {
 
     // asset 원형 인스턴스를 편집 레벨에 추적 spawn한다(set이 있으면 그 override 집합으로).
     Result<PrefabInstanceId> Place(Guid instance, uint64 asset, const Transform& at,
-                                   const PrefabOverrideSet* set = nullptr) noexcept {
+                                   const PrefabOverrideSet* set = nullptr,
+                                   Span<const Guid> frame = {}) noexcept {
         PrefabPlacement placement(scene.env.allocator);
         placement.instanceGuid = instance;
         placement.transform = at;
-        if (!placement.prefab.TryAssign(FixedId(asset), StringView())) {
+        if (!placement.prefab.TryAssign(FixedId(asset), StringView()) ||
+            !placement.entityFrame.TryAppend(frame)) {
             return Result<PrefabInstanceId>::Failure(ErrorCode::OutOfMemory);
         }
 

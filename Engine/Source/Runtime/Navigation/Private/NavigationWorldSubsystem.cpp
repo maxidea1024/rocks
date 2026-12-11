@@ -2387,6 +2387,40 @@ Result<NavLocation> NavigationWorldSubsystem::RandomPointInNavigableRadius(
     return Selected(agent).RandomPointInNavigableRadius(origin, radius, random, filter);
 }
 
+NavMesh* NavigationWorldSubsystem::CrowdQueryNavMesh(uint32 agentIndex) noexcept {
+    // 초기화 전·정리 뒤에는 agent가 없어 빈 navmesh(NotReady)다.
+    if (navMeshes_.IsEmpty()) {
+        return &empty_;
+    }
+
+    return agentIndex < navMeshes_.Size() ? &navMeshes_[agentIndex] : nullptr;
+}
+
+Result<Vec3d> NavigationWorldSubsystem::PolyCenter(uint32 agentIndex, NavPolyRef poly) noexcept {
+    NavMesh* navMesh = CrowdQueryNavMesh(agentIndex);
+    if (navMesh == nullptr) {
+        return Result<Vec3d>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return navMesh->PolyCenter(poly);
+}
+
+bool NavigationWorldSubsystem::LinkEndPoints(uint32 agentIndex, NavPolyRef poly, Vec3d& start,
+                                             Vec3d& end) noexcept {
+    NavMesh* navMesh = CrowdQueryNavMesh(agentIndex);
+    return navMesh != nullptr && navMesh->LinkEndPoints(poly, start, end);
+}
+
+Result<Vec3d> NavigationWorldSubsystem::ClosestPointOnPoly(uint32 agentIndex, NavPolyRef poly,
+                                                           const Vec3d& point) noexcept {
+    NavMesh* navMesh = CrowdQueryNavMesh(agentIndex);
+    if (navMesh == nullptr) {
+        return Result<Vec3d>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return navMesh->ClosestPointOnPoly(poly, point);
+}
+
 void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& primitive,
                                                           NavElementChange change) noexcept {
     // 4.10절 NV4a3a: 색인을 고치고 바뀐 영역(이전·새 상자)을 쌓는다. Tick이 영역을 tile로 바꿔

@@ -1417,6 +1417,90 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::adaptiveDepth",
+      "id": "ab7bb49d940f4b578f6f41dc4f58f56e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::adaptiveDivisions",
+      "id": "6b300d15645b4ddf82b193faf0b90ff7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::adaptiveRings",
+      "id": "5f9d2ae650e34bb9b80e79dc1d26a035",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::currentVelocityWeight",
+      "id": "dccf2710c22d42e58112286eabfca4ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::customPatternIndex",
+      "id": "d91da84b5e4d4c99832ad79f610bf09e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::desiredVelocityWeight",
+      "id": "69808ad5bd304d05b26b9912274f087d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::impactTimeRange",
+      "id": "3442f9e49fb04a7bb4259871ece470d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::impactTimeWeight",
+      "id": "d5f352c161044010b8557e45af6e1df4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::rightSideBias",
+      "id": "c8537136bbda435f918f3ede5de133c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::sideBiasThreshold",
+      "id": "71fc1e8dcbcc4498940dc26fbf436ff5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::sideBiasWeight",
+      "id": "b3674829913b41bfab0543a85dceab41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdAvoidanceConfig::velocityBias",
+      "id": "91b7ef8ed4dc42f68a9c5457092c3951",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavFilterArea::area",
       "id": "ec694753a04f4dbcb4fb74adceefb3ab",
       "aliases": [],
@@ -4408,6 +4492,13 @@
       "kind": "type",
       "name": "rocks::NavAgentProperties",
       "id": "b6ffa534781c4c12affab731dfe02e5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavCrowdAvoidanceConfig",
+      "id": "78cbcdb2a4e641209041594622beb687",
       "aliases": [],
       "retired": false
     },

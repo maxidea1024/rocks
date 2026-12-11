@@ -17,9 +17,11 @@
 #include <World/Navigation/NavPathWatchId.h>
 #include <World/Navigation/NavPath.h>
 #include <World/Navigation/NavPathRequestId.h>
+#include <World/Navigation/NavPolyRef.h>
 
 namespace rocks {
 
+class NavCrowd;
 class PrimitiveComponent;
 struct NavQueryFilter;
 class RandomStream;
@@ -118,6 +120,31 @@ public:
     // 아직 전달하지 않은 요청을 버린다(onDone을 부르지 않는다 — delegate 안에서 불러도 된다).
     // 전달했거나 모르는 id는 false다.
     virtual bool AbortFindPathAsync(NavPathRequestId id) noexcept = 0;
+
+    // 다각형 정점 평균 위치다(Docs/Design/Navigation 7.6절 NV7b1 — UE
+    // ARecastNavMesh::GetPolyCenter, off-mesh 연결 다각형은 두 끝점 가운데). agentIndex는 설정
+    // agent 번호다(crowd는 NavCrowd::AgentIndex). 오류: agentIndex 범위 밖·무효
+    // ref(InvalidArgument), 그 agent의 navmesh 없음(NotReady). Warning은 남기지 않는다(따라가기가
+    // 매 Tick 부른다). 예: Result<Vec3d> center = navigation->PolyCenter(crowd->AgentIndex(),
+    // path.corridor[end]);
+    virtual Result<Vec3d> PolyCenter(uint32 agentIndex, NavPolyRef poly) noexcept = 0;
+
+    // poly가 off-mesh 연결 다각형이면 참이고 start·end에 연결 시작·끝점을 쓴다(UE GetLinkEndPoints
+    // — UE는 Detour 차례라 점이 거꾸로일 수 있다, 7.8절 50). 지면 다각형·무효 ref·agentIndex 범위
+    // 밖·navmesh 없음은 거짓이고 출력은 그대로다.
+    virtual bool LinkEndPoints(uint32 agentIndex, NavPolyRef poly, Vec3d& start,
+                               Vec3d& end) noexcept = 0;
+
+    // point에 가장 가까운 poly 위 점이다(UE GetClosestPointOnPoly — 높이는 detail mesh). 오류는
+    // PolyCenter와 같고 비유한 point는 InvalidArgument다.
+    virtual Result<Vec3d> ClosestPointOnPoly(uint32 agentIndex, NavPolyRef poly,
+                                             const Vec3d& point) noexcept = 0;
+
+    // crowd 접점이다(Docs/Design/Navigation 7장 — UE UCrowdManager). crowd 설정이 꺼졌거나 구현이
+    // 없으면 null이다(기본 구현). 포인터는 이 NavigationSystem과 같이 산다.
+    virtual NavCrowd* Crowd() noexcept {
+        return nullptr;
+    }
 
     // Primitive가 바뀌었다(2.5절 NV4 — NavElementChange). Registered·Unregistered·DataChanged는
     // 등록된 모든 Primitive가 보내고 Moved는 navigationTracked가 참인 것만 보낸다. 받는 쪽이 관여를

@@ -37,7 +37,8 @@
   - 펼치기는 층 접두 S를 주소 경로에 붙이고, 층 배치 틀(없으면 [S])을 Entity 경로에 붙인다. 묶음 안 SoftEntityId 다시 매기기(`ExpandIssueUnderAttach` — 지금 `Derive(attach, old)`)도 층 틀 사슬로 감싼다.
   - 다른 두 노드의 Entity가 같으면(틀이 겹치는 손상) 해석이 InvalidArgument·`PrefabDuplicateNodeGuid`로 거부한다. 주소 열쇠 유일성 검사와 따로 보고, 펼치기 Entity 겹침 검사(`CheckFrameCollision`, 15.17절)는 Entity 경로로 본다.
   - **Entity 경로 한도**: 한 층 풀기는 주소를 얕게 하지만 Entity 경로는 그대로 두므로, 얕아진 P를 다시 깊이 중첩하면 Entity 경로가 주소 깊이보다 길어진다. 그래서 Entity 경로·틀에는 주소 깊이(`MaxPrefabNestingDepth` = 16)와 다른 상수 `MaxPrefabEntityPathDepth` = 64(PrefabLimits.h)를 둔다.
-    - 만드는 쪽이 거부한다: 한 층 풀기(J·M' 틀과 그 안 가장 긴 Entity 경로), 중첩 추가·저장(`SavePrefab`이 펼친 원형의 Entity 경로를 본다). InvalidArgument·`PrefabDepthExceeded`이고 Error 로그다.
+    - 만드는 쪽이 거부한다: 한 층 풀기(J·M' 틀과 그 안 가장 긴 Entity 경로), 저장(`SavePrefab`이 중첩 배치마다 틀 길이 + 그 원형의 가장 긴 Entity 경로를 본다 — prefab 세션의 중첩 추가는 이 저장이 막는다). InvalidArgument·`PrefabDepthExceeded`이고 Error 로그다.
+    - 레벨 인스턴스 집합의 추가 중첩(`AddPrefabAddedNested`)은 주소 깊이와 같은 꼴로 그 결과 해석이 CapacityExceeded·`PrefabDepthExceeded`로 거부한다(미리 따로 보지 않는다 — 추가 중첩 층의 Entity 접두는 틀이 있는 주 층에서만 생긴다).
     - 해석 때 넘는 일은 저장 뒤 안쪽 prefab이 바뀐 경우뿐이다. 주소 깊이가 넘을 때와 같은 `PrefabDepthExceeded`다(지금 규칙과 같은 꼴).
 - **O4 — 복제는 틀을 정규형으로**: 레벨 복제 다시 매기기(PF5g `PrefabPlacementRemapHook`)는 새 instanceGuid를 주고 틀을 비운다. 대응표는 옛 Entity(옛 틀로 계산) → 새 Entity(`Derive(새 instanceGuid, e)`)다. 복제본은 새 정체성이므로 틀을 이어 갈 까닭이 없다.
   - 복제 걷기(`AddExpandedEntities`)는 주소 접두로 Entity를 만들지 않고 원형 `NodeEntity`(Entity 경로)를 쓴다. 중첩 배치 틀이 그 안에 들어 있다.
@@ -122,15 +123,17 @@
 | `PrefabExpand` `CheckFrameCollision` | 주소 Entity | Entity 경로 |
 | `PrefabSpawn` root Entity·`IssueInstanceEntity`·`InstanceRemap`·이미 있는 인스턴스 확인 | `Derive(I, e)` | `PrefabInstanceEntity`(틀) |
 | `PrefabOverrideApply` 층 root Entity·`absorbKeepsEntity` | `NodeEntity` | Entity(추가 NodeGuid와 비교) |
-| `PrefabApplyPlan` 주소 Entity 표 | `NodeEntity` | Entity(수집이 정규화한 값과 대조 — 찾은 노드 `NodeEntity`, 추가 노드는 NodeGuid) |
-| `PrefabApplyTargets` 안쪽 목표 값 대응표 | `AddressEntity(p ++ rel) → AddressEntity(rel)` | 틀을 뗀 Entity 경로 |
+| `PrefabApplyPlan` 주소 Entity 표 | `NodeEntity` | Entity(수집이 정규화한 값과 대조 — 원형 주소는 `PrefabArchetype::AddressEntity`, 추가 노드는 NodeGuid) |
+| `PrefabApplyTargets` 안쪽 목표 값 대응표 | `AddressEntity(p ++ rel) → AddressEntity(rel)` | 두 원형의 `AddressEntity`(틀을 뗀 Entity 경로) |
 | `PrefabOverrideCollect` Entity 표·지운 Actor 표·추가 노드 | `Derive(I, …)` | `PrefabInstanceEntity`(틀) |
 | `PrefabRevertPlanner` | `Derive(I, …)` | `PrefabInstanceEntity`(틀) |
 | `PrefabEditing` 저장 대조(어긋나면 Fatal) | `Derive(I, AddressEntity(address))` | 주소 → `FindNode` → `NodeEntity` → 틀로 감쌈 |
 | `PrefabEditing` 명시 표지 열쇠 | `NodeEntity` | Key |
 | `PrefabExplicitOverrides` 표지 열쇠·`ApplyAliases` | `NodeEntity` 호출 포함 | Key(`NodeKey`) |
 | `PrefabOverrideMerge` `slots` | 주소 Entity | Key |
-| `PrefabPlacementRemap` `AddExpandedEntities`·대응표 | 주소 접두로 Entity | 원형 `NodeEntity`(Entity 경로) + 새 틀(O4) |
+| `PrefabPlacementRemap` `AddExpandedEntities`·대응표 | 주소 접두로 Entity | 걷기 접두를 Entity 접두(중첩 배치 틀, 없으면 [N])로 + 새 틀(O4) |
+
+원형에 없는 주소(고아)의 Entity는 `PrefabArchetype::AddressEntity`가 가장 긴 접두 경로 행의 Entity 경로에 나머지 주소를 이어 계산한다. 사라진 경로 행 아래 더 깊은 중첩 틀은 알 수 없어 주소로 잇는다. 복제 걷기(`PrefabPlacementRemap`)는 원형 대신 prefab 에셋을 걸으므로 override 집합 주소의 경로 안쪽 틀을 모른다. 살아 있는 노드는 각 prefab `nodeInfo`를 Entity 접두로 걸어 맞게 대응하고, 집합 주소만 있는 고아는 주소로 계산한다(그 값을 가리키는 Actor는 없다 — 고아 값의 SoftEntityId만 옛 공간에 남는 한계).
 | `PrefabSessionUnpack` 새 NodeGuid·Actor `entityGuid` 대조 | `Derive(세션 인스턴스, …)` | 세션 인스턴스 틀 |
 | `PrefabSessionUnpack` 별칭 열쇠 | 주소 Entity | Key |
 | 펼친 원형 별칭 표 | 주소 Entity | Key |
@@ -172,3 +175,23 @@
 
 - 1:1 대응: 노드마다 주소를 대조하는 것만으로는 부족하다. 펼친 원형은 지운 노드를 빼고 추가 노드를 넣기 때문이다. 대조 대상은 `BuildOverridePlan(J 층 원형, O)`의 실효 노드이고, 주소·kind·subobject id·Outer와 Actor Entity를 함께 본다(O5 대응 확인).
 - 접두 별칭 대 노드 별칭 넓히기: 접두 별칭을 따로 둔다. 해석은 노드 별칭과 제한 반복으로 잇고, 명시 표지는 원형 쪽에서 늘어놓아 옮긴다(O6).
+
+#### 16.33.6 PF7e3a 구현
+
+- **형식**:
+  - `MaxPrefabEntityPathDepth` = 64(`PrefabLimits.h` — `MaxPrefabNestingDepth + 1` 이상 static_assert).
+  - `PrefabPlacement::entityFrame`(`MaxElements = 64` — 시험 `PrefabPlacement_EntityFrameMaxElementsMatchesLimit`), `IsCanonicalPrefabEntityFrame`.
+  - `PrefabInstanceEntity(I, 틀, e)`, `SpawnPrefabParams::entityFrame`, 추적 항목 `entityFrame`.
+  - 원형 경로 행 `entityPath`(비면 path), `NodeKey`·`NodeEntity` 가름, 주소 → Entity `PrefabArchetype::AddressEntity`(고아 포함).
+  - 해시 뒤 칸 `EntityFrameSection = 2`(틀 있는 중첩 배치가 있을 때만 — 틀 없는 구성의 golden은 그대로).
+- **거부**:
+  - spawn: 정규형이 아닌 틀 InvalidArgument. 배치 해석·모양 검증: CorruptData·`CorruptPackage`(Loaded).
+  - 해석: Entity 경로 한도 CapacityExceeded·`PrefabDepthExceeded`, 틀이 겹친 두 노드 InvalidArgument·`PrefabDuplicateNodeGuid`(펼치기 `CheckOutputEntities`와 Finish 둘 다 본다).
+  - 저장: `CheckNestedEntityDepth` InvalidArgument·`PrefabDepthExceeded`.
+  - 수집·되돌리기: 입력 틀이 살아 있는 첫 원형 Actor의 entityGuid와 어긋나면 InvalidArgument(Error 로그 — 틀을 빠뜨린 호출자를 크게 알린다).
+- **World**: Entity 대응표 겹침 검사(`from` 둘·`to` 둘)가 로그 없이 InvalidArgument를 내던 것을 Error 로그로 바꿨다.
+- **복제**: 레벨 복제 hook과 편집기 복사가 틀을 비운다. 옛 Entity는 옛 틀로 계산한다.
+- **시험**:
+  - Prefab: `PrefabEntityFrame_*` 다섯(Key·Entity 가름, spawn 틀, 겹침, 한도, 검증·해시), 해시 golden 시험에 틀 칸 토글.
+  - PrefabEditor: `PrefabPlacementRemap_FramedPlacementClearsFrame`, `PrefabPlacement_FramedPlacementRoundTrip`(capture·복사·저장·다시 열기), `PrefabPlacement_FramedSelfReferenceRoundTrip`(수집 왕복), `PrefabEditing_SaveFramedNestedPlacement`(저장 대조 길·다시 읽기·고아 Entity), `PrefabEditing_SaveRejectsFramedEntityPathOverLimit`(경계 대조), `PrefabEditing_ResolvePlacementRejectsNonCanonicalFrame`.
+- TestContent에는 prefab 콘텐츠가 없어 다시 쿠킹할 것이 없다.

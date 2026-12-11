@@ -93,10 +93,14 @@ struct PrefabArchetypeAccess;
 // 19-Pf7c2Apply.ko.md). 0번 원소는 빈 경로다.
 struct PrefabArchetypePath {
     explicit PrefabArchetypePath(Allocator& allocator) noexcept
-        : path(allocator), transforms(allocator) {
+        : path(allocator), entityPath(allocator), transforms(allocator) {
     }
 
     Array<Guid> path;
+    // Entity 경로다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O3 — 중첩 배치 틀을 이은
+    // 값, 길이 MaxPrefabEntityPathDepth 이하). 비면 path와 같다. 노드 Entity는
+    // DerivePrefabAddressEntity(Entity 경로, NodeGuid)이고 주소 열쇠는 path로 계산한다.
+    Array<Guid> entityPath;
     Array<Transform> transforms;
     AssetId prefab{};
 };
@@ -212,10 +216,30 @@ public:
         return paths_.View();
     }
 
-    // 노드 k의 주소 Entity다: DerivePrefabAddressEntity(Paths()[NodePaths()[k]].path,
-    // NodeInfo()[k].node) — Actor 노드면 본문 entityGuid와 같다(빈 경로면 NodeGuid). k는
-    // NodeCount() 미만이어야 한다(계약 위반은 fatal).
+    // 노드 k의 인스턴스 지역 Entity다: DerivePrefabAddressEntity(Entity
+    // 경로(Paths()[NodePaths()[k]]의 entityPath — 비면 path), NodeInfo()[k].node) — Actor 노드면
+    // 본문 entityGuid와 같다(빈 경로면 NodeGuid). spawn 다시 매기기·수집 Entity 표·Entity 대조가
+    // 쓴다. k는 NodeCount() 미만이어야 한다(계약 위반은 fatal).
     Guid NodeEntity(uint32 node) const noexcept;
+
+    // 노드 k의 주소 열쇠다: DerivePrefabAddressEntity(Paths()[NodePaths()[k]].path,
+    // NodeInfo()[k].node) — 주소 색인·별칭 열쇠·명시 표지 열쇠·병합 칸이 쓴다(Docs/Design/Prefab/
+    // 24-Pf7e3OneLevel.ko.md 16.33.2절 O3). 중첩 배치 틀이 없으면 NodeEntity와 같다. k는
+    // NodeCount() 미만이어야 한다(계약 위반은 fatal).
+    //
+    // 사용 예:
+    //   if (archetype.NodeKey(node) == DerivePrefabAddressEntity(path, guid)) { /* 같은 주소 */ }
+    Guid NodeKey(uint32 node) const noexcept;
+
+    // 주소 (path, node)의 인스턴스 지역 Entity다(원형에 없는 주소 — 고아 — 도 계산한다). 찾은
+    // 노드(FindNode — 별칭 포함)면 NodeEntity, 아니면 path의 가장 긴 접두와 같은 경로 행의 Entity
+    // 경로(비면 그 path)에 나머지 경로를 이어 계산한다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md
+    // 16.33.3절). 중첩 배치 틀이 없는 원형이면 DerivePrefabAddressEntity(path, node)와 같다.
+    // 사라진 경로 행 아래 더 깊은 틀은 알 수 없어 주소로 잇는다.
+    //
+    // 사용 예:
+    //   const Guid entity = archetype.AddressEntity(address.instancePath.View(), address.node);
+    Guid AddressEntity(Span<const Guid> path, const Guid& node) const noexcept;
 
     // Roots()[root]의 경로 번호다(앵커 합성이 쓴다 — P6-D5). root는 Roots() 수 미만이어야 한다.
     uint32 RootAnchorPath(uint32 root) const noexcept;
@@ -305,11 +329,14 @@ private:
     Array<PrefabNodeInfo> nodeInfo_;
     Array<WorldBodyType> bodyTypes_;
     Array<WorldBodySubobject> bodySubobjects_;
-    // 노드마다 경로 번호와 주소 Entity다(nodeInfo_와 같은 길이).
+    // 노드마다 경로 번호, Entity, 주소 열쇠다(nodeInfo_와 같은 길이).
     Array<uint32> nodePaths_;
     Array<Guid> nodeEntities_;
+    Array<Guid> nodeKeys_;
     Array<PrefabArchetypePath> paths_;
-    // 주소 Entity → 노드 번호다.
+    // 경로 행 가운데 Entity 경로를 따로 가진 행이 있는지다(AddressEntity의 빠른 길).
+    bool framed_ = false;
+    // 주소 열쇠 → 노드 번호다.
     HashMap<Guid, uint32> nodeIndex_;
     // 펼친 주소 별칭과 그 색인(별칭 from의 주소 Entity → 그 열쇠 사슬의 첫 aliases_ 번호)이다.
     // 주소 Entity는 합성이라([Q] ++ ([M], X)와 ([Q], AddressEntity([M], X))가 같다) 한 열쇠에 같은

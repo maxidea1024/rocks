@@ -717,12 +717,17 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
     placement.instanceGuid = record.instanceGuid;
     placement.baseRevision = record.resolvedRevision;
     placement.transform = record.transform;
+    if (!placement.entityFrame.TryAppend(record.entityFrame.View())) {
+        return PrefabEditFail(failure, ErrorCode::OutOfMemory, asset);
+    }
+
     if (auto assigned = placement.prefab.TryAssign(record.asset, StringView()); !assigned) {
         return PrefabEditFail(failure, assigned.Error(), asset);
     }
 
     PrefabCollectInput collect;
     collect.instanceGuid = record.instanceGuid;
+    collect.entityFrame = record.entityFrame.View();
     collect.nodes = nodes.View();
     collect.added = added.View();
     collect.addedRoots = keptRoots.View();

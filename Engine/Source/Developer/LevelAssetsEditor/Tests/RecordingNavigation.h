@@ -43,6 +43,18 @@ public:
         return Result<NavLocation>::Failure(ErrorCode::NotFound);
     }
 
+    Result<Vec3d> PolyCenter(uint32, NavPolyRef) noexcept override {
+        return Result<Vec3d>::Failure(ErrorCode::NotReady);
+    }
+
+    bool LinkEndPoints(uint32, NavPolyRef, Vec3d&, Vec3d&) noexcept override {
+        return false;
+    }
+
+    Result<Vec3d> ClosestPointOnPoly(uint32, NavPolyRef, const Vec3d&) noexcept override {
+        return Result<Vec3d>::Failure(ErrorCode::NotReady);
+    }
+
     NavPathWatchId WatchPath(const NavPath&, NavPathWatchDelegate,
                              const NavPathQuery*) noexcept override {
         return InvalidNavPathWatchId;

@@ -1,0 +1,120 @@
+#pragma once
+
+#include <Base/NumericLimits.h>
+#include <Core/Math/Vector3.h>
+#include <World/Navigation/NavCrowdAgentParams.h>
+#include <World/Navigation/NavPolyRef.h>
+
+namespace rocks {
+
+// 모든 group을 피한다는 마스크다(UE GetCrowdAgentGroupsToAvoid 기본 MAX_int32).
+inline constexpr uint32 NavCrowdAllGroups = static_cast<uint32>(NumericLimits<int32>::Max());
+
+// crowd agent 접점이다(Docs/Design/Navigation 7.3절 — UE ICrowdAgentInterface와 따라가기 컴포넌트가
+// 받는 알림). crowd가 매 Tick 위치·속도·최대 속력을 읽고, 계산한 속도를 ApplyCrowdVelocity로
+// 돌려준다. 위치는 UE 좌표(cm)다.
+//
+// 수명: NavCrowd::RegisterAgent에 넘긴 객체는 UnregisterAgent까지 살아야 한다(UE와 같은 계약 —
+// 어기면 해제된 메모리를 읽는다). 알림은 crowd Tick 안(게임 스레드)에서 오고, 안에서 NavCrowd 이동
+// 요청을 불러도 된다(7.2절 ND45).
+//
+// 사용 예:
+//   class Walker : public NavCrowdAgent {
+//   public:
+//       Vec3d CrowdLocation() const noexcept override { return location; }
+//       Vec3d CrowdVelocity() const noexcept override { return velocity; }
+//       void CrowdCollision(float& radius, float& halfHeight) const noexcept override {
+//           radius = 34.0f;
+//           halfHeight = 88.0f;
+//       }
+//       float CrowdMaxSpeed() const noexcept override { return 600.0f; }
+//       NavCrowdAgentParams CrowdParams() const noexcept override {
+//           return NavCrowdFollowerDefaults::Params();
+//       }
+//       void ApplyCrowdVelocity(const Vec3d& newVelocity, const Vec3d&, bool, bool) noexcept
+//       override {
+//           velocity = newVelocity;
+//       }
+//       Vec3d location;
+//       Vec3d velocity;
+//   };
+class NavCrowdAgent {
+public:
+    virtual ~NavCrowdAgent() = default;
+
+    // 지금 위치다(발 위치 — navmesh 높이 근처).
+    virtual Vec3d CrowdLocation() const noexcept = 0;
+    // 지금 속도(cm/s)다.
+    virtual Vec3d CrowdVelocity() const noexcept = 0;
+    // 충돌 원기둥 반경·반 높이(cm)다.
+    virtual void CrowdCollision(float& radius, float& halfHeight) const noexcept = 0;
+    // 최대 속력(cm/s)이다(매 Tick 읽는다).
+    virtual float CrowdMaxSpeed() const noexcept = 0;
+
+    // 회피 group bit다(기본 1).
+    virtual uint32 CrowdAvoidanceGroup() const noexcept {
+        return 1;
+    }
+
+    // 피할 이웃 group 마스크다(기본 모두).
+    virtual uint32 CrowdGroupsToAvoid() const noexcept {
+        return NavCrowdAllGroups;
+    }
+
+    // 무시할 이웃 group 마스크다(기본 없음 — 피할 마스크보다 우선한다).
+    virtual uint32 CrowdGroupsToIgnore() const noexcept {
+        return 0;
+    }
+
+    // crowd 매개변수다(등록·NavCrowd::UpdateAgentParams 때 읽는다 — 기본은 장애물로만).
+    virtual NavCrowdAgentParams CrowdParams() const noexcept {
+        return NavCrowdAgentParams{};
+    }
+
+    // 움직이는 목표를 따라가면 참이고 goal에 지금 목표 위치를 쓴다(UE PostMovePointUpdate — 기본
+    // 거짓).
+    virtual bool CrowdTrackMovingGoal(Vec3d& goal) const noexcept {
+        (void)goal;
+        return false;
+    }
+
+    // crowd가 계산한 속도다(UE ApplyVelocity). nextCorner는 다음 꺾이는 점(link를 지나는 중이면
+    // link 끝점, 꺾이는 점이 없으면 지금 위치), traversingLink는 off-mesh link를 지나는 중인지,
+    // nearEndOfPath는 남은 꺾이는 점이 하나이고 off-mesh link 시작이 아닌지다.
+    virtual void ApplyCrowdVelocity(const Vec3d& velocity, const Vec3d& nextCorner,
+                                    bool traversingLink, bool nearEndOfPath) noexcept {
+        (void)velocity;
+        (void)nextCorner;
+        (void)traversingLink;
+        (void)nearEndOfPath;
+    }
+
+    // 충돌 해소가 옮긴 위치다(NavCrowdSettings::resolveCollisions일 때).
+    virtual void ApplyCrowdPosition(const Vec3d& position) noexcept {
+        (void)position;
+    }
+
+    // 통로 첫 다각형이 바뀌었다(UE OnNavNodeChanged). corridorCount는 남은 통로 다각형 수다.
+    virtual void OnCrowdPolyChanged(NavPolyRef newPoly, NavPolyRef previousPoly,
+                                    int32 corridorCount) noexcept {
+        (void)newPoly;
+        (void)previousPoly;
+        (void)corridorCount;
+    }
+
+    // 움직이는 목표를 따라 crowd 목표를 goal로 옮겼다.
+    virtual void OnCrowdMovingGoalUpdated(const Vec3d& goal) noexcept {
+        (void)goal;
+    }
+
+    // navmesh가 다시 지어져 crowd가 agent를 다시 넣었다(이동 요청은 사라졌다 — 다시 건다, ND39).
+    virtual void OnCrowdReset() noexcept {
+    }
+
+    // crowd에 자리가 없어 계산에서 빠졌다(등록 때·다시 넣을 때 maxAgents 초과 — ND40, Warning도
+    // 남는다).
+    virtual void OnCrowdRejected() noexcept {
+    }
+};
+
+} // namespace rocks

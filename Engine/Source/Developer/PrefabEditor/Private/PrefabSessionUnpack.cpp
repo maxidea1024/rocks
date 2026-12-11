@@ -236,9 +236,10 @@ struct PrefabSessionUnpackAccess {
                 continue;
             }
 
-            auto added =
-                addNode(handle, archetype.NodePaths()[node], info[node].node,
-                        DerivePrefabEntityId(instanceGuid, archetype.NodeEntity(node)), false);
+            auto added = addNode(handle, archetype.NodePaths()[node], info[node].node,
+                                 PrefabInstanceEntity(instanceGuid, record->entityFrame.View(),
+                                                      archetype.NodeEntity(node)),
+                                 false);
             if (!added) {
                 return fail(added.Error());
             }
@@ -256,8 +257,9 @@ struct PrefabSessionUnpackAccess {
             }
 
             const Guid node = record->added[added].node;
-            if (auto made =
-                    addNode(handle, 0, node, DerivePrefabEntityId(instanceGuid, node), false);
+            if (auto made = addNode(
+                    handle, 0, node,
+                    PrefabInstanceEntity(instanceGuid, record->entityFrame.View(), node), false);
                 !made) {
                 return fail(made.Error());
             }
