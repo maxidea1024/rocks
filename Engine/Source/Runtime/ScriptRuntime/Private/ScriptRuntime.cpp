@@ -372,6 +372,9 @@ Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& recor
     }
 
     if (!differs) {
+        // 판정 실패(기반 타입에 클래스 기본값 레코드가 없음 등)도 사유를 남긴다(조용한 거부 금지).
+        reason.AppendFormat("Sparks class '{}': the class defaults check could not run ({})",
+                            record.name.View(), ErrorCodeName(differs.Error()));
         return Result<void>::Failure(differs.Error());
     }
 

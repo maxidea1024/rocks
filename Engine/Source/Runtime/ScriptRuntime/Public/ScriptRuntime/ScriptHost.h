@@ -374,6 +374,26 @@ public:
         return tags_;
     }
 
+    // ---- 엔진 태그 값 변환(18장 22.5절 a2-D3 — 사전이 묶여 있어야 한다, member는 로그 이름) ----
+    // 엔진 → VM `Tag?`: 빈 Guid는 없음, 사전에 없는 Guid도 없음이고 member 이름으로 Warning을
+    // 남긴다. slots는 TagSlots개(있음 표지·이름 번호)다.
+    void TagSlotsOf(Guid id, StringView member, uint64* slots) const noexcept;
+    // 엔진 → VM `Tag`(없음이 없다): 저장 id의 이름 번호다. 빈·사전에 없는 id는 0이다(로그 없음 —
+    // 호출자가 계약 위반을 알린다).
+    uint64 TagNumberOf(Guid id) const noexcept;
+    // 엔진 → VM `TagSet`: 빈·모르는 id를 빼고(뺀 수를 Warning으로) 정렬·중복 제거한 버퍼다(비면
+    // null). 할당 실패는 OutOfMemory다.
+    Result<sparks::VmBuffer*> TagSetOf(sparks::VmExecution& execution, Span<const Guid> ids,
+                                       StringView member) noexcept;
+    // TagSetOf의 번호 목록이다(빈·모르는 id를 뺀 정렬·중복 제거 번호 — out을 바꾼다).
+    Result<void> TagNumbersOf(Span<const Guid> ids, StringView member, Array<uint64>& out) noexcept;
+    // VM → 엔진 `Tag?`: 없음은 빈 Guid다. 번호가 이 사전 밖이면 거짓이다(계약 위반 — 원인 로그).
+    bool GuidOfTagSlots(const uint64* slots, StringView member, Guid& out) const noexcept;
+    // VM → 엔진 `TagSet`: 명시 태그 번호 순 저장 id다. 버퍼 종류·번호가 맞지 않으면
+    // InvalidArgument(원인 로그), 할당 실패는 OutOfMemory다.
+    Result<void> GuidsOfTagSet(const sparks::VmBuffer* buffer, StringView member,
+                               Array<Guid>& out) noexcept;
+
     // 정의한 host 이벤트 수다.
     usize HostEventCount() const noexcept {
         return hostEvents_.Size();
@@ -951,21 +971,6 @@ private:
     // 태그 값을 쓰는 묶음의 준비다: 사전과 저장 struct 멤버 FieldId(Tag::id·TagSet::tags)를
     // 확인한다. 실패는 why(사유)와 오류다(사전 없음 WrongContext, 타입 미등록 NotFound).
     Result<void> PrepareTagValues(const char*& why) noexcept;
-    // 엔진 → VM `Tag?`: 빈 Guid는 없음, 사전에 없는 Guid도 없음이고 member 이름으로 Warning을
-    // 남긴다. slots는 TagSlots개(있음 표지·이름 번호)다.
-    void TagSlotsOf(Guid id, StringView member, uint64* slots) const noexcept;
-    // 엔진 → VM `TagSet`: 빈·모르는 id를 빼고(뺀 수를 Warning으로) 정렬·중복 제거한 버퍼다(비면
-    // null). 할당 실패는 OutOfMemory다.
-    Result<sparks::VmBuffer*> TagSetOf(sparks::VmExecution& execution, Span<const Guid> ids,
-                                       StringView member) noexcept;
-    // TagSetOf의 번호 목록이다(빈·모르는 id를 뺀 정렬·중복 제거 번호 — out을 바꾼다).
-    Result<void> TagNumbersOf(Span<const Guid> ids, StringView member, Array<uint64>& out) noexcept;
-    // VM → 엔진 `Tag?`: 없음은 빈 Guid다. 번호가 이 사전 밖이면 거짓이다(계약 위반 — 원인 로그).
-    bool GuidOfTagSlots(const uint64* slots, StringView member, Guid& out) const noexcept;
-    // VM → 엔진 `TagSet`: 명시 태그 번호 순 저장 id다. 버퍼 종류·번호가 맞지 않으면
-    // InvalidArgument(원인 로그), 할당 실패는 OutOfMemory다.
-    Result<void> GuidsOfTagSet(const sparks::VmBuffer* buffer, StringView member,
-                               Array<Guid>& out) noexcept;
     // source의 경로 steps[0, count)에 있는 태그 저장 값을 읽고 쓴다(steps는 MaxPropertyPathSteps
     // 칸 — 뒤 두 칸을 멤버 단계로 쓴다).
     Result<Guid> ReadTagAt(const PathTarget& source, PathStep* steps, usize count) noexcept;
