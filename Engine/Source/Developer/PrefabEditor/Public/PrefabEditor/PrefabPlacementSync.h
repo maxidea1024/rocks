@@ -114,7 +114,7 @@ public:
     // 같은 구성으로 다시 spawn하므로 받는다. 오류: CollectInstances·fill·CapturePrefabPlacement의
     // 오류, Save인데 추가 중첩이 있음 InvalidArgument(Error 로그 — 진단 코드
     // PrefabOverridePathInvalid를 로그에 적는다, sync hook에는 진단 칸이 없다),
-    // PrefabLevelPlacements::CollectFailed의 오류(Save인데 보관하지 못한 원소), 할당 실패.
+    // 할당 실패(보관하지 못한 원소는 World가 Save sync를 먼저 거부한다 — Prefab 16.6a절).
     //
     // 사용 예:
     //   Array<InstancedStruct<>> preview(allocator);

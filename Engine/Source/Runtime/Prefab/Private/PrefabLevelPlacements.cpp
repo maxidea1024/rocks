@@ -59,6 +59,24 @@ Result<void> CopyPlacement(World& world, ObjectHandle level, uint32 index,
     });
 }
 
+// 깊이 칸을 범위 동안 올려 둔다(이른 return에도 내린다).
+class DepthScope {
+public:
+    explicit DepthScope(uint32& depth) noexcept : depth_(depth) {
+        ++depth_;
+    }
+
+    ~DepthScope() {
+        --depth_;
+    }
+
+    DepthScope(const DepthScope&) = delete;
+    DepthScope& operator=(const DepthScope&) = delete;
+
+private:
+    uint32& depth_;
+};
+
 } // namespace prefab_level_placements
 
 struct PrefabLevelPlacementsAccess {
@@ -68,17 +86,20 @@ struct PrefabLevelPlacementsAccess {
 
     // RetryFailedPrefabPlacements 본체다(16.6a절).
     static Result<uint32> Retry(PrefabLevelPlacements& placements, ObjectHandle level) noexcept {
-        if (!placements.LevelAlive(level)) {
-            return Result<uint32>::Failure(ErrorCode::StaleHandle);
+        // 파괴 대기 Level에는 다시 펼치지 않는다(배치 API와 같은 검사).
+        if (auto checked = placements.Prefabs().GetWorld().CheckPlacementLevel(level); !checked) {
+            return Result<uint32>::Failure(checked.Error());
         }
 
         placements.PruneFailed();
-        // SpawnPrefabPlacement는 배치 hook을 부르지 않으므로 보관 표가 그 사이에 바뀌지 않는다.
+        // SpawnPrefabPlacement는 배치 hook을 부르지 않으므로 보관 표가 그 사이에 바뀌지 않는다 —
+        // KeepFailed가 이 안에서 불리면 Fatal로 막는다(retrying_).
+        prefab_level_placements::DepthScope retrying(placements.retrying_);
         auto& failed = placements.failed_;
         uint32 remaining = 0;
         usize at = 0;
         while (at < failed.Size()) {
-            if (failed[at].level != level || failed[at].lost != ErrorCode::None) {
+            if (failed[at].level != level) {
                 ++at;
                 continue;
             }
@@ -204,6 +225,9 @@ Result<uint32> PrefabLevelPlacements::OnSpawn(World& world, ObjectHandle level,
                                               Span<const uint32> elements, void* user) noexcept {
     PrefabLevelPlacements& self = *static_cast<PrefabLevelPlacements*>(user);
     uint32 failed = 0;
+    // 보관하지 못한 첫 오류다 — 나머지를 펼친 뒤 hook 오류로 돌려준다(World가 Save sync를 거부하고
+    // 편집기 열기가 읽기 전용으로 둔다, 16.6a절).
+    ErrorCode unkept = ErrorCode::None;
     for (const uint32 index : elements) {
         PrefabPlacement placement(self.allocator_);
         AssetDiagnostic diagnostic;
@@ -226,9 +250,17 @@ Result<uint32> PrefabLevelPlacements::OnSpawn(World& world, ObjectHandle level,
                        "expanded ({Error}, {Code}, PrefabPlacementSpawnFailed)",
                        placement.prefab.asset.value, placement.instanceGuid, level.slot,
                        ErrorCodeName(error), AssetDiagnosticName(diagnostic.code));
-            self.KeepFailed(world, level, index);
+            if (auto kept = self.KeepFailed(world, level, index);
+                !kept && unkept == ErrorCode::None) {
+                unkept = kept.Error();
+            }
+
             ++failed;
         }
+    }
+
+    if (unkept != ErrorCode::None) {
+        return Result<uint32>::Failure(unkept);
     }
 
     return Result<uint32>::Success(failed);
@@ -238,27 +270,46 @@ bool PrefabLevelPlacements::LevelAlive(ObjectHandle level) const noexcept {
     return prefabs_->GetWorld().GetLevelAsset(level).IsOk();
 }
 
-void PrefabLevelPlacements::PruneFailed() noexcept {
+namespace prefab_level_placements {
+
+// Level 레코드가 없어진 항목을 순서를 지켜 지운다.
+template <class Entry, class Alive>
+void PruneByLevel(Array<Entry>& entries, Alive alive) noexcept {
     usize kept = 0;
-    for (usize at = 0; at < failed_.Size(); ++at) {
-        if (!LevelAlive(failed_[at].level)) {
+    for (usize at = 0; at < entries.Size(); ++at) {
+        if (!alive(entries[at].level)) {
             continue;
         }
 
         if (kept != at) {
-            failed_[kept] = Move(failed_[at]);
+            entries[kept] = Move(entries[at]);
         }
 
         ++kept;
     }
 
-    if (kept != failed_.Size()) {
-        auto removed = failed_.TryRemoveAt(kept, failed_.Size() - kept);
+    if (kept != entries.Size()) {
+        auto removed = entries.TryRemoveAt(kept, entries.Size() - kept);
         (void)removed;
     }
 }
 
-void PrefabLevelPlacements::KeepFailed(World& world, ObjectHandle level, uint32 index) noexcept {
+} // namespace prefab_level_placements
+
+void PrefabLevelPlacements::PruneFailed() noexcept {
+    const auto alive = [this](ObjectHandle level) noexcept { return LevelAlive(level); };
+    prefab_level_placements::PruneByLevel(failed_, alive);
+}
+
+Result<void> PrefabLevelPlacements::KeepFailed(World& world, ObjectHandle level,
+                                               uint32 index) noexcept {
+    if (retrying_ != 0) {
+        Log::Error(prefab_level_placements::LogPrefabPlacement,
+                   "Prefab placement keeping ran inside RetryFailedPrefabPlacements; the retried "
+                   "placement it holds would move");
+        platform::Fatal("PrefabLevelPlacements::KeepFailed inside a retry");
+    }
+
     PruneFailed();
     FailedPlacement entry;
     entry.level = level;
@@ -282,53 +333,41 @@ void PrefabLevelPlacements::KeepFailed(World& world, ObjectHandle level, uint32 
         entry.element = Move(copy.Value());
         return Result<void>::Success();
     });
-    if (!cloned) {
-        // 사본이 없으면 저장 sync가 이 원소를 낼 수 없다 — Save sync가 거부한다(16.6a절).
-        Log::Error(prefab_level_placements::LogPrefabPlacement,
-                   "Prefab placement element {Index} in level slot {Level} could not be kept "
-                   "({Error}); saving the level is refused until it is reopened",
-                   index, level.slot, ErrorCodeName(cloned.Error()));
-        entry.lost = cloned.Error();
-        if (auto pushed = failed_.TryPushBack(Move(entry)); !pushed) {
-            Log::Error(prefab_level_placements::LogPrefabPlacement,
-                       "Prefab placement element {Index} in level slot {Level} could not be "
-                       "marked as lost ({Error}); saving the level drops it",
-                       index, level.slot, ErrorCodeName(pushed.Error()));
+    // 같은 instanceGuid 뒤(upper bound)에 넣는다 — 비었거나 같은 Guid의 다른 원소도 따로 남고 같은
+    // Guid끼리는 원래 원소 순서다(spawn hook이 원소를 오름차순으로 넘긴다).
+    ErrorCode error = cloned ? ErrorCode::None : cloned.Error();
+    if (error == ErrorCode::None) {
+        usize at = 0;
+        while (at < failed_.Size() && !GuidLess(entry.instanceGuid, failed_[at].instanceGuid)) {
+            ++at;
         }
 
-        return;
-    }
-
-    // 같은 (Level, instanceGuid)는 새 사본으로 바꾸고, 아니면 GuidLess 자리에 넣는다.
-    usize at = 0;
-    while (at < failed_.Size() && GuidLess(failed_[at].instanceGuid, entry.instanceGuid)) {
-        ++at;
-    }
-
-    for (usize same = at; same < failed_.Size() && failed_[same].instanceGuid == entry.instanceGuid;
-         ++same) {
-        if (failed_[same].level == level && failed_[same].lost == ErrorCode::None) {
-            failed_[same] = Move(entry);
-            return;
+        if (auto inserted = failed_.TryInsert(Move(entry), at); !inserted) {
+            error = inserted.Error();
         }
     }
 
-    if (auto inserted = failed_.TryInsert(Move(entry), at); !inserted) {
-        Log::Error(prefab_level_placements::LogPrefabPlacement,
-                   "Prefab placement element {Index} in level slot {Level} could not be kept "
-                   "({Error}); saving the level drops it",
-                   index, level.slot, ErrorCodeName(inserted.Error()));
+    if (error == ErrorCode::None) {
+        return Result<void>::Success();
     }
+
+    // 사본이 없으면 저장 sync가 이 원소를 낼 수 없다 — hook 오류로 World가 Save sync를 거부한다.
+    Log::Error(
+        prefab_level_placements::LogPrefabPlacement,
+        "Prefab placement element {Index} in level slot {Level} could not be kept ({Error}); "
+        "saving the level is refused until it is reopened",
+        index, level.slot, ErrorCodeName(error));
+    return Result<void>::Failure(error);
 }
 
-usize PrefabLevelPlacements::FailedCount(ObjectHandle level) const noexcept {
+uint32 PrefabLevelPlacements::FailedCount(ObjectHandle level) const noexcept {
     if (!LevelAlive(level)) {
         return 0;
     }
 
-    usize count = 0;
+    uint32 count = 0;
     for (const FailedPlacement& entry : failed_) {
-        if (entry.level == level && entry.lost == ErrorCode::None) {
+        if (entry.level == level) {
             ++count;
         }
     }
@@ -337,7 +376,6 @@ usize PrefabLevelPlacements::FailedCount(ObjectHandle level) const noexcept {
 }
 
 Result<void> PrefabLevelPlacements::CollectFailed(ObjectHandle level,
-                                                  LevelPlacementSyncPurpose purpose,
                                                   Array<InstancedStruct<>>& out) const noexcept {
     if (!LevelAlive(level)) {
         return Result<void>::Success();
@@ -347,18 +385,6 @@ Result<void> PrefabLevelPlacements::CollectFailed(ObjectHandle level,
     for (const FailedPlacement& entry : failed_) {
         if (entry.level != level) {
             continue;
-        }
-
-        if (entry.lost != ErrorCode::None) {
-            if (purpose != LevelPlacementSyncPurpose::Save) {
-                continue;
-            }
-
-            Log::Error(prefab_level_placements::LogPrefabPlacement,
-                       "Level slot {Level} has a prefab placement that failed to expand and could "
-                       "not be kept ({Error}); saving would drop it, reopen the level first",
-                       level.slot, ErrorCodeName(entry.lost));
-            return Result<void>::Failure(entry.lost);
         }
 
         auto copy = entry.element.TryClone(allocator_);
@@ -389,10 +415,8 @@ Result<void> PrefabLevelPlacements::OnSync(World& world, ObjectHandle level,
                                            Array<InstancedStruct<>>& out, void* user) noexcept {
     PrefabLevelPlacements& self = *static_cast<PrefabLevelPlacements*>(user);
     if (self.sync_.sync != nullptr) {
-        ++self.syncing_;
-        auto synced = self.sync_.sync(self, level, purpose, out, self.sync_.user);
-        --self.syncing_;
-        return synced;
+        prefab_level_placements::DepthScope syncing(self.syncing_);
+        return self.sync_.sync(self, level, purpose, out, self.sync_.user);
     }
 
     // sync 몫이 없으면(게임 World) 배치 기록을 그대로 둔다. 지역 목록을 다 만든 뒤 옮긴다(실패하면

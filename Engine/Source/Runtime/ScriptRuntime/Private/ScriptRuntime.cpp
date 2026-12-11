@@ -27,9 +27,9 @@ bool GoneOrDestroyed(ErrorCode error) noexcept {
 
 ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                              const ObjectAccessContext& access) noexcept
-    : allocator_(&allocator), host_(allocator, registry, access), modules_(allocator),
-      classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
-      eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
+    : allocator_(&allocator), types_(&registry.Types()), host_(allocator, registry, access),
+      modules_(allocator), classes_(allocator), enums_(allocator), structs_(allocator),
+      instances_(allocator), eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
       eventBuffers_(allocator), dirty_(allocator), flushing_(allocator), notifying_(allocator),
       starts_(allocator), startsDone_(allocator), session_(allocator, &host_) {
     host_.SetFieldWriteSink(&ScriptRuntime::OnScriptFieldWritten, this);
@@ -130,6 +130,18 @@ uint32 ScriptRuntime::EngineWatchSlots() const noexcept {
 uint64 ScriptRuntime::DroppedEngineEvents() const noexcept {
     return session_.DroppedNativeEvents() +
            (eventLinks_ == nullptr ? 0 : eventLinks_->DroppedDeliveries());
+}
+
+Result<uint32> ScriptRuntime::DefineHostEvent(const ScriptHostEventDesc& desc) noexcept {
+    // 링크가 정의를 본다: 이미 링크한 모듈의 참조는 다시 묶지 않는다(19.14절 f3e-D1).
+    if (!modules_.IsEmpty()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks host event '{Event}' must be defined before any module is added",
+                   desc.name);
+        return Result<uint32>::Failure(ErrorCode::WrongContext);
+    }
+
+    return host_.DefineHostEvent(desc);
 }
 
 Result<const sparks::VmLinkedModule*> ScriptRuntime::AddModule(const sparks::BytecodeModule& module,

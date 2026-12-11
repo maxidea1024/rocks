@@ -1236,6 +1236,18 @@ Result<void> VmSession::CloseSession() noexcept {
     // admission 차단 → 모든 instance Detach(정지 실행 취소·유지 자원·연결) → 큐·Changed 자리 폐기 →
     // 연결·대기 표 해제(SL 9.1절). 사용자 코드를 돌리지 않는다.
     closed_ = true;
+    static_cast<void>(ReleaseWorldState()); // 실행 중이 아니라 실패하지 않는다
+    faults_.Clear();
+    return Result<void>::Success();
+}
+
+Result<void> VmSession::ReleaseWorldState() noexcept {
+    if (execution_.running_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 엔진 객체를 가리킬 수 있는 것을 모두 버린다(16장 g1-D1 — instance 밖에서 Ref를 쥐는 곳은
+    // session 쪽 큐·inbox·쓰기 기록·요청·대기뿐이다). 사용자 코드를 돌리지 않는다.
     DetachAll();
     for (uint32 at = 0; at < suspended_.Size(); ++at) {
         if (suspended_[at].live) {
@@ -1281,7 +1293,6 @@ Result<void> VmSession::CloseSession() noexcept {
     requests_.Clear();
     destroys_.Clear();
     deliveries_.Clear(); // 모듈 포인터를 남기지 않는다(닫은 뒤 모듈을 먼저 놓아도 된다)
-    faults_.Clear();
     stateChanges_ = VmStateChanges{};
     execution_.logs_.Clear();
     execution_.logText_.Clear();

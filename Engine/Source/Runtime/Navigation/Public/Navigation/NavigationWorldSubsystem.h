@@ -142,11 +142,13 @@ private:
     uint64 tileRebuildCount_ = 0;
     NavRuntimeGeneration runtimeGeneration_ = NavRuntimeGeneration::Static;
     bool skipHeightCheck_ = false;
-    // Static에서 바뀜을 버린 것을 알렸다(처음 한 번 Info).
-    bool staticNoticeLogged_ = false;
+    // Static·DynamicModifiersOnly가 따라가지 않는 바뀜을 버린 것을 알렸다(처음 한 번 Info).
+    bool ignoredChangeLogged_ = false;
     bool built_ = false;
     // 다음 Tick에 전체를 다시 짓는다(빌드 실패 재시도·경계 바뀜·갱신 실패).
     bool fullRebuildRequested_ = false;
+    // 메모리 부족 재시도 중이다(Warning은 재시도에 들어갈 때 한 번).
+    bool buildRetrying_ = false;
     bool warnedUnknownName_ = false;
     bool warnedUnknownSize_ = false;
 };

@@ -426,6 +426,8 @@ TEST(ShadowSetup_PackShadowViewData) {
     CHECK(data[8].x == 2048.0f && data[8].y == 1.0f / 2048.0f && data[8].z == 0.5f);
     // SSS 투과 그림자(32.3절 RS9a1): 칸 6 z = 1/(far − near), 칸 8 w = 깊이 bias.
     CHECK(Near(data[6].z, 1.0 / (setup.farZ - setup.nearZ), 1e-9) && data[8].w == setup.depthBias);
+    // local 칸 7 x = 1 / 안쪽 해상도(32.7절 — point 투과 표본 반경), 나머지 0.
+    CHECK(data[7].x == 1.0f / 248.0f && data[7].y == 0.0f && data[7].w == 0.0f);
     setup.placed = false;
     render::PackShadowViewData(setup, spot, settings, camera, 2048, data);
     CHECK(data[6].w == 0.0f && data[0].x == 0.0f && data[7].y == 0.0f);

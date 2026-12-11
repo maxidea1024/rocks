@@ -4,7 +4,7 @@
 
 ## 16. PF7 구현 명세
 
-기준일 2026-12-11(개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
+기준일 2026-12-11(개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
 
 ### 16.1 범위
 
@@ -65,7 +65,8 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | PF7a0 | spawn 실패 배치 보존(기록을 들고 sync가 그대로 냄, 다시 시도) | — |
-| PF7a1 | 고아·검토 항목 보존(추적 항목 `unapplied`, 수집 옮기기, 명시 열쇠) | — |
+| PF7a1a | 고아·검토 항목 보존 1: Core 참조 번호 다시 쓰기 부품, spawn이 추적 항목 `unapplied`를 채움 | — |
+| PF7a1b | 고아·검토 항목 보존 2: 수집 옮기기·번호 다시 매기기, `RevertPrefabCarriedEntry`, 명시 열쇠 | PF7a1a |
 | PF7a2 | 재생성 전파(공용 다시 spawn 부품, `RebasePrefabInstance`·`RebasePrefabWorldInstances`) | PF7a1 |
 | PF7b | 제자리 갱신(같은 구조 판정, staged 다음 상태, 단위 차이 쓰기) | PF7a2, CU5 |
 | PF7c | Apply to source | PF7a2 |
@@ -95,10 +96,17 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 
 1. 옮길 항목 = `unapplied` 항목(표가 자손을 이미 품는다) + 옮길 추가 노드를 주소로 둔 값·key 항목.
 2. **합치는 시점**: 옮긴 항목은 편집 범위 검사(`ReportEditScope` — 원형 노드 값만 보고 "주소 k = 원형 노드 k-1"을 가정한다)가 끝난 뒤에 합친다. 옮긴 항목의 편집 범위는 처음 수집 때 이미 판정했다. 옮긴 추가 노드의 값·key는 그 검사를 지나지 않는다(지나면 범위 밖 색인·Fatal).
-3. **주소와 번호 다시 매기기**: 옮긴 원형 주소(지금 원형에 없는 (`instancePath`, node))는 추가 노드에 번호를 매기기(`CollectAdded`) **전에** 원형 노드 부분 끝에 넣는다 — 뒤에 넣으면 추가 부분 번호가 밀려 평소 항목과 옮긴 항목의 payload 참조(주소 번호로 인코딩)가 다른 노드를 가리킨다. 옮긴 추가 노드는 추가 부분 끝에 둔다. 그 뒤 옛 번호 → 새 번호 표를 만들어 옮긴 항목의 주소 번호, 추가 노드 `parent`, `removed`, payload 안 노드 참조 번호를 모두 고친다(payload는 수집·펼치기가 쓰는 공용 wire 참조 다시 쓰기 부품으로). 주소 표 앞부분은 "수집 때 원형 노드"라 원형에 없는 주소가 있어도 검증(`PrefabOverride.cpp` — 정렬·유일·removed ≤ archetypeNodes)을 지난다.
+3. **주소와 번호 다시 매기기**: 옮긴 원형 주소(지금 원형에 없는 (`instancePath`, node))는 추가 노드에 번호를 매기기(`CollectAdded`) **전에** 원형 노드 부분 끝에 넣는다 — 뒤에 넣으면 추가 부분 번호가 밀려 평소 항목과 옮긴 항목의 payload 참조(주소 번호로 인코딩)가 다른 노드를 가리킨다. 옮긴 추가 노드는 추가 부분 끝에 둔다. 그 뒤 옛 번호 → 새 번호 표를 만들어 옮긴 항목의 주소 번호, 추가 노드 `parent`, `removed`, payload 안 노드 참조 번호를 모두 고친다(payload는 아래 "참조 번호 다시 쓰기" 부품으로 — 표가 항등이면 payload는 byte 그대로 옮긴다). 주소 표 앞부분은 "수집 때 원형 노드"라 원형에 없는 주소가 있어도 검증(`PrefabOverride.cpp` — 정렬·유일·removed ≤ archetypeNodes)을 지난다.
 4. **평소 결과가 이기는 단위**: 값은 (주소, 단위 경로), key는 (주소, 단위 경로, keyKind, key), 추가는 NodeGuid다. 같은 단위가 평소 결과에 있으면 옮긴 그 항목만 버린다(노드가 돌아와 사용자가 새로 쓴 값). 같은 노드의 다른 단위 항목은 옮긴다.
 5. 정렬 규칙(13.4절)은 결과 전체에 다시 적용한다 — 같은 상태면 같은 byte다.
 6. **`typeVersions` 충돌은 옮긴 항목을 버리고 크게 알린다**: 타입 행은 타입마다 하나라 항목마다 버전을 둘 수 없다. 옮긴 항목이 쓰는 타입 행은 옛 집합 값으로 둔다. 지금 수집이 같은 타입을 다른 버전으로 쓰면(타입이 바뀐 뒤 사용자가 같은 타입 노드를 새로 고침) 그 타입의 옮긴 항목을 버린다 — 옛 버전을 쓰면 새 항목이 모두 검토가 되고, 새 버전을 쓰면 옛 payload를 새 버전으로 적용하는 조용한 오적용이다. 버릴 때 Error 로그(`Prefab {Prefab} instance {Instance} drops {Count} carried entries of type {Type} at version {Old}; current entries use version {New}`)와 항목마다 `PrefabOverrideNeedsReview` 진단(entry `PrefabOverrideBodyEntry`, path `PrefabIssueNoPath`, node = 대상)을 남긴다. 마이그레이션(PF7g)이 들어오면 검토 항목이 spawn 때 마이그레이션되어 이 충돌이 생기지 않는다.
+
+**참조 번호 다시 쓰기**(PF7a1a, 구현 전 확인으로 고침): 처음 상세가 기댄 "공용 wire 참조 다시 쓰기 부품"은 없다. 참조 wire는 U32 번호뿐이라 wire만으로는 참조와 `uint32` 값을 가를 수 없다(`RewriteRecordGuids`가 wire만 보는 것은 struct schema id가 wire에 있는 Guid 멤버라서다). 그래서 Core ObjectSerialization에 스키마를 따라 걷는 부품을 새로 둔다:
+
+- `RewriteUnitReferences(scratch, lease, path, wireType, payload, map, user)` — 값 항목 단위(`MakeUnitRecord`와 같은 경로 풀이: 최상위 필드, 그 뒤 비Atomic struct 멤버)와 key 항목 Map 값 칸(path 끝이 Map 필드면 그 값 종류)을 받는다. `RewriteRecordReferences(scratch, types, record, map, user)` — 추가 노드 Record 전체(헤더 schema의 타입). 둘 다 `ObjectRecord.cpp` `RewriteRecordGuids` 걷기를 본떠 FieldSchema `ValueKind`로 내려간다: `ObjectReference`·`WeakObjectReference`(U32 — 0은 null이라 map을 부르지 않는다), `Array`·`StaticArray`(원소 종류 — ValueArray U32 또는 RecordList), `Optional` 안, `Map` 값(참조는 Map 키·Set 원소가 될 수 없다 — `ValueKindTableEntry`), struct Record 멤버, `InstancedStruct`(wire의 타입으로). 길이가 바뀌지 않는 제자리 덮어쓰기다. map은 `Result<uint32>(uint32 wire, void* user)`이고 같은 값을 돌려주면 바꾸지 않는다.
+- 결과 `{changed, unknownMembers}`: Record 멤버 필드 ID가 지금 스키마에 없으면 건드리지 않고 센다(옛 스키마 payload — 검토 항목). 단계의 wire가 스키마와 다르면 `TypeMismatch`.
+- 수집의 쓰임: 표가 항등이 아니고 다시 쓰기가 실패하거나 `unknownMembers ≠ 0`이면(모르는 멤버 안 번호가 다른 노드를 가리키게 된다 — 조용한 오적용) 그 옮긴 항목을 버리고 Error 로그(`Prefab {Prefab} instance {Instance} drops a carried entry whose node references cannot be renumbered ({Error})`)와 `PrefabOverrideNeedsReview` 진단(규칙 6과 같은 모양)을 남긴다. 옛 번호가 새 표에 없으면(가리키던 노드가 옮겨지지도 않음) 0(null)으로 쓰고 `PrefabReferenceToRemovedNode` 진단이다.
+- 단위 스키마: 지금 원형에 있는 노드면 그 노드 타입, 지금 원형에 없는 원형 주소면 옛 집합 `typeVersions` 행 타입 가운데 (상속 포함) 필드에 `path[0]`이 있는 타입(필드 ID는 전역 유일 — 리플렉션 stable ID), 추가 노드 Record는 헤더 schema다. 타입을 찾지 못하면(등록 해제된 타입) 표가 항등이 아닐 때만 위처럼 버린다.
 
 **명시 override 표**: 명시 열쇠(`PrefabNodeRef` — 주소 Entity)가 지금 원형에 없으면 지금처럼 묻지 않고, 표에서 지우지도 않는다(표 정리는 사용자 Revert — ST). 그러면 노드가 돌아왔을 때 명시 표지도 돌아온다.
 
@@ -106,9 +114,16 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 
 **지우기**: 사용자가 고아를 지우는 길은 Revert다. 대상 주소가 원형에 없어 지금 Revert가 찾지 못하므로 `RevertPrefabCarriedEntry(prefabs, instance, entryRef)`를 더한다 — 추적 항목 `unapplied`에서만 그 항목(추가 항목이면 그 자손·그 노드 주소 값·key 표지까지)을 뺀다. `overrides`는 바꾸지 않는다(`record.added`와 `overrides.added`의 평행, "overrides = spawn한 집합" 불변, `FindAddedSubobject`가 그것에 기댄다). 다음 수집이 옮기지 않으므로 사라진다. `PrefabWorld`에 `unapplied`를 고치는 좁은 API(`ForgetUnappliedEntry`)를 둔다.
 
-**오류·진단**: 옮기기는 새 진단을 내지 않는다(spawn 때 이미 냈다 — 시험은 집합을 직접 본다). 한도: 옮긴 뒤 집합이 `PrefabLimits` 한도를 넘으면 `CapacityExceeded`(평소 수집과 같다).
+**오류·진단**: 옮기기는 새 진단을 내지 않는다(spawn 때 이미 냈다 — 시험은 집합을 직접 본다). 예외는 버리는 경우다(규칙 6 버전 충돌, 번호를 다시 쓸 수 없는 payload — 위 참조 번호 다시 쓰기). 한도: 옮긴 뒤 집합이 `PrefabLimits` 한도를 넘으면 `CapacityExceeded`(평소 수집과 같다).
 
-**시험**(5.3절 PF7 줄의 고아 몫 + 보강):
+**시험**(5.3절 PF7 줄의 고아 몫 + 보강). PF7a1a:
+
+- `ObjectRecord_RewriteReferencesAllPositions`(Core): 필드·struct 멤버·배열(ValueArray·RecordList)·정적 배열·Optional·Map 값·InstancedStruct 안 참조와 weak 참조가 모두 바뀌고 0·`uint32` 값은 그대로, 바꾼 수.
+- `ObjectRecord_RewriteReferencesUnitPath`(Core): 단위 경로(struct 멤버 끝·Map 필드 값 칸) 입구가 Record 입구와 같은 결과.
+- `ObjectRecord_RewriteReferencesUnknownAndMismatch`(Core): 모르는 멤버는 건드리지 않고 `unknownMembers`로 셈, 스키마와 다른 wire는 `TypeMismatch`, 손상 Record `CorruptData`, map 오류 전파.
+- `PrefabRebase_UnappliedRecorded`: 고아 값·key·추가·삭제, 타입 불일치, 검토, 부모 없는 추가(자손 포함) 항목이 추적 항목 `unapplied`에 (kind, entry) 순·중복 없이 들고, `PrefabReferenceToRemovedNode`·이름 충돌은 들지 않음, issues null spawn도 같음, 추적 안 함 spawn은 표 없음.
+
+PF7a1b:
 
 - `PrefabRebase_OrphanOverrideKeptAndReported`: 노드 X에 값 override를 둔 배치 → prefab에서 X를 지우고 다시 저장 → 레벨 다시 열기(고아 진단) → 레벨 저장 → 저장한 배치 집합에 X 항목이 옛 주소로 남음 → prefab에 X를 돌려놓고 다시 열면 값이 다시 적용됨.
 - `PrefabRebase_OrphanAddedComponentKept`: 원형 Actor A에 추가 Component C(값 override 포함) → A를 지운 prefab → 저장한 집합에 C 추가 항목·그 값이 남고 `PrefabAddedNodeParentMissing`.
@@ -126,13 +141,16 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 ### 16.6a PF7a0 상세 — spawn 실패 배치 보존
 
 - **지금 동작 정정**(구현 전 확인): 16.2 빈틈 4의 "저장 때 사라진다"는 실제로는 막혀 있다 — `OpenLevel`(LevelAssetsEditor `LevelEditing.cpp`)이 `failedPlacements ≠ 0`이면 패키지를 읽기 전용으로 둔다(6.6절 LP-W9). 그래서 진짜 빈틈은 "깨진 prefab 참조 하나가 레벨 전체를 저장 못 하게 잠근다"이다(UE는 깨진 참조 Actor를 둔 채 저장한다). PF7a0은 보관으로 손실을 막고 그 잠금을 푼다.
-- **보관**: `PrefabLevelPlacements`가 spawn hook(`OnSpawn`)이 펼치지 못한 원소의 사본(`InstancedStruct` — 원래 원소 byte 그대로)을 Level handle과 함께 쥔다(`failed_` — instanceGuid GuidLess 순, 같은 (Level, instanceGuid)는 새 사본으로 바꾼다). 편집 undo 등 `SpawnPrefabPlacement` 직접 호출의 실패는 넣지 않는다(호출자가 기록을 쥐고 오류를 받는다 — 넣으면 되돌린 인스턴스와 겹친다). 사본을 만들지 못하면(할당 실패) 그 Level에 잃음 표지(오류 코드)를 두고 Error 로그 — Save 목적 sync가 그 Level을 그 오류로 거부한다(저장이 배치를 조용히 지우지 않게, 레벨을 다시 열면 풀린다).
+- **보관**: `PrefabLevelPlacements`가 spawn hook(`OnSpawn`)이 펼치지 못한 원소의 사본(`InstancedStruct` — 원래 원소 byte 그대로)을 Level handle과 함께 쥔다(`failed_` — instanceGuid GuidLess 순, 새 항목은 같은 Guid 뒤(upper bound)에 넣어 비었거나 같은 Guid인 서로 다른 원소도 따로 남고 같은 Guid끼리는 원래 원소 순서다). 편집 undo 등 `SpawnPrefabPlacement` 직접 호출의 실패는 넣지 않는다(호출자가 기록을 쥐고 오류를 받는다 — 넣으면 되돌린 인스턴스와 겹친다). 사본을 만들거나 보관 표에 넣지 못하면(할당 실패) Error 로그 뒤 나머지 원소를 펼치고 spawn hook이 그 오류를 돌려준다 — World가 그 Level에 보관 못 한 표지(아래 `unkeptPlacements`)를 두어 열기가 읽기 전용이고 Save 목적 sync가 거부된다(저장이 배치를 조용히 지우지 않게, 레벨을 다시 열면 풀린다). 표지를 Prefab 쪽 배열에 두면 그 배열 할당도 실패할 수 있어 World Level 레코드 칸(할당 없음)에 둔다. 이때 World는 그 타입 원소를 모두 실패로 센다(펼친 것도 — 보수적).
+- **빈 원소**: 로드는 모르는 struct 원소를 거부하고(`UnknownStructTypePolicy::Reject` 기본 — 시험 밖에서 바꾸는 곳이 없다) `SetLevelPlacements`·저장은 빈 원소를 받지 않으므로, 빈 원소는 손으로 고친 파일에서만 온다. 그래서 World sync가 Warning(`LevelPlacementEmptyDropped`) 뒤 버리는 지금 규칙을 둔다(결정 — 보관하지 않는다).
 - **정리**: World에는 Level 파괴 통지가 없다. 보관 항목은 Level 레코드가 없어지면(`World::GetLevelAsset` StaleHandle) 다음 보관·다시 시도 때 지운다(조회는 없어진 Level을 0으로 본다). handle은 세대가 있어 새 Level과 섞이지 않는다.
 - **sync**: `PrefabPlacementSync::Collect`가 추적 인스턴스 기록과 그 Level의 보관 사본(`PrefabLevelPlacements::CollectFailed`)을 지역 instanceGuid GuidLess 순으로 섞어 낸다(같은 Guid면 추적 먼저 — 같은 상태면 같은 byte). Save 목적이어도 보관 사본의 NestedInstance 검사는 하지 않는다(레벨에서 읽은 원소라 이미 규칙을 지났다). sync 몫이 없는 World(게임)는 지금처럼 원소를 그대로 옮겨 적는다(보관 사본을 더하지 않는다 — 겹친다).
-- **읽기 전용 판정**: `OpenLevel`은 `failedPlacements`만으로 읽기 전용을 정하지 않는다(Warning 로그만). World 배치 hook 계약에 넣는다: sync를 묶은 hook은 spawn이 펼치지 못한 원소를 sync에서 원래 byte 그대로 다시 내거나 Save sync를 거부한다. sync 없는 타입·hook 없는 타입은 World가 원소를 그대로 둔다(지금 규칙). 다만 `failedPlacements`와 `orphanedReferences`가 함께 0이 아니면 읽기 전용이다 — 고아 행이 펼치지 못한 배치의 노드를 가리켰을 수 있고(편입이 어느 배치 몫인지 세지 않는다) 저장하면 그 weak가 null로 남는다. 기존 시험 기대값(`LevelPlacementEditing_SaveSyncsAndOpenExpands` 끝 둘, `PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement`)을 읽기 전용 아님으로 고친다(`PrefabPlacement_ExpandedReferencesRoundTrip`의 hook 없는 열기는 고아가 있어 읽기 전용 그대로).
-- **다시 시도**: `RetryFailedPrefabPlacements(placements, level)` → 아직 펼치지 못한 보관 수. 보관 사본마다(GuidLess 순) `SpawnPrefabPlacement`를 다시 부르고 성공한 것은 보관에서 뺀다. 실패는 Error 로그(`PrefabPlacementSpawnFailed`) 뒤 보관 유지. 잃음 표지는 다시 시도하지 않는다. 오류: 이 World의 Level이 아님 StaleHandle. `RebasePrefabWorldInstances`가 처음에 부른다(prefab을 되살린 저장 뒤 자동으로 돌아옴).
-- **진단**: 보관할 때 지금 Error 로그(`PrefabPlacementSpawnFailed`) 그대로, `PrefabPlacementStats::failed`도 그대로다(다시 시도 실패도 센다). 보관 수 `PrefabLevelPlacements::FailedCount(level)`(잃음 표지 제외).
-- **시험**: `PrefabPlacement_FailedSpawnKeptOnSave`(없는 prefab 배치 → 읽기 전용 아님 → 레벨 저장·다시 읽기 → 원소가 byte 그대로 남음), `PrefabPlacement_FailedSpawnRetried`(prefab을 만든 뒤 다시 시도 → 추적 인스턴스, 보관 빔, 없어진 Level은 StaleHandle·보관 지움), `PrefabPlacement_FailedSpawnOrderDeterministic`(추적·보관 섞인 저장 순서가 instanceGuid 순, 두 번 저장 같은 byte).
+- **읽기 전용 판정**: `OpenLevel`은 `failedPlacements`만으로 읽기 전용을 정하지 않는다(Warning 로그만). World 배치 hook 계약에 넣는다: sync를 묶은 hook은 spawn이 펼치지 못한 원소를 sync에서 원래 byte 그대로 다시 내거나 Save sync를 거부한다. sync 없는 타입·hook 없는 타입은 World가 원소를 그대로 둔다(지금 규칙). sync가 묶인 타입의 spawn hook이 통째로 실패하면(오류·원소 수보다 큰 실패 수·hook 중 Level이 사라짐) hook이 어느 원소를 보관했는지 알 수 없으므로 World가 그 Level 레코드에 보관 못 한 수(`unkeptPlacements`)를 두고 Save 목적 sync를 `DependencyFailed`(Error 로그)로 거부한다 — `World::GetUnkeptLevelPlacements`로 읽고 `OpenLevel`은 그 수가 0이 아니면 처음부터 읽기 전용이다(`LevelOpenResult::unkeptPlacements` — 편집한 뒤 저장에서야 막히지 않게, 6.6절 LP-W9). Tryout 목적은 받는다 — 그 sync가 편집 World의 메모리 배치 기록을 hook 출력으로 바꿔 보관 못 한 원소가 메모리에서 빠지지만 표지가 남아 저장은 계속 거부되므로 파일은 잃지 않는다(다시 열면 맞는다, 의도). `SetLevelPlacements`가 기록을 통째로 정하면 풀리며, 다음 `SpawnLevelPlacements`가 다시 매긴다(원소가 없으면 0). 다만 `failedPlacements`와 `orphanedReferences`가 함께 0이 아니면 읽기 전용이다 — 고아 행이 펼치지 못한 배치의 노드를 가리켰을 수 있고(편입이 어느 배치 몫인지 세지 않는다) 저장하면 그 weak가 null로 남는다. 고아가 다른 까닭(지운 Actor 등)일 수도 있는 보수적 근사다. 기존 시험 기대값(`LevelPlacementEditing_SaveSyncsAndOpenExpands` 끝 둘, `PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement`)을 읽기 전용 아님으로 고친다(`PrefabPlacement_ExpandedReferencesRoundTrip`의 hook 없는 열기는 고아가 있어 읽기 전용 그대로).
+- **다시 시도**: `RetryFailedPrefabPlacements(placements, level)` → 아직 펼치지 못한 보관 수. 보관 사본마다(GuidLess 순) `SpawnPrefabPlacement`를 다시 부르고 성공한 것은 보관에서 뺀다. 실패는 Error 로그(`PrefabPlacementSpawnFailed`) 뒤 보관 유지. 보관하지 못한 원소는 다시 시도할 수 없다(레벨을 다시 연다). 다시 시도 동안 보관 표는 바뀌지 않는다(`SpawnPrefabPlacement`는 배치 hook을 부르지 않는다 — 안에서 `KeepFailed`가 불리면 Fatal). 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Level Destroyed(`World::CheckPlacementLevel` — 배치 API와 같은 검사). `RebasePrefabWorldInstances`가 처음에 부른다(prefab을 되살린 저장 뒤 자동으로 돌아옴).
+- **한계**: 다시 시도로 펼친 배치는 열 때 고아가 된 weak 참조 행을 되살리지 않는다(행은 편입 때 이미 null — 레벨을 다시 열어야 이어진다). 근본 해결(weak가 SoftEntityId를 쥐고 늦게 이어짐)은 뒤 항목이다.
+- **버리기(계획)**: 보관 배치를 사용자가 지우는 `DiscardFailedPrefabPlacement(placements, level, instanceGuid)`와 그 undo는 Strata 배치 편집(Level 배치 목록 UI)과 함께 넣는다 — 지금은 레벨 파일을 고치거나 prefab을 되살리는 길만 있다.
+- **진단**: 보관할 때 지금 Error 로그(`PrefabPlacementSpawnFailed`) 그대로, `PrefabPlacementStats::failed`도 그대로다(다시 시도 실패도 센다). 보관 수 `PrefabLevelPlacements::FailedCount(level)`(uint32, 보관하지 못한 원소 제외).
+- **시험**: `PrefabPlacement_FailedSpawnKeptOnSave`(없는 prefab 배치 → 읽기 전용 아님 → 레벨 저장·다시 읽기 → 원소가 byte 그대로 남음), `PrefabPlacement_FailedSpawnRetried`(prefab을 만든 뒤 다시 시도 → 추적 인스턴스, 보관 빔, 없어진 Level은 StaleHandle·보관 지움, 파괴 대기 Level은 Destroyed), `PrefabPlacement_FailedSpawnOrderDeterministic`(추적·보관 섞인 저장 순서가 instanceGuid 순, 두 번 저장 같은 byte), `PrefabPlacement_FailedSpawnDuplicateGuidsKept`(빈 Guid 둘·같은 Guid 둘이 모두 남고 다시 열어 저장해도 같은 byte), `PrefabPlacement_FailedSpawnUnkeptRefusesSave`(원형 공급이 allocator를 실패로 돌려 보관 사본 할당 실패 → 열기 읽기 전용·`unkeptPlacements` 1·보관 0·Save sync DependencyFailed·메모리 원소 그대로), `LevelPlacementEditing_SaveSyncsAndOpenExpands`의 sync 묶인 hook 오류 블록(열기 읽기 전용, Save sync DependencyFailed, 레벨 저장 거부, Tryout 받음, SetLevelPlacements로 풀림).
 
 ### 16.7 PF7a2 상세 — 재생성 전파
 
@@ -215,3 +233,17 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 - LevelAssetsEditor `OpenLevel`: 읽기 전용 판정에서 배치 실패만으로는 빼고(Warning 로그), 배치 실패와 고아가 함께면 읽기 전용.
 - 시험(새 파일 `PrefabPlacementFailedTests.cpp`): `PrefabPlacement_FailedSpawnKeptOnSave`(없는 prefab 둘 — sync 없이 쓴 본문과 sync 저장 본문이 같은 byte, 두 번 열어도), `PrefabPlacement_FailedSpawnRetried`(실패 다시 시도는 보관 유지·Stats failed, prefab을 만든 뒤 다시 시도 → 추적, 모르는 Level StaleHandle, 파괴한 서브 Level의 보관 지움), `PrefabPlacement_FailedSpawnOrderDeterministic`(거꾸로 쓴 기록 → 저장·Tryout sync 모두 instanceGuid 순, 두 번 저장 같은 byte). 기존 기대값 고침: `LevelPlacementEditing_SaveSyncsAndOpenExpands`(hook 오류·hook 없음 — 읽기 전용 아님, Save sync가 원소를 그대로 둠), `PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement`(읽기 전용 아님·보관 2). 잃음 표지(사본 할당 실패)는 할당 실패 주입 장치가 없어 시험하지 않는다.
 - 확인: EngineTests Debug 빌드 PASS, Prefab 286·World 386·Level 130 실패 0.
+
+### 16.11 PF7a0 리뷰 반영(개정 4)
+
+리뷰(필수 1·권장 7·사소 5)를 반영했다(16.6a절 본문도 고침):
+
+- 필수 M1: `KeepFailed`가 같은 (Level, Guid)를 바꾸던 것을 없애고 늘 upper bound에 넣는다 — 빈 Guid·중복 Guid 원소가 조용히 하나로 합쳐지지 않는다. 시험 `PrefabPlacement_FailedSpawnDuplicateGuidsKept`.
+- 권장: R1 sync 묶인 hook의 통째 실패는 World가 Save sync를 거부(`LevelRecord::unkeptPlacements`, `DependencyFailed` — 계약 주석에 넣음), R2 빈 원소 결정 기록(로드 Reject 기본 → 빈 원소는 배치 아님), R3 다시 시도 중 `KeepFailed`는 Fatal(`retrying_`), R4 다시 시도가 파괴 대기 Level을 Destroyed로 거부(`World::CheckPlacementLevel`을 public으로), R5 읽기 전용 판정이 보수적 근사임·다시 시도가 고아를 되살리지 않음을 적음, R6 `DiscardFailedPrefabPlacement` 계획, R7 시험(중복 Guid, 파괴 대기, World 거부 — 잃음 표지는 할당 실패 주입 장치가 없어 그대로 미시험, Tryout 보관 순서는 기존 OrderDeterministic이 봄).
+- 사소: S1 잃음 표지를 따로 둔 배열(`lost_`), S2 `FailedCount` uint32, S3 Collect 섞기의 made 정렬 전제 주석, S4 `OpenLevel` 경고 if/else, S5 16.6a절 문구.
+- 재확인(권장 1·사소 3·시험 1): 보관 못 한 표지가 있으면 열기부터 읽기 전용(`World::GetUnkeptLevelPlacements`, `LevelOpenResult::unkeptPlacements`), Tryout sync가 메모리 기록을 바꾸는 것은 의도로 기록, 원소 없는 펼치기도 표지를 0으로 덮음, `retrying_`·`syncing_`은 범위 객체(`DepthScope`). 잃음 표지 배열 `lost_`는 없앴다 — 그 배열 할당도 실패할 수 있어, 보관 실패는 spawn hook 오류로 돌려 World 표지(할당 없음)를 쓴다. 할당 실패 시험은 원형 공급 콜백이 allocator를 실패로 돌리는 방식(`PrefabPlacement_FailedSpawnUnkeptRefusesSave`).
+
+### 16.12 PF7a1 구현 전 확인(개정 5)
+
+- 16.6절 규칙 3이 기댄 "수집·펼치기가 쓰는 공용 wire 참조 다시 쓰기 부품"은 없다(수집은 handle → 번호 인코딩 콜백, 펼치기는 번호 → handle 해석 콜백만 쓴다 — 바이트만 든 옮긴 payload에는 쓸 수 없다). 참조 wire는 U32라 스키마 없이 찾을 수 없어 Core에 스키마 걷기 부품 `RewriteUnitReferences`·`RewriteRecordReferences`를 새로 둔다(16.6절 "참조 번호 다시 쓰기"). 옛 스키마 payload의 모르는 멤버 안 번호는 고칠 수 없어, 표가 항등이 아니면 그 옮긴 항목을 크게 알리고 버린다.
+- PF7a1을 둘로 나눈다(16.5절): PF7a1a는 Core 부품과 spawn의 `unapplied` 기록, PF7a1b는 수집 옮기기·번호 다시 매기기·되돌리기와 나머지 시험이다.

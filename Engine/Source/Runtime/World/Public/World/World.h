@@ -344,9 +344,12 @@ struct LevelPlacementHooks {
                             void* user) noexcept = nullptr;
     // 그 타입의 새 원소(그 hook의 순서)를 out 끝에 더한다. null이면 그 타입 원소를 그대로 둔다(게임
     // World). 그 타입이 아닌 원소·빈 원소를 더하면 SyncLevelPlacements가 InvalidArgument다.
-    // purpose는 SyncLevelPlacements가 받은 까닭 그대로다. spawn이 펼치지 못한 원소는 원래 byte
-    // 그대로 다시 내거나 purpose Save를 거부해야 한다(Docs/Design/Prefab 16.6a절 — 편집기 열기는
-    // 배치 실패로 레벨을 읽기 전용으로 두지 않으므로 저장이 그 원소를 조용히 지우면 안 된다).
+    // purpose는 SyncLevelPlacements가 받은 까닭 그대로다. spawn이 펼치지 못한 원소(spawn이 돌려준
+    // 실패 수의 원소)는 원래 byte 그대로 다시 내거나 purpose Save를 거부해야 한다(Docs/Design/
+    // Prefab 16.6a절 — 편집기 열기는 배치 실패로 레벨을 읽기 전용으로 두지 않으므로 저장이 그
+    // 원소를 조용히 지우면 안 된다). spawn이 오류를 돌려주거나 원소 수보다 큰 실패 수를 내면 hook이
+    // 어느 원소를 보관했는지 알 수 없으므로 World가 그 Level의 Save 목적 sync를 거부한다
+    // (SyncLevelPlacements DependencyFailed — SetLevelPlacements가 기록을 통째로 정하면 풀린다).
     Result<void> (*sync)(World& world, ObjectHandle level, LevelPlacementSyncPurpose purpose,
                          Array<InstancedStruct<>>& out, void* user) noexcept = nullptr;
     // 묶음을 풀 때까지 살아야 한다.
@@ -1270,9 +1273,21 @@ public:
     // 오류: 배치 hook 안 Busy, 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 원소 수가
     // MaxLevelPlacements 초과 CapacityExceeded, 빈 원소·참조(강한·weak)를 담은 원소 InvalidArgument
     // (직접 대입은 Registry 참조 기록을 지나지 않는다), 복제 오류(할당 실패 등). 실패하면 아무것도
-    // 바꾸지 않고 placements도 그대로다.
+    // 바꾸지 않고 placements도 그대로다. 성공하면 SpawnLevelPlacements가 남긴 보관 못 한 표지를
+    // 지운다(호출자가 기록을 통째로 정했다).
     Result<void> SetLevelPlacements(ObjectHandle level,
                                     Array<InstancedStruct<>>&& placements) noexcept;
+
+    // level이 배치 API를 받는 이 World의 Level인지 본다(배치 hook 밖 서비스가 다시 펼치기 전에
+    // 쓴다 — Prefab RetryFailedPrefabPlacements). 오류: 모르는 Level StaleHandle, 파괴 대기
+    // Destroyed.
+    Result<void> CheckPlacementLevel(ObjectHandle level) const noexcept;
+
+    // level의 마지막 SpawnLevelPlacements에서 sync가 묶인 타입의 hook이 통째로 실패해(오류·잘못된
+    // 실패 수·hook 중 Level이 사라짐) 보관을 장담할 수 없는 원소 수다. 0이 아니면 Save 목적
+    // SyncLevelPlacements가 거부된다 — 편집기 열기는 이 수로 레벨을 읽기 전용으로 둔다(Docs/Design/
+    // Prefab 16.6a절). SetLevelPlacements가 0으로 되돌린다. 오류: 모르는 Level StaleHandle.
+    Result<uint32> GetUnkeptLevelPlacements(ObjectHandle level) const noexcept;
 
     // 배치 원소 타입 elementType(struct TypeId)의 hook을 묶는다. 원소 타입마다 하나다.
     //
@@ -1325,12 +1340,14 @@ public:
     // 앞 원소 그대로 두고 타입 TypeId 순(같은 타입 안은 hook 순서·앞 순서)으로 이어
     // SetLevelPlacements한다. sync가 묶인 타입이 하나도 없으면 아무것도 하지 않는다.
     //
-    // 빈 원소는 Warning(LevelPlacementEmptyDropped) 뒤 버린다.
+    // 빈 원소는 Warning(LevelPlacementEmptyDropped) 뒤 버린다(SetLevelPlacements·저장이 빈 원소를
+    // 받지 않으므로 손으로 고친 파일에서만 온다 — 모르는 struct 원소는 로드가 거부한다).
     //
     // 오류: 배치 hook 안 Busy, 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed(hook이
-    // Level을 파괴 요청한 경우 포함), hook 오류는 그 오류, hook이 다른 타입·빈 원소를 냄
-    // InvalidArgument(Error 로그 — 계약 위반), 원소 수 한도 CapacityExceeded, 할당 실패. 실패하면
-    // 배치 기록은 그대로다.
+    // Level을 파괴 요청한 경우 포함), purpose Save인데 sync가 묶인 타입의 spawn hook이 통째로
+    // 실패했던 Level DependencyFailed(Error 로그 — LevelPlacementHooks::sync 계약), hook 오류는 그
+    // 오류, hook이 다른 타입·빈 원소를 냄 InvalidArgument(Error 로그 — 계약 위반), 원소 수 한도
+    // CapacityExceeded, 할당 실패. 실패하면 배치 기록은 그대로다.
     Result<void> SyncLevelPlacements(ObjectHandle level,
                                      LevelPlacementSyncPurpose purpose) noexcept;
 
@@ -1697,6 +1714,9 @@ private:
         AssetId levelAsset;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
         UniquePtr<LevelKeepAlive> keepAlive;
+        // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는
+        // 원소 수다(Docs/Design/Prefab 16.6a절 — 0이 아니면 Save 목적 sync를 거부한다).
+        uint32 unkeptPlacements = 0;
     };
 
     // hook 실행 깊이를 세는 범위다. 깊이가 0이 아니면 Initialize·BeginPlay·Tick·Shutdown은 Busy다.
@@ -1763,9 +1783,6 @@ private:
     ObjectHandle FindLevelEntity(Guid entity, ObjectHandle level) const noexcept;
     // actor 아래로 path(subPath — '.'로 이은 이름)를 이름마다 내려간 객체다(없으면 null).
     ObjectHandle DescendEntityPath(ObjectHandle actor, StringView path) noexcept;
-    // 배치 기록 API의 Level 검사다(모름 StaleHandle, 파괴 대기 Destroyed —
-    // WorldLevelPlacements.cpp).
-    Result<void> CheckPlacementLevel(ObjectHandle level) const noexcept;
     // SetLevelPlacements 본체다(hook 깊이 검사 없음 — SyncLevelPlacements가 hook 구간 뒤에 쓴다).
     Result<void> AssignLevelPlacements(ObjectHandle level,
                                        Array<InstancedStruct<>>&& placements) noexcept;

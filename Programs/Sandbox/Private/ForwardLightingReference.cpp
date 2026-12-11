@@ -663,10 +663,9 @@ ReferenceLightSplit ReferenceLightContributionSplit(
         terms = ClothTerms(surface, shading, normal, toCamera, area);
         break;
     case ShadingModel::SubsurfaceProfile: {
-        // 투과 광원(그림자 광원만 — 칸 5 표지, point는 RS9b2c2 전까지 0)이다(32.6.19절).
-        const bool transmissionActive = surface.subsurfaceProfileTransmission &&
-                                        light.transmission && light.castShadows &&
-                                        light.kind != render::RenderLightKind::Point;
+        // 투과 광원(그림자 광원만 — 칸 5 표지)이다(32.6.19절, point는 32.7절).
+        const bool transmissionActive =
+            surface.subsurfaceProfileTransmission && light.transmission && light.castShadows;
         terms = SubsurfaceProfileTerms(surface, shading, normal, toCamera, area, transmissionActive,
                                        shadow.transmission);
         break;
@@ -700,10 +699,10 @@ double ReferenceLuminance(const Vec3d& linearRgb) noexcept {
 }
 
 double ReferenceSubsurfaceOpticalDepth(double stored, double receiver, double extinction,
-                                       double normalScale) noexcept {
+                                       double normalScale, double NoL) noexcept {
     const double opticalDepth = (receiver - stored) * extinction;
     const double adjusted = opticalDepth > 0.0 ? opticalDepth + normalScale
-                                               : math::Max(0.0, opticalDepth + normalScale);
+                                               : math::Max(0.0, opticalDepth * NoL + normalScale);
     return math::Clamp(math::Abs(adjusted), static_cast<double>(render::SubsurfaceOpticalDepthMin),
                        static_cast<double>(render::SubsurfaceOpticalDepthMax)) +
            render::SubsurfaceOpticalDepthOffset;
