@@ -4,6 +4,8 @@
 #include "CookedTextureLibrary.h"
 #include "GraphicsDeviceTraits.h"
 #include "MaterialShowcaseExhibits.h"
+#include "MaterialShowcaseLayout.h"
+#include "MaterialShowcaseTour.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
 #include "ScreenHost.h"
@@ -812,7 +814,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         return 1;
     }
 
-    SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase);
+    SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
+                     options.showcaseTour);
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -842,7 +845,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     config.modules = &modules;
     config.maxFrames = options.frames;
     config.settings = &settings;
-    config.fixedFrameDeltaSeconds = options.window ? 0.0 : HeadlessFrameSeconds;
+    config.fixedFrameDeltaSeconds =
+        options.window && !options.fixedFrameDelta ? 0.0 : HeadlessFrameSeconds;
     config.registerTypes = &RegisterSandboxTypes;
     config.subsystems = engineCook ? Span<const EngineSubsystemType>(withAssets)
                                    : Span<const EngineSubsystemType>(audioOnly);
@@ -1959,6 +1963,8 @@ uint32 CheckWorldScreen() noexcept {
         const platform::ProcessArgument fixedArguments[] = {
             {"--engine", 8},
             {"--window", 8},
+            // 프레임마다 1/60초로 센다(자동 노출 적응·카메라 경로가 기계 속도와 상관없이 같다).
+            {"--fixed-frame-delta", 19},
             {"--no-splash", 11},
             {"--frames", 8},
             {frames, framesText.ByteCount()},
@@ -2192,10 +2198,18 @@ uint32 CheckMaterialShowcase() noexcept {
                                                    {"--showcase", 10},
                                                    {"materials", 9},
                                                    {"--ignore-input", 14},
+                                                   {"--fixed-frame-delta", 19},
                                                    {"--capture", 9},
                                                    {capture.CStr(), capture.View().ByteCount()}};
     static char errorText[SelfTestOutputBytes];
     const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    // 자식 프로세스를 띄울 수 없는 플랫폼에서는 실패가 아니라 실행하지 않은 검사다.
+    if (child.unsupported) {
+        printf("  [NOT RUN] engine host: material showcase (this platform cannot start "
+               "processes)\n");
+        return 2;
+    }
+
     raster::DecodeResult decoded(allocator);
     const bool captured =
         child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
@@ -2253,15 +2267,91 @@ uint32 CheckMaterialShowcase() noexcept {
     }
 
     if (failures == 0) {
-        printf("  [PASS] engine host: material showcase renders every exhibit with its material "
-               "(D3D12)\n");
+        printf("  [PASS] engine host: material showcase runs clean and %u probed exhibits show "
+               "their material colors (D3D12)\n",
+               static_cast<uint32>(sizeof(ShowcaseProbes) / sizeof(ShowcaseProbes[0])));
     }
 
     return failures == 0 ? 0 : 1;
 }
 
+// 자동 투어 경로 검사(Docs/Design/MaterialSystem 20.12절)의 표본 간격(초)·이웃 표본 사이 최대
+// 거리(cm — 설계 최고 속도)·구체 중심에서 떨어져야 할 거리(cm — 반지름 + 설계 여유)다.
+constexpr double TourSampleSeconds = 0.05;
+constexpr double TourMaxStep = showcase_tour::MaxSpeed * TourSampleSeconds;
+constexpr double TourSphereClearance =
+    showcase_layout::SphereRadius + showcase_tour::SphereClearance;
+// 줄 지나감 자세(줄 앞 거리·높이)로 볼 허용 오차(cm)와, 칸 Y가 화면 가운데 쪽에 들어왔다고 볼
+// 거리(cm — 지나감이 끝 칸에서 안쪽으로 들어온 거리 + 여유)다.
+constexpr double TourRowPoseTolerance = 1.0;
+constexpr double TourColumnReach = showcase_tour::RowPassInset + 10.0;
+// 되풀이 이음매(0초와 한 바퀴)의 허용 오차(cm·도)다.
+constexpr double TourSeamTolerance = 1e-6;
+
+// 자동 투어 경로 검사다(20.12절 — 프로세스 안, 시간 의존 없음): 되풀이 이음매, 순간 이동 없음,
+// 전시물을 뚫지 않음, 줄마다 모든 칸 앞을 지남. 실패 수(0·1)를 돌려준다.
+uint32 CheckMaterialShowcaseTour() noexcept {
+    const double length = MaterialShowcaseTourSeconds();
+    const MaterialShowcaseTourPose first = MaterialShowcaseTourPoseAt(0.0);
+    const MaterialShowcaseTourPose wrapped = MaterialShowcaseTourPoseAt(length);
+    const bool seam =
+        (first.location - wrapped.location).Length() <= TourSeamTolerance &&
+        math::Abs(first.rotation.pitch - wrapped.rotation.pitch) <= TourSeamTolerance &&
+        math::Abs(first.rotation.yaw - wrapped.rotation.yaw) <= TourSeamTolerance &&
+        math::Abs(first.fieldOfView - wrapped.fieldOfView) <= TourSeamTolerance;
+    double longestStep = 0.0;
+    double nearestSphere = NumericLimits<double>::Max();
+    bool visited[showcase_layout::Rows][showcase_layout::Columns]{};
+    const uint32 samples = static_cast<uint32>(length / TourSampleSeconds);
+    Vec3d previous = first.location;
+    for (uint32 sample = 0; sample <= samples; ++sample) {
+        const Vec3d at = MaterialShowcaseTourPoseAt(sample * TourSampleSeconds).location;
+        longestStep = math::Max(longestStep, (at - previous).Length());
+        previous = at;
+        for (uint32 row = 0; row < showcase_layout::Rows; ++row) {
+            // 그 줄 지나감 자세(줄 앞 거리·높이가 같음)인 표본만 센다(들어감·돌아옴 구간이 칸 Y를
+            // 스쳐도 방문이 아니다).
+            const bool inFront =
+                math::Abs(at.x - (showcase_layout::RowX(row) - showcase_tour::RowViewDistance)) <=
+                    TourRowPoseTolerance &&
+                math::Abs(at.z -
+                          (showcase_layout::RowBase(row) + showcase_layout::SphereCenterHeight +
+                           showcase_tour::RowViewHeight)) <= TourRowPoseTolerance;
+            for (uint32 column = 0; column < showcase_layout::Columns; ++column) {
+                const Vec3d sphere(showcase_layout::RowX(row), showcase_layout::ColumnY(column),
+                                   showcase_layout::RowBase(row) +
+                                       showcase_layout::SphereCenterHeight);
+                nearestSphere = math::Min(nearestSphere, (at - sphere).Length());
+                if (inFront &&
+                    math::Abs(at.y - showcase_layout::ColumnY(column)) <= TourColumnReach) {
+                    visited[row][column] = true;
+                }
+            }
+        }
+    }
+
+    uint32 missed = 0;
+    for (uint32 row = 0; row < showcase_layout::Rows; ++row) {
+        for (uint32 column = 0; column < showcase_layout::Columns; ++column) {
+            missed += visited[row][column] ? 0u : 1u;
+        }
+    }
+
+    const bool passed =
+        seam && longestStep <= TourMaxStep && nearestSphere > TourSphereClearance && missed == 0;
+    printf("  [%s] engine host: material showcase tour loops seamlessly, moves at most %.1f cm per "
+           "%.2f s (limit %.1f), stays %.1f cm from every sphere center (limit %.1f) and passes "
+           "%u of %u exhibits\n",
+           passed ? "PASS" : "FAIL", longestStep, TourSampleSeconds, TourMaxStep, nearestSphere,
+           TourSphereClearance, showcase_layout::Rows * showcase_layout::Columns - missed,
+           showcase_layout::Rows * showcase_layout::Columns);
+    return passed ? 0u : 1u;
+}
+
 uint32 RunMaterialShowcaseSelfTest() noexcept {
-    return CheckMaterialShowcase();
+    const uint32 tour = CheckMaterialShowcaseTour();
+    const uint32 showcase = CheckMaterialShowcase();
+    return showcase == 1 || tour != 0 ? 1u : showcase;
 }
 
 uint32 RunEngineHostSelfTest() noexcept {
@@ -2341,7 +2431,8 @@ uint32 RunEngineHostSelfTest() noexcept {
                              : "FAIL");
     const uint32 worldScreen = CheckWorldScreen();
     const uint32 showcase = CheckMaterialShowcase();
-    return (showcase == 1 ? 1u : 0u) + (passed ? 0u : 1u) + (configured ? 0u : 1u) +
+    const uint32 tour = CheckMaterialShowcaseTour();
+    return (showcase == 1 ? 1u : 0u) + tour + (passed ? 0u : 1u) + (configured ? 0u : 1u) +
            (traced ? 0u : 1u) + (traits ? 0u : 1u) + (terminated ? 0u : 1u) + (input ? 0u : 1u) +
            (shaderStep == 1 ? 1u : 0u) + (worldScreen == 1 ? 1u : 0u) +
            (windowLifecycle == 1 ? 1u : 0u);

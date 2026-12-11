@@ -105,7 +105,7 @@ internal static class GamePlanning
         GameEditorLink? editorLink = null;
         if (editor)
         {
-            editorLink = EditorLink(rules.Target, descriptor, configuration, sdkConfiguration);
+            editorLink = EditorLink(rules.Target, descriptor, context.Platform, configuration, sdkConfiguration);
             sdkModules = sdkConfiguration.Editor!.Modules;
         }
         else if (!rules.Target.Kind.Defines.SequenceEqual(new TargetKind(TargetType.Game).Defines))
@@ -189,8 +189,8 @@ internal static class GamePlanning
     // 게임 Editor 타깃의 확장 바탕이다(Docs/Design/RocksStrata 30.4절 4). 이름은 <프로젝트>Editor, 그 구성에 SDK Editor 변형이 있어야 하고,
     // 매크로 조합은 변형과 같으며(공유 빌드 환경 — CompileWithEditor·WithEditorData는 Editor 타깃 조합을 바꾸지 않는다), 링크 방식은 Modular다.
     // LogCompiledMinimum은 Layout이 모든 게임 타깃에서 거부한다.
-    private static GameEditorLink EditorLink(TargetRules target, ProjectDescriptor descriptor, NativeConfiguration configuration,
-        SdkConfiguration sdkConfiguration)
+    private static GameEditorLink EditorLink(TargetRules target, ProjectDescriptor descriptor, NativePlatform platform,
+        NativeConfiguration configuration, SdkConfiguration sdkConfiguration)
     {
         string expected = EditorTargetName(descriptor);
         if (!string.Equals(target.Name, expected, StringComparison.Ordinal))
@@ -212,7 +212,9 @@ internal static class GamePlanning
                 "override.");
         }
 
-        ModularTargetPlugin[] plugins = [.. target.Plugins.Select(plugin => new ModularTargetPlugin(plugin.Name, plugin.Enabled))];
+        // manifest는 이 (Editor, 플랫폼, 구성) 빌드이고 Rocks Strata는 { name, enabled }만 읽으므로 조건을 평가한 값을 싣는다(30.4절 5).
+        var context = new PluginContext(TargetType.Editor, platform, configuration);
+        ModularTargetPlugin[] plugins = [.. target.Plugins.Select(plugin => new ModularTargetPlugin(plugin.Name, plugin.Enabled && plugin.Matches(context)))];
         return new(variant.Target, new ModularBase(variant.BuildId, variant.EngineVersion, variant.ToolchainFingerprint, variant.MaxOrder + 1, plugins,
             []));
     }

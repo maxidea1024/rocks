@@ -21,9 +21,13 @@
 #include "/Engine/Private/Common/WaveOperations.rsh"
 
 // 장면 UV의 point texel이다(floor(uv × extent), [0, extent − 1]).
+// extent는 장면 텍스처의 정수 크기다(역수의 역수는 float에서 W − ε가 될 수 있다 — 리뷰 반영).
 int2 SubsurfaceTileSceneTexel(float2 uv) {
-    const float2 extent = 1.0 / SubsurfaceTile.sceneExtents.xy;
-    return clamp(int2(floor(uv * extent)), int2(0, 0), int2(extent) - int2(1, 1));
+    uint width = 0u;
+    uint height = 0u;
+    gbufferB.GetDimensions(width, height);
+    const int2 extent = int2(width, height);
+    return clamp(int2(floor(uv * float2(extent))), int2(0, 0), extent - int2(1, 1));
 }
 
 bool SubsurfaceTileHasScatter(int2 texel) {

@@ -13,8 +13,8 @@
 | NV3 | area·filter(3.6절), modifier volume(UE `ANavModifierVolume`), `dynamicObstacle` | NV2 |
 | NV4 | 동적 갱신(2.5절): dirty 영역, worker 다시 짓기·commit·navmesh 판, `DynamicModifiersOnly`·`Dynamic`(같은 빌드 경로 — ND6), invoker 입력 | NV3 |
 | NV5 | 쿠킹 저장·로드(레벨 패키지의 navmesh 데이터), 미상주 tile 결과 상태(5장 — NV5a0·a·b·c·d) | NV2, 레벨 패키지 |
-| NV6 | off-mesh link(UE `ANavLinkProxy`·`FNavigationLink` 데이터), 비동기·sliced 질의, 경로 무효화 통지, `RandomPointInNavigableRadius` | NV4 |
-| NV7 | crowd(DetourCrowd — UE `UCrowdManager`) | NV6 |
+| NV6 | off-mesh link(UE `ANavLinkProxy`·`FNavigationLink` 데이터), 비동기 질의, 경로 무효화 통지, `RandomPointInNavigableRadius`(6장 — NV6a1·a2·b·c·d) | NV4 |
+| NV7 | crowd(DetourCrowd — UE `UCrowdManager`), sliced 경로 질의(crowd 경로 대기열 — ND32) | NV6 |
 | NV8 | 디버그 표시(UE `UNavMeshRenderingComponent` 몫) | NV2, CR23(렌더 RS13) |
 
 CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM16 순이다. 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push.
@@ -427,9 +427,15 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 36(2026-12-11): NV5 교차검증 반영 — 짓지 않은 편집 세션 저장은 byte 옮김(M1·ND15), Detour tile 내부 색인 검사 목록(M2), 형식에 높이 범위·레벨 상자와 데이터만 있는 navmesh 규칙(M3), World 접점 자리(RecordActorBatch 뒤·DestroyLevel 첫 요청)와 통지 억제는 소속 판정·NV5d(M4), 재배치 식(L1), 데이터 붙은 뒤 `Rebuild` 거부·BeginPlay 뒤 편입(L2), 데이터 없는 패키지 레벨 Warning(L3), UE 5.8 서술 정정(L4), 자리 키우기 원자성(L5), 붙이기 실패 포기(L6), layoutKey 구조체 크기(L7), needsStreaming 시작점·거짓 양성(L8), ND23은 둔 navmesh 경계 tile 다시 넣기(L9), tile 고르기는 `TilesOf`(L10), 차이 29–33. NV5a0 구현(`RequeueKeptTiles`, 시험 `NavDynamic_FailedBuildRequeuesKeptTiles`).
 - 개정 37(2026-12-11): NV5a1 구현(5.11절) — NV5a를 a1(형식·NavMesh 수준)·a2(World·subsystem)로 나눔, 판 불일치는 `Unsupported`, layer 0만, `NavBuildFingerprint`가 이름 pool을 받음, `NavMeshBuilder` 레벨 데이터 함수, `InitDetour` 공유.
 - 개정 38(2026-12-11): NV5a1 리뷰 반영(5.11절) — 읽기 검사 확대(빈 tile·off-mesh 거부·양자화·퇴화 변·같은 이름), 같은 상자 하나로, 지문은 이름 pool 필수·빌드 고정 값 포함, 원점 차이 한도.
+- 개정 39(2026-12-11): NV5a2 구현(5.11절) — `navigationData`는 `Span`(호출 동안), World 호출 자리, subsystem 붙이기·쌓기·떼기·자리 키우기·시작 빌드·`Rebuild` 거부, `NavMeshBuilder::RemoveTile`.
+- 개정 40(2026-12-11): NV5a2 리뷰 반영(BV 상한 65534, 이름 먼저 맞춤, 걷는 영역 없음 표지, 첫 빌드 뒤 패키지 레벨 Warning, 지문 오류 분리)과 `ExportLevelData`·`CollectLevelNavBounds`(5.11절).
 - 개정 41(2026-12-11): NV5b1 구현(5.11절) — `LevelAsset` navigation 필드, 저장 내보내기·옮기기, 쿠킹 옮기기(NV5b2에서 당김), 로더 읽기·넘기기.
 - 개정 42(2026-12-11): NV5b2 구현(5.6·5.11절) — 쿠킹 지문 Warning, Navigation 모듈 설정 등록, 개정 41 리뷰 반영(영역 없음 레벨 BeginPlay 무경고, 빠진 지원 agent Warning).
 - 개정 43(2026-12-11): NV5c 상세(5.7절) — 미상주 집합을 NavMesh 상태로, 경로 시작·끝점·닫힌 node 바깥 변, raycast 나가는 변 판정.
 - 개정 44(2026-12-11): NV5c 구현(5.11절)과 상세 교차검증 반영(쪽 0xff, 집합 수명 서술, 열린 node, buffer 모자란 raycast).
-- 개정 40(2026-12-11): NV5a2 리뷰 반영(BV 상한 65534, 이름 먼저 맞춤, 걷는 영역 없음 표지, 첫 빌드 뒤 패키지 레벨 Warning, 지문 오류 분리)과 `ExportLevelData`·`CollectLevelNavBounds`(5.11절).
-- 개정 39(2026-12-11): NV5a2 구현(5.11절) — `navigationData`는 `Span`(호출 동안), World 호출 자리, subsystem 붙이기·쌓기·떼기·자리 키우기·시작 빌드·`Rebuild` 거부, `NavMeshBuilder::RemoveTile`.
+- 개정 45(2026-12-11): NV5d 상세(5.5절) — ModifiersOnly 데이터 붙이기, 형상 없는 색인 채우기, 첫 다시 짓기 때 형상 고정, 편입·내림 통지 억제 집합, 살아 있는 좌표·붙이기 세대, 전체 다시 짓기 요청을 좌표 다시 넣기로.
+- 개정 46(2026-12-11): NV5d 상세 교차검증 반영 — 소속은 편입 창 레벨 집합(배치 펼침 포함), 고정 형상 레벨 소속·떼기 때 바로 빼기, 해제 억제 없음, 억제는 그 레벨이 맨 위인 좌표만, commit 자리 부족은 자리 키우기, 전체 다시 짓기 대체가 색인도 다시 채움.
+- 개정 47(2026-12-11): NV5d 구현(5.11절) — 경계 Info 갈래 없앰(ModifiersOnly는 경계를 받지 않음), 편입 창은 등록·값 바뀜·이동, commit 실패 시험 접점, gate 시험 도우미 공용 헤더.
+- 개정 48(2026-12-11): NV5d 리뷰 반영(5.5·5.11절) — 편입 창은 `OnLevelAdopted`에서 닫음, 살아 있는 좌표는 navmesh 경계 안, 고정 뒤 편입 형상은 데이터 레벨만, 전체 다시 짓기 대체는 데이터 모드 agent 기준, 상한에서 새 좌표만 버림.
+- 개정 49(2026-12-11): NV5d 재확인 반영 — 레벨 떼기 때 다시 지어 생긴 쌓기 밖 tile을 지우고 미상주로, 데이터 없는 레벨 형상·`Rebuild` 전환·자리 상한 규칙 서술.
+- 개정 50(2026-12-11): NV6 상세(6장) — off-mesh link(ND24–ND29), 경로 관찰·무효화(ND30), 비동기 경로 찾기(ND31), sliced 질의는 NV7로(ND32), `RandomPointInNavigableRadius`(ND33), 단계 NV6a1–NV6d, 차이 34–39. 개정 이력 39·40 자리를 바로잡음

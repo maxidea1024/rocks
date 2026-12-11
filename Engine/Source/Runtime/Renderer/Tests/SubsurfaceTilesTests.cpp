@@ -11,7 +11,8 @@ using namespace rocks;
 namespace subsurface_tiles_tests_file {
 
 // Python 기준 값(UE CalculateBurleyScale·CalculateCenterSampleRadiusInMM·CalculateCenterSampleCdf를
-// 그대로 옮김)과의 허용이다(인코딩 배율이 float 상수 0.02f·0.002f라 Python 십진값과 상대 1e-8쯤 다르다).
+// 그대로 옮김)과의 허용이다(인코딩 배율이 float 상수 0.02f·0.002f라 Python 십진값과 상대 1e-8쯤
+// 다르다).
 constexpr double CdfTolerance = 1.0e-6;
 
 TEST(Renderer_SubsurfaceViewportHalvesWithRoundUp) {
@@ -19,13 +20,14 @@ TEST(Renderer_SubsurfaceViewportHalvesWithRoundUp) {
         render::ComputeSubsurfaceViewport(IntVec2(3, 5), IntVec2(101, 77), IntVec2(110, 90), false);
     CHECK(full.rectMin == IntVec2(3, 5) && full.rectSize == IntVec2(101, 77) &&
           full.extent == IntVec2(110, 90));
-    // HalfRes: min ⌈3/2⌉ = 2·⌈5/2⌉ = 3, max ⌈104/2⌉ = 52·⌈82/2⌉ = 41, extent ⌈110/2⌉·⌈90/2⌉.
+    // HalfRes(UE GetDownscaledRect): min ⌊3/2⌋ = 1·⌊5/2⌋ = 2, max ⌈104/2⌉ = 52·⌈82/2⌉ = 41, extent
+    // ⌈110/2⌉·⌈90/2⌉.
     const render::SubsurfaceViewport half =
         render::ComputeSubsurfaceViewport(IntVec2(3, 5), IntVec2(101, 77), IntVec2(110, 90), true);
-    CHECK(half.rectMin == IntVec2(2, 3));
-    CHECK(half.rectSize == IntVec2(50, 38));
+    CHECK(half.rectMin == IntVec2(1, 2));
+    CHECK(half.rectSize == IntVec2(51, 39));
     CHECK(half.extent == IntVec2(55, 45));
-    // 타일 차원 ⌈50/8⌉·⌈38/8⌉.
+    // 타일 차원 ⌈51/8⌉·⌈39/8⌉.
     CHECK(render::SubsurfaceTileDimension(half) == IntVec2(7, 5));
 }
 

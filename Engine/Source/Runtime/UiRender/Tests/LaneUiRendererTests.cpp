@@ -1,19 +1,25 @@
 #include "../../RenderBase/Tests/RecordingDevice.h"
+#include "../../RenderBase/Tests/RegistryShaderSet.h"
 
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
+#include <RenderBase/EngineShaderTypes.h>
+#include <ShaderCore/ShaderFormatTypes.h>
+#include <ShaderCore/ShaderTypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiCore/Rendering/UiSceneExtract.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/UiLaneRenderer.h>
+#include <UiRender/UiShaderTypes.h>
 
 // 게임 lane 쪽 UI 렌더러 시험이다(Docs/Design/UiToolkit 18.4·18.7절 — lane 분리). draw buffer를
 // 프레임 arena로 복사한 packet이 원본과 독립인지, 텍스처 id가 렌더 handle·sampling으로 바뀌는지,
 // 장면 packet이 한 번만 옮겨지고 부서지는지, 텍스처 생성·크기 변경·해제가 lane 작업으로 가는지
-// 단언한다. 장치 기록(그래프 pass)은 UiDemo self-test가 실제 장치로 본다.
+// 단언한다. 장치 기록(그래프 pass)은 UiDemo self-test가 실제 장치로 본다. 보관 형식 묶음(45.7절
+// SH-F3)은 기록 장치와 이름 slot을 채운 시험 셰이더 집합으로 그래프까지 돌려 본다.
 
 namespace rocks::ui {
 
@@ -907,6 +913,183 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
 
     REQUIRE(bench.lane.Shutdown());
     CHECK(bench.lane.Handles().Count() == 0);
+}
+
+namespace {
+
+// UI 렌더러 고정 파이프라인 수다(UiLaneRenderer::Pipelines — 묶음 하나).
+constexpr uint64 UiFixedPipelineCount = 11;
+constexpr graphics::PixelFormat BgraWindow = graphics::PixelFormat::BGRA8UnormSrgb;
+constexpr graphics::PixelFormat SurfaceFormat = graphics::PixelFormat::RGBA8UnormSrgb;
+// 바인딩 layout 상수 버퍼 크기다(유리 모양 배열 자리 — 기록 장치는 내용을 보지 않는다).
+constexpr uint32 FakeConstantBufferBytes = 16;
+
+// UI 픽셀 셰이더가 이름으로 찾는 slot을 모두 선언한다. 같은 slot 규칙(UiTexture 하나, 사슬 입력
+// 하나)을 만족하도록 모든 픽셀 단계에 같은 표를 준다.
+bool FillUiLayout(const shader::ShaderTypeDesc& type,
+                  shader::ShaderBindingLayout& layout) noexcept {
+    if (type.stage != shader::ShaderStagePixel) {
+        return true;
+    }
+
+    shader::ShaderBindingResource shapes;
+    shapes.kind = shader::ShaderResourceKind::ConstantBuffer;
+    shapes.slot = 0;
+    shapes.name = UiGlassShapesName;
+    shapes.constantBufferBytes = FakeConstantBufferBytes;
+    if (!layout.resources.TryPushBack(shapes)) {
+        return false;
+    }
+
+    const char* const textures[] = {UiTextureName, UiBackdropName, UiBlurResultName,
+                                    UiBlurSourceName, UiGlassFieldName};
+    for (uint16 slot = 0; slot < sizeof(textures) / sizeof(textures[0]); ++slot) {
+        shader::ShaderBindingResource texture;
+        texture.kind = shader::ShaderResourceKind::SampledTexture;
+        texture.slot = slot;
+        texture.name = textures[slot];
+        texture.shape = shader::ShaderResourceShape::Texture2D;
+        texture.component = shader::ShaderComponentType::Float;
+        if (!layout.resources.TryPushBack(texture)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+struct UiShaderRegistry {
+    explicit UiShaderRegistry(Allocator& allocator) noexcept : registry(allocator) {
+        ready = registry.Register(render::EngineShaderTypes()) &&
+                registry.Register(UiShaderTypes()) && registry.Freeze();
+    }
+
+    shader::ShaderTypeRegistry registry;
+    bool ready = false;
+};
+
+} // namespace
+
+// 보관 형식 묶음(Docs/Design/UiToolkit 45.7절 SH-F3): 창 형식이 보관 표면 형식(RGBA8UnormSrgb)과
+// 다르면 고정 파이프라인 묶음을 하나 더 만들고, 같으면 하나다. 셰이더 교체는 두 묶음을 다 바꾸고
+// 닫기는 둘 다 Retire한다.
+TEST(UiRender_LaneRendererBuildsASurfaceSetForOtherWindowFormats) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    UiShaderRegistry types(allocator);
+    REQUIRE(types.ready);
+    render::testing::RegistryShaderSet shaders(allocator, device, types.registry, &FillUiLayout);
+    REQUIRE(shaders.ready);
+
+    UiLaneRenderer bgra(allocator);
+    REQUIRE(bgra.Open(device, shaders.set, BgraWindow));
+    CHECK(device.PipelineCreateCalls() == 2 * UiFixedPipelineCount);
+    CHECK(device.LivePipelines() == 2 * UiFixedPipelineCount);
+
+    // 교체는 두 묶음을 새로 만들고 옛 두 묶음을 모두 Retire한다.
+    render::testing::RegistryShaderSet swapped(allocator, device, types.registry, &FillUiLayout);
+    REQUIRE(swapped.ready);
+    REQUIRE(bgra.ReloadShaders(device, swapped.set));
+    CHECK(device.PipelineCreateCalls() == 4 * UiFixedPipelineCount);
+    CHECK(device.LivePipelines() == 2 * UiFixedPipelineCount);
+    bgra.Close(device);
+    CHECK(device.LivePipelines() == 0);
+
+    const uint64 before = device.PipelineCreateCalls();
+    UiLaneRenderer rgba(allocator);
+    REQUIRE(rgba.Open(device, shaders.set, SurfaceFormat));
+    CHECK(device.PipelineCreateCalls() == before + UiFixedPipelineCount);
+    CHECK(device.LivePipelines() == UiFixedPipelineCount);
+    rgba.Close(device);
+    CHECK(device.LivePipelines() == 0);
+}
+
+// BGRA 창으로 연 렌더러는 보관 pass·표면 흐림 pass·오프스크린 대상 pass를 보관 형식
+// 파이프라인으로, 창(스왑 체인) 대상 pass만 창 형식 파이프라인으로 그린다. 유리가 쓰는 배경 복사
+// 텍스처도 그 pass 대상 형식이다(45.7절 SH-F3).
+TEST(UiRender_LaneRendererDrawsSurfacesWithTheSurfaceFormatSet) {
+    LaneBench bench;
+    UiShaderRegistry types(bench.allocator);
+    REQUIRE(types.ready);
+    render::testing::RegistryShaderSet shaders(bench.allocator, bench.device, types.registry,
+                                               &FillUiLayout);
+    REQUIRE(shaders.ready);
+    REQUIRE(bench.Start());
+    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, BgraWindow));
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        // 기록 장치는 OS 창을 보지 않는다(null이 아니기만 하면 된다).
+        int fakeNativeWindow = 0;
+        UiWindowSurfaceDesc windowDesc;
+        windowDesc.nativeWindow = &fakeNativeWindow;
+        windowDesc.width = 32;
+        windowDesc.height = 16;
+        auto surface = renderer.CreateWindowSurface(windowDesc);
+        auto mask = renderer.CreateRenderTarget(16, 8, UiTextureSampling::AlphaMask);
+        auto blurred = renderer.CreateRenderTarget(16, 8, UiTextureSampling::AlphaMask);
+        auto target = renderer.CreateRenderTarget(32, 16, UiTextureSampling::Image);
+        REQUIRE(surface && mask && blurred && target);
+        REQUIRE(bench.Settle());
+
+        // 보관 pass와 창 pass에 유리를 하나씩 두어 pass마다 배경 복사가 일어나게 한다.
+        PaintList content(bench.allocator);
+        REQUIRE(content.TryAddBox({Geometry::Root({8, 4}, {}), {1, 1, 1, 1}, 0}));
+        REQUIRE(content.TryAddGlass(Geometry::Root({8, 4}, {}), GlassPaint{}, 1));
+        DrawBatch retained(bench.allocator);
+        REQUIRE(retained.Build(content));
+        PaintList windowContent(bench.allocator);
+        REQUIRE(windowContent.TryAddBox({Geometry::Root({16, 8}, {}), {1, 1, 1, 1}, 0}));
+        REQUIRE(windowContent.TryAddGlass(Geometry::Root({16, 8}, {}), GlassPaint{}, 1));
+        DrawBatch window(bench.allocator);
+        REQUIRE(window.Build(windowContent));
+        DrawBatch offscreen(bench.allocator);
+        REQUIRE(BuildBoxes(offscreen, bench.allocator, blurred.Value(), 1));
+        UiDrawBuffer buffer(bench.allocator);
+        REQUIRE(buffer.AddRetainedPass(mask.Value(), 16, 8, {}, retained));
+        REQUIRE(buffer.AddBlurPass(mask.Value(), blurred.Value(), 16, 8, 2.5f));
+        REQUIRE(buffer.AddWindow(surface.Value(), 32, 16, {0, 0, 0, 1}, window));
+        REQUIRE(buffer.AddOffscreen(target.Value(), 32, 16, {0, 0, 0, 1}, offscreen));
+        REQUIRE(renderer.DrawWindows(buffer));
+        REQUIRE(bench.Settle());
+        // 대상마다 그래프 하나다(창, 오프스크린). 오프스크린 대상은 창 그래프가 만든 흐림 표면을
+        // 그래프 밖 자원으로 읽으므로, 만든 그래프가 표면을 읽기 상태로 돌려 두어야 검증 오류가
+        // 없다.
+        CHECK(bench.laneRenderer.Statistics().graphsExecuted == 2);
+        CHECK(bench.laneRenderer.Statistics().surfaceBlurs == 1);
+        CHECK(bench.device.ValidationErrorCount() == 0);
+
+        // 묶은 순서: 보관 pass·흐림 사슬(보관 형식), 창 대상 pass(창 형식), 오프스크린 대상
+        // pass(보관 형식)다 — 형식이 바뀌는 곳은 정확히 두 번이다.
+        const Span<const graphics::PixelFormat> bound = bench.device.BoundPipelineFormats();
+        REQUIRE(bound.Size() >= 3);
+        CHECK(bound[0] == SurfaceFormat);
+        CHECK(bound[bound.Size() - 1] == SurfaceFormat);
+        usize changes = 0;
+        usize windowBinds = 0;
+        for (usize index = 0; index < bound.Size(); ++index) {
+            CHECK((bound[index] == BgraWindow || bound[index] == SurfaceFormat));
+            windowBinds += bound[index] == BgraWindow ? 1 : 0;
+            changes += index != 0 && bound[index] != bound[index - 1] ? 1 : 0;
+        }
+
+        CHECK(windowBinds != 0);
+        CHECK(changes == 2);
+
+        // 배경 복사 대상 텍스처는 보관 pass에서 보관 형식, 창 pass에서 창 형식이다.
+        const Span<const graphics::PixelFormat> copies = bench.device.CopyPassTargetFormats();
+        REQUIRE(copies.Size() == 2);
+        CHECK(copies[0] == SurfaceFormat);
+        CHECK(copies[1] == BgraWindow);
+
+        renderer.ReleaseTexture(mask.Value());
+        renderer.ReleaseTexture(blurred.Value());
+        renderer.ReleaseTexture(target.Value());
+        REQUIRE(renderer.DestroyWindowSurface(surface.Value()));
+    }
+
+    REQUIRE(bench.Settle());
+    bench.laneRenderer.Close(bench.device);
+    REQUIRE(bench.lane.Shutdown());
 }
 
 } // namespace rocks::ui

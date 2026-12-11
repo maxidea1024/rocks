@@ -104,6 +104,16 @@ Result<void> AddRemovedEntities(void* user, Array<EntityRemap>& out) noexcept {
     const auto& remap = *static_cast<const InstanceRemap*>(user);
     const usize archetypeCount = remap.archetype->NodeCount();
     for (usize node = 0; node < remap.nodes.Size(); ++node) {
+        // 주 층 빈 경로 흡수 후보 추가 노드(Docs/Design/Prefab 16.28.7·16.29.8절)는 같은 Entity의
+        // 원형 노드가 있다 — 지우지 않는다(흡수하지 못한 고아도 그 Entity는 원형 노드 몫이다).
+        // 중첩 경로·층 후보는 원형 노드 Entity가 달라, 흡수해도 옛 값은 만들지 않은 노드처럼
+        // 지운다(대상 유일 검사로 새 값에 대응할 수 없다 — 편집기 Apply가 전파 전에 World 값을
+        // 고친다).
+        if (node >= archetypeCount &&
+            remap.apply->AbsorbKeepsEntity(static_cast<uint32>(node - archetypeCount))) {
+            continue;
+        }
+
         const Guid entity = node < archetypeCount
                                 ? remap.archetype->NodeEntity(static_cast<uint32>(node))
                                 : remap.apply->NodeGuid(node);

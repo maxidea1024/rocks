@@ -312,6 +312,73 @@ TEST(ConstructionAcquireType_SeesLiveAndThisTransactionObjects) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// GetOuter: AcquireType과 같은 기준이다 — 생존 객체와 이 트랜잭션의 공개 전 객체는 Outer(없으면
+// null)를 돌려주고(공개 전 객체의 Outer는 생존·공개 전 객체 모두), null·파괴 요청·다른 트랜잭션의
+// 공개 전 객체는 StaleHandle이다. 트랜잭션 상태 규칙(고정된 오류·끝난 트랜잭션)이 먼저다.
+TEST(ConstructionGetOuter_SeesLiveAndThisTransactionObjects) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterTypes(types));
+        ObjectRegistry registry(allocator, types, {0x43464f05, 1});
+        const auto access = registry.OwnerAccess();
+        RootRef<Object> roots[3];
+        auto parent = NewNode(registry, {}, "Parent", roots[0]);
+        REQUIRE(parent);
+        auto child = NewNode(registry, parent.Value(), "Child", roots[1]);
+        auto doomed = NewNode(registry, parent.Value(), "Doomed", roots[2]);
+        REQUIRE(child && doomed);
+        REQUIRE(registry.RequestDestroy(access, doomed.Value()));
+        {
+            ConstructionContext transaction(registry, access);
+            auto top = transaction.Create<FindNode>(FindNodeType);
+            REQUIRE(top);
+            auto underLive = transaction.Create<FindNode>(FindNodeType, parent.Value(), "Staged");
+            auto underStaged = transaction.Create<FindNode>(FindNodeType, top.Value(), "Inner");
+            REQUIRE(underLive && underStaged);
+            CHECK(Finds(transaction.GetOuter(parent.Value()), ObjectHandle{}));
+            CHECK(Finds(transaction.GetOuter(child.Value()), parent.Value()));
+            CHECK(Finds(transaction.GetOuter(top.Value()), ObjectHandle{}));
+            CHECK(Finds(transaction.GetOuter(underLive.Value()), parent.Value()));
+            CHECK(Finds(transaction.GetOuter(underStaged.Value()), top.Value()));
+            CHECK(ErrorOf(transaction.GetOuter({})) == ErrorCode::StaleHandle);
+            CHECK(ErrorOf(transaction.GetOuter(doomed.Value())) == ErrorCode::StaleHandle);
+            {
+                ConstructionContext other(registry, access);
+                CHECK(ErrorOf(other.GetOuter(underLive.Value())) == ErrorCode::StaleHandle);
+                CHECK(Finds(other.GetOuter(child.Value()), parent.Value()));
+            }
+
+            REQUIRE(transaction.Fail(ErrorCode::DependencyFailed));
+            CHECK(ErrorOf(transaction.GetOuter(child.Value())) == ErrorCode::DependencyFailed);
+            transaction.Rollback();
+        }
+
+        {
+            ConstructionContext transaction(registry, access);
+            auto staged = transaction.Create<FindNode>(FindNodeType, parent.Value(), "Published");
+            REQUIRE(staged);
+            const ObjectHandle publish[] = {staged.Value()};
+            RootRef<Object> held[1];
+            REQUIRE(transaction.Commit(publish, held));
+            CHECK(ErrorOf(transaction.GetOuter(staged.Value())) == ErrorCode::InvalidArgument);
+            CHECK(Finds(registry.GetOuter(access, staged.Value()), parent.Value()));
+            held[0].Reset();
+        }
+
+        for (auto& root : roots) {
+            root.Reset();
+        }
+
+        REQUIRE(registry.Collect(access));
+        CHECK(registry.Stats().liveObjects == 0);
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(types.Shutdown());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // FindChild(outer, name): FindObject의 구성 요소 한 단계다. outermost가 아닌 outer(공개된 객체·이
 // 트랜잭션의 공개 전 객체) 아래 이름 하나를 대소문자 무시로 찾고, 빈 이름은 대표 자식이다. 다른
 // 트랜잭션의 공개 전 객체는 outer면 StaleHandle, 자식이면 NotFound다. 오류 순서는 트랜잭션 상태 →

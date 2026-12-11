@@ -15,6 +15,7 @@
 #include <Navigation/NavTileBuildContext.h>
 #include <Navigation/NavTileCoord.h>
 #include <Navigation/NavigationAllocator.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks::navigation {
 
@@ -27,6 +28,9 @@ inline constexpr uint8 NavDirtyNavigationBounds = 1u << 2;
 struct NavDirtyArea {
     Box<double> bounds;
     uint8 flags = 0;
+    // 편입 통지 영역이면 그 레벨이다(그 레벨이 쌓기 맨 위인 좌표는 빼고 쌓는다 — Docs/Design/
+    // Navigation 5.5절 NV5d).
+    ObjectHandle dataLevel;
 };
 
 // 대기 tile 하나다(도착 번호 — seed 정렬에서 거리가 같으면 들어온 차례, 4.10절 NV4b).
@@ -57,6 +61,8 @@ struct NavPendingTiles {
     // 활성 tile 좌표 열쇠다(4.10절 NV4c — 활성 tile 모드에서만 쓴다, UE ActiveTileSet).
     HashSet<uint64> active;
     uint64 nextSequence = 0;
+    // 붙이기 세대다(5.5절 NV5d — 레벨 데이터 붙이기·떼기 때 올린다, job이 낼 때 담는다).
+    uint64 attachStamp = 0;
     // 새 좌표가 들어와 이번 Tick에 정렬한다.
     bool needsSort = false;
     NavTileBuildContext context;
@@ -90,7 +96,8 @@ struct NavFrozenRange {
 struct NavDynamicState {
     NavDynamicState() noexcept
         : dirtyAreas(NavigationAllocator()), pending(NavigationAllocator()),
-          frozenRanges(NavigationAllocator()), jobs(NavigationAllocator()),
+          frozenRanges(NavigationAllocator()), frozenByLevel(NavigationAllocator()),
+          adoptingLevels(NavigationAllocator()), jobs(NavigationAllocator()),
           seeds(NavigationAllocator()), invokerSamples(NavigationAllocator()) {
     }
 
@@ -104,6 +111,14 @@ struct NavDynamicState {
     NavElementIndex frozenIndex;
     NavGeometry frozenGeometry;
     HashMap<ObjectHandle, NavFrozenRange> frozenRanges;
+    // 고정 요소의 소유 레벨 → 요소 목록이다(5.5절 NV5d — 레벨을 내리면 바로 뺀다).
+    HashMap<ObjectHandle, Array<ObjectHandle>> frozenByLevel;
+    // 고정 형상에서 버린 index 수다(살아 있는 수보다 많아지면 다시 채운다).
+    usize frozenGarbage = 0;
+    // 레벨 데이터 모드에서 아직 형상을 고정하지 않았다(첫 다시 짓기 앞에 고정한다 — NV5d).
+    bool geometryPending = false;
+    // 편입 창 레벨이다(OnLevelAdopting부터 다음 Tick 처음까지 — NV5d 통지 소속 판정).
+    HashSet<ObjectHandle> adoptingLevels;
     // 경계 volume 바뀜이 쌓였다(다음 Tick이 경계를 다시 모아 바꾼다 — 4.10절 NV4a3b).
     bool boundsChanged = false;
     // 고정 범위를 넘은 경계의 지연 전체 다시 짓기를 세는 중이다(남은 초).

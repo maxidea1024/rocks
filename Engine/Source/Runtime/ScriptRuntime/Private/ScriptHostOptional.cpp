@@ -57,8 +57,8 @@ Result<sparks::VmBuffer*> ScriptHost::StructFieldBuffer(sparks::VmHostCall& call
                                                         const Binding& binding,
                                                         ObjectHandle object) noexcept {
     // 엔진 struct는 멤버를 경로로 읽어 그림을 만든 뒤 새 struct 버퍼로 만든다(12절 EI2f5c).
-    const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
-                           imageStrings_.Size(), imageBoxes_.Size()};
+    const usize sizes[] = {images_.Size(),       imageSlots_.Size(), imageChildren_.Size(),
+                           imageStrings_.Size(), imageBoxes_.Size(), imageTexts_.Size()};
     PathStep steps[MaxPropertyPathSteps];
     steps[0] = PathStep{binding.member};
     auto image = BuildImage(object, steps, 1, binding.structLayout);

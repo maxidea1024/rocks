@@ -9,6 +9,7 @@
 #include <Platform/Fatal.h>
 #include <ObjectSerialization/ObjectRecord.h>
 #include <ObjectSerialization/PartialRecord.h>
+#include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -208,9 +209,6 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 주소 모호성(15.17절): 추가 노드 NodeGuid가 주 층 빈 경로 NodeGuid나 주 층 경로 머리와 같으면
-    // 그 NodeGuid로 시작하는 주소가 어느 층인지 갈리지 않는다.
-    // 층 원형(15.29.15절)은 층 표의 G로 시작하는 경로가 그 층 노드라 머리 검사에서 뺀다.
     const PrefabArchetype& main = *layers[0].archetype;
     auto inlineLayer = [&](const Guid& guid) noexcept {
         for (const PrefabLayeredNested& entry : main.LayeredNested()) {
@@ -221,26 +219,6 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
 
         return false;
     };
-    for (uint32 index = 0; index < set.added.Size(); ++index) {
-        const Guid& guid = set.addresses[set.archetypeNodes + index].node;
-        bool ambiguous = static_cast<bool>(main.FindNode(guid));
-        const Span<const PrefabArchetypePath> paths = main.Paths();
-        const bool inlined =
-            set.added[index].kind == PrefabAddedNodeKind::NestedInstance && inlineLayer(guid);
-        for (usize row = 1; row < paths.Size() && !ambiguous && !inlined; ++row) {
-            ambiguous = paths[row].path[0] == guid;
-        }
-
-        if (ambiguous) {
-            Log::Error(
-                LogPrefabOverride,
-                "Prefab override added node {Index} uses node id {NodeHigh}:{NodeLow}, which "
-                "the overridden archetype already uses; addresses would be ambiguous",
-                index, guid.high, guid.low);
-            rejection = AssetDiagnosticCode::PrefabDuplicateNodeGuid;
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-    }
 
     // 원형 노드 주소 → 실효 노드 번호(경로 첫 원소가 추가 중첩 층이면 그 층 안 주소).
     for (uint32 index = 0; index < set.archetypeNodes; ++index) {
@@ -298,6 +276,72 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
             out.skip[node] = 1;
         }
     }
+
+    // 추가 노드 index의 흡수 후보 실효 노드다(Docs/Design/Prefab 16.28.7·16.29절 — out.added는
+    // index 앞까지 정했다). 원형 노드를 찾을 경로는 부모 노드의 경로다: 최상위 추가 Actor는 주 층
+    // 빈 경로 루트, 부모가 원형 노드·흡수한 추가 노드면 그 노드와 같은 층·경로, 선언 subobject는
+    // 흡수한 소유 노드의 그 SubobjectGuid 노드(파생 NodeGuid)다. Outer와 타입은 적용이 staged
+    // 객체로 대조한다(다르면 고아 — 주소 겹침 거부 대신이다).
+    auto absorbCandidate = [&](uint32 index) noexcept -> uint32 {
+        const PrefabAddedNode& node = set.added[index];
+        const Guid& guid = set.addresses[set.archetypeNodes + index].node;
+        if (node.kind == PrefabAddedNodeKind::Object && node.parent == 0) {
+            auto found = main.FindNode(Span<const Guid>{}, guid);
+            if (!found || main.NodeInfo()[found.Value()].kind != PrefabNodeKind::Object) {
+                return MissingNode;
+            }
+
+            for (const uint32 root : main.Roots()) {
+                if (root == found.Value()) {
+                    return out.layerStarts[0] + root;
+                }
+            }
+
+            return MissingNode;
+        }
+
+        if (node.parent == 0 || node.parent > set.addresses.Size()) {
+            return MissingNode;
+        }
+
+        const uint32 parent = node.parent <= set.archetypeNodes
+                                  ? out.nodes[node.parent - 1]
+                                  : out.added[node.parent - set.archetypeNodes - 1].absorb;
+        if (parent == MissingNode) {
+            return MissingNode;
+        }
+
+        usize layer = 0;
+        uint32 local = 0;
+        locate(parent, layer, local);
+        const PrefabArchetype& archetype = *layers[layer].archetype;
+        const Span<const Guid> path = archetype.Paths()[archetype.NodePaths()[local]].path.View();
+        if (node.kind == PrefabAddedNodeKind::DeclaredSubobject) {
+            // 소유 노드도 흡수했을 때만이다(부모 원형 노드 아래 선언 subobject는 원형 노드다).
+            if (node.parent <= set.archetypeNodes) {
+                return MissingNode;
+            }
+
+            const Guid derived =
+                PrefabSubobjectNodeGuid(archetype.NodeInfo()[local].node, node.subobject);
+            auto found = archetype.FindNode(path, derived);
+            if (!found) {
+                return MissingNode;
+            }
+
+            const PrefabNodeInfo& info = archetype.NodeInfo()[found.Value()];
+            return info.kind == PrefabNodeKind::ClassSubobject && info.subobject == node.subobject
+                       ? out.layerStarts[layer] + found.Value()
+                       : MissingNode;
+        }
+
+        auto found = archetype.FindNode(path, guid);
+        if (!found || archetype.NodeInfo()[found.Value()].kind != PrefabNodeKind::Object) {
+            return MissingNode;
+        }
+
+        return out.layerStarts[layer] + found.Value();
+    };
 
     // 추가 노드 타입과 모양(13.6.3절): 부모 0인 Object는 이름 없는 Actor(추가 루트), 부모가 있는
     // Object는 이름 있는 Actor 아닌 객체다. 모르는 타입은 적용 때 고아다(모양은 이름만 본다).
@@ -404,7 +448,48 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
                                                                      TypeFlags::EditorOnly));
         }
 
+        if (plan.known && !plan.stripped && !plan.reviewed) {
+            plan.absorb = absorbCandidate(index);
+            if (plan.absorb != MissingNode) {
+                usize layer = 0;
+                uint32 local = 0;
+                locate(plan.absorb, layer, local);
+                plan.absorbKeepsEntity =
+                    layer == 0 &&
+                    main.NodeEntity(local) == set.addresses[set.archetypeNodes + index].node;
+            }
+        }
+
         (void)out.added.TryPushBack(Move(plan));
+    }
+
+    // 주소 모호성(15.17절): 추가 노드 NodeGuid가 주 층 빈 경로 NodeGuid나 주 층 경로 머리와 같으면
+    // 그 NodeGuid로 시작하는 주소가 어느 층인지 갈리지 않는다. 층 원형(15.29.15절)은 층 표의 G로
+    // 시작하는 경로가 그 층 노드라 머리 검사에서 뺀다. 흡수 후보(16.28.7절 — Apply로 원형에 들어간
+    // 추가 노드)는 그 원형 노드로 풀리므로 모호하지 않다.
+    for (uint32 index = 0; index < set.added.Size(); ++index) {
+        if (out.added[index].absorb != MissingNode) {
+            continue;
+        }
+
+        const Guid& guid = set.addresses[set.archetypeNodes + index].node;
+        bool ambiguous = static_cast<bool>(main.FindNode(guid));
+        const Span<const PrefabArchetypePath> paths = main.Paths();
+        const bool inlined =
+            set.added[index].kind == PrefabAddedNodeKind::NestedInstance && inlineLayer(guid);
+        for (usize row = 1; row < paths.Size() && !ambiguous && !inlined; ++row) {
+            ambiguous = paths[row].path[0] == guid;
+        }
+
+        if (ambiguous) {
+            Log::Error(
+                LogPrefabOverride,
+                "Prefab override added node {Index} uses node id {NodeHigh}:{NodeLow}, which "
+                "the overridden archetype already uses; addresses would be ambiguous",
+                index, guid.high, guid.low);
+            rejection = AssetDiagnosticCode::PrefabDuplicateNodeGuid;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     // 실효 루트: 루트는 Outer가 그래프 밖이라 직접 표지로만 지워진다. 층 순서대로 층 원형 루트,
@@ -425,8 +510,10 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
     }
 
     for (uint32 index = 0; index < set.added.Size(); ++index) {
+        // 흡수 후보는 원형 루트로 이미 들어갔다.
         if (set.added[index].kind == PrefabAddedNodeKind::Object && set.added[index].parent == 0 &&
-            out.added[index].known && !out.added[index].stripped && !out.added[index].reviewed) {
+            out.added[index].known && !out.added[index].stripped && !out.added[index].reviewed &&
+            out.added[index].absorb == MissingNode) {
             (void)out.roots.TryPushBack(out.archetypeCount + index);
             (void)out.rootGuids.TryPushBack(set.addresses[set.archetypeNodes + index].node);
         }
@@ -450,9 +537,9 @@ OverrideApply::OverrideApply(Allocator& allocator, ObjectRegistry& registry,
       skippedFlags_(skippedFlags), cooked_(cooked),
       editorFlags_(cooked ? static_cast<uint32>(FieldFlags::EditorOnly) : 0u),
       requiredHooks_(requiredHooks), sink_(issues), local_(allocator), pending_(allocator),
-      added_(allocator), created_(allocator), effective_(allocator), addedSubobjects_(allocator),
-      issueNodes_(allocator), unapplied_(allocator), suffixes_(allocator), roots_(allocator),
-      bodyReported_(allocator) {
+      added_(allocator), created_(allocator), effective_(allocator), absorbed_(allocator),
+      addedSubobjects_(allocator), issueNodes_(allocator), unapplied_(allocator),
+      suffixes_(allocator), roots_(allocator), bodyReported_(allocator) {
     if (sink_ == nullptr) {
         sink_ = &local_;
     }
@@ -519,10 +606,21 @@ Span<const ObjectHandle> OverrideApply::AddedSubobjects(uint32 index) const noex
 uint32 OverrideApply::EffectiveOf(uint32 address) const noexcept {
     const uint32 archetypeNodes = plan_.set->archetypeNodes;
     if (address > archetypeNodes) {
-        return plan_.archetypeCount + (address - archetypeNodes - 1);
+        const uint32 index = address - archetypeNodes - 1;
+        return index < absorbed_.Size() && absorbed_[index] != MissingNode
+                   ? absorbed_[index]
+                   : plan_.archetypeCount + index;
     }
 
     return plan_.nodes[address - 1];
+}
+
+ObjectHandle OverrideApply::AddedObject(uint32 index) const noexcept {
+    if (index < absorbed_.Size() && absorbed_[index] != MissingNode) {
+        return nodes_[absorbed_[index]];
+    }
+
+    return index < added_.Size() ? added_[index] : ObjectHandle{};
 }
 
 Result<void> OverrideApply::PushIssue(const PrefabOverrideIssue& issue, uint32 node) noexcept {
@@ -628,10 +726,22 @@ Result<void> OverrideApply::Run(ConstructionContext& transaction,
         }
     }
 
-    if (!created_.IsEmpty()) {
+    // Required 검사 대상은 만든 객체와 흡수한 원형 노드다(Record를 그 노드에 적용했다 — 16.29.8절).
+    Array<ObjectHandle> required(allocator_);
+    if (!required.TryAppend(created_.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const uint32 absorbed : absorbed_) {
+        if (absorbed != MissingNode && !required.TryPushBack(nodes_[absorbed])) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (!required.IsEmpty()) {
         FieldDecodePolicy policy;
         policy.skippedFlags = skippedFlags_ | editorFlags_;
-        if (auto checked = CheckStagedRequired(allocator_, transaction, created_.View(), policy,
+        if (auto checked = CheckStagedRequired(allocator_, transaction, required.View(), policy,
                                                requiredHooks_);
             !checked) {
             return checked;
@@ -652,8 +762,7 @@ Result<void> OverrideApply::Run(ConstructionContext& transaction,
 ObjectHandle OverrideApply::HandleOf(uint32 address) const noexcept {
     const PrefabOverrideSet& set = *plan_.set;
     if (address > set.archetypeNodes) {
-        const usize index = address - set.archetypeNodes - 1;
-        return index < added_.Size() ? added_[index] : ObjectHandle{};
+        return AddedObject(address - set.archetypeNodes - 1);
     }
 
     const uint32 node = plan_.nodes[address - 1];
@@ -761,8 +870,14 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
     created_.Clear();
     addedSubobjects_.Clear();
     suffixes_.Clear();
-    if (!added_.TryResize(set.added.Size()) || !addedSubobjects_.TryResize(set.added.Size())) {
+    absorbed_.Clear();
+    if (!added_.TryResize(set.added.Size()) || !addedSubobjects_.TryResize(set.added.Size()) ||
+        !absorbed_.TryReserve(set.added.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < set.added.Size(); ++index) {
+        (void)absorbed_.TryPushBack(MissingNode);
     }
 
     for (uint32 index = 0; index < set.added.Size(); ++index) {
@@ -804,6 +919,60 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
             if (auto added = AddIssue(AssetDiagnosticCode::PrefabOverrideOrphaned, entry, address);
                 !added) {
                 return added;
+            }
+
+            continue;
+        }
+
+        // 흡수(Docs/Design/Prefab 16.28.7·16.29절): Apply로 원형에 들어간 노드면 만들지 않고 그
+        // 원형 노드에 Record를 적용한다(ApplyAddedRecords). Outer(부모 노드 — 최상위는 계획이 원형
+        // 루트로 맞췄다)나 타입이 다르면(같은 NodeGuid의 다른 노드) 고아로 둔다.
+        if (plan.absorb != MissingNode) {
+            const ObjectHandle target = nodes_[plan.absorb];
+            bool same = false;
+            if (!target.IsNull()) {
+                auto type = transaction.AcquireType(target);
+                if (!type) {
+                    return Result<void>::Failure(type.Error());
+                }
+
+                same = type.Value().Schema().id == plan.lease.Schema().id;
+            }
+
+            if (same && node.parent != 0) {
+                auto outer = transaction.GetOuter(target);
+                if (!outer) {
+                    return Result<void>::Failure(outer.Error());
+                }
+
+                same = outer.Value() == parent;
+            }
+
+            if (same) {
+                absorbed_[index] = plan.absorb;
+            } else if (plan.absorbKeepsEntity) {
+                // 고아인데 Entity는 같은 주소의 원형 노드 것이다 — 그 값을 가리키던 참조는 이제
+                // 다른 노드(원형 노드)로 풀린다(16.29.8절).
+                Log::Warning(LogPrefabOverride,
+                             "Prefab added node {Node} cannot be absorbed into the archetype node "
+                             "with the same id; references to it now resolve to that node",
+                             set.addresses[set.archetypeNodes + index].node);
+            }
+
+            if (auto added = AddIssue(same ? AssetDiagnosticCode::PrefabAddedNodeAbsorbed
+                                           : AssetDiagnosticCode::PrefabOverrideOrphaned,
+                                      entry, address);
+                !added) {
+                return added;
+            }
+
+            // 중첩 경로·층에 흡수하면 노드 Entity가 바뀐다 — 옛 Entity 참조는 지워진다(16.29.8절).
+            if (same && !plan.absorbKeepsEntity) {
+                if (auto added = AddIssue(AssetDiagnosticCode::PrefabAddedNodeAddressChanged, entry,
+                                          address);
+                    !added) {
+                    return added;
+                }
             }
 
             continue;
@@ -908,7 +1077,9 @@ Result<void> OverrideApply::ApplyAddedRecords(ConstructionContext& transaction) 
     // 추가 루트 Actor의 root component다(그 Actor Record를 쓴 뒤 모은다).
     HashSet<ObjectHandle> rootComponents(allocator_);
     for (uint32 index = 0; index < set.added.Size(); ++index) {
-        const ObjectHandle object = added_[index];
+        // 흡수한 노드도 그 원형 노드에 Record를 적용한다(16.28.7절 — 추가 Record는 전부 Record라
+        // 만들 때와 같은 값이 된다).
+        const ObjectHandle object = AddedObject(index);
         const PrefabAddedNode& node = set.added[index];
         const EntryRef entry{PrefabOverrideEntryKind::Added, index};
         const uint32 address = set.archetypeNodes + index + 1;
@@ -1009,8 +1180,9 @@ Result<void> OverrideApply::AddIssue(AssetDiagnosticCode code, EntryRef entry,
     // 자손은 저마다 진단을 받으므로 같은 항목이 두 번 올 수 있다(표는 집합). 노드를 만든 추가
     // 항목의 Record 실패(사라진 필드·형식 불일치)는 넣지 않는다 — 노드가 있어 수집이 그 노드를
     // 다시 찍으므로 옮길 항목이 아니다(실패한 멤버는 잃는다, 16.13절 결정).
-    const bool createdAdded = entry.kind == PrefabOverrideEntryKind::Added &&
-                              entry.index < added_.Size() && !added_[entry.index].IsNull();
+    // 흡수한 추가 항목도 노드가 있다(그 원형 노드 — 수집이 원형 노드로 다시 찍는다).
+    const bool createdAdded =
+        entry.kind == PrefabOverrideEntryKind::Added && !AddedObject(entry.index).IsNull();
     if (rejected && !createdAdded) {
         const PrefabOverrideEntryRef ref{entry.kind, entry.index};
         usize at = unapplied_.Size();

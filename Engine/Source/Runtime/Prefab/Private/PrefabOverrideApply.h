@@ -45,6 +45,15 @@ struct AddedNodePlan {
     // 검토 노드다(Record 버전이 지금 타입 버전과 다름, 또는 그 선언 subobject 노드가 그렇다 —
     // P4-D4, 13.6.3절). 만들지 않는다.
     bool reviewed = false;
+    // 흡수 후보 실효 노드 번호다(Docs/Design/Prefab/17-Pf7cApply.ko.md 16.28.7·16.29절 — Apply로
+    // 원형에 들어간 추가 노드). 같은 NodeGuid의 원형 노드가 부모와 같은 층·경로에 있고(최상위
+    // 추가 Actor는 주 층 빈 경로 루트, 선언 subobject는 흡수한 소유 노드의 그 SubobjectGuid 노드)
+    // 노드 종류가 맞으면 그 번호, 아니면 MissingNode다. 적용이 타입을 대조해 맞으면 객체를 만들지
+    // 않고 그 노드에 Record를 적용한다.
+    uint32 absorb = NumericLimits<uint32>::Max();
+    // 흡수 후보의 주소 Entity가 추가 노드 Entity(NodeGuid)와 같다(주 층 빈 경로 — 16.29.8절).
+    // 다르면(중첩 경로·층) 흡수해도 옛 Entity 참조가 그 노드로 풀리지 않는다.
+    bool absorbKeepsEntity = false;
 };
 
 // 층 묶음의 층 하나다(Docs/Design/Prefab 15.16절): 0번은 주 층(attach 빈 Guid), 그 뒤는 집합의
@@ -176,6 +185,26 @@ public:
         return added_.View();
     }
 
+    // 추가 노드 index를 흡수한 실효 노드 번호다(Docs/Design/Prefab 16.28.7절 — 흡수하지 않았으면
+    // MissingNode). 흡수한 추가 노드는 AddedNodes()가 null이고 그 원형 노드에 Record를 적용했다.
+    // afterApply 뒤에 있다.
+    uint32 AbsorbedNode(uint32 index) const noexcept {
+        return index < absorbed_.Size() ? absorbed_[index] : MissingNode;
+    }
+
+    // 추가 노드 index의 흡수 후보 실효 노드 번호다(계획 — 없으면 MissingNode).
+    uint32 AbsorbCandidate(uint32 index) const noexcept {
+        return index < plan_.added.Size() ? plan_.added[index].absorb : MissingNode;
+    }
+
+    // 추가 노드 index의 Entity를 같은 주소의 원형 노드가 가진다(주 층 빈 경로 흡수 후보 —
+    // 16.29.8절). 그러면 흡수하지 못해(타입·Outer 다름 — 고아) 만들지 않았어도 그 Entity를 지우기
+    // 대응에 넣지 않는다(원형 노드와 겹친다). 중첩 경로·층 후보는 Entity가 달라 평소처럼 지운다.
+    bool AbsorbKeepsEntity(uint32 index) const noexcept {
+        return index < plan_.added.Size() && plan_.added[index].absorb != MissingNode &&
+               plan_.added[index].absorbKeepsEntity;
+    }
+
     // 추가 Object index가 만든 선언 subobject handle이다(소유 타입 Schema().subobjects 순서 —
     // 만들지 않았거나 Object가 아니면 빈 목록, Docs/Design/Prefab 15.20절). afterApply 뒤에 있다.
     // index는 set.added 수 미만이어야 한다(밖이면 빈 목록).
@@ -228,8 +257,11 @@ private:
     // 만든 추가 노드의 Record를 쓰고 추가 Actor의 entityGuid를 NodeGuid로 둔다. 추가 루트의 root
     // component Record에 relativeTransform·부착 부모가 있으면 InvalidArgument·PathInvalid(P4-D10).
     Result<void> ApplyAddedRecords(ConstructionContext& transaction) noexcept;
-    // 주소의 지금 handle이다(원형 노드면 Stage 노드, 추가 노드면 만든 handle — 없으면 null).
+    // 주소의 지금 handle이다(원형 노드면 Stage 노드, 추가 노드면 만든 handle 또는 흡수한 원형
+    // 노드 — 없으면 null).
     ObjectHandle HandleOf(uint32 address) const noexcept;
+    // 추가 노드 index의 객체다(만든 handle 또는 흡수한 원형 노드 — 없으면 null).
+    ObjectHandle AddedObject(uint32 index) const noexcept;
     // 값 Record 적용 오류를 항목 결과로 바꾼다(고아·형식 불일치 진단, 규칙 위반 거부).
     Result<void> ApplyRecordResult(Result<void> applied, EntryRef entry, uint32 address,
                                    const char* what) noexcept;
@@ -268,6 +300,8 @@ private:
     Array<ObjectHandle> added_;
     Array<ObjectHandle> created_;
     Array<ObjectHandle> effective_;
+    // set.added 순서의 흡수한 실효 노드 번호다(AbsorbedNode — 흡수하지 않았으면 MissingNode).
+    Array<uint32> absorbed_;
     // set.added 순서의 선언 subobject 자리(created_ 안)와 진단마다 실효 노드 번호다.
     Array<CreatedRange> addedSubobjects_;
     Array<uint32> issueNodes_;

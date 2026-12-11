@@ -298,3 +298,144 @@ Result<PrefabApplyResult> ApplyPrefabInstance(const PrefabApplyInput& input, Ass
 - **참조 자리 경로**: Core `ReferenceNumberMap`은 번호만 받는다(ObjectRecord.h). 교차 참조를 행으로 바꾸려면 자리마다 경로(필드 단계, 배열 index, Map 값 여부)가 있어야 한다. Core에 단위 입구 걷기 `VisitUnitReferenceSlots`(같은 스키마 걷기 — 자리 경로와 번호를 콜백으로)를 더한다. Map 값 안·Set 원소·InstancedStruct 안 자리는 행 경로로 쓸 수 없다고 표시한다(`rowable` 거짓). ObjectSerialization 변경이라 리플렉션·메타 세션에 공지한다(필드·ID 변화 없음 — 함수 추가).
 - **중첩 층 추가 노드 주소**: 펼치기는 묶음 추가 노드를 그 층의 주 경로로 낸다(PrefabExpand.cpp `CollectBundleOutput` — `mainPath`). 그래서 O_i 추가 노드의 A 주소는 `([N_i], X)`다(16.28.7절 문장과 같다).
 - **놓기 overrides**: `PlacePrefabArchetype`는 spawn과 같은 `SpawnChunk`에 params 하나로 들어간다(PrefabSpawn.cpp). `params.overrides`·`issues`를 넘기고 추가 노드 출력(`PrefabSpawnedNode`)을 받는 인자만 더하면 된다. 놓기 Entity 규칙(Entity = 주소 Entity, 다시 매기기 없음)이 추가 노드에도 그대로인지는 PF7c2 시험(`PrefabApply_BodyAddedActor`가 Entity = NodeGuid를 단언)으로 확인한다.
+
+#### 16.29.6 PF7c1 흡수 규칙 구현(개정 25)
+
+- **계획(`BuildOverridePlan`)**: 추가 항목마다 흡수 후보 실효 노드 `AddedNodePlan::absorb`를 정한다. 모르는 타입·검토·걷어 낸 노드는 후보가 없다.
+  - 최상위 추가 Actor는 주 층 빈 경로의 Object 원형 루트가 후보다.
+  - 부모가 있는 Object 노드는 부모 실효 노드(원형 노드, 또는 흡수한 추가 노드의 원형 노드)와 같은 층·경로에서 같은 NodeGuid의 Object 노드가 후보다.
+  - 선언 subobject는 소유 노드도 흡수했을 때만 후보다. 이때 그 원형 노드의 `PrefabSubobjectNodeGuid(소유 NodeGuid, SubobjectGuid)` ClassSubobject 노드가 후보다.
+- **주소 모호성 검사**(15.17절 `PrefabDuplicateNodeGuid`): 후보가 있는 추가 항목은 세지 않는다. 그 주소는 원형 노드로 풀린다. 후보가 없는 겹침(추가 중첩 인스턴스 G가 주 층 노드, 경로 머리 등)은 그대로 거부한다.
+- **적용(`OverrideApply::CreateAdded`)**: 후보의 staged 객체에서 타입을 대조하고, 부모가 있으면 Outer도 대조한다. Outer는 새 Core 함수 `ConstructionContext::GetOuter`로 읽는다. 이 함수는 AcquireType과 같은 기준이라 이 트랜잭션의 공개 전 객체도 받는다.
+  - 같으면 흡수한다. 노드를 만들지 않고 `PrefabAddedNodeAbsorbed`(Warning)를 남긴다. 추가 Record는 그 원형 노드에 그대로 적용한다(16.29.5절).
+  - 다르면 고아(`PrefabOverrideOrphaned`)이고 `unapplied`에 든다.
+  - 흡수한 추가 노드는 `AddedNodes()`가 null이다. 주소 조회(`HandleOf`·`EffectiveOf`)는 그 원형 노드로 풀린다. Actor `entityGuid` 쓰기는 하지 않는다(원형 노드 Entity가 맞다).
+- **지우기 대응**: 흡수 후보가 있는 추가 노드는 흡수하지 못했어도 그 NodeGuid를 지우기 대응(`EntityRemap{X → 0}`)에 넣지 않는다. 같은 주소 Entity를 원형 노드가 가지므로 넣으면 대응이 겹친다(`from` 유일 검사가 InvalidArgument). spawn(`AddRemovedEntities`)과 펼치기(`ExpandAddMissingEntities`)가 같은 규칙이다. 이 규칙은 주 층 빈 경로 후보로 좁혔다(16.29.8절).
+- **중첩 층 흡수의 옛 Entity**: spawn은 옛 Entity `Derive(I, X)` → 새 Entity 대응을 내지 않는다. `deriveExpanded`는 글자 그대로의 `{from, to}`이고 `to` 유일 검사가 있어서다(원형 노드 자신의 대응과 겹친다). 편집기 Apply(PF7c2)가 전파 전에 같은 World의 SoftEntityId 값을 고친다. 고칠 수 없는 곳은 `PrefabAddedNodeAddressChanged`로 남긴다(16.28.7절).
+- **진단 코드**: `PrefabAddedNodeAbsorbed`·`PrefabAddedNodeAddressChanged`·`PrefabApplySkipped`를 `AssetDiagnosticCode` 끝에 더했다. 셋 다 경고다(AS 4.6절 표).
+- **바뀐 기존 시험**: 주소 겹침이 흡수 후보가 되는 경우는 거부 대신 흡수 또는 고아다.
+  - `PrefabOverride_AddedNodeGuidClashRejected`는 `…ClashOrphaned`가 됐다. 타입이 달라 고아로 두고 spawn은 성공한다.
+  - `PrefabOverridePlan_LayerContractAndAmbiguity`의 추가 최상위 Actor 겹침은 흡수 후보 단언으로 바꿨다.
+- **시험**:
+  - `PrefabSpawn_AddedNodeAbsorbed`: 원형 값이 아닌 Record 값을 단언하고, 다음 수집에서 추가 항목이 사라지는지 본다.
+  - `PrefabSpawn_AddedRootActorAbsorbed`: Actor는 하나이고 Entity는 `Derive(I, X)`다.
+  - `PrefabSpawn_AddedNodeOuterMismatchOrphaned`
+  - `PrefabSpawn_CopiedInstanceAbsorbsAfterApply`: I2만 기본값으로 둔 필드가 그대로 기본값인지 본다.
+  - `PrefabResolve_VariantAddedNodeAbsorbedAfterApply`
+  - `PrefabResolve_NestedOverrideAddedNodeAbsorbed`
+  - `ConstructionGetOuter_SeesLiveAndThisTransactionObjects`
+- **수집 `carriedOut`**(16.29.5절): `PrefabCollectInput::carriedOut`(`Array<PrefabOverrideEntryRef>*`, null 가능).
+  - 합치기 직전 값·key·추가 수를 기억하고, 합친 뒤 끝에 붙은 옮긴 값·key의 정렬 열쇠를 복사한다. 값 열쇠는 (주소, 경로)이고 key 열쇠는 (주소, 경로, 종류, key)다.
+  - 정렬 뒤 같은 비교로 이분 탐색해 위치를 낸다. 옮긴 항목은 평소 결과와 겹치면 버려지므로 열쇠가 유일하다. 찾지 못하면 계약 위반 Fatal이다.
+  - 옮긴 추가 노드는 정렬하지 않으므로 평소 추가 노드 뒤 위치를 그대로 낸다.
+  - 표는 (종류, 위치) 순이다. 들어올 때와 실패할 때 비운다.
+  - 시험: `PrefabCollect_CarriedOutPositions`.
+
+#### 16.29.7 PF7c1 병합 구현 전 확인(개정 26)
+
+- **F3 접기는 필요 없다**: 수집은 key 단위 필드(`IsPrefabKeyField`)를 원형·인스턴스 wire가 같으면 늘 key 항목으로 낸다(PrefabOverrideCollect.cpp 단위 판정 `keyed`). 명시 단위도 key 필드는 명시 key로만 쓴다. 통째 값이 되는 것은 두 wire가 다를 때뿐이고, 이는 스키마 버전이 다를 때다.
+  - 그래서 같은 스키마에서 모은 O와 S_L은 같은 필드에서 같은 종류다.
+  - 섞임(S_L key가 O 통째 값 아래, 또는 그 반대)은 옛 버전 O 항목에서만 난다. 병합은 이것을 접지 않고 실패시킨다: `InvalidArgument`, `PrefabOverrideNeedsReview` 진단, Error 로그("re-save the layer first").
+  - 대개는 typeVersions 충돌(R1)이 먼저 잡는다.
+  - 16.29.1절 F3의 접기와 시험 `PrefabMerge_KeysFoldIntoWholeValue`는 `PrefabMerge_MixedKindsFail`로 바뀐다. `PrefabMerge_WholeValueDropsKeys`(S_L 통째 값이 O의 접두 겹침 값·key를 버림)는 그대로다.
+- **시그니처**: `MergePrefabOverrideSets(Allocator&, TypeRegistry&, const PrefabArchetype& layer, const PrefabOverrideSet& base, const PrefabOverrideSet& apply, PrefabOverrideSet& out, Array<PrefabOverrideIssue>* issues)`.
+  - `layer`는 O가 얹히는 원형이다. variant면 기준 Q의 해석 원형이고, 중첩 i면 N_i의 해석 원형이다.
+  - `TypeRegistry`는 참조 번호 다시 쓰기의 노드 타입 조회에 쓴다.
+  - 파일은 PrefabEditor `PrefabOverrideMerge.h`다.
+- **입력 계약**: 두 집합은 `ValidatePrefabOverrideSet(Caller)`를 통과해야 한다. 병합이 먼저 부른다.
+  - S_L 원형 칸 주소는 셋 가운데 하나여야 한다. 어디에도 없으면 계약 위반 `InvalidArgument`다.
+    - O 원형 칸 주소(경로·NodeGuid가 같음)
+    - O 추가 노드 주소(A에서는 원형 노드였다)
+    - `layer` 노드
+- **R 주소 표**: 다음 순서로 둔다.
+  - O 원형 칸 그대로
+  - S_L만 쓰는 `layer` 노드 주소(S_L 순서) — 여기까지가 `archetypeNodes`다.
+  - 남은 O 추가 노드(O 순서)
+  - S_L 추가 노드(S_L 순서)
+  - O 번호와 S_L 번호마다 R 번호 표를 만든다. 버린 노드는 0이다.
+- **삭제**:
+  - S_L 삭제가 O 추가 노드면 그 노드와 자손 추가 노드를 버린다.
+  - 원형 노드면 R `removed`에 더한다(정렬·중복 없음). 그 원형 노드의 Outer 자손은 `layer` 본문 NodeTable의 outer로 판정한다.
+  - 다음은 버린다: 지운 원형 노드나 그 Outer 자손을 부모 사슬에 둔 O 추가 노드, 버린 노드를 주소로 둔 O 값·key 항목.
+- **값·key 덮기**(같은 R 주소):
+  - S_L 값 경로와 접두 겹침(어느 쪽이든)인 O 값을 버린다.
+  - S_L 값 경로가 접두인 O key를 버린다.
+  - (경로·keyKind·key)가 같은 O key를 버린다.
+  - 섞임은 위 실패다.
+  - S_L 항목은 모두 넣는다.
+- **추가 노드**: S_L 추가 NodeGuid가 남은 O 추가 NodeGuid와 같으면 계약 위반 `InvalidArgument`다. `parent`는 R 번호로 옮긴다.
+- **참조 번호**: 남은 O 값 payload와 O 추가 record는 O→R 표로 다시 쓴다. S_L 것은 S_L→R 표로 다시 쓴다(Core `RewriteUnitReferences`·`RewriteRecordReferences`).
+  - 단위의 노드 타입은 다음에서 얻는다.
+    - 원형 노드: `layer` NodeTable 타입. 선언 subobject는 소유 타입 subobject 표.
+    - 추가 노드: `type`. 선언 subobject는 소유 추가 노드 타입의 표.
+  - 표가 항등이 아닌데 `unknownMembers`가 0이 아니면 실패한다. 버전이 다른 옛 항목의 참조를 믿을 수 없으므로 `PrefabOverrideNeedsReview`이고, 조용히 버리지 않는다.
+  - key 값은 참조가 될 수 없어 다시 쓰지 않는다(`IsPrefabKeyedMapValueKind`).
+- **typeVersions**: 행을 합친다. 같은 타입의 버전이 다르면 실패한다(R1).
+- **결과**: 값·key는 수집과 같은 순서로 정렬한다. 결과는 `ValidatePrefabOverrideSet(Caller)`로 확인한다.
+- **진단**: 실패 진단은 `issues`에 하나 붙인다. kind·entry는 원인 항목(S_L 번호)이다.
+- **시험 장면**: 데이터만으로 만든다.
+  - Q = 원형, O = Q 인스턴스 J를 고쳐 모은 집합이다.
+  - A는 source World에서 같은 고침을 한 뒤 만든 원형이다. O 추가 노드는 같은 NodeGuid의 원형 노드다. 주소 (경로·NodeGuid)가 해석 원형 `Resolve(Q, O)`와 같다.
+  - S_L = A 인스턴스 I를 더 고쳐 모은 집합이다.
+  - 등식 시험은 둘을 Q에 대고 수집해 같은지 본다.
+    - spawn(Q, R)
+    - spawn(Q, O)에 I와 같은 고침을 한 것
+
+#### 16.29.8 PF7c1 흡수 규칙 리뷰 반영(개정 27)
+
+- **고아 뒤 다시 모으기**: 흡수하지 못한(타입·Outer 다름) 추가 노드 X는 `unapplied`로 옮겨진다. 그런데 지금 원형에 같은 주소 (빈 경로, X)의 노드가 있어서, 옮기면 한 집합에 같은 주소가 둘이 되고 수집 검증이 실패한다. 옮기기(`PrefabCarry::Merge`)는 이 추가 노드와 그 자손을 버린다. 그리고 Error 로그와 `PrefabDuplicateNodeGuid`(Added, 본문 항목) 진단을 남긴다.
+- **흡수 후보의 Entity**: 계획은 후보마다 `absorbKeepsEntity`를 정한다. 후보가 주 층에 있고 그 주소 Entity가 추가 노드 Entity(NodeGuid)와 같으면 참이다. 즉 주 층 빈 경로 노드일 때다.
+  - 참이면 16.29.6절대로다. 지우기 대응에서 빠지고, 옛 값이 원형 노드로 그대로 풀린다.
+  - 거짓이면(중첩 경로·층) 흡수해도 옛 Entity `X`가 원형 노드로 풀리지 않는다. 지우기 대응은 만들지 않은 노드처럼 `X → 0`을 넣는다. 매달린 값을 남기지 않는다.
+  - 거짓인 흡수는 `PrefabAddedNodeAbsorbed`와 함께 `PrefabAddedNodeAddressChanged`를 낸다. 같은 World 값 고치기는 편집기 Apply(PF7c2)가 전파 전에 한다(16.28.7절).
+  - 중첩 층 흡수의 쿡 거부는 PF8이다(AS 4.6절 표).
+- **고아의 Entity**: 참인 후보가 고아면 그 Entity를 가리키던 참조는 이제 다른 노드(같은 주소의 원형 노드)로 풀린다. 적용이 Warning 로그를 남긴다. 진단은 `PrefabOverrideOrphaned` 그대로다.
+- **Required**: 흡수한 원형 노드도 추가 노드 Required 검사(`CheckStagedRequired`) 대상에 넣는다. 추가 Record를 그 노드에 적용했기 때문이다.
+- **후보가 null**: 후보 원형 노드를 집합의 삭제나 부모 삭제로 만들지 않았으면(staged 객체가 null) 타입을 대조할 수 없다. 그래서 고아다. Entity는 원형 노드의 지우기 대응이 지운다.
+- **흡수한 노드의 예외**(현재 동작): 흡수는 Record 필드 값만 원형 노드에 적용한다. 다음은 원형 값을 둔다.
+  - 이름(추가 노드 `name` — 원형 노드 이름이 있다)
+  - 앵커 없는 최상위 Actor의 `transform`(원형 루트의 배치)
+  - Event 연결(원형 본문의 연결이 그대로다)
+- **PF7c2로 넘김**: 흡수한 중첩 X는 인스턴스 기록의 옛 추가 주소로 찾을 수 없다(`record.added`가 null). 편집기 Apply는 재spawn한 기록의 원형 주소로 찾는다. `FindPrefabNode`·RelinkRows가 옛 추가 주소를 받으면 원형 주소로 바꾸는 일은 PF7c2에서 정한다.
+- **정리**: 수집의 값·key 정렬 비교를 `ValueOverrideLess`·`KeyOverrideLess` 하나로 모았다. Sort와 carriedOut 위치 찾기(`algo::LowerBound`)가 같은 비교를 쓴다.
+- **시험**:
+  - `PrefabSpawn_AddedNodeOuterMismatchOrphaned`: 다시 모으기가 성공하고 추가 항목이 빠지며 `PrefabDuplicateNodeGuid`가 남는지 본다.
+  - `PrefabResolve_NestedPathAbsorbChangesEntity`: 중첩 경로 흡수가 `PrefabAddedNodeAddressChanged`를 내고, X를 가리키던 SoftEntityId가 비는지 본다.
+  - `PrefabResolve_NestedOverrideAddedNodeAbsorbed`: 집합 주 층 빈 경로 흡수는 AddressChanged가 없다.
+  - `PrefabCollect_CarriedOutKeysAndValues`: 평소 노드와 옮긴 노드가 값 둘·key 하나씩을 가질 때 carriedOut이 옮긴 셋의 위치만 담는다.
+  - 남은 시험(흡수한 선언 subobject의 Required, Cooked 흡수·고아, 추가 중첩 층 G 후보 경로, 흡수한 중첩 X 찾기, 앵커 없는 루트 transform)은 PF7c2 Apply 시험 장면에서 함께 쓴다.
+
+#### 16.29.9 PF7c1 병합 구현 확정(개정 28)
+
+16.29.7절을 구현하며 정한 세부다.
+
+- **`layer`는 층 원형이다**: O에 추가 중첩(NestedInstance G)이 있으면 A에는 G 층 노드 `([G] + rest, x)`가 있다. 16.29.7절의 세 경우(O 원형 칸·O 추가 노드·`layer` 노드)에는 이 노드가 없어 계약 위반이 되던 빈틈이다. 그래서 `layer`는 O의 추가 중첩 층을 붙인 층 원형(`MakePlacementLayeredArchetype(기준, O)` — 15.29.15절)이다. 추가 중첩이 없으면 기준 원형 그대로다. 그러면 G 층 노드도 `layer.FindNode`로 찾는 `layer` 노드다. 타입·Outer도 층 원형 본문 NodeTable에서 얻는다.
+- **노드 타입**(참조 번호 다시 쓰기용):
+  - `layer` 노드: NodeTable 타입. 선언 subobject는 소유 노드 타입의 subobject 표다(수집 노드 판정과 같다).
+  - 추가 Object: `type`. 추가 DeclaredSubobject: 소유 노드(`parent`) 타입의 subobject 표다.
+  - `layer`에 없는 O 원형 칸(고아 — 원형에서 사라진 노드)은 타입이 없다. O→R 번호 표가 항등이 아니면 그 항목의 wire를 `ScanWireNumbers`로 훑는다. 바뀔 번호(O 추가 노드 번호)가 있거나 Opaque 자리가 있으면 실패한다(`InvalidArgument`·`PrefabOverrideNeedsReview`). 없으면 byte 그대로 둔다.
+- **O 번호 표가 항등인 경우**: S_L만 쓰는 `layer` 주소가 없고 버린 O 추가 노드도 없으면 O→R은 항등이다. 그때 O 항목은 다시 쓰지 않는다.
+- **옛 버전 항목**: 단위의 노드 타입에 대한 그 집합의 typeVersions 행이 없거나 지금 버전과 다르면 지금 스키마 걷기를 믿지 않는다. 옛 버전에서 참조였던 자리를 지금 스키마가 정수로 볼 수 있어서다. 고아 칸처럼 wire로 본다(바뀔 번호가 있으면 `PrefabOverrideNeedsReview` 실패). Record는 `changedInMismatched`가 0이 아니거나 모르는 멤버가 있으면 wire로 본다(16.6절과 같은 판정).
+- **O 원형 칸은 대개 layer 전부다**: 수집은 원형 노드 주소를 모두 낸다. 그래서 S_L만 쓰는 layer 주소는 O를 모은 뒤 layer가 노드를 얻었을 때(또는 추가 중첩 G 층 노드)만 생긴다.
+- **덮기 경계**(같은 R 주소):
+  - O 값과 S_L 값의 경로가 접두 겹침(같음 포함)이면 O 값을 버린다.
+  - O key 경로가 S_L 값 경로와 같으면 섞임 실패다. S_L 값 경로가 O key 경로의 진접두면 O key를 버린다(`PrefabMerge_WholeValueDropsKeys`).
+  - O 값 경로가 S_L key 경로의 접두(같음 포함)면 섞임 실패다. O 통째 값의 일부를 key로 덮을 수 없다(접기 없음).
+  - (경로, keyKind, key)가 같은 O key는 버린다.
+- **R에 남는 칸**: 덮기·삭제로 항목을 모두 잃은 원형 칸 주소도 R 주소 표에 남긴다(번호를 바꾸지 않는다). 참조 대상일 수 있고, 항목 없는 주소는 spawn이 보지 않는다.
+- **S_L 추가 노드의 부모**: 지운 노드나 그 자손 아래 S_L 추가 노드는 계약 위반 `InvalidArgument`다(같은 인스턴스 수집은 그런 집합을 내지 않는다).
+- **정렬 비교 공용화**: 값·key 정렬 비교(`ValueOverrideLess`·`KeyOverrideLess`)를 PrefabEditor 내부 헤더 `PrefabOverrideOrder.h`로 옮겨 수집과 병합이 같이 쓴다.
+- **구현**: PrefabEditor `PrefabOverrideMerge.h`·`PrefabOverrideMerge.cpp`. `out`이 `base`·`apply`와 같은 객체면 읽기 전에 `InvalidArgument`다(out 그대로). 그 밖의 실패는 out을 빈 집합으로 둔다.
+- **시험**(PrefabOverrideMergeTests.cpp — 등식 시험은 spawn(Q, R)을 모은 집합과 spawn(Q, O) 위에 같은 고침을 한 뒤 모은 집합을 항목마다 비교한다):
+  - `PrefabMerge_ValueReplaces`·`PrefabMerge_KeyReplaces`
+  - `PrefabMerge_RemoveArchetypeNodeDropsEntries`: 원형 노드 삭제가 그 O 항목과 그 아래 O 추가 노드를 버린다.
+  - `PrefabMerge_RemoveAddedNodeDropsSubtree`: O 추가 최상위 Actor 삭제가 그 아래 추가 Component까지 버린다.
+  - `PrefabMerge_AddedRenumbers`: S_L만 쓰는 layer 노드가 원형 칸 끝에 들어가 O 추가 번호가 밀리고, 부모·참조 번호가 R 번호다.
+  - `PrefabMerge_StaleVersionConflictFails`·`PrefabMerge_MixedKindsFail`·`PrefabMerge_WholeValueDropsKeys`
+  - `PrefabMerge_SameAsLayeredSpawn`: 값·key·Optional·참조·추가 노드를 섞은 등식이다.
+  - `PrefabMerge_UnknownAddressFails`: 세 경우 어디에도 없는 S_L 주소와 out 별칭을 거부한다.
+- **리뷰 반영**:
+  - S_L 추가 NodeGuid는 남은 O 추가 노드뿐 아니라 O 빈 경로 원형 칸(고아 포함)·layer 빈 경로 노드와도 대조한다. 겹치면 그 추가 항목으로 `PrefabDuplicateNodeGuid`다(결과 검증의 뭉개진 진단 대신).
+  - 모든 실패는 Error 로그를 남긴다(out 별칭 거부, layer 노드 타입 lease 실패, 실패 뒤 out 비움).
+  - 시험 더함: `PrefabMerge_AddedNodeValueEdited`(S_L이 O 추가 노드 값을 고침 — 등식), `PrefabMerge_OrphanSlotCheckedByWire`(고아 칸 wire 판정 통과·실패), `PrefabMerge_MixedKindsValueSideFails`.
+  - 추가 중첩 G가 있는 층 원형을 `layer`로 넘기는 경우와 옛 버전 추가 Record 실패는 층 원형 장면이 있는 PF7c2 Apply 시험(`PrefabApply_VariantMerges`·`PrefabApply_SessionNestedAddedNested`)에서 함께 쓴다.

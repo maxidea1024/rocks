@@ -368,44 +368,25 @@ Result<void> OffscreenLayer::RecordContent(PaintList& output) const noexcept {
 
     contentCache_.SetFrameTime(output.GetFrameTime());
 
-    // 표면 좌표 = 로컬 × 배율이다. 로컬은 요소 render 변환의 역으로 구한다.
+    // 표면 좌표 = 로컬 × 배율이다. 로컬은 요소 render 변환의 역으로 구한다. 자식은 표면 좌표로
+    // 바로 기록한다(45.7절 SH-F2 — clip 축 판정·글리프 화소 맞춤이 표면 화소 기준이다). 요소가
+    // 회전해 있어도 표면 공간에서는 축 정렬이라 자르는 자식이 기록된다.
     AffineTransform2D inverse;
     if (!GetGeometry().render.TryInverse(inverse)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const AffineTransform2D toSurface =
-        AffineTransform2D{key.scale, 0, 0, key.scale, 0, 0}.Compose(inverse);
+    contentCache_.SetRecordSpace(
+        AffineTransform2D{key.scale, 0, 0, key.scale, 0, 0}.Compose(inverse));
     auto painted = contentCache_.Update(*child, 0, paintForeground_, paintDisabled_);
     if (!painted) {
         return painted;
     }
 
-    for (auto box : contentCache_.List().Boxes()) {
-        box.geometry.render = toSurface.Compose(box.geometry.render);
-        box.geometry.layout = toSurface.Compose(box.geometry.layout);
-        if (box.hasClip && !box.emptyClip) {
-            if ((toSurface.m01 != 0 || toSurface.m10 != 0) &&
-                (toSurface.m00 != 0 || toSurface.m11 != 0)) {
-                return Result<void>::Failure(ErrorCode::Unsupported);
-            }
-
-            Geometry clip = Geometry::Root(box.clip.max - box.clip.min, {});
-            clip.render.tx = box.clip.min.x;
-            clip.render.ty = box.clip.min.y;
-            clip.render = toSurface.Compose(clip.render);
-            auto bounds = clip.WindowBounds();
-            if (!bounds) {
-                return Result<void>::Failure(bounds.Error());
-            }
-
-            box.clip = bounds.Value();
-        }
-
-        auto result = output.TryAppendRecorded({&box, 1}, contentCache_.List().Pools());
-        if (!result) {
-            return result;
-        }
+    auto appended =
+        output.TryAppendRecorded(contentCache_.List().Boxes(), contentCache_.List().Pools());
+    if (!appended) {
+        return appended;
     }
 
     // 성공한 캡처의 열쇠만 기억한다(실패하면 다음 Record가 다시 캡처한다).

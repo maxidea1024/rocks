@@ -100,8 +100,9 @@ Result<Span<const uint8>> MipBytes(const TexturePlatformData& data, PlatformBulk
 
 void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer, uint32 mip,
                            uint32 width, uint32 height, uint32 slices, uint32 depth,
-                           graphics::PixelFormat format, Span<const uint8> bytes, uint32 sceneIndex,
-                           uint32 slot, const char* sceneName, Array<SceneCheck>& checks) noexcept {
+                           graphics::PixelFormat format, TextureSamplerFilter filter,
+                           Span<const uint8> bytes, uint32 sceneIndex, uint32 slot,
+                           const char* sceneName, Array<SceneCheck>& checks) noexcept {
     (void)mip;
     const uint32 base = sceneIndex * MaxScenePoints;
     const DisplayPixel black{{0, 0, 0}};
@@ -119,21 +120,79 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
                        float (&value)[4]) noexcept -> bool {
         return DecodeImageTexel(format, bytes, width, height, slice * depth + z, x, y, value);
     };
+    // 면 좌표 (u, v)(0..1)에서 GPU 표본이 읽는 값이다. 표시 PS는 텍스처 자신의 sampler로
+    // SampleLevel(고른 mip 하나 — mip 사이 섞임 없음)한다. 선형 필터(Bilinear·Trilinear·
+    // AnisotropicLinear — 화면에 나란한 사각형이라 비등방도 bilinear와 같다)면 texel 가운데 기준
+    // 이웃 2 × 2를 선형 값으로 섞는다(sRGB는 해석이 선형이라 GPU 필터와 같은 공간 — 표본점이 texel
+    // 가운데가 아니면 무늬가 매끈한 텍스처에서 한 texel과 다르다). 점 필터와 정수 형식(Load)은 덮는
+    // texel 하나다. 이웃은 가장자리에서 clamp한다(표본점은 사분면·면 가운데라 경계에 닿지 않고, 1 ×
+    // 1·2 × 2 mip에서만 같은 texel을 다시 읽는다). volume z는 표시 PS가 단면 가운데(w = (z + 0.5) /
+    // 깊이)에서 읽어 섞이지 않는다.
+    auto sampleAt = [&](uint32 slice, uint32 z, double u, double v,
+                        float (&value)[4]) noexcept -> bool {
+        auto clampIndex = [](double index, uint32 size) noexcept -> uint32 {
+            if (index <= 0.0) {
+                return 0u;
+            }
+
+            return index >= static_cast<double>(size - 1) ? size - 1 : static_cast<uint32>(index);
+        };
+        const bool linear = filter != TextureSamplerFilter::Point &&
+                            filter != TextureSamplerFilter::AnisotropicPoint;
+        if (texture.component != screen::InspectorComponent::Float || !linear) {
+            return texelAt(slice, clampIndex(floor(u * width), width),
+                           clampIndex(floor(v * height), height), z, value);
+        }
+
+        const double fx = u * width - 0.5;
+        const double fy = v * height - 0.5;
+        const double x0 = floor(fx);
+        const double y0 = floor(fy);
+        const double ax = fx - x0;
+        const double ay = fy - y0;
+        const uint32 xs[2] = {clampIndex(x0, width), clampIndex(x0 + 1.0, width)};
+        const uint32 ys[2] = {clampIndex(y0, height), clampIndex(y0 + 1.0, height)};
+        const double wx[2] = {1.0 - ax, ax};
+        const double wy[2] = {1.0 - ay, ay};
+        double sum[4] = {};
+        for (uint32 j = 0; j < 2; ++j) {
+            for (uint32 i = 0; i < 2; ++i) {
+                float texel[4];
+                if (!texelAt(slice, xs[i], ys[j], z, texel)) {
+                    return false;
+                }
+
+                for (uint32 channel = 0; channel < 4; ++channel) {
+                    sum[channel] += wx[i] * wy[j] * texel[channel];
+                }
+            }
+        }
+
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            value[channel] = static_cast<float>(sum[channel]);
+        }
+
+        return true;
+    };
     if (cube) {
         const uint32 cellWidth = SceneCaptureWidth / CrossColumns;
         const uint32 cellHeight = SceneCaptureHeight / CrossRows;
         for (uint32 point = 0; point < graphics::CubeFaceCount; ++point) {
             const CrossCell& cell = CrossCells[point];
+            const uint32 px = cell.column * cellWidth + cellWidth / 2;
+            const uint32 py = cell.row * cellHeight + cellHeight / 2;
+            // 화면 픽셀 가운데의 칸 안 비율이 곧 면 좌표다(InspectorCrossDirection의 면마다 부호가
+            // D3D cube 규약의 s·t와 맞아 s = (st.x + 1) ÷ 2, t = (st.y + 1) ÷ 2 — 여섯 면 모두).
+            const double u = (px + 0.5) * CrossColumns / SceneCaptureWidth - cell.column;
+            const double v = (py + 0.5) * CrossRows / SceneCaptureHeight - cell.row;
             float value[4];
-            if (!texelAt(layer * graphics::CubeFaceCount + cell.face, width / 2, height / 2, 0,
-                         value)) {
+            if (!sampleAt(layer * graphics::CubeFaceCount + cell.face, 0, u, v, value)) {
                 continue;
             }
 
             char label[32];
             snprintf(label, sizeof(label), "face %u", cell.face);
-            AddCheck(checks, base + point, slot, cell.column * cellWidth + cellWidth / 2,
-                     cell.row * cellHeight + cellHeight / 2, ExpectedInspectorPixel(texture, value),
+            AddCheck(checks, base + point, slot, px, py, ExpectedInspectorPixel(texture, value),
                      sceneName, label);
         }
 
@@ -147,15 +206,11 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
     for (uint32 point = 0; point < 4; ++point) {
         const uint32 px = QuadrantPoints[point][0];
         const uint32 py = QuadrantPoints[point][1];
-        // 화면 픽셀 가운데의 uv가 덮는 texel이다(표본점은 사분면 안 — 필터와 무관하게 한 값).
+        // 화면 픽셀 가운데의 uv에서 GPU 표본이 읽는 값이다(sampleAt — bilinear).
         const double u = (px + 0.5) / SceneCaptureWidth;
         const double v = (py + 0.5) / SceneCaptureHeight;
-        uint32 x = static_cast<uint32>(floor(u * width));
-        uint32 y = static_cast<uint32>(floor(v * height));
-        x = x < width ? x : width - 1;
-        y = y < height ? y : height - 1;
         float value[4];
-        if (!texelAt(slice, x, y, z, value)) {
+        if (!sampleAt(slice, z, u, v, value)) {
             continue;
         }
 

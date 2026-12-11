@@ -197,7 +197,8 @@ void AppendMipChecks(const ExpectationContext& context, const TexturePlatformDat
 
     const TextureMipData& mip = data.mips[level];
     AppendInspectorChecks(*context.texture, 0, level, mip.sizeX, mip.sizeY, data.numSlices,
-                          mip.sizeZ, format, bytes.Value(), frame, frame, name, *context.checks);
+                          mip.sizeZ, format, data.sampler.filter, bytes.Value(), frame, frame, name,
+                          *context.checks);
 }
 
 void ComputeExpectation(void* raw, const TexturePlatformData& data, PlatformBulkReader reader,

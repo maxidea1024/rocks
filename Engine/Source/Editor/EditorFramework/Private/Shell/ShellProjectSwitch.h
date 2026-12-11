@@ -1,0 +1,96 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Localization/Text.h>
+
+namespace rocks::ui {
+
+class UiWindow;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class EditorNotifications;
+class ShellLevels;
+
+// 다른 프로젝트로 바꿀 때 알림이 보이는 시간(초)이다(사용자 파일 실패 알림과 같다).
+inline constexpr float ProjectSwitchFailureExpire = 6.0f;
+
+// 다른 프로젝트로 Strata를 다시 띄운다(Docs/Design/RocksStrata 30장 STD119·30.4절 8 ST7c2 — UE
+// FUnrealEdMisc::SwitchProject). 프로젝트는 프로세스마다 하나라 바꾸기는 그 기술자 경로를 인자로
+// 새 프로세스를 띄우고 지금 셸을 닫는 일이다. 순서는 묻기(바뀐 레벨 저장) → 분리 실행 → 닫기다.
+// 저장을 취소하면 띄운 프로세스가 없다.
+//
+// 사용 예(셸):
+//   ShellProjectSwitch projects(allocator, levels, notifications, args.executablePath,
+//                               args.launchArguments, current.View());
+//   projects.AttachWindow(*windows.Primary());
+//   projects.SwitchTo("D:/Games/Scene/Scene.rocksproject");
+//
+// 수명: levels·notifications·문자열·인자 목록은 이 객체보다 오래 산다. 주 창은 DetachWindow까지
+// 산다. UI 스레드 전용이다.
+class ShellProjectSwitch {
+public:
+    // currentDescriptor는 지금 연 프로젝트의 절대 기술자 경로다(엔진 전용이면 빈 값).
+    ShellProjectSwitch(Allocator& allocator, ShellLevels& levels,
+                       EditorNotifications& notifications, StringView executablePath,
+                       Span<const StringView> launchArguments,
+                       StringView currentDescriptor) noexcept;
+
+    ShellProjectSwitch(const ShellProjectSwitch&) = delete;
+    ShellProjectSwitch& operator=(const ShellProjectSwitch&) = delete;
+
+    // 닫기를 요청할 주 창을 단다.
+    void AttachWindow(ui::UiWindow& primary) noexcept;
+    void DetachWindow() noexcept;
+
+    // 다시 띄울 수 있는가(실행 파일 경로가 있다).
+    bool CanSwitch() const noexcept {
+        return !executablePath_.IsEmpty();
+    }
+
+    // path가 지금 연 프로젝트인가(RecentProjects::IsSamePath 규칙).
+    bool IsCurrent(StringView path) const noexcept;
+
+    StringView CurrentDescriptor() const noexcept {
+        return currentDescriptor_;
+    }
+
+    // path 프로젝트로 바꾼다. 기술자 파일이 없으면 Warning과 알림, 지금 프로젝트면 Info만 남긴다.
+    // 그 밖에는 저장 물음 뒤 분리 실행하고, 성공하면 나가기 확인을 켜고 셸 닫기를 요청한다. 실행
+    // 실패는 Error와 알림이고 셸은 그대로다. 물음이 열린 동안 다시 부르면 물음이 무시한다(Info).
+    void SwitchTo(StringView path) noexcept;
+
+    // `.rocksproject` 파일 대화상자(부모는 주 창)로 고른 프로젝트로 바꾼다(Projects 패널 Browse...·
+    // File › Open Project... — UE "Open Project"). 취소면 아무것도 하지 않는다. 대화상자 실패는
+    // Warning과 알림이다. 대화상자가 떠 있는 동안 셸 프레임은 돌지 않는다(OS 대화상자 루프).
+    void Browse() noexcept;
+
+    // directory(상대면 작업 폴더 기준)와 name으로 절대 기술자 경로 `<폴더>/<이름>.rocksproject`를
+    // 짓는다(구분자 '/'). 오류: 빈 인자는 InvalidArgument, 작업 폴더를 얻지 못함(FileErrorCode),
+    // 경로 문법 오류(InvalidArgument), 할당 실패.
+    static Result<void> MakeDescriptorPath(Allocator& allocator, StringView directory,
+                                           StringView name, String& out) noexcept;
+
+private:
+    // 물음 뒤 실제로 띄우고 닫는다.
+    void Launch() noexcept;
+    // 실패 알림이다(path는 아래 줄 — 비면 없음. 목록이 없으면 Add가 Warning을 남긴다).
+    void Notify(const TextLiteral& text, StringView path) noexcept;
+
+    Allocator& allocator_;
+    ShellLevels& levels_;
+    EditorNotifications& notifications_;
+    StringView executablePath_;
+    Span<const StringView> launchArguments_;
+    StringView currentDescriptor_;
+    ui::UiWindow* primary_ = nullptr;
+    // 물음 답을 기다리는 바꿀 경로다.
+    String pending_;
+};
+
+} // namespace rocks::editor

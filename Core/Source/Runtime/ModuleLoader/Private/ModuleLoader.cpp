@@ -1,5 +1,6 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <ModuleLoader/ProjectManifestPluginCheck.h>
 
 #include "ModuleLoaderInternal.h"
 #include "ModuleManifest.h"
@@ -424,7 +425,8 @@ bool ModuleLoader::FindHostSymbol(const char* symbol, void*& address,
     return false;
 }
 
-bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& report) noexcept {
+bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& report,
+                                     ProjectManifestPluginCheck* check) noexcept {
     report = ModuleLoadReport{};
     auto refuse = [&](ModuleLoadCode code, StringView stage, StringView message) noexcept {
         report.code = code;
@@ -488,12 +490,12 @@ bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& 
     if (!read) {
         report.nativeError = read.nativeError;
         report.error = outOfMemory ? ErrorCode::OutOfMemory : ErrorCode::None;
-        return refuse(outOfMemory || read.code != platform::FileCode::NotFound
-                          ? ModuleLoadCode::Incompatible
-                          : ModuleLoadCode::NotFound,
-                      ManifestStage,
-                      outOfMemory ? StringView("Out of memory while reading the project manifest {}")
-                                  : StringView("Project manifest {} cannot be read"));
+        return refuse(
+            outOfMemory || read.code != platform::FileCode::NotFound ? ModuleLoadCode::Incompatible
+                                                                     : ModuleLoadCode::NotFound,
+            ManifestStage,
+            outOfMemory ? StringView("Out of memory while reading the project manifest {}")
+                        : StringView("Project manifest {} cannot be read"));
     }
 
     const StringView directory(manifestPath.Data(), separator == 0 ? 1 : separator);
@@ -522,12 +524,49 @@ bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& 
         return false;
     }
 
-    // 붙인 행만 연다. 실패하면 PrepareModuleBinaries가 연 것을 닫는다.
     detail::ModuleManifestData& data = *made.Value();
     if (!detail::ParseModuleManifests(
             Span<const detail::ModuleManifestText>(manifests.Data(), manifests.Size()), data,
-            report, manifest_.Get()) ||
-        !detail::PrepareModuleBinaries(data, report)) {
+            report, manifest_.Get())) {
+        return false;
+    }
+
+    // 라이브러리를 열기 전에 플러그인 목록을 대조한다(30.4절 5 ST7b2d).
+    if (check != nullptr) {
+        Array<StringView> names(allocator);
+        Array<StringView> targetNames(allocator);
+        Array<bool> targetEnabled(allocator);
+        if (!names.TryReserve(plugins.Count()) || !targetNames.TryReserve(plugins.TargetCount()) ||
+            !targetEnabled.TryReserve(plugins.TargetCount())) {
+            report.error = ErrorCode::OutOfMemory;
+            return refuse(ModuleLoadCode::Incompatible, ProjectManifestPluginsStage,
+                          "Out of memory while checking the plugins of the project manifest {}");
+        }
+
+        for (usize index = 0; index < plugins.Count(); ++index) {
+            (void)names.TryPushBack(plugins.Name(index));
+        }
+
+        for (usize index = 0; index < plugins.TargetCount(); ++index) {
+            (void)targetNames.TryPushBack(plugins.TargetName(index));
+            (void)targetEnabled.TryPushBack(plugins.TargetEnabled(index));
+        }
+
+        const ProjectManifestPlugins listed{
+            .plugins = Span<const StringView>(names.Data(), names.Size()),
+            .targetPluginNames = Span<const StringView>(targetNames.Data(), targetNames.Size()),
+            .targetPluginEnabled = Span<const bool>(targetEnabled.Data(), targetEnabled.Size())};
+        const StringView reason = check->Check(listed);
+        if (!reason.IsEmpty()) {
+            report.code = ModuleLoadCode::Incompatible;
+            WriteReportText(report, report.stage, ProjectManifestPluginsStage);
+            WriteReportText(report, report.message, "{}", reason);
+            return false;
+        }
+    }
+
+    // 붙인 행만 연다. 실패하면 PrepareModuleBinaries가 연 것을 닫는다.
+    if (!detail::PrepareModuleBinaries(data, report)) {
         return false;
     }
 
@@ -593,6 +632,18 @@ bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& 
 
 usize ModuleLoader::AttachedModuleCount() const noexcept {
     return attached_ ? attached_->rows.Size() : 0;
+}
+
+usize ModuleLoader::ManifestPluginCount() const noexcept {
+    return manifest_ ? manifest_->listed.Count() : 0;
+}
+
+StringView ModuleLoader::ManifestPluginName(usize index) const noexcept {
+    if (index >= ManifestPluginCount()) {
+        platform::Fatal("ModuleLoader::ManifestPluginName index is out of range");
+    }
+
+    return manifest_->listed.Name(index);
 }
 
 const ModuleEntry& ModuleLoader::EntryAt(usize index) const noexcept {

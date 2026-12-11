@@ -273,6 +273,10 @@ void UiWindowSet::UpdateBlockedWindows() noexcept {
         }
 
         window.modalBlocked_ = blocked;
+        // 영역 지도의 막힘 표지를 바로 게시한다(그 창이 다시 그려지기를 기다리지 않는다 — 막힌
+        // 동안 OS가 제목 끌기·크기 조절을 시작하지 않게, 41.7절 9항).
+        window.regions_.inputBlocked = blocked;
+        window.window_->PublishRegionMap(window.regions_);
         if (blocked) {
             // capture·눌린 키·키보드 초점(IME 문맥 포함)을 풀고 팝업·툴팁을 닫는다. 초점은
             // 기억한다.

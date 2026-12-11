@@ -88,6 +88,7 @@ bool MemberShape(const ValueType& value, uint8& bank, uint8& slots) noexcept {
         slots = 1;
         return true;
     case ValueKind::Utf8String:
+    case ValueKind::Text:
         bank = StructBufBank;
         slots = 1;
         return true;
@@ -457,6 +458,26 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
                 continue;
             }
 
+            if (member.value.kind == ValueKind::Text) {
+                // 보일 글자 없는 Text는 null 자식이다(19장 b-D5).
+                FieldValue value(*allocator_);
+                if (auto read = PathRead(*registry_, access_, target, memberPath, value); !read) {
+                    return Out::Failure(read.Error());
+                }
+
+                if (!value.text.IsValid() || value.text.IsEmpty()) {
+                    continue;
+                }
+
+                if (auto pushed = imageTexts_.TryPushBack(Move(value.text)); !pushed) {
+                    return Out::Failure(pushed.Error());
+                }
+
+                imageChildren_[image.firstChild + child] =
+                    ImageChild{ImageChildKind::Text, uint32(imageTexts_.Size() - 1)};
+                continue;
+            }
+
             if (member.value.kind == ValueKind::Utf8String ||
                 member.value.kind == ValueKind::Optional) {
                 FieldValue value(*allocator_);
@@ -615,6 +636,8 @@ Result<sparks::VmBuffer*> ScriptHost::MaterializeChild(sparks::VmExecution& exec
     switch (child.kind) {
     case ImageChildKind::String:
         return execution.NewString(imageStrings_[child.index].View());
+    case ImageChildKind::Text:
+        return TextBufferOf(execution, imageTexts_[child.index]);
     case ImageChildKind::Struct:
         return MaterializeImage(execution, child.index);
     case ImageChildKind::Box: {
@@ -696,6 +719,10 @@ void ScriptHost::TruncateImages(const usize (&sizes)[ImageArrays]) noexcept {
     if (imageBoxes_.Size() > sizes[4]) {
         static_cast<void>(imageBoxes_.TryRemoveAt(sizes[4], imageBoxes_.Size() - sizes[4]));
     }
+
+    if (imageTexts_.Size() > sizes[5]) {
+        static_cast<void>(imageTexts_.TryRemoveAt(sizes[5], imageTexts_.Size() - sizes[5]));
+    }
 }
 
 Result<uint32> ScriptHost::DefaultImage(usize layout) noexcept {
@@ -720,8 +747,8 @@ Result<uint32> ScriptHost::DefaultImage(usize layout) noexcept {
         return Result<uint32>::Failure(made.Error());
     }
 
-    const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
-                           imageStrings_.Size(), imageBoxes_.Size()};
+    const usize sizes[] = {images_.Size(),       imageSlots_.Size(), imageChildren_.Size(),
+                           imageStrings_.Size(), imageBoxes_.Size(), imageTexts_.Size()};
     PathStep steps[MaxPropertyPathSteps];
     auto built = BuildImage(
         PathTarget::Value(lease.Value(), lease.Value().Struct(), storage.Value(), *allocator_),
@@ -788,8 +815,8 @@ Result<sparks::VmBuffer*> ScriptHost::StructResultBuffer(sparks::VmHostCall& cal
     }
 
     // 결과 칸은 읽기만 한다(경로 읽기 — PathTarget::Value는 쓰기 가능한 주소를 받는다).
-    const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
-                           imageStrings_.Size(), imageBoxes_.Size()};
+    const usize sizes[] = {images_.Size(),       imageSlots_.Size(), imageChildren_.Size(),
+                           imageStrings_.Size(), imageBoxes_.Size(), imageTexts_.Size()};
     PathStep steps[MaxPropertyPathSteps];
     auto image = BuildImage(PathTarget::Value(lease.Value(), lease.Value().Struct(),
                                               const_cast<void*>(slot), *allocator_),
@@ -892,6 +919,15 @@ bool ScriptHost::StructShapeMatches(const sparks::VmBuffer* value, usize layout)
             continue;
         }
 
+        // Text의 null은 빈 Text다.
+        if (member.value.kind == ValueKind::Text) {
+            if (child != nullptr && child->kind != sparks::VmBufferKind::Text) {
+                return false;
+            }
+
+            continue;
+        }
+
         if (member.value.kind == ValueKind::Utf8String ||
             member.value.kind == ValueKind::Optional) {
             // 문자열의 null은 빈 글자, Optional<String>의 null은 없음이다.
@@ -958,8 +994,8 @@ Result<sparks::VmBuffer*> ScriptHost::StructValueToVm(sparks::VmExecution& execu
 Result<sparks::VmBuffer*> ScriptHost::StructBufferOf(sparks::VmExecution& execution,
                                                      const PathTarget& target,
                                                      usize layout) noexcept {
-    const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
-                           imageStrings_.Size(), imageBoxes_.Size()};
+    const usize sizes[] = {images_.Size(),       imageSlots_.Size(), imageChildren_.Size(),
+                           imageStrings_.Size(), imageBoxes_.Size(), imageTexts_.Size()};
     PathStep steps[MaxPropertyPathSteps];
     auto image = BuildImage(target, steps, 0, layout);
     if (!image) {
@@ -1139,6 +1175,24 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
                 }
 
                 if (auto written = WriteTagSetAt(target, steps, depth + 1, ids.View()); !written) {
+                    return written;
+                }
+
+                continue;
+            }
+
+            if (member.value.kind == ValueKind::Text) {
+                // null은 빈 Text다. 다른 종류 버퍼는 모양 대조가 막았다.
+                const Text* held = nullptr;
+                if (!TextOfBuffer(child, held)) {
+                    return Result<void>::Failure(ErrorCode::TypeMismatch);
+                }
+
+                FieldValue text(*allocator_);
+                text.kind = ValueKind::Text;
+                text.text = held != nullptr ? held->Clone() : Text();
+                if (auto written = PathWrite(*registry_, access_, target, memberPath, text);
+                    !written) {
                     return written;
                 }
 
