@@ -286,6 +286,25 @@ void AddUiMaterialRows(GalleryContext& context, GalleryWidgetHost& host, Gallery
                         "OffscreenLayer::SetEffectMaterial (Surface)", stage.Value());
         }
     }
+
+    // LUT Noise: 내장 팩 noise 텍스처를 읽는 머티리얼(41.17절).
+    {
+        auto brush = context.materials->MakeBrush(GalleryMaterial::Noise);
+        auto image = SharedPtr<Image>::TryMake(allocator, allocator);
+        if (status.Take(brush, "UI material noise brush") && status.Take(image)) {
+            Brush filled;
+            filled.imageSize = EffectStageSize;
+            auto set = image.Value()->SetBrush(filled);
+            image.Value()->SetMaterialBrush(brush.Value());
+            auto stage = set ? MakeEffectStage(context, image.Value())
+                             : Result<SharedPtr<Element>>::Failure(set.Error());
+            if (status.Take(stage, "UI material noise")) {
+                rows.AddRow("UI Material (noise LUT)",
+                            "Noise SimplexTex + GradientTex3D (builtin noise textures)",
+                            stage.Value());
+            }
+        }
+    }
 }
 
 } // namespace rocks::ui::gallery
