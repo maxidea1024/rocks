@@ -368,11 +368,15 @@ constexpr double TranslucentOpacity[TranslucentPlaneCount] = {0.5, 0.75, 1.0, 0.
 
 // 장면 E 여섯째 프레임에 더하는 굴절 plane(28.4절 RS5c)이다: 투명 plane 앞, 화면에서 겹치지 않는
 // 둘 — 카메라를 향한 2D offset plane과 yaw로 기운 IOR plane이다(그림자 없음).
+// IOR plane yaw다. offset ≈ 4.97 × sin(yaw) 픽셀이라 24°는 약 2.02 픽셀로 point 표본이 texel 가운데
+// 쪽에 놓인다(28.4.1절 리뷰 반영 — 2D offset plane은 경계 근처 경우, 이 plane은 일반 경우).
+constexpr double DistortionIorPlaneYawDegrees = 24.0;
 const SceneInstance DistortionPlanes[] = {
     {Shape::Plane, TestMaterial::Refraction2D,
      Place(Vec3d(0.6, 0.6, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(190.0, 35.0, -30.0))},
     {Shape::Plane, TestMaterial::RefractionIor,
-     Place(Vec3d(0.6, 0.6, 1.0), Rotator<double>(90.0, 30.0, 0.0), Vec3d(185.0, -35.0, 30.0))}};
+     Place(Vec3d(0.6, 0.6, 1.0), Rotator<double>(90.0, DistortionIorPlaneYawDegrees, 0.0),
+           Vec3d(185.0, -35.0, 30.0))}};
 constexpr uint32 DistortionPlaneCount = sizeof(DistortionPlanes) / sizeof(DistortionPlanes[0]);
 // 굴절 plane 머티리얼 원본의 방식과 Refraction 입력 xy다.
 constexpr material::RefractionMethod DistortionMethods[DistortionPlaneCount] = {
@@ -6091,7 +6095,7 @@ double DistortionViewDepthAt(const render::RenderView& view, const float* depths
 }
 
 // 굴절 프레임 대조(28.4절 RS5c): 두 경로마다 굴절 plane 픽셀은 다섯째 프레임 색을 CPU offset
-// 위치에서 bilinear로 표본한 값, 나머지는 다섯째 프레임 색 그대로다. plane·가림 경계 1 픽셀은 뺀다.
+// 위치에서 point로 표본한 값, 나머지는 다섯째 프레임 색 그대로다. plane·가림 경계 1 픽셀은 뺀다.
 // 굴절 point 표본 위치가 texel 경계에 가까우면 모호로 뺀다(28.4.1절). GPU offset은 RGBA16Float에
 // 누적하므로 오차가 offset 크기에 비례한다(float16 반 ulp = 2^-11 상대). 창은 축마다 |offset 픽셀|
 // × 상대 몫(반 ulp 넷) + 바닥 값이다.
@@ -6188,6 +6192,8 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
         uint32 movedBehindTransmittance = 0;
         uint32 movedBehindColor = 0;
         uint32 covered[DistortionPlaneCount] = {};
+        // plane마다 대조한 point 표본 위치가 texel 경계에서 가장 가까웠던 거리(픽셀)다(출력용).
+        double boundaryMargin[DistortionPlaneCount] = {0.5, 0.5};
         for (int32 y = 1; y + 1 < SceneSize; ++y) {
             for (int32 x = 1; x + 1 < SceneSize; ++x) {
                 const usize pixel = static_cast<usize>(y) * SceneSize + x;
@@ -6251,6 +6257,13 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                     math::Min(fractionY, 1.0 - fractionY) < windowY) {
                     ++ambiguous;
                     continue;
+                }
+
+                if (ray.plane != NoHit) {
+                    boundaryMargin[ray.plane] =
+                        math::Min(boundaryMargin[ray.plane],
+                                  math::Min(math::Min(fractionX, 1.0 - fractionX),
+                                            math::Min(fractionY, 1.0 - fractionY)));
                 }
 
                 const int32 texelX = static_cast<int32>(math::Floor(sampleX));
@@ -6359,10 +6372,11 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                   movedBehindColor >= TranslucentMinCoveredPixels,
               "refracted pixels cover separated alpha, transmittance and color");
         printf("    %s distortion path %u: separated %u / unseparated %u mismatches, %u ambiguous, "
-               "%u changed, %u switched (GPU %u), refracted with a %u, T %u, C %u, covered %u %u\n",
+               "%u changed, %u switched (GPU %u), refracted with a %u, T %u, C %u, covered %u %u, "
+               "texel boundary margin %.3f %.3f px\n",
                label, path, separatedMismatches, unseparatedMismatches, ambiguous, changed,
                switched, gpuSwitched, movedBehindAlpha, movedBehindTransmittance, movedBehindColor,
-               covered[0], covered[1]);
+               covered[0], covered[1], boundaryMargin[0], boundaryMargin[1]);
     }
 }
 
