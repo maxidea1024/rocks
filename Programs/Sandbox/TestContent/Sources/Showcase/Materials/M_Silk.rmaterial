@@ -1,0 +1,147 @@
+// Material showcase (MaterialSystem 20.4): Cloth silk: smooth fabric with a bright colored sheen.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "88a58b50-908b-5e9b-ad14-38189285ab09",
+    "graphs": [
+      {
+        "id": "88a58b50-908b-5e9b-ad14-38189285ab09",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "7cce86e3-7868-529e-a4ad-52bbfcebaa51",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "ff117797-87d6-5354-8be3-3186c826fdda",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Cloth"
+              }
+            }
+          },
+          {
+            "id": "e0f4221f-9474-5a66-a79b-63a364671a2d",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.5,
+                  "g": 0.03,
+                  "b": 0.12,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "7c5f04fc-9725-593c-a969-f8a459ae29fe",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.3
+              }
+            }
+          },
+          {
+            "id": "4a3d8647-fc46-554d-b74b-2b1a0b2f2e26",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 1.0,
+                  "g": 0.55,
+                  "b": 0.65,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "31d04a94-1e09-5342-9767-bb1fd8bae3de",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "e0f4221f-9474-5a66-a79b-63a364671a2d",
+              "Result"
+            ],
+            "to": [
+              "ff117797-87d6-5354-8be3-3186c826fdda",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "7c5f04fc-9725-593c-a969-f8a459ae29fe",
+              "Result"
+            ],
+            "to": [
+              "ff117797-87d6-5354-8be3-3186c826fdda",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "4a3d8647-fc46-554d-b74b-2b1a0b2f2e26",
+              "Result"
+            ],
+            "to": [
+              "ff117797-87d6-5354-8be3-3186c826fdda",
+              "SubSurfaceColor"
+            ]
+          },
+          {
+            "from": [
+              "31d04a94-1e09-5342-9767-bb1fd8bae3de",
+              "Result"
+            ],
+            "to": [
+              "ff117797-87d6-5354-8be3-3186c826fdda",
+              "ClearCoat"
+            ]
+          },
+          {
+            "from": [
+              "ff117797-87d6-5354-8be3-3186c826fdda",
+              "Result"
+            ],
+            "to": [
+              "7cce86e3-7868-529e-a4ad-52bbfcebaa51",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -52,6 +52,10 @@ PF7c2c의 세부(결과 칸·undo 재료·Entity 고치기 부품)는 PF7c2b 뒤
   - `PrefabPlace_RowOnAddedReferrer`: 추가 Component referrer 행이 대상 객체를 가리킨다. 지운 노드 referrer 행은 resolve가 실패해도 건너뛰고 놓기가 성공한다.
   - `PrefabPlace_RejectsNestedInstance`, `PrefabPlace_AddedRequiredFails`.
   - `PrefabPlace_EmptyBodyAddsActor`: 노드 0 원형에 추가 Actor 하나를 놓는다.
+- **구현 메모**(개정 114):
+  - 빈 본문은 해석·Stage가 되지 않았다: graph 형식은 노드 0개를 담지 못해(`ReadGraphNodeTable`이 `nodeCount 0`을 `CorruptData`로 거부) 빈 본문은 byte가 없다. graph 형식을 바꾸지 않고 Prefab 층을 보강했다. `ResolvePrefabArchetype`은 byte 없는 본문(objectCount 0·노드 정보 없음)을 노드 0 원형으로 받는다. byte가 없는데 objectCount·노드 정보·본문 타입·subobject 표가 있으면 `CorruptData`·`PrefabNodeTableMismatch`다. `SpawnChunk`는 노드 0 원형이면 `BeginWorldBody` 없이 `OverrideApply::ApplyStaged(transaction, {})`로 추가 노드를 만들고(Required 검사 포함), 그 인스턴스의 Stage 자리는 null이라 Commit 뒤 마무리가 건너뛴다.
+  - 시험 파일은 Prefab 모듈이 아니라 PrefabEditor `Tests/PrefabPlaceOverrideTests.cpp`에 둔다. variant 저장·열기 World 도구(`SaveScene`·`OpenWorld`·`PlaceVariantEdit`)가 PrefabEditor 시험에 있다.
+  - 리뷰로 더한 시험: `PrefabPlace_AddedReferrerRowBound`(referrer 상한 경계와 추가 노드 행 진단의 node = 그 NodeGuid), `PrefabPlace_KeepsLiveEntityRefs`(삭제 없는 집합에서 남은 노드 SoftEntityId·Entity 보존). 빈 본문 해석 음성 사례는 `PrefabPlace_EmptyBodyAddsActor`에 있다. 지운 노드 Outer 자손 null과 PlaceBody 대응표(추가 Component NodeGuid 유지)는 PF7c2b `PrefabApplyOpen_BodyLayer`가 본다.
 
 ##### PF7c2b 열기 apply 입력
 

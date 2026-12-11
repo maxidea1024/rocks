@@ -214,11 +214,24 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
         }
     }
 
-    // 2. NodeTable과 objectCount, 노드 정보.
+    // 2. NodeTable과 objectCount, 노드 정보. 빈 본문(노드 0 — graph는 노드 0개를 담지 못해 byte가
+    // 없다, 16.29.12절)은 노드 0 원형이 된다: 놓기 override가 최상위 Actor를 더할 때만 놓인다.
     Array<GraphNodeTableEntry> table(allocator);
-    if (auto read =
-            ReadGraphNodeTable(allocator, input.body.View(), MakePrefabGraphLimits(), table);
-        !read) {
+    if (input.body.IsEmpty()) {
+        if (input.objectCount != 0 || !input.nodeInfo.IsEmpty() || !input.bodyTypes.IsEmpty() ||
+            !input.bodySubobjects.IsEmpty()) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} body is empty but its object count is {Count} and it has "
+                       "{Nodes} node info rows, {Types} body types and {Subobjects} body "
+                       "subobjects",
+                       asset.value, input.objectCount, input.nodeInfo.Size(),
+                       input.bodyTypes.Size(), input.bodySubobjects.Size());
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                      ErrorCode::CorruptData, asset);
+        }
+    } else if (auto read =
+                   ReadGraphNodeTable(allocator, input.body.View(), MakePrefabGraphLimits(), table);
+               !read) {
         // 읽기 오류 코드는 그대로 둔다(ValidatePrefabNodeInfo와 같은 규칙 — 형식 Unsupported·한도
         // CapacityExceeded·손상 CorruptData).
         if (read.Error() != ErrorCode::OutOfMemory) {
@@ -239,10 +252,12 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
                                   ErrorCode::CorruptData, asset);
     }
 
-    if (auto checked =
-            ValidatePrefabNodeInfo(allocator, input.body.View(), input.nodeInfo.View(), failure);
-        !checked) {
-        return ArchetypeForward<Out>(failure, checked.Error(), asset);
+    if (!input.body.IsEmpty()) {
+        if (auto checked = ValidatePrefabNodeInfo(allocator, input.body.View(),
+                                                  input.nodeInfo.View(), failure);
+            !checked) {
+            return ArchetypeForward<Out>(failure, checked.Error(), asset);
+        }
     }
 
     // 원형이 만든 노드(종류 0)의 타입은 본문 타입 표에 있어야 한다(표 판정과 타입 lease가 그 타입을
