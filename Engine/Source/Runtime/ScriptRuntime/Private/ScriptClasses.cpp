@@ -3910,6 +3910,31 @@ struct ScriptClassOps {
         return OptionalStructToVm(BoxRecord(context), box, out);
     }
 
+    // `Text` 멤버 상자(엔진 Text 하나 — 19장 23.12절) ↔ VM Text 버퍼다. null은 빈 Text다.
+    static Result<void> BoxTextFromVm(const void*, const sparks::VmBuffer* buffer,
+                                      void* box) noexcept {
+        const Text* text = nullptr;
+        if (!ScriptHost::TextOfBuffer(buffer, text)) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        *static_cast<Text*>(box) = text != nullptr ? text->Clone() : Text();
+        return Result<void>::Success();
+    }
+
+    static Result<void> BoxTextToVm(const void* context, const void* box,
+                                    sparks::VmBuffer*& out) noexcept {
+        ScriptRuntime& runtime = *BoxRecord(context).runtime;
+        auto made = runtime.host_.TextBufferOf(runtime.session_.Execution(),
+                                               *static_cast<const Text*>(box));
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        out = made.Value();
+        return Result<void>::Success();
+    }
+
     template <class C, class T>
     static ScriptHost::BoxedMember BoxedOf(const ScriptFieldRecord& field) noexcept {
         return ScriptHost::BoxedMember{&field, &BoxArrayFromVm<C, T>, &BoxArrayToVm<C, T>};
@@ -3949,6 +3974,10 @@ struct ScriptClassOps {
     // 멤버 기록 field(OpsFor와 같은 분류)의 host 상자 변환이다(컨테이너·`S?`만 — 대응이 없으면
     // 빈 변환).
     static ScriptHost::BoxedMember BoxedFor(const ScriptFieldRecord& field) noexcept {
+        if (field.kind == ValueKind::Text) {
+            return ScriptHost::BoxedMember{&field, &BoxTextFromVm, &BoxTextToVm};
+        }
+
         if (field.kind == ValueKind::Map ||
             (field.kind == ValueKind::Set && field.element.kind == ValueKind::Enum)) {
             return ScriptHost::BoxedMember{&field, &BoxErasedMapFromVm, &BoxErasedMapToVm};
@@ -4608,10 +4637,14 @@ struct ScriptClassOps {
             const StringView bare = optional ? StringView(text.Data(), text.ByteCount() - 1) : text;
             // 태그 멤버(18장 22.5절 a2-D5): `Tag`·`Tag?`는 단일 값, `TagSet`은 Buf 1 단일 값이다.
             const ScriptTagField tagMember = TagFieldOf(text, field.bank, field.slots);
+            // `Text`·`Text?` 멤버는 엔진 Text 상자 멤버다(19장 23.12절 — 형식 지움 칸은 Text를
+            // 담지 못한다, 빈 Text와 없음은 같은 null).
+            const bool textMember =
+                (text == "Text" || text == "Text?") && field.bank == BufBank && field.slots == 1;
 
             // 대상 TypeId가 없는 언어 타입(Name·Row·InputAction·Clock)은 아직 엔진 대응이 없다
             // (클래스 단일 필드와 같은 사유 — 대상 발급 대기와 가른다).
-            if (tagMember == ScriptTagField::None && !array && !set && !map &&
+            if (tagMember == ScriptTagField::None && !textMember && !array && !set && !map &&
                 field.targetId.IsZero() && !reference && ScalarKindOf(bare) == ValueKind::Opaque &&
                 bare != "string" && MathFieldMirror(bare) == nullptr &&
                 !IsModuleType(bytecode, bare, sparks::BytecodeTypeKind::Enum) &&
@@ -4640,7 +4673,9 @@ struct ScriptClassOps {
 
                 return classify.Element(part, target, element, nestedLayout, lease);
             };
-            if (tagMember != ScriptTagField::None) {
+            if (textMember) {
+                value = ValueType{ValueKind::Text, TypeId{}};
+            } else if (tagMember != ScriptTagField::None) {
                 const TypeId tagType = tagMember == ScriptTagField::TagSet
                                            ? TypeIdOf<tags::TagSet>()
                                            : TypeIdOf<tags::Tag>();
@@ -4736,7 +4771,8 @@ struct ScriptClassOps {
             slot.slots = field.slots;
             slot.offset = static_cast<uint16>(field.offset);
             slot.plainTag = tagMember == ScriptTagField::Tag;
-            if (tagMember == ScriptTagField::None && (array || set || map || optional)) {
+            if (tagMember == ScriptTagField::None &&
+                (array || set || map || optional || textMember)) {
                 // 상자 멤버: 멤버 함수표·상자 형식·host 변환은 멤버 기록이 쥔다(클래스 필드와
                 // 같은 분류 — OpsFor).
                 auto boxMade = UniquePtr<ScriptFieldRecord>::TryMake(allocator);
@@ -4791,7 +4827,7 @@ struct ScriptClassOps {
                 script.ops.context = &script;
                 // host 변환은 Buf 상자 멤버만이다(`int?`·`E?`·`string?`은 host 단일 값 Optional —
                 // 12절 EI2f5e2).
-                if (!optional || element.kind == ValueKind::Struct) {
+                if (!optional || element.kind == ValueKind::Struct || textMember) {
                     script.hostBox = BoxedFor(script);
                     if (script.hostBox.fromVm == nullptr) {
                         static_cast<void>(classify.Refuse(ErrorCode::Unsupported,

@@ -19,7 +19,8 @@
 // `Text` 필드(CaptionTarget::caption)의 GETF·SETF 왕복(빈 Text는 null, null 쓰기는 빈 Text, `Loc`
 // 결과 저장), native `Text` 인자·반환·`Result<Text>`(빈 값·실패), 서술자가 다른 필드 묶기의 거부
 // 사유, 모든 Text 버퍼의 해제를 본다. EI5b4a(23.11절)는 Sparks 클래스 `Text`·`Text?` 필드가 엔진
-// Text 필드로 등록되어 캡처 초기값·VM 쓰기 → 엔진 읽기·엔진 쓰기 → VM 읽기가 오가는지 본다.
+// Text 필드로 등록되어 캡처 초기값·VM 쓰기 → 엔진 읽기·엔진 쓰기 → VM 읽기가 오가는지 본다. EI5b4b
+// (23.12절)는 Sparks struct의 `Text`·`Text?` 멤버(엔진 Text 상자 멤버)를 같은 길로 본다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CaptionTarget;
@@ -123,6 +124,45 @@ constexpr StringView FieldManifest = R"json({ "schema": 1, "entries": [
 constexpr TypeId LabeledType{0, 0x502};
 constexpr Guid TitleId{0, 0x511};
 constexpr Guid NoteId{0, 0x512};
+
+// EI5b4b: `Text`·`Text?` 멤버를 가진 Sparks struct 필드다.
+constexpr StringView StructProgram = R"(struct Badge {
+    var Label: Text = Loc("ScriptTextField.Badge", "Badge");
+    var Hint: Text? = null;
+    var Amount = 0;
+}
+
+class Pinned : CaptionTarget {
+    var Pack = Badge();
+
+    fn Relabel(who: string) {
+        Pack = Badge(Label: Loc("ScriptTextField.Owner", "Owner {Who}", Who: who), Amount: 2);
+    }
+
+    fn LabelOf(): Text {
+        return Pack.Label;
+    }
+
+    fn HintOf(): Text? {
+        return Pack.Hint;
+    }
+}
+)";
+
+constexpr StringView StructManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Pinned", "id": "00000000000000000000000000000503", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Badge", "id": "00000000000000000000000000000504", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pinned.Pack", "id": "00000000000000000000000000000521", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Badge.Label", "id": "00000000000000000000000000000531", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Badge.Hint", "id": "00000000000000000000000000000532", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Badge.Amount", "id": "00000000000000000000000000000533", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId PinnedType{0, 0x503};
+constexpr TypeId BadgeType{0, 0x504};
+constexpr Guid PackId{0, 0x521};
+constexpr Guid LabelId{0, 0x531};
+constexpr Guid HintId{0, 0x532};
 
 struct DetachAtExit {
     sparks::VmSession& session;
@@ -416,6 +456,127 @@ TEST(ScriptTextField_SparksClassFieldsAreEngineTexts) {
             CHECK(returned("Labeled.NoteOf").View() == StringView("<none>"));
             REQUIRE(write(TitleId, Text::FromValue("")));
             CHECK(returned("Labeled.TitleOf").View() == StringView("<none>"));
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        runtime.Session().DetachAll();
+        REQUIRE(runtime.UnregisterClasses());
+    }
+}
+
+// Sparks struct의 `Text`·`Text?` 멤버는 엔진 Text 상자 멤버다: 등록 형식, 캡처 초기값, VM struct
+// 쓰기 → 엔진 멤버 읽기, 엔진 멤버 쓰기(값·빈 Text) → VM 읽기.
+TEST(ScriptTextField_SparksStructMembersAreEngineTexts) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5446, 4});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), StructProgram, "Main.spark", StructManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        DetachAtExit detach{runtime.Session()};
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        if (!linked) {
+            FailWith("link", reason.View());
+        }
+
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        {
+            auto lease = types.AcquireValueType(BadgeType, TypeKind::Struct);
+            REQUIRE(lease);
+            usize texts = 0;
+            for (const FieldSchema& field : lease.Value().Schema().fields) {
+                texts += field.value.kind == ValueKind::Text ? 1 : 0;
+            }
+
+            CHECK(texts == 2);
+        }
+
+        sparks::VmExecution& execution = runtime.Session().Execution();
+        {
+            auto made = registry.NewObject<CaptionTarget>(access, PinnedType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method,
+                                  Span<sparks::VmBuffer* const> buffers = {}) noexcept {
+                auto called = runtime.Session().Call(
+                    instance, *linked.Value(), FunctionNamed(*module, method), {}, {}, buffers);
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&](StringView method) noexcept {
+                String out(allocator);
+                const Text* text = nullptr;
+                if (!call(method) || execution.ReturnedBuffers().Size() != 1 ||
+                    !ScriptHost::TextOfBuffer(execution.ReturnedBuffers()[0], text)) {
+                    static_cast<void>(out.TryAssign("<fail>"));
+                } else if (text == nullptr) {
+                    static_cast<void>(out.TryAssign("<none>"));
+                } else {
+                    out = SourceOf(allocator, *text);
+                }
+
+                execution.ReleaseReturned();
+                return out;
+            };
+            const auto read = [&](Guid member) noexcept {
+                FieldValue value(allocator);
+                const PathStep steps[] = {{PackId}, {member}};
+                if (!PathRead(registry, access, handle,
+                              PropertyPath{Span<const PathStep>(steps, 2)}, value) ||
+                    value.kind != ValueKind::Text) {
+                    String failed(allocator);
+                    static_cast<void>(failed.TryAssign("<fail>"));
+                    return failed;
+                }
+
+                return SourceOf(allocator, value.text);
+            };
+            const auto write = [&](Guid member, Text text) noexcept {
+                FieldValue value(allocator);
+                value.kind = ValueKind::Text;
+                value.text = Move(text);
+                const PathStep steps[] = {{PackId}, {member}};
+                return PathWrite(registry, access, handle,
+                                 PropertyPath{Span<const PathStep>(steps, 2)}, value)
+                    .IsOk();
+            };
+
+            // 캡처 초기값: Label은 `Loc` 결과, Hint는 null이다.
+            CHECK(read(LabelId).View() == StringView("Badge"));
+            CHECK(read(HintId).View() == StringView(""));
+
+            // VM struct 쓰기 → 엔진 멤버 읽기.
+            auto who = execution.NewString("Kim");
+            REQUIRE(who);
+            sparks::VmBuffer* const arguments[] = {who.Value()};
+            REQUIRE(call("Pinned.Relabel", arguments));
+            execution.Release(who.Value());
+            CHECK(read(LabelId).View() == StringView("Owner Kim"));
+
+            // 엔진 멤버 쓰기 → VM 읽기(빈 Text는 null).
+            REQUIRE(write(HintId, Text::FromValue("Engine hint")));
+            CHECK(returned("Pinned.HintOf").View() == StringView("Engine hint"));
+            CHECK(returned("Pinned.LabelOf").View() == StringView("Owner Kim"));
+            REQUIRE(write(LabelId, Text()));
+            CHECK(returned("Pinned.LabelOf").View() == StringView("<none>"));
         }
 
         REQUIRE(registry.Shutdown(access));
