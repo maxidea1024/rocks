@@ -1,0 +1,5 @@
+# Class<T> equality (3.3, ScriptRuntime 27.11 g4d-D1): '==' and '!=' on Class<T> and Class<T>?, Class<T> as a set element
+# and map key; Class<T> values of different T are not comparable (S0407).
+error S0407 17:12
+# Type rules only: flow rules and unused names (LC2d) are checked elsewhere.
+stage types

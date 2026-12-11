@@ -1,4 +1,4 @@
-// Renderer RS5f1 self-test material (Docs/Design/Renderer 28.7): Unlit, Translucent, one-sided, emissive = constant (0.2, 0.6, 0.9), opacity = DepthFade(opacity 1, fade distance 60).
+// Renderer RS5f1 self-test material (Docs/Design/Renderer 28.7): Unlit, Translucent, one-sided, emissive = constant (1.6, 0.4, 1.2), opacity = DepthFade(opacity 1, fade distance 20).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -41,9 +41,9 @@
               "type": "Constant3Properties",
               "value": {
                 "constant": {
-                  "r": 0.2,
-                  "g": 0.6,
-                  "b": 0.9,
+                  "r": 1.6,
+                  "g": 0.4,
+                  "b": 1.2,
                   "a": 1.0
                 }
               }
@@ -72,7 +72,7 @@
             "properties": {
               "type": "ConstantProperties",
               "value": {
-                "r": 60.0
+                "r": 20.0
               }
             }
           }

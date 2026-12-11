@@ -103,7 +103,8 @@ TEST(SceneSupply_PointTexelAndLookup) {
     const IntVec2 low = render::ScenePointTexel(Vec2d(-0.1, -0.5), size);
     CHECK(low.x == 0 && low.y == 0);
 
-    // SceneDepth·CustomDepth는 네 채널 복제(UE float → float4), SeparateTranslucency는 1,
+    // SceneDepth·CustomDepth는 네 채널 복제(UE float → float4), SeparateTranslucency·
+    // AmbientOcclusion(24 — 화면 AO가 없는 UE 흰 텍스처)은 1,
     // CustomStencil(25)·GBuffer id(WorldNormal 8)는 0이다.
     const Vec4d depth = render::SceneTextureLookupValue(1u, 350.0, 1.0e6);
     CHECK(Near(depth.x, 350.0) && Near(depth.y, 350.0) && Near(depth.z, 350.0) &&
@@ -112,6 +113,8 @@ TEST(SceneSupply_PointTexelAndLookup) {
     CHECK(Near(custom.x, 1.0e6) && Near(custom.w, 1.0e6));
     const Vec4d separate = render::SceneTextureLookupValue(9u, 350.0, 1.0e6);
     CHECK(Near(separate.x, 1.0) && Near(separate.w, 1.0));
+    const Vec4d occlusion = render::SceneTextureLookupValue(24u, 350.0, 1.0e6);
+    CHECK(Near(occlusion.x, 1.0) && Near(occlusion.w, 1.0));
     const Vec4d stencil = render::SceneTextureLookupValue(25u, 350.0, 1.0e6);
     CHECK(Near(stencil.x, 0.0) && Near(stencil.w, 0.0));
     const Vec4d normal = render::SceneTextureLookupValue(8u, 350.0, 1.0e6);

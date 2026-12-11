@@ -90,11 +90,11 @@ DeferredLightingPass (전체 화면 PS, 렌더 타깃은 SceneColor 하나·가�
 | 광원 함수·IES atlas(RS9) | 0–1 | 0–1 |
 | DBuffer(Forward+ decal, 퍼뮤테이션) | 0 | 0–3 |
 | height fog·aerial perspective LUT | 0 | 0–1(Translucent) |
-| 장면 깊이·색 복사(28.7절 RS5f — Scene 머티리얼의 Translucent만) | 0 | 0–2 |
-| **렌더러 합계** | 12–16 | 7–18 |
+| 장면 깊이·색 복사·GBuffer A–D·화면 AO(28.7절 RS5f·28.7.1절 RS5f2a — Scene 머티리얼의 Translucent만) | 0 | 0–7 |
+| **렌더러 합계** | 12–16 | 7–23 |
 | 머티리얼 텍스처에 남는 수 | — | 형식 상한 − 렌더러 합계 |
 
-Scene 머티리얼(DepthFade·SceneColor·SceneDepth·SceneTexture 노드)의 투명 pass는 장면 깊이와 색 복사본 2장을 더 묶는다(28.7절). 16장 형식(GLES·D3D11)에서 그 머티리얼의 텍스처 몫이 2장 줄고, 넘으면 위 제약대로 그 형식 쿠킹 오류다.
+Scene 머티리얼(DepthFade·SceneColor·SceneDepth·SceneTexture 노드)의 투명 pass는 장면 깊이와 색 복사본 2장, GBuffer id를 쓰면 GBuffer A–D 4장, AmbientOcclusion id를 쓰면 화면 AO 1장, 최대 7장을 더 묶는다(28.7절·28.7.1절). 경로가 실행 중에 갈려 Forward+만 쓰는 형식에서도 GBuffer 넷을 지우지 못한다. 16장 형식(GLES·D3D11)에서 그 머티리얼의 텍스처 몫이 그만큼 줄고, 넘으면 위 제약대로 그 형식 쿠킹 오류다. GBuffer·AO는 정수 Load라 샘플러 slot은 늘지 않는다.
 
 - `GBuffer` pass의 렌더러 합계는 정적 조명(라이트맵 또는 프로브) 0–2뿐이고, depth 계열 pass(`Depth`·`DepthVelocity`·`DepthAux`·`ShadowDepth`·`Velocity`)는 0이다.
 - 머티리얼 텍스처가 형식 상한을 넘으면 셰이더 워커의 형식별 상한 검사가 그 (머티리얼, pass, 퍼뮤테이션, 형식)의 쿠킹 오류를 낸다. 머티리얼 컴파일러는 번역 때 프로필 형식마다 이 값을 계산해 편집기·쿠커 진단에 보여 준다(머티리얼 시스템 5.4절 V9, RQ18).

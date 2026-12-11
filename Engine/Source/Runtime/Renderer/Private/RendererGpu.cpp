@@ -588,6 +588,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     msaaDecided_ = false;
     msaaDeferredReported_ = false;
     decalSceneReadsReported_ = false;
+    translucentDepthFeedbackReported_ = false;
     heightFog_ = Move(fog);
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
@@ -3433,6 +3434,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // GBuffer D가 없는 Deferred view의 조명 pass 입력(1×1 0 — 32.3절 RS9a1, 처음 쓰는 view가
     // 만든다)이다.
     GraphTexture gbufferDEmpty{};
+    // scene 공급의 1×1 검정 색 복사 자리(28.7절 RS5f — 정점 Scene만 읽는 투명 pass와 굴절 누적
+    // pass, 처음 쓰는 view가 만든다)다.
+    GraphTexture sceneColorCopyBlack{};
+    const auto sceneColorCopyBlackOf = [&graph, &sceneColorCopyBlack]() noexcept -> Result<void> {
+        if (!sceneColorCopyBlack.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        auto black = CreateSceneColorCopyBlackTexture(graph);
+        if (!black) {
+            return Result<void>::Failure(black.Error());
+        }
+
+        sceneColorCopyBlack = black.Value();
+        return Result<void>::Success();
+    };
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -5048,12 +5065,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.sceneColorCopy = translucentSceneColorCopy;
         } else if (translucentSceneReads) {
             // SceneDepth만 읽는 정점 Scene 머티리얼 — 색 복사 자리는 검정(읽는 셰이더가 없다).
-            auto black = CreateSceneColorCopyBlackTexture(graph);
-            if (!black) {
-                return Result<void>::Failure(black.Error());
+            if (auto black = sceneColorCopyBlackOf(); !black) {
+                return black;
             }
 
-            translucentSceneColorCopy = black.Value();
+            translucentSceneColorCopy = sceneColorCopyBlack;
+        }
+
+        // 1표본 view는 읽기 전용 깊이 attachment와 같은 텍스처를 표본한다. GLES 3.x에서는 정의되지
+        // 않은 feedback이라(RS-T23 전) OpenGL backend에서 처음 한 번 알린다.
+        if (translucentSceneReads && viewSamples == 1 && !translucentDepthFeedbackReported_ &&
+            device.Info().backend == graphics::Backend::OpenGL) {
+            translucentDepthFeedbackReported_ = true;
+            Log::Warning(LogRenderer,
+                         "translucent scene depth reads sample the bound depth attachment; "
+                         "undefined on GLES 3.x until RS-T23 (reported once)");
         }
 
         // 굴절이 있는 1표본 view는 일반 반투명을 분리 버퍼에 그린다(28.4.1절 RS5c2 — UE
@@ -5238,16 +5264,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             distortionParameters->sceneDepth.texture = depth.Value();
             // scene 공급(28.7절 RS5f)의 색 복사 자리는 1×1 검정이다(SceneColor 0 — UE distortion
             // pass에 SceneColorCopy가 없다).
-            auto distortionBlack = CreateSceneColorCopyBlackTexture(graph);
-            if (!distortionBlack) {
-                return Result<void>::Failure(distortionBlack.Error());
+            if (auto black = sceneColorCopyBlackOf(); !black) {
+                return black;
             }
 
-            distortionParameters->sceneColorCopy.texture = distortionBlack.Value();
+            distortionParameters->sceneColorCopy.texture = sceneColorCopyBlack;
             distortionParameters->sceneColorCopy.sampler =
                 SamplerOverride::Of(SceneColorCopySampler());
-            distortionAccesses.Texture(distortionBlack.Value(),
-                                       graphics::ResourceAccess::SrvGraphics);
+            distortionAccesses.Texture(sceneColorCopyBlack, graphics::ResourceAccess::SrvGraphics);
             GraphColorTarget distortionColor;
             distortionColor.texture = distortionTexture.Value();
             distortionColor.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};

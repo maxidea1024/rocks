@@ -70,8 +70,9 @@ ROCKS_RENDERER_API Vec2d SceneSvPositionToBufferUv(const Vec2d& svPosition,
 ROCKS_RENDERER_API IntVec2 ScenePointTexel(const Vec2d& bufferUv, IntVec2 size) noexcept;
 
 // SceneTextureLookup의 RS5f1 값이다: SceneDepth id는 sceneDepth 복제, CustomDepth id는 customDepth
-// (custom depth가 없으면 먼 깊이 — ConvertFromDeviceZ(0)) 복제, SeparateTranslucency id는 1,
-// 나머지는 0이다(GBuffer·AO는 RS5f2).
+// (custom depth가 없으면 먼 깊이 — ConvertFromDeviceZ(0)) 복제, SeparateTranslucency id와
+// AmbientOcclusion id(화면 AO가 없는 UE 흰 텍스처 — 실제 AO는 RS5f2)는 1, 나머지는 0이다(GBuffer는
+// RS5f2).
 ROCKS_RENDERER_API Vec4d SceneTextureLookupValue(uint32 sceneTextureId, double sceneDepth,
                                                  double customDepth) noexcept;
 

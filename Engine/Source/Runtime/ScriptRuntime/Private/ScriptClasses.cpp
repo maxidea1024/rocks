@@ -176,9 +176,6 @@ constexpr const char* UnregisteredSparksStruct =
 // 에셋 객체 경로다, UE에도 interface 소프트 참조가 없다).
 constexpr const char* SoftInterfaceTarget =
     "a Soft reference cannot target an interface (soft references name asset objects)";
-// `Class<T>`의 Set 원소·Map 키·값은 EI5g4d다(23장 27.7절 g4-D1).
-constexpr const char* ClassSetOrMap =
-    "Class set elements, map keys and map values arrive in EI5g4d";
 
 // target이 등록된 엔진 interface인지다(EI2f10 — interface 대상 weak 참조는 받고 Soft는 거부한다).
 bool IsInterfaceTarget(TypeRegistry& types, TypeId target) noexcept {
@@ -1913,6 +1910,11 @@ struct ScriptClassOps {
             value.guid = ScriptHost::AssetOfSlots(slots[0], slots[1]);
         } else if (type.kind == ValueKind::WeakObjectReference) {
             value.reference = runtime.host_.FromVm(slots[0]);
+        } else if (type.kind == ValueKind::ClassReference) {
+            // 키·값 `Class<T>`는 이름 번호 하나다(23장 27.11절 g4d-D3 — 0은 null).
+            if (!runtime.host_.ClassOfSlots(slots, 1, field.name, value.guid)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
         } else if (!runtime.host_.FromScalars(type, slots, value)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -2022,6 +2024,11 @@ struct ScriptClassOps {
             }
 
             element[0] = encoded.Value();
+        } else if (type.kind == ValueKind::ClassReference) {
+            if (auto numbered = runtime.host_.ClassSlotsOf(value.guid, 1, element); !numbered) {
+                why = "has no class name number (the class name table is full)";
+                return numbered;
+            }
         } else {
             uint64 scalars[ScriptHost::MaxValueSlots] = {};
             if (!runtime.host_.ScalarsOf(type, value, scalars)) {
@@ -2313,7 +2320,7 @@ struct ScriptClassOps {
         return ops;
     }
 
-    // Set 원소(12절 EI2f8d2a — 고정 원소: 정수·bool·문자열·Soft).
+    // Set 원소(12절 EI2f8d2a — 고정 원소: 정수·bool·문자열·Soft, `Class<T>`는 23장 g4d-D3).
     static RuntimeExternalFieldOps SetOpsFor(const ScriptFieldRecord& field) noexcept {
         switch (field.element.kind) {
         case ValueKind::Bool:
@@ -2338,6 +2345,8 @@ struct ScriptClassOps {
             return SetOpsOf<String, ValueKind::Utf8String>();
         case ValueKind::SoftObjectReference:
             return SetOpsOf<SoftObjectRef<Object>, ValueKind::SoftObjectReference>();
+        case ValueKind::ClassReference:
+            return SetOpsOf<ClassRef<Object>, ValueKind::ClassReference>();
         default:
             platform::Fatal("Script set field element type has no external field ops");
         }
@@ -3857,9 +3866,11 @@ struct ScriptClassOps {
                 return clock;
             }
 
+            // 키·원소 `Class<T>`는 이름 번호 하나다(23장 27.11절 g4d-D3 — 같은 클래스는 같은 번호).
             if (inner.StartsWith("Class<")) {
-                return Refuse(ErrorCode::Unsupported, ClassSetOrMap);
+                return ClassValue(target, out);
             }
+
             if (scalar == ValueKind::Float32 || scalar == ValueKind::Float64) {
                 return Refuse(ErrorCode::Unsupported,
                               "floats have no defined equality as set elements or map keys");
@@ -4142,12 +4153,7 @@ struct ScriptClassOps {
         case ValueKind::SoftObjectReference:
             return BoxedOf<C<SoftObjectRef<Object>>, SoftObjectRef<Object>>(field);
         case ValueKind::ClassReference:
-            // Set<Class<T>>는 EI5g4d다(등록이 먼저 거부한다).
-            if constexpr (IsSameV<C<ClassRef<Object>>, Array<ClassRef<Object>>>) {
-                return BoxedOf<Array<ClassRef<Object>>, ClassRef<Object>>(field);
-            } else {
-                return ScriptHost::BoxedMember{};
-            }
+            return BoxedOf<C<ClassRef<Object>>, ClassRef<Object>>(field);
         default:
             return ScriptHost::BoxedMember{};
         }
@@ -4894,11 +4900,6 @@ struct ScriptClassOps {
                     classified = elementOrSelf(valueText, GuidOf(field.valueTargetId));
                 }
 
-                if (classified && element.kind == ValueKind::ClassReference) {
-                    static_cast<void>(classify.Refuse(ErrorCode::Unsupported, ClassSetOrMap));
-                    return skip(ErrorCode::Unsupported);
-                }
-
                 // 수학 미러 값·`Tag` 값은 엔진 struct 칸이다(클래스 Map 필드와 같다).
                 if (classified && (MathFieldMirror(valueText) != nullptr || IsTagValue(element))) {
                     auto structure = types.AcquireValueType(element.type, TypeKind::Struct);
@@ -5544,10 +5545,6 @@ struct ScriptClassOps {
                                                        element, structLayout, structLease);
                     !classified) {
                     return classified;
-                }
-
-                if (element.kind == ValueKind::ClassReference) {
-                    return refuse(ErrorCode::Unsupported, ClassSetOrMap);
                 }
 
                 // Map 값 `Tag`는 tags::Tag 칸이다(18장 22.5절 a2-D5 — 칸 변환은 SlotFromVm·
