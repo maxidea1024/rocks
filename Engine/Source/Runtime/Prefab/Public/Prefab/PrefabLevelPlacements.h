@@ -9,6 +9,7 @@
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabPlacement.h>
 #include <Prefab/PrefabSpawn.h>
+#include <World/LevelPlacementSyncPurpose.h>
 
 // 레벨 배치 기록의 Prefab 몫이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2). World
 // Level의 PrefabPlacement 원소를 레벨 편입 뒤 추적 spawn하고(spawn hook), 저장 직전 동기화는
@@ -47,10 +48,12 @@ struct PrefabPlacementArchetypes {
 class PrefabLevelPlacements;
 
 // 편집기가 더하는 배치 동기화 몫이다(Prefab은 override 수집을 모른다). level의 PrefabPlacement
-// 원소를 out 끝에 더한다(World 배치 sync hook 계약 — 다른 타입·빈 원소 금지).
+// 원소를 out 끝에 더한다(World 배치 sync hook 계약 — 다른 타입·빈 원소 금지). purpose는 World
+// sync가 받은 까닭 그대로다(레벨 저장·Tryout 복제 — 담을 수 있는 것이 다르다, 15.29.19절).
 struct PrefabPlacementSyncHook {
     Result<void> (*sync)(PrefabLevelPlacements& placements, ObjectHandle level,
-                         Array<InstancedStruct<>>& out, void* user) noexcept = nullptr;
+                         LevelPlacementSyncPurpose purpose, Array<InstancedStruct<>>& out,
+                         void* user) noexcept = nullptr;
     // sync에 그대로 넘긴다. ClearSync까지 살아 있다.
     void* user = nullptr;
 };
@@ -122,8 +125,8 @@ private:
 
     static Result<uint32> OnSpawn(World& world, ObjectHandle level, Span<const uint32> elements,
                                   void* user) noexcept;
-    static Result<void> OnSync(World& world, ObjectHandle level, Array<InstancedStruct<>>& out,
-                               void* user) noexcept;
+    static Result<void> OnSync(World& world, ObjectHandle level, LevelPlacementSyncPurpose purpose,
+                               Array<InstancedStruct<>>& out, void* user) noexcept;
 
     Allocator& allocator_;
     PrefabWorld* prefabs_ = nullptr;

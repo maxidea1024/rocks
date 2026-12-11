@@ -64,7 +64,8 @@ struct PlacementHooks {
 };
 
 // Base를 가리키는 SavePlacement 하나를 낸다.
-Result<void> SyncOne(World&, ObjectHandle, Array<InstancedStruct<>>& out, void* user) noexcept {
+Result<void> SyncOne(World&, ObjectHandle, LevelPlacementSyncPurpose, Array<InstancedStruct<>>& out,
+                     void* user) noexcept {
     PlacementHooks& hooks = *static_cast<PlacementHooks*>(user);
     ++hooks.syncCalls;
     if (hooks.syncError != ErrorCode::None) {

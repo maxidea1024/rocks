@@ -366,7 +366,7 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
 
     // 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 —
     // 저장이 World에서 바꾸는 유일한 값이다. 실패하면 저장 실패).
-    if (auto synced = world.SyncLevelPlacements(level); !synced) {
+    if (auto synced = world.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save); !synced) {
         Log::Error(LogLevelEditing, "Level {Level} placements could not be synchronized: {Error}",
                    asset.value, ErrorCodeName(synced.Error()));
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, synced.Error(), asset);
@@ -723,7 +723,8 @@ Result<void> SyncLevelsForTryout(World& edit) noexcept {
     }
 
     for (const ObjectHandle level : levels) {
-        if (auto synced = edit.SyncLevelPlacements(level); !synced) {
+        if (auto synced = edit.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Tryout);
+            !synced) {
             auto asset = edit.GetLevelAsset(level);
             Log::Error(LogLevelEditing,
                        "Level {Level} placements could not be synchronized for tryout: {Error}",

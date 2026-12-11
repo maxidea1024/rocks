@@ -249,8 +249,6 @@ bool NestedEntryLess(const NestedEntry& left, const NestedEntry& right) noexcept
     return GuidLess(left.instanceGuid, right.instanceGuid);
 }
 
-// 입력 모양을 보고 중첩 인스턴스를 instanceGuid 순으로 out에 담는다(15.29.3절 1). level은 roots의
-// Level이다(null이면 중첩끼리 같아야 한다).
 // 저장 Level에서 세션 저장 입력(nested·variant)에 들지 않은 추적 인스턴스마다 Warning을 남긴다
 // (Docs/Design/Prefab 15.29.15절 — 편집 World에 새로 놓은 prefab 인스턴스는 세션이 따라가지 않아
 // 저장에서 빠진다, 세션 더하기는 PF6e3b·ST). level은 본문 루트의 Level(없으면 nested·variant
@@ -300,6 +298,8 @@ Result<void> WarnOutsideInstances(const PrefabSaveInput& input, ObjectHandle lev
     return Result<void>::Success();
 }
 
+// 입력 모양을 보고 중첩 인스턴스를 instanceGuid 순으로 out에 담는다(15.29.3절 1). level은 roots의
+// Level이다(null이면 중첩끼리 같아야 한다).
 Result<void> CheckNestedInput(EditorPackageSet& set, World& world, const PrefabSaveInput& input,
                               ObjectHandle level, AssetId asset, Array<NestedEntry>& out,
                               AssetDiagnostic* failure) noexcept {
@@ -979,11 +979,6 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return Result<Out>::Failure(captured.Error());
     }
 
-    // 세션 밖 추적 인스턴스 경고(15.29.16 R4 — 저장은 계속).
-    if (auto warned = WarnOutsideInstances(input, level, asset); !warned) {
-        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, warned.Error(), asset);
-    }
-
     // shear 검사(15.29.3절 3).
     if (auto sheared = CheckNestedShear(world, placements.View(), numbers.View(), asset, failure);
         !sheared) {
@@ -1139,6 +1134,12 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         }
 
         revision = counted.Value();
+    }
+
+    // 세션 밖 추적 인스턴스 경고(15.29.16 R4 — 저장은 계속). 검사가 모두 끝난 뒤라 실패한 저장은
+    // 경고를 남기지 않는다(15.29.19절).
+    if (auto warned = WarnOutsideInstances(input, level, asset); !warned) {
+        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, warned.Error(), asset);
     }
 
     BulkDataRef body{};

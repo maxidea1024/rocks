@@ -22,8 +22,8 @@ struct SyncProbe {
     ErrorCode fail = ErrorCode::None;
 };
 
-Result<void> ProbeSync(PrefabLevelPlacements& placements, ObjectHandle, Array<InstancedStruct<>>&,
-                       void* user) noexcept {
+Result<void> ProbeSync(PrefabLevelPlacements& placements, ObjectHandle, LevelPlacementSyncPurpose,
+                       Array<InstancedStruct<>>&, void* user) noexcept {
     SyncProbe& probe = *static_cast<SyncProbe*>(user);
     ++probe.calls;
     PrefabPlacementSyncHook again;
@@ -357,7 +357,7 @@ TEST(PrefabPlacement_SyncOwnershipRules) {
                            *element.Get<PrefabPlacement>()));
     REQUIRE(placements.TryPushBack(Move(element)));
     REQUIRE(side.world->SetLevelPlacements(side.level, Move(placements)));
-    REQUIRE(side.world->SyncLevelPlacements(side.level));
+    REQUIRE(side.world->SyncLevelPlacements(side.level, LevelPlacementSyncPurpose::Save));
     CHECK(PlacementCount(*side.world, side.level) == 1);
 
     SyncProbe probe;
@@ -375,7 +375,7 @@ TEST(PrefabPlacement_SyncOwnershipRules) {
         CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
     }
 
-    REQUIRE(side.world->SyncLevelPlacements(side.level));
+    REQUIRE(side.world->SyncLevelPlacements(side.level, LevelPlacementSyncPurpose::Save));
     CHECK(probe.calls == 1 && probe.setInside == ErrorCode::Busy &&
           probe.createInside == ErrorCode::Busy);
     // 아무것도 내지 않는 sync 몫이라 기록이 비었다.
@@ -389,7 +389,8 @@ TEST(PrefabPlacement_SyncOwnershipRules) {
         side.Placement(SecondInstance, PrefabId, At(0.0, 0.0, 0.0), *kept.Get<PrefabPlacement>()));
     REQUIRE(again.TryPushBack(Move(kept)));
     REQUIRE(side.world->SetLevelPlacements(side.level, Move(again)));
-    CHECK(side.world->SyncLevelPlacements(side.level).Error() == ErrorCode::InvalidArgument);
+    CHECK(side.world->SyncLevelPlacements(side.level, LevelPlacementSyncPurpose::Save).Error() ==
+          ErrorCode::InvalidArgument);
     CHECK(PlacementCount(*side.world, side.level) == 1);
     side.placements->ClearSync(&probe);
 
@@ -513,7 +514,8 @@ TEST(PrefabPlacement_SyncAllOrNothing) {
     REQUIRE(earlier.Emplace<PrefabPlacement>(scene.env.types, scene.env.allocator));
     earlier.Get<PrefabPlacement>()->instanceGuid = ThirdInstance;
     REQUIRE(preview.TryPushBack(Move(earlier)));
-    CHECK(side.sync->Collect(side.level, preview).Error() == ErrorCode::InvalidArgument);
+    CHECK(side.sync->Collect(side.level, LevelPlacementSyncPurpose::Save, preview).Error() ==
+          ErrorCode::InvalidArgument);
     REQUIRE(preview.Size() == 1);
     CHECK(preview[0].Get<PrefabPlacement>()->instanceGuid == ThirdInstance);
     CHECK(side.Save().Error() == ErrorCode::InvalidArgument);
