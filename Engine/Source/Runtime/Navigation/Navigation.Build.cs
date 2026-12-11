@@ -19,6 +19,6 @@ public sealed class Navigation : EngineModuleRules
 
     // Recast: navigation mesh generation (Recast) and queries (Detour). Task: tiles built on worker threads (ParallelFor). Physics: convex and
     // triangle mesh surfaces for the geometry collection (ExtractBodyElementSurface). SpatialIndex: the nav element index (LooseOctree)
-    // that finds the elements of a dirty tile.
-    protected override string[] PrivateDependencies => ["Recast", "Task", "Physics", "SpatialIndex"];
+    // that finds the elements of a dirty tile. ContentHashing: the build fingerprint of level navigation data (NavBuildFingerprint).
+    protected override string[] PrivateDependencies => ["Recast", "Task", "Physics", "SpatialIndex", "ContentHashing"];
 }

@@ -52,9 +52,9 @@ byte는 little endian이다. 쓰고 여는 함수는 Navigation 공개 헤더 `N
 | 칸 | 형식 | 내용 |
 |---|---|---|
 | magic | 4 byte | `RNLD` |
-| formatVersion | uint32 | `NavLevelDataVersion`(1). 다르면 `UnsupportedVersion` |
-| detourVersion | uint32 | `DT_NAVMESH_VERSION`. 다르면 `UnsupportedVersion` |
-| layoutKey | uint32 | Detour 배치 표지. `sizeof(dtPolyRef)`, `DT_VERTS_PER_POLYGON`, `DT_POLY_BITS`, `sizeof`(`dtMeshHeader`·`dtPoly`·`dtLink`·`dtPolyDetail`·`dtBVNode`·`dtOffMeshConnection`)를 FNV 같은 결정적 섞기로 묶은 값이다. 다르면 `UnsupportedVersion` |
+| formatVersion | uint32 | `NavLevelDataVersion`(1). 다르면 `Unsupported` |
+| detourVersion | uint32 | `DT_NAVMESH_VERSION`. 다르면 `Unsupported` |
+| layoutKey | uint32 | Detour 배치 표지. `sizeof(dtPolyRef)`, `DT_VERTS_PER_POLYGON`, `DT_POLY_BITS`, `sizeof`(`dtMeshHeader`·`dtPoly`·`dtLink`·`dtPolyDetail`·`dtBVNode`·`dtOffMeshConnection`)를 FNV 같은 결정적 섞기로 묶은 값이다. 다르면 `Unsupported` |
 | agentCount | uint32 | ≤ `NavMaxSupportedAgents`(32) |
 | agent마다 | | 아래 칸 |
 | — name | uint32 길이 + UTF-8 | agent 이름(`NavAgentConfig::name` — 빈 이름은 기본 agent) |
@@ -209,8 +209,9 @@ World는 형식을 모르고 byte만 넘긴다.
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | NV5a0 | ND23 — 실패한 전체 빌드가 둔 navmesh의 tile 다시 넣기 | NV4c |
-| NV5a | `NavLevelData` 쓰기·열기·검사·지문, World 접점(5.4절), subsystem 붙이기·떼기·재배치·쌓기·자리 키우기·시작 빌드·`Rebuild` 거부(5.5절) | NV5a0 |
-| NV5b | `LevelAsset` 필드, `SaveLevel` 내보내기·옮기기, 쿠킹 옮기기·지문 Warning, `LevelLoader` 읽기·넘기기 | NV5a, 레벨 패키지 LP3–LP5 |
+| NV5a1 | `NavLevelData` 쓰기·열기·검사·지문, NavMesh 수준 붙이기(데이터만 있는 navmesh·재배치·tile 떼기·자리 키우기·경계) — World 없음 | NV5a0 |
+| NV5a2 | World 접점(5.4절), subsystem 붙이기·떼기·쌓기·자리 키우기 정책·시작 빌드·`Rebuild` 거부(5.5절) | NV5a1 |
+| NV5b | `LevelAsset` 필드, `SaveLevel` 내보내기·옮기기, 쿠킹 옮기기·지문 Warning, `LevelLoader` 읽기·넘기기 | NV5a2, 레벨 패키지 LP3–LP5 |
 | NV5c | 미상주 집합·`needsStreaming`(5.7절) | NV5a |
 | NV5d | `DynamicModifiersOnly` 레벨 데이터. 데이터 tile을 다시 지어야 할 때 그 tile의 형상을 그때 World에서 모아 고정한다(형상 고정 시점이 "처음 다시 지을 때"다 — 차이 26). 계획은 데이터의 높이 범위를 쓴다. 등록 통지 억제(5.4절)도 이 단계다 | NV5a |
 
@@ -220,7 +221,7 @@ World는 형식을 모르고 byte만 넘긴다.
 - **NV5a 형식**:
   - 쓰기 → 열기 왕복: agent·원점·높이·상자·tile byte가 같다.
   - 두 번 쓰기, scheduler 유무에서 byte가 같다.
-  - 모든 위치의 byte 변이에서 실패는 `CorruptData`·`UnsupportedVersion`이고 Fatal이 없다.
+  - 모든 위치의 byte 변이에서 실패는 `CorruptData`·`Unsupported`이고 Fatal이 없다.
   - 고른 색인 칸(poly 정점, `neis`, detail base·tri, BV escape·leaf, off-mesh base·poly)을 범위 밖 값으로 바꾸고, 비유한 float를 넣으면 `CorruptData`다.
   - 남는 byte, 짧은 byte, 같은 좌표 둘, header 크기 어긋남, 상한 경계, 할당 실패 주입.
 - **NV5a World**:
@@ -266,3 +267,24 @@ World는 형식을 모르고 byte만 넘긴다.
 31. tile 자리가 모자라면 키운다(5.5절). UE는 Warning을 내고 건너뛴다.
 32. 레벨마다 다른 편집 World에서 저장하면, 두 레벨에 걸친 tile은 상대 레벨의 형상 없이 지어진다. 이음매에서 경로가 끊길 수 있다. UE도 레벨을 함께 열고 지을 때만 맞다. Rocks Strata의 레벨 묶음 빌드는 ST 단계다.
 33. 붙이기에 활성 tile 집합(UE World Partition `ActiveTileSet`)을 반영하지 않는다. 활성 모드는 데이터를 쓰지 않는다(ND19).
+
+## 5.11 구현 반영
+
+- NV5a1(개정 37):
+  - 판·배치 불일치 오류는 `ErrorCode::Unsupported`다. `ErrorCode`에 `UnsupportedVersion`이 없다(레벨 패키지의 판 불일치와 같은 코드).
+  - Rocks tile은 늘 layer 0이다(ND6 직접 경로). layer 칸은 형식에 두되 0이 아니면 `CorruptData`다.
+  - 공개 API(`Navigation/NavLevelData.h`):
+    - `NavLevelData::Open`(보기 — `NavLevelAgent`·`NavLevelTile`)
+    - `NavLevelDataWriter::AddAgent`·`Finish`
+    - `NavBuildFingerprint(agent, generation, areas, NamePool*)` — area 이름 글자를 읽으려고 이름 pool을 받는다.
+    - 상수 `NavLevelDataVersion`·`NavTileBuildVersion`·`NavMaxLevelDataBytes`·`NavMaxTileBytes`(64 MiB)·`NavMaxLevelBoxes`(65536)
+  - NavMesh 수준 함수는 `NavMeshBuilder`에 둔다: `CreateForLevelData`·`CheckLevelOrigin`·`LevelTile`(재배치 사본)·`TakeTile`(사본을 뜬 뒤 떼기 — FREE_DATA tile은 `removeTile`이 byte를 풀기 때문)·`ResizeTilePool`(새 Detour navmesh·질의에 사본을 붙인 뒤 바꿔 끼움)·`SetLevelBounds`. 붙이기는 `LevelTile` + 기존 `CommitTiles`다.
+  - Detour navmesh·질의 초기화는 `Build`와 `CreateForLevelData`·`ResizeTilePool`이 같은 함수(`InitDetour`)를 쓴다.
+  - 지문은 tile을 바꾸는 값만 넣는다(agent 반경·높이·단·경사, tile·cell 크기, region·단순화, 분할 방식, area 번호마다 정의 여부·이름·flag). 질의 범위·node 수·heuristic·비용은 넣지 않는다.
+  - 시험(`NavLevelDataTests.cpp`):
+    - 왕복: 데이터만 있는 navmesh의 tile byte·경로가 원래와 같고, 경계 tile·문맥 잡기가 된다.
+    - 두 번 쓰기와 상자 순서가 달라도 byte가 같다. 레벨 상자의 tile만 담는다.
+    - 지문 범위.
+    - 손상: 작은 데이터의 모든 byte 변이에서 연 데이터는 붙이고 질의해도 안전하다. 판 셋은 `Unsupported`, 짧은·남는 byte, 다각형 정점 색인, 음수 count.
+    - 재배치: 세 축 모두 원점이 달라도 경로가 0.5 cm 안이고, 정수배가 아니면 거부한다.
+    - tile 떼기와 되돌리기, 자리 키우기(빌드 번호 그대로·판 + 1).
