@@ -4265,8 +4265,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         // 타일이 생긴다), 나머지 프레임은 기본(HalfRes·문턱 1)이다.
         const bool fullResTiles = profileScene && frame == ShadingModelDirectFrame;
         views[ShadingModelDeferredView].subsurfaceHalfRes = !fullResTiles;
+        // 간접광 프레임(HalfRes 대조)은 CDF 분포 가운데 문턱이다(리뷰 반영).
         views[ShadingModelDeferredView].subsurfaceSubpixelThreshold =
-            fullResTiles ? SubsurfaceTileTestThreshold : render::DefaultSubsurfaceSubpixelThreshold;
+            fullResTiles ? SubsurfaceTileTestThreshold
+            : profileScene && frame == ShadingModelIndirectFrame
+                ? SubsurfaceTileHalfResThreshold
+                : render::DefaultSubsurfaceSubpixelThreshold;
         packet.views = Span<const render::ViewDesc>(views, viewCount);
         if (frame == FirstFrame) {
             packet.changes.materialAdds =
