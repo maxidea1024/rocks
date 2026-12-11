@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <ToolElements/ToolElementsLog.h>
 #include <UiCore/PaintList.h>
@@ -42,26 +43,35 @@ constexpr uint32 OutputLogLineKeyBits = 20;
 constexpr usize OutputLogMaxLinesPerMessage = usize{1} << OutputLogLineKeyBits;
 // 탭 하나를 바꾸는 공백 수다(UE SOutputLog 1560행 — 탭은 공백 넷).
 constexpr StringView OutputLogTabSpaces = "    ";
-constexpr StringView OutputLogSearchHint = "Search Log";
-constexpr StringView OutputLogFiltersLabel = "Filters";
-constexpr StringView OutputLogFiltersToolTip = "Add an output log filter.";
+constexpr TextLiteral OutputLogSearchHint = Loc("ToolElements.OutputLog.SearchHint", "Search Log");
+constexpr TextLiteral OutputLogFiltersLabel = Loc("ToolElements.OutputLog.Filters", "Filters");
+constexpr TextLiteral OutputLogFiltersToolTip =
+    Loc("ToolElements.OutputLog.FiltersToolTip", "Add an output log filter.");
 // Filters 메뉴 문구다(UE SOutputLog.cpp 1944–2063행).
-constexpr StringView OutputLogVerbosityHeading = "Verbosity";
-constexpr StringView OutputLogCategoriesHeading = "Categories";
-constexpr StringView OutputLogCategoryFiltersLabel = "Category Filters";
-constexpr StringView OutputLogShowAllLabel = "Show All";
+constexpr TextLiteral OutputLogVerbosityHeading =
+    Loc("ToolElements.OutputLog.Verbosity", "Verbosity");
+constexpr TextLiteral OutputLogCategoriesHeading =
+    Loc("ToolElements.OutputLog.Categories", "Categories");
+constexpr TextLiteral OutputLogCategoryFiltersLabel =
+    Loc("ToolElements.OutputLog.CategoryFilters", "Category Filters");
+constexpr TextLiteral OutputLogShowAllLabel = Loc("ToolElements.OutputLog.ShowAll", "Show All");
 // 행 메뉴 문구다(UE "Copy"·"Select All"·"Clear Log" — 1636행).
-constexpr StringView OutputLogCopyLabel = "Copy";
-constexpr StringView OutputLogSelectAllLabel = "Select All";
-constexpr StringView OutputLogClearLabel = "Clear Log";
+constexpr TextLiteral OutputLogCopyLabel = Loc("ToolElements.OutputLog.Copy", "Copy");
+constexpr TextLiteral OutputLogSelectAllLabel =
+    Loc("ToolElements.OutputLog.SelectAll", "Select All");
+constexpr TextLiteral OutputLogClearLabel = Loc("ToolElements.OutputLog.Clear", "Clear Log");
 // 줄 높이를 재는 글자다(위·아래로 긴 글자).
 constexpr StringView OutputLogProbeText = "Wg[]";
 
-constexpr StringView VerbosityLabels[OutputLogVerbosityCount] = {"Messages", "Warnings", "Errors"};
+constexpr TextLiteral VerbosityLabels[OutputLogVerbosityCount] = {
+    Loc("ToolElements.OutputLog.Messages", "Messages"),
+    Loc("ToolElements.OutputLog.Warnings", "Warnings"),
+    Loc("ToolElements.OutputLog.Errors", "Errors")};
 // UE 세그먼트 순서(None·Filtered·All)의 글자다.
-constexpr StringView FilterNoneLabel = "None";
-constexpr StringView FilterFilteredLabel = "Filtered";
-constexpr StringView FilterAllLabel = "All";
+constexpr TextLiteral FilterNoneLabel = Loc("ToolElements.OutputLog.FilterNone", "None");
+constexpr TextLiteral FilterFilteredLabel =
+    Loc("ToolElements.OutputLog.FilterFiltered", "Filtered");
+constexpr TextLiteral FilterAllLabel = Loc("ToolElements.OutputLog.FilterAll", "All");
 
 OutputLogVerbosity VerbosityOf(LogLevel level) noexcept {
     switch (level) {
@@ -241,8 +251,7 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     auto button = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
     auto content = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto icon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto label =
-        MakePlainLabel(allocator_, shaper_, Text::FromValue(OutputLogFiltersLabel), NormalFontSize);
+    auto label = MakePlainLabel(allocator_, shaper_, OutputLogFiltersLabel, NormalFontSize);
     if (!bar || !search || !button || !content || !icon || !label) {
         return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
     }
@@ -251,7 +260,7 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     filters_ = button.Value();
     OutputLog* self = this;
     auto built = search_->Initialize(
-        {.hint = Text::FromValue(OutputLogSearchHint),
+        {.hint = OutputLogSearchHint,
          .onTextChanged =
              Delegate<void(StringView)>::CreateLambda([self](StringView text) noexcept {
                  if (auto set = self->SetSearchText(text); !set) {
@@ -287,8 +296,7 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     }
 
     if (built) {
-        built = SetTextToolTip(*filters_, allocator_, shaper_,
-                               Text::FromValue(OutputLogFiltersToolTip));
+        built = SetTextToolTip(*filters_, allocator_, shaper_, OutputLogFiltersToolTip);
     }
 
     if (built) {
@@ -353,7 +361,7 @@ Result<void> OutputLog::BuildInput(VerticalStack& stack, Args& args) noexcept {
                  self->Refresh();
              })});
     if (built) {
-        built = input.Value()->Box()->Editor().SetHintText(Text::FromValue(args.commandHint));
+        built = input.Value()->Box()->Editor().SetHintText(args.commandHint);
     }
 
     if (built) {
@@ -932,15 +940,12 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
     OutputLog* self = this;
     MenuBuilder menu(context.Value(), filters_.Get());
     // Verbosity: 묶음마다 None·Filtered·All 세그먼트 줄이다(UE SOutputLog.cpp 1944–2040행).
-    menu.BeginSection(Text::FromValue(OutputLogVerbosityHeading));
+    menu.BeginSection(OutputLogVerbosityHeading);
     // 세그먼트 줄마다 복제해 쓴다(Initialize가 복제한다).
     const SegmentOption filterOptions[] = {
-        {.value = static_cast<uint64>(OutputLogLevelFilter::None),
-         .text = Text::FromValue(FilterNoneLabel)},
-        {.value = static_cast<uint64>(OutputLogLevelFilter::Filtered),
-         .text = Text::FromValue(FilterFilteredLabel)},
-        {.value = static_cast<uint64>(OutputLogLevelFilter::All),
-         .text = Text::FromValue(FilterAllLabel)}};
+        {.value = static_cast<uint64>(OutputLogLevelFilter::None), .text = FilterNoneLabel},
+        {.value = static_cast<uint64>(OutputLogLevelFilter::Filtered), .text = FilterFilteredLabel},
+        {.value = static_cast<uint64>(OutputLogLevelFilter::All), .text = FilterAllLabel}};
     for (usize v = 0; v < OutputLogVerbosityCount; ++v) {
         const auto verbosity = static_cast<OutputLogVerbosity>(v);
         auto segments = SharedPtr<SegmentedControl>::TryMake(allocator_, allocator_, shaper_);
@@ -959,15 +964,14 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
             SegmentedControl::ValueHandler::CreateLambda([self, verbosity](uint64 value) noexcept {
                 self->SetLevelFilter(verbosity, static_cast<OutputLogLevelFilter>(value));
             }));
-        menu.AddWidget(Text::FromValue(VerbosityLabels[v]), segments.Value());
+        menu.AddWidget(VerbosityLabels[v], segments.Value());
     }
 
     // Categories: "Category Filters" 하위 메뉴 — Show All 토글과 이름순 분류 체크(2051–2150행).
-    menu.BeginSection(Text::FromValue(OutputLogCategoriesHeading));
+    menu.BeginSection(OutputLogCategoriesHeading);
     menu.AddSubMenu(
-        Text::FromValue(OutputLogCategoryFiltersLabel),
-        MenuFill::CreateLambda([self](MenuBuilder& sub) noexcept {
-            sub.AddEntry(Text::FromValue(OutputLogShowAllLabel),
+        OutputLogCategoryFiltersLabel, MenuFill::CreateLambda([self](MenuBuilder& sub) noexcept {
+            sub.AddEntry(OutputLogShowAllLabel,
                          {.execute = Delegate<void()>::CreateLambda(
                               [self]() noexcept { self->ToggleShowAllCategories(); }),
                           .isChecked = Delegate<bool()>::CreateLambda(
@@ -993,6 +997,7 @@ Result<SharedPtr<Element>> OutputLog::MakeFiltersMenu() noexcept {
                 }
 
                 const SharedPtr<String> key = shared.Value();
+                // 분류 이름은 식별자다(UE도 FName 그대로) — 실행 중 값으로 묶는다.
                 sub.AddEntry(Text::FromValue(name),
                              {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
                                   self->SetCategoryEnabled(key->View(),
@@ -1021,17 +1026,15 @@ Result<SharedPtr<Element>> OutputLog::MakeRowMenu() noexcept {
     MenuBuilder menu(context.Value(), rowMenu_.Get());
     menu.BeginSection();
     menu.AddEntry(
-        Text::FromValue(OutputLogCopyLabel),
+        OutputLogCopyLabel,
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->CopySelection(); }),
          .canExecute = Delegate<bool()>::CreateLambda(
              [self]() noexcept { return !self->list_->SelectedKeys().IsEmpty(); })});
-    menu.AddEntry(
-        Text::FromValue(OutputLogSelectAllLabel),
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->SelectAllLines(); })});
+    menu.AddEntry(OutputLogSelectAllLabel, {.execute = Delegate<void()>::CreateLambda(
+                                                [self]() noexcept { self->SelectAllLines(); })});
     menu.BeginSection();
-    menu.AddEntry(
-        Text::FromValue(OutputLogClearLabel),
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->ClearLog(); })});
+    menu.AddEntry(OutputLogClearLabel, {.execute = Delegate<void()>::CreateLambda(
+                                            [self]() noexcept { self->ClearLog(); })});
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                  : Result<SharedPtr<Element>>::Failure(panel.Error());

@@ -22,7 +22,9 @@ namespace rocks::editor {
 class EditorNotifications;
 class ShellFileNotices;
 class ShellLevels;
+class RecentProjects;
 class ShellProgress;
+class ShellProjectSwitch;
 
 // 셸 self-test다(Docs/Design/RocksStrata 16.6·16.14절): 몇 프레임을 그린 뒤 구조 검사(메뉴 수·패널
 // 둘·배치 관계·상태 표시줄 스타일)와 픽셀 표본 검사(주 창 캡처 — 영역마다 그렸는지, 글자를
@@ -37,6 +39,8 @@ class ShellProgress;
 // 문맥의 창 명령 목록, File Save Current Level 명령 항목과 그 단축키다. Keyboard Shortcuts
 // 검사(26.6절 ST5d3)는 shortcuts 패널을 panels로 열어 표·다시 짓기·덮어쓰기·왕복·충돌 조회를 보고
 // 닫는다. Element Tree 검사(28.6절 ST5f5)는 Ctrl+Shift+W 명령으로 패널을 열어 주 창 트리를 본다.
+// Projects 검사(30.4절 8 ST7c3)는 recent를 self-test 프로젝트 안 폴더로 읽어 패널·메뉴 자리를
+// 본다(projectSwitch로 다시 띄우지는 않는다).
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
                        const ShellOutputLog& outputLog, LogSystem* logs, ShellMenuBar& menuBar,
@@ -44,7 +48,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        ShellLevels& levels, EditorCommands& commands,
                        const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
                        ShellFileNotices& fileNotices, ShellProgress& progress,
-                       const ShellElementTree& elementTree, bool scratchProject,
+                       const ShellElementTree& elementTree, RecentProjects& recent,
+                       ShellProjectSwitch& projectSwitch, bool scratchProject,
                        const SharedPtr<ui::TextShaper>& shaper) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.

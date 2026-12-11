@@ -162,6 +162,8 @@ TEST(ToolElements_InlineEditableTextEntersWithF2AndCommitsOrStaysOnError) {
     text.Box()->Editor().SelectAllText();
     bench.Type("TooLongName");
     CHECK(text.Box()->HasError());
+    CHECK(text.Box()->ErrorText().SourcePattern() ==
+          "This text is too long. It uses {Count} characters of {Max} allowed.");
     bench.Key(input::Key::Enter);
     CHECK(text.IsInEditMode());
     // 고치면 오류가 사라지고 Enter는 끝 → 확정 순서이며 초점은 원래 자리로 돌아간다.

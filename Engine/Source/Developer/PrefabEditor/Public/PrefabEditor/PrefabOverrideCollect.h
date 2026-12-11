@@ -85,6 +85,10 @@ struct PrefabCollectInput {
     // carried가 옮겨 넣은 값·key·추가 항목의 (종류, out 위치)를 종류·위치 순으로 담는다. 평소 수집
     // 결과가 이겨 버린 옮긴 항목은 들지 않는다. 실패하면 빈다.
     Array<PrefabOverrideEntryRef>* carriedOut = nullptr;
+    // 선택 출력: 원형 최상위 root(아래 수집 규칙의 원형 기준 판정 — 살아 있는 것만)의 out 주소
+    // 번호다(null 가능 — Docs/Design/Prefab/18-Pf7c1Plan.ko.md 16.29.10절, Apply가 Placement를
+    // 분류한다). 들어올 때 비우고, 성공하면 오름차순으로 담는다. 실패하면 빈다.
+    Array<uint32>* topRoots = nullptr;
 };
 
 // prefabs World에 spawn한 archetype 인스턴스 하나의 override 집합을 out에 만든다(13.7.1절). out은

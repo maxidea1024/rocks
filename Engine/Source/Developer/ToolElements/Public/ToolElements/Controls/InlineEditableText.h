@@ -58,8 +58,10 @@ class ROCKS_TOOLELEMENTS_API InlineEditableText final : public Element {
 
 public:
     struct Args {
+        // 모델 글자(이름)다 — 실행 중 값이라 StringView다.
         StringView text{};
-        StringView hint{};
+        // 비었을 때 보일 힌트다(표시 문구 — 빈 Text면 힌트 없음, Docs/Design/Localization 9.2c절).
+        Text hint{};
         float fontSize = 0;
         bool readOnly = false;
         // 코드 포인트 수 상한이다(0이면 없음 — UE MaximumLength).
