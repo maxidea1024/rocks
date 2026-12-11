@@ -632,6 +632,12 @@ class Graph:
     def depth_fade(self, opacity, distance):
         return self.op("Material.DepthFade", InOpacity=opacity, FadeDistance=distance)
 
+    def scene_color(self, offset_fraction):
+        node = self.add("Material.SceneColor", "SceneColorProperties",
+                        {"inputMode": "OffsetFraction"})
+        self.link(offset_fraction, node, "Input")
+        return node["RGB"]
+
     def rotate_about_axis(self, axis, angle, pivot, position):
         return self.op("Material.RotateAboutAxis", "RotateAboutAxisProperties", {"period": 1.0},
                        NormalizedRotationAxis=axis, RotationAngle=angle, PivotPoint=pivot,
@@ -878,8 +884,9 @@ def m_neon(g):
 
 def m_glass(g):
     edge = g.fresnel(4.0, 0.04)
+    # 맑은 유리: diffuse는 0 근처, 모습은 반사(Specular·Fresnel)로 낸다.
     g.surface("DefaultLit",
-              BaseColor=(0.92, 0.96, 1.0),
+              BaseColor=(0.02, 0.025, 0.03),
               Metallic=0.0,
               Roughness=0.04,
               Specular=0.5,
@@ -937,13 +944,12 @@ def m_smoke(g):
     puff = g.noise(drift, "GradientALU", 0.03, levels=4, turbulence=True, out_min=0.0,
                    out_max=1.0)
     soft = g.one_minus(g.fresnel(1.5, 0.0))
-    # DepthFade는 렌더러가 반투명 패스에 scene depth를 주면 더한다(20.11절 — 지금은 0이라 연기가
-    # 사라진다).
+    # DepthFade(25 cm)로 받침대·바닥과 만나는 곳을 부드럽게 지운다(반투명 패스 scene depth 공급).
     g.surface("Unlit",
               EmissiveColor=g.mul(puff, (0.55, 0.58, 0.62)),
-              Opacity=g.saturate(g.mul(g.mul(puff, soft), 1.6)))
-    return "Translucent smoke: turbulent noise drifting over Time, soft Fresnel edge.", {
-        "traits.blendMode": "Translucent"}
+              Opacity=g.depth_fade(g.saturate(g.mul(g.mul(puff, soft), 1.6)), 25.0))
+    return ("Translucent smoke: turbulent noise drifting over Time, soft Fresnel edge, "
+            "DepthFade 25 cm."), {"traits.blendMode": "Translucent"}
 
 
 def m_marble(g):
@@ -1075,17 +1081,30 @@ def m_water(g):
     return "Lit translucent water: rippling normal over Time bends the refraction (IOR 1.33).", props
 
 
-def m_crystal(g):
-    edge = g.fresnel(5.0, 0.04)
-    g.surface("DefaultLit",
-              BaseColor=(0.78, 0.7, 1.0),
-              Roughness=0.0,
-              Specular=1.0,
-              Opacity=g.lerp(0.08, 0.55, edge))
-    g.out(Refraction=(1.8, 0.0, 0.0))
-    props = dict(LIGHT_TRANSLUCENCY)
-    props.update(REFRACTION_IOR)
-    return "Lit translucent crystal: strong refraction (IOR 1.8).", props
+# 간유리(M_Frosted)의 SceneColor 표본 자리(화면 비율 오프셋)와 noise 흔들림 폭이다.
+FROSTED_TAPS = [(0.012, 0.0), (-0.012, 0.0), (0.0, 0.012), (0.0, -0.012)]
+FROSTED_JITTER = 0.016
+
+
+def m_frosted(g):
+    # 뒤 장면 색(SceneColor, 화면 비율 오프셋)을 대각선 네 점에서 읽어 평균한다 — 굴절 없이 흐리게
+    # 비치는 간유리. 점마다 표면 noise로 흔들어 서리 낀 결을 낸다.
+    p = g.local_position()
+    jitter_x = g.noise(p, "GradientALU", 0.35, out_min=-1.0, out_max=1.0)
+    jitter_y = g.noise(g.add_(p, (37.0, 11.0, 5.0)), "GradientALU", 0.35, out_min=-1.0,
+                       out_max=1.0)
+    jitter = g.mul(g.append(jitter_x, jitter_y), FROSTED_JITTER)
+    total = None
+    for tap in FROSTED_TAPS:
+        color = g.scene_color(g.add_(jitter, tap))
+        total = color if total is None else g.add_(total, color)
+    blurred = g.mul(total, 1.0 / len(FROSTED_TAPS))
+    rim = g.fresnel(3.0, 0.04)
+    g.surface("Unlit",
+              EmissiveColor=g.add_(g.mul(blurred, (0.86, 0.92, 1.0)), g.mul(rim, 0.35)),
+              Opacity=1.0)
+    return ("Frosted glass: SceneColor read at four jittered screen offsets and averaged "
+            "(no refraction)."), {"traits.blendMode": "Translucent"}
 
 
 def m_heat_haze(g):
@@ -1924,7 +1943,7 @@ MATERIALS = [
     ("M_Wax", m_wax),
     ("M_CarbonFiber", m_carbon_fiber),
     ("M_Water", m_water),
-    ("M_Crystal", m_crystal),
+    ("M_Frosted", m_frosted),
     ("M_HeatHaze", m_heat_haze),
     ("M_Ghost", m_ghost),
     ("M_Chainlink", m_chainlink),
@@ -2028,7 +2047,7 @@ EXHIBIT_ROWS = [
     # 줄 3: 굴절·반투명 블렌드.
     [("M_Glass", "Glass", "Refraction  |  IOR 1.5  |  Fresnel"),
      ("M_Water", "Water", "Refraction  |  IOR 1.33  |  ripples"),
-     ("M_Crystal", "Crystal", "Refraction  |  IOR 1.8"),
+     ("M_Frosted", "Frosted Glass", "SceneColor  |  4 jittered taps"),
      ("M_HeatHaze", "Heat Haze", "Refraction  |  2D offset  |  noise"),
      ("M_TintedGlass", "Tinted Glass", "Modulate blend"),
      ("M_Ghost", "Ghost", "AlphaComposite  |  premultiplied"),
