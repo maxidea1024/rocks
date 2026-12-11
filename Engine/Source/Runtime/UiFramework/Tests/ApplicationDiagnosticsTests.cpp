@@ -138,4 +138,42 @@ TEST(UiFramework_DebugHighlightFollowsTheTarget) {
     CHECK(app.DebugHighlightTarget().Get() == nullptr);
 }
 
+// 열린 팝업 조회(44.6절): 닫을 수 있는 층(메뉴·콤보)만 센다. 진단 강조·끌기 장식처럼 닫히지
+// 않는 층은 세지 않고, 팝업 모두 닫기 뒤에는 거짓이다.
+TEST(UiFramework_HasOpenPopupsCountsDismissibleLayersOnly) {
+    SystemAllocator allocator;
+    auto overlay = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto anchor = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto menu = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto decoration = SharedPtr<Button>::TryMake(allocator, allocator);
+    REQUIRE(overlay && anchor && menu && decoration);
+    REQUIRE(overlay.Value()->TryAddSlot(anchor.Value(), 0));
+    Application app(allocator);
+    CHECK(!app.HasOpenPopups());
+    app.SetRoot(overlay.Value());
+    CHECK(!app.HasOpenPopups());
+
+    REQUIRE(app.SetDebugHighlight(WeakPtr<Element>(anchor.Value())));
+    CHECK(!app.HasOpenPopups());
+
+    int closes = 0;
+    static int* closeCounter = nullptr;
+    closeCounter = &closes;
+    const auto close = [](Element&) noexcept { ++*closeCounter; };
+    PopupRequest pinned{.layer = decoration.Value(), .anchor = anchor.Value(), .close = close};
+    pinned.dismissible = false;
+    pinned.countsAsMenu = false;
+    REQUIRE(anchor.Value()->AttachPopupLayer(pinned));
+    CHECK(!app.HasOpenPopups());
+
+    REQUIRE(anchor.Value()->AttachPopupLayer(
+        PopupRequest{.layer = menu.Value(), .anchor = anchor.Value(), .close = close}));
+    CHECK(app.HasOpenPopups());
+    app.DismissPopups();
+    CHECK(closes == 1);
+    CHECK(!app.HasOpenPopups());
+    REQUIRE(app.SetDebugHighlight({}));
+    closeCounter = nullptr;
+}
+
 } // namespace rocks::ui::application_diagnostics_tests

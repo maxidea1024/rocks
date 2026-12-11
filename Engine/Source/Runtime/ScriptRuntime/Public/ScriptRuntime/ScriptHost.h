@@ -78,6 +78,11 @@ struct ScriptHostEventDesc {
 // 안에서만 뜻이 있다.
 inline constexpr uint64 ScriptTagNumberBase = uint64(1) << 32;
 
+// 최상위 `Class<T>?` 값(엔진 ClassRef 필드·인자·반환·엔진 struct 멤버, Sparks `Class<T>?`)의 VM
+// Scalar 칸 수다: [있음, 이름 번호](Docs/Design/ScriptRuntime/23-EI5g.ko.md 27.9절 g4c1-D3).
+// 원소 `Class<T>`는 이름 번호 하나다.
+inline constexpr uint32 ScriptOptionalClassSlots = 2;
+
 // 객체가 아닌 실행 중 값(host 값)의 VM Ref 배치다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절
 // c2-D1): ScriptHostValueBit | 종류 << ScriptHostValueKindShift | 번호. 객체 handle(slot << 32 |
 // generation, slot < ClusterSlotLimit)은 bit 63에 닿지 않아 두 공간이 겹치지 않는다. 같은 값은 같은
@@ -1330,6 +1335,10 @@ private:
     HashMap<TypeId, uint32> classNumbers_;
     // 클래스 이름 번호의 도구 이름을 붙인다(AppendName — 표 밖이면 거짓).
     bool AppendClassName(uint64 value, StringBuilderBase& out) noexcept;
+    // struct 멤버 slot들의 엔진 값이다(ClassRef는 멤버 slot 수로, 그 밖은 FromScalars — VM이 만들
+    // 수 없는 값이면 거짓).
+    bool MemberFromScalars(const StructMember& member, const uint64* slots,
+                           FieldValue& out) noexcept;
 };
 
 } // namespace rocks

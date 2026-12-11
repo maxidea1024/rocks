@@ -43,7 +43,7 @@ Result<void> CheckBoxWidget::SetState(CheckState state) noexcept {
     checked_ = state == CheckState::Checked;
     indeterminate_ = state == CheckState::Indeterminate;
     if (auto element = CachedElement()) {
-        ApplyProperties(*element);
+        ReapplyProperties(*element);
     }
 
     if (changed) {
@@ -53,8 +53,8 @@ Result<void> CheckBoxWidget::SetState(CheckState state) noexcept {
     return Result<void>::Success();
 }
 
-void CheckBoxWidget::ApplyProperties(Element& element) noexcept {
-    (void)StaticElementCast<CheckBox>(element).SetState(GetState());
+void CheckBoxWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
+    report.Check("checked", StaticElementCast<CheckBox>(element).SetState(GetState()));
 }
 
 Result<SharedPtr<Element>> CheckBoxWidget::BuildElement(ObjectRegistry& objects) noexcept {

@@ -1,6 +1,6 @@
 ## 32. 자동 저장 셸 연결(ST5h 상세 설계)
 
-ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 5(2026-12-12 — ST5h3 구현).
+ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 6(2026-12-12 — ST5h 끝).
 
 ### 32.1 확인한 사실
 
@@ -99,7 +99,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | ST5h1 | 백엔드: `AutosaveSettings` 설정 struct(분 단위)·`Postpone`·`RequestNow`·`CarriedEntries`, EditorFramework `RegisterSettings` — 끝(EditorBackend 안정 ID manifest 새로) | EditorTests(`AutosaveService_*` 12·`WorldDocument_AutosavesLevelCopies`), Strata self-test |
 | ST5h2 | 레벨 세션 `SetAutosave`(참여자·ForgetPackage), 셸 `ShellAutosave`: 수명·Tick·조작·바쁨·설정 따르기·경고 알림 — 끝 | EditorTests(`ShellAutosave_*`·`EditorLevelSession_AutosaveParticipant`), Strata 빌드 |
 | ST5h3 | 복구 창 `AutosaveRestoreWindow`·첫 프레임 열기·레벨 열기 — 끝 | EditorTests(`ShellAutosave_RestoreChoices`), Strata self-test |
-| ST5h4 | self-test(세부 6)·캡처 확인 | Strata self-test |
+| ST5h4 | self-test(세부 6)·캡처 확인 — 끝 | Strata self-test |
 
 ### 32.8 개정 이력
 
@@ -110,6 +110,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | 3 | 2026-12-12 | ST5h2 구현 기록(32.9절), 한계에 팝업 바쁨·주 창 조작 |
 | 4 | 2026-12-12 | ST5h3 세부: 창은 행 목록만, 복구·버리기는 `ShellAutosave::ApplyRestore`·`SkipRestore`, 창 X는 결정 미룸, 시각은 지역 시각 공용 표기(Core `DateTime::TryToLocal` 새로), 고른 것 없는 Restore는 Skip |
 | 5 | 2026-12-12 | ST5h3 구현 기록(32.9절), 복구 시험을 `ShellAutosave_RestoreChoices`로 |
+| 6 | 2026-12-12 | ST5h4 구현 기록(32.9절) |
 
 ### 32.9 구현 기록
 
@@ -124,3 +125,6 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
   - `AutosaveRestoreWindow`(`Shell/`): 첫 프레임 Tick이 `HasPendingRestore`면 행을 읽어 CustomDialog(Restore Selected·Skip Restore)를 연다. 행은 체크 상자(경로, 기본 켬)·자동 저장 지역 시각·"New asset"이다. 닫힘: Restore → `ApplyRestore` 뒤 첫 레벨을 `ShellLevels::OpenLevel`, 실패 항목은 Warning MessageDialog(경로·오류·진단 코드), Skip → `SkipRestore`, X·Escape·창 떼기 → `DeferRestore`. 행 읽기·창 열기 실패는 Error와 미룸이다.
   - 지역 시각 표기 `AppendShellLocalMinute`(`Shell/ShellTimeText`)를 Projects 목록과 같이 쓴다(지역 변환 실패는 Warning과 UTC + " UTC").
   - 시험: `ShellAutosave_RestoreChoices`(사본이 사라진 항목은 NotFound·MissingFile로 실패). Strata 빌드·self-test 통과. 창 화면 확인은 ST5h4 self-test 캡처다.
+- **ST5h4**(2026-12-12):
+  - `CheckAutosaveRestoreWindow`(셸 self-test): self-test에 자동 저장이 없음을 보고(`RunShellSelfTest`가 `ShellAutosave*`를 받는다), 보기 시험 행 둘(레벨·새 에셋)로 창을 열어 모달·행·고르기 풀기·범위 밖 NotFound·단추 둘을 본 뒤 캡처 `AutosaveRestore.ppm`을 쓰고 Skip Restore로 닫는다. 캡처를 직접 확인했다(제목·안내 글·열 머리·행 둘의 지역 시각·"New asset"·단추).
+  - 고친 것: 열 머리 행을 빈 asset id로 가리던 것을 명시 인자(null 행)로 바꿨다(보기 행은 id가 없다). 빈 상태 글은 빈 값 Text다(빈 `Text{}`는 레이블 묶기가 InvalidArgument로 거절한다).

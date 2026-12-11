@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 177(2026-12-12): EI5g4c1 구현(23장 27.10절 — binding ClassRef 노출(`Class<Base>?`·원소 `Class<Base>`), core S1113, Sparks struct `Class<T>?` 멤버, 27.9절 서술자 표기 정정).
 - 개정 176(2026-12-11): EI5g4b·g4c 상세(23장 27.9절 — `Create`는 EI4로(소유·수명 미정), g4c1 binding ClassRef 노출·core S1113, g4c2 `World.Spawn`은 EI4).
 - 개정 175(2026-12-11): EI5g4a 구현(23장 27.8절 — 컴파일러 `Class<T>` 대상 TypeId, host 클래스 이름 표·`AppendName`, 클래스 필드·`Class<T>?`·배열 원소·struct 멤버의 ClassRef 저장, Core 런타임 struct ClassRef 칸 — ExternalFieldStorage XF10d).
 - 개정 174(2026-12-11): EI5g4 상세(23장 27.7절 — `Class<T>` 하위 단계 g4a–g4d, 이름 번호 표·없음·ClassRef 저장·컴파일러 대상 TypeId).

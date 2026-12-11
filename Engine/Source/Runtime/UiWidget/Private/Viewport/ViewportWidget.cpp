@@ -123,7 +123,7 @@ Result<void> ViewportWidget::SetBackground(LinearColor color) noexcept {
     }
 
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -132,13 +132,13 @@ Result<void> ViewportWidget::SetBackground(LinearColor color) noexcept {
 void ViewportWidget::SetSceneTexture(SlotHandle texture) noexcept {
     scene_ = texture;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 }
 
-void ViewportWidget::ApplyProperties(Element& element) noexcept {
+void ViewportWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<Viewport>(element);
-    (void)native.SetBackground(background_);
+    report.Check("background", native.SetBackground(background_));
     native.SetSceneTexture(scene_);
 }
 

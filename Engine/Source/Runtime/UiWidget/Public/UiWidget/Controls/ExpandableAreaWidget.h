@@ -28,7 +28,7 @@ protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
     Result<void> AttachChild(ObjectRegistry& objects, ObjectHandle slot, Element& panel,
                              const SharedPtr<Element>& child) noexcept override;
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     Result<ObjectHandle> AddSection(ObjectRegistry& objects, ObjectHandle child,

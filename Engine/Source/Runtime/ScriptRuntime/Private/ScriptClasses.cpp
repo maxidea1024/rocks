@@ -4817,6 +4817,8 @@ struct ScriptClassOps {
             const bool set = closed && text.StartsWith("Set<");
             const bool map = closed && text.StartsWith("Map<");
             const StringView bare = optional ? StringView(text.Data(), text.ByteCount() - 1) : text;
+            // `Class<T>?` 멤버는 상자 없는 단일 값이다(아래 Optional 갈래가 정한다).
+            bool classOptional = false;
             // 태그 멤버(18장 22.5절 a2-D5): `Tag`·`Tag?`는 단일 값, `TagSet`은 Buf 1 단일 값이다.
             const ScriptTagField tagMember = TagFieldOf(text, field.bank, field.slots);
             // `Text`·`Text?` 멤버는 엔진 Text 상자 멤버다(19장 23.12절 — 형식 지움 칸은 Text를
@@ -4915,15 +4917,13 @@ struct ScriptClassOps {
                 // 수학 Optional(`vec3?`)은 host Scalar 단일 값이다(23장 27.3절 g1-D2).
                 classified =
                     classify.Element(bare, GuidOf(field.targetId), element, nestedLayout, lease);
-                // 엔진 Optional은 ClassRef를 담지 못한다(ReflectionExtensions 6절 표). 클래스 필드
-                // `Class<T>?`는 ClassRef 하나로 두지만 struct 멤버는 배치(Scalar 2)가 달라 아직
-                // 받지 않는다(27.8절).
+                // 엔진 Optional은 ClassRef를 담지 못한다(ReflectionExtensions 6절 표). `Class<T>?`
+                // 멤버는 클래스 필드처럼 ClassRef 하나이고 없음은 null이다 — host가 멤버 slot
+                // 수(Scalar 2 — [있음, 번호])로 바꾼다(23장 27.9절 g4c1-D3).
                 if (classified && element.kind == ValueKind::ClassReference) {
-                    static_cast<void>(classify.Refuse(ErrorCode::Unsupported,
-                                                      "an optional Class member has no engine "
-                                                      "storage (use a Class field, or a Class "
-                                                      "member without '?')"));
-                    return skip(ErrorCode::Unsupported);
+                    value = element;
+                    element = ValueType{};
+                    classOptional = true;
                 }
             } else {
                 classified =
@@ -4961,7 +4961,7 @@ struct ScriptClassOps {
             slot.offset = static_cast<uint16>(field.offset);
             slot.plainTag = tagMember == ScriptTagField::Tag;
             if (tagMember == ScriptTagField::None &&
-                (array || set || map || optional || textMember)) {
+                (array || set || map || (optional && !classOptional) || textMember)) {
                 // 상자 멤버: 멤버 함수표·상자 형식·host 변환은 멤버 기록이 쥔다(클래스 필드와
                 // 같은 분류 — OpsFor).
                 auto boxMade = UniquePtr<ScriptFieldRecord>::TryMake(allocator);

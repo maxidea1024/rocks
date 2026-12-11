@@ -23,7 +23,7 @@ Result<void> BorderWidget::SetTint(LinearColor value) noexcept {
 
     tint_ = value;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -67,11 +67,11 @@ LinearColor BorderWidget::Tint() const noexcept {
     return tint_;
 }
 
-void BorderWidget::ApplyProperties(Element& element) noexcept {
+void BorderWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<Frame>(element);
     native.SetColor(tint_);
-    (void)native.SetBrush(brush_);
-    (void)native.SetPadding(padding_);
+    report.Check("brush", native.SetBrush(brush_));
+    report.Check("padding", native.SetPadding(padding_));
 }
 
 } // namespace rocks::ui

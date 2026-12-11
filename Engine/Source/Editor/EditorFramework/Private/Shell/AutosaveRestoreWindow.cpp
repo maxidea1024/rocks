@@ -213,13 +213,12 @@ Result<SharedPtr<ui::Element>> AutosaveRestoreWindow::BuildContent() noexcept {
     }
 
     // 열 머리다(고르기 칸 자리는 경로 칸이 품는다).
-    AutosaveRestoreRow header(allocator_);
     if (built) {
-        built = AddRow(*column.Value(), header);
+        built = AddRow(*column.Value(), nullptr);
     }
 
     for (usize index = 0; built && index < rows_.Size(); ++index) {
-        built = AddRow(*column.Value(), rows_[index]);
+        built = AddRow(*column.Value(), &rows_[index]);
     }
 
     if (!built) {
@@ -230,22 +229,21 @@ Result<SharedPtr<ui::Element>> AutosaveRestoreWindow::BuildContent() noexcept {
 }
 
 Result<void> AutosaveRestoreWindow::AddRow(ui::VerticalStack& column,
-                                           const AutosaveRestoreRow& row) noexcept {
-    // 빈 asset은 열 머리 행이다.
-    const bool header = row.asset.IsNull();
+                                           const AutosaveRestoreRow* row) noexcept {
+    const bool header = row == nullptr;
     auto line = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
     if (!line) {
         return Result<void>::Failure(line.Error());
     }
 
-    auto path =
-        ui::MakePlainLabel(allocator_, shaper_,
-                           header ? Text(RestoreAssetHeaderText) : Text::FromValue(row.path.View()),
-                           ui::NormalFontSize);
+    auto path = ui::MakePlainLabel(allocator_, shaper_,
+                                   header ? Text(RestoreAssetHeaderText)
+                                          : Text::FromValue(row->path.View()),
+                                   ui::NormalFontSize);
     StringBuilder<> time(allocator_);
     Result<void> built = path ? Result<void>::Success() : Result<void>::Failure(path.Error());
     if (built && !header) {
-        built = AppendShellLocalMinute(time, row.savedAt);
+        built = AppendShellLocalMinute(time, row->savedAt);
     }
 
     if (!built) {
@@ -255,8 +253,10 @@ Result<void> AutosaveRestoreWindow::AddRow(ui::VerticalStack& column,
     auto saved = ui::MakePlainLabel(
         allocator_, shaper_, header ? Text(RestoreSavedHeaderText) : Text::FromValue(time.View()),
         ui::NormalFontSize);
-    auto state = ui::MakePlainLabel(
-        allocator_, shaper_, row.newAsset ? Text(RestoreNewAssetText) : Text{}, ui::NormalFontSize);
+    auto state = ui::MakePlainLabel(allocator_, shaper_,
+                                    !header && row->newAsset ? Text(RestoreNewAssetText)
+                                                             : Text::FromValue(StringView()),
+                                    ui::NormalFontSize);
     if (!saved || !state) {
         return Result<void>::Failure(!saved ? saved.Error() : state.Error());
     }

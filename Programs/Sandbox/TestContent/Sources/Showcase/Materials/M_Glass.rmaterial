@@ -98,9 +98,9 @@
               "type": "Constant3Properties",
               "value": {
                 "constant": {
-                  "r": 0.92,
-                  "g": 0.96,
-                  "b": 1.0,
+                  "r": 0.02,
+                  "g": 0.025,
+                  "b": 0.03,
                   "a": 1.0
                 }
               }
