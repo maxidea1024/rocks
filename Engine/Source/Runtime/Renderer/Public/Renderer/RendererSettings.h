@@ -58,9 +58,9 @@
 // - render.max_anisotropy(실행 중 변경, 1–16, 기본 4): 샘플러 maxAnisotropy 0(쿠킹 텍스처의
 //   "전역 값"·머티리얼 공유 샘플러)이 쓰는 장치 기본 이방성이다(33장 — UE r.MaxAnisotropy).
 //   호스트가 게임 lane에서 읽어 RendererLaneScenes::SetMaxAnisotropy에 주고(렌더 lane은 설정을
-//   읽지 않는다), RendererGpu::AddScenePasses가 그래프 기록 전에
+//   읽지 않는다), RendererGpu::AddScenePasses가 장면 pass 앞에서
 //   Device::SetDefaultMaxAnisotropy로 장치에 준다(바뀐 값은 그 뒤 기록부터 — 장치가 텍스처
-//   샘플러를 다시 푼다).
+//   샘플러를 다시 푼다). 다른 lane이 기록 중이라 장치가 Busy면 다음 프레임에 다시 준다.
 // - quality.texture(품질 묶음, 등급 0–4, 기본 3): 텍스처 품질 등급이다(UE TextureQuality —
 //   BaseScalability.ini). 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼친다. 그래서 묶음을
 //   적용한 시작 값은 8이다(UE 기본 scalability Epic과 같다).

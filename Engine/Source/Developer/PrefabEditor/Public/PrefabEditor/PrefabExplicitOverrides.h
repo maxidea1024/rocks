@@ -136,9 +136,10 @@ public:
     // archetype의 주소 별칭(PrefabArchetype::Aliases)을 따라 옛 주소 표지를 대상 정규 주소로
     // 옮긴다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 명시 표지 — 노드 열쇠가 주소
     // Entity라 선언 subobject의 옛 주소와 정규 주소의 열쇠가 다르다). 두 열쇠가 같으면 건너뛰고,
-    // 대상 열쇠에 이미 표지가 있으면 단위·key를 합친다. 편집기는 전파 뒤 원형이 바뀐 인스턴스마다
-    // 부른다(호출 연결은 PF7e2b 세션 풀기와 함께다). 별칭 하나씩 옮기며, 할당 실패면 그 별칭 앞까지
-    // 옮긴 채 OutOfMemory다(그 별칭의 표지는 그대로).
+    // 대상 열쇠에 이미 표지가 있으면 단위·key를 합친다. 표지는 편집기가 인스턴스마다 쥐므로(엔진
+    // 전파는 표지를 받지 않는다) 표지를 쥔 쪽이 전파(PrefabRebaseResult::rebased) 뒤 새 원형으로
+    // 부른다. 별칭이 없거나 이미 옮겼으면 아무것도 하지 않으므로 여러 번 불러도 된다. 별칭 하나씩
+    // 옮기며, 할당 실패면 그 별칭 앞까지 옮긴 채 OutOfMemory다(그 별칭의 표지는 그대로).
     //
     // 사용 예:
     //   if (auto moved = explicitOverrides.ApplyAliases(*record->archetype); !moved) { ... }

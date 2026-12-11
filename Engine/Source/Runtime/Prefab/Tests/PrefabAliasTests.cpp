@@ -391,6 +391,56 @@ TEST(PrefabAlias_NormalNodeFirst) {
     CHECK(root.Aliases().IsEmpty());
 }
 
+// 합성 주소(16.32.6절): ([Q], AddressEntity([M], X))와 ([Q, M], X)는 주소 Entity가 같다. 대상이
+// 같으면 둘 다 사슬로 두어 각자 찾고, 대상이 다르면 한 Entity가 두 노드로 풀리므로 거부한다.
+TEST(PrefabAlias_ComposedKeysShareTarget) {
+    AliasScene alias(97);
+    REQUIRE(alias.Ready());
+    ExpandScene& scene = alias.scene;
+    const Guid outerStep[] = {NestedFirst};
+    const Guid both[] = {NestedFirst, NestedInner};
+    const Guid innerStep[] = {NestedInner};
+    const Guid composed = DerivePrefabAddressEntity(Span<const Guid>(innerStep, 1), OldKeep);
+    REQUIRE(DerivePrefabAddressEntity(Span<const Guid>(outerStep, 1), composed) ==
+            DerivePrefabAddressEntity(Span<const Guid>(both, 2), OldKeep));
+    auto sorted = [&](Guid shortTo, Guid longTo) noexcept {
+        Array<PrefabNodeAlias> list(scene.allocator);
+        CHECK(list.TryPushBack(AliasOf(scene.allocator, outerStep, composed, shortTo)));
+        CHECK(list.TryPushBack(AliasOf(scene.allocator, both, OldKeep, longTo)));
+        algo::Sort(list.View(), &PrefabNodeAliasLess);
+        return list;
+    };
+
+    {
+        const Array<PrefabNodeAlias> list = sorted(alias.Keep(), alias.Keep());
+        AssetDiagnostic failure;
+        auto made = ResolveAliasPlain(scene, alias.Inner(list.View()), failure);
+        REQUIRE(made);
+        const PrefabArchetype& archetype = *made.Value();
+        CHECK(archetype.Aliases().Size() == 2);
+        auto keep = archetype.FindNode(alias.Keep());
+        auto viaShort = archetype.FindNode(Span<const Guid>(outerStep, 1), composed);
+        auto viaLong = archetype.FindNode(Span<const Guid>(both, 2), OldKeep);
+        REQUIRE(keep);
+        REQUIRE(viaShort);
+        REQUIRE(viaLong);
+        CHECK(viaShort.Value() == keep.Value());
+        CHECK(viaLong.Value() == keep.Value());
+        // 같은 열쇠라도 from이 다른 요청은 찾지 않는다.
+        CHECK(archetype.FindNode(Span<const Guid>(both, 2), composed).Error() ==
+              ErrorCode::NotFound);
+    }
+
+    {
+        const Array<PrefabNodeAlias> list = sorted(alias.Keep(), alias.Other());
+        AssetDiagnostic failure;
+        auto made = ResolveAliasPlain(scene, alias.Inner(list.View()), failure);
+        REQUIRE(!made);
+        CHECK(made.Error() == ErrorCode::InvalidArgument);
+        CHECK(failure.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+    }
+}
+
 // 본문만 있는 해석 길(16.32.6절): 구성 칸 없는 입력은 펼치기 없이 ResolvePrefabArchetype으로 가도
 // 별칭을 싣는다. 패키지 복사(CopyPrefabArchetypeInput)도 별칭을 옮긴다.
 TEST(PrefabAlias_BodyOnlyResolveCarriesAliases) {

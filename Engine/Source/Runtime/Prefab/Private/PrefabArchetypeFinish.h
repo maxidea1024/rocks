@@ -5,6 +5,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabArchetype.h>
 
 // 해석 3단계(타입 lease·주소 색인·root 목록)다(Docs/Design/Prefab 15.16절 PF6c1). 평범한 해석
@@ -68,8 +69,9 @@ struct PrefabArchetypeParts {
 // transforms 길이 다름, 경로가 MaxPrefabNestingDepth보다 김, 별칭 from 경로가 비거나 한도보다
 // 김 — 호출자 계약 위반) InvalidArgument와 Error 로그, 노드 주소 Entity 겹침 InvalidArgument·
 // PrefabDuplicateNodeGuid와 Error 로그(15.17절), aliasTargetsRequired인데 대상 없는 별칭
-// CorruptData·PrefabNodeTableMismatch와 Error 로그, 한 주소 Entity에 별칭 둘(같은 from 반복
-// 포함) InvalidArgument·PrefabDuplicateNodeGuid와 Error 로그, 미등록 타입 NotFound, 할당 실패.
+// CorruptData·PrefabNodeTableMismatch와 Error 로그, 한 주소 Entity의 별칭이 다른 노드로
+// 풀림 InvalidArgument·PrefabDuplicateNodeGuid와 Error 로그(같은 대상이면 함께 둔다 — 합성 주소,
+// 같은 from·같은 대상은 하나로 둔다), 미등록 타입 NotFound, 할당 실패.
 // 정상 노드와 같은 주소의 별칭(가려진 별칭)은 표에 넣지 않는다(16.32.6절).
 // 시험이 직접 부르므로 내보낸다(공개 헤더에는 없다).
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
@@ -88,9 +90,6 @@ Result<void> CheckPrefabAssetAliases(AssetId asset, Span<const PrefabNodeAlias> 
 // asset 별칭 aliases를 부품 별칭(대상 = (빈 경로, to))으로 out 끝에 더한다. 오류: 할당 실패.
 Result<void> AppendPrefabAssetAliasParts(Span<const PrefabNodeAlias> aliases,
                                          Array<PrefabArchetypePartAlias>& out) noexcept;
-
-// 두 인스턴스 경로(Guid 사슬)가 같은지 본다 — 원형 색인과 펼치기 교차 행이 같이 쓴다.
-bool SamePrefabInstancePath(Span<const Guid> left, Span<const Guid> right) noexcept;
 
 // 층 원형 layer의 펼친 별칭을 접두 prefix로 올려 out 끝에 더한다(16.32.6절 펼친 원형): from은
 // prefix ++ from, 대상은 prefix ++ 그 노드의 정규 주소다. 올린 from이 MaxPrefabNestingDepth보다
