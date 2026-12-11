@@ -61,15 +61,26 @@ public:
     // 입력이면 되고 더 있어도 된다. 경계 밖 좌표는 빈 tile이다. navMesh는 읽기만 한다(질의
     // context도 건드리지 않는다). 실패: NotReady(빈 navmesh), InvalidArgument(좌표가 원점에서 float
     // 정밀도 한도 밖, 비유한 꼭짓점 등 Build와 같은 입력 오류 — Warning), OutOfMemory.
+    //
+    // 스레드: navMesh를 소유한 스레드 전용이다(빌드 문맥을 navMesh에서 직접 읽는다 — worker에서
+    // 지을 문맥 사본은 NV4b가 더한다).
     static Result<NavTileData> BuildTile(const NavMesh& navMesh, NavTileCoord tile,
                                          const NavGeometry& geometry) noexcept;
 
     // 지은 tile을 navMesh에 넣는다: 좌표마다 있던 tile을 지우고 새 데이터를 더한다(빈 tile은
-    // 지우기만). 넣은 tile은 tiles에서 비워진다. tiles가 비지 않으면 판(Version)이 1 오른다. 실패:
-    // NotReady(빈 navmesh), InvalidArgument(다른 navmesh가 지은 tile — 아무것도 바꾸지 않는다,
-    // Warning), CapacityExceeded·InvalidArgument(Detour addTile 실패 — 그 좌표는 지운 채이고 앞선
-    // 좌표는 이미 바뀌었다, Warning).
+    // 지우기만). 넣은 tile은 tiles에서 비워진다. navMesh가 바뀌면(지우기나 더하기가 하나라도 됨)
+    // 판(Version)이 1 오른다 — 빈 묶음, 없는 tile만 지우는 빈 tile 묶음, 첫 좌표 실패는 그대로.
+    // 실패: NotReady(빈 navmesh), InvalidArgument(다른 navmesh가 지은 tile — 아무것도 바꾸지
+    // 않는다, Warning), CapacityExceeded·InvalidArgument(Detour addTile 실패 — 그 좌표는 지운
+    // 채이고 앞선 좌표는 이미 바뀌었다, Warning).
     static Result<void> CommitTiles(NavMesh& navMesh, Span<NavTileData> tiles) noexcept;
+
+    // tile을 지을 입력 범위다(월드 cm): tile XY 범위에 가장자리(borderSize·cs)를 더하고, Z는 빌드
+    // 높이 범위다. float 반올림에 한 cell(XY cs·Z ch) 여유를 둔다. 이 상자와 겹치는
+    // 삼각형·modifier를 원래 순서대로 넘기면 BuildTile은 전체 형상으로 지은 것과 같은
+    // tile이다(4.10절 NV4a2). 실패: NotReady(빈 navmesh), InvalidArgument(BuildTile과 같은 정밀도
+    // 한도 밖 — Warning).
+    static Result<Box<double>> TileInputBounds(const NavMesh& navMesh, NavTileCoord tile) noexcept;
 
     // navMesh 빌드 경계와 겹치는 tile 좌표를 (y, x) 순서로 out 뒤에 더한다(겹친 경계는 한 번).
     // 실패: NotReady(빈 navmesh), OutOfMemory.

@@ -331,6 +331,32 @@ TEST(InspectorValueEditors_NumberConversion) {
     CHECK(!editor::FieldNumber(text).HasValue());
 }
 
+// 값 칸 폭(UiToolkit 35.16절 — UE 값 위젯 GetDesiredWidth): 숫자 125·125, bool 0·0, enum
+// 125·400, 글자·Name 125·600, 공장 없는 struct 머리 0·130, 배열 머리는 격자 기본(비움)이다.
+TEST(InspectorValueEditors_ValueWidths) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    ValueSetup setup(fixture);
+    REQUIRE(setup.ready);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(setup.source.SetTargets(fixture.Targets(one)).IsOk());
+    const auto widthOf = [&](StringView row) noexcept {
+        const uint64 key = setup.source.FindKey(row);
+        CHECK(key != 0);
+        return Describe(setup.source, key).valueWidth;
+    };
+
+    CHECK(widthOf(SpeedRow) == ui::PropertyGridNumericValueWidth);
+    CHECK(widthOf(VerboseRow) == ui::PropertyGridBoolValueWidth);
+    CHECK(widthOf(ModeRow) == ui::PropertyGridComboValueWidth);
+    CHECK(widthOf(NoteRow) == ui::PropertyGridTextValueWidth);
+    CHECK(widthOf(TagRow) == ui::PropertyGridTextValueWidth);
+    CHECK(widthOf(RangeRow) == ui::PropertyGridStructHeaderValueWidth);
+    CHECK(!widthOf("InspectorProbeComponent/Behavior/values"));
+}
+
 } // namespace inspector_value_editor_tests_file
 
 #endif

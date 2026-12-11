@@ -961,6 +961,60 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
     return Result<NavMesh>::Success(NavMesh(Move(state.Value())));
 }
 
+namespace {
+
+// tile 좌표가 원점에서 float 정밀도 한도 안인지 본다(밖이면 Warning).
+bool CheckTileCoord(const navigation::NavBuildPlan& plan, NavTileCoord tile) noexcept {
+    const double tileWidth = static_cast<double>(plan.tileWidth);
+    const double border =
+        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
+    NavBoundsTiles range;
+    range.firstX = static_cast<double>(tile.x);
+    range.lastX = static_cast<double>(tile.x);
+    range.firstY = static_cast<double>(tile.y);
+    range.lastY = static_cast<double>(tile.y);
+    if (TileRangeInLimits(range, tileWidth, border)) {
+        return true;
+    }
+
+    Log::Warning(navigation::LogNavigation,
+                 "Navmesh tile ({X}, {Y}) rejected: it reaches farther than {Limit} cm from the "
+                 "navmesh origin (float precision limit)",
+                 tile.x, tile.y, NavMaxRecastCoordinate);
+    return false;
+}
+
+} // namespace
+
+Result<Box<double>> NavMeshBuilder::TileInputBounds(const NavMesh& navMesh,
+                                                    NavTileCoord tile) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<Box<double>>::Failure(ErrorCode::NotReady);
+    }
+
+    const navigation::NavBuildPlan& plan = state->plan;
+    if (!CheckTileCoord(plan, tile)) {
+        return Result<Box<double>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // Recast 범위(x = −(X − ox), y = Z − oz, z = −(Y − oy))를 월드로 옮기고 float 반올림에 한
+    // cell 여유를 둔다.
+    float bmin[3];
+    float bmax[3];
+    TileRecastBounds(tile.x, tile.y, plan, bmin, bmax);
+    const double cell = static_cast<double>(plan.config.cs);
+    const double height = static_cast<double>(plan.config.ch);
+    const Vec3d& origin = state->origin;
+    return Result<Box<double>>::Success(
+        Box<double>(Vec3d(origin.x - static_cast<double>(bmax[0]) - cell,
+                          origin.y - static_cast<double>(bmax[2]) - cell,
+                          origin.z + static_cast<double>(bmin[1]) - height),
+                    Vec3d(origin.x - static_cast<double>(bmin[0]) + cell,
+                          origin.y - static_cast<double>(bmin[2]) + cell,
+                          origin.z + static_cast<double>(bmax[1]) + height)));
+}
+
 Result<NavTileData> NavMeshBuilder::BuildTile(const NavMesh& navMesh, NavTileCoord tile,
                                               const NavGeometry& geometry) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
@@ -970,19 +1024,7 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavMesh& navMesh, NavTileCoo
 
     navigation::EnsureRecastRuntime();
     const navigation::NavBuildPlan& plan = state->plan;
-    const double tileWidth = static_cast<double>(plan.tileWidth);
-    const double border =
-        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
-    NavBoundsTiles range;
-    range.firstX = static_cast<double>(tile.x);
-    range.lastX = static_cast<double>(tile.x);
-    range.firstY = static_cast<double>(tile.y);
-    range.lastY = static_cast<double>(tile.y);
-    if (!TileRangeInLimits(range, tileWidth, border)) {
-        Log::Warning(navigation::LogNavigation,
-                     "Navmesh tile ({X}, {Y}) rejected: it reaches farther than {Limit} cm from "
-                     "the navmesh origin (float precision limit)",
-                     tile.x, tile.y, NavMaxRecastCoordinate);
+    if (!CheckTileCoord(plan, tile)) {
         return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1027,11 +1069,15 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
         }
     }
 
-    if (tiles.IsEmpty()) {
-        return Result<void>::Success();
-    }
+    // 판은 navmesh가 처음 바뀔 때 한 번 오른다(첫 좌표에서 실패하면 그대로).
+    bool changed = false;
+    auto markChanged = [&]() noexcept {
+        if (!changed) {
+            changed = true;
+            ++state->version;
+        }
+    };
 
-    ++state->version;
     dtNavMesh& mesh = *state->mesh;
     for (NavTileData& tile : tiles) {
         const int tx = tile.coord_.x;
@@ -1045,6 +1091,7 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
             }
 
             --state->tileCount;
+            markChanged();
         }
 
         if (tile.data_ == nullptr) {
@@ -1067,6 +1114,7 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
         tile.data_ = nullptr;
         tile.size_ = 0;
         ++state->tileCount;
+        markChanged();
     }
 
     return Result<void>::Success();

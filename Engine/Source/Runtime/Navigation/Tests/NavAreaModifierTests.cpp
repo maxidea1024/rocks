@@ -15,6 +15,7 @@
 namespace rocks::test::nav_area_modifier_tests_file {
 
 using nav_test_geometry::AddFloor;
+using nav_test_geometry::AreaNames;
 using nav_test_geometry::Bounds;
 using nav_test_geometry::BuildIn;
 using nav_test_geometry::PathQuery;
@@ -79,35 +80,7 @@ bool BuildRejected(const NavGeometry& geometry,
     return !built && built.Error() == ErrorCode::InvalidArgument;
 }
 
-// 시험 name pool과 project area 표다(Expensive 번호 2 비용 10, Cheap 번호 3 비용 2).
-struct AreaNames {
-    AreaNames() noexcept : pool(allocator) {
-        ready = pool.Initialize().IsOk();
-    }
-
-    ~AreaNames() {
-        CHECK(pool.Shutdown());
-    }
-
-    Name Intern(const char* text) noexcept {
-        auto interned = pool.TryIntern(StringView(text, strlen(text)));
-        ready = ready && interned.IsOk();
-        return interned ? interned.Value() : Name();
-    }
-
-    NavAreaDefinition Area(const char* name, float cost, float entering = 0.0f) noexcept {
-        NavAreaDefinition area;
-        area.name = Intern(name);
-        area.defaultCost = cost;
-        area.fixedAreaEnteringCost = entering;
-        return area;
-    }
-
-    SystemAllocator allocator;
-    NamePool pool;
-    bool ready = false;
-};
-
+// project area 표다(Expensive 번호 2 비용 10, Cheap 번호 3 비용 2).
 constexpr uint8 Expensive = NavFirstProjectArea;
 constexpr uint8 Cheap = NavFirstProjectArea + 1;
 
