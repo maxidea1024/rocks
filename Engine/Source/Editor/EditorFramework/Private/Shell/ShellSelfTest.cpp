@@ -1207,7 +1207,7 @@ void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& 
 void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                  const ShellContent& content, const PanelRegistry& panels,
                  ShellExtensions& extensions, ShellAssets& assets, bool scratchProject,
-                 const auto& expect) noexcept {
+                 StringView selfTestType, const auto& expect) noexcept {
     EditorAssetSession& session = assets.Session();
     expect(session.IsOpen() && !session.IsEngineOnly(), "the asset session is open with a project");
     expect(session.IsOpen() && !session.Layout().ContentDirectory(AssetMount::Engine).IsEmpty(),
@@ -1220,6 +1220,11 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
     };
     expect(hasType(LevelAssetToolName), "the shell type session has the level asset type");
     expect(hasType(PrefabAssetToolName), "the shell type session has the prefab asset type");
+    // 게임 타입(30.4절 9 ST7e2)은 게임 모듈이 에셋 타입 세션보다 먼저 시작해 등록됐어야 한다.
+    if (!selfTestType.IsEmpty()) {
+        expect(hasType(selfTestType), "the shell type session has the given game type");
+    }
+
     expect(extensions.PanelCount() != 0, "a feature module registered a panel extension");
     const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
         ShellImage image(allocator);
@@ -1228,7 +1233,8 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
     };
     expect(extensions.RunSelfChecks(*content.area,
                                     {.scratchProject = scratchProject,
-                                     .capture = PanelSelfCheckCapture::CreateLambda(capture)}),
+                                     .capture = PanelSelfCheckCapture::CreateLambda(capture),
+                                     .selfTestType = selfTestType}),
            "the panel extension checks pass");
     // 부품 갤러리 쪽 검사다(29장 ST6e1): Tool Parts 탭을 앞으로 내고 쪽마다 골라 selfCheck를
     // 부른다.
@@ -1241,7 +1247,8 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
                "the parts gallery shows the hint only without pages");
         expect(gallery->RunSelfChecks({.scratchProject = scratchProject,
                                        .capture = PanelSelfCheckCapture::CreateLambda(capture),
-                                       .panels = &panels}),
+                                       .panels = &panels,
+                                       .selfTestType = selfTestType}),
                "the parts gallery page checks pass");
     }
 }
@@ -1257,7 +1264,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        ShellFileNotices& fileNotices, ShellProgress& progress,
                        const ShellElementTree& elementTree, RecentProjects& recent,
                        ShellProjectSwitch& projectSwitch, config::ConfigContext* settings,
-                       bool scratchProject, const SharedPtr<ui::TextShaper>& shaper) noexcept {
+                       StringView selfTestType, bool scratchProject,
+                       const SharedPtr<ui::TextShaper>& shaper) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -1285,7 +1293,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, outputLog, logs, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
-                expect);
+                selfTestType, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     CheckKeyboardShortcuts(allocator, windows, primary, content, panels, commands, levels,

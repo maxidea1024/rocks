@@ -59,6 +59,10 @@ struct EditorShellArgs {
     bool selfTest = false;
     // 셸 화면을 오프스크린으로 캡처해 사람 확인 그림을 쓴다(16.6절 — 통과 기준이 아니다).
     bool snapshot = false;
+    // self-test가 Inspector에 보일지 볼 게임 타입의 도구 이름이다(`--self-test-type=<이름>` — 30장
+    // 30.4절 9 ST7e2, 프로젝트 인자와 함께 준다). 비면 그 검사를 하지 않는다. RunShell이 끝날
+    // 때까지 산다.
+    StringView selfTestType{};
     // 창마다 단계별 프레임 시간을 로그로 남긴다(UI 툴킷 19.5절).
     bool frameStats = false;
     // 셸이 장치를 만들 그래픽 backend다. 호스트가 그 backend 모듈을 적재해 등록부

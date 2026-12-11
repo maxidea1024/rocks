@@ -667,8 +667,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
                                 levels, commands, shortcuts, notifications, fileNotices, progress,
-                                elementTree, recent, projectSwitch, args.settings, scratchProject,
-                                shaper.Value());
+                                elementTree, recent, projectSwitch, args.settings,
+                                args.selfTestType, scratchProject, shaper.Value());
     }
 
     if (args.snapshot) {

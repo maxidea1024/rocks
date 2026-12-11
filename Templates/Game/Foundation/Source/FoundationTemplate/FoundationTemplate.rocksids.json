@@ -1,7 +1,33 @@
 {
   "schema": 1,
   "entries": [
-    { "kind": "field", "name": "foundationtemplate::GameObject::health", "id": "da100000000000000000000000000002", "aliases": [], "retired": false },
-    { "kind": "type", "name": "foundationtemplate::GameObject", "id": "da100000000000000000000000000001", "aliases": [], "retired": false }
+    {
+      "kind": "field",
+      "name": "foundationtemplate::GameHealthComponent::health",
+      "id": "83e9308ed6d644dc9ba3a762370b617f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "foundationtemplate::GameObject::health",
+      "id": "da100000000000000000000000000002",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "foundationtemplate::GameHealthComponent",
+      "id": "961c9363582b45d4b80de6ce73fc35aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "foundationtemplate::GameObject",
+      "id": "da100000000000000000000000000001",
+      "aliases": [],
+      "retired": false
+    }
   ]
 }

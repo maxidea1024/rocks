@@ -28,6 +28,9 @@ constexpr rocks::StringView SelfTestArgument = "--self-test";
 constexpr rocks::StringView SnapshotArgument = "--snapshot";
 constexpr rocks::StringView FrameStatsArgument = "--frame-stats";
 constexpr rocks::StringView NoSplashArgument = "--no-splash";
+// self-test가 Inspector에 보일지 볼 게임 타입 인자다(30.4절 9 ST7e2 — `--self-test-type=<도구
+// 이름>`).
+constexpr rocks::StringView SelfTestTypeArgument = "--self-test-type=";
 // 다시 빌드가 쓰는 이 Strata의 빌드 구성 이름이다(SDK 구성 — Asan·Coverage는 Debug, 30.4절 7
 // ST7d3).
 constexpr rocks::StringView StrataBuildConfiguration = ROCKS_BUILD_DEBUG         ? "Debug"
@@ -96,6 +99,19 @@ bool HasArgument(rocks::Span<const rocks::StringView> arguments,
     }
 
     return false;
+}
+
+// `<prefix><값>` 꼴 인자의 값이다(첫 것 — 없으면 빈 view). 값은 arguments를 빌린다.
+rocks::StringView ArgumentValue(rocks::Span<const rocks::StringView> arguments,
+                                rocks::StringView prefix) noexcept {
+    for (const rocks::StringView argument : arguments) {
+        if (argument.StartsWith(prefix, rocks::StringComparison::CaseSensitive)) {
+            return argument.SliceBytes(prefix.ByteCount(),
+                                       argument.ByteCount() - prefix.ByteCount());
+        }
+    }
+
+    return {};
 }
 
 // `--graphics=<이름>` 값이다(없으면 플랫폼 기본, 모르는 이름은 Error와 함께 실패).
@@ -288,6 +304,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.selfTest = HasArgument(arguments, SelfTestArgument);
     args.snapshot = HasArgument(arguments, SnapshotArgument);
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
+    args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
     // 프로젝트는 Launch가 풀었다(30.4절 6 — 위치 인자·기술자·게임 모듈 붙이기). 풀지 못한 인자는
     // Launch가 Error와 ShellProjectOpenFailedExitCode로 이미 끝냈다.
     const rocks::launch::ProjectInfo& project = context.Project();

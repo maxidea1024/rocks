@@ -27,6 +27,10 @@ struct PanelSelfCheckContext {
     // 셸 패널 등록부다(29장 ST6d3b — 검사가 다른 패널의 등록·열림을 본다). 셸 검사가 채우고
     // 검사 동안 산다.
     const PanelRegistry* panels = nullptr;
+    // self-test가 Inspector에 보일지 볼 게임 타입의 도구 이름이다(30장 30.4절 9 ST7e2 —
+    // `--self-test-type=<이름>`). 비면 게임 타입 검사를 하지 않는다. 셸 self-test가 끝날 때까지
+    // 산다.
+    StringView selfTestType{};
 };
 
 } // namespace rocks::editor
