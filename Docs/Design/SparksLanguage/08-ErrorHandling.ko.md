@@ -153,7 +153,7 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S0408 | `condition-not-bool` | 조건·논리 연산의 피연산자가 `bool`이 아니다 | `x != null`·`x ?? false` |
 | S0409 | `missing-return` | 반환 타입이 있는 함수가 끝나는 문장으로 끝나지 않는다 | `return`을 더한다 |
 | S0410 | `return-value` | `void` 함수의 `return 값`, 반환 타입이 있는 함수의 `return;` | 값을 지우거나 더한다 |
-| S0411 | `type-argument-rule` | 제네릭 함수의 타입 인자가 없거나 수가 틀리거나 제약을 지키지 않는다, `Soft<T>`·`Class<T>`의 T가 맞지 않는다 | `Find<Health>()` |
+| S0411 | `type-argument-rule` | 제네릭 함수의 타입 인자가 없거나 수가 틀리거나 제약을 지키지 않는다(`World.Service<T>`의 T는 등록한 service), `Soft<T>`·`Class<T>`의 T가 맞지 않는다 | `Find<Health>()` |
 | S0412 | `may-be-null` | `T?` 값에 `.`·인덱스를 썼다, `T?` 컬렉션을 `for`로 돌았다 | `?.`, `if (let)`, `??` |
 | S0414 | `not-optional` | `?.`·`??`·`if (let)`의 대상이 `T?`가 아니다, `if (let)`의 `bool?` | 그 연산을 지운다 |
 | S0415 | `switch-coverage` | enum switch가 case를 빠뜨렸거나 `default`가 있다, enum이 아닌·엔진 `Error` switch에 `default`가 없다 | 빠진 case나 `default` |

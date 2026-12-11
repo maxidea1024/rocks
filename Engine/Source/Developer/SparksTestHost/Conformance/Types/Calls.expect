@@ -1,7 +1,9 @@
 # Calls (3.10): positional arguments, arity, argument types, generic type arguments and constraints, waits,
 # construction by named fields (struct, engine struct, component, Rotator/Color/Transform) and positional vectors,
-# Math overloading by placeholder (N, S, I, V); one diagnostic per argument or call.
+# Math overloading by placeholder (N, S, I, V); one diagnostic per argument or call. World.Service<T> needs a
+# class listed in the package manifest 'services' (a single-file case has none).
 error S0404 27:16
+error S0411 35:16
 error S0404 93:15
 error S0403 94:9
 error S0403 95:9

@@ -67,6 +67,9 @@ struct SymbolFlags {
     static constexpr uint32 ReadOnly = 1u
                                        << 9; // 읽기 전용 속성(부록 B `let`, schema `access: read`)
     static constexpr uint32 Variadic = 1u << 10; // 대기 1개 이상을 받는다(All·Race)
+    // 패키지 manifest `services`가 가리킨 WorldService 파생 class다(S0325 검사가 단다 —
+    // `World.Service<T>()`의 T 검사와 bytecode 클래스 표지, ScriptRuntime 15장 19.3절).
+    static constexpr uint32 Service = 1u << 11;
 };
 
 // 언어 타입 매개변수·자리표시의 종류다(LanguageTypeParameter 심볼의 index).
