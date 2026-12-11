@@ -1711,8 +1711,8 @@ struct TileWorkers {
 };
 
 // worker를 시험이 풀 때까지 막는 gate다(시간 없이 job을 실행 중·시작 전에 둔다). Pass는 들어온
-// 수를 올리고 Open까지 기다린다. 막힌 worker가 있는 동안에는 객체를 파괴하지 않는다(GC 병렬
-// 표식은 모든 worker 참여자를 기다린다).
+// 수를 올리고 Open까지 기다린다. 기다리기 전에 job을 냈는지 먼저 단언한다(회귀로 job이 없으면
+// 멈추지 않고 실패한다).
 class TestGate {
 public:
     TestGate() noexcept : entered_(0, MaxGateEntries) {
@@ -1890,7 +1890,7 @@ TEST(NavTileJobs_SubmitUpToLimit) {
 
         REQUIRE(ResizeFloor(world, floor, ShrunkFloorHalf));
         REQUIRE(world.Tick(TickSeconds));
-        CHECK(navigation->RunningTileJobCount() == limitCase.limit);
+        REQUIRE(navigation->RunningTileJobCount() == limitCase.limit);
         for (usize i = 0; i < limitCase.limit; ++i) {
             REQUIRE(gate.WaitEntered());
         }
@@ -1946,9 +1946,9 @@ TEST(NavTileJobs_AgentsShareLimitAndRotate) {
 
     REQUIRE(ResizeFloor(world, floor, ShrunkFloorHalf));
     REQUIRE(world.Tick(TickSeconds));
+    REQUIRE(navigation->RunningTileJobCount() == Limit);
     REQUIRE(gate.WaitEntered());
     REQUIRE(gate.WaitEntered());
-    CHECK(navigation->RunningTileJobCount() == Limit);
     const usize first = BuildingTileCount(*navigation, 0) == Limit ? 0u : 1u;
     const usize second = 1u - first;
     CHECK(BuildingTileCount(*navigation, first) == Limit);
@@ -2008,10 +2008,10 @@ TEST(NavTileJobs_RedirtyBuildingTile) {
         REQUIRE(MoveBox(world, marker,
                         Vec3d(MarkerTileCenter + MarkerNudge, MarkerTileCenter, MarkerHalf)));
         REQUIRE(world.Tick(TickSeconds));
+        REQUIRE(navigation->RunningTileJobCount() == 1u);
         REQUIRE(gate.WaitEntered());
         CHECK(navigation->IsTileBuilding(0, building));
         CHECK(!navigation->IsTilePending(0, building));
-        CHECK(navigation->RunningTileJobCount() == 1u);
         const uint64 rebuilt = navigation->TileRebuildCount();
 
         // 바닥을 줄이면 모든 경계 tile이 다시 바뀐다(짓는 중 좌표 포함).
@@ -2044,7 +2044,8 @@ TEST(NavTileJobs_RedirtyBuildingTile) {
 
 TEST(NavTileJobs_RebuildDiscardsJobs) {
     // 짓는 중 Rebuild는 job 결과를 버린다(4.10절 NV4b — UE DiscardCurrentBuildingTasks): 시작 전
-    // job은 회수하고(몸체가 돌지 않는다) 실행 중 job은 끝나기를 기다린다. 어느 쪽이든 다시 지은
+    // job은 회수하고(몸체가 돌지 않는다) 실행에 들어간 job은 기다려 버린다(gate를 연 뒤라 이미
+    // 끝났을 수 있다 — 리뷰 L2). 어느 쪽이든 다시 지은
     // navmesh에 옛 결과가 들어가지 않는다(TileRebuildCount 그대로, 전체 빌드와 같은 byte).
     const bool modes[] = {false, true};
     for (const bool started : modes) {
@@ -2125,6 +2126,7 @@ TEST(NavTileJobs_EndPlayAndDeinitializeDiscard) {
 
         REQUIRE(ResizeFloor(world, floor, ShrunkFloorHalf));
         REQUIRE(world.Tick(TickSeconds));
+        REQUIRE(navigation->RunningTileJobCount() == 1u);
         REQUIRE(gate.WaitEntered());
         const uint64 rebuilt = navigation->TileRebuildCount();
         gate.Open();
@@ -2144,7 +2146,7 @@ TEST(NavTileJobs_EndPlayAndDeinitializeDiscard) {
 TEST(NavTileJobs_BoundsChangeWhileBuilding) {
     // 짓는 중 좌표의 경계가 빠져도 끝까지 돌리면 전체 빌드와 같다(4.10절 NV4b 교차검증 L1 — 옛
     // 경계로 지은 job 결과가 한 Tick 보일 수 있고 대기에 선 그 좌표를 다시 지어 맞춘다). 가운데
-    // 경계를 합 상자 안에서 옮겨 다리 가운데를 뺀다(막힌 worker가 있어 파괴는 쓰지 않는다).
+    // 경계를 합 상자 안에서 옮겨 다리 가운데를 뺀다.
     TileWorkers workers(2);
     REQUIRE(workers.started);
     TestGate gate;
@@ -2172,6 +2174,7 @@ TEST(NavTileJobs_BoundsChangeWhileBuilding) {
         return box.SetBoxExtent(Vec3d(BridgeHalfX, WideBridge, SlabHalfZ)).IsOk();
     }));
     REQUIRE(world.Tick(TickSeconds));
+    REQUIRE(navigation->RunningTileJobCount() == 1u);
     REQUIRE(gate.WaitEntered());
     NavTileCoord building{};
     REQUIRE(FindBuildingTile(*navigation, building));

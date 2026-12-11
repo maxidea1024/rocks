@@ -132,6 +132,9 @@ enum class TestMaterial : uint8 {
     ProfileBelowThreshold,
     // opacity 1 반투명 profile A(RS9b2b3 32.6.17절 — 장면 I만 쓴다).
     ProfileTranslucent,
+    // 투과 법선 배율 0.9 profile T(SP_Transmission — RS9b2c3a 32.7.7절, 장면 I 두께 계단 판 B만
+    // 쓴다).
+    ProfileTransmission,
     // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
@@ -175,6 +178,7 @@ constexpr const char* MaterialPaths[TestMaterialCount] = {
     "/Game/Materials/M_ProfileNone",
     "/Game/Materials/M_ProfileBelowThreshold",
     "/Game/Materials/M_ProfileTranslucent",
+    "/Game/Materials/M_ProfileTransmission",
     "/Game/Materials/M_ClearCoatBottomNormal",
     "/Game/Materials/M_ClearCoatNoBottomNormal"};
 
@@ -187,7 +191,8 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -1015,9 +1020,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 32, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 33, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -1069,8 +1075,9 @@ render::RenderMaterialId MaterialIdOf(TestMaterial material) noexcept {
 // 엔진 기본 머티리얼의 렌더 id다(시험 머티리얼 다음 index).
 constexpr render::RenderMaterialId EngineDefaultMaterialId{SlotHandle{TestMaterialCount, 1}};
 
-// TestContent의 subsurface profile 수다(SP_SkinDefault·SP_SkinCustom — 장면 I).
-constexpr usize TestContentProfileCount = 2;
+// TestContent의 subsurface profile 수다(SP_SkinDefault·SP_SkinCustom — 장면 I, SP_Transmission —
+// 두 판 두께 계단).
+constexpr usize TestContentProfileCount = 3;
 
 // LoadedContent::profiles 위치의 렌더러 profile id다.
 render::RenderSubsurfaceProfileId ProfileIdAt(usize position) noexcept {
@@ -3457,7 +3464,8 @@ const SceneInstance ShadingModelLoneCube{
     Shape::Cube, TestMaterial::LitConstant,
     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
           Rotator<double>(20.0, 45.0, 0.0), Vec3d(400.0, ShadingModelLoneViewY, 0.0))};
-constexpr uint32 ShadingModelInstanceCount = ShadingModelCubeCount + 1;
+// 장면 G 큐브 다섯 + (외톨이 큐브 또는 장면 I 투과 판 둘 — 32.7.7절)이다.
+constexpr uint32 ShadingModelInstanceCount = ShadingModelCubeCount + 2;
 // 장면 H 큐브다(32.4절 RS9a2b2 — 순서는 ClearCoatNormalCube*): 아래 법선 출력 큐브는 장면 G
 // ClearCoat 큐브 자리·회전, 출력 없는 큐브는 장면 G Subsurface 큐브 자리·회전이다.
 const SceneInstance ClearCoatNormalCubes[ClearCoatNormalCubeCount] = {
@@ -3491,6 +3499,18 @@ SceneInstance SubsurfaceTransmissionPlateInstance(uint32 transmissionCase) noexc
                                      SubsurfaceTransmissionPlateExtent(transmissionCase)),
                                SubsurfaceTransmissionPlateRotation(transmissionCase),
                                SubsurfaceTransmissionPlatePosition(transmissionCase))};
+}
+
+// 두께 계단 경우의 판 B(M_ProfileTransmission — 32.7.7절)다.
+SceneInstance SubsurfaceTransmissionPlateBInstance() noexcept {
+    return SceneInstance{Shape::Cube, TestMaterial::ProfileTransmission,
+                         Place(Vec3d(SubsurfaceTransmissionPlateBThickness,
+                                     SubsurfaceTransmissionPlateExtent(TransmissionCaseSteps),
+                                     SubsurfaceTransmissionPlateExtent(TransmissionCaseSteps)),
+                               SubsurfaceTransmissionPlateRotation(TransmissionCaseSteps),
+                               Vec3d(SubsurfaceTransmissionPlateBPosition[0],
+                                     SubsurfaceTransmissionPlateBPosition[1],
+                                     SubsurfaceTransmissionPlateBPosition[2]))};
 }
 
 static_assert(SubsurfaceTransmissionInstanceCount <= ShadingModelInstanceCount,
@@ -3545,9 +3565,12 @@ constexpr uint64 ShadingModelPointFrame = FirstFrame + 12;
 // 장면 I만: point 퇴화 축 투과 프레임(32.7.6절 — 판 아래 point)이다.
 constexpr uint64 ShadingModelPointAxisSetupFrame = FirstFrame + 13;
 constexpr uint64 ShadingModelPointAxisFrame = FirstFrame + 14;
+// 장면 I만: 두께 계단 투과 프레임(32.7.7절 RS9b2c3a — directional, 판 A·B)이다.
+constexpr uint64 ShadingModelStepsSetupFrame = FirstFrame + 15;
+constexpr uint64 ShadingModelStepsFrame = FirstFrame + 16;
 // 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
 // 재합성 자리, 픽셀은 대조하지 않는다).
-constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 15;
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 17;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
@@ -3839,6 +3862,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         MaterialIdOf(SubsurfaceTransmissionPlateInstance(TransmissionCaseDirectional).material);
     render::RenderLightAdd transmissionLightAdds[TransmissionCaseCount];
     render::RenderLightId transmissionLightIds[TransmissionCaseCount];
+    // 두께 계단 경우의 판 B instance(판 A 뒤 번호 — 그 경우에 더하고 pass 순서 프레임에 뺀다)다.
+    const render::RenderInstanceId plateBId{SlotHandle{plateIndex + 1, 1}};
+    render::RenderInstanceAdd plateBAdd;
+    render::RenderMaterialId plateBSection =
+        MaterialIdOf(SubsurfaceTransmissionPlateBInstance().material);
     if (profileScene) {
         for (uint32 transmissionCase = 0; transmissionCase < TransmissionCaseCount;
              ++transmissionCase) {
@@ -3854,6 +3882,15 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 render::RenderLightAdd{transmissionLightIds[transmissionCase], transmission.light};
         }
 
+        SubsurfaceTransmissionCase& steps = out.transmissionCases[TransmissionCaseSteps];
+        steps.hasPlateB = true;
+        steps.plateB = SubsurfaceTransmissionPlateBInstance().localToWorld;
+        plateBAdd.id = plateBId;
+        plateBAdd.desc.mesh = meshAdd.id;
+        plateBAdd.desc.localToWorld = steps.plateB;
+        plateBAdd.desc.actorWorldPosition = steps.plateB.GetTranslation();
+        plateBAdd.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        plateBAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&plateBSection, 1);
         plateAdd.id = plateId;
         plateAdd.desc.mesh = meshAdd.id;
         plateAdd.desc.localToWorld = out.transmissionCases[TransmissionCaseDirectional].plate;
@@ -3977,11 +4014,19 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightUpdates =
                 Span<const render::RenderLightUpdate>(&transmissionLightOff, 1);
         } else if (frame == ShadingModelSpotSetupFrame || frame == ShadingModelPointSetupFrame ||
-                   frame == ShadingModelPointAxisSetupFrame) {
-            // 앞 경우의 광원을 빼고 이 경우의 광원을 더하고 판을 그 배치로 옮긴다(32.7절).
+                   frame == ShadingModelPointAxisSetupFrame ||
+                   frame == ShadingModelStepsSetupFrame) {
+            // 앞 경우의 광원을 빼고 이 경우의 광원을 더하고 판을 그 배치로 옮긴다(32.7절). 두께
+            // 계단 경우는 판 B도 더한다(32.7.7절).
             const uint32 next = frame == ShadingModelSpotSetupFrame    ? TransmissionCaseSpot
                                 : frame == ShadingModelPointSetupFrame ? TransmissionCasePoint
-                                                                       : TransmissionCasePointAxis;
+                                : frame == ShadingModelPointAxisSetupFrame
+                                    ? TransmissionCasePointAxis
+                                    : TransmissionCaseSteps;
+            if (next == TransmissionCaseSteps) {
+                packet.changes.adds = Span<const render::RenderInstanceAdd>(&plateBAdd, 1);
+            }
+
             packet.changes.lightRemoves =
                 Span<const render::RenderLightId>(&transmissionLightIds[next - 1], 1);
             packet.changes.lightAdds =
@@ -3989,6 +4034,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.transforms =
                 Span<const render::RenderInstanceTransform>(&plateMoves[next], 1);
         } else if (frame == ShadingModelPassOrderFrame) {
+            // 판 B만 뺀다. 두께 계단 광원은 남긴다(pass 순서 프레임은 투과 광원이 있는 graph의
+            // 순서를 본다 — 픽셀 대조는 없다).
+            packet.changes.removes = Span<const render::RenderInstanceId>(&plateBId, 1);
             packet.changes.fogChanged = true;
             packet.changes.fog = SceneEFog();
             packet.changes.skyAtmosphereChanged = true;
@@ -4010,6 +4058,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             : frame == ShadingModelSpotFrame       ? TransmissionCaseSpot
             : frame == ShadingModelPointFrame      ? TransmissionCasePoint
             : frame == ShadingModelPointAxisFrame  ? TransmissionCasePointAxis
+            : frame == ShadingModelStepsFrame      ? TransmissionCaseSteps
                                                    : TransmissionCaseCount;
         const bool transmissionFrame =
             transmissionCase != TransmissionCaseCount || frame == ShadingModelTransmissionOffFrame;
@@ -4085,6 +4134,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
                         instances[SubsurfaceTransmissionPlate] =
                             SubsurfaceTransmissionPlateInstance(transmissionCase);
+                        // 판 B는 두께 계단 경우에만 있다(32.7.7절).
+                        instances[SubsurfaceTransmissionPlateB] =
+                            SubsurfaceTransmissionPlateBInstance();
+                        const usize instanceCount = transmission.hasPlateB
+                                                        ? SubsurfaceTransmissionInstanceCount
+                                                        : SubsurfaceTransmissionInstanceCount - 1;
                         out.transmissionView = renderer.Views()[ShadingModelDeferredView].view;
                         out.transmissionViewIndex[SubsurfaceTransmissionScatterOff] =
                             SubsurfaceScatterOffView;
@@ -4094,8 +4149,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                         if (copied) {
                             ReferenceShadingModelPixels(
                                 out.transmissionView,
-                                Span<const SceneInstance>(instances,
-                                                          SubsurfaceTransmissionInstanceCount),
+                                Span<const SceneInstance>(instances, instanceCount),
                                 transmission.light.direction, transmission.pixels);
                         }
 
@@ -4241,7 +4295,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     if (out.kind == ShadingModelSceneKind::SubsurfaceProfile) {
         const render::RenderSubsurfaceProfileTable& table = renderer.SubsurfaceProfiles();
         const TestMaterial profileMaterials[SubsurfaceProfileSceneProfiles] = {
-            TestMaterial::ProfileSkinDefault, TestMaterial::ProfileSkinCustom};
+            TestMaterial::ProfileSkinDefault, TestMaterial::ProfileSkinCustom,
+            TestMaterial::ProfileTransmission};
         bool live = true;
         for (uint32 index = 0; index < SubsurfaceProfileSceneProfiles; ++index) {
             const uint32 material = static_cast<uint32>(profileMaterials[index]);
@@ -7610,8 +7665,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 loaded = content.profileAdds.TryPushBack(add).IsOk();
             }
 
-            loaded = loaded && (!testContent || content.profiles.Size() == TestContentProfileCount);
-            loaded = loaded && (!testContent || content.textures.Size() == SwapTextureIndex + 1);
+            if (testContent && content.profiles.Size() != TestContentProfileCount) {
+                printf("    the test materials reference %zu subsurface profiles, expected %zu\n",
+                       content.profiles.Size(), TestContentProfileCount);
+                loaded = false;
+            }
+
+            if (testContent && content.textures.Size() != SwapTextureIndex + 1) {
+                printf("    %zu test textures were uploaded, expected %zu\n",
+                       content.textures.Size(), SwapTextureIndex + 1);
+                loaded = false;
+            }
+
             if (loaded && testContent) {
                 content.swapTexture =
                     render::RenderTextureRef{content.textures[SwapTextureIndex].handle.slot};

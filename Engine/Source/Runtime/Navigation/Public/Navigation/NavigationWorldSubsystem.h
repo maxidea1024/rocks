@@ -187,6 +187,8 @@ private:
     const NavTileBuildContext* TileContext(usize agent) noexcept;
     // 문맥 사본 캐시를 버린다(전체 빌드·경계 바꾸기).
     void ClearTileContexts() noexcept;
+    // Rebuild의 수집·빌드 몸체다(짓는 중 job을 버린 뒤).
+    Result<void> RebuildNavMeshes() noexcept;
 
     World* world_ = nullptr;
     Array<NavAgentConfig> agents_;

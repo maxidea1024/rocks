@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::tags::Tag::id",
+      "id": "247364981b644a0f974d5cf6b136adba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::tags::TagSet::tags",
+      "id": "80e65e9f6b054e86a268f9843070d056",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::tags::Tag",
+      "id": "9a640d6cb5bd4ba7b52206e648a01a80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::tags::TagSet",
+      "id": "5a643e78c61046ad95b784593ae47705",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}
