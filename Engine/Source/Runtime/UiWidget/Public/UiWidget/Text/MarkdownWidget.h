@@ -39,9 +39,14 @@ protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "text", Notify) Text text_;
-    ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify) float fontSize_ = 16;
-    ROCKS_PROPERTY(ReadOnly, Name = "selectable", Notify) bool selectable_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "text", Notify, Edit, Category = "Content", MultiLine)
+    Text text_;
+    ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify, Edit, Category = "Appearance", Min = 0,
+                   ExclusiveMin)
+    float fontSize_ = 16;
+    ROCKS_PROPERTY(ReadOnly, Name = "selectable", Notify, Edit, Category = "Behavior",
+                   Help = "Lets the user select and copy the text.")
+    bool selectable_ = false;
     ROCKS_NATIVE() Allocator& allocator_;
     ROCKS_NATIVE() SharedPtr<TextShaper> shaper_;
 };

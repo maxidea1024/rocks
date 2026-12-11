@@ -28,7 +28,7 @@ protected:
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "offset") float offset_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "thumbSize") float thumbSize_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "orientation")
+    ROCKS_PROPERTY(ReadOnly, Name = "orientation", Edit, Category = "Behavior")
     WidgetOrientation orientation_ = WidgetOrientation::Vertical;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "scrolled", Params = "offset")
     Event<float> scrolled_;

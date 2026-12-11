@@ -20,8 +20,12 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "tileWidth") float tileWidth_ = 96;
-    ROCKS_PROPERTY(ReadOnly, Name = "stretchToFill") bool stretchToFill_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "tileWidth", Edit, Category = "List Entries",
+                   DisplayName = "Entry Width", Min = 0, ExclusiveMin)
+    float tileWidth_ = 96;
+    ROCKS_PROPERTY(ReadOnly, Name = "stretchToFill", Edit, Category = "List Entries",
+                   Help = "Shares the width left over in a row among its tiles.")
+    bool stretchToFill_ = true;
 };
 
 } // namespace rocks::ui

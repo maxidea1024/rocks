@@ -24,7 +24,6 @@ Result<void> TextLayoutWidget::ApplyTextLayout(TextLabel& label) const noexcept 
 
     if (ready) {
         label.SetDecoration(underline_, strikeThrough_);
-        label.SetClipToBounds(clipText_);
     }
 
     return ready;
@@ -187,13 +186,6 @@ void TextLayoutWidget::SetTextDecoration(bool underline, bool strikeThrough) noe
     strikeThrough_ = strikeThrough;
     if (auto live = CachedElement()) {
         ResolveTextLabel(*live).SetDecoration(underline, strikeThrough);
-    }
-}
-
-void TextLayoutWidget::SetClipText(bool enabled) noexcept {
-    clipText_ = enabled;
-    if (auto live = CachedElement()) {
-        ResolveTextLabel(*live).SetClipToBounds(enabled);
     }
 }
 

@@ -58,15 +58,31 @@ private:
     void OnCommittedText(ObjectRegistry& objects, StringView text,
                          TextCommitReason reason) noexcept;
     Result<void> SetCaption(const Text& value, bool error) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "hintText", Notify) Text hintText_;
-    ROCKS_PROPERTY(ReadOnly, Name = "errorText", Notify) Text errorText_;
-    ROCKS_PROPERTY(ReadOnly, Name = "selectAllOnFocus", Notify) bool selectAllOnFocus_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "selectAllOnCommit", Notify) bool selectAllOnCommit_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "revertOnEscape", Notify) bool revertOnEscape_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "text", Notify) String text_;
-    ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify) float fontSize_ = 16;
-    ROCKS_PROPERTY(Name = "readOnly", Notify) bool readOnly_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "password", Notify) bool password_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "text", Notify, Edit, Category = "Content") String text_;
+    ROCKS_PROPERTY(ReadOnly, Name = "hintText", Notify, Edit, Category = "Content", MultiLine)
+    Text hintText_;
+    ROCKS_PROPERTY(ReadOnly, Name = "errorText", Notify, Edit, Category = "Content",
+                   Help = "Message shown under the box; empty shows none. Only text box widgets "
+                          "accept it; plain editable text rejects it.")
+    Text errorText_;
+    ROCKS_PROPERTY(ReadOnly, Name = "selectAllOnFocus", Notify, Edit, Category = "Behavior",
+                   Advanced, DisplayName = "Select All Text When Focused")
+    bool selectAllOnFocus_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "selectAllOnCommit", Notify, Edit, Category = "Behavior",
+                   Advanced, DisplayName = "Select All Text On Commit")
+    bool selectAllOnCommit_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "revertOnEscape", Notify, Edit, Category = "Behavior", Advanced,
+                   DisplayName = "Revert Text On Escape")
+    bool revertOnEscape_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify, Edit, Category = "Appearance", Min = 0,
+                   ExclusiveMin)
+    float fontSize_ = 16;
+    ROCKS_PROPERTY(Name = "readOnly", Notify, Edit, Category = "Appearance",
+                   DisplayName = "Is Read Only")
+    bool readOnly_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "password", Notify, Edit, Category = "Appearance",
+                   DisplayName = "Is Password")
+    bool password_ = false;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "textChanged", Params = "text")
     Event<const String&> changed_;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "textCommitted", Params = "text,reason")

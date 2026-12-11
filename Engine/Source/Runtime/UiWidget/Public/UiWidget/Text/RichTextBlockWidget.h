@@ -50,12 +50,23 @@ private:
     Result<void> Apply(RichText& rich, Span<const RichTextStyle> styles,
                        Span<const SharedPtr<RichTextDecorator>> decorators) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "text", Notify) Text text_;
-    ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify) float fontSize_ = 16;
-    ROCKS_PROPERTY(Name = "tint") LinearColor tint_ { 1, 1, 1, 1 };
-    ROCKS_PROPERTY(ReadOnly, Name = "styles") Array<RichTextStyle> styles_;
-    ROCKS_PROPERTY(ReadOnly, Name = "ellipsis", Notify) bool ellipsis_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "selectable", Notify) bool selectable_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "text", Notify, Edit, Category = "Content", MultiLine)
+    Text text_;
+    ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify, Edit, Category = "Appearance", Min = 0,
+                   ExclusiveMin)
+    float fontSize_ = 16;
+    ROCKS_PROPERTY(Name = "tint", Edit, Category = "Appearance", DisplayName = "Color And Opacity")
+    LinearColor tint_{1, 1, 1, 1};
+    ROCKS_PROPERTY(ReadOnly, Name = "styles", Edit, Category = "Appearance",
+                   DisplayName = "Text Styles", ElementTitle = "name",
+                   Help = "Named styles the text can apply to spans.")
+    Array<RichTextStyle> styles_;
+    ROCKS_PROPERTY(ReadOnly, Name = "ellipsis", Notify, Edit, Category = "Clipping", Advanced,
+                   Help = "Ends text that does not fit with an ellipsis instead of cutting it off.")
+    bool ellipsis_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "selectable", Notify, Edit, Category = "Behavior",
+                   Help = "Lets the user select and copy the text.")
+    bool selectable_ = false;
     ROCKS_NATIVE() Allocator& allocator_;
     ROCKS_NATIVE() Array<SharedPtr<RichTextDecorator>> decorators_;
     ROCKS_NATIVE() SharedPtr<TextShaper> shaper_;

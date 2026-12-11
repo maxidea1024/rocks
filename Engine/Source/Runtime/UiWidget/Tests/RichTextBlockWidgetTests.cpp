@@ -130,9 +130,11 @@ TEST(UiWidget_RichTextStylesAndInlineImagePreserveClusterLayout) {
     style.underline = true;
     style.strikeThrough = true;
     REQUIRE(widget->SetStyles({&style, 1}));
-    widget->SetClipText(true);
-    // 자르기는 글자 레이블(RichText의 자식)에 건다.
-    REQUIRE(StaticElementCast<RichText>(*native.Value()).Label()->ClipsToBounds());
+    widget->SetClipToBounds(true);
+    // 자르기는 기반 clipping으로 RichText Element에 건다(안쪽 글자 레이블도 함께 잘린다 —
+    // EditorMetadata 5.36절). 글자 레이블은 따로 자르지 않는다.
+    REQUIRE(native.Value()->ClipsToBounds());
+    CHECK(!StaticElementCast<RichText>(*native.Value()).Label()->ClipsToBounds());
     list.Clear();
     REQUIRE(native.Value()->Paint(list, 0));
     // 줄마다 글리프 뒤에 그 줄의 밑줄·취소선을 그린다(Docs/Design/UiToolkit 27.9절) — 첫 줄 A·B,
