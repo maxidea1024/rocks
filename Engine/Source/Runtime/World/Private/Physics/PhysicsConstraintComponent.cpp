@@ -190,7 +190,8 @@ void PhysicsConstraintComponent::GetConstrainedComponents(ObjectHandle& componen
 PhysicsBodyHandle PhysicsConstraintComponent::TargetBody(ObjectHandle target,
                                                          uint32 slot) noexcept {
     // UE GetBodyInstance(ConstraintBone): skeletal은 그 뼈 body(None이면 루트 body), 다른
-    // Primitive는 이름과 상관없이 자기 body(weld면 weld 루트 — UE GetBodyInstance(bGetWelded))다.
+    // Primitive는 이름과 상관없이 자기 body(weld면 weld body — 루트 body나 뼈 body, UE
+    // GetBodyInstance(bGetWelded)의 WeldParent)다.
     World& world = GetWorld();
     const rocks::Name bone = slot == ChildSlot ? constraintBone1_ : constraintBone2_;
     PhysicsBodyHandle root;

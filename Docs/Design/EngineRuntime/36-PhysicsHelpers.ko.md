@@ -160,7 +160,7 @@ UE `UPhysicsHandleComponent`(`PH` = `Engine/Source/Runtime/Engine/Private/Physic
 
 **잡기**(UE `GrabComponentImp` — `PH:85–147`)
 - `GrabComponentAtLocation(component, bone, location)`: 회전은 잡지 않는다(UE 회전 0). `GrabComponentAtLocationWithRotation(component, bone, location, rotation)`: 회전도 잡는다. bone은 UE `InBoneName`이다(skeletal 뼈 — None이면 루트 body, CM14d). UE의 옛 `GrabComponent(…, bConstrainRotation)`(body 회전을 쓰는 하위호환)은 두지 않는다.
-- 이미 잡고 있으면 먼저 놓는다. 컴포넌트의 `GetBodyHandle(bone)`(UE `GetBodyInstance(InBoneName)` — skeletal은 그 뼈 body, 다른 Primitive는 `PhysicsBody()`이고 weld면 weld 루트 — UE `WeldParent`)가 없으면(없는 뼈·body 없는 뼈 포함) 아무것도 하지 않는다(UE와 같다 — 실패 값 `false`를 돌려준다). Static body도 잡는다(참 — UE와 같다, 끌리지 않을 뿐이다). anchor·constraint를 만들지 못하면 Warning과 거짓이고 아무 상태도 남기지 않는다(앞서 잡던 것은 이미 놓았다).
+- 이미 잡고 있으면 먼저 놓는다. 컴포넌트의 `GetBodyHandle(bone)`(UE `GetBodyInstance(InBoneName)` — skeletal은 그 뼈 body, 다른 Primitive는 `PhysicsBody()`이고 weld면 weld body — 루트 body나 뼈 body, UE `WeldParent`)가 없으면(없는 뼈·body 없는 뼈 포함) 아무것도 하지 않는다(UE와 같다 — 실패 값 `false`를 돌려준다). Static body도 잡는다(참 — UE와 같다, 끌리지 않을 뿐이다). anchor·constraint를 만들지 못하면 Warning과 거짓이고 아무 상태도 남기지 않는다(앞서 잡던 것은 이미 놓았다).
 - anchor body를 (rotation, location)에 만든다(물리 `CreateAnchorBody`). 목표 = 현재 = 직전 = 그 transform이다.
 - constraint 위치·회전은 잡은 body 자세(body 원점)의 역으로 옮긴 location·rotation이다.
 - constraint를 바로 만든다(36.10 차이 1항): child = anchor(UE body 1), parent = 잡은 body, child frame = 단위, parent frame = (constraint 회전, constraint 위치), `disableCollision` 참.
