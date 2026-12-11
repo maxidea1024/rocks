@@ -658,6 +658,7 @@ UiMaterialDiagnostics UiLaneRenderer::MaterialDiagnostics() const noexcept {
     diagnostics.pipelines = cache.pipelines.Size();
     for (const detail::UiMaterialPipeline& pipeline : cache.pipelines) {
         diagnostics.failedPipelines += pipeline.failed ? 1u : 0u;
+        diagnostics.noisePipelines += !pipeline.failed && pipeline.usesNoise ? 1u : 0u;
     }
 
     for (const detail::UiMaterialReport& report : cache.reports) {

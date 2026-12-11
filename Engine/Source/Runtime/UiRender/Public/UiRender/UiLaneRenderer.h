@@ -47,6 +47,8 @@ struct UiMaterialDiagnostics {
     // 블렌드, 대상 종류, 형식)이다.
     usize pipelines = 0;
     usize failedPipelines = 0;
+    // noise 시스템 텍스처 slot이 있는(LUT Noise를 쓰는) 파이프라인 수다(41.17절 — 실패 제외).
+    usize noisePipelines = 0;
     // 로그를 남긴 id 수다(모르는 id Warning·tint Error·장치 텍스처 풀기 실패 Error — id마다 한 번).
     usize unknownReports = 0;
     usize tintReports = 0;
@@ -290,7 +292,7 @@ private:
                         UiMaterialChoice choice) noexcept;
     // 장치 텍스처를 풀지 못한 Draw 행의 Error를 id마다 한 번 남긴다.
     void ReportUnresolvedTexture(UiMaterialId id, ErrorCode error) noexcept;
-    // noise 시스템 텍스처가 없어 tint로 그린 Error를 렌더러마다 한 번 남긴다(41.17절 6항).
+    // noise 시스템 텍스처가 없어 tint로 그린 Error를 빠진 동안 한 번 남긴다(41.17절 6항).
     void ReportNoiseUnavailable(UiMaterialId id, const char* reason) noexcept;
     detail::UiMaterialReport* FindMaterialReport(UiMaterialId id) noexcept;
     // 머티리얼 파이프라인을 모두 Retire한다(셰이더 교체·Close).

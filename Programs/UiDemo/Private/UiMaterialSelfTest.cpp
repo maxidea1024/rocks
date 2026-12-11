@@ -75,6 +75,20 @@ constexpr int RippleMinimumChange = 60;
 constexpr int NoiseMinimumRange = 90;
 constexpr int MaxRgbSum = 255 * 3;
 
+// M_UiNoise 막대 고정 픽셀의 기준 RGB다(D3D11 RGBA8 sRGB 타깃에서 잰 값 — 내장 팩 Perlin 텍스처와
+// UE filter(2D point, 3D bilinear)가 맞을 때). 채널마다 NoiseProbeTolerance까지 허용한다.
+struct NoiseProbe {
+    uint32 x;
+    uint32 y;
+    uint8 r;
+    uint8 g;
+    uint8 b;
+};
+
+constexpr NoiseProbe NoiseProbes[] = {
+    {8, 4, 213, 180, 147}, {32, 8, 178, 177, 176}, {56, 12, 224, 200, 162}};
+constexpr int NoiseProbeTolerance = 12;
+
 // 렌더러 진단 판정(41.15절 b7b2)이다. 로그 범주는 UiRender 표·lane 머티리얼 로그 범주다.
 constexpr StringView UiRenderLogCategory = "UiRender";
 constexpr uint32 LogFlushTimeoutMilliseconds = 10000;
@@ -590,12 +604,44 @@ int VerifyNoise(Allocator& allocator, UiRenderer& renderer,
         return Fail("noise brush");
     }
 
+    // 앞 판정이 그린 머티리얼(LUT Noise 없음)의 파이프라인에는 noise slot이 없어야 한다(셰이더가
+    // 쓰지 않는 자원을 지운다는 41.17절 4항 가정).
+    if (LaneStatistics != nullptr && LaneStatistics->MaterialDiagnostics().noisePipelines != 0) {
+        Log::Error(LogUiMaterialSelfTest,
+                   "{Count} UI material pipelines without LUT noise have noise texture slots",
+                   LaneStatistics->MaterialDiagnostics().noisePipelines);
+        return Fail("materials without LUT noise bind noise textures");
+    }
+
     LogCounts before;
     Array<uint8> rgba(allocator);
     if (!ReadLogs(before) ||
         !RenderElement(allocator, renderer, image.Value(), BarWidth, BarHeight, 0, true, rgba) ||
         !ExpectLogs(before, 0, 0, "noise LUT material")) {
         return Fail("noise LUT material draw");
+    }
+
+    if (LaneStatistics != nullptr && LaneStatistics->MaterialDiagnostics().noisePipelines == 0) {
+        return Fail("the noise LUT material pipeline has no noise texture slots");
+    }
+
+    // 고정 픽셀이 기준 값(내장 팩 내용·filter가 맞을 때 잰 값)과 오차 안인지다. 엉뚱한 텍스처나
+    // filter가 바뀌어도 색이 흩어질 수 있어 범위만으로는 모자라다.
+    bool matches = true;
+    for (const NoiseProbe& probe : NoiseProbes) {
+        const uint8* pixel = Pixel(rgba, BarWidth, probe.x, probe.y);
+        if (ByteDifference(pixel[0], probe.r) > NoiseProbeTolerance ||
+            ByteDifference(pixel[1], probe.g) > NoiseProbeTolerance ||
+            ByteDifference(pixel[2], probe.b) > NoiseProbeTolerance) {
+            Log::Error(LogUiMaterialSelfTest,
+                       "Noise LUT pixel ({X}, {Y}) is ({R}, {G}, {B}), expected ({ER}, {EG}, {EB})",
+                       probe.x, probe.y, pixel[0], pixel[1], pixel[2], probe.r, probe.g, probe.b);
+            matches = false;
+        }
+    }
+
+    if (!matches) {
+        return Fail("noise LUT material pixels differ from the reference");
     }
 
     int lowest = MaxRgbSum;
@@ -615,6 +661,9 @@ int VerifyNoise(Allocator& allocator, UiRenderer& renderer,
         return Fail("noise LUT material does not vary across the bar");
     }
 
+    Log::Info(LogUiMaterialSelfTest,
+              "Noise LUT bar RGB sums span {Lowest}..{Highest} (minimum {Min})", lowest, highest,
+              NoiseMinimumRange);
     return 0;
 }
 
