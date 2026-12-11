@@ -559,7 +559,11 @@ Result<void> DecodeArray(const RuntimeExternalFieldOps& self, ConstructionContex
 Result<void> PlaceElement(PathCursor& cursor, ErasedArray& array, usize index, int64 value,
                           void* filled) noexcept {
     const usize size = array.Size();
-    if (size < array.Capacity()) {
+    // 용량 안 삽입은 owner 확인 뒤 빈 칸에 기본 값을 만든다 — 그 생성이 실패할 수 없을 때만 쓴다
+    // (constructWith가 있는 런타임 struct는 할당·실패할 수 있으므로 새 버퍼 경로로 게시 전에
+    // 만든다).
+    const bool infallible = !array.IsStruct() || array.Inner()->constructWith == nullptr;
+    if (size < array.Capacity() && infallible) {
         if (auto alive = cursor.CheckOwner(); !alive) {
             return alive;
         }
@@ -588,9 +592,18 @@ Result<void> PlaceElement(PathCursor& cursor, ErasedArray& array, usize index, i
     }
 
     const usize stride = array.IsStruct() ? array.Inner()->size : EnumElementBytes;
-    if (auto reserved = grown.Reserve(ArrayGrowthCapacity(array.Capacity(), size + 1, stride));
-        !reserved) {
+    const usize capacity = size < array.Capacity()
+                               ? array.Capacity()
+                               : ArrayGrowthCapacity(array.Capacity(), size + 1, stride);
+    if (auto reserved = grown.Reserve(capacity); !reserved) {
         return cursor.Fail(reserved.Error());
+    }
+
+    // 새 버퍼의 기본 값은 게시 전에 모두 만든다(실패하면 새 버퍼만 버리고 배열은 그대로다).
+    for (usize position = 0; position <= size; ++position) {
+        if (auto appended = grown.AppendDefault(); !appended) {
+            return cursor.Fail(appended.Error());
+        }
     }
 
     if (auto alive = cursor.CheckOwner(); !alive) {
@@ -598,10 +611,6 @@ Result<void> PlaceElement(PathCursor& cursor, ErasedArray& array, usize index, i
     }
 
     for (usize position = 0; position <= size; ++position) {
-        if (!grown.AppendDefault()) {
-            platform::Fatal("path erased array insertion into a reserved buffer failed");
-        }
-
         if (position == index) {
             if (!array.IsStruct()) {
                 grown.SetEnumAt(position, value);

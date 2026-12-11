@@ -13,7 +13,8 @@
 // 단일 값 원소(정수·String·enum)는 같은 값을 바로 뒤에 넣고, struct 원소(String·Array 멤버)는
 // 깊은 사본이라 사본을 고쳐도 원본이 그대로이며, 용량 안·용량 성장 두 게시 경로가 같은 결과다.
 // 오류(IndexRequired·IndexOutOfRange·FixedLength·ReadOnly·TooManyElements·NotCopyable)와 할당
-// 실패 때 대상 불변, PathElementDuplicable의 판정을 본다. InstancedStruct 원소·런타임 배열·검증
+// 실패 때 대상 불변, PathElementDuplicable의 판정, ObjectRefArray 원소 복제(같은 대상을 한 번 더 —
+// Registry 간선)를 본다. InstancedStruct 원소·런타임 배열·검증
 // hook struct 원소는 InstancedStructPathTests·ErasedExternalFieldTests·ValidateHookPathTests에
 // 있다.
 using namespace rocks;
@@ -207,8 +208,8 @@ TEST(PathDuplicate_StructElementsAreDeepCopies) {
 }
 
 // 오류: index 없는 끝 IndexRequired, 원소 없는 index(길이와 같은 index 포함) IndexOutOfRange,
-// 정적 배열 FixedLength, ReadOnly 배열 ReadOnly, MaxElements 초과 TooManyElements, Registry
-// 컨테이너 원소 NotCopyable. 실패하면 배열은 그대로다.
+// 정적 배열 FixedLength, ReadOnly 배열 ReadOnly, MaxElements 초과 TooManyElements, StructRefArray
+// 원소 NotCopyable. 실패하면 배열은 그대로다. ObjectRefArray 원소는 같은 대상을 바로 뒤에 넣는다.
 TEST(PathDuplicate_Rejections) {
     SystemAllocator objectAllocator;
     World world(objectAllocator);
@@ -247,7 +248,6 @@ TEST(PathDuplicate_Rejections) {
         {fixed.Handle(), "ints[0]", ErrorCode::Unsupported, PropertyPathError::FixedLength},
         {paths.Handle(), "locked[0]", ErrorCode::Unsupported, PropertyPathError::ReadOnly},
         {handle, "names[0]", ErrorCode::CapacityExceeded, PropertyPathError::TooManyElements},
-        {handle, "links[0]", ErrorCode::Unsupported, PropertyPathError::NotCopyable},
         {handle, "slots[0]", ErrorCode::Unsupported, PropertyPathError::NotCopyable},
     };
     for (const Case& item : cases) {
@@ -260,6 +260,17 @@ TEST(PathDuplicate_Rejections) {
         CHECK(value.ints.Size() == 1 && value.names.Size() == 4);
         CHECK(value.links.Size() == 1 && value.slots.Size() == 1);
     });
+
+    // ObjectRefArray: 같은 대상을 바로 뒤에 한 번 더 넣는다(UE CopyCompleteValue — 포인터 복사).
+    REQUIRE(world.Duplicate(handle, "links[0]"));
+    PropertyPathFailure outside;
+    CHECK(ErrorOf(world.Duplicate(handle, "links[2]", &outside)) == ErrorCode::InvalidArgument);
+    CHECK(outside.reason == PropertyPathError::IndexOutOfRange);
+    const ObjectHandle peerHandle = peer.Handle();
+    world.With<ArrayOwner>(handle, [&](ArrayOwner& value) noexcept {
+        REQUIRE(value.links.Size() == 2);
+        CHECK(value.links[0] == peerHandle && value.links[1] == peerHandle);
+    });
     world.With<PathOwner>(paths.Handle(),
                           [](PathOwner& value) noexcept { CHECK(value.locked.Size() == 1); });
 
@@ -269,8 +280,8 @@ TEST(PathDuplicate_Rejections) {
     };
     CHECK(duplicable(handle, "ints") && duplicable(handle, "names") && duplicable(handle, "tags"));
     CHECK(duplicable(handle, "groups") && duplicable(handle, "points"));
-    CHECK(!duplicable(handle, "links") && !duplicable(handle, "slots"));
-    CHECK(!duplicable(handle, "required") && !duplicable(fixed.Handle(), "ints"));
+    CHECK(duplicable(handle, "links") && duplicable(handle, "required"));
+    CHECK(!duplicable(handle, "slots") && !duplicable(fixed.Handle(), "ints"));
     CHECK(!duplicable(handle, "bundle"));
 }
 

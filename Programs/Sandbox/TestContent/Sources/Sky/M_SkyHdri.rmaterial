@@ -1,0 +1,162 @@
+// Renderer RS5h2 HDRI sky dome (28.10.2): Unlit, isSky, two-sided (seen from inside), emissive = T_SkyHdri sampled along -CameraVector times 2.2148 (the showcase directional illuminance 10 lux divided by the sun irradiance of the HDRI, 4.515 source units, so the sun-to-sky ratio stays as in the source).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.isSky": true,
+    "traits.twoSided": true
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-05b8-0002-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-05b8-0002-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-05b8-0002-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05b8-0002-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05b8-0002-000000000003",
+            "type": "Material.CameraVector",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05b8-0002-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": -1.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05b8-0002-000000000005",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05b8-0002-000000000006",
+            "type": "Material.TextureSample",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleProperties",
+              "value": {
+                "texture": {
+                  "assetId": "88cae1d2-ec3e-4797-8b79-13a5361a73cf",
+                  "expectedClass": "TextureCube"
+                },
+                "samplerType": "LinearColor",
+                "samplerSource": "FromTextureAsset"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05b8-0002-000000000007",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 2.2148
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05b8-0002-000000000008",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-05b8-0002-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05b8-0002-000000000005",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05b8-0002-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05b8-0002-000000000005",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05b8-0002-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05b8-0002-000000000006",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05b8-0002-000000000006",
+              "RGB"
+            ],
+            "to": [
+              "00000000-0000-05b8-0002-000000000008",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05b8-0002-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05b8-0002-000000000008",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05b8-0002-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05b8-0002-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05b8-0002-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05b8-0002-000000000001",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

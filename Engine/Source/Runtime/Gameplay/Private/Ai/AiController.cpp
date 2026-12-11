@@ -404,6 +404,78 @@ AiRequestId AiController::CurrentMoveRequestId() const noexcept {
     return id ? id.Value() : AiRequestId::Invalid();
 }
 
+bool AiController::PauseMove(AiRequestId id) noexcept {
+    // UE PauseMove(AIC:797).
+    if (pathFollowing.Handle().IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    auto paused = GetWorld().With<PathFollowingComponent>(
+        pathFollowing.Handle(), [id](PathFollowingComponent& value) noexcept {
+            if (!id.IsEquivalent(value.CurrentRequestId())) {
+                return false;
+            }
+
+            value.PauseMove(id, PathFollowingVelocityMode::Reset);
+            return true;
+        });
+    return paused && paused.Value();
+}
+
+bool AiController::ResumeMove(AiRequestId id) noexcept {
+    // UE ResumeMove(AIC:807).
+    if (pathFollowing.Handle().IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    auto resumed = GetWorld().With<PathFollowingComponent>(
+        pathFollowing.Handle(), [id](PathFollowingComponent& value) noexcept {
+            if (!id.IsEquivalent(value.CurrentRequestId())) {
+                return false;
+            }
+
+            value.ResumeMove(id);
+            return true;
+        });
+    return resumed && resumed.Value();
+}
+
+bool AiController::HasPartialPath() const noexcept {
+    // UE HasPartialPath(AIC:957).
+    if (pathFollowing.Handle().IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    auto partial = GetWorld().With<PathFollowingComponent>(
+        pathFollowing.Handle(),
+        [](PathFollowingComponent& value) noexcept { return value.HasPartialPath(); });
+    return partial && partial.Value();
+}
+
+Optional<Vec3d> AiController::ImmediateMoveDestination() const noexcept {
+    // UE GetImmediateMoveDestination(AIC:972).
+    if (pathFollowing.Handle().IsNull() || !HasWorld()) {
+        return {};
+    }
+
+    auto destination = GetWorld().With<PathFollowingComponent>(
+        pathFollowing.Handle(),
+        [](PathFollowingComponent& value) noexcept { return value.CurrentTargetLocation(); });
+    return destination ? destination.Value() : Optional<Vec3d>();
+}
+
+void AiController::SetMoveBlockDetection(bool enable) noexcept {
+    // UE SetMoveBlockDetection(AIC:977).
+    if (pathFollowing.Handle().IsNull() || !HasWorld()) {
+        return;
+    }
+
+    auto set = GetWorld().With<PathFollowingComponent>(
+        pathFollowing.Handle(),
+        [enable](PathFollowingComponent& value) noexcept { value.SetBlockDetectionState(enable); });
+    (void)set;
+}
+
 void AiController::HandleMoveFinished(AiRequestId requestId,
                                       const PathFollowingResult& result) noexcept {
     // UE OnMoveCompleted 구독(AIC:985–989): 이벤트 → hook.

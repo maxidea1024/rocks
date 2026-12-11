@@ -305,23 +305,24 @@ Result<void> InsertArrayElement(PathCursor& cursor, Array<E>& array) noexcept {
     return PlaceArrayElement(cursor, array, index, element);
 }
 
-// Array<E>의 원소 복제다(리플렉션 27절 — PathDuplicateElement): (고정 아래) 새 원소를 배열의
-// allocator로 만들어 index 원소를 깊게 복사하고(TryCopyValue) 바로 뒤 자리에 게시한다. 원본 원소는
-// 이미 배열 안의 값이라 값 검증(weak·ClassRef 대상)을 다시 하지 않는다. 복사할 수 없는 원소(강한
-// 참조·Registry 컨테이너를 담은 struct)는 Unsupported(NotCopyable)다.
+// Array<E>의 원소 복제다(리플렉션 27절 — PathDuplicateElement): index·길이를 Insert와 같은 순서로
+// 본 뒤 (고정 아래) 새 원소를 배열의 allocator로 만들어 index 원소를 깊게 복사하고(TryCopyValue)
+// 바로 뒤 자리에 게시한다. 원본 원소는 이미 배열 안의 값이라 값 검증(weak·ClassRef 대상)을 다시
+// 하지 않는다. 복사할 수 없는 원소(강한 참조·Registry 컨테이너를 담은 struct, 복사 함수가 없는
+// InstancedStruct 내용)는 Unsupported(NotCopyable)다.
 template <ValueKind Target, class E>
 Result<void> DuplicateArrayElement(PathCursor& cursor, Array<E>& array) noexcept {
+    const usize index = cursor.Frame().index;
+    const usize size = array.Size();
+    if (auto valid = cursor.CheckIndex(size); !valid) {
+        return valid;
+    }
+
+    if (auto fits = cursor.CheckLength(size + 1); !fits) {
+        return fits;
+    }
+
     if constexpr (ValueCopy<E>::Supported) {
-        const usize index = cursor.Frame().index;
-        const usize size = array.Size();
-        if (auto valid = cursor.CheckIndex(size); !valid) {
-            return valid;
-        }
-
-        if (auto fits = cursor.CheckLength(size + 1); !fits) {
-            return fits;
-        }
-
         if (size >= MaxSize / sizeof(E)) {
             return cursor.Fail(ErrorCode::Overflow);
         }
@@ -333,12 +334,13 @@ Result<void> DuplicateArrayElement(PathCursor& cursor, Array<E>& array) noexcept
         Allocator& allocator = array.GetAllocator();
         E element = MakePathElement<E>(allocator);
         if (auto copied = TryCopyValue(element, array[index], allocator); !copied) {
-            return cursor.Fail(copied.Error());
+            return cursor.Fail(copied.Error(), copied.Error() == ErrorCode::Unsupported
+                                                   ? PropertyPathError::NotCopyable
+                                                   : PropertyPathError::None);
         }
 
         return PlaceArrayElement(cursor, array, index + 1, element);
     } else {
-        (void)array;
         return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);
     }
 }
@@ -566,9 +568,16 @@ Result<void> PathContainer(PathCursor& cursor, ObjectRefArray<T>& array) noexcep
 
         return cursor.Finish(
             registry.InsertReferenceAt(access, owner, array, index, cursor.Input()->reference));
-    case PathOperation::Duplicate:
-        // Registry 컨테이너다(강한 참조 간선을 늘려야 한다 — 리플렉션 27절).
-        return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);
+    case PathOperation::Duplicate: {
+        // 같은 대상을 바로 뒤에 한 번 더 넣는다(Registry가 간선을 늘린다 — 리플렉션 27절, UE
+        // CopyCompleteValue도 Instanced가 아닌 포인터는 그대로 복사한다).
+        if (auto fits = cursor.CheckLength(array.Size() + 1); !fits) {
+            return fits;
+        }
+
+        const ObjectHandle source = array[index];
+        return cursor.Finish(registry.InsertReferenceAt(access, owner, array, index + 1, source));
+    }
     case PathOperation::Remove: {
         const ObjectHandle previous = array[index];
         if (auto removed = registry.RemoveReferenceAt(access, owner, array, index); !removed) {
