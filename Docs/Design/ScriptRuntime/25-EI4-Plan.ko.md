@@ -162,3 +162,29 @@
 - **ScriptHost 링크:** `IsAssetObjectReference`(객체 참조 강·약이고 대상을 host 값 종류가 맡음)·`HoldsAssetObjectReference`(값·원소·키)로 엔진 함수 결과·매개변수, 엔진 필드, 계산 속성 getter 결과, 엔진 struct 멤버(값·원소), 엔진 이벤트 인자를 본다. 거부는 Unsupported와 사유 "refers to an asset class by object reference; expose it as a soft reference (Soft<T>)"다.
 - **fixture:** `asset_fixture::ScriptSoftTarget`에 `WeakObjectRef<ScriptPack> held`(ScriptWritable)·`Takes(WeakObjectRef<ScriptPack>)`(ScriptCallable)를 더했다(안정 ID 등록).
 - **시험:** ScriptAssets `AssetObjectReferenceMembersAreRejected` — `Takes` 호출·`Held` 읽기 모듈의 링크 거부와 사유, 같은 대상을 Soft로 받는 `Holds`는 링크된다. EI4a2 끝.
+
+### 29.11 EI4a3 상세(개정 198)
+
+- **지금 상태(코드 확인):** 컴파일러는 `Assets.LoadAll<T>(list)`(`LoadRequest<Array<T>>`)·`LoadRequest.Progress`(float 속성)·`Assets.Find<T>(path)`(`Soft<T>?`)를 타입 검사하고 host 언어 함수로 내린다(`VmLibrary::Deferred` — 지금은 링크 거부). VM의 로드 결과는 `Result<T>` 버퍼이고 값은 Ref 하나로 고정이다(`VmSessionAsync` — `Array<T>` 결과를 실을 수 없다). 경로 조회는 `AssetLoader::FindByPath(path)`(caseless, 없으면 NotFound)다.
+- **a3-D1 나눔:**
+
+  | 조각 | 내용 |
+  |---|---|
+  | EI4a3a | VM 로드 결과의 버퍼 값, `Assets.LoadAll<T>`, `LoadRequest.Progress` |
+  | EI4a3b | instance당 진행 중 로드 상한(SL 9장 표 32 — admission 지연) |
+  | EI4a3c | `Assets.Find<T>`, `Soft<T>` 자리의 런타임 `Asset(...)` 리터럴(경로 조회 — 하드 `T` 자리는 EI4c) |
+
+- **a3a-D1 VM 로드 결과 값:** `VmHost::WatchLoad(request, take, VmLoadOutcome& out)`·`VmSession::CompleteLoad(request, const VmLoadOutcome&)`로 바꾼다(하위 호환 없음). `VmLoadOutcome{value, buffer, error}` — 성공 값은 Ref(`value` — 0이 아님) 또는 버퍼(`buffer` — 빌린 참조, VM이 Retain)다. 대기 항목은 받은 버퍼에 참조 하나를 쥐고(대기를 놓으면 Release), 재개는 `Result<T>`의 값 bank를 Buf로 둔다. `VisitRefValues`는 대기가 쥔 버퍼 안을 방문한다. `IsDone`은 그대로다.
+- **a3a-D2 `Assets.LoadAll<T>`:** host 언어 함수(서술자는 컴파일러가 내는 `Array<Soft<T>>` 인자·요청 handle 결과 — bind가 확인한다, 타입 인자 T는 `Soft.Load`와 같은 검사). 요청 표 칸 하나가 원소마다 `RequestAsset(expectedType = T)` 티켓을 쥔다.
+  - 모두 성공하면 원소 순서대로 에셋 값을 담은 VM 배열(Ref 1 원소)을 만들어 칸이 쥐고 `CompleteLoad`에 버퍼로 넘긴다(같은 에셋이 여럿이면 같은 값).
+  - 처음 실패한 원소에서 끝난다: 그 오류(`NotFound`·그 밖 `LoadFailed`)와 Warning(에셋 id·원소 번호), 남은 티켓은 놓는다(SL 7.3절 "전부 성공하거나 하나의 오류").
+  - 빈 목록은 바로 끝난 빈 배열이다. 원소 티켓 등록 실패는 그 원소의 실패다(a1-D7과 같다). 결과 배열 할당 실패는 `LoadFailed`와 Warning이다(조용한 대체 금지).
+- **a3a-D3 `LoadRequest.Progress`:** 끝난 원소 수 / 전체 원소 수(0.0–1.0, 단일 `Load`는 원소 하나 — 끝나면 1.0, 빈 `LoadAll`은 1.0). 실패로 끝난 요청도 1.0이다(`IsDone`과 같다). UE `FStreamableHandle::GetProgress`(로드된 수 / 요청 수)와 같은 모양이다. 요청이 아닌 handle은 ContractViolation이다.
+- **a3a-D4 회수:** 끝난 요청의 결과 배열 원소도 표시한다(a1-D7의 "살아 있는 요청의 결과"). 요청을 놓으면 배열 참조를 놓는다.
+- **a3b-D1 admission:** 호출 instance(`VmHostCall::Viewer()` — 없으면 0, 한 묶음)의 진행 중 요청(엔진에 낸·안 끝난 요청)이 `ScriptAssetMaxLoadsPerInstance`(32)면 새 요청은 대기열에 둔다(요청 handle은 바로 준다 — SL 7.3절 "요청 생성은 실패하지 않는다", `IsDone` 거짓·`Progress` 0). 진행 중 요청이 끝나거나 놓이면 그 instance 대기열의 가장 오래된 요청부터 낸다: 완료 callback(Pump 안)과 프레임 끝 통지가 낸다(`release`는 할당할 수 없는 계약이라 거기서 내지 않는다 — 놓인 자리는 다음 프레임 끝까지 빈다). `LoadAll`은 요청 하나로 센다. 대기열에서 놓인 요청은 엔진에 내지 않는다.
+- **a3c-D1 `Assets.Find<T>(path)`:** host 언어 함수: `FindByPath(path)` → 매니페스트 항목의 대표 에셋 타입이 T 파생이면 `Soft<T>?`의 값, 없거나 타입이 다르면 없음(null — 조회 API의 정상 결과, Verbose 로그). 경로 규칙 위반은 없음과 Warning이다. AssetManager가 없으면 링크 거부(`Soft.Load`와 같다).
+- **a3c-D2 런타임 `Asset(...)`:** 리터럴 공급자 `Asset` — 기대 타입이 `Soft<T>`(·`Soft<T>?`)면 링크 때 경로를 조회해 AssetId를 묶는다(없는 경로·타입이 다름은 링크 거부와 사유). 기대 타입이 에셋 `T`(하드 참조)면 EI4c까지 링크 거부(사유에 EI4c). 컴파일 사전(EI4c)이 생기면 컴파일 때 같은 검사를 먼저 한다.
+- **EI4a3 시험(ScriptAssets — 쿠킹 장면):**
+  - a3a: `LoadAll` 성공(순서·같은 에셋 같은 값·결과 배열을 필드에 두면 회수가 남김), 원소 하나가 없음·타입 다름이면 그 오류와 Warning·남은 티켓 반환, 빈 목록, `Progress`(진행 중 0과 끝 1, 여러 원소의 중간 값), 끝나기 전 놓기의 티켓 반환. VM: 버퍼 결과 대기·방문(SparksVm 시험·가짜 host golden).
+  - a3b: 33번째 요청이 대기열에서 기다렸다가 하나가 끝난 뒤 나감, 다른 instance는 막히지 않음, 대기열에서 놓은 요청은 엔진에 나가지 않음.
+  - a3c: `Find` 성공·없음·타입 다름·경로 규칙 위반, `Asset("…")` Soft 리터럴 링크·없는 경로 링크 거부·하드 자리 링크 거부.
