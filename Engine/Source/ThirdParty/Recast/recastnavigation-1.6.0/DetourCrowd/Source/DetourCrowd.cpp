@@ -330,6 +330,7 @@ Notes:
 
 dtCrowd::dtCrowd() :
 	m_maxAgents(0),
+	m_numActiveAgents(0), // ROCKS: active agent cache
 	m_agents(0),
 	m_activeAgents(0),
 	m_agentAnims(0),
@@ -337,10 +338,17 @@ dtCrowd::dtCrowd() :
 	m_grid(0),
 	m_pathResult(0),
 	m_maxPathResult(0),
+	m_agentStateCheckInterval(1.0f), // ROCKS: Unreal Engine check interval
 	m_maxAgentRadius(0),
 	m_velocitySampleCount(0),
 	m_navquery(0)
 {
+	// ROCKS: filter slots start empty.
+	for (int i = 0; i < DT_CROWD_MAX_QUERY_FILTER_TYPE; ++i)
+	{
+		m_filters[i] = 0;
+		m_filterHeuristicScales[i] = 0.0f;
+	}
 }
 
 dtCrowd::~dtCrowd()
@@ -384,6 +392,13 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
 	
 	m_maxAgents = maxAgents;
 	m_maxAgentRadius = maxAgentRadius;
+	m_numActiveAgents = 0; // ROCKS: agents cached by cacheActiveAgents
+	// ROCKS: filter slots start empty.
+	for (int i = 0; i < DT_CROWD_MAX_QUERY_FILTER_TYPE; ++i)
+	{
+		m_filters[i] = 0;
+		m_filterHeuristicScales[i] = 0.0f;
+	}
 
 	// Larger than agent radius because it is also used for agent recovery.
 	dtVset(m_agentPlacementHalfExtents, m_maxAgentRadius*2.0f, m_maxAgentRadius*1.5f, m_maxAgentRadius*2.0f);
@@ -502,13 +517,75 @@ void dtCrowd::updateAgentParameters(const int idx, const dtCrowdAgentParams* par
 {
 	if (idx < 0 || idx >= m_maxAgents)
 		return;
+	// ROCKS: the filter slot belongs to the crowd (updateAgentFilter); the copy keeps it.
+	const unsigned char queryFilterType = m_agents[idx].params.queryFilterType;
 	memcpy(&m_agents[idx].params, params, sizeof(dtCrowdAgentParams));
+	m_agents[idx].params.queryFilterType = queryFilterType;
+}
+
+// ROCKS: the agent filter slot (Unreal Engine updateAgentFilter).
+bool dtCrowd::updateAgentFilter(const int idx, const dtQueryFilter* filter, const float heuristicScale)
+{
+	if (idx < 0 || idx >= m_maxAgents || !filter || !(heuristicScale > 0.0f))
+		return false;
+
+	dtCrowdAgent* ag = &m_agents[idx];
+	const bool searching = ag->active && ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH;
+	const dtQueryFilter* previousFilter = searching ? agentFilter(ag) : 0;
+	const float previousScale = searching ? agentHeuristicScale(ag) : 0.0f;
+	int slot = -1;
+
+	// Reuse the slot holding the same filter.
+	for (int i = 0; i < DT_CROWD_MAX_QUERY_FILTER_TYPE; ++i)
+	{
+		if (m_filters[i] == filter && m_filterHeuristicScales[i] == heuristicScale)
+		{
+			slot = i;
+			break;
+		}
+	}
+
+	// Otherwise take the first slot no other active agent uses.
+	if (slot < 0)
+	{
+		bool used[DT_CROWD_MAX_QUERY_FILTER_TYPE] = { false };
+		for (int i = 0; i < m_maxAgents; ++i)
+		{
+			if (m_agents[i].active && i != idx)
+				used[m_agents[i].params.queryFilterType] = true;
+		}
+
+		for (int i = 0; i < DT_CROWD_MAX_QUERY_FILTER_TYPE; ++i)
+		{
+			if (!used[i])
+			{
+				slot = i;
+				m_filters[i] = filter;
+				m_filterHeuristicScales[i] = heuristicScale;
+				break;
+			}
+		}
+
+		if (slot < 0)
+			return false;
+	}
+
+	ag->params.queryFilterType = (unsigned char)slot;
+	// A queued search with the previous filter starts again with this one: the caller may free the previous filter.
+	if (searching && (previousFilter != filter || previousScale != heuristicScale))
+	{
+		cancelPathRequest(ag);
+		ag->targetState = DT_CROWDAGENT_TARGET_WAITING_FOR_QUEUE;
+	}
+
+	return true;
 }
 
 /// @par
 ///
 /// The agent's position will be constrained to the surface of the navigation mesh.
-int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
+int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params,
+					  const dtQueryFilter* filter, const float heuristicScale) // ROCKS: agent filter slot
 {
 	// Find empty slot.
 	int idx = -1;
@@ -525,13 +602,17 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
 	
 	dtCrowdAgent* ag = &m_agents[idx];		
 
+	// ROCKS: the agent takes a filter slot first and is not added without one (Unreal Engine).
+	if (!updateAgentFilter(idx, filter, heuristicScale))
+		return -1;
+
 	updateAgentParameters(idx, params);
 	
 	// Find nearest position on navmesh and place the agent there.
 	float nearest[3];
 	dtPolyRef ref = 0;
 	dtVcopy(nearest, pos);
-	dtStatus status = m_navquery->findNearestPoly(pos, m_agentPlacementHalfExtents, &m_filters[ag->params.queryFilterType], &ref, nearest);
+	dtStatus status = m_navquery->findNearestPoly(pos, m_agentPlacementHalfExtents, agentFilter(ag), &ref, nearest);
 	if (dtStatusFailed(status))
 	{
 		dtVcopy(nearest, pos);
@@ -573,8 +654,80 @@ void dtCrowd::removeAgent(const int idx)
 {
 	if (idx >= 0 && idx < m_maxAgents)
 	{
+		// ROCKS: the queued search stops before the caller can free the filter.
+		cancelPathRequest(&m_agents[idx]);
 		m_agents[idx].active = false;
 	}
+}
+
+void dtCrowd::cancelPathRequest(dtCrowdAgent* ag)
+{
+	m_pathq.cancel(ag->targetPathqRef);
+	ag->targetPathqRef = DT_PATHQ_INVALID;
+}
+
+// ROCKS: Unreal Engine updateAgentState.
+bool dtCrowd::updateAgentState(const int idx, const bool repath)
+{
+	if (idx < 0 || idx >= m_maxAgents)
+		return false;
+
+	dtCrowdAgent* ag = &m_agents[idx];
+	dtCrowdAgentAnimation* anim = &m_agentAnims[idx];
+	// An off-mesh move in progress ends.
+	anim->active = false;
+
+	if (ag->active)
+	{
+		if (repath)
+		{
+			// Placed back on the navmesh at the next path validity check.
+			ag->state = DT_CROWDAGENT_STATE_INVALID;
+			ag->targetReplanTime = m_agentStateCheckInterval;
+		}
+		else
+		{
+			ag->state = DT_CROWDAGENT_STATE_WALKING;
+		}
+	}
+
+	return true;
+}
+
+// ROCKS: Unreal Engine setAgentWaiting.
+bool dtCrowd::setAgentWaiting(const int idx)
+{
+	if (idx < 0 || idx >= m_maxAgents)
+		return false;
+
+	m_agents[idx].state = DT_CROWDAGENT_STATE_WAITING;
+	return true;
+}
+
+// ROCKS: Unreal Engine setAgentBackOnLink.
+bool dtCrowd::setAgentBackOnLink(const int idx)
+{
+	if (idx < 0 || idx >= m_maxAgents)
+		return false;
+
+	if (!m_agentAnims[idx].active)
+		return false;
+
+	m_agents[idx].state = DT_CROWDAGENT_STATE_OFFMESH;
+	return true;
+}
+
+// ROCKS: Unreal Engine resetAgentVelocity.
+bool dtCrowd::resetAgentVelocity(const int idx)
+{
+	if (idx < 0 || idx >= m_maxAgents)
+		return false;
+
+	dtCrowdAgent* ag = &m_agents[idx];
+	dtVset(ag->nvel, 0, 0, 0);
+	dtVset(ag->vel, 0, 0, 0);
+	dtVset(ag->dvel, 0, 0, 0);
+	return true;
 }
 
 bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float* pos)
@@ -587,7 +740,7 @@ bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float*
 	// Initialize request.
 	ag->targetRef = ref;
 	dtVcopy(ag->targetPos, pos);
-	ag->targetPathqRef = DT_PATHQ_INVALID;
+	cancelPathRequest(ag); // ROCKS: the queue drops the abandoned request
 	ag->targetReplan = true;
 	if (ag->targetRef)
 		ag->targetState = DT_CROWDAGENT_TARGET_REQUESTING;
@@ -616,7 +769,7 @@ bool dtCrowd::requestMoveTarget(const int idx, dtPolyRef ref, const float* pos)
 	// Initialize request.
 	ag->targetRef = ref;
 	dtVcopy(ag->targetPos, pos);
-	ag->targetPathqRef = DT_PATHQ_INVALID;
+	cancelPathRequest(ag); // ROCKS: the queue drops the abandoned request
 	ag->targetReplan = false;
 	if (ag->targetRef)
 		ag->targetState = DT_CROWDAGENT_TARGET_REQUESTING;
@@ -636,7 +789,7 @@ bool dtCrowd::requestMoveVelocity(const int idx, const float* vel)
 	// Initialize request.
 	ag->targetRef = 0;
 	dtVcopy(ag->targetPos, vel);
-	ag->targetPathqRef = DT_PATHQ_INVALID;
+	cancelPathRequest(ag); // ROCKS: the queue drops the abandoned request
 	ag->targetReplan = false;
 	ag->targetState = DT_CROWDAGENT_TARGET_VELOCITY;
 	
@@ -654,7 +807,7 @@ bool dtCrowd::resetMoveTarget(const int idx)
 	ag->targetRef = 0;
 	dtVset(ag->targetPos, 0,0,0);
 	dtVset(ag->dvel, 0,0,0);
-	ag->targetPathqRef = DT_PATHQ_INVALID;
+	cancelPathRequest(ag); // ROCKS: the queue drops the abandoned request
 	ag->targetReplan = false;
 	ag->targetState = DT_CROWDAGENT_TARGET_NONE;
 	
@@ -671,6 +824,13 @@ int dtCrowd::getActiveAgents(dtCrowdAgent** agents, const int maxAgents)
 			agents[n++] = &m_agents[i];
 	}
 	return n;
+}
+
+// ROCKS: the active agent cache the update steps share (Unreal Engine).
+int dtCrowd::cacheActiveAgents()
+{
+	m_numActiveAgents = getActiveAgents(m_activeAgents, m_maxAgents);
+	return m_numActiveAgents;
 }
 
 
@@ -704,7 +864,9 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
 
 			// Quick search towards the goal.
 			static const int MAX_ITER = 20;
-			m_navquery->initSlicedFindPath(path[0], ag->targetRef, ag->npos, ag->targetPos, &m_filters[ag->params.queryFilterType]);
+			// ROCKS: the filter heuristic scale and no cost limit (Unreal Engine DT_REAL_MAX).
+			m_navquery->initSlicedFindPath(path[0], ag->targetRef, ag->npos, ag->targetPos,
+										 agentHeuristicScale(ag), FLT_MAX, agentFilter(ag));
 			m_navquery->updateSlicedFindPath(MAX_ITER, 0);
 			dtStatus status = 0;
 			if (ag->targetReplan) // && npath > 10)
@@ -772,7 +934,8 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
 	{
 		dtCrowdAgent* ag = queue[i];
 		ag->targetPathqRef = m_pathq.request(ag->corridor.getLastPoly(), ag->targetRef,
-											 ag->corridor.getTarget(), ag->targetPos, &m_filters[ag->params.queryFilterType]);
+											 ag->corridor.getTarget(), ag->targetPos,
+											 agentHeuristicScale(ag), FLT_MAX, agentFilter(ag)); // ROCKS: scale, no limit
 		if (ag->targetPathqRef != DT_PATHQ_INVALID)
 			ag->targetState = DT_CROWDAGENT_TARGET_WAITING_FOR_PATH;
 	}
@@ -931,7 +1094,7 @@ void dtCrowd::updateTopologyOptimization(dtCrowdAgent** agents, const int nagent
 	for (int i = 0; i < nqueue; ++i)
 	{
 		dtCrowdAgent* ag = queue[i];
-		ag->corridor.optimizePathTopology(m_navquery, &m_filters[ag->params.queryFilterType]);
+		ag->corridor.optimizePathTopology(m_navquery, agentFilter(ag), agentHeuristicScale(ag)); // ROCKS: filter scale
 		ag->topologyOptTime = 0;
 	}
 
@@ -945,27 +1108,53 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const 
 	for (int i = 0; i < nagents; ++i)
 	{
 		dtCrowdAgent* ag = agents[i];
+		bool replan = false;
+
+		// ROCKS: an agent off the navmesh is placed back after the check interval (Unreal Engine).
+		if (ag->state == DT_CROWDAGENT_STATE_INVALID)
+		{
+			ag->targetReplanTime += dt;
+			if (ag->targetReplanTime > m_agentStateCheckInterval)
+			{
+				float nearest[3];
+				dtVcopy(nearest, ag->npos);
+				dtPolyRef ref = 0;
+				m_navquery->findNearestPoly(ag->npos, m_agentPlacementHalfExtents, agentFilter(ag), &ref, nearest);
+				if (ref)
+				{
+					ag->state = DT_CROWDAGENT_STATE_WALKING;
+					ag->targetReplanTime = 0;
+					ag->corridor.reset(ref, nearest);
+					ag->partial = false;
+					ag->boundary.reset();
+					replan = true;
+				}
+			}
+		}
 		
 		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
 			continue;
+
+		// ROCKS: without a move target or with a velocity request the location check is skipped too (Unreal Engine
+		// checks the request first).
+		if (ag->targetState == DT_CROWDAGENT_TARGET_NONE || ag->targetState == DT_CROWDAGENT_TARGET_VELOCITY)
+			continue;
 			
 		ag->targetReplanTime += dt;
-
-		bool replan = false;
 
 		// First check that the current location is valid.
 		const int idx = getAgentIndex(ag);
 		float agentPos[3];
 		dtPolyRef agentRef = ag->corridor.getFirstPoly();
 		dtVcopy(agentPos, ag->npos);
-		if (!m_navquery->isValidPolyRef(agentRef, &m_filters[ag->params.queryFilterType]))
+		if (!m_navquery->isValidPolyRef(agentRef, agentFilter(ag)))
 		{
 			// Current location is not valid, try to reposition.
 			// TODO: this can snap agents, how to handle that?
 			float nearest[3];
 			dtVcopy(nearest, agentPos);
 			agentRef = 0;
-			m_navquery->findNearestPoly(ag->npos, m_agentPlacementHalfExtents, &m_filters[ag->params.queryFilterType], &agentRef, nearest);
+			m_navquery->findNearestPoly(ag->npos, m_agentPlacementHalfExtents, agentFilter(ag), &agentRef, nearest);
 			dtVcopy(agentPos, nearest);
 
 			if (!agentRef)
@@ -975,6 +1164,8 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const 
 				ag->partial = false;
 				ag->boundary.reset();
 				ag->state = DT_CROWDAGENT_STATE_INVALID;
+				// ROCKS: the replan timer now counts toward placing the agent back (Unreal Engine).
+				ag->targetReplanTime = 0;
 				continue;
 			}
 
@@ -988,20 +1179,16 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const 
 			replan = true;
 		}
 
-		// If the agent does not have move target or is controlled by velocity, no need to recover the target nor replan.
-		if (ag->targetState == DT_CROWDAGENT_TARGET_NONE || ag->targetState == DT_CROWDAGENT_TARGET_VELOCITY)
-			continue;
-
 		// Try to recover move request position.
 		if (ag->targetState != DT_CROWDAGENT_TARGET_NONE && ag->targetState != DT_CROWDAGENT_TARGET_FAILED)
 		{
-			if (!m_navquery->isValidPolyRef(ag->targetRef, &m_filters[ag->params.queryFilterType]))
+			if (!m_navquery->isValidPolyRef(ag->targetRef, agentFilter(ag)))
 			{
 				// Current target is not valid, try to reposition.
 				float nearest[3];
 				dtVcopy(nearest, ag->targetPos);
 				ag->targetRef = 0;
-				m_navquery->findNearestPoly(ag->targetPos, m_agentPlacementHalfExtents, &m_filters[ag->params.queryFilterType], &ag->targetRef, nearest);
+				m_navquery->findNearestPoly(ag->targetPos, m_agentPlacementHalfExtents, agentFilter(ag), &ag->targetRef, nearest);
 				dtVcopy(ag->targetPos, nearest);
 				replan = true;
 			}
@@ -1015,7 +1202,7 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const 
 		}
 
 		// If nearby corridor is not valid, replan.
-		if (!ag->corridor.isValid(CHECK_LOOKAHEAD, m_navquery, &m_filters[ag->params.queryFilterType]))
+		if (!ag->corridor.isValid(CHECK_LOOKAHEAD, m_navquery, agentFilter(ag)))
 		{
 			// Fix current path.
 //			ag->corridor.trimInvalidPath(agentRef, agentPos, m_navquery, &m_filter);
@@ -1045,36 +1232,51 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const 
 	
 void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 {
-	m_velocitySampleCount = 0;
-	
-	const int debugIdx = debug ? debug->idx : -1;
-	
-	dtCrowdAgent** agents = m_activeAgents;
-	int nagents = getActiveAgents(agents, m_maxAgents);
+	// ROCKS: the steps in the upstream order; a crowd manager may call them in its own order (Unreal Engine skips
+	// everything without active agents).
+	if (cacheActiveAgents() == 0)
+		return;
 
+	updateStepPaths(dt, debug);
+	updateStepProximityData(dt, debug);
+	updateStepNextMovePoint(dt, debug);
+	updateStepSteering(dt, debug);
+	updateStepAvoidance(dt, debug);
+	updateStepMove(dt, debug);
+	updateStepCorridor(dt, debug);
+	updateStepOffMeshAnim(dt, debug);
+}
+
+// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
+void dtCrowd::updateStepPaths(const float dt, dtCrowdAgentDebugInfo* /*debug*/)
+{
 	// Check that all agents still have valid paths.
-	checkPathValidity(agents, nagents, dt);
+	checkPathValidity(m_activeAgents, m_numActiveAgents, dt);
 	
 	// Update async move request and path finder.
 	updateMoveRequest(dt);
 
 	// Optimize path topology.
-	updateTopologyOptimization(agents, nagents, dt);
-	
+	updateTopologyOptimization(m_activeAgents, m_numActiveAgents, dt);
+}
+
+// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
+void dtCrowd::updateStepProximityData(const float /*dt*/, dtCrowdAgentDebugInfo* /*debug*/)
+{
 	// Register agents to proximity grid.
 	m_grid->clear();
-	for (int i = 0; i < nagents; ++i)
+	for (int i = 0; i < m_numActiveAgents; ++i)
 	{
-		dtCrowdAgent* ag = agents[i];
+		dtCrowdAgent* ag = m_activeAgents[i];
 		const float* p = ag->npos;
 		const float r = ag->params.radius;
 		m_grid->addItem((unsigned short)i, p[0]-r, p[2]-r, p[0]+r, p[2]+r);
 	}
 	
 	// Get nearby navmesh segments and agents to collide with.
-	for (int i = 0; i < nagents; ++i)
+	for (int i = 0; i < m_numActiveAgents; ++i)
 	{
-		dtCrowdAgent* ag = agents[i];
+		dtCrowdAgent* ag = m_activeAgents[i];
 		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
 			continue;
 
@@ -1082,23 +1284,29 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 		// if it has become invalid.
 		const float updateThr = ag->params.collisionQueryRange*0.25f;
 		if (dtVdist2DSqr(ag->npos, ag->boundary.getCenter()) > dtSqr(updateThr) ||
-			!ag->boundary.isValid(m_navquery, &m_filters[ag->params.queryFilterType]))
+			!ag->boundary.isValid(m_navquery, agentFilter(ag)))
 		{
 			ag->boundary.update(ag->corridor.getFirstPoly(), ag->npos, ag->params.collisionQueryRange,
-								m_navquery, &m_filters[ag->params.queryFilterType]);
+								m_navquery, agentFilter(ag));
 		}
 		// Query neighbour agents
 		ag->nneis = getNeighbours(ag->npos, ag->params.height, ag->params.collisionQueryRange,
 								  ag, ag->neis, DT_CROWDAGENT_MAX_NEIGHBOURS,
-								  agents, nagents, m_grid);
+								  m_activeAgents, m_numActiveAgents, m_grid);
 		for (int j = 0; j < ag->nneis; j++)
-			ag->neis[j].idx = getAgentIndex(agents[ag->neis[j].idx]);
+			ag->neis[j].idx = getAgentIndex(m_activeAgents[ag->neis[j].idx]);
 	}
-	
+}
+
+// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
+void dtCrowd::updateStepNextMovePoint(const float /*dt*/, dtCrowdAgentDebugInfo* debug)
+{
+	const int debugIdx = debug ? debug->idx : -1;
+
 	// Find next corner to steer to.
-	for (int i = 0; i < nagents; ++i)
+	for (int i = 0; i < m_numActiveAgents; ++i)
 	{
-		dtCrowdAgent* ag = agents[i];
+		dtCrowdAgent* ag = m_activeAgents[i];
 		
 		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
 			continue;
@@ -1107,17 +1315,17 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 		
 		// Find corners for steering
 		ag->ncorners = ag->corridor.findCorners(ag->cornerVerts, ag->cornerFlags, ag->cornerPolys,
-												DT_CROWDAGENT_MAX_CORNERS, m_navquery, &m_filters[ag->params.queryFilterType]);
+												DT_CROWDAGENT_MAX_CORNERS, m_navquery, agentFilter(ag));
 		
 		// Check to see if the corner after the next corner is directly visible,
 		// and short cut to there.
 		if ((ag->params.updateFlags & DT_CROWD_OPTIMIZE_VIS) && ag->ncorners > 0)
 		{
 			const float* target = &ag->cornerVerts[dtMin(1,ag->ncorners-1)*3];
-			ag->corridor.optimizePathVisibility(target, ag->params.pathOptimizationRange, m_navquery, &m_filters[ag->params.queryFilterType]);
+			ag->corridor.optimizePathVisibility(target, ag->params.pathOptimizationRange, m_navquery, agentFilter(ag));
 			
 			// Copy data for debug purposes.
-			if (debugIdx == i)
+			if (debugIdx == getAgentIndex(ag)) // ROCKS: by agent index (Unreal Engine)
 			{
 				dtVcopy(debug->optStart, ag->corridor.getPos());
 				dtVcopy(debug->optEnd, target);
@@ -1126,7 +1334,7 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 		else
 		{
 			// Copy data for debug purposes.
-			if (debugIdx == i)
+			if (debugIdx == getAgentIndex(ag)) // ROCKS: by agent index (Unreal Engine)
 			{
 				dtVset(debug->optStart, 0,0,0);
 				dtVset(debug->optEnd, 0,0,0);
@@ -1135,9 +1343,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 	}
 	
 	// Trigger off-mesh connections (depends on corners).
-	for (int i = 0; i < nagents; ++i)
+	for (int i = 0; i < m_numActiveAgents; ++i)
 	{
-		dtCrowdAgent* ag = agents[i];
+		dtCrowdAgent* ag = m_activeAgents[i];
 		
 		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
 			continue;
@@ -1174,11 +1382,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 			}
 		}
 	}
-		
+}
+
+// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
+void dtCrowd::updateStepSteering(const float /*dt*/, dtCrowdAgentDebugInfo* /*debug*/)
+{
 	// Calculate steering.
-	for (int i = 0; i < nagents; ++i)
+	for (int i = 0; i < m_numActiveAgents; ++i)
 	{
-		dtCrowdAgent* ag = agents[i];
+		dtCrowdAgent* ag = m_activeAgents[i];
 
 		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
 			continue;
@@ -1253,11 +1465,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 		// Set the desired velocity.
 		dtVcopy(ag->dvel, dvel);
 	}
-	
+}
+
+// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
+void dtCrowd::updateStepAvoidance(const float /*dt*/, dtCrowdAgentDebugInfo* debug)
+{
+	// ROCKS: the sample count restarts in the avoidance step (Unreal Engine).
+	m_velocitySampleCount = 0;
+	const int debugIdx = debug ? debug->idx : -1;
+
 	// Velocity planning.	
-	for (int i = 0; i < nagents; ++i)
+	for (int i = 0; i < m_numActiveAgents; ++i)
 	{
-		dtCrowdAgent* ag = agents[i];
+		dtCrowdAgent* ag = m_activeAgents[i];
 		
 		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
 			continue;
@@ -1283,7 +1503,7 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 			}
 
 			dtObstacleAvoidanceDebugData* vod = 0;
-			if (debugIdx == i) 
+			if (debugIdx == getAgentIndex(ag)) // ROCKS: by agent index (Unreal Engine)
 				vod = debug->vod;
 			
 			// Sample new safe velocity.
@@ -1310,11 +1530,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 			dtVcopy(ag->nvel, ag->dvel);
 		}
 	}
+}
 
+// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
+void dtCrowd::updateStepMove(const float dt, dtCrowdAgentDebugInfo* /*debug*/)
+{
 	// Integrate.
-	for (int i = 0; i < nagents; ++i)
+	for (int i = 0; i < m_numActiveAgents; ++i)
 	{
-		dtCrowdAgent* ag = agents[i];
+		dtCrowdAgent* ag = m_activeAgents[i];
 		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
 			continue;
 		integrate(ag, dt);
@@ -1325,9 +1549,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 	
 	for (int iter = 0; iter < 4; ++iter)
 	{
-		for (int i = 0; i < nagents; ++i)
+		for (int i = 0; i < m_numActiveAgents; ++i)
 		{
-			dtCrowdAgent* ag = agents[i];
+			dtCrowdAgent* ag = m_activeAgents[i];
 			const int idx0 = getAgentIndex(ag);
 			
 			if (ag->state != DT_CROWDAGENT_STATE_WALKING)
@@ -1377,24 +1601,28 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 			}
 		}
 		
-		for (int i = 0; i < nagents; ++i)
+		for (int i = 0; i < m_numActiveAgents; ++i)
 		{
-			dtCrowdAgent* ag = agents[i];
+			dtCrowdAgent* ag = m_activeAgents[i];
 			if (ag->state != DT_CROWDAGENT_STATE_WALKING)
 				continue;
 			
 			dtVadd(ag->npos, ag->npos, ag->disp);
 		}
 	}
-	
-	for (int i = 0; i < nagents; ++i)
+}
+
+// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
+void dtCrowd::updateStepCorridor(const float /*dt*/, dtCrowdAgentDebugInfo* /*debug*/)
+{
+	for (int i = 0; i < m_numActiveAgents; ++i)
 	{
-		dtCrowdAgent* ag = agents[i];
+		dtCrowdAgent* ag = m_activeAgents[i];
 		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
 			continue;
 		
 		// Move along navmesh.
-		ag->corridor.movePosition(ag->npos, m_navquery, &m_filters[ag->params.queryFilterType]);
+		ag->corridor.movePosition(ag->npos, m_navquery, agentFilter(ag));
 		// Get valid constrained position back.
 		dtVcopy(ag->npos, ag->corridor.getPos());
 
@@ -1406,11 +1634,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 		}
 
 	}
-	
+}
+
+// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
+void dtCrowd::updateStepOffMeshAnim(const float dt, dtCrowdAgentDebugInfo* /*debug*/)
+{
 	// Update agents using off-mesh connection.
-	for (int i = 0; i < nagents; ++i)
+	for (int i = 0; i < m_numActiveAgents; ++i)
 	{
-		dtCrowdAgent* ag = agents[i];
+		dtCrowdAgent* ag = m_activeAgents[i];
 		const int idx = (int)(ag - m_agents);
 		dtCrowdAgentAnimation* anim = &m_agentAnims[idx];
 		if (!anim->active)
@@ -1445,5 +1677,56 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
 		dtVset(ag->vel, 0,0,0);
 		dtVset(ag->dvel, 0,0,0);
 	}
-	
+}
+
+
+// ROCKS: Unreal Engine setAgentCorridor, rejecting a corridor over the path capacity.
+bool dtCrowd::setAgentCorridor(const int idx, const dtPolyRef* path, const int npath)
+{
+	// The corridor holds fewer than m_maxPathResult polygons (dtPathCorridor::setCorridor).
+	if (idx < 0 || idx >= m_maxAgents || !path || npath <= 0 || npath >= m_maxPathResult)
+		return false;
+
+	dtCrowdAgent* ag = &m_agents[idx];
+	if (ag->targetState != DT_CROWDAGENT_TARGET_REQUESTING || ag->targetRef != path[npath - 1])
+		return false;
+
+	ag->corridor.setCorridor(ag->targetPos, path, npath);
+	ag->boundary.reset();
+	ag->partial = false;
+	ag->targetState = DT_CROWDAGENT_TARGET_VALID;
+	ag->targetReplanTime = 0.0f;
+	return true;
+}
+
+// ROCKS: Unreal Engine isOutsideCorridor.
+bool dtCrowd::isOutsideCorridor(const int idx) const
+{
+	if (idx < 0 || idx >= m_maxAgents)
+		return false;
+
+	const dtCrowdAgent* ag = &m_agents[idx];
+	if (ag->state != DT_CROWDAGENT_STATE_WALKING)
+		return false;
+
+	float nearest[3];
+	dtPolyRef polyRef = 0;
+	const dtStatus status = m_navquery->findNearestPoly(ag->npos, m_agentPlacementHalfExtents, agentFilter(ag), &polyRef, nearest);
+	if (dtStatusSucceed(status))
+	{
+		const dtPolyRef* path = ag->corridor.getPath();
+		for (int i = 0; i < ag->corridor.getPathCount(); ++i)
+		{
+			if (path[i] == polyRef)
+				return false;
+		}
+	}
+
+	return true;
+}
+
+// ROCKS: Unreal Engine setAgentCheckInterval.
+void dtCrowd::setAgentCheckInterval(const float t)
+{
+	m_agentStateCheckInterval = t;
 }

@@ -220,11 +220,11 @@ bool WriteCapture(Allocator& allocator, const ShellImage& image, StringView file
 bool CheckStructure(const ShellContent& content, const ui::MenuBar* menu,
                     const auto& expect) noexcept {
     const bool headers = content.area->TabHeader(LogPanelId) != nullptr &&
-                         content.area->TabHeader(PartsPanelId) != nullptr;
+                         content.area->TabHeader(ViewportPanelId) != nullptr;
     expect(menu != nullptr, "the main menu bar is built");
     expect(content.statusBar->GetStyleBrush().HasValue(),
            "the status bar background comes from StrataStyle");
-    expect(content.area->IsOpen(LogPanelId) && content.area->IsOpen(PartsPanelId),
+    expect(content.area->IsOpen(LogPanelId) && content.area->IsOpen(ViewportPanelId),
            "the default panels are open");
     expect(headers, "the default panels have tab headers");
     auto area = content.area->GetGeometry().WindowBounds();
@@ -258,30 +258,30 @@ void CheckPixels(const ShellImageView& image, Color background, const ShellConte
     expect(HasMarksOnOwnBackground(image, statusRect), "the status bar text is drawn");
     expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(LogPanelId))),
            "the Output Log tab header is drawn");
-    expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(PartsPanelId))),
-           "the Tool Parts tab header is drawn");
+    expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(ViewportPanelId))),
+           "the Viewport tab header is drawn");
 }
 
-// 배치 왕복 검사다(Docs/Design/RocksStrata 20.5절 — 메모리 안): Tool Parts를 닫은 배치를 떠 두고
-// Reset Layout이 둘 다 열고, 그 배치를 적용하면 Tool Parts가 닫히고, 다시 Reset하면 둘 다 열린다.
-// 패널 열림(Window 메뉴 체크 표시의 원천)이 독 영역을 따른다. 끝나면 기본 배치로 돌아간다.
+// 배치 왕복 검사다(Docs/Design/RocksStrata 20.5절 — 메모리 안): 레벨 뷰포트 자리를 닫은 배치를 떠
+// 두고 Reset Layout이 둘 다 열고, 그 배치를 적용하면 뷰포트 자리가 닫히고, 다시 Reset하면 둘 다
+// 열린다. 패널 열림(Window 메뉴 체크 표시의 원천)이 독 영역을 따른다. 끝나면 기본 배치로 돌아간다.
 void CheckLayoutRoundTrip(Allocator& allocator, const ShellContent& content,
                           const PanelRegistry& panels, ShellLayout& layout,
                           const auto& expect) noexcept {
     ui::DockManager& area = *content.area;
     const auto bothOpen = [&]() noexcept {
-        return panels.IsOpen(LogPanelId) && panels.IsOpen(PartsPanelId);
+        return panels.IsOpen(LogPanelId) && panels.IsOpen(ViewportPanelId);
     };
     expect(layout.HasDefault() && !layout.IsPersistent(),
            "the default layout is captured and no user layout file is used");
     Array<uint8> saved(allocator);
-    const bool closed = area.CloseTab(PartsPanelId).IsOk();
-    expect(closed && panels.IsOpen(LogPanelId) && !panels.IsOpen(PartsPanelId),
+    const bool closed = area.CloseTab(ViewportPanelId).IsOk();
+    expect(closed && panels.IsOpen(LogPanelId) && !panels.IsOpen(ViewportPanelId),
            "the panel check state follows a closed panel");
     expect(area.SaveLayout(ShellLayoutVersion, saved).IsOk(), "the layout is serialized");
     expect(layout.Reset().IsOk() && bothOpen(), "Reset Layout reopens the default panels");
     expect(area.RestoreLayout(ShellLayoutVersion, saved.View()).IsOk() &&
-               panels.IsOpen(LogPanelId) && !panels.IsOpen(PartsPanelId),
+               panels.IsOpen(LogPanelId) && !panels.IsOpen(ViewportPanelId),
            "a saved layout restores the closed panel state");
     expect(layout.Reset().IsOk() && bothOpen(), "Reset Layout returns to the default layout");
 }
@@ -1397,9 +1397,9 @@ void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& 
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
 // 확장 검사는 주 창 캡처를 쓸 수 있다(Inspector.ppm — 29장 29.5절).
 void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                 const ShellContent& content, const PanelRegistry& panels,
-                 ShellExtensions& extensions, ShellAssets& assets, bool scratchProject,
-                 StringView selfTestType, const auto& expect) noexcept {
+                 const ShellContent& content, PanelRegistry& panels, ShellExtensions& extensions,
+                 ShellAssets& assets, bool scratchProject, StringView selfTestType,
+                 const auto& expect) noexcept {
     EditorAssetSession& session = assets.Session();
     expect(session.IsOpen() && !session.IsEngineOnly(), "the asset session is open with a project");
     expect(session.IsOpen() && !session.Layout().ContentDirectory(AssetMount::Engine).IsEmpty(),
@@ -1428,9 +1428,12 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
                                      .capture = PanelSelfCheckCapture::CreateLambda(capture),
                                      .selfTestType = selfTestType}),
            "the panel extension checks pass");
-    // 부품 갤러리 쪽 검사다(29장 ST6e1): Tool Parts 탭을 앞으로 내고 쪽마다 골라 selfCheck를
-    // 부른다.
-    const bool front = content.area->ActivateTab(PartsPanelId).IsOk();
+    // 부품 갤러리 쪽 검사다(29장 ST6e1): Tool Parts는 기본 배치에서 닫혀 있다(20.9절 STD157 — 개발
+    // 도구). Window 메뉴와 같은 길(등록부 Open)로 열어 쪽마다 골라 selfCheck를 부르고 다시 닫는다.
+    expect(panels.IsRegistered(PartsPanelId) && !panels.IsOpen(PartsPanelId),
+           "the Tool Parts panel is registered and closed by default");
+    const bool front =
+        panels.Open(PartsPanelId).IsOk() && content.area->ActivateTab(PartsPanelId).IsOk();
     SharedPtr<ui::Element> parts = panels.Content(PartsPanelId);
     auto* gallery = parts ? ui::ElementCast<ToolPartsGallery>(parts.Get()) : nullptr;
     expect(front && gallery != nullptr, "the Tool Parts panel is the parts gallery");
@@ -1443,6 +1446,10 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
                                        .selfTestType = selfTestType}),
                "the parts gallery page checks pass");
     }
+
+    parts.Reset();
+    expect(content.area->CloseTab(PartsPanelId).IsOk() && !panels.IsOpen(PartsPanelId),
+           "the Tool Parts panel closes again");
 }
 
 } // namespace
