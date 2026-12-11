@@ -97,6 +97,15 @@ inline const uint64* VmContainerElement(const VmBuffer* buffer, uint32 index) no
            uint64(index) * (uint32(buffer->keySlots) + buffer->valueSlots);
 }
 
+// TagSet 버퍼의 명시 태그 번호다(정규형 — 오름차순·중복 없음, ScriptRuntime 22절 a-D2). null은 빈
+// 집합이다. 전제: buffer가 null이 아니면 kind가 TagSet이다 — 호출자가 확인한다. 버퍼가 살아 있는
+// 동안 유효하다.
+inline Span<const uint64> VmTagSetTags(const VmBuffer* buffer) noexcept {
+    return buffer == nullptr ? Span<const uint64>()
+                             : Span<const uint64>(reinterpret_cast<const uint64*>(buffer->Bytes()),
+                                                  buffer->count);
+}
+
 // 문자열 버퍼의 내용이다(null이면 빈 view). 버퍼가 살아 있는 동안 유효하다.
 inline StringView VmStringOf(const VmBuffer* buffer) noexcept {
     return buffer == nullptr ? StringView() : StringView(buffer->Bytes(), buffer->count);

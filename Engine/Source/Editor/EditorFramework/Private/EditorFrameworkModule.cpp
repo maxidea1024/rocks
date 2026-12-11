@@ -61,23 +61,18 @@ constexpr uint32 ShellWidth = 1600;
 constexpr uint32 ShellHeight = 900;
 // 시작 화면을 넘기기 전 그리지 않은 Step 뒤에 기다리는 시간(밀리초)이다(16.14절).
 constexpr uint32 SplashPollMilliseconds = 16;
-// 글자 레이블을 셸 글꼴로 셰이핑해 만드는 함수다(제목·메뉴·탭·패널 — 셰이핑 실패는 원인을
-// 남긴다). Delegate는 복사되지 않으므로 쓰는 곳마다 새로 만든다.
-PanelLabelFactory MakeLabelFactory(Allocator& allocator, ui::FontText& font) noexcept {
-    ui::FontText* shaper = &font;
+// 글자 레이블을 패널 셰이퍼로 묶어 만드는 함수다(창 제목·메뉴·탭·상태 표시줄·패널 — 그 창의
+// 언어로 풀린다, Docs/Design/Localization 9.2c절 LZ2c2). 실패는 원인을 남긴다. Delegate는 복사되지
+// 않으므로 쓰는 곳마다 새로 만든다.
+PanelLabelFactory MakeLabelFactory(Allocator& allocator,
+                                   const SharedPtr<ui::TextShaper>& shaper) noexcept {
     Allocator* labels = &allocator;
     return PanelLabelFactory::CreateLambda(
-        [labels, shaper](StringView text,
-                         const ui::FontStyle& style) noexcept -> Result<SharedPtr<ui::TextLabel>> {
-            auto label = SharedPtr<ui::TextLabel>::TryMake(*labels, *labels);
+        [labels, shaper](const Text& text, const ui::FontStyle& style) noexcept {
+            auto label = ui::MakeStyledLabel(*labels, shaper, text, style);
             if (!label) {
-                return label;
-            }
-
-            if (auto shaped = shaper->SetText(*label.Value(), text, style); !shaped) {
-                Log::Error(LogEditorFramework, "Shell text could not be shaped ({Error}): {Text}",
-                           ErrorCodeName(shaped.Error()), text);
-                return Result<SharedPtr<ui::TextLabel>>::Failure(shaped.Error());
+                Log::Error(LogEditorFramework, "A shell label could not be made ({Error}): {Text}",
+                           ErrorCodeName(label.Error()), text.SourcePattern());
             }
 
             return label;
@@ -185,17 +180,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                  EditorCommands& commands, const ShellCommandSets& shellCommands,
                  EditorNotifications& notifications) noexcept {
     Allocator& allocator = *args.allocator;
-    const PanelLabelFactory makeLabel = MakeLabelFactory(allocator, font);
-    // 셸 문자열 문맥이다. 번역 catalog 파일·culture 설정은 SO10 후속(현지화 LZ3 TextService)이라
-    // 지금은 원문 언어다(16.13절).
+    // 셸 문맥이다(패널 내용 함수의 PanelContext::texts·독 영역 spawner 이름 — 화면 문구는 레이블이
+    // 그 창의 언어로 푼다, Docs/Design/Localization 9.2c절). 언어 설정은 현지화 LZ3 TextService.
     const TextContextSnapshot textContext = TextContextSnapshot::Source();
-    ShellTexts texts(allocator);
-    if (auto resolved = texts.Resolve(textContext); !resolved) {
-        Log::Error(LogEditorFramework, "The shell texts could not be resolved ({Error})",
-                   ErrorCodeName(resolved.Error()));
-        return ExitCode(ShellExit::WindowFailed);
-    }
-
     auto styles = MakeShellStyles(allocator);
     if (!styles) {
         Log::Error(LogEditorFramework, "The shell styles could not be registered ({Error})",
@@ -203,8 +190,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    const ShellResources resources{
-        .texts = texts, .styles = *styles.Value().registry, .strata = *styles.Value().strata};
+    const ShellResources resources{.styles = *styles.Value().registry,
+                                   .strata = *styles.Value().strata};
     ui::VectorImageAtlas icons(allocator, renderer);
     // 창 테두리·독·도구 부품이 엔진 공용 그림을 쓴다.
     if (auto registered = ui::RegisterEngineUiImages(icons); !registered) {
@@ -273,6 +260,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 글자 레이블 factory다(창 제목·메뉴·탭·상태 표시줄·패널이 같은 패널 셰이퍼로 묶는다).
+    const SharedPtr<ui::TextShaper> labelShaper = shaper.Value();
+    const PanelLabelFactory makeLabel = MakeLabelFactory(allocator, labelShaper);
     // 셸 레벨 재료다(24.5절 세부 9): 패널이 레벨 세션을 빌리고(패널 내용은 독 영역이 쥔다 — 독
     // 영역보다 오래 산다) 메뉴·창 제목·닫기 guard가 쓰므로 독 영역·등록부·창 집합보다 먼저 만들어
     // 나중에 부순다. 에셋 재료보다는 먼저 부서진다(세션 closer).
@@ -311,7 +301,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 등록부보다 먼저 만들어 나중에 부순다. 패널 열기는 등록부를 가리키므로 등록부보다 먼저 푼다.
     ShellAssetBrowsing assetBrowsing(allocator);
     PanelRegistry panels(allocator, *content.Value().area, textContext,
-                         MakeLabelFactory(allocator, font),
+                         MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),
                                        .assetEvents = &assets.Events(),
@@ -343,7 +333,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 주 메뉴 등록이다(25장 STD81). 메뉴 동작이 패널 등록부·배치·레벨을 가리키므로 그보다 나중에
     // 만들어 먼저 놓는다(소멸이 소유자를 놓는다).
     // 사용자 파일 저장 실패 알림이다(27장 STD95 — 메뉴 Save Layout이 가리키므로 메뉴보다 먼저).
-    ShellFileNotices fileNotices(allocator, commands, notifications, texts);
+    ShellFileNotices fileNotices(allocator, commands, notifications);
     if (auto attached = fileNotices.Attach(); !attached) {
         Log::Error(LogEditorFramework, "The user file notices could not attach ({Error})",
                    ErrorCodeName(attached.Error()));
@@ -351,25 +341,19 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     // 작업 진행 표시다(28장 STD99 — 상태 표시줄 진행 영역·실패 알림). 실패 알림 단추가 가리키므로
-    // 창 집합보다 먼저 만들어 나중에 부순다. 서식을 못 만들면 Warning이고 글만 줄어든다.
-    ShellProgress progress(allocator, notifications, texts, content.Value().progress.Get());
-    (void)progress.Initialize();
-    ShellMenus shellMenus(menus, panels, layout, levels, texts, fileNotices);
+    // 창 집합보다 먼저 만들어 나중에 부순다.
+    ShellProgress progress(allocator, notifications, content.Value().progress.Get());
+    progress.Initialize();
+    ShellMenus shellMenus(menus, panels, layout, levels, fileNotices);
     if (auto registered = shellMenus.Register(); !registered) {
         Log::Error(LogEditorFramework, "The shell menus could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    // 창 제목·창 단추 툴팁은 패널 셰이퍼로 묶는다(언어 전환을 따른다 — PanelLabelFactory의 Text
-    // 전환은 LZ2c).
-    const SharedPtr<ui::TextShaper> titleShaper = shaper.Value();
-    ui::UiWindowSet windows(
-        allocator, renderer, {}, icons,
-        ui::UiWindowSet::TitleFactory::CreateLambda(
-            [&allocator, titleShaper](const Text& text, const ui::FontStyle& style) noexcept {
-                return ui::MakeStyledLabel(allocator, titleShaper, text, style);
-            }));
+    // 창 제목·창 단추 툴팁도 같은 레이블 factory로 묶는다(언어 전환을 따른다).
+    ui::UiWindowSet windows(allocator, renderer, {}, icons,
+                            MakeLabelFactory(allocator, labelShaper));
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
     if (auto styled = windows.SetStyleRegistry(styles.Value().registry); !styled) {
@@ -535,7 +519,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    if (auto registered = RegisterShellPanels(panels, makeLabel, resources, outputLog);
+    if (auto registered = RegisterShellPanels(panels, makeLabel, resources, outputLog, extensions);
         !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }

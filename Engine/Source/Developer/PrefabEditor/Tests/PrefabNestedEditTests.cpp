@@ -102,6 +102,12 @@ ObjectHandle StrongOf(World& world, ObjectHandle link) noexcept {
     return TargetsOf(world, link).strong;
 }
 
+// 주소가 G(LayerNode) 층 안이거나 G 자신인지다.
+bool UnderLayerPath(const PrefabNodeAddress& address) noexcept {
+    return address.node == LayerNode ||
+           (!address.instancePath.IsEmpty() && address.instancePath[0] == LayerNode);
+}
+
 } // namespace
 
 // variant 세션에 G 더하기(15.29.18절): 새 id가 세션 Variant()가 되고 옛 항목은 없다. 새 원형은 층
@@ -899,6 +905,82 @@ TEST(PrefabEditing_RemoveNestedDropsAttachedNodes) {
     CHECK(RecordOf(open, removed.Value())->added.IsEmpty());
     REQUIRE(open.Resave(session, VariantId));
     CHECK(save.Asset(VariantId)->overrides.added.IsEmpty());
+}
+
+// 빼기의 고아 옮기기(Docs/Design/Prefab 16.18절): V(Pair + G 층 Duo)에 Pair target score와 층 extra
+// score를 둔 뒤 Pair에서 target, Duo에서 extra를 지워 저장하면 열기 spawn이 둘 다 고아로 표에 둔다.
+// G를 빼면 층 밖 target 값은 옮기고 층 안 extra 값은 Warning 뒤 버린다 — 다음 기록에 G 층 주소가
+// 없고 다시 저장한 V에 target 값이 남는다.
+TEST(PrefabEditing_RemoveNestedCarriesOutsideLayer) {
+    SaveScene save("prefab-nested-edit-carries");
+    REQUIRE(save.ready);
+    REQUIRE(save.NewPrefab(PairId, PairPath) && save.NewPrefab(DuoId, DuoPath) &&
+            save.NewPrefab(VariantId, VariantPath));
+    World& world = *save.side.world;
+    Allocator& allocator = save.scene.env.allocator;
+    const ObjectHandle holder = save.Spawn<SaveActor>();
+    const ObjectHandle target = save.Spawn<SaveActor>();
+    const ObjectHandle sub = save.Spawn<SubobjectActor>();
+    const ObjectHandle extra = save.Spawn<SaveActor>();
+    const ObjectHandle pair[] = {holder, target};
+    const ObjectHandle duo[] = {sub, extra};
+    REQUIRE(save.Save(MakePrefabBodySaveInput(pair), PairId));
+    REQUIRE(save.Save(MakePrefabBodySaveInput(duo), DuoId));
+    const Guid targetNode = EntityOf(world, target);
+    const Guid extraNode = EntityOf(world, extra);
+
+    auto edit = PlaceLayered(save, PrefabVariantEditGuid(FixedId(VariantId)), PairId);
+    REQUIRE(edit);
+    auto editTarget = FindPrefabNode(*save.side.prefabs, edit.Value(), targetNode);
+    auto editExtra = LayerNodeOf(*save.side.prefabs, edit.Value(), extraNode);
+    REQUIRE(editTarget && editExtra);
+    REQUIRE(SetScore(world, editTarget.Value(), SessionScore));
+    REQUIRE(SetScore(world, editExtra.Value(), LayerScore));
+    REQUIRE(save.Save(VariantInput(save, edit.Value()), VariantId));
+    const ObjectHandle pairLeft[] = {holder};
+    const ObjectHandle duoLeft[] = {sub};
+    REQUIRE(save.Save(MakePrefabBodySaveInput(pairLeft), PairId));
+    REQUIRE(save.Save(MakePrefabBodySaveInput(duoLeft), DuoId));
+
+    OpenWorld open(save);
+    REQUIRE(open.ready);
+    PrefabEditSession session(allocator);
+    REQUIRE(open.Open(session, VariantId));
+    const PrefabInstanceRecord* opened = RecordOf(open, session.Variant());
+    REQUIRE(opened != nullptr);
+    CHECK(opened->unapplied.Size() == 2);
+
+    LogCount drops("drops a carried entry");
+    REQUIRE(drops.started);
+    Array<PrefabOverrideIssue> issues(allocator);
+    auto removed = RemovePrefabAddedNested(
+        session, EditInput(save, open, session, session.Variant(), &issues), LayerNode);
+    REQUIRE(removed);
+    CHECK(drops.Count() == 1);
+    const PrefabInstanceRecord* record = RecordOf(open, removed.Value());
+    REQUIRE(record != nullptr);
+    REQUIRE(record->unapplied.Size() == 1);
+    const PrefabOverrideEntryRef entry = record->unapplied[0];
+    CHECK(entry.kind == PrefabOverrideEntryKind::Value);
+    const PrefabOverrideSet& set = record->overrides;
+    const PrefabNodeAddress& address = set.addresses[set.values[entry.entry].address - 1];
+    CHECK(address.node == targetNode);
+    CHECK(address.instancePath.IsEmpty());
+    for (const PrefabNodeAddress& kept : set.addresses) {
+        CHECK(!UnderLayerPath(kept));
+    }
+
+    REQUIRE(open.Resave(session, VariantId));
+    const PrefabOverrideSet& saved = save.Asset(VariantId)->overrides;
+    bool targetKept = false;
+    for (const PrefabValueOverride& value : saved.values) {
+        targetKept = targetKept || saved.addresses[value.address - 1].node == targetNode;
+    }
+
+    CHECK(targetKept);
+    for (const PrefabNodeAddress& kept : saved.addresses) {
+        CHECK(!UnderLayerPath(kept));
+    }
 }
 
 } // namespace rocks::prefab_placement_test::nested_edit_file

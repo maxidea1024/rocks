@@ -5,6 +5,7 @@
 #include "MaterialSceneCoverage.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneMsaa.h"
+#include "MaterialSceneNoise.h"
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneTransmission.h"
 
@@ -47,6 +48,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <RenderBase/BuiltinResources.h>
+#include <RenderBase/NoiseTextures.h>
 #include <RenderBase/CookedTexture.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/PipelineCache.h>
@@ -132,18 +134,26 @@ enum class TestMaterial : uint8 {
     ProfileBelowThreshold,
     // opacity 1 반투명 profile A(RS9b2b3 32.6.17절 — 장면 I만 쓴다).
     ProfileTranslucent,
+    // 투과 법선 배율 0.9 profile T(SP_Transmission — RS9b2c3a 32.7.7절, 장면 I 두께 계단 판 B만
+    // 쓴다).
+    ProfileTransmission,
     // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
     ClearCoatNoBottomNormal,
+    // noise LUT(MaterialSystem 6.13절 MS2f3 — Unlit, emissive = Noise LUT 함수 셋, noise LUT 장면만
+    // 쓴다).
+    NoiseLut,
     Count
 };
 
 constexpr uint32 TestMaterialCount = static_cast<uint32>(TestMaterial::Count);
-// 쿠킹 콘텐츠마다 읽는 시험 머티리얼 범위다(TestContent는 처음부터, ClearCoat 아래 법선 콘텐츠는
-// 끝의 둘).
-constexpr uint32 TestContentMaterialEnd = static_cast<uint32>(TestMaterial::ClearCoatBottomNormal);
-constexpr uint32 ClearCoatNormalMaterialBegin = TestContentMaterialEnd;
+// 시험 머티리얼이 ClearCoat 아래 법선 콘텐츠(Programs/Sandbox/TestContentClearCoatNormal)의
+// 것인가다. 나머지는 모두 TestContent의 것이다(쿠킹 콘텐츠마다 자기 머티리얼만 읽는다).
+constexpr bool IsClearCoatNormalMaterial(uint32 index) noexcept {
+    return index == static_cast<uint32>(TestMaterial::ClearCoatBottomNormal) ||
+           index == static_cast<uint32>(TestMaterial::ClearCoatNoBottomNormal);
+}
 constexpr const char* MaterialPaths[TestMaterialCount] = {
     "/Game/Materials/M_UnlitConstant",
     "/Game/Materials/M_UnlitTexture",
@@ -175,8 +185,10 @@ constexpr const char* MaterialPaths[TestMaterialCount] = {
     "/Game/Materials/M_ProfileNone",
     "/Game/Materials/M_ProfileBelowThreshold",
     "/Game/Materials/M_ProfileTranslucent",
+    "/Game/Materials/M_ProfileTransmission",
     "/Game/Materials/M_ClearCoatBottomNormal",
-    "/Game/Materials/M_ClearCoatNoBottomNormal"};
+    "/Game/Materials/M_ClearCoatNoBottomNormal",
+    "/Game/Materials/M_NoiseLut"};
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[TestMaterialCount][3] = {
@@ -187,7 +199,8 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -1015,9 +1028,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 32, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 34, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -1069,8 +1084,9 @@ render::RenderMaterialId MaterialIdOf(TestMaterial material) noexcept {
 // 엔진 기본 머티리얼의 렌더 id다(시험 머티리얼 다음 index).
 constexpr render::RenderMaterialId EngineDefaultMaterialId{SlotHandle{TestMaterialCount, 1}};
 
-// TestContent의 subsurface profile 수다(SP_SkinDefault·SP_SkinCustom — 장면 I).
-constexpr usize TestContentProfileCount = 2;
+// TestContent의 subsurface profile 수다(SP_SkinDefault·SP_SkinCustom — 장면 I, SP_Transmission —
+// 두 판 두께 계단).
+constexpr usize TestContentProfileCount = 3;
 
 // LoadedContent::profiles 위치의 렌더러 profile id다.
 render::RenderSubsurfaceProfileId ProfileIdAt(usize position) noexcept {
@@ -3429,6 +3445,212 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
 }
 
 // ---------------------------------------------------------------------------------------------
+// noise LUT 장면(MaterialSystem 6.13절 MS2f3 — MPQ-NoiseTexture 후속 b)
+// ---------------------------------------------------------------------------------------------
+
+// noise LUT 장면이다: 장면 F와 같은 배치의 plane(view 전체를 덮는다)에 M_NoiseLut를 입힌다.
+const SceneInstance NoisePlane{Shape::Plane, TestMaterial::NoiseLut, CoveragePlane.localToWorld};
+// 둘째 프레임을 읽는다(첫 프레임이 장면을 더한다).
+constexpr uint64 NoiseSceneExportFrame = FirstFrame + 1;
+// 렌더러 장면 id다(실행마다 렌더러를 새로 만든다).
+constexpr render::RenderSceneId NoiseSceneId{7, 7, 0};
+
+// 픽셀 중심 광선이 noise plane에 맞은 곳의 UV다(픽셀마다 둘 — 맞지 않으면 NoiseSceneMissUv 둘).
+void ReferenceNoiseUv(const render::RenderView& view, Array<double>& out) noexcept {
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    const Mat4d inverse = (NoisePlane.localToWorld * toCameraRelative).TryInverse().Value();
+    const int32 width = view.bufferSize.x;
+    for (int32 y = 0; y < view.bufferSize.y; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
+            double t = 1e300;
+            double u = 0.0;
+            double v = 0.0;
+            const bool hit =
+                IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
+                              inverse.TransformVector(direction), false, frontSign, t, u, v);
+            const usize pixel = static_cast<usize>(y) * width + x;
+            out[pixel * 2] = hit ? u : NoiseSceneMissUv;
+            out[pixel * 2 + 1] = hit ? v : NoiseSceneMissUv;
+        }
+    }
+}
+
+// noise LUT 장면을 그려 마지막 프레임의 두 view 장면 색을 읽는다(6.13절 MS2f3). view는 Forward+와
+// 같은 카메라 Deferred이고(AA 없음) 광원이 없다(Unlit). 렌더러 GPU desc가 내장 팩을 받아 메시
+// pass가 noise 시스템 텍스처를 묶는다(Renderer 21.13절).
+void RunNoiseScene(graphics::Device& device, Allocator& allocator,
+                   render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                   render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
+                   LoadedContent& content, const MaterialMesh& plane,
+                   Array<render::RenderHandle>& removals, NoiseSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    if (!out.uv.TryResize(pixels * 2)) {
+        Check(false, "the noise LUT scene allocates its reference UVs");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the noise LUT scene renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    // 내장 팩 noise 텍스처가 장치에서 RenderBase 표와 byte 단위로 같은가(11.5절 — 값 대조의 전제).
+    {
+        const render::BuiltinTexture sources[] = {render::BuiltinTexture::PerlinGradient2D,
+                                                  render::BuiltinTexture::PerlinGradient3D};
+        const Span<const uint8> tables[] = {render::PerlinGradient2DTexels(),
+                                            render::PerlinGradient3DTexels()};
+        bool same = content.builtins != nullptr;
+        for (usize index = 0; same && index < 2; ++index) {
+            Array<uint8> bytes(allocator);
+            same = bytes.TryResize(tables[index].Size()) &&
+                   device.ReadTexture(content.builtins->Texture(sources[index]), 0, 0, bytes.View())
+                       .IsOk() &&
+                   memcmp(bytes.Data(), tables[index].Data(), tables[index].Size()) == 0;
+            if (!same) {
+                printf("    noise LUT scene: builtin noise texture %u differs from its table\n",
+                       static_cast<unsigned>(index));
+            }
+        }
+
+        Check(same, "the builtin noise textures hold the RenderBase tables on the device");
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(plane, true)};
+    const render::RenderMaterialId section = MaterialIdOf(NoisePlane.material);
+    render::RenderInstanceAdd instanceAdd;
+    instanceAdd.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instanceAdd.desc.mesh = meshAdd.id;
+    instanceAdd.desc.localToWorld = NoisePlane.localToWorld;
+    instanceAdd.desc.actorWorldPosition = NoisePlane.localToWorld.GetTranslation();
+    instanceAdd.desc.flags = render::RenderInstanceVisible;
+    instanceAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&section, 1);
+    render::ViewDesc views[NoiseSceneViewCount];
+    render::ViewDesc& forward = views[NoiseSceneForwardView];
+    forward.id = render::ViewId{SlotHandle{NoiseSceneForwardView, 1}};
+    forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    forward.renderSize = out.size;
+    forward.bufferSize = out.size;
+    forward.post.antiAliasing = render::AntiAliasingMethod::None;
+    forward.post.ambientOcclusionIntensity = 0.0f;
+    views[NoiseSceneDeferredView] = forward;
+    views[NoiseSceneDeferredView].id = render::ViewId{SlotHandle{NoiseSceneDeferredView, 1}};
+    views[NoiseSceneDeferredView].renderPath = render::RenderPath::Deferred;
+    for (uint64 frame = FirstFrame; frame <= NoiseSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = NoiseSceneId;
+        packet.views = Span<const render::ViewDesc>(views, NoiseSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instanceAdd, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[NoiseSceneViewCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, NoiseSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, NoiseSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == NoiseSceneViewCount;
+            Check(ok,
+                  "the noise LUT scene applies, uploads and adds the scene passes of two views");
+            if (!ok) {
+                printf("    noise LUT scene frame %llu: graph '%.*s'\n",
+                       static_cast<unsigned long long>(frame),
+                       static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
+            }
+
+            if (ok && frame == NoiseSceneExportFrame) {
+                ReferenceNoiseUv(renderer.Views()[NoiseSceneForwardView].view, out.uv);
+                ok = ExportNoiseSceneFrame(graph, outputs[NoiseSceneForwardView],
+                                           outputs[NoiseSceneDeferredView], exported);
+                Check(ok, "the noise LUT scene outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the noise LUT scene graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the noise LUT scene frame");
+        if (ok && frame == NoiseSceneExportFrame) {
+            ReadNoiseSceneFrame(device, handles, exported, out);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// ---------------------------------------------------------------------------------------------
 // 장면 G(32.3절 RS9a1 — shading model)
 // ---------------------------------------------------------------------------------------------
 
@@ -3457,7 +3679,8 @@ const SceneInstance ShadingModelLoneCube{
     Shape::Cube, TestMaterial::LitConstant,
     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
           Rotator<double>(20.0, 45.0, 0.0), Vec3d(400.0, ShadingModelLoneViewY, 0.0))};
-constexpr uint32 ShadingModelInstanceCount = ShadingModelCubeCount + 1;
+// 장면 G 큐브 다섯 + (외톨이 큐브 또는 장면 I 투과 판 둘 — 32.7.7절)이다.
+constexpr uint32 ShadingModelInstanceCount = ShadingModelCubeCount + 2;
 // 장면 H 큐브다(32.4절 RS9a2b2 — 순서는 ClearCoatNormalCube*): 아래 법선 출력 큐브는 장면 G
 // ClearCoat 큐브 자리·회전, 출력 없는 큐브는 장면 G Subsurface 큐브 자리·회전이다.
 const SceneInstance ClearCoatNormalCubes[ClearCoatNormalCubeCount] = {
@@ -3491,6 +3714,18 @@ SceneInstance SubsurfaceTransmissionPlateInstance(uint32 transmissionCase) noexc
                                      SubsurfaceTransmissionPlateExtent(transmissionCase)),
                                SubsurfaceTransmissionPlateRotation(transmissionCase),
                                SubsurfaceTransmissionPlatePosition(transmissionCase))};
+}
+
+// 두께 계단 경우의 판 B(M_ProfileTransmission — 32.7.7절)다.
+SceneInstance SubsurfaceTransmissionPlateBInstance() noexcept {
+    return SceneInstance{Shape::Cube, TestMaterial::ProfileTransmission,
+                         Place(Vec3d(SubsurfaceTransmissionPlateBThickness,
+                                     SubsurfaceTransmissionPlateExtent(TransmissionCaseSteps),
+                                     SubsurfaceTransmissionPlateExtent(TransmissionCaseSteps)),
+                               SubsurfaceTransmissionPlateRotation(TransmissionCaseSteps),
+                               Vec3d(SubsurfaceTransmissionPlateBPosition[0],
+                                     SubsurfaceTransmissionPlateBPosition[1],
+                                     SubsurfaceTransmissionPlateBPosition[2]))};
 }
 
 static_assert(SubsurfaceTransmissionInstanceCount <= ShadingModelInstanceCount,
@@ -3545,9 +3780,15 @@ constexpr uint64 ShadingModelPointFrame = FirstFrame + 12;
 // 장면 I만: point 퇴화 축 투과 프레임(32.7.6절 — 판 아래 point)이다.
 constexpr uint64 ShadingModelPointAxisSetupFrame = FirstFrame + 13;
 constexpr uint64 ShadingModelPointAxisFrame = FirstFrame + 14;
+// 장면 I만: 두께 계단 투과 프레임(32.7.7절 RS9b2c3a — directional, 판 A·B)이다.
+constexpr uint64 ShadingModelStepsSetupFrame = FirstFrame + 15;
+constexpr uint64 ShadingModelStepsFrame = FirstFrame + 16;
+// 장면 I만: cascade 전환 투과 프레임(32.7.8절 RS9b2c3b1 — directional 단 둘)이다.
+constexpr uint64 ShadingModelCascadeSetupFrame = FirstFrame + 17;
+constexpr uint64 ShadingModelCascadeFrame = FirstFrame + 18;
 // 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
 // 재합성 자리, 픽셀은 대조하지 않는다).
-constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 15;
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 19;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
@@ -3750,6 +3991,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.csmResolution = TestShadowCsmResolution;
     desc.shadows.maxResolution = TestShadowMaxResolution;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
+    out.shadowSettings = desc.shadows;
     render::Renderer renderer(allocator, desc);
     // 월드가 없는 화면은 설정을 읽지 않으므로 표본 채널을 직접 준다(32.6.12절 — 장면 I atlas 기준).
     renderer.SetSubsurfaceSamplingChannel(SubsurfaceProfileSceneChannel);
@@ -3839,6 +4081,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         MaterialIdOf(SubsurfaceTransmissionPlateInstance(TransmissionCaseDirectional).material);
     render::RenderLightAdd transmissionLightAdds[TransmissionCaseCount];
     render::RenderLightId transmissionLightIds[TransmissionCaseCount];
+    // 두께 계단 경우의 판 B instance(판 A 뒤 번호 — 그 경우에 더하고 pass 순서 프레임에 뺀다)다.
+    const render::RenderInstanceId plateBId{SlotHandle{plateIndex + 1, 1}};
+    render::RenderInstanceAdd plateBAdd;
+    render::RenderMaterialId plateBSection =
+        MaterialIdOf(SubsurfaceTransmissionPlateBInstance().material);
     if (profileScene) {
         for (uint32 transmissionCase = 0; transmissionCase < TransmissionCaseCount;
              ++transmissionCase) {
@@ -3846,6 +4093,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             transmission.plate = SubsurfaceTransmissionPlateInstance(transmissionCase).localToWorld;
             transmission.light = SubsurfaceTransmissionLight(
                 transmissionCase, transmission.plate.GetTranslation(), true);
+            if (transmissionCase == TransmissionCaseCascadeBlend) {
+                // 카메라는 +X를 본다(회전 없음) — 판 가운데 view 깊이는 X 차다.
+                SetSubsurfaceTransmissionCascades(transmission.light,
+                                                  transmission.plate.GetTranslation().x - CameraX,
+                                                  render::ViewDesc{}.nearPlane, desc.shadows);
+            }
             plateMoves[transmissionCase] = render::RenderInstanceTransform{
                 plateId, transmission.plate, transmission.plate.GetTranslation(), true};
             transmissionLightIds[transmissionCase] =
@@ -3854,6 +4107,15 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 render::RenderLightAdd{transmissionLightIds[transmissionCase], transmission.light};
         }
 
+        SubsurfaceTransmissionCase& steps = out.transmissionCases[TransmissionCaseSteps];
+        steps.hasPlateB = true;
+        steps.plateB = SubsurfaceTransmissionPlateBInstance().localToWorld;
+        plateBAdd.id = plateBId;
+        plateBAdd.desc.mesh = meshAdd.id;
+        plateBAdd.desc.localToWorld = steps.plateB;
+        plateBAdd.desc.actorWorldPosition = steps.plateB.GetTranslation();
+        plateBAdd.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        plateBAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&plateBSection, 1);
         plateAdd.id = plateId;
         plateAdd.desc.mesh = meshAdd.id;
         plateAdd.desc.localToWorld = out.transmissionCases[TransmissionCaseDirectional].plate;
@@ -3977,11 +4239,23 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightUpdates =
                 Span<const render::RenderLightUpdate>(&transmissionLightOff, 1);
         } else if (frame == ShadingModelSpotSetupFrame || frame == ShadingModelPointSetupFrame ||
-                   frame == ShadingModelPointAxisSetupFrame) {
-            // 앞 경우의 광원을 빼고 이 경우의 광원을 더하고 판을 그 배치로 옮긴다(32.7절).
-            const uint32 next = frame == ShadingModelSpotSetupFrame    ? TransmissionCaseSpot
-                                : frame == ShadingModelPointSetupFrame ? TransmissionCasePoint
-                                                                       : TransmissionCasePointAxis;
+                   frame == ShadingModelPointAxisSetupFrame ||
+                   frame == ShadingModelStepsSetupFrame || frame == ShadingModelCascadeSetupFrame) {
+            // 앞 경우의 광원을 빼고 이 경우의 광원을 더하고 판을 그 배치로 옮긴다(32.7절). 두께
+            // 계단 경우는 판 B도 더한다(32.7.7절).
+            const uint32 next =
+                frame == ShadingModelSpotSetupFrame        ? TransmissionCaseSpot
+                : frame == ShadingModelPointSetupFrame     ? TransmissionCasePoint
+                : frame == ShadingModelPointAxisSetupFrame ? TransmissionCasePointAxis
+                : frame == ShadingModelStepsSetupFrame     ? TransmissionCaseSteps
+                                                           : TransmissionCaseCascadeBlend;
+            // 판 B는 두께 계단 경우에만 있다(그 설정 프레임에 더하고 다음 경우 설정 프레임에 뺀다).
+            if (next == TransmissionCaseSteps) {
+                packet.changes.adds = Span<const render::RenderInstanceAdd>(&plateBAdd, 1);
+            } else if (next == TransmissionCaseCascadeBlend) {
+                packet.changes.removes = Span<const render::RenderInstanceId>(&plateBId, 1);
+            }
+
             packet.changes.lightRemoves =
                 Span<const render::RenderLightId>(&transmissionLightIds[next - 1], 1);
             packet.changes.lightAdds =
@@ -3989,6 +4263,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.transforms =
                 Span<const render::RenderInstanceTransform>(&plateMoves[next], 1);
         } else if (frame == ShadingModelPassOrderFrame) {
+            // 마지막 투과 광원(cascade 전환)은 남긴다(pass 순서 프레임은 투과 광원이 있는 graph의
+            // 순서를 본다 — 픽셀 대조는 없다).
             packet.changes.fogChanged = true;
             packet.changes.fog = SceneEFog();
             packet.changes.skyAtmosphereChanged = true;
@@ -4010,6 +4286,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             : frame == ShadingModelSpotFrame       ? TransmissionCaseSpot
             : frame == ShadingModelPointFrame      ? TransmissionCasePoint
             : frame == ShadingModelPointAxisFrame  ? TransmissionCasePointAxis
+            : frame == ShadingModelStepsFrame      ? TransmissionCaseSteps
+            : frame == ShadingModelCascadeFrame    ? TransmissionCaseCascadeBlend
                                                    : TransmissionCaseCount;
         const bool transmissionFrame =
             transmissionCase != TransmissionCaseCount || frame == ShadingModelTransmissionOffFrame;
@@ -4085,6 +4363,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
                         instances[SubsurfaceTransmissionPlate] =
                             SubsurfaceTransmissionPlateInstance(transmissionCase);
+                        // 판 B는 두께 계단 경우에만 있다(32.7.7절).
+                        instances[SubsurfaceTransmissionPlateB] =
+                            SubsurfaceTransmissionPlateBInstance();
+                        const usize instanceCount = transmission.hasPlateB
+                                                        ? SubsurfaceTransmissionInstanceCount
+                                                        : SubsurfaceTransmissionInstanceCount - 1;
                         out.transmissionView = renderer.Views()[ShadingModelDeferredView].view;
                         out.transmissionViewIndex[SubsurfaceTransmissionScatterOff] =
                             SubsurfaceScatterOffView;
@@ -4094,8 +4378,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                         if (copied) {
                             ReferenceShadingModelPixels(
                                 out.transmissionView,
-                                Span<const SceneInstance>(instances,
-                                                          SubsurfaceTransmissionInstanceCount),
+                                Span<const SceneInstance>(instances, instanceCount),
                                 transmission.light.direction, transmission.pixels);
                         }
 
@@ -4241,7 +4524,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     if (out.kind == ShadingModelSceneKind::SubsurfaceProfile) {
         const render::RenderSubsurfaceProfileTable& table = renderer.SubsurfaceProfiles();
         const TestMaterial profileMaterials[SubsurfaceProfileSceneProfiles] = {
-            TestMaterial::ProfileSkinDefault, TestMaterial::ProfileSkinCustom};
+            TestMaterial::ProfileSkinDefault, TestMaterial::ProfileSkinCustom,
+            TestMaterial::ProfileTransmission};
         bool live = true;
         for (uint32 index = 0; index < SubsurfaceProfileSceneProfiles; ++index) {
             const uint32 material = static_cast<uint32>(profileMaterials[index]);
@@ -7554,9 +7838,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             const CookedManifest& manifest = assets->Manifest();
             content.clearCoatBottomNormal =
                 (manifest.shaderSettings & CookedManifestShaderSettingClearCoatBottomNormal) != 0;
-            const uint32 materialBegin = testContent ? 0u : ClearCoatNormalMaterialBegin;
-            const uint32 materialEnd = testContent ? TestContentMaterialEnd : TestMaterialCount;
-            for (uint32 index = materialBegin; index < materialEnd; ++index) {
+            for (uint32 index = 0; index < TestMaterialCount; ++index) {
+                if (IsClearCoatNormalMaterial(index) == testContent) {
+                    continue;
+                }
+
                 AssetId id{};
                 for (const CookedManifestEntry& entry : manifest.entries) {
                     if (entry.pathHint.View() == StringView(MaterialPaths[index])) {
@@ -7610,8 +7896,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 loaded = content.profileAdds.TryPushBack(add).IsOk();
             }
 
-            loaded = loaded && (!testContent || content.profiles.Size() == TestContentProfileCount);
-            loaded = loaded && (!testContent || content.textures.Size() == SwapTextureIndex + 1);
+            if (testContent && content.profiles.Size() != TestContentProfileCount) {
+                printf("    the test materials reference %zu subsurface profiles, expected %zu\n",
+                       content.profiles.Size(), TestContentProfileCount);
+                loaded = false;
+            }
+
+            if (testContent && content.textures.Size() != SwapTextureIndex + 1) {
+                printf("    %zu test textures were uploaded, expected %zu\n",
+                       content.textures.Size(), SwapTextureIndex + 1);
+                loaded = false;
+            }
+
             if (loaded && testContent) {
                 content.swapTexture =
                     render::RenderTextureRef{content.textures[SwapTextureIndex].handle.slot};
@@ -7725,6 +8021,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckCoverageScene(name, coverageRuns, &Check);
+            }
+
+            // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).
+            if (meshes && testContent) {
+                NoiseSceneReadback noiseRun(allocator);
+                RunNoiseScene(device, allocator, handles, *resources.Shaders(),
+                              *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                              content, plane, removals, noiseRun);
+                CheckNoiseScene(noiseRun, &Check);
             }
 
             // 장면 G(shading model — GBuffer D 모델 넷)를 그려 대조한다(32.3절 RS9a1).

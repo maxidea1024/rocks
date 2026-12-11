@@ -3,6 +3,12 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 130(2026-12-11): EI5a1 구현(18장 22.4절 — VM host 언어 함수·`NewTagSet`, 공급자 표, Tag 내장, `SetTagDictionary`·ScriptSession 연결). capturable 표지는 SL 필드 초기값이 상수식이라 뺐다(22.2절 a-D3).
+- 개정 129(2026-12-11): EI5a 설계(18장 22절 — 이름 번호 공간, TagSet 정규형·UE 의미, VM host 언어 함수 묶기·capturable, runtime 리터럴 공급자·언어 함수 표, Tag 내장과 Tags 의존 근거, `SetTagDictionary`, 하위 단계 a1·a2).
+- 개정 128(2026-12-11): EI5 계획(17장 21절 — 하위 단계 EI5a 리터럴 묶기 틀·Tag, EI5b Loc·Text, EI5c 입력, EI5d CVar, EI5e Time 문맥, EI5f 오디오, EI5g 형식 빈자리, EI5h 컴파일 시 사전 대조, 미룸 목록, 리터럴 공급자 틀).
+- 개정 127(2026-12-11): EI3g g3a·g3b 구현(16장 20.7절 — VM `VmTraceSink`, 채널 `script`·`ScriptTraceRecorder`·모듈 시작 등록) — EI3g 끝.
+- 개정 126(2026-12-11): EI3g g3 결정(16장 20.6절 — Trace 채널 `script`).
+- 개정 125(2026-12-11): EI3g g2 결정·g2a·g2b 구현(16장 20.3–20.5절 — `ScriptTypeShare`, 함수표 dispatch, 모듈 합류·떠나기).
 - 개정 124(2026-12-11): EI3g 설계(16장 20절 — 하위 단계 g1 travel·g2 공유 등록·g3 Trace)와 g1 결정·구현(20.1·20.2절 — VM `ReleaseWorldState`, runtime `ReleaseWorld`·`BindRegistry`, `ScriptWorldEnd::Travel`, `Close`, 묶이지 않은 동안의 모듈).
 - 개정 123(2026-12-11): EI3f f3e 결정·구현(15장 19.14·19.15절 — Actor 물리 이벤트를 host 정의 이벤트로, 연결은 VM 발행자별 표, batch의 hook 다음 발행, hook 안 파괴 요청은 같은 batch 이벤트를 막지 않음, ID 상수).
 - 개정 122(2026-12-11): EI3f f3d 구현(15장 19.13절 — 접촉 쌍 시작·끝 외부 통지, `StructValueToVm`, Collision hook 전달, CollisionExit의 기본 hit).

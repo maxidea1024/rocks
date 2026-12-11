@@ -1,0 +1,334 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryBeam::color",
+      "id": "83c74ab8d5ee4555ac003014d608cb1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryBeam::width",
+      "id": "a4997d7c8bfc40b599ca6a91b94f4277",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::active",
+      "id": "803f0f768753445b820a20c61c6c0bfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::bigCount",
+      "id": "2e55f3ec48dc4d048b6c349f32819561",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::cell",
+      "id": "3013578837eb473d87546134b6099482",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::count",
+      "id": "af1ec87400e14beea31b64ee96dbf60a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::detail",
+      "id": "804f33d8e9184291936d5068200289bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::distance",
+      "id": "07ba1fedd2664e4fa7b2fd4f7ed7dcbd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::duration",
+      "id": "e229017d343346f3b60030c36e9fd999",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::entries",
+      "id": "0a49077a76ca462891dbcc19342c8869",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::expert",
+      "id": "0589e21052ee41be9f21bbce368d15f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::extra",
+      "id": "1097f66468f04b4c98258e98c7cec292",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::glow",
+      "id": "58c190c45f9e405c99aa0d0e0cad43a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::label",
+      "id": "725c8639a2d549489b21d759e84b08d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::labels",
+      "id": "18374244ca1b45848457b1f71466e12c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::level",
+      "id": "ebc318fb3bb644d8b526c5750ac2c826",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::limit",
+      "id": "f219ae13bf3140baa192b5027e572638",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::location",
+      "id": "c19d827f955b49b59fdf27726f7a5cce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::lockedCount",
+      "id": "25f08b15c44d40abbde9d38f3a48883a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::mode",
+      "id": "6620a20b6dce4de9b27740ec3856fde0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::numbers",
+      "id": "a4f93695172a40ed818574ff0ee2c6d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::offset",
+      "id": "a065767697d94e15830ed07bfc4b5890",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::partClass",
+      "id": "0498fea8e2774ce6b7e277b0f0cf546d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::payload",
+      "id": "e05af484c3e148e59bf71343ece6f810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::place",
+      "id": "d3d24e8c22d94b859db9527ea0391699",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::precise",
+      "id": "c5abe2b1aa3840b3b6ce570d7838fd00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::radius",
+      "id": "0c96af281bf447bdab2799188855e0e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::scores",
+      "id": "118e899f30284a9eb3dee0b67acededd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::shownCount",
+      "id": "beefe987aa6d4f37aedaefb9953d87cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::speed",
+      "id": "07cbb3a2643e416ab52743249dadd1ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::spin",
+      "id": "8a93d132cfd748e2845c607611692eff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::tag",
+      "id": "80ced11f1a49457fb8dc4904bc4a6084",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::target",
+      "id": "dbf9cdfb50054654a9641e848b2b519c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::tint",
+      "id": "7d9c214ca63c49f5aabd0b8f8b68fdd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::tuning",
+      "id": "40d3e3970fe94cc18a996f2ce3b95719",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::turn",
+      "id": "75600f3c30e245e1aed7d5abfd0693fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::useLimit",
+      "id": "4a6fd670c8a44574ae0bb4387641fd39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryEntry::amount",
+      "id": "49f8835cfe2744db958892ea91137726",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryEntry::weight",
+      "id": "6514012dee2c4c4bb95da89faff3831f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryPulse::rate",
+      "id": "1d51748490c2478f80db889cb051472d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryPulse::repeats",
+      "id": "34cc3df18a414e98a52b6855274f6573",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::inspector_gallery::InspectorGalleryActor",
+      "id": "523f080f4d6b4b50bed8a6c3b04ed3a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::inspector_gallery::InspectorGalleryBeam",
+      "id": "e60a2a58fce44fe688d1f257d8561b4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent",
+      "id": "6329d1cb76544ab2b91c0bc8e0a84f49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::inspector_gallery::InspectorGalleryEntry",
+      "id": "0e29d95a153f408a8cc8cc706baf83a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::inspector_gallery::InspectorGalleryMode",
+      "id": "6d775ea4ffed4bb69f21ac0217eab9be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::inspector_gallery::InspectorGalleryPulse",
+      "id": "aaca3cdcc4c541b89aa80f28b7c32589",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

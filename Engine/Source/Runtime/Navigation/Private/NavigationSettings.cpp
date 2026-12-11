@@ -47,7 +47,23 @@ Result<void> NavigationSettings::Validate(const NavigationSettings& settings) no
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!math::IsFinite(settings.activeTilesUpdateInterval) ||
+        settings.activeTilesUpdateInterval < 0.0) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation settings rejected: activeTilesUpdateInterval must be finite and "
+                     "not negative (0 updates every tick)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const usize count = settings.supportedAgents.Size();
+    if (count > NavMaxSupportedAgents) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation settings rejected: {Count} supported agents exceed the limit of "
+                     "{Limit}",
+                     count, NavMaxSupportedAgents);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (usize i = 0; i < count; ++i) {
         const NavAgentConfig& config = settings.supportedAgents[i];
         if (count > 1 && config.name.IsNone()) {

@@ -106,6 +106,16 @@ public:
     // persistId가 같은 마디의 키다(없으면 0 — 시험·펼침 복원).
     uint64 FindKey(StringView persistId) const noexcept;
 
+    // 단일 속성 보기의 행 키다(29장 ST6d3c): 기준 타입의 맨 위 필드(실효 이름 — toolName, 비면
+    // name)가 field인 행이 값 칸 있는 행(값·값 struct·Optional이고 그 값 공장이 등록부에 있음)이면
+    // 그 키, 없는 필드·숨긴 필드·범주·컨테이너·Instanced·공장 없는 행이면 0이다.
+    uint64 FindTopFieldRow(StringView field) const noexcept;
+
+    // 행의 복사 글자다(클립보드 복사와 같은 단일 값 표기 — struct 행은 "(X=1,Y=2,Z=3)" 꼴). 단일
+    // 속성 보기가 값 바뀜을 견준다. 오류: 복사할 수 없는 행(없는 키·섞인 값·읽기 실패) Unsupported,
+    // 읽기·형식 오류.
+    Result<void> CopyText(uint64 key, String& out) const noexcept;
+
     // key 행의 값 연결이다(없는 키도 handle은 만든다 — IsValid가 거짓).
     FieldHandle Handle(uint64 key) noexcept {
         return FieldHandle(*this, key);

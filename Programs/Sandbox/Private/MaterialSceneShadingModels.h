@@ -77,7 +77,9 @@ inline constexpr rocks::uint32 SubsurfaceProfileCubeCount = 5;
 // 장면 I 투과 프레임(32.6.19절 RS9b2c1)의 instance 수와 판 번호다: 큐브 다섯 뒤에 얇은 profile 판
 // (M_ProfileSkinDefault)을 더한다.
 inline constexpr rocks::uint32 SubsurfaceTransmissionPlate = SubsurfaceProfileCubeCount;
-inline constexpr rocks::uint32 SubsurfaceTransmissionInstanceCount = SubsurfaceProfileCubeCount + 1;
+// 두께 계단 경우(32.7.7절 RS9b2c3a)의 둘째 판(M_ProfileTransmission) 번호다.
+inline constexpr rocks::uint32 SubsurfaceTransmissionPlateB = SubsurfaceProfileCubeCount + 1;
+inline constexpr rocks::uint32 SubsurfaceTransmissionInstanceCount = SubsurfaceProfileCubeCount + 2;
 // 투과 프레임에서 광원 데이터를 복사하는 Deferred view 수와 순서다(산란 끔, 산란 켬).
 inline constexpr rocks::uint32 SubsurfaceTransmissionScatterOff = 0;
 inline constexpr rocks::uint32 SubsurfaceTransmissionScatterOn = 1;
@@ -96,10 +98,18 @@ inline constexpr rocks::uint32 TransmissionCaseDirectional = 0;
 inline constexpr rocks::uint32 TransmissionCaseSpot = 1;
 inline constexpr rocks::uint32 TransmissionCasePoint = 2;
 inline constexpr rocks::uint32 TransmissionCasePointAxis = 3;
-inline constexpr rocks::uint32 TransmissionCaseCount = 4;
+// 두께 계단(32.7.7절 — directional, 판 A 1 cm M_ProfileSkinDefault·판 B 2 cm
+// M_ProfileTransmission)이다.
+inline constexpr rocks::uint32 TransmissionCaseSteps = 4;
+// cascade 전환(32.7.8절 RS9b2c3b1 — directional 단 둘, 판 가운데가 0단 전환 구간 가운데)이다.
+inline constexpr rocks::uint32 TransmissionCaseCascadeBlend = 5;
+inline constexpr rocks::uint32 TransmissionCaseCount = 6;
 
-// 장면 I의 등록 profile 수(A·B)다.
-inline constexpr rocks::uint32 SubsurfaceProfileSceneProfiles = 2;
+// 장면 I의 등록 profile 수(A·B·T — T는 SP_Transmission, 32.7.7절)다.
+inline constexpr rocks::uint32 SubsurfaceProfileSceneProfiles = 3;
+inline constexpr rocks::uint32 SubsurfaceProfileSceneTransmission = 2;
+// SP_Transmission이 기본값에서 바꾼 법선 배율이다(asset-new 인자와 같다).
+inline constexpr float SubsurfaceTransmissionProfileNormalScale = 0.9f;
 inline constexpr double SubsurfaceProfileCubeBaseColor[3] = {0.7, 0.6, 0.5};
 inline constexpr double SubsurfaceProfileCubeRoughness = 0.5;
 // opacity는 × 255가 정수에 가까운 값이다(D a를 bit로 대조한다 — 0.5처럼 x.5인 값은 UNORM 변환의
@@ -148,6 +158,9 @@ struct SubsurfaceTransmissionCase {
 
     bool present = false;
     rocks::Mat4d plate;
+    // 둘째 판(두께 계단 경우만)이다.
+    bool hasPlateB = false;
+    rocks::Mat4d plateB;
     rocks::Array<ShadingModelPixel> pixels;
     rocks::render::RenderLightDesc light;
     rocks::Array<rocks::render::ShadowViewSetup> shadowViews;
@@ -165,10 +178,11 @@ struct ShadingModelSceneReadback {
           indirectGbufferB(allocator), indirectGbufferC(allocator), indirectGbufferD(allocator),
           skyCube(allocator), skyIrradiance(allocator), subsurfaceAtlas(allocator),
           directScatterLit(allocator), directScatterFinal(allocator), indirectScatterLit(allocator),
-          indirectScatterFinal(allocator), transmissionCases{SubsurfaceTransmissionCase(allocator),
-                                                             SubsurfaceTransmissionCase(allocator),
-                                                             SubsurfaceTransmissionCase(allocator),
-                                                             SubsurfaceTransmissionCase(allocator)},
+          indirectScatterFinal(allocator),
+          transmissionCases{
+              SubsurfaceTransmissionCase(allocator), SubsurfaceTransmissionCase(allocator),
+              SubsurfaceTransmissionCase(allocator), SubsurfaceTransmissionCase(allocator),
+              SubsurfaceTransmissionCase(allocator), SubsurfaceTransmissionCase(allocator)},
           transmissionOff{
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
@@ -184,6 +198,8 @@ struct ShadingModelSceneReadback {
     // CLEAR_COAT_BOTTOM_NORMAL)이다.
     bool clearCoatBottomNormal = false;
     rocks::IntVec2 size;
+    // 렌더러 그림자 설정(spot 해상도 fade 기대값 — 32.7.8절)이다.
+    rocks::render::ShadowSettings shadowSettings;
     // Forward+ view(Deferred view와 같은 카메라)다.
     rocks::render::RenderView view;
     rocks::Array<ShadingModelPixel> pixels;

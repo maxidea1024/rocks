@@ -178,6 +178,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationSettings::activeTilesUpdateInterval",
+      "id": "5a8055811cad417dad7f2e4d0e93c637",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::areas",
       "id": "69bbc0eeb0d9437d975fe1787026a3f9",
       "aliases": [],
@@ -187,6 +194,13 @@
       "kind": "field",
       "name": "rocks::NavigationSettings::dirtyAreaWarningSizeThreshold",
       "id": "5b6d7c9ec27d41b5841370e86c04d76f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettings::generateOnlyAroundInvokers",
+      "id": "729a2295431f477c849ffa04a79da87b",
       "aliases": [],
       "retired": false
     },

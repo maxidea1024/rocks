@@ -499,6 +499,33 @@ uint64 InspectorSource::FindKey(StringView persistId) const noexcept {
     return 0;
 }
 
+uint64 InspectorSource::FindTopFieldRow(StringView field) const noexcept {
+    if (field.IsEmpty() || editors_ == nullptr) {
+        return 0;
+    }
+
+    for (const InspectorNode& node : table_.nodes) {
+        // 기준 타입의 직접 필드 행이다(멤버·원소·구획 행이 아니다).
+        if (node.field == nullptr || node.pathCount != 1 || node.group != 0 ||
+            node.element != InspectorNoElement) {
+            continue;
+        }
+
+        const Span<const char> name =
+            node.field->toolName.Size() != 0 ? node.field->toolName : node.field->name;
+        if (StringView(name.Data(), name.Size()) != field) {
+            continue;
+        }
+
+        const bool valueRow = node.kind == InspectorNodeKind::Value ||
+                              node.kind == InspectorNodeKind::Struct ||
+                              node.kind == InspectorNodeKind::Optional;
+        return valueRow && editors_->Find(node.value) != nullptr ? node.key : 0;
+    }
+
+    return 0;
+}
+
 const FieldSchema* InspectorSource::FieldOf(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
     return node != nullptr ? node->field : nullptr;

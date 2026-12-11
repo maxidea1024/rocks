@@ -3,6 +3,7 @@
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Navigation/NavTileCoord.h>
+#include <Navigation/NavTileRange.h>
 
 namespace rocks {
 
@@ -43,6 +44,19 @@ public:
 
     // tile 중심이다(월드 cm — XY는 tile 가운데, Z는 navmesh 원점 높이). 빈 값은 원점이다.
     Vec3d TileCenter(NavTileCoord tile) const noexcept;
+
+    // tile 폭(cm)이다. 빈 값은 0이다.
+    double TileWidth() const noexcept;
+
+    // navmesh 원점이다(월드 cm — tile 좌표 기준). 빈 값은 원점이다.
+    Vec3d Origin() const noexcept;
+
+    // tile이 어느 빌드 경계의 tile 범위 안인지다(4.10절 NV4c — NavMeshBuilder::BuildTile이 빈
+    // tile을 내지 않는 좌표와 같은 판정). 빈 값은 거짓이다.
+    bool IsBoundsTile(NavTileCoord tile) const noexcept;
+
+    // 모든 빌드 경계 tile 범위의 외접 범위를 range에 넣는다. 경계가 없거나 빈 값이면 거짓이다.
+    bool BoundsTileRange(NavTileRange& range) const noexcept;
 
 private:
     friend class NavMeshBuilder;

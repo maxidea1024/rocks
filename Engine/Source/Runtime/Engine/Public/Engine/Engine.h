@@ -8,11 +8,16 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/ModuleTypeRegistrations.h>
 #include <Object/ObjectRegistry.h>
+#include <Tags/TagDictionary.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Subsystem.h>
 #include <World/World.h>
 
 namespace rocks {
+
+namespace platform {
+class FileSystem;
+} // namespace platform
 
 namespace config {
 class ConfigContext;
@@ -204,6 +209,15 @@ struct EngineConfig {
     // 엔진 이름 pool 한도다(Docs/Design/EngineRuntime 31.2절 — 엔진 Registry·모든 World가 함께 쓰고
     // entry는 엔진 종료까지 회수하지 않는다. 한도에 닿으면 새 이름 intern이 CapacityExceeded다).
     NamePoolConfig names;
+    // 엔진 태그 사전의 원천 폴더다(Docs/Design/TagDictionary.ko.md 7절 — 보통
+    // 엔진·프로젝트·플러그인 `Config/Tags`). Initialize가 엔진 Registry 전에 폴더마다 `*.json5`를
+    // 이름 순으로 읽어 등록된 C++ 선언(ROCKS_DEFINE_TAG)과 함께 사전을 빌드하고 C++ 선언 번호를
+    // 채운다(Engine::Tags). 없는 폴더는 건너뛴다. 원천 오류가 있으면 오류 목록을 로그에 남기고
+    // Initialize가 InvalidArgument로 실패한다 (깨진 사전으로 게임을 돌리지 않는다). 배열과 글자는
+    // Initialize가 끝날 때까지 살아야 한다.
+    Span<const StringView> tagDirectories;
+    // tagDirectories를 읽는 파일 시스템이다(빌림, 없으면 platform::PhysicalFileSystem()).
+    platform::FileSystem* tagFiles = nullptr;
     Span<const EngineSubsystemType> subsystems;
     EngineLoopHooks* hooks = nullptr;
     EngineClient* client = nullptr;
@@ -271,6 +285,9 @@ struct WorldCreateDesc {
     // 바깥 계층 Subsystem 조회 창이다. 비우면 엔진이 EngineSubsystem 조회 창을
     // 넣는다(GameInstance는 자기 Subsystem을 먼저 보고 엔진으로 넘기는 창을 넣는다 — 18절).
     OuterSubsystemLookup outerSubsystems;
+    // World가 빌릴 태그 사전이다(WorldDesc::tags). 없으면 엔진 사전(Engine::Tags)이다. 주면
+    // World보다 오래 살아야 한다.
+    const tags::TagDictionary* tags = nullptr;
     // 만든 뒤 바로 BeginPlay한다. 에디터·미리보기 World는 false로 둔다.
     bool beginPlay = true;
 };
@@ -461,6 +478,15 @@ public:
     //   }
     NamePool& Names() noexcept;
 
+    // 엔진 계층 태그 사전이다(Docs/Design/TagDictionary.ko.md 7절 — EngineConfig::tagDirectories와
+    // C++ 선언으로 Initialize가 빌드하고 Shutdown이 버린다). CreateWorld가 만든 World가 빌린다
+    // (World::Tags). 읽기 전용이라 여러 스레드가 함께 읽는다. Initialize 전·Shutdown 뒤에는
+    // Fatal이다.
+    //
+    // 사용 예:
+    //   const tags::TagId stunned = engine.Tags().Find("Status.Stunned");
+    const tags::TagDictionary& Tags() const noexcept;
+
     Allocator& GetAllocator() const noexcept {
         return allocator_;
     }
@@ -571,6 +597,8 @@ private:
     bool pendingWorkService_ = false;
     // 엔진 이름 pool이다(31.2절). Registry·World보다 먼저 선언해 나중에 소멸시킨다.
     UniquePtr<NamePool> names_;
+    // 엔진 태그 사전이다(Tags — 엔진 Registry보다 먼저 빌드하고 이름 pool 다음에 버린다).
+    UniquePtr<tags::TagDictionary> tags_;
     UniquePtr<TypeRegistry> types_;
     // TypeRegistry 뒤에 선언해 먼저 소멸시킨다(붙잡은 lease를 TypeRegistry::Shutdown 전에 놓는다).
     UniquePtr<ModuleRegistration> modules_;

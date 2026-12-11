@@ -7,7 +7,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
-#include <Localization/LocalizedTextDesc.h>
+#include <Localization/Text.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -17,17 +17,20 @@ namespace rocks::editor {
 // 패널 내용을 만든다(탭을 처음 열 때 — 닫았다 다시 열면 다시 만든다). context는 셸 재료다(그
 // 호출 동안 — Docs/Design/RocksStrata 22.2절 STD46).
 using PanelContentFactory = Delegate<Result<SharedPtr<ui::Element>>(const PanelContext&)>;
-// 탭 머리 글자 레이블을 만든다(셸의 글꼴 shaper — 16.3절).
+// 탭 머리·상태 표시줄·메뉴의 글자 레이블을 만든다(셸의 글꼴 shaper — 16.3절). 만드는 쪽은 레이블을
+// TextLabel::BindText로 묶어 그 창의 언어로 풀게 한다(보통 MakeStyledLabel — Docs/Design/
+// Localization 9.2c절 LZ2c2). 오류는 레이블 만들기·묶기의 것이다.
 using PanelLabelFactory =
-    Delegate<Result<SharedPtr<ui::TextLabel>>(StringView, const ui::FontStyle&)>;
+    Delegate<Result<SharedPtr<ui::TextLabel>>(const Text&, const ui::FontStyle&)>;
 
-// 패널 하나의 등록 정보다. 문자열은 Register가 복사한다(표시 이름은 셸 문맥으로 풀어 담는다).
+// 패널 하나의 등록 정보다(이동 전용 — 표시 이름이 Text다). 문자열은 Register가 복사하고 표시
+// 이름은 쥔다.
 struct PanelDesc {
     // 배치 저장과 다시 열기에 쓰는 고정 ID다(표시 문자열과 분리 — 독 영역 규칙).
     StringView id{};
-    // 탭 머리·Window 메뉴에 보이는 이름이다(지역화 문구 — Docs/Design/RocksStrata 16.13절, 필수 —
-    // 등록하는 모듈의 namespace를 쓴다).
-    LocalizedTextDesc displayName{};
+    // 탭 머리·Window 메뉴에 보이는 이름이다(보통 Loc — Docs/Design/RocksStrata 16.13절, 필수 —
+    // 키는 등록하는 모듈의 영역 이름으로 시작한다). 레이블에 묶여 그 창의 언어로 보인다.
+    Text displayName{};
     // 등록한 모듈 이름이다(모듈이 내려가면 CloseOwner로 그 패널을 닫는다).
     StringView owner{};
     PanelContentFactory makeContent{};
@@ -57,21 +60,22 @@ struct PanelServices {
 //
 // 사용 예:
 //   (void)panels.Register({.id = "Outliner",
-//                          .displayName = {"Strata.Outliner", "Panel.Name", "Outliner"},
+//                          .displayName = Loc("LevelEditor.Panel.Outliner", "Outliner"),
 //                          .owner = "WorldEditor",
 //                          .makeContent = PanelContentFactory::CreateLambda(...)});
 //   (void)panels.Open("Log");
 class ROCKS_EDITORFRAMEWORK_API PanelRegistry {
 public:
-    // area는 패널을 여는 주 독 영역이다(이 객체보다 오래 산다). context는 표시 이름을 푸는 셸
-    // 문맥이다(사본을 쥔다). services는 패널 내용 함수에 넘길 셸 재료다.
+    // area는 패널을 여는 주 독 영역이다(이 객체보다 오래 산다). context는 셸 문맥이다(사본을 쥔다
+    // — 패널 내용 함수의 PanelContext::texts, 독 영역 spawner 이름 풀기 — LZ2d에서 정리).
+    // makeLabel은 탭 머리 레이블을 묶는다. services는 패널 내용 함수에 넘길 셸 재료다.
     PanelRegistry(Allocator& allocator, ui::DockManager& area, const TextContextSnapshot& context,
                   PanelLabelFactory&& makeLabel, PanelServices services = {}) noexcept;
 
     PanelRegistry(const PanelRegistry&) = delete;
     PanelRegistry& operator=(const PanelRegistry&) = delete;
 
-    // 패널을 등록한다. 오류: 빈 id·빈 표시 이름 namespace·key·내용 함수 없음 InvalidArgument, 같은
+    // 패널을 등록한다. 오류: 빈 id·빈 표시 이름(Text::IsEmpty)·내용 함수 없음 InvalidArgument, 같은
     // id AlreadyExists, 할당 실패 OutOfMemory, 독 영역 등록 오류는 그 오류.
     Result<void> Register(PanelDesc&& desc) noexcept;
 
@@ -107,18 +111,18 @@ public:
         return entries_.Size();
     }
 
-    // index번째 등록의 ID와 표시 이름이다(Window 메뉴 — 등록 순서).
+    // index번째 등록의 ID와 표시 이름이다(Window 메뉴 — 등록 순서, 넘으면 빈 값). 이름은 다음
+    // 등록·빼기까지 유효하다(메뉴 항목은 복제해 묶는다).
     StringView IdAt(usize index) const noexcept;
-    StringView DisplayNameAt(usize index) const noexcept;
+    const Text& DisplayNameAt(usize index) const noexcept;
 
 private:
     struct Entry {
-        explicit Entry(Allocator& allocator) noexcept
-            : id(allocator), displayName(allocator), owner(allocator) {
+        explicit Entry(Allocator& allocator) noexcept : id(allocator), owner(allocator) {
         }
 
         String id;
-        String displayName;
+        Text displayName;
         String owner;
         PanelContentFactory makeContent;
         // 마지막으로 만든 내용의 약한 참조다.

@@ -200,6 +200,15 @@ public:
     Result<VmBuffer*> NewContainer(VmBufferKind kind, uint32 marker,
                                    Span<const uint64> elements) noexcept;
 
+    // host의 TagSet 값을 만든다(참조 하나 — host가 Release로 놓거나 창에 둔다, ScriptRuntime 22절
+    // a-D2). tags는 명시 태그 번호의 정규형(0이 아니고 오름차순·중복 없음)이다 — VM의 값 같음이
+    // slot 비교라 같은 집합이 같은 값이 된다. 빈 집합은 버퍼가 아니라 null 값이다. ledger가 세고
+    // 예산은 보지 않는다(host 입력). 실패: tags가 비었거나 정규형이 아니면 InvalidArgument, 단일
+    // 버퍼 상한을 넘으면 CapacityExceeded, 할당 실패는 OutOfMemory.
+    //   const uint64 tags[] = {first, second}; // first < second
+    //   auto made = call.Execution().NewTagSet(tags);
+    Result<VmBuffer*> NewTagSet(Span<const uint64> tags) noexcept;
+
     // host의 Buf Result 값을 만든다(참조 하나 — host가 Release로 놓거나 창에 둔다, ScriptRuntime
     // 12절). code는 0이면 성공(values가 값 slot — valueBank의 묶음), 아니면 VmErrorResultCode의
     // 실패이고 그때 values는 비어야 한다(VM `OK`·`ERR`와 같은 배치). Buf 값 slot의 버퍼 참조는 늘

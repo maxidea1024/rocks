@@ -1,0 +1,230 @@
+// MaterialSystem 6.13 (MS2f3) noise LUT self-test material: Unlit, opaque, one-sided, emissive = (SimplexTex, GradientTex, GradientTex3D) Noise at position (24u, 24v, 5.25), levels 1, no turbulence, output 0.3..0.7.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-6e01-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-6e01-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-6e01-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-6e01-0001-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-6e01-0001-000000000003",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 24.0,
+                "vTiling": 24.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-6e01-0001-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 5.25
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-6e01-0001-000000000005",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-6e01-0001-000000000006",
+            "type": "Material.Noise",
+            "typeVersion": 1,
+            "properties": {
+              "type": "NoiseProperties",
+              "value": {
+                "noiseFunction": "SimplexTex",
+                "turbulence": false,
+                "levels": 1,
+                "outputMin": 0.3,
+                "outputMax": 0.7
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-6e01-0001-000000000007",
+            "type": "Material.Noise",
+            "typeVersion": 1,
+            "properties": {
+              "type": "NoiseProperties",
+              "value": {
+                "noiseFunction": "GradientTex",
+                "turbulence": false,
+                "levels": 1,
+                "outputMin": 0.3,
+                "outputMax": 0.7
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-6e01-0001-000000000008",
+            "type": "Material.Noise",
+            "typeVersion": 1,
+            "properties": {
+              "type": "NoiseProperties",
+              "value": {
+                "noiseFunction": "GradientTex3D",
+                "turbulence": false,
+                "levels": 1,
+                "outputMin": 0.3,
+                "outputMax": 0.7
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-6e01-0001-000000000009",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-6e01-0001-00000000000a",
+            "type": "Material.Append",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-6e01-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6e01-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-000000000005",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6e01-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-000000000005",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6e01-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-000000000006",
+              "Position"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6e01-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-000000000007",
+              "Position"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6e01-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-000000000008",
+              "Position"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6e01-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-000000000009",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6e01-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-000000000009",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6e01-0001-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-00000000000a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6e01-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-00000000000a",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-6e01-0001-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-6e01-0001-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
