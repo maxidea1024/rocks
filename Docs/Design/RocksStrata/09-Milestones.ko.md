@@ -21,6 +21,7 @@
 | ST10 | Tryout | 대기 | — | SP-WD3, ST9 |
 | ST11 | 통합 gate: import → edit → save → cook → run | 대기 | — | SP-B6, ST5–ST10 |
 | ST12 | 에셋 편집기(머티리얼·Widget·곡선·스크립트 등) | 대기 | — | 종류별(묶음 F) |
+| ST13 | 스크립트 도구 연결(Sparks 리터럴 사전 내보내기) | 진행 | ST13a(34장) | — |
 
 ### 9.2 의존 관계
 

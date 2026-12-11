@@ -35,6 +35,7 @@ class ShellAssetWindows;
 class ShellDrawers;
 class ShellExitPrompts;
 class ShellSaveContent;
+class ShellSparksDictionary;
 class ShellToolBar;
 class ShellAutosave;
 class ShellProgress;
@@ -58,6 +59,7 @@ class ShellProjectSwitch;
 // 설정 검사(30.4절 9 ST7e1)는 호스트가 준 settings에서 엔진 설정 하나의 출처 층을 본다. 주 툴바
 // 검사(20.11절)는 toolBar의 블록 순서·다시 짓기·그림을 본다. Save Content 검사(33.10절 10)는
 // exits 사슬로 saveContent 물음을 열어 Cancel·Save Selected·Don't Save를 본다(null이면 실패).
+// Sparks 사전 검사(34장)는 sparksDictionary가 파일을 쓰지 않았고 메모리 글자에 절이 있는지 본다.
 int32 RunShellSelfTest(
     Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
     const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
@@ -69,7 +71,8 @@ int32 RunShellSelfTest(
     config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
     bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
     ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar,
-    ShellExitPrompts& exits, ShellSaveContent* saveContent) noexcept;
+    ShellExitPrompts& exits, ShellSaveContent* saveContent,
+    ShellSparksDictionary& sparksDictionary) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.

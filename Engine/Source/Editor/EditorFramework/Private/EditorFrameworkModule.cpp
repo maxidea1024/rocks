@@ -27,6 +27,7 @@
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
+#include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellToolBar.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -45,6 +46,7 @@
 #include <HostConfig/HostSettings.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Window.h>
 #include <RenderBase/RenderLane.h>
@@ -501,6 +503,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
     }
 
+    // Sparks 리터럴 사전이다(34장 STD172 — 기능 모듈이 모두 올라온 뒤라 CVar가 다 있다). 사람 없는
+    // 실행은 파일을 쓰지 않는다(STD174 — self-test는 메모리 글자를 본다). 프레임 갱신이 가리키므로
+    // 창 집합보다 먼저 만든다.
+    ShellSparksDictionary sparksDictionary(allocator, assets.Session().Layout(), args.settings);
+    if (auto started = sparksDictionary.Start(!headless); !started) {
+        Log::Error(LogEditorFramework, "The Sparks dictionary export could not start ({Error})",
+                   ErrorCodeName(started.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 시작 때 자동 저장 복구 창이다(32장 STD144 — 지난 세션 항목이 있으면 첫 프레임 뒤 연다).
     // 프레임 갱신이 가리키므로 창 집합보다 먼저 만들고, 창 집합이 부서지기 전에 뗀다.
     AutosaveRestoreWindow restoreWindow(allocator, shaper.Value(), autosave.Get(), &levels);
@@ -571,32 +583,48 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     progress.AttachWindows(windows, shaper.Value(), content.Value().progressWindowStyle);
     // 자동 저장도 같은 자리다(32장 STD142 — 사본 쓰기를 live resize 바로 그리기 안에서 하지
     // 않는다). 모달 창·진행 창이 열린 프레임은 바쁨이다.
-    ProjectRebuildWindow* shellRebuild = rebuildWindow.Get();
+    // 프레임 갱신 대상이다(포인터가 많아 delegate 안에 직접 담지 않는다 — 이 함수가 끝날 때까지
+    // 산다).
+    struct FrameTargets {
+        ShellProgress* progress;
+        ProjectRebuildWindow* rebuild;
+        ShellAutosave* autosave;
+        AutosaveRestoreWindow* restore;
+        ShellAssetWindows* assetWindows;
+        ui::UiWindowSet* windows;
+        ShellSparksDictionary* sparks;
+    };
+    FrameTargets frameTargets{.progress = &progress,
+                              .rebuild = rebuildWindow.Get(),
+                              .autosave = autosave.Get(),
+                              .restore = &restoreWindow,
+                              .assetWindows = &assetWindows,
+                              .windows = &windows,
+                              .sparks = &sparksDictionary};
+    FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
-    AutosaveRestoreWindow* shellRestore = &restoreWindow;
-    ShellAssetWindows* shellAssetWindows = &assetWindows;
-    ui::UiWindowSet* shellWindows = &windows;
-    windows.SetFrameUpdate(
-        Delegate<void()>::CreateLambda([shellProgress, shellRebuild, shellAutosave, shellRestore,
-                                        shellAssetWindows, shellWindows]() noexcept {
-            shellProgress->SyncWindow();
-            shellAssetWindows->Tick();
-            if (shellRebuild != nullptr) {
-                shellRebuild->Tick();
-            }
+    windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
+        frame->progress->SyncWindow();
+        frame->assetWindows->Tick();
+        // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초).
+        frame->sparks->Tick(static_cast<double>(platform::MonotonicTicks()) /
+                            static_cast<double>(platform::MonotonicTickFrequency()));
+        if (frame->rebuild != nullptr) {
+            frame->rebuild->Tick();
+        }
 
-            shellRestore->Tick();
+        frame->restore->Tick();
 
-            if (shellAutosave != nullptr) {
-                // 바쁨은 모달 창·진행 창·열린 메뉴다(32장 STD142). 열린 메뉴는 창 트리를 돌므로
-                // 마감이 된 프레임에만 묻는다(개정 7 — UE AnyMenusVisible).
-                const DateTime now = DateTime::UtcNow();
-                const bool busy = shellWindows->ActiveModalWindow() != nullptr ||
-                                  shellProgress->OpenedWindow() != nullptr ||
-                                  (shellAutosave->IsDue(now) && shellWindows->AnyMenusOpen());
-                shellAutosave->Tick(now, busy);
-            }
-        }));
+        if (frame->autosave != nullptr) {
+            // 바쁨은 모달 창·진행 창·열린 메뉴다(32장 STD142). 열린 메뉴는 창 트리를 돌므로
+            // 마감이 된 프레임에만 묻는다(개정 7 — UE AnyMenusVisible).
+            const DateTime now = DateTime::UtcNow();
+            const bool busy = frame->windows->ActiveModalWindow() != nullptr ||
+                              frame->progress->OpenedWindow() != nullptr ||
+                              (frame->autosave->IsDue(now) && frame->windows->AnyMenusOpen());
+            frame->autosave->Tick(now, busy);
+        }
+    }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
@@ -879,13 +907,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     panels.SetWindowHost(&panelWindows);
 
     if (args.selfTest) {
-        return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
-                                layout, outputLog, args.logs, menuBar, menus, extensions, assets,
-                                levels, commands, shortcuts, notifications, fileNotices, progress,
-                                elementTree, recent, projectSwitch, projectsWindow, args.settings,
-                                autosave.Get(), args.selfTestType, scratchProject, shaper.Value(),
-                                kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
-                                toolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr);
+        return RunShellSelfTest(
+            allocator, windows, *primary.Value(), content.Value(), panels, layout, outputLog,
+            args.logs, menuBar, menus, extensions, assets, levels, commands, shortcuts,
+            notifications, fileNotices, progress, elementTree, recent, projectSwitch,
+            projectsWindow, args.settings, autosave.Get(), args.selfTestType, scratchProject,
+            shaper.Value(), kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
+            toolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr, sparksDictionary);
     }
 
     if (args.snapshot) {
