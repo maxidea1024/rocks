@@ -721,6 +721,8 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     input::WindowRegionMap regions;
     WindowRegionMapStats regionStats;
     host.app_.BuildWindowRegionMap(regions, &regionStats);
+    // 모달이 막은 창은 모든 점을 Client로 답하게 한다(41.7절 9항 — 제목 끌기 막기).
+    regions.inputBlocked = host.modalBlocked_;
     if (!regions.SameAs(host.regions_)) {
         host.window_->PublishRegionMap(regions);
         host.regions_ = regions;

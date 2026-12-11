@@ -130,11 +130,19 @@ public:
         liveResize = Move(handler);
     }
 
+    // 마지막으로 게시한 영역 지도다(막힌 창의 inputBlocked — 41.7절 9항).
+    void PublishRegionMap(const input::WindowRegionMap& map) noexcept override {
+        regions = map;
+        ++regionPublishes;
+    }
+
     bool Add(const input::InputEvent& event) noexcept {
         return static_cast<bool>(pending.TryPushBack(event));
     }
 
     LiveResizeHandler liveResize;
+    input::WindowRegionMap regions;
+    int regionPublishes = 0;
 
     bool Click(float x, float y) noexcept {
         return Add(input::InputEvent::MouseMove(x, y)) &&
@@ -481,6 +489,9 @@ TEST(UiWindowHost_ModalWindowBlocksOwnerInputAndStacks) {
     CHECK(bench.windows.ActiveModalWindow() == firstWindow);
     CHECK(bench.windows.IsInputBlocked(*bench.primary) &&
           !bench.windows.IsInputBlocked(*firstWindow));
+    // 막힌 owner는 영역 지도에 막힘을 게시해 OS가 제목 끌기·크기 조절을 시작하지 않는다(41.7절
+    // 9항). 모달 자신은 막히지 않는다.
+    CHECK(bench.primaryFake->regions.inputBlocked && !firstFake.regions.inputBlocked);
     // 막힌 owner: 누름·키는 버리고 누름이면 모달이 앞으로 온다. 닫기 요청도 지운다.
     int activations = firstFake.activations;
     REQUIRE(bench.primary->App().SetFocus(0, bench.primaryContent.keys));
@@ -543,9 +554,34 @@ TEST(UiWindowHost_ModalWindowBlocksOwnerInputAndStacks) {
     CHECK(bench.windows.ActiveModalWindow() == nullptr &&
           bench.primaryFake->activations > primaryActivations);
     CHECK(bench.primary->App().GetFocus(0) == bench.primaryContent.keys);
+    // 막힘이 풀리면 풀린 지도를 게시한다.
+    CHECK(!bench.primaryFake->regions.inputBlocked);
     REQUIRE(bench.primaryFake->Click(10, 10));
     REQUIRE(bench.Step());
     CHECK(bench.primaryContent.clicks == 2 && bench.primaryFake->pushed && firstFake.pushed);
+}
+
+// 막힌 창이 다시 그려지지 않아도(그리기 요청 없음) 막힘 표지는 바로 게시된다 — OS 영역 질의는
+// 그리기와 상관없이 온다(41.7절 9항).
+TEST(UiWindowHost_ModalWindowPublishesBlockedRegionsWithoutRepaint) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.Step());
+    bench.primaryFake->alwaysRepaint = false;
+    REQUIRE(bench.Step());
+    const int publishes = bench.primaryFake->regionPublishes;
+    CHECK(!bench.primaryFake->regions.inputBlocked);
+    ModalContent dialog;
+    REQUIRE(dialog.Build(bench.allocator));
+    auto opened = bench.windows.AddModalWindow({.title = Invariant("Blocked"), .size = {160, 100}},
+                                               dialog.root, *bench.primary);
+    REQUIRE(opened);
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryFake->regions.inputBlocked &&
+          bench.primaryFake->regionPublishes > publishes);
+    REQUIRE(bench.windows.CloseModalWindow(opened.Value()));
+    REQUIRE(bench.Step());
+    CHECK(!bench.primaryFake->regions.inputBlocked);
 }
 
 TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
