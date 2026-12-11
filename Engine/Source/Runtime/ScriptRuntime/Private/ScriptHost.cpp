@@ -336,7 +336,8 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
       scriptClasses_(allocator), mathLeaves_(allocator), structLayouts_(allocator),
       structMembers_(allocator), images_(allocator), imageSlots_(allocator),
       imageChildren_(allocator), imageStrings_(allocator), imageBoxes_(allocator),
-      eventBindings_(allocator), hostEvents_(allocator) {
+      eventBindings_(allocator), hostEvents_(allocator), literalProviders_(allocator),
+      languageFunctions_(allocator) {
 }
 
 void ScriptHost::BindRegistry(ObjectRegistry* registry,
@@ -975,6 +976,10 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         out.eventKey = EventKeyOf(*eventBindings_[eventBindings_.Size() - 1]);
         return Out::Success(out);
     }
+    case sparks::BytecodeRefKind::Literal:
+        return BindLiteral(request, reason);
+    case sparks::BytecodeRefKind::LanguageFunction:
+        return BindLanguageFunction(request, reason);
     case sparks::BytecodeRefKind::Context: {
         // 문맥 이름(19.1절 f1-D1): 종류마다 Ref 1 slot이다. 아직 없는 종류는 그 단계와 함께
         // 거부한다.
@@ -1001,8 +1006,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         return Out::Success(out);
     }
     default:
-        return refuse(ErrorCode::Unsupported,
-                      "this reference kind is not bound by the host yet (EI2f, EI3, EI5)");
+        return refuse(ErrorCode::Unsupported, "this reference kind is not bound by the host");
     }
 
     // 노출 검사(10장 g-D4): 엔진 함수는 ScriptCallable, 저장 필드·struct 멤버는 읽기·쓰기 노출
@@ -1821,6 +1825,13 @@ sparks::VmFaultKind ScriptHost::WriteField(sparks::VmHostCall& call, const Bindi
 }
 
 sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
+    // host 언어 함수(22절 a-D3)는 공급자 함수로 간다(엔진 객체를 건드리지 않는다).
+    if (call.Binding() < bindings_.Size() &&
+        bindings_[call.Binding()].kind == sparks::BytecodeRefKind::LanguageFunction) {
+        const Binding& language = bindings_[call.Binding()];
+        return language.language(language.provider, language.providerValue, call);
+    }
+
     ObserveScope observe(*this, call);
     if (call.Binding() >= bindings_.Size() ||
         bindings_[call.Binding()].kind != sparks::BytecodeRefKind::NativeFunction) {
@@ -2402,9 +2413,15 @@ sparks::VmFaultKind ScriptHost::WriteOutcome(sparks::VmHostCall& call, const Val
                                              : sparks::VmFaultKind::ContractViolation;
 }
 
-sparks::VmFaultKind ScriptHost::MakeLiteral(sparks::VmHostCall&) noexcept {
-    // 리터럴은 묶지 않으므로(EI5) 불리지 않는다.
-    return sparks::VmFaultKind::ContractViolation;
+sparks::VmFaultKind ScriptHost::MakeLiteral(sparks::VmHostCall& call) noexcept {
+    // 묶을 때 고른 공급자의 make다(22절 a-D4).
+    if (call.Binding() >= bindings_.Size() ||
+        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Literal) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    const Binding& literal = bindings_[call.Binding()];
+    return literal.make(literal.provider, literal.providerValue, call);
 }
 
 bool ScriptHost::IsA(uint64 handle, uint64 type) noexcept {

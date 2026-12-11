@@ -3,6 +3,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <UiCore/Styles/ActionButtonKind.h>
 #include <UiCore/Styles/ActionButtonStyle.h>
 #include <UiCore/Styles/FontStyle.h>
@@ -18,7 +19,12 @@ namespace rocks::editor {
 
 namespace {
 
-// 미완 작업이 둘 이상일 때 글 서식 인자 이름이다(ProgressMoreFormatText).
+// 미완 작업이 둘 이상일 때 글 서식이다(Docs/Design/RocksStrata 28장 STD100 — UE SStatusBar
+// "ProgressBarLabel").
+constexpr TextLiteral ProgressMoreFormatText =
+    Loc("Shell.Progress.MoreFormat", "{Task} (+{Count} more)",
+        {.note = "Status bar: the latest task and how many other tasks run."});
+// 그 서식의 인자 이름이다.
 constexpr StringView MoreTaskArgument = "Task";
 constexpr StringView MoreCountArgument = "Count";
 // 영역 안 글과 막대의 몫이다(글이 더 넓다 — "+N more"가 잘리지 않게).
@@ -43,7 +49,7 @@ StatusBarProgressArea::StatusBarProgressArea(Allocator& allocator,
 
 Result<void> StatusBarProgressArea::Build(const StatusBarProgressMetrics& metrics,
                                           const StatusBarProgressListStyle& listStyle,
-                                          StringView cancelText) noexcept {
+                                          const Text& cancelText) noexcept {
     if (!shaper_ || !(metrics.width > 0.0f) || !(metrics.barHeight > 0.0f) ||
         !(metrics.spacing >= 0.0f)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -121,7 +127,7 @@ Result<void> StatusBarProgressArea::Build(const StatusBarProgressMetrics& metric
 
     root.Value()->SetVisibility(ui::Visibility::Collapsed);
     listStyle_ = listStyle;
-    cancelText_ = cancelText;
+    cancelText_ = cancelText.Clone();
     label_ = label.Value();
     bar_ = bar.Value();
     anchor_ = anchor.Value();
@@ -202,8 +208,7 @@ Result<SharedPtr<ui::Element>> StatusBarProgressArea::MakeList() noexcept {
     return root;
 }
 
-void StatusBarProgressArea::Apply(const StatusBarProgressSummary& summary,
-                                  const Text& moreFormat) noexcept {
+void StatusBarProgressArea::Apply(const StatusBarProgressSummary& summary) noexcept {
     if (!root_) {
         return;
     }
@@ -214,11 +219,11 @@ void StatusBarProgressArea::Apply(const StatusBarProgressSummary& summary,
         return;
     }
 
-    Text shown = summary.moreCount == 0 || !moreFormat.IsValid()
+    Text shown = summary.moreCount == 0
                      ? summary.message.Clone()
-                     : Text::Format(moreFormat,
-                                    {{MoreTaskArgument, summary.message},
-                                     {MoreCountArgument, static_cast<int64>(summary.moreCount)}});
+                     : ProgressMoreFormatText.Format(
+                           {{MoreTaskArgument, summary.message},
+                            {MoreCountArgument, static_cast<int64>(summary.moreCount)}});
     if (auto bound = label_->BindText(ui::BlankIfEmpty(shown), shaper_, ui::FontStyle{}); !bound) {
         Log::Warning(LogEditorFramework,
                      "The status bar progress text could not be shown ({Error})",

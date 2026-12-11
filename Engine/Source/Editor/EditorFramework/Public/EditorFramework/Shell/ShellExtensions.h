@@ -40,12 +40,13 @@ struct PanelExtension {
 };
 
 // 기능 모듈이 부품 갤러리 패널(ToolParts — STD12)에 다는 쪽이다(Docs/Design/RocksStrata 29장
-// ST6e1). 문자열(id·owner)과 표시 이름은 등록을 놓을 때까지 산다(모듈 상수). makeContent는 그 쪽을
+// ST6e1). 문자열(id·owner)은 등록을 놓을 때까지 산다(모듈 상수). 표시 이름은 Text(보통 Loc)이고
+// 등록부가 쥔다. makeContent는 그 쪽을
 // 고를 때 부른다(패널과 같은 PanelContext). lease·selfCheck는 패널 확장과 같다(selfCheck는 셸
 // self-test가 쪽을 골라 만든 내용으로 부른다 — 없어도 된다).
 struct GalleryPageExtension {
     StringView id{};
-    LocalizedTextDesc displayName{};
+    Text displayName{};
     StringView owner{};
     PanelContentFactory makeContent{};
     ModuleLease lease{};
@@ -72,7 +73,9 @@ protected:
 // 사용 예(기능 모듈 Startup):
 //   auto* shell = context.Loader().Find<EditorShell>(EditorShell::ModuleName);
 //   auto token = shell->Extensions().RegisterPanel(
-//       {.panel = {.id = "AssetBrowser", .displayName = {...}, .owner = "AssetBrowser",
+//       {.panel = {.id = "AssetBrowser",
+//                  .displayName = Loc("AssetBrowser.Panel.Name", "Asset Browser"),
+//                  .owner = "AssetBrowser",
 //                  .makeContent = PanelContentFactory::CreateLambda(...)},
 //        .placement = {.relativeTo = "OutputLog"},
 //        .lease = context.Lease()});
@@ -120,9 +123,10 @@ public:
         return pages_.Size();
     }
 
-    // index번째 쪽의 ID·표시 이름이다(등록 순서 — 범위 밖이면 빈 값·null).
+    // index번째 쪽의 ID·표시 이름이다(등록 순서 — 범위 밖이면 빈 값). 이름은 등록한 Text 자신이다
+    // (쪽을 놓을 때까지 산다).
     StringView GalleryPageIdAt(usize index) const noexcept;
-    const LocalizedTextDesc* GalleryPageNameAt(usize index) const noexcept;
+    const Text& GalleryPageNameAt(usize index) const noexcept;
 
     // id 쪽의 내용을 만든다(등록 중계 — 뺀 쪽은 NotFound, 그 밖은 내용 함수 오류).
     Result<SharedPtr<ui::Element>> MakeGalleryPage(StringView id,

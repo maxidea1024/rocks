@@ -1,15 +1,21 @@
 #include "ShellElementTree.h"
 
 #include "../ElementTree/ElementTreeView.h"
-#include "../Text/ShellTexts.h"
 #include "ShellContent.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 
 namespace rocks::editor {
+
+namespace {
+
+constexpr TextLiteral ElementTreeNameText = Loc("Shell.Panel.ElementTree.Name", "Element Tree");
+
+} // namespace
 
 Result<void> RegisterShellElementTree(PanelRegistry& panels, ui::UiWindowSet& windows,
                                       ShellElementTree& tree) noexcept {
@@ -17,7 +23,7 @@ Result<void> RegisterShellElementTree(PanelRegistry& panels, ui::UiWindowSet& wi
     ShellElementTree* holder = &tree;
     PanelDesc desc{
         .id = ElementTreePanelId,
-        .displayName = ShellTextDesc(ShellText::ElementTreeName),
+        .displayName = ElementTreeNameText,
         .owner = ShellModuleName,
         .makeContent = PanelContentFactory::CreateLambda(
             [set, holder](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {

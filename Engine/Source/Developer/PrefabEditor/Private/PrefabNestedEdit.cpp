@@ -153,13 +153,26 @@ struct PrefabNestedEditAccess {
         respawn.issues = input.issues;
         respawn.before = input.before;
         respawn.current = input.current;
-        respawn.replace = &OnReplace;
-        respawn.forget = &OnForget;
-        respawn.user = &session;
+        Hooks(session, respawn);
         return RespawnPrefabInstance(prepared, rows, 0, respawn, next, placement, nextIssues,
                                      failure);
     }
+
+    static void Hooks(PrefabEditSession& session, PrefabRespawnInput& input) noexcept {
+        input.replace = &OnReplace;
+        input.forget = &OnForget;
+        input.user = &session;
+    }
 };
+
+bool PrefabSessionContains(const PrefabEditSession& session, PrefabInstanceId id,
+                           bool& variant) noexcept {
+    return PrefabNestedEditAccess::Contains(session, id, variant);
+}
+
+void PrefabSessionRespawnHooks(PrefabEditSession& session, PrefabRespawnInput& input) noexcept {
+    PrefabNestedEditAccess::Hooks(session, input);
+}
 
 namespace {
 

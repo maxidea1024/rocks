@@ -8,15 +8,16 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RendererGpu.h>
 
-// 머티리얼 장면 self-test의 noise LUT 몫이다(Docs/Design/MaterialSystem 6.13절 MS2f3 — MPQ-NoiseTexture
-// 후속 b). 카메라를 마주 본 plane(M_NoiseLut — Emissive R·G·B = Noise SimplexTex·GradientTex·
-// GradientTex3D, Position = (24u, 24v, 5.25), 결과 0.5 + 0.2·n)을 Forward+·Deferred view로 그린 장면
-// 색을 읽어, 같은 UV에서 RenderBase noise 표 byte로 계산한 UE 식 값과 채널마다 대조한다.
+// 머티리얼 장면 self-test의 noise LUT 몫이다(Docs/Design/MaterialSystem 6.13절 MS2f3 —
+// MPQ-NoiseTexture 후속 b). 카메라를 마주 본 plane(M_NoiseLut — Emissive R·G·B = Noise
+// SimplexTex·GradientTex· GradientTex3D, Position = (24u, 24v, 5.25), 결과 0.5 + 0.2·n)을
+// Forward+·Deferred view로 그린 장면 색을 읽어, 같은 UV에서 RenderBase noise 표 byte로 계산한 UE 식
+// 값과 채널마다 대조한다.
 //
 // 사용 예(장면 실행은 MaterialSceneSelfTest.cpp):
 //   NoiseSceneReadback run(allocator);
-//   // ... 픽셀마다 run.uv를 채우고, 마지막 프레임에 ExportNoiseSceneFrame, 실행 뒤 ReadNoiseSceneFrame
-//   CheckNoiseScene(run, &Check);
+//   // ... 픽셀마다 run.uv를 채우고, 마지막 프레임에 ExportNoiseSceneFrame, 실행 뒤
+//   ReadNoiseSceneFrame CheckNoiseScene(run, &Check);
 namespace sandbox {
 
 // 시험 머티리얼 M_NoiseLut의 값이다(TestContent 원천 M_NoiseLut.rmaterial과 같아야 한다).

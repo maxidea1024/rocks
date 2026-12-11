@@ -4,22 +4,40 @@
 #include "ShellLayout.h"
 #include "ShellLevels.h"
 
-#include "../Text/ShellTexts.h"
-
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <PlatformWindow/Window.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
 namespace rocks::editor {
 
+namespace {
+
+// 셸 메뉴 글자다(Docs/Design/RocksStrata 16.13절).
+constexpr TextLiteral MenuFileText = Loc("Shell.Menu.File", "File");
+constexpr TextLiteral MenuEditText = Loc("Shell.Menu.Edit", "Edit");
+constexpr TextLiteral MenuWindowText = Loc("Shell.Menu.Window", "Window");
+constexpr TextLiteral MenuHelpText = Loc("Shell.Menu.Help", "Help");
+constexpr TextLiteral FileExitText = Loc("Shell.Menu.File.Exit", "Exit");
+constexpr TextLiteral FileExitToolTipText =
+    Loc("Shell.Menu.File.ExitToolTip", "Closes Rocks Strata");
+constexpr TextLiteral HelpAboutText = Loc("Shell.Menu.Help.About", "About Rocks Strata");
+constexpr TextLiteral WindowSaveLayoutText = Loc("Shell.Menu.Window.SaveLayout", "Save Layout");
+constexpr TextLiteral WindowSaveLayoutToolTipText =
+    Loc("Shell.Menu.Window.SaveLayoutToolTip", "Saves the current panel layout");
+constexpr TextLiteral WindowResetLayoutText = Loc("Shell.Menu.Window.ResetLayout", "Reset Layout");
+constexpr TextLiteral WindowResetLayoutToolTipText =
+    Loc("Shell.Menu.Window.ResetLayoutToolTip", "Restores the default panel layout");
+
+} // namespace
+
 ShellMenus::ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
-                       ShellLevels& levels, const ShellTexts& texts,
-                       ShellFileNotices& fileNotices) noexcept
-    : registry_(registry), panels_(panels), layout_(layout), levels_(levels), texts_(texts),
+                       ShellLevels& levels, ShellFileNotices& fileNotices) noexcept
+    : registry_(registry), panels_(panels), layout_(layout), levels_(levels),
       fileNotices_(fileNotices) {
 }
 
@@ -40,13 +58,13 @@ Result<void> ShellMenus::Register() noexcept {
     const struct {
         StringView name;
         StringView menu;
-        ShellText label;
+        TextLiteral label;
         MenuInsertPosition position;
     } bar[] = {
-        {"File", ShellFileMenuName, ShellText::MenuFile, MenuInsertPosition::First},
-        {"Edit", ShellEditMenuName, ShellText::MenuEdit, MenuInsertPosition::Default},
-        {"Window", ShellWindowMenuName, ShellText::MenuWindow, MenuInsertPosition::Default},
-        {"Help", ShellHelpMenuName, ShellText::MenuHelp, MenuInsertPosition::Last},
+        {"File", ShellFileMenuName, MenuFileText, MenuInsertPosition::First},
+        {"Edit", ShellEditMenuName, MenuEditText, MenuInsertPosition::Default},
+        {"Window", ShellWindowMenuName, MenuWindowText, MenuInsertPosition::Default},
+        {"Help", ShellHelpMenuName, MenuHelpText, MenuInsertPosition::Last},
     };
     for (const auto& item : bar) {
         if (!registered) {
@@ -58,7 +76,7 @@ Result<void> ShellMenus::Register() noexcept {
             registered = registry_.AddEntry(owner_, ShellMainMenuName, {},
                                             {.kind = MenuEntryKind::SubMenu,
                                              .name = item.name,
-                                             .label = Text::FromValue(texts_.Get(item.label)),
+                                             .label = item.label,
                                              .subMenu = item.menu,
                                              .insert = {.position = item.position}});
         }
@@ -102,15 +120,14 @@ Result<void> ShellMenus::RegisterFile() noexcept {
 
     if (added) {
         const ShellMenus* self = this;
-        added = registry_.AddEntry(
-            owner_, ShellFileMenuName, ShellExitSection,
-            {.kind = MenuEntryKind::Action,
-             .name = ShellExitEntry,
-             .label = Text::FromValue(texts_.Get(ShellText::FileExit)),
-             .action = {.execute = Delegate<void()>::CreateLambda(
-                            [self]() noexcept { self->RequestExit(); }),
-                        .toolTip = Text::FromValue(texts_.Get(ShellText::FileExitToolTip))},
-             .shortcut = {.key = input::Key::F4, .alt = true}});
+        added = registry_.AddEntry(owner_, ShellFileMenuName, ShellExitSection,
+                                   {.kind = MenuEntryKind::Action,
+                                    .name = ShellExitEntry,
+                                    .label = FileExitText,
+                                    .action = {.execute = Delegate<void()>::CreateLambda(
+                                                   [self]() noexcept { self->RequestExit(); }),
+                                               .toolTip = FileExitToolTipText},
+                                    .shortcut = {.key = input::Key::F4, .alt = true}});
     }
 
     return added;
@@ -139,7 +156,7 @@ Result<void> ShellMenus::RegisterWindow() noexcept {
                  for (usize index = 0; index < registry->Count(); ++index) {
                      const StringView id = registry->IdAt(index);
                      menu.AddEntry(
-                         Text::FromValue(registry->DisplayNameAt(index)),
+                         registry->DisplayNameAt(index),
                          {.execute = Delegate<void()>::CreateLambda([registry, id]() noexcept {
                               if (auto opened = registry->Open(id); !opened) {
                                   Log::Warning(LogEditorFramework,
@@ -161,7 +178,7 @@ Result<void> ShellMenus::RegisterWindow() noexcept {
             owner_, ShellWindowMenuName, ShellWindowLayoutSection,
             {.kind = MenuEntryKind::Action,
              .name = "SaveLayout",
-             .label = Text::FromValue(texts_.Get(ShellText::WindowSaveLayout)),
+             .label = WindowSaveLayoutText,
              .action = {.execute = Delegate<void()>::CreateLambda([layouts, notices]() noexcept {
                             // 실패는 처음 한 번 알림으로도 알린다(27장 STD95).
                             auto saved = layouts->Save();
@@ -175,8 +192,7 @@ Result<void> ShellMenus::RegisterWindow() noexcept {
                         }),
                         .canExecute = Delegate<bool()>::CreateLambda(
                             [layouts]() noexcept { return layouts->CanSave(); }),
-                        .toolTip =
-                            Text::FromValue(texts_.Get(ShellText::WindowSaveLayoutToolTip))}});
+                        .toolTip = WindowSaveLayoutToolTipText}});
     }
 
     if (added) {
@@ -184,7 +200,7 @@ Result<void> ShellMenus::RegisterWindow() noexcept {
             owner_, ShellWindowMenuName, ShellWindowLayoutSection,
             {.kind = MenuEntryKind::Action,
              .name = "ResetLayout",
-             .label = Text::FromValue(texts_.Get(ShellText::WindowResetLayout)),
+             .label = WindowResetLayoutText,
              .action = {.execute = Delegate<void()>::CreateLambda([layouts]() noexcept {
                             if (auto reset = layouts->Reset(); !reset) {
                                 Log::Warning(LogEditorFramework,
@@ -194,8 +210,7 @@ Result<void> ShellMenus::RegisterWindow() noexcept {
                         }),
                         .canExecute = Delegate<bool()>::CreateLambda(
                             [layouts]() noexcept { return layouts->HasDefault(); }),
-                        .toolTip =
-                            Text::FromValue(texts_.Get(ShellText::WindowResetLayoutToolTip))}});
+                        .toolTip = WindowResetLayoutToolTipText}});
     }
 
     return added;
@@ -205,7 +220,7 @@ Result<void> ShellMenus::RegisterHelp() noexcept {
     return registry_.AddEntry(owner_, ShellHelpMenuName, ShellHelpAboutSection,
                               {.kind = MenuEntryKind::Action,
                                .name = "About",
-                               .label = Text::FromValue(texts_.Get(ShellText::HelpAbout)),
+                               .label = HelpAboutText,
                                .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {
                                               Log::Info(LogEditorFramework,
                                                         "Rocks Strata (editor shell)");

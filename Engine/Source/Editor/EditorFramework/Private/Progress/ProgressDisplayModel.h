@@ -70,7 +70,7 @@ struct ProgressFailureNotice {
 //   ProgressDisplayModel model(allocator);
 //   if (ProgressHub::Get().Snapshot(snapshot, cursor)) {
 //       (void)model.Update(snapshot);
-//       area.Apply(model.StatusBar(), moreFormat);
+//       area.Apply(model.StatusBar());
 //       for (const ProgressFailureNotice& failure : model.Failures()) { Notify(failure); }
 //   }
 class ProgressDisplayModel {
