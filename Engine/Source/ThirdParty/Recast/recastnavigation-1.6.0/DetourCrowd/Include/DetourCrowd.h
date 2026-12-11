@@ -366,6 +366,13 @@ public:
 	/// @return False if the arguments are invalid or every slot is in use.
 	bool updateAgentFilter(const int idx, const dtQueryFilter* filter, const float heuristicScale);
 
+	/// ROCKS: Empties a filter slot so the caller can reuse the filter memory with other costs: the slot pointer and
+	/// scale are cleared and the shared boundary data keyed by the old pointer is dropped (Docs/Design/Navigation
+	/// 7.6, NV7b2b1). No active agent may use the slot except the one the caller moves next with
+	/// #updateAgentFilter (which cancels its queued search because the previous filter differs).
+	///  @param[in]		i	The slot index. An index out of range is ignored.
+	void releaseFilter(const int i);
+
 	/// ROCKS: Ends an off-mesh move in progress and resumes the agent: walking, or with @p repath placed back on the
 	/// navmesh and replanned at the next update (Unreal Engine).
 	/// @return False if the index is out of range.

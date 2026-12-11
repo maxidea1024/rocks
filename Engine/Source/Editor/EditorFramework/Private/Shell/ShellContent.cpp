@@ -155,7 +155,7 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
 
             // 독 탭 것만 기억한다(서랍 인스턴스는 기억하지 않는다 — 20.10절 STD161, self-test는
             // 탭을 본다).
-            if (context.panel == LogPanelId) {
+            if (context.panel == ShellOutputLogPanelId) {
                 source->view = WeakPtr<ui::OutputLog>(view.Value());
             }
 
@@ -381,11 +381,11 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
     }
 
     PanelDesc descs[] = {
-        {.id = ViewportPanelId,
+        {.id = ShellViewportPanelId,
          .displayName = ViewportNameText,
          .owner = ShellModuleName,
          .makeContent = ViewportPanel(makeLabel, hintPadding.Value())},
-        {.id = LogPanelId,
+        {.id = ShellOutputLogPanelId,
          .displayName = OutputLogNameText,
          .owner = ShellModuleName,
          .makeContent = log.sink
@@ -407,9 +407,18 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
 
     // 기본 배치다(20.9절 STD157 — UE LevelEditor_Layout_v1.8, 20.10절 STD163 판 7): 가운데 레벨
     // 뷰포트 자리다. Output Log·Asset Browser는 닫아 두고 상태 표시줄 서랍으로 연다(UE 5와 같다 —
-    // Window 메뉴로 열면 독 영역에 열린다). 오른쪽 기둥(Outliner·Inspector)은 확장이 가장자리에
-    // 붙인다. Tool Parts는 개발 도구라 닫아 둔다. 바꾸면 ShellLayoutVersion을 올린다(STD32).
-    Result<void> placed = panels.Open(ViewportPanelId);
+    // Window 메뉴로 열면 뷰포트 아래 닫힌 자리에 열린다, 20.12절 STD168). 오른쪽 기둥(Outliner·
+    // Inspector)은 확장이 가장자리에 붙인다. Tool Parts는 개발 도구라 배치에 자리가 없다(새 창).
+    // 바꾸면 ShellLayoutVersion을 올린다(STD32).
+    Result<void> placed = panels.SetClosedPlace(ShellOutputLogPanelId, ShellViewportPanelId,
+                                                ui::DockSide::Bottom, ShellBottomPanelShare);
+    if (!placed) {
+        Log::Error(LogEditorFramework, "The Output Log place could not be declared ({Error})",
+                   ErrorCodeName(placed.Error()));
+        return placed;
+    }
+
+    placed = panels.Open(ShellViewportPanelId);
     if (!placed) {
         Log::Error(LogEditorFramework, "The default shell panel layout could not be made ({Error})",
                    ErrorCodeName(placed.Error()));

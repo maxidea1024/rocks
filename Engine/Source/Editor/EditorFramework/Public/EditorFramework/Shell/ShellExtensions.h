@@ -5,6 +5,7 @@
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetPickerExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ReferenceViewerExtension.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 
 #include <Core/Containers/Array.h>
@@ -137,6 +138,11 @@ public:
     // 열렸거나) 자리가 다르면 Error와 거짓이다. 모두 통과하면 참이다. context는 selfCheck에
     // 넘긴다(panels가 비었으면 붙은 등록부를 채운다).
     bool RunSelfChecks(ui::DockManager& area, const PanelSelfCheckContext& context) noexcept;
+    // RunSelfChecks가 지금 검사 중인 패널 내용이다(그 밖에는 null). 셸 캡처가 이 내용이 든 창을
+    // 찍는다(새 창에 열린 패널 — 20.12절 STD167).
+    const ui::Element* CheckSubject() const noexcept {
+        return checkSubject_;
+    }
 
     // 부품 갤러리 쪽을 등록한다(29장 ST6e1 — 셸 실행 여부와 무관하게 바로 목록에 들고 갤러리
     // 알림을 부른다). 토큰을 놓으면 목록에서 빼고 알린다. 오류: 빈 id·표시 이름·내용 함수 없음
@@ -198,6 +204,20 @@ public:
     Result<SharedPtr<ui::Element>> MakeAssetPicker(AssetPickerArgs args,
                                                    AssetPickerConfig&& config) noexcept;
 
+    // Reference Viewer 열기를 등록한다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.14절 4 —
+    // 하나). 토큰을 놓으면 함수(그 lease)를 놓는다. 오류: 함수 없음 InvalidArgument, 이미 있음
+    // AlreadyExists.
+    Result<ShellExtensionToken>
+    RegisterReferenceViewer(ReferenceViewerExtension&& extension) noexcept;
+
+    bool HasReferenceViewer() const noexcept {
+        return referenceViewer_.show.IsBound();
+    }
+
+    // assets를 뿌리로 Reference Viewer를 보인다. 오류: 등록 없음 NotFound, 빈 목록
+    // InvalidArgument, 그 밖은 등록한 함수의 오류.
+    Result<void> ShowReferences(Span<const AssetId> assets) noexcept;
+
 private:
     friend class ShellExtensionToken;
 
@@ -224,9 +244,9 @@ private:
     // entry의 서랍을 drawers_에 단다·뗀다(서랍이 없거나 자리가 없으면 아무것도 하지 않는다).
     void AddDrawer(Entry& entry) noexcept;
     void RemoveDrawer(Entry& entry) noexcept;
-    // 닫혀 있는 entry 패널을 열어 앞으로 하고 selfCheck를 부른 뒤 탭을 닫는다(self-test).
-    bool CheckClosedExtension(ui::DockManager& area, const Entry& entry,
-                              const PanelSelfCheckContext& context) noexcept;
+    // 닫혀 있는 entry 패널을 등록부로 열어(닫힌 자리나 새 창) selfCheck를 부른 뒤
+    // 닫는다(self-test).
+    bool CheckClosedExtension(const Entry& entry, const PanelSelfCheckContext& context) noexcept;
     void NotifyGallery() noexcept;
 
     Allocator& allocator_;
@@ -235,6 +255,7 @@ private:
     Array<ShellGalleryListener*> galleryListeners_;
     PanelRegistry* panels_ = nullptr;
     PanelDrawerHost* drawers_ = nullptr;
+    const ui::Element* checkSubject_ = nullptr;
     // 에셋 세부 공장과 그 토큰 handle이다(없으면 0).
     AssetDetailsExtension details_{};
     uint64 detailsHandle_ = 0;
@@ -242,6 +263,9 @@ private:
     // 에셋 선택기 공장과 그 토큰 handle이다(없으면 0).
     AssetPickerExtension picker_{};
     uint64 pickerHandle_ = 0;
+    // Reference Viewer 열기와 그 토큰 handle이다(없으면 0).
+    ReferenceViewerExtension referenceViewer_{};
+    uint64 referenceViewerHandle_ = 0;
     RestartAction restart_{};
     uint64 nextHandle_ = 1;
 };

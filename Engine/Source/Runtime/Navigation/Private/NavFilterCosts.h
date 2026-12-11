@@ -59,6 +59,10 @@ public:
     // 이동·진입 비용 < FLT_MAX).
     bool Passes(uint16 flags, uint8 area) const noexcept;
 
+    // 모든 area 이동·진입 비용, 가장 낮은 비용 이력, flag가 같으면 참이다(crowd filter 칸 다시 쓰기
+    // — 7.6절 NV7b2b1).
+    bool operator==(const NavFilterCosts& other) const noexcept;
+
     // 다각형 area 위 distance 이동 비용이다(UE getInlineCost — 거리 × area 이동 비용 + 다음 다각형
     // area가 다르면 그 area 진입 비용). nextArea가 NavNoNextArea면 다음 다각형이 없다.
     float Cost(float distance, uint8 area, int nextArea) const noexcept;

@@ -694,7 +694,8 @@ PointerReply DockManager::OnPointerEvent(const PointerEvent& event) noexcept {
         if (available > 0) {
             const float pos =
                 horizontal ? local.x - split->bounds.min.x : local.y - split->bounds.min.y;
-            const float fraction = math::Clamp((pos - handleOffset_) / available, 0.05f, 0.95f);
+            const float fraction =
+                math::Clamp((pos - handleOffset_) / available, MinDockShare, MaxDockShare);
             if (split->fraction != fraction) {
                 split->fraction = fraction;
                 InvalidateArrangement();

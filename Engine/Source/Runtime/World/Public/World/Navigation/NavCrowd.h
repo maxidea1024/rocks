@@ -44,17 +44,21 @@ public:
     virtual bool UpdateAgentState(NavCrowdAgentId id) noexcept = 0;
 
     // 찾은 경로의 통로 구간 [sectionStart, sectionEnd]를 따라가게 한다(UE SetAgentMovePath). 목표는
-    // sectionEndLocation이다(구간 끝이 경로 끝이 아니면 다음 다각형 중심 — 따라가기 쪽이 정한다).
-    // 경로의 agent·빌드 번호가 crowd navmesh와 다르거나 구간이 통로 밖이면 거짓이다. filter는 그
-    // 경로를 찾은 filter다(null이면 navmesh 기본 — crowd가 복사한다).
+    // 구간 끝이 통로 마지막이면 sectionEndLocation, 아니면 구간 끝 다각형 중심이다. 거짓: 경로의
+    // agent·빌드 번호가 crowd navmesh와 다름, 점 2개 미만, 구간이 통로 밖이거나 시작 > 끝, 비유한
+    // 위치, 시뮬레이션 agent가 아님, filter 칸 없음(Warning). filter는 그 경로를 찾은 filter와
+    // 같아야 한다(NavPath는 filter를 쥐지 않아 crowd가 확인하지 못한다 — null이면 navmesh 기본,
+    // crowd가 비용을 복사한다).
     virtual bool SetAgentMovePath(NavCrowdAgentId id, const NavPath& path, int32 sectionStart,
                                   int32 sectionEnd, const Vec3d& sectionEndLocation,
                                   const NavQueryFilter* filter = nullptr) noexcept = 0;
     // target으로 가는 경로를 crowd 경로 대기열이 찾게 한다(UE SetAgentMoveTarget — target을
-    // 투영하지 못하면 거짓).
+    // 투영하지 못하면 거짓 — UE처럼 filter·상태는 이미 바꿨다, 잘못된 filter면 아무것도 바꾸지 않고
+    // 거짓).
     virtual bool SetAgentMoveTarget(NavCrowdAgentId id, const Vec3d& target,
                                     const NavQueryFilter* filter = nullptr) noexcept = 0;
-    // 경로 없이 direction 쪽으로 걷게 한다(UE SetAgentMoveDirection).
+    // 경로 없이 direction × CrowdMaxSpeed 속도로 걷게 한다(UE SetAgentMoveDirection — 정규화하지
+    // 않는다).
     virtual bool SetAgentMoveDirection(NavCrowdAgentId id, const Vec3d& direction) noexcept = 0;
     // 이동 요청을 지우고 속도를 0으로 둔다(UE ClearAgentMoveTarget).
     virtual bool ClearAgentMoveTarget(NavCrowdAgentId id) noexcept = 0;

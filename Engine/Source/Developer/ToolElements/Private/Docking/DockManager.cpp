@@ -21,7 +21,8 @@ namespace rocks::ui {
 DockManager::Node::Node(Allocator& allocator) noexcept : tabs(allocator) {
 }
 
-DockManager::Tab::Tab(Allocator& allocator) noexcept : id(allocator), group(allocator) {
+DockManager::Tab::Tab(Allocator& allocator) noexcept
+    : id(allocator), group(allocator), placeAnchor(allocator) {
 }
 
 DockManager::DockManager(Allocator& allocator, DockTabMode tabMode) noexcept
@@ -363,12 +364,123 @@ Result<void> DockManager::OpenTab(StringView id) noexcept {
         return ActivateTab(id);
     }
 
+    // 닫힌 자리를 되살린다(UE InvokeTab — 같은 자리 묶음에 합류, 아니면 기준 탭 옆).
+    if (const auto sibling = FindPlaceSibling(i); !sibling.IsNull()) {
+        return Place(i, sibling, DockSide::Center, MaxSize);
+    }
+
+    if (!tabs_[i].placeAnchor.IsEmpty()) {
+        const usize anchor = FindTab(tabs_[i].placeAnchor.View());
+        if (anchor != MaxSize && !tabs_[anchor].stack.IsNull()) {
+            return Place(i, tabs_[anchor].stack, tabs_[i].placeSide, MaxSize, tabs_[i].placeShare);
+        }
+    }
+
     auto target = root_;
     while (!target.IsNull() && nodes_[target].kind != Kind::Stack) {
         target = nodes_[target].first;
     }
 
     return Place(i, target, DockSide::Center, MaxSize);
+}
+
+Result<void> DockManager::SetClosedPlace(StringView id, StringView relativeTo, DockSide side,
+                                         float share) noexcept {
+    const usize i = FindTab(id);
+    if (i == MaxSize) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (relativeTo.IsEmpty() || relativeTo == id || side > DockSide::Bottom ||
+        !math::IsFinite(share) || share < MinDockShare || share > MaxDockShare) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto assigned = tabs_[i].placeAnchor.TryAssign(relativeTo); !assigned) {
+        return assigned;
+    }
+
+    tabs_[i].placeSide = side;
+    tabs_[i].placeShare = share;
+    return Result<void>::Success();
+}
+
+bool DockManager::CanRestoreTab(StringView id) const noexcept {
+    const usize i = FindTab(id);
+    if (i == MaxSize || !tabs_[i].stack.IsNull() || tabs_[i].placeAnchor.IsEmpty()) {
+        return false;
+    }
+
+    if (!FindPlaceSibling(i).IsNull()) {
+        return true;
+    }
+
+    const usize anchor = FindTab(tabs_[i].placeAnchor.View());
+    return anchor != MaxSize && !tabs_[anchor].stack.IsNull();
+}
+
+SlotHandle DockManager::FindPlaceSibling(usize index) const noexcept {
+    const Tab& tab = tabs_[index];
+    if (tab.placeAnchor.IsEmpty() || tab.placeSide == DockSide::Center) {
+        return {};
+    }
+
+    for (usize other = 0; other < tabs_.Size(); ++other) {
+        const Tab& candidate = tabs_[other];
+        if (other != index && !candidate.stack.IsNull() && candidate.placeSide == tab.placeSide &&
+            candidate.placeAnchor.View() == tab.placeAnchor.View()) {
+            return candidate.stack;
+        }
+    }
+
+    return {};
+}
+
+void DockManager::RememberPlace(usize index, SlotHandle stack) noexcept {
+    const Node& node = nodes_[stack];
+    Tab& tab = tabs_[index];
+    // 같은 묶음에 남는 탭이 있으면 그 탭과 같은 묶음이다(선택 탭이 닫히는 탭이면 다른 탭).
+    if (node.tabs.Size() > 1) {
+        usize anchor = node.tabs[node.selected];
+        if (anchor == index) {
+            anchor = node.tabs[node.selected == 0 ? 1 : 0];
+        }
+
+        if (tab.placeAnchor.TryAssign(tabs_[anchor].id.View())) {
+            tab.placeSide = DockSide::Center;
+        }
+
+        return;
+    }
+
+    // 묶음이 비면 형제 가지의 첫 묶음 옆이다(분할 방향·순서·몫 그대로). 루트 혼자면 앞 기억을 둔다.
+    const auto parent = node.parent;
+    if (parent.IsNull()) {
+        return;
+    }
+
+    const Node& split = nodes_[parent];
+    const bool first = split.first == stack;
+    auto sibling = first ? split.second : split.first;
+    while (!sibling.IsNull() && nodes_[sibling].kind != Kind::Stack) {
+        sibling = nodes_[sibling].first;
+    }
+
+    if (sibling.IsNull() || nodes_[sibling].tabs.IsEmpty()) {
+        return;
+    }
+
+    const Node& anchorStack = nodes_[sibling];
+    const usize anchor = anchorStack.tabs[anchorStack.selected];
+    if (!tab.placeAnchor.TryAssign(tabs_[anchor].id.View())) {
+        return;
+    }
+
+    const bool horizontal = split.kind == Kind::Horizontal;
+    tab.placeSide = first ? (horizontal ? DockSide::Left : DockSide::Top)
+                          : (horizontal ? DockSide::Right : DockSide::Bottom);
+    tab.placeShare =
+        math::Clamp(first ? split.fraction : 1.0f - split.fraction, MinDockShare, MaxDockShare);
 }
 
 Result<void> DockManager::ActivateTab(StringView id) noexcept {
@@ -516,6 +628,7 @@ Result<void> DockManager::CloseTab(StringView id) noexcept {
 
     EndDrag();
     const auto stack = tabs_[i].stack;
+    RememberPlace(i, stack);
     DetachTab(i);
     CollapseEmpty(stack);
     RebuildChildren();
@@ -650,6 +763,9 @@ Result<void> DockManager::Transfer(usize index, DockManager& destination, SlotHa
             CollapseEmpty(oldStack);
             destination.tabs_[next] = Move(tabs_[index]);
             destination.tabs_[next].stack = stack;
+            // 닫힌 자리는 이 트리의 자리라 옮긴 쪽에서 뜻이 없다(33.19절).
+            destination.tabs_[next].placeAnchor.Clear();
+            destination.tabs_[next].placeSide = DockSide::Center;
             (void)tabs_.TryRemoveAt(index);
             for (Node& node : nodes_) {
                 for (usize& tab : node.tabs) {
@@ -689,7 +805,8 @@ usize DockManager::SubtreeDepth(SlotHandle handle) const noexcept {
 Result<void> DockManager::Place(usize index, SlotHandle target, DockSide side, usize insertion,
                                 float share) noexcept {
     const auto source = tabs_[index].stack;
-    if (side > DockSide::Bottom || !math::IsFinite(share) || share < 0.05f || share > 0.95f) {
+    if (side > DockSide::Bottom || !math::IsFinite(share) || share < MinDockShare ||
+        share > MaxDockShare) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

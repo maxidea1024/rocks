@@ -19,6 +19,10 @@
 #include <World/Navigation/NavCrowd.h>
 #include <World/Navigation/NavCrowdAgent.h>
 #include <World/Navigation/NavCrowdFollowerDefaults.h>
+#include <World/Navigation/NavFilterArea.h>
+#include <World/Navigation/NavPathQuery.h>
+#include <World/Navigation/NavPathResult.h>
+#include <World/Navigation/NavQueryFilter.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -27,8 +31,8 @@
 #include <World/World.h>
 #include <string.h>
 
-// crowd 관리자 시험이다(Docs/Design/Navigation 7.6절 NV7b2a — 공개 접점과 subsystem으로). 시험
-// agent는 받은 속도를 기록만 한다(위치는 시험이 정한다).
+// crowd 관리자 시험이다(Docs/Design/Navigation 7.6절 NV7b2a·NV7b2b1 — 공개 접점과 subsystem으로).
+// 시험 agent는 받은 속도를 기록하고, moves면 그 속도로 위치를 옮긴다.
 using namespace rocks;
 namespace nav_crowd_manager_tests_file {
 
@@ -50,6 +54,18 @@ constexpr float AgentMaxSpeed = 600.0f;
 constexpr double HeightTolerance = 30.0;
 constexpr double PlaneTolerance = 1e-3;
 constexpr double ZeroSpeed = 1e-3;
+// 이동 요청 시험 거리·Tick 상한이다(최대 속력 600이면 1초에 600 cm).
+constexpr double FarX = 700.0;
+constexpr uint32 WalkTicks = 300;
+// 닿았다고 보는 수평 거리와 멈췄다고 보는 속력이다.
+constexpr double ArriveTolerance = 2.0 * AgentRadius;
+constexpr double StopSpeed = 10.0;
+// 투영 범위 밖 높이다(바닥 위 50 m).
+constexpr double HighAboveFloor = 5000.0;
+// 방향 걷기 속력 허용 오차다(회피 표본이 속력을 조금 바꾼다).
+constexpr double DirectionSpeedTolerance = 60.0;
+// filter 칸 시험 agent 수다(칸 16 + 모자람 하나).
+constexpr usize SlotAgentCount = 17;
 // crowd 크기 상한·반경 상한을 넘는 반경이다.
 constexpr float OversizedRadius = 150.0f;
 
@@ -116,6 +132,9 @@ public:
             queryUnregistered = crowd->UnregisterAgent(otherId);
             queryUpdated = crowd->UpdateAgentParams(otherId);
             queryRebuildError = navigation->Rebuild().Error();
+            queryMoved = crowd->SetAgentMoveTarget(otherId, location) ||
+                         crowd->SetAgentMoveDirection(otherId, Vec3d(1.0, 0.0, 0.0)) ||
+                         crowd->PauseAgent(otherId) || crowd->ResumeAgent(otherId);
         }
 
         return location;
@@ -138,6 +157,11 @@ public:
         return params;
     }
 
+    bool CrowdTrackMovingGoal(Vec3d& out) const noexcept override {
+        out = goal;
+        return tracksGoal;
+    }
+
     void ApplyCrowdVelocity(const Vec3d& newVelocity, const Vec3d& nextCorner, bool link,
                             bool nearEnd) noexcept override {
         ++applied;
@@ -145,6 +169,19 @@ public:
         lastCorner = nextCorner;
         lastLink = link;
         lastNearEnd = nearEnd;
+        if (moves) {
+            velocity = newVelocity;
+            location += newVelocity * TickSeconds;
+        }
+
+        if (onApplied != nullptr) {
+            onApplied(*this);
+        }
+    }
+
+    void OnCrowdMovingGoalUpdated(const Vec3d& updated) noexcept override {
+        ++goalUpdates;
+        lastGoal = updated;
     }
 
     void OnCrowdPolyChanged(NavPolyRef newPoly, NavPolyRef previous,
@@ -184,6 +221,18 @@ public:
     uint32 resets = 0;
     uint32 rejects = 0;
     AgentHook onPolyChanged = nullptr;
+    AgentHook onApplied = nullptr;
+    // 참이면 받은 속도로 위치를 옮긴다(Tick 길이만큼).
+    bool moves = false;
+    // 움직이는 목표다(tracksGoal이면 crowd가 매 Tick 읽는다).
+    bool tracksGoal = false;
+    Vec3d goal = Vec3d::Zero();
+    uint32 goalUpdates = 0;
+    Vec3d lastGoal = Vec3d::Zero();
+    // 콜백 안 이동 요청 값과 결과다.
+    const NavQueryFilter* requestFilter = nullptr;
+    Vec3d requestTarget = Vec3d::Zero();
+    bool requestResult = false;
     // 콜백이 쓰는 값이다.
     NavCrowd* crowd = nullptr;
     NavigationWorldSubsystem* navigation = nullptr;
@@ -198,6 +247,7 @@ public:
     mutable bool queryUnregistered = true;
     mutable bool queryUpdated = true;
     mutable ErrorCode queryRebuildError = ErrorCode::None;
+    mutable bool queryMoved = true;
 };
 
 // PrePhysics Actor Tick이 그 프레임 crowd 속도를 이미 받았는지 본다(엔진 단계 자리).
@@ -403,6 +453,51 @@ Vec3d At(double x) noexcept {
 bool SamePlane(const Vec3d& left, const Vec3d& right) noexcept {
     return math::Abs(left.x - right.x) <= PlaneTolerance &&
            math::Abs(left.y - right.y) <= PlaneTolerance;
+}
+
+// 수평 거리다.
+double PlaneDistance(const Vec3d& left, const Vec3d& right) noexcept {
+    const double dx = left.x - right.x;
+    const double dy = left.y - right.y;
+    return math::Sqrt(dx * dx + dy * dy);
+}
+
+double PlaneSpeed(const Vec3d& velocity) noexcept {
+    return math::Sqrt(velocity.x * velocity.x + velocity.y * velocity.y);
+}
+
+// agent가 point 근처에 멈출 때까지 Tick한다(상한 WalkTicks). 닿았으면 참이다.
+bool TickUntilArrived(CrowdFixture& fixture, const TestAgent& agent, const Vec3d& point) noexcept {
+    for (uint32 i = 0; i < WalkTicks; ++i) {
+        if (!fixture.Tick()) {
+            return false;
+        }
+
+        if (PlaneDistance(agent.location, point) < ArriveTolerance &&
+            PlaneSpeed(agent.lastVelocity) < StopSpeed) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool TickTimes(CrowdFixture& fixture, uint32 count) noexcept {
+    for (uint32 i = 0; i < count; ++i) {
+        if (!fixture.Tick()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 콜백 안에서 other를 해제하고 자기 이동 요청을 낸다(한 번 — 7.6절 NV7b2b1 칸 판단).
+void UnregisterAndRequest(TestAgent& agent) noexcept {
+    agent.onApplied = nullptr;
+    (void)agent.crowd->UnregisterAgent(agent.otherId);
+    agent.requestResult =
+        agent.crowd->SetAgentMoveTarget(agent.selfId, agent.requestTarget, agent.requestFilter);
 }
 
 // 콜백 안에서 자기를 해제하고 other를 등록한다(Tick 안 등록·해제).
@@ -938,26 +1033,27 @@ TEST(NavCrowdManager_QueryCannotChangeCrowd) {
     const NavCrowdAgentId idProber = crowd->RegisterAgent(prober);
     CHECK(!prober.reenterInQuery);
     CHECK(prober.queryRegistered == InvalidNavCrowdAgentId);
-    CHECK(!prober.queryUnregistered && !prober.queryUpdated);
+    CHECK(!prober.queryUnregistered && !prober.queryUpdated && !prober.queryMoved);
     CHECK(prober.queryRebuildError == ErrorCode::Busy);
     CHECK(crowd->BuildSerial() == serial);
     CHECK(crowd->IsAgentValid(idFirst) && crowd->IsAgentValid(idProber));
     CHECK(crowd->AgentCount() == 2u);
-    CHECK(log.Warnings() == 3u);
+    CHECK(log.Warnings() == 7u);
 
     // Tick 안 조회(PrepareAgentStep)도 같다.
     prober.queryUnregistered = true;
+    prober.queryMoved = true;
     prober.queryUpdated = true;
     prober.queryRebuildError = ErrorCode::None;
     prober.reenterInQuery = true;
     REQUIRE(fixture.Tick());
     CHECK(!prober.reenterInQuery);
     CHECK(prober.queryRegistered == InvalidNavCrowdAgentId);
-    CHECK(!prober.queryUnregistered && !prober.queryUpdated);
+    CHECK(!prober.queryUnregistered && !prober.queryUpdated && !prober.queryMoved);
     CHECK(prober.queryRebuildError == ErrorCode::Busy);
     CHECK(crowd->BuildSerial() == serial);
     CHECK(crowd->AgentCount() == 2u);
-    CHECK(log.Warnings() == 6u);
+    CHECK(log.Warnings() == 14u);
     CHECK(first.applied == 2u && prober.applied == 1u);
     REQUIRE(fixture.world->Shutdown());
 }
@@ -1023,6 +1119,333 @@ TEST(NavCrowdManager_NonFiniteInputWarnsOnce) {
     agent.velocity.y = platform::PlatformMath::Infinity<double>();
     REQUIRE(fixture.Tick());
     CHECK(log.Warnings() == 2u);
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// 이동 요청 넷의 실패 조건(7.6절 NV7b2b1): 모르는 id·시뮬레이션 아님·비유한 값·투영 실패·잘못된
+// filter·경로 검사·낡은 crowd. 잘못된 filter Warning은 navmesh당 한 번이다.
+TEST(NavCrowdManager_RequestsRejectInvalid) {
+    LogCapture log("filter rejected");
+    REQUIRE(log.started);
+    LogInstallScope installed(log.logs);
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent agent(At(SpotA));
+    TestAgent obstacle(At(SpotC));
+    obstacle.params.simulation = NavCrowdSimulation::ObstacleOnly;
+    const NavCrowdAgentId id = crowd->RegisterAgent(agent);
+    const NavCrowdAgentId obstacleId = crowd->RegisterAgent(obstacle);
+    REQUIRE(fixture.Tick());
+    REQUIRE(crowd->IsAgentValid(id) && crowd->IsAgentValid(obstacleId));
+    const Vec3d target = At(FarX);
+    const NavCrowdAgentId unknown = obstacleId + 100;
+    CHECK(!crowd->SetAgentMoveTarget(unknown, target));
+    CHECK(!crowd->SetAgentMoveDirection(unknown, Vec3d(1.0, 0.0, 0.0)));
+    CHECK(!crowd->ClearAgentMoveTarget(unknown));
+    CHECK(!crowd->PauseAgent(unknown));
+    CHECK(!crowd->ResumeAgent(unknown));
+    CHECK(!crowd->SetAgentMoveTarget(obstacleId, target));
+    CHECK(!crowd->PauseAgent(obstacleId));
+
+    Vec3d bad = target;
+    bad.x = platform::PlatformMath::QuietNaN<double>();
+    CHECK(!crowd->SetAgentMoveTarget(id, bad));
+    CHECK(!crowd->SetAgentMoveDirection(id, bad));
+    CHECK(!crowd->SetAgentMoveTarget(id, Vec3d(FarX, AgentY, HighAboveFloor)));
+
+    auto missing = fixture.settings.names.TryIntern(StringView("NoSuchArea"));
+    REQUIRE(missing);
+    NavQueryFilter filter(fixture.allocator);
+    NavFilterArea unknownArea;
+    unknownArea.area = missing.Value();
+    REQUIRE(filter.areas.TryPushBack(unknownArea));
+    CHECK(!crowd->SetAgentMoveTarget(id, target, &filter));
+
+    NavPathQuery query;
+    query.start = At(SpotA);
+    query.end = target;
+    NavPathResult found = navigation->FindPath(query);
+    REQUIRE(found.result == NavQueryResult::Success);
+    NavPath& path = found.path;
+    REQUIRE(!path.corridor.IsEmpty());
+    const int32 last = static_cast<int32>(path.corridor.Size()) - 1;
+    CHECK(!crowd->SetAgentMovePath(id, path, -1, last, target));
+    CHECK(!crowd->SetAgentMovePath(id, path, 1, 0, target));
+    CHECK(!crowd->SetAgentMovePath(id, path, 0, last + 1, target));
+    CHECK(!crowd->SetAgentMovePath(id, path, 0, last, bad));
+    CHECK(!crowd->SetAgentMovePath(id, path, 0, last, target, &filter));
+    CHECK(!crowd->SetAgentMovePath(obstacleId, path, 0, last, target));
+    path.agentIndex = 1;
+    CHECK(!crowd->SetAgentMovePath(id, path, 0, last, target));
+    path.agentIndex = crowd->AgentIndex();
+    path.navMeshBuildSerial += 1;
+    CHECK(!crowd->SetAgentMovePath(id, path, 0, last, target));
+    path.navMeshBuildSerial -= 1;
+    CHECK(crowd->SetAgentMovePath(id, path, 0, last, target));
+    CHECK(log.Warnings() == 1u);
+    REQUIRE(path.points.TryResize(1));
+    CHECK(!crowd->SetAgentMovePath(id, path, 0, last, target));
+
+    // 다시 지은 뒤 다음 Tick 전에는 낡은 crowd다.
+    REQUIRE(navigation->Rebuild());
+    CHECK(!crowd->SetAgentMoveTarget(id, target));
+    CHECK(!crowd->SetAgentMoveDirection(id, Vec3d(1.0, 0.0, 0.0)));
+    CHECK(!crowd->PauseAgent(id));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// 목표로 걷고 닿으면 멈춘다. 걷는 동안 속도는 목표 쪽이고 최대 속력을 넘지 않는다.
+TEST(NavCrowdManager_MoveTargetWalksAndStops) {
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent agent(At(SpotA));
+    agent.moves = true;
+    const NavCrowdAgentId id = crowd->RegisterAgent(agent);
+    REQUIRE(fixture.Tick());
+    const Vec3d target = At(SpotC);
+    REQUIRE(crowd->SetAgentMoveTarget(id, target));
+    REQUIRE(TickTimes(fixture, 10));
+    CHECK(agent.lastVelocity.x > 0.0);
+    CHECK(PlaneSpeed(agent.lastVelocity) <= AgentMaxSpeed + PlaneTolerance);
+    CHECK(TickUntilArrived(fixture, agent, target));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// 경로 구간을 따라간다: 구간 끝이 통로 중간이면 그 다각형 중심, 통로 끝이면 sectionEndLocation.
+TEST(NavCrowdManager_MovePathSections) {
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent agent(At(-FarX));
+    agent.moves = true;
+    const NavCrowdAgentId id = crowd->RegisterAgent(agent);
+    REQUIRE(fixture.Tick());
+    NavPathQuery query;
+    query.start = At(-FarX);
+    query.end = At(FarX);
+    NavPathResult found = navigation->FindPath(query);
+    REQUIRE(found.result == NavQueryResult::Success);
+    const NavPath& path = found.path;
+    REQUIRE(path.corridor.Size() >= 2u);
+    const int32 last = static_cast<int32>(path.corridor.Size()) - 1;
+    const int32 middle = last / 2;
+    Result<Vec3d> center =
+        navigation->PolyCenter(crowd->AgentIndex(), path.corridor[static_cast<usize>(middle)]);
+    REQUIRE(center);
+    REQUIRE(crowd->SetAgentMovePath(id, path, 0, middle, query.end));
+    CHECK(TickUntilArrived(fixture, agent, center.Value()));
+    REQUIRE(crowd->SetAgentMovePath(id, path, middle, last, query.end));
+    CHECK(TickUntilArrived(fixture, agent, query.end));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// 방향 걷기는 방향 × 최대 속력이다. Clear·Pause는 속도 0, 투영 실패 요청은 pause를 풀고(UE),
+// Resume은 다시 걷는다.
+TEST(NavCrowdManager_DirectionPauseResume) {
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent agent(At(SpotA));
+    agent.moves = true;
+    const NavCrowdAgentId id = crowd->RegisterAgent(agent);
+    REQUIRE(fixture.Tick());
+    REQUIRE(crowd->SetAgentMoveDirection(id, Vec3d(1.0, 0.0, 0.0)));
+    REQUIRE(TickTimes(fixture, 3));
+    CHECK(math::Abs(agent.lastVelocity.x - AgentMaxSpeed) < DirectionSpeedTolerance);
+    CHECK(math::Abs(agent.lastVelocity.y) < DirectionSpeedTolerance);
+    REQUIRE(crowd->ClearAgentMoveTarget(id));
+    REQUIRE(TickTimes(fixture, 2));
+    CHECK(PlaneSpeed(agent.lastVelocity) < StopSpeed);
+
+    REQUIRE(crowd->SetAgentMoveTarget(id, At(-FarX)));
+    REQUIRE(TickTimes(fixture, 5));
+    CHECK(agent.lastVelocity.x < -StopSpeed);
+    REQUIRE(crowd->PauseAgent(id));
+    REQUIRE(TickTimes(fixture, 2));
+    CHECK(PlaneSpeed(agent.lastVelocity) < StopSpeed);
+    CHECK(!crowd->SetAgentMoveTarget(id, Vec3d(-FarX, AgentY, HighAboveFloor)));
+    REQUIRE(TickTimes(fixture, 3));
+    CHECK(agent.lastVelocity.x < -StopSpeed);
+
+    REQUIRE(crowd->PauseAgent(id));
+    REQUIRE(TickTimes(fixture, 2));
+    CHECK(PlaneSpeed(agent.lastVelocity) < StopSpeed);
+    REQUIRE(crowd->ResumeAgent(id, false));
+    REQUIRE(TickTimes(fixture, 3));
+    CHECK(agent.lastVelocity.x < -StopSpeed);
+    REQUIRE(crowd->PauseAgent(id));
+    REQUIRE(TickTimes(fixture, 2));
+    REQUIRE(crowd->ResumeAgent(id, true));
+    REQUIRE(TickTimes(fixture, 5));
+    CHECK(agent.lastVelocity.x < -StopSpeed);
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// 움직이는 목표: crowd가 매 Tick 목표를 읽어 옮기고 알린다. 비유한 목표는 Warning 한 번이다.
+TEST(NavCrowdManager_MovingGoal) {
+    LogCapture log("non-finite moving goal");
+    REQUIRE(log.started);
+    LogInstallScope installed(log.logs);
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent agent(At(SpotA));
+    agent.moves = true;
+    const NavCrowdAgentId id = crowd->RegisterAgent(agent);
+    REQUIRE(fixture.Tick());
+    REQUIRE(crowd->SetAgentMoveTarget(id, At(SpotC)));
+    agent.tracksGoal = true;
+    agent.goal = At(SpotC) + Vec3d(0.0, 300.0, 0.0);
+    REQUIRE(fixture.Tick());
+    CHECK(agent.goalUpdates == 1u);
+    CHECK(SamePlane(agent.lastGoal, agent.goal));
+    CHECK(TickUntilArrived(fixture, agent, agent.goal));
+
+    const Vec3d kept = agent.goal;
+    agent.goal.x = platform::PlatformMath::QuietNaN<double>();
+    const uint32 updates = agent.goalUpdates;
+    REQUIRE(TickTimes(fixture, 3));
+    CHECK(agent.goalUpdates == updates);
+    CHECK(log.Warnings() == 1u);
+    agent.goal = kept;
+    REQUIRE(fixture.Tick());
+    agent.goal.y = platform::PlatformMath::Infinity<double>();
+    REQUIRE(fixture.Tick());
+    CHECK(log.Warnings() == 2u);
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// 마주 오는 둘은 서로 피해 지나간다(가장 가까울 때도 반경 합보다 멀다).
+TEST(NavCrowdManager_HeadOnAgentsAvoid) {
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent left(At(-FarX / 2.0));
+    TestAgent right(At(FarX / 2.0));
+    left.moves = true;
+    right.moves = true;
+    const NavCrowdAgentId leftId = crowd->RegisterAgent(left);
+    const NavCrowdAgentId rightId = crowd->RegisterAgent(right);
+    REQUIRE(fixture.Tick());
+    REQUIRE(crowd->SetAgentMoveTarget(leftId, At(FarX / 2.0)));
+    REQUIRE(crowd->SetAgentMoveTarget(rightId, At(-FarX / 2.0)));
+    double closest = PlaneDistance(left.location, right.location);
+    for (uint32 i = 0; i < WalkTicks; ++i) {
+        REQUIRE(fixture.Tick());
+        const double distance = PlaneDistance(left.location, right.location);
+        closest = distance < closest ? distance : closest;
+    }
+
+    CHECK(closest > 2.0 * AgentRadius);
+    CHECK(left.location.x > 0.0 && right.location.x < 0.0);
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// filter 칸: 같은 비용은 한 칸을 나눠 쓰고, 16칸이 다른 비용으로 차면 Warning 뒤 거짓, agent가 빠져
+// 칸이 비면 다시 쓴다.
+TEST(NavCrowdManager_FilterSlots) {
+    LogCapture log("no free crowd filter slot");
+    REQUIRE(log.started);
+    LogInstallScope installed(log.logs);
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    UniquePtr<TestAgent> agents[SlotAgentCount];
+    NavCrowdAgentId ids[SlotAgentCount] = {};
+    for (usize i = 0; i < SlotAgentCount; ++i) {
+        auto made = UniquePtr<TestAgent>::TryMake(fixture.allocator,
+                                                  At(-800.0 + 100.0 * static_cast<double>(i)));
+        REQUIRE(made);
+        agents[i] = Move(made.Value());
+        ids[i] = crowd->RegisterAgent(*agents[i]);
+    }
+
+    // 칸 0은 기본 filter(null), 1–15는 include bit 하나씩 뺀 filter, 16은 exclude bit filter다.
+    Array<NavQueryFilter> filters(fixture.allocator);
+    for (usize i = 0; i < SlotAgentCount; ++i) {
+        REQUIRE(filters.TryEmplaceBack(fixture.allocator));
+        if (i > 0 && i < SlotAgentCount - 1) {
+            filters[i].includeFlags = static_cast<uint16>(NavAllPolyFlags ^ (1u << i));
+        }
+    }
+
+    filters[SlotAgentCount - 1].excludeFlags = static_cast<uint16>(1u << 15);
+    auto filterOf = [&](usize i) noexcept -> const NavQueryFilter* {
+        return i == 0 ? nullptr : &filters[i];
+    };
+    auto targetOf = [&](usize i) noexcept { return agents[i]->location + Vec3d(0.0, 300.0, 0.0); };
+
+    REQUIRE(fixture.Tick());
+    for (usize i = 0; i + 1 < SlotAgentCount; ++i) {
+        CHECK(crowd->SetAgentMoveTarget(ids[i], targetOf(i), filterOf(i)));
+    }
+
+    const usize extra = SlotAgentCount - 1;
+    CHECK(crowd->SetAgentMoveTarget(ids[extra], targetOf(extra), filterOf(3)));
+    CHECK(log.Warnings() == 0u);
+    CHECK(!crowd->SetAgentMoveTarget(ids[extra], targetOf(extra), filterOf(extra)));
+    CHECK(log.Warnings() == 1u);
+    REQUIRE(crowd->UnregisterAgent(ids[5]));
+    CHECK(crowd->SetAgentMoveTarget(ids[extra], targetOf(extra), filterOf(extra)));
+    REQUIRE(TickTimes(fixture, 5));
+    CHECK(PlaneSpeed(agents[extra]->lastVelocity) > StopSpeed);
+    CHECK(PlaneSpeed(agents[3]->lastVelocity) > StopSpeed);
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// Tick 콜백 안에서 해제한 agent는 Tick 끝까지 Detour 활성이라 그 칸은 쓰는 중이다: 같은 Tick의 다른
+// 요청은 다른 칸을 받고 칸 Error가 없다(7.6절 NV7b2b1).
+TEST(NavCrowdManager_FilterSlotOfAgentRemovedInTick) {
+    LogCapture log("filter slot mismatch", LogLevel::Error);
+    REQUIRE(log.started);
+    LogInstallScope installed(log.logs);
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent alone(At(SpotA));
+    TestAgent shared(At(SpotC));
+    TestAgent mover(At(SpotB));
+    mover.moves = true;
+    const NavCrowdAgentId aloneId = crowd->RegisterAgent(alone);
+    (void)crowd->RegisterAgent(shared);
+    mover.selfId = crowd->RegisterAgent(mover);
+    REQUIRE(fixture.Tick());
+    NavQueryFilter first(fixture.allocator);
+    first.includeFlags = static_cast<uint16>(NavAllPolyFlags ^ (1u << 1));
+    NavQueryFilter second(fixture.allocator);
+    second.includeFlags = static_cast<uint16>(NavAllPolyFlags ^ (1u << 2));
+    REQUIRE(crowd->SetAgentMoveTarget(aloneId, At(SpotA) + Vec3d(0.0, 300.0, 0.0), &first));
+    mover.crowd = crowd;
+    mover.otherId = aloneId;
+    mover.requestFilter = &second;
+    mover.requestTarget = At(SpotB) + Vec3d(0.0, 300.0, 0.0);
+    mover.onApplied = &UnregisterAndRequest;
+    REQUIRE(fixture.Tick());
+    CHECK(mover.requestResult);
+    CHECK(!crowd->IsAgentValid(aloneId));
+    REQUIRE(TickTimes(fixture, 5));
+    CHECK(PlaneSpeed(mover.lastVelocity) > StopSpeed);
+    CHECK(log.Warnings() == 0u);
     REQUIRE(fixture.world->Shutdown());
 }
 
