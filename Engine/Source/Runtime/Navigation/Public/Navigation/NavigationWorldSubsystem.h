@@ -238,9 +238,9 @@ private:
     void UpdateInvokers() noexcept;
     // agent마다 활성 tile 집합을 다시 세어 빠진 좌표를 지우고 더한 좌표를 대기에 넣는다.
     void UpdateActiveTiles() noexcept;
-    // 전체 빌드가 이전 navmesh를 둔 agent(replaced bit 없음)의 활성 좌표를 모두 대기에 다시 넣는다.
-    // 할당 실패면 거짓이다.
-    bool RequeueKeptActiveTiles(uint64 replaced) noexcept;
+    // 전체 빌드가 이전 navmesh를 둔 agent(replaced bit 없음)의 좌표를 모두 대기에 다시 넣는다(활성
+    // 모드는 활성 좌표, 아니면 그 navmesh 경계의 tile — 5.2절 ND23). 할당 실패면 거짓이다.
+    bool RequeueKeptTiles(uint64 replaced) noexcept;
     // 활성 tile 모드가 아닌데 invoker를 등록하면 처음 한 번 이유를 알린다.
     void LogInvokerMode() noexcept;
 
