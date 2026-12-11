@@ -4,6 +4,7 @@
 #include <Core/Text/StringView.h>
 #include <Graphics/Device.h>
 #include <RenderBase/RenderHandle.h>
+#include <UiRender/DrawBatchRenderer.h>
 #include <UiRender/UiMaterialPass.h>
 #include <UiRender/UiMaterialTable.h>
 #include <UiRender/UiShaderTypes.h>
@@ -50,6 +51,9 @@ struct UiMaterialPipelineKey {
     BlendMode blend = BlendMode::Opaque;
     UiMaterialTargetKind target = UiMaterialTargetKind::Window;
     graphics::PixelFormat format = graphics::PixelFormat::RGBA8UnormSrgb;
+    // stencil pass면 Ignore(zone 없는 명령)·Equal(zone 명령)과 pass 깊이 형식이다(45.7절 SH-F4b).
+    UiStencilMode stencil = UiStencilMode::None;
+    graphics::PixelFormat depthFormat = graphics::PixelFormat::Unknown;
 
     friend bool operator==(const UiMaterialPipelineKey&,
                            const UiMaterialPipelineKey&) noexcept = default;

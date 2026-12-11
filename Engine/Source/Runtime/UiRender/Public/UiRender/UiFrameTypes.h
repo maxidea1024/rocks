@@ -23,6 +23,9 @@ struct UiFrameBatch {
     Span<const UiFrameTexture> textures;
     // 유리 명령 값이다(DrawBatch::Glass의 복사본 — DrawCommand::glassIndex).
     Span<const GlassDraw> glass;
+    // stencil clip zone이다(DrawBatch::ClipZones의 복사본 — DrawCommand::clipZoneFirst·
+    // clipZoneCount, Docs/Design/UiToolkit 45.7절 SH-F4).
+    Span<const ClipZone> clipZones;
 };
 
 // 대상 앞의 표면·장면 pass 하나다(UiSurfacePass의 복사본). scenes는 프레임 arena로 옮긴 장면
