@@ -101,7 +101,8 @@ struct TextureBuildResult {
 // 9: 합성(CompositeTexture — 법선 사슬·Toksvig, 12.18 TP4).
 // 10: TextureCube Angular 필터(12.18 TP6 — 다른 출력은 같다).
 // 11: 거리장 쿠킹(12.18 TP8 — 새 칸이 키에 들어간다, 꺼진 출력은 같다).
-inline constexpr uint32 TextureBuildVersion = 11;
+// 12: 위도·경도 Cube 변환(Renderer 28.10절 RS5h1 — 새 칸이 키에 들어간다, 다른 출력은 같다).
+inline constexpr uint32 TextureBuildVersion = 12;
 
 // 빌드 경고 수
 // 상한이다(SrgbIgnored·PreserveBorderWithWrap·DownscaleIgnored·형식 경고 둘 —
@@ -135,6 +136,11 @@ TextureBuildOutput(const TextureBuildSettings& settings, bool alphaTransparent) 
 // InvalidArgument.
 ROCKS_TEXTURETOOLS_API Result<void> TextureBuildTopMipSize(const TextureBuildSettings& settings,
                                                            uint32& sizeX, uint32& sizeY) noexcept;
+
+// settings로 빌드한 결과의 slice 수다(BuildTexture 결과 numSlices와 같다 — Volume 1, 위도·경도
+// Cube 6, 그 밖 원본 slice 수). 쿠킹 너겟 적중이 머리의 slice 수와 대조한다.
+ROCKS_TEXTURETOOLS_API uint32
+TextureBuildOutputSlices(const TextureBuildSettings& settings) noexcept;
 
 // sRGB를 막는 CompressionSettings인지다(UE bPreventSRGB — Alpha·Normalmap·Masks·HDR·HDR_F32·
 // HDR_Compressed·HalfFloat·SingleFloat, 12.17.5 2).

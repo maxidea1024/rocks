@@ -618,6 +618,58 @@ TEST(TextureCook_Dimensions) {
     CHECK(processor.Builds() == 5);
 }
 
+// 위도·경도 Cube(Renderer 28.10절 RS5h1): slice 1 TextureCube는 면 6장(가로 64 → 한 변 32, mip
+// 6)으로 쿠킹하고, 너겟 적중이 출력 slice 6을 머리와 대조해 받는다. slice 1 CubeArray는
+// InvalidSource다.
+TEST(TextureCook_LongLatCube) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.allocator, "texture-cook-longlat");
+    REQUIRE(nuggets.ready);
+    TextureCookProcessor processor;
+    const Array<uint8> pixels = Pattern(scene.allocator, usize{64} * 32, 7);
+    REQUIRE(
+        scene.Make(1, TypeIdOf<TextureCube>(), TextureSourceFormat::G8, 64, 32, 1, pixels.View()));
+    CookOut first(scene.allocator);
+    REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
+    CHECK(processor.Builds() == 1);
+    {
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const TexturePlatformData* data = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(data != nullptr);
+        CHECK(data->dimension == TextureDimension::TextureCube && data->sizeX == 32 &&
+              data->sizeY == 32 && data->sizeZ == 1 && data->numSlices == 6 && data->numMips == 6 &&
+              data->pixelFormat == static_cast<uint8>(graphics::PixelFormat::R8Unorm));
+        uint64 bytes = 0;
+        for (const TextureMipData& mip : data->mips) {
+            bytes += mip.byteSize;
+        }
+
+        // 면 6 × (1024 + 256 + 64 + 16 + 4 + 1) byte.
+        CHECK(bytes == 6 * 1365 && scene.EditorUntouched() && out.warnings.IsEmpty());
+    }
+
+    // 같은 키 적중(디스크 — slice 6 머리를 받는다).
+    REQUIRE(nuggets.Reopen());
+    const uint64 builds = processor.Builds();
+    {
+        CookOut again(scene.allocator);
+        REQUIRE(scene.Cook(processor, again, nuggets.cache.Get()));
+        CHECK(processor.Builds() == builds &&
+              again.sink.Bytes().Size() == first.sink.Bytes().Size() &&
+              platform::MemoryEquals(again.sink.Bytes().Data(), first.sink.Bytes().Data(),
+                                     first.sink.Bytes().Size()));
+    }
+
+    REQUIRE(scene.Make(2, TypeIdOf<TextureCubeArray>(), TextureSourceFormat::G8, 64, 32, 1,
+                       pixels.View()));
+    CookOut rejected(scene.allocator);
+    auto cooked = scene.Cook(processor, rejected);
+    CHECK(!cooked && cooked.Error() == ErrorCode::InvalidArgument &&
+          rejected.failure.code == AssetDiagnosticCode::InvalidSource);
+}
+
 // 스트리밍(12.5.1절): 256×256은 R = 7·스트리밍 mip 둘이 각각 bulk(크기·SHA-256이 mip byte와 같음)·
 // 꼬리 오프셋, R 표의 큰 행(2048×2048·2048×64), 비스트리밍 조건마다 R = N·스트리밍 bulk 없음
 // (NeverStream·UI 그룹·NoMipmaps·CPU·비 2의 거듭제곱 X·Cube·Volume Z — Z가 2의 거듭제곱이면

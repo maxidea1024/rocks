@@ -3,7 +3,7 @@
 Usage: python make_golden.py <Unreal Engine 5.8 clone> [--clang <clang++>] [--work <directory>]
 
 The script cuts function ranges out of TextureCompressorModule.cpp, TextureLODSettings.cpp, Color.cpp,
-UnrealMath.cpp and ImageParallelFor.cpp (UE 5.8.4, commit f45729c0b6f0 - every range is checked by its first and last line), compiles them with ProbeShim.h
+UnrealMath.cpp, ImageParallelFor.cpp and TextureBuildUtilities.cpp (UE 5.8.4, commit f45729c0b6f0 - every range is checked by its first and last line), compiles them with ProbeShim.h
 twice and writes the reference build output to Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden.
 The reference build computes transcendental functions with Rocks DeterministicMath and rounds to float (the Rocks
 build values); the UE build calls the host
@@ -30,16 +30,19 @@ IMAGE_PARALLEL_RELATIVE = pathlib.Path('Engine/Source/Runtime/ImageCore/Private/
 IMAGE_CORE_RELATIVE = pathlib.Path('Engine/Source/Runtime/ImageCore/Private/ImageCore.cpp')
 STB_RESIZE_RELATIVE = pathlib.Path('Engine/Source/ThirdParty/stb_image_resize')
 UNREAL_MATH_RELATIVE = pathlib.Path('Engine/Source/Runtime/Core/Private/Math/UnrealMath.cpp')
+BUILD_UTILITIES_RELATIVE = pathlib.Path('Engine/Source/Developer/TextureBuildUtilities/Private/TextureBuildUtilities.cpp')
 OUTPUT = ROOT / 'Engine/Source/Developer/TextureTools/Tests/Fixtures/TextureProcessingGolden'
 EXPECTED_COMMIT = 'f45729c0b6f097038e72b52d366a62baeca3275b'
 OUTPUT_FILES = ['KernelGolden.bin', 'MipChainGolden.bin', 'DecodeGolden.bin', 'AdjustGolden.bin',
                 'DownscaleGolden.bin', 'CompositeGolden.bin', 'AngularGolden.bin',
-                'YCoCgGolden.bin']
+                'YCoCgGolden.bin', 'LongLatGolden.bin']
 DETERMINISTIC_MATH = ROOT / 'Core/Source/Runtime/DeterministicMath'
 
 # 잘라 올 구간이다: (원본, 첫 줄, 마지막 줄, 마지막 줄 뒤 더 가져올 줄 수) — 양 끝을 포함하고
 # 내용으로 찾는다(줄 번호에 기대지 않는다). 마지막 줄이 None이면 첫 줄 뒤 처음 나오는 '}' 줄까지다.
 RANGES = [
+    # 위도·경도 Cube 면 크기(Renderer 28.10절 RS5h1) — 전역 함수로 맨 앞에 둔다(ProbeShim이 UE 이름으로 잇는다).
+    (BUILD_UTILITIES_RELATIVE, 'uint32 ComputeLongLatCubemapExtents(int32 SrcImageSizeX, uint32 MaxCubemapTextureResolution)', None, 0),
     (TCM_RELATIVE, 'enum EMipGenAddressMode', '\tfloat KernelWeights1D[MaxKernelExtend];', 1),
     (TCM_RELATIVE, 'static float DetermineScaledThreshold(float Threshold, float Scale)', '\treturn AddressMode;', 1),
     # 합성(12.18 TP4): top mip.
@@ -54,11 +57,15 @@ RANGES = [
     (TCM_RELATIVE, 'static float GetDownscaleFinalSizeAndClampedDownscale(int32 SrcImageWidth, int32 SrcImageHeight,  const FTextureDownscaleSettings& Settings, int32& OutWidth, int32& OutHeight)', None, 0),
     (TCM_RELATIVE, 'static void DownscaleImage(const FImage& SrcImage, FImage& DstImage, const FTextureDownscaleSettings& Settings)', None, 0),
     (TCM_RELATIVE, 'void ITextureCompressorModule::GenerateMipChain(', '\t\t\tLowLevelTasks::ETaskPriority::BackgroundNormal);', 2),
+    # 위도·경도 조회(Renderer 28.10절 RS5h1).
+    (TCM_RELATIVE, 'struct FImageViewLongLat', '};', 0),
     # Angular(12.18 TP6): 면 방향·원뿔·사분 래스터·적분·넓이(계산만)·mip·사슬.
     (TCM_RELATIVE, 'static inline FVector TransformSideToWorldSpace(uint32 CubemapFace, const FVector & InDirection)', None, 0),
     (TCM_RELATIVE, 'static inline FVector TransformWorldToSideSpace(uint32 CubemapFace, const FVector & InDirection)', None, 0),
     (TCM_RELATIVE, 'static inline FVector ComputeSSCubeDirectionAtTexelCenter(uint32 x, uint32 y, float InvSideExtent)', None, 0),
     (TCM_RELATIVE, 'static inline FVector ComputeWSCubeDirectionAtTexelCenter(uint32 CubemapFace, uint32 x, uint32 y, float InvSideExtent)', None, 0),
+    # 위도·경도 → Cube 면 6장(Renderer 28.10절 RS5h1).
+    (TCM_RELATIVE, 'void ITextureCompressorModule::GenerateBaseCubeMipFromLongitudeLatitude2D(FImage* OutMip, const FImage& SrcImage, const FTextureBuildSettings& InBuildSettings)', None, 0),
     (TCM_RELATIVE, 'class FTexelProcessor', '};', 0),
     (TCM_RELATIVE, 'template <class TVisitor>', None, 0),
     (TCM_RELATIVE, 'static FLinearColor IntegrateAngularArea(FImage& Image, FVector FilterDirectionWS, float ConeAngle, const float* TexelAreaArray)', None, 0),
@@ -205,7 +212,8 @@ def main() -> int:
 
     unreal = pathlib.Path(args.unreal)
     for relative in (TCM_RELATIVE, LOD_RELATIVE, COLOR_H_RELATIVE, COLOR_CPP_RELATIVE, IMAGE_PARALLEL_RELATIVE,
-                     IMAGE_CORE_RELATIVE, UNREAL_MATH_RELATIVE, STB_RESIZE_RELATIVE / 'stb_image_resize2.h'):
+                     IMAGE_CORE_RELATIVE, UNREAL_MATH_RELATIVE, BUILD_UTILITIES_RELATIVE,
+                     STB_RESIZE_RELATIVE / 'stb_image_resize2.h'):
         if not (unreal / relative).is_file():
             sys.exit(str(relative) + ' not found under ' + str(unreal))
 
