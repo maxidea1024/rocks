@@ -59,8 +59,8 @@
 
 `PrefabApplyPlanInput`이 바뀐다.
 
-- `archetypes`(`const PrefabPlacementArchetypes*`, 필수): 목표 표를 만든다. null이면 `InvalidArgument`다.
-- `variant` 칸은 없앤다. P 원형의 `VariantBase()`로 정한다.
+- `archetypes`(`const PrefabPlacementArchetypes*`): 목표 표를 만든다. null이면 목표 표는 P 하나이고 `target`은 0만 받는다(개정 119 — PF7c3a 구현 메모).
+- `variant` 칸은 남기고, `archetypes`가 있으면 P 원형의 `VariantBase()`와 대조한다(개정 119).
 - `target`(uint32, 기본 0): 0이면 지금 plan(P 기준)이다.
 
 target이 k(T, 접두 p)이면 결과 plan은 이렇게 만든다(16.29.2절 R5):
@@ -91,7 +91,7 @@ T plan 칸의 뜻은 이렇다:
 - O 값이 erase 값의 진조상이면 실패다(`PrefabOverrideNeedsReview` — 스키마가 바뀐 자리라 사이 층의 다른 필드까지 잃는다).
 - erase key는 같은 (경로, keyKind, key)의 O key를 버린다. 같은 필드의 O 통째 값과 섞이면 실패다(병합의 섞임 실패와 같다).
 - erase 삭제는 병합의 삭제 규칙대로 그 노드와 Outer 자손을 주소로 둔 O 항목·O 추가 노드와 그 자손을 버린다. R removed에는 더하지 않는다(T가 지웠다).
-- erase는 원형 칸 주소·값 경로·key·삭제만 본다. payload는 비운다(검사는 주소 표 정렬·범위만). 추가 칸은 없어야 한다.
+- erase는 원형 칸 주소·값 경로·key·삭제만 본다. payload는 보지 않는다. 모양 검사는 항목 주소 번호 범위·빈 경로 아님·추가 칸 없음이다. 주소 칸은 병합 주소 대응이 본다(O·layer 어디에도 없으면 실패, 같은 주소가 두 번 있어도 같은 O 칸으로 간다 — 개정 119).
 
 **미리 빼기**: 빼기는 첫 저장 전에 모두 끝낸다(안쪽 저장 뒤 공급은 새 T'를 준다 — PrefabEditorArchetypes가 패키지 메모리를 매번 읽는다. T가 지운 노드는 T'에 없어 Outer 자손 판정과 병합 입력 계약이 깨진다).
 
@@ -186,3 +186,22 @@ PF7c3b(끝 시험 — 결과 원형은 다시 해석해 확인):
 - `PrefabApply_InnerTargetSkipsUnchangedIntermediate`: 추가 Actor를 Q에 올리면 P(V)는 저장 목록에 없다(O' = O).
 - `PrefabApply_InnerTargetPlanMismatch`: plan 뒤 목표 표가 바뀌면(사이 층 저장) 거부한다.
 - 지금 시험은 결과 칸 `save`·`previousRevision`을 `saves[0]`으로 옮긴다.
+
+##### PF7c3a 구현 메모(개정 119)
+
+- 파일: Runtime `PrefabArchetype::VariantBase()`(펼치기가 variant 기준을 채우고, 층 원형은 `layeredBase`의 기준을 잇는다 — `SamePrefabArchetypeShape`도 비교). PrefabEditor `PrefabApplyPlan.h`(목표 표·닿는 목표·origins·`TranslatePrefabApplySelection`), `PrefabApplyTargets.cpp`(목표 표 `ApplyTargetBuilder`, 목표 기준 plan `ApplyRetargeter`), 내부 헤더 `PrefabApplyPlanInternal.h`, `PrefabOverrideEntityRemap.h`(복제 hook `PrefabPlacementRemap.cpp`와 함께 쓰는 SoftEntityId 다시 쓰기), `PrefabOverrideMerge.h`의 `SubtractPrefabOverrideSet`(병합기의 빼기 모드), `PrefabRebase.cpp`의 `PrefabInstanceArchetypeChanged`(전파 `Changed()`와 낡은 I 거부가 같은 판정), `SplitPrefabApplyLayers` 목표 칸 대조, 열기 `PrefabApplyLayer::replaced`·`base`·`baseHash`.
+- 스펙과 다른 점(권장안으로 정함):
+  - `PrefabApplyPlanInput::variant`는 남긴다. `archetypes`가 있으면 P 원형 `VariantBase()`와 대조해 다르면 `InvalidArgument`다. 원형 공급 없이 plan만 보는 PF7c1·PF7c2 시험과 호출자가 그대로 쓴다.
+  - `archetypes`는 선택이다. null이면 목표 표는 P 하나이고 `target`은 0만 받는다(그 밖은 `InvalidArgument`). Apply(PF7c3b)는 늘 준다.
+- 참조 고정점은 걸은 참조 자리(객체 참조 번호)와 S 주소에서 찾은 SoftEntityId를 모두 쓴다. `plan.links`의 대상도 이 참조에 들어 있어 따로 보지 않는다. 값 → 추가 항목 링크는 값 번호를 묶음 번호와의 공통 조상으로 내린다. 그래서 값이 남는 목표에는 묶음도 늘 남는다(목표 plan 닫힘이 성립한다).
+- S 주소에 없는 I 노드를 가리키는 SoftEntityId는 어느 plan에서나 `External`(올리지 않음)이라 닿는 목표를 제한하지 않아도 된다.
+- 열기: 미리 뺀 저장 중첩 층은 해시 검사 뒤 O'로 층 원형을 푼다(O'이 뺀 추가 중첩이 원형에 남지 않게). 층 집합이 비면 병합 없이 O'를 쓴다. variant 층은 V 대신 O'에 S_V를 얹는다.
+- 수집은 원형 노드 전부를 주소로 쓴다. 그래서 빈 O'로 열어 다시 저장한 중첩 집합은 항목이 없을 뿐 주소 표는 있다(시험은 항목만 본다).
+- 시험: `PrefabApplyTargetTests.cpp` 열(`PrefabArchetype_VariantBase`, `PrefabApplyPlan_TargetsTable`·`ReachLimitedByReference`·`ReachAddedGroup`·`StepVariantInstanceAdded`·`TargetPlanStripsAndRemaps`·`TargetPlanReclassifies`·`TargetRequiresArchetypes`·`TranslateSelection`·`TargetRejectsStaleInstance`), `PrefabApplyPlan_TargetPlanKeysAndRemoved`, 병합 넷(`PrefabMerge_Subtract*`), 열기 셋(`PrefabApplyOpen_ReplacedIntermediateLayer`·`ReplacedVariantLayer`·`ReplacedPartialLayer`). 다시 분류 시험의 CrossLayer는 Mid [M1] 노드 추가 Component → Mid 본문 Component로 본다. 본문 link → 중첩 노드는 행으로 담을 자리라 `Applicable`이다. 전파 로그 문구가 "could not be compared with its current archetype"로 바뀌어 `PrefabRebase_LayerResolveFailureLeaves`가 그 문구를 센다. Prefab 시험 485 통과.
+- 리뷰 반영(중요 2·사소 7):
+  - `TranslatePrefabApplySelection`은 base가 P plan이고 target이 그 목표 plan인지(목표 표 내용 같음, origins가 오름차순·base 표 안) 본다. origins는 이진 검색으로 찾는다.
+  - 목표 plan 값·key는 정렬하지 않고 집합 순서인지만 확인한다(정렬하면 origins·targets가 어긋난다 — 어기면 Error 로그와 `InvalidArgument`).
+  - 빼기 결과 typeVersions는 남은 O 값·key 노드 타입 행만 둔다(타입을 모르는 고아 칸 항목이 남으면 O 행 전부).
+  - `archetypes`를 준 target 0 plan도 층 prefab을 모두 풀어 하나만 실패해도 실패한다. 수집 진단 위치는 P plan 번호다(헤더에 적음).
+  - 시험 보강: key·삭제 항목의 목표·origins·Translate, typeVersions 거르기, 일부만 뺀 O'와 S_L이 함께 있는 저장 중첩 층 열기.
+  - 시험하지 않은 분기: 목표 plan 값 참조 번호를 다시 쓸 수 없을 때의 `NeedsReview` 실패. 스키마로 걸을 수 없는 자리를 쓰는 S를 시험 장면에서 만들기 어렵다. 같은 부품(`RenumberPrefabValueReferences`)의 실패는 병합 시험이 본다.

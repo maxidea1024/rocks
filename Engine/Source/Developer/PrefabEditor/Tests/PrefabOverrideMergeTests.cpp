@@ -802,4 +802,152 @@ TEST(PrefabMerge_MixedKindsValueSideFails) {
     CHECK(HasIssue(issues.View(), AssetDiagnosticCode::PrefabOverrideNeedsReview, Kind::Value));
 }
 
+// 빼기(16.29.13절): D 값·key가 덮는 O 값·key를 버리고 O 추가 노드는 남긴다. O에 없는 노드의 D
+// 항목은 뺄 것이 없다.
+TEST(PrefabMerge_SubtractValuesAndKeys) {
+    CollectScene scene(770);
+    REQUIRE(scene.ready);
+    Layered layered(scene);
+    REQUIRE(MakeLayered(scene, layered, true, true));
+    REQUIRE(layered.o.values.Size() == 1);
+    REQUIRE(layered.o.keys.Size() == 1);
+    REQUIRE(layered.o.added.Size() == 1);
+    auto both = [&](Edited& edited) noexcept {
+        const ObjectHandle a = edited.nodes[CollectScene::AddressOf(*layered.applied, LowNode) - 1];
+        return SetValue(*scene.target, a, AppliedValue) && SetScore(*scene.target, a, AppliedScore);
+    };
+    PrefabOverrideSet erase(scene.allocator);
+    REQUIRE(CollectApplied(scene, layered, both, erase));
+    REQUIRE(erase.values.Size() == 1);
+    REQUIRE(erase.keys.Size() == 1);
+
+    PrefabOverrideSet out(scene.allocator);
+    Array<PrefabOverrideIssue> issues(scene.allocator);
+    REQUIRE(SubtractPrefabOverrideSet(scene.allocator, scene.types, *layered.q, layered.o, erase,
+                                      out, &issues));
+    CHECK(issues.IsEmpty());
+    CHECK(out.values.IsEmpty());
+    CHECK(out.keys.IsEmpty());
+    REQUIRE(out.added.Size() == 1);
+    CHECK(out.added[0].parent == AddressIn(out, LowNode));
+    CHECK(out.removed.IsEmpty());
+
+    // x만 고친 D는 O에 없는 노드라 O가 그대로다.
+    auto onlyX = [&](Edited& edited) noexcept {
+        return SetValue(*scene.target,
+                        edited.nodes[CollectScene::AddressOf(*layered.applied, HighNode) - 1],
+                        AppliedValue);
+    };
+    PrefabOverrideSet other(scene.allocator);
+    REQUIRE(CollectApplied(scene, layered, onlyX, other));
+    REQUIRE(other.values.Size() == 1);
+    PrefabOverrideSet kept(scene.allocator);
+    REQUIRE(SubtractPrefabOverrideSet(scene.allocator, scene.types, *layered.q, layered.o, other,
+                                      kept, nullptr));
+    REQUIRE(kept.values.Size() == 1);
+    CHECK(kept.values[0].address == AddressIn(kept, LowNode));
+    CHECK(SameByteArrays(kept.values[0].payload, layered.o.values[0].payload));
+    REQUIRE(kept.keys.Size() == 1);
+    CHECK(SameByteArrays(kept.keys[0].value, layered.o.keys[0].value));
+    CHECK(kept.added.Size() == 1);
+}
+
+// D가 원형 노드 a를 지우면 a를 주소로 둔 O 값과 a 아래 O 추가 노드를 버리고 removed에는 더하지
+// 않는다.
+TEST(PrefabMerge_SubtractRemovedDropsSubtree) {
+    CollectScene scene(771);
+    REQUIRE(scene.ready);
+    Layered layered(scene);
+    REQUIRE(MakeLayered(scene, layered));
+    REQUIRE(layered.o.values.Size() == 1);
+    REQUIRE(layered.o.added.Size() == 1);
+    auto remove = [&](Edited& edited) noexcept {
+        return static_cast<bool>(scene.target->DestroyActor(
+            edited.nodes[CollectScene::AddressOf(*layered.applied, LowNode) - 1]));
+    };
+    PrefabOverrideSet erase(scene.allocator);
+    REQUIRE(CollectApplied(scene, layered, remove, erase));
+    REQUIRE(!erase.removed.IsEmpty());
+
+    PrefabOverrideSet out(scene.allocator);
+    REQUIRE(SubtractPrefabOverrideSet(scene.allocator, scene.types, *layered.q, layered.o, erase,
+                                      out, nullptr));
+    CHECK(out.values.IsEmpty());
+    CHECK(out.added.IsEmpty());
+    CHECK(out.removed.IsEmpty());
+}
+
+// O 값이 D 값의 진조상이거나 D key 필드를 통째 값으로 쥐면 NeedsReview로 실패하고 out은 빈
+// 집합이다.
+TEST(PrefabMerge_SubtractAncestorValueFails) {
+    CollectScene scene(772);
+    REQUIRE(scene.ready);
+    Layered layered(scene);
+    REQUIRE(MakeLayered(scene, layered, false));
+    REQUIRE(layered.o.values.Size() == 1);
+    auto value = [&](Edited& edited) noexcept {
+        return SetValue(*scene.target,
+                        edited.nodes[CollectScene::AddressOf(*layered.applied, LowNode) - 1],
+                        AppliedValue);
+    };
+    PrefabOverrideSet erase(scene.allocator);
+    REQUIRE(CollectApplied(scene, layered, value, erase));
+    REQUIRE(erase.values.Size() == 1);
+    // D 값을 O 값 단위 아래 칸 모양으로 바꾼다(빼기는 payload·타입 경로를 읽지 않는다).
+    constexpr Guid InnerField{0x4d525355ull, 1};
+    REQUIRE(erase.values[0].path.TryPushBack(InnerField));
+
+    PrefabOverrideSet out(scene.allocator);
+    Array<PrefabOverrideIssue> issues(scene.allocator);
+    auto made = SubtractPrefabOverrideSet(scene.allocator, scene.types, *layered.q, layered.o,
+                                          erase, out, &issues);
+    REQUIRE(!made);
+    CHECK(made.Error() == ErrorCode::InvalidArgument);
+    CHECK(HasIssue(issues.View(), AssetDiagnosticCode::PrefabOverrideNeedsReview, Kind::Value));
+    CHECK(IsEmptyPrefabOverrideSet(out));
+
+    // D key 경로가 O 통째 값 경로와 같다.
+    auto score = [&](Edited& edited) noexcept {
+        return SetScore(*scene.target,
+                        edited.nodes[CollectScene::AddressOf(*layered.applied, LowNode) - 1],
+                        AppliedScore);
+    };
+    PrefabOverrideSet keyed(scene.allocator);
+    REQUIRE(CollectApplied(scene, layered, score, keyed));
+    REQUIRE(keyed.keys.Size() == 1);
+    keyed.keys[0].path[0] = FieldOf<PrefabOverrideActor>("value");
+    issues.Clear();
+    auto mixed = SubtractPrefabOverrideSet(scene.allocator, scene.types, *layered.q, layered.o,
+                                           keyed, out, &issues);
+    REQUIRE(!mixed);
+    CHECK(mixed.Error() == ErrorCode::InvalidArgument);
+    CHECK(HasIssue(issues.View(), AssetDiagnosticCode::PrefabOverrideNeedsReview, Kind::Key));
+}
+
+// D에 추가 노드가 있으면 InvalidArgument와 PathInvalid다(빼기 집합은 원형 칸만 가진다).
+TEST(PrefabMerge_SubtractRejectsAdded) {
+    CollectScene scene(773);
+    REQUIRE(scene.ready);
+    Layered layered(scene);
+    REQUIRE(MakeLayered(scene, layered, false));
+    auto add = [&](Edited& edited) noexcept {
+        const ObjectHandle x =
+            edited.nodes[CollectScene::AddressOf(*layered.applied, HighNode) - 1];
+        edited.guids.Add(AddEvent(*scene.target, x, AppliedTotal), AppliedComponent);
+        return true;
+    };
+    PrefabOverrideSet erase(scene.allocator);
+    REQUIRE(CollectApplied(scene, layered, add, erase));
+    REQUIRE(erase.added.Size() == 1);
+
+    PrefabOverrideSet out(scene.allocator);
+    Array<PrefabOverrideIssue> issues(scene.allocator);
+    auto made = SubtractPrefabOverrideSet(scene.allocator, scene.types, *layered.q, layered.o,
+                                          erase, out, &issues);
+    REQUIRE(!made);
+    CHECK(made.Error() == ErrorCode::InvalidArgument);
+    CHECK(HasIssue(issues.View(), AssetDiagnosticCode::PrefabOverridePathInvalid, Kind::Value));
+    CHECK(IsEmptyPrefabOverrideSet(out));
+}
+
 } // namespace rocks::prefab_override_test::merge_file
