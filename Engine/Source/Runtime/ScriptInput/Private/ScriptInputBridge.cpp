@@ -134,7 +134,7 @@ bool ActionIdOf(void* context, uint64 index, Guid& out) noexcept {
 }
 
 // 액션 실효 id → 사전 번호다(사전에 없는 id는 거짓).
-bool ActionOfId(void* context, const Guid& id, uint64& index) noexcept {
+bool ActionOfId(void* context, const Guid& id, TypeId, uint64& index) noexcept {
     const input::ActionNameDictionary* actions = BridgeOf(context).Actions();
     if (actions == nullptr) {
         return false;

@@ -139,3 +139,11 @@
   - 엔진 → VM: 상주 에셋 쓰기(새 칸·이미 있는 칸 — 같은 값), 상주가 아닌 에셋·없는 에셋·타입이 다른 에셋·경로 있는 참조·`T` 자리의 빈 id 거부와 Warning, `T?` 자리의 빈 id는 없음.
   - 회수: 엔진이 쓴 값은 필드에 있는 동안 남고, 지운 뒤 `Collect`가 놓는다.
   - InputAction: 필수 자리의 빈 id 거부(a2-D5).
+
+### 29.8 EI4a2a 구현(개정 195)
+
+- **ScriptRuntime:** 원소·키 분류가 형식과 함께 host 값 자리(`HostValueSlot{kind, required}`)를 돌려준다(`HostValueOfSlot` 걷음). 에셋 대상(claimsType, `Soft<…>` 아님)의 클래스 필드·원소·Map 값·struct 멤버는 대상의 `SoftObjectReference` 칸이고 기록의 host 값 종류가 Asset이다. 변환 자리: 클래스 필드 Load·Prepare, 배열 원소 모양(Ref 1)·읽기·쓰기, Set·Map 칸 모양(`ErasedElementShape`)·`SlotFromVm`·`SlotToVm`, Sparks struct 멤버 모양·읽기·쓰기·참조 검사. 기록에 필수 표지(`hostValueRequired`·`elementHostValueRequired`·`keyHostValueRequired`·멤버 `hostValueRequired`).
+- **host 값 연산:** `ScriptHostValueOps::fromId(context, id, target, index)`, `ScriptHost::HostValueOfId(kind, id, member, target, required)` — 필수 자리의 빈 id는 InvalidArgument("is empty, but the Sparks value is not optional"). 받지 못한 id의 문구는 "was not taken by host value kind"다.
+- **ScriptAssets:** Asset 종류 `toId`(칸의 AssetId)·`fromId`(에셋 표 칸 또는 `AcquireResidentLease` — 대표 에셋 타입 대조는 `AssetManager::With` 안 `AcquireType(...).IsA(target)`, 거부 Warning 넷: AssetManager 없음·상주 아님·매니페스트에 없음·타입 다름, 칸 할당 실패).
+- **시험에서 정한 것:** 에셋 값 Set 원소는 컴파일러가 먼저 거부한다("cannot be a set element" — a2-D6의 runtime 거부는 방어다). Sparks 엔진 티켓(`RequestAsset`)은 lease가 아니라 상주 단위의 lease 수에 들지 않는다(시험의 상주 확인은 `AcquireResidentLease`로 한다).
+- **시험:** ScriptAssets 3개를 더하고 a1-D8 거부 시험을 걷었다(필드·원소·Map 값·struct 멤버의 등록 칸과 VM 값의 엔진 읽기·회수, 엔진 쓰기의 같은 칸·새 칸·없음, 상주 아님·없음·타입 다름·경로·필수 자리 빈 id 거부), 컴파일러의 에셋 Set 원소 거부, InputAction 필수 자리 빈 id 거부(ScriptHostValueKindTests).

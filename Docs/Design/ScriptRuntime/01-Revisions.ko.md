@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 195(2026-12-12): EI4a2a 구현(25장 29.8절 — 에셋 필드·원소·Map 값·struct 멤버의 소프트 참조 칸, `HostValueSlot`, `fromId` 대상 타입, 필수 자리 빈 id 거부, ScriptAssets `toId`·`fromId`).
 - 개정 194(2026-12-12): EI4a2 상세(25장 29.7절 — a2a 필드·원소·멤버와 a2b 엔진 함수 인자·반환으로 나눔, 에셋 칸은 VM Ref host 값·엔진 소프트 참조, `fromId`에 대상 타입, 엔진 쓰기는 상주 에셋만, 필수 자리의 빈 id 거부, 에셋 키 거부).
 - 개정 193(2026-12-12): EI4a1 구현(25장 29.6절 — `VisitRefValues`, `Soft.Load<T>` host 언어 함수, `ScriptHostValueOps`·`ScriptRuntimeListener`, 모듈 `ScriptAssets`). a1-D6 이름을 Listener로, a1-D9 VM 대기 handle 표지를 위 두 비트 01로(host 값 비트 63과 겹침 해소 — SparksRuntime 2.4절).
 - 개정 192(2026-12-12): EI4a 상세(25장 29.5절 — a1·a2·a3 나눔, `Soft.Load`는 host 언어 함수(타입 인자 `T`), host 값 종류 `Asset`·`LoadRequest`와 `ScriptHostValueOps`, `VmSession::VisitRefValues`, runtime 관찰자, 모듈 `ScriptAssets`, 에셋 타입 Sparks 필드는 EI4a2까지 거부).

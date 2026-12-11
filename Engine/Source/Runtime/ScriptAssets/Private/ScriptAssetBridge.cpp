@@ -198,6 +198,8 @@ Result<void> ScriptAssetBridge::Install(void* context, ScriptSession& session,
 
     ScriptHostValueOps assetOps;
     assetOps.claimsType = &ScriptAssetBridge::ClaimsAssetType;
+    assetOps.toId = &ScriptAssetBridge::AssetIdOf;
+    assetOps.fromId = &ScriptAssetBridge::AssetOfId;
     if (auto registered = runtime.RegisterHostValueKind(
             ScriptHostValueKind::Asset, &ScriptAssetBridge::IsLiveAsset, &bridge, assetOps);
         !registered) {
@@ -242,6 +244,81 @@ Result<void> ScriptAssetBridge::Install(void* context, ScriptSession& session,
 
 bool ScriptAssetBridge::IsLiveAsset(void* context, uint64 index) noexcept {
     return static_cast<const ScriptAssetBridge*>(context)->FindAsset(index) != nullptr;
+}
+
+bool ScriptAssetBridge::AssetIdOf(void* context, uint64 index, Guid& out) noexcept {
+    const AssetSlot* slot = static_cast<const ScriptAssetBridge*>(context)->FindAsset(index);
+    if (slot == nullptr) {
+        return false;
+    }
+
+    out = slot->id.value;
+    return true;
+}
+
+bool ScriptAssetBridge::AssetOfId(void* context, const Guid& id, TypeId target,
+                                  uint64& index) noexcept {
+    ScriptAssetBridge& bridge = *static_cast<ScriptAssetBridge*>(context);
+    const AssetId asset{id};
+    if (bridge.assets_ == nullptr) {
+        Log::Warning(LogScriptAssets,
+                     "Engine write of asset {Asset} to a Sparks asset value was refused: {Reason}",
+                     asset.value, NoAssetManagerReason);
+        return false;
+    }
+
+    // 이미 에셋 표에 있으면 그 칸이다(같은 에셋은 같은 값 — a1-D3).
+    if (const uint32* existing = bridge.assetIndex_.Find(asset)) {
+        const AssetSlot& slot = bridge.assetSlots_[*existing];
+        if (!bridge.IsAssetOf(slot.lease, target)) {
+            Log::Warning(LogScriptAssets,
+                         "Engine write of asset {Asset} to a Sparks asset value was refused: the "
+                         "asset is not of the value's type",
+                         asset.value);
+            return false;
+        }
+
+        index = EncodeScriptAssetIndex(slot.generation, *existing);
+        return true;
+    }
+
+    // 엔진 쓰기는 동기다 — 로드를 시작하지 않고 상주 에셋만 받는다(a2-D4).
+    auto lease = bridge.assets_->AcquireResidentLease(asset);
+    if (!lease) {
+        const ErrorCode error = lease.Error();
+        Log::Warning(LogScriptAssets,
+                     "Engine write of asset {Asset} to a Sparks asset value was refused: {Reason} "
+                     "({Error})",
+                     asset.value,
+                     StringView(error == ErrorCode::NotReady
+                                    ? "the asset is not resident; load it first (Soft<T>.Load) "
+                                      "or hold it as a hard dependency"
+                                : error == ErrorCode::NotFound
+                                    ? "the asset is not in the cooked manifest"
+                                    : "the asset could not be held"),
+                     ErrorCodeName(error));
+        return false;
+    }
+
+    if (!bridge.IsAssetOf(lease.Value(), target)) {
+        Log::Warning(LogScriptAssets,
+                     "Engine write of asset {Asset} to a Sparks asset value was refused: the "
+                     "asset is not of the value's type",
+                     asset.value);
+        return false;
+    }
+
+    auto adopted = bridge.AdoptAsset(Move(lease.Value()));
+    if (!adopted) {
+        Log::Warning(LogScriptAssets,
+                     "Engine write of asset {Asset} to a Sparks asset value was refused: the "
+                     "asset table could not grow ({Error})",
+                     asset.value, ErrorCodeName(adopted.Error()));
+        return false;
+    }
+
+    index = adopted.Value();
+    return true;
 }
 
 bool ScriptAssetBridge::IsLiveRequest(void* context, uint64 index) noexcept {
@@ -414,6 +491,20 @@ bool ScriptAssetBridge::IsAssetType(TypeId type) const noexcept {
 
     auto lease = types_->Acquire(type);
     return lease && lease.Value().IsA(TypeIdOf<Asset>());
+}
+
+bool ScriptAssetBridge::IsAssetOf(const AssetLease& lease, TypeId target) const noexcept {
+    if (target == TypeId{}) {
+        return true;
+    }
+
+    bool matched = false;
+    auto opened = assets_->With(lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = assets_->Registry();
+        auto type = registry.AcquireType(registry.OwnerAccess(), object);
+        matched = type && type.Value().IsA(target);
+    });
+    return opened && matched;
 }
 
 Result<uint64> ScriptAssetBridge::StartRequest(const AssetId& id, TypeId expected) noexcept {
