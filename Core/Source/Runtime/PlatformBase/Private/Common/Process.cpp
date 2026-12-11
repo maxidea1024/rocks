@@ -56,6 +56,20 @@ FileStatus ValidateProcessStartInfo(const ProcessStartInfo& info) noexcept {
     return {};
 }
 
+FileStatus ValidateDetachedStartInfo(const ProcessStartInfo& info) noexcept {
+    const FileStatus valid = ValidateProcessStartInfo(info);
+    if (!valid) {
+        return valid;
+    }
+
+    if (info.input != ProcessStreamMode::Null || info.output != ProcessStreamMode::Null ||
+        info.error != ProcessStreamMode::Null || info.mergeErrorIntoOutput) {
+        return {FileCode::InvalidArgument, 0};
+    }
+
+    return {};
+}
+
 FileStatus ValidateProcessRunOptions(const ProcessStartInfo& info,
                                      const ProcessRunOptions& options) noexcept {
     if (options.inputBytes != 0 &&
