@@ -10,7 +10,9 @@
 // DisconnectPublisher·reload의 handler 삭제·CloseSession이 해제 통지), 통지 할당 실패는 Enable의
 // 실패, 정규 key(host가 준 글자 — 참조 이름이 아니다)로 대조, 실행 밖 native 발행은 다른 진입이
 // 전달하지 않고 다음 OpenPhase가 전달, 실행 중 발행은 같은 진입에서 전달, inbox 상한의 버림 수,
-// 문자열 인자 항목이 CloseSession을 지나도 새지 않음, 엔진 Event 대기의 통지 짝(d1b1)이다.
+// 문자열 인자 항목이 CloseSession을 지나도 새지 않음, 엔진 Event 대기의 통지 짝(d1b1)이다. 통지는
+// 구독 instance handle을 함께 주고(20장 24.8절 c3-D1), PostNativeTo는 그 구독자에게만
+// 전달한다(c3-D2).
 using namespace rocks;
 using namespace rocks::sparks;
 using namespace rocks::test::script_runtime;
@@ -110,9 +112,22 @@ class EventHost final : public VmHost {
 public:
     VmSession* session = nullptr;
     bool failConnect = false;
+    // Ring native가 부른 instance에게만 발행한다(PostNativeTo — c3-D2).
+    bool ringToCaller = false;
     uint32 connects = 0;
     uint32 disconnects = 0;
     int32 live[BindingCount] = {};
+    // 통지의 구독자별 살아 있는 연결 수(WatcherA·WatcherB)와 그 밖 구독자 통지 수다(c3-D1).
+    int32 bySubscriber[2] = {};
+    uint32 strangers = 0;
+
+    void CountSubscriber(uint64 subscriber, int32 delta) noexcept {
+        if (subscriber == WatcherA || subscriber == WatcherB) {
+            bySubscriber[subscriber == WatcherA ? 0 : 1] += delta;
+        } else {
+            ++strangers;
+        }
+    }
 
     Result<VmHostBinding> Bind(const VmBindRequest& request,
                                StringBuilderBase& reason) noexcept override {
@@ -149,7 +164,7 @@ public:
         return Result<VmHostBinding>::Failure(ErrorCode::Unsupported);
     }
 
-    Result<void> OnEventConnected(uint64 publisher, uint64 binding,
+    Result<void> OnEventConnected(uint64 publisher, uint64 subscriber, uint64 binding,
                                   const VmEventKey&) noexcept override {
         if (failConnect) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -157,12 +172,15 @@ public:
 
         ++connects;
         live[binding] += publisher == Publisher ? 1 : 0;
+        CountSubscriber(subscriber, 1);
         return Result<void>::Success();
     }
 
-    void OnEventDisconnected(uint64 publisher, uint64 binding) noexcept override {
+    void OnEventDisconnected(uint64 publisher, uint64 subscriber,
+                             uint64 binding) noexcept override {
         ++disconnects;
         live[binding] -= publisher == Publisher ? 1 : 0;
+        CountSubscriber(subscriber, -1);
     }
 
     bool IsAlive(uint64 handle) noexcept override {
@@ -198,8 +216,13 @@ public:
         }
 
         const uint64 amount = call.Scalars()[0];
-        auto posted = session->PostNative(call.Refs()[0], ScoredKey, Span<const uint64>(&amount, 1),
-                                          Span<const uint64>(), Span<VmBuffer* const>());
+        auto posted =
+            ringToCaller
+                ? session->PostNativeTo(call.Viewer(), call.Refs()[0], ScoredKey,
+                                        Span<const uint64>(&amount, 1), Span<const uint64>(),
+                                        Span<VmBuffer* const>())
+                : session->PostNative(call.Refs()[0], ScoredKey, Span<const uint64>(&amount, 1),
+                                      Span<const uint64>(), Span<VmBuffer* const>());
         return posted ? VmFaultKind::None : VmFaultKind::ContractViolation;
     }
 
@@ -303,6 +326,11 @@ struct Scene {
                                   Span<const uint64>(), Span<VmBuffer* const>());
     }
 
+    Result<void> PostTo(uint64 subscriber, const VmEventKey& key, uint64 value) noexcept {
+        return session.PostNativeTo(subscriber, Publisher, key, Span<const uint64>(&value, 1),
+                                    Span<const uint64>(), Span<VmBuffer* const>());
+    }
+
     Result<void> PostLabel(StringView text) noexcept {
         auto buffer = session.Execution().NewString(text);
         if (!buffer) {
@@ -331,9 +359,11 @@ TEST(ScriptSession_EngineEventConnectionsAndDelivery) {
         CHECK(scene.host.connects == 3);
         CHECK(scene.host.live[ScoredBinding] == 1 && scene.host.live[PingedBinding] == 1 &&
               scene.host.live[LabeledBinding] == 1);
+        CHECK(scene.host.bySubscriber[0] == 3);
         auto b = scene.Spawn(WatcherB);
         REQUIRE(b);
         CHECK(scene.host.connects == 6 && scene.host.live[ScoredBinding] == 2);
+        CHECK(scene.host.bySubscriber[1] == 3);
 
         // 같은 발행자로 다시 풀기(Disable → Enable): 연결이 그대로라 통지가 없다.
         REQUIRE(scene.session.RunHook(a.Value(), BytecodeHookKind::Disable, Span<const uint64>(),
@@ -377,6 +407,7 @@ TEST(ScriptSession_EngineEventConnectionsAndDelivery) {
         // Detach는 그 구독자의 연결을 통지와 함께 지운다.
         REQUIRE(scene.session.Detach(a.Value()));
         CHECK(scene.host.disconnects == 3 && scene.host.live[ScoredBinding] == 1);
+        CHECK(scene.host.bySubscriber[0] == 0 && scene.host.bySubscriber[1] == 3);
 
         // DisconnectPublisher는 그 발행자의 그 이벤트 연결만 지운다.
         REQUIRE(scene.session.DisconnectPublisher(Publisher, ScoredBinding));
@@ -394,6 +425,7 @@ TEST(ScriptSession_EngineEventConnectionsAndDelivery) {
         CHECK(scene.host.disconnects == 6);
         CHECK(scene.host.live[PingedBinding] == 0 && scene.host.live[LabeledBinding] == 0);
         CHECK(scene.host.connects == scene.host.disconnects);
+        CHECK(scene.host.bySubscriber[1] == 0 && scene.host.strangers == 0);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -501,6 +533,67 @@ TEST(ScriptSession_EngineEventInboxLimit) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// PostNativeTo(c3-D2): 실행 밖·실행 중 모두 그 구독자의 연결에만 전달한다. 붙지 않은 구독자는
+// NotFound(항목 없음), 발행 뒤 떼어진 구독자의 항목은 같은 handle로 다시 만든 instance에도 가지
+// 않는다.
+TEST(ScriptSession_PostNativeToOneSubscriber) {
+    SystemAllocator allocator;
+    {
+        Scene scene(allocator);
+        REQUIRE(scene.Build(allocator));
+        auto a = scene.Spawn(WatcherA);
+        auto b = scene.Spawn(WatcherB);
+        REQUIRE(a);
+        REQUIRE(b);
+
+        // 실행 밖: inbox를 거쳐 다음 OpenPhase에 A만 받는다.
+        REQUIRE(scene.PostTo(WatcherA, ScoredKey, 5));
+        CHECK(scene.session.InboxCount() == 1);
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(a.Value(), "Total") == 5);
+        CHECK(scene.Scalar(b.Value(), "Total") == 0);
+
+        // 실행 중(Ring native 안): 부른 instance B만 같은 진입에서 받는다.
+        scene.host.ringToCaller = true;
+        const uint64 seven = 7;
+        auto fired = scene.session.Call(
+            b.Value(), scene.linked, FunctionNamed(*scene.module, "Watcher.Fire"),
+            Span<const uint64>(&seven, 1), Span<const uint64>(), Span<VmBuffer* const>());
+        REQUIRE(fired);
+        CHECK(fired.Value().outcome == VmOutcome::Returned);
+        CHECK(scene.Scalar(a.Value(), "Total") == 5);
+        CHECK(scene.Scalar(b.Value(), "Total") == 7);
+        scene.host.ringToCaller = false;
+
+        // 붙지 않은 구독자·0은 NotFound이고 항목·버림 수가 없다.
+        const uint64 dropped = scene.session.DroppedNativeEvents();
+        CHECK(scene.PostTo(9999, ScoredKey, 1).Error() == ErrorCode::NotFound);
+        CHECK(scene.PostTo(0, ScoredKey, 1).Error() == ErrorCode::NotFound);
+        CHECK(scene.session.InboxCount() == 0);
+        CHECK(scene.session.DroppedNativeEvents() == dropped);
+
+        // 발행 뒤 떼어진 구독자: 같은 handle로 다시 만든 instance도 받지 않는다(생성 번호).
+        REQUIRE(scene.PostTo(WatcherB, ScoredKey, 40));
+        REQUIRE(scene.session.Detach(b.Value()));
+        auto again = scene.Spawn(WatcherB);
+        REQUIRE(again);
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(again.Value(), "Total") == 0);
+        CHECK(scene.Scalar(a.Value(), "Total") == 5);
+
+        // 일반 발행은 그대로 모두에게 간다.
+        REQUIRE(scene.Post(ScoredKey, 1));
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(a.Value(), "Total") == 6);
+        CHECK(scene.Scalar(again.Value(), "Total") == 1);
+        REQUIRE(scene.session.CloseSession());
+        CHECK(scene.host.connects == scene.host.disconnects);
+        CHECK(scene.host.strangers == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // reload가 지운 handler의 연결은 확정 때 해제 통지되고, 남는 handler 연결은 통지 없이 남는다.
 TEST(ScriptSession_EngineEventReloadNotices) {
     SystemAllocator allocator;
@@ -529,6 +622,8 @@ TEST(ScriptSession_EngineEventReloadNotices) {
         CHECK(scene.host.disconnects == 2);
         CHECK(scene.host.live[PingedBinding] == 0 && scene.host.live[ScoredBinding] == 2 &&
               scene.host.live[LabeledBinding] == 2);
+        CHECK(scene.host.bySubscriber[0] == 2 && scene.host.bySubscriber[1] == 2);
+        CHECK(scene.host.strangers == 0);
         REQUIRE(scene.session.CloseSession());
         CHECK(scene.host.connects == scene.host.disconnects);
     }
@@ -555,6 +650,7 @@ TEST(ScriptSession_EngineEventAwait) {
         REQUIRE(waited);
         CHECK(waited.Value().outcome == VmOutcome::Suspended);
         CHECK(scene.host.connects == 1 && scene.host.live[PingedBinding] == 1);
+        CHECK(scene.host.bySubscriber[0] == 1 && scene.host.strangers == 0);
         REQUIRE(scene.session.OpenPhase());
         CHECK(scene.Scalar(waiter.Value(), "Woke") == 0);
         CHECK(scene.host.live[PingedBinding] == 1);
@@ -565,6 +661,7 @@ TEST(ScriptSession_EngineEventAwait) {
         REQUIRE(scene.session.OpenPhase());
         CHECK(scene.Scalar(waiter.Value(), "Woke") == 1);
         CHECK(scene.host.live[PingedBinding] == 0 && scene.host.disconnects == 1);
+        CHECK(scene.host.bySubscriber[0] == 0);
         CHECK(scene.session.SuspendedCount() == 0);
 
         // Race의 진 쪽(이벤트)은 취소 표시 때 구독을 놓는다.

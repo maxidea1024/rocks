@@ -1,0 +1,81 @@
+#include "StrataSettings.h"
+
+#include "StrataLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/Path.h>
+#include <Core/Text/String.h>
+#include <Projects/EngineDirectory.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 엔진 폴더 경로의 byte 상한이다(FindEngineDirectory).
+constexpr usize StrataSettingsEngineDirectoryBytes = 4096;
+// 프로젝트·엔진 폴더 아래 Saved 폴더 이름이다(ConfigSystem 4.3절 경로 이름 값).
+constexpr StringView StrataSavedFolderName = "Saved";
+
+} // namespace
+
+bool BootStrataSettings(HostSettings& settings, const StrataSettingsInput& input) noexcept {
+    if (input.allocator == nullptr || input.modules == nullptr) {
+        Log::Error(LogRocksStrata, "The settings boot needs an allocator and the module loader");
+        return false;
+    }
+
+    Allocator& allocator = *input.allocator;
+    char engineBytes[StrataSettingsEngineDirectoryBytes];
+    auto found = FindEngineDirectory(Span<char>(engineBytes));
+    if (!found) {
+        Log::Error(LogRocksStrata,
+                   "The settings could not start: the engine folder was not found "
+                   "({Error})",
+                   ErrorCodeName(found.Error()));
+        return false;
+    }
+
+    const StringView engineDirectory(engineBytes, found.Value());
+    // 사람 실행만 사용자 층을 읽는다(STD36 — 사람 없는 실행은 사용자 파일을 보지 않는다).
+    String userData(allocator);
+    if (!input.unattended) {
+        if (auto located = UserDataDirectory(userData); !located) {
+            Log::Error(LogRocksStrata,
+                       "The settings could not start: the user data folder was not found ({Error})",
+                       ErrorCodeName(located.Error()));
+            return false;
+        }
+    }
+
+    const StringView savedBase =
+        input.projectDirectory.IsEmpty() ? engineDirectory : input.projectDirectory;
+    auto saved = Path::Join(allocator, savedBase, StrataSavedFolderName);
+    if (!saved) {
+        Log::Error(LogRocksStrata,
+                   "The settings could not start: the Saved folder of {Path} is "
+                   "not a valid path ({Error})",
+                   savedBase, ErrorCodeName(saved.Error()));
+        return false;
+    }
+
+    HostSettingsOptions options;
+    options.mode = input.unattended ? config::ConfigMode::Sealed : config::ConfigMode::Standard;
+    options.engineDir = engineDirectory;
+    options.projectDir = input.projectDirectory;
+    options.projectName = input.projectName;
+    options.userDataDir = userData.View();
+    options.savedDir = saved.Value().View();
+    options.modules = input.modules;
+    // 단계마다 실패는 HostSettings가 진단과 함께 기록한다(여기서 다시 남기지 않는다).
+    if (!settings.Initialize(options) || !settings.LoadFiles() ||
+        !settings.ApplyCommandLine(input.arguments) || !settings.CompleteStartup()) {
+        return false;
+    }
+
+    Log::Info(LogRocksStrata, "Settings started ({Mode}; engine {Engine}; project {Project})",
+              input.unattended ? StringView("sealed") : StringView("standard"), engineDirectory,
+              input.projectDirectory.IsEmpty() ? StringView("none") : input.projectDirectory);
+    return true;
+}
+
+} // namespace rocks::editor

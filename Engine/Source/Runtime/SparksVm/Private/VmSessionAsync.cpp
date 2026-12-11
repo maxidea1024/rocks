@@ -78,7 +78,7 @@ void VmSession::EndWaitNotice(Wait& wait) noexcept {
 
     wait.noticed = false;
     if (host_ != nullptr) {
-        host_->OnEventDisconnected(wait.publisher, wait.binding);
+        host_->OnEventDisconnected(wait.publisher, wait.subscriber, wait.binding);
     }
 }
 
@@ -290,8 +290,11 @@ uint64 VmSession::NewEventWait(uint64 publisher, const VmEventKey& key, uint64 b
         return 0;
     }
 
+    // 연결 통지의 구독자는 대기를 만든 조각의 instance다(c3-D1 — NewWait가 정했다).
+    const uint32 owner = waits_[index].instance;
+    const uint64 subscriber = owner < instances_.Size() ? instances_[owner].handle : 0;
     if (binding != 0 && host_ != nullptr) {
-        if (auto noticed = host_->OnEventConnected(publisher, binding, key); !noticed) {
+        if (auto noticed = host_->OnEventConnected(publisher, subscriber, binding, key); !noticed) {
             DropListener(publisher);
             FreeWaitTree(index);
             error = noticed.Error();
@@ -303,6 +306,7 @@ uint64 VmSession::NewEventWait(uint64 publisher, const VmEventKey& key, uint64 b
     wait.publisher = publisher;
     wait.key = key;
     wait.binding = binding;
+    wait.subscriber = subscriber;
     wait.listening = true;
     wait.noticed = binding != 0 && host_ != nullptr;
     wait.connectionOrder = nextOrder_++;

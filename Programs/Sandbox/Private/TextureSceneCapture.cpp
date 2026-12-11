@@ -121,8 +121,10 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
         return DecodeImageTexel(format, bytes, width, height, slice * depth + z, x, y, value);
     };
     // 면 좌표 (u, v)(0..1)에서 GPU 표본이 읽는 값이다. 표시 PS는 텍스처 자신의 sampler로
-    // SampleLevel(고른 mip 하나 — mip 사이 섞임 없음)한다. 선형 필터(Bilinear·Trilinear·
-    // AnisotropicLinear — 화면에 나란한 사각형이라 비등방도 bilinear와 같다)면 texel 가운데 기준
+    // SampleLevel(고른 mip 하나 — mip 사이 섞임 없음)한다. 점이 아닌 필터(Bilinear·Trilinear·
+    // AnisotropicPoint·AnisotropicLinear — 비등방은 mip 안 축소·확대가 선형이고 Point·Linear는 mip
+    // 선택만이다(D3D MIN_MAG_ANISOTROPIC_MIP_POINT·ANISOTROPIC), 화면에 나란한 사각형이라 비등방도
+    // bilinear와 같다)면 texel 가운데 기준
     // 이웃 2 × 2를 선형 값으로 섞는다(sRGB는 해석이 선형이라 GPU 필터와 같은 공간 — 표본점이 texel
     // 가운데가 아니면 무늬가 매끈한 텍스처에서 한 texel과 다르다). 점 필터와 정수 형식(Load)은 덮는
     // texel 하나다. 이웃은 가장자리에서 clamp한다(표본점은 사분면·면 가운데라 경계에 닿지 않고, 1 ×
@@ -137,8 +139,7 @@ void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer
 
             return index >= static_cast<double>(size - 1) ? size - 1 : static_cast<uint32>(index);
         };
-        const bool linear = filter != TextureSamplerFilter::Point &&
-                            filter != TextureSamplerFilter::AnisotropicPoint;
+        const bool linear = filter != TextureSamplerFilter::Point;
         if (texture.component != screen::InspectorComponent::Float || !linear) {
             return texelAt(slice, clampIndex(floor(u * width), width),
                            clampIndex(floor(v * height), height), z, value);
