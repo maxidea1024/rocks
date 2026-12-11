@@ -3,6 +3,7 @@
 // GetNavDataForProps), 설정 검사, 설정 area 표와 이름 pool(4.8절 NV3c), worker tile job과 대기
 // 정렬(4.10절 NV4b).
 #include "NavTestGeometry.h"
+#include "NavTileJobGate.h"
 
 #include <Base/NumericLimits.h>
 #include <Collision/BodySettings.generated.h>
@@ -54,6 +55,10 @@
 namespace rocks::test::navigation_subsystem_tests_file {
 
 using nav_test_geometry::PathQuery;
+using nav_tile_job_gate::GateOpener;
+using nav_tile_job_gate::TestGate;
+using nav_tile_job_gate::TileJobHooksScope;
+using nav_tile_job_gate::TileWorkers;
 
 namespace {
 
@@ -1680,8 +1685,6 @@ constexpr const char* TwoAgentsDynamicLayer = R"({
 })";
 // job과 대기가 끝날 때까지 도는 Tick 상한이다(job 하나씩이어도 넓은 경계 tile 수보다 크다).
 constexpr int MaxJobSettleTicks = 1024;
-// gate에 들어온 수를 세는 semaphore 한도다.
-constexpr uint32 MaxGateEntries = 1024;
 // 경계보다 넓은 바닥 반 크기(cm)와 줄인 반 크기다(줄이면 모든 경계 tile이 바뀐다).
 constexpr double CoveringFloorHalf = 4000.0;
 constexpr double ShrunkFloorHalf = 1500.0;
@@ -1694,105 +1697,6 @@ constexpr double MarkerTileCenter = 494.0;
 constexpr double MarkerNudge = 20.0;
 // 넓은 경계 모서리 쪽 seed(월드 cm)다.
 const Vec3d CornerSeed(-2500.0, -2500.0, 0.0);
-
-// tile job worker다(SubsystemFixture scheduler). fixture보다 먼저 만들어 나중에 끝낸다.
-struct TileWorkers {
-    explicit TileWorkers(uint32 count) noexcept : scheduler(allocator) {
-        started = scheduler.Start({.workerCount = count}).IsOk();
-    }
-
-    ~TileWorkers() {
-        if (started) {
-            CHECK(scheduler.Shutdown());
-        }
-    }
-
-    SystemAllocator allocator;
-    WorkerScheduler scheduler;
-    bool started = false;
-};
-
-// worker를 시험이 풀 때까지 막는 gate다(시간 없이 job을 실행 중·시작 전에 둔다). Pass는 들어온
-// 수를 올리고 Open까지 기다린다. 기다리기 전에 job을 냈는지 먼저 단언한다(회귀로 job이 없으면
-// 멈추지 않고 실패한다).
-class TestGate {
-public:
-    TestGate() noexcept : entered_(0, MaxGateEntries) {
-    }
-
-    void Pass() noexcept {
-        (void)platform::AtomicFetchAdd(&entries_, 1u);
-        (void)entered_.Release();
-        (void)open_.Wait();
-    }
-
-    // 하나가 들어올 때까지 기다린다.
-    bool WaitEntered() noexcept {
-        return entered_.Wait() == platform::WaitResult::Signaled;
-    }
-
-    void Open() noexcept {
-        open_.Signal();
-    }
-
-    // 지금까지 들어온 수다(열린 뒤 지나간 것 포함).
-    uint32 Entries() const noexcept {
-        return platform::AtomicLoad(&entries_);
-    }
-
-private:
-    platform::ManualResetEvent open_;
-    platform::Semaphore entered_;
-    uint32 entries_ = 0;
-};
-
-// tile job 몸체가 짓기 전에 gate를 지나게 하는 시험 접점이다(gate·worker보다 늦게 만들고 먼저
-// 푼다 — 그때 job이 없어야 한다).
-class TileJobHooksScope {
-public:
-    explicit TileJobHooksScope(TestGate& gate) noexcept {
-        hooks_.beforeBuild = &PassGate;
-        hooks_.context = &gate;
-        navigation::SetTileJobHooksForTesting(&hooks_);
-    }
-
-    ~TileJobHooksScope() {
-        navigation::SetTileJobHooksForTesting(nullptr);
-    }
-
-    TileJobHooksScope(const TileJobHooksScope&) = delete;
-    TileJobHooksScope& operator=(const TileJobHooksScope&) = delete;
-
-    // 다음 Submit부터 error로 실패시킨다(None이면 끈다). worker는 이 칸을 읽지 않는다.
-    void FailSubmit(ErrorCode error) noexcept {
-        hooks_.failSubmit = error;
-    }
-
-private:
-    static void PassGate(void* gate) noexcept {
-        static_cast<TestGate*>(gate)->Pass();
-    }
-
-    navigation::NavTileJobTestHooks hooks_;
-};
-
-// 끝날 때 gate를 연다(fixture 뒤에 두면 World 정리가 막힌 job을 기다리기 전에 연다 — REQUIRE로
-// 일찍 끝나도 멈추지 않는다).
-class GateOpener {
-public:
-    explicit GateOpener(TestGate& gate) noexcept : gate_(gate) {
-    }
-
-    ~GateOpener() {
-        gate_.Open();
-    }
-
-    GateOpener(const GateOpener&) = delete;
-    GateOpener& operator=(const GateOpener&) = delete;
-
-private:
-    TestGate& gate_;
-};
 
 // 넓은 경계 하나와 경계보다 넓은 바닥을 놓고 BeginPlay한다. marker가 있으면 BeginPlay 전에 tile
 // 가운데 바닥 위에 작은 상자를 두고 돌려준다. 바닥 component다(실패면 빈 handle).
