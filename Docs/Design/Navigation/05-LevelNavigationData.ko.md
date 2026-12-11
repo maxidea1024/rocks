@@ -2,61 +2,112 @@
 
 [목차](README.ko.md)
 
-NV5는 편집기에서 지은 navmesh tile을 레벨 패키지에 저장하고, 게임 World가 레벨을 편입할 때 그 tile을 붙이고 레벨을 뗄 때 떼는 단계다(ND3 — 쿠킹 데이터는 레벨 패키지). 내려간 레벨의 tile을 질의가 "경로 없음"과 구분하는 결과 표지도 둔다(EIP 19절 NeedsStreaming).
+NV5는 편집기에서 지은 navmesh tile을 레벨 패키지에 저장한다. 게임 World는 레벨을 편입할 때 그 tile을 붙이고, 레벨을 뗄 때 함께 뗀다(ND3 — 쿠킹 데이터는 레벨 패키지에 둔다). 질의 결과에는 내려간 레벨의 tile에 막힌 경우를 "경로 없음"과 구분하는 표지도 둔다(EIP 19절 NeedsStreaming).
 
 ## 5.1 UE 동작
 
-- **저장**: 편집기 빌드가 끝나면(`ARecastNavMesh::OnNavMeshGenerationFinished` — `NS/Private/NavMesh/RecastNavMesh.cpp:3170–3237`) 영구 레벨이 아닌 레벨마다 그 레벨의 경계 volume에 걸친 tile(`GetNavigableBoundsInLevel` → `GetNavMeshTilesIn`)을 `URecastNavMeshDataChunk`에 복사해 `ULevel::NavDataChunks`에 둔다. 걸친 tile이 없으면 남은 chunk를 지운다. 영구 레벨 tile은 `ARecastNavMesh` Actor 직렬화가 담는다(`PImplRecastNavMesh.cpp:514–555` — streaming이면 영구 레벨 경계의 tile만).
-- **판**: `NavMeshVersion`이 `NAVMESHVER_MIN_COMPATIBLE`보다 낮으면 읽지 않고 다시 지으라는 Warning이다(`RecastNavMesh.cpp:1330–1337`). tile header 판이 `DT_NAVMESH_VERSION`과 다르면 그 tile을 건너뛴다(`RecastNavMeshDataChunk.cpp:244`).
-- **붙이기·떼기**: 레벨이 World에 들면 `OnStreamingLevelAdded` → `AttachNavMeshDataChunk`, 나가면 `OnStreamingLevelRemoved` → `DetachNavMeshDataChunk`(`RecastNavMesh.cpp:3745–3800`). 붙이기는 같은 (x, y, layer)에 tile이 있으면 지우고 바꾼다(`RecastNavMeshDataChunk.cpp:249–257`). 떼기는 자기가 붙인 좌표의 tile을 지금 누가 가졌든 지운다(겹친 두 레벨 가운데 하나를 떼면 구멍이 난다).
-- **실행 방식**: streaming은 `Dynamic`이 아닐 때만이다(`SupportsStreaming` — `RecastNavMesh.cpp:4385–4390`, "sub-level streaming이 navmesh를 다시 짓게 하므로"). `DynamicModifiersOnly`는 압축 tile cache layer도 함께 담아(`CopyDataAndCacheData`) modifier 바뀜에 다시 짓는다. 게임 World는 저장된 tile을 쓰고 처음부터 다시 짓지 않는다(`bForceRebuildOnLoad` 기본 거짓).
-- **미상주 tile**: UE 질의는 붙지 않은 tile을 따로 알리지 않는다(경로 실패·부분 경로).
+- **저장**
+  - 편집기 빌드가 끝나면 `ARecastNavMesh::OnNavMeshGenerationFinished`가 chunk를 만든다(`NS/Private/NavMesh/RecastNavMesh.cpp:3170–3237`).
+    - 영구 레벨이 아닌 레벨마다 그 레벨의 경계 volume에 걸친 tile을 모은다(`GetNavigableBoundsInLevel` → `GetNavMeshTilesIn`).
+    - 모은 tile은 `URecastNavMeshDataChunk`에 복사해 `ULevel::NavDataChunks`에 둔다.
+    - 걸친 tile이 없으면 남은 chunk를 지운다.
+  - chunk는 이 함수에서만 다시 쓴다. 다시 짓지 않고 레벨을 저장하면 읽어 둔 chunk가 그대로 남는다.
+  - 영구 레벨의 tile은 `ARecastNavMesh` Actor 직렬화가 담는다(`PImplRecastNavMesh.cpp:514–555`). streaming이면 영구 레벨 경계의 tile만 담는다.
+- **판**
+  - `NavMeshVersion`이 `NAVMESHVER_MIN_COMPATIBLE`보다 낮으면 데이터를 읽지 않고 다시 지으라는 Warning을 낸다(`RecastNavMesh.cpp:1330–1337`). 그 Actor는 지운다.
+  - tile header의 판이 `DT_NAVMESH_VERSION`과 다르면 그 tile만 건너뛴다(`RecastNavMeshDataChunk.cpp:244`).
+  - 5.8은 Static 게임 World에 저장된 navigation data가 없으면 Warning을 내고 한 번 다시 짓는다(`SpawnMissingNavigationData` — `NavigationSystem.cpp:4660–4680`, `RequiresInitialRebuild`).
+- **붙이기·떼기**
+  - 레벨이 World에 들어오면 `OnStreamingLevelAdded` → `AttachNavMeshDataChunk`를, 나가면 `OnStreamingLevelRemoved` → `DetachNavMeshDataChunk`를 부른다(`RecastNavMesh.cpp:3745–3800`).
+  - 편집기 World도 붙인다. 편집기는 사본으로 붙인다(`bKeepCopyOfData = !IsGameWorld` — `RecastNavMeshDataChunk.cpp:203–213`).
+  - 붙이기:
+    - 같은 (x, y, layer)에 tile이 이미 있으면 지우고 새 tile로 바꾼다(`:249–257`).
+    - tile 자리가 차면 Warning을 내고 그 tile을 건너뛴다(`:268–275`).
+  - 떼기는 자기가 붙인 좌표의 tile을 지금 누가 가졌든 지운다. 그래서 겹친 두 레벨 가운데 하나만 떼어도 구멍이 난다.
+- **실행 방식**
+  - streaming은 `Dynamic`이 아니거나 World Partition일 때만 한다(`SupportsStreaming` — `RecastNavMesh.cpp:4385–4390`). 주석에 적힌 이유는 sub-level streaming이 navmesh를 다시 짓게 하기 때문이다.
+  - `DynamicModifiersOnly`는 압축 tile cache layer도 함께 담는다(`CopyDataAndCacheData`). modifier가 바뀌면 그 layer로 tile을 다시 짓는다.
+  - 저장된 데이터가 있으면 게임 World는 처음부터 다시 짓지 않는다(`bForceRebuildOnLoad`는 기본 거짓).
+- **미상주 tile**: UE 질의는 붙지 않은 tile을 따로 알리지 않는다. 경로는 실패하거나 부분 경로로 끝난다.
 
 ## 5.2 결정
 
 | ID | 항목 | 결정 | 근거 |
 |---|---|---|---|
-| ND14 | 저장 자리 | `LevelAsset`의 새 bulk 필드 `navigationData`(본문 graph 밖). 내용은 Navigation 형식 byte이고 LevelAssets는 해석하지 않는다. codec·sidecar 배치는 본문 규칙(LevelPackage 2.6절 LP4e)과 같다 | 본문 graph 값 상한(64 MiB)·Validate 비용과 떨어진다. Rocks에는 영구 레벨 Actor가 없어 모든 레벨이 UE streaming 레벨 chunk처럼 자기 tile을 담는다 |
-| ND15 | 만드는 때 | 편집기 레벨 저장(`SaveLevel`)이 편집 World navigation system에서 그 레벨의 byte를 받는다. 쿠킹은 byte를 옮기기만 한다(다시 짓지 않는다) | UE도 편집기 빌드 결과를 레벨에 저장하고 쿠킹은 옮긴다. 쿠커는 World 시스템(물리 형상·navigation)을 돌리지 않는다 |
-| ND16 | 레벨의 tile | agent마다 그 레벨 소유 `NavMeshBoundsVolume`의 거르기 상자에 걸친 tile(UE `GetNavigableBoundsInLevel`). 두 레벨 경계에 걸친 tile은 둘 다 담는다. 경계 volume이 없는 레벨은 빈 데이터다 | UE와 같다 |
-| ND17 | 맞음 판정 | agent마다 **빌드 지문**(BLAKE3 — agent 설정·생성 설정·area 표 이름 순서·tile 빌드 판 상수)을 담는다. 붙일 때 지금 설정의 지문과 다르면 그 agent 데이터를 Warning과 함께 버린다(다시 짓지 않는다). area 번호 대조(4.8절)도 지문이 맡는다 | UE `NAVMESHVER_MIN_COMPATIBLE`·tile 판 건너뛰기와 같은 뜻. 조용히 다른 설정 tile을 쓰지 않는다 |
-| ND18 | 원점 | 데이터는 만든 navmesh의 원점을 담는다. 붙이는 navmesh의 원점과 다르면 tile을 옮긴다(재배치 — 5.5절). 원점 차이는 X·Y가 tile 폭, Z가 cell 높이의 정수배다(원점 규칙 — 1.3절) | 레벨마다 다른 편집 World에서 저장하므로 원점이 다를 수 있다. 원점을 고정 점으로 바꾸면 ND2의 정밀도 범위를 잃는다 |
-| ND19 | 실행 방식 | 레벨 데이터는 Game·Tryout World의 `Static`만 쓴다(NV5a). `DynamicModifiersOnly`는 NV5d에서 더한다(그 전에는 Warning 한 번 뒤 데이터를 쓰지 않는다). `Dynamic`·활성 tile 모드·Editor World는 쓰지 않는다(Debug 로그 — UE `SupportsStreaming`, Editor는 늘 다시 짓는다) | UE와 같다. ModifiersOnly는 tile을 다시 지을 형상이 필요하다(UE는 tile cache layer를 담는다 — Rocks ND6은 layer가 없다) |
-| ND20 | 시작 빌드 | `Static` Game·Tryout World는 첫 빌드 때 레벨 데이터가 하나라도 붙어 있으면 형상 전체 빌드를 하지 않는다(navmesh = 붙은 tile). 붙은 데이터가 없으면 지금처럼 형상으로 짓는다(저장 레벨 없는 World — 코드로 만든 장면·시험) | UE 게임은 저장 tile을 쓰고 다시 짓지 않는다. 저장 레벨이 없는 World의 빌드는 Rocks가 지금 하는 일이다 |
-| ND21 | 겹친 tile | 같은 (agent, x, y, layer)를 나중에 붙인 레벨이 바꾼다(UE). 앞 tile은 떼지 않고 쌓아 두고, 나중 레벨을 떼면 앞 레벨이 아직 있으면 그 tile을 되돌린다 | UE는 겹친 레벨 하나를 떼면 구멍이 난다(차이 25) |
-| ND22 | 미상주 tile | 이 World에서 레벨 데이터로 붙었다가 그 레벨과 함께 떨어지고 다른 tile로 채워지지 않은 좌표를 agent마다 기억한다. 경로·raycast가 그 좌표에 막히면 결과 표지 `needsStreaming`이다(5.7절). 한 번도 붙지 않은 레벨의 tile은 알 수 없다(World 단위 tile 목록은 CR22 World Partition) | 알 수 있는 것만 구분한다. 경계 volume 가장자리 tile의 열린 변은 미상주가 아니다 |
-| ND23 | 실패한 빌드의 대기(L3) | 활성 모드가 아닐 때 전체 빌드가 실패하면 그 빌드가 비운 대기 좌표·dirty 영역을 되돌린다(성공한 agent만 비운다) | 실패 뒤 이전 navmesh가 옛 tile을 조용히 계속 쓰지 않는다(4.10절 L3 — NV5 전에 정함) |
+| ND14 | 저장 자리 | `LevelAsset`에 새 bulk 필드 `navigationData`를 둔다. 본문 graph 밖이다. 내용은 Navigation 형식 byte이고, LevelAssets는 해석하지 않는다. codec과 sidecar 배치는 본문 규칙(LevelPackage 2.6절 LP4e)을 따른다 | 본문 graph의 값 상한(64 MiB)과 Validate 비용에서 떨어진다. Rocks에는 영구 레벨 Actor가 없으므로 모든 레벨이 UE streaming 레벨의 chunk처럼 자기 tile을 담는다 |
+| ND15 | 만드는 때 | 편집기 레벨 저장(`SaveLevel`·`SaveLevelCopy`)이 편집 World의 navigation system에서 그 레벨의 byte를 받는다.<br>이 편집 세션에서 navmesh를 짓지 않았으면 `ExportLevelData`는 `NotReady`를 돌려준다. 그러면 저장은 읽어 둔 `navigationData` byte를 그대로 옮긴다(Info).<br>편집기 빌드는 명시 호출이다(`NavigationWorldSubsystem::Rebuild` — Strata 메뉴는 ST 단계).<br>쿠킹은 byte를 옮기기만 하고 다시 짓지 않는다 | UE도 빌드가 끝났을 때만 chunk를 다시 쓴다. 다시 짓지 않고 저장해도 데이터가 남는다. 쿠커는 World 시스템(물리 형상·navigation)을 돌리지 않는다 |
+| ND16 | 레벨의 tile | agent마다, 그 레벨이 소유한 `NavMeshBoundsVolume` 상자 각각의 빌드 tile 범위(`TilesOf` — 빌드와 같은 집합)에 드는 tile이다. 두 레벨 경계에 걸친 tile은 두 레벨이 다 담는다. 경계 volume이 없는 레벨은 빈 데이터다 | UE와 같다. 넓힌 거르기 상자로 고르면 이웃 tile이 더 들어가므로 쓰지 않는다 |
+| ND17 | 맞음 판정 | agent마다 **빌드 지문**을 담는다. 지문은 BLAKE3이고 agent 설정, 생성 설정, area 표 이름 순서, tile 빌드 판 상수를 묶는다.<br>붙일 때 지금 설정의 지문과 다르면 그 agent 데이터를 Warning과 함께 버린다. area 번호 대조(4.8절)도 지문이 맡는다 | UE는 chunk에 설정 대조가 없다(차이 29). 다른 설정으로 지은 tile을 조용히 쓰지 않는다 |
+| ND18 | 원점 | 데이터는 그것을 만든 navmesh의 원점을 담는다. 붙이는 navmesh의 원점과 다르면 tile을 옮긴다(재배치 — 5.5절). 원점 차이는 X·Y가 tile 폭의 정수배, Z가 cell 높이의 정수배다(원점 규칙 — 1.3절).<br>navmesh 원점은 처음 붙인 데이터(또는 형상 빌드)가 정한다. 옮긴 범위가 원점에서 2²² cm를 넘는 레벨 데이터는 버린다(Warning). 큰 streaming World는 CR22 World Partition의 몫이다 | 레벨마다 다른 편집 World에서 저장하므로 원점이 다를 수 있다. 원점을 고정점으로 바꾸면 ND2의 정밀도 범위를 잃는다 |
+| ND19 | 실행 방식 | 레벨 데이터는 Game·Tryout World가 `Static`일 때만 붙인다(NV5a). `DynamicModifiersOnly`는 NV5d에서 더한다. 그 전에는 Warning 한 번을 내고 데이터를 쓰지 않는다.<br>`Dynamic`, 활성 tile 모드, Editor World는 붙이지 않는다(Debug 로그) | UE `SupportsStreaming`과 같다. Editor는 차이 30이다(Rocks 편집 World는 Dynamic이라, 붙인 tile과 편집 형상을 맞추는 일은 Strata 빌드 몫이다). ModifiersOnly는 tile을 다시 지을 형상이 필요하다. UE는 tile cache layer를 담지만 Rocks ND6에는 layer가 없다 |
+| ND20 | 시작 빌드 | `Static` Game·Tryout World의 첫 빌드 규칙:<br>- 레벨 데이터가 하나라도 붙어 있으면 형상 전체 빌드를 하지 않는다. navmesh는 붙은 tile이다.<br>- 붙은 데이터가 없으면 형상으로 짓는다. 이때 패키지 레벨(`GetLevelAsset`이 비지 않음)이 편입되어 있으면 Warning을 낸다(UE `SpawnMissingNavigationData`). 저장 레벨이 없는 World(코드로 만든 장면·시험)는 Warning 없이 짓는다.<br>- 데이터가 붙은 뒤 편입한 레벨이 데이터가 없거나 데이터가 모두 버려졌으면 레벨마다 Warning을 한 번 낸다("level … has no usable navigation data; its area has no navmesh"). 그 영역은 구멍이다.<br>- 첫 빌드 뒤 도착한 데이터(BeginPlay 뒤 비동기 로드)는 형상 tile 위에 쌓인다(ND21) | UE 게임도 저장 tile을 쓰고 다시 짓지 않는다. 저장 레벨이 없는 World의 빌드는 Rocks가 지금 하는 일이다. 일부 레벨만 데이터가 없을 때 다시 짓지 않는 것은 UE와 같고(UE는 데이터 Actor 단위로 판정한다), 조용하지 않게 알린다 |
+| ND21 | 겹친 tile | 같은 (agent, x, y, layer)는 나중에 붙인 레벨의 tile로 바꾼다(UE). 앞 tile은 지우지 않고 쌓아 둔다. 맨 아래 항목은 형상 빌드 tile일 수 있다. 나중 레벨을 떼면 아래에 남은 tile을 되돌린다 | UE는 겹친 레벨 하나를 떼면 구멍이 난다(차이 25) |
+| ND22 | 미상주 tile | agent마다 다음 좌표를 기억한다: 이 World에서 레벨 데이터로 붙었다가, 그 레벨과 함께 떨어지고, 다른 tile로 채워지지 않은 좌표. 질의가 그 좌표에 막히면 결과 표지 `needsStreaming`이다(5.7절).<br>한 번도 붙지 않은 레벨의 tile은 알 수 없다. World 단위 tile 목록은 CR22 World Partition의 몫이다 | 알 수 있는 것만 구분한다. 경계 volume 가장자리 tile의 열린 변은 미상주가 아니다 |
+| ND23 | 실패한 빌드의 대기(L3) | 활성 모드가 아닐 때 전체 빌드가 실패해 이전 navmesh를 둔 agent는, 그 navmesh 경계의 tile을 모두 대기에 다시 넣는다. 활성 모드의 다시 넣기를 넓힌 것이다(`RequeueKeptTiles`). 빌드가 비운 대기와 dirty 영역을 지금 형상으로 담는다.<br>dirty 영역(agent 공통)을 다시 넣지 않으므로 성공한 agent는 다시 짓지 않는다 | 실패한 뒤 이전 navmesh가 옛 tile을 조용히 계속 쓰지 않게 한다(4.10절 L3 — NV5 전에 정함) |
 
 ## 5.3 데이터 형식 `NavLevelData`
 
-little endian byte. 쓰고 읽는 함수는 Navigation 공개 헤더 `Navigation/NavLevelData.h`, 형식 세부는 비공개다.
+byte는 little endian이다. 쓰고 여는 함수는 Navigation 공개 헤더 `Navigation/NavLevelData.h`에 두고, 형식 세부는 비공개로 둔다.
 
 | 칸 | 형식 | 내용 |
 |---|---|---|
 | magic | 4 byte | `RNLD` |
-| formatVersion | uint32 | `NavLevelDataVersion`(1) — 다르면 `UnsupportedVersion` |
-| detourVersion | uint32 | `DT_NAVMESH_VERSION` — 다르면 `UnsupportedVersion` |
-| layoutKey | uint32 | Detour 배치 표지(`sizeof(dtPolyRef)`·`DT_VERTS_PER_POLYGON`·`DT_POLY_BITS`를 묶은 값) — 다르면 `UnsupportedVersion` |
+| formatVersion | uint32 | `NavLevelDataVersion`(1). 다르면 `UnsupportedVersion` |
+| detourVersion | uint32 | `DT_NAVMESH_VERSION`. 다르면 `UnsupportedVersion` |
+| layoutKey | uint32 | Detour 배치 표지. `sizeof(dtPolyRef)`, `DT_VERTS_PER_POLYGON`, `DT_POLY_BITS`, `sizeof`(`dtMeshHeader`·`dtPoly`·`dtLink`·`dtPolyDetail`·`dtBVNode`·`dtOffMeshConnection`)를 FNV 같은 결정적 섞기로 묶은 값이다. 다르면 `UnsupportedVersion` |
 | agentCount | uint32 | ≤ `NavMaxSupportedAgents`(32) |
-| agent마다 | | 아래 |
+| agent마다 | | 아래 칸 |
 | — name | uint32 길이 + UTF-8 | agent 이름(`NavAgentConfig::name` — 빈 이름은 기본 agent) |
 | — fingerprint | 32 byte | 빌드 지문(ND17) |
-| — origin | double × 3 | 만든 navmesh 원점(cm, World 축) |
-| — tileWidth | float | tile 폭(cm) — 지문이 같으면 같다(손상 검사) |
+| — origin | double × 3 | 데이터를 만든 navmesh의 원점(cm, World 축) |
+| — tileWidth | float | tile 폭(cm). 지문이 같으면 같으므로 손상 검사에 쓴다 |
+| — minHeight·maxHeight | float × 2 | 만든 navmesh 빌드 계획의 높이 범위(원점 기준). 데이터만 있는 navmesh의 계획과 NV5d 다시 짓기가 쓴다 |
+| — boxCount | uint32 | ≤ `NavMaxBoundsVolumes` |
+| — box마다 | double × 6 | 그 레벨 경계 volume의 상자(min·max, World cm). tile 고르기(ND16)와 데이터만 있는 navmesh의 경계가 쓴다 |
 | — tileCount | uint32 | ≤ `NavMaxTiles` |
-| — tile마다 | | x·y·layer(int32 × 3), byteCount(uint32 ≤ `NavMaxTileBytes`), Detour tile 데이터(link 영역·`firstLink` 0 — `AppendTileBytes`와 같은 정규형) |
+| — tile마다 | | x·y·layer(int32 × 3), byteCount(uint32 ≤ `NavMaxTileBytes`), Detour tile 데이터. link 영역과 `firstLink`는 0으로 둔다(`AppendTileBytes`와 같은 정규형) |
 
-- 정렬: agent는 설정 순서, tile은 (y, x, layer) 순서다. 같은 navmesh·같은 레벨이면 같은 byte다(결정적).
-- 읽기 검사: 길이 넘침·남는 byte·정렬 어긋남·같은 좌표 둘·tile header(magic·판·x·y·layer가 칸과 같음·data 크기가 header 계산과 같음)가 틀리면 `CorruptData`다. Detour `addTile`이 받기 전에 Rocks가 header로 크기를 다시 계산한다(손상 byte가 Detour 안 넘침을 만들지 않게).
-- 상한: 한 레벨 데이터는 `NavMaxLevelDataBytes`(1 GiB — `MaxLevelBodyBytes`와 같은 값) 안이다. 넘으면 쓰기 `CapacityExceeded`, 읽기 `CorruptData`.
+- **정렬**: agent는 설정 순서, box는 (min, max) 사전순, tile은 (y, x, layer) 순서다. 같은 navmesh·같은 레벨이면 scheduler 유무와 상관없이 같은 byte다(결정적).
+- **읽기 검사**: 크기 계산은 모두 uint64로 한다. 다음 가운데 하나라도 틀리면 `CorruptData`다. Detour `addTile`에 넘기기 전에 모두 본다. upstream `addTile`은 magic·판·자리 중복만 보고, 질의는 내부 색인을 검사 없이 따라가기 때문이다.
+  - 형식 전체:
+    - 길이 넘침과 남는 byte.
+    - 정렬 어긋남, 같은 좌표가 둘.
+    - 비유한 double·float, 음수가 아닌 tile 폭, min > max인 상자.
+  - tile header:
+    - magic·판이 맞는지, x·y·layer가 칸의 값과 같은지.
+    - count 칸이 모두 0 이상인지.
+    - header로 다시 계산한 data 크기가 byteCount와 같은지.
+    - bmin·bmax·`bvQuantFactor`가 유한하고 bmin ≤ bmax인지.
+    - `offMeshBase + offMeshConCount == polyCount`인지.
+    - `detailMeshCount == offMeshBase`인지(off-mesh poly는 detail이 없다).
+    - `bvNodeCount`가 0이거나 `offMeshBase × 2` 이하인지.
+  - 다각형:
+    - `vertCount`가 3–`DT_VERTS_PER_POLYGON`(off-mesh poly는 2)인지.
+    - 정점 색인이 < `vertCount`(header)인지.
+    - 종류가 off-mesh 구간과 맞는지.
+    - `neis` 값이 다음 셋 가운데 하나인지:
+      - 0
+      - 내부 이웃이면 1–`polyCount`
+      - `DT_EXT_LINK`면 방향 0–7 또는 `0xff`
+  - 정점: 정점·detail 정점·off-mesh 끝점 float가 유한한지.
+  - detail:
+    - `vertBase + vertCount ≤ detailVertCount`, `triBase + triCount ≤ detailTriCount`인지.
+    - 삼각형 색인이 (poly vertCount + detail vertCount) 미만인지.
+  - BV 노드:
+    - leaf의 poly 색인이 < `offMeshBase`인지.
+    - escape 색인(음수 i)이 노드 끝을 넘지 않고 0이 아닌지.
+  - off-mesh connection:
+    - poly 색인이 off-mesh 구간 안인지.
+    - 반경이 유한하고 0 이상인지.
+- **상한**: 한 레벨의 데이터는 `NavMaxLevelDataBytes`(1 GiB — `MaxLevelBodyBytes`와 같은 값) 안이어야 한다. 넘으면 쓰기는 `CapacityExceeded`, 읽기는 `CorruptData`다.
 
 공개 함수(Navigation):
 
 ```cpp
-// navmesh에서 boxes(거르기 상자 — 레벨 경계 volume)에 걸친 tile을 agent 하나의 항목으로 out에 더한다.
+// navmesh에서 boxes(레벨 경계 volume 상자)의 빌드 tile 범위에 드는 tile을 agent 하나의 항목으로 out에 더한다.
 Result<void> AppendLevelNavigationAgent(const NavMesh& navMesh, StringView agentName,
                                          Span<const Box<double>> boxes, NavLevelDataWriter& out) noexcept;
-// byte를 검사해 agent별 보기로 연다(복사하지 않는다 — byte가 살아 있는 동안).
+// byte를 검사하고 agent별 보기로 연다(복사하지 않는다 — byte가 살아 있는 동안만 쓴다).
 Result<NavLevelDataView> OpenLevelNavigationData(Span<const uint8> bytes) noexcept;
 // 빌드 지문(ND17).
 ContentHash NavBuildFingerprint(const NavAgentSettings&, const NavMeshGenerationSettings&,
@@ -65,63 +116,153 @@ ContentHash NavBuildFingerprint(const NavAgentSettings&, const NavMeshGeneration
 
 ## 5.4 World 접점
 
-World는 형식을 모른다(byte만 넘긴다).
+World는 형식을 모르고 byte만 넘긴다.
 
-- `LevelAdoptOptions::navigationData`(`Array<uint8>` — 비면 없음). 레벨 로더가 채운다.
-- `NavigationSystem` 새 가상 함수(기본은 아무것도 하지 않음):
-  - `OnLevelAdopting(ObjectHandle level, Span<const uint8> data)` — `AdoptLevel`이 Actor를 등록하기 전에 부른다(data가 비어도 부른다).
-  - `OnLevelAdopted(ObjectHandle level)` — 등록이 끝난 뒤(편입 실패로 Level을 되돌리면 대신 `OnLevelRemoving`).
-  - `OnLevelRemoving(ObjectHandle level)` — `DestroyLevel` 요청이 Actor 해제를 시작하기 전.
-  - `Result<void> ExportLevelData(ObjectHandle level, Array<uint8>& out)` — 편집기 저장이 부른다. 기본은 `Unsupported`.
-- 편입 사이(`OnLevelAdopting`–`OnLevelAdopted`)와 떼는 중의 등록·해제 통지는 색인만 고치고, 그 레벨 데이터가 덮은 tile은 dirty로 쌓지 않는다(데이터가 이미 그 형상으로 지은 tile이다). 덮지 않은 tile은 평소대로다.
+- `LevelAdoptOptions::navigationData`(`Array<uint8>` — 비면 데이터 없음). 레벨 로더가 채운다.
+- `NavigationSystem`에 가상 함수를 더한다. 기본 구현은 아무것도 하지 않는다.
+  - `OnLevelAdopting(ObjectHandle level, Span<const uint8> data)`
+    - `World::AdoptLevel`이 `RecordActorBatch`에 성공한 직후, `FinishActorBatch` 앞에서 부른다. 이 뒤에는 편입이 되돌려지지 않는다(`WorldLevelAdoption.cpp:117–122`).
+    - data가 비어도 부른다(ND20 Warning 판정에 쓴다).
+    - 부른 뒤 World는 options의 byte를 버린다. 붙이지 못하면(OutOfMemory 포함) 그 레벨은 Warning을 남기고 데이터 없이 간다(다시 시도하지 않는다 — byte를 들고 있지 않는다).
+  - `OnLevelRemoving(ObjectHandle level)`
+    - `DestroyLevel`의 첫 요청에서 Actor 파괴를 큐에 넣기 전에 한 번 부른다. 이미 `pendingDestroy`면 부르지 않는다.
+    - 우회 파괴 복구(`WorldGarbageCollection.cpp:189`)도 이 경로로 오므로 GC 단계 안에서 불릴 수 있다. 받는 쪽은 World를 바꾸지 않는다(navmesh만 고친다).
+    - World 종료 때는 subsystem Deinitialize가 먼저 오므로 불리지 않는다. subsystem이 Deinitialize에서 쌓기와 미상주 집합을 비운다.
+  - `Result<void> ExportLevelData(ObjectHandle level, Array<uint8>& out)`
+    - 편집기 저장이 부른다.
+    - `NotReady`면 이 세션에서 짓지 않은 것이다(ND15). 기본 구현은 `Unsupported`다.
+- 등록·해제 통지 억제(데이터가 덮은 tile을 dirty로 쌓지 않는 일)는 NV5d에서 한다. Static에는 색인이 없다. 판정은 시간 구간이 아니라 소속으로 한다. 통지한 Actor가 데이터가 붙은 레벨의 `Level::actors`(배치 펼침 포함)이고 통지 종류가 Registered·Unregistered일 때 억제한다. 실행 중 생성(`spawnedActors`)과 Moved·DataChanged는 억제하지 않는다.
 
 ## 5.5 subsystem 동작(NV5a)
 
-- **붙이기**(`OnLevelAdopting`, ND19 조건일 때): byte를 열고 agent마다 이름으로 설정 agent를 찾는다(없으면 Warning 뒤 건너뜀). 지문이 다르면 Warning("…was built with different navigation settings; rebuild the level's navigation data") 뒤 건너뛴다. navmesh가 없으면 데이터 원점·설정으로 빈 navmesh를 만든다(tile 자리 = 붙일 tile 수 × `NavTilePoolHeadroom`). 자리가 모자라면 두 배로 키운 navmesh로 옮긴다(tile을 떼어 새 navmesh에 붙인다 — poly ref가 바뀌므로 navmesh 판을 올린다, 상한 `NavMaxTiles`를 넘으면 Warning 뒤 남은 tile을 버린다).
-- **재배치**: 데이터 원점 ≠ navmesh 원점이면 tile마다 header x·y를 X·Y 차이 / tile 폭만큼, header bmin·bmax·정점·detail 정점·off-mesh 끝점을 Recast 축 차이만큼 옮긴다(BV tree는 header bmin 기준 양자화라 그대로). 차이가 정수배가 아니거나 옮긴 범위가 2²² cm를 넘으면 그 agent 데이터를 Warning 뒤 버린다.
-- **기록**: 레벨마다 붙인 (agent, x, y, layer) 목록, 좌표마다 붙인 레벨 쌓기(맨 위가 navmesh에 있는 tile, 아래는 떼어 둔 tile byte).
-- **떼기**(`OnLevelRemoving`): 그 레벨이 맨 위인 좌표는 tile을 지우고 아래 레벨 tile이 있으면 다시 붙인다. 맨 위가 아니면 쌓기에서만 뺀다. 남은 tile이 없는 좌표는 미상주 집합(ND22)에 넣는다. 붙이면 미상주 집합에서 뺀다.
-- **시작 빌드**(ND20): 첫 빌드 때 붙은 데이터가 있으면 형상 빌드 없이 `built_`가 된다. 데이터 없는 Static World는 지금과 같다. 형상으로 지은 뒤 붙는 데이터는 같은 좌표를 바꾼다(원래 tile은 쌓기 맨 아래 "형상" 항목 — 떼면 되돌린다).
-- **질의 판**: 붙이기·떼기는 navmesh 판(`version`)을 올린다(경로 무효화 통지는 NV6).
-- **비용**: 붙이기는 Game 스레드에서 tile byte 복사·검사·`addTile`이다. NV5a에서 1만 tile을 재어 기록하고, 크면 검사를 로더 worker 단계로 옮긴다.
+- **붙이기**(`OnLevelAdopting`, ND19 조건일 때):
+  1. byte를 열고 agent마다 이름으로 설정 agent를 찾는다. 없으면 Warning을 내고 건너뛴다.
+  2. 지문이 다르면 Warning("…was built with different navigation settings; rebuild the level's navigation data")을 내고 건너뛴다.
+  3. navmesh가 없으면 데이터만 있는 navmesh를 만든다.
+     - 원점은 데이터의 원점이다.
+     - 계획은 데이터의 높이 범위와 tile 폭을 쓰고, 거르기 상자는 데이터 상자에서 빌드와 같은 식으로 얻는다.
+     - 경계는 데이터 상자다.
+     - 빌드 번호는 새로 준다. tile 자리는 붙일 tile 수 × `NavTilePoolHeadroom`이다.
+  4. 이후 붙이는 데이터마다 경계에 그 상자를 더하고 높이 범위를 넓힌다(재배치한 값).
+- **재배치**(데이터 원점 od ≠ navmesh 원점 on): Recast 축은 (−X, Z, −Y)다(`NavCoordinates.h`).
+  - 옮기는 양은 다음과 같다.
+    - Recast 이동량: d = (on.x − od.x, od.z − on.z, on.y − od.y)
+    - tile 좌표 이동량: Δtx = (on.x − od.x) / w, Δty = (on.y − od.y) / w. 정수여야 한다.
+  - 옮기는 것: header x·y, header bmin·bmax, 정점, detail 정점, off-mesh 끝점.
+  - 옮기지 않는 것: BV tree. header bmin 기준의 정수 voxel 좌표다.
+  - X·Y 차이가 tile 폭의 정수배가 아니거나 Z 차이가 cell 높이의 정수배가 아니면, 그리고 옮긴 범위가 2²² cm를 넘으면(ND18) 그 agent 데이터를 Warning과 함께 버린다.
+  - float 덧셈의 반올림 때문에 그 원점에서 지은 tile과 byte가 같지는 않다. Detour 이음 허용치(0.01 — `DetourNavMesh.cpp:332`) 안이라 연결은 된다.
+- **기록**:
+  - 레벨마다 붙인 (agent, x, y, layer) 목록을 둔다.
+  - 좌표마다 쌓기를 둔다. 맨 위가 navmesh에 있는 tile이고, 아래 항목은 떼어 둔 tile byte와 그 주인(레벨 또는 형상 빌드)이다.
+  - 자리 상한을 넘어 버린 tile은 기록하지 않는다(떼기가 남의 tile을 지우지 않게).
+- **자리 키우기**:
+  - 자리가 모자라면 두 배 자리의 새 navmesh를 만들어 지금 tile의 byte 사본을 모두 붙이고, 끝나면 바꿔 끼운다. 실패하면 새것만 버리고 지금 navmesh는 그대로 둔다(원자적).
+  - 원점·계획·경계·빌드 번호는 그대로 옮긴다. 빌드 번호를 새로 주면 NV5d의 짓는 중 job 결과를 세대 검사가 버린다.
+  - poly ref가 바뀌므로 navmesh 판을 올린다.
+  - 상한 `NavMaxTiles`를 넘으면 Warning을 내고 남은 tile을 버린다.
+  - UE는 키우지 않고 건너뛴다(차이 31).
+- **떼기**(`OnLevelRemoving`):
+  - 그 레벨이 맨 위인 좌표는 tile을 지운다. 아래 항목이 있으면 그 tile을 다시 붙인다.
+  - 맨 위가 아니면 쌓기에서만 뺀다. 가운데 항목도 같다.
+  - 남은 tile이 없는 좌표는 미상주 집합(ND22)에 넣는다. 붙이면 미상주 집합에서 뺀다.
+  - 레벨이 남긴 상자는 경계에서 뺀다.
+- **시작 빌드**(ND20): 첫 빌드 때 붙은 데이터가 있으면 형상 빌드 없이 `built_`가 된다. 형상으로 지은 뒤에 붙는 데이터는 같은 좌표를 바꾼다. 원래 tile은 쌓기 맨 아래의 "형상" 항목이 된다.
+- **데이터가 붙은 뒤의 `Rebuild()`**: 레벨 데이터가 하나라도 붙어 있으면 `Rebuild()`는 Warning을 내고 `Unsupported`를 돌려준다. Static 실행 World에서 전체 빌드를 다시 하면 붙은 tile과 쌓기가 어긋나기 때문이다. 다시 짓고 싶으면 레벨을 다시 편입한다.
+- **질의 판**: 붙이기·떼기는 navmesh 판(`version`)을 올린다. 경로 무효화 통지는 NV6에서 한다.
+- **비용·메모리**:
+  - 붙이기는 Game 스레드에서 tile byte 복사·검사·`addTile`을 한다. 그동안 메모리는 잠시 byte 두 벌이다.
+  - 쌓기 아래 항목의 byte 사본은 겹친 영역만큼 메모리를 더 쓴다.
+  - NV5a에서 1만 tile로 재어 기록한다. 크면 검사를 로더 worker 단계로 옮긴다.
 
 ## 5.6 저장·쿠킹·로드(NV5b)
 
-- `LevelAsset` 새 필드: `navigationData`(`BulkDataRef`), `navigationCodec`(`WorldBodyCodec`), `navigationRawBytes`(`uint64`). 새 필드마다 `ids add --field`.
-- **편집기 저장**: `SaveLevel`이 `ExportLevelData`를 부른다. navigation system이 없거나 navmesh가 아직 없으면 빈 데이터다(Info). 그 레벨 tile 가운데 대기·짓는 중 좌표가 있으면 Warning("navigation data of level … is saved with {Count} tiles still pending")과 함께 지금 tile을 저장한다(UE도 지금 navmesh를 저장한다). 패키지 안 bulk(Zstd)다.
-- **쿠킹**: byte를 그대로 옮기고 배치·codec은 본문 규칙이다(sidecar면 Zstd frame, `navigationRawBytes`). 쿠킹 때 지문 검사(지금 프로젝트 설정과 달라 출시본에서 버려질 데이터를 쿠킹 Warning으로)는 NV5b에 넣는다 — LevelAssetsEditor가 Navigation에 의존한다(Developer → Runtime).
-- **로드**: `LevelLoader`가 본문과 함께 `navigationData`를 읽어(sidecar 비동기 읽기·`DecodeWorldBodyBytes`와 같은 푸는 함수) `LevelAdoptOptions::navigationData`로 넘긴다. 손상은 navigation 데이터만 버리고(Warning) 레벨 편입은 계속한다 — navmesh 없는 레벨이 레벨 자체를 막지 않는다.
-- 레벨 `UnloadLevel`·`DestroyLevel`은 World가 `OnLevelRemoving`을 부른다(5.4절).
+- `LevelAsset`에 새 필드를 둔다: `navigationData`(`BulkDataRef`), `navigationCodec`(`WorldBodyCodec`), `navigationRawBytes`(`uint64`). 새 필드마다 `ids add --field`를 한다.
+- **편집기 저장**:
+  - `SaveLevel`이 `ExportLevelData`를 부른다.
+    - `NotReady`(이 세션에서 짓지 않음)나 navigation system 없음이면 읽어 둔 byte를 그대로 옮긴다(Info).
+    - 지은 navmesh가 있으면 그 레벨 tile을 내보낸다.
+  - 그 레벨 tile 가운데 대기 중이거나 짓는 중인 좌표가 있으면 Warning("navigation data of level … is saved with {Count} tiles still pending")을 내고 지금 tile을 저장한다. 자동 저장 사본(`SaveLevelCopy`)이면 Info다.
+  - 패키지 안 bulk(Zstd)로 저장한다.
+- **쿠킹**:
+  - byte를 그대로 옮긴다. 배치와 codec은 본문 규칙을 따른다(sidecar면 Zstd frame과 `navigationRawBytes`).
+  - 지금 프로젝트 설정과 지문이 달라 출시본에서 버려질 데이터는 쿠킹 Warning으로 알린다. 그래서 LevelAssetsEditor가 Navigation에 의존한다(Developer → Runtime).
+- **로드**:
+  - `LevelLoader`가 본문과 함께 `navigationData`를 읽어 `LevelAdoptOptions::navigationData`로 넘긴다. 읽기는 sidecar 비동기 읽기이고, 푸는 함수는 `DecodeWorldBodyBytes`와 같은 것이다.
+  - 손상되었으면 navigation 데이터만 버리고(Warning) 레벨 편입은 계속한다. navmesh가 없다고 레벨 자체를 막지 않는다.
+- 레벨을 `UnloadLevel`·`DestroyLevel`로 내리면 World가 `OnLevelRemoving`을 부른다(5.4절).
 
 ## 5.7 미상주 tile 결과(NV5c)
 
-- `NavPathResult`·`NavRaycastResult`에 `needsStreaming`(bool)을 더한다(World `World/Navigation/` — ND7).
-- 경로: 끝점 투영이 실패했고 끝점의 tile 좌표가 미상주 집합에 있으면 `Fail` + `needsStreaming`. 부분 경로(또는 `Fail`)이면 탐색이 닫은 node의 다각형 가운데 바깥 변(`DT_EXT_LINK`)에 link가 없고 그 변 너머 tile 좌표가 미상주인 것이 있으면 `needsStreaming`이다(node pool 안만 — 비용은 실패·부분 경로 때만).
-- raycast: 막힌 변이 link 없는 바깥 변이고 너머 좌표가 미상주면 `needsStreaming`.
-- 투영·임의 점은 그대로다(`Result` 오류 코드를 늘리지 않는다).
+- `NavPathResult`·`NavRaycastResult`에 `needsStreaming`(bool)을 더한다. 두 형식은 World의 `World/Navigation/`에 있다(ND7).
+- **경로**:
+  - 시작점이나 끝점의 투영이 실패했고, 그 점의 tile 좌표가 미상주 집합에 있으면 `Fail` + `needsStreaming`이다.
+  - 부분 경로이거나 `Fail`일 때는 탐색이 닫은 node의 다각형을 본다. 바깥 변(`DT_EXT_LINK`)에 link가 없고 그 변 너머 tile 좌표가 미상주인 다각형이 있으면 `needsStreaming`이다.
+    - node pool 안만 본다. 비용은 실패·부분 경로일 때만 든다.
+    - 뜻은 "내려간 tile을 지나면 닿을 수도 있다"이다. 목표가 다른 섬에 있고 탐색 범위 끝에 무관한 미상주 경계가 있으면 거짓 양성이 된다. 이를 허용한다(목표 방향 판정은 하지 않는다).
+- **raycast**: 막힌 변이 link 없는 바깥 변이고 그 너머 좌표가 미상주면 `needsStreaming`이다.
+- 투영과 임의 점은 그대로다. `Result` 오류 코드를 늘리지 않는다.
 - Blocked(EIP)는 NV6 경로 무효화와 함께 본다.
 
 ## 5.8 단계
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| NV5a0 | ND23 — 실패한 전체 빌드의 대기·dirty 되돌리기 | NV4c |
-| NV5a | `NavLevelData` 쓰기·열기·지문, World 접점(5.4절), subsystem 붙이기·떼기·재배치·쌓기·시작 빌드(5.5절) | NV5a0 |
-| NV5b | `LevelAsset` 필드, `SaveLevel` 내보내기, 쿠킹 옮기기·지문 Warning, `LevelLoader` 읽기·넘기기 | NV5a, 레벨 패키지 LP3–LP5 |
+| NV5a0 | ND23 — 실패한 전체 빌드가 둔 navmesh의 tile 다시 넣기 | NV4c |
+| NV5a | `NavLevelData` 쓰기·열기·검사·지문, World 접점(5.4절), subsystem 붙이기·떼기·재배치·쌓기·자리 키우기·시작 빌드·`Rebuild` 거부(5.5절) | NV5a0 |
+| NV5b | `LevelAsset` 필드, `SaveLevel` 내보내기·옮기기, 쿠킹 옮기기·지문 Warning, `LevelLoader` 읽기·넘기기 | NV5a, 레벨 패키지 LP3–LP5 |
 | NV5c | 미상주 집합·`needsStreaming`(5.7절) | NV5a |
-| NV5d | `DynamicModifiersOnly` 레벨 데이터: 데이터 tile을 다시 지어야 할 때 그 tile 형상을 그때 World에서 모아 고정(형상 고정 시점이 "처음 다시 지을 때" — 차이 26) | NV5a |
+| NV5d | `DynamicModifiersOnly` 레벨 데이터. 데이터 tile을 다시 지어야 할 때 그 tile의 형상을 그때 World에서 모아 고정한다(형상 고정 시점이 "처음 다시 지을 때"다 — 차이 26). 계획은 데이터의 높이 범위를 쓴다. 등록 통지 억제(5.4절)도 이 단계다 | NV5a |
 
 ## 5.9 시험
 
-- NV5a0: 경계 밖 실패 빌드 뒤 dirty 좌표가 남고 다음 성공 빌드에 다시 지어진다.
-- NV5a 형식: 쓰기 → 열기 왕복(agent·원점·tile byte 같음), 두 번 쓰기 byte 같음, 모든 위치 byte 변이(실패는 `CorruptData`·`UnsupportedVersion`, Fatal 없음), 남는 byte·짧은 byte·같은 좌표 둘·header 크기 어긋남, 상한 경계, 할당 실패 주입.
-- NV5a World: 편집 World에서 지은 레벨 데이터를 Game World(Static)의 같은 레벨 편입에 넘기면 형상 빌드 없이(`TileRebuildCount` 0) 경로·투영이 형상 빌드 결과와 같다. 지문 다름(agent 설정·area 표 하나 바꿈)은 그 agent만 버림·Warning. 모르는 agent 이름. 다른 원점(경계를 tile 폭 정수배 옮긴 다른 레벨)의 재배치 뒤 경로가 같은 원점 결과와 같다. 겹친 두 레벨: 나중 레벨이 바꾸고, 떼면 앞 tile이 돌아온다. 떼기 뒤 tile 없음. 편입 중 등록 통지가 dirty를 쌓지 않음(Dynamic이 아닌 방식이라 색인 없는 Static은 해당 없음 — NV5d에서 본다). tile 자리 키우기(작은 자리에서 시작). Dynamic·활성 모드·Editor는 데이터를 쓰지 않음(Debug). 데이터 없는 Static은 지금처럼 형상 빌드.
-- NV5b: 저장 → 쿠킹 → 로드 → 편입에서 navmesh가 편집 World와 같다. sidecar·패키지 안 둘 다. 손상 navigation byte는 Warning 뒤 레벨만 편입. 대기 tile이 있는 저장 Warning. 쿠킹 지문 Warning. 언로드 뒤 tile 없음.
-- NV5c: 두 레벨 중 하나를 떼면 그쪽 끝점 경로가 `needsStreaming`, 경계 가장자리 너머 끝점은 표지 없음, raycast 같음, 다시 붙이면 표지 없이 경로.
+- **NV5a0**: 경계를 한도 밖으로 늘려 전체 빌드가 실패해 이전 navmesh를 두면, 그 navmesh 경계의 tile을 모두 tile 경로로 다시 짓는다(다시 지은 수 = 경계 tile 수, 빌드 번호 그대로). 옛 동작이면 0이다.
+- **NV5a 형식**:
+  - 쓰기 → 열기 왕복: agent·원점·높이·상자·tile byte가 같다.
+  - 두 번 쓰기, scheduler 유무에서 byte가 같다.
+  - 모든 위치의 byte 변이에서 실패는 `CorruptData`·`UnsupportedVersion`이고 Fatal이 없다.
+  - 고른 색인 칸(poly 정점, `neis`, detail base·tri, BV escape·leaf, off-mesh base·poly)을 범위 밖 값으로 바꾸고, 비유한 float를 넣으면 `CorruptData`다.
+  - 남는 byte, 짧은 byte, 같은 좌표 둘, header 크기 어긋남, 상한 경계, 할당 실패 주입.
+- **NV5a World**:
+  - 형상 빌드 없이 쓰기:
+    - 편집 World에서 지은 레벨 데이터를 Game World(Static)의 같은 레벨 편입에 넘긴다. 형상 빌드 없이(`TileRebuildCount` 0, `BuildCount` 0) 경로·투영이 형상 빌드 결과와 같다.
+    - 데이터만 있는 navmesh에서 경계 tile과 문맥 잡기가 된다.
+  - 버리기:
+    - 지문이 다르면(agent 설정이나 area 표 하나를 바꿈) 그 agent만 버리고 Warning을 낸다.
+    - 모르는 agent 이름.
+  - 재배치: 다른 원점(세 축 모두, 음수 이동, Z 원점 차이)에서 재배치한 뒤 경로가 같은 원점 결과와 허용치 안에서 같다.
+  - 겹침·떼기:
+    - 겹친 두 레벨: 나중 레벨이 바꾸고, 떼면 앞 tile이 돌아온다.
+    - 쌓기 셋에서 가운데 레벨을 먼저 뗀다.
+    - 형상 빌드 뒤 데이터 겹침과 떼기 복원(BeginPlay 뒤 편입).
+    - 떼기 뒤 tile이 없다. `DestroyLevel`을 두 번 불러도 한 번만 뗀다.
+  - 자리 키우기: 작은 자리에서 시작한다. 키우는 중 OOM 주입은 원자적이다. 상한을 넘으면 쌓기 기록이 없다.
+  - 데이터가 붙은 뒤 `Rebuild()`는 `Unsupported`다.
+  - 데이터를 쓰지 않는 World:
+    - Dynamic·활성 모드·Editor는 데이터를 쓰지 않는다(Debug).
+    - 데이터 없는 Static은 지금처럼 형상으로 짓는다. 패키지 레벨이 있으면 Warning이다.
+    - 데이터가 붙은 뒤 데이터 없는 패키지 레벨은 Warning이다.
+  - EndPlay·Deinitialize 뒤 쌓기와 미상주 집합이 비어 있다.
+- **NV5b**:
+  - 저장 → 쿠킹 → 로드 → 편입한 navmesh가 편집 World와 같다. sidecar와 패키지 안 둘 다 본다.
+  - 편집기에서 열고 짓지 않은 채 저장해도 데이터가 남는다.
+  - 손상된 navigation byte는 Warning을 낸 뒤 레벨만 편입한다.
+  - 대기 tile이 있는 저장 Warning(사본은 Info), 쿠킹 지문 Warning.
+  - 언로드 뒤 tile이 없다.
+- **NV5c**:
+  - 두 레벨 가운데 하나를 떼면 그쪽 끝점 경로가 `needsStreaming`이다. 시작점 쪽도 같다.
+  - 경계 가장자리 너머 끝점은 표지가 없다.
+  - raycast도 같다.
+  - 다시 붙이면 표지 없이 경로가 나온다.
 
-## 5.10 UE와 다른 점(이어서 — 4.4절)
+## 5.10 UE와 다른 점(4.4절에서 이어짐)
 
-25. 겹친 tile은 쌓아 두고 나중 레벨을 떼면 앞 tile을 되돌린다(ND21). UE는 구멍이 난다.
+25. 겹친 tile은 쌓아 두고, 나중 레벨을 떼면 앞 tile을 되돌린다(ND21). UE는 구멍이 난다.
 26. `DynamicModifiersOnly` 레벨 데이터 tile을 다시 지을 때 형상은 그때의 World에서 모은다(NV5d). UE는 tile cache layer를 함께 저장한다.
-27. 영구 레벨 navmesh Actor가 없다. 모든 레벨이 자기 경계의 tile을 담는다(ND14). `Dynamic` World는 저장 tile을 쓰지 않는다 — UE는 영구 레벨 tile은 Dynamic에서도 읽는다.
+27. 영구 레벨의 navmesh Actor가 없어 모든 레벨이 자기 경계의 tile을 담는다(ND14). `Dynamic` World는 저장 tile을 쓰지 않는다. UE는 영구 레벨 tile을 Dynamic에서도 읽고, World Partition은 Dynamic에서도 streaming한다.
 28. 미상주 tile 표지(ND22)는 UE에 없다.
+29. 빌드 지문으로 설정 대조를 한다(ND17). UE chunk는 설정을 대조하지 않는다.
+30. Editor World는 레벨 데이터를 붙이지 않는다. 짓지 않은 세션의 저장은 byte를 옮긴다(ND15·ND19). UE 편집기는 chunk 사본을 붙인다.
+31. tile 자리가 모자라면 키운다(5.5절). UE는 Warning을 내고 건너뛴다.
+32. 레벨마다 다른 편집 World에서 저장하면, 두 레벨에 걸친 tile은 상대 레벨의 형상 없이 지어진다. 이음매에서 경로가 끊길 수 있다. UE도 레벨을 함께 열고 지을 때만 맞다. Rocks Strata의 레벨 묶음 빌드는 ST 단계다.
+33. 붙이기에 활성 tile 집합(UE World Partition `ActiveTileSet`)을 반영하지 않는다. 활성 모드는 데이터를 쓰지 않는다(ND19).
