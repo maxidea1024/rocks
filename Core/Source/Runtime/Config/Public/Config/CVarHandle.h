@@ -272,6 +272,32 @@ GetResult<T> ReadDynamic(const config::ConfigSnapshot& snapshot, Index index,
     }
 }
 
+// 동적 변수의 범위 값을 snapshot에서 읽는다(CVar 14.5절 — `CVar::Get(scope)`의 동적 판). 범위
+// 사슬(자식 → 부모)에서 처음 만난 범위 값, 없으면 ReadDynamic(Global 유효값)이다. Global 범위면
+// ReadDynamic과 같다. 범위 칸의 값 종류가 T와 다르면 fallback이다. 그 밖 규칙(스레드·String 수명)은
+// ReadDynamic과 같다.
+//
+// 사용 예:
+//   const double speed = cvar::ReadDynamicScoped<double>(*snapshot, index, world.CVarScope(), 0.0);
+template <class T>
+GetResult<T> ReadDynamicScoped(const config::ConfigSnapshot& snapshot, Index index,
+                               CVarScopeId scope, GetResult<T> fallback) noexcept {
+    if (!index.IsValid()) {
+        return fallback;
+    }
+
+    if (!scope.IsGlobal()) {
+        const config::CVarText* text = nullptr;
+        if (const config::CVarSlot* slot =
+                snapshot.FindScopedSlot(scope.value, index.value, text)) {
+            return detail::IsReadableKind<T>(slot->kind) ? detail::ReadSlot<T>(text, *slot)
+                                                         : fallback;
+        }
+    }
+
+    return ReadDynamic<T>(snapshot, index, fallback);
+}
+
 template <class T>
 class VarBuilder;
 

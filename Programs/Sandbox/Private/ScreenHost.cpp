@@ -780,6 +780,9 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     // render.subsurface.half_res·subpixel_threshold다(32.8.3절).
     out.subsurfaceHalfRes = render::SubsurfaceHalfResSetting();
     out.subsurfaceSubpixelThreshold = render::SubsurfaceSubpixelThresholdSetting();
+    // 분리형 표본 집합·입력 필터는 설정 render.subsurface.sample_set·filter다(32.8.4절).
+    out.subsurfaceSampleSet = render::SubsurfaceSampleSetSetting();
+    out.subsurfaceBilinearFilter = render::SubsurfaceBilinearFilterSetting();
     return true;
 }
 

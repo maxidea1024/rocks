@@ -404,6 +404,8 @@ void InspectorSource::ReadValues() noexcept {
         }
     }
 
+    ReadFlatShapes();
+
     // 편집 조건과 ShowIf다(29장 ST6c1 세부 4 — ShowIf가 바뀌면 구조 바뀜).
     ReadConditions();
 

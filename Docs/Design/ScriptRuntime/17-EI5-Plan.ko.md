@@ -32,7 +32,7 @@
 | EI5a | 리터럴 묶기 틀과 Tag: host 리터럴 공급자 표, 이름 번호 표(Name·Tag), `Tag(...)`·`Tag.Find`·`TagSet`(VM ↔ 엔진), Tag 필드·인자·컨테이너 원소 | 계층 태그 사전(새 엔진 설계 — EngineRuntime 장) |
 | EI5b | `Loc`·`Text`: VM Text 버퍼, `Loc(...)` 이름 지정 인자, `Text.Find`, Text 필드·인자, 표시 문자열 | 없음(Localization 있음) |
 | EI5c | 입력: 문맥 `Input`, `Action(...)`·`Input.FindAction`, `InputAction.Value`, phase 이벤트(`on Input.Jump.Started` 등 — SL 10.4절), 입력 context 유지 자원 | 액션 이름 사전(InputActions 쪽 — 이름 → 액션 id) |
-| EI5d | CVar: `CVar(...)`·`CVars.Find<T>`·`CVarRef<T>.Value`(읽기), 바뀜 통지는 SL이 정한 범위만 | CVar 이름 조회(있음) |
+| EI5d | CVar: `CVar(...)`·`CVars.Find<T>`·`CVarRef<T>.Value`(읽기), 바뀜 통지는 SL이 정한 범위만 | CVar 이름 조회(공개 API 없음 — 21장 d-D1이 더한다) |
 | EI5e | 시간 문맥 `Time`(`Delta`·`FixedDelta`·`UiDelta`·`GameSeconds`·`Frame`)과 UI 시계 정리(SE-W6) | 없음 |
 | EI5f | 오디오: AU3b 스키마(`World.Audio.Play2D`)·`LoopHandle` 유지 자원을 스크립트에서 쓴다(오디오 세션과 맞춘다) | AU3b(오디오 세션) |
 | EI5g | 나머지 형식 빈자리: 비 Optional `Soft<T>`·`Asset(...)` 기본값(EI4 사전 뒤), `Class<T>`(Spawn과 함께), `vec3?` 멤버, Row(데이터 테이블 — EI4) | EI4 SE-A5 |

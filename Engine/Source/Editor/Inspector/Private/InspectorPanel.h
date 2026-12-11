@@ -68,6 +68,10 @@ private:
     bool CheckLevelFlow(const PanelSelfCheckContext& context) noexcept;
     // 잠금 흐름이다(열린 레벨에서 보기가 Actor 하나를 보일 때 — 29장 ST6d3a).
     bool CheckLock() noexcept;
+    // 게임 타입 검사다(30장 30.4절 9 ST7e2 — `--self-test-type`): 메모리 World에서 그 타입
+    // Component를 보기에 놓아 필드 행을 보고 레벨 본문 메모리 왕복을 본다. 끝나면 보기를 레벨
+    // 선택으로 되돌린다.
+    bool CheckGameType(StringView toolName) noexcept;
 
     Allocator& allocator_;
     EditorLevelSession& session_;

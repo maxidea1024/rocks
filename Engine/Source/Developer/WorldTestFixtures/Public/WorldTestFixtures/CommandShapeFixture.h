@@ -108,6 +108,9 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Assets",
                    AllowedTypes = "rocks::world_fixture::CommandShapeKindPlain")
     AssetId plainOnly{};
+    // FlattenStruct InstancedStruct(RocksStrata 31장 ST5g2): 차 있으면 담긴 멤버가 범주 자리에
+    // 선다.
+    ROCKS_PROPERTY(Edit, Category = "Flat", FlattenStruct) InstancedStruct<CommandShapeBase> flat;
 };
 
 } // namespace rocks::world_fixture

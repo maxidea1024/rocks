@@ -294,6 +294,55 @@ RewriteUnitReferences(Allocator& scratch, TypeRegistry& types, const TypeLease& 
                       Span<const Guid> path, ReferenceUnitSlot slot, uint32 wireType,
                       Span<uint8> payload, ReferenceNumberMap map, void* user) noexcept;
 
+// VisitRecordReferenceSlots·VisitUnitReferenceSlots가 넘기는 참조 자리 하나다(콜백 동안만 산다).
+struct ReferenceSlotInfo {
+    // 0이 아닌 참조 번호다.
+    uint32 number = 0;
+    // 자리까지의 필드 경로다: Record 입구는 그 Record의 필드부터, 단위 입구는 단위 경로(최상위
+    // 필드와 struct 멤버)부터다. 배열 원소는 그 배열 필드 단계의 Index selector다. 깊이가
+    // MaxPropertyPathSteps를 넘으면 앞 MaxPropertyPathSteps 단계만 담고 addressable이 거짓이다.
+    Span<const PathStep> path{};
+    // weak 참조 자리인지다(이벤트 바인딩 대상은 거짓).
+    bool weak = false;
+    // path(필드·Index 단계)로 자리를 다시 찾을 수 있는지다. Map 값·Optional 안·InstancedStruct
+    // 안·이벤트 바인딩 대상·MapValue 단위 안의 자리는 거짓이다.
+    bool addressable = false;
+};
+
+// 참조 자리 하나를 받는 콜백이다. 실패를 돌려주면 걷기가 그 오류로 끝난다.
+using ReferenceSlotVisit = Result<void> (*)(const ReferenceSlotInfo& slot, void* user) noexcept;
+
+// record(객체·struct Record byte — 헤더 schema의 등록 타입)의 참조 자리를 RewriteRecordReferences와
+// 같은 스키마 걷기로 찾아 자리마다 visit을 부른다(byte는 바꾸지 않는다). 프리팹 Apply 준비가 추가
+// 노드 record의 참조가 어느 층을 가리키는지, 행(본문 → 중첩 참조)으로 담을 수 있는 자리인지 볼 때
+// 쓴다(Docs/Design/Prefab/18-Pf7c1Plan.ko.md 16.29.10절). 결과의 changed는 늘 0이고,
+// unknownMembers가 0이 아니면 걷지 못한 자리에 참조가 있었을 수 있다.
+//
+// 사용 예:
+//   auto visited = VisitRecordReferenceSlots(allocator, types, added.record.View(), &OnSlot,
+//   &state); if (visited && visited.Value().unknownMembers != 0) { /* 모르는 참조가 있을 수 있다 */
+//   }
+//
+// 오류: visit null InvalidArgument, 그 밖은 RewriteRecordReferences와 같다(visit의 오류 포함).
+ROCKS_OBJECTSERIALIZATION_API Result<ReferenceRewriteResult>
+VisitRecordReferenceSlots(Allocator& scratch, TypeRegistry& types, Span<const uint8> record,
+                          ReferenceSlotVisit visit, void* user) noexcept;
+
+// lease 타입 단위 path의 값(wireType·payload)에서 VisitRecordReferenceSlots와 같은 걷기를 한다
+// (RewriteUnitReferences의 걷기 입구 — slot·오류 규칙이 같다). slot이 MapValue면 모든 자리의
+// addressable이 거짓이다.
+//
+// 사용 예:
+//   auto visited = VisitUnitReferenceSlots(allocator, types, lease, value.path.View(),
+//                                          ReferenceUnitSlot::Whole, value.wireType,
+//                                          value.payload.View(), &OnSlot, &state);
+//
+// 오류: visit null InvalidArgument, 그 밖은 RewriteUnitReferences와 같다(visit의 오류 포함).
+ROCKS_OBJECTSERIALIZATION_API Result<ReferenceRewriteResult>
+VisitUnitReferenceSlots(Allocator& scratch, TypeRegistry& types, const TypeLease& lease,
+                        Span<const Guid> path, ReferenceUnitSlot slot, uint32 wireType,
+                        Span<const uint8> payload, ReferenceSlotVisit visit, void* user) noexcept;
+
 // ScanWireNumbers가 찾은 0이 아닌 U32 자리 값 하나를 받는 콜백이다. 실패를 돌려주면 걷기가 그
 // 오류로 끝난다.
 using WireNumberVisit = Result<void> (*)(uint32 value, void* user) noexcept;

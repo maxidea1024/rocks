@@ -360,7 +360,7 @@ TEST(ScriptTag_LinkRefusals) {
         {"fn Bad(): bool {\n    return Tag.Find(\"Item.Key\") != null;\n}\n", false,
          "no tag dictionary is bound to the script runtime"},
         {"fn Bad(): bool {\n    _ = Action(\"Jump\");\n    return true;\n}\n", true,
-         "no literal provider for 'InputAction' (EI5c)"},
+         "no literal provider for 'InputAction' (registered by the ScriptInput bridge)"},
         {"fn Bad(): bool {\n    return CVars.Find<int>(\"r.Test\") == null;\n}\n", true,
          "the host language function is not available yet (EI5d)"},
     };

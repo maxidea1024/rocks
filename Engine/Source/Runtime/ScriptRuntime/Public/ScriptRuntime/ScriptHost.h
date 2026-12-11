@@ -78,6 +78,51 @@ struct ScriptHostEventDesc {
 // 안에서만 뜻이 있다.
 inline constexpr uint64 ScriptTagNumberBase = uint64(1) << 32;
 
+// 객체가 아닌 실행 중 값(host 값)의 VM Ref 배치다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절
+// c2-D1): ScriptHostValueBit | 종류 << ScriptHostValueKindShift | 번호. 객체 handle(slot << 32 |
+// generation, slot < ClusterSlotLimit)은 bit 63에 닿지 않아 두 공간이 겹치지 않는다. 같은 값은 같은
+// bit다(VM `==`·Changed가 bit로 비교한다).
+inline constexpr uint64 ScriptHostValueBit = uint64(1) << 63;
+inline constexpr uint32 ScriptHostValueKindShift = 48;
+inline constexpr uint64 ScriptHostValueKindMask = 0xff;
+inline constexpr uint64 ScriptHostValueIndexMask = (uint64(1) << ScriptHostValueKindShift) - 1;
+
+// host 값의 종류다(c2-D1 — 번호는 고정이라 같은 값이 실행마다 같다). 뒤에 CVarRef·LoopHandle이
+// 온다.
+enum class ScriptHostValueKind : uint8 {
+    None,
+    InputAction,
+    Count
+};
+
+// kind·index의 host 값이다. kind가 None·Count 밖이거나 index가 ScriptHostValueIndexMask를 넘으면
+// Fatal이다(공급자 버그 — 스크립트 입력으로는 생기지 않는다).
+//   call.Refs()[0] = MakeScriptHostValue(ScriptHostValueKind::InputAction, index);
+ROCKS_SCRIPTRUNTIME_API uint64 MakeScriptHostValue(ScriptHostValueKind kind, uint64 index) noexcept;
+
+constexpr bool IsScriptHostValue(uint64 value) noexcept {
+    return (value & ScriptHostValueBit) != 0;
+}
+
+// host 값의 종류다(host 값이 아니면 None).
+constexpr ScriptHostValueKind ScriptHostValueKindOf(uint64 value) noexcept {
+    if (!IsScriptHostValue(value)) {
+        return ScriptHostValueKind::None;
+    }
+
+    const uint64 kind = (value >> ScriptHostValueKindShift) & ScriptHostValueKindMask;
+    return kind < static_cast<uint64>(ScriptHostValueKind::Count)
+               ? static_cast<ScriptHostValueKind>(kind)
+               : ScriptHostValueKind::None;
+}
+
+constexpr uint64 ScriptHostValueIndexOf(uint64 value) noexcept {
+    return value & ScriptHostValueIndexMask;
+}
+
+// host 값 종류의 생존 질의다(c2-D2): index가 아직 뜻이 있는지(액션은 사전 안 번호).
+using ScriptHostValueQuery = bool (*)(void* context, uint64 index) noexcept;
+
 // 검증 리터럴 하나의 묶기 요청이다(22절 a-D4). type은 결과 타입 이름(`Tag`·`Soft<DataAsset>`),
 // text는 글자(`Tag("A.B")`의 `A.B`), namedArguments는 이름 지정 인자 표(`이름=bank글자;…` — 없으면
 // 빈 글자)다. 글자는 묶는 동안만 유효하다.
@@ -132,6 +177,37 @@ struct ScriptLanguageFunction {
     void* context = nullptr;
     ScriptLanguageBind bind = nullptr;
     ScriptLanguageCall call = nullptr;
+};
+
+// host 언어 이벤트 함수다(20장 24.8절 c3-D3). bind는 링크 때 Event 참조
+// 이름(`InputAction.Started`)과 서술자로 값 번호를 정하거나 거부한다. connect는 그 이벤트 연결
+// 하나(publisher를 subscriber instance가 듣는다 — 둘 다 VM 값)가 생겼을 때, disconnect는 없어졌을
+// 때 한 번씩 불린다(VM 통지 짝 — VmHost::OnEventConnected). connect 실패는 할당 실패만이다(그
+// 연결이 만들어지지 않는다). key는 VmSession::PostNativeTo에 쓸 정규 key이고 글자는 runtime만큼
+// 산다. VM을 다시 부르지 않는다.
+using ScriptLanguageEventBind = Result<uint64> (*)(void* context, StringView name,
+                                                   StringView descriptor,
+                                                   StringBuilderBase& reason) noexcept;
+using ScriptLanguageEventConnect = Result<void> (*)(void* context, uint64 value, uint64 publisher,
+                                                    uint64 subscriber,
+                                                    const sparks::VmEventKey& key) noexcept;
+using ScriptLanguageEventDisconnect = void (*)(void* context, uint64 value, uint64 publisher,
+                                               uint64 subscriber) noexcept;
+
+// host 언어 이벤트 하나다(SL 부록 B 언어 이벤트 — 안정 ID 없는 Event 참조, 예
+// `InputAction.Started`). 같은 발행자를 여러 instance가 듣되 각자 자기 원천에서 받는 이벤트는
+// 공급자가 `VmSession::PostNativeTo`로 그 구독자에게만 낸다. context는 runtime보다 오래 산다.
+//
+// 사용 예:
+//   const ScriptLanguageEvent started{"InputAction.Started", &bridge, &BindPhase, &ConnectPhase,
+//                                     &DisconnectPhase};
+//   (void)runtime.RegisterLanguageEvent(started);   // 모듈을 더하기 전에
+struct ScriptLanguageEvent {
+    StringView name;
+    void* context = nullptr;
+    ScriptLanguageEventBind bind = nullptr;
+    ScriptLanguageEventConnect connect = nullptr;
+    ScriptLanguageEventDisconnect disconnect = nullptr;
 };
 
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md — EI2). ObjectRegistry 하나에
@@ -342,6 +418,10 @@ public:
         // host 정의 이벤트(15장 19.14절 f3e-D1)면 정의 번호 + 1이다: 그때 field는 정의 ID이고
         // schema·ops는 비어 있다(C++ 구독이 없다 — 연결은 VM 발행자별 표에만 있다).
         uint32 hosted = 0;
+        // 언어 이벤트(20장 24.8절 c3-D3)면 공급자 번호 + 1과 bind 값이다(연결 통지는 공급자로
+        // 간다). 그때 field·schema·ops는 비어 있다.
+        uint32 language = 0;
+        uint64 languageValue = 0;
     };
 
     // 묶음 id(Bind 결과 — 1부터)의 엔진 Event다(없으면 nullptr).
@@ -367,6 +447,29 @@ public:
     // 로그).
     Result<void> AddLiteralProvider(const ScriptLiteralProvider& provider) noexcept;
     Result<void> AddLanguageFunction(const ScriptLanguageFunction& function) noexcept;
+
+    // 언어 이벤트 표의 상한이다(20장 24.8절 c3-D3).
+    static constexpr usize MaxLanguageEvents = 16;
+
+    // 언어 이벤트 공급자를 더한다(c3-D3 — ScriptRuntime이 모듈 링크 전에 부른다). 이름은 복사한다.
+    // 실패(원인 Error 로그): 이름이 비었거나 함수가 null이면 InvalidArgument, 같은 이름은
+    // AlreadyExists, 상한은 CapacityExceeded, 할당 실패는 OutOfMemory다.
+    Result<void> AddLanguageEvent(const ScriptLanguageEvent& event) noexcept;
+
+    // Sparks 클래스 필드가 VM 전용인지다(엔진 필드로 싣지 않는다): 유지 자원 필드(10절)와
+    // `InputAction`·`InputAction?` 필드(20장 24.5절 c2-D4 — 엔진 대응은 EI5g)다.
+    static bool IsVmOnlyClassField(const sparks::BytecodeModule& bytecode,
+                                   const sparks::BytecodeTypeField& field) noexcept;
+    // VM 전용 필드 중 엔진 노출 attribute(`@edit`·`@save`·`@net`)를 받을 수 없는 것인지다(c2-D4 —
+    // 등록이 사유와 함께 거부한다).
+    static bool IsInputActionClassField(const sparks::BytecodeModule& bytecode,
+                                        const sparks::BytecodeTypeField& field) noexcept;
+
+    // host 값 종류의 생존 질의를 둔다(20장 24.5절 c2-D2 — ScriptRuntime이 모듈 링크 전에 부른다).
+    // context는 runtime보다 오래 산다. 실패(원인 Error 로그): kind가 None·Count 밖이거나 query가
+    // null이면 InvalidArgument, 이미 있는 종류는 AlreadyExists.
+    Result<void> AddHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
+                                  void* context) noexcept;
 
     // 내장 Tag 리터럴·`Tag.Find`·`TagSet.*`가 쓰는 태그 사전이다(22절 a-D5·a-D6 — null이면 없음,
     // 이 host보다 오래 산다). 바꾸는 규칙은 ScriptRuntime::SetTagDictionary가 지킨다.
@@ -508,9 +611,9 @@ public:
         }
     }
 
-    Result<void> OnEventConnected(uint64 publisher, uint64 binding,
+    Result<void> OnEventConnected(uint64 publisher, uint64 subscriber, uint64 binding,
                                   const sparks::VmEventKey& key) noexcept override;
-    void OnEventDisconnected(uint64 publisher, uint64 binding) noexcept override;
+    void OnEventDisconnected(uint64 publisher, uint64 subscriber, uint64 binding) noexcept override;
     sparks::VmFaultKind OnScriptEventEmitted(sparks::VmHostCall& call, uint64 publisher,
                                              const sparks::VmEventKey& key) noexcept override;
 
@@ -822,6 +925,9 @@ private:
     // 원천 하나(처음 묶은 참조 이름이 정규 key)이고 out.changes·out.eventKey를 채운다.
     // 엔진 Event 참조를 host 정의 이벤트 event(번호)로 묶는다(15장 19.14절 f3e-D1 — 서술자 대조,
     // 같은 정의는 묶음 하나).
+    // 안정 ID 없는 Event 참조를 이름으로 언어 이벤트에 묶는다(c3-D3 — 없으면 사유와 함께 거부).
+    Result<sparks::VmHostBinding> BindLanguageEvent(const sparks::VmBindRequest& request,
+                                                    StringBuilderBase& reason) noexcept;
     Result<sparks::VmHostBinding> BindHostEvent(const sparks::VmBindRequest& request, usize event,
                                                 StringBuilderBase& reason) noexcept;
     Result<void> BindChanged(const sparks::VmBindRequest& request, uint32 fieldFlags,
@@ -1126,8 +1232,27 @@ private:
         ScriptLanguageBind bind = nullptr;
         ScriptLanguageCall call = nullptr;
     };
+    struct LanguageEventEntry {
+        explicit LanguageEventEntry(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        String name;
+        void* context = nullptr;
+        ScriptLanguageEventBind bind = nullptr;
+        ScriptLanguageEventConnect connect = nullptr;
+        ScriptLanguageEventDisconnect disconnect = nullptr;
+    };
     Array<LiteralProviderEntry> literalProviders_;
     Array<LanguageFunctionEntry> languageFunctions_;
+    Array<LanguageEventEntry> languageEvents_;
+    // host 값 종류마다의 생존 질의다(c2-D2 — 종류 번호가 색인, None 칸은 비어 있다).
+    struct HostValueKindEntry {
+        ScriptHostValueQuery query = nullptr;
+        void* context = nullptr;
+    };
+    HostValueKindEntry hostValueKinds_[static_cast<usize>(ScriptHostValueKind::Count)] = {};
+    // host 값이 살아 있는지다(종류 질의가 없으면 거짓).
+    bool IsHostValueAlive(uint64 value) const noexcept;
     const tags::TagDictionary* tags_ = nullptr;
     // 태그 저장 struct의 멤버 FieldId다(PrepareTagValues가 처음 채운다 — 22.5절 a2-D2).
     Guid tagIdField_{};

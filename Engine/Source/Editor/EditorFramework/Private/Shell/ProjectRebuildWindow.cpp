@@ -1,11 +1,11 @@
 #include "ProjectRebuildWindow.h"
 
+#include "ShellRelaunch.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Core/FileError.h>
 #include <Localization/Loc.h>
-#include <Platform/Process.h>
 #include <PlatformWindow/Window.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <UiCore/ColorRef.h>
@@ -39,18 +39,21 @@ void BindLine(ui::TextLabel& label, const SharedPtr<ui::TextShaper>& shaper,
 } // namespace
 
 ProjectRebuildWindow::ProjectRebuildWindow(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
-                                           const ShellProjectRebuild& input) noexcept
-    : allocator_(allocator), shaper_(Move(shaper)), input_(input), rebuild_(process_) {
-    if (input_.executablePath.IsEmpty()) {
+                                           const ShellProjectRebuild& input,
+                                           StringView executablePath,
+                                           Span<const StringView> launchArguments) noexcept
+    : allocator_(allocator), shaper_(Move(shaper)), input_(input), executablePath_(executablePath),
+      launchArguments_(launchArguments), rebuild_(process_) {
+    if (executablePath_.IsEmpty()) {
         Log::Info(LogEditorFramework,
                   "Project rebuild is off: the shell was given no executable path");
         return;
     }
 
-    if (auto found = FindSdkBuildTool(input_.executablePath, tool_); !found) {
+    if (auto found = FindSdkBuildTool(executablePath_, tool_); !found) {
         Log::Info(LogEditorFramework,
                   "Project rebuild is off: no SDK build tool was found above {Path} ({Error})",
-                  input_.executablePath, ErrorCodeName(found.Error()));
+                  executablePath_, ErrorCodeName(found.Error()));
         return;
     }
 
@@ -346,59 +349,17 @@ void ProjectRebuildWindow::OnFinished(const ProjectRebuild& rebuild) noexcept {
 }
 
 void ProjectRebuildWindow::Relaunch() noexcept {
-    Array<platform::ProcessArgument> arguments(allocator_);
-    platform::FileStatus status{};
-    if (!arguments.TryReserve(input_.arguments.Size())) {
-        status = {.code = platform::FileCode::OutOfMemory, .nativeError = 0};
-    }
-
-    for (const StringView argument : input_.arguments) {
-        if (!status) {
-            break;
-        }
-
-        (void)arguments.TryPushBack({.text = argument.Data(), .bytes = argument.ByteCount()});
-    }
-
-    platform::DetachedProcess launched;
-    if (status) {
-        const platform::ProcessStartInfo info{
-            .executable = input_.executablePath.Data(),
-            .executableBytes = input_.executablePath.ByteCount(),
-            .arguments = arguments.Data(),
-            .argumentCount = arguments.Size(),
-            .workingDirectory = nullptr,
-            .workingDirectoryBytes = 0,
-            .input = platform::ProcessStreamMode::Null,
-            .output = platform::ProcessStreamMode::Null,
-            .error = platform::ProcessStreamMode::Null,
-            .mergeErrorIntoOutput = false,
-            .priority = platform::ProcessPriority::Normal,
-        };
-        status = platform::LaunchDetachedProcess(info, launched);
-    }
-
-    if (!status) {
-        const ErrorCode error = FileErrorCode(status);
-        Log::Error(LogEditorFramework,
-                   "Rocks Strata could not be restarted after the rebuild ({Error}, OS error "
-                   "{Native})",
-                   ErrorCodeName(error), status.nativeError);
+    // 실패 원인(OS 오류 번호)은 RelaunchStrata가 남긴다.
+    auto launched = RelaunchStrata(allocator_, executablePath_, launchArguments_);
+    if (!launched) {
         SetPhase(ProjectRebuildPhase::RelaunchFailed);
         SetStatusLine(ProjectRebuildRelaunchFailedText.Format(
-            {{"Error", Text::FromValue(ErrorCodeName(error))}}));
+            {{"Error", Text::FromValue(ErrorCodeName(launched.Error()))}}));
         return;
     }
 
-    if (launched.boundToParentJob) {
-        Log::Warning(LogEditorFramework,
-                     "The restarted Rocks Strata (process {Id}) stays in this process's job; it "
-                     "ends when the job owner closes it",
-                     launched.processId);
-    }
-
     Log::Info(LogEditorFramework, "Restarted Rocks Strata as process {Id}; closing this shell",
-              launched.processId);
+              launched.Value());
     SetPhase(ProjectRebuildPhase::Relaunching);
     SetStatusLine(ProjectRebuildRelaunchingText);
     RequestShellClose();

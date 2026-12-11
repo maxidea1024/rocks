@@ -137,6 +137,17 @@ inline bool HasMemberNodes(const InspectorNode& node) noexcept {
     return node.kind == InspectorNodeKind::Optional && node.value.kind == ValueKind::Struct && same;
 }
 
+// FlattenStruct InstancedStruct 필드 하나의 지을 때 모양이다(RocksStrata 31장 ST5g2 — 자기 마디가
+// 없어 다시 읽기가 이 기록으로 형 바뀜을 본다). 경로는 표의 단계·키 저장소 안 범위다.
+struct InspectorFlatShape {
+    uint32 group = 0;
+    uint32 pathStart = 0;
+    uint32 pathCount = 0;
+    uint32 keyStart = 0;
+    uint32 keyCount = 0;
+    InspectorShape shape{};
+};
+
 // 원본이 쥐는 마디 표다: 마디, 루트 마디 번호(표시 순서), 경로 단계·경로 키 저장소, 키 → 마디 번호.
 // 경로 키는 키마다 자기 wire 버퍼(keyWires — 바깥 배열이 자라도 안쪽 버퍼는 옮겨질 뿐 주소가
 // 그대로라 keys의 wire 뷰가 유효하다)와 마디별 PathKey 복사(keys)다(29장 ST6b3b 세부 4).
@@ -145,10 +156,11 @@ inline bool HasMemberNodes(const InspectorNode& node) noexcept {
 struct InspectorTable {
     explicit InspectorTable(Allocator& allocator) noexcept
         : leases(allocator), nodes(allocator), roots(allocator), steps(allocator),
-          keyWires(allocator), keys(allocator), index(allocator) {
+          keyWires(allocator), keys(allocator), index(allocator), flatShapes(allocator) {
     }
 
     void Clear() noexcept {
+        flatShapes.Clear();
         nodes.Clear();
         roots.Clear();
         steps.Clear();
@@ -175,6 +187,11 @@ struct InspectorTable {
                             Span<const PathKey>(keys.Data() + node.keyStart, node.keyCount)};
     }
 
+    PropertyPath PathOf(const InspectorFlatShape& flat) const noexcept {
+        return PropertyPath{Span<const PathStep>(steps.Data() + flat.pathStart, flat.pathCount),
+                            Span<const PathKey>(keys.Data() + flat.keyStart, flat.keyCount)};
+    }
+
     // node 경로의 마지막 키다(Set·Map 원소 — 키가 없으면 빈 키).
     PathKey LastKey(const InspectorNode& node) const noexcept {
         return node.keyCount != 0 ? keys[node.keyStart + node.keyCount - 1] : PathKey{};
@@ -187,6 +204,7 @@ struct InspectorTable {
     Array<Array<uint8>> keyWires;
     Array<PathKey> keys;
     HashMap<uint64, uint32> index;
+    Array<InspectorFlatShape> flatShapes;
 };
 
 } // namespace rocks::editor

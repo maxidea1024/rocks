@@ -220,6 +220,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeProbeComponent::flat",
+      "id": "dfb3cdd9e09642979e6e5e17dd7c766f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandShapeProbeComponent::icon",
       "id": "88ea23e0e62c47d09f5df5aa8ec5400d",
       "aliases": [],

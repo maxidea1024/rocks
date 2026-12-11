@@ -4,7 +4,7 @@
 
 ## 8. 액션 이름 사전(IA10 — IAD18, [ScriptRuntime](../ScriptRuntime/20-EI5c.ko.md) 24절 EI5c1)
 
-스크립트는 액션을 이름 글자로 가리킨다(`Action("Gameplay.Jump")`·`Input.FindAction(s)` — SL 3.5절). 액션의 정체는 실효 id(2.8절)이므로 이름 → 실효 id 사전을 둔다. UE에는 대응이 없다(Blueprint·C++은 `UInputAction` 에셋 참조로 가리킨다). 스크립트의 글자 참조를 위한 Rocks 추가이고, 평가·바인딩·저장은 지금처럼 실효 id만 쓴다.
+스크립트는 액션을 이름 글자로 가리킨다(`Action("Gameplay.Jump")`·`InputAction.Find(s)` — SL 3.5절). 액션의 정체는 실효 id(2.8절)이므로 이름 → 실효 id 사전을 둔다. UE에는 대응이 없다(Blueprint·C++은 `UInputAction` 에셋 참조로 가리킨다). 스크립트의 글자 참조를 위한 Rocks 추가이고, 평가·바인딩·저장은 지금처럼 실효 id만 쓴다.
 
 ### 8.1 이름
 

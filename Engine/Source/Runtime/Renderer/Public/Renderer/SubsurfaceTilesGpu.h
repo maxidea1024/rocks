@@ -17,8 +17,8 @@
 // 화면 공간 산란 타일 분류 pass의 그래프 쪽이다(Docs/Design/Renderer 32.8.3절 RS9b3a — UE
 // ClassifySSSTiles). 엔진 셰이더 SubsurfaceTileMarkCompute(타일당 한 그룹 — 타일 표지)와
 // SubsurfaceTileListCompute(한 그룹 — 결정적 목록·개수·간접 dispatch 인자)를 넣는다. RendererGpu가
-// 산란 모드가 FullRes·HalfRes인 view에서 조명 pass 뒤에 넣는다. 목록을 읽는 setup·합성곱(RS9b3b)이
-// 들어오기 전에는 시험·진단이 결과 버퍼를 export해 읽는다(pass는 side effect다).
+// 산란 모드가 FullRes·HalfRes인 view에서 조명 pass 뒤에 넣는다. 목록·간접 인자는 setup·분리형
+// (SubsurfaceSeparableGpu — RS9b3b)이 읽고, 시험·진단은 결과 버퍼를 export해 읽는다.
 //
 // 사용 예(엔진 집합을 열 때 한 번, view마다 한 번):
 //   render::SubsurfaceTileShaders shaders;

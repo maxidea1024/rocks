@@ -181,6 +181,19 @@ ScriptRuntime::RegisterLiteralProvider(const ScriptLiteralProvider& provider) no
     return host_.AddLiteralProvider(provider);
 }
 
+Result<void> ScriptRuntime::RegisterHostValueKind(ScriptHostValueKind kind,
+                                                  ScriptHostValueQuery query,
+                                                  void* context) noexcept {
+    if (!modules_.IsEmpty()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks host value kind {Kind} must be registered before any module is added",
+                   static_cast<uint32>(kind));
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return host_.AddHostValueKind(kind, query, context);
+}
+
 Result<void>
 ScriptRuntime::RegisterLanguageFunction(const ScriptLanguageFunction& function) noexcept {
     if (!modules_.IsEmpty()) {
@@ -193,6 +206,17 @@ ScriptRuntime::RegisterLanguageFunction(const ScriptLanguageFunction& function) 
     }
 
     return host_.AddLanguageFunction(function);
+}
+
+Result<void> ScriptRuntime::RegisterLanguageEvent(const ScriptLanguageEvent& event) noexcept {
+    if (!modules_.IsEmpty()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks language event '{Event}' must be registered before any module is added",
+                   event.name);
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return host_.AddLanguageEvent(event);
 }
 
 Result<void> ScriptRuntime::SetTagDictionary(const tags::TagDictionary* dictionary) noexcept {

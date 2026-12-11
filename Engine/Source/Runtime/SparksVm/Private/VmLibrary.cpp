@@ -391,11 +391,12 @@ bool VmLibrary::Deferred(StringView name) noexcept {
     // (`CVars.Find<int>`)는 떼고 본다.
     constexpr StringView Names[] = {
 
-        "Time.Delta", "Time.FixedDelta", "Time.UiDelta",      "Time.GameSeconds",
-        "Time.Frame", "Assets.LoadAll",  "Assets.Find",       "LoadRequest.Progress",
-        "Tag.Find",   "TagSet.Has",      "TagSet.HasAny",     "TagSet.HasAll",
-        "TagSet.Add", "TagSet.Remove",   "InputAction.Value", "Text.Find",
-        "CVars.Find", "CVarRef.Value",   "Settings.Get",      "Class.Create"};
+        "Time.Delta",  "Time.FixedDelta", "Time.UiDelta",      "Time.GameSeconds",
+        "Time.Frame",  "Assets.LoadAll",  "Assets.Find",       "LoadRequest.Progress",
+        "Tag.Find",    "TagSet.Has",      "TagSet.HasAny",     "TagSet.HasAll",
+        "TagSet.Add",  "TagSet.Remove",   "InputAction.Value", "InputAction.Find",
+        "Text.Find",   "CVars.Find",      "CVarRef.Value",     "Settings.Get",
+        "Class.Create"};
     usize end = name.ByteCount();
     for (usize index = 0; index < name.ByteCount() && end == name.ByteCount(); ++index) {
         end = name.Data()[index] == '<' ? index : end;

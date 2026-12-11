@@ -129,6 +129,23 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         return defined;
     }
 
+    // 확장(20-EI5c 24.5절 c2-D3)도 링크가 보는 공급자를 넣으므로 모듈 등록보다 먼저다.
+    for (usize index = 0; index < extensionCount_; ++index) {
+        const ScriptSessionExtension& extension = extensions_[index];
+        StringBuilder<256> why(*allocator_);
+        if (auto installed = extension.install(extension.context, *this, *runtime_, why);
+            !installed) {
+            Log::Error(LogScriptWorld,
+                       "Script session could not install the script extension '{Extension}' "
+                       "for World {World}: {Reason}",
+                       extension.name, world.Name(), why.View());
+            reason.AppendFormat("the script extension '{}' could not be installed: {}",
+                                extension.name, why.View());
+            runtime_.Reset();
+            return installed;
+        }
+    }
+
     for (const sparks::BytecodeModule* module : modules_) {
         auto registered = Register(*module, reason);
         if (registered) {
@@ -207,6 +224,36 @@ Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noex
 
     SetWorldCallbacks(&world);
     world_ = &world;
+    return Result<void>::Success();
+}
+
+Result<void> ScriptSession::AddExtension(const ScriptSessionExtension& extension) noexcept {
+    const auto refuse = [&](ErrorCode error, const char* why) noexcept {
+        Log::Error(LogScriptWorld, "Script extension '{Extension}' was not added: {Reason}",
+                   extension.name, why);
+        return Result<void>::Failure(error);
+    };
+
+    if (runtime_) {
+        return refuse(ErrorCode::WrongContext,
+                      "the script runtime already exists (add extensions before BindWorld)");
+    }
+
+    if (extension.name.IsEmpty() || extension.install == nullptr) {
+        return refuse(ErrorCode::InvalidArgument, "the name is empty or install is null");
+    }
+
+    for (usize index = 0; index < extensionCount_; ++index) {
+        if (extensions_[index].name == extension.name) {
+            return refuse(ErrorCode::AlreadyExists, "an extension with this name already exists");
+        }
+    }
+
+    if (extensionCount_ >= MaxSessionExtensions) {
+        return refuse(ErrorCode::CapacityExceeded, "the extension table is full");
+    }
+
+    extensions_[extensionCount_++] = extension;
     return Result<void>::Success();
 }
 

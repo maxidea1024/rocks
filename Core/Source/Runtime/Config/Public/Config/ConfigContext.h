@@ -157,6 +157,14 @@ struct ConfigSourceRef {
     StringView sourceName;
 };
 
+// 등록한 설정 struct 하나다(GetSettingsTypes — 설정 화면이 절 목록을 만든다). view는 문맥 수명
+// 동안 유효하다(등록은 해제하지 않는다).
+struct SettingsTypeInfo {
+    TypeId type;
+    StringView branch;
+    StringView section;
+};
+
 class ConfigContext;
 
 // 재시작 대기 값 하나다(8절 "실행 중 변경"). 시작(CompleteStartup) 뒤 RestartRequired 값의 새 합친
@@ -337,6 +345,10 @@ public:
         return *static_cast<const T*>(value);
     }
 
+    // 등록한 설정 struct를 등록 순서로 out에 쓴다(먼저 비운다 — RocksStrata 31장 설정 화면). 오류:
+    // 초기화 전 InvalidArgument, 다른 스레드 WrongThread, 할당 실패.
+    Result<void> GetSettingsTypes(Array<SettingsTypeInfo>& out) const noexcept;
+
     // TypeId로 찾은 설정 값이다(없으면 null). 소유 스레드가 아니면 Fatal.
     const void* FindSettings(TypeId type) const noexcept;
 
@@ -384,6 +396,24 @@ public:
     // 없는 태그는 무동작이다. 쓰기 큐 한도와 무관하다(Busy 없음). 오류: 초기화 전·layer 범위
     // InvalidArgument, 다른 스레드 WrongThread, 할당 실패.
     Result<void> Unset(ConfigLayer layer, StringView tag) noexcept;
+
+    // layer의 모든 입력(태그 무관)에서 target 경로의 값을 다음 Sync에서 뺀다(RocksStrata 31장
+    // STD132 — 설정 화면의 되돌리기, UE는 ini에서 키를 지운다). 그러면 아래 층 값이 드러난다.
+    // target은 `<Branch>.<Section>.<필드 경로>`(점으로 이은 필드 이름 — `[키]`는 받지 않는다)이거나
+    // 콘솔 설정 이름이다.
+    //   - 필드 경로: branch 파일 입력의 그 멤버(섹션·필드 키는 ASCII 대소문자 무시, 빈 객체가 된
+    //     조상 멤버도 뺀다)와, 경로가 같거나 그 아래인 대입 입력을 뺀다. 부모 경로 대입(`Inner`에
+    //     통째로 쓴 값)은 남는다.
+    //   - 콘솔 이름: 그 이름의 콘솔 이름 입력과 branch 파일 `Settings`의 그 키를 뺀다. 필드의 콘솔
+    //     이름으로 쓴 입력은 필드 경로 target이 아니라 콘솔 이름 target으로 지운다.
+    // 큐 순서대로 처리하므로 먼저 넣은 입력만 뺀다. 지울 값이 없으면 무동작이다.
+    // 사용 예(설정 화면 — 사용자 층 되돌리기):
+    //   REQUIRE(config.ClearPath(ConfigLayer::User, "Render.RenderGraph.maxPasses"));
+    //   REQUIRE(config.Sync());
+    //   REQUIRE(SaveUserConfig(config, files));   // 파일에서도 빠진다
+    // 오류: 초기화 전·layer가 CodeDefault·Quality·범위 밖 InvalidArgument, 모르는 섹션·잘못된 경로
+    // InvalidArgument(진단 UnknownTarget), 다른 스레드 WrongThread, 할당 실패.
+    Result<void> ClearPath(ConfigLayer layer, StringView target) noexcept;
 
     // sync 지점이다(Docs/Design/CVarSystem.ko.md 10절 순서): 0) sync hook을 등록 순서대로 부른다
     // 1) 쓰기 큐를 넣은 순서대로 적용한다(다른 스레드에서 넣은 쓰기는 여기서 다시 검사하고,
@@ -548,6 +578,18 @@ public:
     // 이름의 콘솔 설정 핸들이다(필드 설정 포함, 출시 규칙에서 숨긴 것 제외). 오류: 없으면 NotFound,
     // 다른 스레드 WrongThread.
     Result<ConsoleSettingId> FindConsoleSetting(StringView name) const noexcept;
+
+    // 이름의 CVar 번호다(CVar 14.5절 — CVar 핸들·묶음·동적 변수). 실행 중 이름으로 읽는 쪽(Sparks
+    // `CVar("…")`)이 이 번호로 `cvar::ReadDynamic`·`ReadDynamicScoped`를 부른다. 번호는 프로세스
+    // 전체라 다른 문맥의 snapshot에도 같은 뜻이다.
+    //
+    // 사용 예:
+    //   auto speed = config.FindVariable("game.door.speed");
+    //   if (speed) { value = cvar::ReadDynamic<float>(*config.Acquire(), speed.Value(), 1.f); }
+    //
+    // 오류: 콘솔 명령·설정 struct 필드의 이름·없는 이름·출시 규칙에서 숨긴 변수는 NotFound, 다른
+    // 스레드 WrongThread.
+    Result<cvar::Index> FindVariable(StringView name) const noexcept;
 
     // 콘솔 설정의 현재 값이다(마지막 Sync 결과 — 다음 Sync까지 바뀌지 않는다). kind는 그 종류의
     // ConsoleValueKind이고 Enum은 signedInteger·type이다. 전제: 유효한 핸들, 소유 스레드 — 아니면

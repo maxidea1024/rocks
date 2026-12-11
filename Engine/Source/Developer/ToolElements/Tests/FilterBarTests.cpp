@@ -1,6 +1,8 @@
 #include "ToolElementsTestShaper.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CodeTextId.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Filtering/FilterBar.h>
 #include <UiCore/StyleRegistry.h>
@@ -11,10 +13,13 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuHeading.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextLabel.h>
+
+#include <UiFramework/Tests/TextContextTestSupport.h>
 
 // 필터 막대 시험이다(Docs/Design/UiToolkit 41.1절 — UE 5.8 SBasicFilterBar·SFilter): 추가
 // 메뉴(Reset Filters·범주 묶음·체크), 칩 누름·Ctrl·Alt·두 번·가운데 단추, 문맥 메뉴(오른쪽
@@ -25,6 +30,23 @@ namespace {
 
 constexpr Vec2 FilterBarTestArea{400, 300};
 constexpr float FilterBarTestDimmed = 0.45f;
+constexpr TextLiteral FilterTestMesh = Loc("Test.Filter.Mesh", "Mesh");
+constexpr TextLiteral FilterTestTypeCategory = Loc("Test.Filter.Type", "Type");
+
+// element 아래 첫 글자 레이블이다(칩: 색 띠 Frame 다음 이름 레이블).
+const TextLabel* FindFirstLabel(const Element& element) noexcept {
+    if (const auto* label = ElementCast<TextLabel>(&element)) {
+        return label;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (const TextLabel* found = FindFirstLabel(*element.ChildAt(i))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
 
 struct FilterBarBench {
     SystemAllocator allocator;
@@ -45,10 +67,13 @@ struct FilterBarBench {
             return false;
         }
 
-        static const FilterBarItem items[] = {{"Mesh", "Type", ThemeSlot::AccentBlue},
-                                              {"Texture", "Type", ThemeSlot::AccentRed},
-                                              {"Sound", "Type", ThemeSlot::AccentGreen},
-                                              {"Modified", "State", ThemeSlot::AccentOrange}};
+        // 같은 Loc 범주는 같은 범주다(Text::IsIdentical). 막대가 복제해 쥐므로 지역 배열이다.
+        const FilterBarItem items[] = {
+            {FilterTestMesh, FilterTestTypeCategory, ThemeSlot::AccentBlue},
+            {Loc("Test.Filter.Texture", "Texture"), FilterTestTypeCategory, ThemeSlot::AccentRed},
+            {Loc("Test.Filter.Sound", "Sound"), FilterTestTypeCategory, ThemeSlot::AccentGreen},
+            {Loc("Test.Filter.Modified", "Modified"), Loc("Test.Filter.State", "State"),
+             ThemeSlot::AccentOrange}};
         root = made.Value();
         bar = filter.Value();
         FilterBarBench* self = this;
@@ -109,17 +134,25 @@ struct FilterBarBench {
 
     // 열린 메뉴 패널에 묶음 제목(대문자)이 있는가다.
     static bool HasHeading(MenuAnchor& anchor, StringView heading) noexcept {
+        return CountHeadings(anchor, heading) > 0;
+    }
+
+    // 열린 메뉴 패널의 묶음 제목 수다(heading이 비면 모든 제목).
+    static usize CountHeadings(MenuAnchor& anchor, StringView heading = {}) noexcept {
         MenuPanel* panel = Panel(anchor);
+        usize count = 0;
         for (usize i = 0; panel && i < panel->ChildCount(); ++i) {
-            Element* child = panel->ChildAt(i);
-            auto* label =
-                child->ChildCount() == 1 ? ElementCast<TextLabel>(child->ChildAt(0)) : nullptr;
-            if (label && label->GetText() == heading) {
-                return true;
+            // 묶음 제목은 MenuHeading(글자 레이블 하나)이다 — 글자 하나짜리 행은 세지 않는다.
+            auto* title = ElementCast<MenuHeading>(panel->ChildAt(i));
+            auto* label = title && title->ChildCount() == 1
+                              ? ElementCast<TextLabel>(title->ChildAt(0))
+                              : nullptr;
+            if (label && (heading.IsEmpty() || label->GetText() == heading)) {
+                ++count;
             }
         }
 
-        return false;
+        return count;
     }
 
     ~FilterBarBench() noexcept {
@@ -220,7 +253,10 @@ TEST(ToolElements_FilterBarAddMenuAddsRemovesAndResets) {
     MenuRow* reset = FilterBarBench::FindRow(add, "Reset Filters");
     REQUIRE(reset);
     CHECK(!reset->IsEnabled());
-    CHECK(FilterBarBench::HasHeading(add, "TYPE") && FilterBarBench::HasHeading(add, "STATE"));
+    // 같은 Loc 범주(Type 셋)는 한 묶음이다.
+    CHECK(FilterBarBench::CountHeadings(add, "TYPE") == 1 &&
+          FilterBarBench::CountHeadings(add, "STATE") == 1 &&
+          FilterBarBench::CountHeadings(add) == 2);
     MenuRow* texture = FilterBarBench::FindRow(add, "Texture");
     REQUIRE(texture && FilterBarBench::FindRow(add, "Modified"));
     CHECK(texture->CheckKind() == MenuCheckKind::Check && !texture->IsChecked());
@@ -355,6 +391,85 @@ TEST(ToolElements_FilterBarChipMenuRunsUeEntries) {
     REQUIRE(open(1));
     REQUIRE(run("Remove All Filters"));
     CHECK(!bar.HasAnyFilters());
+}
+
+// 필터 이름·범주는 Text라 창 언어를 따른다(Docs/Design/Localization 9.2c절 LZ2c3c1): 칩 글자는
+// 다시 짓지 않고 같은 레이블이 번역 글자가 되고, 문맥 메뉴 "Remove: {Filter}"·추가 메뉴 범주
+// 묶음 제목도 그 언어로 보인다. 빈 이름은 InvalidArgument다.
+TEST(ToolElements_FilterBarFollowsTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    FilterBarBench bench;
+    bench.app.SetTextContextProvider(&provider);
+    REQUIRE(bench.Build());
+    FilterBar& bar = *bench.bar;
+    REQUIRE(bar.AddFilter(0));
+    REQUIRE(bench.Frame());
+    const TextLabel* chipLabel = FindFirstLabel(*bar.Chip(0));
+    REQUIRE(chipLabel && chipLabel->GetText() == "Mesh");
+
+    const CatalogEntry entries[] = {
+        {CodeKeyTextId(FilterTestMesh.Key()), CodeTextSourceRevision(FilterTestMesh.Source()),
+         "Netz"},
+        {CodeKeyTextId(FilterTestTypeCategory.Key()),
+         CodeTextSourceRevision(FilterTestTypeCategory.Source()), "Art"},
+        {CodeKeyTextId("ToolElements.FilterBar.Remove"), CodeTextSourceRevision("Remove: {Filter}"),
+         "Entfernen: {Filter}"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    bench.app.BeginFrame(FrameTime{});
+    REQUIRE(bench.Frame());
+    CHECK(FindFirstLabel(*bar.Chip(0)) == chipLabel && chipLabel->GetText() == "Netz");
+
+    MenuAnchor& menu = *bar.ChipMenu();
+    REQUIRE(bench.Click(*bar.Chip(0), input::MouseButton::Right) && menu.IsOpen());
+    REQUIRE(bench.Frame());
+    CHECK(FilterBarBench::FindRow(menu, "Entfernen: Netz"));
+    menu.Close();
+    REQUIRE(bench.Frame());
+    MenuAnchor& add = *bar.AddButton();
+    REQUIRE(bench.Click(add) && add.IsOpen());
+    REQUIRE(bench.Frame());
+    CHECK(FilterBarBench::CountHeadings(add, "ART") == 1 && FilterBarBench::FindRow(add, "Netz"));
+    add.Close();
+
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto empty = SharedPtr<FilterBar>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(empty);
+    const FilterBarItem unnamed[] = {{Text::FromValue(""), FilterTestTypeCategory}};
+    CHECK(empty.Value()->Construct({.filters = unnamed}).Error() == ErrorCode::InvalidArgument);
+}
+
+// 범주 묶기(Docs/Design/Localization 9.2c절 LZ2c3c1): 빈 범주 두 형태(빈 Text·FromValue(""))는 제목
+// 없는 한 묶음이고, 글자가 같은 FromValue 범주 둘은 한 묶음이다(Text::IsIdentical — 깊은 비교).
+TEST(ToolElements_FilterBarGroupsCategoriesByIdentity) {
+    FilterBarBench bench;
+    auto shaper =
+        SharedPtr<test::ToolElementsTestShaper>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<FilterBar>::TryMake(bench.allocator, bench.allocator, shaper.Value());
+    auto root = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(made && root);
+    const FilterBarItem items[] = {{Loc("Test.Filter.Alpha", "Alpha"), Text()},
+                                   {Loc("Test.Filter.Beta", "Beta"), Text::FromValue("")},
+                                   {Loc("Test.Filter.Gamma", "Gamma"), Text::FromValue("Group")},
+                                   {Loc("Test.Filter.Delta", "Delta"), Text::FromValue("Group")}};
+    REQUIRE(made.Value()->Construct({.filters = items}));
+    bench.root = root.Value();
+    bench.bar = made.Value();
+    REQUIRE(bench.root->TryAddChild(bench.bar));
+    bench.app.SetRoot(bench.root);
+    REQUIRE(bench.Frame());
+    MenuAnchor& add = *bench.bar->AddButton();
+    REQUIRE(bench.Click(add) && add.IsOpen());
+    REQUIRE(bench.Frame());
+    CHECK(FilterBarBench::CountHeadings(add) == 1 &&
+          FilterBarBench::CountHeadings(add, "GROUP") == 1);
+    CHECK(FilterBarBench::FindRow(add, "Alpha") && FilterBarBench::FindRow(add, "Beta") &&
+          FilterBarBench::FindRow(add, "Gamma") && FilterBarBench::FindRow(add, "Delta"));
+    add.Close();
 }
 
 } // namespace rocks::ui

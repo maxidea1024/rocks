@@ -11,11 +11,13 @@ namespace rocks::ui {
 class StackPanel;
 class TextShaper;
 
-// 격자 글자를 만든다(Regular·Bold — UE PropertyWindow.NormalFont·BoldFont 8). 누름은 행으로 넘긴다
-// (HitTestInvisible). 셰이핑·할당 실패는 그 오류다.
-Result<SharedPtr<TextLabel>> MakeGridLabel(Allocator& allocator, TextShaper& shaper,
-                                           StringView text, Typeface typeface,
-                                           ColorRef color) noexcept;
+// 격자 글자를 만든다(Regular·Bold — UE PropertyWindow.NormalFont·BoldFont 8). 글자는 text에
+// 묶인다(창 언어를 따른다 — 고정 문구는 Loc, 행 이름·값 같은 모델 글자는 FromValue — Docs/Design/
+// Localization 9.2c절 LZ2c3c2). 누름은 행으로 넘긴다(HitTestInvisible). 무효 Text는
+// InvalidArgument, 셰이핑·할당 실패는 그 오류다.
+Result<SharedPtr<TextLabel>> MakeGridLabel(Allocator& allocator,
+                                           const SharedPtr<TextShaper>& shaper, const Text& text,
+                                           Typeface typeface, ColorRef color) noexcept;
 
 // label의 글자에서 낱말들(대소문자 무시)이 맞은 구간을 강조한다(35.4절 — Rocks 추가). 낱말이 없으면
 // 강조를 지운다.

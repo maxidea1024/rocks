@@ -3,6 +3,16 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 157(2026-12-11): EI5d1 구현(21장 25.4절 — `ConfigContext::FindVariable`·`cvar::ReadDynamicScoped`).
+- 개정 156(2026-12-11): EI5d 설계(21장 25절 — 엔진 선행 CVar 이름 조회·범위 동적 읽기, host 값 `CVarRef`, ScriptWorld 내장, 타입 대응, 리터럴·`Value`·`CVars.Find`, Changed·`@cvar`는 d3·d4).
+- 개정 155(2026-12-11): EI5c4a 구현(20장 24.12절 — `InputAction.Find` 컴파일러 prelude·VM host 목록·ScriptInput 언어 함수).
+- 개정 154(2026-12-11): EI5c4 상세(20장 24.11절 — 런타임 조회 `InputAction.Find`(SL 3.5·3.8절 고침), 문맥 `Input`·입력 context 유지 자원은 EI4 뒤 c4b).
+- 개정 153(2026-12-11): EI5c3b 구현(20장 24.10절 — ScriptInput phase 이벤트 다섯, (구독자, 발행자, phase) 묶음 표, 스크립트 입력 컴포넌트, 모듈 소유 할당자).
+- 개정 152(2026-12-11): EI5c3a 구현(20장 24.9절 — 연결 통지의 구독자, `VmSession::PostNativeTo`, 언어 이벤트 공급자).
+- 개정 151(2026-12-11): EI5c3 상세(20장 24.8절 — 연결 통지의 구독자, `PostNativeTo`, 언어 이벤트 공급자, ScriptInput phase 이벤트, 하위 단계 c3a·c3b).
+- 개정 150(2026-12-11): EI5c2b 구현(20장 24.7절 — 모듈 ScriptInput, `ScriptInputBridge`: `InputAction` 리터럴·`InputAction.Value`·host 값 종류).
+- 개정 149(2026-12-11): EI5c2a 구현(20장 24.6절 — host 값 배치·종류 질의, InputAction 필드 VM 전용, ScriptSession 확장점).
+- 개정 148(2026-12-11): EI5c2 상세(20장 24.5절 — host 값 배치·종류 질의, ScriptSession 확장점, InputAction 필드 VM 전용, 모듈 ScriptInput, 하위 단계 c2a·c2b).
 - 개정 147(2026-12-11): EI5c1 구현(20장 24.4절 — InputActions IA10 액션 이름 사전, Core `ListDirectoryFiles`, `GameInstance::ActionNames`).
 - 개정 146(2026-12-11): EI5c 설계(20장 24절 — 액션 이름 사전 InputActions IA10, bridge 모듈 `ScriptInput`, host 값 handle, `InputAction` 필드 VM 전용, 값의 플레이어, 구독자 전달 phase 이벤트, 하위 단계 c1–c4).
 - 개정 145(2026-12-11): EI5b4c2 구현(19장 23.14절 — `Map<K, Text>` 클래스 필드·struct 멤버, Core 형식 지움 Map Text 값 칸 XF9b).

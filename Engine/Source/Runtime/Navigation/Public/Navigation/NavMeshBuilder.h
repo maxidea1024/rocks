@@ -52,11 +52,17 @@ public:
     // 자리가 Detour tile bit(2^28)를 넘음, 잘못된 modifier — 모양·좌표·크기·area 표 밖 번호·Null
     // 바꾸기),
     // OutOfMemory(Recast·Detour 할당 실패 — 그 navmesh는 만들지 않는다).
+    //
+    // off-mesh link(6.3.1절 NV6a1): geometry.links 가운데 agentMask에 agentIndex bit가 있는 것을
+    // 짓는다(agentIndex는 navmesh가 쥐어 tile 다시 짓기도 같은 bit를 쓴다). 시작점이나 끝점이 든
+    // tile이 link를 받고 Detour가 시작 tile에 담는다. 시작 tile에 담기지 못한 link는
+    // NavMesh::DroppedLinks다. link 실패: InvalidArgument(비유한 끝점·반경, area 표에 없는 area —
+    // 수집하는 쪽이 모르는 area를 기본 area로 바꿔 넣는다).
     static Result<NavMesh> Build(const NavGeometry& geometry, Span<const Box<double>> bounds,
                                  const NavAgentSettings& agent,
                                  const NavMeshGenerationSettings& generation,
-                                 const NavAreaTable& areas,
-                                 WorkerScheduler* scheduler = nullptr) noexcept;
+                                 const NavAreaTable& areas, WorkerScheduler* scheduler = nullptr,
+                                 uint32 agentIndex = 0) noexcept;
 
     // navMesh의 빌드 문맥으로 tile 하나를 geometry에서 짓는다(4.10절 NV4a2 — 처음 빌드와 같은 tile
     // 함수라 같은 입력이면 같은 tile 데이터다). geometry는 tile 범위(가장자리 포함)와 겹치는
@@ -154,8 +160,8 @@ public:
     static Result<NavMesh> CreateForLevelData(const NavLevelAgent& data,
                                               const NavAgentSettings& agent,
                                               const NavMeshGenerationSettings& generation,
-                                              const NavAreaTable& areas,
-                                              uint32 tilePoolSize) noexcept;
+                                              const NavAreaTable& areas, uint32 tilePoolSize,
+                                              uint32 agentIndex = 0) noexcept;
 
     // data 원점을 navMesh 원점으로 옮길 수 있는지 본다(5.5절 재배치): tile 폭이 같고, X·Y 차이가
     // tile 폭의 정수배, Z 차이가 cell 높이의 정수배이고, 각 축 차이가 원점 거리 한도(2^22 cm)의 두
