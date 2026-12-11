@@ -17,6 +17,26 @@ constexpr usize NineSliceEdgeCount = NineSliceAxisCount + 1;
 // 하나가 atlas를 넘지 않게).
 constexpr float GlyphScaleSteps = 16;
 constexpr float MaxGlyphRasterScale = 8;
+// 두 축 배율을 같다고 보는 허용 오차(배율 대비)다.
+constexpr float GlyphUniformScaleTolerance = 1e-3f;
+
+// 회전·기울임 없는 변환이다(글리프를 창 픽셀에 맞출 수 있다).
+bool IsGlyphSnapTransform(const AffineTransform2D& render) noexcept {
+    return render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
+}
+
+// 글리프를 다시 래스터할 배율이다. 0이면 배율 1 래스터를 그대로(배율이 1이 아니면 늘려) 그린다.
+// 두 축 배율이 같을 때만 쓰고, 애니메이션 확대가 cache를 끝없이 늘리지 않게 1/16 단위로 맞춘다.
+// 채움 run과 외곽선 run이 함께 쓴다(규칙이 다르면 외곽선 고리가 채움과 어긋난다 — 45.2절 6항).
+float GlyphRasterScale(const AffineTransform2D& render) noexcept {
+    if (!IsGlyphSnapTransform(render) ||
+        math::Abs(render.m00 - render.m11) > render.m00 * GlyphUniformScaleTolerance) {
+        return 0;
+    }
+
+    const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
+    return quantized > 0 && quantized != 1 && quantized <= MaxGlyphRasterScale ? quantized : 0;
+}
 
 constexpr LogCategory LogUiPaintList{"UiCore.PaintList"};
 
@@ -97,17 +117,8 @@ Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const Pain
     // 축 정렬 변환(회전·기울임 없음)이면 글리프 왼쪽 위를 창 픽셀에 맞춘다(UE 글자 픽셀 맞춤).
     // 가운데 정렬 등으로 0.5 px에 놓인 글리프는 두 픽셀에 걸쳐 보간되어 뿌옇게 보인다.
     const AffineTransform2D& render = geometry.render;
-    const bool snap = render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
-    // 다시 래스터할 배율이다(0이면 늘려 그린다). 두 축 배율이 같을 때만 쓰고, 애니메이션 확대가
-    // cache를 끝없이 늘리지 않게 1/16 단위로 맞춘다.
-    float rasterScale = 0;
-    if (snap && math::Abs(render.m00 - render.m11) <= render.m00 * 1e-3f) {
-        const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
-        if (quantized > 0 && quantized != 1 && quantized <= MaxGlyphRasterScale) {
-            rasterScale = quantized;
-        }
-    }
-
+    const bool snap = IsGlyphSnapTransform(render);
+    const float rasterScale = GlyphRasterScale(render);
     for (const PaintGlyph& glyph : glyphs) {
         if (glyph.size.x == 0 || glyph.size.y == 0) {
             continue;
@@ -197,17 +208,11 @@ Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
         return reserved;
     }
 
-    // 채움 재래스터와 같은 배율 규칙이다. 다만 배율 1도 resolve한다(외곽선 글리프는 셰이핑 때
-    // 만들어 두지 않는다). 등배율 축 정렬이 아니거나 상한을 넘으면 배율 1 래스터를 늘려 그린다.
+    // 채움 run과 같은 배율 규칙이다. 다시 래스터하지 않는 경우(배율 1 포함)도 외곽선 글리프는
+    // 셰이핑 때 만들어 두지 않으므로 배율 1로 resolve해 채움처럼 놓는다.
     const AffineTransform2D& render = geometry.render;
-    const bool snap = render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
-    float rasterScale = 0;
-    if (snap && math::Abs(render.m00 - render.m11) <= render.m00 * 1e-3f) {
-        const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
-        if (quantized > 0 && quantized <= MaxGlyphRasterScale) {
-            rasterScale = quantized;
-        }
-    }
+    const bool snap = IsGlyphSnapTransform(render);
+    const float rasterScale = GlyphRasterScale(render);
 
     // 외곽선 글리프가 없는 글리프를 채움 실루엣으로 그린다.
     const auto fillInstead = [&](const PaintGlyph& glyph) noexcept -> Result<void> {
@@ -234,7 +239,13 @@ Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
         auto resolved = glyph.source.resolver->Resolve(
             glyph.source, rasterScale > 0 ? rasterScale : 1.0f, outline);
         if (!resolved) {
+            // 실패는 세고, 외곽선 그림자(Fill)는 실루엣으로라도 그려 그림자가 빠지지 않게 한다.
             ReportGlyphOutlineFailure(resolved.Error());
+            auto filled = fillInstead(glyph);
+            if (!filled) {
+                return filled;
+            }
+
             continue;
         }
 

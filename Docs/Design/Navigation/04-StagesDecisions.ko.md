@@ -12,7 +12,7 @@
 | NV2 | World 연결: World 접점 `NavigationSystem`, Primitive 내비 관여 필드, 형상 수집(물리 원소·정적 메시 원천), `NavMeshBoundsVolume`, `NavigationWorldSubsystem` 시작 빌드(`Static`), worker 병렬 tile 빌드, 프로젝트 설정(지원 agent 목록 — UE `SupportedAgents`) | NV1, 물리 충돌 원소 |
 | NV3 | area·filter(3.6절), modifier volume(UE `ANavModifierVolume`), `dynamicObstacle` | NV2 |
 | NV4 | 동적 갱신(2.5절): dirty 영역, worker 다시 짓기·commit·navmesh 판, `DynamicModifiersOnly`·`Dynamic`(같은 빌드 경로 — ND6), invoker 입력 | NV3 |
-| NV5 | 쿠킹 저장·로드(레벨 패키지의 navmesh 데이터), 미상주 tile 결과 상태 | NV2, 레벨 패키지 |
+| NV5 | 쿠킹 저장·로드(레벨 패키지의 navmesh 데이터), 미상주 tile 결과 상태(5장 — NV5a0·a·b·c·d) | NV2, 레벨 패키지 |
 | NV6 | off-mesh link(UE `ANavLinkProxy`·`FNavigationLink` 데이터), 비동기·sliced 질의, 경로 무효화 통지, `RandomPointInNavigableRadius` | NV4 |
 | NV7 | crowd(DetourCrowd — UE `UCrowdManager`) | NV6 |
 | NV8 | 디버그 표시(UE `UNavMeshRenderingComponent` 몫) | NV2, CR23(렌더 RS13) |
@@ -423,3 +423,4 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 32(2026-12-11): NV4c 구현 반영 — Debug 로그, `NotReady`·`UsesActiveTiles`, 문맥 `TileWidth`·`Origin`·`IsBoundsTile`·`BoundsTileRange`와 비공개 `NavBoundsTiles.h`, 비유한 위치 건너뜀, 좌표 순 처리, 경계 바뀜 다음 Tick 더함.
 - 개정 33(2026-12-11): NV4c 리뷰 반영 — 이전 navmesh를 둔 agent는 활성 집합 유지·다시 짓기(M1), 등록은 살아 있는 Actor만(L2), 비유한 위치 Warning(L3), 경계 범위 캐시 미룸(L4), 시험 보강(L1·L5).
 - 개정 34(2026-12-11): NV4c 재확인 반영 — Build 실패 시험 판별력(M1), 다시 넣기 Warning 한 번(L2), 일부 agent·전체 모드 빈칸 기록(L1·L3), 개정 이력 순서(L4).
+- 개정 35(2026-12-11): NV5 상세(5장) — 레벨 데이터 자리 `LevelAsset.navigationData`(ND14), 편집기 저장이 만듦(ND15), 레벨 경계 tile(ND16), 빌드 지문(ND17), 원점 재배치(ND18), Static만·ModifiersOnly는 NV5d(ND19), 시작 빌드 생략(ND20), 겹친 tile 쌓기(ND21), 미상주 tile(ND22), 실패 빌드 대기 되돌리기(ND23 — L3), World 접점, 단계 NV5a0–NV5d, 차이 25–28.

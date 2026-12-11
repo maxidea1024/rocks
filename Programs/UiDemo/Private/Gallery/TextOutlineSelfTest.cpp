@@ -71,6 +71,30 @@ bool CheckOutlineAtScale(GalleryContext& context, TextLabel& label, float scale)
     return true;
 }
 
+// 리치 텍스트 run마다 다른 외곽선은 아직 없다 — 보이는 외곽선이 든 run·기본 글꼴은 조용히
+// 버리지 않고 Unsupported다(45.2절 12항). 레이블 글자는 그대로다.
+bool CheckRunOutlinesRejected(GalleryContext& context, TextLabel& label) noexcept {
+    FontStyle outlined = OutlineProbeFont;
+    outlined.outline.size = OutlineProbeSize;
+    const TextShapeRun runs[] = {{.byteEnd = OutlineProbeText.ByteCount(), .font = outlined}};
+    auto inRun = context.text.ShapeRuns(label, OutlineProbeText, runs, {});
+    const TextShapeRun plainRuns[] = {{.byteEnd = OutlineProbeText.ByteCount()}};
+    auto inDefault =
+        context.text.ShapeRuns(label, OutlineProbeText, plainRuns, {.defaultFont = outlined});
+    const bool rejected = !inRun && inRun.Error() == ErrorCode::Unsupported && !inDefault &&
+                          inDefault.Error() == ErrorCode::Unsupported;
+    if (!rejected || label.GetText() != OutlineProbeText) {
+        Log::Error(LogTextOutlineSelfTest,
+                   "Text outline probe: run outlines were not rejected (run {Run}, default "
+                   "{Default})",
+                   inRun ? "accepted" : ErrorCodeName(inRun.Error()),
+                   inDefault ? "accepted" : ErrorCodeName(inDefault.Error()));
+        return false;
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool VerifyTextOutline(GalleryContext& context) noexcept {
@@ -97,6 +121,10 @@ bool VerifyTextOutline(GalleryContext& context) noexcept {
     if (PaintList::GlyphOutlineFailures() != failures) {
         Log::Error(LogTextOutlineSelfTest, "Text outline probe had {Count} glyph raster failures",
                    PaintList::GlyphOutlineFailures() - failures);
+        return false;
+    }
+
+    if (!CheckRunOutlinesRejected(context, *label.Value())) {
         return false;
     }
 
