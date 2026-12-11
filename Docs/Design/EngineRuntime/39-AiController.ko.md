@@ -15,8 +15,8 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 | 단계 | 내용 | 모듈 |
 |---|---|---|
 | CR39a | 이동 쪽 경로 추종 접점(39.2절): `PathFollowingAgentComponent`, `NavMovementComponent`의 발 위치·충돌 원기둥·agent 크기·제동 거리·멈춤, `Actor::SimpleCollisionCylinder`·`ActorLocation`, `Pawn` 눈 높이·view 위치·nav agent 위치·목표 도착 값, `CharacterMovementComponent` 재정의·떨어짐·착지 알림, Pawn 이동 Tick 간선 — 구현 완료(2026-12-12) | World, Gameplay |
-| CR39b | `AiController` 핵심(39.3절): 파일 옮기기, focus 우선순위, control rotation 갱신, `BrainComponent` 기반과 논리 시작·멈춤, `StopMovement`·`IsFollowingAPath` | Gameplay |
-| CR39c | `PathFollowingComponent`(39.4절): 요청·결과·상태, 구간 따라가기, 도착 판정, 감속, 막힘 감지, 멈춤·재개, move focus, 목표 충돌 | Gameplay |
+| CR39b | `AiController` 핵심(39.3절): 파일 옮기기, focus 우선순위, control rotation 갱신(Core `Rotator::FromDirection`), `BrainComponent` 기반과 논리 시작·멈춤, `StopMovement`·`IsFollowingAPath`. `PathFollowingComponent` 골격을 당겨 온다(39.4절 형식·이동 연결·요청 id·`AbortMove`·`RequestMoveWithImmediateFinish`·`OnPathFinished`·`Reset`·Tick 켜고 끄기·move focus·이동 hook 둘·Tick 간선) — Possess·`StopMovement`를 시험하려면 필요하다 | Core, Gameplay |
+| CR39c | `PathFollowingComponent`(39.4절) 나머지: `RequestMove`, 구간 따라가기, 도착 판정, 감속, 막힘 감지, 멈춤·재개, 목표 충돌(`actorHit` 구독 포함), AiController 이동 읽기·멈춤·재개 전달 | Gameplay |
 | CR39d | `AiController` 이동 요청(39.5절): `AiMoveRequest`, `MoveTo`·`MoveToActor`·`MoveToLocation`, 경로 찾기 질의, 이전 경로 합치기, 경로 관찰(내비 바뀜 다시 찾기·목표 Actor 이동 다시 찾기·link 위 미룸) | Gameplay, World 접점 두 함수 |
 
 단계마다 스펙 반영 → 구현 → 리뷰어 1명 → 커밋·push다. 파일은 `Gameplay/Ai/` 폴더에 클래스당 하나다.
@@ -89,7 +89,7 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 **Tick.** 생성자에서 `tick`을 켠다(pause 중 Tick 없음 — UE 기본). `OnTick`은 닫고(`final`) 사용자 hook `OnControllerTick(ctx)` → `UpdateControlRotation(dt, true)` 순이다(UE `AIC:58` — Super Tick 뒤).
 
-**`UpdateControlRotation(dt, updatePawn)`**(virtual, `AIC:445–481`): Pawn이 없으면 아무것도. 새 값 = 지금 control rotation. focus 점이 있으면 (점 − `PawnViewLocation()`)의 회전(roll 0), 없고 `setControlRotationFromPawnOrientation`이면 Pawn Actor 회전. pitch가 0이 아니고 focus Actor가 Pawn이 아니면 pitch 0. `SetControlRotation(새 값)`. updatePawn이고 Pawn 회전이 새 값과 1e-3 안에서 같지 않으면 `Pawn::FaceRotation(새 값, dt)`.
+**`UpdateControlRotation(dt, updatePawn)`**(virtual, `AIC:445–481`): Pawn이 없으면 아무것도. 새 값 = 지금 control rotation. focus 점이 있으면 (점 − `PawnViewLocation()`)의 회전(Core 새 `Rotator::FromDirection` — UE `ToOrientationRotator`: yaw = atan2(y, x), pitch = atan2(z, √(x² + y²)), roll 0, 0 벡터는 0 회전), 없고 `setControlRotationFromPawnOrientation`이면 Pawn Actor 회전. pitch가 0이 아니고 focus Actor가 Pawn이 아니면 pitch 0. `SetControlRotation(새 값)`. updatePawn이고 Pawn 회전이 새 값과 1e-3 안에서 같지 않으면 `Pawn::FaceRotation(새 값, dt)`.
 
 **`SetControlRotation`**(Controller에서 virtual로, `AIC:426–443`): 비유한이면 Warning 뒤 무시(UE `logOrEnsureNanError`). 1e-3 안에서 같지 않을 때만 바꾸고, `skipRootComponentUpdate`가 거짓이고 Controller 뿌리가 있고 뿌리가 `absoluteRotation`이면 뿌리 월드 회전을 바꾼다(Controller는 기본 뿌리가 없다 — 20.8절).
 
@@ -97,7 +97,8 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 - `OnPossess(pawn)`: pawn이 파괴 대기면 아무것도 → `Controller::OnPossess` → Pawn이 없으면 끝 → `pathFollowing.Initialize()`(이동 컴포넌트 다시 찾기) → `wantsPlayerState`면 `state = Playing` → `startAiLogicOnPossess`이고 brain이 있으면 `brain.StartLogic()`.
 - `OnUnPossess()`: `Controller::OnUnPossess` → `pathFollowing.Cleanup()`(이동 연결 해제·초기화 — 진행 중 요청은 알림 없이 버린다, UE와 같다) → `stopAiLogicOnUnpossess`면 `CleanupBrainComponent()`(virtual — brain이 있으면 `Cleanup()`).
-- Pawn이 바뀌면(`OnPossessedPawnChanged` 자리 전에) `pathFollowing.OnNewPawn(pawn)`(UE Controller `OnNewPawn` 알림 — `PFC:659`).
+- Pawn이 바뀌면(`OnPossessedPawnChanged` 자리 전에) `pathFollowing.OnNewPawn(pawn)`(UE Controller `OnNewPawn` 알림 — `PFC:659`). Controller에 protected virtual `OnNewPawn(pawn)`(기본 없음)을 두고 `Possess`·`UnPossess`가 Pawn이 바뀌었을 때 `OnPossessedPawnChanged` 앞에 부른다(UE `Controller.cpp:349·403` `OnNewPawn.Broadcast`). `AiController` 재정의는 경로 추종에 전한다.
+- Controller `AddPawnTickDependency`·`RemovePawnTickDependency`는 protected virtual이다(UE와 같다). `AiController`는 기반 간선 뒤 이동 컴포넌트 → 경로 추종 간선을 더하고 뗀다.
 
 **이동 쪽 접점**: `StopMovement()`(Controller virtual, 기본 없음 — UE `AController::StopMovement`) 재정의 = `pathFollowing.AbortMove(this, MovementStop | ForcedScript)`(`AIC:817`). `IsFollowingAPath()` = 상태가 Idle이 아님(`AIC:962`). `MoveStatus()`·`HasPartialPath()`·`ImmediateMoveDestination()`(지금 구간 끝, 요청 없으면 0 — `AIC:972`)·`SetMoveBlockDetection(enable)`·`CurrentMoveRequestId()`·`PauseMove(id)`·`ResumeMove(id)`(id가 지금 요청과 같을 때만 — `AIC:797–815`, 멈춤은 속도 Reset).
 
@@ -107,7 +108,7 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 ### 39.4 PathFollowingComponent(CR39c)
 
-`Gameplay/Ai/PathFollowingComponent.h`(`PathFollowingAgentComponent`를 잇는다). 형식은 각자 파일이다.
+`Gameplay/Ai/PathFollowingComponent.h`(`PathFollowingAgentComponent`를 잇는다). 형식 파일은 `Ai/AiRequestId.h`, `Ai/PathFollowingTypes.h`(열거 다섯과 결과 표지 상수), `Ai/PathFollowingResult.h`(`PathFollowingResult`·`PathFollowingRequestResult`)다. 이벤트 인자인 `AiRequestId`·`PathFollowingResult`는 리플렉션 struct다.
 
 **형식**(UE `PathFollowingComponent.h` 33–210, `PFC:51–82`):
 

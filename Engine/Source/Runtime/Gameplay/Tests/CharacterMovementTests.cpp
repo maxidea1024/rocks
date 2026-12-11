@@ -10,6 +10,8 @@
 #include <Gameplay/Components/PawnMovementComponent.generated.h>
 #include <Gameplay/Components/SpectatorPawnMovement.generated.h>
 #include <Gameplay/Components/SpectatorPawnMovement.h>
+#include <Gameplay/Ai/AiController.generated.h>
+#include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -267,12 +269,15 @@ struct Fixture {
                      Vec3d(FloorHalfExtent, FloorHalfExtent, FloorHalfThickness));
     }
 
-    // Character를 at에 놓고 AI Controller가 조종하게 한다(Possess → Restart → 기본 모드).
+    // Character를 at에 놓고 Controller(기본 AI Controller)가 조종하게 한다(Possess → Restart → 기본
+    // 모드). AI Controller는 Tick마다 control rotation을 Pawn 방향·focus로 정하므로(UE와 같다),
+    // control rotation을 직접 두는 시험은 기반 Controller를 쓴다.
+    template <class ControllerType = AiController>
     bool SpawnCharacter(const Vec3d& at, ObjectHandle& character, ObjectHandle& movement) noexcept {
         World& world = Current();
         auto spawned = world.SpawnActor<Character>(
             SpawnParams::At(Transform(Quatd::Identity(), at, Vec3d::One())));
-        auto ai = world.SpawnActor<AiController>();
+        auto ai = world.SpawnActor<ControllerType>();
         if (!spawned || !ai) {
             return false;
         }
@@ -2412,7 +2417,7 @@ TEST(CharacterMovement_ControllerDesiredRotation) {
     REQUIRE(!fixture.Floor().IsNull());
     ObjectHandle character;
     ObjectHandle movement;
-    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    REQUIRE(fixture.SpawnCharacter<Controller>(Vec3d(0.0, 0.0, StandHeight), character, movement));
     CHECK(world.With<Pawn>(character, [](Pawn& value) noexcept {
         value.SetUseControllerRotation(false, false, false);
     }));
@@ -2685,7 +2690,8 @@ TEST(CharacterMovement_JumpsOutOfWaterOntoLedge) {
         REQUIRE(!SpawnVolume(world, pool).IsNull());
         ObjectHandle character;
         ObjectHandle movement;
-        REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, WaterTop - 200.0), character, movement));
+        REQUIRE(fixture.SpawnCharacter<Controller>(Vec3d(0.0, 0.0, WaterTop - 200.0), character,
+                                                   movement));
         REQUIRE(FramesUntilMode(fixture, movement, MovementMode::Swimming, 10));
         const ObjectHandle controller = ControllerOf(world, character);
         REQUIRE(!controller.IsNull());
