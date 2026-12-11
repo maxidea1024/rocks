@@ -52,6 +52,8 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 | ND9 | area 정의 | 기본 area 넷은 고정 값이고 프로젝트 area는 `NavigationSettings::areas` 표에 이름으로 더한다. 번호는 설정 순서다 | Rocks에는 UClass 기본 객체 config가 없다. 데이터 표면 번호가 결정적이고 쿠킹·도구가 읽기 쉽다 |
 | ND10 | Detour filter | `DT_VIRTUAL_QUERYFILTER`로 `dtQueryFilter`를 상속한 Rocks filter가 진입 비용·제외 area를 낸다. `findPath`는 누적 비용을 더 돌려준다(ND4 수정 확장) | upstream 확장점을 쓰고 Detour 본문 수정을 늘리지 않는다. UE는 Detour filter 본문을 고쳤다. 정의는 `Recast.Build.cs` 공개 정의라 Detour·Rocks·시험·쿠커가 같은 배치를 본다(Rocks 비공개 헤더가 정의 없으면 `#error`). 가상 호출 비용은 NV3b에서 경로 질의 시간을 전후로 재서 기록한다. upstream sliced 경로(`initSlicedFindPath`)는 heuristic 배율·비용 상한·누적 비용이 없으므로 sliced 질의(NV6)는 같은 수정이 필요하다 |
 | ND11 | area 참조 | modifier·filter는 area를 `Name`으로 가리킨다(빈 이름의 뜻은 쓰는 자리가 정한다 — volume은 Null, 장애물은 Obstacle) | 지원 agent 이름과 같은 방식. UE의 클래스 참조 대신 설정 표 이름 |
+| ND12 | 동적 갱신 단위 | dirty 영역이 겹치는 tile을 처음 빌드와 같은 tile 함수로 통째로 다시 짓는다(형상·modifier 바뀜 모두 — ND6). tile 입력은 nav element 색인으로 tile 범위만 handle 순서로 모은다(증분 tile = 전체 빌드 tile). 경계 volume 바뀜도 tile 단위이고, 고정한 원점·높이 범위·tile pool을 넘을 때만 지연 뒤 전체를 다시 짓는다. |
+| ND13 | nav element 색인 | Navigation 비공개 `NavElementIndex`(SpatialIndex `LooseOctree`)가 관여 Primitive·장애물·volume의 AABB를 쥔다. World는 Primitive 등록·해제·데이터 바뀜을 `NavigationSystem`에 알리고(관여 판정은 받는 쪽), 이동은 받는 쪽이 켠 `navigationTracked` 표지가 참일 때만 알린다. World 쪽 공간 색인은 만들지 않는다. |
 
 ### 4.4 UE와 다른 점
 
@@ -70,12 +72,13 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 
 13. 기본 area 값과 기본 장애물 area(Obstacle)는 고정이다(ND9). UE는 config로 기본 area 클래스 값도 바꾸고 `SetDefaultObstacleArea`로 장애물 area를 바꾼다. meta area(`NavAreaMeta_SwitchByAgent`)·area 지원 agent 마스크는 없다.
 14. filter의 모르는 area 이름은 질의 `Invalid`다(3.6절). UE는 그 항목을 건너뛴다.
-15. modifier 순서에서 같은 값은 수집 순서다(2.6절 — Actor 차례, Actor 안에서는 `NavModifierVolume` 먼저·컴포넌트 차례, 컴포넌트 안에서는 원소 배열 순서). UE 정렬은 불안정하고 장애물 원소는 상자 → 캡슐 → convex → 구 순서로 만든다(`NavigationModifier.cpp:976–1033`).
+15. modifier 순서에서 같은 값은 수집 순서다(2.6절 — NV3: Actor 차례, Actor 안에서는 `NavModifierVolume` 먼저·컴포넌트 차례, 컴포넌트 안에서는 원소 배열 순서. NV4a부터 요소 handle 순서·원소 배열 순서). UE 정렬은 불안정하고 장애물 원소는 상자 → 캡슐 → convex → 구 순서로 만든다(`NavigationModifier.cpp:976–1033`).
 16. 장애물 구 원소 modifier는 원소 center를 쓴다. UE `CreateAreaModifiers`는 구 center를 빠뜨린다(`NavigationModifier.cpp:1024–1029`).
 17. `NavModifierVolume`에 `bMaskFillCollisionUnderneathForNavmesh`·`NavMeshResolution`이 없고 area 없음(UE `AreaClass` None — modifier를 내지 않는다)을 나타낼 수 없다(빈 이름은 Null). `UNavModifierComponent`·modifier `bIncludeAgentHeight`·`bExpandTopByCellHeight`(위 넓힘은 UE 기본 `bUseExtraTopCellWhenMarkingAreas` 참으로 늘 한다)와 filter의 `MaxSearchNodes`·`bInstantiateForQuerier`·meta filter·backtracking은 필요해지면 더한다.
 18. 아래를 향한 원기둥 modifier(뒤집힌 캡슐·구 장애물, 거울 scale.z)는 원기둥이 실제로 있는 자리를 칠한다. UE는 원점을 밑면으로 두어 위쪽 공간을 칠한다.
 19. `GrowConvexHull`의 평행 판정은 교점 식의 분모 0이다. UE는 교점이 원점(0, 0)이면 평행으로 본다.
 20. 장애물 Convex 원소 modifier는 원소 center·rotation을 점에 적용한다(물리 body·삼각형 경로와 같다). UE `CreateAreaModifiers`는 `VertexData`에 컴포넌트 transform만 쓴다(`NavigationModifier.cpp:1003–1015`).
+21. 경계 volume 바뀜이 고정한 원점 범위·높이 범위·tile pool을 넘으면 지연 뒤 navmesh 전체를 다시 짓는다(ND12 — Recast 높이 범위가 navmesh에 하나다). UE는 원점 offset 고정·tile pool 설정으로 언제나 `NavigationBounds` dirty tile만 더하거나 지운다. dirty 처리는 Tick마다 묶는다(UE 60 Hz).
 
 ### 4.5 시험(NV1)
 
@@ -177,3 +180,4 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 개정 11(2026-12-11): NV3c 구현 반영 — 원소 modifier 공개 함수, transform 합성, 등록 안 된 상자 제외, subsystem `Areas()`·표 실패 시 기본 area, 시험 범위.
 - 개정 12(2026-12-11): NV3b 리뷰 반영 — corridor 하나 경로 비용(UE `PostProcessPath` — 투영 점 사이, 부분 경로 포함), 이름 없는 filter 항목 건너뜀, 같은 점 경로는 filter 앞, lowest 0 주의·NV6 질의 filter 저장소·잘린 경로 비용 메모, 시험 보강.
 - 개정 13(2026-12-11): NV3c 리뷰 반영 — pool이 다를 때 project area 이름 다시 넣기, `ConfigContext::Names()` 소유 스레드 검사, 쿠킹 convex 중복 점 제거, 차이 20(Convex 원소 transform)·차이 15 순서 보강, 수집 Warning 대상 식별은 NV4, 시험 보강.
+- 개정 14(2026-12-11): NV4 설계 — `runtimeGeneration`·Editor는 늘 Dynamic, World 통지 `OnNavigationElementChanged`, nav element 색인(ND13), dirty 영역 표지·tile 고르기·tile 다시 짓기와 commit·판(ND12), worker job·버림·seed 순서, invoker, 차이 21, 세부 단계 NV4a–NV4c. 교차검증 반영: 경계 바뀜도 tile 단위(원점·높이·pool 고정, 넘으면 지연 전체 다시 짓기), handle 순 수집(증분 = 전체 byte 완료 조건), 원천 설정자(volume·`SetCanEverAffectNavigation`·충돌), `navigationTracked` 이동 거르기, Static Game은 색인 없음, `UseAgentHeight`는 원천 없음, UE 넓힘 식, `DiscardCurrentBuildingTasks`·세대 검사, 동시 job 상한, NV4a 순서·한도, Tick 묶기, 큰 영역 Warning, tile pool 상한, 수집 Warning 대상별 한 번.
