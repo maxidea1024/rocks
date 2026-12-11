@@ -32,6 +32,7 @@ constexpr const char* StructureReason = "a changed unit is a structure field";
 constexpr const char* EventReason = "an event binding changed in the archetype";
 constexpr const char* TopRootReason = "unanchored transform of a top-level root";
 constexpr const char* BodyIssueReason = "state the capture only diagnoses";
+constexpr const char* FrameReason = "an anchored root has another anchor frame";
 
 // 다시 spawn을 단언한다(결과·옛 항목 없음).
 void CheckRespawn(PrefabWorld& prefabs, const PrefabRebaseResult& result,
@@ -100,6 +101,55 @@ bool DetachRoot(InPlaceScene& scene, ObjectHandle root) noexcept {
 bool MoveArchetypeRoot(InPlaceScene& scene) noexcept {
     return SetRelativeLocation(scene.Edit(), RootOf(scene.Edit(), scene.owner),
                                Vec3d(PartX, 0.0, RootHeight));
+}
+
+// scene의 sync를 fill로 다시 만든다.
+bool ResetSync(InPlaceScene& scene, const PrefabPlacementInputs& inputs) noexcept {
+    scene.save.side.sync.Reset();
+    auto synced = PrefabPlacementSync::Create(scene.Alloc(), *scene.save.side.placements, inputs);
+    if (!synced) {
+        return false;
+    }
+
+    scene.save.side.sync = Move(synced.Value());
+    return true;
+}
+
+// 레벨 인스턴스에 Actor 하나를 addedRoots로 주는 sync fill이다(all이면 모든 인스턴스에 같은 Actor
+// — 계약 위반 겹침).
+struct RootFill {
+    static Result<Guid> Lookup(ObjectHandle handle, void* user) noexcept {
+        const auto* self = static_cast<const RootFill*>(user);
+        return Result<Guid>::Success(handle == self->roots[0] ? AddedNode : Guid{});
+    }
+
+    static Result<void> Fill(PrefabInstanceId, const PrefabInstanceRecord& record,
+                             PrefabPlacementCaptureInput& input, void* user) noexcept {
+        auto* self = static_cast<RootFill*>(user);
+        if (self->all || record.instanceGuid == FirstInstance) {
+            input.addedRoots = self->roots;
+            input.guids = PrefabNodeGuids{&RootFill::Lookup, self};
+        }
+
+        return Result<void>::Success();
+    }
+
+    // fill Actor의 NodeGuid다.
+    static constexpr Guid AddedNode{0x46494c4cull, 1};
+    ObjectHandle roots[1];
+    bool all = false;
+};
+
+// 같은 편집을 한 두 인스턴스를 제자리(inPlace)·강제 다시 spawn(respawned)으로 전파한 뒤 수집
+// 집합(override 단위와 그 지금 값)과 저장 키가 같은지 본다(16.27절 R3 차등 도우미).
+void CheckSameAsRespawn(InPlaceScene& scene, PrefabInstanceId inPlace,
+                        PrefabInstanceId respawned) noexcept {
+    PrefabPlacement a(scene.Alloc());
+    PrefabPlacement b(scene.Alloc());
+    REQUIRE(CapturePrefabPlacement(scene.Prefabs(), inPlace, {}, a));
+    REQUIRE(CapturePrefabPlacement(scene.Prefabs(), respawned, {}, b));
+    CHECK(prefab_override_test::SameSets(a.overrides, b.overrides));
+    CHECK(a.baseRevision == b.baseRevision);
 }
 
 // 본문 Actor 하나의 strong이 target을 가리키게 한다.
@@ -245,8 +295,8 @@ TEST(PrefabInPlace_RespawnOnlyOption) {
     CHECK(stats.rebased == 1);
 }
 
-// 앵커 없이 뗀 root가 있는 인스턴스는 원형 relativeTransform이 바뀌면 다시 spawn이다(부모 기준
-// 값을 쓰지 않는다).
+// 앵커를 잃은 최상위 root(밖 root에 붙였다 뗌)가 있는 인스턴스는 원형 relativeTransform이 바뀌면
+// 다시 spawn이다(C3 — 앵커 없는 최상위 root의 transform은 제자리로 쓰지 않는다).
 TEST(PrefabInPlace_DetachedRootRespawns) {
     InPlaceScene scene("prefab-in-place-detached-root");
     REQUIRE(scene.ready);
@@ -653,6 +703,321 @@ TEST(PrefabPlacement_RebindRejectsShape) {
     auto stale = scene.Prefabs().RebindInstanceArchetype(placed.Value(), grown);
     REQUIRE(!stale);
     CHECK(stale.Error() == ErrorCode::StaleHandle);
+}
+
+// 옛 타입 버전 행의 값 항목(검토 — spawn이 적용하지 않음)은 덮지 않는다: 원형 값 변경이 새 값으로
+// 들어가고, 다시 spawn한 쌍둥이와 값·수집 집합이 같으며 검토 항목은 옛 행과 함께 남는다.
+TEST(PrefabInPlace_ReviewEntryNotCovering) {
+    InPlaceScene scene("prefab-in-place-review-entry");
+    REQUIRE(scene.ready);
+    auto source = scene.Place(FirstInstance);
+    REQUIRE(source);
+    REQUIRE(SetValue(scene.Edit(), scene.Node(source.Value(), scene.mainNode), InstanceValue));
+    PrefabPlacement captured(scene.Alloc());
+    REQUIRE(CapturePrefabPlacement(scene.Prefabs(), source.Value(), {}, captured));
+    const Guid type = GeneratedType<PrefabOverrideActor>::Id();
+    bool staled = false;
+    for (PrefabTypeVersion& row : captured.overrides.typeVersions) {
+        if (row.type == type) {
+            ++row.version;
+            staled = true;
+        }
+    }
+
+    REQUIRE(staled);
+    auto review =
+        scene.save.Place(SecondInstance, ShapeId, At(FirstX, 0.0, 0.0), &captured.overrides);
+    auto twin =
+        scene.save.Place(ThirdInstance, ShapeId, At(FirstX, SecondY, 0.0), &captured.overrides);
+    REQUIRE(review && twin);
+    REQUIRE(ValueOf(scene.Edit(), scene.Node(review.Value(), scene.mainNode)) == BaseValue);
+    REQUIRE(SetValue(scene.Edit(), scene.main, RevisedValue));
+    REQUIRE(scene.Resave());
+
+    PrefabRebaseResult inPlace(scene.Alloc());
+    REQUIRE(scene.Rebase(review.Value(), inPlace));
+    CheckInPlace(inPlace, review.Value());
+    PrefabRebaseResult respawned(scene.Alloc());
+    REQUIRE(scene.Rebase(twin.Value(), respawned, RespawnOnlyOptions()));
+    CheckRespawn(scene.Prefabs(), respawned, twin.Value());
+    CHECK(ValueOf(scene.Edit(), scene.Node(review.Value(), scene.mainNode)) == RevisedValue);
+    CHECK(ValueOf(scene.Edit(), scene.Node(respawned.current, scene.mainNode)) == RevisedValue);
+    CheckSameAsRespawn(scene, review.Value(), respawned.current);
+
+    PrefabPlacement after(scene.Alloc());
+    REQUIRE(CapturePrefabPlacement(scene.Prefabs(), review.Value(), {}, after));
+    CHECK(after.overrides.values.Size() == captured.overrides.values.Size());
+    bool staleRow = false;
+    for (const PrefabTypeVersion& row : after.overrides.typeVersions) {
+        staleRow =
+            staleRow || (row.type == type &&
+                         row.version != GeneratedType<PrefabOverrideActor>::Schema().version);
+    }
+
+    CHECK(staleRow);
+}
+
+// 두 레벨 인스턴스에 fill이 같은 Actor를 주면 값만 바뀌어도(제자리 후보) 둘 다 InvalidArgument이고
+// Actor와 두 인스턴스는 그대로다.
+TEST(PrefabInPlace_SharedFillRejected) {
+    InPlaceScene scene("prefab-in-place-shared-fill");
+    REQUIRE(scene.ready);
+    RootFill fill;
+    fill.all = true;
+    fill.roots[0] = scene.save.Spawn<SaveActor>();
+    REQUIRE(SetScore(scene.Edit(), fill.roots[0], SessionScore));
+    REQUIRE(ResetSync(scene, PrefabPlacementInputs{&RootFill::Fill, &fill}));
+    auto first = scene.Place(FirstInstance);
+    auto second = scene.Place(SecondInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(first && second);
+    REQUIRE(SetValue(scene.Edit(), scene.main, RevisedValue));
+    REQUIRE(scene.Resave());
+
+    Array<PrefabRebaseResult> results(scene.Alloc());
+    auto rebased = RebaseWorld(scene.save.side, {}, results);
+    REQUIRE(!rebased);
+    CHECK(rebased.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(results.Size() == 2);
+    for (const PrefabRebaseResult& result : results) {
+        CHECK(result.error == ErrorCode::InvalidArgument);
+        CHECK(!result.rebased);
+        CHECK(!result.inPlace);
+        CHECK(scene.Prefabs().FindInstance(result.old) != nullptr);
+        CHECK(ValueOf(scene.Edit(), scene.Node(result.old, scene.mainNode)) == BaseValue);
+    }
+
+    CHECK(ScoreOf(scene.Edit(), fill.roots[0]) == SessionScore);
+}
+
+// 원형에서 다른 root에 붙어 있던 root를 인스턴스가 앵커 없이 떼면(수집 body 진단 — C4) 원형이 값만
+// 바꿔도 다시 spawn이다.
+TEST(PrefabInPlace_DetachedAttachedRootRespawns) {
+    InPlaceScene scene("prefab-in-place-detached-attached");
+    REQUIRE(scene.ready);
+    LogCount reason(BodyIssueReason);
+    const ObjectHandle child = scene.save.Spawn<SubobjectActor>();
+    REQUIRE(!child.IsNull());
+    const ObjectHandle ownerRoot = RootOf(scene.Edit(), scene.owner);
+    REQUIRE(scene.Edit().With<SceneComponent>(
+        RootOf(scene.Edit(), child),
+        [&](SceneComponent& value) noexcept { return value.AttachTo(ownerRoot); }));
+    const ObjectHandle roots[] = {scene.main, scene.side, scene.owner, child};
+    REQUIRE(scene.Resave(roots));
+    auto placed = scene.Place();
+    REQUIRE(placed);
+    const ObjectHandle childRoot =
+        RootOf(scene.Edit(), scene.Node(placed.Value(), EntityOf(scene.Edit(), child)));
+    REQUIRE(!childRoot.IsNull());
+    REQUIRE(scene.Edit().With<SceneComponent>(
+        childRoot, [](SceneComponent& value) noexcept { return value.Detach(); }));
+    REQUIRE(scene.Edit().GetComponentAnchor(childRoot).Error() == ErrorCode::NotFound);
+    REQUIRE(SetValue(scene.Edit(), scene.main, RevisedValue));
+    REQUIRE(scene.Resave(roots));
+
+    PrefabRebaseResult result(scene.Alloc());
+    REQUIRE(scene.Rebase(placed.Value(), result));
+    CheckRespawn(scene.Prefabs(), result, placed.Value());
+    CHECK(reason.Count() == 1);
+}
+
+// 앵커 root의 앵커 frame이 경로 frame과 다르면(C4 frame 불일치) 원형이 값만 바꿔도 다시 spawn이다.
+TEST(PrefabInPlace_FrameMismatchRespawns) {
+    InPlaceScene scene("prefab-in-place-frame-mismatch");
+    REQUIRE(scene.ready);
+    LogCount reason(FrameReason);
+    auto placed = scene.Place();
+    REQUIRE(placed);
+    const ObjectHandle root = RootOf(scene.Edit(), scene.Node(placed.Value(), scene.ownerNode));
+    auto anchor = scene.Edit().GetComponentAnchor(root);
+    REQUIRE(anchor);
+    const Transform step[] = {At(FirstX, 0.0, 0.0)};
+    auto frame = MakeComponentAnchorFrame(step);
+    REQUIRE(frame);
+    REQUIRE(scene.Edit().SetComponentAnchor(root, anchor.Value(), frame.Value()));
+    REQUIRE(SetValue(scene.Edit(), scene.main, RevisedValue));
+    REQUIRE(scene.Resave());
+
+    PrefabRebaseResult result(scene.Alloc());
+    REQUIRE(scene.Rebase(placed.Value(), result));
+    CheckRespawn(scene.Prefabs(), result, placed.Value());
+    CHECK(reason.Count() == 1);
+}
+
+// 본문 → 중첩 노드 SoftEntityId 대상이 바뀌면 제자리이고 이 인스턴스의 새 대상 중첩 노드 Entity다.
+TEST(PrefabInPlace_NestedSoftEntityId) {
+    SaveScene save("prefab-in-place-nested-soft-entity");
+    REQUIRE(save.ready);
+    Authors authors;
+    REQUIRE(AuthorAll(save, authors));
+    REQUIRE(save.NewPrefab(CrossId, CrossPath));
+    PrefabWorld& prefabs = *save.side.prefabs;
+    World& world = *save.side.world;
+    auto nested = save.Place(NestedPairNode, PairId, At(FirstX, 0.0, 0.0));
+    REQUIRE(nested);
+    const ObjectHandle body = save.Spawn<SaveActor>();
+    REQUIRE(!body.IsNull());
+    REQUIRE(SetSoftEntity(world, body,
+                          EntityOf(world, NodeOf(prefabs, nested.Value(), authors.nodes.holder))));
+    const PrefabInstanceId ids[] = {nested.Value()};
+    const ObjectHandle roots[] = {body};
+    REQUIRE(save.Save(save.Input(ids, roots), CrossId));
+    auto placed = save.Place(FirstInstance, CrossId, Transform{});
+    REQUIRE(placed);
+    const ObjectHandle instanceBody = NodeOf(prefabs, placed.Value(), EntityOf(world, body));
+    REQUIRE(!instanceBody.IsNull());
+    auto holder = LayerNodeOf(prefabs, placed.Value(), authors.nodes.holder, NestedPairNode);
+    auto target = LayerNodeOf(prefabs, placed.Value(), authors.nodes.target, NestedPairNode);
+    REQUIRE(holder && target);
+    REQUIRE(SoftEntityOf(world, instanceBody) == EntityOf(world, holder.Value()));
+
+    REQUIRE(SetSoftEntity(world, body,
+                          EntityOf(world, NodeOf(prefabs, nested.Value(), authors.nodes.target))));
+    REQUIRE(save.Save(save.Input(ids, roots), CrossId));
+    PrefabRebaseResult result(save.scene.env.allocator);
+    REQUIRE(RebaseOne(save, placed.Value(), result));
+    CheckInPlace(result, placed.Value());
+    CHECK(SoftEntityOf(world, instanceBody) == EntityOf(world, target.Value()));
+}
+
+// fill Actor가 있는 레벨 인스턴스를 제자리로 갱신하면 Actor는 그대로이고, 저장 sync 기록은 그
+// Actor를 추가 노드로 담고 새 원형 키를 쓴다.
+TEST(PrefabInPlace_LevelFillSaveRecord) {
+    InPlaceScene scene("prefab-in-place-level-fill-save");
+    REQUIRE(scene.ready);
+    RootFill fill;
+    fill.roots[0] = scene.save.Spawn<SaveActor>();
+    REQUIRE(SetScore(scene.Edit(), fill.roots[0], SessionScore));
+    REQUIRE(ResetSync(scene, PrefabPlacementInputs{&RootFill::Fill, &fill}));
+    auto placed = scene.Place();
+    REQUIRE(placed);
+    REQUIRE(SetValue(scene.Edit(), scene.main, RevisedValue));
+    REQUIRE(scene.Resave());
+
+    PrefabRebaseResult result(scene.Alloc());
+    REQUIRE(scene.Rebase(placed.Value(), result));
+    CheckInPlace(result, placed.Value());
+    CHECK(ScoreOf(scene.Edit(), fill.roots[0]) == SessionScore);
+    auto archetype = scene.CurrentArchetype();
+    REQUIRE(archetype.Get() != nullptr);
+    const ContentHash key = archetype->ResolvedRevision();
+    REQUIRE(scene.save.side.Save());
+    auto record = scene.Edit().With<Level>(scene.save.side.level, [&](Level& level) noexcept {
+        for (const InstancedStruct<>& element : level.Placements()) {
+            const PrefabPlacement* placement = element.Get<PrefabPlacement>();
+            if (placement != nullptr && placement->instanceGuid == FirstInstance) {
+                return placement->overrides.added.Size() == 1 && placement->baseRevision == key;
+            }
+        }
+
+        return false;
+    });
+    REQUIRE(record);
+    CHECK(record.Value());
+}
+
+// 값 종류 묶음 차등 시험: 같은 인스턴스 편집(Map key·struct 멤버)을 한 두 인스턴스에 원형이 참조·
+// Map key 더하기·Name key·Set 원소·배열·struct 멤버를 바꾸면, 제자리와 강제 다시 spawn의 값과 수집
+// 집합이 같다.
+TEST(PrefabInPlace_DifferentialValueKinds) {
+    InPlaceScene scene("prefab-in-place-differential");
+    REQUIRE(scene.ready);
+    auto first = scene.Place(FirstInstance);
+    auto second = scene.Place(SecondInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(first && second);
+    const TextAssignment instanceEdits[] = {
+        {AssignmentKind::Set, InstanceScoreKey, InstanceScoreText, 0}};
+    const PrefabInstanceId placedIds[] = {first.Value(), second.Value()};
+    for (const PrefabInstanceId id : placedIds) {
+        const ObjectHandle main = scene.Node(id, scene.mainNode);
+        REQUIRE(AssignText(scene.Edit(), main, instanceEdits, scene.Alloc()));
+        REQUIRE(
+            ReadOverride<bool>(scene.Edit(), main, false, [](PrefabOverrideActor& actor) noexcept {
+                actor.point.y = InstanceValue;
+                return true;
+            }));
+    }
+
+    const TextAssignment archetypeEdits[] = {
+        {AssignmentKind::Set, RevisedScoreKey, RevisedScoreText, 0},
+        {AssignmentKind::Set, "nameScores[Gold]", RevisedScoreText, 1},
+        {AssignmentKind::Set, "words[\"alpha\"]", "", 2}};
+    REQUIRE(AssignText(scene.Edit(), scene.main, archetypeEdits, scene.Alloc()));
+    REQUIRE(ReadOverride<bool>(scene.Edit(), scene.main, false,
+                               [](PrefabOverrideActor& actor) noexcept {
+                                   actor.point.x = RevisedValue;
+                                   actor.point.y = RevisedValue;
+                                   return actor.numbers.TryPushBack(RevisedValue).IsOk();
+                               }));
+    REQUIRE(SetPartner(scene.Edit(), scene.main, scene.owner));
+    REQUIRE(scene.Resave());
+
+    PrefabRebaseResult inPlace(scene.Alloc());
+    REQUIRE(scene.Rebase(first.Value(), inPlace));
+    CheckInPlace(inPlace, first.Value());
+    PrefabRebaseResult respawned(scene.Alloc());
+    REQUIRE(scene.Rebase(second.Value(), respawned, RespawnOnlyOptions()));
+    CheckRespawn(scene.Prefabs(), respawned, second.Value());
+    CheckSameAsRespawn(scene, first.Value(), respawned.current);
+
+    struct Seen {
+        int32 x = 0;
+        int32 y = 0;
+        usize numbers = 0;
+        usize words = 0;
+        usize nameScores = 0;
+    };
+
+    auto seen = [&](PrefabInstanceId id) noexcept {
+        Seen out;
+        auto read = scene.Edit().With<PrefabOverrideActor>(
+            scene.Node(id, scene.mainNode), [&](PrefabOverrideActor& actor) noexcept {
+                out = Seen{actor.point.x, actor.point.y, actor.numbers.Size(), actor.words.Count(),
+                           actor.nameScores.Count()};
+                return true;
+            });
+        CHECK(read);
+        return out;
+    };
+
+    const Seen a = seen(first.Value());
+    const Seen b = seen(respawned.current);
+    CHECK(a.x == RevisedValue);
+    CHECK(a.y == InstanceValue);
+    CHECK(a.x == b.x);
+    CHECK(a.y == b.y);
+    CHECK(a.numbers == 1);
+    CHECK(a.numbers == b.numbers);
+    CHECK(a.words == 1);
+    CHECK(a.words == b.words);
+    CHECK(a.nameScores == 1);
+    CHECK(a.nameScores == b.nameScores);
+    CHECK(ScoreAt(scene.Edit(), scene.Node(first.Value(), scene.mainNode), 1) == 10);
+    CHECK(ScoreAt(scene.Edit(), scene.Node(first.Value(), scene.mainNode), 3) == 30);
+    CHECK(ScoreAt(scene.Edit(), scene.Node(respawned.current, scene.mainNode), 1) == 10);
+    CHECK(ScoreAt(scene.Edit(), scene.Node(respawned.current, scene.mainNode), 3) == 30);
+    CHECK(PartnerOf(scene.Edit(), scene.Node(first.Value(), scene.mainNode)) ==
+          scene.Node(first.Value(), scene.ownerNode));
+    CHECK(PartnerOf(scene.Edit(), scene.Node(respawned.current, scene.mainNode)) ==
+          scene.Node(respawned.current, scene.ownerNode));
+}
+
+// FindPrefabNode: 지운 노드는 파괴 대기(Settle 전)와 회수 전 파괴 요청(Settle 뒤) 모두 Destroyed다.
+TEST(PrefabPlacement_FindDestroyedNode) {
+    InPlaceScene scene("prefab-in-place-find-destroyed");
+    REQUIRE(scene.ready);
+    auto placed = scene.Place();
+    REQUIRE(placed);
+    const ObjectHandle side = scene.Node(placed.Value(), scene.sideNode);
+    const ObjectHandle main = scene.Node(placed.Value(), scene.mainNode);
+    REQUIRE(SetPartner(scene.Edit(), main, ObjectHandle{}));
+    REQUIRE(scene.Edit().DestroyActor(side));
+    auto pending = FindPrefabNode(scene.Prefabs(), placed.Value(), scene.sideNode);
+    REQUIRE(!pending);
+    CHECK(pending.Error() == ErrorCode::Destroyed);
+    REQUIRE(scene.Edit().Settle());
+    auto requested = FindPrefabNode(scene.Prefabs(), placed.Value(), scene.sideNode);
+    REQUIRE(!requested);
+    CHECK(requested.Error() == ErrorCode::Destroyed);
 }
 
 } // namespace rocks::prefab_placement_test::in_place_respawn_file

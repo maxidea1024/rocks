@@ -1,14 +1,18 @@
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/DrawBatch.h>
 #include <UiCore/PaintList.h>
+#include <UiCore/Rendering/NullUiRenderer.h>
+#include <UiCore/Rendering/SurfaceRecorder.h>
+#include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Effects/ShadowBox.h>
 #include <UiFramework/Layout/Frame.h>
 
 // ShadowBox 시험이다(Docs/Design/UiToolkit 45.3절 6항). 크기는 자식과 같고, 그림자를 자식보다
-// 먼저 그리며, 아직 없는 모양(Content)은 InvalidArgument다.
+// 먼저 그리며, Content는 자식 알파 마스크를 흐려 그린다(45.6절).
 
 namespace rocks::ui {
 
@@ -97,19 +101,266 @@ TEST(UiFramework_ShadowBoxRepaintsOnlyWhenItsValuesChange) {
     CHECK((batch.Commands()[0].shadowSourceRadius == Vec4{2, 2, 2, 2}));
 }
 
-TEST(UiFramework_ShadowBoxRejectsUnsupportedShapesAndBadValues) {
+// 값 검증이다. Content에는 spread가 없다(45.6절 1항 — 조용히 무시하지 않는다).
+TEST(UiFramework_ShadowBoxRejectsBadValuesAndContentSpread) {
     SystemAllocator allocator;
     ShadowBox box(allocator);
-    CHECK(box.SetShape(ShadowShape::Content).Error() == ErrorCode::InvalidArgument);
-    CHECK(box.GetShape() == ShadowShape::Box);
     CHECK(box.SetShadow({.blur = -1}).Error() == ErrorCode::InvalidArgument);
     CHECK(box.SetCornerRadius({-1, 0, 0, 0}).Error() == ErrorCode::InvalidArgument);
+    BoxShadow spread = ShadowElevationLow;
+    spread.spread = 2;
+    REQUIRE(box.SetShadow(spread));
+    CHECK(box.SetShape(ShadowShape::Content).Error() == ErrorCode::InvalidArgument);
+    CHECK(box.GetShape() == ShadowShape::Box);
     REQUIRE(box.SetShadow(ShadowElevationLow));
+    REQUIRE(box.SetShape(ShadowShape::Content));
+    CHECK(box.SetShadow(spread).Error() == ErrorCode::InvalidArgument);
     CHECK(box.GetShadow() == ShadowElevationLow);
 
     ElementBuildScope scope(allocator);
-    auto content = Build<ShadowBox>({.shape = ShadowShape::Content});
+    auto content = Build<ShadowBox>({.shadow = spread, .shape = ShadowShape::Content});
     CHECK(!content && content.Error() == ErrorCode::InvalidArgument);
+}
+
+namespace {
+
+constexpr Vec2 MaskContentSize{40, 20};
+// blur 8 = σ 4, pad = ceil(3σ) = 12다.
+constexpr float MaskPad = 12;
+const BoxShadow MaskShadow{
+    .offset = {2, 3}, .blur = 8, .color = ColorRef::Specified({0, 0, 0, 0.5f})};
+
+struct MaskBench {
+    MaskBench() noexcept : renderer(allocator), recorder(allocator, renderer), buffer(allocator) {
+    }
+
+    bool Build() noexcept {
+        auto made = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto shadow = SharedPtr<ShadowBox>::TryMake(allocator, allocator);
+        if (!made || !shadow) {
+            return false;
+        }
+
+        content = made.Value();
+        box = shadow.Value();
+        return content->Construct(
+                   {.brush = Brush::RoundedBox({1, 1, 1, 1}, 6), .desiredSize = MaskContentSize}) &&
+               box->Construct(
+                   {.content = content, .shadow = MaskShadow, .shape = ShadowShape::Content}) &&
+               box->Prepass(1);
+    }
+
+    bool Arrange(const AffineTransform2D& transform) noexcept {
+        return static_cast<bool>(box->Arrange(Geometry::Root(MaskContentSize, transform)));
+    }
+
+    Result<bool> Record(uint64 frame) noexcept {
+        buffer.Clear();
+        SharedPtr<Element> tree = box;
+        return recorder.Record(tree, frame, 200, 200, buffer);
+    }
+
+    SystemAllocator allocator;
+    NullUiRenderer renderer;
+    SurfaceRecorder recorder;
+    UiDrawBuffer buffer;
+    SharedPtr<Frame> content;
+    SharedPtr<ShadowBox> box;
+};
+
+} // namespace
+
+// Content(45.6절): 자식 알파를 (−pad, −pad)부터 넓힌 마스크에 기록하고 흐린 결과를 자식 뒤에
+// 그림자 색으로 그린다. 이동만 한 프레임은 다시 캡처하지 않고, 자식 기록이 바뀌면 다시 캡처한다.
+// 배치 배율 2에서는 마스크와 σ가 두 배다.
+TEST(UiFramework_ShadowBoxContentBlursAMaskOfItsChild) {
+    MaskBench bench;
+    REQUIRE(bench.Build());
+    ShadowBox& box = *bench.box;
+    REQUIRE(bench.Arrange({1, 0, 0, 1, 10, 5}));
+    CHECK(box.ReplacesContent() == false);
+    CHECK(box.SurfaceSampling() == UiTextureSampling::AlphaMask);
+    // 표면이 오기 전에는 그림자 없이 자식만 그린다.
+    PaintList list(bench.allocator);
+    REQUIRE(box.Paint(list, 0));
+    CHECK(list.Boxes().Size() == 1);
+
+    // 마스크 기록은 표면 좌표다(요소 원점 = (pad, pad)).
+    PaintList recorded(bench.allocator);
+    REQUIRE(box.RecordContent(recorded));
+    REQUIRE(recorded.Boxes().Size() == 1);
+    const AffineTransform2D& local = recorded.Boxes()[0].geometry.render;
+    CHECK(local.m00 == 1 && local.m11 == 1);
+    CHECK(local.tx == MaskPad && local.ty == MaskPad);
+    CHECK(!box.NeedsCapture(1));
+
+    auto first = bench.Record(1);
+    REQUIRE(first);
+    CHECK(first.Value());
+    REQUIRE(bench.buffer.Passes().Size() == 2);
+    const UiSurfacePass& retained = bench.buffer.Passes()[0];
+    const UiSurfacePass& blur = bench.buffer.Passes()[1];
+    CHECK(retained.kind == UiSurfacePassKind::Retained);
+    CHECK(retained.width == 64 && retained.height == 44);
+    CHECK(blur.kind == UiSurfacePassKind::Blur);
+    CHECK(blur.source == retained.target && blur.sigma == 4);
+    CHECK(box.ManagedSurface() == blur.target);
+    CHECK(bench.renderer.DescribeTexture(blur.target).Value().sampling ==
+          UiTextureSampling::AlphaMask);
+
+    list.Clear();
+    REQUIRE(box.Paint(list, 0));
+    REQUIRE(list.Boxes().Size() == 2);
+    const PaintBox& shadow = list.Boxes()[0];
+    CHECK(shadow.resource == blur.target);
+    CHECK((shadow.color == MaskShadow.color.value));
+    CHECK((shadow.geometry.size == Vec2{64, 44}));
+    CHECK(shadow.geometry.render.tx == 10 - MaskPad + 2);
+    CHECK(shadow.geometry.render.ty == 5 - MaskPad + 3);
+    CHECK(list.Boxes()[1].resource != blur.target);
+
+    // 이동만 하면 다시 캡처하지 않는다. 축 정렬이면 그림자 원점이 창 화소에 맞는다.
+    REQUIRE(bench.Arrange({1, 0, 0, 1, 30.5f, 7.25f}));
+    auto moved = bench.Record(2);
+    REQUIRE(moved);
+    CHECK(!moved.Value());
+    CHECK(bench.buffer.Passes().Size() == 0);
+    list.Clear();
+    REQUIRE(box.Paint(list, 0));
+    REQUIRE(list.Boxes().Size() == 2);
+    const AffineTransform2D& snapped = list.Boxes()[0].geometry.render;
+    CHECK(snapped.tx == math::Round(snapped.tx) && snapped.ty == math::Round(snapped.ty));
+
+    // 자식 기록이 바뀌면 같은 두 타깃에 다시 캡처한다.
+    REQUIRE(bench.content->SetBrush(Brush::RoundedBox({1, 1, 1, 1}, 2)));
+    REQUIRE(box.Prepass(1));
+    REQUIRE(bench.Arrange({1, 0, 0, 1, 30.5f, 7.25f}));
+    REQUIRE(bench.Record(3));
+    REQUIRE(bench.buffer.Passes().Size() == 2);
+    CHECK(bench.buffer.Passes()[1].target == box.ManagedSurface());
+
+    // 배치 배율 2(고 DPI)는 마스크·σ가 두 배다.
+    REQUIRE(bench.Arrange({2, 0, 0, 2, 0, 0}));
+    REQUIRE(bench.Record(4));
+    REQUIRE(bench.buffer.Passes().Size() == 2);
+    CHECK(bench.buffer.Passes()[0].width == 128 && bench.buffer.Passes()[0].height == 88);
+    CHECK(bench.buffer.Passes()[1].sigma == 8);
+    CHECK(bench.recorder.RenderTargetCount() == 2);
+}
+
+// 다시 캡처 판정(45.6절 4항): 소수 위치·배율 1.25에서 옮겨도(역변환 실수 오차) 다시 캡처하지
+// 않고, 같은 프레임에 여러 번 물어도 같으며, 그림자 색·offset은 창 그리기 값이라 다시 캡처하지
+// 않는다. 물려받은 비활성이 바뀌면 다시 캡처한다(마스크 알파가 창 자식과 같게). 마스크 UV는 찬
+// 부분만 쓴다.
+TEST(UiFramework_ShadowBoxContentRecapturesOnlyWhenTheMaskChanges) {
+    MaskBench bench;
+    REQUIRE(bench.Build());
+    ShadowBox& box = *bench.box;
+    REQUIRE(bench.Arrange({1.25f, 0, 0, 1.25f, 100.3f, 50.7f}));
+    REQUIRE(bench.Record(1));
+    REQUIRE(bench.buffer.Passes().Size() == 2);
+    PaintList list(bench.allocator);
+    REQUIRE(box.Paint(list, 0));
+    REQUIRE(list.Boxes().Size() == 2);
+    // (40 + 24) × 1.25 = 80, (20 + 24) × 1.25 = 55 화소라 UV는 끝까지 찬다.
+    CHECK((list.Boxes()[0].uvEnd == Vec2{1, 1}));
+
+    REQUIRE(bench.Arrange({1.25f, 0, 0, 1.25f, 200.3f, 75.1f}));
+    auto moved = bench.Record(2);
+    REQUIRE(moved);
+    CHECK(!moved.Value());
+    CHECK(bench.buffer.Passes().Size() == 0);
+    CHECK(!box.NeedsCapture(2));
+    CHECK(!box.NeedsCapture(2));
+
+    BoxShadow recolored = MaskShadow;
+    recolored.offset = {5, 1};
+    recolored.color = ColorRef::Specified({0.2f, 0, 0, 0.8f});
+    REQUIRE(box.SetShadow(recolored));
+    REQUIRE(bench.Record(3));
+    CHECK(bench.buffer.Passes().Size() == 0);
+    list.Clear();
+    REQUIRE(box.Paint(list, 0));
+    CHECK((list.Boxes()[0].color == recolored.color.value));
+
+    // 비활성은 OnPaint가 본 값을 다음 캡처가 쓴다. 마스크가 비활성으로 기록되므로 그림자 상자에는
+    // 비활성 효과를 다시 곱하지 않는다(자식은 창에서 한 번 옅다 — 45.7절 SH-F1 4항).
+    box.SetEnabled(false);
+    list.Clear();
+    REQUIRE(box.Paint(list, 0));
+    REQUIRE(list.Boxes().Size() == 2);
+    CHECK(list.Boxes()[0].color.a == recolored.color.value.a);
+    CHECK(math::Abs(list.Boxes()[1].color.a - DisabledEffectOpacity) < 1e-6f);
+    REQUIRE(bench.Record(4));
+    CHECK(bench.buffer.Passes().Size() == 2);
+
+    // 배율 1에서 0.3 폭이 남는 크기는 UV를 찬 부분까지만 쓴다.
+    REQUIRE(box.Arrange(Geometry::Root({40.3f, 20}, {})));
+    list.Clear();
+    REQUIRE(box.Paint(list, 0));
+    REQUIRE(list.Boxes().Size() >= 1);
+    CHECK(math::Abs(list.Boxes()[0].uvEnd.x - 64.3f / 65.0f) < 1e-5f);
+    CHECK(list.Boxes()[0].uvEnd.y == 1);
+}
+
+// 마스크 화소 σ 상한(8)과 blur 0(흐림 pass 없는 단단한 그림자)이다.
+TEST(UiFramework_ShadowBoxContentCapsMaskSigmaAndSkipsBlurAtZero) {
+    MaskBench bench;
+    REQUIRE(bench.Build());
+    ShadowBox& box = *bench.box;
+    BoxShadow wide = MaskShadow;
+    wide.blur = 40;
+    REQUIRE(box.SetShadow(wide));
+    REQUIRE(bench.Arrange({1, 0, 0, 1, 0, 0}));
+    // σ 20 × 배율 1 > 8이라 배율이 0.4가 된다.
+    CHECK(box.SurfaceScale() == ShadowMaskSigmaPixels / 20);
+    CHECK(box.SurfaceBlurSigma() == ShadowMaskSigmaPixels);
+    REQUIRE(bench.Record(1));
+    REQUIRE(bench.buffer.Passes().Size() == 2);
+    CHECK(bench.buffer.Passes()[1].sigma == ShadowMaskSigmaPixels);
+
+    BoxShadow hard = MaskShadow;
+    hard.blur = 0;
+    REQUIRE(box.SetShadow(hard));
+    CHECK(box.SurfaceBlurSigma() == 0);
+    REQUIRE(bench.Record(2));
+    REQUIRE(bench.buffer.Passes().Size() == 1);
+    CHECK(bench.buffer.Passes()[0].kind == UiSurfacePassKind::Retained);
+    CHECK(box.ManagedSurface() == bench.buffer.Passes()[0].target);
+    CHECK(bench.recorder.RenderTargetCount() == 1);
+}
+
+// 모양 바꾸기(45.6절 8항): Box는 표면 항목이 아니고, Content로 바꾸면 다음 Record가 표면을 만들며,
+// Box로 되돌리면 handle을 놓고 타깃을 돌려준다. 자식을 빼면 표면도 필요 없다.
+TEST(UiFramework_ShadowBoxShapeChangesAddAndReleaseSurfaces) {
+    MaskBench bench;
+    REQUIRE(bench.Build());
+    ShadowBox& box = *bench.box;
+    REQUIRE(box.SetShape(ShadowShape::Box));
+    REQUIRE(bench.Arrange({}));
+    const usize before = bench.renderer.LiveTextures();
+    REQUIRE(bench.Record(1));
+    CHECK(bench.buffer.Passes().Size() == 0);
+    CHECK(box.GetWidgetSurface() == nullptr);
+
+    REQUIRE(box.SetShape(ShadowShape::Content));
+    REQUIRE(bench.Record(2));
+    CHECK(bench.buffer.Passes().Size() == 2);
+    CHECK(!box.ManagedSurface().IsNull());
+
+    REQUIRE(box.SetShape(ShadowShape::Box));
+    CHECK(box.ManagedSurface().IsNull());
+    REQUIRE(bench.Record(3));
+    CHECK(bench.renderer.LiveTextures() == before);
+
+    REQUIRE(box.SetShape(ShadowShape::Content));
+    REQUIRE(bench.Record(4));
+    CHECK(!box.ManagedSurface().IsNull());
+    REQUIRE(box.RemoveChild(*bench.content));
+    CHECK(!box.WantsManagedSurface());
+    REQUIRE(bench.Record(5));
+    CHECK(box.ManagedSurface().IsNull());
+    CHECK(bench.renderer.LiveTextures() == before);
 }
 
 } // namespace rocks::ui

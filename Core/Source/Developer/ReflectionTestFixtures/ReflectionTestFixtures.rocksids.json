@@ -860,6 +860,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::CaptionTarget::caption",
+      "id": "d6212aa525df4c5181920c7427eba03a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::CaptionTarget::shown",
+      "id": "27a4d1b3b02f4ac9bd9f665a0085e717",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::CaptionTarget::shows",
+      "id": "59a3079a562141d6a0cbb7d6825706c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ClassBase::value",
       "id": "44f1f56c3b2441c3beb1a13411abc0b0",
       "aliases": [],
@@ -5760,6 +5781,27 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::CaptionTarget::Pick",
+      "id": "f715a254175541f2830725ee9203abdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::CaptionTarget::Show",
+      "id": "219471aae46b4a0697de4c8bde574160",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::CaptionTarget::Shown",
+      "id": "f226229cbca546c78412fdc9c6bd403d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ComputedChild::SetChildLevel",
       "id": "1891e92457124a0e8ad5b14209a32eb4",
       "aliases": [],
@@ -6422,6 +6464,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::CallTargetChild",
       "id": "21cfc71f30ef4d88bf27fe507f6f0b54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::CaptionTarget",
+      "id": "7c5d8afe5dea4fd4b25cb25b96bac79a",
       "aliases": [],
       "retired": false
     },

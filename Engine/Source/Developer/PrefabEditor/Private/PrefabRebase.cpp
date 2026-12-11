@@ -339,6 +339,16 @@ Result<void> MarkSharedTargets(Span<RebaseStaged* const> group, Allocator& alloc
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
+// 다른 대상과 객체를 나누는 대상을 InvalidArgument로 뺀다(Error 로그).
+void RejectShared(PrefabWorld& prefabs, RebaseStaged& staged, RebaseFailures& failures) noexcept {
+    const PrefabInstanceRecord* record = prefabs.FindInstance(staged.prepared.id);
+    Log::Error(LogPrefabRebase,
+               "Prefab {Prefab} instance {Instance} shares an object with another rebased "
+               "instance; the same actor was given to two instances, so neither is rebased",
+               staged.asset.value, record != nullptr ? record->instanceGuid : Guid{});
+    failures.Note(*staged.result, ErrorCode::InvalidArgument, AssetDiagnostic{}, staged.asset);
+}
+
 // 같은 Level의 준비된 대상들의 행을 본문 한 번 훑기로 모은 뒤 하나씩 다시 spawn한다. 추적 항목은
 // 훑기 전에 다시 찾는다(앞 Level 대상의 다시 spawn이 장부를 옮길 수 있다). 객체를 나누는 두 대상은
 // 그 둘만 InvalidArgument로 빼고 나머지를 전파한다(전파는 멈추지 않는다 — 3.7절).
@@ -384,12 +394,7 @@ void RespawnRebaseGroup(PrefabLevelPlacements& placements, ObjectHandle level,
     for (usize index = 0; index < found.Size(); ++index) {
         RebaseStaged* staged = found[index];
         if (shared[index] != 0) {
-            Log::Error(LogPrefabRebase,
-                       "Prefab {Prefab} instance {Instance} shares an object with another instance "
-                       "of the same level; the same actor was given to two instances, so neither "
-                       "is rebased",
-                       staged->asset.value, staged->prepared.record->instanceGuid);
-            failures.Note(*staged->result, ErrorCode::InvalidArgument, diagnostic, staged->asset);
+            RejectShared(prefabs, *staged, failures);
             continue;
         }
 
@@ -824,7 +829,7 @@ Result<void> RebasePrefabWorldInstances(PrefabLevelPlacements& placements,
         (void)out.TryPushBack(Move(result));
     }
 
-    // 키 비교 → 바뀐 대상 준비 → 제자리 갱신(실패한 대상은 결과에 오류를 적고 나머지를 계속한다).
+    // 키 비교 → 바뀐 대상 준비(실패한 대상은 결과에 오류를 적고 나머지를 계속한다).
     RebaseFailures notes(failure, options.stats);
     Array<UniquePtr<RebaseStaged>> staged(allocator);
     for (usize index = 0; index < targets.Size(); ++index) {
@@ -883,20 +888,50 @@ Result<void> RebasePrefabWorldInstances(PrefabLevelPlacements& placements,
             continue;
         }
 
-        // 제자리로 끝난 대상은 Level 묶음에 넣지 않는다(다시 spawn 대상이 없는 Level은 훑지
-        // 않는다).
-        if (RebaseInPlace(entry, options, notes)) {
-            continue;
-        }
-
         if (auto kept = staged.TryPushBack(Move(made.Value())); !kept) {
             notes.Note(result, kept.Error(), diagnostic, entry.asset);
+        }
+    }
+
+    // 준비한 모든 대상의 주소 번호 handle 겹침을 제자리 판정 전에 본다(Level을 가리지 않는다 —
+    // 16.27절 M2: 제자리 대상이 남긴 fill Actor를 다른 대상의 다시 spawn이 파괴하지 않게). 겹친
+    // 대상과 제자리로 끝난 대상은 result를 비워 Level 묶음에서 뺀다(다시 spawn 대상이 없는 Level은
+    // 훑지 않는다).
+    {
+        Array<RebaseStaged*> all(allocator);
+        Array<uint8> shared(allocator);
+        bool marked = all.TryReserve(staged.Size()).IsOk();
+        for (const UniquePtr<RebaseStaged>& entry : staged) {
+            marked = marked && all.TryPushBack(entry.Get()).IsOk();
+        }
+
+        if (marked) {
+            if (auto checked = MarkSharedTargets(all.View(), allocator, shared); !checked) {
+                marked = false;
+            }
+        }
+
+        for (usize index = 0; index < all.Size(); ++index) {
+            RebaseStaged& entry = *all[index];
+            if (!marked) {
+                notes.Note(*entry.result, ErrorCode::OutOfMemory, AssetDiagnostic{}, entry.asset);
+                entry.result = nullptr;
+            } else if (shared[index] != 0) {
+                RejectShared(prefabs, entry, notes);
+                entry.result = nullptr;
+            } else if (RebaseInPlace(entry, options, notes)) {
+                entry.result = nullptr;
+            }
         }
     }
 
     // Level마다 한 번 훑고 하나씩 다시 spawn한다(Level 순서 열쇠 순 — 세션 인스턴스의 Level이
     // 목록에 없으면 나온 순으로 뒤에 붙인다).
     for (const UniquePtr<RebaseStaged>& entry : staged) {
+        if (entry->result == nullptr) {
+            continue;
+        }
+
         bool known = false;
         for (const ObjectHandle listed : levels) {
             known = known || listed == entry->level;

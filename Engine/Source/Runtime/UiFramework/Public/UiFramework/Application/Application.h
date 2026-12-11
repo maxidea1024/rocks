@@ -477,6 +477,9 @@ public:
 private:
     // resolver revision이 바뀌었으면 테마 revision을 올려 캐시를 다시 만든다.
     void SyncVectorRevision() noexcept;
+    // 테마 revision을 올리고 캐시와 호스트 서비스(보관 표면이 찾는 창 테마 — 45.7절 SH-F1)에
+    // 넣는다.
+    void ThemeChanged() noexcept;
     struct Focus {
         uint32 userId;
         WeakPtr<Element> target;

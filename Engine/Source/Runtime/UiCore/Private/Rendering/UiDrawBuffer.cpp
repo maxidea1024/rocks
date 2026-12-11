@@ -1,3 +1,4 @@
+#include <Core/Math/MathUtility.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiCore/Rendering/UiSceneExtract.h>
 
@@ -27,6 +28,37 @@ Result<void> UiDrawBuffer::AddRetainedPass(UiTextureId target, uint32 width, uin
     pass.height = height;
     pass.clear = clear;
     pass.content = &content;
+    return passes_.TryPushBack(pass);
+}
+
+Result<void> UiDrawBuffer::AddBlurPass(UiTextureId source, UiTextureId target, uint32 width,
+                                       uint32 height, float sigma) noexcept {
+    if (source.IsNull() || target.IsNull() || source == target || width == 0 || height == 0 ||
+        !math::IsFinite(sigma) || sigma < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 원본은 이 묶음(닫지 않은 pass)에 앞서 쌓인 같은 크기의 Retained pass 타깃이어야 한다.
+    bool found = false;
+    for (usize index = passes_.Size(); index > closedPasses_; --index) {
+        const UiSurfacePass& previous = passes_[index - 1];
+        if (previous.kind == UiSurfacePassKind::Retained && previous.target == source) {
+            found = previous.width == width && previous.height == height;
+            break;
+        }
+    }
+
+    if (!found) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    UiSurfacePass pass;
+    pass.kind = UiSurfacePassKind::Blur;
+    pass.target = target;
+    pass.width = width;
+    pass.height = height;
+    pass.source = source;
+    pass.sigma = sigma;
     return passes_.TryPushBack(pass);
 }
 

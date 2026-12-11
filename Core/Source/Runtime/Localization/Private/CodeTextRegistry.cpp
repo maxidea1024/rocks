@@ -71,7 +71,7 @@ bool KeyBefore(const RegisteredCodeText& entry, StringView key) noexcept {
 
 } // namespace
 
-CodeTextLookup FindRegisteredCodeText(StringView key, String& out) noexcept {
+CodeTextLookup FindRegisteredCodeText(StringView key, String& out, bool recordMiss) noexcept {
     RegistryState& state = Registry();
     platform::LockGuard lock(state.gate);
     CodeTextLookup lookup;
@@ -84,6 +84,10 @@ CodeTextLookup FindRegisteredCodeText(StringView key, String& out) noexcept {
         }
 
         lookup.found = true;
+        return lookup;
+    }
+
+    if (!recordMiss) {
         return lookup;
     }
 

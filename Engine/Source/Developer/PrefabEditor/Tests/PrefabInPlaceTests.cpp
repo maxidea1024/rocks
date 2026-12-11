@@ -419,11 +419,20 @@ TEST(PrefabInPlace_AnchoredRootTransform) {
     REQUIRE(anchor);
     CHECK(anchor.Value().translation == at.translation);
 
-    // 같은 자리의 강제 다시 spawn과 relative·앵커가 같다.
+    // 같은 자리에 새 원형으로 spawn한 인스턴스와 relative·world 위치가 같다.
     auto other = scene.Place(SecondInstance, at);
     REQUIRE(other);
     const ObjectHandle otherRoot = RootOf(scene.Edit(), scene.Node(other.Value(), scene.ownerNode));
     CHECK(RelativeOf(scene.Edit(), otherRoot).translation == Vec3d(PartX, 0.0, RootHeight));
+    auto worldOf = [&](ObjectHandle handle) noexcept {
+        return scene.Edit().With<SceneComponent>(
+            handle, [](SceneComponent& value) noexcept { return value.WorldLocation(); });
+    };
+    auto inPlaceWorld = worldOf(root);
+    auto spawnedWorld = worldOf(otherRoot);
+    REQUIRE(inPlaceWorld && spawnedWorld);
+    CHECK(inPlaceWorld.Value() == spawnedWorld.Value());
+    CHECK(inPlaceWorld.Value() == at.translation + Vec3d(PartX, 0.0, RootHeight));
 }
 
 // 인스턴스가 지운 노드의 원형 값이 바뀌어도 오류 없이 건너뛴다.

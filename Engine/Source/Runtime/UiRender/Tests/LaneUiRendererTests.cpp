@@ -358,6 +358,48 @@ TEST(UiRender_LaneRendererMovesScenePacketsOnce) {
     REQUIRE(bench.lane.Shutdown());
 }
 
+// 흐림 pass(Docs/Design/UiToolkit 45.6절 5항)는 원본·σ를 렌더 handle로 옮기고 장면·보관 pass로
+// 바뀌지 않는다. 알파 마스크 타깃은 그 읽기 방식으로 명령 텍스처에 간다.
+TEST(UiRender_LaneRendererCopiesBlurPasses) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        auto mask = renderer.CreateRenderTarget(16, 8, UiTextureSampling::AlphaMask);
+        auto blurred = renderer.CreateRenderTarget(16, 8, UiTextureSampling::AlphaMask);
+        auto target = renderer.CreateRenderTarget(32, 16, UiTextureSampling::Image);
+        REQUIRE(mask && blurred && target);
+        REQUIRE(bench.Settle());
+        DrawBatch content(bench.allocator);
+        DrawBatch window(bench.allocator);
+        REQUIRE(BuildBoxes(window, bench.allocator, blurred.Value(), 1));
+        UiDrawBuffer buffer(bench.allocator);
+        REQUIRE(buffer.AddRetainedPass(mask.Value(), 16, 8, {}, content));
+        REQUIRE(buffer.AddBlurPass(mask.Value(), blurred.Value(), 16, 8, 2.5f));
+        REQUIRE(buffer.AddOffscreen(target.Value(), 32, 16, {0, 0, 0, 1}, window));
+        FrameArena arena(bench.allocator);
+        auto packet = renderer.RecordWindows(arena, buffer);
+        REQUIRE(packet);
+        const UiFrameTarget& copy = packet.Value().Targets()[0];
+        REQUIRE(copy.passes.Size() == 2);
+        CHECK(copy.passes[0].kind == UiSurfacePassKind::Retained);
+        CHECK(copy.passes[0].target == renderer.HandleOf(mask.Value()));
+        const UiFramePass& blur = copy.passes[1];
+        CHECK(blur.kind == UiSurfacePassKind::Blur);
+        CHECK(blur.source == renderer.HandleOf(mask.Value()));
+        CHECK(blur.target == renderer.HandleOf(blurred.Value()));
+        CHECK(blur.width == 16 && blur.height == 8 && blur.sigma == 2.5f);
+        CHECK(blur.scenes.IsEmpty() && blur.content.commands.IsEmpty());
+        REQUIRE(!copy.batch.textures.IsEmpty());
+        CHECK(copy.batch.textures[0].sampling == UiTextureSampling::AlphaMask);
+        renderer.ReleaseTexture(mask.Value());
+        renderer.ReleaseTexture(blurred.Value());
+        renderer.ReleaseTexture(target.Value());
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+}
+
 TEST(UiRender_LaneRendererValidatesTargetsAndTextures) {
     LaneBench bench;
     REQUIRE(bench.Start());

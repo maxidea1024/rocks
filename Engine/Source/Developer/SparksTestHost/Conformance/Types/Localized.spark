@@ -1,0 +1,38 @@
+fn Valid(count: int, ratio: float, small: int8, name: string, who: Text) {
+    let a = Loc("Hud.Title", "Title");
+    let b = Loc("Hud.Hp", "HP {Current}/{Max}", Current: count, Max: small);
+    let c = Loc("Hud.Coins", "{Count, plural, one {# coin} other {# coins}}", Count: count);
+    let d = Loc("Hud.Ratio", "{Ratio, number} done", Ratio: ratio);
+    let e = Loc("Hud.Killed", "Killed by {Killer}", Killer: who);
+    let f = Loc("Hud.Name", "Hello {Name}", Name: name);
+    let g = Loc("Hud.Mood", "{Mood, select, happy {Glad} other {Fine}}", Mood: name);
+    let h = Loc("Hud.Josa", "{Who, josa, 이} 왔다", Who: who);
+    let i = Loc("Hud.Ok", "OK", Note: "Pause menu button.", MaxChars: 8);
+    let j = Loc("Hud.Brace", @"Use '{' and ""quotes""", Note: @"Verbatim note");
+    let k = Loc("Hud.Title", "Title");
+    let l = Loc("Hud.Escape", "Tab\there \u{41}");
+    _ = a; _ = b; _ = c; _ = d; _ = e; _ = f; _ = g; _ = h; _ = i; _ = j; _ = k; _ = l;
+}
+
+fn Errors(count: int, maybe: int?, flag: bool, name: string) {
+    _ = Loc("Hud.Only");
+    _ = Loc(name, "Title");
+    _ = Loc("Hud.Dyn", name);
+    _ = Loc("Hud.Old", Current: count);
+    _ = Loc("Bad Key", "Title");
+    _ = Loc("Hud.Empty", "");
+    _ = Loc("Hud.Open", "Open {");
+    _ = Loc("Hud.Reserved", "{Note}", Note: "x");
+    _ = Loc("Hud.NoteDyn", "Hi", Note: name);
+    _ = Loc("Hud.Max", "Hi", MaxChars: 0);
+    _ = Loc("Hud.Missing", "{A} {B}", A: count);
+    _ = Loc("Hud.Extra", "{A}", A: count, B: count);
+    _ = Loc("Hud.NumStr", "{N, plural, other {#}}", N: name);
+    _ = Loc("Hud.SelNum", "{S, select, other {x}}", S: count);
+    _ = Loc("Hud.Lit", "{A}", A: "words");
+    _ = Loc("Hud.Opt", "{A}", A: maybe);
+    _ = Loc("Hud.Bool", "{A}", A: flag);
+    _ = Loc("Hud.Pos", "{A}", count);
+    _ = Loc("Hud.Twice", "{A}", A: 1, A: 2);
+    _ = Loc("Hud.Title", "Other title");
+}

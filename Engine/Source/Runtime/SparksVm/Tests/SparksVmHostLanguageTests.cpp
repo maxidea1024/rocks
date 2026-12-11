@@ -316,4 +316,87 @@ TEST(SparksVmHostLanguage_NewTagSetCanonicalForm) {
     CHECK(execution.LiveBuffers() == 0);
 }
 
+// 가짜 host 값 장부다(Text 해제 hook이 놓은 값을 순서대로 적는다).
+struct TextLedger {
+    uint64 released[8] = {};
+    uint32 count = 0;
+};
+
+void ReleaseLedgerText(void* context, uint64 value) noexcept {
+    TextLedger& ledger = *static_cast<TextLedger*>(context);
+    if (ledger.count < 8) {
+        ledger.released[ledger.count] = value;
+    }
+
+    ++ledger.count;
+}
+
+// NewText(ScriptRuntime 23.2절 b-D5): hook 없이는 WrongContext, 0은 InvalidArgument, 버퍼는 host 값
+// 1 slot(머리 + 8 byte)이고 0 참조로 풀릴 때 hook이 한 번 받는다. 살아 있는 Text가 있으면 hook을
+// 바꿀 수 없다. 컨테이너·struct 원소의 Text도 바깥 버퍼와 함께 풀린다.
+TEST(SparksVmHostLanguage_NewTextAndRelease) {
+    SystemAllocator allocator;
+    TextLedger ledger;
+    {
+        VmExecution execution(allocator);
+        CHECK(execution.NewText(7).Error() == ErrorCode::WrongContext);
+        CHECK(execution.LiveBuffers() == 0);
+        REQUIRE(execution.SetHostValueRelease(&ReleaseLedgerText, &ledger));
+        CHECK(execution.NewText(0).Error() == ErrorCode::InvalidArgument);
+
+        auto made = execution.NewText(7);
+        REQUIRE(made);
+        VmBuffer* text = made.Value();
+        CHECK(text->kind == VmBufferKind::Text);
+        CHECK(text->references == 1);
+        CHECK(VmTextValue(text) == 7);
+        CHECK(VmTextValue(nullptr) == 0);
+        CHECK(execution.LiveTexts() == 1);
+        CHECK(execution.LiveBytes() == VmBufferHeaderBytes + sizeof(uint64));
+        CHECK(!execution.SetHostValueRelease(nullptr, nullptr));
+
+        execution.Retain(text);
+        execution.Release(text);
+        CHECK(ledger.count == 0);
+        execution.Release(text);
+        CHECK(ledger.count == 1);
+        CHECK(ledger.released[0] == 7);
+        CHECK(execution.LiveTexts() == 0);
+        CHECK(execution.LiveBuffers() == 0);
+
+        // 원소 Text: Array<Text>(Buf 1)와 struct Buf 멤버.
+        auto first = execution.NewText(11);
+        auto second = execution.NewText(12);
+        REQUIRE(first);
+        REQUIRE(second);
+        const uint64 elements[] = {static_cast<uint64>(reinterpret_cast<usize>(first.Value())), 0};
+        auto array = execution.NewContainer(
+            VmBufferKind::Array,
+            EncodeContainerMarker(static_cast<uint32>(BytecodeBank::Buf), 1, 0, 0), elements);
+        REQUIRE(array);
+        execution.Release(first.Value()); // 컨테이너가 참조를 더했다
+        VmBuffer* const children[] = {second.Value()};
+        auto shell = execution.NewStruct({}, {}, children);
+        REQUIRE(shell);
+        CHECK(execution.LiveTexts() == 2);
+        execution.Release(array.Value());
+        CHECK(ledger.count == 2);
+        CHECK(ledger.released[1] == 11);
+        execution.Release(shell.Value());
+        CHECK(ledger.count == 3);
+        CHECK(ledger.released[2] == 12);
+        CHECK(execution.LiveBuffers() == 0);
+
+        // Text가 모두 풀리면 hook을 다시 두거나 지울 수 있다(지운 뒤 NewText는 WrongContext).
+        REQUIRE(execution.SetHostValueRelease(&ReleaseLedgerText, &ledger));
+        auto kept = execution.NewText(21);
+        REQUIRE(kept);
+        execution.Release(kept.Value());
+        CHECK(ledger.count == 4);
+        REQUIRE(execution.SetHostValueRelease(nullptr, nullptr));
+        CHECK(execution.NewText(5).Error() == ErrorCode::WrongContext);
+    }
+    CHECK(ledger.count == 4);
+}
+
 } // namespace sparks_vm_host_language_tests_file

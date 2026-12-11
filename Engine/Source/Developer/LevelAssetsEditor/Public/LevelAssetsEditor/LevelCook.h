@@ -2,6 +2,8 @@
 
 #include <AssetCooker/CookProcessor.h>
 #include <LevelAssets/LevelBody.h>
+#include <Core/Move.h>
+#include <Navigation/NavSettingsFingerprint.h>
 
 // LevelAsset 쿠킹 처리기다(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.1절 LP4).
 // 에디터 본문을 정책 없는 임시 Registry로 해석해 Cooked 구성으로 다시 인코딩하고, 본문 Soft 쓰임을
@@ -29,6 +31,10 @@
 //   (void)RegisterLevelCookProcessor(&levelCook, table);   // table의 TypeRegistry를 건다
 namespace rocks {
 
+namespace config {
+class ConfigContext;
+} // namespace config
+
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
     Guid{0x524f434b4c455656ull, 0x0000000000000001ull}};
@@ -41,7 +47,7 @@ inline constexpr NuggetProcessorId LevelCookProcessorId{
 class ROCKS_LEVELASSETSEDITOR_API LevelCookProcessor final : public CookProcessor {
 public:
     explicit LevelCookProcessor(Allocator& allocator) noexcept
-        : allocator_(&allocator), fingerprints_(allocator) {
+        : allocator_(&allocator), fingerprints_(allocator), navigation_(allocator) {
     }
 
     LevelCookProcessor(const LevelCookProcessor&) = delete;
@@ -60,6 +66,15 @@ public:
 
     Result<void> Cook(CookContext& context) const noexcept override;
 
+    // 프로젝트 agent 지문 표를 둔다(Docs/Design/Navigation 5.6절 NV5b2 —
+    // ConfigureLevelCookNavigation이 부른다). 표가 있으면 쿠킹이 옮기는 navigation 데이터를 열어
+    // 런타임에 버려질 agent(열 수 없음· 모르는 이름·지문 다름)를 Warning과 실행 진단으로 알린다.
+    // 표가 없으면 보지 않는다(Debug 로그).
+    void SetNavigationFingerprints(Array<NavAgentFingerprint>&& expected) noexcept {
+        navigation_ = Move(expected);
+        navigationChecked_ = true;
+    }
+
 private:
     struct CachedFingerprint {
         explicit CachedFingerprint(Allocator& allocator) noexcept : value(allocator) {
@@ -75,17 +90,34 @@ private:
 
     friend ROCKS_LEVELASSETSEDITOR_API Result<void>
     RegisterLevelCookProcessor(void* state, CookProcessorTable& table) noexcept;
+    friend ROCKS_LEVELASSETSEDITOR_API Result<void>
+    ConfigureLevelCookNavigation(LevelCookProcessor& processor,
+                                 const config::ConfigContext* settings) noexcept;
 
     Allocator* allocator_;
     // 등록이 건다(처리기 표의 등록소 — 바뀌면 지문 기억을 비운다).
     TypeRegistry* types_ = nullptr;
     // 타입 Guid 순이다.
     mutable Array<CachedFingerprint> fingerprints_;
+    // 프로젝트 agent 지문 표와 검사 여부다.
+    Array<NavAgentFingerprint> navigation_;
+    bool navigationChecked_ = false;
 };
 
 // 쿠킹 처리기 등록이다(state = LevelCookProcessor*, 명령 동안 산다). table의 TypeRegistry를
 // 처리기에 건다. 오류: null state InvalidArgument, CookProcessorTable::Register의 오류.
 ROCKS_LEVELASSETSEDITOR_API Result<void>
 RegisterLevelCookProcessor(void* state, CookProcessorTable& table) noexcept;
+
+// settings의 NavigationSettings로 프로젝트 agent 지문 표를 만들어 processor에 둔다(Docs/Design/
+// Navigation 5.6절 NV5b2 — 제품 쿠킹 처리기 등록이 부른다). 오류(Error 로그): settings null
+// InvalidArgument, NavigationSettings 미등록 NotFound, 이름 pool 없음 NotReady,
+// NavSettingsFingerprints의 오류.
+//
+// 사용 예:
+//   if (auto set = ConfigureLevelCookNavigation(processors.level, processors.settings); !set) ...
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+ConfigureLevelCookNavigation(LevelCookProcessor& processor,
+                             const config::ConfigContext* settings) noexcept;
 
 } // namespace rocks

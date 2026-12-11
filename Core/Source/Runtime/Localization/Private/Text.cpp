@@ -300,7 +300,10 @@ Result<Text> Text::CodeLiteral(StringView key, StringView storedSource,
                      key);
     }
 
-    const StringView source = lookup.found ? registered.View() : storedSource;
+    return NewCodeText(key, lookup.found ? registered.View() : storedSource);
+}
+
+Result<Text> Text::NewCodeText(StringView key, StringView source) noexcept {
     auto created = NewSourceNode(detail::TextKind::Localized, source);
     if (!created) {
         return Result<Text>::Failure(created.Error());
@@ -316,6 +319,44 @@ Result<Text> Text::CodeLiteral(StringView key, StringView storedSource,
     owned.node_->id = CodeKeyTextId(key);
     owned.node_->sourceRevision = CodeTextSourceRevision(source);
     return Result<Text>::Success(Move(owned));
+}
+
+Result<Text> Text::ScriptCode(StringView key, StringView source) noexcept {
+    // 스크립트 컴파일러(S0430)와 등록부(SetCodeTextRegistry)와 같은 규칙이다. 링크가 바이트코드를
+    // 믿지 않고 다시 부른다.
+    if (!IsValidTextKey(key) || source.IsEmpty() || source.ByteCount() > MaxTextLiteralBytes ||
+        platform::FindByte(source.Data(), '\0', source.ByteCount())) {
+        return Result<Text>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = source.ValidateUtf8(); !valid) {
+        return Result<Text>::Failure(valid.Error());
+    }
+
+    detail::TextPatternArgumentSet parsed;
+    if (CheckTextPattern(source, parsed).Failed()) {
+        return Result<Text>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return NewCodeText(key, source);
+}
+
+Result<Text> Text::FindCodeText(StringView key) noexcept {
+    if (!IsValidTextKey(key)) {
+        return Result<Text>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (detail::TextNode* interned = detail::FindInternedCodeText(key)) {
+        return Result<Text>::Success(Text(interned));
+    }
+
+    String registered(detail::DefaultTextAllocator());
+    const detail::CodeTextLookup lookup = detail::FindRegisteredCodeText(key, registered, false);
+    if (!lookup.found) {
+        return Result<Text>::Failure(ErrorCode::NotFound);
+    }
+
+    return NewCodeText(key, registered.View());
 }
 
 Text Text::Integer(int64 value) noexcept {

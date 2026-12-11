@@ -1,5 +1,6 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+#include "RecordingNavigation.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <ContentHashing/DeriveGuid.h>
@@ -15,6 +16,7 @@
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+#include <string.h>
 
 // 편집기 레벨 저장·열기 시험이다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.2절 LP3, 4.4절 LP6):
 // 빈 레벨 두 개(Other·Main)를 새로 만들어 편집 World에 열고 Actor를 더해 저장한다. Main의 Actor는
@@ -675,6 +677,135 @@ TEST(LevelEditing_SaveLevelCopy) {
     auto reopened = OpenLevel(env.allocator, other, *second, FixedId(MainId));
     REQUIRE(reopened);
     CHECK(reopened.Value().actors == 2);
+}
+
+namespace {
+
+// 레벨 에셋의 navigation 필드다.
+struct NavigationField {
+    BulkDataRef ref{};
+    WorldBodyCodec codec = WorldBodyCodec::None;
+    uint64 rawBytes = 0;
+};
+
+NavigationField ReadNavigationField(EditorPackageSet& set, uint64 id) noexcept {
+    NavigationField field;
+    (void)WithBorrow<LevelAsset>(set.Registry(), RepresentativeOf(set, id),
+                                 [&](LevelAsset& asset) noexcept {
+                                     field.ref = asset.navigationData;
+                                     field.codec = asset.navigationCodec;
+                                     field.rawBytes = asset.navigationRawBytes;
+                                     return true;
+                                 });
+    return field;
+}
+
+// id 패키지 navigation bulk가 expected와 같은지다.
+bool StoredNavigationIs(EditorPackageSet& set, uint64 id, Span<const uint8> expected) noexcept {
+    const NavigationField field = ReadNavigationField(set, id);
+    const EditorPackageInfo* info = set.Find(FixedId(id));
+    if (info == nullptr || info->store == nullptr || field.ref.IsEmpty() ||
+        field.codec != WorldBodyCodec::None) {
+        return false;
+    }
+
+    auto bytes = info->store->ReadBulk(field.ref);
+    return bytes && bytes.Value().Size() == expected.Size() &&
+           memcmp(bytes.Value().Data(), expected.Data(), expected.Size()) == 0;
+}
+
+} // namespace
+
+// 저장이 navigation system에서 레벨 데이터를 받아 bulk로 둔다(Docs/Design/Navigation 5.6절):
+// 성공이면 새 byte, 짓지 않은 세션(NotReady)·다른 오류·navigation system 없음이면 옛 byte를 옮긴다,
+// 사본 저장은 사본에만 쓰고 필드·저장소를 되돌린다.
+TEST(LevelEditing_SavesNavigationData) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-save-navigation");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto mainPath = ParseLogicalPath(env.allocator, "/Game/Maps/Main");
+    REQUIRE(mainPath);
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, mainPath.Value(), FixedId(MainId)));
+    String copyPath(env.allocator);
+    REQUIRE(copyPath.TryAssign(project.layout.SavedDirectory()) &&
+            copyPath.TryAppend("/Autosaves/Game/Maps/Main.rasset"));
+
+    level_navigation_test::RecordingNavigation navigation;
+    const uint8 first[] = {1, 2, 3, 4, 5};
+    const uint8 second[] = {9, 8, 7};
+    const uint8 copied[] = {6, 6};
+    UniquePtr<World> world = MakeEditorWorld(env, 9);
+    REQUIRE(world.Get() != nullptr);
+    REQUIRE(world->SetNavigationSystem(&navigation));
+    auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+    REQUIRE(main);
+    const ObjectHandle mainLevel = main.Value().level;
+    CHECK(ReadNavigationField(set, MainId).ref.IsEmpty());
+
+    // 성공이면 새 byte다(대기 tile이 있어도 지금 tile을 저장한다).
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(first)));
+    navigation.exportPending = 2;
+    REQUIRE(SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId)));
+    CHECK(navigation.exports == 1u);
+    CHECK(StoredNavigationIs(set, MainId, Span<const uint8>(first)));
+
+    // 짓지 않은 세션·다른 오류·navigation system 없음은 옛 byte를 옮긴다.
+    navigation.exportBytes.Clear();
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(second)));
+    const ErrorCode kept[] = {ErrorCode::NotReady, ErrorCode::OutOfMemory};
+    for (const ErrorCode error : kept) {
+        navigation.exportError = error;
+        REQUIRE(set.SetDirty(FixedId(MainId), true));
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId)));
+        CHECK(StoredNavigationIs(set, MainId, Span<const uint8>(first)));
+    }
+
+    REQUIRE(world->SetNavigationSystem(nullptr));
+    REQUIRE(set.SetDirty(FixedId(MainId), true));
+    REQUIRE(SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId)));
+    CHECK(StoredNavigationIs(set, MainId, Span<const uint8>(first)));
+    REQUIRE(world->SetNavigationSystem(&navigation));
+    navigation.exportError = ErrorCode::None;
+    navigation.exportPending = 0;
+    REQUIRE(set.SetDirty(FixedId(MainId), true));
+    REQUIRE(SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId)));
+    CHECK(StoredNavigationIs(set, MainId, Span<const uint8>(second)));
+
+    // 사본 저장은 사본에만 새 byte를 쓰고 필드·저장소를 되돌린다.
+    const NavigationField before = ReadNavigationField(set, MainId);
+    const EditorPackageInfo* info = set.Find(FixedId(MainId));
+    REQUIRE(info != nullptr && info->store != nullptr);
+    const usize bulkCount = info->store->Count();
+    navigation.exportBytes.Clear();
+    REQUIRE(navigation.exportBytes.TryAppend(Span<const uint8>(copied)));
+    REQUIRE(SaveLevelCopy(env.allocator, set, *world, mainLevel, FixedId(MainId), copyPath.View()));
+    CHECK(info->store->Count() == bulkCount);
+    const NavigationField after = ReadNavigationField(set, MainId);
+    CHECK(after.ref.SameContent(before.ref));
+    CHECK(StoredNavigationIs(set, MainId, Span<const uint8>(second)));
+    REQUIRE(world->SetNavigationSystem(nullptr));
+
+    // 사본을 다른 집합이 열면 사본 byte다.
+    EditorPackageSet other(env.allocator, config);
+    REQUIRE(other.Initialize());
+    const PackageFingerprint original = set.Find(FixedId(MainId))->fingerprint;
+    REQUIRE(other.OpenFromCopy(FixedId(MainId), copyPath.View(), mainPath.Value(), &original));
+    CHECK(StoredNavigationIs(other, MainId, Span<const uint8>(copied)));
 }
 
 } // namespace level_editing_tests_file

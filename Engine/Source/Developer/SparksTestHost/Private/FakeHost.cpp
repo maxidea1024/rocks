@@ -165,7 +165,7 @@ const SchemaType* FakeFindType(const Compilation& compilation, StringView name,
 
 FakeHost::FakeHost(Allocator& allocator, const Compilation& compilation) noexcept
     : allocator_(&allocator), compilation_(compilation), bindings_(allocator), objects_(allocator),
-      names_(allocator), trace_(allocator) {
+      names_(allocator), texts_(allocator), trace_(allocator) {
     // 묶음 번호 0은 비워 둔다(AppendName의 type 0은 Name·Tag다).
     if (!bindings_.TryPushBack(FakeBinding(allocator))) {
         outOfMemory_ = true;
@@ -408,9 +408,26 @@ Result<VmHostBinding> FakeHost::Bind(const VmBindRequest& request,
             return Result<VmHostBinding>::Failure(ErrorCode::InvalidArgument);
         }
 
-        // Tag·Soft<T>는 이름(Scalar), 하드 참조는 객체(Ref)다.
+        // Tag·Soft<T>는 이름(Scalar), Text(`Loc` — 글자 `키\n원문`)는 Buf, 하드 참조는 객체(Ref)다.
         const bool named = request.name == "Tag" || request.name.StartsWith("Soft<");
-        expected.Append(named ? ">n" : ">x");
+        const bool loc = request.name == "Text";
+        if (loc) {
+            bool split = false;
+            for (usize at = 0; at < request.literal.ByteCount() && !split; ++at) {
+                split = request.literal.Data()[at] == '\n';
+            }
+
+            if (!split) {
+                reason.Append("a Loc literal without a source text");
+                return Result<VmHostBinding>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (!binding.arguments.TryAssign(request.namedArguments)) {
+                return Result<VmHostBinding>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        expected.Append(named ? ">n" : loc ? ">s" : ">x");
         resultType = request.name;
         String text(*allocator_);
         if (!text.TryAssign(request.literal) || !names_.TryPushBack(static_cast<String&&>(text))) {
@@ -1039,6 +1056,10 @@ VmFaultKind FakeHost::CallNative(VmHostCall& call) noexcept {
 
 VmFaultKind FakeHost::MakeLiteral(VmHostCall& call) noexcept {
     const FakeBinding& binding = bindings_[call.Binding()];
+    if (binding.resultType.View() == "Text") {
+        return MakeText(call, binding);
+    }
+
     if ((binding.bank == FakeScalarBank ? call.Scalars().Size() : call.Refs().Size()) < 1) {
         return VmFaultKind::ContractViolation;
     }
@@ -1056,6 +1077,167 @@ VmFaultKind FakeHost::MakeLiteral(VmHostCall& call) noexcept {
 
     call.Refs()[0] = created;
     return VmFaultKind::None;
+}
+
+VmFaultKind FakeHost::MakeText(VmHostCall& call, const FakeBinding& binding) noexcept {
+    const StringView glyph = names_[binding.literal - 1].View();
+    usize split = 0;
+    while (glyph.Data()[split] != '\n') {
+        ++split;
+    }
+
+    const StringView source(glyph.Data() + split + 1, glyph.ByteCount() - split - 1);
+    const StringView table = binding.arguments.View();
+    StringBuilder<128> text(*allocator_);
+    // 원문의 `{이름}`(이름은 글자·숫자만)을 인자 표에서 찾아 값으로 바꾼다. 결과 글자가 비어도
+    // null이 아니다(엔진 `Loc`은 푼 뒤에야 비었는지 안다 — ScriptRuntime 23.9절). 인자 표 순서가
+    // 창의 bank별 순서다(SparksBytecode NEWLIT).
+    auto append = [&](StringView name) noexcept {
+        uint32 scalar = 0;
+        uint32 buffer = 0;
+        usize at = 0;
+        while (at < table.ByteCount()) {
+            usize end = at;
+            while (end < table.ByteCount() && table.Data()[end] != ';') {
+                ++end;
+            }
+
+            const StringView entry(table.Data() + at, end - at);
+            usize equals = 0;
+            while (equals < entry.ByteCount() && entry.Data()[equals] != '=') {
+                ++equals;
+            }
+
+            if (equals + 1 >= entry.ByteCount()) {
+                return false;
+            }
+
+            const char bank = entry.Data()[equals + 1];
+            const StringView kind(entry.Data() + equals + 2, entry.ByteCount() - equals - 2);
+            if (StringView(entry.Data(), equals) == name) {
+                if (bank == 's') {
+                    if (scalar >= call.Scalars().Size() || kind.IsEmpty()) {
+                        return false;
+                    }
+
+                    const uint64 bits = call.Scalars()[scalar];
+                    if (kind.Data()[0] == 'i') {
+                        text.AppendFormat("{}", static_cast<int64>(bits));
+                    } else if (kind.Data()[0] == 'u') {
+                        text.AppendFormat("{}", bits);
+                    } else {
+                        text.AppendFormat("{}", platform::BitCast<double>(bits));
+                    }
+
+                    return true;
+                }
+
+                if (bank != 'b' || buffer >= call.Buffers().Size()) {
+                    return false;
+                }
+
+                const VmBuffer* value = call.Buffers()[buffer];
+                if (kind == "s" && (value == nullptr || value->kind == VmBufferKind::String)) {
+                    text.Append(VmStringOf(value));
+                    return true;
+                }
+
+                StringView inner;
+                if (kind == "t" && (value == nullptr || (value->kind == VmBufferKind::Text &&
+                                                         TextOf(VmTextValue(value), inner)))) {
+                    text.Append(inner);
+                    return true;
+                }
+
+                return false;
+            }
+
+            scalar += bank == 's' ? 1 : 0;
+            buffer += bank == 'b' ? 1 : 0;
+            at = end + 1;
+        }
+
+        return false;
+    };
+    usize plain = 0;
+    for (usize at = 0; at < source.ByteCount(); ++at) {
+        if (source.Data()[at] != '{') {
+            continue;
+        }
+
+        usize end = at + 1;
+        while (end < source.ByteCount() &&
+               ((source.Data()[end] >= 'A' && source.Data()[end] <= 'Z') ||
+                (source.Data()[end] >= 'a' && source.Data()[end] <= 'z') ||
+                (source.Data()[end] >= '0' && source.Data()[end] <= '9'))) {
+            ++end;
+        }
+
+        if (end == at + 1 || end >= source.ByteCount() || source.Data()[end] != '}') {
+            continue;
+        }
+
+        text.Append(StringView(source.Data() + plain, at - plain));
+        if (!append(StringView(source.Data() + at + 1, end - at - 1))) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        plain = end + 1;
+        at = end;
+    }
+
+    text.Append(StringView(source.Data() + plain, source.ByteCount() - plain));
+    if (text.HasFailed()) {
+        call.Fail(ErrorCode::OutOfMemory);
+        return VmFaultKind::None;
+    }
+
+    FakeText entry{String(*allocator_), true};
+    if (!entry.text.TryAssign(text.View()) || !texts_.TryPushBack(static_cast<FakeText&&>(entry))) {
+        call.Fail(ErrorCode::OutOfMemory);
+        return VmFaultKind::None;
+    }
+
+    auto made = call.Execution().NewText(texts_.Size());
+    if (!made) {
+        texts_[texts_.Size() - 1].live = false;
+        if (made.Error() == ErrorCode::OutOfMemory) {
+            call.Fail(ErrorCode::OutOfMemory);
+            return VmFaultKind::None;
+        }
+
+        return VmFaultKind::ContractViolation;
+    }
+
+    return call.PutBuffer(0, made.Value()) ? VmFaultKind::None : VmFaultKind::ContractViolation;
+}
+
+void FakeHost::ReleaseTextValue(void* context, uint64 value) noexcept {
+    FakeHost& host = *static_cast<FakeHost*>(context);
+    if (value == 0 || value > host.texts_.Size() || !host.texts_[value - 1].live) {
+        ++host.releaseAnomalies_;
+        return;
+    }
+
+    host.texts_[value - 1].live = false;
+}
+
+uint32 FakeHost::LiveTexts() const noexcept {
+    uint32 count = 0;
+    for (const FakeText& text : texts_) {
+        count += text.live ? 1 : 0;
+    }
+
+    return count;
+}
+
+bool FakeHost::TextOf(uint64 value, StringView& out) const noexcept {
+    if (value == 0 || value > texts_.Size() || !texts_[value - 1].live) {
+        return false;
+    }
+
+    out = texts_[value - 1].text.View();
+    return true;
 }
 
 StringView FakeHost::BaseOf(StringView type) const noexcept {

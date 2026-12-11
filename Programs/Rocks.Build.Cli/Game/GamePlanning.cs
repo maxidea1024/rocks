@@ -122,8 +122,28 @@ internal static class GamePlanning
                 "(the prebuilt engine libraries use the configuration default).");
         }
 
-        var moduleSet = DescriptorModuleSet.Resolve(DescriptorOwner.ForProject(descriptor, rules.Target.Name, rules.Target.Plugins),
-            availablePlugins, toolchain.Platform, configuration, rules.Target.Kind);
+        // Editor 타깃은 SDK 엔진 플러그인 기술자(Editor 변형과 함께 Engine/Plugins에 실린다)를 미리 빌드한 플러그인으로 함께 푼다(Docs/Design/
+        // RocksStrata 30.4절 4). Game 타깃은 엔진 플러그인을 보지 않는다(SDK Game 변형은 엔진 플러그인을 싣지 않는다 — 30.7절).
+        IReadOnlyList<PluginDescriptor> plugins = availablePlugins;
+        var prebuilt = new HashSet<string>(StringComparer.Ordinal);
+        if (editor)
+        {
+            IReadOnlyList<PluginDescriptor> enginePlugins = PluginCatalog.Discover([Path.Combine(sdk, "Engine", "Plugins")]);
+            plugins = [.. enginePlugins, .. availablePlugins];
+            prebuilt.UnionWith(enginePlugins.Select(plugin => plugin.Name));
+        }
+
+        var moduleSet = DescriptorModuleSet.Resolve(
+            DescriptorOwner.ForProject(descriptor, rules.Target.Name, rules.Target.Plugins) with { PrebuiltPlugins = prebuilt },
+            plugins, toolchain.Platform, configuration, rules.Target.Kind);
+        if (editorLink is not null)
+        {
+            editorLink = editorLink with
+            {
+                Base = editorLink.Base with { EnginePlugins = EnginePlugins(rules.Target, moduleSet, sdkConfiguration.Editor!) }
+            };
+        }
+
         var projectModules = moduleSet.Apply(rules.Modules, rules.Target.Modules);
         // SDK 모듈은 다시 생성하지 않는다. 리플렉션 모듈이면 descriptor·명세를 ImportedMetadata로 넘긴다. 타입별 본문·등록 함수 등 생성
         // 소스의 object는 SDK 라이브러리(PrebuiltLibraries)에 들어 있으므로 ReflectionSources는 비어 있다 — 게임 소유 모듈만 자기 생성
@@ -193,7 +213,33 @@ internal static class GamePlanning
         }
 
         ModularTargetPlugin[] plugins = [.. target.Plugins.Select(plugin => new ModularTargetPlugin(plugin.Name, plugin.Enabled))];
-        return new(variant.Target, new ModularBase(variant.BuildId, variant.EngineVersion, variant.ToolchainFingerprint, variant.MaxOrder + 1, plugins));
+        return new(variant.Target, new ModularBase(variant.BuildId, variant.EngineVersion, variant.ToolchainFingerprint, variant.MaxOrder + 1, plugins,
+            []));
+    }
+
+    // 프로젝트가 켠 엔진 플러그인 가운데 이번 문맥에 들어가는 모듈이 있는 것의 프로젝트 manifest 엔진 항목이다(이름 순, Docs/Design/RocksStrata
+    // 30.4절 4). 그 플러그인은 SDK Editor 변형 실행 파일 manifest가 실어야 하고(경로는 그 항목 그대로) 그 모듈은 Editor 변형 모듈 선언에
+    // 있어야 한다. 아니면 SDK를 다시 내보내라는 오류다(30.4절 1 — Editor 타깃이 켠 엔진 플러그인만 실린다).
+    private static IReadOnlyList<ModularEnginePlugin> EnginePlugins(TargetRules target, DescriptorModuleSet moduleSet, SdkEditorVariant variant)
+    {
+        var carriedModules = variant.Modules.Select(module => module.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<ModularEnginePlugin>();
+        foreach (var plugin in moduleSet.IncludedPrebuiltModules.GroupBy(module => module.OwnerName, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            SdkEditorPlugin? carried = variant.Plugins.FirstOrDefault(entry => string.Equals(entry.Name, plugin.Key, StringComparison.Ordinal));
+            string? missing = plugin.Select(module => module.Name).FirstOrDefault(name => !carriedModules.Contains(name));
+            if (carried is null || missing is not null)
+            {
+                throw new ArgumentException($"Target {target.Name}: engine plugin {plugin.Key} is enabled for this project, but the installed SDK " +
+                    $"Editor variant does not carry it{(missing is null ? "" : $" (module {missing})")}; enable it in the SDK's {variant.Target} " +
+                    "target and export the SDK again, or disable it for the project.");
+            }
+
+            entries.Add(new(carried.Name, carried.Manifest));
+        }
+
+        return entries;
     }
 
     /// <summary>

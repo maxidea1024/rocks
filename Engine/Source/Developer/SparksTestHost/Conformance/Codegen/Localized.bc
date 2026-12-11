@@ -1,0 +1,35 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content b3d16923500c2ceeacf1e67d61229fab08df49fce5b5027240a244a4913ff255
+interface d78a583c2dae426c5bb5048a7da1eaa59a504c0615aeb3cd94fa222c2d44b907
+t0 = "Texts"
+t1 = "Hud.Title"
+t2 = "Title"
+t3 = "Hud.Title\nTitle"
+t4 = "Text"
+t5 = "Hud.Hp"
+t6 = "HP {Current}/{Max} {Ratio} {Name} {Who}"
+t7 = "Hud.Hp\nHP {Current}/{Max} {Ratio} {Name} {Who}"
+t8 = "Current=si64;Max=su8;Ratio=sf64;Name=bs;Who=bt"
+t9 = "sparks 0.4.0"
+t10 = "Main"
+ref0 = literal Text "Hud.Title\nTitle"
+ref1 = literal Text "Hud.Hp\nHP {Current}/{Max} {Ratio} {Name} {Who}" args "Current=si64;Max=su8;Ratio=sf64;Name=bs;Who=bt"
+
+function Texts  scalar=3/6 ref=0/0 buf=5/7 params=3/0/2 returns bx1
+  body c2ffadd721bc09c105e1a2b89b3d3b8b54304067b79175c7bf464fa301e63fce
+  0000  LOADSTR  b2, t1    ; 2:21
+  0001  LOADSTR  b3, t2    ; 2:34
+  0002  NEWLIT  b4, ref0 args 0    ; 2:17
+  0004  MOV.B  b2, b4    ; 2:5
+  0005  LOADSTR  b2, t5    ; 3:18
+  0006  LOADSTR  b3, t6    ; 3:28
+  0007  MOV.S  s3, s0    ; 3:14
+  0008  MOV.S  s4, s2    ; 3:14
+  0009  MOV.S  s5, s1    ; 3:14
+  0010  MOV.B  b5, b0    ; 3:14
+  0011  MOV.B  b6, b1    ; 3:14
+  0012  NEWLIT  b4, ref1 args 5    ; 3:14
+  0014  MOV.B  b2, b4    ; 3:5
+  0015  RET  b2 x1    ; 6:5

@@ -202,6 +202,9 @@ public:
     // 레벨 navigation 데이터를 붙인다·뗀다(5.4·5.5절 — World가 부른다).
     void OnLevelAdopting(ObjectHandle level, Span<const uint8> data) noexcept override;
     void OnLevelRemoving(ObjectHandle level) noexcept override;
+    // level의 경계 volume tile을 레벨 데이터로 쓴다(5.6절 — 편집기 저장). 이 세션에서 짓지 않았으면
+    // NotReady다. 성공 값은 대기 중·짓는 중 좌표 수다.
+    Result<uint32> ExportLevelData(ObjectHandle level, Array<uint8>& out) noexcept override;
 
     // 레벨 navigation 데이터가 붙은 레벨 수다(5.5절 — 쓸 agent 몫이 하나라도 붙은 레벨).
     usize AttachedLevelCount() const noexcept;
@@ -262,8 +265,18 @@ private:
     bool RequeueKeptTiles(uint64 replaced) noexcept;
     // 활성 tile 모드가 아닌데 invoker를 등록하면 처음 한 번 이유를 알린다.
     void LogInvokerMode() noexcept;
-    // 레벨 데이터를 열고 agent마다 붙여 기록한다(5.5절). 쓸 몫이 하나도 없으면 거짓이다(Warning).
-    bool AttachLevel(ObjectHandle level, Span<const uint8> data) noexcept;
+    // 레벨 데이터 붙이기 결과다(5.5절).
+    enum class LevelAttach : uint8 {
+        // 한 agent 이상 붙여 기록했다.
+        Attached,
+        // 데이터가 걷는 영역 없음 표지다(모든 agent의 상자 0 — 경계 volume 없는 레벨).
+        NoArea,
+        // 쓸 몫이 하나도 없다(Warning을 냈다).
+        Unusable,
+    };
+
+    // 레벨 데이터를 열고 agent마다 붙여 기록한다(5.5절).
+    LevelAttach AttachLevel(ObjectHandle level, Span<const uint8> data) noexcept;
     // agent 하나의 데이터를 붙이고 part에 기록한다(데이터만 있는 navmesh 만들기, 재배치, 경계, 자리
     // 키우기, 쌓기). 버리면 거짓이다(Warning).
     bool AttachLevelAgent(ObjectHandle level, const NavLevelAgent& data, usize agent,
