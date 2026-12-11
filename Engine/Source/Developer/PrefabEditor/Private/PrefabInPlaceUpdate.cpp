@@ -77,6 +77,21 @@ constexpr StringView ReasonTopRoot =
     "a changed unit is the attachment or the unanchored transform of a top-level root (C3)";
 constexpr StringView ReasonUnplannable =
     "a changed unit is a structure field or a value that cannot be written in place (C3)";
+constexpr StringView ReasonAsset = "the next archetype is of another prefab or configuration";
+
+// 계획한 단위 하나다(쓰기가 실패하면 원형 A 값으로 다시 계획한다 — 16.27절 R1).
+struct InPlaceUnit {
+    explicit InPlaceUnit(Allocator& allocator) noexcept : chain(allocator), key(allocator) {
+    }
+
+    usize node = 0;
+    Array<Guid> chain;
+    bool keyed = false;
+    ValueKind keyKind = ValueKind::Opaque;
+    Array<uint8> key;
+    // 이 단위가 들어간 계획 번호다(계획은 단위 순서로 붙어 번호가 줄지 않는다).
+    usize plan = 0;
+};
 
 // 노드마다 A·B 차이를 찾아 S가 덮지 않는 단위를 계획한다(16.24.3절).
 class InPlaceDiff {
@@ -87,7 +102,7 @@ public:
         : allocator_(allocator), before_(before), current_(current), record_(record), asset_(asset),
           planner_(allocator, world, after, record.instanceGuid, record.nodes.View()),
           beforeTable_(allocator), beforeIndex_(allocator), afterIndex_(allocator),
-          baseIndex_(allocator), diffKeys_(allocator) {
+          baseIndex_(allocator), diffKeys_(allocator), units_(allocator) {
         entityGuidField_ = InPlaceFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
     }
 
@@ -98,7 +113,13 @@ public:
         return planner_;
     }
 
+    Span<const InPlaceUnit> Units() const noexcept {
+        return units_.View();
+    }
+
 private:
+    // S의 node 항목이 검토 항목인지다(노드 타입 행이 없거나 버전이 다름 — spawn이 적용하지 않았다).
+    bool ReviewNode(usize node) noexcept;
     Result<void> PlanNode(usize node) noexcept;
     Result<void> CompareEvents() noexcept;
     static Result<void> VisitUnit(Span<const Guid> unit, void* user) noexcept;
@@ -129,6 +150,7 @@ private:
     RecordUnitIndex afterIndex_;
     RecordUnitIndex baseIndex_;
     Array<Span<const uint8>> diffKeys_;
+    Array<InPlaceUnit> units_;
     Guid entityGuidField_;
     // 지금 노드와 그 스키마, 단위 순서 커서다.
     usize node_ = 0;
@@ -150,8 +172,19 @@ void InPlaceDiff::Reject(StringView reason) noexcept {
     rejected_ = true;
     Log::Debug(LogPrefabInPlace,
                "Prefab {Prefab} instance {Instance} is respawned instead of updated in place: "
-               "{Reason} (node {Node})",
-               asset_.value, record_.instanceGuid, reason, node_);
+               "{Reason} (node {Node} {NodeGuid})",
+               asset_.value, record_.instanceGuid, reason, node_, before_.NodeInfo()[node_].node);
+}
+
+bool InPlaceDiff::ReviewNode(usize node) noexcept {
+    const TypeSchema& schema = planner_.NodeType(node).Schema();
+    for (const PrefabTypeVersion& row : current_.typeVersions) {
+        if (row.type == schema.id) {
+            return row.version != schema.version;
+        }
+    }
+
+    return true;
 }
 
 Result<bool> InPlaceDiff::Plan() noexcept {
@@ -202,6 +235,14 @@ Result<bool> InPlaceDiff::Plan() noexcept {
         // 지운 노드(그 Outer 자손·만들지 않은 노드 포함)는 건너뛴다.
         if (!planner_.Alive(node)) {
             continue;
+        }
+
+        // 검토 항목은 spawn이 적용하지 않아 지금 값이 A다 — 다시 spawn(B + S)도 적용하지 않으므로
+        // 덮지 않는다(16.27절 M1).
+        const bool hasEntries = valuesBegin_ != valuesEnd_ || keysBegin_ != keysEnd_;
+        if (hasEntries && ReviewNode(node)) {
+            valuesBegin_ = valuesEnd_;
+            keysBegin_ = keysEnd_;
         }
 
         if (auto planned = PlanNode(node); !planned) {
@@ -498,9 +539,57 @@ Result<void> InPlaceDiff::PlanChanged(Span<const Guid> unit, const FieldSchema& 
         }
 
         Reject(ReasonUnplannable);
+        return Result<void>::Success();
     }
 
-    return Result<void>::Success();
+    // 되돌리기용 기록이다(빈 계획이 버려져도 다시 계획하면 빈 계획이라 해가 없다).
+    InPlaceUnit record(allocator_);
+    record.node = node_;
+    record.plan = planner_.PlanCount() == 0 ? 0 : planner_.PlanCount() - 1;
+    if (!record.chain.TryAppend(unit)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (key != nullptr) {
+        record.keyed = true;
+        record.keyKind = key->kind;
+        if (!record.key.TryAppend(key->wire)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return units_.TryPushBack(Move(record));
+}
+
+// 계획 0..last가 쓴 단위를 원형 A 값으로 다시 쓴다(쓰기 실패·재결합 실패 뒤 — 16.27절 R1). 지금
+// 상태에서 계획해야 맞다(쓰기 전 계획은 지금 값이 A라 빈 계획이다).
+Result<void> RestoreWritten(Allocator& allocator, World& world, const PrefabArchetype& before,
+                            const PrefabInstanceRecord& record, Span<const InPlaceUnit> units,
+                            usize last) noexcept {
+    using prefab_editor_detail::PrefabRevertRejection;
+
+    prefab_editor_detail::PrefabRevertPlanner undo(allocator, world, before, record.instanceGuid,
+                                                   record.nodes.View());
+    if (auto begun = undo.Begin(); !begun) {
+        return begun;
+    }
+
+    for (const InPlaceUnit& unit : units) {
+        if (unit.plan > last) {
+            break;
+        }
+
+        const PathKey key{unit.keyKind, unit.key.View()};
+        const Span<const PathKey> keys =
+            unit.keyed ? Span<const PathKey>(&key, 1) : Span<const PathKey>();
+        PrefabRevertRejection rejection = PrefabRevertRejection::None;
+        if (auto planned = undo.PlanUnit(unit.node, unit.chain.View(), keys, rejection); !planned) {
+            return planned;
+        }
+    }
+
+    usize applied = 0;
+    return undo.Apply(applied);
 }
 
 } // namespace
@@ -536,6 +625,12 @@ UpdatePrefabInstanceInPlace(PrefabRespawnPrepared& prepared,
         return respawn(ReasonShape);
     }
 
+    // 재결합(RebindInstanceArchetype)의 에셋·구성 조건은 쓰기 전에 본다(그 뒤 재결합 실패는 계약
+    // 위반뿐이다 — 16.27절 R1).
+    if (next->Asset() != record->asset || next->Configuration() != before.Configuration()) {
+        return respawn(ReasonAsset);
+    }
+
     // C4: S가 인스턴스 상태를 다 담았다(수집이 진단만 하고 기록하지 못한 상태가 없다).
     for (const PrefabOverrideIssue& issue : prepared.captureIssues) {
         if (issue.entry == PrefabOverrideBodyEntry) {
@@ -562,24 +657,60 @@ UpdatePrefabInstanceInPlace(PrefabRespawnPrepared& prepared,
 
     const Guid instanceGuid = record->instanceGuid;
     prefab_editor_detail::PrefabRevertPlanner& planner = diff.Planner();
+    // 쓰기 동안 관찰자가 이 인스턴스를 바꾸는 것은 계약 위반이다(PrefabRebase.h) — 쓴 뒤 다시
+    // 찾는다.
+    auto lost = [&]() noexcept {
+        Log::Error(LogPrefabInPlace,
+                   "Prefab {Prefab} instance {Instance} disappeared while it was updated in place; "
+                   "a change observer must not destroy or respawn the instance it is notified for",
+                   asset.value, instanceGuid);
+        return Out::Failure(ErrorCode::StaleHandle);
+    };
+
+    // 계획 0..last가 쓴 단위를 A 값으로 되돌리고 다시 spawn으로 보낸다.
+    auto fallBack = [&](usize last, StringView step, ErrorCode error) noexcept {
+        const PrefabInstanceRecord* current = prefabs.FindInstance(prepared.id);
+        if (current == nullptr) {
+            return lost();
+        }
+
+        if (auto restored = RestoreWritten(allocator, world, before, *current, diff.Units(), last);
+            !restored) {
+            Log::Error(LogPrefabInPlace,
+                       "Prefab {Prefab} instance {Instance} in-place update failed to {Step} "
+                       "({Error}) and could not restore the written units ({Restore}); partially "
+                       "written units remain until the instance is respawned",
+                       asset.value, instanceGuid, step, ErrorCodeName(error),
+                       ErrorCodeName(restored.Error()));
+        } else {
+            Log::Warning(LogPrefabInPlace,
+                         "Prefab {Prefab} instance {Instance} in-place update failed to {Step} "
+                         "({Error}); the written units were restored and the instance is "
+                         "respawned instead",
+                         asset.value, instanceGuid, step, ErrorCodeName(error));
+        }
+
+        return Out::Success(PrefabInPlaceOutcome::Respawn);
+    };
+
     usize applied = 0;
     if (auto written = planner.Apply(applied); !written) {
-        Log::Warning(LogPrefabInPlace,
-                     "Prefab {Prefab} instance {Instance} in-place update stopped at node {Node} "
-                     "field {Field} ({Error}); units written before stay and the instance is "
-                     "respawned instead",
-                     asset.value, instanceGuid, planner.PlanNode(applied),
-                     planner.PlanField(applied), ErrorCodeName(written.Error()));
-        return Out::Success(PrefabInPlaceOutcome::Respawn);
+        // 멈춘 자리는 Debug로, 결과(되돌림·다시 spawn)는 fallBack이 Warning·Error 하나로 낸다.
+        Log::Debug(LogPrefabInPlace,
+                   "Prefab {Prefab} instance {Instance} in-place write stopped at node {Node} "
+                   "field {Field}",
+                   asset.value, instanceGuid, planner.PlanNode(applied),
+                   planner.PlanField(applied));
+        return fallBack(applied, "write the changed units", written.Error());
     }
 
-    // 쓰기가 끝났다 — 추적 항목 원형을 바꾼다(실패면 다시 spawn이 S로 맞춘다).
+    if (prefabs.FindInstance(prepared.id) == nullptr) {
+        return lost();
+    }
+
+    // 쓰기가 끝났다 — 추적 항목 원형을 바꾼다(조건은 위에서 봤다 — 실패는 계약 위반).
     if (auto rebound = prefabs.RebindInstanceArchetype(prepared.id, next); !rebound) {
-        Log::Warning(LogPrefabInPlace,
-                     "Prefab {Prefab} instance {Instance} in-place update could not rebind the "
-                     "archetype ({Error}); the instance is respawned instead",
-                     asset.value, instanceGuid, ErrorCodeName(rebound.Error()));
-        return Out::Success(PrefabInPlaceOutcome::Respawn);
+        return fallBack(planner.PlanCount(), "rebind the archetype", rebound.Error());
     }
 
     return Out::Success(PrefabInPlaceOutcome::Updated);
