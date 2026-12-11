@@ -125,6 +125,8 @@ PF6e3a 시험:
 
 #### 15.29.18 PF6e3b 상세(개정 40)
 
+개정 42: API·공통 절차·빼기는 15.29.20절이 정본이다(층 재료를 원형이 쥠, 수집 `removed`, 전용 행 훑기, 되돌린 뒤 행 다시 잇기). 아래 더하기 규칙·경계·시험 목록은 15.29.20의 추가와 함께 유효하다.
+
 세션의 variant 인스턴스·중첩 인스턴스 아래에 추가 중첩 G를 더하고 뺀다. 추적 항목(원형·노드 표)은 spawn 때 고정이므로 **인스턴스를 다시 spawn**한다: 다음 배치 기록 P'을 만들고 → 인스턴스 Actor를 파괴 → Settle → `SpawnPrefabPlacement(P')`(층 원형 길 — 15.29.15) → 본문 행 다시 잇기 → 세션 id 바꾸기. 같은 부품이 undo(더하기 전 기록으로 다시 spawn)도 한다.
 
 **API**(`PrefabEditor/PrefabNestedEdit.h` 새 파일):
@@ -200,3 +202,81 @@ RemovePrefabAddedNested(PrefabEditSession& session, const PrefabInstanceEditInpu
 - **권장 R3 — 상주 lease**: 층 원형은 추적 항목만 쥐어 상주 lease 수명을 따를 수 없다. `SpawnPrefabPlacement`는 lease 있는 공급 + NestedInstance를, `MakePlacementLayeredArchetype`은 lease 있는 G 공급을 `Unsupported`와 Error 로그로 거부한다(lease를 조용히 버리지 않는다). 상주 공급은 지금 Cooked 구성(`PrefabSubsystem`)뿐이고 Editor 구성 + 상주 공급 시험 장면은 AssetManager 쿠킹 장면이 필요해 시험은 두지 않는다(검사 한 줄 — Cooked는 spawn이 NestedInstance를 `Unsupported`로 먼저 거부한다).
 - **사소**: `CheckNestedInput` 주석을 그 함수 위로 되돌림(S1). 세션 밖 Warning은 검사가 모두 끝난 뒤(본문 bulk 두기 직전)로 옮겨 실패한 저장은 경고를 남기지 않는다(S2). spawn 층 계약 로그에 instanceGuid가 0이면 발급 자리라고 적는다(S4). 원형을 받는 `SpawnPrefabPlacement` 판(S3)은 PF6e3b에서 다룬다(15.29.20).
 - 검증: EngineTests Debug, `--filter Prefab` 272개·`--filter World` 380개·`--filter Level` 130개 통과.
+
+#### 15.29.20 PF6e3b 상세 교차검증 반영(개정 42)
+
+필수 둘·권장 일곱·사소 다섯을 반영한다. 15.29.18의 API·공통 절차·빼기는 **아래가 정본**이다(더하기 규칙·경계는 그대로).
+
+**층 재료를 원형이 쥔다**(R1·R5·S3): 층 원형이 만든 재료를 그대로 다시 쓰면 빼기·더하기·undo의 노드 대응이 정확하고 기준·G의 revision을 다시 볼 필요가 없다.
+
+- `PrefabLayeredNested`에 `SharedPtr<const PrefabArchetype> archetype`(그 G의 펼친 원형)을, 층 원형에 `LayeredBase() → const SharedPtr<const PrefabArchetype>&`(기준 원형 — 평범한 원형은 null)를 둔다. `MakePrefabLayeredArchetype`이 채운다. `MatchPrefabLayeredNested`는 이 칸을 보지 않는다.
+- 다음 원형 = `MakePrefabLayeredArchetype(지금 LayeredBase() 또는 평범한 record->archetype, 다음 뼈대, 남은 층 재료 + 새 G 원형)`. 남은 NestedInstance가 없으면 다음 원형 = 기준 원형이다. 공급(`resolve`)은 새 G에만 부른다 — 더하기·빼기는 기준 revision을 갈아타지 않는다(`SpawnPrefabPlacement`와 다르다).
+- 다시 spawn은 `SpawnPrefabPlacement`가 아니라 다음 원형으로 `SpawnPrefabArchetype`을 직접 부른다(level·transform·instanceGuid·tracked·overrides·issues는 `SpawnPrefabPlacement`와 같게, variant는 열기처럼 `clearUnmatchedEntities` 켬). 원형을 두 번 만들지 않는다.
+
+**API**(15.29.18을 바꿈):
+
+```cpp
+// 다시 spawn 한 번의 전후 기록이다(undo·redo 입력).
+struct PrefabInstanceEditState {
+    explicit PrefabInstanceEditState(Allocator& allocator) noexcept;
+    PrefabPlacement placement;                  // 그때 Capture한 기록
+    SharedPtr<const PrefabArchetype> archetype; // 그때 인스턴스 원형(record->archetype)
+};
+
+struct PrefabInstanceEditInput {
+    PrefabLevelPlacements* placements = nullptr;
+    PrefabInstanceId instance;                   // 세션 Variant() 또는 Nested()의 원소
+    PrefabPlacementCaptureInput capture;         // 세션 fill — guids는 저장과 같은 세션 표(빔 InvalidArgument)
+    Array<PrefabOverrideIssue>* issues = nullptr;
+    PrefabInstanceEditState* before = nullptr;   // 있으면 바꾸기 전 상태를 받는다
+    PrefabInstanceId* current = nullptr;         // 있으면 실패에도 지금 살아 있는 id(새·되돌린·무효)를 받는다
+};
+
+// state(undo 기록)로 다시 spawn한다 — 원형은 state.archetype 그대로.
+Result<PrefabInstanceId> RespawnPrefabEditInstance(PrefabEditSession&, const PrefabInstanceEditInput&,
+                                                   const PrefabInstanceEditState& state, AssetDiagnostic* = nullptr) noexcept;
+Result<PrefabInstanceId> AddPrefabAddedNested(PrefabEditSession&, const PrefabInstanceEditInput&, Guid node,
+                                              AssetId prefab, const Transform& transform, AssetDiagnostic* = nullptr) noexcept;
+Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession&, const PrefabInstanceEditInput&, Guid node,
+                                                 AssetDiagnostic* = nullptr) noexcept;
+```
+
+**수집 입력 `removed`**(R2): `PrefabCollectInput::removed`(`Span<const ObjectHandle>`) — 수집이 `excluded_`에 넣어 그 객체를 가리키는 참조를 null과 `PrefabReferenceToRemovedNode`로 쓴다(파괴 대기와 같은 규칙). 빼기는 G 층 노드 handle 전부(Actor·Component·그 밖 객체 노드)와 아래 S1의 추가 노드를 넘긴다 — **빼기는 수집 전에 아무것도 파괴하지 않는다**. 그래서 Actor·Component가 아닌 G 객체 노드를 가리키는 값도 바깥 참조가 아니다.
+
+**공통 절차**(필수 M1·M2, R3·R6·R7):
+
+1. 입력 검사 → `World::Settle()`(실패 그대로 — 세션 밖 미룬 일도 정리한다, S5). 여기까지·아래 2–4는 **상태 불변**이다(실패하면 World·세션 그대로).
+2. 다음 기록 P'과 다음 원형 A'을 만든다(더하기·빼기·undo마다 아래).
+3. **행 모으기**(M2 — 저장 부품을 쓰지 않는 전용 훑기, UE `FArchiveReplaceObjectRef`처럼 옛 → 새 대응으로 참조를 바꾼다): 세션 본문 객체(`Actors()`와 그 Component)를 그래프 인코딩으로 훑으며(결과 byte는 버림) `FieldCodecHooks::AdmitExternalReference`가 주는 바깥 대상 가운데 인스턴스 handle 집합(`record->nodes`·`record->added`·addedRoots와 그 Component)에 든 것만 (referrer handle, 필드 경로 사본, weak 여부, 대상 주소 = 경로·NodeGuid)로 모은다. hook은 늘 `Null`을 돌려준다(훑기만). 다시 쓸 수 없는 자리 — `attachParent`(World 부착 구조), Map 키·값·Set 원소 단계 — 는 대상마다 Warning(`... is not relinked after the instance respawns`)을 남기고 모으지 않는다(저장도 거부하는 자리다). 본문 `SoftEntityId`는 Entity가 그대로라 모으지 않는다(아래 R4 예외).
+4. 바꾸기 전 상태 S = (지금 Capture — fill 그대로, `record->archetype`)를 만든다(before가 있으면 사본을 준다).
+5. 파괴: `record->actors`와 addedRoots를 `DestroyActor`(이미 파괴 대기면 건너뜀) → `Settle`. **여기부터 상태 불변이 아니다** — 실패해도 인스턴스·노드·addedRoots handle이 바뀐다. Settle이 실패하면 같은 열쇠가 남아 되돌릴 수 없다: Error 로그(`... instance {Instance} was lost while respawning`), 세션의 그 id를 무효로, current = 무효, 그 오류.
+6. spawn(A', P'). 실패하면 S로 spawn(S.archetype, S.placement)해 되돌리고 원래 오류를 돌려준다(current = 되돌린 id). 되돌리기도 실패하면 5와 같은 "lost" 처리.
+7. **행 다시 잇기 — 성공이든 되돌림이든 살아 있는 인스턴스에 한다**(M1): 행마다 대상 주소를 그 인스턴스에서 풀어(`FindPrefabNode`(경로, NodeGuid)) 강한 자리는 `PathWrite`(ObjectReference), weak는 `PathWrite`(WeakObjectReference)로 쓴다. 대상이 없으면(뺀 G 노드) null과 `PrefabReferenceToRemovedNode`(종류 `CrossReference`) 진단, 쓰기 실패는 Error 로그 뒤 `PrefabOverridePathInvalid` 진단으로 남기고 계속한다.
+8. 세션: 그 id를 살아 있는 id로 바꾸고, 대응표에서 옛 handle(addedRoots와 그 Component)을 `Forget`한다(새 노드의 NodeGuid는 `record->added`가 들고 있다 — R4). current를 채운다.
+
+**R4 — 세션이 더한 Actor의 Entity**: addedRoots는 다시 spawn 뒤 인스턴스 추가 노드라 Entity가 `Derive(I, NodeGuid)`가 된다. 그 Actor의 지금 Entity를 가리키던 `SoftEntityId`는 다시 spawn 전에도 저장이 거부하는 값이다(15.29.9 — "세션 새 추가 Actor의 지금 Entity"는 거부, `Derive(N, G)`는 저장). 다시 spawn은 값을 다시 쓰지 않고 그런 Actor마다 Warning(옛·새 Entity)을 남긴다 — 다시 쓰면 본문 밖(다른 중첩·Level) 값까지 찾아야 한다.
+
+**더하기**(15.29.18 그대로 + S2): G == 세션 asset이면 `InvalidArgument`(순환). 그 밖 순환은 G의 머리 걷기(`CheckPrefabResolveChain`, 뿌리 = 세션 asset)로 미리 본다 — 저장까지 미루지 않는다. 겹침 검사에 기준 중첩 instanceGuid(경로 머리)도 넣는다(`AlreadyExists`). P' = S.placement + 끝에 NestedInstance, A' = 지금 재료 + 새 G 원형.
+
+**빼기**(R1·R2·S1):
+
+- G가 `LayeredNested()`에 없으면 `NotFound`. A' = 지금 재료에서 G를 뺀 것.
+- 노드 대응: A' 노드 k마다 옛 원형 `FindNode(path_k, node_k)` — 재료가 같으므로 늘 있다. 없으면 계약 위반(Error 로그·`InvalidArgument`, 상태 불변 — 파괴 전이다).
+- 수집: nodes = 대응한 handle, added = 옛 `added`에서 G 자리와 S1 추가 노드를 뺀 것, spawned = 남은 NestedInstance만 담은 최소 집합, removed = G 층 노드 handle + S1 추가 노드(와 그 아래), addedRoots·guids·명시 override = fill(명시 열쇠 `[G, …]`는 A'에 노드가 없어 묻지 않는다 — 표 정리는 호출자). 결과로 P'을 채운다(instanceGuid·prefab·baseRevision·transform은 항목 값). 수집 실패는 상태 불변이다.
+- **S1**: G 층 노드를 부모 사슬에 둔 추가 노드(층 노드에 붙인 Object·Component, 그 아래 추가 노드)는 함께 빠지고 노드마다 `PrefabAddedNodeParentMissing`(종류 Added, node = 그 NodeGuid) 진단을 issues에 남긴다. addedRoots 가운데 G 층 노드에 부착·앵커한 세션 Actor도 같다(빠짐 + 진단 — 5에서 파괴된다).
+- G 노드를 가리키던 `SoftEntityId`: 수집 값 그대로 남는다. variant는 6의 `clearUnmatchedEntities`가 비우고 진단한다(R5 — 다음 저장의 V에 매달린 `Derive(G, X)`가 없다). 중첩은 매달린 값(15.29.14 S1).
+
+**undo**: before로 받은 S를 `RespawnPrefabEditInstance(S)`에 넘기면 바꾸기 전 원형·기록 그대로 돌아온다(빼기 undo는 G 층 값·삭제·본문 행까지). redo는 undo 전에 받은 before를 넘긴다.
+
+**시험**(15.29.18 목록에 더함):
+
+- `PrefabEditing_RespawnRestoresOnFailure`에 본문 강한 참조 — 되돌린 뒤에도 다시 이어짐(M1).
+- `PrefabEditing_NestedRowsRelinked`에 다른 중첩을 가리키는 본문 참조·`attachParent`가 섞임 — 더하기·빼기 성공, 다른 중첩 참조 그대로, attachParent Warning(M2).
+- `PrefabEditing_RemoveNestedKeepsMaterials`: 빼기 전에 남는 G2 prefab을 바꿔 저장해도 빼기 결과의 G2 층이 옛 재료 그대로(R1).
+- `PrefabEditing_RemoveNestedObjectNode`: 기준 노드가 G 층의 Actor·Component가 아닌 객체 노드를 가리킬 때 빼기 성공·null·진단(R2).
+- `PrefabEditing_RespawnWarnsSessionActorEntity`: 세션 추가 Actor를 가리키는 본문 `SoftEntityId`가 있으면 Warning(R4).
+- `PrefabEditing_RemoveNestedFromVariantClears`: variant 빼기 뒤 저장한 V에 `Derive(G, X)` 값이 없음(R5).
+- `PrefabEditing_RemoveNestedUndoRedo`: before로 undo → G 층 값·삭제·본문 행이 돌아옴, redo.
+- `PrefabEditing_RemoveNestedDropsAttachedNodes`: G 층 노드에 붙인 추가 Component가 빠지고 `PrefabAddedNodeParentMissing` 진단(S1).
+- `PrefabEditing_NestedEditRejects`에 기준 중첩 instanceGuid와 같은 G `AlreadyExists`, G == 세션 asset·G 사슬이 세션 asset을 품음 `InvalidArgument`.
+- 5단계 Settle 실패(R6)는 결정적으로 만들 길이 없어(파괴 요청 뒤 Settle은 hook 밖에서 실패하지 않는다) 시험하지 않는다 — 처리 경로는 되돌리기 실패와 같은 함수다.
