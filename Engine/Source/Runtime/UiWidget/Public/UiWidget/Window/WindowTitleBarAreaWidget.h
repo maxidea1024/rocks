@@ -19,6 +19,8 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "doubleClickTogglesFullscreen") bool fullscreen_ = false;
+    ROCKS_PROPERTY(Name = "doubleClickTogglesFullscreen", Edit, Category = "Interaction",
+                   DisplayName = "Toggle Fullscreen")
+    bool fullscreen_ = false;
 };
 } // namespace rocks::ui

@@ -70,6 +70,15 @@ public:
         return false;
     }
 
+    NavPathRequestId FindPathAsync(const NavPathQuery&, NavPathRequestDelegate,
+                                   const NavAgentProperties&) noexcept override {
+        return InvalidNavPathRequestId;
+    }
+
+    bool AbortFindPathAsync(NavPathRequestId) noexcept override {
+        return false;
+    }
+
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override {
         ++counts[static_cast<uint32>(change)];

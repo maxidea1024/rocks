@@ -67,7 +67,8 @@ constexpr uint64 ChainAAutosaveId = 2964;
 constexpr uint64 ChainBAutosaveId = 2965;
 constexpr uint64 ChainCAutosaveId = 2966;
 // 시험 주기·미룸(초)이다.
-constexpr uint32 TestIntervalSeconds = 60;
+constexpr uint32 TestIntervalMinutes = 1;
+constexpr uint32 TestIntervalSeconds = TestIntervalMinutes * editor::AutosaveSecondsPerMinute;
 constexpr uint32 TestDelaySeconds = 15;
 constexpr uint32 TestWarningSeconds = 10;
 // 시험 시작 시각(Unix 초 — 2026-12-08T00:00:00Z)이다.
@@ -86,7 +87,7 @@ FieldValue Int32Value(Allocator& allocator, int32 value) noexcept {
 
 AutosaveSettings TestSettings() noexcept {
     AutosaveSettings settings;
-    settings.intervalSeconds = TestIntervalSeconds;
+    settings.intervalMinutes = TestIntervalMinutes;
     settings.interactionDelaySeconds = TestDelaySeconds;
     settings.warningSeconds = TestWarningSeconds;
     return settings;
@@ -391,6 +392,51 @@ TEST(AutosaveService_Defers) {
     REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 7));
     const AutosaveTickResult skipped = scene.Tick(next + 11 * TestIntervalSeconds);
     CHECK(skipped.state == AutosaveTickState::Ran && skipped.written == 0);
+}
+
+// 경고 알림 단추(32장 세부 2): Postpone은 마감을 지금 + 주기로 미루고 경고 표지를 지운다(다시
+// 조작으로 미룬다). RequestNow는 마감 전에도 쓰고 조작 미룸을 건너뛰지만 셸 바쁨은 미룸이다. 쓰기를
+// 마치면 표지가 지워진다. Start 전에는 둘 다 아무것도 하지 않는다.
+TEST(AutosaveService_PostponeAndRequestNow) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env, false));
+    REQUIRE(scene.MakeService());
+    scene.autosave->RequestNow();
+    scene.autosave->Postpone(scene.At(30));
+    REQUIRE(scene.autosave->Start(scene.At(0)));
+    CHECK(scene.autosave->NextDue() == scene.At(TestIntervalSeconds));
+    AssetDocument* hero = scene.Open(HeroAutosaveId);
+    REQUIRE(hero != nullptr);
+    REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 4));
+    CHECK(scene.Tick(1).state == AutosaveTickState::NotDue);
+
+    // 미룸: 마감이 지금 + 주기다.
+    scene.autosave->Postpone(scene.At(30));
+    CHECK(scene.autosave->NextDue() == scene.At(30 + TestIntervalSeconds));
+    CHECK(scene.Tick(TestIntervalSeconds).state == AutosaveTickState::NotDue);
+
+    // 바로: 마감 전이어도 쓰고 조작으로 미루지 않는다. 셸 바쁨은 미룬다.
+    const int64 now = TestIntervalSeconds + 1;
+    scene.autosave->RequestNow();
+    scene.autosave->SetShellBusy(true);
+    CHECK(scene.Tick(now).state == AutosaveTickState::DeferredBusy);
+    scene.autosave->SetShellBusy(false);
+    scene.autosave->NoteInteraction(scene.At(now));
+    CHECK(scene.Tick(now).state == AutosaveTickState::Ran);
+    CHECK(scene.Exists(scene.heroCopy.View()));
+    CHECK(scene.autosave->NextDue() == scene.At(now + TestIntervalSeconds));
+    REQUIRE(scene.SetLevel(*hero, HeroAutosaveId, 5));
+    CHECK(scene.Tick(now + 1).state == AutosaveTickState::NotDue);
+
+    // 미룸은 경고 표지도 지운다: 경고 뒤 미루면 마감에 조작으로 다시 미룬다.
+    scene.autosave->NoteWarningShown();
+    scene.autosave->Postpone(scene.At(now + 1));
+    const int64 due = now + 1 + TestIntervalSeconds;
+    scene.autosave->NoteInteraction(scene.At(due));
+    CHECK(scene.Tick(due).state == AutosaveTickState::DeferredInteraction);
+    CHECK(scene.Tick(due + TestDelaySeconds).state == AutosaveTickState::Ran);
 }
 
 // 정리: 저장(깨끗해짐)·버리고 닫기 뒤 Tick이 사본·항목을 지우고 표를 다시 쓴다(미룸·마감과

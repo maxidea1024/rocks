@@ -7,6 +7,7 @@
 #include "NavLevelDataState.h"
 #include "NavLinkTable.h"
 #include "NavMeshState.h"
+#include "NavAsyncPathList.h"
 #include "NavPathWatchList.h"
 #include "NavigationLog.h"
 
@@ -1138,6 +1139,12 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     watches_ = Move(madeWatches.Value());
+    auto madePaths = UniquePtr<navigation::NavAsyncPathList>::TryMake(NavigationAllocator());
+    if (!madePaths) {
+        return Result<void>::Failure(madePaths.Error());
+    }
+
+    asyncPaths_ = Move(madePaths.Value());
 
     // Static이 아니면 색인·dirty 영역·agent별 대기를 둔다(Static은 색인이 없다 — UE
     // RequiresNavOctree).
@@ -1239,6 +1246,7 @@ void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
     }
 
     ClearWatchedPaths("EndPlay");
+    ClearAsyncPaths("EndPlay");
 
     if (!dynamic_) {
         return;
@@ -1297,6 +1305,11 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
         watches_.Reset();
     }
 
+    ClearAsyncPaths("Deinitialize");
+    if (asyncPaths_ && !asyncPaths_->delivering) {
+        asyncPaths_.Reset();
+    }
+
     navMeshes_.Clear();
     agents_.Clear();
     areas_ = NavAreaTable();
@@ -1315,9 +1328,13 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
 }
 
 void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexcept {
+    // 비동기 경로 작업을 멈추고 끝난 결과를 전달한다(6.5절 ND31 — navmesh를 바꾸기 전).
+    StopAsyncQueries();
+    DeliverAsyncPaths();
     TickNavMeshes(context);
-    // 관찰은 navmesh 갱신의 모든 경로 끝에서 본다(6.4절 — 이른 return 포함).
+    // 관찰과 비동기 경로 넘기기는 navmesh 갱신의 모든 경로 끝이다(6.4·6.5절 — 이른 return 포함).
     CheckWatchedPaths();
+    SubmitAsyncPaths();
 }
 
 void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcept {
@@ -2138,6 +2155,8 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    // 비동기 경로 작업이 navmesh를 읽고 있으면 멈추고 기다린다(6.5절 ND31).
+    StopAsyncQueries();
     // 짓는 중 job은 이 빌드가 덮으므로 기다려 버린다(4.10절 NV4b — UE DiscardCurrentBuildingTasks).
     if (dynamic_) {
         DiscardTileJobs();

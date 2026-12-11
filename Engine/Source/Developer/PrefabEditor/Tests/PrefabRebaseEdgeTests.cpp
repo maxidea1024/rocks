@@ -422,7 +422,7 @@ TEST(PrefabRebase_LayerResolveFailureLeaves) {
     REQUIRE(before->archetype->LayeredNested().Size() == 1);
 
     supply.active = true;
-    LogCount failures("could not be rebased");
+    LogCount failures("could not be compared with its current archetype");
     REQUIRE(failures.started);
     PrefabRebaseResult result(save.scene.env.allocator);
     AssetDiagnostic failure;

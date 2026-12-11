@@ -50,6 +50,15 @@ public:
         return false;
     }
 
+    NavPathRequestId FindPathAsync(const NavPathQuery&, NavPathRequestDelegate,
+                                   const NavAgentProperties&) noexcept override {
+        return InvalidNavPathRequestId;
+    }
+
+    bool AbortFindPathAsync(NavPathRequestId) noexcept override {
+        return false;
+    }
+
     void OnNavigationElementChanged(PrimitiveComponent&, NavElementChange) noexcept override {
     }
 

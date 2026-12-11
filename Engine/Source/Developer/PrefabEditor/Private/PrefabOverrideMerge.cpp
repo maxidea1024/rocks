@@ -47,15 +47,17 @@ void ClearMergedSet(PrefabOverrideSet& set) noexcept {
 // 병합 한 번의 상태다.
 class Merger {
 public:
+    // subtract면 apply는 빼기 집합 D다(Docs/Design/Prefab/20-Pf7c3Inner.ko.md 16.29.13절 — 덮는
+    // 단위를 O에서 버리기만 하고 D 항목은 R에 넣지 않는다).
     Merger(Allocator& allocator, TypeRegistry& types, const PrefabArchetype& layer,
            const PrefabOverrideSet& base, const PrefabOverrideSet& apply, PrefabOverrideSet& out,
-           Array<PrefabOverrideIssue>* issues) noexcept
+           Array<PrefabOverrideIssue>* issues, bool subtract) noexcept
         : allocator_(allocator), types_(types), layer_(layer), base_(base), apply_(apply),
-          out_(out), issues_(issues), layerTypes_(allocator), baseLayer_(allocator),
-          baseAddedTypes_(allocator), applyKinds_(allocator), applyTargets_(allocator),
-          applyAddedTypes_(allocator), layerDead_(allocator), baseAddedDead_(allocator),
-          droppedHeads_(allocator), baseMap_(allocator), applyMap_(allocator), rToBase_(allocator),
-          keepValues_(allocator), keepKeys_(allocator) {
+          out_(out), issues_(issues), subtract_(subtract), layerTypes_(allocator),
+          baseLayer_(allocator), baseAddedTypes_(allocator), applyKinds_(allocator),
+          applyTargets_(allocator), applyAddedTypes_(allocator), layerDead_(allocator),
+          baseAddedDead_(allocator), droppedHeads_(allocator), baseMap_(allocator),
+          applyMap_(allocator), rToBase_(allocator), keepValues_(allocator), keepKeys_(allocator) {
     }
 
     Result<void> Run() noexcept;
@@ -65,15 +67,21 @@ private:
     Result<void> Fail(ErrorCode error, AssetDiagnosticCode code, PrefabOverrideEntryKind kind,
                       uint32 entry, const Guid& node) noexcept;
     Result<void> ReadLayer() noexcept;
+    // 빼기 집합 모양을 본다(추가 칸 없음·번호 범위 — payload는 보지 않는다).
+    Result<void> CheckErase() noexcept;
     Result<void> ResolveBaseAddresses() noexcept;
     Result<void> ResolveApplyAddresses() noexcept;
     Result<void> MarkRemoved() noexcept;
     Result<void> BuildAddresses() noexcept;
     Result<void> CheckApplyAdded() noexcept;
     Result<void> SelectEntries() noexcept;
+    // 빼기 집합이 덮는 O 값·key를 버린다(16.29.13절 사이 층 빼기 규칙).
+    template <typename ValuesAt, typename KeysAt, typename BaseOf>
+    Result<void> SelectErased(ValuesAt& valuesAt, KeysAt& keysAt, BaseOf& baseOf) noexcept;
     Result<void> EmitAdded() noexcept;
     Result<void> EmitEntries() noexcept;
     Result<void> MergeVersions() noexcept;
+    Result<void> KeepUsedVersions() noexcept;
     Result<void> MergeRemoved() noexcept;
 
     // 추가 노드 index의 타입이다(owner는 DeclaredSubobject 소유 노드 타입 — 없으면 null).
@@ -103,6 +111,7 @@ private:
     const PrefabOverrideSet& apply_;
     PrefabOverrideSet& out_;
     Array<PrefabOverrideIssue>* issues_;
+    bool subtract_ = false;
 
     // layer NodeTable과 노드 타입이다(NodeTable 순서).
     prefab_editor_detail::PrefabNodeTypeTable layerTypes_;
@@ -160,9 +169,13 @@ Result<void> Merger::Run() noexcept {
                     PrefabOverrideBodyEntry, Guid{});
     }
 
-    if (auto valid =
-            ValidatePrefabOverrideSet(allocator_, apply_, PrefabOverrideSource::Caller, &failure);
-        !valid) {
+    if (subtract_) {
+        if (auto checked = CheckErase(); !checked) {
+            return checked;
+        }
+    } else if (auto valid = ValidatePrefabOverrideSet(allocator_, apply_,
+                                                      PrefabOverrideSource::Caller, &failure);
+               !valid) {
         Log::Error(LogPrefabMerge, "Prefab merge: the applied override set is invalid ({Code})",
                    static_cast<uint32>(failure.code));
         return Fail(valid.Error(), failure.code, PrefabOverrideEntryKind::Value,
@@ -189,8 +202,10 @@ Result<void> Merger::Run() noexcept {
         return built;
     }
 
-    if (auto checked = CheckApplyAdded(); !checked) {
-        return checked;
+    if (!subtract_) {
+        if (auto checked = CheckApplyAdded(); !checked) {
+            return checked;
+        }
     }
 
     if (auto selected = SelectEntries(); !selected) {
@@ -222,6 +237,39 @@ Result<void> Merger::Run() noexcept {
                    static_cast<uint32>(failure.code));
         return Fail(valid.Error(), failure.code, PrefabOverrideEntryKind::Value,
                     PrefabOverrideBodyEntry, Guid{});
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Merger::CheckErase() noexcept {
+    const auto bad = [&](const char* what) noexcept {
+        Log::Error(LogPrefabMerge, "Prefab subtract: the erase set is malformed: {What}",
+                   StringView(what));
+        return Fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::PrefabOverridePathInvalid,
+                    PrefabOverrideEntryKind::Value, PrefabOverrideBodyEntry, Guid{});
+    };
+    const uint32 count = static_cast<uint32>(apply_.addresses.Size());
+    if (!apply_.added.IsEmpty() || apply_.archetypeNodes != count) {
+        return bad("it holds added nodes");
+    }
+
+    for (const PrefabValueOverride& value : apply_.values) {
+        if (value.address == 0 || value.address > count || value.path.IsEmpty()) {
+            return bad("a value has no node or no path");
+        }
+    }
+
+    for (const PrefabKeyOverride& key : apply_.keys) {
+        if (key.address == 0 || key.address > count || key.path.IsEmpty()) {
+            return bad("a key has no node or no path");
+        }
+    }
+
+    for (const uint32 address : apply_.removed) {
+        if (address == 0 || address > count) {
+            return bad("a removed node is outside the address table");
+        }
     }
 
     return Result<void>::Success();
@@ -514,7 +562,9 @@ Result<void> Merger::BuildAddresses() noexcept {
     }
 
     for (uint32 index = 0; index < apply_.archetypeNodes; ++index) {
-        if (applyKinds_[index] != ApplySlotKind::LayerNode) {
+        // 빼기는 O에 없는 주소를 R에 더하지 않는다(그 주소에는 뺄 O 항목도 없다).
+        if (applyKinds_[index] != ApplySlotKind::LayerNode || subtract_) {
+            applyMap_[index] = 0;
             continue;
         }
 
@@ -676,6 +726,10 @@ Result<void> Merger::SelectEntries() noexcept {
                     kind, entry, ApplyNode(address));
     };
 
+    if (subtract_) {
+        return SelectErased(valuesAt, keysAt, baseOf);
+    }
+
     for (uint32 index = 0; index < apply_.values.Size(); ++index) {
         const PrefabValueOverride& value = apply_.values[index];
         if (ApplyAddressDead(value.address) || applyMap_[value.address - 1] == 0) {
@@ -735,6 +789,90 @@ Result<void> Merger::SelectEntries() noexcept {
             if (keepValues_[at] != 0 &&
                 OverridePathStartsWith(key.path.View(), base_.values[at].path.View())) {
                 return mixed(PrefabOverrideEntryKind::Key, index, key.address);
+            }
+        }
+
+        keysAt(address, first, last);
+        for (usize at = first; at < last; ++at) {
+            const PrefabKeyOverride& held = base_.keys[at];
+            if (held.keyKind == key.keyKind &&
+                OverrideSamePath(held.path.View(), key.path.View()) &&
+                !prefab_editor_detail::OverrideBytesLess(held.key.View(), key.key.View()) &&
+                !prefab_editor_detail::OverrideBytesLess(key.key.View(), held.key.View())) {
+                keepKeys_[at] = 0;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+template <typename ValuesAt, typename KeysAt, typename BaseOf>
+Result<void> Merger::SelectErased(ValuesAt& valuesAt, KeysAt& keysAt, BaseOf& baseOf) noexcept {
+    using prefab_editor_detail::OverridePathStartsWith;
+    using prefab_editor_detail::OverrideSamePath;
+    const auto review = [&](PrefabOverrideEntryKind kind, uint32 entry, uint32 address,
+                            const char* what) noexcept {
+        Log::Error(LogPrefabMerge,
+                   "Prefab subtract: node {Node} {What}; re-save the intermediate prefab first",
+                   ApplyNode(address), StringView(what));
+        return Fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::PrefabOverrideNeedsReview,
+                    kind, entry, ApplyNode(address));
+    };
+
+    for (uint32 index = 0; index < apply_.values.Size(); ++index) {
+        const PrefabValueOverride& value = apply_.values[index];
+        // 지운 노드·O에 없는 주소에는 뺄 항목이 없다(지운 노드 아래는 삭제 규칙이 버렸다).
+        if (ApplyAddressDead(value.address) || applyMap_[value.address - 1] == 0) {
+            continue;
+        }
+
+        const uint32 address = baseOf(value.address);
+        if (address == 0) {
+            continue;
+        }
+
+        usize first = 0;
+        usize last = 0;
+        valuesAt(address, first, last);
+        for (usize at = first; at < last; ++at) {
+            const Span<const Guid> path = base_.values[at].path.View();
+            if (OverridePathStartsWith(path, value.path.View())) {
+                keepValues_[at] = 0;
+            } else if (OverridePathStartsWith(value.path.View(), path)) {
+                // O가 더 큰 단위를 쥐었다 — 버리면 사이 층의 다른 필드까지 잃는다.
+                return review(PrefabOverrideEntryKind::Value, index, value.address,
+                              "holds a value enclosing an erased unit");
+            }
+        }
+
+        keysAt(address, first, last);
+        for (usize at = first; at < last; ++at) {
+            if (OverridePathStartsWith(base_.keys[at].path.View(), value.path.View())) {
+                keepKeys_[at] = 0;
+            }
+        }
+    }
+
+    for (uint32 index = 0; index < apply_.keys.Size(); ++index) {
+        const PrefabKeyOverride& key = apply_.keys[index];
+        if (ApplyAddressDead(key.address) || applyMap_[key.address - 1] == 0) {
+            continue;
+        }
+
+        const uint32 address = baseOf(key.address);
+        if (address == 0) {
+            continue;
+        }
+
+        usize first = 0;
+        usize last = 0;
+        valuesAt(address, first, last);
+        for (usize at = first; at < last; ++at) {
+            if (keepValues_[at] != 0 &&
+                OverridePathStartsWith(key.path.View(), base_.values[at].path.View())) {
+                return review(PrefabOverrideEntryKind::Key, index, key.address,
+                              "mixes a whole value and map keys on one field");
             }
         }
 
@@ -893,7 +1031,7 @@ Result<void> Merger::EmitEntries() noexcept {
         }
     }
 
-    for (uint32 index = 0; index < apply_.values.Size(); ++index) {
+    for (uint32 index = 0; index < apply_.values.Size() && !subtract_; ++index) {
         const PrefabValueOverride& value = apply_.values[index];
         PrefabValueOverride copy(setAllocator);
         if (!copyValue(value, applyMap_[value.address - 1], copy)) {
@@ -920,6 +1058,10 @@ Result<void> Merger::EmitEntries() noexcept {
     }
 
     for (const PrefabKeyOverride& key : apply_.keys) {
+        if (subtract_) {
+            break;
+        }
+
         if (!copyKey(key, applyMap_[key.address - 1])) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -928,7 +1070,58 @@ Result<void> Merger::EmitEntries() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> Merger::KeepUsedVersions() noexcept {
+    // 수집은 값·key를 둔 노드의 타입 행만 쓴다 — 남긴 O 값·key 노드의 타입 행만 둔다. 타입을 모르는
+    // 칸(원형에 없는 고아 칸)의 항목이 남았으면 그 행을 가릴 수 없어 O 행을 모두 둔다.
+    Array<Guid> used(allocator_);
+    bool unknown = false;
+    const auto note = [&](uint32 address) noexcept {
+        const TypeLease* lease = BaseType(address);
+        if (lease == nullptr) {
+            unknown = true;
+            return true;
+        }
+
+        const Guid type = lease->Schema().id;
+        for (const Guid& seen : used) {
+            if (seen == type) {
+                return true;
+            }
+        }
+
+        return static_cast<bool>(used.TryPushBack(type));
+    };
+    for (usize index = 0; index < base_.values.Size(); ++index) {
+        if (keepValues_[index] != 0 && !note(base_.values[index].address)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    for (usize index = 0; index < base_.keys.Size(); ++index) {
+        if (keepKeys_[index] != 0 && !note(base_.keys[index].address)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    for (const PrefabTypeVersion& row : base_.typeVersions) {
+        bool keep = unknown;
+        for (usize index = 0; index < used.Size() && !keep; ++index) {
+            keep = used[index] == row.type;
+        }
+
+        if (keep && !out_.typeVersions.TryPushBack(row)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Merger::MergeVersions() noexcept {
+    if (subtract_) {
+        return KeepUsedVersions();
+    }
+
     // 두 표는 타입 순·중복 없음(검증) — 합치며 같은 타입의 버전이 다르면 실패한다.
     usize left = 0;
     usize right = 0;
@@ -971,8 +1164,9 @@ Result<void> Merger::MergeRemoved() noexcept {
     }
 
     for (const uint32 address : apply_.removed) {
-        // O 추가 노드 삭제는 그 노드를 버렸다(R removed는 원형 칸만).
-        if (applyKinds_[address - 1] == ApplySlotKind::BaseAdded) {
+        // 빼기는 삭제를 더하지 않는다(목표가 지웠다). O 추가 노드 삭제는 그 노드를 버렸다(R
+        // removed는 원형 칸만).
+        if (subtract_ || applyKinds_[address - 1] == ApplySlotKind::BaseAdded) {
             continue;
         }
 
@@ -1006,7 +1200,7 @@ Result<void> MergePrefabOverrideSets(Allocator& allocator, TypeRegistry& types,
     }
 
     ClearMergedSet(out);
-    Merger merger(allocator, types, layer, base, apply, out, issues);
+    Merger merger(allocator, types, layer, base, apply, out, issues, false);
     auto merged = merger.Run();
     if (!merged) {
         Log::Error(LogPrefabMerge, "Prefab merge failed: {Error}", ErrorCodeName(merged.Error()));
@@ -1014,6 +1208,27 @@ Result<void> MergePrefabOverrideSets(Allocator& allocator, TypeRegistry& types,
     }
 
     return merged;
+}
+
+Result<void> SubtractPrefabOverrideSet(Allocator& allocator, TypeRegistry& types,
+                                       const PrefabArchetype& layer, const PrefabOverrideSet& base,
+                                       const PrefabOverrideSet& erase, PrefabOverrideSet& out,
+                                       Array<PrefabOverrideIssue>* issues) noexcept {
+    if (&out == &base || &out == &erase) {
+        Log::Error(LogPrefabMerge, "Prefab subtract: the output set aliases an input set");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ClearMergedSet(out);
+    Merger merger(allocator, types, layer, base, erase, out, issues, true);
+    auto subtracted = merger.Run();
+    if (!subtracted) {
+        Log::Error(LogPrefabMerge, "Prefab subtract failed: {Error}",
+                   ErrorCodeName(subtracted.Error()));
+        ClearMergedSet(out);
+    }
+
+    return subtracted;
 }
 
 } // namespace rocks

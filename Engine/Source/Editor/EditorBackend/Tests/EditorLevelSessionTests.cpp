@@ -1,11 +1,14 @@
 #include "EditorAssetSessionTestSupport.h"
 
 #include <EditorBackend/AssetEditing/AssetOperationRecord.h>
+#include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Core/Time/TimeSpan.h>
+#include <Platform/File.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -51,6 +54,9 @@ constexpr StringView PlainAssetPath = "/Game/Plain";
 // 부착 왕복에서 Actor를 알아보는 점수다.
 constexpr int32 ParentScore = 2;
 constexpr int32 ChildScore = 1;
+// 자동 저장 시험 주기(분)와 시작 시각(Unix 초 — 2026-12-11T00:00:00Z)이다.
+constexpr uint32 LevelAutosaveMinutes = 1;
+constexpr int64 LevelAutosaveStartUnixSeconds = 1796947200;
 
 class CountingListener final : public EditorLevelSessionListener {
 public:
@@ -374,6 +380,66 @@ TEST(EditorLevelSession_AttachChecksAndRoundTrip) {
     REQUIRE(!reopenedParent.IsNull() && !reopenedChild.IsNull());
     CHECK(AttachParentActor(*levels.GetWorld(), reopenedChild) == reopenedParent);
     CHECK(AttachParentActor(*levels.GetWorld(), reopenedParent).IsNull());
+}
+
+// 자동 저장 연결이다(Docs/Design/RocksStrata 32장 개정 2): 연 레벨 문서의 참여자가 걸려 dirty
+// 레벨의 사본을 쓰고, 저장·버리고 닫기 뒤 항목이 바로 지워지며, 닫은 뒤 Tick은 부서진 문서를 부르지
+// 않는다. SetAutosave(nullptr)가 열린 문서의 참여자를 뗀다(다시 걸 수 있다).
+TEST(EditorLevelSession_AutosaveParticipant) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorLevelSession& levels = *scene.levels;
+    editor::AutosaveSettings settings;
+    settings.intervalMinutes = LevelAutosaveMinutes;
+    editor::AutosaveService autosave(scene.allocator, scene.base.session.Packages(),
+                                     platform::PhysicalFileSystem(), scene.base.session.Layout(),
+                                     settings);
+    const DateTime start = DateTime::TryFromUnixSeconds(LevelAutosaveStartUnixSeconds).Value();
+    auto at = [&](int64 periods) noexcept {
+        return start +
+               TimeSpan::FromTicks(periods * LevelAutosaveMinutes *
+                                   editor::AutosaveSecondsPerMinute * TimeSpan::TicksPerSecond);
+    };
+
+    REQUIRE(autosave.Start(at(0)));
+    REQUIRE(levels.SetAutosave(&autosave));
+    CHECK(levels.Autosave() == &autosave);
+
+    // 연 레벨의 참여자가 걸렸다(두 번 걸기는 InvalidArgument) — dirty 레벨 사본을 쓴다.
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(autosave.AddParticipant(levels.Document()->Autosave()).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(!scene.Spawn().IsNull());
+    auto first = autosave.Tick(at(1));
+    REQUIRE(first);
+    CHECK(first.Value().state == editor::AutosaveTickState::Ran && first.Value().written == 1);
+    CHECK(autosave.FindEntry(FixedId(MainLevelId)) != nullptr);
+
+    // 저장 뒤 항목이 바로 지워진다.
+    REQUIRE(scene.SaveSettled());
+    CHECK(autosave.FindEntry(FixedId(MainLevelId)) == nullptr);
+
+    // 버리고 닫은 뒤에도 지워지고, 닫힌 문서는 다음 Tick이 부르지 않는다.
+    REQUIRE(!scene.Spawn().IsNull());
+    auto second = autosave.Tick(at(2));
+    REQUIRE(second);
+    CHECK(second.Value().written == 1 && autosave.FindEntry(FixedId(MainLevelId)) != nullptr);
+    REQUIRE(levels.Close(true));
+    CHECK(autosave.FindEntry(FixedId(MainLevelId)) == nullptr);
+    auto third = autosave.Tick(at(3));
+    REQUIRE(third);
+    CHECK(third.Value().state == editor::AutosaveTickState::Ran && third.Value().written == 0 &&
+          third.Value().failed == 0);
+
+    // 떼면 열린 문서의 참여자도 떨어진다(다시 걸 수 있다).
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    REQUIRE(levels.SetAutosave(nullptr));
+    CHECK(levels.Autosave() == nullptr);
+    REQUIRE(autosave.AddParticipant(levels.Document()->Autosave()));
+    autosave.RemoveParticipant(levels.Document()->Autosave());
+    REQUIRE(autosave.Shutdown(true));
 }
 
 // CreateLevel: 빈 경로면 그 이름, 차 있으면 복제 이름 규칙의 다음 이름으로 새 레벨을 저장하고
