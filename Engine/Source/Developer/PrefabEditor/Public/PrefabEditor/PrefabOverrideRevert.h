@@ -55,4 +55,24 @@ RevertPrefabOverride(PrefabWorld& prefabs, const PrefabArchetype& archetype,
                      PrefabExplicitOverrides* explicitOverrides = nullptr,
                      AssetDiagnostic* failure = nullptr) noexcept;
 
+// 추적 인스턴스 instance가 옮기던 고아·검토 항목 entry(추적 항목 unapplied의 항목 — spawn한 집합
+// overrides의 번호)를 버린다(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.6절·16.15절 — 사용자가
+// 고아를 지우는 길). 대상 노드가 원형에 없어 RevertPrefabOverride가 찾지 못하는 항목이다. 표에서만
+// 빼므로 다음 수집이 옮기지 않아 사라진다. 추가 항목이면 overrides의 부모 사슬로 이어진 자손 추가
+// 항목과 그 노드들을 주소로 둔 값·key 항목도 표에서 뺀다(표에 있는 것만). overrides·인스턴스 객체는
+// 바꾸지 않는다(record.added와 overrides.added의 평행, FindAddedSubobject가 기댄다). 할당하지 않아
+// 중간에 실패하지 않는다. 소유 스레드에서 부른다.
+//
+// 사용 예(편집기 — 고아 진단 목록에서 "지우기"):
+//   const PrefabOverrideEntryRef entry{PrefabOverrideEntryKind::Value, issue.entry};
+//   if (auto reverted = RevertPrefabCarriedEntry(prefabs, instance, entry); !reverted) {
+//       return reverted;
+//   }
+//
+// 오류: 무효·낡은 instance StaleHandle, 표에 없는 entry NotFound, 값·key·추가가 아닌 종류
+// InvalidArgument.
+ROCKS_PREFABEDITOR_API Result<void> RevertPrefabCarriedEntry(PrefabWorld& prefabs,
+                                                             PrefabInstanceId instance,
+                                                             PrefabOverrideEntryRef entry) noexcept;
+
 } // namespace rocks

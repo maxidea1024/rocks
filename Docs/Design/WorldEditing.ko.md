@@ -1,6 +1,6 @@
 # World 편집 기반 — 객체 영속 ID와 필드 편집 경로
 
-기준일: 2026-12-07 · 개정 8 · 상태: **구현 중**(결정 WE-D1–WE-D19 권장안, 교차 검증 1회·에셋 세션 리뷰 1회 반영 — 8장). WE1a·WE2·WE3a·WE3b 구현.
+기준일: 2026-12-11 · 개정 9 · 상태: **구현 중**(결정 WE-D1–WE-D19 권장안, 교차 검증 1회·에셋 세션 리뷰 1회 반영 — 8장). WE1a·WE2·WE3a·WE3b 구현.
 
 에디터(Rocks Strata)가 World를 편집하려면 세 가지가 먼저 있어야 한다. 편집 명령·Transaction·저장이 객체를 가리킬 **영속 ID**(Strata 선행 SP-WD1), Inspector·undo가 World 필드를 쓸 **편집 경로**(SP-WD2), World를 에디터 패키지로 저장하고 다시 여는 **레벨 패키지**(SP-AS2)다. 이 문서는 앞의 둘을 정하고, 레벨 패키지의 World 쪽 몫은 요구와 순서만 적는다(패키지 형식은 [에셋 시스템](AssetSystem/README.ko.md) 쪽과 함께 따로 쓴다). 담당: 에디터 세션(2026-12-02 사용자 결정 — 맡을 세션이 없던 항목).
 
@@ -113,7 +113,7 @@
    - **실행 중 API**는 setter를 부르기 **전에** 비트를 켜 둔다 — `Apply`가 대기열에 넣지 않고, setter 뒤 그 객체의 효과를 바로 한다(실행 중 이동마다 대기열이 자라지 않는다). 지금 동작(같은 값이어도 전파 — `SetRelativeTransform`·`SetAbsolute`)은 그대로다. 값이 쓰였으면(setter가 대입 뒤 통지에서 실패해도 — 통지 게시 구간의 Busy) 효과를 하고 비트를 끈 뒤 그 오류를 돌려준다. 쓰이지 않았으면 편집이 미뤄 둔 비트를 끄지 않는다(가시성은 값이 그대로여도 미뤄 둔 효과가 있으면 지금 한다).
    - 비트를 쓰지 않는 필드(`tags`·`componentTags`·Level `name`)는 `Apply`가 없다. 태그 실행 중 API(`AddTag`·`RemoveTag`·`SetTags`)는 제자리에서 바꾼 뒤 `NotifyChanged`로 같은 통지를 낸다(사본을 만들지 않는다 — CN-D9 코드 통지). Tick 설정 실행 중 API(`SetTickPhase`·`SetTickPriority`·`SetTickInterval`)는 등록을 직접 고친 뒤 setter로 필드를 쓰고 `Ticks` 비트를 켜지 않는다(편집이 미뤄 둔 비트는 그대로 둔다).
    - **한계**: 편집 경로의 태그 쓰기(`AssignTags`)는 실행 중 API의 토큰 검사(None·중복·다른 pool)를 지나지 않는다(리플렉션 Name 값은 같은 Registry pool에서 온다). 필드 단위 검사 hook(4항)이 생기면 그것으로 막는다.
-4. **값 검사**(WE-D8): 생성 setter는 값을 거부하지 못하고(CN-D13), 값 형식의 `Validate` hook은 setter 쓰기뿐 아니라 decode·JSON에서도 돈다(CurveData 9.1절). 그 형식의 모든 필드에서 거부해도 되는 값만 `Validate`로 거부한다(선례 `CoreValueTypes.h` FrameRate). Transform은 무효 값을 경고와 함께 받아 저장하는 필드가 있으므로(convex 요소 transform — PhysicsModule 7.1.30절 PH6e3b, `StaticMeshCookTests.cpp` `StaticMeshCook_PhysicsSkipsAndTransformWarning`) `Validate`를 두지 않는다. `relativeTransform` 편집 경로는 무효 값(`Transform::IsValid` 아님)을 받고 `Apply`가 경고 로그를 남긴다. UE 5.8.4(`f45729c0`)도 같다: `SceneComponent.cpp:1735-1745` `SetRelativeLocationAndRotation`은 NaN·비정규 회전을 진단 로그로만 알리고 받는다. 실행 중 API `SetRelativeTransform`은 지금처럼 InvalidArgument로 거부한다. `BeforeEdit`(새 값이 실리지 않는다 — `EditChange.h:74-93`)에는 상태 검사만 둔다. 필드 단위 거부가 필요해지면 setter 쪽 필드 검사 hook을 따로 정한다(형식 hook으로 넓히지 않는다).
+4. **값 검사**(WE-D8): 생성 setter는 값을 거부하지 못하고(CN-D13), 값 형식의 `Validate` hook은 setter 쓰기뿐 아니라 decode·JSON에서도 돈다(CurveData 9.1절). 그 형식의 모든 필드에서 거부해도 되는 값만 `Validate`로 거부한다(선례 `CoreValueTypes.h` FrameRate). Transform은 무효 값을 경고와 함께 받아 저장하는 필드가 있으므로(convex 요소 transform — PhysicsModule 7.1.30절 PH6e3b, `StaticMeshCookTests.cpp` `StaticMeshCook_PhysicsSkipsAndTransformWarning`) `Validate`를 두지 않는다. `relativeTransform` 편집 경로는 무효 값(`Transform::IsValid` 아님)을 받고, 미룬 Transform 효과를 적용할 때(`SceneComponent::ApplyEditEffects` — 다음 Tick·`FlushDeferredEditEffects`) 그때 값이 무효면 경고 로그를 한 번 남긴다(개정 9 — 멤버 경로 여럿을 잇달아 쓰는 편집의 중간 값은 경고하지 않는다: Strata 29장 ST6d2b의 quaternion 네 멤버 쓰기는 중간 값이 비정규 회전이다). UE 5.8.4(`f45729c0`)도 같다: `SceneComponent.cpp:1735-1745` `SetRelativeLocationAndRotation`은 NaN·비정규 회전을 진단 로그로만 알리고 받는다. 실행 중 API `SetRelativeTransform`은 지금처럼 InvalidArgument로 거부한다. `BeforeEdit`(새 값이 실리지 않는다 — `EditChange.h:74-93`)에는 상태 검사만 둔다. 필드 단위 거부가 필요해지면 setter 쪽 필드 검사 hook을 따로 정한다(형식 hook으로 넓히지 않는다).
 5. **Mobility·World 종류·파괴 요청**: 파괴 요청된 Actor·Component의 편집은 `BeforeEdit`가 Destroyed로 거부한다(실행 중 API와 같다 — Component의 검사를 파생 `BeforeEdit`가 먼저 부른다). 편집 World(`WorldKind::Editor`)에서는 Static 객체도 옮길 수 있다(지금 `CheckMovable`과 같다). Tryout·게임 World에서 편집 경로(`EditObjects` — 편집 빌드)로 Static을 옮기면 `BeforeEdit`가 거부한다. 편집 빌드가 아닌 경로 쓰기는 실행 중 API 규칙(2항 — 검사 뒤 setter)을 따르므로 같은 결과다.
 6. **setter를 둘 수 없는 필드**: Registry 참조 필드(Level `actors`, Actor `components`·`rootComponent`)는 setter가 금지다(CN-D14). 이 필드와 부착 관계(`attachParent`·`attachSocket` — 순환 검사·transform 보존이 setter 계약에 맞지 않는다, WE-D9), 그리고 여러 객체를 함께 바꾸는 `mobility`(Movable 전환이 자식에도 쓴다 — 단일 setter로는 자식 변경이 기록되지 않는다)는 구조 명령으로 바꾼다. 구조 명령(Strata ST4c)은 영향받는 모든 객체를 같은 Transaction에 기록한다.
 7. **편집 표시**: 편집할 필드에 편집 메타데이터(UI 툴킷 CU1·7.3절의 `Edit`·`Category` 등)를 단다. CU1 어휘가 생기기 전에는 setter만 먼저 단다.
@@ -200,6 +200,7 @@ WE1a가 먼저다(레벨 패키지와 Strata 구조 명령이 기다린다). WE1
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-02 | 첫 초안. 조사 둘(Rocks World 식별·저장·필드 편집 현황, UE 5.8 액터 식별·레벨 저장·변환 편집) 바탕 |
+| 9 | 2026-12-11 | WE-D8 경고 시점: `relativeTransform` 무효 값 경고를 대입(`OnRelativeTransformAssigned`)이 아니라 미룬 Transform 효과 적용(`ApplyEditEffects`)에서 한 번 낸다 — 멤버 경로를 잇달아 쓰는 편집(Strata 29장 ST6d2b quaternion 네 멤버)의 중간 값이 경고되지 않게, 전파는 이미 그 시점이다 |
 | 8 | 2026-12-07 | 1장 Component 이름 번호를 Actor·타입별 다음 번호로 맞춤(Prefab 10.7절 개정 7 — 가장 작은 빈 번호 찾기가 Actor당 O(n²)이었다) |
 | 7 | 2026-12-07 | Strata 17장(ST4c2)에 맞춤: `RestoreComponent` 서명을 스냅샷·hold·위치로, 이름 놓기는 hold 오버로드 파괴의 정리 끝(2.4절·WE1b) |
 | 6 | 2026-12-04 | 레벨 패키지 문서 확정에 맞춤(그 문서 5.4절 요청): 4장을 레벨 패키지 문서 요약으로, 레벨 에셋 복제는 복제 hook + `RemapEntities`(WE-D17), 대상 레벨 힌트는 `entityLevels`(LP-D9), `SoftObjectRef` 거부 자리는 MetaCompiler·저장·쿠커(LP-D8), Actor Outer·이름 없음(LP-W1)·`label` EditorOnly(LP-W2) |

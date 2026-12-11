@@ -638,6 +638,76 @@ TEST(PrefabOverride_BatchPerInstanceSets) {
 
 namespace {
 
+// 원형에 없는 노드의 NodeGuid다(고아 값 항목 대상).
+constexpr Guid VanishedBatchNode{0x42415443ull, 1};
+
+// set 원형 부분 끝에 원형에 없는 주소를 넣고 그 주소에 score 값 항목을 더한다(고아).
+bool AddOrphanScore(PrefabOverrideSet& set, Guid score) noexcept {
+    PrefabNodeAddress address(set.addresses.GetAllocator());
+    address.node = VanishedBatchNode;
+    if (!set.addresses.TryPushBack(Move(address))) {
+        return false;
+    }
+
+    set.archetypeNodes = static_cast<uint32>(set.addresses.Size());
+    PrefabValueOverride value(set.values.GetAllocator());
+    value.address = set.archetypeNodes;
+    value.wireType = OverrideI64Wire;
+    return value.path.TryPushBack(score) && value.payload.TryAppend(set.values[0].payload.View()) &&
+           set.values.TryPushBack(Move(value));
+}
+
+} // namespace
+
+// 일괄 추적 spawn의 unapplied 표는 인스턴스마다 자기 집합의 항목만 담는다(Docs/Design/Prefab
+// 16.6절 PF7a1 — 적용 부품이 인스턴스마다 하나): 깨끗한 집합은 빈 표, 검토 집합은 {값 0}, 고아
+// 집합은 {값 1}(적용한 score는 들지 않는다).
+TEST(PrefabRebase_UnappliedBatch) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LeaseScene scene(env);
+    REQUIRE(scene.Start(Authored::Save));
+    auto archetype = scene.Resolve();
+    REQUIRE(archetype);
+    const Guid score = SaveFieldOf(GeneratedType<SaveActor>::Schema().fields, "score");
+    PrefabOverrideSet clean(env.allocator);
+    PrefabOverrideSet review(env.allocator);
+    PrefabOverrideSet orphan(env.allocator);
+    REQUIRE(MakeSaveOverride(*archetype, score, OverrideI64Wire, SharedScore, clean));
+    REQUIRE(MakeSaveOverride(*archetype, score, OverrideI64Wire, OtherScore, review));
+    REQUIRE(MakeSaveOverride(*archetype, score, OverrideI64Wire, SharedScore, orphan));
+    ++review.typeVersions[0].version;
+    REQUIRE(AddOrphanScore(orphan, score));
+    REQUIRE(ValidatePrefabOverrideSet(env.allocator, orphan, PrefabOverrideSource::Caller));
+    const PrefabOverrideSet* const sets[BatchCount] = {&clean, &review, &orphan};
+    SpawnPrefabParams params[BatchCount];
+    for (usize index = 0; index < BatchCount; ++index) {
+        params[index] = scene.Params();
+        params[index].overrides = sets[index];
+        params[index].tracked = true;
+        params[index].instanceGuid = Guid{0x42415449ull, index + 1};
+    }
+
+    Array<PrefabSpawnResult> out(env.allocator);
+    REQUIRE(SpawnPrefabBatch(*scene.prefabs, scene.PrefabLease(), params, out));
+    REQUIRE(out.Size() == BatchCount);
+    const PrefabOverrideEntryRef expected[BatchCount] = {
+        {}, {PrefabOverrideEntryKind::Value, 0}, {PrefabOverrideEntryKind::Value, 1}};
+    for (usize index = 0; index < BatchCount; ++index) {
+        const PrefabInstanceRecord* record = scene.prefabs->FindInstance(out[index].instance);
+        REQUIRE(record != nullptr);
+        if (index == 0) {
+            CHECK(record->unapplied.IsEmpty());
+            continue;
+        }
+
+        REQUIRE(record->unapplied.Size() == 1);
+        CHECK(record->unapplied[0] == expected[index]);
+    }
+}
+
+namespace {
+
 // 깨우기 순서 번호가 failing인 Actor만 실패시킨다.
 struct FailOne {
     usize calls = 0;

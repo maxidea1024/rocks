@@ -1,0 +1,261 @@
+#include <ScriptRuntime/ScriptRuntime.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
+#include "ScriptClasses.h"
+
+// Sparks 클래스 등록의 되돌림과 떠나기다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.3절 g2-D5):
+// 마지막 제공 runtime이면 TypeRegistry에서 풀고, 다른 runtime이 남으면 등록 runtime은 기록을 공유
+// 객체로 넘기고 합류한 runtime은 자기 기록만 버린다.
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogScriptClassLeave{"ScriptRuntime"};
+
+} // namespace
+
+void ScriptRuntime::RollbackEnums(usize first) noexcept {
+    TypeRegistry& types = *types_;
+    while (enums_.Size() > first) {
+        // 방금 등록했고 이 호출의 클래스는 이미 되돌렸다 — 해제 실패는 계약 위반이다. 합류한 기록은
+        // 등록을 쥐지 않는다.
+        const detail::ScriptEnumRecord& record = *enums_[enums_.Size() - 1];
+        if (record.registration) {
+            if (auto removed = types.Unregister(record.token); !removed) {
+                platform::Fatal("Rollback of a just-registered Sparks enum failed");
+            }
+        }
+
+        static_cast<void>(enums_.TryRemoveAt(enums_.Size() - 1));
+    }
+}
+
+void ScriptRuntime::RollbackStructs(usize first) noexcept {
+    TypeRegistry& types = *types_;
+    while (structs_.Size() > first) {
+        detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
+        // 기본값 그림의 분리 상자와 자기 상자 멤버(XF10c)가 struct lease를 쥔다 — 먼저 놓는다(12절
+        // EI2f8e3e2).
+        host_.ReleaseStructImages(record.id);
+        detail::ReleaseScriptStructSelfLeases(record);
+        // 방금 등록했고 이 호출의 클래스는 이미 되돌렸다 — 해제 실패는 계약 위반이다(함수표가
+        // 해제될 배치를 가리키게 된다).
+        if (record.registration) {
+            if (auto removed = types.Unregister(record.token); !removed) {
+                platform::Fatal("Rollback of a just-registered Sparks struct failed");
+            }
+        }
+
+        host_.RetireStructLayout(record.id);
+        static_cast<void>(structs_.TryRemoveAt(structs_.Size() - 1));
+    }
+}
+
+void ScriptRuntime::RollbackClasses(usize first) noexcept {
+    TypeRegistry& types = *types_;
+    while (classes_.Size() > first) {
+        detail::ScriptClassRecord& record = *classes_[classes_.Size() - 1];
+        // 방금 등록한 타입이라 객체가 없다(탐침은 회수했다) — 해제가 실패하면 함수표가 해제될
+        // 문맥을 가리키게 되므로 계약 위반이다.
+        if (record.registration) {
+            if (auto removed = types.Unregister(record.token); !removed) {
+                platform::Fatal("Rollback of a just-registered Sparks class failed");
+            }
+
+            share_->RemoveClass(record.shared);
+        }
+
+        shared_[record.shared] = nullptr;
+        session_.ReleaseInitialValues(record.initial);
+        static_cast<void>(classes_.TryRemoveAt(classes_.Size() - 1));
+    }
+}
+
+Result<void> ScriptRuntime::UnregisterClasses() noexcept {
+    // 넣은 모듈의 역순이다(16장 20.3절 g2-D5 — import 순서로 넣었으므로 의존하는 모듈이 먼저).
+    while (!registeredModules_.IsEmpty()) {
+        if (auto left = LeaveModule(); !left) {
+            return left;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ScriptRuntime::UnregisterOrphans(detail::ScriptSharedModule& module,
+                                              uint32 phase) noexcept {
+    TypeRegistry& types = *types_;
+    if (phase == 0) {
+        while (!module.classes.IsEmpty()) {
+            const detail::ScriptClassRecord& record = *module.classes[module.classes.Size() - 1];
+            if (auto removed = types.Unregister(record.token); !removed) {
+                return removed;
+            }
+
+            share_->RemoveClass(record.shared);
+            static_cast<void>(module.classes.TryRemoveAt(module.classes.Size() - 1));
+        }
+    } else if (phase == 1) {
+        while (!module.structs.IsEmpty()) {
+            detail::ScriptStructRecord& record = *module.structs[module.structs.Size() - 1];
+            detail::ReleaseScriptStructSelfLeases(record);
+            if (auto removed = types.Unregister(record.token); !removed) {
+                detail::AcquireScriptStructSelfLeases(types, record);
+                Log::Error(LogScriptClassLeave,
+                           "Sparks struct {Struct} could not be unregistered ({Error}); something "
+                           "still holds it - call UnregisterClasses again after releasing it",
+                           record.toolName.View(), ErrorCodeName(removed.Error()));
+                return removed;
+            }
+
+            static_cast<void>(module.structs.TryRemoveAt(module.structs.Size() - 1));
+        }
+    } else {
+        while (!module.enums.IsEmpty()) {
+            const detail::ScriptEnumRecord& record = *module.enums[module.enums.Size() - 1];
+            if (auto removed = types.Unregister(record.token); !removed) {
+                Log::Error(LogScriptClassLeave,
+                           "Sparks enum {Enum} could not be unregistered ({Error}); something "
+                           "still holds it - call UnregisterClasses again after releasing it",
+                           record.toolName.View(), ErrorCodeName(removed.Error()));
+                return removed;
+            }
+
+            static_cast<void>(module.enums.TryRemoveAt(module.enums.Size() - 1));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ScriptRuntime::LeaveModule() noexcept {
+    TypeRegistry& types = *types_;
+    const usize count = registeredModules_.Size();
+    const RegisteredModule range = registeredModules_[count - 1];
+    const usize classBegin = count > 1 ? registeredModules_[count - 2].classEnd : 0;
+    const usize structBegin = count > 1 ? registeredModules_[count - 2].structEnd : 0;
+    const usize enumBegin = count > 1 ? registeredModules_[count - 2].enumEnd : 0;
+    detail::ScriptSharedModule* shared = range.shared;
+    // 마지막 제공이면 TypeRegistry에서 푼다. 등록 runtime이 먼저 떠났으면 등록은 공유 객체가 쥔
+    // 기록에 있다(자기 기록을 먼저 버려 그것이 쥔 lease를 놓은 뒤 푼다).
+    const bool last = shared == nullptr || shared->providers == 1;
+    const bool orphans = last && !range.registrant;
+    // 다른 runtime이 남은 등록 runtime은 기록을 공유 객체로 넘긴다(함수표 context다).
+    const bool handOff = !last && range.registrant;
+    if (handOff &&
+        (!shared->classes.TryReserve(shared->classes.Size() + (classes_.Size() - classBegin)) ||
+         !shared->structs.TryReserve(shared->structs.Size() + (structs_.Size() - structBegin)) ||
+         !shared->enums.TryReserve(shared->enums.Size() + (enums_.Size() - enumBegin)))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    while (classes_.Size() > classBegin) {
+        detail::ScriptClassRecord& record = *classes_[classes_.Size() - 1];
+        if (last && record.registration) {
+            if (auto removed = types.Unregister(record.token); !removed) {
+                return removed;
+            }
+
+            share_->RemoveClass(record.shared);
+        }
+
+        shared_[record.shared] = nullptr;
+        session_.ReleaseInitialValues(record.initial);
+        if (handOff) {
+            // 넘긴 기록은 공유 번호로만 dispatch한다 — 이 runtime을 가리키지 않게 한다.
+            record.captured = false;
+            record.runtime = nullptr;
+            for (UniquePtr<detail::ScriptFieldRecord>& field : record.scriptFields) {
+                field->runtime = nullptr;
+            }
+
+            static_cast<void>(shared->classes.TryPushBack(Move(classes_[classes_.Size() - 1])));
+        }
+
+        static_cast<void>(classes_.TryRemoveAt(classes_.Size() - 1));
+    }
+
+    if (orphans) {
+        if (auto released = UnregisterOrphans(*shared, 0); !released) {
+            return released;
+        }
+    }
+
+    while (structs_.Size() > structBegin) {
+        detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
+        host_.ReleaseStructImages(record.id);
+        if (handOff) {
+            // 함수표가 기록의 배치를 쓴다 — 자기 lease는 마지막 해제가 놓는다.
+            host_.RetireStructLayout(record.id);
+            for (UniquePtr<detail::ScriptFieldRecord>& box : record.boxes) {
+                box->runtime = nullptr;
+            }
+
+            static_cast<void>(shared->structs.TryPushBack(Move(structs_[structs_.Size() - 1])));
+            static_cast<void>(structs_.TryRemoveAt(structs_.Size() - 1));
+            continue;
+        }
+
+        detail::ReleaseScriptStructSelfLeases(record);
+        if (last && record.registration) {
+            if (auto removed = types.Unregister(record.token); !removed) {
+                // 남는 struct의 자기 상자 변환은 lease를 쓴다 — 되돌린다.
+                detail::AcquireScriptStructSelfLeases(types, record);
+                Log::Error(LogScriptClassLeave,
+                           "Sparks struct {Struct} could not be unregistered ({Error}); something "
+                           "still holds it - call UnregisterClasses again after releasing it",
+                           record.toolName.View(), ErrorCodeName(removed.Error()));
+                return removed;
+            }
+        }
+
+        host_.RetireStructLayout(record.id);
+        static_cast<void>(structs_.TryRemoveAt(structs_.Size() - 1));
+    }
+
+    if (orphans) {
+        if (auto released = UnregisterOrphans(*shared, 1); !released) {
+            return released;
+        }
+    }
+
+    while (enums_.Size() > enumBegin) {
+        const detail::ScriptEnumRecord& record = *enums_[enums_.Size() - 1];
+        if (handOff) {
+            static_cast<void>(shared->enums.TryPushBack(Move(enums_[enums_.Size() - 1])));
+        } else if (last && record.registration) {
+            if (auto removed = types.Unregister(record.token); !removed) {
+                Log::Error(LogScriptClassLeave,
+                           "Sparks enum {Enum} could not be unregistered ({Error}); something "
+                           "still holds it - call UnregisterClasses again after releasing it",
+                           record.toolName.View(), ErrorCodeName(removed.Error()));
+                return removed;
+            }
+        }
+
+        static_cast<void>(enums_.TryRemoveAt(enums_.Size() - 1));
+    }
+
+    if (orphans) {
+        if (auto released = UnregisterOrphans(*shared, 2); !released) {
+            return released;
+        }
+    }
+
+    if (shared != nullptr) {
+        if (last) {
+            share_->RemoveModule(shared);
+        } else {
+            --shared->providers;
+            shared->registrant = range.registrant ? nullptr : shared->registrant;
+        }
+    }
+
+    static_cast<void>(registeredModules_.TryRemoveAt(count - 1));
+    return Result<void>::Success();
+}
+
+} // namespace rocks

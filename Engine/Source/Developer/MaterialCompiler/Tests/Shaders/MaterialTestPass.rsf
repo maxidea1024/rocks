@@ -5,6 +5,20 @@
 // 퍼뮤테이션 — 기능 표에서 만든다). 공급 경로가 부르는 pass 함수(MaterialPass<이름>)는 시험이 문맥 값
 // 표에서 만든 0 값 stub 매크로를 생성 원문 앞에 붙여 준다.
 
+// noise 시스템 텍스처다(Noise LUT 함수 — 실제 pass는 MaterialPassSupply.rsh, Renderer 21.13절). view
+// 공급 판에서 선언한다. MATERIAL_TEST_OMIT_NOISE_TEXTURES는 view만 공급하는 pass를 흉내 내 LUT
+// 머티리얼이 #error로 실패하는지 본다(MaterialSystem 6.13절).
+#if MATERIAL_SUPPLY_VIEW && !MATERIAL_TEST_OMIT_NOISE_TEXTURES
+Texture2D materialTestPerlinNoiseGradient;
+SamplerState materialTestPerlinNoiseGradientSampler;
+Texture3D materialTestPerlinNoise3D;
+SamplerState materialTestPerlinNoise3DSampler;
+#define MaterialPassPerlinNoiseGradientTexture materialTestPerlinNoiseGradient
+#define MaterialPassPerlinNoiseGradientTextureSampler materialTestPerlinNoiseGradientSampler
+#define MaterialPassPerlinNoise3DTexture materialTestPerlinNoise3D
+#define MaterialPassPerlinNoise3DTextureSampler materialTestPerlinNoise3DSampler
+#endif
+
 #include "/Engine/Private/Material/MaterialCommon.rsh"
 
 float4 MaterialTestVertex(uint vertexId : SV_VertexID) : SV_Position {

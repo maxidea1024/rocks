@@ -169,6 +169,12 @@ public:
     // 있다)까지 유효하다.
     const PrefabInstanceRecord* FindInstance(PrefabInstanceId id) const noexcept;
 
+    // id 추적 항목의 unapplied 표에서 entry를 뺀다(Docs/Design/Prefab 16.6절 — 편집기 되돌리기
+    // RevertPrefabCarriedEntry가 쓴다, 다음 수집이 그 항목을 옮기지 않는다). overrides는 바꾸지
+    // 않는다. 할당하지 않는다. 소유 스레드에서 부른다. 표에 있어 뺐으면 참이다. 오류: 무효·낡은 id
+    // StaleHandle.
+    Result<bool> ForgetUnappliedEntry(PrefabInstanceId id, PrefabOverrideEntryRef entry) noexcept;
+
     // World 안 열쇠 key(PrefabInstanceKey — 레벨 인스턴스가 아닌 Level이면 instanceGuid 그대로)의
     // 추적 인스턴스 id다(없으면 무효).
     PrefabInstanceId FindInstanceByGuid(const Guid& key) const noexcept;

@@ -219,4 +219,79 @@ RewriteWireValueGuids(Allocator& scratch, uint32 wireType, Span<uint8> payload, 
                       Guid field, Result<Guid> (*map)(Guid value, void* user) noexcept,
                       void* user) noexcept;
 
+// 참조 번호(U32 wire — 0이 아님) 하나의 새 번호를 정하는 콜백이다. 같은 값을 돌려주면 바꾸지
+// 않는다(0을 돌려주면 null이 된다). 실패를 돌려주면 다시 쓰기가 그 오류로 끝난다(버퍼는 그대로 —
+// 다시 쓰기는 모든 자리를 걷은 뒤에 한 번에 쓴다).
+using ReferenceNumberMap = Result<uint32> (*)(uint32 wire, void* user) noexcept;
+
+// RewriteRecordReferences·RewriteUnitReferences의 결과다.
+struct ReferenceRewriteResult {
+    // 바꾼 참조 수다.
+    usize changed = 0;
+    // 스키마로 풀 수 없어 건드리지 않은 자리 수다: 지금 스키마에 없는 멤버(옛 스키마 Record), 등록
+    // 해제된 InstancedStruct 타입·struct, 수동 codec(Opaque) 참조 필드. 그 안에 참조 번호가 있었을
+    // 수 있다 — 번호 표가 항등이 아니면 호출자가 그 값을 믿지 않는다(Docs/Design/Prefab 16.6절).
+    usize unknownMembers = 0;
+    // 헤더 schemaVersion이 지금 스키마 버전과 다른 객체·struct Record 수다(지금 스키마로 걸었다 —
+    // 알림용, 위험 판정은 changedInMismatched). 단위 입구는 payload에 버전이 없어 바깥 Record를
+    // 세지 않는다(호출자가 typeVersions로 판단한다).
+    usize versionMismatches = 0;
+    // changed 가운데 버전이 다른 Record 안에서 바꾼 수다. 위험은 이 자리뿐이다(지금 참조인 자리가
+    // 그 버전에서는 U32 정수였을 수 있다 — 바꾸지 않은 자리·정수 자리는 다시 매기기와 상관없다).
+    // 수집은 이 수가 0이 아니면 그 옮긴 항목을 버린다(단위 입구는 typeVersions가 다르고 changed가
+    // 0이 아닐 때, Docs/Design/Prefab 16.6절).
+    usize changedInMismatched = 0;
+};
+
+// 단위 입구가 받는 값 자리다.
+enum class ReferenceUnitSlot : uint8 {
+    // 끝 필드의 값 전체다(PrefabValueOverride payload).
+    Whole = 0,
+    // 끝 필드(Map)의 값 하나다(PrefabKeyOverride value — 필드 값 배치: Record는 길이 없이 내용).
+    MapValue = 1
+};
+
+// record(쓰기 가능한 객체·struct Record byte — 헤더 schema의 등록 타입)의 모든 참조 번호를 스키마를
+// 따라 찾아 map 결과로 제자리에서 바꾼다. 참조 wire는 U32라 wire만으로는 uint32 값과 가를 수 없어
+// 스키마로 걷는다: 강한·weak 참조 필드·멤버, 배열·정적 배열 원소(ValueArray U32·struct
+// RecordList), Optional 안 struct, Map 값(참조·struct·InstancedStruct — 키는 참조가 될 수 없다),
+// struct Record 멤버, InstancedStruct(wire 헤더의 타입), 이벤트 필드 바인딩 기록의 대상 번호.
+// 길이가 바뀌지 않는 덮어쓰기라 Record 배치는 그대로다. 모든 자리를 걷은 뒤 한 번에 쓰므로 실패하면
+// 버퍼는 바뀌지 않는다. 프리팹 수집이 옮긴 override 항목의 노드 주소 번호를 다시 매길 때
+// 쓴다(Docs/Design/Prefab 16.6절). 바꾼 수, 풀 수 없는 자리 수, 버전이 다른 Record 수를 돌려준다.
+//
+// 사용 예:
+//   auto rewritten = RewriteRecordReferences(allocator, types,
+//                                            Span<uint8>(added.record.Data(), added.record.Size()),
+//                                            &Renumber, &table);
+//   if (rewritten && rewritten.Value().unknownMembers != 0) { /* 표가 항등이 아니면 버린다 */ }
+//
+// 오류: map null InvalidArgument, 헤더 타입이 등록되지 않음 NotFound(lease 오류 그대로), 단계
+// wire(Map은 키·값 모두)가 스키마와 다름 TypeMismatch, Record 손상 CorruptData(InstancedStruct
+// 내용 헤더가 struct가 아닌 타입이면 손상이다), 중첩 깊이가 MaxStructDepth를 넘음
+// CapacityExceeded, map의 오류, 할당 실패 — 어느 오류든 버퍼는 그대로다.
+ROCKS_OBJECTSERIALIZATION_API Result<ReferenceRewriteResult>
+RewriteRecordReferences(Allocator& scratch, TypeRegistry& types, Span<uint8> record,
+                        ReferenceNumberMap map, void* user) noexcept;
+
+// lease 타입의 단위 path(필드 ID 사슬 — 최상위 필드, 그 뒤는 struct 멤버 — MakeUnitRecord와 같은
+// 경로)의 값(wireType·payload, 쓰기 가능)에서 참조 번호를 RewriteRecordReferences와 같은 규칙으로
+// 바꾼다. slot이 MapValue면 끝 필드는 Map이고 payload는 그 값 하나다. types는 InstancedStruct 타입
+// 조회용이다.
+//
+// 사용 예:
+//   auto rewritten = RewriteUnitReferences(allocator, types, lease, value.path.View(),
+//                                          ReferenceUnitSlot::Whole, value.wireType,
+//                                          Span<uint8>(value.payload.Data(),
+//                                                      value.payload.Size()),
+//                                          &Renumber, &table);
+//
+// 오류: map null·빈 path·MaxPropertyPathSteps 초과·중간 단계가 struct가 아님·MapValue인데 끝이
+// Map이 아님 InvalidArgument, 없는 단계 NotFound, 끝 필드·Map 값의 스키마 wire와 다른 wireType
+// TypeMismatch, 그 밖은 RewriteRecordReferences와 같다.
+ROCKS_OBJECTSERIALIZATION_API Result<ReferenceRewriteResult>
+RewriteUnitReferences(Allocator& scratch, TypeRegistry& types, const TypeLease& lease,
+                      Span<const Guid> path, ReferenceUnitSlot slot, uint32 wireType,
+                      Span<uint8> payload, ReferenceNumberMap map, void* user) noexcept;
+
 } // namespace rocks

@@ -1,4 +1,5 @@
 #include <SparksVm/Vm.h>
+#include <SparksVm/VmSession.h>
 
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>
@@ -132,6 +133,11 @@ Result<VmCallResult> VmExecution::Call(const VmLinkedModule& linked, uint32 func
         Result<VmCallResult> result;
     };
     RunJob job{this, &limits, Result<VmCallResult>::Failure(ErrorCode::InvalidArgument)};
+    // 실행 조각 관찰(ScriptRuntime 16장 20.6절 g3-D1): 끝은 시작을 알린 경우에만 session이 낸다.
+    if (session_ != nullptr) {
+        session_->TraceSegmentBegin(linked, function);
+    }
+
     running_ = true;
     platform::RunWithDeterministicFloatingPoint(
         [](void* context) noexcept {
@@ -140,6 +146,10 @@ Result<VmCallResult> VmExecution::Call(const VmLinkedModule& linked, uint32 func
         },
         &job);
     running_ = false;
+    if (session_ != nullptr) {
+        session_->TraceSegmentEnd(job.result);
+    }
+
     return static_cast<Result<VmCallResult>&&>(job.result);
 }
 
@@ -207,6 +217,11 @@ Result<VmCallResult> VmExecution::Continue(const VmLimits& limits) noexcept {
         Result<VmCallResult> result;
     };
     RunJob job{this, &limits, Result<VmCallResult>::Failure(ErrorCode::InvalidArgument)};
+    // 실행 조각 관찰(ScriptRuntime 16장 20.6절 g3-D1): 끝은 시작을 알린 경우에만 session이 낸다.
+    if (session_ != nullptr) {
+        session_->TraceSegmentBegin(*frames_[0].link, frames_[0].function);
+    }
+
     running_ = true;
     platform::RunWithDeterministicFloatingPoint(
         [](void* context) noexcept {
@@ -215,6 +230,10 @@ Result<VmCallResult> VmExecution::Continue(const VmLimits& limits) noexcept {
         },
         &job);
     running_ = false;
+    if (session_ != nullptr) {
+        session_->TraceSegmentEnd(job.result);
+    }
+
     return static_cast<Result<VmCallResult>&&>(job.result);
 }
 

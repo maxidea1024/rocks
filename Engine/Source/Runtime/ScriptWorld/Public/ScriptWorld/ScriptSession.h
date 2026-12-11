@@ -45,7 +45,9 @@ enum class ScriptWorldEnd : uint8 {
 // 스레드: 묶인 World의 게임 스레드 전용이다.
 class ROCKS_SCRIPTWORLD_API ScriptSession final {
 public:
-    explicit ScriptSession(Allocator& allocator) noexcept;
+    // share는 TypeRegistry를 함께 쓰는 다른 session과 클래스 등록을 공유하는 객체다(ScriptRuntime
+    // 16장 20.3절 — session보다 오래 살아야 한다). null이면 공유하지 않는다(runtime 전용).
+    explicit ScriptSession(Allocator& allocator, ScriptTypeShare* share = nullptr) noexcept;
     // 묶인 runtime이 남아 있으면 Fatal이다(종료 순서 위반 — EndWorld를 부르지 않았다).
     ~ScriptSession() noexcept;
 
@@ -138,6 +140,7 @@ private:
     void SetWorldCallbacks(World* world) noexcept;
 
     Allocator* allocator_;
+    ScriptTypeShare* share_ = nullptr;
     Array<const sparks::BytecodeModule*> modules_;
     // Actor 물리 이벤트 넷을 runtime에 정의한다(모듈 등록 전 — f3e-D5).
     Result<void> DefineActorEvents() noexcept;

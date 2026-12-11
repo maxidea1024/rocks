@@ -69,6 +69,20 @@ float2 UiMaterialViewportUvOf(MaterialInputs c) {
 #define MaterialPassPixelPosition(c) UiMaterialPixelPositionOf((c))
 #define MaterialPassViewportUv(c) UiMaterialViewportUvOf((c))
 #define MaterialPassScalarBlueNoise(c) (0.0)
+
+// 머티리얼 noise LUT 시스템 텍스처다(Docs/Design/UiToolkit 41.17절 — UE Slate 머티리얼이 묶는
+// View.PerlinNoiseGradientTexture·PerlinNoise3DTexture). UiLaneRenderer가 RenderBase 내장 팩 텍스처
+// (PerlinGradient2D·PerlinGradient3D)를 묶는다. 2D는 point·wrap, 3D는 bilinear·wrap 샘플러다. 쓰지
+// 않는 머티리얼에서는 컴파일러가 지워 slot이 없다.
+Texture2D uiMaterialPerlinNoiseGradient;
+SamplerState uiMaterialPerlinNoiseGradientSampler;
+Texture3D uiMaterialPerlinNoise3D;
+SamplerState uiMaterialPerlinNoise3DSampler;
+#define MaterialPassPerlinNoiseGradientTexture uiMaterialPerlinNoiseGradient
+#define MaterialPassPerlinNoiseGradientTextureSampler uiMaterialPerlinNoiseGradientSampler
+#define MaterialPassPerlinNoise3DTexture uiMaterialPerlinNoise3D
+#define MaterialPassPerlinNoise3DTextureSampler uiMaterialPerlinNoise3DSampler
+
 #define MaterialPassLightBakePass(c) (false)
 #define MaterialPassVirtualizedGeometryPass(c) (false)
 #define MaterialPassReflectionCapturePass(c) (false)

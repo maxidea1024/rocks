@@ -37,6 +37,12 @@ struct NavigationSettings {
     ROCKS_PROPERTY(Edit, Category = "Generation",
                    Help = "How the navmesh follows world changes while the game runs.")
     NavRuntimeGeneration runtimeGeneration = NavRuntimeGeneration::Static;
+    // 가장 긴 변이 이 크기(cm)를 넘는 dirty 영역을 Game·Tryout World에서 Warning으로 알린다(UE
+    // DirtyAreaWarningSizeThreshold — 0이면 끔, 음수·비유한은 Validate가 거부한다).
+    ROCKS_PROPERTY(Edit, Category = "Generation",
+                   Help = "Warns about runtime dirty areas larger than this size in cm (0 turns "
+                          "the warning off).")
+    double dirtyAreaWarningSizeThreshold = 0.0;
 
     // 설정 문맥이 층을 게시할 때 부른다(Validate 훅 — 어긴 층은 얹을 때 거부한다).
     // 오류(InvalidArgument — Warning을 남긴다): agent가 둘 이상인데 이름이 빔, 이름 겹침,

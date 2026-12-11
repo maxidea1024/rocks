@@ -29,9 +29,9 @@ constexpr char GalleryContentFromEngine[] = "/../Programs/UiDemo/GalleryContent/
 constexpr usize GalleryPathBytes = 4096;
 
 // 갤러리 머티리얼 경로다(GalleryMaterial 순 — 매니페스트 pathHint).
-constexpr StringView GalleryMaterialPaths[] = {"/Game/Materials/M_UiTimeGradient",
-                                               "/Game/Materials/M_UiProgress",
-                                               "/Game/Materials/M_UiRetainerRipple"};
+constexpr StringView GalleryMaterialPaths[] = {
+    "/Game/Materials/M_UiTimeGradient", "/Game/Materials/M_UiProgress",
+    "/Game/Materials/M_UiRetainerRipple", "/Game/Materials/M_UiNoise"};
 static_assert(sizeof(GalleryMaterialPaths) / sizeof(GalleryMaterialPaths[0]) ==
                   static_cast<usize>(GalleryMaterial::Count),
               "Every gallery material needs a content path");

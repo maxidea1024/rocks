@@ -48,6 +48,8 @@ enum class GalleryMaterial : uint32 {
     TimeGradient,
     Progress,
     RetainerRipple,
+    // LUT Noise(41.17절 — 내장 팩 noise 텍스처)다.
+    Noise,
     Count
 };
 

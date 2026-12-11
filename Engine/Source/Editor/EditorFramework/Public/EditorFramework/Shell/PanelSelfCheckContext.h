@@ -5,6 +5,8 @@
 
 namespace rocks::editor {
 
+class PanelRegistry;
+
 // 패널 검사가 화면을 파일로 남기는 함수다: 셸 프레임을 그린 뒤 주 창을 캡처해 self-test 출력
 // 폴더(Saved/RocksStrata)의 fileName(PPM)에 쓴다. 실패는 Error 로그와 거짓이다.
 using PanelSelfCheckCapture = Delegate<bool(StringView fileName)>;
@@ -22,6 +24,9 @@ struct PanelSelfCheckContext {
     bool scratchProject = false;
     // 화면 캡처다(29장 29.5절 — 패널이 보이는 상태를 파일로 남긴다). 비어 있으면 캡처하지 않는다.
     PanelSelfCheckCapture capture{};
+    // 셸 패널 등록부다(29장 ST6d3b — 검사가 다른 패널의 등록·열림을 본다). 셸 검사가 채우고
+    // 검사 동안 산다.
+    const PanelRegistry* panels = nullptr;
 };
 
 } // namespace rocks::editor

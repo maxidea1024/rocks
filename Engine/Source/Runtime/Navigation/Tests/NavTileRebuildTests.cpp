@@ -2,7 +2,7 @@
 // tile을 증분으로 다시 지으면 전체 빌드 tile byte와 같음(commit 순서 무관, tile 입력 범위와 겹치는
 // 부분 형상·겹친 같은 비용 modifier 포함), 형상이 바뀐 뒤 바뀐 tile만 다시 지으면 바뀐 형상의 전체
 // 빌드와 같음, 빈 tile commit은 지우기, 판, 다른 navmesh tile 거부, tile 자리 수, 경계 밖·정밀도
-// 밖 좌표, 빈 navmesh.
+// 밖 좌표, 빈 navmesh. 경계 바꾸기(4.10절 NV4a3b — UpdateBounds·BoundsChangedTiles).
 #include <Navigation/NavMeshTileBytes.h>
 #include "NavTestGeometry.h"
 
@@ -556,6 +556,236 @@ TEST(NavTile_CoordinateRules) {
     Array<NavTileCoord> coords(allocator);
     Result<void> listed = NavMeshBuilder::AppendBoundsTiles(empty, coords);
     CHECK(!listed && listed.Error() == ErrorCode::NotReady);
+}
+
+// 합 상자를 정하는 바깥 경계 둘과 그 사이 가운데 경계다(RichGeometry 바닥 위 — 가운데를 빼도 합
+// 상자는 같다).
+const Box<double> SideBounds[] = {Bounds(-2500.0, -2500.0, -200.0, -500.0, 2500.0, 600.0),
+                                  Bounds(1500.0, -2500.0, -200.0, 4500.0, 2500.0, 600.0)};
+const Box<double> AllBounds[] = {SideBounds[0], SideBounds[1],
+                                 Bounds(-600.0, -1000.0, -200.0, 1600.0, 1000.0, 600.0)};
+
+Result<NavMesh> BuildWith(const NavGeometry& geometry, Span<const Box<double>> bounds) noexcept {
+    return NavMeshBuilder::Build(geometry, bounds, NavAgentSettings{}, NavMeshGenerationSettings{},
+                                 NavAreaTable());
+}
+
+// 가장자리 경계 시험의 기대 좌표 범위다(tile 폭 988 — edge 상자가 닿는 tile 열·행에 여유 한 칸).
+constexpr int EdgeColumnLimit = -5;
+constexpr int EdgeRowReach = 3;
+
+// 경계를 bounds로 바꾸고 BoundsChangedTiles가 고른 tile만 geometry로 다시 지어 commit한다.
+// rebuilt는 다시 지은 좌표 수다.
+bool ChangeBounds(NavMesh& navMesh, Span<const Box<double>> bounds, const NavGeometry& geometry,
+                  usize& rebuilt) noexcept {
+    SystemAllocator allocator;
+    Array<NavTileCoord> coords(allocator);
+    if (!NavMeshBuilder::BoundsChangedTiles(navMesh, bounds, coords) ||
+        !NavMeshBuilder::UpdateBounds(navMesh, bounds)) {
+        return false;
+    }
+
+    rebuilt = coords.Size();
+    for (const NavTileCoord& coord : coords) {
+        Result<NavTileData> tile = NavMeshBuilder::BuildTile(navMesh, coord, geometry);
+        if (!tile) {
+            return false;
+        }
+
+        NavTileData tiles[] = {Move(tile.Value())};
+        if (!NavMeshBuilder::CommitTiles(navMesh, tiles)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+TEST(NavTile_UpdateBoundsMatchesFresh) {
+    // 경계를 바꾸고 BoundsChangedTiles 좌표만 다시 지으면 새 경계로 처음 지은 navmesh와 byte가
+    // 같다(합 상자 같음 — 원점·높이 범위가 같다). 빼기와 다시 넣기 모두다. tile 자리는 처음 것
+    // 그대로다.
+    const NavGeometry geometry = RichGeometry();
+    Result<NavMesh> built = BuildWith(geometry, AllBounds);
+    Result<NavMesh> sides = BuildWith(geometry, SideBounds);
+    Result<NavMesh> all = BuildWith(geometry, AllBounds);
+    REQUIRE(built);
+    REQUIRE(sides);
+    REQUIRE(all);
+    NavMesh& navMesh = built.Value();
+    const uint32 pool = navMesh.TilePoolSize();
+    CHECK(!SameBytes(navMesh, sides.Value()));
+
+    usize removed = 0;
+    REQUIRE(ChangeBounds(navMesh, SideBounds, geometry, removed));
+    CHECK(removed > 0u);
+    CHECK(SameBytes(navMesh, sides.Value()));
+    CHECK(navMesh.TilePoolSize() == pool);
+
+    usize added = 0;
+    REQUIRE(ChangeBounds(navMesh, AllBounds, geometry, added));
+    CHECK(added == removed);
+    CHECK(SameBytes(navMesh, all.Value()));
+    CHECK(navMesh.TilePoolSize() == pool);
+}
+
+TEST(NavTile_UpdateBoundsRejects) {
+    // 고정 범위 밖(경계 없음·높이 밖·정밀도 밖·tile 자리 넘음)은 CapacityExceeded, 잘못된 상자는
+    // InvalidArgument, 빈 navmesh는 NotReady다(UpdateBounds·BoundsChangedTiles 같음). 실패하면
+    // navmesh 경계와 out은 그대로다.
+    const NavGeometry geometry = RichGeometry();
+    Result<NavMesh> built = BuildWith(geometry, AllBounds);
+    REQUIRE(built);
+    NavMesh& navMesh = built.Value();
+    SystemAllocator allocator;
+    Array<NavTileCoord> before(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(navMesh, before));
+
+    const Box<double> higher[] = {Bounds(-2500.0, -2500.0, -200.0, 4500.0, 2500.0, 700.0)};
+    const Box<double> far[] = {Bounds(5000000.0, 0.0, -200.0, 5001000.0, 1000.0, 600.0)};
+    const Box<double> wide[] = {Bounds(-20000.0, -20000.0, -200.0, 20000.0, 20000.0, 600.0)};
+    const Box<double> inverted[] = {Bounds(10.0, 0.0, 0.0, 0.0, 10.0, 10.0)};
+    Array<NavTileCoord> changed(allocator);
+    auto errorOf = [&](Span<const Box<double>> bounds) noexcept {
+        Result<void> listed = NavMeshBuilder::BoundsChangedTiles(navMesh, bounds, changed);
+        Result<void> updated = NavMeshBuilder::UpdateBounds(navMesh, bounds);
+        CHECK(static_cast<bool>(listed) == static_cast<bool>(updated));
+        CHECK(listed || updated || listed.Error() == updated.Error());
+        return updated ? ErrorCode::None : updated.Error();
+    };
+    CHECK(errorOf(Span<const Box<double>>()) == ErrorCode::CapacityExceeded);
+    CHECK(errorOf(higher) == ErrorCode::CapacityExceeded);
+    CHECK(errorOf(far) == ErrorCode::CapacityExceeded);
+    CHECK(errorOf(wide) == ErrorCode::CapacityExceeded);
+    CHECK(errorOf(inverted) == ErrorCode::InvalidArgument);
+    CHECK(changed.IsEmpty());
+    NavMesh none;
+    Result<void> empty = NavMeshBuilder::UpdateBounds(none, AllBounds);
+    CHECK(!empty && empty.Error() == ErrorCode::NotReady);
+    Result<void> noTiles = NavMeshBuilder::BoundsChangedTiles(none, AllBounds, changed);
+    CHECK(!noTiles && noTiles.Error() == ErrorCode::NotReady);
+
+    Array<NavTileCoord> after(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(navMesh, after));
+    REQUIRE(after.Size() == before.Size());
+    for (usize i = 0; i < after.Size(); ++i) {
+        CHECK(after[i] == before[i]);
+    }
+
+    // 같은 경계(높이 끝이 처음 빌드 값과 같음)는 들어맞고 바뀐 tile이 없다.
+    CHECK(errorOf(AllBounds) == ErrorCode::None);
+    CHECK(changed.IsEmpty());
+}
+
+TEST(NavTile_BoundsChangedTiles) {
+    // 큰 경계 안에 같은 높이의 작은 경계를 넣고 빼면 바뀐 tile이 없다(큰 경계가 그 tile을 모두
+    // 덮는다 — 리뷰 M1). byte도 그 두 경계로 처음 지은 것과 같다.
+    NavGeometry geometry;
+    REQUIRE(AddFloor(geometry, -7000.0, -7000.0, 7000.0, 7000.0, 0.0));
+    const Box<double> outer = Bounds(-6000.0, -6000.0, -200.0, 6000.0, 6000.0, 600.0);
+    const Box<double> inner = Bounds(-1000.0, -1000.0, -200.0, 1000.0, 1000.0, 600.0);
+    const Box<double> alone[] = {outer};
+    const Box<double> both[] = {outer, inner};
+    Result<NavMesh> built = BuildWith(geometry, alone);
+    Result<NavMesh> fresh = BuildWith(geometry, both);
+    REQUIRE(built);
+    REQUIRE(fresh);
+    NavMesh& navMesh = built.Value();
+    SystemAllocator allocator;
+    Array<NavTileCoord> coords(allocator);
+    REQUIRE(NavMeshBuilder::BoundsChangedTiles(navMesh, both, coords));
+    CHECK(coords.IsEmpty());
+    REQUIRE(NavMeshBuilder::UpdateBounds(navMesh, both));
+    CHECK(SameBytes(navMesh, fresh.Value()));
+    REQUIRE(NavMeshBuilder::BoundsChangedTiles(navMesh, alone, coords));
+    CHECK(coords.IsEmpty());
+
+    // 큰 경계 가장자리에 붙은 경계는 그 둘레 tile만 고른다(전부가 아니다 — 합 상자는 같다).
+    const Box<double> edge = Bounds(5000.0, -1000.0, -200.0, 6000.0, 1000.0, 600.0);
+    const Box<double> withEdge[] = {outer, edge};
+    Array<NavTileCoord> all(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(navMesh, all));
+    REQUIRE(NavMeshBuilder::BoundsChangedTiles(navMesh, withEdge, coords));
+    CHECK(!coords.IsEmpty());
+    CHECK(coords.Size() < all.Size());
+    for (usize i = 1; i < coords.Size(); ++i) {
+        CHECK(coords[i - 1].y < coords[i].y ||
+              (coords[i - 1].y == coords[i].y && coords[i - 1].x < coords[i].x));
+    }
+
+    // edge(월드 X 5000~6000 → tile x 음수 끝, Y ±1000 → tile y -2~1)의 바깥 열과 그 높이 띠뿐이다.
+    for (const NavTileCoord& coord : coords) {
+        CHECK(coord.x <= EdgeColumnLimit);
+        CHECK(coord.y >= -EdgeRowReach && coord.y <= EdgeRowReach);
+    }
+
+    usize rebuilt = 0;
+    REQUIRE(ChangeBounds(navMesh, withEdge, geometry, rebuilt));
+    Result<NavMesh> edgeFresh = BuildWith(geometry, withEdge);
+    REQUIRE(edgeFresh);
+    CHECK(SameBytes(navMesh, edgeFresh.Value()));
+}
+
+TEST(NavTile_BoundsGrowRebuildsRing) {
+    // 경계 하나를 키우면 이전·새 상자가 모두 덮는 가운데 tile은 고르지 않고 둘레 띠만 다시 짓는다
+    // (재확인 L1 — 남은 상자 없이도). 합 상자는 모서리 경계 둘이 고정한다. byte는 처음 빌드와 같다.
+    NavGeometry geometry;
+    REQUIRE(AddFloor(geometry, -7000.0, -7000.0, 7000.0, 7000.0, 0.0));
+    const Box<double> lowCorner = Bounds(-6000.0, -6000.0, -200.0, -5500.0, -5500.0, 600.0);
+    const Box<double> highCorner = Bounds(5500.0, 5500.0, -200.0, 6000.0, 6000.0, 600.0);
+    const Box<double> small[] = {lowCorner, highCorner,
+                                 Bounds(-2000.0, -2000.0, -200.0, 2000.0, 2000.0, 600.0)};
+    const Box<double> grown[] = {lowCorner, highCorner,
+                                 Bounds(-2900.0, -2900.0, -200.0, 2900.0, 2900.0, 600.0)};
+    Result<NavMesh> built = BuildWith(geometry, small);
+    Result<NavMesh> fresh = BuildWith(geometry, grown);
+    REQUIRE(built);
+    REQUIRE(fresh);
+    NavMesh& navMesh = built.Value();
+    SystemAllocator allocator;
+    Array<NavTileCoord> coords(allocator);
+    REQUIRE(NavMeshBuilder::BoundsChangedTiles(navMesh, grown, coords));
+    REQUIRE(!coords.IsEmpty());
+    for (const NavTileCoord& coord : coords) {
+        // 가운데 2 × 2 tile(월드 ±988 안)은 두 상자가 모두 덮는다.
+        CHECK(!(coord.x >= -1 && coord.x <= 0 && coord.y >= -1 && coord.y <= 0));
+    }
+
+    usize rebuilt = 0;
+    REQUIRE(ChangeBounds(navMesh, grown, geometry, rebuilt));
+    CHECK(rebuilt == coords.Size());
+    CHECK(SameBytes(navMesh, fresh.Value()));
+}
+
+TEST(NavTile_BuildTileOutsideBounds) {
+    // 경계 tile 범위 밖 좌표의 BuildTile은 그 자리에 형상이 있어도 빈 tile이다(빠진 경계의 tile을
+    // 지운다).
+    NavGeometry geometry;
+    REQUIRE(AddFloor(geometry, -6000.0, -6000.0, 6000.0, 6000.0, 0.0));
+    const Box<double> bounds[] = {Bounds(-1500.0, -1500.0, -200.0, 1500.0, 1500.0, 600.0)};
+    Result<NavMesh> built = BuildWith(geometry, bounds);
+    REQUIRE(built);
+    const NavMesh& navMesh = built.Value();
+    SystemAllocator allocator;
+    Array<NavTileCoord> inBounds(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(navMesh, inBounds));
+    REQUIRE(!inBounds.IsEmpty());
+
+    // 경계 tile의 좌표는 짓는다.
+    Result<NavTileData> inside = NavMeshBuilder::BuildTile(navMesh, inBounds[0], geometry);
+    REQUIRE(inside);
+    CHECK(!inside.Value().IsEmpty());
+
+    // 경계 tile 바로 옆과 몇 칸 밖(형상 있음)은 빈 tile이다.
+    const int steps[] = {1, 3};
+    for (const int step : steps) {
+        NavTileCoord next = inBounds[inBounds.Size() - 1];
+        next.x += step;
+        Result<NavTileData> beside = NavMeshBuilder::BuildTile(navMesh, next, geometry);
+        REQUIRE(beside);
+        CHECK(beside.Value().IsEmpty());
+        CHECK(beside.Value().Coord() == next);
+    }
 }
 
 } // namespace rocks::test::nav_tile_rebuild_tests_file

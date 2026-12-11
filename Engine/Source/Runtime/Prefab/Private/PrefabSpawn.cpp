@@ -871,12 +871,15 @@ struct PrefabSpawnAccess {
             const Span<const ObjectHandle> added = recordApply != 0
                                                        ? applies[recordApply - 1]->AddedNodes()
                                                        : Span<const ObjectHandle>{};
+            const Span<const PrefabOverrideEntryRef> unapplied =
+                recordApply != 0 ? applies[recordApply - 1]->Unapplied()
+                                 : Span<const PrefabOverrideEntryRef>{};
             // 항목 Level은 실제로 들어간 Level이다(null이면 편입이 PersistentLevel에 넣는다).
             const ObjectHandle level =
                 params[instance].level.IsNull() ? world.PersistentLevel() : params[instance].level;
             auto record = MakeInstanceRecord(
                 allocator, shared, params[instance], level, results[instance].instanceGuid,
-                keys[instance], nodes.Slice(0, nodeInfo.Size()), added,
+                keys[instance], nodes.Slice(0, nodeInfo.Size()), added, unapplied,
                 roots.View().Slice(rootStart[instance], rootCountOf(instance)));
             if (!record) {
                 dropInstances(0);
@@ -985,12 +988,14 @@ struct PrefabSpawnAccess {
     }
 
     // 추적 인스턴스 하나의 항목을 만든다(14.5절 — override 사본·노드 대응표·Actor 목록).
-    // nodes는 원형 노드 순서, added는 set.added 순서의 추가 노드 handle, actors는 실효 루트다.
+    // nodes는 원형 노드 순서, added는 set.added 순서의 추가 노드 handle, unapplied는 적용하지 못한
+    // 항목(16.6절 — 정렬·중복 없음), actors는 실효 루트다.
     static Result<UniquePtr<PrefabInstanceRecord>>
     MakeInstanceRecord(Allocator& allocator, const SharedPtr<const PrefabArchetype>& shared,
                        const SpawnPrefabParams& param, ObjectHandle level, const Guid& instanceGuid,
                        const Guid& key, Span<const ObjectHandle> nodes,
-                       Span<const ObjectHandle> added, Span<const ObjectHandle> actors) noexcept {
+                       Span<const ObjectHandle> added, Span<const PrefabOverrideEntryRef> unapplied,
+                       Span<const ObjectHandle> actors) noexcept {
         using Out = Result<UniquePtr<PrefabInstanceRecord>>;
         auto made = UniquePtr<PrefabInstanceRecord>::TryMake(allocator, allocator);
         if (!made) {
@@ -1013,7 +1018,7 @@ struct PrefabSpawnAccess {
         }
 
         if (!record.nodes.TryAppend(nodes) || !record.actors.TryAppend(actors) ||
-            !record.added.TryReserve(added.Size())) {
+            !record.unapplied.TryAppend(unapplied) || !record.added.TryReserve(added.Size())) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -1369,6 +1374,34 @@ const PrefabInstanceRecord* PrefabWorld::FindInstance(PrefabInstanceId id) const
     const InstanceSlot& entry = instances_[id.slot - 1];
     return entry.record.Get() != nullptr && entry.generation == id.generation ? entry.record.Get()
                                                                               : nullptr;
+}
+
+Result<bool> PrefabWorld::ForgetUnappliedEntry(PrefabInstanceId id,
+                                               PrefabOverrideEntryRef entry) noexcept {
+    if (FindInstance(id) == nullptr) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 표는 (kind, entry) 순 정렬·중복 없음이다(PF7a1a) — 이진 탐색으로 찾는다.
+    Array<PrefabOverrideEntryRef>& table = instances_[id.slot - 1].record->unapplied;
+    usize low = 0;
+    usize high = table.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (table[middle] < entry) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    if (low == table.Size() || !(table[low] == entry)) {
+        return Result<bool>::Success(false);
+    }
+
+    // 줄이기는 할당하지 않아 실패하지 않는다.
+    (void)table.TryRemoveAt(low);
+    return Result<bool>::Success(true);
 }
 
 PrefabInstanceId PrefabWorld::FindInstanceByGuid(const Guid& key) const noexcept {

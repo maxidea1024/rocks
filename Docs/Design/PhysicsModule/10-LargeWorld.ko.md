@@ -88,7 +88,7 @@ double 채택(10.5절)에 따라 2026-12-11에 다음을 했다.
 - 측정 도구의 float build는 manifest 정의에서 `JPH_DOUBLE_PRECISION`을 빼고 만든다.
 - 시험: PA09 `PhysicsAdapter_StackRestsSameFarAway`(10 km·100 km 상자 탑이 원점과 1 mm 안, 옆 ray가 바닥 윗면을 0.1 mm 안). 지역 원점 인자를 쓰던 PA03·PA06 시험은 먼 절대 위치로 바꿨다.
 - double에서 드러난 시험 가정 둘을 고쳤다(제품 동작 변경 아님):
-  - `Physics_ConstraintRadialLimitBreaks`: 한계는 넘었을 때만 켜지므로(Jolt 축 한계와 같다) 위치 반올림으로 한계 바로 안에 든 스텝은 힘 0, 다음 스텝은 두 스텝치 운동량(하중의 정확히 두 배)이다. 견디는 문턱 2배가 이 값에 걸려 끊겼다 — 3배로 올렸다.
+  - `Physics_ConstraintRadialLimitBreaks`: 한계는 넘었을 때만 켜지므로(Jolt 축 한계와 같다) 위치 반올림으로 한계 바로 안에 든 스텝은 힘 0, 다음 스텝은 두 스텝치 운동량(하중의 약 두 배 — 2를 조금 넘는다)이다. 견디는 문턱 2배가 이 값에 걸려 끊겼다 — 3배로 올렸다. 3배가 다른 회귀를 가리지 않게 스텝마다 견디는 쪽 힘이 하중의 두 배(허용 5%)를 넘지 않는지도 본다(PH10 리뷰 반영). 사용자 쪽 주의는 8.7절.
   - `PhysicsMaterial_ContactRestitutionCombine`: 튀는 비의 분모를 마지막 아래 속도로 덮어, 반발 0 구가 닿은 뒤 남은 1e-7 cm/s 수준 아래 속도가 분모가 되었다 — 가장 빠른 낙하 속도로 바꿨다.
 - 바뀐 범위 시험: Physics 578·SkeletalPhysics 179·World 383·StaticMesh 88·SkinnedMesh 38 통과.
 

@@ -793,6 +793,7 @@ Result<void> InspectorBuilder::AddSections(StringView top, uint32 category) noex
 
             InspectorNode& node = table_.nodes[first];
             node.sectionRow = true;
+            node.keepsRatio = row.keepsRatio;
             auto named = node.displayName.TryAssign(row.name);
             if (named) {
                 // "{기준 타입}/{범주}/{field}.{member}"다(대상 필드 행과 겹치지 않는다).

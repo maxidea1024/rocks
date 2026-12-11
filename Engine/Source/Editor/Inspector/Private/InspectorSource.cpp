@@ -3,6 +3,7 @@
 #include "Editors/DefaultValueEditors.h"
 #include "InspectorBuilder.h"
 #include "InspectorLog.h"
+#include "InspectorStructShapes.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
@@ -15,6 +16,7 @@
 #include <Object/FieldValueSame.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
+#include <ToolElements/Inputs/TransformRowValue.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Element.h>
@@ -30,27 +32,6 @@ namespace {
 constexpr StringView InspectorEditTitlePrefix = "Edit ";
 // 객체 구획 행 쓰기 범위 이름 앞이다(UE FComponentTransformDetails "Set Location").
 constexpr StringView InspectorSetTitlePrefix = "Set ";
-
-// 벡터 모양 struct의 성분 수다(0이면 벡터가 아니다 — UE FMathStructCustomization 125 × 성분 수).
-uint32 VectorComponentCount(TypeId type) noexcept {
-    if (type == GeneratedType<Vec2>::Id() || type == GeneratedType<Vec2d>::Id() ||
-        type == GeneratedType<IntVec2>::Id()) {
-        return 2;
-    }
-
-    if (type == GeneratedType<Vec3>::Id() || type == GeneratedType<Vec3d>::Id() ||
-        type == GeneratedType<IntVec3>::Id() || type == GeneratedType<Rotator<float>>::Id() ||
-        type == GeneratedType<Rotator<double>>::Id()) {
-        return 3;
-    }
-
-    if (type == GeneratedType<Vec4>::Id() || type == GeneratedType<Vec4d>::Id() ||
-        type == GeneratedType<Quat>::Id() || type == GeneratedType<Quatd>::Id()) {
-        return 4;
-    }
-
-    return 0;
-}
 
 // 행 값 칸 폭이다(UiToolkit 35.16·35.17절 — UE 값 위젯 종류의 GetDesiredWidth). 비면 격자 기본(배열
 // 머리 170, 그 밖 125 — UE 사용자 정의 행 기본)이다. hasEditor는 그 값 형식의 공장이 있는지다(공장
@@ -120,7 +101,7 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
         return ui::PropertyGridColorValueWidth;
     }
 
-    if (const uint32 components = VectorComponentCount(node.value.type); components > 0) {
+    if (const uint32 components = InspectorVectorComponentCount(node.value.type); components > 0) {
         return ui::PropertyGridVectorValueWidth(components);
     }
 
@@ -174,9 +155,10 @@ ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexce
 } // namespace
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
-    : allocator_(allocator), warnedKinds_(allocator), targets_(allocator), groups_(allocator),
-      table_(allocator), warnedReads_(allocator), cells_(allocator), showChecks_(allocator),
-      showSteps_(allocator), showKeys_(allocator) {
+    : allocator_(allocator), rotationStarts_(allocator), ratioStarts_(allocator),
+      warnedKinds_(allocator), targets_(allocator), groups_(allocator), table_(allocator),
+      warnedReads_(allocator), cells_(allocator), showChecks_(allocator), showSteps_(allocator),
+      showKeys_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
@@ -641,6 +623,11 @@ Result<CommandResult> InspectorSource::WriteField(uint64 key, const FieldValue& 
         return Result<CommandResult>::Failure(ErrorCode::Busy);
     }
 
+    // 배율 잠금이면 다른 멤버를 대상마다 비율로 맞춘다(29장 ST6d2c2).
+    if (KeepsRatio(*node.Value())) {
+        return WriteRatio(*node.Value(), value);
+    }
+
     // 모든 대상이 이미 그 값이면 명령을 부르지 않는다(UE도 값이 바뀔 때만 Transaction을 연다 —
     // 초점을 잃을 때마다 빈 undo가 쌓이지 않는다).
     if (!node.Value()->undetermined) {
@@ -674,6 +661,10 @@ Result<CommandResult> InspectorSource::BeginDrag(uint64 key) noexcept {
         return Result<CommandResult>::Failure(ErrorCode::Busy);
     }
 
+    if (KeepsRatio(*node.Value())) {
+        return BeginRatioDrag(key, *node.Value());
+    }
+
     String title(allocator_);
     if (auto titled = EditTitle(*node.Value(), title); !titled) {
         return Result<CommandResult>::Failure(titled.Error());
@@ -694,8 +685,12 @@ Result<CommandResult> InspectorSource::BeginDrag(uint64 key) noexcept {
 
 Result<CommandResult> InspectorSource::StepDrag(uint64 key, const FieldValue& value,
                                                 bool commit) noexcept {
-    if (key == 0 || dragKey_ != key) {
+    if (key == 0 || dragKey_ != key || dragKind_ == DragKind::Rotation) {
         return Result<CommandResult>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (dragKind_ == DragKind::Ratio) {
+        return StepRatioDrag(key, value, commit);
     }
 
     // 끌기는 시작 때 검증을 마쳤다 — 행이 사라졌어도(다시 짓기) 명령 끌기는 끝내야 한다.
@@ -729,11 +724,33 @@ Result<CommandResult> InspectorSource::CancelDrag(uint64 key) noexcept {
         return Result<CommandResult>::Failure(ErrorCode::WrongContext);
     }
 
+    // 회전·비율 끌기는 연 Transaction을 취소한다(29장 ST6d2b·ST6d2c2 — 시작 값으로 돌아간다).
+    const bool transaction = TransactionDrag();
+    const CommandHeader header = Header(AnyRevision, dragTransaction_);
     const CommandResult result =
-        commands_->CancelInteractive(Header(AnyRevision, dragTransaction_));
+        transaction ? commands_->CancelTransaction(header) : commands_->CancelInteractive(header);
     if (result.IsSuccess()) {
-        dragKey_ = 0;
-        dragTransaction_ = 0;
+        ClearDrag();
+        ReadValues();
+    } else if (transaction) {
+        // 취소할 수 없는 범위(다른 쪽 Transaction 안에 중첩)는 닫는다 — 쓴 멤버는 그 Transaction에
+        // 남는다(CancelMembers와 같다).
+        Log::Warning(LogInspector,
+                     "The Inspector could not cancel the member drag ({Status}, {Issue}, "
+                     "{Error}); the written members stay in the open transaction",
+                     CommandStatusName(result.status), CommandIssueName(result.issue),
+                     ErrorCodeName(result.error));
+        const CommandResult ended =
+            commands_->EndTransaction(Header(AnyRevision, dragTransaction_));
+        if (!ended.IsSuccess()) {
+            Log::Warning(LogInspector,
+                         "The Inspector could not close the member drag ({Status}, {Issue}, "
+                         "{Error})",
+                         CommandStatusName(ended.status), CommandIssueName(ended.issue),
+                         ErrorCodeName(ended.error));
+        }
+
+        ClearDrag();
         ReadValues();
     } else if (InspectorNode* node = table_.Find(key); node != nullptr) {
         AfterCommand(*node, result, "cancel dragging");
@@ -757,8 +774,9 @@ uint64 InspectorSource::MemberKey(uint64 key, StringView member) const noexcept 
     return 0;
 }
 
-Result<CommandResult>
-InspectorSource::WriteMembers(uint64 key, Span<const InspectorMemberValue> values) noexcept {
+Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
+                                                    Span<const InspectorMemberValue> values,
+                                                    StringView titleText) noexcept {
     const InspectorNode* parent = table_.Find(key);
     if (parent == nullptr) {
         return Result<CommandResult>::Failure(ErrorCode::NotFound);
@@ -820,7 +838,8 @@ InspectorSource::WriteMembers(uint64 key, Span<const InspectorMemberValue> value
     }
 
     String title(allocator_);
-    if (auto titled = EditTitle(*parent, title); !titled) {
+    if (auto titled = titleText.IsEmpty() ? EditTitle(*parent, title) : title.TryAssign(titleText);
+        !titled) {
         return Result<CommandResult>::Failure(titled.Error());
     }
 
@@ -879,13 +898,27 @@ void InspectorSource::CancelMembers(const InspectorNode& node, uint64 transactio
     ReadValues();
 }
 
+void InspectorSource::ClearDrag() noexcept {
+    dragKey_ = 0;
+    dragTransaction_ = 0;
+    dragKind_ = DragKind::Value;
+    rotationStarts_.Clear();
+    ratioStarts_.Clear();
+}
+
+bool InspectorSource::TransactionDrag() const noexcept {
+    return dragKind_ == DragKind::Rotation || dragKind_ == DragKind::Ratio;
+}
+
 void InspectorSource::AbandonDrag() noexcept {
     if (dragKey_ == 0) {
         return;
     }
 
+    const bool transaction = TransactionDrag();
+    const CommandHeader header = Header(AnyRevision, dragTransaction_);
     const CommandResult result =
-        commands_->CancelInteractive(Header(AnyRevision, dragTransaction_));
+        transaction ? commands_->CancelTransaction(header) : commands_->CancelInteractive(header);
     if (result.IsSuccess()) {
         Log::Warning(LogInspector, "The Inspector canceled an unfinished drag");
     } else {
@@ -894,10 +927,22 @@ void InspectorSource::AbandonDrag() noexcept {
                      "{Issue}, {Error})",
                      CommandStatusName(result.status), CommandIssueName(result.issue),
                      ErrorCodeName(result.error));
+        // 회전·비율 끌기 범위는 취소할 수 없으면 닫는다(열린 범위를 남기지 않는다 —
+        // CancelMembers와 같다).
+        if (transaction) {
+            const CommandResult ended =
+                commands_->EndTransaction(Header(AnyRevision, dragTransaction_));
+            if (!ended.IsSuccess()) {
+                Log::Warning(LogInspector,
+                             "The Inspector could not close the unfinished member drag "
+                             "({Status}, {Issue}, {Error})",
+                             CommandStatusName(ended.status), CommandIssueName(ended.issue),
+                             ErrorCodeName(ended.error));
+            }
+        }
     }
 
-    dragKey_ = 0;
-    dragTransaction_ = 0;
+    ClearDrag();
 }
 
 uint32 InspectorSource::RootCount() const noexcept {
@@ -1039,6 +1084,24 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
         return KeepCell(item.key, Move(cell.Value()));
     }
 
+    // 비율 행은 배율 칸이다(29장 ST6d2c2 — 잠금 버튼은 MakeNameExtension). x·y·z 숫자 struct가 아닌
+    // 배치 실수는 알리고 등록부 칸으로 보인다.
+    if (node->keepsRatio && node->kind == InspectorNodeKind::Struct) {
+        auto cell = MakeScaleValue(args, settings_);
+        if (cell) {
+            return KeepCell(item.key, Move(cell.Value()));
+        }
+
+        if (cell.Error() == ErrorCode::OutOfMemory) {
+            return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
+        }
+
+        Log::Warning(LogInspector,
+                     "The Inspector cannot show {Field} as a scale row ({Error}); the row uses "
+                     "its value editor without the ratio lock",
+                     node->persistId.View(), ErrorCodeName(cell.Error()));
+    }
+
     if (factory == nullptr) {
         if (node->kind == InspectorNodeKind::Struct) {
             return EmptyValue(allocator);
@@ -1063,6 +1126,32 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
     }
 
     return KeepCell(item.key, Move(cell.Value()));
+}
+
+Result<SharedPtr<ui::Element>> InspectorSource::MakeNameExtension(const ui::PropertyGridItem& item,
+                                                                  Allocator&) noexcept {
+    // 격자는 값 칸을 먼저 만든다 — 같은 행의 배율 칸이 만든 잠금 버튼을 이름 뒤에 둔다(UE
+    // FComponentTransformDetails의 자리).
+    const InspectorNode* node = table_.Find(item.key);
+    if (node == nullptr || !node->keepsRatio || settings_ == nullptr) {
+        return Result<SharedPtr<ui::Element>>::Success({});
+    }
+
+    for (const LiveCell& cell : cells_) {
+        if (cell.key != item.key) {
+            continue;
+        }
+
+        const SharedPtr<ui::Element> element = cell.element.Lock();
+        auto* value = ui::ElementCast<ui::TransformRowValue>(element.Get());
+        if (value == nullptr) {
+            break;
+        }
+
+        return Result<SharedPtr<ui::Element>>::Success(value->ScaleLock());
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success({});
 }
 
 Result<SharedPtr<ui::Element>> InspectorSource::KeepCell(uint64 key,

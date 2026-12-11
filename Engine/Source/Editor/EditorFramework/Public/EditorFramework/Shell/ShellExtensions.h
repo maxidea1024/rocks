@@ -27,12 +27,16 @@ using PanelSelfCheck = Delegate<bool(ui::Element&, const PanelSelfCheckContext&)
 
 // 기능 모듈이 등록하는 패널 확장이다(22.2절 STD46). panel의 문자열(id·표시 이름·owner)은 등록을
 // 놓을 때까지 산다(모듈 상수). lease는 등록한 모듈의 코드 lease다(ModuleStartContext::Lease 사본 —
-// 등록이 남은 동안 내용 함수 코드를 보존한다). selfCheck는 없어도 된다.
+// 등록이 남은 동안 내용 함수 코드를 보존한다). selfCheck는 없어도 된다(열지 않는 확장은 셸 검사가
+// 처음 닫혀 있는지만 보고 selfCheck를 부르지 않는다). openOnRegister가 거짓이면 등록부에만 올리고
+// 열지 않는다(22.4절 4 — 사용자가 Window 메뉴로 연다, UE 기본 배치 밖의 탭 spawner처럼: 예
+// Inspector 2–4).
 struct PanelExtension {
     PanelDesc panel{};
     PanelPlacement placement{};
     ModuleLease lease{};
     PanelSelfCheck selfCheck{};
+    bool openOnRegister = true;
 };
 
 // 셸 확장 등록부다(22.2절 STD46 — EditorShell::Extensions()). 기능 모듈이 Startup에서 패널 확장을
@@ -76,8 +80,10 @@ public:
     void Detach() noexcept;
 
     // 셸 self-test: 확장 패널마다 기본 배치 자리(Center면 relativeTo와 같은 탭 묶음)에 있는지 보고,
-    // 앞으로 해(내용을 만든다) 그 selfCheck를 부른다. 붙지 않았거나 패널이 열리지 않았거나 자리가
-    // 다르면 Error와 거짓이다. 모두 통과하면 참이다. context는 selfCheck에 그대로 넘긴다.
+    // 앞으로 해(내용을 만든다) 그 selfCheck를 부른다. 열지 않는 확장(openOnRegister 거짓)은
+    // 등록부에 있고 닫혀 있는지만 본다. 붙지 않았거나 패널이 열리지 않았거나(열지 않는 확장은
+    // 열렸거나) 자리가 다르면 Error와 거짓이다. 모두 통과하면 참이다. context는 selfCheck에
+    // 넘긴다(panels가 비었으면 붙은 등록부를 채운다).
     bool RunSelfChecks(ui::DockManager& area, const PanelSelfCheckContext& context) noexcept;
 
 private:

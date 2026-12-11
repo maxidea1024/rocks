@@ -24,6 +24,7 @@
 #include <World/World.h>
 
 #include "PrefabNodeJudge.h"
+#include "PrefabOverrideCarry.h"
 
 // 프리팹 override 수집이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.7.1절 PF4e1 원형
 // 노드, 13.7.2절 PF4e3 추가 노드, 명시 항목은 13.8.1절 PF4e2). 노드마다 인스턴스·본문·기준 Record를
@@ -120,7 +121,8 @@ public:
           bodyIndex_(allocator), baseIndex_(allocator), explicitUsed_(allocator),
           nodeGuids_(allocator), removedActors_(allocator), excluded_(allocator),
           addedHandles_(allocator), addedLeases_(allocator), addedRootComponents_(allocator),
-          removedArchetype_(allocator) {
+          removedArchetype_(allocator),
+          carry_(allocator, registry_.Types(), archetype, input.carried, input.instanceGuid) {
         entityGuidField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
         rootComponentField_ = FindFieldId(GeneratedType<Actor>::Schema().fields, "rootComponent");
         relativeTransformField_ =
@@ -271,6 +273,8 @@ private:
     HashSet<ObjectHandle> addedRootComponents_;
     // 지운 원형 노드 handle이다(추가 루트로 넘기면 호출 오류).
     HashSet<ObjectHandle> removedArchetype_;
+    // 옮길 고아·검토 항목이다(Docs/Design/Prefab 16.6절 PF7a1b).
+    prefab_editor_detail::PrefabCarry carry_;
 };
 
 Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
@@ -353,6 +357,12 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
         }
     }
 
+    // 옮길 항목의 원형에 없는 원형 주소는 추가 노드 번호를 매기기 전에 원형 부분 끝에 둔다(뒤에
+    // 넣으면 추가 노드 번호가 밀려 payload 참조가 다른 노드를 가리킨다 — 16.6절 규칙 3).
+    if (auto prepared = carry_.Prepare(out_); !prepared) {
+        return prepared;
+    }
+
     out_.archetypeNodes = static_cast<uint32>(out_.addresses.Size());
     if (auto layered = EmitNestedInstances(); !layered) {
         return layered;
@@ -391,7 +401,21 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
     }
 
     Sort();
-    return ReportEditScope();
+    if (auto reported = ReportEditScope(); !reported) {
+        return reported;
+    }
+
+    // 옮긴 항목은 편집 범위 검사 뒤에 합친다(처음 수집 때 판정했다 — 16.6절 규칙 2).
+    prefab_editor_detail::PrefabCarryNodes carryNodes;
+    carryNodes.archetypeTypes = expected_.View();
+    carryNodes.alive = alive_.View();
+    carryNodes.addedTypes = addedLeases_.View();
+    if (auto merged = carry_.Merge(out_, carryNodes, issues_); !merged) {
+        return merged;
+    }
+
+    Sort();
+    return Result<void>::Success();
 }
 
 Result<void> Collector::CheckNodes(AssetDiagnosticCode&) noexcept {
@@ -2070,8 +2094,8 @@ Result<void> Collector::ReportEditScope() noexcept {
     auto report = [&](PrefabOverrideEntryKind kind, usize entry, uint32 address,
                       const Guid& field) noexcept -> Result<void> {
         // 수집의 값·key 항목은 모두 원형 노드 주소다(AddValue·AddKey가 node_ + 1로 만든다 — 추가
-        // 노드 값은 added Record다). 어기면 계약 위반이다.
-        if (address == 0 || address > out_.archetypeNodes) {
+        // 노드 값은 added Record다, 옮긴 원형 주소는 이 검사 뒤에 합친다). 어기면 계약 위반이다.
+        if (address == 0 || address > table_.Size()) {
             platform::Fatal("Prefab collect: value or key entry address is not an archetype node");
         }
 

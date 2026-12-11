@@ -5,6 +5,7 @@
 #include <Platform/Memory.h>
 #include "ScriptClasses.h"
 #include "ScriptEventLinks.h"
+#include "ScriptTraceRecorder.h"
 
 // 엔진 수명 통로(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1b): World 수명 dispatch가
 // Sparks 클래스의 lifecycle 칸으로 부르는 hook을 VM hook으로 옮기고, Start 상태 기계·스크립트 단계
@@ -447,7 +448,8 @@ Result<uint32> ScriptRuntime::CloseSession() noexcept {
                    eventLinks_->LiveSlots());
     }
 
-    // VM 쪽을 모두 뗐으니 host 표도 비운다(남은 항목이 떼어진 instance를 가리키지 않게).
+    // VM 쪽을 모두 뗐으니 host 표도 비운다(남은 항목이 떼어진 instance를 가리키지 않게). 닫힌
+    // runtime은 소멸까지 그 Registry의 dispatch 대상이다(16장 g2-D2 — 떼어진 객체는 Destroyed).
     ClearInstanceTables();
     return Result<uint32>::Success(attached);
 }
@@ -492,6 +494,7 @@ Result<uint32> ScriptRuntime::ReleaseWorld() noexcept {
 
     ClearInstanceTables();
     host_.BindRegistry(nullptr, ObjectAccessContext{});
+    share_->Bind(shareSlot_, nullptr);
     return Result<uint32>::Success(attached);
 }
 
@@ -501,8 +504,10 @@ Result<void> ScriptRuntime::BindRegistry(ObjectRegistry& registry,
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    const char* why = host_.Bound()                   ? "it is already bound to a registry"
-                      : &registry.Types() != types_   ? "the registry uses another type registry"
+    const char* why = host_.Bound()                 ? "it is already bound to a registry"
+                      : &registry.Types() != types_ ? "the registry uses another type registry"
+                      : share_->RuntimeFor(&registry) != nullptr
+                          ? "another Sparks runtime is bound to the registry"
                       : session_.AttachedCount() != 0 ? "script instances are still attached"
                                                       : nullptr;
     if (why != nullptr) {
@@ -512,6 +517,7 @@ Result<void> ScriptRuntime::BindRegistry(ObjectRegistry& registry,
     }
 
     host_.BindRegistry(&registry, access);
+    share_->Bind(shareSlot_, &registry);
     return Result<void>::Success();
 }
 
@@ -553,7 +559,47 @@ Result<void> ScriptRuntime::BeginFrame() noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    UpdateTrace();
     return session_.BeginFrame();
+}
+
+void ScriptRuntime::UpdateTrace() noexcept {
+    // 꺼진 동안의 비용은 이 relaxed load 하나다(16장 20.6절 g3-D3).
+    if (!detail::ScriptTraceEnabled()) {
+        if (traceInstalled_) {
+            session_.SetTraceSink(sparks::VmTraceSink{});
+            trace_->Retire();
+            traceInstalled_ = false;
+        }
+
+        return;
+    }
+
+    if (!trace_) {
+        auto made = UniquePtr<detail::ScriptTraceRecorder>::TryMake(*allocator_, *allocator_);
+        if (!made) {
+            // 기록기를 만들지 못하면 이 runtime은 기록하지 않는다 — 한 번 알린다(다음 프레임에
+            // 다시 시도한다).
+            if (!traceAllocationWarned_) {
+                traceAllocationWarned_ = true;
+                Log::Warning(LogScriptLifecycle,
+                             "Sparks script trace recorder could not be allocated ({Error}); "
+                             "this runtime records no script trace until it can",
+                             ErrorCodeName(made.Error()));
+            }
+
+            return;
+        }
+
+        trace_ = static_cast<UniquePtr<detail::ScriptTraceRecorder>&&>(made.Value());
+    }
+
+    if (!traceInstalled_) {
+        session_.SetTraceSink(trace_->Sink());
+        traceInstalled_ = true;
+    }
+
+    trace_->UpdateCounters(session_);
 }
 
 Result<void> ScriptRuntime::OpenStage() noexcept {

@@ -491,8 +491,8 @@ TEST(MaterialAdvanced_Sobol) {
 }
 
 // Noise·VectorNoise: IR Library 호출 하나로 UE 함수 이름·인자 순서를 낸다(levels 클램프), LUT
-// 함수는 MPQ-NoiseTexture 늦은 진단, Double 위치는 LWC 판, VectorNoise는 함수에 따라
-// float3·float4다.
+// 함수도 같은 호출이고 결과에서 닿을 때만 MATERIAL_USES_NOISE_TEXTURES가 1이다, Double 위치는 LWC
+// 판, VectorNoise는 함수에 따라 float3·float4다.
 TEST(MaterialAdvanced_Noise) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -522,19 +522,51 @@ TEST(MaterialAdvanced_Noise) {
         CHECK(source.text.View().Contains(", 1.0, 1, 3, false, 10u, -1.0, 1.0, 2.0, ",
                                           StringComparison::CaseSensitive));
         CHECK(source.text.View().Contains(", false, 512.0)", StringComparison::CaseSensitive));
+        CHECK(source.text.View().Contains("#define MATERIAL_USES_NOISE_TEXTURES 0\n",
+                                          StringComparison::CaseSensitive));
     }
 
-    {
-        // 기본 함수 SimplexTex는 LUT가 필요하다(쓰이면 PrerequisiteMissing).
+    // LUT 함수 셋(SimplexTex 0·GradientTex 1·GradientTex3D 2)은 ALU와 같은 호출이고 noise 시스템
+    // 텍스처를 쓴다고 표시한다(6.13절 MS2f3 — 기본값 Scale 1·Quality 1·Turbulence·Levels 6).
+    const struct {
+        NoiseFunction function;
+        StringView call;
+    } lutCases[] = {
+        {NoiseFunction::SimplexTex, ", 1.0, 1, 0, true, 6u, -1.0, 1.0, 2.0, "},
+        {NoiseFunction::GradientTex, ", 1.0, 1, 1, true, 6u, -1.0, 1.0, 2.0, "},
+        {NoiseFunction::GradientTex3D, ", 1.0, 1, 2, true, 6u, -1.0, 1.0, 2.0, "},
+    };
+    for (const auto& item : lutCases) {
         GraphFixture fixture(env);
         NoiseProperties properties;
+        properties.noiseFunction = item.function;
         const Guid noise = fixture.Add("Material.Noise", env.Save(properties));
         fixture.Connect(AddVector3(fixture, 1.0f, 2.0f, 3.0f), "Result", noise, "Position");
         fixture.Connect(noise, "Result", OutputNodeId, "AmbientOcclusion");
         MaterialTranslation out(env.allocator);
-        REQUIRE(Translate(fixture, Traits(), out));
-        CHECK(!out.succeeded);
-        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::PrerequisiteMissing, noise));
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(generate(fixture, out, source));
+        CHECK(source.text.View().Contains(item.call, StringComparison::CaseSensitive));
+        CHECK(source.text.View().Contains("#define MATERIAL_USES_NOISE_TEXTURES 1\n",
+                                          StringComparison::CaseSensitive));
+    }
+
+    {
+        // 결과에 닿지 않는 LUT Noise는 표시하지 않는다(닿는 것은 ALU 하나).
+        GraphFixture fixture(env);
+        NoiseProperties lut;
+        const Guid unused = fixture.Add("Material.Noise", env.Save(lut));
+        fixture.Connect(AddVector3(fixture, 1.0f, 2.0f, 3.0f), "Result", unused, "Position");
+        NoiseProperties alu;
+        alu.noiseFunction = NoiseFunction::ValueALU;
+        const Guid noise = fixture.Add("Material.Noise", env.Save(alu));
+        fixture.Connect(AddVector3(fixture, 1.0f, 2.0f, 3.0f), "Result", noise, "Position");
+        fixture.Connect(noise, "Result", OutputNodeId, "AmbientOcclusion");
+        MaterialTranslation out(env.allocator);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(generate(fixture, out, source));
+        CHECK(source.text.View().Contains("#define MATERIAL_USES_NOISE_TEXTURES 0\n",
+                                          StringComparison::CaseSensitive));
     }
 
     {

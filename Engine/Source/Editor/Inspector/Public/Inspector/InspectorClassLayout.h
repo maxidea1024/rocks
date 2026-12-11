@@ -41,10 +41,13 @@ inline constexpr usize InspectorMaxSectionRows = 16;
 
 // 객체 구획 행 하나다: 구획 필드(struct)의 멤버 도구 이름과 행 이름(UE FComponentTransformDetails의
 // "Location" 같은 이름 — Transaction 제목 "Set {이름}"·"Reset {이름}"에도 쓴다). name은 상수
-// 설명이다(짓기 동안 산다).
+// 설명이다(짓기 동안 산다). keepsRatio는 비율 행이다(29장 ST6d2c2 — x·y·z 숫자 멤버 struct면 값
+// 칸이 배율 칸이고 이름 뒤에 잠금 버튼, InspectorUserSettings::preserveScaleRatio가 켜져 있으면 한
+// 축 쓰기가 대상마다 다른 축을 비율로 맞춘다 — UE FComponentTransformDetails Scale 행).
 struct InspectorSectionRow {
     StringView member{};
     LocalizedTextDesc name{};
+    bool keepsRatio = false;
 };
 
 // 객체 구획이다(29장 ST6d 세부 3 — UE IDetailLayoutBuilder 범주에 다른 객체의 사용자 정의 행을
@@ -125,6 +128,7 @@ public:
     struct SectionRow {
         String member;
         LocalizedTextDesc name{};
+        bool keepsRatio = false;
     };
 
     struct Section {
