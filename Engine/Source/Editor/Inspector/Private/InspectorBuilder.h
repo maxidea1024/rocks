@@ -3,6 +3,7 @@
 #include "InspectorNode.h"
 
 #include <Core/Optional.h>
+#include <Object/EditorDisplayText.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 
@@ -32,10 +33,6 @@ using InspectorCountFunction = bool (*)(void* user, uint32 group, PropertyPath p
 using InspectorShapeFunction = void (*)(void* user, uint32 group, PropertyPath path, ValueKind kind,
                                         bool structInner, InspectorShape& out,
                                         TypeLease& lease) noexcept;
-
-// 타입 표시 이름이다(편집 블록 DisplayName, 없으면 도구 이름의 기본 표시 이름 — EditorMetadata
-// 1.4절). 범주 없는 필드의 범주·Map 키 ClassRef·InstancedStruct 후보 이름이 쓴다.
-Result<void> TypeDisplayName(const TypeSchema& schema, String& out) noexcept;
 
 // 보임 질의다(29장 ST6c1 세부 3 — 원본이 편집 위치·ShowIf를 대상마다 본다): 노출 규칙을 지난
 // field(ownerPath는 그 필드를 가진 struct 값까지의 경로 — 최상위는 빈 경로)를 보이면 참이다.

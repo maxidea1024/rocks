@@ -47,6 +47,9 @@ void CheckFilled(ObjectRegistry& objects, ObjectHandle holder) noexcept {
         const InstancedPoint* point = value.value.Get<InstancedPoint>();
         REQUIRE(point);
         CHECK(point->x == 1 && point->y == -2 && point->label.View() == "spot");
+        // 값 주소(Data)는 담긴 값 그 자체다. 빈 값은 null이다(ReflectionExtensions 11절).
+        CHECK(value.value.Data() == point);
+        CHECK(value.spare.Data() == nullptr);
         CHECK(value.spare.IsEmpty());
         REQUIRE(value.list.Size() == 3);
         const InstancedScale* scale = value.list[0].Get<InstancedScale>();

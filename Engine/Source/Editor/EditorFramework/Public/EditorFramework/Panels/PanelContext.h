@@ -12,9 +12,16 @@ class TextShaper;
 
 namespace rocks {
 
+class ModuleLoader;
 class TypeRegistry;
 
 } // namespace rocks
+
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
 
 namespace rocks::editor {
 
@@ -61,6 +68,14 @@ struct PanelContext {
     // 셸 에셋 브라우저 연결이다(29장 ST6b3d 세부 5 — Asset Browser가 걸고 Inspector가 선택을
     // 읽는다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
     ShellAssetBrowsing* assetBrowsing = nullptr;
+    // 호스트 설정 문맥이다(엔진·프로젝트·사용자 층 — Docs/Design/RocksStrata 31장 STD139·세부 11,
+    // EditorShellArgs::settings 그대로). 셸 프레임이 Sync한다. 패널보다 오래 산다. 없을 수
+    // 있다(시험 셸·부품 갤러리).
+    config::ConfigContext* settings = nullptr;
+    // 프로세스 모듈 로더다(EditorShellArgs::modules 그대로 — 설정 화면이 형식 등록기를 붙인다,
+    // STD138). 로더 스레드(셸 스레드)에서만 쓰고 Load 중이 아닐 때만 등록기를 붙인다. 패널보다 오래
+    // 산다. 없을 수 있다.
+    ModuleLoader* modules = nullptr;
 };
 
 } // namespace rocks::editor

@@ -1,5 +1,5 @@
 #include "AssetDatabaseInternal.h"
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/LogicalPath.h>

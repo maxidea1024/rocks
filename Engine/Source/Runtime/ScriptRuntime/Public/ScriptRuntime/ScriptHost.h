@@ -163,9 +163,11 @@ struct ScriptLiteralProvider {
 
 // host 언어 함수 함수다(22절 a-D3·a-D4). bind는 링크 때 전체 이름(타입 인자 포함 —
 // `CVars.Find<int>`)과 피연산자 서술자(SparksVm 6a절)로 값 번호를 정하거나 거부한다(아는 서술자가
-// 아니면 거부). call은 CALLL마다 창을 읽고 결과를 쓴다(CALLN 창 — 값을 바꾸는 메서드는 수신자 창
-// 0번에 돌려준다).
+// 아니면 거부). typeArgument는 첫 타입 인자의 안정 ID다(타입 인자가 없거나 ID가 없는 타입 —
+// `int` 등 — 이면 0, 21장 25.12절 d5-D1 — `Settings.Get<GameplaySettings>`). call은 CALLL마다 창을
+// 읽고 결과를 쓴다(CALLN 창 — 값을 바꾸는 메서드는 수신자 창 0번에 돌려준다).
 using ScriptLanguageBind = Result<uint64> (*)(void* context, StringView name, StringView descriptor,
+                                              TypeId typeArgument,
                                               StringBuilderBase& reason) noexcept;
 using ScriptLanguageCall = sparks::VmFaultKind (*)(void* context, uint64 value,
                                                    sparks::VmHostCall& call) noexcept;
@@ -1122,7 +1124,7 @@ private:
     static sparks::VmFaultKind MakeLocLiteral(void* context, uint64 value,
                                               sparks::VmHostCall& call) noexcept;
     static Result<uint64> BindTextFunction(void* context, StringView name, StringView descriptor,
-                                           StringBuilderBase& reason) noexcept;
+                                           TypeId typeArgument, StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind CallTextFunction(void* context, uint64 value,
                                                 sparks::VmHostCall& call) noexcept;
     // 키·원문의 패턴 번호다(같은 쌍은 있는 것, 키의 원문이 바뀌면 새 패턴 — 키 색인은 새 것을

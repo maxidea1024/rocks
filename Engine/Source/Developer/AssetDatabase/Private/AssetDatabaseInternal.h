@@ -4,6 +4,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <Core/Algorithms.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Guid.h>
@@ -36,7 +37,8 @@ inline Result<void> AppendAll(StringBuilderBase& out, Span<const StringView> pie
 // guid 문자열(36자 소문자 하이픈 형식)의 길이와 하이픈 위치다.
 inline constexpr usize EditorGuidTextBytes = 36;
 inline constexpr usize EditorGuidHyphens[] = {8, 13, 18, 23};
-inline constexpr StringView EditorTempSuffix = ".tmp";
+// 원자 쓰기(Core WriteFileAtomically)의 임시 이름 끝과 같다 — 고아 정리가 그 이름을 지운다.
+inline constexpr StringView EditorTempSuffix = AtomicTempSuffix;
 static_assert(1 + EditorGuidTextBytes + 4 == TemporaryFileSuffixBytes,
               "Save temporary suffix must match the layout path limit");
 

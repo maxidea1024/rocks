@@ -13,7 +13,8 @@
 // 시험). GraphSettings는 병합 모양(단일 값, enum, 중첩 struct, 배열, Set, Map, struct 원소 배열,
 // enum·실수 배열)과 설정 지정자(콘솔 이름, RenderRead, UserConfig, DevelopmentOnly,
 // RestartRequired)를 담는다. GameplaySettings는 다른 branch의 섹션과 콘솔 설정 종류(float, int64,
-// String, Name)와 StartupOnly를 담는다.
+// String, Name)와 StartupOnly를 담는다. ScriptReadOnly 멤버는 Sparks `Settings.Get<T>()`
+// 시험(ScriptWorld)이 읽는다.
 namespace rocks::config_fixture {
 
 ROCKS_ENUM()
@@ -118,27 +119,29 @@ struct GraphSettings {
     ROCKS_PROPERTY(RenderRead) float lodBias = 1.0f;
 };
 
-ROCKS_STRUCT(Settings(Branch = "Game", Section = "Gameplay"))
+ROCKS_STRUCT(Settings(Branch = "Game", Section = "Gameplay"), ScriptType)
 struct GameplaySettings {
     ROCKS_GENERATED_BODY()
 
     explicit GameplaySettings(Allocator& allocator) noexcept : title(allocator) {
     }
 
-    ROCKS_PROPERTY(UserConfig, ConsoleName = "game.input.sensitivity") float sensitivity = 1.0f;
-    ROCKS_PROPERTY(ConsoleName = "game.rules.score_limit", Help = "Points needed to win")
+    ROCKS_PROPERTY(UserConfig, ConsoleName = "game.input.sensitivity", ScriptReadOnly)
+    float sensitivity = 1.0f;
+    ROCKS_PROPERTY(ConsoleName = "game.rules.score_limit", Help = "Points needed to win",
+                   ScriptReadOnly)
     int64 scoreLimit = 100;
-    ROCKS_PROPERTY(ConsoleName = "game.rules.title") String title;
+    ROCKS_PROPERTY(ConsoleName = "game.rules.title", ScriptReadOnly) String title;
     ROCKS_PROPERTY(ConsoleName = "game.rules.map") Name map;
     ROCKS_PROPERTY(StartupOnly, ConsoleName = "game.rules.seed") int32 seed = 7;
-    ROCKS_PROPERTY() int32 lives = 3;
+    ROCKS_PROPERTY(ScriptReadOnly) int32 lives = 3;
 };
 
 // 사용자 층 저장·재시작 대기 시험의 섹션이다(Docs/Design/ConfigSystem.ko.md 8절 — 설정 CF3, 기본
 // fixture에 등록하지 않는다 — 그 시험이 따로 등록한다). textureBudget은 사용자 설정이면서 재시작
 // 필요, recentMaps는 사용자 배열, gamma는 콘솔 이름이 있는 사용자 설정, frameCap은 사용자 층이 쓸
 // 수 없는 필드다.
-ROCKS_STRUCT(Settings(Branch = "Game", Section = "Display"))
+ROCKS_STRUCT(Settings(Branch = "Game", Section = "Display"), ScriptType)
 struct DisplaySettings {
     ROCKS_GENERATED_BODY()
 
@@ -148,7 +151,7 @@ struct DisplaySettings {
     ROCKS_PROPERTY(UserConfig, RestartRequired) int32 textureBudget = 512;
     ROCKS_PROPERTY(UserConfig) Array<String> recentMaps;
     ROCKS_PROPERTY(UserConfig, ConsoleName = "game.display.gamma") float gamma = 2.2f;
-    ROCKS_PROPERTY() int32 frameCap = 60;
+    ROCKS_PROPERTY(ScriptReadOnly) int32 frameCap = 60;
 };
 
 } // namespace rocks::config_fixture

@@ -365,15 +365,6 @@ Result<void> MemberOrder(StructView view, Array<uint32>& order, Allocator& alloc
 
 } // namespace
 
-Result<void> TypeDisplayName(const TypeSchema& schema, String& out) noexcept {
-    if (schema.editor != nullptr && schema.editor->displayName.Size() != 0) {
-        return out.TryAssign(ViewOf(schema.editor->displayName));
-    }
-
-    return DefaultDisplayName(ViewOf(schema.toolName.Size() != 0 ? schema.toolName : schema.name),
-                              out);
-}
-
 // 범주에 놓일 필드 하나다: 필드, 그 struct view, 그 자리까지의 경로·상태(FlattenStruct로 올린
 // 멤버면 struct 단계를 지난다), 범주 경로.
 struct InspectorBuilder::Entry {

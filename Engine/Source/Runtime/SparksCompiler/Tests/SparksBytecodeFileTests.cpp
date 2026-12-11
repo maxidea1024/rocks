@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
+#include <Platform/Memory.h>
 #include <SparksCompiler/Compilation.h>
 #include <SparksCompiler/Diagnostic.h>
 #include <SparksCompiler/Source.h>
@@ -21,7 +22,8 @@ constexpr StringView EngineSchema =
     R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
 { "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true },
 { "name": "Component", "id": "5a7e0000000000000000000000000002", "kind": "object", "fields": [ { "name": "Owner", "id": "5a7e0000000000000000000000000201", "type": "Actor" } ] },
-{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true }
+{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true },
+{ "name": "WorldService", "id": "5a7e000000000000000000000000000a", "kind": "object", "scriptExtensible": true }
 ] })";
 
 // 명령 종류를 고루 담은 프로그램이다(변조 시험이 opcode마다 첫 명령을 바꾼다).
@@ -130,6 +132,16 @@ constexpr StringView PhysicsProgram = R"(class Gate : ScriptableComponent {
 
     on CollisionEnter(_: Actor) {
     }
+}
+)";
+
+// `@cvar` 필드(형식 19 — ScriptRuntime 21장 25.9절 d4-D2) 시험의 모듈이다. Plain은 cvars 표에
+// 없는 필드다.
+constexpr StringView CVarProgram = R"(class Keeper : WorldService {
+    @cvar("game.keeper.rate", Help: "Keeper speed", Min: 0, Max: 10) var Rate = 1.5;
+    var Plain = 0;
+    @cvar("game.keeper.title", Help: "Keeper title") var Title = "plain";
+    @cvar("game.keeper.on", Help: "Keeper switch") var On = true;
 }
 )";
 
@@ -671,6 +683,130 @@ TEST(SparksBytecodeFile_PhysicsHookReentry) {
 
     // 범위 밖 정책 byte는 읽기가 거부한다(쓰기는 값을 그대로 싣는다).
     loaded.hooks[enter].reentry = static_cast<BytecodeReentry>(3);
+    Array<uint8> bad(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, bad));
+    CHECK(ReadError(allocator, bad.View()) == BytecodeLoadError::BadTable);
+}
+
+// `@cvar` 표(형식 19 — ScriptRuntime 21장 25.9절 d4-D2): 왕복이 항목을 보존하고 덤프가 보인다.
+// verifier는 범위 밖 클래스·필드 번호, 다른 클래스의 필드, bit 없는 필드의 항목, 항목 없는 bit
+// 필드, 빈 이름·도움말, 정의 밖 범위 비트, 숫자가 아닌 종류의 범위, 표지 없는 범위 값, Min > Max,
+// 종류에 맞지 않는 기본값을, 읽기는 범위 밖 종류 byte를 거부한다.
+TEST(SparksBytecodeFile_CVarTable) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, CVarProgram));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    REQUIRE(loaded.cvars.Size() == 3);
+    REQUIRE(loaded.classes.Size() == 1);
+    const BytecodeCVar& rate = loaded.cvars[0];
+    CHECK(rate.classIndex == 0);
+    CHECK(loaded.String(loaded.classFields[rate.field].name) == "Rate");
+    CHECK((loaded.classFields[rate.field].attributes & BytecodeFieldCVar) != 0);
+    CHECK(loaded.String(rate.name) == "game.keeper.rate");
+    CHECK(loaded.String(rate.help) == "Keeper speed");
+    CHECK(rate.kind == BytecodeCVarKind::Float);
+    CHECK(rate.rangeFlags == BytecodeCVarRangeMask);
+    CHECK(rate.min == 0.0);
+    CHECK(rate.max == 10.0);
+    CHECK(platform::BitCast<double>(rate.defaultValue) == 1.5);
+    const BytecodeCVar& title = loaded.cvars[1];
+    CHECK(loaded.String(loaded.classFields[title.field].name) == "Title");
+    CHECK(title.kind == BytecodeCVarKind::String);
+    CHECK(title.rangeFlags == 0);
+    CHECK(loaded.String(static_cast<uint32>(title.defaultValue)) == "plain");
+    const BytecodeCVar& on = loaded.cvars[2];
+    CHECK(on.kind == BytecodeCVarKind::Bool);
+    CHECK(on.defaultValue == 1);
+    const uint32 plain = rate.field + 1;
+    CHECK((loaded.classFields[plain].attributes & BytecodeFieldCVar) == 0);
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, again));
+    REQUIRE(again.Size() == file.Size());
+    bool same = true;
+    for (usize index = 0; index < file.Size(); ++index) {
+        same = same && file[index] == again[index];
+    }
+
+    CHECK(same);
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    CHECK(dump.View().Contains("  field Rate s0 x1 float cvar\n"));
+    CHECK(dump.View().Contains("cvar0 = Keeper.Rate \"game.keeper.rate\" float default 1.5 min=0 "
+                               "max=10 help \"Keeper speed\"\n"));
+    CHECK(dump.View().Contains(
+        "cvar1 = Keeper.Title \"game.keeper.title\" string default \"plain\" help "
+        "\"Keeper title\"\n"));
+    CHECK(dump.View().Contains(
+        "cvar2 = Keeper.On \"game.keeper.on\" bool default true help \"Keeper switch\"\n"));
+
+    auto verify = [&](auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module);
+        return VerifyBytecode(module).error;
+    };
+    CHECK(verify([](BytecodeModule&) noexcept {}) == BytecodeLoadError::None);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.cvars[0].classIndex = 5; }) ==
+          BytecodeLoadError::BadTable);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.cvars[0].field = 99; }) ==
+          BytecodeLoadError::BadTable);
+    // bit 없는 필드(Plain)를 가리킨다.
+    CHECK(verify([&](BytecodeModule& m) noexcept { m.cvars[0].field = plain; }) ==
+          BytecodeLoadError::BadTable);
+    // 항목 없는 bit 필드.
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.classFields[plain].attributes |= BytecodeFieldCVar;
+          }) == BytecodeLoadError::BadTable);
+    // bit를 잃은 필드의 항목.
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.classFields[m.cvars[2].field].attributes &= ~BytecodeFieldCVar;
+          }) == BytecodeLoadError::BadTable);
+    // 다른 클래스의 필드: 빈 클래스를 하나 더 두고 그 클래스를 가리킨다.
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              BytecodeClass other = m.classes[0];
+              other.name = m.cvars[0].name; // 이름은 모듈 안에서 하나
+              other.firstField = 0;
+              other.fieldCount = 0;
+              other.hookCount = 0;
+              other.handlerCount = 0;
+              other.eventCount = 0;
+              other.id = {};
+              for (uint16& slots : other.slots) {
+                  slots = 0;
+              }
+
+              static_cast<void>(m.classes.TryPushBack(other));
+              m.cvars[0].classIndex = 1;
+          }) == BytecodeLoadError::BadTable);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.cvars[0].name = m.cvars[0].help + 1000; }) ==
+          BytecodeLoadError::BadTable);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.cvars[0].rangeFlags |= 1u << 2; }) ==
+          BytecodeLoadError::BadTable);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.cvars[2].rangeFlags = BytecodeCVarMinSet; }) ==
+          BytecodeLoadError::BadTable);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.cvars[0].rangeFlags = BytecodeCVarMinSet; }) ==
+          BytecodeLoadError::BadTable); // 표지 없는 Max 칸이 10
+    CHECK(verify([](BytecodeModule& m) noexcept { m.cvars[0].min = 11.0; }) ==
+          BytecodeLoadError::BadTable);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.cvars[2].defaultValue = 2; }) ==
+          BytecodeLoadError::BadTable);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.cvars[0].defaultValue =
+                  platform::BitCast<uint64>(NumericLimits<double>::Max() * 2.0);
+          }) == BytecodeLoadError::BadTable);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.cvars[1].defaultValue = 1u << 30; }) ==
+          BytecodeLoadError::BadTable);
+
+    // 범위 밖 종류 byte는 읽기가 거부한다(쓰기는 값을 그대로 싣는다).
+    loaded.cvars[0].kind = static_cast<BytecodeCVarKind>(9);
     Array<uint8> bad(allocator);
     REQUIRE(WriteBytecodeFile(loaded, bad));
     CHECK(ReadError(allocator, bad.View()) == BytecodeLoadError::BadTable);

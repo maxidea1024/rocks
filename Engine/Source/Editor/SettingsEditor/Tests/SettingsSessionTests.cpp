@@ -1,0 +1,452 @@
+#include "SettingsEditorTestFixture.h"
+
+#include "../Private/SettingsSession.h"
+
+#include <Config/ConfigLoader.h>
+#include <Core/AtomicFileWrite.h>
+#include <Core/Containers/Array.h>
+#include <Core/FileRead.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <Meta/TypeSchema.h>
+#include <Platform/File.h>
+#include <Platform/Process.h>
+#include <SettingsEditor/SettingsSectionObject.generated.h>
+#include <stdio.h>
+
+// 설정 세션 시험이다(Docs/Design/RocksStrata 31장 31.4 세부 3·4·6·7·9·10, 31.5 설정 문서 항목):
+// 필드 쓰기가 config 값·사용자 파일에 반영, undo·redo가 되돌려 파일 반영, 끌기 중 쓰지 않음,
+// 프로젝트 층 파일 주석 보존, 되돌리기가 층에서 지움, 가려진 쓰기 수, 바깥 변경이 대리 값을 다시
+// 읽고 편집 기록을 비움, 프로젝트·사용자 층 없음 읽기 전용, Editor Preferences의 UserConfig 아닌
+// 멤버 거부.
+namespace settings_session_tests_file {
+
+using namespace rocks;
+using namespace rocks::editor;
+using namespace rocks::settings_editor_test;
+using world_fixture::SettingsProbeEditor;
+using world_fixture::SettingsProbeRules;
+
+namespace {
+
+// 시험 프로젝트 이름이다(사용자 층 폴더 `<User>/<이름>/Config`).
+constexpr StringView ProbeProjectName = "Game";
+
+// 시험 파일 읽기 상한이다.
+constexpr uint64 ProbeFileBytes = uint64{1} << 20;
+
+// 시험 폴더다(현재 폴더 아래 `rocks-settings-session-<tag>-<pid>` — 엔진·프로젝트·사용자 폴더를
+// 둔다, 끝나면 지운다).
+struct SessionFolder {
+    explicit SessionFolder(const char* tag) noexcept
+        : engine(allocator), project(allocator), user(allocator) {
+        const int count = snprintf(root, sizeof(root), "rocks-settings-session-%s-%u", tag,
+                                   static_cast<unsigned>(platform::CurrentProcessId()));
+        rootBytes = count > 0 ? static_cast<usize>(count) : 0;
+        made = rootBytes != 0 && rootBytes < sizeof(root) &&
+               platform::MakeDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes);
+        REQUIRE(made);
+        REQUIRE(engine.TryAppendFormat("{}/Engine", Root()));
+        REQUIRE(project.TryAppendFormat("{}/Game", Root()));
+        REQUIRE(user.TryAppendFormat("{}/User", Root()));
+    }
+
+    ~SessionFolder() noexcept {
+        if (made) {
+            CHECK(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes));
+        }
+    }
+
+    StringView Root() const noexcept {
+        return StringView(root, rootBytes);
+    }
+
+    config::ConfigContextOptions Options() const noexcept {
+        config::ConfigContextOptions options;
+        options.mode = config::ConfigMode::Standard;
+        options.engineDir = engine.View();
+        options.projectDir = project.View();
+        options.projectName = ProbeProjectName;
+        options.userDataDir = user.View();
+        return options;
+    }
+
+    SystemAllocator allocator;
+    char root[96] = {};
+    usize rootBytes = 0;
+    bool made = false;
+    StringBuilder<> engine;
+    StringBuilder<> project;
+    StringBuilder<> user;
+};
+
+// directory/file의 글자다(없으면 빈 글자, existed는 거짓).
+String ReadText(Allocator& allocator, StringView directory, StringView file,
+                bool& existed) noexcept {
+    StringBuilder<> path(allocator);
+    String text(allocator);
+    Array<uint8> bytes(allocator);
+    existed = false;
+    if (!path.TryAppendFormat("{}/{}", directory, file) ||
+        !ReadWholeFile(platform::PhysicalFileSystem(), path.View(), ProbeFileBytes, bytes,
+                       existed)) {
+        return text;
+    }
+
+    CHECK(text.TryAssign(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size())));
+    return text;
+}
+
+bool WriteText(Allocator& allocator, StringView directory, StringView file,
+               StringView text) noexcept {
+    const Span<const uint8> bytes(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
+    return WriteFileAtomically(platform::PhysicalFileSystem(), allocator, directory, file, bytes)
+        .IsOk();
+}
+
+// schema에서 도구 이름 tool인 필드의 ID다(없으면 빈 Guid).
+Guid MemberId(const TypeSchema& schema, StringView tool) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        const Span<const char> name = EffectiveToolName(field);
+        if (StringView(name.Data(), name.Size()) == tool) {
+            return field.id;
+        }
+    }
+
+    return Guid{};
+}
+
+// 대리 객체 value 안 맨 위 멤버 하나의 경로다.
+struct MemberPath {
+    MemberPath(const TypeSchema& schema, StringView tool) noexcept {
+        steps[0].fieldId = MemberId(GeneratedType<SettingsSectionObject>::Schema(), "value");
+        steps[1].fieldId = MemberId(schema, tool);
+        CHECK(steps[0].fieldId != Guid{});
+        CHECK(steps[1].fieldId != Guid{});
+    }
+
+    PropertyPath View() const noexcept {
+        return PropertyPath{Span<const PathStep>(steps, 2)};
+    }
+
+    PathStep steps[2];
+};
+
+FieldValue Int32Value(Allocator& allocator, int32 value) noexcept {
+    FieldValue field(allocator);
+    field.kind = ValueKind::Int32;
+    field.signedInteger = value;
+    return field;
+}
+
+FieldValue BoolValue(Allocator& allocator, bool value) noexcept {
+    FieldValue field(allocator);
+    field.kind = ValueKind::Bool;
+    field.boolean = value;
+    return field;
+}
+
+// 세션 하나와 그 config 문맥이다.
+struct SessionScene {
+    explicit SessionScene(const config::ConfigContextOptions& options = {}) noexcept
+        : fixture(options), sections(fixture.allocator),
+          session(fixture.allocator, *fixture.config, fixture.types, platform::PhysicalFileSystem(),
+                  sections) {
+    }
+
+    CommandHeader Header(uint64 transaction = 0) noexcept {
+        CommandHeader header;
+        header.requestId = ++requests;
+        header.document = session.Document().Id();
+        header.expectedRevision = AnyRevision;
+        header.transactionId = transaction;
+        return header;
+    }
+
+    CommandResult Set(ObjectHandle target, const MemberPath& path, FieldValue value) noexcept {
+        const ObjectHandle targets[] = {target};
+        return session.Commands().SetProperty(Header(), targets, path.View(), value);
+    }
+
+    // 대리 객체 값(type T)을 읽는다.
+    template <typename T, typename Read>
+    void WithProxy(TypeId type, Read&& read) noexcept {
+        const SettingsDocument::Proxy* proxy = session.Document().FindType(type);
+        REQUIRE(proxy != nullptr);
+        Borrow<SettingsSectionObject> borrow;
+        auto value = session.Document().ValueOf(*proxy, borrow);
+        REQUIRE(value);
+        read(*static_cast<const T*>(value.Value()));
+    }
+
+    const SettingsProbeEditor& Editor() const noexcept {
+        return fixture.config->Get<SettingsProbeEditor>();
+    }
+
+    const SettingsProbeRules& Rules() const noexcept {
+        return fixture.config->Get<SettingsProbeRules>();
+    }
+
+    SettingsFixture fixture;
+    SettingsSections sections;
+    SettingsSession session;
+    uint64 requests = 0;
+};
+
+TypeId EditorType() noexcept {
+    return GeneratedType<SettingsProbeEditor>::Id();
+}
+
+TypeId RulesType() noexcept {
+    return GeneratedType<SettingsProbeRules>::Id();
+}
+
+} // namespace
+
+TEST(SettingsSession_UserFieldWritesAndUndoRestores) {
+    SessionFolder folder("user");
+    SessionScene scene(folder.Options());
+    REQUIRE(scene.session.Start());
+    auto opened = scene.session.Open(EditorType());
+    REQUIRE(opened);
+    const MemberPath grid(GeneratedType<SettingsProbeEditor>::Schema(), "gridSize");
+    StringBuilder<> userConfig(scene.fixture.allocator);
+    REQUIRE(userConfig.TryAppendFormat("{}/{}/Config", folder.user.View(), ProbeProjectName));
+
+    // 쓰기: config 값·사용자 파일이 바뀌고 기록이 하나 남는다.
+    REQUIRE(scene.Set(opened.Value(), grid, Int32Value(scene.fixture.allocator, 16)).IsSuccess());
+    CHECK(scene.Editor().gridSize == 16);
+    CHECK(scene.session.LastWrite().writes == 1);
+    CHECK(scene.session.LastWrite().error == ErrorCode::None);
+    CHECK(scene.session.Document().History().UndoCount() == 1);
+    bool existed = false;
+    String saved = ReadText(scene.fixture.allocator, userConfig.View(), "Editor.json", existed);
+    CHECK(existed);
+    CHECK(saved.View().Contains("\"gridSize\": 16"));
+    CHECK(scene.session.Differs(opened.Value(), grid.View()));
+
+    // undo: 대리 값이 돌아가고 config 값·파일도 되돌린다(값이 없어진 사용자 파일은 지운다).
+    REQUIRE(scene.session.Commands().Undo(scene.Header()).IsSuccess());
+    CHECK(scene.Editor().gridSize == 10);
+    CHECK(scene.session.LastWrite().writes == 2);
+    static_cast<void>(ReadText(scene.fixture.allocator, userConfig.View(), "Editor.json", existed));
+    CHECK(!existed);
+
+    // redo: 다시 쓴다.
+    REQUIRE(scene.session.Commands().Redo(scene.Header()).IsSuccess());
+    CHECK(scene.Editor().gridSize == 16);
+    CHECK(scene.session.LastWrite().writes == 3);
+    CHECK(!scene.session.HasPending());
+}
+
+TEST(SettingsSession_DragWritesOnlyOnCommit) {
+    SessionFolder folder("drag");
+    SessionScene scene(folder.Options());
+    REQUIRE(scene.session.Start());
+    auto opened = scene.session.Open(EditorType());
+    REQUIRE(opened);
+    const MemberPath grid(GeneratedType<SettingsProbeEditor>::Schema(), "gridSize");
+    const ObjectHandle targets[] = {opened.Value()};
+    auto begun = scene.session.Commands().BeginInteractive(scene.Header(), targets, grid.View());
+    REQUIRE(begun.IsSuccess());
+    const CommandHeader drag = scene.Header(begun.transactionId);
+    REQUIRE(scene.session.Commands()
+                .UpdateInteractive(drag, Int32Value(scene.fixture.allocator, 20))
+                .IsSuccess());
+    REQUIRE(scene.session.Commands()
+                .UpdateInteractive(drag, Int32Value(scene.fixture.allocator, 24))
+                .IsSuccess());
+    CHECK(scene.Editor().gridSize == 10);
+    CHECK(scene.session.LastWrite().writes == 0);
+    scene.WithProxy<SettingsProbeEditor>(
+        EditorType(),
+        [](const SettingsProbeEditor& value) noexcept { CHECK(value.gridSize == 24); });
+
+    // 확정 Finalized는 끌기 수가 아직 1일 때 온다 — 그래도 쓴다(31.4 세부 9).
+    REQUIRE(scene.session.Commands()
+                .CommitInteractive(drag, Int32Value(scene.fixture.allocator, 28))
+                .IsSuccess());
+    CHECK(scene.Editor().gridSize == 28);
+    CHECK(scene.session.LastWrite().writes == 1);
+}
+
+TEST(SettingsSession_ProjectFileKeepsComments) {
+    SessionFolder folder("project");
+    StringBuilder<> projectConfig(folder.allocator);
+    REQUIRE(projectConfig.TryAppendFormat("{}/Config", folder.project.View()));
+    REQUIRE(WriteText(folder.allocator, projectConfig.View(), "Game.json5",
+                      "// Project rules\n"
+                      "{\n"
+                      "  ProbeRules: {\n"
+                      "    maxPlayers: 6, // tuned\n"
+                      "    title: 'Probe',\n"
+                      "  },\n"
+                      "}\n"));
+    SessionScene scene(folder.Options());
+    REQUIRE(config::LoadConfigFiles(*scene.fixture.config, platform::PhysicalFileSystem()));
+    REQUIRE(scene.fixture.config->Sync());
+    REQUIRE(scene.Rules().maxPlayers == 6);
+    REQUIRE(scene.session.Start());
+    auto opened = scene.session.Open(RulesType());
+    REQUIRE(opened);
+    scene.WithProxy<SettingsProbeRules>(RulesType(), [](const SettingsProbeRules& value) noexcept {
+        CHECK(value.maxPlayers == 6);
+        CHECK(value.title.View() == "Probe");
+    });
+
+    const MemberPath players(GeneratedType<SettingsProbeRules>::Schema(), "maxPlayers");
+    REQUIRE(scene.Set(opened.Value(), players, Int32Value(scene.fixture.allocator, 8)).IsSuccess());
+    CHECK(scene.Rules().maxPlayers == 8);
+    CHECK(scene.session.Differs(opened.Value(), players.View()));
+    bool existed = false;
+    const String text = ReadText(folder.allocator, projectConfig.View(), "Game.json5", existed);
+    CHECK(existed);
+    CHECK(text.View().Contains("// Project rules"));
+    CHECK(text.View().Contains("maxPlayers: 8, // tuned"));
+    CHECK(text.View().Contains("title: 'Probe'"));
+
+    // 새 멤버(hardcore)는 그 섹션에 더해진다.
+    const MemberPath hardcore(GeneratedType<SettingsProbeRules>::Schema(), "hardcore");
+    REQUIRE(
+        scene.Set(opened.Value(), hardcore, BoolValue(scene.fixture.allocator, true)).IsSuccess());
+    CHECK(scene.Rules().hardcore);
+    const String added = ReadText(folder.allocator, projectConfig.View(), "Game.json5", existed);
+    CHECK(added.View().Contains("hardcore"));
+    CHECK(added.View().Contains("// tuned"));
+}
+
+TEST(SettingsSession_ResetClearsTargetLayer) {
+    SessionFolder folder("reset");
+    SessionScene scene(folder.Options());
+    REQUIRE(scene.session.Start());
+    auto opened = scene.session.Open(EditorType());
+    REQUIRE(opened);
+    const MemberPath grid(GeneratedType<SettingsProbeEditor>::Schema(), "gridSize");
+    const MemberPath snap(GeneratedType<SettingsProbeEditor>::Schema(), "snapScale");
+    REQUIRE(scene.Set(opened.Value(), grid, Int32Value(scene.fixture.allocator, 16)).IsSuccess());
+    CHECK(scene.session.Differs(opened.Value(), grid.View()));
+    CHECK(!scene.session.Differs(opened.Value(), snap.View()));
+
+    // 행 되돌리기: 층에서 지우고 다시 읽고 기록을 비운다.
+    const ObjectHandle targets[] = {opened.Value()};
+    REQUIRE(scene.session.Reset(targets, grid.View()));
+    CHECK(scene.Editor().gridSize == 10);
+    CHECK(!scene.session.Differs(opened.Value(), grid.View()));
+    CHECK(scene.session.Document().History().UndoCount() == 0);
+    CHECK(!scene.session.HasPending());
+    scene.WithProxy<SettingsProbeEditor>(
+        EditorType(),
+        [](const SettingsProbeEditor& value) noexcept { CHECK(value.gridSize == 10); });
+
+    // 절 Reset to Defaults: UserConfig 멤버 모두를 지운다.
+    REQUIRE(scene.Set(opened.Value(), grid, Int32Value(scene.fixture.allocator, 12)).IsSuccess());
+    const MemberPath workers(GeneratedType<SettingsProbeEditor>::Schema(), "workers");
+    REQUIRE(scene.Set(opened.Value(), workers, Int32Value(scene.fixture.allocator, 6)).IsSuccess());
+    REQUIRE(scene.session.ResetSection(EditorType()));
+    CHECK(scene.Editor().gridSize == 10);
+    CHECK(!scene.session.Differs(opened.Value(), grid.View()));
+    CHECK(!scene.session.Differs(opened.Value(), workers.View()));
+    CHECK(scene.session.Document().History().UndoCount() == 0);
+}
+
+TEST(SettingsSession_ShadowedWriteIsCounted) {
+    SessionFolder folder("shadow");
+    SessionScene scene(folder.Options());
+    REQUIRE(scene.fixture.config->AddLayerText(config::ConfigLayer::Session, "probe", "Editor",
+                                               "<test>", R"({"SettingsProbe": {"gridSize": 40}})"));
+    REQUIRE(scene.fixture.config->Sync());
+    REQUIRE(scene.session.Start());
+    auto opened = scene.session.Open(EditorType());
+    REQUIRE(opened);
+    const MemberPath grid(GeneratedType<SettingsProbeEditor>::Schema(), "gridSize");
+    REQUIRE(scene.Set(opened.Value(), grid, Int32Value(scene.fixture.allocator, 16)).IsSuccess());
+
+    // 사용자 층에는 들어갔지만 세션 층이 이긴다.
+    CHECK(scene.session.LastWrite().shadowed == 1);
+    CHECK(scene.Editor().gridSize == 40);
+    CHECK(scene.session.Differs(opened.Value(), grid.View()));
+}
+
+TEST(SettingsSession_ExternalChangeReloadsAndClearsHistory) {
+    SessionFolder folder("external");
+    SessionScene scene(folder.Options());
+    REQUIRE(scene.session.Start());
+    auto opened = scene.session.Open(EditorType());
+    REQUIRE(opened);
+    const MemberPath grid(GeneratedType<SettingsProbeEditor>::Schema(), "gridSize");
+    REQUIRE(scene.Set(opened.Value(), grid, Int32Value(scene.fixture.allocator, 16)).IsSuccess());
+    REQUIRE(scene.session.Document().History().UndoCount() == 1);
+    const uint64 revision = scene.session.Document().Revision();
+
+    // 바깥 변경(다른 출처의 사용자 층 입력)은 기록부가 쉬므로 그 Sync에서 바로 다시 읽는다.
+    REQUIRE(scene.fixture.config->AddLayerText(config::ConfigLayer::User, "external", "Editor",
+                                               "<external>",
+                                               R"({"SettingsProbe": {"snapScale": 2.5}})"));
+    REQUIRE(scene.fixture.config->Sync());
+    CHECK(!scene.session.HasPending());
+    CHECK(scene.session.Document().History().UndoCount() == 0);
+    CHECK(scene.session.Document().Revision() > revision);
+    scene.WithProxy<SettingsProbeEditor>(EditorType(),
+                                         [](const SettingsProbeEditor& value) noexcept {
+                                             CHECK(value.snapScale == 2.5f);
+                                             CHECK(value.gridSize == 16);
+                                         });
+    CHECK(scene.session.LastWrite().writes == 1);
+}
+
+TEST(SettingsSession_NoProjectIsReadOnly) {
+    // 봉인 모드: 프로젝트 폴더·사용자 층이 없다.
+    SessionScene scene;
+    REQUIRE(scene.session.Start());
+    CHECK(!scene.session.Target().CanWrite(SettingsContainer::ProjectSettings));
+    CHECK(!scene.session.Target().CanWrite(SettingsContainer::EditorPreferences));
+    auto rules = scene.session.Open(RulesType());
+    REQUIRE(rules);
+    const MemberPath players(GeneratedType<SettingsProbeRules>::Schema(), "maxPlayers");
+    const CommandResult refused =
+        scene.Set(rules.Value(), players, Int32Value(scene.fixture.allocator, 8));
+    CHECK(refused.status == CommandStatus::Rejected);
+    CHECK(scene.Rules().maxPlayers == 4);
+    const ObjectHandle targets[] = {rules.Value()};
+    CHECK(scene.session.Reset(targets, players.View()).Error() == ErrorCode::PermissionDenied);
+    CHECK(scene.session.ResetSection(RulesType()).Error() == ErrorCode::PermissionDenied);
+    CHECK(scene.session.LastWrite().writes == 0);
+}
+
+TEST(SettingsSession_EditorPreferencesRefusesNonUserMember) {
+    SessionFolder folder("member");
+    SessionScene scene(folder.Options());
+    REQUIRE(scene.session.Start());
+    auto opened = scene.session.Open(EditorType());
+    REQUIRE(opened);
+
+    // locked는 UserConfig가 아니다 — Editor Preferences에서 쓸 수 없다(31.4 세부 6).
+    const MemberPath locked(GeneratedType<SettingsProbeEditor>::Schema(), "locked");
+    const CommandResult refused =
+        scene.Set(opened.Value(), locked, BoolValue(scene.fixture.allocator, true));
+    CHECK(refused.status == CommandStatus::Rejected);
+    CHECK(!scene.Editor().locked);
+    const ObjectHandle targets[] = {opened.Value()};
+    CHECK(scene.session.Reset(targets, locked.View()).Error() == ErrorCode::PermissionDenied);
+
+    // 담긴 형 바꾸기(value 통째)도 받지 않는다.
+    const PathStep whole[] = {{MemberId(GeneratedType<SettingsSectionObject>::Schema(), "value")}};
+    CHECK(!scene.session.Document().CheckEdit(targets, PropertyPath{whole},
+                                              Int32Value(scene.fixture.allocator, 0)));
+}
+
+TEST(SettingsSession_StartTwiceAndUnknownSection) {
+    SessionScene scene;
+    CHECK(scene.session.Open(EditorType()).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(scene.session.Start());
+    CHECK(scene.session.Start().Error() == ErrorCode::AlreadyExists);
+    CHECK(scene.session.Open(GeneratedType<SettingsSectionObject>::Id()).Error() ==
+          ErrorCode::NotFound);
+    auto first = scene.session.Open(EditorType());
+    auto second = scene.session.Open(EditorType());
+    REQUIRE(first && second);
+    CHECK(first.Value() == second.Value());
+    CHECK(scene.session.Document().Proxies().Size() == 1);
+}
+
+} // namespace settings_session_tests_file

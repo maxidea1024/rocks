@@ -4,6 +4,23 @@
 
 namespace rocks::sparks {
 
+const char* BytecodeCVarKindName(BytecodeCVarKind kind) noexcept {
+    switch (kind) {
+    case BytecodeCVarKind::Bool:
+        return "bool";
+    case BytecodeCVarKind::Int:
+        return "int";
+    case BytecodeCVarKind::Float:
+        return "float";
+    case BytecodeCVarKind::String:
+        return "string";
+    case BytecodeCVarKind::Count:
+        break;
+    }
+
+    return "?";
+}
+
 const char* BytecodeTickPhaseName(BytecodeTickPhase phase) noexcept {
     switch (phase) {
     case BytecodeTickPhase::PrePhysics:

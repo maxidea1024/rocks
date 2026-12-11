@@ -18,6 +18,8 @@ using namespace rocks::prefab_expand_test_support;
 
 // 층 원형 시험의 기준 prefab이다.
 constexpr AssetId LayeredBase{Guid{0x4c41594552420000ull, 1}};
+// Inner와 같은 본문의 다른 prefab이다(중첩 prefab만 다른 모양 비교).
+constexpr AssetId TwinInnerAsset{Guid{0x4c41594552420000ull, 2}};
 // 셋째 추가 중첩 G다(G1·G2는 AddedNestedOuter·AddedNestedInner).
 constexpr Guid AddedNestedThird{0x4144444e54000000ull, 3};
 // 층 원형 추적 spawn의 instanceGuid다.
@@ -229,6 +231,40 @@ TEST(PrefabLayered_ArchetypeShape) {
     CHECK(firstRow.transforms[0].translation.x == NestedOffset);
     CHECK(secondRow.transforms[0].translation.x == InnerOffset);
     CHECK(layered.Paths()[layered.NodePaths()[third.Value()]].path.Size() == 2);
+    // 경로 행 끝 중첩 prefab(편집기 추가 중첩 흡수 판정 — 19-Pf7c2Apply): 0번은 빈 id, 층 접두
+    // 행은 층 원형, 층 안 행은 그 원형 행의 것이다.
+    CHECK(layered.Paths()[0].prefab.IsNull());
+    CHECK(firstRow.prefab == InnerAsset && secondRow.prefab == InnerAsset);
+    CHECK(layered.Paths()[layered.NodePaths()[third.Value()]].prefab == InnerAsset);
+    bool midRow = false;
+    for (const PrefabArchetypePath& row : layered.Paths()) {
+        midRow = midRow || (row.path.Size() == 1 && row.path[0] == AddedNestedThird &&
+                            row.prefab == MidAsset);
+    }
+
+    CHECK(midRow);
+    CHECK(mid->Paths()[mid->NodePaths()[0]].prefab == InnerAsset);
+    // 중첩 prefab만 다른 두 층 원형은 모양이 다르고, 같은 재료로 다시 만든 것은 같다.
+    {
+        auto twin = Plain(scene, innerRoots, TwinInnerAsset);
+        REQUIRE(twin);
+        SetBuilder one(scene.allocator);
+        SetBuilder other(scene.allocator);
+        REQUIRE(one.AddNested(AddedNestedOuter, InnerAsset, NestedOffset) != 0);
+        REQUIRE(other.AddNested(AddedNestedOuter, TwinInnerAsset, NestedOffset) != 0);
+        const SharedPtr<const PrefabArchetype> innerLayer[] = {inner};
+        const SharedPtr<const PrefabArchetype> twinLayer[] = {twin};
+        auto left = Layer(scene, base, one.set, innerLayer, nullptr);
+        auto again = Layer(scene, base, one.set, innerLayer, nullptr);
+        auto right = Layer(scene, base, other.set, twinLayer, nullptr);
+        REQUIRE(left && again && right);
+        auto differs = SamePrefabArchetypeShape(scene.allocator, *left.Value(), *right.Value());
+        auto matches = SamePrefabArchetypeShape(scene.allocator, *left.Value(), *again.Value());
+        REQUIRE(differs && matches);
+        CHECK(!differs.Value());
+        CHECK(matches.Value());
+    }
+
     CHECK(layered.MaxNestingHeight() == 2);
     CHECK(layered.ResolveIssues().IsEmpty());
     const Span<const PrefabLayeredNested> table = layered.LayeredNested();

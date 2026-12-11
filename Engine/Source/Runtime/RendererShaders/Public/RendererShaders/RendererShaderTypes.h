@@ -106,6 +106,9 @@ ROCKS_SHADER_TYPE_NAME(DistortionPixelType, "DistortionPixel");
 // 굴절 적용 PS(28.4절, 원문 /Engine/Private/Distortion/DistortionApply.rsf — 엔진 타입, View ·
 // DistortionApply)다.
 ROCKS_SHADER_TYPE_NAME(DistortionApplyPixelType, "DistortionApplyPixel");
+// 굴절 적용 합성판 PS(28.4.1절 RS5c2, 원문 /Engine/Private/Distortion/DistortionApplyComposite.rsf
+// — 엔진 타입, View · DistortionApplyComposite, 1표본만)다.
+ROCKS_SHADER_TYPE_NAME(DistortionApplyCompositePixelType, "DistortionApplyCompositePixel");
 // deferred decal(30.5절 개정 136, 원문 /Engine/Private/Decal/): VS는 엔진 타입(정점 입력 없음 —
 // unit cube, Decal 상수), PS 넷은 DeferredDecal 영역 전용 머티리얼 타입(정점 입력 축 없음,
 // ShaderTypeDomainSpecific)이다. 파라미터는 메시 pass 넷 + Decal이다. PS는 경로·stage마다 하나다:

@@ -101,4 +101,85 @@ TEST(Distortion_DepthWeight) {
     CHECK(Near(render::DistortionDepthWeight(10225.0, 200.0, 200.0), 0.5));
 }
 
+// 분리 반투명 판정(28.4.1절 RS5c2): 설정·굴절·1표본이 모두일 때만이다.
+TEST(Distortion_SeparatedTranslucencyCondition) {
+    CHECK(render::StandardTranslucencySeparated(true, true, 1));
+    CHECK(!render::StandardTranslucencySeparated(false, true, 1));
+    CHECK(!render::StandardTranslucencySeparated(true, false, 1));
+    CHECK(!render::StandardTranslucencySeparated(true, true, 2));
+    CHECK(!render::StandardTranslucencySeparated(true, true, 4));
+}
+
+// UE Merge 식: rgb = S·a·T + C, α = S.a·a·평균(T)이다.
+TEST(Distortion_SeparatedCompositeMatchesUeMerge) {
+    render::SeparatedTranslucency separated;
+    separated.color = Vec3d(0.1, 0.2, 0.3);
+    separated.alpha = 0.5;
+    separated.transmittance = Vec3d(0.2, 0.4, 0.9);
+    const Vec4d out = render::CompositeSeparatedTranslucency(Vec4d(1.0, 2.0, 4.0, 0.8), separated);
+    CHECK(Near(out.x, 1.0 * 0.5 * 0.2 + 0.1));
+    CHECK(Near(out.y, 2.0 * 0.5 * 0.4 + 0.2));
+    CHECK(Near(out.z, 4.0 * 0.5 * 0.9 + 0.3));
+    CHECK(Near(out.w, 0.8 * 0.5 * 0.5));
+    // 비운 누적(clear 값)은 장면을 그대로 둔다.
+    const Vec4d empty = render::CompositeSeparatedTranslucency(Vec4d(1.0, 2.0, 4.0, 0.8),
+                                                               render::SeparatedTranslucency{});
+    CHECK(Near(empty.x, 1.0) && Near(empty.y, 2.0) && Near(empty.z, 4.0) && Near(empty.w, 0.8));
+}
+
+// Modulate 뒤 Translucent 층: 손 계산 — S = 1, Modulate m = 0.5, 그 앞 Translucent c = 0.8·α 0.25.
+// 직접: (1·0.5)(0.75) + 0.2 = 0.575. 분리: C = 0.2, a = 0.75, T = 0.5 → 1·0.75·0.5 + 0.2.
+TEST(Distortion_SeparatedModulateThenTranslucent) {
+    render::SeparatedTranslucency separated;
+    render::AccumulateSeparatedTranslucency(separated, BlendMode::Modulate, Vec3d(0.5, 0.5, 0.5),
+                                            1.0);
+    render::AccumulateSeparatedTranslucency(separated, BlendMode::Translucent, Vec3d(0.8, 0.8, 0.8),
+                                            0.25);
+    CHECK(Near(separated.color.x, 0.2));
+    CHECK(Near(separated.alpha, 0.75));
+    CHECK(Near(separated.transmittance.x, 0.5));
+    const Vec4d out = render::CompositeSeparatedTranslucency(Vec4d(1.0, 1.0, 1.0, 1.0), separated);
+    CHECK(Near(out.x, 0.575));
+}
+
+// 블렌드 넷을 섞은 층 열(결정적 LCG)에서 분리 누적 합성 = 직접 블렌드다.
+TEST(Distortion_SeparatedAccumulationMatchesDirectBlend) {
+    constexpr uint32 Sequences = 256;
+    constexpr uint32 MaxLayers = 6;
+    constexpr double RelativeTolerance = 1.0e-12;
+    const BlendMode modes[] = {BlendMode::Translucent, BlendMode::Additive, BlendMode::Modulate,
+                               BlendMode::AlphaComposite};
+    uint32 state = 0x2545F491u;
+    auto next = [&state]() noexcept {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<double>(state >> 8) / static_cast<double>(1u << 24);
+    };
+    uint32 mismatches = 0;
+    for (uint32 sequence = 0; sequence < Sequences; ++sequence) {
+        const Vec3d scene(next() * 4.0, next() * 4.0, next() * 4.0);
+        Vec3d direct = scene;
+        render::SeparatedTranslucency separated;
+        const uint32 layers = 1 + sequence % MaxLayers;
+        for (uint32 layer = 0; layer < layers; ++layer) {
+            const BlendMode mode = modes[static_cast<uint32>(next() * 4.0) % 4u];
+            const Vec3d rgb(next() * 2.0, next() * 2.0, next() * 2.0);
+            // Additive PS는 α 0을 낸다(TranslucentPass.rsf — UE BasePassPixelShader).
+            const double alpha = mode == BlendMode::Additive ? 0.0 : next();
+            direct = render::BlendTranslucentDirect(direct, mode, rgb, alpha);
+            render::AccumulateSeparatedTranslucency(separated, mode, rgb, alpha);
+        }
+
+        const Vec4d composed = render::CompositeSeparatedTranslucency(
+            Vec4d(scene.x, scene.y, scene.z, 1.0), separated);
+        const double actual[3] = {composed.x, composed.y, composed.z};
+        const double expected[3] = {direct.x, direct.y, direct.z};
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            const double bound = RelativeTolerance * (1.0 + math::Abs(expected[channel]));
+            mismatches += math::Abs(actual[channel] - expected[channel]) <= bound ? 0u : 1u;
+        }
+    }
+
+    CHECK(mismatches == 0);
+}
+
 } // namespace distortion_tests_file

@@ -871,9 +871,19 @@ Result<void> Collector::EmitNestedInstances() noexcept {
         }
 
         // G는 층 원형 경로 머리라 nodeGuids_에 이미 있다 — 다른 추가 노드가 쓰지 못하게 그대로
-        // 둔다.
+        // 둔다. 흡수한 층은 항목을 내지 않는다(층 노드 주소는 다음 기준 원형의 중첩 노드다).
+        const Guid& layer = spawned->addresses[spawned->archetypeNodes + index].node;
+        bool absorbed = false;
+        for (const Guid& candidate : input_.absorbedNested) {
+            absorbed = absorbed || candidate == layer;
+        }
+
+        if (absorbed) {
+            continue;
+        }
+
         PrefabNodeAddress address(allocator_);
-        address.node = spawned->addresses[spawned->archetypeNodes + index].node;
+        address.node = layer;
         PrefabAddedNode copy(allocator_);
         copy.kind = PrefabAddedNodeKind::NestedInstance;
         copy.transform = node.transform;
@@ -2350,6 +2360,22 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
                    "instances: {Reason}",
                    reason);
         return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+    }
+
+    // 흡수한 층 G는 spawn에 준 층 표의 것이어야 한다(다른 G를 주면 호출자 잘못이다).
+    for (const Guid& absorbed : input.absorbedNested) {
+        bool listed = false;
+        for (const PrefabLayeredNested& layer : layered) {
+            listed = listed || layer.node == absorbed;
+        }
+
+        if (!listed) {
+            Log::Error(LogPrefabCollect,
+                       "Prefab collect was told to absorb nested layer {Layer}, which the "
+                       "archetype's nested instances do not hold",
+                       absorbed);
+            return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+        }
     }
 
     Allocator& allocator = prefabs.GetAllocator();

@@ -1,0 +1,30 @@
+// 굴절 적용 합성판 PS다(엔진 셰이더 타입 DistortionApplyCompositePixel —
+// Docs/Design/Renderer 28.4.1절 RS5c2, 1표본만). 반투명 없는 SceneColor 복사본을 휜
+// d(DistortionApplyCommon.rsh) 위에 분리 반투명을 합성한다: rgb = d.rgb·a·T + C, α =
+// d.a·a·평균(T)(UE DistortApplyScreenPS Merge). C·a는 분리 색, T는 Modulate 투과(Modulate batch가
+// 없으면 흰 1×1 대체 — UE GetWhiteDummy)다.
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/DistortionApplyCompositeParameters.rsh"
+#define DISTORTION_APPLY_LOAD(texture, texel, sampleIndex) texture.Load(int3(texel, 0))
+#include "/Engine/Private/Distortion/DistortionApplyCommon.rsh"
+
+// 투과 rgb 평균의 채널 가중(UE Merge GreyScaleModulateColorBackgroundVisibility)이다.
+#define DISTORTION_GREY_TRANSMITTANCE_WEIGHT (1.0 / 3.0)
+
+float4 DistortionApplyCompositePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float4 distorted = DistortionApplyShade(svPosition.xy, 0);
+    const int2 pixel = int2(svPosition.xy);
+    const float4 colorAlpha = translucentColor.Load(int3(pixel, 0));
+    // 흰 1×1 대체도 같은 식으로 읽게 텍스처 크기로 자른다(실제 투과 텍스처에서는 무동작).
+    uint width;
+    uint height;
+    translucentTransmittance.GetDimensions(width, height);
+    const int2 transmittanceTexel = min(pixel, int2(width, height) - 1);
+    const float3 transmittance = translucentTransmittance.Load(int3(transmittanceTexel, 0)).rgb;
+    const float grey = dot(transmittance, float3(DISTORTION_GREY_TRANSMITTANCE_WEIGHT,
+                                                 DISTORTION_GREY_TRANSMITTANCE_WEIGHT,
+                                                 DISTORTION_GREY_TRANSMITTANCE_WEIGHT));
+    return float4(distorted.rgb * colorAlpha.a * transmittance + colorAlpha.rgb,
+                  distorted.a * colorAlpha.a * grey);
+}

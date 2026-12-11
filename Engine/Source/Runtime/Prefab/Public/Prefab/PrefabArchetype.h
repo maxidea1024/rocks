@@ -84,8 +84,9 @@ struct PrefabArchetypeAccess;
 } // namespace detail
 
 // 펼친 원형의 경로 표 원소다(Docs/Design/Prefab 15.4절): path는 중첩 인스턴스 NodeGuid
-// 사슬(바깥부터), transforms는 원소마다 그 중첩 노드의 transform(같은 길이)이다. 0번 원소는 빈
-// 경로다.
+// 사슬(바깥부터), transforms는 원소마다 그 중첩 노드의 transform(같은 길이)이다. prefab은 경로
+// 끝 중첩 배치의 prefab이다(빈 경로는 빈 id — 편집기 전파가 추가 중첩 흡수를 판정한다,
+// 19-Pf7c2Apply.ko.md). 0번 원소는 빈 경로다.
 struct PrefabArchetypePath {
     explicit PrefabArchetypePath(Allocator& allocator) noexcept
         : path(allocator), transforms(allocator) {
@@ -93,6 +94,7 @@ struct PrefabArchetypePath {
 
     Array<Guid> path;
     Array<Transform> transforms;
+    AssetId prefab{};
 };
 
 // input(구성 칸 없는 평범한 prefab — HasPrefabComposition 거짓)을 해석된 원형으로 만든다(11.5절):
@@ -294,9 +296,9 @@ ROCKS_PREFAB_API Result<void> CopyPrefabArchetypeInput(const Package& package,
 // a와 b가 같은 노드 모양인지다(Docs/Design/Prefab/16-Pf7bInPlace.ko.md 16.24.2절 C1·C2 — 제자리
 // 갱신 판정과 추적 항목 원형 바꾸기가 쓴다): 노드 수, 노드마다 NodeInfo(NodeGuid·종류·
 // SubobjectGuid)·본문 NodeTable(타입·Outer·종류·SubobjectGuid)·경로 번호, 본문 타입
-// 표(TypeId·스키마 버전), 경로 표(경로·transform)가 모두 같으면 참이다. 같으면 한 원형 노드 순서의
-// handle 표가 다른 원형에도 그대로 맞는다. 값(노드 Record 내용)은 보지 않는다. 어느 스레드에서나
-// 부른다. allocator는 NodeTable 읽기 임시 메모리다.
+// 표(TypeId·스키마 버전), 경로 표(경로·transform·중첩 prefab)가 모두 같으면 참이다. 같으면 한 원형
+// 노드 순서의 handle 표가 다른 원형에도 그대로 맞는다. 값(노드 Record 내용)은 보지 않는다. 어느
+// 스레드에서나 부른다. allocator는 NodeTable 읽기 임시 메모리다.
 //
 // 사용 예:
 //   auto same = SamePrefabArchetypeShape(allocator, *record->archetype, *next);

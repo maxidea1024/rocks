@@ -390,6 +390,19 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
                 request.ref = ref;
                 request.name = name;
                 request.descriptor = module.String(entry.arguments);
+                // 첫 타입 인자(보조 번호의 Type 참조)의 이름·안정 ID다(ScriptRuntime 21장 25.12절
+                // d5-D1 — `Settings.Get<T>`). Sparks struct·enum의 Type 참조는 ID를 TYPE 표에 둔다.
+                if (entry.detail != NoBytecodeIndex && entry.detail < count &&
+                    module.refs[entry.detail].kind == BytecodeRefKind::Type) {
+                    const BytecodeRef& argument = module.refs[entry.detail];
+                    request.typeArgument = module.String(argument.name);
+                    request.typeArgumentId = argument.id;
+                    if (argument.id.IsZero() && argument.detail != NoBytecodeIndex &&
+                        argument.detail < module.types.Size()) {
+                        request.typeArgumentId = module.types[argument.detail].id;
+                    }
+                }
+
                 why.Clear();
                 auto bound = host->Bind(request, why);
                 if (!bound) {

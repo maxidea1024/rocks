@@ -34,7 +34,7 @@ LZ2도 UI 세션·Strata 세션과 맞춘 순서로 나눈다(2026-12-07 — 두
 | LZ2a | UI 바탕(9.2a절): 호스트 문맥·`Application` 공급자·기본 공급자 설치 범위·`Element::ApplyTextContext`·`TextLabel::BindText`·`RefreshText`·`TextShaper::ShapeStyled` |
 | LZ2b | UI API Text 전환(9.1절 UiCore·UiFramework·UiWindowHost 행): 툴팁·접근성, 메뉴·`MenuLabelFactory`, `MakePlainLabel`·`ShapePlainLabel`, `TextComboBox`, 대화상자·편집 상자 문구·오류 캡션, 창 제목. 쓰는 곳을 `BindText`로, `TextShaper::Resolve` 호출자를 호스트 문맥 helper로 옮기고 가상 `Resolve` 삭제. 하위 단계 LZ2b1–LZ2b5(9.2b절) |
 | LZ2c | 위쪽 모듈: UiWidget(`RefreshText` → 문맥 훅)·ToolElements 문구 상수, EditorFramework(`ShellTexts`·`LocalizedTextDesc` 삭제, `PanelRegistry`·상태 표시줄·셸 메뉴), 알림 다시 풀기·필터 막대 문구 |
-| LZ2d | 나머지: Progress 미리 풀기 제거, SplashScreen, LZ1a `FromValue` 자리 검토, `CommonText`, LP1–LP3 정책 검사 |
+| LZ2d | 나머지: Progress·SplashScreen 문구(미리 풀기는 LZ1e에서 없어짐), LZ1a `FromValue` 자리 검토, `CommonText`, LP1–LP3 정책 검사. 하위 단계 LZ2d1–LZ2d6(9.2d절) |
 
 ### 11.2 순서와 선행
 

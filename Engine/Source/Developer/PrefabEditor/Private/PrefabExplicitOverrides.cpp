@@ -292,6 +292,17 @@ Result<void> PrefabExplicitOverrides::Remove(PrefabNodeRef address, const TypeLe
     return removed;
 }
 
+void PrefabExplicitOverrides::RemoveUnder(PrefabNodeRef address, Span<const Guid> unit) noexcept {
+    Guid node;
+    PrefabExplicitNode* entry = KeyOf(address, node) ? nodes_.Find(node) : nullptr;
+    if (entry == nullptr || unit.IsEmpty()) {
+        return;
+    }
+
+    entry->units.RemoveUnder(unit);
+    Trim(node);
+}
+
 Result<void> PrefabExplicitOverrides::AddKey(PrefabNodeRef node, const TypeLease& lease,
                                              const Guid& field, const PathKey& key) noexcept {
     return AddKeys(node, lease, field, Span<const PathKey>(&key, 1));

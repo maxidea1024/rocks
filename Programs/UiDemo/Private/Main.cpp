@@ -22,7 +22,7 @@
 #include "SurfaceSelfTest.h"
 #include "WebImagesGalleryTest.h"
 
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
