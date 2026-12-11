@@ -5543,6 +5543,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::WeakNestHolder::boxed",
+      "id": "9bf0645eb3ad411ba59bfcec5ad42ec1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakNestHolder::boxes",
+      "id": "5c070b6d429c44ababde0d0a6318fdf9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakNestHolder::byKey",
+      "id": "dc09c0fe29db4d69a8cc6356091c190d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakNestHolder::maybe",
+      "id": "30f1918d70fa46da865599fe7de6002b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakNestHolder::pair",
+      "id": "2d58f18ae25848a6810be3a7c437f29a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::WeakOther::value",
       "id": "607091c0ca45422dac5ed00e31b9ecc6",
       "aliases": [],
@@ -8025,6 +8060,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::WeakLinkGroup",
       "id": "f1b9e9e4afe24917b82f92f56e40caa2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WeakNestHolder",
+      "id": "2fdb851094d1413ca9bfa35e7745a878",
       "aliases": [],
       "retired": false
     },

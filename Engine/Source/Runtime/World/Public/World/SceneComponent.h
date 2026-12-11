@@ -520,8 +520,8 @@ private:
     // 상대 Transform이다. ReadOnly를 유지하고 setter를 둔다(Docs/Design/WorldEditing.ko.md 3.1절 —
     // 리플렉션·경로 쓰기·EditField·undo가 setter·Apply를 지난다). 실행 중 API
     // SetRelativeTransform은 검사(무효 값·Mobility 거부) 뒤 같은 setter를 부른다(통지 지점 하나 —
-    // WE-D7·WE-D16). 편집 경로는 무효 값을 받고 Apply가 경고를 남긴다(UE와 같다 — WE-D8), Mobility
-    // 검사는 BeforeEdit다.
+    // WE-D7·WE-D16). 편집 경로는 무효 값을 받고 미룬 효과 적용(ApplyEditEffects)이 경고를
+    // 남긴다(UE와 같다 — WE-D8), Mobility 검사는 BeforeEdit다.
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnRelativeTransformAssigned",
                    Name = "relativeTransform", ScriptReadOnly, Edit, Category = "Transform",
                    Help = "Location, rotation and scale relative to the attach parent.")

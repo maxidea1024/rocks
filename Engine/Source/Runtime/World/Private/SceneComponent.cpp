@@ -77,15 +77,8 @@ Result<void> SceneComponent::SetRelativeTransform(const Transform& transform) no
 
 void SceneComponent::OnRelativeTransformAssigned() noexcept {
     // 편집 경로는 무효 값을 받는다(UE SceneComponent.cpp SetRelativeLocationAndRotation의
-    // NaN·비정규 회전 진단과 같다 — Docs/Design/WorldEditing.ko.md WE-D8). 받은 사실은 경고로
-    // 남긴다.
-    if (!relative_.IsValid()) {
-        Log::Warning(LogWorld,
-                     "Scene component #{Slot} was assigned an invalid relative transform "
-                     "(non-finite component or unnormalized rotation)",
-                     Handle().slot);
-    }
-
+    // NaN·비정규 회전 진단과 같다 — Docs/Design/WorldEditing.ko.md WE-D8). 경고는 미룬 효과를
+    // 적용할 때 낸다(멤버 경로를 잇달아 쓰는 편집의 중간 값은 경고하지 않는다 — 개정 9).
     DeferEditEffect(EditEffect::Transform);
 }
 
@@ -101,6 +94,14 @@ void SceneComponent::ApplyEditEffects(uint8 effects) noexcept {
     constexpr uint8 TransformEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags);
     if ((effects & TransformEffects) != 0) {
+        // 편집 경로가 받은 무효 값을 알린다(WE-D8 — 적용 때 값 하나로 한 번).
+        if ((effects & EditEffectBit(EditEffect::Transform)) != 0 && !relative_.IsValid()) {
+            Log::Warning(LogWorld,
+                         "Scene component #{Slot} was assigned an invalid relative transform "
+                         "(non-finite component or unnormalized rotation)",
+                         Handle().slot);
+        }
+
         // 절대 플래그가 바뀌면 부모를 무시하는 성분이 달라지므로 깨끗한 표시를 지워 자손까지 다시
         // dirty로 만든다.
         if ((effects & EditEffectBit(EditEffect::AbsoluteFlags)) != 0) {
