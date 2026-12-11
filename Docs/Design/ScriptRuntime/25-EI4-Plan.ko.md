@@ -147,3 +147,18 @@
 - **ScriptAssets:** Asset 종류 `toId`(칸의 AssetId)·`fromId`(에셋 표 칸 또는 `AcquireResidentLease` — 대표 에셋 타입 대조는 `AssetManager::With` 안 `AcquireType(...).IsA(target)`, 거부 Warning 넷: AssetManager 없음·상주 아님·매니페스트에 없음·타입 다름, 칸 할당 실패).
 - **시험에서 정한 것:** 에셋 값 Set 원소는 컴파일러가 먼저 거부한다("cannot be a set element" — a2-D6의 runtime 거부는 방어다). Sparks 엔진 티켓(`RequestAsset`)은 lease가 아니라 상주 단위의 lease 수에 들지 않는다(시험의 상주 확인은 `AcquireResidentLease`로 한다).
 - **시험:** ScriptAssets 3개를 더하고 a1-D8 거부 시험을 걷었다(필드·원소·Map 값·struct 멤버의 등록 칸과 VM 값의 엔진 읽기·회수, 엔진 쓰기의 같은 칸·새 칸·없음, 상주 아님·없음·타입 다름·경로·필수 자리 빈 id 거부), 컴파일러의 에셋 Set 원소 거부, InputAction 필수 자리 빈 id 거부(ScriptHostValueKindTests).
+
+### 29.9 EI4a2b 상세(개정 196)
+
+- **지금 상태(코드 확인):** 스크립트에 노출된 엔진 함수 중 에셋을 받거나 돌려주는 것이 없다. World 쪽 엔진 API는 에셋을 `SoftObjectRef<T>`(Sparks `Soft<T>?`)로 받는다(컴포넌트의 메시·머티리얼·애니메이션 등). 에셋 객체 참조(`ObjectRef<T>` — T는 에셋 클래스)는 에셋 사이 참조(에셋 Registry 안)에만 있다.
+- **문제:** SparksBinding B4는 객체 참조를 대상 클래스 `T?`로 표기하므로 에셋 클래스의 객체 참조 멤버도 `T?`가 된다. Sparks에서 그 타입의 값은 에셋 값(host 값)이라, 그런 멤버에 넘기면 엔진은 null(host 값 → 객체 handle 거부, 원인 Error)을 받고 엔진이 돌려준 에셋 객체 handle은 World Registry 밖이라 변환이 실패한다(`ToVm` WrongContext). 링크는 통과하고 실행 때 엉뚱한 자리에서 실패한다.
+- **a2b-D1 링크 거부:** 엔진 함수 매개변수·반환, 엔진 필드(값·원소·키), 계산 속성, 엔진 struct 멤버, 엔진 이벤트 인자의 형식이 객체 참조(강·약)이고 대상을 host 값 종류가 맡으면(claimsType — 에셋 클래스) 그 참조의 묶기를 거부한다(Unsupported, 사유 "refers to an asset class by object reference; expose it as a soft reference (Soft<T>)"). ScriptAssets가 없는 runtime에서는 알 수 없다(a2-D7과 같다).
+- **a2b-D2 변환은 소비자가 생길 때:** 에셋 값 ↔ 에셋 객체 handle(에셋 Registry — `lease.Object()`) 변환은 그 handle을 받는 엔진 쪽이 에셋 Registry 접근(`With`)을 함께 써야 해서, 받을 엔진 함수가 생길 때 그 함수 계약과 함께 정한다(12절 EI2f6c와 같은 방침). 에셋을 엔진에 넘기는 길은 지금 셋이다: `Soft<T>` 값(엔진 `SoftObjectRef<T>` 인자 — 로드한 에셋의 Soft는 Sparks가 이미 쥔다), 에셋 타입 Sparks 필드(엔진 칸은 소프트 참조 — a2-D2), 에셋 값을 받는 host 언어 함수(`World.Spawn(prefab)` — EI4b).
+- **MetaCompiler(binding 생성):** 에셋 클래스 대상 객체 참조를 노출하는 선언을 binding 생성 때 RMC 오류로 막는 것이 맞다(UHT처럼 선언 자리에서). binding 생성기 개정(SparksBinding B4 표의 객체 참조 줄)은 소비자가 생기거나 MetaCompiler 작업 때 같이 한다 — runtime 거부(a2b-D1)가 그때까지 원인을 링크 사유로 보인다.
+- **EI4a2b 시험(ScriptAssets — 쿠킹 장면):** ScriptPack을 객체 참조로 받는 엔진 함수·필드(시험 fixture 타입)를 쓰는 Sparks 모듈의 링크 거부와 사유, 같은 멤버를 Soft로 받는 함수는 링크된다.
+
+### 29.10 EI4a2b 구현(개정 197)
+
+- **ScriptHost 링크:** `IsAssetObjectReference`(객체 참조 강·약이고 대상을 host 값 종류가 맡음)·`HoldsAssetObjectReference`(값·원소·키)로 엔진 함수 결과·매개변수, 엔진 필드, 계산 속성 getter 결과, 엔진 struct 멤버(값·원소), 엔진 이벤트 인자를 본다. 거부는 Unsupported와 사유 "refers to an asset class by object reference; expose it as a soft reference (Soft<T>)"다.
+- **fixture:** `asset_fixture::ScriptSoftTarget`에 `WeakObjectRef<ScriptPack> held`(ScriptWritable)·`Takes(WeakObjectRef<ScriptPack>)`(ScriptCallable)를 더했다(안정 ID 등록).
+- **시험:** ScriptAssets `AssetObjectReferenceMembersAreRejected` — `Takes` 호출·`Held` 읽기 모듈의 링크 거부와 사유, 같은 대상을 Soft로 받는 `Holds`는 링크된다. EI4a2 끝.
