@@ -55,6 +55,13 @@ inline float tween(const float t, const float t0, const float t1)
 	return dtClamp((t-t0) / (t1-t0), 0.0f, 1.0f);
 }
 
+// ROCKS: agent parameters the crowd divides by or indexes with (Unreal Engine does not check them).
+static bool agentParamsValid(const dtCrowdAgentParams* params)
+{
+	return params && params->avoidanceQueryMultiplier > 0.0f &&
+		params->obstacleAvoidanceType < DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS;
+}
+
 static void integrate(dtCrowdAgent* ag, const float dt)
 {
 	// Fake dynamic constraint.
@@ -201,6 +208,10 @@ static int getNeighbours(const float* pos, const float height, const float range
 		const dtCrowdAgent* ag = agents[ids[i]];
 		
 		if (ag == skip) continue;
+
+		// ROCKS: only neighbours the agent groups let it avoid (Unreal Engine; ignoring wins).
+		if ((skip->params.groupsToIgnore & ag->params.avoidanceGroup) || !(skip->params.groupsToAvoid & ag->params.avoidanceGroup))
+			continue;
 		
 		// Check for overlap.
 		float diff[3];
@@ -409,28 +420,12 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
 	if (!m_grid->init(m_maxAgents*4, maxAgentRadius*3))
 		return false;
 	
-	m_obstacleQuery = dtAllocObstacleAvoidanceQuery();
-	if (!m_obstacleQuery)
+	// ROCKS: the avoidance query has its own init (Unreal Engine); these are the upstream sizes.
+	static const int DEFAULT_AVOIDED_NEIGHBOURS = 6;
+	static const int DEFAULT_AVOIDED_WALLS = 8;
+	static const int DEFAULT_CUSTOM_PATTERNS = 1;
+	if (!initAvoidance(DEFAULT_AVOIDED_NEIGHBOURS, DEFAULT_AVOIDED_WALLS, DEFAULT_CUSTOM_PATTERNS))
 		return false;
-	if (!m_obstacleQuery->init(6, 8))
-		return false;
-
-	// Init obstacle query params.
-	memset(m_obstacleQueryParams, 0, sizeof(m_obstacleQueryParams));
-	for (int i = 0; i < DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS; ++i)
-	{
-		dtObstacleAvoidanceParams* params = &m_obstacleQueryParams[i];
-		params->velBias = 0.4f;
-		params->weightDesVel = 2.0f;
-		params->weightCurVel = 0.75f;
-		params->weightSide = 0.75f;
-		params->weightToi = 2.5f;
-		params->horizTime = 2.5f;
-		params->gridSize = 33;
-		params->adaptiveDivs = 7;
-		params->adaptiveRings = 2;
-		params->adaptiveDepth = 5;
-	}
 	
 	// Allocate temp buffer for merging paths.
 	m_maxPathResult = 256;
@@ -476,10 +471,68 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
 	return true;
 }
 
-void dtCrowd::setObstacleAvoidanceParams(const int idx, const dtObstacleAvoidanceParams* params)
+// ROCKS: Unreal Engine initAvoidance. The new query replaces the previous one only when it is ready, so a failure
+// keeps the crowd as it was (Unreal Engine leaks the previous query).
+bool dtCrowd::initAvoidance(const int maxNeighbors, const int maxWalls, const int maxCustomPatterns)
 {
-	if (idx >= 0 && idx < DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS)
-		memcpy(&m_obstacleQueryParams[idx], params, sizeof(dtObstacleAvoidanceParams));
+	if (maxNeighbors < 0 || maxWalls < 0 || maxCustomPatterns < 1)
+		return false;
+
+	dtObstacleAvoidanceQuery* query = dtAllocObstacleAvoidanceQuery();
+	if (!query)
+		return false;
+	if (!query->init(maxNeighbors, maxWalls, maxCustomPatterns))
+	{
+		dtFreeObstacleAvoidanceQuery(query);
+		return false;
+	}
+
+	dtFreeObstacleAvoidanceQuery(m_obstacleQuery);
+	m_obstacleQuery = query;
+
+	// Init obstacle query params (Unreal Engine defaults).
+	memset(m_obstacleQueryParams, 0, sizeof(m_obstacleQueryParams));
+	for (int i = 0; i < DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS; ++i)
+	{
+		dtObstacleAvoidanceParams* params = &m_obstacleQueryParams[i];
+		params->velBias = 0.4f;
+		params->weightDesVel = 2.0f;
+		params->weightCurVel = 0.75f;
+		params->weightSide = 0.75f;
+		params->weightToi = 2.5f;
+		params->horizTime = 2.5f;
+		params->sideBiasThreshold = 0.01f;
+		params->weightRightBias = 0.0f;
+		params->patternIdx = DT_ADAPTIVE_SAMPLING_PATTERN;
+		params->adaptiveDivs = 7;
+		params->adaptiveRings = 2;
+		params->adaptiveDepth = 5;
+	}
+
+	return true;
+}
+
+bool dtCrowd::setObstacleAvoidanceParams(const int idx, const dtObstacleAvoidanceParams* params)
+{
+	if (idx < 0 || idx >= DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS || !params || !m_obstacleQuery)
+		return false;
+	// ROCKS: a custom pattern index must name a slot.
+	if (params->patternIdx != DT_ADAPTIVE_SAMPLING_PATTERN && params->patternIdx >= m_obstacleQuery->getCustomPatternCount())
+		return false;
+
+	memcpy(&m_obstacleQueryParams[idx], params, sizeof(dtObstacleAvoidanceParams));
+	return true;
+}
+
+// ROCKS: Unreal Engine custom sampling patterns.
+bool dtCrowd::setObstacleAvoidancePattern(const int idx, const float* angles, const float* radii, const int nsamples)
+{
+	return m_obstacleQuery && m_obstacleQuery->setCustomSamplingPattern(idx, angles, radii, nsamples);
+}
+
+bool dtCrowd::getObstacleAvoidancePattern(const int idx, float* angles, float* radii, int* nsamples) const
+{
+	return m_obstacleQuery && m_obstacleQuery->getCustomSamplingPattern(idx, angles, radii, nsamples);
 }
 
 const dtObstacleAvoidanceParams* dtCrowd::getObstacleAvoidanceParams(const int idx) const
@@ -513,14 +566,16 @@ dtCrowdAgent* dtCrowd::getEditableAgent(const int idx)
 	return &m_agents[idx];
 }
 
-void dtCrowd::updateAgentParameters(const int idx, const dtCrowdAgentParams* params)
+bool dtCrowd::updateAgentParameters(const int idx, const dtCrowdAgentParams* params)
 {
-	if (idx < 0 || idx >= m_maxAgents)
-		return;
+	// ROCKS: invalid parameters are rejected (agentParamsValid).
+	if (idx < 0 || idx >= m_maxAgents || !agentParamsValid(params))
+		return false;
 	// ROCKS: the filter slot belongs to the crowd (updateAgentFilter); the copy keeps it.
 	const unsigned char queryFilterType = m_agents[idx].params.queryFilterType;
 	memcpy(&m_agents[idx].params, params, sizeof(dtCrowdAgentParams));
 	m_agents[idx].params.queryFilterType = queryFilterType;
+	return true;
 }
 
 // ROCKS: the agent filter slot (Unreal Engine updateAgentFilter).
@@ -602,11 +657,15 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params,
 	
 	dtCrowdAgent* ag = &m_agents[idx];		
 
+	// ROCKS: invalid parameters are not added (agentParamsValid).
+	if (!agentParamsValid(params))
+		return -1;
+
 	// ROCKS: the agent takes a filter slot first and is not added without one (Unreal Engine).
 	if (!updateAgentFilter(idx, filter, heuristicScale))
 		return -1;
 
-	updateAgentParameters(idx, params);
+	(void)updateAgentParameters(idx, params);
 	
 	// Find nearest position on navmesh and place the agent there.
 	float nearest[3];
@@ -626,6 +685,7 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params,
 	ag->topologyOptTime = 0;
 	ag->targetReplanTime = 0;
 	ag->nneis = 0;
+	ag->ncorners = 0; // ROCKS: the boundary update reads the corners (Unreal Engine)
 	
 	dtVset(ag->dvel, 0,0,0);
 	dtVset(ag->nvel, 0,0,0);
@@ -1286,8 +1346,17 @@ void dtCrowd::updateStepProximityData(const float /*dt*/, dtCrowdAgentDebugInfo*
 		if (dtVdist2DSqr(ag->npos, ag->boundary.getCenter()) > dtSqr(updateThr) ||
 			!ag->boundary.isValid(m_navquery, agentFilter(ag)))
 		{
+			// ROCKS: Unreal Engine segment flags near the path end and ordering by the move direction.
+			const bool ignoreAtEnd = ag->ncorners > 0 &&
+				(ag->cornerFlags[ag->ncorners - 1] & (DT_STRAIGHTPATH_OFFMESH_CONNECTION | DT_STRAIGHTPATH_END)) != 0;
+			const float* endPos = ag->ncorners > 0 ? &ag->cornerVerts[(ag->ncorners - 1) * 3] : ag->npos;
+			float moveDir[3];
+			if (ag->ncorners > 0)
+				dtVsub(moveDir, &ag->cornerVerts[0], ag->npos);
+			else
+				dtVcopy(moveDir, ag->vel);
 			ag->boundary.update(ag->corridor.getFirstPoly(), ag->npos, ag->params.collisionQueryRange,
-								m_navquery, agentFilter(ag));
+								ignoreAtEnd, endPos, moveDir, m_navquery, agentFilter(ag));
 		}
 		// Query neighbour agents
 		ag->nneis = getNeighbours(ag->npos, ag->params.height, ag->params.collisionQueryRange,
@@ -1499,7 +1568,7 @@ void dtCrowd::updateStepAvoidance(const float /*dt*/, dtCrowdAgentDebugInfo* deb
 				const float* s = ag->boundary.getSegment(j);
 				if (dtTriArea2D(ag->npos, s, s+3) < 0.0f)
 					continue;
-				m_obstacleQuery->addSegment(s, s+3);
+				m_obstacleQuery->addSegment(s, s+3, ag->boundary.getSegmentFlags(j)); // ROCKS: segment flags
 			}
 
 			dtObstacleAvoidanceDebugData* vod = 0;
@@ -1507,21 +1576,11 @@ void dtCrowd::updateStepAvoidance(const float /*dt*/, dtCrowdAgentDebugInfo* deb
 				vod = debug->vod;
 			
 			// Sample new safe velocity.
-			bool adaptive = true;
-			int ns = 0;
-
+			// ROCKS: adaptive or custom sampling with the range multiplier (Unreal Engine).
 			const dtObstacleAvoidanceParams* params = &m_obstacleQueryParams[ag->params.obstacleAvoidanceType];
-				
-			if (adaptive)
-			{
-				ns = m_obstacleQuery->sampleVelocityAdaptive(ag->npos, ag->params.radius, ag->desiredSpeed,
-															 ag->vel, ag->dvel, ag->nvel, params, vod);
-			}
-			else
-			{
-				ns = m_obstacleQuery->sampleVelocityGrid(ag->npos, ag->params.radius, ag->desiredSpeed,
-														 ag->vel, ag->dvel, ag->nvel, params, vod);
-			}
+			const int ns = m_obstacleQuery->sampleVelocity(ag->npos, ag->params.radius, ag->desiredSpeed,
+														   ag->params.avoidanceQueryMultiplier,
+														   ag->vel, ag->dvel, ag->nvel, params, vod);
 			m_velocitySampleCount += ns;
 		}
 		else

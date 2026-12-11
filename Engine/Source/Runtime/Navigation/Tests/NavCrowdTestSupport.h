@@ -13,6 +13,23 @@ namespace rocks::test::nav_crowd_test_support {
 inline constexpr float QueryExtentHorizontal = 50.0f;
 inline constexpr float QueryExtentVertical = 250.0f;
 
+// agent 회피 group 기본(UE `ICrowdAgentInterface` — group 1, 모든 group을 피하고 무시하는 group
+// 없음)과 회피 범위 배수 1이다.
+inline constexpr unsigned int DefaultAvoidanceGroup = 1;
+inline constexpr unsigned int DefaultGroupsToAvoid = 0x7fffffff;
+inline constexpr unsigned int DefaultGroupsToIgnore = 0;
+inline constexpr float DefaultAvoidanceQueryMultiplier = 1.0f;
+
+// 값을 0으로 채우고 회피 group·배수만 UE 기본으로 둔 agent 매개변수다.
+inline dtCrowdAgentParams DefaultAgentParams() noexcept {
+    dtCrowdAgentParams params{};
+    params.avoidanceQueryMultiplier = DefaultAvoidanceQueryMultiplier;
+    params.avoidanceGroup = DefaultAvoidanceGroup;
+    params.groupsToAvoid = DefaultGroupsToAvoid;
+    params.groupsToIgnore = DefaultGroupsToIgnore;
+    return params;
+}
+
 // dtCrowd를 범위 끝에서 푼다.
 struct CrowdHolder {
     dtCrowd* crowd = nullptr;

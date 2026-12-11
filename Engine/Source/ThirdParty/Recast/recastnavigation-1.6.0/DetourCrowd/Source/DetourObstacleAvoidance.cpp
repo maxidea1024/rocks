@@ -25,7 +25,7 @@
 #include <float.h>
 #include <new>
 
-static const float DT_PI = 3.14159265f;
+static const float DT_PI = 3.14159265358979323846f; // ROCKS: Unreal Engine precision
 
 static int sweepCircleCircle(const float* c0, const float r0, const float* v,
 							 const float* c1, const float r1,
@@ -215,7 +215,9 @@ dtObstacleAvoidanceQuery::dtObstacleAvoidanceQuery() :
 	m_ncircles(0),
 	m_maxSegments(0),
 	m_segments(0),
-	m_nsegments(0)
+	m_nsegments(0),
+	m_maxPatterns(0),
+	m_customPatterns(0)
 {
 }
 
@@ -223,9 +225,10 @@ dtObstacleAvoidanceQuery::~dtObstacleAvoidanceQuery()
 {
 	dtFree(m_circles);
 	dtFree(m_segments);
+	dtFree(m_customPatterns);
 }
 
-bool dtObstacleAvoidanceQuery::init(const int maxCircles, const int maxSegments)
+bool dtObstacleAvoidanceQuery::init(const int maxCircles, const int maxSegments, const int maxCustomPatterns)
 {
 	m_maxCircles = maxCircles;
 	m_ncircles = 0;
@@ -240,7 +243,19 @@ bool dtObstacleAvoidanceQuery::init(const int maxCircles, const int maxSegments)
 	if (!m_segments)
 		return false;
 	memset(m_segments, 0, sizeof(dtObstacleSegment)*m_maxSegments);
-	
+
+	// ROCKS: custom pattern slots (Unreal Engine).
+	if (maxCustomPatterns < 0)
+		return false;
+	m_maxPatterns = maxCustomPatterns;
+	if (m_maxPatterns > 0)
+	{
+		m_customPatterns = (dtObstacleAvoidancePattern*)dtAlloc(sizeof(dtObstacleAvoidancePattern)*m_maxPatterns, DT_ALLOC_PERM);
+		if (!m_customPatterns)
+			return false;
+		memset(m_customPatterns, 0, sizeof(dtObstacleAvoidancePattern)*m_maxPatterns);
+	}
+
 	return true;
 }
 
@@ -263,7 +278,7 @@ void dtObstacleAvoidanceQuery::addCircle(const float* pos, const float rad,
 	dtVcopy(cir->dvel, dvel);
 }
 
-void dtObstacleAvoidanceQuery::addSegment(const float* p, const float* q)
+void dtObstacleAvoidanceQuery::addSegment(const float* p, const float* q, const int flags)
 {
 	if (m_nsegments >= m_maxSegments)
 		return;
@@ -271,6 +286,7 @@ void dtObstacleAvoidanceQuery::addSegment(const float* p, const float* q)
 	dtObstacleSegment* seg = &m_segments[m_nsegments++];
 	dtVcopy(seg->p, p);
 	dtVcopy(seg->q, q);
+	seg->canIgnore = (flags & DT_CROWD_BOUNDARY_IGNORE) != 0; // ROCKS: Unreal Engine
 }
 
 void dtObstacleAvoidanceQuery::prepare(const float* pos, const float* dvel)
@@ -291,7 +307,7 @@ void dtObstacleAvoidanceQuery::prepare(const float* pos, const float* dvel)
 		dtVsub(dv, cir->dvel, dvel);
 		
 		const float a = dtTriArea2D(orig, cir->dp,dv);
-		if (a < 0.01f)
+		if (a < m_params.sideBiasThreshold) // ROCKS: configurable (Unreal Engine; was 0.01)
 		{
 			cir->np[0] = -cir->dp[2];
 			cir->np[2] = cir->dp[0];
@@ -315,76 +331,66 @@ void dtObstacleAvoidanceQuery::prepare(const float* pos, const float* dvel)
 }
 
 
-/* Calculate the collision penalty for a given velocity vector
- * 
- * @param vcand sampled velocity
- * @param dvel desired velocity
- * @param minPenalty threshold penalty for early out
- */
+// ROCKS: the Unreal Engine sample penalty: no early out, the right side bias, segments marked to ignore and samples
+// rejected (-1) when they hit a wall within 0.1 s (Docs/Design/Navigation 7.6).
 float dtObstacleAvoidanceQuery::processSample(const float* vcand, const float cs,
 											  const float* pos, const float rad,
 											  const float* vel, const float* dvel,
-											  const float minPenalty,
 											  dtObstacleAvoidanceDebugData* debug)
 {
-	// penalty for straying away from the desired and current velocities
-	const float vpen = m_params.weightDesVel * (dtVdist2D(vcand, dvel) * m_invVmax);
-	const float vcpen = m_params.weightCurVel * (dtVdist2D(vcand, vel) * m_invVmax);
-
-	// find the threshold hit time to bail out based on the early out penalty
-	// (see how the penalty is calculated below to understnad)
-	float minPen = minPenalty - vpen - vcpen;
-	float tThresold = (m_params.weightToi / minPen - 0.1f) * m_params.horizTime;
-	if (tThresold - m_params.horizTime > -FLT_EPSILON)
-		return minPenalty; // already too much
-
 	// Find min time of impact and exit amongst all obstacles.
 	float tmin = m_params.horizTime;
 	float side = 0;
+	float rightBias = 0;
 	int nside = 0;
-	
+
 	for (int i = 0; i < m_ncircles; ++i)
 	{
 		const dtObstacleCircle* cir = &m_circles[i];
-			
+
 		// RVO
 		float vab[3];
 		dtVscale(vab, vcand, 2);
 		dtVsub(vab, vab, vel);
 		dtVsub(vab, vab, cir->vel);
-		
+
 		// Side
 		side += dtClamp(dtMin(dtVdot2D(cir->dp,vab)*0.5f+0.5f, dtVdot2D(cir->np,vab)*2), 0.0f, 1.0f);
 		nside++;
-		
+
+		// Passing on the left costs more: a fixed right normal (-dp.z, dp.x), so both agents of a head-on pair
+		// pass on their own right.
+		if (m_params.weightRightBias > 0.0f)
+		{
+			const float rightDot = -cir->dp[2] * vab[0] + cir->dp[0] * vab[2];
+			rightBias += dtClamp(rightDot * 0.5f + 0.5f, 0.0f, 1.0f);
+		}
+
 		float htmin = 0, htmax = 0;
 		if (!sweepCircleCircle(pos,rad, vab, cir->p,cir->rad, htmin, htmax))
 			continue;
-		
+
 		// Handle overlapping obstacles.
 		if (htmin < 0.0f && htmax > 0.0f)
 		{
 			// Avoid more when overlapped.
 			htmin = -htmin * 0.5f;
 		}
-		
+
 		if (htmin >= 0.0f)
 		{
 			// The closest obstacle is somewhere ahead of us, keep track of nearest obstacle.
 			if (htmin < tmin)
-			{
 				tmin = htmin;
-				if (tmin < tThresold)
-					return minPenalty;
-			}
 		}
 	}
 
+	static const float TOO_CLOSE_TO_SEGMENT_TIME = 0.1f;
 	for (int i = 0; i < m_nsegments; ++i)
 	{
 		const dtObstacleSegment* seg = &m_segments[i];
 		float htmin = 0;
-		
+
 		if (seg->touch)
 		{
 			// Special case when the agent is very close to the segment.
@@ -402,122 +408,164 @@ float dtObstacleAvoidanceQuery::processSample(const float* vcand, const float cs
 		{
 			if (!isectRaySeg(pos, vcand, seg->p, seg->q, htmin))
 				continue;
+
+			// A wall near the path end only counts when it is about to be hit.
+			if (seg->canIgnore && htmin > TOO_CLOSE_TO_SEGMENT_TIME)
+				htmin = 1.0f;
 		}
-		
+
+		// A sample hitting a wall this soon is not taken.
+		if (htmin < TOO_CLOSE_TO_SEGMENT_TIME)
+			return -1.0f;
+
 		// Avoid less when facing walls.
 		htmin *= 2.0f;
-		
+
 		// The closest obstacle is somewhere ahead of us, keep track of nearest obstacle.
 		if (htmin < tmin)
-		{
 			tmin = htmin;
-			if (tmin < tThresold)
-				return minPenalty;
-		}
 	}
-	
+
 	// Normalize side bias, to prevent it dominating too much.
 	if (nside)
+	{
 		side /= nside;
-	
+		rightBias /= nside;
+	}
+
+	const float vpen = m_params.weightDesVel * (dtVdist2D(vcand, dvel) * m_invVmax);
+	const float vcpen = m_params.weightCurVel * (dtVdist2D(vcand, vel) * m_invVmax);
 	const float spen = m_params.weightSide * side;
 	const float tpen = m_params.weightToi * (1.0f/(0.1f+tmin*m_invHorizTime));
-	
-	const float penalty = vpen + vcpen + spen + tpen;
-	
+	const float rpen = m_params.weightRightBias * rightBias;
+
+	const float penalty = vpen + vcpen + spen + tpen + rpen;
+
 	// Store different penalties for debug viewing
 	if (debug)
 		debug->addSample(vcand, cs, penalty, vpen, vcpen, spen, tpen);
-	
+
 	return penalty;
 }
 
-int dtObstacleAvoidanceQuery::sampleVelocityGrid(const float* pos, const float rad, const float vmax,
-												 const float* vel, const float* dvel, float* nvel,
-												 const dtObstacleAvoidanceParams* params,
-												 dtObstacleAvoidanceDebugData* debug)
+// ROCKS: custom sampling patterns (Unreal Engine).
+bool dtObstacleAvoidanceQuery::setCustomSamplingPattern(const int idx, const float* angles, const float* radii, const int nsamples)
 {
-	prepare(pos, dvel);
-	
-	memcpy(&m_params, params, sizeof(dtObstacleAvoidanceParams));
-	m_invHorizTime = 1.0f / m_params.horizTime;
-	m_vmax = vmax;
-	m_invVmax = vmax > 0 ? 1.0f / vmax : FLT_MAX;
-	
-	dtVset(nvel, 0,0,0);
-	
+	if (idx < 0 || idx >= m_maxPatterns || nsamples < 0 || nsamples > DT_MAX_CUSTOM_SAMPLES)
+		return false;
+	if (nsamples > 0 && (!angles || !radii))
+		return false;
+
+	dtObstacleAvoidancePattern& pattern = m_customPatterns[idx];
+	if (nsamples > 0)
+	{
+		memcpy(pattern.angles, angles, sizeof(float) * nsamples);
+		memcpy(pattern.radii, radii, sizeof(float) * nsamples);
+	}
+
+	pattern.nsamples = nsamples;
+	return true;
+}
+
+bool dtObstacleAvoidanceQuery::getCustomSamplingPattern(const int idx, float* angles, float* radii, int* nsamples) const
+{
+	if (idx < 0 || idx >= m_maxPatterns)
+		return false;
+
+	const dtObstacleAvoidancePattern& pattern = m_customPatterns[idx];
+	memcpy(angles, pattern.angles, sizeof(float) * pattern.nsamples);
+	memcpy(radii, pattern.radii, sizeof(float) * pattern.nsamples);
+	*nsamples = pattern.nsamples;
+	return true;
+}
+
+// ROCKS: samples a custom pattern scaled by the range multiplier (Unreal Engine sampleVelocityCustom).
+int dtObstacleAvoidanceQuery::sampleVelocityCustom(const float* pos, const float rad, const float vmax, const float vmult,
+												   const float* vel, const float* dvel, float* nvel,
+												   const dtObstacleAvoidanceParams* params,
+												   dtObstacleAvoidanceDebugData* debug)
+{
 	if (debug)
 		debug->reset();
 
-	const float cvx = dvel[0] * m_params.velBias;
-	const float cvz = dvel[2] * m_params.velBias;
-	const float cs = vmax * 2 * (1 - m_params.velBias) / (float)(m_params.gridSize-1);
-	const float half = (m_params.gridSize-1)*cs*0.5f;
-		
-	float minPenalty = FLT_MAX;
-	int ns = 0;
-		
-	for (int y = 0; y < m_params.gridSize; ++y)
+	// A pattern index the crowd accepted is always in range (dtCrowd::setObstacleAvoidanceParams).
+	dtAssert(params->patternIdx < m_maxPatterns);
+	if (params->patternIdx >= m_maxPatterns)
 	{
-		for (int x = 0; x < m_params.gridSize; ++x)
+		dtVcopy(nvel, dvel);
+		return 0;
+	}
+
+	memcpy(&m_params, params, sizeof(dtObstacleAvoidanceParams));
+	prepare(pos, dvel);
+
+	m_invHorizTime = 1.0f / m_params.horizTime;
+	m_vmax = vmax;
+	m_invVmax = vmax > 0 ? 1.0f / vmax : FLT_MAX;
+
+	dtVset(nvel, 0,0,0);
+
+	const dtObstacleAvoidancePattern& pattern = m_customPatterns[m_params.patternIdx];
+	const float dang = dtMathAtan2f(dvel[2], dvel[0]);
+
+	float pat[DT_MAX_CUSTOM_SAMPLES * 2];
+	for (int i = 0; i < pattern.nsamples; ++i)
+	{
+		const float a = dang + pattern.angles[i];
+		pat[i * 2 + 0] = cosf(a) * pattern.radii[i];
+		pat[i * 2 + 1] = sinf(a) * pattern.radii[i];
+	}
+
+	float minPenalty = FLT_MAX;
+	const float cr = vmax * vmult * (1.0f - m_params.velBias);
+	float res[3];
+	bool found = false;
+	dtVset(res, dvel[0] * m_params.velBias, 0, dvel[2] * m_params.velBias);
+
+	for (int i = 0; i < pattern.nsamples; ++i)
+	{
+		float vcand[3];
+		vcand[0] = res[0] + pat[i * 2 + 0] * cr;
+		vcand[1] = 0;
+		vcand[2] = res[2] + pat[i * 2 + 1] * cr;
+
+		if (dtSqr(vcand[0]) + dtSqr(vcand[2]) > dtSqr((vmax * vmult) + 0.001f)) continue;
+
+		static const float CUSTOM_SAMPLE_SIZE = 20.0f;
+		const float penalty = processSample(vcand, CUSTOM_SAMPLE_SIZE, pos, rad, vel, dvel, debug);
+		if (penalty < minPenalty && penalty >= 0.0f)
 		{
-			float vcand[3];
-			vcand[0] = cvx + x*cs - half;
-			vcand[1] = 0;
-			vcand[2] = cvz + y*cs - half;
-			
-			if (dtSqr(vcand[0])+dtSqr(vcand[2]) > dtSqr(vmax+cs/2)) continue;
-			
-			const float penalty = processSample(vcand, cs, pos,rad,vel,dvel, minPenalty, debug);
-			ns++;
-			if (penalty < minPenalty)
-			{
-				minPenalty = penalty;
-				dtVcopy(nvel, vcand);
-			}
+			minPenalty = penalty;
+			found = true;
+			dtVcopy(nvel, vcand);
 		}
 	}
-	
-	return ns;
+
+	// Without a sample the desired velocity stays.
+	if (!found)
+		dtVcopy(nvel, dvel);
+	else
+		dtVscale(nvel, nvel, 1.0f / vmult);
+
+	return pattern.nsamples;
 }
 
-
-// vector normalization that ignores the y-component.
-inline void dtNormalize2D(float* v)
-{
-	float d = dtMathSqrtf(v[0] * v[0] + v[2] * v[2]);
-	if (d==0)
-		return;
-	d = 1.0f / d;
-	v[0] *= d;
-	v[2] *= d;
-}
-
-// vector normalization that ignores the y-component.
-inline void dtRorate2D(float* dest, const float* v, float ang)
-{
-	float c = cosf(ang);
-	float s = sinf(ang);
-	dest[0] = v[0]*c - v[2]*s;
-	dest[2] = v[0]*s + v[2]*c;
-	dest[1] = v[1];
-}
-
-
-int dtObstacleAvoidanceQuery::sampleVelocityAdaptive(const float* pos, const float rad, const float vmax,
+// ROCKS: the Unreal Engine adaptive pattern (rings counter-clockwise from the desired direction, odd rings turned by
+// half a division) and the range multiplier.
+int dtObstacleAvoidanceQuery::sampleVelocityAdaptive(const float* pos, const float rad, const float vmax, const float vmult,
 													 const float* vel, const float* dvel, float* nvel,
 													 const dtObstacleAvoidanceParams* params,
 													 dtObstacleAvoidanceDebugData* debug)
 {
-	prepare(pos, dvel);
-	
 	memcpy(&m_params, params, sizeof(dtObstacleAvoidanceParams));
+	prepare(pos, dvel);
+
 	m_invHorizTime = 1.0f / m_params.horizTime;
-	m_vmax = vmax;
-	m_invVmax = vmax > 0 ? 1.0f / vmax : FLT_MAX;
-	
+	m_vmax = vmax * vmult;
+	m_invVmax = m_vmax > 0 ? 1.0f / m_vmax : FLT_MAX;
+
 	dtVset(nvel, 0,0,0);
-	
+
 	if (debug)
 		debug->reset();
 
@@ -528,92 +576,68 @@ int dtObstacleAvoidanceQuery::sampleVelocityAdaptive(const float* pos, const flo
 	const int ndivs = (int)m_params.adaptiveDivs;
 	const int nrings= (int)m_params.adaptiveRings;
 	const int depth = (int)m_params.adaptiveDepth;
-	
+
 	const int nd = dtClamp(ndivs, 1, DT_MAX_PATTERN_DIVS);
 	const int nr = dtClamp(nrings, 1, DT_MAX_PATTERN_RINGS);
 	const float da = (1.0f/nd) * DT_PI*2;
-	const float ca = cosf(da);
-	const float sa = sinf(da);
-
-	// desired direction
-	float ddir[6];
-	dtVcopy(ddir, dvel);
-	dtNormalize2D(ddir);
-	dtRorate2D (ddir+3, ddir, da*0.5f); // rotated by da/2
+	const float dang = dtMathAtan2f(dvel[2], dvel[0]);
 
 	// Always add sample at zero
 	pat[npat*2+0] = 0;
 	pat[npat*2+1] = 0;
 	npat++;
-	
+
 	for (int j = 0; j < nr; ++j)
 	{
 		const float r = (float)(nr-j)/(float)nr;
-		pat[npat*2+0] = ddir[(j%2)*3] * r;
-		pat[npat*2+1] = ddir[(j%2)*3+2] * r;
-		float* last1 = pat + npat*2;
-		float* last2 = last1;
-		npat++;
-
-		for (int i = 1; i < nd-1; i+=2)
+		float a = dang + (float)(j&1)*0.5f*da;
+		for (int i = 0; i < nd; ++i)
 		{
-			// get next point on the "right" (rotate CW)
-			pat[npat*2+0] = last1[0]*ca + last1[1]*sa;
-			pat[npat*2+1] = -last1[0]*sa + last1[1]*ca;
-			// get next point on the "left" (rotate CCW)
-			pat[npat*2+2] = last2[0]*ca - last2[1]*sa;
-			pat[npat*2+3] = last2[0]*sa + last2[1]*ca;
-
-			last1 = pat + npat*2;
-			last2 = last1 + 2;
-			npat += 2;
-		}
-
-		if ((nd&1) == 0)
-		{
-			pat[npat*2+2] = last2[0]*ca - last2[1]*sa;
-			pat[npat*2+3] = last2[0]*sa + last2[1]*ca;
+			pat[npat*2+0] = cosf(a)*r;
+			pat[npat*2+1] = sinf(a)*r;
 			npat++;
+			a += da;
 		}
 	}
 
-
 	// Start sampling.
-	float cr = vmax * (1.0f - m_params.velBias);
+	float cr = vmax * vmult * (1.0f - m_params.velBias);
 	float res[3];
 	dtVset(res, dvel[0] * m_params.velBias, 0, dvel[2] * m_params.velBias);
 	int ns = 0;
 
+	const float invVmult = 1.0f / vmult;
 	for (int k = 0; k < depth; ++k)
 	{
 		float minPenalty = FLT_MAX;
 		float bvel[3];
 		dtVset(bvel, 0,0,0);
-		
+
 		for (int i = 0; i < npat; ++i)
 		{
 			float vcand[3];
 			vcand[0] = res[0] + pat[i*2+0]*cr;
 			vcand[1] = 0;
 			vcand[2] = res[2] + pat[i*2+1]*cr;
-			
-			if (dtSqr(vcand[0])+dtSqr(vcand[2]) > dtSqr(vmax+0.001f)) continue;
-			
-			const float penalty = processSample(vcand,cr/10, pos,rad,vel,dvel, minPenalty, debug);
+
+			if (dtSqr(vcand[0])+dtSqr(vcand[2]) > dtSqr((vmax * vmult)+0.001f)) continue;
+
+			const float penalty = processSample(vcand,cr/10, pos,rad,vel,dvel, debug);
 			ns++;
-			if (penalty < minPenalty)
+			if (penalty < minPenalty && penalty >= 0.0f)
 			{
 				minPenalty = penalty;
 				dtVcopy(bvel, vcand);
 			}
 		}
 
-		dtVcopy(res, bvel);
+		// Unreal Engine divides by the multiplier at every depth.
+		dtVscale(res, bvel, invVmult);
 
 		cr *= 0.5f;
-	}	
-	
+	}
+
 	dtVcopy(nvel, res);
-	
+
 	return ns;
 }

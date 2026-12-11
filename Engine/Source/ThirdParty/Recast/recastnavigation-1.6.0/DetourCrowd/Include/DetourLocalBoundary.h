@@ -31,6 +31,7 @@ class dtLocalBoundary
 	{
 		float s[6];	///< Segment start/end
 		float d;	///< Distance for pruning.
+		int flags;	///< ROCKS: #CrowdBoundaryFlags (Unreal Engine).
 	};
 	
 	float m_center[3];
@@ -40,7 +41,7 @@ class dtLocalBoundary
 	dtPolyRef m_polys[MAX_LOCAL_POLYS];
 	int m_npolys;
 
-	void addSegment(const float dist, const float* s);
+	void addSegment(const float dist, const float* s, const int flags);
 	
 public:
 	dtLocalBoundary();
@@ -48,7 +49,12 @@ public:
 	
 	void reset();
 	
+	/// ROCKS: Unreal Engine segments: a segment whose closest point is more than 50 cm above or below @p pos is left out,
+	/// with @p ignoreAtEnd a segment within a quarter of the range of @p endPos gets #DT_CROWD_BOUNDARY_IGNORE, and the
+	/// segments are ordered by distance^2 * (1 - dot2D(direction to the segment, @p moveDir)) * 0.5 so walls ahead come
+	/// first (Docs/Design/Navigation 7.6).
 	void update(dtPolyRef ref, const float* pos, const float collisionQueryRange,
+				const bool ignoreAtEnd, const float* endPos, const float* moveDir,
 				dtNavMeshQuery* navquery, const dtQueryFilter* filter);
 	
 	bool isValid(dtNavMeshQuery* navquery, const dtQueryFilter* filter);
@@ -56,6 +62,7 @@ public:
 	inline const float* getCenter() const { return m_center; }
 	inline int getSegmentCount() const { return m_nsegs; }
 	inline const float* getSegment(int i) const { return m_segs[i].s; }
+	inline int getSegmentFlags(int i) const { return m_segs[i].flags; } ///< ROCKS: #CrowdBoundaryFlags
 
 private:
 	// Explicitly disabled copy constructor and copy assignment operator.

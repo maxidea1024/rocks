@@ -94,15 +94,15 @@
     "Detour/Source/DetourNavMeshBuilder.cpp": "bbe5adf461cae282291e498db50550eb3a12706e352dd83021165d38950119f3",
     "Detour/Source/DetourNavMeshQuery.cpp": "366094a0a582f09d0cf89bb3fd0875c93b779068bd1b356d4dd6f21c706af796",
     "Detour/Source/DetourNode.cpp": "067ffb9a81f7315f2253ff217263acb1c01590d130e01d4de4500308d756132b",
-    "DetourCrowd/Include/DetourCrowd.h": "2b49bfd1f34606f787e2ff6674c9cf30a2aeb6f5a4e8340d68bd724960ac2ea1",
-    "DetourCrowd/Include/DetourLocalBoundary.h": "61a0bef8538a48de8e30a4e0e49442383c83543ce0b8d749affa24d452c8132c",
-    "DetourCrowd/Include/DetourObstacleAvoidance.h": "f3c6e39dd4b8c60a4a8ae4c1202ab06170fe673bcb43568cb910601fad993065",
+    "DetourCrowd/Include/DetourCrowd.h": "7474e2e8c53181a99432319d6e37384d7ce7cedac2b28fef7ed7cd599018428c",
+    "DetourCrowd/Include/DetourLocalBoundary.h": "482c64cb394551daefe369a5d36374fad4867282b4c124372a8ce38698ac904f",
+    "DetourCrowd/Include/DetourObstacleAvoidance.h": "c327a93534bd9025f4044131f2b724d1716e7a9ab544680018c45ac26a189f7d",
     "DetourCrowd/Include/DetourPathCorridor.h": "549e41e65ff2c239cefa5716893f16c737110f06a7f68a5987ebbb979ce1da46",
     "DetourCrowd/Include/DetourPathQueue.h": "2fbe45cc0827eaf13779c5837c830752e16934f66b656c5ac0c52f31bde895c2",
     "DetourCrowd/Include/DetourProximityGrid.h": "b98a88367f2eb29ed5e615d73dc3c8bcd7742a8010eec21fdbfa6ca048af6198",
-    "DetourCrowd/Source/DetourCrowd.cpp": "c03508ccdf245eca17909576964d22ea0863f3a879c5e0eb18612bfb3e23f716",
-    "DetourCrowd/Source/DetourLocalBoundary.cpp": "ecb0196533c654d43894c061f1dd551008f95f3f03e2d03558962f82c77e486e",
-    "DetourCrowd/Source/DetourObstacleAvoidance.cpp": "6cb574546c1642bfa5bb1ef665ea72b494c24bb64ac76fddf1856473831414f8",
+    "DetourCrowd/Source/DetourCrowd.cpp": "668a49a34ff8a5e268d9c7a76c8f0ff3414f60a7efc5a233477d70396c081f5c",
+    "DetourCrowd/Source/DetourLocalBoundary.cpp": "9dec37fa415edf8fa14b92a65b165b01a6678122cd22f385bbb5864eb657232a",
+    "DetourCrowd/Source/DetourObstacleAvoidance.cpp": "3715a6986cfecb5411311bd4e9ce1acc0976715f3499cc76b1a3801483983302",
     "DetourCrowd/Source/DetourPathCorridor.cpp": "b879d9db2a7f859e02beb81ce3c9b05d748d3e7741c0bc142f491eaecfe528f4",
     "DetourCrowd/Source/DetourPathQueue.cpp": "98d2101cd7e6382ddeebc08d235644cd2c1ddec1d1326da4f849ebec7a6c2db4",
     "DetourCrowd/Source/DetourProximityGrid.cpp": "ba4acb2161cfca60ec10669eafc665230150b6856efa33c0afa0c39f321a2521",
@@ -150,7 +150,17 @@
     {
       "file": "DetourCrowd/Include/DetourCrowd.h",
       "upstreamSha256": "aa39cb1704dd26c9d48909c6ae4a18482d00f9938ae3d56b5bcad827f3820b4b",
-      "reason": "Unreal Engine crowd differences, part 2 (Docs/Design/Navigation section 7.5 and NV7a2): filter slots hold the caller filter pointer and its heuristic scale instead of a copied dtQueryFilter (a copy slices the derived Navigation filter, decision ND38) with updateAgentFilter, the waiting state, the update split into cacheActiveAgents and the updateStep functions, and setAgentCorridor, updateAgentState, setAgentWaiting, setAgentBackOnLink, resetAgentVelocity, isOutsideCorridor and setAgentCheckInterval. The agent path queue request is cancelled when the agent is removed or its filter or move request changes (cancelPathRequest), so the queue never reads a filter the caller freed."
+      "reason": "Unreal Engine crowd differences, part 2 (Docs/Design/Navigation section 7.5 and NV7a2): filter slots hold the caller filter pointer and its heuristic scale instead of a copied dtQueryFilter (a copy slices the derived Navigation filter, decision ND38) with updateAgentFilter, the waiting state, the update split into cacheActiveAgents and the updateStep functions, and setAgentCorridor, updateAgentState, setAgentWaiting, setAgentBackOnLink, resetAgentVelocity, isOutsideCorridor and setAgentCheckInterval. The agent path queue request is cancelled when the agent is removed or its filter or move request changes (cancelPathRequest), so the queue never reads a filter the caller freed. Part 3 (NV7a3a): agent avoidanceQueryMultiplier and avoidance groups (avoidanceGroup, groupsToAvoid, groupsToIgnore), initAvoidance with custom pattern slots, setObstacleAvoidancePattern and getObstacleAvoidancePattern, and setObstacleAvoidanceParams and updateAgentParameters report rejection (Unreal Engine)."
+    },
+    {
+      "file": "DetourCrowd/Include/DetourLocalBoundary.h",
+      "upstreamSha256": "61a0bef8538a48de8e30a4e0e49442383c83543ce0b8d749affa24d452c8132c",
+      "reason": "Unreal Engine boundary segments (Docs/Design/Navigation section 7.6, NV7a3a): segments carry CrowdBoundaryFlags and update takes the path end flag, end position and move direction."
+    },
+    {
+      "file": "DetourCrowd/Include/DetourObstacleAvoidance.h",
+      "upstreamSha256": "f3c6e39dd4b8c60a4a8ae4c1202ab06170fe673bcb43568cb910601fad993065",
+      "reason": "Unreal Engine avoidance query (Docs/Design/Navigation section 7.6, NV7a3a): grid sampling is replaced by custom sampling patterns (up to 16 samples, Unreal Engine accepts 15), the parameters gain sideBiasThreshold, weightRightBias and patternIdx, segments carry the ignore flag, and sampling takes the range multiplier."
     },
     {
       "file": "DetourCrowd/Include/DetourPathCorridor.h",
@@ -165,7 +175,17 @@
     {
       "file": "DetourCrowd/Source/DetourCrowd.cpp",
       "upstreamSha256": "c0d5164dabc3e68ee25ba479d13ae7f77066ccf7bfb461963d16a144caaf3ac5",
-      "reason": "Implement the crowd part 2 differences: addAgent takes a filter slot first, copying parameters keeps the slot, update runs the steps in the upstream order, checkPathValidity places an agent off the navmesh back after the check interval and skips agents without a move target before the location check (Unreal Engine order), and the sliced searches pass the slot heuristic scale with no cost limit. The debug agent is compared by agent index and the velocity sample count restarts in the avoidance step (Unreal Engine), losing the navmesh restarts the replan timer, setAgentCorridor rejects a corridor over the path capacity, index checks use >=, and removeAgent, the move requests and a filter change cancel the agent path queue request."
+      "reason": "Implement the crowd part 2 differences: addAgent takes a filter slot first, copying parameters keeps the slot, update runs the steps in the upstream order, checkPathValidity places an agent off the navmesh back after the check interval and skips agents without a move target before the location check (Unreal Engine order), and the sliced searches pass the slot heuristic scale with no cost limit. The debug agent is compared by agent index and the velocity sample count restarts in the avoidance step (Unreal Engine), losing the navmesh restarts the replan timer, setAgentCorridor rejects a corridor over the path capacity, index checks use >=, and removeAgent, the move requests and a filter change cancel the agent path queue request. Part 3 (NV7a3a): neighbours are filtered by the avoidance groups (ignoring wins), the boundary update gets the path end flag, end position and move direction, the avoidance step passes segment flags and the range multiplier, initAvoidance replaces the previous query only when the new one is ready (Unreal Engine leaks the previous query) and resets the Unreal Engine defaults, a custom pattern index must name a slot, the avoidance setters fail without a query, and agent parameters with a range multiplier that is not positive or an avoidance configuration index out of range are rejected (Unreal Engine divides by zero and reads past the configurations)."
+    },
+    {
+      "file": "DetourCrowd/Source/DetourLocalBoundary.cpp",
+      "upstreamSha256": "ecb0196533c654d43894c061f1dd551008f95f3f03e2d03558962f82c77e486e",
+      "reason": "Unreal Engine boundary segments: a segment more than 50 cm above or below the agent is left out, a segment within a quarter of the range of the path end gets the ignore flag, and segments are ordered by distance and move direction so walls ahead come first. A zero direction stays zero (Unreal Engine normalizes it to NaN), and the segment cap stays at the upstream 8 (Unreal Engine stops at 7)."
+    },
+    {
+      "file": "DetourCrowd/Source/DetourObstacleAvoidance.cpp",
+      "upstreamSha256": "6cb574546c1642bfa5bb1ef665ea72b494c24bb64ac76fddf1856473831414f8",
+      "reason": "Unreal Engine avoidance query: the adaptive pattern in the Unreal Engine order with the range multiplier, custom pattern sampling, the configurable side bias threshold, the right side bias penalty, segments marked to ignore count as hit at 1 s, samples hitting a wall within 0.1 s are rejected, and no early out. The parameters are copied before prepare, and a zero maximum speed uses FLT_MAX instead of dividing by zero."
     },
     {
       "file": "DetourCrowd/Source/DetourPathCorridor.cpp",

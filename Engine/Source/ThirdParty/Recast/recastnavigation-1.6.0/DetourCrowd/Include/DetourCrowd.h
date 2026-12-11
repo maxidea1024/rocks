@@ -100,6 +100,16 @@ struct dtCrowdAgentParams
 
 	/// User defined data attached to the agent.
 	void* userData;
+
+	/// ROCKS: Multiplier of the avoidance sampling range (Unreal Engine). [Limit: > 0]
+	float avoidanceQueryMultiplier;
+
+	/// ROCKS: Avoidance group flags of the agent (Unreal Engine).
+	unsigned int avoidanceGroup;
+	/// ROCKS: The agent avoids neighbours whose group matches this mask (Unreal Engine).
+	unsigned int groupsToAvoid;
+	/// ROCKS: The agent does not avoid neighbours whose group matches this mask; it wins over #groupsToAvoid.
+	unsigned int groupsToIgnore;
 };
 
 enum MoveRequestState
@@ -266,7 +276,24 @@ public:
 	/// Sets the shared avoidance configuration for the specified index.
 	///  @param[in]		idx		The index. [Limits: 0 <= value < #DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS]
 	///  @param[in]		params	The new configuration.
-	void setObstacleAvoidanceParams(const int idx, const dtObstacleAvoidanceParams* params);
+	/// @return ROCKS: False if the index or the custom pattern index is out of range.
+	bool setObstacleAvoidanceParams(const int idx, const dtObstacleAvoidanceParams* params);
+
+	/// ROCKS: Recreates the avoidance query and resets the avoidance configurations to the defaults (Unreal Engine).
+	/// On failure the previous query and configurations stay.
+	/// #init calls it with 6 neighbours, 8 walls and 1 custom pattern.
+	///  @param[in]		maxNeighbors		The maximum number of avoided neighbours. [Limit: >= 0]
+	///  @param[in]		maxWalls			The maximum number of avoided wall segments. [Limit: >= 0]
+	///  @param[in]		maxCustomPatterns	The number of custom sampling pattern slots. [Limit: >= 1]
+	/// @return True if the initialization succeeded.
+	bool initAvoidance(const int maxNeighbors, const int maxWalls, const int maxCustomPatterns);
+
+	/// ROCKS: Stores a custom sampling pattern (Unreal Engine).
+	/// @return False if the slot or the sample count is out of range.
+	bool setObstacleAvoidancePattern(const int idx, const float* angles, const float* radii, const int nsamples);
+
+	/// ROCKS: Copies a custom sampling pattern out (Unreal Engine). False if the slot is out of range.
+	bool getObstacleAvoidancePattern(const int idx, float* angles, float* radii, int* nsamples) const;
 
 	/// Gets the shared avoidance configuration for the specified index.
 	///  @param[in]		idx		The index of the configuration to retreive. 
@@ -295,7 +322,8 @@ public:
 	///  agent or changing its filter cancels its queued search).
 	///  @param[in]		heuristicScale	ROCKS: the search heuristic scale of the filter. [Limit: > 0]
 	/// @return The index of the agent in the agent pool. Or -1 if the agent could not be added (ROCKS: also when
-	/// the filter is null, the scale is not positive or no filter slot is free).
+	/// the filter is null, the scale is not positive, no filter slot is free, the avoidance range multiplier is not
+	/// positive or the avoidance configuration index is out of range).
 	int addAgent(const float* pos, const dtCrowdAgentParams* params, const dtQueryFilter* filter, const float heuristicScale);
 
 	/// ROCKS: Moves the agent to the slot holding the same filter (the same pointer and scale), or to the first slot no
@@ -340,7 +368,9 @@ public:
 	/// Updates the specified agent's configuration.
 	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
 	///  @param[in]		params	The new agent configuration.
-	void updateAgentParameters(const int idx, const dtCrowdAgentParams* params);
+	/// @return ROCKS: False if the index is out of range, the avoidance range multiplier is not positive or the
+	/// avoidance configuration index is out of range.
+	bool updateAgentParameters(const int idx, const dtCrowdAgentParams* params);
 
 	/// Removes the agent from the crowd.
 	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
