@@ -10,9 +10,9 @@
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Effects/OffscreenLayer.h>
 
-// OffscreenLayer 보관 기록 시험이다(Docs/Design/UiToolkit 45.7절 SH-F1): layout 배율로 기록하고
-// 찬 부분 UV만 그리며, 창에 직접 그린 자식과 같은 테마·벡터 brush resolver·물려받은 상태로
-// 기록한다.
+// OffscreenLayer 보관 기록 시험이다(Docs/Design/UiToolkit 45.7절 SH-F1·SH-F2): layout 배율로
+// 기록하고 찬 부분 UV만 그리며, 창에 직접 그린 자식과 같은 테마·벡터 brush resolver·물려받은
+// 상태로 기록한다. 자식은 표면 좌표 기록 공간으로 기록한다.
 
 namespace rocks::ui {
 
@@ -128,18 +128,29 @@ TEST(UiFramework_OffscreenLayerRecordsAtLayoutScale) {
     CHECK(math::Ceil(LimitSurfaceScale(1, {{0, 0}, {5000, 10}}, 4096) * 5000) <= 4096);
 }
 
-// 회전한 레이어 안의 자르는 자식은 아직 기록하지 못한다(Unsupported — 45.7절 SH-F2 전).
-TEST(UiFramework_OffscreenLayerRejectsRotatedClips) {
+// 회전한 레이어 안의 자르는 자식은 표면 공간에서 축 정렬이라 기록된다(45.7절 SH-F2 3항 — SH-F1
+// 때는 Unsupported). 기록 변환은 회전이 상쇄되어 정확히 축 정렬이고 clip은 표면 사각형이다.
+TEST(UiFramework_OffscreenLayerRecordsRotatedClips) {
     LayerBench bench;
     REQUIRE(bench.Build());
     bench.probe->SetClipToBounds(true);
     constexpr float Cosine = 0.8660254f;
     constexpr float Sine = 0.5f;
+    constexpr float ClipTolerance = 1e-3f;
     REQUIRE(bench.Arrange(LayerSize, {Cosine, Sine, -Sine, Cosine, 30, 10}));
     PaintList recorded(bench.allocator);
-    auto result = bench.layer->RecordContent(recorded);
-    REQUIRE(!result);
-    CHECK(result.Error() == ErrorCode::Unsupported);
+    REQUIRE(bench.layer->RecordContent(recorded));
+    REQUIRE(recorded.Boxes().Size() == 2);
+    for (const PaintBox& box : recorded.Boxes()) {
+        const AffineTransform2D& render = box.geometry.render;
+        CHECK(render.m01 == 0 && render.m10 == 0);
+        CHECK(math::Abs(render.m00 - 1) < 1e-5f && math::Abs(render.m11 - 1) < 1e-5f);
+        CHECK(box.hasClip && !box.emptyClip);
+        CHECK(math::Abs(box.clip.min.x) < ClipTolerance);
+        CHECK(math::Abs(box.clip.min.y) < ClipTolerance);
+        CHECK(math::Abs(box.clip.max.x - LayerSize.x) < ClipTolerance);
+        CHECK(math::Abs(box.clip.max.y - LayerSize.y) < ClipTolerance);
+    }
 }
 
 // 물려받은 상태(45.7절 SH-F1 4·5항): 기록은 창 테마(호스트 서비스)·마지막 OnPaint가 본

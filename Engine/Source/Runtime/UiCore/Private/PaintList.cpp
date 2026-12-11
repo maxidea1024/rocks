@@ -59,7 +59,153 @@ PaintList::PaintList(Allocator& allocator) noexcept
     : boxes_(allocator), clips_(allocator), points_(allocator), glass_(allocator) {
 }
 
+namespace {
+
+// space x transform이다. 2x2 성분마다 같은 행·열의 가장 큰 성분 대비 SpaceAxisTolerance 이하이면
+// 0으로 맞춘다(회전한 요소의 역을 곱해 상쇄한 회전이 실수 오차로 남으면 clip·글리프 맞춤이 축
+// 정렬로 보지 못한다). 행·열 기준이라 아주 납작한 배율(펼침 애니메이션 시작)의 작은 대각 성분은
+// 0이 되지 않는다.
+AffineTransform2D ApplySpace(const AffineTransform2D& space,
+                             const AffineTransform2D& transform) noexcept {
+    const AffineTransform2D composed = space.Compose(transform);
+    const float m00 = math::Abs(composed.m00);
+    const float m01 = math::Abs(composed.m01);
+    const float m10 = math::Abs(composed.m10);
+    const float m11 = math::Abs(composed.m11);
+    const auto clean = [](float value, float reference) noexcept {
+        return math::Abs(value) <= reference * SpaceAxisTolerance ? 0.0f : value;
+    };
+    AffineTransform2D result = composed;
+    result.m00 = clean(composed.m00, math::Max(math::Max(m00, m01), m10));
+    result.m01 = clean(composed.m01, math::Max(math::Max(m00, m01), m11));
+    result.m10 = clean(composed.m10, math::Max(math::Max(m10, m11), m00));
+    result.m11 = clean(composed.m11, math::Max(math::Max(m10, m11), m01));
+    return result;
+}
+
+} // namespace
+
+void PaintList::SetRecordSpace(const AffineTransform2D& space) noexcept {
+    recordSpace_ = space;
+}
+
+const AffineTransform2D& PaintList::RecordSpace() const noexcept {
+    return recordSpace_;
+}
+
+const Geometry& PaintList::Spaced(const Geometry& geometry, Geometry& spaced) const noexcept {
+    if (recordSpace_ == AffineTransform2D{}) {
+        return geometry;
+    }
+
+    spaced.size = geometry.size;
+    spaced.layout = ApplySpace(recordSpace_, geometry.layout);
+    spaced.render = ApplySpace(recordSpace_, geometry.render);
+    return spaced;
+}
+
+AffineTransform2D PaintList::SpacedTransform(const AffineTransform2D& transform) const noexcept {
+    return recordSpace_ == AffineTransform2D{} ? transform : ApplySpace(recordSpace_, transform);
+}
+
 Result<void> PaintList::TryAddBox(const PaintBox& box) noexcept {
+    if (recordSpace_ == AffineTransform2D{}) {
+        return RecordBox(box);
+    }
+
+    PaintBox spaced = box;
+    (void)Spaced(box.geometry, spaced.geometry);
+    if (box.hasClip && !box.emptyClip) {
+        // 직접 준 clip(창 좌표 사각형)도 공간으로 옮긴다. 공간이 축 정렬이 아니면 사각형으로
+        // 옮길 수 없다(PushClip과 같다).
+        const AffineTransform2D space = SpacedTransform({});
+        const bool axisAligned =
+            (space.m01 == 0 && space.m10 == 0) || (space.m00 == 0 && space.m11 == 0);
+        if (!axisAligned) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        const Vec2 a = space.Apply(box.clip.min);
+        const Vec2 b = space.Apply(box.clip.max);
+        spaced.clip = {{math::Min(a.x, b.x), math::Min(a.y, b.y)},
+                       {math::Max(a.x, b.x), math::Max(a.y, b.y)}};
+    }
+
+    return RecordBox(spaced);
+}
+
+Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
+                                       LinearColor color, int32 layer,
+                                       bool useGlyphColor) noexcept {
+    Geometry spaced;
+    return RecordGlyphRun(Spaced(geometry, spaced), glyphs, color, layer, useGlyphColor);
+}
+
+Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
+                                              Span<const PaintGlyph> glyphs,
+                                              const PaintGlyphOutline& outline, LinearColor color,
+                                              int32 layer, GlyphOutlineMissing missing) noexcept {
+    Geometry spaced;
+    return RecordGlyphOutlineRun(Spaced(geometry, spaced), glyphs, outline, color, layer, missing);
+}
+
+Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush& brush,
+                                          LinearColor color, int32 layer,
+                                          Box2<float> localRegion) noexcept {
+    Geometry spaced;
+    return RecordBrushRegion(Spaced(geometry, spaced), brush, color, layer, localRegion);
+}
+
+Result<void> PaintList::TryAddBrush(const Geometry& geometry, const Brush& brush, LinearColor color,
+                                    int32 layer) noexcept {
+    Geometry spaced;
+    return RecordBrush(Spaced(geometry, spaced), brush, color, layer);
+}
+
+Result<void> PaintList::TryAddBoxShadow(const Geometry& geometry, Vec4 radii,
+                                        const PaintBoxShadow& shadow, int32 layer) noexcept {
+    Geometry spaced;
+    return RecordBoxShadow(Spaced(geometry, spaced), radii, shadow, layer);
+}
+
+Result<void> PaintList::TryAddGradient(const Geometry& geometry, Span<const GradientStop> stops,
+                                       GradientAxis axis, Vec4 cornerRadius, int32 layer) noexcept {
+    Geometry spaced;
+    return RecordGradient(Spaced(geometry, spaced), stops, axis, cornerRadius, layer);
+}
+
+Result<void> PaintList::TryAddLines(const Geometry& geometry, Span<const Vec2> points,
+                                    const LineStyle& style, int32 layer) noexcept {
+    Geometry spaced;
+    return RecordLines(Spaced(geometry, spaced), points, style, layer);
+}
+
+Result<void> PaintList::TryAddTriangles(const Geometry& geometry, Span<const Vec2> vertices,
+                                        LinearColor color, int32 layer) noexcept {
+    Geometry spaced;
+    return RecordTriangles(Spaced(geometry, spaced), vertices, color, layer);
+}
+
+Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
+                                    int32 layer) noexcept {
+    Geometry spaced;
+    const Geometry& recorded = Spaced(geometry, spaced);
+    if (paint.group == NoGlassGroup || recordSpace_ == AffineTransform2D{}) {
+        return RecordGlass(recorded, paint, layer);
+    }
+
+    // 그룹 멤버는 그룹 공간(창 좌표 geometry)도 기록 공간으로 옮긴다(43.7절 2).
+    GlassPaint member = paint;
+    (void)Spaced(paint.space, member.space);
+    return RecordGlass(recorded, member, layer);
+}
+
+Result<void> PaintList::PushClip(const Geometry& geometry) noexcept {
+    Geometry spaced;
+    return RecordClip(Spaced(geometry, spaced));
+}
+
+Result<void> PaintList::RecordBox(const PaintBox& box) noexcept {
     PaintBox clipped = box;
     if (box.operation == PaintOperation::Draw) {
         const float opacity =
@@ -78,7 +224,7 @@ Result<void> PaintList::TryAddBox(const PaintBox& box) noexcept {
     return boxes_.TryPushBack(clipped);
 }
 
-Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
+Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                        LinearColor color, int32 layer,
                                        bool useGlyphColor) noexcept {
     if (!color.IsFinite()) {
@@ -162,7 +308,7 @@ Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const Pain
         box.resource = resource;
         box.uvStart = uv.min;
         box.uvEnd = uv.max;
-        auto added = TryAddBox(box);
+        auto added = RecordBox(box);
         if (!added) {
             return added;
         }
@@ -171,7 +317,7 @@ Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const Pain
     return Result<void>::Success();
 }
 
-Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
+Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
                                               Span<const PaintGlyph> glyphs,
                                               const PaintGlyphOutline& outline, LinearColor color,
                                               int32 layer, GlyphOutlineMissing missing) noexcept {
@@ -220,7 +366,7 @@ Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
             return Result<void>::Success();
         }
 
-        return TryAddGlyphRun(geometry, {&glyph, 1}, color, layer, false);
+        return RecordGlyphRun(geometry, {&glyph, 1}, color, layer, false);
     };
     for (const PaintGlyph& glyph : glyphs) {
         if (glyph.size.x == 0 || glyph.size.y == 0) {
@@ -283,7 +429,7 @@ Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
         box.resource = raster.resource;
         box.uvStart = raster.uv.min;
         box.uvEnd = raster.uv.max;
-        auto added = TryAddBox(box);
+        auto added = RecordBox(box);
         if (!added) {
             return added;
         }
@@ -321,7 +467,7 @@ SliceAxis Slice(float length, float original, float before, float after, float u
 
 } // namespace
 
-Result<void> PaintList::TryAddGradient(const Geometry& geometry, Span<const GradientStop> stops,
+Result<void> PaintList::RecordGradient(const Geometry& geometry, Span<const GradientStop> stops,
                                        GradientAxis axis, Vec4 cornerRadius, int32 layer) noexcept {
     const Vec2 size = geometry.size;
     if (stops.Size() < 2 || axis == GradientAxis::None || !size.IsFinite() || size.x < 0 ||
@@ -365,7 +511,7 @@ Result<void> PaintList::TryAddGradient(const Geometry& geometry, Span<const Grad
             box.uvEnd = horizontal ? Vec2{to, 1} : Vec2{1, to};
         }
 
-        auto added = TryAddBox(box);
+        auto added = RecordBox(box);
         if (!added) {
             return added;
         }
@@ -374,14 +520,14 @@ Result<void> PaintList::TryAddGradient(const Geometry& geometry, Span<const Grad
     return Result<void>::Success();
 }
 
-Result<void> PaintList::TryAddBrush(const Geometry& geometry, const Brush& brush, LinearColor color,
+Result<void> PaintList::RecordBrush(const Geometry& geometry, const Brush& brush, LinearColor color,
                                     int32 layer) noexcept {
     // 벡터 brush는 resolver가 없으면 아무것도 그리지 않으므로(창·GPU 없는 기록) 그림자만 남기지
     // 않는다.
     const bool unresolvedVector = brush.mode == BrushMode::Image && !brush.vectorImage.IsNull() &&
                                   brush.material.IsNull() && vectorImages_ == nullptr;
     if (!brush.shadow.IsVisible() || brush.mode == BrushMode::None || unresolvedVector) {
-        return TryAddBrushRegion(geometry, brush, color, layer, {{}, geometry.size});
+        return RecordBrushRegion(geometry, brush, color, layer, {{}, geometry.size});
     }
 
     // 그림자는 brush 앞이다. brush 기록이 실패하면 그림자도 걷어 목록을 그대로 둔다.
@@ -400,12 +546,12 @@ Result<void> PaintList::TryAddBrush(const Geometry& geometry, const Brush& brush
     PaintBoxShadow shadow = brush.shadow;
     shadow.color.a *= color.a;
     const usize before = boxes_.Size();
-    auto shadowed = TryAddBoxShadow(geometry, radii, shadow, layer);
+    auto shadowed = RecordBoxShadow(geometry, radii, shadow, layer);
     if (!shadowed) {
         return shadowed;
     }
 
-    auto added = TryAddBrushRegion(geometry, brush, color, layer, {{}, geometry.size});
+    auto added = RecordBrushRegion(geometry, brush, color, layer, {{}, geometry.size});
     if (!added) {
         (void)boxes_.TryResize(before);
     }
@@ -436,7 +582,7 @@ float SpreadCornerRadius(float radius, float spread) noexcept {
 
 } // namespace
 
-Result<void> PaintList::TryAddBoxShadow(const Geometry& geometry, Vec4 radii,
+Result<void> PaintList::RecordBoxShadow(const Geometry& geometry, Vec4 radii,
                                         const PaintBoxShadow& shadow, int32 layer) noexcept {
     const Vec2 size = geometry.size;
     if (!shadow.IsValid() || !radii.IsFinite() || radii.x < 0 || radii.y < 0 || radii.z < 0 ||
@@ -474,10 +620,10 @@ Result<void> PaintList::TryAddBoxShadow(const Geometry& geometry, Vec4 radii,
     box.shadowOffset = shadow.offset;
     box.shadowSpread = spread;
     box.shadowSourceRadius = radii;
-    return TryAddBox(box);
+    return RecordBox(box);
 }
 
-Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush& brush,
+Result<void> PaintList::RecordBrushRegion(const Geometry& geometry, const Brush& brush,
                                           LinearColor color, int32 layer,
                                           Box2<float> region) noexcept {
     if (!region.min.IsFinite() || !region.max.IsFinite() || region.min.x > region.max.x ||
@@ -525,7 +671,7 @@ Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush&
         }
 
         box.materialOrigin = origin;
-        return TryAddBox(box);
+        return RecordBox(box);
     };
     if (brush.mode == BrushMode::RoundedBox) {
         // 상자 전체 크기와 반경을 싣고, 잘라낸 조각은 UV 부분 구간으로 같은 모양을 유지한다.
@@ -630,7 +776,7 @@ Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush&
     return Result<void>::Success();
 }
 
-Result<void> PaintList::PushClip(const Geometry& geometry) noexcept {
+Result<void> PaintList::RecordClip(const Geometry& geometry) noexcept {
     const AffineTransform2D& transform = geometry.render;
     const bool axisAligned =
         (transform.m01 == 0 && transform.m10 == 0) || (transform.m00 == 0 && transform.m11 == 0);
@@ -779,7 +925,7 @@ Result<GlassShapeField> TextureGlassField(const GlassShape& shape) noexcept {
 
 } // namespace
 
-Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
+Result<void> PaintList::RecordGlass(const Geometry& geometry, const GlassPaint& paint,
                                     int32 layer) noexcept {
     const Vec4 radius = paint.shape.cornerRadius;
     const auto unit = [](float value) noexcept {
@@ -839,7 +985,7 @@ Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& 
     box.operation = PaintOperation::Glass;
     box.cornerRadius = radius;
     box.glassIndex = static_cast<uint32>(index);
-    auto added = TryAddBox(box);
+    auto added = RecordBox(box);
     if (!added) {
         (void)glass_.TryResize(index);
     }
@@ -919,7 +1065,7 @@ Result<void> PaintList::AddPointRecord(const Geometry& geometry, Span<const Vec2
     record.geometry = geometry;
     record.pointOffset = static_cast<uint32>(offset);
     record.pointCount = static_cast<uint32>(points.Size());
-    auto added = TryAddBox(record);
+    auto added = RecordBox(record);
     if (!added) {
         (void)points_.TryResize(offset);
     }
@@ -927,7 +1073,7 @@ Result<void> PaintList::AddPointRecord(const Geometry& geometry, Span<const Vec2
     return added;
 }
 
-Result<void> PaintList::TryAddLines(const Geometry& geometry, Span<const Vec2> points,
+Result<void> PaintList::RecordLines(const Geometry& geometry, Span<const Vec2> points,
                                     const LineStyle& style, int32 layer) noexcept {
     if (!math::IsFinite(style.thickness) || style.thickness < 0 || !style.color.IsFinite() ||
         !math::IsFinite(style.dashLength) || style.dashLength < 0 ||
@@ -958,7 +1104,7 @@ Result<void> PaintList::TryAddLines(const Geometry& geometry, Span<const Vec2> p
     return AddPointRecord(geometry, points, style.pointColors, Move(record));
 }
 
-Result<void> PaintList::TryAddTriangles(const Geometry& geometry, Span<const Vec2> vertices,
+Result<void> PaintList::RecordTriangles(const Geometry& geometry, Span<const Vec2> vertices,
                                         LinearColor color, int32 layer) noexcept {
     if (vertices.Size() % 3 != 0 || vertices.Size() > MaxPaintLinePoints || !color.IsFinite()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

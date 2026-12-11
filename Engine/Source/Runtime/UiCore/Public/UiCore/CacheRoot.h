@@ -31,6 +31,9 @@ public:
     // 기록 목록들에 이번 프레임 시각을 넘긴다(20.3절). 기록을 버리지 않는다 — 시각에 따라 그림이
     // 바뀌는 요소는 volatile이라 매 프레임 다시 기록된다.
     void SetFrameTime(const FrameTime& time) noexcept;
+    // 기록 목록들의 기록 공간(PaintList::SetRecordSpace)이다. 값이 바뀌면 기록을 모두 버린다(옛
+    // 기록은 옛 공간 좌표다). 같은 값이면 아무것도 하지 않는다.
+    void SetRecordSpace(const AffineTransform2D& space) noexcept;
     // inheritedForeground는 root가 부모에게서 물려받은 전경색이다(창 루트는 흰색). 기록 때와 다르면
     // 전체를 다시 만든다.
     // inheritedDisabled는 root의 조상이 비활성인지다(비활성 효과 — PaintList::IsDisabledEffect).
