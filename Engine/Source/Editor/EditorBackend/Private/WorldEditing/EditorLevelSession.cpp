@@ -1,6 +1,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 
@@ -53,6 +54,10 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
 
     auto fail = [&](Result<void> error) noexcept {
         if (document_ != nullptr) {
+            if (autosave_ != nullptr) {
+                autosave_->RemoveParticipant(document_->Autosave());
+            }
+
             documents_.Unregister(*document_);
         }
 
@@ -105,6 +110,12 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         return fail(Result<void>::Failure(registered.Error()));
     }
 
+    if (autosave_ != nullptr) {
+        if (auto added = autosave_->AddParticipant(document_->Autosave()); !added) {
+            return fail(Move(added));
+        }
+    }
+
     levelId_ = id;
     openResult_ = opened.Value();
     if (openResult_.readOnly) {
@@ -151,7 +162,12 @@ Result<LevelSaveResult> EditorLevelSession::Save(AssetDiagnostic* failure) noexc
         return Result<LevelSaveResult>::Failure(scope.Error());
     }
 
-    return document_->SaveLevel(levelId_, scope.Value().Lock(), failure);
+    auto saved = document_->SaveLevel(levelId_, scope.Value().Lock(), failure);
+    if (saved) {
+        ForgetAutosaved(levelId_);
+    }
+
+    return saved;
 }
 
 bool EditorLevelSession::LevelPath(String& out) const noexcept {
@@ -237,7 +253,33 @@ Result<void> EditorLevelSession::ClosePackage(AssetId id, bool discard) noexcept
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    return set.Close(id);
+    auto closed = set.Close(id);
+    if (closed) {
+        ForgetAutosaved(id);
+    }
+
+    return closed;
+}
+
+Result<void> EditorLevelSession::SetAutosave(AutosaveService* autosave) noexcept {
+    if (autosave == autosave_) {
+        return Result<void>::Success();
+    }
+
+    if (document_ != nullptr) {
+        if (autosave != nullptr) {
+            if (auto added = autosave->AddParticipant(document_->Autosave()); !added) {
+                return added;
+            }
+        }
+
+        if (autosave_ != nullptr) {
+            autosave_->RemoveParticipant(document_->Autosave());
+        }
+    }
+
+    autosave_ = autosave;
+    return Result<void>::Success();
 }
 
 Result<void> EditorLevelSession::Teardown() noexcept {
@@ -245,6 +287,10 @@ Result<void> EditorLevelSession::Teardown() noexcept {
         Log::Warning(LogEditorBackend,
                      "Open drags on the closing level could not be cancelled ({Error})",
                      ErrorCodeName(cancelled.Error()));
+    }
+
+    if (autosave_ != nullptr) {
+        autosave_->RemoveParticipant(document_->Autosave());
     }
 
     documents_.Unregister(*document_);
@@ -258,11 +304,25 @@ Result<void> EditorLevelSession::Teardown() noexcept {
     }
 
     EditorPackageSet& set = config_.assets->Packages();
-    if (set.Find(id) == nullptr) {
-        return Result<void>::Success();
+    auto closed = set.Find(id) != nullptr ? set.Close(id) : Result<void>::Success();
+    if (closed) {
+        ForgetAutosaved(id);
     }
 
-    return set.Close(id);
+    return closed;
+}
+
+void EditorLevelSession::ForgetAutosaved(AssetId id) noexcept {
+    if (autosave_ == nullptr || !autosave_->IsStarted()) {
+        return;
+    }
+
+    if (auto forgot = autosave_->ForgetPackage(id); !forgot) {
+        Log::Warning(LogEditorBackend,
+                     "The autosave entry of a saved or closed package could not be removed "
+                     "({Error}); the next autosave tick removes it",
+                     ErrorCodeName(forgot.Error()));
+    }
 }
 
 void EditorLevelSession::Notify() noexcept {

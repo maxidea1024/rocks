@@ -1,6 +1,6 @@
 ## 32. 자동 저장 셸 연결(ST5h 상세 설계)
 
-ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 2(2026-12-11 — 설계, 참여자·정리는 레벨 세션이 맡음).
+ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 3(2026-12-12 — ST5h2 구현).
 
 ### 32.1 확인한 사실
 
@@ -86,6 +86,8 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 - 패키지당 사본 하나다(UE BackupAndRestore 방식의 여러 판 보관 없음).
 - 경고 글에 대상 수가 없다(STD143).
 - 버전 관리 checkout은 없다(31.6과 같다).
+- 메뉴·콤보 같은 팝업이 열린 프레임을 바쁨으로 보지 않는다(STD142와 다름 — UiFramework에 열린 팝업 조회가 없다, UE `AnyMenusVisible` 대응이 생기면 더한다). 사본 쓰기는 동기라 팝업이 열린 채 잠깐 멈출 뿐 상태는 바뀌지 않는다.
+- 조작은 주 창 입력만 센다(띄운 독 창의 입력은 세지 않는다 — 창마다 Application이 따로다).
 - 에셋 편집기가 없어 복구한 에셋은 Asset Browser의 dirty 표시로만 보인다(에셋 편집기 단계에서 연다).
 
 ### 32.7 단계
@@ -93,7 +95,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | 단계 | 내용 | 시험 |
 |---|---|---|
 | ST5h1 | 백엔드: `AutosaveSettings` 설정 struct(분 단위)·`Postpone`·`RequestNow`·`CarriedEntries`, EditorFramework `RegisterSettings` — 끝(EditorBackend 안정 ID manifest 새로) | EditorTests(`AutosaveService_*` 12·`WorldDocument_AutosavesLevelCopies`), Strata self-test |
-| ST5h2 | 레벨 세션 `SetAutosave`(참여자·ForgetPackage), 셸 `ShellAutosave`: 수명·Tick·조작·바쁨·설정 따르기·경고 알림 | EditorTests(`ShellAutosave_*`·`EditorLevelSession_AutosaveParticipant`), Strata 빌드 |
+| ST5h2 | 레벨 세션 `SetAutosave`(참여자·ForgetPackage), 셸 `ShellAutosave`: 수명·Tick·조작·바쁨·설정 따르기·경고 알림 — 끝 | EditorTests(`ShellAutosave_*`·`EditorLevelSession_AutosaveParticipant`), Strata 빌드 |
 | ST5h3 | 복구 창 `AutosaveRestoreWindow`·첫 프레임 열기·레벨 열기 | EditorTests(`AutosaveRestoreWindow_*`) |
 | ST5h4 | self-test(세부 6)·캡처 확인 | Strata self-test |
 
@@ -103,3 +105,13 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 |---|---|---|
 | 1 | 2026-12-11 | 설계: UE PackageAutoSaver·PackageRestore·LoadingSaving 설정 확인 사실, STD140–STD145, 구조·세부·시험·한계, 단계 ST5h1–ST5h4 |
 | 2 | 2026-12-11 | 참여자 걸기·떼기와 `ForgetPackage`를 `EditorLevelSession::SetAutosave`로 옮김(문서를 부순 뒤 불리는 관찰자로는 늦다), 셸 closer 감싸기 없앰, 레벨 참여자 시험을 레벨 세션 시험으로 |
+| 3 | 2026-12-12 | ST5h2 구현 기록(32.9절), 한계에 팝업 바쁨·주 창 조작 |
+
+### 32.9 구현 기록
+
+- **ST5h2**(2026-12-12):
+  - `EditorLevelSession::SetAutosave`: 열린 문서가 있으면 새 서비스에 먼저 걸고 앞 서비스에서 뗀다(걸기 실패는 그대로 둔다). `Open`은 문서 등록 뒤 걸고(실패하면 열기 실패 정리), `Teardown`과 열기 실패 정리는 문서를 부수기 전에 뗀다. `Save` 성공, `Teardown`의 패키지 닫기 성공, `ClosePackage`의 다른 패키지 닫기 성공 뒤 `ForgetAutosaved`(서비스가 시작 전·Shutdown 뒤면 않는다, 오류는 Warning).
+  - `ShellAutosave::Start`는 복구 표를 먼저 읽는다(`LoadRestoreTable` — Start 뒤에는 부를 수 없고, 읽지 않고 시작하면 다음 표 쓰기가 지난 세션 표를 덮는다). 결과는 `HasPendingRestore`이고 복구 창은 ST5h3이다. 그다음 설정 읽기 → `OnSynced` 구독 → 레벨 세션 걸기 → 서비스 Start 순이다(시작한 서비스는 되돌릴 수 없어 마지막에 둔다 — 실패하면 앞의 것을 뗀다).
+  - 경고 글은 남은 초(올림)가 바뀔 때만 고친다. Cancel은 마지막 Tick 시각으로 `Postpone`한다(단추 콜백에는 시각이 없다 — 한 프레임 차이). 소멸자는 떠 있는 경고를 None 상태(단추 숨김)로 사라지게 한다(설정 화면 재시작 알림과 같은 방식).
+  - `RunWindows`: 프로젝트가 열린 사람 실행만 만든다. 시작 실패는 Error와 자동 저장 없이 계속이다. frame update에서 Tick(바쁨 = 모달 창 또는 진행 창), 주 창 입력 전처리기가 조작, `windows.Run` 정상 반환 뒤 `Shutdown`이다.
+  - 시험: `ShellAutosave_WarningAndClose`·`ShellAutosave_SettingsFollowConfig`(EditorFramework 시험 묶음이 AssetTestFixtures를 보게 `FoundationTests.Build.cs` 시험 묶음 표에 더함), `EditorLevelSession_AutosaveParticipant`. 실제 실행(프로젝트 인자)에서 "Autosave started (every 10 minutes, enabled)" 확인.

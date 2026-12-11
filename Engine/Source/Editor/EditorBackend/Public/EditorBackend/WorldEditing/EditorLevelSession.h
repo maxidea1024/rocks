@@ -39,6 +39,7 @@
 // Warning — 물음은 셸이 미리 한다).
 namespace rocks::editor {
 
+class AutosaveService;
 class EditorAssetSession;
 
 // 편집 World의 문맥 id("EDLEVEL" 표지)와 진단 이름이다.
@@ -145,6 +146,26 @@ public:
         return generation_;
     }
 
+    // 자동 저장 서비스를 건다(null이면 뗀다 — Docs/Design/RocksStrata 32장 개정 2). 열린 레벨
+    // 문서가 있으면 그 참여자(WorldDocument::Autosave)를 바로 옮겨 걸고, 그 뒤로는 문서를
+    // 시작·등록한 뒤 걸고 문서를 부수기 전에 뗀다. 레벨 저장 성공 뒤와 패키지를 닫은 뒤(Close·
+    // ClosePackage) ForgetPackage를 부른다(서비스가 시작 전·Shutdown 뒤면 부르지 않는다 — 오류는
+    // Warning). 오류: 참여자 걸기의 오류(할당 실패 — 서비스는 걸리지 않은 채다).
+    //
+    // 사용 예:
+    //   AutosaveService autosave(allocator, set, files, layout, settings);
+    //   (void)autosave.Start(DateTime::UtcNow());
+    //   (void)levels.SetAutosave(&autosave);
+    //   ... 셸 실행 ...
+    //   (void)levels.SetAutosave(nullptr);   // 서비스를 부수기 전에
+    //
+    // 수명: 서비스는 SetAutosave(nullptr) 또는 이 세션 소멸까지 산다.
+    Result<void> SetAutosave(AutosaveService* autosave) noexcept;
+
+    AutosaveService* Autosave() const noexcept {
+        return autosave_;
+    }
+
     // 관찰자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). RemoveListener까지 산다.
     Result<void> AddListener(EditorLevelSessionListener& listener) noexcept;
     void RemoveListener(EditorLevelSessionListener& listener) noexcept;
@@ -158,6 +179,9 @@ private:
     // 열린 레벨을 정리한다(문서 끌기 취소·문서 표 해제·문서·World, 그다음 집합에서 레벨 패키지
     // 닫기). 반환은 패키지 닫기 결과다(실패해도 나머지는 정리됐다 — 패키지만 열린 채 남는다).
     Result<void> Teardown() noexcept;
+    // 닫았거나 저장한 패키지의 자동 저장 항목을 지운다(서비스가 없거나 멈췄으면 아무것도 않는다 —
+    // 오류는 Warning).
+    void ForgetAutosaved(AssetId id) noexcept;
     void Notify() noexcept;
 
     Allocator& allocator_;
@@ -171,6 +195,7 @@ private:
     AssetId levelId_{};
     LevelOpenResult openResult_{};
     Array<EditorLevelSessionListener*> listeners_;
+    AutosaveService* autosave_ = nullptr;
     uint64 generation_ = 0;
 };
 
