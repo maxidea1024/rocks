@@ -338,6 +338,16 @@ struct ActorAdoption {
 using ActorLedgerRelease = void (*)(ObjectHandle actor, uint32 entry, uint32 instance,
                                     void* user) noexcept;
 
+// 실행 중 생성 Actor 하나의 새 외부 장부 칸이다(World::RetagActorLedgers — Docs/Design/Prefab/
+// 24-Pf7e3OneLevel.ko.md 16.33.2절 O5, 한 층 풀기가 Actor를 다른 추적 인스턴스로 옮긴다).
+struct ActorLedgerRetag {
+    ObjectHandle actor;
+    // 새 장부 칸이다(0이 아니어야 한다).
+    uint32 ledgerEntry = 0;
+    // 새 장부 둘째 칸이다(0이면 없음).
+    uint32 ledgerInstance = 0;
+};
+
 // 배치 기록 원소 타입 하나의 hook이다(World::BindLevelPlacementHooks — Docs/Design/Prefab/
 // 11-Pf5Placement.ko.md 14.7절). Level::Placements의 원소 타입은 World가 모르므로 타입을 아는
 // 모듈(Prefab)이 묶는다. Game 스레드에서 hook 밖으로(World 구조를 바꿔도 된다) 부른다. 배치 hook
@@ -1158,12 +1168,29 @@ public:
     //   }
     //
     // 오류(검사 순서): 편집 World가 아님 Unsupported, Created InvalidArgument·종료 이후
-    // ShuttingDown, hook 안 Busy, 빈 actors·Placed인데 장부 칸·ledgerInstance만 있음·장부를 묶지
-    // 않았는데 장부 칸 InvalidArgument, 이 World의 Actor가 아님 StaleHandle, 파괴 대기 Actor
+    // ShuttingDown, hook·tick 안 Busy, 빈 actors·Placed인데 장부 칸·ledgerInstance만 있음·장부를
+    // 묶지 않았는데 장부 칸 InvalidArgument, 이 World의 Actor가 아님 StaleHandle, 파괴 대기 Actor
     // Destroyed, 중복·Level이 섞임·이미 list에 있음 InvalidArgument, 파괴 대기 Level Destroyed,
     // Level 배열 한도(MaxElements) 초과·할당 실패는 그 오류.
     Result<void> MoveActorsToList(Span<const ObjectHandle> actors, ActorAdoptList list,
                                   uint32 ledgerEntry = 0, uint32 ledgerInstance = 0) noexcept;
+
+    // 실행 중 생성 목록에 있고 이미 외부 장부 칸을 가진 Actor들의 장부 칸 둘(ledgerEntry·
+    // ledgerInstance)만 바꾼다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O5 — 한 층
+    // 풀기가 추적 인스턴스를 나눈다). 목록·순서·Entity·통지는 그대로다(장부 주인이 계수를 직접
+    // 옮긴다). 검사도 바꾸기도 할당하지 않는다. 모두 검사한 뒤 바꾸므로 실패하면 아무것도 바뀌지
+    // 않고, 방금 바꾼 값을 같은 Actor들에 되돌려 쓰는 호출은 실패하지 않는다(장부 주인의 되돌리기
+    // 길이 이것을 믿는다). Game 스레드에서 부른다.
+    //
+    // 사용 예(Actor를 추적 항목 J로):
+    //   const ActorLedgerRetag retag[] = {{actor, usage + 1, slot + 1}};
+    //   if (auto retagged = world.RetagActorLedgers(retag); !retagged) { return retagged; }
+    //
+    // 오류(검사 순서): 편집 World가 아님 Unsupported, Created InvalidArgument·종료 이후
+    // ShuttingDown, hook·tick 안 Busy, 빈 retags·장부를 묶지 않음 InvalidArgument, 원소마다 새 장부
+    // 칸 0 InvalidArgument·이 World의 Actor가 아님 StaleHandle·파괴 대기 Destroyed·실행 중 생성
+    // 목록이 아니거나 장부 칸 없음·중복 InvalidArgument.
+    Result<void> RetagActorLedgers(Span<const ActorLedgerRetag> retags) noexcept;
 
     // --- 외부 장부 칸(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2.3절) ---
 
@@ -1737,6 +1764,9 @@ private:
         uint32 ledgerEntry = 0;
         // 외부 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 0이면 없음).
         uint32 ledgerInstance = 0;
+        // RetagActorLedgers가 검사 중 중복을 보려고 잠시 세우는 표지다(할당 없이 중복을 찾는다 —
+        // 함수가 끝나면 늘 내려가 있다).
+        bool retagMark = false;
         // 외부 instance 수명 통로 표지다(ScriptRuntime 11장 14절 EI3b1a — Component 멤버와 같은
         // 뜻): 통로 Awake Done, 통로 Enable Done, Start Pending의 Tick 보류, 값을 decode한
         // 편입·복원 레코드(Awake의 fresh 거짓), 생성 중 Enable이 Faulted(ActivateActor가 Spawn

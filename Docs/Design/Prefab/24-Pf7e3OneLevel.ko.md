@@ -195,3 +195,22 @@
   - Prefab: `PrefabEntityFrame_*` 다섯(Key·Entity 가름, spawn 틀, 겹침, 한도, 검증·해시), 해시 golden 시험에 틀 칸 토글.
   - PrefabEditor: `PrefabPlacementRemap_FramedPlacementClearsFrame`, `PrefabPlacement_FramedPlacementRoundTrip`(capture·복사·저장·다시 열기), `PrefabPlacement_FramedSelfReferenceRoundTrip`(수집 왕복), `PrefabEditing_SaveFramedNestedPlacement`(저장 대조 길·다시 읽기·고아 Entity), `PrefabEditing_SaveRejectsFramedEntityPathOverLimit`(경계 대조), `PrefabEditing_ResolvePlacementRejectsNonCanonicalFrame`.
 - TestContent에는 prefab 콘텐츠가 없어 다시 쿠킹할 것이 없다.
+
+#### 16.33.7 PF7e3b1 구현 — 나누기 부품
+
+- **World `RetagActorLedgers(Span<const ActorLedgerRetag>)`**:
+  - 실행 중 생성 목록에서 이미 장부 칸이 있는 Actor의 칸 둘(`ledgerEntry`·`ledgerInstance`)만 바꾼다. 목록·순서·Entity·통지는 그대로다.
+  - 편집 World만 받는다. 거부 순서: Unsupported, Created InvalidArgument·종료 이후 ShuttingDown, hook·tick 안 Busy, 빈 입력·장부 없음 InvalidArgument, 원소마다 새 칸 0·기록 없음·파괴 대기·장부 밖·중복.
+  - 검사도 바꾸기도 할당하지 않는다. 중복은 레코드의 일회용 표지 `retagMark`로 찾고 함수가 끝나면 늘 내린다. 그래서 방금 바꾼 값을 같은 Actor에 되돌려 쓰는 호출은 실패하지 않는다(나누기의 되돌리기 길이 이것을 믿는다).
+- **PrefabWorld `SplitInstance(I, bodyActors, parts)` → `PrefabSplitState`**:
+  - I의 살아 있는 Actor를 본문(영속 목록으로)과 J 항목들(`PrefabSplitPart` — 다 채운 record와 lease)로 겹침 없이 다 나눈다.
+  - J 검사: record 완비(원형·asset·instanceGuid·Actor·`liveActors`), I와 같은 Level, 열쇠 = `PrefabInstanceKey(Level의 레벨 인스턴스 Guid, instanceGuid)`, 정규 틀, J끼리 열쇠 다름(InvalidArgument), 표에 이미 있는 열쇠 AlreadyExists.
+  - 순서: 용량(결과·J 자리·색인·장부 칸 목록·빈 사용 자리 목록)을 먼저 잡고, J 원형 사용 자리를 얻고(실패하면 거꾸로 되돌림), J 항목 자리를 `InsertInstance` 규칙으로 미리 정한다. World 바꾸기는 장부 칸 바꾸기 → 본문 영속 목록 옮기기이고, 뒤가 실패하면 앞을 되돌린다. 표 확정은 실패하지 않는다.
+  - I 항목은 떼어 `state.original`(record와 lease 사본)에 둔다. I id는 낡는다.
+- **`UnsplitInstance(state)`**:
+  - 검사: 원래 열쇠가 비어 있음(아니면 AlreadyExists), 본문 Actor가 원래 Actor이고 살아 있으며 장부 밖, J가 살아 있고 Actor를 잃지 않았으며 그 Actor의 장부 칸 둘이 나눌 때와 같음, 본문 ∪ J = 원래 Actor. 어긋나면 InvalidArgument(Error 로그)이고 state는 그대로다.
+  - 원래 항목을 먼저 넣어 미리 정한 자리(빈 자리 목록 끝 — 나누기가 넣은 I 자리)를 쓰고, J를 뒤에서부터 지워 빈 자리 목록 순서를 나누기 전으로 되돌린다. 본문 Actor는 실행 중 생성 목록 끝으로 돌아가므로 Level 목록 안 자리는 원래와 다를 수 있다.
+  - `state.original`은 `UnsplitInstance`로만 되돌린다(`AttachInstance`에 넘기면 J Actor까지 다시 붙는다).
+- **시험**:
+  - World: `World_RetagActorLedgers`(거부 전부·표지가 남지 않음·종료 이후·Created), `World_MoveActorsToListRejects`에 hook 안 바꾸기 Busy.
+  - Prefab: `PrefabWorld_SplitAndUnsplitInstance`, `PrefabWorld_SplitRejects`(나누기 거부·본문 파괴 대기로 옮기기 실패 뒤 되돌림), `PrefabWorld_SplitTwoPartsReusesFreeSlots`(빈 자리 재사용·빈 자리 목록 순서 복원), `PrefabWorld_SplitUndoReleasesSharedClaims`(같은 새 원형 J 둘의 사용 자리 되돌림·이미 있던 자리), `PrefabWorld_SplitRejectsBadParts`(J 항목 검사 아홉), `PrefabWorld_UnsplitRejects`(열쇠 차지·장부 칸 바뀜·남의 본문 Actor·파괴된 본문 Actor).
