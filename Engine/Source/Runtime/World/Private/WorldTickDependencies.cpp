@@ -82,6 +82,8 @@ const char* EngineStageName(EngineStage stage) noexcept {
         return "ScriptResume";
     case EngineStage::ScriptFrameEnd:
         return "ScriptFrameEnd";
+    case EngineStage::CrowdUpdate:
+        return "CrowdUpdate";
     case EngineStage::Count:
         break;
     }
@@ -724,7 +726,8 @@ const char* TickHookName(uint8 hook) noexcept {
 bool StageRunsAtStart(EngineStage stage) noexcept {
     return stage == EngineStage::Timers || stage == EngineStage::TickableSubsystems ||
            stage == EngineStage::CameraUpdate || stage == EngineStage::ScriptInput ||
-           stage == EngineStage::ScriptFixedResume || stage == EngineStage::ScriptResume;
+           stage == EngineStage::ScriptFixedResume || stage == EngineStage::ScriptResume ||
+           stage == EngineStage::CrowdUpdate;
 }
 
 // 덤프에 쓰는 자리 설명이다(15.4절).
@@ -732,6 +735,8 @@ const char* StagePlace(EngineStage stage, bool atStart) noexcept {
     switch (stage) {
     case EngineStage::ScriptInput:
         return "before starts";
+    case EngineStage::CrowdUpdate:
+        return "after starts";
     case EngineStage::ScriptFixedResume:
         return "before each fixed step";
     case EngineStage::PhysicsSimulate:
@@ -755,6 +760,7 @@ bool StageBelongsTo(EngineStage stage, TickPhase phase) noexcept {
     case EngineStage::CameraUpdate:
         return phase == TickPhase::LateUpdate;
     case EngineStage::ScriptInput:
+    case EngineStage::CrowdUpdate:
         return phase == TickPhase::PrePhysics;
     case EngineStage::ScriptFixedResume:
         return phase == TickPhase::Physics;

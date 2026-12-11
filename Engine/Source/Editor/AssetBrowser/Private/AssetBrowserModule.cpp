@@ -1,4 +1,5 @@
 #include "AssetBrowserLog.h"
+#include "Picker/AssetPicker.h"
 #include "Views/AssetBrowserMenus.h"
 #include "Views/AssetBrowserView.h"
 
@@ -70,6 +71,32 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
     return Result<SharedPtr<ui::Element>>::Success(panel.Value());
 }
 
+// 셸 에셋 선택기 공장이다(Docs/Design/RocksStrata 33.13절 4 — UE CreateAssetPicker).
+Result<SharedPtr<ui::Element>> MakeAssetPicker(const AssetPickerArgs& args,
+                                               AssetPickerConfig&& config) noexcept {
+    if (args.allocator == nullptr || args.assets == nullptr || !args.shaper) {
+        Log::Error(
+            LogAssetBrowser,
+            "The asset picker needs an allocator, the shell asset session and a text shaper");
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    }
+
+    auto picker = SharedPtr<AssetPicker>::TryMake(*args.allocator, *args.allocator, *args.assets,
+                                                  args.types, args.kinds, args.shaper);
+    if (!picker) {
+        return Result<SharedPtr<ui::Element>>::Failure(picker.Error());
+    }
+
+    picker.Value()->KeepModule(args.lease);
+    if (auto ready = picker.Value()->Initialize(Move(config)); !ready) {
+        Log::Error(LogAssetBrowser, "The asset picker could not be built ({Error})",
+                   ErrorCodeName(ready.Error()));
+        return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success(picker.Value());
+}
+
 bool CheckAssetBrowserPanel(ui::Element& content, const PanelSelfCheckContext& context) noexcept {
     if (&content.GetType() != &AssetBrowserView::StaticType()) {
         Log::Error(LogAssetBrowser, "Shell self-test check failed: the Asset Browser content is an "
@@ -121,12 +148,24 @@ public:
             return Result<void>::Failure(menus.Error());
         }
 
+        auto picker = shell->Extensions().RegisterAssetPicker(
+            {.make = AssetPickerFactory::CreateStatic(&MakeAssetPicker), .lease = context.Lease()});
+        if (!picker) {
+            Log::Error(LogAssetBrowser, "The asset picker could not be registered ({Error})",
+                       ErrorCodeName(picker.Error()));
+            menus.Value().Reset();
+            token.Value().Reset();
+            return Result<void>::Failure(picker.Error());
+        }
+
         token_ = Move(token.Value());
         menus_ = Move(menus.Value());
+        picker_ = Move(picker.Value());
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
+        picker_.Reset();
         menus_.Reset();
         token_.Reset();
     }
@@ -134,6 +173,7 @@ public:
 private:
     ShellExtensionToken token_;
     MenuOwnerToken menus_;
+    ShellExtensionToken picker_;
 };
 
 } // namespace

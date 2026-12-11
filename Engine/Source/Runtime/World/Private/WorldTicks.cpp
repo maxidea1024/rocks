@@ -482,6 +482,16 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
                 }
             }
         } else {
+            // PrePhysics 시작 엔진 단계: Navigation crowd 계산(15.4절 ERD121 — UE UCrowdManager가
+            // PrePhysics Actor Tick 앞에 도는 것). 시작 처리 뒤라 이번 프레임에 시작한 Actor도
+            // 든다.
+            if (phase == TickPhase::PrePhysics) {
+                auto crowd = RunEngineStage(EngineStage::CrowdUpdate, phase, frame);
+                if (!crowd && outcome) {
+                    outcome = Move(crowd);
+                }
+            }
+
             // PostPhysics 시작 엔진 단계: 물리 이벤트 batch → 스크립트 재개(15.4절 ERD102).
             if (phase == TickPhase::PostPhysics) {
                 auto resumed = RunEngineStage(EngineStage::ScriptResume, phase, frame);

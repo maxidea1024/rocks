@@ -1,0 +1,126 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Localization/Catalog.h>
+#include <Localization/CultureTag.h>
+#include <Localization/TextMemory.h>
+#include <Platform/File.h>
+
+// 번역 파일(JSON5) 읽기다(Docs/Design/Localization 7.2절 "실행 중 읽기", LZ3c1). 개발 빌드가
+// Localization 폴더의 원문 언어 파일과 언어 파일을 바로 읽어 언어 폴더 하나의 CatalogSnapshot을
+// 만든다. 출시 빌드는 이진 catalog를 읽는다(7.6절).
+namespace rocks {
+
+// 원문 언어 폴더 이름이다. 원문 언어는 catalog가 없다(문구의 원문이 곧 표시 문구다).
+inline constexpr StringView SourceCultureFolder = "en";
+
+// 번역 파일 이름 끝이다(대소문자 구분).
+inline constexpr StringView TextCatalogFileExtension = ".json5";
+
+// 지원하는 번역 파일 판(`format`)이다.
+inline constexpr int64 TextCatalogFileFormat = 1;
+
+// 확정 해시(`accepted`)의 글자 수다 — BLAKE3의 앞 4 byte를 소문자 16진수로.
+inline constexpr usize TextAcceptanceHashChars = 8;
+
+// 번역 파일 하나의 최대 byte 수다. 넘으면 그 파일을 거부한다.
+inline constexpr uint64 MaxTextCatalogFileBytes = 64ull * 1024 * 1024;
+
+// 읽기 한 번이 담는 진단의 최대 수다. 넘친 진단은 TextCatalogReadResult::omittedDiagnostics로 센다.
+inline constexpr usize MaxTextCatalogDiagnostics = 1024;
+
+// 확정 해시 글자다(`accepted` 값과 비교한다).
+struct TextAcceptance {
+    char hex[TextAcceptanceHashChars] = {};
+
+    StringView View() const noexcept {
+        return StringView(hex, TextAcceptanceHashChars);
+    }
+};
+
+// 번역문 text의 확정 해시다: text UTF-8 byte의 BLAKE3 앞 4 byte를 소문자 16진수 8자로. 번역 도구
+// (text-accept — 7.2절)가 같은 값을 `accepted`에 적는다. 할당하지 않는다.
+//
+// 사용 예:
+//   const bool accepted = TextAcceptanceHash(text).View() == acceptedField;
+ROCKS_TEXTCATALOG_API TextAcceptance TextAcceptanceHash(StringView text) noexcept;
+
+// 확정 전 항목(`accepted`가 번역문 해시와 다르거나 없음)을 어떻게 다룰지다.
+enum class TextCatalogReadMode : uint8 {
+    // 개발 빌드 미리보기(7.8절): 확정 전 항목을 지금 원문의 revision으로 넣어 바로 보인다.
+    Preview,
+    // 도구·쿠킹 입력: 확정 전 항목을 넣지 않고 Warning 진단을 낸다.
+    Accepted
+};
+
+// 진단의 무게다. Error는 그 파일이나 항목을 catalog에 넣지 않았다는 뜻이고 읽기 자체는 성공이다.
+enum class TextCatalogSeverity : uint8 {
+    Warning, // 읽었지만 알릴 것(확정 전 항목을 뺌 등)
+    Error    // 파일이나 항목을 거부했다(나머지는 읽었다)
+};
+
+// 진단 하나다. file은 읽은 파일 경로, line·column은 1부터다(둘 다 0이면 파일 전체 — 크기 초과,
+// 읽는 중 사라짐). message는 영어다.
+struct TextCatalogDiagnostic {
+    TextCatalogDiagnostic() noexcept : file(TextAllocator()), message(TextAllocator()) {
+    }
+
+    TextCatalogSeverity severity = TextCatalogSeverity::Error;
+    String file;
+    uint32 line = 0;
+    uint32 column = 0;
+    String message;
+};
+
+// 읽기 결과다. catalog의 culture는 언어 폴더 태그, revision은 이 프로세스에서 읽을 때마다 새
+// 값이다. 진단 순서: 원문 파일 읽기(루트 순, 루트 안은 이름 순) → 언어 파일 읽기(같은 순) → 키
+// 판정(원문에 없는 키·언어 파일 사이 중복·확정 전 — 언어 항목을 읽은 순).
+struct TextCatalogReadResult {
+    TextCatalogReadResult() noexcept : diagnostics(TextAllocator()) {
+    }
+
+    CatalogSnapshot catalog;
+    Array<TextCatalogDiagnostic> diagnostics;
+    // MaxTextCatalogDiagnostics를 넘어 담지 못한 진단 수다.
+    usize omittedDiagnostics = 0;
+    // 거부(Error 진단)의 수다(담지 못한 것 포함).
+    usize errorCount = 0;
+};
+
+// roots(Localization 폴더 목록 — `<루트>/Content/Localization`, 엔진·프로젝트·플러그인 순으로
+// 앞이 먼저)에서 culture 언어 폴더의 catalog를 읽는다. 모든 루트의 `<루트>/en/*.json5`(원문
+// 언어 파일)를 먼저 읽어 키로 합치고, 모든 루트의 `<루트>/<culture>/*.json5`(언어 파일)를 읽는다
+// (폴더 안은 이름 순, 하위 폴더는 읽지 않는다). 폴더가 없는 루트는 그 몫이 빈 것이다. 키는 코드
+// 문구 키다(TextId = CodeKeyTextId(키)). 언어 파일의 culture 필드는 culture와 정규화해 같아야
+// 한다.
+//
+// 파일·항목 거부는 실패가 아니라 진단이다(7.2절 — 파일 머리, JSON5 문법, 항목 필드, 원문에 없는
+// 키, 언어 파일 사이 중복 키). 확정 항목의 revision은 translatedFrom의 revision이라 원문이
+// 바뀌었으면 해석이 원문을 보인다(LD4).
+//
+// 오류:
+// - culture가 비었거나 원문 언어 폴더(SourceCultureFolder)면, 빈 루트가 있으면 InvalidArgument.
+// - 같은 키가 원문 파일 둘에서 다른 원문이면 AlreadyExists(두 파일을 Error 로그에 남긴다).
+// - 폴더 열거·파일 읽기 IO 오류(파일·폴더 없음은 오류가 아니다)는 그 오류다.
+// - 항목 수가 MaxCatalogEntries를 넘거나 번역 byte 합이 MaxCatalogBytes를 넘으면
+//   CapacityExceeded. 할당 실패는 OutOfMemory다(ScopedTextAllocatorOverride 아래에서만 — 기본
+//   문구 allocator는 실패를 Fatal로 바꾼다).
+// - 서로 다른 키의 TextId(128비트 파생 Guid)가 겹치면 CatalogSnapshot::Create의 AlreadyExists다
+//   (사실상 일어나지 않는다).
+// 데이터는 문구 allocator(TextAllocator)에 둔다. 다른 스레드의 읽기와 동시에 불러도 된다.
+//
+// 사용 예:
+//   const StringView roots[] = {"Engine/Content/Localization", "Game/Content/Localization"};
+//   auto ko = CultureTag::Parse("ko");
+//   auto read = ReadCultureCatalog(platform::PhysicalFileSystem(), Span<const StringView>(roots),
+//                                  ko.Value(), TextCatalogReadMode::Preview);
+//   if (read) { store.Publish(read.Value().catalog); }
+ROCKS_TEXTCATALOG_API Result<TextCatalogReadResult>
+ReadCultureCatalog(platform::FileSystem& files, Span<const StringView> roots,
+                   const CultureTag& culture, TextCatalogReadMode mode) noexcept;
+
+} // namespace rocks

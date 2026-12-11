@@ -24,6 +24,7 @@ TraceScopeName SkyTransmittanceLutPassName("Renderer.SkyTransmittanceLut");
 TraceScopeName SkyMultiScatteringLutPassName("Renderer.SkyMultiScatteringLut");
 TraceScopeName SkyViewLutPassName("Renderer.SkyViewLut");
 TraceScopeName SkyAerialPerspectivePassName("Renderer.SkyAerialPerspective");
+TraceScopeName SkyDistantLightLutPassName("Renderer.SkyDistantLightLut");
 TraceScopeName SkyAtmospherePassName("Renderer.SkyAtmosphere");
 TraceScopeName SkyEmptyVolumePassName("Renderer.SkyEmptyVolume");
 
@@ -33,10 +34,10 @@ constexpr graphics::PixelFormat SkyLutFormat = graphics::PixelFormat::RGBA16Floa
 // LUT CS 타입 이름과 쓰기 대상 이름(SkyAtmosphereLut 순)이다.
 constexpr shader::ShaderTypeName SkyLutTypes[SkyAtmosphereLutCount] = {
     SkyTransmittanceLutComputeType, SkyMultiScatteringLutComputeType, SkyViewLutComputeType,
-    SkyAerialPerspectiveVolumeComputeType};
+    SkyAerialPerspectiveVolumeComputeType, SkyDistantLightLutComputeType};
 
 constexpr const char* SkyLutTargets[SkyAtmosphereLutCount] = {
-    SkyLutTargetName, SkyLutTargetName, SkyLutTargetName, SkyVolumeTargetName};
+    SkyLutTargetName, SkyLutTargetName, SkyLutTargetName, SkyVolumeTargetName, SkyLutTargetName};
 
 // UE 하늘 블렌드다(TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_SourceAlpha> — 안개와 같다).
 constexpr graphics::ColorTargetBlend SkyAtmosphereBlend() noexcept {
@@ -130,14 +131,15 @@ Result<void> AddSkyLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
         parameters->lutTarget.view = write.Value();
     }
 
-    // transmittance LUT CS는 입력 LUT가 없다(다른 셋은 transmittance, view LUT는 다중 산란도
-    // 읽는다).
+    // transmittance LUT CS는 입력 LUT가 없다(다른 넷은 transmittance, view LUT·먼 하늘빛 LUT는 다중
+    // 산란도 읽는다 — UE MULTISCATTERING_APPROX_SAMPLING_ENABLED 1).
     if (lut != SkyAtmosphereLut::Transmittance) {
         parameters->transmittanceLut.texture = inputs.transmittance;
         accesses.Texture(inputs.transmittance, graphics::ResourceAccess::SrvCompute);
     }
 
-    if (lut == SkyAtmosphereLut::SkyView || lut == SkyAtmosphereLut::AerialPerspective) {
+    if (lut == SkyAtmosphereLut::SkyView || lut == SkyAtmosphereLut::AerialPerspective ||
+        lut == SkyAtmosphereLut::DistantSkyLight) {
         parameters->multiScatteringLut.texture = inputs.multiScattering;
         accesses.Texture(inputs.multiScattering, graphics::ResourceAccess::SrvCompute);
     }
@@ -257,12 +259,16 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
                                       "SkyTransmittanceLut");
     auto multiScattering = CreateSkyLut(graph, SkyMultiScatteringLutSize, SkyMultiScatteringLutSize,
                                         1, "SkyMultiScatteringLut");
-    if (!transmittance || !multiScattering) {
+    auto distantSkyLight = CreateSkyLut(graph, 1, 1, 1, "SkyDistantLightLut");
+    if (!transmittance || !multiScattering || !distantSkyLight) {
         return Result<SkyAtmosphereSceneLuts>::Failure(!transmittance ? transmittance.Error()
-                                                                      : multiScattering.Error());
+                                                       : !multiScattering
+                                                           ? multiScattering.Error()
+                                                           : distantSkyLight.Error());
     }
 
-    SkyAtmosphereSceneLuts luts{transmittance.Value(), multiScattering.Value()};
+    SkyAtmosphereSceneLuts luts{transmittance.Value(), multiScattering.Value(),
+                                distantSkyLight.Value()};
     if (auto added =
             AddSkyLutPass(graph, cache, shaders, opened, SkyAtmosphereLut::Transmittance, bindings,
                           luts, luts.transmittance,
@@ -279,6 +285,14 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
                           GroupCountFor(SkyMultiScatteringLutSize, SkyMultiScatteringLutSize,
                                         SkyLutGroupSide, SkyLutGroupSide),
                           SkyMultiScatteringLutPassName, "multi-scattering LUT");
+        !added) {
+        return Result<SkyAtmosphereSceneLuts>::Failure(added.Error());
+    }
+
+    // 먼 하늘빛 LUT는 group 하나(8×8 스레드 = 표본 방향 64)가 1×1을 쓴다.
+    if (auto added = AddSkyLutPass(graph, cache, shaders, opened, SkyAtmosphereLut::DistantSkyLight,
+                                   bindings, luts, luts.distantSkyLight, ComputeGroupCount{1, 1, 1},
+                                   SkyDistantLightLutPassName, "distant sky light LUT");
         !added) {
         return Result<SkyAtmosphereSceneLuts>::Failure(added.Error());
     }
@@ -353,6 +367,28 @@ Result<GraphTexture> AddSkyAtmosphereEmptyVolume(RenderGraph& graph) noexcept {
     }
 
     return Result<GraphTexture>::Success(volume.Value());
+}
+
+Result<GraphTexture> CreateSkyAtmosphereBlackLut(RenderGraph& graph, const char* name) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = SkyLutFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, name);
+    if (!texture) {
+        return texture;
+    }
+
+    const uint16 black[4] = {0, 0, 0, 0};
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(black), sizeof(black)));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
 }
 
 Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,

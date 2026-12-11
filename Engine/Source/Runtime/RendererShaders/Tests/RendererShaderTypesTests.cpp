@@ -85,7 +85,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 73);
+    REQUIRE(types.Size() == 74);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -275,8 +275,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize HeightFogTypeCount = 1;
         // 굴절 적용 PS와 합성판(28.4.1절 RS5c2)이다.
         constexpr usize DistortionApplyTypeCount = 2;
-        // sky atmosphere LUT CS 넷과 하늘 pass PS 하나(28.5절 RS5d2)다.
-        constexpr usize SkyAtmosphereTypeCount = 5;
+        // sky atmosphere LUT CS 다섯(28.5절 RS5d2, 먼 하늘빛 LUT 28.8절 RS5g)과 하늘 pass PS
+        // 하나다.
+        constexpr usize SkyAtmosphereTypeCount = 6;
         // 후처리 사슬 CS 일곱(histogram·노출·CombineLUT·bloom 둘·TAA 둘)과 PS 셋(tone map·FXAA·
         // spatial upscale)이다(29장 RS6a–d).
         constexpr usize PostChainTypeCount = 10;

@@ -30,6 +30,19 @@ inline Vec3d FromRecastPoint(const float* point, const Vec3d& origin) noexcept {
                  origin.z + static_cast<double>(point[1]));
 }
 
+// Rocks 방향·속도 → Recast 벡터(원점 없음 — crowd 속도).
+inline void ToRecastVector(const Vec3d& vector, float* out) noexcept {
+    out[0] = static_cast<float>(-vector.x);
+    out[1] = static_cast<float>(vector.z);
+    out[2] = static_cast<float>(-vector.y);
+}
+
+// Recast 벡터 → Rocks 방향·속도.
+inline Vec3d FromRecastVector(const float* vector) noexcept {
+    return Vec3d(-static_cast<double>(vector[0]), -static_cast<double>(vector[2]),
+                 static_cast<double>(vector[1]));
+}
+
 // 반 크기 상자 → Recast 반 크기(부호 없이 (X, Z, Y) — UE GetAbs).
 inline void ToRecastExtent(const Vec3d& extent, float* out) noexcept {
     out[0] = static_cast<float>(math::Abs(extent.x));

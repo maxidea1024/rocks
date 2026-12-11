@@ -6,6 +6,7 @@
 #include <Platform/Atomics.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/SkyAtmosphereGpu.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/SkyLight.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -212,29 +213,6 @@ Result<GraphTexture> CreateSkyCaptureCube(RenderGraph& graph, uint32 size) noexc
     return graph.CreateTexture(desc, "SkyLightCaptureCube");
 }
 
-// 1×1 검은 텍스처(대기가 없을 때 LUT 자리)다.
-Result<GraphTexture> SkyBlackTexture(RenderGraph& graph) noexcept {
-    graphics::TextureDesc desc;
-    desc.width = 1;
-    desc.height = 1;
-    desc.format = SkyLightCubeFormat;
-    desc.usage = graphics::TextureUsage::Sampled;
-    auto texture = graph.CreateTexture(desc, "SkyLightBlackLut");
-    if (!texture) {
-        return texture;
-    }
-
-    const uint16 black[4] = {0, 0, 0, 0};
-    if (auto uploaded = graph.UploadTexture(
-            texture.Value(), 0,
-            Span<const uint8>(reinterpret_cast<const uint8*>(black), sizeof(black)));
-        !uploaded) {
-        return Result<GraphTexture>::Failure(uploaded.Error());
-    }
-
-    return texture;
-}
-
 } // namespace
 
 uint32 ResolveSkyLightCubemapResolution(uint32 requested, bool& clamped) noexcept {
@@ -362,14 +340,16 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
 
     GraphTexture transmittance = inputs.transmittanceLut;
     GraphTexture multiScattering = inputs.multiScatteringLut;
-    if (transmittance.IsNull() || multiScattering.IsNull()) {
-        auto black = SkyBlackTexture(graph);
+    GraphTexture distantSkyLight = inputs.distantSkyLightLut;
+    if (transmittance.IsNull() || multiScattering.IsNull() || distantSkyLight.IsNull()) {
+        auto black = CreateSkyAtmosphereBlackLut(graph, "SkyLightBlackLut");
         if (!black) {
             return black;
         }
 
         transmittance = transmittance.IsNull() ? black.Value() : transmittance;
         multiScattering = multiScattering.IsNull() ? black.Value() : multiScattering;
+        distantSkyLight = distantSkyLight.IsNull() ? black.Value() : distantSkyLight;
     }
 
     auto write = SkyCubeWriteView(graph, capture.Value(), 0);
@@ -380,11 +360,16 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
 
     parameters->transmittanceLut.texture = transmittance;
     parameters->multiScatteringLut.texture = multiScattering;
+    parameters->skyDistantLightLut.texture = distantSkyLight;
     parameters->captureTarget.view = write.Value();
     GraphPassAccesses accesses(graph);
     accesses.Texture(transmittance, graphics::ResourceAccess::SrvCompute);
     if (!(multiScattering == transmittance)) {
         accesses.Texture(multiScattering, graphics::ResourceAccess::SrvCompute);
+    }
+
+    if (!(distantSkyLight == transmittance) && !(distantSkyLight == multiScattering)) {
+        accesses.Texture(distantSkyLight, graphics::ResourceAccess::SrvCompute);
     }
 
     accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);

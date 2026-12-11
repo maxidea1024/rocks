@@ -26,6 +26,12 @@ namespace rocks::graphics::gles {
 inline constexpr GLuint PixelTextureUnit = 0;
 inline constexpr GLuint VertexTextureUnitBase = 16;
 inline constexpr GLuint UploadTextureUnit = 32;
+// 마지막으로 묶은 target을 기억하는 텍스처 유닛 수다(BindUnitTexture). 데스크톱 드라이버의
+// GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS(NVIDIA 192)까지 덮는다. 이보다 큰 유닛은 기억 없이 다른
+// target을 모두 푼다.
+inline constexpr GLuint TrackedTextureUnitCount = 192;
+static_assert(UploadTextureUnit < TrackedTextureUnitCount,
+              "The upload texture unit must be tracked like draw units");
 // SetSampler 값의 desc 캐시 칸 수다(다른 backend의 샘플러 캐시와 같다).
 inline constexpr uint32 SamplerCacheCapacity = 256;
 // 샘플러 slot에 준 값이 없음을 나타내는 boundSamplers_ 값이다.
@@ -572,6 +578,12 @@ private:
     // 기록을 시작하고 pass_의 framebuffer에 load 동작(clear)을 한다(pass_는 호출자가 채운다).
     void StartPass(const PassDesc& pass) noexcept;
     void BindPassTexture(const TextureRecord& record, GLuint unit) noexcept;
+    // 유닛을 활성으로 하고 target에 texture를 묶는다. 같은 유닛의 다른 target에 남은 텍스처는
+    // 먼저 푼다: 한 유닛에 target이 다른 텍스처가 둘 이상 묶여 있으면 NVIDIA ES profile은 그
+    // 유닛을 읽는 그리기를 GL_INVALID_OPERATION("program texture usage")으로 버린다(한 유닛에
+    // 형식이 다른 sampler를 두지 말라는 ES 규칙보다 엄격하다). 텍스처를 묶는 곳은 모두 이 함수를
+    // 쓴다.
+    void BindUnitTexture(GLuint unit, GLenum target, GLuint texture) noexcept;
     void ApplyVertexBuffer(uint32 stream) noexcept;
     void ApplyIndexBuffer() noexcept;
     const PipelineRecord* DrawablePipeline() const noexcept;
@@ -718,6 +730,9 @@ private:
     // 건다, 비면 흰색)와 샘플러 slot마다 SetSampler로 준 값의 캐시 칸이다(RenderBase 9.13절).
     SlotHandle boundTextures_[ConstantBufferStageCount][MaxResourceSlots] = {};
     uint16 boundSamplers_[ConstantBufferStageCount][MaxResourceSlots] = {};
+    // 텍스처 유닛마다 마지막으로 텍스처를 묶은 target이다(0은 없음, BindUnitTexture). 텍스처를
+    // 지우면 GL이 묶음을 풀어 실제보다 오래 남을 수 있으나 그때는 빈 풀기 호출 하나만 더 한다.
+    GLenum unitTargets_[TrackedTextureUnitCount] = {};
     // SetSampler 값의 desc 캐시다(장치 수명 동안 유지). 선형 필터를 받지 않는 형식용 최근접 판을
     // 함께 만든다(CreateSampler의 filterable).
     struct SamplerCacheEntry {

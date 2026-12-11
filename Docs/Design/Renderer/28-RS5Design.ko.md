@@ -17,6 +17,7 @@
 | RS5d | sky atmosphere: UE LUT(transmittance·다중 산란·sky view·aerial perspective 볼륨 — 먼 하늘빛 LUT는 sky light와 함께 RS7), 하늘 pass(깊이 0 픽셀), aerial perspective(안개 pass·투명) | LUT 값 CPU 참조(적분 식), 두 경로 같은 영상 |
 | RS5e | 두 경로 투명·안개·하늘 영상 대조, 월드 장면에 안개·대기 | 17절 RS5 (a)–(c) |
 | RS5g | 안개의 대기 기여(개정 237): 먼 하늘빛 LUT(UE `RenderDistantSkyLightLutCS`), 안개 하늘 ambient·대기 광원 방향성 inscattering(UE `PROJECT_SUPPORT_SKY_ATMOSPHERE_AFFECTS_HEIGHFOG`) | 28.8절: LUT GPU = CPU 참조, 안개 pass·투명 안개 = CPU 참조, 월드 지평선 띠 없음 |
+| RS5g2 | 대기 광원 1 산란(개정 240): sky view·aerial perspective·먼 하늘빛 LUT, 하늘 ray march, sky light capture에 광원 1 몫(UE `SECOND_ATMOSPHERE_LIGHT_ENABLED`) | LUT GPU = CPU 참조(광원 둘), 광원 1 없으면 지금과 같음 |
 | RS5f | 반투명 pass의 scene depth·color 공급(`MATERIAL_SUPPLY_SCENE` — UE SceneColorCopy·SceneTextures): f1 색 복사(MSAA 포함)·깊이·화면 UV·SceneDepth scene texture·굴절 누적 공급, f2 Deferred GBuffer scene texture·DBuffer 조회 | 28.7절: GPU = CPU 참조(단계 분리), DepthFade·SceneColor 머티리얼이 실제 값 |
 
 ### 28.2 RS5a height fog
@@ -334,8 +335,8 @@ UE 5.8 근거는 다음이다.
   - 표본 방향 64개는 셰이더가 UE 수열을 그대로 만든다. thread 번호 L(= y·8 + x)의 표본은 UE 칸 L = j·8 + i이고, UE 차례 n = i·8 + j의 분수 둘(2n, 2n + 1번째)을 쓴다. LCG(상태 × 196314165 + 907633515, 분수 = (상태 >> 9) × 2^-23)를 seed 0xDE4DC0DE에서 2n + 2번 돌린다(최대 128번 — 프레임에 한 번인 64 thread라 비용이 작다).
   - CPU 참조는 같은 LCG를 공용 헤더 RenderBase `LcgFractionStream.h`로 쓴다. 지금 `NoiseTextures.cpp` 안의 private `UeOrderStream`을 이 헤더로 옮겨 두 곳이 같이 쓴다(Core `RandomStream`은 PCG라 UE 수열이 아니다).
   - 높이 6 km는 이름 있는 상수 `SkyDistantLightSampleAltitudeKm`이다(UE CVar 기본값 — 바꾸는 설정은 두지 않는다).
-  - 대기 광원은 번호 0만 산란한다(28.5절과 같다 — UE `SECOND_ATMOSPHERE_LIGHT_ENABLED` 기본 0).
-  - 합은 UE와 같은 반씩 더하기 순서다. CPU 참조도 같은 순서로 더한다.
+  - LUT 적분은 대기 광원 0만 산란한다. **UE와 다름:** UE는 대기 광원 1이 있으면 LUT 셰이더(sky view·aerial perspective·먼 하늘빛)의 `SECOND_ATMOSPHERE_LIGHT_ENABLED` 퍼뮤테이션을 켜 광원 1 산란을 더한다. Rocks LUT는 28.5절부터 광원 0만 적분한다. 광원 1 산란은 후속 RS5g2가 맞춘다(안개 방향성 lobe는 이 단계에서 광원 1까지 UE와 같다).
+  - GPU 합은 UE와 같은 반씩 더하기 순서다. CPU 참조는 double로 차례대로 더한다(순서 차이는 대조 허용치보다 훨씬 작다).
 - **안개 상수(`HeightFogConstants`).** 칸 둘을 더한다.
   - `skyAtmosphereAmbient`: rgb = 색 배율 × 대기 `heightFogContribution`, 대기가 없으면 0.
   - `atmosphereLightInscattering[2]`: rgb = 대기 `heightFogContribution` × 대기 광원 i의 조명 색(색 × 지면 transmittance — 28.5절 `LightingColor`), a = 광원이 있으면 1. 방향은 기존 `inscatteringLightDirection`(광원 0)과 새 칸 `atmosphereLightDirection1`(광원 1)이다.
@@ -349,6 +350,87 @@ UE 5.8 근거는 다음이다.
   - `Renderer/HeightFog.h` `ComputeHeightFogConstants`는 대기 값(기여·광원 둘)을 받고, `EvaluateHeightFog`는 먼 하늘빛 rgb를 받는다.
 - **시험.**
   - 단위: `LcgFractionStream`(UE 식 손 계산 첫 값들), 표본 방향(단위 길이, 64개 평균이 0 가까이), `ComputeSkyDistantLight`(균일 대기에서 대칭, 대기 없음 0), 안개 식(하늘 ambient 덧셈, 방향성 1/(4π), 광원 1 a = 0이면 빠짐).
-  - self-test 장면 E: 대기 프레임(일곱째·여덟째·아홉째)에서 LUT 1×1을 읽어 CPU 값과 대조한다(상대 1% + 절대 1e-4). 안개·투명 대조가 이 값을 쓴다. 비공허로 안개 프레임의 하늘 ambient 몫이 0이 아니어야 한다.
+  - self-test 장면 E: 대기 프레임(일곱째·여덟째·아홉째)에서 LUT 1×1을 읽어 CPU 값과 대조한다(상대 1% + 절대 1e-4). 안개·투명 대조가 이 값을 쓴다. 비공허로 하늘 ambient 몫이 대조 허용치를 넘어야 한다(sky light 시험 (d) — 28.8.1절).
   - 월드 화면: Sandbox 쇼케이스 스냅샷을 직접 보고 지평선 띠가 없는지 확인한다. 기준 영상 `Reference/WorldScene.png`는 다시 만들고 사람 확인은 마지막에 한꺼번에 받는다.
 - **후속.** inscattering cubemap(`FogInscatteringColorCubemap`)·볼륨 안개(A25)는 그대로 후속이다. 먼 하늘빛 LUT는 sky light 실시간 capture·구름이 생기면 그쪽에서도 쓴다.
+  - RS5g2: LUT의 대기 광원 1 산란(위 'UE와 다름').
+  - 머티리얼 식 `SkyAtmosphereDistantLightScatteredLuminance`(`MaterialContext.rsh`의 `MaterialContextSkyAtmosphereDistantLightScatteredLuminance`)는 지금 0이다. 이 LUT를 읽게 바꾸는 일은 머티리얼 쪽 후속이다(UE는 같은 버퍼를 읽는다).
+
+#### 28.8.1 RS5g 구현(개정 238)
+
+- **LUT.**
+  - `SkyDistantLightLutCompute`는 다섯째 sky LUT(`SkyAtmosphereLutIndex::DistantSkyLight`)다. 다중 산란 LUT를 함께 읽는다(UE `MULTISCATTERING_APPROX_SAMPLING_ENABLED` 1과 같다 — 지면을 꺼도 다중 산란 몫이 들어간다).
+  - 장면 LUT pass(`AddSkyAtmosphereSceneLutPasses`)가 transmittance·다중 산란 바로 뒤에 group 하나로 돈다. sky light capture도 이 LUT를 받아 capture 안개에 하늘 ambient가 들어간다(UE와 같다). `Renderer.cpp`의 두 capture 호출 모두 넘긴다.
+  - **수명.** LUT는 graph 텍스처다. 읽는 pass(안개·투명·capture)는 모두 LUT pass 뒤에 기록된다. UE는 pooled buffer라 프레임을 넘어 살지만, Rocks는 프레임마다 다시 만들어 읽는 pass가 앞에 올 일이 없다.
+  - **검정 대체.** 대기가 없는 view에 안개나 투명 그리기가 있으면 `CreateSkyAtmosphereBlackLut`(1×1 RGBA16Float 0)를 묶는다. sky light capture의 검정 텍스처도 이 함수로 합쳤다. 스펙의 `SkyDistantLightEmpty`라는 이름 대신 이 함수를 쓴다. 안개 입력 `distantSkyLightLut`가 비면 Error 로그와 `InvalidArgument`다(조용한 대체 없음).
+- **안개 태양.** view 안개의 태양은 `AtmosphereLight(0)`이고, 없으면 첫 directional이다(UE `AtmosphereLights[0]`, 없으면 `SimpleDirectionalLight`). UE 방향성 lobe는 `AtmosphereLightDirection[0]`을 쓴다. Rocks에는 대기 광원 방향 override가 없어 이 값은 `inscatteringLightDirection`과 같다.
+- **CPU 참조.** `ComputeSkyDistantLightDirection(index)`(범위 밖은 +Z)와 `ComputeSkyDistantLight`다. 스펙의 `BuildSkyDistantLightSamples` 대신 방향 하나씩 만든다. 대기 광원 조도는 `RenderLightTable::AtmosphereLightIlluminanceOnGround`가 주고, `Renderer.cpp`의 `HeightFogAtmosphereOf`가 `HeightFogAtmosphereInputs`를 채운다.
+- **1/(4π)와 기준 영상.** 방향성 안개는 대기가 없어도 1/(4π)를 곱한다(UE와 같다). 그래서 방향성 안개가 있는 기준 영상은 다시 만든다. 월드 화면 `Reference/WorldScene.png`를 다시 만들었다. 지평선 아래 검은 띠 자리에 하늘빛 안개가 든다(스냅샷 직접 확인, 사람 확인은 마지막에 한꺼번에).
+- **GLES 텍스처 유닛 target(장치 수정).** RS5g 투명 pass에서 OpenGL ES(NVIDIA)만 Modulate 그리기가 버려졌다. 원인은 같은 유닛에 target이 다른 텍스처 둘이 남은 상태다. 유닛 0에 AP 볼륨(3D)을 묶을 때 앞선 깊이 readback의 2D 텍스처가 `GL_TEXTURE_2D`에 남아 있었다. NVIDIA ES profile은 이 유닛을 읽는 그리기를 `GL_INVALID_OPERATION`("program texture usage")으로 버린다. `GlesDevice::BindUnitTexture`가 유닛마다 마지막 target을 기억해 다른 target을 먼저 푼다. 텍스처를 묶는 곳은 모두 이 함수를 쓴다(OpenGLESGraphics 5.5절).
+- **시험.**
+  - 단위: `RenderBase_LcgFractionStreamMatchesUe`는 seed 0xDE4DC0DE 첫 분수 0.7221493721008301·0.3354811668395996과 seed 0 상태를 고정한다. `SkyAtmosphere_DistantLightDirections`는 방향 0·1을 고정한다. `SkyAtmosphere_DistantSkyLight`, `HeightFog_SkyAtmosphereAmbient`, `HeightFog_AtmosphereLights`를 더했다. 렌더러 셰이더 타입은 74개다.
+  - self-test: sky light capture와 장면 E가 GPU LUT를 readback해 CPU와 대조한다. 허용치는 상대 2% + 절대 1e-4다(RGBA16Float 저장과 적분 순서 차이를 덮는다). 결과(2026-12-12)는 모든 장치에서 GPU (0.071472, 0.12427, 0.21399), CPU (0.07153, 0.12438, 0.2142)다(차이 0.15% 이하).
+  - 결과(2026-12-12): renderer self-test PASS(lavapipe 포함 8장치), `--self-test` PASS(새 기준 영상).
+- **리뷰 반영(개정 239).**
+  - **capture 안개 태양.** view 안개와 sky light capture 안개가 같은 광원을 쓴다(`HeightFogSunOf`): 대기 광원 0, 없으면 장면 대표 directional `RenderLightTable::FirstDirectionalLight()`(UE `SimpleDirectionalLight` — 장면 단위)다. 처음 구현은 capture가 대기 광원 0만 넘겨, 대기 태양이 아닌 directional만 있는 장면에서 capture 안개의 방향성이 빠졌다. 대표 directional은 view directional 목록의 첫 광원과 같은 순서(우선순위 높은 순, 같으면 행 순)다. **UE와 다름:** UE는 먼저 추가된 광원이다. Rocks는 행을 다시 써서 추가 순서가 없다.
+  - **허용치.** 먼 하늘빛 GPU·CPU 대조를 스펙대로 상대 1%로 좁혔다(측정 차 0.15% 이하).
+  - **하늘 ambient 비공허.** sky light 시험 (d)가 하늘 ambient 몫(배율 × 기여 × 먼 하늘빛 × (1 − a))이 대조 허용치를 넘는 texel 수를 세어 0보다 커야 한다고 단언한다.
+  - **GLES.** 192번 이상 유닛 갈래는 지금 쓰이지 않는다(유닛 0–32). typed buffer view 위치는 범위 검사가 없어 남기고, 목록이 ES 3.2 core target 전부라고 주석에 적었다.
+  - **주의(UE와 같음).** 대기 광원 0이 없고 대표 directional이 대기 광원 1 자신이면, 안개 방향성 색(광원 0 lobe)과 광원 1 lobe가 같은 방향에 둘 다 붙는다. UE도 `SimpleDirectionalLight`가 광원 1이면 같다. 고치지 않는다.
+
+### 28.9 RS5g2 대기 광원 1 산란(개정 240)
+
+**문제.** Rocks 대기 LUT·ray march는 대기 광원 0만 적분한다(28.8절 "UE와 다름"). 대기 광원 1(달, 두 번째 해)을 두면 원반·안개 방향성·표면 조명은 들어가지만 하늘·aerial perspective·먼 하늘빛에는 산란이 없다.
+
+**UE 5.8 방식.**
+- `FScene::IsSecondAtmosphereLightEnabled()`는 `AtmosphereLights[1] != nullptr`다(`ScenePrivate.h:2335`). 광원 0이 없어도 광원 1을 0으로 옮기지 않는다.
+- 이 값이 `FSecondAtmosphereLight` 퍼뮤테이션(`SECOND_ATMOSPHERE_LIGHT_ENABLED`)을 정한다. 대상은 sky view LUT·카메라 AP 볼륨·먼 하늘빛 LUT·하늘 ray march pass·실시간 sky capture다(`SkyAtmosphereRendering.cpp:1572·1673·1723·1804·1850·2003`, `ReflectionEnvironmentRealTimeCapture.cpp:473`). transmittance·다중 산란 LUT는 광원과 무관하다.
+- `IntegrateSingleScatteredLuminance`(`SkyAtmosphere.usf:448–849`)는 광원 1에 광원 0과 같은 항을 더한다.
+  - 위상: `MieRayPhase`면 광원 1 방향의 HG·Rayleigh, 아니면 균일 위상.
+  - 표본마다 광원 1의 transmittance LUT(`Light1ZenithCosAngle`)·다중 산란 LUT·행성 그림자(`RaySphereIntersectNearest`)를 구한다.
+  - source: `S += Light1Illuminance × (PlanetShadow1 × TransmittanceToLight1 × PhaseTimesScattering1 + MultiScatteredLuminance1 × Scattering)`(`:776`).
+  - 지면: `L += Light1Illuminance × TransmittanceToLight1 × Throughput × NdotL1 × GroundAlbedo / π`(`:829–832`).
+- 광원 1 조도는 광원 0과 같이 우주 조도 × `SkyAndAerialPerspectiveLuminanceFactor`이고, sky view LUT는 두 방향을 같은 기준 축으로 돌린다(`:1371–1375`).
+
+**Rocks 결정.**
+- **켬 조건은 UE와 같다.** 대기 광원 1이 있으면 켠다. 광원 0이 없으면 광원 0 몫은 0이다(옮기지 않음).
+- **광원 0 항은 늘 계산한다.** 광원 0이 없으면 조도 0·방향 +Z라 몫이 0이다(UE `ClearAtmosphereLightData`, `SceneRendering.cpp:1501–1512`와 같은 값 — NaN 없음). w로 거르는 것은 광원 1뿐이다.
+- **퍼뮤테이션 대신 상수 갈래(UE와 다름 — 결과는 같다).** `SkyAtmosphereConstants::atmosphereLight{0,1}Illuminance.w`를 "광원 있음"(1·0)으로 쓴다(RS5g2 전에는 늘 0이고 셰이더가 읽지 않았다). 셰이더는 `atmosphereLight1Illuminance.w > 0`일 때만 광원 1 항을 더한다. view 상수라 갈래가 균일하다. 셰이더 타입 수·쿠킹 조합이 늘지 않는다. 꺼진 view의 비용은 표본마다 균일 갈래 하나다.
+- **셰이더(`SkyAtmosphereCommon.rsh`).**
+  - `SkyIntegration`에 `light1Direction`·`light1Illuminance`·`useLight1`을 더한다. `SkyLightIntegration(light0Direction, light1Direction)`이 두 방향을 받고 조도·켬을 상수에서 채운다. sky view LUT는 두 방향 모두 `SkyToReferential`로 돌린다.
+  - `SkyIntegrate` 표본 갈래와 지면 항에 광원 1 몫을 UE 식대로 더한다. `multiScatteringAsOne`(다중 산란 LUT 계산)은 광원과 무관하므로 그대로다.
+  - 부르는 곳 다섯(sky view·AP·먼 하늘빛 LUT, 하늘 pass ray march, sky light capture)이 모두 이 함수를 쓰므로 함께 바뀐다.
+- **CPU 참조(`SkyAtmosphere.h`).**
+  - 내부 `SkyIntegration`이 광원 둘(방향·조도·있음)을 받는다. `Integrate`는 광원마다 위 항을 더한다.
+  - `BuildSkyViewLut`·`BuildSkyAerialPerspectiveVolume`·`ComputeSkyDistantLight`는 광원 하나 대신 `const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount]`를 받는다(하위호환 없이 바꾼다). `EvaluateSkyAtmospherePixel`의 대기 밖 ray march도 두 광원이다.
+  - `ComputeSkyAtmosphereConstants`가 w를 채운다.
+- **렌더러.** `SkyAtmosphereGpu`는 이미 view 상수로 두 광원을 넘긴다. 바꿀 것이 없다(상수 w만 달라진다).
+
+**시험.**
+- **단위(`SkyAtmosphereTests`).**
+  - 대칭: 광원 {없음, L}의 sky view LUT·AP 볼륨·먼 하늘빛이 {L, 없음}과 같다.
+  - 선형: {L0, L1}의 sky view LUT·AP 볼륨 휘도와 먼 하늘빛이 {L0, 없음} + {없음, L1}과 같다. transmittance(a)는 광원과 무관해 같다. GPU AP 볼륨은 self-test가 CPU 대조로 덮는다.
+  - 꺼짐: {L0, 없음}은 지금 값과 같다(광원 1 없는 기존 시험이 그대로 통과).
+  - 상수: w가 있음 1·없음 0이다.
+- **self-test 장면 E 대기 프레임(리뷰 반영).** 대기 광원 1(index 1)을 하나 더한다(MSAA 장면의 대기 프레임도 같다).
+  - 아무것도 비추지 않는 directional이다: lighting channel 0, `castShadows` 거짓, 우선순위 −2(광원 0 −1보다 낮다 — 안개 대체·CSM 광원이 바뀌지 않는다). directional 수는 상한(넷) 안이다. 광원 0과 다른 쪽 높은 하늘에 있고 조도는 광원 0의 절반이다. 원반은 0이다(원반은 28.5절이 이미 시험한다 — UE도 광원 1 원반은 퍼뮤테이션 아래).
+  - 기존 대조(GPU LUT 다섯 = CPU, 두 경로 하늘·AP 픽셀 = CPU, 안개·투명 = CPU)는 두 광원 CPU 참조로 그대로 통과해야 한다. 안개 프레임은 광원 1의 안개 방향성 lobe와 먼 하늘빛 ambient가 함께 바뀌고, 기대값은 렌더러가 만든 두 광원 안개 상수와 GPU LUT로 다시 계산된다.
+  - 비공허: 광원 1을 뺀 CPU sky view LUT·AP 볼륨·먼 하늘빛과 GPU LUT가 허용치보다 다른 채널이 LUT마다 있어야 한다.
+- **sky light 시험 (i)(리뷰 반영).** capture는 하늘 ray march(`SkyLightCapture.rsf`)를 GPU에서 돌리는 곳이다.
+  - 달(광원 1만)의 capture는 같은 달을 광원 0에 둔 capture와 같다(셰이더 광원 1 갈래 = 광원 0 갈래).
+  - 태양 + 달은 태양 + 달(광원 1만)의 합이다(상대 4e-3 — fp16 cube 둘의 합).
+  - 비공허: 태양 + 달이 태양만과 다른 texel이 있다. 먼 하늘빛 LUT는 두 광원 CPU와 같고 태양만 CPU와 다르다.
+- **남는 빈칸(후속 RS-T25).** 하늘 pass의 대기 밖 ray march 갈래(`SkyAtmospherePass.rsf`, 카메라가 대기 꼭대기 근처 위)는 광원 수와 무관하게 GPU 시험이 없다. 장면 E 카메라는 대기 안이라 LUT 갈래를 탄다. 같은 `SkyIntegrate`를 capture 시험이 GPU에서 덮는다. CPU 참조 `EvaluateSkyAtmospherePixel`의 대기 밖 갈래는 단위 시험 `SkyAtmosphere_SecondLight`가 대칭·선형으로 덮는다(리뷰 반영). GPU 대기 밖 view 대조는 RS-T25로 둔다.
+- **영향.** 장면 E 다른 프레임과 월드 화면은 대기 광원 1이 없어 바뀌지 않는다. 엔진 셰이더만 바뀌므로 엔진 쿠킹을 다시 한다(머티리얼 pass 파라미터는 그대로).
+
+#### 28.9.1 RS5g2 구현(개정 241)
+
+- **셰이더.** `SkyAtmosphereCommon.rsh`에 광원 하나의 표본 source(`SkyLightSampleSource`)와 지면 반사(`SkyLightGroundLuminance`)를 함수로 뺐다. `SkyIntegrate`는 광원 0을 늘, 광원 1을 `useLight1`일 때 더한다. `SkyLightIntegration(light0Direction, light1Direction)`을 부르는 곳 다섯이 모두 두 방향을 넘긴다(sky view LUT는 둘 다 기준 축으로 돌린다).
+- **CPU.** `SkyAtmosphere.cpp`도 같은 함수 둘과 `SetSkyIntegrationLights`(조도 = 우주 조도 × skyAndAerialPerspectiveLuminanceFactor, 광원 1은 있을 때만)를 둔다. `BuildSkyViewLut`·`BuildSkyAerialPerspectiveVolume`·`ComputeSkyDistantLight`는 광원 둘 배열을 받는다. 상수 w 값은 `SkyAtmosphereLightPresent`(1)다.
+- **렌더러.** 상수 w 말고 바뀐 것이 없다. sky light capture도 같은 view 상수를 쓴다.
+- **시험.**
+  - 단위 `SkyAtmosphere_SecondLight`: 먼 하늘빛·sky view LUT·AP 볼륨(위로 향한 원뿔 행렬)·대기 밖 카메라(지면 + 100 km, 윗면을 스치는 시선 셋과 바로 아래) 하늘 픽셀 ray march의 대칭과 선형, a·transmittance가 같음, 상수 w.
+  - 장면 E·MSAA 장면 대기 프레임에 대기 광원 1을 더했다. 기존 대조는 모두 두 광원 CPU 참조로 통과한다. 광원 1을 뺀 CPU와 다른 채널 수는 sky view 59904, AP 49152, 먼 하늘빛 3이다(장치 8개 모두).
+  - sky light (i): 대칭·선형 어긋남 0, 달이 바꾼 texel 18432. 먼 하늘빛은 GPU (0.11169, 0.20081, 0.35718), CPU (0.11177, 0.20104, 0.35764)다.
+  - 결과(2026-12-12): renderer self-test PASS(lavapipe 포함 8장치). 엔진·TestContent를 다시 쿠킹했다(엔진 셰이더만 바뀜).
+- **구현 리뷰(개정 242).** 중요 없음. 사소 넷을 반영했다: 대기 밖 Evaluate·AP 볼륨 대칭·선형 단위 시험, 28.9절 w 문장의 시점, 헤더 사용 예의 광원 배열. 사소 다섯째(`SkyIntegrate`가 광원 1 위상을 `useLight1`과 상관없이 ray마다 한 번 계산)는 비용이 ray당 상수 몇 개라 그대로 둔다.

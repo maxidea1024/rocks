@@ -1,7 +1,11 @@
 #pragma once
 
+#include <EditorFramework/Shell/AssetPickerDialogArgs.h>
+#include <EditorFramework/Shell/AssetPickerExtension.h>
+
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -12,6 +16,11 @@ namespace rocks::editor {
 
 class AssetBrowsingProvider;
 class PanelHost;
+class ShellExtensions;
+
+// 에셋 선택기 대화상자의 client 크기다(Docs/Design/RocksStrata 33.13절 4 — 경로 트리가 없어
+// UE 1152×648보다 작다).
+inline constexpr Vec2 AssetPickerDialogSize{800.0f, 560.0f};
 
 // 셸의 에셋 브라우저 연결이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5, 20.10절 STD162 — UE
 // GEditor->GetContentBrowserSelections·SyncBrowserToObjects, FContentBrowserSingleton의 주
@@ -74,6 +83,24 @@ public:
     // provider 오류.
     Result<void> ShowAsset(AssetId asset) noexcept;
 
+    // 에셋 선택기 재료다(Docs/Design/RocksStrata 33.13절 4 — 셸이 시작 때 한 번 준다). extensions는
+    // 선택기 공장 등록부, args는 선택기 재료(lease는 비운다 — 등록부가 채운다)다. 둘 다 이 객체보다
+    // 오래 산다. null이면 선택기를 만들지 않는다.
+    void SetPickerSource(ShellExtensions* extensions, AssetPickerArgs&& args) noexcept;
+
+    // 선택기를 만들 수 있는지다(재료와 공장이 있음).
+    bool CanMakeAssetPicker() const noexcept;
+
+    // config로 에셋 선택기 Element를 만든다(UE CreateAssetPicker — Inspector 에셋 칸 메뉴의
+    // Browse). 오류: 재료·공장 없음 NotFound, 공장 오류.
+    Result<SharedPtr<ui::Element>> MakeAssetPicker(AssetPickerConfig&& config) noexcept;
+
+    // owner가 붙은 창 위에 선택기 대화상자를 연다(UE CreateOpenAssetDialog): 제목, 선택기, 단추
+    // "Open"(고른 것이 있을 때만 켬)·"Cancel"이고 크기는 AssetPickerDialogSize다. 두 번 누르기·
+    // Enter는 Open이다. 결과는 args의 onChosen·onCancelled로 한 번 받는다. 오류: 선택기 오류,
+    // 대화상자 오류(모달 서비스 없음 NotReady 등) — 실패하면 아무 콜백도 부르지 않는다.
+    Result<void> OpenAssetPicker(const ui::Element& owner, AssetPickerDialogArgs&& args) noexcept;
+
 private:
     struct Entry {
         explicit Entry(Allocator& allocator) noexcept : panel(allocator) {
@@ -93,6 +120,8 @@ private:
     // 걸린 순서다 — 끝이 주 provider다.
     Array<UniquePtr<Entry>> entries_;
     FallbackRevealer fallback_;
+    ShellExtensions* extensions_ = nullptr;
+    AssetPickerArgs pickerArgs_{};
 };
 
 } // namespace rocks::editor

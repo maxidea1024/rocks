@@ -3,6 +3,7 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
@@ -41,6 +42,8 @@ constexpr TextLiteral RedoText = ui::CommonText::Redo;
 constexpr TextLiteral RedoTitleText = Loc("Levels.Menu.RedoTitle", "Redo {Title}");
 // LevelAsset 종류의 표시 이름이다(33장 STD148 — UE "Level").
 constexpr TextLiteral LevelKindText = Loc("AssetKind.LevelAsset", "Level");
+// Open Level 대화상자 제목이다(UE FileHelpers "Open Level").
+constexpr TextLiteral OpenLevelTitleText = Loc("Levels.Dialog.OpenLevelTitle", "Open Level");
 constexpr TextLiteral PromptTitleText = Loc("Levels.Prompt.Title", "Save Changes");
 constexpr TextLiteral PromptMessageText =
     Loc("Levels.Prompt.Message", "Save changes to ''{Name}''?");
@@ -136,6 +139,20 @@ Result<void> ShellLevels::Initialize(const ui::CommandSet& generic, const ui::Co
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { (void)self->SaveLevel(); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanSave(); })});
+    if (added) {
+        added = mainFrameList.Value()->Map(
+            MainFrameOpenLevelCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                 if (auto opened = self->OpenLevelDialog(); !opened) {
+                     Log::Warning(LogEditorFramework,
+                                  "The Open Level dialog could not be opened ({Error})",
+                                  ErrorCodeName(opened.Error()));
+                 }
+             }),
+             .canExecute = Delegate<bool()>::CreateLambda(
+                 [self]() noexcept { return self->CanOpenLevelDialog(); })});
+    }
+
     if (added) {
         added = genericList.Value()->Map(
             GenericUndoCommand,
@@ -301,6 +318,44 @@ Result<AssetId> ShellLevels::CreateLevel(const AssetCreateArgs& args) noexcept {
     }
 
     return Result<AssetId>::Success(report.id);
+}
+
+bool ShellLevels::CanOpenLevelDialog() const noexcept {
+    return !choosingLevel_ && anchor_ && browsing_ != nullptr && browsing_->CanMakeAssetPicker();
+}
+
+Result<void> ShellLevels::OpenLevelDialog() noexcept {
+    if (choosingLevel_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!CanOpenLevelDialog()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // UE FOpenAssetDialogConfig(World 클래스, 한 개 고르기 — FileHelpers.cpp 2940행)다.
+    const TypeId levelType = GeneratedType<LevelAsset>::Id();
+    ShellLevels* self = this;
+    choosingLevel_ = true;
+    auto opened = browsing_->OpenAssetPicker(
+        *anchor_,
+        {.title = Text(OpenLevelTitleText),
+         .config = {.types = Span<const TypeId>(&levelType, 1),
+                    .selection = AssetPickerSelectionMode::Single},
+         .onChosen = AssetPickerCallback::CreateLambda([self](Span<const AssetId> ids) noexcept {
+             self->choosingLevel_ = false;
+             if (!ids.IsEmpty()) {
+                 // 실패는 OpenLevel이 오류 대화상자로 알린다.
+                 (void)self->OpenLevel(ids[0]);
+             }
+         }),
+         .onCancelled =
+             Delegate<void()>::CreateLambda([self]() noexcept { self->choosingLevel_ = false; })});
+    if (!opened) {
+        choosingLevel_ = false;
+    }
+
+    return opened;
 }
 
 bool ShellLevels::SaveLevel() noexcept {

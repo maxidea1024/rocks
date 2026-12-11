@@ -8,7 +8,7 @@
 | `TextCatalog` | Engine Runtime(새) | 언어 고르기, catalog 파일(이진·개발 중 JSON5) 읽기와 감시, `TextService`, 변경 알림, 언어별 에셋 판 경로 해석 연결 |
 | `LocalizationTools` | Developer(새) | text-sync·check·export·import·accept·status·fix-ids, C++ 소스 lexer, PO·XLIFF·CSV, 이진 catalog 쓰기. `RocksCommandlet`이 명령을 등록한다 |
 
-Localization은 Core만 의존한다(지금과 같다). 파일·설정·명령줄은 TextCatalog가 다룬다. ICU에 의존하지 않는다(5.5절).
+Localization은 Core만 의존한다(지금과 같다). 파일·설정·명령줄은 TextCatalog가 다룬다. ICU에 의존하지 않는다(5.5절). TextCatalog는 Localization이 공개하는 `TextAllocator()`(문구 allocator — 시험 override를 따른다)를 쓰므로 공개 API에 allocator 인자가 없다(LD15).
 
 ### 8.2 언어 고르기와 사슬
 

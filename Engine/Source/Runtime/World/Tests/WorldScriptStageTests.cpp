@@ -291,6 +291,7 @@ struct StageControl {
     TickPhase inputPhase = TickPhase::Physics;
     TickPhase resumePhase = TickPhase::Physics;
     TickPhase frameEndPhase = TickPhase::Physics;
+    TickPhase crowdPhase = TickPhase::Physics;
     // 프레임 끝 콜백 때의 World 통계(우회 파괴 복구 정리가 끝났는지 본다).
     uint32 actorsAtFrameEnd = 0;
     uint32 pendingAtFrameEnd = 0;
@@ -348,6 +349,12 @@ Result<void> OnScriptFrameEnd(World& world, const TickContext& context, void*) n
 
 Result<void> OnPhysicsResults(World&, const TickContext& context, void*) noexcept {
     Record('P', Mark(context));
+    return Result<void>::Success();
+}
+
+Result<void> OnCrowdUpdate(World&, const TickContext& context, void*) noexcept {
+    Record('N', Mark(context));
+    control.crowdPhase = context.phase;
     return Result<void>::Success();
 }
 
@@ -504,6 +511,54 @@ TEST(WorldScriptStage_SpawnDestroyAndFailure) {
     CHECK(LogIs("IxCuR!ClE!"));
     CHECK(world.Stats().engineStageFailures == failuresBefore + 1);
     control.failInput = false;
+    REQUIRE(world.Shutdown());
+}
+
+// 15.4절 ERD121: CrowdUpdate는 PrePhysics 시작 — 입력·시작 처리 뒤, PrePhysics Tick 항목 앞이다.
+// 그래서 입력에서 Spawn한 Actor도 그 프레임 crowd 계산 전에 시작한다. pause 중에도 paused 문맥으로
+// 돌고, 단일 스텝 프레임은 pause가 아닌 것으로 돈다. 덤프는 "after starts"로 적는다.
+TEST(WorldScriptStage_CrowdUpdateAfterStarts) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    control = {};
+    control.fixture = &fixture;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    REQUIRE(RegisterScriptStages(world));
+    world.ClearEngineStage(EngineStage::ScriptFixedResume);
+    world.ClearEngineStage(EngineStage::PhysicsResults);
+    REQUIRE(world.SetEngineStage(EngineStage::CrowdUpdate, &OnCrowdUpdate, nullptr));
+    CHECK(world.SetEngineStage(EngineStage::CrowdUpdate, &OnCrowdUpdate, nullptr).Error() ==
+          ErrorCode::AlreadyExists);
+    CHECK(StringView(EngineStageName(EngineStage::CrowdUpdate)) == StringView("CrowdUpdate"));
+    const ObjectHandle b = fixture.Spawn('B', TickPhase::PostPhysics);
+    REQUIRE(!b.IsNull());
+
+    control.spawnOnInput = 'C';
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("I!BsCsN!CuR!BuBlClE!"));
+    CHECK(control.crowdPhase == TickPhase::PrePhysics);
+
+    world.SetPaused(true);
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("IpNpRpEp"));
+    REQUIRE(world.Clock().RequestSingleStep());
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("I!N!CuR!BuBlClE!"));
+    world.SetPaused(false);
+
+    SystemAllocator allocator;
+    String text(allocator);
+    REQUIRE(world.DumpTickGraph(text));
+    CHECK(Has(text, "[engine stage CrowdUpdate after starts registered]"));
+    world.ClearEngineStage(EngineStage::CrowdUpdate);
+    ResetLog();
+    REQUIRE(world.Tick(Frame));
+    CHECK(LogIs("I!CuR!BuBlClE!"));
     REQUIRE(world.Shutdown());
 }
 

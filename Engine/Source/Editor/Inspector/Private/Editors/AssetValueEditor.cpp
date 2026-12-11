@@ -1,9 +1,16 @@
 #include "DefaultValueEditors.h"
-#include "ReferenceValueEditor.h"
+#include "InspectorAssetCombo.h"
+#include "InspectorAssetMenu.h"
 
-// 에셋 참조 값 칸이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5·6 — UE SPropertyEditorAsset의 에셋
-// 모양: 콤보(SPropertyMenuAssetPicker), Use Selected Asset, Browse to Asset). AssetId·Soft 값과
-// 에셋 문서의 객체 참조(고르면 그 에셋을 열어 대표 객체 handle을 쓴다)가 같은 모양이다.
+#include <ToolElements/PropertyGrid/PropertyGridItem.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+
+// 에셋 참조 값 칸이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5·6, 33.13절 5 — UE
+// SPropertyEditorAsset의 에셋 모양: 메뉴 콤보(SPropertyMenuAssetPicker), Use Selected Asset, Browse
+// to Asset). AssetId·Soft 값과 에셋 문서의 객체 참조(고르면 그 에셋을 열어 대표 객체 handle을
+// 쓴다)가 같은 모양이다.
 namespace rocks::editor {
 
 namespace {
@@ -15,102 +22,92 @@ constexpr TextLiteral UseSelectedAssetToolTip =
 constexpr TextLiteral BrowseToAssetToolTip =
     Loc("Inspector.Reference.BrowseToAsset", "Browse to Asset in the Asset Browser");
 
-// 에셋 칸 공용 몫이다(후보·Use Selected·찾아가기 — 값 열쇠는 AssetId).
-struct AssetPickTraits {
-    using Choice = InspectorAssetChoice;
-    using Key = AssetId;
+// 에셋 칸 줄의 자식 순서다(콤보, Use Selected, 찾아가기 — 지어진 뒤 바뀌지 않는다).
+constexpr usize AssetComboChild = 0;
+constexpr usize AssetBrowseChild = 2;
 
-    static constexpr StringView ListVerb = "list the assets for";
-    static constexpr StringView ShowVerb = "show the assets for";
-    static constexpr StringView UseVerb = "use the selected asset for";
-    static constexpr StringView BrowseVerb = "browse to the asset of";
-
-    static Result<void> List(const FieldHandle& handle, Array<Choice>& out) noexcept {
-        return handle.AssetChoices(out);
+// 에셋 칸을 만든다(메뉴 콤보 + Use Selected + 찾아가기 — 읽기 전용이면 콤보·Use Selected를 끄고
+// 찾아가기는 둔다, UE와 같다). 다시 보이기는 콤보 글과 찾아가기 켜짐을 맞춘다.
+Result<InspectorValueCell> MakeAssetCell(const InspectorValueArgs& args) noexcept {
+    auto state = SharedPtr<InspectorAssetMenu>::TryMake(args.allocator, args.allocator, args.handle,
+                                                        args.ui.platform, args.item.readOnly);
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(args.allocator, args.allocator);
+    if (!state || !row) {
+        return Result<InspectorValueCell>::Failure(!state ? state.Error() : row.Error());
     }
 
-    static StringView NameOf(const Choice& choice) noexcept {
-        return choice.displayName.View();
+    auto combo = SharedPtr<InspectorAssetCombo>::TryMake(
+        args.allocator, args.allocator, state.Value(), args.ui.shaper, args.ui.fontSize);
+    if (!combo) {
+        return Result<InspectorValueCell>::Failure(combo.Error());
     }
 
-    static Key KeyOf(const Choice& choice) noexcept {
-        return choice.asset;
+    if (auto ready = combo.Value()->Initialize(); !ready) {
+        return Result<InspectorValueCell>::Failure(ready.Error());
     }
 
-    static Result<Key> Selected(const FieldHandle& handle) noexcept {
-        return handle.SelectedAsset();
+    const SharedPtr<InspectorAssetMenu> shared = state.Value();
+    auto use = MakeValueIconButton(
+        args, ui::icons::Use, Text(UseSelectedAssetToolTip),
+        Delegate<void()>::CreateLambda([shared]() noexcept { shared->UseSelected(); }));
+    auto browse = MakeValueIconButton(
+        args, ui::icons::BrowseContent, Text(BrowseToAssetToolTip),
+        Delegate<void()>::CreateLambda([shared]() noexcept { shared->Browse(); }));
+    if (!use || !browse) {
+        return Result<InspectorValueCell>::Failure(!use ? use.Error() : browse.Error());
     }
 
-    static Result<void> Browse(const FieldHandle& handle) noexcept {
-        return handle.BrowseToAsset();
-    }
-};
-
-// AssetId·Soft 칸이다(값 열쇠는 guid, Soft는 대표 객체).
-struct AssetReferenceTraits : AssetPickTraits {
-    static constexpr StringView WriteVerb = "use the asset for";
-
-    // Soft 값의 객체 경로가 비어 있지 않으면(에셋 안 하위 객체) 고름 없음이다(29.7절 한계).
-    static Key Read(const FieldHandle&, const FieldValue& value, bool& pickable) noexcept {
-        pickable = value.kind != ValueKind::SoftObjectReference || value.string.IsEmpty();
-        return AssetId{.value = value.guid};
+    combo.Value()->SetEnabled(!args.item.readOnly);
+    use.Value()->SetEnabled(!args.item.readOnly);
+    browse.Value()->SetEnabled(shared->CanBrowse());
+    ui::HorizontalStack& line = *row.Value();
+    auto built = line.TryAddChild(combo.Value());
+    if (built) {
+        built = line.SetSlotLayout(*combo.Value(), ui::StackSlot{.rule = ui::StackSizeRule::Fill});
     }
 
-    // Soft는 빈 객체 경로(대표 객체)로 쓴다 — 새 FieldValue의 string은 비어 있다.
-    static Result<void> Write(const FieldHandle&, FieldValue& value, Key key) noexcept {
-        value.guid = key.value;
-        return Result<void>::Success();
+    if (built) {
+        built = line.TryAddChild(use.Value());
     }
-};
 
-// 에셋 문서의 객체 참조 칸이다(세부 6 — 값 열쇠는 값 handle이 든 패키지 에셋, 고르면 그 에셋을
-// 열어 대표 객체 handle을 쓴다).
-struct AssetObjectTraits : AssetPickTraits {
-    static constexpr StringView WriteVerb = "open the asset for";
+    if (built) {
+        built = line.SetSlotBefore(*use.Value(), InspectorValueButtonGap);
+    }
 
-    // 대표 객체가 아니면(하위 객체) 고름 없음, 패키지를 모르면 열쇠도 없다(찾아가기 꺼짐).
-    static Key Read(const FieldHandle& handle, const FieldValue& value, bool& pickable) noexcept {
-        bool representative = false;
-        auto asset = handle.AssetOfObject(value.reference, representative);
-        if (!asset) {
-            pickable = false;
-            return AssetId{};
+    if (built) {
+        built = line.TryAddChild(browse.Value());
+    }
+
+    if (!built) {
+        return Result<InspectorValueCell>::Failure(built.Error());
+    }
+
+    const auto sync = [](ui::Element& element, const InspectorValueArgs&) noexcept {
+        auto* shown = ui::ElementCast<ui::HorizontalStack>(&element);
+        if (shown == nullptr || shown->ChildCount() <= AssetBrowseChild) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
-        pickable = value.reference.IsNull() || representative;
-        return asset.Value();
-    }
-
-    static Result<void> Write(const FieldHandle& handle, FieldValue& value, Key key) noexcept {
-        if (key.IsNull()) {
-            value.reference = ObjectHandle{};
-            return Result<void>::Success();
+        auto* picker = ui::ElementCast<InspectorAssetCombo>(shown->ChildAt(AssetComboChild));
+        if (picker == nullptr || !picker->Menu()) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
-        auto object = handle.OpenAssetObject(key);
-        if (!object) {
-            return Result<void>::Failure(object.Error());
-        }
-
-        value.reference = object.Value();
-        return Result<void>::Success();
-    }
-};
-
-ReferenceCellLook AssetCellLook() noexcept {
-    return ReferenceCellLook{.useToolTip = Text(UseSelectedAssetToolTip),
-                             .browseToolTip = Text(BrowseToAssetToolTip),
-                             .browseIcon = ui::icons::BrowseContent};
+        shown->ChildAt(AssetBrowseChild)->SetEnabled(picker->Menu()->CanBrowse());
+        return picker->Refresh();
+    };
+    return Result<InspectorValueCell>::Success(
+        InspectorValueCell{.element = row.Value(), .sync = InspectorValueSync::CreateLambda(sync)});
 }
 
 } // namespace
 
 Result<InspectorValueCell> MakeAssetValue(const InspectorValueArgs& args) noexcept {
-    return MakeReferenceValue<AssetReferenceTraits>(args, AssetCellLook());
+    return MakeAssetCell(args);
 }
 
 Result<InspectorValueCell> MakeAssetObjectValue(const InspectorValueArgs& args) noexcept {
-    return MakeReferenceValue<AssetObjectTraits>(args, AssetCellLook());
+    return MakeAssetCell(args);
 }
 
 } // namespace rocks::editor

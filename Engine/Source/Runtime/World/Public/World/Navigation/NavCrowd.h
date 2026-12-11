@@ -16,8 +16,10 @@ struct NavQueryFilter;
 // 설정이 꺼졌으면 null). crowd는 기본 agent(설정 agent 0)의 navmesh 하나를 쓴다(ND37).
 //
 // 호출 시점(ND45): 이동 요청·Pause·Resume·매개변수 갱신은 바로 반영하고 성공 여부를 돌려준다(crowd
-// Tick 안 알림에서 불러도 된다). 등록·해제는 Tick 안이면 Tick 끝에 반영한다. 모르는 id·crowd에 들지
-// 못한 agent(ND40)의 요청은 거짓이다.
+// Tick 안 알림에서 불러도 된다). 등록은 Tick 안이면 Tick 끝에 crowd에 넣는다. 해제는 늘 바로 접점을
+// 끊는다(돌아온 뒤 agent 객체를 풀어도 된다). 모르는 id·crowd에 들지 못한 agent(ND40)의 요청은
+// 거짓이다. navmesh가 바뀐 뒤 다음 crowd Tick 전까지는 요청이 거짓이다(crowd는 Tick 처음에 다시
+// 만든다).
 //
 // 사용 예:
 //   if (NavCrowd* crowd = navigation->Crowd()) {
@@ -65,7 +67,8 @@ public:
     virtual bool IsAgentValid(NavCrowdAgentId id) const noexcept = 0;
     // 가까운 이웃 agent 수다(UE GetNumNearbyAgents — 모르는 id는 0).
     virtual int32 NearbyAgentCount(NavCrowdAgentId id) const noexcept = 0;
-    // 가까운 이웃 agent 위치를 out에 채우고(비운 뒤) 수를 돌려준다(UE GetNearbyAgentLocations).
+    // 가까운 이웃 agent 위치를 out 끝에 붙이고 붙인 수를 돌려준다(UE GetNearbyAgentLocations —
+    // 시뮬레이션 agent만, 아니면 0).
     virtual int32 NearbyAgentLocations(NavCrowdAgentId id, Array<Vec3d>& out) const noexcept = 0;
     // 등록한 agent 수다(crowd에 들지 못한 agent 포함).
     virtual uint32 AgentCount() const noexcept = 0;

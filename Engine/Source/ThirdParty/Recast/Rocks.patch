@@ -483,7 +483,7 @@ index cebe26b..e2f1623 100644
  struct dtSegInterval
  {
 diff --git a/DetourCrowd/Include/DetourCrowd.h b/DetourCrowd/Include/DetourCrowd.h
-index 854546f..4d25ab7 100644
+index 854546f..a9641e3 100644
 --- a/DetourCrowd/Include/DetourCrowd.h
 +++ b/DetourCrowd/Include/DetourCrowd.h
 @@ -25,6 +25,7 @@
@@ -591,7 +591,7 @@ index 854546f..4d25ab7 100644
  
  	float m_maxAgentRadius;
  
-@@ -227,12 +270,27 @@ class dtCrowd
+@@ -227,11 +270,24 @@ class dtCrowd
  
  	dtNavMeshQuery* m_navquery;
  
@@ -608,18 +608,16 @@ index 854546f..4d25ab7 100644
  	void updateMoveRequest(const float dt);
  	void checkPathValidity(dtCrowdAgent** agents, const int nagents, const float dt);
  
- 	inline int getAgentIndex(const dtCrowdAgent* agent) const  { return (int)(agent - m_agents); }
- 
+-	inline int getAgentIndex(const dtCrowdAgent* agent) const  { return (int)(agent - m_agents); }
 +	// ROCKS: the filter slot of an agent and its heuristic scale.
 +	inline const dtQueryFilter* agentFilter(const dtCrowdAgent* agent) const { return m_filters[agent->params.queryFilterType]; }
 +	inline float agentHeuristicScale(const dtCrowdAgent* agent) const { return m_filterHeuristicScales[agent->params.queryFilterType]; }
 +	// ROCKS: drops the agent path queue request (the queue keeps the filter pointer of the request).
 +	void cancelPathRequest(dtCrowdAgent* agent);
-+
+ 
  	bool requestMoveTargetReplan(const int idx, dtPolyRef ref, const float* pos);
  
- 	void purge();
-@@ -251,7 +309,24 @@ public:
+@@ -251,7 +307,24 @@ public:
  	/// Sets the shared avoidance configuration for the specified index.
  	///  @param[in]		idx		The index. [Limits: 0 <= value < #DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS]
  	///  @param[in]		params	The new configuration.
@@ -645,7 +643,7 @@ index 854546f..4d25ab7 100644
  
  	/// Gets the shared avoidance configuration for the specified index.
  	///  @param[in]		idx		The index of the configuration to retreive. 
-@@ -276,13 +351,79 @@ public:
+@@ -276,13 +349,79 @@ public:
  	/// Adds a new agent to the crowd.
  	///  @param[in]		pos		The requested position of the agent. [(x, y, z)]
  	///  @param[in]		params	The configutation of the agent.
@@ -728,12 +726,17 @@ index 854546f..4d25ab7 100644
  
  	/// Removes the agent from the crowd.
  	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
-@@ -315,15 +456,30 @@ public:
+@@ -315,15 +454,42 @@ public:
  	/// Updates the steering and positions of all agents.
  	///  @param[in]		dt		The time, in seconds, to update the simulation. [Limit: > 0]
  	///  @param[out]	debug	A debug object to load with debug information. [Opt]
 +	/// ROCKS: runs cacheActiveAgents and the steps below in the upstream order.
  	void update(const float dt, dtCrowdAgentDebugInfo* debug);
+-	
+-	/// Gets the filter used by the crowd.
+-	/// @return The filter used by the crowd.
+-	inline const dtQueryFilter* getFilter(const int i) const { return (i >= 0 && i < DT_CROWD_MAX_QUERY_FILTER_TYPE) ? &m_filters[i] : 0; }
+-	
 +
 +	/// ROCKS: The update split into steps a crowd manager calls in its own order (Unreal Engine;
 +	/// Docs/Design/Navigation 7.1). cacheActiveAgents collects the active agents the steps use.
@@ -750,13 +753,21 @@ index 854546f..4d25ab7 100644
 +	/// ROCKS: Unreal Engine off-mesh move: the agent moves itself at its maximum speed and the move ends within 5 cm
 +	/// (2D) of the end point or past it, within half the agent height. Called instead of #updateStepOffMeshAnim.
 +	void updateStepOffMeshVelocity(const float dt, dtCrowdAgentDebugInfo* debug);
- 	
++
++	/// ROCKS: The agents collected by the last #cacheActiveAgents call, for a crowd manager that walks them in its own
++	/// steps (Unreal Engine; Docs/Design/Navigation 7.6 NV7b2a). #addAgent and #removeAgent do not change the list: a
++	/// removed agent stays listed with active false until the next #cacheActiveAgents.
++	inline dtCrowdAgent** getActiveAgents() { return m_activeAgents; }
++	inline int getNumActiveAgents() const { return m_numActiveAgents; }
++	/// ROCKS: The index of an agent of this crowd (public in Unreal Engine; upstream keeps it private).
++	inline int getAgentIndex(const dtCrowdAgent* agent) const  { return (int)(agent - m_agents); }
++
++	/// ROCKS: The off-mesh link animations, indexed like the agents (Unreal Engine getAgentAnims). An entry is in use
++	/// while its active flag is set.
++	inline const dtCrowdAgentAnimation* getAgentAnims() const { return m_agentAnims; }
++
  	/// Gets the filter used by the crowd.
  	/// @return The filter used by the crowd.
--	inline const dtQueryFilter* getFilter(const int i) const { return (i >= 0 && i < DT_CROWD_MAX_QUERY_FILTER_TYPE) ? &m_filters[i] : 0; }
--	
--	/// Gets the filter used by the crowd.
--	/// @return The filter used by the crowd.
 -	inline dtQueryFilter* getEditableFilter(const int i) { return (i >= 0 && i < DT_CROWD_MAX_QUERY_FILTER_TYPE) ? &m_filters[i] : 0; }
 +	/// ROCKS: the filter in slot @p i, or null for a slot never used. A slot no active agent uses may keep the
 +	/// pointer of a filter that is gone; do not dereference it.
@@ -764,7 +775,7 @@ index 854546f..4d25ab7 100644
  
  	/// Gets the search halfExtents [(x, y, z)] used by the crowd for query operations. 
  	/// @return The search halfExtents used by the crowd. [(x, y, z)]
-@@ -341,6 +497,9 @@ public:
+@@ -341,6 +507,9 @@ public:
  	/// @return The crowd's proximity grid.
  	const dtProximityGrid* getGrid() const { return m_grid; }
  

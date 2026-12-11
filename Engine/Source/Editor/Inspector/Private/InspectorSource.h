@@ -145,6 +145,20 @@ public:
     Result<AssetId> AssetOfObject(uint64 key, ObjectHandle object,
                                   bool& representative) const noexcept;
     Result<ObjectHandle> OpenAssetObject(uint64 key, AssetId asset) const noexcept;
+    Result<bool> AcceptsAsset(uint64 key, AssetId asset) const noexcept;
+    Result<void> AssetDisplayName(uint64 key, AssetId asset, String& out) const noexcept;
+    Result<void> AssetReference(uint64 key, String& out) const noexcept;
+    Result<AssetId> ParseAsset(uint64 key, StringView text) const noexcept;
+    bool CanEditAsset(uint64 key) const noexcept;
+    Result<void> EditAsset(uint64 key) const noexcept;
+    // 지금 에셋 문맥이다(FieldHandle::AssetBrowsing).
+    const InspectorAssetContext& AssetContext() const noexcept {
+        return assets_;
+    }
+
+    // key 행 값의 에셋이다(객체 참조는 값 객체가 든 패키지 에셋 — 대상마다 다르거나 비면
+    // NotFound).
+    Result<AssetId> CurrentAsset(uint64 key) const noexcept;
     Result<InspectorValueState> ReadField(uint64 key, FieldValue& out) const noexcept;
     bool CanWrite(uint64 key) const noexcept;
     Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
