@@ -236,7 +236,7 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
   - 원본은 값 부품 종류대로 폭을 준다.
     - 갤러리 Details 견본: Transform 세 행 375, bool, 숫자, Mobility 콤보, Tint 색, 글자, Notes 여러 줄, 구조체 머리(Body Setup·Response) 0·130, 원소 글자.
     - Project Settings: 글자·체크·콤보·숫자, 지도 고르기는 자산(UE 지도 자산 고르기), 원소 글자.
-    - Inspector(RocksStrata 29장): `Describe`가 행 값 형식으로 고른다. bool·숫자(uint8은 byte)·글자·이름·열거·클래스·객체 참조·InstancedStruct는 위 표를 쓴다. Text·Guid·AssetId·Digest256 읽기 전용은 글자 폭이다. Vec2·IntVec2는 250, Vec3·IntVec3·Rotator는 375, Vec4·Quat는 500이다. Color·LinearColor는 125이고, 공장 없는 struct 머리는 0·130이다. Set 원소 키 글자는 글자 폭이다. Optional은 안쪽 형식 폭이다. 등록부에 사용자 struct 공장만 있는 형식은 기본 125·125다(UE 사용자 정의 행 기본과 같다). 공장이 폭을 직접 고르는 것은 후속이다(UE `ValueContent().MinDesiredWidth`).
+    - Inspector(RocksStrata 29장): `Describe`가 행 값 형식으로 고른다. bool·숫자(uint8은 byte)·글자·이름·열거·클래스·객체 참조·InstancedStruct는 위 표를 쓴다. Text·Guid·Digest256 읽기 전용은 글자 폭이고 AssetId·Soft 참조는 에셋 칸 폭이다(RocksStrata 29장 ST6b3d3 — AssetId가 에셋 칸이 됐다). Vec2·IntVec2는 250, Vec3·IntVec3·Rotator는 375, Vec4·Quat는 500이다. Color·LinearColor는 125이고, 공장 없는 struct 머리는 0·130이다. Set 원소 키 글자는 글자 폭이다. Optional은 안쪽 형식 폭이다. 등록부에 사용자 struct 공장만 있는 형식은 기본 125·125다(UE 사용자 정의 행 기본과 같다). 공장이 폭을 직접 고르는 것은 후속이다(UE `ValueContent().MinDesiredWidth`).
 - 시험:
   - `ToolElements_PropertyGridValueWidth`: 넓은 열에서 기본 행 값은 왼쪽 125 폭이다. 글자 행은 내용 따라 125–600 사이다. 최소 ≥ 최대면 최대를 무시한다. 좁은 열에서는 열 폭으로 준다. 배열 머리는 170이다.
   - Inspector `Describe` 폭 표 시험이 있다.

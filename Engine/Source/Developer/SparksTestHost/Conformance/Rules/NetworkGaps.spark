@@ -20,7 +20,7 @@ class Lamp : ScriptableComponent {
     @save var Counts: Map<string, int> = [];
     @save var Seen: Set<Tag>;
     @save var Words = Labels();
-    @save var Impact: Hit?;
+    @save var Impact: HitResult?;
     @save var Params: SpawnParams?;
     @save var Channel = CollisionChannel.Camera;
     @net var User: Interactable?;

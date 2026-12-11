@@ -290,6 +290,24 @@ void BroadcastActorOverlap(World& world, ObjectHandle actor, ObjectHandle other,
     });
 }
 
+// 외부 물리 관찰자에 쌍의 한쪽을 넘긴다(ScriptRuntime 15장 19.9절 f3-D4 — 컴포넌트 이벤트 바로
+// 뒤, 같은 조건).
+void NotifyExternal(World& world, ExternalPhysicsNoticeKind kind, ObjectHandle actor,
+                    ObjectHandle myComponent, ObjectHandle otherActor, ObjectHandle otherComponent,
+                    const HitResult* hit = nullptr) noexcept {
+    ExternalPhysicsNotice notice;
+    notice.kind = kind;
+    notice.actor = actor;
+    notice.myComponent = myComponent;
+    notice.otherActor = otherActor;
+    notice.otherComponent = otherComponent;
+    if (hit != nullptr) {
+        notice.hit = *hit;
+    }
+
+    world.NotifyExternalPhysics(notice);
+}
+
 // hit 한쪽을 알린다(UE AActor::InternalDispatchBlockingHit — Actor.cpp:3525-3551,
 // DispatchPhysicsCollisionHit — 7.1.14절): Actor가 알림을 받을 수 있으면 OnHit, 그 뒤에도 받을 수
 // 있으면 actorHit, 컴포넌트가 아직 살아 있으면 componentHit다(hook이 자기를 파괴하면 이어지는
@@ -317,6 +335,8 @@ void NotifyHitSide(World& world, ObjectHandle actor, ObjectHandle myComponent,
                                                  PrimitiveRef(myComponent), ActorRef(otherActor),
                                                  PrimitiveRef(otherComponent), normalImpulse, hit);
             });
+        NotifyExternal(world, ExternalPhysicsNoticeKind::Hit, actor, myComponent, otherActor,
+                       otherComponent, &hit);
     }
 }
 
@@ -1651,6 +1671,7 @@ void PrimitiveComponent::BeginComponentOverlap(const PendingOverlap& overlap) no
     componentOverlapBegan.Broadcast({world.Objects(), world.Access(), self}, PrimitiveRef(self),
                                     ActorRef(otherActor), PrimitiveRef(other), overlap.fromSweep,
                                     overlap.hit);
+    NotifyExternal(world, ExternalPhysicsNoticeKind::OverlapBegin, owner, self, otherActor, other);
     // 상대에게는 sweep이면 뒤집은 hit(이 쪽이 움직였다), 아니면 같은 hit다(UE).
     HitResult otherHit = overlap.hit;
     if (overlap.fromSweep) {
@@ -1665,6 +1686,8 @@ void PrimitiveComponent::BeginComponentOverlap(const PendingOverlap& overlap) no
                                                    PrimitiveRef(other), ActorRef(owner),
                                                    PrimitiveRef(self), overlap.fromSweep, otherHit);
         });
+        NotifyExternal(world, ExternalPhysicsNoticeKind::OverlapBegin, otherActor, other, owner,
+                       self);
     }
 
     if (newActorPair) {
@@ -1704,6 +1727,8 @@ void PrimitiveComponent::EndComponentOverlap(ObjectHandle other) noexcept {
     if (CanNotifyComponent(world, self, destroying)) {
         componentOverlapEnded.Broadcast({world.Objects(), world.Access(), self}, PrimitiveRef(self),
                                         ActorRef(otherOwner), PrimitiveRef(other));
+        NotifyExternal(world, ExternalPhysicsNoticeKind::OverlapEnd, owner, self, otherOwner,
+                       other);
     }
 
     if (CanNotifyComponent(world, other, false)) {
@@ -1712,6 +1737,8 @@ void PrimitiveComponent::EndComponentOverlap(ObjectHandle other) noexcept {
                                                    PrimitiveRef(other), ActorRef(owner),
                                                    PrimitiveRef(self));
         });
+        NotifyExternal(world, ExternalPhysicsNoticeKind::OverlapEnd, otherOwner, other, owner,
+                       self);
     }
 
     if (owner == otherOwner || IsOverlappingActor(world, owner, otherOwner)) {
@@ -1820,6 +1847,30 @@ void PrimitiveComponent::DispatchPhysicsHit(World& world, const PhysicsContactHi
 
     NotifyHitSide(world, hit.myActor, hit.myComponent, hit.otherActor, hit.otherComponent, true,
                   hit.normalImpulse, hit.hit);
+}
+
+void PrimitiveComponent::DispatchPhysicsContactChange(World& world,
+                                                      const PhysicsContactChange& change) noexcept {
+    // 앞선 이벤트가 받는 컴포넌트·Actor를 파괴했을 수 있다(hit와 같다).
+    const PhysicsContactHit& contact = change.contact;
+    if (!CanNotifyComponent(world, contact.myComponent, false) ||
+        !CanNotifyActor(world, contact.myActor, false)) {
+        return;
+    }
+
+    (void)world.With<PrimitiveComponent>(
+        contact.myComponent, [&](PrimitiveComponent& component) noexcept {
+            const EventContext context{world.Objects(), world.Access(), contact.myComponent};
+            if (change.began) {
+                component.componentContactBegan.Broadcast(
+                    context, PrimitiveRef(contact.myComponent), ActorRef(contact.otherActor),
+                    PrimitiveRef(contact.otherComponent), contact.hit);
+            } else {
+                component.componentContactEnded.Broadcast(
+                    context, PrimitiveRef(contact.myComponent), ActorRef(contact.otherActor),
+                    PrimitiveRef(contact.otherComponent));
+            }
+        });
 }
 
 Result<void> PrimitiveComponent::ApplyPhysicsTransform(const Vec3d& location,

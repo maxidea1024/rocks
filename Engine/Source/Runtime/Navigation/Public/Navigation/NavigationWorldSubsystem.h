@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/TypeKey.h>
 #include <Navigation/NavRuntimeGeneration.h>
 #include <Navigation/NavAgentConfig.h>
@@ -11,6 +12,10 @@
 
 namespace rocks {
 
+namespace navigation {
+struct NavDynamicState;
+} // namespace navigation
+
 // World의 내비게이션 시스템이다(UE UNavigationSystemV1 — Docs/Design/Navigation 4.6절 NV2e).
 // 호스트가 World Subsystem 목록에 넣는다(이름 "Navigation" — 물리와 같다). Game·Tryout·Editor
 // World에 생긴다. Initialize에서 World에 NavigationSystem으로 꽂고 Deinitialize에서 뗀다.
@@ -19,11 +24,12 @@ namespace rocks {
 // - 빌드: Game·Tryout은 BeginPlay에서 NavMeshBoundsVolume 경계 안의 관여 Primitive 형상으로
 // agent마다
 //   짓는다(World GC scheduler로 tile 병렬). Editor World는 처음에는 Rebuild()를 부를 때만 짓는다.
-//   어느 World든 한 번 지은 뒤에는 형상 바뀜 통지가 있으면 다음 Tick에 모두 다시 짓는다(한 Tick의
-//   통지는 한 번, 짓기 전 통지는 첫 빌드가 담는다 — NV4가 dirty tile로 바꾼다). 경계 volume의
-//   생김·바뀜은 통지가 없다(NV4). 수집이 실패하면(할당) Warning 뒤 다음 Tick에 다시 짓는다. agent
-//   하나의 빌드 실패는 Warning 뒤 그 agent의 이전 navmesh를 둔다(처음이면 없음). 다른 agent는
-//   계속한다.
+//   수집이 실패하면(할당) Warning 뒤 다음 Tick에 다시 짓는다. agent 하나의 빌드 실패는 Warning 뒤
+//   그 agent의 이전 navmesh를 둔다(처음이면 없음). 다른 agent는 계속한다.
+// - 실행 중 갱신(4.10절 NV4a3a): runtimeGeneration이 Static이 아니면(Editor World는 늘 Dynamic)
+//   전체 빌드 때 nav element 색인을 채우고, 받는 종류의 등록·해제·이동·값 바뀜이 dirty 영역을
+//   쌓는다. Tick은 영역을 agent마다 대기 tile로 바꾸고 agent마다 앞에서 8개를 다시 지어 한 묶음으로
+//   commit한다(판 + 1). 경계 volume 바뀜과 색인·commit 실패는 다음 Tick 전체 다시 짓기다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
 //   종류별로 한 번). 고른 navmesh가 없으면 NavMesh 빈 상태의 결과다(경로·raycast Error, 투영·임의
 //   점 NotReady). Initialize 전·Deinitialize 뒤 질의도 같다.
@@ -87,6 +93,14 @@ public:
         return buildCount_;
     }
 
+    // 실행 중 갱신이 다시 지어 commit한 tile 수다(시험·진단 — 빈 tile 포함, 모든 agent 합).
+    uint64 TileRebuildCount() const noexcept {
+        return tileRebuildCount_;
+    }
+
+    // 다시 짓기를 기다리는 tile 수다(모든 agent 합 — Static이면 0).
+    usize PendingTileCount() const noexcept;
+
     // properties가 고르는 agent 번호다(SelectNavAgent — 모르는 이름·크기는 종류별로 한 번 Warning).
     usize SelectAgent(const NavAgentProperties& properties) noexcept;
 
@@ -109,6 +123,14 @@ private:
     NavMesh& Selected(const NavAgentProperties& properties) noexcept;
     // BeginPlay·Tick 빌드가 실패했을 때 다음 Tick에 다시 짓게 한다.
     void RetryOnNextTick(const char* when, ErrorCode error) noexcept;
+    // 실행 중 갱신이 실패했을 때(색인·대기·commit) Warning 뒤 다음 Tick 전체 다시 짓기를 건다.
+    void RequestFullRebuild(const char* reason, ErrorCode error) noexcept;
+    // 색인을 비우고 components(handle 순)로 다시 채운다(표지도 다시 맞춘다). 영역·대기를 비운다.
+    Result<void> FillIndex(Span<const ObjectHandle> components) noexcept;
+    // 쌓인 dirty 영역을 agent마다 대기 tile로 바꾼다.
+    void QueueDirtyTiles() noexcept;
+    // agent마다 대기 tile을 앞에서 몇 개 다시 지어 commit한다.
+    void RebuildPendingTiles() noexcept;
 
     World* world_ = nullptr;
     Array<NavAgentConfig> agents_;
@@ -116,13 +138,17 @@ private:
     NavAreaTable areas_;
     // 지원 agent가 없을 때(Initialize 전·Deinitialize 뒤) 질의가 쓰는 빈 navmesh다.
     NavMesh empty_;
+    // Static이 아니면 Initialize가 만든다(색인·dirty 영역·agent별 대기 tile).
+    UniquePtr<navigation::NavDynamicState> dynamic_;
     uint64 buildCount_ = 0;
+    uint64 tileRebuildCount_ = 0;
     NavRuntimeGeneration runtimeGeneration_ = NavRuntimeGeneration::Static;
     bool skipHeightCheck_ = false;
     // Static에서 바뀜을 버린 것을 알렸다(처음 한 번 Info).
     bool staticNoticeLogged_ = false;
     bool built_ = false;
-    bool dirty_ = false;
+    // 다음 Tick에 전체를 다시 짓는다(빌드 실패 재시도·경계 바뀜·갱신 실패).
+    bool fullRebuildRequested_ = false;
     bool warnedUnknownName_ = false;
     bool warnedUnknownSize_ = false;
 };

@@ -9,6 +9,7 @@
 
 namespace rocks {
 
+class ScriptRuntime;
 class ScriptSession;
 
 // Sparks를 World에 잇는 WorldSubsystem이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절
@@ -28,6 +29,11 @@ class ScriptSession;
 // (ScriptFixedResume)을, EndPlay(BeginPlay 없이 끝나면 Deinitialize)가 역순 Disable·Destroy를
 // 부른다. runtime의 Start 완료·Tick 중지 관찰자를 자기 것으로 바꿔 service handle을 가로채고 그
 // 밖은 World로 넘긴다.
+//
+// 물리 이벤트 batch다(15-EI3f 19.9절 f3-D5): Initialize가 World 외부 물리 관찰자를 두고 overlap
+// 시작·끝 통지를 값으로 쌓는다. ScriptResume의 재개 앞에서 쌓인 통지를 떼어 내 단계를 열고, 통지의
+// 자기 Actor에 붙은 Sparks instance(Actor 먼저, 그다음 컴포넌트 추가 순)에 TriggerEnter·
+// TriggerExit hook을 부른다(전달 중 생긴 통지는 다음 batch다).
 //
 // 만드는 World: Game·Tryout 종류만(편집·미리보기 World의 Sparks runtime은 EI6·Strata 단계).
 // runtime의 해제는 소유 계층이 World::Shutdown 뒤 ScriptSession::EndWorld로 한다(Deinitialize는
@@ -138,6 +144,10 @@ private:
     // runtime 관찰자(f2b-D4 — user는 이 subsystem): service handle은 자기 상태로, 그 밖은 World로.
     static void OnStartDone(void* user, ObjectHandle handle) noexcept;
     static void OnTicksStopped(void* user, ObjectHandle handle) noexcept;
+    // World 외부 물리 관찰자(f3-D4): overlap 통지를 physicsQueue_에 복사한다(실패는 Error 로그).
+    static void OnPhysicsNotice(void* user, const ExternalPhysicsNotice& notice) noexcept;
+    // 물리 이벤트 batch(f3-D5)다: 쌓인 통지를 떼어 내 단계를 열고 대상마다 물리 hook을 부른다.
+    void DeliverPhysics(World& world, ScriptRuntime& runtime) noexcept;
 
     Allocator& allocator_;
     ScriptSession* session_ = nullptr;
@@ -147,6 +157,10 @@ private:
     Array<ServiceState> services_;
     // `World` 문맥 객체의 생성 루트다(묶은 동안).
     RootRef<ScriptWorldContext> context_;
+    // 쌓인 물리 통지와 전달 중인 batch, batch 대상 handle 작업 칸이다(f3-D5 — 칸은 재사용한다).
+    Array<ExternalPhysicsNotice> physicsQueue_;
+    Array<ExternalPhysicsNotice> physicsBatch_;
+    Array<ObjectHandle> physicsTargets_;
     // 남은 VM 요청을 이미 알렸는지다(프레임마다 로그가 쌓이지 않게 묶음마다 한 번).
     bool pendingReported_ = false;
 };

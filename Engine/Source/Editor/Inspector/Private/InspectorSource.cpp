@@ -87,7 +87,6 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
     case ValueKind::Name:
     case ValueKind::Text:
     case ValueKind::Guid:
-    case ValueKind::AssetId:
     case ValueKind::Digest256:
         return ui::PropertyGridTextValueWidth;
     case ValueKind::Enum:
@@ -96,6 +95,7 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
         return ui::PropertyGridClassValueWidth;
     case ValueKind::ObjectReference:
     case ValueKind::WeakObjectReference:
+    case ValueKind::AssetId:
     case ValueKind::SoftObjectReference:
         return ui::PropertyGridAssetValueWidth;
     case ValueKind::InstancedStruct:
@@ -156,7 +156,8 @@ ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexce
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
     : allocator_(allocator), warnedKinds_(allocator), targets_(allocator), table_(allocator),
-      warnedReads_(allocator), cells_(allocator) {
+      warnedReads_(allocator), cells_(allocator), showChecks_(allocator), showSteps_(allocator),
+      showKeys_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
@@ -181,6 +182,9 @@ void InspectorSource::ClearTargets() noexcept {
     readRevision_ = 0;
     warnedReads_.Clear();
     cells_.Clear();
+    showChecks_.Clear();
+    showSteps_.Clear();
+    showKeys_.Clear();
 }
 
 bool InspectorSource::HasMissingTargets() const noexcept {
@@ -229,7 +233,8 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
         TypeRegistry& types = Registry().Types();
         InspectorBuilder builder(
             allocator_, types, table_,
-            InspectorQueries{.count = &CountElements, .shape = &QueryShape, .user = this});
+            InspectorQueries{
+                .count = &CountElements, .shape = &QueryShape, .shown = &QueryShown, .user = this});
         if (auto built = builder.Build(base_); !built) {
             Log::Warning(LogInspector, "The Inspector could not build the rows of {Type} ({Error})",
                          base_.Name(), ErrorCodeName(built.Error()));
@@ -342,6 +347,9 @@ void InspectorSource::ReadValues() noexcept {
         }
     }
 
+    // 편집 조건과 ShowIf다(29장 ST6c1 세부 4 — ShowIf가 바뀌면 구조 바뀜).
+    ReadConditions();
+
     FieldValue value(allocator_);
     // 실패는 오류 하나로 묶어 알린다(첫 행과 행 수 — 대상 하나가 사라지면 모든 행이 실패한다).
     const InspectorNode* firstFailed = nullptr;
@@ -355,6 +363,11 @@ void InspectorSource::ReadValues() noexcept {
         auto read = ReadNode(node, value);
         node.unreadable = !read;
         node.undetermined = read && read.Value() == InspectorValueState::Multiple;
+        node.valueText.Clear();
+        if (read && !node.undetermined) {
+            FormatValueText(node, value);
+        }
+
         if (!read) {
             ++failed;
             if (firstFailed == nullptr) {
@@ -448,6 +461,11 @@ void InspectorSource::ReadOne(InspectorNode& node) noexcept {
     auto read = ReadNode(node, value);
     node.unreadable = !read;
     node.undetermined = read && read.Value() == InspectorValueState::Multiple;
+    node.valueText.Clear();
+    if (read && !node.undetermined) {
+        FormatValueText(node, value);
+    }
+
     if (!read) {
         WarnReadFailure(node, read.Error(), 1);
     }
@@ -857,7 +875,22 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     out.displayName = node->displayName.View();
     out.internalName = node->internalName;
     out.toolTip = node->toolTip;
+    out.valueText = node->valueText.View();
     out.undetermined = node->undetermined;
+    // 편집 조건(29장 ST6c1 세부 4): 토글 행은 체크 상자가 자기 조건이고 행 활성은 부모 꺼짐만 본다
+    // (꺼진 토글도 누를 수 있다 — 격자가 이름·값을 흐린다).
+    const bool parentOff =
+        node->parent != InspectorNoNode && table_.nodes[node->parent].conditionOff;
+    if (node->toggle != nullptr) {
+        out.editConditionToggle =
+            node->condition == EditConditionResult::True    ? ui::CheckState::Checked
+            : node->condition == EditConditionResult::False ? ui::CheckState::Unchecked
+                                                            : ui::CheckState::Indeterminate;
+        out.enabled = !parentOff;
+    } else {
+        out.enabled = !node->conditionOff;
+    }
+
     // 읽지 못한 대상이 있는 행과 편집 명령이 없는 원본의 행은 읽기 전용이다(29.4절 3). Set 원소
     // 값 칸은 키 글자뿐이라(키 바꾸기는 29.7절 후속) 원소 메뉴(Delete)만 이 상태를 따른다.
     out.readOnly = node->readOnly || node->unreadable || commands_ == nullptr;

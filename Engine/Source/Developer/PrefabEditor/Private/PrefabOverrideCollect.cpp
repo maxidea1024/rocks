@@ -289,6 +289,40 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
         return checked;
     }
 
+    // 빼는 객체는 수집하지 않는 객체다 — 그것을 가리키는 참조는 null과 진단(15.29.20절).
+    for (const ObjectHandle removed : input_.removed) {
+        if (removed.IsNull()) {
+            continue;
+        }
+
+        if (auto kept = excluded_.Add(removed); !kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+    }
+
+    // 빼는 객체는 수집 대상과 겹치지 않아야 한다(호출자 계약 — 겹치면 수집하면서 null로 쓴다).
+    if (!input_.removed.IsEmpty()) {
+        bool overlaps = false;
+        for (const ObjectHandle node : input_.nodes) {
+            overlaps = overlaps || (!node.IsNull() && excluded_.Contains(node));
+        }
+
+        for (const PrefabSpawnedNode& added : input_.added) {
+            overlaps = overlaps || (!added.handle.IsNull() && excluded_.Contains(added.handle));
+        }
+
+        for (const ObjectHandle root : input_.addedRoots) {
+            overlaps = overlaps || (!root.IsNull() && excluded_.Contains(root));
+        }
+
+        if (overlaps) {
+            Log::Error(LogPrefabCollect,
+                       "Prefab collect removed objects overlap the collected nodes, added nodes or "
+                       "added roots");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     for (usize node = 0; node < table_.Size(); ++node) {
         // 원형 값의 SoftEntityId는 펼친 본문 frame(주소 Entity)이다(15.27절).
         if (alive_[node] == 0 && expected_[node].IsNativeA(NativeTypeKey<Actor>()) &&

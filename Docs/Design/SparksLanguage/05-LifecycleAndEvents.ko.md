@@ -22,7 +22,7 @@ Unity의 hook 체계(종류·의미)를 따르고 이름은 Rocks 어휘를 사�
 - **LevelScript 순서(LevelScript LD8):** 레벨 편입에서 `LevelScript`의 `FinishSpawning`(Awake·Enable)은 그 Level의 모든 배치 Actor(prefab 배치에서 펼친 Actor 포함)가 마친 뒤에 한다. 그래서 LevelScript의 `on Enable`에서 저장 때 활성이던 대상은 이미 활성이다. Start는 엔진 시작 큐 순서대로 같은 프레임에 준비된 활성 배치 Actor 뒤에 시작하며, 꺼진 채 기다리거나 준비가 안 된 Actor의 Start는 기다리지 않는다. Level을 내릴 때(`DestroyLevel`·World 종료)는 LevelScript의 Disable·Destroy가 먼저다. LevelScript는 `RequestDestroy`로 파괴할 수 없다(요청을 무시하고 위치별 1회 보고 — LevelScript LD16).
 - **활성 전환:** 스크립트 단계 안의 활성·비활성 전환 요청은 파괴와 같은 deferred 큐로 처리하여 이벤트 전달이 끝난 뒤, 파괴 적용 전에 요청 순서대로 World `SetEnabled`를 호출한다(SD25). 엔진의 `SetEnabled`는 hook을 동기 실행하므로 Enable·Disable hook은 이 적용 안에서 실행되고, 그때 등록된 emit은 같은 큐로 전달된다. 비활성 instance의 유지 자원 획득 결과는 `null`이다. 요청은 원하는 값(`enabled`)을 바로 바꾸므로 같은 단계 안에서 `enabled`를 읽으면 새 값이고, hook과 실효 상태는 적용 때 바뀐다. 같은 대상의 전환은 하나로 합쳐 적용 때의 원하는 값에 맞추므로 같은 단계 안 Enable → Disable → Enable은 hook이 없다(ScriptRuntime 12장 15절 EI3b2 D1).
 - **엔진이 연 진입:** 엔진이 hook을 부르는 지점(레벨 로드·셀 스트리밍·복제 spawn의 Awake·Enable, 프레임 시작 처리의 Start, Tick 계열, 프레임 끝 정리의 Disable·Destroy, 물리 이벤트 batch)의 실행 조각과 그 발행 전달은 그 진입 안에서 끝난다. 스크립트 단계는 World phase 단위다: 프레임의 Start·Tick·LateTick은 (프레임, phase, hook 종류)마다 첫 진입이 단계 하나를 열고 같은 phase의 다른 객체 진입은 그 단계에 속한다(단계당 전달 상한·이월 판정이 객체 수에 따라 달라지지 않는다). Awake·Enable·Disable·Destroy 진입은 따로 단계를 열지 않고 바깥 단계에 속한다. 활성 전환·파괴의 적용은 단계 끝에 한다(ScriptRuntime 11장 14절 EI3b1b·EI3b2). 따라서 SD3의 지연 규칙은 모든 스크립트 실행에 성립한다. 적용 루프(활성 전환·파괴가 다시 낳은 전환·파괴)는 한 단계에서 64회까지 돌고, 넘으면 남은 요청을 다음 단계로 넘기고 보고한다.
-- 이 절과 §2.4·§5.2의 표는 handler 인자 타입을 생략하였다. 선언할 때는 `on Tick(dt: float)`, `on TriggerEnter(other: Actor, trigger: Collider)`처럼 타입을 명시한다.
+- 이 절과 §2.4·§5.2의 표는 handler 인자 타입을 생략하였다. 선언할 때는 `on Tick(dt: float)`, `on TriggerEnter(other: Actor, trigger: PrimitiveComponent)`처럼 타입을 명시한다.
 
 종료 경로별 hook(SD20):
 
@@ -78,7 +78,7 @@ class HealthBar : WidgetController {
 | 물리 hook | `on TriggerEnter(other, trigger)` | 자기 Actor collider의 통지(§5.1) | 상대 `other` |
 | Actor 물리 이벤트 | `on GateTrigger.TriggerEntered(other)` | 필드가 가리키는 Actor의 collider 통지. 엔진 `Actor` 이벤트 `TriggerEntered`·`TriggerExited`·`CollisionEntered`·`CollisionExited`(인자는 같은 이름 hook과 같다)이며 같은 물리 batch에서 그 Actor의 hook 다음에 발행한다. hook 이름은 멤버 이름이 될 수 없으므로 과거형이다(LevelScript LD9) | 가리키는 Actor |
 
-- handler 인자는 이벤트 인자 목록의 앞에서부터 필요한 만큼 타입과 함께 선언하며 타입은 정확히 일치해야 한다. 쓰지 않는 앞쪽 인자는 `_`로 쓴다(`on CollisionEnter(_: Actor, hit: Hit)`).
+- handler 인자는 이벤트 인자 목록의 앞에서부터 필요한 만큼 타입과 함께 선언하며 타입은 정확히 일치해야 한다. 쓰지 않는 앞쪽 인자는 `_`로 쓴다(`on CollisionEnter(_: Actor, hit: HitResult)`).
 - 멤버 이벤트는 선언한 클래스 안에서만 `emit`한다. Actor 확장 이벤트(`event Actor.X`)와 World 이벤트(`event World.X`)는 최상위에 선언하며, 대상 타입의 이벤트(native 포함)와 패키지·의존 패키지 전체에서 이름이 유일해야 한다. `on`·`emit`으로 쓰려면 선언 모듈을 직접 import해야 하고(전이되지 않음) 그 사용은 import 사용으로 센다. 확장 이벤트는 (선언 모듈, 이름)의 안정 ID로 식별한다. 발행 형태는 `emit target.Interacted(player)`이며 Actor 파생 클래스는 `emit this.Interacted(player)`로 자기 Actor에 발행한다.
 - 식 안에서 이벤트는 괄호 없이 `X.Event`로 쓴다(`await Skip.Triggered`). `emit` 밖의 `X.Event(...)`는 오류다.
 - `Changed`는 예약 이벤트 이름이므로 `X.Changed`는 항상 필드 X의 변경이다.

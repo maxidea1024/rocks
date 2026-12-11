@@ -213,7 +213,7 @@ enum class BytecodeHookKind : uint8 {
 
 ROCKS_SPARKSVM_API const char* BytecodeHookKindName(BytecodeHookKind kind) noexcept;
 
-// handler의 재진입 정책이다(SL 6.1절 — await가 있는 handler만 표시).
+// handler·물리 hook의 재진입 정책이다(SL 6.1절 — await가 있는 handler·물리 hook만 표시).
 enum class BytecodeReentry : uint8 {
     None,
     SkipWhileBusy,
@@ -276,6 +276,8 @@ struct BytecodeHook {
     BytecodeTickPhase tickPhase = BytecodeTickPhase::PrePhysics;
     double tickInterval = 0.0; // 초(유한한 0 이상)
     int32 tickPriority = 0;
+    // 재진입 정책(형식 18): Trigger·Collision hook이면서 await가 있는 함수만 None이 아니다.
+    BytecodeReentry reentry = BytecodeReentry::None;
 };
 
 struct BytecodeHandler {

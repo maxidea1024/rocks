@@ -228,6 +228,11 @@ TEST(InspectorAssetRef_Choices) {
     CHECK(source.Handle(source.FindKey(KindRow)).AssetChoices(choices).Error() ==
           ErrorCode::Unsupported);
     CHECK(editor::FieldHandle().AssetChoices(choices).Error() == ErrorCode::NotFound);
+    // World 문서의 객체 참조는 에셋을 고르지 않는다(세부 6 — 문서 기록부가 다르다).
+    const editor::FieldHandle worldTarget =
+        source.Handle(source.FindKey("CommandShapeProbeComponent/Links/target"));
+    CHECK(worldTarget.IsValid() && !worldTarget.PicksAssets());
+    CHECK(worldTarget.AssetChoices(choices).Error() == ErrorCode::Unsupported);
 
     // 문맥이 없으면 NotReady다.
     source.SetAssetContext({});
@@ -247,6 +252,11 @@ TEST(InspectorAssetRef_ValueCell) {
     REQUIRE(scene.Target(source, one));
     CellSetup setup(scene.fixture, source);
     REQUIRE(setup.ready);
+
+    // AssetId·Soft는 에셋 칸 폭이다(UE SPropertyEditorAsset).
+    CHECK(Describe(source, source.FindKey(IconRow)).valueWidth == ui::PropertyGridAssetValueWidth);
+    CHECK(Describe(source, source.FindKey(AnyAssetRow)).valueWidth ==
+          ui::PropertyGridAssetValueWidth);
 
     SharedPtr<ui::Element> cell;
     ui::HorizontalStack* line = MakeLine(scene.fixture, source, IconRow, cell);

@@ -94,7 +94,7 @@ UE는 LSA를 순서에서 특별 취급하지 않는다.
 | 둘 이상은 감지·로그·편집기 복구 | 저장 거부와 cooked 로드 거부(LD5 — UE보다 엄격) |
 | 같은 레벨 Actor만 묶음, 복제본 교차 결합 방지 | 같은 Level 대상만 저장(LD6). 연결은 실행 중 session이 만들므로 복제본 교차 결합이 구조적으로 없다(4.7절) |
 | `RemoteEvent` 이름 문자열 호출 | 두지 않는다. World 이벤트(LD10) |
-| `KismetHideOverrides`·Collision 숨김 | 물리 hook·Collider 금지(LD18) |
+| `KismetHideOverrides`·Collision 숨김 | 물리 hook·PrimitiveComponent 금지(LD18) |
 | `bAlwaysRelevant`·복제 | 모든 process에 존재, 항상 관련(LD12) |
 | `LevelScriptActorClass` 설정 | 프로젝트 설정 `DefaultLevelScriptClass`(LD20) |
 | WP 변환 때 메인 레벨에만 남김, Level Instance는 허용하되 break만 막음 | WP 셀·Level Instance·prefab에 두지 않는다(LD11 — Level Instance는 UE보다 엄격) |
@@ -264,7 +264,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
   1. `levelScript`가 null이 아니면 `actors`의 원소여야 한다(`LevelScriptNotInLevel`).
   2. `actors` 안의 LevelScript 파생 Actor는 0개 또는 1개이고, 1개면 그것이 `levelScript`여야 한다(`DuplicateLevelScript`).
   3. 레벨에 저장하는 참조 규칙(4.5절 — `CrossLevelReference`, PF D22).
-  4. LevelScript는 Collider component를 갖지 않는다(`LevelScriptCollider`, LD18).
+  4. LevelScript는 PrimitiveComponent를 갖지 않는다(`LevelScriptCollider`, LD18).
 - **cooked 로드 검증**: 1·2·4를 cooked 레벨 로드도 다시 검사하며 어긋나면 `CorruptPackage`로 레벨 로드를 실패한다. 출시 빌드도 끄지 않는다(SL SD7). UE는 감지·오류 로그·편집기 복구만 하고 저장을 막지 않으므로(2.2절) Rocks가 더 엄격하다.
 - 편입 단계(ER 4.6절 레벨 편입 계약)는 `levelScript`를 연결한 뒤 4.3절 순서로 수명 단계를 진행한다.
 
@@ -296,13 +296,13 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 
 ### 4.6 물리(LD9·LD18)
 
-- **엔진 Actor 물리 이벤트**(LD9): 엔진 `Actor`가 이벤트 `TriggerEntered(other: Actor, trigger: Collider)`·`TriggerExited`·`CollisionEntered(other: Actor, hit: Hit)`·`CollisionExited`를 노출한다. 인자는 같은 이름 hook(`TriggerEnter` 등 — SL 5.1절)과 같다. 다른 객체(LevelScript, 다른 Actor의 component)가 `on X.TriggerEntered(other)`로 받는다.
+- **엔진 Actor 물리 이벤트**(LD9): 엔진 `Actor`가 이벤트 `TriggerEntered(other: Actor, trigger: PrimitiveComponent)`·`TriggerExited`·`CollisionEntered(other: Actor, hit: HitResult)`·`CollisionExited`를 노출한다. 인자는 같은 이름 hook(`TriggerEnter` 등 — SL 5.1절)과 같다. 다른 객체(LevelScript, 다른 Actor의 component)가 `on X.TriggerEntered(other)`로 받는다.
   - 발행 시점: 같은 PostPhysics 물리 이벤트 batch(SL 5.4절 5단계)에서 그 Actor의 물리 hook을 실행한 다음 발행한다. 발행은 일반 `emit`처럼 큐에 등록되어 같은 스크립트 단계 안에서 전달된다.
   - 비용: Actor마다 delegate 필드를 두지 않는다. SL 5.5절의 지연 할당 이벤트 slot 표에 연결을 두므로 구독이 없는 Actor는 저장소도 발행 비용도 없다(1M Actor 기준 — 물리 bridge는 slot 표가 없으면 바로 건너뛴다).
   - 이름은 과거형이다. hook 이름·`On`+hook·Unity hook 이름은 수명 클래스와 기반 타입의 멤버 이름으로 쓸 수 없기 때문이다(SL 3.1·3.7절).
-- **LevelScript의 물리 금지**(LD18): LevelScript는 물리 hook(`on TriggerEnter` 등)을 선언할 수 없고 Collider component를 가질 수 없다. 트리거가 필요하면 트리거 Actor를 배치하고 그 이벤트를 받는다(3.6절 (나)).
-  - Sparks: 물리 hook 선언은 S0801, `let` Collider component 필드는 S0802 컴파일 오류다. 실행 중 추가(full)는 `AddComponent`가 거부한다.
-  - C++ 파생: 물리 hook 가상 함수는 `LevelScript`에서 `final`이라 재정의가 C++ 컴파일 오류다. Collider subobject 선언은 타입 등록이 거부하고, `World::AddComponent`의 Collider 추가는 `InvalidArgument`, 레벨 저장 검증은 `LevelScriptCollider`다.
+- **LevelScript의 물리 금지**(LD18): LevelScript는 물리 hook(`on TriggerEnter` 등)을 선언할 수 없고 PrimitiveComponent를 가질 수 없다. 트리거가 필요하면 트리거 Actor를 배치하고 그 이벤트를 받는다(3.6절 (나)).
+  - Sparks: 물리 hook 선언은 S0801, `let` PrimitiveComponent 필드는 S0802 컴파일 오류다. 실행 중 추가(full)는 `AddComponent`가 거부한다.
+  - C++ 파생: 물리 hook 가상 함수는 `LevelScript`에서 `final`이라 재정의가 C++ 컴파일 오류다. PrimitiveComponent subobject 선언은 타입 등록이 거부하고, `World::AddComponent`의 PrimitiveComponent 추가는 `InvalidArgument`, 레벨 저장 검증은 `LevelScriptCollider`다.
   - 근거: UE LSA도 충돌·겹침 이벤트 재정의를 숨기고 Collision 범주를 숨긴다(`LevelScriptActor.h:24` `KismetHideOverrides`·`HideCategories` — 2.2절). LevelScript에 Transform 의미가 없으므로 위치를 갖는 충돌체는 오해만 만든다.
 
 ### 4.7 스트리밍·네트워크·핫 리로드·편집 World
@@ -359,14 +359,14 @@ class Stage01 : LevelScript {
 | `LevelScriptNotInLevel` | 같음 | `levelScript`가 `actors`의 원소가 아니다 | AS 4.6절 |
 | `CrossLevelReference` | 저장·쿡: InvalidArgument | 레벨에 저장하는 참조가 다른 Level의 객체, 또는 (영속 Entity 참조 전) 다른 셀의 객체를 가리킨다 | AS 4.6절 |
 | `NotPlaceableClass` | InvalidArgument | 편집기 배치 명령(콘텐츠 끌어 놓기·배치 목록)이 `NotPlaceable` 클래스를 받았다 | AS 4.6절 |
-| `LevelScriptCollider` | 등록·저장·`AddComponent`: InvalidArgument, cooked 로드: CorruptPackage | LevelScript가 Collider component를 가진다 | AS 4.6절 |
+| `LevelScriptCollider` | 등록·저장·`AddComponent`: InvalidArgument, cooked 로드: CorruptPackage | LevelScript가 PrimitiveComponent를 가진다 | AS 4.6절 |
 | `LevelScriptSpawnRejected` | InvalidArgument | `World::SpawnActor`·`SpawnPrefab`에 LevelScript 파생 클래스 | World 로그 |
 | `LevelScriptDestroyRejected` | InvalidArgument(World API)·Sparks는 무시 후 보고·우회 파괴 복구는 Error 기록 | LevelScript 파괴 요청(4.4절) | World 로그 |
 | `PrefabUnsaveableNode`(재사용) | Unsupported | prefab 본문에 LevelScript 파생 노드 | PF 3.11절 |
 | `PrefabPlacementReferenceOrphaned`(새) | null로 두고 계수(편집기 Warning, cooked Error) | 펼친 노드 참조 행의 대상 노드가 없다(PF D22) | PF 3.11절 |
 | S0413 | Sparks 컴파일 오류 | LevelScript의 `@edit` 객체 필드에 `?`가 없다 | SL 8.1절 |
 | S0801 | Sparks 컴파일 오류 | LevelScript가 물리 hook을 선언했다 | SL 8.1절 |
-| S0802 | Sparks 컴파일 오류 | LevelScript가 `let` Collider component 필드를 선언했다 | SL 8.1절 |
+| S0802 | Sparks 컴파일 오류 | LevelScript가 `let` PrimitiveComponent 필드를 선언했다 | SL 8.1절 |
 
 S 코드 메시지 예:
 
@@ -454,7 +454,7 @@ Levels/Stage1.spark:12:5: error S0801: A LevelScript cannot declare physics hook
 
 | 선택지 | 부수 효과 |
 |---|---|
-| **(가) 엔진 Actor가 `TriggerEntered(other: Actor, trigger: Collider)`·`TriggerExited`·`CollisionEntered(other: Actor, hit: Hit)`·`CollisionExited` 이벤트를 노출 — 확정** | LevelScript와 다른 component가 `on X.TriggerEntered(other)`로 바로 받는다(UE `OnActorBeginOverlap` 대응). 같은 물리 batch에서 hook 다음에 발행한다. Actor마다 delegate 필드를 두지 않고 SL 5.5절 지연 이벤트 slot 표를 써서 구독이 있을 때만 비용이 든다(1M Actor 기준). SL 5.2절 경로 표와 EIP 20.2절("자기 Entity의 모든 collider") 문구를 고친다. hook과 이름이 겹치지 않게 과거형으로 쓴다 |
+| **(가) 엔진 Actor가 `TriggerEntered(other: Actor, trigger: PrimitiveComponent)`·`TriggerExited`·`CollisionEntered(other: Actor, hit: HitResult)`·`CollisionExited` 이벤트를 노출 — 확정** | LevelScript와 다른 component가 `on X.TriggerEntered(other)`로 바로 받는다(UE `OnActorBeginOverlap` 대응). 같은 물리 batch에서 hook 다음에 발행한다. Actor마다 delegate 필드를 두지 않고 SL 5.5절 지연 이벤트 slot 표를 써서 구독이 있을 때만 비용이 든다(1M Actor 기준). SL 5.2절 경로 표와 EIP 20.2절("자기 Entity의 모든 collider") 문구를 고친다. hook과 이름이 겹치지 않게 과거형으로 쓴다 |
 | (나) 이벤트 없이 트리거에 중계 component를 붙임 | 엔진 변경이 없다. 대신 트리거마다 스크립트를 하나씩 붙여야 해서 연결을 레벨 스크립트 한 곳에 모은다는 의미가 절반으로 줄어든다 |
 
 **LD10. 다른 레벨과 어떻게 연락하나**
@@ -517,7 +517,7 @@ Levels/Stage1.spark:12:5: error S0801: A LevelScript cannot declare physics hook
 
 | 선택지 | 부수 효과 |
 |---|---|
-| **(가) 물리 hook 선언과 Collider component 금지 — 확정** | 트리거는 배치한 트리거 Actor의 이벤트로 받는다(LD9). Sparks는 S0801·S0802 컴파일 오류, C++ 파생은 `final` hook·타입 등록·`AddComponent`·저장 검증(`LevelScriptCollider`)으로 막는다. UE LSA의 `KismetHideOverrides`·Collision 범주 숨김과 같은 방향이다(`LevelScriptActor.h:24`) |
+| **(가) 물리 hook 선언과 PrimitiveComponent 금지 — 확정** | 트리거는 배치한 트리거 Actor의 이벤트로 받는다(LD9). Sparks는 S0801·S0802 컴파일 오류, C++ 파생은 `final` hook·타입 등록·`AddComponent`·저장 검증(`LevelScriptCollider`)으로 막는다. UE LSA의 `KismetHideOverrides`·Collision 범주 숨김과 같은 방향이다(`LevelScriptActor.h:24`) |
 | (나) 일반 Actor처럼 허용 | Transform 의미가 없는 Actor에 위치 있는 충돌체가 붙어 "어디서 겹치는지" 혼란이 생긴다. 레벨 연결을 트리거 Actor에 두는 쪽과 LevelScript에 두는 쪽이 섞인다 |
 
 **LD19. 한 LevelScript 클래스를 여러 레벨이 쓸 수 있나**
@@ -545,7 +545,7 @@ Levels/Stage1.spark:12:5: error S0801: A LevelScript cannot declare physics hook
 | Prefab PF4·PF5 | prefab 배치에 component 추가(override 노드 추가 — LD15), 배치 펼치기와 배치 노드 참조 해석(LD17, PF D22) | 후속 |
 | 영속 Entity 참조 | 셀 사이 참조(LD6), 펼친 노드 참조의 최종 표현(LD17) | 후속(World 단계) |
 | 네트워크 단계 | 배치 Actor의 네트워크 정체성 규칙(LD12) — EIP 17.1절 NetObjectId는 실행 중 발급뿐 | 후속 |
-| 물리 단계 | Actor 물리 hook과 엔진 Actor 물리 이벤트(LD9), Collider 타입(SL 자리표시 이름) | 후속 |
+| 물리 단계 | Actor 물리 hook과 엔진 Actor 물리 이벤트(LD9), PrimitiveComponent 타입(SL 자리표시 `Collider`를 엔진 이름으로 확정 — ScriptRuntime 19.9절) | 후속 |
 | UT CU1 | CLASS 지정자 `NotPlaceable`(UT UD15) | 후속(CU1) |
 | 편집기 단계 | Outliner "레벨 스크립트" 항목, 편집기 명령, 언어 서버 명령 채널(4.8절) | 후속(M3 이후) |
 
@@ -591,7 +591,7 @@ Levels/Stage1.spark:12:5: error S0801: A LevelScript cannot declare physics hook
 | "레벨 BP에 액터 참조 추가"·`OnGraphEditorDropActor` | "레벨 스크립트에 참조 추가" 명령 | 같은 Level만 |
 | `RemoteEvent(FName)` | World 이벤트 `event World.X` | 이름 문자열 호출 없음 |
 | `OnActorBeginOverlap`·`OnActorEndOverlap`·`OnActorHit` | Actor 이벤트 `TriggerEntered`·`TriggerExited`·`CollisionEntered`·`CollisionExited` | 지연 slot 표 |
-| `KismetHideOverrides`(충돌 이벤트)·`HideCategories=(Collision)` | 물리 hook·Collider 금지(S0801·S0802·`LevelScriptCollider`) | |
+| `KismetHideOverrides`(충돌 이벤트)·`HideCategories=(Collision)` | 물리 hook·PrimitiveComponent 금지(S0801·S0802·`LevelScriptCollider`) | |
 | `bReplicates`·`bAlwaysRelevant` | 모든 process에 존재, 항상 관련 | |
 | `UEngine::LevelScriptActorClass` | 프로젝트 설정 `DefaultLevelScriptClass` | |
 | `TSubclassOf<ALevelScriptActor>` | `ClassRef<LevelScript>`(C++)·`Class<LevelScript>`(Sparks full) | RX 5.2절 |

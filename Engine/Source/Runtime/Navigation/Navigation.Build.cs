@@ -18,6 +18,7 @@ public sealed class Navigation : EngineModuleRules
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "World"];
 
     // Recast: navigation mesh generation (Recast) and queries (Detour). Task: tiles built on worker threads (ParallelFor). Physics: convex and
-    // triangle mesh surfaces for the geometry collection (ExtractBodyElementSurface).
-    protected override string[] PrivateDependencies => ["Recast", "Task", "Physics"];
+    // triangle mesh surfaces for the geometry collection (ExtractBodyElementSurface). SpatialIndex: the nav element index (LooseOctree)
+    // that finds the elements of a dirty tile.
+    protected override string[] PrivateDependencies => ["Recast", "Task", "Physics", "SpatialIndex"];
 }

@@ -198,8 +198,8 @@ class Tester : ScriptableComponent {
         t.Open();
     }
 
-    async fn TargetAfterValue(c: SphereCollider) {
-        c.Radius = await LoadRadius();
+    async fn TargetAfterValue(c: SphereComponent) {
+        c.SphereRadius = await LoadRadius();
     }
 
     async fn ValueTypes(n: int, v: vec3, s: string, list: Array<Door>, asset: DataAsset) {

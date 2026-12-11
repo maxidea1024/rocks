@@ -23,6 +23,7 @@ struct ObjectReferenceTraits {
     static constexpr StringView ListVerb = "list the objects for";
     static constexpr StringView ShowVerb = "show the objects for";
     static constexpr StringView UseVerb = "use the selection for";
+    static constexpr StringView WriteVerb = "use the object for";
     static constexpr StringView BrowseVerb = "select the object of";
 
     static Result<void> List(const FieldHandle& handle, Array<Choice>& out) noexcept {
@@ -37,13 +38,14 @@ struct ObjectReferenceTraits {
         return choice.object;
     }
 
-    static Key Read(const FieldValue& value, bool& pickable) noexcept {
+    static Key Read(const FieldHandle&, const FieldValue& value, bool& pickable) noexcept {
         pickable = true;
         return value.reference;
     }
 
-    static void Write(FieldValue& value, Key key) noexcept {
+    static Result<void> Write(const FieldHandle&, FieldValue& value, Key key) noexcept {
         value.reference = key;
+        return Result<void>::Success();
     }
 
     static Result<Key> Selected(const FieldHandle& handle) noexcept {
@@ -59,6 +61,11 @@ struct ObjectReferenceTraits {
 } // namespace
 
 Result<InspectorValueCell> MakeObjectValue(const InspectorValueArgs& args) noexcept {
+    // 에셋 문서의 객체 참조는 에셋을 고른다(29장 ST6b3d 세부 6).
+    if (args.handle.PicksAssets()) {
+        return MakeAssetObjectValue(args);
+    }
+
     return MakeReferenceValue<ObjectReferenceTraits>(
         args, ReferenceCellLook{.useToolTip = Text(UseSelectedObjectToolTip),
                                 .browseToolTip = Text(SelectObjectToolTip),

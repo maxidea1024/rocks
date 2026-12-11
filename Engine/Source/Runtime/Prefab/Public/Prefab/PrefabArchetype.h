@@ -24,6 +24,8 @@
 //   3. ResolvePrefabArchetype(어느 스레드 — 입력 byte와 TypeRegistry만) → 캐시에 넣는다.
 namespace rocks {
 
+class PrefabArchetype;
+
 // 편집기 층 원형의 추가 중첩 층 하나다(Docs/Design/Prefab 15.29.15절 — 층 원형을 만든 집합의
 // NestedInstance 추가 노드 순서).
 struct PrefabLayeredNested {
@@ -33,6 +35,9 @@ struct PrefabLayeredNested {
     AssetId prefab{};
     // 그 추가 노드 transform이다(층 root 경로 행 transform과 같다).
     Transform transform;
+    // 이 층을 만든 G의 펼친 원형이다(층 재료 — 15.29.20절: 세션이 층을 더하거나 뺄 때 같은 재료로
+    // 다음 원형을 만들어 노드 대응이 정확하다). MatchPrefabLayeredNested는 보지 않는다.
+    SharedPtr<const PrefabArchetype> archetype;
 };
 
 // 해석 입력이다(패키지에서 복사한 값 — 패키지 수명과 무관하다). variant·중첩 칸(base·overrides·
@@ -60,6 +65,9 @@ struct PrefabArchetypeInput {
     // 층 원형 표다(MakePrefabLayeredArchetype만 채운다 — 펼치기가 원형 LayeredNested()로 옮긴다.
     // 패키지에서 복사한 입력은 늘 빈다).
     Array<PrefabLayeredNested> layered;
+    // 층 원형의 기준 원형이다(layered와 함께 MakePrefabLayeredArchetype만 채운다 — 원형
+    // LayeredBase()로 옮긴다).
+    SharedPtr<const PrefabArchetype> layeredBase;
 };
 
 // input이 구성 칸(base·nested·crossReferences·비지 않은 overrides)을 가지는지다 — 가지면
@@ -220,6 +228,11 @@ public:
         return layered_.View();
     }
 
+    // 층 원형을 만든 기준 원형이다(15.29.20절 층 재료 — 평범한 원형은 null).
+    const SharedPtr<const PrefabArchetype>& LayeredBase() const noexcept {
+        return layeredBase_;
+    }
+
     // 빈 경로 노드 node(NodeGuid)의 노드 번호다. 오류: 빈 경로에 없는 NodeGuid NotFound.
     Result<uint32> FindNode(const Guid& node) const noexcept;
 
@@ -249,6 +262,7 @@ private:
     Array<uint32> roots_;
     Array<PrefabArchetypeIssue> issues_;
     Array<PrefabLayeredNested> layered_;
+    SharedPtr<const PrefabArchetype> layeredBase_;
     // 본문 타입 lease다(원형이 사는 동안 타입 등록이 풀리지 않게 — 에셋 lease는 쥐지 않는다).
     Array<TypeLease> types_;
     WorldBodyTableCheck judged_;

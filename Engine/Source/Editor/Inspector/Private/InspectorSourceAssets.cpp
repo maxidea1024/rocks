@@ -5,6 +5,8 @@
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
@@ -19,6 +21,11 @@ namespace {
 
 // 논리 경로의 구분자다("/Game/Dir/Name").
 constexpr char AssetPathSeparator = '/';
+
+// 객체 참조 값 종류인지다(ObjectReference·WeakObjectReference — 세부 6 에셋 객체 참조 후보).
+bool IsObjectReferenceKind(ValueKind kind) noexcept {
+    return kind == ValueKind::ObjectReference || kind == ValueKind::WeakObjectReference;
+}
 
 // 에셋 후보 순서다(표시 이름 byte 순, 같으면 경로 byte 순 — 결정적).
 bool AssetChoiceBefore(const InspectorAssetChoice& left,
@@ -102,17 +109,104 @@ Result<const InspectorNode*> InspectorSource::AssetNode(uint64 key) const noexce
         return Result<const InspectorNode*>::Failure(ErrorCode::NotFound);
     }
 
-    // 행 값 형식으로 본다(필드·원소·Map 값).
-    if (node->value.kind != ValueKind::AssetId &&
-        node->value.kind != ValueKind::SoftObjectReference) {
+    // 행 값 형식으로 본다(필드·원소·Map 값). 객체 참조는 에셋 문서일 때만이다(세부 6).
+    const bool assetValue = node->value.kind == ValueKind::AssetId ||
+                            node->value.kind == ValueKind::SoftObjectReference;
+    if (!assetValue && !IsObjectReferenceKind(node->value.kind)) {
         return Result<const InspectorNode*>::Failure(ErrorCode::Unsupported);
     }
 
-    if (assets_.assets == nullptr) {
+    // 세션이 열리지 않았으면(프로젝트 없음) 색인이 없다.
+    if (assets_.assets == nullptr || !assets_.assets->IsOpen()) {
         return Result<const InspectorNode*>::Failure(ErrorCode::NotReady);
     }
 
+    if (!assetValue && !InAssetRegistry()) {
+        return Result<const InspectorNode*>::Failure(ErrorCode::Unsupported);
+    }
+
     return Result<const InspectorNode*>::Success(node);
+}
+
+bool InspectorSource::InAssetRegistry() const noexcept {
+    return document_ != nullptr && assets_.assets != nullptr && assets_.assets->IsOpen() &&
+           &Registry() == &assets_.assets->Packages().Registry();
+}
+
+bool InspectorSource::PicksAssets(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    return node != nullptr && IsObjectReferenceKind(node->value.kind) && InAssetRegistry();
+}
+
+Result<AssetId> InspectorSource::AssetOfObject(uint64 key, ObjectHandle object,
+                                               bool& representative) const noexcept {
+    representative = false;
+    if (!PicksAssets(key)) {
+        auto found = AssetNode(key);
+        return Result<AssetId>::Failure(found ? ErrorCode::Unsupported : found.Error());
+    }
+
+    if (object.IsNull()) {
+        return Result<AssetId>::Success(AssetId{});
+    }
+
+    EditorPackageSet& set = assets_.assets->Packages();
+    auto package = set.Registry().GetOutermost(set.Access(), object);
+    if (!package) {
+        return Result<AssetId>::Failure(package.Error());
+    }
+
+    const EditorPackageInfo* info = set.FindByPackage(package.Value());
+    if (info == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    auto top = set.Registry().FindChild(set.Access(), package.Value(), StringView());
+    representative = top && top.Value() == object;
+    return Result<AssetId>::Success(info->id);
+}
+
+Result<ObjectHandle> InspectorSource::OpenAssetObject(uint64 key, AssetId asset) const noexcept {
+    if (!PicksAssets(key)) {
+        auto found = AssetNode(key);
+        return Result<ObjectHandle>::Failure(found ? ErrorCode::Unsupported : found.Error());
+    }
+
+    const InspectorNode& node = *table_.Find(key);
+    auto entry = assets_.assets->Service().Index().FindById(asset);
+    if (!entry) {
+        return Result<ObjectHandle>::Failure(entry.Error());
+    }
+
+    // 열기 전에 대표 형을 본다(행에 맞지 않는 에셋은 열지 않는다).
+    auto expected = ExpectedReference(node);
+    if (!expected) {
+        return Result<ObjectHandle>::Failure(expected.Error());
+    }
+
+    auto lease = Registry().Types().Acquire(entry.Value()->type);
+    if (!lease) {
+        return Result<ObjectHandle>::Failure(lease.Error());
+    }
+
+    const FieldEditorMeta* meta = node.field != nullptr ? node.field->editor : nullptr;
+    if (!AcceptsReferenceType(meta, expected.Value(), lease.Value())) {
+        return Result<ObjectHandle>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    EditorPackageSet& set = assets_.assets->Packages();
+    Array<EditorWarning> warnings(allocator_);
+    auto package = set.Open(asset, &warnings);
+    for (const EditorWarning& warning : warnings) {
+        Log::Warning(LogInspector, "Opening asset {Asset} for {Field} reported {Code}", asset.value,
+                     node.persistId.View(), AssetDiagnosticName(warning.diagnostic.code));
+    }
+
+    if (!package) {
+        return Result<ObjectHandle>::Failure(package.Error());
+    }
+
+    return set.Registry().FindChild(set.Access(), package.Value(), StringView());
 }
 
 Result<void> InspectorSource::AssetChoices(uint64 key,
@@ -239,11 +333,27 @@ Result<void> InspectorSource::BrowseToAsset(uint64 key) const noexcept {
 
     FieldValue value(allocator_);
     auto read = ReadNode(*found.Value(), value);
-    if (!read || read.Value() == InspectorValueState::Multiple || value.guid == Guid{}) {
+    if (!read || read.Value() == InspectorValueState::Multiple) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return assets_.browsing->ShowAsset(AssetId{.value = value.guid});
+    // 객체 참조는 값 객체가 든 패키지 에셋으로 간다(하위 객체도 — UE도 Outermost 에셋).
+    AssetId asset{.value = value.guid};
+    if (IsObjectReferenceKind(found.Value()->value.kind)) {
+        bool representative = false;
+        auto owner = AssetOfObject(key, value.reference, representative);
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        asset = owner.Value();
+    }
+
+    if (asset.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return assets_.browsing->ShowAsset(asset);
 }
 
 } // namespace rocks::editor

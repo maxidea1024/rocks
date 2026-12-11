@@ -73,7 +73,20 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     grid_ = grid.Value();
     message_ = message.Value();
     message_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
-    auto built = grid_->Initialize({.source = source_.Get(), .viewId = args.viewId});
+    // 보기 설정·펼침은 보기 기억이 있으면 그것을 잇는다(29장 ST6c1 세부 8).
+    InspectorViewState* state = args.state;
+    source_->SetViewState(state);
+    ui::PropertyGrid::Args gridArgs{.source = source_.Get(), .viewId = args.viewId};
+    if (state != nullptr) {
+        gridArgs.viewOptions = state->ViewOptions();
+        gridArgs.onViewOptionsChanged =
+            Delegate<void(const ui::PropertyGridViewOptions&)>::CreateLambda(
+                [state](const ui::PropertyGridViewOptions& options) noexcept {
+                    state->SetViewOptions(options);
+                });
+    }
+
+    auto built = grid_->Initialize(Move(gridArgs));
     if (built) {
         built = TryAddChild(grid_);
     }

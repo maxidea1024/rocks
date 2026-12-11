@@ -280,3 +280,44 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession&, const Prefa
 - `PrefabEditing_RemoveNestedDropsAttachedNodes`: G 층 노드에 붙인 추가 Component가 빠지고 `PrefabAddedNodeParentMissing` 진단(S1).
 - `PrefabEditing_NestedEditRejects`에 기준 중첩 instanceGuid와 같은 G `AlreadyExists`, G == 세션 asset·G 사슬이 세션 asset을 품음 `InvalidArgument`.
 - 5단계 Settle 실패(R6)는 결정적으로 만들 길이 없어(파괴 요청 뒤 Settle은 hook 밖에서 실패하지 않는다) 시험하지 않는다 — 처리 경로는 되돌리기 실패와 같은 함수다.
+
+#### 15.29.21 PF6e3b 구현 기록(개정 43)
+
+15.29.20절대로 구현했다. 헤더 `PrefabEditor/PrefabNestedEdit.h`, 본체 `PrefabNestedEdit.cpp`(로그 범주 `Prefab`). 명세와 달라진 점·정한 세부:
+
+- **입력 `set`**: `PrefabInstanceEditInput`에 `EditorPackageSet* set`을 더했다 — 더하기의 순환 미리 보기(`CheckPrefabResolveChain`)가 G 사슬을 풀 공급이다. 다시 spawn·빼기는 쓰지 않는다.
+- **S 잡기가 행 훑기보다 먼저**: 15.29.20 순서는 "행 모으기 → S 잡기"지만, 행 훑기 hook이 대상이 인스턴스 노드인지 판정할 때 S 잡기에서 만든 handle → 주소 번호 표를 쓰므로 S를 먼저 잡는다. 둘 다 파괴 전이라 상태 불변 범위는 같다.
+- **행 훑기는 `writeNodeTable = true`**: 노드 표 없이 저장하면 본문 Actor와 그 선언 subobject가 함께 나올 때 `ClassifyDeclaredSubobjects`가 `InvalidArgument`를 낸다(subobject rider). 표는 버리는 결과라 비용만 든다. hook의 `Report`는 첫 진단을 기억해 훑기 실패 로그에 싣는다.
+- **weak 행은 `PathRestoreWeakReference`**: 15.29.20의 `PathWrite`(WeakObjectReference) 대신 행 쓰기 공용 부품(PF6e2a, weak 자리)과 같은 길인 복원 쓰기(14.8절 PF5f1)를 쓴다 — ReadOnly 자리도 되살리고 setter·변경 통지를 타지 않는다. 강한 행은 `PathWrite`(ObjectReference).
+- **오류 대응**: 편집 World·Editor 구성이 아니면 `Unsupported`. 더하기 — G가 이미 있음(NodeInfo·경로 머리·override 주소·기준 중첩 instanceGuid) `AlreadyExists`, G == 세션 asset·사슬 순환의 related == 세션 asset `InvalidArgument`(진단 `PrefabCycle`), 공급 실패는 그 오류, 원형 없음·다른 asset 원형 `InvalidArgument`, 상주 lease `Unsupported`. 빼기 — G가 층에 없으면 `NotFound`.
+- **수집 `removed`**: 받은 handle을 수집기의 `excluded_`에 넣어 그 대상을 가리키는 값이 null과 `PrefabReferenceToRemovedNode`가 된다(15.29.20 R2 그대로).
+- **세션 접근**: `PrefabEditSession`에 `friend struct PrefabNestedEditAccess`를 두어 id 바꾸기·`Forget`만 연다. `Nested()`·`Variant()` 주석에 "추가 중첩을 더하고 빼면 id가 바뀐다"를 적었다.
+- **시험 장면 공유**: `PrefabLayeredOpenTests.cpp`의 장면 도우미를 `Tests/PrefabLayeredTestScene.h`(namespace `layered_test`, inline)로 옮겨 새 시험과 나눴다.
+
+**시험**(`Tests/PrefabNestedEditTests.cpp`, 11개): `AddNestedToVariant`, `AddNestedKeepsEdits`(undo·redo), `RemoveNested`, `NestedRowsRelinked`, `NestedEditRejects`, `RespawnRestoresOnFailure`, `RemoveNestedKeepsMaterials`, `RespawnWarnsSessionActorEntity`, `RemoveNestedFromVariantClears`, `RemoveNestedUndoRedo`, `RemoveNestedDropsAttachedNodes`(모두 `PrefabEditing_` 접두). Prefab 283·World 383·Level 130 통과.
+
+**넣지 않은 시험**:
+
+- `PrefabEditing_RemoveNestedObjectNode`(R2): 시험 prefab에 Actor·Component가 아닌 객체 노드를 가진 층이 없다. 처리는 `removed` 일반 경로(handle + inner)라 `RemoveNested`의 null·진단 단언이 같은 길을 지난다.
+- Tick·hook 안 호출의 `Busy`: 세션 공용 검사(`Prepare`)를 다른 편집 함수와 같이 쓴다.
+- `AddNestedKeepsEdits`의 명시 override 유지: 값 override·삭제 유지만 단언한다 — 명시 표는 수집 fill이 옮기며 PF6d3 시험이 덮는다.
+
+#### 15.29.22 PF6e3b 리뷰 반영(개정 44)
+
+리뷰(필수 1·권장 4·사소 8)를 반영한다.
+
+- **필수 M1 — 훑을 본문은 Level에서 모은다**: 15.29.20 3의 "세션 본문 객체(`Actors()`와 그 Component)"는 연 뒤 놓은 Actor를 빠뜨린다(`Actors()`는 열 때 고정 — PF3d 한계). 그 Actor가 인스턴스 노드를 가리키면 다시 spawn 뒤 죽은 handle이 조용히 남는다. 훑을 본문 = 그 인스턴스 Level의 Actor 가운데 파괴 대기가 아니고 추적 인스턴스 Actor(`PrefabWorld::InstanceOf`)도 이 인스턴스의 `capture.addedRoots`(함께 파괴된다)도 아닌 것과 그 Inner다. 다른 중첩에 붙인 세션 Actor도 들어간다(살아남으므로 다시 이어진다). 호출자 입력은 늘지 않는다.
+- **권장 R1 — 진단은 끝에 한 번 붙인다**: 상태 불변 실패는 `issues`를 바꾸지 않는다. Capture·빼기 수집·spawn·되돌림 spawn 진단은 지역 배열에 모으고 끝에서 하나만 고른다 — 다음 원형 spawn 성공: (더하기 Capture 진단 | 빼기 수집·S1 진단 | 되돌리기는 없음) + 그 spawn 진단 + 다시 잇기 진단. 되돌림: Capture 진단 + 되돌림 spawn 진단 + 다시 잇기 진단(실패한 spawn 진단은 버린다). 잃음: 붙이지 않는다(오류와 Error 로그).
+- **권장 R2 — 세션이 G 층 노드에 더한 객체도 진단한다**: G 층 노드 Inner 가운데 원형 노드도 `record.added`도 아니고 Outer가 G 층 원형 노드인 객체(뺀 하위 나무의 뿌리)마다 `PrefabAddedNodeParentMissing`(종류 Added, entry `PrefabOverrideBodyEntry`, node = 세션 NodeGuid)을 낸다.
+- **권장 R3 — 되돌리기 state는 파괴 전에 검사한다**: `state.archetype`이 Editor 구성이 아니거나 `MatchPrefabLayeredNested(state.archetype->LayeredNested(), state.placement.overrides)`가 거짓이면 `InvalidArgument`(상태 불변).
+- **권장 R4 — 인스턴스 객체지만 주소 번호가 없는 대상은 Warning**: 훑기에서 대상이 numbers 표에 없지만 Outer 사슬에 이 인스턴스의 Actor(`record.actors`·`capture.addedRoots`)가 있으면(수집이 뺀 저장 불가·Runtime 출처 객체) "다시 잇지 않음" Warning을 낸다.
+- **사소**:
+  - S1: Map·Set·Optional·InstancedStruct 단계 자리는 지금처럼 Warning(행 쓰기 공용 부품과 같은 범위 — 넓히기는 공용 부품과 함께).
+  - S2: 다시 spawn이 내는 진단(다시 잇기·S1)의 entry는 `PrefabOverrideBodyEntry`, path는 `PrefabIssueNoPath`다 — 대상은 node. 헤더에 적는다.
+  - S3: `record.added`와 `record.overrides.added` 길이가 다르면 계약 위반(Error 로그·`InvalidArgument`, 상태 불변).
+  - S4: 파괴 오류 잃음 로그에 "인스턴스 Actor 일부가 남았을 수 있다"를 적는다.
+  - S5: 더하기 순환 걷기의 뿌리는 G 하나라 중첩 세션의 실제 깊이(바깥 층 높이)를 세지 않는다 — 깊이 초과는 저장이 잡는다(한계).
+  - S6: `PrefabInstanceEditState`가 쥔 원형(층 재료째)은 그 타입 lease를 undo 기록 수명만큼 쥔다 — 헤더 수명 주석.
+  - S7: 수집 `removed`가 nodes·added·addedRoots와 겹치면 계약 위반(Error 로그·`InvalidArgument`).
+  - S8: 명시 override 표의 `[G, …]` 열쇠 정리는 호출자 몫(헤더에 이미 적음).
+- **시험**: `NestedEditRejects`에 issues 비어 있음·노드 handle 불변과 층 목록이 기록과 다른 state(층 원형 + 층 없는 before 기록) → 상태 불변 `InvalidArgument`, `NestedRowsRelinked`에 연 뒤 놓은 본문 Actor의 강한·weak 참조(weak가 살아 있는 대상으로 다시 이어짐), `RemoveNestedDropsAttachedNodes`에 세션이 G 층 노드에 새로 더한 Component 진단과 진단 entry·path 표지. Map·Set 자리 Warning 시험과 객체 노드 빼기 시험은 시험 prefab에 그런 자리·노드가 없어 두지 않는다(15.29.21절).

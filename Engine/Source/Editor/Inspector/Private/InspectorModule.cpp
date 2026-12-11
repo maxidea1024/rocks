@@ -41,7 +41,7 @@ bool CheckInspectorPanel(ui::Element& content, const PanelSelfCheckContext& cont
 // 등록한다. 내릴 때 패널을 먼저 닫고(토큰) 등록부를 비운다.
 class InspectorModule final : public ModuleImplementation {
 public:
-    InspectorModule() noexcept : editors_(allocator_) {
+    InspectorModule() noexcept : editors_(allocator_), viewState_(allocator_) {
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -101,7 +101,8 @@ private:
         auto panel = SharedPtr<InspectorPanel>::TryMake(
             context.allocator, context.allocator, *context.levels, context.shaper, platform,
             editors_,
-            InspectorAssetContext{.assets = context.assets, .browsing = context.assetBrowsing});
+            InspectorAssetContext{.assets = context.assets, .browsing = context.assetBrowsing},
+            viewState_);
         if (!panel) {
             return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
         }
@@ -117,6 +118,8 @@ private:
 
     SystemAllocator allocator_;
     InspectorValueEditors editors_;
+    // Inspector 패널 보기의 설정·펼침 기억이다(패널을 닫았다 열어도 같다 — 29장 ST6c1 세부 8).
+    InspectorViewState viewState_;
     ShellExtensionToken token_;
 };
 

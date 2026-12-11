@@ -7,6 +7,7 @@
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorValueEditors.h>
+#include <Inspector/InspectorViewState.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
@@ -113,6 +114,10 @@ public:
     Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
     Result<AssetId> SelectedAsset(uint64 key) const noexcept;
     Result<void> BrowseToAsset(uint64 key) const noexcept;
+    bool PicksAssets(uint64 key) const noexcept;
+    Result<AssetId> AssetOfObject(uint64 key, ObjectHandle object,
+                                  bool& representative) const noexcept;
+    Result<ObjectHandle> OpenAssetObject(uint64 key, AssetId asset) const noexcept;
     Result<InspectorValueState> ReadField(uint64 key, FieldValue& out) const noexcept;
     bool CanWrite(uint64 key) const noexcept;
     Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
@@ -136,6 +141,12 @@ public:
     // NotReady). 문맥의 세션·브라우저 연결은 원본보다 오래 산다.
     void SetAssetContext(InspectorAssetContext context) noexcept {
         assets_ = context;
+    }
+
+    // 보기 기억이다(29장 ST6c1 세부 8 — 보기가 준다, null이면 펼침을 기억하지 않고 격자 기본을
+    // 쓴다). 상태는 원본보다 오래 산다.
+    void SetViewState(InspectorViewState* state) noexcept {
+        state_ = state;
     }
 
     // 진행 중인 끌기의 행 키다(없으면 0).
@@ -170,7 +181,48 @@ public:
     bool CanArrayDuplicate(uint64 key) const noexcept override;
     bool CanArrayInsert(uint64 key) const noexcept override;
 
+    // 인라인 토글 누름이다(29장 ST6c1 세부 5): 식이 enabled가 되는 bool 값을 모든 대상에 쓴다(이미
+    // 그 값이면 쓰지 않는다). 토글 행이 아니거나 쓸 수 없으면·명령 결과가 Success가 아니면 Warning.
+    void OnEditConditionChanged(uint64 key, bool enabled) noexcept override;
+    // 펼침 기억이다(세부 8 — 보기 상태가 없으면 기억하지 않고 기본 펼침).
+    void OnExpansionChanged(const ui::PropertyGridItem& item, bool advanced,
+                            bool expanded) noexcept override;
+    bool InitialExpansion(const ui::PropertyGridItem& item, bool advanced,
+                          bool defaultExpanded) const noexcept override;
+
 private:
+    // ShowIf 판정 하나의 기억이다(세부 3·4 — 주인 경로는 showSteps_·showKeys_ 안 범위, 키 wire는 표
+    // keyWires를 빌린다 — 다음 짓기까지 유효).
+    struct ShowCheck {
+        const FieldSchema* field = nullptr;
+        uint32 stepStart = 0;
+        uint32 stepCount = 0;
+        uint32 keyStart = 0;
+        uint32 keyCount = 0;
+        bool hidden = false;
+    };
+
+    // 보임 질의다(세부 3 — user는 원본, 짓는 동안 ShowIf 판정을 기억한다).
+    static bool QueryShown(void* user, const FieldSchema& field, PropertyPath ownerPath) noexcept;
+    bool FieldShown(const FieldSchema& field, PropertyPath ownerPath) noexcept;
+    // program을 대상마다 ownerPath 주인에서 평가한다(오류는 평가 오류 — 호출자가 EnableIf면 켜짐,
+    // ShowIf면 보임으로 다룬다). diagnostic은 로그에 적을 필드 경로다.
+    Result<EditConditionResult> EvaluateCondition(const FieldSchema& field,
+                                                  const EditConditionProgram& program,
+                                                  PropertyPath ownerPath,
+                                                  StringView diagnostic) const noexcept;
+    // ShowIf를 다시 판정하고(바뀌면 구조 바뀜) 마디마다 EnableIf·꺼짐을 고친다(세부 4).
+    void ReadConditions() noexcept;
+    // ShowIf 판정 check의 주인 경로다.
+    PropertyPath ShowOwnerPath(const ShowCheck& check) const noexcept;
+    // 필드 마디 경로에서 필드 단계를 뗀 주인 경로다(필드 마디 — 끝 단계가 선택자 없는 필드).
+    PropertyPath OwnerPathOf(const InspectorNode& node) const noexcept;
+    // 값 행의 검색 글자를 고친다(세부 7 — value는 첫 대상 값).
+    void FormatValueText(InspectorNode& node, const FieldValue& value) noexcept;
+    // 펼침 기억 키(persistId, 고급이면 끝 InspectorAdvancedExpansionSuffix)다.
+    Result<void> ExpansionKey(const ui::PropertyGridItem& item, bool advanced,
+                              String& out) const noexcept;
+
     // 컨테이너 path의 대상별 원소 수(keyed면 Set·Map 키 — wire와 첫 대상의 값)를 읽는다(모든
     // 대상의 수·키 byte가 같으면 same, 첫 대상 것은 out). 오류는 첫 실패 대상의 PathCount·
     // PathReadKeys·키 wire 오류다.
@@ -197,9 +249,11 @@ private:
     Result<const InspectorNode*> ReferenceNode(uint64 key) const noexcept;
     // 참조 행 node의 기대 형식 lease다(0이면 빈 lease).
     Result<TypeLease> ExpectedReference(const InspectorNode& node) const noexcept;
-    // 에셋 참조 행 마디다(AssetId·SoftObjectReference — 오류: 없는 키 NotFound, 다른 행
-    // Unsupported, 에셋 문맥 없음 NotReady).
+    // 에셋 참조 행 마디다(AssetId·SoftObjectReference, 에셋 문서의 객체 참조 — 오류: 없는 키
+    // NotFound, 다른 행 Unsupported, 에셋 문맥 없음 NotReady).
     Result<const InspectorNode*> AssetNode(uint64 key) const noexcept;
+    // 대상 문서가 에셋 문맥 세션의 편집 패키지 집합 기록부를 쓰는지다(에셋 문서 — 세부 6).
+    bool InAssetRegistry() const noexcept;
     // 모양 명령(SetOptional·SetInstancedType)을 받을 kind 마디다(오류: 없는 키 NotFound, 다른 종류
     // Unsupported, 읽기 전용·읽지 못함·명령 없음 PermissionDenied, 끌기 중 Busy).
     Result<InspectorNode*> ShapeCommandNode(uint64 key, InspectorNodeKind kind) noexcept;
@@ -260,6 +314,11 @@ private:
     // 읽기 실패 Warning을 한 번만 내려고 기억한 (첫 실패 행 키, 오류) 짝의 해시다.
     HashSet<uint64> warnedReads_;
     Array<LiveCell> cells_;
+    // 마지막 짓기의 ShowIf 판정이다(세부 3).
+    Array<ShowCheck> showChecks_;
+    Array<PathStep> showSteps_;
+    Array<PathKey> showKeys_;
+    InspectorViewState* state_ = nullptr;
 };
 
 } // namespace rocks::editor

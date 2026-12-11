@@ -487,6 +487,7 @@ Terms SubsurfaceProfileTerms(const ReferenceSurface& surface, const Shading& sha
         const double opticalDepth =
             (1.0 - encodedOpticalDepth) * render::SubsurfaceMaxTransmissionProfileDistance;
         const Vec3d refractedV = Refract(V, N * -1.0, params.oneOverIor);
+        // UE AreaLight.DiffuseL — 캡슐 길이 0이라 specularL과 같다(셰이더와 같은 단서).
         const double phase =
             ApproximateHg(Dot(area.specularL * -1.0, refractedV), params.scatteringDistribution);
         terms.transmission = TransmissionProfile(surface, opticalDepth) * (area.falloff * phase);

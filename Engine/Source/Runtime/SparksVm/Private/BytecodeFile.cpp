@@ -28,8 +28,8 @@ constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount + 1 + 16 + 4;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
 constexpr usize TypeEntryFieldBytes = TypeFieldBytes + 4 + 16 + 4 + 16 + 16;
 constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16 + 4;
-// 형식 14: `@tick` 표지·phase·interval·priority.
-constexpr usize HookBytes = 1 + 4 + 1 + 1 + 8 + 4;
+// 형식 14: `@tick` 표지·phase·interval·priority, 18: 재진입 정책.
+constexpr usize HookBytes = 1 + 4 + 1 + 1 + 8 + 4 + 1;
 constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
 constexpr usize HandlerPathBytes = 4;
 // 형식 15: FieldId, 16: 매개변수 이름.
@@ -262,6 +262,7 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU8(static_cast<uint8>(hook.tickPhase));
             writer.WriteF64LE(hook.tickInterval);
             writer.WriteU32LE(static_cast<uint32>(hook.tickPriority));
+            writer.WriteU8(static_cast<uint8>(hook.reentry));
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.handlers.Size()));
@@ -674,6 +675,12 @@ private:
             hook.tickPhase = static_cast<BytecodeTickPhase>(phase);
             hook.tickInterval = reader.ReadF64LE();
             hook.tickPriority = static_cast<int32>(reader.ReadU32LE());
+            const uint8 reentry = reader.ReadU8();
+            if (reentry > static_cast<uint8>(BytecodeReentry::Restart)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            hook.reentry = static_cast<BytecodeReentry>(reentry);
         }
 
         if (!Count(reader, HandlerBytes, count) || !Resize(out_.handlers, count)) {
@@ -1134,6 +1141,16 @@ public:
                     (intervalSet &&
                      !(math::IsFinite(hook.tickInterval) && hook.tickInterval >= 0.0)) ||
                     (!prioritySet && hook.tickPriority != 0)) {
+                    return Reject(BytecodeLoadError::BadTable);
+                }
+
+                // 재진입 정책(형식 18): 물리 hook만, await가 있는 함수만 표시한다.
+                const bool physicsHook = hook.kind == BytecodeHookKind::TriggerEnter ||
+                                         hook.kind == BytecodeHookKind::TriggerExit ||
+                                         hook.kind == BytecodeHookKind::CollisionEnter ||
+                                         hook.kind == BytecodeHookKind::CollisionExit;
+                if (hook.reentry != BytecodeReentry::None &&
+                    (!physicsHook || module_.functions[hook.function].awaitCount == 0)) {
                     return Reject(BytecodeLoadError::BadTable);
                 }
 

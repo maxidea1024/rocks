@@ -961,6 +961,60 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
     return Result<NavMesh>::Success(NavMesh(Move(state.Value())));
 }
 
+namespace {
+
+// tile 좌표가 원점에서 float 정밀도 한도 안인지 본다(밖이면 Warning).
+bool CheckTileCoord(const navigation::NavBuildPlan& plan, NavTileCoord tile) noexcept {
+    const double tileWidth = static_cast<double>(plan.tileWidth);
+    const double border =
+        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
+    NavBoundsTiles range;
+    range.firstX = static_cast<double>(tile.x);
+    range.lastX = static_cast<double>(tile.x);
+    range.firstY = static_cast<double>(tile.y);
+    range.lastY = static_cast<double>(tile.y);
+    if (TileRangeInLimits(range, tileWidth, border)) {
+        return true;
+    }
+
+    Log::Warning(navigation::LogNavigation,
+                 "Navmesh tile ({X}, {Y}) rejected: it reaches farther than {Limit} cm from the "
+                 "navmesh origin (float precision limit)",
+                 tile.x, tile.y, NavMaxRecastCoordinate);
+    return false;
+}
+
+} // namespace
+
+Result<Box<double>> NavMeshBuilder::TileInputBounds(const NavMesh& navMesh,
+                                                    NavTileCoord tile) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<Box<double>>::Failure(ErrorCode::NotReady);
+    }
+
+    const navigation::NavBuildPlan& plan = state->plan;
+    if (!CheckTileCoord(plan, tile)) {
+        return Result<Box<double>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // Recast 범위(x = −(X − ox), y = Z − oz, z = −(Y − oy))를 월드로 옮기고 float 반올림에 한
+    // cell 여유를 둔다.
+    float bmin[3];
+    float bmax[3];
+    TileRecastBounds(tile.x, tile.y, plan, bmin, bmax);
+    const double cell = static_cast<double>(plan.config.cs);
+    const double height = static_cast<double>(plan.config.ch);
+    const Vec3d& origin = state->origin;
+    return Result<Box<double>>::Success(
+        Box<double>(Vec3d(origin.x - static_cast<double>(bmax[0]) - cell,
+                          origin.y - static_cast<double>(bmax[2]) - cell,
+                          origin.z + static_cast<double>(bmin[1]) - height),
+                    Vec3d(origin.x - static_cast<double>(bmin[0]) + cell,
+                          origin.y - static_cast<double>(bmin[2]) + cell,
+                          origin.z + static_cast<double>(bmax[1]) + height)));
+}
+
 Result<NavTileData> NavMeshBuilder::BuildTile(const NavMesh& navMesh, NavTileCoord tile,
                                               const NavGeometry& geometry) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
@@ -970,19 +1024,7 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavMesh& navMesh, NavTileCoo
 
     navigation::EnsureRecastRuntime();
     const navigation::NavBuildPlan& plan = state->plan;
-    const double tileWidth = static_cast<double>(plan.tileWidth);
-    const double border =
-        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
-    NavBoundsTiles range;
-    range.firstX = static_cast<double>(tile.x);
-    range.lastX = static_cast<double>(tile.x);
-    range.firstY = static_cast<double>(tile.y);
-    range.lastY = static_cast<double>(tile.y);
-    if (!TileRangeInLimits(range, tileWidth, border)) {
-        Log::Warning(navigation::LogNavigation,
-                     "Navmesh tile ({X}, {Y}) rejected: it reaches farther than {Limit} cm from "
-                     "the navmesh origin (float precision limit)",
-                     tile.x, tile.y, NavMaxRecastCoordinate);
+    if (!CheckTileCoord(plan, tile)) {
         return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1027,11 +1069,15 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
         }
     }
 
-    if (tiles.IsEmpty()) {
-        return Result<void>::Success();
-    }
+    // 판은 navmesh가 처음 바뀔 때 한 번 오른다(첫 좌표에서 실패하면 그대로).
+    bool changed = false;
+    auto markChanged = [&]() noexcept {
+        if (!changed) {
+            changed = true;
+            ++state->version;
+        }
+    };
 
-    ++state->version;
     dtNavMesh& mesh = *state->mesh;
     for (NavTileData& tile : tiles) {
         const int tx = tile.coord_.x;
@@ -1045,6 +1091,7 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
             }
 
             --state->tileCount;
+            markChanged();
         }
 
         if (tile.data_ == nullptr) {
@@ -1067,8 +1114,80 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
         tile.data_ = nullptr;
         tile.size_ = 0;
         ++state->tileCount;
+        markChanged();
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> NavMeshBuilder::AppendDirtyTiles(const NavMesh& navMesh, const Box<double>& area,
+                                              Array<NavTileCoord>& out) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!area.IsValid()) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh dirty area rejected: the box is not finite or its minimum exceeds "
+                     "its maximum");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 높이 범위(± cellHeight)와 겹치지 않으면 어떤 tile도 아니다(TileInputBounds의 Z와 같다).
+    const navigation::NavBuildPlan& plan = state->plan;
+    const Vec3d& origin = state->origin;
+    const double cellHeight = static_cast<double>(plan.config.ch);
+    if (area.max.z - origin.z < static_cast<double>(plan.minHeight) - cellHeight ||
+        area.min.z - origin.z > static_cast<double>(plan.maxHeight) + cellHeight) {
+        return Result<void>::Success();
+    }
+
+    // XY를 가장자리와 한 cell만큼 넓힌 tile 범위(= TileInputBounds와 겹치는 tile — UE
+    // GrowDirtyBounds)를 경계마다 경계 tile 범위와 자른다.
+    const double tileWidth = static_cast<double>(plan.tileWidth);
+    const double grow =
+        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs) +
+        static_cast<double>(plan.config.cs);
+    const double firstX = math::Floor((-(area.max.x - origin.x) - grow) / tileWidth);
+    const double lastX = math::Floor((-(area.min.x - origin.x) + grow) / tileWidth);
+    const double firstY = math::Floor((-(area.max.y - origin.y) - grow) / tileWidth);
+    const double lastY = math::Floor((-(area.min.y - origin.y) + grow) / tileWidth);
+    const usize before = out.Size();
+    for (const Box<double>& box : state->bounds) {
+        const NavBoundsTiles range = TilesOf(box, origin, tileWidth);
+        const double x0 = math::Max(firstX, range.firstX);
+        const double x1 = math::Min(lastX, range.lastX);
+        const double y0 = math::Max(firstY, range.firstY);
+        const double y1 = math::Min(lastY, range.lastY);
+        if (x0 > x1 || y0 > y1) {
+            continue;
+        }
+
+        for (int ty = static_cast<int>(y0); ty <= static_cast<int>(y1); ++ty) {
+            for (int tx = static_cast<int>(x0); tx <= static_cast<int>(x1); ++tx) {
+                if (!out.TryPushBack(NavTileCoord{tx, ty})) {
+                    (void)out.TryResize(before);
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+    }
+
+    // 겹친 경계가 함께 덮는 좌표는 한 번만 더한다.
+    const Span<NavTileCoord> added(out.Data() + before, out.Size() - before);
+    auto coordBefore = [](const NavTileCoord& a, const NavTileCoord& b) noexcept {
+        return a.y != b.y ? a.y < b.y : a.x < b.x;
+    };
+    algo::Sort(added, coordBefore);
+    usize unique = 0;
+    for (usize i = 0; i < added.Size(); ++i) {
+        if (unique == 0 || coordBefore(added[unique - 1], added[i])) {
+            added[unique++] = added[i];
+        }
+    }
+
+    (void)out.TryResize(before + unique);
     return Result<void>::Success();
 }
 

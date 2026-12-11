@@ -101,7 +101,7 @@
             },
             {
               "name": "trigger",
-              "type": "Collider"
+              "type": "PrimitiveComponent"
             }
           ]
         },
@@ -243,19 +243,19 @@
       ]
     },
     {
-      "name": "Collider",
+      "name": "PrimitiveComponent",
       "id": "5a7e0000000000000000000000000008",
       "kind": "object",
       "base": "SceneComponent"
     },
     {
-      "name": "SphereCollider",
+      "name": "SphereComponent",
       "id": "5a7e0000000000000000000000000009",
       "kind": "object",
-      "base": "Collider",
+      "base": "PrimitiveComponent",
       "fields": [
         {
-          "name": "Radius",
+          "name": "SphereRadius",
           "id": "5a7e0000000000000000000000000191",
           "type": "float32",
           "access": "readWrite"
@@ -424,7 +424,7 @@
       "kind": "object"
     },
     {
-      "name": "Hit",
+      "name": "HitResult",
       "id": "5a7e0000000000000000000000000013",
       "kind": "struct",
       "constructible": false,

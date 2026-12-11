@@ -26,8 +26,8 @@ class Door : ScriptableComponent {
     var Spot = vec3(0.0, 0.0, 0.0);
     var Items: Array<int> = [];
     let Frozen: Array<int> = [];
-    var Range: SphereCollider? = SphereCollider(Radius: 1.0);
-    let Ring = SphereCollider(Radius: 2.0);
+    var Range: SphereComponent? = SphereComponent(SphereRadius: 1.0);
+    let Ring = SphereComponent(SphereRadius: 2.0);
 
     fn Valid(p: Point, other: Other, a: Actor) {
         var local = 1;
@@ -38,7 +38,7 @@ class Door : ScriptableComponent {
         Spot.X = 1.0;
         Items[0] = 1;
         Items.Add(2);
-        Ring.Radius = 3.0;
+        Ring.SphereRadius = 3.0;
         Ring.RelativeRotation.Yaw = 30.0;
         Range = Ring;
         a.Location = vec3(0.0, 0.0, 0.0);

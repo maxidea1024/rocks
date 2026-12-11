@@ -11,17 +11,18 @@
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 
-// 참조 값 칸의 공용 몫이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 4·5 — UE SPropertyEditorAsset의
-// 모양: 검색 콤보, Use Selected, 찾아가기). 객체 참조 칸(ObjectValueEditor)과 에셋 참조 칸
-// (AssetValueEditor)이 Traits로 후보·값·단추 동작만 바꾼다.
+// 참조 값 칸의 공용 몫이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 4·5·6 — UE
+// SPropertyEditorAsset의 모양: 검색 콤보, Use Selected, 찾아가기). 객체 참조
+// 칸(ObjectValueEditor)과 에셋 참조 칸·에셋 객체 참조 칸(AssetValueEditor)이 Traits로 후보·값·단추
+// 동작만 바꾼다.
 //
 // Traits는 아래를 둔다(정적):
 //   using Choice; using Key;                         // 후보 하나, 값 열쇠(== 비교·IsNull)
-//   ListVerb·ShowVerb·UseVerb·BrowseVerb             // Warning 동작 글(StringView)
+//   ListVerb·ShowVerb·UseVerb·WriteVerb·BrowseVerb   // Warning 동작 글(StringView)
 //   Result<void> List(const FieldHandle&, Array<Choice>&)
 //   StringView NameOf(const Choice&); Key KeyOf(const Choice&)
-//   Key Read(const FieldValue&, bool& pickable)      // pickable 거짓이면 고름 없음(값은 있음)
-//   void Write(FieldValue&, Key)                     // kind는 칸이 채운다
+//   Key Read(const FieldHandle&, const FieldValue&, bool& pickable)  // pickable 거짓이면 고름 없음
+//   Result<void> Write(const FieldHandle&, FieldValue&, Key)  // kind는 칸이 채운다, 실패면 안 씀
 //   Result<Key> Selected(const FieldHandle&); Result<void> Browse(const FieldHandle&)
 namespace rocks::editor {
 
@@ -99,7 +100,7 @@ struct ReferenceEdit {
         }
 
         Current current{.same = true};
-        current.key = Traits::Read(value, current.pickable);
+        current.key = Traits::Read(handle, value, current.pickable);
         return current;
     }
 
@@ -159,7 +160,12 @@ struct ReferenceEdit {
     void Submit(Key key) noexcept {
         FieldValue value(*allocator);
         value.kind = kind;
-        Traits::Write(value, key);
+        if (auto written = Traits::Write(handle, value, key); !written) {
+            // 값을 만들지 못하면(에셋 열기 실패 등) 쓰지 않는다.
+            WarnHandleError(handle, Traits::WriteVerb, written.Error());
+            return;
+        }
+
         SubmitValue(handle, value);
     }
 

@@ -2,15 +2,15 @@ class Mover : ScriptableComponent {
 }
 
 class Holder : ScriptableComponent {
-    let Owned = SphereCollider(Radius: 1.0);
+    let Owned = SphereComponent(SphereRadius: 1.0);
     @edit var Hinge: SceneComponent;
     @edit var Peer: Mover;
     var Target: Actor?;
     var Bare: Actor;
     let NotOwned: Actor;
-    var NotLet = SphereCollider(Radius: 2.0);
+    var NotLet = SphereComponent(SphereRadius: 2.0);
     var Usable: Interactable;
-    let Wrapped = (SphereCollider(Radius: 3.0));
+    let Wrapped = (SphereComponent(SphereRadius: 3.0));
 }
 
 struct Marked {
