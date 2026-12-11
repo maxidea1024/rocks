@@ -155,6 +155,59 @@ public:
     // 이동 막힘 감지를 켜고 끈다(UE SetMoveBlockDetection).
     void SetMoveBlockDetection(bool enable) noexcept;
 
+    // --- 이동 요청(UE AIC:592–930 — 39.5절) ---
+
+    // goal Actor로 간다(UE MoveToActor): 진행 중 이동을 ForcedScript | NewRequest로 끝내고(속도
+    // 유지) 요청을 채워 MoveTo. stopOnOverlap은 도착 판정에 agent 반경을 넣는지다. filter가
+    // null이면 DefaultNavigationFilter. 마지막 구간에서 goal을 따라가고 goal이 100 cm 넘게 움직이면
+    // 다시 찾는다. 예: const PathFollowingRequestResult moved = ai.MoveToActor(target, 50.0);
+    PathFollowingRequestResult
+    MoveToActor(ObjectHandle goal, double acceptanceRadius = AiMoveRequest::DefaultAcceptanceRadius,
+                bool stopOnOverlap = true, bool usePathfinding = true, bool canStrafe = true,
+                const NavQueryFilter* filter = nullptr, bool allowPartialPath = true) noexcept;
+    // dest로 간다(UE MoveToLocation — 규칙은 MoveToActor와 같다). projectDestination이면 dest를
+    // navmesh에 투영한다(실패하면 Failed).
+    PathFollowingRequestResult
+    MoveToLocation(const Vec3d& dest,
+                   double acceptanceRadius = AiMoveRequest::DefaultAcceptanceRadius,
+                   bool stopOnOverlap = true, bool usePathfinding = true,
+                   bool projectDestination = false, bool canStrafe = true,
+                   const NavQueryFilter* filter = nullptr, bool allowPartialPath = true) noexcept;
+
+    // 이동 요청을 처리한다(UE MoveTo — 39.5절 차례). 무효 요청(목표 Actor 사라짐·목표 없음)은
+    // Error 로그와 Failed(id 없음). 이미 도착이면 Success 즉시 끝내기·AlreadyAtGoal. 경로를 찾아
+    // 경로 추종에 넘기면 RequestSuccessful(allowStrafe = canStrafe, outPath에 사본). 그 밖의 실패는
+    // Invalid 즉시 끝내기의 id와 Failed다. 끝 알림(moveCompleted)은 그 안에서 새 MoveTo를 불러도
+    // 된다.
+    virtual PathFollowingRequestResult MoveTo(const AiMoveRequest& request,
+                                              NavPath* outPath = nullptr) noexcept;
+
+    // 경로 찾기 질의를 만든다(UE BuildPathfindingQuery): 끝은 위치 요청이면 그 위치, Actor 요청이면
+    // Pawn 목표의 nav agent 위치를 목표 회전으로 MoveGoalOffset만큼(아니면 Actor 위치). filter·부분
+    // 경로·끝 navmesh 요구, applyCostLimitFromHeuristic이면 비용 상한. 끝에 경로 추종
+    // OnPathfindingQuery hook. World NavigationSystem이 없으면 Warning 뒤 거짓.
+    virtual bool BuildPathfindingQuery(const AiMoveRequest& request, const Vec3d& start,
+                                       NavPathQuery& out) const noexcept;
+
+    // 요청 경로를 찾는다(UE FindPathForMoveRequest): usePathfinding이면 FindPath(Error 결과는 Error
+    // 로그), 아니면 직선 경로 {시작, 끝}(통로 빈). 점이 둘 이상인 경로를 out에 두면 참이다.
+    virtual bool FindPathForMoveRequest(const AiMoveRequest& request, const NavPathQuery& query,
+                                        NavPath& out) const noexcept;
+
+    // current의 currentPathIndex부터 마지막 앞까지의 점(과 그 통로)을 inOut 앞에 넣는다(UE
+    // MergePaths). current 마지막 점과 inOut 첫 점이 같아야 한다(아니거나 점이 둘 미만이면 Error
+    // 뒤 그대로). 할당 실패는 Warning 뒤 그대로다.
+    void MergePaths(const NavPath& current, int64 currentPathIndex, NavPath& inOut) const noexcept;
+
+    // MoveToActor·MoveToLocation의 filter 인자가 없을 때 쓰는 filter다(UE
+    // DefaultNavigationFilterClass — 없으면 null). 다음 설정까지 유효하다.
+    const NavQueryFilter* DefaultNavigationFilter() const noexcept {
+        return hasDefaultNavigationFilter_ ? &defaultNavigationFilter_ : nullptr;
+    }
+
+    // filter의 사본을 둔다(null은 지운다). 오류: OutOfMemory(앞 값 그대로).
+    Result<void> SetDefaultNavigationFilter(const NavQueryFilter* filter) noexcept;
+
     // 이동 요청이 끝났다(UE ReceiveMoveCompleted — OnMoveCompleted hook 앞).
     ROCKS_PROPERTY(Category = "AI", Params = "requestId,result")
     Event<AiRequestId, PathFollowingResultCode> moveCompleted;
@@ -206,11 +259,22 @@ private:
 
     // 살아 있는(파괴 대기가 아닌) Actor인지다.
     bool IsLiveActor(ObjectHandle actor) const noexcept;
+    // Pawn의 nav agent 위치, Pawn이 없으면 Controller 위치다(UE AController::GetNavAgentLocation).
+    Vec3d MoveAgentLocation() const noexcept;
+    // 경로 추종 이동 연결의 agent 속성이다(UE GetNavAgentPropertiesRef — 없으면 기본).
+    NavAgentProperties MoveAgentProperties() const noexcept;
+    // 경로 추종 이동 요청 앞에 진행 중 이동을 끝낸다(UE MoveToActor·MoveToLocation 머리).
+    void AbortMoveForNewRequest() noexcept;
+
     // 경로 추종 requestFinished 구독이 부른다: moveCompleted → OnMoveCompleted(AIC:985–989).
     void HandleMoveFinished(AiRequestId requestId, const PathFollowingResult& result) noexcept;
 
     ROCKS_NATIVE() Array<FocusItem> focus_;
     ROCKS_NATIVE() ObjectHandle brain_;
+    // 이동 요청의 경로·filter 사본이 쓰는 할당기다(생성자 인자).
+    ROCKS_NATIVE() Allocator* moveAllocator_ = nullptr;
+    ROCKS_NATIVE() NavQueryFilter defaultNavigationFilter_;
+    ROCKS_NATIVE() bool hasDefaultNavigationFilter_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "startAiLogicOnPossess", Edit, Category = "AI",
                    Help = "Start the brain logic when a pawn is possessed.")
     bool startAiLogicOnPossess_ = false;

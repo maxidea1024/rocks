@@ -156,6 +156,16 @@ bool NavigationWorldSubsystem::SetWatchedPathStart(NavPathWatchId id, const Vec3
     return true;
 }
 
+bool NavigationWorldSubsystem::SetWatchedPathEnd(NavPathWatchId id, const Vec3d& end) noexcept {
+    navigation::NavPathWatch* watch = watches_ ? FindPathWatch(*watches_, id) : nullptr;
+    if (watch == nullptr || watch->removed || watch->ended || !watch->hasRepath) {
+        return false;
+    }
+
+    watch->query.end = end;
+    return true;
+}
+
 usize NavigationWorldSubsystem::WatchedPathCount() const noexcept {
     return watches_ ? watches_->watches.Size() : 0;
 }
