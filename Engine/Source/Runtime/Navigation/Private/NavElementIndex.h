@@ -19,6 +19,8 @@ enum class NavElementKind : uint8 {
     Obstacle,
     ModifierVolume,
     Bounds,
+    // off-mesh link 컴포넌트다(분류·이동 표지만 — 색인에 넣지 않고 link 표가 쥔다, 6.3.2절).
+    Link,
 };
 
 // 색인이 쥔 요소 값이다. bounds는 navigation 입력(수집한 삼각형·modifier)의 월드 AABB이고,
