@@ -1,11 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <ModuleLoader/ModuleReport.h>
 
-// 프로젝트를 여는 앱(ApplicationDescription::opensProject — Rocks Strata)에서 Launch가 푼 프로젝트와
-// 그 게임 모듈 적재 결과다(Docs/Design/RocksStrata 30.4절 6, STD120).
+// 프로젝트를 여는 앱(ApplicationDescription::opensProject — Rocks Strata)에서 Launch가 푼
+// 프로젝트와 그 게임 모듈 적재 결과다(Docs/Design/RocksStrata 30.4절 6, STD120).
 namespace rocks::launch {
 
 // 프로젝트 모듈 적재 상태다.
@@ -32,12 +33,18 @@ struct ProjectInfo {
     StringView directory{};
     StringView name{};
     ProjectModulesState modules = ProjectModulesState::None;
+    // 이 프로젝트 Editor 빌드가 만들 게임 모듈 이름이다: 기술자 modules, 그다음 켠 프로젝트
+    // 플러그인(의존 순서)의 모듈 중 이번 문맥(Editor·호스트 플랫폼·구성)에 들어가는 것. 타깃 참조
+    // 없이 푼 집합이라 다시 빌드 창 표시용이다(대조는 붙이기가 한다 —
+    // Docs/Design/RocksStrata 30.4절 7 ST7d3). 플러그인 해석이 실패했으면 기술자 modules만이다.
+    // 프로젝트가 없으면 비었다.
+    Span<const StringView> expectedModules{};
     // 붙인 프로젝트 manifest 경로다(Attached와 붙이기의 Failed에서 채운다).
     StringView manifestPath{};
     // 붙인 모듈 수다(Attached).
     usize attachedModules = 0;
-    // Failed의 이유다(ModuleLoader::TryAttachManifest report 또는 모듈 없는 프로젝트의 엔진 플러그인
-    // 대조 — 코드 Incompatible·단계 "Plugins").
+    // Failed의 이유다(ModuleLoader::TryAttachManifest report 또는 모듈 없는 프로젝트의 엔진
+    // 플러그인 대조 — 코드 Incompatible·단계 "Plugins").
     ModuleLoadReport report{};
 };
 

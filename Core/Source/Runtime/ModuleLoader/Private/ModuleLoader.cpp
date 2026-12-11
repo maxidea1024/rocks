@@ -1,5 +1,6 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <ModuleLoader/ProjectManifestPluginCheck.h>
 
 #include "ModuleLoaderInternal.h"
 #include "ModuleManifest.h"
@@ -40,8 +41,6 @@ using detail::WriteReportText;
 constexpr StringView ManifestStage = "Manifest";
 // 프로젝트 manifest 붙이기의 상태 검사 단계 이름이다(TryAttachManifest).
 constexpr StringView AttachStage = "Attach";
-// 붙이기 전 플러그인 대조(ProjectManifestPluginCheck)의 단계 이름이다.
-constexpr StringView PluginsStage = "Plugins";
 
 // Windows 절대 경로(드라이브 "X:\\"·"X:/", UNC "\\\\server")나 POSIX 절대 경로("/…")인지다
 // (DynamicLibrary::Open과 같은 규칙).
@@ -491,12 +490,12 @@ bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& 
     if (!read) {
         report.nativeError = read.nativeError;
         report.error = outOfMemory ? ErrorCode::OutOfMemory : ErrorCode::None;
-        return refuse(outOfMemory || read.code != platform::FileCode::NotFound
-                          ? ModuleLoadCode::Incompatible
-                          : ModuleLoadCode::NotFound,
-                      ManifestStage,
-                      outOfMemory ? StringView("Out of memory while reading the project manifest {}")
-                                  : StringView("Project manifest {} cannot be read"));
+        return refuse(
+            outOfMemory || read.code != platform::FileCode::NotFound ? ModuleLoadCode::Incompatible
+                                                                     : ModuleLoadCode::NotFound,
+            ManifestStage,
+            outOfMemory ? StringView("Out of memory while reading the project manifest {}")
+                        : StringView("Project manifest {} cannot be read"));
     }
 
     const StringView directory(manifestPath.Data(), separator == 0 ? 1 : separator);
@@ -540,7 +539,7 @@ bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& 
         if (!names.TryReserve(plugins.Count()) || !targetNames.TryReserve(plugins.TargetCount()) ||
             !targetEnabled.TryReserve(plugins.TargetCount())) {
             report.error = ErrorCode::OutOfMemory;
-            return refuse(ModuleLoadCode::Incompatible, PluginsStage,
+            return refuse(ModuleLoadCode::Incompatible, ProjectManifestPluginsStage,
                           "Out of memory while checking the plugins of the project manifest {}");
         }
 
@@ -560,7 +559,7 @@ bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& 
         const StringView reason = check->Check(listed);
         if (!reason.IsEmpty()) {
             report.code = ModuleLoadCode::Incompatible;
-            WriteReportText(report, report.stage, PluginsStage);
+            WriteReportText(report, report.stage, ProjectManifestPluginsStage);
             WriteReportText(report, report.message, "{}", reason);
             return false;
         }

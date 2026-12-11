@@ -9,7 +9,7 @@ namespace rocks::editor {
 // ST7d2): 입력 Null, 출력 Pipe, 오류를 출력에 합침, 우선순위 Normal. 소멸은 돌던 자식과 자손을
 // 끝낸다(platform::Process 수명 계약). 자식이 끝난 뒤 다시 Start하면 앞 자식의 남은 자손을 끝내고
 // 새로 시작한다.
-class PlatformProjectBuildProcess final : public ProjectBuildProcess {
+class ROCKS_EDITORBACKEND_API PlatformProjectBuildProcess final : public ProjectBuildProcess {
 public:
     // 인자 수 상한이다(ProjectRebuild가 쓰는 인자보다 넉넉하다).
     static constexpr usize MaxArguments = 16;

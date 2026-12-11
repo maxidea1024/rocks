@@ -23,7 +23,7 @@ namespace rocks::editor {
 //       // rebuild.FailureText()를 보인다
 //   }
 //   // 매 Tick: rebuild.Pump(listener);
-class ProjectRebuild final {
+class ROCKS_EDITORBACKEND_API ProjectRebuild final {
 public:
     // 출력 한 줄의 byte 상한(넘으면 잘라 보낸다)과 결과에 남기는 마지막 줄 수다.
     static constexpr usize MaxLineBytes = 4096;

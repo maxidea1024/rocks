@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Module/ModuleImplementation.h>
+#include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 
@@ -24,6 +25,26 @@ inline constexpr int32 ShellProjectOpenFailedExitCode = 12;
 // 프로젝트 게임 모듈을 적재하지 못한 채 사람 없는 실행(self-test·snapshot)을 끝내는 종료 코드다
 // (Docs/Design/RocksStrata 30장 STD124 — 사람이 보는 실행은 다시 빌드 창을 띄운다).
 inline constexpr int32 ShellProjectModulesIncompatibleExitCode = 13;
+
+// 게임 모듈을 붙이지 못한 프로젝트를 다시 빌드하는 재료다(Docs/Design/RocksStrata 30.4절 7 ST7d3 —
+// 호스트가 Launch의 프로젝트 결과에서 채운다). failed가 참이면 셸이 첫 프레임 갱신에서 다시 빌드
+// 창을 띄운다(사람 없는 실행은 호스트가 이미 13으로 끝냈다). 문자열·목록은 RunShell이 끝날 때까지
+// 산다.
+struct ShellProjectRebuild {
+    bool failed = false;
+    // 프로젝트 폴더와 이름(기술자 파일 이름 — Editor 타깃은 <이름>Editor)이다.
+    StringView projectDirectory{};
+    StringView projectName{};
+    // 붙이지 못한 까닭(로더 report 문구)이다.
+    StringView reason{};
+    // 이 프로젝트 Editor 빌드가 만들 게임 모듈 이름이다(창 목록).
+    Span<const StringView> expectedModules{};
+    // 빌드 구성 이름(Debug·Development·Release — 지금 도는 Strata의 구성)이다.
+    StringView configuration{};
+    // 다시 띄울 이 실행 파일의 절대 경로와 원래 인자(argv[1..])다. 경로로 SDK 빌드 도구도 찾는다.
+    StringView executablePath{};
+    Span<const StringView> arguments{};
+};
 
 // 셸 실행 인자다(Docs/Design/RocksStrata 16.2·16.5절). 호스트가 채운다. splash 콜백은 시작 화면이
 // 없으면 비어 있다(self-test·snapshot): canHideSplash가 참을 돌려줄 때(최소 표시 시간 — 16.3절)
@@ -57,6 +78,8 @@ struct EditorShellArgs {
     // 이 값을 쓰지 않고 엔진 전용으로 연다(사용자 프로젝트를 바꾸지 않는다). 문자열은 RunShell이
     // 끝날 때까지 산다.
     StringView projectDirectory{};
+    // 게임 모듈을 붙이지 못한 프로젝트의 다시 빌드 재료다(ShellProjectRebuild).
+    ShellProjectRebuild projectRebuild{};
 };
 
 class AssetOpenRegistry;

@@ -44,6 +44,7 @@ inline constexpr StringView SdkBuildToolPath = ROCKS_PLATFORM_WINDOWS
 //   if (auto found = FindSdkBuildTool(executablePath, tool); !found) {
 //       // 다시 빌드를 끄고 까닭을 보인다
 //   }
-Result<void> FindSdkBuildTool(StringView executablePath, SdkBuildTool& out) noexcept;
+ROCKS_EDITORBACKEND_API Result<void> FindSdkBuildTool(StringView executablePath,
+                                                      SdkBuildTool& out) noexcept;
 
 } // namespace rocks::editor
