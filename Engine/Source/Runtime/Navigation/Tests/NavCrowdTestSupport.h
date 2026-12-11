@@ -4,6 +4,12 @@
 // (FoundationTests.Build.cs GlobalStateDirectSources)만 include한다.
 #include "../Private/NavCoordinates.h"
 #include "../Private/NavMeshState.h"
+#include "NavTestGeometry.h"
+
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/NamePool.h>
+#include <Navigation/NavAreaTable.h>
+#include <Navigation/NavMeshGenerationSettings.h>
 
 #include <DetourCrowd.h>
 
@@ -59,6 +65,82 @@ inline bool Project(const dtCrowd& crowd, const NavMesh::State& state, const dtQ
 // navmesh 기본 filter의 heuristic 배율이다(crowd 관리자가 넘길 값 — UE getModifiedHeuristicScale).
 inline float DefaultHeuristicScale(const NavMesh::State& state) noexcept {
     return state.filter.HeuristicScale(state.generation.heuristicScale);
+}
+
+// Gate 복도다: 긴 복도(작은 tile) 가운데 아래 반쪽에 Gate area 띠가 있다.
+inline constexpr double GateCorridorHalfWidth = 300.0; // cm
+inline constexpr double GateCorridorLength = 30000.0;  // cm
+inline constexpr float GateTileSize = MinNavTileSize;  // cm
+
+// 긴 복도 가운데의 Gate 띠다(아래 반쪽만 — 시험 줄 LaneY가 지난다). 진입 비용 5000이면 위쪽 반으로
+// 돌아간다.
+inline constexpr double GateStartX = 14000.0; // cm
+inline constexpr double GateEndX = 14400.0;   // cm
+inline constexpr float GateEnteringCost = 5000.0f;
+inline constexpr uint8 Gate = NavFirstProjectArea;
+
+// Gate area(진입 비용 5000) 하나를 둔 area 표다.
+struct GateAreas {
+    GateAreas() noexcept : pool(allocator) {
+        ready = pool.Initialize().IsOk();
+        auto name = pool.TryIntern(StringView("Gate", 4));
+        ready = ready && name.IsOk();
+        NavAreaDefinition gate;
+        gate.name = name ? name.Value() : Name();
+        gate.defaultCost = 1.0f;
+        gate.fixedAreaEnteringCost = GateEnteringCost;
+        Result<NavAreaTable> created =
+            NavAreaTable::Create(&pool, Span<const NavAreaDefinition>(&gate, 1));
+        ready = ready && created.IsOk();
+        if (created) {
+            table = created.Value();
+        }
+    }
+
+    ~GateAreas() {
+        CHECK(pool.Shutdown());
+    }
+
+    SystemAllocator allocator;
+    NamePool pool;
+    NavAreaTable table;
+    bool ready = false;
+};
+
+inline NavMesh GateCorridor(const NavAreaTable& table) noexcept {
+    NavGeometry geometry;
+    (void)nav_test_geometry::AddFloor(geometry, 0.0, -GateCorridorHalfWidth, GateCorridorLength,
+                                      GateCorridorHalfWidth, 0.0);
+    (void)geometry.AddBoxModifier(
+        Box<double>(Vec3d(GateStartX, -GateCorridorHalfWidth - 100.0, -50.0),
+                    Vec3d(GateEndX, 0.0, 50.0)),
+        Transform(), Gate);
+    NavMeshGenerationSettings generation;
+    generation.tileSize = GateTileSize;
+    Result<NavMesh> built = nav_test_geometry::BuildIn(
+        geometry,
+        nav_test_geometry::Bounds(0.0, -GateCorridorHalfWidth, -100.0, GateCorridorLength,
+                                  GateCorridorHalfWidth, 400.0),
+        NavAgentSettings{}, generation, table);
+    if (!built) {
+        return NavMesh();
+    }
+
+    return Move(built.Value());
+}
+
+// 통로가 Gate area 다각형을 지나는가.
+inline bool CrossesGate(const NavMesh::State& state, const dtPolyRef* path, int count) noexcept {
+    for (int i = 0; i < count; ++i) {
+        const dtMeshTile* tile = nullptr;
+        const dtPoly* poly = nullptr;
+        state.mesh->getTileAndPolyByRefUnsafe(path[i], &tile, &poly);
+        if (poly->getArea() == Gate) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks::test::nav_crowd_test_support

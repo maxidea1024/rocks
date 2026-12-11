@@ -69,6 +69,9 @@ TEST(NavCrowdUpstream_AgentReachesFarTargetThroughPathQueue) {
     REQUIRE(holder.crowd != nullptr);
     dtCrowd& crowd = *holder.crowd;
     REQUIRE(crowd.init(MaxAgents, AgentRadius, state->mesh));
+    // upstream 동작 재현(NV7a3b — 7.6절): 모퉁이 offset 없음, 감속 표지 켬. 가시 최적화 조건(모퉁이
+    // > 1, 마지막부터)은 재현하지 않는다 — 곧은 복도라 golden에 영향이 없다.
+    REQUIRE(crowd.setPathOffsetRadiusMultiplier(0.0f));
 
     dtPolyRef startRef = 0;
     dtPolyRef targetRef = 0;
@@ -85,7 +88,8 @@ TEST(NavCrowdUpstream_AgentReachesFarTargetThroughPathQueue) {
     params.maxSpeed = AgentMaxSpeed;
     params.collisionQueryRange = AgentRadius * CollisionQueryRadii;
     params.pathOptimizationRange = AgentRadius * PathOptimizationRadii;
-    params.updateFlags = DT_CROWD_ANTICIPATE_TURNS | DT_CROWD_OPTIMIZE_VIS | DT_CROWD_OPTIMIZE_TOPO;
+    params.updateFlags = DT_CROWD_ANTICIPATE_TURNS | DT_CROWD_OPTIMIZE_VIS |
+                         DT_CROWD_OPTIMIZE_TOPO | DT_CROWD_SLOWDOWN_AT_GOAL;
     const int index =
         crowd.addAgent(startOnMesh, &params, &state->filter, DefaultHeuristicScale(*state));
     REQUIRE(index >= 0);
