@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-12 · 개정 32 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF10d·XF10e·XF11 구현, XF10f 설계
+기준일: 2026-12-12 · 개정 33 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF10d·XF10e·XF10f·XF11 구현
 
 ## 개정 이력
 
+- 개정 33(2026-12-12): XF10f 구현(31절 — `GuidKind` 칸 변환, Core 시험 Links·Marks).
 - 개정 32(2026-12-12): XF10f 형식 지움 칸의 Guid 키·값·멤버 설계(31절 — ScriptRuntime EI5g5b).
 - 개정 31(2026-12-12): XF10e 형식 지움 Set·Map의 ClassRef 키·값(30절 — ScriptRuntime EI5g4d).
 - 개정 30(2026-12-11): XF10d 런타임 struct의 ClassRef 단일 값 멤버(29절 — ScriptRuntime EI5g4a).
@@ -478,4 +479,4 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
   - 칸 변환: 경로 키 view(`KeyView`), wire 조회 view(`ParsedView`), 입력(`AssignInput` — 경로 쓰기·decode 2단계·host `AssignErasedSlot`), 칸 → FieldValue(`SlotValue`)가 guid를 옮긴다. 해시·같음은 칸 view라 그대로다.
   - 런타임 struct 단일 값 Guid 멤버도 같은 칸 변환을 쓴다.
   - 대상 검증은 없다(ClassRef의 `CheckClassTarget`에 해당하는 것이 없다). codec은 생성 Guid 필드와 같은 wire(`EncodeFieldWire`·`ParseFieldValue`)다.
-- **시험:** 형식 지움 Map 시험에 Guid 키·값 상자와 Guid Set 원소 상자를 더한다(경로 키 읽기·넣기·지우기, 그래프 왕복). 런타임 struct Guid 멤버는 ScriptRuntime 시험(27.15절)이 본다.
+- **시험(구현 — 개정 33):** `ErasedExternalMap_SetAndMapFields`에 `Links: Map<Guid, Guid>`·`Marks: Set<Guid>` 상자 — 없는 키 쓰기·읽기, 넣기·지우기, 그래프 왕복. 런타임 struct Guid 멤버는 ScriptRuntime `ScriptHostValue_InputActionElementsAndMembers`(27.16절)가 본다.

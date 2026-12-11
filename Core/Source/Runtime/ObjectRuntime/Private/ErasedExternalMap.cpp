@@ -44,10 +44,17 @@ bool TextKind(ValueKind kind) noexcept {
     return kind == ValueKind::Utf8String || kind == ValueKind::SoftObjectReference;
 }
 
-// 칸에 둘 수 있는 키(Set 원소) 종류다(19절 범위, ClassRef는 XF10e — 클래스 TypeId를 guid에).
+// 칸의 guid가 값인 종류다(Soft 에셋·ClassRef 클래스 TypeId — XF-D34·Guid 값 — XF-D36).
+bool GuidKind(ValueKind kind) noexcept {
+    return kind == ValueKind::SoftObjectReference || kind == ValueKind::ClassReference ||
+           kind == ValueKind::Guid;
+}
+
+// 칸에 둘 수 있는 키(Set 원소) 종류다(19절 범위, ClassRef는 XF10e — 클래스 TypeId를 guid에,
+// Guid는 XF10f).
 bool KeyKind(ValueKind kind) noexcept {
     return SignedKind(kind) || UnsignedKind(kind) || kind == ValueKind::Bool || TextKind(kind) ||
-           kind == ValueKind::ClassReference;
+           kind == ValueKind::ClassReference || kind == ValueKind::Guid;
 }
 
 // 칸에 둘 수 있는 Map 값 종류다(19절 범위).
@@ -79,7 +86,7 @@ void ScalarBits(ValueKind kind, bool boolean, int64 signedValue, uint64 unsigned
 ErasedSlotView KeyView(ValueKind kind, const PathKeyValue& key) noexcept {
     ErasedSlotView view;
     ScalarBits(kind, key.boolean, key.signedInteger, key.unsignedInteger, 0, 0, view.bits);
-    if (kind == ValueKind::SoftObjectReference || kind == ValueKind::ClassReference) {
+    if (GuidKind(kind)) {
         view.guid = key.guid;
     }
 
@@ -95,7 +102,7 @@ ErasedSlotView ParsedView(ValueKind kind, const ParsedValue& parsed) noexcept {
     ErasedSlotView view;
     ScalarBits(kind, parsed.boolean, parsed.signedInteger, parsed.unsignedInteger, parsed.float32,
                parsed.float64, view.bits);
-    if (kind == ValueKind::SoftObjectReference || kind == ValueKind::ClassReference) {
+    if (GuidKind(kind)) {
         view.guid = parsed.guid;
     } else if (kind == ValueKind::WeakObjectReference) {
         view.guid = HandleGuid(parsed.reference.handle);
@@ -120,8 +127,9 @@ Result<void> AssignInput(ValueKind kind, const FieldValue& value, ErasedSlot& sl
     ErasedSlotView view;
     ScalarBits(kind, value.boolean, value.signedInteger, value.unsignedInteger, value.float32,
                value.float64, view.bits);
-    // ClassRef 칸은 클래스 TypeId다(런타임 struct 멤버 — ScriptRuntime 23장 27.7절 g4a-D3).
-    if (kind == ValueKind::SoftObjectReference || kind == ValueKind::ClassReference) {
+    // ClassRef 칸은 클래스 TypeId다(런타임 struct 멤버 — ScriptRuntime 23장 27.7절 g4a-D3). Guid
+    // 칸은 값 그대로다(XF-D36).
+    if (GuidKind(kind)) {
         view.guid = value.guid;
     } else if (kind == ValueKind::WeakObjectReference) {
         view.guid = HandleGuid(value.reference);
@@ -157,6 +165,7 @@ void SlotValue(const ValueType& type, const ErasedSlot& slot, FieldValue& out,
         break;
     case ValueKind::SoftObjectReference:
     case ValueKind::ClassReference:
+    case ValueKind::Guid:
         out.guid = slot.guid;
         break;
     case ValueKind::WeakObjectReference:
