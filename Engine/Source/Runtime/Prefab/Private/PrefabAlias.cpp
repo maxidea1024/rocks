@@ -218,10 +218,9 @@ Result<void> CheckPrefabAssetAliases(AssetId asset, Span<const PrefabNodeAlias> 
         return Result<void>::Success();
     }
 
-    // 별칭은 본문 노드를 가리킨다 — variant·본문 없는 prefab에는 없다.
-    if (variant || !hasBody) {
-        return PrefabAliasCorrupt(asset, failure,
-                                  "a variant or a prefab without a body has aliases");
+    // variant에는 별칭이 없다(세션 중첩이 없다).
+    if (variant) {
+        return PrefabAliasCorrupt(asset, failure, "a variant has aliases");
     }
 
     if (aliases.Size() > MaxPrefabNodeAliases) {
@@ -246,6 +245,23 @@ Result<void> CheckPrefabAssetAliases(AssetId asset, Span<const PrefabNodeAlias> 
             return PrefabAliasCorrupt(asset, failure, "an alias has an empty node");
         }
 
+        // 본문 대상 별칭은 본문이 있어야 한다(대상 경로 별칭은 중첩 배치 아래를 가리킨다).
+        if (alias.toPath.IsEmpty() && !hasBody) {
+            return PrefabAliasCorrupt(asset, failure,
+                                      "a prefab without a body has an alias to a body node");
+        }
+
+        if (alias.toPath.Size() >= MaxPrefabNestingDepth) {
+            return PrefabAliasCorrupt(asset, failure, "an alias target path is too deep");
+        }
+
+        for (const Guid& step : alias.toPath) {
+            if (step == Guid{}) {
+                return PrefabAliasCorrupt(asset, failure,
+                                          "an alias target path holds an empty instance id");
+            }
+        }
+
         if (index != 0 && !PrefabNodeAliasLess(aliases[index - 1], alias)) {
             return PrefabAliasCorrupt(asset, failure, "the aliases are not sorted or repeat");
         }
@@ -263,7 +279,8 @@ Result<void> AppendPrefabAssetAliasParts(Span<const PrefabNodeAlias> aliases,
     Allocator& allocator = out.GetAllocator();
     for (const PrefabNodeAlias& alias : aliases) {
         PrefabArchetypePartAlias part(allocator);
-        if (!part.from.instancePath.TryAppend(alias.from.instancePath.View())) {
+        if (!part.from.instancePath.TryAppend(alias.from.instancePath.View()) ||
+            !part.to.instancePath.TryAppend(alias.toPath.View())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 

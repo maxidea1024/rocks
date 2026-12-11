@@ -505,6 +505,14 @@ static Result<void> ImportSources(AssetImportContext& context,
         composed.sizeX = first.width;
         composed.sizeY = first.height;
         composed.numSlices = static_cast<uint32>(decoded.Size());
+    } else if (kind == TextureImportKind::CubeFile && layout == TextureCubeLayout::LongLat) {
+        // 위도·경도 원본은 mip 0 한 장을 그대로 둔다(UE FTextureSource NumSlices 1 — 빌드 첫 단계가
+        // 면 6개로 바꾼다, Renderer 28.10절 RS5h1). 원본 mip은 아래가 IgnoredSourceMips로 알린다.
+        image::DecodedImage& single = decoded[0].result.image;
+        composed.pixels = rocks::Move(single.pixels);
+        composed.sizeX = first.width;
+        composed.sizeY = first.height;
+        composed.numSlices = 1;
     } else if (kind == TextureImportKind::CubeFile && layout != TextureCubeLayout::None) {
         uint32 face = 0;
         auto extracted = texture_import::ExtractCubeLayout(first, layout, composed.pixels, face);

@@ -21,7 +21,7 @@ enum class TextureImportPngInfill : uint8 {
     Always = 3,
 };
 
-// 한 파일 Cube의 면 배치다(12.3절 표 — None이면 DDS Cube).
+// 한 파일 Cube의 면 배치다(12.3절 표 — None이면 DDS Cube, LongLat이면 위도·경도 한 장).
 ROCKS_ENUM()
 enum class TextureCubeLayout : uint8 {
     None = 0,
@@ -31,6 +31,10 @@ enum class TextureCubeLayout : uint8 {
     VerticalCross = 2,
     // 가로 6칸(면 순서 +X −X +Y −Y +Z −Z).
     Strip6 = 3,
+    // 위도·경도(equirect) 한 장(UE bLongLatCubemap — Renderer 28.10절 RS5h1): 원본은 그대로
+    // 저장하고(slice 1) 빌드 첫 단계가 면 6개로 바꾼다. 맨 윗줄이 world +Z, 가로 가운데가
+    // world −Y, 가로 3/4 지점이 world +X 쪽이다.
+    LongLat = 4,
 };
 
 // 원본 하나·여러 원본 임포터의 옵션이다(texture·texture_cube·texture_array·texture_cube_array·

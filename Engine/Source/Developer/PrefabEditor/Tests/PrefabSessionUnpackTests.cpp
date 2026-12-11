@@ -548,7 +548,10 @@ TEST(PrefabSessionUnpack_LayeredNested) {
     REQUIRE(layered);
 
     PrefabSessionUnpackResult unpacked(allocator);
-    REQUIRE(UnpackPrefabSessionNested(*open.side.placements, session, layered.Value(), unpacked));
+    PrefabUnpackOptions completely;
+    completely.mode = PrefabUnpackMode::Completely;
+    REQUIRE(UnpackPrefabSessionNested(*open.side.placements, session, layered.Value(), unpacked,
+                                      nullptr, completely));
     CHECK(unpacked.actors == 2);
     CHECK(unpacked.aliases == 2 * LeafNodes);
     REQUIRE(open.Resave(session));

@@ -2,6 +2,8 @@
 
 #include "TextCatalogLog.h"
 
+#include <TextCatalog/TranslatedTextCheck.h>
+
 #include <ContentHashing/Blake3Hasher.h>
 #include <Core/Algorithms.h>
 #include <Core/FileRead.h>
@@ -58,16 +60,26 @@ struct CatalogTextRange {
     usize length = 0;
 };
 
+// 원문 항목 args 선언 하나다.
+struct CatalogArgumentRecord {
+    CatalogTextRange name;
+    TextArgumentKind kind = TextArgumentKind::Text;
+};
+
 struct CatalogSourceRecord {
     CatalogTextRange key;
     CatalogTextRange source;
+    // args 선언(arguments_의 구간)과 글자 수 한도(0은 없음)다.
+    usize firstArgument = 0;
+    usize argumentCount = 0;
+    uint64 maxChars = 0;
     usize file = 0;
     JsonPosition position;
 };
 
 // 언어 항목 하나를 판정한 결과다.
 enum class CatalogVerdict : uint8 {
-    Rejected,       // 필드 검사에서 거부했다(진단을 이미 냈다)
+    Rejected,       // 필드 검사나 항목 검사(7.9절)에서 거부했다(진단을 이미 냈다)
     NoText,         // 번역이 없다(원문이 보인다)
     Duplicate,      // 같은 키가 다른 언어 파일에도 있다
     UnknownKey,     // 원문 파일에 없는 키다
@@ -83,12 +95,20 @@ struct CatalogLanguageRecord {
     CatalogTextRange accepted;
     bool hasText = false;
     bool hasAccepted = false;
+    // state: reviewed다(원문 복사 경고를 끈다).
+    bool reviewed = false;
+    // Included이고 지금 원문 기준이다(항목 검사 대상 — 낡은 확정 항목은 원문이 보인다).
+    bool current = false;
     CatalogVerdict verdict = CatalogVerdict::Rejected;
     uint64 revision = 0;
     // Duplicate면 같은 키가 있는 다른 파일이다.
     usize otherFile = 0;
+    // 원문 항목(sources_ 색인)이다. Decide가 원문을 찾았을 때만 뜻이 있다.
+    usize source = 0;
     usize file = 0;
     JsonPosition position;
+    // text 필드 위치다(항목 검사 진단).
+    JsonPosition textPosition;
 };
 
 bool CatalogIsOneOf(StringView value, StringView first, StringView second) noexcept {
@@ -122,9 +142,9 @@ class CatalogFileReader {
 public:
     CatalogFileReader(platform::FileSystem& files, TextCatalogReadResult& result) noexcept
         : allocator_(TextAllocator()), files_(files), result_(result), pool_(allocator_),
-          paths_(allocator_), sources_(allocator_), sourceOrder_(allocator_),
-          languages_(allocator_), rejectedSources_(allocator_), bytes_(allocator_),
-          document_(allocator_) {
+          paths_(allocator_), sources_(allocator_), arguments_(allocator_),
+          sourceOrder_(allocator_), languages_(allocator_), rejectedSources_(allocator_),
+          bytes_(allocator_), document_(allocator_), declarations_(allocator_) {
     }
 
     // root/folder의 번역 파일을 이름 순으로 읽는다. 폴더가 없으면 아무것도 하지 않는다.
@@ -185,9 +205,11 @@ public:
             if (!sourceOrder_.IsEmpty()) {
                 const CatalogSourceRecord& kept = sources_[sourceOrder_[sourceOrder_.Size() - 1]];
                 if (View(kept.key) == View(record.key)) {
-                    if (View(kept.source) != View(record.source)) {
+                    if (View(kept.source) != View(record.source) ||
+                        !HaveSameDeclarations(kept, record)) {
                         Log::Error(textcatalog::LogTextCatalog,
-                                   "Text key '{Key}' has different source texts in "
+                                   "Text key '{Key}' has a different source text, args or "
+                                   "maxChars in "
                                    "{FirstFile}:{FirstLine}:{FirstColumn} and "
                                    "{SecondFile}:{SecondLine}:{SecondColumn}",
                                    View(record.key), paths_[kept.file].View(), kept.position.line,
@@ -208,14 +230,43 @@ public:
         return Result<void>::Success();
     }
 
+    // 두 원문 항목의 args 선언(이름·형식 집합)과 글자 수 한도가 같은지다.
+    bool HaveSameDeclarations(const CatalogSourceRecord& left,
+                              const CatalogSourceRecord& right) const noexcept {
+        if (left.maxChars != right.maxChars || left.argumentCount != right.argumentCount) {
+            return false;
+        }
+
+        for (usize index = 0; index < left.argumentCount; ++index) {
+            const CatalogArgumentRecord& wanted = arguments_[left.firstArgument + index];
+            bool found = false;
+            for (usize other = 0; other < right.argumentCount && !found; ++other) {
+                const CatalogArgumentRecord& candidate = arguments_[right.firstArgument + other];
+                found = View(candidate.name) == View(wanted.name) && candidate.kind == wanted.kind;
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // 언어 항목을 판정해 진단을 내고 catalog를 만든다.
-    Result<void> Build(StringView culture, TextCatalogReadMode mode) noexcept {
+    Result<void> Build(const CultureTag& culture, TextCatalogReadMode mode) noexcept {
         if (auto judged = Judge(mode); !judged) {
             return judged;
         }
 
         usize included = 0;
-        for (const CatalogLanguageRecord& record : languages_) {
+        for (CatalogLanguageRecord& record : languages_) {
+            if (record.verdict == CatalogVerdict::Included && record.current) {
+                if (auto checked = CheckItem(record, culture); !checked) {
+                    return checked;
+                }
+            }
+
             if (auto reported = Report(record); !reported) {
                 return reported;
             }
@@ -243,7 +294,7 @@ public:
 
         const uint64 revision =
             platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&catalogReadRevision, 1) + 1;
-        auto catalog = CatalogSnapshot::Create(culture, revision, entries.View());
+        auto catalog = CatalogSnapshot::Create(culture.View(), revision, entries.View());
         if (!catalog) {
             return Result<void>::Failure(catalog.Error());
         }
@@ -475,6 +526,8 @@ private:
         }
 
         JsonValue source;
+        JsonValue args;
+        uint64 maxChars = 0;
         bool usable = true;
         for (usize index = 0; index < entry.Size(); ++index) {
             const StringView field = entry.KeyAt(index);
@@ -487,12 +540,14 @@ private:
                        field == CatalogFieldField) {
                 valid = value.IsString();
             } else if (field == CatalogArgsField) {
+                args = value;
                 valid = IsValidArgs(value);
             } else if (field == CatalogMaxCharsField) {
                 auto limit = value.Type() == JsonType::Integer || value.Type() == JsonType::Unsigned
                                  ? value.TryGetUInt64()
                                  : Result<uint64>::Failure(ErrorCode::InvalidArgument);
                 valid = limit && limit.Value() >= 1;
+                maxChars = valid ? limit.Value() : 0;
             } else {
                 usable = false;
                 if (auto reported = Diagnose(TextCatalogSeverity::Error, file, value.Position(),
@@ -524,6 +579,44 @@ private:
             }
         }
 
+        if (usable) {
+            auto outlined = outline_.Read(source.GetString());
+            if (!outlined) {
+                return Result<void>::Failure(outlined.Error());
+            }
+
+            if (const TextPatternFailure failure = outlined.Value(); failure.Failed()) {
+                usable = false;
+                if (auto reported =
+                        Diagnose(TextCatalogSeverity::Error, file, source.Position(),
+                                 "text '{}' has a source text pattern error ({} at byte {})", key,
+                                 TextPatternErrorName(failure.error), failure.offset);
+                    !reported) {
+                    return reported;
+                }
+            }
+        }
+
+        // args 선언이 원문 서식의 사용과 어긋나면 그 원문 항목을 거부한다(번역 탓이 아니므로).
+        for (usize index = 0; usable && args.IsValid() && index < args.Size(); ++index) {
+            const TextPatternOutline::Argument* argument = outline_.FindArgument(args.KeyAt(index));
+            const bool number = args.ValueAt(index).GetString() == CatalogArgNumber;
+            if (argument != nullptr && ((number && argument->use == TextArgumentUse::Text) ||
+                                        (!number && argument->use == TextArgumentUse::Number))) {
+                usable = false;
+                if (auto reported = Diagnose(
+                        TextCatalogSeverity::Error, file, args.Position(),
+                        "text '{}' declares argument '{}' as \"{}\" but the source text uses it "
+                        "as {}",
+                        key, args.KeyAt(index), args.ValueAt(index).GetString(),
+                        number ? StringView("text (select)")
+                               : StringView("a number (number, plural or selectordinal)"));
+                    !reported) {
+                    return reported;
+                }
+            }
+        }
+
         if (!usable) {
             return RememberRejectedSource(key);
         }
@@ -531,6 +624,26 @@ private:
         CatalogSourceRecord record;
         record.file = file;
         record.position = entry.Position();
+        record.maxChars = maxChars;
+        if (args.IsValid()) {
+            record.firstArgument = arguments_.Size();
+            record.argumentCount = args.Size();
+            for (usize index = 0; index < args.Size(); ++index) {
+                auto name = Store(args.KeyAt(index));
+                if (!name) {
+                    return Result<void>::Failure(name.Error());
+                }
+
+                const TextArgumentKind kind = args.ValueAt(index).GetString() == CatalogArgNumber
+                                                  ? TextArgumentKind::Number
+                                                  : TextArgumentKind::Text;
+                if (auto pushed = arguments_.TryPushBack(CatalogArgumentRecord{name.Value(), kind});
+                    !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
         auto storedKey = Store(key);
         if (!storedKey) {
             return Result<void>::Failure(storedKey.Error());
@@ -685,9 +798,12 @@ private:
         }
 
         record.verdict = CatalogVerdict::NoText;
+        record.reviewed = state.IsValid() && state.GetString() == CatalogStateReviewed;
         if (!text.IsValid()) {
             return Result<void>::Success();
         }
+
+        record.textPosition = text.Position();
 
         auto storedText = Store(text.GetString());
         if (!storedText) {
@@ -785,6 +901,7 @@ private:
             return;
         }
 
+        record.source = usize(source - sources_.Data());
         if (!record.hasText) {
             return;
         }
@@ -793,12 +910,50 @@ private:
             TextAcceptanceHash(View(record.text)).View() == View(record.accepted)) {
             record.revision = CodeTextSourceRevision(View(record.translatedFrom));
             record.verdict = CatalogVerdict::Included;
+            record.current = View(record.translatedFrom) == View(source->source);
         } else if (mode == TextCatalogReadMode::Preview) {
             record.revision = CodeTextSourceRevision(View(source->source));
             record.verdict = CatalogVerdict::Included;
+            record.current = true;
         } else {
             record.verdict = CatalogVerdict::NotAccepted;
         }
+    }
+
+    // 넣을 항목에 항목 검사(7.9절)를 하고 찾은 것마다 진단을 낸다. 오류가 있으면 넣지 않는다.
+    Result<void> CheckItem(CatalogLanguageRecord& record, const CultureTag& culture) noexcept {
+        const CatalogSourceRecord& source = sources_[record.source];
+        declarations_.Clear();
+        for (usize index = 0; index < source.argumentCount; ++index) {
+            const CatalogArgumentRecord& argument = arguments_[source.firstArgument + index];
+            if (auto pushed = declarations_.TryPushBack(
+                    TextArgumentDeclaration{View(argument.name), argument.kind});
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        const TranslatedTextSource original{View(source.source), declarations_.View(),
+                                            source.maxChars};
+        if (auto checked = checker_.Check(original, View(record.text), culture, record.reviewed);
+            !checked) {
+            return checked;
+        }
+
+        const StringView key = View(record.key);
+        for (const TranslatedTextFinding& finding : checker_.Findings()) {
+            if (auto reported = Diagnose(finding.severity, record.file, record.textPosition,
+                                         "text '{}' {}", key, finding.message.View());
+                !reported) {
+                return reported;
+            }
+        }
+
+        if (checker_.ErrorCount() != 0) {
+            record.verdict = CatalogVerdict::Rejected;
+        }
+
+        return Result<void>::Success();
     }
 
     Result<void> Report(const CatalogLanguageRecord& record) noexcept {
@@ -838,6 +993,8 @@ private:
     Array<char> pool_;
     Array<String> paths_;
     Array<CatalogSourceRecord> sources_;
+    // 원문 항목의 args 선언이다(CatalogSourceRecord가 구간으로 가리킨다).
+    Array<CatalogArgumentRecord> arguments_;
     // 합친 원문 항목(sources_ 색인)이다. 키 byte 순이다.
     Array<usize> sourceOrder_;
     Array<CatalogLanguageRecord> languages_;
@@ -845,6 +1002,10 @@ private:
     Array<CatalogTextRange> rejectedSources_;
     Array<uint8> bytes_;
     JsonDocument document_;
+    // 항목 검사의 원문 서식 검사·대조에 다시 쓴다.
+    TextPatternOutline outline_;
+    TranslatedTextChecker checker_;
+    Array<TextArgumentDeclaration> declarations_;
 };
 
 } // namespace
@@ -895,7 +1056,7 @@ Result<TextCatalogReadResult> ReadCultureCatalog(platform::FileSystem& files,
             }
         }
 
-        if (auto built = reader.Build(culture.View(), mode); !built) {
+        if (auto built = reader.Build(culture, mode); !built) {
             return Result<TextCatalogReadResult>::Failure(built.Error());
         }
     }

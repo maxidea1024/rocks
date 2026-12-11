@@ -97,14 +97,16 @@ FinishPrefabArchetype(Allocator& allocator, TypeRegistry& types, PrefabArchetype
 
 // 패키지에서 읽은 asset 별칭 aliases의 형식을 본다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md
 // 16.32.6절 U14 검증): 수 MaxPrefabNodeAliases 이하, from 경로가 비지 않고 MaxPrefabNestingDepth
-// 이하이며 원소 0 없음, from·to 노드 0 아님, (from 경로 사전 순, from 노드) 정렬·같은 from 하나,
-// 본문 없는 prefab(hasBody 거짓)·variant에 별칭 없음. 대상이 본문에 있는지는 Finish가 본다.
+// 이하이며 원소 0 없음, from·to 노드 0 아님, 대상 경로 toPath는 MaxPrefabNestingDepth − 1 이하에
+// 원소 0 없음, (from 경로 사전 순, from 노드) 정렬·같은 from 하나, variant에 별칭 없음, 본문 없는
+// prefab(hasBody 거짓)에 본문 대상 별칭(toPath 빔) 없음(25-Pf7e3c2Session 16.33.16절 S12).
+// 대상이 있는지는 Finish가 본다.
 //
 // 오류(failure 진단 — asset): 위반 CorruptData·CorruptPackage와 Error 로그.
 Result<void> CheckPrefabAssetAliases(AssetId asset, Span<const PrefabNodeAlias> aliases,
                                      bool hasBody, bool variant, AssetDiagnostic* failure) noexcept;
 
-// asset 별칭 aliases를 부품 별칭(대상 = (빈 경로, to))으로 out 끝에 더한다. 오류: 할당 실패.
+// asset 별칭 aliases를 부품 별칭(대상 = (toPath, to))으로 out 끝에 더한다. 오류: 할당 실패.
 Result<void> AppendPrefabAssetAliasParts(Span<const PrefabNodeAlias> aliases,
                                          Array<PrefabArchetypePartAlias>& out) noexcept;
 

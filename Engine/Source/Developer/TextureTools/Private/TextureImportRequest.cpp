@@ -11,7 +11,8 @@ namespace {
 using reflection_text::AssignmentKind;
 using reflection_text::TextAssignment;
 
-constexpr StringView CubeLayoutNames[] = {"None", "HorizontalCross", "VerticalCross", "Strip6"};
+constexpr StringView CubeLayoutNames[] = {"None", "HorizontalCross", "VerticalCross", "Strip6",
+                                          "LongLat"};
 constexpr StringView PngInfillNames[] = {"", "Never", "OnlyOnBinaryTransparency", "Always"};
 constexpr StringView DdsExtension = ".dds";
 constexpr uint64 DecimalBase = 10;
@@ -451,8 +452,8 @@ Result<bool> TranslateTextureImportArguments(void* state, Allocator& allocator,
             ++index;
         }
 
-        // None(DDS Cube)은 `--importer=texture_cube_file`로 고른다 — `--cube-layout=`은 배치
-        // 셋만(13절).
+        // None(DDS Cube)은 `--importer=texture_cube_file`로 고른다 — `--cube-layout=`은 펼친 배치
+        // 셋과 위도·경도 LongLat만(13절, Renderer 28.10절).
         if (found == IndexNone || found == static_cast<usize>(TextureCubeLayout::None)) {
             return Result<bool>::Success(false);
         }

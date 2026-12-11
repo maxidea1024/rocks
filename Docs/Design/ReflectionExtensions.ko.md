@@ -1787,3 +1787,24 @@ B9j–B9m 묶음 리뷰(2026-11-18 — 코드만 읽은 리뷰, 각 항목은 �
 **한계.** 강한 참조를 담은 struct는 독립 Record가 될 수 없다(그래프가 필요하다). 노드 속성 struct는 InstancedStruct 담기 조건 안에서 설계한다(노드 그래프 9.4절).
 
 **시험(ObjectSerialization `StructRecord_*` 11개).** 왕복(스칼라·String·Name·Text·Array·Map·Set·Optional·중첩 struct·enum·EditorOnly 멤버·ClassRef), InstancedStruct 필드 내용과 바이트 일치, 담기 조건 위반 거부, weak 규칙(살아 있는 대상 진단 뒤 0·파괴 요청 대상 0·읽기 non-zero 거부), Name pool 없는 Registry의 Unsupported, 타입 등록 마이그레이션, 옛 버전 마이그레이션(타입 등록·override), newer 정책, 잘린·손상 Record와 다른 schema 거부, 실패 때 value 불변(할당 실패 주입 포함), 없는 멤버는 기본값, swap 없는 struct Unsupported, 한도(maxValueBytes·필드 수).
+
+## 27. 배열 원소 복제 PathDuplicateElement(Strata ST6b3b4)
+
+[Rocks Strata Inspector](RocksStrata/29-Inspector.ko.md) ST6b3b4의 원소 메뉴 Duplicate가 struct·InstancedStruct 원소도 복제하려면 원소를 깊게 복사해 넣는 경로 연산이 필요하다. 지금은 단일 값 원소만 "PathRead → PathInsertElement(값)"로 복제할 수 있다(`PathDetach`는 끝 단계에 선택자를 받지 않고, struct 원소의 PathInsertElement는 기본 값만 넣는다). UE 대응은 `FPropertyNode::DuplicateArrayEntry`(UE 5.8 `Editor/PropertyEditor/Private/PropertyNode.cpp:3993` — `InsertValues(Index)` 뒤 `CopyCompleteValue`로 원본 값을 새 자리에 복사)다.
+
+**API**(ObjectRuntime `Object/PropertyPath.h`).
+- `PathDuplicateElement(ObjectRegistry&, const ObjectAccessContext&, const PathTarget&, PropertyPath path, PropertyPathFailure* failure = nullptr) -> Result<void>`: path 끝(배열 원소 — index 단계)의 원소를 그 배열의 allocator로 깊게 복사해 바로 뒤(index + 1)에 넣는다. 결과 배열은 UE와 같다(같은 값 두 개가 index·index + 1에 있다).
+
+**규칙.**
+- 경로 실행기에서 새 연산 `PathOperation::Duplicate`다. 변경 연산(IsMutation)이고 구조 변경(`ValidateArrayEdit(Insert)` — 유효 플래그 ReadOnly는 Unsupported(ReadOnly))이며, 입력 값이 없다(값을 주는 진입점이 없다).
+- 순서와 오류는 PathInsertElement와 같다: 끝 단계에 index가 없으면 InvalidArgument(IndexRequired), 정적 배열 Unsupported(FixedLength), 원소가 없는 index(≥ 길이 — Insert와 달리 길이와 같은 index도 거부)는 InvalidArgument(IndexOutOfRange), 넣은 뒤 원소 수가 MaxElements를 넘으면 CapacityExceeded(TooManyElements).
+- 복사는 `detail::TryCopyValue`(10.2절 ValueCopy 규칙)다. 고정(Pin) 아래 새 원소를 기본 값으로 만들고 원본에서 복사한 뒤 owner를 다시 확인하고, Insert와 같은 무할당 게시(용량 안 `TryEmplaceAt` 또는 새 버퍼로 옮기기 — 옛 버퍼는 게시 뒤 반환)를 한다. 복사가 실패하면(할당 실패) 대상은 그대로다.
+- 복사할 수 없는 원소는 Unsupported(NotCopyable)다: 강한 참조·Registry 컨테이너를 담은 struct(`ValueCopy<S>::Supported` 거짓), ObjectRefArray·StructRefArray 원소(Registry 컨테이너 — 강한 참조 간선을 늘려야 한다. UE는 Instanced 하위 객체를 `DuplicateObject`로 새로 만든다 — Rocks의 강한 참조 복제는 prefab·Instanced 하위 객체 단계 몫이다).
+- 런타임 배열(`ErasedArray` — Sparks struct·enum 원소, 객체 밖 최상위 필드의 상자)도 같다: enum 원소는 값 복사, struct 원소는 `RuntimeValueOps::copy`로 고정 아래 임시 값에 복사한 뒤 넣는다.
+- 검증 hook: struct 원소 트리에 검증 hook이 있으면 Insert처럼 상자 경유(23절 — 컨테이너 필드를 분리해 상자 위에서 복제하고 붙일 때 검증)다. setter 필드·객체 밖 최상위 필드도 Insert처럼 상자 경유다(CN-D14·XF-D7).
+- 준비 사본(`PathTarget::WithReferences`)·원소 준비물·참조 자리 찾기와는 함께 쓰지 않는다(InvalidArgument — Registry 컨테이너 연산이 아니다).
+- 변경 통지는 Insert와 같다(게시된 객체의 최상위 필드 하나 — 통지 묶음 안). Undo는 호출자가 최상위 필드를 통째로 기록한다(편집 기록부 `TransactionRecorder` — Strata `EditContainer`).
+
+**구현에서 정한 점.** `PathElementDuplicable(TypeRegistry&, const FieldSchema&) -> Result<bool>`을 함께 더했다(편집기 메뉴·명령이 연산 전에 거른다 — Array가 아니면 거짓, ObjectRefArray·강한 참조를 담은 struct 원소 거짓, 그 밖은 참). 생성 `Array<E>`는 삽입·복제가 게시 함수 `PlaceArrayElement`를 같이 쓰고, `ErasedArray`는 `PlaceElement`와 struct 원소 사본 임시 저장소(`ErasedArrayElementCopy` — 배열 allocator, 소멸 때 값 소멸·반환)를 쓴다. ObjectRefArray·StructRefArray thunk는 Duplicate에 NotCopyable을 낸다. 준비 사본(staged 참조)은 실행기 앞 단계가 InvalidArgument로 막아 thunk에 오지 않는다.
+
+**시험(Foundation — ObjectSerialization).** `PathDuplicate_SingleValueElements`(정수 용량 안·String 용량 성장 — 새 버퍼·enum 끝 원소), `PathDuplicate_StructElementsAreDeepCopies`(String·Array 멤버 — 사본을 고쳐도 원본 그대로), `PathDuplicate_Rejections`(IndexRequired·IndexOutOfRange — 길이와 같은 index 포함·FixedLength·ReadOnly·TooManyElements·NotCopyable — ObjectRefArray·StructRefArray, 실패 뒤 그대로, `PathElementDuplicable` 판정), `PathDuplicate_AllocationFailureLeavesTargetUnchanged`(할당을 차례로 하나씩 실패 — 용량 안·성장), `ValidateHookPath_DuplicateElementValidates`(hook struct 원소 상자 경유 검증 `rr`, hook struct 안 배열 복제 거부 StructValidation, 정적 배열·StructRefArray), `InstancedStructPath_ElementsMapValuesAndStructMembers`(담긴 struct 깊은 사본), `ErasedExternalField_ArrayElements`(런타임 enum·struct 원소 — 객체 밖 필드 상자 경유, IndexOutOfRange). 변경 통지는 Insert와 같은 진입점 코드(`RunOperation`)라 따로 시험하지 않았다.

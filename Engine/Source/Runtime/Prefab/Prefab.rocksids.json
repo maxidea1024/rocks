@@ -269,6 +269,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabNodeAlias::toPath",
+      "id": "93def2d9d255449884261602a7e0e114",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabNodeInfo::kind",
       "id": "18a05335d9c94ed280559f68a6a6c396",
       "aliases": [],

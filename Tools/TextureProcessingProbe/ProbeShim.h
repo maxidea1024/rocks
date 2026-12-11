@@ -85,6 +85,24 @@ inline float ProbeCosf(float value) {
 #endif
 }
 
+// 위도·경도 조회(FImageViewLongLat::LookupLongLatDouble — Renderer 28.10절 RS5h1)가 부르는 C
+// atan2·acos(double)다. 기준 판은 probe 본문이 TcmExtract.inc 앞에서 이 함수로 바꾼다.
+inline double ProbeAtan2(double y, double x) {
+#if ROCKS_PROBE_UE_LIBM
+    return atan2(y, x);
+#else
+    return rocks::deterministic::Atan2(y, x);
+#endif
+}
+
+inline double ProbeAcos(double value) {
+#if ROCKS_PROBE_UE_LIBM
+    return acos(value);
+#else
+    return rocks::deterministic::Acos(value);
+#endif
+}
+
 struct FVector;
 
 struct FMath {
@@ -156,6 +174,17 @@ struct FMath {
 
     static int32 TruncToInt(float value) {
         return static_cast<int32>(value);
+    }
+
+    // UE FloorLog2(uint32) — 0이면 0(GenericPlatformMath.h).
+    static uint32 FloorLog2(uint32 value) {
+        uint32 log = 0;
+        while (value > 1) {
+            value >>= 1;
+            ++log;
+        }
+
+        return log;
     }
 
     // UnrealMath.cpp 2153–2181(잘라 온 구간이 정의한다 — 12.18 TP6).
@@ -402,6 +431,12 @@ struct FVector3f {
     float Z = 0.0f;
 
     FVector3f(float x, float y, float z) : X(x), Y(y), Z(z) {
+    }
+
+    // UE FVector3f(const FVector&)(성분마다 float 변환 — LookupLongLatFloat).
+    explicit FVector3f(const FVector& value)
+        : X(static_cast<float>(value.X)), Y(static_cast<float>(value.Y)),
+          Z(static_cast<float>(value.Z)) {
     }
 
     float Size() const {
@@ -997,6 +1032,9 @@ struct FTextureBuildSettings {
     bool bComputeBokehAlpha = false;
     float Downscale = 1.0f;
     uint8 DownscaleOptions = 0;
+    // 위도·경도 Cube 면 크기 상한(0 = 없음)과 원본 부호화 덮어쓰기(Renderer 28.10절 RS5h1)다.
+    uint32 MaxTextureResolution = 0;
+    uint8 SourceEncodingOverride = 0;
 };
 
 // UE Exchange·FAsyncTask(Angular 면 작업 — probe는 시작할 때 바로 실행한다, 면마다 겹치지 않는
@@ -1056,7 +1094,39 @@ struct ITextureCompressorModule {
                                                   const FLinearColor& InChannelMin,
                                                   const FLinearColor& InChannelMax,
                                                   bool& bOutAlphaIsTransparent);
+    static void
+    GenerateBaseCubeMipFromLongitudeLatitude2D(FImage* OutMip, const FImage& SrcImage,
+                                               const FTextureBuildSettings& InBuildSettings);
 };
+
+// UE TNumericLimits(쓰는 특수화만)다.
+template <class T>
+struct TNumericLimits;
+
+template <>
+struct TNumericLimits<uint32> {
+    static constexpr uint32 Max() {
+        return MAX_uint32;
+    }
+};
+
+// UE TextureBuildUtilities.cpp ComputeLongLatCubemapExtents는 TcmExtract.inc 맨 앞에 전역 함수로
+// 잘라 온다(UE namespace 밖) — TCM 구간이 부르는 이름으로 잇는다.
+uint32 ComputeLongLatCubemapExtents(int32 SrcImageSizeX, uint32 MaxCubemapTextureResolution);
+
+namespace UE::TextureBuildUtilities {
+using ::ComputeLongLatCubemapExtents;
+} // namespace UE::TextureBuildUtilities
+
+// UE LinearizeToWorkingColorSpace(TCM 1725)는 golden 원본(RGBA32F 선형, 색 공간 정의·부호화
+// 덮어쓰기 없음)에서 FImageCore::CopyImage 복사다 — 그 갈래만 둔다.
+inline void LinearizeToWorkingColorSpace(const FImage& SrcImage, FImage& DstImage,
+                                         const FTextureBuildSettings& BuildSettings) {
+    check(SrcImage.Format == ERawImageFormat::RGBA32F &&
+          SrcImage.GammaSpace == EGammaSpace::Linear && !BuildSettings.bHasColorSpaceDefinition &&
+          BuildSettings.SourceEncodingOverride == 0);
+    DstImage = SrcImage;
+}
 
 struct FTextureLODGroup {
     TextureMipGenSettings MipGenSettings = TMGS_SimpleAverage;
