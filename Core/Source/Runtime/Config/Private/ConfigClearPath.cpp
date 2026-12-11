@@ -4,7 +4,7 @@
 #include <Platform/Clock.h>
 
 // 층에서 경로 하나의 값을 빼기(ConfigContext::ClearPath — Docs/Design/RocksStrata/31 STD132)와
-// 등록한 설정 struct 목록(GetSettingsTypes)이다.
+// 등록한 설정 struct 목록(GetSettingsTypes)·프로젝트 폴더(ProjectDirectory)다.
 namespace rocks::config {
 
 namespace detail {
@@ -346,13 +346,27 @@ Result<void> ConfigContext::GetSettingsTypes(Array<SettingsTypeInfo>& out) const
     for (const UniquePtr<detail::SectionState>& section : state->sections) {
         const SettingsTypeInfo info{.type = section->ops.id,
                                     .branch = state->branches[section->branch].View(),
-                                    .section = section->section.View()};
+                                    .section = section->section.View(),
+                                    .schema = section->ops.settings};
         if (auto pushed = out.TryPushBack(info); !pushed) {
             return pushed;
         }
     }
 
     return Result<void>::Success();
+}
+
+StringView ConfigContext::ProjectDirectory() const noexcept {
+    const detail::ConfigState* state = state_.Get();
+    if (state == nullptr) {
+        platform::Fatal("ConfigContext::ProjectDirectory called before a successful Initialize");
+    }
+
+    if (platform::CurrentThreadId() != state->owner) {
+        platform::Fatal("ConfigContext::ProjectDirectory called on a thread other than its owner");
+    }
+
+    return state->directories[static_cast<usize>(ConfigPathToken::ProjectDir)].View();
 }
 
 } // namespace rocks::config

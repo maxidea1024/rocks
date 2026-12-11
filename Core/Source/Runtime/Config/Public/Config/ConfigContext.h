@@ -157,12 +157,15 @@ struct ConfigSourceRef {
     StringView sourceName;
 };
 
-// 등록한 설정 struct 하나다(GetSettingsTypes — 설정 화면이 절 목록을 만든다). view는 문맥 수명
-// 동안 유효하다(등록은 해제하지 않는다).
+// 등록한 설정 struct 하나다(GetSettingsTypes — 설정 화면이 절 목록을 만든다). view·schema는 문맥
+// 수명 동안 유효하다(등록은 해제하지 않는다).
 struct SettingsTypeInfo {
     TypeId type;
     StringView branch;
     StringView section;
+    // 필드 설정 지정자 표다(UserConfig·RestartRequired — 설정 화면의 대상 층·재시작 표시). 생성
+    // 코드의 정적 표이고 null이 아니다.
+    const SettingsSchema* schema = nullptr;
 };
 
 class ConfigContext;
@@ -348,6 +351,11 @@ public:
     // 등록한 설정 struct를 등록 순서로 out에 쓴다(먼저 비운다 — RocksStrata 31장 설정 화면). 오류:
     // 초기화 전 InvalidArgument, 다른 스레드 WrongThread, 할당 실패.
     Result<void> GetSettingsTypes(Array<SettingsTypeInfo>& out) const noexcept;
+
+    // 옵션의 프로젝트 폴더다(프로젝트 층 파일 `<projectDir>/Config/<Branch>.json5`의 뿌리 — 설정
+    // 화면이 그 파일을 고친다, RocksStrata 31장 STD131). 프로젝트 없이 만든 문맥이면 비어 있다.
+    // view는 문맥 수명 동안 유효하다. 전제: Initialize 성공, 소유 스레드 — 아니면 Fatal.
+    StringView ProjectDirectory() const noexcept;
 
     // TypeId로 찾은 설정 값이다(없으면 null). 소유 스레드가 아니면 Fatal.
     const void* FindSettings(TypeId type) const noexcept;

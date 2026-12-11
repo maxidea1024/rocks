@@ -153,6 +153,8 @@ TEST(Config_GetSettingsTypesInRegistrationOrder) {
         if (types[index].type == GeneratedType<GraphSettings>::Id()) {
             graph = index;
             CHECK(types[index].branch == "Render" && types[index].section == "RenderGraph");
+            // 설정 지정자 표는 생성 코드의 정적 표다(설정 화면의 UserConfig 판정).
+            CHECK(types[index].schema == &GeneratedType<GraphSettings>::Settings());
         }
 
         if (types[index].type == GeneratedType<GameplaySettings>::Id()) {
@@ -163,6 +165,23 @@ TEST(Config_GetSettingsTypesInRegistrationOrder) {
 
     REQUIRE(graph != IndexNone && gameplay != IndexNone);
     CHECK(graph < gameplay);
+}
+
+// 프로젝트 폴더는 옵션 사본이다(호출자 view가 사라져도 남는다). 없으면 비어 있다.
+TEST(Config_ProjectDirectoryCopiesOption) {
+    {
+        ConfigFixture fixture;
+        CHECK(fixture.Context().ProjectDirectory().IsEmpty());
+    }
+
+    SystemAllocator allocator;
+    String project(allocator);
+    REQUIRE(project.TryAssign("D:/Projects/Probe"));
+    ConfigContextOptions options;
+    options.projectDir = project.View();
+    ConfigFixture fixture(options);
+    project.Clear();
+    CHECK(fixture.Context().ProjectDirectory() == "D:/Projects/Probe");
 }
 
 } // namespace config_clear_path_tests_file
