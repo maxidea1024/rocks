@@ -2,7 +2,7 @@
 
 ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주·열기·만들기를 한 곳에 등록하고(종류 등록부), 그 위에 형식별 문맥 메뉴, 일반 에셋 편집 창, 새 폴더·새 에셋, 재사용 에셋 선택기, 참조 보기를 얹는다. 24장 STD62의 `AssetOpenRegistry`(여는 함수만)와 22장의 AssetBrowser 안 아이콘 표(`AssetTypeIcons`)를 대체한다.
 
-상태: 개정 3(2026-12-12 — ST8d1 끝, ST8d2 세부 33.10절). ST8d2부터 남았다.
+상태: 개정 16(2026-12-12 — ST8d1–ST8d6 끝). 교차 검증은 리뷰어가 돌아오는 12-15 뒤에 받는다.
 
 ### 33.1 확인한 사실
 
@@ -102,7 +102,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | ST8d3 | 형식별 문맥 메뉴 사슬, Copy Reference(33.11절 — Reference Viewer 항목은 ST8d6) — 끝 | EditorTests `AssetKindRegistry_MenusFollowKindChain`·`AssetReferenceText_FormatsAndParses`, AssetBrowser CheckSelf |
 | ST8d4 | 세부는 33.12절 단계 ST8d4a–ST8d4c | AssetDatabase 시험, EditorTests, CheckSelf |
 | ST8d5 | 세부는 33.13절 단계 ST8d5a–ST8d5c — 끝 | 시험, self-test 캡처 |
-| ST8d6 | Reference Viewer 패널과 항목 메뉴 Reference Viewer...(Shift+Alt+R) — 세부는 33.14절 단계 ST8d6a·ST8d6b | 시험, self-test 캡처 |
+| ST8d6 | Reference Viewer 패널과 항목 메뉴 Reference Viewer...(Shift+Alt+R) — 세부는 33.14절 단계 ST8d6a·ST8d6b — 끝 | 시험, self-test 캡처 |
 
 ### 33.8 개정 이력
 
@@ -116,6 +116,8 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
+| 16 | 2026-12-12 | ST8d6b 구현 기록(33.14절 8): 명령 셋 Strata.AssetBrowser(모듈이 패널 다음에 올림), 보기의 둘째 범위 목록, Explore 묶음 Reference Viewer..., 셸 self-test 명령 검사 완화, 캡처 `AssetBrowserItemMenu.ppm`. ST8d6 끝 |
+| 15 | 2026-12-12 | ST8d6b 구현 기록(33.14절 7): 패널·트리 원본·행 파일, 펼침은 모델 기준(다시 만들면 트리 다시 맞춤), 고름은 한 쪽만, 모듈이 뿌리를 기억, 문구 `ReferenceViewer.Kind.Join`·`ReferenceViewer.Menu.MakeRoot.ToolTip`. 명령·항목 메뉴는 이어서 |
 | 14 | 2026-12-12 | ST8d6 세부(33.14절): 뿌리는 고른 에셋 전부(UE와 같다), 거르기 기본에 EditorOnly 켬(UE ini 기본값 — STD156의 토글 셋 가운데 EditorOnly만 켠다), More 행 폭 늘리기, 열기는 `ShellExtensions::RegisterReferenceViewer`·`ShellAssetBrowsing::ShowReferences`(목록), 명령 셋 Strata.AssetBrowser, 단계 ST8d6a·ST8d6b |
 | 13 | 2026-12-12 | ST8d5c 구현 기록(33.13절 9): `FieldHandle::AssetBrowsing`(공개 헤더가 `AssetPickerConfig`를 모른다)·`AssetDisplayName`, "Missing Asset" 글, `AssetDetailsArgs.kinds`, Edit 아이콘, self-test `AssetFieldMenu.ppm` |
 | 12 | 2026-12-12 | ST8d5b 구현 기록(33.13절 8): 공장 등록은 `ShellExtensions::RegisterAssetPicker`(토큰 `ShellExtensionToken`), 명령은 Strata.MainFrame `MainFrameOpenLevelCommand`·문구 `Shell.Commands.OpenLevel*`, 바닥줄은 `AssetBrowser.Footer` 그대로, self-test는 열기·캡처(`OpenLevel.ppm`)·Escape 취소 |
@@ -383,10 +385,23 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 열기 연결: `ShellExtensions::RegisterReferenceViewer(ReferenceViewerExtension{show, lease}) → Result<ShellExtensionToken>`(하나 — 두 번 AlreadyExists, 빈 함수 InvalidArgument), `ShellExtensions::ShowReferences(Span<const AssetId>)`(없으면 NotFound). `ShellAssetBrowsing::ShowReferences(Span<const AssetId>)`가 그것을 부른다(셸 확장 등록부는 `SetPickerSource`로 받은 것). AssetBrowser 모듈의 show는 패널을 열고(`OpenPanel`) 살아 있는 패널에 뿌리를 준다. 빈 목록은 InvalidArgument다.
    - 명령: AssetBrowser 명령 셋 "Strata.AssetBrowser"(범주 "Asset Browser", AssetBrowser 모듈이 등록)의 `AssetBrowserReferenceViewerCommand` "Reference Viewer..."·"Launches the reference viewer showing the selected assets' references", Shift+Alt+R. Asset Browser 보기가 이 셋 목록을 하나 더 쥔다(키는 Generic 다음에 본다). 켜짐은 에셋을 하나 이상 골랐고 열기 연결이 있을 때다.
    - 항목 메뉴: Explore 묶음 Copy Reference 뒤 "Reference Viewer..."(단축키 표시 Shift+Alt+R).
-   - 문구: `ReferenceViewer.Panel.Name` "Reference Viewer", `ReferenceViewer.Referencers` "Referencers", `ReferenceViewer.Dependencies` "Dependencies", `ReferenceViewer.Filters` "Filters", `ReferenceViewer.ShowHard`·`ShowSoft`·`ShowEditorOnly`·`ShowBuild`·`ShowImportOwner`, `ReferenceViewer.Kind.Hard`·`Soft`·`EditorOnly`·`Build`·`ImportOwner`, `ReferenceViewer.Missing` "Missing: {Id}", `ReferenceViewer.More` "{Count} more", `ReferenceViewer.RootCount` "{Count} assets", `ReferenceViewer.Empty`, `ReferenceViewer.Menu.Edit` "Edit...", `ReferenceViewer.Menu.BrowseToAsset` "Browse to Asset", `ReferenceViewer.Menu.MakeRoot` "Make Root"(툴팁 "Shows the referencers and dependencies of this asset instead"), `AssetBrowser.Commands.ReferenceViewer`(+ToolTip), `AssetBrowser.Commands.Category` "Asset Browser".
+   - 문구: `ReferenceViewer.Panel.Name` "Reference Viewer", `ReferenceViewer.Referencers` "Referencers", `ReferenceViewer.Dependencies` "Dependencies", `ReferenceViewer.Filters` "Filters", `ReferenceViewer.ShowHard`·`ShowSoft`·`ShowEditorOnly`·`ShowBuild`·`ShowImportOwner`, `ReferenceViewer.Kind.Hard`·`Soft`·`EditorOnly`·`Build`·`ImportOwner`, `ReferenceViewer.Missing` "Missing: {Id}", `ReferenceViewer.More` "{Count} more", `ReferenceViewer.RootCount` "{Count} assets", `ReferenceViewer.Empty`, `ReferenceViewer.Menu.Edit` "Edit...", `ReferenceViewer.Menu.BrowseToAsset` "Browse to Asset", `ReferenceViewer.Menu.MakeRoot` "Make Root"(툴팁 `ReferenceViewer.Menu.MakeRoot.ToolTip` "Shows the referencers and dependencies of this asset instead"), `ReferenceViewer.Kind.Join` "{Left}, {Right}"(이음 종류 글 잇기 — 번역에서 구분자를 바꿀 수 있게), `AssetBrowser.Commands.ReferenceViewer`(+ToolTip), `AssetBrowser.Commands.Category` "Asset Browser".
 5. **시험**:
    - `ReferenceViewerModel_*`(SessionScene 원본 Base·Derived·Hero·Villain·Leaf — Hero가 Base·Derived를, Villain이 Hero를 참조): 뿌리 Hero의 의존 둘·참조자 하나, 펼치기(Villain의 참조자 없음, Base의 참조자 Hero), 폭 1로 낮춘 모델의 More 행과 ShowMore, 종류 끄기(Hard 끔 → 의존 빔), Missing 행(대상 패키지 지운 뒤 다시 만들기), 펼침 사슬 유지, 여러 뿌리·겹친 id.
    - `ShellExtensions_ReferenceViewer`: 등록·AlreadyExists·InvalidArgument·없음 NotFound·토큰 놓기.
    - AssetBrowser CheckSelf: 항목 메뉴에 Reference Viewer... 항목, 명령 단축키 Shift+Alt+R.
    - Strata self-test: 엔진 머티리얼(`M_DefaultSurface`)을 `ShowReferences`로 열어 패널이 열리고 뿌리 행이 그려졌는지 보고 `ReferenceViewer.ppm`에 쓴다.
 6. **한계**: 그래프 보기·경로 찾기·깊이 숫자 설정·거르기 저장(UE는 설정 저장)·검색은 없다. 트리라 같은 에셋이 여러 줄에 나온다(UE 그래프는 한 노드 — Show Duplicates 켬과 같다).
+7. **ST8d6b 구현 기록 — 패널과 열기 연결**(개정 15):
+   - 파일은 AssetBrowser private `ReferenceViewer/`의 `ReferenceViewerPanel`·`ReferenceViewerTreeSource`(쪽마다 하나 — 모델에 위임하는 `TableRowSource`)·`ReferenceViewerTreeRow`(펼침 화살표·아이콘·이름·종류 글, 높이 22)·`ReferenceViewerRowLook`·`ReferenceViewerTexts`다.
+   - 트리 펼침은 모델이 기준이다. 모델을 다시 만들면 키가 바뀌므로 배치 때(`IsStale`) 다시 만든 뒤 두 트리를 접고 `ExpandedKeys`를 다시 펼친다(그동안 펼침 알림은 무시). 트리 펼침이 모델 `Expand`에 실패하면 트리를 되돌린다.
+   - 고름은 한 쪽만 남는다(다른 쪽 트리를 누르면 먼저 쪽 고름을 지운다). Enter는 마지막에 고른 쪽 행을 연다.
+   - 오른쪽 누름은 그 행을 고르고 행 메뉴를 연다(More 행은 메뉴 없음). Edit 아이콘은 `Common/Edit`(33.13절 9와 같다).
+   - AssetBrowser 모듈 show는 받은 뿌리를 모듈이 기억하고(패널이 아직 없을 때 — 만들 때 넘긴다) `OpenPanel` 뒤 살아 있는 패널(WeakPtr)에 준다. 패널은 처음엔 닫힘(`openOnRegister=false`)이고 배치가 없어 새 창으로 열린다.
+   - self-test는 패널 selfCheck(셸이 열고 닫는다)가 빈 안내 → `ShowReferences({M_DefaultSurface})` → 뿌리·펼침·의존 트리의 뿌리 행 이름 → `ReferenceViewer.ppm` → Filters 메뉴 열고 닫기 → 행 메뉴 만들기를 본다.
+8. **ST8d6b 구현 기록 — 명령과 항목 메뉴**(개정 16):
+   - 문구·기본 chord는 AssetBrowser private `AssetBrowserCommands.h`다(모듈이 정의, 보기가 메뉴 글에 쓴다). 툴팁 키는 `AssetBrowser.Commands.ReferenceViewerToolTip`이다(셸 `Shell.Commands.*ToolTip`과 같은 꼴).
+   - 모듈은 패널·열기 연결 다음에 셋을 올린다(패널 내용은 열 때 지으므로 보기가 범위 목록을 만들 때 이미 있다 — 사용자 단축키 파일은 모든 기능 모듈 셋 뒤에 켜진다).
+   - 보기는 셋 목록을 따로 쥐고(`BuildBrowserCommands` — 셋이 없으면 Warning 뒤 목록 없이) 키는 Generic 목록 다음에 본다. 메뉴 단축키 표시(`ShortcutOf`)는 정의가 있는 목록에서 읽는다.
+   - 셸 self-test 명령 검사는 "셸 셋 셋만"에서 "셸 셋 셋이 먼저(기능 모듈 셋은 뒤)"로 바뀌었다.
+   - AssetBrowser CheckSelf(종류 검사)는 종류 메뉴의 Reference Viewer... 줄, 단축키 Shift+Alt+R, 열기 연결이 있을 때 켜짐, 폴더 카드만 고르면 꺼짐을 보고 항목 메뉴를 `AssetBrowserItemMenu.ppm`에 찍는다(표시는 공용 chord 글 순서 "Alt+Shift+R" — UE 표시 순서와 같다).

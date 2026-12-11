@@ -25,6 +25,9 @@ enum class PathOperation : uint8 {
     Length,
     Insert,
     Remove,
+    // 배열 원소를 깊게 복사해 바로 뒤에 넣기다(PathDuplicateElement — 리플렉션 27절). 규칙은
+    // Insert와 같고 입력 값이 없다.
+    Duplicate,
     Clear,
     // Optional<값 struct> 필드의 기본 값 만들기·비우기다(리플렉션 B9e).
     EmplaceOptional,

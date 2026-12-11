@@ -14,13 +14,14 @@
 | ST3 | Strata 뼈대: Editor 타깃, 호스트, `EditorFramework` 셸, 부트·종료 | 가능 | 전부 | SP-B2(D3D backend는 검증하며 진행), SP-AS4·SP-AP4(이 단계에서 정함) |
 | ST4 | 편집 기반: `EditorBackend` Transaction·선택·명령·문서 | 일부 가능 | ST4a 스펙, ST4b 값 변경 Transaction, ST4e 중 에셋 문서 | SP-WD1(c·d), SP-AS2(e의 World 문서), SP-NG1(f) |
 | ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장), ST5f 진행 표시·Element Tree(ST5f1–ST5f6 끝 — 28장, 설정 화면 ST5g — 31장 설계, 자동 저장 복구 ST5h) | SP-AP3(ST5f 진행 표시) |
-| ST6 | Inspector | 가능 | 설계 29장(ST6b1–ST6e), ST6b1·ST6b2a·ST6b2b·ST6b2c·ST6b3a·ST6b3b1·ST6b3b2·ST6b3b3·ST6b3c1·ST6b3c2·ST6b3c3·ST6b3d1·ST6b3d2·ST6b3d3·ST6b3d4·ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2·ST6d3a·ST6d3b·ST6d3c·ST6e1·ST6e2·ST6e3 끝(ST6b3b4 미룸 — Core 원소 복사) | SP-UI6·SP-RF3·SP-WD2·ST4b 풀림(2026-12-11 확인), SP-RF9 풀림(ST6c2에서 더함) |
+| ST6 | Inspector | 끝 | 설계 29장(ST6b1–ST6e), ST6b1·ST6b2a·ST6b2b·ST6b2c·ST6b3a·ST6b3b1·ST6b3b2·ST6b3b3·ST6b3c1·ST6b3c2·ST6b3c3·ST6b3d1·ST6b3d2·ST6b3d3·ST6b3d4·ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2·ST6d3a·ST6d3b·ST6d3c·ST6e1·ST6e2·ST6e3·ST6b3b4 끝(2026-12-12 — ST6b3b4는 Core PathDuplicateElement 포함) | SP-UI6·SP-RF3·SP-WD2·ST4b 풀림(2026-12-11 확인), SP-RF9 풀림(ST6c2에서 더함) |
 | ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 끝 | 설계 30장(ST7a1–ST7e 끝, 2026-12-11) | SP-B3·SP-B4(ST7a·ST7b가 그 일이다) |
-| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4, 끝), ST8d 종류 등록·선택기·참조 보기(설계 33장 — ST8d1–ST8d6) | SP-RN4(b), SP-AP3(c의 진행 표시) |
+| ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4, 끝), ST8d 종류 등록·선택기·참조 보기(설계 33장 — ST8d1–ST8d6, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
 | ST9 | Level 편집: Outliner, viewport, gizmo | 일부 가능 | ST9a Outliner·Level 열기·저장(끝 — 24장) | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
 | ST10 | Tryout | 대기 | — | SP-WD3, ST9 |
 | ST11 | 통합 gate: import → edit → save → cook → run | 대기 | — | SP-B6, ST5–ST10 |
 | ST12 | 에셋 편집기(머티리얼·Widget·곡선·스크립트 등) | 대기 | — | 종류별(묶음 F) |
+| ST13 | 스크립트 도구 연결(Sparks 리터럴 사전 내보내기) | 끝 | ST13a(34장, 끝) | — |
 
 ### 9.2 의존 관계
 

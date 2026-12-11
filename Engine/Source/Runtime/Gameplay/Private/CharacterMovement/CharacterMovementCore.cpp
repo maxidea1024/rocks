@@ -470,6 +470,11 @@ void CharacterMovementComponent::OnMovementModeChanged(MovementMode previousMode
         }
     }
 
+    // 경로 추종에 떨어짐 시작을 알린다(UE CMC:1483 — Character 알림 전).
+    if (movementMode_ == MovementMode::Falling && previousMode != MovementMode::Falling) {
+        NotifyPathFollowingStartedFalling();
+    }
+
     CallCharacter(GetWorld(), CharacterOwner(), [&](Character& character) noexcept {
         character.NotifyMovementModeChanged(previousMode, previousCustomMode);
     });
@@ -767,6 +772,45 @@ void CharacterMovementComponent::RequestDirectMove(const Vec3d& moveVelocity,
     if (IsMovingOnGround()) {
         requestedVelocity_ = ProjectToGravityFloor(requestedVelocity_);
     }
+}
+
+Optional<Vec3d> CharacterMovementComponent::FeetLocation() const noexcept {
+    // UE GetActorFeetLocation(CMC:4012): Character capsule, 없으면 대상이 capsule일 때.
+    if (UpdatedComponent().IsNull() || !HasWorld()) {
+        return NavMovementComponent::FeetLocation();
+    }
+
+    World& world = GetWorld();
+    ObjectHandle capsuleHandle = UpdatedComponent();
+    if (!CharacterOwner().IsNull()) {
+        auto owned = world.With<Character>(CharacterOwner(), [](Character& character) noexcept {
+            return character.CapsuleComponentHandle();
+        });
+        if (owned) {
+            capsuleHandle = owned.Value();
+        }
+    }
+
+    auto halfHeight =
+        world.With<CapsuleComponent>(capsuleHandle, [](CapsuleComponent& capsule) noexcept {
+            return static_cast<double>(capsule.ScaledCapsuleHalfHeight());
+        });
+    if (!halfHeight) {
+        return NavMovementComponent::FeetLocation();
+    }
+
+    return UpdatedLocation() + gravityDirection_ * halfHeight.Value();
+}
+
+double CharacterMovementComponent::PathFollowingBrakingDistance(double maxSpeed) const noexcept {
+    // UE GetPathFollowingBrakingDistance(CMC:4091): 감속이 거의 0이면 멈출 수 없으니 maxSpeed.
+    const NavMovementProperties& properties = GetNavMovementProperties();
+    if (properties.useFixedBrakingDistanceForPaths) {
+        return static_cast<double>(properties.fixedPathBrakingDistance);
+    }
+
+    const double deceleration = math::Abs(MaxBrakingDeceleration());
+    return deceleration < SmallNumber ? maxSpeed : (maxSpeed * maxSpeed) / (2.0 * deceleration);
 }
 
 void CharacterMovementComponent::RequestPathMove(const Vec3d& moveInput) noexcept {

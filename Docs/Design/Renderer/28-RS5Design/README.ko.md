@@ -17,3 +17,4 @@
 - [28.7 RS5f 반투명 scene depth·color 공급(개정 224)](28.07-SceneSupply.ko.md)
 - [28.8 RS5g 안개의 대기 기여(개정 237)](28.08-FogSkyContribution.ko.md)
 - [28.9 RS5g2 대기 광원 1 산란(개정 240)](28.09-SecondLight.ko.md)
+- [28.10 RS5h HDRI 하늘(개정 246)](28.10-HdriSky.ko.md)

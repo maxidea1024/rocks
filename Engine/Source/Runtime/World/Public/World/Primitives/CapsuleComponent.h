@@ -68,6 +68,11 @@ public:
     // Physics가 굽는다).
     Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
 
+    // 기운 캡슐을 덮는 원기둥이다(UE UCapsuleComponent::CalcBoundingCylinder —
+    // CapsuleComponent.cpp:110): 반지름 × max(scale.x, scale.y)에 끝 반구 중심까지의 축(회전만
+    // 적용)을 더한다.
+    void CalcBoundingCylinder(double& radius, double& halfHeight) const noexcept override;
+
     // UE UCapsuleComponent::IsZeroExtent(반경·반높이 모두 0).
     bool IsZeroExtent() const noexcept override;
 

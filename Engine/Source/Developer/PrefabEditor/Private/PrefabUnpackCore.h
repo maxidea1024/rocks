@@ -58,4 +58,39 @@ Result<void> CheckPrefabUnpackRestore(World& world, const PrefabUnpackState& sta
 Result<void> ApplyPrefabUnpackRestore(PrefabWorld& prefabs, PrefabUnpackState& state,
                                       PrefabInstanceId& restored) noexcept;
 
+// 한 층 풀기 재료다(PrefabUnpackLayers.h).
+struct PrefabUnpackLayers;
+
+// 한 층 풀기의 나누기(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.8절 B8 5): 모으기 뒤에
+// 부른다. J 추가 노드가 된 원형 노드의 출처(InstanceAdded로)·J 루트의 옛 앵커·J 확인 값을 state에
+// 더하고 PrefabWorld::SplitInstance로 나눠 state.split에 둔다. 실패하면 state의 표를 비우고
+// 아무것도 바뀌지 않는다. 오류: 출처·앵커 조회·해시 오류, SplitInstance의 오류, 할당 실패.
+Result<void> SplitPrefabUnpack(PrefabWorld& prefabs, PrefabInstanceId instance,
+                               PrefabUnpackLayers& layers, PrefabUnpackState& state) noexcept;
+
+// 나눈 뒤 마무리(16.33.8절 B8 6–8 — 실패 없는 갱신 뒤에 부른다): 출처를 바꾸고(Default로 바꾼 수를
+// objects에 더한다), J 루트 앵커를 다시 걸고, 본문 앵커를 굽는다(구운 수를 baked에). 칸 실패는
+// Error 로그 뒤 건너뛰고 첫 오류를 돌려준다(없으면 None).
+ErrorCode FinishPrefabUnpackSplit(World& world, const PrefabUnpackLayers& layers,
+                                  const PrefabUnpackState& state, uint32& objects,
+                                  uint32& baked) noexcept;
+
+// 나눈 상태 되돌리기의 J 확인(16.33.10절 — 바꾸지 않는다): J마다 열쇠로 찾은 지금 id를 found에
+// split.parts 순서로 넣고, 원형·revision·overrides 해시와 다시 건 루트 앵커·frame이 나눌 때와
+// 같은지 본다. 오류: 어긋남 InvalidArgument(Error 로그), 해시 오류, 할당 실패.
+Result<void> CheckPrefabUnpackSplitRestore(PrefabWorld& prefabs, const PrefabUnpackState& state,
+                                           Array<PrefabInstanceId>& found) noexcept;
+
+// 확인이 끝난 뒤 split.parts를 found(J의 지금 id)로 바꾸고 PrefabWorld::CheckUnsplitInstance를
+// 미리 본다. 실패하면 옛 id로 되돌리고 그 오류를 돌려준다(found도 원래 값).
+Result<void> CommitPrefabUnpackSplitParts(PrefabWorld& prefabs, PrefabUnpackState& state,
+                                          Array<PrefabInstanceId>& found) noexcept;
+
+// 나눈 상태 되돌리기의 적용(16.33.10절): J 루트 앵커 옛 값 → UnsplitInstance(restored) → 출처 →
+// 본문 앵커. 앞 둘이 실패하면 되쓴 앵커를 되돌리고 state는 그대로다(restored 무효). 본문 앵커
+// 실패는 다시 나누지 않는다(Error 로그 뒤 나머지를 되쓰고 restored가 그 id — 첫 오류). 성공하면
+// state의 표·split 칸이 빈다.
+Result<void> ApplyPrefabUnpackSplitRestore(PrefabWorld& prefabs, PrefabUnpackState& state,
+                                           PrefabInstanceId& restored) noexcept;
+
 } // namespace rocks::prefab_editor_detail

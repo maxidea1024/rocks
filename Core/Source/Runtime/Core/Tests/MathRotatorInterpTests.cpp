@@ -427,6 +427,37 @@ TEST(GridSnap_TieDirectionIgnoresGridSign) {
     CHECK(math::GridSnap(-7.5, 5.0) == -5.0);
     CHECK(math::GridSnap(3.2, 0.0) == 3.2);
 }
+
+// FromDirection은 UE ToOrientationRotator(Vector.h)와 같다: yaw = atan2(y, x), pitch = atan2(z,
+// √(x² + y²)), roll 0, 0 벡터는 0 회전. 길이와 무관하고 Vector()의 역이다.
+TEST(Rotator_FromDirectionMatchesUnreal) {
+    struct DirectionCase {
+        Vec3d direction;
+        Rotator<double> expected;
+    };
+
+    const DirectionCase cases[] = {{Vec3d(1.0, 0.0, 0.0), Rotator<double>(0.0, 0.0, 0.0)},
+                                   {Vec3d(0.0, 2.0, 0.0), Rotator<double>(0.0, 90.0, 0.0)},
+                                   {Vec3d(-3.0, 0.0, 0.0), Rotator<double>(0.0, 180.0, 0.0)},
+                                   {Vec3d(0.0, -1.0, 0.0), Rotator<double>(0.0, -90.0, 0.0)},
+                                   {Vec3d(0.0, 0.0, 5.0), Rotator<double>(90.0, 0.0, 0.0)},
+                                   {Vec3d(0.0, 1.0, 1.0), Rotator<double>(45.0, 90.0, 0.0)},
+                                   {Vec3d(1.0, 1.0, 0.0), Rotator<double>(0.0, 45.0, 0.0)},
+                                   {Vec3d(0.0, 0.0, 0.0), Rotator<double>(0.0, 0.0, 0.0)}};
+    for (const DirectionCase& item : cases) {
+        const Rotator<double> rotator = Rotator<double>::FromDirection(item.direction);
+        CHECK(Near(rotator.pitch, item.expected.pitch, 1.0e-12));
+        CHECK(Near(rotator.yaw, item.expected.yaw, 1.0e-12));
+        CHECK(rotator.roll == 0.0);
+    }
+
+    // Vector()의 역이다(pitch (-90, 90), yaw (-180, 180]).
+    const Rotator<double> aim(-30.0, 135.0, 20.0);
+    const Rotator<double> back = Rotator<double>::FromDirection(aim.Vector() * 7.0);
+    CHECK(Near(back.pitch, aim.pitch, 1.0e-12));
+    CHECK(Near(back.yaw, aim.yaw, 1.0e-12));
+    CHECK(back.roll == 0.0);
+}
 } // namespace math_rotator_interp_tests_file
 
 } // namespace rocks::test

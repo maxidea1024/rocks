@@ -251,7 +251,8 @@ public:
           roots_(allocator), finalCleared_(allocator),
           rows_(allocator, configuration != ClassDefaultsConfiguration::Editor, input.asset,
                 failure, &PrefabExpander::OnRowIssue, this),
-          rowIssues_(allocator), issues_(allocator), aliases_(allocator), pathAliases_(allocator) {
+          rowIssues_(allocator), issues_(allocator), aliases_(allocator), nestedAliases_(allocator),
+          pathAliases_(allocator) {
     }
 
     Result<SharedPtr<const PrefabArchetype>> Run() noexcept;
@@ -345,6 +346,9 @@ private:
     Array<PrefabArchetypeIssue> issues_;
     // 펼친 별칭(from → 펼친 대상 주소)이다.
     Array<PrefabArchetypePartAlias> aliases_;
+    // 대상 경로가 있는 asset 별칭이다(25-Pf7e3c2Session 16.33.16절 S12 — 중첩 배치 아래를
+    // 가리켜 본문 층 해석에 넘기지 않고 펼친 별칭에 그대로 더한다).
+    Array<PrefabNodeAlias> nestedAliases_;
     // 펼친 접두 별칭(from → 펼친 대상 경로)이다(24-Pf7e3OneLevel 16.33.12절).
     Array<PrefabArchetypePartPathAlias> pathAliases_;
     bool layerChangedDefaults_ = false;
@@ -607,7 +611,14 @@ Result<void> PrefabExpander::BuildLayers() noexcept {
         body.nodeInfo = Move(input_.nodeInfo);
         body.bodyTypes = Move(input_.bodyTypes);
         body.bodySubobjects = Move(input_.bodySubobjects);
-        body.aliases = Move(input_.aliases);
+        for (PrefabNodeAlias& alias : input_.aliases) {
+            Array<PrefabNodeAlias>& to = alias.toPath.IsEmpty() ? body.aliases : nestedAliases_;
+            if (!to.TryPushBack(Move(alias))) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+        }
+
+        input_.aliases.Clear();
         auto made =
             ResolvePrefabArchetype(allocator_, types_, configuration_, Move(body), failure_);
         if (!made) {
@@ -716,6 +727,22 @@ Result<void> PrefabExpander::BuildAliases() noexcept {
             !appended) {
             return Fail(appended.Error());
         }
+    }
+
+    // 대상 경로 별칭(16.33.16절 S12): 본문 층이 없으면 asset 별칭이 모두 여기 온다(본문 대상
+    // 별칭은 형식 검사가 이미 거부했다).
+    if (body_.Get() == nullptr) {
+        for (PrefabNodeAlias& alias : input_.aliases) {
+            if (!nestedAliases_.TryPushBack(Move(alias))) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+        }
+
+        input_.aliases.Clear();
+    }
+
+    if (auto appended = AppendPrefabAssetAliasParts(nestedAliases_.View(), aliases_); !appended) {
+        return Fail(appended.Error());
     }
 
     if (auto appended = AppendPrefabAssetPathAliasParts(input_.pathAliases.View(), pathAliases_);

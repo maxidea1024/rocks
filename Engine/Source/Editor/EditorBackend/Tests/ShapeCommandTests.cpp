@@ -407,8 +407,8 @@ TEST(SetInstancedType_FieldsElementsUndo) {
 }
 
 // InstancedStruct 원소·Map 값은 aggregate라 EditContainer Add·Insert가 빈 값을 넣는다(값을 주지
-// 않는다 — 리플렉션 B9j). Duplicate는 깊은 복사가 필요해 struct 원소와 같이 NotEditable(29장
-// ST6b3b4)이다.
+// 않는다 — 리플렉션 B9j). Duplicate는 담긴 struct까지 깊게 복사해 바로 뒤에 넣는다(29장 ST6b3b4).
+// undo가 되돌린다.
 TEST(EditContainer_InstancedElements) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -432,9 +432,19 @@ TEST(EditContainer_InstancedElements) {
     ShapeSnapshot snapshot = fixture.Snapshot(probe);
     CHECK(snapshot.payloadCount == 2u && snapshot.firstPayload == TypeId{});
     const usize records = fixture.History().UndoCount();
-    CHECK(RejectedWith(edit("payloads[1]", editor::ContainerOp::Duplicate),
-                       CommandIssue::NotEditable, ErrorCode::Unsupported));
-    CHECK(fixture.History().UndoCount() == records);
+    CHECK(edit("payloads[1]", editor::ContainerOp::Duplicate).IsSuccess());
+    CHECK(fixture.History().UndoCount() == records + 1);
+    usize count = 0;
+    TypeId copied{};
+    fixture.WithProbe(probe, [&](CommandShapeProbeComponent& value) noexcept {
+        count = value.payloads.Size();
+        if (count > 2) {
+            copied = InstancedId(value.payloads[2]);
+        }
+    });
+    CHECK(count == 3u && copied == GeneratedType<CommandShapeBase>::Id());
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(fixture.Snapshot(probe).payloadCount == 2u);
 
     CHECK(edit("rows", editor::ContainerOp::Add).IsSuccess());
     snapshot = fixture.Snapshot(probe);

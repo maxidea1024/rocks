@@ -539,6 +539,66 @@ TEST(TextureImport_CubeLayouts) {
                      static_cast<uint64>(TextureDimension::TextureCube)));
 }
 
+// 한 파일 위도·경도 Cube(Renderer 28.10절 RS5h1): 원본은 그림 그대로 slice 1(면으로 나누지 않음 —
+// 빌드가 바꾼다), 원본 mip은 버리고 IgnoredSourceMips로 알린다, DDS Cube는 결과 차원 값 detail로
+// 실패한다. float 원본은 새 임포트 기본값 HDR_Compressed·sRGB off다(UE HDR 임포트와 같다).
+TEST(TextureImport_LongLatCube) {
+    TextureEnv env;
+    REQUIRE(env.ready);
+    Array<uint32> texels(env.allocator);
+    REQUIRE(texels.TryResize(usize{8} * 4 * 4));
+    for (usize index = 0; index < texels.Size(); ++index) {
+        texels[index] = index % 4 == 3 ? 255 : static_cast<uint32>(index % 251);
+    }
+
+    const Array<uint8> png = MakePng(env.allocator, 8, 4, PngColor::Rgba, 8, texels.View());
+    const AssetImportSource sources[] = {Source(DefaultImportSourceRole, png)};
+    TextureCubeFileOptions options;
+    options.cubeLayout = TextureCubeLayout::LongLat;
+    Imported run(env, sources, &options);
+    REQUIRE(Run(TextureImportKind::CubeFile, run));
+    const Texture* texture = run.context.Imported();
+    REQUIRE(texture != nullptr);
+    CHECK(run.context.outputType == TypeIdOf<TextureCube>());
+    CHECK(texture->source.format == TextureSourceFormat::RGBA8 && texture->source.sizeX == 8 &&
+          texture->source.sizeY == 4 && texture->source.numSlices == 1 &&
+          texture->source.numMips == 1);
+    REQUIRE(run.context.bulk.Size() == 8 * 4 * 4);
+    CHECK(run.context.bulk[4] == 4 && run.context.bulk[8 * 4 * 4 - 2] == 126 &&
+          run.context.warnings.IsEmpty());
+
+    // float DDS 2D + mip 하나: mip 0만, 버린 mip 1개 경고, HDR 기본값.
+    uint16 half[(4 * 2 + 2 * 1) * 4];
+    for (usize index = 0; index < sizeof(half) / sizeof(half[0]); ++index) {
+        half[index] = 0x3c00;
+    }
+
+    Array<uint8> hdr =
+        MakeDds(env.allocator, 4, 2, 1, DxgiRgba16F, DdsTexture2D, 0, 1,
+                Span<const uint8>(reinterpret_cast<const uint8*>(half), sizeof(half)));
+    hdr[28] = 2;
+    hdr[108 + 2] = static_cast<uint8>(hdr[108 + 2] | 0x40);
+    const AssetImportSource hdrSources[] = {Source(DefaultImportSourceRole, hdr, "sky.dds")};
+    Imported hdrRun(env, hdrSources, &options);
+    REQUIRE(Run(TextureImportKind::CubeFile, hdrRun));
+    const Texture* sky = hdrRun.context.Imported();
+    CHECK(sky->source.format == TextureSourceFormat::RGBA16F && sky->source.numSlices == 1 &&
+          sky->source.numMips == 1 && sky->source.bulk.rawBytes == 4 * 2 * 8);
+    CHECK(sky->compressionSettings == TextureCompressionSettings::HDR_Compressed && sky->srgb == 0);
+    REQUIRE(hdrRun.context.warnings.Size() == 1);
+    CHECK(hdrRun.context.warnings[0].code == AssetDiagnosticCode::IgnoredSourceMips &&
+          hdrRun.context.warnings[0].detail == 1);
+
+    uint8 cubeData[6 * 4] = {};
+    const Array<uint8> dds =
+        MakeDds(env.allocator, 1, 1, 1, DxgiRgba8, DdsTexture2D, DdsMiscCube, 1, cubeData);
+    const AssetImportSource ddsSources[] = {Source(DefaultImportSourceRole, dds, "a.dds")};
+    Imported ddsRun(env, ddsSources, &options);
+    CHECK(!Run(TextureImportKind::CubeFile, ddsRun) &&
+          FailedWith(ddsRun, AssetDiagnosticCode::InvalidImportOption,
+                     static_cast<uint64>(TextureDimension::TextureCube)));
+}
+
 // 한 파일 Volume: 타일 2×2로 4×4 그림을 왼쪽 → 오른쪽, 위 → 아래 slice 4개로, 나뉘지 않는
 // 타일·한쪽만 0인 타일은 실패, 타일 0×0은 DDS Volume만. Array·CubeArray 파일은 차원이 같아야 한다.
 TEST(TextureImport_VolumeAndArrayFiles) {

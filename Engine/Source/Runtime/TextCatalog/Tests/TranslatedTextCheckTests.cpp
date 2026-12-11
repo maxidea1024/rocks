@@ -1,0 +1,505 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <Localization/TextAllocatorOverride.h>
+#include <Platform/Fatal.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+#include <TextCatalog/TranslatedTextCheck.h>
+
+using namespace rocks;
+namespace translated_text_check_tests_file {
+
+// 번역문 항목 검사 시험이다(Docs/Design/Localization 7.9절 "실행 중 항목 검사", LZ3c2c).
+
+CultureTag MakeCulture(StringView text) noexcept {
+    auto tag = CultureTag::Parse(text);
+    if (!tag) {
+        platform::Fatal("The test culture tag is not valid");
+    }
+
+    return Move(tag.Value());
+}
+
+usize CountIssues(const TranslatedTextChecker& checker, TranslatedTextIssue issue) noexcept {
+    usize count = 0;
+    for (const TranslatedTextFinding& finding : checker.Findings()) {
+        if (finding.issue == issue) {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
+const TranslatedTextFinding* FindIssue(const TranslatedTextChecker& checker,
+                                       TranslatedTextIssue issue) noexcept {
+    for (const TranslatedTextFinding& finding : checker.Findings()) {
+        if (finding.issue == issue) {
+            return &finding;
+        }
+    }
+
+    return nullptr;
+}
+
+bool MessageHas(const TranslatedTextChecker& checker, TranslatedTextIssue issue,
+                StringView needle) noexcept {
+    const TranslatedTextFinding* finding = FindIssue(checker, issue);
+    return finding != nullptr &&
+           finding->message.View().Contains(needle, StringComparison::CaseSensitive);
+}
+
+// 선언·한도 없는 원문으로 ko 번역문을 검사한다. 검사가 실패하면 Fatal이다.
+void CheckKo(TranslatedTextChecker& checker, StringView source, StringView text,
+             bool reviewed = false) noexcept {
+    const TranslatedTextSource original{source, {}, 0};
+    if (!checker.Check(original, text, MakeCulture("ko"), reviewed)) {
+        platform::Fatal("The test check failed");
+    }
+}
+
+TEST(TranslatedText_GoodTranslationHasNoFindings) {
+    TranslatedTextChecker checker;
+    CheckKo(checker, "Delete {Count, plural, one {# file} other {# files}}?",
+            "파일 {Count}개를 삭제할까요?");
+    CHECK(checker.Findings().IsEmpty());
+    CHECK(checker.ErrorCount() == 0);
+
+    CheckKo(checker, "Press <b>Save</> to keep {Name}.",
+            "{Name, josa, 을} 지키려면 <b>저장</>을 누르세요.");
+    CHECK(checker.Findings().IsEmpty());
+}
+
+TEST(TranslatedText_InvalidUtf8StopsTheCheck) {
+    TranslatedTextChecker checker;
+    CheckKo(checker, "Open {Name}", "열기 \xC3\x28");
+    REQUIRE(checker.Findings().Size() == 1);
+    CHECK(checker.Findings()[0].issue == TranslatedTextIssue::InvalidUtf8);
+    CHECK(checker.Findings()[0].severity == TextCatalogSeverity::Error);
+    CHECK(MessageHas(checker, TranslatedTextIssue::InvalidUtf8, "at byte 7"));
+    CHECK(checker.ErrorCount() == 1);
+}
+
+TEST(TranslatedText_InvisibleCharactersAreRejected) {
+    const StringView rejected[] = {
+        "a\x01"
+        "b",
+        "a\rb",
+        "a\x7F"
+        "b",
+        "a\xE2\x80\x8B"
+        "b", // ZWSP U+200B
+        "\xEF\xBB\xBF"
+        "a", // BOM U+FEFF
+        "a\xE3\x85\xA4"
+        "b", // 한글 채움 문자 U+3164
+        "a\xE2\x80\xAE"
+        "b", // RLO U+202E
+        "a\xE2\x81\xA6"
+        "b", // LRI U+2066
+        "a\xE2\x80\xA8"
+        "b", // LINE SEPARATOR U+2028
+        "a\xC2\xAD"
+        "b", // SOFT HYPHEN U+00AD
+    };
+    TranslatedTextChecker checker;
+    for (const StringView text : rejected) {
+        CheckKo(checker, "ab", text);
+        CHECK(CountIssues(checker, TranslatedTextIssue::InvisibleCharacter) == 1);
+        CHECK(checker.ErrorCount() >= 1);
+    }
+
+    CheckKo(checker, "ab",
+            "a\xE2\x80\x8B"
+            "b");
+    CHECK(MessageHas(checker, TranslatedTextIssue::InvisibleCharacter, "U+200B (at byte 1)"));
+    // 처음 하나만 알린다.
+    CheckKo(checker, "ab", "\x01\x02");
+    CHECK(CountIssues(checker, TranslatedTextIssue::InvisibleCharacter) == 1);
+
+    const StringView allowed[] = {
+        "a\tb",
+        "a\nb",
+        "a\xE2\x80\x8C"
+        "b", // ZWNJ
+        "a\xE2\x80\x8D"
+        "b", // ZWJ
+        "a\xE2\x80\x8E"
+        "b", // LRM
+        "a\xE2\x80\x8F"
+        "b", // RLM
+        "a\xC2\xA0"
+        "b", // NBSP
+        "a\xE2\x80\xAF"
+        "b",                            // NNBSP
+        "\xE2\x9D\xA4\xEF\xB8\x8F",     // U+2764 U+FE0F
+        "\xE8\xBE\xBB\xF3\xA0\x84\x80", // 辻 + IVS U+E0100
+        "a\xD8\x9C"
+        "b", // ALM U+061C
+        "a\xCD\x8F"
+        "b", // CGJ U+034F
+        "a\xE1\xA0\x8B"
+        "b", // 몽골 자형 선택자 U+180B
+    };
+    for (const StringView text : allowed) {
+        CheckKo(checker, "ab", text);
+        CHECK(CountIssues(checker, TranslatedTextIssue::InvisibleCharacter) == 0);
+    }
+}
+
+TEST(TranslatedText_PatternSyntaxErrorsSkipPatternComparisons) {
+    TranslatedTextChecker checker;
+    const TranslatedTextSource source{"{Count} files", {}, 1};
+    REQUIRE(checker.Check(source, "{Amount", MakeCulture("ko"), false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::PatternSyntax) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::PatternSyntax, "unclosed argument"));
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnknownArgument) == 0);
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingArgument) == 0);
+    CHECK(CountIssues(checker, TranslatedTextIssue::TooLong) == 0);
+
+    // 복수 키워드를 번역함.
+    CheckKo(checker, "{Count, plural, one {# file} other {# files}}",
+            "{Count, plural, 하나 {#} other {#}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::PatternSyntax) == 1);
+    // 뒤의 글자 검사(리치 텍스트)는 계속한다.
+    CheckKo(checker, "<b>{Count}</>", "{Count");
+    CHECK(CountIssues(checker, TranslatedTextIssue::PatternSyntax) == 1);
+    CHECK(CountIssues(checker, TranslatedTextIssue::RichTextTags) == 1);
+}
+
+TEST(TranslatedText_ArgumentNames) {
+    TranslatedTextChecker checker;
+    CheckKo(checker, "{Name} has {Count} files", "{Name} {Amount}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnknownArgument) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::UnknownArgument, "'Amount'"));
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingArgument) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::MissingArgument, "'Count'"));
+    CHECK(checker.ErrorCount() == 1);
+
+    // 빠진 인자는 경고뿐이다(언어에 따라 생략할 수 있다).
+    CheckKo(checker, "{Name} has {Count} files", "{Name}의 파일");
+    CHECK(CountIssues(checker, TranslatedTextIssue::MissingArgument) == 1);
+    CHECK(checker.ErrorCount() == 0);
+}
+
+TEST(TranslatedText_ArgumentKinds) {
+    TranslatedTextChecker checker;
+    const CultureTag ko = MakeCulture("ko");
+    const TextArgumentDeclaration number[] = {{"Count", TextArgumentKind::Number}};
+    const TextArgumentDeclaration text[] = {{"Name", TextArgumentKind::Text}};
+
+    const TranslatedTextSource counted{"{Count} files", Span<const TextArgumentDeclaration>(number),
+                                       0};
+    REQUIRE(checker.Check(counted, "{Count, select, many {많음} other {적음}}", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind, "number argument 'Count'"));
+    REQUIRE(checker.Check(counted, "{Count, plural, other {#개}}", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 0);
+
+    const TranslatedTextSource named{"Hello {Name}", Span<const TextArgumentDeclaration>(text), 0};
+    REQUIRE(checker.Check(named, "{Name, plural, other {#}}", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind, "text argument 'Name'"));
+    REQUIRE(checker.Check(named, "{Name, number}", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 1);
+
+    // 선언이 없으면 원문 서식의 사용이다(Any는 제약 없음).
+    CheckKo(checker, "{Count, plural, one {# file} other {# files}}",
+            "{Count, select, other {파일}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 1);
+    CheckKo(checker, "{Name} joined", "{Name, plural, other {#}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 0);
+    CheckKo(checker, "{Name} joined", "{Name, select, other {누군가}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 0);
+}
+
+TEST(TranslatedText_SelectSelectors) {
+    TranslatedTextChecker checker;
+    const StringView source = "{Gender, select, female {She} male {He} other {They}} left";
+    CheckKo(checker, source, "{Gender, select, female {그녀} other {그들}}가 떠남");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnknownSelector) == 0);
+    CHECK(checker.ErrorCount() == 0);
+
+    CheckKo(checker, source, "{Gender, select, woman {그녀} other {그들}}가 떠남");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnknownSelector) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::UnknownSelector, "'woman' for 'Gender'"));
+
+    // 같은 이름의 select가 여럿이면 selector를 합한다.
+    CheckKo(checker, "{Kind, select, a {x} other {y}} {Kind, select, b {x} other {y}}",
+            "{Kind, select, a {z} b {z} other {w}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnknownSelector) == 0);
+
+    // 원문에 그 이름의 select가 없으면 other만 된다.
+    CheckKo(checker, "{Gender} joined", "{Gender, select, female {x} other {y}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnknownSelector) == 1);
+    CheckKo(checker, "{Gender} joined", "{Gender, select, other {y}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UnknownSelector) == 0);
+}
+
+TEST(TranslatedText_FullwidthBraces) {
+    TranslatedTextChecker checker;
+    CheckKo(checker, "{Count} files",
+            "\xEF\xBD\x9B"
+            "Count"
+            "\xEF\xBD\x9D"
+            "개");
+    CHECK(CountIssues(checker, TranslatedTextIssue::FullwidthBraces) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::FullwidthBraces, "use ASCII braces"));
+
+    // 안쪽 공백과 쉼표 뒤를 뗀다.
+    CheckKo(checker, "{Count} files",
+            "\xE3\x80\x94"
+            " Count, number "
+            "\xE3\x80\x95"
+            "개");
+    CHECK(CountIssues(checker, TranslatedTextIssue::FullwidthBraces) == 1);
+
+    // 인자 이름이 아니면 통과한다.
+    CheckKo(checker, "{Count} files",
+            "\xEF\xBD\x9B"
+            "메모"
+            "\xEF\xBD\x9D"
+            " {Count}개");
+    CHECK(CountIssues(checker, TranslatedTextIssue::FullwidthBraces) == 0);
+
+    // 전각 공백·전각 쉼표(IME 전각 모드)와 겹친 괄호.
+    CheckKo(checker, "{Count} files",
+            "\xEF\xBD\x9B"
+            "\xE3\x80\x80"
+            "Count"
+            "\xE3\x80\x80"
+            "\xEF\xBD\x9D");
+    CHECK(CountIssues(checker, TranslatedTextIssue::FullwidthBraces) == 1);
+    CheckKo(checker, "{Count} files",
+            "\xEF\xBD\x9B"
+            "Count"
+            "\xEF\xBC\x8C"
+            "number"
+            "\xEF\xBD\x9D");
+    CHECK(CountIssues(checker, TranslatedTextIssue::FullwidthBraces) == 1);
+    CheckKo(checker, "{Count} files",
+            "\xEF\xBD\x9B"
+            "메모 "
+            "\xEF\xBD\x9B"
+            "Count"
+            "\xEF\xBD\x9D");
+    CHECK(CountIssues(checker, TranslatedTextIssue::FullwidthBraces) == 1);
+
+    // 원문에 같은 괄호가 있으면 통과한다.
+    CheckKo(checker,
+            "\xEF\xBD\x9B"
+            "{Count}"
+            "\xEF\xBD\x9D",
+            "\xEF\xBD\x9B"
+            "Count"
+            "\xEF\xBD\x9D"
+            " {Count}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::FullwidthBraces) == 0);
+}
+
+TEST(TranslatedText_JosaOnlyInKorean) {
+    TranslatedTextChecker checker;
+    const TranslatedTextSource source{"Save {Name}", {}, 0};
+    REQUIRE(checker.Check(source, "{Name, josa, 을} 저장", MakeCulture("ko"), false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::JosaOutsideKorean) == 0);
+    REQUIRE(checker.Check(source, "{Name, josa, 을} 저장", MakeCulture("ko-KR"), false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::JosaOutsideKorean) == 0);
+    REQUIRE(checker.Check(source, "{Name, josa, 을}保存", MakeCulture("ja"), false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::JosaOutsideKorean) == 1);
+    CHECK(checker.ErrorCount() == 0);
+}
+
+TEST(TranslatedText_RichTextTags) {
+    TranslatedTextChecker checker;
+    CheckKo(checker, "Press <b>Save</>", "<b>저장</>을 누르세요");
+    CHECK(CountIssues(checker, TranslatedTextIssue::RichTextTags) == 0);
+
+    // 개수는 보지 않는다(복수 case마다 되풀이).
+    CheckKo(checker, "{Count, plural, one {<b>#</> file} other {<b>#</> files}}",
+            "<b>{Count}</>개");
+    CHECK(CountIssues(checker, TranslatedTextIssue::RichTextTags) == 0);
+
+    CheckKo(checker, "Press <b>Save</>", "저장을 누르세요");
+    CHECK(CountIssues(checker, TranslatedTextIssue::RichTextTags) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::RichTextTags, "<b> of the source"));
+
+    // 짝이 깨진 태그는 글자가 되어 빠진다.
+    CheckKo(checker, "Press <b>Save</>", "<b>저장을 누르세요");
+    CHECK(CountIssues(checker, TranslatedTextIssue::RichTextTags) == 1);
+
+    // 속성 값이 바뀜.
+    CheckKo(checker, "<link id=\"open\">Open</>", "<link id=\"열기\">열기</>");
+    CHECK(CountIssues(checker, TranslatedTextIssue::RichTextTags) == 1);
+
+    // 원문에 없는 태그.
+    CheckKo(checker, "Save", "<b>저장</>");
+    CHECK(CountIssues(checker, TranslatedTextIssue::RichTextTags) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::RichTextTags, "<b> that the source"));
+
+    // 같은 종류가 다른 자리에 남아도 깨진 짝은 거부한다.
+    CheckKo(checker, "<b>A</> and <b>B</>", "<b>A</> 그리고 <b>B");
+    CHECK(CountIssues(checker, TranslatedTextIssue::RichTextTags) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::RichTextTags, "not a complete tag"));
+
+    // 자체 닫힘은 범위 태그와 다른 종류다.
+    CheckKo(checker, "<icon src=\"Save\"/> Save", "<icon src=\"Save\">저장</>");
+    CHECK(CountIssues(checker, TranslatedTextIssue::RichTextTags) == 1);
+}
+
+TEST(TranslatedText_LeadingAndTrailingWhitespace) {
+    TranslatedTextChecker checker;
+    CheckKo(checker, "Name: ", "이름:");
+    CHECK(CountIssues(checker, TranslatedTextIssue::Whitespace) == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::Whitespace, "has 0 leading and 0 trailing"));
+    CHECK(checker.ErrorCount() == 0);
+
+    CheckKo(checker, "Name: ", "이름: ");
+    CHECK(CountIssues(checker, TranslatedTextIssue::Whitespace) == 0);
+    CheckKo(checker, "\nTotal", "합계");
+    CHECK(CountIssues(checker, TranslatedTextIssue::Whitespace) == 1);
+    // NBSP와 전각 공백도 공백 글자다.
+    CheckKo(checker, "Name: ",
+            "이름:"
+            "\xE3\x80\x80");
+    CHECK(CountIssues(checker, TranslatedTextIssue::Whitespace) == 0);
+}
+
+TEST(TranslatedText_UntranslatedCopy) {
+    TranslatedTextChecker checker;
+    CheckKo(checker, "OK", "ok");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UntranslatedCopy) == 1);
+    CHECK(checker.ErrorCount() == 0);
+    CheckKo(checker, "Open File", "openfile");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UntranslatedCopy) == 1);
+    CheckKo(checker, "OK", "OK", true);
+    CHECK(CountIssues(checker, TranslatedTextIssue::UntranslatedCopy) == 0);
+    CheckKo(checker, "OK", "확인");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UntranslatedCopy) == 0);
+    // 서식 밖 문자가 없는 원문은 같을 수밖에 없다.
+    CheckKo(checker, "{Count}", "{Count}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UntranslatedCopy) == 0);
+    CheckKo(checker, "{Left}/{Right}", "{Left}/{Right}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UntranslatedCopy) == 0);
+    // case 본문의 글자는 서식 밖 글자다.
+    CheckKo(checker, "{Count, plural, other {# files}}", "{Count, plural, other {# files}}");
+    CHECK(CountIssues(checker, TranslatedTextIssue::UntranslatedCopy) == 1);
+}
+
+TEST(TranslatedText_MaxChars) {
+    TranslatedTextChecker checker;
+    const CultureTag ko = MakeCulture("ko");
+    const TranslatedTextSource limited{"OK", {}, 2};
+    REQUIRE(checker.Check(limited, "확인", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::TooLong) == 0);
+    REQUIRE(checker.Check(limited, "확인됨", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::TooLong) == 1);
+    CHECK(
+        MessageHas(checker, TranslatedTextIssue::TooLong, "has 3 characters, over the limit of 2"));
+    CHECK(checker.ErrorCount() == 1);
+
+    // 서식 자리는 세지 않는다.
+    const TranslatedTextSource counted{"{Count} files", {}, 2};
+    REQUIRE(checker.Check(counted, "{Count}개", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::TooLong) == 0);
+}
+
+TEST(TranslatedText_InvalidSourceIsAnError) {
+    TranslatedTextChecker checker;
+    const CultureTag ko = MakeCulture("ko");
+    CheckKo(checker, "{Count} files", "{Amount}");
+    REQUIRE(!checker.Findings().IsEmpty());
+
+    const TranslatedTextSource broken{"{Count", {}, 0};
+    auto checked = checker.Check(broken, "열기", ko, false);
+    REQUIRE(!checked);
+    CHECK(checked.Error() == ErrorCode::InvalidArgument);
+    CHECK(checker.Findings().IsEmpty());
+    CHECK(checker.ErrorCount() == 0);
+
+    const TranslatedTextSource notUtf8{"Op\xC3\x28n", {}, 0};
+    CHECK(checker.Check(notUtf8, "열기", ko, false).Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(TranslatedText_CheckerIsReused) {
+    TranslatedTextChecker checker;
+    CheckKo(checker, "Press <b>Save</> for {Count} files", "{Amount}");
+    CHECK(checker.ErrorCount() >= 2);
+    CheckKo(checker, "Press <b>Save</> for {Count} files", "<b>저장</>: 파일 {Count}개");
+    CHECK(checker.Findings().IsEmpty());
+    CHECK(checker.ErrorCount() == 0);
+}
+
+TEST(TranslatedText_AllocationFailuresAreReported) {
+    SystemAllocator allocator;
+    const StringView source = "Press <b>Save</> for {Count, plural, one {# file} other {# files}} ";
+    const StringView text = "<i>{Amount}</> 저장";
+    usize expected = 0;
+    {
+        TranslatedTextChecker checker;
+        CheckKo(checker, source, text);
+        expected = checker.Findings().Size();
+        REQUIRE(expected >= 3);
+    }
+
+    // n번째 할당을 실패시키며 끝까지 성공할 때까지 늘린다. 실패는 언제나 OutOfMemory이고 실패하면
+    // 찾은 것이 비어 있으며, 성공한 결과는 실패 주입이 없을 때와 같다.
+    constexpr uint64 MaxAttempts = 10000;
+    bool succeeded = false;
+    const CultureTag ko = MakeCulture("ko");
+    for (uint64 attempt = 1; attempt <= MaxAttempts && !succeeded; ++attempt) {
+        test::NFailAllocator failing(allocator);
+        failing.FailOnAttempt(attempt);
+        ScopedTextAllocatorOverride scope(failing);
+        TranslatedTextChecker checker;
+        const TranslatedTextSource original{source, {}, 0};
+        auto checked = checker.Check(original, text, ko, false);
+        if (!checked) {
+            CHECK(checked.Error() == ErrorCode::OutOfMemory);
+            CHECK(checker.Findings().IsEmpty());
+            continue;
+        }
+
+        succeeded = true;
+        CHECK(checker.Findings().Size() == expected);
+    }
+
+    CHECK(succeeded);
+}
+
+TEST(TranslatedText_EmptyText) {
+    TranslatedTextChecker checker;
+    CheckKo(checker, "Open", "");
+    REQUIRE(checker.Findings().Size() == 1);
+    CHECK(checker.Findings()[0].issue == TranslatedTextIssue::EmptyText);
+    CHECK(checker.ErrorCount() == 1);
+    CheckKo(checker, "", "");
+    CHECK(checker.Findings().IsEmpty());
+}
+
+TEST(TranslatedText_FindingsFollowRuleOrder) {
+    TranslatedTextChecker checker;
+    CheckKo(checker, "{Count, plural, other {# files}} by {Name}", "{Count, select, other {파일}}");
+    REQUIRE(checker.Findings().Size() == 2);
+    CHECK(checker.Findings()[0].issue == TranslatedTextIssue::MissingArgument);
+    CHECK(checker.Findings()[1].issue == TranslatedTextIssue::ArgumentKind);
+}
+
+TEST(TranslatedText_SourceDeclarationsMustMatchSourceUse) {
+    TranslatedTextChecker checker;
+    const CultureTag ko = MakeCulture("ko");
+    const TextArgumentDeclaration text[] = {{"Count", TextArgumentKind::Text}};
+    const TranslatedTextSource plural{"{Count, plural, other {# files}}",
+                                      Span<const TextArgumentDeclaration>(text), 0};
+    CHECK(checker.Check(plural, "{Count}개", ko, false).Error() == ErrorCode::InvalidArgument);
+
+    const TextArgumentDeclaration number[] = {{"Kind", TextArgumentKind::Number}};
+    const TranslatedTextSource select{"{Kind, select, other {x}}",
+                                      Span<const TextArgumentDeclaration>(number), 0};
+    CHECK(checker.Check(select, "{Kind}", ko, false).Error() == ErrorCode::InvalidArgument);
+
+    // 선언에 없는 사용(Any)은 어느 선언과도 맞는다.
+    const TranslatedTextSource plain{"{Kind} items", Span<const TextArgumentDeclaration>(number),
+                                     0};
+    CHECK(checker.Check(plain, "{Kind}개", ko, false));
+}
+
+} // namespace translated_text_check_tests_file

@@ -397,6 +397,17 @@ TEST(TextureImport_Request) {
         CHECK(HasOption(out, "cubeLayout", "Strip6"));
     }
 
+    // 위도·경도 한 장(Renderer 28.10절 RS5h1).
+    {
+        AssetImportTranslation out(allocator);
+        TextureImportSpec spec;
+        spec.kind = TextureImportKind::CubeFile;
+        spec.files = one;
+        spec.cubeLayout = TextureCubeLayout::LongLat;
+        REQUIRE(MakeTextureImportRequest(spec, out).Value());
+        CHECK(out.importer == "texture_cube_file" && HasOption(out, "cubeLayout", "LongLat"));
+    }
+
     struct Bad {
         TextureImportKind kind;
         Span<const StringView> files;
@@ -490,6 +501,14 @@ TEST(TextureImport_TranslateArguments) {
         REQUIRE(Translate(allocator, reserved, single, {}, out).Value());
         CHECK(out.importer == "texture_cube_file" && out.sources[0].path == "cross.png" &&
               HasOption(out, "cubeLayout", "HorizontalCross"));
+    }
+
+    // 위도·경도(Renderer 28.10절 RS5h1).
+    {
+        const AssetImportReservedArgument reserved[] = {{"cube-layout", "longlat"}};
+        AssetImportTranslation out(allocator);
+        REQUIRE(Translate(allocator, reserved, single, {}, out).Value());
+        CHECK(out.importer == "texture_cube_file" && HasOption(out, "cubeLayout", "LongLat"));
     }
 
     {

@@ -1,5 +1,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Gameplay/Ai/AiController.generated.h>
+#include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>

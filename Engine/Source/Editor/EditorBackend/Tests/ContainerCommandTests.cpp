@@ -208,6 +208,20 @@ struct Fixture {
         return commands.SetProperty(Header(), targets, PropertyPath{steps}, field).IsSuccess();
     }
 
+    // 문자열 경로에 int32를 쓴다(명령 — 기록이 하나 는다).
+    bool SetInt(ObjectHandle probe, StringView text, int32 value) noexcept {
+        PropertyPathBuffer path;
+        if (!Path(probe, text, path)) {
+            return false;
+        }
+
+        FieldValue field(allocator);
+        field.kind = ValueKind::Int32;
+        field.signedInteger = value;
+        const ObjectHandle targets[] = {probe};
+        return commands.SetProperty(Header(), targets, path.View(), field).IsSuccess();
+    }
+
     Guid NumbersId(ObjectHandle probe) noexcept {
         PropertyPathBuffer path;
         return Path(probe, "numbers", path) ? path.View().steps[0].fieldId : Guid{};
@@ -336,7 +350,8 @@ TEST(EditContainer_MultipleTargets) {
 }
 
 // 새 원소 기본 값: struct 원소는 기본 생성(weight 1), 값 0 열거자가 없는 enum은 첫 열거자다. struct
-// 원소 Duplicate는 ST6b3b4까지 거부(NotEditable)다.
+// 원소 Duplicate는 원소 값을 깊게 복사해 바로 뒤에 넣고(ST6b3b4 — UE DuplicateArrayEntry), undo가
+// 되돌린다.
 TEST(EditContainer_ElementDefaults) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -347,8 +362,24 @@ TEST(EditContainer_ElementDefaults) {
     CHECK(fixture.Edit(probe, "entries[0]", ContainerOp::Insert).IsSuccess());
     ContainerSnapshot snapshot = fixture.Snapshot(probe);
     CHECK(snapshot.entryCount == 2 && snapshot.firstWeight == 1);
-    CHECK(RejectedWith(fixture.Edit(probe, "entries[0]", ContainerOp::Duplicate),
-                       CommandIssue::NotEditable, ErrorCode::Unsupported));
+    REQUIRE(fixture.SetInt(probe, "entries[0].weight", 7));
+    const usize records = fixture.History().UndoCount();
+    CHECK(fixture.Edit(probe, "entries[0]", ContainerOp::Duplicate).IsSuccess());
+    CHECK(fixture.History().UndoCount() == records + 1);
+    const auto weights = [&](int32 first, int32 second, int32 third) noexcept {
+        bool same = false;
+        (void)fixture.world->With<CommandContainerProbeComponent>(
+            probe, [&](CommandContainerProbeComponent& value) noexcept {
+                same = value.entries.Size() == 3 && value.entries[0].weight == first &&
+                       value.entries[1].weight == second && value.entries[2].weight == third;
+                return Result<void>::Success();
+            });
+        return same;
+    };
+    CHECK(weights(7, 7, 1));
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    snapshot = fixture.Snapshot(probe);
+    CHECK(snapshot.entryCount == 2 && snapshot.firstWeight == 7);
 
     CHECK(fixture.Edit(probe, "modes", ContainerOp::Add).IsSuccess());
     snapshot = fixture.Snapshot(probe);

@@ -6,6 +6,8 @@
 #include <Gameplay/Components/PawnMovementComponent.generated.h>
 #include <Gameplay/Components/SpectatorPawnMovement.generated.h>
 #include <Gameplay/Components/SpectatorPawnMovement.h>
+#include <Gameplay/Ai/AiController.generated.h>
+#include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>

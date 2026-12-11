@@ -1,0 +1,131 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Localization/CultureTag.h>
+#include <Localization/RichTextMarkup.h>
+#include <Localization/TextMemory.h>
+#include <Localization/TextPatternOutline.h>
+#include <TextCatalog/CatalogFiles.h>
+
+namespace rocks {
+
+// 원문 항목 args 선언의 형식이다(Docs/Design/Localization 7.2절 — "number"·"text").
+enum class TextArgumentKind : uint8 {
+    Number,
+    Text
+};
+
+// args 선언 하나다.
+struct TextArgumentDeclaration {
+    StringView name;
+    TextArgumentKind kind = TextArgumentKind::Text;
+};
+
+// 번역문을 대조할 원문 항목이다. text는 서식 문구(5.2절), args는 선언(없으면 빈 Span — 그 인자의
+// 기대 형식은 원문 서식의 사용으로 정한다), maxChars는 서식 밖 글자 수 한도(0은 한도 없음)다.
+// view는 빌린 것이다(Check 호출 동안 살아 있으면 된다).
+struct TranslatedTextSource {
+    StringView text;
+    Span<const TextArgumentDeclaration> args;
+    uint64 maxChars = 0;
+};
+
+// 항목 검사가 찾은 것의 종류다(7.9절 "실행 중 항목 검사" 규칙 번호 순).
+enum class TranslatedTextIssue : uint8 {
+    InvalidUtf8,        // 1. 잘못된 UTF-8(거부)
+    EmptyText,          // 1. 빈 번역문(원문이 비어 있지 않을 때 — 거부)
+    InvisibleCharacter, // 2. 보이지 않는 문자(거부)
+    PatternSyntax,      // 3. 서식 문법 오류(거부)
+    UnknownArgument,    // 4. 원문에 없는 인자(거부)
+    MissingArgument,    // 4. 원문 인자가 빠짐(경고)
+    ArgumentKind,       // 5. 인자 형식이 원문과 다름(거부)
+    UnknownSelector,    // 6. 원문에 없는 select selector(거부)
+    FullwidthBraces,    // 7. 전각 괄호로 쓴 인자(거부)
+    JosaOutsideKorean,  // 8. ko가 아닌 언어의 josa(경고)
+    RichTextTags,       // 9. 리치 텍스트 태그 집합이 원문과 다름(거부)
+    Whitespace,         // 10. 앞뒤 공백 수가 원문과 다름(경고)
+    UntranslatedCopy,   // 11. 원문을 그대로 둠(경고)
+    TooLong             // 12. 글자 수 한도 초과(거부)
+};
+
+// 찾은 것 하나다. severity가 Error면 그 번역을 쓰지 않는다. message는 영어 술부다 — 부르는 쪽이
+// 주어를 붙인다(예: "text 'File.Open' " + message).
+struct TranslatedTextFinding {
+    TranslatedTextFinding() noexcept : message(TextAllocator()) {
+    }
+
+    TranslatedTextIssue issue = TranslatedTextIssue::InvalidUtf8;
+    TextCatalogSeverity severity = TextCatalogSeverity::Error;
+    String message;
+};
+
+// 번역문 하나를 원문 항목과 대조하는 항목 검사다(Docs/Design/Localization 7.9절 "실행 중 항목
+// 검사", LZ3c2c). ReadCultureCatalog가 쓰고, 뒤에 text-check·가져오기·text-accept·쿠킹이 같은
+// 검사를 쓴다. 문자 체계 비율과 복수 범주 검사는 아직 없다(LZ4).
+//
+// 검사기 하나를 여러 항목에 다시 쓴다(안쪽 목록을 재사용한다). 목록은 만든 때의 문구
+// allocator(TextAllocator)에 둔다. 한 객체를 여러 스레드가 동시에 쓰지 않는다.
+//
+// 사용 예:
+//   TranslatedTextChecker checker;
+//   const TranslatedTextSource source{"Delete {Count} files?", {}, 0};
+//   if (auto checked = checker.Check(source, "{Count}개 파일을 지울까요?", culture, false);
+//       checked && checker.ErrorCount() == 0) {
+//       // 번역을 쓴다. checker.Findings()에 경고가 있을 수 있다.
+//   }
+class ROCKS_TEXTCATALOG_API TranslatedTextChecker {
+public:
+    TranslatedTextChecker() noexcept;
+    TranslatedTextChecker(const TranslatedTextChecker&) = delete;
+    TranslatedTextChecker& operator=(const TranslatedTextChecker&) = delete;
+
+    // text를 source와 대조한다(앞 결과는 버린다). culture는 번역 언어 폴더 태그(josa 규칙),
+    // reviewed는 그 항목이 검수 끝(state: reviewed)인지다(원문 복사 경고를 끈다). 찾은 것은
+    // Findings()에 남는다 — 오류가 아니다. 오류: 원문이 잘못된 UTF-8이거나 서식 문법에 어긋나거나
+    // args 선언이 원문 서식의 사용과 어긋남(text 선언을 number·plural에, number 선언을 select에)
+    // InvalidArgument, 할당 실패 OutOfMemory(기본 문구 allocator는 실패를 Fatal로 바꾼다). 실패하면
+    // Findings()는 비어 있다.
+    Result<void> Check(const TranslatedTextSource& source, StringView text,
+                       const CultureTag& culture, bool reviewed) noexcept;
+
+    // 마지막 Check가 찾은 것이다(규칙 순). 다음 Check 전까지 유효하다.
+    Span<const TranslatedTextFinding> Findings() const noexcept {
+        return findings_.View();
+    }
+
+    // 마지막 Check가 찾은 것 중 Error 수다.
+    usize ErrorCount() const noexcept {
+        return errorCount_;
+    }
+
+private:
+    template <typename... Args>
+    Result<void> Add(TranslatedTextIssue issue, TextCatalogSeverity severity, StringView format,
+                     const Args&... args) noexcept;
+
+    Result<void> CheckCharacters(StringView text) noexcept;
+    Result<void> CheckArguments(const TranslatedTextSource& source) noexcept;
+    static const TextArgumentDeclaration* FindDeclaration(const TranslatedTextSource& source,
+                                                          StringView name) noexcept;
+    bool AreDeclarationsConsistent(const TranslatedTextSource& source) const noexcept;
+    Result<void> CheckSelectors() noexcept;
+    Result<void> CheckFullwidthBraces(StringView source, StringView text) noexcept;
+    Result<void> CheckRichText(StringView source, StringView text) noexcept;
+    Result<void> CheckWhitespace(StringView source, StringView text) noexcept;
+    static Result<void> SortTagKinds(const RichTextMarkup& markup, Array<usize>& order) noexcept;
+
+    Array<TranslatedTextFinding> findings_;
+    usize errorCount_ = 0;
+    TextPatternOutline sourceOutline_;
+    TextPatternOutline textOutline_;
+    RichTextMarkup sourceMarkup_;
+    RichTextMarkup textMarkup_;
+    Array<usize> sourceTags_;
+    Array<usize> textTags_;
+};
+
+} // namespace rocks

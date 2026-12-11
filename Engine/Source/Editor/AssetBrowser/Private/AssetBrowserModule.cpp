@@ -1,11 +1,19 @@
+#include "AssetBrowserCommands.h"
 #include "AssetBrowserLog.h"
 #include "Picker/AssetPicker.h"
+#include "ReferenceViewer/ReferenceViewerPanel.h"
+#include "ReferenceViewer/ReferenceViewerTexts.h"
 #include "Views/AssetBrowserMenus.h"
 #include "Views/AssetBrowserView.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
+#include <AssetDatabase/AssetService.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorShellApi/EditorShell.h>
@@ -16,7 +24,9 @@
 
 // AssetBrowser 모듈의 수명 객체다(Docs/Design/RocksStrata 22장 STD46): Startup이 셸 확장 등록부에
 // Asset Browser 패널을 등록하고(기본 배치에는 열지 않고 상태 표시줄 Content Drawer로 연다 — 20.10절
-// STD163, UE 5와 같다) Shutdown이 토큰을 놓는다.
+// STD163, UE 5와 같다) Reference Viewer 패널과 그 열기 연결을 단다(33.14절 4 — 배치에 자리가 없어
+// 새 창에 열린다), 명령 셋 "Strata.AssetBrowser"를 올린다(Reference Viewer... Shift+Alt+R).
+// Shutdown이 토큰을 놓는다.
 namespace rocks::editor {
 
 namespace {
@@ -108,8 +118,23 @@ bool CheckAssetBrowserPanel(ui::Element& content, const PanelSelfCheckContext& c
     return ui::StaticElementCast<AssetBrowserView>(content).SelfCheck(context);
 }
 
+bool CheckReferenceViewerPanel(ui::Element& content,
+                               const PanelSelfCheckContext& context) noexcept {
+    auto* panel = ui::ElementCast<ReferenceViewerPanel>(&content);
+    if (panel == nullptr) {
+        Log::Error(LogAssetBrowser, "Shell self-test check failed: the Reference Viewer content is "
+                                    "a ReferenceViewerPanel");
+        return false;
+    }
+
+    return panel->SelfCheck(context);
+}
+
 class AssetBrowserModule final : public ModuleImplementation {
 public:
+    AssetBrowserModule() noexcept : commandSet_(allocator_), roots_(allocator_) {
+    }
+
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         auto* shell = context.Loader().Find<EditorShell>(EditorShell::ModuleName);
         if (shell == nullptr) {
@@ -165,19 +190,165 @@ public:
         token_ = Move(token.Value());
         menus_ = Move(menus.Value());
         picker_ = Move(picker.Value());
+        shell_ = shell;
+        if (auto viewer = RegisterReferenceViewer(context); !viewer) {
+            Shutdown();
+            return viewer;
+        }
+
+        if (auto commands = RegisterCommands(context); !commands) {
+            Shutdown();
+            return commands;
+        }
+
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
+        commandsToken_.Reset();
+        viewerShow_.Reset();
+        viewer_.Reset();
         picker_.Reset();
         menus_.Reset();
         token_.Reset();
+        live_ = WeakPtr<ReferenceViewerPanel>();
+        roots_.Clear();
+        shell_ = nullptr;
     }
 
 private:
+    // 명령 셋이다(33.14절 4). 정의는 한 번 만든다(다시 시작하면 같은 정의를 올린다). 패널 내용은
+    // 열 때 지으므로 보기가 범위 목록을 만들 때 이미 올라와 있다.
+    Result<void> RegisterCommands(ModuleStartContext& context) noexcept {
+        if (commandSet_.Find(AssetBrowserReferenceViewerCommand) == nullptr) {
+            if (auto added = commandSet_.Add(
+                    AssetBrowserReferenceViewerCommand, AssetBrowserReferenceViewerCommandText,
+                    AssetBrowserReferenceViewerToolTipText,
+                    {.primary = AssetBrowserReferenceViewerChord, .secondary = {}},
+                    AssetBrowserCommandsCategoryText);
+                !added) {
+                Log::Error(LogAssetBrowser,
+                           "The Asset Browser commands could not be defined ({Error})",
+                           ErrorCodeName(added.Error()));
+                return added;
+            }
+        }
+
+        auto token = shell_->Commands().RegisterSet(AssetBrowserCommandSetName, commandSet_,
+                                                    context.Lease());
+        if (!token) {
+            Log::Error(LogAssetBrowser,
+                       "The Asset Browser commands could not be registered ({Error})",
+                       ErrorCodeName(token.Error()));
+            return Result<void>::Failure(token.Error());
+        }
+
+        commandsToken_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
+    // Reference Viewer 패널(처음 닫힘 — 배치 자리 없음)과 열기 연결이다(33.14절 4).
+    Result<void> RegisterReferenceViewer(ModuleStartContext& context) noexcept {
+        auto panel = shell_->Extensions().RegisterPanel(
+            {.panel = {.id = ReferenceViewerPanelId,
+                       .displayName = ReferenceViewerNameText,
+                       .owner = AssetBrowserModuleName,
+                       .makeContent = PanelContentFactory::CreateRaw(
+                           this, &AssetBrowserModule::MakeReferenceViewer)},
+             .lease = context.Lease(),
+             .selfCheck = PanelSelfCheck::CreateStatic(&CheckReferenceViewerPanel),
+             .openOnRegister = false});
+        if (!panel) {
+            Log::Error(LogAssetBrowser,
+                       "The Reference Viewer panel could not be registered ({Error})",
+                       ErrorCodeName(panel.Error()));
+            return Result<void>::Failure(panel.Error());
+        }
+
+        auto show = shell_->Extensions().RegisterReferenceViewer(
+            {.show = ReferenceViewerShow::CreateRaw(this, &AssetBrowserModule::ShowReferences),
+             .lease = context.Lease()});
+        if (!show) {
+            Log::Error(LogAssetBrowser,
+                       "The Reference Viewer could not be connected to the shell ({Error})",
+                       ErrorCodeName(show.Error()));
+            return Result<void>::Failure(show.Error());
+        }
+
+        viewer_ = Move(panel.Value());
+        viewerShow_ = Move(show.Value());
+        return Result<void>::Success();
+    }
+
+    Result<SharedPtr<ui::Element>> MakeReferenceViewer(const PanelContext& context) noexcept {
+        if (context.assets == nullptr || !context.shaper) {
+            Log::Error(LogAssetBrowser,
+                       "The Reference Viewer panel needs the shell asset session and text shaper");
+            return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+        }
+
+        auto panel = SharedPtr<ReferenceViewerPanel>::TryMake(context.allocator, context.allocator,
+                                                              context.assets->Service().Index(),
+                                                              context.shaper);
+        if (!panel) {
+            return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
+        }
+
+        panel.Value()->SetKinds(context.kinds);
+        panel.Value()->SetBrowsing(context.assetBrowsing);
+        auto ready = panel.Value()->Initialize();
+        // 닫았다가 다시 열면 마지막 뿌리를 다시 보인다.
+        if (ready && !roots_.IsEmpty()) {
+            ready = panel.Value()->SetRoots(roots_.View());
+        }
+
+        if (!ready) {
+            Log::Error(LogAssetBrowser, "The Reference Viewer panel could not be built ({Error})",
+                       ErrorCodeName(ready.Error()));
+            return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+        }
+
+        live_ = WeakPtr<ReferenceViewerPanel>(panel.Value());
+        return Result<SharedPtr<ui::Element>>::Success(panel.Value());
+    }
+
+    // 패널을 열고(이미 열렸으면 앞으로) 살아 있는 패널에 뿌리를 준다.
+    Result<void> ShowReferences(Span<const AssetId> assets) noexcept {
+        if (assets.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        roots_.Clear();
+        for (const AssetId& asset : assets) {
+            if (auto pushed = roots_.TryPushBack(asset); !pushed) {
+                roots_.Clear();
+                return pushed;
+            }
+        }
+
+        if (auto opened = shell_->Extensions().OpenPanel(ReferenceViewerPanelId); !opened) {
+            Log::Warning(LogAssetBrowser, "The Reference Viewer could not open ({Error})",
+                         ErrorCodeName(opened.Error()));
+            return opened;
+        }
+
+        // 열 때 내용을 새로 지었으면 그때 뿌리를 받았다(다시 줘도 같다).
+        const SharedPtr<ReferenceViewerPanel> live = live_.Lock();
+        return live ? live->SetRoots(roots_.View()) : Result<void>::Success();
+    }
+
+    SystemAllocator allocator_;
+    ui::CommandSet commandSet_;
+    CommandSetToken commandsToken_;
+    EditorShell* shell_ = nullptr;
     ShellExtensionToken token_;
     MenuOwnerToken menus_;
     ShellExtensionToken picker_;
+    ShellExtensionToken viewer_;
+    ShellExtensionToken viewerShow_;
+    WeakPtr<ReferenceViewerPanel> live_;
+    // 마지막으로 보인 뿌리다(다시 열 때 쓴다).
+    Array<AssetId> roots_;
 };
 
 } // namespace

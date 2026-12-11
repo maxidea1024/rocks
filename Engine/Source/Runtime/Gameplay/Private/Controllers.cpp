@@ -1,6 +1,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Gameplay/Components/PawnMovementComponent.generated.h>
 #include <Gameplay/Components/PawnMovementComponent.h>
+#include <Gameplay/Ai/AiController.generated.h>
+#include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -101,6 +103,7 @@ Result<void> Controller::Possess(ObjectHandle pawn) noexcept {
     }
 
     if (pawn_ != previous) {
+        OnNewPawn(pawn_);
         OnPossessedPawnChanged(previous, pawn_);
     }
 
@@ -141,7 +144,7 @@ Result<void> Controller::OnPossess(ObjectHandle pawn) noexcept {
         (void)noted;
     }
 
-    controlRotation_ = RootRotation(world, pawn);
+    SetControlRotation(RootRotation(world, pawn));
     auto restarted = world.With<Pawn>(pawn, [](Pawn& value) noexcept { value.Restart(); });
     (void)restarted;
     return Result<void>::Success();
@@ -155,6 +158,7 @@ void Controller::UnPossess() noexcept {
     const ObjectHandle previous = pawn_;
     OnUnPossess();
     if (pawn_ != previous) {
+        OnNewPawn(pawn_);
         OnPossessedPawnChanged(previous, pawn_);
     }
 }
@@ -178,21 +182,57 @@ void Controller::SetPawn(ObjectHandle pawn) noexcept {
         return;
     }
 
-    // Pawn OnTick이 Controller OnTick 뒤다(UE AddPawnTickDependency). 한쪽이 OnTick을 켜지 않았으면
-    // World가 InvalidArgument로 거절한다 — 걸 간선이 없으므로 무시한다(20.8절).
-    World& world = GetWorld();
     if (!pawn_.IsNull()) {
-        auto removed = world.RemoveTickPrerequisite(TickPoint{pawn_}, TickPoint{Handle()},
-                                                    TickEdgeSource::Framework);
-        (void)removed;
+        RemovePawnTickDependency(pawn_);
     }
 
     pawn_ = pawn;
     if (!pawn.IsNull()) {
+        AddPawnTickDependency(pawn);
+    }
+}
+
+void Controller::AddPawnTickDependency(ObjectHandle pawn) noexcept {
+    // 한쪽이 OnTick을 켜지 않았으면 World가 InvalidArgument로 거절한다 — 걸 간선이 없으므로
+    // 무시한다(UE bCanEverTick, 20.8절).
+    World& world = GetWorld();
+    bool needsPawnEdge = true;
+    auto movement = world.With<Pawn>(
+        pawn, [](Pawn& value) noexcept { return value.MovementComponentHandle(); });
+    if (movement && !movement.Value().IsNull()) {
+        auto added = world.AddTickPrerequisite(TickPoint{movement.Value()}, TickPoint{Handle()},
+                                               TickEdgeSource::Framework);
+        if (added) {
+            // 이동 컴포넌트가 Pawn보다 먼저 Tick하면 Pawn은 이미 이동 뒤라 간선이 필요 없다.
+            auto beforeOwner = world.With<PawnMovementComponent>(
+                movement.Value(), [](PawnMovementComponent& component) noexcept {
+                    return component.TicksBeforeOwner();
+                });
+            needsPawnEdge = !(beforeOwner && beforeOwner.Value());
+        }
+    }
+
+    if (needsPawnEdge) {
         auto added = world.AddTickPrerequisite(TickPoint{pawn}, TickPoint{Handle()},
                                                TickEdgeSource::Framework);
         (void)added;
     }
+}
+
+void Controller::RemovePawnTickDependency(ObjectHandle pawn) noexcept {
+    // 없는 간선은 NotFound다 — 걸지 않았던 쪽이므로 무시한다.
+    World& world = GetWorld();
+    auto movement = world.With<Pawn>(
+        pawn, [](Pawn& value) noexcept { return value.MovementComponentHandle(); });
+    if (movement && !movement.Value().IsNull()) {
+        auto removed = world.RemoveTickPrerequisite(TickPoint{movement.Value()},
+                                                    TickPoint{Handle()}, TickEdgeSource::Framework);
+        (void)removed;
+    }
+
+    auto removed = world.RemoveTickPrerequisite(TickPoint{pawn}, TickPoint{Handle()},
+                                                TickEdgeSource::Framework);
+    (void)removed;
 }
 
 void Controller::PawnPendingDestroy(ObjectHandle pawn) noexcept {
@@ -283,21 +323,6 @@ void Controller::OnFrameworkEndPlay(EndPlayReason) noexcept {
             }
         }
     }
-}
-
-// --- AiController ---
-
-AiController::AiController(Allocator& allocator) noexcept : Controller(allocator) {
-}
-
-AiController::~AiController() noexcept = default;
-
-Result<void> AiController::OnFrameworkPostAwake() noexcept {
-    return Controller::OnFrameworkPostAwake();
-}
-
-void AiController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
-    Controller::OnFrameworkEndPlay(reason);
 }
 
 // --- PlayerController ---

@@ -1279,6 +1279,30 @@ TEST(ErasedExternalField_ArrayElements) {
                     CHECK(static_cast<AssignInner*>(copy->layers.StructAt(0))->value == 9);
                 }
 
+                // 원소 복제(리플렉션 27절): enum 원소는 값, struct 원소는 깊은 사본을 바로 뒤에
+                // 넣는다(객체 밖 필드라 상자 경유 — host 준비·확정).
+                REQUIRE(
+                    PathDuplicateElement(registry, access, handle, IndexPath(step, GradesId, 0)));
+                CHECK(slot->grades.Size() == 2);
+                CHECK(slot->grades.EnumAt(1) == static_cast<int64>(TextQuality::High));
+                REQUIRE(
+                    PathDuplicateElement(registry, access, handle, IndexPath(step, LayersId, 0)));
+                REQUIRE(slot->layers.Size() == 3);
+                CHECK(static_cast<AssignInner*>(slot->layers.StructAt(0))->value == 9);
+                CHECK(static_cast<AssignInner*>(slot->layers.StructAt(1))->value == 9);
+                CHECK(slot->layers.StructAt(0) != slot->layers.StructAt(1));
+                const PathStep copied[] = {{LayersId, 1, PathSelector::Index}, {value}};
+                REQUIRE(PathWrite(registry, access, handle,
+                                  PropertyPath{Span<const PathStep>(copied, 2)},
+                                  IntValue(allocator, 4)));
+                CHECK(static_cast<AssignInner*>(slot->layers.StructAt(0))->value == 9);
+                CHECK(static_cast<AssignInner*>(slot->layers.StructAt(1))->value == 4);
+                PropertyPathFailure outside;
+                CHECK(!PathDuplicateElement(registry, access, handle, IndexPath(step, LayersId, 3),
+                                            &outside));
+                CHECK(outside.reason == PropertyPathError::IndexOutOfRange);
+                CHECK(slot->layers.Size() == 3);
+
                 const PathStep layersTop{LayersId};
                 REQUIRE(PathClear(registry, access, handle,
                                   PropertyPath{Span<const PathStep>(&layersTop, 1)}));

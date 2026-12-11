@@ -773,6 +773,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureBuildSettings::longLatCubemap",
+      "id": "7a4838406f0f49e6b1cd9bc01f734ac6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureBuildSettings::maxLodSize",
       "id": "1c38918096bc47c3afd3933f92b824ce",
       "aliases": [],

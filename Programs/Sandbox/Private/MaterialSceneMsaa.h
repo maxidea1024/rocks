@@ -26,7 +26,7 @@ struct MsaaSceneReadback {
     explicit MsaaSceneReadback(rocks::Allocator& allocator) noexcept
         : color(allocator), depth(allocator), velocity(allocator), colorSamples(allocator),
           depthSamples(allocator), velocitySamples(allocator), temporalHistory(allocator),
-          afterDofColor(allocator), afterMotionBlurColor(allocator),
+          afterDofColor(allocator), afterDofModulate(allocator), afterMotionBlurColor(allocator),
           beforeAfterMotionBlur(allocator), temporalAfterMotionBlurColor(allocator),
           temporalComposed(allocator), afterMotionBlurPlaneDepth(allocator) {
     }
@@ -62,9 +62,11 @@ struct MsaaSceneReadback {
     rocks::Array<rocks::uint8> temporalHistory;
     rocks::IntVec2 temporalSize;
     // 분리 반투명(28.4.2절 RS5c3 — 1표본 실행만 읽는다, MSAA 실행은 비어 있다, 모두 RGBA16Float
-    // view 크기): Forward+ view의 AfterDOF 분리 색·AfterMotionBlur 분리 색·AfterMotionBlur 합성 앞
-    // 장면 색, TAA view의 AfterMotionBlur 분리 색·TAA 뒤 합성 결과다.
+    // view 크기): Forward+ view의 AfterDOF 분리 색·AfterDOF 투과(Modulate — 그 batch가 없으면
+    // 빈 그래프 텍스처라 export가 실패한다)·AfterMotionBlur 분리 색·AfterMotionBlur 합성 앞 장면
+    // 색, TAA view의 AfterMotionBlur 분리 색·TAA 뒤 합성 결과다.
     rocks::Array<rocks::uint8> afterDofColor;
+    rocks::Array<rocks::uint8> afterDofModulate;
     rocks::Array<rocks::uint8> afterMotionBlurColor;
     rocks::Array<rocks::uint8> beforeAfterMotionBlur;
     rocks::Array<rocks::uint8> temporalAfterMotionBlurColor;
@@ -92,8 +94,8 @@ rocks::LinearColor MsaaSceneColor(const rocks::Array<rocks::uint8>& bytes,
                                   rocks::usize texel) noexcept;
 
 // export 자리 수: 1표본 색·깊이·velocity, unpack 색·깊이·velocity, TAA history 사본, 분리 반투명
-// 다섯(1표본 실행만 — MsaaSceneReadback 순)이다.
-inline constexpr rocks::uint32 MsaaSceneExportCount = 12;
+// 여섯(1표본 실행만 — MsaaSceneReadback 순)이다.
+inline constexpr rocks::uint32 MsaaSceneExportCount = 13;
 
 // 실행 view 순서다(Forward+ 대조·Deferred·Forward+ TAA).
 inline constexpr rocks::uint32 MsaaSceneForwardView = 0;

@@ -308,7 +308,7 @@ Result<bool> CookAcceptHit(const NuggetCacheGetResult& got, const TextureBuildSe
             header.output.pixelFormat == transparent.pixelFormat;
     const TextureBuildOutputInfo& expected = alpha ? transparent : opaque;
     const bool volume = settings.dimension == TextureDimension::Volume;
-    const uint32 slices = volume ? 1u : settings.numSlices;
+    const uint32 slices = TextureBuildOutputSlices(settings);
     bool same = got.values.Size() == header.mips.Size() + 1 &&
                 header.output.pixelFormat == expected.pixelFormat &&
                 header.output.srgb == expected.srgb && header.numSlices == slices;
@@ -1067,7 +1067,7 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         output.numSlices = built.numSlices;
     } else {
         output.info = TextureBuildOutput(settings, hitAlpha);
-        output.numSlices = dimension == TextureDimension::Volume ? 1u : settings.numSlices;
+        output.numSlices = TextureBuildOutputSlices(settings);
     }
 
     output.distanceFieldSpread = settings.distanceFieldSpread;

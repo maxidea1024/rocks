@@ -281,6 +281,20 @@ ROCKS_TEXTURETOOLS_API Result<void>
 GenerateAngularMips(Allocator& allocator, Array<Level>& chain, uint32 numMips,
                     const TextureBuildExecution& execution = {}) noexcept;
 
+// 위도·경도 원본 가로 sizeX에서 만드는 Cube 면 한 변이다(UE ComputeLongLatCubemapExtents —
+// Renderer 28.10절 RS5h1): e = 2^floor(log2(floor(sizeX / 2)))(sizeX / 2가 0이면 1), e ≤ 32이거나
+// maximum ≤ 32면 32, e > maximum이면 maximum 이하의 가장 큰 2의 거듭제곱, 아니면 e다. maximum 0은
+// 상한 없음이다(UE와 같다).
+ROCKS_TEXTURETOOLS_API uint32 LongLatCubeExtent(uint32 sizeX, uint64 maximum) noexcept;
+// 위도·경도 원본 source(선형 float 한 평면)를 한 변 extent인 Cube 면 6장(out — layers 6)으로
+// 바꾼다(UE GenerateBaseCubeMipFromLongitudeLatitude2D: texel 중심 방향 → TransformSideToWorldSpace
+// → LookupLongLatDouble → LookupFiltered bilinear, X는 감싸고 Y는 자른다). atan2·acos는 결정적
+// 수학이다. 병렬 단위는 (면, 행)이다. 오류: source가 빈 평면·깊이·층 1이 아님·extent 0은
+// InvalidArgument, 할당 실패, 병렬 실행 오류(out은 그대로).
+ROCKS_TEXTURETOOLS_API Result<void>
+LongLatToCube(Allocator& allocator, const Level& source, uint32 extent, Level& out,
+              const TextureBuildExecution& execution = {}) noexcept;
+
 } // namespace build_angular
 
 namespace build_distance_field {

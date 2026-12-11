@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::editor {
@@ -17,5 +18,15 @@ inline constexpr StringView AssetBrowserAreaContextMenuName = "AssetBrowser.Area
 // 자리 메뉴가 이것을 부모로 물려받는다. 묶음은 Folder·GetContent·NewBasicAsset·NewAdvancedAsset
 // 차례다.
 inline constexpr StringView AssetBrowserAddNewContextMenuName = "AssetBrowser.AddNewContextMenu";
+// Reference Viewer 패널 ID다(Docs/Design/RocksStrata 33.14절 4).
+inline constexpr StringView ReferenceViewerPanelId = "ReferenceViewer";
+
+// Asset Browser 명령 셋 이름이다(33.14절 4 — UE FAssetManagerEditorCommands). AssetBrowser 모듈이
+// 시작할 때 등록한다.
+inline constexpr StringView AssetBrowserCommandSetName = "Strata.AssetBrowser";
+// 명령 id 영역이다("STRAASBR" — 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다).
+inline constexpr uint64 AssetBrowserCommandDomain = 0x5354524141534252ull;
+// Reference Viewer...(Shift+Alt+R — UE ViewReferences)다.
+inline constexpr Guid AssetBrowserReferenceViewerCommand{AssetBrowserCommandDomain, 1};
 
 } // namespace rocks::editor
