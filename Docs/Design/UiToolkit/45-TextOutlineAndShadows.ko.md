@@ -202,7 +202,7 @@
 | TX-OL | 45.2절 글자 외곽선 | 완료(2026-12-11, 92dc034b5) — 리뷰 반영 아래 기록 |
 | SH-BOX | 45.3절 상자 그림자 | 완료(2026-12-11) — 리뷰 반영 아래 기록 |
 | SH-SHAPE | 45.6절 모양 그림자 | 끝(2026-12-11, 설계 개정 3·리뷰 반영) |
-| SH-W | 45.6절 12항 `ShadowBoxWidget`(UiWidget) | 대기 |
+| SH-W | 45.6절 12항 `ShadowBoxWidget`(UiWidget) | 끝(2026-12-11, 리뷰 반영) |
 
 TX-OL 구현 기록(2026-12-11):
 - UiCore
@@ -386,7 +386,7 @@ SH-BOX 리뷰 반영(2026-12-11, 리뷰어 하나 — 높음·중간 없음, 낮
     - 갤러리 Effects 탭 "Shape Shadow" 행: 글자, SVG 아이콘, 겹친 조합(원 + 막대).
 12. **Widget 층(SH-W)**: UMG 대응이 없으므로 `ShadowBoxWidget`(UiWidget, 자식 하나 패널)을 Rocks 위젯으로 둔다.
     - 속성: shadow 값(offset·blur·spread·color), cornerRadius, shape. 새 `ROCKS_PROPERTY`는 `ids add --field`로 등록한다.
-    - `ApplyProperties`가 요소에 넣는다. 잘못된 조합(Content + spread)은 요소 오류를 Warning으로 남기고 값은 이전 값이다.
+    - `ApplyProperties`가 요소에 넣는다. 손으로 고친 애셋 값은 요소 상태와 상관없이 같은 규칙으로 읽는다(리뷰 반영 — 새 요소와 살아 있는 요소의 결과가 같게): 모르는 모양 값은 Box, Content의 spread는 0이다. 그래도 요소가 거부하는 값(무효 그림자·반경)은 요소의 이전 값이다. 잘못된 상태로 들어갈 때마다 Warning을 한 번 남긴다(값이 바로잡히면 다시 알릴 수 있다). 그림자 색은 지정 색만 받는다(TextLayoutWidget 외곽선과 같다 — 위젯은 값 색을 보관). 순서: Content로 갈 때는 그림자를 먼저, Box로 갈 때는 모양을 먼저 넣는다(spread 제약). shape는 uint8로 보관한다(inspector 범위 표시는 노출 때 후속).
 13. **후속(이 단계 밖, 보관 표면 공통)**
     - `OffscreenLayer`도 `SurfaceScale`로 DPI 배율을 반영한다. 지금은 배율 2 창에서 보관 내용이 반 해상도다. 가상 함수는 이 단계에서 두므로 레이어가 배율만 돌려주면 된다.
     - `OffscreenLayer` 내용 기록에 물려받은 전경색·비활성을 넘긴다(4항과 같은 문제).
