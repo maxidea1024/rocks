@@ -1,0 +1,74 @@
+struct Badge {
+    var Label: Text;
+    var Amount = 0;
+}
+
+fn Plain(): Text {
+    return Loc("Hud.Title", "Title");
+}
+
+fn Count(n: int): Text {
+    return Loc("Hud.Count", "{Count} items", Count: n, Note: "Item counter.", MaxChars: 16);
+}
+
+fn Mixed(hp: int32, max: uint8, ratio: float, who: string, item: Text): Text {
+    return Loc("Hud.Mixed", "HP {Hp}/{Max} {Ratio} {Who} [{Item}]", Hp: hp, Max: max, Ratio: ratio,
+               Who: who, Item: item);
+}
+
+fn Nested(n: int): Text {
+    return Loc("Hud.Nested", "<{Inner}>", Inner: Count(n));
+}
+
+fn Apples(n: int): Text {
+    return Loc("Hud.Apples", "{N, plural, one {# apple} other {# apples}}", N: n);
+}
+
+fn Blank(who: string): Text {
+    return Loc("Hud.Blank", "{Who}", Who: who);
+}
+
+fn Maybe(who: string): Text? {
+    return Blank(who);
+}
+
+fn Pass(t: Text): Text {
+    return t;
+}
+
+fn MakeBadge(n: int): Badge {
+    return Badge(Label: Count(n), Amount: n);
+}
+
+fn Labels(n: int): Array<Text> {
+    return [Plain(), Count(n), Blank("")];
+}
+
+class Sign : ScriptableComponent {
+    var Label: Text;
+    var Kept: Text;
+
+    fn Show(n: int) {
+        Label = Count(n);
+    }
+
+    fn Keep() {
+        Kept = Label;
+    }
+
+    fn Restore() {
+        Label = Kept;
+    }
+
+    fn Same() {
+        Label = Label;
+    }
+
+    fn Clear() {
+        Label = Blank("");
+    }
+
+    on Label.Changed() {
+        Log.Info("label");
+    }
+}

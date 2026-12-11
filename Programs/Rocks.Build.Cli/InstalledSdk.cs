@@ -35,9 +35,13 @@ public sealed record SdkEngineVersion(int? Major, int? Minor, int? Patch);
 // Configurations/<구성>/Editor/ 아래에 빌드 출력 모양(bin·lib·Plugins·Metadata)으로 싣는다. Executable·ModuleManifest는 실행 파일과 실행 파일
 // manifest의 SDK 상대 경로다. BuildId·EngineVersion·ToolchainFingerprint는 실행 파일 manifest의 머리 값이고, MaxOrder는 실행 파일·플러그인
 // manifest 행 order의 최대값이다(게임 Editor 타깃의 프로젝트 manifest가 그다음 번호부터 매긴다 — 30.4절 3). Modules는 게임 Editor 빌드가 링크할
-// 모듈 선언이다(include는 한 벌 Editor/Headers/, 라이브러리는 Windows import 라이브러리·macOS 공유 라이브러리).
+// 모듈 선언이다(include는 한 벌 Editor/Headers/, 라이브러리는 Windows import 라이브러리·macOS 공유 라이브러리). Plugins는 실행 파일 manifest의
+// plugins 목록 그대로다(Editor 타깃이 켠 엔진 플러그인 — 게임 Editor 빌드가 프로젝트 manifest의 root "Engine" 항목으로 싣는다, 30.4절 4).
 public sealed record SdkEditorVariant(string Target, string Executable, string ModuleManifest, string BuildId, string EngineVersion,
-    string ToolchainFingerprint, int MaxOrder, SdkModule[] Modules);
+    string ToolchainFingerprint, int MaxOrder, SdkModule[] Modules, SdkEditorPlugin[] Plugins);
+
+// Editor 변형 실행 파일 manifest의 플러그인 항목 하나다. Manifest는 실행 파일 manifest 폴더 기준 상대 경로(../Plugins/…)다.
+public sealed record SdkEditorPlugin(string Name, string Manifest);
 
 // 설치 SDK의 구성 하나다(Docs/Design/ProjectFiles.ko.md 10.3절). Modules는 그 구성의 모듈 선언(라이브러리·descriptor는 그 구성 디렉터리 아래,
 // include는 한 벌 Headers/), Files는 그 구성에만 있는 파일(Configurations/<구성>/ 아래 — Editor 변형 파일 포함)의 SDK 상대 경로다. Editor는 그
@@ -80,7 +84,9 @@ public static class InstalledSdk
     // 도달 같은 type 검사를 할 수 없으므로 버전 불일치로 거부한다).
     // 16: SdkConfiguration에 Editor 변형 추가(Docs/Design/RocksStrata 30.4절 1 — 이전 SDK는 구성 칸 모양이 달라 엄격한 읽기가 실패하므로
     // 버전 불일치로 알린다).
-    internal const int ManifestVersion = 16;
+    // 17: SdkEditorVariant에 Plugins 추가(Editor 타깃이 켠 엔진 플러그인 — Docs/Design/RocksStrata 30.4절 1·4, 게임 Editor 빌드가 프로젝트 manifest의
+    // 엔진 항목을 쓴다. 이전 SDK는 목록이 없어 엔진 항목을 쓸 수 없으므로 버전 불일치로 알린다).
+    internal const int ManifestVersion = 17;
 
     /// <summary>
     /// SDK 타깃에서 도달하는 모듈만 고른다. 규칙 로더는 모든 모듈 규칙을 읽으므로 타깃이 쓰지 않는(빌드되지 않은)
@@ -257,7 +263,7 @@ public static class InstalledSdk
                 "needs a Modular target.");
         }
 
-        (string buildId, string engineVersion, string fingerprint, int maxOrder, string executable) = ReadEditorManifest(manifestPath, output, target);
+        (string buildId, string engineVersion, string fingerprint, int maxOrder, string executable, SdkEditorPlugin[] plugins) = ReadEditorManifest(manifestPath, output, target);
         var packaged = new List<SdkModule>();
         foreach (var module in modules.Where(module => module.Kind == NativeModuleKind.StaticLibrary))
         {
@@ -318,11 +324,11 @@ public static class InstalledSdk
         // 한 벌이 된다(SdkAssembly.Merge).
         ThirdPartyManifest.CopySdkLicenses(root, stage, packaged.Select(module => module.Name).ToArray(), runtimeLibraries);
         return new SdkEditorVariant(target, $"{EditorDirectory}/{executable}", $"{EditorDirectory}/bin/{manifestName}", buildId, engineVersion,
-            fingerprint, maxOrder, [.. packaged]);
+            fingerprint, maxOrder, [.. packaged], plugins);
     }
 
     // 실행 파일 manifest의 머리 값과 실행 파일·플러그인 manifest 행 order의 최대값, 호스트 행의 실행 파일(출력 기준 상대 경로)을 읽는다.
-    private static (string BuildId, string EngineVersion, string Fingerprint, int MaxOrder, string Executable) ReadEditorManifest(string manifestPath,
+    private static (string BuildId, string EngineVersion, string Fingerprint, int MaxOrder, string Executable, SdkEditorPlugin[] Plugins) ReadEditorManifest(string manifestPath,
         string output, string target)
     {
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(manifestPath));
@@ -343,8 +349,10 @@ public static class InstalledSdk
         }
 
         string binaries = Path.GetDirectoryName(manifestPath)!;
+        var plugins = new List<SdkEditorPlugin>();
         foreach (JsonElement plugin in manifest.GetProperty("plugins").EnumerateArray())
         {
+            plugins.Add(new(Text(plugin, "name"), Text(plugin, "manifest")));
             string pluginManifest = Path.GetFullPath(Path.Combine(binaries, Text(plugin, "manifest")));
             using JsonDocument pluginDocument = JsonDocument.Parse(File.ReadAllText(pluginManifest));
             maxOrder = Math.Max(maxOrder, MaxOrder(pluginDocument.RootElement, pluginManifest));
@@ -362,7 +370,7 @@ public static class InstalledSdk
             throw new InvalidDataException($"Editor variant: the executable {executable} is not next to {manifestPath}.");
         }
 
-        return (Text(manifest, "buildId"), Text(manifest, "engineVersion"), Text(manifest, "toolchainFingerprint"), maxOrder, "bin/" + executable);
+        return (Text(manifest, "buildId"), Text(manifest, "engineVersion"), Text(manifest, "toolchainFingerprint"), maxOrder, "bin/" + executable, [.. plugins]);
     }
 
     private static int MaxOrder(JsonElement manifest, string path)
@@ -906,6 +914,15 @@ public static class InstalledSdk
             }
 
             VerifyModules(sdk, editor.Modules, configurationFiles);
+            // 엔진 플러그인 목록: 이름은 겹치지 않고, manifest(실행 파일 manifest 폴더 기준 ../Plugins/…)는 그 구성의 검증된 파일이다.
+            string bin = editor.ModuleManifest[..(editor.ModuleManifest.LastIndexOf('/') + 1)];
+            if (editor.Plugins is null || editor.Plugins.Any(plugin => string.IsNullOrEmpty(plugin?.Name) || plugin.Manifest is null ||
+                    !plugin.Manifest.StartsWith("../", StringComparison.Ordinal) ||
+                    NormalizeRelative(bin + plugin.Manifest) is not string resolved || !configurationFiles.Contains(resolved)) ||
+                editor.Plugins.Select(plugin => plugin.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != editor.Plugins.Length)
+            {
+                throw new InvalidDataException($"SDK {configuration} Editor variant has an incomplete, duplicate or unverified engine plugin list.");
+            }
         }
 
         return new VerifiedSdk(manifest, stamp);
@@ -1073,6 +1090,29 @@ public static class InstalledSdk
     }
 
     private static bool Inside(string root, string candidate) => DirectoryPath.IsAtOrUnder(candidate, root);
+
+    // "a/b/../c" 꼴의 SDK 상대 경로에서 ".." 조각을 앞 조각과 함께 지운다. 뿌리 위로 나가면 null이다(검증 실패).
+    private static string? NormalizeRelative(string path)
+    {
+        var parts = new List<string>();
+        foreach (string part in path.Split('/'))
+        {
+            if (part != "..")
+            {
+                parts.Add(part);
+                continue;
+            }
+
+            if (parts.Count == 0)
+            {
+                return null;
+            }
+
+            parts.RemoveAt(parts.Count - 1);
+        }
+
+        return string.Join('/', parts);
+    }
 
     // 템플릿 디렉터리 아래의 빌드·IDE 산출물인가(가장 가까운 Template.json 디렉터리 기준 GameProjectLayout 규칙).
     private static bool TemplateOutput(string entry)
