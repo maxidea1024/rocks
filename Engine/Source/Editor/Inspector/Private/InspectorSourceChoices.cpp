@@ -1,16 +1,37 @@
 #include "InspectorSource.h"
 
 #include "InspectorBuilder.h"
+#include "InspectorLog.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/InstancedStruct.h>
 #include <Object/TypeRegistry.h>
+#include <World/Actor.generated.h>
+#include <World/World.h>
 
-// 형 고르기 후보다(Docs/Design/RocksStrata 29장 ST6b3c 세부 4·ST6b3d 세부 3 — InstancedStruct에
-// 담을 struct, ClassRef 클래스, EditorMetadata 2.6절 필터).
+// 형·객체 고르기 후보다(Docs/Design/RocksStrata 29장 ST6b3c 세부 4·ST6b3d 세부 3·4 —
+// InstancedStruct에 담을 struct, ClassRef 클래스, 객체 참조, EditorMetadata 2.6절 필터).
 namespace rocks::editor {
 
 namespace {
+
+// Component 후보 표시 이름의 이음표다("{Actor}.{Component 타입}").
+constexpr StringView ComponentChoiceSeparator = ".";
+
+// 객체 후보 순서다(표시 이름 byte 순, 같으면 handle 순 — 결정적).
+bool ObjectChoiceBefore(const InspectorObjectChoice& left,
+                        const InspectorObjectChoice& right) noexcept {
+    const int order = StringView::CompareBytes(left.displayName.View(), right.displayName.View());
+    if (order != 0) {
+        return order < 0;
+    }
+
+    return ObjectHandleLess(left.object, right.object);
+}
 
 // 후보 순서다(표시 이름 byte 순, 같으면 TypeId 순 — 결정적).
 bool TypeChoiceBefore(const InspectorTypeChoice& left, const InspectorTypeChoice& right) noexcept {
@@ -76,6 +97,185 @@ bool PickableClass(const FieldEditorMeta* meta, const TypeLease& candidate) noex
         meta != nullptr && HasFlag(meta->flags, FieldEditFlags::AllowAbstract);
     return allowAbstract || !HasFlag(schema.flags, TypeFlags::Abstract);
 }
+
+// 객체 형 candidate가 참조 행에 맞는지다(기대 형식 expected — 빈 lease면 모든 객체, 필드 필터).
+bool AcceptsObjectType(const FieldEditorMeta* meta, const TypeLease& expected,
+                       const TypeLease& candidate) noexcept {
+    if (expected.IsValid() && !candidate.SatisfiesReference(expected)) {
+        return false;
+    }
+
+    return PassesFilters(meta, candidate);
+}
+
+// 객체 후보를 모은다(World의 파괴 대기 아닌 Actor와 그 Component — 29장 ST6b3d 세부 4).
+class ObjectChoiceCollector {
+public:
+    ObjectChoiceCollector(World& world, const FieldEditorMeta* meta, const TypeLease& expected,
+                          Array<InspectorObjectChoice>& out) noexcept
+        : world_(world), meta_(meta), expected_(expected), out_(out) {
+    }
+
+    // 모두 모은다(상한을 넘으면 앞 InspectorMaxObjectChoices만 두고 Truncated가 참).
+    Result<void> Collect(Allocator& allocator) noexcept {
+        Array<ObjectHandle> actors(allocator);
+        Result<void> listed = Result<void>::Success();
+        world_.ForEachActor([&](ObjectHandle actor) noexcept {
+            if (listed && !world_.IsPendingDestroy(actor)) {
+                listed = actors.TryPushBack(actor);
+            }
+        });
+        if (!listed) {
+            return listed;
+        }
+
+        Array<ObjectHandle> parts(allocator);
+        String label(allocator);
+        for (const ObjectHandle actor : actors) {
+            if (truncated_) {
+                break;
+            }
+
+            if (auto read = ReadActor(actor, label, parts); !read) {
+                // 순회 사이에 사라진 Actor는 후보가 아니다.
+                if (read.Error() == ErrorCode::StaleHandle) {
+                    continue;
+                }
+
+                return read;
+            }
+
+            if (auto added = AddActor(actor, label, parts.View(), allocator); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    bool Truncated() const noexcept {
+        return truncated_;
+    }
+
+private:
+    // actor의 label(비면 타입 표시 이름)과 Component 목록을 읽는다.
+    Result<void> ReadActor(ObjectHandle actor, String& label, Array<ObjectHandle>& parts) noexcept {
+        label.Clear();
+        parts.Clear();
+        auto borrowed = world_.Resolve<Actor>(actor);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto resolved = borrowed.Value().Get();
+        if (!resolved) {
+            return Result<void>::Failure(resolved.Error());
+        }
+
+        const Actor& object = *resolved.Value();
+        if (auto named = label.TryAssign(object.Label()); !named) {
+            return named;
+        }
+
+        for (const ObjectHandle part : object.Components()) {
+            if (part.IsNull()) {
+                continue;
+            }
+
+            if (auto pushed = parts.TryPushBack(part); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> AddActor(ObjectHandle actor, String& label, Span<const ObjectHandle> parts,
+                          Allocator& allocator) noexcept {
+        auto lease = world_.Objects().AcquireType(world_.Access(), actor);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        // 빈 label은 타입 표시 이름이다(Outliner와 같다).
+        if (label.IsEmpty()) {
+            if (auto named = TypeDisplayName(lease.Value().Schema(), label); !named) {
+                return named;
+            }
+        }
+
+        if (AcceptsObjectType(meta_, expected_, lease.Value())) {
+            if (auto added = Add(actor, label.View()); !added) {
+                return added;
+            }
+        }
+
+        String name(allocator);
+        for (const ObjectHandle part : parts) {
+            if (truncated_ || world_.IsPendingDestroy(part)) {
+                continue;
+            }
+
+            auto type = world_.Objects().AcquireType(world_.Access(), part);
+            if (!type) {
+                if (type.Error() == ErrorCode::StaleHandle) {
+                    continue;
+                }
+
+                return Result<void>::Failure(type.Error());
+            }
+
+            if (!AcceptsObjectType(meta_, expected_, type.Value())) {
+                continue;
+            }
+
+            auto named = name.TryAssign(label.View());
+            if (named) {
+                named = name.TryAppend(ComponentChoiceSeparator);
+            }
+
+            String typeName(allocator);
+            if (named) {
+                named = TypeDisplayName(type.Value().Schema(), typeName);
+            }
+
+            if (named) {
+                named = name.TryAppend(typeName.View());
+            }
+
+            if (named) {
+                named = Add(part, name.View());
+            }
+
+            if (!named) {
+                return named;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> Add(ObjectHandle object, StringView displayName) noexcept {
+        if (out_.Size() >= InspectorMaxObjectChoices) {
+            truncated_ = true;
+            return Result<void>::Success();
+        }
+
+        InspectorObjectChoice choice(out_.GetAllocator());
+        choice.object = object;
+        if (auto named = choice.displayName.TryAssign(displayName); !named) {
+            return named;
+        }
+
+        return out_.TryPushBack(Move(choice));
+    }
+
+    World& world_;
+    const FieldEditorMeta* meta_ = nullptr;
+    const TypeLease& expected_;
+    Array<InspectorObjectChoice>& out_;
+    bool truncated_ = false;
+};
 
 } // namespace
 
@@ -150,6 +350,137 @@ Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,
 
     out.Sort(&TypeChoiceBefore);
     return Result<void>::Success();
+}
+
+Result<const InspectorNode*> InspectorSource::ReferenceNode(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr) {
+        return Result<const InspectorNode*>::Failure(ErrorCode::NotFound);
+    }
+
+    // 행 값 형식으로 본다(필드·원소·Map 값).
+    if (node->value.kind != ValueKind::ObjectReference &&
+        node->value.kind != ValueKind::WeakObjectReference) {
+        return Result<const InspectorNode*>::Failure(ErrorCode::Unsupported);
+    }
+
+    return Result<const InspectorNode*>::Success(node);
+}
+
+Result<TypeLease> InspectorSource::ExpectedReference(const InspectorNode& node) const noexcept {
+    if (node.value.type == TypeId{}) {
+        return Result<TypeLease>::Success(TypeLease{});
+    }
+
+    return Registry().Types().Acquire(node.value.type);
+}
+
+Result<void> InspectorSource::ObjectChoices(uint64 key,
+                                            Array<InspectorObjectChoice>& out) const noexcept {
+    auto found = ReferenceNode(key);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    out.Clear();
+    // 표가 있으면 문서가 있다. 에셋 문서 안 객체 고르기는 후속이다(29.7절).
+    WorldDocument* document = document_->AsWorldDocument();
+    if (document == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const InspectorNode& node = *found.Value();
+    auto expected = ExpectedReference(node);
+    if (!expected) {
+        return Result<void>::Failure(expected.Error());
+    }
+
+    const FieldEditorMeta* meta = node.field != nullptr ? node.field->editor : nullptr;
+    ObjectChoiceCollector collector(document->GetWorld(), meta, expected.Value(), out);
+    if (auto collected = collector.Collect(allocator_); !collected) {
+        out.Clear();
+        return collected;
+    }
+
+    if (collector.Truncated()) {
+        Log::Warning(LogInspector,
+                     "The Inspector lists only the first {Count} objects for {Field}; more "
+                     "objects match",
+                     InspectorMaxObjectChoices, node.persistId.View());
+    }
+
+    out.Sort(&ObjectChoiceBefore);
+    return Result<void>::Success();
+}
+
+Result<ObjectHandle> InspectorSource::SelectedObject(uint64 key) const noexcept {
+    auto found = ReferenceNode(key);
+    if (!found) {
+        return Result<ObjectHandle>::Failure(found.Error());
+    }
+
+    WorldDocument* document = document_->AsWorldDocument();
+    if (document == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    const InspectorNode& node = *found.Value();
+    auto expected = ExpectedReference(node);
+    if (!expected) {
+        return Result<ObjectHandle>::Failure(expected.Error());
+    }
+
+    World& world = document->GetWorld();
+    const FieldEditorMeta* meta = node.field != nullptr ? node.field->editor : nullptr;
+    for (const ObjectHandle object : document->Selection().Elements()) {
+        if (object.IsNull() || !document->Contains(object) || world.IsPendingDestroy(object)) {
+            continue;
+        }
+
+        auto lease = world.Objects().AcquireType(world.Access(), object);
+        if (lease && AcceptsObjectType(meta, expected.Value(), lease.Value())) {
+            return Result<ObjectHandle>::Success(object);
+        }
+    }
+
+    return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+}
+
+Result<CommandResult> InspectorSource::SelectReferenced(uint64 key) noexcept {
+    auto found = ReferenceNode(key);
+    if (!found) {
+        return Result<CommandResult>::Failure(found.Error());
+    }
+
+    if (commands_ == nullptr) {
+        return Result<CommandResult>::Failure(ErrorCode::NotReady);
+    }
+
+    const InspectorNode& node = *found.Value();
+    FieldValue value(allocator_);
+    auto read = ReadNode(node, value);
+    if (!read || read.Value() == InspectorValueState::Multiple || value.reference.IsNull() ||
+        !document_->Contains(value.reference)) {
+        return Result<CommandResult>::Failure(ErrorCode::NotFound);
+    }
+
+    // 선택이 바뀌면 Inspector가 다시 지을 수 있다 — 명령 뒤에는 마디를 보지 않는다.
+    String field(allocator_);
+    if (auto named = field.TryAssign(node.persistId.View()); !named) {
+        return Result<CommandResult>::Failure(named.Error());
+    }
+
+    const ObjectHandle selected[] = {value.reference};
+    const CommandResult result =
+        commands_->Select(Header(readRevision_, 0),
+                          SelectionEdit{.mode = SelectionMode::Replace, .handles = selected});
+    if (result.status != CommandStatus::Success) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not select the object of {Field} ({Issue}, {Error})",
+                     field.View(), CommandIssueName(result.issue), ErrorCodeName(result.error));
+    }
+
+    return Result<CommandResult>::Success(result);
 }
 
 } // namespace rocks::editor

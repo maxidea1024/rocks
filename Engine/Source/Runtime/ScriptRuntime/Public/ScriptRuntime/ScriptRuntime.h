@@ -20,6 +20,18 @@ class ScriptEventLinks;
 
 struct ScriptLifecycleEntry;
 
+// 등록한 WorldService 클래스 하나다(Docs/Design/ScriptRuntime/15-EI3f.ko.md 19.5절 f2b-D1 —
+// ScriptRuntime::ServiceClasses가 채운다). name은 모듈 문자열이라 runtime이 그 모듈을 쥔 동안
+// 유효하다.
+struct ScriptServiceClass {
+    TypeId type{};
+    StringView name;
+    // 기반 사슬을 모은 수명 hook 비트(ExternalLifecycleHookBit)다.
+    uint32 lifecycleHooks = 0;
+    // 클래스에 `@tick` 인자가 있는지다(service는 아직 받지 않는다 — f2b-D2).
+    bool tickDefaults = false;
+};
+
 // Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·4절 EI2b·10절 EI2d2): host
 // (ScriptHost), 링크한 모듈들, VM session, 등록한 Sparks 클래스 타입을 가진다. ObjectRegistry
 // 하나에 묶이고 Registry 소유 스레드에서만 쓴다. 편집기 World와 Tryout World는 이 묶음을 공유하지
@@ -97,6 +109,16 @@ public:
     usize ClassCount() const noexcept {
         return classes_.Size();
     }
+
+    // 등록한 service 클래스(패키지 manifest `services` — 형식 17 BytecodeClassService)를 runtime
+    // 모듈 순 → 모듈 안 클래스 순으로 out 끝에 더한다(15-EI3f 19.5절 f2b-D1). 등록하지 못한
+    // 클래스(등록이 실패한 모듈 — 그 실패는 등록 결과가 이미 알렸다)는 없다. 실패: 할당
+    // OutOfMemory(더한 항목은 남는다).
+    //
+    // 사용 예(ScriptWorldSubsystem):
+    //   Array<ScriptServiceClass> services(allocator);
+    //   if (auto listed = runtime.ServiceClasses(services); !listed) { return listed; }
+    Result<void> ServiceClasses(Array<ScriptServiceClass>& out) const noexcept;
 
     // handle 객체의 `$init`을 돌린다(SR-D10 — NeedsInit 클래스의 새 spawn에서만, EI3가 OnConstruct
     // 앞에서 부른다). 로드한 객체에는 부르지 않는다(값은 attach 뒤 decode가 채운다). 캡처한

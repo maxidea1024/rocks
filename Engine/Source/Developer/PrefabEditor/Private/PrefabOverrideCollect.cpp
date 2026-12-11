@@ -11,6 +11,7 @@
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabResolve.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 #include <Platform/Fatal.h>
@@ -140,6 +141,9 @@ private:
     Result<void> CheckNodes(AssetDiagnosticCode& code) noexcept;
     Result<void> CollectRemoved(AssetDiagnosticCode& code) noexcept;
     Result<void> BuildTables() noexcept;
+    // spawned의 NestedInstance 추가 노드를 그 상대 순서로 추가 노드 맨 앞에 그대로 낸다(층 원형 —
+    // Docs/Design/Prefab 15.29.15절, 객체가 없어 handle은 null·lease는 빈다).
+    Result<void> EmitNestedInstances() noexcept;
     // 추가 노드를 모아 주소 표·번호에 더한다(13.7.2절).
     Result<void> CollectAdded(AssetDiagnosticCode& code) noexcept;
     // handle을 추가 노드로 더한다. node가 0이면 NodeGuid를 정한다(선언 subobject는 파생 식, 그
@@ -316,6 +320,10 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
     }
 
     out_.archetypeNodes = static_cast<uint32>(out_.addresses.Size());
+    if (auto layered = EmitNestedInstances(); !layered) {
+        return layered;
+    }
+
     if (auto added = CollectAdded(code); !added) {
         return added;
     }
@@ -339,6 +347,10 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
     }
 
     for (usize index = 0; index < out_.added.Size(); ++index) {
+        if (out_.added[index].kind == PrefabAddedNodeKind::NestedInstance) {
+            continue;
+        }
+
         if (auto recorded = CollectAddedRecord(index, code); !recorded) {
             return recorded;
         }
@@ -643,6 +655,35 @@ Result<bool> Collector::IsLive(ObjectHandle handle, const TypeLease& lease) noex
     return Result<bool>::Success(true);
 }
 
+Result<void> Collector::EmitNestedInstances() noexcept {
+    const PrefabOverrideSet* spawned = input_.spawned;
+    if (spawned == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = 0; index < spawned->added.Size(); ++index) {
+        const PrefabAddedNode& node = spawned->added[index];
+        if (node.kind != PrefabAddedNodeKind::NestedInstance) {
+            continue;
+        }
+
+        // G는 층 원형 경로 머리라 nodeGuids_에 이미 있다 — 다른 추가 노드가 쓰지 못하게 그대로
+        // 둔다.
+        PrefabNodeAddress address(allocator_);
+        address.node = spawned->addresses[spawned->archetypeNodes + index].node;
+        PrefabAddedNode copy(allocator_);
+        copy.kind = PrefabAddedNodeKind::NestedInstance;
+        copy.transform = node.transform;
+        if (!copy.prefab.TryAssign(node.prefab) || !nodeGuids_.Add(address.node) ||
+            !out_.addresses.TryPushBack(Move(address)) || !out_.added.TryPushBack(Move(copy)) ||
+            !addedHandles_.TryPushBack(ObjectHandle{}) || !addedLeases_.TryEmplaceBack()) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
     // 1. spawn 대응(주소 순 — 앞 수집 순서 그대로라 왕복이 같은 주소다).
     for (const PrefabSpawnedNode& entry : input_.added) {
@@ -727,8 +768,10 @@ Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
         }
     }
 
+    // NestedInstance 자리(EmitNestedInstances)는 handle이 null이다.
     for (usize index = 0; index < addedHandles_.Size(); ++index) {
-        if (addedLeases_[index].IsNativeA(NativeTypeKey<Actor>()) &&
+        if (!addedHandles_[index].IsNull() &&
+            addedLeases_[index].IsNativeA(NativeTypeKey<Actor>()) &&
             !roots.TryPushBack(addedHandles_[index])) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -2083,6 +2126,24 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
         Log::Error(LogPrefabCollect,
                    "Prefab collect got {Nodes} node handles for {Expected} archetype nodes",
                    input.nodes.Size(), archetype.NodeInfo().Size());
+        return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+    }
+
+    // 층 원형은 spawn에 준 집합의 NestedInstance가 층 표와 같아야 한다(15.29.15절 — 평범한 원형은
+    // NestedInstance 없는 집합).
+    const Span<const PrefabLayeredNested> layered = archetype.LayeredNested();
+    if (!layered.IsEmpty() && input.spawned == nullptr) {
+        Log::Error(LogPrefabCollect,
+                   "Prefab collect of a layered archetype needs the overrides it was spawned with");
+        return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+    }
+
+    if (StringView reason;
+        input.spawned != nullptr && !MatchPrefabLayeredNested(layered, *input.spawned, &reason)) {
+        Log::Error(LogPrefabCollect,
+                   "Prefab collect spawned overrides do not match the archetype's nested "
+                   "instances: {Reason}",
+                   reason);
         return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
     }
 

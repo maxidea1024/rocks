@@ -4,10 +4,29 @@
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Inspector/FieldHandle.h>
+#include <Inspector/InspectorValueEditors.h>
 #include <Localization/Loc.h>
+#include <UiCore/VectorImageKey.h>
 #include <UiFramework/Numeric/NumericKind.h>
 
+namespace rocks::ui {
+class Button;
+}
+
 namespace rocks::editor {
+
+// 값 칸 작은 아이콘 단추의 아이콘 크기다(격자 행 단추와 같다 — PropertyGrid 행 아이콘).
+inline constexpr Vec2 InspectorValueIconSize{12, 12};
+
+// 값 칸 안쪽 칸과 아이콘 단추 사이 여백이다.
+inline constexpr float InspectorValueButtonGap = 2.0f;
+
+// 값 칸 뒤에 붙는 작은 아이콘 단추다(UE PropertyCustomizationHelpers MakeClearButton·
+// MakeUseSelectedButton·MakeBrowseButton): SimpleButton 모양, 아이콘 icon(전경색), 툴팁 toolTip,
+// 누르면 onClicked. 켜고 끄기는 부르는 쪽 몫이다. 오류: 할당·스타일·툴팁 실패.
+Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args,
+                                                  ui::VectorImageKey icon, const Text& toolTip,
+                                                  Delegate<void()>&& onClicked) noexcept;
 
 // 대상마다 값이 다를 때 값 칸에 보이는 문구다(UE PropertyEditorConstants::DefaultUndeterminedText).
 inline constexpr TextLiteral InspectorMultipleValuesText =

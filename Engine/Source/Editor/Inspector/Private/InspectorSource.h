@@ -106,6 +106,9 @@ public:
     Result<CommandResult> SetInstancedType(uint64 key, TypeId type) noexcept;
     Result<void> StructChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
     Result<void> ClassChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
+    Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
+    Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
+    Result<CommandResult> SelectReferenced(uint64 key) noexcept;
     Result<InspectorValueState> ReadField(uint64 key, FieldValue& out) const noexcept;
     bool CanWrite(uint64 key) const noexcept;
     Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
@@ -180,6 +183,10 @@ private:
     // kind(InstancedStruct·ClassReference) 행의 형 고르기 후보다(29장 ST6b3d 세부 3).
     Result<void> TypeChoices(uint64 key, ValueKind kind,
                              Array<InspectorTypeChoice>& out) const noexcept;
+    // 객체 참조 행 마디다(오류: 없는 키 NotFound, 객체 참조 행이 아님 Unsupported).
+    Result<const InspectorNode*> ReferenceNode(uint64 key) const noexcept;
+    // 참조 행 node의 기대 형식 lease다(0이면 빈 lease).
+    Result<TypeLease> ExpectedReference(const InspectorNode& node) const noexcept;
     // 모양 명령(SetOptional·SetInstancedType)을 받을 kind 마디다(오류: 없는 키 NotFound, 다른 종류
     // Unsupported, 읽기 전용·읽지 못함·명령 없음 PermissionDenied, 끌기 중 Busy).
     Result<InspectorNode*> ShapeCommandNode(uint64 key, InspectorNodeKind kind) noexcept;

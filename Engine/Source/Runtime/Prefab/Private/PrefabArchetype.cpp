@@ -51,7 +51,8 @@ Result<T> ArchetypeForward(AssetDiagnostic* failure, ErrorCode error, AssetId as
 PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
     : body_(allocator), nodeInfo_(allocator), bodyTypes_(allocator), bodySubobjects_(allocator),
       nodePaths_(allocator), nodeEntities_(allocator), paths_(allocator), nodeIndex_(allocator),
-      roots_(allocator), issues_(allocator), types_(allocator), judged_(allocator) {
+      roots_(allocator), issues_(allocator), layered_(allocator), types_(allocator),
+      judged_(allocator) {
 }
 
 Guid PrefabArchetype::NodeEntity(uint32 node) const noexcept {
@@ -454,6 +455,7 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     archetype.nodePaths_ = Move(parts.nodePaths);
     archetype.paths_ = Move(parts.paths);
     archetype.issues_ = Move(parts.issues);
+    archetype.layered_ = Move(parts.layered);
     archetype.maxNestingHeight_ = height;
     archetype.layerChangedDefaults_ = parts.layerChangedDefaults;
     return Result<Out>::Success(Out(Move(made.Value())));

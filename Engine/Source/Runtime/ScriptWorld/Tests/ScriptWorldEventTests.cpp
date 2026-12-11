@@ -11,6 +11,7 @@
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptWorldModule.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
+#include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
@@ -27,6 +28,7 @@
 // 발행이 다음 단계에 대기를 깨우며, 발행자 정리·파괴는 기다리는 실행을 취소한다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
+using namespace rocks::test::script_world;
 using reflection_fixture::BeaconMood;
 using reflection_fixture::EventBeacon;
 using reflection_fixture::ScriptExposurePair;
@@ -155,10 +157,6 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Waiter.Woke", "id": "00000000000000000000000000000822", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Waiter.Pings", "id": "00000000000000000000000000000823", "aliases": [], "retired": false }
 ] })json";
-
-void* FindSession(const void* context, SubsystemKey key) noexcept {
-    return key == SubsystemKeyOf<ScriptSession>() ? const_cast<void*>(context) : nullptr;
-}
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 

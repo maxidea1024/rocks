@@ -210,12 +210,24 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
 
     // 주소 모호성(15.17절): 추가 노드 NodeGuid가 주 층 빈 경로 NodeGuid나 주 층 경로 머리와 같으면
     // 그 NodeGuid로 시작하는 주소가 어느 층인지 갈리지 않는다.
+    // 층 원형(15.29.15절)은 층 표의 G로 시작하는 경로가 그 층 노드라 머리 검사에서 뺀다.
     const PrefabArchetype& main = *layers[0].archetype;
+    auto inlineLayer = [&](const Guid& guid) noexcept {
+        for (const PrefabLayeredNested& entry : main.LayeredNested()) {
+            if (entry.node == guid) {
+                return true;
+            }
+        }
+
+        return false;
+    };
     for (uint32 index = 0; index < set.added.Size(); ++index) {
         const Guid& guid = set.addresses[set.archetypeNodes + index].node;
         bool ambiguous = static_cast<bool>(main.FindNode(guid));
         const Span<const PrefabArchetypePath> paths = main.Paths();
-        for (usize row = 1; row < paths.Size() && !ambiguous; ++row) {
+        const bool inlined =
+            set.added[index].kind == PrefabAddedNodeKind::NestedInstance && inlineLayer(guid);
+        for (usize row = 1; row < paths.Size() && !ambiguous && !inlined; ++row) {
             ambiguous = paths[row].path[0] == guid;
         }
 
@@ -311,6 +323,11 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
             // 층을 넘긴 호출(펼치기)은 NestedInstance마다 층을 줘야 한다 — 빠지면 호출자 잘못이다.
             if (plan.layer == MissingNode && layers.Size() > 1) {
                 return contract("a nested instance added node has no layer");
+            }
+
+            // 층 원형은 그 층을 이미 원형 노드로 펼쳐 두었다(spawn이 표와 집합을 맞췄다).
+            if (plan.layer == MissingNode && inlineLayer(guid)) {
+                plan.layer = InlineLayer;
             }
 
             if (plan.layer == MissingNode) {

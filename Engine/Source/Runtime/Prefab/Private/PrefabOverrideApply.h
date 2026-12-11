@@ -21,6 +21,10 @@ namespace rocks::prefab_override_apply {
 // 지금 원형에 없는 원형 노드 주소의 표지다(사라진 노드).
 inline constexpr uint32 MissingNode = NumericLimits<uint32>::Max();
 
+// 층 원형(Docs/Design/Prefab 15.29.15절)에 이미 펼쳐 둔 NestedInstance 추가 노드의 층 표지다
+// (AddedNodePlan::layer — 그 층 노드는 주 층 원형 노드다, 객체를 만들지 않는다).
+inline constexpr uint32 InlineLayer = MissingNode - 1;
+
 // 추가 노드 하나의 대응이다(13.6.3절). lease가 비었으면 모르는 타입(Object)·없는 SubobjectGuid
 // (DeclaredSubobject)다 — 적용 때 고아다.
 struct AddedNodePlan {
@@ -31,8 +35,9 @@ struct AddedNodePlan {
     bool known = false;
     // Object 타입이 Actor다(추가 루트·Component 판정).
     bool actor = false;
-    // NestedInstance 추가 노드가 붙인 층 번호다(OverridePlanLayer 번호 — 그 밖은 MissingNode). 그
-    // 노드는 객체를 만들지 않는다(그 층이 노드다 — Docs/Design/Prefab 15.16절).
+    // NestedInstance 추가 노드가 붙인 층 번호다(OverridePlanLayer 번호, 주 층 원형이 층 원형이면
+    // InlineLayer — 그 밖은 MissingNode). 그 노드는 객체를 만들지 않는다(그 층이 노드다 —
+    // Docs/Design/Prefab 15.16절).
     uint32 layer = NumericLimits<uint32>::Max();
     // Cooked에서 걷어 낸 노드다(EditorOnly 타입이거나 부모를 걷어 냄 — 13.6.4절). 만들지 않고
     // 진단도 없으며 루트가 아니다.
@@ -98,7 +103,10 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
 // 층 묶음판이다(Docs/Design/Prefab 15.16절 — 위 판은 층 하나로 감싼다). 원형 노드 주소는 경로 첫
 // 원소가 층 l(l ≥ 1)의 attach면 그 층에서 첫 원소를 뗀 주소로, 아니면 주 층에서 주소 그대로 푼다.
 // NestedInstance 추가 노드는 attach가 그 NodeGuid인 층에 묶이고(AddedNodePlan::layer — 객체를
-// 만들지 않는다) 층이 없으면 위 판처럼 Unsupported다. 위 판의 오류에 더해: 층 모양 위반(층 0개·
+// 만들지 않는다) 층이 없으면 위 판처럼 Unsupported다. 단 주 층 원형이 층 원형(LayeredNested()
+// 비지 않음 — 15.29.15절)이면 그 표의 G인 NestedInstance 추가 노드는 InlineLayer이고(층 노드는 주
+// 층 원형 노드 [G, ...]다), 그 G는 경로 머리 모호성 검사에서 뺀다(빈 경로 NodeGuid 검사는 한다).
+// 위 판의 오류에 더해: 층 모양 위반(층 0개·
 // 주 층 원형 null·주 층 attach 있음·층 원형 null·attach 빔·attach가 NestedInstance 추가 노드가
 // 아님·두 층이 같은 attach·층을 둘 이상 넘겼는데 층 없는 NestedInstance 추가 노드 — 호출자 계약
 // 위반) InvalidArgument, 추가 노드 NodeGuid가 주 층 빈 경로
