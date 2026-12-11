@@ -34,4 +34,16 @@ inline constexpr uint32 IrLibraryVectorNoiseTilingShift = 2 * IrLibraryByteBits;
 inline constexpr uint32 IrLibraryHighWordShift = 4 * IrLibraryByteBits;
 inline constexpr uint64 IrLibraryWordMask = NumericLimits<uint32>::Max();
 
+// Noise 함수 번호 0..이 값(SimplexTex·GradientTex·GradientTex3D)은 noise 시스템 텍스처를 읽는다
+// (6.13절 MS2f3 — 생성 정의 MATERIAL_USES_NOISE_TEXTURES).
+inline constexpr uint64 IrLibraryNoiseLastTextureFunction = 2;
+
+// Noise 즉시값 [1] 묶음의 함수가 LUT 함수인가다.
+//
+// 사용 예:
+//   const bool lut = IrLibraryNoiseReadsTextures(value.immediate[1]);
+constexpr bool IrLibraryNoiseReadsTextures(uint64 packed) noexcept {
+    return (packed & IrLibraryByteMask) <= IrLibraryNoiseLastTextureFunction;
+}
+
 } // namespace rocks::material

@@ -118,8 +118,9 @@ public:
     // navMesh 경계를 bounds로 바꿀 때 결과가 달라질 수 있는 tile 좌표를 (y, x) 순서·중복 없이 out
     // 뒤에 더한다(4.10절 NV4a3b 리뷰 M1 — navMesh는 바꾸지 않는다). 이전·새 경계 tile 목록 한쪽에만
     // 있는 좌표와, 둘 다 있으면서 바뀐 상자(한쪽 목록에만 있는 상자 — 값 비교)의 넓힌 거르기 상자가
-    // tile heightfield 범위와 겹치는 좌표다. 남은 상자 하나가 그 범위 전체를 덮으면 고르지 않는다.
-    // 고르지 않은 좌표의 tile은 경계를 바꾼 뒤에도 byte가 같다. 경계가 같으면 좌표가 없다.
+    // tile heightfield 범위와 겹치는 좌표다. 이전·새 경계 모두에서 그 범위 전체를 덮는 상자가
+    // 있으면 고르지 않는다. 고르지 않은 좌표의 tile은 경계를 바꾼 뒤에도 byte가 같다. 경계가 같으면
+    // 좌표가 없다.
     // 실패(out은 그대로): UpdateBounds와 같다(같은 bounds면 두 함수의 들어맞음 결과가 같다).
     static Result<void> BoundsChangedTiles(const NavMesh& navMesh, Span<const Box<double>> bounds,
                                            Array<NavTileCoord>& out) noexcept;

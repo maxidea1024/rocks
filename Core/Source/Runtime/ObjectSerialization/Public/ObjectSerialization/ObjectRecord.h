@@ -220,8 +220,8 @@ RewriteWireValueGuids(Allocator& scratch, uint32 wireType, Span<uint8> payload, 
                       void* user) noexcept;
 
 // 참조 번호(U32 wire — 0이 아님) 하나의 새 번호를 정하는 콜백이다. 같은 값을 돌려주면 바꾸지
-// 않는다(0을 돌려주면 null이 된다). 실패를 돌려주면 다시 쓰기가 그 오류로 끝난다(그때까지 바꾼
-// 값은 남는다).
+// 않는다(0을 돌려주면 null이 된다). 실패를 돌려주면 다시 쓰기가 그 오류로 끝난다(버퍼는 그대로 —
+// 다시 쓰기는 모든 자리를 걷은 뒤에 한 번에 쓴다).
 using ReferenceNumberMap = Result<uint32> (*)(uint32 wire, void* user) noexcept;
 
 // RewriteRecordReferences·RewriteUnitReferences의 결과다.
@@ -232,6 +232,15 @@ struct ReferenceRewriteResult {
     // 해제된 InstancedStruct 타입·struct, 수동 codec(Opaque) 참조 필드. 그 안에 참조 번호가 있었을
     // 수 있다 — 번호 표가 항등이 아니면 호출자가 그 값을 믿지 않는다(Docs/Design/Prefab 16.6절).
     usize unknownMembers = 0;
+    // 헤더 schemaVersion이 지금 스키마 버전과 다른 객체·struct Record 수다(지금 스키마로 걸었다 —
+    // 알림용, 위험 판정은 changedInMismatched). 단위 입구는 payload에 버전이 없어 바깥 Record를
+    // 세지 않는다(호출자가 typeVersions로 판단한다).
+    usize versionMismatches = 0;
+    // changed 가운데 버전이 다른 Record 안에서 바꾼 수다. 위험은 이 자리뿐이다(지금 참조인 자리가
+    // 그 버전에서는 U32 정수였을 수 있다 — 바꾸지 않은 자리·정수 자리는 다시 매기기와 상관없다).
+    // 수집은 이 수가 0이 아니면 그 옮긴 항목을 버린다(단위 입구는 typeVersions가 다르고 changed가
+    // 0이 아닐 때, Docs/Design/Prefab 16.6절).
+    usize changedInMismatched = 0;
 };
 
 // 단위 입구가 받는 값 자리다.
@@ -247,9 +256,9 @@ enum class ReferenceUnitSlot : uint8 {
 // 스키마로 걷는다: 강한·weak 참조 필드·멤버, 배열·정적 배열 원소(ValueArray U32·struct
 // RecordList), Optional 안 struct, Map 값(참조·struct·InstancedStruct — 키는 참조가 될 수 없다),
 // struct Record 멤버, InstancedStruct(wire 헤더의 타입), 이벤트 필드 바인딩 기록의 대상 번호.
-// 길이가 바뀌지 않는 덮어쓰기라 Record 배치는 그대로다. 프리팹 수집이 옮긴 override 항목의 노드
-// 주소 번호를 다시 매길 때 쓴다(Docs/Design/Prefab 16.6절). 바꾼 수와 풀 수 없는 자리 수를
-// 돌려준다.
+// 길이가 바뀌지 않는 덮어쓰기라 Record 배치는 그대로다. 모든 자리를 걷은 뒤 한 번에 쓰므로 실패하면
+// 버퍼는 바뀌지 않는다. 프리팹 수집이 옮긴 override 항목의 노드 주소 번호를 다시 매길 때
+// 쓴다(Docs/Design/Prefab 16.6절). 바꾼 수, 풀 수 없는 자리 수, 버전이 다른 Record 수를 돌려준다.
 //
 // 사용 예:
 //   auto rewritten = RewriteRecordReferences(allocator, types,
@@ -258,8 +267,9 @@ enum class ReferenceUnitSlot : uint8 {
 //   if (rewritten && rewritten.Value().unknownMembers != 0) { /* 표가 항등이 아니면 버린다 */ }
 //
 // 오류: map null InvalidArgument, 헤더 타입이 등록되지 않음 NotFound(lease 오류 그대로), 단계
-// wire가 스키마와 다름 TypeMismatch, Record 손상 CorruptData, 중첩 깊이가 MaxStructDepth를 넘음
-// CapacityExceeded, map의 오류, 할당 실패.
+// wire(Map은 키·값 모두)가 스키마와 다름 TypeMismatch, Record 손상 CorruptData(InstancedStruct
+// 내용 헤더가 struct가 아닌 타입이면 손상이다), 중첩 깊이가 MaxStructDepth를 넘음
+// CapacityExceeded, map의 오류, 할당 실패 — 어느 오류든 버퍼는 그대로다.
 ROCKS_OBJECTSERIALIZATION_API Result<ReferenceRewriteResult>
 RewriteRecordReferences(Allocator& scratch, TypeRegistry& types, Span<uint8> record,
                         ReferenceNumberMap map, void* user) noexcept;

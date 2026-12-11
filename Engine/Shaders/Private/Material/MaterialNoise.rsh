@@ -2,8 +2,11 @@
 // MaterialExpressionNoise·MaterialExpressionVectorNoise 호출로 낸다. 식은 UE 5.8 셰이더와 같다(결과가
 // UE와 같아야 한다): Common.ush:1772–1877(진입 함수·옥타브), Random.ush:34–51·117–368·470–593(BBS·
 // gradient·value·Voronoi·simplex), RandomPCG.ush:5–44(Rand3DPCG16), LWCOperations.ush:3–9(타일 정규화).
-// LUT 함수(SimplexTex·GradientTex·GradientTex3D)는 번역이 막는다(MPQ-NoiseTexture — 여기에는 0을 내는
-// 자리만 있다).
+// LUT 함수(SimplexTex·GradientTex·GradientTex3D)는 Random.ush:378–466·600–674·729–760이고 noise 시스템
+// 텍스처를 읽는다. pass 공급이 이름 넷(MaterialPassPerlinNoiseGradientTexture·…Sampler·
+// MaterialPassPerlinNoise3DTexture·…Sampler — 메시 pass는 MaterialPassSupply.rsh)을 이 파일 앞에
+// 정의해야 LUT 함수가 생긴다(MATERIAL_NOISE_TEXTURES_SUPPLIED). view 공급이 없으면 LUT 값은 0(MD15)이고,
+// view만 공급하는 pass에서 LUT를 쓰면 MaterialCommon.rsh가 #error를 낸다.
 #pragma once
 
 #include "/Engine/Private/Material/MaterialDouble.rsh"
@@ -287,11 +290,171 @@ float3x4 MaterialNoiseJacobianSimplex(float3 v, bool tiling, float repeatSize)
     return jacobian;
 }
 
-// 함수 선택이다(UE Noise3D_Multiplexer — 0–2 LUT 함수는 번역이 막는다).
+// noise 시스템 텍스처 공급 여부다(6.13절 MS2f3 — view 공급과 이름 넷이 모두 있어야 한다).
+#if MATERIAL_SUPPLY_VIEW && defined(MaterialPassPerlinNoiseGradientTexture) && \
+    defined(MaterialPassPerlinNoiseGradientTextureSampler) && \
+    defined(MaterialPassPerlinNoise3DTexture) && defined(MaterialPassPerlinNoise3DTextureSampler)
+#define MATERIAL_NOISE_TEXTURES_SUPPLIED 1
+#else
+#define MATERIAL_NOISE_TEXTURES_SUPPLIED 0
+#endif
+
+#if MATERIAL_NOISE_TEXTURES_SUPPLIED
+// gradient 텍스처 한 변 texel 수다(UE PerlinNoiseGradientTexture 128²).
+static const float MaterialNoiseGradientTextureExtent = 128.0;
+// z 층을 xy로 미는 정수 shear다(UE ZShear).
+static const float2 MaterialNoiseGradientTextureZShear = float2(17.0, 89.0);
+// 3D 텍스처 한 변 texel 수다(UE PerlinNoise3DTexture 16³ — 마지막 texel은 필터용 복사).
+static const float MaterialNoiseVolumeTextureExtent = 16.0;
+// 8 bit 정규화 값을 부호 있는 값으로 되돌리는 상수다(UE 255·127).
+static const float MaterialNoiseByteMax = 255.0;
+static const float MaterialNoiseSignedByteMax = 127.0;
+// simplex LUT의 꼭짓점 영향 반경 제곱과 결과 크기 보정이다(UE 0.6·32).
+static const float MaterialNoiseSimplexTexFalloff = 0.6;
+static const float MaterialNoiseSimplexTexScale = 32.0;
+// 3D simplex 격자 기울이기·되돌리기 계수다(UE SkewSimplex 1/3·UnSkewSimplex 1/6).
+static const float MaterialNoiseSimplexTexSkew = 1.0 / 3.0;
+static const float MaterialNoiseSimplexTexUnskew = 1.0 / 6.0;
+
+// gradient 텍스처의 [-1, 1] 방향이다(UE Texture2DSampleLevel(...).xyz * 2 - 1).
+float3 MaterialNoiseGradientTexel(float2 uv)
+{
+    return MaterialPassPerlinNoiseGradientTexture.SampleLevel(MaterialPassPerlinNoiseGradientTextureSampler,
+                                                              uv, 0).xyz * 2 - 1;
+}
+
+// 필터된 3D gradient noise다(UE GradientNoise3D_TEX — [-1, 1]). UE 원문은 인자 bTiling을 첫 줄에서
+// 참으로 덮어쓰므로 늘 타일링한다.
+float MaterialNoiseGradientTex(float3 v, float repeatSize)
+{
+    float3 fv = frac(v);
+    float3 iv0 = MaterialNoiseTileWrap(floor(v), true, repeatSize);
+    float3 iv1 = MaterialNoiseTileWrap(iv0 + 1, true, repeatSize);
+    float2 offsetA = iv0.z * MaterialNoiseGradientTextureZShear;
+    float2 offsetB = iv1.z * MaterialNoiseGradientTextureZShear;
+    float ts = 1 / MaterialNoiseGradientTextureExtent;
+    float2 texA0 = (iv0.xy + offsetA + 0.5f) * ts;
+    float2 texB0 = (iv0.xy + offsetB + 0.5f) * ts;
+    float2 texA1 = (iv1.xy + offsetA + 0.5f) * ts;
+    float2 texB1 = (iv1.xy + offsetB + 0.5f) * ts;
+    float3 a = MaterialNoiseGradientTexel(float2(texA0.x, texA0.y));
+    float3 b = MaterialNoiseGradientTexel(float2(texA1.x, texA0.y));
+    float3 c = MaterialNoiseGradientTexel(float2(texA0.x, texA1.y));
+    float3 d = MaterialNoiseGradientTexel(float2(texA1.x, texA1.y));
+    float3 e = MaterialNoiseGradientTexel(float2(texB0.x, texB0.y));
+    float3 f = MaterialNoiseGradientTexel(float2(texB1.x, texB0.y));
+    float3 g = MaterialNoiseGradientTexel(float2(texB0.x, texB1.y));
+    float3 h = MaterialNoiseGradientTexel(float2(texB1.x, texB1.y));
+    float da = dot(a, fv - float3(0, 0, 0));
+    float db = dot(b, fv - float3(1, 0, 0));
+    float dc = dot(c, fv - float3(0, 1, 0));
+    float dd = dot(d, fv - float3(1, 1, 0));
+    float de = dot(e, fv - float3(0, 0, 1));
+    float df = dot(f, fv - float3(1, 0, 1));
+    float dg = dot(g, fv - float3(0, 1, 1));
+    float dh = dot(h, fv - float3(1, 1, 1));
+    float3 weights = MaterialNoisePerlinRamp(frac(float4(fv, 0))).xyz;
+    float i = lerp(lerp(da, db, weights.x), lerp(dc, dd, weights.x), weights.y);
+    float j = lerp(lerp(de, df, weights.x), lerp(dg, dh, weights.x), weights.y);
+    return lerp(i, j, weights.z);
+}
+
+// 3D 텍스처 하나로 읽는 빠른 Perlin noise다(UE FastGradientPerlinNoise3D_TEX — [-1, 1], 15칸 주기,
+// RepeatSize는 쓰지 않는다).
+float MaterialNoisePerlinTex3D(float3 xyz)
+{
+    float extent = MaterialNoiseVolumeTextureExtent;
+    xyz = frac(xyz / (extent - 1)) * (extent - 1);
+    float3 uvw = frac(xyz);
+    float3 p0 = xyz - uvw;
+    float3 f = MaterialNoisePerlinRamp(float4(uvw, 0)).xyz;
+    float3 p = p0 + f;
+    // +0.5 texel은 bilinear 오프셋을 없앤다(UE).
+    float4 noiseSample = MaterialPassPerlinNoise3DTexture.SampleLevel(MaterialPassPerlinNoise3DTextureSampler,
+                                                                      p / extent + 0.5f / extent, 0);
+    float3 n = noiseSample.xyz * MaterialNoiseByteMax / MaterialNoiseSignedByteMax - 1.0f;
+    float d = noiseSample.w * MaterialNoiseByteMax - MaterialNoiseSignedByteMax;
+    return dot(xyz, n) - d;
+}
+
+// simplex 격자점의 gradient다(UE GetPerlinNoiseGradientTextureAt(float3)).
+float3 MaterialNoiseSimplexTexGradientAt(float3 v)
+{
+    float2 offsetA = v.z * MaterialNoiseGradientTextureZShear;
+    return MaterialNoiseGradientTexel((v.xy + offsetA + 0.5f) / MaterialNoiseGradientTextureExtent);
+}
+
+// 3D 단체 가중치와 꼭짓점 넷이다(UE ComputeSimplexWeights3D — 결과는 꼭짓점 A·B·C·D의 무게중심 좌표).
+float4 MaterialNoiseSimplexTexWeights(float3 orthogonalPos, out float3 posA, out float3 posB,
+                                      out float3 posC, out float3 posD)
+{
+    float3 orthogonalPosFloor = floor(orthogonalPos);
+    posA = orthogonalPosFloor;
+    posB = posA + float3(1, 1, 1);
+    orthogonalPos -= orthogonalPosFloor;
+    float largest = max(orthogonalPos.x, max(orthogonalPos.y, orthogonalPos.z));
+    float smallest = min(orthogonalPos.x, min(orthogonalPos.y, orthogonalPos.z));
+    posC = posA + float3(largest == orthogonalPos.x, largest == orthogonalPos.y, largest == orthogonalPos.z);
+    posD = posA + float3(smallest != orthogonalPos.x, smallest != orthogonalPos.y, smallest != orthogonalPos.z);
+    float4 result;
+    float rg = orthogonalPos.x - orthogonalPos.y;
+    float rb = orthogonalPos.x - orthogonalPos.z;
+    float gb = orthogonalPos.y - orthogonalPos.z;
+    result.b = min(max(0, rg), max(0, rb)) + min(max(0, -rg), max(0, gb)) + min(max(0, -rb), max(0, -gb));
+    result.a = min(max(0, -rg), max(0, -rb)) + min(max(0, rg), max(0, -gb)) + min(max(0, rb), max(0, gb));
+    result.g = smallest;
+    result.r = 1.0f - result.g - result.b - result.a;
+    return result;
+}
+
+// 단체 꼭짓점 하나의 기여다(UE SimplexNoise3D_TEX의 반복 줄 — 반경 감쇠의 네제곱).
+float MaterialNoiseSimplexTexCorner(float3 gradient, float3 evalPos, float3 corner)
+{
+    float3 delta = evalPos - corner;
+    float distanceWeight = saturate(MaterialNoiseSimplexTexFalloff - dot(delta, delta));
+    distanceWeight *= distanceWeight;
+    distanceWeight *= distanceWeight;
+    return dot(gradient, delta) * distanceWeight;
+}
+
+// 필터된 3D simplex gradient noise다(UE SimplexNoise3D_TEX — [-1, 1]).
+float MaterialNoiseSimplexTex(float3 evalPos)
+{
+    // UE SkewSimplex·UnSkewSimplex(float3)다.
+    float3 orthogonalPos = evalPos + dot(evalPos, MaterialNoiseSimplexTexSkew.xxx);
+    float3 posA;
+    float3 posB;
+    float3 posC;
+    float3 posD;
+    MaterialNoiseSimplexTexWeights(orthogonalPos, posA, posB, posC, posD);
+    float3 a = MaterialNoiseSimplexTexGradientAt(posA);
+    float3 b = MaterialNoiseSimplexTexGradientAt(posB);
+    float3 c = MaterialNoiseSimplexTexGradientAt(posC);
+    float3 d = MaterialNoiseSimplexTexGradientAt(posD);
+    posA -= dot(posA, MaterialNoiseSimplexTexUnskew.xxx);
+    posB -= dot(posB, MaterialNoiseSimplexTexUnskew.xxx);
+    posC -= dot(posC, MaterialNoiseSimplexTexUnskew.xxx);
+    posD -= dot(posD, MaterialNoiseSimplexTexUnskew.xxx);
+    return MaterialNoiseSimplexTexScale *
+           (MaterialNoiseSimplexTexCorner(a, evalPos, posA) + MaterialNoiseSimplexTexCorner(b, evalPos, posB) +
+            MaterialNoiseSimplexTexCorner(c, evalPos, posC) + MaterialNoiseSimplexTexCorner(d, evalPos, posD));
+}
+#endif
+
+// 함수 선택이다(UE Noise3D_Multiplexer — 0–2 LUT 함수는 noise 시스템 텍스처를 공급할 때만 있고,
+// 없으면 기본 분기 0이다: view 공급 없음은 MD15 기본값, view만 공급하면 MaterialCommon.rsh #error).
 float MaterialNoise3D(int function, float3 position, int quality, bool tiling, float repeatSize)
 {
     switch (function)
     {
+#if MATERIAL_NOISE_TEXTURES_SUPPLIED
+    case 0:
+        return MaterialNoiseSimplexTex(position);
+    case 1:
+        return MaterialNoiseGradientTex(position, repeatSize);
+    case 2:
+        return MaterialNoisePerlinTex3D(position);
+#endif
     case 3:
         return MaterialNoiseGradient3D(position, tiling, repeatSize);
     case 4:

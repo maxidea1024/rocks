@@ -366,7 +366,7 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto opened = Open(device, *shaders, format, resources.ProjectShaders());
+    auto opened = Open(device, *shaders, format, resources.ProjectShaders(), &resources.Builtins());
     if (opened) {
         resources_ = &resources;
     }
@@ -452,8 +452,8 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
 }
 
 Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& shaders,
-                                  graphics::PixelFormat format,
-                                  render::ShaderSet* project) noexcept {
+                                  graphics::PixelFormat format, render::ShaderSet* project,
+                                  const render::BuiltinResources* builtins) noexcept {
     if (IsOpen()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -504,6 +504,7 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& s
 
     shaders_ = &shaders;
     project_ = project;
+    builtins_ = builtins;
     failedShaders_ = nullptr;
     resources_ = nullptr;
     format_ = format;
@@ -635,6 +636,7 @@ void UiLaneRenderer::Close(graphics::Device& device) noexcept {
     }
 
     project_ = nullptr;
+    builtins_ = nullptr;
     shaders_ = nullptr;
     failedShaders_ = nullptr;
     resources_ = nullptr;

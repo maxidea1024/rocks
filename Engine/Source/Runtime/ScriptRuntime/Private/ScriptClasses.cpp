@@ -3848,6 +3848,19 @@ struct ScriptClassOps {
             schema.name = Span<const char>(record.toolName.Data(), record.toolName.ByteCount());
             schema.underlying = ValueKind::Int64;
             schema.values = values.View();
+            if (runtime.joining_) {
+                // 합류(16장 20.3절 g2-D4): 등록 runtime이 등록한 enum을 쓴다.
+                if (!types.AcquireValueType(record.id, TypeKind::Enum)) {
+                    reason.AppendFormat("Sparks enum '{}': the shared registration of its module "
+                                        "has no such enum",
+                                        name);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                static_cast<void>(runtime.enums_.TryPushBack(Move(made.Value()))); // 예약했다
+                continue;
+            }
+
             RuntimeEnumOps ops;
             ops.nativeType = &record;
             auto token = types.RegisterEnum(schema, Move(ops));
@@ -3861,6 +3874,7 @@ struct ScriptClassOps {
             }
 
             record.token = token.Value();
+            record.registration = true;
             static_cast<void>(runtime.enums_.TryPushBack(Move(made.Value()))); // 예약했다
         }
 
@@ -4501,16 +4515,29 @@ struct ScriptClassOps {
             }
         }
 
-        auto token = types.RegisterStruct(schema, Move(ops));
-        if (!token) {
-            // AlreadyExists는 같은 struct의 재등록(재적재 — TR·EI3 몫) 또는 도구 이름 충돌이다.
-            reason.AppendFormat("Sparks struct '{}': registration failed ({} - a repeated "
-                                "registration or a tool name clash)",
-                                name, ErrorCodeName(token.Error()));
-            return Result<void>::Failure(token.Error());
+        if (runtime.joining_) {
+            // 합류(16장 20.3절 g2-D4): 등록 runtime이 등록한 struct를 쓴다(자기 lease·host
+            // 배치·기본 이미지는 이 runtime 것이다).
+            if (!types.AcquireValueType(record.id, TypeKind::Struct)) {
+                reason.AppendFormat("Sparks struct '{}': the shared registration of its module has "
+                                    "no such struct",
+                                    name);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        } else {
+            auto token = types.RegisterStruct(schema, Move(ops));
+            if (!token) {
+                // AlreadyExists는 같은 struct의 재등록(재적재 — TR·EI3 몫) 또는 도구 이름 충돌이다.
+                reason.AppendFormat("Sparks struct '{}': registration failed ({} - a repeated "
+                                    "registration or a tool name clash)",
+                                    name, ErrorCodeName(token.Error()));
+                return Result<void>::Failure(token.Error());
+            }
+
+            record.token = token.Value();
+            record.registration = true;
         }
 
-        record.token = token.Value();
         static_cast<void>(runtime.structs_.TryPushBack(Move(made.Value()))); // 예약했다
         // 자기 상자 멤버의 변환이 쓰는 자기 타입 lease다(해제 앞에서 놓는다 — ReleaseSelfLeases).
         AcquireSelfLeases(types, record);
@@ -5252,6 +5279,10 @@ struct ScriptClassOps {
         }
 
         ops.externalInstance.tickDefaults = record.tickDefaults;
+        if (runtime.joining_) {
+            return JoinClass(runtime, Move(made.Value()), className, reason);
+        }
+
         // 공유 클래스 번호(16장 20.3절 g2-D3)와 이 runtime의 번호 표 자리를 등록 앞에서 잡는다.
         if (auto shared = ReserveShared(runtime, record); !shared) {
             runtime.session_.ReleaseInitialValues(record.initial);
@@ -5268,6 +5299,7 @@ struct ScriptClassOps {
         }
 
         record.token = registered.Value();
+        record.registration = true;
         record.registered = true;
         if (auto pushed = runtime.classes_.TryPushBack(Move(made.Value())); !pushed) {
             static_cast<void>(types.Unregister(record.token));
@@ -5277,6 +5309,56 @@ struct ScriptClassOps {
         }
 
         runtime.shared_[record.shared] = &record;
+        return Result<void>::Success();
+    }
+
+    // 합류한 클래스 기록을 둔다(16장 20.3절 g2-D4): 등록 runtime이 등록한 공유 클래스 번호를 쓰고
+    // TypeRegistry 등록은 건너뛴다(캡처·필드·이벤트 기록은 이 runtime 것이다). 공유 클래스가
+    // 없으면(같은 hash인데 클래스가 다르다 — 계약 위반) reason과 InvalidArgument다.
+    static Result<void> JoinClass(ScriptRuntime& runtime, UniquePtr<ScriptClassRecord> made,
+                                  StringView className, StringBuilderBase& reason) noexcept {
+        ScriptClassRecord& record = *made;
+        const uint32 shared = runtime.share_->FindClass(record.id);
+        if (shared == NoScriptSharedClass) {
+            runtime.session_.ReleaseInitialValues(record.initial);
+            reason.AppendFormat("Sparks class '{}': the shared registration of its module has "
+                                "no such class",
+                                className);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        record.share = runtime.share_;
+        record.shared = shared;
+        if (auto grown = GrowShared(runtime, shared); !grown) {
+            runtime.session_.ReleaseInitialValues(record.initial);
+            return grown;
+        }
+
+        record.registered = true;
+        if (auto pushed = runtime.classes_.TryPushBack(Move(made)); !pushed) {
+            runtime.session_.ReleaseInitialValues(record.initial);
+            return pushed;
+        }
+
+        runtime.shared_[shared] = &record;
+        return Result<void>::Success();
+    }
+
+    // runtime 번호 표를 공유 클래스 번호 shared까지 늘린다(새 자리는 null). 실패는 할당 실패다.
+    static Result<void> GrowShared(ScriptRuntime& runtime, uint32 shared) noexcept {
+        const usize had = runtime.shared_.Size();
+        if (had > shared) {
+            return Result<void>::Success();
+        }
+
+        if (auto grown = runtime.shared_.TryResize(usize(shared) + 1); !grown) {
+            return grown;
+        }
+
+        for (usize at = had; at < runtime.shared_.Size(); ++at) {
+            runtime.shared_[at] = nullptr;
+        }
+
         return Result<void>::Success();
     }
 
@@ -5290,16 +5372,9 @@ struct ScriptClassOps {
 
         record.share = runtime.share_;
         record.shared = shared.Value();
-        const usize had = runtime.shared_.Size();
-        if (had <= record.shared) {
-            if (auto grown = runtime.shared_.TryResize(usize(record.shared) + 1); !grown) {
-                runtime.share_->RemoveClass(record.shared);
-                return grown;
-            }
-
-            for (usize at = had; at < runtime.shared_.Size(); ++at) {
-                runtime.shared_[at] = nullptr;
-            }
+        if (auto grown = GrowShared(runtime, record.shared); !grown) {
+            runtime.share_->RemoveClass(record.shared);
+            return grown;
         }
 
         return Result<void>::Success();
@@ -5311,6 +5386,14 @@ void WarnUnstorableScriptField(ScriptRuntime& runtime, uint64 handle,
     ScriptClassOps::WarnUnstorable(runtime, handle, record, field);
 }
 
+void ReleaseScriptStructSelfLeases(ScriptStructRecord& record) noexcept {
+    ScriptClassOps::ReleaseSelfLeases(record);
+}
+
+void AcquireScriptStructSelfLeases(TypeRegistry& types, ScriptStructRecord& record) noexcept {
+    ScriptClassOps::AcquireSelfLeases(types, record);
+}
+
 } // namespace detail
 
 Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked,
@@ -5319,10 +5402,57 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
     const usize firstEnum = enums_.Size();
     const usize firstStruct = structs_.Size();
     const sparks::BytecodeModule& bytecode = linked.Module();
+    if (auto reserved = registeredModules_.TryReserve(registeredModules_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    // 공유 모듈 항목(16장 20.3절 g2-D4): 같은 경로를 다른 runtime이 넣었으면 합류한다(같은 content·
+    // interface hash여야 한다). 경로 없는 모듈은 공유하지 않는다.
+    detail::ScriptSharedModule* shared = nullptr;
+    bool created = false;
+    if (bytecode.path != sparks::NoBytecodeIndex) {
+        const StringView path = bytecode.String(bytecode.path);
+        shared = share_->FindModule(path);
+        if (shared != nullptr &&
+            (!platform::MemoryEquals(shared->contentHash, bytecode.contentHash,
+                                     sparks::BytecodeHashBytes) ||
+             !platform::MemoryEquals(shared->interfaceHash, bytecode.interfaceHash,
+                                     sparks::BytecodeHashBytes))) {
+            reason.AppendFormat("Sparks module '{}': another runtime on the shared type registry "
+                                "loaded a different build of it (revisions across runtimes are not "
+                                "supported)",
+                                path);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (shared == nullptr) {
+            auto added = share_->AddModule(path, bytecode);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            shared = added.Value();
+            created = true;
+        }
+    }
+
+    joining_ = shared != nullptr && !created;
+    // 실패는 이 호출의 기록을 되돌리고 새로 만든 모듈 항목을 지운다.
+    auto undo = [&](ErrorCode error) noexcept -> Result<void> {
+        RollbackClasses(first);
+        RollbackStructs(firstStruct);
+        RollbackEnums(firstEnum);
+        joining_ = false;
+        if (created) {
+            share_->RemoveModule(shared);
+        }
+
+        return Result<void>::Failure(error);
+    };
+
     // 모듈이 선언한 Sparks enum이 먼저다(12절 EI2f8e2 — 클래스 필드가 의존으로 붙잡는다).
     if (auto enums = detail::ScriptClassOps::RegisterEnums(*this, linked, reason); !enums) {
-        RollbackEnums(firstEnum);
-        return enums;
+        return undo(enums.Error());
     }
 
     // Sparks struct는 enum 뒤·클래스 앞이다(12절 EI2f8e3d — 멤버가 enum을, 필드가 struct를 쓴다).
@@ -5330,9 +5460,7 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
     Array<detail::SkippedStruct> skipped(*allocator_);
     if (auto structs = detail::ScriptClassOps::RegisterStructs(*this, linked, skipped, reason);
         !structs) {
-        RollbackStructs(firstStruct);
-        RollbackEnums(firstEnum);
-        return structs;
+        return undo(structs.Error());
     }
 
     // 의존 순서(08-EI2f9 f9-D8): 같은 모듈 기반(verifier가 앞에 둔다)과 소유 component 대상
@@ -5340,81 +5468,39 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
     Array<uint32> order(*allocator_);
     if (auto ordered = detail::ScriptClassOps::RegistrationOrder(bytecode, order, reason);
         !ordered) {
-        RollbackStructs(firstStruct);
-        RollbackEnums(firstEnum);
-        return ordered;
+        return undo(ordered.Error());
     }
 
     for (const uint32 index : order) {
         if (auto registered =
                 detail::ScriptClassOps::Register(*this, linked, index, skipped, reason);
             !registered) {
-            RollbackClasses(first);
-            RollbackStructs(firstStruct);
-            RollbackEnums(firstEnum);
-            return registered;
+            return undo(registered.Error());
         }
     }
 
-    // 레코드 대조(SR-D13): 등록한 클래스마다 탐침 객체로 본다 — 어긋나면 등록을 되돌린다.
-    for (usize at = first; at < classes_.Size(); ++at) {
+    // 레코드 대조(SR-D13): 등록한 클래스마다 탐침 객체로 본다 — 어긋나면 등록을 되돌린다. 합류는
+    // 등록 runtime이 이미 보았다(같은 bytecode).
+    for (usize at = first; at < classes_.Size() && !joining_; ++at) {
         if (auto probed = ProbeDefaults(*classes_[at], reason); !probed) {
-            RollbackClasses(first);
-            RollbackStructs(firstStruct);
-            RollbackEnums(firstEnum);
-            return probed;
+            return undo(probed.Error());
         }
+    }
+
+    joining_ = false;
+    RegisteredModule entry;
+    entry.shared = shared;
+    entry.classEnd = classes_.Size();
+    entry.structEnd = structs_.Size();
+    entry.enumEnd = enums_.Size();
+    entry.registrant = shared == nullptr || created;
+    static_cast<void>(registeredModules_.TryPushBack(entry)); // 예약했다
+    if (shared != nullptr) {
+        ++shared->providers;
+        shared->registrant = created ? this : shared->registrant;
     }
 
     return Result<void>::Success();
-}
-
-void ScriptRuntime::RollbackEnums(usize first) noexcept {
-    TypeRegistry& types = *types_;
-    while (enums_.Size() > first) {
-        // 방금 등록했고 이 호출의 클래스는 이미 되돌렸다 — 해제 실패는 계약 위반이다.
-        if (auto removed = types.Unregister(enums_[enums_.Size() - 1]->token); !removed) {
-            platform::Fatal("Rollback of a just-registered Sparks enum failed");
-        }
-
-        static_cast<void>(enums_.TryRemoveAt(enums_.Size() - 1));
-    }
-}
-
-void ScriptRuntime::RollbackStructs(usize first) noexcept {
-    TypeRegistry& types = *types_;
-    while (structs_.Size() > first) {
-        detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
-        // 기본값 그림의 분리 상자와 자기 상자 멤버(XF10c)가 struct lease를 쥔다 — 먼저 놓는다(12절
-        // EI2f8e3e2).
-        host_.ReleaseStructImages(record.id);
-        detail::ScriptClassOps::ReleaseSelfLeases(record);
-        // 방금 등록했고 이 호출의 클래스는 이미 되돌렸다 — 해제 실패는 계약 위반이다(함수표가
-        // 해제될 배치를 가리키게 된다).
-        if (auto removed = types.Unregister(record.token); !removed) {
-            platform::Fatal("Rollback of a just-registered Sparks struct failed");
-        }
-
-        host_.RetireStructLayout(record.id);
-        static_cast<void>(structs_.TryRemoveAt(structs_.Size() - 1));
-    }
-}
-
-void ScriptRuntime::RollbackClasses(usize first) noexcept {
-    TypeRegistry& types = *types_;
-    while (classes_.Size() > first) {
-        detail::ScriptClassRecord& record = *classes_[classes_.Size() - 1];
-        // 방금 등록한 타입이라 객체가 없다(탐침은 회수했다) — 해제가 실패하면 함수표가 해제될
-        // 문맥을 가리키게 되므로 계약 위반이다.
-        if (auto removed = types.Unregister(record.token); !removed) {
-            platform::Fatal("Rollback of a just-registered Sparks class failed");
-        }
-
-        shared_[record.shared] = nullptr;
-        share_->RemoveClass(record.shared);
-        session_.ReleaseInitialValues(record.initial);
-        static_cast<void>(classes_.TryRemoveAt(classes_.Size() - 1));
-    }
 }
 
 Result<void> ScriptRuntime::ServiceClasses(Array<ScriptServiceClass>& out) const noexcept {
@@ -5448,60 +5534,6 @@ Result<void> ScriptRuntime::ServiceClasses(Array<ScriptServiceClass>& out) const
                 return pushed;
             }
         }
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> ScriptRuntime::UnregisterClasses() noexcept {
-    TypeRegistry& types = *types_;
-    while (!classes_.IsEmpty()) {
-        detail::ScriptClassRecord& record = *classes_[classes_.Size() - 1];
-        if (auto removed = types.Unregister(record.token); !removed) {
-            return removed;
-        }
-
-        shared_[record.shared] = nullptr;
-        share_->RemoveClass(record.shared);
-        session_.ReleaseInitialValues(record.initial);
-        static_cast<void>(classes_.TryRemoveAt(classes_.Size() - 1));
-    }
-
-    // Sparks struct는 모든 클래스 뒤·enum 앞 등록 역순이다(12절 EI2f8e3d — 바깥 struct가 멤버
-    // struct를 lease로 쥔다). 해제 실패(Busy — 다른 runtime·엔진 쪽이 쥐고 있다)는 enum과 같이 원인
-    // 로그와 함께 돌아간다.
-    while (!structs_.IsEmpty()) {
-        detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
-        host_.ReleaseStructImages(record.id);
-        detail::ScriptClassOps::ReleaseSelfLeases(record);
-        if (auto removed = types.Unregister(record.token); !removed) {
-            // 남는 struct의 자기 상자 변환은 lease를 쓴다 — 되돌린다.
-            detail::ScriptClassOps::AcquireSelfLeases(types, record);
-            Log::Error(detail::LogScriptClass,
-                       "Sparks struct {Struct} could not be unregistered ({Error}); something "
-                       "still holds it - call UnregisterClasses again after releasing it",
-                       record.toolName.View(), ErrorCodeName(removed.Error()));
-            return removed;
-        }
-
-        host_.RetireStructLayout(record.id);
-        static_cast<void>(structs_.TryRemoveAt(structs_.Size() - 1));
-    }
-
-    // Sparks enum은 모든 클래스 뒤 등록 역순이다(12절 EI2f8e2 — 클래스 필드가 붙잡던 의존이
-    // 풀렸다). 해제 실패(Busy — 다른 runtime·엔진 쪽이 그 enum을 의존·lease로 쥐고 있다)면 남은
-    // enum을 둔 채 원인 로그와 함께 돌아간다 — 쥔 쪽을 푼 뒤 다시 부르면 이어서 지운다.
-    while (!enums_.IsEmpty()) {
-        const detail::ScriptEnumRecord& record = *enums_[enums_.Size() - 1];
-        if (auto removed = types.Unregister(record.token); !removed) {
-            Log::Error(detail::LogScriptClass,
-                       "Sparks enum {Enum} could not be unregistered ({Error}); something still "
-                       "holds it - call UnregisterClasses again after releasing it",
-                       record.toolName.View(), ErrorCodeName(removed.Error()));
-            return removed;
-        }
-
-        static_cast<void>(enums_.TryRemoveAt(enums_.Size() - 1));
     }
 
     return Result<void>::Success();

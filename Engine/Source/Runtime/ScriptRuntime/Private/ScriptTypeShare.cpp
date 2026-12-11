@@ -3,6 +3,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
+#include "ScriptClasses.h"
 
 // 공유 등록의 runtime 자리 표와 공유 클래스 번호다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.3절).
 namespace rocks {
@@ -14,15 +16,15 @@ constexpr LogCategory LogScriptTypeShare{"ScriptTypeShare"};
 } // namespace
 
 ScriptTypeShare::ScriptTypeShare(Allocator& allocator, TypeRegistry& types) noexcept
-    : allocator_(&allocator), types_(&types), classes_(allocator) {
+    : allocator_(&allocator), types_(&types), classes_(allocator), modules_(allocator) {
 }
 
 ScriptTypeShare::~ScriptTypeShare() noexcept {
-    if (runtimes_ != 0 || liveClasses_ != 0) {
+    if (runtimes_ != 0 || liveClasses_ != 0 || !modules_.IsEmpty()) {
         Log::Error(LogScriptTypeShare,
-                   "ScriptTypeShare destroyed with {Runtimes} runtimes and {Classes} shared "
-                   "classes left",
-                   runtimes_, liveClasses_);
+                   "ScriptTypeShare destroyed with {Runtimes} runtimes, {Classes} shared classes "
+                   "and {Modules} shared modules left",
+                   runtimes_, liveClasses_, modules_.Size());
         platform::Fatal("ScriptTypeShare destroyed while runtimes or classes still use it");
     }
 }
@@ -113,6 +115,63 @@ void ScriptTypeShare::RemoveClass(uint32 shared) noexcept {
 
     classes_[shared] = TypeId{};
     --liveClasses_;
+}
+
+uint32 ScriptTypeShare::FindClass(TypeId type) const noexcept {
+    for (usize at = 0; at < classes_.Size(); ++at) {
+        if (classes_[at] == type) {
+            return static_cast<uint32>(at);
+        }
+    }
+
+    return NoScriptSharedClass;
+}
+
+detail::ScriptSharedModule* ScriptTypeShare::FindModule(StringView path) const noexcept {
+    for (const UniquePtr<detail::ScriptSharedModule>& module : modules_) {
+        if (module->path.View() == path) {
+            return module.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+uint32 ScriptTypeShare::ModuleProviders(StringView path) const noexcept {
+    const detail::ScriptSharedModule* module = FindModule(path);
+    return module != nullptr ? module->providers : 0;
+}
+
+Result<detail::ScriptSharedModule*>
+ScriptTypeShare::AddModule(StringView path, const sparks::BytecodeModule& bytecode) noexcept {
+    using Out = Result<detail::ScriptSharedModule*>;
+    auto made = UniquePtr<detail::ScriptSharedModule>::TryMake(*allocator_, *allocator_);
+    if (!made || !made.Value()->path.TryAssign(path) || !modules_.TryReserve(modules_.Size() + 1)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    detail::ScriptSharedModule* module = made.Value().Get();
+    platform::MemoryCopy(module->contentHash, bytecode.contentHash, sparks::BytecodeHashBytes);
+    platform::MemoryCopy(module->interfaceHash, bytecode.interfaceHash, sparks::BytecodeHashBytes);
+    static_cast<void>(modules_.TryPushBack(Move(made.Value()))); // 예약했다
+    return Out::Success(module);
+}
+
+void ScriptTypeShare::RemoveModule(detail::ScriptSharedModule* module) noexcept {
+    for (usize at = 0; at < modules_.Size(); ++at) {
+        if (modules_[at].Get() != module) {
+            continue;
+        }
+
+        if (!module->classes.IsEmpty() || !module->structs.IsEmpty() || !module->enums.IsEmpty()) {
+            platform::Fatal("ScriptTypeShare module removed while it still holds registrations");
+        }
+
+        static_cast<void>(modules_.TryRemoveAt(at));
+        return;
+    }
+
+    platform::Fatal("ScriptTypeShare removed an unknown module");
 }
 
 } // namespace rocks
