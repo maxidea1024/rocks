@@ -5,6 +5,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Result.h>
+#include <Meta/PropertyPathSchema.h>
 #include <Prefab/PrefabAsset.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabRevision.h>
@@ -211,5 +212,23 @@ ROCKS_PREFAB_API Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevisio
 ROCKS_PREFAB_API Result<void> ValidatePrefabNodeInfo(Allocator& allocator, Span<const uint8> body,
                                                      Span<const PrefabNodeInfo> nodeInfo,
                                                      AssetDiagnostic* failure = nullptr) noexcept;
+
+// owner(살아 있는 객체)의 path 자리가 본문 → 중첩 참조 행(PrefabCrossReference)으로 담을 수 있는
+// 자리인지다(Docs/Design/Prefab 15.24절 — EncodePrefabBody의 행 만들기와 같은 자리 판정, 값 읽기
+// 대조는 빼고). 거짓인 경우: 빈 경로·MaxPropertyPathSteps 초과, 맨 위 필드가 SceneComponent
+// attachParent, 경로가 owner 스키마로 풀리지 않음, Transient·Required 필드를 지남, 중간 단계가
+// struct 멤버·struct Array 원소가 아니거나 끝이 강한 단일·ObjectRefArray 원소·weak(단일·Array
+// 원소)가 아님, 끝 자리의 weak 여부가 weak와 다름. path는 필드·Index 단계만 받는다(Key 등은 거짓).
+// Apply 준비가 본문 층 항목의 중첩 노드 참조를 분류할 때 쓴다(Docs/Design/Prefab/18-Pf7c1Plan.ko.md
+// 16.29.10절). 소유 스레드 전용이다.
+//
+// 사용 예:
+//   auto rowable = IsPrefabCrossReferenceSlot(registry, access, node, slot.path, slot.weak);
+//   if (rowable && !rowable.Value()) { /* CrossLayer */ }
+//
+// 오류: 할당 실패(그 밖의 풀기 실패는 거짓).
+ROCKS_PREFAB_API Result<bool>
+IsPrefabCrossReferenceSlot(ObjectRegistry& objects, const ObjectAccessContext& access,
+                           ObjectHandle owner, Span<const PathStep> path, bool weak) noexcept;
 
 } // namespace rocks

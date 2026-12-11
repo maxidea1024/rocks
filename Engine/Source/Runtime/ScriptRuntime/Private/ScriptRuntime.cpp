@@ -208,6 +208,17 @@ ScriptRuntime::RegisterLanguageFunction(const ScriptLanguageFunction& function) 
     return host_.AddLanguageFunction(function);
 }
 
+Result<void> ScriptRuntime::RegisterLanguageEvent(const ScriptLanguageEvent& event) noexcept {
+    if (!modules_.IsEmpty()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks language event '{Event}' must be registered before any module is added",
+                   event.name);
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return host_.AddLanguageEvent(event);
+}
+
 Result<void> ScriptRuntime::SetTagDictionary(const tags::TagDictionary* dictionary) noexcept {
     // 링크된 Tag 리터럴 번호는 묶을 때의 사전 것이다(22절 a-D6).
     if (!modules_.IsEmpty() && dictionary != host_.TagDictionary()) {

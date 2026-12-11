@@ -563,7 +563,40 @@ struct ReferenceRewrite {
     Array<PendingReference> pending;
     // 지금 걷는 자리를 감싼 버전이 다른 Record 수다(0이 아니면 바꾼 참조를 따로 센다).
     uint32 mismatchedDepth = 0;
+    // 자리 걷기(Visit 입구)의 콜백이다(null이면 다시 쓰기만 한다).
+    ReferenceSlotVisit visit = nullptr;
+    void* visitUser = nullptr;
+    // 지금 자리까지의 필드 경로다(stepCount는 논리 깊이 — MaxPropertyPathSteps를 넘을 수 있다).
+    PathStep steps[MaxPropertyPathSteps]{};
+    uint32 stepCount = 0;
+    // 필드·Index 단계로 다시 찾을 수 없는 곳(Map 값·Optional·InstancedStruct·이벤트 바인딩)의
+    // 깊이다.
+    uint32 unaddressableDepth = 0;
+    // 다음 RewriteReferenceSlot 자리가 weak인지다(RewriteElement가 정한다).
+    bool weakSlot = false;
 };
+
+// 필드 단계 하나를 경로에 넣는다(넘친 단계는 세기만 한다).
+void PushStep(ReferenceRewrite& state, Guid field) noexcept {
+    if (state.stepCount < MaxPropertyPathSteps) {
+        state.steps[state.stepCount] = PathStep{field, 0, PathSelector::None};
+    }
+
+    ++state.stepCount;
+}
+
+void PopStep(ReferenceRewrite& state) noexcept {
+    --state.stepCount;
+}
+
+// 맨 끝 단계를 배열 원소 index로 둔다(넘친 단계면 아무것도 하지 않는다).
+void SetStepIndex(ReferenceRewrite& state, uint32 index, PathSelector selector) noexcept {
+    if (state.stepCount != 0 && state.stepCount <= MaxPropertyPathSteps) {
+        PathStep& step = state.steps[state.stepCount - 1];
+        step.index = index;
+        step.selector = selector;
+    }
+}
 
 // 모은 자리를 버퍼에 쓴다(걷기가 성공한 뒤 — 실패하면 버퍼는 그대로다).
 void CommitReferences(const ReferenceRewrite& state, Span<uint8> buffer) noexcept {
@@ -606,6 +639,20 @@ Result<void> RewriteReferenceSlot(ReferenceRewrite& state, Span<const uint8> slo
     const uint32 value = LoadLittleEndian<uint32>(slot.Data());
     if (value == 0) {
         return Result<void>::Success();
+    }
+
+    if (state.visit != nullptr) {
+        ReferenceSlotInfo info;
+        info.number = value;
+        info.path = Span<const PathStep>(state.steps, state.stepCount < MaxPropertyPathSteps
+                                                          ? state.stepCount
+                                                          : MaxPropertyPathSteps);
+        info.weak = state.weakSlot;
+        info.addressable = state.unaddressableDepth == 0 && state.stepCount != 0 &&
+                           state.stepCount <= MaxPropertyPathSteps;
+        if (auto visited = state.visit(info, state.visitUser); !visited) {
+            return visited;
+        }
     }
 
     auto mapped = state.map(value, state.user);
@@ -681,7 +728,12 @@ Result<void> RewriteInstancedReferences(ReferenceRewrite& state, Span<const uint
             lease.Error() == ErrorCode::TypeMismatch ? ErrorCode::CorruptData : lease.Error());
     }
 
-    return RewriteSchemaRecord(state, WalkSchema{nullptr, lease.Value().Struct()}, content, depth);
+    // 담긴 struct 안 자리는 필드 경로로 다시 찾을 수 없다(타입이 값마다 다르다).
+    ++state.unaddressableDepth;
+    auto walked =
+        RewriteSchemaRecord(state, WalkSchema{nullptr, lease.Value().Struct()}, content, depth);
+    --state.unaddressableDepth;
+    return walked;
 }
 
 // 이벤트 필드 바인딩 기록(RecordList — ReadRecordEventBindings 형식)의 대상 번호다.
@@ -720,7 +772,11 @@ Result<void> RewriteBindingTargets(ReferenceRewrite& state, Span<const uint8> pa
 
             const FieldView& view = member.Value();
             if (view.id == EventBindingTargetMember && view.wireType == Wire(WireType::U32)) {
-                if (auto rewritten = RewriteReferenceSlot(state, view.payload); !rewritten) {
+                state.weakSlot = false;
+                ++state.unaddressableDepth;
+                auto rewritten = RewriteReferenceSlot(state, view.payload);
+                --state.unaddressableDepth;
+                if (!rewritten) {
                     return rewritten;
                 }
             }
@@ -737,6 +793,7 @@ Result<void> RewriteElement(ReferenceRewrite& state, ValueKind kind, StructView 
     switch (kind) {
     case ValueKind::ObjectReference:
     case ValueKind::WeakObjectReference:
+        state.weakSlot = kind == ValueKind::WeakObjectReference;
         return RewriteReferenceSlot(state, value);
     case ValueKind::Struct:
         return RewriteStructRecord(state, nested, value, depth);
@@ -793,6 +850,7 @@ Result<void> RewriteArrayReferences(ReferenceRewrite& state, const FieldSchema& 
             return Result<void>::Failure(WalkError(element.Error()));
         }
 
+        SetStepIndex(state, index, PathSelector::Index);
         if (auto rewritten =
                 RewriteElement(state, field.element.kind, nested, element.Value(), depth);
             !rewritten) {
@@ -800,6 +858,7 @@ Result<void> RewriteArrayReferences(ReferenceRewrite& state, const FieldSchema& 
         }
     }
 
+    SetStepIndex(state, 0, PathSelector::None);
     return Result<void>::Success();
 }
 
@@ -841,7 +900,10 @@ Result<void> RewriteOptionalReferences(ReferenceRewrite& state, const FieldSchem
     // Optional 내부 값은 길이 prefix 없이 남은 byte 전부다.
     const Span<const uint8> rest(payload.Data() + reader.Position(),
                                  payload.Size() - reader.Position());
-    return RewriteElement(state, field.element.kind, nested, rest, depth);
+    ++state.unaddressableDepth;
+    auto walked = RewriteElement(state, field.element.kind, nested, rest, depth);
+    --state.unaddressableDepth;
+    return walked;
 }
 
 // Map 필드 값이다(값 자리만 — 키는 참조가 될 수 없다).
@@ -883,9 +945,10 @@ Result<void> RewriteMapReferences(ReferenceRewrite& state, const FieldSchema& fi
             return Result<void>::Failure(WalkError(value.Error()));
         }
 
-        if (auto rewritten =
-                RewriteElement(state, field.element.kind, nested, value.Value(), depth);
-            !rewritten) {
+        ++state.unaddressableDepth;
+        auto rewritten = RewriteElement(state, field.element.kind, nested, value.Value(), depth);
+        --state.unaddressableDepth;
+        if (!rewritten) {
             return rewritten;
         }
     }
@@ -951,7 +1014,10 @@ Result<void> RewriteMapValueReferences(ReferenceRewrite& state, const FieldSchem
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    return RewriteElement(state, field.element.kind, nested, value, 0);
+    ++state.unaddressableDepth;
+    auto walked = RewriteElement(state, field.element.kind, nested, value, 0);
+    --state.unaddressableDepth;
+    return walked;
 }
 
 // Record 헤더 schema의 등록 타입 lease다: 객체 타입(Class)이 먼저이고, 아니면 값 struct다.
@@ -1013,10 +1079,12 @@ Result<void> RewriteSchemaFields(ReferenceRewrite& state, const WalkSchema& sche
             continue;
         }
 
-        if (auto rewritten =
-                RewriteFieldReferences(state, owner.fields[index], schema.FieldStruct(index),
-                                       view.wireType, view.payload, depth + 1);
-            !rewritten) {
+        PushStep(state, view.id);
+        auto rewritten =
+            RewriteFieldReferences(state, owner.fields[index], schema.FieldStruct(index),
+                                   view.wireType, view.payload, depth + 1);
+        PopStep(state);
+        if (!rewritten) {
             return rewritten;
         }
     }
@@ -1500,6 +1568,68 @@ Result<usize> RewriteWireValueGuids(Allocator& scratch, uint32 wireType, Span<ui
     return Result<usize>::Success(state.changed);
 }
 
+namespace {
+
+// RewriteRecordReferences·VisitRecordReferenceSlots의 걷기다(state를 준비한 뒤).
+Result<void> WalkRecordReferences(ReferenceRewrite& state, TypeRegistry& types,
+                                  Span<const uint8> bytes) noexcept {
+    auto header = ReadRecordHeader(bytes);
+    if (!header) {
+        return Result<void>::Failure(header.Error());
+    }
+
+    auto lease = AcquireRecordType(types, header.Value().schema);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const WalkSchema schema = lease.Value().Kind() == TypeKind::Struct
+                                  ? WalkSchema{nullptr, lease.Value().Struct()}
+                                  : WalkSchema{&lease.Value(), StructView{}};
+    return RewriteSchemaRecord(state, schema, bytes, 0);
+}
+
+// RewriteUnitReferences·VisitUnitReferenceSlots의 걷기다(state를 준비한 뒤 — 경로 단계를 넣는다).
+Result<void> WalkUnitReferences(ReferenceRewrite& state, const TypeLease& lease,
+                                Span<const Guid> path, ReferenceUnitSlot slot, uint32 wireType,
+                                Span<const uint8> bytes) noexcept {
+    if (path.IsEmpty() || path.Size() > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 경로를 스키마로 푼다(중간 단계는 struct 멤버로 내려간다).
+    WalkSchema schema{&lease, StructView{}};
+    for (usize step = 0;; ++step) {
+        const usize index = schema.FieldIndex(path[step]);
+        if (index == TypeLease::NoField) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        const FieldSchema& field = schema.Schema().fields[index];
+        const StructView nested = schema.FieldStruct(index);
+        PushStep(state, path[step]);
+        if (step + 1 < path.Size()) {
+            if (field.value.kind != ValueKind::Struct || nested.IsEmpty()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            schema = WalkSchema{nullptr, nested};
+            continue;
+        }
+
+        return slot == ReferenceUnitSlot::Whole
+                   ? RewriteFieldReferences(state, field, nested, wireType, bytes, 0)
+                   : RewriteMapValueReferences(state, field, nested, wireType, bytes);
+    }
+}
+
+// 자리 걷기 입구의 번호 콜백이다(바꾸지 않는다).
+Result<uint32> KeepReferenceNumber(uint32 wire, void*) noexcept {
+    return Result<uint32>::Success(wire);
+}
+
+} // namespace
+
 Result<ReferenceRewriteResult> RewriteRecordReferences(Allocator& scratch, TypeRegistry& types,
                                                        Span<uint8> record, ReferenceNumberMap map,
                                                        void* user) noexcept {
@@ -1508,23 +1638,11 @@ Result<ReferenceRewriteResult> RewriteRecordReferences(Allocator& scratch, TypeR
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    const Span<const uint8> bytes(record.Data(), record.Size());
-    auto header = ReadRecordHeader(bytes);
-    if (!header) {
-        return Out::Failure(header.Error());
-    }
-
-    auto lease = AcquireRecordType(types, header.Value().schema);
-    if (!lease) {
-        return Out::Failure(lease.Error());
-    }
-
     ReferenceRewrite state(scratch, types, record.Data(), map, user);
-    const WalkSchema schema = lease.Value().Kind() == TypeKind::Struct
-                                  ? WalkSchema{nullptr, lease.Value().Struct()}
-                                  : WalkSchema{&lease.Value(), StructView{}};
-    if (auto rewritten = RewriteSchemaRecord(state, schema, bytes, 0); !rewritten) {
-        return Out::Failure(rewritten.Error());
+    if (auto walked =
+            WalkRecordReferences(state, types, Span<const uint8>(record.Data(), record.Size()));
+        !walked) {
+        return Out::Failure(walked.Error());
     }
 
     CommitReferences(state, record);
@@ -1537,41 +1655,57 @@ Result<ReferenceRewriteResult> RewriteUnitReferences(Allocator& scratch, TypeReg
                                                      Span<uint8> payload, ReferenceNumberMap map,
                                                      void* user) noexcept {
     using Out = Result<ReferenceRewriteResult>;
-    if (map == nullptr || path.IsEmpty() || path.Size() > MaxPropertyPathSteps) {
+    if (map == nullptr) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 경로를 스키마로 푼다(중간 단계는 struct 멤버로 내려간다).
-    WalkSchema schema{&lease, StructView{}};
-    for (usize step = 0;; ++step) {
-        const usize index = schema.FieldIndex(path[step]);
-        if (index == TypeLease::NoField) {
-            return Out::Failure(ErrorCode::NotFound);
-        }
-
-        const FieldSchema& field = schema.Schema().fields[index];
-        const StructView nested = schema.FieldStruct(index);
-        if (step + 1 < path.Size()) {
-            if (field.value.kind != ValueKind::Struct || nested.IsEmpty()) {
-                return Out::Failure(ErrorCode::InvalidArgument);
-            }
-
-            schema = WalkSchema{nullptr, nested};
-            continue;
-        }
-
-        ReferenceRewrite state(scratch, types, payload.Data(), map, user);
-        const Span<const uint8> bytes(payload.Data(), payload.Size());
-        auto rewritten = slot == ReferenceUnitSlot::Whole
-                             ? RewriteFieldReferences(state, field, nested, wireType, bytes, 0)
-                             : RewriteMapValueReferences(state, field, nested, wireType, bytes);
-        if (!rewritten) {
-            return Out::Failure(rewritten.Error());
-        }
-
-        CommitReferences(state, payload);
-        return Out::Success(state.result);
+    ReferenceRewrite state(scratch, types, payload.Data(), map, user);
+    if (auto walked = WalkUnitReferences(state, lease, path, slot, wireType,
+                                         Span<const uint8>(payload.Data(), payload.Size()));
+        !walked) {
+        return Out::Failure(walked.Error());
     }
+
+    CommitReferences(state, payload);
+    return Out::Success(state.result);
+}
+
+Result<ReferenceRewriteResult> VisitRecordReferenceSlots(Allocator& scratch, TypeRegistry& types,
+                                                         Span<const uint8> record,
+                                                         ReferenceSlotVisit visit,
+                                                         void* user) noexcept {
+    using Out = Result<ReferenceRewriteResult>;
+    if (visit == nullptr) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ReferenceRewrite state(scratch, types, record.Data(), &KeepReferenceNumber, nullptr);
+    state.visit = visit;
+    state.visitUser = user;
+    if (auto walked = WalkRecordReferences(state, types, record); !walked) {
+        return Out::Failure(walked.Error());
+    }
+
+    return Out::Success(state.result);
+}
+
+Result<ReferenceRewriteResult>
+VisitUnitReferenceSlots(Allocator& scratch, TypeRegistry& types, const TypeLease& lease,
+                        Span<const Guid> path, ReferenceUnitSlot slot, uint32 wireType,
+                        Span<const uint8> payload, ReferenceSlotVisit visit, void* user) noexcept {
+    using Out = Result<ReferenceRewriteResult>;
+    if (visit == nullptr) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ReferenceRewrite state(scratch, types, payload.Data(), &KeepReferenceNumber, nullptr);
+    state.visit = visit;
+    state.visitUser = user;
+    if (auto walked = WalkUnitReferences(state, lease, path, slot, wireType, payload); !walked) {
+        return Out::Failure(walked.Error());
+    }
+
+    return Out::Success(state.result);
 }
 
 Result<WireNumberScan> ScanWireNumbers(Allocator& scratch, uint32 wireType,

@@ -24,41 +24,63 @@ enum class ExpandRowSlot : uint8 {
 
 // 풀린 필드 사슬로 행 자리를 가른다: 중간 단계는 struct 필드(index 없음)나 원소가 struct인 Array의
 // 원소(index 있음)만 되고, 끝은 강한 단일·ObjectRefArray 원소·weak(단일·Array 원소)다.
-inline ExpandRowSlot ExpandClassifyRow(const PathFieldChain& chain,
-                                       const PrefabCrossReference& row) noexcept {
+// steps는 단계 수, indexed(i)는 i번 단계가 원소 index인지다.
+template <class Indexed>
+ExpandRowSlot ExpandClassifyChain(const PathFieldChain& chain, usize steps,
+                                  Indexed indexed) noexcept {
     const usize count = chain.count;
-    if (count == 0 || count != row.path.Size()) {
+    if (count == 0 || count != steps) {
         return ExpandRowSlot::Mismatch;
     }
 
     for (usize index = 0; index + 1 < count; ++index) {
         const FieldSchema& field = *chain.fields[index];
-        const bool indexed = row.path[index].indexed;
-        const bool member = field.value.kind == ValueKind::Struct && !indexed;
+        const bool elementStep = indexed(index);
+        const bool member = field.value.kind == ValueKind::Struct && !elementStep;
         const bool element = field.value.kind == ValueKind::Array &&
-                             field.element.kind == ValueKind::Struct && indexed;
+                             field.element.kind == ValueKind::Struct && elementStep;
         if (!member && !element) {
             return ExpandRowSlot::Mismatch;
         }
     }
 
     const FieldSchema& last = *chain.fields[count - 1];
-    const bool indexed = row.path[count - 1].indexed;
+    const bool lastIndexed = indexed(count - 1);
     const bool array = last.value.kind == ValueKind::Array;
-    if (!indexed && last.value.kind == ValueKind::ObjectReference) {
+    if (!lastIndexed && last.value.kind == ValueKind::ObjectReference) {
         return ExpandRowSlot::Strong;
     }
 
-    if (indexed && array && last.element.kind == ValueKind::ObjectReference) {
+    if (lastIndexed && array && last.element.kind == ValueKind::ObjectReference) {
         return ExpandRowSlot::StrongElement;
     }
 
-    if ((!indexed && last.value.kind == ValueKind::WeakObjectReference) ||
-        (indexed && array && last.element.kind == ValueKind::WeakObjectReference)) {
+    if ((!lastIndexed && last.value.kind == ValueKind::WeakObjectReference) ||
+        (lastIndexed && array && last.element.kind == ValueKind::WeakObjectReference)) {
         return ExpandRowSlot::Weak;
     }
 
     return ExpandRowSlot::Mismatch;
+}
+
+// 행 단계 대신 PathStep 사슬로 가른다(Index selector가 원소 단계 — 그 밖 selector는 Mismatch).
+inline ExpandRowSlot ExpandClassifyPath(const PathFieldChain& chain,
+                                        Span<const PathStep> path) noexcept {
+    for (const PathStep& step : path) {
+        if (step.selector != PathSelector::None && step.selector != PathSelector::Index) {
+            return ExpandRowSlot::Mismatch;
+        }
+    }
+
+    return ExpandClassifyChain(chain, path.Size(), [&path](usize index) noexcept {
+        return path[index].selector == PathSelector::Index;
+    });
+}
+
+inline ExpandRowSlot ExpandClassifyRow(const PathFieldChain& chain,
+                                       const PrefabCrossReference& row) noexcept {
+    return ExpandClassifyChain(chain, row.path.Size(),
+                               [&row](usize index) noexcept { return row.path[index].indexed; });
 }
 
 // 행 정렬의 Guid 비교다(high, low 순).

@@ -31,6 +31,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Time/DateTime.h>
+#include <Config/ConfigContext.h>
 #include <Localization/Loc.h>
 #include <Progress/ProgressHub.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
@@ -88,6 +89,11 @@ constexpr StringView ProjectsSelfTestMissingDirectory =
     "Saved/RocksStrata/SelfTestProject/MissingProject";
 constexpr StringView ProjectsSelfTestMissingName = "MissingProject";
 constexpr StringView ProjectsSelfTestName = "SelfTestProject";
+// 설정 문맥 검사가 출처를 보는 엔진 설정(TraceControl `TracePresets.default` — 엔진 Engine.json5가
+// 늘 정한다)이다.
+constexpr StringView SettingsSelfTestBranch = "Engine";
+constexpr StringView SettingsSelfTestSection = "TracePresets";
+constexpr StringView SettingsSelfTestField = "default";
 // 다시 빌드 창 검사의 가짜 모듈 수(목록 규칙의 상한을 넘게)와 제목 줄 표본 높이(창 픽셀)다.
 constexpr usize ProjectRebuildSelfTestModules = 22;
 constexpr uint32 TitleBarSampleRows = 28;
@@ -1026,6 +1032,35 @@ void CheckProjectRebuildWindow(Allocator& allocator, ui::UiWindowSet& windows,
            "Open Without Game Modules closes the project rebuild window");
 }
 
+// 설정 문맥 검사다(30.4절 9 ST7e1). 호스트가 설정 문맥을 넘겼고 엔진 설정 `TracePresets.default`의
+// 출처가 있는지 본다. self-test 프로젝트(엔진 전용과 같은 층)는 맨 위 출처가 엔진 층이고, 인자로 준
+// 프로젝트는 엔진 층이거나 프로젝트 층이다(그 프로젝트 `Config/Engine.json5`가 고쳤으면 —
+// 출처를 Info로 남긴다).
+void CheckSettings(Allocator& allocator, config::ConfigContext* settings, bool scratchProject,
+                   const auto& expect) noexcept {
+    expect(settings != nullptr, "the host gives the shell its settings");
+    if (settings == nullptr) {
+        return;
+    }
+
+    Array<config::ConfigSourceRef> sources(allocator);
+    const bool read = settings
+                          ->GetSources(SettingsSelfTestBranch, SettingsSelfTestSection,
+                                       SettingsSelfTestField, sources)
+                          .IsOk();
+    expect(read && !sources.IsEmpty(), "the trace preset setting has a source");
+    if (!read || sources.IsEmpty()) {
+        return;
+    }
+
+    const config::ConfigSourceRef& top = sources[sources.Size() - 1];
+    const bool project = top.layer == config::ConfigLayer::Project;
+    Log::Info(LogEditorFramework, "The trace preset setting comes from the {Layer} layer: {Source}",
+              project ? StringView("project") : StringView("engine"), top.sourceName);
+    expect(top.layer == config::ConfigLayer::Engine || (!scratchProject && project),
+           "the trace preset setting comes from the engine or the opened project");
+}
+
 // Projects 검사다(30.4절 8 ST7c3). File 맨 앞 묶음에 Open Project...·Recent Projects 하위 메뉴(동적
 // 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로 읽어 self-test 기술자(있음)와
 // 없는 기술자 둘을 넣은 뒤 패널을 연다. 행 수·없음 표시·단추 상태를 보고 캡처를
@@ -1172,7 +1207,7 @@ void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& 
 void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                  const ShellContent& content, const PanelRegistry& panels,
                  ShellExtensions& extensions, ShellAssets& assets, bool scratchProject,
-                 const auto& expect) noexcept {
+                 StringView selfTestType, const auto& expect) noexcept {
     EditorAssetSession& session = assets.Session();
     expect(session.IsOpen() && !session.IsEngineOnly(), "the asset session is open with a project");
     expect(session.IsOpen() && !session.Layout().ContentDirectory(AssetMount::Engine).IsEmpty(),
@@ -1185,6 +1220,11 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
     };
     expect(hasType(LevelAssetToolName), "the shell type session has the level asset type");
     expect(hasType(PrefabAssetToolName), "the shell type session has the prefab asset type");
+    // 게임 타입(30.4절 9 ST7e2)은 게임 모듈이 에셋 타입 세션보다 먼저 시작해 등록됐어야 한다.
+    if (!selfTestType.IsEmpty()) {
+        expect(hasType(selfTestType), "the shell type session has the given game type");
+    }
+
     expect(extensions.PanelCount() != 0, "a feature module registered a panel extension");
     const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
         ShellImage image(allocator);
@@ -1193,7 +1233,8 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
     };
     expect(extensions.RunSelfChecks(*content.area,
                                     {.scratchProject = scratchProject,
-                                     .capture = PanelSelfCheckCapture::CreateLambda(capture)}),
+                                     .capture = PanelSelfCheckCapture::CreateLambda(capture),
+                                     .selfTestType = selfTestType}),
            "the panel extension checks pass");
     // 부품 갤러리 쪽 검사다(29장 ST6e1): Tool Parts 탭을 앞으로 내고 쪽마다 골라 selfCheck를
     // 부른다.
@@ -1206,7 +1247,8 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
                "the parts gallery shows the hint only without pages");
         expect(gallery->RunSelfChecks({.scratchProject = scratchProject,
                                        .capture = PanelSelfCheckCapture::CreateLambda(capture),
-                                       .panels = &panels}),
+                                       .panels = &panels,
+                                       .selfTestType = selfTestType}),
                "the parts gallery page checks pass");
     }
 }
@@ -1221,7 +1263,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
                        ShellFileNotices& fileNotices, ShellProgress& progress,
                        const ShellElementTree& elementTree, RecentProjects& recent,
-                       ShellProjectSwitch& projectSwitch, bool scratchProject,
+                       ShellProjectSwitch& projectSwitch, config::ConfigContext* settings,
+                       StringView selfTestType, bool scratchProject,
                        const SharedPtr<ui::TextShaper>& shaper) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
@@ -1250,7 +1293,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, outputLog, logs, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
-                expect);
+                selfTestType, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     CheckKeyboardShortcuts(allocator, windows, primary, content, panels, commands, levels,
@@ -1264,8 +1307,15 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckProgressWindow(allocator, windows, content, progress, expect);
     CheckUiPump(windows, progress, expect);
     CheckProjectRebuildWindow(allocator, windows, content, shaper, expect);
-    CheckProjects(allocator, windows, primary, content, panels, menus, recent, projectSwitch,
-                  expect);
+    CheckSettings(allocator, settings, scratchProject, expect);
+    // Projects 검사는 self-test 프로젝트 폴더에 최근 목록 파일을 쓰므로 그 프로젝트에서만 한다(23장
+    // STD58과 같다 — 인자로 준 프로젝트면 그 폴더가 없다).
+    if (scratchProject) {
+        CheckProjects(allocator, windows, primary, content, panels, menus, recent, projectSwitch,
+                      expect);
+    } else {
+        Log::Info(LogEditorFramework, "The Projects panel checks are skipped on a user project");
+    }
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");
