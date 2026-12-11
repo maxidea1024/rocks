@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -11,10 +12,16 @@
 
 namespace rocks::ui {
 
+namespace {
+
+constexpr LogCategory LogTextEntryPopup{"UiFramework.TextEntryPopup"};
+
+} // namespace
+
 TextEntryPopup::TextEntryPopup(Allocator& allocator, SharedPtr<TextShaper> shaper,
                                Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      style_(DefaultMenuStyle()), error_(allocator) {
+      style_(DefaultMenuStyle()) {
 }
 
 TextEntryPopup::~TextEntryPopup() noexcept = default;
@@ -70,7 +77,7 @@ Result<void> TextEntryPopup::Initialize(Args&& args) noexcept {
     // 글자를 고치면 검사를 다시 한다(UE OnVerifyTextChanged — 오류가 바로 사라지거나 생긴다).
     editor.SetOnTextChanged(
         Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
-            ShowError(verify_.IsBound() ? verify_.Execute(text) : StringView{});
+            ShowError(verify_.IsBound() ? verify_.Execute(text) : Text());
         }));
     initialized_ = true;
     InvalidateLayout();
@@ -81,8 +88,8 @@ EditableTextBox* TextEntryPopup::Box() const noexcept {
     return box_.Get();
 }
 
-StringView TextEntryPopup::ErrorText() const noexcept {
-    return error_.View();
+const Text& TextEntryPopup::ErrorText() const noexcept {
+    return error_;
 }
 
 void TextEntryPopup::HandleCommitted(StringView text, bool enter) noexcept {
@@ -90,9 +97,10 @@ void TextEntryPopup::HandleCommitted(StringView text, bool enter) noexcept {
         return;
     }
 
-    const StringView problem = verify_.IsBound() ? verify_.Execute(text) : StringView{};
-    ShowError(problem);
-    if (!problem.IsEmpty()) {
+    Text problem = verify_.IsBound() ? verify_.Execute(text) : Text();
+    const bool rejected = !problem.IsEmpty();
+    ShowError(Move(problem));
+    if (rejected) {
         return;
     }
 
@@ -101,16 +109,20 @@ void TextEntryPopup::HandleCommitted(StringView text, bool enter) noexcept {
     committed_.ExecuteIfBound(text);
 }
 
-void TextEntryPopup::ShowError(StringView message) noexcept {
-    if (message == error_.View() || !box_) {
+void TextEntryPopup::ShowError(Text message) noexcept {
+    // 같은 문구(둘 다 없음이거나 Text::IsIdentical)면 상자를 건드리지 않는다. 빈 Text는 지우기다.
+    if (!box_ || (message.IsEmpty() && error_.IsEmpty()) || message.IsIdentical(error_)) {
         return;
     }
 
-    if (!error_.TryAssign(message)) {
-        error_.Clear();
+    // 상자가 받아들였을 때만 바꾼다 — 실패하면 다음에 같은 문구로 다시 시도한다.
+    if (auto shown = box_->SetError(message); !shown) {
+        Log::Warning(LogTextEntryPopup, "The text entry error could not be shown ({Error})",
+                     ErrorCodeName(shown.Error()));
+        return;
     }
 
-    (void)box_->SetError(Text::FromValue(error_.View()));
+    error_ = Move(message);
 }
 
 void TextEntryPopup::ApplyStyles(const UiHostServices& host) noexcept {

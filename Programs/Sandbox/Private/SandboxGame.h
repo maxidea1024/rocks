@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SandboxShowcase.h"
+
 #include <Gameplay/GameInstanceClient.h>
 #include <Object/AssetId.h>
 #include <World/World.h>
@@ -18,7 +20,8 @@ struct SandboxGame {
     // NavigationWorldSubsystem)다.
     static constexpr rocks::usize WorldSubsystemCount = 6;
 
-    explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {}) noexcept;
+    explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
+                         SandboxShowcase selected = SandboxShowcase::None) noexcept;
 
     // config.worldSubsystems가 자기 멤버를 가리키므로 복사하지 않는다.
     SandboxGame(const SandboxGame&) = delete;
@@ -29,6 +32,7 @@ struct SandboxGame {
     rocks::GameInstanceConfig config;
     rocks::AssetId previewMesh;
     rocks::Transform previewPlacement;
+    SandboxShowcase showcase = SandboxShowcase::None;
 };
 
 // SandboxPawn 등을 엔진 TypeRegistry에 등록한다(EngineConfig::registerTypes).

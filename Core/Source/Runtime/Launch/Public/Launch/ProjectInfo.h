@@ -14,9 +14,11 @@ enum class ProjectModulesState : uint8 {
     None,
     // 프로젝트 manifest를 로더 표에 붙였다(게임 모듈이 단계에 따라 시작한다).
     Attached,
-    // 기술자에 모듈이 없어 manifest가 필요 없다.
+    // 기술자와 켠 프로젝트 플러그인에 모듈이 없어 manifest가 필요 없다(켠 엔진 플러그인은 실행 파일
+    // manifest plugins에 있다).
     NoCodeModules,
-    // 붙이지 못했다(report에 이유). 로더 표는 엔진 모듈만이다.
+    // 붙이지 못했거나 플러그인이 빌드와 다르다(report에 이유 — 플러그인 대조는 단계 "Plugins",
+    // Docs/Design/RocksStrata 30.4절 5 ST7b2d). 로더 표는 엔진 모듈만이다.
     Failed,
 };
 
@@ -30,11 +32,12 @@ struct ProjectInfo {
     StringView directory{};
     StringView name{};
     ProjectModulesState modules = ProjectModulesState::None;
-    // 붙인 프로젝트 manifest 경로다(Attached·Failed에서 채운다).
+    // 붙인 프로젝트 manifest 경로다(Attached와 붙이기의 Failed에서 채운다).
     StringView manifestPath{};
     // 붙인 모듈 수다(Attached).
     usize attachedModules = 0;
-    // Failed의 이유다(ModuleLoader::TryAttachManifest report).
+    // Failed의 이유다(ModuleLoader::TryAttachManifest report 또는 모듈 없는 프로젝트의 엔진 플러그인
+    // 대조 — 코드 Incompatible·단계 "Plugins").
     ModuleLoadReport report{};
 };
 

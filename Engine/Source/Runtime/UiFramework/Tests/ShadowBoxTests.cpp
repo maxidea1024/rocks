@@ -283,10 +283,14 @@ TEST(UiFramework_ShadowBoxContentRecapturesOnlyWhenTheMaskChanges) {
     REQUIRE(box.Paint(list, 0));
     CHECK((list.Boxes()[0].color == recolored.color.value));
 
-    // 비활성은 OnPaint가 본 값을 다음 캡처가 쓴다.
+    // 비활성은 OnPaint가 본 값을 다음 캡처가 쓴다. 마스크가 비활성으로 기록되므로 그림자 상자에는
+    // 비활성 효과를 다시 곱하지 않는다(자식은 창에서 한 번 옅다 — 45.7절 SH-F1 4항).
     box.SetEnabled(false);
     list.Clear();
     REQUIRE(box.Paint(list, 0));
+    REQUIRE(list.Boxes().Size() == 2);
+    CHECK(list.Boxes()[0].color.a == recolored.color.value.a);
+    CHECK(math::Abs(list.Boxes()[1].color.a - DisabledEffectOpacity) < 1e-6f);
     REQUIRE(bench.Record(4));
     CHECK(bench.buffer.Passes().Size() == 2);
 
