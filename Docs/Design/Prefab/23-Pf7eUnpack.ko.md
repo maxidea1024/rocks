@@ -26,7 +26,7 @@ Unity(`PrefabUtility.UnpackPrefabInstance(root, PrefabUnpackMode, InteractionMod
 - **U1 — 완전 풀기 먼저, 한 층 풀기는 PF7e3**: PF7e1·PF7e2의 Unpack은 인스턴스와 그 안 중첩 인스턴스를 모두 푼다(Unity `Completely`, UE `Levels` 무한).
   - 지금 배치 형식으로는 한 층 풀기가 Entity를 지키지 못한다. 안쪽 중첩 N의 노드 Entity는 `Derive(I, AddressEntity([N], X))` = `Derive(I, Derive(N, X))`다. instanceGuid 하나 J로 `Derive(J, X)`가 이 값이 되게 할 수 없다(파생 식 12.4·15.2절 — 합성 `Derive(Derive(I, N), X)`와도 다르다).
   - 파생이 합성형이므로 배치 기록에 파생 기준을 더하면 된다. 안쪽 N을 "파생 기준 (I, [N])을 가진 추적 인스턴스"로 남기고, 노드 Entity를 `Derive(I, AddressEntity([N] ++ path, X))`로 계산한다. I의 override 가운데 [N, …] 주소 항목은 접두를 떼어 N의 새 기록으로 옮긴다.
-  - 이것이 **PF7e3(한 층 풀기 — Unity `OutermostRoot`, UE `Levels = 1`)**이다. 배치 기록 `entityBase`, spawn·수집·저장·복제(PF5g)의 파생 기준 처리가 필요하므로 PF7e2 뒤에 상세를 적고 구현한다. 그때 기본 동작을 한 층 풀기로 할지도 정한다(UE·Unity 기본은 한 층).
+  - 이것이 **PF7e3(한 층 풀기 — Unity `OutermostRoot`, UE `Levels = 1`)**이다. 상세는 16.33절([24-Pf7e3OneLevel](24-Pf7e3OneLevel.ko.md))이다 — 파생 기준은 배치 칸 `entityFrame`, 기본 모드는 한 층(`Outermost`)이다.
 - **U2 — 대상과 단계**:
   - PF7e1은 편집 World의 레벨 배치 추적 인스턴스다.
   - PF7e2는 prefab 편집 세션의 중첩 인스턴스(`Nested()` 원소)다. 풀린 노드가 prefab 본문 노드가 되어 NodeGuid와 다른 인스턴스 override 주소가 함께 바뀐다(16.32.6절 — 주소 별칭 표로 잇는다).
