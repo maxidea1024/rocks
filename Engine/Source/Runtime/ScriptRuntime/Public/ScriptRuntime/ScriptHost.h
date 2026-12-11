@@ -776,9 +776,14 @@ private:
     // 할당 실패는 call.Fail(OutOfMemory)까지 하고 거짓이다.
     bool ReadArgument(sparks::VmHostCall& call, const ValueType& type, WindowCursor& cursor,
                       FieldValue& out) noexcept;
-    // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열 버퍼).
+    // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열·Text 버퍼).
     sparks::VmFaultKind WriteResult(sparks::VmHostCall& call, const ValueType& type,
                                     const FieldValue& value) noexcept;
+    // Buf 값(type이 Utf8String·Text)의 새 버퍼다. value가 null이면 0 값(빈 문자열·null Text)이다.
+    Result<sparks::VmBuffer*> BufferOfValue(sparks::VmExecution& execution, const ValueType& type,
+                                            const FieldValue* value) noexcept;
+    // BufferOfValue 실패의 결과다: OutOfMemory는 call.Fail 뒤 None, 그 밖은 계약 위반이다.
+    static sparks::VmFaultKind BufferFault(sparks::VmHostCall& call, ErrorCode error) noexcept;
     // World 파괴 지연 대상인지다(query가 없으면 거짓).
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
     // 파괴 대기 object가 파괴 대기인 other(VM handle — 0이면 거짓)와 같은 수명 묶음인지다.
