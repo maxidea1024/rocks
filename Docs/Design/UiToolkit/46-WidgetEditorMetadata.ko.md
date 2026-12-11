@@ -1,6 +1,6 @@
 ## 46. Widget 편집 메타 이관(CU1f-UI)
 
-- 상태: 개정 2(2026-12-11 — 교차검증 반영: 적용 순서 기반 먼저, 기본값은 UE 생성자 값과 예외 표, 터치 방식 enum 따로, 방향·공간 bool도 enum, 가로·세로 정렬 enum 둘, 바이너리·쿠킹 재생성). 개정 1(2026-12-11 — 설계)
+- 상태: 개정 4(2026-12-11 — WM1 리뷰 반영: 글 상자·제목 줄 영역 자르기 Inherit, UserWidget·HardwareVisibility SelfHitTestInvisible, ApplyVisibility hook, Visible로 바뀌는 글·스로버·PostBufferUpdate 기록). 개정 3(2026-12-11 — WM1 구현 기록 46.6절, 이름 바뀐 필드 목록 정정, ScrollBox 배치 토글, DynamicEntryBox 자르기). 개정 2(2026-12-11 — 교차검증 반영: 적용 순서 기반 먼저, 기본값은 UE 생성자 값과 예외 표, 터치 방식 enum 따로, 방향·공간 bool도 enum, 가로·세로 정렬 enum 둘, 바이너리·쿠킹 재생성). 개정 1(2026-12-11 — 설계)
 - 관련: [편집 메타](../EditorMetadata/README.ko.md) 4.5절 이관(CU1f), [5장 이관 기록](../EditorMetadata/05-Migration/README.ko.md), 7.3절 (a) 노출·편집 위치, 21.5a절 Widget 층 형식.
 
 UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인다. 이 세 모듈은 UI 세션 몫이다(2026-12-07 CU1f 분담). 근거 표(필드마다 UE 5.8 `UPROPERTY` 파일·행)는 EditorMetadata 5.34절부터 적는다. 필드 주석에는 근거를 적지 않는다(4.5절 원칙).
@@ -63,7 +63,7 @@ UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인�
    - `visibility_`·`clipToBounds_`는 255일 때 Element 기본값을 둔다. UE는 이 표지 없이 Widget 클래스 생성자가 기본값을 정한다(`Runtime/UMG/Private/Components/*.cpp`의 `SetVisibilityInternal`·`SetClipping`). Rocks도 같게 한다.
    - **적용 순서를 UE와 같게 바꾼다.** 지금 `Widget`은 하위 클래스 `ApplyProperties`를 먼저 부르고 기반 값(가시성·자르기·커서)을 뒤에 넣는다(`UiWidget/Private/Core/Widget.cpp:36-52`). UE `UWidget::SynchronizeProperties`는 기반 값을 먼저 넣고(UMG `Widget.cpp:1483`), 하위 클래스는 `Super::` 뒤에 자기 값을 넣는다. 표지를 없애면 기반 값이 늘 들어가므로 순서를 바꾸지 않으면 하위 클래스가 정한 값을 덮는다. 그래서 기반 값을 `ApplyProperties`보다 먼저 넣는다.
    - 하위 클래스가 실행 중에 가시성을 정하는 곳은 기반 값 뒤에 다시 넣는다.
-     - `HardwareVisibilityWidget`(`UiScreens/Private/HardwareVisibilityWidget.cpp:16-21` — 장치 마스크에 따라 `Visible` 또는 `hiddenMode`): 순서가 바뀌면 자기 `ApplyProperties`가 기반 값 뒤에 들어가므로 그대로 맞다. UE CommonUI는 위젯 속성 자체를 바꾼다(`CommonHardwareVisibilityBorder.cpp:50`). Rocks는 저장 값(`visibility`)을 바꾸지 않고 만든 Element에만 넣는다(장치는 실행 환경이라 에셋 값이 아니다).
+     - `HardwareVisibilityWidget`(장치 마스크에 따라 보임·`hiddenMode`): `Widget`의 virtual `ApplyVisibility`(Element를 만들 때와 `SetVisibility`가 부른다)를 재정의한다. 보일 때는 이 위젯의 `visibility` 저장 값을 쓰고, 생성자 기본은 `SelfHitTestInvisible`이다(UE `CommonHardwareVisibilityBorder` `VisibleType` 기본 — 14행). UE CommonUI는 위젯 속성 자체를 바꾼다(`CommonHardwareVisibilityBorder.cpp:50`). Rocks는 저장 값을 바꾸지 않고 만든 Element에만 넣는다(장치는 실행 환경이라 에셋 값이 아니다). `hiddenMode`가 `Hidden`·`Collapsed`가 아니면 `Collapsed`로 두고 Warning을 한 번 남긴다.
      - `SpacerWidget`(`SpacerWidget.cpp:33`이 `HitTestInvisible`을 넣는다): UE처럼 생성자 기본값으로 옮기고 `ApplyProperties`에서 뺀다(UE `Spacer.cpp:20` `SelfHitTestInvisible`).
    - **기본값은 UE 생성자 값을 따른다.** `Widget` 필드 기본값은 `Visible`·`Inherit`이고, UE 생성자가 다른 값을 주는 클래스는 Rocks 대응 클래스 생성자에서 같은 값을 준다. Rocks Element가 스스로 정한 값과 다르면 Widget 값이 이긴다(Widget이 늘 넣는다). 그래서 Element가 기능에 자르기를 쓰는 곳만 예외로 둔다(아래 표).
 
@@ -78,8 +78,10 @@ UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인�
      | NamedSlot:21·InvalidationBox:21 | `NamedSlotWidget`·`CachePanelWidget` |
      | DynamicEntryBoxBase:22 | `DynamicEntryBoxBaseWidget` |
      | RichTextBlock:53·BackgroundBlur:30·Spacer:20 | `RichTextBlockWidget`·`BackgroundBlurWidget`·`SpacerWidget` |
+     | UserWidget:100 | `UserWidget`(`Screen` 포함) |
 
      - 그 밖은 `Visible`이다. `ImageWidget`도 UE `UImage`처럼 `Visible`이다(Rocks `Image` Element는 스스로 `SelfHitTestInvisible` — `UiFramework/Private/Controls/Image.cpp:18`. Widget 값이 이긴다). 그림 위 클릭은 부모로 올라가므로(UE와 같은 이벤트 경로) 버튼 안 그림은 그대로 눌린다. 구현 때 hit 시험으로 확인한다.
+     - 같은 이유로 Element가 스스로 hit에서 빠지던 `TextLabelWidget`(`TextLabel.cpp:65` SelfHitTestInvisible)·`ThrobberWidget`·`CircularThrobberWidget`(`ActivityIndicator.cpp:20` HitTestInvisible)·`PostBufferUpdateWidget`(`PostBufferUpdate.cpp:68` HitTestInvisible)도 `Visible`이 된다. UE `UTextBlock`·`UThrobber`·`UCircularThrobber`·`UPostBufferUpdate` 생성자도 가시성을 정하지 않으므로 UE와 같다. 형제 위에 겹친 글은 아래 클릭을 받는다(UE와 같은 동작 — 통과시키려면 `SelfHitTestInvisible`로 둔다). 시험 `UiWidget_TextLabelOverSiblingTakesClicksLikeUe`.
      - 대응 UE 클래스가 없는 Rocks 패널(`GlassGroupWidget`·`ShadowBoxWidget`·`OffscreenLayerWidget`·`Screen*` 컨테이너)은 같은 성격의 UE 패널(내용만 담는 틀)처럼 `SelfHitTestInvisible`이다. `OffscreenLayerWidget`은 UE `URetainerBox`(21행 `Visible`)에 대응하므로 `Visible`이다.
 
      | 기본 자르기 `ClipToBounds` | 근거 |
@@ -87,8 +89,8 @@ UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인�
      | `ScrollBoxWidget` | UE ScrollBox:36 |
      | `ListViewBaseWidget`(List·Tile·Tree) | UE ListViewBase:20 |
      | `EditableTextWidget`·`MultiLineEditableTextWidget` | UE EditableText:59·MultiLineEditableText:38 |
-     | `EditableTextBoxWidget`·`MultiLineEditableTextBoxWidget` | Rocks 예외 — 상자 Element가 안쪽 글 영역을 자른다(`EditableTextPresentation.cpp:40`). 상자 자체는 UE처럼 `Inherit`이고 안쪽 자르기는 Element 내부 요소라 Widget 값과 무관하다(구현 때 확인) |
-     | `ExpandableAreaWidget`·`CarouselWidget`·`MarkdownWidget`·`WindowTitleBarAreaWidget` | Rocks 예외 — 이 Element들은 기능(펼침 애니메이션·밀기·스크롤·제목 줄)에 자기 자르기를 쓴다(`SetClipToBounds(true)` — ExpandableArea·Carousel·MarkdownView·WindowTitleBar). UE는 같은 자르기를 안쪽 Slate 위젯이 한다. Widget 값 `Inherit`이 그것을 끄지 않게 생성자 기본값을 `ClipToBounds`로 둔다 |
+     | (`EditableTextBoxWidget`·`MultiLineEditableTextBoxWidget`은 `Inherit`) | 글 칸 클래스를 물려받지만 생성자가 UE처럼 `Inherit`으로 되돌린다. 안쪽 글 영역은 상자 Element가 스스로 자른다(`EditableTextPresentation.cpp:40` — Element 내부 요소라 Widget 값과 무관) |
+     | `ExpandableAreaWidget`·`CarouselWidget`·`MarkdownWidget` | Rocks 예외 — 이 Element들은 기능(펼침 애니메이션·밀기·스크롤)에 자기 자르기를 쓴다(`SetClipToBounds(true)` — ExpandableArea·Carousel·MarkdownView). UE는 같은 자르기를 안쪽 Slate 위젯이 한다. Widget 값 `Inherit`이 그것을 끄지 않게 생성자 기본값을 `ClipToBounds`로 둔다. `WindowTitleBarAreaWidget`은 루트 Element(`WindowTitleBarArea`)가 자르지 않으므로(제목 글 자르기는 다른 Element `WindowTitleBar`의 안쪽 요소) UE처럼 `Inherit`이다 |
 
    - `cursorOverride_`(255 = 덮지 않음)는 UE처럼 토글(`overrideCursor`, `InlineToggle`)과 값(`cursor`, `EnableIf = "overrideCursor"`)으로 나눈다. 토글이 꺼져 있으면 Element 커서를 건드리지 않는다(UE `bOverride_Cursor`와 같다).
    - `WidgetClipping`은 Element가 다룰 수 있는 두 값만 둔다. UE의 `ClipToBoundsWithoutIntersecting`·`ClipToBoundsAlways`·`OnDemand`는 Rocks에 없는 기능이라 5장 비고에 적는다. `Inherit`이 `false`(자르지 않음)이다. UE `Inherit`도 자기 경계로 자르지 않고 부모 clip만 따른다.
@@ -97,7 +99,7 @@ UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인�
 3. **직렬화**
    - 텍스트 JSON은 반영 enum을 enumerator 이름으로 쓴다(`ReflectionText/Private/TextJsonExport.cpp:521-525`, Flags는 이름 배열). 숫자로 저장된 갤러리·시험 WidgetAsset은 함께 고친다. 하위 호환 읽기는 두지 않는다.
    - 바이너리 그래프 저장은 필드 종류가 `uint8`·bool → Enum으로 바뀌어 옛 기록을 읽지 못한다. 쿠킹된 WidgetAsset(갤러리 콘텐츠·TestContent)은 다시 쿠킹한다.
-   - 필드 이름이 바뀌는 것은 `cursorOverride` → `overrideCursor`·`cursor`뿐이다. `ids add --field`로 새 필드를 등록하고 옛 필드는 `ids retire`한다.
+   - 이름이 바뀌는 필드: `clipToBounds` → `clipping`, `cursorOverride` → `overrideCursor`·`cursor`, `vertical`·`horizontal`(Slider·StackBox·ScrollBar·ScrollBox) → `orientation`, `screenSpace` → `space`. `ScrollBoxWidget.scrollbarPlacement`(값 + 1, 0 = 정하지 않음)도 cursor처럼 토글 `overrideScrollbarPlacement`과 값으로 나눈다. `ids add --field`로 새 필드를 등록하고 옛 필드는 `ids retire`한다.
 
 ### 46.3 지정자 규칙
 
@@ -135,3 +137,39 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 - Widget setter를 `ROCKS_SETTER` + `Apply`로 바꾼다. 그러면 Inspector 편집이 열린다. WidgetAsset Designer(Strata) 때 한다.
 - Widget 스타일(`ButtonStyle` 등) 노출은 UWS 테마 작업 몫이다.
 - `WidgetClipping`의 UE 나머지 값(교차 없는 자르기·항상·필요 시)은 Element 기능이 생기면 더한다.
+- `TextLayoutWidget.clipText`는 글 Element 자르기를 따로 넣어 기반 `clipping`과 겹친다(하위 클래스 값이 이긴다). WM4에서 하나로 합칠지 정한다. 지금은 `SetClipToBounds`가 살아 있는 Element에는 들어가지만 다시 만들면 `clipText` 값으로 돌아간다.
+
+### 46.6 기록
+
+| 단계 | 상태 |
+|---|---|
+| WM1 | 끝(2026-12-11, 리뷰 반영) |
+
+**WM1(2026-12-11)**
+
+1. enum
+   - 46.2절 표의 enum을 UiWidget `Public/UiWidget/<범주>/Widget*.h`에 하나씩 두었다(값마다 `static_assert`, `ToWidget*`·`ToElement`). `WidgetButtonTouchMethod`는 `Up`이 없는 부분 집합이라 `ToElement`만 있다(거꾸로 바꾸면 조용한 대체가 된다). `WidgetClipping`·`WidgetOrientation`은 bool과 바꾼다(`ToWidgetClipping`·`ToWidgetOrientation`·`IsVertical`).
+   - UiScreens `WidgetInputDeviceMask`(Flags)는 메타 컴파일러가 enumerator 초기값의 다른 enum 이름을 풀지 못해(RMC2001) 값을 숫자로 적고 `ScreenInputDevice` 비트와 `static_assert`로 묶었다. UiWorld는 `WidgetSpace`.
+   - `DynamicBoxType`·`WidgetAnimationChannel`에는 `ROCKS_ENUM(ScriptType)`만 붙였다.
+2. 적용 순서·기본값
+   - `Widget::TakeElement`가 기반 값(활성·가시성·자르기·불투명도·변환·커서·volatile)을 넣은 뒤 `ApplyProperties`를 부른다.
+   - 생성자 기본값은 protected `InitDefaultVisibility`·`InitDefaultClipping`으로 준다. 표의 클래스 외에 `ScreenContainerWidget`(Stack·Queue·Switcher의 기반)에 기본 생성자를 더했다. `HorizontalBox`·`VerticalBox`·`StackBox`는 `StackPanelWidget` 생성자에서 받는다. `MultiLineEditableTextWidget`은 `EditableTextWidget` 생성자에서 받는다.
+   - `SpacerWidget`은 생성자가 `SelfHitTestInvisible`을 주고 `ApplyProperties`의 `HitTestInvisible`을 뺐다.
+   - `DynamicEntryBoxBaseWidget`의 Overlay·Radial 패널 Element(`EntryPatternPanel`)가 스스로 자르기를 켜고 있었다. 기능 자르기가 아니고 UE `UDynamicEntryBoxBase`도 자르지 않으므로 Element의 자기 자르기를 지우고 Widget 기본 `Inherit`을 따른다(표에 없던 곳).
+3. 필드
+   - ScrollBox `scrollbarPlacement`는 `overrideScrollbarPlacement`(bool) + `WidgetScrollBarPlacement`로 나눴다. 토글이 꺼지면 `ResetScrollBarPlacement`(정책 기본)다.
+   - `HardwareVisibilityWidget.SetDeviceMask(uint8, Visibility)` 공개 API는 그대로 두고 필드만 enum이다.
+   - 리플렉션이 선언된 enumerator만 쓰기(`FieldValueWire.h` — `IsDeclaredEnumValue`)와 읽기(decode가 보고하고 `EnumReplacementValue`로 바꾼다)에서 받으므로, enum 전체 범위 검사는 닿지 않는 코드라 지웠다: `ShadowBoxWidget`의 "모르는 모양 값은 Box"(45.6절 12항을 함께 고쳤다), ScrollBox 막대 가시성·배치, ListView 막대 배치. Element가 받는 부분 집합 검사(ListView 막대 가시성 Auto·Always)는 남겼다.
+   - `WidgetMouseCursor`는 `input::LastMouseCursor`와 `static_assert`로 묶어 Element 쪽 값이 늘면 컴파일에서 드러난다.
+4. ids: 새 enum 30(`--type`), 새 필드 9, 옛 필드 7 retire(UiWidget·UiScreens·UiWorld 명세).
+5. 직렬화: 저장소에 숫자로 쓴 WidgetAsset 텍스트 파일은 없었다(갤러리는 코드로 만든다). 엔진·갤러리 콘텐츠를 다시 쿠킹했다.
+6. 리뷰 반영(Medium 5·Low 5)
+   - 글 상자 두 클래스가 글 칸의 `ClipToBounds`를 물려받던 것을 `Inherit`으로 되돌렸다. `WindowTitleBarAreaWidget`의 자르기를 뺐다(근거가 다른 Element였다).
+   - `UserWidget`은 UE처럼 `SelfHitTestInvisible`이다(표에 더했다). UiDemo·Strata에 UserWidget으로 아래 클릭을 막는 화면이 없음을 self-test·검색으로 확인했다.
+   - `Widget::ApplyVisibility`(virtual)와 `AssignedVisibility`를 더했다. `HardwareVisibilityWidget`은 이것을 재정의해 `SetVisibility`도 장치 판정을 거친다(전에는 `SetVisibility`가 장치와 상관없이 Element에 넣었다). 구독이 붙잡은 값이 바뀌면 다시 구독한다.
+   - `InitDefaultVisibility`는 `WidgetVisibility`를 받는다(`InitDefaultClipping`과 같은 층).
+7. 확인
+   - 리뷰 뒤 시험: `UiWidget_ConstructorDefaultsFollowUeForBoxesAndUserWidgets`(글 칸·상자·제목 줄·UserWidget 기본값), `UiWidget_TextLabelOverSiblingTakesClicksLikeUe`, `UiWidget_OverrideTogglesSurviveRebuild`(cursor·막대 배치 토글, 다시 만든 Element), `UiScreens_HardwareVisibilityShowsWithItsOwnVisibility`(보일 때 SelfHitTestInvisible이라 아래 버튼이 눌림, `SetVisibility(Visible)`이면 막음, 장치가 바뀌면 숨음, 장치가 맞지 않을 때 `SetVisibility`는 숨은 채). 기존 UiScreens 시험의 보임 기대값을 `SelfHitTestInvisible`로 고쳤다.
+   - 새 시험 `UiWidget_ConstructorDefaultsKeepClicksReachingButtons`: 패널·Spacer 기본 `SelfHitTestInvisible`, 그림 `Visible`, ScrollBox `ClipToBounds`, 버튼 위에 겹친 빈 패널·Spacer가 클릭을 막지 않음, 맨 위 hit이 버튼 안 그림이어도 버튼이 눌림, 겹친 패널을 `Visible`로 바꾸면 막힘. HardwareVisibility 장치별 가시성은 기존 `UiScreens_ReflectedStackRoutesOnlyActiveActionsAndUpdatesDeviceVisibility`가 확인한다(기반 값 뒤에 자기 값이 들어감).
+   - 시험: UiWidget 86·UiScreens 11·UiWorld 10·ToolElements 227 통과. 애니메이션 채널·ShadowBox 시험은 enum 값으로 고쳤다.
+   - UiDemo self-test exit 0. 스냅샷 16탭을 WM1 전 것과 화소 비교: Output Log의 시간 글자 외에 모두 같다(리뷰 반영 뒤 다시 확인).

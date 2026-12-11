@@ -132,7 +132,7 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
             if (!bound) {
                 Log::Error(LogWidgetAnimation,
                            "Widget animation material channel {Channel} could not bind ({Error})",
-                           track.channel, ErrorCodeName(bound.Error()));
+                           static_cast<uint8>(track.channel), ErrorCodeName(bound.Error()));
                 return Result<void>::Failure(bound.Error());
             }
 
@@ -140,7 +140,7 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
         } else {
             // 변환 채널만 mask를 쓴다(값 0–7 — 검사가 범위를 먼저 막았다). 다른 Guid가 같은 위젯이
             // 되는 경우도 막는다.
-            const auto flag = static_cast<uint8>(1u << track.channel);
+            const auto flag = static_cast<uint8>(1u << static_cast<uint8>(track.channel));
             if ((targets_[targetIndex].mask & flag) != 0) {
                 return Result<void>::Failure(ErrorCode::AlreadyExists);
             }

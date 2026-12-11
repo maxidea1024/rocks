@@ -3,6 +3,9 @@
 #include <Core/Delegate.h>
 #include <UiCore/Styles/GameWidgetStyles.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiWidget/Controls/WidgetButtonClickMethod.h>
+#include <UiWidget/Controls/WidgetButtonPressMethod.h>
+#include <UiWidget/Controls/WidgetButtonTouchMethod.h>
 #include <UiWidget/Core/ContentWidget.h>
 
 namespace rocks::ui {
@@ -47,9 +50,12 @@ protected:
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "focusable") bool focusable_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "clickMethod") uint8 clickMethod_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "touchMethod") uint8 touchMethod_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "pressMethod") uint8 pressMethod_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "clickMethod")
+    WidgetButtonClickMethod clickMethod_ = WidgetButtonClickMethod::DownAndUp;
+    ROCKS_PROPERTY(ReadOnly, Name = "touchMethod")
+    WidgetButtonTouchMethod touchMethod_ = WidgetButtonTouchMethod::DownAndUp;
+    ROCKS_PROPERTY(ReadOnly, Name = "pressMethod")
+    WidgetButtonPressMethod pressMethod_ = WidgetButtonPressMethod::DownAndUp;
     ROCKS_PROPERTY(ReadOnly, Name = "backgroundColor") LinearColor backgroundColor_ { 1, 1, 1, 1 };
     ROCKS_PROPERTY(ReadOnly, Name = "padding") Vec4 padding_ {};
     ROCKS_NATIVE() ButtonStyle style_ = GameButtonStyle();

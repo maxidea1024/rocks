@@ -11,6 +11,7 @@ TypeId BackgroundBlurWidget::SlotType() const noexcept {
 
 BackgroundBlurWidget::BackgroundBlurWidget(Allocator& allocator) noexcept
     : ContentWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<SharedPtr<Element>> BackgroundBlurWidget::CreatePanel(Allocator& allocator) noexcept {

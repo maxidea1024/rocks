@@ -5,7 +5,7 @@
 namespace rocks::ui {
 
 StackSizeRule ScrollBoxWidgetSlot::SizeRule() const noexcept {
-    return static_cast<StackSizeRule>(sizeRule_);
+    return ToElement(sizeRule_);
 }
 
 float ScrollBoxWidgetSlot::FillWeight() const noexcept {
@@ -52,7 +52,7 @@ Result<void> ScrollBoxWidgetSlot::SetSize(ObjectRegistry& objects, StackSizeRule
         }
     }
 
-    sizeRule_ = static_cast<uint8>(rule);
+    sizeRule_ = ToWidgetSizeRule(rule);
     fillWeight_ = weight;
     return Result<void>::Success();
 }

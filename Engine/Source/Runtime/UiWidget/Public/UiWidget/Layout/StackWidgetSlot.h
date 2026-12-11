@@ -1,5 +1,7 @@
 #pragma once
 #include <UiWidget/Core/WidgetSlot.h>
+#include <UiWidget/Core/WidgetAlignment.h>
+#include <UiWidget/Core/WidgetSizeRule.h>
 #include <UiCore/StackLayout.h>
 #include <Core/Math/Vector4.h>
 
@@ -18,13 +20,14 @@ public:
 private:
     friend class StackPanelWidget;
     Result<void> Configure(const StackSlot& layout) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "rule") uint8 rule_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "rule") WidgetSizeRule rule_ = WidgetSizeRule::Auto;
     ROCKS_PROPERTY(ReadOnly, Name = "weight") float weight_ = 1;
     ROCKS_PROPERTY(ReadOnly, Name = "minSize") float minSize_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "maxSize") float maxSize_ = NumericLimits<float>::Max();
     ROCKS_PROPERTY(ReadOnly, Name = "padding") Vec4 padding_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "alignment") uint8 alignment_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "mainAlignment") uint8 mainAlignment_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "alignment") WidgetAlignment alignment_ = WidgetAlignment::Fill;
+    ROCKS_PROPERTY(ReadOnly, Name = "mainAlignment")
+    WidgetAlignment mainAlignment_ = WidgetAlignment::Fill;
     ROCKS_PROPERTY(ReadOnly, Name = "shrinkWeight") float shrinkWeight_ = 1;
 };
 } // namespace rocks::ui

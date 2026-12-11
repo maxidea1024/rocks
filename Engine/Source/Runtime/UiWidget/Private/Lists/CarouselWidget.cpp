@@ -8,6 +8,7 @@ namespace rocks::ui {
 
 CarouselWidget::CarouselWidget(Allocator& allocator) noexcept
     : PanelWidget(allocator), pagesChanged_(allocator) {
+    InitDefaultClipping(WidgetClipping::ClipToBounds);
 }
 
 uint32 CarouselWidget::ActiveIndex() const noexcept {

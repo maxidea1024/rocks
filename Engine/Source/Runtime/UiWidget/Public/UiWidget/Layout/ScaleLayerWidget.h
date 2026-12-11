@@ -2,6 +2,8 @@
 
 #include <UiWidget/Core/ContentWidget.h>
 #include <UiFramework/Layout/FitBox.h>
+#include <UiWidget/Layout/WidgetFitDirection.h>
+#include <UiWidget/Layout/WidgetFitMode.h>
 
 namespace rocks::ui {
 
@@ -23,8 +25,9 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "fitMode") uint8 fitMode_ = 2;
-    ROCKS_PROPERTY(ReadOnly, Name = "fitDirection") uint8 fitDirection_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "fitMode") WidgetFitMode fitMode_ = WidgetFitMode::Fit;
+    ROCKS_PROPERTY(ReadOnly, Name = "fitDirection")
+    WidgetFitDirection fitDirection_ = WidgetFitDirection::Both;
     ROCKS_PROPERTY(ReadOnly, Name = "userScale") float userScale_ = 1;
     ROCKS_PROPERTY(Name = "alignment") Vec2 alignment_ { 0.5f, 0.5f };
 };

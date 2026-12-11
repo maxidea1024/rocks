@@ -29,6 +29,7 @@ EditableTextBox* LiveBox(const Widget& widget) noexcept {
 
 EditableTextWidget::EditableTextWidget(Allocator& allocator) noexcept
     : text_(allocator), changed_(allocator), committed_(allocator) {
+    InitDefaultClipping(WidgetClipping::ClipToBounds);
 }
 
 TextLabel& EditableTextWidget::ResolveTextLabel(Element& element) const noexcept {

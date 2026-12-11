@@ -2,6 +2,7 @@
 
 #include <UiWidget/Core/ContentWidget.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiWidget/Controls/WidgetMenuPlacement.h>
 
 namespace rocks::ui {
 
@@ -32,7 +33,8 @@ protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "placement") uint8 placement_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "placement")
+    WidgetMenuPlacement placement_ = WidgetMenuPlacement::Below;
     ROCKS_PROPERTY(ReadOnly, Name = "fitInWindow") bool fitInWindow_ = true;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "menuOpenChanged", Params = "isOpen")
     Event<bool> openChanged_;

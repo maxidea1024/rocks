@@ -14,7 +14,7 @@ Result<SharedPtr<Element>> ProgressBarWidget::BuildElement(ObjectRegistry& objec
         return Result<SharedPtr<Element>>::Failure(initialized.Error());
     }
 
-    initialized = made.Value()->SetFillStyle(static_cast<ProgressFillStyle>(fillStyle_));
+    initialized = made.Value()->SetFillStyle(ToElement(fillStyle_));
     if (initialized) {
         initialized = made.Value()->SetBorderPadding(borderPadding_);
     }
@@ -47,12 +47,12 @@ Result<void> ProgressBarWidget::SetDirection(ProgressDirection direction) noexce
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    direction_ = static_cast<uint8>(direction);
+    direction_ = ToWidgetProgressDirection(direction);
     return bar_ ? bar_->SetDirection(direction) : Result<void>::Success();
 }
 
 ProgressDirection ProgressBarWidget::Direction() const noexcept {
-    return static_cast<ProgressDirection>(direction_);
+    return ToElement(direction_);
 }
 
 Result<void> ProgressBarWidget::SetFillBrush(const Brush& brush) noexcept {
@@ -88,7 +88,7 @@ Result<void> ProgressBarWidget::SetFillStyle(ProgressFillStyle style) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    fillStyle_ = static_cast<uint8>(style);
+    fillStyle_ = ToWidgetProgressFillStyle(style);
     return bar_ ? bar_->SetFillStyle(style) : Result<void>::Success();
 }
 

@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <UiWidget/Core/Widget.h>
+#include <UiWidget/Core/WidgetOrientation.h>
 
 namespace rocks::ui {
 
@@ -40,7 +41,8 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "minimum") float minimum_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "maximum") float maximum_ = 1;
     ROCKS_PROPERTY(ReadOnly, Name = "step") float step_ = 0.01f;
-    ROCKS_PROPERTY(ReadOnly, Name = "vertical") bool vertical_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "orientation")
+    WidgetOrientation orientation_ = WidgetOrientation::Horizontal;
     ROCKS_PROPERTY(ReadOnly, Name = "snapToStep") bool snapToStep_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "locked") bool locked_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "indentHandle") bool indentHandle_ = true;
