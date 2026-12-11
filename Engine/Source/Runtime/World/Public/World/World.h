@@ -26,6 +26,12 @@ class ConfigContext;
 
 } // namespace rocks::config
 
+namespace rocks::tags {
+
+class TagDictionary;
+
+} // namespace rocks::tags
+
 namespace rocks {
 
 class ConstructionContext;
@@ -390,6 +396,10 @@ struct WorldDesc {
     // CVar 범위를 만들고 Shutdown이 파괴한다(CVarScope). World와 같은 게임 lane이 소유하고
     // World보다 오래 살아야 한다(범위가 남은 채 문맥을 파괴하면 문맥이 Fatal로 잡는다).
     config::ConfigContext* settings = nullptr;
+    // 계층 태그 사전이다(선택 — Docs/Design/TagDictionary.ko.md 7절). 빌림이며 World보다 오래
+    // 살아야 한다. Engine::CreateWorld는 WorldCreateDesc::tags가 없으면 엔진 사전을 넣는다. 없으면
+    // 이 World의 태그 판정·스크립트 태그 리터럴을 쓸 수 없다(World::Tags()가 nullptr).
+    const tags::TagDictionary* tags = nullptr;
 };
 
 namespace detail {
@@ -539,6 +549,12 @@ public:
     // 등록된 설정 struct를 읽는 데 쓴다(FindSettings).
     config::ConfigContext* Settings() const noexcept {
         return settings_;
+    }
+
+    // 계층 태그 사전이다(WorldDesc::tags — 없으면 nullptr). 실행 태그 값(tags::TagId·TagIdSet)은
+    // 이 사전의 번호다.
+    const tags::TagDictionary* Tags() const noexcept {
+        return tags_;
     }
 
     // 이 World의 물리 장면 접점이다(Docs/Design/PhysicsModule 2.2절 — UE UWorld::GetPhysicsScene).
@@ -2276,6 +2292,8 @@ private:
     WorkerScheduler* gcScheduler_ = nullptr;
     // 설정 문맥과 그 안의 이 World 범위다(WorldDesc::settings — 없으면 Global).
     config::ConfigContext* settings_ = nullptr;
+    // 계층 태그 사전이다(빌림 — WorldDesc::tags).
+    const tags::TagDictionary* tags_ = nullptr;
     // 물리 장면 접점이다(빌림 — PhysicsWorldSubsystem이 소유).
     PhysicsScene* physicsScene_ = nullptr;
     // 내비게이션 접점이다(빌림 — NavigationWorldSubsystem이 소유).

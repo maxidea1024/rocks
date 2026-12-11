@@ -6,16 +6,16 @@
 namespace rocks::editor {
 
 ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator) {
+    : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
     // 토큰은 이 객체보다 먼저 놓여야 한다(기능 모듈이 셸 모듈보다 먼저 내려간다).
-    if (!entries_.IsEmpty()) {
+    if (!entries_.IsEmpty() || !pages_.IsEmpty()) {
         Log::Error(LogEditorFramework,
-                   "The shell extension registry is destroyed with {Count} panel extension(s) "
-                   "still registered",
-                   entries_.Size());
+                   "The shell extension registry is destroyed with {Count} panel extension(s) and "
+                   "{Pages} gallery page(s) still registered",
+                   entries_.Size(), pages_.Size());
     }
 }
 
@@ -241,6 +241,110 @@ void ShellExtensions::Release(uint64 handle) noexcept {
         // 항목(그 lease)은 등록부에서 뺀 뒤에 놓는다.
         (void)entries_.TryRemoveAt(at);
         return;
+    }
+
+    for (usize at = 0; at < pages_.Size(); ++at) {
+        if (pages_[at]->handle != handle) {
+            continue;
+        }
+
+        // 갤러리가 그 쪽 내용을 놓은 뒤에 항목(그 lease)을 놓는다.
+        UniquePtr<PageEntry> removed = Move(pages_[at]);
+        (void)pages_.TryRemoveAt(at);
+        NotifyGallery();
+        return;
+    }
+}
+
+Result<ShellExtensionToken>
+ShellExtensions::RegisterGalleryPage(GalleryPageExtension&& page) noexcept {
+    if (page.id.IsEmpty() || page.displayName.IsEmpty() || !page.makeContent.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (FindPage(page.id) != nullptr) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto made = UniquePtr<PageEntry>::TryMake(allocator_);
+    if (!made) {
+        return Result<ShellExtensionToken>::Failure(made.Error());
+    }
+
+    made.Value()->handle = nextHandle_;
+    made.Value()->page = Move(page);
+    if (auto stored = pages_.TryPushBack(Move(made.Value())); !stored) {
+        return Result<ShellExtensionToken>::Failure(stored.Error());
+    }
+
+    NotifyGallery();
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, nextHandle_++));
+}
+
+ShellExtensions::PageEntry* ShellExtensions::FindPage(StringView id) noexcept {
+    for (const UniquePtr<PageEntry>& entry : pages_) {
+        if (entry->page.id == id) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+StringView ShellExtensions::GalleryPageIdAt(usize index) const noexcept {
+    return index < pages_.Size() ? pages_[index]->page.id : StringView();
+}
+
+const Text& ShellExtensions::GalleryPageNameAt(usize index) const noexcept {
+    static const Text None;
+    return index < pages_.Size() ? pages_[index]->page.displayName : None;
+}
+
+Result<SharedPtr<ui::Element>>
+ShellExtensions::MakeGalleryPage(StringView id, const PanelContext& context) noexcept {
+    PageEntry* entry = FindPage(id);
+    if (entry == nullptr) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    return entry->page.makeContent.Execute(context);
+}
+
+bool ShellExtensions::RunGalleryPageCheck(StringView id, ui::Element& content,
+                                          const PanelSelfCheckContext& context) noexcept {
+    PageEntry* entry = FindPage(id);
+    if (entry == nullptr) {
+        Log::Error(LogEditorFramework,
+                   "Shell self-test check failed: gallery page '{Page}' is registered", id);
+        return false;
+    }
+
+    return !entry->page.selfCheck.IsBound() || entry->page.selfCheck.Execute(content, context);
+}
+
+Result<void> ShellExtensions::AddGalleryListener(ShellGalleryListener& listener) noexcept {
+    for (const ShellGalleryListener* each : galleryListeners_) {
+        if (each == &listener) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    return galleryListeners_.TryPushBack(&listener);
+}
+
+void ShellExtensions::RemoveGalleryListener(ShellGalleryListener& listener) noexcept {
+    for (usize at = 0; at < galleryListeners_.Size(); ++at) {
+        if (galleryListeners_[at] == &listener) {
+            (void)galleryListeners_.TryRemoveAt(at);
+            return;
+        }
+    }
+}
+
+void ShellExtensions::NotifyGallery() noexcept {
+    // 알림 중 받는 쪽이 목록을 바꾸지 않는다(갤러리는 쪽 목록만 다시 읽는다).
+    for (ShellGalleryListener* listener : galleryListeners_) {
+        listener->OnGalleryPagesChanged();
     }
 }
 

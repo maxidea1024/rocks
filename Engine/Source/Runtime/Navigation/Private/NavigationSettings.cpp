@@ -41,6 +41,12 @@ Result<void> NavigationSettings::Validate(const NavigationSettings& settings) no
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (settings.maxSimultaneousTileJobs < 1) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation settings rejected: maxSimultaneousTileJobs must be at least 1");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const usize count = settings.supportedAgents.Size();
     for (usize i = 0; i < count; ++i) {
         const NavAgentConfig& config = settings.supportedAgents[i];

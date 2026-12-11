@@ -277,6 +277,9 @@ Result<void> GraphPassContext::SetParameters(const ShaderResourceMap& map,
         graphics::TextureHandle texture;
         graphics::BufferViewHandle view;
         const SamplerOverride* sampler = nullptr;
+        // 그래프 자원 멤버가 null이 아닌데 pass가 선언하지 않았으면 거짓이다(RenderBase 9.6절 —
+        // 장치 대체 자원을 조용히 묶지 않는다).
+        bool declared = true;
         switch (entry.memberKind) {
         case ShaderParameterResourceKind::DeviceTexture: {
             const auto& value = MemberAt<DeviceTextureValue>(parameters, entry.memberOffset);
@@ -291,27 +294,51 @@ Result<void> GraphPassContext::SetParameters(const ShaderResourceMap& map,
             const auto& value = MemberAt<GraphTextureValue>(parameters, entry.memberOffset);
             texture = Texture(value.texture);
             sampler = &value.sampler;
+            declared = value.texture.IsNull() || !texture.IsNull();
             break;
         }
         case ShaderParameterResourceKind::GraphTextureSrv: {
             const auto& value = MemberAt<GraphTextureSrvValue>(parameters, entry.memberOffset);
             texture = View(value.view);
             sampler = &value.sampler;
+            declared = value.view.IsNull() || !texture.IsNull();
             break;
         }
-        case ShaderParameterResourceKind::GraphTextureUav:
-            texture = View(MemberAt<GraphTextureUavValue>(parameters, entry.memberOffset).view);
+        case ShaderParameterResourceKind::GraphTextureUav: {
+            const GraphTextureView member =
+                MemberAt<GraphTextureUavValue>(parameters, entry.memberOffset).view;
+            texture = View(member);
+            declared = member.IsNull() || !texture.IsNull();
             break;
-        case ShaderParameterResourceKind::GraphBufferSrv:
-            view = View(MemberAt<GraphBufferSrvValue>(parameters, entry.memberOffset).view);
+        }
+        case ShaderParameterResourceKind::GraphBufferSrv: {
+            const GraphBufferView member =
+                MemberAt<GraphBufferSrvValue>(parameters, entry.memberOffset).view;
+            view = View(member);
+            declared = member.IsNull() || !view.IsNull();
             break;
-        case ShaderParameterResourceKind::GraphBufferUav:
-            view = View(MemberAt<GraphBufferUavValue>(parameters, entry.memberOffset).view);
+        }
+        case ShaderParameterResourceKind::GraphBufferUav: {
+            const GraphBufferView member =
+                MemberAt<GraphBufferUavValue>(parameters, entry.memberOffset).view;
+            view = View(member);
+            declared = member.IsNull() || !view.IsNull();
             break;
+        }
         case ShaderParameterResourceKind::GraphTextureAccess:
         case ShaderParameterResourceKind::GraphBufferAccess:
         case ShaderParameterResourceKind::RenderTargets:
             continue;
+        }
+
+        if (!declared) {
+            TraceScopeName* passName = graph_.state_->passes[pass_].name;
+            Log::Error(
+                detail::LogRenderGraph,
+                "Render graph pass '{Pass}' binds parameter '{Parameter}' to a graph resource "
+                "the pass did not declare; declare it in the pass accesses",
+                passName != nullptr ? ScopeNameText(*passName) : "", entry.name);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         for (const ResourcePlacement& placement : placements) {

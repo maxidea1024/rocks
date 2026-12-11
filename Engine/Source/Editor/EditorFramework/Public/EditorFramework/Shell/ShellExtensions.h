@@ -39,10 +39,36 @@ struct PanelExtension {
     bool openOnRegister = true;
 };
 
+// 기능 모듈이 부품 갤러리 패널(ToolParts — STD12)에 다는 쪽이다(Docs/Design/RocksStrata 29장
+// ST6e1). 문자열(id·owner)은 등록을 놓을 때까지 산다(모듈 상수). 표시 이름은 Text(보통 Loc)이고
+// 등록부가 쥔다. makeContent는 그 쪽을
+// 고를 때 부른다(패널과 같은 PanelContext). lease·selfCheck는 패널 확장과 같다(selfCheck는 셸
+// self-test가 쪽을 골라 만든 내용으로 부른다 — 없어도 된다).
+struct GalleryPageExtension {
+    StringView id{};
+    Text displayName{};
+    StringView owner{};
+    PanelContentFactory makeContent{};
+    ModuleLease lease{};
+    PanelSelfCheck selfCheck{};
+};
+
+// 갤러리 쪽 목록이 바뀌면(등록·놓기) 알림을 받는 쪽이다(부품 갤러리 패널 내용). 소유 스레드에서
+// 부른다.
+class ShellGalleryListener {
+public:
+    virtual void OnGalleryPagesChanged() noexcept = 0;
+
+protected:
+    ~ShellGalleryListener() = default;
+};
+
 // 셸 확장 등록부다(22.2절 STD46 — EditorShell::Extensions()). 기능 모듈이 Startup에서 패널 확장을
 // 등록하고 토큰을 쥔다. 셸은 실행할 때 확장을 패널 등록부에 올리고(Attach — 기본 배치 자리에 연다),
 // 실행 중 등록된 확장은 바로 올린다. 토큰을 놓으면 그 패널을 닫고 등록부·확장 목록에서 뺀다.
-// 등록부 항목의 내용 함수는 이 등록부 중계다(뺀 확장은 NotFound). 소유 스레드에서만 쓴다.
+// 등록부 항목의 내용 함수는 이 등록부 중계다(뺀 확장은 NotFound). 부품 갤러리 쪽(29장 ST6e1)도
+// 여기에 등록하고 같은 토큰으로 놓는다(갤러리 패널이 목록을 읽고 알림을 받는다). 소유 스레드에서만
+// 쓴다.
 //
 // 사용 예(기능 모듈 Startup):
 //   auto* shell = context.Loader().Find<EditorShell>(EditorShell::ModuleName);
@@ -88,6 +114,33 @@ public:
     // 넘긴다(panels가 비었으면 붙은 등록부를 채운다).
     bool RunSelfChecks(ui::DockManager& area, const PanelSelfCheckContext& context) noexcept;
 
+    // 부품 갤러리 쪽을 등록한다(29장 ST6e1 — 셸 실행 여부와 무관하게 바로 목록에 들고 갤러리
+    // 알림을 부른다). 토큰을 놓으면 목록에서 빼고 알린다. 오류: 빈 id·표시 이름·내용 함수 없음
+    // InvalidArgument, 같은 id의 쪽 AlreadyExists, 할당 실패.
+    Result<ShellExtensionToken> RegisterGalleryPage(GalleryPageExtension&& page) noexcept;
+
+    usize GalleryPageCount() const noexcept {
+        return pages_.Size();
+    }
+
+    // index번째 쪽의 ID·표시 이름이다(등록 순서 — 범위 밖이면 빈 값). 이름은 등록한 Text 자신이다
+    // (쪽을 놓을 때까지 산다).
+    StringView GalleryPageIdAt(usize index) const noexcept;
+    const Text& GalleryPageNameAt(usize index) const noexcept;
+
+    // id 쪽의 내용을 만든다(등록 중계 — 뺀 쪽은 NotFound, 그 밖은 내용 함수 오류).
+    Result<SharedPtr<ui::Element>> MakeGalleryPage(StringView id,
+                                                   const PanelContext& context) noexcept;
+
+    // id 쪽의 selfCheck를 content로 부른다(없으면 참, 모르는 id는 Error와 거짓).
+    bool RunGalleryPageCheck(StringView id, ui::Element& content,
+                             const PanelSelfCheckContext& context) noexcept;
+
+    // 갤러리 쪽 목록 알림을 받는다(같은 것 두 번은 AlreadyExists, 할당 실패). 받는 쪽은 놓기 전에
+    // RemoveGalleryListener를 부른다(모르는 것은 무시).
+    Result<void> AddGalleryListener(ShellGalleryListener& listener) noexcept;
+    void RemoveGalleryListener(ShellGalleryListener& listener) noexcept;
+
 private:
     friend class ShellExtensionToken;
 
@@ -99,13 +152,22 @@ private:
         bool published = false;
     };
 
+    struct PageEntry {
+        uint64 handle = 0;
+        GalleryPageExtension page;
+    };
+
     void Release(uint64 handle) noexcept;
     Entry* FindHandle(uint64 handle) noexcept;
+    PageEntry* FindPage(StringView id) noexcept;
     // entry를 panels_에 올리고 기본 배치 자리에 연다.
     Result<void> Publish(Entry& entry) noexcept;
+    void NotifyGallery() noexcept;
 
     Allocator& allocator_;
     Array<UniquePtr<Entry>> entries_;
+    Array<UniquePtr<PageEntry>> pages_;
+    Array<ShellGalleryListener*> galleryListeners_;
     PanelRegistry* panels_ = nullptr;
     uint64 nextHandle_ = 1;
 };

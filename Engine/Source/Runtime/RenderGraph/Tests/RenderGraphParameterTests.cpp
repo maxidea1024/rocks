@@ -660,4 +660,43 @@ TEST(RenderGraph_ParameterStructCollectorRejectsMisuse) {
     CHECK(rejected);
 }
 
+// 생성 표 지도로 묶는 그래프 자원 멤버를 pass가 선언하지 않았으면 SetParameters가
+// 거부한다(RenderBase 9.6절 — 장치 대체 자원을 조용히 묶지 않는다). 선언하면 받고, null 멤버는
+// 그대로 받는다.
+TEST(RenderGraph_SetParametersRejectsUndeclaredGraphResource) {
+    GraphBench bench;
+    Maps maps(bench.allocator, false);
+    RenderGraph graph(bench.Next());
+    Resources resources;
+    REQUIRE(resources.Make(graph));
+    auto source = graph.ImportTexture(bench.ExternalTarget(), "Source");
+    REQUIRE(source);
+    FixtureComposite* undeclared = graph.AllocateParameters<FixtureComposite>();
+    FixtureComposite* empty = graph.AllocateParameters<FixtureComposite>();
+    REQUIRE(undeclared != nullptr);
+    REQUIRE(empty != nullptr);
+    undeclared->source.texture = source.Value();
+    const ShaderResourceMap* map = maps.compositeMap.Get();
+    ErrorCode results[3] = {ErrorCode::None, ErrorCode::None, ErrorCode::None};
+    ErrorCode* seen = results;
+    GraphPassAccesses missing(graph);
+    missing.ColorTarget(ColorOf(resources.output));
+    REQUIRE(graph.AddPass(CompositeName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
+                          missing, [map, undeclared, empty, seen](GraphPassContext& pass) noexcept {
+                              seen[0] = pass.SetParameters(*map, undeclared).Error();
+                              seen[1] = pass.SetParameters(*map, empty).Error();
+                          }));
+    GraphPassAccesses present(graph);
+    present.Texture(source.Value(), ResourceAccess::SrvGraphics)
+        .ColorTarget(ColorOf(resources.output));
+    REQUIRE(graph.AddPass(CompositeName, GraphPassKind::Raster, GraphPassFlags::HasSideEffects,
+                          present, [map, undeclared, seen](GraphPassContext& pass) noexcept {
+                              seen[2] = pass.SetParameters(*map, undeclared).Error();
+                          }));
+    REQUIRE(graph.Execute());
+    CHECK(results[0] == ErrorCode::InvalidArgument);
+    CHECK(results[1] == ErrorCode::None);
+    CHECK(results[2] == ErrorCode::None);
+}
+
 } // namespace render_graph_parameter_tests_file

@@ -74,6 +74,14 @@ void GraphCommandList::SetTexture(graphics::ShaderStage stage, uint32 slot,
     Push(command);
 }
 
+void GraphCommandList::ClearTexture(graphics::ShaderStage stage, uint32 slot) noexcept {
+    Command command;
+    command.op = Op::ClearTexture;
+    command.a = static_cast<uint32>(stage);
+    command.b = slot;
+    Push(command);
+}
+
 void GraphCommandList::SetBufferView(uint32 slot, BufferViewHandle view) noexcept {
     Command command;
     command.op = Op::SetBufferView;
@@ -328,6 +336,9 @@ Result<void> GraphCommandList::Replay(graphics::CommandContext& target) const no
         case Op::SetTexture:
             target.SetTexture(static_cast<graphics::ShaderStage>(command.a), command.b,
                               TextureHandle{command.first});
+            break;
+        case Op::ClearTexture:
+            target.ClearTexture(static_cast<graphics::ShaderStage>(command.a), command.b);
             break;
         case Op::SetBufferView:
             target.SetBufferView(command.a, BufferViewHandle{command.first});

@@ -96,6 +96,7 @@
 - **샘플러(결정 R12).** HLSL 쪽 텍스처·샘플러 짝 규칙(셰이더 시스템 7.2절 9항, 텍스처 `X` ↔ `XSampler` 1:1)은 그대로 둔다. 생성기는 텍스처 멤버마다 짝 `XSampler` 선언을 자동으로 낸다. 바뀌는 것은 샘플러 **값**의 출처다: 텍스처 desc의 샘플러는 기본값이고, 파라미터 멤버의 샘플러 지정이 있으면 그것을 쓴다. 그래서 같은 렌더 타깃을 pass마다 point·linear로 다르게 읽을 수 있다. 깊이 비교(그림자) 샘플러는 `SamplerComparisonState XSampler`로 짝을 맺는다(SX13). UE는 샘플러를 별개 멤버로 두고 공유도 허용한다. 한 샘플러를 여러 텍스처가 공유하는 것과 정적 샘플러는 셰이더 시스템대로 후속이다.
 - "상수 블록 참조 = 별도 cbuffer", "펼쳐 넣기 = 평탄화"로 정하면 셰이더 시스템 7.2절 5항의 금지(cbuffer 안 구조체 배열·2단 중첩)와 충돌하지 않는다.
 - 그래프 수명 구조체는 프레임 arena에 할당하고 pass에 넘긴 뒤 바꾸지 않는다.
+- **선언 없는 그래프 자원(개정 80).** 셰이더가 쓰는 그래프 자원 멤버(텍스처·텍스처 view·버퍼 view)가 null이 아닌데 pass가 그 자원을 선언하지 않았으면 `GraphPassContext::SetParameters`는 pass·파라미터 이름을 Error로 찍고 `InvalidArgument`로 실패한다. 장치 대체 자원을 조용히 묶지 않는다(Renderer 21.13절 — noise 시스템 텍스처 누락을 이 경로가 숨겼다). null 멤버는 그대로 null을 묶는다. 수집기 경로(`AddPass` 구조체)는 멤버에서 접근을 만들므로 해당 없다.
 - 셰이더가 쓰지 않는 멤버는 바인딩 layout으로 걸러 의존에서 뺀다(UE `RC/Private/RenderGraphUtils.cpp:22–101`). 그래서 바인딩 지도에 멤버 오프셋이 함께 있어야 한다(9.3절).
 - **공유 자원 구조체 `SharedResourceStruct`(Renderer RQ7, 개정 15·16).** 공유 상수 slot은 상수 블록이라 자원을 담지 못한다(GLES는 uniform `vec4` 배열, 9.4절). 그래서 렌더러 자원은 상수 부분(9.5절 slot)과 자원 부분으로 나누고, 자원 부분은 공유 자원 구조체로 정의해 그 자원을 쓰는 pass의 파라미터 구조체가 포함한다.
   - **정의.** 그래프 자원·장치 자원·샘플러 지정 멤버만 가진 파라미터 구조체다. 상수 멤버와 렌더 타깃 slot은 넣지 않는다(상수는 slot 쪽, 렌더 타깃은 pass 쪽이다).
@@ -292,6 +293,18 @@
        - EngineTests 기록 장치 호출 기록
        - RenderGraph 기록 목록 재생
        - Sandbox `--self-test`: 같은 기록 안에서 텍스처를 묶고 그린 뒤 비우고 다시 그리면 흰 값을 읽고, `NullTextureBindings` 변화가 0이어야 한다.
+     - **구현(2026-12-11, UI 세션).**
+       - 파일:
+         - Graphics `Device.h` `CommandContext::ClearTexture`
+         - D3D11 `D3D11Frame.cpp`, D3D12 `D3D12Frame.cpp`, Vulkan `VulkanCommands.cpp`(기록 중일 때만, `descriptorsDirty_`), GLES `GlesDeviceFrame.cpp`, Metal `MetalFrame.mm`(같은 모양, 미빌드)
+         - RenderGraph `GraphCommandList`(Op `ClearTexture` 기록·재생)
+         - 시험용 `RecordingDevice`(Op `ClearTexture`)
+       - Vulkan: 비운 칸은 `BoundTexture`가 흰 텍스처로 풀어 다음 그리기의 descriptor에 다시 쓴다. 묶지 않은 slot과 같은 길이다.
+       - 시험:
+         - EngineTests `RenderBase_ClearTextureRecordsWithoutNullBinding`(기록·범위 밖 무시·계수 0, null 묶기 대조)
+         - `RenderGraph_ParallelRecordingMatchesSerialCalls`(pass마다 그린 뒤 비우기 — 직렬과 같은 호출 열, `ClearTexture` 수 = Raster pass 수)
+         - Sandbox `--self-test` `RunMultiTextureChecks` 4단계(Albedo를 비우고 다시 그리면 0열이 흰색, 계수 변화 0): D3D12·D3D12 WARP·D3D11·D3D11 WARP·OpenGL ES·GL core 위 ES·Vulkan·lavapipe 모두 0 failures, 검증 오류 0.
+       - 쓰는 곳: UiRender `RecordUiMaterialDraw`가 그린 뒤 머티리얼·noise 텍스처 slot을 비운다.
 3. **샘플러 값(결정 R12).**
    - 자기 샘플러 slot(`XSampler`): `SetSampler`로 준 값이 있으면 그것, 없으면 그리기 때 같은 단계 텍스처 `X` slot에 묶인 텍스처의 desc 샘플러다(지금 규칙).
    - 공유 샘플러 slot(`SharedWrapSampler`·`SharedClampSampler`, 셰이더 시스템 7.2절 9항): 준 값만 쓴다. 없으면 그리기를 무시하고 `IgnoredDraws`를 올린다(상수 버퍼·버퍼 view와 같은 규칙).

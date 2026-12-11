@@ -201,6 +201,37 @@ SpawnPrefabPlacement(PrefabLevelPlacements& placements, ObjectHandle level,
                      const PrefabPlacement& placement, Array<PrefabOverrideIssue>* issues = nullptr,
                      AssetDiagnostic* failure = nullptr) noexcept;
 
+// 배치 하나의 spawn 원형 해석 결과다(ResolvePrefabPlacement).
+struct PrefabPlacementResolved {
+    // 공급이 준 기준 원형과 lease다(원형·lease의 에셋은 배치 에셋).
+    PrefabPlacementSource source;
+    // 층 원형이다(집합에 NestedInstance 추가 노드가 있는 Editor 구성 — 아니면 null).
+    SharedPtr<const PrefabArchetype> layered;
+
+    // spawn할 원형이다(층 원형이 있으면 그것, 없으면 기준 원형).
+    const SharedPtr<const PrefabArchetype>& Spawned() const noexcept {
+        return layered.Get() != nullptr ? layered : source.archetype;
+    }
+};
+
+// SpawnPrefabPlacement가 spawn 전에 하는 원형 해석이다(Docs/Design/Prefab/15-Pf7Propagation.ko.md
+// 16.18절 — 편집기 전파가 같은 길로 다음 원형을 얻는다): 빈 instanceGuid·빈 prefab 검사 → 공급
+// resolve → 공급 계약(null 원형·다른 에셋의 원형·lease) → 집합에 NestedInstance 추가 노드가 있고
+// PrefabWorld가 Editor 구성이면 상주 lease 거부와 MakePlacementLayeredArchetype. Stats는 세지 않고
+// revision 비교도 하지 않는다(SpawnPrefabPlacement 몫). failure는 들어올 때 비운다.
+//
+// 사용 예(편집기 전파 — 지금 기록 S로 다음 원형):
+//   auto resolved = ResolvePrefabPlacement(placements, captured, &failure);
+//   if (!resolved) { return resolved.Error(); }
+//   const SharedPtr<const PrefabArchetype>& next = resolved.Value().Spawned();
+//
+// 오류: 빈 instanceGuid·빈 prefab·null 원형 InvalidArgument, 공급 원형·lease의 에셋이 배치 에셋과
+// 다름 InvalidArgument(Error 로그), resolve 오류 그대로, 추가 중첩 + 상주 lease Unsupported(Error
+// 로그), MakePlacementLayeredArchetype의 오류.
+ROCKS_PREFAB_API Result<PrefabPlacementResolved>
+ResolvePrefabPlacement(PrefabLevelPlacements& placements, const PrefabPlacement& placement,
+                       AssetDiagnostic* failure = nullptr) noexcept;
+
 // level에 보관한 배치(spawn hook이 펼치지 못한 원소 — Docs/Design/Prefab 16.6a절)를 instanceGuid
 // GuidLess 순으로 SpawnPrefabPlacement로 다시 펼치고, 성공한 것은 보관에서 뺀 뒤 아직 펼치지 못한
 // 보관 수를 돌려준다. 실패한 배치는 Error 로그(PrefabPlacementSpawnFailed) 뒤 보관에 남는다(Stats

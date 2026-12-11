@@ -1,5 +1,7 @@
 #include "ShellContent.h"
 
+#include "ToolPartsGallery.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
@@ -37,6 +39,8 @@ constexpr TextLiteral OutputLogUnavailableText =
 constexpr TextLiteral ToolPartsNameText = Loc("Shell.Panel.ToolParts.Name", "Tool Parts");
 constexpr TextLiteral ToolPartsHintText =
     Loc("Shell.Panel.ToolParts.Hint", "The tool parts gallery will appear here.");
+constexpr TextLiteral ToolPartsPageFailedText =
+    Loc("Shell.Panel.ToolParts.PageFailed", "The page could not be built.");
 
 // StrataStyle 값을 찾는다(부모 EditorStyle까지). 없으면 계약 위반이라 Error와 NotFound다.
 template <typename T>
@@ -125,6 +129,32 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
 
             source->view = WeakPtr<ui::OutputLog>(view.Value());
             return Result<SharedPtr<ui::Element>>::Success(view.Value());
+        });
+}
+
+// Tool Parts 패널 내용을 만드는 함수다(29장 ST6e1): 기능 모듈 갤러리 쪽을 고르는 ToolPartsGallery.
+// 안내 글은 이 파일의 Loc 상수다.
+PanelContentFactory ToolPartsPanel(ShellExtensions& extensions, const PanelLabelFactory& makeLabel,
+                                   Vec4 padding) noexcept {
+    ShellExtensions* source = &extensions;
+    const PanelLabelFactory* labels = &makeLabel;
+    return PanelContentFactory::CreateLambda(
+        [source, labels,
+         padding](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+            auto gallery = SharedPtr<ToolPartsGallery>::TryMake(
+                context.allocator, context.allocator, *source, context, *labels, padding,
+                ToolPartsHintText, ToolPartsPageFailedText);
+            if (!gallery) {
+                return Result<SharedPtr<ui::Element>>::Failure(gallery.Error());
+            }
+
+            if (auto ready = gallery.Value()->Initialize(); !ready) {
+                Log::Error(LogEditorFramework, "The Tool Parts panel could not be built ({Error})",
+                           ErrorCodeName(ready.Error()));
+                return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+            }
+
+            return Result<SharedPtr<ui::Element>>::Success(gallery.Value());
         });
 }
 
@@ -273,7 +303,8 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
 }
 
 Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory& makeLabel,
-                                 const ShellResources& resources, ShellOutputLog& log) noexcept {
+                                 const ShellResources& resources, ShellOutputLog& log,
+                                 ShellExtensions& extensions) noexcept {
     auto hintPadding = FindShellStyle<Vec4>(resources, StrataStyleKeys::PanelHintPadding);
     if (!hintPadding) {
         return Result<void>::Failure(hintPadding.Error());
@@ -295,7 +326,7 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
         {.id = PartsPanelId,
          .displayName = ToolPartsNameText,
          .owner = ShellModuleName,
-         .makeContent = HintPanel(makeLabel, ToolPartsHintText, hintPadding.Value())}};
+         .makeContent = ToolPartsPanel(extensions, makeLabel, hintPadding.Value())}};
     for (PanelDesc& desc : descs) {
         const StringView id = desc.id;
         if (auto registered = panels.Register(Move(desc)); !registered) {
