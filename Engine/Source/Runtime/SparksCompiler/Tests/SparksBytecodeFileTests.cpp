@@ -113,6 +113,26 @@ class Spinner : ScriptableComponent {
 }
 )";
 
+// 물리 hook 재진입 정책(형식 18) 시험의 모듈이다.
+constexpr StringView PhysicsProgram = R"(class Gate : ScriptableComponent {
+    on Enable() {
+    }
+
+    @skipWhileBusy
+    on TriggerEnter(_: Actor) {
+        await NextTick();
+    }
+
+    @restart
+    on TriggerExit(_: Actor) {
+        await NextTick();
+    }
+
+    on CollisionEnter(_: Actor) {
+    }
+}
+)";
+
 // program(기본 Program)을 컴파일한 모듈의 `.sparkc` byte를 out에 둔다.
 bool CompileFile(Allocator& allocator, Array<uint8>& out, StringView program = Program) noexcept {
     SourceSet sources(allocator);
@@ -591,6 +611,66 @@ TEST(SparksBytecodeFile_TickHookSettings) {
 
     // 범위 밖 phase byte는 읽기가 거부한다(쓰기는 값을 그대로 싣는다).
     loaded.hooks[tick].tickPhase = static_cast<BytecodeTickPhase>(7);
+    Array<uint8> bad(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, bad));
+    CHECK(ReadError(allocator, bad.View()) == BytecodeLoadError::BadTable);
+}
+
+// 물리 hook 재진입 정책(형식 18 — ScriptRuntime 15장 19.9절 f3-D3): 왕복이 정책을 보존하고 덤프가
+// 보인다. verifier는 물리 hook이 아닌 항목의 정책과 await 없는 함수의 정책을, 읽기는 범위 밖
+// 정책 byte를 거부한다.
+TEST(SparksBytecodeFile_PhysicsHookReentry) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, PhysicsProgram));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    auto hookOf = [&](BytecodeHookKind kind) noexcept {
+        for (usize index = 0; index < loaded.hooks.Size(); ++index) {
+            if (loaded.hooks[index].kind == kind) {
+                return index;
+            }
+        }
+
+        return loaded.hooks.Size();
+    };
+    const usize enter = hookOf(BytecodeHookKind::TriggerEnter);
+    const usize exit = hookOf(BytecodeHookKind::TriggerExit);
+    const usize hit = hookOf(BytecodeHookKind::CollisionEnter);
+    const usize enable = hookOf(BytecodeHookKind::Enable);
+    REQUIRE(enter < loaded.hooks.Size() && exit < loaded.hooks.Size());
+    REQUIRE(hit < loaded.hooks.Size() && enable < loaded.hooks.Size());
+    CHECK(loaded.hooks[enter].reentry == BytecodeReentry::SkipWhileBusy);
+    CHECK(loaded.hooks[exit].reentry == BytecodeReentry::Restart);
+    CHECK(loaded.hooks[hit].reentry == BytecodeReentry::None);
+    CHECK(loaded.hooks[enable].reentry == BytecodeReentry::None);
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    CHECK(dump.View().Contains("  hook TriggerEnter Gate.on TriggerEnter skipWhileBusy\n"));
+    CHECK(dump.View().Contains("  hook TriggerExit Gate.on TriggerExit restart\n"));
+    CHECK(dump.View().Contains("  hook CollisionEnter Gate.on CollisionEnter\n"));
+
+    auto verify = [&](auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module);
+        return VerifyBytecode(module).error;
+    };
+    CHECK(verify([](BytecodeModule&) noexcept {}) == BytecodeLoadError::None);
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.hooks[enable].reentry = BytecodeReentry::SkipWhileBusy;
+          }) == BytecodeLoadError::BadTable);
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.hooks[hit].reentry = BytecodeReentry::Restart;
+          }) == BytecodeLoadError::BadTable);
+
+    // 범위 밖 정책 byte는 읽기가 거부한다(쓰기는 값을 그대로 싣는다).
+    loaded.hooks[enter].reentry = static_cast<BytecodeReentry>(3);
     Array<uint8> bad(allocator);
     REQUIRE(WriteBytecodeFile(loaded, bad));
     CHECK(ReadError(allocator, bad.View()) == BytecodeLoadError::BadTable);

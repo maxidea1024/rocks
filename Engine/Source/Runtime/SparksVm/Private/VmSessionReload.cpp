@@ -434,7 +434,7 @@ bool VmSession::Uses(const VmLinkedModule* link) const noexcept {
             continue;
         }
 
-        if (entry.handlerModule == link) {
+        if (entry.handlerModule == link || entry.hookModule == link) {
             return true;
         }
 
@@ -1647,6 +1647,17 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
             entry.handler = plan.entries_[pair].handlerMap[entry.handler];
             entry.handlerModule =
                 entry.handler == NoBytecodeIndex ? nullptr : plan.entries_[pair].fresh;
+        }
+
+        // 물리 hook 실행의 key 함수는 이름으로 잇는다(지워졌으면 key를 놓는다 — 형식 18).
+        const usize hookPair = entry.live ? pairOf(entry.hookModule) : pairs;
+        if (hookPair < pairs) {
+            const BytecodeModule& before = plan.entries_[hookPair].old->Module();
+            entry.hookFunction =
+                VmFindFunction(plan.entries_[hookPair].fresh->Module(),
+                               before.String(before.functions[entry.hookFunction].name));
+            entry.hookModule =
+                entry.hookFunction == NoBytecodeIndex ? nullptr : plan.entries_[hookPair].fresh;
         }
     }
 

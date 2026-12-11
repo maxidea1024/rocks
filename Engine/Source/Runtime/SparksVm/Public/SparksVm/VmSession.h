@@ -324,6 +324,22 @@ public:
     Result<VmCallResult> RunLifecycleHook(uint32 instance, BytecodeHookKind kind, bool spawning,
                                           Span<const uint64> scalars) noexcept;
 
+    // host 물리 통로(TriggerEnter·TriggerExit·CollisionEnter·CollisionExit — ScriptRuntime 15장
+    // 19.9절 f3-D3)의 RunHook이다. publisher는 상대 객체 handle(재진입 판정 key — 0이면 상대가
+    // 없다)이고, refs·buffers는 this 뒤 인자다(Trigger: other·trigger, Collision: other와 Buf
+    // hit). 사슬의 hook 함수마다 재진입 정책(형식 18)을 본다: 같은 (instance, 함수, publisher)의
+    // 정지 실행이 있으면 `@skipWhileBusy`는 그 함수를 건너뛰고(SkippedWhileBusy에 센다)
+    // `@restart`는 그 실행을 취소한 뒤 새로 돈다.
+    // 사용 예:
+    //   const uint64 refs[] = {otherHandle, triggerHandle};
+    //   auto entered = session.RunPhysicsHook(instance, BytecodeHookKind::TriggerEnter,
+    //                                         otherHandle, Span<const uint64>(refs, 2));
+    // 결과·실패는 RunHook과 같다. kind가 물리 hook이 아니면 InvalidArgument다.
+    Result<VmCallResult>
+    RunPhysicsHook(uint32 instance, BytecodeHookKind kind, uint64 publisher,
+                   Span<const uint64> refs,
+                   Span<VmBuffer* const> buffers = Span<VmBuffer* const>()) noexcept;
+
     // instance의 Start 실행 수다: 맨 아래 frame이 Start hook 함수인 정지 루트 실행(하위 실행
     // 제외)이다. 재개 뒤 다시 정지하면 같은 실행이고, 끝·fault·취소로 0이 된다(O(1)). host가
     // Start의 완료를 판정한다(ScriptRuntime 11장 14절 EI3b1b). 붙지 않은 instance는 0이다.
@@ -778,6 +794,9 @@ private:
         uint64 publisher = 0;
         const VmLinkedModule* handlerModule = nullptr;
         uint32 handler = NoBytecodeIndex;
+        // 물리 hook으로 시작된 실행이면 그 hook 함수(재진입 판정 key는 publisher와 함께 — 형식 18).
+        const VmLinkedModule* hookModule = nullptr;
+        uint32 hookFunction = NoBytecodeIndex;
         bool live = false;
         bool start = false; // Start 실행(맨 아래 frame이 Start hook 함수인 루트 실행)
     };
@@ -869,6 +888,9 @@ private:
     // 같은 발행자로 시작된 handler 실행이 정지해 있으면 그 번호(없으면 NoBytecodeIndex).
     uint32 FindBusy(uint32 instance, const VmLinkedModule* module, uint32 handler,
                     uint64 publisher) const noexcept;
+    // 같은 publisher로 시작된 물리 hook 함수 실행이 정지해 있으면 그 번호(없으면 NoBytecodeIndex).
+    uint32 FindBusyHook(uint32 instance, const VmLinkedModule* module, uint32 function,
+                        uint64 publisher) const noexcept;
     void ReleaseSuspended(Suspended& suspended) noexcept;
 
     // 연결 하나(SL 5.5절 — 연결 표의 항목)다.
@@ -1096,6 +1118,9 @@ private:
     uint64 currentPublisher_ = 0;
     const VmLinkedModule* currentHandlerModule_ = nullptr;
     uint32 currentHandler_ = NoBytecodeIndex;
+    // 실행 중인 물리 hook 조각의 hook 함수(정지 실행에 남긴다 — 발행자는 currentPublisher_).
+    const VmLinkedModule* currentHookModule_ = nullptr;
+    uint32 currentHookFunction_ = NoBytecodeIndex;
     uint64 skippedWhileBusy_ = 0;
     uint64 nextSerial_ = 1;
     // Gate G4 주입.
@@ -1174,11 +1199,13 @@ private:
         Spawning,
         Live
     };
+    // physics면 hook 함수마다 재진입 정책을 publisher key로 본다(RunPhysicsHook).
     Result<VmCallResult> RunHookImpl(uint32 instance, BytecodeHookKind kind,
                                      Span<const uint64> scalars, Span<const uint64> refs,
                                      Span<VmBuffer* const> buffers,
                                      const VmLinkedModule* onlyModule, uint32 onlyFunction,
-                                     HookSpawn spawn = HookSpawn::Infer) noexcept;
+                                     HookSpawn spawn = HookSpawn::Infer, bool physics = false,
+                                     uint64 publisher = 0) noexcept;
     // 정지 실행 항목이 살아날 때·놓일 때 instance의 정지·Start 실행 수를 맞춘다(Start 여부는
     // 항목의 start — 살리는 쪽이 정한다).
     void CountSuspended(Suspended& entry) noexcept;

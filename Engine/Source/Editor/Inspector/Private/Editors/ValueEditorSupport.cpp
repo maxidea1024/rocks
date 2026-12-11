@@ -24,7 +24,37 @@ StringView FieldNameOf(const FieldHandle& handle) noexcept {
     return field != nullptr ? ViewOf(field->name) : StringView("(gone)");
 }
 
+// Core DisplayUnit은 맨 앞 None을 뺀 나머지가 UiFramework NumericUnit과 같은 순서다(둘 다 UE EUnit
+// 순서). 처음·가운데·끝 열거자로 순서가 어긋나지 않았는지 컴파일 때 본다.
+constexpr bool SameUnitOrder(DisplayUnit display, ui::NumericUnit numeric) noexcept {
+    return static_cast<uint32>(display) == static_cast<uint32>(numeric) + 1;
+}
+
+static_assert(SameUnitOrder(DisplayUnit::Micrometers, ui::NumericUnit::Micrometers));
+static_assert(SameUnitOrder(DisplayUnit::Fahrenheit, ui::NumericUnit::Farenheit));
+static_assert(SameUnitOrder(DisplayUnit::Seconds, ui::NumericUnit::Seconds));
+static_assert(SameUnitOrder(DisplayUnit::PixelsPerInch, ui::NumericUnit::PixelsPerInch));
+static_assert(SameUnitOrder(DisplayUnit::GigaPascals, ui::NumericUnit::GigaPascals));
+static_assert(static_cast<uint32>(ui::NumericUnit::GigaPascals) + 1 ==
+              static_cast<uint32>(ui::NumericUnit::Unspecified));
+
 } // namespace
+
+ui::NumericUnitOptions FieldUnitOptions(const FieldSchema* field) noexcept {
+    ui::NumericUnitOptions units;
+    if (field == nullptr || field->editor == nullptr || field->editor->units == DisplayUnit::None) {
+        return units;
+    }
+
+    units.underlying = static_cast<ui::NumericUnit>(static_cast<uint32>(field->editor->units) - 1);
+    if (HasFlag(field->editor->flags, FieldEditFlags::FixedUnits)) {
+        units.display = units.underlying;
+    } else {
+        units.bestFit = true;
+    }
+
+    return units;
+}
 
 void WarnHandleError(const FieldHandle& handle, StringView action, ErrorCode error) noexcept {
     Log::Warning(LogInspector, "The Inspector could not {Action} {Field} ({Error})", action,

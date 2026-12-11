@@ -102,6 +102,13 @@ ROCKS_NAVIGATION_API Result<void> CollectNavGeometry(World& world, const Physics
                                                      const NavAreaTable& areas,
                                                      NavGeometry& out) noexcept;
 
+// 파괴 요청 아닌 Actor의 컴포넌트 handle을 ObjectHandleLess 순서로 out 뒤에 더한다(4.10절 NV4a2
+// 수집 순서 — CollectNavGeometry와 색인 채우기가 같은 목록을 쓴다). 오류: 할당 실패(OutOfMemory).
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_NAVIGATION_API Result<void> CollectNavComponentHandles(World& world,
+                                                             Array<ObjectHandle>& out) noexcept;
+
 // World의 NavMeshBoundsVolume마다 선언 상자의 월드 AABB를 out 뒤에 더한다(UE
 // NavigationSystem의 InclusionBounds). 등록되지 않은 상자는 뺀다. 오류: 할당 실패(OutOfMemory).
 //

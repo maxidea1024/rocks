@@ -1,0 +1,44 @@
+# Physics hook reentrancy (format 18): @skipWhileBusy per (instance, function, other), @restart
+# cancels the waiting run for the same other, base and derived hooks are judged per function.
+new #1 Gate -> ok (5 steps)
+hook #1 Enable -> ok (0 steps)
+hook #1 TriggerEnter(#20) -> suspended (19 steps)
+  log info "enter 1"
+hook #1 TriggerEnter(#20) -> ok (0 steps)
+hook #1 TriggerEnter(#21) -> suspended (19 steps)
+  log info "enter 2"
+stats -> waits 2, suspended 2, skipped 1
+hook #1 TriggerExit(#20) -> suspended (19 steps)
+  log info "exit 1"
+hook #1 TriggerExit(#20) -> suspended (19 steps)
+  log info "exit 2"
+hook #1 CollisionEnter(#20) -> ok (4 steps)
+  log info "hit"
+advance 1.0 -> ok (0 suspended)
+  resume #1 Gate.on TriggerEnter -> ok (4 steps)
+  resume #1 Gate.on TriggerEnter -> ok (4 steps)
+  resume #1 Gate.on TriggerExit -> ok (8 steps)
+  log info "enter done"
+  log info "enter done"
+  log info "exit done 2"
+stats -> waits 0, suspended 0, skipped 1
+hook #1 TriggerEnter(#20) -> suspended (19 steps)
+  log info "enter 3"
+new #2 LoudGate -> ok (5 steps)
+hook #2 Enable -> ok (0 steps)
+hook #2 TriggerEnter(#20) -> suspended (29 steps)
+  log info "enter 1"
+  log info "loud"
+advance 0.6 -> ok (2 suspended)
+  resume #2 LoudGate.on TriggerEnter -> ok (1 steps)
+hook #2 TriggerEnter(#20) -> suspended (10 steps)
+  log info "loud"
+stats -> waits 3, suspended 3, skipped 2
+advance 1.0 -> ok (0 suspended)
+  resume #1 Gate.on TriggerEnter -> ok (4 steps)
+  resume #2 Gate.on TriggerEnter -> ok (4 steps)
+  resume #2 LoudGate.on TriggerEnter -> ok (1 steps)
+  log info "enter done"
+  log info "enter done"
+detach #2 -> ok
+detach #1 -> ok

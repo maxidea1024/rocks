@@ -35,10 +35,17 @@ using InspectorShapeFunction = void (*)(void* user, PropertyPath path, ValueKind
 // 1.4절). 범주 없는 필드의 범주·Map 키 ClassRef·InstancedStruct 후보 이름이 쓴다.
 Result<void> TypeDisplayName(const TypeSchema& schema, String& out) noexcept;
 
-// 짓는 쪽이 원본에 묻는 질의다(원소 수·키와 모양 — 없으면 원소 행·모양 자식을 만들지 않는다).
+// 보임 질의다(29장 ST6c1 세부 3 — 원본이 편집 위치·ShowIf를 대상마다 본다): 노출 규칙을 지난
+// field(ownerPath는 그 필드를 가진 struct 값까지의 경로 — 최상위는 빈 경로)를 보이면 참이다.
+using InspectorShownFunction = bool (*)(void* user, const FieldSchema& field,
+                                        PropertyPath ownerPath) noexcept;
+
+// 짓는 쪽이 원본에 묻는 질의다(원소 수·키와 모양 — 없으면 원소 행·모양 자식을 만들지 않는다,
+// 보임 — 없으면 노출 규칙만 본다).
 struct InspectorQueries {
     InspectorCountFunction count = nullptr;
     InspectorShapeFunction shape = nullptr;
+    InspectorShownFunction shown = nullptr;
     void* user = nullptr;
 };
 
@@ -56,7 +63,9 @@ struct InspectorQueries {
 // 모든 대상이 set이면 안쪽 값 struct 멤버가 자식이다(모양은 queries가 답한다 — ST6b3c2).
 // InstancedStruct 값(필드·배열 원소·Map 값)은 Instanced 마디이고 모든 대상이 같은 형으로 차 있으면
 // 담긴 struct 멤버가 자식이다(표가 그 lease를 쥔다 — ST6b3c3). 고급(Advanced)은 범주에 놓이는
-// 필드만 본다(struct 멤버 행의 고급은 후속 — 29.7절).
+// 필드만 본다(struct 멤버 행은 고급이어도 보인다 — UE와 같다, ST6c1 세부 9). InlineToggle bool은
+// 행이 없고 짝 필드 행이 토글 행이다(마디 toggle — ST6c1 세부 5), 편집 위치·ShowIf는 queries가
+// 답한다(세부 3).
 class InspectorBuilder {
 public:
     InspectorBuilder(Allocator& allocator, TypeRegistry& types, InspectorTable& table,
@@ -96,16 +105,20 @@ private:
     Result<void> BuildTable(const TypeLease& base) noexcept;
     Result<void> CollectAncestors(const TypeLease& base) noexcept;
     Result<void> ClassOrder(const TypeLease& base, Array<uint32>& order) const noexcept;
-    Result<void> CollectEntry(const FieldSchema& field, StructView fieldStruct, Frame frame,
-                              StringView category, Array<Entry>& entries) noexcept;
+    // field(노출 규칙과 보임 질의 — 29장 ST6c1 세부 3)를 frame 자리에 보이는지다.
+    bool Shown(const FieldSchema& field, const Frame& frame) const noexcept;
+    Result<void> CollectEntry(const FieldSchema& field, const TypeSchema& owner,
+                              StructView fieldStruct, Frame frame, StringView category,
+                              Array<Entry>& entries) noexcept;
     Result<void> CategoryOf(const FieldSchema& field, String& out) noexcept;
     bool CategoryHidden(StringView category) const noexcept;
     Result<void> AddCategoryFields(StringView top, Span<const Entry> entries) noexcept;
     Result<uint32> FindOrAddGroups(uint32 category, StringView path) noexcept;
-    Result<void> AddField(const FieldSchema& field, StructView fieldStruct, uint32 parent,
-                          Frame& frame, bool topLevel) noexcept;
-    Result<void> FillFieldNode(uint32 index, const FieldSchema& field, const Frame& frame,
-                               bool topLevel) noexcept;
+    // owner는 field를 가진 타입(클래스·struct — 인라인 토글 bool을 찾는다)이다.
+    Result<void> AddField(const FieldSchema& field, const TypeSchema& owner, StructView fieldStruct,
+                          uint32 parent, Frame& frame, bool topLevel) noexcept;
+    Result<void> FillFieldNode(uint32 index, const FieldSchema& field, const TypeSchema& owner,
+                               const Frame& frame, bool topLevel) noexcept;
     Result<void> AddMembers(StructView view, uint32 parent, Frame& frame) noexcept;
     // Instanced 마디 index의 모양을 묻고, 모든 대상이 같은 형으로 차 있으면 담긴 struct 멤버를
     // 짓는다.
