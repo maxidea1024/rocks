@@ -16,19 +16,20 @@ namespace rocks {
 // contentRevision 해시 도메인이다(형식 v2 — 15.3절).
 inline constexpr char PrefabContentRevisionDomain[] = "Rocks.Prefab.Content.v2";
 
-// contentRevision이 담는 variant·중첩 입력이다(PrefabAsset의 base·overrides·nested·crossReferences
-// — 가리키는 값이 살아 있는 동안 쓴다). overrides가 null이면 빈 집합이다.
+// contentRevision이 담는 variant·중첩 입력과 주소 별칭이다(PrefabAsset의 base·overrides·nested·
+// crossReferences·aliases — 가리키는 값이 살아 있는 동안 쓴다). overrides가 null이면 빈 집합이다.
 struct PrefabCompositionView {
     AssetId base{};
     const PrefabOverrideSet* overrides = nullptr;
     Span<const PrefabPlacement> nested;
     Span<const PrefabCrossReference> crossReferences;
+    Span<const PrefabNodeAlias> aliases;
 };
 
-// asset의 variant·중첩 입력이다(asset이 살아 있는 동안 쓴다).
+// asset의 variant·중첩 입력과 별칭이다(asset이 살아 있는 동안 쓴다).
 inline PrefabCompositionView MakePrefabCompositionView(const PrefabAsset& asset) noexcept {
     return PrefabCompositionView{asset.base.asset, &asset.overrides, asset.nested.View(),
-                                 asset.crossReferences.View()};
+                                 asset.crossReferences.View(), asset.aliases.View()};
 }
 
 // override 집합 하나의 해시 입력을 hasher에 더한다(15.3절 — contentRevision v2가 variant
@@ -52,7 +53,9 @@ ROCKS_PREFAB_API Result<void> HashPrefabOverrideSet(ContentHasher& hasher, NameP
 // overrides 해시 입력, nested 수(u32 LE)와 원소마다 (instanceGuid 16·prefab AssetId 16·
 // baseRevision 32·transform 비트 80·overrides 해시 입력), crossReferences 수(u32 LE)와 원소마다
 // (referrer u32, 단계 수 u32 + 단계마다 field 16·index u32·indexed 1, 대상 경로 수 u32 + Guid들,
-// 대상 NodeGuid 16) — Guid는 GuidBytes, 해시 입력 규칙은 HashPrefabOverrideSet). 같은 입력은 같은
+// 대상 NodeGuid 16), 별칭이 있으면 표지 1 byte(1)·별칭 수(u32 LE)와 원소마다 (from 경로 수 u32 +
+// Guid들, from NodeGuid 16, to 16) — Guid는 GuidBytes, 해시 입력 규칙은 HashPrefabOverrideSet,
+// 별칭이 없으면 별칭 칸이 없다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절). 같은 입력은 같은
 // 값이다. 어느 스레드에서나 부른다. 저장되는 contentRevision은 저장 byte가 아니라 정규화한
 // 본문(자기 참조를 PrefabSelfReference로 바꾼 byte)의 해시다 — 정규화는
 // ComputePrefabNormalizedRevision(Prefab/PrefabBody.h)이 한다(자기 참조 정규화는 본문만 —

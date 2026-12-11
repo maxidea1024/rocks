@@ -68,8 +68,8 @@ struct OverridePlanLayer {
 // 하나면 원형 노드 다음 추가 노드).
 struct OverridePlan {
     explicit OverridePlan(Allocator& allocator) noexcept
-        : nodes(allocator), skip(allocator), roots(allocator), rootGuids(allocator),
-          added(allocator), layerStarts(allocator) {
+        : nodes(allocator), collided(allocator), skip(allocator), roots(allocator),
+          rootGuids(allocator), added(allocator), layerStarts(allocator) {
     }
 
     const PrefabOverrideSet* set = nullptr;
@@ -77,6 +77,14 @@ struct OverridePlan {
     uint32 archetypeCount = 0;
     // 원형 노드 주소 k(1..archetypeNodes)마다 실효 노드 번호다(없으면 MissingNode).
     Array<uint32> nodes;
+    // 원형 노드 주소 k마다 앞 주소와 같은 노드로 풀렸는지다(주소 별칭 — Docs/Design/Prefab/
+    // 23-Pf7eUnpack.ko.md 16.32.6절, 겹친 뒤 주소는 nodes가 MissingNode, 겹침이 없으면 비었다).
+    Array<uint8> collided;
+
+    // 원형 노드 주소 address(1부터)가 겹친 뒤 주소인지다.
+    bool Collided(uint32 address) const noexcept {
+        return address >= 1 && address <= collided.Size() && collided[address - 1] != 0;
+    }
     // 삭제 표지다(층 원형 노드 수 합 byte — 층 l의 WorldBodyLoadOptions::skipNodes는
     // [layerStarts[l], 다음 층 시작) 조각, 삭제가 없으면 비었다).
     Array<uint8> skip;

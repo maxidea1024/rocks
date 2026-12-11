@@ -21,6 +21,7 @@ namespace rocks {
 class DetachedValue;
 struct ObjectAccessContext;
 class ObjectRegistry;
+class PrefabArchetype;
 struct PrefabNodeAddress;
 class TypeLease;
 
@@ -132,6 +133,16 @@ public:
     void RemoveKey(PrefabNodeRef node, const Guid& field, const PathKey& key) noexcept;
     // node의 명시 항목을 모두 지운다(노드를 지우거나 되돌릴 때).
     void Forget(PrefabNodeRef node) noexcept;
+    // archetype의 주소 별칭(PrefabArchetype::Aliases)을 따라 옛 주소 표지를 대상 정규 주소로
+    // 옮긴다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 명시 표지 — 노드 열쇠가 주소
+    // Entity라 선언 subobject의 옛 주소와 정규 주소의 열쇠가 다르다). 두 열쇠가 같으면 건너뛰고,
+    // 대상 열쇠에 이미 표지가 있으면 단위·key를 합친다. 편집기는 전파 뒤 원형이 바뀐 인스턴스마다
+    // 부른다(호출 연결은 PF7e2b 세션 풀기와 함께다). 별칭 하나씩 옮기며, 할당 실패면 그 별칭 앞까지
+    // 옮긴 채 OutOfMemory다(그 별칭의 표지는 그대로).
+    //
+    // 사용 예:
+    //   if (auto moved = explicitOverrides.ApplyAliases(*record->archetype); !moved) { ... }
+    Result<void> ApplyAliases(const PrefabArchetype& archetype) noexcept;
 
     // node의 명시 단위다(없으면 null). 다음 변경까지 유효하다.
     const OverrideSet* Units(PrefabNodeRef node) const noexcept;
@@ -154,6 +165,8 @@ private:
     Result<PrefabExplicitNode*> Acquire(const Guid& node) noexcept;
     // 비면 node 항목을 지운다.
     void Trim(const Guid& node) noexcept;
+    // from 항목을 to 항목으로 옮긴다(to가 있으면 합친다 — 실패하면 둘 다 그대로).
+    Result<void> MoveEntry(const Guid& from, const Guid& to) noexcept;
 
     Allocator* allocator_;
     HashMap<Guid, PrefabExplicitNode> nodes_;
