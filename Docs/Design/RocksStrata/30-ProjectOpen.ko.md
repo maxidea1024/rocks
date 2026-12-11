@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 2(2026-12-11 — 설계, ST7a1 착수).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 5(2026-12-11 — ST7a1·ST7a2 완료, ST7b1 착수).
 
 ### 30.1 확인한 사실
 
@@ -67,6 +67,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 
 - 모듈 배치:
   - `Projects`는 Core/Source/Runtime의 새 모듈이다. Launch·HostConfig 옆 부트 기반이고, Launch가 의존한다. 기술자 읽기는 Core의 JSON5 해석기(`Core/Text/Json.h`)를 쓴다.
+  - 모듈은 ST7b1에서 만든다(개정 5). Launch가 프로젝트 인자를 풀려면 `ResolveProjectArgument`가 필요한데 지금 HostConfig에 있다. Launch가 HostConfig(LogHost·TraceControl·Config 의존)에 의존하면 부트 모듈 폐포가 무거워진다. 그래서 `ResolveProjectArgument`·`FindProjectFrom`을 `Projects`로 옮기고 HostConfig가 `Projects`에 의존한다. 의존은 Core·PlatformBase뿐이다.
   - 최근 목록·Projects 패널·다시 빌드 창은 EditorFramework(셸)에 둔다.
   - 다시 빌드 실행(자식 프로세스·출력 수집)은 EditorBackend에 둔다. 셸 없이 시험하기 위해서다.
 - 빌드 쪽(Rocks.Build):
@@ -97,6 +98,9 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - 부를 수 있는 때: 로더 스레드에서, 어떤 모듈도 시작하지 않았을 때만이다. 아니면 `WrongThread`·`InvalidState` report다.
    - 해석은 3.15절과 같다(머리 → `plugins` → 플러그인 manifest). 붙이는 manifest의 `buildId`·엔진 버전·툴체인 지문이 실행 파일 manifest와 다르면 `Incompatible`이다(MD13).
    - 붙인 행은 기존 행 뒤에 자기 `order` 순서로 놓는다. 의존은 기존 행이나 앞선 붙인 행이어야 한다(아니면 `Incompatible`). 이름이 기존 행과 겹쳐도 `Incompatible`이다.
+   - 붙인 행의 `order`는 모두 기존 행의 최대 `order`보다 커야 한다(빌드가 그 값 + 1부터 매긴다 — 아니면 `Incompatible`). 호스트 행이 있으면 `Incompatible`이다.
+   - 프로젝트 manifest의 최상위 키는 실행 파일 manifest의 여섯 키에 `targetPlugins`를 더한 일곱이다. `targetPlugins`는 `{ name, enabled }` 배열이다(이름은 C 식별자, 겹치지 않음). 대조(ST7b2)가 읽기 전에도 모양은 붙이기가 본다. `plugins`는 ST7b1에서 비어 있어야 한다(`root` 해석은 ST7a3 — 빌드도 그때까지 프로젝트 플러그인 모듈을 거부한다).
+   - report 코드 둘을 더한다: `InvalidState`(이미 시작한 모듈이나 발급한 lease가 있다 — 표를 바꾸면 기록 주소가 바뀐다), `NotSupported`(manifest 로더가 아니다 — 정적 표 로더·Monolithic).
    - `Prepare`는 붙인 행만 연다. 실패하면 붙이며 연 라이브러리를 모두 닫고 표를 붙이기 전으로 되돌린다(전부 또는 아무것도). 그래서 STD124의 엔진 전용 계속이 깨끗하다.
    - 설정 등록(MD22)은 `HostSettings::Initialize`가 표 전체를 돌므로 붙인 행도 들어간다. 붙이기가 Launch에서 그보다 앞서기 때문이다.
    - 앱 기술의 `opensProject`와 프로젝트 인자 규칙(위치 인자 하나, `--`로 시작하지 않는 것)은 22장 STD43을 Launch로 옮긴 것이다.
@@ -127,7 +131,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
      - macOS는 SDK 공유 라이브러리를 install name(`@rpath/<파일>`)으로 링크한다. 로더가 의존을 먼저 적재하므로 dyld가 이미 적재한 이미지로 맞춘다(3.15절과 같다). SDK 폴더 rpath는 넣지 않는다(프로젝트·SDK 위치가 서로 독립이어야 한다).
 5. **플러그인 해석 C++(ST7b2 — STD123).**
    - `Projects` 모듈 API:
-     - `ProjectDescriptor::TryRead(path)`
+     - `ProjectDescriptor::TryRead(path)`. ST7b1은 붙이기 판단에 필요한 `modules` 이름 목록만 읽는다(나머지 키는 보지 않는다). 모든 키의 엄격한 읽기는 ST7b2다.
      - `PluginCatalog::TryDiscover(engineRoots, projectRoot)`: 플러그인 폴더의 `.rocksplugin`을 훑는다. 기술자 탐색은 MD12의 "manifest를 훑지 않는다"와 다른 일이다.
      - `ResolveEnabledPlugins(context{targetKind, platform, configuration}, targetPlugins, project, catalog) → Result<EnabledPluginSet>`
    - 값 검사·조건 의미는 [빌드 타깃](../BuildTargets/03-Design/03.06-PluginConditions.ko.md) 3.6절과 같다. 오류 문구는 같은 사실을 영어로 낸다.
@@ -143,6 +147,14 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - 엔진 호스트 `HostSettings`는 `Project()`가 있으면 그 폴더·이름으로 설정 층을 읽는다. 없으면 지금처럼 `FindProjectDirectory`다.
    - 셸 `EditorShellArgs::projectDirectory`는 `Project()`에서 온다.
    - 22장 STD43의 `ProjectOpenFailed`(12)는 기술자를 풀지 못한 경우로 남는다. Launch가 Error를 남기고 그 코드로 끝낸다.
+
+   Launch 흐름(ST7b1):
+   - 새 단계 `Launch.Project`를 `Launch.Modules` 앞에 둔다. `opensProject` 앱만 일한다. 위치 인자를 찾아 `ResolveProjectArgument`로 풀고, 기술자 `modules`를 읽는다. 실패(인자 둘 이상, 풀기·읽기 실패)는 Error 한 줄과 앱 기술의 새 칸 `projectOpenFailureExitCode`(Strata 12)로 끝난다. 인자가 없으면 `None`이다.
+   - `Launch.Modules`가 부트 모듈(EarliestPossible)을 시작하기 전에 붙인다. 기술자 `modules`가 비면 `NoCodeModules`이고 manifest를 보지 않는다.
+   - 프로젝트 manifest 경로는 `<프로젝트>/out/<호스트>-<프로젝트 소문자>editor-<구성 소문자>/bin/<실행 파일 manifest 파일 이름>`이다. 호스트는 `windows`·`macos`(빌드 CLI `GameProjectLayout.HostPlatformName`과 같다), 구성은 빌드 매크로(`ROCKS_BUILD_DEBUG`·`ROCKS_BUILD_DEVELOPMENT`)다.
+   - 붙이기가 실패하면 `Failed`와 report를 싣고 Warning 한 줄을 남긴 뒤 엔진 전용으로 부트한다. 성공하면 Info 한 줄(붙인 모듈 수)이다.
+   - Strata는 `Failed`일 때 unattended면 Error와 `ProjectModulesIncompatible`(13)로 끝난다. 사람이 보는 실행은 다시 빌드 창(ST7d)이 생길 때까지 엔진 전용으로 계속한다. `Attached`면 엔진 모듈 묶음을 시작한 뒤 붙인 모듈이 모두 시작했는지 보고 모듈마다 Info 한 줄을 남긴다(완료 확인 근거).
+   - 인자 둘 이상은 지금 `ArgumentsInvalid`(24)였다. 프로젝트 인자 오류이므로 12로 합친다.
 7. **다시 빌드(ST7d — STD124).**
    - EditorBackend의 `ProjectRebuild`가 SDK 도구 경로를 찾는다. 실행 파일 위쪽의 SDK manifest가 가리키는 `Tools/Rocks.Build.Cli`다.
    - 인자는 `game --project <프로젝트 폴더> --target <프로젝트>Editor --configuration <자기 구성>`이다. Editor 타깃 이름이 기술자 이름으로 정해지므로(STD121) 새 CLI 옵션이 필요 없다.
@@ -238,3 +250,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 2 | 2026-12-11 | ST7a1 착수 확인을 반영했다. CLI `--variants` 기본은 Game이고 `Rocks.proj`가 Game+Editor다(통합 시험 비용). Editor 타깃은 `--editor-target`으로 받아 보통 빌드(선행 ShaderCompileWorker 포함)로 만든다. 배치는 빌드 출력 모양(`bin`·`lib`·`Plugins`·`Metadata`)이고, Editor 헤더는 `Editor/Headers` 한 벌, 엔진 데이터는 SDK 뿌리 `Engine/`이다. 엔진 플러그인은 Editor 타깃이 켠 것만 싣는다 |
 | 3 | 2026-12-11 | ST7a1 구현 확인을 반영했다. 엔진 SDK 타깃은 enabledByDefault 엔진 플러그인을 켜지 않는다(빌드 타깃 개정 42). SDK가 나르는 모듈 규칙에서 원시 compile 인자는 받는다. 실행 중 자료(`RuntimeDependencies`)와 Editor 모듈 라이선스를 나른다. Editor 변형은 Debug·Development만이다. ST7a2 Modular 확장 빌드 세부(`PrebuiltShared`·`ModularBase`, 호스트 이름은 `TargetName`)와 공유 환경 검사 결과를 적었다. 한계에 SDK 엔진 전용 실행의 저장 폴더를 더했다 |
 | 4 | 2026-12-11 | ST7a2b 착수 확인을 반영했다. 게임 빌드·IDE 빌드·clean은 규칙을 읽기 전에 타깃 이름으로 출력 폴더를 정하므로, Editor 출력만 타깃 이름과 무관하게 두지 않는다. STD121을 고쳐 Editor 타깃 이름을 `<프로젝트>Editor`(UE 관례)로 정하고 출력은 보통 규칙을 따른다. 빌드 CLI `--editor`는 필요 없어 뺐다(다시 빌드는 `--target <프로젝트>Editor`). IDE 계획의 구성 거르기를 적었다. 템플릿 실행 파일 이름이 실행 모듈 이름(`…Launch`)으로 바뀌지 않게 `ExecutableName`을 더했다(STD127). 확장 빌드의 실행 모듈·플러그인 모듈 거부는 대상에서 닿는 모듈만 본다 |
+| 5 | 2026-12-11 | ST7a2 완료와 ST7b1 착수 확인을 반영했다. 템플릿 Editor 빌드는 에디터 표기 검사(RMC3401)를 받으므로 템플릿 필드에 `Edit`을 둔다. `Projects` 모듈을 ST7b1에서 만들고 `ResolveProjectArgument`·`FindProjectFrom`을 HostConfig에서 옮긴다(Launch 부트 폐포를 가볍게). 붙이기의 `order`·호스트 행·`targetPlugins`·빈 `plugins` 규칙과 report 코드 `InvalidState`·`NotSupported`, Launch 단계 `Launch.Project`·`projectOpenFailureExitCode`·manifest 경로·실패 처리(unattended 13), 인자 둘 이상의 코드 12 통합을 적었다 |
