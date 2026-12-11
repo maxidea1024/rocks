@@ -56,3 +56,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [30. 프로젝트 열기(ST7 상세 설계)](30-ProjectOpen.ko.md)
 - [31. 설정 화면(ST5g 상세 설계)](31-SettingsEditor.ko.md)
 - [32. 자동 저장 셸 연결(ST5h 상세 설계)](32-AutosaveShell.ko.md)
+- [33. 에셋 종류 등록·선택기·참조 찾기(ST8d 상세 설계)](33-AssetKinds.ko.md)

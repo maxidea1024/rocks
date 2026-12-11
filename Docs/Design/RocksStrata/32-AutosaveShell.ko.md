@@ -1,6 +1,6 @@
 ## 32. 자동 저장 셸 연결(ST5h 상세 설계)
 
-ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 6(2026-12-12 — ST5h 끝).
+ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 7(2026-12-12 — ST5h 끝, 열린 메뉴 바쁨).
 
 ### 32.1 확인한 사실
 
@@ -88,7 +88,6 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 - 패키지당 사본 하나다(UE BackupAndRestore 방식의 여러 판 보관 없음).
 - 경고 글에 대상 수가 없다(STD143).
 - 버전 관리 checkout은 없다(31.6과 같다).
-- 메뉴·콤보 같은 팝업이 열린 프레임을 바쁨으로 보지 않는다(STD142와 다름 — UiFramework에 열린 팝업 조회가 없다, UE `AnyMenusVisible` 대응이 생기면 더한다). 사본 쓰기는 동기라 팝업이 열린 채 잠깐 멈출 뿐 상태는 바뀌지 않는다.
 - 조작은 주 창 입력만 센다(띄운 독 창의 입력은 세지 않는다 — 창마다 Application이 따로다).
 - 에셋 편집기가 없어 복구한 에셋은 Asset Browser의 dirty 표시로만 보인다(에셋 편집기 단계에서 연다).
 
@@ -111,6 +110,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | 4 | 2026-12-12 | ST5h3 세부: 창은 행 목록만, 복구·버리기는 `ShellAutosave::ApplyRestore`·`SkipRestore`, 창 X는 결정 미룸, 시각은 지역 시각 공용 표기(Core `DateTime::TryToLocal` 새로), 고른 것 없는 Restore는 Skip |
 | 5 | 2026-12-12 | ST5h3 구현 기록(32.9절), 복구 시험을 `ShellAutosave_RestoreChoices`로 |
 | 6 | 2026-12-12 | ST5h4 구현 기록(32.9절) |
+| 7 | 2026-12-12 | 열린 메뉴 바쁨(STD142 그대로): UiFramework `UiWindowSet::AnyMenusOpen`(UE `AnyMenusVisible`, UiToolkit 44.6절)이 생겨 한계에서 뺐다. 트리를 순회하므로 서비스 `IsDue(now)`가 참인 프레임에만 묻는다 |
 
 ### 32.9 구현 기록
 
@@ -128,3 +128,4 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 - **ST5h4**(2026-12-12):
   - `CheckAutosaveRestoreWindow`(셸 self-test): self-test에 자동 저장이 없음을 보고(`RunShellSelfTest`가 `ShellAutosave*`를 받는다), 보기 시험 행 둘(레벨·새 에셋)로 창을 열어 모달·행·고르기 풀기·범위 밖 NotFound·단추 둘을 본 뒤 캡처 `AutosaveRestore.ppm`을 쓰고 Skip Restore로 닫는다. 캡처를 직접 확인했다(제목·안내 글·열 머리·행 둘의 지역 시각·"New asset"·단추).
   - 고친 것: 열 머리 행을 빈 asset id로 가리던 것을 명시 인자(null 행)로 바꿨다(보기 행은 id가 없다). 빈 상태 글은 빈 값 Text다(빈 `Text{}`는 레이블 묶기가 InvalidArgument로 거절한다).
+- **열린 메뉴 바쁨**(개정 7, 2026-12-12): frame update의 바쁨은 모달 창, 진행 창, 그리고 마감이 된 프레임(`ShellAutosave::IsDue` — 켜짐이고 마감이 지났거나 Save Now 요청)의 `UiWindowSet::AnyMenusOpen()`이다(모든 창의 메뉴·콤보·하위 메뉴·오류 표지 — UE `AnyMenusVisible`). 순회 비용 때문에 마감 전 프레임은 묻지 않는다. 시험 `AutosaveService_IsDueFollowsDeadline`.

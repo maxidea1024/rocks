@@ -216,6 +216,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             desc.startDistance = settings.startDistance;
             desc.endDistance = settings.endDistance;
             desc.cutoffDistance = settings.fogCutoffDistance;
+            desc.volumetricFog = settings.enableVolumetricFog;
         })) {
         return read;
     }

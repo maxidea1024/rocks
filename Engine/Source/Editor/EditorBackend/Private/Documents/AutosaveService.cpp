@@ -201,6 +201,10 @@ bool AutosaveService::IsWarningDue(DateTime now) const noexcept {
     return nextDue_ - now <= AutosaveSeconds(settings_.warningSeconds);
 }
 
+bool AutosaveService::IsDue(DateTime now) const noexcept {
+    return IsStarted() && settings_.enabled && (requested_ || !(now < nextDue_));
+}
+
 void AutosaveService::Postpone(DateTime now) noexcept {
     if (!IsStarted()) {
         return;

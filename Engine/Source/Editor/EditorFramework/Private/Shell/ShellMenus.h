@@ -12,6 +12,7 @@ class Window;
 namespace rocks::editor {
 
 class PanelRegistry;
+class ProjectsWindow;
 class RecentProjects;
 class ShellFileNotices;
 class ShellLayout;
@@ -34,7 +35,7 @@ class ShellMenus {
 public:
     ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
                ShellLevels& levels, ShellFileNotices& fileNotices, RecentProjects& recent,
-               ShellProjectSwitch& projects) noexcept;
+               ShellProjectSwitch& projects, ProjectsWindow& projectsWindow) noexcept;
 
     ShellMenus(const ShellMenus&) = delete;
     ShellMenus& operator=(const ShellMenus&) = delete;
@@ -61,6 +62,7 @@ private:
     ShellFileNotices& fileNotices_;
     RecentProjects& recent_;
     ShellProjectSwitch& projects_;
+    ProjectsWindow& projectsWindow_;
     MenuOwnerToken owner_;
     platform::Window* window_ = nullptr;
 };

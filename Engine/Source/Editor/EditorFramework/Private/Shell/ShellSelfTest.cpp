@@ -5,6 +5,7 @@
 #include "../ElementTree/ElementTreeSource.h"
 #include "../ElementTree/ElementTreeView.h"
 #include "../Projects/ProjectsView.h"
+#include "ProjectsWindow.h"
 #include "../Projects/RecentProjects.h"
 #include "ShellCommandSets.h"
 #include "KeyboardShortcutsView.h"
@@ -82,7 +83,7 @@ constexpr StringView ProgressWindowFileName = "ProgressWindow.ppm";
 constexpr StringView ElementTreeFileName = "ElementTree.ppm";
 constexpr StringView ElementTreePickFileName = "ElementTreePick.ppm";
 constexpr StringView ProjectRebuildWindowFileName = "ProjectRebuildWindow.ppm";
-constexpr StringView ProjectsPanelFileName = "ProjectsPanel.ppm";
+constexpr StringView ProjectsWindowFileName = "ProjectsWindow.ppm";
 constexpr StringView AutosaveRestoreFileName = "AutosaveRestore.ppm";
 // 복구 창 보기 시험 행이다(32장 세부 6 — 원래 파일이 있는 레벨 하나와 새 에셋 하나).
 constexpr StringView AutosaveRestoreSelfTestLevel = "/Game/Maps/SelfTestMap";
@@ -1152,15 +1153,15 @@ void CheckSettings(Allocator& allocator, config::ConfigContext* settings, bool s
            "the trace preset setting comes from the engine or the opened project");
 }
 
-// Projects 검사다(30.4절 8 ST7c3). File 맨 앞 묶음에 Open Project...·Recent Projects 하위 메뉴(동적
-// 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로 읽어 self-test 기술자(있음)와
-// 없는 기술자 둘을 넣은 뒤 패널을 연다. 행 수·없음 표시·단추 상태를 보고 캡처를
-// ProjectsPanel.ppm에 쓴다. Remove from List는 저장 파일에 남고, 다 빼면 빈 목록 안내가 보인다.
-// 다른 프로젝트로 다시 띄우기(Open)는 누르지 않는다 — 완료 확인이 본다.
+// Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File 맨 앞 묶음에 Open Project...·Recent Projects
+// 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로 읽어 self-test
+// 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다. 창은 주 창을 막지 않는 별도 창이고 두 번째
+// Open은 같은 창이다. 행 수·없음 표시·단추 상태를 보고 캡처를 ProjectsWindow.ppm에 쓴다. Remove
+// from List는 저장 파일에 남고, 다 빼면 빈 목록 안내가 보인다. Escape가 창을 닫는다. 다른
+// 프로젝트로 다시 띄우기(Open)는 누르지 않는다 — 완료 확인이 본다.
 void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                   const ShellContent& content, PanelRegistry& panels, MenuRegistry& menus,
-                   RecentProjects& recent, ShellProjectSwitch& projectSwitch,
-                   const auto& expect) noexcept {
+                   MenuRegistry& menus, RecentProjects& recent, ShellProjectSwitch& projectSwitch,
+                   ProjectsWindow& projectsWindow, const auto& expect) noexcept {
     Array<MenuOutlineItem> outline(allocator);
     const bool outlined = static_cast<bool>(menus.Outline(ShellFileMenuName, outline));
     expect(outlined && outline.Size() >= 3 && outline[0].kind == MenuOutlineKind::Section &&
@@ -1193,19 +1194,32 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     const DateTime now = DateTime::UtcNow();
     const bool added = made && recent.Add(missing.View(), now) && recent.Add(existing.View(), now);
     expect(added && recent.Count() == 2, "the self-test recent list holds two projects");
-    const bool opened = panels.Open(ProjectsPanelId).IsOk();
-    expect(opened && panels.IsOpen(ProjectsPanelId), "the Projects panel opens");
-    SharedPtr<ui::Element> element = panels.Content(ProjectsPanelId);
-    if (!opened || !element || !DrawShellFrames(windows)) {
-        expect(false, "the Projects panel content is shown");
+    Array<ui::UiWindow*> before(allocator);
+    const bool counted = static_cast<bool>(windows.CollectWindows(before));
+    const bool opened = projectsWindow.Open().IsOk();
+    ui::UiWindow* window = projectsWindow.Window();
+    expect(opened && window != nullptr && !window->IsPrimary() && projectsWindow.View() != nullptr,
+           "the Open Project window opens");
+    if (!opened || window == nullptr || projectsWindow.View() == nullptr ||
+        !DrawShellFrames(windows)) {
+        expect(false, "the Open Project window is shown");
+        projectsWindow.Close();
+        (void)DrawShellFrames(windows);
         return;
     }
 
-    ProjectsView& view = ui::StaticElementCast<ProjectsView>(*element);
+    Array<ui::UiWindow*> after(allocator);
+    expect(counted && windows.CollectWindows(after) && after.Size() == before.Size() + 1 &&
+               windows.ActiveModalWindow() == nullptr && !windows.IsInputBlocked(primary),
+           "the Open Project window is a separate window that leaves the main window usable");
+    expect(projectsWindow.Open().IsOk() && projectsWindow.Window() == window &&
+               windows.CollectWindows(after) && after.Size() == before.Size() + 1,
+           "opening again brings back the one Open Project window");
+    ProjectsView& view = *projectsWindow.View();
     view.Refresh();
     expect(view.Count() == 2 && !view.IsMissing(0) && view.IsMissing(1) && !view.IsCurrent(0) &&
                !view.IsEmptyHintShown(),
-           "the Projects panel lists the recent projects and marks the missing one");
+           "the Open Project window lists the recent projects and marks the missing one");
     expect(view.SelectedIndex() == 0 && view.CanOpenSelected() == projectSwitch.CanSwitch() &&
                view.CanRemoveSelected(),
            "the first recent project can be opened and removed");
@@ -1215,16 +1229,19 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
            "a recent project row has its name, open time, and path");
     expect(view.Select(1).IsOk() && !view.CanOpenSelected() && view.CanRemoveSelected(),
            "a missing recent project cannot be opened but can be removed");
+    expect(view.CancelButton() != nullptr && view.CancelButton()->IsEnabled(),
+           "the Open Project window offers Cancel");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
         auto bounds = view.GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
-        expect(HasMarksOnOwnBackground(image.View(), rect), "the Projects panel rows are drawn");
-        expect(WriteCapture(allocator, image, ProjectsPanelFileName),
-               "the Projects panel capture is written");
+        expect(HasMarksOnOwnBackground(image.View(), rect),
+               "the Open Project window rows are drawn");
+        expect(WriteCapture(allocator, image, ProjectsWindowFileName),
+               "the Open Project window capture is written");
     } else {
-        expect(false, "the main window is captured with the Projects panel");
+        expect(false, "the Open Project window is captured");
     }
 
     view.RemoveSelected();
@@ -1238,10 +1255,16 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(view.Count() == 0 && view.IsEmptyHintShown() && !view.CanOpenSelected() &&
                !view.CanRemoveSelected(),
            "an empty recent list shows the hint");
-    element = {};
-    const bool closed = content.area->CloseTab(ProjectsPanelId).IsOk();
-    expect(closed && !panels.IsOpen(ProjectsPanelId) && DrawShellFrames(windows),
-           "the Projects panel closes");
+    // Escape(목록 초점에서 올라온 키)는 Cancel이다: 다음 Step에 창이 빠진다.
+    const input::InputEvent escape = input::InputEvent::KeyDown(input::Key::Escape);
+    auto escaped = window->App().RouteKey(0, escape);
+    expect(escaped && escaped.Value() && !projectsWindow.IsOpen(),
+           "Escape closes the Open Project window");
+    window = nullptr;
+    (void)DrawShellFrames(windows);
+    expect(projectsWindow.Window() == nullptr && windows.CollectWindows(after) &&
+               after.Size() == before.Size(),
+           "the Open Project window is removed after closing");
 }
 
 // UI 펌프 검사다(28장 28.6절 ST5f4). 셸이 hub UI 펌프로 등록돼 있고, UI 스레드가 Step으로 돌아오지
@@ -1354,8 +1377,9 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
                        ShellFileNotices& fileNotices, ShellProgress& progress,
                        const ShellElementTree& elementTree, RecentProjects& recent,
-                       ShellProjectSwitch& projectSwitch, config::ConfigContext* settings,
-                       const ShellAutosave* autosave, StringView selfTestType, bool scratchProject,
+                       ShellProjectSwitch& projectSwitch, ProjectsWindow& projectsWindow,
+                       config::ConfigContext* settings, const ShellAutosave* autosave,
+                       StringView selfTestType, bool scratchProject,
                        const SharedPtr<ui::TextShaper>& shaper) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
@@ -1400,13 +1424,14 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckProjectRebuildWindow(allocator, windows, content, shaper, expect);
     CheckAutosaveRestoreWindow(allocator, windows, content, autosave, shaper, expect);
     CheckSettings(allocator, settings, scratchProject, expect);
-    // Projects 검사는 self-test 프로젝트 폴더에 최근 목록 파일을 쓰므로 그 프로젝트에서만 한다(23장
-    // STD58과 같다 — 인자로 준 프로젝트면 그 폴더가 없다).
+    // Open Project 창 검사는 self-test 프로젝트 폴더에 최근 목록 파일을 쓰므로 그 프로젝트에서만
+    // 한다(23장 STD58과 같다 — 인자로 준 프로젝트면 그 폴더가 없다).
     if (scratchProject) {
-        CheckProjects(allocator, windows, primary, content, panels, menus, recent, projectSwitch,
+        CheckProjects(allocator, windows, primary, menus, recent, projectSwitch, projectsWindow,
                       expect);
     } else {
-        Log::Info(LogEditorFramework, "The Projects panel checks are skipped on a user project");
+        Log::Info(LogEditorFramework,
+                  "The Open Project window checks are skipped on a user project");
     }
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
