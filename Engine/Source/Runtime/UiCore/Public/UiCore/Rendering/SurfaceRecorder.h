@@ -50,6 +50,11 @@ public:
     Result<bool> Record(const SharedPtr<Element>& root, uint64 frame, uint32 width, uint32 height,
                         UiDrawBuffer& buffer) noexcept;
 
+    // 다음 Record에서 보관 표면을 모두 다시 캡처하게 한다. Record가 성공한 뒤 호출자가 쌓인 pass를
+    // DiscardPending으로 버렸으면 부른다(버린 pass의 타깃은 비어 있는데 요소는 캡처했다고 안다).
+    // Record가 실패하면 스스로 부른다.
+    void InvalidateCaptures() noexcept;
+
     // 이 객체가 가진 렌더 타깃 수다(시험·누수 확인).
     usize RenderTargetCount() const noexcept;
 
@@ -57,8 +62,10 @@ private:
     struct PostBufferGroup;
     struct Entry;
 
+    // maskOwner는 가장 가까운 조상 마스크 표면(내용을 대신하지 않는 보관 표면 — 45.6절 2항)이다.
     Result<void> Discover(const SharedPtr<Element>& node,
-                          const SharedPtr<Element>& enclosingRetainer) noexcept;
+                          const SharedPtr<Element>& enclosingRetainer,
+                          const SharedPtr<Element>& maskOwner) noexcept;
     Result<bool> Update(Entry& entry, uint64 frame, uint32 width, uint32 height,
                         UiDrawBuffer& buffer) noexcept;
     Result<UiTextureId> PrepareTarget(UiTextureId current, uint32 currentWidth,

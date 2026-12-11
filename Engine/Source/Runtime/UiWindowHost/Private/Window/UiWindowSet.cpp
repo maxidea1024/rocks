@@ -704,12 +704,13 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     }
 
     // 쌓인 표면 pass가 있으면(바깥 보관 표면 안쪽만 바뀐 경우 포함) 창과 함께 제출한다. 버리면 표면
-    // 기록기는 그렸다고 알지만 타깃은 비어 있게 된다.
+    // 기록기는 그렸다고 알지만 타깃은 비어 있게 된다. 아래에서 버리면 InvalidateCaptures로 알린다.
     repaint |= prepared.Value() || buffer.PendingPassCount() > 0;
     host.stats_.Mark(FrameStage::Record);
     auto cache = host.app_.UpdateArrangedPaintCache();
     if (!cache) {
         buffer.DiscardPending();
+        host.surfaces_.InvalidateCaptures();
         return Result<bool>::Failure(cache.Error());
     }
 
@@ -739,6 +740,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
         auto batched = host.batch_.Update(*cache.Value());
         if (!batched) {
             buffer.DiscardPending();
+            host.surfaces_.InvalidateCaptures();
             return Result<bool>::Failure(batched.Error());
         }
 
@@ -759,6 +761,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
                                   background, host.batch_);
     if (!added) {
         buffer.DiscardPending();
+        host.surfaces_.InvalidateCaptures();
         return Result<bool>::Failure(added.Error());
     }
 

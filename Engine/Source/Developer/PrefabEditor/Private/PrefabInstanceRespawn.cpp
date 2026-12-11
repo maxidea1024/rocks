@@ -439,6 +439,7 @@ Result<void> PreparePrefabRespawn(PrefabLevelPlacements& placements, PrefabInsta
 
     PrefabPlacementCaptureInput captured = capture;
     captured.numbers = &out.numbers;
+    captured.frameMismatches = &out.frameMismatches;
     if (auto made = CapturePrefabPlacement(prefabs, instance, captured, out.current.placement,
                                            &out.captureIssues, failure);
         !made) {

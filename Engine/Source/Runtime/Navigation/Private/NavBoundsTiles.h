@@ -51,4 +51,9 @@ inline bool InBoundsTiles(Span<const Box<double>> bounds, const Vec3d& origin, d
     return false;
 }
 
+// tile 좌표 순서((y, x) 오름차순 — 레벨 데이터 tile 순서와 정렬·중복 제거에 쓴다)다.
+inline bool TileCoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
+    return a.y != b.y ? a.y < b.y : a.x < b.x;
+}
+
 } // namespace rocks::navigation

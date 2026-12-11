@@ -3,7 +3,8 @@
 // Draw.screen(xy 배율, zw 이동)이 clip 좌표로 바꾼다.
 //
 // 엔트리: UiSolidVertex·UiSolidPixel(단색), UiImageVertex·UiImagePixel(텍스처 × 색),
-// UiMaskPixel(R 채널을 덮임률로 — 글리프 mask), UiRetainedPixel(premultiplied 보관 표면 × 색조).
+// UiMaskPixel(R 채널을 덮임률로 — 글리프 mask), UiRetainedPixel(premultiplied 보관 표면 × 색조),
+// UiAlphaMaskPixel(A 채널을 덮임률로 — 모양 그림자 마스크, Docs/Design/UiToolkit 45.6절 6항).
 
 struct UiDrawConstants {
     float4 screen;
@@ -62,6 +63,12 @@ float4 UiImagePixel(UiImageOutput input) : SV_Target0 {
 
 float4 UiMaskPixel(UiImageOutput input) : SV_Target0 {
     return float4(input.color.rgb, input.color.a * UiTexture.Sample(UiTextureSampler, input.uv).r);
+}
+
+// premultiplied 마스크 표면의 A만 덮임률로 읽는다. 색은 정점 색(그림자 색)이고 출력은 straight
+// 알파다.
+float4 UiAlphaMaskPixel(UiImageOutput input) : SV_Target0 {
+    return float4(input.color.rgb, input.color.a * UiTexture.Sample(UiTextureSampler, input.uv).a);
 }
 
 // 투명 바탕에 합성한 텍스처는 RGB에 알파가 곱해져 있으므로, 위젯 불투명도도 RGB와 A에 함께

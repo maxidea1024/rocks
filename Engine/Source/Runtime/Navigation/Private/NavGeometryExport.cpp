@@ -18,6 +18,8 @@
 #include <Physics/PhysicsSettings.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Level.generated.h>
+#include <World/Level.h>
 #include <World/Physics/BodyGeometry.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
@@ -798,23 +800,24 @@ Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
     return CollectNavElements(world, physics, areas, components.View(), out);
 }
 
-Result<void> CollectNavBounds(World& world, Array<Box<double>>& out) noexcept {
-    Array<ObjectHandle> boxes(NavigationAllocator());
-    bool listed = true;
-    world.ForEachActor([&](ObjectHandle actor) noexcept {
-        // 파괴 요청된 volume은 정리 단계 전에도 빠진다(형상 수집과 같다).
-        if (world.IsPendingDestroy(actor)) {
-            return;
-        }
+namespace {
 
-        (void)world.With<NavMeshBoundsVolume>(actor, [&](NavMeshBoundsVolume& volume) noexcept {
-            listed = listed && boxes.TryPushBack(volume.BoundsComponentHandle()).IsOk();
-        });
-    });
-    if (!listed) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+// actor가 NavMeshBoundsVolume이면 그 상자 component를 boxes 뒤에 더한다(파괴 요청된 volume은
+// 정리 단계 전에도 빠진다 — 형상 수집과 같다). 할당 실패면 거짓이다.
+bool ListBoundsBox(World& world, ObjectHandle actor, Array<ObjectHandle>& boxes) noexcept {
+    if (world.IsPendingDestroy(actor)) {
+        return true;
     }
 
+    bool listed = true;
+    (void)world.With<NavMeshBoundsVolume>(actor, [&](NavMeshBoundsVolume& volume) noexcept {
+        listed = boxes.TryPushBack(volume.BoundsComponentHandle()).IsOk();
+    });
+    return listed;
+}
+
+Result<void> AppendBoundsBoxes(World& world, Span<const ObjectHandle> boxes,
+                               Array<Box<double>>& out) noexcept {
     for (const ObjectHandle handle : boxes) {
         Result<void> added = Result<void>::Success();
         (void)world.With<BoxComponent>(handle, [&](BoxComponent& box) noexcept {
@@ -848,6 +851,45 @@ Result<void> CollectNavBounds(World& world, Array<Box<double>>& out) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> CollectNavBounds(World& world, Array<Box<double>>& out) noexcept {
+    Array<ObjectHandle> boxes(NavigationAllocator());
+    bool listed = true;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        listed = listed && ListBoundsBox(world, actor, boxes);
+    });
+    if (!listed) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return AppendBoundsBoxes(world, boxes.View(), out);
+}
+
+Result<void> CollectLevelNavBounds(World& world, ObjectHandle level,
+                                   Array<Box<double>>& out) noexcept {
+    Array<ObjectHandle> actors(NavigationAllocator());
+    auto copied = world.With<Level>(
+        level, [&](Level& value) noexcept { return actors.TryAppend(value.Actors()).IsOk(); });
+    if (!copied) {
+        return Result<void>::Failure(
+            copied.Error() == ErrorCode::TypeMismatch ? ErrorCode::StaleHandle : copied.Error());
+    }
+
+    if (!copied.Value()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Array<ObjectHandle> boxes(NavigationAllocator());
+    for (const ObjectHandle actor : actors) {
+        if (!ListBoundsBox(world, actor, boxes)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return AppendBoundsBoxes(world, boxes.View(), out);
 }
 
 } // namespace rocks

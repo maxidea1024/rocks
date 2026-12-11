@@ -37,7 +37,7 @@
 //
 // 프로젝트 폴더·사용자 층(게임·에디터 실행 파일 — Docs/Design/ConfigSystem.ko.md 5.4절): 프로젝트
 // 폴더는 실행 파일 위쪽에서 프로젝트 기술자(`*.rocksproject`)를 가진 첫 폴더이고 프로젝트 이름은 그
-// 기술자 파일 이름이다(FindProjectDirectory). 사용자 층은 Standard 모드에서
+// 기술자 파일 이름이다(Projects 모듈 FindProjectDirectory). 사용자 층은 Standard 모드에서
 // `<UserData>/<프로젝트 이름>/Config`다(UserDataDirectory — Windows Roaming AppData, macOS Library/
 // Application Support). Sandbox·RocksCommandlet처럼 프로젝트가 없는 도구는 봉인 모드다.
 //
@@ -83,30 +83,6 @@ ROCKS_HOSTCONFIG_API StringView HostPlatformName() noexcept;
 // 이미 썼다), 할당 실패.
 Result<void> CollectPlatformDeviceTraits(StringView platform,
                                          config::DeviceTraits& traits) noexcept;
-
-// start 폴더부터 위로 올라가며 프로젝트 기술자(`<이름>.rocksproject` 파일)를 가진 첫 폴더를 찾는다.
-// directory에 그 폴더(구분자 '/'), name에 기술자 이름(확장자 제외)을 쓴다. 기술자가 여럿이면 이름
-// byte 순서로 첫 것이다. 오류: 없으면 NotFound, 파일 시스템 오류(FileErrorCode), 할당 실패.
-ROCKS_HOSTCONFIG_API Result<void> FindProjectFrom(StringView start, String& directory,
-                                                  String& name) noexcept;
-
-// 호스트의 프로젝트 인자를 푼다(위로 올라가지 않는다 — 사람이 준 경로 그대로). argument가
-// `<이름>.rocksproject` 파일이면 그 폴더와 이름, 폴더면 그 폴더와 그 안 기술자 이름(여럿이면 이름
-// byte 순서로 첫 것)이다. directory는 구분자 '/'이고 끝 '/'가 없다(루트·드라이브 루트는 그대로).
-//
-// 사용 예(Rocks Strata 위치 인자 — Docs/Design/RocksStrata 22.4절 1):
-//   String directory(allocator), name(allocator);
-//   if (auto resolved = ResolveProjectArgument("D:/Games/Scene", directory, name); !resolved) { ...
-//   }
-//
-// 오류: 빈 인자 InvalidArgument, 기술자 파일·폴더가 없거나 폴더에 기술자가 없으면 NotFound, 파일
-// 시스템 오류(FileErrorCode), 할당 실패.
-ROCKS_HOSTCONFIG_API Result<void> ResolveProjectArgument(StringView argument, String& directory,
-                                                         String& name) noexcept;
-
-// 실행 파일 폴더부터 FindProjectFrom을 한다(게임·에디터 실행 파일). 오류: 실행 파일 경로를 얻지
-// 못하면 그 오류, 그 밖은 FindProjectFrom과 같다.
-Result<void> FindProjectDirectory(String& directory, String& name) noexcept;
 
 // 사용자 층 뿌리 폴더(platform::StandardDirectory::UserData — 구분자 '/')를 out에 쓴다. 오류:
 // 조회 실패(FileErrorCode), 할당 실패.

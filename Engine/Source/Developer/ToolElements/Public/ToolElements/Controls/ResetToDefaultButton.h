@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/SharedPtr.h>
+#include <Localization/Loc.h>
 #include <UiFramework/Controls/Button.h>
 
 namespace rocks::ui {
@@ -12,8 +13,10 @@ class TextShaper;
 inline constexpr float ResetToDefaultIconSize = 16.0f;
 // 툴팁이다(UE SResetToDefaultPropertyEditor "Reset to Default", 디테일 행 SDetailSingleItemRow
 // "Reset this property to its default value.").
-inline constexpr StringView ResetToDefaultToolTip = "Reset to Default";
-inline constexpr StringView ResetToDefaultRowToolTip = "Reset this property to its default value.";
+inline constexpr TextLiteral ResetToDefaultToolTip =
+    Loc("ToolElements.ResetToDefault.ToolTip", "Reset to Default");
+inline constexpr TextLiteral ResetToDefaultRowToolTip =
+    Loc("ToolElements.ResetToDefault.RowToolTip", "Reset this property to its default value.");
 
 // 기본값 되돌리기 버튼이다(Docs/Design/UiToolkit 34.4절 — UE SResetToDefaultPropertyEditor). 단순
 // 버튼 스타일(UE SimpleButton)·여백 0·초점 받지 않음, 아이콘 ResetToDefault 16. 값이 기본과 다를

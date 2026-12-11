@@ -406,6 +406,11 @@ int Run(launch::ApplicationContext& context) noexcept {
             return shadows;
         }
 
+        // 모양 그림자 픽셀(45.6절 11항)이다.
+        if (const int shapes = VerifyContentShadowPixels(allocator, renderer); shapes != 0) {
+            return shapes;
+        }
+
         // 갤러리 UI 머티리얼 픽셀·렌더러 진단(Docs/Design/UiToolkit 41.15절 b7b1 5항·b7b2 4항)이다.
         // 쿠킹이 없으면 코드 desc의 대체 경로(b7b2 5항)를 본다.
         const int materialChecked =

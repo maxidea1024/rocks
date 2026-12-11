@@ -222,7 +222,7 @@ TEST(PrefabRebase_SharedRootsRejectsOnlyThatPair) {
     REQUIRE(shares.started);
     PrefabEditSession* const sessions[] = {&two.outer, &two.variant};
     Array<PrefabRebaseResult> results(allocator);
-    auto rebased = RebaseWorld(open.side, sessions, results, {},
+    auto rebased = RebaseWorld(open.side, sessions, results, RespawnOnlyOptions(),
                                PrefabSessionInputs{&SharedRootsFill::Fill, &fill});
     REQUIRE(!rebased);
     CHECK(rebased.Error() == ErrorCode::InvalidArgument);
@@ -263,7 +263,7 @@ TEST(PrefabRebase_ScratchFillPerInstance) {
     REQUIRE(ResavePair(save, authors));
     PrefabEditSession* const sessions[] = {&two.outer, &two.variant};
     Array<PrefabRebaseResult> results(allocator);
-    REQUIRE(RebaseWorld(two.open.side, sessions, results, {},
+    REQUIRE(RebaseWorld(two.open.side, sessions, results, RespawnOnlyOptions(),
                         PrefabSessionInputs{&ScratchFill::Fill, &fill}));
     REQUIRE(results.Size() == 2);
     auto inNested = FindPrefabNode(opened, two.outer.Nested()[0], nestedNode.Value());
@@ -305,7 +305,7 @@ TEST(PrefabRebase_EditInstanceSingle) {
     PrefabPlacementCaptureInput capture;
     capture.guids = session.Guids();
     PrefabRebaseStats stats;
-    PrefabRebaseOptions options;
+    PrefabRebaseOptions options = RespawnOnlyOptions();
     options.issues = true;
     options.before = true;
     options.stats = &stats;
@@ -390,7 +390,8 @@ TEST(PrefabRebase_LevelFillAddedRoots) {
     REQUIRE(SetScore(world, authors.holder, RevisedHolderScore));
     REQUIRE(ResavePair(save, authors));
     PrefabRebaseResult result(allocator);
-    REQUIRE(RebasePrefabInstance(*save.side.sync, {}, placed.Value(), {}, result));
+    REQUIRE(
+        RebasePrefabInstance(*save.side.sync, {}, placed.Value(), RespawnOnlyOptions(), result));
     CHECK(result.rebased);
     const ObjectHandle added = NodeOf(prefabs, result.current, AddedRootNode);
     REQUIRE(!added.IsNull());

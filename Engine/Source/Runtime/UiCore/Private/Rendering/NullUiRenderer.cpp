@@ -214,6 +214,21 @@ Result<void> NullUiRenderer::DrawWindows(UiDrawBuffer& buffer) noexcept {
     for (const UiSurfacePass& pass : buffer.Passes()) {
         if (!textures_.IsValid(pass.target)) {
             ++stats_.passesSkipped;
+            continue;
+        }
+
+        switch (pass.kind) {
+        case UiSurfacePassKind::Retained:
+        case UiSurfacePassKind::Scene:
+            break;
+        case UiSurfacePassKind::Blur:
+            if (!textures_.IsValid(pass.source)) {
+                ++stats_.passesSkipped;
+            } else {
+                ++stats_.blurPassesDrawn;
+            }
+
+            break;
         }
     }
 
