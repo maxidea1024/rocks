@@ -6,12 +6,14 @@
 
 namespace rocks {
 
-NavTileData::NavTileData() noexcept : droppedLinks_(NavigationAllocator()) {
+NavTileData::NavTileData() noexcept
+    : droppedLinks_(NavigationAllocator()), linkOwners_(NavigationAllocator()) {
 }
 
 NavTileData::NavTileData(NavTileData&& other) noexcept
     : coord_(other.coord_), data_(other.data_), size_(other.size_),
-      buildSerial_(other.buildSerial_), droppedLinks_(Move(other.droppedLinks_)) {
+      buildSerial_(other.buildSerial_), droppedLinks_(Move(other.droppedLinks_)),
+      linkOwners_(Move(other.linkOwners_)) {
     other.data_ = nullptr;
     other.size_ = 0;
 }
@@ -24,6 +26,7 @@ NavTileData& NavTileData::operator=(NavTileData&& other) noexcept {
         size_ = other.size_;
         buildSerial_ = other.buildSerial_;
         droppedLinks_ = Move(other.droppedLinks_);
+        linkOwners_ = Move(other.linkOwners_);
         other.data_ = nullptr;
         other.size_ = 0;
     }

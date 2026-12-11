@@ -20,6 +20,8 @@
 #include <Renderer/RendererSettings.h>
 #include <Renderer/ViewResolution.h>
 #include <VulkanGraphics/VulkanDevice.h>
+#include <World/PostProcess/PostProcessVolumeBlending.h>
+#include <WorldIntegration/Rendering/PostProcessView.h>
 #if SANDBOX_OPENGL
 #include <OpenGLGraphics/OpenGLDevice.h>
 #endif
@@ -718,7 +720,6 @@ uint32 ScreenHost::PendingUploads() const noexcept {
 }
 
 bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) noexcept {
-    (void)world;
     auto& host = *static_cast<ScreenHost*>(user);
     if (host.width_ == 0 || host.height_ == 0) {
         return false;
@@ -783,7 +784,53 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     // 분리형 표본 집합·입력 필터는 설정 render.subsurface.sample_set·filter다(32.8.4절).
     out.subsurfaceSampleSet = render::SubsurfaceSampleSetSetting();
     out.subsurfaceBilinearFilter = render::SubsurfaceBilinearFilterSetting();
+    // 굴절 view의 분리 반투명은 설정 render.translucency.standard_separated다(28.4.1절 RS5c2).
+    out.translucencyStandardSeparated = render::TranslucencyStandardSeparatedSetting();
+    host.ApplyPostProcessVolumes(world, out);
     return true;
+}
+
+void ScreenHost::ApplyPostProcessVolumes(World& world, render::ViewDesc& out) noexcept {
+    // 카메라 위치의 후처리 볼륨을 엔진 기본값 위에 섞어 view 후처리에 싣는다(Docs/Design/
+    // EngineRuntime 28.4.1절 — UE FSceneView::StartFinalPostprocessSettings). 실패하면 이번
+    // 프레임은 볼륨 없이 그리고 원인을 알린다.
+    PostProcessSettings blended;
+    const Result<uint32> applied =
+        BlendPostProcessVolumes(world, allocator_, out.cameraLocation, blended);
+    const ErrorCode error = applied ? ErrorCode::None : applied.Error();
+    if (error != postVolumeError_) {
+        postVolumeError_ = error;
+        if (error != ErrorCode::None) {
+            Log::Error(LogSandboxScreen,
+                       "Post process volumes could not be blended ({Error}); the scene draws "
+                       "without them",
+                       ErrorCodeName(error));
+        }
+    }
+
+    if (!applied) {
+        return;
+    }
+
+    // 카메라에 걸린 볼륨 수가 바뀔 때만 알린다(볼륨 경계를 지날 때 한 번).
+    if (applied.Value() != postVolumeCount_) {
+        postVolumeCount_ = applied.Value();
+        Log::Info(LogSandboxScreen, "Post process volumes at the camera: {Count}",
+                  postVolumeCount_);
+    }
+
+    const PostProcessViewApply result = ApplyPostProcessToView(blended, out.post);
+    if (result.unsupported != postVolumeUnsupported_ ||
+        result.firstUnsupported != postVolumeUnsupportedName_) {
+        postVolumeUnsupported_ = result.unsupported;
+        postVolumeUnsupportedName_ = result.firstUnsupported;
+        if (result.unsupported != 0) {
+            Log::Warning(LogSandboxScreen,
+                         "{Count} post process volume overrides have no renderer support yet "
+                         "and are ignored (first: {Name})",
+                         result.unsupported, result.firstUnsupported);
+        }
+    }
 }
 
 void ScreenHost::ProcessNotices() noexcept {

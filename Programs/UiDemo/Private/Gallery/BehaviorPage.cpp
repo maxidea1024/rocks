@@ -25,6 +25,17 @@ constexpr float SampleShear = 0.4f;
 constexpr float SampleOpacity = 0.5f;
 // 가운데 기준 피벗(로컬 크기 비율)이다.
 constexpr Vec2 CenterPivot{0.5f, 0.5f};
+// 회전한 자르기 견본: 상자보다 넓은 레이블, 고정 회전량(바퀴 — 1/24은 15도), 슬라이더가 도는 폭
+// (0..1 → -30..30도)이다. 위아래 여백은 30도 돈 상자(높이 약 86)가 이웃 행을 덮지 않을 만큼이다.
+constexpr StringView RotatedClipLabel = "Rotated clip cuts this long label";
+constexpr float RotatedClipTurns = 1.0f / 24.0f;
+constexpr float RotatedClipSliderTurns = 1.0f / 6.0f;
+constexpr Vec4 RotatedClipPadding{0, 28, 0, 28};
+
+// 슬라이더 값(0..1)을 가운데 0인 회전량(바퀴)으로 바꾼다.
+float RotatedClipSliderToTurns(float value) noexcept {
+    return (value - 0.5f) * RotatedClipSliderTurns;
+}
 
 template <typename T>
 Result<SharedPtr<Element>> Up(Result<SharedPtr<T>>&& made) noexcept {
@@ -155,6 +166,46 @@ Result<BehaviorPage> BuildBehaviorPage(GalleryContext& context) noexcept {
                 on.Value()->SetClipToBounds(true);
                 const SharedPtr<Element> parts[] = {off.Value(), on.Value()};
                 rows.AddRow("Clip To Bounds (off, on)", "Element::SetClipToBounds", parts, 160);
+            }
+        }
+    }
+
+    // 회전한 자르기(45.7절 SH-F4): 넘치는 레이블이 회전한 상자 경계로 잘린다(경계 상자가 아니다).
+    // 왼쪽은 고정 각도, 오른쪽은 슬라이더로 돌린다.
+    {
+        auto fixedBlock = MakeBlock(context, RotatedClipLabel, ThemeSlot::AccentBlue);
+        auto turningBlock = MakeBlock(context, RotatedClipLabel, ThemeSlot::AccentGreen);
+        if (status.Take(fixedBlock) && status.Take(turningBlock)) {
+            auto fixed = Sized(context, fixedBlock.Value(), ClipStage);
+            auto turning = Sized(context, turningBlock.Value(), ClipStage);
+            if (status.Take(fixed) && status.Take(turning)) {
+                fixed.Value()->SetClipToBounds(true);
+                turning.Value()->SetClipToBounds(true);
+                auto set =
+                    fixed.Value()->SetRenderTransform(Rotation(RotatedClipTurns), CenterPivot);
+                if (set) {
+                    set = turning.Value()->SetRenderTransform(Rotation(-RotatedClipTurns),
+                                                              CenterPivot);
+                }
+
+                auto slider =
+                    MakeSlider(context, 0.5f - RotatedClipTurns / RotatedClipSliderTurns,
+                               [target = WeakPtr<Element>(turning.Value())](float value) noexcept {
+                                   if (auto locked = target.Lock()) {
+                                       (void)locked->SetRenderTransform(
+                                           Rotation(RotatedClipSliderToTurns(value)), CenterPivot);
+                                   }
+                               });
+                // 회전한 상자가 행 높이를 넘지 않게 위아래를 띄운다.
+                auto left = PadContent(context, fixed.Value(), RotatedClipPadding);
+                auto right = PadContent(context, turning.Value(), RotatedClipPadding);
+                if (status.Take(set) && status.Take(slider) && status.Take(left) &&
+                    status.Take(right)) {
+                    const SharedPtr<Element> parts[] = {left.Value(), right.Value(),
+                                                        slider.Value()};
+                    rows.AddRow("Clip To Bounds (rotated)",
+                                "SetClipToBounds + SetRenderTransform (stencil clip)", parts, 32);
+                }
             }
         }
     }

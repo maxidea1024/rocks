@@ -355,8 +355,8 @@ TEST(UiFramework_ShadowBoxContentKeepsGlyphMasksWhenMovedByFractions) {
 }
 
 // 회전한 Content 그림자 안의 자르는 자식은 마스크 표면 공간에서 축 정렬이라 기록된다(45.7절
-// SH-F2 3항 — SH-F1까지는 그림자를 생략했다). 창 쪽 자식 그리기는 회전 clip이라 아직
-// Unsupported다(SH-F4).
+// SH-F2 3항 — SH-F1까지는 그림자를 생략했다). 창 쪽 자식 그리기는 회전 clip이라 stencil zone
+// 하나로 기록된다(SH-F4).
 TEST(UiFramework_ShadowBoxContentRecordsClippingChildrenWhenRotated) {
     MaskBench bench;
     REQUIRE(bench.Build());
@@ -377,9 +377,16 @@ TEST(UiFramework_ShadowBoxContentRecordsClippingChildrenWhenRotated) {
     CHECK(math::Abs(mask.clip.max.y - (MaskPad + MaskContentSize.y)) < ClipTolerance);
 
     PaintList window(bench.allocator);
-    auto painted = bench.box->Paint(window, 0);
-    REQUIRE(!painted);
-    CHECK(painted.Error() == ErrorCode::Unsupported);
+    REQUIRE(bench.box->Paint(window, 0));
+    usize zoned = 0;
+    for (const PaintBox& box : window.Boxes()) {
+        if (box.clipZoneCount == 1) {
+            ++zoned;
+        }
+    }
+
+    CHECK(zoned == 1);
+    CHECK(window.ClipZones().Size() == 1);
 }
 
 // 보관 표면 안의 Content 그림자는 그림자 원점을 그 표면 화소에 맞춘다(45.7절 SH-F2 리뷰 — 창

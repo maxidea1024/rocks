@@ -52,8 +52,8 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
 |---|---|---|---|
 | ND24 | link 데이터 | 점 link만 둔다. 리플렉션 struct `NavLink`의 필드와 기본값:<br>- `left` (0, −50, 0)·`right` (0, 50, 0)(주인 컴포넌트 공간, cm)<br>- `direction`(`NavLinkDirection::BothWays`·`LeftToRight`·`RightToLeft` — 이름 뜻대로 통과한다. `RightToLeft`는 `right`에서 `left`로 간다)<br>- `leftProjectHeight` 0, `maxFallDownLength` 1000, `snapRadius` 30<br>- `area`(Name — 비면 기본 area)<br>- `supportedAgents`(`uint32` 마스크 — 기본 전부, invoker와 같은 bit 뜻)<br>snap 높이·가장 싼 area·segment link는 두지 않는다 | upstream Detour가 받는 것만 둔다(차이 34·35). 이름과 기본값은 UE. 방향은 UE 교환·`REVERSED` 겹침을 따르지 않고 이름 뜻으로 정한다(차이 39) |
 | ND25 | 끝점 붙이기 | Detour 연결 반경 `rad`는 `snapRadius`, 높이는 tile `walkableClimb`(upstream)이다. 가까운 다각형에 붙는다 | upstream에 끝점별 높이·가장 싼 area 붙이기가 없다 |
-| ND26 | 조용히 빠지는 link 알림 | link마다 agent마다 Warning을 한 번 낸다:<br>- 끝점 tile이 시작점 tile과 같거나 이웃이 아니다("navigation link … spans more than one tile for agent …; it is not built"). 그 agent 빌드에서 뺀다. agent마다 tile 크기가 달라 판정은 agent별이다.<br>- 시작 tile 빌드가 넣은 시작 link 수보다 tile header `offMeshConCount`가 작다(시작점 높이가 tile 범위 밖 — "start point is not near the navmesh").<br>- commit 뒤 off-mesh 다각형의 link가 없다(시작점 반경·높이 안에 다각형 없음).<br>끝점 쪽 붙지 못함은 이웃 tile이 나중에 붙을 수 있어 알리지 않는다 | UE는 모두 조용하다. 조용한 실패를 알린다 |
-| ND27 | 떨어짐 투영 | UE 규칙이다(6.1절): `RightToLeft` 교환 뒤 `right`는 `maxFallDownLength`, `left`는 `leftProjectHeight`만큼 월드 아래로 `WorldStatic` 막음 trace를 쏜다(주인 Actor 무시). 맞힌 점 높이로 월드 점을 내린다. 맞힌 컴포넌트 종류는 보지 않는다.<br>시점: Registered·DataChanged·Moved는 link를 투영 대기에 넣는다. navigation이 link를 쓰기 전(다음 `OnTick` 처음 — dirty 처리 앞, 그리고 시작 빌드·`Rebuild` 수집 앞)에 대기를 모두 투영한다. 그 프레임 등록이 다 끝난 뒤라 편입 순서와 관계없다.<br>투영한 월드 점과 agent 마스크(ND26 판정 뒤)는 subsystem link 표에 둔다. tile 빌드는 표를 읽고 다시 trace하지 않는다. 땅이 바뀌어도 다시 하지 않는다 | UE `ProcessPendingOctreeUpdates`와 같은 때다. UE는 `UStaticMeshComponent`만 센다. Rocks 수집 원천에는 형상 컴포넌트가 있다(차이 36). 다시 하지 않는 것은 UE와 같은 한계다 |
+| ND26 | 조용히 빠지는 link 알림 | link마다 agent마다 Warning을 한 번 낸다:<br>- 끝점 tile이 시작점 tile과 같거나 이웃이 아니다("navigation link … spans more than one tile for agent …; it is not built"). 그 agent 빌드에서 뺀다. agent마다 원점·tile 크기가 달라 빌더가 agent별로 판정한다(개정 54).<br>- 시작 tile 빌드가 넣은 시작 link 수보다 tile header `offMeshConCount`가 작다(시작점 높이가 tile 범위 밖 — "start point is not near the navmesh").<br>- commit 뒤 off-mesh 다각형의 link가 없다(시작점 반경·높이 안에 다각형 없음).<br>끝점 쪽 붙지 못함은 이웃 tile이 나중에 붙을 수 있어 알리지 않는다 | UE는 모두 조용하다. 조용한 실패를 알린다 |
+| ND27 | 떨어짐 투영 | UE 규칙이다(6.1절): `RightToLeft` 교환 뒤 `right`는 `maxFallDownLength`, `left`는 `leftProjectHeight`만큼 월드 아래로 `WorldStatic` 막음 trace를 쏜다(주인 Actor 무시). 맞힌 점 높이로 월드 점을 내린다. 맞힌 컴포넌트 종류는 보지 않는다.<br>시점: Registered·DataChanged·Moved는 link를 투영 대기에 넣는다. navigation이 link를 쓰기 전(다음 `OnTick` 처음 — dirty 처리 앞, 그리고 시작 빌드·`Rebuild` 수집 앞)에 대기를 모두 투영한다. 그 프레임 등록이 다 끝난 뒤라 편입 순서와 관계없다.<br>투영한 월드 점은 subsystem link 표에 둔다(ND26 판정은 빌더가 agent마다 한다 — 개정 54). tile 빌드는 표를 읽고 다시 trace하지 않는다. 땅이 바뀌어도 다시 하지 않는다 | UE `ProcessPendingOctreeUpdates`와 같은 때다. UE는 `UStaticMeshComponent`만 센다. Rocks 수집 원천에는 형상 컴포넌트가 있다(차이 36). 다시 하지 않는 것은 UE와 같은 한계다 |
 | ND28 | 모드·레벨 데이터 | link는 modifier다(`NavElementKind::Link`):<br>- `Static`: 시작 빌드에만 든다.<br>- `DynamicModifiersOnly`·`Dynamic`: 등록·바뀜·이동이 dirty 영역을 낸다. NV5d 고정 형상은 삼각형만 담고, 다시 짓는 tile은 link 표의 지금 link를 더한다.<br>저장 tile은 off-mesh 연결을 담을 수 있다. tile byte를 내보내는 모든 길(레벨 데이터 쓰기, `AppendTileBytes`)은 off-mesh 다각형 정점을 연결 원래 끝점으로 되돌려 쓴다(정규형 — 붙은 이웃과 관계없이 결정적) | UE와 같다. 정규형은 5장 tile 형식의 결정성 규칙(5.3절)과 증분 = 전체 byte 시험(NV4)을 지킨다 |
 | ND29 | 주인 | NV6a가 `NavLinkComponent`(PrimitiveComponent — `links` 배열)와 `NavLinkProxy`(Actor — 뿌리 `NavLinkComponent`)를 만든다. smart link(`NavLinkCustomComponent`)는 CR31이다 | World 통지가 Primitive 단위다. `NavModifierVolume`(NV3) 선례. CM16은 이 컴포넌트를 카탈로그 확인만 한다 |
 | ND30 | 경로 관찰 | 경로를 관찰 목록에 올리면, `OnTick`마다(모든 경로의 끝) 통로 다각형이 모두 살아 있는지 본다. Detour poly ref salt가 판정한다: tile을 바꾸면 그 tile ref가 죽는다. navmesh 빌드 번호가 다르면 모두 죽은 것이다.<br>- 죽은 것이 있으면 `Invalidated`를 알린다.<br>- 다시 찾기 질의가 있으면 같은 Tick에 다시 찾고 `Repathed`(성공·부분)나 `RepathFailed`를 알린다.<br>- `Repathed`면 새 통로로 관찰을 잇는다. 그 밖에는 관찰이 끝난다.<br>판·빌드 번호가 지난 확인과 같은 agent는 건너뛴다. 새 관찰은 첫 확인에서 판과 관계없이 본다.<br>tile 자리 키우기(`ResizeTilePool`)는 옛 tile ref를 `addTile`의 `lastRef`로 넘겨 자리와 salt를 그대로 둔다. 그래야 자리 키우기 뒤에도 ref 판정이 맞다(자리는 늘기만 하므로 옛 자리가 있다).<br>한 Tick 다시 찾기 상한은 `NavMaxRepathsPerTick`(1000 — UE)이다. 넘으면 Warning 뒤 나머지는 다음 Tick이다 | UE `InvalidateAffectedPaths`는 바뀐 tile 목록과 견준다. ref 생존은 같은 뜻이고 바뀐 tile 목록을 들고 다니지 않는다. 다시 찾기 시점은 차이 37 |
@@ -70,7 +70,11 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 시작점이나 끝점이 짓는 tile의 heightfield 범위(가장자리 포함) 안인 link를 그 agent 마스크로 골라 `dtNavMeshCreateParams`의 `offMeshCon*`에 넣는다(끝점 tile은 link 자리 예약 몫. Detour가 점 포함만 보므로 반경은 쓰지 않는다).
   - 표지는 `BIDIR`, area는 link area, 다각형 flags는 area 표의 flags(다각형과 같은 규칙)다. `userID`는 0이다(CR31 smart link가 쓴다).
   - 넣은 link 가운데 시작점이 이 tile인 수와 header `offMeshConCount`를 견준다. 모자라면 빠진 link를 tile 결과에 담아 subsystem이 ND26 Warning을 낸다.
-  - ND26 tile 범위 밖 link는 수집 쪽이 빼므로 빌드에는 오지 않는다. 빌더는 tile 범위 초과와 끝점 미연결을 알리지 않는다(수집·commit 쪽 몫 — NV6a2). area 표에 없는 area는 빌드 거부이므로 수집이 모르는 area를 기본 area로 바꿔 넣는다(6.3.2절).
+  - ND26 tile 범위 판정(시작점·끝점의 내림 tile이 같거나 8방향 이웃인지)은 빌더가 agent 원점·tile 폭으로 한다(개정 54 — 수집 쪽은 빌드 전 navmesh 원점을 모른다). 넘는 link는 어느 tile에도 넣지 않고 보고한다. 판정은 내림 tile 차이만 본다. Detour는 끝점이 이웃 tile 가장자리에서 반경 안이면 tile 차 2도 붙이지만, Rocks는 빼고 알린다(결정적 — 개정 55).
+  - 시작점 높이가 빌드 높이 범위(경계 Z) ± (agent `maxStepHeight` + 2 × `cellHeight`) 밖인 link도 어느 tile에도 넣지 않고 `StartOffNavmesh`로 보고한다(개정 55). Detour는 끝점 tile의 link 자리 예약에서 높이를 보지 않으므로, 높이로 거르는 tile 수집(6.3.2절)과 전체 빌드의 byte가 달라지기 때문이다. 그런 link는 Detour도 담지 못한다(tile header 높이 범위는 다각형 높이 ± `walkableClimb` 안).
+  - 시작점 미연결은 빌더가 tile을 navmesh에 더한 뒤(전체 빌드의 더하기, `CommitTiles`) 본다. tile 빌드가 담긴 연결의 주인 목록(입력 차례)을 tile 결과에 남기고, off-mesh 다각형에 시작 쪽 link(Detour edge 0)가 없으면 보고한다. 시작 쪽 link는 그 tile 안에서만 생기므로 tile 하나만 본다. 주인 목록이 없는 tile(레벨 데이터)은 보지 않는다. 끝점 미연결은 알리지 않는다(이웃 tile이 나중에 붙을 수 있다).
+  - 보고 `NavDroppedLink`에 사유 `NavDroppedLinkReason`(`StartOffNavmesh`·`SpansTiles`·`NoPolygonAtStart`)을 둔다.
+  - area 표에 없는 area는 빌드 거부이므로 수집이 모르는 area를 기본 area로 바꿔 넣는다(6.3.2절).
   - 다각형이 없는 tile은 지금처럼 만들지 않는다(link만으로 tile을 만들지 않는다 — Detour 규칙).
 - 질의: 경로 점의 `NavPathPointOffMeshLink`는 지금 표지다(3.2절). straight path 점 버퍼(통로 + 2)는 off-mesh 다각형도 통로 원소라 넘치지 않는다(`truncated`는 방어 표지 그대로). 미상주 판정(5.7절)은 지면 다각형 변만 본다. link 끝이 미상주 tile이어도 표지가 없다(한계).
 - 정규형: off-mesh 다각형의 두 정점을 연결의 `pos`로 쓴다. 레벨 데이터 쓰기와 `AppendTileBytes`가 같은 규칙이다. 나머지 정규형 규칙(link 영역 0·`firstLink` 0)은 지금과 같다.
@@ -91,13 +95,17 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - `canEverAffectNavigation` 참, 충돌 없음. 경계는 link 점 상자(+ `snapRadius`)다.
   - link를 바꾸는 API(`SetLinks`·`SetLink`)가 DataChanged를 알린다.
 - `NavLinkProxy`(Actor): 뿌리 `NavLinkComponent` subobject다. UE `PointLinks`의 자리다. smart link는 CR31이다.
-- 수집(`NavElementKind::Link`):
-  - Registered·DataChanged·Moved가 컴포넌트를 투영 대기에 넣는다(ND27). 투영 때 컴포넌트 transform으로 월드 점을 만들고 trace한 뒤 link 표를 고친다.
-  - agent마다 ND26 tile 범위를 판정한다. 넘는 link는 그 agent 마스크에서 뺀다.
-  - 색인 원소 경계는 두 끝점 상자 + (`snapRadius`, `snapRadius`, agent 가운데 가장 큰 `maxStepHeight`)다. 투영 때 dirty 영역은 옛 경계와 새 경계다(다른 modifier와 같다). Moved는 `localBounds`를 옮기지 않고 투영 대기로 간다.
-  - `ModifiersOnly`·`Dynamic`이 받는다(ND28). `Static`은 시작 빌드 뒤 받지 않는다(지금 규칙).
-  - tile 빌드 수집(`CollectNavElements`)은 link 표에서 그 tile의 link를 `NavGeometry::links`로 넣는다.
+- 수집(`NavElementKind::Link` — 분류와 이동 표지에만 쓴다. link는 요소 색인에 넣지 않는다, 개정 54):
+  - link 표(`navigation::NavLinkTable`)는 컴포넌트 handle 순 배열이다. 원소는 투영한 월드 link(`NavOffMeshLink` — `owner`는 표가 매기는 번호), 투영한 컴포넌트 link 값(원본), link 자리마다 Warning을 낸 agent bit와 값 Warning 표지, 컴포넌트 area Warning 표지, dirty 경계다. 경계는 두 끝점 상자 + (`snapRadius`, `snapRadius`, agent 가운데 가장 큰 `maxStepHeight` + 2 × `cellHeight`)의 합이다(개정 55 — 빌더 높이 제외 범위 밖 link도 dirty·tile 수집이 덮는다).
+  - 투영: 컴포넌트 월드 transform으로 `left`·`right`를 월드 점으로 바꾸고, 방향에 따라 시작·끝을 정한 뒤 trace한다(ND27 — `WorldStatic` channel, complex, 주인 Actor 무시). 맞힌 점 높이로 내린다.
+  - 시작 빌드·`Rebuild`·레벨 데이터 BeginPlay(색인 채우기)는 수집 전에 모든 link 컴포넌트를 투영해 표를 새로 만든다(`Static`은 통지를 받지 않는다).
+  - 다시 투영(이동·전체 다시 짓기 포함)에서 같은 컴포넌트의 link 값이 투영 때 원본과 bit까지 같으면 owner 번호와 Warning 표지를 이어받는다(개정 55). 값이 다르면 새 번호이고 표지가 비워진다. owner 번호는 값이 바뀔 때만 쓰므로 `uint32`가 되돌지 않는다고 본다(되돌면 1부터 다시 쓴다).
+  - `ModifiersOnly`·`Dynamic`(ND28): Registered·DataChanged·Moved가 컴포넌트를 투영 대기에 넣는다(편입 창이면 그 레벨도 — dirty 영역의 `dataLevel`, 5.5절). 다음 `OnTick` 처음(dirty 처리 앞)에 handle 순으로 투영하고 옛 경계와 새 경계를 dirty 영역으로 쌓는다(다른 modifier와 같다). Unregistered는 표에서 바로 빼고 옛 경계를 쌓는다.
+  - tile 빌드 수집은 tile 입력 범위와 경계가 겹치는 표 원소의 link를 handle 순으로 `NavGeometry::links`에 더한다. 전체 빌드는 모든 원소다(같은 차례 — 증분 = 전체 byte).
 - 모르는 area 이름: 기본 area로 짓고 컴포넌트마다 Warning을 한 번 낸다(차이 38).
+- 잘못된 값(비유한 점·투영 길이, 음수·비유한 `snapRadius`)이나 월드 점이 비유한인 link는 뺀다. Warning은 link마다 한 번이다.
+- 빌더 보고(6.3.1절)는 owner로 표 원소를 찾아 link마다 agent마다 Warning을 한 번 낸다. 표지는 link 값이 바뀔 때만 비워진다(위 이어받기).
+- 떨어짐·시작 투영 길이가 0보다 큰데 World에 물리 장면이 없으면 점을 그대로 두고 subsystem마다 Warning을 한 번 낸다(개정 55). trace가 아무것도 맞히지 못하면 그대로다(UE와 같다).
 
 ## 6.4 경로 관찰·무효화(NV6b)
 
@@ -173,8 +181,16 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 떨어짐 투영: 땅 위 `right`가 땅 높이로 내려간다. 투영 길이 0이면 그대로다. 주인 Actor 충돌은 무시한다. link Actor를 땅보다 먼저 편입해도 결과가 같다.
   - `RightToLeft`는 `right` → `left`만 이어진다.
   - tile 둘을 건너는 link는 Warning 한 번이고 그 agent에 없다. 큰 tile agent에는 있다.
-  - 시작점이 navmesh에서 먼 link Warning 한 번, 모르는 area Warning 한 번.
+  - 시작점이 navmesh에서 먼 link Warning 한 번, 모르는 area Warning 한 번(link는 기본 area로 쓴다).
+  - 관계없는 형상 바뀜으로 모든 tile을 다시 지어도, 문제 있는 link를 여러 Tick 옮겨도 다시 알리지 않는다. `SetLinks`로 값을 바꾸면 다시 알린다.
+  - 큰 tile agent는 작은 tile agent에서 tile을 넘는 link로 건넌다.
+  - `RightToLeft`의 끝점(`left`)이 `maxFallDownLength`로 내려간다.
+  - Dynamic: 같은 프레임에 link proxy를 바닥보다 먼저 놓아도 결과가 같다.
+  - 관여를 끄면(`SetCanEverAffectNavigation(false)`) 표에서 빠지고 켜면 돌아온다. 대기가 있는 채 `Rebuild`·EndPlay는 대기를 비운다.
+  - 시작점·끝점이 빌드 높이 범위 훨씬 위인 link: 끝 tile을 다시 지어도 `Rebuild` byte와 같다.
+  - 증분 tile byte가 `Rebuild` 뒤 tile byte와 같다.
   - ModifiersOnly 레벨 데이터 tile(NV5d)에 link를 놓으면 그 tile을 고정 형상으로 다시 짓고 link가 든다.
+  - NavMesh 수준: 보고 까닭이 셋으로 나뉜다(높은 시작점 `StartOffNavmesh`, tile 넘김 `SpansTiles`, 바닥 옆 빈 곳 `NoPolygonAtStart`). tile 다시 짓기는 `CommitTiles` 뒤에야 `NoPolygonAtStart`를 더한다. tile 넘김 link와 높이 범위 밖 link는 어느 tile에도 자리를 잡지 않는다(그 link가 없는 빌드와 tile byte가 같다).
 - **NV6b**:
   - 경로 위 장애물로 tile이 바뀌면 `Invalidated`다. 경로 밖 tile이 바뀌면 사건이 없다.
   - 다시 찾기 질의가 있으면 같은 Tick에 `Repathed`, 새 경로는 장애물을 돌아간다. 막히면 `RepathFailed`이고 관찰이 끝난다.
@@ -225,3 +241,14 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 저장 안 된 link 판정은 모든 tile의 담긴 연결을 link 번호에 표시한 뒤 표시되지 않은 것을 보고한다(내림 tile과 header 범위의 float 경계 차이가 없다). tile 다시 짓기는 그 tile에서 시작하는 것만이다(다각형 있는 tile은 header 범위, 빈 tile은 내림 tile).
   - 레벨 데이터 검사: off-mesh 다각형 정점은 `dtCreateNavMeshData` 배치 그대로(지면 정점 뒤 연결마다 둘 — 붙이기가 고쳐 쓰는 정점이 지면 정점이면 안 된다)이고 이웃이 없다(질의가 안쪽 이웃 색인을 범위 검사 없이 읽는다). 지면 정점은 3개 이상이다.
   - link agent 마스크는 32 bit이고 지원 agent 상한(`NavMaxSupportedAgents`)이 그 안이다(static_assert).
+- NV6a2(개정 54):
+  - 공개 형식: `NavLink`·`NavLinkDirection`(`Navigation/NavLink.h`), `NavLinkComponent`(PrimitiveComponent — 클래스 기본 profile `NoCollision`, 생성자가 기본 link 하나·navigation 관여·겹침 없음), `NavLinkProxy`(선언 root `linkComponent`), `NavDroppedLinkReason`·`NavDroppedLink::reason`.
+  - 빌더: link마다 `linkSpans`(시작·끝 내림 tile이 같지도 이웃도 아님)를 수집 때 정하고 tile 고르기에서 뺀다. tile마다 담긴 연결의 owner 목록(`NavTileData`·빌드 tile 목록, 연결 차례)을 두고 `addTile`·`CommitTiles` 뒤 시작 쪽 link(edge 0)가 없는 연결을 `NoPolygonAtStart`로 더한다(Detour 연결 정보는 byte에 넣지 않는다 — 정규형 그대로).
+  - subsystem: link 표(`Private/NavLinkTable.h` — handle 순 원소, 투영 대기, owner 번호)는 요소 색인과 따로다. `NavLinkCount`·`PendingNavLinkCount`로 본다. 해제는 표에서 바로 빼고 옛 경계를 dirty로 쌓는다. 파괴 해제 통지는 파괴 요청을 처리하는 Tick 끝에 오므로 tile 반영은 그다음 Tick이다.
+  - 경계 높이는 agent 가운데 가장 큰 `maxStepHeight`다(`LinkStepHeight`).
+  - 시험 World는 물리 장면(`PhysicsWorldSubsystem`)과 충돌 profile 표가 있어야 한다. profile 표가 없으면 `NoCollision` 경계 volume이 사용자 지정 막음 값으로 풀려 떨어짐 trace가 시작점에서 맞는다.
+- NV6a2 리뷰 반영(개정 55):
+  - Warning 표지와 owner 번호 이어받기(6.3.2절): 원소가 원본 `NavLink` 값을 쥐고, `ProjectLinkComponent`가 이전 원소와 bit까지 같은 값이면 번호·표지를 옮긴다. 움직이는 link와 전체 다시 짓기가 Warning을 되풀이하지 않는다. 표지는 link 자리마다(뺀 link 포함)라 보고 번호로 바로 찾는다.
+  - 빌더 높이 제외(6.3.1절): `ConvertLinks`가 시작점 Recast 높이를 plan 높이 범위 ± (`maxStepHeight` + 2 × `ch`)와 견준다. 제외 사유는 tile 넘김과 같은 칸(`linkSkips`)에 둔다. subsystem link 경계 높이 여유는 agent마다 `maxStepHeight` + 2 × `cellHeight`의 가장 큰 값이다.
+  - 물리 장면 없는 투영은 Warning 한 번(표 표지). 빌더가 tile owner 목록과 연결 수가 어긋난 것을 보면 Error 로그 뒤 그 tile 미연결 판정을 건너뛴다(내부 불일치).
+  - 미룸: 편입 창 link 시험(`NavLevelAttach_ModifiersOnlyAdoptionNotices`의 link판), 대기 처리 O(n²)(정렬 병합), `ExportLevelData`의 대기 수가 link 대기·tile로 안 바꾼 dirty를 세지 않음, 리플렉션 편집이 `NotifyLinksChanged`를 거치는지(편집기 통지 길 — Strata 때 확인).

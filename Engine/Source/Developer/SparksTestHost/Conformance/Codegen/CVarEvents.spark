@@ -1,0 +1,10 @@
+class Listener : ScriptableComponent {
+    var Count = 0;
+
+    on CVars.Changed() {
+        Count = Count + 1;
+    }
+
+    on Count.Changed() {
+    }
+}

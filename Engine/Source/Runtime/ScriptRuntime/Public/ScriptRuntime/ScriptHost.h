@@ -87,11 +87,12 @@ inline constexpr uint32 ScriptHostValueKindShift = 48;
 inline constexpr uint64 ScriptHostValueKindMask = 0xff;
 inline constexpr uint64 ScriptHostValueIndexMask = (uint64(1) << ScriptHostValueKindShift) - 1;
 
-// host 값의 종류다(c2-D1 — 번호는 고정이라 같은 값이 실행마다 같다). 뒤에 CVarRef·LoopHandle이
-// 온다.
+// host 값의 종류다(c2-D1 — 번호는 고정이라 같은 값이 실행마다 같다). InputAction은 액션 이름 사전
+// 번호(20장), CVar는 `cvar::Index` 값(21장 d-D2 — Sparks `CVarRef<T>`)이다. 뒤에 LoopHandle이 온다.
 enum class ScriptHostValueKind : uint8 {
     None,
     InputAction,
+    CVar,
     Count
 };
 
@@ -464,6 +465,9 @@ public:
     // 등록이 사유와 함께 거부한다).
     static bool IsInputActionClassField(const sparks::BytecodeModule& bytecode,
                                         const sparks::BytecodeTypeField& field) noexcept;
+    // `CVarRef<T>`·`CVarRef<T>?` 필드인지다(21장 d-D9 — VM 전용, 엔진 노출 attribute는 거부).
+    static bool IsCVarRefClassField(const sparks::BytecodeModule& bytecode,
+                                    const sparks::BytecodeTypeField& field) noexcept;
 
     // host 값 종류의 생존 질의를 둔다(20장 24.5절 c2-D2 — ScriptRuntime이 모듈 링크 전에 부른다).
     // context는 runtime보다 오래 산다. 실패(원인 Error 로그): kind가 None·Count 밖이거나 query가

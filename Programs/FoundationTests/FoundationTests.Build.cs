@@ -256,9 +256,10 @@ public abstract class TestsModule : ModuleRules
         // The script world tests compile Sparks sources (test only, SR-D1) and reuse the script runtime test support (ScriptRuntimeTestSupport.h —
         // Tests header, Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md section 14 EI3b1c); the engine event tests publish from a reflected fixture
         // (EventBeacon — section 13 EI3d1a); the script trace tests decode the script channel (section 16 g3); the tag tests build the World tag
-        // dictionary (section 22 a-D6) and bind the engine tag value fixture actor (section 22.5 EI5a2a).
+        // dictionary (section 22 a-D6) and bind the engine tag value fixture actor (section 22.5 EI5a2a); the CVar tests make a settings
+        // context with the config test support (Docs/Design/ScriptRuntime/21-EI5d.ko.md section 25 d-D3).
         ["ScriptWorld"] = ["ScriptRuntime", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "ReflectionTestFixtures", "TraceCapture",
-            "TraceAnalysis", "Tags", "WorldTestFixtures"],
+            "TraceAnalysis", "Tags", "WorldTestFixtures", "ConfigTestFixtures"],
         // The script input tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test support (Tests
         // headers) and build the action name dictionary (Docs/Design/ScriptRuntime/20-EI5c.ko.md section 24.5 c2-D5).
         ["ScriptInput"] = ["ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "ReflectionTestFixtures"],

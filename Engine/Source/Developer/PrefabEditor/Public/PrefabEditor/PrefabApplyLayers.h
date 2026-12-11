@@ -44,6 +44,10 @@ struct PrefabApplyLayer {
     // 새 중첩 배치면 그 NestedInstance 항목의 plan.set.added 위치 + 1이다(transform·prefab은 그
     // 항목에서 읽는다). 아니면 0이다.
     uint32 nestedAdded = 0;
+    // 새 중첩 배치면 그 NestedInstance 항목의 prefab·transform 사본이다(열기는 plan 없이 이
+    // 층만으로 배치를 만든다 — 16.29.12절). 아니면 0·기본값이다.
+    AssetId prefab{};
+    Transform transform;
     // 그 층 주소 체계로 옮긴 항목이다(중첩 층은 경로 머리를 벗긴 주소).
     PrefabOverrideSet set;
 };

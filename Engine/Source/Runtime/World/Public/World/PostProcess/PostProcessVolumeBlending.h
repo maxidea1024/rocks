@@ -23,7 +23,8 @@ ROCKS_WORLD_API float PostProcessVolumeWeight(const PostProcessVolumeProperties&
 
 // World의 등록된(Initialized·Playing) PostProcessComponent를 모두 모아 정렬하고, viewLocation에서의
 // 가중치로 차례로 settings를 덮는다(UE AddPostProcessingSettings — World.cpp:10764, Docs/Design/
-// EngineRuntime 28.4절). 적용한(가중치 > 0) 볼륨 수를 돌려준다. scratch는 정렬 목록에 쓴다.
+// EngineRuntime 28.4절). 적용한(가중치 > 0) 볼륨 수를 돌려준다. 적용한 볼륨의 override 표지는
+// settings에 OR된다(표지 합 — view 연결이 볼륨이 건드린 필드만 옮긴다). scratch는 정렬 목록에 쓴다.
 // 오류: OutOfMemory(settings는 바뀌지 않는다), 비유한 viewLocation(InvalidArgument).
 //
 // 사용 예(프레임마다 카메라 위치로):

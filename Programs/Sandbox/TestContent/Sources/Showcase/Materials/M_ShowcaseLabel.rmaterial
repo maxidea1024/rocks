@@ -45,8 +45,8 @@
             "properties": {
               "type": "Constant2Properties",
               "value": {
-                "r": 0.25,
-                "g": 0.0625
+                "r": 0.2,
+                "g": 0.047619047619047616
               }
             }
           },
@@ -75,7 +75,7 @@
             "properties": {
               "type": "ConstantProperties",
               "value": {
-                "r": 4.0
+                "r": 5.0
               }
             }
           },
@@ -104,7 +104,7 @@
             "properties": {
               "type": "ConstantProperties",
               "value": {
-                "r": 16.0
+                "r": 21.0
               }
             }
           },

@@ -3,8 +3,11 @@
 #include <Core/Guid.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabAsset.generated.h>
+#include <Prefab/PrefabOverride.generated.h>
 #include <Prefab/PrefabRevision.h>
+#include <PrefabEditor/PrefabApplyLayers.h>
 #include <PrefabEditor/PrefabEditSession.h>
+#include <PrefabEditor/PrefabOverrideMerge.h>
 #include <World/World.h>
 
 // 프리팹 편집 열기·NodeGuid 세션이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.7절 PF3d,
@@ -90,17 +93,214 @@ Result<ObjectHandle> ResolveRowTarget(const PrefabNodeAddress& target, void* use
     return found;
 }
 
+// apply 입력이 저장물 모양과 맞는지 본다(16.29.12절 PF7c2b 입력 검사 — 어긋나면 plan과 저장물이
+// 다른 호출자 계약 위반이라 진단 없이 Error 로그와 InvalidArgument다).
+Result<void> CheckApplyOpenShape(const PrefabApplyLayers& apply, const PrefabArchetypeInput& copied,
+                                 AssetId asset) noexcept {
+    auto contract = [&](const char* what) noexcept {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} apply input does not match the saved prefab: {What}",
+                   asset.value, what);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    };
+
+    const bool variant = !copied.base.IsNull();
+    if (apply.variant != variant) {
+        return contract("the variant flag differs from the saved prefab");
+    }
+
+    if (apply.layers.IsEmpty() || !(apply.layers[0].head == Guid{}) ||
+        apply.layers[0].nestedAdded != 0) {
+        return contract("layer 0 is not the body layer");
+    }
+
+    if (!apply.crossFixes.IsEmpty() && IsEmptyPrefabOverrideSet(apply.layers[0].set)) {
+        return contract("cross fixes are given without a body layer set");
+    }
+
+    if (variant) {
+        if (apply.layers.Size() != 1 || !apply.crossFixes.IsEmpty()) {
+            return contract("a variant has more than one layer or cross fixes");
+        }
+
+        return Result<void>::Success();
+    }
+
+    for (usize index = 1; index < apply.layers.Size(); ++index) {
+        const PrefabApplyLayer& layer = apply.layers[index];
+        if (layer.head == Guid{} ||
+            (index > 1 && !GuidLess(apply.layers[index - 1].head, layer.head))) {
+            return contract("nested layer heads are empty or not in ascending order");
+        }
+
+        bool saved = false;
+        for (const PrefabPlacement& nested : copied.nested) {
+            saved = saved || nested.instanceGuid == layer.head;
+        }
+
+        if (layer.nestedAdded == 0 && !saved) {
+            return contract("a nested layer head is not a saved nested placement");
+        }
+
+        if (layer.nestedAdded != 0 && (saved || layer.prefab.IsNull())) {
+            return contract("a new nested placement reuses a saved nested guid or has no prefab");
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// set의 NestedInstance 추가 항목을 주소와 함께 out 끝에 붙인다(variant 층 원형 재료 — out은 원형
+// 칸 없는 집합이다. NestedInstance는 늘 최상위라 부모 번호가 없다).
+Result<void> AppendApplyNestedInstances(const PrefabOverrideSet& set,
+                                        PrefabOverrideSet& out) noexcept {
+    Allocator& allocator = out.added.GetAllocator();
+    for (usize index = 0; index < set.added.Size(); ++index) {
+        if (set.added[index].kind != PrefabAddedNodeKind::NestedInstance) {
+            continue;
+        }
+
+        PrefabNodeAddress address(allocator);
+        PrefabAddedNode node(allocator);
+        if (!GeneratedType<PrefabNodeAddress>::CopyValue(
+                address, set.addresses[set.archetypeNodes + index], allocator) ||
+            !GeneratedType<PrefabAddedNode>::CopyValue(node, set.added[index], allocator) ||
+            !out.addresses.TryPushBack(Move(address)) || !out.added.TryPushBack(Move(node))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 행 경로의 필드 열과 값 항목 경로가 접두로 겹치는가(어느 쪽이든, 같음 포함 — 16.29.12절 저장 행
+// 거르기).
+bool ApplyOpenFieldsOverlap(Span<const LevelExpandedReferenceStep> row,
+                            Span<const Guid> value) noexcept {
+    const usize common = row.Size() < value.Size() ? row.Size() : value.Size();
+    for (usize step = 0; step < common; ++step) {
+        if (!(row[step].field == value[step])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 본문 apply 행 목록을 out에 만든다(16.29.12절 PF7c2b 본문): 저장 행 가운데 본문 집합이 덮는
+// 자리(지운 노드가 referrer, 또는 그 노드 값 항목 필드 열과 접두로 겹치는 행 경로)는 거르고, 교차
+// 고침을 실효 노드 번호 referrer 행으로 뒤에 붙인다. 본문 집합 원형 칸은 경로가 비고 body 노드여야
+// 한다(계약 위반 InvalidArgument — 놓기의 고아 진단까지 가지 않는다).
+Result<void> BuildApplyOpenRows(Allocator& allocator, const PrefabArchetype& body,
+                                const PrefabOverrideSet& set, Span<const PrefabApplyCrossFix> fixes,
+                                Span<const PrefabCrossReference> saved,
+                                Array<PrefabCrossReference>& out, AssetId asset) noexcept {
+    auto contract = [&](const char* what) noexcept {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} apply body layer does not fit the saved body: {What}",
+                   asset.value, what);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    };
+
+    const usize nodeCount = body.NodeInfo().Size();
+    // 원형 칸(0부터) → 본문 노드 번호다.
+    Array<uint32> nodeOf(allocator);
+    Array<uint8> removed(allocator);
+    if (!nodeOf.TryResize(set.archetypeNodes) || !removed.TryResize(nodeCount) ||
+        !out.TryReserve(saved.Size() + fixes.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize slot = 0; slot < set.archetypeNodes; ++slot) {
+        const PrefabNodeAddress& address = set.addresses[slot];
+        if (!address.instancePath.IsEmpty()) {
+            return contract("an archetype slot has a nested path");
+        }
+
+        auto found = body.FindNode(address.node);
+        if (!found) {
+            return contract("an archetype slot is not a body node");
+        }
+
+        nodeOf[slot] = found.Value();
+    }
+
+    for (const uint32 address : set.removed) {
+        if (address == 0 || address > set.archetypeNodes) {
+            return contract("a removal is not an archetype slot");
+        }
+
+        removed[nodeOf[address - 1]] = 1;
+    }
+
+    usize dropped = 0;
+    for (const PrefabCrossReference& row : saved) {
+        bool covered = row.referrer < nodeCount && removed[row.referrer] != 0;
+        for (usize index = 0; !covered && index < set.values.Size(); ++index) {
+            const PrefabValueOverride& value = set.values[index];
+            if (value.address != 0 && value.address <= set.archetypeNodes &&
+                nodeOf[value.address - 1] == row.referrer) {
+                covered = ApplyOpenFieldsOverlap(row.path.View(), value.path.View());
+            }
+        }
+
+        if (covered) {
+            ++dropped;
+            continue;
+        }
+
+        PrefabCrossReference copy(allocator);
+        if (!GeneratedType<PrefabCrossReference>::CopyValue(copy, row, allocator) ||
+            !out.TryPushBack(Move(copy))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    for (const PrefabApplyCrossFix& fix : fixes) {
+        if (fix.referrer == 0 || fix.referrer > set.addresses.Size()) {
+            return contract("a cross fix referrer is outside the body layer set");
+        }
+
+        PrefabCrossReference row(allocator);
+        row.referrer =
+            fix.referrer <= set.archetypeNodes
+                ? nodeOf[fix.referrer - 1]
+                : static_cast<uint32>(nodeCount + (fix.referrer - set.archetypeNodes - 1));
+        if (!row.path.TryAppend(fix.path.View()) ||
+            !GeneratedType<PrefabNodeAddress>::CopyValue(row.target, fix.target, allocator) ||
+            !out.TryPushBack(Move(row))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (dropped != 0) {
+        Log::Debug(LogPrefabEditSession,
+                   "Prefab {Prefab} apply open dropped {Count} saved reference rows that the body "
+                   "layer overrides",
+                   asset.value, dropped);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 // 세션 내부 칸에 닿는 열기 함수들의 문이다.
 struct PrefabEditOpenAccess {
     // archetype(구성 칸 없는 본문 원형)을 놓고 out의 대응표·Actor 목록을 채운다(out을 비우지 않고
-    // asset도 두지 않는다 — 부르는 쪽 몫). 할당은 놓기 전에 끝낸다.
+    // asset도 두지 않는다 — 부르는 쪽 몫). 할당은 놓기 전에 끝낸다. options의 집합이 지운 노드와
+    // 만들지 않은 추가 노드(null handle)는 대응표에 넣지 않고, 추가 Component(root가 아닌 추가
+    // Object 노드)는 handle → NodeGuid를 넣는다(다시 저장해도 NodeGuid가 그대로 — 16.29.12절).
+    // options.added는 PlacePrefabArchetype처럼 들어올 때 비우고 성공할 때만 채운다.
     static Result<void> PlaceBody(PrefabWorld& prefabs,
                                   const SharedPtr<const PrefabArchetype>& archetype,
                                   ObjectHandle level, PrefabEditSession& out,
-                                  const PrefabPlaceReferences* references,
+                                  const PrefabPlaceOptions& options,
                                   AssetDiagnostic* failure) noexcept {
+        if (options.added != nullptr) {
+            options.added->Clear();
+        }
+
         const AssetId asset = archetype ? archetype->Asset() : AssetId{};
         // 대응표 대상은 선언 subobject가 아니고 root가 아닌 노드다 — World 본문에서 root ⇔ Actor라
         // (저장이 Outer 없는 Actor만 root로 받고 World에는 Actor 아래 Actor가 없다) 저장이
@@ -108,10 +308,16 @@ struct PrefabEditOpenAccess {
         const usize nodeCount = archetype ? archetype->NodeInfo().Size() : 0;
         Array<ObjectHandle> nodes(prefabs.GetAllocator());
         Array<uint8> isRoot(prefabs.GetAllocator());
+        Array<PrefabSpawnedNode> added(prefabs.GetAllocator());
         if (!nodes.TryResize(nodeCount) || !isRoot.TryResize(nodeCount)) {
             return OpenFail(failure, ErrorCode::OutOfMemory, asset);
         }
 
+        const PrefabOverrideSet* set = options.overrides;
+        const auto addedComponent = [&](usize index) noexcept {
+            const PrefabAddedNode& node = set->added[index];
+            return node.kind == PrefabAddedNodeKind::Object && node.parent != 0;
+        };
         if (archetype) {
             for (const uint32 at : archetype->Roots()) {
                 if (at < nodeCount) {
@@ -127,14 +333,26 @@ struct PrefabEditOpenAccess {
                 }
             }
 
+            usize addedRoots = 0;
+            for (usize index = 0; set != nullptr && index < set->added.Size(); ++index) {
+                if (addedComponent(index)) {
+                    ++mapped;
+                } else if (set->added[index].kind == PrefabAddedNodeKind::Object) {
+                    ++addedRoots;
+                }
+            }
+
             if (!out.nodes_.Reserve(out.nodes_.Count() + mapped) ||
-                !out.actors_.TryReserve(out.actors_.Size() + archetype->Roots().Size())) {
+                !out.actors_.TryReserve(out.actors_.Size() + archetype->Roots().Size() +
+                                        addedRoots)) {
                 return OpenFail(failure, ErrorCode::OutOfMemory, asset);
             }
         }
 
+        PrefabPlaceOptions place = options;
+        place.added = set != nullptr ? &added : nullptr;
         auto placed =
-            PlacePrefabArchetype(prefabs, archetype, level, nodes.View(), failure, references);
+            PlacePrefabArchetype(prefabs, archetype, level, nodes.View(), failure, &place);
         if (!placed) {
             return Result<void>::Failure(placed.Error());
         }
@@ -142,12 +360,23 @@ struct PrefabEditOpenAccess {
         // 용량을 확보했으므로 아래는 실패하지 않는다.
         const Span<const PrefabNodeInfo> info = archetype->NodeInfo();
         for (usize index = 0; index < nodeCount; ++index) {
-            if (info[index].kind == PrefabNodeKind::Object && isRoot[index] == 0) {
+            if (info[index].kind == PrefabNodeKind::Object && isRoot[index] == 0 &&
+                !nodes[index].IsNull()) {
                 (void)out.nodes_.Insert(nodes[index], info[index].node);
             }
         }
 
+        for (usize index = 0; index < added.Size(); ++index) {
+            if (addedComponent(index) && !added[index].handle.IsNull()) {
+                (void)out.nodes_.Insert(added[index].handle, added[index].node);
+            }
+        }
+
         (void)out.actors_.TryAppend(placed.Value().actors.View());
+        if (options.added != nullptr) {
+            *options.added = Move(added);
+        }
+
         return Result<void>::Success();
     }
 
@@ -179,6 +408,14 @@ struct PrefabEditOpenAccess {
     static Result<void> OpenVariant(const PrefabEditOpenInput& input,
                                     const PrefabArchetypeInput& copied, PrefabEditSession& out,
                                     AssetDiagnostic* failure) noexcept;
+
+    // apply 중첩 층을 spawn 전에 준비한다(16.29.12절 PF7c2b): 저장 중첩 층은 copied.nested[i]의
+    // overrides를 R_i = Merge(O_i, S_i)로 바꾸고, 새 중첩 배치 층은 배치를 만들어 원형을 공급받고
+    // (baseRevision) added에 head 순으로 담는다.
+    static Result<void> PrepareApplyNested(const PrefabEditOpenInput& input,
+                                           PrefabArchetypeInput& copied,
+                                           Array<PrefabPlacement>& added,
+                                           AssetDiagnostic* failure) noexcept;
 
     static Result<void> OpenAsset(const PrefabEditOpenInput& input, PrefabEditSession& out,
                                   AssetDiagnostic* failure) noexcept;
@@ -214,7 +451,46 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
         return OpenFail(failure, ErrorCode::InvalidArgument, asset);
     }
 
-    const PrefabOverrideSet& overrides = copied.overrides;
+    // apply면 R = Merge(V, S_V)로 연다(16.29.12절 PF7c2b). 병합 층 원형은 기준 Q 위에 V와 S_V의
+    // 추가 중첩을 함께 붙인 것이다 — S_V 원형 칸이 인스턴스가 더한 G 층 노드를 가리킬 수 있다.
+    PrefabWorld& prefabs = placements.Prefabs();
+    Allocator& allocator = prefabs.GetAllocator();
+    PrefabOverrideSet merged(allocator);
+    if (input.apply != nullptr) {
+        PrefabOverrideSet nestedOnly(allocator);
+        if (auto collected = AppendApplyNestedInstances(copied.overrides, nestedOnly); !collected) {
+            return OpenFail(failure, collected.Error(), asset);
+        }
+
+        if (auto collected = AppendApplyNestedInstances(input.apply->layers[0].set, nestedOnly);
+            !collected) {
+            return OpenFail(failure, collected.Error(), asset);
+        }
+
+        SharedPtr<const PrefabArchetype> layer = archetype;
+        if (!nestedOnly.added.IsEmpty()) {
+            auto made = MakePlacementLayeredArchetype(placements, archetype, nestedOnly, failure);
+            if (!made) {
+                // 층 계약·뼈대·깊이 실패는 variant 몫이다(아래 spawn 층 원형과 같은 귀속).
+                if (failure != nullptr && failure->asset == archetype->Asset()) {
+                    failure->asset = asset;
+                }
+
+                return OpenForward(failure, made.Error(), asset);
+            }
+
+            layer = Move(made.Value());
+        }
+
+        if (auto mergedOk = MergePrefabOverrideSets(
+                allocator, prefabs.GetWorld().Objects().Types(), *layer, copied.overrides,
+                input.apply->layers[0].set, merged, input.issues);
+            !mergedOk) {
+            return OpenFail(failure, mergedOk.Error(), asset);
+        }
+    }
+
+    const PrefabOverrideSet& overrides = input.apply != nullptr ? merged : copied.overrides;
     SpawnPrefabParams params;
     params.level = input.level;
     params.instanceGuid = PrefabVariantEditGuid(asset);
@@ -224,7 +500,6 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
     // variant overrides는 인스턴스 밖 Entity를 가리킬 수 없다 — 지운 기준 노드를 가리키던 값은
     // 펼치기처럼 비우고 진단한다.
     params.clearUnmatchedEntities = true;
-    PrefabWorld& prefabs = placements.Prefabs();
 
     // 추가 중첩이 있으면 기준 위에 층을 붙인 층 원형으로 spawn한다(15.29.15절).
     SharedPtr<const PrefabArchetype> layered;
@@ -258,6 +533,70 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
     out.variant_ = spawned.Value().instance;
     out.base_ = base;
     out.asset_ = asset;
+    return Result<void>::Success();
+}
+
+Result<void> PrefabEditOpenAccess::PrepareApplyNested(const PrefabEditOpenInput& input,
+                                                      PrefabArchetypeInput& copied,
+                                                      Array<PrefabPlacement>& added,
+                                                      AssetDiagnostic* failure) noexcept {
+    const AssetId asset = input.asset;
+    PrefabLevelPlacements& placements = *input.placements;
+    PrefabWorld& prefabs = placements.Prefabs();
+    Allocator& allocator = prefabs.GetAllocator();
+    TypeRegistry& types = prefabs.GetWorld().Objects().Types();
+    const PrefabApplyLayers& apply = *input.apply;
+    for (usize index = 1; index < apply.layers.Size(); ++index) {
+        const PrefabApplyLayer& layer = apply.layers[index];
+        if (layer.nestedAdded != 0) {
+            // 새 중첩 배치: instanceGuid = G NodeGuid, baseRevision = 공급 원형의 revision(spawn이
+            // 대조하는 값이라 PrefabPlacementRevisionChanged가 나지 않는다).
+            PrefabPlacement placement(allocator);
+            placement.instanceGuid = layer.head;
+            placement.prefab.asset = layer.prefab;
+            placement.transform = layer.transform;
+            if (auto copiedSet = CopyPrefabOverrideSet(layer.set, placement.overrides);
+                !copiedSet) {
+                return OpenFail(failure, copiedSet.Error(), asset);
+            }
+
+            auto resolved = ResolvePrefabPlacement(placements, placement, failure);
+            if (!resolved) {
+                return OpenForward(failure, resolved.Error(), asset);
+            }
+
+            placement.baseRevision = resolved.Value().source.archetype->ResolvedRevision();
+            if (!added.TryPushBack(Move(placement))) {
+                return OpenFail(failure, ErrorCode::OutOfMemory, asset);
+            }
+
+            continue;
+        }
+
+        // 저장 중첩 층(CheckApplyOpenShape가 머리가 저장 중첩임을 봤다): 층 원형은 공급 원형이고,
+        // O_i에 추가 중첩이 있으면 그 층 원형이다(ResolvePrefabPlacement — spawn과 같은 길).
+        PrefabPlacement* saved = nullptr;
+        for (PrefabPlacement& nested : copied.nested) {
+            if (nested.instanceGuid == layer.head) {
+                saved = &nested;
+            }
+        }
+
+        auto resolved = ResolvePrefabPlacement(placements, *saved, failure);
+        if (!resolved) {
+            return OpenForward(failure, resolved.Error(), asset);
+        }
+
+        PrefabOverrideSet merged(allocator);
+        if (auto made = MergePrefabOverrideSets(allocator, types, *resolved.Value().Spawned(),
+                                                saved->overrides, layer.set, merged, input.issues);
+            !made) {
+            return OpenFail(failure, made.Error(), asset);
+        }
+
+        saved->overrides = Move(merged);
+    }
+
     return Result<void>::Success();
 }
 
@@ -360,9 +699,17 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         }
     }
 
-    // 2. 추가 중첩(층 인스턴스)은 층 원형으로 연다(15.29.15절 — variant는 OpenVariant, 중첩은
-    // SpawnPrefabPlacement가 만든다).
-    // 3. variant(본문·nested 없음 — 모양 규칙): 기준 원형을 이 prefab의 overrides로 추적 spawn한다.
+    // 2. apply 입력 모양(16.29.12절 PF7c2b — 아무것도 spawn하기 전에).
+    const PrefabApplyLayers* apply = input.apply;
+    if (apply != nullptr) {
+        if (auto shaped = CheckApplyOpenShape(*apply, copied, asset); !shaped) {
+            return OpenFail(failure, shaped.Error(), asset);
+        }
+    }
+
+    // 3. 추가 중첩(층 인스턴스)은 층 원형으로 연다(15.29.15절 — variant는 OpenVariant, 중첩은
+    // SpawnPrefabPlacement가 만든다). variant(본문·nested 없음 — 모양 규칙): 기준 원형을 이
+    // prefab의 overrides(apply면 병합 R)로 추적 spawn한다.
     if (!copied.base.IsNull()) {
         return OpenVariant(input, copied, out, failure);
     }
@@ -372,28 +719,23 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         return OpenFail(failure, levelInstance.Error(), asset);
     }
 
-    if (!out.nested_.TryReserve(copied.nested.Size())) {
-        return OpenFail(failure, ErrorCode::OutOfMemory, asset);
-    }
-
-    auto fail = [&](ErrorCode error) noexcept {
-        DestroyNested(prefabs, out, asset);
-        out.Clear();
-        return OpenForward(failure, error, asset);
-    };
-
-    // 4. 중첩 추적 spawn(저장 순서 — instanceGuid 순).
-    for (const PrefabPlacement& nested : copied.nested) {
-        auto spawned = SpawnPrefabPlacement(placements, input.level, nested, input.issues, failure);
-        if (!spawned) {
-            return fail(spawned.Error());
+    // 4. spawn 전 준비(apply면 병합 먼저 — 16.29.12절): 중첩 병합·새 중첩 배치, 본문 원형 해석,
+    // 본문 칸 검사와 행 목록. 실패해도 World에 아무것도 없다.
+    Array<PrefabPlacement> addedNested(allocator);
+    if (apply != nullptr) {
+        if (auto prepared = PrepareApplyNested(input, copied, addedNested, failure); !prepared) {
+            return Result<void>::Failure(prepared.Error());
         }
-
-        (void)out.nested_.TryPushBack(spawned.Value());
     }
 
-    // 5. 본문(구성 칸을 뺀 본문만의 평범한 해석 — 캐시하지 않는다)과 행 채우기.
-    if (copied.objectCount != 0) {
+    // 본문 층 집합이다(비면 null). 본문 byte가 없어도 집합이 Actor를 더하면 놓는다.
+    const PrefabOverrideSet* bodySet =
+        apply != nullptr && !IsEmptyPrefabOverrideSet(apply->layers[0].set) ? &apply->layers[0].set
+                                                                            : nullptr;
+    SharedPtr<const PrefabArchetype> bodyArchetype;
+    Array<PrefabCrossReference> applyRows(allocator);
+    if (copied.objectCount != 0 || bodySet != nullptr) {
+        // 구성 칸을 뺀 본문만의 평범한 해석이다(캐시하지 않는다).
         PrefabArchetypeInput body(allocator);
         body.asset = asset;
         body.contentRevision = copied.contentRevision;
@@ -408,24 +750,70 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
             PrefabResolveKeyInput{body.contentRevision, body.objectCount, body.bodyTypes.View(),
                                   body.bodySubobjects.View()});
         if (!key) {
-            return fail(key.Error());
+            return OpenForward(failure, key.Error(), asset);
         }
 
         body.resolvedRevision = key.Value();
         auto archetype = ResolvePrefabArchetype(
             allocator, types, ClassDefaultsConfiguration::Editor, Move(body), failure);
         if (!archetype) {
-            return fail(archetype.Error());
+            return OpenForward(failure, archetype.Error(), asset);
         }
 
+        bodyArchetype = Move(archetype.Value());
+        if (apply != nullptr) {
+            if (auto rows = BuildApplyOpenRows(allocator, *bodyArchetype, apply->layers[0].set,
+                                               apply->crossFixes.View(),
+                                               copied.crossReferences.View(), applyRows, asset);
+                !rows) {
+                return OpenFail(failure, rows.Error(), asset);
+            }
+        }
+    }
+
+    if (!out.nested_.TryReserve(copied.nested.Size() + addedNested.Size())) {
+        return OpenFail(failure, ErrorCode::OutOfMemory, asset);
+    }
+
+    auto fail = [&](ErrorCode error) noexcept {
+        DestroyNested(prefabs, out, asset);
+        out.Clear();
+        return OpenForward(failure, error, asset);
+    };
+
+    // 5. 중첩 추적 spawn(저장 순서 — instanceGuid 순), 그다음 새 중첩 배치(head 순 — 저장은
+    // instanceGuid 순으로 다시 모은다).
+    for (const PrefabPlacement& nested : copied.nested) {
+        auto spawned = SpawnPrefabPlacement(placements, input.level, nested, input.issues, failure);
+        if (!spawned) {
+            return fail(spawned.Error());
+        }
+
+        (void)out.nested_.TryPushBack(spawned.Value());
+    }
+
+    for (const PrefabPlacement& nested : addedNested) {
+        auto spawned = SpawnPrefabPlacement(placements, input.level, nested, input.issues, failure);
+        if (!spawned) {
+            return fail(spawned.Error());
+        }
+
+        (void)out.nested_.TryPushBack(spawned.Value());
+    }
+
+    // 6. 본문 놓기와 행 채우기(apply면 본문 층 집합 적용, 거른 저장 행 + 교차 고침 행).
+    if (bodyArchetype) {
         RowTargets targets{&prefabs, levelInstance.Value(), asset};
         PrefabPlaceReferences references;
-        references.rows = copied.crossReferences.View();
+        references.rows = apply != nullptr ? applyRows.View() : copied.crossReferences.View();
         references.resolve = &ResolveRowTarget;
         references.user = &targets;
         references.issues = input.issues;
-        if (auto placed =
-                PlaceBody(prefabs, archetype.Value(), input.level, out, &references, failure);
+        PrefabPlaceOptions options;
+        options.overrides = bodySet;
+        options.issues = input.issues;
+        options.references = &references;
+        if (auto placed = PlaceBody(prefabs, bodyArchetype, input.level, out, options, failure);
             !placed) {
             return fail(placed.Error());
         }
@@ -496,8 +884,8 @@ Result<void> OpenPrefabForEditing(PrefabWorld& prefabs,
                                   ObjectHandle level, PrefabEditSession& out,
                                   AssetDiagnostic* failure) noexcept {
     out.Clear();
-    if (auto placed =
-            PrefabEditOpenAccess::PlaceBody(prefabs, archetype, level, out, nullptr, failure);
+    if (auto placed = PrefabEditOpenAccess::PlaceBody(prefabs, archetype, level, out,
+                                                      PrefabPlaceOptions{}, failure);
         !placed) {
         out.Clear();
         return placed;

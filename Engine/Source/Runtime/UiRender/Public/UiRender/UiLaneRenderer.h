@@ -7,6 +7,7 @@
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <UiRender/DrawBatchRenderer.h>
 #include <UiRender/UiFramePacket.h>
 #include <UiRender/UiMaterialPass.h>
 #include <UiRender/UiMaterialTable.h>
@@ -98,6 +99,13 @@ public:
         uint64 materialDraws = 0;
         uint64 materialTints = 0;
         uint64 materialWaits = 0;
+        // stencil에 쓴 회전 clip zone 목록 수다(목록이 바뀔 때마다 하나 — Docs/Design/UiToolkit
+        // 45.7절 SH-F4b).
+        uint64 clipZoneLists = 0;
+        // 깊이·stencil 형식이나 stencil 파이프라인이 없어 그리지 않은 회전 clip 명령 수다.
+        uint64 clipZoneCommandsSkipped = 0;
+        // 회전 clip이 있어 중간 텍스처에 그린 뒤 스왑 체인으로 옮긴 창 프레임 수다.
+        uint64 windowStencilFrames = 0;
     };
 
     explicit UiLaneRenderer(Allocator& allocator) noexcept;
@@ -270,6 +278,8 @@ private:
         graphics::SwapChainHandle swapChain{};
         render::GraphLoadAction load = render::GraphLoadAction::Clear;
         graphics::ClearColor clear{};
+        // 회전 clip을 stencil로 그릴 수 있다(장면 대상은 stencil 경로가 없다 — 45.7절 SH-F4b 7항).
+        bool stencil = true;
     };
 
     Result<void> AddBatchPass(render::RenderGraph& graph, render::RenderLaneContext& context,
@@ -285,6 +295,10 @@ private:
                                     render::GraphTexture target,
                                     Span<const render::RenderHandle> producedTargets,
                                     Span<const render::GraphTexture> producedTextures) noexcept;
+    // pipelines의 stencil 변형(그리기 종류마다 Ignore·Equal, zone 쓰기 둘, 창 묶음이면 복사 둘)을
+    // 처음 쓸 때 만든다(45.7절 SH-F4b). 실패하면 만든 것을 Retire하고 Error를 한 번 남긴 뒤 셰이더
+    // 교체까지 다시 만들지 않는다(false).
+    bool PrepareStencilPipelines(graphics::Device& device, Pipelines& pipelines) noexcept;
     // format 대상 묶음의 배경 복사 텍스처 칸에서 width x height 텍스처를 꺼낸다.
     Result<graphics::TextureHandle> PrepareBackdrop(graphics::Device& device, uint32 width,
                                                     uint32 height,
@@ -296,23 +310,24 @@ private:
     // 문맥을 설치하거나(처음) 기다리는 행을 다시 판정하고, 놓인 머티리얼의 GPU 상태와 쓰지 않는
     // 묶음의 파이프라인을 Retire한다(AddPasses 맨 앞).
     void PrepareMaterialFrame(render::RenderLaneContext& context) noexcept;
-    // batch 명령마다 머티리얼 묶기 값을 그래프 arena에 푼다(머티리얼 명령이 없으면 빈 Span). 실패:
-    // arena 할당 실패.
+    // batch 명령마다 머티리얼 묶기 값을 그래프 arena에 푼다(머티리얼 명령이 없으면 빈 Span).
+    // depthFormat이 Unknown이 아니면 stencil pass다: zone 명령은 Equal, 나머지는 Ignore 변형
+    // 파이프라인을 쓴다(45.7절 SH-F4b). 실패: arena 할당 실패.
     Result<Span<const detail::UiMaterialBinding*>>
     ResolveMaterials(render::RenderGraph& graph, graphics::Device& device,
                      const UiFrameBatch& batch, UiMaterialTargetKind targetKind,
-                     graphics::PixelFormat format) noexcept;
-    Result<const detail::UiMaterialBinding*> ResolveMaterial(render::RenderGraph& graph,
-                                                             graphics::Device& device,
-                                                             const DrawCommand& command,
-                                                             UiMaterialTargetKind targetKind,
-                                                             graphics::PixelFormat format) noexcept;
+                     graphics::PixelFormat format, graphics::PixelFormat depthFormat) noexcept;
+    Result<const detail::UiMaterialBinding*>
+    ResolveMaterial(render::RenderGraph& graph, graphics::Device& device,
+                    const DrawCommand& command, UiMaterialTargetKind targetKind,
+                    graphics::PixelFormat format, const UiPipelineStencil& stencil) noexcept;
     detail::UiMaterialGpuState* PrepareMaterialState(graphics::Device& device, UiMaterialId id,
                                                      const UiMaterialRow& row) noexcept;
     detail::UiMaterialPipeline* PrepareMaterialPipeline(graphics::Device& device,
                                                         const UiMaterialRow& row, bool roundedBox,
                                                         UiMaterialTargetKind targetKind,
-                                                        graphics::PixelFormat format) noexcept;
+                                                        graphics::PixelFormat format,
+                                                        const UiPipelineStencil& stencil) noexcept;
     graphics::TextureHandle MaterialWhiteTexture(graphics::Device& device) noexcept;
     // 모르는 id·tint 로그를 id마다 한 번 남긴다.
     void ReportMaterial(UiMaterialId id, const UiMaterialRow* own,
@@ -346,6 +361,13 @@ private:
     // 지금 AddPasses 대상의 머티리얼 시간이다(표면·장면 batch도 쓴다).
     UiMaterialTime materialTime_;
     graphics::PixelFormat format_ = graphics::PixelFormat::RGBA8UnormSrgb;
+    // 회전 clip stencil의 깊이·stencil 형식이다(Open이 고른다 — 없으면 Unknown, 45.7절 SH-F4b 8항).
+    graphics::PixelFormat depthFormat_ = graphics::PixelFormat::Unknown;
+    // 형식이 없어 회전 clip 명령을 건너뛴 Error, 장면 batch의 회전 clip Error를 남겼다(한 번씩).
+    bool stencilUnavailableReported_ = false;
+    bool sceneZonesReported_ = false;
+    // 배경 칸이 모자라 pass를 못 그린 것을 이미 Error로 남겼다(처음 한 번만).
+    bool backdropCapacityReported_ = false;
     UniquePtr<Pipelines> pipelines_;
     // 보관 표면(SurfaceTargetFormat) 묶음이다. 창 형식이 보관 형식과 같으면 비고 pipelines_를
     // 쓴다(45.7절 SH-F3).

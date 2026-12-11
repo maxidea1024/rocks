@@ -599,4 +599,62 @@ TEST(CVar_FindVariableHidesUnderReleaseRules) {
     CHECK(context.FindVariable("render.scope.debug_view").Error() == ErrorCode::NotFound);
     CHECK(context.FindVariable("render.scope.distance").IsOk());
 }
+// 범위 바뀜 비교(14.5절 — 개정 20·21): 범위 상태가 그대로인 Sync는 false, 범위 값이 바뀐 범위와 그
+// 자식은 true, 다른 범위만 바뀐 범위는 false, 값 없는 범위의 생성은 false, 값 있는 범위의 파괴는
+// true, Global은 false다.
+TEST(CVar_ScopeValuesDiffer) {
+    ConfigFixture fixture(DevelopmentRules());
+    ConfigContext& context = fixture.Context();
+    ScopeCleanup cleanup(context);
+    REQUIRE(RegisterScopeHandles(context));
+    const SharedPtr<const ConfigSnapshot> empty = context.Acquire();
+    auto world = context.CreateScope();
+    cleanup.Track(world);
+    REQUIRE(world);
+    auto player = context.CreateScope(world.Value());
+    cleanup.Track(player);
+    REQUIRE(player);
+    auto other = context.CreateScope();
+    cleanup.Track(other);
+    REQUIRE(other);
+    REQUIRE(context.Sync());
+    const SharedPtr<const ConfigSnapshot> created = context.Acquire();
+    CHECK(!cvar::ScopeValuesDiffer(*empty, *created, world.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*empty, *created, player.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*empty, *created, cvar::CVarScopeId{}));
+    CHECK(!cvar::ScopeValuesDiffer(*created, *created, world.Value()));
+
+    // Global 쓰기만 있는 Sync는 범위 표를 공유한다.
+    REQUIRE(ScopeDistance.Set(300));
+    REQUIRE(context.Sync());
+    const SharedPtr<const ConfigSnapshot> global = context.Acquire();
+    CHECK(!cvar::ScopeValuesDiffer(*created, *global, world.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*created, *global, player.Value()));
+
+    // World 범위 값: World와 그 자식은 바뀜, 다른 범위는 그대로다.
+    REQUIRE(ScopeDistance.Set(400, {.scope = world.Value()}));
+    REQUIRE(context.Sync());
+    const SharedPtr<const ConfigSnapshot> scoped = context.Acquire();
+    CHECK(cvar::ScopeValuesDiffer(*global, *scoped, world.Value()));
+    CHECK(cvar::ScopeValuesDiffer(*global, *scoped, player.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*global, *scoped, other.Value()));
+    CHECK(cvar::ScopeValuesDiffer(*empty, *scoped, world.Value()));
+
+    // 자식 범위 값은 부모를 바꾸지 않는다.
+    REQUIRE(ScopeDistance.Set(500, {.scope = player.Value()}));
+    REQUIRE(context.Sync());
+    const SharedPtr<const ConfigSnapshot> child = context.Acquire();
+    CHECK(!cvar::ScopeValuesDiffer(*scoped, *child, world.Value()));
+    CHECK(cvar::ScopeValuesDiffer(*scoped, *child, player.Value()));
+
+    // 파괴한 범위는 바뀜이고, 조부모에 다시 붙은 자식도 바뀜이다.
+    REQUIRE(context.DestroyScope(world.Value()));
+    REQUIRE(context.Sync());
+    const SharedPtr<const ConfigSnapshot> destroyed = context.Acquire();
+    CHECK(cvar::ScopeValuesDiffer(*child, *destroyed, world.Value()));
+    CHECK(cvar::ScopeValuesDiffer(*child, *destroyed, player.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*child, *destroyed, other.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*empty, *empty, world.Value()));
+}
+
 } // namespace c_var_scope_tests_file
