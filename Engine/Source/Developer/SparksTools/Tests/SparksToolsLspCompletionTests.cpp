@@ -528,6 +528,7 @@ vec3 7 4vec3 | type vec3
 vec4 7 4vec4 | type vec4
 void 7 4void | type void
 Actor 7 5Actor | class Rocks.Actor
+Armory 7 5Armory | class Rocks.Armory : Rocks.Component
 AudioSystem 7 5AudioSystem | class Rocks.AudioSystem
 Character 7 5Character | class Rocks.Character : Rocks.Pawn
 CollisionChannel 13 5CollisionChannel | enum Rocks.CollisionChannel

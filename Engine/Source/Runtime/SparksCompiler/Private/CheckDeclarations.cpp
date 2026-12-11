@@ -474,10 +474,70 @@ void TypeChecker::CheckProfile(uint32 module) noexcept {
 
             break;
         }
+        case SyntaxKind::Member:
+        case SyntaxKind::Identifier:
+            // schema 멤버의 타입·시그니처가 `Class<T>`를 담으면 추론으로 full 타입이 샌다(손으로 쓴
+            // 표기와 같은 진단 — ScriptRuntime 23장 27.9절 g4c1-D5).
+            if (UsesFullOnlyType(c.NodeSymbol(module, node))) {
+                report(node, "'Class<T>'", "use an engine API that takes no class value");
+            }
+
+            break;
         default:
             break;
         }
     }
+}
+
+bool TypeChecker::ContainsFullOnlyType(uint32 type) noexcept {
+    // 타입 인자 안까지 본다(타입 인자의 중첩은 원문 깊이로 유한하다).
+    const Compilation& c = compilation_;
+    if (type == NoType) {
+        return false;
+    }
+
+    const uint32 value = NonOptional(type);
+    if (IsLanguage(value, FullOnlyPreludeTypeName)) {
+        return true;
+    }
+
+    const TypeEntry& shape = c.types_[value];
+    for (uint32 index = 0; index < shape.argumentCount; ++index) {
+        if (ContainsFullOnlyType(c.typeArguments_[shape.firstArgument + index])) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool TypeChecker::UsesFullOnlyType(uint32 symbol) noexcept {
+    const Compilation& c = compilation_;
+    if (symbol == NoSymbol) {
+        return false;
+    }
+
+    const Symbol& entry = c.symbols_[symbol];
+    if (entry.kind == SymbolKind::EngineField) {
+        return ContainsFullOnlyType(entry.type);
+    }
+
+    if (entry.kind != SymbolKind::EngineFunction || entry.signature == NoSignature) {
+        return false;
+    }
+
+    const Signature& signature = c.signatures_[entry.signature];
+    if (ContainsFullOnlyType(signature.returnType)) {
+        return true;
+    }
+
+    for (uint32 index = 0; index < signature.parameterCount; ++index) {
+        if (ContainsFullOnlyType(c.signatureParameters_[signature.firstParameter + index])) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void TypeChecker::CheckConstCycles() noexcept {
