@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 10(2026-12-11 — ST6b3b3 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 11(2026-12-11 — ST6b3b3 끝, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -100,7 +100,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | ST6b3b1 | 18장 `EditContainer`(Add·Clear·Insert·Delete·Duplicate — 아래 세부 2) | EditorTests |
 | ST6b3b2 | 배열·정적 배열 행(머리·원소·원소 수 다름·원소 상한), `FieldHandle` 컨테이너 op·원본 격자 hook, 원소 수 변화 → `Refresh` | EditorTests |
 | ST6b3b3 | Set·Map 행(키 행 이름·Map 값 칸·Set 키 글자) | EditorTests, self-test |
-| ST6b3b4 | struct 원소 Duplicate(코어 경로 값 복사 — STD117 struct 복사와 같이 쓴다) | EditorTests |
+| ST6b3b4 | struct 원소 Duplicate(코어 경로 값 복사 — STD117 struct 복사와 같이 쓴다). **미룸(2026-12-11)**: Core 경로 연산 `PathDuplicateElement`(Array<E> 원소를 `ValueCopy`로 깊게 복사해 다음 자리에 넣기 — 경로 실행기의 IndexRequired·구조 바뀜·FixedLength·staged·external·setter·검증 hook 규칙을 Insert와 같이)가 먼저다(리플렉션 몫). 그때까지 명령은 NotEditable(Unsupported), 메뉴는 꺼진다 | EditorTests |
 | ST6b3c | Optional(체크 상자 + 내부)·InstancedStruct(형 콤보 + 멤버) — `EditContainer` op 확장 | EditorTests |
 | ST6b3d | 참조 고르기(객체·에셋·Soft 참조·클래스) | EditorTests, self-test |
 | ST6c1 | 편집 조건·`ShowIf`·`InlineToggle`, 범위·단위, 편집 위치 숨김, 검색·보기 설정 연결 | EditorTests |
@@ -149,3 +149,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 8 | 2026-12-11 | ST6b3b를 b1(`EditContainer`)·b2(배열 행)·b3(Set·Map 행)·b4(struct 원소 Duplicate)로 나눔, ST6b3b 세부(UE 확인 사실·명령 검증과 적용·기본 원소 값·행 모양) |
 | 9 | 2026-12-11 | ST6b3b2 구현 기록(ST6b3b 세부 3항): 노드 Container·More 종류와 값 타입·원소 번호·원소 수, 원소 행 1000개 상한과 More 행, 원소 수 다름은 머리 행만, `FieldHandle::Type()`·`EditContainer`, 구조 바뀜 재구성, 격자 `fixedCount`(UiToolkit 35장 개정 7) |
 | 10 | 2026-12-11 | ST6b3b3 구현 기록(ST6b3b 세부 4항): 표 경로 키(`keyWires`·`keys`), 질의 `InspectorElements`(수 + 키 wire, 모든 대상 byte 같음), Key 마디(Set 키 글자 칸), Map 키 글자 이름(None·ClassRef·Soft·enum 규칙), 키 바뀜 다시 짓기, Set·Map 원소 Delete만, ObjectRuntime `AppendValuePathKey`(ReflectionText 중복 제거), 격자 Set·Map 원소 모양(UiToolkit 35장 개정 8) |
+| 11 | 2026-12-11 | ST6b3b4 미룸: Core 경로 원소 복사 연산(`PathDuplicateElement`)이 먼저(리플렉션 경로 실행기 몫) — 다음은 ST6b3c |
