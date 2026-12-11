@@ -798,6 +798,36 @@ Result<void> ClosePrefabApplySelection(const PrefabApplyPlan& plan,
                                         : set.added.Size();
     };
 
+    // 주소마다 그 층 머리인 추가 중첩 G의 추가 항목 위치다(없으면 set.added.Size() — 16.29.11절
+    // 닫힘 보강: G 층 노드는 G가 있어야 있다). 원형 주소는 경로 머리, 추가 주소는 부모의 것(부모가
+    // 늘 앞), 최상위 추가 노드는 없음이다.
+    Array<usize> nestedPull(allocator);
+    if (!nestedPull.TryResize(set.addresses.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const auto nestedOfHead = [&](const Guid& head) noexcept -> usize {
+        for (usize index = 0; index < set.added.Size(); ++index) {
+            const PrefabAddedNode& node = set.added[index];
+            if (node.kind == PrefabAddedNodeKind::NestedInstance && node.parent == 0 &&
+                set.addresses[archetypeNodes + index].node == head) {
+                return index;
+            }
+        }
+
+        return set.added.Size();
+    };
+    for (usize index = 0; index < set.addresses.Size(); ++index) {
+        if (index < archetypeNodes) {
+            const Array<Guid>& path = set.addresses[index].instancePath;
+            nestedPull[index] = path.IsEmpty() ? set.added.Size() : nestedOfHead(path[0]);
+        } else {
+            const uint32 parent = set.added[index - archetypeNodes].parent;
+            nestedPull[index] =
+                parent == 0 || parent > index ? set.added.Size() : nestedPull[parent - 1];
+        }
+    }
+
     for (bool changed = true; changed;) {
         changed = false;
         const auto include = [&](Array<uint8>& marked, usize entry) noexcept {
@@ -806,6 +836,36 @@ Result<void> ClosePrefabApplySelection(const PrefabApplyPlan& plan,
                 changed = true;
             }
         };
+
+        // 추가 중첩 G 층의 항목은 G 추가 항목을 끈다.
+        const auto pullNested = [&](uint32 address) noexcept {
+            if (address != 0 && address <= nestedPull.Size()) {
+                include(marks.added, nestedPull[address - 1]);
+            }
+        };
+        for (usize index = 0; index < set.values.Size(); ++index) {
+            if (marks.values[index] != 0) {
+                pullNested(set.values[index].address);
+            }
+        }
+
+        for (usize index = 0; index < set.keys.Size(); ++index) {
+            if (marks.keys[index] != 0) {
+                pullNested(set.keys[index].address);
+            }
+        }
+
+        for (usize index = 0; index < set.added.Size(); ++index) {
+            if (marks.added[index] != 0) {
+                pullNested(static_cast<uint32>(archetypeNodes + index + 1));
+            }
+        }
+
+        for (usize index = 0; index < set.removed.Size(); ++index) {
+            if (marks.removed[index] != 0) {
+                pullNested(set.removed[index]);
+            }
+        }
 
         // 조상: 들어온 추가 항목의 부모 추가 항목(뒤에서 앞으로 — 한 바퀴에 끝까지 오른다).
         for (usize index = set.added.Size(); index-- > 0;) {
