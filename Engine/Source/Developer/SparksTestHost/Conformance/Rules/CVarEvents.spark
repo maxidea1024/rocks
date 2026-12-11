@@ -1,0 +1,44 @@
+class Listener : ScriptableComponent {
+    var Count = 0;
+
+    on CVars.Changed() {
+        Count = Count + 1;
+    }
+
+    on Count.Changed() {
+    }
+}
+
+class Waiter : ScriptableComponent {
+    var Seen = 0;
+
+    @skipWhileBusy
+    on CVars.Changed() {
+        await NextTick();
+        Seen = Seen + 1;
+    }
+}
+
+class Errors : ScriptableComponent {
+    var Count = 0;
+
+    on CVars.Changed(_: int) {
+    }
+
+    on CVars.Updated() {
+    }
+
+    on CVars.Changed.Again() {
+    }
+
+    on Math.Changed() {
+    }
+
+    on Count.Changed() {
+        await NextTick();
+    }
+
+    async fn Wait() {
+        await CVars.Changed;
+    }
+}

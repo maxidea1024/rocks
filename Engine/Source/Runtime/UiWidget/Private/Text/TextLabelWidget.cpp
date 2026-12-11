@@ -22,8 +22,10 @@ Result<void> TextLabelWidget::Shape(TextLabel& label, const Text& value,
         marker = Move(shapedMarker.Value());
     }
 
-    auto shaped =
-        shaper_ ? shaper_->Shape(label, value, size) : Result<void>::Failure(ErrorCode::NotReady);
+    // 글자는 레이블에 묶는다(창 언어를 따른다). 외곽선은 묶음 양식에 실어 다시 풀 때도 유지한다.
+    auto shaped = shaper_ ? label.BindText(value, shaper_,
+                                           FontStyle{.size = size, .outline = label.GetOutline()})
+                          : Result<void>::Failure(ErrorCode::NotReady);
     if (shaped) {
         // 말줄임을 켜면 여러 줄 끝 말줄임이다(Docs/Design/UiToolkit 9.1절 UW4o).
         label.SetOverflow(marker ? TextOverflow::MultiLineEnd : TextOverflow::Clip);
@@ -146,12 +148,6 @@ Result<void> TextLabelWidget::SetTint(LinearColor tint) noexcept {
     }
 
     return Result<void>::Success();
-}
-
-Result<void> TextLabelWidget::RefreshText() noexcept {
-    auto live = CachedElement();
-    return live ? Shape(StaticElementCast<TextLabel>(*live), text_, fontSize_)
-                : Result<void>::Success();
 }
 
 void TextLabelWidget::ReleaseElements() noexcept {

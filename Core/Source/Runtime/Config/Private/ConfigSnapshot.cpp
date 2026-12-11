@@ -1,6 +1,7 @@
 #include "ConfigState.h"
 #include "ConfigText.h"
 
+#include <Config/CVarHandle.h>
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
 
@@ -388,3 +389,36 @@ Result<void> PublishSnapshot(ConfigState& state, const SharedPtr<const NamedBloc
 } // namespace rocks::config
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::config::ConfigSnapshot)
+
+namespace rocks::cvar {
+
+bool ScopeValuesDiffer(const config::ConfigSnapshot& before, const config::ConfigSnapshot& after,
+                       CVarScopeId scope) noexcept {
+    const config::detail::ScopeTable* old = before.Scopes();
+    const config::detail::ScopeTable* now = after.Scopes();
+    if (scope.IsGlobal() || old == now) {
+        return false; // 범위 상태가 바뀌지 않은 Sync는 표를 공유한다
+    }
+
+    // 사슬은 부모로만 가고 깊이는 두 표의 범위 수를 넘지 않는다.
+    const usize limit =
+        (old != nullptr ? old->nodes.Size() : 0) + (now != nullptr ? now->nodes.Size() : 0);
+    uint64 id = scope.value;
+    for (usize depth = 0; id != 0 && depth <= limit; ++depth) {
+        const config::detail::ScopeNode* was = old != nullptr ? old->Find(id) : nullptr;
+        const config::detail::ScopeNode* is = now != nullptr ? now->Find(id) : nullptr;
+        if (was != is) {
+            return true;
+        }
+
+        if (was == nullptr) {
+            return false;
+        }
+
+        id = was->parent;
+    }
+
+    return false;
+}
+
+} // namespace rocks::cvar

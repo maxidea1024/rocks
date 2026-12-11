@@ -1,11 +1,21 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CodeTextId.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
 #include <UiWidget/Text/TextLabelWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
 
 namespace {
+
+// 언어 시험의 위젯 글자다(번역은 "Z" — 시험 셰이퍼가 셰이핑하는 글자).
+constexpr TextLiteral WidgetTitleText = Loc("Test.TextLabelWidget.Title", "A");
+constexpr Vec2 WidgetLanguageView{100, 40};
+// 언어 전환 뒤 바꾸는 글자 크기다(기본 16과 달라야 한다).
+constexpr float WidgetLanguageFontSize = 20;
 
 // 실제 글꼴 서비스 대신 클러스터 하나의 폭을 고정해 재구성과 실패 처리를 검사한다.
 class TestTextShaper final : public TextShaper {
@@ -23,7 +33,7 @@ public:
             return label.SetShapedText(view.source, clusters, glyphs, size, false);
         }
 
-        if (view.source != "A") {
+        if (view.source != "A" && view.source != "Z") {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
@@ -76,6 +86,8 @@ TEST(UiWidget_TextShaperFailurePreservesPublishedText) {
     CHECK(native.GetText() == "A");
     REQUIRE(label->SetEllipsis(true));
     REQUIRE(native.ArrangeIfNeeded(Geometry::Root({14, 28}, {})));
+    // 트리 밖 묶인 레이블은 그리기 전에 owner가 문맥으로 푼다(TextLabel::RefreshText).
+    REQUIRE(native.RefreshText(TextContextSnapshot::Source()));
     PaintList shortLine(allocator);
     REQUIRE(native.OnPaint(shortLine, 0));
     REQUIRE(shortLine.Boxes().Size() == 1);
@@ -249,6 +261,65 @@ TEST(UiWidget_EllipsisKeepsWholeVisualClustersAndMarksHiddenLines) {
     REQUIRE(label.OnPaint(paint, 0));
     REQUIRE(paint.Boxes().Size() == 4);
     CHECK(paint.Boxes()[3].resource == glyphs[3].glyph.resource);
+}
+
+// 창 언어(Docs/Design/Localization 9.2c절 LZ2c4): 위젯 레이블은 글자에 묶여 언어 전환에 같은
+// 레이블에서 번역 글자로 바뀌고 외곽선은 그대로다. 위젯 접근성 이름도 그 창의 언어로 풀린다.
+TEST(UiWidget_TextLabelWidgetFollowsTheHostLanguage) {
+    SystemAllocator allocator;
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SwitchingTextContextProvider provider(allocator);
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWidgetTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x554957, 4123});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto root = objects.NewObject<WidgetTree>(access, GeneratedType<WidgetTree>::Id());
+    REQUIRE(root);
+    auto tree = objects.ResolveForWrite<WidgetTree>(access, root.Value().Handle());
+    REQUIRE(tree);
+    auto* widgets = tree.Value().Get().Value();
+    auto handle = widgets->ConstructWidget(objects, GeneratedType<TextLabelWidget>::Id(), "Title");
+    REQUIRE(handle);
+    auto widget = objects.ResolveForWrite<TextLabelWidget>(access, handle.Value().Handle());
+    REQUIRE(widget);
+    auto* label = widget.Value().Get().Value();
+    auto shaper = SharedPtr<TestTextShaper>::TryMake(allocator);
+    REQUIRE(shaper);
+    widgets->SetTextShaper(shaper.Value());
+    REQUIRE(label->SetText(WidgetTitleText));
+    REQUIRE(label->SetAccessibleText(WidgetTitleText, {}));
+    const FontOutline outline{.size = 1, .mitered = true};
+    REQUIRE(label->SetTextOutline(outline));
+    auto element = label->TakeElement(objects);
+    REQUIRE(element);
+    auto& native = StaticElementCast<TextLabel>(*element.Value());
+    CHECK(native.IsTextBound());
+
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(element.Value());
+    REQUIRE(app.PrepareLayout(Geometry::Root(WidgetLanguageView, {}), 1));
+    CHECK(native.GetText() == WidgetTitleText.Source());
+
+    const CatalogEntry entries[] = {{CodeKeyTextId(WidgetTitleText.Key()),
+                                     CodeTextSourceRevision(WidgetTitleText.Source()), "Z"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    app.BeginFrame(FrameTime{});
+    REQUIRE(app.PrepareLayout(Geometry::Root(WidgetLanguageView, {}), 1));
+    CHECK(native.GetText() == "Z");
+    CHECK(native.GetOutline() == outline);
+    String spoken(allocator);
+    REQUIRE(native.GetAccessibleText(spoken));
+    CHECK(spoken.View() == "Z");
+
+    // 글자 크기를 바꿔 다시 묶어도 번역은 그대로다(언어 전환 없이).
+    REQUIRE(label->SetFontSize(WidgetLanguageFontSize));
+    REQUIRE(app.PrepareLayout(Geometry::Root(WidgetLanguageView, {}), 1));
+    CHECK(native.GetText() == "Z");
+    CHECK(native.GetOutline() == outline);
+    app.Shutdown();
 }
 
 } // namespace rocks::ui

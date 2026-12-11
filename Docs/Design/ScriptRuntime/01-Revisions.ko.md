@@ -3,6 +3,9 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 160(2026-12-11): EI5d3a 구현(21장 25.7절 — Config `cvar::ScopeValuesDiffer`, 컴파일러 `on CVars.Changed()` prelude 이벤트·`await` 거부).
+- 개정 159(2026-12-11): EI5d3 상세(21장 25.6절 — `on CVars.Changed()` 언어 규칙·bytecode, Config `ScopeValuesDiffer`, World 범위 바뀜 판정·구독자 전달).
+- 개정 158(2026-12-11): EI5d2 구현(21장 25.5절 — 내장 CVar 지원 리터럴·`CVarRef.Value`·`CVars.Find`, d-D9 링크 중 설정 World·`==` 없음·노출 거부).
 - 개정 157(2026-12-11): EI5d1 구현(21장 25.4절 — `ConfigContext::FindVariable`·`cvar::ReadDynamicScoped`).
 - 개정 156(2026-12-11): EI5d 설계(21장 25절 — 엔진 선행 CVar 이름 조회·범위 동적 읽기, host 값 `CVarRef`, ScriptWorld 내장, 타입 대응, 리터럴·`Value`·`CVars.Find`, Changed·`@cvar`는 d3·d4).
 - 개정 155(2026-12-11): EI5c4a 구현(20장 24.12절 — `InputAction.Find` 컴파일러 prelude·VM host 목록·ScriptInput 언어 함수).

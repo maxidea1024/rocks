@@ -27,9 +27,11 @@ public:
     Result<void> SetSliderRange(Optional<float> minimum, Optional<float> maximum) noexcept;
     Result<void> SetDelta(float delta) noexcept;
     Result<void> SetFractionalDigits(int32 minimum, int32 maximum) noexcept;
-    Result<void> SetUndeterminedText(StringView text) noexcept;
-    // 바깥 글자 레이블이다(빈 글자면 없음). 만든 뒤에 바꾸면 다음 구성 때 보인다.
-    Result<void> SetLabel(StringView label) noexcept;
+    // 미정 값 글자다(기본 "---" — 창 언어를 따른다). 무효 Text는 InvalidArgument다.
+    Result<void> SetUndeterminedText(const Text& text) noexcept;
+    // 바깥 글자 레이블이다(빈 Text면 없음 — 창 언어를 따른다). 만든 뒤에 바꾸면 다음 구성 때
+    // 보인다.
+    Result<void> SetLabel(const Text& label) noexcept;
     // 단위 기호다("cm"·"deg" — 빈 글자면 없음). 모르는 기호면 InvalidArgument다.
     Result<void> SetUnits(StringView unit, StringView displayUnit, bool bestFit) noexcept;
 
@@ -61,8 +63,8 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "delta") float delta_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "minFractionalDigits") int32 minFractionalDigits_ = 1;
     ROCKS_PROPERTY(ReadOnly, Name = "maxFractionalDigits") int32 maxFractionalDigits_ = 6;
-    ROCKS_PROPERTY(ReadOnly, Name = "undeterminedText") String undeterminedText_;
-    ROCKS_PROPERTY(ReadOnly, Name = "label") String label_;
+    ROCKS_PROPERTY(ReadOnly, Name = "undeterminedText") Text undeterminedText_;
+    ROCKS_PROPERTY(ReadOnly, Name = "label") Text label_;
     ROCKS_PROPERTY(ReadOnly, Name = "unit") String unit_;
     ROCKS_PROPERTY(ReadOnly, Name = "displayUnit") String displayUnit_;
     ROCKS_PROPERTY(ReadOnly, Name = "bestFitUnit") bool bestFitUnit_ = false;

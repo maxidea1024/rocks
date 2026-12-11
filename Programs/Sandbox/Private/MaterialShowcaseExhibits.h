@@ -12,7 +12,7 @@ struct MaterialShowcaseExhibit {
     const char* label;
 };
 
-inline constexpr rocks::uint32 MaterialShowcaseRows = 6;
+inline constexpr rocks::uint32 MaterialShowcaseRows = 12;
 inline constexpr rocks::uint32 MaterialShowcaseColumns = 8;
 
 inline constexpr MaterialShowcaseExhibit
@@ -85,6 +85,74 @@ inline constexpr MaterialShowcaseExhibit
              "/Game/Showcase/Materials/MI_Label_CustomHlsl"},
             {"/Game/Showcase/Materials/M_SoapBubble",
              "/Game/Showcase/Materials/MI_Label_SoapBubble"},
+        },
+        {
+            {"/Game/Showcase/Materials/M_BrushedSteel",
+             "/Game/Showcase/Materials/MI_Label_BrushedSteel"},
+            {"/Game/Showcase/Materials/M_HammeredCopper",
+             "/Game/Showcase/Materials/MI_Label_HammeredCopper"},
+            {"/Game/Showcase/Materials/M_RustedIron",
+             "/Game/Showcase/Materials/MI_Label_RustedIron"},
+            {"/Game/Showcase/Materials/M_PatinaBronze",
+             "/Game/Showcase/Materials/MI_Label_PatinaBronze"},
+            {"/Game/Showcase/Materials/M_Titanium", "/Game/Showcase/Materials/MI_Label_Titanium"},
+            {"/Game/Showcase/Materials/M_GoldLeaf", "/Game/Showcase/Materials/MI_Label_GoldLeaf"},
+            {"/Game/Showcase/Materials/M_Damascus", "/Game/Showcase/Materials/MI_Label_Damascus"},
+            {"/Game/Showcase/Materials/M_Galvanized",
+             "/Game/Showcase/Materials/MI_Label_Galvanized"},
+        },
+        {
+            {"/Game/Showcase/Materials/M_MossStone", "/Game/Showcase/Materials/MI_Label_MossStone"},
+            {"/Game/Showcase/Materials/M_Sand", "/Game/Showcase/Materials/MI_Label_Sand"},
+            {"/Game/Showcase/Materials/M_Snow", "/Game/Showcase/Materials/MI_Label_Snow"},
+            {"/Game/Showcase/Materials/M_Ice", "/Game/Showcase/Materials/MI_Label_Ice"},
+            {"/Game/Showcase/Materials/M_Honey", "/Game/Showcase/Materials/MI_Label_Honey"},
+            {"/Game/Showcase/Materials/M_Leather", "/Game/Showcase/Materials/MI_Label_Leather"},
+            {"/Game/Showcase/Materials/M_Bark", "/Game/Showcase/Materials/MI_Label_Bark"},
+            {"/Game/Showcase/Materials/M_Terracotta",
+             "/Game/Showcase/Materials/MI_Label_Terracotta"},
+        },
+        {
+            {"/Game/Showcase/Materials/M_Denim", "/Game/Showcase/Materials/MI_Label_Denim"},
+            {"/Game/Showcase/Materials/M_Silk", "/Game/Showcase/Materials/MI_Label_Silk"},
+            {"/Game/Showcase/Materials/M_KnitWool", "/Game/Showcase/Materials/MI_Label_KnitWool"},
+            {"/Game/Showcase/Materials/M_Tartan", "/Game/Showcase/Materials/MI_Label_Tartan"},
+            {"/Game/Showcase/Materials/M_Felt", "/Game/Showcase/Materials/MI_Label_Felt"},
+            {"/Game/Showcase/Materials/M_LeafVeins", "/Game/Showcase/Materials/MI_Label_LeafVeins"},
+            {"/Game/Showcase/Materials/M_Peach", "/Game/Showcase/Materials/MI_Label_Peach"},
+            {"/Game/Showcase/Materials/M_Onyx", "/Game/Showcase/Materials/MI_Label_Onyx"},
+        },
+        {
+            {"/Game/Showcase/Materials/M_Toon", "/Game/Showcase/Materials/MI_Label_Toon"},
+            {"/Game/Showcase/Materials/M_Gooch", "/Game/Showcase/Materials/MI_Label_Gooch"},
+            {"/Game/Showcase/Materials/M_Hatching", "/Game/Showcase/Materials/MI_Label_Hatching"},
+            {"/Game/Showcase/Materials/M_Halftone", "/Game/Showcase/Materials/MI_Label_Halftone"},
+            {"/Game/Showcase/Materials/M_RimLight", "/Game/Showcase/Materials/MI_Label_RimLight"},
+            {"/Game/Showcase/Materials/M_Matcap", "/Game/Showcase/Materials/MI_Label_Matcap"},
+            {"/Game/Showcase/Materials/M_Posterize", "/Game/Showcase/Materials/MI_Label_Posterize"},
+            {"/Game/Showcase/Materials/M_Blueprint", "/Game/Showcase/Materials/MI_Label_Blueprint"},
+        },
+        {
+            {"/Game/Showcase/Materials/M_ForceField",
+             "/Game/Showcase/Materials/MI_Label_ForceField"},
+            {"/Game/Showcase/Materials/M_Fire", "/Game/Showcase/Materials/MI_Label_Fire"},
+            {"/Game/Showcase/Materials/M_Plasma", "/Game/Showcase/Materials/MI_Label_Plasma"},
+            {"/Game/Showcase/Materials/M_Portal", "/Game/Showcase/Materials/MI_Label_Portal"},
+            {"/Game/Showcase/Materials/M_Caustics", "/Game/Showcase/Materials/MI_Label_Caustics"},
+            {"/Game/Showcase/Materials/M_Electric", "/Game/Showcase/Materials/MI_Label_Electric"},
+            {"/Game/Showcase/Materials/M_CrtScreen", "/Game/Showcase/Materials/MI_Label_CrtScreen"},
+            {"/Game/Showcase/Materials/M_PulseRings",
+             "/Game/Showcase/Materials/MI_Label_PulseRings"},
+        },
+        {
+            {"/Game/Showcase/Materials/M_Bricks", "/Game/Showcase/Materials/MI_Label_Bricks"},
+            {"/Game/Showcase/Materials/M_HexTiles", "/Game/Showcase/Materials/MI_Label_HexTiles"},
+            {"/Game/Showcase/Materials/M_Truchet", "/Game/Showcase/Materials/MI_Label_Truchet"},
+            {"/Game/Showcase/Materials/M_PolkaDots", "/Game/Showcase/Materials/MI_Label_PolkaDots"},
+            {"/Game/Showcase/Materials/M_Chevron", "/Game/Showcase/Materials/MI_Label_Chevron"},
+            {"/Game/Showcase/Materials/M_Terrazzo", "/Game/Showcase/Materials/MI_Label_Terrazzo"},
+            {"/Game/Showcase/Materials/M_Scales", "/Game/Showcase/Materials/MI_Label_Scales"},
+            {"/Game/Showcase/Materials/M_Circuit", "/Game/Showcase/Materials/MI_Label_Circuit"},
         },
 };
 

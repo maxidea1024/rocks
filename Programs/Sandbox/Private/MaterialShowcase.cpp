@@ -22,6 +22,10 @@
 #include <World/Lights/Light.generated.h>
 #include <World/Lights/LightComponent.generated.h>
 #include <World/Lights/LightComponentBase.generated.h>
+#include <World/PostProcess/PostProcessComponent.generated.h>
+#include <World/PostProcess/PostProcessComponent.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
 #include <World/SceneComponent.generated.h>
 
 namespace sandbox {
@@ -29,6 +33,13 @@ namespace sandbox {
 namespace {
 
 inline constexpr rocks::LogCategory LogMaterialShowcase{"Sandbox.Showcase"};
+
+// 터널 노출 볼륨(20.14절)이다: 터널 안 노출을 이 장면 밝기(EV100 — 최소 = 최대라 적응 없이
+// 고정)에 묶어 벽이 어둡게 보이고 밖이 날아가게 한다. 값은 capture로 정했다: 바깥 적응 노출이
+// 약 EV 1이라 EV 1이면 출구가 평범하고, EV -3이면 벽이 밝아 터널 느낌이 없다. EV -2는 벽이 어둡고
+// 출구가 날아가며, 나온 뒤 약 3초에 걸쳐 바깥 노출로 가라앉는다. 경계 혼합 거리는 UE 기본
+// (PostProcessComponent::DefaultBlendRadius)이다.
+constexpr float TunnelExposureEv100 = -2.0f;
 
 // 전시대 배치다(20.3절 — 투어와 같이 쓰는 값은 MaterialShowcaseLayout.h). 단위 cm.
 constexpr rocks::uint32 ShowcaseRows = showcase_layout::Rows;
@@ -65,6 +76,7 @@ constexpr const char* PedestalPath = "/Game/Showcase/Meshes/SM_ShowcasePedestal"
 constexpr const char* PlaquePath = "/Game/Showcase/Meshes/SM_ShowcasePlaque";
 constexpr const char* PedestalMaterialPath = "/Game/Showcase/Materials/MI_Pedestal";
 constexpr const char* FloorMaterialPath = "/Game/Showcase/Materials/M_ShowcaseFloor";
+constexpr const char* TunnelMaterialPath = "/Game/Showcase/Materials/M_ShowcaseTunnel";
 constexpr const char* FloorMeshPath = "/Game/Meshes/SM_Plane";
 constexpr const char* PlatformMeshPath = "/Game/Meshes/SM_Cube";
 
@@ -129,9 +141,102 @@ rocks::Result<void> SpawnTourCamera(rocks::World& world, bool startActive) noexc
     }
 
     rocks::Log::Info(LogMaterialShowcase,
-                     "Material showcase tour: {Seconds} s loop, {State} (T toggles)",
-                     MaterialShowcaseTourSeconds(), startActive ? "on" : "off");
+                     "Material showcase tour: {Seconds} s loop, {State} (T toggles; starting on "
+                     "plays the {Intro} s tunnel intro first)",
+                     MaterialShowcaseTourSeconds(), startActive ? "on" : "off",
+                     MaterialShowcaseTourIntroSeconds());
     return rocks::Result<void>::Success();
+}
+
+// 도입 터널(20.14절)을 SM_Cube 상자 다섯(바닥 판·양 벽·천장·안쪽 끝 막음)으로 짓는다. 출구(+X
+// 끝)만 열려 해가 안쪽 끝으로 새 들지 않는다.
+rocks::Result<void> SpawnTunnel(rocks::World& world, const rocks::AssetLoader& loader) noexcept {
+    const rocks::AssetId cube = FindAsset(loader, PlatformMeshPath);
+    const rocks::AssetId material = FindAsset(loader, TunnelMaterialPath);
+    const double wall = showcase_layout::TunnelWallThickness;
+    const double length = showcase_layout::TunnelLength;
+    const double width = showcase_layout::TunnelWidth;
+    const double height = showcase_layout::TunnelHeight;
+    const double centerX = showcase_layout::TunnelExitX - length * 0.5;
+    const double outerWidth = width + 2.0 * wall;
+    const double floorThickness = showcase_layout::TunnelFloorThickness;
+    struct Box {
+        rocks::Vec3d center;
+        rocks::Vec3d size;
+    };
+
+    const Box boxes[] = {
+        {rocks::Vec3d(centerX, 0.0, floorThickness * 0.5),
+         rocks::Vec3d(length, width, floorThickness)},
+        {rocks::Vec3d(centerX, -(width + wall) * 0.5, (height + wall) * 0.5),
+         rocks::Vec3d(length, wall, height + wall)},
+        {rocks::Vec3d(centerX, (width + wall) * 0.5, (height + wall) * 0.5),
+         rocks::Vec3d(length, wall, height + wall)},
+        {rocks::Vec3d(centerX, 0.0, height + wall * 0.5), rocks::Vec3d(length, outerWidth, wall)},
+        {rocks::Vec3d(showcase_layout::TunnelInnerEndX - wall * 0.5, 0.0, (height + wall) * 0.5),
+         rocks::Vec3d(wall, outerWidth, height + wall)},
+    };
+    for (const Box& box : boxes) {
+        const rocks::Transform at =
+            At(box.center, rocks::Rotator<double>(), box.size * (1.0 / CubeSize));
+        if (auto spawned = SpawnIfFound(world, cube, at, material); !spawned) {
+            return spawned;
+        }
+    }
+
+    return rocks::Result<void>::Success();
+}
+
+// 터널 안쪽을 덮는 노출 볼륨(20.14절 — UE PostProcessVolume 배치)이다. 상자 형상을 root로 두고
+// 후처리 볼륨을 붙인다(경계 있음 — 부모 형상까지 거리로 혼합).
+rocks::Result<void> SpawnTunnelExposureVolume(rocks::World& world) noexcept {
+    auto actor = world.SpawnActor<rocks::Actor>();
+    if (!actor) {
+        return rocks::Result<void>::Failure(actor.Error());
+    }
+
+    auto box = world.AddComponent<rocks::BoxComponent>(actor.Value());
+    if (!box) {
+        return rocks::Result<void>::Failure(box.Error());
+    }
+
+    auto volume = world.AddComponent<rocks::PostProcessComponent>(actor.Value());
+    if (!volume) {
+        return rocks::Result<void>::Failure(volume.Error());
+    }
+
+    const double length = showcase_layout::TunnelLength;
+    const rocks::Vec3d center(showcase_layout::TunnelExitX - length * 0.5, 0.0,
+                              showcase_layout::TunnelHeight * 0.5);
+    const rocks::Vec3d extent(length * 0.5, showcase_layout::TunnelWidth * 0.5,
+                              showcase_layout::TunnelHeight * 0.5);
+    rocks::Result<void> shaped = world.With<rocks::BoxComponent>(
+        box.Value(), [&center, &extent](rocks::BoxComponent& shape) noexcept {
+            if (auto sized = shape.SetBoxExtent(extent); !sized) {
+                return sized;
+            }
+
+            return shape.SetRelativeLocation(center);
+        });
+    if (!shaped) {
+        return shaped;
+    }
+
+    rocks::PostProcessSettings settings;
+    settings.overrideAutoExposureMinBrightness = true;
+    settings.autoExposureMinBrightness = TunnelExposureEv100;
+    settings.overrideAutoExposureMaxBrightness = true;
+    settings.autoExposureMaxBrightness = TunnelExposureEv100;
+    const rocks::ObjectHandle shapeHandle = box.Value();
+    return world.With<rocks::PostProcessComponent>(
+        volume.Value(), [&settings, shapeHandle](rocks::PostProcessComponent& post) noexcept {
+            post.SetUnbound(false);
+            if (auto set = post.SetSettings(settings); !set) {
+                return set;
+            }
+
+            return post.AttachTo(shapeHandle);
+        });
 }
 
 rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader& loader) noexcept {
@@ -232,6 +337,14 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour) noe
                      ShowcaseRows, ShowcaseColumns);
     if (auto exhibits = SpawnExhibits(world, manager->Loader()); !exhibits) {
         return exhibits;
+    }
+
+    if (auto tunnel = SpawnTunnel(world, manager->Loader()); !tunnel) {
+        return tunnel;
+    }
+
+    if (auto exposure = SpawnTunnelExposureVolume(world); !exposure) {
+        return exposure;
     }
 
     return SpawnTourCamera(world, tour);

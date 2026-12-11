@@ -87,10 +87,10 @@ public:
     ObjectHandle ToolTipWidget() const noexcept;
 
     // 이름과 요약의 수집 방식은 각각 정한다. 화면 판독기는 자식 허용 여부와 가시성도 따른다.
-    Result<void> SetAccessibleText(ObjectRegistry& objects, const Text& name,
-                                   const Text& summary) noexcept;
-    Result<void> SetAccessibleBehavior(ObjectRegistry& objects, AccessibleBehavior name,
-                                       AccessibleBehavior summary, bool allowChildren) noexcept;
+    // 이름·요약 Text는 질의 때 붙은 창의 언어로 풀린다.
+    Result<void> SetAccessibleText(const Text& name, const Text& summary) noexcept;
+    Result<void> SetAccessibleBehavior(AccessibleBehavior name, AccessibleBehavior summary,
+                                       bool allowChildren) noexcept;
     const Text& GetAccessibleText() const noexcept;
     const Text& GetAccessibleSummaryText() const noexcept;
     Guid StableId() const noexcept;
@@ -113,9 +113,8 @@ private:
     Result<void> ApplySemantics(ObjectRegistry& objects, Element& element) noexcept;
     Result<void> ApplyToolTip(ObjectRegistry& objects, Element& element, const Text& text,
                               ObjectHandle custom) noexcept;
-    Result<void> ApplyAccessibility(ObjectRegistry& objects, Element& element, const Text& name,
-                                    const Text& summary, AccessibleBehavior behavior,
-                                    AccessibleBehavior summaryBehavior,
+    Result<void> ApplyAccessibility(Element& element, const Text& name, const Text& summary,
+                                    AccessibleBehavior behavior, AccessibleBehavior summaryBehavior,
                                     bool allowChildren) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "toolTipText", Notify) Text toolTipText_;
     ROCKS_PROPERTY(ReadOnly, Name = "toolTipWidget") ObjectRef<Widget> toolTipWidget_;

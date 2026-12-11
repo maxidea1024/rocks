@@ -1,6 +1,8 @@
 // 소유 계층 Sparks 묶음(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1c).
+#include "ScriptSessionCVars.h"
 #include "ScriptWorldLog.h"
 
+#include <Core/ScopeExit.h>
 #include <Platform/Fatal.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <World/Actor.generated.h>
@@ -88,6 +90,12 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 링크가 CVar 리터럴을 확인하는 동안 설정 World다(21-EI5d 25절 d-D3).
+    binding_ = &world;
+    ROCKS_ON_SCOPE_EXIT {
+        binding_ = nullptr;
+    };
+
     // travel 뒤 남은 runtime은 다시 묶는다(g1-D4).
     if (runtime_) {
         return Rebind(world, reason);
@@ -120,6 +128,17 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         runtime_.Reset();
         reason.Append("the tag dictionary of the World could not be set");
         return tagged;
+    }
+
+    // 내장 CVar 지원(21-EI5d 25절 d-D3)도 링크가 보는 공급자다 — 모듈 등록 전이다.
+    if (auto installed = detail::InstallScriptCVars(*this, *runtime_); !installed) {
+        Log::Error(LogScriptWorld,
+                   "Script session could not install the built-in CVar support for World "
+                   "{World} ({Error})",
+                   world.Name(), ErrorCodeName(installed.Error()));
+        runtime_.Reset();
+        reason.Append("the built-in CVar support could not be installed");
+        return installed;
     }
 
     // Actor 물리 이벤트는 링크가 보므로 모듈 등록보다 먼저 정의한다(15-EI3f 19.14절 f3e-D5).

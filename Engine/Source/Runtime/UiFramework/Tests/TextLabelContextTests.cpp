@@ -13,6 +13,7 @@
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Platform.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/ErrorHint.h>
@@ -74,6 +75,19 @@ constexpr uint32 ResolveFailureNesting = TextResolveLimits{}.maxDepth + 1;
 constexpr int32 OverlayZOrder = 0;
 // 평문 레이블 시험의 글꼴 크기다.
 constexpr float PlainFontSize = 12.0f;
+// 툴팁 층 시험의 창 크기·포인터 자리·툴팁 지연과 연 뒤 시각이다.
+constexpr Vec2 ContextToolTipView{120, 60};
+constexpr Vec2 ContextToolTipPointer{8, 4};
+constexpr double ContextToolTipDelay = 0.1;
+constexpr double ContextToolTipOpened = 1.0;
+constexpr double ContextToolTipLater = 1.5;
+// 툴팁 층 시험 시계다(Application 시계 함수가 읽는다).
+double contextToolTipClock = 0;
+
+double ReadContextToolTipClock() noexcept {
+    return contextToolTipClock;
+}
+
 // probe 실행 파일 경로와 자식 stderr를 담는 버퍼 크기다.
 constexpr usize ExecutablePathCapacity = 4096;
 constexpr usize ProbeErrorCapacity = 4096;
@@ -1352,6 +1366,55 @@ TEST(UiFramework_TextContextContractViolationsAreFatal) {
                "A display text was resolved under a UI host without a text context provider");
     CheckFatal("provisional-label-painted",
                "A bound text label was painted before it was resolved against its text context");
+}
+
+// 실제 툴팁 층(Docs/Design/Localization 9.2c절 LZ2c4): Application이 연 툴팁의 묶인 레이블은 열린
+// 채 창 언어가 바뀌면 다음 프레임에 번역 글자로 바뀐다(툴팁 층도 같은 호스트 문맥을 받는다).
+TEST(UiFramework_OpenToolTipFollowsTheHostLanguage) {
+    SystemAllocator allocator;
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SwitchingTextContextProvider provider(allocator);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto owner = SharedPtr<Button>::TryMake(allocator, allocator);
+    REQUIRE(shaper && owner);
+    SharedPtr<TextLabel> tipLabel;
+    REQUIRE(owner.Value()->SetToolTipFactory(
+        Element::ToolTipFactory::CreateLambda(
+            [&allocator, &shaper, &tipLabel]() noexcept -> Result<SharedPtr<Element>> {
+                auto made = MakePlainLabel(allocator, shaper.Value(), Greeting(), PlainFontSize);
+                if (!made) {
+                    return Result<SharedPtr<Element>>::Failure(made.Error());
+                }
+
+                tipLabel = made.Value();
+                return Result<SharedPtr<Element>>::Success(made.Value());
+            }),
+        Greeting()));
+
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(owner.Value());
+    contextToolTipClock = 0;
+    app.SetClock(ClockFunction::CreateStatic(&ReadContextToolTipClock));
+    REQUIRE(app.SetToolTipTiming(ContextToolTipDelay, 0));
+    const Geometry area = Geometry::Root(ContextToolTipView, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, ContextToolTipPointer}));
+    contextToolTipClock = ContextToolTipOpened;
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(app.IsToolTipOpen(0) && tipLabel);
+    CHECK(tipLabel->GetText() == StringView(GreetingSource));
+
+    provider.Set(GermanContext());
+    contextToolTipClock = ContextToolTipLater;
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(app.IsToolTipOpen(0));
+    CHECK(tipLabel->GetText() == StringView(GreetingGerman));
+    app.CloseToolTip(0);
+    app.SetClock({});
+    app.Shutdown();
 }
 
 } // namespace text_label_context_tests_file

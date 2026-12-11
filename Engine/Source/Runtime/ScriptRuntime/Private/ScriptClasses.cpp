@@ -5207,6 +5207,15 @@ struct ScriptClassOps {
                               "EI5g");
             }
 
+            // CVarRef 필드(21장 d-D9)도 같다 — 설정 변수는 이름으로 다시 찾는다.
+            if (ScriptHost::IsCVarRefClassField(bytecode, field) &&
+                (field.attributes & (sparks::BytecodeFieldEdit | sparks::BytecodeFieldSave |
+                                     sparks::BytecodeFieldNet)) != 0) {
+                return refuse(ErrorCode::Unsupported,
+                              "CVarRef fields stay in the script; save or edit the CVar name "
+                              "instead");
+            }
+
             if (ScriptHost::IsVmOnlyClassField(bytecode, field)) {
                 continue;
             }

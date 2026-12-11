@@ -23,10 +23,9 @@ Optional<double> EntryBound(bool has, float value) noexcept {
 } // namespace
 
 NumericEntryBoxWidget::NumericEntryBoxWidget(Allocator& allocator) noexcept
-    : undeterminedText_(allocator), label_(allocator), unit_(allocator), displayUnit_(allocator),
+    : undeterminedText_(NumericUndeterminedText), unit_(allocator), displayUnit_(allocator),
       changed_(allocator), committed_(allocator), beginDrag_(allocator), endDrag_(allocator),
       undeterminedCommitted_(allocator) {
-    (void)undeterminedText_.TryAssign(NumericUndeterminedText.Source());
 }
 
 Result<void> NumericEntryBoxWidget::SetValue(Optional<float> value) noexcept {
@@ -133,21 +132,25 @@ Result<void> NumericEntryBoxWidget::SetFractionalDigits(int32 minimum, int32 max
     return Result<void>::Success();
 }
 
-Result<void> NumericEntryBoxWidget::SetUndeterminedText(StringView text) noexcept {
+Result<void> NumericEntryBoxWidget::SetUndeterminedText(const Text& text) noexcept {
+    if (!text.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (auto live = CachedElement()) {
-        // 위젯 속성은 아직 String이다(Docs/Design/Localization 9.2b절 — LZ2c에서 Text).
-        auto result =
-            StaticElementCast<NumericEntryBox>(*live).SetUndeterminedText(Text::FromValue(text));
+        auto result = StaticElementCast<NumericEntryBox>(*live).SetUndeterminedText(text);
         if (!result) {
             return result;
         }
     }
 
-    return undeterminedText_.TryAssign(text);
+    undeterminedText_ = text.Clone();
+    return Result<void>::Success();
 }
 
-Result<void> NumericEntryBoxWidget::SetLabel(StringView label) noexcept {
-    return label_.TryAssign(label);
+Result<void> NumericEntryBoxWidget::SetLabel(const Text& label) noexcept {
+    label_ = label.Clone();
+    return Result<void>::Success();
 }
 
 Result<void> NumericEntryBoxWidget::SetUnits(StringView unit, StringView displayUnit,
@@ -242,7 +245,7 @@ Result<SharedPtr<Element>> NumericEntryBoxWidget::BuildElement(ObjectRegistry& o
     }
 
     if (initialized) {
-        initialized = entry.SetUndeterminedText(Text::FromValue(undeterminedText_.View()));
+        initialized = entry.SetUndeterminedText(undeterminedText_);
     }
 
     if (initialized) {
@@ -253,11 +256,11 @@ Result<SharedPtr<Element>> NumericEntryBoxWidget::BuildElement(ObjectRegistry& o
 
     // 글자 레이블은 셰이퍼가 있어야 만든다(전경 Foreground·바탕 Input — 24.8절).
     if (initialized && !label_.IsEmpty()) {
-        auto label = shaper ? NumericEntryBox::MakeLabel(
-                                  allocator, shaper, Text::FromValue(label_.View()),
-                                  DefaultWidgetFontSize, ColorRef::FromTheme(ThemeSlot::Foreground),
-                                  ColorRef::FromTheme(ThemeSlot::Input))
-                            : Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
+        auto label =
+            shaper ? NumericEntryBox::MakeLabel(allocator, shaper, label_, DefaultWidgetFontSize,
+                                                ColorRef::FromTheme(ThemeSlot::Foreground),
+                                                ColorRef::FromTheme(ThemeSlot::Input))
+                   : Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
         initialized = label ? entry.SetLabel(label.Value(), NumericLabelLocation::Outside)
                             : Result<void>::Failure(label.Error());
     }
