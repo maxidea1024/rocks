@@ -976,6 +976,8 @@ Result<void> VmSession::Drain() noexcept {
                 if (busy != NoBytecodeIndex) {
                     if (handler.reentry == BytecodeReentry::SkipWhileBusy) {
                         ++skippedWhileBusy_;
+                        TraceSkip(connection.subscriber, VmTraceSkip::BusyHandler,
+                                  connection.module, handler.function);
                         continue;
                     }
 
@@ -1013,6 +1015,8 @@ Result<void> VmSession::Drain() noexcept {
             // 동시 실행 상한: 새 handler 실행을 건너뛰고 센다(fault 아님 — SL 9.3절).
             if (ExecutionsFull(connection.subscriber)) {
                 ++skippedExecutions_;
+                TraceSkip(connection.subscriber, VmTraceSkip::ExecutionsFull, connection.module,
+                          handler.function);
                 continue;
             }
 
