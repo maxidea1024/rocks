@@ -14,7 +14,14 @@ namespace rocks {
 class JsonValue;
 } // namespace rocks
 
+namespace rocks::platform {
+class FileSystem;
+} // namespace rocks::platform
+
 namespace rocks::tags {
+
+// 원천 파일 하나의 byte 상한이다(TryAddDirectory — 넘으면 원천 오류).
+inline constexpr uint64 MaxTagSourceFileBytes = 16ull << 20;
 
 // 태그 원천을 모아 TagDictionary를 만든다(Docs/Design/TagDictionary.ko.md 4절, UE
 // ConstructGameplayTagTree 대응).
@@ -63,6 +70,20 @@ public:
 
     // 지금 등록된 모든 NativeTag(ROCKS_DEFINE_TAG)를 더한다. 오류: 할당 실패.
     Result<void> TryAddRegisteredNatives() noexcept;
+
+    // directory 폴더의 `*.json5` 파일을 이름 순(byte)으로 읽어 TryAddText한다(origin은 파일 경로 —
+    // directory와 이름을 '/'로 잇는다). 하위 폴더는 보지 않는다(UE Config/Tags와 같다). 폴더가
+    // 없으면 아무것도 더하지 않고 성공한다. 폴더 확인·열거·파일 읽기 실패와 MaxTagSourceFileBytes
+    // 초과는 원천 오류다. filesAdded가 null이 아니면 읽은 파일 수를 쓴다. 오류: 할당
+    // 실패(OutOfMemory).
+    //
+    // 사용 예:
+    //   uint32 files = 0;
+    //   if (auto added = builder.TryAddDirectory(platform::PhysicalFileSystem(), "Config/Tags",
+    //   &files);
+    //       !added) { ... }
+    Result<void> TryAddDirectory(platform::FileSystem& files, StringView directory,
+                                 uint32* filesAdded = nullptr) noexcept;
 
     // 지금까지 모은 원천 오류 수다(TryBuild가 찾는 오류는 빼고).
     uint32 ErrorCount() const noexcept {
