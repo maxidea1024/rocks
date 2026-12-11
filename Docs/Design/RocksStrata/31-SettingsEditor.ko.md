@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 2(2026-12-11 — ST5g1 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 3(2026-12-11 — ST5g1·ST5g2 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
 
 ### 31.1 확인한 사실
 
@@ -110,9 +110,9 @@ Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 ho
    - 절 Reset to Defaults는 확인 대화상자("Reset all settings in <절> to their defaults?") 뒤에 절의 모든 필드를 지운다. 이것은 편집 기록에 넣지 않는다(UE `ResetDefaults`도 transaction 밖이다). 그래서 문서 편집 기록을 비운다.
    - 행 되돌리기 화살표는 그 필드가 대상 층에 값을 가질 때만 보인다. 누르면 그 필드만 지운다(기록 밖, 편집 기록 비움).
 5. **Inspector 변경(ST5g2).**
-   - `FlattenStruct`를 InstancedStruct 필드에 허용한다. 값이 비었으면 아무 행도 없다. 펼친 멤버의 경로는 InstancedStruct 안 경로다.
+   - `FlattenStruct`를 InstancedStruct 필드에 허용한다. 모든 대상이 같은 형으로 차 있을 때만 담긴 멤버가 범주 자리에 선다(비었거나 대상마다 다르면 행이 없다). 펼친 멤버의 경로는 InstancedStruct 행 자식과 같은 안 경로다. 자기 마디가 없으므로 표가 지을 때 모양을 기록하고(`InspectorFlatShape`), 다시 읽기가 형 바뀜을 구조 바뀜으로 본다.
    - MetaCompiler 검사(FlattenStruct는 struct 필드만)를 InstancedStruct까지 넓힌다.
-   - 원본 hook `InspectorDefaultsProvider`를 더한다(`differs(field path)`·`reset(field path)`). 이것이 있으면 기준 객체 비교 대신 hook을 쓴다. Show Only Modified도 같은 판정을 쓴다.
+   - 원본 hook `InspectorDefaultsProvider`를 더한다(`Differs(target, path)`·`Reset(targets, path)` — `InspectorViewArgs::defaults`로 준다). 이것이 있으면 기준 객체 비교와 `ResetToDefault` 명령 대신 hook을 쓰고, 되돌리기 뒤 값을 다시 읽는다. hook 실패는 Warning이다. Show Only Modified도 같은 판정을 쓴다.
 6. **읽기 전용 판정.** 행이 읽기 전용이 되는 경우는 다음과 같다.
    - 프로젝트 없음이면 패널 전체가 읽기 전용이다(문서 `IsReadOnly`).
    - Editor Preferences의 UserConfig 아닌 필드는 읽기 전용이다. 문서가 `CanEditTargets` hook으로 막고, 행 툴팁은 "Not a user setting"이다.
@@ -155,7 +155,7 @@ Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 ho
 | 단계 | 내용 | 시험 |
 |---|---|---|
 | ST5g1 | Core: `GetSettingsTypes`·`ClearPath`·`Json5Edit` — 끝(6e39f194d·ST5g1b, 2026-12-11) | Foundation(`Config_ClearPath*` 5·`Config_GetSettingsTypesInRegistrationOrder`·`Config_UserClearPathRevealsProjectAndSaves`)·CoreFoundation(`Json5Edit_*` 4) |
-| ST5g2 | Inspector: InstancedStruct FlattenStruct·MetaCompiler 검사, 원본 다름·되돌리기 hook | EditorTests, meta 시험 |
+| ST5g2 | Inspector: InstancedStruct FlattenStruct·MetaCompiler 검사, 원본 다름·되돌리기 hook — 끝(2026-12-11) | EditorTests(`InspectorInstanced_FlattenRows`·`InspectorDefaults_Provider`)·meta(`Meta.EditorFlattenStructAcceptsStructs`) |
 | ST5g3 | SettingsEditor 모듈: 카탈로그·대리 객체·설정 문서·층별 쓰기·되돌리기·바깥 변경, 셸 프레임 Sync·hot reload | EditorTests |
 | ST5g4 | 패널 둘·Edit 메뉴·절 머리·재시작 알림, `InspectorUserSettings`를 Editor 설정으로(STD137), self-test·캡처 | self-test, snapshot |
 
@@ -165,3 +165,4 @@ Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 ho
 |---|---|---|
 | 1 | 2026-12-11 | 설계: UE SettingsEditor·DeveloperSettings 확인 사실, Rocks config·Inspector 사실, STD128–STD137, 구조·세부·시험·한계, 단계 ST5g1–ST5g4 |
 | 2 | 2026-12-11 | ST5g1 구현 기록: Config `ClearPath`(대체 입력은 큐 항목이 소유하고 Sync 끝에 입력 목록으로 옮김, 다시 쓸 수 없는 입력은 Error 진단 뒤 그대로)·`GetSettingsTypes`, Core `Json5SetMember`·`Json5RemoveMember`(작은 span 스캐너, 결과 다시 읽기 검사) |
+| 3 | 2026-12-11 | ST5g2 구현 기록: InstancedStruct FlattenStruct(같은 형으로 찬 경우만 행, 지을 때 모양 기록 `InspectorFlatShape`로 바깥 형 바뀜 감지), `InspectorDefaultsProvider`(`Differs`·`Reset`, `InspectorViewArgs::defaults`), MetaCompiler RMC3408 범위 확장 |
