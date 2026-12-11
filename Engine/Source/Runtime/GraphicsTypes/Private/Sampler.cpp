@@ -10,8 +10,20 @@ bool IsValidSamplerDesc(const SamplerDesc& desc) noexcept {
            static_cast<uint32>(desc.addressV) <= static_cast<uint32>(AddressMode::Border) &&
            static_cast<uint32>(desc.addressW) <= static_cast<uint32>(AddressMode::Border) &&
            static_cast<uint32>(desc.borderColor) <= static_cast<uint32>(BorderColor::OpaqueWhite) &&
-           IsValidCompareFunction(desc.compare) && desc.maxAnisotropy >= 1 &&
-           desc.maxAnisotropy <= 16;
+           IsValidCompareFunction(desc.compare) && desc.maxAnisotropy <= MaxMaxAnisotropy;
+}
+
+SamplerDesc ResolveSamplerDesc(const SamplerDesc& desc, uint32 defaultMaxAnisotropy) noexcept {
+    SamplerDesc resolved = desc;
+    if (!IsAnisotropicFilter(desc.filter)) {
+        resolved.maxAnisotropy = MinMaxAnisotropy;
+    } else if (desc.maxAnisotropy == 0) {
+        resolved.maxAnisotropy = defaultMaxAnisotropy < MinMaxAnisotropy   ? MinMaxAnisotropy
+                                 : defaultMaxAnisotropy > MaxMaxAnisotropy ? MaxMaxAnisotropy
+                                                                           : defaultMaxAnisotropy;
+    }
+
+    return resolved;
 }
 
 void BorderColorValue(BorderColor color, float (&out)[4]) noexcept {

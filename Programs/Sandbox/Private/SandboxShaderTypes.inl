@@ -81,6 +81,7 @@ SANDBOX_PIXEL(TextureLoadPS, "Texture.rsf", "LoadPS")
 SANDBOX_PIXEL(TextureAddressWPS, "Texture.rsf", "AddressWPS")
 SANDBOX_PIXEL(TextureComparePS, "Texture.rsf", "ComparePS")
 SANDBOX_PIXEL(TextureCompareLinearPS, "Texture.rsf", "CompareLinearPS")
+SANDBOX_PIXEL(TextureGrazingPS, "Texture.rsf", "GrazingPS")
 
 SANDBOX_COMPUTE(TextureViewFillCS, "TextureView.rsf", "FillCS")
 SANDBOX_COMPUTE(TextureViewReduceCS, "TextureView.rsf", "ReduceCS")

@@ -247,6 +247,9 @@ struct TextureRecord {
     uint32 dsv = 0;
     // 샘플러 힙의 칸이다(SamplerFor가 같은 설정끼리 공유한다).
     uint32 sampler = 0;
+    // 요청 샘플러다(maxAnisotropy 0 그대로 — 장치 기본 이방성이 바뀌면 sampler를 다시 푼다,
+    // Docs/Design/Renderer 33장).
+    SamplerDesc requestedSampler{};
     // 샘플러가 깊이 비교 샘플러다(view는 깊이 plane만 읽을 수 있다).
     bool comparison = false;
     // subresource(mip × slice)마다 장치가 추적한 상태다(RenderBase GX5). committed는 제출한 프레임
@@ -785,6 +788,8 @@ public:
 
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
+    Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    uint32 DefaultMaxAnisotropy() const noexcept override;
 
     usize CollectTimestamps(Span<TimestampSample> out) noexcept override;
 
@@ -1505,6 +1510,8 @@ private:
     // 장치 셰이더(CreateShader — 코드와 layout의 CPU 사본)다.
     DeviceShaderTable shaders_;
     bool recording_ = false;
+    // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 1–16·장치 한도로 자른 값, gate_ 아래).
+    uint32 defaultMaxAnisotropy_ = DefaultDeviceMaxAnisotropy;
     bool validation_ = false;
     // GPU 기반 검증이 켜졌다(DeviceDesc::enableGpuValidation). 검증 queue가 경고도 저장한다.
     bool gpuValidation_ = false;

@@ -298,7 +298,7 @@ TEST(RenderBase_ParameterBatchRejectsNullAndKindMismatch) {
           ErrorCode::InvalidArgument);
     CHECK(batch.SetBufferView("Albedo", resources.typed).Error() == ErrorCode::InvalidArgument);
     graphics::SamplerDesc broken;
-    broken.maxAnisotropy = 0;
+    broken.maxAnisotropy = graphics::MaxMaxAnisotropy + 1;
     CHECK(batch.SetSampler("AlbedoSampler", broken).Error() == ErrorCode::InvalidArgument);
     CHECK(batch.SetSampler("Albedo", graphics::SamplerDesc{}).Error() ==
           ErrorCode::InvalidArgument);
@@ -431,6 +431,17 @@ TEST(RenderBase_ParameterBatchAppliesValidatedValues) {
     CHECK(Recorded(device, Op::SetSampler,
                    RecordingDevice::ResourceValue(
                        pixel, 0, 1u + static_cast<uint32>(graphics::Filter::Point))));
+
+    // override의 maxAnisotropy 0(장치 기본 이방성, Renderer 33장)도 받아 장치에 그대로 넘긴다.
+    graphics::SamplerDesc anisotropic;
+    anisotropic.filter = graphics::Filter::AnisotropicLinear;
+    anisotropic.maxAnisotropy = 0;
+    REQUIRE(batch.SetSampler("AlbedoSampler", anisotropic));
+    REQUIRE(batch.Validate(device));
+    REQUIRE(batch.Apply(commands));
+    CHECK(Recorded(device, Op::SetSampler,
+                   RecordingDevice::ResourceValue(
+                       pixel, 0, 1u + static_cast<uint32>(graphics::Filter::AnisotropicLinear))));
     REQUIRE(device.EndFrame());
 
     // 기록 밖 Apply는 장치의 SetSampler 거부를 그대로 돌려준다(앞 자리는 이미 묶였을 수 있다).

@@ -1,4 +1,5 @@
 #include "D3D12DeviceImpl.h"
+#include <Core/Assert.h>
 
 namespace rocks::graphics::d3d12 {
 
@@ -462,6 +463,7 @@ Result<TextureHandle> D3D12Device::CreateTextureIn(const TextureDesc& desc,
     record.sampleCount = desc.sampleCount;
     record.viewRange = {0, record.mipLevels, 0, record.slices};
     record.sampler = sampler.Value();
+    record.requestedSampler = desc.sampler;
     record.comparison = desc.sampler.comparison;
     const D3D12_RESOURCE_DESC resource = TextureResourceFor(desc);
     // 최적화 clear 값은 두지 않는다. 패스마다 clear 색이 다르므로 값을 두면 매번 불일치 경고가
@@ -816,6 +818,7 @@ Result<TextureHandle> D3D12Device::CreateTextureView(TextureHandle texture,
     record.viewRange = range.Value();
     record.devicePlanes = source->devicePlanes;
     record.sampler = source->sampler;
+    record.requestedSampler = source->requestedSampler;
     record.comparison = source->comparison;
     record.srv = srv.Value();
     record.hasSrv = true;
@@ -892,6 +895,7 @@ Result<TextureHandle> D3D12Device::CreateWritableTextureView(TextureHandle textu
     record.viewRange = range;
     record.devicePlanes = source.devicePlanes;
     record.sampler = source.sampler;
+    record.requestedSampler = source.requestedSampler;
     // UAV 칸을 srv에 두고 hasSrv로 놓는다(Retire·AddTextureRecord가 같은 칸을 회수한다).
     record.srv = uav.Value();
     record.hasSrv = true;
@@ -1015,7 +1019,10 @@ void D3D12Device::Retire(SwapChainHandle handle) noexcept {
 
 // desc와 같은 샘플러 칸을 돌려주고 없으면 만든다. 칸은 장치 수명 동안 유지한다(조합 수가
 // 작다).
-Result<uint32> D3D12Device::SamplerFor(const SamplerDesc& desc) noexcept {
+Result<uint32> D3D12Device::SamplerFor(const SamplerDesc& requested) noexcept {
+    // 0(장치 기본)·비이방성 배율을 풀어 캐시 키로 쓴다(Renderer 33.2절 — 0과 명시 N이 같은 객체).
+    const SamplerDesc desc = ResolveSamplerDesc(requested, defaultMaxAnisotropy_);
+    ROCKS_ASSERT(desc.maxAnisotropy >= MinMaxAnisotropy);
     for (uint32 index = 0; index < samplerCount_; ++index) {
         if (samplerDescs_[index].desc == desc) {
             return Result<uint32>::Success(samplerDescs_[index].slot);
