@@ -149,12 +149,14 @@ UE sky atmosphere(`SkyAtmosphere.usf`·`SkyAtmosphereCommon.ush`·`SkyAtmosphere
   - `ScreenAlignedUv` = screenPosition.xy ÷ w × scaleBias.xy + scaleBias.wz다(UE `ScreenAlignedPosition`). 픽셀 단계 screenPosition은 문맥 값이고, 정점 단계는 translated world × translatedWorldToClip이다(UE `GetScreenPosition`).
   - `ScreenUvFromOffsetFraction(o)` = clamp(NDC + o × (2, −2), −0.999, 0.999) × scaleBias.xy + scaleBias.wz다.
     - **주의(UE와 같은 한계):** 이 clamp는 NDC ±0.999일 뿐 BufferBilinearUVMinMax가 아니다. view 사각형이 버퍼보다 작으면 bilinear가 사각형 밖 1 texel(정의하지 않은 값)을 섞을 수 있다(UE `@todo soft clamp`). 고치지 않고 주의로 둔다.
-  - `BufferUvFromViewportUv(uv)` = (uv × renderSize + viewRectMin) × invBufferSize다(UE `ViewportUVToBufferUV` — clamp 없음).
-  - `ClampSceneTextureUv(uv)` = clamp(uv, BufferBilinearUVMinMax)다(UE `ClampSceneTextureUV`). SceneColor·SceneDepth 노드의 ViewportUV 입력은 `BufferUvFromViewportUv` 뒤 이 clamp를 거친다(UE HLSLMaterialTranslator).
+  - 공급 안 helper 둘을 둔다: `ViewportUvToBufferUv(uv)` = (uv × renderSize + viewRectMin) × invBufferSize(UE `ViewportUVToBufferUV` — clamp 없음), `ClampToBufferBilinear(uv)` = clamp(uv, BufferBilinearUVMinMax)(UE `ClampSceneTextureUV` 비-PP 갈래).
+  - 문맥 함수는 머티리얼 계약(`MaterialContextValueTable`)대로 조합한다. `BufferUvFromViewportUv(uv)` = `ClampToBufferBilinear(ViewportUvToBufferUv(uv))`다(SceneColor·SceneDepth 노드의 ViewportUV 입력 — UE HLSLMaterialTranslator가 두 함수를 이어 부른다).
 - **SceneDepthWithoutWater.** Rocks에는 single layer water가 없으므로 UE 비-water 갈래를 따라 fallback 깊이를 낸다.
 - **scene texture**(UE `GetDefaultSceneTextureUV`·`ViewportUVToSceneTextureUV`·`ClampSceneTextureUV`·`SceneTextureLookup`·`GetSceneTextureViewSize`의 post process 아닌 갈래).
   - 기본 uv: 픽셀 단계는 svPosition.xy × invBufferSize(UE `SvPositionToBufferUV`), 정점 단계는 `ScreenAlignedUv`(정점 screenPosition)다. 두 식은 수학적으로 같지만 UE와 같은 float 경로를 쓴다.
-  - view 크기는 (renderSize, invRenderSize)다. viewport → scene texture uv는 `BufferUvFromViewportUv`(clamp 없음), clamp는 따로 `ClampSceneTextureUv`다.
+  - view 크기는 (renderSize, invRenderSize)다.
+  - `SceneTextureUvFromViewportUv(uv, id)` = `ClampToBufferBilinear(ViewportUvToBufferUv(uv))`(계약 — UE `ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, id), id)`, 비-PP 갈래는 id와 무관), `SceneTextureClampUv(uv, id)` = `ClampToBufferBilinear(uv)`다. 세 문맥 함수는 helper를 따로 부르고 서로를 부르지 않는다(UE 함수 경계와 같게 — 갈래가 생기는 PP·모바일 공급에서 나눠 고친다).
+  - `DBufferUvFromViewportUv(uv)`는 RS5f2다(DBuffer 조회와 함께).
   - 조회: SceneDepth id는 `SceneDepthAt(uv)`를 네 채널에 복제한다(UE `return CalcSceneDepth(UV)` — float → float4 암묵 변환).
   - CustomDepth id는 먼 깊이 `ConvertFromDeviceZ(0)`을 복제한다(UE custom depth가 없으면 `DepthDummy` = device Z 0). CustomStencil은 0이다(UE `StencilDummy`). custom depth 단계에서 실제 값으로 채운다.
   - GBuffer id는 RS5f2다. PostProcessInput·Velocity·SceneColor id는 번역기가 투명 머티리얼에서 막는다(`CheckSceneTexture`, UE 문구).
@@ -168,7 +170,7 @@ UE sky atmosphere(`SkyAtmosphere.usf`·`SkyAtmosphereCommon.ush`·`SkyAtmosphere
   - **EngineTests:** CPU 짝 `Renderer/SceneSupply.h`를 손 계산과 맞춘다.
     - 부호화·해독 왕복(0, 1, 10, 범위 밖 clamp 없음 — UE도 clamp 없이 pow), 알파 saturate, preExposure ≠ 1 해독.
     - ScreenPositionScaleBias·BufferBilinearUVMinMax(view 사각형이 원점이 아님·버퍼가 view보다 큼).
-    - 화면 UV 넷(offset의 y 성분이 0이 아님 포함), `BufferUvFromViewportUv`가 clamp하지 않음·`ClampSceneTextureUv`가 clamp함, 깊이 변환, SceneDepth·CustomDepth id 복제.
+    - 화면 UV 넷(offset의 y 성분이 0이 아님 포함), `ViewportUvToBufferUv`는 clamp하지 않고 `ClampToBufferBilinear`가 사각형 안으로 자름, 깊이 변환, SceneDepth·CustomDepth id 복제.
   - **Sandbox self-test**(장면 E 투명 프레임 — 불투명 장면 위 투명 plane):
     - TestContent `M_SceneDepthFade`(opacity = saturate((SceneDepth − PixelDepth) ÷ 거리) — UE DepthFade와 같은 식)와 `M_SceneColorTint`(emissive = SceneColor(ScreenUvFromOffsetFraction(offset — x·y 모두 0이 아님)) × 색)를 더한다.
     - 단계를 떼어 대조한다: 색 복사 readback(rgb·a 모두) = 입력 장면 색의 CPU 부호화(byte ±1), 투명 결과 = 복사·깊이 readback으로 낸 CPU 머티리얼 식(4/255 + 3%, bilinear 경계와 view 가장자리 1 픽셀은 모호로 빼고 수 출력).
@@ -179,3 +181,13 @@ UE sky atmosphere(`SkyAtmosphere.usf`·`SkyAtmosphereCommon.ush`·`SkyAtmosphere
     - 비공허: DepthFade opacity가 0과 1 사이인 픽셀 ≥ 64, SceneColor 결과가 0이 아니고 offset이 결과를 바꾼 픽셀 ≥ 64. DepthFade plane과 뒤 불투명 면의 깊이 차이 범위(최소·최대 cm)를 출력해 페이드 거리 안에서 겹침을 수치로 보인다.
     - pass 이름: Scene 머티리얼이 있는 view만 복사 pass가 있다.
   - 끝나면 머티리얼 세션에 hash를 알린다(그쪽이 `M_Smoke` DepthFade·SceneColor 전시물을 되돌린다).
+- **RS5f1 구현 기록(개정 225).**
+  - **셰이더.** `Shared/SceneSupplyLayout.h`(부호화 상수·scene texture id·NDC clamp — C++·HLSL 공용), `Translucency/SceneColorEncoding.rsh`(부호화·해독), `Translucency/SceneColorCopy.rsf`(`SceneColorCopyPixel` — Load 뒤 부호화, `SceneColorCopyMsaaPixel` — `MSAA_SAMPLE_COUNT` 퍼뮤테이션, Forward+ 경로만), `Utility/MsaaResolveColor.rsh`(색 resolve 누적·마침 — `MsaaResolve.rsf`와 복사 PS가 같은 원문을 쓴다), `BasePass/MaterialPassSceneSupply.rsh`(문맥 함수 13개 — `MeshPassCommon.rsh`가 `MATERIAL_SUPPLY_SCENE`일 때 넣는다). 셰이더 표본 함수에 생성 `Texture2DMS<float4>`를 템플릿 인자로 넘기지 않는다(DXC 오버로드 불일치) — 호출자가 Load 고리를 돌고 helper는 값만 받는다. 음수 밑 `pow`는 FXC X3571(-WX 오류)이라 `max(·, 0)`로 감싼다(UE 원문도 음수 장면 색이 없다는 전제).
+  - **파라미터·타입.** `MeshPassParameters::sceneColorCopy`(짝 샘플러 `sceneColorCopySampler` — 렌더러가 `SceneColorCopySampler()` bilinear clamp로 덮는다), `SceneColorCopyParameters`·`SceneColorCopyMsaaParameters`, 엔진 타입 `SceneColorCopyPixel`·`SceneColorCopyMsaaPixel`(셰이더 타입 73개).
+  - **렌더러.** `SceneColorCopyGpu.h`(`OpenSceneColorCopy`·`AddSceneColorCopyPass` — pass 이름 `Renderer.SceneColorCopy`, DontCare load, view 사각형 viewport·scissor, `CreateSceneColorCopyBlackTexture`). `RendererGpu`는 안개 pass 뒤 view의 투명 batch traits를 훑어 픽셀 Scene이면 복사, 정점 Scene만이면 1×1 검정을 묶고, 투명 pass에 `sceneDepth`(resolve된 1표본 깊이)·복사본 SRV를 선언한다. 굴절 누적 pass는 늘 검정을 묶는다. MSAA 판정의 누락 셰이더 목록에 복사 MSAA 판을 더했다. 시험·진단용 `RendererSceneOutput::sceneColorCopy`(복사 pass가 있는 view만). decal Scene 머티리얼 Warning은 `PrepareMaterial`에서 한 번이다.
+  - **CPU 짝.** `Renderer/SceneSupply.h`(부호화·해독·ScreenPositionScaleBias·BufferBilinearUVMinMax·화면 UV 넷·point texel·scene texture 값). EngineTests `SceneSupply` 넷(1280×720 view, 원점 (64, 32), 버퍼 1600×900 — 상수가 float라 허용 1e-6).
+  - **Sandbox 장면 S**(`MaterialSceneSupply.h/.cpp`, 실행은 `RunSceneSupplyScene`). 장면 E 불투명 면에 `M_SceneDepthFade`(벽 앞 yaw 35°, 벽과 깊이 차 7.0–57.1 cm)와 `M_SceneColorTint`(cube 앞, offset이 cube 가장자리·벽을 읽음)를 셋째 프레임에 더한다. view는 Forward+ 원점·Deferred·원점 (32, 24) 사각형 Forward+(버퍼 336 × 320)·반대쪽 Forward+ 넷, preExposure 0.5, 표본 수 1·4 두 실행이다. 단언: 판 없는 프레임은 복사본 없음, 판 있는 프레임은 대조 view 셋에 복사본·반대쪽 view에 없음, 복사본 = 판 없는 프레임 장면 색의 CPU 부호화(byte ±1, view 사각형 65536 픽셀 전부), SceneColor plane = 복사본 bilinear의 CPU 해독 × 색 × preExposure, DepthFade plane = 깊이 readback·plane view 깊이로 낸 opacity 섞음(4/255 + 3%), 비공허(offset이 결과를 바꾼 픽셀·부분 페이드 픽셀 각 ≥ 64), MSAA 실행의 Forward+ view 표본 수 = 장치 표본 수. plane 윤곽(8-이웃 표지 다름)·view 가장자리 1 픽셀·bilinear 네 texel 퍼짐 > 0.25·사각형 밖 texel은 모호로 빼고 수를 출력한다.
+  - **결과.** 장치 7개(D3D12·D3D11과 각 WARP, OpenGL ES, GL core, Vulkan)에서 표본 수 1·4 모두 어긋남 0이다. view마다 복사 65536 픽셀(0이 아닌 것 20039, MSAA 20125), SceneColor plane 1406 픽셀(offset이 결과를 바꾼 것 1248–1256), DepthFade plane 575 픽셀(모두 부분 페이드, 깊이 차 7.00–57.14 cm), 모호 258 픽셀, MSAA 실행 Forward+ view 4표본·Deferred 1표본.
+  - **후속.**
+    - **RS-T23**: GLES 1표본 view의 장면 깊이 SRV(읽기 전용 attachment와 같은 텍스처 표본은 GLES 3.x에서 feedback loop가 정의되지 않는다 — 깊이 복사본을 읽는 방식, decal 선례와 함께)와 deferred decal pass의 SceneDepth·WorldNormal scene texture 공급(지금은 Warning 한 번과 0). 모바일 단계(RS13) 전에 정한다.
+    - **RS-T24**: 굴절 누적 pass의 scene 공급 GPU 값 대조(Refraction 입력에 SceneDepth를 쓰는 시험 머티리얼과 장면).

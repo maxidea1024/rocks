@@ -204,7 +204,7 @@ protected:
 - World 문서는 `SaveLevel`의 사본 모드다: 저장 필드(레벨 본문 ref·지문 표·의존 표)를 집합의 패키지에 쓰지 않고, `WriteCopy`의 필드 콜백으로 사본 직렬화에만 넣는다(19.9절). 안전 지점 밖이면 다음 기회로 미룬다.
 
 **주기와 미룸**
-- 설정(`AutosaveSettings`): `enabled`(기본 참), `assets`·`levels`(UE `bAutoSaveContent`·`bAutoSaveMaps`, 기본 참), `intervalSeconds`(600), `interactionDelaySeconds`(15), `warningSeconds`(10 — 화면 알림용). 기본값은 이름 있는 상수다. 에디터 설정 층(13장)이 채운다.
+- 설정(`AutosaveSettings`): `enabled`(기본 참), `assets`·`levels`(UE `bAutoSaveContent`·`bAutoSaveMaps`, 기본 참), `intervalMinutes`(10 — 32장 STD140에서 분 단위로 바꿈), `interactionDelaySeconds`(15), `warningSeconds`(10 — 화면 알림용). 기본값은 이름 있는 상수다. Editor Preferences Loading & Saving 절의 설정 struct다(32장 STD140 — 셸이 config 값을 넘긴다).
 - 판정은 `AutosaveService::Tick(now)` 명시 호출이고 시계를 주입한다(시험은 sleep 없이 시각을 넘긴다).
 - 미루는 조건(UE `CanAutoSave`): 어느 Registry든 열린 Transaction·끝나지 않은 끌기, 기록부 적용 중, 셸이 알리는 느린 작업·모달, 최근 조작(`NoteInteraction(now)`) 뒤 `interactionDelaySeconds` 미만(경고 알림 뒤에는 보지 않는다 — UE와 같다). 미루면 다음 Tick에 다시 본다.
 - 사본 실패는 Warning 로그와 `LastFailure`로 남기고 다음 주기에 다시 한다.

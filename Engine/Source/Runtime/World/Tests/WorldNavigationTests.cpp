@@ -57,6 +57,12 @@ public:
         return Result<NavLocation>::Failure(ErrorCode::NotReady);
     }
 
+    Result<NavLocation> RandomPointInNavigableRadius(const Vec3d&, double, RandomStream&,
+                                                     const NavAgentProperties&,
+                                                     const NavQueryFilter*) noexcept override {
+        return Result<NavLocation>::Failure(ErrorCode::NotReady);
+    }
+
     NavPathWatchId WatchPath(const NavPath&, NavPathWatchDelegate,
                              const NavPathQuery*) noexcept override {
         return InvalidNavPathWatchId;

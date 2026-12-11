@@ -8,6 +8,7 @@
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
+#include "MaterialSceneSupply.h"
 #include "MaterialSceneSubsurfaceTiles.h"
 #include "MaterialSceneTransmission.h"
 
@@ -146,6 +147,10 @@ enum class TestMaterial : uint8 {
     // noise LUT(MaterialSystem 6.13절 MS2f3 — Unlit, emissive = Noise LUT 함수 셋, noise LUT 장면만
     // 쓴다).
     NoiseLut,
+    // 반투명 scene 공급 둘(RS5f1 28.7절 — Unlit Translucent, 장면 S만 쓴다): emissive 상수 ·
+    // opacity = DepthFade(1, 60), emissive = SceneColor(offset (0.05, −0.04)) × 색 · opacity 1.
+    SceneDepthFade,
+    SceneColorTint,
     Count
 };
 
@@ -191,7 +196,9 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_ProfileTransmission",
                                          "/Game/Materials/M_ClearCoatBottomNormal",
                                          "/Game/Materials/M_ClearCoatNoBottomNormal",
-                                         "/Game/Materials/M_NoiseLut"};
+                                         "/Game/Materials/M_NoiseLut",
+                                         "/Game/Materials/M_SceneDepthFade",
+                                         "/Game/Materials/M_SceneColorTint"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -205,7 +212,7 @@ constexpr float ConstantEmissive[][3] = {
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.2f, 0.6f, 0.9f}, {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1043,9 +1050,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 34, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 36, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -3501,6 +3510,368 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
 
         for (const render::RenderHandle handle : exported) {
             RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// ---------------------------------------------------------------------------------------------
+// 장면 S(반투명 scene 공급 — Renderer 28.7절 RS5f1)
+// ---------------------------------------------------------------------------------------------
+
+// 장면 S의 투명 plane 둘이다(그림자 없음, 장면 E 불투명 면 위). M_SceneDepthFade는 벽(view 깊이
+// 500 cm) 바로 앞에서 yaw로 기울어 벽과의 깊이 차이가 약 3–61 cm다(페이드 거리 60 cm 안에서
+// 바뀐다). M_SceneColorTint는 cube 앞에 있고 offset (0.05, −0.04)가 cube 가장자리와 벽을 읽는다.
+// 둘은 화면에서 서로·cube·near plane과 겹치지 않는다.
+constexpr double SceneSupplyFadeYawDegrees = 35.0;
+const SceneInstance SceneSupplyPlanes[] = {
+    {Shape::Plane, TestMaterial::SceneDepthFade,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, SceneSupplyFadeYawDegrees, 0.0),
+           Vec3d(468.0, 80.0, 60.0))},
+    {Shape::Plane, TestMaterial::SceneColorTint,
+     Place(Vec3d(0.8, 0.8, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(260.0, -45.0, -15.0))}};
+constexpr uint32 SceneSupplyPlaneCount = sizeof(SceneSupplyPlanes) / sizeof(SceneSupplyPlanes[0]);
+constexpr uint8 SceneSupplyPlaneMarks[SceneSupplyPlaneCount] = {SceneSupplyDepthFadePlane,
+                                                                SceneSupplyColorTintPlane};
+// 원점이 아닌 view 사각형의 시작(픽셀)과 버퍼 여유다(사각형 오른쪽·아래에도 여유가 남는다).
+constexpr int32 SceneSupplyOffsetRectMinX = 32;
+constexpr int32 SceneSupplyOffsetRectMinY = 24;
+constexpr int32 SceneSupplyOffsetBufferPadX = 48;
+constexpr int32 SceneSupplyOffsetBufferPadY = 40;
+// 반대쪽을 보는 view의 yaw(도)다.
+constexpr double SceneSupplyAwayYawDegrees = 180.0;
+// 첫 프레임이 장면을 더하고, 둘째 프레임이 판 없는 기준을 읽고, 셋째 프레임이 판을 더해 읽는다.
+constexpr uint64 SceneSupplyBaselineFrame = FirstFrame + 1;
+constexpr uint64 SceneSupplyPlaneFrame = SceneSupplyBaselineFrame + 1;
+// 대조 view마다의 export 자리다(판 없는 장면 색, 판 있는 장면 색·복사본·깊이).
+constexpr uint32 SceneSupplyBaselineExport = 0;
+constexpr uint32 SceneSupplyResultExport = 1;
+constexpr uint32 SceneSupplyCopyExport = 2;
+constexpr uint32 SceneSupplyDepthExport = 3;
+constexpr uint32 SceneSupplyExportCount = 4;
+constexpr render::RenderSceneId SceneSupplySceneId{8, 8, 0};
+
+// 장면 S plane 표지와 DepthFade plane 픽셀의 view 깊이(cm)다. 픽셀 중심 광선으로 view 사각형 안만
+// 정하고(밖은 NoPlane), 8-이웃과 표지가 다른 plane 픽셀은 윤곽(Silhouette)이다.
+void ReferenceSceneSupplyPlanes(const render::RenderView& view, Array<uint8>& marks,
+                                Array<float>& pixelDepth) noexcept {
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    Mat4d inverses[SceneSupplyPlaneCount];
+    for (uint32 index = 0; index < SceneSupplyPlaneCount; ++index) {
+        inverses[index] =
+            (SceneSupplyPlanes[index].localToWorld * toCameraRelative).TryInverse().Value();
+    }
+
+    const int32 width = view.bufferSize.x;
+    for (int32 y = 0; y < view.bufferSize.y; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            const usize texel = static_cast<usize>(y) * width + x;
+            marks[texel] = SceneSupplyNoPlane;
+            pixelDepth[texel] = 0.0f;
+            const int32 rx = x - view.viewRectMin.x;
+            const int32 ry = y - view.viewRectMin.y;
+            if (rx < 0 || ry < 0 || rx >= view.renderSize.x || ry >= view.renderSize.y) {
+                continue;
+            }
+
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, rx, ry, origin, direction);
+            double best = 1e300;
+            for (uint32 index = 0; index < SceneSupplyPlaneCount; ++index) {
+                double t = best;
+                double u = 0.0;
+                double v = 0.0;
+                if (!IntersectMesh(Shape::Plane, inverses[index].TransformPoint(origin),
+                                   inverses[index].TransformVector(direction), false, frontSign, t,
+                                   u, v)) {
+                    continue;
+                }
+
+                best = t;
+                marks[texel] = SceneSupplyPlaneMarks[index];
+                pixelDepth[texel] = static_cast<float>(
+                    view.translatedWorldToView.TransformPoint(origin + direction * t).z);
+            }
+        }
+    }
+
+    // 윤곽(래스터 덮임이 픽셀 중심 판정과 갈릴 수 있는 픽셀)이다. 원래 표지로 판정한다.
+    Array<uint8> original(marks.GetAllocator());
+    if (!original.TryResize(marks.Size())) {
+        return;
+    }
+
+    for (usize index = 0; index < marks.Size(); ++index) {
+        original[index] = marks[index];
+    }
+
+    for (int32 y = 0; y < view.bufferSize.y; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            const usize texel = static_cast<usize>(y) * width + x;
+            if (original[texel] == SceneSupplyNoPlane) {
+                continue;
+            }
+
+            for (int32 dy = -1; dy <= 1; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    const int32 nx = x + dx;
+                    const int32 ny = y + dy;
+                    if (nx < 0 || ny < 0 || nx >= width || ny >= view.bufferSize.y) {
+                        continue;
+                    }
+
+                    if (original[static_cast<usize>(ny) * width + nx] != original[texel]) {
+                        marks[texel] = SceneSupplySilhouette;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 장면 S를 렌더러 표본 수 samples로 그려 판 없는 프레임과 판 있는 프레임을 읽는다(28.7절 RS5f1).
+// view는 Forward+ 원점 사각형·Deferred·원점이 아닌 사각형의 Forward+·반대쪽 Forward+ 넷이고(AA·
+// 화면 AO 없음, preExposure SceneSupplyPreExposure) prepass를 켠다. 그림자 설정은 RunMsaaScene과
+// 같다.
+void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
+                         render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                         render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         const MaterialMesh& cube, const MaterialMesh& plane, uint32 samples,
+                         Array<render::RenderHandle>& removals, SceneSupplyReadback& out) noexcept {
+    out.requestedSamples = samples;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.texelsPerPixelPoint *= TestShadowTexelsPerPixelScale;
+    desc.shadows.texelsPerPixelSpot *= TestShadowTexelsPerPixelScale;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.depthPrepass = true;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene supply renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    render::RenderMaterialId sectionsE[SceneECount];
+    render::RenderInstanceAdd addsE[SceneECount];
+    FillSceneEAdds(meshAdds, sectionsE, addsE);
+    render::RenderLightAdd lightsE[SceneELightCount];
+    for (uint32 index = 0; index < SceneELightCount; ++index) {
+        lightsE[index] = {render::RenderLightId{SlotHandle{index, 1}}, SceneELight(index)};
+    }
+
+    render::RenderMaterialId sectionsS[SceneSupplyPlaneCount];
+    render::RenderInstanceAdd addsS[SceneSupplyPlaneCount];
+    for (uint32 index = 0; index < SceneSupplyPlaneCount; ++index) {
+        sectionsS[index] = MaterialIdOf(SceneSupplyPlanes[index].material);
+        render::RenderInstanceDesc& instance = addsS[index].desc;
+        addsS[index].id = render::RenderInstanceId{SlotHandle{SceneECount + index, 1}};
+        instance.mesh = meshAdds[1].id;
+        instance.localToWorld = SceneSupplyPlanes[index].localToWorld;
+        instance.actorWorldPosition = SceneSupplyPlanes[index].localToWorld.GetTranslation();
+        instance.flags = render::RenderInstanceVisible;
+        instance.sectionMaterials = Span<const render::RenderMaterialId>(&sectionsS[index], 1);
+    }
+
+    render::ViewDesc views[SceneSupplyViewCount];
+    render::ViewDesc& forward = views[SceneSupplyForwardView];
+    forward.id = render::ViewId{SlotHandle{SceneSupplyForwardView, 1}};
+    forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    forward.renderSize = IntVec2(SceneSize, SceneSize);
+    forward.bufferSize = forward.renderSize;
+    forward.preExposure = SceneSupplyPreExposure;
+    forward.post.antiAliasing = render::AntiAliasingMethod::None;
+    forward.post.ambientOcclusionIntensity = 0.0f;
+    views[SceneSupplyDeferredView] = forward;
+    views[SceneSupplyDeferredView].id = render::ViewId{SlotHandle{SceneSupplyDeferredView, 1}};
+    views[SceneSupplyDeferredView].renderPath = render::RenderPath::Deferred;
+    views[SceneSupplyOffsetView] = forward;
+    views[SceneSupplyOffsetView].id = render::ViewId{SlotHandle{SceneSupplyOffsetView, 1}};
+    views[SceneSupplyOffsetView].viewRectMin =
+        IntVec2(SceneSupplyOffsetRectMinX, SceneSupplyOffsetRectMinY);
+    views[SceneSupplyOffsetView].bufferSize =
+        IntVec2(SceneSupplyOffsetRectMinX + SceneSize + SceneSupplyOffsetBufferPadX,
+                SceneSupplyOffsetRectMinY + SceneSize + SceneSupplyOffsetBufferPadY);
+    views[SceneSupplyAwayView] = forward;
+    views[SceneSupplyAwayView].id = render::ViewId{SlotHandle{SceneSupplyAwayView, 1}};
+    views[SceneSupplyAwayView].cameraRotation =
+        Rotator<double>(0.0, SceneSupplyAwayYawDegrees, 0.0);
+    for (uint64 frame = FirstFrame; frame <= SceneSupplyPlaneFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = SceneSupplySceneId;
+        packet.views = Span<const render::ViewDesc>(views, SceneSupplyViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = addsE;
+            packet.changes.lightAdds = lightsE;
+        } else if (frame == SceneSupplyPlaneFrame) {
+            packet.changes.adds = addsS;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[SceneSupplyCheckedViewCount][SceneSupplyExportCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, SceneSupplySceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, SceneSupplySceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == SceneSupplyViewCount &&
+                 PacketViewCount(renderer) == SceneSupplyViewCount;
+            Check(ok, "the scene supply scene applies, uploads and adds the scene passes of four "
+                      "views");
+            if (!ok) {
+                printf("    scene supply %ux frame %llu: graph '%.*s'\n", samples,
+                       static_cast<unsigned long long>(frame),
+                       static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
+            }
+
+            for (uint32 index = 0; ok && index < SceneSupplyCheckedViewCount; ++index) {
+                const render::RendererSceneOutput& output = outputs[index];
+                SceneSupplyViewReadback& view = out.views[index];
+                if (frame == SceneSupplyBaselineFrame) {
+                    view.copyWithoutPlanes = !output.sceneColorCopy.IsNull();
+                    auto baseline = graph.ExportTexture(output.sceneColor);
+                    ok = baseline.IsOk();
+                    exported[index][SceneSupplyBaselineExport] =
+                        baseline ? baseline.Value() : render::RenderHandle{};
+                } else if (frame == SceneSupplyPlaneFrame) {
+                    const render::RenderView& rendered = renderer.Views()[index].view;
+                    view.bufferSize = rendered.bufferSize;
+                    view.viewRectMin = rendered.viewRectMin;
+                    view.renderSize = rendered.renderSize;
+                    view.preExposure = rendered.preExposure;
+                    view.sampleCount = output.sampleCount;
+                    const Vec4 invDeviceZ =
+                        render::ComputeInvDeviceZToWorldZTransform(rendered.viewToClip);
+                    view.invDeviceZToWorldZ[0] = invDeviceZ.x;
+                    view.invDeviceZToWorldZ[1] = invDeviceZ.y;
+                    view.invDeviceZToWorldZ[2] = invDeviceZ.z;
+                    view.invDeviceZToWorldZ[3] = invDeviceZ.w;
+                    view.copyWithPlanes = !output.sceneColorCopy.IsNull();
+                    const usize pixels = static_cast<usize>(rendered.bufferSize.x) *
+                                         static_cast<usize>(rendered.bufferSize.y);
+                    if (view.planes.TryResize(pixels) && view.pixelDepth.TryResize(pixels)) {
+                        ReferenceSceneSupplyPlanes(rendered, view.planes, view.pixelDepth);
+                    }
+
+                    auto result = graph.ExportTexture(output.sceneColor);
+                    auto depth = graph.ExportTexture(output.depth);
+                    auto copy = output.sceneColorCopy.IsNull()
+                                    ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                    : graph.ExportTexture(output.sceneColorCopy);
+                    ok = result.IsOk() && depth.IsOk();
+                    exported[index][SceneSupplyResultExport] =
+                        result ? result.Value() : render::RenderHandle{};
+                    exported[index][SceneSupplyDepthExport] =
+                        depth ? depth.Value() : render::RenderHandle{};
+                    exported[index][SceneSupplyCopyExport] =
+                        copy ? copy.Value() : render::RenderHandle{};
+                }
+            }
+
+            if (ok && frame == SceneSupplyPlaneFrame) {
+                out.awayPresent = !outputs[SceneSupplyAwayView].sceneColor.IsNull();
+                out.awayCopy = !outputs[SceneSupplyAwayView].sceneColorCopy.IsNull();
+                out.deviceSamples =
+                    render::SelectMsaaSampleCount(device, gpu.SceneDepthFormat(), samples);
+            }
+
+            Check(ok, "the scene supply outputs export");
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene supply graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene supply frame");
+        const auto read = [&](render::RenderHandle handle, Array<uint8>& bytes, usize texelBytes,
+                              const IntVec2& size) noexcept {
+            auto texture = handles.Texture(handle);
+            const usize count = static_cast<usize>(size.x) * static_cast<usize>(size.y);
+            return texture && bytes.TryResize(count * texelBytes) &&
+                   device.ReadTexture(texture.Value(), 0, 0, bytes.View()).IsOk();
+        };
+        for (uint32 index = 0; ok && index < SceneSupplyCheckedViewCount; ++index) {
+            SceneSupplyViewReadback& view = out.views[index];
+            const IntVec2 size = views[index].bufferSize;
+            const usize colorBytes = 4 * sizeof(uint16);
+            if (frame == SceneSupplyBaselineFrame) {
+                view.present = read(exported[index][SceneSupplyBaselineExport], view.baseline,
+                                    colorBytes, size);
+            } else if (frame == SceneSupplyPlaneFrame) {
+                view.present =
+                    view.present &&
+                    read(exported[index][SceneSupplyResultExport], view.result, colorBytes, size) &&
+                    read(exported[index][SceneSupplyDepthExport], view.depth, sizeof(float),
+                         size) &&
+                    (!view.copyWithPlanes ||
+                     read(exported[index][SceneSupplyCopyExport], view.copy, 4, size));
+            }
+        }
+
+        for (const auto& row : exported) {
+            for (const render::RenderHandle handle : row) {
+                RetireHandle(device, handles, handle, removals);
+            }
         }
 
         for (const render::RenderHandle handle : frameRetired) {
@@ -8405,6 +8776,19 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckCoverageScene(name, coverageRuns, &Check);
+            }
+
+            // 장면 S(반투명 scene 공급)를 렌더러 표본 수 1과 4로 그려 대조한다(28.7절 RS5f1).
+            if (meshes && testContent) {
+                const uint32 supplySamples[] = {1, MsaaSceneSampleCount};
+                for (const uint32 supplySampleCount : supplySamples) {
+                    SceneSupplyReadback supplyRun(allocator);
+                    RunSceneSupplyScene(device, allocator, handles, *resources.Shaders(),
+                                        *resources.ProjectShaders(),
+                                        cooked.Host().SharedConstantSlots(), content, cube, plane,
+                                        supplySampleCount, removals, supplyRun);
+                    CheckSceneSupplyScene(name, supplyRun, &Check);
+                }
             }
 
             // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).

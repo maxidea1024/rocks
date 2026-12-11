@@ -205,3 +205,24 @@ PF7c3b(끝 시험 — 결과 원형은 다시 해석해 확인):
   - `archetypes`를 준 target 0 plan도 층 prefab을 모두 풀어 하나만 실패해도 실패한다. 수집 진단 위치는 P plan 번호다(헤더에 적음).
   - 시험 보강: key·삭제 항목의 목표·origins·Translate, typeVersions 거르기, 일부만 뺀 O'와 S_L이 함께 있는 저장 중첩 층 열기.
   - 시험하지 않은 분기: 목표 plan 값 참조 번호를 다시 쓸 수 없을 때의 `NeedsReview` 실패. 스키마로 걸을 수 없는 자리를 쓰는 S를 시험 장면에서 만들기 어렵다. 같은 부품(`RenumberPrefabValueReferences`)의 실패는 병합 시험이 본다.
+
+##### PF7c3b 구현 메모(개정 120)
+
+- 파일: `PrefabApply.h`(결과 `PrefabApplySave`·`saves`, 순서 주석), `PrefabApply.cpp`(목표 표 대조 `FinishSameTargets`, 표지 열쇠 `FinishOriginRefs`, 저장 하나 `FinishSaveOne`), 내부 `PrefabApplyIntermediate.h/.cpp`(미리 빼기 `PreparePrefabApplyIntermediates` — 사이 층 저장물 복사, 층 원형, 빼기 집합 D, O' 층 입력).
+- 순서(스펙과 같고 자리만 정함): T 열린 편집기는 입력 검사 바로 뒤에 보고(PF7c2 자리), 바뀌는 사이 층은 미리 빼기 뒤에 본다. 표지 열쇠는 저장 전에 같은 준비 입력의 target 0 plan을 다시 만들어 T plan 항목을 `origins`로 옮긴다(저장 뒤에는 I가 바뀐다).
+- 스펙과 다른 점(권장안으로 정함):
+  - O' = O 판정은 해시 대신 항목 수(값·key·추가·삭제)로 한다. 빼기는 항목을 버리기만 하고, typeVersions 거르기는 해시를 바꿔도 뜻이 같다. baseHash는 O 해시 그대로다.
+  - 세션 닫기 실패도 첫 실패로 보고 멈춘다(적용 World에 편집 Actor가 남아 다음 열기가 어긋난다). 돌려주는 오류 순서는 스펙대로다.
+  - 미리 빼기는 사이 층 저장물이 목표 표와 맞는지 본다(variant 여부, `Base` 걸음의 기준, `Nested` 걸음의 중첩 배치와 그 prefab). 다르면 `InvalidArgument`(Error 로그 — plan을 다시 만들라)다.
+  - variant 사이 층의 빼기 원형은 기준 원형에 V를 넘겨 `MakePlacementLayeredArchetype`(V에 추가 중첩이 있을 때)으로 만든다. 열기 variant 병합의 nestedOnly 층 원형과 같은 노드다.
+  - 빼기 집합 D는 닫힌 항목이 쓰는 원형 칸 주소만 담는다(병합 주소 대응이 D 주소 전부를 찾으므로 참조 대상 칸은 넣지 않는다). payload는 담지 않는다.
+- Entity(D4): 추가 Actor를 Q에 올린 결과 노드 Entity는 P에 올릴 때와 같은 `Derive(I, X)`다. 편집기가 막 만든 레벨 Actor의 Entity는 레벨 Entity라 P 목표(PF7c2)와 똑같이 흡수가 바꾼다 — 목표에 따른 차이가 없다는 것이 D4의 뜻이다.
+- 시험: `PrefabApplyInnerTests.cpp` 열아홉(16.29.13절 PF7c3b 목록 열다섯과 리뷰 보강 넷). 빼기 실패 시험은 저장 뒤 패키지 메모리의 O_1 값 경로를 줄이거나(진조상) key 필드로 바꿔(섞임) 만든다(수집은 그런 집합을 만들지 않는다). 부분 성공은 적용 World에 P 편집 세션을 먼저 열어 P 열기를 `AlreadyExists`로 막는다. `PrefabApply_UndoMaterial`은 `saves[0]`을 본다.
+- 리뷰 반영(중요 1·사소 6):
+  - 시험 보강: `VariantAddedIntermediate`(V 주소가 머리 G1을 지니는 빼기), `NestedVariantBase`(접두 [N1]의 Base 걸음 — Variant V와 P O_1이 함께 빠짐), `SubtractsKey`(key 항목 빼기 성공), `DiskFailureStops`(T 디스크 실패 — written이지만 멈추고 표지 유지), 부분 성공의 failure 진단. P 열기는 중첩 Pair 배치 spawn에서 `AlreadyExists`이고 그 진단 귀속은 중첩 prefab(열기 규칙 그대로)이다.
+  - 표지 열쇠를 옮길 때 목표 plan 항목과 다시 만든 P plan 항목이 같은 노드(원형 칸은 접두 + 목표 경로, 추가 칸은 같은 NodeGuid)인지 대조한다(어기면 Error 로그와 `InvalidArgument` — 결정성 계약).
+  - 메모리를 바꾸지 않고 멈췄는데 저장 오류가 없으면 계약 위반 Error 로그와 `InvalidArgument`다(`Failure(None)` 방지).
+  - 미리 빼기는 열려 있지 않은 사이 층 패키지를 패키지 집합에 연다(내용은 그대로 — 주석에 적음).
+  - 시험하지 않은 분기: 세션 닫기 실패에서 멈춤(적용 World Settle·파괴 실패를 장면에서 만들기 어렵다).
+  - 후속: 패키지 대표 `PrefabAsset` 읽기 순서(Find/Open → 대표 → Resolve)가 Apply·미리 빼기·열기·편집기 공급 네 곳에 겹친다. 내부 공용 helper로 모으는 일은 PF7 끝 정리 때 한다.
+- Prefab 시험 504 통과.

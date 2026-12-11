@@ -25,6 +25,7 @@
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
+#include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
@@ -254,6 +255,10 @@ struct RendererSceneOutput {
     GraphTexture skyMultiScatteringLut{};
     GraphTexture skyViewLut{};
     GraphTexture skyAerialPerspectiveVolume{};
+    // 반투명 scene 공급의 장면 색 복사본(28.7절 RS5f — 시험·진단이 export해 읽는다,
+    // SceneColorCopyFormat 장면 extent)이다. 복사 pass가 있는 view(픽셀 문맥 Scene 투명
+    // 머티리얼을 그리는 view)만 있고 나머지는 비어 있다.
+    GraphTexture sceneColorCopy{};
     // 후처리 사슬 결과(29장 RS6a — 장면 색이 없는 view는 비어 있다): 표시 대상에 썼는가(displayed),
     // 표시 대상이 없을 때의 표시 색(RendererDisplayFormat, view bufferSize — 사각형 밖은 clear),
     // 시험·진단용 histogram(행 수)·노출(1×1)·LUT다.
@@ -968,6 +973,10 @@ private:
     PostChainShaders post_;
     // 굴절 적용 pass(28.4절 RS5c)다.
     DistortionShaders distortion_;
+    // 반투명 scene 공급의 장면 색 복사(28.7절 RS5f)다.
+    SceneColorCopyShaders sceneColorCopy_;
+    // scene을 읽는 decal 머티리얼을 알렸는가(28.7절 RS5f — decal은 scene 공급 밖, Warning 한 번)다.
+    bool decalSceneReadsReported_ = false;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.

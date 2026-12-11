@@ -2,7 +2,6 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Localization/TextContext.h>
 
 namespace rocks::editor {
 
@@ -14,34 +13,12 @@ constexpr StringView PanelGroup = "Panels";
 constexpr bool PanelListed = true;
 constexpr bool PanelClosable = true;
 
-// 독 영역 spawner 이름(독 자신의 목록·떠 있는 창 제목 — 아직 글자)을 셸 문맥으로 푼다(Docs/Design/
-// Localization 9.2c절 LZ2c2 — 탭 등록이 Text를 받는 LZ2d에서 지운다). 해석 실패는 Error 로그와
-// 원문 패턴이고 할당 실패만 오류다(ResolveDisplayText와 같은 규칙).
-Result<void> ResolveSpawnerName(StringView id, const Text& name, const TextContextSnapshot& context,
-                                String& out) noexcept {
-    auto resolved = ResolveText(name, context);
-    if (resolved) {
-        out = Move(resolved.Value().value);
-        return Result<void>::Success();
-    }
-
-    if (resolved.Error() == ErrorCode::OutOfMemory) {
-        return Result<void>::Failure(resolved.Error());
-    }
-
-    Log::Error(LogEditorFramework,
-               "Panel '{Panel}' name could not be resolved ({Error}); showing the source text", id,
-               ErrorCodeName(resolved.Error()));
-    return out.TryAssign(name.SourcePattern());
-}
-
 } // namespace
 
 PanelRegistry::PanelRegistry(Allocator& allocator, ui::DockManager& area,
-                             const TextContextSnapshot& context, PanelLabelFactory&& makeLabel,
-                             PanelServices services) noexcept
-    : allocator_(allocator), area_(area), context_(context), makeLabel_(Move(makeLabel)),
-      services_(Move(services)), entries_(allocator), spawned_(allocator) {
+                             PanelLabelFactory&& makeLabel, PanelServices services) noexcept
+    : allocator_(allocator), area_(area), makeLabel_(Move(makeLabel)), services_(Move(services)),
+      entries_(allocator), spawned_(allocator) {
 }
 
 PanelRegistry::Entry* PanelRegistry::Find(StringView id) noexcept {
@@ -109,18 +86,12 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
             return assigned;
         }
 
-        String spawnerName(allocator_);
-        if (auto named = ResolveSpawnerName(desc.id, entry.displayName, context_, spawnerName);
-            !named) {
-            return named;
-        }
-
         // spawner는 등록부 중계다(id로 항목을 찾는다 — 뺀 패널은 NotFound). 문자열은 UniquePtr라
         // 주소가 바뀌지 않는다.
         const String* id = text.Value().Get();
         PanelRegistry* registry = this;
         auto registered = area_.RegisterSpawner(
-            entry.id.View(), spawnerName.View(), PanelGroup, ui::DockRole::Panel, PanelListed,
+            entry.id.View(), entry.displayName, PanelGroup, ui::DockRole::Panel, PanelListed,
             PanelClosable,
             ui::DockTabSpawner::CreateLambda(
                 [registry, id](Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
@@ -156,7 +127,6 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
                       : Result<SharedPtr<ui::TextLabel>>::Failure(ErrorCode::NotReady);
     const PanelContext context{.allocator = allocator,
                                .shaper = services_.shaper,
-                               .texts = context_,
                                .assets = services_.assets,
                                .assetEvents = services_.assetEvents,
                                .types = services_.types,

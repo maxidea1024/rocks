@@ -76,6 +76,37 @@ int64 UtcTicks() noexcept {
     return ticks;
 }
 
+bool TryLocalOffsetTicks(int64 utcTicks, int64& offset) noexcept {
+    // FILETIME은 1601-01-01부터의 100ns다(TryUtcTicks와 같은 기준 차).
+    constexpr int64 FileTimeOffset = 584388ll * 864000000000ll;
+    if (utcTicks < FileTimeOffset) {
+        return false;
+    }
+
+    const uint64 utcValue = static_cast<uint64>(utcTicks - FileTimeOffset);
+    FILETIME utcFile{};
+    utcFile.dwLowDateTime = static_cast<DWORD>(utcValue & 0xFFFFFFFFull);
+    utcFile.dwHighDateTime = static_cast<DWORD>(utcValue >> 32);
+    SYSTEMTIME utcSystem{};
+    SYSTEMTIME localSystem{};
+    FILETIME localFile{};
+    if (!FileTimeToSystemTime(&utcFile, &utcSystem) ||
+        !SystemTimeToTzSpecificLocalTime(nullptr, &utcSystem, &localSystem) ||
+        !SystemTimeToFileTime(&localSystem, &localFile)) {
+        return false;
+    }
+
+    // SYSTEMTIME은 ms 단위라 지역 값에 ms 아래가 빠진다 — 오프셋은 분 단위라 원래 값의 나머지를
+    // 다시 맞춘다.
+    const uint64 localValue =
+        (static_cast<uint64>(localFile.dwHighDateTime) << 32) | localFile.dwLowDateTime;
+    constexpr int64 TicksPerMillisecond = 10000;
+    const int64 truncated = static_cast<int64>(utcValue) -
+                            static_cast<int64>(utcValue % static_cast<uint64>(TicksPerMillisecond));
+    offset = static_cast<int64>(localValue) - truncated;
+    return true;
+}
+
 uint64 CurrentThreadId() noexcept {
     return static_cast<uint64>(GetCurrentThreadId());
 }
