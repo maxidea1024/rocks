@@ -125,7 +125,7 @@ UE sky atmosphere(`SkyAtmosphere.usf`·`SkyAtmosphereCommon.ush`·`SkyAtmosphere
 
 - **나눔.**
   - **RS5f1:** 색 복사(MSAA 포함), 깊이, 화면 UV 함수, SceneDepth scene texture, SceneDepthWithoutWater, 굴절 누적 pass 공급.
-  - **RS5f2:** Deferred view의 GBuffer scene texture(UE `ScreenSpaceData.GBuffer` 갈래 — Rocks GBuffer A–D 해독), DBuffer 조회(`DBufferTextureLookup` — DBuffer가 있는 view), Forward+ view의 GBuffer id 처리(아래).
+  - **RS5f2:** Deferred view의 GBuffer scene texture(UE `ScreenSpaceData.GBuffer` 갈래 — Rocks GBuffer A–D 해독), DBuffer 조회(`DBufferTextureLookup` — DBuffer가 있는 view), Forward+ view의 GBuffer id 처리(아래). 28.7.1절에서 RS5f2a(GBuffer id·화면 AO)와 RS5f2b(DBuffer 조회)로 나눈다(개정 227).
   - RS5f2 전에는 그 id·조회가 0이다(공급 표에 단계로 적는다 — 조용한 대체가 아니라 미구현 범위).
 - **공급 범위.** 문맥 함수 13개(`MaterialPass<이름>`)를 새 `BasePass/MaterialPassSceneSupply.rsh`에 둔다(21.6절 공급 함수와 같은 틀). 다음 두 원문이 `MATERIAL_SUPPLY_SCENE` 1을 정의한다.
   - 투명 pass(`BasePass/TranslucentPass.rsf` — 두 경로, 일반·Modulate·분리 반투명 pass가 같은 원문): 깊이·색 복사 모두 실제 값.
@@ -218,3 +218,71 @@ UE sky atmosphere(`SkyAtmosphere.usf`·`SkyAtmosphereCommon.ush`·`SkyAtmosphere
     - 틀린 조회 판이 바꾼 픽셀(1표본 D3D12): DepthFade ±1 texel 912–1044, y 뒤집기 4940, viewRectMin 누락 456, preExposure 누락 5856; SceneColor offset 부호 4832·5210, preExposure 누락 5624; probe R ±1 texel 3312–3440, y 뒤집기 4396; probe G y 뒤집기 4488, viewRectMin 누락 2244. 모두 기준 64를 넘는다.
     - MSAA 실행은 장치 4표본, Forward+ view 셋 4표본, Deferred view 둘 1표본이다.
     - EngineTests `SceneSupply`·`RenderLightTable`·`RendererSettings`·`WorldIntegration_RenderSceneHeightFog` 통과.
+
+### 28.7.1 RS5f2 상세(개정 227)
+
+UE 5.8 근거는 다음이다.
+
+- GBuffer id: `MaterialTemplate.ush:3391–3418`(비-Substrate 갈래 — `GetScreenSpaceData(UV, false)`, 법선을 정규화하지 않는다), `DeferredShadingCommon.ush:1076–1180`(`DecodeGBufferData`), `:1305–1341`(`GetGBufferData` — GBuffer 넷을 표본), `:1350–1358`(`GetScreenSpaceData`), `:1057–1071`(투명 pass는 SubsurfaceProfile 색 조정을 하지 않는다), `SceneTexturesCommon.ush:25–32`(GBuffer·AO 샘플러는 point clamp), `ShadingCommon.ush:56–93`(`GetShadingModelColor`), `:320–333`(`IsSubsurfaceModel`).
+- 화면 AO: `MaterialTemplate.ush:3327`(`CalcSceneAO`), `SceneTexturesCommon.ush:148–155`(`.r`), `SceneTextures.cpp:1138, 1195–1198`(AO가 없으면 `GetScreenSpaceAOFallback` 흰 텍스처, 없는 GBuffer는 `Black`).
+- forward 경로의 GBuffer id: HLSLMaterialTranslator `:8316–8324`(`NeedsGBuffer` = `UsedSceneTextures & GetGBufferMask()`, forward면 컴파일 오류).
+- DBuffer 조회: `MaterialTemplate.ush:3511–3537`(수신 프리미티브 ∧ decal 표시일 때만 DBuffer, 아니면 (0, 0, 0, 1)), `DBufferDecalShared.ush:53–71`(DBuffer가 없는 pass는 mask 0), `:428`(법선 해독), `:441–505`(mask가 0이면 clear 기본값), `DBufferTextures.cpp:124`(point clamp), HLSLMaterialTranslator `:8388–8412`(불투명·마스크 surface만).
+
+- **나눔.**
+  - **RS5f2a:** 투명·굴절 누적 pass의 GBuffer id(Deferred view)와 AmbientOcclusion id(두 경로의 실제 화면 AO), Forward+ view의 GBuffer id Warning, RS5f1 리뷰의 사소 셋.
+  - **RS5f2b:** 불투명·마스크 base pass(Forward+ `ForwardOpaquePass`·Deferred `GBufferPass`)의 DBuffer 조회. 상세는 RS5f2b를 시작할 때 이 절에 더한다. 큰 틀은 아래와 같다.
+    - Forward+ view는 DBuffer(decal이 없으면 clear 값 1×1)를 point로 읽는다.
+    - Deferred view는 DBuffer가 없다(Deferred decal은 GBuffer에 쓴다 — 30.5절). 조회는 (0, 0, 0, 1)이다(UE r.DBuffer 0과 같다). 렌더러가 그런 머티리얼을 Deferred view에서 처음 그릴 때 Warning 로그를 한 번 낸다.
+    - DBuffer를 묶지 않는 pass(깊이·velocity·그림자)도 UE처럼 (0, 0, 0, 1)이다.
+- **머티리얼 세션 요청**(RS5f2a·RS5f2b가 기다린다).
+  - (가) traits `usedSceneTextures`: SceneTextureId 32 bit mask다(UE `UsedSceneTextures` — `SetIsSceneTextureUsed`). 렌더러가 GBuffer mask(아래 id 집합)로 Forward+ Warning을 판정한다.
+  - (나) traits `usesDBufferLookup`(UE `bUsesDBufferTextureLookup`)다.
+  - (다) 생성 표 `DBufferTextureLookup`의 공급 없는 기본값을 float4(0, 0, 0, 1)로 바꾼다(UE: DBuffer가 없는 pass도 clear 기본값을 해독한 (0, 0, 0, 1)이다).
+  - 요청이 들어오기 전에는 RS5f2a의 나머지를 먼저 넣는다. Warning만 그 hash 뒤에 붙인다.
+- **GBuffer id 해독**(투명·굴절 누적 pass 공용 `MaterialPassSceneGBufferLookup`, C++ 짝 `SceneSupply.h` `SceneGBufferLookup`).
+  - **표본:** GBuffer A–D를 point clamp로 읽는다(UE `PointClampSampler`). texel은 clamp(floor(bufferUv × 텍스처 크기), 0, 크기 − 1)이고 정수 Load다(깊이와 같은 식). GBuffer C는 sRGB 형식이라 Load가 선형 값을 낸다(UE C도 sRGB다).
+  - **해독**(UE `DecodeGBufferData`, 정규화 없음 — Rocks `DecodeGBuffer`는 정규화하므로 쓰지 않는다).
+    - 법선 n = A.rgb × 2 − 1(정규화하지 않는다).
+    - metallic = B.r, specular = B.g, roughness = B.b, shading model = `DecodeGBufferShadingModel(B.a)`.
+    - baseColor = C.rgb, GBufferAO = C.a(UE `ALLOW_STATIC_LIGHTING`이 아닌 갈래 — Rocks C.a는 머티리얼 AO다, 7.1절).
+    - customData = `ShadingModelUsesCustomData(모델)` ? D : 0. D가 없는 프레임은 1×1 검정을 묶는다(UE `Black`).
+    - Stored 값은 조정 전 값이다(storedBaseColor = baseColor, storedSpecular = specular).
+    - Eye 모델이면 metallic = 0이다(UE `IsEyeModel` — Rocks Eye는 RS9b이므로 그때 갈래가 실제로 쓰인다. 식은 지금 넣는다).
+    - specularColor = lerp(0.08 × specular, baseColor, metallic)(UE `ComputeF0`), diffuseColor = baseColor − baseColor × metallic다. 투명 pass라 SubsurfaceProfile 조정은 없다.
+  - **id별 값**(UE 순서와 같다).
+    - DiffuseColor (diffuseColor, 0), SpecularColor (specularColor, 0), BaseColor (baseColor, 0).
+    - SubsurfaceColor: `IsSubsurfaceModel`이면 (customData.rgb², customData.a), 아니면 customData. `IsSubsurfaceModel`은 Subsurface 2·PreintegratedSkin 3·SubsurfaceProfile 5·TwoSidedFoliage 6·Hair 7·Eye 9다(UE의 SubstrateToon은 Rocks에 없다).
+    - Specular·Metallic·Roughness·MaterialAO(GBufferAO)·Opacity(customData.a)는 스칼라를 네 채널에 복제한다(UE float → float4).
+    - WorldNormal (n, 0), ShadingModelColor (`GetShadingModelColor`, 1), ShadingModelID (id, 0, 0, 0), StoredBaseColor (storedBaseColor, 0), StoredSpecular (storedSpecular 세 채널, 0)이다.
+    - WorldTangent·Anisotropy는 0이다(UE는 GBuffer F의 anisotropy bit가 없으면 0 — Rocks 기본 profile에는 F가 없다). IsFirstPerson은 0이다(Rocks GBuffer에 선택 출력 mask가 없다 — UE first person bit가 없는 픽셀과 같다).
+    - `GetShadingModelColor` 표: Unlit (0.1, 0.1, 0.2), DefaultLit (0.1, 1, 0.1), Subsurface (1, 0.1, 0.1), PreintegratedSkin (0.6, 0.4, 0.1), ClearCoat (0.1, 0.4, 0.4), SubsurfaceProfile (0.2, 0.6, 0.5), TwoSidedFoliage (0.2, 0.2, 0.8), Hair (0.6, 0.1, 0.5), Cloth (0.7, 1, 1), Eye (0.3, 1, 1), SingleLayerWater (0.5, 0.5, 1), ThinTranslucent (1, 0.8, 0.3), 나머지는 흰색이다.
+  - **GBuffer id 집합**(UE `MaterialShared.h:962–984` `GetGBufferMask` 그대로): 2–8, 10–12, 21–23, 26–31. DecalMask 21·Velocity 28은 번역기가 투명에서 막지만 mask는 UE와 같게 둔다.
+- **AmbientOcclusion id.**
+  - 화면 AO 텍스처의 `.r`을 point clamp로 읽어 네 채널에 복제한다(UE `CalcSceneAO`).
+  - 텍스처는 Forward+ view의 `forwardIndirectOcclusion`, Deferred view의 `screenAo`(AO decal을 곱한 최종 값 — 30.5절 RS7d4)다. AO가 꺼졌거나 그리지 못한 view는 흰 1×1(`aoWhite`)이다.
+  - 투명 조명의 `forwardLight.indirectOcclusion`(흰 자리 — 30.4절 RS7c2)과는 다른 자원이다: 메시 pass 파라미터 `sceneAmbientOcclusion`을 새로 둔다.
+- **자원**(메시 pass 파라미터에 더한다 — scene을 읽는 투명 pass와 굴절 누적 pass가 묶는다).
+  - `sceneGBufferA`–`D`: Deferred view는 그 view의 GBuffer(1표본 — Deferred view는 MSAA가 아니다, 31.9절)다. Forward+ view와 D가 없는 프레임은 1×1 검정이다(공유 — 검정 복사와 같은 틀).
+  - `sceneAmbientOcclusion`: 위 AO다.
+  - **View 상수 `sceneTexturesGBuffer`**(1 = Deferred view, 0 = Forward+): 투명 셰이더는 두 경로가 같은 원문이므로(28.2절) 경로를 상수로 가른다. 0이면 GBuffer id가 0이다.
+  - **SRV 예산(7.4절):** 투명 pass에 다섯이 더해진다. 컴파일러가 읽지 않는 자원을 지우므로 GBuffer id·AO id를 쓰는 머티리얼만 늘어난다. GLES 예산은 MM5 측정 항목에 더한다.
+- **Forward+ view의 GBuffer id.** 값은 0이다(28.7절 결정). 렌더러가 `usedSceneTextures` ∩ GBuffer 집합이 빈 집합이 아닌 투명 머티리얼을 Forward+ view에서 처음 그릴 때 Warning 로그를 한 번 낸다("GBuffer scene textures are unavailable in Forward+ views; '<머티리얼>' reads 0 (reported once)").
+- **RS5f1 리뷰 사소 셋.**
+  - **정점 probe 경사.** 반대쪽 view의 벽을 기울여(yaw 30°) 네 정점이 서로 다른 깊이를 읽게 한다. 정점 단계 `ScreenAlignedUv`의 y 뒤집기 판이 ≥ 64 픽셀을 바꾸는지 단언한다.
+  - **ViewportUV clamp 실행.** `M_SceneSupplyProbe` G에 셋째 점 C = (−0.25, 1.25)의 `SceneDepth(ViewportUV C)`를 더한다(창의 기준·폭을 함께 바꾼다). C는 `BufferBilinearUVMinMax`로 잘려 사각형 모서리 texel 가운데를 읽는다. "clamp 없음" 판(원점 아닌 view에서 사각형 밖 texel)이 ≥ 64 픽셀을 바꾸는지 단언한다.
+  - **Warning 문구.** GLES depth feedback Warning을 다른 렌더러 로그처럼 대문자 문장으로 쓰고, backend 범위를 바로잡는다: "Translucent scene depth reads sample the bound depth attachment, which is undefined on OpenGL and OpenGL ES until RS-T23 (reported once)". desktop GL core도 texture barrier 없이는 같다.
+- **시험.**
+  - **EngineTests(CPU 짝):** 손으로 만든 GBuffer 네 값(DefaultLit·Subsurface·ClearCoat·SubsurfaceProfile·Unlit, metallic 0과 1 사이)으로 id마다 값을 맞춘다. 법선은 정규화하지 않는 것(길이 ≠ 1인 입력), customData 규칙, ShadingModelColor 표, GBuffer 집합 mask, sceneTexturesGBuffer 0이면 0인 것을 본다.
+  - **Sandbox 장면 S:**
+    - 투명 Unlit probe 머티리얼 다섯을 더한다(opacity 1, 출력 [0, 1]).
+      - `M_SceneSupplyGBufferNormal`: WorldNormal × 0.5 + 0.5.
+      - `M_SceneSupplyGBufferSurface`: (Roughness, Metallic, Specular).
+      - `M_SceneSupplyGBufferColor`: BaseColor.
+      - `M_SceneSupplyGBufferMisc`: (ShadingModelID ÷ 16, MaterialAO, AmbientOcclusion).
+      - `M_SceneSupplyGBufferDerived`: (DiffuseColor.g, SpecularColor.g, ShadingModelColor.g).
+    - plane은 기운 면·cube·벽 앞에 두어 법선·모델이 여러 가지가 되게 한다. 배치는 시뮬레이션으로 정한다.
+    - Deferred view 둘은 GBuffer readback(A–D)과 AO readback으로 낸 CPU 값과 맞춘다(허용 0.003 + 0.5%, 픽셀 윤곽·view 가장자리는 모호).
+    - Forward+ view 셋은 GBuffer 값이 0(AO 채널은 그 view의 AO)이고, Warning이 한 번이다(`CapturedLogs` 대신 self-test 로그 수를 센다).
+    - AO 비공허: probe 아래 AO < 0.99인 픽셀 ≥ 64. 공허하면 AO를 켠 배치로 바꾼다.
+    - 틀린 판(≥ 64 픽셀): 법선 정규화, Stored·조정 값 바꿈(diffuse에 metallic 무시), A·B 채널 순서, y 뒤집기, ShadingModelID 배율, AO를 흰색으로.
+  - 끝나면 머티리얼 세션에 hash를 알린다.
