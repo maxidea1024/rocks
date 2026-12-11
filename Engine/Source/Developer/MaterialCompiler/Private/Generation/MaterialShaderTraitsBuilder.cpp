@@ -1,5 +1,8 @@
+#include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
+#include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 
 #include "IrResultQueries.h"
 
@@ -27,6 +30,62 @@ bool IsTranslucentOnlyBlend(BlendMode mode) noexcept {
 constexpr uint32 SingleLayerWaterModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
 // first person custom 출력 이름이다(6.11절 MS2d3 표 — UE HasFirstPersonOutput).
 constexpr StringView FirstPersonOutputName = "FirstPersonOutput";
+// usedSceneTextures 비트 수다(UE UsedSceneTextures u32 — 그 위 id는 사용자 scene texture).
+constexpr uint64 SceneTextureMaskBits = 32;
+
+// 문맥 값 표 번호다(Extern 즉시값 [0]). 없으면 어떤 번호와도 맞지 않는 값이다.
+uint64 ContextValueIndex(StringView name) noexcept {
+    const MaterialContextValue* value = FindMaterialContextValue(name);
+    return value == nullptr ? NumericLimits<uint64>::Max()
+                            : static_cast<uint64>(value - MaterialContextValues().Data());
+}
+
+constexpr uint32 SceneTextureBit(SceneTextureId id) noexcept {
+    return 1u << static_cast<uint32>(id);
+}
+
+// 결과에서 닿는 문맥 값으로 scene texture 사용 집합과 DBuffer 조회 여부를 정한다(8.3절 버전 6 —
+// UE SetIsSceneTextureUsed·bUsesSceneDepth·SetIsDBufferTextureLookupUsed). 모듈은 닿는 값만
+// 담는다(DCE). 오류: SceneTextureLookup id가 상수가 아님 InvalidArgument(번역 계약 위반).
+Result<void> CollectSceneUse(const IrModule& module, MaterialShaderTraits& out) noexcept {
+    const uint64 lookupIndex = ContextValueIndex("SceneTextureLookup");
+    const uint64 colorIndex = ContextValueIndex("SceneColorAt");
+    const uint64 depthIndex = ContextValueIndex("SceneDepthAt");
+    const uint64 particleIndex = ContextValueIndex("SphericalParticleOpacity");
+    const uint64 dbufferIndex = ContextValueIndex("DBufferTextureLookup");
+    // SceneTextureLookup(uv, id, filtered)의 id 피연산자 번호다.
+    constexpr uint32 LookupIdOperand = 1;
+    out.usedSceneTextures = 0;
+    out.usesDBufferLookup = false;
+    const Span<const IrValue> values = module.Values();
+    for (const IrValue& value : values) {
+        if (value.op != IrOp::Extern) {
+            continue;
+        }
+
+        const uint64 index = value.immediate[0];
+        if (index == lookupIndex) {
+            if (value.operandCount <= LookupIdOperand ||
+                value.operands[LookupIdOperand] >= values.Size() ||
+                values[value.operands[LookupIdOperand]].op != IrOp::Constant) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            const uint64 id = values[value.operands[LookupIdOperand]].immediate[0];
+            if (id < SceneTextureMaskBits) {
+                out.usedSceneTextures |= 1u << static_cast<uint32>(id);
+            }
+        } else if (index == colorIndex) {
+            out.usedSceneTextures |= SceneTextureBit(SceneTextureId::SceneColor);
+        } else if (index == depthIndex || index == particleIndex) {
+            out.usedSceneTextures |= SceneTextureBit(SceneTextureId::SceneDepth);
+        } else if (index == dbufferIndex) {
+            out.usesDBufferLookup = true;
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 } // namespace
 
@@ -85,6 +144,10 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.decalResponse =
         desc.domain == MaterialDomain::Surface ? desc.decalResponse : DecalResponse::None;
     out.clearCoatBottomNormal = translation.clearCoatBottomNormal;
+    if (auto collected = CollectSceneUse(module, out); !collected) {
+        return collected;
+    }
+
     // 품질 칸을 읽지 않은 번역은 수준마다 같은 결과다(8.3절 — 셰이더 집합 id 공유).
     out.quality = (translation.consultedTarget & ToMask(MaterialTargetField::Quality)) != 0
                       ? quality

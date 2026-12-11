@@ -27,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 5;
+inline constexpr uint32 MaterialShaderTraitsVersion = 6;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -71,6 +71,12 @@ struct MaterialShaderTraits {
     // false다(설정을 읽지 않는다 — 버전 5). 렌더러는 값이 자기 설정과 다른 ClearCoat 머티리얼을
     // 그리지 않는다.
     bool clearCoatBottomNormal = false;
+    // 결과에서 닿는 scene texture 읽기의 id 집합(SceneTextureId 비트 — UE UsedSceneTextures)이다.
+    // 사용자 scene texture(id 32 이상)는 넣지 않는다. 렌더러가 Forward+ view의 GBuffer 읽기 경고에
+    // 쓴다(Renderer 28.7.1절 — 버전 6).
+    uint32 usedSceneTextures = 0;
+    // 결과에서 닿는 DBuffer 조회가 있다(UE bUsesDBufferTextureLookup — Deferred view 경고, 버전 6).
+    bool usesDBufferLookup = false;
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를
