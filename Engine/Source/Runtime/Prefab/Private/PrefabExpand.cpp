@@ -423,6 +423,9 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
     }
 
     parts.asset = input_.asset;
+    // 층 원형 뿌리 입력의 base는 기준 표지(자기 asset)라 기준 원형의 값을 옮긴다.
+    parts.variantBase =
+        input_.layeredBase.Get() != nullptr ? input_.layeredBase->VariantBase() : input_.base;
     parts.resolvedRevision = input_.resolvedRevision;
     parts.configuration = configuration_;
     parts.body = Move(encoded.bytes);

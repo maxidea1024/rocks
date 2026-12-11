@@ -19,9 +19,9 @@ public:
     Result<void> SetEffectTint(LinearColor tint) noexcept;
     void RequestRender() noexcept;
 
-    // effect 머티리얼이다(UiFramework OffscreenLayer::SetEffectMaterial과 같다). 화면에 있는 요소에는
-    // 바로 넣는다. 애니메이션 머티리얼 트랙이 이 brush의 파라미터를 움직인다(AnimatedMaterial).
-    // 직렬화하지 않는다(실행 중 연결).
+    // effect 머티리얼이다(UiFramework OffscreenLayer::SetEffectMaterial과 같다). 화면에 있는
+    // 요소에는 바로 넣는다. 애니메이션 머티리얼 트랙이 이 brush의 파라미터를
+    // 움직인다(AnimatedMaterial). 직렬화하지 않는다(실행 중 연결).
     //
     // 사용 예:
     //   auto ripple = ui::MaterialBrush::TryCreate(renderer, desc, allocator);
@@ -39,10 +39,14 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "effectTint") LinearColor effectTint_ { 1, 1, 1, 1 };
-    ROCKS_PROPERTY(Name = "phase") uint32 phase_ = 0;
-    ROCKS_PROPERTY(Name = "phaseCount") uint32 phaseCount_ = 1;
-    ROCKS_PROPERTY(Name = "textureParameter") Name effectTextureParameter_ {};
+    ROCKS_PROPERTY(Name = "effectTint", Edit, Category = "Effect",
+                   Help = "Color multiplied over the layer when it is drawn.")
+    LinearColor effectTint_{1, 1, 1, 1};
+    ROCKS_PROPERTY(Name = "phase", Edit, Category = "Render Rules") uint32 phase_ = 0;
+    ROCKS_PROPERTY(Name = "phaseCount", Edit, Category = "Render Rules", Min = 1)
+    uint32 phaseCount_ = 1;
+    ROCKS_PROPERTY(Name = "textureParameter", Edit, Category = "Effect")
+    Name effectTextureParameter_{};
     ROCKS_NATIVE() SharedPtr<MaterialBrush> effectMaterial_;
 };
 

@@ -46,9 +46,9 @@ struct CustomDialogPaddingKeys {
 //
 // 사용 예:
 //   auto dialog = SharedPtr<CustomDialog>::TryMake(allocator, allocator, shaper);
-//   CustomDialogButton buttons[] = {{.text = Loc("Demo.Ok", "OK"),
+//   CustomDialogButton buttons[] = {{.text = ui::CommonText::Ok,
 //                                    .role = CustomDialogButtonRole::Confirm, .primary = true},
-//                                   {.text = Loc("Demo.Cancel", "Cancel"),
+//                                   {.text = ui::CommonText::Cancel,
 //                                    .role = CustomDialogButtonRole::Cancel}};
 //   (void)dialog.Value()->Initialize({.title = Loc("Demo.Title", "Hello"), .content = body,
 //                                     .buttons = buttons});

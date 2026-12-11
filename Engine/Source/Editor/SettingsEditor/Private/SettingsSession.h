@@ -95,6 +95,11 @@ public:
     // available이 아님·config 값 없음 NotFound, SettingsDocument::Open의 오류(Warning을 남긴다).
     Result<ObjectHandle> Open(TypeId type) noexcept;
 
+    // 연 type 절(대리 객체가 있는 절)의 지금 config 값을 Edit 용도 JSON으로 out에 읽는다(쓰기
+    // 비교와 같은 내보내기 — self-test가 행 값과 견준다). 오류: 시작 전 NotReady, 열지 않은
+    // 절·config 값 없음 NotFound, 내보내기 오류.
+    Result<void> ExportConfigValue(TypeId type, JsonDocument& out) noexcept;
+
     // 다시 읽기 대기를 처리한다: 대기한 절의 대리 값을 config 값으로 다시 읽고 편집 기록을 비운 뒤
     // NoteUnrecorded로 문서 revision을 올린다. 기록부가 쉬지 않거나(통지 중·열린 Transaction)
     // 끌기가 열려 있으면 대기를 둔다(다음 Flush). 패널이 프레임마다 부른다.

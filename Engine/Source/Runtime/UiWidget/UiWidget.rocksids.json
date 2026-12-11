@@ -113,6 +113,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::BackgroundBlurWidget::overrideBlurRadius_",
+      "id": "68af9f8c81044136842b986cb2c9f4ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::BackgroundBlurWidget::strength_",
       "id": "4833737c7572435b97ccd89bd1cdcaf5",
       "aliases": [],

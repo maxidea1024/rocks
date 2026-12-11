@@ -33,7 +33,9 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "bufferUpdates") Array<PostBufferEntry> bufferUpdates_;
+    ROCKS_PROPERTY(ReadOnly, Name = "bufferUpdates", Edit, Category = "Behavior",
+                   DisplayName = "Buffers To Update")
+    Array<PostBufferEntry> bufferUpdates_;
     ROCKS_NATIVE() Array<PostBufferUpdateInfo> updates_;
     ROCKS_NATIVE() SlotHandle destination_ {};
 };

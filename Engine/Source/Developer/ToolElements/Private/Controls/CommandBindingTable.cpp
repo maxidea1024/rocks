@@ -16,6 +16,7 @@
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Scrolling/ScrollView.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -27,8 +28,8 @@ constexpr LogCategory LogBindingTable{"ToolElements.CommandBindingTable"};
 constexpr StringView TokenKeybind = "keybind:";
 constexpr StringView TokenContext = "context:";
 constexpr StringView TokenUnbound = "unbound";
-constexpr TextLiteral OkLabel = Loc("ToolElements.CommandBindingTable.OK", "OK");
-constexpr TextLiteral CancelLabel = Loc("ToolElements.CommandBindingTable.Cancel", "Cancel");
+constexpr TextLiteral OkLabel = ui::CommonText::Ok;
+constexpr TextLiteral CancelLabel = ui::CommonText::Cancel;
 // 범주 머리 화살표 크기다(모양 값 — 여백·간격은 테마 키 "CommandBindingTable.*").
 constexpr Vec2 BindingArrowSize{16.0f, 16.0f};
 

@@ -14,7 +14,7 @@ namespace rocks::ui {
 // 누르면 onClicked다(알림을 닫지 않는다 — 닫으려면 콜백에서 Fadeout을 부른다, UE와 같다).
 //
 // 사용 예:
-//   NotificationButtonInfo cancel{.text = Loc("Build.Cancel", "Cancel"),
+//   NotificationButtonInfo cancel{.text = CommonText::Cancel,
 //                                 .onClicked = Delegate<void()>::CreateLambda(...)};
 struct NotificationButtonInfo {
     Text text{};

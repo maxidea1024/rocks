@@ -48,11 +48,18 @@ private:
     // 창을 비운다. 가져온 Element는 owner 위젯의 명시 ReleaseElements로 푼다(UE
     // UWidgetComponent::ReleaseResources — Docs/Design/UiToolkit 21.4절).
     void ResetWindow(ObjectHandle owner) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "widget") ObjectRef<UserWidget> widget_;
-    ROCKS_PROPERTY(ReadOnly, Name = "drawSize") Vec2 drawSize_ { 500, 500 };
-    ROCKS_PROPERTY(ReadOnly, Name = "pivot") Vec2 pivot_ { 0.5f, 0.5f };
-    ROCKS_PROPERTY(ReadOnly, Name = "space") WidgetSpace space_ = WidgetSpace::World;
-    ROCKS_PROPERTY(ReadOnly, Name = "playerId") uint32 playerId_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "widget", Edit, Category = "User Interface")
+    ObjectRef<UserWidget> widget_;
+    ROCKS_PROPERTY(ReadOnly, Name = "drawSize", Edit, Category = "User Interface", Min = 1)
+    Vec2 drawSize_{500, 500};
+    ROCKS_PROPERTY(ReadOnly, Name = "pivot", Edit, Category = "User Interface", Min = 0, Max = 1)
+    Vec2 pivot_{0.5f, 0.5f};
+    ROCKS_PROPERTY(ReadOnly, Name = "space", Edit, Category = "User Interface")
+    WidgetSpace space_ = WidgetSpace::World;
+    ROCKS_PROPERTY(ReadOnly, Name = "playerId", Edit, Category = "Interaction",
+                   EnableIf = "space == WidgetSpace::Screen",
+                   Help = "Local player whose screen draws the widget in screen space.")
+    uint32 playerId_ = 0;
     ROCKS_NATIVE() Application window_;
     ROCKS_NATIVE() SharedPtr<Element> root_;
     ROCKS_NATIVE() WeakPtr<AnchorCanvas> layer_;

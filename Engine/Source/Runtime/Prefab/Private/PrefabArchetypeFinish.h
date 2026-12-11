@@ -20,6 +20,8 @@ struct PrefabArchetypeParts {
     }
 
     AssetId asset{};
+    // variant 기준 prefab이다(아니면 빈 id — PrefabArchetype::VariantBase).
+    AssetId variantBase{};
     ContentHash resolvedRevision{};
     ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Editor;
     Array<uint8> body;

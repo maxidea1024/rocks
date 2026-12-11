@@ -7,6 +7,7 @@
 #include <Core/AtomicFileWrite.h>
 #include <Core/Containers/Array.h>
 #include <Core/FileRead.h>
+#include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <Meta/TypeSchema.h>
@@ -456,16 +457,22 @@ TEST(SettingsSession_EditorPreferencesRefusesNonUserMember) {
 
 TEST(SettingsSession_StartTwiceAndUnknownSection) {
     SessionScene scene;
+    JsonDocument exported(scene.fixture.allocator);
     CHECK(scene.session.Open(EditorType()).Error() == ErrorCode::InvalidArgument);
+    CHECK(scene.session.ExportConfigValue(EditorType(), exported).Error() == ErrorCode::NotReady);
     REQUIRE(scene.session.Start());
     CHECK(scene.session.Start().Error() == ErrorCode::AlreadyExists);
     CHECK(scene.session.Open(GeneratedType<SettingsSectionObject>::Id()).Error() ==
           ErrorCode::NotFound);
+    // 열지 않은 절은 config 값을 내보내지 않는다(self-test가 연 절 행과 견준다 — 31장 세부 15).
+    CHECK(scene.session.ExportConfigValue(EditorType(), exported).Error() == ErrorCode::NotFound);
     auto first = scene.session.Open(EditorType());
     auto second = scene.session.Open(EditorType());
     REQUIRE(first && second);
     CHECK(first.Value() == second.Value());
     CHECK(scene.session.Document().Proxies().Size() == 1);
+    REQUIRE(scene.session.ExportConfigValue(EditorType(), exported).IsOk());
+    CHECK(exported.Root().Find("gridSize").IsNumber());
 }
 
 // 쓰기 알림(31장 세부 14 c3 — 셸 없이 수만 센다): 가린 쓰기는 보고서에 첫 가린 필드·층·출처를
