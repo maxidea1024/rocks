@@ -356,16 +356,21 @@ TEST(ShellExtensions_RegisterWithoutOpening) {
     CHECK(browser.made == 0);
     CHECK(!panels.IsRegistered(LoneId));
 
-    // 셸 검사는 닫혀 있는지만 보고 selfCheck를 부르지 않는다. 문맥에 등록부를 채운다.
+    // 셸 검사는 닫혀 있는지 보고, selfCheck가 있으면 메뉴 항목과 같은 길(등록부 Open)로 열어 부른
+    // 뒤 탭을 닫는다(31장 세부 15). 문맥에 등록부를 채운다.
     CHECK(extensions.RunSelfChecks(area, {}));
-    CHECK(browser.checked == 0);
+    CHECK(browser.checked == 1 && browser.made == 1 && !panels.IsOpen(BrowserId));
 
-    // 실행 중 등록도 열지 않는다. 사용자가 열면(Window 메뉴) 내용을 만든다.
+    // 실행 중 등록도 열지 않는다. selfCheck가 없으면 셸 검사도 열지 않는다.
     PanelExtension later = MakeExtension(LoneId, {}, lone);
     later.openOnRegister = false;
+    later.selfCheck = {};
     auto lateToken = extensions.RegisterPanel(Move(later));
     REQUIRE(lateToken);
     CHECK(panels.IsRegistered(LoneId) && !panels.IsOpen(LoneId) && lone.made == 0);
+    CHECK(extensions.RunSelfChecks(area, {}));
+    CHECK(browser.checked == 2 && lone.made == 0 && !panels.IsOpen(LoneId));
+    // 사용자가 열면(Window 메뉴) 내용을 만든다.
     REQUIRE(panels.Open(BrowserId));
     REQUIRE(area.ActivateTab(BrowserId));
     CHECK(browser.made >= 1 && panels.IsOpen(BrowserId));

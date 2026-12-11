@@ -3,8 +3,16 @@
 #include "SettingsContainer.h"
 
 #include <Core/Memory/SharedPtr.h>
+#include <Meta/TypeSchema.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
+
+namespace rocks {
+
+struct FieldValue;
+class JsonDocument;
+
+} // namespace rocks
 
 namespace rocks::ui {
 
@@ -20,10 +28,12 @@ namespace rocks::editor {
 class EditorCommands;
 class InspectorClassLayouts;
 class InspectorValueEditors;
+class MenuRegistry;
 class SettingsSession;
 class SettingsSessionHost;
 class SettingsView;
 struct PanelContext;
+struct PanelSelfCheckContext;
 
 // 설정 패널 인자다. 참조는 패널보다 오래 산다(SettingsEditor·Inspector 모듈). panelId는 패널 ID
 // 상수다(Inspector 보기 식별자로도 쓴다).
@@ -72,6 +82,11 @@ public:
     void Undo() noexcept;
     void Redo() noexcept;
 
+    // 셸 self-test 검사다(Docs/Design/RocksStrata 31장 세부 15): Edit › Configuration 항목(menus),
+    // 절 행 값이 config 값과 같고(Project Settings Physics, Editor Preferences Inspector), 쓸 층이
+    // 없으면 읽기 전용으로 보이는지 보고 캡처한다. 실패한 검사마다 Error 로그를 남기고 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context, MenuRegistry& menus) noexcept;
+
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
@@ -81,11 +96,19 @@ private:
     // 트리에 붙은 뒤 프레임 타이머를 건다(실패는 다음 배치에 다시 한다).
     void StartFrameWork() noexcept;
     void ReleaseSession() noexcept;
+    bool CheckProjectSettings(const PanelSelfCheckContext& context) noexcept;
+    bool CheckEditorPreferences(const PanelSelfCheckContext& context) noexcept;
+    // type 절을 고르고 row 행 값(shown)과 그 절 config 값(config)을 읽는다. 쓸 수 있는 층이 없으면
+    // 읽기 전용 안내·꺼진 편집도 본다. 실패한 검사마다 Error이고 거짓이다.
+    bool CheckShownSection(TypeId type, StringView row, FieldValue& shown,
+                           JsonDocument& config) noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     ui::Platform platform_;
     SettingsSessionHost* host_ = nullptr;
+    SettingsContainer container_ = SettingsContainer::ProjectSettings;
+    StringView panelId_{};
     SettingsSession* session_ = nullptr;
     SharedPtr<SettingsView> view_;
     SharedPtr<ui::TextLabel> message_;

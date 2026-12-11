@@ -52,6 +52,8 @@ Result<void> SettingsPanel::Initialize(const SettingsPanelArgs& args,
     }
 
     host_ = args.host;
+    container_ = args.container;
+    panelId_ = args.panelId;
     initialized_ = true;
     auto session = host_->Acquire(context.settings, context.modules);
     if (!session) {

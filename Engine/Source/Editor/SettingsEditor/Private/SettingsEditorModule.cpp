@@ -84,6 +84,19 @@ public:
                                    return MakePanel(panelContext, index);
                                })},
                  .lease = context.Lease(),
+                 // 셸 self-test가 패널을 열어 부르고 닫는다(31장 세부 15).
+                 .selfCheck = PanelSelfCheck::CreateLambda(
+                     [this](ui::Element& content, const PanelSelfCheckContext& check) noexcept {
+                         auto* panel = ui::ElementCast<SettingsPanel>(&content);
+                         if (panel == nullptr) {
+                             Log::Error(LogSettingsEditor,
+                                        "Shell self-test check failed: the settings panel content "
+                                        "is a settings panel");
+                             return false;
+                         }
+
+                         return panel->SelfCheck(check, shell_->Menus());
+                     }),
                  .openOnRegister = false});
             if (!token) {
                 Log::Error(LogSettingsEditor,

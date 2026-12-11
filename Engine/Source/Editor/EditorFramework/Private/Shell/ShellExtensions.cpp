@@ -190,13 +190,19 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
             continue;
         }
 
-        // 열지 않는 확장은 처음 닫혀 있다(self-test는 사용자 배치 파일을 읽지 않는다).
+        // 열지 않는 확장은 처음 닫혀 있다(self-test는 사용자 배치 파일을 읽지 않는다). selfCheck가
+        // 있으면 메뉴 항목과 같은 길(등록부 Open)로 열어 검사하고 닫는다(31장 세부 15).
         if (!entry->extension.openOnRegister) {
             if (panels_->IsOpen(id)) {
                 Log::Error(LogEditorFramework,
                            "Shell self-test check failed: panel extension '{Panel}' starts closed",
                            id);
                 passed = false;
+                continue;
+            }
+
+            if (entry->extension.selfCheck.IsBound()) {
+                passed = CheckClosedExtension(area, *entry, checkContext) && passed;
             }
 
             continue;
@@ -240,6 +246,37 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
             !entry->extension.selfCheck.Execute(*content, checkContext)) {
             passed = false;
         }
+    }
+
+    return passed;
+}
+
+bool ShellExtensions::CheckClosedExtension(ui::DockManager& area, const Entry& entry,
+                                           const PanelSelfCheckContext& context) noexcept {
+    const StringView id = entry.extension.panel.id;
+    if (auto opened = panels_->Open(id); !opened || !area.ActivateTab(id)) {
+        Log::Error(LogEditorFramework,
+                   "Shell self-test check failed: panel extension '{Panel}' opens ({Error})", id,
+                   ErrorCodeName(opened ? ErrorCode::NotFound : opened.Error()));
+        return false;
+    }
+
+    const SharedPtr<ui::Element> content = panels_->Content(id);
+    bool passed = true;
+    if (!content) {
+        Log::Error(LogEditorFramework, "Shell self-test check failed: panel '{Panel}' has content",
+                   id);
+        passed = false;
+    } else {
+        passed = entry.extension.selfCheck.Execute(*content, context);
+    }
+
+    if (auto closed = area.CloseTab(id); !closed || panels_->IsOpen(id)) {
+        Log::Error(LogEditorFramework,
+                   "Shell self-test check failed: panel extension '{Panel}' closes after its "
+                   "check ({Error})",
+                   id, ErrorCodeName(closed ? ErrorCode::InvalidArgument : closed.Error()));
+        passed = false;
     }
 
     return passed;
