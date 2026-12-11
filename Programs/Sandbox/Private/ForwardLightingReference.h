@@ -50,7 +50,7 @@ struct ReferenceSurface {
     bool subsurfaceScatterAlbedo = false;
     // SubsurfaceProfile 투과(32.6.19절 RS9b2c1 — Deferred 조명 pass 셰이더
     // DIRECT_LIGHTING_TRANSMISSION, UE USE_TRANSMISSION)다. 켜지면 투과 광원(transmission ∧
-    // castShadows ∧ point가 아님 — point는 RS9b2c2 전까지 0)에서
+    // castShadows — point는 32.7절 RS9b2c2)에서
     // ReferenceLightShadow::transmission을 부호화 광학 깊이(1 − od / 5 — 셰이더 그림자 y)로 읽어
     // 투과 항(투과 profile(od) × falloff × ApproximateHG(−L · refract(V, −N, 1 / IOR), g))을
     // 만든다. 누적은 다른 투과와 같다(× transmission). subsurfaceTransmissionParams는 atlas 열 3,
@@ -113,11 +113,12 @@ ReferenceLightSplit ReferenceLightContributionSplit(
     const rocks::Vec3d& toCamera, const rocks::render::RenderLightDesc& light,
     const ReferenceLightShadow& shadow, const ReferenceLightingInputs& inputs) noexcept;
 
-// UE CalculateOpticalDepth(NoL 1 — 셰이더 SubsurfaceOpticalDepth)다: (receiver − stored) ×
-// extinction에 법선 배율을 더해 [0.15, 5]로 자르고 0.25를 더한다. stored·receiver는 정규화 그림자
-// 깊이, extinction은 소광 배율 × 깊이 범위(cm)다.
+// UE CalculateOpticalDepth(셰이더 SubsurfaceOpticalDepth)다: (receiver − stored) × extinction에
+// 법선 배율을 더해(0 이하면 × NoL 뒤) [0.15, 5]로 자르고 0.25를 더한다. stored·receiver는 정규화
+// 그림자 깊이, extinction은 소광 배율 × 깊이 범위(cm — point는 × 10)다. NoL은 directional·spot 1,
+// point saturate(−L·N)다.
 double ReferenceSubsurfaceOpticalDepth(double stored, double receiver, double extinction,
-                                       double normalScale) noexcept;
+                                       double normalScale, double NoL) noexcept;
 
 // 작업 색 공간(Rec.709) 휘도다(셰이더 ColorSpaces.rsh Luminance — UE LuminanceFactors).
 double ReferenceLuminance(const rocks::Vec3d& linearRgb) noexcept;

@@ -646,6 +646,26 @@ void ScriptWorldSubsystem::DeliverPhysics(World& world, ScriptRuntime& runtime) 
                              world.Name(), ErrorCodeName(ran.Error()));
             }
         }
+
+        // Actor 물리 이벤트는 hook 다음이다(19.14절 f3e-D4): 그 사이 Actor가 죽었거나 파괴 대기면
+        // 없다(스크립트의 RequestDestroy는 단계 끝 적용이라 이 이벤트는 간다).
+        if (session_ == nullptr || !world.GetActorState(notice.actor) ||
+            world.IsPendingDestroy(notice.actor)) {
+            continue;
+        }
+
+        const bool collision =
+            hook == ScriptPhysicsHook::CollisionEnter || hook == ScriptPhysicsHook::CollisionExit;
+        const ObjectHandle objects[] = {notice.otherActor, notice.myComponent};
+        auto emitted = runtime.EmitHostEvent(session_->ActorPhysicsEvent(hook), notice.actor,
+                                             Span<const ObjectHandle>(objects, collision ? 1 : 2),
+                                             collision ? &notice.hit : nullptr,
+                                             collision ? TypeIdOf<HitResult>() : TypeId{});
+        if (!emitted) {
+            Log::Warning(LogScriptWorld,
+                         "World {World} could not send a Sparks Actor physics event ({Error})",
+                         world.Name(), ErrorCodeName(emitted.Error()));
+        }
     }
 
     physicsBatch_.Clear();

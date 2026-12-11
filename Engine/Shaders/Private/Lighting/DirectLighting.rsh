@@ -527,7 +527,7 @@ SubsurfaceProfileLobes ForwardSubsurfaceProfileLobes(ShadingParameters shading) 
 
 // 표면의 profile 투과 값이다(32.6.19절 RS9b2c1 — 광원과 무관해 EvaluateDirectLighting이 픽셀마다 한 번 구한다).
 // enabled는 DIRECT_LIGHTING_TRANSMISSION(Deferred 조명 pass) ∧ SubsurfaceProfile 픽셀이다(UE
-// bHasSubsurfaceTransmission). 광원마다 투과 광원(point 제외 — RS9b2c2 전까지)일 때만 쓴다.
+// bHasSubsurfaceTransmission). 광원마다 투과 광원일 때만 쓴다(point는 32.7절 RS9b2c2).
 struct ForwardProfileTransmission {
     bool enabled;
     uint row;
@@ -754,12 +754,28 @@ float ShadowManual5x5Pcf(float2 uv, ShadowFilterSettings filter, float2 atlasSiz
     return 0.04 * results;
 }
 
-// UE CalculateOpticalDepth(TransmissionThickness.ush:104–119 — NoL 1)다: 두께(깊이 범위 비율) × 소광(× 깊이 범위)에
-// 법선 배율을 더하고 [0.15, 5]로 자른 뒤 0.25를 더한다.
-float SubsurfaceOpticalDepth(float stored, float receiver, float extinction, float normalScale) {
+// UE CalculateOpticalDepth(TransmissionThickness.ush:104–119)다: 두께(깊이 범위 비율) × 소광(× 깊이 범위)에 법선
+// 배율을 더하고 [0.15, 5]로 자른 뒤 0.25를 더한다. NoL은 od ≤ 0 갈래만 쓴다(directional·spot 1, point saturate(−L·N)).
+float SubsurfaceOpticalDepth(float stored, float receiver, float extinction, float normalScale, float NoL) {
     const float opticalDepth = (receiver - stored) * extinction;
-    const float adjusted = opticalDepth > 0.0 ? opticalDepth + normalScale : max(0.0, opticalDepth + normalScale);
+    const float adjusted =
+        opticalDepth > 0.0 ? opticalDepth + normalScale : max(0.0, opticalDepth * NoL + normalScale);
     return clamp(abs(adjusted), SubsurfaceOpticalDepthMin, SubsurfaceOpticalDepthMax) + SubsurfaceOpticalDepthOffset;
+}
+
+// point 그림자 면 번호다(광원 → 표본 방향의 주축 — 면 순서 −X, +X, −Y, +Y, −Z, +Z, MakePointFaceShadow).
+uint PointShadowFace(float3 direction) {
+    const float3 magnitude = abs(direction);
+    uint face;
+    if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) {
+        face = direction.x > 0.0 ? 1u : 0u;
+    } else if (magnitude.y >= magnitude.z) {
+        face = direction.y > 0.0 ? 3u : 2u;
+    } else {
+        face = direction.z > 0.0 ? 5u : 4u;
+    }
+
+    return face;
 }
 
 #if DIRECT_LIGHTING_TRANSMISSION
@@ -794,11 +810,64 @@ float ShadowViewOpticalDepth(uint base, ForwardLight light, ForwardProfileTransm
         const float2 sampleUv = clamp(uv + SubsurfaceTransmissionPoissonDisk[index] * extra.y, bounds.xy, bounds.zw);
         const int2 texel = int2(sampleUv * extra.x);
         const float stored = DIRECT_LIGHTING_SHADOW_ATLAS.Load(int3(texel, 0));
-        sum += SubsurfaceOpticalDepth(stored, receiver, extinction, transmission.normalScale);
+        sum += SubsurfaceOpticalDepth(stored, receiver, extinction, transmission.normalScale, 1.0);
     }
 
     const float encoded = 1.0 - (sum / float(SubsurfaceTransmissionSampleCount)) / SubsurfaceMaxTransmissionProfileDistance;
     return lerp(1.0, encoded * encoded, light.shadowFade);
+}
+
+// point 광원의 부호화 광학 깊이다(UE CalculateEncodedOpticalDepth 점광원판 — TransmissionThickness.ush:171–223,
+// 32.7절 RS9b2c2). 편향 위치(광원 상대 − N × NS)의 중심 면 축 거리 × invRadius가 수신 깊이이고, 표본 5개
+// (DiscSamples5 × 1/면 해상도 — 칸 7 x)는 방향마다 면을 다시 골라 저장 깊이를 point Load해 축 거리 × invRadius로
+// 되돌린다. 소광 = ExtinctionScale × 10 / invRadius, NoL = saturate(−L·N), 제곱·fade 없음. 반경 밖·배치되지 않은
+// 면은 1(od 0)이다.
+float PointLightOpticalDepth(ForwardLight light, float3 P, float3 N, ForwardProfileTransmission transmission) {
+    const float3 toLight = light.position - P;
+    const float distance = length(toLight);
+    float encoded = 1.0;
+    const uint centerBase = light.shadowFirst + PointShadowFace(-toLight) * ShadowViewFloat4Count;
+    if (distance * light.invRadius < 1.0 && distance > 0.0 && DIRECT_LIGHTING_LIGHT_DATA[centerBase + 6u].w > 0.0) {
+        const float3 d = toLight / distance;
+        const float3 biased = light.position - toLight - N * transmission.normalScale;
+        const float4x4 centerToClip =
+            float4x4(DIRECT_LIGHTING_LIGHT_DATA[centerBase], DIRECT_LIGHTING_LIGHT_DATA[centerBase + 1u],
+                     DIRECT_LIGHTING_LIGHT_DATA[centerBase + 2u], DIRECT_LIGHTING_LIGHT_DATA[centerBase + 3u]);
+        const float sceneDepth = mul(float4(biased, 1.0), centerToClip).w * light.invRadius;
+        const float3 crossAxis =
+            abs(d.z) > SubsurfacePointAxisParallelLimit ? float3(1.0, 0.0, 0.0) : float3(0.0, 0.0, 1.0);
+        const float3 side = normalize(cross(d, crossAxis));
+        const float3 up = cross(side, d);
+        const float invResolution = DIRECT_LIGHTING_LIGHT_DATA[centerBase + 7u].x;
+        const float extinction =
+            transmission.params.extinctionScale * SubsurfacePointExtinctionScale / light.invRadius;
+        const float NoL = saturate(dot(-d, N));
+        float sum = 0.0;
+        for (uint index = 0u; index < SubsurfacePointTransmissionSampleCount; ++index) {
+            const float2 offset = SubsurfacePointTransmissionDisk[index] * invResolution;
+            // UE 방향(표본 → 광원 쪽)의 반대 — Rocks 면은 광원 → 표본 방향으로 고른다(32.6.13절).
+            const float3 direction = -(d + side * offset.x + up * offset.y);
+            const uint base = light.shadowFirst + PointShadowFace(direction) * ShadowViewFloat4Count;
+            const float4x4 toClip =
+                float4x4(DIRECT_LIGHTING_LIGHT_DATA[base], DIRECT_LIGHTING_LIGHT_DATA[base + 1u],
+                         DIRECT_LIGHTING_LIGHT_DATA[base + 2u], DIRECT_LIGHTING_LIGHT_DATA[base + 3u]);
+            const float4 clip = mul(float4(light.position + direction, 1.0), toClip);
+            const float4 parameters = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
+            const float4 mapping = DIRECT_LIGHTING_LIGHT_DATA[base + 4u];
+            const float4 bounds = DIRECT_LIGHTING_LIGHT_DATA[base + 5u];
+            const float4 extra = DIRECT_LIGHTING_LIGHT_DATA[base + 8u];
+            const float2 ndc = clip.xy / clip.w;
+            const float2 uv =
+                clamp(float2(ndc.x * mapping.x + mapping.y, ndc.y * mapping.z + mapping.w), bounds.xy, bounds.zw);
+            const float stored = DIRECT_LIGHTING_SHADOW_ATLAS.Load(int3(int2(uv * extra.x), 0));
+            const float shadowDepth = (parameters.y + stored / parameters.z) * light.invRadius;
+            sum += SubsurfaceOpticalDepth(shadowDepth, sceneDepth, extinction, transmission.normalScale, NoL);
+        }
+
+        encoded = 1.0 - (sum / float(SubsurfacePointTransmissionSampleCount)) / SubsurfaceMaxTransmissionProfileDistance;
+    }
+
+    return encoded;
 }
 #endif
 
@@ -875,7 +944,7 @@ float2 ShadowViewVisibility(uint base, float3 P, ForwardLight light, float NoL, 
 // 1로 사라진다. point는 주축으로 면을 고르고 SSS 값은 표면 그림자다(UE MainOnePassPointLightPS — point 광원
 // SSS 그림자 없음, ShadowProjectionPixelShader.usf:564–566). 면 순서 −X, +X, −Y, +Y, −Z, +Z. opticalDepth면
 // (directional·spot profile 투과 — 32.6.19절) y는 부호화 광학 깊이이고 단 선택·섞기는 같다.
-float2 ForwardLightShadow(ForwardLight light, float3 P, float viewDepth, float NoL, float subsurfaceDensity,
+float2 ForwardLightShadow(ForwardLight light, float3 P, float3 N, float viewDepth, float NoL, float subsurfaceDensity,
                           ForwardProfileTransmission transmission, bool opticalDepth) {
     if (light.shadowCount == 0u) {
         return float2(1.0, 1.0);
@@ -907,20 +976,16 @@ float2 ForwardLightShadow(ForwardLight light, float3 P, float viewDepth, float N
             shadow = lerp(shadow, next, blend);
         }
     } else if (light.kind == ForwardLightKindPoint) {
-        const float3 direction = P - light.position;
-        const float3 magnitude = abs(direction);
-        uint face;
-        if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) {
-            face = direction.x > 0.0 ? 1u : 0u;
-        } else if (magnitude.y >= magnitude.z) {
-            face = direction.y > 0.0 ? 3u : 2u;
-        } else {
-            face = direction.z > 0.0 ? 5u : 4u;
-        }
-
+        const uint face = PointShadowFace(P - light.position);
         shadow.x = ShadowViewPcfVisibility(light.shadowFirst + face * ShadowViewFloat4Count, P, light, NoL,
                                         ShadowNoSubsurfaceDensity).x;
         shadow.y = shadow.x;
+#if DIRECT_LIGHTING_TRANSMISSION
+        // profile 투과는 광학 깊이다(UE MainOnePassPointLightPS USE_TRANSMISSION — 32.7절).
+        if (opticalDepth) {
+            shadow.y = PointLightOpticalDepth(light, P, N, transmission);
+        }
+#endif
     } else {
         shadow = ShadowViewVisibility(light.shadowFirst, P, light, NoL, subsurfaceDensity, transmission, opticalDepth);
     }
@@ -943,8 +1008,8 @@ float ForwardSubsurfaceShadowDensity(ShadingParameters shading) {
 // 광원의 표면 그림자 항은 ambientOcclusion(UE SurfaceShadow 시작값 — Deferred는 화면 AO, Forward는 1)이고 SSS 항은
 // 1이다. gbufferAo는 GBuffer AO(Subsurface back scatter)다. profileLobes는 SubsurfaceProfile 반사 lobe
 // (ForwardSubsurfaceProfileLobes — 픽셀마다 한 번), profileTransmission은 profile 투과 값
-// (ForwardSubsurfaceProfileTransmission — 픽셀마다 한 번)이다. 투과는 투과 광원 ∧ point가 아님(RS9b2c2 전까지 point는
-// 0 — 32.6.19절)일 때만 그림자 y를 부호화 광학 깊이로 바꾸고 투과 항을 만든다.
+// (ForwardSubsurfaceProfileTransmission — 픽셀마다 한 번)이다. 투과는 투과 광원(32.6.19절, point는 32.7절)일 때만
+// 그림자 y를 부호화 광학 깊이로 바꾸고 투과 항을 만든다.
 LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters shading, float3 P, float3 N, float3 V,
                                 float viewDepth, float ambientOcclusion, float gbufferAo,
                                 SubsurfaceProfileLobes profileLobes, ForwardProfileTransmission profileTransmission) {
@@ -990,11 +1055,10 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     const ForwardAreaLight area = MakeForwardAreaLight(toLight, light, bxdfNormal, shading.roughness, inverseSquared);
     // x = 표면 그림자(UE SurfaceShadow), y = SSS 그림자(UE TransmissionShadow·TransmittanceOrOpticalThickness). 수신자
     // bias의 NoL은 위 법선이다(UE 그림자 투영은 GBufferData.WorldNormal).
-    const bool transmissionActive =
-        profileTransmission.enabled && light.transmission && light.kind != ForwardLightKindPoint;
+    const bool transmissionActive = profileTransmission.enabled && light.transmission;
     float2 shadow = float2(ambientOcclusion, 1.0);
     if (light.castsShadows) {
-        shadow = ForwardLightShadow(light, P, viewDepth, saturate(dot(N, normalize(toLight))),
+        shadow = ForwardLightShadow(light, P, N, viewDepth, saturate(dot(N, normalize(toLight))),
                                     ForwardSubsurfaceShadowDensity(shading), profileTransmission, transmissionActive);
     }
 

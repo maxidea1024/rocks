@@ -216,8 +216,9 @@ ROCKS_RENDERER_API bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const
 // atlas uv 사상 (u 배율, u offset, v 배율, v offset — uv = clip.xy/w·배율 + offset), 5 표본 uv
 // clamp 사각형 (안쪽 영역 — u min, v min, u max, v max), 6 (directional 1·local 0, near, 1/(far −
 // near), 전이 배율 1/TransitionSize — 배치되지 않으면 0), 7 단 분할 (splitNear, splitFar,
-// fadePlane, fadeLength — cascade만, 배치되지 않아도 채운다), 8 (atlas 한 변, 역수, Deferred 수신자
-// bias lerp 하한 z, 0).
+// fadePlane, fadeLength — cascade만, 배치되지 않아도 채운다 — 배치된 local view는 (1/안쪽 해상도,
+// 0, 0, 0): point 투과 표본 반경, Renderer 32.7절), 8 (atlas 한 변, 역수, Deferred 수신자 bias lerp
+// 하한 z, 0).
 inline constexpr uint32 ShadowViewFloat4Count = 9;
 
 // Deferred 수신자 bias의 lerp 하한(UE GetShaderReceiverDepthBias — 1 − clamp(bias, 0,

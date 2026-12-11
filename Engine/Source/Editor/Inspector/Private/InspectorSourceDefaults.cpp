@@ -20,6 +20,11 @@ namespace {
 // 붙여넣기 범위 이름이다(UE SDetailSingleItemRow "Paste Property"와 같다).
 constexpr StringView InspectorPasteTitle = "Paste Property";
 
+// 객체 구획 행의 되돌리기·붙여넣기 범위 이름 앞이다(UE "Reset Location"·"Paste Location" — 29장
+// ST6d 세부 3).
+constexpr StringView InspectorResetTitlePrefix = "Reset ";
+constexpr StringView InspectorPasteTitlePrefix = "Paste ";
+
 // 값 글자 하나의 inline byte 수다(복사 글자 — 대부분의 단일 값이 들어간다).
 constexpr usize InspectorCopyInlineBytes = 128;
 
@@ -99,31 +104,35 @@ void InspectorSource::ReadDefaults() noexcept {
     Array<PropertyPathBuffer> changed(allocator_);
     ErrorCode firstError = ErrorCode::None;
     uint32 failed = 0;
-    for (const ObjectHandle target : targets_) {
-        auto baseline = AcquireObjectBaseline(registry, access, target,
-                                              ClassDefaultsConfiguration::Editor, allocator_);
-        if (!baseline) {
-            firstError = firstError == ErrorCode::None ? baseline.Error() : firstError;
-            ++failed;
-            continue;
-        }
+    // 묶음마다 그 대상의 기준과 견준다(구획 행은 구획 객체 기준 — UE Reset Location도 루트 구성
+    // 요소 archetype이다, 29장 ST6d 세부 3).
+    for (uint32 group = 0; group <= groups_.Size(); ++group) {
+        for (const ObjectHandle target : TargetsOf(group)) {
+            auto baseline = AcquireObjectBaseline(registry, access, target,
+                                                  ClassDefaultsConfiguration::Editor, allocator_);
+            if (!baseline) {
+                firstError = firstError == ErrorCode::None ? baseline.Error() : firstError;
+                ++failed;
+                continue;
+            }
 
-        // 레코드 없는 타입은 되돌릴 기준이 없다(세부 4 — 다름 판정에서 빠진다).
-        if (!baseline.Value().baseline.present) {
-            continue;
-        }
+            // 레코드 없는 타입은 되돌릴 기준이 없다(세부 4 — 다름 판정에서 빠진다).
+            if (!baseline.Value().baseline.present) {
+                continue;
+            }
 
-        if (auto found = FindChangedFields(registry, access, target, baseline.Value().baseline,
-                                           allocator_, changed);
-            !found) {
-            firstError = firstError == ErrorCode::None ? found.Error() : firstError;
-            ++failed;
-            continue;
-        }
+            if (auto found = FindChangedFields(registry, access, target, baseline.Value().baseline,
+                                               allocator_, changed);
+                !found) {
+                firstError = firstError == ErrorCode::None ? found.Error() : firstError;
+                ++failed;
+                continue;
+            }
 
-        for (InspectorNode& node : table_.nodes) {
-            if (node.resettable && !node.differs) {
-                node.differs = ChangedFieldsTouch(changed.View(), table_.PathOf(node));
+            for (InspectorNode& node : table_.nodes) {
+                if (node.group == group && node.resettable && !node.differs) {
+                    node.differs = ChangedFieldsTouch(changed.View(), table_.PathOf(node));
+                }
             }
         }
     }
@@ -156,8 +165,16 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    const CommandResult result =
-        commands_->ResetToDefault(Header(readRevision_, 0), targets_.View(), table_.PathOf(*node));
+    // 구획 행은 "Reset {이름}"이다(UE "Reset Location" — 29장 ST6d 세부 3).
+    String title(allocator_);
+    if (auto titled = SectionTitle(*node, InspectorResetTitlePrefix, title); !titled) {
+        Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
+                     node->persistId.View(), ErrorCodeName(titled.Error()));
+        return;
+    }
+
+    const CommandResult result = commands_->ResetToDefault(
+        Header(readRevision_, 0), TargetsOf(*node), table_.PathOf(*node), title.View());
     // 다시 읽기(AfterCommand)는 표를 다시 짓지 않아 node가 유효하다 — 원소 수·모양이 바뀌었으면
     // 그 뒤에 짓는다(격자가 hook 뒤 Refresh한다).
     AfterCommand(*node, result, "reset");
@@ -287,9 +304,24 @@ void InspectorSource::OnPaste(uint64 key) noexcept {
         return;
     }
 
+    // 구획 행은 "Paste {이름}"이다(UE "Paste Location").
+    String title(allocator_);
+    auto section = SectionTitle(node, InspectorPasteTitlePrefix, title);
+    Result<void> titled =
+        section ? Result<void>::Success() : Result<void>::Failure(section.Error());
+    if (section && !section.Value()) {
+        titled = title.TryAssign(InspectorPasteTitle);
+    }
+
+    if (!titled) {
+        Log::Warning(LogInspector, "The Inspector could not paste into {Field} ({Error})",
+                     node.persistId.View(), ErrorCodeName(titled.Error()));
+        return;
+    }
+
     const CommandResult result =
-        commands_->SetProperty(Header(readRevision_, 0), targets_.View(), table_.PathOf(node),
-                               value, nullptr, InspectorPasteTitle);
+        commands_->SetProperty(Header(readRevision_, 0), TargetsOf(node), table_.PathOf(node),
+                               value, nullptr, title.View());
     AfterCommand(node, result, "paste into");
 }
 

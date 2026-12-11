@@ -1042,6 +1042,9 @@ struct LoadedContent {
     // 프로젝트 쿠킹 매니페스트의 ClearCoat 아래 법선 설정이다(Renderer 32.4절 RS9a2 — 렌더러
     // RendererGpuDesc에 그대로 넘긴다).
     bool clearCoatBottomNormal = false;
+    // 내장 자원 팩(엔진 렌더 자원 — 렌더러 GPU desc의 noise 시스템 텍스처 출처,
+    // Renderer 21.13절)이다.
+    const render::BuiltinResources* builtins = nullptr;
 };
 
 material::MaterialTextureExtent TextureExtentOf(void* user,
@@ -1833,6 +1836,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = depthPrepass;
     gpuDesc.dbufferDecals = out.dbufferDecals;
@@ -3043,6 +3047,7 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
@@ -3284,6 +3289,7 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
@@ -3476,14 +3482,18 @@ const SceneInstance SubsurfaceProfileCubes[SubsurfaceProfileCubeCount] = {
     {Shape::Cube, TestMaterial::ProfileTranslucent,
      Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
            SubsurfaceTranslucentHighlightRotation, Vec3d(650.0, 0.0, 0.0))}};
-// 장면 I 투과 프레임의 얇은 profile 판(32.6.19절 RS9b2c1 — 큐브 다섯 뒤 instance)이다.
-const SceneInstance SubsurfaceTransmissionPlateInstance{
-    Shape::Cube, TestMaterial::ProfileSkinDefault,
-    Place(Vec3d(SubsurfaceTransmissionPlateScale[0], SubsurfaceTransmissionPlateScale[1],
-                SubsurfaceTransmissionPlateScale[2]),
-          SubsurfaceTransmissionPlateRotation(),
-          Vec3d(SubsurfaceTransmissionPlatePosition[0], SubsurfaceTransmissionPlatePosition[1],
-                SubsurfaceTransmissionPlatePosition[2]))};
+// 장면 I 투과 프레임의 얇은 profile 판(32.6.19절·32.7절 — 큐브 다섯 뒤 instance,
+// M_ProfileSkinDefault)의 경우마다 배치다.
+SceneInstance SubsurfaceTransmissionPlateInstance(uint32 transmissionCase) noexcept {
+    return SceneInstance{
+        Shape::Cube, TestMaterial::ProfileSkinDefault,
+        Place(Vec3d(SubsurfaceTransmissionPlateThickness(transmissionCase),
+                    SubsurfaceTransmissionPlateExtent, SubsurfaceTransmissionPlateExtent),
+              SubsurfaceTransmissionPlateRotation(transmissionCase),
+              Vec3d(SubsurfaceTransmissionPlatePosition[0], SubsurfaceTransmissionPlatePosition[1],
+                    SubsurfaceTransmissionPlatePosition[2]))};
+}
+
 static_assert(SubsurfaceTransmissionInstanceCount <= ShadingModelInstanceCount,
               "the transmission plate fits the scene G instance table");
 
@@ -3527,9 +3537,15 @@ constexpr uint64 ShadingModelIndirectFrame = FirstFrame + 5;
 constexpr uint64 ShadingModelTransmissionSetupFrame = FirstFrame + 6;
 constexpr uint64 ShadingModelTransmissionFrame = FirstFrame + 7;
 constexpr uint64 ShadingModelTransmissionOffFrame = FirstFrame + 8;
+// 장면 I만: spot·point 투과 프레임(32.7절 RS9b2c2)이다 — 광원을 바꾸고 판을 그 배치로 옮긴 다음
+// 프레임에 읽는다.
+constexpr uint64 ShadingModelSpotSetupFrame = FirstFrame + 9;
+constexpr uint64 ShadingModelSpotFrame = FirstFrame + 10;
+constexpr uint64 ShadingModelPointSetupFrame = FirstFrame + 11;
+constexpr uint64 ShadingModelPointFrame = FirstFrame + 12;
 // 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
 // 재합성 자리, 픽셀은 대조하지 않는다).
-constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 9;
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 13;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
@@ -3736,12 +3752,41 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     // 월드가 없는 화면은 설정을 읽지 않으므로 표본 채널을 직접 준다(32.6.12절 — 장면 I atlas 기준).
     renderer.SetSubsurfaceSamplingChannel(SubsurfaceProfileSceneChannel);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
     Check(opened, "the scene G renderer opens with its material context");
+    // 머티리얼 noise 시스템 텍스처(Renderer 21.13절): 문맥이 팩 텍스처에 이은 handle을 갖고, 팩이
+    // 없는 렌더러는 문맥 설치가 실패한다(음성 — 장면 G 실행에서 한 번).
+    if (opened) {
+        const render::RendererGpu::SystemTextureHandles system = gpu.SystemTextures();
+        auto gradient = handles.Texture(system.perlinNoiseGradient);
+        auto volume = handles.Texture(system.perlinNoise3D);
+        Check(content.builtins != nullptr && gradient && volume &&
+                  gradient.Value() ==
+                      content.builtins->Texture(render::BuiltinTexture::PerlinGradient2D) &&
+                  volume.Value() ==
+                      content.builtins->Texture(render::BuiltinTexture::PerlinGradient3D),
+              "the material context binds the builtin noise system textures");
+    }
+
+    if (opened && out.kind == ShadingModelSceneKind::ShadingModels) {
+        render::Renderer bareRenderer(allocator, desc);
+        render::RendererGpu bare(allocator, bareRenderer, render::RendererGpuDesc{});
+        const bool bareOpened = bare.Open(engineShaders, &projectShaders, slots).IsOk();
+        auto installed = bareOpened ? bare.InstallMaterialContext(handles)
+                                    : Result<void>::Failure(ErrorCode::NotReady);
+        Check(bareOpened && !installed && installed.Error() == ErrorCode::InvalidArgument,
+              "a renderer without the builtin resource pack refuses the material context");
+        Array<render::RenderHandle> bareClosed(allocator);
+        bare.Close(device, bareClosed);
+        for (const render::RenderHandle handle : bareClosed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -3782,33 +3827,47 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             render::RenderLightUpdate{lightIds[index], ShadingModelLight(index, true)};
     }
 
-    // 장면 I 투과 프레임(32.6.19절 RS9b2c1)의 판 instance(큐브 뒤 번호)와 투과 directional(앞
-    // 광원들 뒤 번호 — sky 프레임이 앞 광원을 뺐다)이다.
+    // 장면 I 투과 프레임(32.6.19절 RS9b2c1·32.7절 RS9b2c2)의 판 instance(큐브 뒤 번호 — 경우마다
+    // 배치를 옮긴다)와 경우마다의 투과 광원(앞 광원들 뒤 번호 — sky 프레임이 앞 광원을 뺐다)이다.
     const uint32 plateIndex = static_cast<uint32>(cubes.Size());
+    const render::RenderInstanceId plateId{SlotHandle{plateIndex, 1}};
     render::RenderInstanceAdd plateAdd;
+    render::RenderInstanceTransform plateMoves[TransmissionCaseCount];
     render::RenderMaterialId plateSection =
-        MaterialIdOf(SubsurfaceTransmissionPlateInstance.material);
+        MaterialIdOf(SubsurfaceTransmissionPlateInstance(TransmissionCaseDirectional).material);
+    render::RenderLightAdd transmissionLightAdds[TransmissionCaseCount];
+    render::RenderLightId transmissionLightIds[TransmissionCaseCount];
     if (profileScene) {
-        plateAdd.id = render::RenderInstanceId{SlotHandle{plateIndex, 1}};
-        plateAdd.desc.mesh = meshAdd.id;
-        plateAdd.desc.localToWorld = SubsurfaceTransmissionPlateInstance.localToWorld;
-        plateAdd.desc.actorWorldPosition =
-            SubsurfaceTransmissionPlateInstance.localToWorld.GetTranslation();
-        plateAdd.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
-        plateAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&plateSection, 1);
-        out.transmissionLight = SubsurfaceTransmissionLight(true);
-        for (uint32 index = 0; index < cubes.Size(); ++index) {
-            out.transmissionInstances[index] = cubes[index].localToWorld;
+        for (uint32 transmissionCase = 0; transmissionCase < TransmissionCaseCount;
+             ++transmissionCase) {
+            SubsurfaceTransmissionCase& transmission = out.transmissionCases[transmissionCase];
+            transmission.plate = SubsurfaceTransmissionPlateInstance(transmissionCase).localToWorld;
+            transmission.light = SubsurfaceTransmissionLight(
+                transmissionCase, transmission.plate.GetTranslation(), true);
+            plateMoves[transmissionCase] = render::RenderInstanceTransform{
+                plateId, transmission.plate, transmission.plate.GetTranslation(), true};
+            transmissionLightIds[transmissionCase] =
+                render::RenderLightId{SlotHandle{ShadingModelLightCount + transmissionCase, 1}};
+            transmissionLightAdds[transmissionCase] =
+                render::RenderLightAdd{transmissionLightIds[transmissionCase], transmission.light};
         }
 
-        out.transmissionInstances[SubsurfaceTransmissionPlate] =
-            SubsurfaceTransmissionPlateInstance.localToWorld;
+        plateAdd.id = plateId;
+        plateAdd.desc.mesh = meshAdd.id;
+        plateAdd.desc.localToWorld = out.transmissionCases[TransmissionCaseDirectional].plate;
+        plateAdd.desc.actorWorldPosition = plateAdd.desc.localToWorld.GetTranslation();
+        plateAdd.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        plateAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&plateSection, 1);
+        for (uint32 index = 0; index < cubes.Size(); ++index) {
+            out.transmissionCubes[index] = cubes[index].localToWorld;
+        }
     }
 
-    const render::RenderLightId transmissionLightId{SlotHandle{ShadingModelLightCount, 1}};
-    const render::RenderLightAdd transmissionLightAdd{transmissionLightId, out.transmissionLight};
-    const render::RenderLightUpdate transmissionLightOff{transmissionLightId,
-                                                         SubsurfaceTransmissionLight(false)};
+    const render::RenderLightUpdate transmissionLightOff{
+        transmissionLightIds[TransmissionCaseDirectional],
+        SubsurfaceTransmissionLight(
+            TransmissionCaseDirectional,
+            out.transmissionCases[TransmissionCaseDirectional].plate.GetTranslation(), false)};
 
     render::RenderSkyLightDesc sky = SceneESkyLight();
     out.skyColor = sky.color;
@@ -3910,10 +3969,21 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.skyLightChanged = true;
             packet.changes.skyLight = render::RenderSkyLightDesc{};
             packet.changes.adds = Span<const render::RenderInstanceAdd>(&plateAdd, 1);
-            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&transmissionLightAdd, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(
+                &transmissionLightAdds[TransmissionCaseDirectional], 1);
         } else if (frame == ShadingModelTransmissionOffFrame) {
             packet.changes.lightUpdates =
                 Span<const render::RenderLightUpdate>(&transmissionLightOff, 1);
+        } else if (frame == ShadingModelSpotSetupFrame || frame == ShadingModelPointSetupFrame) {
+            // 앞 경우의 광원을 빼고 이 경우의 광원을 더하고 판을 그 배치로 옮긴다(32.7절).
+            const uint32 next =
+                frame == ShadingModelSpotSetupFrame ? TransmissionCaseSpot : TransmissionCasePoint;
+            packet.changes.lightRemoves =
+                Span<const render::RenderLightId>(&transmissionLightIds[next - 1], 1);
+            packet.changes.lightAdds =
+                Span<const render::RenderLightAdd>(&transmissionLightAdds[next], 1);
+            packet.changes.transforms =
+                Span<const render::RenderInstanceTransform>(&plateMoves[next], 1);
         } else if (frame == ShadingModelPassOrderFrame) {
             packet.changes.fogChanged = true;
             packet.changes.fog = SceneEFog();
@@ -3929,8 +3999,15 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle exported[ShadingModelExportCount] = {};
+        // 투과 경우를 읽는 프레임(TransmissionCase* — 아니면 TransmissionCaseCount)과 directional
+        // 끔 프레임이다.
+        const uint32 transmissionCase = frame == ShadingModelTransmissionFrame
+                                            ? TransmissionCaseDirectional
+                                        : frame == ShadingModelSpotFrame  ? TransmissionCaseSpot
+                                        : frame == ShadingModelPointFrame ? TransmissionCasePoint
+                                                                          : TransmissionCaseCount;
         const bool transmissionFrame =
-            frame == ShadingModelTransmissionFrame || frame == ShadingModelTransmissionOffFrame;
+            transmissionCase != TransmissionCaseCount || frame == ShadingModelTransmissionOffFrame;
         const bool exportFrame = frame == ShadingModelDirectFrame ||
                                  frame == ShadingModelShadowedFrame ||
                                  frame == ShadingModelIndirectFrame || transmissionFrame;
@@ -3991,45 +4068,46 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                             (setup.placed && setup.kind == render::ShadowViewKind::Cascade);
                     }
                 } else if (transmissionFrame) {
-                    // 투과 켬 프레임(32.6.19절): 판까지 넣은 CPU 기하, 셰이더가 읽는 광원
-                    // 데이터(산란 끔·켬 Deferred view), 그림자 view 설정을 복사한다.
-                    if (frame == ShadingModelTransmissionFrame) {
+                    // 투과 켬 프레임(32.6.19절·32.7절): 판까지 넣은 CPU 기하, 셰이더가 읽는 광원
+                    // 데이터(산란 끔·켬 Deferred view), 그림자 view 설정을 그 경우에 복사한다.
+                    if (transmissionCase != TransmissionCaseCount) {
+                        SubsurfaceTransmissionCase& transmission =
+                            out.transmissionCases[transmissionCase];
                         SceneInstance instances[SubsurfaceTransmissionInstanceCount];
                         for (uint32 index = 0; index < cubes.Size(); ++index) {
                             instances[index] = cubes[index];
                         }
 
                         instances[SubsurfaceTransmissionPlate] =
-                            SubsurfaceTransmissionPlateInstance;
+                            SubsurfaceTransmissionPlateInstance(transmissionCase);
                         out.transmissionView = renderer.Views()[ShadingModelDeferredView].view;
                         out.transmissionViewIndex[SubsurfaceTransmissionScatterOff] =
                             SubsurfaceScatterOffView;
                         out.transmissionViewIndex[SubsurfaceTransmissionScatterOn] =
                             ShadingModelDeferredView;
-                        bool copied = out.transmissionPixels.TryResize(pixels).IsOk();
+                        bool copied = transmission.pixels.TryResize(pixels).IsOk();
                         if (copied) {
                             ReferenceShadingModelPixels(
                                 out.transmissionView,
                                 Span<const SceneInstance>(instances,
                                                           SubsurfaceTransmissionInstanceCount),
-                                out.transmissionLight.direction, out.transmissionPixels);
+                                transmission.light.direction, transmission.pixels);
                         }
 
                         for (uint32 view = 0; copied && view < SubsurfaceTransmissionDeferredViews;
                              ++view) {
                             const auto& data = renderer.Views()[out.transmissionViewIndex[view]]
                                                    .lightGrid.forwardLightData;
-                            copied = out.transmissionLightData[view].TryResize(data.Size()).IsOk();
+                            copied = transmission.lightData[view].TryResize(data.Size()).IsOk();
                             for (usize index = 0; copied && index < data.Size(); ++index) {
-                                out.transmissionLightData[view][index] = data[index];
+                                transmission.lightData[view][index] = data[index];
                             }
                         }
 
                         const auto& shadowViews = renderer.Shadows().views;
-                        copied =
-                            copied && out.transmissionShadowViews.TryResize(shadowViews.Size());
+                        copied = copied && transmission.shadowViews.TryResize(shadowViews.Size());
                         for (usize index = 0; copied && index < shadowViews.Size(); ++index) {
-                            out.transmissionShadowViews[index] = shadowViews[index];
+                            transmission.shadowViews[index] = shadowViews[index];
                         }
 
                         Check(copied, "scene I transmission CPU data copies");
@@ -4088,8 +4166,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                        ReadExported(device, handles, exported[ShadingModelExportDeferred],
                                     colorBytes, out.shadowedDeferred);
             } else if (transmissionFrame) {
-                Array<uint8>* targets = frame == ShadingModelTransmissionFrame
-                                            ? out.transmissionOn
+                Array<uint8>* targets = transmissionCase != TransmissionCaseCount
+                                            ? out.transmissionCases[transmissionCase].on
                                             : out.transmissionOff;
                 read = ReadExported(device, handles, exported[ShadingModelExportForward],
                                     colorBytes, targets[TransmissionTargetForward]) &&
@@ -4099,8 +4177,13 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                     colorBytes, targets[TransmissionTargetScatterLit]) &&
                        ReadExported(device, handles, exported[ShadingModelExportScatterFinal],
                                     colorBytes, targets[TransmissionTargetScatterFinal]);
-                out.transmissionPresent =
-                    read && (frame == ShadingModelTransmissionFrame || out.transmissionPresent);
+                // 경우는 켬 프레임을 읽으면 있다(directional은 끔 프레임까지 — 끔이 켬 뒤다).
+                if (transmissionCase != TransmissionCaseCount) {
+                    out.transmissionCases[transmissionCase].present = read;
+                } else {
+                    out.transmissionCases[TransmissionCaseDirectional].present =
+                        out.transmissionCases[TransmissionCaseDirectional].present && read;
+                }
             } else {
                 read = ReadExported(device, handles, exported[ShadingModelExportForward],
                                     colorBytes, out.indirectForward) &&
@@ -4301,6 +4384,7 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
     desc.gpuSceneCapacity = 64;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = false;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -7402,6 +7486,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
         if (assets != nullptr) {
             AssetManager& manager = assets->Manager();
             LoadedContent content(allocator);
+            content.builtins = &resources.Builtins();
             Array<AssetLease> leases(allocator);
             const auto load = [&](AssetId id, TypeId type) noexcept -> const AssetLease* {
                 AssetRequest request;

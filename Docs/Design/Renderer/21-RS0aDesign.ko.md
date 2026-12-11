@@ -241,3 +241,24 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 - **depth prepass는 경로·프로필 선택이다(결정).** 데스크톱은 늘 켠다(HZB, base pass 깊이 쓰기 없음 — UE `CF_DepthNearOrEqual`, early pass 마스크 머티리얼은 `Equal` — 5.1절·23.5절 개정 31). TBDR GPU는 하드웨어 숨은 면 제거(HSR·FPK)가 있어 prepass가 정점 일만 두 번 하게 되므로, UE 모바일은 기본으로 끈다(`r.Mobile.EarlyZPass` 기본 0 — `Renderer/Private/RendererScene.cpp:157`). Rocks도 모바일 프로필의 Forward+는 기본 prepass 없음으로 둔다. 그때 base pass는 깊이 `GreaterEqual` 쓰기이고, HZB는 base pass 깊이에서 만든다. 마스크 머티리얼만 prepass에 남기는 선택(UE `DDM_MaskedOnly`)도 같은 설정의 값으로 둔다. **RS0a 코드는 prepass 유무를 인자로 받는다**(base pass 깊이 상태·HZB 원천이 그 값을 따른다). 모바일 기본값과 측정은 RS1(Forward+)과 Android 프로필(SH6)에서 정한다.
 - **메모리 없는 attachment(요구 RQ24).** 패스 밖으로 내용을 내보내지 않는 attachment(MSAA 색·깊이 중간값, 단일 pass 안의 GBuffer)는 메모리를 잡지 않는다: Vulkan `TRANSIENT_ATTACHMENT` 용도 + `LAZILY_ALLOCATED` 메모리, Metal `MTLStorageModeMemoryless`(UE `TexCreate_Memoryless` — `RHI/Public/RHIDefinitions.h:1116`). D3D·데스크톱에서는 일반 텍스처다. RenderBase GX13와 함께 장치 텍스처 용도 비트로 둔다.
 - **대역폭 측정.** 타일 flush·reload 횟수와 대역폭은 실기기에서 잰다(Android 단계 측정 목록에 넣는다).
+
+### 21.13 noise 시스템 텍스처 연결(MPQ-NoiseTexture, 2026-12-11, 개정 196)
+
+RenderBase 11.5절이 만든 noise 시스템 텍스처 둘(`BuiltinTexture::PerlinGradient2D` 128², `PerlinGradient3D` 16³)을 머티리얼 셰이더가 읽게 묶는다. 머티리얼 선행 `MPQ-NoiseTexture`(MaterialSystem 6.13절 — Noise 노드 LUT 함수 SimplexTex·GradientTex·GradientTex3D)를 푼다. UE는 View uniform buffer의 `PerlinNoiseGradientTexture`·`PerlinNoise3DTexture`로 묶는다(`R/SceneRendering.cpp:1279–1295`, `SH/Random.ush:412–419, 460`). 결정은 권장안으로 확정했다.
+
+- **공유 자원 구조체.** `SystemTextureResources`(RendererShaders — 상수 없음): `perlinNoiseGradient`(`ShaderTexture2D` — UE `PerlinNoiseGradientTexture`), `perlinNoise3D`(`ShaderTexture3D` — UE `PerlinNoise3DTexture`)다. `MeshPassParameters`가 멤버 이름 `systemTextures`로 포함한다. HLSL 이름은 `systemTextures_perlinNoiseGradient`·`systemTextures_perlinNoise3D`, 짝 샘플러는 `…Sampler`다. 샘플러 값은 텍스처 desc 기본(결정 R12 — 2D point·wrap, 3D bilinear·wrap, RenderBase 11.5절 3항)이다. 셰이더가 쓰지 않으면 바인딩 layout이 걸러 비용이 없다(RenderBase 9.6절).
+  - 버린 대안: `View` slot — 공유 상수 slot은 자원을 담지 못한다(15.2절). 메시 pass만 머티리얼 코드를 돌리므로 메시 pass 구조체가 포함하는 것으로 충분하다.
+- **머티리얼 쪽 이름.** `MaterialPassSupply.rsh`가 `MaterialPassPerlinNoiseGradientTexture`·`…Sampler`, `MaterialPassPerlinNoise3DTexture`·`…Sampler`를 정의한다(위 HLSL 이름). LUT 함수 원문(`MaterialNoise.rsh`)과 번역·`MPQ-NoiseTexture` 해제는 머티리얼 세션 몫이다(21.9절 경계 — 렌더러는 이름과 바인딩까지).
+- **텍스처 출처.** `RendererGpuDesc::builtinResources`(내장 자원 팩 — 렌더러보다 오래 산다)다. `RendererGpu::Open`이 handle 둘을 예약해 팩 텍스처에 잇는다(`BindTexture` + 아무것도 하지 않는 retire sink — 수명은 팩 주인). `Close`가 handle을 retire한다. 팩이 없거나 준비 전이면 `Open`이 실패한다(`InvalidArgument`·`NotReady`, 영어 이유 — 조용한 대체 없음). 버린 대안: 렌더러가 따로 만든 텍스처(RenderBase 11.5절 1항이 버린 안).
+- **바인딩.** 메시 pass 파라미터를 채우는 모든 자리(depth·base·velocity·투명·굴절·decal·그림자 머티리얼·capture)가 그래프마다 한 번 import한 두 텍스처를 넣는다(공용 함수 하나).
+- **시험.**
+  - EngineTests: `MeshPassParameters` 생성 layout에 두 텍스처와 짝 샘플러가 있다.
+  - Sandbox self-test: 팩 없는 `Open`이 실패한다(음성). 장면 하나를 그린 뒤 두 handle이 Ready이고 팩 텍스처와 같은 장치 텍스처를 가리킨다.
+  - 셰이더 쪽 값 대조(LUT noise 머티리얼 렌더)는 머티리얼 세션이 LUT를 번역한 뒤 그 시험에 둔다.
+
+**구현 기록(개정 197).**
+
+- `SystemTextureResources`·`MeshPassParameters::systemTextures`(RendererShaderParameters.h), `MaterialPassSupply.rsh` 이름 넷(`MaterialPassPerlinNoiseGradientTexture`·`…Sampler`·`MaterialPassPerlinNoise3DTexture`·`…Sampler`).
+- `RendererGpuDesc::builtinResources`. `InstallMaterialContext`가 handle 둘을 예약해 팩 텍스처에 잇는다(retire sink는 아무것도 하지 않는다 — 수명은 팩 주인). `Close`가 handle을 retired로 돌려준다. `SystemTextures()`가 handle을 낸다(시험). `AddScenePasses`가 공용 메시 pass 파라미터에 import한다(모든 메시 pass·decal이 이 구조체를 복사한다).
+- 팩을 넘기는 곳: Sandbox `ScreenRenderer`(엔진 렌더 자원의 팩), 머티리얼 장면 self-test 다섯 렌더러(`LoadedContent::builtins`).
+- 결과: EngineTests `RendererShaders_MeshPassSystemTextures` 통과, renderer self-test FAIL 0(장치마다 handle이 팩 텍스처를 가리킴, 팩 없는 문맥 설치는 `InvalidArgument` — 음성 Error 로그는 의도), `--engine` 실행 오류 없음.

@@ -60,9 +60,11 @@ struct PrefabPlacementInputs {
 
 // PrefabLevelPlacements에 편집기 sync 몫을 둔다(SetSync — 소멸이 ClearSync). sync는
 // PrefabWorld::CollectInstances(level) 순(지역 instanceGuid 순 — 같은 상태면 같은 저장 byte)으로
-// 인스턴스마다 CapturePrefabPlacement하고, 모두 성공하면 PrefabPlacement 원소를 낸다(추적 항목은
-// 바꾸지 않는다). 한 인스턴스라도 실패하면 그 오류로 sync가 실패한다(저장 실패 — 집합을 조용히
-// 비우지 않는다, out은 그대로). 안전 지점(settled) 전제다 — 저장은 IsSettled 뒤에 부른다.
+// 인스턴스마다 CapturePrefabPlacement하고, 모두 성공하면 PrefabPlacement 원소를 spawn 실패로
+// 보관한 원소(PrefabLevelPlacements::CollectFailed — 원래 byte 그대로, Docs/Design/Prefab
+// 16.6a절)와 instanceGuid 순으로 섞어 낸다(추적 항목은 바꾸지 않는다). 한 인스턴스라도 실패하면 그
+// 오류로 sync가 실패한다(저장 실패 — 집합을 조용히 비우지 않는다, out은 그대로). 안전 지점(settled)
+// 전제다 — 저장은 IsSettled 뒤에 부른다.
 //
 // 새 추가 노드(편집 중 더한 Component 등)의 NodeGuid는 처음 물을 때 무작위로 발급해 기억한다(같은
 // 노드에 같은 값 — PrefabEditSession과 같은 규칙). NodeGuid 출처는 하나여야 한다: 명시 override는
@@ -105,13 +107,14 @@ public:
     }
 
     // sync 몫 한 번이다(World 배치 sync hook이 부르는 것과 같다 — 저장 없이 기록을 미리 보거나
-    // Tryout 복제 전에 쓴다): level의 추적 인스턴스마다 기록한 PrefabPlacement 원소를 out 끝에
-    // 더한다. 하나라도 실패하면 그 오류이고 out은 그대로다. purpose가 Save(레벨 에셋에 쓸 기록)면
-    // 추가 중첩(NestedInstance)이 있는 인스턴스를 거부한다 — 레벨 에셋은 추가 중첩을 담지 않는다
-    // (P6-D8, Docs/Design/Prefab 15.29.19절). Tryout은 편집 World와 같은 구성으로 다시 spawn하므로
-    // 받는다. 오류: CollectInstances·fill·CapturePrefabPlacement의 오류, Save인데 추가 중첩이 있음
-    // InvalidArgument(Error 로그 — 진단 코드 PrefabOverridePathInvalid를 로그에 적는다, sync
-    // hook에는 진단 칸이 없다), 할당 실패.
+    // Tryout 복제 전에 쓴다): level의 추적 인스턴스마다 기록한 PrefabPlacement 원소와 보관 원소를
+    // instanceGuid 순으로 out 끝에 더한다. 하나라도 실패하면 그 오류이고 out은 그대로다. purpose가
+    // Save(레벨 에셋에 쓸 기록)면 추가 중첩(NestedInstance)이 있는 인스턴스를 거부한다 — 레벨
+    // 에셋은 추가 중첩을 담지 않는다(P6-D8, Docs/Design/Prefab 15.29.19절). Tryout은 편집 World와
+    // 같은 구성으로 다시 spawn하므로 받는다. 오류: CollectInstances·fill·CapturePrefabPlacement의
+    // 오류, Save인데 추가 중첩이 있음 InvalidArgument(Error 로그 — 진단 코드
+    // PrefabOverridePathInvalid를 로그에 적는다, sync hook에는 진단 칸이 없다),
+    // 할당 실패(보관하지 못한 원소는 World가 Save sync를 먼저 거부한다 — Prefab 16.6a절).
     //
     // 사용 예:
     //   Array<InstancedStruct<>> preview(allocator);

@@ -77,6 +77,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     InspectorViewState* state = args.state;
     source_->SetViewState(state);
     source_->SetPlatform(platform_);
+    source_->SetClassLayouts(args.layouts);
     ui::PropertyGrid::Args gridArgs{.source = source_.Get(), .viewId = args.viewId};
     if (state != nullptr) {
         gridArgs.viewOptions = state->ViewOptions();

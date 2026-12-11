@@ -8,6 +8,8 @@
 
 namespace rocks::editor {
 
+class InspectorLayoutBuilder;
+
 // 컨테이너 원소 질의 결과다(29장 ST6b3b 세부 3·4): 원소 수와, Set·Map이면 삽입 순서의 키(wire —
 // 모든 대상이 byte까지 같다).
 struct InspectorElements {
@@ -21,13 +23,13 @@ struct InspectorElements {
 // 컨테이너 원소 질의다(원본이 대상마다 PathCount·PathReadKeys로 답한다 — keyed면 키도): 모든 대상의
 // 원소 수(와 키 목록)가 같으면 out을 채우고 참, 다르거나 읽지 못하면 거짓(원소 행을 만들지
 // 않는다)이다.
-using InspectorCountFunction = bool (*)(void* user, PropertyPath path, bool keyed,
+using InspectorCountFunction = bool (*)(void* user, uint32 group, PropertyPath path, bool keyed,
                                         InspectorElements& out) noexcept;
 
 // 모양 질의다(29장 ST6b3c 세부 3·4 — 원본이 대상마다 읽는다): path 값(kind는 Optional·
 // InstancedStruct, structInner는 Optional 안쪽이 값 struct인지)의 모양을 out에 둔다.
 // InstancedStruct가 모든 대상에서 같은 형이면 lease는 그 struct다(멤버 행 — 표가 쥔다).
-using InspectorShapeFunction = void (*)(void* user, PropertyPath path, ValueKind kind,
+using InspectorShapeFunction = void (*)(void* user, uint32 group, PropertyPath path, ValueKind kind,
                                         bool structInner, InspectorShape& out,
                                         TypeLease& lease) noexcept;
 
@@ -37,16 +39,35 @@ Result<void> TypeDisplayName(const TypeSchema& schema, String& out) noexcept;
 
 // 보임 질의다(29장 ST6c1 세부 3 — 원본이 편집 위치·ShowIf를 대상마다 본다): 노출 규칙을 지난
 // field(ownerPath는 그 필드를 가진 struct 값까지의 경로 — 최상위는 빈 경로)를 보이면 참이다.
-using InspectorShownFunction = bool (*)(void* user, const FieldSchema& field,
+using InspectorShownFunction = bool (*)(void* user, uint32 group, const FieldSchema& field,
                                         PropertyPath ownerPath) noexcept;
 
 // 짓는 쪽이 원본에 묻는 질의다(원소 수·키와 모양 — 없으면 원소 행·모양 자식을 만들지 않는다,
-// 보임 — 없으면 노출 규칙만 본다).
+// 보임 — 없으면 노출 규칙만 본다). group은 묻는 마디의 대상 묶음이다(0은 원본 대상, 경로는 그
+// 묶음 객체 기준 — 29장 ST6d 세부 3).
 struct InspectorQueries {
     InspectorCountFunction count = nullptr;
     InspectorShapeFunction shape = nullptr;
     InspectorShownFunction shown = nullptr;
     void* user = nullptr;
+};
+
+// 원본이 확인한 객체 구획 행이다: 구획 struct의 멤버 번호와 행 이름.
+struct InspectorBuildSectionRow {
+    uint32 member = 0;
+    StringView name{};
+};
+
+// 원본이 확인한 객체 구획이다(29장 ST6d 세부 3): group은 묶음 번호(1부터), field는 묶음 공통
+// 타입의 struct 필드(fieldStruct는 그 struct), topSetter는 그 필드의 setter 여부, rows는 표시
+// 순서다. 스키마는 원본의 묶음 lease가 지킨다.
+struct InspectorBuildSection {
+    StringView category{};
+    uint32 group = 0;
+    const FieldSchema* field = nullptr;
+    StructView fieldStruct{};
+    bool topSetter = false;
+    Span<const InspectorBuildSectionRow> rows{};
 };
 
 // 기준 타입 → 마디 표다(Docs/Design/RocksStrata 29장 STD111, 29.3절 InspectorBuilder — UE
@@ -82,6 +103,18 @@ public:
         return truncated_;
     }
 
+    // 클래스 배치 기록(29장 ST6d 세부 2 — 범주 우선순위·숨긴 범주·필드)이다. null이면 배치가 없다.
+    // 다음 Build까지 살아 있어야 한다.
+    void SetLayout(const InspectorLayoutBuilder* layout) noexcept {
+        layout_ = layout;
+    }
+
+    // 객체 구획이다(29장 ST6d 세부 3 — 범주 맨 위 행, 숨긴 범주면 없다). 다음 Build까지 살아
+    // 있어야 한다.
+    void SetSections(Span<const InspectorBuildSection> sections) noexcept {
+        sections_ = sections;
+    }
+
     // 필드를 내려가는 동안의 경로·상태다: 경로 단계와 그 도구 이름·원소 번호(선택자 있는 단계 —
     // 배열은 index, Set·Map은 삽입 순번), 경로 키(Key 단계의 index가 가리킨다 — 표 keyWires를
     // 빌린다), 범주 경로, 바깥 마디에서 이어지는 DisplayOnly·ReadOnly flag, 최상위 필드의 setter
@@ -94,6 +127,8 @@ public:
         uint32 keyCount = 0;
         uint32 depth = 0;
         StringView category{};
+        // 대상 묶음 번호다(0은 원본 대상 — 29장 ST6d 세부 3).
+        uint32 group = 0;
         bool displayOnly = false;
         bool flagReadOnly = false;
         bool topSetter = false;
@@ -113,6 +148,8 @@ private:
     Result<void> CategoryOf(const FieldSchema& field, String& out) noexcept;
     bool CategoryHidden(StringView category) const noexcept;
     Result<void> AddCategoryFields(StringView top, Span<const Entry> entries) noexcept;
+    // 범주 마디 category 맨 위에 top 범주의 객체 구획 행을 짓는다.
+    Result<void> AddSections(StringView top, uint32 category) noexcept;
     Result<uint32> FindOrAddGroups(uint32 category, StringView path) noexcept;
     // owner는 field를 가진 타입(클래스·struct — 인라인 토글 bool을 찾는다)이다.
     Result<void> AddField(const FieldSchema& field, const TypeSchema& owner, StructView fieldStruct,
@@ -146,6 +183,10 @@ private:
     // 기준 타입부터 조상으로 올라가는 lease다(표시 순서·범주 없는 필드의 선언 타입 판정).
     Array<TypeLease> ancestors_;
     const TypeEditorMeta* typeMeta_ = nullptr;
+    const InspectorLayoutBuilder* layout_ = nullptr;
+    Span<const InspectorBuildSection> sections_{};
+    // 지금 짓는 마디의 대상 묶음 번호다(AddNode가 마디에 두고 키 씨앗에 섞는다).
+    uint32 currentGroup_ = 0;
     uint64 typeHash_ = 0;
     StringView typeTool_{};
     bool truncated_ = false;

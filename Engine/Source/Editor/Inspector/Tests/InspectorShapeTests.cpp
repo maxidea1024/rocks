@@ -400,6 +400,33 @@ TEST(InspectorOptional_ValueCells) {
     CHECK(fixture.History().NextUndoTitle() == StringView("Set Optional"));
 }
 
+// 값 칸 폭(UiToolkit 35.17절): 빈 Optional 170, 찬 Optional은 안쪽 형식(숫자 125), InstancedStruct
+// 적어도 250, 클래스 200·400, 객체 참조 250·350이다.
+TEST(InspectorShape_ValueWidths) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<CommandShapeProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const auto widthOf = [&](StringView row) noexcept {
+        const uint64 key = source.FindKey(row);
+        CHECK(key != 0);
+        return Describe(source, key).valueWidth;
+    };
+
+    CHECK(widthOf(CountRow) == ui::PropertyGridContainerValueWidth);
+    CHECK(widthOf("CommandShapeProbeComponent/Shapes/payload") ==
+          ui::PropertyGridInstancedStructValueWidth);
+    CHECK(widthOf("CommandShapeProbeComponent/Kinds/kind") == ui::PropertyGridClassValueWidth);
+    CHECK(widthOf("CommandShapeProbeComponent/Links/target") == ui::PropertyGridAssetValueWidth);
+
+    REQUIRE(source.Handle(source.FindKey(CountRow)).SetOptional(true).IsOk());
+    RebuildIfChanged(source);
+    CHECK(widthOf(CountRow) == ui::PropertyGridNumericValueWidth);
+}
+
 } // namespace inspector_shape_tests_file
 
 #endif

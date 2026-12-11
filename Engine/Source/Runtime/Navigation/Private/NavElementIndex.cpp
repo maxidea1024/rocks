@@ -56,13 +56,13 @@ const NavIndexedElement* NavElementIndex::Find(ObjectHandle handle) const noexce
     return slot != nullptr ? &slots_[*slot].element : nullptr;
 }
 
-Result<void> NavElementIndex::Set(ObjectHandle handle, const Box<double>& bounds,
-                                  NavElementKind kind) noexcept {
+Result<void> NavElementIndex::Set(ObjectHandle handle, const NavIndexedElement& element) noexcept {
+    const Box<double>& bounds = element.bounds;
     if (!active_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (!bounds.IsValid() || kind == NavElementKind::None) {
+    if (!bounds.IsValid() || element.kind == NavElementKind::None) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -73,8 +73,7 @@ Result<void> NavElementIndex::Set(ObjectHandle handle, const Box<double>& bounds
             return updated;
         }
 
-        slot.element.bounds = bounds;
-        slot.element.kind = kind;
+        slot.element = element;
         return Result<void>::Success();
     }
 
@@ -122,8 +121,7 @@ Result<void> NavElementIndex::Set(ObjectHandle handle, const Box<double>& bounds
 
     Slot& slot = slots_[index];
     slot.handle = handle;
-    slot.element.bounds = bounds;
-    slot.element.kind = kind;
+    slot.element = element;
     slot.proxy = added.Value();
     return Result<void>::Success();
 }

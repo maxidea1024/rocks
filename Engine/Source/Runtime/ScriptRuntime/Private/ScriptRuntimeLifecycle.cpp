@@ -447,8 +447,13 @@ Result<uint32> ScriptRuntime::CloseSession() noexcept {
                    eventLinks_->LiveSlots());
     }
 
-    // VM 쪽을 모두 뗐으니 host 표도 비운다(남은 항목이 떼어진 instance를 가리키지 않게). 이벤트
-    // 블록은 먼저 해제한다(13장 17.4절).
+    // VM 쪽을 모두 뗐으니 host 표도 비운다(남은 항목이 떼어진 instance를 가리키지 않게).
+    ClearInstanceTables();
+    return Result<uint32>::Success(attached);
+}
+
+void ScriptRuntime::ClearInstanceTables() noexcept {
+    // 이벤트 블록은 먼저 해제한다(13장 17.4절).
     instances_.ForEach(
         [this](const uint64&, InstanceState& state) noexcept { ForgetInstanceEvents(state); });
 
@@ -458,7 +463,56 @@ Result<uint32> ScriptRuntime::CloseSession() noexcept {
     notifying_.Clear();
     starts_.Clear();
     startsDone_.Clear();
+}
+
+Result<uint32> ScriptRuntime::ReleaseWorld() noexcept {
+    if (InEntry()) {
+        return Result<uint32>::Failure(ErrorCode::WrongContext);
+    }
+
+    const uint32 attached = session_.AttachedCount();
+    if (instances_.Count() != attached) {
+        Log::Error(LogScriptLifecycle,
+                   "Sparks runtime released its World with {Host} host instance entries but {Vm} "
+                   "attached VM instances",
+                   instances_.Count(), attached);
+    }
+
+    // session은 연 채로 엔진 객체 상태만 버린다(16장 g1-D2).
+    if (auto released = session_.ReleaseWorldState(); !released) {
+        return Result<uint32>::Failure(released.Error());
+    }
+
+    if (eventLinks_ != nullptr && eventLinks_->LiveSlots() != 0) {
+        Log::Error(LogScriptLifecycle,
+                   "Sparks runtime released its World with {Count} engine event subscriptions "
+                   "still open",
+                   eventLinks_->LiveSlots());
+    }
+
+    ClearInstanceTables();
+    host_.BindRegistry(nullptr, ObjectAccessContext{});
     return Result<uint32>::Success(attached);
+}
+
+Result<void> ScriptRuntime::BindRegistry(ObjectRegistry& registry,
+                                         const ObjectAccessContext& access) noexcept {
+    if (InEntry()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    const char* why = host_.Bound()                   ? "it is already bound to a registry"
+                      : &registry.Types() != types_   ? "the registry uses another type registry"
+                      : session_.AttachedCount() != 0 ? "script instances are still attached"
+                                                      : nullptr;
+    if (why != nullptr) {
+        Log::Error(LogScriptLifecycle, "Sparks runtime could not bind a World registry: {Reason}",
+                   why);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    host_.BindRegistry(&registry, access);
+    return Result<void>::Success();
 }
 
 void ScriptRuntime::NotifyTickStops() noexcept {
@@ -615,6 +669,88 @@ Result<bool> ScriptRuntime::RunPhysicsHook(ObjectHandle target, ScriptPhysicsHoo
 
     if (!ran) {
         return Result<bool>::Failure(ran.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<bool> ScriptRuntime::EmitHostEvent(uint32 event, ObjectHandle publisher,
+                                          Span<const ObjectHandle> objects, const void* value,
+                                          TypeId valueType) noexcept {
+    if (session_.Running()) {
+        return Result<bool>::Failure(ErrorCode::WrongContext);
+    }
+
+    // 인자 모양이 정의와 같아야 한다(객체 수, struct 값의 유무·타입 — 19.14절 f3e-D3).
+    const Span<const ScriptHostEventParameter> parameters = host_.HostEventParameters(event);
+    usize objectCount = 0;
+    const ScriptHostEventParameter* structParameter = nullptr;
+    for (const ScriptHostEventParameter& parameter : parameters) {
+        if (parameter.kind == ScriptHostEventArgument::Object) {
+            ++objectCount;
+        } else {
+            structParameter = &parameter;
+        }
+    }
+
+    if (event >= host_.HostEventCount() || objects.Size() != objectCount ||
+        (structParameter == nullptr) != (value == nullptr) ||
+        (structParameter != nullptr && structParameter->type != valueType)) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ScriptHost::EventBinding* binding = host_.HostEventBinding(event);
+    if (binding == nullptr) {
+        return Result<bool>::Success(false); // 어느 모듈도 묶지 않았다
+    }
+
+    auto encoded = host_.ToVm(publisher);
+    if (!encoded) {
+        return Result<bool>::Failure(ErrorCode::WrongContext);
+    }
+
+    const uint64 vm = encoded.Value();
+    if (vm == 0 || !session_.HasListeners(vm)) {
+        return Result<bool>::Success(false); // 듣는 이가 없다(인자를 만들지 않는다)
+    }
+
+    // 죽은 객체는 null이다(hook 인자와 같다 — f3-D5).
+    uint64 refs[ScriptHost::MaxHostEventParameters] = {};
+    for (usize at = 0; at < objectCount; ++at) {
+        auto object = host_.ToVm(objects[at]);
+        if (!object) {
+            return Result<bool>::Failure(ErrorCode::WrongContext);
+        }
+
+        refs[at] = object.Value() != 0 && host_.IsAlive(object.Value()) ? object.Value() : 0;
+    }
+
+    sparks::VmExecution& execution = session_.Execution();
+    sparks::VmBuffer* buffer = nullptr;
+    if (structParameter != nullptr) {
+        auto made = host_.StructValueToVm(execution, valueType, value);
+        if (!made) {
+            return Result<bool>::Failure(made.Error());
+        }
+
+        buffer = made.Value();
+    }
+
+    Result<void> emitted = Result<void>::Failure(ErrorCode::None);
+    {
+        ScriptLifecycleEntry entry(*this);
+        emitted = session_.Emit(vm, ScriptHost::EventKeyOf(*binding), Span<const uint64>(),
+                                Span<const uint64>(refs, objectCount),
+                                buffer != nullptr ? Span<sparks::VmBuffer* const>(&buffer, 1)
+                                                  : Span<sparks::VmBuffer* const>());
+    }
+
+    if (buffer != nullptr) {
+        execution.Release(buffer); // 항목은 참조를 따로 잡는다
+    }
+
+    if (!emitted) {
+        return Result<bool>::Failure(emitted.Error());
     }
 
     return Result<bool>::Success(true);

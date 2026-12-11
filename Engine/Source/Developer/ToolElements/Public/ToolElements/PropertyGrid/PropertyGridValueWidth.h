@@ -11,7 +11,8 @@ namespace rocks::ui {
 //
 // 사용 예(원본의 Describe):
 //   out.valueWidth = PropertyGridTextValueWidth;      // 한 줄 글자: 내용 따라 125–600
-//   out.valueWidth = PropertyGridVectorValueWidth(3); // Location: 375 고정
+//   out.valueWidth = PropertyGridVectorValueWidth(3); // Location: 적어도 375(최소 = 최대라 위
+//                                                     // 제한 없음)
 struct PropertyGridValueWidth {
     float min = 0;
     float max = 0;
@@ -38,18 +39,26 @@ inline constexpr PropertyGridValueWidth PropertyGridBoolValueWidth{0.0f, 0.0f};
 inline constexpr PropertyGridValueWidth PropertyGridAssetValueWidth{250.0f, 350.0f};
 // 클래스 참조다(UE SPropertyEditorClass).
 inline constexpr PropertyGridValueWidth PropertyGridClassValueWidth{200.0f, 400.0f};
-// 구조체 형 고르기다(UE SPropertyEditorStruct).
+// 구조체 형 고르기다(UE SPropertyEditorStruct — UScriptStruct* 고르기).
 inline constexpr PropertyGridValueWidth PropertyGridStructPickerValueWidth{125.0f, 400.0f};
+// InstancedStruct 형 콤보다(UE FInstancedStructDetails MinDesiredWidth 250 — 최대는 행 기본 125라
+// 적어도 250, 35.17절 1).
+inline constexpr PropertyGridValueWidth PropertyGridInstancedStructValueWidth{250.0f, 250.0f};
+// 공장 없는 struct인 배열·Map 원소다(UE SPropertyEditorArrayItem — 35.17절 2).
+inline constexpr PropertyGridValueWidth PropertyGridArrayItemValueWidth{130.0f, 500.0f};
+// Guid다(UE FGuidStructCustomization — 35.17절 4).
+inline constexpr PropertyGridValueWidth PropertyGridGuidValueWidth{325.0f, 325.0f};
 // 값이 없는 구조체 머리다(UE SPropertyEditor의 struct).
 inline constexpr PropertyGridValueWidth PropertyGridStructHeaderValueWidth{0.0f, 130.0f};
-// 배열·Set·Map 머리다(UE SPropertyEditorArray·Set·Map).
+// 배열·Set·Map 머리와 빈 Optional이다(UE SPropertyEditorArray·Set·Map·Optional).
 inline constexpr PropertyGridValueWidth PropertyGridContainerValueWidth{170.0f, 170.0f};
 // 색이다(UE FColorStructCustomization — 최소 125, 최대는 행 기본 125).
 inline constexpr PropertyGridValueWidth PropertyGridColorValueWidth{125.0f, 125.0f};
 // 벡터 성분 하나의 폭이다(UE FMathStructCustomization 125 × 성분 수).
 inline constexpr float PropertyGridVectorComponentWidth = 125.0f;
 
-// 성분 componentCount개 벡터·회전·사원수다(UE FMathStructCustomization — Transform 행은 375).
+// 성분 componentCount개 벡터·회전·사원수다(UE FMathStructCustomization — Transform 행은 적어도
+// 375).
 constexpr PropertyGridValueWidth PropertyGridVectorValueWidth(uint32 componentCount) noexcept {
     const float width = PropertyGridVectorComponentWidth * static_cast<float>(componentCount);
     return {width, width};

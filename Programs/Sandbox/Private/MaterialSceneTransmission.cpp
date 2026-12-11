@@ -31,19 +31,23 @@ constexpr double TransmissionVisibleColor = 4.0 * TransmissionAbsoluteTolerance;
 constexpr rocks::uint32 PlateFrontFace = 0;
 // 출력할 첫 어긋남 수다.
 constexpr rocks::uint32 PrintedMismatches = 3;
-// 광원 데이터 안 directional 광원(유일한 광원 — 슬롯 0)의 그림자 칸 위치와 그림자 view 데이터
-// 칸이다 (Renderer/LightGrid.h·ShadowSetup.h 머리 주석).
-constexpr rocks::usize DirectionalShadowSlot = 6;
+// 광원 데이터 안 유일한 광원(슬롯 0)의 위치·역반경 칸과 그림자 칸, 그림자 view 데이터 칸이다
+// (Renderer/LightGrid.h·ShadowSetup.h 머리 주석).
+constexpr rocks::usize LightPositionSlot = 0;
+constexpr rocks::usize LightShadowSlot = 6;
 constexpr rocks::uint32 ShadowMappingRow = 4;
 constexpr rocks::uint32 ShadowBoundsRow = 5;
 constexpr rocks::uint32 ShadowParametersRow = 6;
 constexpr rocks::uint32 ShadowSplitRow = 7;
 constexpr rocks::uint32 ShadowExtraRow = 8;
-// 대조 픽셀의 해독 광학 깊이(셰이더가 투과 profile에 넘기는 값 — (1 − y) × 5) 범위다(리뷰 반영 — 두
-// 쪽이 모두 "그림자 없음 → 광학 깊이 0"이나 표본 하한(0.15 + 0.25 → 해독 0.768)으로 떨어져도
-// 통과하지 않게). 판은 광원 쪽을 향해 두께 1 cm가 광원 축 그대로라 약 2.3이다.
-constexpr double MinimumDecodedOpticalDepth = 1.5;
-constexpr double MaximumDecodedOpticalDepth = 3.5;
+// point 그림자 면 수(−X, +X, −Y, +Y, −Z, +Z)다.
+constexpr rocks::uint32 PointShadowFaceCount = 6;
+// 경우마다 대조 픽셀의 해독 광학 깊이(셰이더가 투과 profile에 넘기는 값 — (1 − y) × 5) 범위다(리뷰
+// 반영 — 두 쪽이 모두 "그림자 없음 → 광학 깊이 0"이나 표본 하한으로 떨어져도 통과하지 않게).
+// directional은 두께 1 cm가 광원 축 그대로라 약 2.2(측정), spot은 fade에 따라 낮아질 수 있어 하한을
+// 낮춘다, point는 두께 0.2 cm × 10에 제곱이 없어 약 1.9다.
+constexpr double MinimumDecodedOpticalDepth[TransmissionCaseCount] = {1.5, 1.0, 1.0};
+constexpr double MaximumDecodedOpticalDepth[TransmissionCaseCount] = {3.5, 3.5, 4.0};
 // 쓴 깊이가 D16 반올림 경계(코드 + 0.5)에서 이 코드 수 안이면 GPU float 계산이 어느 쪽으로든
 // 반올림할 수 있다고 본다(위치 float 오차는 코드의 1/1000보다 작다 — 여유 10배).
 constexpr double D16RoundingAmbiguity = 0.01;
@@ -57,13 +61,23 @@ constexpr double ShrinkGoldenNormalScale = 3.0;
 constexpr double ShrinkGoldenTolerance = 1.0e-9;
 // 공허한 통과 방지: 축소가 위치를 이만큼(cm) 이상 옮긴다(가로 이동은 NS × Vn / P라 NS보다 작다).
 constexpr double ShrinkGoldenMinimumMove = 1.0;
-// 투과 광원(32.6.19절 — 광원 쪽, 색)이다.
+// 투과 광원(32.6.19절·32.7절)이다: directional 광원 쪽과 색, local 광원의 판 거리(+X)·감쇠 반경,
+// spot 원뿔 안·밖 반각(도).
 constexpr double TransmissionLightToward[3] = {1.0, 0.15, 0.5};
+constexpr double TransmissionLightColor[3] = {6.0, 5.6, 5.0};
+constexpr double TransmissionLocalDistance = 150.0;
+constexpr float TransmissionLocalRadius = 400.0f;
+constexpr double TransmissionSpotInnerDegrees = 20.0;
+constexpr double TransmissionSpotOuterDegrees = 30.0;
+// 경우마다 판 두께(큐브 메시 local X 배율)다.
+constexpr double TransmissionPlateThickness[TransmissionCaseCount] = {0.01, 0.01, 0.002};
 // 그림자 atlas 깊이의 최대 정수 값이다(RendererShadowAtlasFormat D16Unorm).
 static_assert(rocks::render::RendererShadowAtlasFormat == rocks::graphics::PixelFormat::D16Unorm,
               "the stored depth reproduction quantizes to the D16 shadow atlas");
 constexpr double ShadowAtlasDepthMaxCode = 65535.0;
-constexpr double TransmissionLightColor[3] = {6.0, 5.6, 5.0};
+// 경우 이름(출력)이다.
+constexpr const char* TransmissionCaseNames[TransmissionCaseCount] = {"directional", "spot",
+                                                                      "point"};
 
 rocks::Vec4d Row(const rocks::shader::ShaderFloat4& value) noexcept {
     return rocks::Vec4d(value.x, value.y, value.z, value.w);
@@ -91,7 +105,7 @@ LocalBox CubeMeshBox() noexcept {
     return box;
 }
 
-// 투과 프레임 장면의 CPU 기하다(카메라 상대 translated world — 큐브와 판 상자).
+// 투과 프레임 장면의 CPU 기하다(카메라 상대 translated world — 큐브와 그 경우의 판 상자).
 struct TransmissionScene {
     LocalBox box;
     rocks::Vec3d cameraLocation;
@@ -100,13 +114,16 @@ struct TransmissionScene {
     rocks::Mat4d normalToWorld[SubsurfaceTransmissionInstanceCount];
 };
 
-TransmissionScene MakeScene(const ShadingModelSceneReadback& run) noexcept {
+TransmissionScene MakeScene(const ShadingModelSceneReadback& run,
+                            const SubsurfaceTransmissionCase& transmission) noexcept {
     TransmissionScene scene;
     scene.box = CubeMeshBox();
     scene.cameraLocation = run.transmissionView.cameraLocation;
     const rocks::Mat4d toCameraRelative = rocks::Mat4d::Translation(scene.cameraLocation * -1.0);
     for (rocks::uint32 index = 0; index < SubsurfaceTransmissionInstanceCount; ++index) {
-        const rocks::Mat4d& world = run.transmissionInstances[index];
+        const rocks::Mat4d& world = index == SubsurfaceTransmissionPlate
+                                        ? transmission.plate
+                                        : run.transmissionCubes[index];
         scene.toLocal[index] = (world * toCameraRelative).TryInverse().Value();
         scene.normalToWorld[index] = world.TryInverse().Value().Transposed();
     }
@@ -115,7 +132,7 @@ TransmissionScene MakeScene(const ShadingModelSceneReadback& run) noexcept {
 }
 
 // local 광선과 상자의 들어가는 교차다(slab). 들어가는 면의 축과 부호를 준다. 원점이 상자 안이면
-// 거짓이다(그림자 광선 원점은 깊이 범위 앞 — 장면 밖).
+// 거짓이다(그림자 광선 원점은 광원·깊이 범위 앞 — 상자 밖).
 bool IntersectBox(const LocalBox& box, const rocks::Vec3d& origin, const rocks::Vec3d& direction,
                   double& enter, rocks::uint32& axis, bool& positive) noexcept {
     double near = -1e300;
@@ -160,7 +177,7 @@ inline constexpr rocks::uint32 BlockerCount = SubsurfaceTransmissionInstanceCoun
 struct Validity {
     bool valid = true;
     rocks::uint32 blocker = BlockerMiss;
-    // 고른 단과 다음 단 섞기 가중(진단 출력)이다.
+    // 고른 단과 다음 단 섞기 가중(진단 출력 — directional)이다.
     rocks::uint32 cascade = 0;
     double blend = 0.0;
 };
@@ -203,17 +220,18 @@ bool FirstHitIsPlateLightFace(const TransmissionScene& scene, const rocks::Vec3d
 }
 
 // 그림자 view 하나의 CPU 재현 값이다: GPU와 같은 광원 데이터(float — 표본 uv·수신 깊이)와 그 그림자
-// view 설정의 double 행렬(그림자 pass 재현)이다.
+// view 설정의 double 행렬(그림자 pass 재현), 카메라 상대 투영 원점(local view는 광원 위치)이다.
 struct ShadowViewReference {
     const rocks::shader::ShaderFloat4* data = nullptr;
     const rocks::render::ShadowViewSetup* setup = nullptr;
     rocks::Mat4d toClip;
     rocks::Mat4d fromClip;
+    rocks::Vec3d origin;
 };
 
 // atlas texel (x, y)에 그림자 pass가 쓰는 깊이(D16 양자화 전)의 재현이다(셰이더 ShadowDepthValue —
-// 광원 쪽 첫 면의 선형 깊이 + 상수 bias + slope × slope bias). 첫 면이 판의 광원 쪽 면이 아니면
-// 거짓이다.
+// 광원 쪽 첫 면의 선형 깊이 + 상수 bias + slope × slope bias). texel 중심 광선은 cascade면 직교
+// 깊이 축, local이면 광원에서 나간다. 첫 면이 판의 광원 쪽 면이 아니면 거짓이다.
 bool WrittenDepth(const TransmissionScene& scene, const ShadowViewReference& view, rocks::int32 x,
                   rocks::int32 y, double& written, rocks::uint32& blocker) noexcept {
     const rocks::Vec4d mapping = Row(view.data[ShadowMappingRow]);
@@ -222,18 +240,20 @@ bool WrittenDepth(const TransmissionScene& scene, const ShadowViewReference& vie
     const double v = (y + 0.5) / atlas;
     const double ndcX = (u - mapping.y) / mapping.x;
     const double ndcY = (v - mapping.w) / mapping.z;
+    const rocks::render::ShadowViewSetup& setup = *view.setup;
+    const bool cascade = setup.kind == rocks::render::ShadowViewKind::Cascade;
     const rocks::Vec4d nearClip =
         view.fromClip.TransformVector4(rocks::Vec4d(ndcX, ndcY, 0.0, 1.0));
     const rocks::Vec4d farClip = view.fromClip.TransformVector4(rocks::Vec4d(ndcX, ndcY, 1.0, 1.0));
-    const rocks::Vec3d origin = nearClip.Xyz() / nearClip.w;
-    const rocks::Vec3d direction = farClip.Xyz() / farClip.w - origin;
+    const rocks::Vec3d nearPoint = nearClip.Xyz() / nearClip.w;
+    const rocks::Vec3d origin = cascade ? nearPoint : view.origin;
+    const rocks::Vec3d direction = (cascade ? farClip.Xyz() / farClip.w : nearPoint) - origin;
     rocks::Vec3d point;
     rocks::Vec3d normal;
     if (!FirstHitIsPlateLightFace(scene, origin, direction, point, normal, blocker)) {
         return false;
     }
 
-    const rocks::render::ShadowViewSetup& setup = *view.setup;
     const double depth = rocks::render::ShadowLinearDepth(
         setup, view.toClip.TransformVector4(rocks::Vec4d::Point(point)));
     const double maxSlope = setup.maxSlopeBias;
@@ -248,6 +268,36 @@ bool WrittenDepth(const TransmissionScene& scene, const ShadowViewReference& vie
     return true;
 }
 
+// 표본 texel (x, y)의 저장 깊이 범위다(D16 — 쓴 깊이가 반올림 경계 D16RoundingAmbiguity 코드 안이면
+// 두 값). ±TransmissionNeighborTexels 이웃까지 판의 광원 쪽 면이어야 한다.
+bool StoredDepthRange(const TransmissionScene& scene, const ShadowViewReference& view,
+                      rocks::int32 x, rocks::int32 y, double& low, double& high,
+                      Validity& validity) noexcept {
+    double written = 1.0;
+    for (rocks::int32 dy = -TransmissionNeighborTexels; dy <= TransmissionNeighborTexels; ++dy) {
+        for (rocks::int32 dx = -TransmissionNeighborTexels; dx <= TransmissionNeighborTexels;
+             ++dx) {
+            double neighbor = 0.0;
+            if (!WrittenDepth(scene, view, x + dx, y + dy, neighbor, validity.blocker)) {
+                validity.valid = false;
+                return false;
+            }
+
+            if (dx == 0 && dy == 0) {
+                written = neighbor;
+            }
+        }
+    }
+
+    const double code = written * ShadowAtlasDepthMaxCode;
+    const double lower = rocks::math::Floor(code);
+    const bool ambiguous = rocks::math::Abs(code - lower - 0.5) < D16RoundingAmbiguity;
+    const double nearest = rocks::math::Floor(code + 0.5);
+    low = (ambiguous ? lower : nearest) / ShadowAtlasDepthMaxCode;
+    high = (ambiguous ? lower + 1.0 : nearest) / ShadowAtlasDepthMaxCode;
+    return true;
+}
+
 // 부호화 광학 깊이의 범위다(D16 반올림 경계에 걸린 표본은 두 값을 모두 허용 — low는 광학 깊이가 큰
 // 쪽).
 struct EncodedRange {
@@ -255,18 +305,9 @@ struct EncodedRange {
     double high = 1.0;
 };
 
-// 광학 깊이 평균의 부호화·과블러 제곱·fade다(셰이더 ShadowViewOpticalDepth 끝).
-double EncodeOpticalDepth(double sum, double fade) noexcept {
-    const double encoded = 1.0 - sum / rocks::render::SubsurfaceTransmissionSampleCount /
-                                     rocks::render::SubsurfaceMaxTransmissionProfileDistance;
-    return 1.0 + (encoded * encoded - 1.0) * fade;
-}
-
-// 그림자 view 하나의 부호화 광학 깊이 범위다(셰이더 ShadowViewOpticalDepth). atlas는
-// D16Unorm이라(UE PF_ShadowDepth와 같다) 쓴 깊이는 가장 가까운 16 bit 값이 된다 — CSM 깊이 범위
-// 10000 cm면 한 단계 약 0.15 cm라 1 cm 판에서는 빼놓을 수 없다. 쓴 깊이가 반올림 경계에서
-// D16RoundingAmbiguity 코드 안이면 GPU float 계산이 어느 쪽으로든 반올림할 수 있어 두 값을 모두
-// 허용한다. 표본 texel이나 그 이웃이 판의 광원 쪽 면이 아니면 validity가 거짓(까닭은 첫 교차)이다.
+// 그림자 view 하나의 부호화 광학 깊이 범위다(셰이더 ShadowViewOpticalDepth — directional·spot).
+// atlas는 D16Unorm이라(UE PF_ShadowDepth와 같다) CSM 깊이 범위 10000 cm면 한 단계가 약 0.15 cm다.
+// 표본 texel이나 그 이웃이 판의 광원 쪽 면이 아니면 validity가 거짓(까닭은 첫 교차)이다.
 EncodedRange ViewOpticalDepth(const TransmissionScene& scene, const ShadowViewReference& view,
                               const rocks::Vec3d& shrunk, double extinctionScale,
                               double normalScale, double fade, Validity& validity) noexcept {
@@ -297,61 +338,161 @@ EncodedRange ViewOpticalDepth(const TransmissionScene& scene, const ShadowViewRe
         const float* disk = rocks::render::SubsurfaceTransmissionPoissonDisk[index];
         const double sampleU = rocks::math::Clamp(u + disk[0] * extra.y, bounds.x, bounds.z);
         const double sampleV = rocks::math::Clamp(v + disk[1] * extra.y, bounds.y, bounds.w);
-        const rocks::int32 x = static_cast<rocks::int32>(rocks::math::Floor(sampleU * extra.x));
-        const rocks::int32 y = static_cast<rocks::int32>(rocks::math::Floor(sampleV * extra.x));
-        double written = 1.0;
-        for (rocks::int32 dy = -TransmissionNeighborTexels; dy <= TransmissionNeighborTexels;
-             ++dy) {
-            for (rocks::int32 dx = -TransmissionNeighborTexels; dx <= TransmissionNeighborTexels;
-                 ++dx) {
-                double neighbor = 0.0;
-                if (!WrittenDepth(scene, view, x + dx, y + dy, neighbor, validity.blocker)) {
-                    validity.valid = false;
-                    return EncodedRange{};
-                }
-
-                if (dx == 0 && dy == 0) {
-                    written = neighbor;
-                }
-            }
+        double low = 1.0;
+        double high = 1.0;
+        if (!StoredDepthRange(scene, view,
+                              static_cast<rocks::int32>(rocks::math::Floor(sampleU * extra.x)),
+                              static_cast<rocks::int32>(rocks::math::Floor(sampleV * extra.x)), low,
+                              high, validity)) {
+            return EncodedRange{};
         }
 
-        const double code = written * ShadowAtlasDepthMaxCode;
-        const double lower = rocks::math::Floor(code);
-        const bool ambiguous = rocks::math::Abs(code - lower - 0.5) < D16RoundingAmbiguity;
-        const double nearest = rocks::math::Floor(code + 0.5);
-        const double low = (ambiguous ? lower : nearest) / ShadowAtlasDepthMaxCode;
-        const double high = (ambiguous ? lower + 1.0 : nearest) / ShadowAtlasDepthMaxCode;
         // 저장 깊이가 낮을수록 두께(광학 깊이)가 크다.
-        sumLarge += ReferenceSubsurfaceOpticalDepth(low, receiver, extinction, normalScale);
-        sumSmall += ReferenceSubsurfaceOpticalDepth(high, receiver, extinction, normalScale);
+        sumLarge += ReferenceSubsurfaceOpticalDepth(low, receiver, extinction, normalScale, 1.0);
+        sumSmall += ReferenceSubsurfaceOpticalDepth(high, receiver, extinction, normalScale, 1.0);
     }
 
-    return EncodedRange{EncodeOpticalDepth(sumLarge, fade), EncodeOpticalDepth(sumSmall, fade)};
+    const auto encode = [fade](double sum) noexcept {
+        const double encoded = 1.0 - sum / rocks::render::SubsurfaceTransmissionSampleCount /
+                                         rocks::render::SubsurfaceMaxTransmissionProfileDistance;
+        return 1.0 + (encoded * encoded - 1.0) * fade;
+    };
+    return EncodedRange{encode(sumLarge), encode(sumSmall)};
 }
 
-// directional 광원의 부호화 광학 깊이다(셰이더 ForwardLightShadow directional 갈래 — view 깊이로
-// 단을 고르고 전환 구간은 다음 단과 섞는다). views는 그 render view의 단(광원 데이터 순서)이다.
-EncodedRange LightOpticalDepth(const TransmissionScene& scene,
+// point 그림자 면 번호다(셰이더 PointShadowFace — 광원 → 표본 방향의 주축).
+rocks::uint32 PointShadowFace(const rocks::Vec3d& direction) noexcept {
+    const double x = rocks::math::Abs(direction.x);
+    const double y = rocks::math::Abs(direction.y);
+    const double z = rocks::math::Abs(direction.z);
+    if (x >= y && x >= z) {
+        return direction.x > 0.0 ? 1u : 0u;
+    }
+
+    if (y >= z) {
+        return direction.y > 0.0 ? 3u : 2u;
+    }
+
+    return direction.z > 0.0 ? 5u : 4u;
+}
+
+// point 광원의 부호화 광학 깊이 범위다(셰이더 PointLightOpticalDepth — 32.7절). views는 면 여섯(면
+// 순서)이다.
+EncodedRange PointOpticalDepth(const TransmissionScene& scene, const ShadowViewReference* views,
+                               const rocks::Vec3d& lightPosition, double invRadius,
+                               const rocks::Vec3d& position, const rocks::Vec3d& normal,
+                               double extinctionScale, double normalScale,
+                               Validity& validity) noexcept {
+    const rocks::Vec3d toLight = lightPosition - position;
+    const double distance = toLight.Length();
+    const ShadowViewReference& center = views[PointShadowFace(toLight * -1.0)];
+    if (!(distance * invRadius < 1.0) || !(distance > 0.0) ||
+        !(center.data[ShadowParametersRow].w > 0.0f)) {
+        return EncodedRange{};
+    }
+
+    const rocks::Vec3d d = toLight / distance;
+    const rocks::Vec3d biased = position - normal * normalScale;
+    const rocks::Mat4d centerToClip = rocks::Mat4d::FromRows(
+        Row(center.data[0]), Row(center.data[1]), Row(center.data[2]), Row(center.data[3]));
+    const double sceneDepth =
+        centerToClip.TransformVector4(rocks::Vec4d::Point(biased)).w * invRadius;
+    const rocks::Vec3d crossAxis =
+        rocks::math::Abs(d.z) > rocks::render::SubsurfacePointAxisParallelLimit
+            ? rocks::Vec3d(1.0, 0.0, 0.0)
+            : rocks::Vec3d(0.0, 0.0, 1.0);
+    const rocks::Vec3d side = Cross(d, crossAxis).TryNormalize().Value();
+    const rocks::Vec3d up = Cross(side, d);
+    const double invResolution = center.data[ShadowSplitRow].x;
+    const double extinction =
+        extinctionScale * rocks::render::SubsurfacePointExtinctionScale / invRadius;
+    const double NoL = rocks::math::Clamp(Dot(d * -1.0, normal), 0.0, 1.0);
+    double sumLarge = 0.0;
+    double sumSmall = 0.0;
+    for (rocks::uint32 index = 0; index < rocks::render::SubsurfacePointTransmissionSampleCount;
+         ++index) {
+        const float* disk = rocks::render::SubsurfacePointTransmissionDisk[index];
+        const rocks::Vec3d direction =
+            (d + side * (disk[0] * invResolution) + up * (disk[1] * invResolution)) * -1.0;
+        const ShadowViewReference& view = views[PointShadowFace(direction)];
+        const rocks::Mat4d toClip = rocks::Mat4d::FromRows(Row(view.data[0]), Row(view.data[1]),
+                                                           Row(view.data[2]), Row(view.data[3]));
+        const rocks::Vec4d clip =
+            toClip.TransformVector4(rocks::Vec4d::Point(lightPosition + direction));
+        const rocks::Vec4d parameters = Row(view.data[ShadowParametersRow]);
+        const rocks::Vec4d mapping = Row(view.data[ShadowMappingRow]);
+        const rocks::Vec4d bounds = Row(view.data[ShadowBoundsRow]);
+        const rocks::Vec4d extra = Row(view.data[ShadowExtraRow]);
+        const double u =
+            rocks::math::Clamp(clip.x / clip.w * mapping.x + mapping.y, bounds.x, bounds.z);
+        const double v =
+            rocks::math::Clamp(clip.y / clip.w * mapping.z + mapping.w, bounds.y, bounds.w);
+        double low = 1.0;
+        double high = 1.0;
+        if (!StoredDepthRange(
+                scene, view, static_cast<rocks::int32>(rocks::math::Floor(u * extra.x)),
+                static_cast<rocks::int32>(rocks::math::Floor(v * extra.x)), low, high, validity)) {
+            return EncodedRange{};
+        }
+
+        const auto shadowDepth = [&](double stored) noexcept {
+            return (parameters.y + stored / parameters.z) * invRadius;
+        };
+        sumLarge += ReferenceSubsurfaceOpticalDepth(shadowDepth(low), sceneDepth, extinction,
+                                                    normalScale, NoL);
+        sumSmall += ReferenceSubsurfaceOpticalDepth(shadowDepth(high), sceneDepth, extinction,
+                                                    normalScale, NoL);
+    }
+
+    const auto encode = [](double sum) noexcept {
+        return 1.0 - sum / rocks::render::SubsurfacePointTransmissionSampleCount /
+                         rocks::render::SubsurfaceMaxTransmissionProfileDistance;
+    };
+    return EncodedRange{encode(sumLarge), encode(sumSmall)};
+}
+
+// render view 하나의 투과 광원 그림자 view 재현 값이다(광원 데이터 순서).
+struct LightShadowReference {
+    ShadowViewReference views[rocks::render::MaxShadowCascades > PointShadowFaceCount
+                                  ? rocks::render::MaxShadowCascades
+                                  : PointShadowFaceCount];
+    rocks::uint32 count = 0;
+};
+
+// 투과 광원의 부호화 광학 깊이 범위다(셰이더 ForwardLightShadow y 칸): directional은 view 깊이로
+// 단을 고르고 전환 구간은 다음 단과 섞고, spot은 view 하나, point는 PointOpticalDepth다.
+EncodedRange LightOpticalDepth(const TransmissionScene& scene, rocks::render::RenderLightKind kind,
                                const rocks::Array<rocks::shader::ShaderFloat4>& data,
-                               const ShadowViewReference* views, rocks::uint32 viewCount,
-                               double viewDepth, const rocks::Vec3d& shrunk, double extinctionScale,
+                               const LightShadowReference& shadows, double viewDepth,
+                               const rocks::Vec3d& translated, const rocks::Vec3d& normal,
+                               const rocks::Vec3d& shrunk, double extinctionScale,
                                double normalScale, Validity& validity) noexcept {
-    const rocks::Vec4d slot = Row(data[DirectionalShadowSlot]);
+    const rocks::Vec4d slot = Row(data[LightShadowSlot]);
     const rocks::uint32 count = static_cast<rocks::uint32>(slot.y + 0.5);
     const double fade = slot.z;
     if (count == 0) {
         return EncodedRange{};
     }
 
-    if (count != viewCount) {
+    if (count != shadows.count) {
         validity.valid = false;
         return EncodedRange{};
     }
 
+    if (kind == rocks::render::RenderLightKind::Point) {
+        const rocks::Vec4d light = Row(data[LightPositionSlot]);
+        return PointOpticalDepth(scene, shadows.views, light.Xyz(), light.w, translated, normal,
+                                 extinctionScale, normalScale, validity);
+    }
+
+    if (kind == rocks::render::RenderLightKind::Spot) {
+        return ViewOpticalDepth(scene, shadows.views[0], shrunk, extinctionScale, normalScale, fade,
+                                validity);
+    }
+
     rocks::uint32 cascade = count;
     for (rocks::uint32 index = 0; index < count; ++index) {
-        if (cascade == count && viewDepth < views[index].data[ShadowSplitRow].y) {
+        if (cascade == count && viewDepth < shadows.views[index].data[ShadowSplitRow].y) {
             cascade = index;
         }
     }
@@ -360,8 +501,8 @@ EncodedRange LightOpticalDepth(const TransmissionScene& scene,
         return EncodedRange{};
     }
 
-    const rocks::Vec4d split = Row(views[cascade].data[ShadowSplitRow]);
-    EncodedRange value = ViewOpticalDepth(scene, views[cascade], shrunk, extinctionScale,
+    const rocks::Vec4d split = Row(shadows.views[cascade].data[ShadowSplitRow]);
+    EncodedRange value = ViewOpticalDepth(scene, shadows.views[cascade], shrunk, extinctionScale,
                                           normalScale, fade, validity);
     const double blend =
         split.w > 0.0 ? rocks::math::Clamp((viewDepth - split.z) / split.w, 0.0, 1.0) : 0.0;
@@ -369,7 +510,7 @@ EncodedRange LightOpticalDepth(const TransmissionScene& scene,
     validity.blend = blend;
     if (blend > 0.0) {
         const EncodedRange next =
-            cascade + 1 < count ? ViewOpticalDepth(scene, views[cascade + 1], shrunk,
+            cascade + 1 < count ? ViewOpticalDepth(scene, shadows.views[cascade + 1], shrunk,
                                                    extinctionScale, normalScale, fade, validity)
                                 : EncodedRange{};
         value.low = value.low + (next.low - value.low) * blend;
@@ -398,7 +539,8 @@ rocks::Vec3d ShrunkPosition(const rocks::render::RenderView& view, const rocks::
 }
 
 // 판 앞면 픽셀이 면 경계에서 TransmissionEdgeMargin 이상 안쪽인가다.
-bool PlateFrontInterior(const ShadingModelSceneReadback& run, rocks::int32 x,
+bool PlateFrontInterior(const ShadingModelSceneReadback& run,
+                        const SubsurfaceTransmissionCase& transmission, rocks::int32 x,
                         rocks::int32 y) noexcept {
     const rocks::uint32 front = SubsurfaceTransmissionPlate * 8 + PlateFrontFace;
     for (rocks::int32 dy = -TransmissionEdgeMargin; dy <= TransmissionEdgeMargin; ++dy) {
@@ -406,8 +548,7 @@ bool PlateFrontInterior(const ShadingModelSceneReadback& run, rocks::int32 x,
             const rocks::int32 nx = x + dx;
             const rocks::int32 ny = y + dy;
             if (nx < 0 || ny < 0 || nx >= run.size.x || ny >= run.size.y ||
-                run.transmissionPixels[static_cast<rocks::usize>(ny) * run.size.x + nx].id !=
-                    front) {
+                transmission.pixels[static_cast<rocks::usize>(ny) * run.size.x + nx].id != front) {
                 return false;
             }
         }
@@ -509,8 +650,7 @@ struct ViewTally {
     rocks::uint32 visible = 0;
     rocks::uint32 invalid = 0;
     rocks::uint32 mismatches = 0;
-    // 해독 광학 깊이가 [MinimumDecodedOpticalDepth, MaximumDecodedOpticalDepth] 밖인 대조 픽셀
-    // 수다.
+    // 해독 광학 깊이가 경우의 범위 밖인 대조 픽셀 수다.
     rocks::uint32 outOfBand = 0;
     // D16 반올림 경계에 걸려 두 끝이 다른 대조 픽셀 수다(진단 출력).
     rocks::uint32 ambiguous = 0;
@@ -521,17 +661,282 @@ struct ViewTally {
     rocks::uint32 blockers[BlockerCount] = {};
 };
 
-void PrintMismatch(ViewTally& tally, const char* label, const char* what, rocks::int32 x,
-                   rocks::int32 y, const rocks::Vec3d& actual,
+void PrintMismatch(ViewTally& tally, const char* label, const char* name, const char* what,
+                   rocks::int32 x, rocks::int32 y, const rocks::Vec3d& actual,
                    const rocks::Vec3d& expected) noexcept {
     if (tally.mismatches++ < PrintedMismatches) {
-        printf("    %s scene I transmission %s (%d, %d): GPU (%.5f, %.5f, %.5f) CPU (%.5f, %.5f, "
-               "%.5f)\n",
-               label, what, x, y, actual.x, actual.y, actual.z, expected.x, expected.y, expected.z);
+        printf("    %s scene I %s transmission %s (%d, %d): GPU (%.5f, %.5f, %.5f) CPU (%.5f, "
+               "%.5f, %.5f)\n",
+               label, name, what, x, y, actual.x, actual.y, actual.z, expected.x, expected.y,
+               expected.z);
     }
 }
 
+// 투과 경우 하나를 대조한다(켬 프레임 — directional은 끔 프레임 음성도).
+void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& run,
+                           rocks::uint32 caseIndex, ShadingModelSceneCheck check) noexcept {
+    const SubsurfaceTransmissionCase& transmission = run.transmissionCases[caseIndex];
+    const char* name = TransmissionCaseNames[caseIndex];
+    const bool directional = caseIndex == TransmissionCaseDirectional;
+    check(transmission.present, "scene I transmission frames render and read back");
+    if (!transmission.present) {
+        return;
+    }
+
+    // 장면 색 readback이 모두 있다(Deferred 셋은 GBuffer D를 받는 형식에서만 본다).
+    const rocks::usize pixelCount = static_cast<rocks::usize>(run.size.x) * run.size.y;
+    const rocks::usize colorBytes = pixelCount * 4 * sizeof(rocks::uint16);
+    bool sized = transmission.pixels.Size() == pixelCount;
+    for (rocks::uint32 target = 0; target < TransmissionTargetCount; ++target) {
+        const bool needed = target == TransmissionTargetForward || run.deferredCustomData;
+        sized = sized &&
+                (!needed || (transmission.on[target].Size() == colorBytes &&
+                             (!directional || run.transmissionOff[target].Size() == colorBytes)));
+    }
+
+    check(sized, "scene I transmission frames read back every compared scene color");
+    if (!sized) {
+        return;
+    }
+
+    const TransmissionScene scene = MakeScene(run, transmission);
+    // Deferred view마다 광원 그림자 view의 CPU 재현 값이다(광원 데이터 순서 = 설정 순서 —
+    // directional은 그 view의 cascade, local은 광원의 view 전부).
+    LightShadowReference shadows[SubsurfaceTransmissionDeferredViews];
+    for (rocks::uint32 view = 0; view < SubsurfaceTransmissionDeferredViews; ++view) {
+        const rocks::Array<rocks::shader::ShaderFloat4>& data = transmission.lightData[view];
+        const rocks::usize first = data.Size() > LightShadowSlot
+                                       ? static_cast<rocks::usize>(data[LightShadowSlot].x + 0.5)
+                                       : 0;
+        LightShadowReference& reference = shadows[view];
+        const rocks::uint32 capacity =
+            static_cast<rocks::uint32>(sizeof(reference.views) / sizeof(reference.views[0]));
+        for (const rocks::render::ShadowViewSetup& setup : transmission.shadowViews) {
+            const bool cascade = setup.kind == rocks::render::ShadowViewKind::Cascade;
+            if (cascade != directional ||
+                (cascade && setup.viewIndex != run.transmissionViewIndex[view]) ||
+                reference.count >= capacity) {
+                continue;
+            }
+
+            const rocks::usize at = first + reference.count * rocks::render::ShadowViewFloat4Count;
+            if (at + rocks::render::ShadowViewFloat4Count > data.Size()) {
+                break;
+            }
+
+            ShadowViewReference& shadow = reference.views[reference.count++];
+            shadow.data = &data[at];
+            shadow.setup = &setup;
+            shadow.toClip = rocks::render::TranslatedWorldToShadowClip(setup, scene.cameraLocation);
+            shadow.fromClip = shadow.toClip.TryInverse().Value();
+            shadow.origin = setup.origin - scene.cameraLocation;
+        }
+    }
+
+    const rocks::render::RenderView& renderView = run.transmissionView;
+    const double preExposure = renderView.preExposure;
+    rocks::uint32 forwardCompared = 0;
+    rocks::uint32 negativeMismatches = 0;
+    ViewTally tallies[SubsurfaceTransmissionDeferredViews];
+    ViewTally recombine;
+    const auto negative = [&](const rocks::Array<rocks::uint8>& bytes, rocks::usize index,
+                              bool alpha, const char* what, rocks::int32 x,
+                              rocks::int32 y) noexcept {
+        const rocks::Vec3d color = ShadingModelColorAt(bytes, index);
+        const bool zero =
+            NearZero(color) && (!alpha || rocks::math::Abs(ShadingModelAlphaAt(bytes, index)) <=
+                                              TransmissionZeroTolerance);
+        if (!zero && negativeMismatches++ < PrintedMismatches) {
+            printf("    %s scene I %s transmission %s (%d, %d) not black: (%.5f, %.5f, %.5f)\n",
+                   label, name, what, x, y, color.x, color.y, color.z);
+        }
+    };
+
+    for (rocks::int32 y = 0; y < run.size.y; ++y) {
+        for (rocks::int32 x = 0; x < run.size.x; ++x) {
+            if (!PlateFrontInterior(run, transmission, x, y)) {
+                continue;
+            }
+
+            const rocks::usize index = static_cast<rocks::usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = transmission.pixels[index];
+            ++forwardCompared;
+            // 음성: Forward+(투과 없음)는 0이다.
+            negative(transmission.on[TransmissionTargetForward], index, false, "Forward+ on", x, y);
+            if (directional) {
+                negative(run.transmissionOff[TransmissionTargetForward], index, false,
+                         "Forward+ off", x, y);
+            }
+
+            if (!run.deferredCustomData) {
+                continue;
+            }
+
+            // 음성: 투과 끔 프레임의 Deferred view는 0이다.
+            if (directional) {
+                negative(run.transmissionOff[TransmissionTargetDeferred], index, false,
+                         "scatter-off Deferred off", x, y);
+                negative(run.transmissionOff[TransmissionTargetScatterLit], index, true,
+                         "scatter-on lit off", x, y);
+                negative(run.transmissionOff[TransmissionTargetScatterFinal], index, false,
+                         "scatter-on final off", x, y);
+            }
+
+            const ReferenceSurface surface = PlateSurface(run, pixel);
+            rocks::Vec3d normal;
+            ReferenceLightingInputs inputs;
+            inputs.subsurfaceTransmittanceDistance = renderView.subsurfaceTransmittanceDistance;
+            ReferenceSurface shaded = ShadingModelQuantizedSurface(surface, pixel.normal, normal,
+                                                                   inputs.gbufferAmbientOcclusion);
+            shaded.subsurfaceProfileDualLobe = true;
+            const double normalScale = shaded.subsurfaceTransmissionParams.normalScale *
+                                       rocks::render::SubsurfaceTransmissionNormalScaleFactor;
+            const rocks::Vec3d translated = pixel.position - renderView.cameraLocation;
+            const rocks::Vec3d shrunk = ShrunkPosition(renderView, translated, normal, normalScale);
+            const double viewDepth = renderView.translatedWorldToView.TransformPoint(translated).z;
+            for (rocks::uint32 view = 0; view < SubsurfaceTransmissionDeferredViews; ++view) {
+                ViewTally& tally = tallies[view];
+                Validity validity;
+                const EncodedRange encoded = LightOpticalDepth(
+                    scene, transmission.light.kind, transmission.lightData[view], shadows[view],
+                    viewDepth, translated, normal, shrunk,
+                    shaded.subsurfaceTransmissionParams.extinctionScale, normalScale, validity);
+                if (!validity.valid) {
+                    ++tally.invalid;
+                    ++tally.blockers[validity.blocker < BlockerCount ? validity.blocker
+                                                                     : BlockerMiss];
+                    continue;
+                }
+
+                // 해독 광학 깊이(low 끝 — 큰 쪽, high 끝 — 작은 쪽)다.
+                const double decodedLarge =
+                    (1.0 - encoded.low) * rocks::render::SubsurfaceMaxTransmissionProfileDistance;
+                const double decodedSmall =
+                    (1.0 - encoded.high) * rocks::render::SubsurfaceMaxTransmissionProfileDistance;
+                if (!(decodedSmall >= MinimumDecodedOpticalDepth[caseIndex] &&
+                      decodedLarge <= MaximumDecodedOpticalDepth[caseIndex])) {
+                    ++tally.outOfBand;
+                }
+
+                tally.ambiguous += encoded.low != encoded.high ? 1u : 0u;
+                tally.minimumOpticalDepth =
+                    rocks::math::Min(tally.minimumOpticalDepth, decodedSmall);
+                tally.maximumOpticalDepth =
+                    rocks::math::Max(tally.maximumOpticalDepth, decodedLarge);
+
+                // 범위 두 끝의 CPU 값이다(반올림 경계가 없으면 같다).
+                ReferenceSurface lit = shaded;
+                lit.subsurfaceScatterAlbedo = view == SubsurfaceTransmissionScatterOn;
+                rocks::Vec3d expected[2];
+                double expectedAlpha[2] = {};
+                const double ends[2] = {encoded.low, encoded.high};
+                for (rocks::uint32 end = 0; end < 2; ++end) {
+                    ReferenceLightShadow shadow;
+                    shadow.transmission = ends[end];
+                    const ReferenceLightSplit split =
+                        ReferenceLightContributionSplit(lit, pixel.position, normal, pixel.toCamera,
+                                                        transmission.light, shadow, inputs);
+                    expected[end] = (split.diffuse + split.specular) * preExposure;
+                    expectedAlpha[end] = ReferenceLuminance(split.diffuse) * preExposure;
+                }
+
+                ++tally.compared;
+                tally.visible += MaxChannel(expected[0]) > TransmissionVisibleColor ? 1u : 0u;
+                if (view == SubsurfaceTransmissionScatterOff) {
+                    const rocks::Vec3d actual =
+                        ShadingModelColorAt(transmission.on[TransmissionTargetDeferred], index);
+                    if (!WithinRange(actual, expected[0], expected[1])) {
+                        if (tally.mismatches < PrintedMismatches) {
+                            printf("    %s scene I %s transmission pixel (%d, %d): cascade %u "
+                                   "blend %.4f decoded optical depth %.4f-%.4f view depth "
+                                   "%.3f\n",
+                                   label, name, x, y, validity.cascade, validity.blend,
+                                   decodedSmall, decodedLarge, viewDepth);
+                        }
+
+                        PrintMismatch(tally, label, name, "scatter-off Deferred", x, y, actual,
+                                      expected[0]);
+                    }
+
+                    continue;
+                }
+
+                const rocks::Array<rocks::uint8>& litBytes =
+                    transmission.on[TransmissionTargetScatterLit];
+                const rocks::Vec3d actual = ShadingModelColorAt(litBytes, index);
+                const double alpha = ShadingModelAlphaAt(litBytes, index);
+                if (!WithinRange(actual, expected[0], expected[1]) ||
+                    !WithinRange(
+                        rocks::Vec3d(alpha, alpha, alpha),
+                        rocks::Vec3d(expectedAlpha[0], expectedAlpha[0], expectedAlpha[0]),
+                        rocks::Vec3d(expectedAlpha[1], expectedAlpha[1], expectedAlpha[1]))) {
+                    PrintMismatch(tally, label, name, "scatter-on lit", x, y, actual, expected[0]);
+                }
+
+                const rocks::Vec3d final =
+                    ShadingModelColorAt(transmission.on[TransmissionTargetScatterFinal], index);
+                const rocks::Vec3d recombined =
+                    ReferenceSubsurfaceRecombine(actual, alpha, shaded.baseColor);
+                ++recombine.compared;
+                if (!Within(final, recombined, RecombineAbsoluteTolerance,
+                            RecombineRelativeTolerance)) {
+                    PrintMismatch(recombine, label, name, "scatter-on recombined", x, y, final,
+                                  recombined);
+                }
+            }
+        }
+    }
+
+    const ViewTally& off = tallies[SubsurfaceTransmissionScatterOff];
+    const ViewTally& on = tallies[SubsurfaceTransmissionScatterOn];
+    printf("    %s scene I %s transmission: %u Forward+ px, scatter-off %u/%u visible (%u "
+           "skipped), scatter-on %u/%u visible (%u skipped), mismatches %u/%u/%u, negative %u\n",
+           label, name, forwardCompared, off.visible, off.compared, off.invalid, on.visible,
+           on.compared, on.invalid, off.mismatches, on.mismatches, recombine.mismatches,
+           negativeMismatches);
+    // 빠진 픽셀의 까닭(산란 끔 view — 첫 교차가 큐브 0–4, 판의 다른 면, 빗나감)이다.
+    printf("    %s scene I %s transmission skipped by: cubes %u %u %u %u %u, plate side %u, miss "
+           "%u\n",
+           label, name, off.blockers[0], off.blockers[1], off.blockers[2], off.blockers[3],
+           off.blockers[4], off.blockers[BlockerPlateOtherFace], off.blockers[BlockerMiss]);
+    if (off.compared > 0) {
+        printf("    %s scene I %s transmission decoded optical depth %.4f-%.4f (band "
+               "%.4f-%.4f), %u px on a D16 rounding edge\n",
+               label, name, off.minimumOpticalDepth, off.maximumOpticalDepth,
+               MinimumDecodedOpticalDepth[caseIndex], MaximumDecodedOpticalDepth[caseIndex],
+               off.ambiguous);
+    }
+
+    check(forwardCompared >= MinimumTransmissionPixels,
+          "scene I transmission finds plate front pixels away from the face edges");
+    check(negativeMismatches == 0,
+          "scene I transmission is black in Forward+ and with the light's transmission off");
+    if (!run.deferredCustomData) {
+        return;
+    }
+
+    for (const ViewTally& tally : tallies) {
+        check(tally.visible >= MinimumTransmissionPixels,
+              "scene I transmission compares enough visible plate pixels per Deferred view");
+        check(tally.mismatches == 0,
+              "scene I Deferred transmission matches the CPU optical depth reference");
+        check(tally.outOfBand == 0,
+              "scene I transmission optical depth of the plate stays in the expected band");
+    }
+
+    check(recombine.mismatches == 0,
+          "scene I recombined transmission matches the CPU recombine of the lighting pass");
+}
+
 } // namespace
+
+SubsurfaceTransmissionCase::SubsurfaceTransmissionCase(rocks::Allocator& allocator) noexcept
+    : pixels(allocator), shadowViews(allocator),
+      lightData{rocks::Array<rocks::shader::ShaderFloat4>(allocator),
+                rocks::Array<rocks::shader::ShaderFloat4>(allocator)},
+      on{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+         rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
+}
 
 void CheckSubsurfaceShrunkPositionGolden(ShadingModelSceneCheck check) noexcept {
     // 기운 view(yaw·pitch), 비대칭·jitter 원근 투영(reversed-Z 무한 — P20·P21 ≠ 0), 큰 NS, 비스듬한
@@ -564,23 +969,65 @@ void CheckSubsurfaceShrunkPositionGolden(ShadingModelSceneCheck check) noexcept 
           "the shrunk transmission position matches UE's screen-position reconstruction");
 }
 
-rocks::Rotator<double> SubsurfaceTransmissionPlateRotation() noexcept {
-    return rocks::math::ToOrientationRotator(SubsurfaceTransmissionLight(true).direction);
+double SubsurfaceTransmissionPlateThickness(rocks::uint32 transmissionCase) noexcept {
+    return TransmissionPlateThickness[transmissionCase < TransmissionCaseCount
+                                          ? transmissionCase
+                                          : TransmissionCaseDirectional];
 }
 
-rocks::render::RenderLightDesc SubsurfaceTransmissionLight(bool transmission) noexcept {
+rocks::Rotator<double>
+SubsurfaceTransmissionPlateRotation(rocks::uint32 transmissionCase) noexcept {
+    if (transmissionCase != TransmissionCaseDirectional) {
+        return rocks::Rotator<double>(0.0, 0.0, 0.0);
+    }
+
+    return rocks::math::ToOrientationRotator(rocks::Vec3d(
+        TransmissionLightToward[0], TransmissionLightToward[1], TransmissionLightToward[2]));
+}
+
+rocks::render::RenderLightDesc SubsurfaceTransmissionLight(rocks::uint32 transmissionCase,
+                                                           const rocks::Vec3d& plateWorldPosition,
+                                                           bool transmission) noexcept {
     rocks::render::RenderLightDesc desc;
-    desc.kind = rocks::render::RenderLightKind::Directional;
-    desc.direction = rocks::Vec3d(TransmissionLightToward[0], TransmissionLightToward[1],
-                                  TransmissionLightToward[2])
-                         .TryNormalize()
-                         .Value();
-    const rocks::Vec3d up(0.0, 0.0, 1.0);
-    desc.tangent = (up - desc.direction * Dot(up, desc.direction)).TryNormalize().Value();
-    desc.color = rocks::Vec3d(TransmissionLightColor[0], TransmissionLightColor[1],
-                              TransmissionLightColor[2]);
     desc.castShadows = true;
     desc.transmission = transmission;
+    const rocks::Vec3d color(TransmissionLightColor[0], TransmissionLightColor[1],
+                             TransmissionLightColor[2]);
+    const rocks::Vec3d up(0.0, 0.0, 1.0);
+    if (transmissionCase == TransmissionCaseDirectional) {
+        desc.kind = rocks::render::RenderLightKind::Directional;
+        desc.direction = rocks::Vec3d(TransmissionLightToward[0], TransmissionLightToward[1],
+                                      TransmissionLightToward[2])
+                             .TryNormalize()
+                             .Value();
+        desc.tangent = (up - desc.direction * Dot(up, desc.direction)).TryNormalize().Value();
+        desc.color = color;
+        return desc;
+    }
+
+    // 광원은 판 +X 쪽이다(direction은 광원 쪽 — spot 축은 −X).
+    desc.kind = transmissionCase == TransmissionCaseSpot ? rocks::render::RenderLightKind::Spot
+                                                         : rocks::render::RenderLightKind::Point;
+    desc.position = plateWorldPosition + rocks::Vec3d(TransmissionLocalDistance, 0.0, 0.0);
+    desc.direction = rocks::Vec3d(1.0, 0.0, 0.0);
+    desc.tangent = up;
+    desc.attenuationRadius = TransmissionLocalRadius;
+    desc.color = color * (TransmissionLocalDistance * TransmissionLocalDistance + 1.0);
+    if (transmissionCase == TransmissionCaseSpot) {
+        const double cosInner =
+            rocks::math::Cos(rocks::math::DegreesToRadians(TransmissionSpotInnerDegrees));
+        const double cosOuter =
+            rocks::math::Cos(rocks::math::DegreesToRadians(TransmissionSpotOuterDegrees));
+        desc.cosOuterCone = static_cast<float>(cosOuter);
+        desc.invCosConeDifference = static_cast<float>(1.0 / (cosInner - cosOuter));
+    } else {
+        // UE point 광학 깊이는 수신 깊이에 bias를 더하지 않는데(TransmissionThickness.ush DepthBias
+        // 0) 저장 깊이에는 local bias(cm로 약 1536 / 안쪽 해상도 — 수 cm)가 들어가, 0.2 cm 판
+        // 두께가 모두 먹혀 표본 광학 깊이가 하한(0.4)에 걸렸다(측정 — UE 식 그대로의 결과). 사용자
+        // bias를 0으로 둔다(32.7.3절).
+        desc.shadowBias = 0.0f;
+    }
+
     return desc;
 }
 
@@ -590,250 +1037,9 @@ void CheckSubsurfaceTransmission(const char* label, const ShadingModelSceneReadb
         return;
     }
 
-    check(run.transmissionPresent, "scene I transmission frames render and read back");
-    if (!run.transmissionPresent) {
-        return;
+    for (rocks::uint32 caseIndex = 0; caseIndex < TransmissionCaseCount; ++caseIndex) {
+        CheckTransmissionCase(label, run, caseIndex, check);
     }
-
-    // 장면 색 readback이 모두 있다(Deferred 셋은 GBuffer D를 받는 형식에서만 본다).
-    const rocks::usize pixelCount = static_cast<rocks::usize>(run.size.x) * run.size.y;
-    const rocks::usize colorBytes = pixelCount * 4 * sizeof(rocks::uint16);
-    bool sized = run.transmissionPixels.Size() == pixelCount;
-    for (rocks::uint32 target = 0; target < TransmissionTargetCount; ++target) {
-        const bool needed = target == TransmissionTargetForward || run.deferredCustomData;
-        sized = sized && (!needed || (run.transmissionOn[target].Size() == colorBytes &&
-                                      run.transmissionOff[target].Size() == colorBytes));
-    }
-
-    check(sized, "scene I transmission frames read back every compared scene color");
-    if (!sized) {
-        return;
-    }
-
-    const TransmissionScene scene = MakeScene(run);
-    // Deferred view마다 단의 CPU 재현 값이다(광원 데이터 순서 = 그 view의 cascade 설정 순서).
-    ShadowViewReference views[SubsurfaceTransmissionDeferredViews]
-                             [rocks::render::MaxShadowCascades];
-    rocks::uint32 viewCounts[SubsurfaceTransmissionDeferredViews] = {};
-    for (rocks::uint32 view = 0; view < SubsurfaceTransmissionDeferredViews; ++view) {
-        const rocks::Array<rocks::shader::ShaderFloat4>& data = run.transmissionLightData[view];
-        const rocks::usize first =
-            data.Size() > DirectionalShadowSlot
-                ? static_cast<rocks::usize>(data[DirectionalShadowSlot].x + 0.5)
-                : 0;
-        for (const rocks::render::ShadowViewSetup& setup : run.transmissionShadowViews) {
-            if (setup.kind != rocks::render::ShadowViewKind::Cascade ||
-                setup.viewIndex != run.transmissionViewIndex[view] ||
-                viewCounts[view] >= rocks::render::MaxShadowCascades) {
-                continue;
-            }
-
-            const rocks::usize at = first + viewCounts[view] * rocks::render::ShadowViewFloat4Count;
-            if (at + rocks::render::ShadowViewFloat4Count > data.Size()) {
-                break;
-            }
-
-            ShadowViewReference& reference = views[view][viewCounts[view]++];
-            reference.data = &data[at];
-            reference.setup = &setup;
-            reference.toClip =
-                rocks::render::TranslatedWorldToShadowClip(setup, scene.cameraLocation);
-            reference.fromClip = reference.toClip.TryInverse().Value();
-        }
-    }
-
-    const rocks::render::RenderView& renderView = run.transmissionView;
-    const double preExposure = renderView.preExposure;
-    rocks::uint32 forwardCompared = 0;
-    rocks::uint32 negativeMismatches = 0;
-    ViewTally tallies[SubsurfaceTransmissionDeferredViews];
-    ViewTally recombine;
-    const auto negative = [&](const rocks::Array<rocks::uint8>& bytes, rocks::usize index,
-                              bool alpha, const char* what, rocks::int32 x,
-                              rocks::int32 y) noexcept {
-        const rocks::Vec3d color = ShadingModelColorAt(bytes, index);
-        const bool zero =
-            NearZero(color) && (!alpha || rocks::math::Abs(ShadingModelAlphaAt(bytes, index)) <=
-                                              TransmissionZeroTolerance);
-        if (!zero && negativeMismatches++ < PrintedMismatches) {
-            printf("    %s scene I transmission %s (%d, %d) not black: (%.5f, %.5f, %.5f)\n", label,
-                   what, x, y, color.x, color.y, color.z);
-        }
-    };
-
-    for (rocks::int32 y = 0; y < run.size.y; ++y) {
-        for (rocks::int32 x = 0; x < run.size.x; ++x) {
-            if (!PlateFrontInterior(run, x, y)) {
-                continue;
-            }
-
-            const rocks::usize index = static_cast<rocks::usize>(y) * run.size.x + x;
-            const ShadingModelPixel& pixel = run.transmissionPixels[index];
-            ++forwardCompared;
-            // 음성: Forward+(투과 없음)는 켬·끔 모두 0이다.
-            negative(run.transmissionOn[TransmissionTargetForward], index, false, "Forward+ on", x,
-                     y);
-            negative(run.transmissionOff[TransmissionTargetForward], index, false, "Forward+ off",
-                     x, y);
-            if (!run.deferredCustomData) {
-                continue;
-            }
-
-            // 음성: 투과 끔 프레임의 Deferred view는 0이다.
-            negative(run.transmissionOff[TransmissionTargetDeferred], index, false,
-                     "scatter-off Deferred off", x, y);
-            negative(run.transmissionOff[TransmissionTargetScatterLit], index, true,
-                     "scatter-on lit off", x, y);
-            negative(run.transmissionOff[TransmissionTargetScatterFinal], index, false,
-                     "scatter-on final off", x, y);
-
-            const ReferenceSurface surface = PlateSurface(run, pixel);
-            rocks::Vec3d normal;
-            ReferenceLightingInputs inputs;
-            inputs.subsurfaceTransmittanceDistance = renderView.subsurfaceTransmittanceDistance;
-            ReferenceSurface shaded = ShadingModelQuantizedSurface(surface, pixel.normal, normal,
-                                                                   inputs.gbufferAmbientOcclusion);
-            shaded.subsurfaceProfileDualLobe = true;
-            const double normalScale = shaded.subsurfaceTransmissionParams.normalScale *
-                                       rocks::render::SubsurfaceTransmissionNormalScaleFactor;
-            const rocks::Vec3d translated = pixel.position - renderView.cameraLocation;
-            const rocks::Vec3d shrunk = ShrunkPosition(renderView, translated, normal, normalScale);
-            const double viewDepth = renderView.translatedWorldToView.TransformPoint(translated).z;
-            for (rocks::uint32 view = 0; view < SubsurfaceTransmissionDeferredViews; ++view) {
-                ViewTally& tally = tallies[view];
-                Validity validity;
-                const EncodedRange encoded = LightOpticalDepth(
-                    scene, run.transmissionLightData[view], views[view], viewCounts[view],
-                    viewDepth, shrunk, shaded.subsurfaceTransmissionParams.extinctionScale,
-                    normalScale, validity);
-                if (!validity.valid) {
-                    ++tally.invalid;
-                    ++tally.blockers[validity.blocker < BlockerCount ? validity.blocker
-                                                                     : BlockerMiss];
-                    continue;
-                }
-
-                // 해독 광학 깊이(low 끝 — 큰 쪽, high 끝 — 작은 쪽)다.
-                const double decodedLarge =
-                    (1.0 - encoded.low) * rocks::render::SubsurfaceMaxTransmissionProfileDistance;
-                const double decodedSmall =
-                    (1.0 - encoded.high) * rocks::render::SubsurfaceMaxTransmissionProfileDistance;
-                if (!(decodedSmall >= MinimumDecodedOpticalDepth &&
-                      decodedLarge <= MaximumDecodedOpticalDepth)) {
-                    ++tally.outOfBand;
-                }
-
-                tally.ambiguous += encoded.low != encoded.high ? 1u : 0u;
-                tally.minimumOpticalDepth =
-                    rocks::math::Min(tally.minimumOpticalDepth, decodedSmall);
-                tally.maximumOpticalDepth =
-                    rocks::math::Max(tally.maximumOpticalDepth, decodedLarge);
-
-                // 범위 두 끝의 CPU 값이다(반올림 경계가 없으면 같다).
-                ReferenceSurface lit = shaded;
-                lit.subsurfaceScatterAlbedo = view == SubsurfaceTransmissionScatterOn;
-                rocks::Vec3d expected[2];
-                double expectedAlpha[2] = {};
-                const double ends[2] = {encoded.low, encoded.high};
-                for (rocks::uint32 end = 0; end < 2; ++end) {
-                    ReferenceLightShadow shadow;
-                    shadow.transmission = ends[end];
-                    const ReferenceLightSplit split =
-                        ReferenceLightContributionSplit(lit, pixel.position, normal, pixel.toCamera,
-                                                        run.transmissionLight, shadow, inputs);
-                    expected[end] = (split.diffuse + split.specular) * preExposure;
-                    expectedAlpha[end] = ReferenceLuminance(split.diffuse) * preExposure;
-                }
-
-                ++tally.compared;
-                tally.visible += MaxChannel(expected[0]) > TransmissionVisibleColor ? 1u : 0u;
-                if (view == SubsurfaceTransmissionScatterOff) {
-                    const rocks::Vec3d actual =
-                        ShadingModelColorAt(run.transmissionOn[TransmissionTargetDeferred], index);
-                    if (!WithinRange(actual, expected[0], expected[1])) {
-                        if (tally.mismatches < PrintedMismatches) {
-                            printf("    %s scene I transmission pixel (%d, %d): cascade %u blend "
-                                   "%.4f decoded optical depth %.4f-%.4f view depth %.3f\n",
-                                   label, x, y, validity.cascade, validity.blend, decodedSmall,
-                                   decodedLarge, viewDepth);
-                        }
-
-                        PrintMismatch(tally, label, "scatter-off Deferred", x, y, actual,
-                                      expected[0]);
-                    }
-
-                    continue;
-                }
-
-                const rocks::Array<rocks::uint8>& litBytes =
-                    run.transmissionOn[TransmissionTargetScatterLit];
-                const rocks::Vec3d actual = ShadingModelColorAt(litBytes, index);
-                const double alpha = ShadingModelAlphaAt(litBytes, index);
-                if (!WithinRange(actual, expected[0], expected[1]) ||
-                    !WithinRange(
-                        rocks::Vec3d(alpha, alpha, alpha),
-                        rocks::Vec3d(expectedAlpha[0], expectedAlpha[0], expectedAlpha[0]),
-                        rocks::Vec3d(expectedAlpha[1], expectedAlpha[1], expectedAlpha[1]))) {
-                    PrintMismatch(tally, label, "scatter-on lit", x, y, actual, expected[0]);
-                }
-
-                const rocks::Vec3d final =
-                    ShadingModelColorAt(run.transmissionOn[TransmissionTargetScatterFinal], index);
-                const rocks::Vec3d recombined =
-                    ReferenceSubsurfaceRecombine(actual, alpha, shaded.baseColor);
-                ++recombine.compared;
-                if (!Within(final, recombined, RecombineAbsoluteTolerance,
-                            RecombineRelativeTolerance)) {
-                    PrintMismatch(recombine, label, "scatter-on recombined", x, y, final,
-                                  recombined);
-                }
-            }
-        }
-    }
-
-    printf("    %s scene I transmission: %u Forward+ px, scatter-off %u/%u visible (%u skipped), "
-           "scatter-on %u/%u visible (%u skipped), mismatches %u/%u/%u, negative %u\n",
-           label, forwardCompared, tallies[SubsurfaceTransmissionScatterOff].visible,
-           tallies[SubsurfaceTransmissionScatterOff].compared,
-           tallies[SubsurfaceTransmissionScatterOff].invalid,
-           tallies[SubsurfaceTransmissionScatterOn].visible,
-           tallies[SubsurfaceTransmissionScatterOn].compared,
-           tallies[SubsurfaceTransmissionScatterOn].invalid,
-           tallies[SubsurfaceTransmissionScatterOff].mismatches,
-           tallies[SubsurfaceTransmissionScatterOn].mismatches, recombine.mismatches,
-           negativeMismatches);
-    // 빠진 픽셀의 까닭(산란 끔 view — 첫 교차가 큐브 0–4, 판의 다른 면, 빗나감)이다.
-    const ViewTally& skipped = tallies[SubsurfaceTransmissionScatterOff];
-    printf("    %s scene I transmission skipped by: cubes %u %u %u %u %u, plate side %u, miss %u\n",
-           label, skipped.blockers[0], skipped.blockers[1], skipped.blockers[2],
-           skipped.blockers[3], skipped.blockers[4], skipped.blockers[BlockerPlateOtherFace],
-           skipped.blockers[BlockerMiss]);
-    if (skipped.compared > 0) {
-        printf("    %s scene I transmission decoded optical depth %.4f-%.4f (band %.4f-%.4f), "
-               "%u px on a D16 rounding edge\n",
-               label, skipped.minimumOpticalDepth, skipped.maximumOpticalDepth,
-               MinimumDecodedOpticalDepth, MaximumDecodedOpticalDepth, skipped.ambiguous);
-    }
-
-    check(forwardCompared >= MinimumTransmissionPixels,
-          "scene I transmission finds plate front pixels away from the face edges");
-    check(negativeMismatches == 0,
-          "scene I transmission is black in Forward+ and with the light's transmission off");
-    if (!run.deferredCustomData) {
-        return;
-    }
-
-    for (const ViewTally& tally : tallies) {
-        check(tally.visible >= MinimumTransmissionPixels,
-              "scene I transmission compares enough visible plate pixels per Deferred view");
-        check(tally.mismatches == 0,
-              "scene I Deferred transmission matches the CPU optical depth reference");
-        check(tally.outOfBand == 0,
-              "scene I transmission optical depth of the 1 cm plate stays in the expected band");
-    }
-
-    check(recombine.mismatches == 0,
-          "scene I recombined transmission matches the CPU recombine of the lighting pass");
 }
 
 } // namespace sandbox
