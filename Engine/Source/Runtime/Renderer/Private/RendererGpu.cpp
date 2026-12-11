@@ -4816,8 +4816,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     recombine.subsurfaceProfileAtlas = subsurfaceAtlas;
                     // 산란 결과가 있으면 view 모드(32.8.5절 RS9b3c), 없으면 Bypass다(모드 Bypass,
                     // 또는 분리형·타일 셰이더가 없음 — 위에서 Error 한 번).
+                    SubsurfaceMode recombineMode = SubsurfaceMode::Bypass;
                     if (!scatterResult.IsNull()) {
-                        recombine.mode = view.view.subsurfaceMode == SubsurfaceMode::HalfRes
+                        recombineMode = view.view.subsurfaceMode == SubsurfaceMode::HalfRes
+                                            ? SubsurfaceMode::HalfRes
+                                            : SubsurfaceMode::FullRes;
+                        recombine.mode = recombineMode == SubsurfaceMode::HalfRes
                                              ? SubsurfaceRecombineModeHalfRes
                                              : SubsurfaceRecombineModeFullRes;
                         recombine.scatter = scatterResult;
@@ -4841,6 +4845,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                     output.sceneColorBeforeSubsurface = output.sceneColor;
                     output.sceneColor = recombined.Value();
+                    output.subsurfaceRecombineMode = recombineMode;
                 }
             }
         }
