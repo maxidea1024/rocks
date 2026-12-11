@@ -139,7 +139,12 @@ public:
     // 대상 열쇠에 이미 표지가 있으면 단위·key를 합친다. 표지는 편집기가 인스턴스마다 쥐므로(엔진
     // 전파는 표지를 받지 않는다) 표지를 쥔 쪽이 전파(PrefabRebaseResult::rebased) 뒤 새 원형으로
     // 부른다. 별칭이 없거나 이미 옮겼으면 아무것도 하지 않으므로 여러 번 불러도 된다. 별칭 하나씩
-    // 옮기며, 할당 실패면 그 별칭 앞까지 옮긴 채 OutOfMemory다(그 별칭의 표지는 그대로).
+    // 옮기며, 할당 실패면 그 별칭 앞까지 옮긴 채 OutOfMemory다(그 별칭의 표지는 그대로). 접두
+    // 별칭(PrefabArchetype::PathAliases — Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.12절)도
+    // 따른다: 경로 행마다(노드는 행을 공유한다), 그리고 노드 별칭 from마다 그 경로로 풀리는 옛
+    // 경로를 모두 넓혀(VisitPrefabAliasSources) 그 옛 열쇠의 표지를 옮긴다. 넓힌 옛 주소는 정방향
+    // 해석(FindNode)이 같은 노드로 풀 때만 옮긴다(정상 노드가 가리거나 더 긴 별칭이 먼저 맞으면
+    // 그 주소는 다른 노드의 주소다 — 16.33.13절).
     //
     // 사용 예:
     //   if (auto moved = explicitOverrides.ApplyAliases(*record->archetype); !moved) { ... }
@@ -168,6 +173,12 @@ private:
     void Trim(const Guid& node) noexcept;
     // from 항목을 to 항목으로 옮긴다(to가 있으면 합친다 — 실패하면 둘 다 그대로).
     Result<void> MoveEntry(const Guid& from, const Guid& to) noexcept;
+    // from 열쇠에 표지가 있고 to와 다르면 옮긴다.
+    Result<void> MoveIfMarked(const Guid& from, const Guid& to) noexcept;
+    // 옛 경로 oldPath의 (oldPath, node NodeGuid) 열쇠에 표지가 있고 archetype이 그 주소를 node로
+    // 풀면(정상 노드가 가리거나 더 긴 별칭이 먼저 맞으면 다른 노드다) node 열쇠로 옮긴다.
+    Result<void> MoveIfResolves(const PrefabArchetype& archetype, Span<const Guid> oldPath,
+                                uint32 node) noexcept;
 
     Allocator* allocator_;
     HashMap<Guid, PrefabExplicitNode> nodes_;

@@ -45,6 +45,11 @@ struct PrefabSaveInput {
     // 버린다(본문 없는 저장은 모두 버린다). 같은 from 주소 Entity 열쇠에 다른 대상, variant 저장의
     // 별칭은 InvalidArgument다.
     Span<const PrefabNodeAlias> aliases{};
+    // 접두 별칭이다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.12절 — 세션이 연 저장물 접두
+    // 별칭과 세션 한 층 풀기가 더한 별칭, 순서 무관). 저장은 정렬한 사본을 쓰고 to가 이번 중첩
+    // 배치에 없는 별칭은 버린다. 형식 위반(from 길이·빈 Guid·빈 to), 같은 from에 다른 to, variant
+    // 저장의 별칭은 InvalidArgument, MaxPrefabPathAliases를 넘으면 CapacityExceeded다.
+    Span<const PrefabPathAlias> pathAliases{};
 };
 
 // 본문만 있는 저장 입력이다(중첩·variant 없음 — 평범한 prefab 저장).

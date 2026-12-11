@@ -873,9 +873,22 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
 
     // 저장물 주소 별칭을 세션에 복사한다(16.32.6절 — 다시 저장해도 지난 풀기의 별칭이 남는다).
     Array<PrefabNodeAlias> aliases(out.aliases_.GetAllocator());
+    Array<PrefabPathAlias> pathAliases(out.pathAliases_.GetAllocator());
     if (!out.nested_.TryReserve(copied.nested.Size() + addedNested.Size()) ||
-        !aliases.TryReserve(copied.aliases.Size())) {
+        !aliases.TryReserve(copied.aliases.Size()) ||
+        !pathAliases.TryReserve(copied.pathAliases.Size())) {
         return OpenFail(failure, ErrorCode::OutOfMemory, asset);
+    }
+
+    for (const PrefabPathAlias& alias : copied.pathAliases) {
+        PrefabPathAlias copy(pathAliases.GetAllocator());
+        if (auto made =
+                GeneratedType<PrefabPathAlias>::CopyValue(copy, alias, pathAliases.GetAllocator());
+            !made) {
+            return OpenFail(failure, made.Error(), asset);
+        }
+
+        (void)pathAliases.TryPushBack(Move(copy));
     }
 
     for (const PrefabNodeAlias& alias : copied.aliases) {
@@ -934,12 +947,14 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
     }
 
     out.aliases_ = Move(aliases);
+    out.pathAliases_ = Move(pathAliases);
     out.asset_ = asset;
     return Result<void>::Success();
 }
 
 PrefabEditSession::PrefabEditSession(Allocator& allocator) noexcept
-    : actors_(allocator), nodes_(allocator), nested_(allocator), aliases_(allocator) {
+    : actors_(allocator), nodes_(allocator), nested_(allocator), aliases_(allocator),
+      pathAliases_(allocator) {
 }
 
 Result<Guid> PrefabEditSession::NodeGuid(ObjectHandle node) noexcept {
@@ -977,6 +992,7 @@ void PrefabEditSession::Clear() noexcept {
     nodes_.Clear();
     nested_.Clear();
     aliases_.Clear();
+    pathAliases_.Clear();
     variant_ = PrefabInstanceId{};
     base_ = AssetId{};
 }
@@ -989,6 +1005,7 @@ PrefabSaveInput PrefabEditSession::SaveInput(PrefabWorld& prefabs) noexcept {
     input.nested = nested_.View();
     input.variant = variant_;
     input.aliases = aliases_.View();
+    input.pathAliases = pathAliases_.View();
     return input;
 }
 

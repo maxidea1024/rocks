@@ -24,12 +24,14 @@ struct PrefabCompositionView {
     Span<const PrefabPlacement> nested;
     Span<const PrefabCrossReference> crossReferences;
     Span<const PrefabNodeAlias> aliases;
+    Span<const PrefabPathAlias> pathAliases;
 };
 
 // asset의 variant·중첩 입력과 별칭이다(asset이 살아 있는 동안 쓴다).
 inline PrefabCompositionView MakePrefabCompositionView(const PrefabAsset& asset) noexcept {
-    return PrefabCompositionView{asset.base.asset, &asset.overrides, asset.nested.View(),
-                                 asset.crossReferences.View(), asset.aliases.View()};
+    return PrefabCompositionView{asset.base.asset,     &asset.overrides,
+                                 asset.nested.View(),  asset.crossReferences.View(),
+                                 asset.aliases.View(), asset.pathAliases.View()};
 }
 
 // override 집합 하나의 해시 입력을 hasher에 더한다(15.3절 — contentRevision v2가 variant
@@ -55,7 +57,9 @@ ROCKS_PREFAB_API Result<void> HashPrefabOverrideSet(ContentHasher& hasher, NameP
 // (referrer u32, 단계 수 u32 + 단계마다 field 16·index u32·indexed 1, 대상 경로 수 u32 + Guid들,
 // 대상 NodeGuid 16), 별칭이 있으면 표지 1 byte(1)·별칭 수(u32 LE)와 원소마다 (from 경로 수 u32 +
 // Guid들, from NodeGuid 16, to 16) — Guid는 GuidBytes, 해시 입력 규칙은 HashPrefabOverrideSet,
-// 별칭이 없으면 별칭 칸이 없다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절). 같은 입력은 같은
+// 별칭이 없으면 별칭 칸이 없다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절). 틀 칸 뒤에 접두
+// 별칭이 있으면 표지 1 byte(3)·별칭 수(u32 LE)와 원소마다 (from 경로 수 u32 + Guid들, to 16)를
+// 더한다(없으면 칸이 없다 — 24-Pf7e3OneLevel 16.33.12절). 같은 입력은 같은
 // 값이다. 어느 스레드에서나 부른다. 저장되는 contentRevision은 저장 byte가 아니라 정규화한
 // 본문(자기 참조를 PrefabSelfReference로 바꾼 byte)의 해시다 — 정규화는
 // ComputePrefabNormalizedRevision(Prefab/PrefabBody.h)이 한다(자기 참조 정규화는 본문만 —
