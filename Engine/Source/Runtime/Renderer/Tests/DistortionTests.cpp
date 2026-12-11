@@ -101,13 +101,14 @@ TEST(Distortion_DepthWeight) {
     CHECK(Near(render::DistortionDepthWeight(10225.0, 200.0, 200.0), 0.5));
 }
 
-// 분리 반투명 판정(28.4.1절 RS5c2): 설정·굴절·1표본이 모두일 때만이다.
+// 분리 반투명 판정(28.4.1절 RS5c2): 설정·분리 허용(28.4.2절 RS5c3)·굴절·1표본이 모두일 때만이다.
 TEST(Distortion_SeparatedTranslucencyCondition) {
-    CHECK(render::StandardTranslucencySeparated(true, true, 1));
-    CHECK(!render::StandardTranslucencySeparated(false, true, 1));
-    CHECK(!render::StandardTranslucencySeparated(true, false, 1));
-    CHECK(!render::StandardTranslucencySeparated(true, true, 2));
-    CHECK(!render::StandardTranslucencySeparated(true, true, 4));
+    CHECK(render::StandardTranslucencySeparated(true, true, true, 1));
+    CHECK(!render::StandardTranslucencySeparated(false, true, true, 1));
+    CHECK(!render::StandardTranslucencySeparated(true, false, true, 1));
+    CHECK(!render::StandardTranslucencySeparated(true, true, false, 1));
+    CHECK(!render::StandardTranslucencySeparated(true, true, true, 2));
+    CHECK(!render::StandardTranslucencySeparated(true, true, true, 4));
 }
 
 // UE Merge 식: rgb = S·a·T + C, α = S.a·a·평균(T)이다.

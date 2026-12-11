@@ -1,6 +1,7 @@
 #include "AssetBrowserView.h"
 
 #include "../Actions/AssetBrowserActions.h"
+#include "../AssetBrowserCommands.h"
 #include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserMenus.h"
@@ -243,6 +244,14 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
                            .canExecute = AssetMenuEnabled(SelectionReferenceText(references)),
                            .toolTip = CopyReferenceToolTipText});
         }
+
+        // 고른 에셋 전부를 뿌리로 연다(33.14절 4 — UE 에셋 메뉴 Reference Viewer...).
+        menu.AddEntry(AssetBrowserReferenceViewerCommandText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self]() noexcept { self->ShowSelectionReferences(); }),
+                       .canExecute = AssetMenuEnabled(CanShowSelectionReferences()),
+                       .toolTip = AssetBrowserReferenceViewerToolTipText},
+                      ShortcutOf(AssetBrowserReferenceViewerCommand));
         break;
     }
 }

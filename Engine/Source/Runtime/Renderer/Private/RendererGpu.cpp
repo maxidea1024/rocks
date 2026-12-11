@@ -5248,8 +5248,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const bool distortionDraws = drawMaterials && !view.distortionBatches.IsEmpty();
         const bool separatedTranslucency =
             !standardBatches.IsEmpty() &&
-            StandardTranslucencySeparated(view.view.translucencyStandardSeparated, distortionDraws,
-                                          viewSamples);
+            StandardTranslucencySeparated(view.view.translucencyStandardSeparated, separateAllowed,
+                                          distortionDraws, viewSamples);
         // 분리 버퍼 desc다(장면 크기, view 표본 수 — RGBA16Float).
         graphics::TextureDesc separatedDesc;
         separatedDesc.width = depthDesc.width;
