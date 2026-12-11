@@ -4,6 +4,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Object/EditObjects.h>
 
 // 명령 계층 공용 검사다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.6절 —
 // EditCommands· WorldCommands가 같은 1–5·8단계와 범위 규칙을 쓴다). 모듈 내부 전용이다.
@@ -46,5 +47,8 @@ bool CheckRevision(const CommandHeader& header, const EditDocument& document,
 
 // 명령이 연 범위를 닫는다(18.6절 범위 규칙 — 늘 End).
 void CloseScope(TransactionHistory& history, uint64 id) noexcept;
+
+// 경로 연산 결과의 EditObjects 쓰기 결과다(성공은 Written·changed, 실패는 NotWritten + 오류).
+EditWrite WrittenOf(Result<void> done) noexcept;
 
 } // namespace rocks::editor
