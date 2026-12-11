@@ -39,7 +39,11 @@ TEST(Tags_NativeTagsBind) {
         CHECK(!late.Id().IsValid());
     }
 
-    UnbindNativeTags();
+    // 다른 사전으로 푸는 것은 아무것도 하지 않는다.
+    TagDictionary other(allocator);
+    UnbindNativeTags(other);
+    CHECK(NativeTestTagAlpha.Id() == alpha);
+    UnbindNativeTags(dictionary);
     CHECK(!NativeTestTagAlpha.Id().IsValid());
 
     // C++ 선언 없이 빌드한 사전에 결합하면 없는 선언 수를 돌려준다.
@@ -48,7 +52,7 @@ TEST(Tags_NativeTagsBind) {
                              withoutNatives, report));
     CHECK(BindNativeTags(withoutNatives) >= 1);
     CHECK(!NativeTestTagAlpha.Id().IsValid());
-    UnbindNativeTags();
+    UnbindNativeTags(withoutNatives);
 }
 
 } // namespace native_tag_tests_file

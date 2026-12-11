@@ -61,8 +61,9 @@ private:
 // 0과 오류 로그이고 그 수를 돌려준다. dictionary는 UnbindNativeTags까지 살아야 한다.
 ROCKS_TAGS_API uint32 BindNativeTags(const TagDictionary& dictionary) noexcept;
 
-// 결합을 풀고 모든 번호를 0으로 되돌린다(사전 파괴 전).
-ROCKS_TAGS_API void UnbindNativeTags() noexcept;
+// dictionary에 결합된 상태면 결합을 풀고 모든 번호를 0으로 되돌린다(사전 파괴 전). 다른 사전이
+// 결합되어 있으면 아무것도 하지 않는다(엔진이 여럿이면 마지막에 결합한 사전이 남는다).
+ROCKS_TAGS_API void UnbindNativeTags(const TagDictionary& dictionary) noexcept;
 
 } // namespace rocks::tags
 

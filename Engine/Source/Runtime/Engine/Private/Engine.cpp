@@ -12,11 +12,14 @@
 #include <Localization/Text.h>
 #include <ModuleLoader/HostServices.h>
 #include <Progress/ProgressScope.h>
+#include <Tags/NativeTag.h>
+#include <Tags/TagDictionaryBuilder.h>
 #include <World/DiagnosticText.h>
 #include <World/WorldLog.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/CrashReporting.h>
+#include <Platform/File.h>
 #include <Platform/Thread.h>
 
 namespace rocks {
@@ -244,6 +247,53 @@ NamePool& Engine::Names() noexcept {
     return *names_;
 }
 
+const tags::TagDictionary& Engine::Tags() const noexcept {
+    if (!tags_) {
+        Log::Fatal(LogEngine, "Engine::Tags called before initialization");
+    }
+
+    return *tags_;
+}
+
+namespace {
+
+// 엔진 태그 사전을 원천 폴더와 C++ 선언으로 빌드한다(Docs/Design/TagDictionary.ko.md 7절). 원천
+// 오류는 목록을 로그에 남기고 InvalidArgument다.
+Result<void> BuildEngineTagDictionary(Allocator& allocator, const EngineConfig& config,
+                                      tags::TagDictionary& out) noexcept {
+    tags::TagDictionaryBuilder builder(allocator);
+    if (auto added = builder.TryAddRegisteredNatives(); !added) {
+        return added;
+    }
+
+    platform::FileSystem& files =
+        config.tagFiles != nullptr ? *config.tagFiles : platform::PhysicalFileSystem();
+    uint32 fileCount = 0;
+    for (const StringView directory : config.tagDirectories) {
+        uint32 added = 0;
+        if (auto read = builder.TryAddDirectory(files, directory, &added); !read) {
+            return read;
+        }
+
+        fileCount += added;
+    }
+
+    StringBuilder<1024> report(allocator);
+    if (auto built = builder.TryBuild(out, report); !built) {
+        if (built.Error() == ErrorCode::InvalidArgument) {
+            Log::Error(LogEngine, "The tag dictionary sources have errors:\n{Report}",
+                       report.View());
+        }
+
+        return built;
+    }
+
+    Log::Info(LogEngine, "Tag dictionary: {Tags} tags from {Files} files", out.Count(), fileCount);
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
     // 호출 순서 오류는 호출자가 다룬다(로그를 남기지 않는다).
     if (state_ != EngineState::Uninitialized) {
@@ -321,6 +371,20 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
     EnterEngineInitStep(progress, EngineInitSubsystemsWork, "Creating engine subsystems");
     {
         InitStageContext stage(InitStage::ObjectRegistry);
+        // 엔진 태그 사전을 Registry보다 먼저 빌드한다(Docs/Design/TagDictionary.ko.md 7절 — World·
+        // 스크립트가 빌린다).
+        auto dictionary = UniquePtr<tags::TagDictionary>::TryMake(allocator_, allocator_);
+        if (!dictionary) {
+            return fail(InitStage::ObjectRegistry, dictionary.Error());
+        }
+
+        if (auto built = BuildEngineTagDictionary(allocator_, config_, *dictionary.Value());
+            !built) {
+            return fail(InitStage::ObjectRegistry, built.Error());
+        }
+
+        tags_ = Move(dictionary.Value());
+        (void)tags::BindNativeTags(*tags_);
         // 엔진 이름 pool을 Registry보다 먼저 연다(31.2절 — Registry·World가 빌린다).
         auto names = UniquePtr<NamePool>::TryMake(allocator_, allocator_);
         if (!names) {
@@ -538,6 +602,11 @@ void Engine::Teardown(uint32 completedSteps, const char* stage) noexcept {
         names_.Reset();
     }
 
+    if (tags_) {
+        tags::UnbindNativeTags(*tags_);
+        tags_.Reset();
+    }
+
     initializedSteps_ = 0;
 }
 
@@ -660,6 +729,8 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
     worldDesc.gcSchedule = desc.gcSchedule;
     worldDesc.gcScheduler = desc.gcScheduler != nullptr ? desc.gcScheduler : gcScheduler_.Get();
     worldDesc.subsystems = desc.subsystems;
+    // 호출자가 사전을 주지 않으면 엔진 사전이다(Docs/Design/TagDictionary.ko.md 7절).
+    worldDesc.tags = desc.tags != nullptr ? desc.tags : tags_.Get();
     worldDesc.kind = desc.kind;
     worldDesc.outerSubsystems =
         desc.outerSubsystems.find != nullptr ? desc.outerSubsystems : SubsystemLookup();
@@ -1142,6 +1213,11 @@ Result<void> Engine::Shutdown() noexcept {
         }
 
         names_.Reset();
+    }
+
+    if (tags_) {
+        tags::UnbindNativeTags(*tags_);
+        tags_.Reset();
     }
 
     initializedSteps_ = 0;

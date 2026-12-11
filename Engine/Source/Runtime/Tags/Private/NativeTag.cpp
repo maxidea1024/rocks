@@ -31,7 +31,7 @@ public:
         }
 
         head_ = &tag;
-        if (bound_) {
+        if (bound_ != nullptr) {
             Log::Error(LogNativeTags,
                        "C++ tag '{Tag}' from module '{Module}' was registered after the tag "
                        "dictionary was built; "
@@ -58,7 +58,7 @@ public:
 
     uint32 Bind(const TagDictionary& dictionary) noexcept {
         platform::LockGuard lock(mutex_);
-        bound_ = true;
+        bound_ = &dictionary;
         uint32 missing = 0;
         for (NativeTag* tag = head_; tag != nullptr; tag = tag->next_) {
             const TagId found = dictionary.Find(tag->Name());
@@ -78,9 +78,13 @@ public:
         return missing;
     }
 
-    void Unbind() noexcept {
+    void Unbind(const TagDictionary& dictionary) noexcept {
         platform::LockGuard lock(mutex_);
-        bound_ = false;
+        if (bound_ != &dictionary) {
+            return;
+        }
+
+        bound_ = nullptr;
         for (NativeTag* tag = head_; tag != nullptr; tag = tag->next_) {
             tag->id_ = TagId{};
         }
@@ -109,7 +113,7 @@ private:
 
     platform::Mutex mutex_;
     NativeTag* head_ = nullptr;
-    bool bound_ = false;
+    const TagDictionary* bound_ = nullptr;
 };
 
 NativeTag::NativeTag(const char* name, const char* module) noexcept : name_(name), module_(module) {
@@ -124,8 +128,8 @@ uint32 BindNativeTags(const TagDictionary& dictionary) noexcept {
     return NativeTagRegistry::Get().Bind(dictionary);
 }
 
-void UnbindNativeTags() noexcept {
-    NativeTagRegistry::Get().Unbind();
+void UnbindNativeTags(const TagDictionary& dictionary) noexcept {
+    NativeTagRegistry::Get().Unbind(dictionary);
 }
 
 Result<void> TagDictionaryBuilder::TryAddRegisteredNatives() noexcept {

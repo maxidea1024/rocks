@@ -14,5 +14,6 @@ public sealed class Engine : EngineModuleRules
 
     // ModuleLoader: the engine attaches its type registrar to the module loader (Docs/Design/ModuleLoader section 3.10). Progress: Engine::Initialize
     // and ModuleStartProgress open progress scopes for the startup splash (Docs/Design/SplashScreen section 8.1); they do nothing without a binding.
-    protected override string[] PublicDependencies => ["World", "Config", "Task", "ModuleLoader", "Progress"];
+    // Tags: the engine owns the hierarchical tag dictionary its worlds borrow (Docs/Design/TagDictionary.ko.md section 7).
+    protected override string[] PublicDependencies => ["World", "Config", "Task", "ModuleLoader", "Progress", "Tags"];
 }

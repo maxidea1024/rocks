@@ -1250,6 +1250,20 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::world_fixture::TaggedActor::team",
+      "id": "a6bd1c7ba86f4124952f6fc49b09d384",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::TaggedActor::traits",
+      "id": "5e491bd11776400fa8e8d42182c69186",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "function",
       "name": "rocks::world_fixture::PrefabEventComponent::Add",
       "id": "48c27324244a4a65a6fb8aa70099f95d",
@@ -1736,6 +1750,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SubobjectUniqueComponent",
       "id": "1134c93b83aa40a9a0c2328a1f29902b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TaggedActor",
+      "id": "07223a0a4910492693bfba07c16eb602",
       "aliases": [],
       "retired": false
     },
