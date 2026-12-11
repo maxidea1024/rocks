@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 11(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3·ST7b2·ST7d 구현).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 12(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3·ST7b2·ST7d 구현, ST7c 세부).
 
 ### 30.1 확인한 사실
 
@@ -217,7 +217,35 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - 저장소 `RecentProjects`: 읽기·추가·빼기를 맡는다. 원자적 쓰기, 형식 `{ "version": 1, "projects": [{ "path", "openedUtc" }] }`, 모르는 키는 Warning과 함께 버린다.
    - 열기에 성공한 프로젝트(셸 첫 프레임 뒤)를 맨 앞에 넣는다.
    - 패널 행은 이름·경로·마지막 연 때를 보인다. 두 번 누르기 = 열기다.
-   - 다시 띄우기는 `platform::Process`로 자기 실행 파일을 `<기술자 경로>`와 표시용이 아닌 원래 옵션(`--d3d12` 등 그래픽 선택)으로 띄운다. 그 뒤 셸 닫기 요청(저장 묻기 포함 — 19장)으로 간다. 저장을 취소하면 띄운 프로세스가 없게 순서를 묻기 → 띄우기 → 닫기로 둔다.
+   - 다시 띄우기는 분리 실행 `LaunchDetachedProcess`(ST7d1)로 자기 실행 파일을 `<기술자 경로>`와 표시용이 아닌 원래 옵션(`--d3d12` 등 그래픽 선택)으로 띄운다. 그 뒤 셸 닫기 요청(저장 묻기 포함 — 19장)으로 간다. 저장을 취소하면 띄운 프로세스가 없게 순서를 묻기 → 띄우기 → 닫기로 둔다.
+   - 착수 확인(개정 12) — 세 커밋으로 나눈다.
+     - **ST7c1 저장소.** `RecentProjects`(EditorFramework 비공개 `Projects/`, 순수 데이터 — UI 없음)다.
+       - 항목은 `{path, openedUtc}`이다. path는 절대 기술자 경로, 구분자 '/'다. openedUtc는 `DateTime`이고 파일에는 ISO 8601 UTC 문자열로 쓴다.
+       - `Load(filePath)`: 파일이 없으면 빈 목록으로 성공한다. JSON 오류·`version`이 1이 아님·`projects`가 배열이 아님은 Warning과 함께 원본을 `RecentProjects.rejected.json`으로 남기고 빈 목록으로 시작한다(배치 파일과 같은 규칙 — 20장). 모르는 키는 Warning 한 줄과 함께 버린다. 항목 하나가 틀리면(경로가 빔·상대·시각 형식) 그 항목만 Warning과 함께 버린다. 상한을 넘는 항목은 뒤를 버린다(Warning).
+       - `Add(path, openedUtc)`: 같은 경로가 있으면 빼고 맨 앞에 넣는다. 상한 `MaxRecentProjects = 20`을 넘으면 맨 뒤를 버린다. 경로 비교는 byte 비교다(Windows 드라이브 문자만 대소문자 무시 — `Path::IsUnder`와 같은 규칙).
+       - `Remove(path)`: 있으면 빼고 참이다.
+       - `Save()`: 원자적 쓰기(`WriteFileAtomically`)다. 들여 쓴 JSON이다.
+       - 없는 경로(파일 없음)는 저장소가 판단하지 않는다. 화면이 그릴 때 본다(흐리게, 열기 꺼짐).
+       - 파일 위치는 `<UserData>/RocksStrata/RecentProjects.json`이다. 사람 없는 실행(self-test·snapshot)은 사용자 파일을 읽지도 쓰지도 않는다(STD36과 같다). self-test는 자기 임시 파일로 저장소를 시험한다.
+     - **ST7c2 다시 띄우기.** `ShellProjectSwitch`(셸 비공개)다.
+       - `EditorShellArgs`는 늘 `executablePath`·`launchArguments`(Launch `ProcessCommandLine` 그대로)와 `projectName`을 싣는다. `ShellProjectRebuild`의 실행 파일·인자 칸은 이리로 옮긴다(하위 호환 없음).
+       - 인자 짓기는 순수 함수 `BuildProjectSwitchArguments`다. `--`로 시작하는 원래 인자를 순서대로 두고 기술자 경로 하나를 끝에 더한다. 원래 위치 인자(지금 프로젝트)는 뺀다. Launch는 `--`로 시작하지 않는 인자를 프로젝트로 읽기 때문이다(옵션 값은 `--키=값` 한 칸이다).
+       - `SwitchTo(path)`의 순서는 다음과 같다.
+         - 기술자 파일이 없으면 Warning과 알림만 남긴다.
+         - 지금 프로젝트와 같으면 Info만 남긴다.
+         - 그 밖에는 레벨 저장 물음(`ShellLevels::ConfirmSwitch` — 묻고 고르면 나가기 확인을 세운다)을 거친다. 이어서 분리 실행하고, 성공하면 셸 닫기를 요청한다(열린 모달을 먼저 닫는다 — ST7d3과 같은 도움 함수).
+         - 분리 실행이 실패하면 Error와 알림을 남기고 셸은 그대로다.
+       - 최근 목록 넣기: 프로젝트 모듈이 붙었거나(`Attached`) 모듈 없는 프로젝트가 열리면 셸 첫 프레임 뒤 맨 앞에 넣고 저장한다. 실패는 Warning이다. 모듈 적재가 실패한 실행은 넣지 않는다. 다시 빌드 뒤 다시 띄운 실행이 넣는다.
+     - **ST7c3 패널·메뉴.**
+       - `Projects` 패널(id `Projects`)이다. 위는 최근 목록(ListView)이다. 행은 이름(기술자 이름), 경로, 마지막 연 때(지역 시각 `yyyy-mm-dd hh:mm`)다. 없는 경로의 행은 흐리다.
+       - 아래 단추는 Open(고른 행이 있고 경로가 있을 때), Browse...(`.rocksproject` 파일 대화상자), Remove from List(고른 행이 있을 때)다.
+       - 두 번 누르기와 Enter는 Open과 같다. 처음 고른 행은 첫 행이다(키보드만으로 열 수 있다).
+       - 지금 연 프로젝트의 행은 "(open)" 표지가 붙고 Open이 꺼진다.
+       - 엔진 전용 시작(프로젝트 인자 없음, 사람 실행)은 패널을 연다.
+       - File 메뉴: "Open Project..."(Browse와 같음)와 하위 메뉴 "Recent Projects"를 더한다. 하위 메뉴는 동적 묶음이다. 항목은 최근 순 전부이고, 없는 경로·지금 프로젝트는 꺼진다. 목록이 비면 꺼진 "No Recent Projects" 한 줄이다.
+       - self-test: 임시 파일 저장소에 항목 셋(self-test 프로젝트, 없는 경로, 다른 있는 경로)을 넣고 패널 본체를 짓는다. 행 수, 흐린 행, 단추 켜짐, 메뉴 항목 켜짐을 본다. 패널 캡처는 `ProjectsPanel.ppm`이다. 다시 띄우기 자체는 시험하지 않는다(인자 짓기는 단위 시험, 실행은 완료 확인).
+       - EditorFramework 비공개 의존에 `DesktopDialogs`를 더한다.
+   - 완료 확인 방법(ST7c): SDK Strata로 EdGame을 한 번 연 뒤 인자 없이 SDK Strata를 띄운다. Projects 패널에 EdGame이 첫 행으로 보인다. Enter를 누르면 옛 프로세스는 0으로 끝나고 새 프로세스가 EdGame 게임 모듈을 싣는다.
 9. **콘텐츠·설정(ST7e).**
    - `ProjectLayout::Initialize(projectRoot, engineRoot)`(22장)는 이미 프로젝트 마운트를 한다. ST7e는 세 가지를 확인하고 시험한다.
      - 게임 모듈 타입이 에셋 색인보다 먼저 등록된다(모듈 단계 — 게임 모듈 기본 `Default`, 셸 `PostEngineInit`).
@@ -318,3 +346,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 9 | 2026-12-11 | ST7b2 구현 확인을 반영했다. Monolithic·내장 진입은 실행 파일 manifest가 없어 모듈 없는 프로젝트의 엔진 플러그인을 대조하지 않고 Info 한 줄을 남긴다. 로더 검사 고리 시험 방법과 EdGame 완료 확인을 적었다 |
 | 10 | 2026-12-11 | ST7d 착수 확인을 반영했다. `platform::Process`는 자식을 부모 수명에 묶으므로 다시 띄우기에 분리 실행 `LaunchDetachedProcess`를 더한다(ST7d1). `ProjectRebuild`는 `--sdk`로 지금 SDK를 지정하고 셸 Tick에서 기다리지 않고 출력을 줄로 나눈다(ST7d2). 창 목록은 Launch가 푼 `expectedModules`(UE 20/15 규칙), 보기 모델은 순수 계산으로 시험한다. Quit은 13, 단계 `"Plugins"` 문구에는 다시 빌드 안내를 겹쳐 붙이지 않는다(ST7d3) |
 | 11 | 2026-12-11 | ST7d 구현 확인과 완료 확인을 반영했다. Launch는 켠 플러그인을 늘 풀어 창 목록을 만들고, 단계 이름은 `ProjectManifestPluginsStage` 하나다. 창은 스크롤 없는 `CustomDialog`이고, 셸을 닫기 전에 창을 먼저 닫는다(모달 중 닫기 요청이 지워져 옛 Strata가 남던 문제). SDK Strata가 SDK 안 `Engine/Saved`·`Engine/Intermediate`에 쓰므로 SDK 파일 목록 검사는 두 폴더를 보지 않는다(UE 비교와 사용자 폴더 이동은 후속). 완료 확인 통과 |
+| 12 | 2026-12-11 | ST7c 착수 확인을 반영했다. ST7c1 저장소(형식 오류는 rejected 사본과 빈 목록, 항목 단위 거부, 사람 없는 실행은 사용자 파일을 쓰지 않음), ST7c2 다시 띄우기(`EditorShellArgs`가 실행 파일·인자를 늘 싣고, 인자 짓기는 `--` 옵션 + 기술자 경로, 묻기 → 분리 실행 → 닫기), ST7c3 패널·File 메뉴(Enter로 열기, 지금 프로젝트 표지)로 나눈다 |
