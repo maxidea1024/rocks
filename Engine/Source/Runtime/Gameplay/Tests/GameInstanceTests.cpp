@@ -1,8 +1,13 @@
 #include <Base/InitializerList.h>
+#include <Core/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
+#include <Platform/Atomics.h>
+#include <Platform/Clock.h>
+#include <Platform/File.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <stdio.h>
@@ -70,6 +75,9 @@ enum class FailAt : uint8 {
 };
 FailAt failAt = FailAt::None;
 
+// OnInit이 본 액션 이름 사전의 액션 수다(사전은 OnInit 전에 빌드된다 — InputActions 8.5절).
+uint32 actionNamesAtInit = 0;
+
 class RecordingEngineSubsystem final : public EngineSubsystem {
 public:
     void Deinitialize(Engine&) noexcept override {
@@ -116,6 +124,7 @@ public:
 protected:
     Result<void> OnInit() noexcept override {
         Record("gi.init");
+        actionNamesAtInit = ActionNames().Count();
         // Subsystem은 OnInit 뒤에 생긴다.
         CHECK(GetSubsystem<RecordingGameSubsystem>() == nullptr);
         return failAt == FailAt::Init ? Result<void>::Failure(ErrorCode::DependencyFailed)
@@ -630,6 +639,118 @@ TEST(GameInstance_OpenWorldRequestedFromWorldTickAndFrameEndIsDeferred) {
     const char* const reopened[] = {"ws.endplay", "ws.deinit", "ws.init:lookup", "ws.beginplay"};
     CHECK(EventsAre(reopened));
     CHECK(fixture.engine->WorldAt(0)->Name() == StringView("FromEndFrame"));
+}
+
+// 작업 폴더 아래 시험 전용 폴더다(소멸 때 지운다).
+struct ActionNameFolder {
+    ActionNameFolder() noexcept {
+        static uint32 counter = 0;
+        FixedStringBuilder text{Span<char>(root)};
+        (void)text.TryAppendFormat(
+            "rocks-game-action-names-{}-{}", platform::MonotonicNanoseconds(),
+            platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&counter, 1u));
+        length = text.ByteCount();
+        created = static_cast<bool>(platform::PhysicalFileSystem().MakeDirectory(root, length));
+    }
+
+    ~ActionNameFolder() noexcept {
+        (void)platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, length);
+    }
+
+    StringView View() const noexcept {
+        return StringView(root, length);
+    }
+
+    bool Write(StringView name, StringView text) const noexcept {
+        char path[256]{};
+        FixedStringBuilder builder{Span<char>(path)};
+        if (!builder.TryAppendFormat("{}/{}", View(), name)) {
+            return false;
+        }
+
+        platform::File file;
+        if (!file.Open(platform::PhysicalFileSystem(), path, builder.ByteCount(),
+                       platform::FileOpenMode::CreateAlways)) {
+            return false;
+        }
+
+        const platform::FileTransfer written = file.WriteAll(text.Data(), text.ByteCount());
+        return static_cast<bool>(written.status) && written.bytes == text.ByteCount() &&
+               static_cast<bool>(file.Close());
+    }
+
+    char root[160]{};
+    usize length = 0;
+    bool created = false;
+};
+
+// InputActions 8.5절: OnEngineStart가 GameInstance 전에 원천 폴더로 액션 이름 사전을 빌드한다(없는
+// 폴더는 건너뛴다). OnInit부터 ActionNames로 보인다.
+TEST(GameInstance_ActionNamesBuiltFromFoldersBeforeInit) {
+    ActionNameFolder folder;
+    REQUIRE(folder.created);
+    REQUIRE(folder.Write("Game.json5", R"({ actions: [
+  { name: "Gameplay.Jump", id: "6f1c0a3e9b2d4c58a7e1f0d2c3b4a596" },
+  { name: "Gameplay.Fire", id: "a1b2c3d4e5f60718293a4b5c6d7e8f90" },
+] })"));
+    SystemAllocator allocator;
+    StringBuilder<192> missing(allocator);
+    REQUIRE(missing.TryAppendFormat("{}/Missing", folder.View()));
+    const StringView directories[] = {folder.View(), missing.View()};
+
+    {
+        Fixture fixture;
+        fixture.game.actionNameDirectories = Span<const StringView>(directories);
+        actionNamesAtInit = 0;
+        REQUIRE(fixture.Start());
+        CHECK(actionNamesAtInit == 2);
+        auto found = fixture.With([](TestGameInstance& game) noexcept {
+            const input::ActionNameDictionary& names = game.ActionNames();
+            const input::ActionNameIndex jump = names.Find("Gameplay.Jump");
+            auto expected = TryParseGuid("6f1c0a3e9b2d4c58a7e1f0d2c3b4a596");
+            return names.Count() == 2 && jump == 2 && expected &&
+                   names.IdOf(jump) == expected.Value() &&
+                   names.Find("Gameplay.Run") == input::NoActionName;
+        });
+        CHECK(found.Value());
+    }
+
+    // 폴더를 주지 않으면 빈 사전이다.
+    {
+        Fixture empty;
+        actionNamesAtInit = 99;
+        REQUIRE(empty.Start());
+        CHECK(actionNamesAtInit == 0);
+    }
+}
+
+// InputActions 8.5절: 원천 오류는 GameInstance를 만들기 전 초기화 실패(InvalidArgument)다.
+TEST(GameInstance_ActionNameSourceErrorsFailStart) {
+    ActionNameFolder folder;
+    REQUIRE(folder.created);
+    REQUIRE(folder.Write("Broken.json5", R"({ actions: [ { name: "Gameplay.Jump" } ] })"));
+    const StringView directories[] = {folder.View()};
+
+    {
+        Fixture fixture;
+        fixture.game.actionNameDirectories = Span<const StringView>(directories);
+        CHECK(fixture.Start().Error() == ErrorCode::InvalidArgument);
+        CHECK(fixture.engine->State() == EngineState::Failed);
+        CHECK(fixture.client->Instance().IsNull());
+        const char* const failed[] = {"es.deinit"};
+        CHECK(EventsAre(failed));
+    }
+
+    // 원천을 고치면 같은 설정으로 시작한다.
+    REQUIRE(folder.Write(
+        "Broken.json5",
+        R"({ actions: [ { name: "Gameplay.Jump", id: "6f1c0a3e9b2d4c58a7e1f0d2c3b4a596" } ] })"));
+    Fixture fixed;
+    fixed.game.actionNameDirectories = Span<const StringView>(directories);
+    REQUIRE(fixed.Start());
+    auto count =
+        fixed.With([](TestGameInstance& game) noexcept { return game.ActionNames().Count(); });
+    CHECK(count.Value() == 1);
 }
 
 // 리뷰 보강(16.3·18.6절): Editor 종류 현재 World는 EndPlay가 없어 조회 창이 Shutdown까지 열려 있다.

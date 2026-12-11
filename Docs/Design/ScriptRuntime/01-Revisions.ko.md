@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 147(2026-12-11): EI5c1 구현(20장 24.4절 — InputActions IA10 액션 이름 사전, Core `ListDirectoryFiles`, `GameInstance::ActionNames`).
 - 개정 146(2026-12-11): EI5c 설계(20장 24절 — 액션 이름 사전 InputActions IA10, bridge 모듈 `ScriptInput`, host 값 handle, `InputAction` 필드 VM 전용, 값의 플레이어, 구독자 전달 phase 이벤트, 하위 단계 c1–c4).
 - 개정 145(2026-12-11): EI5b4c2 구현(19장 23.14절 — `Map<K, Text>` 클래스 필드·struct 멤버, Core 형식 지움 Map Text 값 칸 XF9b).
 - 개정 144(2026-12-11): EI5b4c1 구현(19장 23.13절 — `Array<Text>` 클래스 필드·struct 멤버, `Map<K, Text>`는 EI5b4c2까지 사유와 함께 거부).
