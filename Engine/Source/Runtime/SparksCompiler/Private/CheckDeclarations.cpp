@@ -297,7 +297,7 @@ void TypeChecker::CheckDeclarationRules(uint32 module) noexcept {
                 }
             }
 
-            // LevelScript는 Collider component를 가질 수 없다(3.12절 S0802 — Rules 단계). 판정은
+            // LevelScript는 PrimitiveComponent를 가질 수 없다(3.12절 S0802 — Rules 단계). 판정은
             // 생성식의 타입으로 한다(필드 표기와 무관).
             uint32 created = initializer;
             while (created != NoNode && tree.Node(created).kind == SyntaxKind::Parenthesized) {
@@ -307,7 +307,7 @@ void TypeChecker::CheckDeclarationRules(uint32 module) noexcept {
             if (rules_ && inLevelScript && (tree.Node(member).flags & SyntaxFlags::Let) != 0 &&
                 created != NoNode && tree.Node(created).kind == SyntaxKind::Call &&
                 binder_.EngineChainHas(SymbolOf(c.ExpressionType(module, created)),
-                                       EngineSymbol("Collider"))) {
+                                       EngineSymbol("PrimitiveComponent"))) {
                 Report(context, DiagnosticCode::LevelScriptCollider, created,
                        "A LevelScript cannot own a collider.",
                        "A LevelScript has no physics. Place a trigger actor and handle its "

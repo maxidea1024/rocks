@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 119(2026-12-11): EI3f f3a 구현(15장 19.10절 — 물리 자리표시 이름 확정, `HitResult` Sparks 노출 `TraceFraction`).
 - 개정 118(2026-12-11): EI3f f3 결정(15장 19.9절 — 이름 확정 `PrimitiveComponent`·`SphereComponent`·`HitResult`, `HitResult` 노출, 형식 18 hook 재진입, World 외부 물리 통지·ScriptWorld 물리 batch, Collision은 물리 접촉 시작·끝 대기, 하위 단계 f3a–f3e). `ScriptPhysics` 모듈은 두지 않는다(11장).
 - 개정 117(2026-12-11): EI3f f2c 상세(15장 19.7절 — schema 내보내기의 generic·`ScriptNonNull`, VM 요청 `typeArgumentId`, host 묶기·호출, 엔진 `Service`, 시험)와 구현 기록(19.8절 — null 원인 Error는 호출마다, 링크 시점).
 - 개정 116(2026-12-11): EI3f f2b 상세·구현(15장 19.5·19.6절 — service 목록, 등록 검사, 만들기·관찰자·Start·Tick·끝, 시험).

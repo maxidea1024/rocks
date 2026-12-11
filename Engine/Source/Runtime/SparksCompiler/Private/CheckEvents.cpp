@@ -414,12 +414,12 @@ void TypeChecker::CheckHook(const CheckContext& context, uint32 handler, uint32 
         break;
     case HookParameters::Trigger:
         expected[0] = TypeOfSymbol(binder_.actor_);
-        expected[1] = TypeOfSymbol(EngineSymbol("Collider"));
+        expected[1] = TypeOfSymbol(EngineSymbol("PrimitiveComponent"));
         expectedCount = 2;
         break;
     case HookParameters::Collision:
         expected[0] = TypeOfSymbol(binder_.actor_);
-        expected[1] = TypeOfSymbol(EngineSymbol("Hit"));
+        expected[1] = TypeOfSymbol(EngineSymbol("HitResult"));
         expectedCount = 2;
         break;
     case HookParameters::None:

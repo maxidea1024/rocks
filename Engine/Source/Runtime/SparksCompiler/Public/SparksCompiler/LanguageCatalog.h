@@ -24,8 +24,8 @@ namespace rocks::sparks {
 enum class HookParameters : uint8 {
     None,      // ()
     Tick,      // (dt: float)
-    Trigger,   // (other: Actor, trigger: Collider)
-    Collision, // (other: Actor, hit: Hit)
+    Trigger,   // (other: Actor, trigger: PrimitiveComponent)
+    Collision, // (other: Actor, hit: HitResult)
 };
 
 // 수명 hook 하나다. fullOnly는 core 패키지에서 쓸 수 없음(S1113 — `Validate`)이다.
