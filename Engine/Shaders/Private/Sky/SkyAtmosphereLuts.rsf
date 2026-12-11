@@ -69,7 +69,9 @@ void SkyViewLutCompute(uint3 id : SV_DispatchThreadID) {
         return;
     }
 
-    SkyIntegration input = SkyLightIntegration(SkyToReferential(atmosphereLight0Direction.xyz));
+    // 두 광원 방향을 같은 기준 축으로 돌린다(UE SkyAtmosphere.usf:1371–1375).
+    SkyIntegration input = SkyLightIntegration(SkyToReferential(atmosphereLight0Direction.xyz),
+                                               SkyToReferential(atmosphereLight1Direction.xyz));
     input.variableSampling = true;
     input.minSampleCount = SkyViewSampleCountMin;
     input.maxSampleCount = atmosphereSampleCounts.y;
@@ -141,7 +143,7 @@ void SkyAerialPerspectiveVolumeCompute(uint3 id : SV_DispatchThreadID) {
         tMaxMax = max(0.0, tMaxMax - toAtmosphere);
     }
 
-    SkyIntegration input = SkyLightIntegration(atmosphereLight0Direction.xyz);
+    SkyIntegration input = SkyLightIntegration(atmosphereLight0Direction.xyz, atmosphereLight1Direction.xyz);
     input.sampleCount = max(1.0, (float(id.z) + 1.0) * atmosphereSampleCounts.z);
     input.viewDistanceScale = atmosphereMieExtinction.w;
     input.maxTraceKm = tMaxMax;
@@ -193,7 +195,7 @@ float3 SkyDistantLightDirection(uint index) {
 void SkyDistantLightLutCompute(uint3 id : SV_GroupThreadID) {
     const uint index = id.y * SKY_DISTANT_LIGHT_GROUP + id.x;
     const float3 position = float3(0.0, 0.0, SkyBottomRadiusKm() + SkyDistantLightSampleAltitudeKm);
-    SkyIntegration input = SkyLightIntegration(atmosphereLight0Direction.xyz);
+    SkyIntegration input = SkyLightIntegration(atmosphereLight0Direction.xyz, atmosphereLight1Direction.xyz);
     input.mieRayPhase = false;
     input.sampleCount = SkyDistantLightSampleCount;
     const SkyIntegrationResult result = SkyIntegrate(position, SkyDistantLightDirection(index), input);

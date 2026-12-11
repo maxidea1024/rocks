@@ -1516,6 +1516,39 @@ render::RenderLightDesc SceneEAtmosphereLight() noexcept {
     return desc;
 }
 
+// 대기 광원 1(28.9절 RS5g2)이다: 광원 0과 다른 쪽 높은 하늘의 directional이고 아무것도 비추지
+// 않는다(lighting channel 없음·그림자 없음 — 표면 색·그림자 대조를 바꾸지 않는다). 우선순위가
+// 광원 0보다 낮아 안개 방향성 광원(대기 광원 0)과 CSM은 그대로다. 원반은 없다(원반은 28.5절이
+// 본다). 행은 decal 시험 광원 뒤다.
+constexpr uint32 SceneESecondAtmosphereLightRow =
+    SceneEAtmosphereLightRow + 1 + DecalTestLightCount;
+
+render::RenderLightDesc SceneESecondAtmosphereLight() noexcept {
+    render::RenderLightDesc desc;
+    desc.kind = render::RenderLightKind::Directional;
+    desc.direction = Vec3d(-0.45, 0.55, 0.7).TryNormalize().Value();
+    desc.tangent =
+        (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
+            .TryNormalize()
+            .Value();
+    desc.color = Vec3d(4.0, 4.0, 4.0);
+    desc.lightingChannels = 0;
+    desc.castShadows = false;
+    desc.forwardShadingPriority = -2;
+    desc.atmosphereSunLightIndex = 1;
+    return desc;
+}
+
+// 장면 E 대기 프레임의 대기 광원 둘(CPU 참조)이다. withSecond가 거짓이면 광원 1이 없다(비공허
+// 대조 — 광원 1을 뺀 값과 달라야 한다).
+void SceneEAtmosphereLights(render::SkyAtmosphereLight (&out)[render::RenderAtmosphereLightCount],
+                            bool withSecond = true) noexcept {
+    const render::RenderLightDesc sun = SceneEAtmosphereLight();
+    const render::RenderLightDesc second = SceneESecondAtmosphereLight();
+    out[0] = render::MakeSkyAtmosphereLight(&sun);
+    out[1] = render::MakeSkyAtmosphereLight(withSecond ? &second : nullptr);
+}
+
 // 한 번의 장면 실행 결과다(장면 D view 하나).
 // packet view 수다(반사 capture face view — 30.3절 RS7b2 — 를 뺀다).
 usize PacketViewCount(const render::Renderer& renderer) noexcept {
@@ -2183,8 +2216,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             render::RenderInstanceId{SlotHandle{SceneECount + index, SceneERemovedGeneration + 1}};
     }
 
-    const render::RenderLightAdd skyLightAdd{
-        render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow, 1}}, SceneEAtmosphereLight()};
+    const render::RenderLightAdd skyLightAdds[render::RenderAtmosphereLightCount] = {
+        {render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow, 1}}, SceneEAtmosphereLight()},
+        {render::RenderLightId{SlotHandle{SceneESecondAtmosphereLightRow, 1}},
+         SceneESecondAtmosphereLight()}};
 
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
@@ -2575,7 +2610,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetE.changes.removes = removesSky;
             packetE.changes.fogChanged = true;
             packetE.changes.fog = render::RenderHeightFogDesc{};
-            packetE.changes.lightAdds = Span<const render::RenderLightAdd>(&skyLightAdd, 1);
+            packetE.changes.lightAdds = skyLightAdds;
             packetE.changes.skyAtmosphereChanged = true;
             packetE.changes.skyAtmosphere = SceneEAtmosphere();
         } else if (frame == skyFogFrame) {
@@ -3382,8 +3417,10 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
         lightsE[index] = {render::RenderLightId{SlotHandle{index, 1}}, SceneELight(index)};
     }
 
-    const render::RenderLightAdd atmosphereLight{
-        render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow, 1}}, SceneEAtmosphereLight()};
+    const render::RenderLightAdd atmosphereLights[render::RenderAtmosphereLightCount] = {
+        {render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow, 1}}, SceneEAtmosphereLight()},
+        {render::RenderLightId{SlotHandle{SceneESecondAtmosphereLightRow, 1}},
+         SceneESecondAtmosphereLight()}};
     // Forward+ 대조 view는 jitter·화면 AO가 없다(RunScene view와 같다).
     render::ViewDesc views[MsaaSceneViewCount];
     render::ViewDesc& forward = views[MsaaSceneForwardView];
@@ -3429,7 +3466,7 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
             packet.changes.fog = SceneEFog();
             packet.changes.skyAtmosphereChanged = true;
             packet.changes.skyAtmosphere = SceneEAtmosphere();
-            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&atmosphereLight, 1);
+            packet.changes.lightAdds = atmosphereLights;
         }
 
         render::RenderGraphDesc graphDesc;
@@ -6655,9 +6692,8 @@ SeparatedTranslucentPlanes(const SceneRun& run, uint32 path, const TranslucentRa
             // 안개를 AP 위에(UE GetAerialPerspectiveLuminanceTransmittanceWithFogOver): rgb = 안개
             // + AP × 안개 투과율, 투과율은 곱이다.
             const render::RenderSkyAtmosphereDesc atmosphere = SceneEAtmosphere();
-            const render::RenderLightDesc sun = SceneEAtmosphereLight();
-            const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
-                render::MakeSkyAtmosphereLight(&sun), render::MakeSkyAtmosphereLight(nullptr)};
+            render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount];
+            SceneEAtmosphereLights(lights);
             const render::SkyAtmospherePixel ap = render::EvaluateSkyAtmospherePixel(
                 atmosphere, run.skyViews[path], lights, *skyLuts,
                 ray.hits[plane].TryNormalize().Value(), SkyAerialPerspectiveDeviceDepth,
@@ -7264,9 +7300,8 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     Check(run.skyFrameViews, "both scene E views carry the sky atmosphere on the sky frame");
     const render::RenderSkyAtmosphereDesc atmosphere = SceneEAtmosphere();
-    const render::RenderLightDesc sun = SceneEAtmosphereLight();
-    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
-        render::MakeSkyAtmosphereLight(&sun), render::MakeSkyAtmosphereLight(nullptr)};
+    render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount];
+    SceneEAtmosphereLights(lights);
     const render::RenderView& view = run.litView;
     render::SkyAtmosphereLuts luts(allocator);
     const bool built =
@@ -7275,9 +7310,8 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
         render::BuildSkyMultiScatteringLut(atmosphere, luts.transmittance.View(),
                                            luts.multiScattering)
             .IsOk() &&
-        render::BuildSkyViewLut(atmosphere, run.skyViews[0], lights[0], luts, luts.skyView)
-            .IsOk() &&
-        render::BuildSkyAerialPerspectiveVolume(atmosphere, run.skyViews[0], lights[0],
+        render::BuildSkyViewLut(atmosphere, run.skyViews[0], lights, luts, luts.skyView).IsOk() &&
+        render::BuildSkyAerialPerspectiveVolume(atmosphere, run.skyViews[0], lights,
                                                 view.clipToTranslatedWorld, luts,
                                                 luts.aerialPerspective)
             .IsOk();
@@ -7288,7 +7322,7 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
 
     // 먼 하늘빛 LUT(28.8절 RS5g — 1×1, a 0)의 CPU 값이다.
     Array<float> distantCpu(allocator);
-    const Vec3d distant = render::ComputeSkyDistantLight(atmosphere, lights[0], luts);
+    const Vec3d distant = render::ComputeSkyDistantLight(atmosphere, lights, luts);
     const bool distantSized = distantCpu.TryResize(render::SkyLutChannels).IsOk();
     Check(distantSized, "the CPU distant sky light value is stored");
     if (distantSized) {
@@ -7350,6 +7384,57 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
                    label, lut.name, mismatches,
                    static_cast<uint32>(worstIndex / render::SkyLutChannels),
                    static_cast<uint32>(worstIndex % render::SkyLutChannels), worst);
+        }
+    }
+
+    // 비공허(28.9절 RS5g2): 광원 1을 뺀 CPU LUT(sky view·AP·먼 하늘빛)와 GPU LUT가 허용치보다
+    // 다른 채널이 있어야 한다 — GPU가 광원 1을 실제로 산란했다.
+    render::SkyAtmosphereLight firstOnly[render::RenderAtmosphereLightCount];
+    SceneEAtmosphereLights(firstOnly, false);
+    render::SkyAtmosphereLuts withoutSecond(allocator);
+    Array<float> distantWithoutSecond(allocator);
+    const Vec3d distantFirst = render::ComputeSkyDistantLight(atmosphere, firstOnly, luts);
+    const bool builtWithout =
+        render::BuildSkyViewLut(atmosphere, run.skyViews[0], firstOnly, luts, withoutSecond.skyView)
+            .IsOk() &&
+        render::BuildSkyAerialPerspectiveVolume(atmosphere, run.skyViews[0], firstOnly,
+                                                view.clipToTranslatedWorld, luts,
+                                                withoutSecond.aerialPerspective)
+            .IsOk() &&
+        distantWithoutSecond.TryResize(render::SkyLutChannels).IsOk();
+    Check(builtWithout, "the CPU sky atmosphere LUTs without the second light build");
+    if (builtWithout) {
+        distantWithoutSecond[0] = static_cast<float>(distantFirst.x);
+        distantWithoutSecond[1] = static_cast<float>(distantFirst.y);
+        distantWithoutSecond[2] = static_cast<float>(distantFirst.z);
+        distantWithoutSecond[3] = 0.0f;
+        const struct {
+            const char* name;
+            const Array<uint8>* gpu;
+            const Array<float>* cpu;
+        } secondChecks[] = {
+            {"sky view", &run.skyViewLut, &withoutSecond.skyView},
+            {"aerial perspective", &run.skyAerialPerspective, &withoutSecond.aerialPerspective},
+            {"distant sky light", &run.skyDistantLight, &distantWithoutSecond}};
+        for (const auto& lut : secondChecks) {
+            if (lut.gpu->Size() != lut.cpu->Size() * sizeof(uint16)) {
+                continue;
+            }
+
+            const uint16* gpu = reinterpret_cast<const uint16*>(lut.gpu->Data());
+            uint32 differing = 0;
+            for (usize index = 0; index < lut.cpu->Size(); ++index) {
+                const double expected = (*lut.cpu)[index];
+                const double actual = Float16{gpu[index]}.ToFloat();
+                const double tolerance =
+                    SkyLutTolerance + SkyLutRelativeTolerance * math::Abs(expected);
+                differing += math::Abs(actual - expected) > tolerance ? 1u : 0u;
+            }
+
+            printf("    %s sky %s LUT: %u channels differ from the CPU LUT without the second "
+                   "atmosphere light\n",
+                   label, lut.name, differing);
+            Check(differing > 0, "the GPU sky atmosphere LUTs scatter the second atmosphere light");
         }
     }
 
@@ -7421,7 +7506,7 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
                 if (sky && direction.z > 0.0) {
                     ++skyPixels;
                     skyChanged += pixelChanged ? 1u : 0u;
-                    const double toward = Dot(direction, sun.direction);
+                    const double toward = Dot(direction, lights[0].direction);
                     if (toward > towardDot) {
                         towardDot = toward;
                         towardLuminance = actualSum;
