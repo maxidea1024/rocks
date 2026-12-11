@@ -25,7 +25,10 @@
 //   수, 경우마다(AngularGoldenImages.h 순서) { mip 수 u32, mip마다 { 한 변 u32, FNV-1a 64 u64 },
 //   전체 float 수가 FullDataFloats 이하면 mip마다 RGBA f32 전부 } (GenerateAngularFilteredMips).
 //   YCoCgGolden.bin — "RTPY", 판 1, 경우 수, 경우마다(YCoCgGoldenImages.h 순서) { mip 수 u32,
-//   mip마다 RGBA f32 전부 } (ApplyYCoCgBlockScale).
+//   mip마다 RGBA f32 전부 } (ApplyYCoCgBlockScale). LongLatGolden.bin — "RTPL", 판 1, 경우 수,
+//   경우마다(LongLatGoldenImages.h 순서) { 면 한 변 u32, 면 6장 FNV-1a 64 u64, 전체 float 수가
+//   FullDataFloats 이하면 RGBA f32 전부 } (GenerateBaseCubeMipFromLongitudeLatitude2D — Renderer
+//   28.10절 RS5h1).
 //
 // 사용: TextureProcessingProbe <출력 디렉터리>
 
@@ -38,14 +41,19 @@
 #define STBIR_DONT_CHANGE_FP_CONTRACT
 #include <stb_image_resize2.h>
 
-// 기준 판은 Angular 구간의 C sinf·cosf를 DeterministicMath 판으로 바꾼다(12.18 TP6).
+// 기준 판은 Angular 구간의 C sinf·cosf와 위도·경도 조회의 atan2·acos를 DeterministicMath 판으로
+// 바꾼다(12.18 TP6, Renderer 28.10절 RS5h1).
 #if !ROCKS_PROBE_UE_LIBM
 #define sinf ProbeSinf
 #define cosf ProbeCosf
+#define atan2 ProbeAtan2
+#define acos ProbeAcos
 #endif
 #include "TcmExtract.inc"
 #undef sinf
 #undef cosf
+#undef atan2
+#undef acos
 
 // FTextureCompressorModule 멤버(ApplyCompositeTextureToMips)를 감싼다.
 struct FTextureCompressorProbe {
@@ -57,6 +65,7 @@ struct FTextureCompressorProbe {
 #include "../../Engine/Source/Developer/TextureTools/Tests/CompositeGoldenImages.h"
 #include "../../Engine/Source/Developer/TextureTools/Tests/AngularGoldenImages.h"
 #include "../../Engine/Source/Developer/TextureTools/Tests/YCoCgGoldenImages.h"
+#include "../../Engine/Source/Developer/TextureTools/Tests/LongLatGoldenImages.h"
 
 #include <cfloat>
 #include <cstring>
@@ -452,6 +461,39 @@ std::vector<uint8> AngularGolden() {
     return out;
 }
 
+constexpr uint32 LongLatGoldenVersion = 1;
+
+// UE GenerateBaseCubeMipFromLongitudeLatitude2D(위도·경도 RGBA32F 선형 한 장 → 면 6장)다.
+std::vector<uint8> LongLatGolden() {
+    std::vector<uint8> out = {'R', 'T', 'P', 'L'};
+    PutU32(out, LongLatGoldenVersion);
+    PutU32(out, pg::LongLatCaseCount);
+    for (const pg::LongLatCase& one : pg::LongLatCases) {
+        FImage source(one.width, one.height, 1, ERawImageFormat::RGBA32F);
+        pg::GenerateLongLatSource(one, &source.AsRGBA32F()->R);
+        FTextureBuildSettings settings;
+        settings.MaxTextureResolution = one.maxResolution;
+        FImage cube;
+        ITextureCompressorModule::GenerateBaseCubeMipFromLongitudeLatitude2D(&cube, source,
+                                                                             settings);
+        check(cube.SizeX == cube.SizeY && cube.NumSlices == 6);
+        PutU32(out, static_cast<uint32>(cube.SizeX));
+        PutU64(out, pg::Fnv1a64(cube.RawData.Items.data(),
+                                static_cast<uint64>(cube.GetNumPixels()) * sizeof(FLinearColor)));
+        if (static_cast<uint64>(cube.GetNumPixels()) * 4 <= pg::FullDataFloats) {
+            const FLinearColor* colors = cube.AsRGBA32F();
+            for (int64 texel = 0; texel < cube.GetNumPixels(); ++texel) {
+                PutF32(out, colors[texel].R);
+                PutF32(out, colors[texel].G);
+                PutF32(out, colors[texel].B);
+                PutF32(out, colors[texel].A);
+            }
+        }
+    }
+
+    return out;
+}
+
 constexpr uint32 YCoCgGoldenVersion = 1;
 
 // UE ApplyYCoCgBlockScale(사슬 전체)다.
@@ -643,7 +685,8 @@ int main(int argc, char** argv) {
         !WriteFile(directory + "/DownscaleGolden.bin", DownscaleGolden()) ||
         !WriteFile(directory + "/CompositeGolden.bin", CompositeGolden()) ||
         !WriteFile(directory + "/AngularGolden.bin", AngularGolden()) ||
-        !WriteFile(directory + "/YCoCgGolden.bin", YCoCgGolden())) {
+        !WriteFile(directory + "/YCoCgGolden.bin", YCoCgGolden()) ||
+        !WriteFile(directory + "/LongLatGolden.bin", LongLatGolden())) {
         std::fprintf(stderr, "cannot write golden files under %s\n", directory.c_str());
         return 1;
     }

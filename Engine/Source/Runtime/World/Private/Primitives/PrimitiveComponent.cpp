@@ -1598,6 +1598,11 @@ bool PrimitiveComponent::IsOverlapCandidate(World& world, ObjectHandle component
     return generates && generates.Value();
 }
 
+bool PrimitiveComponent::IsCollisionEnabled() const noexcept {
+    auto collision = TryResolveCollision();
+    return collision && collision.Value().collisionEnabled != CollisionEnabled::NoCollision;
+}
+
 bool PrimitiveComponent::CanGenerateOverlapWith(const PrimitiveComponent& other) const noexcept {
     // UE CanComponentsGenerateOverlap(:224-231): 양쪽 표지, 양쪽 충돌 켬, 서로의 object type에 대한
     // 응답의 최소가 Overlap.

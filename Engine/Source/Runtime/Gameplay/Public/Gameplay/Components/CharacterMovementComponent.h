@@ -483,6 +483,21 @@ public:
     void RequestDirectMove(const Vec3d& moveVelocity, bool forceMaxSpeed) noexcept override;
     void RequestPathMove(const Vec3d& moveInput) noexcept override;
 
+    // --- 경로 추종 접점(Docs/Design/EngineRuntime 39.2절) ---
+
+    // 대상 위치 + capsule scale 적용 반 높이 × GravityDirection()이다(UE GetActorFeetLocation —
+    // CMC:4012). capsule이 없으면 기반 값.
+    Optional<Vec3d> FeetLocation() const noexcept override;
+
+    // 고정 제동 거리가 켜져 있으면 그 값, 감속 크기가 1e-8 미만이면 maxSpeed, 아니면 maxSpeed² /
+    // (2 × 감속)이다(UE GetPathFollowingBrakingDistance — CMC:4091).
+    double PathFollowingBrakingDistance(double maxSpeed) const noexcept override;
+
+    // 떨어지는 중이 아닐 때만 참이다(UE CanStopPathFollowing — CMC:4086).
+    bool CanStopPathFollowing() const noexcept override {
+        return !IsFalling();
+    }
+
     // --- 힘 ---
 
     // 다음 이동에 더할 충격량(kg·cm/s, velocityChange면 cm/s)·힘(N 대응 kg·cm/s²)이다(UE

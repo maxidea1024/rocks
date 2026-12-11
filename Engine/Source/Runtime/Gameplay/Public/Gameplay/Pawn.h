@@ -42,6 +42,9 @@ class ROCKS_GAMEPLAY_API Pawn : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
+    // UE APawn 생성자 BaseEyeHeight(cm — Pawn.cpp:90)다.
+    static constexpr float DefaultBaseEyeHeight = 64.0f;
+
     explicit Pawn(Allocator& allocator) noexcept;
     ~Pawn() noexcept override;
 
@@ -165,6 +168,41 @@ public:
     // 전한다.
     void SetCanAffectNavigationGeneration(bool affect, bool force = false) noexcept;
 
+    // --- 눈 높이·경로 agent(Docs/Design/EngineRuntime 39.2절 — UE APawn INavAgentInterface) ---
+
+    // Actor 위치에서 눈까지 높이(cm)다(UE BaseEyeHeight — 기본 64).
+    float BaseEyeHeight() const noexcept {
+        return baseEyeHeight_;
+    }
+
+    // 오류: 비유한 값은 InvalidArgument(값은 그대로).
+    Result<void> SetBaseEyeHeight(float height) noexcept;
+
+    // 지금 눈 높이(cm)다. 기본은 baseEyeHeight, Character는 웅크렸으면 웅크린 눈 높이다(UE
+    // RecalculateBaseEyeHeight가 값을 바꾸는 대신 읽을 때 고른다).
+    virtual double EyeHeight() const noexcept {
+        return static_cast<double>(baseEyeHeight_);
+    }
+
+    // 눈 위치다: Actor 위치 + (0, 0, EyeHeight())(UE GetPawnViewLocation — Pawn.cpp:355).
+    Vec3d PawnViewLocation() const noexcept;
+
+    // 경로 찾기에 쓰는 agent 위치다: Actor 위치 − (0, 0, EyeHeight())(UE GetNavAgentLocation —
+    // Pawn.h:336). Character는 발 위치다.
+    virtual Vec3d NavAgentLocation() const noexcept;
+
+    // movingActor가 이 Pawn에게 갈 때 목표 위치에 더할 offset이다(UE GetMoveGoalOffset — 기본 0).
+    virtual Vec3d MoveGoalOffset(ObjectHandle movingActor) const noexcept {
+        (void)movingActor;
+        return Vec3d();
+    }
+
+    // movingActor가 이 Pawn에 닿았는지 판정할 목표 offset·반경·반 높이다(UE GetMoveGoalReachTest —
+    // Pawn.cpp:1203): offset 0, 반경·반 높이는 SimpleCollisionCylinder(cm).
+    virtual void MoveGoalReachTest(ObjectHandle movingActor, const Vec3d& moveOffset,
+                                   Vec3d& goalOffset, double& goalRadius,
+                                   double& goalHalfHeight) const noexcept;
+
 protected:
     // --- 사용자 hook ---
     virtual void OnPossessed(ObjectHandle) noexcept {
@@ -224,6 +262,9 @@ private:
                    Category = "Navigation",
                    Help = "Whether the pawn's collision affects navigation mesh generation.")
     bool canAffectNavigationGeneration_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "baseEyeHeight", Edit, Category = "Camera",
+                   Units = "Centimeters", Help = "Height of the eyes above the actor location.")
+    float baseEyeHeight_ = DefaultBaseEyeHeight;
     // 이동 입력이다(UE ControlInputVector·LastControlInputVector — 영속하지 않음).
     ROCKS_NATIVE() Vec3d controlInputVector_;
     ROCKS_NATIVE() Vec3d lastControlInputVector_;

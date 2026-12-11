@@ -30,6 +30,9 @@ public:
     // UE 생성자 capsule 크기(cm — Character.cpp)다.
     static constexpr float DefaultCapsuleRadius = 34.0f;
     static constexpr float DefaultCapsuleHalfHeight = 88.0f;
+    // 웅크린 눈 높이 / 웅크린 반 높이다(UE RecalculateCrouchedEyeHeight EyeHeightRatio —
+    // Character.cpp:533–541).
+    static constexpr double CrouchedEyeHeightRatio = 0.8;
 
     explicit Character(Allocator& allocator) noexcept;
     ~Character() noexcept override;
@@ -44,6 +47,19 @@ public:
 
     // capsule 크기·profile·step-up 금지를 정한다(UE ACharacter 생성자 — SpawnActor가 부른다).
     static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+
+    // --- 눈 높이·경로 agent(Docs/Design/EngineRuntime 39.2절) ---
+
+    // 웅크린 눈 높이(cm)다: 이동 컴포넌트의 crouchedHalfHeight × CrouchedEyeHeightRatio(UE
+    // CrouchedEyeHeight — 이동 컴포넌트가 없으면 baseEyeHeight). 웅크린 반 높이를 바꾸면 따라간다.
+    double CrouchedEyeHeight() const noexcept;
+
+    // 웅크렸으면 CrouchedEyeHeight, 아니면 baseEyeHeight다.
+    double EyeHeight() const noexcept override;
+
+    // 이동 컴포넌트의 발 위치, 없으면 capsule 바닥(Actor 위치 − scale 적용 반 높이)이다(UE
+    // ACharacter::GetNavAgentLocation — Character.cpp:1337). 둘 다 없으면 Pawn 기본.
+    Vec3d NavAgentLocation() const noexcept override;
 
     // --- 점프(UE ACharacter — Character.cpp) ---
 

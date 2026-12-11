@@ -24,6 +24,10 @@ struct TextureBuildSettings {
     // 원본 mip 수다(12.18 TP5a — 원본 byte는 TextureSourceBytes 배치, LeaveExistingMips만 mip 1
     // 이상을 쓴다).
     ROCKS_PROPERTY() uint32 sourceMips = 1;
+    // 위도·경도(equirect) 원본인지다(Renderer 28.10절 RS5h1 — UE bLongLatSource): TextureCube이고
+    // 원본 slice가 1이면 해석이 켠다. 빌드 첫 단계가 원본 mip 0을 면 6개(한 변 UE
+    // ComputeLongLatCubemapExtents)로 바꾼 뒤 나머지 단계를 그 6면 Cube로 돈다.
+    ROCKS_PROPERTY() bool longLatCubemap = false;
     ROCKS_PROPERTY()
     TextureCompressionSettings compression = TextureCompressionSettings::Default;
     ROCKS_PROPERTY() bool srgb = true;

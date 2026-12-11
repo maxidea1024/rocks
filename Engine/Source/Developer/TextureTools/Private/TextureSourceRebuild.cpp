@@ -267,8 +267,8 @@ Result<void> RebuildArray(const AssetTypeHookContext& context,
                              index);
         }
 
-        // Cube 원소는 면 여섯이다(UE의 longlat 한 장 원소는 Rocks에 longlat 원본이 없어 받지
-        // 않는다). CubeArray는 크기가 다르면 거부한다(UE CheckArrayTexturesCompatibility — 12.14절
+        // Cube 원소는 면 여섯이다(UE의 longlat 한 장 원소는 아직 받지 않는다 — CubeArray
+        // longlat은 후속, Renderer 28.10절). CubeArray는 크기가 다르면 거부한다(UE CheckArrayTexturesCompatibility — 12.14절
         // A5j2b 3번).
         const ElementFacts* first = facts.IsEmpty() ? &element : &facts[0];
         if (element.source.numSlices != slicesPerElement ||

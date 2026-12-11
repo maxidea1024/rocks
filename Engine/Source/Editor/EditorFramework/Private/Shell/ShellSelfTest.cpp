@@ -24,6 +24,7 @@
 #include "ShellExitPrompts.h"
 #include "ShellSaveContent.h"
 #include "ShellSelfTestProject.h"
+#include "ShellSparksDictionary.h"
 #include "ShellToolBar.h"
 #include "StatusBarProgressArea.h"
 #include "ToolPartsGallery.h"
@@ -73,6 +74,8 @@ namespace {
 
 // 셸을 그리는 프레임 수다(배치·표면 기록이 자리 잡을 만큼).
 constexpr uint32 ShellCheckFrames = 3;
+// Sparks 사전 검사 글자의 처음 크기다(넘으면 늘어난다).
+constexpr usize SparksSelfTestTextBytes = 4096;
 // UI 펌프 검사가 진행 창을 열어 크기를 맞추고 보이기까지 펌프를 부르는 수다(모달 프레임 두 번).
 constexpr uint32 UiPumpSettleCount = 2;
 // 캡처가 NotReady(아이콘 atlas가 비워졌거나 크기 조절이 아직 반영되지 않음)면 한 프레임 더 그리고
@@ -563,19 +566,21 @@ void CheckMenuRegistry(ui::UiWindowSet& windows, ShellMenuBar& menuBar, MenuRegi
            "releasing the owner removes the top-level menu");
 }
 
-// 명령 검사다(26장 STD91 중 ST5d1 몫). 셸 셋 셋(Generic·MainFrame·AssetEditor)만 등록됐고(패널
-// 모듈은 Generic을 쓴다), 사람 없는 실행은 사용자 단축키 파일을 켜지 않으며(STD87), 막대 채우기
-// 문맥이 창 명령 목록 둘로 Save· Undo를 찾고, File의 Save Current Level이 명령 항목이며 그 단축키가
-// 바인딩(기본 Ctrl+S)이다.
+// 명령 검사다(26장 STD91 중 ST5d1 몫). 셸 셋 셋(Generic·MainFrame·AssetEditor)이 먼저 등록됐고(기능
+// 모듈 셋은 그 뒤 — 33.14절 4), 사람 없는 실행은 사용자 단축키 파일을 켜지 않으며(STD87), 막대
+// 채우기 문맥이 창 명령 목록 둘로 Save· Undo를 찾고, File의 Save Current Level이 명령 항목이며 그
+// 단축키가 바인딩(기본 Ctrl+S)이다.
 void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRegistry& menus,
                    const ShellLevels& levels, Allocator& allocator, const auto& expect) noexcept {
     const ui::CommandSet* generic = commands.FindSet(GenericCommandSetName);
     const ui::CommandSet* mainFrame = commands.FindSet(MainFrameCommandSetName);
     const ui::CommandSet* assetEditor = commands.FindSet(AssetEditorCommandSetName);
-    expect(commands.SetCount() == ShellCommandSetCount && generic != nullptr &&
-               mainFrame != nullptr && assetEditor != nullptr &&
+    // 셸 셋이 먼저 오르고 기능 모듈 셋(Strata.AssetBrowser 등 — 셸은 이름을 모른다)이 뒤따른다.
+    expect(commands.SetCount() >= ShellCommandSetCount && commands.SetAt(0).set == generic &&
+               commands.SetAt(1).set == mainFrame && commands.SetAt(2).set == assetEditor &&
+               generic != nullptr && mainFrame != nullptr && assetEditor != nullptr &&
                assetEditor->Find(AssetEditorSaveCommand) != nullptr,
-           "the command registry has the Generic, MainFrame and AssetEditor sets only");
+           "the command registry starts with the Generic, MainFrame and AssetEditor sets");
     expect(!commands.IsFileEnabled(), "a headless run does not use the key bindings file");
     const MenuFillContext& fill = menuBar.FillContext();
     expect(levels.MainFrameCommands() != nullptr &&
@@ -1975,6 +1980,22 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
            "the Tool Parts window closes after its panel");
 }
 
+// Sparks 리터럴 사전 검사다(34장 34.4절): 사람 없는 실행은 파일을 쓰지 않고, 메모리에 지은 글자에
+// format·tags·actions 절(설정 문맥이 있으면 cvars 절)이 있다.
+void CheckSparksDictionary(Allocator& allocator, ShellSparksDictionary& dictionary,
+                           bool hasSettings, const auto& expect) noexcept {
+    expect(dictionary.WriteCount() == 0, "a headless run does not write the Sparks dictionary");
+    StringBuilder<SparksSelfTestTextBytes> text(allocator);
+    const bool written = dictionary.WriteText(text).IsOk();
+    expect(written && text.View().StartsWith("{\n  \"format\": 1") &&
+               text.View().Contains("\"tags\": {") && text.View().Contains("\"actions\": {"),
+           "the Sparks dictionary text has the format, tags and actions sections");
+    if (hasSettings) {
+        expect(written && text.View().Contains("\"cvars\""),
+               "the Sparks dictionary text has the cvars section");
+    }
+}
+
 } // namespace
 
 int32 RunShellSelfTest(
@@ -1988,7 +2009,8 @@ int32 RunShellSelfTest(
     config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
     bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
     ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar,
-    ShellExitPrompts& exits, ShellSaveContent* saveContent) noexcept {
+    ShellExitPrompts& exits, ShellSaveContent* saveContent,
+    ShellSparksDictionary& sparksDictionary) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -2018,6 +2040,7 @@ int32 RunShellSelfTest(
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
+    CheckSparksDictionary(allocator, sparksDictionary, settings != nullptr, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
                 selfTestType, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);

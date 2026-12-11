@@ -948,6 +948,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Pawn::baseEyeHeight_",
+      "id": "40bf87bbbc6c496eabc5850523ea6cf8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Pawn::canAffectNavigationGeneration_",
       "id": "372fb94b02514dddbdf3b4d6c43a4d6d",
       "aliases": [],

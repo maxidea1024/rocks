@@ -503,6 +503,8 @@ void CharacterMovementComponent::ProcessLanded(const HitResult& hit, double rema
         SetPostLandedPhysics(hit);
     }
 
+    // 경로 추종에 착지를 알린다(UE CMC:6403 — 다음 물리 시작 전).
+    NotifyPathFollowingLanded();
     StartNewPhysics(remainingTime, iterations);
 }
 

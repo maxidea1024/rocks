@@ -361,6 +361,25 @@ constexpr double AtanHalfPiLimit = 9007199254740992.0; // 2^53
 // 너무 작아 atan(x)가 x로 반올림되는 크기의 경계다(|x| < 2^−27이면 x³/3 < ulp(x)/2).
 constexpr double AtanIdentityLimit = BitCast<double>(uint64{0x3E40000000000000}); // 2^−27
 
+// atan(t)(t ∈ [0, 1], double-double)의 double-double이다. t를 가장 가까운 k/8로 나눠 atan(t) =
+// atan(k/8) + atan(r), r = (t − c)/(1 + t·c)다.
+DoubleDouble AtanUnit(DoubleDouble t) noexcept {
+    const double k = RoundHalfEven(8.0 * t.hi);
+    const double c = 0.125 * k;
+    const DoubleDouble numerator = Add(t, {-c, 0.0});
+    const DoubleDouble denominator = Add({1.0, 0.0}, Multiply(t, {c, 0.0}));
+    const DoubleDouble r = Divide(numerator, denominator);
+    const DoubleDouble atanR = FastTwoSum(r.hi, r.lo + AtanTail(r.hi));
+    return Add(AtanEighths[static_cast<int>(k)], atanR);
+}
+
+// Atan2가 비를 나누기 전에 큰 쪽을 [1, 2)로 옮기는 지수 비트 위치·바이어스·비정규 수 올림이다
+// (Divide의 Dekker 분할이 넘치거나 비정규 수에서 정밀도를 잃지 않게).
+constexpr int DoubleExponentShift = 52;
+constexpr uint64 DoubleExponentMask = 0x7FF;
+constexpr int DoubleExponentBias = 1023;
+constexpr int SubnormalLift = 54;
+
 // sin(π(n/2 + r))를 4분면으로 나눠 계산한다(|r| ≤ ¼, quadrant = n mod 4).
 double SinPiQuadrant(double r, int64 quadrant) noexcept {
     const double t = r * Pi;
@@ -688,20 +707,68 @@ double Atan(double x) noexcept {
     const bool inverted = magnitude > 1.0;
     const DoubleDouble t =
         inverted ? Divide({1.0, 0.0}, {magnitude, 0.0}) : DoubleDouble{magnitude, 0.0};
-    // t ∈ [0, 1]을 가장 가까운 k/8로 나눈다: atan(t) = atan(k/8) + atan(r), r = (t − c)/(1 + t·c).
-    const double k = RoundHalfEven(8.0 * t.hi);
-    const double c = 0.125 * k;
-    const DoubleDouble numerator = Add(t, {-c, 0.0});
-    const DoubleDouble denominator = Add({1.0, 0.0}, Multiply(t, {c, 0.0}));
-    const DoubleDouble r = Divide(numerator, denominator);
-    const DoubleDouble atanR = FastTwoSum(r.hi, r.lo + AtanTail(r.hi));
-    DoubleDouble sum = Add(AtanEighths[static_cast<int>(k)], atanR);
+    DoubleDouble sum = AtanUnit(t);
     if (inverted) {
         sum = Add(halfPi, {-sum.hi, -sum.lo});
     }
 
     const double result = sum.hi + sum.lo;
     return Canonical(negative ? -result : result);
+}
+
+double Atan2(double y, double x) noexcept {
+    if (IsNaN(y) || IsNaN(x)) {
+        return NaN();
+    }
+
+    const bool negativeY = (BitCast<uint64>(y) & SignBit) != 0;
+    const bool negativeX = (BitCast<uint64>(x) & SignBit) != 0;
+    const double ay = Magnitude(y);
+    const double ax = Magnitude(x);
+    const DoubleDouble zero{0.0, 0.0};
+    const DoubleDouble halfPi{0.5 * PiExtended.hi, 0.5 * PiExtended.lo};
+    const DoubleDouble quarterPi{0.25 * PiExtended.hi, 0.25 * PiExtended.lo};
+    // 각은 [0, π]의 double-double로 만든 뒤 y의 부호를 붙인다.
+    DoubleDouble angle = zero;
+    if (ay == 0.0) {
+        angle = negativeX ? PiExtended : zero;
+    } else if (IsInfinite(ay) && IsInfinite(ax)) {
+        angle = negativeX ? Add(PiExtended, {-quarterPi.hi, -quarterPi.lo}) : quarterPi;
+    } else if (ax == 0.0 || IsInfinite(ay)) {
+        angle = halfPi;
+    } else if (IsInfinite(ax)) {
+        angle = negativeX ? PiExtended : zero;
+    } else {
+        // 둘 다 0이 아닌 유한 값이다. 작은 쪽 / 큰 쪽 ∈ (0, 1]의 atan을 구하고, |y| > |x|면 π/2에서
+        // 빼고, x < 0이면 π에서 뺀다. 나누기 전에 둘을 같은 2의 거듭제곱으로 곱해 큰 쪽을 [1, 2)로
+        // 옮긴다(비는 그대로 — 작은 쪽이 비정규 수가 되면 그 한 번만 반올림한다).
+        const bool steep = ay > ax;
+        double smaller = steep ? ax : ay;
+        double larger = steep ? ay : ax;
+        int lift = 0;
+        if (((BitCast<uint64>(larger) >> DoubleExponentShift) & DoubleExponentMask) == 0) {
+            lift = SubnormalLift;
+            larger = Scale(larger, lift);
+        }
+
+        const int exponent = static_cast<int>((BitCast<uint64>(larger) >> DoubleExponentShift) &
+                                              DoubleExponentMask) -
+                             DoubleExponentBias;
+        larger = Scale(larger, -exponent);
+        smaller = Scale(smaller, lift - exponent);
+        const DoubleDouble t = Divide({smaller, 0.0}, {larger, 0.0});
+        angle = t.hi < AtanIdentityLimit ? t : AtanUnit(t);
+        if (steep) {
+            angle = Add(halfPi, {-angle.hi, -angle.lo});
+        }
+
+        if (negativeX) {
+            angle = Add(PiExtended, {-angle.hi, -angle.lo});
+        }
+    }
+
+    const double result = angle.hi + angle.lo;
+    return Canonical(negativeY ? -result : result);
 }
 
 double SrgbToLinear(double encoded) noexcept {
