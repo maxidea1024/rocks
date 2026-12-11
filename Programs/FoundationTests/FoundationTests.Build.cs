@@ -162,6 +162,8 @@ public abstract class TestsModule : ModuleRules
         // The structural edit tests build an editor world with the world fixture actors and components (Docs/Design/RocksStrata section 17.11).
         // The asset editing tests open test asset packages in an editor package set (Docs/Design/RocksStrata section 19.10).
         ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing"],
+        // The shell autosave tests write copies of test asset packages from an editor package set (Docs/Design/RocksStrata section 32.5).
+        ["EditorFramework"] = ["AssetTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).

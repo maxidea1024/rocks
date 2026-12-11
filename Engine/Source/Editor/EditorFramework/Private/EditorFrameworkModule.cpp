@@ -4,6 +4,7 @@
 #include "Projects/RecentProjects.h"
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ShellAssets.h"
+#include "Shell/ShellAutosave.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
 #include "Shell/ShellSettingsSync.h"
@@ -28,11 +29,15 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
+#include <Config/ConfigContext.h>
 #include <Core/Time/DateTime.h>
+#include <EditorBackend/Documents/AutosaveSettings.generated.h>
+#include <EditorBackend/Documents/AutosaveSettings.h>
 #include <Graphics/GraphicsBackendRegistry.h>
 #include <HostConfig/HostSettings.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <Platform/File.h>
 #include <PlatformWindow/Window.h>
 #include <RenderBase/RenderLane.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
@@ -46,6 +51,7 @@
 #include <UiWindowHost/Rendering/WindowRasterImages.h>
 #include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
 #include <Localization/Loc.h>
+#include <UiFramework/Application/InputPreview.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
@@ -419,6 +425,29 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 프레임 설정 sync다(31장 세부 11). 백그라운드 갱신이 가리키므로 창 집합보다 먼저 만든다.
     ShellSettingsSync settingsSync(args.settings);
     progress.Initialize();
+    // 자동 저장이다(32장 STD141 — 프로젝트가 열린 사람 실행만). 프레임 갱신·입력 전처리기가
+    // 가리키므로 창 집합보다 먼저 만들어 나중에 부순다. 레벨·에셋 재료보다 먼저 부서진다(소멸자가
+    // 레벨 세션에서 뗀다). 시작하지 못하면 자동 저장 없이 계속한다(원인은 Error).
+    UniquePtr<ShellAutosave> autosave;
+    if (!headless && !projectDirectory.IsEmpty()) {
+        auto made = UniquePtr<ShellAutosave>::TryMake(
+            allocator, allocator, assets.Session().Packages(), platform::PhysicalFileSystem(),
+            assets.Session().Layout(), notifications, args.settings, &levels.Session());
+        if (!made) {
+            Log::Error(LogEditorFramework, "The shell autosave could not be made ({Error})",
+                       ErrorCodeName(made.Error()));
+            return ExitCode(ShellExit::WindowFailed);
+        }
+
+        autosave = Move(made.Value());
+        if (auto started = autosave->Start(DateTime::UtcNow()); !started) {
+            Log::Error(LogEditorFramework,
+                       "Autosave could not start ({Error}); the editor runs without autosave",
+                       ErrorCodeName(started.Error()));
+            autosave.Reset();
+        }
+    }
+
     // 게임 모듈을 붙이지 못한 프로젝트의 다시 빌드 창이다(30장 30.4절 7 ST7d3 — 사람이 보는
     // 실행만, 사람 없는 실행은 호스트가 이미 끝냈다). 창 단추가 가리키므로 창 집합보다 먼저 만들어
     // 나중에 부순다.
@@ -479,13 +508,24 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // live resize 바로 그리기에서도 불린다). 창 집합이 부서지기 전에 창을 닫고 뗀다. 다시 빌드
     // 창도 같은 자리에서 열고 빌드 출력을 당긴다(30.4절 7 ST7d3).
     progress.AttachWindows(windows, shaper.Value(), content.Value().progressWindowStyle);
+    // 자동 저장도 같은 자리다(32장 STD142 — 사본 쓰기를 live resize 바로 그리기 안에서 하지
+    // 않는다). 모달 창·진행 창이 열린 프레임은 바쁨이다.
     ProjectRebuildWindow* shellRebuild = rebuildWindow.Get();
-    windows.SetFrameUpdate(Delegate<void()>::CreateLambda([shellProgress, shellRebuild]() noexcept {
-        shellProgress->SyncWindow();
-        if (shellRebuild != nullptr) {
-            shellRebuild->Tick();
-        }
-    }));
+    ShellAutosave* shellAutosave = autosave.Get();
+    ui::UiWindowSet* shellWindows = &windows;
+    windows.SetFrameUpdate(Delegate<void()>::CreateLambda(
+        [shellProgress, shellRebuild, shellAutosave, shellWindows]() noexcept {
+            shellProgress->SyncWindow();
+            if (shellRebuild != nullptr) {
+                shellRebuild->Tick();
+            }
+
+            if (shellAutosave != nullptr) {
+                const bool busy = shellWindows->ActiveModalWindow() != nullptr ||
+                                  shellProgress->OpenedWindow() != nullptr;
+                shellAutosave->Tick(DateTime::UtcNow(), busy);
+            }
+        }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
@@ -598,6 +638,23 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
     projectSwitch.AttachWindow(*primary.Value());
+    // 주 창 입력은 자동 저장의 조작이다(32장 세부 4 — 소비하지 않는다). 주 창 Application이 자동
+    // 저장보다 먼저 부서진다.
+    if (shellAutosave != nullptr) {
+        auto preprocessor = primary.Value()->App().AddInputPreprocessor(
+            ui::Application::InputPreprocessor::CreateLambda(
+                [shellAutosave](const ui::InputPreview&) noexcept {
+                    shellAutosave->NoteInteraction(DateTime::UtcNow());
+                    return false;
+                }));
+        if (!preprocessor) {
+            Log::Warning(LogEditorFramework,
+                         "The autosave input watch could not be added ({Error}); autosave does not "
+                         "wait for user input",
+                         ErrorCodeName(preprocessor.Error()));
+        }
+    }
+
     ROCKS_ON_SCOPE_EXIT {
         projectSwitch.DetachWindow();
     };
@@ -716,6 +773,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Log::Error(LogEditorFramework, "The shell loop stopped ({Error})",
                    ErrorCodeName(ran.Error()));
         return ExitCode(ShellExit::LoopFailed);
+    }
+
+    // 정상 끝이다(32장 32.3 — 표를 restoreEnabled: false로, 비정상 끝은 복구 켜짐으로 남긴다).
+    if (autosave) {
+        autosave->Shutdown();
     }
 
     // Run 끝에 떠 있는 창의 탭이 주 창으로 돌아왔다 — 주 독 영역이 모든 패널을 가진다(20.1절). 저장
@@ -860,6 +922,10 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
 EditorFrameworkModule::EditorFrameworkModule() noexcept
     : extensions_(allocator_), openers_(allocator_), menus_(allocator_), commands_(allocator_),
       shellCommands_(allocator_) {
+}
+
+Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& context) noexcept {
+    return context.RegisterSettings<AutosaveSettings>();
 }
 
 Result<void> EditorFrameworkModule::Startup(ModuleStartContext&) noexcept {
