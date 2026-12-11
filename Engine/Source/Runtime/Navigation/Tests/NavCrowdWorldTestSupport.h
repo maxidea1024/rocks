@@ -408,27 +408,39 @@ struct CrowdFixture {
 
     // 바닥과 경계 volume을 둔다(BeginPlay가 짓는다).
     bool AddFloorAndVolume() noexcept {
-        auto floor = world->SpawnActor<CrowdTestActor>();
-        if (!floor) {
-            return false;
+        return !AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(FloorHalf, FloorHalf, SlabHalfZ))
+                    .IsNull() &&
+               AddVolume();
+    }
+
+    // 새 시험 Actor에 location·반 크기 half인 상자를 더한다(BeginPlay 전이면 처음 빌드에, Dynamic
+    // World면 다음 Tick tile 다시 짓기에 든다). 실패하면 빈 handle이다.
+    ObjectHandle AddBox(const Vec3d& location, const Vec3d& half) noexcept {
+        auto actor = world->SpawnActor<CrowdTestActor>();
+        if (!actor) {
+            return {};
         }
 
-        auto box = world->AddComponent<BoxComponent>(floor.Value());
+        auto box = world->AddComponent<BoxComponent>(actor.Value());
         if (!box) {
-            return false;
+            return {};
         }
 
-        auto placed = world->With<BoxComponent>(box.Value(), [](BoxComponent& value) noexcept {
-            return value.SetBoxExtent(Vec3d(FloorHalf, FloorHalf, SlabHalfZ)).IsOk() &&
-                   value.SetRelativeLocation(Vec3d(0.0, 0.0, -SlabHalfZ)).IsOk();
+        auto placed = world->With<BoxComponent>(box.Value(), [&](BoxComponent& value) noexcept {
+            return value.SetBoxExtent(half).IsOk() && value.SetRelativeLocation(location).IsOk();
         });
+        return placed && placed.Value() ? box.Value() : ObjectHandle{};
+    }
+
+    // 원점 경계 volume(VolumeScale)을 놓는다.
+    bool AddVolume() noexcept {
         auto volume = world->SpawnActor<NavMeshBoundsVolume>(
             SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), VolumeScale)));
         if (volume) {
             volumeActor = volume.Value();
         }
 
-        return placed && placed.Value() && volume.IsOk();
+        return volume.IsOk();
     }
 
     // Initialize·바닥·BeginPlay(빌드)까지다.

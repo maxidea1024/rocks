@@ -1,6 +1,8 @@
 // DetourCrowd Rocks.patch 5 시험이다(Docs/Design/Navigation 7.6·7.7절 NV7a4): Detour core 벽 수집
 // (findWallsInNeighbourhood), 공유 경계(dtSharedBoundary)의 반경·재사용·청소·키, 경계 공유 update,
-// crowd 근접 단계 배선. 값은 UE 규칙으로 손계산한다.
+// crowd 근접 단계 배선, 칸 바꿔 쓰기 뒤 옛 벽 없음(NV7b2b2b). 값은 UE 규칙으로 손계산한다.
+#include "../Private/NavDetourFilter.h"
+#include "../Private/NavFilterCosts.h"
 #include "NavCrowdTestSupport.h"
 #include "NavTestGeometry.h"
 
@@ -943,6 +945,49 @@ TEST(NavCrowdBoundary_CrowdSingleAreaWalls) {
             }
         }
     }
+}
+
+TEST(NavCrowdBoundary_ReusedSlotHasNoOldWalls) {
+    // 관리자 칸 바꿔 쓰기(releaseFilter → 같은 사본에 새 비용 → updateAgentFilter — 7.6절 NV7b2b2b)
+    // 뒤에는 같은 filter 주소의 옛 공유 자료를 쓰지 않는다: Gate를 막던 비용의 벽(기본 ↔ Gate)이
+    // Gate를 지나는 비용에서는 없다. 단일 area 가시를 끈다(켜면 벽 키가 area라 filter와 무관하다).
+    GateAreas areas;
+    REQUIRE(areas.ready);
+    NavMesh navMesh = BlockScene(areas.table);
+    REQUIRE(navMesh.IsValid());
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    REQUIRE(state != nullptr);
+    navigation::NavFilterCosts closed = state->filter.Costs();
+    closed.Exclude(Gate);
+    // 칸 사본은 crowd보다 오래 산다(먼저 선언).
+    navigation::NavDetourFilter slotCopy;
+    slotCopy.Assign(closed);
+    const CrowdHolder holder;
+    REQUIRE(holder.crowd != nullptr);
+    dtCrowd& crowd = *holder.crowd;
+    REQUIRE(crowd.init(MaxAgents, AgentRadius, state->mesh));
+    crowd.setSingleAreaVisibilityOptimization(false);
+    dtPolyRef ref = 0;
+    float point[3];
+    REQUIRE(Project(crowd, *state, slotCopy, Vec3d(BlockCenterX, BlockCenterY, 0.0), &ref, point));
+    const dtCrowdAgentParams params = AgentParams();
+    const float scale = DefaultHeuristicScale(*state);
+    const int index = crowd.addAgent(point, &params, &slotCopy, scale);
+    REQUIRE(index >= 0);
+    const int slot = crowd.getAgent(index)->params.queryFilterType;
+    (void)crowd.cacheActiveAgents();
+    crowd.updateStepProximityData(StepSeconds, nullptr);
+    const dtCrowdAgent* agent = crowd.getAgent(index);
+    REQUIRE(BoundaryHasGateLine(*state, agent->boundary));
+
+    crowd.releaseFilter(slot);
+    slotCopy.Assign(state->filter.Costs());
+    REQUIRE(crowd.updateAgentFilter(index, &slotCopy, scale));
+    REQUIRE(agent->params.queryFilterType == slot);
+    REQUIRE(crowd.getFilter(slot) == &slotCopy);
+    (void)crowd.cacheActiveAgents();
+    crowd.updateStepProximityData(StepSeconds, nullptr);
+    CHECK(!BoundaryHasGateLine(*state, agent->boundary));
 }
 
 } // namespace rocks::test::nav_crowd_boundary_tests_file
