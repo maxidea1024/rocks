@@ -671,21 +671,33 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     result.failedActors = adopted.Value().failedActors;
     result.failedPlacements = adopted.Value().failedPlacements;
     result.orphanedReferences = adopted.Value().orphanedReferences;
-    // 열린 내용이 파일과 같지 않으면 읽기 전용이다(6.6절 LP-W9 — 저장이 그것을 조용히 지우지 않게.
-    // 펼치지 못한 배치는 저장 직전 동기화가 지운다 — Prefab 14.7절).
+    // 열린 내용이 파일과 같지 않으면 읽기 전용이다(6.6절 LP-W9 — 저장이 그것을 조용히 지우지 않게).
+    // 펼치지 못한 배치만으로는 아니다: 배치 hook 계약상 저장 sync가 그 원소를 원래 byte 그대로 다시
+    // 내거나 저장을 거부하고, hook·sync가 없는 타입은 World가 원소를 그대로 둔다(Prefab 16.6a절 —
+    // UE도 깨진 참조 Actor를 둔 채 저장한다). 다만 고아 참조 행이 함께 있으면 그 행이 펼치지 못한
+    // 배치의 노드를 가리켰을 수 있어(저장하면 null로 남는다) 읽기 전용이다.
+    const bool orphanedByFailedPlacement =
+        result.failedPlacements != 0 && result.orphanedReferences != 0;
     result.readOnly = stage.Value()->ReadOnly() || result.skippedObjects != 0 ||
                       result.droppedEntries != 0 || result.failedActors != 0 ||
-                      result.failedPlacements != 0;
+                      orphanedByFailedPlacement;
     if (result.readOnly) {
         Log::Warning(LogLevelEditing,
                      "Level {Level} opened read-only ({Skipped} objects skipped, {Dropped} entries "
-                     "dropped, {Failed} actors failed, {FailedPlacements} placements failed); "
-                     "saving would lose data",
+                     "dropped, {Failed} actors failed, {FailedPlacements} placements failed with "
+                     "{Orphaned} orphaned references); saving would lose data",
                      asset.value, result.skippedObjects, result.droppedEntries, result.failedActors,
-                     result.failedPlacements);
+                     result.failedPlacements, result.orphanedReferences);
         if (auto marked = set.MarkReadOnly(asset); !marked) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, marked.Error(), asset);
         }
+    }
+
+    if (result.failedPlacements != 0 && !result.readOnly) {
+        Log::Warning(LogLevelEditing,
+                     "Level {Level} has {FailedPlacements} placements that could not be expanded; "
+                     "they are kept and saved unchanged",
+                     asset.value, result.failedPlacements);
     }
 
     return Result<Out>::Success(result);

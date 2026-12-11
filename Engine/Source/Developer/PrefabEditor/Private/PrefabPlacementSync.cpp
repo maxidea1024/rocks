@@ -203,11 +203,27 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level, LevelPlacementSync
         }
     }
 
-    if (!out.TryReserve(out.Size() + made.Size())) {
+    // spawn에 실패해 보관한 원소를 원래 byte 그대로 함께 낸다(Docs/Design/Prefab 16.6a절 —
+    // 레벨에서 읽은 원소라 NestedInstance 검사는 하지 않는다).
+    Array<InstancedStruct<>> kept(self.allocator_);
+    if (auto listed = placements_->CollectFailed(level, purpose, kept); !listed) {
+        return listed;
+    }
+
+    if (!out.TryReserve(out.Size() + made.Size() + kept.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (InstancedStruct<>& element : made) {
+    // 둘 다 instanceGuid GuidLess 순이다 — 섞어 낸다(같은 Guid면 추적 먼저, 같은 상태면 같은
+    // byte).
+    usize tracked = 0;
+    usize stored = 0;
+    while (tracked < made.Size() || stored < kept.Size()) {
+        const bool takeStored =
+            tracked == made.Size() ||
+            (stored < kept.Size() && GuidLess(kept[stored].Get<PrefabPlacement>()->instanceGuid,
+                                              made[tracked].Get<PrefabPlacement>()->instanceGuid));
+        InstancedStruct<>& element = takeStored ? kept[stored++] : made[tracked++];
         if (auto pushed = out.TryPushBack(Move(element)); !pushed) {
             return pushed;
         }
