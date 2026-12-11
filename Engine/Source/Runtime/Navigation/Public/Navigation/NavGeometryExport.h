@@ -12,6 +12,7 @@
 
 namespace rocks {
 
+class NavCollectWarnings;
 class World;
 struct PhysicsSettings;
 
@@ -58,11 +59,15 @@ ROCKS_NAVIGATION_API Result<void> AppendBodyElementTriangles(const BodyShapeElem
 // 장애물 Shape는 장애물 modifier, 나머지 관여 Primitive는 형상. 파괴 요청·장부 밖 handle은
 // 건너뛴다). 오류: 할당 실패(OutOfMemory).
 //
+// 수집 Warning(원소 형상 거부·modifier 거부·모르는 area 이름·32-bit index 초과)은 대상 컴포넌트
+// `#slot`을 밝힌다. warnings가 있으면 대상마다 처음 한 번만 남긴다(4.10절 NV4a3b — 증분 빌드는
+// 같은 대상을 자주 다시 모은다). warnings는 부른 동안만 빌린다.
+//
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_NAVIGATION_API Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
-                                                     const NavAreaTable& areas,
-                                                     Span<const ObjectHandle> components,
-                                                     NavGeometry& out) noexcept;
+ROCKS_NAVIGATION_API Result<void>
+CollectNavElements(World& world, const PhysicsSettings& physics, const NavAreaTable& areas,
+                   Span<const ObjectHandle> components, NavGeometry& out,
+                   NavCollectWarnings* warnings = nullptr) noexcept;
 
 // body 원소 하나를 동적 장애물 area modifier로 out 뒤에 더한다(UE FCompositeNavModifier::
 // CreateAreaModifiers — NavigationModifier.cpp:971–1035, Docs/Design/Navigation 4.8절 NV3c).

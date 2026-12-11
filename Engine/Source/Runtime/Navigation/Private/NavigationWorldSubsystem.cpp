@@ -43,6 +43,13 @@ using NavKind = navigation::NavElementKind;
 // Tick마다 agent 하나가 다시 짓는 대기 tile 수다(4.10절 NV4a3a — 동기 처리 상한).
 constexpr usize NavMaxSyncTileRebuildsPerTick = 8;
 
+// 경계 바뀜 한 번에 agent 하나가 tile로 다시 짓는 좌표 수 상한이다(넘으면 지연 전체 다시 짓기 —
+// 4.10절 NV4a3b 리뷰 M1, 동기 4 Tick 분).
+constexpr usize NavMaxBoundsTileRebuilds = 32;
+// 고정 범위를 넘은 경계 바뀜의 전체 다시 짓기 지연(초)이다(4.10절 NV4a3b — 편집기 끌기 동안 한
+// 번만, 마지막 경계 바뀜부터 센다).
+constexpr double NavBoundsRebuildDelay = 0.5;
+
 // primitive가 navmesh에 무엇을 내는지다. volume 상자는 충돌 없음이라 관여가 아니어도 따라간다.
 NavKind ClassifyElement(PrimitiveComponent& primitive) noexcept {
     World& world = primitive.GetWorld();
@@ -236,7 +243,8 @@ Result<NavTileData> BuildPendingTile(World& world, const PhysicsSettings& physic
                                      const NavAreaTable& areas,
                                      const navigation::NavDynamicState& state,
                                      const NavMesh& navMesh, NavTileCoord coord,
-                                     Array<ObjectHandle>& handles) noexcept {
+                                     Array<ObjectHandle>& handles,
+                                     NavCollectWarnings& warnings) noexcept {
     Result<Box<double>> range = NavMeshBuilder::TileInputBounds(navMesh, coord);
     if (!range) {
         return Result<NavTileData>::Failure(range.Error());
@@ -250,7 +258,7 @@ Result<NavTileData> BuildPendingTile(World& world, const PhysicsSettings& physic
     NavGeometry geometry;
     if (!state.frozenIndex.IsActive()) {
         if (Result<void> collected =
-                CollectNavElements(world, physics, areas, handles.View(), geometry);
+                CollectNavElements(world, physics, areas, handles.View(), geometry, &warnings);
             !collected) {
             return Result<NavTileData>::Failure(collected.Error());
         }
@@ -276,8 +284,9 @@ Result<NavTileData> BuildPendingTile(World& world, const PhysicsSettings& physic
         }
 
         if (state.index.Find(handle) != nullptr) {
-            if (Result<void> collected = CollectNavElements(
-                    world, physics, areas, Span<const ObjectHandle>(&handle, 1), geometry);
+            if (Result<void> collected =
+                    CollectNavElements(world, physics, areas, Span<const ObjectHandle>(&handle, 1),
+                                       geometry, &warnings);
                 !collected) {
                 return Result<NavTileData>::Failure(collected.Error());
             }
@@ -405,13 +414,15 @@ const PhysicsSettings& PhysicsOf(World& world, const PhysicsSettings& fallback) 
 // 수집 오류(OutOfMemory).
 Result<navigation::NavIndexedElement> CollectElement(World& world, const NavAreaTable& areas,
                                                      const PrimitiveComponent& primitive,
-                                                     NavKind kind) noexcept {
+                                                     NavKind kind,
+                                                     NavCollectWarnings& warnings) noexcept {
     const PhysicsSettings defaultPhysics;
     const ObjectHandle handle = primitive.Handle();
     NavGeometry geometry;
     NavCollectedRange range = BeginRange(handle, geometry);
-    if (Result<void> collected = CollectNavElements(world, PhysicsOf(world, defaultPhysics), areas,
-                                                    Span<const ObjectHandle>(&handle, 1), geometry);
+    if (Result<void> collected =
+            CollectNavElements(world, PhysicsOf(world, defaultPhysics), areas,
+                               Span<const ObjectHandle>(&handle, 1), geometry, &warnings);
         !collected) {
         return Result<navigation::NavIndexedElement>::Failure(collected.Error());
     }
@@ -434,6 +445,9 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
         pending.queued.Clear();
     }
 
+    state.boundsChanged = false;
+    state.boundsRebuildScheduled = false;
+    state.boundsRebuildRemaining = 0.0;
     state.frozenRanges.Clear();
     state.frozenGeometry = NavGeometry();
     state.frozenIndex.Deactivate();
@@ -554,9 +568,14 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     // Editor World는 편집을 따라가야 하므로 늘 Dynamic이다(UE 편집기 자동 갱신).
     ignoredChangeLogged_ = false;
     buildRetrying_ = false;
+    collectWarnings_.Clear();
     runtimeGeneration_ = world.Kind() == WorldKind::Editor ? NavRuntimeGeneration::Dynamic
                          : settings != nullptr             ? settings->runtimeGeneration
                                                            : NavRuntimeGeneration::Static;
+    // 큰 영역 Warning은 Game·Tryout World만이다(UE GameMode — 편집은 큰 영역이 흔하다).
+    dirtyAreaWarningSize_ = settings != nullptr && BuildsOnBeginPlay(world.Kind())
+                                ? settings->dirtyAreaWarningSizeThreshold
+                                : 0.0;
 
     if (agents_.IsEmpty()) {
         if (auto added = agents_.TryPushBack(NavAgentConfig{}); !added) {
@@ -615,6 +634,27 @@ void NavigationWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
     }
 }
 
+void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
+    // 게임이 끝난 World는 더 짓지 않는다(4.10절 NV4a3b — 정리 중 해제가 영역·Warning을 내지 않게).
+    built_ = false;
+    fullRebuildRequested_ = false;
+    if (!dynamic_) {
+        return;
+    }
+
+    navigation::NavDynamicState& state = *dynamic_;
+    state.index.Deactivate();
+    state.frozenIndex.Deactivate();
+    state.dirtyAreas.Clear();
+    for (navigation::NavPendingTiles& pending : state.pending) {
+        pending.queue.Clear();
+        pending.queued.Clear();
+    }
+
+    state.boundsChanged = false;
+    state.boundsRebuildScheduled = false;
+}
+
 void NavigationWorldSubsystem::RetryOnNextTick(const char* when, ErrorCode error) noexcept {
     Log::Warning(navigation::LogNavigation,
                  "Navmesh build {When} failed: {Error}; retrying on the next tick",
@@ -647,9 +687,18 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     fullRebuildRequested_ = false;
 }
 
-void NavigationWorldSubsystem::OnTick(World&, const TickContext&) noexcept {
+void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexcept {
     if (!built_) {
         return;
+    }
+
+    // 지연 전체 다시 짓기는 일시정지·시간 배율과 상관없이 센다(편집기 끌기).
+    if (dynamic_ && dynamic_->boundsRebuildScheduled) {
+        dynamic_->boundsRebuildRemaining -= context.unscaledDeltaSeconds;
+        if (dynamic_->boundsRebuildRemaining <= 0.0) {
+            dynamic_->boundsRebuildScheduled = false;
+            fullRebuildRequested_ = true;
+        }
     }
 
     if (fullRebuildRequested_) {
@@ -677,7 +726,25 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext&) noexcept {
 
 void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
     navigation::NavDynamicState& state = *dynamic_;
-    if (state.dirtyAreas.IsEmpty()) {
+    // 경계를 바꿨으면 agent마다 다시 지을 좌표다(agent i의 좌표는 boundsTileEnds[i - 1]부터
+    // boundsTileEnds[i] 앞까지).
+    Array<NavTileCoord> boundsTiles(NavigationAllocator());
+    Array<usize> boundsTileEnds(NavigationAllocator());
+    if (state.boundsChanged) {
+        state.boundsChanged = false;
+        if (state.boundsRebuildScheduled) {
+            ScheduleBoundsRebuild("the navigation bounds changed again");
+        } else {
+            (void)ApplyBoundsChange(boundsTiles, boundsTileEnds);
+        }
+
+        if (fullRebuildRequested_) {
+            state.dirtyAreas.Clear();
+            return;
+        }
+    }
+
+    if (state.dirtyAreas.IsEmpty() && boundsTiles.IsEmpty()) {
         return;
     }
 
@@ -691,8 +758,20 @@ void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
             continue;
         }
 
-        // 한 Tick의 새 좌표는 (y, x) 순이고, 이미 대기 중인 좌표는 자리를 지킨다.
+        // 한 Tick의 새 좌표(경계 비교·dirty 영역)는 (y, x) 순이고, 이미 대기 중인 좌표는 자리를
+        // 지킨다.
         coords.Clear();
+        if (!boundsTileEnds.IsEmpty()) {
+            const usize first = agent == 0 ? 0 : boundsTileEnds[agent - 1];
+            const Span<const NavTileCoord> changed(boundsTiles.Data() + first,
+                                                   boundsTileEnds[agent] - first);
+            if (!coords.TryAppend(changed)) {
+                RequestFullRebuild("dirty tiles", ErrorCode::OutOfMemory);
+                state.dirtyAreas.Clear();
+                return;
+            }
+        }
+
         for (const navigation::NavDirtyArea& area : state.dirtyAreas) {
             if (Result<void> listed =
                     NavMeshBuilder::AppendDirtyTiles(navMesh, area.bounds, coords);
@@ -725,6 +804,105 @@ void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
     state.dirtyAreas.Clear();
 }
 
+bool NavigationWorldSubsystem::ApplyBoundsChange(Array<NavTileCoord>& tiles,
+                                                 Array<usize>& tileEnds) noexcept {
+    Array<Box<double>> bounds(NavigationAllocator());
+    if (Result<void> collected = CollectNavBounds(*world_, bounds); !collected) {
+        RequestFullRebuild("navigation bounds", collected.Error());
+        return false;
+    }
+
+    if (bounds.IsEmpty()) {
+        ScheduleBoundsRebuild("no NavMeshBoundsVolume is left");
+        return false;
+    }
+
+    // 먼저 모든 agent를 바꾸지 않고 검사한다(하나라도 안 되면 아무 agent도 바꾸지 않는다 — 리뷰
+    // L1).
+    auto schedule = [&](const char* reason) noexcept {
+        tiles.Clear();
+        tileEnds.Clear();
+        ScheduleBoundsRebuild(reason);
+        return false;
+    };
+
+    auto fail = [&](ErrorCode error) noexcept {
+        if (error == ErrorCode::OutOfMemory) {
+            tiles.Clear();
+            tileEnds.Clear();
+            RequestFullRebuild("navigation bounds", error);
+            return false;
+        }
+
+        return schedule(error == ErrorCode::CapacityExceeded
+                            ? "the bounds left the fixed navmesh range"
+                            : "the bounds were rejected");
+    };
+
+    if (!tileEnds.TryReserve(navMeshes_.Size())) {
+        return fail(ErrorCode::OutOfMemory);
+    }
+
+    for (const NavMesh& navMesh : navMeshes_) {
+        if (!navMesh.IsValid()) {
+            return schedule("an agent has no navmesh to update");
+        }
+
+        const usize first = tiles.Size();
+        if (Result<void> changed =
+                NavMeshBuilder::BoundsChangedTiles(navMesh, bounds.View(), tiles);
+            !changed) {
+            return fail(changed.Error());
+        }
+
+        if (tiles.Size() - first > NavMaxBoundsTileRebuilds) {
+            return schedule("the bounds change touches too many tiles");
+        }
+
+        (void)tileEnds.TryPushBack(tiles.Size());
+    }
+
+    // 검사를 지났으면 바꾸기는 할당 실패뿐이다(그때는 다음 Tick 전체 다시 짓기가 모두를 덮는다).
+    for (NavMesh& navMesh : navMeshes_) {
+        if (Result<void> updated = NavMeshBuilder::UpdateBounds(navMesh, bounds.View()); !updated) {
+            return fail(updated.Error());
+        }
+    }
+
+    return true;
+}
+
+void NavigationWorldSubsystem::ScheduleBoundsRebuild(const char* reason) noexcept {
+    navigation::NavDynamicState& state = *dynamic_;
+    if (!state.boundsRebuildScheduled) {
+        Log::Info(navigation::LogNavigation,
+                  "Navigation bounds changed ({Reason}); rebuilding the navmesh of every agent "
+                  "{Delay} s after the last bounds change",
+                  StringView(reason, strlen(reason)), NavBoundsRebuildDelay);
+    }
+
+    state.boundsRebuildScheduled = true;
+    state.boundsRebuildRemaining = NavBoundsRebuildDelay;
+}
+
+void NavigationWorldSubsystem::WarnLargeArea(const Box<double>& bounds, uint8 flags,
+                                             ObjectHandle source) const noexcept {
+    if (dirtyAreaWarningSize_ <= 0.0) {
+        return;
+    }
+
+    const Vec3d size = bounds.max - bounds.min;
+    const double longest = math::Max(size.x, math::Max(size.y, size.z));
+    if (longest <= dirtyAreaWarningSize_) {
+        return;
+    }
+
+    Log::Warning(navigation::LogNavigation,
+                 "Adding an oversized navigation dirty area from component #{Slot} (flags {Flags}, "
+                 "size {X} x {Y} x {Z} cm, threshold {Threshold} cm)",
+                 source.slot, flags, size.x, size.y, size.z, dirtyAreaWarningSize_);
+}
+
 void NavigationWorldSubsystem::RebuildPendingTiles() noexcept {
     navigation::NavDynamicState& state = *dynamic_;
     World& world = *world_;
@@ -752,8 +930,8 @@ void NavigationWorldSubsystem::RebuildPendingTiles() noexcept {
         usize consumed = 0;
         for (; consumed < limit; ++consumed) {
             const NavTileCoord coord = pending.queue[consumed];
-            Result<NavTileData> tile =
-                BuildPendingTile(world, physics, areas_, state, navMesh, coord, handles);
+            Result<NavTileData> tile = BuildPendingTile(world, physics, areas_, state, navMesh,
+                                                        coord, handles, collectWarnings_);
             if (!tile && tile.Error() != ErrorCode::OutOfMemory) {
                 Log::Warning(navigation::LogNavigation,
                              "Navmesh tile ({X}, {Y}) of supported agent {Index} was not "
@@ -807,6 +985,8 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
         return collected;
     }
 
+    // 전체 빌드는 수집 Warning을 다시 알린다(고쳤다 다시 깨진 문제 — 4.10절 NV4a3b 리뷰 L2).
+    collectWarnings_.Clear();
     const PhysicsSettings defaultPhysics;
     const PhysicsSettings& physics = PhysicsOf(world, defaultPhysics);
     Array<ObjectHandle> components(NavigationAllocator());
@@ -825,8 +1005,9 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
 
         for (const ObjectHandle component : components) {
             NavCollectedRange range = BeginRange(component, geometry);
-            if (auto collected = CollectNavElements(
-                    world, physics, areas_, Span<const ObjectHandle>(&component, 1), geometry);
+            if (auto collected = CollectNavElements(world, physics, areas_,
+                                                    Span<const ObjectHandle>(&component, 1),
+                                                    geometry, &collectWarnings_);
                 !collected) {
                 return collected;
             }
@@ -839,8 +1020,8 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
             !filled) {
             return filled;
         }
-    } else if (auto collected =
-                   CollectNavElements(world, physics, areas_, components.View(), geometry);
+    } else if (auto collected = CollectNavElements(world, physics, areas_, components.View(),
+                                                   geometry, &collectWarnings_);
                !collected) {
         return collected;
     }
@@ -955,7 +1136,11 @@ Result<NavLocation> NavigationWorldSubsystem::RandomReachablePointInRadius(
 void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& primitive,
                                                           NavElementChange change) noexcept {
     // 4.10절 NV4a3a: 색인을 고치고 바뀐 영역(이전·새 상자)을 쌓는다. Tick이 영역을 tile로 바꿔
-    // 다시 짓는다.
+    // 다시 짓는다. 게임을 끝내는 중(EndPlay의 Actor 정리 — OnWorldEndPlay 전)의 통지는 버린다.
+    if (world_ != nullptr && world_->State() == WorldState::EndingPlay) {
+        return;
+    }
+
     if (runtimeGeneration_ == NavRuntimeGeneration::Static) {
         // Static(Game·Tryout 기본)은 따라가지 않는다(UE RequiresNavOctree). 빌드 뒤 버리는 바뀜은
         // 처음 한 번 알린다(BeginPlay 뒤 읽힌 메시 등이 조용히 빠지지 않게).
@@ -1020,14 +1205,16 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
             return;
         }
 
-        // 경계 volume 바뀜은 NV4a3a에서 전체 다시 짓기다(tile 처리는 NV4a3b).
+        // 경계 volume 바뀜은 영역을 쌓지 않고 다음 Tick이 경계를 다시 모아 비교한다(4.10절
+        // NV4a3b 리뷰 M1).
+        const uint8 flags = DirtyFlagOf(areaKind);
+        WarnLargeArea(bounds, flags, handle);
         if (areaKind == NavKind::Bounds) {
-            fullRebuildRequested_ = true;
+            state.boundsChanged = true;
             return;
         }
 
-        if (!state.dirtyAreas.TryPushBack(
-                navigation::NavDirtyArea{bounds, DirtyFlagOf(areaKind)})) {
+        if (!state.dirtyAreas.TryPushBack(navigation::NavDirtyArea{bounds, flags})) {
             RequestFullRebuild("dirty area", ErrorCode::OutOfMemory);
         }
     };
@@ -1052,7 +1239,7 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
         element.bounds = MovedBounds(previous.localBounds, toWorld);
     } else {
         Result<navigation::NavIndexedElement> collected =
-            CollectElement(*world_, areas_, primitive, kind);
+            CollectElement(*world_, areas_, primitive, kind, collectWarnings_);
         if (!collected) {
             RequestFullRebuild("nav element collection", collected.Error());
             return;

@@ -364,6 +364,47 @@ bool TileRangeInLimits(const NavBoundsTiles& tiles, double tileWidth, double bor
     return reach <= NavMaxRecastCoordinate;
 }
 
+// 빌드 경계 하나의 넓힌 거르기 상자(Recast 좌표 — NavFilterBoxFloats개)를 out 뒤에 더한다. 자리는
+// 부른 쪽이 잡는다.
+void AppendFilterBox(const Box<double>& box, const NavBoundsTiles& range, const Vec3d& origin,
+                     double filterMargin, Array<float>& out) noexcept {
+    const float filter[navigation::NavFilterBoxFloats] = {
+        static_cast<float>(range.minX - filterMargin),
+        static_cast<float>(box.min.z - origin.z - filterMargin),
+        static_cast<float>(range.minZ - filterMargin),
+        static_cast<float>(range.maxX + filterMargin),
+        static_cast<float>(box.max.z - origin.z + filterMargin),
+        static_cast<float>(range.maxZ + filterMargin)};
+    for (const float value : filter) {
+        (void)out.TryPushBack(value);
+    }
+}
+
+// 거르기 상자 여유(cm — agent 반경 cell)다.
+double FilterMargin(const navigation::NavBuildPlan& plan) noexcept {
+    return static_cast<double>(plan.config.walkableRadius) * static_cast<double>(plan.config.cs);
+}
+
+// tile 가장자리 폭(cm — borderSize × cs)이다.
+double TileBorder(const navigation::NavBuildPlan& plan) noexcept {
+    return static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
+}
+
+// tile이 어느 경계 tile 범위 안인지다(처음 빌드가 짓는 좌표).
+bool InBoundsTiles(Span<const Box<double>> bounds, const Vec3d& origin, double tileWidth,
+                   NavTileCoord tile) noexcept {
+    const double x = static_cast<double>(tile.x);
+    const double y = static_cast<double>(tile.y);
+    for (const Box<double>& box : bounds) {
+        const NavBoundsTiles range = TilesOf(box, origin, tileWidth);
+        if (x >= range.firstX && x <= range.lastX && y >= range.firstY && y <= range.lastY) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 int ClampTile(double tile, int minimum, int maximum) noexcept {
     return static_cast<int>(
         math::Clamp(tile, static_cast<double>(minimum), static_cast<double>(maximum)));
@@ -764,14 +805,12 @@ Result<void> PlanBuild(Span<const Box<double>> bounds, const NavAgentSettings& a
     plan.maxHeight = static_cast<float>(united.max.z - origin.z);
 
     // 경계마다 넓힌 거르기 상자와 tile 범위다. tile 수는 경계마다 더한 값으로 한도를 본다.
-    const double filterMargin =
-        static_cast<double>(plan.config.walkableRadius) * static_cast<double>(plan.config.cs);
+    const double filterMargin = FilterMargin(plan);
     if (!plan.filterBounds.TryReserve(bounds.Size() * navigation::NavFilterBoxFloats)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const double border =
-        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
+    const double border = TileBorder(plan);
     double requestedTiles = 0.0;
     for (const Box<double>& box : bounds) {
         const NavBoundsTiles range = TilesOf(box, origin, tileWidth);
@@ -783,17 +822,7 @@ Result<void> PlanBuild(Span<const Box<double>> bounds, const NavAgentSettings& a
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        const float filter[navigation::NavFilterBoxFloats] = {
-            static_cast<float>(range.minX - filterMargin),
-            static_cast<float>(box.min.z - origin.z - filterMargin),
-            static_cast<float>(range.minZ - filterMargin),
-            static_cast<float>(range.maxX + filterMargin),
-            static_cast<float>(box.max.z - origin.z + filterMargin),
-            static_cast<float>(range.maxZ + filterMargin)};
-        for (const float value : filter) {
-            (void)plan.filterBounds.TryPushBack(value);
-        }
-
+        AppendFilterBox(box, range, origin, filterMargin, plan.filterBounds);
         requestedTiles += (range.lastX - range.firstX + 1.0) * (range.lastY - range.firstY + 1.0);
     }
 
@@ -992,6 +1021,123 @@ bool CheckTileCoord(const navigation::NavBuildPlan& plan, NavTileCoord tile) noe
     return false;
 }
 
+// 유효하지 않은 dirty 영역 거부다(Warning).
+Result<void> RejectArea() noexcept {
+    Log::Warning(navigation::LogNavigation,
+                 "Navmesh dirty area rejected: the box is not finite or its minimum exceeds its "
+                 "maximum");
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// area XY를 가장자리와 TileInputMargin만큼 넓힌 tile 범위다(= TileInputBounds와 겹치는 tile — UE
+// GrowDirtyBounds).
+NavBoundsTiles GrownTileRange(const NavMesh::State& state, const Box<double>& area) noexcept {
+    const navigation::NavBuildPlan& plan = state.plan;
+    const Vec3d& origin = state.origin;
+    const double tileWidth = static_cast<double>(plan.tileWidth);
+    const double grow = TileBorder(plan) + TileInputMargin(plan, state.agent);
+    NavBoundsTiles range;
+    range.firstX = math::Floor((-(area.max.x - origin.x) - grow) / tileWidth);
+    range.lastX = math::Floor((-(area.min.x - origin.x) + grow) / tileWidth);
+    range.firstY = math::Floor((-(area.max.y - origin.y) - grow) / tileWidth);
+    range.lastY = math::Floor((-(area.min.y - origin.y) + grow) / tileWidth);
+    return range;
+}
+
+// 두 상자가 값까지 같은지다(경계 비교 — 같은 volume의 같은 상자는 byte가 같다).
+bool SameBox(const Box<double>& a, const Box<double>& b) noexcept {
+    return a.min.x == b.min.x && a.min.y == b.min.y && a.min.z == b.min.z && a.max.x == b.max.x &&
+           a.max.y == b.max.y && a.max.z == b.max.z;
+}
+
+bool ContainsBox(Span<const Box<double>> boxes, const Box<double>& box) noexcept {
+    for (const Box<double>& other : boxes) {
+        if (SameBox(other, box)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 새 경계가 고정 문맥(원점·높이 범위·tile 자리) 안인지 보고 경계 tile 목록을 tasks에 만든다
+// (UpdateBounds·BoundsChangedTiles 공용 — 실패도 같다). 높이는 처음 빌드와 같은 float 값으로
+// 비교한다(같은 상자가 반올림으로 밖이 되지 않게).
+Result<void> FitBounds(const NavMesh::State& state, Span<const Box<double>> bounds,
+                       Array<NavTileTask>& tasks) noexcept {
+    if (bounds.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (const Box<double>& box : bounds) {
+        if (!box.IsValid()) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh bounds update rejected: a build bounds box is empty or not "
+                         "finite");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const navigation::NavBuildPlan& plan = state.plan;
+    const Vec3d& origin = state.origin;
+    const double tileWidth = static_cast<double>(plan.tileWidth);
+    const double border = TileBorder(plan);
+    const double pool = static_cast<double>(state.tilePoolSize);
+    for (const Box<double>& box : bounds) {
+        const NavBoundsTiles range = TilesOf(box, origin, tileWidth);
+        if (!TileRangeInLimits(range, tileWidth, border) ||
+            static_cast<float>(box.min.z - origin.z) < plan.minHeight ||
+            static_cast<float>(box.max.z - origin.z) > plan.maxHeight ||
+            (range.lastX - range.firstX + 1.0) * (range.lastY - range.firstY + 1.0) > pool) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+    }
+
+    if (Result<void> listed = ListTiles(bounds, origin, tileWidth, tasks); !listed) {
+        return listed;
+    }
+
+    if (tasks.Size() > static_cast<usize>(state.tilePoolSize)) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Result<void>::Success();
+}
+
+// 넓힌 거르기 상자 filter가 tile heightfield 범위(bmin·bmax)와 XZ로 겹치는지다(타일 빌드가 거르기
+// 상자를 고르는 판정과 같다).
+bool FilterTouchesTile(const float* filter, const float* bmin, const float* bmax) noexcept {
+    return filter[0] <= bmax[0] && filter[3] >= bmin[0] && filter[2] <= bmax[2] &&
+           filter[5] >= bmin[2];
+}
+
+// 넓힌 거르기 상자 filter가 tile heightfield 범위 전체(높이 포함)를 덮는지다(거르기가 아무 span도
+// 지우지 않는다).
+bool FilterCoversTile(const float* filter, const float* bmin, const float* bmax) noexcept {
+    return filter[0] <= bmin[0] && filter[3] >= bmax[0] && filter[1] <= bmin[1] &&
+           filter[4] >= bmax[1] && filter[2] <= bmin[2] && filter[5] >= bmax[2];
+}
+
+bool AnyFilterTouches(const Array<float>& filters, const float* bmin, const float* bmax) noexcept {
+    for (usize i = 0; i < filters.Size(); i += navigation::NavFilterBoxFloats) {
+        if (FilterTouchesTile(&filters[i], bmin, bmax)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool AnyFilterCovers(const Array<float>& filters, const float* bmin, const float* bmax) noexcept {
+    for (usize i = 0; i < filters.Size(); i += navigation::NavFilterBoxFloats) {
+        if (FilterCoversTile(&filters[i], bmin, bmax)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 Result<Box<double>> NavMeshBuilder::TileInputBounds(const NavMesh& navMesh,
@@ -1036,6 +1182,15 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavMesh& navMesh, NavTileCoo
         return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 경계 tile 범위 밖 좌표는 처음 빌드처럼 짓지 않는다(빈 tile — commit이 그 자리를 지운다).
+    NavTileData result;
+    result.coord_ = tile;
+    result.buildSerial_ = state->buildSerial;
+    if (!InBoundsTiles(state->bounds.View(), state->origin, static_cast<double>(plan.tileWidth),
+                       tile)) {
+        return Result<NavTileData>::Success(Move(result));
+    }
+
     NavTileList tiles;
     NavTileTask task;
     task.tx = tile.x;
@@ -1051,11 +1206,8 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavMesh& navMesh, NavTileCoo
     }
 
     NavTileTask& done = tiles.tasks[0];
-    NavTileData result;
-    result.coord_ = tile;
     result.data_ = done.data;
     result.size_ = done.data != nullptr ? done.dataSize : 0;
-    result.buildSerial_ = state->buildSerial;
     done.data = nullptr;
     return Result<NavTileData>::Success(Move(result));
 }
@@ -1136,10 +1288,7 @@ Result<void> NavMeshBuilder::AppendDirtyTiles(const NavMesh& navMesh, const Box<
     }
 
     if (!area.IsValid()) {
-        Log::Warning(navigation::LogNavigation,
-                     "Navmesh dirty area rejected: the box is not finite or its minimum exceeds "
-                     "its maximum");
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return RejectArea();
     }
 
     // 높이 범위(± cellHeight)와 겹치지 않으면 어떤 tile도 아니다(TileInputBounds의 Z와 같다).
@@ -1151,23 +1300,16 @@ Result<void> NavMeshBuilder::AppendDirtyTiles(const NavMesh& navMesh, const Box<
         return Result<void>::Success();
     }
 
-    // XY를 가장자리와 한 cell만큼 넓힌 tile 범위(= TileInputBounds와 겹치는 tile — UE
-    // GrowDirtyBounds)를 경계마다 경계 tile 범위와 자른다.
+    // 넓힌 tile 범위를 경계마다 경계 tile 범위와 자른다.
     const double tileWidth = static_cast<double>(plan.tileWidth);
-    const double grow =
-        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs) +
-        TileInputMargin(plan, state->agent);
-    const double firstX = math::Floor((-(area.max.x - origin.x) - grow) / tileWidth);
-    const double lastX = math::Floor((-(area.min.x - origin.x) + grow) / tileWidth);
-    const double firstY = math::Floor((-(area.max.y - origin.y) - grow) / tileWidth);
-    const double lastY = math::Floor((-(area.min.y - origin.y) + grow) / tileWidth);
+    const NavBoundsTiles grown = GrownTileRange(*state, area);
     const usize before = out.Size();
     for (const Box<double>& box : state->bounds) {
         const NavBoundsTiles range = TilesOf(box, origin, tileWidth);
-        const double x0 = math::Max(firstX, range.firstX);
-        const double x1 = math::Min(lastX, range.lastX);
-        const double y0 = math::Max(firstY, range.firstY);
-        const double y1 = math::Min(lastY, range.lastY);
+        const double x0 = math::Max(grown.firstX, range.firstX);
+        const double x1 = math::Min(grown.lastX, range.lastX);
+        const double y0 = math::Max(grown.firstY, range.firstY);
+        const double y1 = math::Min(grown.lastY, range.lastY);
         if (x0 > x1 || y0 > y1) {
             continue;
         }
@@ -1219,6 +1361,110 @@ Result<void> NavMeshBuilder::AppendBoundsTiles(const NavMesh& navMesh,
 
     for (const NavTileTask& task : tasks) {
         (void)out.TryPushBack(NavTileCoord{task.tx, task.ty});
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NavMeshBuilder::UpdateBounds(NavMesh& navMesh,
+                                          Span<const Box<double>> bounds) noexcept {
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Array<NavTileTask> tasks(NavigationAllocator());
+    if (Result<void> fitted = FitBounds(*state, bounds, tasks); !fitted) {
+        return fitted;
+    }
+
+    Array<float> filters(NavigationAllocator());
+    Array<Box<double>> kept(NavigationAllocator());
+    if (!filters.TryReserve(bounds.Size() * navigation::NavFilterBoxFloats) ||
+        !kept.TryAppend(bounds)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const Vec3d& origin = state->origin;
+    const double tileWidth = static_cast<double>(state->plan.tileWidth);
+    const double filterMargin = FilterMargin(state->plan);
+    for (const Box<double>& box : bounds) {
+        AppendFilterBox(box, TilesOf(box, origin, tileWidth), origin, filterMargin, filters);
+    }
+
+    state->bounds = Move(kept);
+    state->plan.filterBounds = Move(filters);
+    return Result<void>::Success();
+}
+
+Result<void> NavMeshBuilder::BoundsChangedTiles(const NavMesh& navMesh,
+                                                Span<const Box<double>> bounds,
+                                                Array<NavTileCoord>& out) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Array<NavTileTask> next(NavigationAllocator());
+    if (Result<void> fitted = FitBounds(*state, bounds, next); !fitted) {
+        return fitted;
+    }
+
+    const navigation::NavBuildPlan& plan = state->plan;
+    const Vec3d& origin = state->origin;
+    const double tileWidth = static_cast<double>(plan.tileWidth);
+    const Span<const Box<double>> previousBounds = state->bounds.View();
+    Array<NavTileTask> previous(NavigationAllocator());
+    if (Result<void> listed = ListTiles(previousBounds, origin, tileWidth, previous); !listed) {
+        return listed;
+    }
+
+    // 바뀐 상자(한쪽 목록에만 있음)와 남은 상자(두 목록 모두)의 넓힌 거르기 상자다.
+    Array<float> changed(NavigationAllocator());
+    Array<float> kept(NavigationAllocator());
+    const usize filterFloats =
+        (previousBounds.Size() + bounds.Size()) * navigation::NavFilterBoxFloats;
+    if (!changed.TryReserve(filterFloats) || !kept.TryReserve(filterFloats) ||
+        !out.TryReserve(out.Size() + previous.Size() + next.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const double filterMargin = FilterMargin(plan);
+    for (const Box<double>& box : previousBounds) {
+        AppendFilterBox(box, TilesOf(box, origin, tileWidth), origin, filterMargin,
+                        ContainsBox(bounds, box) ? kept : changed);
+    }
+
+    for (const Box<double>& box : bounds) {
+        if (!ContainsBox(previousBounds, box)) {
+            AppendFilterBox(box, TilesOf(box, origin, tileWidth), origin, filterMargin, changed);
+        }
+    }
+
+    // 두 tile 목록((y, x) 순)을 함께 걷는다. 한쪽에만 있으면 새로 짓거나 지우고, 둘 다 있으면
+    // 거르기 결과가 달라질 수 있을 때만 다시 짓는다.
+    usize i = 0;
+    usize j = 0;
+    while (i < previous.Size() || j < next.Size()) {
+        const bool takePrevious =
+            j == next.Size() || (i < previous.Size() && TileBefore(previous[i], next[j]));
+        const bool takeNext =
+            i == previous.Size() || (j < next.Size() && TileBefore(next[j], previous[i]));
+        const NavTileTask& tile = takePrevious ? previous[i] : next[j];
+        bool rebuild = takePrevious || takeNext;
+        if (!rebuild) {
+            float bmin[3];
+            float bmax[3];
+            TileRecastBounds(tile.tx, tile.ty, plan, bmin, bmax);
+            rebuild = !AnyFilterCovers(kept, bmin, bmax) && AnyFilterTouches(changed, bmin, bmax);
+        }
+
+        if (rebuild) {
+            (void)out.TryPushBack(NavTileCoord{tile.tx, tile.ty});
+        }
+
+        i += takeNext ? 0 : 1;
+        j += takePrevious ? 0 : 1;
     }
 
     return Result<void>::Success();

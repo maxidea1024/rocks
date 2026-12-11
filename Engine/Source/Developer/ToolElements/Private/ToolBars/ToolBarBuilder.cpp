@@ -1,5 +1,4 @@
 #include <Core/Diagnostics/Log.h>
-#include <Localization/TextContext.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Menus/MakeCommandAction.h>
 
@@ -21,26 +20,25 @@ ToolBarBuilder::ToolBarBuilder(Allocator& allocator, SharedPtr<TextShaper> shape
     }
 }
 
-SharedPtr<ToolBarBlock> ToolBarBuilder::NewBlock(ToolBarBlockKind kind, StringView label,
-                                                 VectorImageKey icon, StringView toolTip) noexcept {
+SharedPtr<ToolBarBlock> ToolBarBuilder::NewBlock(ToolBarBlockKind kind, const Text& label,
+                                                 VectorImageKey icon,
+                                                 const Text& toolTip) noexcept {
     if (!status_) {
         return {};
     }
 
-    auto block = SharedPtr<ToolBarBlock>::TryMake(allocator_, allocator_);
+    auto block = SharedPtr<ToolBarBlock>::TryMake(allocator_);
     if (!block) {
         status_ = Result<void>::Failure(block.Error());
         return {};
     }
 
+    // 복제는 할당하지 않는다(같은 노드를 공유한다).
     block.Value()->kind = kind;
     block.Value()->icon = icon;
-    status_ = block.Value()->label.TryAssign(label);
-    if (status_) {
-        status_ = block.Value()->toolTip.TryAssign(toolTip);
-    }
-
-    return status_ ? block.Value() : SharedPtr<ToolBarBlock>{};
+    block.Value()->label = label.Clone();
+    block.Value()->toolTip = toolTip.Clone();
+    return block.Value();
 }
 
 void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept {
@@ -75,7 +73,7 @@ void ToolBarBuilder::Push(SharedPtr<ToolBarBlock> block, bool noIndent) noexcept
 }
 
 void ToolBarBuilder::AddCommand(Guid id, MenuCheckKind check, VectorImageKey icon,
-                                StringView labelOverride) noexcept {
+                                const Text& labelOverride) noexcept {
     if (!status_) {
         return;
     }
@@ -89,9 +87,9 @@ void ToolBarBuilder::AddCommand(Guid id, MenuCheckKind check, VectorImageKey ico
     }
 
     const bool checkable = check != MenuCheckKind::None || commands_->IsCheckable(id);
-    auto block = NewBlock(checkable ? ToolBarBlockKind::Toggle : ToolBarBlockKind::Button,
-                          labelOverride.IsEmpty() ? info->label.View() : labelOverride, icon,
-                          info->description.View());
+    auto block =
+        NewBlock(checkable ? ToolBarBlockKind::Toggle : ToolBarBlockKind::Button,
+                 labelOverride.IsEmpty() ? info->label : labelOverride, icon, info->description);
     if (!block) {
         return;
     }
@@ -106,8 +104,8 @@ void ToolBarBuilder::AddCommand(Guid id, MenuCheckKind check, VectorImageKey ico
     Push(Move(block));
 }
 
-void ToolBarBuilder::AddButton(StringView label, VectorImageKey icon, MenuAction action,
-                               StringView toolTip) noexcept {
+void ToolBarBuilder::AddButton(const Text& label, VectorImageKey icon, MenuAction action,
+                               const Text& toolTip) noexcept {
     if (!status_) {
         return;
     }
@@ -120,29 +118,13 @@ void ToolBarBuilder::AddButton(StringView label, VectorImageKey icon, MenuAction
 
     if (!action.execute.IsBound()) {
         Log::Warning(LogToolBarBuilder, "Toolbar button '{Label}' skipped: no execute action",
-                     label);
+                     label.SourcePattern());
         return;
-    }
-
-    // 툴바 블록 문구는 아직 String이다(Docs/Design/Localization 9.2b절 LZ2b3 — LZ2c에서 블록이
-    // Text를 쥔다). 그때까지 action의 툴팁 문구는 원문 문맥으로 풀어 복사한다.
-    String actionToolTip(allocator_);
-    if (toolTip.IsEmpty() && !action.toolTip.IsEmpty()) {
-        auto resolved = ResolveText(action.toolTip, TextContextSnapshot::Source());
-        if (!resolved) {
-            Log::Error(LogToolBarBuilder,
-                       "Toolbar button '{Label}' tool tip could not be resolved: {Error}", label,
-                       ErrorCodeName(resolved.Error()));
-            status_ = Result<void>::Failure(resolved.Error());
-            return;
-        }
-
-        actionToolTip = Move(resolved.Value().value);
     }
 
     const bool toggle = action.check != MenuCheckKind::None;
     auto block = NewBlock(toggle ? ToolBarBlockKind::Toggle : ToolBarBlockKind::Button, label, icon,
-                          toolTip.IsEmpty() ? actionToolTip.View() : toolTip);
+                          toolTip.IsEmpty() ? action.toolTip : toolTip);
     if (!block) {
         return;
     }
@@ -154,8 +136,8 @@ void ToolBarBuilder::AddButton(StringView label, VectorImageKey icon, MenuAction
     Push(Move(block));
 }
 
-void ToolBarBuilder::AddToggle(StringView label, VectorImageKey icon, Delegate<bool()> isChecked,
-                               Delegate<void(bool)> onChanged, StringView toolTip) noexcept {
+void ToolBarBuilder::AddToggle(const Text& label, VectorImageKey icon, Delegate<bool()> isChecked,
+                               Delegate<void(bool)> onChanged, const Text& toolTip) noexcept {
     if (!status_) {
         return;
     }
@@ -177,8 +159,8 @@ void ToolBarBuilder::AddToggle(StringView label, VectorImageKey icon, Delegate<b
     Push(Move(block));
 }
 
-void ToolBarBuilder::AddComboButton(StringView label, VectorImageKey icon, MenuFill fill,
-                                    StringView toolTip) noexcept {
+void ToolBarBuilder::AddComboButton(const Text& label, VectorImageKey icon, MenuFill fill,
+                                    const Text& toolTip) noexcept {
     if (!status_) {
         return;
     }
@@ -198,14 +180,15 @@ void ToolBarBuilder::AddComboButton(StringView label, VectorImageKey icon, MenuF
     Push(Move(block));
 }
 
-void ToolBarBuilder::AddWidget(StringView label, ToolBarWidgetFactory factory,
+void ToolBarBuilder::AddWidget(const Text& label, ToolBarWidgetFactory factory,
                                bool noIndent) noexcept {
     if (!status_) {
         return;
     }
 
     if (!factory.IsBound()) {
-        Log::Warning(LogToolBarBuilder, "Toolbar widget '{Label}' skipped: no factory", label);
+        Log::Warning(LogToolBarBuilder, "Toolbar widget '{Label}' skipped: no factory",
+                     label.SourcePattern());
         return;
     }
 

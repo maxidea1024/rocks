@@ -1,7 +1,11 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/OrderedMap.h>
+#include <Core/Optional.h>
+#include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/InstancedStruct.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefs.h>
 
@@ -94,6 +98,23 @@ struct WeakRestoreHolder final : Object {
     void CountApply() noexcept {
         ++applyCalls;
     }
+};
+
+// 참조 번호 다시 쓰기(RewriteRecordReferences — Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.6절)
+// fixture다: 강한 참조를 담을 수 없는 자리(Optional 내부·Map 값 struct·InstancedStruct 내용·그
+// 배열·struct 정적 배열)에 weak 멤버 struct(WeakLink)를 둔다(ObjectRecordReferenceTests).
+ROCKS_CLASS()
+struct WeakNestHolder final : Object {
+    ROCKS_GENERATED_BODY()
+
+    explicit WeakNestHolder(Allocator& allocator) noexcept : byKey(allocator), boxes(allocator) {
+    }
+
+    ROCKS_PROPERTY() Optional<WeakLink> maybe;
+    ROCKS_PROPERTY() OrderedMap<String, WeakLink> byKey;
+    ROCKS_PROPERTY() InstancedStruct<> boxed;
+    ROCKS_PROPERTY() Array<InstancedStruct<>> boxes;
+    ROCKS_PROPERTY() WeakLink pair[2];
 };
 
 } // namespace rocks::reflection_fixture

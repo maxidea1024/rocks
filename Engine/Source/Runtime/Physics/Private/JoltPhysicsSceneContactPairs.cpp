@@ -75,9 +75,10 @@ void JoltPhysicsScene::RecordContactTouches(Span<const ContactNotice> group, con
         touch.entry.notifyB = partB.notifyContacts;
         touch.notice = &notice;
         touch.impulse = impulse;
-        // 시작은 실제로 민 접촉(solver·CCD 충격량)이나 probe 접촉만이다. 이어짐은 speculative
-        // 접촉도 센다(5.4.1절 — 깜빡임 방지).
-        touch.starts = notice.probe || impulse != JPH::Vec3::sZero();
+        // 시작은 이 하위 형상 쌍이 실제로 민 접촉(solver·CCD 충격량)이나 probe 접촉만이다 — body
+        // 쌍 충격량이 아니다(weld 부분마다, UE 형상 쌍마다 거름). 이어짐은 speculative 접촉도
+        // 센다(5.4.1절 — 깜빡임 방지).
+        touch.starts = notice.Pushes();
         touch.order = contactTouches_.Size();
         if (!contactTouches_.TryPushBack(touch)) {
             ++lostContactChanges_;
@@ -109,15 +110,19 @@ void JoltPhysicsScene::UpdateContactPairs(bool noticesLost) noexcept {
     nextContactPairs_.Clear();
     contactBegins_.Clear();
 
-    // 같은 키 묶음 [begin, end)의 시작을 쌓는다: 받는 쪽마다 그 쪽 부분이 알림을 켠 첫 통지로
-    // hit를 채운다.
+    // 같은 키 묶음 [begin, end)에서 아직 받지 않은 쪽마다 시작을 쌓는다: 그 쪽 부분이 알림을
+    // 켜고 실제로 민 첫 통지로 hit를 채운다(그런 통지가 없으면 그 쪽은 시작이 없다).
     auto pushBegins = [&](usize begin, usize end, ContactPairEntry& entry) noexcept {
         for (int side = 0; side < 2; ++side) {
             const bool sideA = side == 0;
+            if (sideA ? entry.notifyA : entry.notifyB) {
+                continue;
+            }
+
             const ContactPairTouch* chosen = nullptr;
             for (usize index = begin; index < end; ++index) {
                 const ContactPairTouch& touch = contactTouches_[index];
-                if (sideA ? touch.entry.notifyA : touch.entry.notifyB) {
+                if (touch.starts && (sideA ? touch.entry.notifyA : touch.entry.notifyB)) {
                     chosen = &touch;
                     break;
                 }
@@ -162,37 +167,54 @@ void JoltPhysicsScene::UpdateContactPairs(bool noticesLost) noexcept {
             // 이번 step 통지가 없는 장부 칸이다.
             const ContactPairEntry& entry = contactPairs_[pair];
             if (judgeEnds && ContactPairEnded(entry)) {
-                PushContactEnded(entry);
+                PushContactEnded(entry, entry.notifyA, entry.notifyB);
             } else {
-                (void)nextContactPairs_.TryPushBack(entry);
+                // 시작을 받은 쪽의 마지막 접촉 부분이 알림을 껐으면 그 쪽만 끝이다(잠듦·통지
+                // 유무와 상관없다 — 5.4.1절 알림 표지 바꾸기).
+                ContactPairEntry kept = entry;
+                kept.notifyA = entry.notifyA &&
+                               !PartTurnedOffNotify(entry.bodyA, entry.partA, entry.componentA);
+                kept.notifyB = entry.notifyB &&
+                               !PartTurnedOffNotify(entry.bodyB, entry.partB, entry.componentB);
+                PushContactEnded(entry, entry.notifyA && !kept.notifyA,
+                                 entry.notifyB && !kept.notifyB);
+                if (kept.notifyA || kept.notifyB) {
+                    (void)nextContactPairs_.TryPushBack(kept);
+                }
             }
 
             ++pair;
             continue;
         }
 
+        // 묶음 안에 그 쪽 부분이 알림을 켠 통지가 있는지다(받는 쪽 알림 표지의 지금 값).
         usize end = touch + 1;
-        bool starts = contactTouches_[touch].starts;
+        bool notifyA = contactTouches_[touch].entry.notifyA;
+        bool notifyB = contactTouches_[touch].entry.notifyB;
         while (end < contactTouches_.Size() &&
                ComparePairKey(contactTouches_[end].entry, contactTouches_[touch].entry) == 0) {
-            starts = starts || contactTouches_[end].starts;
+            notifyA = notifyA || contactTouches_[end].entry.notifyA;
+            notifyB = notifyB || contactTouches_[end].entry.notifyB;
             ++end;
         }
 
         ContactPairEntry entry = contactTouches_[touch].entry;
+        entry.notifyA = false;
+        entry.notifyB = false;
         if (order == 0) {
-            // 이어지는 쌍이다: 마지막 접촉 body·부분만 바꾸고 시작을 받은 쪽은 그대로 둔다.
-            entry.notifyA = contactPairs_[pair].notifyA;
-            entry.notifyB = contactPairs_[pair].notifyB;
-            (void)nextContactPairs_.TryPushBack(entry);
+            // 이어지는 쌍이다: 마지막 접촉 body·부분만 바꾼다. 시작을 받은 쪽이 알림을 껐으면 그
+            // 쪽만 끝이다(5.4.1절 알림 표지 바꾸기).
+            const ContactPairEntry& previous = contactPairs_[pair];
+            entry.notifyA = previous.notifyA && notifyA;
+            entry.notifyB = previous.notifyB && notifyB;
+            PushContactEnded(previous, previous.notifyA && !notifyA, previous.notifyB && !notifyB);
             ++pair;
-        } else if (starts) {
-            entry.notifyA = false;
-            entry.notifyB = false;
-            pushBegins(touch, end, entry);
-            if (entry.notifyA || entry.notifyB) {
-                (void)nextContactPairs_.TryPushBack(entry);
-            }
+        }
+
+        // 아직 받지 않은 쪽(새 쌍·접촉 중 알림을 켠 쪽)은 실제로 민 통지가 있으면 시작이다.
+        pushBegins(touch, end, entry);
+        if (entry.notifyA || entry.notifyB) {
+            (void)nextContactPairs_.TryPushBack(entry);
         }
 
         touch = end;
@@ -247,7 +269,19 @@ bool JoltPhysicsScene::PartStillTouches(const BodySlot& slot, uint32 part,
                                             CollisionEnabledHasProbe(value.collisionEnabled));
 }
 
-void JoltPhysicsScene::PushContactEnded(const ContactPairEntry& entry) noexcept {
+bool JoltPhysicsScene::PartTurnedOffNotify(PhysicsBodyHandle body, uint32 part,
+                                           ObjectHandle component) const noexcept {
+    const BodySlot* slot = FindSlot(body);
+    if (slot == nullptr || part >= slot->parts.Size()) {
+        return false;
+    }
+
+    const BodyPart& value = slot->parts[part];
+    return value.component == component && !value.notifyContacts;
+}
+
+void JoltPhysicsScene::PushContactEnded(const ContactPairEntry& entry, bool endA,
+                                        bool endB) noexcept {
     auto push = [&](bool sideA) noexcept {
         PhysicsContactChange change;
         change.began = false;
@@ -263,11 +297,11 @@ void JoltPhysicsScene::PushContactEnded(const ContactPairEntry& entry) noexcept 
         }
     };
 
-    if (entry.notifyA) {
+    if (endA) {
         push(true);
     }
 
-    if (entry.notifyB) {
+    if (endB) {
         push(false);
     }
 }

@@ -92,6 +92,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 105(2026-12-11): PH9e9–PH11 묶음 리뷰 반영(리뷰어 1명 — 치명 0, 중요 1, 경미 9). 중요: 접촉 쌍 시작이 body 쌍 충격량이라 루트가 미는 weld body의 떠 있는 자식이 시작·hit를 받았다 → 통지마다 하위 형상 쌍 충격량(Jolt 수정 `GetAppliedManifoldImpulse` — 어댑터 경계 개정 11)으로 시작·hit를 고르고(UE `EventDefaults.cpp:173`), 부분이 둘 이상인 body는 manifold reduction을 끈다(7.1.24절 — Jolt가 법선만 보고 합쳐 하위 형상 ID 하나를 남긴다). 경미: 5.4.1절 다시 만들기는 이어짐으로 문구 정정, 알림 표지를 끄면 잠듦과 상관없이 다음 스텝에 그 쪽 끝·켜면 실제로 민 스텝에 그 쪽 시작, 시험 보강(weld·probe·물리 끔·알림 끄고 켜기·다시 만들기·skeletal 여러 뼈 쌍 하나 — 변이 확인), RadialLimit 견디는 힘 상한 단언과 8.7절 사용 주의, 9.9.8절 UE `GetBodyTransformInternal` 정정(skeletal만 차이), 9.9.9절 CVar 거짓 래그돌과 PH9e9의 기다림, 9.9.10절 시험 파일 이름, `LinearLimitScale` 계약 위반 Error. 반영하지 않음 1: `SetAlwaysCreatePhysicsState`를 `Change()`로 — `Change()`는 렌더 상태 dirty 표시뿐이라 물리 칸에 맞지 않는다(변경 통지·undo와 무관).
 - 개정 104(2026-12-11): PH11b 완료(10.6절 — Jolt `JPH_DOUBLE_PRECISION`, 위치 변환 원점 없음·`origin_` 삭제, PA09 상자 탑 10 km·100 km 시험, double에서 드러난 시험 가정 둘 수정, 어댑터 경계 개정 10, 계획 16.5절 개정 요청). PH11 끝.
 - 개정 103(2026-12-11): PH11 설계·PH11a 완료(10장 — 큰 월드, 측정 도구 `Tools/JoltPrecision`, float 대비 double step 1.039·ray 1.095·sweep 1.002배, float는 10 km에서 약 1 cm 어긋남, 판정 기준 1.20 이하로 double 위치 build 채택, UE도 Chaos double 위치·물리 원점 이동 없음). 다음 PH11b double 전환.
 - 개정 102(2026-12-11): PH10 완료(5.4.1절 — 컴포넌트 쌍 접촉 시작·끝 `componentContactBegan`·`componentContactEnded`, 장면 장부 `JoltPhysicsSceneContactPairs.cpp`, 잠듦은 끝이 아님, 발행은 깨움 이벤트 뒤·hit 앞 — Sparks f3-D6 요청, 외부 관찰자는 Sparks 세션 몫).

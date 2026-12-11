@@ -188,6 +188,13 @@ public:
         return issueNodes_.View();
     }
 
+    // 적용하지 못한 항목이다(Docs/Design/Prefab 16.6절 — 고아·형식 불일치·검토·부모 없는 추가
+    // 진단을 받은 항목, (kind, entry) 순·중복 없음). 진단 수신 목록이 없어도 채운다. spawn이 추적
+    // 항목 PrefabInstanceRecord::unapplied로 옮긴다.
+    Span<const PrefabOverrideEntryRef> Unapplied() const noexcept {
+        return unapplied_.View();
+    }
+
     // WorldBodyLoadOptions::afterApply 콜백이다(user = OverrideApply).
     static Result<void> AfterApply(ConstructionContext& transaction, Span<const ObjectHandle> nodes,
                                    void* user) noexcept;
@@ -264,6 +271,8 @@ private:
     // set.added 순서의 선언 subobject 자리(created_ 안)와 진단마다 실효 노드 번호다.
     Array<CreatedRange> addedSubobjects_;
     Array<uint32> issueNodes_;
+    // 적용하지 못한 항목 표다(Unapplied — 정렬·중복 없음).
+    Array<PrefabOverrideEntryRef> unapplied_;
     // 진단 경로 번호 표다(SetNodePaths — 비면 늘 0).
     Span<const uint32> nodePaths_;
     // 이름 겹침 접미의 다음 후보다(키 = 부모 주소·Name — ChooseName이 같은 이름 k개를 선형으로

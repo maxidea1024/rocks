@@ -287,26 +287,23 @@ TEST(InspectorStructValues_QuatEulerRoundTrip) {
     REQUIRE(box != nullptr);
     CHECK(Near(*box->GetComponent(ui::RotatorYawComponent), 20.0, EulerTolerance));
 
-    // 확정은 새 quaternion 네 멤버 Transaction 하나다(제목은 행 이름).
-    auto set = editor::SubmitInspectorQuatEuler(spin, ValueKind::Float64,
-                                                Rotator<double>(0.0, 90.0, 0.0), fixture.allocator);
+    // 축 하나 확정은 그 축만 바꾼 quaternion 네 멤버 Transaction 하나다(제목은 행 이름).
+    auto set = spin.SetRotationAxis(editor::InspectorRotationAxis::Yaw, 90.0);
     REQUIRE(set.IsOk());
     CHECK(set.Value().IsSuccess());
     const Quatd written = Snapshot(fixture, first).spin;
-    const Quatd expected = Rotator<double>(0.0, 90.0, 0.0).ToQuaternion();
+    const Quatd expected = Rotator<double>(10.0, 90.0, 30.0).ToQuaternion();
     CHECK(Near(written.x, expected.x, EulerTolerance));
     CHECK(Near(written.y, expected.y, EulerTolerance));
     CHECK(Near(written.z, expected.z, EulerTolerance));
     CHECK(Near(written.w, expected.w, EulerTolerance));
     CHECK(fixture.History().UndoCount() == 1);
     CHECK(fixture.History().NextUndoTitle() == StringView("Edit Spin"));
-    // 보이는 Euler 그대로의 확정은 쓰지 않는다(왕복 오차로 빈 undo가 쌓이지 않는다).
+    // 보이는 각 그대로의 확정은 쓰지 않는다(왕복 오차로 빈 undo가 쌓이지 않는다).
     auto shown = editor::ReadInspectorQuatEuler(spin, fixture.allocator);
     REQUIRE(shown.IsOk());
     REQUIRE(shown.Value().HasValue());
-    REQUIRE(editor::SubmitInspectorQuatEuler(spin, ValueKind::Float64, *shown.Value(),
-                                             fixture.allocator)
-                .IsOk());
+    REQUIRE(spin.SetRotationAxis(editor::InspectorRotationAxis::Yaw, shown.Value()->yaw).IsOk());
     CHECK(fixture.History().UndoCount() == 1);
 
     // 대상마다 다르면 Euler가 없다(세 성분 "Multiple Values").

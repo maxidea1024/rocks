@@ -451,7 +451,8 @@ OverrideApply::OverrideApply(Allocator& allocator, ObjectRegistry& registry,
       editorFlags_(cooked ? static_cast<uint32>(FieldFlags::EditorOnly) : 0u),
       requiredHooks_(requiredHooks), sink_(issues), local_(allocator), pending_(allocator),
       added_(allocator), created_(allocator), effective_(allocator), addedSubobjects_(allocator),
-      issueNodes_(allocator), suffixes_(allocator), roots_(allocator), bodyReported_(allocator) {
+      issueNodes_(allocator), unapplied_(allocator), suffixes_(allocator), roots_(allocator),
+      bodyReported_(allocator) {
     if (sink_ == nullptr) {
         sink_ = &local_;
     }
@@ -1004,6 +1005,22 @@ Result<void> OverrideApply::AddIssue(AssetDiagnosticCode code, EntryRef entry,
                           code == AssetDiagnosticCode::PrefabOverrideTypeMismatch ||
                           code == AssetDiagnosticCode::PrefabOverrideNeedsReview ||
                           code == AssetDiagnosticCode::PrefabAddedNodeParentMissing;
+    // 같은 묶음이 적용하지 못한 항목 표다(16.6절 — 수집이 옮긴다). 자손 추가 노드·검토 노드의
+    // 자손은 저마다 진단을 받으므로 같은 항목이 두 번 올 수 있다(표는 집합).
+    if (rejected) {
+        const PrefabOverrideEntryRef ref{entry.kind, entry.index};
+        usize at = unapplied_.Size();
+        while (at > 0 && ref < unapplied_[at - 1]) {
+            --at;
+        }
+
+        if (at == 0 || !(unapplied_[at - 1] == ref)) {
+            if (auto inserted = unapplied_.TryInsert(ref, at); !inserted) {
+                return inserted;
+            }
+        }
+    }
+
     if (cooked_ && rejected) {
         Log::Error(LogPrefabOverride,
                    "Prefab override entry {Entry} (kind {Kind}) is orphaned or needs review "

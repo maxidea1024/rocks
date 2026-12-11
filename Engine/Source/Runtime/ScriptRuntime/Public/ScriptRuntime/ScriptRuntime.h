@@ -4,6 +4,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ScriptRuntime/ScriptHost.h>
+#include <ScriptRuntime/ScriptTypeShare.h>
 #include <SparksVm/VmSession.h>
 
 namespace rocks {
@@ -16,6 +17,7 @@ struct ScriptClassOps;
 struct ScriptEventOps;
 struct ScriptEventBlock;
 class ScriptEventLinks;
+struct ScriptSharedModule;
 } // namespace detail
 
 struct ScriptLifecycleEntry;
@@ -64,8 +66,12 @@ enum class ScriptPhysicsHook : uint8 {
 
 class ROCKS_SCRIPTRUNTIME_API ScriptRuntime final {
 public:
-    ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
-                  const ObjectAccessContext& access) noexcept;
+    // share는 등록을 함께 쓰는 공유 객체다(16장 20.3절 g2-D1 — runtime보다 오래 살아야 한다).
+    // null이면 runtime이 자기 전용 공유 객체를 쥔다(공유하지 않는다). 공유 객체의 TypeRegistry가
+    // registry의 것과 다르거나 registry에 이미 다른 runtime이 묶였거나 자리가 없으면 Fatal이다(계약
+    // 위반 — ScriptSession이 앞에서 거른다).
+    ScriptRuntime(Allocator& allocator, ObjectRegistry& registry, const ObjectAccessContext& access,
+                  ScriptTypeShare* share = nullptr) noexcept;
     // 붙은 instance나 등록한 클래스가 남아 있으면 Fatal(종료 순서 위반)이고, 아니면 session을 닫고
     // 모듈을 놓는다.
     ~ScriptRuntime() noexcept;
@@ -79,6 +85,11 @@ public:
 
     sparks::VmSession& Session() noexcept {
         return session_;
+    }
+
+    // 등록을 함께 쓰는 공유 객체다(생성 인자 또는 자기 전용 — 16장 20.3절).
+    ScriptTypeShare& TypeShare() noexcept {
+        return *share_;
     }
 
     // host 정의 이벤트를 더한다(15장 19.14절 f3e-D1 — ScriptHost::DefineHostEvent). 링크가 정의를
@@ -407,10 +418,34 @@ private:
     // VM에서 모두 뗀 뒤 host instance 표·대기열·Start 작업 목록·관찰자 대기열을 비운다
     // (CloseSession·ReleaseWorld — 이벤트 블록을 먼저 놓는다).
     void ClearInstanceTables() noexcept;
+    // 마지막으로 넣은 모듈의 기록을 놓는다(16장 20.3절 g2-D5 — 마지막 제공이면 해제, 아니면 넘기기
+    // 또는 버리기). 해제 실패(Busy)는 원인 로그와 함께 돌아간다(다시 부르면 잇는다).
+    Result<void> LeaveModule() noexcept;
+    // 공유 객체가 쥔 모듈 등록 기록을 TypeRegistry에서 푼다(등록 runtime이 먼저 떠난 모듈의 마지막
+    // 제공 runtime이 부른다). phase는 0 클래스·1 struct·2 enum이다.
+    Result<void> UnregisterOrphans(detail::ScriptSharedModule& module, uint32 phase) noexcept;
 
     Allocator* allocator_;
     // 만든 Registry의 TypeRegistry다(BindRegistry가 같은지 본다 — 클래스 등록이 여기 있다).
     TypeRegistry* types_ = nullptr;
+    // 자기 전용 공유 객체(생성 인자가 null일 때 쓴다)와 쓰는 공유 객체·그 안의 자리, 공유 클래스
+    // 번호마다 이 runtime의 기록(없으면 null — 16장 20.3절 g2-D3)이다.
+    ScriptTypeShare ownShare_;
+    ScriptTypeShare* share_ = nullptr;
+    uint16 shareSlot_ = NoScriptTypeShareSlot;
+    Array<detail::ScriptClassRecord*> shared_;
+    // 넣은 모듈마다 그 기록 끝 자리(classes_·structs_·enums_)와 공유 모듈 항목(경로 없는 모듈은
+    // null — 공유하지 않는다), 이 runtime이 등록 runtime인지다(16장 20.3절 g2-D5 — 떠날 때 역순).
+    struct RegisteredModule {
+        detail::ScriptSharedModule* shared = nullptr;
+        usize classEnd = 0;
+        usize structEnd = 0;
+        usize enumEnd = 0;
+        bool registrant = false;
+    };
+    Array<RegisteredModule> registeredModules_;
+    // RegisterClasses가 합류 중인지다(g2-D4 — 등록 단계가 TypeRegistry 등록을 건너뛴다).
+    bool joining_ = false;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
     Array<UniquePtr<detail::ScriptClassRecord>> classes_;

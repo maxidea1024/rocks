@@ -22,6 +22,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
+#include <Localization/Loc.h>
 #include <Progress/ProgressHub.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
 #include <ToolElements/Menus/MenuBar.h>
@@ -71,8 +72,8 @@ constexpr StringView ElementTreePickFileName = "ElementTreePick.ppm";
 constexpr StringView ShortcutsSelfTestSetName = "Strata.SelfTest";
 constexpr uint64 ShortcutsSelfTestDomain = 0x5354524154455354ull;
 constexpr Guid ShortcutsSelfTestCommand{ShortcutsSelfTestDomain, 1};
-constexpr StringView ShortcutsSelfTestLabel = "Self-Test Command";
-constexpr StringView ShortcutsSelfTestCategory = "Self Test";
+constexpr TextLiteral ShortcutsSelfTestLabel = Invariant("Self-Test Command");
+constexpr TextLiteral ShortcutsSelfTestCategory = Invariant("Self Test");
 // 셸 알림 검사의 시험 알림 글이다(27.6절).
 constexpr StringView NotificationSelfTestText = "Shell self-test notification";
 // Save Current Level 주 칸을 덮어쓸 chord다(셸 셋 기본과 겹치지 않는 Ctrl+Alt+S).

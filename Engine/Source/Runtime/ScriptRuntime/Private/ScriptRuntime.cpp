@@ -26,10 +26,12 @@ bool GoneOrDestroyed(ErrorCode error) noexcept {
 } // namespace
 
 ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
-                             const ObjectAccessContext& access) noexcept
-    : allocator_(&allocator), types_(&registry.Types()), host_(allocator, registry, access),
-      modules_(allocator), classes_(allocator), enums_(allocator), structs_(allocator),
-      instances_(allocator), eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
+                             const ObjectAccessContext& access, ScriptTypeShare* share) noexcept
+    : allocator_(&allocator), types_(&registry.Types()), ownShare_(allocator, registry.Types()),
+      share_(share != nullptr ? share : &ownShare_), shared_(allocator),
+      registeredModules_(allocator), host_(allocator, registry, access), modules_(allocator),
+      classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
+      eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
       eventBuffers_(allocator), dirty_(allocator), flushing_(allocator), notifying_(allocator),
       starts_(allocator), startsDone_(allocator), session_(allocator, &host_) {
     host_.SetFieldWriteSink(&ScriptRuntime::OnScriptFieldWritten, this);
@@ -37,6 +39,18 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                                                      &ScriptRuntime::EventLinkDisconnected, this});
     host_.SetEventEmitSink(&detail::EmitScriptEvent, this);
     host_.SetFragmentEndSink(&ScriptRuntime::FragmentEnded, this);
+    // 공유 객체 자리(16장 20.3절 g2-D1·D2): 같은 TypeRegistry여야 하고 Registry 하나에 runtime
+    // 하나다(ScriptSession이 앞에서 거른다 — 여기서 어긋나면 계약 위반).
+    if (&share_->Types() != types_) {
+        platform::Fatal("ScriptRuntime created with a ScriptTypeShare of another type registry");
+    }
+
+    if (share_->RuntimeFor(&registry) != nullptr) {
+        platform::Fatal("ScriptRuntime created for a registry another Sparks runtime is bound to");
+    }
+
+    shareSlot_ = share_->Enter(*this);
+    share_->Bind(shareSlot_, &registry);
 }
 
 ScriptRuntime::~ScriptRuntime() noexcept {
@@ -66,6 +80,8 @@ ScriptRuntime::~ScriptRuntime() noexcept {
     if (!structs_.IsEmpty()) {
         platform::Fatal("ScriptRuntime destroyed while Sparks structs are registered");
     }
+
+    share_->Leave(shareSlot_);
 
     // 엔진 Event 구독 표를 닫는다(남은 엔진 항목이 있으면 마지막 release가 해제한다). 통지를 먼저
     // 끊는다 — session 소멸이 표를 부르지 않는다.

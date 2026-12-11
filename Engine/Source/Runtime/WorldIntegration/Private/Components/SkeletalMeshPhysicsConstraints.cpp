@@ -165,11 +165,19 @@ bool SkeletalMeshComponent::IsConstraintBroken(usize index) const noexcept {
 }
 
 double SkeletalMeshComponent::LinearLimitScale(usize index) const noexcept {
-    // UE bScaleLinearLimits ? LastKnownScale : 1(9.9.11절). constraint 칸은 에셋 순이다.
+    // UE bScaleLinearLimits ? LastKnownScale : 1(9.9.11절). constraint 칸은 에셋 순이다
+    // (불변식). 어긋나면 계약 위반을 드러내고 UE 기본(곱함)으로 둔다.
     const PhysicsAssetShared* asset = GetPhysicsAsset();
-    const bool scales = asset == nullptr || index >= asset->constraints.Size() ||
-                        asset->constraints[index].scaleLinearLimits;
-    return scales ? constraintScale_ : 1.0;
+    if (asset == nullptr || index >= asset->constraints.Size()) {
+        Log::Error(LogSkeletalConstraints,
+                   "Skeletal mesh component #{Slot} has ragdoll constraint {Index} without a "
+                   "matching physics asset constraint ({Count} in the asset); scaling its "
+                   "linear limit",
+                   Handle().slot, index, asset == nullptr ? usize{0} : asset->constraints.Size());
+        return constraintScale_;
+    }
+
+    return asset->constraints[index].scaleLinearLimits ? constraintScale_ : 1.0;
 }
 
 void SkeletalMeshComponent::PushConstraintValues(usize index) noexcept {

@@ -7,7 +7,7 @@
 
 menu.AddEntry(Loc("Transform.Copy", "Copy"), copyAction);
 menu.AddEntry(Loc("Transform.Paste", "Paste"), pasteAction,
-              {.toolTip = Loc("Transform.PasteTip", "Paste values from the clipboard.")});
+              {.toolTip = Loc("Transform.PasteToolTip", "Paste values from the clipboard.")});
 
 // 번역자용 정보(같은 영어가 뜻이 다를 때, 문맥·글자 수 한도가 필요할 때)
 Loc("File.Open", "Open", {.note = "Verb. Opens a file."})

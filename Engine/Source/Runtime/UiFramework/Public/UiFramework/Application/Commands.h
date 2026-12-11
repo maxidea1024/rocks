@@ -5,6 +5,7 @@
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <UiCore/KeyChord.h>
 
 namespace rocks::ui {
@@ -29,14 +30,16 @@ inline constexpr uint32 CommandSecondarySlot = 1;
 // 단축키 설정 파일 형식 판이다(JSON5 — Docs/Design/UiToolkit 34.5절).
 inline constexpr int64 CommandBindingsFormatVersion = 1;
 
+// 명령 정의다(UE FUICommandInfo). 표시 문구는 Text다(쓰는 곳이 그 창의 언어로 묶거나 푼다 —
+// Docs/Design/Localization 9.2c절 LZ2c1a). Text를 쥐어 이동 전용이다.
 struct CommandInfo {
     Guid id;
-    String label;
-    String description;
+    Text label;
+    Text description;
     CommandChords defaults;
     // 범주(UE BindingContext — 단축키 표 머리 행)와 하위 묶음(UE bundle)이다. 비어도 된다.
-    String category;
-    String bundle;
+    Text category;
+    Text bundle;
 };
 
 // 명령 정의 묶음이다(UE TCommands·FBindingContext). parent는 충돌 검사 범위를 넓힌다 — 같은
@@ -44,10 +47,16 @@ struct CommandInfo {
 class ROCKS_UIFRAMEWORK_API CommandSet {
 public:
     explicit CommandSet(Allocator& allocator) noexcept;
-    // id가 비었거나 라벨이 비었거나 기본 단축키가 잘못되면 InvalidArgument, 같은 id면
-    // AlreadyExists다.
-    Result<void> Add(Guid id, StringView label, StringView description, CommandChords defaults = {},
-                     StringView category = {}, StringView bundle = {}) noexcept;
+    // 명령을 더한다(문구는 복제해 쥔다 — 할당하지 않는다). id가 비었거나 라벨이 비었거나(Text::
+    // IsEmpty) 기본 단축키가 잘못되면 InvalidArgument, 같은 id면 AlreadyExists다.
+    //
+    // 사용 예:
+    //   (void)set.Add(SaveId, Loc("Level.Save", "Save"), Loc("Level.SaveToolTip", "Save the
+    //   level"),
+    //                 {.primary = {.key = input::Key::S, .control = true}, .secondary = {}});
+    Result<void> Add(Guid id, const Text& label, const Text& description,
+                     CommandChords defaults = {}, const Text& category = {},
+                     const Text& bundle = {}) noexcept;
     // id의 명령이다(없으면 null). 돌려준 포인터는 다음 Add 전까지만 유효하다(배열이 늘면
     // 옮겨진다) — 오래 들 곳은 id를 들고 쓸 때 다시 찾는다.
     const CommandInfo* Find(Guid id) const noexcept;

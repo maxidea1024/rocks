@@ -3,7 +3,7 @@
 #include <Base/Guid.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
-#include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <ToolElements/ToolBars/ToolBarBlockKind.h>
 #include <UiFramework/Menus/MenuAction.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -17,12 +17,10 @@ using ToolBarWidgetFactory = Delegate<Result<SharedPtr<Element>>(Allocator&)>;
 // 툴바 블록 하나의 자료다(ToolBarBuilder가 만들고 ToolBar가 소유한다). 툴바 버튼과 넘침 메뉴 항목이
 // 같은 블록을 가리켜 같은 동작을 부른다. delegate는 블록이 사는 동안(툴바 수명) 유효해야 한다.
 struct ToolBarBlock {
-    explicit ToolBarBlock(Allocator& allocator) noexcept : label(allocator), toolTip(allocator) {
-    }
-
     ToolBarBlockKind kind = ToolBarBlockKind::Button;
-    String label;
-    String toolTip;
+    // 칸 글자와 툴팁 설명이다(빌더가 복제해 쥔다 — 칸·넘침 메뉴가 묶어 언어 전환을 따른다).
+    Text label;
+    Text toolTip;
     VectorImageKey icon{};
     // 명령 블록이면 명령 id다(툴팁 단축키를 바인딩에서 그때그때 찾는다).
     Optional<Guid> command{};

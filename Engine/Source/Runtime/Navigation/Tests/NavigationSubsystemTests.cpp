@@ -26,6 +26,7 @@
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
+#include <Navigation/NavCollectWarnings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
@@ -64,8 +65,23 @@ const Vec3d ObstacleHalf(60.0, 60.0, 50.0);   // cm(왼쪽 바닥 위 장애물)
 const Vec3d RoadVolumeScale(2.5, 2.0, 0.5);   // 다리와 바닥 끝을 덮는 500 × 400 × 100
 constexpr double WideFloorHalf = 3000.0;      // cm(넓은 바닥 반 크기 — tile 여럿)
 const Vec3d WideVolumeScale(35.0, 35.0, 3.0); // 넓은 바닥을 덮는 7000 × 7000 × 600
+constexpr double CornerBoundsOffset = 3250.0; // cm(넓은 경계 모서리 안쪽 경계 중심)
+const Vec3d CornerBoundsScale(2.5, 2.5, 3.0); // 넓은 경계 모서리를 채우는 500 × 500 × 600
 // subsystem이 agent마다 Tick당 다시 짓는 tile 수다(NavMaxSyncTileRebuildsPerTick).
 constexpr usize MaxTileRebuildsPerTick = 8;
+// 시험 Tick 길이(초)와 경계 지연 전체 다시 짓기(NavBoundsRebuildDelay 0.5초)의 Tick 수다.
+constexpr double TickSeconds = 1.0 / 60.0;
+constexpr int BoundsDelayTicks = 30;
+// 대기 tile이 빌 때까지 기다리는 Tick 상한이다.
+constexpr int MaxSettleTicks = 64;
+// 바깥 경계 둘(바닥마다 — 합 상자를 정한다)과 다리 위 가운데 경계다(기본 반 크기 100 배율).
+constexpr double SideBoundsX = 600.0;
+const Vec3d SideBoundsScale(4.6, 5.2, 3.0);   // 920 × 1040 × 600
+const Vec3d MiddleBoundsScale(2.5, 2.0, 3.0); // 500 × 400 × 600
+constexpr double MiddleShiftY = 300.0;        // cm(합 상자 안에서 옮김)
+// 큰 dirty 영역 Warning 문턱(cm)과 그보다 큰 상자 반 크기다.
+constexpr double LargeAreaThreshold = 1000.0;
+const Vec3d LargeBoxHalf(700.0, 100.0, 10.0);
 
 // 작은·큰 agent 둘의 설정이다(이름 Small·Large).
 constexpr const char* TwoAgentsLayer = R"({
@@ -104,6 +120,10 @@ constexpr const char* DuplicateAgentsLayer = R"({
 constexpr const char* DynamicLayer = R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
 constexpr const char* ModifiersOnlyLayer =
     R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly" } })";
+
+constexpr const char* LargeAreaLayer = R"({
+  "Navigation": { "runtimeGeneration": "Dynamic", "dirtyAreaWarningSizeThreshold": 1000 }
+})";
 
 constexpr const char* RoadAreaLayer = R"({
   "Navigation": {
@@ -327,6 +347,26 @@ public:
     }
 
     uint32 notices = 0;
+
+private:
+    const char* needle_;
+};
+
+// 이 문구가 든 Warning 수다.
+class WarningCounter final : public RuntimeLogSink {
+public:
+    explicit WarningCounter(const char* needle) noexcept : needle_(needle) {
+    }
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning && Contains(event.message, needle_)) {
+            ++warnings;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
 
 private:
     const char* needle_;
@@ -641,6 +681,14 @@ TEST(NavSubsystem_SettingsValidate) {
     // agent 칸 검사 실패도 거부한다.
     settings.supportedAgents[1].agent.radius = -1.0f;
     CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    settings.supportedAgents[1].agent.radius = 120.0f;
+    CHECK(NavigationSettings::Validate(settings));
+
+    // 큰 영역 Warning 문턱은 0(끔) 이상이다(4.10절 NV4a3b).
+    settings.dirtyAreaWarningSizeThreshold = LargeAreaThreshold;
+    CHECK(NavigationSettings::Validate(settings));
+    settings.dirtyAreaWarningSizeThreshold = -1.0;
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
 }
 
 TEST(NavSubsystem_SettingsAreasReachFilters) {
@@ -794,6 +842,46 @@ bool MoveVolumeBox(World& world, ObjectHandle box, const Vec3d& location) noexce
     return moved && moved.Value();
 }
 
+// count번 Tick한다.
+bool TickTimes(World& world, int count) noexcept {
+    for (int i = 0; i < count; ++i) {
+        if (!world.Tick(TickSeconds)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 대기 tile이 빌 때까지 Tick한다(적어도 한 번).
+bool FinishPending(World& world, NavigationWorldSubsystem& navigation) noexcept {
+    for (int i = 0; i < MaxSettleTicks; ++i) {
+        if (!world.Tick(TickSeconds)) {
+            return false;
+        }
+
+        if (navigation.PendingTileCount() == 0u) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// center에 scale 배율 경계 volume을 놓는다.
+ObjectHandle SpawnBounds(World& world, const Vec3d& center, const Vec3d& scale) noexcept {
+    auto volume = world.SpawnActor<NavMeshBoundsVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), center, scale)));
+    return volume ? volume.Value() : ObjectHandle{};
+}
+
+// 경계 volume의 상자 컴포넌트다.
+ObjectHandle BoundsBoxOf(World& world, ObjectHandle volume) noexcept {
+    auto box = world.With<NavMeshBoundsVolume>(
+        volume, [](NavMeshBoundsVolume& value) noexcept { return value.BoundsComponentHandle(); });
+    return box ? box.Value() : ObjectHandle{};
+}
+
 bool SetWalkerBlock(World& world, ObjectHandle box, CollisionResponse response) noexcept {
     auto set = world.With<BoxComponent>(box, [&](BoxComponent& value) noexcept {
         return value.SetCollisionResponseToChannel(CollisionChannel::Pawn, response).IsOk() &&
@@ -913,8 +1001,8 @@ TEST(NavSubsystem_ElementChangesRebuildOnTick) {
 
 TEST(NavSubsystem_VolumeChangesRebuildOnTick) {
     // volume 상자(충돌 없음 — 관여 아님)도 따라간다(2.5절): 실행 중 modifier volume 놓기·area
-    // 바꾸기·옮기기·지우기는 다음 Tick에 바뀐 tile을 다시 짓고(전체 빌드와 같은 byte), 경계 volume
-    // 옮기기는 다음 Tick 전체 다시 짓기다(4.10절 NV4a3a — tile 처리는 NV4a3b).
+    // 바꾸기·옮기기·지우기는 다음 Tick에 바뀐 tile을 다시 짓고(전체 빌드와 같은 byte), 경계
+    // volume을 고정 높이 범위 밖으로 옮기면 0.5초 뒤 전체 다시 짓기다(4.10절 NV4a3b).
     SubsystemFixture fixture{StringView(DynamicLayer)};
     REQUIRE(fixture.registered);
     REQUIRE(fixture.synced);
@@ -995,14 +1083,14 @@ TEST(NavSubsystem_VolumeChangesRebuildOnTick) {
     CHECK(MatchesFullBuild(world, *navigation));
     CHECK(navigation->BuildCount() == 1u);
 
-    // 경계 volume을 바닥 위로 옮기면 다음 Tick 전체 다시 짓기로 navmesh가 비고, 되돌리면 다시
+    // 경계 volume을 바닥 위로 옮기면 지연 뒤 전체 다시 짓기로 navmesh가 비고, 되돌리면 다시
     // 짓는다.
     REQUIRE(MoveVolumeBox(world, boundsBox, Vec3d(0.0, 0.0, BoundsLiftHeight)));
-    REQUIRE(world.Tick(1.0 / 60.0));
+    REQUIRE(TickTimes(world, BoundsDelayTicks + 2));
     CHECK(navigation->BuildCount() == 2u);
     CHECK(!Crosses(*navigation));
     REQUIRE(MoveVolumeBox(world, boundsBox, Vec3d::Zero()));
-    REQUIRE(world.Tick(1.0 / 60.0));
+    REQUIRE(TickTimes(world, BoundsDelayTicks + 2));
     CHECK(navigation->BuildCount() == 3u);
     CHECK(Crosses(*navigation));
     CHECK(MatchesFullBuild(world, *navigation));
@@ -1257,6 +1345,304 @@ TEST(NavSubsystem_EditorDropsChangesBeforeFirstBuild) {
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(navigation->TileRebuildCount() == 0u);
     CHECK(MatchesFullBuild(world, *navigation));
+}
+
+TEST(NavSubsystem_BoundsChangesRebuildTiles) {
+    // 경계 volume 바뀜은 합 상자가 그대로면 tile로 다시 짓는다(4.10절 NV4a3b): 가운데 경계를 지우면
+    // 다리 tile이 빠지고, 다시 놓거나 옮기면 다시 짓는다. 전체 빌드 수는 그대로이고 tile byte는
+    // 전체 빌드와 같다.
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(!SpawnBounds(world, Vec3d(-SideBoundsX, 0.0, 0.0), SideBoundsScale).IsNull());
+    REQUIRE(!SpawnBounds(world, Vec3d(SideBoundsX, 0.0, 0.0), SideBoundsScale).IsNull());
+    ObjectHandle middle = SpawnBounds(world, Vec3d::Zero(), MiddleBoundsScale);
+    REQUIRE(!middle.IsNull());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    CHECK(Crosses(*navigation));
+    TileRebuilds rebuilds;
+
+    // 가운데 경계를 지우면(프레임 끝 등록 풀기 뒤 Tick) 다리 가운데가 경계 밖이라 건너지 못한다.
+    REQUIRE(world.DestroyActor(middle));
+    REQUIRE(world.Tick(TickSeconds));
+    REQUIRE(FinishPending(world, *navigation));
+    CHECK(rebuilds.Advanced(*navigation));
+    CHECK(!Crosses(*navigation));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(MatchesFullBuild(world, *navigation));
+
+    // 다시 놓으면 건넌다.
+    middle = SpawnBounds(world, Vec3d::Zero(), MiddleBoundsScale);
+    REQUIRE(!middle.IsNull());
+    REQUIRE(FinishPending(world, *navigation));
+    CHECK(rebuilds.Advanced(*navigation));
+    CHECK(Crosses(*navigation));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(MatchesFullBuild(world, *navigation));
+
+    // 합 상자 안에서 옮기면 옛·새 자리 tile을 다시 짓는다.
+    const ObjectHandle middleBox = BoundsBoxOf(world, middle);
+    REQUIRE(!middleBox.IsNull());
+    REQUIRE(MoveVolumeBox(world, middleBox, Vec3d(0.0, MiddleShiftY, 0.0)));
+    REQUIRE(FinishPending(world, *navigation));
+    CHECK(rebuilds.Advanced(*navigation));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(MatchesFullBuild(world, *navigation));
+    REQUIRE(MoveVolumeBox(world, middleBox, Vec3d::Zero()));
+    REQUIRE(FinishPending(world, *navigation));
+    CHECK(Crosses(*navigation));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(MatchesFullBuild(world, *navigation));
+}
+
+TEST(NavSubsystem_BoundsRebuildWaitsForDelay) {
+    // 고정 범위를 넘는 경계 바뀜은 마지막 바뀜 0.5초 뒤 전체 다시 짓기다(4.10절 NV4a3b). 그동안
+    // 질의는 이전 navmesh이고, 세는 중 다시 바뀌면 처음부터 다시 센다. 경계가 모두 없어지면 지연 뒤
+    // navmesh가 빈다.
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    const ObjectHandle volume = SpawnBounds(world, Vec3d::Zero(), VolumeScale);
+    REQUIRE(!volume.IsNull());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    const ObjectHandle box = BoundsBoxOf(world, volume);
+    REQUIRE(!box.IsNull());
+    const Vec3d lifted(0.0, 0.0, BoundsLiftHeight);
+
+    // 옮긴 Tick부터 지연 직전까지는 이전 navmesh다.
+    REQUIRE(MoveVolumeBox(world, box, lifted));
+    REQUIRE(TickTimes(world, BoundsDelayTicks));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(Crosses(*navigation));
+    REQUIRE(TickTimes(world, 2));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(!Crosses(*navigation));
+
+    // 세는 중 다시 옮기면 다시 센다(처음 옮긴 뒤 0.6초가 지나도 아직이다).
+    const int partTicks = BoundsDelayTicks * 3 / 5;
+    REQUIRE(MoveVolumeBox(world, box, Vec3d::Zero()));
+    REQUIRE(TickTimes(world, partTicks));
+    REQUIRE(MoveVolumeBox(world, box, lifted));
+    REQUIRE(TickTimes(world, partTicks));
+    CHECK(navigation->BuildCount() == 2u);
+    REQUIRE(TickTimes(world, BoundsDelayTicks - partTicks + 2));
+    CHECK(navigation->BuildCount() == 3u);
+    REQUIRE(MoveVolumeBox(world, box, Vec3d::Zero()));
+    REQUIRE(TickTimes(world, BoundsDelayTicks + 2));
+    CHECK(navigation->BuildCount() == 4u);
+    CHECK(Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
+
+    // 경계 volume을 지우면 지연 동안은 이전 navmesh가 질의에 남고(리뷰 L4), 지연 뒤 navmesh가 빈다.
+    REQUIRE(world.DestroyActor(volume));
+    REQUIRE(TickTimes(world, BoundsDelayTicks));
+    CHECK(navigation->BuildCount() == 4u);
+    CHECK(Crosses(*navigation));
+    REQUIRE(TickTimes(world, 3));
+    CHECK(navigation->BuildCount() == 5u);
+    CHECK(!navigation->AgentNavMesh(0).IsValid());
+}
+
+TEST(NavSubsystem_LargeBoundsChangeWaitsForDelay) {
+    // 합 상자는 그대로라도 다시 지을 tile이 상한(32)보다 많은 경계 바뀜은 지연 전체 다시
+    // 짓기다(4.10절 NV4a3b 리뷰 M1): 넓은 경계를 지우고 모서리 경계 둘만 남기면 tile로 다시 짓지
+    // 않는다.
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(
+        !fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ))
+             .IsNull());
+    const ObjectHandle wide = SpawnBounds(world, Vec3d::Zero(), WideVolumeScale);
+    REQUIRE(!wide.IsNull());
+    REQUIRE(
+        !SpawnBounds(world, Vec3d(-CornerBoundsOffset, -CornerBoundsOffset, 0.0), CornerBoundsScale)
+             .IsNull());
+    REQUIRE(
+        !SpawnBounds(world, Vec3d(CornerBoundsOffset, CornerBoundsOffset, 0.0), CornerBoundsScale)
+             .IsNull());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentNavMesh(0).IsValid());
+
+    REQUIRE(world.DestroyActor(wide));
+    REQUIRE(TickTimes(world, BoundsDelayTicks));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(navigation->TileRebuildCount() == 0u);
+    CHECK(navigation->PendingTileCount() == 0u);
+    REQUIRE(TickTimes(world, 3));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(navigation->TileRebuildCount() == 0u);
+    CHECK(MatchesFullBuild(world, *navigation));
+}
+
+TEST(NavSubsystem_ModifiersOnlyIgnoresBounds) {
+    // DynamicModifiersOnly는 경계 volume 바뀜을 받지 않는다(UE IsGeometryRebuildDisabled).
+    SubsystemFixture fixture{StringView(ModifiersOnlyLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    const ObjectHandle volume = SpawnBounds(world, Vec3d::Zero(), VolumeScale);
+    REQUIRE(!volume.IsNull());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(MoveVolumeBox(world, BoundsBoxOf(world, volume), Vec3d(0.0, 0.0, BoundsLiftHeight)));
+    REQUIRE(TickTimes(world, BoundsDelayTicks + 2));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(navigation->TileRebuildCount() == 0u);
+    CHECK(Crosses(*navigation));
+}
+
+TEST(NavSubsystem_CollectWarningOncePerTarget) {
+    // 수집 Warning은 대상 컴포넌트·종류마다 한 번이다(4.10절 NV4a3b): 모르는 area 이름의 장애물을
+    // 여러 번 다시 모아도 하나, 다른 대상은 따로, 전체 빌드 뒤에는 다시 하나씩이다(리뷰 L2).
+    WarningCounter counter("area modifier of component #");
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    auto unknown = fixture.settings.names.TryIntern("NotAnArea");
+    REQUIRE(unknown);
+    auto addObstacle = [&](const Vec3d& location) noexcept {
+        const ObjectHandle box = fixture.AddBox(location, ObstacleHalf);
+        const bool set =
+            !box.IsNull() && world.With<BoxComponent>(box, [&](BoxComponent& value) noexcept {
+                value.SetDynamicObstacle(true);
+                value.SetDynamicObstacleArea(unknown.Value());
+            });
+        return set ? box : ObjectHandle{};
+    };
+    const ObjectHandle first = addObstacle(Vec3d(-PathEndX, 0.0, 50.0));
+    REQUIRE(!first.IsNull());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    (void)logs.Pump();
+    CHECK(counter.warnings == 1u);
+
+    REQUIRE(MoveBox(world, first, Vec3d(-PathEndX, 100.0, 50.0)));
+    REQUIRE(FinishPending(world, *navigation));
+    REQUIRE(MoveBox(world, first, Vec3d(-PathEndX, -100.0, 50.0)));
+    REQUIRE(FinishPending(world, *navigation));
+    (void)logs.Pump();
+    CHECK(counter.warnings == 1u);
+
+    REQUIRE(!addObstacle(Vec3d(PathEndX, 0.0, 50.0)).IsNull());
+    REQUIRE(FinishPending(world, *navigation));
+    (void)logs.Pump();
+    CHECK(counter.warnings == 2u);
+
+    REQUIRE(navigation->Rebuild());
+    (void)logs.Pump();
+    CHECK(counter.warnings == 4u);
+    REQUIRE(MoveBox(world, first, Vec3d(-PathEndX, 0.0, 50.0)));
+    REQUIRE(FinishPending(world, *navigation));
+    (void)logs.Pump();
+    CHECK(counter.warnings == 4u);
+}
+
+TEST(NavCollectWarnings_KindsSeparate) {
+    // 같은 대상이라도 종류(형상·modifier)마다 따로 한 번이고, Clear 뒤에는 다시 처음이다.
+    NavCollectWarnings warnings;
+    ObjectHandle target;
+    target.registry = 1;
+    target.slot = 7;
+    target.generation = 1;
+    ObjectHandle other = target;
+    other.slot = 8;
+    CHECK(warnings.MarkWarned(target, NavCollectWarningKind::Modifier));
+    CHECK(!warnings.MarkWarned(target, NavCollectWarningKind::Modifier));
+    CHECK(warnings.HasWarned(target, NavCollectWarningKind::Modifier));
+    CHECK(!warnings.HasWarned(target, NavCollectWarningKind::Geometry));
+    CHECK(warnings.MarkWarned(target, NavCollectWarningKind::Geometry));
+    CHECK(warnings.MarkWarned(other, NavCollectWarningKind::Modifier));
+    warnings.Clear();
+    CHECK(!warnings.HasWarned(target, NavCollectWarningKind::Geometry));
+    CHECK(warnings.MarkWarned(target, NavCollectWarningKind::Modifier));
+}
+
+TEST(NavSubsystem_LargeDirtyAreaWarns) {
+    // 설정 문턱보다 가장 긴 변이 큰 dirty 영역은 Game World에서 Warning이다(UE
+    // DirtyAreaWarningSizeThreshold — 4.10절 NV4a3b). 작은 영역, 게임을 끝낸 World의 정리, Editor
+    // World는 없다.
+    WarningCounter counter("oversized navigation dirty area");
+    uint32 gameWarnings = 0;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+    {
+        SubsystemFixture fixture{StringView(LargeAreaLayer)};
+        REQUIRE(fixture.registered);
+        REQUIRE(fixture.layered);
+        REQUIRE(fixture.synced);
+        World& world = *fixture.world;
+        REQUIRE(world.Initialize());
+        const ObjectHandle bridge = fixture.AddFloors(NarrowBridge);
+        REQUIRE(!bridge.IsNull());
+        REQUIRE(fixture.AddVolume());
+        REQUIRE(world.BeginPlay());
+        REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& box) noexcept {
+            return box.SetBoxExtent(Vec3d(BridgeHalfX, WideBridge, SlabHalfZ)).IsOk();
+        }));
+        REQUIRE(world.Tick(TickSeconds));
+        (void)logs.Pump();
+        CHECK(counter.warnings == 0u);
+        // 등록·크기·위치 통지마다 큰 영역이다.
+        REQUIRE(!fixture.AddBox(Vec3d(0.0, 0.0, 50.0), LargeBoxHalf).IsNull());
+        REQUIRE(world.Tick(TickSeconds));
+        (void)logs.Pump();
+        CHECK(counter.warnings > 0u);
+        gameWarnings = counter.warnings;
+    }
+
+    // World 정리(EndPlay의 Actor 해제)는 영역을 쌓지 않는다.
+    (void)logs.Pump();
+    CHECK(counter.warnings == gameWarnings);
+    SubsystemFixture editor(StringView(LargeAreaLayer), WorldKind::Editor);
+    REQUIRE(editor.registered);
+    REQUIRE(editor.layered);
+    REQUIRE(editor.synced);
+    World& world = *editor.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!editor.AddFloors(NarrowBridge).IsNull());
+    REQUIRE(editor.AddVolume());
+    NavigationWorldSubsystem* navigation = editor.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->Rebuild());
+    REQUIRE(!editor.AddBox(Vec3d(0.0, 0.0, 50.0), LargeBoxHalf).IsNull());
+    REQUIRE(world.Tick(TickSeconds));
+    (void)logs.Pump();
+    CHECK(counter.warnings == gameWarnings);
 }
 
 } // namespace rocks::test::navigation_subsystem_tests_file
