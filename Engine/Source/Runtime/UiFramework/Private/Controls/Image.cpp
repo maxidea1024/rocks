@@ -122,6 +122,18 @@ Result<SharedPtr<MaterialBrush>> Image::GetDynamicMaterial() noexcept {
     return made;
 }
 
+Result<UiAssetLease> Image::AcquireShownAssetLease() const noexcept {
+    if (!shownLease_.IsHeld()) {
+        return Result<UiAssetLease>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!shownLease_.IsResolverAlive()) {
+        return Result<UiAssetLease>::Failure(ErrorCode::Destroyed);
+    }
+
+    return shownLease_.Resolver()->Acquire(shownLease_.Key());
+}
+
 void Image::AdoptAssetMaterial(SharedPtr<MaterialBrush> brush) noexcept {
     if (brush.Get() == materialBrush_.Get()) {
         return;

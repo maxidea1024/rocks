@@ -86,8 +86,10 @@ GalleryMaterials::~GalleryMaterials() noexcept {
 void GalleryMaterials::Release() noexcept {
     loaded_ = false;
     // 에셋 brush를 먼저 닫는다: 해석기(UI id) → 머티리얼 캐시 → 텍스처 캐시(handle Retire)이고,
-    // 캐시 lease는 엔진 종료 전에 놓는다(41.16절 7항). 해석기에 붙은 Application이 남았으면 해석기
-    // 소멸이 Fatal이다(호스트가 먼저 뗀다).
+    // 캐시 lease는 엔진 종료 전에 놓는다(41.16절 7항). 객체는 엔진 Shutdown 뒤에 부순다 — 읽던
+    // 요청의 늦은 OnReady(Cancelled·ShuttingDown)가 캐시를 부른다(TextureRenderCache.h·
+    // MaterialRenderCache.h 수명 계약). 해석기에 붙은 Application이 남았으면 해석기 소멸이
+    // Fatal이다 (호스트가 먼저 뗀다).
     settledWaits_.Clear();
     if (assetBrushes_) {
         assetBrushes_->Shutdown();
@@ -101,9 +103,6 @@ void GalleryMaterials::Release() noexcept {
         textureCache_->Shutdown();
     }
 
-    assetBrushes_.Reset();
-    materialCache_.Reset();
-    textureCache_.Reset();
     lane_ = nullptr;
     for (AssetId& asset : assets_) {
         asset = AssetId{};
@@ -123,8 +122,12 @@ void GalleryMaterials::Release() noexcept {
     leases_.Clear();
     if (engine_) {
         (void)engine_->Shutdown();
-        engine_.Reset();
     }
+
+    assetBrushes_.Reset();
+    materialCache_.Reset();
+    textureCache_.Reset();
+    engine_.Reset();
 
     host_.Reset();
     RestoreRunPhase();
@@ -417,7 +420,7 @@ UiAssetKey GalleryMaterials::AssetKey(GalleryAsset which) const noexcept {
                : UiAssetKey{};
 }
 
-bool GalleryMaterials::Tick() noexcept {
+bool GalleryMaterials::Tick(GalleryAssetWait wait) noexcept {
     if (!loaded_ || !assetBrushes_ || lane_ == nullptr) {
         return false;
     }
@@ -429,14 +432,19 @@ bool GalleryMaterials::Tick() noexcept {
         Log::Error(LogUiDemo, "Gallery asset pump failed: {Error}", ErrorCodeName(pumped.Error()));
     }
 
-    auto marker = lane_->PostMarker();
-    auto reached =
-        marker ? lane_->WaitMarker(marker.Value()) : Result<void>::Failure(marker.Error());
-    if (!reached) {
-        Log::Error(LogUiDemo, "Gallery asset uploads could not be waited for: {Error}",
-                   ErrorCodeName(reached.Error()));
+    // 업로드 기다림은 결정적으로 끝내야 하는 SettleAssets만 한다. 배경 갱신은 기다리지 않는다 — UI
+    // 스레드가 매 걸음 렌더 lane과 직렬화되지 않게, 늦은 통지는 다음 걸음이 받는다.
+    if (wait == GalleryAssetWait::Uploads) {
+        auto marker = lane_->PostMarker();
+        auto reached =
+            marker ? lane_->WaitMarker(marker.Value()) : Result<void>::Failure(marker.Error());
+        if (!reached) {
+            Log::Error(LogUiDemo, "Gallery asset uploads could not be waited for: {Error}",
+                       ErrorCodeName(reached.Error()));
+        }
     }
 
+    // UI lane 통지의 유일한 소비자다(다른 소비자를 두면 통지를 나눠 받을 길이 먼저 있어야 한다).
     notices_.Clear();
     if (auto taken = lane_->Notices().TakeAll(notices_); !taken) {
         Log::Error(LogUiDemo, "Gallery render notices could not be taken: {Error}",
@@ -457,7 +465,7 @@ Result<void> GalleryMaterials::SettleAssets() noexcept {
     }
 
     for (uint32 tick = 0; tick < MaxSettleTicks; ++tick) {
-        if (!Tick()) {
+        if (!Tick(GalleryAssetWait::Uploads)) {
             return Result<void>::Success();
         }
     }
@@ -498,6 +506,10 @@ void GalleryMaterials::CancelWhenAssetSettled(uint64 token) noexcept {
 }
 
 void GalleryMaterials::RunSettledWaits() noexcept {
+    if (settledWaits_.IsEmpty()) {
+        return;
+    }
+
     // 준비된 것을 먼저 모두 떼어 낸 뒤 부른다(callback이 다시 등록·취소해도 순회가 깨지지 않고,
     // 이번 걸음에 다시 등록한 것은 다음 Tick에 본다).
     Array<Delegate<void()>> ready(allocator_);
@@ -514,10 +526,11 @@ void GalleryMaterials::RunSettledWaits() noexcept {
         }
 
         if (auto kept = ready.TryPushBack(Move(settledWaits_[index].run)); !kept) {
-            // 남겨 두고 다음 Tick에 다시 본다(run은 옮겨지지 않았다).
+            // 이것부터는 남겨 두고 다음 Tick에 다시 본다(run은 옮겨지지 않았다). 이미 떼어 낸 것은
+            // 아래에서 부른다.
             Log::Error(LogUiDemo, "Gallery asset callbacks could not be queued: {Error}",
                        ErrorCodeName(kept.Error()));
-            return;
+            break;
         }
 
         (void)settledWaits_.TryRemoveAt(index);

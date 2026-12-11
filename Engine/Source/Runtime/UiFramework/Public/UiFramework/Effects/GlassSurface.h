@@ -109,6 +109,11 @@ private:
     void SyncShapeLease(const UiHostServices* host, bool report) noexcept;
     // 그릴 모양 에셋 텍스처를 고른다. 그리지 않아야 하면 거짓이다(읽는 중·실패·거리장 아님).
     bool ResolveShapeTexture(GlassFieldTexture& out) const noexcept;
+    // 모양 에셋 경고 표지를 모두 다시 세운다(키가 바뀔 때).
+    void ResetShapeAssetWarnings() noexcept;
+    // 유리 기록을 더한다. 모양 이미지 유리의 OutOfMemory 아닌 실패는 Warning 한 번 뒤 이 요소만
+    // 그리지 않는다(43.10절 11 — 창 전체 그리기를 실패시키지 않는다).
+    Result<void> AddGlass(PaintList& list, const GlassPaint& paint, int32 layer) const noexcept;
 
     Vec4 cornerRadius_{};
     VectorImageKey shapeImage_{};
@@ -116,8 +121,12 @@ private:
     UiAssetLease shapeLease_;
     // 마지막으로 본 모양 에셋 상태다(그리기에 쓰는 칸이 바뀌면 다시 그린다).
     UiAssetState shapeState_{};
-    // 이 키의 문제(해석기 없음·lease 실패·거리장 아님)를 알렸는지다(키마다 한 번).
-    mutable bool shapeAssetWarned_ = false;
+    // 모양 에셋 키의 문제를 원인마다 알렸는지다(키마다 원인마다 한 번 — 43.10절 10).
+    mutable bool noResolverWarned_ = false;
+    mutable bool leaseWarned_ = false;
+    mutable bool notFieldWarned_ = false;
+    // 모양 이미지 기록 실패를 알렸는지다(키마다 한 번 — 43.10절 11).
+    mutable bool shapeImageWarned_ = false;
     GlassStyle style_{};
     bool styleExplicit_ = false;
     bool lowQuality_ = false;

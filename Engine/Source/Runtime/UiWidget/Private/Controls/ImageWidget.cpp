@@ -43,11 +43,29 @@ Result<SharedPtr<MaterialBrush>> ImageWidget::GetDynamicMaterial() noexcept {
         return ResultType::Failure(ErrorCode::NotReady);
     }
 
-    auto made = StaticElementCast<Image>(*live).GetDynamicMaterial();
+    auto& image = StaticElementCast<Image>(*live);
+    auto made = image.GetDynamicMaterial();
     if (!made) {
         return made;
     }
 
+    // 요소가 사용자 brush를 쥐었으면 그것이다(에셋 몫 표시를 붙이지 않는다).
+    if (!image.HoldsAssetMaterial()) {
+        materialBrush_ = made.Value();
+        brush_.material = materialBrush_->Id();
+        dynamicAsset_ = AssetId{};
+        dynamicLease_.Release();
+        return made;
+    }
+
+    // 요소 밖에서 인스턴스를 보관하므로 같은 키 lease를 함께 쥔다(요소가 키를 옮기거나 다시
+    // 지어져도 칸 텍스처가 풀리지 않는다 — UiAssetResolver::CreateDynamicMaterial 수명 계약).
+    auto lease = image.AcquireShownAssetLease();
+    if (!lease) {
+        return ResultType::Failure(lease.Error());
+    }
+
+    dynamicLease_ = Move(lease.Value());
     materialBrush_ = made.Value();
     brush_.material = materialBrush_->Id();
     dynamicAsset_ = resource_.asset;
@@ -115,8 +133,10 @@ Result<void> ImageWidget::SetBrush(const Brush& brush) noexcept {
     }
 
     if (materialBrush_ && brush.material != materialBrush_->Id()) {
+        // 인스턴스를 lease보다 먼저 놓는다.
         materialBrush_.Reset();
         dynamicAsset_ = AssetId{};
+        dynamicLease_.Release();
     }
 
     brush_ = brush;
@@ -141,6 +161,9 @@ void ImageWidget::SetMaterialBrush(SharedPtr<MaterialBrush> brush) noexcept {
         native.SetMaterialBrush(materialBrush_);
         ApplyProperties(*live);
     }
+
+    // 요소도 앞 인스턴스를 놓은 뒤에 lease를 놓는다.
+    dynamicLease_.Release();
 }
 
 const SharedPtr<MaterialBrush>& ImageWidget::GetMaterialBrush() const noexcept {
@@ -177,6 +200,7 @@ void ImageWidget::DropStaleDynamicMaterial(const Element* element) noexcept {
     materialBrush_.Reset();
     brush_.material = NoUiMaterial;
     dynamicAsset_ = AssetId{};
+    dynamicLease_.Release();
 }
 
 } // namespace rocks::ui

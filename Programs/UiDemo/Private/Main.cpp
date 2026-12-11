@@ -810,7 +810,7 @@ int Run(launch::ApplicationContext& context) noexcept {
         windows.SetBackgroundUpdate(
             Delegate<bool()>::CreateLambda([&gallery, &galleryMaterials]() noexcept {
                 const bool images = gallery.PumpRemoteImages();
-                const bool assets = galleryMaterials.Tick();
+                const bool assets = galleryMaterials.Tick(gallery::GalleryAssetWait::None);
                 return images || assets;
             }));
         // 프로젝트 설정은 독 연결 없는 독립 창이다(33.13절).
