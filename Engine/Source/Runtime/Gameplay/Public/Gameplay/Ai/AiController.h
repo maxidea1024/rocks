@@ -144,6 +144,16 @@ public:
     PathFollowingStatus MoveStatus() const noexcept;
     // 지금 이동 요청 id다(없으면 Invalid).
     AiRequestId CurrentMoveRequestId() const noexcept;
+    // id가 지금 요청이면 멈추고(속도 0) 참이다(UE PauseMove — AIC:797).
+    bool PauseMove(AiRequestId id = AiRequestId::Current()) noexcept;
+    // id가 지금 요청이면 잇고 참이다(UE ResumeMove — AIC:807, 경로 밖이면 OffPath로 끝난다).
+    bool ResumeMove(AiRequestId id = AiRequestId::Current()) noexcept;
+    // 지금 경로가 부분 경로인지다(UE HasPartialPath).
+    bool HasPartialPath() const noexcept;
+    // 지금 구간 목적지다(UE GetImmediateMoveDestination — 이동 중이 아니면 비었다).
+    Optional<Vec3d> ImmediateMoveDestination() const noexcept;
+    // 이동 막힘 감지를 켜고 끈다(UE SetMoveBlockDetection).
+    void SetMoveBlockDetection(bool enable) noexcept;
 
     // 이동 요청이 끝났다(UE ReceiveMoveCompleted — OnMoveCompleted hook 앞).
     ROCKS_PROPERTY(Category = "AI", Params = "requestId,result")

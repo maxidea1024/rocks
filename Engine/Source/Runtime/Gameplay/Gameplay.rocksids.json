@@ -997,8 +997,78 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PathFollowingComponent::blockDetectionDistance_",
+      "id": "aaf40c5ff6484952bdd2d6d997e6fe75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingComponent::blockDetectionInterval_",
+      "id": "a709746ea8794020b7418102ddf4de94",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingComponent::blockDetectionSampleCount_",
+      "id": "1fcc25c484e346c6ba775f30ccad5eab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingComponent::minAgentHalfHeightPct_",
+      "id": "a096cf35cc3240aca47900e887aae8bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingComponent::minAgentRadiusPct_",
+      "id": "968079c7b9f847eb99105fb2164380e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingComponent::moveToGoalClampedToNavigation_",
+      "id": "377ae0df0fd5403c9c94f3d5ab93a47e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingComponent::moveToGoalOnLastSegment_",
+      "id": "0e3cf6899fb1417cb919c359ccf71a5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingComponent::navLinkAcceptanceRadius_",
+      "id": "38e2ca0af86f4450a66003dde80f80d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingComponent::pathPointAcceptanceRadius_",
+      "id": "507fb2a7c5164ad9ae865633eda5f222",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PathFollowingComponent::requestFinished",
       "id": "7472f3b0973a440d9b562073b219dfe3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingComponent::useBlockDetection_",
+      "id": "3e447e7fe2c140d2a42de88fae67e2d7",
       "aliases": [],
       "retired": false
     },
