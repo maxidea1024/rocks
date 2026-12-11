@@ -3,12 +3,15 @@
 // 실행 중 navmesh 갱신 상태다(Docs/Design/Navigation 4.10절 NV4a3a — 색인·dirty 영역·agent별 대기
 // tile).
 #include "NavElementIndex.h"
+#include "NavTileJob.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/Shapes.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Navigation/NavGeometry.h>
+#include <Navigation/NavTileBuildContext.h>
 #include <Navigation/NavTileCoord.h>
 #include <Navigation/NavigationAllocator.h>
 
@@ -25,13 +28,35 @@ struct NavDirtyArea {
     uint8 flags = 0;
 };
 
-// agent 하나의 대기 tile이다(들어온 차례, 좌표 하나에 한 항목 — queued가 좌표 열쇠).
+// 대기 tile 하나다(도착 번호 — seed 정렬에서 거리가 같으면 들어온 차례, 4.10절 NV4b).
+struct NavPendingTile {
+    NavTileCoord coord{};
+    uint64 sequence = 0;
+};
+
+// agent 하나의 대기 tile이다(좌표 하나에 한 항목 — queued가 좌표 열쇠). building은 짓는 중 job의
+// 좌표 열쇠다(4.10절 NV4b — 그 좌표는 끝날 때까지 다시 내지 않는다). context는 문맥 사본
+// 캐시다(전체 빌드·경계 바꾸기 때 버린다).
 struct NavPendingTiles {
-    NavPendingTiles() noexcept : queue(NavigationAllocator()), queued(NavigationAllocator()) {
+    NavPendingTiles() noexcept
+        : queue(NavigationAllocator()), queued(NavigationAllocator()),
+          building(NavigationAllocator()) {
     }
 
-    Array<NavTileCoord> queue;
+    // 대기를 비운다(짓는 중 집합·문맥은 그대로).
+    void Clear() noexcept {
+        queue.Clear();
+        queued.Clear();
+        needsSort = false;
+    }
+
+    Array<NavPendingTile> queue;
     HashSet<uint64> queued;
+    HashSet<uint64> building;
+    uint64 nextSequence = 0;
+    // 새 좌표가 들어와 이번 Tick에 정렬한다.
+    bool needsSort = false;
+    NavTileBuildContext context;
 };
 
 // tile 좌표의 대기 집합 열쇠다.
@@ -50,7 +75,8 @@ struct NavFrozenRange {
 struct NavDynamicState {
     NavDynamicState() noexcept
         : dirtyAreas(NavigationAllocator()), pending(NavigationAllocator()),
-          frozenRanges(NavigationAllocator()) {
+          frozenRanges(NavigationAllocator()), jobs(NavigationAllocator()),
+          seeds(NavigationAllocator()) {
     }
 
     // 실행 중 따라가는 요소다(Dynamic은 None이 아닌 모든 종류, DynamicModifiersOnly는 형상 밖).
@@ -68,6 +94,17 @@ struct NavDynamicState {
     // 고정 범위를 넘은 경계의 지연 전체 다시 짓기를 세는 중이다(남은 초).
     bool boundsRebuildScheduled = false;
     double boundsRebuildRemaining = 0.0;
+    // 짓는 중 worker job이다(낸 차례 — 4.10절 NV4b).
+    Array<UniquePtr<NavTileJob>> jobs;
+    // 대기 tile 정렬 seed다(SetNavigationSeedLocations — 비면 경계 합 중심).
+    Array<Vec3d> seeds;
+    // 내기를 시작하는 agent다(Tick마다 돈다 — 한 agent의 독점 방지).
+    usize nextAgent = 0;
+    // Submit 역압력(CapacityExceeded)이 짓는 중 job 없이 이어진 Tick 수와 그 Warning을 남겼는지다.
+    uint32 submitStallTicks = 0;
+    bool submitStallWarned = false;
+    // 역압력 아닌 Submit 실패 Warning을 남겼는지다(성공하면 다시 거짓).
+    bool submitFailureWarned = false;
 };
 
 } // namespace rocks::navigation

@@ -37,6 +37,11 @@ public:
         return data_ == nullptr;
     }
 
+    // 지은 navmesh의 빌드 번호다(NavMesh::BuildSerial과 다르면 commit이 거부된다).
+    uint64 BuildSerial() const noexcept {
+        return buildSerial_;
+    }
+
     // tile 데이터 byte 수다(빈 tile은 0).
     usize ByteSize() const noexcept {
         return static_cast<usize>(size_);

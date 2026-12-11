@@ -192,6 +192,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationSettings::maxSimultaneousTileJobs",
+      "id": "e26fe2bf41d24278a81a70d257065554",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::runtimeGeneration",
       "id": "b497bbd26ad74a86b2fa9c94b4d0c3c7",
       "aliases": [],
