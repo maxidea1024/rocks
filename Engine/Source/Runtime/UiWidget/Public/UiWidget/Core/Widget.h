@@ -129,36 +129,66 @@ private:
     Result<void> ApplyAccessibility(Element& element, const Text& name, const Text& summary,
                                     AccessibleBehavior behavior, AccessibleBehavior summaryBehavior,
                                     bool allowChildren) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "toolTipText", Notify) Text toolTipText_;
-    ROCKS_PROPERTY(ReadOnly, Name = "toolTipWidget") ObjectRef<Widget> toolTipWidget_;
-    ROCKS_PROPERTY(ReadOnly, Name = "accessibleText") Text accessibleText_;
-    ROCKS_PROPERTY(ReadOnly, Name = "accessibleSummaryText") Text accessibleSummaryText_;
-    ROCKS_PROPERTY(ReadOnly, Name = "accessibleBehavior")
+    ROCKS_PROPERTY(ReadOnly, Name = "toolTipText", Notify, Edit, Category = "Behavior", MultiLine)
+    Text toolTipText_;
+    ROCKS_PROPERTY(ReadOnly, Name = "toolTipWidget", DisplayOnly, Category = "Behavior", Advanced)
+    ObjectRef<Widget> toolTipWidget_;
+    ROCKS_PROPERTY(ReadOnly, Name = "accessibleText", Edit, Category = "Accessibility", MultiLine)
+    Text accessibleText_;
+    ROCKS_PROPERTY(ReadOnly, Name = "accessibleSummaryText", Edit, Category = "Accessibility",
+                   MultiLine, Advanced)
+    Text accessibleSummaryText_;
+    ROCKS_PROPERTY(ReadOnly, Name = "accessibleBehavior", Edit, Category = "Accessibility")
     WidgetAccessibleBehavior accessibleBehavior_ = WidgetAccessibleBehavior::Auto;
-    ROCKS_PROPERTY(ReadOnly, Name = "accessibleSummaryBehavior")
+    ROCKS_PROPERTY(ReadOnly, Name = "accessibleSummaryBehavior", Edit, Category = "Accessibility",
+                   Advanced)
     WidgetAccessibleBehavior accessibleSummaryBehavior_ = WidgetAccessibleBehavior::Auto;
-    ROCKS_PROPERTY(ReadOnly, Name = "childrenAccessible") bool childrenAccessible_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "navLeft") WidgetNavigationRule navLeft_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "navRight") WidgetNavigationRule navRight_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "navUp") WidgetNavigationRule navUp_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "navDown") WidgetNavigationRule navDown_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "navNext") WidgetNavigationRule navNext_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "navPrevious") WidgetNavigationRule navPrevious_ {};
+    ROCKS_PROPERTY(ReadOnly, Name = "childrenAccessible", Edit, Category = "Accessibility",
+                   DisplayName = "Can Children Be Accessible")
+    bool childrenAccessible_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "navUp", Edit, Category = "Navigation", DisplayName = "Up")
+    WidgetNavigationRule navUp_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "navDown", Edit, Category = "Navigation", DisplayName = "Down")
+    WidgetNavigationRule navDown_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "navLeft", Edit, Category = "Navigation", DisplayName = "Left")
+    WidgetNavigationRule navLeft_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "navRight", Edit, Category = "Navigation",
+                   DisplayName = "Right")
+    WidgetNavigationRule navRight_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "navNext", Edit, Category = "Navigation", DisplayName = "Next")
+    WidgetNavigationRule navNext_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "navPrevious", Edit, Category = "Navigation",
+                   DisplayName = "Previous")
+    WidgetNavigationRule navPrevious_{};
     ROCKS_NATIVE() SharedPtr<NavigationHandler> navigationHandler_;
     friend class PanelWidget;
     friend class WidgetTree;
     ROCKS_PROPERTY(ReadOnly, Name = "stableId") Guid stableId_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "slot") ObjectRef<WidgetSlot> slot_;
-    ROCKS_PROPERTY(ReadOnly, Name = "enabled", Notify) bool enabled_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibility", Notify)
+    ROCKS_PROPERTY(ReadOnly, Name = "enabled", Notify, Edit, Category = "Behavior",
+                   DisplayName = "Is Enabled")
+    bool enabled_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "visibility", Notify, Edit, Category = "Behavior")
     WidgetVisibility visibility_ = WidgetVisibility::Visible;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceVolatile", Notify) bool forceVolatile_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "clipping") WidgetClipping clipping_ = WidgetClipping::Inherit;
-    ROCKS_PROPERTY(ReadOnly, Name = "overrideCursor") bool overrideCursor_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "cursor") WidgetMouseCursor cursor_ = WidgetMouseCursor::Arrow;
-    ROCKS_PROPERTY(ReadOnly, Name = "renderTransform") WidgetTransform transform_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "renderPivot") Vec2 renderPivot_ { 0.5f, 0.5f };
-    ROCKS_PROPERTY(ReadOnly, Name = "renderOpacity", Notify) float renderOpacity_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "forceVolatile", Notify, Edit, Category = "Performance",
+                   DisplayName = "Is Volatile")
+    bool forceVolatile_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "clipping", Edit, Category = "Rendering")
+    WidgetClipping clipping_ = WidgetClipping::Inherit;
+    ROCKS_PROPERTY(ReadOnly, Name = "overrideCursor", Edit, Category = "Behavior", InlineToggle)
+    bool overrideCursor_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "cursor", Edit, Category = "Behavior", Advanced,
+                   EnableIf = "overrideCursor")
+    WidgetMouseCursor cursor_ = WidgetMouseCursor::Arrow;
+    ROCKS_PROPERTY(ReadOnly, Name = "renderTransform", Edit, Category = "Render Transform",
+                   DisplayName = "Transform")
+    WidgetTransform transform_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "renderPivot", Edit, Category = "Render Transform",
+                   DisplayName = "Pivot")
+    Vec2 renderPivot_{0.5f, 0.5f};
+    ROCKS_PROPERTY(ReadOnly, Name = "renderOpacity", Notify, Edit, Category = "Rendering", Min = 0,
+                   Max = 1)
+    float renderOpacity_ = 1;
     ROCKS_NATIVE() WeakPtr<Element> cached_;
     ROCKS_NATIVE() bool rebuilding_ = false;
 };

@@ -33,9 +33,10 @@ protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "placement")
+    ROCKS_PROPERTY(ReadOnly, Name = "placement", Edit, Category = "Menu Anchor")
     WidgetMenuPlacement placement_ = WidgetMenuPlacement::Below;
-    ROCKS_PROPERTY(ReadOnly, Name = "fitInWindow") bool fitInWindow_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "fitInWindow", Edit, Category = "Menu Anchor")
+    bool fitInWindow_ = true;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "menuOpenChanged", Params = "isOpen")
     Event<bool> openChanged_;
     ROCKS_NATIVE() MenuAnchor::MenuFactory factory_;

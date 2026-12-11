@@ -366,6 +366,14 @@ void CheckSeparableFrame(const char* label, const ShadingModelSceneReadback& run
     const char* frameName = slot == SubsurfaceTileFrameHalfRes ? "HalfRes" : "FullRes";
     check(tiles.present && tiles.separablePresent,
           "scene I subsurface separable textures render and read back");
+    // 렌더러가 재합성에 view 모드를 넘긴다(32.8.5절 RS9b3c — 직접광 FullRes, 간접광 HalfRes).
+    const rocks::render::SubsurfaceMode expectedMode = tiles.halfRes
+                                                           ? rocks::render::SubsurfaceMode::HalfRes
+                                                           : rocks::render::SubsurfaceMode::FullRes;
+    printf("    %s scene I subsurface %s recombine mode %u\n", label, frameName,
+           static_cast<rocks::uint32>(tiles.recombineMode));
+    check(tiles.recombineMode == expectedMode,
+          "scene I recombine uses the view scattering mode (direct FullRes, indirect HalfRes)");
     if (!tiles.present || !tiles.separablePresent) {
         return;
     }

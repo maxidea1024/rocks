@@ -1,6 +1,6 @@
 ## 46. Widget 편집 메타 이관(CU1f-UI)
 
-- 상태: 개정 4(2026-12-11 — WM1 리뷰 반영: 글 상자·제목 줄 영역 자르기 Inherit, UserWidget·HardwareVisibility SelfHitTestInvisible, ApplyVisibility hook, Visible로 바뀌는 글·스로버·PostBufferUpdate 기록). 개정 3(2026-12-11 — WM1 구현 기록 46.6절, 이름 바뀐 필드 목록 정정, ScrollBox 배치 토글, DynamicEntryBox 자르기). 개정 2(2026-12-11 — 교차검증 반영: 적용 순서 기반 먼저, 기본값은 UE 생성자 값과 예외 표, 터치 방식 enum 따로, 방향·공간 bool도 enum, 가로·세로 정렬 enum 둘, 바이너리·쿠킹 재생성). 개정 1(2026-12-11 — 설계)
+- 상태: 개정 5(2026-12-11 — WM2 구현 기록 46.6절: Widget·UserWidget·slot 기반·Controls 지정자, Text 필드 `MultiLine` 허용, 리뷰 반영: ComboBox 기반 두 필드, CheckBox Help, ExpandableArea 머리 표지 노출 안 함). 개정 4(2026-12-11 — WM1 리뷰 반영: 글 상자·제목 줄 영역 자르기 Inherit, UserWidget·HardwareVisibility SelfHitTestInvisible, ApplyVisibility hook, Visible로 바뀌는 글·스로버·PostBufferUpdate 기록). 개정 3(2026-12-11 — WM1 구현 기록 46.6절, 이름 바뀐 필드 목록 정정, ScrollBox 배치 토글, DynamicEntryBox 자르기). 개정 2(2026-12-11 — 교차검증 반영: 적용 순서 기반 먼저, 기본값은 UE 생성자 값과 예외 표, 터치 방식 enum 따로, 방향·공간 bool도 enum, 가로·세로 정렬 enum 둘, 바이너리·쿠킹 재생성). 개정 1(2026-12-11 — 설계)
 - 관련: [편집 메타](../EditorMetadata/README.ko.md) 4.5절 이관(CU1f), [5장 이관 기록](../EditorMetadata/05-Migration/README.ko.md), 7.3절 (a) 노출·편집 위치, 21.5a절 Widget 층 형식.
 
 UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인다. 이 세 모듈은 UI 세션 몫이다(2026-12-07 CU1f 분담). 근거 표(필드마다 UE 5.8 `UPROPERTY` 파일·행)는 EditorMetadata 5.34절부터 적는다. 필드 주석에는 근거를 적지 않는다(4.5절 원칙).
@@ -144,6 +144,7 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 | 단계 | 상태 |
 |---|---|
 | WM1 | 끝(2026-12-11, 리뷰 반영) |
+| WM2 | 끝(2026-12-11, 리뷰 반영) |
 
 **WM1(2026-12-11)**
 
@@ -173,3 +174,17 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
    - 새 시험 `UiWidget_ConstructorDefaultsKeepClicksReachingButtons`: 패널·Spacer 기본 `SelfHitTestInvisible`, 그림 `Visible`, ScrollBox `ClipToBounds`, 버튼 위에 겹친 빈 패널·Spacer가 클릭을 막지 않음, 맨 위 hit이 버튼 안 그림이어도 버튼이 눌림, 겹친 패널을 `Visible`로 바꾸면 막힘. HardwareVisibility 장치별 가시성은 기존 `UiScreens_ReflectedStackRoutesOnlyActiveActionsAndUpdatesDeviceVisibility`가 확인한다(기반 값 뒤에 자기 값이 들어감).
    - 시험: UiWidget 86·UiScreens 11·UiWorld 10·ToolElements 227 통과. 애니메이션 채널·ShadowBox 시험은 enum 값으로 고쳤다.
    - UiDemo self-test exit 0. 스냅샷 16탭을 WM1 전 것과 화소 비교: Output Log의 시간 글자 외에 모두 같다(리뷰 반영 뒤 다시 확인).
+
+**WM2(2026-12-11)**
+
+1. 지정자: EditorMetadata [5.34절](../EditorMetadata/05-Migration/5.34-UiWidgetCore.ko.md) 표대로 붙였다 — `Widget`(Behavior·Render Transform·Rendering·Performance·Accessibility·Navigation), `WidgetTransform`·`WidgetNavigationRule` 멤버, `UserWidget`, `AlignedWidgetSlot`, Controls(Button·Slider·RadialSlider·InputKeySelector·Throbber·CircularThrobber·ProgressBar·CheckBox·MenuAnchor·Image·ExpandableArea·ComboBox 셋). 이벤트·장부 필드·스타일 세트는 노출하지 않는다.
+2. 탐색 필드 선언 순서를 UE `UWidgetNavigation`과 같게(Up·Down·Left·Right·Next·Previous) 바꿨다. 표시 순서가 선언 순서이고(EditorMetadata 2.2절), 리플렉션 ID는 이름으로 잇기 때문에 저장 형식은 그대로다.
+3. MetaCompiler: `MultiLine`이 표시 문구 `Text` 필드와 그 배열도 받는다(RMC3408 검증 — EditorMetadata 2.2절 조건 "값 종류가 생기면"이 리플렉션 B9l로 충족). `toolTipText`·`accessibleText`·`accessibleSummaryText`가 UE처럼 여러 줄이다. 시험 `Meta.EditorMultiLineAcceptsStringAndText`(String·Text·`Array<Text>`).
+4. 확인: EngineTests 빌드(메타 컴파일·생성 코드 컴파일), `Meta.Editor` 시험 27, UiWidget 시험 86 통과. Widget 필드는 `ReadOnly`라 지금 Inspector에는 표시 전용이다(46.3절 1항).
+5. Inspector·PropertyGrid는 아직 `MultiLine` 플래그를 읽지 않는다(String 필드도 같다). 여러 줄 입력 행은 Strata Inspector 몫이다(ST6).
+6. 리뷰 반영(Medium 1·Low 6)
+   - `ComboBoxWidgetBase`의 `selectedIndex`(Content, `Min = -1`, Help — UE는 값 `SelectedOption`, Rocks는 index)와 `maxListHeight`(Content, `Advanced`, `Min = 0, ExclusiveMin`)를 노출했다. 5.34절 "Rocks에 없는 UE 필드"에서 뺐다.
+   - `ExpandableAreaSlot::header`는 역할 표지라 노출하지 않는다(UE `HeaderContent`·`BodyContent`도 `UPROPERTY()`) — 5.34절에 적었다.
+   - CheckBox `indeterminate`에 둘 다 켜면 이긴다는 Help, 스로버 `animating` Help를 동사 문장으로 고쳤다.
+   - 지정자가 길어져 다음 줄로 넘어간 색·벡터 초기화를 clang-format이 원소마다 나누던 것을 `{1, 1, 1, 1}` 철자로 한 줄에 두었다.
+   - `Meta.EditorSpecifierFieldKinds`에 `Name` 필드의 `MultiLine` 거부를 더했다. WidgetTransform 행 번호를 `UPROPERTY` 줄로 고쳤다.

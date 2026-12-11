@@ -25,10 +25,12 @@ protected:
 
 private:
     friend class PanelWidget;
-    ROCKS_PROPERTY(ReadOnly, Name = "padding") Vec4 padding_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "horizontal")
+    ROCKS_PROPERTY(ReadOnly, Name = "padding", Edit, Category = "Layout") Vec4 padding_ {};
+    ROCKS_PROPERTY(ReadOnly, Name = "horizontal", Edit, Category = "Layout",
+                   DisplayName = "Horizontal Alignment")
     WidgetHorizontalAlignment horizontal_ = WidgetHorizontalAlignment::Fill;
-    ROCKS_PROPERTY(ReadOnly, Name = "vertical")
+    ROCKS_PROPERTY(ReadOnly, Name = "vertical", Edit, Category = "Layout",
+                   DisplayName = "Vertical Alignment")
     WidgetVerticalAlignment vertical_ = WidgetVerticalAlignment::Fill;
 };
 } // namespace rocks::ui
