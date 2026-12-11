@@ -9,7 +9,8 @@
 // 노드 기준과 다른 행(값·struct·struct 멤버·배열 머리, 원소 행은 되돌리기 없음), 되돌리기
 // Transaction 하나와 제목·undo, 여러 대상 중 다른 대상만 쓰기, 원소 수가 바뀐 되돌리기의 다시 짓기,
 // Show Only Modified 보이는 행, 단일 값 복사·붙여넣기(가짜 클립보드 — 정수·실수·enum·공백 다듬기,
-// 섞인 값·struct·읽기 전용·클립보드 없음 거짓, 형식 오류는 쓰지 않음).
+// 섞인 값·struct·읽기 전용·클립보드 없음 거짓, 형식 오류는 쓰지 않음), 다름·되돌리기 hook(31장
+// ST5g2).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -82,6 +83,47 @@ bool Differs(InspectorSource& source, StringView row) noexcept {
 editor::CommandHeader UndoHeader(Fixture& fixture) noexcept {
     return editor::CommandHeader{.document = fixture.document->Id()};
 }
+
+// 시험 hook이다(31장 STD132): speed 필드만 differ일 때 다르고, 되돌리기는 대상들의 speed를 3으로
+// 쓰고 다름을 끈다(fail이면 아무것도 하지 않고 실패한다).
+class FakeDefaults final : public editor::InspectorDefaultsProvider {
+public:
+    explicit FakeDefaults(Fixture& fixture) noexcept : fixture_(fixture) {
+    }
+
+    bool Differs(ObjectHandle, const PropertyPath& path) noexcept override {
+        return differ && speed != nullptr && path.steps.Size() == 1 &&
+               path.steps[0].fieldId == speed->id;
+    }
+
+    Result<void> Reset(Span<const ObjectHandle> targets,
+                       const PropertyPath& path) noexcept override {
+        ++resets;
+        lastTargets = targets.Size();
+        lastSteps = path.steps.Size();
+        if (fail) {
+            return Result<void>::Failure(ErrorCode::PermissionDenied);
+        }
+
+        for (const ObjectHandle target : targets) {
+            fixture_.WithProbe(target,
+                               [](InspectorProbeComponent& value) noexcept { value.speed = 3; });
+        }
+
+        differ = false;
+        return Result<void>::Success();
+    }
+
+    const FieldSchema* speed = nullptr;
+    bool differ = false;
+    bool fail = false;
+    uint32 resets = 0;
+    usize lastTargets = 0;
+    usize lastSteps = 0;
+
+private:
+    Fixture& fixture_;
+};
 
 } // namespace
 
@@ -203,6 +245,78 @@ TEST(InspectorDefaults_ShowOnlyModified) {
     CHECK(!grid.IsItemVisible(brightness));
     REQUIRE(grid.SetViewOptions({.showOnlyModified = false}).IsOk());
     CHECK(grid.IsItemVisible(brightness));
+}
+
+// 다름·되돌리기 hook(31장 STD132 — 설정 화면): hook이 있으면 다름은 hook이 정하고(기준 객체와
+// 견주지 않는다 — 기준과 다른 값도 hook이 같다면 같다), 되돌리기는 hook Reset 하나(편집 명령 없음)
+// 뒤 다시 읽기다. 같은 행·hook 실패는 쓰지 않는다. InspectorViewArgs::defaults가 원본에 닿아 Show
+// Only Modified도 hook 다름을 쓴다.
+TEST(InspectorDefaults_Provider) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    fixture.WithProbe(probe, [](InspectorProbeComponent& value) noexcept {
+        value.speed = 7;
+        value.brightness = 0.25f;
+    });
+
+    FakeDefaults defaults(fixture);
+    InspectorSource source(fixture.allocator);
+    source.SetDefaultsProvider(&defaults);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    defaults.speed = source.Handle(source.FindKey(SpeedRow)).Field();
+    REQUIRE(defaults.speed != nullptr);
+    source.ReadValues();
+    CHECK(!Differs(source, SpeedRow));
+    CHECK(!Differs(source, BrightnessRow));
+
+    defaults.differ = true;
+    source.ReadValues();
+    CHECK(Differs(source, SpeedRow));
+    CHECK(!Differs(source, BrightnessRow));
+    CHECK(!Differs(source, RangeRow));
+
+    // 같은 행은 hook을 부르지 않는다.
+    source.OnResetToDefault(source.FindKey(BrightnessRow));
+    CHECK(defaults.resets == 0u);
+
+    // hook 실패는 값을 두고 다름도 그대로다.
+    defaults.fail = true;
+    source.OnResetToDefault(source.FindKey(SpeedRow));
+    CHECK(defaults.resets == 1u);
+    CHECK(Speed(fixture, probe) == 7);
+    CHECK(Differs(source, SpeedRow));
+
+    defaults.fail = false;
+    source.OnResetToDefault(source.FindKey(SpeedRow));
+    CHECK(defaults.resets == 2u);
+    CHECK(defaults.lastTargets == 1u);
+    CHECK(defaults.lastSteps == 1u);
+    CHECK(Speed(fixture, probe) == 3);
+    CHECK(!Differs(source, SpeedRow));
+    CHECK(fixture.History().UndoCount() == 0u);
+
+    // 화면 인자로 준 hook도 같다(Show Only Modified는 hook 다름만 보인다).
+    InspectorValueEditors editors(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultValueEditors(editors).IsOk());
+    auto shaper = SharedPtr<InspectorTestShaper>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(shaper.IsOk());
+    auto made = SharedPtr<InspectorView>::TryMake(fixture.allocator, fixture.allocator,
+                                                  shaper.Value(), FakePlatform);
+    REQUIRE(made.IsOk());
+    InspectorView& view = *made.Value();
+    REQUIRE(view.Initialize({.editors = &editors, .defaults = &defaults}).IsOk());
+    fixture.WithProbe(probe, [](InspectorProbeComponent& value) noexcept { value.speed = 9; });
+    defaults.differ = true;
+    REQUIRE(view.SetTargets(fixture.Targets(one)).IsOk());
+    ui::PropertyGrid& grid = *view.Grid();
+    const uint64 speed = view.FindField(SpeedRow).Key();
+    const uint64 brightness = view.FindField(BrightnessRow).Key();
+    REQUIRE(grid.SetViewOptions({.showOnlyModified = true}).IsOk());
+    CHECK(grid.IsItemVisible(speed));
+    CHECK(!grid.IsItemVisible(brightness));
 }
 
 TEST(InspectorDefaults_CopyPaste) {

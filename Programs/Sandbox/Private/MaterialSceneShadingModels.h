@@ -183,10 +183,13 @@ inline constexpr float SubsurfaceTileTestThreshold = 0.95f;
 // 반영).
 inline constexpr float SubsurfaceTileHalfResThreshold = 0.99f;
 
-// 산란 타일 분류 하나의 readback이다(GPU 버퍼 그대로 — R32Uint).
+// 산란 타일 분류 하나의 readback이다(GPU 버퍼 그대로 — R32Uint). setup·분리형(32.8.4절 RS9b3b)의
+// 입력 깊이(장면 extent float device Z)와 결과 셋(산란 extent RGBA16Float), 그 프레임의 설정도
+// 둔다.
 struct SubsurfaceTileReadback {
     explicit SubsurfaceTileReadback(rocks::Allocator& allocator) noexcept
-        : flags(allocator), lists(allocator), counts(allocator), dispatch(allocator) {
+        : flags(allocator), lists(allocator), counts(allocator), dispatch(allocator),
+          depth(allocator), setup(allocator), subpassOne(allocator), subpassTwo(allocator) {
     }
 
     bool present = false;
@@ -197,6 +200,16 @@ struct SubsurfaceTileReadback {
     rocks::Array<rocks::uint32> lists;
     rocks::Array<rocks::uint32> counts;
     rocks::Array<rocks::uint32> dispatch;
+    bool separablePresent = false;
+    // 그 프레임 Deferred view의 산란 배율(ViewDesc::subsurfaceScale)이다.
+    float subsurfaceScale = 1.0f;
+    rocks::uint32 frameIndexMod8 = 0;
+    rocks::uint32 sampleSet = 0;
+    bool bilinear = true;
+    rocks::Array<rocks::uint8> depth;
+    rocks::Array<rocks::uint8> setup;
+    rocks::Array<rocks::uint8> subpassOne;
+    rocks::Array<rocks::uint8> subpassTwo;
 };
 
 // 장면 G 실행 하나(depth prepass 켬)의 readback이다. 색은 RGBA16Float, GBuffer B·D는

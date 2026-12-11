@@ -183,6 +183,7 @@ constexpr PreludeMember Members[] = {
     {"TagSet", "Add", F::Method, "(tag: Tag)"},
     {"TagSet", "Remove", F::Method, "(tag: Tag)"},
 
+    {"InputAction", "Find", F::Static, "(name: string): InputAction?"},
     {"InputAction", "Value", F::Property, "vec3"},
     {"InputAction", "Started", F::Event, ""},
     {"InputAction", "Triggered", F::Event, ""},

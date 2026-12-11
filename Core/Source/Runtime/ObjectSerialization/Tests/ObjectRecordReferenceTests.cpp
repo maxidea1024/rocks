@@ -1051,4 +1051,365 @@ TEST(ObjectRecord_ScanWireNumbersOpaqueAndErrors) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+namespace {
+
+// 자리 걷기가 본 자리 하나의 사본이다.
+struct SeenSlot {
+    uint32 number = 0;
+    PathStep steps[MaxPropertyPathSteps]{};
+    usize count = 0;
+    bool weak = false;
+    bool addressable = false;
+};
+
+// 자리 걷기 기록이다(fail이면 첫 자리에서 그 오류를 돌려준다).
+struct SlotLog {
+    static constexpr usize Capacity = 32;
+    SeenSlot slots[Capacity]{};
+    usize size = 0;
+    ErrorCode fail = ErrorCode::None;
+};
+
+Result<void> RecordSlot(const ReferenceSlotInfo& slot, void* user) noexcept {
+    SlotLog& log = *static_cast<SlotLog*>(user);
+    if (log.fail != ErrorCode::None) {
+        return Result<void>::Failure(log.fail);
+    }
+
+    if (log.size == SlotLog::Capacity || slot.path.Size() > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    SeenSlot& seen = log.slots[log.size++];
+    seen.number = slot.number;
+    seen.count = slot.path.Size();
+    for (usize index = 0; index < slot.path.Size(); ++index) {
+        seen.steps[index] = slot.path[index];
+    }
+
+    seen.weak = slot.weak;
+    seen.addressable = slot.addressable;
+    return Result<void>::Success();
+}
+
+// 기대 단계다(index < 0이면 Index selector 없음).
+struct WantStep {
+    Guid field;
+    int32 index = -1;
+};
+
+bool SameSteps(const SeenSlot& seen, Span<const WantStep> want) noexcept {
+    if (seen.count != want.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < want.Size(); ++index) {
+        const PathStep& step = seen.steps[index];
+        const bool indexed = want[index].index >= 0;
+        if (!(step.fieldId == want[index].field) ||
+            (step.selector == PathSelector::Index) != indexed ||
+            (indexed && step.index != static_cast<uint32>(want[index].index))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// want 경로의 자리를 찾는다(없으면 null).
+const SeenSlot* FindSeen(const SlotLog& log, Span<const WantStep> want) noexcept {
+    for (usize index = 0; index < log.size; ++index) {
+        if (SameSteps(log.slots[index], want)) {
+            return &log.slots[index];
+        }
+    }
+
+    return nullptr;
+}
+
+// 자리 하나가 번호·weak·addressable과 함께 있는지다.
+bool HasSlot(const SlotLog& log, Span<const WantStep> want, uint32 number, bool weak,
+             bool addressable) noexcept {
+    const SeenSlot* seen = FindSeen(log, want);
+    return seen != nullptr && seen->number == number && seen->weak == weak &&
+           seen->addressable == addressable;
+}
+
+} // namespace
+
+// Record 입구 자리 걷기: 참조 자리마다 번호·필드 경로(struct 멤버, 배열 원소 Index)·weak을 내고
+// byte는 그대로다. Map 값 자리는 addressable이 거짓이다(첫 매기기 — t0 1, t1 2, t2 3).
+TEST(ObjectRecord_VisitRecordReferenceSlotsWalksRecord) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        REQUIRE(fixture.FillHolder());
+        const Numbering first = NumberingOf(fixture.targets, FirstOrder);
+        auto record = Encode(fixture, fixture.holder.Handle(), first);
+        REQUIRE(record);
+        Array<uint8> copy(allocator);
+        REQUIRE(copy.TryAppend(record.Value().View()));
+        SlotLog log;
+        auto visited =
+            VisitRecordReferenceSlots(allocator, fixture.types, copy.View(), &RecordSlot, &log);
+        REQUIRE(visited);
+        CHECK(visited.Value().changed == 0);
+        CHECK(visited.Value().unknownMembers == 0);
+        CHECK(SameBytes(copy.View(), record.Value().View()));
+        // RewriteReferencesAllPositions와 같은 16자리다.
+        constexpr usize References = 16;
+        CHECK(log.size == References);
+
+        const TypeSchema& holder = GeneratedType<AssignHolder>::Schema();
+        const TypeSchema& bundle = GeneratedType<AssignBundle>::Schema();
+        const TypeSchema& mixed = GeneratedType<AssignMixed>::Schema();
+        const Guid link = FieldIdOf(mixed, "link");
+        const WantStep next[] = {{FieldIdOf(holder, "next")}};
+        const WantStep peer[] = {{FieldIdOf(holder, "peer")}};
+        const WantStep mixedLink[] = {{FieldIdOf(holder, "mixed")}, {link}};
+        const WantStep slot1[] = {{FieldIdOf(holder, "slots"), 1}};
+        const WantStep item1[] = {{FieldIdOf(holder, "items"), 1}, {link}};
+        const WantStep group2[] = {{FieldIdOf(holder, "group"), 2}};
+        const WantStep lead[] = {{FieldIdOf(holder, "bundle")}, {FieldIdOf(bundle, "lead")}};
+        const WantStep crew0[] = {{FieldIdOf(holder, "bundle")}, {FieldIdOf(bundle, "crew"), 0}};
+        const WantStep part0[] = {
+            {FieldIdOf(holder, "bundle")}, {FieldIdOf(bundle, "parts"), 0}, {link}};
+        CHECK(HasSlot(log, Span<const WantStep>(next), 1, false, true));
+        CHECK(HasSlot(log, Span<const WantStep>(peer), 2, true, true));
+        CHECK(HasSlot(log, Span<const WantStep>(mixedLink), 3, false, true));
+        CHECK(HasSlot(log, Span<const WantStep>(slot1), 1, false, true));
+        CHECK(HasSlot(log, Span<const WantStep>(item1), 3, false, true));
+        CHECK(HasSlot(log, Span<const WantStep>(group2), 3, false, true));
+        CHECK(HasSlot(log, Span<const WantStep>(lead), 2, false, true));
+        CHECK(HasSlot(log, Span<const WantStep>(crew0), 3, false, true));
+        CHECK(HasSlot(log, Span<const WantStep>(part0), 1, false, true));
+
+        // named(Map 값 둘 — a t2, b t0)는 단계가 named 하나이고 addressable이 거짓이다.
+        const WantStep named[] = {{FieldIdOf(holder, "named")}};
+        usize mapSlots = 0;
+        for (usize index = 0; index < log.size; ++index) {
+            if (SameSteps(log.slots[index], Span<const WantStep>(named))) {
+                ++mapSlots;
+                CHECK(!log.slots[index].addressable);
+            } else {
+                CHECK(log.slots[index].addressable);
+            }
+        }
+
+        CHECK(mapSlots == 2);
+
+        // visit null은 InvalidArgument, visit 오류는 그대로다.
+        CHECK(VisitRecordReferenceSlots(allocator, fixture.types, copy.View(), nullptr, nullptr)
+                  .Error() == ErrorCode::InvalidArgument);
+        SlotLog failing;
+        failing.fail = ErrorCode::Overflow;
+        CHECK(
+            VisitRecordReferenceSlots(allocator, fixture.types, copy.View(), &RecordSlot, &failing)
+                .Error() == ErrorCode::Overflow);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 단위 입구 자리 걷기: 경로는 단위 경로부터 시작한다(struct 멤버 단위·struct 통째 단위). MapValue
+// 단위의 자리는 addressable이 거짓이다.
+TEST(ObjectRecord_VisitUnitReferenceSlotsReportsPaths) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        REQUIRE(fixture.FillHolder());
+        auto lease = fixture.types.Acquire(TypeIdOf<AssignHolder>());
+        REQUIRE(lease);
+        const Numbering first = NumberingOf(fixture.targets, FirstOrder);
+        auto record = Encode(fixture, fixture.holder.Handle(), first);
+        REQUIRE(record);
+
+        const TypeSchema& holder = GeneratedType<AssignHolder>::Schema();
+        const TypeSchema& bundle = GeneratedType<AssignBundle>::Schema();
+        const Guid link = FieldIdOf(GeneratedType<AssignMixed>::Schema(), "link");
+        const Guid bundleField = FieldIdOf(holder, "bundle");
+        const Guid leadField = FieldIdOf(bundle, "lead");
+
+        // bundle 통째: lead·crew[0]·parts[0].link 셋이다.
+        {
+            uint32 wire = 0;
+            Array<uint8> unit(allocator);
+            REQUIRE(CopyUnit(allocator, record.Value().View(), Span<const Guid>(&bundleField, 1),
+                             wire, unit));
+            SlotLog log;
+            auto visited = VisitUnitReferenceSlots(
+                allocator, fixture.types, lease.Value(), Span<const Guid>(&bundleField, 1),
+                ReferenceUnitSlot::Whole, wire, unit.View(), &RecordSlot, &log);
+            REQUIRE(visited);
+            CHECK(log.size == 3);
+            const WantStep lead[] = {{bundleField}, {leadField}};
+            const WantStep crew0[] = {{bundleField}, {FieldIdOf(bundle, "crew"), 0}};
+            const WantStep part0[] = {{bundleField}, {FieldIdOf(bundle, "parts"), 0}, {link}};
+            CHECK(HasSlot(log, Span<const WantStep>(lead), 2, false, true));
+            CHECK(HasSlot(log, Span<const WantStep>(crew0), 3, false, true));
+            CHECK(HasSlot(log, Span<const WantStep>(part0), 1, false, true));
+        }
+
+        // struct 멤버 단위(bundle.lead): 경로는 단위 경로 그대로다.
+        {
+            const Guid path[] = {bundleField, leadField};
+            uint32 wire = 0;
+            Array<uint8> unit(allocator);
+            REQUIRE(CopyUnit(allocator, record.Value().View(), Span<const Guid>(path), wire, unit));
+            SlotLog log;
+            auto visited = VisitUnitReferenceSlots(allocator, fixture.types, lease.Value(),
+                                                   Span<const Guid>(path), ReferenceUnitSlot::Whole,
+                                                   wire, unit.View(), &RecordSlot, &log);
+            REQUIRE(visited);
+            const WantStep lead[] = {{bundleField}, {leadField}};
+            CHECK(log.size == 1);
+            CHECK(HasSlot(log, Span<const WantStep>(lead), 2, false, true));
+        }
+
+        // Map 값 칸 하나(named의 값 — U32 번호 2).
+        {
+            const Guid named = FieldIdOf(holder, "named");
+            const uint8 value[] = {2, 0, 0, 0};
+            SlotLog log;
+            auto visited = VisitUnitReferenceSlots(allocator, fixture.types, lease.Value(),
+                                                   Span<const Guid>(&named, 1),
+                                                   ReferenceUnitSlot::MapValue, Wire(WireType::U32),
+                                                   Span<const uint8>(value), &RecordSlot, &log);
+            REQUIRE(visited);
+            const WantStep step[] = {{named}};
+            CHECK(log.size == 1);
+            CHECK(HasSlot(log, Span<const WantStep>(step), 2, false, false));
+        }
+
+        // 인자 오류: visit null·빈 경로 InvalidArgument, 없는 단계 NotFound.
+        const Guid missing{0x1234, 0x5678};
+        const uint8 empty[] = {0, 0, 0, 0};
+        CHECK(VisitUnitReferenceSlots(allocator, fixture.types, lease.Value(),
+                                      Span<const Guid>(&bundleField, 1), ReferenceUnitSlot::Whole,
+                                      Wire(WireType::U32), Span<const uint8>(empty), nullptr,
+                                      nullptr)
+                  .Error() == ErrorCode::InvalidArgument);
+        SlotLog log;
+        CHECK(VisitUnitReferenceSlots(allocator, fixture.types, lease.Value(), Span<const Guid>(),
+                                      ReferenceUnitSlot::Whole, Wire(WireType::U32),
+                                      Span<const uint8>(empty), &RecordSlot, &log)
+                  .Error() == ErrorCode::InvalidArgument);
+        CHECK(VisitUnitReferenceSlots(allocator, fixture.types, lease.Value(),
+                                      Span<const Guid>(&missing, 1), ReferenceUnitSlot::Whole,
+                                      Wire(WireType::U32), Span<const uint8>(empty), &RecordSlot,
+                                      &log)
+                  .Error() == ErrorCode::NotFound);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 다시 찾을 수 없는 자리: Optional 안·Map 값 struct·InstancedStruct 안(필드·배열 원소)·이벤트
+// 바인딩 대상은 addressable이 거짓이다. struct 정적 배열 원소 멤버는 참이다.
+TEST(ObjectRecord_VisitReferenceSlotsMapAndInstancedNotAddressable) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        ObjectRegistry& registry = fixture.registry;
+        RootRef<WeakTarget> targets[TargetCount];
+        for (RootRef<WeakTarget>& target : targets) {
+            auto made = registry.NewObject<WeakTarget>(fixture.access, TypeIdOf<WeakTarget>());
+            REQUIRE(made);
+            target = Move(made.Value());
+        }
+
+        auto made = registry.NewObject<WeakNestHolder>(fixture.access, TypeIdOf<WeakNestHolder>());
+        REQUIRE(made);
+        RootRef<WeakNestHolder> nest = Move(made.Value());
+        {
+            auto view = registry.ResolveForWrite<WeakNestHolder>(fixture.access, nest.Handle());
+            REQUIRE(view);
+            WeakNestHolder& value = *view.Value().Get().Value();
+            Allocator& objects = registry.ObjectAllocator();
+            const auto link = [&targets](usize index) noexcept {
+                WeakLink built;
+                built.target = WeakObjectRef<WeakTarget>(targets[index].Handle());
+                return built;
+            };
+
+            value.maybe.Emplace(link(0));
+            Put(value.byKey, MakeString(objects, "a"), link(1));
+            REQUIRE(value.boxed.Emplace<WeakLink>(fixture.types, objects));
+            *value.boxed.Get<WeakLink>() = link(2);
+            REQUIRE(value.boxes.TryEmplaceBack());
+            REQUIRE(value.boxes[0].Emplace<WeakLink>(fixture.types, objects));
+            *value.boxes[0].Get<WeakLink>() = link(0);
+            value.pair[1] = link(1);
+        }
+
+        const Numbering first = NumberingOf(targets, FirstOrder);
+        auto record = Encode(fixture, nest.Handle(), first);
+        REQUIRE(record);
+        SlotLog log;
+        auto visited = VisitRecordReferenceSlots(allocator, fixture.types, record.Value().View(),
+                                                 &RecordSlot, &log);
+        REQUIRE(visited);
+        // maybe·byKey·boxed·boxes 하나씩, pair[1] 하나다.
+        CHECK(log.size == 5);
+        const TypeSchema& schema = GeneratedType<WeakNestHolder>::Schema();
+        const Guid target = FieldIdOf(GeneratedType<WeakLink>::Schema(), "target");
+        const WantStep pair1[] = {{FieldIdOf(schema, "pair"), 1}, {target}};
+        CHECK(HasSlot(log, Span<const WantStep>(pair1), 2, true, true));
+        usize hidden = 0;
+        for (usize index = 0; index < log.size; ++index) {
+            CHECK(log.slots[index].weak);
+            if (!log.slots[index].addressable) {
+                ++hidden;
+            }
+        }
+
+        CHECK(hidden == 4);
+        nest = RootRef<WeakNestHolder>();
+        for (RootRef<WeakTarget>& entry : targets) {
+            entry = RootRef<WeakTarget>();
+        }
+
+        // 이벤트 바인딩 대상(events 참 Record): weak 아님·addressable 거짓.
+        auto publisher =
+            registry.NewObject<EventPublisher>(fixture.access, TypeIdOf<EventPublisher>());
+        REQUIRE(publisher);
+        fixture.publisher = Move(publisher.Value());
+        auto listener = registry.NewObject<CallTarget>(fixture.access, TypeIdOf<CallTarget>(),
+                                                       fixture.publisher.Handle(), "listener");
+        REQUIRE(listener);
+        fixture.listener = Move(listener.Value());
+        auto add = fixture.types.FindFunctionByName(TypeIdOf<CallTarget>(), "Add");
+        REQUIRE(add);
+        {
+            auto view = registry.ResolveForWrite<EventPublisher>(fixture.access,
+                                                                 fixture.publisher.Handle());
+            REQUIRE(view);
+            REQUIRE(view.Value().Get().Value()->changed.TryBind(
+                registry, fixture.access, fixture.listener.Handle(), add.Value().Schema().id));
+        }
+
+        const auto number = [](ObjectHandle, bool, void*) noexcept {
+            return Result<uint32>::Success(1u);
+        };
+        ObjectRecordOptions options;
+        options.events = true;
+        auto events = EncodeObjectRecord(allocator, registry, fixture.access,
+                                         fixture.publisher.Handle(), {number, nullptr}, options);
+        REQUIRE(events);
+        SlotLog bindings;
+        auto walked = VisitRecordReferenceSlots(allocator, fixture.types, events.Value().View(),
+                                                &RecordSlot, &bindings);
+        REQUIRE(walked);
+        REQUIRE(bindings.size == 1);
+        CHECK(bindings.slots[0].number == 1);
+        CHECK(!bindings.slots[0].weak);
+        CHECK(!bindings.slots[0].addressable);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace object_record_reference_tests_file

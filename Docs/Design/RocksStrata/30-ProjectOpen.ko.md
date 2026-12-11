@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 11(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3·ST7b2·ST7d 구현).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 15(2026-12-11 — ST7a–ST7e 구현, 템플릿 World 타입은 30.7절 후속).
 
 ### 30.1 확인한 사실
 
@@ -217,13 +217,79 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - 저장소 `RecentProjects`: 읽기·추가·빼기를 맡는다. 원자적 쓰기, 형식 `{ "version": 1, "projects": [{ "path", "openedUtc" }] }`, 모르는 키는 Warning과 함께 버린다.
    - 열기에 성공한 프로젝트(셸 첫 프레임 뒤)를 맨 앞에 넣는다.
    - 패널 행은 이름·경로·마지막 연 때를 보인다. 두 번 누르기 = 열기다.
-   - 다시 띄우기는 `platform::Process`로 자기 실행 파일을 `<기술자 경로>`와 표시용이 아닌 원래 옵션(`--d3d12` 등 그래픽 선택)으로 띄운다. 그 뒤 셸 닫기 요청(저장 묻기 포함 — 19장)으로 간다. 저장을 취소하면 띄운 프로세스가 없게 순서를 묻기 → 띄우기 → 닫기로 둔다.
+   - 다시 띄우기는 분리 실행 `LaunchDetachedProcess`(ST7d1)로 자기 실행 파일을 `<기술자 경로>`와 표시용이 아닌 원래 옵션(`--d3d12` 등 그래픽 선택)으로 띄운다. 그 뒤 셸 닫기 요청(저장 묻기 포함 — 19장)으로 간다. 저장을 취소하면 띄운 프로세스가 없게 순서를 묻기 → 띄우기 → 닫기로 둔다.
+   - 착수 확인(개정 12) — 세 커밋으로 나눈다.
+     - **ST7c1 저장소.** `RecentProjects`(EditorFramework 비공개 `Projects/`, 순수 데이터 — UI 없음)다.
+       - 항목은 `{path, openedUtc}`이다. path는 절대 기술자 경로, 구분자 '/'다. openedUtc는 `DateTime`이고 파일에는 ISO 8601 UTC 문자열로 쓴다.
+       - `Load(filePath)`: 파일이 없으면 빈 목록으로 성공한다. JSON 오류·`version`이 1이 아님·`projects`가 배열이 아님은 Warning과 함께 원본을 `RecentProjects.rejected.json`으로 남기고 빈 목록으로 시작한다(배치 파일과 같은 규칙 — 20장). 모르는 키는 Warning 한 줄과 함께 버린다. 항목 하나가 틀리면(경로가 빔·상대·시각 형식) 그 항목만 Warning과 함께 버린다. 상한을 넘는 항목은 뒤를 버린다(Warning).
+       - `Add(path, openedUtc)`: 같은 경로가 있으면 빼고 맨 앞에 넣는다. 상한 `MaxRecentProjects = 20`을 넘으면 맨 뒤를 버린다. 경로 비교는 byte 비교다(Windows 드라이브 문자만 대소문자 무시 — `Path::IsUnder`와 같은 규칙).
+       - `Remove(path)`: 있으면 빼고 참이다.
+       - `Save()`: 원자적 쓰기(`WriteFileAtomically`)다. 들여 쓴 JSON이다.
+       - 없는 경로(파일 없음)는 저장소가 판단하지 않는다. 화면이 그릴 때 본다(흐리게, 열기 꺼짐).
+       - 파일 위치는 `<UserData>/RocksStrata/RecentProjects.json`이다. 사람 없는 실행(self-test·snapshot)은 사용자 파일을 읽지도 쓰지도 않는다(STD36과 같다). self-test는 자기 임시 파일로 저장소를 시험한다.
+     - **ST7c2 다시 띄우기.** `ShellProjectSwitch`(셸 비공개)다.
+       - `EditorShellArgs`는 늘 `executablePath`·`launchArguments`(Launch `ProcessCommandLine` 그대로)와 `projectName`을 싣는다. `ShellProjectRebuild`의 실행 파일·인자 칸은 이리로 옮긴다(하위 호환 없음).
+       - 인자 짓기는 순수 함수 `BuildProjectSwitchArguments`다. `--`로 시작하는 원래 인자를 순서대로 두고 기술자 경로 하나를 끝에 더한다. 원래 위치 인자(지금 프로젝트)는 뺀다. Launch는 `--`로 시작하지 않는 인자를 프로젝트로 읽기 때문이다(옵션 값은 `--키=값` 한 칸이다).
+       - `SwitchTo(path)`의 순서는 다음과 같다.
+         - 기술자 파일이 없으면 Warning과 알림만 남긴다.
+         - 지금 프로젝트와 같으면 Info만 남긴다.
+         - 그 밖에는 레벨 저장 물음(`ShellLevels::ConfirmSwitch` — 묻고 고르면 나가기 확인을 세운다)을 거친다. 이어서 분리 실행하고, 성공하면 셸 닫기를 요청한다(열린 모달을 먼저 닫는다 — ST7d3과 같은 도움 함수).
+         - 분리 실행이 실패하면 Error와 알림을 남기고 셸은 그대로다.
+       - 최근 목록 넣기: 프로젝트 모듈이 붙었거나(`Attached`) 모듈 없는 프로젝트가 열리면 셸 첫 프레임 뒤 맨 앞에 넣고 저장한다. 실패는 Warning이다. 모듈 적재가 실패한 실행은 넣지 않는다. 다시 빌드 뒤 다시 띄운 실행이 넣는다.
+     - **ST7c3 패널·메뉴.**
+       - `Projects` 패널(id `Projects`)이다. 위는 최근 목록(ListView)이다. 행은 이름(기술자 이름), 경로, 마지막 연 때(지역 시각 `yyyy-mm-dd hh:mm`)다. 없는 경로의 행은 흐리다.
+       - 아래 단추는 Open(고른 행이 있고 경로가 있을 때), Browse...(`.rocksproject` 파일 대화상자), Remove from List(고른 행이 있을 때)다.
+       - 두 번 누르기와 Enter는 Open과 같다. 처음 고른 행은 첫 행이다(키보드만으로 열 수 있다).
+       - 지금 연 프로젝트의 행은 "(open)" 표지가 붙고 Open이 꺼진다.
+       - 엔진 전용 시작(프로젝트 인자 없음, 사람 실행)은 패널을 연다.
+       - File 메뉴: "Open Project..."(Browse와 같음)와 하위 메뉴 "Recent Projects"를 더한다. 하위 메뉴는 동적 묶음이다. 항목은 최근 순 전부이고, 없는 경로·지금 프로젝트는 꺼진다. 목록이 비면 꺼진 "No Recent Projects" 한 줄이다.
+       - self-test: 임시 파일 저장소에 항목 셋(self-test 프로젝트, 없는 경로, 다른 있는 경로)을 넣고 패널 본체를 짓는다. 행 수, 흐린 행, 단추 켜짐, 메뉴 항목 켜짐을 본다. 패널 캡처는 `ProjectsPanel.ppm`이다. 다시 띄우기 자체는 시험하지 않는다(인자 짓기는 단위 시험, 실행은 완료 확인).
+       - EditorFramework 비공개 의존에 `DesktopDialogs`를 더한다.
+   - 구현 확인(개정 13) — 착수 확인과 달라진 점이다.
+     - `RecentProjects::Load`는 파일이 아니라 폴더를 받는다(파일 이름은 저장소가 정한다). 기술자 이름은 `RecentProjects::NameOf`(마지막 '/' 뒤, `.rocksproject` 뺌) 하나로 패널·메뉴가 같이 쓴다.
+     - 저장 물음은 `ShellLevels::ConfirmDiscard`(공개로 돌림)를 그대로 쓰고, 고른 뒤 `ConfirmExit`로 나가기 확인을 세운다. 따로 `ConfirmSwitch`를 두지 않았다.
+     - 마지막 연 때는 UTC로 `yyyy-mm-dd hh:mm UTC`다. 지역 시각 변환 API가 아직 없다(Core `DateTime`은 UTC만). 지역 시각 표시는 시간대 API가 생길 때 바꾼다.
+     - 엔진 전용 시작 판정은 "사람 실행이고 프로젝트 폴더가 비었음"이다. 저장 배치가 패널을 이미 열었으면 그대로 둔다. 최근 목록에 넣은 뒤 열린 패널을 다시 묶어 "(open)"과 시각이 바로 보인다.
+     - 패널은 기본 배치에 없다. Window 메뉴로 열고, 열린 채 닫으면 배치 저장이 다음 실행에도 연다.
+     - 실패 알림 글은 넷이다: 기술자 없음, 다시 띄우기 실패, 다시 띄우기 꺼짐(실행 파일 경로 없음 — self-test·시험), 파일 대화상자 실패.
+     - self-test는 최근 목록을 self-test 프로젝트 안 `Recent` 폴더로 읽는다(실행마다 지워진다). 항목은 둘이다(self-test 기술자, 없는 기술자 — 셋째 경로는 같은 경우라 뺐다). 메뉴는 File 맨 앞 묶음의 자리(Open Project...·Recent Projects 하위 메뉴)와 하위 메뉴의 동적 채우기 자리를 `MenuRegistry::Outline`으로 본다(동적 항목의 켜짐은 채우기에 위젯 builder가 필요해 완료 확인이 본다). Remove from List가 저장 파일에 남는지와 빈 목록 안내도 본다.
+   - 완료 확인 방법(ST7c): SDK Strata로 EdGame을 한 번 연 뒤 인자 없이 SDK Strata를 띄운다. Projects 패널에 EdGame이 첫 행으로 보인다. Enter를 누르면 옛 프로세스는 0으로 끝나고 새 프로세스가 EdGame 게임 모듈을 싣는다.
+     - 결과(개정 13): 통과했다. 인자 없는 실행이 Projects 패널을 열고 EdGame을 첫 행(고른 상태, Open 켬)으로 보였다. Enter로 "Restarted Rocks Strata with the project …" 뒤 옛 프로세스가 0으로 끝났다. 새 프로세스는 `RocksStrata-EdGame.dll`·`RocksStrata-WaterRuntime.dll`을 싣고 상태 "Ready", 행은 "EdGame (open)"에 Open이 꺼졌다.
 9. **콘텐츠·설정(ST7e).**
    - `ProjectLayout::Initialize(projectRoot, engineRoot)`(22장)는 이미 프로젝트 마운트를 한다. ST7e는 세 가지를 확인하고 시험한다.
      - 게임 모듈 타입이 에셋 색인보다 먼저 등록된다(모듈 단계 — 게임 모듈 기본 `Default`, 셸 `PostEngineInit`).
      - 프로젝트 설정 층이 읽힌다.
      - 게임 타입 에셋이 열린다.
    - Inspector는 리플렉션 등록부에서 타입을 찾으므로 게임 타입이 따로 일하지 않고 보인다.
+   - 착수 확인(개정 14) — 확인한 사실은 셋이다.
+     - Strata에는 설정 문맥이 없다. `HostSettings`를 만드는 곳은 Commandlet·Sandbox·AudioBench뿐이고 Launch는 만들지 않는다(엔진 호스트 본문이 만든다). 그래서 30.4절 6 "HostSettings는 `Project()`로 설정 층을 읽는다"가 잇는 곳 없이 남아 있었다(개정 6).
+     - 템플릿 게임 타입 `GameObject`는 `Object` 직속이라 레벨에 놓이지 않는다. Inspector는 레벨 문서의 Actor·Component를 보이므로 게임 타입이 Inspector에 보일 길이 없다. 게임 클래스 하나를 담는 에셋 종류(UE `UDataAsset`)도 아직 없다.
+     - self-test에 프로젝트 인자를 주면 콘텐츠를 바꾸는 검사를 건너뛴다(23장 STD58). 게임 모듈은 프로젝트 인자가 있어야 실리므로, 게임 타입 검사는 콘텐츠를 쓰지 않아야 한다.
+   - 두 커밋으로 나눈다.
+     - **ST7e1 Strata 설정 문맥.** Strata 본문(`Run`)이 `HostSettings`를 만들어 셸보다 오래 살린다(UE 에디터도 프로젝트 `Config`를 읽는다).
+       - 옵션: 사람 실행은 `Standard`, 사람 없는 실행(self-test·snapshot)은 `Sealed`다(사용자 층을 읽지 않음 — STD36). `engineDir`은 `FindEngineDirectory`, `projectDir`·`projectName`은 `Project()`(엔진 전용이면 빔 — 엔진 층만), `userDataDir`은 `UserDataDirectory`, `savedDir`은 프로젝트(없으면 엔진)의 `Saved`, `modules`는 `context.Modules()`다.
+       - 순서는 1) Initialize → 2) LoadFiles → 4) ApplyCommandLine(Strata 인자 — `--set=`) → 5) CompleteStartup이다. 시작 화면보다 먼저 한다(시작 화면 `ui.splash.*`이 뒤에 읽을 자리).
+       - 실패는 `HostSettings`가 기록하고 Strata는 새 종료 코드 `ShellSettingsFailedExitCode`(14)로 끝낸다(조용히 설정 없이 가지 않는다).
+       - 셸에 `EditorShellArgs::settings`(`config::ConfigContext*`)로 넘긴다. 지금 셸 안 쓰는 곳은 self-test 하나다.
+       - self-test: 셸 self-test 프로젝트(`--self-test`만)는 Strata 본문보다 늦게 만들어지므로 프로젝트 층 확인은 프로젝트 인자 self-test가 한다. 인자 프로젝트에 `Config/Engine.json5`가 있으면 그 파일이 프로젝트 층 출처로 들어갔는지(`ConfigContext::GetSources`) 본다. 셸 self-test는 엔진 층 값 하나(`TracePresets.default`)의 출처가 엔진 층인지 본다.
+       - 완료 확인: EdGame `Config/Engine.json5`에 `TracePresets`의 시험 키 하나를 두고 SDK Strata `--self-test <EdGame>`가 그 키의 출처를 Project 층으로 본다(로그 Info 한 줄).
+     - **ST7e2 게임 타입 Inspector.** 템플릿 게임 모듈에 Component 타입 `GameHealthComponent`(`ROCKS_CLASS` — `health` Edit 속성 하나, `GameObject` 대체)를 둔다. 게임 모듈은 World에 의존한다(게임 코드는 어차피 World를 쓴다).
+       - self-test 인자 `--self-test-type=<도구 이름>`(30.5절)을 셸이 받아 `PanelSelfCheckContext::selfTestType`으로 확장 검사에 넘긴다.
+       - Inspector 검사는 그 이름이 있으면 콘텐츠를 쓰지 않는 메모리 장면에서 본다. 프로세스 형식 등록부에서 `AcquireByToolName`으로 타입을 찾고(못 찾으면 검사 실패 — 게임 모듈 형식이 에셋 세션보다 먼저 등록됐는지가 여기서 드러난다), 메모리 World에 Actor 하나와 그 타입 Component를 더해 Inspector 보기에 놓은 뒤 그 타입의 Edit 속성 행이 하나 이상인지 본다.
+       - 같은 장면을 레벨 직렬화로 메모리 안에서 쓰고 다시 읽어 게임 타입 Component가 값과 함께 돌아오는지 본다(게임 타입 에셋 열기 — 파일은 쓰지 않는다). 직렬화 API가 메모리 왕복을 주지 않으면 이 항목은 구현 확인에 적고 완료 확인에서 레벨을 저장·다시 여는 것으로 본다.
+       - 프로젝트 설정 층·게임 타입 확인은 EdGame을 템플릿과 같게 고친 뒤 SDK Strata `--self-test <EdGame> --self-test-type=GameHealthComponent`로 끝낸다.
+   - 구현 확인(개정 15) — 착수 확인과 달라진 점이다.
+     - 설정 부트 실패의 종료 코드는 셸 공유 코드(12·13)가 아니라 호스트 코드 `SettingsFailed`(26)다. 셸에 닿기 전 실패이므로 다른 호스트 실패(20–25)와 같은 자리다.
+     - 템플릿은 바꾸지 않는다. SDK Game 변형(`Engine` 타깃 — `ObjectSerialization`·`Localization`·`CoreTypeBindings`·`Launch`와 그 폐포)에 World가 없어, 게임 모듈이 World에 의존하면 Game 타깃이 "depends on unknown module 'World'"로 멈춘다(EdGame으로 확인). World는 SDK Editor 변형에만 있다. 템플릿 Component는 SDK Game 변형이 World를 실을 때 더한다(30.7절 후속).
+     - 그래서 게임 타입 검사는 어떤 Component 타입에도 돈다. 완료 확인은 EdGame 게임 모듈에 `GameHealthComponent`(World 의존)를 더해 Editor 타깃만 빌드했다.
+     - 레벨 세션에 타입 Registry 접근 `EditorLevelSession::Types()`를 더했다. Inspector는 그 Registry로 메모리 World를 만들고(자기 이름 pool), Inspector 보기를 잠시 그 문서에 놓았다가 `ForgetDocument` 뒤 레벨 선택으로 되돌린다.
+     - 필드 행은 그 타입이 선언한 필드만 센다(스키마 필드는 상속 필드를 펼쳐 싣는다 — base 스키마에 같은 필드 ID가 있으면 뺀다). 레벨 본문 왕복은 Actor 하나와 Component 수가 같은지로 본다(모르는 타입이면 해석이 실패한다).
+     - 확장 검사 문맥 복사(`ShellExtensions::RunSelfChecks`)도 `selfTestType`을 넘긴다. 셸 self-test는 타입 세션에 그 타입이 있는지도 본다.
+     - 프로젝트 인자 self-test는 Projects 검사(ST7c3)를 건너뛴다. 그 검사는 self-test 프로젝트 폴더에 최근 목록을 쓰는데, 인자로 준 프로젝트면 그 폴더가 없다(STD58과 같은 규칙).
+   - 완료 확인 결과(개정 15): 통과했다.
+     - SDK Strata `--self-test <EdGame> --self-test-type=GameHealthComponent`가 0으로 끝났다. 설정은 sealed로 시작했고 `TracePresets.default`의 출처는 EdGame `Config/Engine.json5`(프로젝트 층)였다. Inspector는 `GameHealthComponent/Game/health` 행을 보였고 레벨 본문 왕복이 통과했다.
+     - 개발 빌드 self-test에서 `--self-test-type=NoSuchType`은 타입 세션·Inspector 두 검사가 실패해 종료 코드 9였다(음성).
+     - 인자 없는 사람 실행은 standard로 시작했다.
 
 ### 30.5 시험
 
@@ -283,6 +349,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 - `.rocksproject` 파일 연결(두 번 눌러 Strata로 열기 — `ShellRegistration.cs`)은 ST7c 뒤 후속이다.
 - SDK Editor 변형은 Editor 타깃이 켠 엔진 플러그인만 싣는다(UE 설치 엔진은 모두 싣는다). 다른 엔진 플러그인을 쓰려면 Editor 타깃에서 켜고 SDK를 다시 내보낸다. 엔진 플러그인 전부를 싣는 변형은 후속이다.
 - SDK Game 변형은 엔진 플러그인을 싣지 않고, Game 타깃 게임 빌드는 엔진 플러그인 기술자를 보지 않는다(ST7a3은 Editor 타깃만 푼다). 그래서 프로젝트 기술자가 엔진 플러그인을 참조하면 Game 타깃 빌드는 "unknown plugin" 오류다. Game 변형의 엔진 플러그인은 후속이다.
+- SDK Game 변형(`Engine` 타깃)에 World가 없다(개정 15). 그래서 템플릿 게임 모듈은 Component 같은 World 타입을 둘 수 없고, 템플릿 게임 타입(`GameObject`)은 레벨에 놓이지 않아 Inspector에 보이지 않는다. Inspector에 보이는 게임 타입은 지금 Editor 타깃만 빌드하는 프로젝트에서만 된다(EdGame 완료 확인). `Engine` 타깃이 World를 싣게 하고(공개 헤더 검사 포함) 템플릿에 `GameHealthComponent`를 더하는 것이 후속이다(빌드 타깃 BS 후속 — ST7 완료 조건 "게임 모듈의 리플렉션 타입이 Inspector에 보인다"의 템플릿 쪽).
 - 실행 파일 manifest가 실은 엔진 플러그인 가운데 프로젝트가 켜지 않은 것도 적재된다(실행 파일 manifest가 먼저 정한다). 프로젝트가 끈 엔진 플러그인을 내리는 일은 후속이다(UE도 설치 에디터는 실행 파일 receipt 목록으로 켠다).
 - SDK Strata는 SDK 안 `Engine/Saved`(엔진 마운트 `AssetTrash`, 엔진 전용 실행의 self-test 캡처)와 `Engine/Intermediate`(엔진 에셋 너겟 캐시·에셋 데이터베이스 잠금)에 쓴다. 프로젝트를 연 실행도 엔진 마운트 몫은 여기다(ST7d 완료 확인에서 확인 — 개정 11). UE 설치 엔진은 `Saved`를 사용자 폴더(`FPaths::EngineUserDir` — `%LOCALAPPDATA%/UnrealEngine/<버전>/Saved`)에 쓰고 `Intermediate`는 엔진 폴더(`FPaths::EngineIntermediateDir`) 그대로다. 설치 SDK 판정과 사용자 저장 폴더는 후속이다(엔진 휴지통이 엔진 콘텐츠와 같은 볼륨이어야 하는 규칙과 함께 정한다).
 - 그래서 빌드 도구의 SDK 파일 목록 검사(`InstalledSdk` — manifest `Files`와 실제 파일이 같아야 함)는 실행 중 생기는 두 폴더 `Engine/Saved`·`Engine/Intermediate`를 보지 않는다(개정 11 — 전에는 SDK Strata를 한 번 돌리면 그 SDK로 게임 빌드가 "SDK file inventory changed"로 거부됐다). 두 폴더 밖의 추가·삭제는 지금처럼 거부한다. export는 이 두 폴더를 싣지 않는다.
@@ -318,3 +385,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 9 | 2026-12-11 | ST7b2 구현 확인을 반영했다. Monolithic·내장 진입은 실행 파일 manifest가 없어 모듈 없는 프로젝트의 엔진 플러그인을 대조하지 않고 Info 한 줄을 남긴다. 로더 검사 고리 시험 방법과 EdGame 완료 확인을 적었다 |
 | 10 | 2026-12-11 | ST7d 착수 확인을 반영했다. `platform::Process`는 자식을 부모 수명에 묶으므로 다시 띄우기에 분리 실행 `LaunchDetachedProcess`를 더한다(ST7d1). `ProjectRebuild`는 `--sdk`로 지금 SDK를 지정하고 셸 Tick에서 기다리지 않고 출력을 줄로 나눈다(ST7d2). 창 목록은 Launch가 푼 `expectedModules`(UE 20/15 규칙), 보기 모델은 순수 계산으로 시험한다. Quit은 13, 단계 `"Plugins"` 문구에는 다시 빌드 안내를 겹쳐 붙이지 않는다(ST7d3) |
 | 11 | 2026-12-11 | ST7d 구현 확인과 완료 확인을 반영했다. Launch는 켠 플러그인을 늘 풀어 창 목록을 만들고, 단계 이름은 `ProjectManifestPluginsStage` 하나다. 창은 스크롤 없는 `CustomDialog`이고, 셸을 닫기 전에 창을 먼저 닫는다(모달 중 닫기 요청이 지워져 옛 Strata가 남던 문제). SDK Strata가 SDK 안 `Engine/Saved`·`Engine/Intermediate`에 쓰므로 SDK 파일 목록 검사는 두 폴더를 보지 않는다(UE 비교와 사용자 폴더 이동은 후속). 완료 확인 통과 |
+| 12 | 2026-12-11 | ST7c 착수 확인을 반영했다. ST7c1 저장소(형식 오류는 rejected 사본과 빈 목록, 항목 단위 거부, 사람 없는 실행은 사용자 파일을 쓰지 않음), ST7c2 다시 띄우기(`EditorShellArgs`가 실행 파일·인자를 늘 싣고, 인자 짓기는 `--` 옵션 + 기술자 경로, 묻기 → 분리 실행 → 닫기), ST7c3 패널·File 메뉴(Enter로 열기, 지금 프로젝트 표지)로 나눈다 |
+| 13 | 2026-12-11 | ST7c 구현 확인과 완료 확인을 반영했다. `Load`는 폴더를 받고 기술자 이름은 `NameOf` 하나로 쓴다. 저장 물음은 `ConfirmDiscard`·`ConfirmExit`를 쓴다. 마지막 연 때는 지역 시각 API가 없어 UTC로 보인다. 엔진 전용 사람 실행이 패널을 열고, 최근 목록에 넣은 뒤 열린 패널을 다시 묶는다. self-test는 항목 둘과 메뉴 자리(`Outline`)를 본다. 완료 확인 통과 |
+| 14 | 2026-12-11 | ST7e 착수 확인을 반영했다. Strata에 설정 문맥이 없어 본문이 `HostSettings`를 만든다(사람 실행 Standard, 사람 없는 실행 Sealed, 실패는 종료 코드 14 — ST7e1). 템플릿 게임 타입을 Component(`GameHealthComponent`)로 바꾸고, `--self-test-type`으로 Inspector가 메모리 장면에서 게임 타입 행과 레벨 직렬화 왕복을 본다(ST7e2) |
+| 15 | 2026-12-11 | ST7e 구현 확인과 완료 확인을 반영했다. 설정 부트 실패는 호스트 코드 26이다. SDK Game 변형에 World가 없어 템플릿 Component는 되돌리고 30.7절 후속으로 옮겼다. 게임 타입 검사는 레벨 세션 Registry(`EditorLevelSession::Types()`)로 메모리 World를 만들고 그 타입이 선언한 필드 행과 레벨 본문 왕복을 본다. 프로젝트 인자 self-test는 Projects 검사를 건너뛴다. 완료 확인 통과(EdGame 프로젝트 층·`GameHealthComponent` 행) |

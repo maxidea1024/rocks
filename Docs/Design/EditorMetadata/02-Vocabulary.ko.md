@@ -23,7 +23,7 @@ UiToolkit 7.3 (a) 표 그대로다: `Edit`(UE `EditAnywhere`, 11554회), `Displa
 | `Category = "A\|B"` | `Category`(16596회) | 범주 경로 | 7.3 (d) |
 | `Advanced` | `AdvancedDisplay`(1364회) | — | 범주 안 고급 묶음 |
 | `DisplayAfter = "field"` | `DisplayAfter`(146회) | 같은 타입(기반 포함) 필드의 도구 이름 | 그 필드 바로 뒤에 보인다. 대상 없음·자기 자신·순환·다른 범주는 오류(UE는 경고 없이 끝에 둔다 — PEH:1340-1433) |
-| `FlattenStruct` | `ShowOnlyInnerProperties`(80회) | — | struct 필드의 머리 행 없이 멤버를 한 단계 위로 올린다(중첩 struct에 재귀 — `PE/DetailLayoutHelpers.cpp:69, 91-92`). 올린 멤버는 자기 `Category`에 보이고, 멤버 `Category`가 struct 타입의 표시 이름(7.3 (c))과 같으면 바깥 필드의 범주에 보인다(UE는 struct 이름과 같으면 부모 범주 — `PE/DetailLayoutHelpers.cpp:147-153`). struct 필드에만 |
+| `FlattenStruct` | `ShowOnlyInnerProperties`(80회) | — | struct 필드의 머리 행 없이 멤버를 한 단계 위로 올린다(중첩 struct에 재귀 — `PE/DetailLayoutHelpers.cpp:69, 91-92`). 올린 멤버는 자기 `Category`에 보이고, 멤버 `Category`가 struct 타입의 표시 이름(7.3 (c))과 같으면 바깥 필드의 범주에 보인다(UE는 struct 이름과 같으면 부모 범주 — `PE/DetailLayoutHelpers.cpp:147-153`). struct 필드와 InstancedStruct 필드에만(InstancedStruct는 모든 대상이 같은 형으로 차 있을 때 담긴 struct 멤버를 올린다 — 설정 화면 대리 객체, RocksStrata 31장 STD129) |
 | `NoAlpha` | `HideAlphaChannel`(59회) | — | 색 필드의 alpha 편집 없음. `LinearColor`·`Color` 필드에만 |
 | `NoReset` | `NoResetToDefault`(24회) | — | 되돌리기 열 단추 없음 |
 | `RebuildOnChange` | `ForceRebuildProperty`(6회 — `ObjectMacros.h:1445-1446`) | — | 이 필드 값이 바뀌면 Inspector가 행 구조를 다시 짓는다(UiToolkit 35장 `Refresh`). UE는 다시 지을 필드 이름을 값으로 받지만 Rocks는 격자 전체를 다시 짓는다(행 구조가 값에 따라 바뀌는 필드 — 예: 모드 enum에 따라 다른 struct가 보이는 경우) |

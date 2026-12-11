@@ -4,6 +4,7 @@
 #include "NavBoundsTiles.h"
 #include "NavBuildLimits.h"
 #include "NavMeshState.h"
+#include "NavTileCanonical.h"
 #include "NavigationLog.h"
 
 #include <Base/NumericLimits.h>
@@ -31,6 +32,12 @@ constexpr unsigned short ExtLinkDirectionMask = 0xff;
 constexpr unsigned short ExtLinkDirections = 8;
 // detail 삼각형 한 개의 byte 수다(꼭짓점 색인 셋 + flag).
 constexpr usize DetailTriBytes = 4;
+// off-mesh 연결 끝점이 같은 tile이라는 side 값이다(Detour classifyOffMeshPoint 0xff).
+constexpr unsigned char OffMeshSideInside = 0xff;
+// off-mesh 다각형의 정점 수다(시작·끝).
+constexpr int OffMeshPolyVerts = 2;
+// 지면 정점 하한이다(지면 다각형 하나 — 삼각형).
+constexpr int64 MinGroundVerts = 3;
 // BV 양자화 좌표 상한이다(Detour BV 노드는 unsigned short — queryPolygonsInTile이 상한 쪽을
 // qfac × 범위 + 1로 변환하므로 65535보다 하나 작다).
 constexpr double BvQuantizedMax = 65534.0;
@@ -278,13 +285,12 @@ bool ValidTile(Span<const uint8> bytes, NavTileCoord coord) noexcept {
         return false;
     }
 
-    // 다각형·link가 하나 이상이다(addTile은 links[maxLinkCount − 1]에 쓴다 — upstream
-    // dtCreateNavMeshData는 빈 tile을 만들지 않는다). poly 번호가 poly ref bit에 든다. off-mesh
-    // 연결은 아직 만들지 않으므로 받지 않는다(이웃에 따라 정점이 바뀌어 내보낸 byte가 결정적이지
-    // 않다).
-    if (header.polyCount < 1 || header.maxLinkCount < 1 ||
-        static_cast<uint64>(header.polyCount) > (uint64{1} << DT_POLY_BITS) ||
-        header.offMeshConCount != 0) {
+    // 지면 다각형·link가 하나 이상이다(addTile은 links[maxLinkCount − 1]에 쓴다 — upstream
+    // dtCreateNavMeshData는 빈 tile을 만들지 않고, Rocks 빌드는 다각형 없는 tile을 만들지 않는다).
+    // poly 번호가 poly ref bit에 든다. off-mesh 연결은 지면 다각형 뒤 다각형이다(6.3.1절 — 내보낸
+    // 정점은 연결 끝점인 정규형이다).
+    if (header.polyCount < 1 || header.offMeshBase < 1 || header.maxLinkCount < 1 ||
+        static_cast<uint64>(header.polyCount) > (uint64{1} << DT_POLY_BITS)) {
         return false;
     }
 
@@ -305,8 +311,9 @@ bool ValidTile(Span<const uint8> bytes, NavTileCoord coord) noexcept {
         }
     }
 
-    // 지면 다각형마다 detail이 있다. BV 노드는 지면 다각형 × 2개까지다.
-    if (header.offMeshBase != header.polyCount || header.detailMeshCount != header.offMeshBase ||
+    // 지면 다각형마다 detail이 있고 off-mesh 다각형은 그 뒤다. BV 노드는 지면 다각형 × 2개까지다.
+    if (static_cast<int64>(header.offMeshBase) + header.offMeshConCount != header.polyCount ||
+        header.detailMeshCount != header.offMeshBase ||
         static_cast<int64>(header.bvNodeCount) > static_cast<int64>(header.offMeshBase) * 2) {
         return false;
     }
@@ -329,7 +336,43 @@ bool ValidTile(Span<const uint8> bytes, NavTileCoord coord) noexcept {
         }
     }
 
-    for (int i = 0; i < header.polyCount; ++i) {
+    // off-mesh 다각형은 dtCreateNavMeshData 배치 그대로다: 정점은 지면 정점 뒤 연결마다 둘(붙이기가
+    // 그 정점만 고쳐 쓰므로 지면 정점을 가리키면 안 된다), 이웃은 없다(질의가 안쪽 이웃 색인을 범위
+    // 검사 없이 읽는다).
+    const int64 groundVerts =
+        static_cast<int64>(header.vertCount) - int64{OffMeshPolyVerts} * header.offMeshConCount;
+    if (groundVerts < MinGroundVerts) {
+        return false;
+    }
+
+    for (int i = header.offMeshBase; i < header.polyCount; ++i) {
+        const dtPoly poly =
+            ReadAt<dtPoly>(data, layout.polys + static_cast<uint64>(i) * sizeof(dtPoly));
+        const int64 first = groundVerts + int64{OffMeshPolyVerts} * (i - header.offMeshBase);
+        if (poly.getType() != DT_POLYTYPE_OFFMESH_CONNECTION ||
+            poly.vertCount != OffMeshPolyVerts || poly.verts[0] != first ||
+            poly.verts[1] != first + 1) {
+            return false;
+        }
+
+        for (int j = 0; j < DT_VERTS_PER_POLYGON; ++j) {
+            if (poly.neis[j] != 0) {
+                return false;
+            }
+        }
+    }
+
+    for (int i = 0; i < header.offMeshConCount; ++i) {
+        const dtOffMeshConnection con = ReadAt<dtOffMeshConnection>(
+            data, layout.offMeshCons + static_cast<uint64>(i) * sizeof(dtOffMeshConnection));
+        if (con.poly != header.offMeshBase + i || !FiniteFloats(con.pos, 6) || !Finite(con.rad) ||
+            con.rad < 0.0f || (con.flags & ~DT_OFFMESH_CON_BIDIR) != 0 ||
+            (con.side >= ExtLinkDirections && con.side != OffMeshSideInside)) {
+            return false;
+        }
+    }
+
+    for (int i = 0; i < header.offMeshBase; ++i) {
         const dtPoly poly =
             ReadAt<dtPoly>(data, layout.polys + static_cast<uint64>(i) * sizeof(dtPoly));
         if (poly.getType() != DT_POLYTYPE_GROUND || poly.vertCount < 3 ||
@@ -483,7 +526,7 @@ ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
 }
 
 // navmesh tile 하나를 정규형(link 영역·firstLink 0)으로 쓴다.
-bool WriteTile(ByteWriter& writer, const dtMeshTile& tile) noexcept {
+bool WriteTile(ByteWriter& writer, const dtMeshTile& tile, Array<float>& verts) noexcept {
     const dtMeshHeader& header = *tile.header;
     const TileLayout layout = LayoutOf(header);
     if (layout.total != static_cast<uint64>(tile.dataSize) || layout.total > NavMaxTileBytes) {
@@ -495,8 +538,17 @@ bool WriteTile(ByteWriter& writer, const dtMeshTile& tile) noexcept {
         return false;
     }
 
+    // off-mesh 정점은 연결 끝점으로 되돌린다(6.2절 ND28 정규형).
     const uint8* data = tile.data;
-    if (!writer.Bytes(data, static_cast<usize>(layout.polys))) {
+    if (navigation::CanonicalTileVerts(tile, verts) != ErrorCode::None) {
+        return false;
+    }
+
+    const uint64 vertBytes = uint64{verts.Size()} * sizeof(float);
+    if (!writer.Bytes(data, static_cast<usize>(layout.verts)) ||
+        !writer.Bytes(verts.Data(), static_cast<usize>(vertBytes)) ||
+        !writer.Bytes(data + layout.verts + vertBytes,
+                      static_cast<usize>(layout.polys - layout.verts - vertBytes))) {
         return false;
     }
 
@@ -685,8 +737,9 @@ Result<void> NavLevelDataWriter::AddAgent(const NavMesh& navMesh, StringView age
     }
 
     written = written && writer.U32(static_cast<uint32>(coords.Size()));
+    Array<float> verts(NavigationAllocator());
     for (usize i = 0; written && i < coords.Size(); ++i) {
-        written = WriteTile(writer, *state->mesh->getTileAt(coords[i].x, coords[i].y, 0));
+        written = WriteTile(writer, *state->mesh->getTileAt(coords[i].x, coords[i].y, 0), verts);
     }
 
     if (!written || body_.Size() > NavMaxLevelDataBytes) {

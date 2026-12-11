@@ -146,6 +146,31 @@ public:
         return frameMismatches_;
     }
 
+    // 원형 최상위 root의 out 주소 번호를 오름차순으로 낸다(Run 성공 뒤 — Numbers()를 옮기기 전).
+    Result<void> EmitTopRoots(Array<uint32>& out) const noexcept {
+        out.Clear();
+        for (usize node = 0; node < input_.nodes.Size(); ++node) {
+            const ObjectHandle handle = input_.nodes[node];
+            if (handle.IsNull() || !topRoots_.Contains(handle)) {
+                continue;
+            }
+
+            const uint32* number = numbers_.Find(handle);
+            if (number == nullptr) {
+                Log::Error(LogPrefabCollect,
+                           "Prefab collect top root node {Node} has no address number", node);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (auto pushed = out.TryPushBack(*number); !pushed) {
+                return pushed;
+            }
+        }
+
+        out.Sort();
+        return Result<void>::Success();
+    }
+
 private:
     Result<void> CheckNodes(AssetDiagnosticCode& code) noexcept;
     Result<void> CollectRemoved(AssetDiagnosticCode& code) noexcept;
@@ -2266,6 +2291,10 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
         input.carriedOut->Clear();
     }
 
+    if (input.topRoots != nullptr) {
+        input.topRoots->Clear();
+    }
+
     if (input.frameMismatches != nullptr) {
         *input.frameMismatches = 0;
     }
@@ -2278,6 +2307,10 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
 
         if (input.carriedOut != nullptr) {
             input.carriedOut->Clear();
+        }
+
+        if (input.topRoots != nullptr) {
+            input.topRoots->Clear();
         }
 
         if (failure != nullptr) {
@@ -2342,6 +2375,12 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
             return fail(ran.Error(), code);
         }
 
+        if (input.topRoots != nullptr) {
+            if (auto emitted = collector.EmitTopRoots(*input.topRoots); !emitted) {
+                return fail(emitted.Error(), AssetDiagnosticCode::None);
+            }
+        }
+
         if (input.numbers != nullptr) {
             *input.numbers = Move(collector.Numbers());
         }
@@ -2361,6 +2400,10 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
 
         if (input.carriedOut != nullptr) {
             input.carriedOut->Clear();
+        }
+
+        if (input.topRoots != nullptr) {
+            input.topRoots->Clear();
         }
 
         return valid;

@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/ObjectRegistryOptions.h>
 #include <Object/TypeRegistry.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <TestSupport/Test.h>
@@ -180,11 +181,14 @@ TEST(ScriptHost_HandleRoundTripAndLiveness) {
             CHECK(!host.IsAlive(encoded.Value()));
             CHECK(host.IsAlive(host.ToVm(reused.Value().Handle()).Value()));
 
-            // slot·generation 최댓값도 왕복한다.
-            const ObjectHandle extreme{registry.HandleDomain(), NumericLimits<uint32>::Max(),
+            // slot(ClusterSlotLimit 미만)·generation 최댓값도 왕복하고 host 값 공간(bit 63 —
+            // 20장 24.5절 c2-D1)에 닿지 않는다.
+            const ObjectHandle extreme{registry.HandleDomain(),
+                                       RegistryOptions::ClusterSlotLimit - 1,
                                        NumericLimits<uint32>::Max()};
             auto packed = host.ToVm(extreme);
             REQUIRE(packed);
+            CHECK(!IsScriptHostValue(packed.Value()));
             CHECK(host.FromVm(packed.Value()) == extreme);
 
             // ID 없는 엔진 참조는 사유와 함께 거부한다(이름으로 대신 묶지 않는다 — EI2c2).

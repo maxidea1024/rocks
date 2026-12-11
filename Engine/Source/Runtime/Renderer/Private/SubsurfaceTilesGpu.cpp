@@ -238,9 +238,9 @@ Result<SubsurfaceTileOutputs> AddSubsurfaceTilePasses(RenderGraph& graph, Pipeli
         (static_cast<float>(inputs.viewRectMin.x + inputs.renderSize.x) - 0.5f) * sceneInverseX,
         (static_cast<float>(inputs.viewRectMin.y + inputs.renderSize.y) - 0.5f) * sceneInverseY};
     constants.controls = {static_cast<float>(inputs.sssScaleX), inputs.subpixelThreshold,
-                        inputs.halfRes ? 1.0f : 0.0f, 0.0f};
+                          inputs.halfRes ? 1.0f : 0.0f, 0.0f};
     constants.tileGrid = {static_cast<uint32>(outputs.tileDimension.x),
-                       static_cast<uint32>(outputs.tileDimension.y), tileCount, 0u};
+                          static_cast<uint32>(outputs.tileDimension.y), tileCount, 0u};
 
     SubsurfaceTileParameters* parameters = graph.AllocateParameters<SubsurfaceTileParameters>();
     if (parameters == nullptr) {
@@ -288,11 +288,11 @@ Result<SubsurfaceTileOutputs> AddSubsurfaceTilePasses(RenderGraph& graph, Pipeli
                 .BufferView(dispatchWrite.Value(), graphics::ResourceAccess::UavCompute);
         }
 
-        // 목록을 읽는 pass(RS9b3b)가 들어오기 전에는 결과를 시험·진단만 읽는다 — 지우지 않게 side
-        // effect로 둔다(32.8.3절).
+        // 목록은 setup·분리형(32.8.4절 RS9b3b)이 읽는다(그 셰이더가 없으면 읽는 pass가 없어
+        // 그래프가 지운다).
         auto added = graph.AddPass(
             index == MarkIndex ? SubsurfaceTileMarkPassName : SubsurfaceTileListPassName,
-            GraphPassKind::Compute, GraphPassFlags::HasSideEffects, accesses,
+            GraphPassKind::Compute, GraphPassFlags::None, accesses,
             [record](GraphPassContext& pass) noexcept { ExecuteSubsurfaceTile(pass, record); });
         if (!added) {
             return Result<SubsurfaceTileOutputs>::Failure(added.Error());

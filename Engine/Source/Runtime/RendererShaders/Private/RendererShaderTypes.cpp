@@ -26,6 +26,7 @@ constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLigh
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
 constexpr char SubsurfaceTileMarkSource[] = "/Engine/Private/Deferred/SubsurfaceTileMark.rsf";
 constexpr char SubsurfaceTileListSource[] = "/Engine/Private/Deferred/SubsurfaceTileList.rsf";
+constexpr char SubsurfaceSeparableSource[] = "/Engine/Private/Deferred/SubsurfaceSeparable.rsf";
 constexpr char AmbientOcclusionSetupSource[] =
     "/Engine/Private/AmbientOcclusion/AmbientOcclusionSetup.rsf";
 constexpr char AmbientOcclusionSource[] = "/Engine/Private/AmbientOcclusion/AmbientOcclusion.rsf";
@@ -386,6 +387,28 @@ constexpr shader::ShaderTypeDesc SubsurfaceTileMarkComputeDesc = MakeSubsurfaceT
     SubsurfaceTileMarkComputeType, SubsurfaceTileMarkSource, "SubsurfaceTileMarkCompute");
 constexpr shader::ShaderTypeDesc SubsurfaceTileListComputeDesc = MakeSubsurfaceTileCompute(
     SubsurfaceTileListComputeType, SubsurfaceTileListSource, "SubsurfaceTileListCompute");
+
+// 화면 공간 산란 setup·분리형 CS 둘이다(32.8.4절 RS9b3b — 렌더 경로 Deferred일 때만, 퍼뮤테이션
+// 없음).
+constexpr shader::ShaderParameterLayout SubsurfaceSeparableLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SubsurfaceSeparableConstants>(),
+    shader::ShaderParameterLayoutOf<SubsurfaceSeparableParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSubsurfaceSeparableCompute(shader::ShaderTypeName name,
+                                                                StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, SubsurfaceSeparableSource, entry,
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = SubsurfaceSeparableLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SubsurfaceSetupComputeDesc =
+    MakeSubsurfaceSeparableCompute(SubsurfaceSetupComputeType, "SubsurfaceSetupCompute");
+constexpr shader::ShaderTypeDesc SubsurfaceSeparableComputeDesc =
+    MakeSubsurfaceSeparableCompute(SubsurfaceSeparableComputeType, "SubsurfaceSeparableCompute");
 
 // 화면 AO CS 둘이다(30.4절 RS7c1 — 정점 입력 축·퍼뮤테이션 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout AmbientOcclusionSetupLayouts[] = {
@@ -762,6 +785,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SubsurfaceRecombinePixelDesc,
                                                    &SubsurfaceTileMarkComputeDesc,
                                                    &SubsurfaceTileListComputeDesc,
+                                                   &SubsurfaceSetupComputeDesc,
+                                                   &SubsurfaceSeparableComputeDesc,
                                                    &AmbientOcclusionSetupComputeDesc,
                                                    &AmbientOcclusionComputeDesc,
                                                    &GtaoCombinedComputeDesc,

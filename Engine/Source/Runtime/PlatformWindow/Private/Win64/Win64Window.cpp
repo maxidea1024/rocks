@@ -1937,12 +1937,19 @@ private:
     struct RegionLookup {
         input::WindowRegion region;
         bool popupOpen;
+        bool inputBlocked;
     };
 
     // 게시한 지도에서 한 점의 영역을 찾는다(잠금 — OS 질의는 다른 스레드에서도 올 수 있다).
     RegionLookup LookupRegion(IntVec2 point) const noexcept {
         LockGuard guard(regionGate_);
-        return {regionMap_.Find(point), regionMap_.popupOpen};
+        return {regionMap_.Find(point), regionMap_.popupOpen, regionMap_.inputBlocked};
+    }
+
+    // 모달이 이 창의 입력을 막고 있는지다(게시한 지도의 표지 — 41.7절 9항).
+    bool RegionInputBlocked() const noexcept {
+        LockGuard guard(regionGate_);
+        return regionMap_.inputBlocked;
     }
 
     void ToggleBorderlessFullscreen() noexcept {
@@ -1978,6 +1985,12 @@ private:
     WindowZone HitZone(IntVec2 clientPoint) const noexcept override {
         const RegionLookup lookup = LookupRegion(clientPoint);
         const input::WindowRegion region = lookup.region;
+        // 모달이 입력을 막는 동안은 모든 점이 Client다: 끌기·크기 조절·창 단추가 시작되지 않고
+        // 누름은 막힌 입력 처리(모달을 앞으로)로 간다(UE WindowsApplication.cpp 2844–2853행).
+        if (lookup.inputBlocked) {
+            return WindowZone::Client;
+        }
+
         // OS 테두리 창은 UI 영역만 본다: client·팝업 말고는 끌기 영역이다.
         if (!customFrame_) {
             return region == input::WindowRegion::Client || region == input::WindowRegion::Popup
@@ -2246,7 +2259,14 @@ private:
                 return CustomHitTest(lParam);
             }
 
+            // OS 테두리 창도 모달 동안 제목·가장자리·창 단추를 Client로 답한다(41.7절 9항 — UE는
+            // 직접 그린 창만 막는다). 창 밖 점(HTNOWHERE 등)은 OS 답 그대로다.
             const auto frame = DefWindowProcW(window_, message, wParam, lParam);
+            if (RegionInputBlocked() && frame != HTNOWHERE && frame != HTERROR &&
+                frame != HTTRANSPARENT) {
+                return HTCLIENT;
+            }
+
             const input::WindowRegion region =
                 frame == HTCLIENT ? ClientRegion(lParam) : input::WindowRegion::Client;
             if (region == input::WindowRegion::Caption) {

@@ -36,8 +36,10 @@ Result<void> PropertyGridCategoryRow::Bind(PropertyGrid& grid, const PropertyGri
     }
 
     ClearStack(*stack_);
-    auto name = MakeGridLabel(allocator, grid.Shaper(), node.item.displayName, Typeface::Bold,
-                              ColorRef::FromTheme(ThemeSlot::ForegroundHeader));
+    // 범주 이름은 모델 글자다(격자 행 이름 현지화는 LZ2d 검토 — FromValue로 묶는다).
+    auto name =
+        MakeGridLabel(allocator, grid.SharedShaper(), Text::FromValue(node.item.displayName),
+                      Typeface::Bold, ColorRef::FromTheme(ThemeSlot::ForegroundHeader));
     if (!name) {
         return Result<void>::Failure(name.Error());
     }

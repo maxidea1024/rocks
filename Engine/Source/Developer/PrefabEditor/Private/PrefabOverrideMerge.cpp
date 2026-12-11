@@ -12,6 +12,7 @@
 #include <Serialization/Record.h>
 
 #include "PrefabOverrideOrder.h"
+#include "PrefabOverrideRenumber.h"
 
 // 층 집합 병합이다(Docs/Design/Prefab/17-Pf7cApply.ko.md 16.28.5·16.29.7·16.29.9절).
 namespace rocks {
@@ -23,8 +24,6 @@ constexpr LogCategory LogPrefabMerge{"Prefab"};
 // 층 원형에 없는 노드 번호 표지다.
 constexpr uint32 MissingLayerNode = NumericLimits<uint32>::Max();
 
-constexpr uint32 MergeRecordWire = static_cast<uint32>(WireType::Record);
-
 // S_L 원형 칸 주소가 R에서 무엇인지다(16.29.7절 입력 계약의 세 경우).
 enum class ApplySlotKind : uint8 {
     // O 원형 칸과 주소가 같다(target = O 번호).
@@ -35,38 +34,7 @@ enum class ApplySlotKind : uint8 {
     LayerNode
 };
 
-// 참조 번호 다시 쓰기 콜백 문맥이다(map[wire − 1]이 새 번호 — 0은 null).
-struct NumberMap {
-    Span<const uint32> map{};
-};
-
-Result<uint32> MapNumber(uint32 wire, void* user) noexcept {
-    const auto& numbers = *static_cast<const NumberMap*>(user);
-    // payload 참조 번호는 집합 검증이 보지 않는다(spawn이 본다) — 범위 밖은 손상이다.
-    if (wire == 0 || wire > numbers.map.Size()) {
-        return Result<uint32>::Failure(ErrorCode::CorruptData);
-    }
-
-    return Result<uint32>::Success(numbers.map[wire - 1]);
-}
-
-// wire만 볼 때 바뀔 번호가 있는지 세는 문맥이다.
-struct NumberScan {
-    Span<const uint32> map{};
-    usize changed = 0;
-};
-
-Result<void> NoteNumber(uint32 value, void* user) noexcept {
-    auto& scan = *static_cast<NumberScan*>(user);
-    // 주소 수보다 큰 값은 참조일 수 없다(spawn이 거부한다) — 정수다.
-    if (value <= scan.map.Size() && scan.map[value - 1] != value) {
-        ++scan.changed;
-    }
-
-    return Result<void>::Success();
-}
-
-void ClearSet(PrefabOverrideSet& set) noexcept {
+void ClearMergedSet(PrefabOverrideSet& set) noexcept {
     set.addresses.Clear();
     set.archetypeNodes = 0;
     set.values.Clear();
@@ -76,17 +44,6 @@ void ClearSet(PrefabOverrideSet& set) noexcept {
     set.typeVersions.Clear();
 }
 
-const PrefabTypeVersion* FindVersion(Span<const PrefabTypeVersion> rows,
-                                     const Guid& type) noexcept {
-    for (const PrefabTypeVersion& row : rows) {
-        if (row.type == type) {
-            return &row;
-        }
-    }
-
-    return nullptr;
-}
-
 // 병합 한 번의 상태다.
 class Merger {
 public:
@@ -94,11 +51,11 @@ public:
            const PrefabOverrideSet& base, const PrefabOverrideSet& apply, PrefabOverrideSet& out,
            Array<PrefabOverrideIssue>* issues) noexcept
         : allocator_(allocator), types_(types), layer_(layer), base_(base), apply_(apply),
-          out_(out), issues_(issues), table_(allocator), layerTypes_(allocator),
-          baseLayer_(allocator), baseAddedTypes_(allocator), applyKinds_(allocator),
-          applyTargets_(allocator), applyAddedTypes_(allocator), layerDead_(allocator),
-          baseAddedDead_(allocator), droppedHeads_(allocator), baseMap_(allocator),
-          applyMap_(allocator), rToBase_(allocator), keepValues_(allocator), keepKeys_(allocator) {
+          out_(out), issues_(issues), layerTypes_(allocator), baseLayer_(allocator),
+          baseAddedTypes_(allocator), applyKinds_(allocator), applyTargets_(allocator),
+          applyAddedTypes_(allocator), layerDead_(allocator), baseAddedDead_(allocator),
+          droppedHeads_(allocator), baseMap_(allocator), applyMap_(allocator), rToBase_(allocator),
+          keepValues_(allocator), keepKeys_(allocator) {
     }
 
     Result<void> Run() noexcept;
@@ -136,9 +93,8 @@ private:
                               const Guid& node) noexcept;
     Result<void> RewriteRecord(Array<uint8>& record, Span<const uint8> original,
                                Span<const uint32> map, uint32 entry, const Guid& node) noexcept;
-    // 스키마로 풀 수 없는 byte에 바뀔 번호가 없는지 wire만 본다(있으면 NeedsReview 실패).
-    Result<void> CheckPlain(uint32 wire, Span<const uint8> payload, Span<const uint32> map,
-                            PrefabOverrideEntryKind kind, uint32 entry, const Guid& node) noexcept;
+    // 믿을 수 없는 자리에 바뀔 번호가 있는 항목의 NeedsReview 실패다.
+    Result<void> Unsafe(PrefabOverrideEntryKind kind, uint32 entry, const Guid& node) noexcept;
 
     Allocator& allocator_;
     TypeRegistry& types_;
@@ -148,9 +104,8 @@ private:
     PrefabOverrideSet& out_;
     Array<PrefabOverrideIssue>* issues_;
 
-    Array<GraphNodeTableEntry> table_;
-    // layer 노드 타입이다(NodeTable 순서).
-    Array<TypeLease> layerTypes_;
+    // layer NodeTable과 노드 타입이다(NodeTable 순서).
+    prefab_editor_detail::PrefabNodeTypeTable layerTypes_;
     // O 원형 칸마다 layer 노드 번호다(없으면 MissingLayerNode — 고아 칸).
     Array<uint32> baseLayer_;
     // O 추가 노드 타입이다(모르면 빈 lease).
@@ -273,80 +228,24 @@ Result<void> Merger::Run() noexcept {
 }
 
 Result<void> Merger::ReadLayer() noexcept {
-    if (auto read = ReadGraphNodeTable(allocator_, layer_.Body(), MakePrefabGraphLimits(), table_);
-        !read) {
+    if (auto read = layerTypes_.Read(types_, layer_); !read) {
+        Log::Error(LogPrefabMerge, "Prefab merge: the layer archetype node types are not usable");
         return read;
     }
 
-    // 원형은 해석 때 노드 정보와 NodeTable을 대조했다 — 다르면 계약 위반이다.
-    if (table_.Size() != layer_.NodeInfo().Size()) {
-        platform::Fatal("Prefab merge: layer node table differs from node info");
-    }
-
-    if (!layerTypes_.TryResize(table_.Size()) || !layerDead_.TryResize(table_.Size())) {
+    if (!layerDead_.TryResize(layerTypes_.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (usize node = 0; node < table_.Size(); ++node) {
+    for (usize node = 0; node < layerTypes_.Size(); ++node) {
         layerDead_[node] = 0;
-        const GraphNodeTableEntry& entry = table_[node];
-        // 선언 subobject는 소유 노드 타입(앞 노드 — 이미 정했다)의 표에서 찾는다.
-        TypeId type = entry.type;
-        if (entry.kind == GraphNodeKindDeclaredSubobject) {
-            type = TypeId{};
-            for (const SubobjectSchema& subobject :
-                 layerTypes_[entry.outer - 1].Schema().subobjects) {
-                if (subobject.id == entry.subobject) {
-                    type = subobject.type;
-                    break;
-                }
-            }
-
-            // 원형은 해석 때 소유 타입 표를 판정했다 — 없으면 계약 위반이다.
-            if (type == TypeId{}) {
-                platform::Fatal("Prefab merge: declared subobject missing from owner type");
-            }
-        }
-
-        auto lease = types_.Acquire(type);
-        if (!lease) {
-            Log::Error(LogPrefabMerge,
-                       "Prefab merge: layer node {Node} type {Type} is not usable: {Error}",
-                       layer_.NodeInfo()[node].node, type, ErrorCodeName(lease.Error()));
-            return Result<void>::Failure(lease.Error());
-        }
-
-        layerTypes_[node] = Move(lease.Value());
     }
 
     return Result<void>::Success();
 }
 
 Result<TypeLease> Merger::AddedType(const PrefabAddedNode& node, const TypeLease* owner) noexcept {
-    Guid type;
-    if (node.kind == PrefabAddedNodeKind::Object) {
-        type = node.type;
-    } else if (node.kind == PrefabAddedNodeKind::DeclaredSubobject && owner != nullptr &&
-               owner->IsValid()) {
-        for (const SubobjectSchema& subobject : owner->Schema().subobjects) {
-            if (subobject.id == node.subobject) {
-                type = subobject.type;
-                break;
-            }
-        }
-    }
-
-    // NestedInstance·모르는 소유 타입은 빈 lease다(참조를 담는 값이 없다 — 있으면 wire로 본다).
-    if (type == Guid{}) {
-        return Result<TypeLease>::Success(TypeLease{});
-    }
-
-    auto lease = types_.Acquire(type);
-    if (!lease && lease.Error() == ErrorCode::NotFound) {
-        return Result<TypeLease>::Success(TypeLease{});
-    }
-
-    return lease;
+    return prefab_editor_detail::AcquirePrefabAddedNodeType(types_, node, owner);
 }
 
 Result<void> Merger::ResolveBaseAddresses() noexcept {
@@ -461,7 +360,7 @@ const TypeLease* Merger::BaseType(uint32 address) const noexcept {
 
     if (address <= base_.archetypeNodes) {
         const uint32 node = baseLayer_[address - 1];
-        return node != MissingLayerNode ? &layerTypes_[node] : nullptr;
+        return node != MissingLayerNode ? &layerTypes_.Type(node) : nullptr;
     }
 
     const TypeLease& lease = baseAddedTypes_[address - base_.archetypeNodes - 1];
@@ -485,7 +384,7 @@ const TypeLease* Merger::ApplyType(uint32 address) const noexcept {
     case ApplySlotKind::BaseAdded:
         return BaseType(base_.archetypeNodes + target + 1);
     case ApplySlotKind::LayerNode:
-        return &layerTypes_[target];
+        return &layerTypes_.Type(target);
     }
 
     return nullptr;
@@ -523,7 +422,7 @@ Result<void> Merger::MarkRemoved() noexcept {
 
     // 2. 버린 추가 중첩 층의 노드와 Outer 자손(NodeTable — outer는 앞 노드다).
     const Span<const PrefabArchetypePath> paths = layer_.Paths();
-    for (usize node = 0; node < table_.Size(); ++node) {
+    for (usize node = 0; node < layerTypes_.Size(); ++node) {
         const Span<const Guid> path = paths[layer_.NodePaths()[node]].path.View();
         if (!path.IsEmpty()) {
             for (const Guid& head : droppedHeads_) {
@@ -533,7 +432,7 @@ Result<void> Merger::MarkRemoved() noexcept {
             }
         }
 
-        const uint32 outer = table_[node].outer;
+        const uint32 outer = layerTypes_.Table()[node].outer;
         if (outer != 0 && layerDead_[outer - 1] != 0) {
             layerDead_[node] = 1;
         }
@@ -854,20 +753,7 @@ Result<void> Merger::SelectEntries() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> Merger::CheckPlain(uint32 wire, Span<const uint8> payload, Span<const uint32> map,
-                                PrefabOverrideEntryKind kind, uint32 entry,
-                                const Guid& node) noexcept {
-    NumberScan scan;
-    scan.map = map;
-    auto scanned = ScanWireNumbers(allocator_, wire, payload, &NoteNumber, &scan);
-    if (!scanned && scanned.Error() == ErrorCode::OutOfMemory) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    if (scanned && scanned.Value().opaque == 0 && scan.changed == 0) {
-        return Result<void>::Success();
-    }
-
+Result<void> Merger::Unsafe(PrefabOverrideEntryKind kind, uint32 entry, const Guid& node) noexcept {
     Log::Error(LogPrefabMerge,
                "Prefab merge: references in an override of node {Node} cannot be renumbered "
                "safely; re-save the layer first",
@@ -880,69 +766,26 @@ Result<void> Merger::RewriteValue(PrefabValueOverride& value, const TypeLease* l
                                   Span<const uint32> map, const PrefabOverrideSet& source,
                                   PrefabOverrideEntryKind kind, uint32 entry,
                                   const Guid& node) noexcept {
-    // 타입을 모르면(고아 칸) wire만 본다. 단위 payload에는 버전이 없다 — 그 타입의 행이 지금 버전과
-    // 다르면 지금 스키마 걷기를 믿지 않는다(옛 버전에서 참조였던 자리를 지금 스키마가 못 볼 수
-    // 있다).
-    const PrefabTypeVersion* row =
-        lease != nullptr ? FindVersion(source.typeVersions.View(), lease->Schema().id) : nullptr;
-    if (lease == nullptr || row == nullptr || row->version != lease->Schema().version) {
-        return CheckPlain(value.wireType, value.payload.View(), map, kind, entry, node);
+    auto safe = prefab_editor_detail::RenumberPrefabValueReferences(
+        allocator_, types_, value, lease, source.typeVersions.View(), map);
+    if (!safe) {
+        return Result<void>::Failure(safe.Error());
     }
 
-    Array<uint8> original(allocator_);
-    if (!original.TryAppend(value.payload.View())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    NumberMap numbers;
-    numbers.map = map;
-    auto rewritten = RewriteUnitReferences(
-        allocator_, types_, *lease, value.path.View(), ReferenceUnitSlot::Whole, value.wireType,
-        Span<uint8>(value.payload.Data(), value.payload.Size()), &MapNumber, &numbers);
-    if (!rewritten && rewritten.Error() == ErrorCode::OutOfMemory) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    if (rewritten && rewritten.Value().unknownMembers == 0) {
-        return Result<void>::Success();
-    }
-
-    // 스키마로 믿을 수 없으면 원본 byte로 되돌리고 wire만 본다.
-    value.payload.Clear();
-    if (!value.payload.TryAppend(original.View())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    return CheckPlain(value.wireType, value.payload.View(), map, kind, entry, node);
+    return safe.Value() ? Result<void>::Success() : Unsafe(kind, entry, node);
 }
 
 Result<void> Merger::RewriteRecord(Array<uint8>& record, Span<const uint8> original,
                                    Span<const uint32> map, uint32 entry,
                                    const Guid& node) noexcept {
-    // NestedInstance는 Record가 없다.
-    if (record.IsEmpty()) {
-        return Result<void>::Success();
+    auto safe = prefab_editor_detail::RenumberPrefabRecordReferences(allocator_, types_, record,
+                                                                     original, map);
+    if (!safe) {
+        return Result<void>::Failure(safe.Error());
     }
 
-    NumberMap numbers;
-    numbers.map = map;
-    auto rewritten = RewriteRecordReferences(
-        allocator_, types_, Span<uint8>(record.Data(), record.Size()), &MapNumber, &numbers);
-    if (!rewritten && rewritten.Error() == ErrorCode::OutOfMemory) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    if (rewritten && rewritten.Value().unknownMembers == 0 &&
-        rewritten.Value().changedInMismatched == 0) {
-        return Result<void>::Success();
-    }
-
-    record.Clear();
-    if (!record.TryAppend(original)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    return CheckPlain(MergeRecordWire, original, map, PrefabOverrideEntryKind::Added, entry, node);
+    return safe.Value() ? Result<void>::Success()
+                        : Unsafe(PrefabOverrideEntryKind::Added, entry, node);
 }
 
 Result<void> Merger::EmitAdded() noexcept {
@@ -1162,12 +1005,12 @@ Result<void> MergePrefabOverrideSets(Allocator& allocator, TypeRegistry& types,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    ClearSet(out);
+    ClearMergedSet(out);
     Merger merger(allocator, types, layer, base, apply, out, issues);
     auto merged = merger.Run();
     if (!merged) {
         Log::Error(LogPrefabMerge, "Prefab merge failed: {Error}", ErrorCodeName(merged.Error()));
-        ClearSet(out);
+        ClearMergedSet(out);
     }
 
     return merged;

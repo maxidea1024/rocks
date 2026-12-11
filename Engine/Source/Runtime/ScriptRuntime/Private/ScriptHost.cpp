@@ -10,9 +10,11 @@
 #include <Object/ConstructionContext.h>
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/ObjectRegistryOptions.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <SparksVm/Vm.h>
 
@@ -28,6 +30,11 @@ constexpr LogCategory LogScriptHost{"ScriptHost"};
 // VM Ref 값의 slot 칸 위치다(상위 32비트 — SR-D2).
 constexpr uint32 SlotShift = 32;
 constexpr uint64 GenerationMask = NumericLimits<uint32>::Max();
+
+// 객체 handle의 최댓값이 host 값 공간(bit 63)에 닿지 않는다(20장 24.5절 c2-D1).
+static_assert((uint64(RegistryOptions::ClusterSlotLimit - 1) << SlotShift | GenerationMask) <
+                  ScriptHostValueBit,
+              "object handles must stay below the script host value bit");
 
 // VM bank 번호다(BytecodeBank 순 — Scalar·Ref·Buf). NoBank는 대응하지 않는 형식이다.
 constexpr uint8 ScalarBank = 0;
@@ -370,8 +377,8 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
       structMembers_(allocator), images_(allocator), imageSlots_(allocator),
       imageChildren_(allocator), imageStrings_(allocator), imageTexts_(allocator),
       imageBoxes_(allocator), eventBindings_(allocator), hostEvents_(allocator),
-      literalProviders_(allocator), languageFunctions_(allocator), locPatterns_(allocator),
-      locKeys_(allocator), locLiterals_(allocator) {
+      literalProviders_(allocator), languageFunctions_(allocator), languageEvents_(allocator),
+      locPatterns_(allocator), locKeys_(allocator), locLiterals_(allocator) {
 }
 
 void ScriptHost::BindRegistry(ObjectRegistry* registry,
@@ -397,6 +404,16 @@ Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
 
 ObjectHandle ScriptHost::FromVm(uint64 value) const noexcept {
     if (value == 0 || registry_ == nullptr) {
+        return ObjectHandle{};
+    }
+
+    // host 값은 객체가 아니다(c2-D2 — 계약 위반: 객체 경로에 InputAction 등이 왔다).
+    if (IsScriptHostValue(value)) {
+        Log::Error(
+            LogScriptHost,
+            "A script host value (kind {Kind}) was used as an object handle; it reads as "
+            "null",
+            static_cast<uint32>((value >> ScriptHostValueKindShift) & ScriptHostValueKindMask));
         return ObjectHandle{};
     }
 
@@ -940,7 +957,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         // 엔진 Event는 주인 TypeId·FieldId로 찾고 ScriptAssignable·서술자·인자 형식을 본다(13장
         // d1-D2 — EI2g가 미룬 노출 검사). 같은 이벤트는 묶음 하나를 같이 쓴다.
         if (request.id.IsZero() || request.owner.IsZero()) {
-            return refuse(ErrorCode::InvalidArgument, "the engine event has no stable ID");
+            // 안정 ID 없는 이벤트는 언어 이벤트다(SL 부록 B — 20장 24.8절 c3-D3).
+            return BindLanguageEvent(request, reason);
         }
 
         // host 정의 이벤트(15장 19.14절 f3e-D1)는 reflection 필드보다 먼저 본다.
@@ -1311,11 +1329,17 @@ const ScriptHost::EventBinding* ScriptHost::EventBindingOf(uint64 id) const noex
     return id == 0 || id > eventBindings_.Size() ? nullptr : eventBindings_[id - 1].Get();
 }
 
-Result<void> ScriptHost::OnEventConnected(uint64 publisher, uint64 binding,
-                                          const sparks::VmEventKey&) noexcept {
+Result<void> ScriptHost::OnEventConnected(uint64 publisher, uint64 subscriber, uint64 binding,
+                                          const sparks::VmEventKey& key) noexcept {
+    const EventBinding* event = EventBindingOf(binding);
+    // 언어 이벤트는 공급자가 받는다(20장 24.8절 c3-D3 — 발행자가 객체가 아니다).
+    if (event != nullptr && event->language != 0) {
+        const LanguageEventEntry& entry = languageEvents_[event->language - 1];
+        return entry.connect(entry.context, event->languageValue, publisher, subscriber, key);
+    }
+
     // host 정의 이벤트는 C++ 구독이 없다(연결은 VM 발행자별 표에만 — 19.14절 f3e-D2).
-    if (const EventBinding* event = EventBindingOf(binding);
-        event != nullptr && event->hosted != 0) {
+    if (event != nullptr && event->hosted != 0) {
         return Result<void>::Success();
     }
 
@@ -1324,9 +1348,15 @@ Result<void> ScriptHost::OnEventConnected(uint64 publisher, uint64 binding,
                : eventSink_.connected(eventSink_.context, publisher, binding);
 }
 
-void ScriptHost::OnEventDisconnected(uint64 publisher, uint64 binding) noexcept {
-    if (const EventBinding* event = EventBindingOf(binding);
-        event != nullptr && event->hosted != 0) {
+void ScriptHost::OnEventDisconnected(uint64 publisher, uint64 subscriber, uint64 binding) noexcept {
+    const EventBinding* event = EventBindingOf(binding);
+    if (event != nullptr && event->language != 0) {
+        const LanguageEventEntry& entry = languageEvents_[event->language - 1];
+        entry.disconnect(entry.context, event->languageValue, publisher, subscriber);
+        return;
+    }
+
+    if (event != nullptr && event->hosted != 0) {
         return;
     }
 
@@ -1618,6 +1648,10 @@ bool ScriptHost::IsAlive(uint64 handle) noexcept {
         return false;
     }
 
+    if (IsScriptHostValue(handle)) {
+        return IsHostValueAlive(handle);
+    }
+
     // Registry에서 Alive인 객체만 살아 있다: 파괴 요청·Discard·cutoff(Unreachable)·회수·재사용·다른
     // Registry는 죽었다(Registry 접근도 Destroyed — FunctionReflection FD8). World의 파괴 지연은
     // Registry로는 Alive라 살아 있다(VM 장부가 쓴다 — 스크립트 관찰은 IsVisible). lease를 쥐지 않는
@@ -1627,7 +1661,7 @@ bool ScriptHost::IsAlive(uint64 handle) noexcept {
 }
 
 bool ScriptHost::IsPendingDestroy(uint64 handle) noexcept {
-    return handle != 0 && IsPendingDestroy(FromVm(handle));
+    return handle != 0 && !IsScriptHostValue(handle) && IsPendingDestroy(FromVm(handle));
 }
 
 bool ScriptHost::IsVisible(uint64 handle, uint64 viewer) noexcept {
@@ -1636,6 +1670,11 @@ bool ScriptHost::IsVisible(uint64 handle, uint64 viewer) noexcept {
     // 파괴 대기가 없으면 레코드를 보지 않는다).
     if (!IsAlive(handle)) {
         return false;
+    }
+
+    // host 값은 파괴 대기가 없다(c2-D2).
+    if (IsScriptHostValue(handle)) {
+        return true;
     }
 
     const ObjectHandle object = FromVm(handle);
@@ -1666,7 +1705,27 @@ bool ScriptHost::SharesPendingBundle(ObjectHandle object, uint64 other) noexcept
 }
 
 void ScriptHost::ReleaseHeld(uint64) noexcept {
-    // 유지 자원 타입은 EI4 전에는 묶이지 않으므로 멈출 것이 없다.
+    // 유지 자원 타입은 EI4 전에는 묶이지 않으므로 멈출 것이 없다(host 값도 유지 자원이 아니다 —
+    // c2-D2).
+}
+
+uint64 MakeScriptHostValue(ScriptHostValueKind kind, uint64 index) noexcept {
+    if (kind == ScriptHostValueKind::None || kind >= ScriptHostValueKind::Count ||
+        index > ScriptHostValueIndexMask) {
+        platform::Fatal("MakeScriptHostValue: the kind or the index is out of range");
+    }
+
+    return ScriptHostValueBit | (uint64(kind) << ScriptHostValueKindShift) | index;
+}
+
+bool ScriptHost::IsHostValueAlive(uint64 value) const noexcept {
+    const ScriptHostValueKind kind = ScriptHostValueKindOf(value);
+    if (kind == ScriptHostValueKind::None) {
+        return false;
+    }
+
+    const HostValueKindEntry& entry = hostValueKinds_[static_cast<usize>(kind)];
+    return entry.query != nullptr && entry.query(entry.context, ScriptHostValueIndexOf(value));
 }
 
 uint64 ScriptHost::StartLoad(uint64, uint64) noexcept {
@@ -2542,7 +2601,9 @@ sparks::VmFaultKind ScriptHost::MakeLiteral(sparks::VmHostCall& call) noexcept {
 }
 
 bool ScriptHost::IsA(uint64 handle, uint64 type) noexcept {
-    if (type >= bindings_.Size() || bindings_[type].kind != sparks::BytecodeRefKind::Type ||
+    // host 값은 객체 타입이 아니다(c2-D2).
+    if (IsScriptHostValue(handle) || type >= bindings_.Size() ||
+        bindings_[type].kind != sparks::BytecodeRefKind::Type ||
         bindings_[type].owner == TypeId{}) {
         return false;
     }
@@ -2587,13 +2648,30 @@ bool ScriptHost::AppendEnumName(uint64 type, uint64 value, StringBuilderBase& ou
     return true;
 }
 
+bool ScriptHost::IsInputActionClassField(const sparks::BytecodeModule& bytecode,
+                                         const sparks::BytecodeTypeField& field) noexcept {
+    if (field.bank != static_cast<uint8>(sparks::BytecodeBank::Ref) || field.slots != 1 ||
+        field.type == sparks::NoBytecodeIndex) {
+        return false;
+    }
+
+    const StringView type = bytecode.String(field.type);
+    return type == "InputAction" || type == "InputAction?";
+}
+
+bool ScriptHost::IsVmOnlyClassField(const sparks::BytecodeModule& bytecode,
+                                    const sparks::BytecodeTypeField& field) noexcept {
+    return (field.flags & sparks::BytecodeFieldHeld) != 0 ||
+           IsInputActionClassField(bytecode, field);
+}
+
 void ScriptHost::OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32,
                                 uint32 field) noexcept {
-    // 유지 자원 필드는 엔진 필드가 아니다(VM 전용 — 10절). FieldId로 runtime에 넘긴다(옛 revision
-    // 번호·다른 모듈 기반 필드도 같은 FieldId다).
+    // VM 전용 필드(유지 자원 — 10절, InputAction — 20장 c2-D4)는 엔진 필드가 아니다. FieldId로
+    // runtime에 넘긴다(옛 revision 번호·다른 모듈 기반 필드도 같은 FieldId다).
     const sparks::BytecodeModule& bytecode = module.Module();
     if (writeSink_ == nullptr || field >= bytecode.classFields.Size() ||
-        (bytecode.classFields[field].flags & sparks::BytecodeFieldHeld) != 0) {
+        IsVmOnlyClassField(bytecode, bytecode.classFields[field])) {
         return;
     }
 

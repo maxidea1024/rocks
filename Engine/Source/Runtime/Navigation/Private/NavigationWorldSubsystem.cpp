@@ -1,6 +1,7 @@
 // World 내비게이션 시스템(Docs/Design/Navigation 4.6절 NV2e — UE UNavigationSystemV1).
 #include <Navigation/NavigationWorldSubsystem.h>
 
+#include "NavBoundsTiles.h"
 #include "NavBuildLimits.h"
 #include "NavDynamicState.h"
 #include "NavLevelDataState.h"
@@ -278,14 +279,12 @@ Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
         return Result<void>::Success();
     }
 
-    const usize live = handles.Size();
     if (Result<void> found = state.frozenIndex.Query(range.Value(), handles); !found) {
         return Result<void>::Failure(found.Error());
     }
 
     // 따라가는 색인과 고정 색인 handle을 늘 handle 순으로 합친다(같은 tile 입력 순서가 짓는 때와
     // 무관하다 — 5.5절 NV5d).
-    (void)live;
     algo::Sort(handles.View(), &ObjectHandleLess);
 
     const Array<Vec3d>& vertices = state.frozenGeometry.vertices;
@@ -498,6 +497,13 @@ Result<NavAreaTable> CreateAreaTable(World& world, const NavigationSettings* set
 }
 
 // 등록된 물리 설정이다(없으면 fallback).
+// coord에 tile이 있는지다.
+bool TileExistsAt(const NavMesh& navMesh, NavTileCoord coord) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    return state != nullptr && state->mesh != nullptr &&
+           state->mesh->getTileRefAt(coord.x, coord.y, 0) != 0;
+}
+
 const PhysicsSettings& PhysicsOf(World& world, const PhysicsSettings& fallback) noexcept {
     const PhysicsSettings* registered = FindRegisteredSettings<PhysicsSettings>(world);
     return registered != nullptr ? *registered : fallback;
@@ -1293,7 +1299,7 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexce
 
     // 레벨 데이터가 붙어 있으면 다시 짓지 않고(Rebuild 거부) 색인을 다시 채워 모든 좌표를 다시
     // 짓는다(5.5절 NV5d).
-    if (fullRebuildRequested_ && dynamic_ && LevelDataAttached()) {
+    if (fullRebuildRequested_ && dynamic_ && AnyAgentCaptured()) {
         if (RequeueLevelDataTiles()) {
             fullRebuildRequested_ = false;
             if (dataRequeueRetrying_) {
@@ -2169,7 +2175,7 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
         for (usize i = 0; i < agents_.Size(); ++i) {
             Result<NavMesh> built =
                 NavMeshBuilder::Build(input, bounds.View(), agents_[i].agent, agents_[i].generation,
-                                      areas_, world.GcScheduler());
+                                      areas_, world.GcScheduler(), static_cast<uint32>(i));
             if (!built) {
                 // 쓰던 navmesh를 잃지 않게 이전 것을 둔다. 할당 실패는 다음 Tick에 다시 짓고(4.10절
                 // NV4a3a 리뷰 L1), 입력 오류는 다음 바뀜까지 둔다(같은 입력이면 같은 오류). 재시도
@@ -2352,8 +2358,9 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
     // 등록·값 바뀜은 Static처럼 처음 한 번 알린다(재확인 L2).
     if (state.frozenIndex.IsActive() && kind == NavKind::Geometry) {
         kind = NavKind::None;
-        if (adopting && !state.geometryPending) {
-            // 고정 뒤 편입한 레벨 형상은 고정 형상에 더한다(5.5절 NV5d).
+        if (adopting && !state.geometryPending && LevelHasData(adoptedLevel)) {
+            // 고정 뒤 편입한 데이터 레벨 형상은 고정 형상에 더한다(5.5절 NV5d — 데이터 없는
+            // 레벨 형상은 어느 tile에도 없으므로 더하지 않는다, 리뷰 L-1).
             if (Result<void> frozen = FreezeElement(primitive, adoptedLevel); !frozen) {
                 Log::Warning(navigation::LogNavigation,
                              "Navigation geometry #{Slot} of an adopted level could not be "
@@ -2531,6 +2538,10 @@ Result<void> NavigationWorldSubsystem::FreezeElement(const PrimitiveComponent& p
 
     EndRange(range, geometry);
     if (range.indexEnd == range.firstIndex) {
+        // 형상으로 나눈 요소에 삼각형이 없다(충돌 body 없음 등 — 조용히 빠지지 않게 남긴다).
+        Log::Debug(navigation::LogNavigation,
+                   "Navigation geometry #{Slot} has no triangles to freeze", handle.slot);
+        CompactFrozenGeometryIfWasteful();
         return Result<void>::Success();
     }
 
@@ -2560,6 +2571,7 @@ Result<void> NavigationWorldSubsystem::FreezeElement(const PrimitiveComponent& p
     }
 
     if (level.IsNull() || listed) {
+        CompactFrozenGeometryIfWasteful();
         return Result<void>::Success();
     }
 
@@ -2639,6 +2651,11 @@ void NavigationWorldSubsystem::DropFrozenLevel(ObjectHandle level) noexcept {
     }
 
     (void)state.frozenByLevel.Erase(level);
+    CompactFrozenGeometryIfWasteful();
+}
+
+void NavigationWorldSubsystem::CompactFrozenGeometryIfWasteful() noexcept {
+    navigation::NavDynamicState& state = *dynamic_;
     const usize live = state.frozenGeometry.indices.Size() - state.frozenGarbage;
     if (state.frozenGarbage > live) {
         CompactFrozenGeometry();
@@ -2704,19 +2721,26 @@ Result<void> NavigationWorldSubsystem::CommitRebuiltTiles(usize agent,
     }
 
     NavMesh& navMesh = navMeshes_[agent];
+    usize commitCount = tiles.Size();
     // 데이터 모드 navmesh는 데이터 tile 수만큼 자리를 잡았으므로 새 좌표가 자리를 넘을 수
-    // 있다(5.5절 NV5d — 자리 키우기는 붙이기와 같은 두 배).
-    const bool dataMode =
-        levelData_ && agent < levelData_->agents.Size() && levelData_->agents[agent].captured;
-    if (dataMode) {
-        uint64 added = 0;
-        for (const NavTileData& tile : tiles) {
-            const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
-            const bool present = state != nullptr && state->mesh != nullptr &&
-                                 state->mesh->getTileRefAt(tile.Coord().x, tile.Coord().y, 0) != 0;
-            added += present ? 0u : 1u;
+    // 있다(5.5절 NV5d — 자리 키우기는 붙이기와 같은 두 배). 새 좌표(지금 tile이 없고 다각형이
+    // 있음)를 뒤로 모아 상한이면 그것만 버린다(리뷰 N-3).
+    if (DataModeCaptured(agent)) {
+        usize kept = 0;
+        for (usize i = 0; i < tiles.Size(); ++i) {
+            const bool added = !tiles[i].IsEmpty() && !TileExistsAt(navMesh, tiles[i].Coord());
+            if (!added) {
+                if (i != kept) {
+                    NavTileData moved = Move(tiles[i]);
+                    tiles[i] = Move(tiles[kept]);
+                    tiles[kept] = Move(moved);
+                }
+
+                ++kept;
+            }
         }
 
+        const usize added = tiles.Size() - kept;
         const uint64 needed = uint64{navMesh.TileCount()} + added;
         const uint64 pool = navMesh.TilePoolSize();
         if (needed > pool) {
@@ -2725,26 +2749,40 @@ Result<void> NavigationWorldSubsystem::CommitRebuiltTiles(usize agent,
             if (needed <= grown) {
                 Result<void> resized =
                     NavMeshBuilder::ResizeTilePool(navMesh, static_cast<uint32>(grown));
-                if (resized) {
-                    return NavMeshBuilder::CommitTiles(navMesh, tiles);
-                }
-
-                if (resized.Error() == ErrorCode::OutOfMemory) {
+                if (!resized && resized.Error() == ErrorCode::OutOfMemory) {
                     return resized;
                 }
 
-                error = resized.Error();
+                error = resized ? ErrorCode::None : resized.Error();
             }
 
-            Log::Warning(navigation::LogNavigation,
-                         "Navmesh of supported agent {Index} has no room for {Count} rebuilt "
-                         "tiles ({Error}); they are dropped",
-                         agent, tiles.Size(), ErrorCodeName(error));
-            return Result<void>::Success();
+            if (error != ErrorCode::None) {
+                Log::Warning(navigation::LogNavigation,
+                             "Navmesh of supported agent {Index} has no room for {Count} new "
+                             "rebuilt tiles ({Error}); they are dropped",
+                             agent, added, ErrorCodeName(error));
+                commitCount = kept;
+            }
         }
     }
 
-    return NavMeshBuilder::CommitTiles(navMesh, tiles);
+    if (Result<void> committed =
+            NavMeshBuilder::CommitTiles(navMesh, Span<NavTileData>(tiles.Data(), commitCount));
+        !committed) {
+        return committed;
+    }
+
+    // 다시 지어 tile이 생긴 좌표는 미상주가 아니다(리뷰 N-4 — 붙이기 commit과 같다).
+    if (NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+        state != nullptr && !state->unloadedTiles.IsEmpty()) {
+        for (usize i = 0; i < commitCount; ++i) {
+            if (TileExistsAt(navMesh, tiles[i].Coord())) {
+                (void)state->unloadedTiles.Erase(navigation::TileKeyOf(tiles[i].Coord()));
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool NavigationWorldSubsystem::RequeueLevelDataTiles() noexcept {

@@ -4,7 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/ToolElementsLog.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -17,6 +17,7 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -32,25 +33,49 @@ constexpr float FilterChipDisabledOpacity = 0.45f;
 constexpr float FilterBarFirstMeasureExtent = 1.0e6f;
 
 // 메뉴 글자·툴팁이다(UE 5.8 SBasicFilterBar 609–655·1615–1622행 영어 원문).
-constexpr StringView FilterAddToolTip = "Open the Add Filter Menu to add or manage filters.";
-constexpr StringView FilterResetLabel = "Reset Filters";
-constexpr StringView FilterResetToolTip = "Resets current filter selection";
-constexpr StringView FilterOptionsHeading = "Filter Options";
-constexpr StringView FilterRemovePrefix = "Remove: ";
-constexpr StringView FilterRemoveToolTip =
-    "Remove this filter from the list. It can be added again in the filters menu.";
-constexpr StringView FilterEnableOnlyPrefix = "Enable Only This: ";
-constexpr StringView FilterEnableOnlyToolTip = "Enable only this filter from the list.";
-constexpr StringView FilterBulkHeading = "Bulk Filter Options";
-constexpr StringView FilterEnableAllLabel = "Enable All Filters";
-constexpr StringView FilterEnableAllToolTip = "Enables all filters.";
-constexpr StringView FilterDisableAllLabel = "Disable All Filters";
-constexpr StringView FilterDisableAllToolTip = "Disables all active filters.";
-constexpr StringView FilterRemoveAllLabel = "Remove All Filters";
-constexpr StringView FilterRemoveAllToolTip = "Removes all filters from the list.";
-constexpr StringView FilterRemoveAllButPrefix = "Remove All But This: ";
-constexpr StringView FilterRemoveAllButToolTip =
-    "Remove all other filters except this one from the list.";
+constexpr TextLiteral FilterAddToolTip =
+    Loc("ToolElements.FilterBar.AddToolTip", "Open the Add Filter Menu to add or manage filters.");
+constexpr TextLiteral FilterResetLabel = Loc("ToolElements.FilterBar.Reset", "Reset Filters");
+constexpr TextLiteral FilterResetToolTip =
+    Loc("ToolElements.FilterBar.ResetToolTip", "Resets current filter selection");
+constexpr TextLiteral FilterOptionsHeading =
+    Loc("ToolElements.FilterBar.Options", "Filter Options");
+// 칩 이름이 든 항목은 서식이다(UE "Remove: {0}" 등 — Filter는 필터 이름 Text).
+constexpr TextLiteral FilterRemoveFormat =
+    Loc("ToolElements.FilterBar.Remove", "Remove: {Filter}", {.note = "Filter is a filter name."});
+constexpr TextLiteral FilterRemoveToolTip =
+    Loc("ToolElements.FilterBar.RemoveToolTip",
+        "Remove this filter from the list. It can be added again in the filters menu.");
+constexpr TextLiteral FilterEnableOnlyFormat =
+    Loc("ToolElements.FilterBar.EnableOnly", "Enable Only This: {Filter}",
+        {.note = "Filter is a filter name."});
+constexpr TextLiteral FilterEnableOnlyToolTip =
+    Loc("ToolElements.FilterBar.EnableOnlyToolTip", "Enable only this filter from the list.");
+constexpr TextLiteral FilterBulkHeading =
+    Loc("ToolElements.FilterBar.BulkOptions", "Bulk Filter Options");
+constexpr TextLiteral FilterEnableAllLabel =
+    Loc("ToolElements.FilterBar.EnableAll", "Enable All Filters");
+constexpr TextLiteral FilterEnableAllToolTip =
+    Loc("ToolElements.FilterBar.EnableAllToolTip", "Enables all filters.");
+constexpr TextLiteral FilterDisableAllLabel =
+    Loc("ToolElements.FilterBar.DisableAll", "Disable All Filters");
+constexpr TextLiteral FilterDisableAllToolTip =
+    Loc("ToolElements.FilterBar.DisableAllToolTip", "Disables all active filters.");
+constexpr TextLiteral FilterRemoveAllLabel =
+    Loc("ToolElements.FilterBar.RemoveAll", "Remove All Filters");
+constexpr TextLiteral FilterRemoveAllToolTip =
+    Loc("ToolElements.FilterBar.RemoveAllToolTip", "Removes all filters from the list.");
+constexpr TextLiteral FilterRemoveAllButFormat =
+    Loc("ToolElements.FilterBar.RemoveAllBut", "Remove All But This: {Filter}",
+        {.note = "Filter is a filter name."});
+constexpr TextLiteral FilterRemoveAllButToolTip =
+    Loc("ToolElements.FilterBar.RemoveAllButToolTip",
+        "Remove all other filters except this one from the list.");
+
+// 같은 범주인지다(Text::IsIdentical — 빈 범주 두 형태는 같은 "없음").
+bool SameFilterCategory(const Text& a, const Text& b) noexcept {
+    return (a.IsEmpty() && b.IsEmpty()) || a.IsIdentical(b);
+}
 
 } // namespace
 
@@ -80,18 +105,17 @@ Result<void> FilterBar::Construct(Args&& args) noexcept {
     chipPadding_ = FindMetric(FilterBarChipPaddingMetric);
     changed_ = Move(args.onChanged);
     for (const FilterBarItem& item : args.filters) {
-        Entry entry(allocator_);
-        auto copied = entry.name.TryAssign(item.name);
-        if (copied) {
-            copied = entry.category.TryAssign(item.category);
+        if (item.name.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
 
+    for (const FilterBarItem& item : args.filters) {
+        Entry entry;
+        entry.name = item.name.Clone();
+        entry.category = item.category.Clone();
         entry.color = item.color;
-        if (copied) {
-            copied = entries_.TryPushBack(Move(entry));
-        }
-
-        if (!copied) {
+        if (auto copied = entries_.TryPushBack(Move(entry)); !copied) {
             return copied;
         }
     }
@@ -113,7 +137,7 @@ Result<void> FilterBar::Construct(Args&& args) noexcept {
          .makeMenu = MenuAnchor::MenuFactory::CreateRaw(this, &FilterBar::MakeAddMenu),
          .fontSize = fontSize_});
     if (built) {
-        built = SetTextToolTip(*addButton_, allocator_, shaper_, Text::FromValue(FilterAddToolTip));
+        built = SetTextToolTip(*addButton_, allocator_, shaper_, FilterAddToolTip);
     }
 
     if (built) {
@@ -187,18 +211,17 @@ Result<SharedPtr<FilterChip>> FilterBar::MakeChip(usize index) noexcept {
     auto chip = SharedPtr<FilterChip>::TryMake(allocator_, allocator_);
     auto content = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto strip = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
+    // 칩 글자는 이름 Text에 묶는다 — 창 언어를 따른다.
+    auto label = MakePlainLabel(allocator_, shaper_, entry.name, fontSize_);
     if (!chip || !content || !strip || !label) {
-        return Result<SharedPtr<FilterChip>>::Failure(ErrorCode::OutOfMemory);
+        return Result<SharedPtr<FilterChip>>::Failure(!label ? label.Error()
+                                                             : ErrorCode::OutOfMemory);
     }
 
     strip.Value()->SetDesiredSize({FilterChipStripWidth, 0});
     strip.Value()->SetVisibility(Visibility::HitTestInvisible);
     label.Value()->SetVisibility(Visibility::HitTestInvisible);
     auto built = strip.Value()->SetStyleBrush(StyleBrush::Color(entry.color));
-    if (built) {
-        built = shaper_->Shape(*label.Value(), Text::FromValue(entry.name.View()), fontSize_);
-    }
 
     if (built) {
         built = content.Value()->TryAddSlot(strip.Value(), {});
@@ -298,7 +321,7 @@ void FilterBar::Changed() noexcept {
 bool FilterBar::DetachChip(Entry& entry) noexcept {
     if (!row_->RemoveChild(*entry.chip)) {
         Log::Error(LogToolElements, "The filter chip '{Name}' could not be removed from the bar",
-                   entry.name.View());
+                   entry.name.SourcePattern());
         return false;
     }
 
@@ -486,29 +509,29 @@ Result<SharedPtr<Element>> FilterBar::MakeAddMenu() noexcept {
     // 맨 위는 Reset Filters다(UE PopulateCommonFilterSections — 칩이 없으면 쓸 수 없다).
     menu.BeginSection();
     menu.AddEntry(
-        Text::FromValue(FilterResetLabel),
+        FilterResetLabel,
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RemoveAll(); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->HasAnyFilters(); }),
-         .toolTip = Text::FromValue(FilterResetToolTip)});
+         .toolTip = FilterResetToolTip});
     // 범주마다 묶음이다(처음 나온 순서). 체크는 칩이 있는지다.
     for (usize first = 0; first < entries_.Size(); ++first) {
         bool seen = false;
         for (usize before = 0; before < first && !seen; ++before) {
-            seen = entries_[before].category.View() == entries_[first].category.View();
+            seen = SameFilterCategory(entries_[before].category, entries_[first].category);
         }
 
         if (seen) {
             continue;
         }
 
-        menu.BeginSection(Text::FromValue(entries_[first].category.View()));
+        menu.BeginSection(entries_[first].category);
         for (usize i = first; i < entries_.Size(); ++i) {
-            if (entries_[i].category.View() != entries_[first].category.View()) {
+            if (!SameFilterCategory(entries_[i].category, entries_[first].category)) {
                 continue;
             }
 
-            menu.AddEntry(Text::FromValue(entries_[i].name.View()),
+            menu.AddEntry(entries_[i].name,
                           {.execute = Delegate<void()>::CreateLambda([self, i]() noexcept {
                                auto toggled =
                                    self->IsAdded(i) ? self->RemoveFilter(i) : self->AddFilter(i);
@@ -539,14 +562,8 @@ Result<SharedPtr<Element>> FilterBar::MakeChipMenu() noexcept {
         return Result<SharedPtr<Element>>::Failure(context.Error());
     }
 
-    // 이름이 든 항목 글자다(UE "Remove: {0}" 등 — 메뉴를 만드는 동안만 쓴다).
-    const StringView name = entries_[menuChip_].name.View();
-    auto remove = TryFormat(allocator_, "{}{}", FilterRemovePrefix, name);
-    auto only = TryFormat(allocator_, "{}{}", FilterEnableOnlyPrefix, name);
-    auto allBut = TryFormat(allocator_, "{}{}", FilterRemoveAllButPrefix, name);
-    if (!remove || !only || !allBut) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
-    }
+    // 이름이 든 항목 글자다(UE "Remove: {0}" 등 — 이름 Text를 넣은 서식).
+    const Text& name = entries_[menuChip_].name;
 
     FilterBar* self = this;
     const usize index = menuChip_;
@@ -557,32 +574,29 @@ Result<SharedPtr<Element>> FilterBar::MakeChipMenu() noexcept {
         }
     };
     MenuBuilder menu(context.Value(), chipMenu_.Get());
-    menu.BeginSection(Text::FromValue(FilterOptionsHeading));
-    menu.AddEntry(Text::FromValue(remove.Value().View()),
+    menu.BeginSection(FilterOptionsHeading);
+    menu.AddEntry(FilterRemoveFormat.Format({{"Filter", name}}),
                   {.execute = Delegate<void()>::CreateLambda(
                        [self, index, warn]() noexcept { warn(self->RemoveFilter(index)); }),
-                   .toolTip = Text::FromValue(FilterRemoveToolTip)});
-    menu.AddEntry(Text::FromValue(only.Value().View()),
+                   .toolTip = FilterRemoveToolTip});
+    menu.AddEntry(FilterEnableOnlyFormat.Format({{"Filter", name}}),
                   {.execute = Delegate<void()>::CreateLambda(
                        [self, index, warn]() noexcept { warn(self->EnableOnly(index)); }),
-                   .toolTip = Text::FromValue(FilterEnableOnlyToolTip)});
-    menu.BeginSection(Text::FromValue(FilterBulkHeading));
-    menu.AddEntry(
-        Text::FromValue(FilterEnableAllLabel),
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->EnableAll(); }),
-         .toolTip = Text::FromValue(FilterEnableAllToolTip)});
-    menu.AddEntry(
-        Text::FromValue(FilterDisableAllLabel),
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->DisableAll(); }),
-         .toolTip = Text::FromValue(FilterDisableAllToolTip)});
-    menu.AddEntry(
-        Text::FromValue(FilterRemoveAllLabel),
-        {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RemoveAll(); }),
-         .toolTip = Text::FromValue(FilterRemoveAllToolTip)});
-    menu.AddEntry(Text::FromValue(allBut.Value().View()),
+                   .toolTip = FilterEnableOnlyToolTip});
+    menu.BeginSection(FilterBulkHeading);
+    menu.AddEntry(FilterEnableAllLabel, {.execute = Delegate<void()>::CreateLambda(
+                                             [self]() noexcept { self->EnableAll(); }),
+                                         .toolTip = FilterEnableAllToolTip});
+    menu.AddEntry(FilterDisableAllLabel, {.execute = Delegate<void()>::CreateLambda(
+                                              [self]() noexcept { self->DisableAll(); }),
+                                          .toolTip = FilterDisableAllToolTip});
+    menu.AddEntry(FilterRemoveAllLabel, {.execute = Delegate<void()>::CreateLambda(
+                                             [self]() noexcept { self->RemoveAll(); }),
+                                         .toolTip = FilterRemoveAllToolTip});
+    menu.AddEntry(FilterRemoveAllButFormat.Format({{"Filter", name}}),
                   {.execute = Delegate<void()>::CreateLambda(
                        [self, index, warn]() noexcept { warn(self->RemoveAllBut(index)); }),
-                   .toolTip = Text::FromValue(FilterRemoveAllButToolTip)});
+                   .toolTip = FilterRemoveAllButToolTip});
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                  : Result<SharedPtr<Element>>::Failure(panel.Error());

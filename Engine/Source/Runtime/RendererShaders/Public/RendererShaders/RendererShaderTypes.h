@@ -53,6 +53,12 @@ ROCKS_SHADER_TYPE_NAME(SubsurfaceRecombinePixelType, "SubsurfaceRecombinePixel")
 // 쓰기 tileLists·tileCounts·tileDispatch)이다.
 ROCKS_SHADER_TYPE_NAME(SubsurfaceTileMarkComputeType, "SubsurfaceTileMarkCompute");
 ROCKS_SHADER_TYPE_NAME(SubsurfaceTileListComputeType, "SubsurfaceTileListCompute");
+// 화면 공간 산란 setup·분리형 CS 둘이다(32.8.4절 RS9b3b, 원문
+// /Engine/Private/Deferred/SubsurfaceSeparable.rsf — 엔진 타입, 렌더 경로 Deferred일 때만,
+// 퍼뮤테이션 없음). 상수는 SubsurfaceSeparableConstants, 자원은 SubsurfaceSeparableParameters다. 둘
+// 다 타일당 한 그룹(64 — 1차원)이고 타일 목록의 간접 dispatch로 돈다(쓰기 subsurfaceTarget).
+ROCKS_SHADER_TYPE_NAME(SubsurfaceSetupComputeType, "SubsurfaceSetupCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceSeparableComputeType, "SubsurfaceSeparableCompute");
 // 화면 AO CS 둘이다(30.4절 RS7c1, 원문 /Engine/Private/AmbientOcclusion/ — 엔진 타입, 렌더 경로
 // Deferred일 때만, 퍼뮤테이션 없음). setup(AmbientOcclusionSetupConstants, 쓰기 slot 0
 // setupTarget RGBA16Float)과 step·final(AmbientOcclusionPassConstants, 쓰기 slot 0 aoTarget

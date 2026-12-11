@@ -34,7 +34,7 @@ const char* LiteralStage(StringView kind) noexcept {
     }
 
     if (kind == "InputAction") {
-        return "EI5c";
+        return "registered by the ScriptInput bridge";
     }
 
     if (kind == "CVarRef") {
@@ -51,7 +51,7 @@ const char* LanguageStage(StringView name) noexcept {
     }
 
     if (name.StartsWith("InputAction.")) {
-        return "EI5c";
+        return "registered by the ScriptInput bridge";
     }
 
     if (name.StartsWith("CVars.") || name.StartsWith("CVarRef.") || name.StartsWith("Settings.")) {
@@ -140,6 +140,63 @@ Result<void> ScriptHost::AddLanguageFunction(const ScriptLanguageFunction& funct
     entry.bind = function.bind;
     entry.call = function.call;
     return languageFunctions_.TryPushBack(Move(entry));
+}
+
+Result<void> ScriptHost::AddLanguageEvent(const ScriptLanguageEvent& event) noexcept {
+    const auto refuse = [&](ErrorCode error, const char* why) noexcept {
+        Log::Error(LogScriptHostLiterals, "Sparks language event '{Event}' was not added: {Reason}",
+                   event.name, why);
+        return Result<void>::Failure(error);
+    };
+
+    if (event.name.IsEmpty() || event.bind == nullptr || event.connect == nullptr ||
+        event.disconnect == nullptr) {
+        return refuse(ErrorCode::InvalidArgument, "the name is empty or a function is null");
+    }
+
+    for (const LanguageEventEntry& entry : languageEvents_) {
+        if (entry.name.View() == event.name) {
+            return refuse(ErrorCode::AlreadyExists, "an event with this name already exists");
+        }
+    }
+
+    if (languageEvents_.Size() >= MaxLanguageEvents) {
+        return refuse(ErrorCode::CapacityExceeded, "the language event table is full");
+    }
+
+    LanguageEventEntry entry(*allocator_);
+    if (!entry.name.TryAssign(event.name)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    entry.context = event.context;
+    entry.bind = event.bind;
+    entry.connect = event.connect;
+    entry.disconnect = event.disconnect;
+    return languageEvents_.TryPushBack(Move(entry));
+}
+
+Result<void> ScriptHost::AddHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
+                                          void* context) noexcept {
+    const auto refuse = [&](ErrorCode error, const char* why) noexcept {
+        Log::Error(LogScriptHostLiterals, "Sparks host value kind {Kind} was not added: {Reason}",
+                   static_cast<uint32>(kind), why);
+        return Result<void>::Failure(error);
+    };
+
+    if (kind == ScriptHostValueKind::None || kind >= ScriptHostValueKind::Count ||
+        query == nullptr) {
+        return refuse(ErrorCode::InvalidArgument, "the kind is out of range or the query is null");
+    }
+
+    HostValueKindEntry& entry = hostValueKinds_[static_cast<usize>(kind)];
+    if (entry.query != nullptr) {
+        return refuse(ErrorCode::AlreadyExists, "a query for this kind already exists");
+    }
+
+    entry.query = query;
+    entry.context = context;
+    return Result<void>::Success();
 }
 
 Result<sparks::VmHostBinding> ScriptHost::BindLiteral(const sparks::VmBindRequest& request,
@@ -241,6 +298,73 @@ Result<sparks::VmHostBinding> ScriptHost::BindLanguageFunction(const sparks::VmB
 
     sparks::VmHostBinding out;
     out.id = bindings_.Size() - 1;
+    return Out::Success(out);
+}
+
+Result<sparks::VmHostBinding> ScriptHost::BindLanguageEvent(const sparks::VmBindRequest& request,
+                                                            StringBuilderBase& reason) noexcept {
+    using Out = Result<sparks::VmHostBinding>;
+    usize provider = languageEvents_.Size();
+    for (usize at = 0; at < languageEvents_.Size(); ++at) {
+        provider = languageEvents_[at].name.View() == request.name ? at : provider;
+    }
+
+    if (provider == languageEvents_.Size()) {
+        if (request.name.StartsWith("InputAction.")) {
+            reason.AppendFormat("'{}': no language event provider for '{}' ({})", request.name,
+                                request.name, LanguageStage(request.name));
+            return Out::Failure(ErrorCode::Unsupported);
+        }
+
+        reason.AppendFormat("'{}': the engine event has no stable ID", request.name);
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const LanguageEventEntry& entry = languageEvents_[provider];
+    StringBuilder<ProviderReasonBytes> why(*allocator_);
+    auto bound = entry.bind(entry.context, request.name, request.descriptor, why);
+    if (!bound) {
+        if (bound.Error() != ErrorCode::OutOfMemory) {
+            reason.AppendFormat(
+                "'{}': {}", request.name,
+                why.IsEmpty() ? StringView("rejected by the language event provider") : why.View());
+        }
+
+        return Out::Failure(bound.Error());
+    }
+
+    // 같은 공급자·같은 값은 묶음 하나다(정규 key가 같다).
+    uint64 id = 0;
+    for (usize at = 0; at < eventBindings_.Size() && id == 0; ++at) {
+        const EventBinding& known = *eventBindings_[at];
+        if (known.language == provider + 1 && known.languageValue == bound.Value()) {
+            id = at + 1;
+        }
+    }
+
+    if (id == 0) {
+        auto made = UniquePtr<EventBinding>::TryMake(*allocator_, *allocator_);
+        if (!made) {
+            return Out::Failure(made.Error());
+        }
+
+        EventBinding& binding = *made.Value();
+        binding.language = static_cast<uint32>(provider + 1);
+        binding.languageValue = bound.Value();
+        if (!binding.name.TryAssign(request.name)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (auto pushed = eventBindings_.TryPushBack(Move(made.Value())); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+
+        id = eventBindings_.Size();
+    }
+
+    sparks::VmHostBinding out;
+    out.id = id;
+    out.eventKey = EventKeyOf(*eventBindings_[id - 1]);
     return Out::Success(out);
 }
 

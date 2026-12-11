@@ -19,6 +19,9 @@ struct WindowRegionRect {
 // UI가 그리기마다 만들어 창에 게시하는 영역 판정 지도다(Docs/Design/UiToolkit 19.2절). 창 backend는
 // OS 영역 질의(Windows WM_NCHITTEST)에서 UI 트리 대신 이 지도만 읽는다. 앞 항목이 이긴다(앞 = 위).
 // popupOpen이면 열린 팝업(메뉴)이 있어 backend가 크기 조절 가장자리를 끈다(UE AnyMenusVisible).
+// inputBlocked이면 모달 창이 이 창의 사용자 입력을 막고 있다. backend는 모든 점을 Client로 답해
+// 제목 끌기·크기 조절·창 단추가 시작되지 않게 한다(UE WindowsApplication.cpp WM_NCHITTEST —
+// Docs/Design/UiToolkit 41.7절 9항). 누름은 client 입력으로 가서 모달을 앞으로 가져온다.
 //
 // 사용 예(backend):
 //   const WindowRegion region = map.Find(clientPoint);   // 어느 항목에도 없으면 Client
@@ -26,6 +29,7 @@ struct WindowRegionMap {
     WindowRegionRect rects[MaxWindowRegionRects]{};
     uint32 count = 0;
     bool popupOpen = false;
+    bool inputBlocked = false;
 
     // point를 담은 첫 항목의 영역이다. 없으면 Client다.
     WindowRegion Find(IntVec2 point) const noexcept {
@@ -51,7 +55,8 @@ struct WindowRegionMap {
     }
 
     bool SameAs(const WindowRegionMap& other) const noexcept {
-        if (count != other.count || popupOpen != other.popupOpen) {
+        if (count != other.count || popupOpen != other.popupOpen ||
+            inputBlocked != other.inputBlocked) {
             return false;
         }
 

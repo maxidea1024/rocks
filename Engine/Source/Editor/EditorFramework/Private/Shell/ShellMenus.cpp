@@ -3,6 +3,8 @@
 #include "ShellFileNotices.h"
 #include "ShellLayout.h"
 #include "ShellLevels.h"
+#include "ShellProjectSwitch.h"
+#include "../Projects/RecentProjects.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -10,6 +12,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
+#include <Platform/File.h>
 #include <PlatformWindow/Window.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
@@ -32,13 +35,21 @@ constexpr TextLiteral WindowSaveLayoutToolTipText =
 constexpr TextLiteral WindowResetLayoutText = Loc("Shell.Menu.Window.ResetLayout", "Reset Layout");
 constexpr TextLiteral WindowResetLayoutToolTipText =
     Loc("Shell.Menu.Window.ResetLayoutToolTip", "Restores the default panel layout");
+constexpr TextLiteral FileOpenProjectText = Loc("Shell.Menu.File.OpenProject", "Open Project...");
+constexpr TextLiteral FileOpenProjectToolTipText =
+    Loc("Shell.Menu.File.OpenProjectToolTip", "Chooses a .rocksproject file and restarts with it");
+constexpr TextLiteral FileRecentProjectsText =
+    Loc("Shell.Menu.File.RecentProjects", "Recent Projects");
+constexpr TextLiteral FileNoRecentProjectsText =
+    Loc("Shell.Menu.File.NoRecentProjects", "No Recent Projects");
 
 } // namespace
 
 ShellMenus::ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
-                       ShellLevels& levels, ShellFileNotices& fileNotices) noexcept
+                       ShellLevels& levels, ShellFileNotices& fileNotices, RecentProjects& recent,
+                       ShellProjectSwitch& projects) noexcept
     : registry_(registry), panels_(panels), layout_(layout), levels_(levels),
-      fileNotices_(fileNotices) {
+      fileNotices_(fileNotices), recent_(recent), projects_(projects) {
 }
 
 Result<void> ShellMenus::Register() noexcept {
@@ -113,6 +124,10 @@ Result<void> ShellMenus::RegisterFile() noexcept {
                                      .name = ShellSaveLevelEntry,
                                      .command = MainFrameSaveLevelCommand});
     if (added) {
+        added = RegisterProjectEntries();
+    }
+
+    if (added) {
         added = registry_.AddSection(
             owner_, ShellFileMenuName,
             {.name = ShellExitSection, .insert = {.position = MenuInsertPosition::Last}});
@@ -128,6 +143,82 @@ Result<void> ShellMenus::RegisterFile() noexcept {
                                                    [self]() noexcept { self->RequestExit(); }),
                                                .toolTip = FileExitToolTipText},
                                     .shortcut = {.key = input::Key::F4, .alt = true}});
+    }
+
+    return added;
+}
+
+Result<void> ShellMenus::RegisterProjectEntries() noexcept {
+    // File 맨 앞 프로젝트 묶음이다(UE File › Open Project·Recent Projects). Recent Projects는 열
+    // 때마다 채우는 하위 메뉴다: 최근 순 전부, 없는 경로·지금 프로젝트는 꺼진다. 비면 꺼진 한
+    // 줄이다.
+    ShellProjectSwitch* projects = &projects_;
+    RecentProjects* recent = &recent_;
+    auto added = registry_.AddSection(
+        owner_, ShellFileMenuName,
+        {.name = ShellFileProjectSection, .insert = {.position = MenuInsertPosition::First}});
+    if (added) {
+        added = registry_.AddEntry(
+            owner_, ShellFileMenuName, ShellFileProjectSection,
+            {.kind = MenuEntryKind::Action,
+             .name = ShellOpenProjectEntry,
+             .label = FileOpenProjectText,
+             .action = {.execute = Delegate<void()>::CreateLambda(
+                            [projects]() noexcept { projects->Browse(); }),
+                        .canExecute = Delegate<bool()>::CreateLambda(
+                            [projects]() noexcept { return projects->CanSwitch(); }),
+                        .toolTip = FileOpenProjectToolTipText}});
+    }
+
+    if (added) {
+        added = registry_.RegisterMenu(owner_, ShellRecentProjectsMenuName);
+    }
+
+    if (added) {
+        added = registry_.AddEntry(owner_, ShellFileMenuName, ShellFileProjectSection,
+                                   {.kind = MenuEntryKind::SubMenu,
+                                    .name = ShellRecentProjectsEntry,
+                                    .label = FileRecentProjectsText,
+                                    .subMenu = ShellRecentProjectsMenuName});
+    }
+
+    if (added) {
+        added = registry_.AddDynamicSection(
+            owner_, ShellRecentProjectsMenuName, {.name = ShellRecentProjectsSection},
+            {.menu = MenuDynamicFill::CreateLambda(
+                 [projects, recent](ui::MenuBuilder& menu,
+                                    const MenuFillContext&) noexcept -> Result<void> {
+                     if (recent->Count() == 0) {
+                         menu.AddEntry(FileNoRecentProjectsText,
+                                       {.canExecute = Delegate<bool()>::CreateLambda(
+                                            []() noexcept { return false; })});
+                         return Result<void>::Success();
+                     }
+
+                     for (usize index = 0; index < recent->Count(); ++index) {
+                         const StringView path = recent->At(index).path.View();
+                         bool exists = false;
+                         const platform::FileStatus status =
+                             platform::PhysicalFileSystem().FileExists(path.Data(),
+                                                                       path.ByteCount(), exists);
+                         const bool usable = static_cast<bool>(status) && exists &&
+                                             !projects->IsCurrent(path) && projects->CanSwitch();
+                         // 누를 때 다시 찾는다(메뉴가 열린 동안 목록이 바뀌어도 그때 값을 쓴다).
+                         menu.AddEntry(Text::FromValue(RecentProjects::NameOf(path)),
+                                       {.execute = Delegate<void()>::CreateLambda(
+                                            [projects, recent, index]() noexcept {
+                                                if (index < recent->Count()) {
+                                                    projects->SwitchTo(
+                                                        recent->At(index).path.View());
+                                                }
+                                            }),
+                                        .canExecute = Delegate<bool()>::CreateLambda(
+                                            [usable]() noexcept { return usable; }),
+                                        .toolTip = Text::FromValue(path)});
+                     }
+
+                     return Result<void>::Success();
+                 })});
     }
 
     return added;

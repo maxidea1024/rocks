@@ -16,9 +16,10 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       placedTextures_(allocator), placedBuffers_(allocator), buffers_(allocator),
       bufferStrides_(allocator), allocator_(allocator), textures_(allocator),
       transitions_(allocator), bufferUpdates_(allocator), splits_(allocator),
-      pendingSplits_(allocator), pipelines_(allocator), swapChains_(allocator), shaders_(allocator),
-      bufferViews_(allocator), constantBuffers_(allocator), retired_(allocator),
-      readbacks_(allocator),
+      pendingSplits_(allocator), pipelines_(allocator), pipelineFormats_(allocator),
+      boundPipelineFormats_(allocator), copyTargetFormats_(allocator), swapChains_(allocator),
+      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
+      retired_(allocator), readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       timestamps_(allocator), timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
@@ -782,9 +783,16 @@ Result<PipelineHandle> RecordingDevice::CreatePipeline(const PipelineDesc& desc)
         return Result<PipelineHandle>::Failure(added.Error());
     }
 
+    // 형식 기록이 실패하면 시험 장치의 계약 위반이라 생성도 실패로 돌린다(조용히 빠뜨리지 않게).
+    const PipelineHandle handle{added.Value()};
+    if (auto noted = pipelineFormats_.TryPushBack({handle, desc.colorFormats[0]}); !noted) {
+        (void)pipelines_.TryRemove(added.Value());
+        return Result<PipelineHandle>::Failure(noted.Error());
+    }
+
     Record(Op::CreatePipeline,
            desc.layout.streams.Size() != 0 ? desc.layout.streams[0].stride : 0u);
-    return Result<PipelineHandle>::Success(PipelineHandle{added.Value()});
+    return Result<PipelineHandle>::Success(handle);
 }
 
 Result<CommandContext*> RecordingDevice::BeginFrame(const SwapChainPassDesc& desc) noexcept {
@@ -1401,6 +1409,14 @@ void RecordingDevice::Retire(PipelineHandle pipeline) noexcept {
         return;
     }
 
+    // 형식 항목도 지운다(재사용 slot이 옛 형식을 돌려주지 않고, 시험 장치 수명 동안 쌓이지 않게).
+    for (usize index = 0; index < pipelineFormats_.Size(); ++index) {
+        if (pipelineFormats_[index].pipeline == pipeline) {
+            (void)pipelineFormats_.TryRemoveAtSwap(index);
+            break;
+        }
+    }
+
     Defer();
     Record(Op::RetirePipeline);
 }
@@ -1816,6 +1832,12 @@ uint64 RecordingDevice::PresentCount() const noexcept {
 
 void RecordingDevice::SetPipeline(PipelineHandle pipeline) noexcept {
     boundPipeline_ = pipelines_.IsValid(pipeline.slot) ? pipeline : PipelineHandle{};
+    const graphics::PixelFormat format = PipelineColorFormat(boundPipeline_);
+    // 기록을 못 하면 시험이 순서를 잘못 볼 수 있으므로 검증 오류로 드러낸다.
+    if (format != graphics::PixelFormat::Unknown && !boundPipelineFormats_.TryPushBack(format)) {
+        ++validationErrors_;
+    }
+
     Record(Op::SetPipeline, pipelines_.IsValid(pipeline.slot) ? 1u : 0u);
 }
 
@@ -1929,8 +1951,13 @@ Result<void> RecordingDevice::CopyPassTarget(TextureHandle destination) noexcept
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!textures_.IsValid(destination.slot)) {
+    const TextureState* state = textures_.Find(destination.slot);
+    if (state == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (!copyTargetFormats_.TryPushBack(state->format)) {
+        ++validationErrors_;
     }
 
     Record(Op::CopyPassTarget, destination.slot.index);

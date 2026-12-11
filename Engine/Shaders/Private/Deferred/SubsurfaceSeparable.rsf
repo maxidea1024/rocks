@@ -1,0 +1,188 @@
+// 화면 공간 산란 setup·분리형 합성곱 CS다(엔진 셰이더 타입 SubsurfaceSetupCompute·SubsurfaceSeparableCompute —
+// Docs/Design/Renderer 32.8.4절 RS9b3b, UE PostProcessSubsurface.usf SetupIndirectCS·MainIndirectDispatchCS의 강제
+// 분리형 갈래, SeparableSSS.ush SSSSBlurPS). 둘 다 RS9b3a 타일 목록의 한 종류를 간접 dispatch로 돈다: 그룹 = 타일
+// 하나(64 스레드 1차원), 픽셀 = 타일 × 8 + (i % 8, i ÷ 8) + 산란 viewport min, BufferUV = (픽셀 + 0.5) ÷ 산란
+// extent다. viewport 밖 픽셀은 쓰지 않는다. CPU 짝은 Renderer/SubsurfaceSeparable.h다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SubsurfaceSeparableConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SubsurfaceSeparableParameters.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Shared/SubsurfaceTileLayout.h"
+#include "/Engine/Shared/SubsurfaceSeparableLayout.h"
+
+#define SUBSURFACE_PROFILE_ATLAS subsurfaceProfileAtlas
+#include "/Engine/Private/Shading/SubsurfaceProfileShading.rsh"
+
+// 이 그룹·스레드의 산란 픽셀이다(목록 원소 x | y << 12 — UE UnpackTileCoord12bits).
+int2 SubsurfaceSeparablePixel(uint group, uint thread) {
+    const uint packed = tileList[SubsurfaceSeparable.controls.x + group];
+    const uint2 tile = uint2(packed & SubsurfaceTileCoordMask, (packed >> SubsurfaceTileCoordBits) & SubsurfaceTileCoordMask);
+    const uint2 local = uint2(thread % SubsurfaceTileSize, thread / SubsurfaceTileSize);
+    return int2(tile * SubsurfaceTileSize + local) + SubsurfaceSeparable.outputRect.xy;
+}
+
+// 장면 해상도 텍스처의 point texel이다(floor(uv × extent), [0, extent − 1] — 정수 extent는 GetDimensions).
+int2 SubsurfaceSceneTexel(float2 uv) {
+    uint width = 0u;
+    uint height = 0u;
+    gbufferB.GetDimensions(width, height);
+    const int2 extent = int2(width, height);
+    return clamp(int2(floor(uv * float2(extent))), int2(0, 0), extent - int2(1, 1));
+}
+
+// 장면 texel의 선형 깊이다(UE ConvertFromDeviceZ).
+float SubsurfaceLinearDepth(int2 texel) {
+    const float deviceZ = sceneDepth.Load(int3(texel, 0));
+    return deviceZ * invDeviceZToWorldZTransform.x + invDeviceZToWorldZTransform.y +
+           1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
+}
+
+bool SubsurfaceIsProfileTexel(int2 texel) {
+    return DecodeGBufferShadingModel(gbufferB.Load(int3(texel, 0)).w) == ShadingModelSubsurfaceProfile;
+}
+
+// GBuffer D r의 profile 번호(반올림 — UE ExtractSubsurfaceProfileInt, 자르지 않음)다.
+uint SubsurfaceProfileNumber(float encoded) {
+    return uint(encoded * 255.0 + 0.5);
+}
+
+// 장면 UV 한 점의 setup 값이다(UE SetupSubsurfaceForOnePixel): profile 픽셀이면 rgb = 확산 몫(재합성과 같은
+// 휘도 분리 — DF = L > 0 ? saturate(a ÷ L) : 0), a = 1, 아니면 0이다.
+float4 SubsurfaceSetupOnePixel(float2 uv) {
+    const int2 texel = SubsurfaceSceneTexel(uv);
+    if (!SubsurfaceIsProfileTexel(texel)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    const float4 color = sceneColorInput.Load(int3(texel, 0));
+    const float luminance = Luminance(color.rgb);
+    const float diffuseFactor = luminance > 0.0 ? saturate(color.a / luminance) : 0.0;
+    return float4(color.rgb * diffuseFactor, 1.0);
+}
+
+// FullRes 깊이 잡음이다(UE InterleavedGradientNoise(Pos, StateFrameIndexMod8) — 프레임 offset은 UE 식).
+float SubsurfaceDepthNoise(float2 pixel, uint frame) {
+    return InterleavedGradientNoise(pixel + float(frame) * float2(SubsurfaceNoiseFrameStepX, SubsurfaceNoiseFrameStepY));
+}
+
+[numthreads(64, 1, 1)]
+void SubsurfaceSetupCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const int2 pos = SubsurfaceSeparablePixel(groupId.x, groupIndex);
+    const float2 bufferUv = SubsurfaceSeparable.outputExtents.xy * (float2(pos) + 0.5);
+    const uint flags = SubsurfaceSeparable.controls.y;
+    float4 outColor = float4(0.0, 0.0, 0.0, 0.0);
+    if ((flags & SubsurfaceSeparableFlagHalfRes) != 0u) {
+        // 장면 표본 넷 A(−, +)·B(+, +)·C(+, −)·D(−, −)다. 색·가중은 view 끝 bilinear UV로 자른 점이고, 깊이는
+        // UE GatherSceneDepth처럼 자르지 않은 점의 texel이다(같은 2×2 — Gather 순서가 A·B·C·D와 같다).
+        const float2 sceneInverse = SubsurfaceSeparable.sceneExtents.xy;
+        const float2 uvMax = SubsurfaceSeparable.sceneExtents.zw;
+        const float2 offsets[4] = {float2(-0.5, 0.5), float2(0.5, 0.5), float2(0.5, -0.5), float2(-0.5, -0.5)};
+        float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+        float depthSum = 0.0;
+        [unroll] for (uint index = 0u; index < 4u; ++index) {
+            const float2 uv = bufferUv + offsets[index] * sceneInverse;
+            // 가중 0 표본의 깊이는 더하지 않는다(하늘 깊이 × 0의 NaN을 피한다 — 결과는 UE와 같다).
+            const float4 corner = SubsurfaceSetupOnePixel(min(uv, uvMax));
+            sum += corner;
+            depthSum += corner.a > 0.0 ? SubsurfaceLinearDepth(SubsurfaceSceneTexel(uv)) * corner.a : 0.0;
+        }
+
+        const float divide = 1.0 / max(sum.a, 1.0);
+        outColor = float4(sum.rgb * divide, depthSum * divide);
+    } else {
+        outColor = SubsurfaceSetupOnePixel(bufferUv);
+        if (outColor.a > 0.0) {
+            const float depth = SubsurfaceLinearDepth(SubsurfaceSceneTexel(bufferUv));
+            const float noise = SubsurfaceDepthNoise(float2(pos), frameIndexMod8);
+            outColor.a = depth + noise * (depth / SubsurfaceDepthNoiseDivisor);
+        }
+    }
+
+    if (all(pos < SubsurfaceSeparable.outputRect.zw)) {
+        // passthrough setup은 재합성용 mask를 쓴다(UE GetMaskFromDepthInAlpha).
+        if ((flags & SubsurfaceSeparableFlagPassthrough) != 0u) {
+            outColor.a = outColor.a > 0.0 ? 1.0 : 0.0;
+        }
+
+        subsurfaceTarget[pos] = outColor;
+    }
+}
+
+// 입력 표본이다(UE GetSceneColor — 입력 viewport bilinear 범위로 자른 뒤 짝 샘플러).
+float4 SubsurfaceInputSample(float2 uv) {
+    const float2 clamped = clamp(uv, SubsurfaceSeparable.inputBilinear.xy, SubsurfaceSeparable.inputBilinear.zw);
+    return subsurfaceInput.SampleLevel(subsurfaceInputSampler, clamped, 0.0);
+}
+
+[numthreads(64, 1, 1)]
+void SubsurfaceSeparableCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const int2 pos = SubsurfaceSeparablePixel(groupId.x, groupIndex);
+    const float2 bufferUv = SubsurfaceSeparable.outputExtents.xy * (float2(pos) + 0.5);
+    const float4 colorM = SubsurfaceInputSample(bufferUv);
+    const float outDepth = colorM.a;
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    // 산란 픽셀이 아니면(알파 깊이 0) 0이다.
+    if (outDepth > 0.0) {
+        // 세기(UE GetSubsurfaceStrength)와 중심 profile(UE GetGBufferData)은 자르지 않은 UV의 장면 GBuffer다.
+        const int2 centerTexel = SubsurfaceSceneTexel(bufferUv);
+        const float4 centerData = gbufferD.Load(int3(centerTexel, 0));
+        const float strength = SubsurfaceIsProfileTexel(centerTexel) ? centerData.a : 0.0;
+        const float4 kernelStep = SubsurfaceSeparable.kernelStep;
+        const float2 finalStep = kernelStep.z / outDepth * kernelStep.xy * strength;
+        const uint profile = SubsurfaceProfileNumber(centerData.r);
+        const uint row = SubsurfaceProfileRow(centerData.r);
+        const uint kernelColumn = SubsurfaceSeparable.controls.z;
+        const uint kernelCount = SubsurfaceSeparable.controls.w;
+        const float3 initial = float3(SubsurfaceInitialColorInvDiv, SubsurfaceInitialColorInvDiv, SubsurfaceInitialColorInvDiv);
+        const float3 centralWeight = SubsurfaceProfileTexel(kernelColumn, row).rgb;
+        float3 colorInvDiv = initial + centralWeight;
+        float3 colorAccum = colorM.rgb * centralWeight;
+        const float3 boundaryBleed = SubsurfaceProfileTexel(SubsurfaceBoundaryColorBleedColumn, row).rgb;
+        const float followSurface = SubsurfaceFollowSurfaceNumerator / SubsurfaceFollowSurfaceDenominator * kernelStep.w;
+        [loop] for (uint index = 1u; index < kernelCount; ++index) {
+            // 커널 a = 0…커널 크기(UE TableMax (1, 1, 1, SUBSURFACE_KERNEL_SIZE))다.
+            const float4 kernel = SubsurfaceProfileTexel(kernelColumn + index, row);
+            const float2 offset = kernel.a * SubsurfaceKernelSize * finalStep;
+            float4 localAccum = float4(0.0, 0.0, 0.0, 0.0);
+            [unroll] for (int side = -1; side <= 1; side += 2) {
+                const float2 localUv = bufferUv + offset * float(side);
+                float4 color = SubsurfaceInputSample(localUv);
+                // 이웃 profile은 입력 viewport bilinear 범위로 자른 UV의 장면 GBuffer다(UE GetSubsurfaceProfileId).
+                const float2 profileUv =
+                    clamp(localUv, SubsurfaceSeparable.inputBilinear.xy, SubsurfaceSeparable.inputBilinear.zw);
+                const uint localProfile = SubsurfaceProfileNumber(gbufferD.Load(int3(SubsurfaceSceneTexel(profileUv), 0)).r);
+                const bool sameOrInvalid = localProfile == profile || localProfile == SubsurfaceInvalidProfileRow;
+                const float3 tint = sameOrInvalid ? float3(1.0, 1.0, 1.0) : boundaryBleed;
+                const float localDepth = color.a;
+                color.a = localDepth > 0.0 ? 1.0 : 0.0;
+                color.a *= 1.0 - saturate(followSurface * abs(outDepth - localDepth));
+                color.a *= localProfile != SubsurfaceInvalidProfileRow ? 1.0 : 0.0;
+                color.rgb *= color.a * tint;
+                localAccum += color;
+            }
+
+            colorAccum += kernel.rgb * localAccum.rgb;
+            colorInvDiv += kernel.rgb * localAccum.a;
+        }
+
+        // 채널마다 정규화하고, 표본이 하나도 없으면(가중 합이 시작값 그대로) 중심 색이다.
+        const float3 normalized = colorAccum / colorInvDiv;
+        result.r = colorInvDiv.r == initial.r ? colorM.r : normalized.r;
+        result.g = colorInvDiv.g == initial.g ? colorM.g : normalized.g;
+        result.b = colorInvDiv.b == initial.b ? colorM.b : normalized.b;
+        result.a = outDepth;
+    }
+
+    if (all(pos < SubsurfaceSeparable.outputRect.zw)) {
+        // 세로 pass 출력은 재합성용 mask다(UE GetMaskFromDepthInAlpha).
+        if ((SubsurfaceSeparable.controls.y & SubsurfaceSeparableFlagVertical) != 0u) {
+            result.a = result.a > 0.0 ? 1.0 : 0.0;
+        }
+
+        subsurfaceTarget[pos] = result;
+    }
+}
