@@ -178,6 +178,10 @@ public:
     // NotReady, OutOfMemory(navMesh는 그대로).
     static Result<NavTileData> TakeTile(NavMesh& navMesh, NavTileCoord coord) noexcept;
 
+    // 좌표의 tile을 navMesh에서 지운다(5.5절 떼기 — 사본을 뜨지 않아 할당이 없다, 없으면 그대로).
+    // 지우면 판이 1 오른다. 실패: NotReady, InvalidArgument(Detour가 지우지 못함 — Warning).
+    static Result<void> RemoveTile(NavMesh& navMesh, NavTileCoord coord) noexcept;
+
     // tile 자리를 tilePoolSize로 바꾼다(5.5절 자리 키우기 — 새 Detour navmesh에 tile 사본을 모두
     // 붙인 뒤 바꿔 끼운다, 실패하면 navMesh는 그대로). 원점·계획·경계·빌드 번호는 그대로이고 poly
     // ref가 바뀌므로 판이 1 오른다. 실패: NotReady, InvalidArgument(지금 tile 수보다 작음, Detour

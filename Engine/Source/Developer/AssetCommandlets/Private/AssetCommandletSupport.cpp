@@ -7,6 +7,7 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <Platform/File.h>
 #include <Platform/Thread.h>
+#include <Projects/ProjectLocation.h>
 
 // 에셋 명령의 공용 도구 구현이다(Docs/Design/AssetSystem 13절).
 namespace rocks::commandlet_host {

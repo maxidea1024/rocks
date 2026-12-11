@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
@@ -348,6 +349,10 @@ struct LevelAdoptOptions {
     // Level이 World에 있는 동안 살려 둘 것(레벨 패키지 lease 등)이다. 편입이 성공하면 Level
     // 레코드로 옮기고, 실패하면 그대로 둔다(호출자 소유).
     UniquePtr<LevelKeepAlive> keepAlive{};
+    // 레벨 navigation 데이터 byte다(Docs/Design/Navigation 5.4절 NV5 — 비면 데이터 없음). World는
+    // 형식을 모르고 NavigationSystem::OnLevelAdopting에 넘기기만 한다. AdoptLevel 호출 동안만 살아
+    // 있으면 된다(호출자 소유).
+    Span<const uint8> navigationData{};
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

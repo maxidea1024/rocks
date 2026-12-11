@@ -15,6 +15,7 @@ public sealed class SparksCompiler : EngineModuleRules
     protected override string[] PublicDependencies => ["Core", "SparksVm"];
 
     // ContentHashing: content hashes of the module's own outputs (Docs/Design/ContentHash.ko.md CH6).
+    // Localization: the Loc key rule and the format parser checked at compile time (Docs/Design/ScriptRuntime 23.2 b-D2).
 
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "Localization"];
 }

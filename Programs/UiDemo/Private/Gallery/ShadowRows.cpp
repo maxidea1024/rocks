@@ -34,6 +34,20 @@ constexpr ThemeSlot BandColors[] = {ThemeSlot::AccentOrange, ThemeSlot::AccentBl
 constexpr Vec4 TranslucentRects[] = {{40, 18, 120, 70}, {200, 18, 120, 70}};
 constexpr LinearColor TranslucentColor{1.0f, 1.0f, 1.0f, 0.45f};
 
+// 모양 그림자 행(45.6절): 큰 글자·SVG 아이콘·원·막대를 Content 그림자로 감싼다. 마스크는 요소
+// 경계(+ 흐림 여백)만 담으므로 글자 칸은 글자보다 넓게 둔다.
+constexpr Vec4 ShapeRects[] = {
+    {12, 34, 128, 40}, {152, 30, 48, 48}, {220, 30, 48, 48}, {286, 48, 62, 12}};
+constexpr FontStyle ShapeTextFont{Typeface::Bold, 26};
+constexpr float ShapeIconSize = 48;
+constexpr float ShapeBarRadius = 6;
+constexpr VectorImageKey ShapeIcon = VectorImageKey::FromPath("Common/Settings");
+// 모양이 잘 보이게 조금 옮기고 덜 흐린 그림자다.
+constexpr BoxShadow ShapeShadow{
+    .offset = {3, 5},
+    .blur = 6,
+    .color = {ColorSource::Specified, ThemeSlot::White, LinearColor{0, 0, 0, 0.45f}}};
+
 CanvasSlot PlaceAt(Vec4 rect) noexcept {
     return {.anchorMin = {0, 0}, .anchorMax = {0, 0}, .offset = rect, .alignment = {0, 0}};
 }
@@ -79,6 +93,37 @@ Result<SharedPtr<Element>> MakeShadowCard(GalleryContext& context, StringView la
     }
 
     return Result<SharedPtr<Element>>::Success(box.Value());
+}
+
+// content 알파를 따르는 그림자를 그리는 ShadowBox다(Content).
+Result<SharedPtr<Element>> MakeShapeShadow(GalleryContext& context,
+                                           Result<SharedPtr<Element>> content) noexcept {
+    auto box = SharedPtr<ShadowBox>::TryMake(context.allocator, context.allocator);
+    if (const ErrorCode error = FirstError(content, box); error != ErrorCode::None) {
+        return Result<SharedPtr<Element>>::Failure(error);
+    }
+
+    auto result = box.Value()->Construct(
+        {.content = content.Value(), .shadow = ShapeShadow, .shape = ShadowShape::Content});
+    if (!result) {
+        return Result<SharedPtr<Element>>::Failure(result.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(box.Value());
+}
+
+// brush로 채운 Frame이다.
+Result<SharedPtr<Element>> MakeFilled(GalleryContext& context, const Brush& brush) noexcept {
+    auto frame = SharedPtr<Frame>::TryMake(context.allocator, context.allocator);
+    if (!frame) {
+        return Result<SharedPtr<Element>>::Failure(frame.Error());
+    }
+
+    if (auto result = frame.Value()->Construct({.brush = brush}); !result) {
+        return Result<SharedPtr<Element>>::Failure(result.Error());
+    }
+
+    return Result<SharedPtr<Element>>::Success(frame.Value());
 }
 
 // 밝은 바탕 위 AnchorCanvas에 items를 각 rect 자리에 둔 무대다.
@@ -177,6 +222,35 @@ void AddBoxShadowRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
             if (status.Take(stage, "Box Shadow (translucent)")) {
                 rows.AddRow("Box Shadow (translucent panel)",
                             "ShadowBox knockout (no shadow under the panel)", stage.Value());
+            }
+        }
+    }
+
+    // 모양 그림자: 글자·아이콘·원·막대의 알파를 따른다(45.6절).
+    {
+        const ThemeColors& theme = DefaultThemeColors();
+        auto label =
+            MakeText(context, "Shadow", ShapeTextFont, ColorRef::Specified(ShadowCardTextColor));
+        Result<SharedPtr<Element>> text = label
+                                              ? Result<SharedPtr<Element>>::Success(label.Value())
+                                              : Result<SharedPtr<Element>>::Failure(label.Error());
+        auto textShadow = MakeShapeShadow(context, Move(text));
+        auto icon = MakeShapeShadow(
+            context, MakeFilled(context, Brush::Vector(ShapeIcon, {ShapeIconSize, ShapeIconSize},
+                                                       theme.Get(ThemeSlot::AccentBlue))));
+        auto circle = MakeShapeShadow(
+            context, MakeFilled(context, Brush::RoundedBox(theme.Get(ThemeSlot::AccentOrange),
+                                                           ShapeIconSize / 2)));
+        auto bar = MakeShapeShadow(
+            context, MakeFilled(context, Brush::RoundedBox(ShadowCardColor, ShapeBarRadius)));
+        if (status.Take(textShadow, "Shape Shadow") && status.Take(icon, "Shape Shadow") &&
+            status.Take(circle, "Shape Shadow") && status.Take(bar, "Shape Shadow")) {
+            const SharedPtr<Element> items[] = {textShadow.Value(), icon.Value(), circle.Value(),
+                                                bar.Value()};
+            auto stage = MakeShadowStage(context, items, ShapeRects);
+            if (status.Take(stage, "Shape Shadow")) {
+                rows.AddRow("Shape Shadow", "ShadowBox ShadowShape::Content (text, icon, shapes)",
+                            stage.Value());
             }
         }
     }

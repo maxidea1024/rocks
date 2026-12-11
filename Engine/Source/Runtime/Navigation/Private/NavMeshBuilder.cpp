@@ -1733,6 +1733,29 @@ Result<NavTileData> NavMeshBuilder::TakeTile(NavMesh& navMesh, NavTileCoord coor
     return Result<NavTileData>::Success(Move(tile));
 }
 
+Result<void> NavMeshBuilder::RemoveTile(NavMesh& navMesh, NavTileCoord coord) noexcept {
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const dtTileRef ref = state->mesh->getTileRefAt(coord.x, coord.y, 0);
+    if (ref == 0) {
+        return Result<void>::Success();
+    }
+
+    // tile은 DT_TILE_FREE_DATA로 붙어 있어 Detour가 byte를 푼다.
+    if (dtStatusFailed(state->mesh->removeTile(ref, nullptr, nullptr))) {
+        Log::Warning(navigation::LogNavigation, "Navmesh tile ({X}, {Y}) could not be removed",
+                     coord.x, coord.y);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    --state->tileCount;
+    ++state->version;
+    return Result<void>::Success();
+}
+
 Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSize) noexcept {
     NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
     if (state == nullptr || state->mesh == nullptr) {

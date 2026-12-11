@@ -7,6 +7,7 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -129,6 +130,12 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
     // 않는다 — 그 Level은 곧 회수되고 World 쪽 판단은 레코드의 pendingDestroy로 한다.
     auto marked = With<Level>(level, [](Level& value) noexcept { value.pendingDestroy_ = true; });
     (void)marked;
+    // 내비게이션이 그 레벨 데이터의 tile을 뗀다(Docs/Design/Navigation 5.4절 — 첫 요청에서 한 번,
+    // Actor 파괴를 큐에 넣기 전).
+    if (navigationSystem_ != nullptr) {
+        navigationSystem_->OnLevelRemoving(level);
+    }
+
     // 소속 Actor를 모두 파괴 대기로 만든다(hook 없음). 정리 단계가 Actor를 정리한 뒤 Level을
     // 회수한다. Level 배열만 훑는다(World 전체 Actor가 아니라 — Level이 정리 중이면 Actor 파괴는
     // 배열을 고치지 않는다).

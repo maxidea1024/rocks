@@ -50,7 +50,7 @@ public:
     ProjectLayout(const ProjectLayout&) = delete;
     ProjectLayout& operator=(const ProjectLayout&) = delete;
 
-    // projectRoot(프로젝트 디렉터리 — `*.rocksproject`가 있는 곳, HostConfig FindProjectFrom이
+    // projectRoot(프로젝트 디렉터리 — `*.rocksproject`가 있는 곳, Projects FindProjectFrom이
     // 찾는다)와 engineRoot(엔진 디렉터리 — HostConfig FindEngineDirectory의 `Engine`)로 디렉터리를
     // 정한다(4.7절 1). 빈 projectRoot는 엔진 전용(마운트 `/Engine`만 — Root·Config·Intermediate·
     // Saved가 엔진 디렉터리의 것), 빈 engineRoot는 `/Engine` 없는 구성(단위 시험 — 그 마운트의

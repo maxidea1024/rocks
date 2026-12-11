@@ -16,6 +16,39 @@ namespace rocks::sparks::detail {
 
 namespace {
 
+// `Loc` 인자 표의 Scalar 종류 글자다(서술자 글자와 같다 — ScriptRuntime 23.2절 b-D3). 숫자 밖은
+// 빈 값이다(검사기가 숫자·Text·string만 넘긴다).
+StringView LocScalarKind(IrScalar scalar) noexcept {
+    switch (scalar) {
+    case IrScalar::I8:
+        return "i8";
+    case IrScalar::I16:
+        return "i16";
+    case IrScalar::I32:
+        return "i32";
+    case IrScalar::I64:
+        return "i64";
+    case IrScalar::U8:
+        return "u8";
+    case IrScalar::U16:
+        return "u16";
+    case IrScalar::U32:
+        return "u32";
+    case IrScalar::U64:
+        return "u64";
+    case IrScalar::F32:
+        return "f32";
+    case IrScalar::F64:
+        return "f64";
+    default:
+        return StringView();
+    }
+}
+
+} // namespace
+
+namespace {
+
 constexpr uint32 NoPosition = NumericLimits<uint32>::Max();
 constexpr uint32 BitsPerWord = 64;
 constexpr uint32 WidthCount = 8; // I8…I64, U8…U64
@@ -2069,15 +2102,37 @@ void BytecodeEncoder::EncodeNew(const IrInstruction& i) noexcept {
     case IrNewLiteral: {
         // 첫 인자(이름 글자)는 리터럴 표의 글자로, 나머지(Loc의 이름 지정 인자)는 창에 둔다. 리터럴
         // 참조의 이름은 결과 타입(`Tag`·`Soft<DataAsset>`·하드 참조 `DataAsset` 등)이고, 인자 표는
-        // `이름=bank 글자;…`(창에 놓는 순서)다.
+        // `이름=bank 글자 종류;…`(창에 놓는 순서)다. `Loc`(결과 `Text`)은 글자가 `키\n원문`이고
+        // 종류는 Scalar의 서술자 글자(`i64`·`f64` 등)·Buf의 `s`(string)·`t`(Text)다(ScriptRuntime
+        // 23.2절 b-D3 — host가 서식 인자 값을 읽는다).
+        const bool loc = checker_.IsLanguage(checker_.NonOptional(type), "Text");
         const uint32 first = i.c > 0 ? f.operands[i.b + 1] : NoIrRegister;
-        const uint32 text = first == NoIrRegister ? NoBytecodeIndex : stringOf_[first];
+        uint32 text = first == NoIrRegister ? NoBytecodeIndex : stringOf_[first];
         StringBuilder<128> name(checker_.allocator_);
         Qualify(name, checker_.SymbolOf(checker_.NonOptional(type)));
         checker_.AppendDisplayType(name, type);
+        if (loc) {
+            const uint32 sourceRegister = i.c > 1 ? f.operands[i.b + 3] : NoIrRegister;
+            const uint32 source =
+                sourceRegister == NoIrRegister ? NoBytecodeIndex : stringOf_[sourceRegister];
+            if (text == NoBytecodeIndex || source == NoBytecodeIndex) {
+                Fail(ErrorCode::InvalidArgument);
+                return;
+            }
+
+            StringBuilder<256> glyph(checker_.allocator_);
+            glyph.Append(out_.String(text)).Append("\n").Append(out_.String(source));
+            if (glyph.HasFailed()) {
+                Fail(ErrorCode::OutOfMemory);
+                return;
+            }
+
+            text = AddString(glyph.View());
+        }
+
         StringBuilder<128> arguments(checker_.allocator_);
         Array<uint32> rest(checker_.allocator_);
-        for (uint32 pair = 1; pair < i.c; ++pair) {
+        for (uint32 pair = loc ? 2 : 1; pair < i.c; ++pair) {
             const uint32 label = f.operands[i.b + pair * 2];
             const uint32 value = f.operands[i.b + pair * 2 + 1];
             if (value == NoIrRegister) {
@@ -2092,6 +2147,13 @@ void BytecodeEncoder::EncodeNew(const IrInstruction& i) noexcept {
             const char letter = BankOf(value) == 0 ? 's' : BankOf(value) == 1 ? 'r' : 'b';
             arguments.AppendFormat("{}{}={}", rest.Size() == 1 ? "" : ";",
                                    label == NoSymbol ? StringView() : f.strings[label], letter);
+            if (loc) {
+                const IrRegister& argument = f.registers[value];
+                arguments.Append(BankOf(value) != 2 ? LocScalarKind(argument.scalar)
+                                 : checker_.IsLanguage(checker_.NonOptional(argument.type), "Text")
+                                     ? StringView("t")
+                                     : StringView("s"));
+            }
         }
 
         if (name.HasFailed() || arguments.HasFailed()) {

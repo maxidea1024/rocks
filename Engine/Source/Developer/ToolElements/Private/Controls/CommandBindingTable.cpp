@@ -27,8 +27,8 @@ constexpr LogCategory LogBindingTable{"ToolElements.CommandBindingTable"};
 constexpr StringView TokenKeybind = "keybind:";
 constexpr StringView TokenContext = "context:";
 constexpr StringView TokenUnbound = "unbound";
-constexpr StringView OkLabel = "OK";
-constexpr StringView CancelLabel = "Cancel";
+constexpr TextLiteral OkLabel = Loc("ToolElements.CommandBindingTable.OK", "OK");
+constexpr TextLiteral CancelLabel = Loc("ToolElements.CommandBindingTable.Cancel", "Cancel");
 // 범주 머리 화살표 크기다(모양 값 — 여백·간격은 테마 키 "CommandBindingTable.*").
 constexpr Vec2 BindingArrowSize{16.0f, 16.0f};
 
@@ -136,10 +136,10 @@ bool ForEachToken(StringView query, Visit&& visit) noexcept {
 }
 
 Result<SharedPtr<Button>> MakeTextButton(Allocator& allocator, const SharedPtr<TextShaper>& shaper,
-                                         StringView text, float fontSize, StringView styleName,
+                                         const Text& text, float fontSize, StringView styleName,
                                          ButtonStyleSource fallback,
                                          Delegate<void()>&& onClicked) noexcept {
-    auto label = MakePlainLabel(allocator, shaper, Text::FromValue(text), fontSize);
+    auto label = MakePlainLabel(allocator, shaper, text, fontSize);
     auto button = SharedPtr<Button>::TryMake(allocator, allocator);
     if (!label || !button) {
         return Result<SharedPtr<Button>>::Failure(ErrorCode::OutOfMemory);
@@ -242,8 +242,7 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
     auto search = SharedPtr<SearchBox>::TryMake(allocator_, allocator_, shaper_, platform_);
     spacing_ = ResolveSpacing(nullptr);
     auto resetAll = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
-    auto resetLabel =
-        MakePlainLabel(allocator_, shaper_, Text::FromValue(BindingResetAllLabel), fontSize);
+    auto resetLabel = MakePlainLabel(allocator_, shaper_, BindingResetAllLabel, fontSize);
     auto top = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto list = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
     auto scroll = SharedPtr<ScrollView>::TryMake(allocator_, allocator_);
@@ -850,8 +849,7 @@ Button* CommandBindingTable::ResetAllConfirmButton() const noexcept {
 
 Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
     // 확인 팝업이다(UE는 재시작 경고 OkCancel — Rocks는 바로 적용).
-    auto question =
-        MakePlainLabel(allocator_, shaper_, Text::FromValue(BindingResetAllQuestion), fontSize_);
+    auto question = MakePlainLabel(allocator_, shaper_, BindingResetAllQuestion, fontSize_);
     auto ok = MakeTextButton(allocator_, shaper_, OkLabel, fontSize_, PrimaryButtonStyleName,
                              PrimaryButtonStyle, Delegate<void()>::CreateLambda([this]() noexcept {
                                  ResetAll();

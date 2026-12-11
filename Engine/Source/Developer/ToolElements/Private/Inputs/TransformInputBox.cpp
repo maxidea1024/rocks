@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Inputs/TransformInputBox.h>
 #include <ToolElements/Inputs/TransformRowText.h>
 #include <UiCore/Styles/MetricStyles.h>
@@ -20,8 +21,8 @@ namespace {
 constexpr LogCategory LogTransformInput{"ToolElements.TransformInput"};
 // 행 기본값이다(UE ComponentTransformDetails — archetype이 없으면 위치·회전 0, 배율 1).
 constexpr double TransformDefaultValues[TransformRowCount] = {0.0, 0.0, 1.0};
-constexpr StringView CopyLabel = "Copy";
-constexpr StringView PasteLabel = "Paste";
+constexpr TextLiteral CopyLabel = Loc("ToolElements.TransformInput.Copy", "Copy");
+constexpr TextLiteral PasteLabel = Loc("ToolElements.TransformInput.Paste", "Paste");
 
 } // namespace
 
@@ -159,8 +160,7 @@ bool TransformInputBox::IsMultipleTargets() const noexcept {
 Result<void> TransformInputBox::BuildRow(TransformRow row,
                                          const TransformInputOptions& options) noexcept {
     RowParts& parts = rows_[static_cast<uint32>(row)];
-    auto name = MakePlainLabel(allocator_, shaper_,
-                               Text::FromValue(TransformRowNames[static_cast<uint32>(row)]),
+    auto name = MakePlainLabel(allocator_, shaper_, TransformRowNames[static_cast<uint32>(row)],
                                options.fontSize);
     auto nameBox = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto value = SharedPtr<TransformRowValue>::TryMake(allocator_, allocator_, shaper_, platform_);
@@ -335,7 +335,8 @@ void TransformInputBox::ResetRow(TransformRow row) noexcept {
     const double values[TransformComponentCount] = {fallback, fallback, fallback};
     if (auto reset = CommitRow(row, values); !reset) {
         Log::Warning(LogTransformInput, "Resetting {Row} to its default failed: {Error}",
-                     TransformRowNames[static_cast<uint32>(row)], ErrorCodeName(reset.Error()));
+                     TransformRowNames[static_cast<uint32>(row)].Source(),
+                     ErrorCodeName(reset.Error()));
     }
 
     RefreshResetButtons();
@@ -362,7 +363,7 @@ TransformInputBox::CommitRow(TransformRow row,
                 if (auto restored = rowValue->SetComponent(undo, before[undo]); !restored) {
                     Log::Warning(LogTransformInput,
                                  "Restoring {Row} component {Component} failed: {Error}",
-                                 TransformRowNames[static_cast<uint32>(row)], undo,
+                                 TransformRowNames[static_cast<uint32>(row)].Source(), undo,
                                  ErrorCodeName(restored.Error()));
                 }
             }
@@ -458,12 +459,14 @@ Result<SharedPtr<Element>> TransformInputBox::MakeRowMenu(TransformRow row) noex
                          ErrorCodeName(done.Error()));
         }
     };
-    menu.AddEntry(Text::FromValue(CopyLabel),
-                  {.execute = Delegate<void()>::CreateLambda(
-                       [this, row, report]() noexcept { report(CopyLabel, CopyRow(row)); })});
-    menu.AddEntry(Text::FromValue(PasteLabel),
-                  {.execute = Delegate<void()>::CreateLambda(
-                       [this, row, report]() noexcept { report(PasteLabel, PasteRow(row)); }),
+    menu.AddEntry(CopyLabel,
+                  {.execute = Delegate<void()>::CreateLambda([this, row, report]() noexcept {
+                       report(CopyLabel.Source(), CopyRow(row));
+                   })});
+    menu.AddEntry(PasteLabel,
+                  {.execute = Delegate<void()>::CreateLambda([this, row, report]() noexcept {
+                       report(PasteLabel.Source(), PasteRow(row));
+                   }),
                    .canExecute = Delegate<bool()>::CreateLambda(
                        [this]() noexcept { return platform_.readClipboardText != nullptr; })});
     auto panel = menu.MakePanel();

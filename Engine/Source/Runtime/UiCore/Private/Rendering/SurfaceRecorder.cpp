@@ -34,7 +34,7 @@ struct SurfaceRecorder::Entry {
                     }
                 }
 
-                if (!target.IsNull() && source->ManagedSurface() == target) {
+                if (!Managed().IsNull() && source->ManagedSurface() == Managed()) {
                     source->SetManagedSurface({});
                 }
             }
@@ -42,6 +42,10 @@ struct SurfaceRecorder::Entry {
 
         if (!target.IsNull()) {
             renderer.ReleaseTexture(target);
+        }
+
+        if (!blurred.IsNull()) {
+            renderer.ReleaseTexture(blurred);
         }
 
         for (UiTextureId group : postBuffers.targets) {
@@ -54,16 +58,51 @@ struct SurfaceRecorder::Entry {
     UiRenderer& renderer;
     WeakPtr<Element> widget;
     WeakPtr<Element> enclosing;
+    // 이 표면을 마스크에 담는 가장 가까운 조상 마스크 표면이다. 이 표면이 pass를 쌓으면 그 마스크도
+    // 다시 캡처한다(마스크는 이 표면 handle을 복사해 그리므로 요소 기록만으로는 바뀜을 모른다).
+    WeakPtr<Element> maskOwner;
     PaintList list;
     DrawBatch batch;
     // 이 표면이 감싸는 post buffer 묶음이다(보관 표면일 때만 쓴다).
     PostBufferGroup postBuffers;
     UiTextureId channels[PostBufferChannelCount]{};
     UiTextureId target{};
+    // 흐린 결과 타깃이다(SurfaceBlurSigma가 흐림 하한보다 클 때만 — 45.6절 5항). 있으면 이것이
+    // 요소에 넘기는 관리 표면이고 target은 흐리기 전 내용이다.
+    UiTextureId blurred{};
     uint32 width = 0;
     uint32 height = 0;
     bool found = false;
+    // NeedsCapture와 상관없이 다음 Update에서 보관 내용을 다시 캡처한다(안쪽 표면 갱신·버린 pass).
+    bool forceCapture = false;
+
+    // 요소에 넘기는 관리 표면이다.
+    UiTextureId Managed() const noexcept {
+        return blurred.IsNull() ? target : blurred;
+    }
 };
+
+namespace {
+
+// 표면의 타깃 화소 크기다(SurfaceBounds × SurfaceScale의 올림). 크기가 0 이하면 0을 넣고 참이다.
+// 값이 유한하지 않거나 정수 범위를 넘으면 거짓이다.
+bool SurfacePixelSize(const Element& element, const WidgetSurface& surface, uint32& width,
+                      uint32& height) noexcept {
+    const Box2<float> bounds = surface.SurfaceBounds(element.GetGeometry().size);
+    const float scale = surface.SurfaceScale();
+    const Vec2 size = (bounds.max - bounds.min) * scale;
+    int32 x, y;
+    if (!math::IsFinite(scale) || scale <= 0 || !math::TryTruncToInt32(math::Ceil(size.x), x) ||
+        !math::TryTruncToInt32(math::Ceil(size.y), y)) {
+        return false;
+    }
+
+    width = x > 0 ? static_cast<uint32>(x) : 0;
+    height = y > 0 ? static_cast<uint32>(y) : 0;
+    return true;
+}
+
+} // namespace
 
 SurfaceRecorder::SurfaceRecorder(Allocator& allocator, UiRenderer& renderer) noexcept
     : allocator_(allocator), renderer_(renderer), entries_(allocator), order_(allocator) {
@@ -102,25 +141,41 @@ usize SurfaceRecorder::RenderTargetCount() const noexcept {
 
     for (const auto& entry : entries_) {
         count += entry->target.IsNull() ? 0 : 1;
+        count += entry->blurred.IsNull() ? 0 : 1;
         countGroup(entry->postBuffers);
     }
 
     return count;
 }
 
+void SurfaceRecorder::InvalidateCaptures() noexcept {
+    for (const auto& entry : entries_) {
+        entry->forceCapture = true;
+    }
+}
+
 Result<void> SurfaceRecorder::Discover(const SharedPtr<Element>& node,
-                                       const SharedPtr<Element>& enclosingRetainer) noexcept {
+                                       const SharedPtr<Element>& enclosingRetainer,
+                                       const SharedPtr<Element>& maskOwner) noexcept {
     const auto visible = node->GetVisibility();
     if (visible == Visibility::Hidden || visible == Visibility::Collapsed) {
         return Result<void>::Success();
     }
 
+    // 자손을 대신 보이는 보관 표면만 자손 표면을 묶는다. 모양 그림자 마스크처럼 자손이 창에 직접
+    // 그려지는 표면 아래의 자손 표면은 바깥 묶음에 남는다(45.6절 2항).
     auto* source = node->GetWidgetSurface();
-    const auto enclosing = source && source->SurfaceKind() == WidgetSurfaceKind::RetainedContent
+    const auto enclosing = source && source->SurfaceKind() == WidgetSurfaceKind::RetainedContent &&
+                                   source->ReplacesContent()
                                ? node
                                : enclosingRetainer;
+    const auto childMaskOwner =
+        source && source->SurfaceKind() == WidgetSurfaceKind::RetainedContent &&
+                !source->ReplacesContent()
+            ? node
+            : maskOwner;
     for (const auto& child : node->ActiveChildren()) {
-        if (auto result = Discover(child, enclosing); !result) {
+        if (auto result = Discover(child, enclosing, childMaskOwner); !result) {
             return result;
         }
     }
@@ -151,6 +206,7 @@ Result<void> SurfaceRecorder::Discover(const SharedPtr<Element>& node,
 
     current->found = true;
     current->enclosing = enclosingRetainer;
+    current->maskOwner = maskOwner;
     return order_.TryPushBack(current);
 }
 
@@ -186,18 +242,16 @@ bool SurfaceRecorder::EnclosingCaptures(const Entry& entry, uint64 frame) const 
     }
 
     auto* surface = outer->GetWidgetSurface();
-    if (!outerEntry || !surface || outerEntry->target.IsNull() ||
-        surface->ManagedSurface() != outerEntry->target) {
+    if (!outerEntry || !surface || outerEntry->Managed().IsNull() ||
+        surface->ManagedSurface() != outerEntry->Managed()) {
         return true;
     }
 
     // 바깥 Update와 같은 크기 판정이다(크기가 바뀌면 다시 캡처한다).
-    const auto size = outer->GetGeometry().size;
-    int32 x, y;
-    if (!math::TryTruncToInt32(math::Ceil(size.x), x) ||
-        !math::TryTruncToInt32(math::Ceil(size.y), y) ||
-        static_cast<uint32>(x) != outerEntry->width ||
-        static_cast<uint32>(y) != outerEntry->height) {
+    uint32 width = 0;
+    uint32 height = 0;
+    if (!SurfacePixelSize(*outer, *surface, width, height) || width != outerEntry->width ||
+        height != outerEntry->height) {
         return true;
     }
 
@@ -208,6 +262,11 @@ void SurfaceRecorder::ReleaseTarget(Entry& entry) noexcept {
     if (!entry.target.IsNull()) {
         renderer_.ReleaseTexture(entry.target);
         entry.target = {};
+    }
+
+    if (!entry.blurred.IsNull()) {
+        renderer_.ReleaseTexture(entry.blurred);
+        entry.blurred = {};
     }
 
     entry.width = 0;
@@ -236,7 +295,8 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
             entry.channels[i] = {};
         }
 
-        const bool removed = !entry.target.IsNull() && source.ManagedSurface() == entry.target;
+        const bool removed =
+            !entry.Managed().IsNull() && source.ManagedSurface() == entry.Managed();
         if (removed) {
             source.SetManagedSurface({});
         }
@@ -245,22 +305,22 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
         return Result<bool>::Success(removed);
     }
 
-    // post buffer는 자신이 기록되는 pass와 같은 크기여야 한다.
+    // post buffer는 자신이 기록되는 pass(감싸는 보관 표면)와 같은 크기여야 한다.
     const auto renderArea = kind == WidgetSurfaceKind::PostBuffer ? entry.enclosing.Lock() : node;
-    if (renderArea) {
-        const auto size = renderArea->GetGeometry().size;
-        int32 x, y;
-        if (!math::TryTruncToInt32(math::Ceil(size.x), x) ||
-            !math::TryTruncToInt32(math::Ceil(size.y), y)) {
+    const WidgetSurface* areaSurface = renderArea ? renderArea->GetWidgetSurface() : nullptr;
+    if (renderArea && areaSurface) {
+        uint32 areaWidth = 0;
+        uint32 areaHeight = 0;
+        if (!SurfacePixelSize(*renderArea, *areaSurface, areaWidth, areaHeight)) {
             return Result<bool>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (x <= 0 || y <= 0) {
+        if (areaWidth == 0 || areaHeight == 0) {
             return Result<bool>::Success(false);
         }
 
-        width = static_cast<uint32>(x);
-        height = static_cast<uint32>(y);
+        width = areaWidth;
+        height = areaHeight;
     }
 
     bool channelsChanged = false;
@@ -329,8 +389,8 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
 
     const bool resize = entry.width != width || entry.height != height;
     if (kind == WidgetSurfaceKind::RetainedContent) {
-        if (!resize && !entry.target.IsNull() && source.ManagedSurface() == entry.target &&
-            !source.NeedsCapture(frame)) {
+        if (!resize && !entry.forceCapture && !entry.Managed().IsNull() &&
+            source.ManagedSurface() == entry.Managed() && !source.NeedsCapture(frame)) {
             return Result<bool>::Success(false);
         }
 
@@ -346,8 +406,9 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
             return Result<bool>::Failure(recorded.Error());
         }
 
-        auto target = PrepareTarget(entry.target, entry.width, entry.height, width, height,
-                                    UiTextureSampling::Premultiplied);
+        const UiTextureSampling sampling = source.SurfaceSampling();
+        auto target =
+            PrepareTarget(entry.target, entry.width, entry.height, width, height, sampling);
         if (!target) {
             return Result<bool>::Failure(target.Error());
         }
@@ -358,6 +419,34 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
         if (!added) {
             return Result<bool>::Failure(added.Error());
         }
+
+        // 흐림을 원하면 내용을 두 번째 타깃에 흐려 그것을 넘긴다(45.6절 5항). 하한 이하 σ는
+        // 흐리지 않고 내용 타깃을 그대로 넘긴다.
+        const float sigma = source.SurfaceBlurSigma();
+        if (!math::IsFinite(sigma) || sigma < 0) {
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (sigma > MinUiBlurSigma) {
+            auto blurred =
+                PrepareTarget(entry.blurred, entry.width, entry.height, width, height, sampling);
+            if (!blurred) {
+                return Result<bool>::Failure(blurred.Error());
+            }
+
+            entry.blurred = blurred.Value();
+            if (auto blur = buffer.AddBlurPass(entry.target, entry.blurred, width, height, sigma);
+                !blur) {
+                return Result<bool>::Failure(blur.Error());
+            }
+        } else if (!entry.blurred.IsNull()) {
+            // 요소는 아래 끝에서 내용 타깃을 받는다(그 사이 handle을 비우면 요소가 방금 한 캡처를
+            // 버린다).
+            renderer_.ReleaseTexture(entry.blurred);
+            entry.blurred = {};
+        }
+
+        entry.forceCapture = false;
     } else {
         auto target = PrepareTarget(entry.target, entry.width, entry.height, width, height,
                                     UiTextureSampling::Image);
@@ -393,7 +482,7 @@ Result<bool> SurfaceRecorder::Update(Entry& entry, uint64 frame, uint32 width, u
 
     entry.width = width;
     entry.height = height;
-    source.SetManagedSurface(entry.target);
+    source.SetManagedSurface(entry.Managed());
     return Result<bool>::Success(true);
 }
 
@@ -412,7 +501,7 @@ Result<bool> SurfaceRecorder::Record(const SharedPtr<Element>& root, uint64 fram
             entry->found = false;
         }
 
-        if (auto found = Discover(root, {}); !found) {
+        if (auto found = Discover(root, {}, {}); !found) {
             return Result<bool>::Failure(found.Error());
         }
 
@@ -427,9 +516,25 @@ Result<bool> SurfaceRecorder::Record(const SharedPtr<Element>& root, uint64 fram
 
     bool changed = false;
     for (Entry* entry : order_) {
+        const usize passesBefore = buffer.Passes().Size();
         auto updated = Update(*entry, frame, width, height, buffer);
         if (!updated) {
+            // 호출자가 쌓인 pass를 버린다. 이번에 캡처했다고 기록한 표면도 다음에 다시 그린다.
+            InvalidateCaptures();
             return updated;
+        }
+
+        // 안쪽 표면을 다시 그렸으면 그 handle을 복사해 그리는 마스크도 다시 캡처한다(order_는
+        // 자손이 먼저라 주인은 뒤에 갱신된다 — 45.6절 10항).
+        if (buffer.Passes().Size() > passesBefore) {
+            if (const auto owner = entry->maskOwner.Lock()) {
+                for (const auto& candidate : entries_) {
+                    if (candidate->widget.Lock().Get() == owner.Get()) {
+                        candidate->forceCapture = true;
+                        break;
+                    }
+                }
+            }
         }
 
         // 안쪽 표면만 변한 프레임에는 바깥 보관 표면이 다음 캡처를 마칠 때까지 대상을 다시 그릴
