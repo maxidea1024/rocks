@@ -88,7 +88,7 @@ Engine/Source/Editor/SettingsEditor/          (새 Editor 모듈 — UE Develope
     SettingsPanels             패널 둘 등록·Edit 메뉴 항목·self-check
 Core: Config  ConfigContext::GetSettingsTypes·ClearPath, SettingsTypeInfo::schema, ConfigContext::ProjectDirectory, UserConfigDirectory export
       ObjectRuntime  TypeDisplayName·TypeHelpText(EditorDisplayText 공용화), InstancedStruct::Data
-      Core/Text Json5Edit
+      Core/Text Json5Edit, Core `WriteFileAtomically`(AssetDatabase에서 옮김 — 사용자 설정 저장·설정 화면 프로젝트 파일·AssetDatabase가 같은 원자 쓰기를 쓴다)
 Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 hook
         EditorFramework  PanelContext settings·modules, 프레임 Sync, hot reload 켜기
 Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험 설정 struct — Edit·Category 메타)
@@ -188,8 +188,8 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | ST5g1 | Core: `GetSettingsTypes`·`ClearPath`·`Json5Edit` — 끝(6e39f194d·ST5g1b, 2026-12-11) | Foundation(`Config_ClearPath*` 5·`Config_GetSettingsTypesInRegistrationOrder`·`Config_UserClearPathRevealsProjectAndSaves`)·CoreFoundation(`Json5Edit_*` 4) |
 | ST5g2 | Inspector: InstancedStruct FlattenStruct·MetaCompiler 검사, 원본 다름·되돌리기 hook — 끝(2026-12-11) | EditorTests(`InspectorInstanced_FlattenRows`·`InspectorDefaults_Provider`)·meta(`Meta.EditorFlattenStructAcceptsStructs`) |
 | ST5g3a | Core 보강(`SettingsTypeInfo::schema`·`ProjectDirectory`·`UserConfigDirectory` export), SettingsEditor 모듈 뼈대(빌드·Strata·EditorTests 등록), `SettingsSectionDesc`·카탈로그, 시험 설정 struct — 끝(75f58b9d6·d6b2b0b0c) | EditorTests(카탈로그), Foundation(`Config_GetSettingsTypes*`) |
-| ST5g3b | 대리 객체·설정 문서·형식 등록부·층별 쓰기·되돌리기 hook·바깥 변경·세션 | EditorTests(31.5 설정 문서 항목) |
-| ST5g3c | `PanelContext` settings·modules, 셸 프레임 Sync, Strata hot reload | EditorTests(셸 Sync), Strata 빌드 |
+| ST5g3b | 대리 객체·설정 문서·층별 쓰기·되돌리기 hook·바깥 변경·세션, 원자 쓰기 Core 이동 | EditorTests(31.5 설정 문서 항목) |
+| ST5g3c | 형식 등록부(`SettingsTypes` — 로더 등록기, 모듈이 로더를 받는 자리와 함께), `PanelContext` settings·modules, 셸 프레임 Sync, Strata hot reload | EditorTests(셸 Sync), Strata 빌드 |
 | ST5g4 | 패널 둘·Edit 메뉴·절 머리·재시작 알림, `InspectorUserSettings`를 Editor 설정으로(STD137), self-test·캡처 | self-test, snapshot |
 
 ### 31.8 개정 이력
@@ -202,3 +202,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 4 | 2026-12-11 | ST5g3 조사: 형식 등록부 사실(부분 기록 decode가 Registry 등록부를 쓴다), STD138(설정 전용 형식 등록부·config Name pool)·STD139(PanelContext settings·modules, 설정 세션), Core 빈 곳 보강 목록, 세부 9, ST5g3을 a·b·c로 나눔 |
 | 5 | 2026-12-11 | ST5g3a 구현 기록(SettingsTypeInfo::schema·ProjectDirectory·UserConfigDirectory export, TypeDisplayName 공용화, 모듈 뼈대·카탈로그), ST5g3b 세부 10(쓰기 시점·Flush·바깥 변경·실패 처리), InstancedStruct::Data |
 | 6 | 2026-12-11 | 세부 9 정정: 끌기 확정 Finalized는 끌기 수 1에서 오므로 쓰기는 끌기 수를 보지 않음(비교 기반), 쓰는 필드 범위, 다름·되돌리기 hook 단위(31.6) |
+| 7 | 2026-12-11 | 원자 쓰기 `WriteFileAtomically`를 AssetDatabase에서 Core로 옮김(Config 사용자 저장의 자체 구현과 합침 — 중복 공용 함수 금지), 형식 등록부(`SettingsTypes`)를 ST5g3c로 옮김(로더를 받는 자리와 함께) |
