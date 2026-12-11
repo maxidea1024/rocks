@@ -19,8 +19,9 @@ namespace rocks::editor {
 inline constexpr StringView ShellLayoutName = "StrataShell";
 // 2: Output Log를 아래 따로(21장). 3: Asset Browser를 Output Log 탭 묶음에(22장 ST8a3). 4:
 // Outliner를 주 영역 오른쪽에(24장 STD63). 5: Inspector를 Outliner 아래에(29장 STD107). 6: UE 기본
-// 배치(20.9절 STD157 — 가운데 레벨 뷰포트 자리, 오른쪽 가장자리 기둥, Tool Parts 닫힘).
-inline constexpr uint32 ShellLayoutVersion = 6;
+// 배치(20.9절 STD157 — 가운데 레벨 뷰포트 자리, 오른쪽 가장자리 기둥, Tool Parts 닫힘). 7: 아래
+// Output Log·Asset Browser 묶음을 없앰(상태 표시줄 서랍으로 연다 — 20.10절 STD163).
+inline constexpr uint32 ShellLayoutVersion = 7;
 
 // 셸 주 독 영역의 배치 저장·복원·되돌리기다(20.4절). 기본 배치 사본(CaptureDefault)을 쥐어 Reset이
 // 되돌리고, 저장이 켜져 있으면(사람 있는 실행 — STD36) 사용자 파일을 읽고 쓴다. 소유 스레드에서만

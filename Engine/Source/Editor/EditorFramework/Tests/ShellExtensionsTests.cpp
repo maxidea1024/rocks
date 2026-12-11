@@ -381,6 +381,57 @@ TEST(ShellExtensions_RegisterWithoutOpening) {
     extensions.Detach();
 }
 
+// 등록부의 자리 넘기기다(Docs/Design/RocksStrata 20.10절 STD162): 탭 내용 문맥의 host는 등록부,
+// panel은 그 id다. MakeContent는 준 host·panel로 새 내용을 만들고 탭 내용 기록(Content)을 바꾸지
+// 않는다. Reveal은 Open과 같다. 없는 id는 둘 다 NotFound다.
+TEST(ShellExtensions_PanelContextCarriesHost) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+
+    struct Seen {
+        uint32 made = 0;
+        editor::PanelHost* host = nullptr;
+        StringView panel{};
+    };
+
+    Seen seen;
+    Seen* target = &seen;
+    REQUIRE(panels.Register(
+        {.id = BrowserId,
+         .displayName = TestPanelName,
+         .owner = "TestModule",
+         .makeContent = PanelContentFactory::CreateLambda(
+             [target](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+                 ++target->made;
+                 target->host = context.host;
+                 target->panel = context.panel;
+                 auto frame = SharedPtr<ui::Frame>::TryMake(context.allocator, context.allocator);
+                 if (!frame) {
+                     return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+                 }
+
+                 return Result<SharedPtr<ui::Element>>::Success(frame.Value());
+             })}));
+
+    REQUIRE(panels.Reveal(BrowserId));
+    REQUIRE(scene.Area().ActivateTab(BrowserId));
+    CHECK(seen.made >= 1 && seen.host == &panels && seen.panel == BrowserId);
+    const SharedPtr<ui::Element> tab = panels.Content(BrowserId);
+    REQUIRE(tab);
+
+    const uint32 before = seen.made;
+    auto drawer = panels.MakeContent(BrowserId, allocator, nullptr, StringView());
+    REQUIRE(drawer);
+    CHECK(seen.made == before + 1 && seen.host == nullptr && seen.panel.IsEmpty());
+    CHECK(drawer.Value().Get() != tab.Get() && panels.Content(BrowserId).Get() == tab.Get());
+
+    CHECK(panels.MakeContent(LoneId, allocator, nullptr, StringView()).Error() ==
+          ErrorCode::NotFound);
+    CHECK(panels.Reveal(LoneId).Error() == ErrorCode::NotFound);
+}
+
 // 탭 머리 레이블은 등록한 이름 Text에 묶여 호스트 언어를 따른다(탭을 다시 열지 않는다).
 // DisplayNameAt은 등록한 Text다(Window 메뉴 항목이 묶는다 — 넘는 번호는 빈 값).
 TEST(ShellExtensions_PanelTabHeaderFollowsTheHostLanguage) {
@@ -555,6 +606,100 @@ TEST(ShellExtensions_AssetDetailsFactory) {
     auto gone = extensions.MakeAssetDetails(args);
     CHECK(!gone && gone.Error() == ErrorCode::NotFound);
     extensions.SetAssetDetailsListener(nullptr);
+}
+
+// 서랍 연결이다(Docs/Design/RocksStrata 20.10절 STD163): drawer.id가 있는 확장은 Attach가 서랍
+// 자리에 달고(패널 id와 정보 그대로), 토큰을 놓으면 패널보다 먼저 떼고, Detach도 뗀다. 서랍 자리가
+// 거절하면 패널은 남는다. 단추 글자 없는 서랍은 등록 InvalidArgument다.
+TEST(ShellExtensions_DrawersFollowExtensions) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+
+    struct RecordingDrawers final : editor::PanelDrawerHost {
+        Result<void> AddPanelDrawer(StringView panel,
+                                    editor::PanelDrawer& drawer) noexcept override {
+            ++added;
+            lastPanel = panel;
+            lastDrawer = drawer.id;
+            lastOrder = drawer.order;
+            return refuse ? Result<void>::Failure(ErrorCode::AlreadyExists)
+                          : Result<void>::Success();
+        }
+
+        void RemovePanelDrawer(StringView drawer) noexcept override {
+            ++removed;
+            lastRemoved = drawer;
+        }
+
+        uint32 added = 0;
+        uint32 removed = 0;
+        bool refuse = false;
+        StringView lastPanel{};
+        StringView lastDrawer{};
+        StringView lastRemoved{};
+        int32 lastOrder = 0;
+    };
+
+    RecordingDrawers drawers;
+    Counters browser;
+    Counters lone;
+    ShellExtensions extensions(allocator);
+
+    PanelExtension noText = MakeExtension(LoneId, {}, lone);
+    noText.drawer.id = "LoneDrawer";
+    CHECK(extensions.RegisterPanel(Move(noText)).Error() == ErrorCode::InvalidArgument);
+
+    PanelExtension withDrawer = MakeExtension(BrowserId, LogId, browser);
+    withDrawer.openOnRegister = false;
+    withDrawer.drawer.id = "BrowserDrawer";
+    withDrawer.drawer.buttonText = Text::FromValue("Browser");
+    withDrawer.drawer.order = editor::PanelDrawerOrderContent;
+    auto token = extensions.RegisterPanel(Move(withDrawer));
+    REQUIRE(token);
+    CHECK(drawers.added == 0);
+
+    extensions.Attach(panels, &drawers);
+    CHECK(drawers.added == 1 && drawers.lastPanel == BrowserId &&
+          drawers.lastDrawer == "BrowserDrawer" &&
+          drawers.lastOrder == editor::PanelDrawerOrderContent);
+    CHECK(panels.IsRegistered(BrowserId) && browser.made == 0);
+
+    // 토큰을 놓으면 서랍을 떼고 패널을 뺀다.
+    token.Value().Reset();
+    CHECK(drawers.removed == 1 && drawers.lastRemoved == "BrowserDrawer");
+    CHECK(!panels.IsRegistered(BrowserId));
+
+    // 서랍 없는 확장은 서랍 자리를 부르지 않는다. 거절된 서랍은 패널만 남고 떼지 않는다.
+    auto plain = extensions.RegisterPanel(MakeExtension(LoneId, {}, lone));
+    REQUIRE(plain);
+    CHECK(drawers.added == 1);
+    drawers.refuse = true;
+    PanelExtension refused = MakeExtension(BrowserId, LogId, browser);
+    refused.openOnRegister = false;
+    refused.drawer.id = "BrowserDrawer";
+    refused.drawer.buttonText = Text::FromValue("Browser");
+    auto refusedToken = extensions.RegisterPanel(Move(refused));
+    REQUIRE(refusedToken);
+    CHECK(drawers.added == 2 && panels.IsRegistered(BrowserId));
+    refusedToken.Value().Reset();
+    CHECK(drawers.removed == 1);
+
+    // 실행 중 등록한 서랍은 Detach가 뗀다.
+    drawers.refuse = false;
+    PanelExtension late = MakeExtension(BrowserId, LogId, browser);
+    late.openOnRegister = false;
+    late.drawer.id = "BrowserDrawer";
+    late.drawer.buttonText = Text::FromValue("Browser");
+    auto lateToken = extensions.RegisterPanel(Move(late));
+    REQUIRE(lateToken);
+    CHECK(drawers.added == 3);
+    extensions.Detach();
+    CHECK(drawers.removed == 2);
+    lateToken.Value().Reset();
+    plain.Value().Reset();
+    CHECK(drawers.removed == 2);
 }
 
 } // namespace shell_extensions_tests_file

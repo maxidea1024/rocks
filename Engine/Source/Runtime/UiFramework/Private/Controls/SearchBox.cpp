@@ -193,6 +193,10 @@ Result<void> SearchBox::Initialize(Args&& args) noexcept {
     return Result<void>::Success();
 }
 
+SharedPtr<Element> SearchBox::FocusDelegate() const noexcept {
+    return box_;
+}
+
 EditableTextBox* SearchBox::Box() const noexcept {
     return box_.Get();
 }

@@ -23,20 +23,32 @@ namespace {
 constexpr TextLiteral ProgressDismissText = Loc("Shell.Progress.Dismiss", "Dismiss");
 constexpr TextLiteral ProgressWindowTitleText = Loc("Shell.Progress.WindowTitle", "Working");
 
-// 사유 없는 실패의 보조 글이다(진단 이름이라 영어 그대로 — 원인은 Show Log가 여는 Output Log).
-StringView FailureOutcomeName(ProgressOutcome outcome) noexcept {
+// 사유 없는 실패 알림의 보조 글(작업 결과 이름)이다. 원인은 Show Log가 여는 Output Log에 있다.
+constexpr TextLiteral OutcomeSucceededText =
+    Loc("Shell.Progress.Outcome.Succeeded", "Succeeded", {.note = "Result of a background task."});
+constexpr TextLiteral OutcomeFailedText =
+    Loc("Shell.Progress.Outcome.Failed", "Failed", {.note = "Result of a background task."});
+constexpr TextLiteral OutcomeCancelledText =
+    Loc("Shell.Progress.Outcome.Cancelled", "Cancelled", {.note = "Result of a background task."});
+constexpr TextLiteral OutcomeAbandonedText =
+    Loc("Shell.Progress.Outcome.Abandoned", "Abandoned",
+        {.note = "Result of a background task whose owner went away before it finished."});
+// enum 밖 값(도달하지 않음)이라 번역하지 않는다.
+constexpr TextLiteral OutcomeUnknownText = Invariant("Unknown");
+
+TextLiteral FailureOutcomeText(ProgressOutcome outcome) noexcept {
     switch (outcome) {
     case ProgressOutcome::Succeeded:
-        return "Succeeded";
+        return OutcomeSucceededText;
     case ProgressOutcome::Failed:
-        return "Failed";
+        return OutcomeFailedText;
     case ProgressOutcome::Cancelled:
-        return "Cancelled";
+        return OutcomeCancelledText;
     case ProgressOutcome::Abandoned:
-        return "Abandoned";
+        return OutcomeAbandonedText;
     }
 
-    return "Unknown";
+    return OutcomeUnknownText;
 }
 
 // 두 요약이 같은 표시인지다(문구는 이력 비교 — 같은 작업의 같은 문구면 같다).
@@ -124,7 +136,7 @@ void ShellProgress::Notify(const ProgressFailureNotice& failure) noexcept {
     ui::NotificationInfo info(allocator_);
     info.text = failure.title.Clone();
     info.subText = failure.detail.IsValid() ? failure.detail.Clone()
-                                            : Text::FromValue(FailureOutcomeName(failure.outcome));
+                                            : Text(FailureOutcomeText(failure.outcome));
     info.defaultState = ui::NotificationCompletionState::Fail;
     // 사람이 닫을 때까지 남는다(UE bKeepOpenOnFailure — 28장 STD101).
     info.fireAndForget = false;

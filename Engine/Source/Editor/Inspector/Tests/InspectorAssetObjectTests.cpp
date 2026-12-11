@@ -108,7 +108,7 @@ struct Scene {
                 assets.CreateSaved("/Game/Kit/Wheel", WheelId) &&
                 CreateLink("/Game/Kit/Cart", CartId) &&
                 assets.session.Packages().Close(FixedId(WheelId)).IsOk() &&
-                browsing.SetProvider(browser, BrowserPanel).IsOk();
+                browsing.AddProvider(browser, nullptr, BrowserPanel).IsOk();
         if (!ready) {
             return;
         }

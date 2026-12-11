@@ -15,6 +15,8 @@
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <Localization/CodeTextId.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
 
 // 정해진 색 콤보 시험이다(Docs/Design/UiToolkit 25.9절 — Rocks 추가): 묶음 표(Accent·Status·Base·
 // User, 내부 slot 제외)·앱 팔레트 묶음 순서·최근 색·"More...", 격자 배치, 방향키(묶음을 넘는 위·
@@ -277,6 +279,38 @@ TEST(ToolElements_ColorPaletteLayoutFollowsTheme) {
     CHECK(combo.Value()->GetDesiredSize().x == comboBefore + 4 * 2);
     CHECK(look.paletteSectionGap == ColorPaletteSectionGap);
     app.SetRoot({});
+}
+
+// "More..." 칸은 원문뿐 아니라 보이는 글자(창 언어로 푼 레이블 글자)로도 찾는다(Docs/Design/
+// Localization 9.2d절 LZ2d5a).
+TEST(ToolElements_ColorPaletteGridFindsMoreByTheShownText) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    const CatalogEntry entries[] = {{CodeKeyTextId("ToolElements.ColorPalette.More"),
+                                     CodeTextSourceRevision("More..."), "Zusatzfarben..."}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto grid = SharedPtr<ColorPaletteGrid>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(grid && grid.Value()->Initialize(
+                        {.theme = &DefaultThemeColors(), .fontSize = PaletteTestFontSize}));
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(grid.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({400, 400}, {}), 1));
+    ColorPaletteGrid& g = *grid.Value();
+    // 먼저 "More..." 레이블이 번역으로 풀렸는지 본다(찾기 실패와 구분).
+    bool translated = false;
+    for (usize i = 0; i < g.ChildCount() && !translated; ++i) {
+        const auto* label = ElementCast<TextLabel>(g.ChildAt(i));
+        translated = label && label->GetText() == "Zusatzfarben...";
+    }
+
+    REQUIRE(translated);
+    CHECK(TypePaletteText(g, U'z').IsHandled() && g.Highlighted() == g.CellCount() - 1);
+    app.Shutdown();
 }
 
 } // namespace rocks::ui

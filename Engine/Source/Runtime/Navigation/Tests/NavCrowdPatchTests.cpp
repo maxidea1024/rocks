@@ -162,7 +162,7 @@ NavMesh GateCorridor(const NavAreaTable& table) noexcept {
 }
 
 dtCrowdAgentParams AgentParams(unsigned char updateFlags) noexcept {
-    dtCrowdAgentParams params{};
+    dtCrowdAgentParams params = nav_crowd_test_support::DefaultAgentParams();
     params.radius = AgentRadius;
     params.height = AgentHeight;
     params.maxAcceleration = AgentMaxAcceleration;

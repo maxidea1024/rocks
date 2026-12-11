@@ -3,6 +3,7 @@
 #include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Numeric/NumericFormat.h>
@@ -212,7 +213,8 @@ void AddEntryRows(NumericRowBuilder& builder) noexcept {
         }
 
         auto label = ready ? NumericEntryBox::MakeLabel(allocator, builder.shaper,
-                                                        Text::FromValue("Speed"), NormalFontSize,
+                                                        Loc("Gallery.NumericInput.Speed", "Speed"),
+                                                        NormalFontSize,
                                                         ColorRef::FromTheme(ThemeSlot::Foreground),
                                                         ColorRef::FromTheme(ThemeSlot::Input))
                            : Result<SharedPtr<Element>>::Failure(ready.Error());

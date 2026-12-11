@@ -580,9 +580,10 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
     // 조건은 TEXTURE_COMPARE_MODE가 NONE일 때만이다).
     const bool depthFormat =
         info.kind == PixelFormatKind::Depth || info.kind == PixelFormatKind::DepthStencil;
-    record.sampler = CreateSampler(desc.sampler, HasPixelFormatCaps(GetPixelFormatCaps(desc.format),
-                                                                    PixelFormatCaps::Filterable) ||
-                                                     (desc.sampler.comparison && depthFormat));
+    record.samplerFilterable =
+        HasPixelFormatCaps(GetPixelFormatCaps(desc.format), PixelFormatCaps::Filterable) ||
+        (desc.sampler.comparison && depthFormat);
+    record.sampler = CreateSampler(desc.sampler, record.samplerFilterable);
     if (!attachment) {
         // 첫 행을 v = 0에 둔다. UV (0,0)이 이미지 좌상단이 되어 D3D12와 결과가 같다.
         usize offset = 0;
@@ -738,10 +739,10 @@ Result<TextureHandle> GlesDevice::CreateTextureView(TextureHandle texture,
     record.singleLayerWrite = writable && desc.sliceCount == 1;
     record.isView = true;
     record.source = texture.slot;
-    record.sampler =
-        CreateSampler(record.samplerDesc, HasPixelFormatCaps(GetPixelFormatCaps(source->format),
-                                                             PixelFormatCaps::Filterable) ||
-                                              (record.samplerDesc.comparison && depth));
+    record.samplerFilterable =
+        HasPixelFormatCaps(GetPixelFormatCaps(source->format), PixelFormatCaps::Filterable) ||
+        (record.samplerDesc.comparison && depth);
+    record.sampler = CreateSampler(record.samplerDesc, record.samplerFilterable);
     auto added = textures_.TryAdd(record);
     if (!added) {
         gl_.DeleteSamplers(1, &record.sampler);
@@ -1098,6 +1099,43 @@ uint64 GlesDevice::NullTextureBindings() const noexcept {
     return nullTextureBindings_;
 }
 
+Result<void> GlesDevice::SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const uint32 value = ClampDeviceMaxAnisotropy(maxAnisotropy, caps_.limits.samplerAnisotropy);
+    if (value == defaultMaxAnisotropy_) {
+        return Result<void>::Success();
+    }
+
+    // GL은 텍스처·view·SetSampler 캐시 칸마다 샘플러 객체가 있어 그 객체의 배율만 다시 준다
+    // (UE RefreshSamplerStates 대응 — 최근접으로 만든 객체는 건너뛴다).
+    defaultMaxAnisotropy_ = value;
+    for (const TextureRecord& record : textures_) {
+        if (record.samplerFilterable && UsesDefaultMaxAnisotropy(record.samplerDesc)) {
+            ApplySamplerAnisotropy(record.sampler, value);
+        }
+    }
+
+    for (uint32 index = 0; index < samplerCacheCount_; ++index) {
+        if (UsesDefaultMaxAnisotropy(samplerCache_[index].desc)) {
+            ApplySamplerAnisotropy(samplerCache_[index].filtering, value);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+uint32 GlesDevice::DefaultMaxAnisotropy() const noexcept {
+    return ClampDeviceMaxAnisotropy(defaultMaxAnisotropy_, caps_.limits.samplerAnisotropy);
+}
+
 uint64 GlesDevice::ValidationErrorCount() const noexcept {
     return validationErrors_;
 }
@@ -1344,7 +1382,9 @@ GLuint GlesDevice::CreateColorFramebuffer(GLuint texture, GLenum target) noexcep
     return framebuffer;
 }
 
-GLuint GlesDevice::CreateSampler(const SamplerDesc& desc, bool filterable) noexcept {
+GLuint GlesDevice::CreateSampler(const SamplerDesc& requested, bool filterable) noexcept {
+    // 0(장치 기본)·비이방성 배율을 푼다(Renderer 33.2절).
+    const SamplerDesc desc = ResolveSamplerDesc(requested, defaultMaxAnisotropy_);
     GLuint sampler = 0;
     gl_.GenSamplers(1, &sampler);
     // 선형 필터를 받지 않는 형식(정수·깊이·필터 확장 없는 32-bit float)에 선형 필터를 걸면 ES에서
@@ -1368,14 +1408,22 @@ GLuint GlesDevice::CreateSampler(const SamplerDesc& desc, bool filterable) noexc
     float border[4];
     BorderColorValue(desc.borderColor, border);
     gl_.SamplerParameterfv(sampler, GL_TEXTURE_BORDER_COLOR, border);
-    if (IsAnisotropicFilter(filter) && features_.anisotropic) {
-        const float requested = static_cast<float>(desc.maxAnisotropy);
-        gl_.SamplerParameterf(sampler, GL_TEXTURE_MAX_ANISOTROPY,
-                              requested < features_.maxAnisotropy ? requested
-                                                                  : features_.maxAnisotropy);
+    if (IsAnisotropicFilter(filter)) {
+        ApplySamplerAnisotropy(sampler, desc.maxAnisotropy);
     }
 
     return sampler;
+}
+
+void GlesDevice::ApplySamplerAnisotropy(GLuint sampler, uint32 maxAnisotropy) noexcept {
+    if (!features_.anisotropic) {
+        return;
+    }
+
+    const float requested = static_cast<float>(maxAnisotropy);
+    gl_.SamplerParameterf(sampler, GL_TEXTURE_MAX_ANISOTROPY,
+                          requested < features_.maxAnisotropy ? requested
+                                                              : features_.maxAnisotropy);
 }
 
 Result<void> GlesDevice::UploadMip(const TextureRecord& record, uint32 level,

@@ -34,7 +34,7 @@
   - `SetDefaultMaxAnisotropy(uint32)`·`DefaultMaxAnisotropy()`를 둔다. 값은 1–16으로 자르고 장치 한도 `limits.samplerAnisotropy`로 줄인다. 장치 시작 값은 4다(UE `r.MaxAnisotropy` 기본). 값은 장치 전체에 걸린다(UI lane·다른 렌더러도 같은 값을 본다).
   - `CreateTexture`·`CreateTextureView`·`SetSampler`(파라미터 묶음 override 포함)는 backend `SamplerFor`에 넘기기 전에 `ResolveSamplerDesc`를 부른다. backend 샘플러 생성은 `maxAnisotropy` ≥ 1을 assert한다(Metal 포함 — 0이 backend에 닿으면 D3D·GL·Metal은 잘못된 값, Vulkan은 이방성 꺼짐).
   - 텍스처·view 기록은 요청 desc(0 그대로)와 푼 backend 샘플러를 함께 둔다. 캐시 키는 푼 desc다(0과 명시 N이 같은 객체).
-  - **재풀이는 즉시.** `SetDefaultMaxAnisotropy`가 장치 잠금 아래에서 요청 desc가 0인 이방성 텍스처·view 기록을 모두 다시 푼다(UE `RefreshSamplerStates` 대응, 텍스처를 다시 만들지 않는다). 기록이 열린 동안 부르면 `InvalidState`다(계약: 프레임 기록 사이에서 부른다). D3D11·D3D12·Vulkan은 옛 샘플러 객체를 캐시에서 지우지 않으므로 실행 중인 명령 목록은 그대로 유효하다. GL은 텍스처·view마다 샘플러 객체가 있어 그 객체에 `GL_TEXTURE_MAX_ANISOTROPY`를 다시 준다(장치 한도로 자름). Rocks는 텍스처 종류를 가리지 않고 모두 다시 푼다(UE는 `UTexture2D`만 — 더 넓다).
+  - **재풀이는 즉시.** `SetDefaultMaxAnisotropy`가 장치 잠금 아래에서 요청 desc가 0인 이방성 텍스처·view 기록을 모두 다시 푼다(UE `RefreshSamplerStates` 대응, 텍스처를 다시 만들지 않는다). 기록이 열린 동안 부르면 `Busy`다(계약: 프레임 기록 사이에서 부른다). D3D11·D3D12·Vulkan은 옛 샘플러 객체를 캐시에서 지우지 않으므로 실행 중인 명령 목록은 그대로 유효하다. GL은 텍스처·view마다 샘플러 객체가 있어 그 객체에 `GL_TEXTURE_MAX_ANISOTROPY`를 다시 준다(장치 한도로 자름). Rocks는 텍스처 종류를 가리지 않고 모두 다시 푼다(UE는 `UTexture2D`만 — 더 넓다).
 - **설정(Renderer).**
   - CVar `render.max_anisotropy`: int, 1–16, 기본 4(UE)다. 도움말은 "Maximum anisotropy for samplers that use the global value (0 in the cooked sampler)"다.
   - 품질 묶음 `quality.texture`(UE TextureQuality): 등급 0–4가 각각 `render.max_anisotropy` 1·2·4·8·8이다. 기본 등급은 3이다. 그래서 시작 실제 값은 8이다(CVar 기본 4는 묶음 펼침이 덮는다 — UE와 같다). 텍스처 스트리밍 항목(UE `r.Streaming.*`)은 스트리밍 설정이 생길 때 이 묶음에 더한다.
@@ -65,6 +65,24 @@
   - (c) 기본값 1 → 16 → 1에서 가운데(16)가 처음과 ≥ 64 픽셀 다르고, 마지막은 처음과 byte까지 같다.
   - (d) 같은 텍스처의 view(전체 mip view)도 (a)와 같이 바뀐다.
   - (e) 0 desc를 `SetSampler`로 준 결과(기본 16)와 파라미터 묶음 override 0(기본 16)이 명시 16과 같다.
-  - (f) 기록이 열린 동안 `SetDefaultMaxAnisotropy`가 `InvalidState`다.
+  - (f) 기록이 열린 동안 `SetDefaultMaxAnisotropy`가 `Busy`다.
 - **Sandbox renderer self-test.** 공유 샘플러를 쓰는 머티리얼(`M_SharedSampler`·`M_SharedSamplerClamp`·`M_UnlitTexture`·`M_Masked`)의 장면을 확인한다. 각 장면 픽셀의 LOD 범위를 재서 CPU 기준을 AnisotropicPoint(최근접 mip — LOD 반올림)로 맞춘다. LOD가 정수 경계(±0.05) 근처인 픽셀과 스치는 픽셀(이방성 비 > 1.5)은 모호로 둔다. 장치가 대응 필터가 없으면(`anisotropicPointFilter` 거짓) 선형 mip 기준을 쓴다.
 - 끝나면 머티리얼 세션에 hash와 "view mip bias는 셰이더 몫이라 샘플러에 넣지 않음"을 알린다.
+
+### 33.5 AN1 구현 기록(개정 233)
+
+- **오류 코드.** 기록이 열린 동안의 `SetDefaultMaxAnisotropy`는 `Busy`다. Rocks `ErrorCode`에는 `InvalidState`가 없고, 같은 계약(기록 중 호출 거부)인 `Device::ReleaseOwnership`이 `Busy`를 쓴다. 33.2절·33.4절의 표기를 이것으로 바꿨다.
+- **GraphicsTypes.** `MinMaxAnisotropy`(1)·`MaxMaxAnisotropy`(16)·`DefaultDeviceMaxAnisotropy`(4), `ClampDeviceMaxAnisotropy(value, deviceLimit)`, `ResolveSamplerDesc`, `UsesDefaultMaxAnisotropy`(이방성 필터 ∧ 0 — 다시 풀 샘플러)를 둔다.
+- **D3D11·D3D12·Vulkan·Metal.**
+  - 텍스처 기록에 요청 desc(`requestedSampler`)를 둔다. view는 원 텍스처의 요청 desc를 이어받는다.
+  - `SamplerFor`는 푼 desc로 캐시를 찾고 `maxAnisotropy` ≥ 1을 assert한다.
+  - `SetDefaultMaxAnisotropy`는 `gate_` 잠금 아래에서 모든 기록을 다시 푼다. 캐시가 가득 차 다시 풀지 못한 기록 수는 Warning("... textures keep their previous sampler because the sampler cache is full")으로 남기고 `CapacityExceeded`를 돌려준다. 그 기록은 앞 샘플러를 그대로 쓴다.
+- **OpenGL ES.** 텍스처·view·`SetSampler` 캐시 칸마다 샘플러 객체가 있다. 그래서 요청 desc가 0인 객체만 `GL_TEXTURE_MAX_ANISOTROPY`를 다시 준다(최근접으로 만든 객체 — `samplerFilterable` 거짓 — 는 건너뛴다). 장치에 `EXT_texture_filter_anisotropic`이 없으면 한도가 1이라 값은 늘 1이다.
+- **시험(EngineTests).**
+  - `Sampler_ResolveSubstitutesDefaultAnisotropy`는 풀이 표와 `ClampDeviceMaxAnisotropy` 경계를 본다.
+  - `RenderBase_ParameterBatchAppliesValidatedValues`에서 override `{AnisotropicLinear, 0}`을 받아 장치 `SetSampler`로 넘긴다. 33.4절 (e)의 "묶음 override 0"은 이 단위 시험과 Sandbox의 `SetSampler` 0 대조를 합쳐 확인한다. 묶음은 desc를 바꾸지 않고 장치 `SetSampler`에 넘기기 때문이다.
+  - 0을 잘못된 desc의 예로 쓰던 두 시험(`ParameterBatchRejectsNullAndKindMismatch`·`ParameterBatchSetsGeneratedParameters`)은 17(`MaxMaxAnisotropy + 1`)로 바꿨다.
+- **시험(Sandbox `--self-test`, `AnisotropySelfTest.cpp`·`Texture.rsf GrazingPS`).**
+  - 32×32 대상에 u는 pixel당 1/32, v는 1/2인 바닥을 그린다. 이방성 비가 16이다. 256 텍스처(9 mip)에서 기본 1은 mip 7을, 16은 mip 3을 읽는다.
+  - 결과(2026-12-12): D3D12·D3D12 WARP·D3D11·D3D11 WARP·OpenGL ES·OpenGL ES on GL core·Vulkan·Vulkan software(lavapipe) 모두 한도 16이고, 기본 1과 16이 1024 pixel 모두 다르며 (a)–(f) 실패 0이다. Metal은 Mac 빌드 대기다.
+  - `--texture-self-test`(쿠킹 텍스처 장면만)는 Sandbox 셰이더 집합이 없어 이 검사를 돌리지 않는다.

@@ -21,7 +21,7 @@ namespace rocks {
 //   NFailAllocator failing(system, 3);
 //   {
 //       ScopedTextAllocatorOverride scope(failing);
-//       Text made = Text::FromValue("x");      // 세 번째 할당부터 실패하면 비어 있음
+//       Text made = Text::FromValue(name);     // 세 번째 할당부터 실패하면 비어 있음
 //   }
 class ROCKS_LOCALIZATION_API ScopedTextAllocatorOverride {
 public:

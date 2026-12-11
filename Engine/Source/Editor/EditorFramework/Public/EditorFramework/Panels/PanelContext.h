@@ -2,6 +2,7 @@
 
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/StringView.h>
 
 namespace rocks::ui {
 
@@ -30,6 +31,7 @@ class EditorCommands;
 class EditorNotifications;
 class EditorLevelSession;
 class MenuRegistry;
+class PanelHost;
 class ShellAssetBrowsing;
 class ShellAssetEvents;
 
@@ -73,6 +75,11 @@ struct PanelContext {
     // STD138). 로더 스레드(셸 스레드)에서만 쓰고 Load 중이 아닐 때만 등록기를 붙인다. 패널보다 오래
     // 산다. 없을 수 있다.
     ModuleLoader* modules = nullptr;
+    // 이 내용이 든 자리와 그 자리의 패널 id다(Docs/Design/RocksStrata 20.10절 STD162 — 독 탭이면
+    // 패널 등록부, 서랍이면 셸 서랍). 셸 수명 동안 산다(id 문자열도). 없을 수 있다(셸 밖 시험
+    // 패널).
+    PanelHost* host = nullptr;
+    StringView panel{};
 };
 
 } // namespace rocks::editor

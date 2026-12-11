@@ -174,6 +174,10 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     REQUIRE(app.RoutePointer({.type = PointerEventType::Up, .position = clearAt, .userId = 1}));
     CHECK(search.GetText().IsEmpty() && search.ClearButton()->ActivatingUser() == 1);
     CHECK(app.GetFocus(1).Get() == &search.Box()->Editor() && !app.GetFocus(0));
+    // 검색 상자 자신에 준 초점은 안쪽 편집기로 넘어간다(UE SSearchBox — 서랍이 검색 칸에 초점을
+    // 준다).
+    REQUIRE(app.SetFocus(0, made.Value(), FocusCause::Direct));
+    CHECK(app.GetFocus(0).Get() == &search.Box()->Editor());
     app.Shutdown();
 }
 

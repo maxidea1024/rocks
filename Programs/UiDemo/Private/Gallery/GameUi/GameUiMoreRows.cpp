@@ -6,6 +6,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiScreens/HardwareVisibilityWidget.generated.h>
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
 #include <UiWidget/Controls/ProgressBarWidget.generated.h>
@@ -168,11 +169,12 @@ void AddObjectListRow(GalleryContext& context, GameUiSample& sample, GalleryGrid
                 }),
             ListViewWidget::BindEntry::CreateLambda(
                 [self](Element& row, ObjectHandle item) noexcept {
-                    // 항목 Text를 그대로 shaping한다(번역·서식 Text도 — 원문을 꺼내지 않는다).
+                    // 항목 Text를 묶는다(번역·서식 Text도 — 창 언어가 바뀌면 행이 다시 푼다).
                     return self->host.Edit<TextLabelWidget>(
                         item, [&](TextLabelWidget& widget) noexcept {
-                            return self->host.Shaper()->Shape(StaticElementCast<TextLabel>(row),
-                                                              widget.GetText(), NormalFontSize);
+                            return BindPlainLabel(StaticElementCast<TextLabel>(row),
+                                                  self->host.Shaper(), widget.GetText(),
+                                                  NormalFontSize);
                         });
                 }));
     });

@@ -170,6 +170,9 @@ struct TextureRecord {
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     // 묶을 때 쓰는 샘플러다(장치 수명 동안 산다). view도 원 텍스처의 샘플러를 쓴다.
     VkSampler sampler = VK_NULL_HANDLE;
+    // 요청 샘플러다(maxAnisotropy 0 그대로 — 장치 기본 이방성이 바뀌면 sampler를 다시 푼다,
+    // Docs/Design/Renderer 33장).
+    SamplerDesc requestedSampler{};
     // 샘플러가 깊이 비교 샘플러다(view는 깊이 plane만 읽을 수 있다).
     bool comparison = false;
     // 다른 텍스처의 이미지를 공유하는 view다. 이미지·메모리는 원 텍스처 기록이 쥐고 상태도 원
@@ -576,6 +579,8 @@ public:
     StringView LastError() const noexcept override;
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
+    Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
     uint64 PresentCount() const noexcept override;
@@ -1106,6 +1111,8 @@ private:
     VkCommandBuffer frame_ = VK_NULL_HANDLE;
     uint32 frameRecord_ = 0;
     bool recording_ = false;
+    // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 1–16·장치 한도로 자른 값, gate_ 아래).
+    uint32 defaultMaxAnisotropy_ = DefaultDeviceMaxAnisotropy;
     bool insideRenderPass_ = false;
     Target target_;
     // 지금 기록의 스왑체인(BeginFrame)과 EndFrame이 present할지다.

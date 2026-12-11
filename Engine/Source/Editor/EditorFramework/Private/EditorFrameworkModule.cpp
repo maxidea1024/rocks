@@ -13,6 +13,7 @@
 #include "Shell/ShellExit.h"
 #include "Shell/ShellSettingsSync.h"
 #include "Shell/ShellFileNotices.h"
+#include "Shell/ShellDrawers.h"
 #include "Shell/ShellElementTree.h"
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
@@ -398,8 +399,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                              .shaper = args.logSink ? SharedPtr<ui::TextShaper>(shaper.Value())
                                                     : SharedPtr<ui::TextShaper>(),
                              .view = {}};
-    // 에셋 브라우저 연결이다(29장 ST6b3d 세부 5). 패널 내용(Asset Browser 보기)이 걸고 떼므로
-    // 등록부보다 먼저 만들어 나중에 부순다. 패널 열기는 등록부를 가리키므로 등록부보다 먼저 푼다.
+    // 에셋 브라우저 연결이다(29장 ST6b3d 세부 5, 20.10절 STD162). 패널 내용(Asset Browser 보기)이
+    // 걸고 떼며 앞에 내기는 그 보기의 PanelContext::host(등록부)가 하므로 등록부보다 먼저 만들어
+    // 나중에 부순다.
     ShellAssetBrowsing assetBrowsing(allocator);
     PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
@@ -414,11 +416,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .assetBrowsing = &assetBrowsing,
                                        .settings = args.settings,
                                        .modules = args.modules});
-    assetBrowsing.SetPanelOpener(ShellAssetBrowsing::PanelOpener::CreateLambda(
-        [&panels](StringView panel) noexcept { return panels.Open(panel); }));
-    ROCKS_ON_SCOPE_EXIT {
-        assetBrowsing.SetPanelOpener({});
-    };
     // 일반 에셋 창이다(33장 STD150 — 여는 함수가 없는 종류의 대체 여는 쪽). 에셋 편집 세션 뒤에
     // 만들어 먼저 부순다. 창 집합에는 주 창을 만든 뒤 붙고 집합보다 먼저 뗀다.
     ShellAssetWindows assetWindows(allocator, assetEditing, extensions, shellCommands.Generic(),
@@ -781,9 +778,28 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 등록부보다
-    // 먼저 끊는다.
-    extensions.Attach(panels);
+    // 상태 표시줄 서랍이다(20.10절 STD163 — Output Log는 셸 서랍, Content Drawer는 Asset Browser
+    // 확장 서랍). 확장 등록부가 끊기(Detach) 전에 만들어 나중에 부순다 — 부술 때 서랍 내용(모듈
+    // 코드)·에셋 찾아가기 대체·창 명령을 놓는다.
+    ShellDrawers drawers(allocator, content.Value().drawers, panels, &assetBrowsing,
+                         shaper.Value());
+    if (auto added = drawers.AddOutputLog(LogPanelId); !added) {
+        Log::Error(LogEditorFramework, "The Output Log drawer could not be added ({Error})",
+                   ErrorCodeName(added.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    if (auto attached = drawers.AttachCommands(primary.Value()->App(), shellCommands.MainFrame(),
+                                               commands.Bindings());
+        !attached) {
+        Log::Error(LogEditorFramework, "The drawer commands could not be attached ({Error})",
+                   ErrorCodeName(attached.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 확장 서랍은
+    // 상태 표시줄에 단다. 등록부·서랍보다 먼저 끊는다.
+    extensions.Attach(panels, &drawers);
     // 설정 화면 Restart Now가 부르는 재시작이다(31장 세부 14 c3 — 저장 물음 뒤 같은 인자로).
     ShellProjectSwitch* switcher = &projectSwitch;
     extensions.AttachRestart(ShellExtensions::RestartAction::CreateLambda(
@@ -812,7 +828,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                 levels, commands, shortcuts, notifications, fileNotices, progress,
                                 elementTree, recent, projectSwitch, projectsWindow, args.settings,
                                 autosave.Get(), args.selfTestType, scratchProject, shaper.Value(),
-                                kinds, assetEditing.IsStarted() ? &assetWindows : nullptr);
+                                kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers);
     }
 
     if (args.snapshot) {

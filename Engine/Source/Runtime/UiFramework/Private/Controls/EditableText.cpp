@@ -5,6 +5,7 @@
 
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 
@@ -390,7 +391,7 @@ Result<void> EditableText::ShapePassword(StringView text, float size) noexcept {
     // 원문 UTF-8 경계에 대응시켜 마우스 선택과 삭제가 같은 위치를 사용하게 한다.
     auto& allocator = allocator_;
     TextLabel bullet(allocator);
-    Text value = Text::FromValue("•");
+    Text value = Invariant("•");
 
     auto shaped = shaper_->Shape(bullet, value, size);
     if (!shaped) {

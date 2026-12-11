@@ -43,7 +43,7 @@ class RichTextLinkTarget;
 // 사용 예:
 //   auto rich = SharedPtr<RichText>::TryMake(allocator, allocator, shaper);
 //   (void)rich.Value()->Initialize({.font = {.size = 10}});
-//   (void)rich.Value()->SetText(Text::FromValue("Press <Bold>Save</> <icon
+//   (void)rich.Value()->SetText(Loc("Help.SaveHint", "Press <Bold>Save</> <icon
 //   src=\"Common/Save\"/> or <a href=\"https://example.com\">read more</>"));
 //   rich.Value()->SetOnLinkClicked(RichText::LinkClickedHandler::CreateLambda(
 //       [](const RichTextLink& link) noexcept { return link.Id() == "settings"; }));

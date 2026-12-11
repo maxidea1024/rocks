@@ -78,7 +78,7 @@ TEST(NavCrowdUpstream_AgentReachesFarTargetThroughPathQueue) {
     REQUIRE(
         Project(crowd, *state, state->filter, Vec3d(TargetX, 0.0, 0.0), &targetRef, targetOnMesh));
 
-    dtCrowdAgentParams params{};
+    dtCrowdAgentParams params = nav_crowd_test_support::DefaultAgentParams();
     params.radius = AgentRadius;
     params.height = AgentHeight;
     params.maxAcceleration = AgentMaxAcceleration;

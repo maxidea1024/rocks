@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EditorFramework/Panels/PanelDrawer.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
@@ -34,13 +35,15 @@ using PanelSelfCheck = Delegate<bool(ui::Element&, const PanelSelfCheckContext&)
 // 등록이 남은 동안 내용 함수 코드를 보존한다). selfCheck는 없어도 된다(열지 않는 확장은 셸 검사가
 // 처음 닫혀 있는지만 보고 selfCheck를 부르지 않는다). openOnRegister가 거짓이면 등록부에만 올리고
 // 열지 않는다(22.4절 4 — 사용자가 Window 메뉴로 연다, UE 기본 배치 밖의 탭 spawner처럼: 예
-// Inspector 2–4).
+// Inspector 2–4). drawer.id가 있으면 셸이 상태 표시줄 서랍도 단다(20.10절 STD163 — UE Content
+// Drawer, 서랍 내용은 같은 내용 함수로 따로 만든다).
 struct PanelExtension {
     PanelDesc panel{};
     PanelPlacement placement{};
     ModuleLease lease{};
     PanelSelfCheck selfCheck{};
     bool openOnRegister = true;
+    PanelDrawer drawer{};
 };
 
 // 기능 모듈이 부품 갤러리 패널(ToolParts — STD12)에 다는 쪽이다(Docs/Design/RocksStrata 29장
@@ -119,10 +122,11 @@ public:
 
     // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 등록 실패는
     // Error와 그 확장만 빠진다(나머지는 계속). 배치 자리(relativeTo)가 열려 있지 않으면 Warning과
-    // 따로 연다. panels는 Detach까지 산다.
-    void Attach(PanelRegistry& panels) noexcept;
+    // 따로 연다. drawers가 있으면 서랍이 있는 확장의 서랍을 단다(실패는 Error — 패널은 남는다).
+    // panels·drawers는 Detach까지 산다.
+    void Attach(PanelRegistry& panels, PanelDrawerHost* drawers = nullptr) noexcept;
 
-    // 셸 실행이 끝날 때 등록부·재시작 동작과 끊는다(등록부보다 먼저).
+    // 셸 실행이 끝날 때 서랍을 떼고 등록부·재시작 동작과 끊는다(등록부보다 먼저).
     void Detach() noexcept;
 
     // 셸 self-test: 확장 패널마다 기본 배치 자리(Center면 relativeTo와 같은 탭 묶음)에 있는지 보고,
@@ -188,6 +192,8 @@ private:
         // 패널 등록부에 이 확장으로 올라갔는지다(Attach에서 등록이 실패한 확장 — 셸 패널과 같은 id
         // — 은 거짓이라 놓아도 등록부를 건드리지 않는다).
         bool published = false;
+        // 서랍 자리에 이 확장의 서랍을 달았는지다.
+        bool drawerAdded = false;
     };
 
     struct PageEntry {
@@ -200,6 +206,9 @@ private:
     PageEntry* FindPage(StringView id) noexcept;
     // entry를 panels_에 올리고 기본 배치 자리에 연다.
     Result<void> Publish(Entry& entry) noexcept;
+    // entry의 서랍을 drawers_에 단다·뗀다(서랍이 없거나 자리가 없으면 아무것도 하지 않는다).
+    void AddDrawer(Entry& entry) noexcept;
+    void RemoveDrawer(Entry& entry) noexcept;
     // 닫혀 있는 entry 패널을 열어 앞으로 하고 selfCheck를 부른 뒤 탭을 닫는다(self-test).
     bool CheckClosedExtension(ui::DockManager& area, const Entry& entry,
                               const PanelSelfCheckContext& context) noexcept;
@@ -210,6 +219,7 @@ private:
     Array<UniquePtr<PageEntry>> pages_;
     Array<ShellGalleryListener*> galleryListeners_;
     PanelRegistry* panels_ = nullptr;
+    PanelDrawerHost* drawers_ = nullptr;
     // 에셋 세부 공장과 그 토큰 handle이다(없으면 0).
     AssetDetailsExtension details_{};
     uint64 detailsHandle_ = 0;

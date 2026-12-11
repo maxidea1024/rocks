@@ -92,6 +92,9 @@ struct TextureRecord {
     // 텍스처마다의 샘플러 객체다(TextureDesc::sampler). 선형 필터를 받지 않는 형식(정수·깊이)은
     // 최근접 필터로 만든다(ES에서 그 조합은 불완전 텍스처다).
     GLuint sampler = 0;
+    // sampler를 요청 필터로 만들었는가다(최근접으로 바꾸지 않음 — 장치 기본 이방성 재풀이가 이
+    // 객체의 GL_TEXTURE_MAX_ANISOTROPY만 다시 준다, Docs/Design/Renderer 33장).
+    bool samplerFilterable = false;
     // RenderTarget이면 색 attachment 하나의 framebuffer다.
     GLuint framebuffer = 0;
     // 차원과 그 GL 대상(TEXTURE_2D·2D_ARRAY·3D·CUBE_MAP·CUBE_MAP_ARRAY)이다.
@@ -402,6 +405,8 @@ public:
     StringView LastError() const noexcept override;
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
+    Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
 
 private:
@@ -516,6 +521,8 @@ private:
     // 텍스처 하나의 샘플러 객체를 만든다. filterable이 false면(정수·깊이 형식) 최근접 필터다.
     // filterable은 형식이 선형 필터를 받는지다(비교 샘플러의 깊이 형식은 선형 필터를 받는다).
     GLuint CreateSampler(const SamplerDesc& desc, bool filterable) noexcept;
+    // 이방성 샘플러 객체의 배율을 준다(장치 한도로 자름, 확장이 없으면 아무것도 하지 않는다).
+    void ApplySamplerAnisotropy(GLuint sampler, uint32 maxAnisotropy) noexcept;
 
     // texture mip 하나를 올린다(업로드 유닛에서 묶는다). 원본은 Rocks 배치(mip 안 plane 순서)다.
     // 깊이·스텐실은 plane을 GL 외부 배치로 엮는 임시 버퍼가 필요하다(할당 실패면 OutOfMemory).
@@ -721,6 +728,8 @@ private:
     SamplerCacheEntry samplerCache_[SamplerCacheCapacity] = {};
     uint32 samplerCacheCount_ = 0;
     bool recording_ = false;
+    // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 1–16·장치 한도로 자른 값).
+    uint32 defaultMaxAnisotropy_ = DefaultDeviceMaxAnisotropy;
     bool constantsDirty_ = false;
     bool validation_ = false;
     // present·패스 복사 blit에서 sRGB 쓰기 스위치를 끄고 byte를 그대로 옮기는지다(PlatformInfo::

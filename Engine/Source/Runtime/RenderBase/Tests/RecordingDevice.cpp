@@ -1604,6 +1604,16 @@ uint64 RecordingDevice::NullTextureBindings() const noexcept {
     return nullTextureBindings_;
 }
 
+Result<void> RecordingDevice::SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept {
+    defaultMaxAnisotropy_ =
+        graphics::ClampDeviceMaxAnisotropy(maxAnisotropy, graphics::MaxMaxAnisotropy);
+    return Result<void>::Success();
+}
+
+uint32 RecordingDevice::DefaultMaxAnisotropy() const noexcept {
+    return defaultMaxAnisotropy_;
+}
+
 uint64 RecordingDevice::ValidationErrorCount() const noexcept {
     return validationErrors_;
 }

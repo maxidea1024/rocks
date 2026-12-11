@@ -4,6 +4,7 @@
 #include <Core/Text/EditDistance.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
+#include <Platform/Fatal.h>
 
 #include "SchemaInput.h"
 
@@ -95,6 +96,24 @@ const LiteralDictionary::Entry* LiteralDictionary::Find(const Array<Entry>& entr
     }
 
     return nullptr;
+}
+
+StringView LiteralDictionary::NameAt(LiteralKind kind, usize index) const noexcept {
+    if (kind >= LiteralKind::Count || index >= entries_[DictionaryKindIndex(kind)].Size()) {
+        platform::Fatal("LiteralDictionary: the name index is out of range");
+    }
+
+    const Entry& entry = entries_[DictionaryKindIndex(kind)][index];
+    return Text(entry.offset, entry.length);
+}
+
+LiteralValueType LiteralDictionary::CVarTypeAt(usize index) const noexcept {
+    const Array<Entry>& cvars = entries_[DictionaryKindIndex(LiteralKind::CVar)];
+    if (index >= cvars.Size()) {
+        platform::Fatal("LiteralDictionary: the CVar index is out of range");
+    }
+
+    return cvars[index].type;
 }
 
 bool LiteralDictionary::Contains(LiteralKind kind, StringView name) const noexcept {

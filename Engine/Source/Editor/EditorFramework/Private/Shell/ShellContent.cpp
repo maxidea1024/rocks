@@ -8,6 +8,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
+#include <ToolElements/Drawers/DrawerStyle.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -26,8 +27,11 @@ namespace {
 // 루트 Overlay 층이다(셸 내용 위에 알림 목록 — 27장 STD92).
 constexpr int32 ShellContentLayer = 0;
 constexpr int32 ShellNotificationLayer = 1;
-// 기본 배치에서 아래 Output Log가 차지하는 높이 비율이다.
-constexpr float ShellLogPanelShare = 0.3f;
+// 독 영역 칸 Overlay 층이다(독 영역 위에 서랍 몸체 — 20.10절 STD158).
+constexpr int32 ShellAreaLayer = 0;
+constexpr int32 ShellDrawerLayer = 1;
+// 서랍 단추 줄과 상태 글 사이 간격이다.
+constexpr float StatusBarDrawerGap = 8.0f;
 // 진행 펼침 목록의 작업 사이 간격이다(UE SStatusBarProgressArea 목록 줄 사이 여백).
 constexpr float StatusBarProgressListRowSpacing = 8.0f;
 
@@ -149,7 +153,12 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
                 return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
             }
 
-            source->view = WeakPtr<ui::OutputLog>(view.Value());
+            // 독 탭 것만 기억한다(서랍 인스턴스는 기억하지 않는다 — 20.10절 STD161, self-test는
+            // 탭을 본다).
+            if (context.panel == LogPanelId) {
+                source->view = WeakPtr<ui::OutputLog>(view.Value());
+            }
+
             return Result<SharedPtr<ui::Element>>::Success(view.Value());
         });
 }
@@ -257,11 +266,23 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     }
 
     auto statusRow = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
-    if (!statusRow) {
-        return Result<ShellContent>::Failure(statusRow.Error());
+    auto drawers =
+        SharedPtr<ui::DrawerBar>::TryMake(allocator, allocator, shaper, ui::DefaultDrawerStyle());
+    if (!statusRow || !drawers) {
+        return Result<ShellContent>::Failure(!statusRow ? statusRow.Error() : drawers.Error());
     }
 
-    Result<void> rowAdded = statusRow.Value()->TryAddSlot(statusLabel.Value(), ui::Fill(1));
+    // 왼쪽 서랍 단추 줄(UE 상태 표시줄 Content Drawer·Output Log), 상태 글, 오른쪽 진행 영역이다.
+    Result<void> rowAdded = statusRow.Value()->TryAddSlot(
+        drawers.Value(), ui::StackSlot{.alignment = ui::StackAlignment::Center});
+    if (rowAdded) {
+        rowAdded = statusRow.Value()->TryAddSlot(
+            statusLabel.Value(), ui::StackSlot{.rule = ui::StackSizeRule::Fill,
+                                               .weight = 1.0f,
+                                               .before = StatusBarDrawerGap,
+                                               .alignment = ui::StackAlignment::Center});
+    }
+
     if (rowAdded) {
         rowAdded = statusRow.Value()->TryAddSlot(progress.Value()->Root(), ui::Auto);
     }
@@ -288,7 +309,21 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(stack.Error());
     }
 
-    auto added = stack.Value()->TryAddSlot(area.Value(), ui::Fill(1));
+    // 독 영역 칸은 독 영역 위에 서랍 층을 겹친다(서랍 아래 끝 = 상태 표시줄 위 끝 — STD158).
+    auto areaLayer = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    if (!areaLayer) {
+        return Result<ShellContent>::Failure(areaLayer.Error());
+    }
+
+    auto added = areaLayer.Value()->TryAddSlot(area.Value(), ShellAreaLayer);
+    if (added) {
+        added = drawers.Value()->Attach(areaLayer.Value(), ShellDrawerLayer);
+    }
+
+    if (added) {
+        added = stack.Value()->TryAddSlot(areaLayer.Value(), ui::Fill(1));
+    }
+
     if (added) {
         added = stack.Value()->TryAddSlot(status.Value(), ui::Auto);
     }
@@ -318,6 +353,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     }
 
     content.area = area.Value();
+    content.drawers = drawers.Value();
     content.statusBar = status.Value();
     content.notifications = notifications.Value();
     content.root = overlay.Value();
@@ -363,15 +399,11 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
         }
     }
 
-    // 기본 배치다(20.9절 STD157 — UE LevelEditor_Layout_v1.8): 가운데 레벨 뷰포트 자리, 그 아래
-    // Output Log(Asset Browser가 같은 묶음에 붙는다). 오른쪽 기둥(Outliner·Inspector)은 확장이
-    // 가장자리에 붙인다. Tool Parts는 개발 도구라 닫아 둔다(Window 메뉴로 연다). 바꾸면
-    // ShellLayoutVersion을 올린다(STD32).
+    // 기본 배치다(20.9절 STD157 — UE LevelEditor_Layout_v1.8, 20.10절 STD163 판 7): 가운데 레벨
+    // 뷰포트 자리다. Output Log·Asset Browser는 닫아 두고 상태 표시줄 서랍으로 연다(UE 5와 같다 —
+    // Window 메뉴로 열면 독 영역에 열린다). 오른쪽 기둥(Outliner·Inspector)은 확장이 가장자리에
+    // 붙인다. Tool Parts는 개발 도구라 닫아 둔다. 바꾸면 ShellLayoutVersion을 올린다(STD32).
     Result<void> placed = panels.Open(ViewportPanelId);
-    if (placed) {
-        placed = panels.Dock(LogPanelId, ViewportPanelId, ui::DockSide::Bottom, ShellLogPanelShare);
-    }
-
     if (!placed) {
         Log::Error(LogEditorFramework, "The default shell panel layout could not be made ({Error})",
                    ErrorCodeName(placed.Error()));

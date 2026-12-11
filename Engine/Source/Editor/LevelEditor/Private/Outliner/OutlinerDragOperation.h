@@ -13,7 +13,7 @@ namespace rocks::editor {
 //
 // 사용 예(본체 — 트리 행 끌기 delegate):
 //   auto op = SharedPtr<OutlinerDragOperation>::TryMake(allocator, allocator, shaper);
-//   (void)op.Value()->Initialize(actors, Text::FromValue("Lamp"));
+//   (void)op.Value()->Initialize(actors, Text::FromValue(firstActorName));
 //   return ui::PointerReply{.handled = true, .beginDrag = op.Value()};
 //
 // 수명: Application이 끌기 동안 쥔다. handle은 복사해 둔다(끄는 사이 지워진 Actor는 판정이

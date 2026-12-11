@@ -8,6 +8,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 
 #include "../WordAt.h"
 #include "RichTextObjectText.h"
@@ -24,9 +25,6 @@ constexpr uint8 RichTextWordClickCount = 2;
 constexpr uint8 RichTextParagraphClickCount = 3;
 // 편집 텍스트 스타일 키다(선택 바탕 색 — UE SelectionBackgroundColor).
 constexpr StringView RichTextSelectionStyleName = "NormalEditableText";
-// 문맥 메뉴 항목 글자다(UE FGenericCommands 이름).
-constexpr StringView RichTextCopyLabel = "Copy";
-constexpr StringView RichTextSelectAllLabel = "Select All";
 
 // 명령 단축키 표시다(Cmd인지는 호스트가 Platform으로 알린다).
 KeyChord RichTextCommandChord(input::Key key, bool super) noexcept {
@@ -472,11 +470,11 @@ Result<SharedPtr<Element>> RichText::MakeContextMenu() noexcept {
     GetSelection(begin, end);
     MenuBuilder menu(context.Value(), contextAnchor_.Get());
     menu.AddEntry(
-        Text::FromValue(RichTextCopyLabel),
+        CommonText::Copy,
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept { (void)CopySelection(); }),
          .canExecute = RichTextMenuEnabled(begin != end)},
         RichTextCommandChord(input::Key::C, platform_.commandIsSuper));
-    menu.AddEntry(Text::FromValue(RichTextSelectAllLabel),
+    menu.AddEntry(CommonText::SelectAll,
                   {.execute = Delegate<void()>::CreateRaw(this, &RichText::SelectAll)},
                   RichTextCommandChord(input::Key::A, platform_.commandIsSuper));
     auto panel = menu.MakePanel();

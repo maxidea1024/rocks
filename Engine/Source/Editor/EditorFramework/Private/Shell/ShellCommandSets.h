@@ -14,12 +14,16 @@ inline constexpr ui::KeyChord SaveAssetChord{.key = input::Key::S, .control = tr
 // Open Element Tree 기본 단축키다(UE FMainFrameCommands::OpenWidgetReflector와 같은 Ctrl+Shift+W).
 inline constexpr ui::KeyChord OpenElementTreeChord{
     .key = input::Key::W, .shift = true, .control = true};
+// 서랍 기본 단축키다(UE OpenContentBrowserDrawer Ctrl+Space·OpenOutputLogDrawer Alt+~).
+inline constexpr ui::KeyChord ContentDrawerChord{.key = input::Key::Space, .control = true};
+inline constexpr ui::KeyChord OutputLogDrawerChord{.key = input::Key::Grave, .alt = true};
 
 // 셸 명령 셋 셋이다(Docs/Design/RocksStrata 26장 STD85·33.10절 8): `Strata.Generic`(Undo·Redo·
-// Rename·Delete·Duplicate — UE FGenericCommands), `Strata.MainFrame`(Save Current Level — UE
-// FMainFrameCommands), `Strata.AssetEditor`(에셋 창 Save — UE FAssetEditorCommonCommands). 셸 모듈
-// Startup이 정의를 만들고 명령 등록부에 올린다(기능 모듈 Startup보다 먼저 — 모듈이 Generic을 부모로
-// 둘 수 있다). 소멸·Reset이 등록을 놓는다. 모듈 수명 객체가 쥔다.
+// Rename·Delete·Duplicate — UE FGenericCommands), `Strata.MainFrame`(Save Current Level·Open
+// Element Tree·서랍 둘 — UE FMainFrameCommands·FStatusBarCommands), `Strata.AssetEditor`(에셋 창
+// Save — UE FAssetEditorCommonCommands). 셸 모듈 Startup이 정의를 만들고 명령 등록부에 올린다(기능
+// 모듈 Startup보다 먼저 — 모듈이 Generic을 부모로 둘 수 있다). 소멸·Reset이 등록을 놓는다. 모듈
+// 수명 객체가 쥔다.
 class ShellCommandSets {
 public:
     explicit ShellCommandSets(Allocator& allocator) noexcept;

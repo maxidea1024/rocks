@@ -75,7 +75,9 @@ struct SamplerDesc {
     // 3D 텍스처의 깊이 축이다(UE AddressW). 2D·Cube·배열은 무시한다(cube는 면 경계를 이어 읽는다).
     AddressMode addressW = AddressMode::Wrap;
     // 이방성 필터의 최대 배율(1–16)이다. 장치 한계보다 크면 장치 한계로 줄인다. 다른 필터는
-    // 무시한다.
+    // 무시한다. 0은 "장치 기본 이방성"이다(UE 샘플러 initializer 0 = r.MaxAnisotropy — Docs/Design/
+    // Renderer 33장): 장치가 ResolveSamplerDesc로 Device::DefaultMaxAnisotropy를 넣고, 기본값이
+    // 바뀌면 이 값으로 만든 텍스처 샘플러를 다시 푼다.
     uint32 maxAnisotropy = 1;
     // Border 주소 모드에서만 쓴다.
     BorderColor borderColor = BorderColor::TransparentBlack;
@@ -86,8 +88,38 @@ struct SamplerDesc {
     bool operator==(const SamplerDesc&) const noexcept = default;
 };
 
-// 열거값 범위와 maxAnisotropy(1–16)를 검사한다.
+// 열거값 범위와 maxAnisotropy(0–16, 0은 장치 기본)를 검사한다.
 ROCKS_GRAPHICSTYPES_API bool IsValidSamplerDesc(const SamplerDesc& desc) noexcept;
+
+// 장치 기본 이방성 범위다(UE ComputeAnisotropyRT clamp 1–16).
+inline constexpr uint32 MinMaxAnisotropy = 1;
+inline constexpr uint32 MaxMaxAnisotropy = 16;
+// 장치 기본 이방성의 시작 값이다(UE r.MaxAnisotropy 기본 4 — 렌더러 설정이 품질 등급으로 덮는다).
+inline constexpr uint32 DefaultDeviceMaxAnisotropy = 4;
+
+// 장치 기본 이방성으로 쓸 값이다: 1–16과 장치 한도(deviceLimit — 0이나 1이면 이방성 없음)로 자른다.
+// 예: (8, 16) → 8, (8, 1) → 1, (0, 16) → 1, (40, 16) → 16.
+constexpr uint32 ClampDeviceMaxAnisotropy(uint32 value, uint32 deviceLimit) noexcept {
+    const uint32 limit = deviceLimit < MinMaxAnisotropy   ? MinMaxAnisotropy
+                         : deviceLimit > MaxMaxAnisotropy ? MaxMaxAnisotropy
+                                                          : deviceLimit;
+    return value < MinMaxAnisotropy ? MinMaxAnisotropy : value > limit ? limit : value;
+}
+
+// 장치가 backend 샘플러를 만들기 전에 desc를 푼다(Docs/Design/Renderer 33.2절). 이방성 필터가
+// 아니면 maxAnisotropy를 1로(0과 1이 같은 backend 객체), 이방성 필터의 0은 defaultMaxAnisotropy로
+// 바꾼다. 결과의 maxAnisotropy는 늘 1 이상이다(defaultMaxAnisotropy 0은 1로 본다).
+//
+// 예: {AnisotropicPoint, 0} + 기본 8 → {AnisotropicPoint, 8}, {Trilinear, 0} → {Trilinear, 1},
+//     {AnisotropicLinear, 6} → 그대로.
+ROCKS_GRAPHICSTYPES_API SamplerDesc ResolveSamplerDesc(const SamplerDesc& desc,
+                                                       uint32 defaultMaxAnisotropy) noexcept;
+
+// 요청 desc가 장치 기본 이방성을 따르는가다(이방성 필터 ∧ maxAnisotropy 0 — 기본값이 바뀌면
+// 다시 풀어야 하는 샘플러).
+constexpr bool UsesDefaultMaxAnisotropy(const SamplerDesc& desc) noexcept {
+    return IsAnisotropicFilter(desc.filter) && desc.maxAnisotropy == 0;
+}
 
 // border 색의 선형 RGBA 값이다(out[4]).
 ROCKS_GRAPHICSTYPES_API void BorderColorValue(BorderColor color, float (&out)[4]) noexcept;
