@@ -4,6 +4,7 @@
 #include "PrefabRowShape.h"
 #include "PrefabRowWrite.h"
 #include <Base/NumericLimits.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -424,6 +425,10 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
     parts.paths = Move(paths_);
     parts.issues = Move(issues_);
     parts.layerChangedDefaults = layerChangedDefaults_;
+    if (!parts.layered.TryAppend(input_.layered.View())) {
+        return ExpandFail<Out>(failure_, ErrorCode::OutOfMemory, Asset());
+    }
+
     return FinishPrefabArchetype(allocator_, types_, Move(parts), table.View(), failure_);
 }
 
@@ -1555,6 +1560,216 @@ Result<void> ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types
     out.root = archetypes[0];
     out.resolved = Move(resolved);
     return Result<void>::Success();
+}
+
+Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
+    Allocator& allocator, TypeRegistry& types, NamePool* names,
+    const SharedPtr<const PrefabArchetype>& base, const PrefabOverrideSet& set,
+    Span<const SharedPtr<const PrefabArchetype>> nested, AssetDiagnostic* failure) noexcept {
+    using Archetype = SharedPtr<const PrefabArchetype>;
+    using Out = Result<Archetype>;
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    const AssetId baseAsset = base.Get() != nullptr ? base->Asset() : AssetId{};
+    auto contract = [&](const char* what) noexcept {
+        Log::Error(LogPrefabExpand, "Prefab {Prefab} layered archetype input is malformed: {What}",
+                   baseAsset.value, StringView(what));
+        return ExpandFail<Archetype>(failure, ErrorCode::InvalidArgument, baseAsset);
+    };
+
+    if (base.Get() == nullptr || names == nullptr) {
+        return contract("the base archetype or the name pool is missing");
+    }
+
+    if (base->Configuration() != ClassDefaultsConfiguration::Editor ||
+        !base->LayeredNested().IsEmpty()) {
+        return contract("the base is not a plain editor archetype");
+    }
+
+    // 뿌리 입력: 기준 표지(asset·키)를 지니고 뼈대 집합(NestedInstance 추가 노드만)을 담는다.
+    auto rootInput = UniquePtr<PrefabArchetypeInput>::TryMake(allocator, allocator);
+    if (!rootInput) {
+        return ExpandFail<Archetype>(failure, ErrorCode::OutOfMemory, baseAsset);
+    }
+
+    PrefabArchetypeInput& root = *rootInput.Value();
+    root.asset = baseAsset;
+    root.resolvedRevision = base->ResolvedRevision();
+    root.base = baseAsset;
+    PrefabOverrideSet& skeleton = root.overrides;
+    usize layerCount = 0;
+    for (usize index = 0; index < set.added.Size(); ++index) {
+        const PrefabAddedNode& node = set.added[index];
+        if (node.kind != PrefabAddedNodeKind::NestedInstance) {
+            continue;
+        }
+
+        if (layerCount >= nested.Size()) {
+            return contract("there are more nested instance added nodes than nested archetypes");
+        }
+
+        const Archetype& layer = nested[layerCount];
+        if (layer.Get() == nullptr ||
+            layer->Configuration() != ClassDefaultsConfiguration::Editor ||
+            !layer->LayeredNested().IsEmpty() || !(layer->Asset() == node.prefab.asset)) {
+            return contract(
+                "a nested archetype is missing, layered, not editor, or another prefab");
+        }
+
+        // 층 경로는 [G] + G 안 경로다(걷기 깊이 검사와 같은 한도 — 캐시 원형 항목은 걷지 않는다).
+        if (1 + layer->MaxNestingHeight() > MaxPrefabNestingDepth) {
+            Log::Error(LogPrefabExpand,
+                       "Prefab {Prefab} added nested prefab {Nested} would nest deeper than "
+                       "{Limit} levels",
+                       baseAsset.value, layer->Asset().value, MaxPrefabNestingDepth);
+            return ExpandFail<Archetype>(failure, ErrorCode::CapacityExceeded, baseAsset,
+                                         AssetDiagnosticCode::PrefabDepthExceeded);
+        }
+
+        PrefabNodeAddress address(allocator);
+        address.node = set.addresses[set.archetypeNodes + index].node;
+        PrefabAddedNode copy(allocator);
+        copy.kind = PrefabAddedNodeKind::NestedInstance;
+        copy.transform = node.transform;
+        if (!copy.prefab.TryAssign(node.prefab) || !skeleton.addresses.TryPushBack(Move(address)) ||
+            !skeleton.added.TryPushBack(Move(copy)) ||
+            !root.layered.TryPushBack(
+                PrefabLayeredNested{set.addresses[set.archetypeNodes + index].node,
+                                    node.prefab.asset, node.transform})) {
+            return ExpandFail<Archetype>(failure, ErrorCode::OutOfMemory, baseAsset);
+        }
+
+        ++layerCount;
+    }
+
+    if (layerCount == 0 || layerCount != nested.Size()) {
+        return contract("the nested archetypes do not match the nested instance added nodes");
+    }
+
+    // 항목: 가상 뿌리(색인 열쇠만 — 기준과 겹치지 않는 파생 id), 기준, 층 원형(같은 AssetId는
+    // 하나 — 같은 원형이어야 한다).
+    PrefabResolveInput input(allocator);
+    input.names = names;
+    const GuidByteArray bytes = GuidBytes(baseAsset.value);
+    const Span<const uint8> parts[] = {bytes.View()};
+    input.root = AssetId{DeriveGuid(PrefabLayeredDomain, Span<const Span<const uint8>>(parts, 1))};
+    input.rootKey = base->ResolvedRevision();
+    const AssetId virtualRoot = input.root;
+    auto addCached = [&](const Archetype& archetype) noexcept -> Result<void> {
+        for (const PrefabResolveEntry& entry : input.entries) {
+            if (entry.asset == archetype->Asset()) {
+                if (!(entry.key == archetype->ResolvedRevision())) {
+                    Log::Error(LogPrefabExpand,
+                               "Prefab {Prefab} layered archetype input is malformed: two "
+                               "archetypes of prefab {Other} differ",
+                               baseAsset.value, archetype->Asset().value);
+                    return ExpandFail<void>(failure, ErrorCode::InvalidArgument, baseAsset);
+                }
+
+                return Result<void>::Success();
+            }
+        }
+
+        PrefabResolveEntry entry;
+        entry.asset = archetype->Asset();
+        entry.key = archetype->ResolvedRevision();
+        entry.archetype = archetype;
+        if (!input.entries.TryPushBack(Move(entry))) {
+            return ExpandFail<void>(failure, ErrorCode::OutOfMemory, baseAsset);
+        }
+
+        return Result<void>::Success();
+    };
+    {
+        PrefabResolveEntry entry;
+        entry.asset = input.root;
+        entry.key = input.rootKey;
+        entry.input = Move(rootInput.Value());
+        if (!input.entries.TryPushBack(Move(entry))) {
+            return ExpandFail<Archetype>(failure, ErrorCode::OutOfMemory, baseAsset);
+        }
+    }
+
+    if (auto added = addCached(base); !added) {
+        return Out::Failure(added.Error());
+    }
+
+    for (const Archetype& layer : nested) {
+        if (auto added = addCached(layer); !added) {
+            return Out::Failure(added.Error());
+        }
+    }
+
+    PrefabResolveOutput resolved(allocator);
+    if (auto made = ResolvePrefabResolveInput(allocator, types, ClassDefaultsConfiguration::Editor,
+                                              Move(input), resolved, failure);
+        !made) {
+        // 가상 뿌리 id는 어느 패키지에도 없다 — 진단을 기준 에셋으로 돌린다(15.29.16 R3).
+        if (failure != nullptr && failure->asset == virtualRoot) {
+            failure->asset = baseAsset;
+        }
+
+        Log::Error(
+            LogPrefabExpand,
+            "Prefab {Prefab} layered archetype with {Count} added nested prefabs could not "
+            "be made ({Code})",
+            baseAsset.value, layerCount,
+            AssetDiagnosticName(failure != nullptr ? failure->code : AssetDiagnosticCode::None));
+        return Out::Failure(made.Error());
+    }
+
+    return Out::Success(Move(resolved.root));
+}
+
+bool MatchPrefabLayeredNested(Span<const PrefabLayeredNested> layered, const PrefabOverrideSet& set,
+                              StringView* reason) noexcept {
+    auto differ = [&](StringView what) noexcept {
+        if (reason != nullptr) {
+            *reason = what;
+        }
+
+        return false;
+    };
+    if (set.addresses.Size() < static_cast<usize>(set.archetypeNodes) + set.added.Size()) {
+        return differ("the overrides' address table is shorter than its added nodes");
+    }
+
+    usize next = 0;
+    for (usize index = 0; index < set.added.Size(); ++index) {
+        const PrefabAddedNode& node = set.added[index];
+        if (node.kind != PrefabAddedNodeKind::NestedInstance) {
+            continue;
+        }
+
+        if (next >= layered.Size()) {
+            return differ("the overrides add more nested instances");
+        }
+
+        // 층 표는 집합 값을 그대로 복사했으므로 transform 성분이 정확히 같아야 한다.
+        const PrefabLayeredNested& expected = layered[next++];
+        const Transform& transform = node.transform;
+        if (!(set.addresses[set.archetypeNodes + index].node == expected.node)) {
+            return differ("a nested instance node id differs");
+        }
+
+        if (!(node.prefab.asset == expected.prefab)) {
+            return differ("a nested instance prefab differs");
+        }
+
+        if (!(transform.rotation == expected.transform.rotation) ||
+            !(transform.translation == expected.transform.translation) ||
+            !(transform.scale == expected.transform.scale)) {
+            return differ("a nested instance transform differs");
+        }
+    }
+
+    if (next != layered.Size()) {
+        return differ("the overrides add fewer nested instances");
+    }
+
+    return true;
 }
 
 } // namespace rocks

@@ -941,7 +941,11 @@ private:
     // 장면 constraint 칸 index가 끊겼는지다(handle 없음은 거짓). 읽기 실패면 Warning 뒤 참(값을
     // 넣지 않게)이다.
     bool IsConstraintBroken(usize index) const noexcept;
-    // constraintValues_[index]를 장면 constraint에 넣는다(선형 한계 × constraintScale_ — handle이
+    // constraint index의 선형 한계에 곱할 scale이다(scaleLinearLimits면 constraintScale_, 아니면 1
+    // — PhysicsModule 9.9.11절).
+    double LinearLimitScale(usize index) const noexcept;
+
+    // constraintValues_[index]를 장면 constraint에 넣는다(선형 한계 × LinearLimitScale — handle이
     // 없거나 끊겼으면 무동작). 장면이 거부하면 Warning이다.
     void PushConstraintValues(usize index) noexcept;
     // constraintValues_[index]의 drive만 장면 constraint에 넣는다(handle이 없거나 끊겼으면

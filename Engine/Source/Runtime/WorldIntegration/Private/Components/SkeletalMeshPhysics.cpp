@@ -334,7 +334,10 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             desc.parentFrame.translation =
                 constraint.parentFrame.translation * bodyScales_[static_cast<usize>(parent)];
             desc.limits = constraint.defaults.limits;
-            desc.limits.linearLimit *= constraintScale_;
+            if (constraint.scaleLinearLimits) {
+                desc.limits.linearLimit *= constraintScale_;
+            }
+
             desc.drives = constraint.defaults.drives;
             desc.breaking = constraint.defaults.breaking;
             desc.disableCollision = constraint.defaults.disableCollision;

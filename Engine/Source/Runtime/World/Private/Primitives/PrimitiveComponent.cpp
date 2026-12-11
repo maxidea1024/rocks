@@ -1055,6 +1055,10 @@ void PrimitiveComponent::UpdateBodyCollision() noexcept {
     // 응답·켬이 바뀌면 겹침이 달라진다(UE OnComponentCollisionSettingsChanged —
     // PrimitiveComponentPhysics.cpp:1434-1447, PhysicsModule 7.1.11절).
     UpdateOverlaps();
+    // 관여가 바뀔 수 있다(UE는 관여가 뒤집힐 때만 UpdateComponentData —
+    // PrimitiveComponentPhysics.cpp: 1449-1454. Rocks는 바뀔 때마다 알리고 받는 쪽이 관여를 다시
+    // 본다 — Navigation 2.5절).
+    NotifyNavigationDataChanged();
 }
 
 void PrimitiveComponent::PushBodyCollision() noexcept {
@@ -1074,7 +1078,7 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     if (IsWelded()) {
         ReweldToRoot();
         UpdateOverlaps();
-        NotifyNavigationGeometryChanged();
+        NotifyNavigationDataChanged();
         return;
     }
 
@@ -1097,7 +1101,7 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // 형상 크기가 바뀌면 겹침이 달라진다(UE SetBoxExtent·SetSphereRadius·SetCapsuleSize의
     // bUpdateOverlaps 기본 참 — 7.1.11절).
     UpdateOverlaps();
-    NotifyNavigationGeometryChanged();
+    NotifyNavigationDataChanged();
 }
 
 bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
@@ -1116,15 +1120,25 @@ bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
             collision.responses.Get(CollisionChannel::Vehicle) == CollisionResponse::Block);
 }
 
-void PrimitiveComponent::NotifyNavigationGeometryChanged() noexcept {
-    // 등록 전(레벨 채우기 중 값 설정)은 아직 수집 대상이 아니다.
-    if (!HasWorld() || !IsRegistered()) {
+void PrimitiveComponent::NotifyNavigationDataChanged() noexcept {
+    SendNavigationElementChange(NavElementChange::DataChanged);
+}
+
+void PrimitiveComponent::SendNavigationElementChange(NavElementChange change) noexcept {
+    // 등록 전(레벨 채우기 중 값 설정)은 아직 수집 대상이 아니다. Registered·Unregistered는 등록
+    // 표지가 서기 전(OnRegister 끝)·내려간 뒤(OnUnregister 처음)에 온다.
+    const bool lifetime =
+        change == NavElementChange::Registered || change == NavElementChange::Unregistered;
+    if (!HasWorld() || (!lifetime && !IsRegistered())) {
         return;
     }
 
-    NavigationSystem* navigation = GetWorld().GetNavigationSystem();
-    if (navigation != nullptr && IsNavigationRelevant()) {
-        navigation->OnNavigationGeometryChanged(*this);
+    if (change == NavElementChange::Moved && !navigationTracked_) {
+        return;
+    }
+
+    if (NavigationSystem* navigation = GetWorld().GetNavigationSystem(); navigation != nullptr) {
+        navigation->OnNavigationElementChanged(*this, change);
     }
 }
 
@@ -1833,6 +1847,13 @@ Result<void> PrimitiveComponent::ApplyPhysicsTransform(const Vec3d& location,
 
 void PrimitiveComponent::OnTransformUpdated() noexcept {
     SceneComponent::OnTransformUpdated();
+    // 따라가는 Primitive만 알린다(UE SceneComponent PropagateTransformUpdate의 bNavigationRelevant
+    // && bRegistered 거르기 — SceneComponent.cpp:1037-1041, 움직이는 비관여 Primitive는 bool 읽기
+    // 하나). weld·body 없음과 관계없이 월드 transform이 바뀌었다.
+    if (navigationTracked_) {
+        SendNavigationElementChange(NavElementChange::Moved);
+    }
+
     // weld면 직접 바뀐 변경만 루트에 다시 합친다(UE OnUpdateTransform의 PropagateFromParent·
     // SetWeldedBodyTransform — 7.1.23절). 부모에서 전해진 변경은 루트 body가 이미 옮긴다.
     if (IsWelded()) {
@@ -1877,10 +1898,17 @@ Result<void> PrimitiveComponent::OnRegister() noexcept {
     // override 재질을 요청한다(7.1.31절 PH7a2 — 값은 나중 통지가 넣는다, 그 전 body는 다음
     // 우선순위 재질).
     RequestOverrideMaterial();
+    // UE UPrimitiveComponent::OnRegister → FNavigationSystem::OnComponentRegistered
+    // (PrimitiveComponent.cpp:670-688). 관여는 받는 쪽이 본다(Navigation 2.5절).
+    SendNavigationElementChange(NavElementChange::Registered);
     return Result<void>::Success();
 }
 
 void PrimitiveComponent::OnUnregister() noexcept {
+    // UE UPrimitiveComponent::OnUnregister → OnComponentUnregistered(PrimitiveComponent.cpp:
+    // 740-749). 받는 쪽이 표지를 끄지 않았어도 등록이 풀리면 끈다.
+    SendNavigationElementChange(NavElementChange::Unregistered);
+    navigationTracked_ = false;
     ReleaseOverrideMaterial();
     hasOverrideMaterial_ = false;
     overrideMaterial_ = BodyMaterial{};

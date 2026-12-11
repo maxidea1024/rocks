@@ -142,19 +142,38 @@ private:
 // Warning(PrefabPlacementRevisionChanged) 뒤 지금 원형으로 계속한다(revisionChanged는 spawn이
 // 성공한 배치만 센다). Cooked 구성은 비교하지 않는다(baseRevision은 Editor 구성 값 — 14.7절 PF5e3).
 // issues는 SpawnPrefabArchetype과 같고 failure는 들어올 때 비운 뒤 resolve·spawn의 진단을 받는다
-// (진단 없는 실패도 error·asset을 채운다). 성공·실패는 Stats에 센다.
+// (진단 없는 실패도 error·asset을 채운다). 성공·실패는 Stats에 센다. overrides에 NestedInstance
+// 추가 노드가 있고 Editor 구성이면 MakePlacementLayeredArchetype으로 층 원형을 만들어 그 원형으로
+// spawn한다(Docs/Design/Prefab 15.29.15절 — 편집 undo·배치 sync·복사·중첩 열기가 한 곳). Cooked
+// 구성은 spawn이 NestedInstance를 Unsupported로 거부한다(P6-D8).
 //
 // 사용 예(편집 undo — 삭제 전에 Capture한 기록으로 되살리기):
 //   auto restored = SpawnPrefabPlacement(placements, level, captured);
 //
 // 오류: 빈 instanceGuid·빈 prefab·resolve가 null 원형 InvalidArgument, 공급 lease·원형의 에셋이
-// 배치 에셋과 다름 InvalidArgument(공급 계약 위반), resolve 오류 그대로, SpawnPrefab·
-// SpawnPrefabArchetype의 오류(같은 열쇠의 추적 인스턴스 AlreadyExists, Level StaleHandle·Destroyed
-// 등), 추적 id가 무효(인스턴스 hook 구간 실패) InvalidArgument.
+// 배치 에셋과 다름 InvalidArgument(공급 계약 위반), resolve 오류 그대로, 층 원형 만들기 오류
+// (MakePlacementLayeredArchetype), SpawnPrefab·SpawnPrefabArchetype의 오류(같은 열쇠의 추적
+// 인스턴스 AlreadyExists, Level StaleHandle·Destroyed 등), 추적 id가 무효(인스턴스 hook 구간 실패)
+// InvalidArgument.
 ROCKS_PREFAB_API Result<PrefabInstanceId>
 SpawnPrefabPlacement(PrefabLevelPlacements& placements, ObjectHandle level,
                      const PrefabPlacement& placement, Array<PrefabOverrideIssue>* issues = nullptr,
                      AssetDiagnostic* failure = nullptr) noexcept;
+
+// 편집기 층 원형을 배치 공급으로 만든다(Docs/Design/Prefab 15.29.15절): set의 NestedInstance 추가
+// 노드마다 그 prefab 원형을 placements.Archetypes().resolve로 얻어(원형 에셋 = 요청 에셋) base 위에
+// MakePrefabLayeredArchetype한다(name pool은 World Registry의 것 — 편집기 공급과 같다). base는 그
+// 공급이 준 기준 원형이다. SpawnPrefabPlacement와 variant 편집 열기가 부른다.
+//
+// 사용 예(variant 열기):
+//   auto layered = MakePlacementLayeredArchetype(placements, base, copied.overrides, failure);
+//
+// 오류(failure 진단 — 층 prefab 공급 실패면 그 prefab): PrefabWorld가 Editor 구성이 아님
+// Unsupported, 층 prefab resolve 오류 그대로, 공급 원형이 null이거나 다른 에셋의 것
+// InvalidArgument(Error 로그), MakePrefabLayeredArchetype의 오류, 할당 실패.
+ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>> MakePlacementLayeredArchetype(
+    PrefabLevelPlacements& placements, const SharedPtr<const PrefabArchetype>& base,
+    const PrefabOverrideSet& set, AssetDiagnostic* failure = nullptr) noexcept;
 
 // 게임 형태 원형 공급이다(14.7절 PF5e3): resolve는 prefabs의 AssetManager에서 상주 lease를 얻고
 // (AcquireResidentLease — 레벨 편입 때 배치 prefab은 레벨의 Hard 의존이라 상주다) 그 원형을

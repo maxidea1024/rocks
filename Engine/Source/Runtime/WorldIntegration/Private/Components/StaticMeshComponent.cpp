@@ -634,7 +634,7 @@ void StaticMeshComponent::OnLoadedMeshChanged() noexcept {
 
     RecreateLoadedMeshState(SystemStateKind::Physics);
     // 늦게 읽힌 메시도 navmesh에 들게 알린다(Docs/Design/Navigation 4.6절 NV2a).
-    NotifyNavigationGeometryChanged();
+    NotifyNavigationDataChanged();
 }
 
 void StaticMeshComponent::RecreateLoadedMeshState(SystemStateKind kind) noexcept {

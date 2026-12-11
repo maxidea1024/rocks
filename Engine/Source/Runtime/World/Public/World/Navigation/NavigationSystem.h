@@ -4,6 +4,7 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <World/Navigation/NavAgentProperties.h>
+#include <World/Navigation/NavElementChange.h>
 #include <World/Navigation/NavLocation.h>
 #include <World/Navigation/NavPathQuery.h>
 #include <World/Navigation/NavPathResult.h>
@@ -60,10 +61,12 @@ public:
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept = 0;
 
-    // 관여 Primitive의 충돌 형상이 바뀌었다(PrimitiveComponent::NotifyNavigationGeometryChanged —
-    // 형상 크기 바뀜과 정적 메시 읽기 끝). NV2 구현은 다음 Tick에 모든 agent를 다시 짓는다(NV4가
-    // dirty tile로 바꾼다).
-    virtual void OnNavigationGeometryChanged(PrimitiveComponent& primitive) noexcept = 0;
+    // Primitive가 바뀌었다(2.5절 NV4 — NavElementChange). Registered·Unregistered·DataChanged는
+    // 등록된 모든 Primitive가 보내고 Moved는 navigationTracked가 참인 것만 보낸다. 받는 쪽이 관여를
+    // 다시 보고 PrimitiveComponent::SetNavigationTracked로 표지를 켜고 끈다. 안에서 World
+    // 구조(등록· 파괴)를 바꾸지 않는다.
+    virtual void OnNavigationElementChanged(PrimitiveComponent& primitive,
+                                            NavElementChange change) noexcept = 0;
 };
 
 } // namespace rocks

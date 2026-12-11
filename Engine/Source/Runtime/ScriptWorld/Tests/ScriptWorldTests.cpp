@@ -13,6 +13,7 @@
 #include <ScriptWorld/ScriptWorldModule.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/ScriptableComponent.generated.h>
+#include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -31,6 +32,7 @@
 // 묶기, 편집 World 제외, 수명 진입 안 모듈 더하기 거부, VM 프레임 수를 본다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
+using namespace rocks::test::script_world;
 namespace script_world_tests_file {
 
 namespace {
@@ -536,93 +538,6 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Greeter", "id": "00000000000000000000000000000708", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Greeter.Started", "id": "00000000000000000000000000000781", "aliases": [], "retired": false }
 ] })json";
-
-// Warning 이상 기록을 모은다(조용한 실패·불필요한 경고가 없는지). 크기가 커서 정적 객체 하나를
-// 시험마다 비워 쓴다.
-class WarningCapture final : public RuntimeLogSink {
-public:
-    static constexpr uint32 MaxRecords = 32;
-    static constexpr usize TextBytes = 256;
-
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.level < LogLevel::Warning || count == MaxRecords) {
-            return Result<void>::Success();
-        }
-
-        char (&out)[TextBytes] = messages[count++];
-        const usize bytes =
-            event.message.ByteCount() < TextBytes - 1 ? event.message.ByteCount() : TextBytes - 1;
-        memcpy(out, event.message.Data(), bytes);
-        out[bytes] = 0;
-        return Result<void>::Success();
-    }
-
-    bool Contains(StringView fragment) const noexcept {
-        for (uint32 index = 0; index < count; ++index) {
-            if (StringView(messages[index]).Find(fragment, StringComparison::CaseSensitive) !=
-                StringView::NotFound) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    char messages[MaxRecords][TextBytes]{};
-    uint32 count = 0;
-};
-
-WarningCapture CapturedWarnings;
-
-// Manual 모드 LogSystem을 시작하고 CapturedWarnings를 붙인다(앞 시험이 버린 기록의 알림은 버리는
-// 설치 하나로 먼저 소비한다).
-struct StartedLogs {
-    StartedLogs() noexcept : logs(allocator, MakeConfig()) {
-        {
-            LogSystem reset(allocator, LogSystemConfig::ForTool());
-            (void)reset.Start();
-            LogInstallScope drained(reset);
-        }
-
-        CapturedWarnings.count = 0;
-        if (!logs.Start() || !logs.AddSink(CapturedWarnings)) {
-            platform::Fatal("Manual log system did not start");
-        }
-    }
-
-    static LogSystemConfig MakeConfig() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    SystemAllocator allocator;
-    LogSystem logs;
-};
-
-// 시험 동안 StartedLogs를 설치한다. Pump 뒤에 본다.
-struct Logs : StartedLogs {
-    Logs() noexcept : installed(logs) {
-    }
-
-    uint32 Warnings() noexcept {
-        (void)logs.Pump();
-        return CapturedWarnings.count;
-    }
-
-    bool Contains(StringView fragment) noexcept {
-        (void)logs.Pump();
-        return CapturedWarnings.Contains(fragment);
-    }
-
-    LogInstallScope installed;
-};
-
-// 바깥 계층 창: ScriptSession 키에 context(session)를 돌려준다.
-void* FindSession(const void* context, SubsystemKey key) noexcept {
-    return key == SubsystemKeyOf<ScriptSession>() ? const_cast<void*>(context) : nullptr;
-}
 
 // 초기화가 늘 실패하는 Subsystem이다(World 초기화 되돌리기).
 class FailingSubsystem final : public WorldSubsystem {

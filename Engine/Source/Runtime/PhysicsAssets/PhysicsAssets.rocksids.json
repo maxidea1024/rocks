@@ -675,6 +675,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicsAssetConstraint::scaleLinearLimits",
+      "id": "6504ee70539541c38d96a4c7b34efefd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SimpleCollision::boxes",
       "id": "3e637b3038614a1aa3210bc317e23adc",
       "aliases": [],

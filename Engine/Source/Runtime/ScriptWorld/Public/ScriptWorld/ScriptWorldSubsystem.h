@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/TypeKey.h>
 #include <Object/ObjectRefs.h>
+#include <Object/RuntimeTypeOps.h>
 #include <ScriptWorld/ScriptWorldContext.h>
 #include <World/World.h>
 
@@ -20,6 +22,12 @@ class ScriptSession;
 //
 // 묶을 때 그 World Registry에 문맥 객체(ScriptWorldContext — Sparks `World`)를 하나 만들어 runtime
 // 문맥으로 두고, World BeginPlay에 그 gameStarted를 발행한다(15-EI3f 19.1절 f1-D3·D4).
+//
+// WorldService 호스트다(15-EI3f 19.3·19.5절): Initialize가 runtime의 service 클래스마다 instance를
+// 만들어 Awake·Enable을, BeginPlay가 Start를, 프레임마다 Tick(TickableSubsystems)·FixedTick
+// (ScriptFixedResume)을, EndPlay(BeginPlay 없이 끝나면 Deinitialize)가 역순 Disable·Destroy를
+// 부른다. runtime의 Start 완료·Tick 중지 관찰자를 자기 것으로 바꿔 service handle을 가로채고 그
+// 밖은 World로 넘긴다.
 //
 // 만드는 World: Game·Tryout 종류만(편집·미리보기 World의 Sparks runtime은 EI6·Strata 단계).
 // runtime의 해제는 소유 계층이 World::Shutdown 뒤 ScriptSession::EndWorld로 한다(Deinitialize는
@@ -44,11 +52,23 @@ public:
     // EndWorld로 푼다).
     Result<void> Initialize(World& world) noexcept override;
 
-    // 문맥 객체의 gameStarted를 발행한다(Actor OnStart 앞 — Sparks handler는 다음 스크립트 단계).
+    // service Start(만든 순)를 부른 뒤 문맥 객체의 gameStarted를 발행한다(Actor OnStart 앞 —
+    // Sparks handler는 다음 스크립트 단계).
     void OnWorldBeginPlay(World& world) noexcept override;
 
-    // 자리 넷을 비우고 Start 관찰자를 떼며, runtime 문맥을 비우고 문맥 객체를 놓는다.
+    // service를 역순으로 끝낸다(Disable → Destroy, f2b-D7).
+    void OnWorldEndPlay(World& world) noexcept override;
+
+    // 자리 넷을 비우고, 남은 service를 끝내고, 관찰자를 떼며, runtime 문맥을 비우고 문맥 객체를
+    // 놓는다.
     void Deinitialize(World& world) noexcept override;
+
+    // service Tick이다(TickableSubsystems — pause 중에는 World가 부르지 않는다).
+    bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    void OnTick(World& world, const TickContext& context) noexcept override;
 
     // 묶은 World의 `World` 문맥 객체다(Initialize 전·Deinitialize 뒤 null).
     ObjectHandle Context() const noexcept {
@@ -60,7 +80,29 @@ public:
         return session_;
     }
 
+    // 살아 있는 WorldService instance 수와 index번째 instance다(만든 순 — 끝낸 뒤 0). 범위 밖
+    // index는 Fatal이다.
+    usize ServiceCount() const noexcept {
+        return services_.Size();
+    }
+
+    ObjectHandle Service(usize index) const noexcept {
+        return services_[index].object;
+    }
+
 private:
+    // WorldService instance 하나의 호스트 상태다.
+    struct ServiceState {
+        ObjectHandle object;
+        // 클래스 이름(runtime 모듈 문자열 — 원인 로그)과 수명 hook 비트, 함수표(타입 레코드 —
+        // 객체가 사는 동안 유효)다.
+        StringView name;
+        uint32 hooks = 0;
+        const RuntimeExternalInstanceOps* ops = nullptr;
+        // Enable이 끝났고 Disable 전인지, Start가 끝났는지(Tick 계열을 부른다)다.
+        bool enabled = false;
+        bool started = false;
+    };
     static Result<void> RunInput(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunFixedResume(World& world, const TickContext& context,
                                        void* user) noexcept;
@@ -71,9 +113,38 @@ private:
     void ClearStages(World& world) noexcept;
     // runtime 문맥을 비우고 문맥 객체를 놓는다.
     void ReleaseContext() noexcept;
+    // Initialize 실패를 되돌린다: 만든 service를 끝내고 문맥·관찰자를 비우고 session을
+    // 놓는다(묶음은 소유 계층이 EndWorld로 푼다).
+    void Unwind(World& world) noexcept;
+
+    // runtime의 service 클래스를 검사하고(f2b-D2) 만들어 Awake·Enable을 부른다(f2b-D3). 실패는
+    // 원인 Error 로그 뒤 그 오류다(만든 것은 services_에 남아 되돌림이 끝낸다).
+    Result<void> CreateServices(World& world) noexcept;
+    // object를 문맥 `services`에 넣는다.
+    Result<void> HoldService(World& world, ObjectHandle object) noexcept;
+    // 만든 순으로 Start를 부른다(f2b-D5).
+    void StartServices(World& world) noexcept;
+    // Start가 끝났고 hook이 있는 service마다 Tick 계열 hook을 부른다(f2b-D6).
+    void TickServices(World& world, ExternalLifecycleHook hook,
+                      const TickContext& context) noexcept;
+    // 역순으로 Disable(Enable된 것)·Destroy를 부르고 목록과 문맥 배열을 비운다(f2b-D7).
+    void EndServices(World& world) noexcept;
+    // service 하나의 hook이다(오류는 Warning 로그 — 생성 hook은 호출자가 실패로 본다).
+    Result<ExternalLifecycleOutcome> RunServiceHook(World& world, const ServiceState& state,
+                                                    const ExternalLifecycleCall& call) noexcept;
+    // handle의 service 상태다(없으면 nullptr).
+    ServiceState* FindService(ObjectHandle handle) noexcept;
+
+    // runtime 관찰자(f2b-D4 — user는 이 subsystem): service handle은 자기 상태로, 그 밖은 World로.
+    static void OnStartDone(void* user, ObjectHandle handle) noexcept;
+    static void OnTicksStopped(void* user, ObjectHandle handle) noexcept;
 
     Allocator& allocator_;
     ScriptSession* session_ = nullptr;
+    // 묶은 World다(관찰자가 넘길 곳 — Initialize 전·Deinitialize 뒤 nullptr).
+    World* world_ = nullptr;
+    // 만든 순의 WorldService다(instance 수명은 문맥 `services`가 쥔다).
+    Array<ServiceState> services_;
     // `World` 문맥 객체의 생성 루트다(묶은 동안).
     RootRef<ScriptWorldContext> context_;
     // 남은 VM 요청을 이미 알렸는지다(프레임마다 로그가 쌓이지 않게 묶음마다 한 번).

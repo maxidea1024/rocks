@@ -7,6 +7,7 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/World.h>
 
 namespace rocks {
 
@@ -30,6 +31,31 @@ Result<void> NavModifierVolume::InitSubobjectDefaults(SubobjectDefaultsContext& 
             box.SetMobility(ComponentMobility::Static);
             return Result<void>::Success();
         });
+}
+
+void NavModifierVolume::SetArea(Name value) noexcept {
+    if (!(area == value)) {
+        area = value;
+        NotifyVolumeChanged();
+    }
+}
+
+void NavModifierVolume::SetAreaToReplace(Name value) noexcept {
+    if (!(areaToReplace == value)) {
+        areaToReplace = value;
+        NotifyVolumeChanged();
+    }
+}
+
+void NavModifierVolume::NotifyVolumeChanged() noexcept {
+    const ObjectHandle box = volumeComponent.Handle();
+    if (!HasWorld() || box.IsNull()) {
+        return;
+    }
+
+    auto notified = GetWorld().With<BoxComponent>(
+        box, [](BoxComponent& value) noexcept { value.NotifyNavigationDataChanged(); });
+    (void)notified;
 }
 
 } // namespace rocks
