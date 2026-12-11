@@ -262,3 +262,8 @@ RenderBase 11.5절이 만든 noise 시스템 텍스처 둘(`BuiltinTexture::Perl
 - `RendererGpuDesc::builtinResources`. `InstallMaterialContext`가 handle 둘을 예약해 팩 텍스처에 잇는다(retire sink는 아무것도 하지 않는다 — 수명은 팩 주인). `Close`가 handle을 retired로 돌려준다. `SystemTextures()`가 handle을 낸다(시험). `AddScenePasses`가 공용 메시 pass 파라미터에 import한다(모든 메시 pass·decal이 이 구조체를 복사한다).
 - 팩을 넘기는 곳: Sandbox `ScreenRenderer`(엔진 렌더 자원의 팩), 머티리얼 장면 self-test 다섯 렌더러(`LoadedContent::builtins`).
 - 결과: EngineTests `RendererShaders_MeshPassSystemTextures` 통과, renderer self-test FAIL 0(장치마다 handle이 팩 텍스처를 가리킴, 팩 없는 문맥 설치는 `InvalidArgument` — 음성 Error 로그는 의도), `--engine` 실행 오류 없음.
+
+**접근 선언 정정(개정 204).** 구현(개정 197)은 메시 pass 파라미터에 두 텍스처를 넣기만 하고 pass 접근에 선언하지 않았다. 그래서 `GraphPassContext::Texture`가 null을 돌려주고 장치가 대체 텍스처를 묶었다(머티리얼 세션의 LUT 값 대조가 7개 장치에서 찾음 — 2D 표 흰색 상수, D3D11 debug layer 354 차원 불일치). 장면 G의 handle 일치 검사는 장치 텍스처만 보고 pass 묶기는 보지 않아 놓쳤다.
+- 메시 pass 묶음을 만드는 두 곳(`recordDraws`·`recordMaterialDraws` — depth·base·velocity·투명·굴절·그림자·capture)과 decal pass가 두 텍스처를 `SrvGraphics`로 선언한다.
+- 선언하지 않은 그래프 자원 멤버를 셰이더가 쓰면 `GraphPassContext::SetParameters`가 원인을 Error로 찍고 `InvalidArgument`로 실패한다(RenderBase 9.6절 개정 80). 같은 종류의 누락이 다시 조용히 지나가지 않는다.
+- 시험: EngineTests `RenderGraph_SetParametersRejectsUndeclaredGraphResource`(선언 없음 거부, null 멤버·선언한 멤버 받음), RenderGraph 92·Renderer 127·Ui 804 통과, renderer self-test PASS(선언 누락 Error 없음). 셰이더 쪽 값 확인은 머티리얼 세션의 noise LUT 장면이다.
