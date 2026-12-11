@@ -159,6 +159,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SubsurfaceSampleSetVar,
         renderer_settings_detail::SubsurfaceFilterVar,
         renderer_settings_detail::SubsurfaceSamplingChannelVar,
+        renderer_settings_detail::TranslucencyStandardSeparatedVar,
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
         renderer_settings_detail::LightGridMaxLightsPerCellVar,
