@@ -160,6 +160,72 @@ TEST(AssetKindRegistry_OpenCallsTheOpenerOfTheKind) {
     CHECK(unopenable.Error() == ErrorCode::NotFound);
 }
 
+// 대체 여는 쪽(33.10절 9): 여는 함수 없는 종류만 그것으로 열고, 여는 함수가 있는 종류와 종류 없는
+// 형식은 그대로다. 하나만 걸리고(빈 함수 InvalidArgument, 두 번째 AlreadyExists) 걸기·놓기마다
+// Revision이 오른다. 토큰을 놓으면 다시 NotFound다.
+TEST(AssetKindRegistry_FallbackOpensKindsWithoutOpener) {
+    SystemAllocator allocator;
+    AssetKindRegistry registry(allocator);
+    OpenLog levels;
+    OpenLog fallbacks;
+
+    auto level = registry.Register(MakeKind(LevelType, "Level", MakeOpener(levels)));
+    auto plain = registry.Register(MakeKind(PrefabType, "Plain"));
+    REQUIRE(level);
+    REQUIRE(plain);
+    CHECK(!registry.HasFallbackOpener());
+    CHECK(!registry.CanOpen(PrefabType));
+
+    auto empty = registry.SetFallbackOpener(AssetOpener{});
+    REQUIRE(!empty);
+    CHECK(empty.Error() == ErrorCode::InvalidArgument);
+
+    const uint64 before = registry.Revision();
+    auto fallback = registry.SetFallbackOpener(MakeOpener(fallbacks));
+    REQUIRE(fallback);
+    CHECK(fallback.Value().IsActive());
+    CHECK(registry.HasFallbackOpener());
+    CHECK(registry.Revision() == before + 1);
+    auto second = registry.SetFallbackOpener(MakeOpener(fallbacks));
+    REQUIRE(!second);
+    CHECK(second.Error() == ErrorCode::AlreadyExists);
+
+    // 여는 함수 없는 종류는 대체 여는 쪽으로 연다.
+    CHECK(registry.CanOpen(PrefabType));
+    CHECK(registry.Open(PrefabType, FirstAsset));
+    CHECK(fallbacks.calls == 1);
+    CHECK(fallbacks.last == FirstAsset);
+
+    // 여는 함수가 있는 종류는 자기 함수다.
+    CHECK(registry.Open(LevelType, SecondAsset));
+    CHECK(levels.calls == 1);
+    CHECK(fallbacks.calls == 1);
+
+    // 종류 없는 형식은 대체 여는 쪽도 쓰지 않는다.
+    CHECK(!registry.CanOpen(UnknownType));
+    auto unknown = registry.Open(UnknownType, FirstAsset);
+    REQUIRE(!unknown);
+    CHECK(unknown.Error() == ErrorCode::NotFound);
+    CHECK(fallbacks.calls == 1);
+
+    // 대체 여는 쪽의 실패는 그대로 돌아온다.
+    fallbacks.result = ErrorCode::NotFound;
+    auto failed = registry.Open(PrefabType, SecondAsset);
+    REQUIRE(!failed);
+    CHECK(failed.Error() == ErrorCode::NotFound);
+    CHECK(fallbacks.calls == 2);
+
+    // 놓으면 떨어지고 다시 걸 수 있다.
+    fallback.Value().Reset();
+    CHECK(!registry.HasFallbackOpener());
+    CHECK(registry.Revision() == before + 2);
+    CHECK(!registry.CanOpen(PrefabType));
+    CHECK(registry.Count() == 2);
+    auto again = registry.SetFallbackOpener(MakeOpener(fallbacks));
+    REQUIRE(again);
+    again.Value().Reset();
+}
+
 TEST(AssetKindRegistry_FindWalksTheBaseTypes) {
     SystemAllocator allocator;
     TextureTypes textures(allocator);

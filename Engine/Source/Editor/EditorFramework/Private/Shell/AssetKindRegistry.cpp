@@ -19,10 +19,10 @@ AssetKindRegistry::AssetKindRegistry(Allocator& allocator, TypeRegistry* types) 
 }
 
 AssetKindRegistry::~AssetKindRegistry() noexcept {
-    if (!entries_.IsEmpty()) {
+    if (!entries_.IsEmpty() || fallbackHandle_ != 0) {
         Log::Error(LogEditorFramework,
                    "The asset kind registry ended with {Count} registrations still held",
-                   entries_.Size());
+                   entries_.Size() + (fallbackHandle_ != 0 ? 1 : 0));
     }
 }
 
@@ -77,21 +77,58 @@ const AssetKindDesc* AssetKindRegistry::FindExact(TypeId type) const noexcept {
     return nullptr;
 }
 
-bool AssetKindRegistry::CanOpen(TypeId type) const noexcept {
+Result<AssetKindToken> AssetKindRegistry::SetFallbackOpener(AssetOpener&& open,
+                                                            ModuleLease lease) noexcept {
+    if (!open.IsBound()) {
+        return Result<AssetKindToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (fallbackHandle_ != 0) {
+        return Result<AssetKindToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    fallback_ = Move(open);
+    fallbackLease_ = Move(lease);
+    fallbackHandle_ = nextHandle_++;
+    ++revision_;
+    return Result<AssetKindToken>::Success(AssetKindToken(*this, fallbackHandle_));
+}
+
+const AssetOpener* AssetKindRegistry::OpenerFor(TypeId type) const noexcept {
     const AssetKindDesc* kind = Find(type);
-    return kind != nullptr && kind->open.IsBound();
+    if (kind == nullptr) {
+        return nullptr;
+    }
+
+    if (kind->open.IsBound()) {
+        return &kind->open;
+    }
+
+    return fallback_.IsBound() ? &fallback_ : nullptr;
+}
+
+bool AssetKindRegistry::CanOpen(TypeId type) const noexcept {
+    return OpenerFor(type) != nullptr;
 }
 
 Result<void> AssetKindRegistry::Open(TypeId type, AssetId id) noexcept {
-    const AssetKindDesc* kind = Find(type);
-    if (kind == nullptr || !kind->open.IsBound()) {
+    const AssetOpener* open = OpenerFor(type);
+    if (open == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return kind->open.Execute(id);
+    return open->Execute(id);
 }
 
 void AssetKindRegistry::Release(uint64 handle) noexcept {
+    if (handle != 0 && handle == fallbackHandle_) {
+        fallback_ = {};
+        fallbackLease_ = {};
+        fallbackHandle_ = 0;
+        ++revision_;
+        return;
+    }
+
     for (usize at = 0; at < entries_.Size(); ++at) {
         if (entries_[at].handle == handle) {
             (void)entries_.TryRemoveAt(at);

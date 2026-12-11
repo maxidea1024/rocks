@@ -7,6 +7,7 @@
 #include "../Projects/ProjectsView.h"
 #include "ProjectsWindow.h"
 #include "../Projects/RecentProjects.h"
+#include "ShellAssetWindows.h"
 #include "ShellCommandSets.h"
 #include "KeyboardShortcutsView.h"
 #include "ShellExit.h"
@@ -27,8 +28,12 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <Core/AtomicFileWrite.h>
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -85,6 +90,10 @@ constexpr StringView ElementTreePickFileName = "ElementTreePick.ppm";
 constexpr StringView ProjectRebuildWindowFileName = "ProjectRebuildWindow.ppm";
 constexpr StringView ProjectsWindowFileName = "ProjectsWindow.ppm";
 constexpr StringView AutosaveRestoreFileName = "AutosaveRestore.ppm";
+constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
+// 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
+constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
+constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
 // 복구 창 보기 시험 행이다(32장 세부 6 — 원래 파일이 있는 레벨 하나와 새 에셋 하나).
 constexpr StringView AutosaveRestoreSelfTestLevel = "/Game/Maps/SelfTestMap";
 constexpr StringView AutosaveRestoreSelfTestAsset = "/Game/Props/SelfTestCrate";
@@ -425,16 +434,19 @@ void CheckMenuRegistry(ui::UiWindowSet& windows, ShellMenuBar& menuBar, MenuRegi
            "releasing the owner removes the top-level menu");
 }
 
-// 명령 검사다(26장 STD91 중 ST5d1 몫). 셸 셋 둘만 등록됐고(패널 모듈은 Generic을 쓴다), 사람
-// 없는 실행은 사용자 단축키 파일을 켜지 않으며(STD87), 막대 채우기 문맥이 창 명령 목록 둘로 Save·
-// Undo를 찾고, File의 Save Current Level이 명령 항목이며 그 단축키가 바인딩(기본 Ctrl+S)이다.
+// 명령 검사다(26장 STD91 중 ST5d1 몫). 셸 셋 셋(Generic·MainFrame·AssetEditor)만 등록됐고(패널
+// 모듈은 Generic을 쓴다), 사람 없는 실행은 사용자 단축키 파일을 켜지 않으며(STD87), 막대 채우기
+// 문맥이 창 명령 목록 둘로 Save· Undo를 찾고, File의 Save Current Level이 명령 항목이며 그 단축키가
+// 바인딩(기본 Ctrl+S)이다.
 void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRegistry& menus,
                    const ShellLevels& levels, Allocator& allocator, const auto& expect) noexcept {
     const ui::CommandSet* generic = commands.FindSet(GenericCommandSetName);
     const ui::CommandSet* mainFrame = commands.FindSet(MainFrameCommandSetName);
+    const ui::CommandSet* assetEditor = commands.FindSet(AssetEditorCommandSetName);
     expect(commands.SetCount() == ShellCommandSetCount && generic != nullptr &&
-               mainFrame != nullptr,
-           "the command registry has the Generic and MainFrame sets only");
+               mainFrame != nullptr && assetEditor != nullptr &&
+               assetEditor->Find(AssetEditorSaveCommand) != nullptr,
+           "the command registry has the Generic, MainFrame and AssetEditor sets only");
     expect(!commands.IsFileEnabled(), "a headless run does not use the key bindings file");
     const MenuFillContext& fill = menuBar.FillContext();
     expect(levels.MainFrameCommands() != nullptr &&
@@ -1153,6 +1165,72 @@ void CheckSettings(Allocator& allocator, config::ConfigContext* settings, bool s
            "the trace preset setting comes from the engine or the opened project");
 }
 
+// 일반 에셋 창 검사다(33장 33.10절 6 ST8d2b). 엔진 머티리얼(종류는 있고 여는 함수 없음)을 종류
+// 등록부로 열면 대체 여는 쪽이 에셋 창을 연다. 주 창을 막지 않는 별도 창이고 제목은 에셋 이름이며,
+// 다시 열면 같은 창이다. 내용(Inspector)이 그려졌는지 보고 캡처를 AssetProperties.ppm에 쓴다. 창을
+// 닫으면 문서가 닫히고 패키지는 열린 채 남는다.
+void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                       ShellAssets& assets, AssetKindRegistry& kinds,
+                       ShellAssetWindows* assetWindows, const auto& expect) noexcept {
+    expect(assetWindows != nullptr && kinds.HasFallbackOpener(),
+           "the asset windows are the fallback opener");
+    if (assetWindows == nullptr) {
+        return;
+    }
+
+    auto path = ParseLogicalPath(allocator, AssetWindowSelfTestPath);
+    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
+                      : Result<const AssetIndexEntry*>::Failure(path.Error());
+    if (!found) {
+        expect(false, "the engine material for the asset window is in the index");
+        return;
+    }
+
+    const AssetIndexEntry& entry = *found.Value();
+    const AssetKindDesc* kind = kinds.Find(entry.type);
+    expect(kind != nullptr && !kind->open.IsBound() && kinds.CanOpen(entry.type),
+           "the material kind has no opener and opens through the fallback");
+    const usize before = assetWindows->Count();
+    const bool opened = kinds.Open(entry.type, entry.id).IsOk();
+    ui::UiWindow* window = assetWindows->FindWindow(entry.id);
+    ui::Element* details = assetWindows->FindContent(entry.id);
+    expect(opened && window != nullptr && !window->IsPrimary() && details != nullptr &&
+               assetWindows->Count() == before + 1,
+           "the asset window opens");
+    if (!opened || window == nullptr || details == nullptr || !DrawShellFrames(windows)) {
+        expect(false, "the asset window is shown");
+        (void)assetWindows->Close(entry.id);
+        (void)DrawShellFrames(windows);
+        return;
+    }
+
+    expect(windows.ActiveModalWindow() == nullptr && !windows.IsInputBlocked(primary),
+           "the asset window leaves the main window usable");
+    expect(assetWindows->FindTitle(entry.id) == AssetWindowSelfTestName,
+           "the asset window title is the asset name");
+    expect(kinds.Open(entry.type, entry.id).IsOk() &&
+               assetWindows->FindWindow(entry.id) == window && assetWindows->Count() == before + 1,
+           "opening the asset again brings back its window");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+        auto bounds = details->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the asset window rows are drawn");
+        expect(WriteCapture(allocator, image, AssetPropertiesFileName),
+               "the asset window capture is written");
+    } else {
+        expect(false, "the asset window is captured");
+    }
+
+    // 닫으면 다음 Step에 창이 빠지고 문서가 닫힌다. 패키지는 열린 채다(UE 에셋 편집기).
+    expect(assetWindows->Close(entry.id).IsOk() && DrawShellFrames(windows),
+           "the asset window closes");
+    expect(assetWindows->FindWindow(entry.id) == nullptr && assetWindows->Count() == before &&
+               assets.Session().Packages().Find(entry.id) != nullptr,
+           "closing the asset window closes its document and keeps the package");
+}
+
 // Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File 맨 앞 묶음에 Open Project...·Recent Projects
 // 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로 읽어 self-test
 // 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다. 창은 주 창을 막지 않는 별도 창이고 두 번째
@@ -1380,7 +1458,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        ShellProjectSwitch& projectSwitch, ProjectsWindow& projectsWindow,
                        config::ConfigContext* settings, const ShellAutosave* autosave,
                        StringView selfTestType, bool scratchProject,
-                       const SharedPtr<ui::TextShaper>& shaper) noexcept {
+                       const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
+                       ShellAssetWindows* assetWindows) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -1424,6 +1503,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckProjectRebuildWindow(allocator, windows, content, shaper, expect);
     CheckAutosaveRestoreWindow(allocator, windows, content, autosave, shaper, expect);
     CheckSettings(allocator, settings, scratchProject, expect);
+    CheckAssetWindows(allocator, windows, primary, assets, kinds, assetWindows, expect);
     // Open Project 창 검사는 self-test 프로젝트 폴더에 최근 목록 파일을 쓰므로 그 프로젝트에서만
     // 한다(23장 STD58과 같다 — 인자로 준 프로젝트면 그 폴더가 없다).
     if (scratchProject) {

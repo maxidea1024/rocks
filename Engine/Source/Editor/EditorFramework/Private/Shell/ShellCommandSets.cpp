@@ -14,15 +14,17 @@ constexpr TextLiteral GenericCommandCategory =
     Loc("Shell.Commands.CommonCategory", "Common Commands");
 constexpr TextLiteral MainFrameCommandCategory =
     Loc("Shell.Commands.MainFrameCategory", "Main Frame");
+constexpr TextLiteral AssetEditorCommandCategory =
+    Loc("Shell.Commands.AssetEditorCategory", "Asset Editor");
 
 } // namespace
 
 ShellCommandSets::ShellCommandSets(Allocator& allocator) noexcept
-    : generic_(allocator), mainFrame_(allocator) {
+    : generic_(allocator), mainFrame_(allocator), assetEditor_(allocator) {
 }
 
 Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
-    if (genericToken_.IsActive() || mainFrameToken_.IsActive()) {
+    if (genericToken_.IsActive() || mainFrameToken_.IsActive() || assetEditorToken_.IsActive()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -80,6 +82,13 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                 {.primary = OpenElementTreeChord, .secondary = {}}, MainFrameCommandCategory);
         }
 
+        if (added) {
+            added = assetEditor_.Add(
+                AssetEditorSaveCommand, Loc("Shell.Commands.SaveAsset", "Save"),
+                Loc("Shell.Commands.SaveAssetToolTip", "Saves this asset"),
+                {.primary = SaveAssetChord, .secondary = {}}, AssetEditorCommandCategory);
+        }
+
         if (!added) {
             return added;
         }
@@ -97,12 +106,19 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
         return Result<void>::Failure(mainFrame.Error());
     }
 
+    auto assetEditor = commands.RegisterSet(AssetEditorCommandSetName, assetEditor_);
+    if (!assetEditor) {
+        return Result<void>::Failure(assetEditor.Error());
+    }
+
     genericToken_ = Move(generic.Value());
     mainFrameToken_ = Move(mainFrame.Value());
+    assetEditorToken_ = Move(assetEditor.Value());
     return Result<void>::Success();
 }
 
 void ShellCommandSets::Reset() noexcept {
+    assetEditorToken_.Reset();
     mainFrameToken_.Reset();
     genericToken_.Reset();
 }

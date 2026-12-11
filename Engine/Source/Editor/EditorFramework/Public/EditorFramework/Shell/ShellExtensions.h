@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 
@@ -156,6 +157,25 @@ public:
     Result<void> AddGalleryListener(ShellGalleryListener& listener) noexcept;
     void RemoveGalleryListener(ShellGalleryListener& listener) noexcept;
 
+    // 일반 에셋 창의 내용 공장을 등록한다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.10절 3 —
+    // 하나). 토큰을 놓으면 알림 쪽(SetAssetDetailsListener)을 먼저 부르고 공장(그 lease)을 놓는다.
+    // 오류: 공장 없음 InvalidArgument, 이미 있음 AlreadyExists.
+    Result<ShellExtensionToken> RegisterAssetDetails(AssetDetailsExtension&& extension) noexcept;
+
+    bool HasAssetDetails() const noexcept {
+        return details_.make.IsBound();
+    }
+
+    // 등록한 공장으로 창 내용을 만든다(등록 중계 — content.lease에 확장 lease 사본을 넣는다).
+    // 오류: 공장 없음 NotFound, 공장이 빈 element를 돌려줌 InvalidArgument, 그 밖은 공장의 오류.
+    Result<AssetDetailsContent> MakeAssetDetails(const AssetDetailsArgs& args) noexcept;
+
+    // 공장이 빠지기 직전 알림을 받는 쪽이다(셸 에셋 창 하나 — null이면 뗀다). 받는 쪽은 이
+    // 등록부보다 먼저 null로 뗀다.
+    void SetAssetDetailsListener(AssetDetailsListener* listener) noexcept {
+        detailsListener_ = listener;
+    }
+
 private:
     friend class ShellExtensionToken;
 
@@ -187,6 +207,10 @@ private:
     Array<UniquePtr<PageEntry>> pages_;
     Array<ShellGalleryListener*> galleryListeners_;
     PanelRegistry* panels_ = nullptr;
+    // 에셋 세부 공장과 그 토큰 handle이다(없으면 0).
+    AssetDetailsExtension details_{};
+    uint64 detailsHandle_ = 0;
+    AssetDetailsListener* detailsListener_ = nullptr;
     RestartAction restart_{};
     uint64 nextHandle_ = 1;
 };
