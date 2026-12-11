@@ -5,6 +5,7 @@
 #include <Core/Containers/HashSet.h>
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorViewState.h>
@@ -206,6 +207,12 @@ public:
         platform_ = platform;
     }
 
+    // 클래스 배치 등록부다(29장 ST6d 세부 2 — null이면 배치 없음). 다음 SetTargets부터 쓰고,
+    // 원본보다 오래 살아야 한다.
+    void SetClassLayouts(const InspectorClassLayouts* layouts) noexcept {
+        layouts_ = layouts;
+    }
+
 private:
     // ShowIf 판정 하나의 기억이다(세부 3·4 — 주인 경로는 showSteps_·showKeys_ 안 범위, 키 wire는 표
     // keyWires를 빌린다 — 다음 짓기까지 유효).
@@ -329,6 +336,7 @@ private:
     uint64 dragKey_ = 0;
     uint64 dragTransaction_ = 0;
     const InspectorValueEditors* editors_ = nullptr;
+    const InspectorClassLayouts* layouts_ = nullptr;
     InspectorUiContext ui_{};
     InspectorAssetContext assets_{};
     // 공장이 없다고 알린 값 종류다(종류마다 Warning 한 번).

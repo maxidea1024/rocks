@@ -112,6 +112,26 @@ inline constexpr float SubsurfaceTransmissionPoissonDisk[SubsurfaceTransmissionS
     ROCKS_SUBSURFACE_POINT(0.8239923f, -0.515003f),
     ROCKS_SUBSURFACE_POINT(0.5084407f, 0.7533528f),
 };
+
+// point 광원 투과(32.7절 RS9b2c2 — UE TransmissionThickness.ush:171–223)다: 표본 수, 소광 배율(UE
+// ExtinctionScale × 10 / LightInvRadius — 두께 cm × 소광 × 10), 표본 방향이 Z축과 거의 평행할 때 cross 축을
+// (1, 0, 0)으로 바꾸는 |d.z| 한계(32.6.13절 — UE는 0을 정규화해 NaN)다.
+ROCKS_SUBSURFACE_UINT SubsurfacePointTransmissionSampleCount = 5;
+ROCKS_SUBSURFACE_FLOAT SubsurfacePointExtinctionScale = 10.0f;
+ROCKS_SUBSURFACE_FLOAT SubsurfacePointAxisParallelLimit = 0.999f;
+
+// point 투과 원판(UE ShadowProjectionCommon.ush:64–71 DiscSamples5 — 반경 2.5, 순서도 같다)이다.
+#if defined(ROCKS_SHADER_MODEL_MAJOR)
+static const float2 SubsurfacePointTransmissionDisk[] = {
+#else
+inline constexpr float SubsurfacePointTransmissionDisk[SubsurfacePointTransmissionSampleCount][2] = {
+#endif
+    ROCKS_SUBSURFACE_POINT(0.000000f, 2.500000f),
+    ROCKS_SUBSURFACE_POINT(2.377641f, 0.772542f),
+    ROCKS_SUBSURFACE_POINT(1.469463f, -2.022543f),
+    ROCKS_SUBSURFACE_POINT(-1.469463f, -2.022542f),
+    ROCKS_SUBSURFACE_POINT(-2.377641f, 0.772543f),
+};
 #undef ROCKS_SUBSURFACE_POINT
 
 ROCKS_SHADER_STATIC_ASSERT(SubsurfaceKernel1Column ==

@@ -3,6 +3,9 @@
 
 #include <Platform/Fatal.h>
 #include <ScriptWorld/ScriptSession.h>
+#include <World/Actor.generated.h>
+#include <World/Physics/HitResult.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/World.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptSession)
@@ -80,6 +83,13 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     }
 
     runtime_ = Move(created.Value());
+    // Actor 물리 이벤트는 링크가 보므로 모듈 등록보다 먼저 정의한다(15-EI3f 19.14절 f3e-D5).
+    if (auto defined = DefineActorEvents(); !defined) {
+        runtime_.Reset();
+        reason.Append("the Actor physics events could not be defined");
+        return defined;
+    }
+
     for (const sparks::BytecodeModule* module : modules_) {
         auto registered = Register(*module, reason);
         if (registered) {
@@ -110,6 +120,32 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     runtime_->Host().SetPendingDestroyQuery(&QueryPendingDestroy, &world);
     runtime_->Host().SetLifetimeBundleQuery(&QueryOwningActor, &world);
     world_ = &world;
+    return Result<void>::Success();
+}
+
+Result<void> ScriptSession::DefineActorEvents() noexcept {
+    const TypeId actor = ObjectTypeIdOf<Actor>();
+    const ScriptHostEventParameter trigger[] = {
+        {ScriptHostEventArgument::Object, actor},
+        {ScriptHostEventArgument::Object, ObjectTypeIdOf<PrimitiveComponent>()}};
+    const ScriptHostEventParameter collision[] = {
+        {ScriptHostEventArgument::Object, actor},
+        {ScriptHostEventArgument::Struct, TypeIdOf<HitResult>()}};
+    // ScriptPhysicsHook 순서다(ActorPhysicsEvent가 hook 값으로 찾는다).
+    const ScriptHostEventDesc events[actor_physics_events::Count] = {
+        {actor, actor_physics_events::TriggerEnteredId, "TriggerEntered", trigger},
+        {actor, actor_physics_events::TriggerExitedId, "TriggerExited", trigger},
+        {actor, actor_physics_events::CollisionEnteredId, "CollisionEntered", collision},
+        {actor, actor_physics_events::CollisionExitedId, "CollisionExited", collision}};
+    for (uint32 at = 0; at < actor_physics_events::Count; ++at) {
+        auto defined = runtime_->DefineHostEvent(events[at]);
+        if (!defined) {
+            return Result<void>::Failure(defined.Error()); // 원인은 host 로그
+        }
+
+        actorEvents_[at] = defined.Value();
+    }
+
     return Result<void>::Success();
 }
 

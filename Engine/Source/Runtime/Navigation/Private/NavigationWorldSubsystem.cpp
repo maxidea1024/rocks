@@ -552,7 +552,8 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     // Editor World는 편집을 따라가야 하므로 늘 Dynamic이다(UE 편집기 자동 갱신).
-    staticNoticeLogged_ = false;
+    ignoredChangeLogged_ = false;
+    buildRetrying_ = false;
     runtimeGeneration_ = world.Kind() == WorldKind::Editor ? NavRuntimeGeneration::Dynamic
                          : settings != nullptr             ? settings->runtimeGeneration
                                                            : NavRuntimeGeneration::Static;
@@ -862,9 +863,14 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
                                       agents_[i].generation, areas_, world.GcScheduler());
             if (!built) {
                 // 쓰던 navmesh를 잃지 않게 이전 것을 둔다. 할당 실패는 다음 Tick에 다시 짓고(4.10절
-                // NV4a3a 리뷰 L1), 입력 오류는 다음 바뀜까지 둔다(같은 입력이면 같은 오류).
+                // NV4a3a 리뷰 L1), 입력 오류는 다음 바뀜까지 둔다(같은 입력이면 같은 오류). 재시도
+                // 중 다시 모자라면 Warning을 되풀이하지 않는다(재확인 L3).
                 const bool transient = built.Error() == ErrorCode::OutOfMemory;
                 retry = retry || transient;
+                if (transient && buildRetrying_) {
+                    continue;
+                }
+
                 Log::Warning(navigation::LogNavigation,
                              "Navmesh of supported agent {Index} was not built: {Error}; keeping "
                              "the previous navmesh ({Kept}){Retry}",
@@ -884,6 +890,12 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
         dynamic_->frozenGeometry = Move(geometry);
     }
 
+    if (buildRetrying_ && !retry) {
+        Log::Info(navigation::LogNavigation,
+                  "Navmesh build no longer runs out of memory; retries stopped");
+    }
+
+    buildRetrying_ = retry;
     fullRebuildRequested_ = retry;
     return Result<void>::Success();
 }
@@ -947,9 +959,9 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
     if (runtimeGeneration_ == NavRuntimeGeneration::Static) {
         // Static(Game·Tryout 기본)은 따라가지 않는다(UE RequiresNavOctree). 빌드 뒤 버리는 바뀜은
         // 처음 한 번 알린다(BeginPlay 뒤 읽힌 메시 등이 조용히 빠지지 않게).
-        if (built_ && !staticNoticeLogged_ && change != NavElementChange::Moved &&
+        if (built_ && !ignoredChangeLogged_ && change != NavElementChange::Moved &&
             ClassifyElement(primitive) != NavKind::None) {
-            staticNoticeLogged_ = true;
+            ignoredChangeLogged_ = true;
             Log::Info(navigation::LogNavigation,
                       "Navigation element #{Slot} changed after the navmesh build, but "
                       "Navigation.runtimeGeneration is Static; the navmesh keeps its build (set "
@@ -986,9 +998,18 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
         break;
     }
 
-    // DynamicModifiersOnly의 형상은 전체 빌드 때 고정했다(따라가지 않는다 — 리뷰 M2).
+    // DynamicModifiersOnly의 형상은 전체 빌드 때 고정했다(따라가지 않는다 — 리뷰 M2). 버리는
+    // 등록·값 바뀜은 Static처럼 처음 한 번 알린다(재확인 L2).
     if (state.frozenIndex.IsActive() && kind == NavKind::Geometry) {
         kind = NavKind::None;
+        if (!ignoredChangeLogged_ && change != NavElementChange::Moved) {
+            ignoredChangeLogged_ = true;
+            Log::Info(navigation::LogNavigation,
+                      "Navigation geometry #{Slot} changed after the navmesh build, but "
+                      "Navigation.runtimeGeneration is DynamicModifiersOnly; the navmesh keeps "
+                      "its built geometry (set it to Dynamic to follow geometry changes)",
+                      handle.slot);
+        }
     }
 
     // 표지는 받는 종류만(Moved를 받음), 색인은 따라가는 None이 아닌 모든 종류다. 영역은 받는
@@ -1020,12 +1041,13 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
         return;
     }
 
-    // 이동은 scale이 같으면 localBounds를 새 transform으로 옮기고(강체 이동 — 입력 모양 같음),
-    // 아니면 다시 모은다.
+    // 형상 이동은 scale이 같으면 localBounds를 새 transform으로 옮기고(강체 이동 — 삼각형이
+    // transform을 그대로 따름), 아니면 다시 모은다. 장애물·modifier는 늘 다시 모은다(원기둥
+    // modifier는 회전을 따르지 않고 수직이라 옮긴 상자가 덮지 못한다 — 재확인 L1, 원소 몇 개라 쌈).
     navigation::NavIndexedElement element;
     const Transform toWorld = ComponentToWorld(primitive);
-    if (change == NavElementChange::Moved && indexed && previous.hasLocalBounds &&
-        previous.scale == toWorld.scale) {
+    if (change == NavElementChange::Moved && indexed && kind == NavKind::Geometry &&
+        previous.hasLocalBounds && previous.scale == toWorld.scale) {
         element = previous;
         element.bounds = MovedBounds(previous.localBounds, toWorld);
     } else {

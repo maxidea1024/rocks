@@ -253,6 +253,20 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
             allocator_, types, table_,
             InspectorQueries{
                 .count = &CountElements, .shape = &QueryShape, .shown = &QueryShown, .user = this});
+        // 클래스 배치(29장 ST6d 세부 2)를 짓기 전에 부른다. 배치 기록은 짓기 동안만 산다.
+        InspectorLayoutBuilder layout(allocator_, base_, targets_.View(), Registry(), Access());
+        if (layouts_ != nullptr) {
+            if (auto applied = layouts_->Apply(layout, types); !applied) {
+                Log::Warning(LogInspector,
+                             "The Inspector could not apply the layouts of {Type} ({Error})",
+                             base_.Name(), ErrorCodeName(applied.Error()));
+                ClearTargets();
+                return applied;
+            }
+
+            builder.SetLayout(&layout);
+        }
+
         if (auto built = builder.Build(base_); !built) {
             Log::Warning(LogInspector, "The Inspector could not build the rows of {Type} ({Error})",
                          base_.Name(), ErrorCodeName(built.Error()));

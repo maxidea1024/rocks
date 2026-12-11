@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 123(2026-12-11): EI3f f3e 결정·구현(15장 19.14·19.15절 — Actor 물리 이벤트를 host 정의 이벤트로, 연결은 VM 발행자별 표, batch의 hook 다음 발행, hook 안 파괴 요청은 같은 batch 이벤트를 막지 않음, ID 상수).
 - 개정 122(2026-12-11): EI3f f3d 구현(15장 19.13절 — 접촉 쌍 시작·끝 외부 통지, `StructValueToVm`, Collision hook 전달, CollisionExit의 기본 hit).
 - 개정 121(2026-12-11): EI3f f3c 구현(15장 19.12절 — World 외부 물리 관찰자, ScriptRuntime `RunPhysicsHook`, ScriptWorld 물리 batch, VM 인자 선언 수 맞춤, f3-D6 정정: 물리 접촉 시작·끝이 들어와 미전달 Warning 없음).
 - 개정 120(2026-12-11): EI3f f3b 구현(15장 19.11절 — 형식 18 물리 hook 재진입 정책, VM `RunPhysicsHook`의 함수별 정지 실행 판정, reload의 key 잇기, `.run` 물리 hook 동사).
