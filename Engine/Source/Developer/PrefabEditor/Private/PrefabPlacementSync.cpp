@@ -206,7 +206,7 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level, LevelPlacementSync
     // spawn에 실패해 보관한 원소를 원래 byte 그대로 함께 낸다(Docs/Design/Prefab 16.6a절 —
     // 레벨에서 읽은 원소라 NestedInstance 검사는 하지 않는다).
     Array<InstancedStruct<>> kept(self.allocator_);
-    if (auto listed = placements_->CollectFailed(level, purpose, kept); !listed) {
+    if (auto listed = placements_->CollectFailed(level, kept); !listed) {
         return listed;
     }
 

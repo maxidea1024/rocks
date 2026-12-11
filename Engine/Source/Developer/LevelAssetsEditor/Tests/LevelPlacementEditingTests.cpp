@@ -293,16 +293,20 @@ TEST(LevelPlacementEditing_SaveSyncsAndOpenExpands) {
         auto main = OpenLevel(env.allocator, other, *world, FixedId(MainId));
         REQUIRE(main);
         const ObjectHandle level = main.Value().level;
-        CHECK(main.Value().failedPlacements == 1 && !main.Value().readOnly);
+        // 저장이 거부될 것이므로 열 때부터 읽기 전용이다.
+        CHECK(main.Value().failedPlacements == 1 && main.Value().unkeptPlacements == 1 &&
+              main.Value().readOnly);
+        CHECK(world->GetUnkeptLevelPlacements(level).Value() == 1);
         CHECK(world->SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save).Error() ==
               ErrorCode::DependencyFailed);
-        CHECK(SaveLevel(env.allocator, other, lock, *world, level, FixedId(MainId)).Error() ==
-              ErrorCode::DependencyFailed);
+        // 레벨 저장은 읽기 전용 패키지라 거부된다(sync까지 가지 않는다).
+        CHECK(!SaveLevel(env.allocator, other, lock, *world, level, FixedId(MainId)));
         CHECK(state.syncCalls == 0);
         REQUIRE(world->SyncLevelPlacements(level, LevelPlacementSyncPurpose::Tryout));
         CHECK(state.syncCalls == 1);
 
         REQUIRE(world->SetLevelPlacements(level, Array<InstancedStruct<>>(env.allocator)));
+        CHECK(world->GetUnkeptLevelPlacements(level).Value() == 0);
         REQUIRE(world->SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save));
         CHECK(state.syncCalls == 2);
         CHECK(FirstValue(*world, level) == SyncedValue);
