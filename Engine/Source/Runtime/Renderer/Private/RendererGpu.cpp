@@ -2607,6 +2607,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         parameters->systemTextures.perlinNoiseGradient.texture = gradient.Value();
         parameters->systemTextures.perlinNoise3D.texture = volume.Value();
     }
+
+    // 메시 pass(그림자·capture 포함)가 그 텍스처 둘을 읽는다고 선언한다(21.13절 — 선언하지 않은
+    // 그래프 텍스처는 SetParameters가 거부한다). 같은 접근의 중복 선언은 그래프가 받는다.
+    const auto declareSystemTextures = [&](GraphPassAccesses& accesses) noexcept {
+        if (!parameters->systemTextures.perlinNoiseGradient.texture.IsNull()) {
+            accesses
+                .Texture(parameters->systemTextures.perlinNoiseGradient.texture,
+                         graphics::ResourceAccess::SrvGraphics)
+                .Texture(parameters->systemTextures.perlinNoise3D.texture,
+                         graphics::ResourceAccess::SrvGraphics);
+        }
+    };
     // 머티리얼 pass는 Project 집합이 있을 때만이다. 없으면 depth prepass가 깊이의 유일한 생산자라
     // 늘 그린다(23.5절).
     const bool materials = project_ != nullptr;
@@ -2683,6 +2695,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!draws) {
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
         }
+
+        declareSystemTextures(accesses);
 
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
@@ -2762,6 +2776,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!draws) {
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
         }
+
+        declareSystemTextures(accesses);
 
         Array<GraphTexture> declared(*allocator_);
         const RenderMeshTable& meshes = renderer_->Meshes();

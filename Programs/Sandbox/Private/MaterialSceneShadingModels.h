@@ -101,7 +101,9 @@ inline constexpr rocks::uint32 TransmissionCasePointAxis = 3;
 // 두께 계단(32.7.7절 — directional, 판 A 1 cm M_ProfileSkinDefault·판 B 2 cm
 // M_ProfileTransmission)이다.
 inline constexpr rocks::uint32 TransmissionCaseSteps = 4;
-inline constexpr rocks::uint32 TransmissionCaseCount = 5;
+// cascade 전환(32.7.8절 RS9b2c3b1 — directional 단 둘, 판 가운데가 0단 전환 구간 가운데)이다.
+inline constexpr rocks::uint32 TransmissionCaseCascadeBlend = 5;
+inline constexpr rocks::uint32 TransmissionCaseCount = 6;
 
 // 장면 I의 등록 profile 수(A·B·T — T는 SP_Transmission, 32.7.7절)다.
 inline constexpr rocks::uint32 SubsurfaceProfileSceneProfiles = 3;
@@ -176,11 +178,11 @@ struct ShadingModelSceneReadback {
           indirectGbufferB(allocator), indirectGbufferC(allocator), indirectGbufferD(allocator),
           skyCube(allocator), skyIrradiance(allocator), subsurfaceAtlas(allocator),
           directScatterLit(allocator), directScatterFinal(allocator), indirectScatterLit(allocator),
-          indirectScatterFinal(allocator), transmissionCases{SubsurfaceTransmissionCase(allocator),
-                                                             SubsurfaceTransmissionCase(allocator),
-                                                             SubsurfaceTransmissionCase(allocator),
-                                                             SubsurfaceTransmissionCase(allocator),
-                                                             SubsurfaceTransmissionCase(allocator)},
+          indirectScatterFinal(allocator),
+          transmissionCases{
+              SubsurfaceTransmissionCase(allocator), SubsurfaceTransmissionCase(allocator),
+              SubsurfaceTransmissionCase(allocator), SubsurfaceTransmissionCase(allocator),
+              SubsurfaceTransmissionCase(allocator), SubsurfaceTransmissionCase(allocator)},
           transmissionOff{
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
@@ -196,6 +198,8 @@ struct ShadingModelSceneReadback {
     // CLEAR_COAT_BOTTOM_NORMAL)이다.
     bool clearCoatBottomNormal = false;
     rocks::IntVec2 size;
+    // 렌더러 그림자 설정(spot 해상도 fade 기대값 — 32.7.8절)이다.
+    rocks::render::ShadowSettings shadowSettings;
     // Forward+ view(Deferred view와 같은 카메라)다.
     rocks::render::RenderView view;
     rocks::Array<ShadingModelPixel> pixels;

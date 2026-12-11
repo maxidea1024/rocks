@@ -21,7 +21,8 @@ public sealed class Inspector : EngineModuleRules
 
     // ModuleLoader: the module entry. EditorFramework and EditorShellApi: the shell panel extension and its context. CoreTypeBindings: the Core value type
     // mirrors (vector, rotator, quaternion and color editors are registered by type id). PlatformWindow: the value editor
-    // clipboard. World: the panel self-test spawns an actor in its level.
+    // clipboard. World: the panel self-test spawns an actor in its level. InspectorGallery: the gallery page objects (section 29 ST6e2 - its own
+    // world and type registry).
     protected override string[] PrivateDependencies =>
-        ["ModuleLoader", "EditorFramework", "EditorShellApi", "CoreTypeBindings", "PlatformWindow", "World", "ObjectSerialization", "ReflectionText"];
+        ["ModuleLoader", "EditorFramework", "EditorShellApi", "CoreTypeBindings", "PlatformWindow", "World", "ObjectSerialization", "ReflectionText", "InspectorGallery"];
 }

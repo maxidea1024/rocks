@@ -3783,9 +3783,12 @@ constexpr uint64 ShadingModelPointAxisFrame = FirstFrame + 14;
 // 장면 I만: 두께 계단 투과 프레임(32.7.7절 RS9b2c3a — directional, 판 A·B)이다.
 constexpr uint64 ShadingModelStepsSetupFrame = FirstFrame + 15;
 constexpr uint64 ShadingModelStepsFrame = FirstFrame + 16;
+// 장면 I만: cascade 전환 투과 프레임(32.7.8절 RS9b2c3b1 — directional 단 둘)이다.
+constexpr uint64 ShadingModelCascadeSetupFrame = FirstFrame + 17;
+constexpr uint64 ShadingModelCascadeFrame = FirstFrame + 18;
 // 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
 // 재합성 자리, 픽셀은 대조하지 않는다).
-constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 17;
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 19;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
@@ -3988,6 +3991,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.csmResolution = TestShadowCsmResolution;
     desc.shadows.maxResolution = TestShadowMaxResolution;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
+    out.shadowSettings = desc.shadows;
     render::Renderer renderer(allocator, desc);
     // 월드가 없는 화면은 설정을 읽지 않으므로 표본 채널을 직접 준다(32.6.12절 — 장면 I atlas 기준).
     renderer.SetSubsurfaceSamplingChannel(SubsurfaceProfileSceneChannel);
@@ -4089,6 +4093,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             transmission.plate = SubsurfaceTransmissionPlateInstance(transmissionCase).localToWorld;
             transmission.light = SubsurfaceTransmissionLight(
                 transmissionCase, transmission.plate.GetTranslation(), true);
+            if (transmissionCase == TransmissionCaseCascadeBlend) {
+                // 카메라는 +X를 본다(회전 없음) — 판 가운데 view 깊이는 X 차다.
+                SetSubsurfaceTransmissionCascades(transmission.light,
+                                                  transmission.plate.GetTranslation().x - CameraX,
+                                                  render::ViewDesc{}.nearPlane, desc.shadows);
+            }
             plateMoves[transmissionCase] = render::RenderInstanceTransform{
                 plateId, transmission.plate, transmission.plate.GetTranslation(), true};
             transmissionLightIds[transmissionCase] =
@@ -4230,16 +4240,20 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderLightUpdate>(&transmissionLightOff, 1);
         } else if (frame == ShadingModelSpotSetupFrame || frame == ShadingModelPointSetupFrame ||
                    frame == ShadingModelPointAxisSetupFrame ||
-                   frame == ShadingModelStepsSetupFrame) {
+                   frame == ShadingModelStepsSetupFrame || frame == ShadingModelCascadeSetupFrame) {
             // 앞 경우의 광원을 빼고 이 경우의 광원을 더하고 판을 그 배치로 옮긴다(32.7절). 두께
             // 계단 경우는 판 B도 더한다(32.7.7절).
-            const uint32 next = frame == ShadingModelSpotSetupFrame    ? TransmissionCaseSpot
-                                : frame == ShadingModelPointSetupFrame ? TransmissionCasePoint
-                                : frame == ShadingModelPointAxisSetupFrame
-                                    ? TransmissionCasePointAxis
-                                    : TransmissionCaseSteps;
+            const uint32 next =
+                frame == ShadingModelSpotSetupFrame        ? TransmissionCaseSpot
+                : frame == ShadingModelPointSetupFrame     ? TransmissionCasePoint
+                : frame == ShadingModelPointAxisSetupFrame ? TransmissionCasePointAxis
+                : frame == ShadingModelStepsSetupFrame     ? TransmissionCaseSteps
+                                                           : TransmissionCaseCascadeBlend;
+            // 판 B는 두께 계단 경우에만 있다(그 설정 프레임에 더하고 다음 경우 설정 프레임에 뺀다).
             if (next == TransmissionCaseSteps) {
                 packet.changes.adds = Span<const render::RenderInstanceAdd>(&plateBAdd, 1);
+            } else if (next == TransmissionCaseCascadeBlend) {
+                packet.changes.removes = Span<const render::RenderInstanceId>(&plateBId, 1);
             }
 
             packet.changes.lightRemoves =
@@ -4249,9 +4263,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.transforms =
                 Span<const render::RenderInstanceTransform>(&plateMoves[next], 1);
         } else if (frame == ShadingModelPassOrderFrame) {
-            // 판 B만 뺀다. 두께 계단 광원은 남긴다(pass 순서 프레임은 투과 광원이 있는 graph의
+            // 마지막 투과 광원(cascade 전환)은 남긴다(pass 순서 프레임은 투과 광원이 있는 graph의
             // 순서를 본다 — 픽셀 대조는 없다).
-            packet.changes.removes = Span<const render::RenderInstanceId>(&plateBId, 1);
             packet.changes.fogChanged = true;
             packet.changes.fog = SceneEFog();
             packet.changes.skyAtmosphereChanged = true;
@@ -4274,6 +4287,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             : frame == ShadingModelPointFrame      ? TransmissionCasePoint
             : frame == ShadingModelPointAxisFrame  ? TransmissionCasePointAxis
             : frame == ShadingModelStepsFrame      ? TransmissionCaseSteps
+            : frame == ShadingModelCascadeFrame    ? TransmissionCaseCascadeBlend
                                                    : TransmissionCaseCount;
         const bool transmissionFrame =
             transmissionCase != TransmissionCaseCount || frame == ShadingModelTransmissionOffFrame;

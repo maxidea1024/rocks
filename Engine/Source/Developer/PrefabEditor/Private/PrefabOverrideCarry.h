@@ -54,6 +54,8 @@ private:
     Guid OldNode(uint32 old) const noexcept;
     // 옛 원형 주소의 지금 원형 노드 번호를 찾는다(없으면 0).
     Result<uint32> FindArchetypeNode(const PrefabNodeAddress& address) const noexcept;
+    // 옛 원형 주소가 빼는 층(carried.removedLayers) 안인지다(경로 머리가 그 G).
+    bool UnderRemovedLayer(const PrefabNodeAddress& address) const noexcept;
     // 옛 추가 노드 번호를 정하고(부모가 사라진 것은 버린다) 표가 항등인지 돌려준다.
     bool NumberAddedNodes(uint32 firstNumber) noexcept;
     // 옮긴 추가 노드 Record를 다시 쓴다. 버린 것이 있으면 참이다.

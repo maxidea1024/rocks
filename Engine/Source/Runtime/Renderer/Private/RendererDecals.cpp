@@ -386,6 +386,15 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
 
         *parameters = *inputs.sceneParameters;
         parameters->sceneDepth.texture = inputs.depthRead;
+        // 머티리얼 noise 시스템 텍스처(Renderer 21.13절)도 이 pass가 읽는다고 선언한다.
+        if (!parameters->systemTextures.perlinNoiseGradient.texture.IsNull()) {
+            accesses
+                .Texture(parameters->systemTextures.perlinNoiseGradient.texture,
+                         graphics::ResourceAccess::SrvGraphics)
+                .Texture(parameters->systemTextures.perlinNoise3D.texture,
+                         graphics::ResourceAccess::SrvGraphics);
+        }
+
         Array<GraphTexture> declared(*allocator_);
         uint32 drawCount = 0;
         for (uint32 at = begin; at < end; ++at) {
