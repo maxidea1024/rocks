@@ -2026,8 +2026,31 @@ TEST(PrefabRebase_UnappliedRecorded) {
         const uint32 owner = add(AddedKind::Object, 0, GeneratedType<SubobjectActor>::Id(), {});
         const uint32 missing =
             add(AddedKind::DeclaredSubobject, owner, Guid{}, {}, UnknownSubobject);
+        // 노드는 만들지만 Record의 level 필드 wire가 스키마와 다르다(형식 불일치 진단 — 그 항목은
+        // 표에 들지 않는다, 수집이 만든 노드를 다시 찍는다).
+        const TypeSchema& logicSchema = GeneratedType<SubobjectLogicComponent>::Schema();
+        RecordBuilder mismatchedRecord(scene.allocator, logicType, logicSchema.version);
+        Array<uint8> eight(scene.allocator);
+        REQUIRE(PutI64(eight, OverrideValue));
+        Array<uint8> guidBytes(scene.allocator);
+        REQUIRE(guidBytes.TryResize(sizeof(Guid)));
+        REQUIRE(mismatchedRecord.AddField(FieldOf<SubobjectLogicComponent>("level"), WireType::Guid,
+                                          guidBytes.View()));
+        auto built = mismatchedRecord.Build();
+        REQUIRE(built);
+        const uint32 partial = builder.Add(AddedKind::Object, keptAddress, logicType,
+                                           scene.Intern("Partial"), Guid{0x504f5641, ++next},
+                                           Guid{}, built.Value().View(), logicSchema.version);
+        // 저장 버전이 다른 추가 노드는 검토(만들지 않음)라 든다.
+        const uint32 stale = builder.Add(AddedKind::Object, keptAddress, logicType,
+                                         scene.Intern("Stale"), Guid{0x504f5641, ++next}, Guid{},
+                                         built.Value().View(), logicSchema.version + 1);
         REQUIRE(declaredName != 0 && lost != 0 && deeper != 0 && ghost != 0 && underGhost != 0 &&
-                owner != 0 && missing != 0);
+                owner != 0 && missing != 0 && partial != 0 && stale != 0);
+        // 만들지 않은 추가 노드를 겨눈 값 항목은 고아로 든다(PF7a1b가 옮길 값의 입력).
+        const Guid valuePath[] = {FieldOf<SubobjectLogicComponent>("level")};
+        REQUIRE(builder.Value(lost, valuePath, I64Wire, eight.View()));
+        builder.Sort();
         Array<PrefabOverrideIssue> issues(scene.allocator);
         Array<PrefabSpawnedNode> added(scene.allocator);
         auto spawned = scene.SpawnAdded(archetype, &builder.set, &issues, added, nullptr, true);
@@ -2035,16 +2058,25 @@ TEST(PrefabRebase_UnappliedRecorded) {
         const PrefabInstanceRecord* record = scene.prefabs->FindInstance(spawned.Value().instance);
         REQUIRE(record != nullptr);
         const uint32 base = builder.set.archetypeNodes + 1;
-        const PrefabOverrideEntryRef expected[] = {{Kind::Added, lost - base},
-                                                   {Kind::Added, deeper - base},
-                                                   {Kind::Added, ghost - base},
-                                                   {Kind::Added, underGhost - base},
-                                                   {Kind::Added, missing - base}};
+        const uint32 lostValue = static_cast<uint32>(ValueIndex(builder.set, lost, valuePath[0]));
+        const PrefabOverrideEntryRef expected[] = {
+            {Kind::Value, lostValue},         {Kind::Added, lost - base},
+            {Kind::Added, deeper - base},     {Kind::Added, ghost - base},
+            {Kind::Added, underGhost - base}, {Kind::Added, missing - base},
+            {Kind::Added, stale - base}};
         CHECK(SameEntries(record->unapplied.View(), Span<const PrefabOverrideEntryRef>(expected)));
+        CHECK(HasIssue(issues.View(), Code::PrefabOverrideOrphaned, Kind::Value, lostValue));
+        CHECK(HasIssue(issues.View(), Code::PrefabOverrideNeedsReview, Kind::Added, stale - base));
         CHECK(HasIssue(issues.View(), Code::PrefabNodeNameConflict, Kind::Added,
                        declaredName - base));
         CHECK(!HoldsEntry(record->unapplied.View(), Kind::Added, declaredName - base));
         CHECK(!HoldsEntry(record->unapplied.View(), Kind::Removed, 0));
+        // 노드를 만든 추가 항목의 Record 실패는 진단만 남고 표에 들지 않는다.
+        CHECK(
+            HasIssue(issues.View(), Code::PrefabOverrideTypeMismatch, Kind::Added, partial - base));
+        CHECK(!HoldsEntry(record->unapplied.View(), Kind::Added, partial - base));
+        REQUIRE(added.Size() > partial - base);
+        CHECK(!added[partial - base].handle.IsNull());
     }
 }
 
