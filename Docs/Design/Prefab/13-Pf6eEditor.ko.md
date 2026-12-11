@@ -4,7 +4,7 @@
 
 15장(PF6 — [12-Pf6NestingVariant](12-Pf6NestingVariant.ko.md))의 계속이다. 15.8절(편집기 개요)을 구현 단위로 내리고, 다르면 이 절이 정본이다. 근거 코드는 2026-12-11 `feature/engine-runtime`(a2c8e3d55)이다. 개정 기록은 15.28절에 이어 쓴다.
 
-### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33, PF6e2a 구현 개정 34, PF6e2a 리뷰 반영·PF6e2b 구현 개정 35)
+### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33, PF6e2a 구현 개정 34, PF6e2a 리뷰 반영·PF6e2b 구현 개정 35, PF6e2b 리뷰 반영 개정 36)
 
 #### 15.29.1 15.8절과 달라진 점
 
@@ -306,3 +306,19 @@ PF6e2b(15.29.10절 계획에서 달라지거나 더 정한 점):
   - `PrefabEditing_VariantSaveInputShape`: roots 함께·prefabs 없음·평범한 인스턴스·다른 variant의 열쇠·부착 → `PrefabUnsaveableNode`, 자기 자신 기준 `PrefabCycle`, 낡은 id `StaleHandle`.
   - `PrefabEditing_SaveInputShape`의 variant 항목은 "nested와 함께 준 variant" `PrefabUnsaveableNode`로, `PrefabEditing_OpenRejectsUnsupportedComposition`의 variant 항목은 "variant overrides의 NestedInstance 추가 노드" `Unsupported`로 바꿨다.
 - 남긴 범위: variant 저장은 overrides의 인스턴스 밖 SoftEntityId(레벨 Actor)를 거부하지 않는다(그대로 저장되고 열기·펼치기가 비우고 진단한다 — 본문 저장의 `PrefabExternalReference` 거부와 맞추는 것은 PF8 전 key 항목과 함께 본다).
+
+#### 15.29.14 PF6e2b 리뷰 반영(개정 36)
+
+PF6e2b 리뷰(필수 0·권장 2·사소 6) 반영:
+
+- **정당한 값 유지 시험(R1)**: `clearUnmatchedEntities`가 인스턴스 노드를 가리키는 값은 지우지 않음을 단언한다.
+  - `PrefabEditing_VariantAddedActorReference`(새 시험): 기준 holder SoftEntityId가 세션에서 더한 Actor(root 없는 SaveActor — 앵커 불필요)를 가리키게 저장 → 수집이 추가 노드 NodeGuid로 되돌려 담고, 열면 값 = 추가 Actor Entity = `Derive(PrefabVariantEditGuid, NodeGuid)`·진단 없음, 다시 저장하면 같은 칸.
+  - `PrefabEditing_VariantOfComposedBase`(보강): 기준 Outer에 본문 soft Actor를 더하고 그 SoftEntityId가 기준 중첩 leaf를 가리키게 저장 → 열면 연 leaf Entity(저장 World leaf와 같은 Entity)·진단 없음. leaf는 본문 Actor를 뺀 쪽으로 고른다.
+- **지운 기준 노드 진단 단언(R2)**: `PrefabEditing_VariantRemovedBaseNodeReference`가 진단 하나·`Removed`·`PrefabOverrideBodyEntry`·node = holder를 보고, 그대로 다시 저장하면 그 값 override가 빠진다(values 빔 — 기준 값도 빈 값).
+- **빈 variant 시험(S5)**: `PrefabEditing_VariantEmptyRoundTrip` — 고친 것 없이 저장하면 values·keys·added·removed가 빈 variant(수집은 원형 노드 주소표를 늘 남기므로 `IsEmptyPrefabOverrideSet`은 거짓 — 열기는 그 집합을 그대로 넘긴다), base Hard 의존, 열면 항목 없는 인스턴스·진단 없음, 다시 저장하면 같은 칸.
+- 사소:
+  - S1: 중첩 열기는 `clearUnmatchedEntities`를 켜지 않으므로 중첩 overrides의 SoftEntityId가 지운 노드를 가리켜도 열기는 비우거나 진단하지 않는다(게임 펼치기는 끝 검사로 비우고 진단한다 — 중첩 배치 값이 바깥 본문·다른 중첩을 정당하게 가리키므로 같은 검사를 쓰려면 바깥 Entity 집합을 받아야 한다. PF6e3에서 층 인스턴스와 함께 본다).
+  - S2: 열기의 빈 overrides 판정은 `IsEmptyPrefabOverrideSet`.
+  - S3: 세션 수명 주석에 variant 편집 인스턴스 Actor를 넣었다.
+  - S4: variant 편집 인스턴스가 항등 transform이 아니면 저장이 Warning 로그를 낸다("variant stores no origin and the move is not saved" — variant는 원점을 담지 않는다, 저장은 계속).
+  - S6: `PrefabEditing_PlaceRowFailures`에 weakList가 weak 배열이라는 주석.

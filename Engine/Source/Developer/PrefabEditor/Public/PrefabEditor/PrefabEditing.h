@@ -34,7 +34,8 @@ struct PrefabSaveInput {
     Span<const PrefabInstanceId> nested{};
     // 유효하면 variant 저장이다(15.29.10절 PF6e2b): prefabs의 추적 인스턴스(instanceGuid =
     // PrefabVariantEditGuid(asset) — OpenPrefabAssetForEditing이 연 variant 편집 인스턴스)를
-    // 수집해 overrides로, 그 원형 에셋을 base로 쓴다. roots·nested는 빈다.
+    // 수집해 overrides로, 그 원형 에셋을 base로 쓴다. roots·nested는 빈다. variant는 원점을 담지
+    // 않는다 — 인스턴스 transform이 항등이 아니면 Warning 로그 뒤 그 이동은 저장하지 않는다.
     PrefabInstanceId variant;
     // 인스턴스마다 수집 입력을 채운다(편집 세션이 더한 최상위 Actor·NodeGuid 콜백·명시 override
     // — fill이 null이면 빈 입력: 새 추가 노드가 있으면 수집 오류).
