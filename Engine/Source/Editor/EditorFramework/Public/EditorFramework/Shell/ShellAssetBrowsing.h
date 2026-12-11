@@ -4,6 +4,7 @@
 #include <EditorFramework/Shell/AssetPickerExtension.h>
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/Allocator.h>
@@ -100,6 +101,14 @@ public:
     // Enter는 Open이다. 결과는 args의 onChosen·onCancelled로 한 번 받는다. 오류: 선택기 오류,
     // 대화상자 오류(모달 서비스 없음 NotReady 등) — 실패하면 아무 콜백도 부르지 않는다.
     Result<void> OpenAssetPicker(const ui::Element& owner, AssetPickerDialogArgs&& args) noexcept;
+
+    // Reference Viewer를 열 수 있는지다(확장 등록부와 열기 확장이 있음 — 33.14절 4).
+    bool CanShowReferences() const noexcept;
+
+    // assets를 뿌리로 Reference Viewer를 연다(UE OpenReferenceViewerUI — Asset Browser 항목 메뉴
+    // Reference Viewer...). 오류: 등록부·열기 확장 없음 NotFound, 빈 목록 InvalidArgument, 그
+    // 밖은 열기의 오류.
+    Result<void> ShowReferences(Span<const AssetId> assets) noexcept;
 
 private:
     struct Entry {

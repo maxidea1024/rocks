@@ -1,6 +1,9 @@
 // DetourCrowd Rocks.patch 1·2 시험이다(Docs/Design/Navigation 7.6·7.7절 NV7a2): sliced 검색의
 // heuristic 배율·비용 상한, filter 칸(포인터·배율 짝), 단계 함수 분할, 대기·상태 갱신·통로
-// 지정·통로 밖 접점, checkPathValidity의 다시 놓기. 값은 UE 식으로 손계산한다.
+// 지정·통로 밖 접점, checkPathValidity의 다시 놓기. 값은 UE 식으로 손계산한다. Rocks.patch 6의
+// 다시 묶기와 칸 바꿔 쓰기 취소(NV7b2b2b)도 여기서 본다.
+#include "../Private/NavDetourFilter.h"
+#include "../Private/NavFilterCosts.h"
 #include "NavCrowdTestSupport.h"
 #include "NavTestGeometry.h"
 
@@ -949,6 +952,144 @@ TEST(NavCrowdPatch_AgentWithoutTargetSkipsLocationCheck) {
     CHECK(crowd.getAgent(indices[0])->state == DT_CROWDAGENT_STATE_WALKING);
     CHECK(crowd.getAgent(indices[1])->state == DT_CROWDAGENT_STATE_WALKING);
     CHECK(crowd.getAgent(indices[2])->state == DT_CROWDAGENT_STATE_INVALID);
+}
+
+TEST(NavCrowdPatch_RebindRequeuesSearch) {
+    // rebindNavMesh(7.6절 NV7b2b2b — Rocks.patch 6): 찾는 중 agent는 대기로 되돌아가 새 navmesh로
+    // 다시 찾고(대기열 handle은 되돌리지 않는다), VALID agent는 그대로다. 같은 배치로 지은 다른
+    // navmesh는 다각형 ref가 같다(자리 키우기가 salt를 옮기는 것과 같은 조건).
+    const NavMesh navMesh = Corridor(LongLength, LongTileSize);
+    const NavMesh grown = Corridor(LongLength, LongTileSize);
+    REQUIRE(navMesh.IsValid() && grown.IsValid());
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    const NavMesh::State* grownState = NavMeshInternal::StateOf(grown);
+    REQUIRE(state != nullptr && grownState != nullptr);
+
+    // init 전 crowd는 다시 묶지 못한다.
+    const CrowdHolder unready;
+    REQUIRE(unready.crowd != nullptr);
+    CHECK(!unready.crowd->rebindNavMesh(grownState->mesh));
+
+    const CrowdHolder holder;
+    REQUIRE(holder.crowd != nullptr);
+    dtCrowd& crowd = *holder.crowd;
+    REQUIRE(crowd.init(MaxAgents, AgentRadius, state->mesh));
+    const dtPathQueue* queue = crowd.getPathQueue();
+    const int searching = AddScaledAgent(crowd, *state, Vec3d(StartX, LaneY, 0.0),
+                                         Vec3d(LongTargetX, LaneY, 0.0), 0, LowHeuristicScale);
+    const int settled =
+        AddMovingAgent(crowd, *state, Vec3d(StartX, LaneY + SideOffset, 0.0),
+                       Vec3d(StartX + LongTileSize * 2.0, LaneY + SideOffset, 0.0), 0);
+    REQUIRE(searching >= 0 && settled >= 0);
+    REQUIRE(crowd.cacheActiveAgents() == 2);
+    crowd.updateStepPaths(StepSeconds, nullptr);
+    const dtCrowdAgent* agent = crowd.getAgent(searching);
+    const dtCrowdAgent* valid = crowd.getAgent(settled);
+    REQUIRE(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH);
+    REQUIRE(valid->targetState == DT_CROWDAGENT_TARGET_VALID);
+    const dtPathQueueRef first = agent->targetPathqRef;
+    REQUIRE(dtStatusInProgress(queue->getRequestStatus(first)));
+    const int validCount = valid->corridor.getPathCount();
+    dtPolyRef validPath[CorridorCapacity];
+    memcpy(validPath, valid->corridor.getPath(), sizeof(dtPolyRef) * validCount);
+
+    // null navmesh는 거짓이고 아무것도 바꾸지 않는다.
+    CHECK(!crowd.rebindNavMesh(nullptr));
+    CHECK(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH);
+    CHECK(agent->targetPathqRef == first);
+    CHECK(dtStatusInProgress(queue->getRequestStatus(first)));
+    CHECK(crowd.getNavMeshQuery()->getAttachedNavMesh() == state->mesh);
+
+    REQUIRE(crowd.rebindNavMesh(grownState->mesh));
+    CHECK(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_QUEUE);
+    CHECK(agent->targetPathqRef == DT_PATHQ_INVALID);
+    CHECK(dtStatusFailed(queue->getRequestStatus(first)));
+    CHECK(crowd.getNavMeshQuery()->getAttachedNavMesh() == grownState->mesh);
+    CHECK(queue->getNavQuery()->getAttachedNavMesh() == grownState->mesh);
+    CHECK(valid->targetState == DT_CROWDAGENT_TARGET_VALID);
+    CHECK(valid->corridor.getPathCount() == validCount);
+    CHECK(memcmp(valid->corridor.getPath(), validPath, sizeof(dtPolyRef) * validCount) == 0);
+
+    // 다음 update가 다시 줄 세운다(새 handle — 낡은 ref와 겹치지 않는다).
+    REQUIRE(crowd.cacheActiveAgents() == 2);
+    crowd.updateStepPaths(StepSeconds, nullptr);
+    REQUIRE(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH);
+    const dtPathQueueRef second = agent->targetPathqRef;
+    // handle은 계속 오른다(rebind가 되돌리면 1부터 다시 줘 낡은 ref와 겹칠 수 있다).
+    CHECK(second > first);
+    CHECK(dtStatusInProgress(queue->getRequestStatus(second)));
+    REQUIRE(PlanUpdates(crowd, searching) > 0);
+    CHECK(!agent->partial);
+    CHECK(agent->corridor.getLastPoly() == agent->targetRef);
+}
+
+TEST(NavCrowdPatch_ReusedOwnSlotCancelsQueuedSearch) {
+    // 관리자 칸 바꿔 쓰기 차례(7.6절 NV7b2b1 — releaseFilter → 같은 사본에 새 비용 →
+    // updateAgentFilter) 는 혼자 쓰던 칸을 같은 번호로 다시 받고, 옛 비용으로 찾던 대기열 요청을
+    // 취소해 새 비용으로 다시 찾는다(7.6절 NV7b2b2b).
+    GateAreas areas;
+    REQUIRE(areas.ready);
+    NavMesh navMesh = GateCorridor(areas.table);
+    REQUIRE(navMesh.IsValid());
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    REQUIRE(state != nullptr);
+    // 칸 사본은 crowd보다 오래 산다(먼저 선언). 옛 비용은 Gate 진입·이동 비용이 기본 area와 같다
+    // (Gate를 가로지른다), 새 비용은 Gate를 지나지 않는다.
+    navigation::NavFilterCosts open = state->filter.Costs();
+    open.SetTravelCost(nav_crowd_test_support::Gate, 1.0f);
+    open.SetEnteringCost(nav_crowd_test_support::Gate, 0.0f);
+    navigation::NavFilterCosts closed = state->filter.Costs();
+    closed.Exclude(nav_crowd_test_support::Gate);
+    navigation::NavDetourFilter slotCopy;
+    slotCopy.Assign(open);
+    const CrowdHolder holder;
+    REQUIRE(holder.crowd != nullptr);
+    dtCrowd& crowd = *holder.crowd;
+    REQUIRE(crowd.init(MaxAgents, AgentRadius, state->mesh));
+    dtPolyRef startRef = 0;
+    dtPolyRef targetRef = 0;
+    float start[3];
+    float target[3];
+    REQUIRE(Project(crowd, *state, slotCopy, Vec3d(StartX, LaneY, 0.0), &startRef, start));
+    REQUIRE(Project(crowd, *state, slotCopy, Vec3d(LongTargetX, LaneY, 0.0), &targetRef, target));
+    const dtCrowdAgentParams params = AgentParams(0);
+    // 작은 배율이라 검색마다 대기열이 여러 update에 걸친다(Gate가 싸면 기본 배율은 첫 update에
+    // 끝난다).
+    const int index = crowd.addAgent(start, &params, &slotCopy, LowHeuristicScale);
+    REQUIRE(index >= 0);
+    const int slot = crowd.getAgent(index)->params.queryFilterType;
+    REQUIRE(crowd.getFilter(slot) == &slotCopy);
+    REQUIRE(crowd.requestMoveTarget(index, targetRef, target));
+    const dtPathQueue* queue = crowd.getPathQueue();
+    REQUIRE(crowd.cacheActiveAgents() == 1);
+    crowd.updateStepPaths(StepSeconds, nullptr);
+    const dtCrowdAgent* agent = crowd.getAgent(index);
+    REQUIRE(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH);
+    const dtPathQueueRef first = agent->targetPathqRef;
+    REQUIRE(dtStatusInProgress(queue->getRequestStatus(first)));
+
+    // 옛 비용으로 끝까지 찾으면 Gate를 가로지른다(대조 — 같은 crowd 다른 agent 없이 앞 단계로
+    // 본다).
+    REQUIRE(PlanUpdates(crowd, index) > 0);
+    REQUIRE(CrossesGate(*state, agent->corridor.getPath(), agent->corridor.getPathCount()));
+    REQUIRE(crowd.requestMoveTarget(index, targetRef, target));
+    REQUIRE(crowd.cacheActiveAgents() == 1);
+    crowd.updateStepPaths(StepSeconds, nullptr);
+    REQUIRE(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH);
+    const dtPathQueueRef second = agent->targetPathqRef;
+    REQUIRE(dtStatusInProgress(queue->getRequestStatus(second)));
+
+    crowd.releaseFilter(slot);
+    slotCopy.Assign(closed);
+    REQUIRE(crowd.updateAgentFilter(index, &slotCopy, LowHeuristicScale));
+    CHECK(agent->params.queryFilterType == slot);
+    CHECK(crowd.getFilter(slot) == &slotCopy);
+    CHECK(agent->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_QUEUE);
+    CHECK(agent->targetPathqRef == DT_PATHQ_INVALID);
+    CHECK(dtStatusFailed(queue->getRequestStatus(second)));
+    REQUIRE(PlanUpdates(crowd, index) > 0);
+    CHECK(agent->corridor.getLastPoly() == agent->targetRef);
+    CHECK(!CrossesGate(*state, agent->corridor.getPath(), agent->corridor.getPathCount()));
 }
 
 } // namespace rocks::test::nav_crowd_patch_tests_file

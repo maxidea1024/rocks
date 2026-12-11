@@ -326,6 +326,16 @@ public:
     // 캐시한 경계다(월드 Transform이 바뀌면 다음 호출에서 CalcBounds로 다시 계산한다).
     const ComponentBounds& Bounds() const noexcept;
 
+    // 경계 원기둥이다(UE CalcBoundingCylinder — SceneComponent.cpp:1679): 반경 = Bounds() 상자 XY
+    // 반 크기의 길이, 반 높이 = Z 반 크기(cm). CapsuleComponent가 재정의한다. Actor 충돌
+    // 원기둥(Actor::SimpleCollisionCylinder — Docs/Design/EngineRuntime 39.2절)이 쓴다.
+    virtual void CalcBoundingCylinder(double& radius, double& halfHeight) const noexcept;
+
+    // 충돌이 켜져 있는지다(UE IsCollisionEnabled — 기반은 거짓, PrimitiveComponent가 재정의).
+    virtual bool IsCollisionEnabled() const noexcept {
+        return false;
+    }
+
     // 월드 Transform에서 경계를 계산한다(UE CalcBounds). 기본은 위치의 점(extent·반지름 0).
     virtual ComponentBounds CalcBounds(const Transform& world) const noexcept;
 

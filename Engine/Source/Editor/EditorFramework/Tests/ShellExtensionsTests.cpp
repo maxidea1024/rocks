@@ -676,6 +676,65 @@ TEST(ShellExtensions_AssetPickerFactory) {
     CHECK(!gone && gone.Error() == ErrorCode::NotFound);
 }
 
+// Reference Viewer 열기 연결이다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.14절 4·5): 없으면
+// ShowReferences NotFound, 빈 함수 InvalidArgument, 하나만(AlreadyExists), 빈 목록
+// InvalidArgument(함수를 부르지 않는다), 함수 오류는 그대로다. 셸 연결(ShellAssetBrowsing)은 확장
+// 등록부를 받기 전 NotFound이고 받으면 같은 함수로 간다. 토큰을 놓으면 빠진다.
+TEST(ShellExtensions_ReferenceViewer) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    uint32 shown = 0;
+    usize seen = 0;
+    bool refuse = false;
+    const auto makeExtension = [&shown, &seen, &refuse]() noexcept {
+        return editor::ReferenceViewerExtension{
+            .show = editor::ReferenceViewerShow::CreateLambda(
+                [&shown, &seen, &refuse](Span<const AssetId> assets) noexcept {
+                    ++shown;
+                    seen = assets.Size();
+                    return refuse ? Result<void>::Failure(ErrorCode::NotReady)
+                                  : Result<void>::Success();
+                }),
+            .lease = {}};
+    };
+
+    const AssetId assets[] = {AssetId{Guid{1, 2}}, AssetId{Guid{3, 4}}};
+    CHECK(!extensions.HasReferenceViewer());
+    auto missing = extensions.ShowReferences(assets);
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+    auto unbound = extensions.RegisterReferenceViewer({});
+    CHECK(!unbound && unbound.Error() == ErrorCode::InvalidArgument);
+
+    auto token = extensions.RegisterReferenceViewer(makeExtension());
+    REQUIRE(token);
+    CHECK(extensions.HasReferenceViewer());
+    auto second = extensions.RegisterReferenceViewer(makeExtension());
+    CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
+
+    CHECK(extensions.ShowReferences(assets).IsOk() && shown == 1 && seen == 2);
+    auto empty = extensions.ShowReferences({});
+    CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument && shown == 1);
+    refuse = true;
+    auto refused = extensions.ShowReferences(assets);
+    CHECK(!refused && refused.Error() == ErrorCode::NotReady && shown == 2);
+    refuse = false;
+
+    // 셸 연결: 확장 등록부를 받기 전에는 없다.
+    editor::ShellAssetBrowsing browsing(allocator);
+    CHECK(!browsing.CanShowReferences());
+    auto unset = browsing.ShowReferences(assets);
+    CHECK(!unset && unset.Error() == ErrorCode::NotFound);
+    browsing.SetPickerSource(&extensions, {.allocator = &allocator});
+    CHECK(browsing.CanShowReferences());
+    const AssetId one[] = {assets[0]};
+    CHECK(browsing.ShowReferences(one).IsOk() && shown == 3 && seen == 1);
+
+    token.Value().Reset();
+    CHECK(!extensions.HasReferenceViewer() && !browsing.CanShowReferences());
+    auto gone = extensions.ShowReferences(assets);
+    CHECK(!gone && gone.Error() == ErrorCode::NotFound && shown == 3);
+}
+
 // 서랍 연결이다(Docs/Design/RocksStrata 20.10절 STD163): drawer.id가 있는 확장은 Attach가 서랍
 // 자리에 달고(패널 id와 정보 그대로), 토큰을 놓으면 패널보다 먼저 떼고, Detach도 뗀다. 서랍 자리가
 // 거절하면 패널은 남는다. 단추 글자 없는 서랍은 등록 InvalidArgument다.

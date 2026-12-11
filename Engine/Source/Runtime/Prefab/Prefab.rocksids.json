@@ -157,6 +157,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabAsset::pathAliases",
+      "id": "f92efa4811fc4b37844815869dc54a2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabAsset::softReferences",
       "id": "62beb29d02a148eca185beb288b12780",
       "aliases": [],
@@ -262,6 +269,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabNodeAlias::toPath",
+      "id": "93def2d9d255449884261602a7e0e114",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabNodeInfo::kind",
       "id": "18a05335d9c94ed280559f68a6a6c396",
       "aliases": [],
@@ -327,6 +341,20 @@
       "kind": "field",
       "name": "rocks::PrefabOverrideSet::values",
       "id": "44f4e6c80e2e4c7eaab35986a859b064",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabPathAlias::from",
+      "id": "58605363fa894d74b7fb38c98ebe2ca3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabPathAlias::to",
+      "id": "ff2e044fd1854e9dae4259d6c9b36652",
       "aliases": [],
       "retired": false
     },
@@ -481,6 +509,13 @@
       "kind": "type",
       "name": "rocks::PrefabOverrideSet",
       "id": "107c3b37fae74455be6dfc98aee344bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabPathAlias",
+      "id": "675581b545e44364b2690aa4b4e74669",
       "aliases": [],
       "retired": false
     },

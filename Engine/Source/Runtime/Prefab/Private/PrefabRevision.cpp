@@ -33,6 +33,11 @@ constexpr uint8 AliasSection = 1;
 // contentRevision 중첩 배치 틀 칸 표지다(틀 있는 중첩 배치가 있을 때만 쓴다 — Docs/Design/Prefab/
 // 24-Pf7e3OneLevel.ko.md 16.33.2절 O2).
 constexpr uint8 EntityFrameSection = 2;
+// 접두 별칭 칸 표지다(24-Pf7e3OneLevel 16.33.12절 — 별칭이 있을 때만 틀 칸 뒤에 둔다).
+constexpr uint8 PathAliasSection = 3;
+// 노드 별칭 대상 경로 칸 표지다(25-Pf7e3c2Session 16.33.16절 S12 — 대상 경로가 빈 별칭만 있으면
+// 쓰지 않아 그 해시는 그대로다).
+constexpr uint8 AliasTargetSection = 4;
 
 void UpdateByte(ContentHasher& hasher, uint8 value) noexcept {
     hasher.Update(Span<const uint8>(&value, 1));
@@ -242,6 +247,35 @@ Result<ContentHash> ComputeContentRevision(NamePool* names, Span<const uint8> bo
 
             UpdateLittle<sizeof(uint32)>(hasher, static_cast<uint32>(index));
             UpdateGuids(hasher, nested.entityFrame.View());
+        }
+    }
+
+    if (!composition.pathAliases.IsEmpty()) {
+        UpdateByte(hasher, PathAliasSection);
+        UpdateLittle<sizeof(uint32)>(hasher, composition.pathAliases.Size());
+        for (const PrefabPathAlias& alias : composition.pathAliases) {
+            UpdateGuids(hasher, alias.from.View());
+            UpdateGuid(hasher, alias.to);
+        }
+    }
+
+    // 노드 별칭 대상 경로 칸은 (별칭 번호, toPath) 목록이다(대상 경로가 있는 별칭만).
+    uint32 targeted = 0;
+    for (const PrefabNodeAlias& alias : composition.aliases) {
+        targeted += alias.toPath.IsEmpty() ? 0 : 1;
+    }
+
+    if (targeted != 0) {
+        UpdateByte(hasher, AliasTargetSection);
+        UpdateLittle<sizeof(uint32)>(hasher, targeted);
+        for (usize index = 0; index < composition.aliases.Size(); ++index) {
+            const PrefabNodeAlias& alias = composition.aliases[index];
+            if (alias.toPath.IsEmpty()) {
+                continue;
+            }
+
+            UpdateLittle<sizeof(uint32)>(hasher, static_cast<uint32>(index));
+            UpdateGuids(hasher, alias.toPath.View());
         }
     }
 

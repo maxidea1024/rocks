@@ -196,7 +196,8 @@ bool IsEmptyPrefabAsset(const PrefabAsset& asset) noexcept {
     return asset.base.IsNull() && IsEmptyPrefabOverrideSet(asset.overrides) &&
            asset.objectCount == 0 && asset.body.IsEmpty() && asset.nodeInfo.IsEmpty() &&
            asset.bodyTypes.IsEmpty() && asset.bodySubobjects.IsEmpty() && asset.nested.IsEmpty() &&
-           asset.crossReferences.IsEmpty();
+           asset.crossReferences.IsEmpty() && asset.aliases.IsEmpty() &&
+           asset.pathAliases.IsEmpty();
 }
 
 Result<bool> IsEmptyPrefabPackage(EditorPackageSet& set, AssetId asset,

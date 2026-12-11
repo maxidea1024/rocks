@@ -117,6 +117,36 @@ Vec3d Pawn::InternalConsumeMovementInputVector() noexcept {
     return lastControlInputVector_;
 }
 
+// --- Pawn 눈 높이·경로 agent(Docs/Design/EngineRuntime 39.2절) ---
+
+Result<void> Pawn::SetBaseEyeHeight(float height) noexcept {
+    if (!math::IsFinite(height)) {
+        return InvalidMovementValue();
+    }
+
+    baseEyeHeight_ = height;
+    return Result<void>::Success();
+}
+
+Vec3d Pawn::PawnViewLocation() const noexcept {
+    // UE GetPawnViewLocation(Pawn.cpp:355).
+    return ActorLocation() + Vec3d(0.0, 0.0, EyeHeight());
+}
+
+Vec3d Pawn::NavAgentLocation() const noexcept {
+    // UE APawn::GetNavAgentLocation(Pawn.h:336).
+    return ActorLocation() - Vec3d(0.0, 0.0, EyeHeight());
+}
+
+void Pawn::MoveGoalReachTest(ObjectHandle movingActor, const Vec3d& moveOffset, Vec3d& goalOffset,
+                             double& goalRadius, double& goalHalfHeight) const noexcept {
+    // UE GetMoveGoalReachTest(Pawn.cpp:1203).
+    (void)movingActor;
+    (void)moveOffset;
+    goalOffset = Vec3d();
+    SimpleCollisionCylinder(goalRadius, goalHalfHeight);
+}
+
 // --- PawnMovementComponent ---
 
 PawnMovementComponent::PawnMovementComponent(Allocator& allocator) noexcept

@@ -245,7 +245,7 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
     // 서로 다른 노드로 풀린다.
     bool aliased = false;
     for (const OverridePlanLayer& layer : layers) {
-        aliased = aliased || !layer.archetype->Aliases().IsEmpty();
+        aliased = aliased || layer.archetype->HasAddressAliases();
     }
 
     if (aliased) {
@@ -271,7 +271,7 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
 
             Log::Error(LogPrefabOverride,
                        "Prefab override addresses {First} and {Second} resolve to one node through "
-                       "node aliases; entries of the second are not applied",
+                       "address aliases; entries of the second are not applied",
                        owners[node], index + 1);
             out.collided[index] = 1;
             out.nodes[index] = MissingNode;

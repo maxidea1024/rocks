@@ -167,8 +167,15 @@ protected:
     ROCKS_NATIVE() bool wantsPlayerState = false;
 
 private:
-    // Pawn을 바꾸고 Pawn Tick → Controller Tick 간선을 옮긴다(UE SetPawn·AddPawnTickDependency).
+    // Pawn을 바꾸고 Tick 간선을 옮긴다(UE SetPawn).
     void SetPawn(ObjectHandle pawn) noexcept;
+
+    // Pawn의 이동 컴포넌트 OnTick을 이 Controller OnTick 뒤로 하고, 이동 컴포넌트가 Tick하지 않거나
+    // 소유 Pawn보다 먼저 Tick하지 않으면 Pawn OnTick도 뒤로 한다(UE AddPawnTickDependency —
+    // Controller.cpp:495–517, Docs/Design/EngineRuntime 39.2절 ERD127).
+    void AddPawnTickDependency(ObjectHandle pawn) noexcept;
+    // 두 간선을 뗀다(UE RemovePawnTickDependency).
+    void RemovePawnTickDependency(ObjectHandle pawn) noexcept;
 
     ROCKS_NATIVE() ObjectHandle pawn_;
     ROCKS_NATIVE() ObjectHandle playerState_;

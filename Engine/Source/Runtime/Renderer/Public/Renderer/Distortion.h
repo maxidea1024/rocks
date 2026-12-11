@@ -68,9 +68,12 @@ ROCKS_RENDERER_API double DistortionDepthWeight(double sceneDepth, double pixelD
                                                 double depthBias) noexcept;
 
 // 분리 반투명(28.4.1절 RS5c2 — UE r.Translucency.StandardSeparated)을 쓰는지 정한다: 설정이 켜져
-// 있고, view에 굴절 batch가 있고, 표본 수가 1일 때다(UE bAllowStandardTranslucencySeparated도
-// MSAA 1표본만). 아니면 반투명은 SceneColor에 바로 그리고 굴절이 그 결과를 휜다(28.4절).
-ROCKS_RENDERER_API bool StandardTranslucencySeparated(bool enabled, bool hasDistortion,
+// 있고, view가 반투명 분리를 허용하고(28.4.2절 RS5c3 — render.translucency.separate가 켜져 있고
+// capture face view가 아님, 거짓이면 UE AllTranslucency 한 묶음), view에 굴절 batch가 있고, 표본
+// 수가 1일 때다(UE bAllowStandardTranslucencySeparated도 MSAA 1표본만). 아니면 반투명은
+// SceneColor에 바로 그리고 굴절이 그 결과를 휜다(28.4절).
+ROCKS_RENDERER_API bool StandardTranslucencySeparated(bool enabled, bool separationAllowed,
+                                                      bool hasDistortion,
                                                       uint32 sampleCount) noexcept;
 
 // 분리 반투명 누적 값이다: 분리 색 C(clear 0), 배경 가시도 a(clear 1), Modulate 투과 T(clear 1).

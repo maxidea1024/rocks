@@ -33,6 +33,10 @@ constexpr uint32 MaxAngularMips = 32;
 // Angular texel 하나는 원본 여러 texel을 읽는다 — 행 batch 계획에 쓰는 texel당 비용 배수다(결과와
 // 무관).
 constexpr uint64 AngularTexelCost = 64;
+// 위도·경도 변환의 texel당 비용 배수(결정적 atan2·acos와 bilinear 네 texel — 결과와 무관)와 UE
+// ComputeLongLatCubemapExtents의 최소 면 크기다.
+constexpr uint64 LongLatTexelCost = 16;
+constexpr uint32 LongLatMinExtent = 32;
 
 // UE FVector(double)다.
 struct Direction {
@@ -266,6 +270,75 @@ void AngularRows(void* context, uint64 begin, uint64 end) noexcept {
     }
 }
 
+// value 이하의 가장 큰 2의 거듭제곱이다(UE 1U << FloorLog2(value) — value 0이면 1).
+uint64 FloorPowerOfTwo(uint64 value) noexcept {
+    uint64 power = 1;
+    while (power <= value / 2) {
+        power <<= 1;
+    }
+
+    return power;
+}
+
+// UE FImageViewLongLat::LookupFiltered(x ∈ [0, 가로], y ∈ [0, 세로] — UE는 열린 구간을
+// checkSlow로만 본다): 정수 칸은 잘라 내림, X 다음 칸은 감싸고 Y 다음 칸은 자른다. 정수 칸이
+// 가로·세로와 같아지는 경계(방향이 정확히 경도 끝·−Z 극)는 배열 밖을 읽지 않게 X는 0으로 감싸고 Y는
+// 마지막 행으로 자른다. 보간은 UE Bilerp 순서(S0 = V00 + fx·(V10 − V00), S1 = V01 + fx·(V11 − V01),
+// S0 + fy·(S1 − S0))다.
+void LongLatLookup(const Level& source, float x, float y, float* out) noexcept {
+    const uint32 width = source.width;
+    const uint32 height = source.height;
+    uint32 x0 = static_cast<uint32>(static_cast<int32>(x));
+    uint32 y0 = static_cast<uint32>(static_cast<int32>(y));
+    const float fracX = x - static_cast<float>(static_cast<int32>(x));
+    const float fracY = y - static_cast<float>(static_cast<int32>(y));
+    x0 = x0 >= width ? 0 : x0;
+    y0 = y0 >= height ? height - 1 : y0;
+    const uint32 x1 = x0 + 1 >= width ? 0 : x0 + 1;
+    const uint32 y1 = y0 + 1 >= height ? height - 1 : y0 + 1;
+    const float* v00 = source.At(0, 0, y0, x0);
+    const float* v10 = source.At(0, 0, y0, x1);
+    const float* v01 = source.At(0, 0, y1, x0);
+    const float* v11 = source.At(0, 0, y1, x1);
+    for (uint32 channel = 0; channel < Channels; ++channel) {
+        const float s0 = v00[channel] + fracX * (v10[channel] - v00[channel]);
+        const float s1 = v01[channel] + fracX * (v11[channel] - v01[channel]);
+        out[channel] = s0 + fracY * (s1 - s0);
+    }
+}
+
+// 위도·경도 변환의 (면, 행) 작업이다.
+struct LongLatJob {
+    const Level* source;
+    Level* dest;
+    float invExtent;
+};
+
+void LongLatRows(void* context, uint64 begin, uint64 end) noexcept {
+    const LongLatJob& job = *static_cast<const LongLatJob*>(context);
+    const uint32 extent = job.dest->width;
+    // UE LookupLongLatDouble: double로 계산하고(π는 UE PI float 상수를 넓힌 값, 크기는 float로 바꾼
+    // 뒤 넓힌 값) float로 저장한다.
+    const double pi = static_cast<double>(Pi);
+    const double width = static_cast<double>(static_cast<float>(job.source->width));
+    const double height = static_cast<double>(static_cast<float>(job.source->height));
+    for (uint64 row = begin; row < end; ++row) {
+        const uint32 face = static_cast<uint32>(row / extent);
+        const uint32 y = static_cast<uint32>(row % extent);
+        for (uint32 x = 0; x < extent; ++x) {
+            const Direction world = SideToWorld(face, SideDirection(x, y, job.invExtent));
+            // 정규화 반올림이 |y|를 1 너머로 밀면 acos가 NaN이다(UE도 같은 NaN — 면 크기가 2의
+            // 거듭제곱이라 texel 중심이 축 위에 오지 않아 실제로는 생기지 않는다). 칸 계산이 정의된
+            // 값이도록 [−1, 1]로 자른다.
+            const double up = world.y > 1.0 ? 1.0 : world.y < -1.0 ? -1.0 : world.y;
+            const float lookupX = static_cast<float>(
+                (1.0 + deterministic::Atan2(world.x, -world.z) / pi) / 2.0 * width);
+            const float lookupY = static_cast<float>(deterministic::Acos(up) / pi * height);
+            LongLatLookup(*job.source, lookupX, lookupY, job.dest->At(face, 0, y, x));
+        }
+    }
+}
+
 // UE GenerateAngularFilteredMips 평균 사슬: ((a + b) + c + d) × 0.25(FLinearColor 연산 순서).
 Result<void> AverageHalf(Allocator& allocator, const Level& base, Level& out) noexcept {
     const uint32 extent = base.width >> 1 > 1 ? base.width >> 1 : 1;
@@ -390,6 +463,39 @@ Result<void> GenerateAngularMips(Allocator& allocator, Array<Level>& chain, uint
         extent = extent >> 1 > 1 ? extent >> 1 : 1;
     }
 
+    return Result<void>::Success();
+}
+
+uint32 LongLatCubeExtent(uint32 sizeX, uint64 maximum) noexcept {
+    const uint64 limit = maximum == 0 ? NumericLimits<uint32>::Max() : maximum;
+    const uint64 extent = FloorPowerOfTwo(sizeX / 2);
+    if (extent <= LongLatMinExtent || limit <= LongLatMinExtent) {
+        return LongLatMinExtent;
+    }
+
+    return static_cast<uint32>(extent > limit ? FloorPowerOfTwo(limit) : extent);
+}
+
+Result<void> LongLatToCube(Allocator& allocator, const Level& source, uint32 extent, Level& out,
+                           const TextureBuildExecution& execution) noexcept {
+    if (source.width == 0 || source.height == 0 || source.depth != 1 || source.layers != 1 ||
+        extent == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Level dest(allocator);
+    if (auto allocated = dest.Allocate(extent, extent, 1, CubeFaces); !allocated) {
+        return allocated;
+    }
+
+    LongLatJob job{&source, &dest, 1.0f / static_cast<float>(extent)};
+    const build_mips::RowPlan plan =
+        build_mips::PlanRows(uint64{CubeFaces} * extent, uint64{extent} * LongLatTexelCost);
+    if (auto ran = build_mips::RunRows(execution, plan, &job, &LongLatRows); !ran) {
+        return ran;
+    }
+
+    out = rocks::Move(dest);
     return Result<void>::Success();
 }
 

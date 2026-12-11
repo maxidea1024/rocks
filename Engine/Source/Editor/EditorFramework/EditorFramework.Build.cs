@@ -25,10 +25,12 @@ public sealed class EditorFramework : EngineModuleRules
     // translator (section 23 STD50 and STD51). LevelAssets: the shell registers the level opener for the level asset type (section 24).
     // Progress: the shell reads task progress snapshots for the status bar and failure notifications (section 28).
     // Projects and DesktopDialogs: the recent project list, project switching and the Browse file dialog (section 30.4 item 8, ST7c).
+    // SparksDictionaryExport, Tags and InputActions: the shell builds the tag and input action dictionaries from the Config sources and writes the
+    // Sparks literal dictionary (section 34).
     protected override string[] PrivateDependencies =>
         [
             "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "EditorBackend", "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets", "Progress",
-            "Projects", "DesktopDialogs",
+            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions",
         ];
 }

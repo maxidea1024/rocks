@@ -80,6 +80,51 @@ void Character::UpdateNavigationRelevance() noexcept {
                                             });
 }
 
+double Character::CrouchedEyeHeight() const noexcept {
+    if (characterMovement.Handle().IsNull() || !HasWorld()) {
+        return static_cast<double>(BaseEyeHeight());
+    }
+
+    auto height = GetWorld().With<CharacterMovementComponent>(
+        characterMovement.Handle(), [](CharacterMovementComponent& movement) noexcept {
+            return movement.Settings().crouchedHalfHeight * CrouchedEyeHeightRatio;
+        });
+    return height ? height.Value() : static_cast<double>(BaseEyeHeight());
+}
+
+double Character::EyeHeight() const noexcept {
+    return IsCrouched() ? CrouchedEyeHeight() : Pawn::EyeHeight();
+}
+
+Vec3d Character::NavAgentLocation() const noexcept {
+    // UE GetNavAgentLocation(Character.cpp:1337).
+    if (!HasWorld()) {
+        return Pawn::NavAgentLocation();
+    }
+
+    World& world = GetWorld();
+    if (!characterMovement.Handle().IsNull()) {
+        auto feet = world.With<CharacterMovementComponent>(
+            characterMovement.Handle(),
+            [](CharacterMovementComponent& movement) noexcept { return movement.FeetLocation(); });
+        if (feet && feet.Value().HasValue()) {
+            return feet.Value().Value();
+        }
+    }
+
+    if (!capsuleComponent.Handle().IsNull()) {
+        auto bottom = world.With<CapsuleComponent>(
+            capsuleComponent.Handle(), [](CapsuleComponent& capsule) noexcept {
+                return static_cast<double>(capsule.ScaledCapsuleHalfHeight());
+            });
+        if (bottom) {
+            return ActorLocation() - Vec3d(0.0, 0.0, bottom.Value());
+        }
+    }
+
+    return Pawn::NavAgentLocation();
+}
+
 Result<void> Character::SetJumpMaxHoldTime(double seconds) noexcept {
     if (!math::IsFinite(seconds) || seconds < 0.0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

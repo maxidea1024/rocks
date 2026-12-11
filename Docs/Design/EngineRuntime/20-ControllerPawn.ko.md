@@ -68,7 +68,7 @@
 
 ### 20.7 AiController(최소)
 
-`AiController : Controller`. `wantsPlayerState`(기본 거짓), Possess·UnPossess hook만. brain·path following·perception은 CR39·CM16이다.
+`AiController : Controller`. `wantsPlayerState`(기본 거짓), Possess·UnPossess hook만. focus·control rotation·brain·경로 추종·이동 요청은 [39장](39-AiController.ko.md)(CR39), perception은 CR31·CM16이다.
 
 ### 20.8 S12 구현 계약
 

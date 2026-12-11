@@ -4,6 +4,7 @@
 #include <AssetRuntime/Package.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Hash/ContentHash.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SharedPtr.h>
@@ -46,7 +47,7 @@ struct PrefabArchetypeInput {
     explicit PrefabArchetypeInput(Allocator& allocator) noexcept
         : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           overrides(allocator), nested(allocator), crossReferences(allocator), aliases(allocator),
-          layered(allocator) {
+          pathAliases(allocator), layered(allocator) {
     }
 
     AssetId asset{};
@@ -66,6 +67,9 @@ struct PrefabArchetypeInput {
     // 본문 주소 별칭이다(PrefabAsset::aliases — 구성 칸이 아니다: 본문만 있는 해석도 싣는다,
     // Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절).
     Array<PrefabNodeAlias> aliases;
+    // 접두 별칭이다(PrefabAsset::pathAliases — 24-Pf7e3OneLevel 16.33.12·16.33.13절 — 구성 칸이
+    // 아니다: 대상 중첩을 뒤에 완전히 풀었으면 본문 노드 별칭으로 이어진다).
+    Array<PrefabPathAlias> pathAliases;
     // 층 원형 표다(MakePrefabLayeredArchetype만 채운다 — 펼치기가 원형 LayeredNested()로 옮긴다.
     // 패키지에서 복사한 입력은 늘 빈다).
     Array<PrefabLayeredNested> layered;
@@ -114,6 +118,19 @@ struct PrefabArchetypeAlias {
 
     PrefabNodeAddress from;
     uint32 node = 0;
+};
+
+// 펼친 원형의 접두 별칭 하나다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.12·16.33.13절):
+// 요청 경로의 앞부분이 from이면 그 부분을 to(from보다 짧다)로 바꾼다. 본문 층은 asset 별칭((from,
+// [to])), 접두 S인 층은 층 원형 별칭을 (S ++ from, S ++ to)로 올린 것이다. to는 원형 경로 행이거나
+// 남은 노드 별칭·접두 별칭 from의 앞부분이다(대상 중첩을 뒤에 풀어도 사슬이 이어진다).
+struct PrefabArchetypePathAlias {
+    explicit PrefabArchetypePathAlias(Allocator& allocator) noexcept
+        : from(allocator), to(allocator) {
+    }
+
+    Array<Guid> from;
+    Array<Guid> to;
 };
 
 // input(구성 칸 없는 평범한 prefab — HasPrefabComposition 거짓)을 해석된 원형으로 만든다(11.5절):
@@ -297,6 +314,18 @@ public:
         return aliases_.View();
     }
 
+    // 펼친 접두 별칭이다(from 순서는 정하지 않는다). 사슬이 끊긴 별칭(to가 경로 행도, 남은 노드
+    // 별칭·접두 별칭 from의 앞부분도 아님 — 층 집합이 대상 중첩을 지움)은 없다(16.33.13절).
+    Span<const PrefabArchetypePathAlias> PathAliases() const noexcept {
+        return pathAliases_.View();
+    }
+
+    // 옛 주소가 다른 노드로 풀릴 수 있는가다(노드 별칭이나 접두 별칭이 하나라도 있음). 아니면 모든
+    // 주소가 정규 주소라 정규화(CanonicalizePrefabOverrideSet)·한 노드 충돌 검사를 건너뛰어도 된다.
+    bool HasAddressAliases() const noexcept {
+        return !aliases_.IsEmpty() || !pathAliases_.IsEmpty();
+    }
+
     // 노드 node의 정규 주소(경로 표 경로, NodeGuid)를 out에 쓴다(out은 들어올 때 비운다). node는
     // NodeCount() 미만이어야 한다(계약 위반은 fatal). 오류: 할당 실패.
     //
@@ -311,14 +340,36 @@ public:
 
     // 주소(경로, NodeGuid)까지 같은 노드의 번호다(색인 키는 주소 Entity — 15.4절). 정상 주소가
     // 없고 경로가 비지 않았으면 주소 별칭(Aliases())을 본다 — 별칭 from이 요청과 같을 때만 그
-    // 노드다 (Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절). 오류: 없는 주소 NotFound(경로가
-    // MaxPrefabNestingDepth보다 길어도 NotFound).
+    // 노드다 (Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절). 그래도 없으면 접두
+    // 별칭(PathAliases())에서 경로 앞부분과 같은 가장 긴 from을 그 대상 경로로 바꾸고 처음부터 다시
+    // 찾는다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.12절 — 바꿀 때마다 경로가 줄어 경로
+    // 길이만큼 돌면 끝난다, 할당 없음). 오류: 없는 주소 NotFound(경로가 MaxPrefabNestingDepth보다
+    // 길어도 NotFound).
     Result<uint32> FindNode(const PrefabNodeAddress& address) const noexcept;
 
     // 주소 (path, node)의 노드 번호다(위와 같다 — 경로 일부를 떼어 층 안 주소로 찾는 쪽이 쓴다).
     Result<uint32> FindNode(Span<const Guid> path, const Guid& node) const noexcept;
 
+    // path 앞부분과 같은 from 가운데 가장 긴 접두 별칭이다(없으면 null — 16.33.12절). 표지 옮기기와
+    // 별칭 넓히기가 쓴다.
+    const PrefabArchetypePathAlias* FindPathAlias(Span<const Guid> path) const noexcept;
+
+    // to가 정확히 to인 첫 접두 별칭 번호다(PathAliases() 번호 — 없으면 AliasChainEnd). 다음 번호는
+    // NextPathAliasTo다. 옛 경로 넓히기(VisitPrefabAliasSources)가 경로 앞부분마다 찾는다.
+    //
+    // 사용 예:
+    //   for (uint32 at = archetype.FirstPathAliasTo(prefix); at != PrefabArchetype::AliasChainEnd;
+    //        at = archetype.NextPathAliasTo(at)) { ... archetype.PathAliases()[at] ... }
+    uint32 FirstPathAliasTo(Span<const Guid> to) const noexcept;
+
+    // 같은 to의 다음 접두 별칭 번호다(끝은 AliasChainEnd). alias는 PathAliases() 번호여야 한다(계약
+    // 위반은 fatal).
+    uint32 NextPathAliasTo(uint32 alias) const noexcept;
+
 private:
+    // 정상 색인과 노드 별칭만 본다(FindNode의 한 바퀴).
+    Result<uint32> FindNodeDirect(Span<const Guid> path, const Guid& node) const noexcept;
+
     friend struct detail::PrefabArchetypeAccess;
 
     AssetId asset_{};
@@ -344,6 +395,16 @@ private:
     Array<PrefabArchetypeAlias> aliases_;
     HashMap<Guid, uint32> aliasIndex_;
     Array<uint32> aliasNext_;
+    // 펼친 접두 별칭과 그 색인(from 경로 열쇠 → 첫 번호, 같은 열쇠의 다음 번호 pathAliasNext_),
+    // 대상 색인(to 경로 열쇠 → 첫 번호, 다음 번호 pathAliasTargetNext_), from 머리 집합(빗나간
+    // 찾기를 해시 한 번으로 끝낸다)과 가장 긴 from 길이다.
+    Array<PrefabArchetypePathAlias> pathAliases_;
+    HashMap<Guid, uint32> pathAliasIndex_;
+    Array<uint32> pathAliasNext_;
+    HashMap<Guid, uint32> pathAliasTargetIndex_;
+    Array<uint32> pathAliasTargetNext_;
+    HashSet<Guid> pathAliasHeads_;
+    usize pathAliasLongest_ = 0;
     Array<uint32> roots_;
     Array<PrefabArchetypeIssue> issues_;
     Array<PrefabLayeredNested> layered_;
