@@ -452,6 +452,45 @@ struct alignas(16) SubsurfaceTileParameters {
     GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>> tileDispatch;
 };
 
+// 화면 공간 산란 setup·분리형 CS 둘의 dispatch별 상수다(96 byte, Renderer 32.8.4절 RS9b3b —
+// 셰이더는 SubsurfaceSeparable.<멤버>). Renderer SubsurfaceSeparableGpu가 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceSeparable", RootConstants)
+struct alignas(16) SubsurfaceSeparableConstants {
+    // 산란 viewport(min x·y, max x·y — 픽셀)다.
+    shader::ShaderInt4 outputRect;
+    // (1 ÷ 산란 extent x·y, 산란 extent x·y)다.
+    shader::ShaderFloat4 outputExtents;
+    // setup: (1 ÷ 장면 extent x·y, 장면 view 사각형 끝 bilinear UV x·y)다.
+    shader::ShaderFloat4 sceneExtents;
+    // 분리형: 입력(산란 텍스처) viewport bilinear UV(min x·y, max x·y — UE
+    // UVViewportBilinearMin·Max)다.
+    shader::ShaderFloat4 inputBilinear;
+    // 분리형: (방향 UV x·y, SSSScaleX, SSSScaleZ)다.
+    shader::ShaderFloat4 kernelStep;
+    // (목록 시작 원소 — 종류 × 타일 수, 표지 SubsurfaceSeparableFlag*, 커널 열 시작, 커널 표본
+    // 수)다.
+    shader::ShaderUint4 controls;
+};
+
+// 화면 공간 산란 setup·분리형 CS 둘의 자원이다(Renderer 32.8.4절 RS9b3b — 한 원문이라 구조체 하나,
+// CS마다 쓰는 멤버만 묶는다). setup은 장면 색·깊이·GBuffer B를 Load로 읽고, 분리형은
+// subsurfaceInput을 짝 샘플러(설정 filter의 bilinear·point, Border)로 읽고 GBuffer B·D·profile
+// atlas를 Load로 읽는다. 둘 다 타일 목록(tileList — RS9b3a 목록 버퍼)의 한 종류를 간접 dispatch로
+// 돌며 subsurfaceTarget에 쓴다(RGBA16Float).
+ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceSeparableResources")
+struct alignas(16) SubsurfaceSeparableParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
+    GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceInput;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> tileList;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        subsurfaceTarget;
+};
+
 // height fog pass 파라미터 구조체다(Renderer 28.2절 RS5a — 엔진 타입 HeightFogPixel). 깊이는 Load로
 // 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "HeightFog")

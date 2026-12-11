@@ -105,6 +105,11 @@ public:
     Result<void> RegisterLiteralProvider(const ScriptLiteralProvider& provider) noexcept;
     Result<void> RegisterLanguageFunction(const ScriptLanguageFunction& function) noexcept;
 
+    // 언어 이벤트 공급자를 더한다(20장 24.8절 c3-D3 — `InputAction.Started` 등 안정 ID 없는 Event
+    // 참조). 모듈을 더하기 전에 부른다. 실패: 모듈을 이미 더했으면 WrongContext(원인 로그), 그 밖은
+    // ScriptHost::AddLanguageEvent와 같다.
+    Result<void> RegisterLanguageEvent(const ScriptLanguageEvent& event) noexcept;
+
     // host 값 종류(InputAction 등)의 생존 질의를 둔다(20장 24.5절 c2-D2 — 그 종류의 리터럴 공급자와
     // 함께 등록한다). 모듈을 더하기 전에 부른다. 실패: 모듈을 이미 더했으면 WrongContext(원인
     // 로그), 그 밖은 ScriptHost::AddHostValueKind와 같다.

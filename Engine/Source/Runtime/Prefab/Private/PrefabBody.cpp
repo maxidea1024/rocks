@@ -462,7 +462,7 @@ struct EncodedNodes {
 };
 
 // SceneComponent attachParent 필드 ID다(행으로 되살리지 않는 맨 위 필드 — 14.8절과 같다).
-Guid AttachParentFieldId() noexcept {
+Guid FindAttachParentFieldId() noexcept {
     for (const FieldSchema& field : GeneratedType<SceneComponent>::Schema().fields) {
         const Span<const char> effective = field.toolName.IsEmpty() ? field.name : field.toolName;
         if (StringView(effective.Data(), effective.Size()) == "attachParent") {
@@ -473,14 +473,24 @@ Guid AttachParentFieldId() noexcept {
     platform::Fatal("Prefab body: reflected field missing from generated schema");
 }
 
-// 모은 위치 하나를 행으로 다시 쓸 수 있는지 본다(15.29.3절 4 — 펼치기 행 채우기가 같은 자리에
-// 같은 대상을 되쓸 수 있어야 한다). 할당 실패만 오류다.
-Result<NestedRejectReason>
-JudgeNestedReference(ObjectRegistry& objects, const ObjectAccessContext& access, ObjectHandle owner,
-                     const NestedReference& reference, Span<const PathStep> path,
-                     const PrefabCrossReference& row, const Guid& attachParent,
-                     Allocator& allocator) noexcept {
+// 생성 스키마는 바뀌지 않아 한 번만 찾는다(자리마다 부르는 행 판정이 쓴다).
+Guid AttachParentFieldId() noexcept {
+    static const Guid field = FindAttachParentFieldId();
+    return field;
+}
+
+// 자리 모양 판정이다(값 읽기 대조 전 — IsPrefabCrossReferenceSlot과 저장이 같이 쓴다): 맨 위
+// 필드가 attachParent면 Attachment, 경로가 풀리지 않거나 Transient·Required 필드를 지나거나 행
+// 자리 모양이 아니거나 weak 여부가 다르면 Slot이다. 할당 실패만 오류다.
+Result<NestedRejectReason> JudgeCrossReferenceShape(ObjectRegistry& objects,
+                                                    const ObjectAccessContext& access,
+                                                    ObjectHandle owner, Span<const PathStep> path,
+                                                    bool weak, const Guid& attachParent) noexcept {
     using Out = NestedRejectReason;
+    if (path.IsEmpty() || path.Size() > MaxPropertyPathSteps) {
+        return Result<Out>::Success(NestedRejectReason::Slot);
+    }
+
     if (path[0].fieldId == attachParent) {
         return Result<Out>::Success(NestedRejectReason::Attachment);
     }
@@ -500,12 +510,33 @@ JudgeNestedReference(ObjectRegistry& objects, const ObjectAccessContext& access,
         flags |= chain.fields[step]->flags;
     }
 
-    const ExpandRowSlot slot = ExpandClassifyRow(chain, row);
-    const bool weak = slot == ExpandRowSlot::Weak;
+    if (HasFlag(flags, FieldFlags::Required)) {
+        return Result<Out>::Success(NestedRejectReason::Required);
+    }
+
+    const ExpandRowSlot slot = ExpandClassifyPath(chain, path);
     if (HasFlag(flags, FieldFlags::Transient) || slot == ExpandRowSlot::Mismatch ||
-        weak != reference.weak) {
+        (slot == ExpandRowSlot::Weak) != weak) {
         return Result<Out>::Success(NestedRejectReason::Slot);
     }
+
+    return Result<Out>::Success(NestedRejectReason::None);
+}
+
+// 모은 위치 하나를 행으로 다시 쓸 수 있는지 본다(15.29.3절 4 — 펼치기 행 채우기가 같은 자리에
+// 같은 대상을 되쓸 수 있어야 한다). 할당 실패만 오류다.
+Result<NestedRejectReason>
+JudgeNestedReference(ObjectRegistry& objects, const ObjectAccessContext& access, ObjectHandle owner,
+                     const NestedReference& reference, Span<const PathStep> path,
+                     const Guid& attachParent, Allocator& allocator) noexcept {
+    using Out = NestedRejectReason;
+    auto shape =
+        JudgeCrossReferenceShape(objects, access, owner, path, reference.weak, attachParent);
+    if (!shape || shape.Value() != NestedRejectReason::None) {
+        return shape;
+    }
+
+    const bool weak = reference.weak;
 
     FieldValue value(allocator);
     if (auto read = PathRead(objects, access, owner, PropertyPath{path}, value); !read) {
@@ -576,7 +607,7 @@ Result<void> BuildNestedRows(Allocator& allocator, ObjectRegistry& objects,
 
         row.target.node = address->node;
         auto reason = JudgeNestedReference(objects, access, nodes[reference.objectIndex], reference,
-                                           path, row, attachParent, allocator);
+                                           path, attachParent, allocator);
         if (!reason) {
             return Result<void>::Failure(reason.Error());
         }
@@ -1128,6 +1159,18 @@ Result<void> ValidatePrefabNodeInfo(Allocator& allocator, Span<const uint8> body
 
     return FinishWithDiagnostic(ValidatePrefabNodeInfoImpl(allocator, body, nodeInfo, failure),
                                 failure);
+}
+
+Result<bool> IsPrefabCrossReferenceSlot(ObjectRegistry& objects, const ObjectAccessContext& access,
+                                        ObjectHandle owner, Span<const PathStep> path,
+                                        bool weak) noexcept {
+    auto shape =
+        JudgeCrossReferenceShape(objects, access, owner, path, weak, AttachParentFieldId());
+    if (!shape) {
+        return Result<bool>::Failure(shape.Error());
+    }
+
+    return Result<bool>::Success(shape.Value() == NestedRejectReason::None);
 }
 
 namespace {

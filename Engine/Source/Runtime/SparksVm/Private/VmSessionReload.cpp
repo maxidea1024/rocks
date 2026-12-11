@@ -1525,7 +1525,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
         deferEventRemovals_ = false;
         deferredRemovals_.Clear();
         for (const EventNotice& notice : reloadAdds_) {
-            host_->OnEventDisconnected(notice.publisher, notice.binding);
+            host_->OnEventDisconnected(notice.publisher, notice.subscriber, notice.binding);
         }
 
         reloadAdds_.Clear();
@@ -1549,7 +1549,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     // ---- 확정(실패 없음) ----
     deferEventRemovals_ = false;
     for (const EventNotice& notice : deferredRemovals_) {
-        host_->OnEventDisconnected(notice.publisher, notice.binding);
+        host_->OnEventDisconnected(notice.publisher, notice.subscriber, notice.binding);
     }
 
     deferredRemovals_.Clear();

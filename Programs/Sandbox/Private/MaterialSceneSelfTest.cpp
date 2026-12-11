@@ -7,6 +7,7 @@
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneShadingModels.h"
+#include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSubsurfaceTiles.h"
 #include "MaterialSceneTransmission.h"
 
@@ -3938,6 +3939,10 @@ bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
 
 // 산란 타일 분류 버퍼 수(표지·목록·개수·간접 인자 — 32.8.3절 RS9b3a)다.
 constexpr uint32 SubsurfaceTileBufferCount = 4;
+// 산란 setup·분리형 export(깊이·Setup·SubpassOne·SubpassTwo — 32.8.4절 RS9b3b) 수다.
+constexpr uint32 SubsurfaceSeparableTextureCount = 4;
+// View 상수 frameIndexMod8의 주기다(UE StateFrameIndexMod8 — Renderer RenderView).
+constexpr uint64 ViewFrameIndexModulus = 8;
 
 // 장면 G export 자리다.
 constexpr uint32 ShadingModelExportForward = 0;
@@ -3953,9 +3958,9 @@ constexpr uint32 ShadingModelExportCount = 8;
 
 // pass 순서 프레임 graph의 재합성 자리(32.6.13절 RS9b2b)를 읽는다: 재합성 pass 수, 바로 앞 pass가
 // Deferred 조명인가, 그 뒤에 sky atmosphere pass가 있고 그 뒤에 height fog pass가 있는가다.
-// 산란 타일 분류 pass 이름 앞부분이다(Renderer SubsurfaceTilesGpu —
-// Renderer.SubsurfaceTileMark·List).
-constexpr char SubsurfaceTilePassPrefix[] = "Renderer.SubsurfaceTile";
+// 산란 pass 이름 앞부분이다(Renderer SubsurfaceTilesGpu·SubsurfaceSeparableGpu — 타일 분류·clear·
+// setup·분리형, Renderer.SubsurfaceTileMark 등).
+constexpr char SubsurfaceTilePassPrefix[] = "Renderer.Subsurface";
 
 void ReadRecombinePassOrder(const render::RenderGraph& graph,
                             ShadingModelSceneReadback& out) noexcept {
@@ -4342,6 +4347,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         // 산란 타일 분류 버퍼 export(표지·목록·개수·간접 인자)와 그 readback 자리다(장면 I 직접광·
         // 간접광 프레임 — 아니면 SubsurfaceTileFrameCount).
         render::RenderHandle tileExports[SubsurfaceTileBufferCount] = {};
+        render::RenderHandle separableExports[SubsurfaceSeparableTextureCount] = {};
         const uint32 tileSlot = !profileScene                        ? SubsurfaceTileFrameCount
                                 : frame == ShadingModelDirectFrame   ? SubsurfaceTileFrameFullRes
                                 : frame == ShadingModelIndirectFrame ? SubsurfaceTileFrameHalfRes
@@ -4506,8 +4512,27 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     SubsurfaceTileReadback& tiles = out.subsurfaceTiles[tileSlot];
                     tiles.halfRes = tileSlot == SubsurfaceTileFrameHalfRes;
                     tiles.threshold = views[ShadingModelDeferredView].subsurfaceSubpixelThreshold;
+                    tiles.subsurfaceScale = views[ShadingModelDeferredView].subsurfaceScale;
                     tiles.tileDimension = deferredOutput->subsurfaceTileDimension;
                     Check(ok, "scene I subsurface tile buffers exist and export");
+                    // setup·분리형 입력 깊이와 결과 셋이다(32.8.4절 RS9b3b).
+                    const render::GraphTexture separableTextures[SubsurfaceSeparableTextureCount] =
+                        {deferredOutput->depth, deferredOutput->subsurfaceSetup,
+                         deferredOutput->subsurfaceSubpassOne,
+                         deferredOutput->subsurfaceSubpassTwo};
+                    for (uint32 index = 0; ok && index < SubsurfaceSeparableTextureCount; ++index) {
+                        ok = !separableTextures[index].IsNull();
+                        auto handle =
+                            ok ? graph.ExportTexture(separableTextures[index])
+                               : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+                        ok = handle.IsOk();
+                        separableExports[index] = handle ? handle.Value() : render::RenderHandle{};
+                    }
+
+                    tiles.frameIndexMod8 = static_cast<uint32>(frame % ViewFrameIndexModulus);
+                    tiles.sampleSet = views[ShadingModelDeferredView].subsurfaceSampleSet;
+                    tiles.bilinear = views[ShadingModelDeferredView].subsurfaceBilinearFilter;
+                    Check(ok, "scene I subsurface separable textures exist and export");
                 }
             }
 
@@ -4608,9 +4633,27 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
             tiles.present = read;
             Check(read, "scene I subsurface tile buffers read back");
+            // 산란 extent(HalfRes는 ⌈장면 ÷ 2⌉)의 RGBA16Float 셋과 장면 깊이다.
+            const IntVec2 scatterExtent =
+                tiles.halfRes ? IntVec2((out.size.x + 1) / 2, (out.size.y + 1) / 2) : out.size;
+            const usize scatterBytes = static_cast<usize>(scatterExtent.x) *
+                                       static_cast<usize>(scatterExtent.y) * 4 * sizeof(uint16);
+            const bool separableRead =
+                ReadExported(device, handles, separableExports[0], pixels * sizeof(float),
+                             tiles.depth) &&
+                ReadExported(device, handles, separableExports[1], scatterBytes, tiles.setup) &&
+                ReadExported(device, handles, separableExports[2], scatterBytes,
+                             tiles.subpassOne) &&
+                ReadExported(device, handles, separableExports[3], scatterBytes, tiles.subpassTwo);
+            tiles.separablePresent = separableRead;
+            Check(separableRead, "scene I subsurface separable textures read back");
         }
 
         for (const render::RenderHandle handle : tileExports) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : separableExports) {
             RetireHandle(device, handles, handle, removals);
         }
 
@@ -8203,6 +8246,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckShadingModelIndirect(name, profileRun, allocator);
                 CheckSubsurfaceTransmission(name, profileRun, &Check);
                 CheckSubsurfaceTiles(name, profileRun, allocator, &Check);
+                CheckSubsurfaceSeparable(name, profileRun, allocator, &Check);
             }
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절

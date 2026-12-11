@@ -179,6 +179,37 @@ struct ScriptLanguageFunction {
     ScriptLanguageCall call = nullptr;
 };
 
+// host 언어 이벤트 함수다(20장 24.8절 c3-D3). bind는 링크 때 Event 참조
+// 이름(`InputAction.Started`)과 서술자로 값 번호를 정하거나 거부한다. connect는 그 이벤트 연결
+// 하나(publisher를 subscriber instance가 듣는다 — 둘 다 VM 값)가 생겼을 때, disconnect는 없어졌을
+// 때 한 번씩 불린다(VM 통지 짝 — VmHost::OnEventConnected). connect 실패는 할당 실패만이다(그
+// 연결이 만들어지지 않는다). key는 VmSession::PostNativeTo에 쓸 정규 key이고 글자는 runtime만큼
+// 산다. VM을 다시 부르지 않는다.
+using ScriptLanguageEventBind = Result<uint64> (*)(void* context, StringView name,
+                                                   StringView descriptor,
+                                                   StringBuilderBase& reason) noexcept;
+using ScriptLanguageEventConnect = Result<void> (*)(void* context, uint64 value, uint64 publisher,
+                                                    uint64 subscriber,
+                                                    const sparks::VmEventKey& key) noexcept;
+using ScriptLanguageEventDisconnect = void (*)(void* context, uint64 value, uint64 publisher,
+                                               uint64 subscriber) noexcept;
+
+// host 언어 이벤트 하나다(SL 부록 B 언어 이벤트 — 안정 ID 없는 Event 참조, 예
+// `InputAction.Started`). 같은 발행자를 여러 instance가 듣되 각자 자기 원천에서 받는 이벤트는
+// 공급자가 `VmSession::PostNativeTo`로 그 구독자에게만 낸다. context는 runtime보다 오래 산다.
+//
+// 사용 예:
+//   const ScriptLanguageEvent started{"InputAction.Started", &bridge, &BindPhase, &ConnectPhase,
+//                                     &DisconnectPhase};
+//   (void)runtime.RegisterLanguageEvent(started);   // 모듈을 더하기 전에
+struct ScriptLanguageEvent {
+    StringView name;
+    void* context = nullptr;
+    ScriptLanguageEventBind bind = nullptr;
+    ScriptLanguageEventConnect connect = nullptr;
+    ScriptLanguageEventDisconnect disconnect = nullptr;
+};
+
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md — EI2). ObjectRegistry 하나에
 // 묶이고 그 Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든
 // 함수는 Registry 소유 스레드에서만 부른다(SR-D11).
@@ -387,6 +418,10 @@ public:
         // host 정의 이벤트(15장 19.14절 f3e-D1)면 정의 번호 + 1이다: 그때 field는 정의 ID이고
         // schema·ops는 비어 있다(C++ 구독이 없다 — 연결은 VM 발행자별 표에만 있다).
         uint32 hosted = 0;
+        // 언어 이벤트(20장 24.8절 c3-D3)면 공급자 번호 + 1과 bind 값이다(연결 통지는 공급자로
+        // 간다). 그때 field·schema·ops는 비어 있다.
+        uint32 language = 0;
+        uint64 languageValue = 0;
     };
 
     // 묶음 id(Bind 결과 — 1부터)의 엔진 Event다(없으면 nullptr).
@@ -412,6 +447,14 @@ public:
     // 로그).
     Result<void> AddLiteralProvider(const ScriptLiteralProvider& provider) noexcept;
     Result<void> AddLanguageFunction(const ScriptLanguageFunction& function) noexcept;
+
+    // 언어 이벤트 표의 상한이다(20장 24.8절 c3-D3).
+    static constexpr usize MaxLanguageEvents = 16;
+
+    // 언어 이벤트 공급자를 더한다(c3-D3 — ScriptRuntime이 모듈 링크 전에 부른다). 이름은 복사한다.
+    // 실패(원인 Error 로그): 이름이 비었거나 함수가 null이면 InvalidArgument, 같은 이름은
+    // AlreadyExists, 상한은 CapacityExceeded, 할당 실패는 OutOfMemory다.
+    Result<void> AddLanguageEvent(const ScriptLanguageEvent& event) noexcept;
 
     // Sparks 클래스 필드가 VM 전용인지다(엔진 필드로 싣지 않는다): 유지 자원 필드(10절)와
     // `InputAction`·`InputAction?` 필드(20장 24.5절 c2-D4 — 엔진 대응은 EI5g)다.
@@ -568,9 +611,9 @@ public:
         }
     }
 
-    Result<void> OnEventConnected(uint64 publisher, uint64 binding,
+    Result<void> OnEventConnected(uint64 publisher, uint64 subscriber, uint64 binding,
                                   const sparks::VmEventKey& key) noexcept override;
-    void OnEventDisconnected(uint64 publisher, uint64 binding) noexcept override;
+    void OnEventDisconnected(uint64 publisher, uint64 subscriber, uint64 binding) noexcept override;
     sparks::VmFaultKind OnScriptEventEmitted(sparks::VmHostCall& call, uint64 publisher,
                                              const sparks::VmEventKey& key) noexcept override;
 
@@ -882,6 +925,9 @@ private:
     // 원천 하나(처음 묶은 참조 이름이 정규 key)이고 out.changes·out.eventKey를 채운다.
     // 엔진 Event 참조를 host 정의 이벤트 event(번호)로 묶는다(15장 19.14절 f3e-D1 — 서술자 대조,
     // 같은 정의는 묶음 하나).
+    // 안정 ID 없는 Event 참조를 이름으로 언어 이벤트에 묶는다(c3-D3 — 없으면 사유와 함께 거부).
+    Result<sparks::VmHostBinding> BindLanguageEvent(const sparks::VmBindRequest& request,
+                                                    StringBuilderBase& reason) noexcept;
     Result<sparks::VmHostBinding> BindHostEvent(const sparks::VmBindRequest& request, usize event,
                                                 StringBuilderBase& reason) noexcept;
     Result<void> BindChanged(const sparks::VmBindRequest& request, uint32 fieldFlags,
@@ -1186,8 +1232,19 @@ private:
         ScriptLanguageBind bind = nullptr;
         ScriptLanguageCall call = nullptr;
     };
+    struct LanguageEventEntry {
+        explicit LanguageEventEntry(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        String name;
+        void* context = nullptr;
+        ScriptLanguageEventBind bind = nullptr;
+        ScriptLanguageEventConnect connect = nullptr;
+        ScriptLanguageEventDisconnect disconnect = nullptr;
+    };
     Array<LiteralProviderEntry> literalProviders_;
     Array<LanguageFunctionEntry> languageFunctions_;
+    Array<LanguageEventEntry> languageEvents_;
     // host 값 종류마다의 생존 질의다(c2-D2 — 종류 번호가 색인, None 칸은 비어 있다).
     struct HostValueKindEntry {
         ScriptHostValueQuery query = nullptr;

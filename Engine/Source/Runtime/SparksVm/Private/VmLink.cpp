@@ -712,11 +712,11 @@ bool VmHost::AppendEnumName(uint64, uint64, StringBuilderBase&) noexcept {
 void VmHost::OnFieldWritten(uint64, const VmLinkedModule&, uint32, uint32) noexcept {
 }
 
-Result<void> VmHost::OnEventConnected(uint64, uint64, const VmEventKey&) noexcept {
+Result<void> VmHost::OnEventConnected(uint64, uint64, uint64, const VmEventKey&) noexcept {
     return Result<void>::Success();
 }
 
-void VmHost::OnEventDisconnected(uint64, uint64) noexcept {
+void VmHost::OnEventDisconnected(uint64, uint64, uint64) noexcept {
 }
 
 VmFaultKind VmHost::OnScriptEventEmitted(VmHostCall&, uint64, const VmEventKey&) noexcept {

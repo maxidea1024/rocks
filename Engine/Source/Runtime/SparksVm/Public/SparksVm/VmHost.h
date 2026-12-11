@@ -256,14 +256,16 @@ public:
 
     // ---- ScriptRuntime 13장 EI3d1(d1-D3) — 기본 구현은 성공·아무것도 하지 않는다. ----
     // host가 묶은 엔진 Event 참조(binding — Bind 결과 id)의 연결 하나가 생겼다: publisher의 그
-    // 이벤트를 구독 instance 하나의 handler 하나가 듣는다(key는 정규 key). 연결 하나에 이것과
-    // OnEventDisconnected가 한 번씩이다(host가 센다). 실패는 할당 실패만이고 그 연결은 만들어지지
-    // 않는다(발행자가 빌려졌거나 죽은 상황은 host가 받아 둔다). VM을 다시 부르지 않는다.
-    virtual Result<void> OnEventConnected(uint64 publisher, uint64 binding,
+    // 이벤트를 구독 instance 하나의 handler 하나가 듣는다(key는 정규 key). subscriber는 그 구독
+    // instance의 handle이다(이벤트 대기는 대기를 만든 조각의 instance — 없으면 0, ScriptRuntime
+    // 20장 24.8절 c3-D1). 연결 하나에 이것과 OnEventDisconnected가 한 번씩이다(host가 센다). 실패는
+    // 할당 실패만이고 그 연결은 만들어지지 않는다(발행자가 빌려졌거나 죽은 상황은 host가 받아
+    // 둔다). VM을 다시 부르지 않는다.
+    virtual Result<void> OnEventConnected(uint64 publisher, uint64 subscriber, uint64 binding,
                                           const VmEventKey& key) noexcept;
     // 그 연결 하나가 없어졌다(원천 변경·Detach·격리 구독자·reload 확정·CloseSession·
-    // DisconnectPublisher). VM을 다시 부르지 않는다.
-    virtual void OnEventDisconnected(uint64 publisher, uint64 binding) noexcept;
+    // DisconnectPublisher). subscriber는 연결 때와 같은 handle이다. VM을 다시 부르지 않는다.
+    virtual void OnEventDisconnected(uint64 publisher, uint64 subscriber, uint64 binding) noexcept;
 
     // ---- ScriptRuntime 13장 EI3d2d(17.6절) — 기본 구현은 None(아무것도 하지 않는다). ----
     // Sparks가 선언한 이벤트(정규 key 경로가 비지 않은 것)를 `EMIT`이 큐에 넣기 **전에** 부른다(C++
