@@ -62,3 +62,4 @@
 - [30. RS7 설계(G0 기준 조명)](30-RS7Design.ko.md)
 - [31. RS8 설계(Forward+ MSAA)](31-RS8Design.ko.md)
 - [32. RS9 설계(고급 shading model·광원)](32-RS9Design/README.ko.md)
+- [33. 텍스처 필터 품질(전역 이방성·공유 샘플러)](33-TextureFiltering.ko.md)
