@@ -2579,6 +2579,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::alwaysCreatePhysicsState_",
+      "id": "051a13a2f1814b51b1d2b1d1e85d6846",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::bodySettings_",
       "id": "0875419e3dc7407bb19af38f79b75c72",
       "aliases": [],

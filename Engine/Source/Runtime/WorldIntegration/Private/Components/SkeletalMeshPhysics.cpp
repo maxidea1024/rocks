@@ -90,7 +90,7 @@ bool SkeletalMeshComponent::WantsSystemState(SystemStateKind kind) const noexcep
     // UE ShouldCreatePhysicsState·InitArticulated 조건(9.5절 1): 장면, physics asset·메시 사본,
     // follower 아님(follower에는 body가 없다), override 재질 대기 아님, 충돌 켬. per-poly 모드는
     // physics asset과 원천 유무를 보지 않는다(9.9.1절 PH9e2b2 — 원천이 없으면 만들기가 Warning 뒤
-    // body 없이 둔다).
+    // body 없이 둔다). 충돌 켬은 alwaysCreatePhysicsState면 NoCollision도 받는다(9.9.10절).
     const bool needsPhysicsAsset = !EnablesPerPolyCollision();
     if (!HasWorld() || GetWorld().GetPhysicsScene() == nullptr ||
         (needsPhysicsAsset && GetPhysicsAsset() == nullptr) || LoadedSkinnedMesh() == nullptr ||
@@ -99,7 +99,7 @@ bool SkeletalMeshComponent::WantsSystemState(SystemStateKind kind) const noexcep
     }
 
     auto resolved = TryResolveCollision();
-    return resolved && resolved.Value().collisionEnabled != CollisionEnabled::NoCollision;
+    return resolved && WantsBodyForCollision(resolved.Value().collisionEnabled);
 }
 
 Result<void> SkeletalMeshComponent::CreateSystemState(SystemStateKind kind) noexcept {
