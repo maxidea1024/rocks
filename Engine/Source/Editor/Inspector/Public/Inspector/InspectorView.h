@@ -4,6 +4,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <Inspector/FieldHandle.h>
+#include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Text.h>
@@ -76,6 +77,10 @@ public:
     // 비운다. 그 뒤 SetTargets나 ShowMessage로 새 상태를 보인다.
     void ForgetDocument() noexcept;
 
+    // 에셋 참조 행이 쓰는 에셋 문맥을 준다(29장 ST6b3d 세부 5 — Initialize 앞뒤 어느 때나, 다음
+    // 후보·고르기부터 쓴다). 문맥의 세션·브라우저 연결은 보기보다 오래 산다.
+    void SetAssetContext(InspectorAssetContext context) noexcept;
+
     // 밀린 다시 읽기를 지금 한다(시험·self-test가 프레임 없이 확인할 때).
     void FlushPending() noexcept;
 
@@ -114,6 +119,7 @@ private:
     SharedPtr<ui::TextLabel> message_;
     SharedPtr<ui::UiTimer> frameTimer_;
     EditDocument* watched_ = nullptr;
+    InspectorAssetContext assets_{};
     bool rereadPending_ = false;
     bool initialized_ = false;
 };

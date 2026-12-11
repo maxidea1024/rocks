@@ -2,11 +2,15 @@
 
 // navmesh 시험 형상 도우미다(Docs/Design/Navigation 4.5절 — World 없이 삼각형을 직접 만든다).
 #include <Core/Math/Shapes.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Navigation/NavAreaDefinition.h>
 #include <Navigation/NavGeometry.h>
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavMeshBuilder.h>
 #include <TestSupport/Test.h>
+#include <string.h>
 
 namespace rocks::test::nav_test_geometry {
 
@@ -68,6 +72,35 @@ inline NavMesh BuildDefault(const NavGeometry& geometry, const Box<double>& boun
 
     return Move(built.Value());
 }
+
+// 시험 name pool이다(project area 정의를 만든다 — ready가 거짓이면 pool·intern 실패).
+struct AreaNames {
+    AreaNames() noexcept : pool(allocator) {
+        ready = pool.Initialize().IsOk();
+    }
+
+    ~AreaNames() {
+        CHECK(pool.Shutdown());
+    }
+
+    Name Intern(const char* text) noexcept {
+        auto interned = pool.TryIntern(StringView(text, strlen(text)));
+        ready = ready && interned.IsOk();
+        return interned ? interned.Value() : Name();
+    }
+
+    NavAreaDefinition Area(const char* name, float cost, float entering = 0.0f) noexcept {
+        NavAreaDefinition area;
+        area.name = Intern(name);
+        area.defaultCost = cost;
+        area.fixedAreaEnteringCost = entering;
+        return area;
+    }
+
+    SystemAllocator allocator;
+    NamePool pool;
+    bool ready = false;
+};
 
 // 경로 결과 요약이다.
 inline bool Succeeded(const NavPathResult& path) noexcept {

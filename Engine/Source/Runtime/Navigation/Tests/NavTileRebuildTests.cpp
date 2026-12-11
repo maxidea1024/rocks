@@ -1,9 +1,12 @@
 // navmesh tile 다시 짓기 시험이다(Docs/Design/Navigation 4.10절 NV4a2): 빈 navmesh의 모든 경계
-// tile을 증분으로 다시 지으면 전체 빌드 tile byte와 같음(commit 순서 무관), 빈 tile commit은
-// 지우기, 판, 다른 navmesh tile 거부, tile 자리 수, 경계 밖·정밀도 밖 좌표, 빈 navmesh.
+// tile을 증분으로 다시 지으면 전체 빌드 tile byte와 같음(commit 순서 무관, tile 입력 범위와 겹치는
+// 부분 형상·겹친 같은 비용 modifier 포함), 형상이 바뀐 뒤 바뀐 tile만 다시 지으면 바뀐 형상의 전체
+// 빌드와 같음, 빈 tile commit은 지우기, 판, 다른 navmesh tile 거부, tile 자리 수, 경계 밖·정밀도
+// 밖 좌표, 빈 navmesh.
 #include <Navigation/NavMeshTileBytes.h>
 #include "NavTestGeometry.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Navigation/NavAgentSettings.h>
@@ -67,6 +70,84 @@ bool SameBytes(const NavMesh& left, const NavMesh& right) noexcept {
     return true;
 }
 
+// 두 상자가 겹치는지다(닿음 포함).
+bool Touches(const Box<double>& a, const Box<double>& b) noexcept {
+    return a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y &&
+           a.min.z <= b.max.z && a.max.z >= b.min.z;
+}
+
+// box와 겹치는 삼각형·modifier만 원래 순서대로 고른 형상이다(NV4a3 색인 질의가 넘기는 모양 —
+// 수집 번호는 달라지고 상대 순서만 같다).
+NavGeometry SubsetFor(const NavGeometry& geometry, const Box<double>& box) noexcept {
+    NavGeometry subset;
+    for (usize triangle = 0; triangle < geometry.TriangleCount(); ++triangle) {
+        const Vec3d& a = geometry.vertices[geometry.indices[triangle * 3]];
+        const Vec3d& b = geometry.vertices[geometry.indices[triangle * 3 + 1]];
+        const Vec3d& c = geometry.vertices[geometry.indices[triangle * 3 + 2]];
+        const Box<double> bounds(
+            Vec3d(math::Min(a.x, math::Min(b.x, c.x)), math::Min(a.y, math::Min(b.y, c.y)),
+                  math::Min(a.z, math::Min(b.z, c.z))),
+            Vec3d(math::Max(a.x, math::Max(b.x, c.x)), math::Max(a.y, math::Max(b.y, c.y)),
+                  math::Max(a.z, math::Max(b.z, c.z))));
+        if (Touches(bounds, box)) {
+            CHECK(subset.AddTriangle(a, b, c));
+        }
+    }
+
+    for (const NavAreaModifier& modifier : geometry.modifiers) {
+        if (!Touches(modifier.bounds, box)) {
+            continue;
+        }
+
+        NavAreaModifier copy = modifier;
+        copy.firstPoint = static_cast<uint32>(subset.modifierPoints.Size());
+        for (uint32 point = 0; point < modifier.pointCount; ++point) {
+            CHECK(subset.modifierPoints.TryPushBack(
+                geometry.modifierPoints[modifier.firstPoint + point]));
+        }
+
+        CHECK(subset.modifiers.TryPushBack(copy));
+    }
+
+    return subset;
+}
+
+// 비용이 같고 area가 다른 project area 둘(번호 2·3)이다.
+constexpr uint8 Gravel = NavFirstProjectArea;
+constexpr uint8 Sand = NavFirstProjectArea + 1;
+constexpr float SharedCost = 3.0f;
+
+// 비용이 같은 Gravel·Sand modifier 둘을 겹쳐 더한다(겹친 곳은 수집 순서로 정한다).
+void AddOverlappingModifiers(NavGeometry& geometry, bool sandFirst) noexcept {
+    const Box<double> gravel(Vec3d(1000.0, -2200.0, -50.0), Vec3d(1800.0, -1400.0, 50.0));
+    const Box<double> sand(Vec3d(1400.0, -1800.0, -50.0), Vec3d(2200.0, -1000.0, 50.0));
+    if (sandFirst) {
+        CHECK(geometry.AddBoxModifier(sand, Transform(), Sand));
+    }
+
+    CHECK(geometry.AddBoxModifier(gravel, Transform(), Gravel));
+    if (!sandFirst) {
+        CHECK(geometry.AddBoxModifier(sand, Transform(), Sand));
+    }
+}
+
+// 옮길 상자(중심 x만 바뀐다)다.
+constexpr double MovedBoxY = 1800.0;
+constexpr double MovedBoxHalf = 200.0;
+constexpr double MovedBoxHeight = 150.0;
+
+// RichGeometry에 중심 (x, MovedBoxY) 상자를 더한 형상이다.
+NavGeometry GeometryWithBoxAt(double x) noexcept {
+    NavGeometry geometry = RichGeometry();
+    CHECK(nav_test_geometry::AddBox(geometry, x, MovedBoxY, MovedBoxHalf, 0.0, MovedBoxHeight));
+    return geometry;
+}
+
+Box<double> MovedBoxBounds(double x) noexcept {
+    return Bounds(x - MovedBoxHalf, MovedBoxY - MovedBoxHalf, 0.0, x + MovedBoxHalf,
+                  MovedBoxY + MovedBoxHalf, MovedBoxHeight);
+}
+
 } // namespace
 
 TEST(NavTile_IncrementalMatchesFull) {
@@ -128,6 +209,104 @@ TEST(NavTile_IncrementalMatchesFull) {
     CHECK(fullPath.path.points.Size() == singlePath.path.points.Size());
 }
 
+TEST(NavTile_PartialGeometryMatchesFull) {
+    // tile마다 입력 범위(TileInputBounds)와 겹치는 삼각형·modifier만 원래 순서대로 넘겨도 전체
+    // 빌드와 tile byte가 같다. 겹친 같은 비용 modifier는 수집 순서가 결과를 정한다(순서를 바꾸면
+    // 다르다) — 부분 형상에서 번호가 달라져도 상대 순서가 같으면 같다.
+    nav_test_geometry::AreaNames names;
+    const NavAreaDefinition project[] = {names.Area("Gravel", SharedCost),
+                                         names.Area("Sand", SharedCost)};
+    REQUIRE(names.ready);
+    Result<NavAreaTable> table = NavAreaTable::Create(&names.pool, project);
+    REQUIRE(table);
+    NavGeometry geometry = RichGeometry();
+    AddOverlappingModifiers(geometry, false);
+    NavGeometry swapped = RichGeometry();
+    AddOverlappingModifiers(swapped, true);
+    auto build = [&](const NavGeometry& input) noexcept {
+        return NavMeshBuilder::Build(input, RichBounds, NavAgentSettings{},
+                                     NavMeshGenerationSettings{}, table.Value());
+    };
+
+    Result<NavMesh> full = build(geometry);
+    Result<NavMesh> swappedFull = build(swapped);
+    REQUIRE(full);
+    REQUIRE(swappedFull);
+    CHECK(!SameBytes(full.Value(), swappedFull.Value()));
+
+    Result<NavMesh> partial = build(NavGeometry());
+    REQUIRE(partial);
+    SystemAllocator allocator;
+    Array<NavTileCoord> coords(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(partial.Value(), coords));
+    Array<NavTileData> tiles(allocator);
+    usize smallest = geometry.TriangleCount();
+    for (const NavTileCoord coord : coords) {
+        Result<Box<double>> range = NavMeshBuilder::TileInputBounds(partial.Value(), coord);
+        REQUIRE(range);
+        const NavGeometry subset = SubsetFor(geometry, range.Value());
+        smallest = math::Min(smallest, subset.TriangleCount());
+        Result<NavTileData> tile = NavMeshBuilder::BuildTile(partial.Value(), coord, subset);
+        REQUIRE(tile);
+        REQUIRE(tiles.TryPushBack(Move(tile.Value())));
+    }
+
+    CHECK(smallest < geometry.TriangleCount());
+    REQUIRE(NavMeshBuilder::CommitTiles(partial.Value(), tiles.View()));
+    CHECK(SameBytes(full.Value(), partial.Value()));
+}
+
+TEST(NavTile_ChangedTilesMatchFull) {
+    // 상자를 옮긴 뒤 옛·새 상자 범위와 입력 범위가 겹치는 tile만 바뀐 형상의 부분으로 다시 지으면
+    // 바뀐 형상의 전체 빌드와 tile byte가 같고, 경로도 같다(이웃 link가 다시 이어졌다).
+    constexpr double OldX = -1800.0;
+    constexpr double NewX = -300.0;
+    const NavGeometry after = GeometryWithBoxAt(NewX);
+    Result<NavMesh> navMesh = BuildRich(GeometryWithBoxAt(OldX));
+    Result<NavMesh> full = BuildRich(after);
+    REQUIRE(navMesh);
+    REQUIRE(full);
+    CHECK(!SameBytes(navMesh.Value(), full.Value()));
+
+    SystemAllocator allocator;
+    Array<NavTileCoord> coords(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(navMesh.Value(), coords));
+    const Box<double> oldBox = MovedBoxBounds(OldX);
+    const Box<double> newBox = MovedBoxBounds(NewX);
+    Array<NavTileData> tiles(allocator);
+    for (const NavTileCoord coord : coords) {
+        Result<Box<double>> range = NavMeshBuilder::TileInputBounds(navMesh.Value(), coord);
+        REQUIRE(range);
+        if (!Touches(range.Value(), oldBox) && !Touches(range.Value(), newBox)) {
+            continue;
+        }
+
+        Result<NavTileData> tile =
+            NavMeshBuilder::BuildTile(navMesh.Value(), coord, SubsetFor(after, range.Value()));
+        REQUIRE(tile);
+        REQUIRE(tiles.TryPushBack(Move(tile.Value())));
+    }
+
+    CHECK(!tiles.IsEmpty());
+    CHECK(tiles.Size() < coords.Size());
+    REQUIRE(NavMeshBuilder::CommitTiles(navMesh.Value(), tiles.View()));
+    CHECK(SameBytes(navMesh.Value(), full.Value()));
+
+    const NavPathQuery query =
+        nav_test_geometry::PathQuery({-2200.0, 2200.0, 0.0}, {2200.0, 1400.0, 0.0});
+    const NavPathResult fullPath = full.Value().FindPath(query);
+    const NavPathResult rebuiltPath = navMesh.Value().FindPath(query);
+    REQUIRE(nav_test_geometry::Succeeded(fullPath));
+    REQUIRE(nav_test_geometry::Succeeded(rebuiltPath));
+    CHECK(!rebuiltPath.partial);
+    REQUIRE(fullPath.path.points.Size() == rebuiltPath.path.points.Size());
+    for (usize i = 0; i < fullPath.path.points.Size(); ++i) {
+        // poly ref는 tile salt가 달라 비교하지 않는다.
+        CHECK(fullPath.path.points[i].location == rebuiltPath.path.points[i].location);
+        CHECK(fullPath.path.points[i].flags == rebuiltPath.path.points[i].flags);
+    }
+}
+
 TEST(NavTile_EmptyTileRemoves) {
     // 형상 없는 tile은 빈 tile이고 commit은 그 자리 tile을 지운다. 묶음마다 판이 한 번 오르고 빈
     // 묶음은 판을 바꾸지 않는다.
@@ -153,6 +332,14 @@ TEST(NavTile_EmptyTileRemoves) {
     CHECK(navMesh.Version() == 2u);
     REQUIRE(NavMeshBuilder::CommitTiles(navMesh, Span<NavTileData>()));
     CHECK(navMesh.Version() == 2u);
+
+    // 없는 tile을 지우는 빈 tile 묶음은 navmesh를 바꾸지 않아 판도 그대로다.
+    Result<NavTileData> again = NavMeshBuilder::BuildTile(navMesh, coords[0], NavGeometry());
+    REQUIRE(again);
+    NavTileData none[] = {Move(again.Value())};
+    REQUIRE(NavMeshBuilder::CommitTiles(navMesh, none));
+    CHECK(navMesh.Version() == 2u);
+    CHECK(navMesh.TileCount() == before - 2u);
 }
 
 TEST(NavTile_OtherNavMeshRejected) {
@@ -204,10 +391,22 @@ TEST(NavTile_CoordinateRules) {
     CHECK(outside.Value().IsEmpty());
     Result<NavTileData> far = NavMeshBuilder::BuildTile(built.Value(), {FarTile, 0}, geometry);
     CHECK(!far && far.Error() == ErrorCode::InvalidArgument);
+    Result<Box<double>> farRange = NavMeshBuilder::TileInputBounds(built.Value(), {FarTile, 0});
+    CHECK(!farRange && farRange.Error() == ErrorCode::InvalidArgument);
+
+    // 입력 범위는 tile 너비에 양쪽 가장자리를 더한 만큼이다.
+    Result<Box<double>> range = NavMeshBuilder::TileInputBounds(built.Value(), {0, 0});
+    REQUIRE(range);
+    CHECK(range.Value().max.x - range.Value().min.x > DefaultTileWidth);
+    CHECK(range.Value().max.y - range.Value().min.y > DefaultTileWidth);
+    CHECK(range.Value().min.z < RichBounds[0].min.z);
+    CHECK(range.Value().max.z > RichBounds[0].max.z);
 
     NavMesh empty;
     Result<NavTileData> none = NavMeshBuilder::BuildTile(empty, {0, 0}, geometry);
     CHECK(!none && none.Error() == ErrorCode::NotReady);
+    Result<Box<double>> noRange = NavMeshBuilder::TileInputBounds(empty, {0, 0});
+    CHECK(!noRange && noRange.Error() == ErrorCode::NotReady);
     Result<void> nothing = NavMeshBuilder::CommitTiles(empty, Span<NavTileData>());
     CHECK(!nothing && nothing.Error() == ErrorCode::NotReady);
     SystemAllocator allocator;

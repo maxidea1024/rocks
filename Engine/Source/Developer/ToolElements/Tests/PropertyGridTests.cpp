@@ -1,3 +1,4 @@
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
@@ -41,6 +42,14 @@ constexpr Vec2 PropertyGridTestWindow{420, 600};
 constexpr Vec2 PropertyGridShortWindow{420, 120};
 constexpr float GridGlyphAdvance = 7.0f;
 constexpr float GridValueHeight = 18.0f;
+// 견본 값 부품의 원하는 폭이다.
+constexpr float GridValueContentWidth = 40.0f;
+// 값 칸 폭 시험의 넓은 창·좁은 창이다(값 열이 600 넘게·125보다 좁게).
+constexpr Vec2 PropertyGridWideWindow{1200, 600};
+constexpr Vec2 PropertyGridNarrowWindow{200, 600};
+// 값 칸 폭 시험의 값 부품 폭이다(글자 폭 범위 안·밖).
+constexpr float GridMediumContentWidth = 300.0f;
+constexpr float GridWideContentWidth = 700.0f;
 constexpr float GridTallValueHeight = 60.0f;
 constexpr double GridPastPulse = 0.6;
 // 분할선 끌기 거리(왼쪽 — 값 열이 넓어진다)다.
@@ -253,6 +262,7 @@ public:
             out.displayName = "Location";
             out.internalName = "RelativeLocation";
             out.valueText = "0 0 0";
+            out.valueWidth = locationWidth;
             return true;
         case RotationKey:
             out.displayName = "Rotation";
@@ -301,7 +311,8 @@ public:
         }
 
         frame.Value()->SetDesiredSize(
-            {40, item.key == NotesKey ? GridTallValueHeight : GridValueHeight});
+            {item.key == LocationKey ? locationContentWidth : GridValueContentWidth,
+             item.key == NotesKey ? GridTallValueHeight : GridValueHeight});
         if (item.key != NotesKey) {
             return Result<SharedPtr<Element>>::Success(frame.Value());
         }
@@ -481,6 +492,9 @@ public:
     // 고정 길이 배열이다(35.14 — 단추·원소 메뉴 없음).
     bool tagsFixed = false;
     PropertyGridContainerKind tagsContainer = PropertyGridContainerKind::Array;
+    // Location 행의 값 칸 폭과 값 부품 원하는 폭이다(35.16절).
+    Optional<PropertyGridValueWidth> locationWidth{};
+    float locationContentWidth = GridValueContentWidth;
     uint32 tagCount = 2;
     uint32 editConditionChanges = 0;
     bool duplicate = false;
@@ -1406,7 +1420,8 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
     REQUIRE(location && location->ValueElement() && location->ResetButton() &&
             location->NameLabel());
-    const Element* valueCell = location->ValueElement()->Parent()->Parent();
+    // 값 부품 → 쌓기 → 폭 제한(SizeBox — 35.16절) → 값 칸 Frame이다.
+    const Element* valueCell = location->ValueElement()->Parent()->Parent()->Parent();
     CHECK(static_cast<const Frame*>(valueCell)->GetPadding() == Vec4(14, 0, 3, 0));
     CHECK(static_cast<const Frame*>(location->ResetButton()->Parent())->GetPadding() ==
           Vec4(3, 0, 3, 0));
@@ -1462,6 +1477,78 @@ TEST(ToolElements_PropertyGridSpacingFollowsTheme) {
     REQUIRE(keptStack.ChildCount() == 4);
     CHECK(keptStack.FindSlotLayout(*keptStack.ChildAt(1))->before == 5.0f);
     bench.app.Shutdown();
+}
+
+namespace {
+
+// 요소의 창 기준 왼쪽 x다.
+float GridElementLeft(const Element& element) noexcept {
+    return element.GetGeometry().layout.Apply({}).x;
+}
+
+} // namespace
+
+// 값 칸 폭(35.16절 — UE SConstrainedBox·HAlign_Left): 값은 max(최소, 내용 폭)으로 값 열 왼쪽
+// 여백 뒤에 붙고, 최대가 최소보다 클 때만 최대로 자른다(최소 = 최대면 "적어도 최소"). 폭을 주지
+// 않으면 125, bool 0·0은 내용 폭, 벡터 셋은 375다. 열이 좁으면 열 폭으로 준다. 배열 머리 기본은
+// 170이다.
+TEST(ToolElements_PropertyGridValueWidth) {
+    SystemAllocator allocator;
+    struct WidthCase {
+        Optional<PropertyGridValueWidth> width;
+        float content = 0;
+        float expected = 0;
+    };
+
+    const WidthCase cases[] = {
+        {{}, GridValueContentWidth, PropertyGridDefaultValueWidth.min},
+        {PropertyGridTextValueWidth, GridMediumContentWidth, GridMediumContentWidth},
+        {PropertyGridTextValueWidth, GridWideContentWidth, PropertyGridTextValueWidth.max},
+        {PropertyGridNumericValueWidth, GridMediumContentWidth, GridMediumContentWidth},
+        {PropertyGridBoolValueWidth, GridValueContentWidth, GridValueContentWidth},
+        {PropertyGridVectorValueWidth(3), GridValueContentWidth,
+         PropertyGridVectorValueWidth(3).min},
+    };
+    for (const WidthCase& entry : cases) {
+        GridBench bench(allocator);
+        bench.window = PropertyGridWideWindow;
+        bench.source.locationWidth = entry.width;
+        bench.source.locationContentWidth = entry.content;
+        REQUIRE(bench.Make());
+        bench.Frame(0);
+        PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+        REQUIRE(location && location->ValueElement());
+        const Element& limit = *location->ValueElement()->Parent()->Parent();
+        const Element& cell = *limit.Parent();
+        CHECK(limit.GetGeometry().size.x == entry.expected);
+        CHECK(location->ValueElement()->GetGeometry().size.x == entry.expected);
+        CHECK(GridElementLeft(limit) - GridElementLeft(cell) ==
+              bench.grid->Spacing().valuePadding.x);
+        CHECK(limit.GetGeometry().size.x < cell.GetGeometry().size.x);
+
+        // 배열 머리는 170 이상이다(내용이 넓으면 내용 폭).
+        PropertyGridPropertyRow* tags = bench.PropertyRow(TagsKey);
+        REQUIRE(tags && tags->ValueElement());
+        const Element& tagsLimit = *tags->ValueElement()->Parent()->Parent();
+        CHECK(tagsLimit.GetGeometry().size.x ==
+              math::Max(PropertyGridContainerValueWidth.min,
+                        tags->ValueElement()->GetDesiredSize().x));
+        bench.app.Shutdown();
+    }
+
+    // 좁은 열: 값은 열 안 여백을 뺀 폭으로 준다(넘쳐 그리지 않는다).
+    GridBench narrow(allocator);
+    narrow.window = PropertyGridNarrowWindow;
+    REQUIRE(narrow.Make());
+    narrow.Frame(0);
+    PropertyGridPropertyRow* location = narrow.PropertyRow(LocationKey);
+    REQUIRE(location && location->ValueElement());
+    const Element& limit = *location->ValueElement()->Parent()->Parent();
+    const Element& cell = *limit.Parent();
+    const Vec4 padding = narrow.grid->Spacing().valuePadding;
+    CHECK(cell.GetGeometry().size.x - padding.x - padding.z < PropertyGridDefaultValueWidth.min);
+    CHECK(limit.GetGeometry().size.x == cell.GetGeometry().size.x - padding.x - padding.z);
+    narrow.app.Shutdown();
 }
 
 } // namespace rocks::ui
