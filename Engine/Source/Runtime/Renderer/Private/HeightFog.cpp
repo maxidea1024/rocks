@@ -5,7 +5,7 @@
 #include <Platform/PlatformMath.h>
 #include <Base/NumericLimits.h>
 
-// height fog view 상수와 CPU 참조다(Docs/Design/Renderer 28.2절 RS5a).
+// height fog view 상수와 CPU 참조다(Docs/Design/Renderer 28.2절 RS5a·28.8절 RS5g).
 namespace rocks::render {
 
 namespace {
@@ -29,6 +29,22 @@ double FogSaturate(double value) noexcept {
     return value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
 }
 
+shader::ShaderFloat4 FogFloat4(const Vec3d& value, double w) noexcept {
+    return {static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z),
+            static_cast<float>(w)};
+}
+
+Vec3d FogVector(const shader::ShaderFloat4& value) noexcept {
+    return Vec3d(value.x, value.y, value.z);
+}
+
+// 방향성 lobe 하나다: 색 × pow(saturate(cos), exponent) × 1/(4π)다.
+Vec3d FogDirectionalLobe(const Vec3d& color, const Vec3d& direction, const Vec3d& lightDirection,
+                         double exponent) noexcept {
+    const double cosine = FogSaturate(Dot(direction, lightDirection));
+    return color * (platform::PlatformMath::Pow(cosine, exponent) * HeightFogUniformPhase);
+}
+
 // UE CalculateLineIntegralShared다.
 double LineIntegralShared(double falloff, double rayDirectionZ, double rayOriginTerms) noexcept {
     const double scaled = math::Max(FogMinExponent, falloff * rayDirectionZ);
@@ -43,7 +59,8 @@ double LineIntegralShared(double falloff, double rayDirectionZ, double rayOrigin
 } // namespace
 
 HeightFogConstants ComputeHeightFogConstants(const RenderHeightFogDesc& fog, double cameraZ,
-                                             const RenderLightDesc* sun) noexcept {
+                                             const RenderLightDesc* sun,
+                                             const HeightFogAtmosphereInputs& atmosphere) noexcept {
     HeightFogConstants constants;
     if (!fog.present) {
         return NoHeightFogConstants();
@@ -100,11 +117,25 @@ HeightFogConstants ComputeHeightFogConstants(const RenderHeightFogDesc& fog, dou
 
     constants.fogDistances = {fog.endDistance, static_cast<float>(HeightFogSkyDistance),
                               static_cast<float>(cameraZ), 0.0f};
+    // 대기 몫(28.8절 RS5g — UE GetInscatteringColor SkyAmbient·방향성 대기 광원 둘)이다.
+    const double contribution = math::Max(0.0, atmosphere.heightFogContribution);
+    constants.skyAtmosphereAmbient =
+        FogFloat4(fog.skyAtmosphereAmbientContributionColorScale * contribution, 0.0);
+    constants.atmosphereLightInscattering0 =
+        atmosphere.lightPresent[0]
+            ? FogFloat4(atmosphere.lightIlluminanceOnGround[0] * contribution, 1.0)
+            : FogFloat4(Vec3d(), 0.0);
+    constants.atmosphereLightInscattering1 =
+        atmosphere.lightPresent[1]
+            ? FogFloat4(atmosphere.lightIlluminanceOnGround[1] * contribution, 1.0)
+            : FogFloat4(Vec3d(), 0.0);
+    constants.atmosphereLightDirection1 = FogFloat4(atmosphere.lightDirection[1], 0.0);
     return constants;
 }
 
 HeightFogSample EvaluateHeightFog(const HeightFogConstants& constants,
-                                  const Vec3d& cameraToReceiverIn) noexcept {
+                                  const Vec3d& cameraToReceiverIn,
+                                  const Vec3d& distantSkyLight) noexcept {
     const shader::ShaderFloat4& p1 = constants.exponentialFogParameters;
     const shader::ShaderFloat4& p2 = constants.exponentialFogParameters2;
     const shader::ShaderFloat4& p3 = constants.exponentialFogParameters3;
@@ -154,11 +185,20 @@ HeightFogSample EvaluateHeightFog(const HeightFogConstants& constants,
 
     Vec3d directional;
     if (lightDirection.w >= 0.0f) {
-        const double cosine = FogSaturate(
-            Dot(direction, Vec3d(lightDirection.x, lightDirection.y, lightDirection.z)));
-        const Vec3d inscattering =
-            Vec3d(directionalColor.x, directionalColor.y, directionalColor.z) *
-            platform::PlatformMath::Pow(cosine, static_cast<double>(directionalColor.w));
+        // UE: (안개 방향성 색 + 대기 기여 × 지면 뒤 조도)·pow(cos, exponent)·1/(4π), 광원 1은 a >
+        // 0일 때만이다.
+        const double exponent = directionalColor.w;
+        const Vec3d fogColor = FogVector(directionalColor);
+        Vec3d inscattering =
+            FogDirectionalLobe(fogColor + FogVector(constants.atmosphereLightInscattering0),
+                               direction, FogVector(lightDirection), exponent);
+        if (constants.atmosphereLightInscattering1.w > 0.0f) {
+            inscattering = inscattering +
+                           FogDirectionalLobe(
+                               fogColor + FogVector(constants.atmosphereLightInscattering1),
+                               direction, FogVector(constants.atmosphereLightDirection1), exponent);
+        }
+
         const double directionalIntegral =
             shared * math::Max(rayLength - static_cast<double>(lightDirection.w), 0.0);
         directional = inscattering * (1.0 - FogSaturate(FogExp2(-directionalIntegral)));
@@ -170,8 +210,13 @@ HeightFogSample EvaluateHeightFog(const HeightFogConstants& constants,
         directional = Vec3d();
     }
 
+    // 하늘 ambient(UE SkyAmbient — 배율 × 먼 하늘빛 LUT)를 안개 색에 더한다.
+    const Vec3d skyAmbient = FogVector(constants.skyAtmosphereAmbient);
+    const Vec3d inscatteringColor =
+        FogVector(color) + Vec3d(skyAmbient.x * distantSkyLight.x, skyAmbient.y * distantSkyLight.y,
+                                 skyAmbient.z * distantSkyLight.z);
     HeightFogSample sample;
-    sample.color = Vec3d(color.x, color.y, color.z) * (1.0 - factor) + directional;
+    sample.color = inscatteringColor * (1.0 - factor) + directional;
     sample.transmittance = factor;
     return sample;
 }

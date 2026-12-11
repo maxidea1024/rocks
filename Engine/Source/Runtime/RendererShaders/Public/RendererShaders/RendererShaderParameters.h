@@ -227,6 +227,15 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 directionalInscatteringColor;
     // (끝 거리 — 0이면 없음, 하늘 픽셀 거리, 카메라 world Z, 0)이다(cm).
     shader::ShaderFloat4 fogDistances;
+    // 대기 하늘 ambient(rgb — 색 배율 × 대기 heightFogContribution, 대기가 없으면 0)다(28.8절 —
+    // 셰이더가 먼 하늘빛 LUT를 곱해 안개 색에 더한다).
+    shader::ShaderFloat4 skyAtmosphereAmbient;
+    // 대기 광원 0·1의 방향성 몫(rgb — 대기 heightFogContribution × 지면 transmittance 뒤 조도, a —
+    // 광원이 있으면 1)이다(28.8절, UE AtmosphereLightIlluminanceOnGroundPostTransmittance).
+    shader::ShaderFloat4 atmosphereLightInscattering0;
+    shader::ShaderFloat4 atmosphereLightInscattering1;
+    // 대기 광원 1 쪽 단위 벡터(xyz)다(광원 0은 inscatteringLightDirection).
+    shader::ShaderFloat4 atmosphereLightDirection1;
 };
 
 // sky atmosphere 상수 slot `SkyAtmosphere`다(Renderer 28.5절 RS5d2 — view마다 블록 하나, 수명
@@ -385,20 +394,23 @@ struct alignas(16) MeshPassParameters {
     // 부호화 장면 색 복사본(RGBA8 — Renderer 28.7절 RS5f, 짝 샘플러 bilinear clamp)이다. scene을
     // 읽는 투명 pass가 묶고, 굴절 누적 pass는 1×1 검정(SceneColor 0 — UE와 같다)을 묶는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorCopy;
-    // scene texture GBuffer A–D(Renderer 28.7.1절 RS5f2a — scene을 읽는 투명 pass와 굴절 누적 pass가
-    // 묶는다, 정수 Load). Deferred view는 그 view의 GBuffer(1표본)이고, Forward+ view와 D가 없는
-    // 프레임은 1×1 검정(UE SystemTextures.Black — 셰이더가 늘 해독해 UE 대체 값이 된다)이다.
+    // scene texture GBuffer A–D(Renderer 28.7.1절 RS5f2a — scene을 읽는 투명 pass와 굴절 누적
+    // pass가 묶는다, 정수 Load). Deferred view는 그 view의 GBuffer(1표본)이고, Forward+ view와 D가
+    // 없는 프레임은 1×1 검정(UE SystemTextures.Black — 셰이더가 늘 해독해 UE 대체 값이 된다)이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferC;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferD;
-    // SceneTextureLookup AmbientOcclusion id의 화면 AO(r — 같은 두 pass가 묶는다, 정수 Load)다. AO가
-    // 꺼졌거나 그리지 못한 view는 흰 1×1(UE GetScreenSpaceAOFallback)이다. 투명 조명의
+    // SceneTextureLookup AmbientOcclusion id의 화면 AO(r — 같은 두 pass가 묶는다, 정수 Load)다.
+    // AO가 꺼졌거나 그리지 못한 view는 흰 1×1(UE GetScreenSpaceAOFallback)이다. 투명 조명의
     // forwardLight.indirectOcclusion(흰 자리)과 다른 자원이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneAmbientOcclusion;
     // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지
     // 않는 1×1×1 빈 볼륨)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+    // 먼 하늘빛 LUT(투명 pass만 묶는다 — Renderer 28.8절 RS5g, 대기가 없는 view는 1×1 검정)다. 투명
+    // 안개(Fog/HeightFog.rsh)가 Load로 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
     // DBuffer A·B·C(Forward+ base pass만 묶는다, Renderer 30.5절 RS7d3 — 정수 Load, DBuffer decal이
     // 없는 view는 clear 값의 1×1). decal에 응답하는 머티리얼 셰이더만 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> dbufferA;
@@ -534,6 +546,9 @@ ROCKS_SHADER_PARAMETERS(Name = "HeightFog")
 struct alignas(16) HeightFogParameters {
     // 장면 깊이(reversed-Z — 0이면 하늘)다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    // 먼 하늘빛 LUT(1×1 RGBA16Float — Renderer 28.8절 RS5g, UE DistantSkyLightLutBufferSRV)다.
+    // 대기가 없는 view는 1×1 검정이다. 안개 평가(Fog/HeightFog.rsh)가 Load로 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
 };
 
 // height fog pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
@@ -542,12 +557,15 @@ ROCKS_SHADER_PARAMETERS(Name = "HeightFogMsaa")
 struct alignas(16) HeightFogMsaaParameters {
     // MSAA 장면 깊이(reversed-Z — 0이면 하늘)다.
     GraphTextureParameter<shader::ShaderTexture2DMS<float>> sceneDepth;
+    // 먼 하늘빛 LUT(1×1 RGBA16Float — Renderer 28.8절 RS5g, UE DistantSkyLightLutBufferSRV)다.
+    // 대기가 없는 view는 1×1 검정이다. 안개 평가(Fog/HeightFog.rsh)가 Load로 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
 };
 
-// sky atmosphere LUT CS 넷의 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입
-// SkyTransmittanceLut· SkyMultiScatteringLut·SkyViewLut·SkyAerialPerspectiveVolume Compute). 입력
-// LUT는 Load로 읽고(짝 샘플러는 쓰지 않는다), 타입마다 쓰기 대상 하나(2D는 lutTarget, AP는
-// volumeTarget)만 쓴다.
+// sky atmosphere LUT CS 다섯의 파라미터 구조체다(Renderer 28.5절 RS5d2·28.8절 RS5g — 엔진 타입
+// SkyTransmittanceLut·SkyMultiScatteringLut·SkyViewLut·SkyAerialPerspectiveVolume·SkyDistantLightLut
+// Compute). 입력 LUT는 Load로 읽고(짝 샘플러는 쓰지 않는다), 타입마다 쓰기 대상 하나(2D는
+// lutTarget, AP는 volumeTarget)만 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "SkyAtmosphereLuts")
 struct alignas(16) SkyAtmosphereLutParameters {
     // transmittance LUT(√ 인코딩)와 다중 산란 LUT다(RGBA16Float).
@@ -610,6 +628,9 @@ struct alignas(16) SkyLightParameters {
     // 표본)이다. 2D 배열 view는 texture view가 없는 장치에서 차원 바꾸기라 만들 수 없다(30.3절
     // RS-T21 해결).
     GraphTextureSrvParameter<shader::ShaderTextureCubeArray<>> copySource;
+    // 먼 하늘빛 LUT(capture CS만 묶는다 — Renderer 28.8절 RS5g, 대기가 없으면 1×1 검정)다. capture
+    // 안개가 Load로 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
 };
 
 // 하늘 pass 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입 SkyAtmospherePixel). 모두 Load로

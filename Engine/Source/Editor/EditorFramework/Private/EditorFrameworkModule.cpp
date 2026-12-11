@@ -415,6 +415,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 걸고 떼며 앞에 내기는 그 보기의 PanelContext::host(등록부)가 하므로 등록부보다 먼저 만들어
     // 나중에 부순다.
     ShellAssetBrowsing assetBrowsing(allocator);
+    // 에셋 선택기는 기능 모듈 공장이 만든다(33.13절 4 — 공장이 없으면 Open Level이 꺼진다).
+    assetBrowsing.SetPickerSource(&extensions, {.allocator = &allocator,
+                                                .assets = &assets.Session(),
+                                                .types = &assets.Types(),
+                                                .kinds = &kinds,
+                                                .shaper = shaper.Value(),
+                                                .lease = {}});
+    levels.SetAssetBrowsing(&assetBrowsing);
+    ROCKS_ON_SCOPE_EXIT {
+        levels.SetAssetBrowsing(nullptr);
+    };
     PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),

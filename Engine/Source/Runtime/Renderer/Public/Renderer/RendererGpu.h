@@ -249,10 +249,11 @@ struct RendererSceneOutput {
     bool occlusion = false;
     GraphTexture occlusionHzb{};
     // sky atmosphere LUT(28.5절 RS5d2 — 시험·진단이 export해 읽는다, 대기가 없거나 머티리얼 pass가
-    // 없는 view는 비어 있다): 장면 transmittance·다중 산란(장면의 view들이 같은 텍스처)과 view sky
-    // view·AP 볼륨이다.
+    // 없는 view는 비어 있다): 장면 transmittance·다중 산란·먼 하늘빛(28.8절 RS5g — 장면의 view들이
+    // 같은 텍스처)과 view sky view·AP 볼륨이다.
     GraphTexture skyTransmittanceLut{};
     GraphTexture skyMultiScatteringLut{};
+    GraphTexture skyDistantLightLut{};
     GraphTexture skyViewLut{};
     GraphTexture skyAerialPerspectiveVolume{};
     // 반투명 scene 공급의 장면 색 복사본(28.7절 RS5f — 시험·진단이 export해 읽는다,

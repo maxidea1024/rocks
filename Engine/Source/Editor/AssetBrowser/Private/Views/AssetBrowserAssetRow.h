@@ -17,7 +17,7 @@ class TextLabel;
 
 namespace rocks::editor {
 
-class AssetBrowserView;
+class AssetBrowserRowHost;
 
 // 자산 보기 항목이다(Docs/Design/RocksStrata 22.5절 ST8a4 1 — 견본 BrowserAssetRow, UE
 // SAssetTileItem·SAssetListItem). 타일은 [썸네일 자리 아이콘 / 이름 / 형식], 목록은 열 머리 열
@@ -28,7 +28,7 @@ class AssetBrowserAssetRow final : public ui::Element {
     ROCKS_UI_ELEMENT(AssetBrowserAssetRow, ui::Element)
 
 public:
-    AssetBrowserAssetRow(Allocator& allocator, AssetBrowserView& view,
+    AssetBrowserAssetRow(Allocator& allocator, AssetBrowserRowHost& view,
                          AssetBrowserViewMode mode) noexcept;
     ~AssetBrowserAssetRow() noexcept override;
 
@@ -48,7 +48,7 @@ public:
     ui::TextLabel* TypeLabel() const noexcept;
     // 지금 목록 전체에서 column 열에 필요한 폭을 잰다(화면 밖 항목도 행 없이 잰다). 오류: 모르는
     // 열 InvalidArgument, 모르는 키 NotFound, 셰이핑 오류.
-    static Result<float> MeasureListColumn(AssetBrowserView& view, usize column) noexcept;
+    static Result<float> MeasureListColumn(AssetBrowserRowHost& view, usize column) noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -66,9 +66,10 @@ protected:
 private:
     Result<void> ArrangeTile(const ui::Geometry& geometry) noexcept;
     Result<void> ArrangeListRow(const ui::Geometry& geometry) noexcept;
+    Result<void> ArrangeBareRow(const ui::Geometry& geometry) noexcept;
 
     Allocator& allocator_;
-    AssetBrowserView& view_;
+    AssetBrowserRowHost& view_;
     AssetBrowserViewMode mode_;
     EditorDropHint hint_;
     SharedPtr<ui::Frame> icon_;

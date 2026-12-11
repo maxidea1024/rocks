@@ -76,6 +76,13 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
 
         if (added) {
             added = mainFrame_.Add(
+                MainFrameOpenLevelCommand, Loc("Shell.Commands.OpenLevel", "Open Level..."),
+                Loc("Shell.Commands.OpenLevelToolTip", "Loads an existing level"),
+                {.primary = OpenLevelChord, .secondary = {}}, MainFrameCommandCategory);
+        }
+
+        if (added) {
+            added = mainFrame_.Add(
                 MainFrameOpenElementTreeCommand,
                 Loc("Shell.Commands.OpenElementTree", "Open Element Tree"),
                 Loc("Shell.Commands.OpenElementTreeToolTip", "Opens the Element Tree"),

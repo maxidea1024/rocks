@@ -154,6 +154,8 @@ private:
     const ui::BindingManager& bindings_;
     SharedPtr<ui::TextShaper> shaper_;
     ShellAssetBrowsing* browsing_ = nullptr;
+    // Attach가 받은 종류 등록부다(에셋 칸 메뉴 Edit — Detach까지).
+    AssetKindRegistry* kinds_ = nullptr;
     ui::UiWindowSet* windows_ = nullptr;
     ui::UiWindow* primary_ = nullptr;
     SharedPtr<ui::Element> anchor_;

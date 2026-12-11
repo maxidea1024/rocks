@@ -65,8 +65,9 @@ void OnListLedgerRelease(ObjectHandle actor, uint32 entry, uint32 instance, void
     }
 }
 
-// Subsystem Initialize(hook 깊이) 안 옮기기 결과다.
+// Subsystem Initialize(hook 깊이) 안 옮기기·장부 칸 바꾸기 결과다.
 ErrorCode hookMoveError = ErrorCode::None;
+ErrorCode hookRetagError = ErrorCode::None;
 
 class ListMoveSubsystem final : public WorldSubsystem {
 public:
@@ -79,6 +80,9 @@ public:
         const ObjectHandle actors[] = {spawned.Value()};
         auto moved = world.MoveActorsToList(actors, ActorAdoptList::Spawned);
         hookMoveError = moved ? ErrorCode::None : moved.Error();
+        const rocks::ActorLedgerRetag retag[] = {{spawned.Value(), 1, 1}};
+        auto retagged = world.RetagActorLedgers(retag);
+        hookRetagError = retagged ? ErrorCode::None : retagged.Error();
         return Result<void>::Success();
     }
 };
@@ -326,11 +330,13 @@ TEST(World_MoveActorsToListRejects) {
 
     {
         hookMoveError = ErrorCode::None;
+        hookRetagError = ErrorCode::None;
         const WorldSubsystemType subsystems[] = {
             rocks::MakeSubsystemType<WorldSubsystem, ListMoveSubsystem>("ListMove")};
         ListWorld hooked(3, WorldKind::Editor, subsystems);
         REQUIRE(hooked.Ready());
         CHECK(hookMoveError == ErrorCode::Busy);
+        CHECK(hookRetagError == ErrorCode::Busy);
         REQUIRE(hooked.world->Shutdown());
     }
 
@@ -401,6 +407,125 @@ TEST(World_MoveActorsToListRejects) {
     ListWorld created(5);
     REQUIRE(created.registered && created.world.Get() != nullptr);
     CHECK(MoveError(*created.world, one, ActorAdoptList::Placed) == ErrorCode::InvalidArgument);
+}
+
+// 장부 칸 바꾸기(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O5): 실행 중 생성 Actor의 칸
+// 둘만 바뀌고 목록·순서·Entity·통지는 그대로다. 정리 통지는 새 칸으로 온다. 잘못된 입력은
+// 아무것도 바꾸지 않는다(새 칸 0·장부 칸 없는 Actor·영속 목록 Actor·중복·파괴 대기·기록 없음,
+// 빈 입력, 장부 없음, Game World, hook 안 Busy는 World_MoveActorsToListRejects, Initialize 전,
+// 종료 이후). 실패 뒤 같은 Actor의 바꾸기가 다시 된다(중복 표지가 남지 않는다).
+TEST(World_RetagActorLedgers) {
+    {
+        ListWorld game(6, WorldKind::Game);
+        REQUIRE(game.Ready());
+        auto actor = game.world->SpawnActor<SubobjectActor>();
+        REQUIRE(actor);
+        const rocks::ActorLedgerRetag retag[] = {{actor.Value(), 1, 1}};
+        CHECK(game.world->RetagActorLedgers(retag).Error() == ErrorCode::Unsupported);
+        REQUIRE(game.world->Shutdown());
+    }
+
+    ListWorld env(7);
+    REQUIRE(env.Ready());
+    World& world = *env.world;
+    const ObjectHandle level = world.PersistentLevel();
+    ObjectHandle adopted[3];
+    const Guid ids[] = {Guid{0x5254, 1}, Guid{0x5254, 2}, Guid{0x5254, 3}};
+    {
+        // 장부를 묶기 전에는 장부 칸이 있는 바꾸기를 받지 않는다.
+        auto loose = world.SpawnActor<SubobjectActor>();
+        REQUIRE(loose);
+        const rocks::ActorLedgerRetag retag[] = {{loose.Value(), 1, 1}};
+        CHECK(world.RetagActorLedgers(retag).Error() == ErrorCode::InvalidArgument);
+        REQUIRE(world.DestroyActor(loose.Value()));
+        REQUIRE(env.Frame());
+    }
+
+    ListLedgerLog log;
+    REQUIRE(world.BindActorLedger(&OnListLedgerRelease, &log));
+    REQUIRE(env.Adopt(3, adopted, ids, {}, ListLedgerEntry, ListLedgerInstance));
+    auto placedActor = world.SpawnActor<SubobjectActor>();
+    REQUIRE(placedActor);
+    ObjectHandle plain[1];
+    const Guid plainId[] = {Guid{0x5254, 4}};
+    REQUIRE(env.Adopt(1, plain, plainId));
+    constexpr uint32 NextEntry = 11;
+    constexpr uint32 NextInstance = 13;
+
+    auto unchanged = [&]() noexcept {
+        for (const ObjectHandle actor : adopted) {
+            if (world.GetActorLedgerEntry(actor) != ListLedgerEntry ||
+                world.GetActorLedgerInstance(actor) != ListLedgerInstance) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    auto retagError = [&](Span<const rocks::ActorLedgerRetag> retags) noexcept {
+        auto retagged = world.RetagActorLedgers(retags);
+        return retagged ? ErrorCode::None : retagged.Error();
+    };
+    CHECK(retagError({}) == ErrorCode::InvalidArgument);
+    const rocks::ActorLedgerRetag zero[] = {{adopted[0], 0, NextInstance}};
+    CHECK(retagError(zero) == ErrorCode::InvalidArgument);
+    const rocks::ActorLedgerRetag untracked[] = {{adopted[0], NextEntry, NextInstance},
+                                                 {plain[0], NextEntry, NextInstance}};
+    CHECK(retagError(untracked) == ErrorCode::InvalidArgument);
+    const rocks::ActorLedgerRetag persistent[] = {{adopted[0], NextEntry, NextInstance},
+                                                  {placedActor.Value(), NextEntry, NextInstance}};
+    CHECK(retagError(persistent) == ErrorCode::InvalidArgument);
+    const rocks::ActorLedgerRetag twice[] = {{adopted[0], NextEntry, NextInstance},
+                                             {adopted[0], NextEntry, NextInstance}};
+    CHECK(retagError(twice) == ErrorCode::InvalidArgument);
+    const rocks::ActorLedgerRetag stale[] = {{adopted[0], NextEntry, NextInstance},
+                                             {ObjectHandle{}, NextEntry, NextInstance}};
+    CHECK(retagError(stale) == ErrorCode::StaleHandle);
+    // 뒤 원소가 실패해도 앞 원소의 중복 표지가 남지 않는다(같은 Actor 한 번은 된다).
+    const rocks::ActorLedgerRetag same[] = {{adopted[0], ListLedgerEntry, ListLedgerInstance}};
+    CHECK(retagError(same) == ErrorCode::None);
+    CHECK(unchanged());
+
+    // 둘만 바꾼다: 목록·순서·Entity는 그대로, 통지 없음.
+    const rocks::ActorLedgerRetag retags[] = {{adopted[2], NextEntry, NextInstance},
+                                              {adopted[0], NextEntry, 0}};
+    REQUIRE(world.RetagActorLedgers(retags));
+    CHECK(world.GetActorLedgerEntry(adopted[2]) == NextEntry);
+    CHECK(world.GetActorLedgerInstance(adopted[2]) == NextInstance);
+    CHECK(world.GetActorLedgerEntry(adopted[0]) == NextEntry);
+    CHECK(world.GetActorLedgerInstance(adopted[0]) == 0);
+    CHECK(world.GetActorLedgerEntry(adopted[1]) == ListLedgerEntry);
+    CHECK(log.count == 0);
+    CHECK(world.FindActorByEntityId(ids[2]) == adopted[2]);
+    {
+        const ObjectHandle placed[] = {placedActor.Value()};
+        const ObjectHandle spawned[] = {adopted[0], adopted[1], adopted[2], plain[0]};
+        CHECK(env.ListsAre(level, placed, spawned));
+    }
+
+    // 정리 통지는 새 칸으로 온다.
+    REQUIRE(world.DestroyActor(adopted[2]));
+    REQUIRE(env.Frame());
+    REQUIRE(log.count == 1);
+    CHECK(log.actors[0] == adopted[2] && log.entries[0] == NextEntry &&
+          log.instances[0] == NextInstance);
+
+    // 파괴 대기는 Destroyed이고 바꾸지 않는다.
+    REQUIRE(world.DestroyActor(adopted[1]));
+    const rocks::ActorLedgerRetag doomed[] = {{adopted[0], ListLedgerEntry, ListLedgerInstance},
+                                              {adopted[1], NextEntry, NextInstance}};
+    CHECK(retagError(doomed) == ErrorCode::Destroyed);
+    CHECK(world.GetActorLedgerEntry(adopted[0]) == NextEntry);
+    REQUIRE(env.Frame());
+    REQUIRE(world.Shutdown());
+    // 종료 이후.
+    const rocks::ActorLedgerRetag late[] = {{adopted[0], NextEntry, NextInstance}};
+    CHECK(retagError(late) == ErrorCode::ShuttingDown);
+
+    // Initialize 전(Created).
+    ListWorld created(8);
+    REQUIRE(created.registered && created.world.Get() != nullptr);
+    CHECK(created.world->RetagActorLedgers(late).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace world_actor_list_tests_file

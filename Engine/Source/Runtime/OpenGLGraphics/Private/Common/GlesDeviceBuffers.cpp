@@ -245,12 +245,11 @@ Result<BufferViewHandle> GlesDevice::CreateBufferView(BufferHandle handle,
     if (desc.kind == BufferViewKind::Typed) {
         const GlesTextureFormat* format = FindTextureFormat(desc.format, features_);
         gl_.GenTextures(1, &record.texture);
-        gl_.ActiveTexture(GL_TEXTURE0 + UploadTextureUnit);
-        gl_.BindTexture(GL_TEXTURE_BUFFER, record.texture);
+        BindUnitTexture(UploadTextureUnit, GL_TEXTURE_BUFFER, record.texture);
         gl_.TexBufferRange(GL_TEXTURE_BUFFER, format->internalFormat, buffer->buffer,
                            static_cast<GLintptr>(range.offset),
                            static_cast<GLsizeiptr>(range.Bytes()));
-        gl_.BindTexture(GL_TEXTURE_BUFFER, 0);
+        BindUnitTexture(UploadTextureUnit, GL_TEXTURE_BUFFER, 0);
     }
 
     auto added = bufferViews_.TryAdd(record);
@@ -433,8 +432,7 @@ bool GlesDevice::ApplySlots(const PipelineRecord& pipeline) noexcept {
             }
 
             if (view->kind == BufferViewKind::Typed) {
-                gl_.ActiveTexture(GL_TEXTURE0 + location);
-                gl_.BindTexture(GL_TEXTURE_BUFFER, view->texture);
+                BindUnitTexture(location, GL_TEXTURE_BUFFER, view->texture);
             } else {
                 gl_.BindBufferRange(GL_SHADER_STORAGE_BUFFER, location, view->buffer,
                                     static_cast<GLintptr>(view->offset),

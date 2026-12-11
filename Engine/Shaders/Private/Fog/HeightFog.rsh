@@ -1,7 +1,10 @@
-// height fog 평가다(Docs/Design/Renderer 28.2절 RS5a — UE HeightFogCommon.ush GetExponentialHeightFog
-// 228–420의 옮김: 시작 거리·두 층·방향성 inscattering 켬, inscattering cubemap·sky atmosphere 영향·볼륨
-// 안개·global clip plane 끔). 상수는 공유 slot Fog(HeightFogConstants)다. CPU 참조는
-// Renderer/HeightFog.h EvaluateHeightFog이고 같은 식이다. 안개 pass와 투명 셰이더(RS5b)가 쓴다.
+// height fog 평가다(Docs/Design/Renderer 28.2절 RS5a·28.8절 RS5g — UE HeightFogCommon.ush
+// GetExponentialHeightFog 228–420의 옮김: 시작 거리·두 층·방향성 inscattering 켬, sky atmosphere 영향
+// 켬(UE PROJECT_SUPPORT_SKY_ATMOSPHERE_AFFECTS_HEIGHFOG 기본 1 — 하늘 ambient·대기 광원 둘), inscattering
+// cubemap·볼륨 안개·global clip plane 끔). 상수는 공유 slot Fog(HeightFogConstants)다. 먼 하늘빛 LUT
+// skyDistantLightLut(1×1)는 이 파일을 include하는 셰이더의 파라미터가 선언한다. CPU 참조는
+// Renderer/HeightFog.h EvaluateHeightFog이고 같은 식이다. 안개 pass·투명 셰이더(RS5b)·sky light
+// capture가 쓴다.
 //
 // 결과는 (안개 색, 투과율)이고 섞기는 dst = rgb + dst × a다.
 #ifndef ROCKS_HEIGHT_FOG_RSH
@@ -13,6 +16,8 @@
 #define HEIGHT_FOG_LINE_INTEGRAL_EPSILON 0.01
 // exp2 지수 하한(UE max(−127, ·))이다.
 #define HEIGHT_FOG_MIN_EXPONENT -127.0
+// 균일 위상 함수 1/(4π)다(UE UniformPhaseFunction — 대기 영향 켬일 때 방향성 lobe에 늘 곱한다).
+#define HEIGHT_FOG_UNIFORM_PHASE (1.0 / (4.0 * 3.14159265358979))
 
 // UE CalculateLineIntegralShared다.
 float HeightFogLineIntegralShared(float falloff, float rayDirectionZ, float rayOriginTerms) {
@@ -69,8 +74,17 @@ float4 EvaluateHeightFog(float3 cameraToReceiver) {
 
     float3 directional = float3(0.0, 0.0, 0.0);
     if (inscatteringLightDirection.w >= 0.0) {
-        const float cosine = saturate(dot(direction, inscatteringLightDirection.xyz));
-        const float3 inscattering = directionalInscatteringColor.xyz * pow(cosine, directionalInscatteringColor.w);
+        // UE: (안개 방향성 색 + 대기 기여 × 지면 뒤 조도)·pow(cos, exponent)·1/(4π), 광원 1은 a > 0일 때.
+        const float exponent = directionalInscatteringColor.w;
+        const float cosine0 = saturate(dot(direction, inscatteringLightDirection.xyz));
+        float3 inscattering = (directionalInscatteringColor.xyz + atmosphereLightInscattering0.xyz) *
+                              (pow(cosine0, exponent) * HEIGHT_FOG_UNIFORM_PHASE);
+        if (atmosphereLightInscattering1.w > 0.0) {
+            const float cosine1 = saturate(dot(direction, atmosphereLightDirection1.xyz));
+            inscattering += (directionalInscatteringColor.xyz + atmosphereLightInscattering1.xyz) *
+                            (pow(cosine1, exponent) * HEIGHT_FOG_UNIFORM_PHASE);
+        }
+
         const float directionalIntegral = lineIntegral * max(rayLength - inscatteringLightDirection.w, 0.0);
         directional = inscattering * (1.0 - saturate(exp2(-directionalIntegral)));
     }
@@ -81,7 +95,10 @@ float4 EvaluateHeightFog(float3 cameraToReceiver) {
         directional = float3(0.0, 0.0, 0.0);
     }
 
-    return float4(exponentialFogColorParameter.xyz * (1.0 - factor) + directional, factor);
+    // 하늘 ambient(UE GetInscatteringColor SkyAmbient — 먼 하늘빛 LUT, 대기가 없으면 상수 0)다.
+    const float3 inscatteringColor =
+        exponentialFogColorParameter.xyz + skyAtmosphereAmbient.xyz * skyDistantLightLut.Load(int3(0, 0, 0)).xyz;
+    return float4(inscatteringColor * (1.0 - factor) + directional, factor);
 }
 
 #endif

@@ -284,7 +284,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 **측정 S4(검증 층 공급·소프트웨어 ICD).**
 - 검증 층은 LunarG Vulkan SDK 설치로 공급한다(로컬). CI 공급(Khronos Vulkan-ValidationLayers 릴리스를 binary 항목으로 받는 것)은 SH2 때 정한다. 층이 없으면 장치는 검증 없이 만들어지고 `validationEnabled` false다.
-- 소프트웨어 ICD는 lavapipe로 정한다. Windows 바이너리는 `mesa-dist-win`(pal1000) 릴리스이며 `lvp_icd.x86_64.json`을 `VK_ADD_DRIVER_FILES`로 더하면 `preferSoftware` 장치로 잡힌다. 등록하지 않은 기계에서는 "Vulkan software"가 NOT RUN이다. SwiftShader는 Windows 공식 바이너리가 없어 쓰지 않았다.
+- 소프트웨어 ICD는 lavapipe로 정한다. Windows 바이너리는 `mesa-dist-win`(pal1000) 릴리스이며 `lvp_icd.x86_64.json`을 `VK_ADD_DRIVER_FILES`로 더하면 `preferSoftware` 장치로 잡힌다. renderer self-test를 돌릴 때는 `GALLIVM_PERF=no_aos_sampling`도 둔다. 기본 AoS 표본 경로는 RGBA8 필터 결과를 8 bit로 돌려주어 noise 3D 텍스처 대조가 틀린다(Renderer 33.8절, RenderBase 4장). 이 값은 llvmpipe 성능 힌트라 다른 버전에서 이름이 바뀔 수 있다. 등록하지 않은 기계에서는 "Vulkan software"가 NOT RUN이다. SwiftShader는 Windows 공식 바이너리가 없어 쓰지 않았다.
 
 **앞면 매핑(측정 S5의 Vulkan 몫).** 11절 매핑에서 컬링 대조와 `SV_IsFrontFace` 대조가 모두 D3D12와 같다. 음성 대조로 UE 매핑(`VK_FRONT_FACE_CLOCKWISE`, `Back → FRONT_BIT`, `Front → BACK_BIT`)으로 바꿔 돌리면 컬링 대조(창·offscreen)와 D3D12 픽셀 대조는 그대로 통과하고 `SV_IsFrontFace` 대조만 실패한다(화면 반시계 삼각형이 뒷면으로 나온다). 그래서 컬링만 보는 시험으로는 이 차이를 잡지 못한다.
 

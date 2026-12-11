@@ -130,6 +130,54 @@ Result<ObjectHandle> FieldHandle::OpenAssetObject(AssetId asset) const noexcept 
     return source_->OpenAssetObject(key_, asset);
 }
 
+Result<bool> FieldHandle::AcceptsAsset(AssetId asset) const noexcept {
+    if (source_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->AcceptsAsset(key_, asset);
+}
+
+Result<void> FieldHandle::AssetDisplayName(AssetId asset, String& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->AssetDisplayName(key_, asset, out);
+}
+
+Result<void> FieldHandle::AssetReference(String& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->AssetReference(key_, out);
+}
+
+Result<AssetId> FieldHandle::ParseAsset(StringView text) const noexcept {
+    if (source_ == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ParseAsset(key_, text);
+}
+
+bool FieldHandle::CanEditAsset() const noexcept {
+    return source_ != nullptr && source_->CanEditAsset(key_);
+}
+
+Result<void> FieldHandle::EditAsset() const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->EditAsset(key_);
+}
+
+ShellAssetBrowsing* FieldHandle::AssetBrowsing() const noexcept {
+    return source_ != nullptr ? source_->AssetContext().browsing : nullptr;
+}
+
 bool FieldHandle::IsEditable() const noexcept {
     return source_ != nullptr && source_->CanWrite(key_);
 }
