@@ -224,8 +224,8 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
     const bool structValue =
         field.element.kind == ValueKind::Struct || field.element.kind == ValueKind::InstancedStruct;
     if (op == ContainerOp::Duplicate) {
-        // Registry 컨테이너 원소(ObjectRefArray·StructRefArray)는 강한 참조 간선을 늘려야 해
-        // 복제하지 않는다(29장 ST6b3b4 — 리플렉션 27절).
+        // StructRefArray 원소와 복사 함수가 없는 struct 원소는 복제하지 않는다(29장 ST6b3b4 —
+        // 리플렉션 27절 PathElementDuplicable).
         auto duplicable = PathElementDuplicable(registry.Types(), field);
         if (!duplicable) {
             Reject(result, CommandIssue::UnknownField, NoTargetIndex, duplicable.Error());

@@ -1844,22 +1844,21 @@ Result<bool> PathElementDuplicable(TypeRegistry& types, const FieldSchema& field
         return Result<bool>::Success(false);
     }
 
-    // ObjectRefArray다.
-    if (field.element.kind == ValueKind::ObjectReference) {
-        return Result<bool>::Success(false);
-    }
-
+    // ObjectRefArray는 같은 대상을 한 번 더 넣는다(그 밖의 단일 값도 값 복사).
     if (field.element.kind != ValueKind::Struct) {
         return Result<bool>::Success(true);
     }
 
-    // 강한 참조를 담은 struct 원소는 StructRefArray다.
+    // 강한 참조를 담은 struct 원소는 StructRefArray다. 복사 함수가 없는 struct(복사 의미가 없는
+    // NATIVE 멤버 — 런타임 struct는 등록이 채운 copy)도 복제할 수 없다.
     auto lease = types.AcquireValueType(field.element.type, TypeKind::Struct);
     if (!lease) {
         return Result<bool>::Failure(lease.Error());
     }
 
-    return Result<bool>::Success(!lease.Value().Struct().ContainsStrongReference());
+    const StructView view = lease.Value().Struct();
+    return Result<bool>::Success(!view.ContainsStrongReference() &&
+                                 view.StructOps().copy != nullptr);
 }
 
 Result<void> PathClear(ObjectRegistry& registry, const ObjectAccessContext& access,
