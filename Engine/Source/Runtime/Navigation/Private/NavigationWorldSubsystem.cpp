@@ -7,6 +7,7 @@
 #include "NavLevelDataState.h"
 #include "NavLinkTable.h"
 #include "NavMeshState.h"
+#include "NavPathWatchList.h"
 #include "NavigationLog.h"
 
 #include <Config/ConfigContext.h>
@@ -1131,6 +1132,12 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     links_ = Move(madeLinks.Value());
+    auto madeWatches = UniquePtr<navigation::NavPathWatchList>::TryMake(NavigationAllocator());
+    if (!madeWatches) {
+        return Result<void>::Failure(madeWatches.Error());
+    }
+
+    watches_ = Move(madeWatches.Value());
 
     // Static이 아니면 색인·dirty 영역·agent별 대기를 둔다(Static은 색인이 없다 — UE
     // RequiresNavOctree).
@@ -1231,6 +1238,8 @@ void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
         links_->pending.Clear();
     }
 
+    ClearWatchedPaths("EndPlay");
+
     if (!dynamic_) {
         return;
     }
@@ -1282,6 +1291,12 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
         DiscardTileJobs();
     }
 
+    ClearWatchedPaths("Deinitialize");
+    // delegate 안에서 왔으면 목록은 부르기가 끝난 뒤 지운다(부르는 중인 관찰을 풀지 않는다).
+    if (watches_ && !watches_->delivering) {
+        watches_.Reset();
+    }
+
     navMeshes_.Clear();
     agents_.Clear();
     areas_ = NavAreaTable();
@@ -1300,6 +1315,12 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
 }
 
 void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexcept {
+    TickNavMeshes(context);
+    // 관찰은 navmesh 갱신의 모든 경로 끝에서 본다(6.4절 — 이른 return 포함).
+    CheckWatchedPaths();
+}
+
+void NavigationWorldSubsystem::TickNavMeshes(const TickContext& context) noexcept {
     // 편입 창은 편입 다음 Tick 처음에 닫는다(5.5절 NV5d — 등록·배치 펼침은 그 프레임에 끝났다).
     if (dynamic_) {
         dynamic_->adoptingLevels.Clear();
