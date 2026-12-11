@@ -607,6 +607,7 @@ bool ProjectSettingsSource::Describe(uint64 key, PropertyGridItem& out) const no
         out.displayName = spec.name;
         out.arrayIndex = static_cast<uint32>(*parts.element);
         out.valueText = value.elements[*parts.element].View();
+        out.valueWidth = PropertyGridTextValueWidth;
         return true;
     }
 
@@ -623,18 +624,24 @@ bool ProjectSettingsSource::Describe(uint64 key, PropertyGridItem& out) const no
         break;
     case FieldKind::Text:
         out.valueText = value.text.View();
+        out.valueWidth = PropertyGridTextValueWidth;
         break;
     case FieldKind::Check:
         out.valueText = value.check ? "True" : "False";
+        out.valueWidth = PropertyGridBoolValueWidth;
         break;
     case FieldKind::Choice:
         out.valueText = spec.choices[static_cast<usize>(value.choice)];
+        // 지도 고르기는 자산 고르기 폭이다(UE SPropertyEditorAsset — 35.16절).
+        out.valueWidth =
+            spec.group == MapGroup ? PropertyGridAssetValueWidth : PropertyGridComboValueWidth;
         break;
     case FieldKind::Number:
     case FieldKind::SignedInteger:
     case FieldKind::PositiveInteger:
         // 숫자도 값 글자로 찾는다(UE 값 글자 검색).
         out.valueText = value.display.View();
+        out.valueWidth = PropertyGridNumericValueWidth;
         break;
     }
 

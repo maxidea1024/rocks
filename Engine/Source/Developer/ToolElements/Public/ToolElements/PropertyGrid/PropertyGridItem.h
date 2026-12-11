@@ -2,6 +2,7 @@
 
 #include <Core/Optional.h>
 #include <Core/Text/StringView.h>
+#include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Controls/CheckState.h>
 
@@ -62,9 +63,10 @@ struct PropertyGridItem {
     bool customResetVisible = false;
     bool undetermined = false;
     bool readOnly = false;
-    // 값 칸 최소·최대 폭(UE ValueContent MinDesiredWidth·MaxDesiredWidth)이다.
-    Optional<float> valueMinWidth{};
-    Optional<float> valueMaxWidth{};
+    // 값 칸 최소·최대 폭이다(UE ValueContent MinDesiredWidth·MaxDesiredWidth — 35.16절). 값은
+    // 이 폭으로 왼쪽에 붙는다. 비우면 종류 기본(배열 머리 PropertyGridContainerValueWidth, Group
+    // 0·0, 그 밖 PropertyGridDefaultValueWidth)이다. 음수·무한이면 행 짓기가 InvalidArgument다.
+    Optional<PropertyGridValueWidth> valueWidth{};
 };
 
 } // namespace rocks::ui

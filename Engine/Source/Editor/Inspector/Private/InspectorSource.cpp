@@ -6,6 +6,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <CoreTypeBindings/CoreValueTypes.h>
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -26,6 +28,97 @@ namespace {
 
 // 값 쓰기 Transaction 제목 앞말이다(UE FPropertyValueImpl "Edit {0}" — 29장 STD110).
 constexpr StringView InspectorEditTitlePrefix = "Edit ";
+
+// 벡터 모양 struct의 성분 수다(0이면 벡터가 아니다 — UE FMathStructCustomization 125 × 성분 수).
+uint32 VectorComponentCount(TypeId type) noexcept {
+    if (type == GeneratedType<Vec2>::Id() || type == GeneratedType<Vec2d>::Id() ||
+        type == GeneratedType<IntVec2>::Id()) {
+        return 2;
+    }
+
+    if (type == GeneratedType<Vec3>::Id() || type == GeneratedType<Vec3d>::Id() ||
+        type == GeneratedType<IntVec3>::Id() || type == GeneratedType<Rotator<float>>::Id() ||
+        type == GeneratedType<Rotator<double>>::Id()) {
+        return 3;
+    }
+
+    if (type == GeneratedType<Vec4>::Id() || type == GeneratedType<Vec4d>::Id() ||
+        type == GeneratedType<Quat>::Id() || type == GeneratedType<Quatd>::Id()) {
+        return 4;
+    }
+
+    return 0;
+}
+
+// 행 값 칸 폭이다(UiToolkit 35.16절 — UE 값 위젯 종류의 GetDesiredWidth). 비면 격자 기본(배열 머리
+// 170, 그 밖 125 — UE 사용자 정의 행 기본)이다. hasEditor는 그 값 형식의 공장이 있는지다(공장 없는
+// struct는 값 없는 머리 — UE SPropertyEditor struct 0·130).
+Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
+                                                  bool hasEditor) noexcept {
+    switch (node.kind) {
+    case InspectorNodeKind::Key:
+        return ui::PropertyGridTextValueWidth;
+    case InspectorNodeKind::Instanced:
+        return ui::PropertyGridStructPickerValueWidth;
+    case InspectorNodeKind::Value:
+    case InspectorNodeKind::Struct:
+    case InspectorNodeKind::Optional:
+        break;
+    default:
+        return {};
+    }
+
+    switch (node.value.kind) {
+    case ValueKind::Bool:
+        return ui::PropertyGridBoolValueWidth;
+    case ValueKind::UInt8:
+        return ui::PropertyGridByteValueWidth;
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Float32:
+    case ValueKind::Float64:
+        return ui::PropertyGridNumericValueWidth;
+    case ValueKind::Utf8String:
+    case ValueKind::Name:
+    case ValueKind::Text:
+    case ValueKind::Guid:
+    case ValueKind::AssetId:
+    case ValueKind::Digest256:
+        return ui::PropertyGridTextValueWidth;
+    case ValueKind::Enum:
+        return ui::PropertyGridComboValueWidth;
+    case ValueKind::ClassReference:
+        return ui::PropertyGridClassValueWidth;
+    case ValueKind::ObjectReference:
+    case ValueKind::WeakObjectReference:
+    case ValueKind::SoftObjectReference:
+        return ui::PropertyGridAssetValueWidth;
+    case ValueKind::InstancedStruct:
+        return ui::PropertyGridStructPickerValueWidth;
+    case ValueKind::Struct:
+        break;
+    default:
+        return {};
+    }
+
+    if (node.value.type == GeneratedType<Color>::Id() ||
+        node.value.type == GeneratedType<LinearColor>::Id()) {
+        return ui::PropertyGridColorValueWidth;
+    }
+
+    if (const uint32 components = VectorComponentCount(node.value.type); components > 0) {
+        return ui::PropertyGridVectorValueWidth(components);
+    }
+
+    // 사용자 struct 공장은 격자 기본 폭이다(공장이 폭을 고르는 것은 후속 — 35.16절).
+    return hasEditor ? Optional<ui::PropertyGridValueWidth>{}
+                     : Optional<ui::PropertyGridValueWidth>{ui::PropertyGridStructHeaderValueWidth};
+}
 
 // 비어 있는 값 칸이다(struct 머리 — UE 구조체 머리 행은 값 칸이 비고 자식 행이 값이다).
 Result<SharedPtr<ui::Element>> EmptyValue(Allocator& allocator) noexcept {
@@ -768,6 +861,8 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     // 읽지 못한 대상이 있는 행과 편집 명령이 없는 원본의 행은 읽기 전용이다(29.4절 3). Set 원소
     // 값 칸은 키 글자뿐이라(키 바꾸기는 29.7절 후속) 원소 메뉴(Delete)만 이 상태를 따른다.
     out.readOnly = node->readOnly || node->unreadable || commands_ == nullptr;
+    out.valueWidth =
+        ValueWidthOf(*node, editors_ != nullptr && editors_->Find(node->value) != nullptr);
     return true;
 }
 
