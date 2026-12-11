@@ -98,6 +98,14 @@ constinit CVar<int32> SubsurfaceFilterVar =
               "r.SSS.Filter).")
         .Range(0, 1);
 
+constinit CVar<int32> TranslucencyStandardSeparatedVar =
+    cvar::Var("render.translucency.standard_separated", 1)
+        .Help("Render translucency into a separate buffer when a single-sample view has "
+              "refraction, so refraction bends only the scene color and translucent surfaces do "
+              "not refract themselves: 1 on, 0 off (UE r.Translucency.StandardSeparated, which "
+              "defaults to 0).")
+        .Range(0, 1);
+
 constinit CVar<int32> SubsurfaceSamplingChannelVar =
     cvar::Var("render.subsurface.profile.sampling_channel",
               static_cast<int32>(SubsurfaceSamplingChannel::MaxMeanFreePath))
@@ -223,6 +231,10 @@ uint32 SubsurfaceSampleSetSetting() noexcept {
 
 bool SubsurfaceBilinearFilterSetting() noexcept {
     return renderer_settings_detail::SubsurfaceFilterVar.Get() != 0;
+}
+
+bool TranslucencyStandardSeparatedSetting() noexcept {
+    return renderer_settings_detail::TranslucencyStandardSeparatedVar.Get() != 0;
 }
 
 uint32 GpuSceneMaxInstancesSetting() noexcept {

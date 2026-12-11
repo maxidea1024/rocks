@@ -26,12 +26,15 @@ struct DistortionApplyRecord {
     SharedConstantBindings bindings;
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
-    // 표본 수에 맞는 파라미터 구조체(DistortionApplyParameters·DistortionApplyMsaaParameters)다.
+    // 표본 수·분리에 맞는 파라미터 구조체(DistortionApplyParameters·DistortionApplyMsaaParameters·
+    // DistortionApplyCompositeParameters)다.
     const void* parameters = nullptr;
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
     graphics::PipelineHandle pipeline;
     uint32* failures = nullptr;
+    // 분리 반투명 합성판인지다(실패 문구).
+    bool separated = false;
 };
 
 } // namespace
@@ -61,6 +64,24 @@ Result<void> OpenDistortion(Allocator& allocator, ShaderSet& shaders,
         return pixels;
     }
 
+    auto composite =
+        shaders.FindEntry(DistortionApplyCompositePixelType.hash, shader::NoVertexInputType);
+    if (!composite) {
+        Log::Error(LogRenderer,
+                   "Renderer distortion needs DistortionApplyCompositePixel in the engine shader "
+                   "set (recook the engine shaders): {Error}",
+                   ErrorCodeName(composite.Error()));
+        return Result<void>::Failure(composite.Error());
+    }
+
+    if (auto compositeOpened = OpenFullscreenPixelShader(
+            allocator, shaders, slots, opened.vertexEntry, composite.Value(),
+            shader::ShaderParameterLayoutOf<DistortionApplyCompositeParameters>(),
+            "distortion composite", opened.composite);
+        !compositeOpened) {
+        return compositeOpened;
+    }
+
     out = Move(opened);
     return Result<void>::Success();
 }
@@ -72,7 +93,22 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const FullscreenPixelShader* pixel = opened.pixel.For(inputs.sampleCount);
+    // 분리 반투명 입력은 둘 다 있거나 둘 다 없고, 있으면 1표본이다(28.4.1절 RS5c2 — 렌더러 판정
+    // StandardTranslucencySeparated가 지키므로 이 Error는 호출 계약 위반에서만 난다).
+    const bool separated = !inputs.translucentColor.IsNull();
+    if (separated == inputs.translucentTransmittance.IsNull() ||
+        (separated && inputs.sampleCount != 1)) {
+        Log::Error(LogRenderer,
+                   "Renderer distortion got separated translucency inputs it cannot use (color "
+                   "{Color}, transmittance {Transmittance}, {Samples} samples); the scene color is "
+                   "not refracted",
+                   separated, !inputs.translucentTransmittance.IsNull(), inputs.sampleCount);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const FullscreenPixelShader* pixel =
+        separated ? (opened.composite.IsOpen() ? &opened.composite : nullptr)
+                  : opened.pixel.For(inputs.sampleCount);
     // 렌더러는 표본 수 판정에서 sampleRateShading과 열린 표본별 판을 요구하므로(31.9절 RS8b2) 이
     // Error는 호출 계약 위반에서만 난다(프레임마다 반복되지 않는다).
     if (pixel == nullptr) {
@@ -143,9 +179,18 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
 
         return static_cast<const void*>(parameters);
     };
-    const void* parameters = inputs.sampleCount == 1
-                                 ? fill(graph.AllocateParameters<DistortionApplyParameters>())
-                                 : fill(graph.AllocateParameters<DistortionApplyMsaaParameters>());
+    const auto fillComposite = [&inputs, &fill](DistortionApplyCompositeParameters* parameters) {
+        if (parameters != nullptr) {
+            parameters->translucentColor.texture = inputs.translucentColor;
+            parameters->translucentTransmittance.texture = inputs.translucentTransmittance;
+        }
+
+        return fill(parameters);
+    };
+    const void* parameters =
+        separated ? fillComposite(graph.AllocateParameters<DistortionApplyCompositeParameters>())
+        : inputs.sampleCount == 1 ? fill(graph.AllocateParameters<DistortionApplyParameters>())
+                                  : fill(graph.AllocateParameters<DistortionApplyMsaaParameters>());
     auto failures = graph.Arena().TryNew<uint32>(0u);
     if (parameters == nullptr || !failures) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -158,6 +203,10 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
     accesses.ColorTarget(color)
         .Texture(inputs.distortion, graphics::ResourceAccess::SrvGraphics)
         .Texture(destination, graphics::ResourceAccess::SrvGraphics);
+    if (separated) {
+        accesses.Texture(inputs.translucentColor, graphics::ResourceAccess::SrvGraphics)
+            .Texture(inputs.translucentTransmittance, graphics::ResourceAccess::SrvGraphics);
+    }
 
     DistortionApplyRecord record{
         *inputs.bindings,
@@ -172,7 +221,8 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
             static_cast<uint32>(inputs.viewRectMin.x), static_cast<uint32>(inputs.viewRectMin.y),
             static_cast<uint32>(inputs.renderSize.x), static_cast<uint32>(inputs.renderSize.y)},
         handle.Value(),
-        failures.Value()};
+        failures.Value(),
+        separated};
     auto added = graph.AddPass(
         DistortionApplyPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
         [record](GraphPassContext& pass) noexcept {
@@ -180,12 +230,21 @@ Result<void> AddDistortionApplyPasses(RenderGraph& graph, PipelineCache& cache, 
             commands.SetPipeline(record.pipeline);
             commands.SetViewport(record.viewport);
             commands.SetScissor(record.scissor);
-            // 묶기가 실패하면 그리지 않는다(SceneColor는 굴절 전 그대로 — 그래프마다 Error 한 번).
+            // 묶기가 실패하면 그리지 않는다(SceneColor는 굴절 전 그대로, 분리 반투명이면 반투명도
+            // 빠진다 — 그래프마다 Error 한 번).
             if (!record.bindings.Apply(commands, record.slotMap) ||
                 !pass.SetParameters(*record.resourceMap, record.parameters)) {
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
-                    Log::Error(LogRenderer, "Renderer distortion could not bind its constants or "
-                                            "resources; the scene color is not refracted");
+                    if (record.separated) {
+                        Log::Error(LogRenderer,
+                                   "Renderer distortion could not bind its constants or "
+                                   "resources; the scene color is not refracted and the "
+                                   "separated translucency is lost");
+                    } else {
+                        Log::Error(LogRenderer,
+                                   "Renderer distortion could not bind its constants or "
+                                   "resources; the scene color is not refracted");
+                    }
                 }
 
                 return;
