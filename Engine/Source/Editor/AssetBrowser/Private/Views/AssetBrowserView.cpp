@@ -21,6 +21,7 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 #include <Localization/Loc.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Platform.h>
@@ -327,6 +328,7 @@ Result<SharedPtr<ui::Button>> AssetBrowserView::MakeImportButton() noexcept {
 
 Result<void> AssetBrowserView::BuildToolbar() noexcept {
     auto bar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    auto add = MakeAddButton();
     auto import = MakeImportButton();
     auto back = MakeIconButton(BackIcon);
     auto forward = MakeIconButton(ForwardIcon);
@@ -336,8 +338,8 @@ Result<void> AssetBrowserView::BuildToolbar() noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    if (!import) {
-        return Result<void>::Failure(import.Error());
+    if (!add || !import) {
+        return Result<void>::Failure(!add ? add.Error() : import.Error());
     }
 
     auto ready = path.Value()->Initialize(ui::NormalFontSize);
@@ -355,8 +357,9 @@ Result<void> AssetBrowserView::BuildToolbar() noexcept {
                                                          : self->model_.FindFolderByViewKey(key),
                            true);
         }));
-    // Import는 경로 줄 앞 맨 왼쪽이다(UE Content Browser 순서 — 23.5절 세부 2).
-    const SharedPtr<ui::Element> fixed[] = {import.Value(), back.Value(), forward.Value()};
+    // Add·Import가 경로 줄 앞 맨 왼쪽이다(UE Content Browser 순서 — 23.5절 세부 2, 33.12절 4).
+    const SharedPtr<ui::Element> fixed[] = {add.Value(), import.Value(), back.Value(),
+                                            forward.Value()};
     for (const SharedPtr<ui::Element>& part : fixed) {
         if (ready) {
             ready = bar.Value()->TryAddSlot(
@@ -382,6 +385,7 @@ Result<void> AssetBrowserView::BuildToolbar() noexcept {
         return ready;
     }
 
+    add_ = add.Value();
     import_ = import.Value();
     back_ = back.Value();
     forward_ = forward.Value();
@@ -945,6 +949,7 @@ void AssetBrowserView::ApplyTextContext(const ui::UiHostServices& host) noexcept
 }
 
 void AssetBrowserView::SyncPath() noexcept {
+    UpdateAddToolTip();
     path_->ClearCrumbs();
     if (!path_->PushCrumb(allLabel_.View(), AssetBrowserAllViewKey)) {
         Log::Warning(LogAssetBrowser, "The All path crumb could not be added");
@@ -1360,6 +1365,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     if (context.scratchProject) {
         passed = CheckImport() && passed;
         passed = CheckNewLevel() && passed;
+        passed = CheckNewFolder(context) && passed;
     } else {
         Log::Info(LogAssetBrowser, "The Asset Browser import checks are skipped on a user project");
     }

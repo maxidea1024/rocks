@@ -31,6 +31,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Menus/MenuSeparator.h>
 #include <UiFramework/Popups/DragDecorator.h>
 #include <UiFramework/Popups/TextEntryPopup.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -1101,6 +1102,42 @@ TEST(UiFramework_MenuTextsFollowTheHostLanguage) {
     CHECK(tipLabel->IsTextBound());
     REQUIRE(tipLabel->RefreshText(GermanContext()));
     CHECK(tipLabel->GetText() == StringView(GreetingGerman));
+}
+
+TEST(UiFramework_MenuSectionsWithoutItemsLeaveNothing) {
+    SystemAllocator allocator;
+    SwitchingTextContextProvider provider(allocator);
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    const SharedPtr<TextShaper> menuShaper = shaper.Value();
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    auto context = SharedPtr<MenuContext>::TryMake(
+        allocator, allocator, app,
+        MenuLabelFactory::CreateLambda(
+            [&allocator, menuShaper](const Text& text, const FontStyle& font) noexcept {
+                return MakeStyledLabel(allocator, menuShaper, text, font);
+            }));
+    REQUIRE(context);
+
+    // 맨 앞·가운데·맨 끝의 빈 묶음은 제목도 구분선도 남기지 않는다. 남는 것은 [제목, 항목,
+    // 구분선, 제목, 항목]이다.
+    MenuBuilder menu(context.Value(), nullptr);
+    menu.BeginSection(Greeting());
+    menu.BeginSection(Greeting());
+    menu.AddEntry(Greeting(), {});
+    menu.BeginSection(Greeting());
+    menu.BeginSection(Greeting());
+    menu.AddEntry(Greeting(), {});
+    menu.BeginSection(Greeting());
+    auto panel = menu.MakePanel();
+    REQUIRE(panel);
+    REQUIRE(panel.Value()->ChildCount() == 5);
+    CHECK(FindLabel(*panel.Value()->ChildAt(0)) != nullptr);
+    CHECK(panel.Value()->ChildAt(1)->IsA<MenuRow>());
+    CHECK(panel.Value()->ChildAt(2)->IsA<MenuSeparator>());
+    CHECK(FindLabel(*panel.Value()->ChildAt(3)) != nullptr);
+    CHECK(panel.Value()->ChildAt(4)->IsA<MenuRow>());
 }
 
 TEST(UiFramework_ControlTextsFollowTheHostLanguage) {

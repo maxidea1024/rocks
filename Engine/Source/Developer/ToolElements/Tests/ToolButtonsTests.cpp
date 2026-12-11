@@ -103,7 +103,8 @@ TEST(ToolElements_ActionButtonClicksOrOpensMenu) {
     REQUIRE(bench.shaper);
     auto none = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
     REQUIRE(none);
-    CHECK(none.Value()->Initialize({.text = "Nothing"}).Error() == ErrorCode::InvalidArgument);
+    CHECK(none.Value()->Initialize({.text = Text::FromValue("Nothing")}).Error() ==
+          ErrorCode::InvalidArgument);
 
     auto add = SharedPtr<ActionButton>::TryMake(bench.allocator, bench.allocator, bench.shaper);
     auto menu = SharedPtr<SizeBox>::TryMake(bench.allocator, bench.allocator);
@@ -111,7 +112,7 @@ TEST(ToolElements_ActionButtonClicksOrOpensMenu) {
             menu.Value()->SetHeightOverride(20));
     REQUIRE(add.Value()->Initialize(
         {.kind = ActionButtonKind::Positive,
-         .text = "Add",
+         .text = Text::FromValue("Add"),
          .makeMenu = MenuAnchor::MenuFactory::CreateLambda([menu = menu.Value()]() noexcept {
              return Result<SharedPtr<Element>>::Success(SharedPtr<Element>(menu));
          }),
@@ -130,7 +131,7 @@ TEST(ToolElements_ActionButtonClicksOrOpensMenu) {
     REQUIRE(save);
     REQUIRE(save.Value()->Initialize(
         {.kind = ActionButtonKind::Primary,
-         .text = "Save",
+         .text = Text::FromValue("Save"),
          .onClicked = Delegate<void()>::CreateLambda([&clicks]() noexcept { ++clicks; }),
          .fontSize = ToolButtonFontSize}));
     CHECK(!save.Value()->IsCombo() && save.Value()->Icon() == nullptr);
@@ -170,12 +171,12 @@ TEST(ToolElements_ActionButtonReappliesLookOnText) {
          .icon = icons::Search,
          .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
     CHECK(simple.Value()->GetStyle() == SimpleButtonStyle());
-    REQUIRE(simple.Value()->SetText("Browse"));
+    REQUIRE(simple.Value()->SetText(Text::FromValue("Browse")));
     CHECK(simple.Value()->GetStyle() == SimpleLabelButtonStyle());
     CHECK(simple.Value()->Label()->GetVisibility() != Visibility::Collapsed);
     REQUIRE(combo.Value()->Initialize(
         {.kind = ActionButtonKind::Simple,
-         .text = "Options",
+         .text = Text::FromValue("Options"),
          .makeMenu = MenuAnchor::MenuFactory::CreateLambda(
              []() noexcept { return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound); })}));
     CHECK(combo.Value()->GetStyle() == DefaultSimpleComboButtonStyle().button);
@@ -193,7 +194,7 @@ TEST(ToolElements_ActionButtonFollowsRegisteredKindStyle) {
     REQUIRE(editor && editor->Find<ActionButtonStyle>(PositiveActionButtonStyleName));
     REQUIRE(positive.Value()->Initialize(
         {.kind = ActionButtonKind::Positive,
-         .text = "Add",
+         .text = Text::FromValue("Add"),
          .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
     Application app(allocator);
     app.SetStyleRegistry(registry.Value());
@@ -238,12 +239,13 @@ TEST(ToolElements_ActionButtonSimpleKindsAndTextSizeFollowTheme) {
                                   .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
     REQUIRE(combo.Value()->Initialize(
         {.kind = ActionButtonKind::Simple,
-         .text = "Options",
+         .text = Text::FromValue("Options"),
          .makeMenu = MenuAnchor::MenuFactory::CreateLambda(
              []() noexcept { return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound); }),
          .hasDownArrow = true}));
-    REQUIRE(plain.Value()->Initialize(
-        {.text = "Go", .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    REQUIRE(
+        plain.Value()->Initialize({.text = Text::FromValue("Go"),
+                                   .onClicked = Delegate<void()>::CreateLambda([]() noexcept {})}));
     REQUIRE(combo.Value()->DownArrow());
     REQUIRE(root.Value()->TryAddChild(icon.Value()));
     REQUIRE(root.Value()->TryAddChild(combo.Value()));
