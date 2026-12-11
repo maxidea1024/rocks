@@ -67,10 +67,10 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
 
 - 입력: `NavGeometry::links`(`Array<NavOffMeshLink>`) — 월드 좌표 `start`·`end`, `radius`, `bidirectional`, `area`(area 번호), `agentMask`, 호출자 표지 `owner`(Warning 대상 — subsystem link 표 번호). 투영과 `RightToLeft` 교환이 끝난 값이다. `AddLink`가 비유한 점·음수 반경을 거부한다(InvalidArgument).
 - tile 빌드:
-  - 시작점이나 끝점의 tile이 짓는 tile인 link를 그 agent 마스크로 골라 `dtNavMeshCreateParams`의 `offMeshCon*`에 넣는다(끝점 tile은 link 자리 예약 몫).
+  - 시작점이나 끝점이 짓는 tile의 heightfield 범위(가장자리 포함) 안인 link를 그 agent 마스크로 골라 `dtNavMeshCreateParams`의 `offMeshCon*`에 넣는다(끝점 tile은 link 자리 예약 몫. Detour가 점 포함만 보므로 반경은 쓰지 않는다).
   - 표지는 `BIDIR`, area는 link area, 다각형 flags는 area 표의 flags(다각형과 같은 규칙)다. `userID`는 0이다(CR31 smart link가 쓴다).
   - 넣은 link 가운데 시작점이 이 tile인 수와 header `offMeshConCount`를 견준다. 모자라면 빠진 link를 tile 결과에 담아 subsystem이 ND26 Warning을 낸다.
-  - ND26 tile 범위 밖 link는 수집 쪽이 빼므로 빌드에는 오지 않는다.
+  - ND26 tile 범위 밖 link는 수집 쪽이 빼므로 빌드에는 오지 않는다. 빌더는 tile 범위 초과와 끝점 미연결을 알리지 않는다(수집·commit 쪽 몫 — NV6a2). area 표에 없는 area는 빌드 거부이므로 수집이 모르는 area를 기본 area로 바꿔 넣는다(6.3.2절).
   - 다각형이 없는 tile은 지금처럼 만들지 않는다(link만으로 tile을 만들지 않는다 — Detour 규칙).
 - 질의: 경로 점의 `NavPathPointOffMeshLink`는 지금 표지다(3.2절). straight path 점 버퍼(통로 + 2)는 off-mesh 다각형도 통로 원소라 넘치지 않는다(`truncated`는 방어 표지 그대로). 미상주 판정(5.7절)은 지면 다각형 변만 본다. link 끝이 미상주 tile이어도 표지가 없다(한계).
 - 정규형: off-mesh 다각형의 두 정점을 연결의 `pos`로 쓴다. 레벨 데이터 쓰기와 `AppendTileBytes`가 같은 규칙이다. 나머지 정규형 규칙(link 영역 0·`firstLink` 0)은 지금과 같다.
@@ -221,3 +221,7 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 빌드는 area 표에 없는 link area를 거부한다(InvalidArgument — modifier와 같다).
   - 정규형은 `navigation::CanonicalTileVerts`(`Private/NavTileCanonical.h`) 하나를 `AppendTileBytes`와 레벨 데이터 쓰기가 같이 쓴다.
   - 레벨 데이터 검사: 지면 다각형 1개 이상(`offMeshBase ≥ 1`), off-mesh 다각형·연결 칸(6.3.1절). 판은 그대로다.
+- NV6a1 리뷰 반영(개정 53):
+  - 저장 안 된 link 판정은 모든 tile의 담긴 연결을 link 번호에 표시한 뒤 표시되지 않은 것을 보고한다(내림 tile과 header 범위의 float 경계 차이가 없다). tile 다시 짓기는 그 tile에서 시작하는 것만이다(다각형 있는 tile은 header 범위, 빈 tile은 내림 tile).
+  - 레벨 데이터 검사: off-mesh 다각형 정점은 `dtCreateNavMeshData` 배치 그대로(지면 정점 뒤 연결마다 둘 — 붙이기가 고쳐 쓰는 정점이 지면 정점이면 안 된다)이고 이웃이 없다(질의가 안쪽 이웃 색인을 범위 검사 없이 읽는다). 지면 정점은 3개 이상이다.
+  - link agent 마스크는 32 bit이고 지원 agent 상한(`NavMaxSupportedAgents`)이 그 안이다(static_assert).

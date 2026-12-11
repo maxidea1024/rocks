@@ -6,9 +6,11 @@
 #include <Navigation/NavMeshTileBytes.h>
 #include "NavTestGeometry.h"
 
+#include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavMeshGenerationSettings.h>
+#include <Task/WorkerScheduler.h>
 #include <World/Navigation/NavPathPoint.h>
 #include <math.h>
 #include <string.h>
@@ -69,6 +71,8 @@ constexpr usize ConPolyOffset = 28;
 constexpr usize ConFlagsOffset = 30;
 constexpr usize ConSideOffset = 31;
 // dtPoly 안 칸 자리다(정점 수, area·종류 — 종류는 위 2 bit).
+constexpr usize PolyVertsOffset = 4;
+constexpr usize PolyNeisOffset = 16;
 constexpr usize PolyVertCountOffset = 30;
 constexpr usize PolyAreaAndTypeOffset = 31;
 constexpr uint8 PolyAreaMask = 0x3f;
@@ -155,6 +159,13 @@ Result<Array<uint8>> Write(const NavMesh& navMesh, Span<const Box<double>> boxes
 bool SameBytes(const Array<uint8>& a, const Array<uint8>& b) noexcept {
     return a.Size() == b.Size() && memcmp(a.Data(), b.Data(), a.Size()) == 0;
 }
+
+// 시작점이 x tile 경계(X = 0 — Recast x 0)에 놓인 장면이다(두 tile에 걸친 바닥).
+constexpr double WideMinX = -900.0;
+// 손상 데이터 질의의 난수 seed다.
+constexpr uint64 CorruptionSeed = 17;
+// 손상 데이터 임의 점 질의 반경이다.
+constexpr double CorruptionRadius = 500.0;
 
 // 데이터 agent 항목의 tile을 모두 navMesh에 붙인다.
 bool AttachTiles(NavMesh& navMesh, const NavLevelAgent& agent) noexcept {
@@ -283,6 +294,8 @@ TEST(NavOffMeshLink_NeighbourTileRebuilds) {
     // 끝 tile만, 시작 tile만 다시 지어도 이어진다.
     REQUIRE(Rebuild(navMesh, UpperTile, geometry));
     CHECK(Reaches(navMesh, LowerPoint, UpperPoint));
+    // 양방향 link가 끝 tile만 다시 지은 뒤에도 돌아온다(끝 tile의 link 자리 예약).
+    CHECK(Reaches(navMesh, UpperPoint, LowerPoint));
     REQUIRE(Rebuild(navMesh, LowerTile, geometry));
     CHECK(Reaches(navMesh, LowerPoint, UpperPoint));
 
@@ -383,6 +396,45 @@ TEST(NavOffMeshLink_ReportsDroppedLinks) {
     CHECK(blank.Value().DroppedLinks()[0].owner == LinkOwner + 1);
 }
 
+TEST(NavOffMeshLink_ReportsBoundaryAndSharedStarts) {
+    // 시작점이 tile 경계에 정확히 놓여도 담은 tile을 표시하므로 보고가 맞다: 높은 link만 보고된다.
+    NavGeometry geometry;
+    REQUIRE(AddFloor(geometry, WideMinX, LowerMinY, FloorMaxX, LowerMaxY, 0.0));
+    REQUIRE(AddFloor(geometry, WideMinX, UpperMinY, FloorMaxX, UpperMaxY, UpperHeight));
+    NavOffMeshLink edge = SceneLink();
+    edge.start.x = 0.0;
+    edge.end.x = 0.0;
+    NavOffMeshLink high = edge;
+    high.start.z = HighStart;
+    high.owner = LinkOwner + 1;
+    // 시작점이 같은 link 둘(다른 agent 마스크)은 이 agent에서 하나만 짓는다.
+    NavOffMeshLink other = edge;
+    other.agentMask = 1u << 1;
+    other.owner = LinkOwner + 2;
+    REQUIRE(geometry.AddLink(edge));
+    REQUIRE(geometry.AddLink(other));
+    REQUIRE(geometry.AddLink(high));
+    Result<NavMesh> built = BuildScene(geometry);
+    REQUIRE(built);
+    REQUIRE(built.Value().DroppedLinks().Size() == 1u);
+    CHECK(built.Value().DroppedLinks()[0].owner == LinkOwner + 1);
+    CHECK(Reaches(built.Value(), Vec3d(0.0, 400.0, 0.0), Vec3d(0.0, -700.0, UpperHeight)));
+
+    // scheduler와 함께 지어도 보고가 같다.
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = 3;
+    REQUIRE(scheduler.Start(config));
+    Result<NavMesh> parallel =
+        NavMeshBuilder::Build(geometry, SceneBounds, NavAgentSettings{},
+                              NavMeshGenerationSettings{}, NavAreaTable(), &scheduler);
+    REQUIRE(parallel);
+    REQUIRE(parallel.Value().DroppedLinks().Size() == 1u);
+    CHECK(parallel.Value().DroppedLinks()[0].owner == LinkOwner + 1);
+    CHECK(SameTileBytes(built.Value(), parallel.Value()));
+}
+
 TEST(NavOffMeshLink_CanonicalTileBytes) {
     // 끝 tile이 없을 때 지은 시작 tile과, 끝 tile에 붙었다가(Detour가 정점을 고쳐 씀) 끝 tile을
     // 지운 시작 tile의 byte가 같다.
@@ -445,7 +497,8 @@ TEST(NavOffMeshLink_LevelDataRoundTrip) {
 TEST(NavOffMeshLink_RejectsOffMeshCorruption) {
     Result<NavMesh> built = BuildScene(SceneGeometry(true, true, SceneLink()));
     REQUIRE(built);
-    Result<Array<uint8>> bytes = Write(built.Value(), LowerBox);
+    // 두 tile을 써서 붙일 때 이웃 tile 연결(connectExtOffMeshLinks)도 지난다.
+    Result<Array<uint8>> bytes = Write(built.Value(), SceneBounds);
     REQUIRE(bytes);
     const Array<uint8>& good = bytes.Value();
     const OffMeshOffsets at = OffMeshOffsetsOf(good.View());
@@ -472,6 +525,11 @@ TEST(NavOffMeshLink_RejectsOffMeshCorruption) {
     expectCorrupt(at.poly + PolyVertCountOffset, &threeVerts, sizeof(threeVerts));
     const uint8 ground = static_cast<uint8>(good[at.poly + PolyAreaAndTypeOffset] & PolyAreaMask);
     expectCorrupt(at.poly + PolyAreaAndTypeOffset, &ground, sizeof(ground));
+    // off-mesh 정점이 지면 정점을 가리키거나 off-mesh 다각형에 이웃이 있다.
+    const uint16 groundVertex = 0;
+    expectCorrupt(at.poly + PolyVertsOffset, &groundVertex, sizeof(groundVertex));
+    const uint16 neighbour = 1;
+    expectCorrupt(at.poly + PolyNeisOffset, &neighbour, sizeof(neighbour));
 
     // 모든 byte 변이: 열린 데이터는 붙이고 질의해도 안전하다.
     usize opened = 0;
@@ -484,6 +542,11 @@ TEST(NavOffMeshLink_RejectsOffMeshCorruption) {
             if (attached) {
                 (void)attached.Value().FindPath(PathQuery(LowerPoint, LinkStart));
                 (void)attached.Value().ProjectPoint(LinkStart);
+                (void)attached.Value().Raycast(LowerPoint, LinkStart);
+                (void)attached.Value().FindPath(PathQuery(UpperPoint, LowerPoint));
+                RandomStream random(CorruptionSeed);
+                (void)attached.Value().RandomReachablePointInRadius(LinkStart, CorruptionRadius,
+                                                                    random);
             }
         } else {
             CHECK(
