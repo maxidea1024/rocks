@@ -61,9 +61,12 @@ constexpr double PairDistanceTolerance = 0.5;
 // 한계에 닿는 스텝(약 11)과 그 뒤 넘은 거리가 되돌아오는 데 넉넉한 스텝 수다.
 constexpr int PairImpactSteps = 30;
 constexpr double PairSpeedRelativeTolerance = 0.01;
-// 끊김 시험: 하중에 곱한 문턱이다(낮은 쪽은 끊기고 높은 쪽은 견딘다).
+// 끊김 시험: 하중에 곱한 문턱이다(낮은 쪽은 끊기고 높은 쪽은 견딘다). 한계는 넘었을 때만 켜지므로
+// (Jolt 축 한계와 같다) 위치 반올림으로 한계 바로 안에 든 스텝은 힘이 0이고 다음 스텝에 두 스텝치
+// 운동량, 곧 하중의 두 배를 받는다. 견디는 문턱은 그 위인 세 배다(PhysicsModule 10.6절 — double
+// 위치 build에서 실제로 났다).
 constexpr double BreakingThresholdRatio = 0.5;
-constexpr double HoldingThresholdRatio = 2.0;
+constexpr double HoldingThresholdRatio = 3.0;
 
 // 선형 Limited 축 mask(bit 0 = X)와 나머지 선형 축 운동으로 한계를 만든다.
 ConstraintLimits LinearLimits(uint32 limitedAxes, ConstraintMotion others, double limit) noexcept {
@@ -203,7 +206,7 @@ TEST(Physics_ConstraintRadialSoftLimit) {
     }
 }
 
-// 구속 힘의 반경 몫으로 끊긴다: 한계 위에 둔 body를 바깥으로 미는 하중의 절반 문턱은 끊기고 두 배
+// 구속 힘의 반경 몫으로 끊긴다: 한계 위에 둔 body를 바깥으로 미는 하중의 절반 문턱은 끊기고 세 배
 // 문턱은 견딘다.
 TEST(Physics_ConstraintRadialLimitBreaks) {
     SoftScene world;

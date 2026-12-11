@@ -21,10 +21,16 @@ enum class NavElementKind : uint8 {
     Bounds,
 };
 
-// 색인이 쥔 요소 값이다.
+// 색인이 쥔 요소 값이다. bounds는 navigation 입력(수집한 삼각형·modifier)의 월드 AABB이고,
+// localBounds는 그 상자를 잴 때의 컴포넌트 공간 AABB(scale은 그때의 월드 scale)다 — Moved는 다시
+// 모으지 않고 새 transform으로 localBounds를 옮긴다(4.10절 NV4a3a 리뷰 M1).
 struct NavIndexedElement {
     Box<double> bounds;
+    Box<double> localBounds;
+    Vec3d scale;
     NavElementKind kind = NavElementKind::None;
+    // localBounds가 있는지다(transform 역변환 실패면 없음 — Moved가 다시 모은다).
+    bool hasLocalBounds = false;
 };
 
 // 컴포넌트 handle → (월드 AABB, 종류)와 AABB 질의다. 프록시 사용자 값은 항목 자리 번호다.
@@ -32,7 +38,10 @@ struct NavIndexedElement {
 // 사용 예:
 //   NavElementIndex index;
 //   if (!index.Activate()) { ... }                     // 비우고 켠다
-//   (void)index.Set(component, bounds, NavElementKind::Geometry);
+//   NavIndexedElement element;
+//   element.bounds = bounds;
+//   element.kind = NavElementKind::Geometry;
+//   (void)index.Set(component, element);
 //   Array<ObjectHandle> found(NavigationAllocator());
 //   (void)index.Query(tileBox, found);                 // handle 순
 //
@@ -64,9 +73,10 @@ public:
     // handle의 요소다(없으면 nullptr). 다음 변경까지 유효하다.
     const NavIndexedElement* Find(ObjectHandle handle) const noexcept;
 
-    // 요소를 넣거나 고친다. 오류(색인 그대로): NotReady(꺼짐), InvalidArgument(유효하지 않은 상자,
-    // kind None), CapacityExceeded·Overflow·OutOfMemory(LooseOctree·배열).
-    Result<void> Set(ObjectHandle handle, const Box<double>& bounds, NavElementKind kind) noexcept;
+    // 요소를 넣거나 고친다(질의는 element.bounds). 오류(색인 그대로): NotReady(꺼짐),
+    // InvalidArgument(유효하지 않은 bounds, kind None), CapacityExceeded·Overflow·OutOfMemory
+    // (LooseOctree·배열).
+    Result<void> Set(ObjectHandle handle, const NavIndexedElement& element) noexcept;
 
     // 요소를 뺀다. 있었으면 참이다.
     bool Remove(ObjectHandle handle) noexcept;

@@ -603,6 +603,19 @@ Result<void> EncodeObjectFields(Allocator& allocator, ObjectRegistry* registry,
     return Result<void>::Success();
 }
 
+Guid FindSubobjectEntry(const TypeSchema& owner, StringView name) noexcept {
+    for (const SubobjectSchema& entry : owner.subobjects) {
+        for (const FieldSchema& field : owner.fields) {
+            const Span<const char> fieldName = EffectiveToolName(field);
+            if (field.id == entry.id && StringView(fieldName.Data(), fieldName.Size()) == name) {
+                return entry.id;
+            }
+        }
+    }
+
+    return Guid{};
+}
+
 } // namespace rocks::graph_detail
 
 namespace rocks {
@@ -685,18 +698,9 @@ Result<NodeBaseline> NodeBaselineRecord(Allocator& allocator, ObjectRegistry& re
             }
 
             const TypeLease& ownerLease = nodes[owner - 1].lease;
-            const TypeSchema& ownerSchema = ownerLease.Schema();
-            for (const SubobjectSchema& entry : ownerSchema.subobjects) {
-                for (const FieldSchema& field : ownerSchema.fields) {
-                    const Span<const char> fieldName = EffectiveToolName(field);
-                    if (field.id != entry.id ||
-                        StringView(fieldName.Data(), fieldName.Size()) != name) {
-                        continue;
-                    }
-
-                    return AcquireNodeBaseline(nodes[nodeIndex].lease, &ownerLease, entry.id,
-                                               configuration, allocator);
-                }
+            if (const Guid entry = FindSubobjectEntry(ownerLease.Schema(), name); entry != Guid{}) {
+                return AcquireNodeBaseline(nodes[nodeIndex].lease, &ownerLease, entry,
+                                           configuration, allocator);
             }
         }
     }

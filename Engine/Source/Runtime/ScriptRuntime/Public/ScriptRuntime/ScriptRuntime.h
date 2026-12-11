@@ -194,17 +194,22 @@ public:
 
     // 물리 hook 진입이다(15장 19.9절 f3-D5 — 물리 이벤트 batch, SL 5.4절 PostPhysics 첫머리).
     // target(Sparks 클래스 객체)의 instance에 hook을 부른다: Trigger는 (other, collider),
-    // Collision은 (other, hit — f3d)다. 재진입 판정의 발행자는 other다(VM RunPhysicsHook). 죽은
-    // other·collider는 null로 넘긴다. batch는 OpenStage로 단계를 연 뒤 통지마다 부른다.
+    // Collision은 (other, hit)다 — hit는 hitType(엔진 struct `HitResult`) 값 주소이고 Collision만
+    // 쓴다(VM struct 버퍼로 바꿔 넘기고 놓는다). 재진입 판정의 발행자는 other다(VM
+    // RunPhysicsHook). 죽은 other·collider는 null로 넘긴다. batch는 OpenStage로 단계를 연 뒤
+    // 통지마다 부른다.
     //   (void)runtime.OpenStage();
     //   auto ran = runtime.RunPhysicsHook(actor, ScriptPhysicsHook::TriggerEnter, other, box);
+    //   auto hit = runtime.RunPhysicsHook(actor, ScriptPhysicsHook::CollisionEnter, other, box,
+    //                                     &notice.hit, TypeIdOf<HitResult>());
     // 결과: 부르지 않았으면 거짓이다 — Sparks instance가 아님·뗀 뒤·꺼짐(Enable 전·Disable 뒤 —
     // handler 연결이 꺼지는 것과 같다, SL 5.5절)·파괴 대기(PendingDestroyHookSkips에 센다). hook
     // fault는 handler fault처럼 기록만 한다(VM — 참). 실패: VM 실행 중 WrongContext, 다른
-    // Registry의 handle WrongContext, VM 오류는 그 오류. Collision 종류는 f3d 전까지
-    // InvalidArgument다(hit 인자 변환이 없다).
+    // Registry의 handle WrongContext, Collision인데 hit가 없으면 InvalidArgument, hit 변환 실패는
+    // 그 오류(ScriptHost::StructValueToVm), VM 오류는 그 오류.
     Result<bool> RunPhysicsHook(ObjectHandle target, ScriptPhysicsHook hook, ObjectHandle other,
-                                ObjectHandle collider) noexcept;
+                                ObjectHandle collider, const void* hit = nullptr,
+                                TypeId hitType = TypeId{}) noexcept;
 
     // 엔진이 보류 중인(통로가 Pending을 돌려준) Start가 끝났을 때 불릴 콜백이다(끝남·fault
     // 격리·다시 돌린 Start의 즉시 끝). 바깥 진입이 끝날 때 VM 실행 밖에서 handle마다 한 번 부른다 —

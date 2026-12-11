@@ -198,6 +198,7 @@ void InspectorSource::ClearTargets() noexcept {
     commands_ = nullptr;
     readRevision_ = 0;
     warnedReads_.Clear();
+    warnedDefaults_ = ErrorCode::None;
     cells_.Clear();
     showChecks_.Clear();
     showSteps_.Clear();
@@ -263,6 +264,8 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
             Log::Warning(LogInspector, "The Inspector shows only the first {Count} rows of {Type}",
                          InspectorMaxNodes, base_.Name());
         }
+
+        MarkResettable();
     }
 
     ReadValues();
@@ -397,6 +400,9 @@ void InspectorSource::ReadValues() noexcept {
     if (firstFailed != nullptr && !structureChanged_) {
         WarnReadFailure(*firstFailed, firstError, failed);
     }
+
+    // 기본값 다름이다(29장 ST6c2 세부 4).
+    ReadDefaults();
 }
 
 Result<InspectorValueState> InspectorSource::ReadNode(const InspectorNode& node,
@@ -894,6 +900,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     out.toolTip = node->toolTip;
     out.valueText = node->valueText.View();
     out.undetermined = node->undetermined;
+    out.differsFromDefault = node->differs;
     // 편집 조건(29장 ST6c1 세부 4): 토글 행은 체크 상자가 자기 조건이고 행 활성은 부모 꺼짐만 본다
     // (꺼진 토글도 누를 수 있다 — 격자가 이름·값을 흐린다).
     const bool parentOff =

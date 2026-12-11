@@ -1871,6 +1871,11 @@ void PrimitiveComponent::DispatchPhysicsContactChange(World& world,
                     PrimitiveRef(contact.otherComponent));
             }
         });
+    NotifyExternal(world,
+                   change.began ? ExternalPhysicsNoticeKind::ContactBegin
+                                : ExternalPhysicsNoticeKind::ContactEnd,
+                   contact.myActor, contact.myComponent, contact.otherActor, contact.otherComponent,
+                   change.began ? &contact.hit : nullptr);
 }
 
 Result<void> PrimitiveComponent::ApplyPhysicsTransform(const Vec3d& location,

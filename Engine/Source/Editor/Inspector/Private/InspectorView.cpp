@@ -76,6 +76,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     // 보기 설정·펼침은 보기 기억이 있으면 그것을 잇는다(29장 ST6c1 세부 8).
     InspectorViewState* state = args.state;
     source_->SetViewState(state);
+    source_->SetPlatform(platform_);
     ui::PropertyGrid::Args gridArgs{.source = source_.Get(), .viewId = args.viewId};
     if (state != nullptr) {
         gridArgs.viewOptions = state->ViewOptions();

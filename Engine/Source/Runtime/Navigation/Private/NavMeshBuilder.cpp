@@ -304,6 +304,14 @@ ErrorCode StepFailed(const char* step, int tx, int ty) noexcept {
     return ErrorCode::OutOfMemory;
 }
 
+// tile 입력 범위·dirty tile 고르기의 XY 여유다(cm): float 반올림 한 cell과 modifier가 agent
+// 반경으로 넓어지는 최대 거리(NavGrowMiterFactor × r — 4.10절 NV4a3a 리뷰 M1).
+double TileInputMargin(const navigation::NavBuildPlan& plan,
+                       const NavAgentSettings& agent) noexcept {
+    return static_cast<double>(plan.config.cs) +
+           navigation::NavGrowMiterFactor * static_cast<double>(agent.radius);
+}
+
 // tile (tx, ty)의 Recast heightfield 범위(가장자리 borderSize·cs 포함)다.
 void TileRecastBounds(int tx, int ty, const navigation::NavBuildPlan& plan, float* bmin,
                       float* bmax) noexcept {
@@ -998,12 +1006,12 @@ Result<Box<double>> NavMeshBuilder::TileInputBounds(const NavMesh& navMesh,
         return Result<Box<double>>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // Recast 범위(x = −(X − ox), y = Z − oz, z = −(Y − oy))를 월드로 옮기고 float 반올림에 한
-    // cell 여유를 둔다.
+    // Recast 범위(x = −(X − ox), y = Z − oz, z = −(Y − oy))를 월드로 옮기고 XY는 여유(한 cell과
+    // modifier 넓힘), Z는 한 cellHeight를 둔다.
     float bmin[3];
     float bmax[3];
     TileRecastBounds(tile.x, tile.y, plan, bmin, bmax);
-    const double cell = static_cast<double>(plan.config.cs);
+    const double cell = TileInputMargin(plan, state->agent);
     const double height = static_cast<double>(plan.config.ch);
     const Vec3d& origin = state->origin;
     return Result<Box<double>>::Success(
@@ -1148,7 +1156,7 @@ Result<void> NavMeshBuilder::AppendDirtyTiles(const NavMesh& navMesh, const Box<
     const double tileWidth = static_cast<double>(plan.tileWidth);
     const double grow =
         static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs) +
-        static_cast<double>(plan.config.cs);
+        TileInputMargin(plan, state->agent);
     const double firstX = math::Floor((-(area.max.x - origin.x) - grow) / tileWidth);
     const double lastX = math::Floor((-(area.min.x - origin.x) + grow) / tileWidth);
     const double firstY = math::Floor((-(area.max.y - origin.y) - grow) / tileWidth);

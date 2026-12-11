@@ -148,12 +148,14 @@
   ],
   "defines": [
     "JPH_CROSS_PLATFORM_DETERMINISTIC",
+    "JPH_DOUBLE_PRECISION",
     "JPH_ENABLE_ASSERTS",
     "JPH_OBJECT_LAYER_BITS=32"
   ],
   "platformDefines": {},
   "consumerDefines": [
     "JPH_CROSS_PLATFORM_DETERMINISTIC",
+    "JPH_DOUBLE_PRECISION",
     "JPH_ENABLE_ASSERTS",
     "JPH_OBJECT_LAYER_BITS=32"
   ],
@@ -957,7 +959,7 @@
   ],
   "notes": [
     "Rigid body physics middleware for the Physics module (Docs/Design/PhysicsJoltAdapter.ko.md section 10, JL1; EngineImplementationPlan section 16). Rocks <-> Jolt coordinate and unit conversion happens only in the Physics module's private adapter (sections 2-7).",
-    "Build definitions (section 10.2): cross-platform deterministic build, single precision positions, asserts in every configuration (JPH_ENABLE_ASSERTS changes struct layouts, so the same definitions reach consumers and VerifyJoltVersionID() checks the feature bits), no debug renderer, no profiler, no floating point exception traps, no GPU compute, custom allocator and temp allocator hooks kept. No SIMD definitions: Jolt selects SSE2 on x64 and NEON on ARM64 from compiler macros because Rocks rejects ISA arguments; the deterministic build disables FMA.",
+    "Build definitions (section 10.2): cross-platform deterministic build, double precision positions (JPH_DOUBLE_PRECISION, Docs/Design/PhysicsModule chapter 10 measurement), asserts in every configuration (JPH_ENABLE_ASSERTS changes struct layouts, so the same definitions reach consumers and VerifyJoltVersionID() checks the feature bits), no debug renderer, no profiler, no floating point exception traps, no GPU compute, custom allocator and temp allocator hooks kept. No SIMD definitions: Jolt selects SSE2 on x64 and NEON on ARM64 from compiler macros because Rocks rejects ISA arguments; the deterministic build disables FMA.",
     "Jolt public headers include STL headers and bring std names into the JPH namespace, so only the Physics module's adapter translation units become a narrow exception to the STL policy (section 10.3). No exceptions and no C++ RTTI (Jolt has its own RTTI).",
     "Global state: JPH::Factory::sInstance, the allocation, Trace and AssertFailed function pointers and RegisterTypes/UnregisterTypes are process wide.",
     "Renderer/ sources are built as in Jolt.cmake and compile out without JPH_DEBUG_RENDERER; ObjectStream/SerializableObject.cpp is required even without JPH_OBJECT_STREAM because it implements the RTTI of SerializableObject.",

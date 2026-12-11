@@ -1,6 +1,6 @@
 # Rocks 물리 어댑터 경계: Jolt 좌표·단위 변환 계약
 
-기준일: 2026-12-08, 개정 9. 개정 9: 한계 restitution 추적 수정(10.11절 — 물리 모듈 PH8e3). 개정 8: 반경 선형 한계·선형 soft 규칙 추적 수정(10.10절 — 물리 모듈 PH8e2). 개정 7: soft swing·twist 한계 추적 수정(10.9절 — 물리 모듈 PH8e1). 개정 6: constraint 월드 충격량 합 추적 수정(10.8절 — 물리 모듈 PH8d). 개정 5: 가속도 방식 constraint motor 한도 추적 수정(10.7절 — 물리 모듈 PH8c PMD28). 개정 4: UE용 Jolt 공개 플러그인 UnrealJolt와 대조한 결과(11절)를 더하고 PA02·PA05에 되읽기·크기 판정을 더했다. 같은 개정에서 solver 접촉 충격량을 읽는 추적 가능한 수정(10.6절)을 더해 물리 모듈 PMU2를 닫았다. 개정 3: Jolt v5.7.0 소스로 검증 항목 J1–J21을 확인하고 UE 5.8.4 소스로 U1·U3을 확인해 1–6절을 확정·정정했다(8절 결과표). 라이브러리 반입 설계(10절, JL1)를 더했다. 같은 개정 안에서 리뷰어 1명의 원본 대조(치명 0, 중요 5, 경미 8)를 반영했다: 조향·궤도 입력 부호, compound 자식 scale, heightfield 양자화·재질 전치, 연결 시험의 할당 판정과 호출 순서, PJG 범위, 행 번호·단위 정정. 개정 2: 근거에 컴포넌트 쪽 물리 요구(컴포넌트 도입 CR16) 링크를 더했다. 개정 1: 4절에 에셋 단순 충돌 형상 대응(메시 에셋 스펙 MR5)과 8절 J20·J21을 더했다.
+기준일: 2026-12-11, 개정 10. 개정 10: Jolt double 위치 build 채택(6절·10.2절 — 물리 모듈 10장 PH11, 지역 원점 없음). 개정 9: 한계 restitution 추적 수정(10.11절 — 물리 모듈 PH8e3). 개정 8: 반경 선형 한계·선형 soft 규칙 추적 수정(10.10절 — 물리 모듈 PH8e2). 개정 7: soft swing·twist 한계 추적 수정(10.9절 — 물리 모듈 PH8e1). 개정 6: constraint 월드 충격량 합 추적 수정(10.8절 — 물리 모듈 PH8d). 개정 5: 가속도 방식 constraint motor 한도 추적 수정(10.7절 — 물리 모듈 PH8c PMD28). 개정 4: UE용 Jolt 공개 플러그인 UnrealJolt와 대조한 결과(11절)를 더하고 PA02·PA05에 되읽기·크기 판정을 더했다. 같은 개정에서 solver 접촉 충격량을 읽는 추적 가능한 수정(10.6절)을 더해 물리 모듈 PMU2를 닫았다. 개정 3: Jolt v5.7.0 소스로 검증 항목 J1–J21을 확인하고 UE 5.8.4 소스로 U1·U3을 확인해 1–6절을 확정·정정했다(8절 결과표). 라이브러리 반입 설계(10절, JL1)를 더했다. 같은 개정 안에서 리뷰어 1명의 원본 대조(치명 0, 중요 5, 경미 8)를 반영했다: 조향·궤도 입력 부호, compound 자식 scale, heightfield 양자화·재질 전치, 연결 시험의 할당 판정과 호출 순서, PJG 범위, 행 번호·단위 정정. 개정 2: 근거에 컴포넌트 쪽 물리 요구(컴포넌트 도입 CR16) 링크를 더했다. 개정 1: 4절에 에셋 단순 충돌 형상 대응(메시 에셋 스펙 MR5)과 8절 J20·J21을 더했다.
 
 이 문서는 Rocks 물리 모듈이 Jolt Physics와 주고받는 값의 좌표·방향·단위 변환 계약과 Jolt 라이브러리 반입 방식을 정한다. 물리 모듈(CR16)과 어댑터는 구현되지 않았다. 상태 표기는 **설계**(이 문서가 정한 계약, 코드 없음), **확인**(고정 판 소스·문서로 확인함, 근거 경로·행은 8절), **미확인**(남은 검증 항목)이다. Jolt 경로는 `Jolt/`(원본 저장소의 라이브러리 폴더) 기준, UE 경로는 `Engine/Source/Runtime/` 기준이다.
 
@@ -21,7 +21,7 @@
 | 길이 | cm | m(J3, SI 권장) |
 | 질량·시간 | kg, 초 | kg, 초(J3) |
 | 각도 | `Rotator` 도. quaternion 축-각·삼각함수·각속도는 라디안 | 라디안(J3) |
-| 수 표현 | 월드 위치 double, 그 밖 float·double | float. `JPH_DOUBLE_PRECISION` build에서 위치만 double, 질의 결과는 base offset 기준 float(J10) |
+| 수 표현 | 월드 위치 double, 그 밖 float·double | 위치 double(`JPH_DOUBLE_PRECISION` build — 6절), 그 밖 float, 질의 결과는 base offset 기준 float(J10) |
 
 Rocks의 외적, Hamilton 곱, quaternion 벡터 회전, quaternion → 행렬 식은 오른손 수학 라이브러리의 표준식과 같다(수학 구현 2절 — UE 식을 옮긴 probe와 대조). Jolt의 외적·Hamilton 곱·`Quat::sRotation`도 같은 표준식이다(J1). 다른 것은 축에 붙인 이름(+Y를 오른쪽으로 읽음)과 그에 따라 양의 회전을 왼손 회전으로 읽는 해석뿐이다. 이 사실이 2절의 축 사상을 정한다.
 
@@ -50,7 +50,7 @@ Rocks의 외적, Hamilton 곱, quaternion 벡터 회전, quaternion → 행렬 �
 
 | 값 | Rocks 단위 | Jolt 단위(J3) | 방향 | 크기 변환 |
 |---|---|---|---|---|
-| 위치(월드·body·접촉점·질의 원점) | cm(월드는 double) | m | A·(r − o), o는 지역 원점(6절) | `CentimetersToMeters` |
+| 위치(월드·body·접촉점·질의 원점) | cm(월드는 double) | m(double) | A·r(지역 원점 없음 — 6절) | `CentimetersToMeters` |
 | 길이 스칼라(반지름·반높이·convex radius·침투 깊이·여유 거리) | cm | m | — | `CentimetersToMeters` |
 | box 반폭(축별 크기) | cm | m | A의 성분 재배치(부호 없음) | `CentimetersToMeters` |
 | 선속도 | cm/s | m/s | A | `CentimetersPerSecondToMetersPerSecond` |
@@ -115,8 +115,8 @@ Rocks의 외적, Hamilton 곱, quaternion 벡터 회전, quaternion → 행렬 �
 
 ## 6. 큰 월드·정밀도·소유
 
-- Rocks 월드 위치는 double cm다. Jolt float build에서는 지역 원점 o(PhysicsRegion, 전체 구현 계획 16.5절)를 double에서 먼저 뺀 뒤 m로 바꾸고 float로 한 번 반올림한다. 100으로 나누어도 float 상대 정밀도(약 2^-24)는 그대로이고, 같은 위치의 표현 간격은 2의 거듭제곱 경계 위치 차이로 최대 2배 안에서만 달라진다.
-- Jolt double 위치 build(`JPH_DOUBLE_PRECISION`, J10 확인 — 위치만 double, 질의는 base offset 기준 float 결과. Jolt 문서는 전부 double로 바꾼 단순 구현이 2배 넘게 느리다고 적고 필요한 곳만 double을 쓴다 — `Docs/Architecture.md:758-765`)를 쓰면 지역 원점 없이 double m로 넘길 수 있다. 채택은 비용 측정(전체 구현 계획 PC07)으로 정하며, 채택해도 서버 다중 physics system 분할은 별도 판단이다. 반입 기본값은 float build다(10.2절).
+- Rocks 월드 위치는 double cm다. Jolt는 double 위치 build(`JPH_DOUBLE_PRECISION`, J10 확인 — 위치만 double, 질의는 base offset 기준 float 결과. Jolt 문서는 전부 double로 바꾼 단순 구현이 2배 넘게 느리다고 적고 필요한 곳만 double을 쓴다 — `Docs/Architecture.md:758-765`)라 위치는 지역 원점 없이 double m로 넘긴다(반올림 없음).
+- 채택 근거(물리 모듈 10장 PH11, 2026-12-11 측정): float 대비 step 1.039배·ray 1.095배·sweep 1.002배였고, float build는 10 km에서 쉬는 상자 탑이 약 1 cm 어긋났다. UE도 Chaos 위치가 double이고 물리 원점을 옮기지 않는다. 처음 반입(JL1)은 float build + 지역 원점 o(PhysicsRegion)였다. 서버 다중 physics system 분할은 별도 판단이다(전체 구현 계획 16.5절).
 - 소유: 한 필드의 값은 한 방향으로만 흐른다(전체 구현 계획 16.2절 transform authority). Dynamic body의 위치·회전·속도는 step 결과를 Jolt → Rocks로만 바꾸고, Static·Kinematic 값은 Rocks → Jolt로만 바꾼다. 같은 tick에 Jolt에서 받은 값을 다시 Jolt에 넣는 경로를 두지 않아 cm↔m 왕복 반올림이 쌓이지 않게 한다.
 - 길이 차원 설정값(J12 확인): `PhysicsSettings`의 `mSpeculativeContactDistance` 0.02, `mPenetrationSlop` 0.02, `mLinearCastThreshold` 0.75, `mLinearCastMaxPenetration` 0.25, `mManifoldTolerance` 1e-3, `mMaxPenetrationDistance` 0.2, `mBodyPairCacheMaxDeltaPositionSq` (0.001)², `mContactPointPreserveLambdaMaxDistSq` (0.01)², `mPointVelocitySleepThreshold` 0.03 m/s, `mMinVelocityForRestitution` 1.0 m/s(`Physics/PhysicsSettings.h:50-102`), `mInternalEdgeRemovalVertexToleranceSq` 1e-8 m²(`:79-80`), 상수 `cDefaultConvexRadius` 0.05, `cCapsuleProjectionSlop` 0.02, `cDefaultCollisionTolerance` 1e-4(`:10-19`), `cDefaultInternalEdgeRemovalVertexToleranceSq` 1e-8 m²(`:21-22`), body 기본 최대 선속도 500 m/s(`BodyCreationSettings`). `cDefaultPenetrationTolerance`(1e-4)는 무차원 비율이라 길이 변환 대상이 아니다(`:12-13`). 이 값들은 Jolt 기본값에 맡기지 않고 Rocks 설정(cm·cm/s, 기본값은 위 m 값 × 100)을 같은 경계 함수로 바꿔 넣으며 version manifest에 기록한다. 제곱 거리 값은 제곱 면적 함수(`SquareCentimetersToSquareMeters`)로 바꾼다. 무차원 값(`mBaumgarte`, 반복 횟수, cos 각도 값)은 그대로 넣고 manifest에만 기록한다.
 
@@ -202,7 +202,7 @@ PC09(전체 구현 계획 16.4절)는 이 표의 통과를 뜻한다.
 | 언어 | 엔진과 같은 C++23 인자(Jolt 요구는 C++17), 예외·C++ RTTI 끔 | C++ 서드파티 공통 규칙([압축](Compression.ko.md) 3.3절). Jolt는 자체 RTTI라 `rtti`는 거짓. 상류는 C++17만 시험하므로(`Jolt.cmake:2`, CI에 C++20 이상 없음) C++23·엔진 경고 규칙에서 경고가 나면 추적 가능한 수정(`modifications`)으로 고친다 |
 | 부동소수점 | Rocks 공통 `-ffp-contract=off` | 16.4절 |
 | `JPH_CROSS_PLATFORM_DETERMINISTIC` | 켬 | 아래 결정 |
-| `JPH_DOUBLE_PRECISION` | 끔 | float build + PhysicsRegion이 기본안(16.5절), double 채택은 PC07 측정 뒤 |
+| `JPH_DOUBLE_PRECISION` | 켬(2026-12-11 — 처음 반입 때는 끔) | 6절 — 물리 모듈 10장 PC07 측정으로 채택 |
 | `JPH_ENABLE_ASSERTS` | 모든 구성에서 켬 | Rocks `ROCKS_ASSERT`가 모든 구성에서 켜져 있는 것과 같다. 이 정의는 구조체 배치를 바꾸므로(`MotionProperties.h:325-328`, `BroadPhaseQuadTree.h:63-66`, `Core/Mutex.h:162`, `PhysicsLock.h:136`의 assert 전용 필드) 라이브러리와 소비자가 같아야 하고, 버전 ID 기능 bit에도 들어간다. 구성별 정의를 manifest가 받지 않으므로 한 값으로 고정한다. 비용은 PC07과 함께 측정한다 |
 | `JPH_OBJECT_LAYER_BITS` | 32(PH1 — 2026-11-25에 16에서 바꿨다) | object 층 하나에 채널 6 bit·운동 묶음 2 bit·참여 표지 3 bit·응답 묶음 색인 21 bit를 담는다([물리 모듈](PhysicsModule/06-JoltMapping.ko.md) 6.1절 PMD12 — broadphase 층은 object 층만 보고 정하므로 운동 묶음이 층에 들어가야 한다). 버전 ID 기능 bit가 바뀌므로 소비자 정의가 어긋나면 `VerifyJoltVersionID`가 잡는다 |
 | `JPH_DEBUG_RENDERER`·`JPH_PROFILE_ENABLED`·`JPH_EXTERNAL_PROFILE` | 끔 | 디버그 그리기는 물리 디버그 단계, 프로파일 연결(Trace)은 물리 모듈 단계에서 정한다 |
@@ -211,7 +211,7 @@ PC09(전체 구현 계획 16.4절)는 이 표의 통과를 뜻한다.
 | GPU compute(`JPH_USE_DX12`·`JPH_USE_VK`·`JPH_USE_MTL`·`JPH_USE_CPU_COMPUTE`) | 끔 | 10.1절 |
 | SIMD 정의(`JPH_USE_SSE4_1`·`AVX`·`AVX2`·`FMADD` 등) | 주지 않음 | Jolt가 컴파일러 기준 매크로로 고른다(`Core/Core.h:142-231`). Rocks 빌드는 ISA 인자를 금지하므로 x64는 SSE2, ARM64는 NEON이다. FMA는 결정성 build가 끈다(`Core/Core.h:150`·`:192`) |
 | `JPH_DEBUG` | 라이브러리·소비자 모두 정의하지 않음 | Jolt.cmake는 Debug 구성에서 정의하고(`Jolt.cmake:843`), 정의되면 `Core/Core.h:13`이 assert를 자동으로 켜며 `JPH_IF_DEBUG` inline이 달라진다. 구성별 정의를 쓰지 않으므로 모든 구성에서 같게 둔다 |
-| `consumerDefines` | `JPH_CROSS_PLATFORM_DETERMINISTIC`, `JPH_ENABLE_ASSERTS`, `JPH_OBJECT_LAYER_BITS=32` | Jolt 버전 ID(`JPH_VERSION_ID`, `Core/Core.h:22-88`)의 기능 bit(`JPH_DOUBLE_PRECISION`, `JPH_CROSS_PLATFORM_DETERMINISTIC`, `JPH_FLOATING_POINT_EXCEPTIONS_ENABLED`, `JPH_PROFILE_ENABLED`, `JPH_EXTERNAL_PROFILE`, `JPH_DEBUG_RENDERER`, 두 allocator 끔, `JPH_OBJECT_LAYER_BITS`, `JPH_ENABLE_ASSERTS`, `JPH_OBJECT_STREAM`)와 구조체 배치에 드는 정의는 소비자에도 같아야 한다. 소비자는 `RegisterTypes` 전에 `VerifyJoltVersionID()`로 확인한다(`RegisterTypes`는 bit가 다르면 바로 abort — `RegisterTypes.cpp:66-94`) |
+| `consumerDefines` | `JPH_CROSS_PLATFORM_DETERMINISTIC`, `JPH_DOUBLE_PRECISION`, `JPH_ENABLE_ASSERTS`, `JPH_OBJECT_LAYER_BITS=32` | Jolt 버전 ID(`JPH_VERSION_ID`, `Core/Core.h:22-88`)의 기능 bit(`JPH_DOUBLE_PRECISION`, `JPH_CROSS_PLATFORM_DETERMINISTIC`, `JPH_FLOATING_POINT_EXCEPTIONS_ENABLED`, `JPH_PROFILE_ENABLED`, `JPH_EXTERNAL_PROFILE`, `JPH_DEBUG_RENDERER`, 두 allocator 끔, `JPH_OBJECT_LAYER_BITS`, `JPH_ENABLE_ASSERTS`, `JPH_OBJECT_STREAM`)와 구조체 배치에 드는 정의는 소비자에도 같아야 한다. 소비자는 `RegisterTypes` 전에 `VerifyJoltVersionID()`로 확인한다(`RegisterTypes`는 bit가 다르면 바로 abort — `RegisterTypes.cpp:66-94`) |
 | 스레드·FP 인자 | 비Windows는 `-pthread`(`Jolt.cmake:1037-1040`, Rocks 빌드가 이미 thread 라이브러리를 링크하는지 JL1 빌드로 확인), `/fp:fast` 계열 금지(`Build/CMakeLists.txt:204-207` — Rocks 빌드가 이미 거부) | CMake 밖에서 빌드하므로 Jolt.cmake가 거는 인자를 따로 맞춘다. `NDEBUG`·`-fno-strict-aliasing`은 Jolt 소스가 쓰지 않아 필요 없다 |
 | CMake 기본값과 다른 점 | `FLOATING_POINT_EXCEPTIONS_ENABLED` 기본 켬(`Build/CMakeLists.txt:40`) → 끔, `ENABLE_OBJECT_STREAM` 기본 켬(`:107`) → 끔, `DEBUG_RENDERER_IN_DEBUG_AND_RELEASE`·`PROFILER_IN_DEBUG_AND_RELEASE` 기본 켬 → 끔, `USE_AVX2` 등 기본 켬 → 끔 | manifest notes에도 적는다 |
 | `globalState` | 참 | `Factory::sInstance`, 할당·`Trace`·`AssertFailed` 전역 함수 포인터, `RegisterTypes` |

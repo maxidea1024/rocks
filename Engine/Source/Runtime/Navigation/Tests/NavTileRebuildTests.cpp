@@ -256,6 +256,80 @@ TEST(NavTile_PartialGeometryMatchesFull) {
     CHECK(SameBytes(full.Value(), partial.Value()));
 }
 
+TEST(NavTile_WideAgentRotatedModifiersMatchFull) {
+    // 반경이 큰 agent는 45° 돌린 상자 modifier를 반경의 2배까지 넓혀 칠한다(miter). 입력 범위가 그
+    // 넓힘을 담아야 tile마다 부분 형상으로 지어도 전체 빌드와 같다(4.10절 NV4a3a 리뷰 M1). modifier
+    // 상자를 반경 넓힘이 없던 입력 범위 바로 밖(tile 가장자리에서 border·cs + cs 넘어)에 둔다 —
+    // 꼭짓점 쪽 miter가 tile 안까지 칠한다.
+    constexpr float WideRadius = 300.0f;
+    constexpr double MiterReach = 2.0 * WideRadius; // NavGrowMiterFactor × 반경
+    constexpr double ModifierHalf = 80.0;
+    const double halfDiagonal = ModifierHalf * math::Sqrt(2.0);
+    NavGeometry geometry;
+    REQUIRE(AddFloor(geometry, -2500.0, -2500.0, 4500.0, 2500.0, 0.0));
+    NavAgentSettings agent;
+    agent.radius = WideRadius;
+    auto build = [&](const NavGeometry& input) noexcept {
+        return NavMeshBuilder::Build(input, RichBounds, agent, NavMeshGenerationSettings{},
+                                     NavAreaTable());
+    };
+
+    Result<NavMesh> partial = build(NavGeometry());
+    REQUIRE(partial);
+    SystemAllocator allocator;
+    Array<NavTileCoord> coords(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(partial.Value(), coords));
+
+    // 바닥 가운데 tile과 x 이웃으로 tile 가장자리·범위 넓힘을 잰다.
+    bool placed = false;
+    for (const NavTileCoord coord : coords) {
+        Result<Box<double>> range = NavMeshBuilder::TileInputBounds(partial.Value(), coord);
+        Result<Box<double>> next =
+            NavMeshBuilder::TileInputBounds(partial.Value(), NavTileCoord{coord.x + 1, coord.y});
+        if (!range || !next) {
+            continue;
+        }
+
+        const Box<double>& r = range.Value();
+        const double centerX = (r.min.x + r.max.x) * 0.5;
+        const double centerY = (r.min.y + r.max.y) * 0.5;
+        if (centerX < -1000.0 || centerX > 3000.0 || centerY < -1000.0 || centerY > 1000.0) {
+            continue;
+        }
+
+        const double width = math::Abs(next.Value().min.x - r.min.x);
+        const double grow = ((r.max.x - r.min.x) - width) * 0.5;
+        const double oldGrow = grow - MiterReach;
+        const bool nextIsRight = next.Value().min.x > r.min.x;
+        const double edge = nextIsRight ? r.max.x - grow : r.min.x + grow;
+        const double offset = oldGrow + 1.0 + halfDiagonal;
+        const double x = nextIsRight ? edge + offset : edge - offset;
+        REQUIRE(geometry.AddBoxModifier(Box<double>(Vec3d(-ModifierHalf, -ModifierHalf, -50.0),
+                                                    Vec3d(ModifierHalf, ModifierHalf, 50.0)),
+                                        Transform(Rotator<double>(0.0, 45.0, 0.0).ToQuaternion(),
+                                                  Vec3d(x, centerY, 0.0), Vec3d::One()),
+                                        NavAreaObstacle));
+        placed = true;
+        break;
+    }
+
+    REQUIRE(placed);
+    Result<NavMesh> full = build(geometry);
+    REQUIRE(full);
+    Array<NavTileData> tiles(allocator);
+    for (const NavTileCoord coord : coords) {
+        Result<Box<double>> range = NavMeshBuilder::TileInputBounds(partial.Value(), coord);
+        REQUIRE(range);
+        Result<NavTileData> tile =
+            NavMeshBuilder::BuildTile(partial.Value(), coord, SubsetFor(geometry, range.Value()));
+        REQUIRE(tile);
+        REQUIRE(tiles.TryPushBack(Move(tile.Value())));
+    }
+
+    REQUIRE(NavMeshBuilder::CommitTiles(partial.Value(), tiles.View()));
+    CHECK(SameBytes(full.Value(), partial.Value()));
+}
+
 TEST(NavTile_ChangedTilesMatchFull) {
     // 상자를 옮긴 뒤 옛·새 상자 범위와 입력 범위가 겹치는 tile만 바뀐 형상의 부분으로 다시 지으면
     // 바뀐 형상의 전체 빌드와 tile byte가 같고, 경로도 같다(이웃 link가 다시 이어졌다).
