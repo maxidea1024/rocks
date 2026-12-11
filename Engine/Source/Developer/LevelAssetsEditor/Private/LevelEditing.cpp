@@ -6,6 +6,8 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <World/Level.generated.h>
+#include <World/Navigation/NavigationSystem.h>
+#include <World/World.h>
 
 // 편집기 레벨 저장·열기다(Docs/Design/LevelPackage 3.2절 LP3).
 namespace rocks {
@@ -49,6 +51,10 @@ struct LevelSaveFields {
     // 옛 참조 원소를 받을 자리다(사본 모드의 Restore — null이면 쓰기 안에서만 둔다).
     Array<ObjectHandle>* previousHard = nullptr;
     Array<ObjectHandle>* previousEditorOnly = nullptr;
+    // navigation 데이터 bulk다(navigationExported면 쓰고, 아니면 필드를 그대로 두어 저장이 옛
+    // bulk를 옮긴다 — Docs/Design/Navigation 5.6절).
+    BulkDataRef navigation{};
+    bool navigationExported = false;
 };
 
 Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -127,6 +133,12 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
     level.entityLevels = Move(entities);
     level.objectCount = fields.encoded->description.objectCount;
     level.actorCount = fields.encoded->actorCount;
+    if (fields.navigationExported) {
+        level.navigationData = fields.navigation;
+        level.navigationCodec = WorldBodyCodec::None;
+        level.navigationRawBytes = 0;
+    }
+
     return Result<void>::Success();
 }
 
@@ -222,6 +234,9 @@ public:
             rawBytes_ = level.bodyRawBytes;
             objectCount_ = level.objectCount;
             actorCount_ = level.actorCount;
+            navigation_ = level.navigationData;
+            navigationCodec_ = level.navigationCodec;
+            navigationRawBytes_ = level.navigationRawBytes;
         }
 
         auto written = WriteLevelSaveFields(registry, access, asset, &fields_);
@@ -257,6 +272,9 @@ public:
         level.entityLevels = Move(entities_);
         level.objectCount = objectCount_;
         level.actorCount = actorCount_;
+        level.navigationData = navigation_;
+        level.navigationCodec = navigationCodec_;
+        level.navigationRawBytes = navigationRawBytes_;
         // 실패는 RestoreReferenceArray가 Error 로그로 알린다(패키지를 다시 열어야 한다).
         (void)RestoreReferenceArray(registry, access, asset, level.assetReferences, hard_.View());
 #if ROCKS_WITH_EDITOR_DATA
@@ -278,8 +296,78 @@ private:
     uint64 rawBytes_ = 0;
     uint32 objectCount_ = 0;
     uint32 actorCount_ = 0;
+    BulkDataRef navigation_{};
+    WorldBodyCodec navigationCodec_ = WorldBodyCodec::None;
+    uint64 navigationRawBytes_ = 0;
     bool written_ = false;
 };
+
+// 저장할 navigation 데이터를 World의 navigation system에서 내보내 bulk로 둔다(Docs/Design/
+// Navigation 5.6절). 내보내지 못하면(이 세션에서 짓지 않음·navigation system 없음·오류) fields를
+// 그대로 두어 저장이 옛 bulk를 옮긴다 — 내비게이션 때문에 레벨 저장을 막지 않는다. 대기 중인 tile이
+// 있으면 저장은 Warning, 사본 저장(copy)은 Info다.
+void StageLevelNavigation(Allocator& allocator, EditorPackageSet& set, World& world,
+                          ObjectHandle level, AssetId asset, bool copy,
+                          LevelSaveFields& fields) noexcept {
+    NavigationSystem* navigation = world.GetNavigationSystem();
+    if (navigation == nullptr) {
+        Log::Info(LogLevelEditing,
+                  "World has no navigation system; the stored navigation data of level {Level} is "
+                  "kept",
+                  asset.value);
+        return;
+    }
+
+    Array<uint8> bytes(allocator);
+    Result<uint32> exported = navigation->ExportLevelData(level, bytes);
+    if (!exported) {
+        if (exported.Error() == ErrorCode::NotReady || exported.Error() == ErrorCode::Unsupported) {
+            Log::Info(LogLevelEditing,
+                      "Navigation data of level {Level} was not exported ({Error} - the navmesh "
+                      "was not built in this session or the navigation system does not export "
+                      "level data); the stored navigation data is kept",
+                      asset.value, ErrorCodeName(exported.Error()));
+        } else {
+            Log::Warning(LogLevelEditing,
+                         "Navigation data of level {Level} could not be exported ({Error}); the "
+                         "stored navigation data is kept",
+                         asset.value, ErrorCodeName(exported.Error()));
+        }
+
+        return;
+    }
+
+    if (exported.Value() > 0) {
+        if (copy) {
+            Log::Info(LogLevelEditing,
+                      "Navigation data of level {Level} is saved with {Count} tiles still pending",
+                      asset.value, exported.Value());
+        } else {
+            Log::Warning(LogLevelEditing,
+                         "Navigation data of level {Level} is saved with {Count} tiles still "
+                         "pending",
+                         asset.value, exported.Value());
+        }
+    }
+
+    if (bytes.IsEmpty()) {
+        fields.navigation = BulkDataRef{};
+        fields.navigationExported = true;
+        return;
+    }
+
+    auto staged = set.StageBulk(asset, Move(bytes));
+    if (!staged) {
+        Log::Warning(LogLevelEditing,
+                     "Navigation data of level {Level} could not be staged ({Error}); the stored "
+                     "navigation data is kept",
+                     asset.value, ErrorCodeName(staged.Error()));
+        return;
+    }
+
+    fields.navigation = staged.Value();
+    fields.navigationExported = true;
+}
 
 // 저장 1–5단계다(SaveLevel·SaveLevelCopy 공용 — 오류는 SaveLevel과 같다).
 Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World& world,
@@ -522,6 +610,7 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
     }
 
     LevelSaveFields fields = prepared.Fields(body.Value());
+    StageLevelNavigation(allocator, set, world, level, asset, false, fields);
     if (auto written = set.WriteSaveFields(asset, &WriteLevelSaveFields, &fields); !written) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, written.Error(), asset);
     }
@@ -553,14 +642,25 @@ Result<LevelSaveResult> SaveLevelCopy(Allocator& allocator, EditorPackageSet& se
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, body.Error(), asset);
     }
 
-    LevelCopyFields fields(allocator, prepared.Fields(body.Value()));
+    LevelSaveFields saveFields = prepared.Fields(body.Value());
+    StageLevelNavigation(allocator, set, world, level, asset, true, saveFields);
+    LevelCopyFields fields(allocator, saveFields);
     const Result<void> written = set.WriteCopy(asset, absolutePath, &fields, nullptr, failure);
-    // 본문 bulk는 사본에만 있다 — 떼어 자동 저장마다 메모리가 쌓이지 않게 한다.
+    // 본문·navigation bulk는 사본에만 있다 — 떼어 자동 저장마다 메모리가 쌓이지 않게 한다.
     if (auto removed = set.UnstageBulk(asset, body.Value()); !removed) {
         Log::Error(LogLevelEditing,
                    "The staged body of level {Level} could not be removed after its copy was "
                    "written ({Error})",
                    asset.value, ErrorCodeName(removed.Error()));
+    }
+
+    if (saveFields.navigationExported && !saveFields.navigation.IsEmpty()) {
+        if (auto removed = set.UnstageBulk(asset, saveFields.navigation); !removed) {
+            Log::Error(LogLevelEditing,
+                       "The staged navigation data of level {Level} could not be removed after "
+                       "its copy was written ({Error})",
+                       asset.value, ErrorCodeName(removed.Error()));
+        }
     }
 
     if (!written) {

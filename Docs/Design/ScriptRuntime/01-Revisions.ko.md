@@ -3,6 +3,10 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 141(2026-12-11): EI5b3c 구현(19장 23.10절 — 엔진 `Text` 필드 GETF·SETF, native `Text` 인자·반환·`Result<Text>`, `BufferOfValue` 한 길, fixture `CaptionTarget`).
+- 개정 140(2026-12-11): EI5b3b 구현(19장 23.9절 — 내장 `Loc` 공급자(bind 재대조·패턴 표·make Format)·`Text.Find`·Text 버퍼 helper·해제 hook 연결, `Loc`은 null이 아니다). SL 3.5절·SparksVm 6.3절 보충.
+- 개정 139(2026-12-11): EI5b3a 구현(19장 23.8절 — 현지화 `Text::ScriptCode`·`Text::FindCodeText`, EI5b3을 b3a·b3b·b3c로 나눔). 현지화 4.9·6.3절·개정 9.
+- 개정 138(2026-12-11): EI5b2 구현(19장 23.7절 — VM `Text` 버퍼·host 값 해제 hook·`NewText`, 컴파일러 `NEWLIT` 결과 창, SparksTestHost 가짜 Text·`Run/Localized`). SparksVm 2.2·6.3절, SparksBytecode 개정.
 - 개정 137(2026-12-11): EI5b1 구현(19장 23.6절 — `Loc` 새 꼴 검사 S0430–S0432, 수집 API `LocTextCount`·`LocTextAt`, 글자 `키\n원문`·인자 표 쓰임). SL 3.3·3.5·3.10절·08장, SparksBytecode, SE-G3 정정.
 - 개정 136(2026-12-11): EI5b 설계(19장 23절 — `Loc` 새 꼴과 컴파일 때 대조 S0430–S0432, 수집 API, VM `Text` 버퍼·host 값 해제, `Loc` 공급자, `Text.Find`, 엔진 경계, 하위 단계 b1–b4).
 - 개정 135(2026-12-11): EI5a2c2 구현(18장 22.9절 — Sparks `Array<Tag>`·`Map<K, Tag>`, struct 멤버 `Tag`·`Tag?`·`TagSet`, 컨테이너 안 `TagSet` 거부).

@@ -247,6 +247,9 @@ private:
     // 단계 하나를 진행한다(끝나면 참 — 지워도 된다).
     bool Step(Request& request) noexcept;
     void StartRead(Request& request) noexcept;
+    // navigation 데이터 읽기를 건다(Navigation 5.6절 — 본문과 같은 배치, 실패는 Warning 뒤 데이터
+    // 없음).
+    void StartNavigationRead(Request& request, ObjectHandle package) noexcept;
     void StartBody(Request& request) noexcept;
     void FinishAdopt(Request& request) noexcept;
     void Fail(Request& request, ErrorCode error) noexcept;

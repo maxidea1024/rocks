@@ -259,6 +259,10 @@ public:
     SharedPtr<TextInputService> FindTextInputService() const noexcept;
     // 그 프레임의 UI 시각이다(20.3절). 묶음이 없으면 0이다.
     FrameTime FindFrameTime() const noexcept;
+    // 이 요소가 속한 창의 테마다(45.7절 SH-F1). revision에 그 revision을 넣는다. 묶음이나 테마가
+    // 없으면(트리에 붙기 전·헤드리스) DefaultThemeColors()와 0이다. 돌려준 참조는 이번 호출
+    // 범위에서만 쓴다(창 Application이 소유한다).
+    const ThemeColors& FindTheme(uint64& revision) const noexcept;
     // 표시 문구를 이 요소가 속한 창의 언어로 푼다(Docs/Design/Localization 9.2b절 — TextLabel이
     // 아닌 곳에 푼 글자가 필요할 때: 접근성 질의·툴팁 설명·StringView를 받는 하위 부품). 붙은
     // 호스트에 문맥이 있으면 그 문맥으로, 트리 밖이면 원문 문맥으로 푼다(트리 밖 요소는 언어가

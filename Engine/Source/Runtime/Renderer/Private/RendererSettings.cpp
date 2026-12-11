@@ -74,6 +74,18 @@ constinit CVar<float> SubsurfaceScaleVar =
         .Help("Scale of screen space subsurface scattering; 0 turns it off (UE r.SSS.Scale).")
         .Range(MinSubsurfaceScale, MaxSubsurfaceScale);
 
+constinit CVar<int32> SubsurfaceHalfResVar =
+    cvar::Var("render.subsurface.half_res", 1)
+        .Help("Screen space subsurface scattering at half resolution (1) or full resolution (0) "
+              "(UE r.SSS.HalfRes).")
+        .Range(0, 1);
+
+constinit CVar<float> SubsurfaceSubpixelThresholdVar =
+    cvar::Var("render.subsurface.subpixel_threshold", DefaultSubsurfaceSubpixelThreshold)
+        .Help("Center sample CDF at or above which a subsurface pixel scatters only inside itself "
+              "and its tile passes through without scattering (UE r.SSS.Subpixel.Threshold).")
+        .Range(MinSubsurfaceSubpixelThreshold, MaxSubsurfaceSubpixelThreshold);
+
 constinit CVar<int32> SubsurfaceSamplingChannelVar =
     cvar::Var("render.subsurface.profile.sampling_channel",
               static_cast<int32>(SubsurfaceSamplingChannel::MaxMeanFreePath))
@@ -122,6 +134,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::TemporalUpsamplingVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
+        renderer_settings_detail::SubsurfaceHalfResVar,
+        renderer_settings_detail::SubsurfaceSubpixelThresholdVar,
         renderer_settings_detail::SubsurfaceSamplingChannelVar,
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
@@ -179,6 +193,14 @@ bool SubsurfaceEnableSetting() noexcept {
 
 float SubsurfaceScaleSetting() noexcept {
     return renderer_settings_detail::SubsurfaceScaleVar.Get();
+}
+
+bool SubsurfaceHalfResSetting() noexcept {
+    return renderer_settings_detail::SubsurfaceHalfResVar.Get() != 0;
+}
+
+float SubsurfaceSubpixelThresholdSetting() noexcept {
+    return renderer_settings_detail::SubsurfaceSubpixelThresholdVar.Get();
 }
 
 uint32 GpuSceneMaxInstancesSetting() noexcept {

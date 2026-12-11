@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/ComboBoxStyle.h>
@@ -96,9 +97,9 @@ private:
     };
 
     void ApplyStyles(const UiHostServices& host) noexcept override;
-    Result<void> AddSection(StringView heading) noexcept;
+    Result<void> AddSection(const Text& heading) noexcept;
     Result<void> AddCell(StringView name, const ColorPaletteChoice& choice) noexcept;
-    Result<void> AddSlots(StringView heading, Span<const ThemeSlot> slots,
+    Result<void> AddSlots(const Text& heading, Span<const ThemeSlot> slots,
                           const ThemeColors& theme) noexcept;
     Result<SharedPtr<Element>> MakeCellToolTip(usize index) noexcept;
     void LayoutCells() noexcept;

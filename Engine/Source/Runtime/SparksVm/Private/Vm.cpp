@@ -342,6 +342,40 @@ Result<VmBuffer*> VmExecution::NewTagSet(Span<const uint64> tags) noexcept {
     return Result<VmBuffer*>::Success(buffer);
 }
 
+bool VmExecution::SetHostValueRelease(VmHostValueRelease release, void* context) noexcept {
+    if (liveTexts_ != 0) {
+        return false;
+    }
+
+    hostValueRelease_ = release;
+    hostValueContext_ = release == nullptr ? nullptr : context;
+    return true;
+}
+
+Result<VmBuffer*> VmExecution::NewText(uint64 value) noexcept {
+    if (hostValueRelease_ == nullptr) {
+        return Result<VmBuffer*>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (value == 0) {
+        return Result<VmBuffer*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // host 값 1 slot(예산은 머리 + 8 byte — b-D5). 원소 배치는 Scalar 1(논리 크기 계산이 같은 길을
+    // 쓴다).
+    const Allocation allocation = Allocate(VmBufferKind::Text, 1, sizeof(uint64), 0);
+    if (allocation.error != ErrorCode::None) {
+        return Result<VmBuffer*>::Failure(allocation.error);
+    }
+
+    VmBuffer* buffer = allocation.buffer;
+    buffer->valueBank = static_cast<uint8>(BytecodeBank::Scalar);
+    buffer->valueSlots = 1;
+    reinterpret_cast<uint64*>(buffer->Bytes())[0] = value;
+    ++liveTexts_;
+    return Result<VmBuffer*>::Success(buffer);
+}
+
 Result<VmBuffer*> VmExecution::NewResult(uint64 code, uint8 valueBank,
                                          Span<const uint64> values) noexcept {
     constexpr usize MaxResultSlots = 31; // EXTRA의 5비트 slot 칸(TRY.B — OK와 같다)
@@ -536,6 +570,12 @@ void VmExecution::Release(VmBuffer* buffer) noexcept {
                 child->next = pending;
                 pending = child;
             }
+        }
+
+        // Text는 host 값을 hook에 넘긴다(hook이 없으면 만들 수 없었다 — NewText).
+        if (current->kind == VmBufferKind::Text) {
+            --liveTexts_;
+            hostValueRelease_(hostValueContext_, payload[0]);
         }
 
         const bool container = current->kind == VmBufferKind::Array ||

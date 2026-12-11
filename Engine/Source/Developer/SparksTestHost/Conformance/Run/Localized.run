@@ -1,0 +1,46 @@
+# Loc through the fake host (ScriptRuntime 23.2 b-D5, b-D7): the literal glyph is `key\nsource`, the
+# fake Text replaces each `{Name}` of the source with the argument (no plural formatting — the engine
+# formats), a Loc is never null even when its text is empty (the engine cannot know before it
+# resolves — only the zero value is `none`), Text values pass through arguments, fields, struct
+# members and arrays, and Changed sees a new Text buffer as a change (the same buffer and null to
+# null are no change).
+Plain() -> text("Title") (4 steps)
+Count(3) -> text("3 items") (5 steps)
+Count(-2) -> text("-2 items") (5 steps)
+Mixed(-5, 200, 0.5, "Kim", none) -> text("HP -5/200 0.5 Kim []") (9 steps)
+Nested(4) -> text("<4 items>") (13 steps)
+Apples(1) -> text("{N, plural, one {# apple} other {# apples}}") (5 steps)
+Blank("") -> text("") (5 steps)
+Blank("a") -> text("a") (5 steps)
+Maybe("") -> text("") (9 steps)
+Maybe("b") -> text("b") (9 steps)
+Pass(none) -> none (1 steps)
+MakeBadge(2) -> Badge(Label: text("2 items"), Amount: 2) (12 steps)
+Labels(5) -> [text("Title"), text("5 items"), text("")] (28 steps)
+new #1 Sign -> ok (1 steps)
+hook #1 Enable -> ok (0 steps)
+Sign.Show(#1, 1) -> void (10 steps)
+  log info "label"
+  deliver #1 Sign.on Label.Changed -> ok (4 steps)
+fields #1 -> Sign(Label: text("1 items"), Kept: none, Never: none)
+Sign.Keep(#1) -> void (3 steps)
+Sign.Same(#1) -> void (3 steps)
+Sign.Restore(#1) -> void (3 steps)
+Sign.Show(#1, 2) -> void (10 steps)
+  log info "label"
+  deliver #1 Sign.on Label.Changed -> ok (4 steps)
+Sign.Restore(#1) -> void (3 steps)
+  log info "label"
+  deliver #1 Sign.on Label.Changed -> ok (4 steps)
+Sign.Clear(#1) -> void (11 steps)
+  log info "label"
+  deliver #1 Sign.on Label.Changed -> ok (4 steps)
+Sign.Clear(#1) -> void (11 steps)
+  log info "label"
+  deliver #1 Sign.on Label.Changed -> ok (4 steps)
+fields #1 -> Sign(Label: text(""), Kept: text("1 items"), Never: none)
+Sign.Reset(#1) -> void (3 steps)
+  log info "label"
+  deliver #1 Sign.on Label.Changed -> ok (4 steps)
+Sign.Reset(#1) -> void (3 steps)
+fields #1 -> Sign(Label: none, Kept: text("1 items"), Never: none)

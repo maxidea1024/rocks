@@ -142,6 +142,8 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 102(2026-12-11): PF7b 구현(16.26절 — 다시 spawn 까닭은 Debug 로그, 되돌리기 부품 `PrefabRevertPlanner`로 나눔, 계획 오류는 실패·쓰기 실패만 다시 spawn, fill 추가 Actor는 제자리에서 그대로, `FindPrefabNode` 생존 판정을 `InspectLifecycle`로 고침, 시험 서른넷·빈틈 둘).
 - 개정 103(2026-12-11): PF7b 리뷰 반영(16.27절 — 검토 항목은 덮지 않음, 공유 handle 검사를 모든 Level에서 제자리 판정 앞으로, 쓰기 실패는 쓴 단위를 A로 되돌린 뒤 다시 spawn, 에셋·구성 검사를 쓰기 전에, `FindPrefabNode` Destroyed 주석, 세션 행 풀기가 Destroyed를 지운 노드로 봄, 시험 여덟).
 - 개정 104(2026-12-11): PF7c 상세(16.28절, 새 장 17-Pf7cApply — 살아 있는 세션 노드 쓰기 대신 적용 전용 편집 세션을 합친 입력으로 열어 `SavePrefab`, 항목 분류 다섯·고르기 닫힘, 층 나누기·주소 옮기기·교차 고침, `MergePrefabOverrideSets`, spawn 추가 노드 흡수(NodeGuid·Outer·타입), 마무리·명시 열쇠, 안쪽 목표 PF7c3, 진단 셋).
+- 개정 105(2026-12-11): PF7c 교차검증 반영(16.29절 — 필수 F1–F6: 참조 닫힘·`External`·통째 값·key 접기·클래스 기준 흡수·펼치기 흡수·열린 세션 거부, 권장 R1–R6: 병합에 원형 입력·주소 칸, 추적 항목 직접 수집·plan 입력·옮긴 항목 표, 건너뛴 상태 진단, 교차 참조 행 길, 안쪽 목표 전파 한 번, Cooked 흡수 Warning·중첩 층 쿡 오류).
+- 개정 106(2026-12-11): PF7c0 구현 전 확인(16.29.5절 — 추가 record 전부 Record, 옮긴 항목 결과 번호 `carriedOut`, 참조 자리 경로 걷기 `VisitUnitReferenceSlots`, 중첩 층 추가 노드 A 주소, 놓기 overrides 길).
 - 개정 91(2026-12-11): PF7a1b 구현 전 확인(16.15절 — 입력 `PrefabCollectCarried`, 옛 번호 → 새 번호 규칙, 사용자가 지운 대상 Warning 버림, 규칙 4를 사슬 접두 겹침으로 넓힘, 추가 노드 버림 뒤 다시 매기기, 타입 후보·단위 스키마, 진단 모양, 층 빼기는 PF7a2로, `PrefabRebase_UnappliedLayeredAndBatch`를 층·일괄 둘로 나눔).
 - 개정 90(2026-12-11): PF7a1a 재리뷰 반영(16.14절 — 옮긴 항목 버림 조건을 버전이 다른 Record 안에서 실제로 바꾼 참조 수 `changedInMismatched`로 좁힘(정수만 담은 검토 항목은 번호 표가 항등이 아니어도 옮김), PF7a1b 시험 `PrefabRebase_ReviewEntryRenumbered`·`PrefabRebase_UnappliedLayeredAndBatch`).
 - 개정 59(2026-12-10): PF6d 상세 교차검증 반영(15.27절 — World 앵커 frame(행렬)로 추적 spawn shear 실패 없앰, `removedActors_`·수집 주소 경로·겹침 검사를 PF6d1로, 복제 걷기 집합 접두·한도, 명시 override 주소 열쇠·진단 경로를 PF6d3로, 시험 보강).

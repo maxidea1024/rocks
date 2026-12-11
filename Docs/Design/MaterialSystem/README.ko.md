@@ -1,6 +1,6 @@
 # 머티리얼 시스템(MaterialSystem) 설계
 
-기준일: 2026-12-11, 개정 98(초안 — Noise LUT 값 대조 리뷰 반영(z 5.5·레벨 루프·wrap·3D 허용 0.05), 6.13절; 이전: 개정 97 — Noise LUT 값 대조 구현; 개정 96 — Noise LUT 값 대조 설계·MUT2; 개정 95 — MPQ-NoiseTexture 해소: Noise LUT 함수 번역; 개정 94 — MPQ-SubsurfaceProfile 해소; 개정 88 — 사용자 aggregate `MaterialAggregate`·Aggregate UserDefined, 6.12절; 개정 87 — FindSlot(Name) 다른 pool WrongContext; 개정 86 — DynamicMaterialInstance 자리 MaterialRuntime·실행 오류 코드·렌더 표 공간 부모; 개정 85 — 노드 범위를 UE 5.8 전체로 19장, MS3b 리뷰 반영 4.6.1·4.6.2절, 노드 정의 코드 19.13절과 MS1b 리뷰 반영, MS2a 번역기·생성 원문 6.8·7.7절, MS2b 문맥 값·평가 문맥·LWC·공간 변환·스위치 6.9절, MS2c 늦은 진단·파라미터·상수 식 6.10절, MS2d 표면·대표 노멀·추가 출력·BSDF 접기 6.11절, MS2e 속성 집합·함수·레이어 6.12절, MS2f 고급·보조 노드 6.13절). [엔진 구현 계획](../EngineImplementationPlan.ko.md) 14.1·14.4–14.9절의 머티리얼 요구를 구현 스펙으로 정한다. 범위는 다음과 같다.
+기준일: 2026-12-11, 개정 102(초안 — 쇼케이스 갤러리 6 × 8·굴절·고급 노드·이름표 그림자, 20.3–20.7·20.11절; 이전: 개정 101 — 쇼케이스 확장 계획 SC7–SC12·파라미터 격자 홀·전시 메시 설계; 개정 100 — 쇼케이스 SC2–SC5 구현 반영; 개정 99 — 쇼케이스 설계; 개정 98 — Noise LUT 값 대조 리뷰 반영; 개정 97 — Noise LUT 값 대조 구현; 개정 96 — Noise LUT 값 대조 설계·MUT2; 개정 95 — MPQ-NoiseTexture 해소: Noise LUT 함수 번역; 개정 94 — MPQ-SubsurfaceProfile 해소; 개정 88 — 사용자 aggregate `MaterialAggregate`·Aggregate UserDefined, 6.12절; 개정 87 — FindSlot(Name) 다른 pool WrongContext; 개정 86 — DynamicMaterialInstance 자리 MaterialRuntime·실행 오류 코드·렌더 표 공간 부모; 개정 85 — 노드 범위를 UE 5.8 전체로 19장, MS3b 리뷰 반영 4.6.1·4.6.2절, 노드 정의 코드 19.13절과 MS1b 리뷰 반영, MS2a 번역기·생성 원문 6.8·7.7절, MS2b 문맥 값·평가 문맥·LWC·공간 변환·스위치 6.9절, MS2c 늦은 진단·파라미터·상수 식 6.10절, MS2d 표면·대표 노멀·추가 출력·BSDF 접기 6.11절, MS2e 속성 집합·함수·레이어 6.12절, MS2f 고급·보조 노드 6.13절). [엔진 구현 계획](../EngineImplementationPlan.ko.md) 14.1·14.4–14.9절의 머티리얼 요구를 구현 스펙으로 정한다. 범위는 다음과 같다.
 - 머티리얼 에셋 모델(머티리얼·인스턴스·함수·레이어·파라미터 컬렉션)과 쿠킹 데이터
 - 그래프 스키마, typed IR, IR에서 HLSL을 만드는 코드 생성
 - 퍼뮤테이션, 파라미터 layout과 상수 식, 인스턴스 override와 static 변형
@@ -58,3 +58,4 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 - [17. 결정 사항](17-Decisions.ko.md)
 - [18. 개정 이력](18-Revisions.ko.md)
 - [19. 노드 목록과 머티리얼 체계 대응(UE 5.8 전수)](19-NodeCatalog/README.ko.md)
+- [20. 머티리얼 쇼케이스(Sandbox)](20-Showcase.ko.md)
