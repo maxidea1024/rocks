@@ -4,6 +4,7 @@
 #include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/PropertyPath.h>
+#include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <ReflectionText/TextAssignments.h>
 
@@ -900,6 +901,25 @@ Result<ConsoleSettingId> ConfigContext::FindConsoleSetting(StringView name) cons
     ConsoleSettingId id;
     id.index = static_cast<uint32>(index);
     return Result<ConsoleSettingId>::Success(id);
+}
+
+Result<cvar::Index> ConfigContext::FindVariable(StringView name) const noexcept {
+    auto found = FindConsoleSetting(name);
+    if (!found) {
+        return Result<cvar::Index>::Failure(found.Error());
+    }
+
+    // 설정 struct 필드는 CVar 번호가 없다(정의 없음).
+    const cvar::detail::VarDefinition* definition =
+        state_->settings[found.Value().index]->definition;
+    if (definition == nullptr) {
+        return Result<cvar::Index>::Failure(ErrorCode::NotFound);
+    }
+
+    const cvar::Index index{
+        platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&definition->index)};
+    return index.IsValid() ? Result<cvar::Index>::Success(index)
+                           : Result<cvar::Index>::Failure(ErrorCode::NotFound);
 }
 
 const FieldValue& ConfigContext::ConsoleValue(ConsoleSettingId id) const noexcept {

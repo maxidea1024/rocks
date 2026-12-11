@@ -8,6 +8,7 @@
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorClassLayout.h>
+#include <Inspector/InspectorDefaultsProvider.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorUserSettings.h>
 #include <Inspector/InspectorValueEditors.h>
@@ -257,6 +258,12 @@ public:
         return settings_;
     }
 
+    // 다름·되돌리기 hook이다(31장 STD132 — null이면 기준 객체 비교·ResetToDefault 명령). 원본보다
+    // 오래 살아야 한다.
+    void SetDefaultsProvider(InspectorDefaultsProvider* defaults) noexcept {
+        defaults_ = defaults;
+    }
+
 private:
     // ShowIf 판정 하나의 기억이다(세부 3·4 — 주인 경로는 showSteps_·showKeys_ 안 범위, 키 wire는 표
     // keyWires를 빌린다 — 다음 짓기까지 유효).
@@ -363,6 +370,9 @@ private:
                            bool structInner, InspectorShape& out, TypeLease& lease) noexcept;
     // Optional·Instanced 마디의 모양을 다시 읽어 읽기 실패·구조 바뀜을 고친다.
     void ReadShapeNode(InspectorNode& node) noexcept;
+    // FlattenStruct InstancedStruct 필드의 모양을 다시 읽어 지을 때와 다르면 구조 바뀜이다(31장
+    // ST5g2).
+    void ReadFlatShapes() noexcept;
     // kind(InstancedStruct·ClassReference) 행의 형 고르기 후보다(29장 ST6b3d 세부 3).
     Result<void> TypeChoices(uint64 key, ValueKind kind,
                              Array<InspectorTypeChoice>& out) const noexcept;
@@ -489,6 +499,7 @@ private:
     Array<Rotator<double>> rotationStarts_;
     Array<double> ratioStarts_;
     InspectorUserSettings* settings_ = nullptr;
+    InspectorDefaultsProvider* defaults_ = nullptr;
     const InspectorValueEditors* editors_ = nullptr;
     const InspectorClassLayouts* layouts_ = nullptr;
     InspectorUiContext ui_{};

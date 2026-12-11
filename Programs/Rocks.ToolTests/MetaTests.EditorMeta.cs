@@ -51,6 +51,15 @@ internal static partial class MetaTests
             await probe.GenerateAsync(EditorField("Edit, Category = \"Tuning\""), extra: ["--module-kind", "engine"]);
             await probe.GenerateAsync(EditorField("Edit"), extra: ["--module-kind", "other"]);
         });
+        // FlattenStruct는 struct와 InstancedStruct 필드가 받는다(RocksStrata 31장 STD129 — 설정 화면 대리 객체).
+        context.Suite.Add("Meta.EditorFlattenStructAcceptsStructs", async () =>
+        {
+            using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
+            await probe.GenerateAsync("#include <Object/InstancedStruct.h>\n" + EditorPreamble +
+                "ROCKS_STRUCT()\nstruct Slot {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit) rocks::int32 icon = 0;\n};\n" +
+                "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY(Edit, FlattenStruct) Slot slot;\n" +
+                "ROCKS_PROPERTY(Edit, FlattenStruct) rocks::InstancedStruct<> extra;\n};\n}\n");
+        });
         // 표시 문자열 규칙(RMC3404).
         AddRejectGroup(context, "Meta.EditorDisplayTextRules", [
             EditorField("Edit, Help = \"\""),

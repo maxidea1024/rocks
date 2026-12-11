@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/ConstantBuffer.h>
 #include <RenderBase/EngineShaderHost.h>
+#include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/GraphPassAccesses.h>
@@ -317,6 +318,79 @@ struct LineConstants {
     Vec4 params;
 };
 
+// 8 bit stencil의 최대 기준 값이다. zone 목록이 이를 넘기면 구간을 나눠 stencil Clear로 다시
+// 시작한다(45.7절 SH-F4 — UE와 같다).
+constexpr uint32 MaxStencilValue = 255;
+// zone 사각형 하나의 정점·index 수다.
+constexpr uint32 ZoneVertexCount = 4;
+constexpr uint32 ZoneIndexCount = 6;
+// 구간 pass가 아직 stencil 기준 값을 주지 않았다는 표지다.
+constexpr uint32 NoStencilReference = NumericLimits<uint32>::Max();
+
+TraceScopeName UiWindowRestoreName("UiWindowRestore");
+TraceScopeName UiWindowPresentName("UiWindowPresent");
+
+// stencil pass에서 그리는 고정 파이프라인 종류다(45.7절 SH-F4 — 흐림 사슬 둘은 stencil 대상에
+// 그리지 않는다).
+enum class DrawKind : uint8 {
+    Solid,
+    Image,
+    Mask,
+    Retained,
+    AlphaMask,
+    Rounded,
+    Line,
+    Blur,
+    Glass,
+    Count
+};
+
+constexpr usize DrawKindCount = static_cast<usize>(DrawKind::Count);
+// stencil 변형 배열의 모드 칸이다(Ignore, Equal).
+constexpr usize StencilVariantCount = 2;
+
+// 텍스처 읽기 방식의 그리기 종류다. 모르는 값(계약 위반)은 Count다.
+DrawKind KindForSampling(UiTextureSampling sampling) noexcept {
+    switch (sampling) {
+    case UiTextureSampling::Mask:
+        return DrawKind::Mask;
+    case UiTextureSampling::Premultiplied:
+        return DrawKind::Retained;
+    case UiTextureSampling::AlphaMask:
+        return DrawKind::AlphaMask;
+    case UiTextureSampling::Image:
+        return DrawKind::Image;
+    }
+
+    return DrawKind::Count;
+}
+
+// 명령 하나의 zone 쓰기 계획이다. 구간 pass는 병렬로 기록될 수 있어 기록 전에 정한다.
+struct ZoneStep {
+    // 이 명령 앞에서 zone 목록을 쓴다(첫 zone Replace, 나머지 IncrementSaturate).
+    bool write = false;
+    // 목록의 시작 값이다(첫 zone 기준 값 = base + 1).
+    uint32 base = 0;
+    // Equal 기준 값이다(base + zone 수).
+    uint32 reference = 0;
+    // zone 버퍼 안 첫 index와 zone 수다.
+    uint32 firstIndex = 0;
+    uint32 zoneCount = 0;
+};
+
+// 회전 clip stencil의 깊이·stencil 형식이다(45.7절 SH-F4b 8항). 없으면 Unknown이다.
+graphics::PixelFormat ChooseClipStencilFormat(const graphics::Device& device) noexcept {
+    for (const graphics::PixelFormat format :
+         {graphics::PixelFormat::D24UnormS8Uint, graphics::PixelFormat::D32FloatS8Uint}) {
+        if (graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(format),
+                                         graphics::PixelFormatCaps::DepthStencil)) {
+            return format;
+        }
+    }
+
+    return graphics::PixelFormat::Unknown;
+}
+
 } // namespace
 
 struct UiLaneRenderer::Pipelines {
@@ -345,6 +419,21 @@ struct UiLaneRenderer::Pipelines {
     // 유리 거리장 페이지 slot과 거리장 모양이 없는 유리가 묶는 1x1 R16Float 더미다(43.8절 6).
     uint32 glassFieldSlot = graphics::MaxResourceSlots;
     graphics::TextureHandle glassFieldDummy{};
+    // 이 묶음의 색 대상 형식이다.
+    graphics::PixelFormat format = graphics::PixelFormat::Unknown;
+    // stencil 변형이다(45.7절 SH-F4b — 처음 쓸 때 만든다). [Ignore·Equal][그리기 종류]다.
+    graphics::PipelineHandle stencilDraws[StencilVariantCount][DrawKindCount]{};
+    // zone 쓰기(첫 zone Replace, 나머지 IncrementSaturate — 색 쓰기 끔)다.
+    graphics::PipelineHandle zoneFirst{};
+    graphics::PipelineHandle zoneNext{};
+    // 창 zone 프레임의 복사다(창 묶음만): 중간 텍스처를 스왑 체인에(깊이 없음), 백버퍼 사본을 중간
+    // 텍스처 첫 구간에(Ignore 변형).
+    graphics::PipelineHandle presentCopy{};
+    graphics::PipelineHandle presentCopyStencil{};
+    uint32 presentSourceSlot = graphics::MaxResourceSlots;
+    bool stencilBuilt = false;
+    // 만들기에 실패했다(셰이더 교체까지 다시 만들지 않는다).
+    bool stencilFailed = false;
 
     struct Backdrop {
         graphics::TextureHandle texture{};
@@ -357,20 +446,65 @@ struct UiLaneRenderer::Pipelines {
     Backdrop backdrops[MaxBackdropTextures]{};
     usize nextBackdrop = 0;
 
-    graphics::PipelineHandle ForSampling(UiTextureSampling sampling) const noexcept {
-        switch (sampling) {
-        case UiTextureSampling::Mask:
-            return mask;
-        case UiTextureSampling::Premultiplied:
-            return retained;
-        case UiTextureSampling::AlphaMask:
-            return alphaMask;
-        case UiTextureSampling::Image:
-            return image;
+    // kind 그리기의 mode 파이프라인이다. 모르는 종류(Count — 계약 위반)나 만들지 않은 변형은 빈
+    // handle이다(기록 함수가 그 명령을 그리지 않는다).
+    graphics::PipelineHandle Draw(DrawKind kind, UiStencilMode mode) const noexcept {
+        if (kind == DrawKind::Count) {
+            return {};
         }
 
-        // 모르는 값은 계약 위반이다(빈 pipeline — 기록 함수가 그 명령을 그리지 않는다).
+        if (mode == UiStencilMode::Ignore || mode == UiStencilMode::Equal) {
+            return stencilDraws[mode == UiStencilMode::Equal ? 1 : 0][static_cast<usize>(kind)];
+        }
+
+        switch (kind) {
+        case DrawKind::Solid:
+            return solid;
+        case DrawKind::Image:
+            return image;
+        case DrawKind::Mask:
+            return mask;
+        case DrawKind::Retained:
+            return retained;
+        case DrawKind::AlphaMask:
+            return alphaMask;
+        case DrawKind::Rounded:
+            return rounded;
+        case DrawKind::Line:
+            return line;
+        case DrawKind::Blur:
+            return blur;
+        case DrawKind::Glass:
+            return glass;
+        case DrawKind::Count:
+            break;
+        }
+
         return {};
+    }
+
+    // stencil 변형을 모두 Retire하고 처음 쓸 때 다시 만들게 둔다.
+    void RetireStencil(graphics::Device& device) noexcept {
+        const auto retire = [&device](graphics::PipelineHandle& pipeline) noexcept {
+            if (!pipeline.IsNull()) {
+                device.Retire(pipeline);
+                pipeline = {};
+            }
+        };
+        for (auto& variants : stencilDraws) {
+            for (graphics::PipelineHandle& pipeline : variants) {
+                retire(pipeline);
+            }
+        }
+
+        for (graphics::PipelineHandle* pipeline :
+             {&zoneFirst, &zoneNext, &presentCopy, &presentCopyStencil}) {
+            retire(*pipeline);
+        }
+
+        presentSourceSlot = graphics::MaxResourceSlots;
+        stencilBuilt = false;
+        stencilFailed = false;
     }
 
     void Retire(graphics::Device& device) noexcept {
@@ -382,6 +516,8 @@ struct UiLaneRenderer::Pipelines {
                 *pipeline = {};
             }
         }
+
+        RetireStencil(device);
 
         if (!glassFieldDummy.IsNull()) {
             device.Retire(glassFieldDummy);
@@ -415,6 +551,11 @@ struct UiLaneRenderer::Pipelines {
             *fresh[index] = {};
         }
 
+        // stencil 변형은 옛 셰이더로 만들었으므로 놓고, 새 셰이더로 처음 쓸 때 다시 만든다(next는
+        // 변형을 만들지 않았다).
+        RetireStencil(device);
+        next.RetireStencil(device);
+        format = next.format;
         textureSlot = next.textureSlot;
         backdropSlot = next.backdropSlot;
         blurResultSlot = next.blurResultSlot;
@@ -591,6 +732,19 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& s
         return Result<void>::Failure(pool.Error());
     }
 
+    // 회전 clip stencil 형식을 고른다(45.7절 SH-F4b 8항). 없으면 회전 clip을 처음 그릴 때 Error를
+    // 한 번 남기고 그 명령을 건너뛴다.
+    depthFormat_ = ChooseClipStencilFormat(device);
+    if (depthFormat_ != graphics::PixelFormat::Unknown) {
+        Log::Info(LogUiLane, "UI rotated clips use the {Format} stencil format",
+                  graphics::PixelFormatName(depthFormat_));
+    } else {
+        Log::Info(LogUiLane, "This device has no D24UnormS8Uint or D32FloatS8Uint depth-stencil "
+                             "format; UI rotated clips cannot be drawn");
+    }
+
+    stencilUnavailableReported_ = false;
+    sceneZonesReported_ = false;
     shaders_ = &shaders;
     project_ = project;
     builtins_ = builtins;
@@ -614,8 +768,10 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
     struct Creation {
         graphics::PipelineHandle* handle;
         Result<graphics::PipelineHandle> (*create)(graphics::Device&, render::ShaderSet&,
-                                                   graphics::PixelFormat) noexcept;
+                                                   graphics::PixelFormat,
+                                                   const UiPipelineStencil&) noexcept;
     };
+    pipelines.format = format;
     const Creation creations[] = {
         {&pipelines.solid, &DrawBatchRenderer::CreateSolidPipeline},
         {&pipelines.image, &DrawBatchRenderer::CreateImagePipeline},
@@ -629,7 +785,7 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
         {&pipelines.blurUpsample, &DrawBatchRenderer::CreateBlurUpsamplePipeline},
         {&pipelines.glass, &DrawBatchRenderer::CreateGlassPipeline}};
     for (const Creation& creation : creations) {
-        auto created = creation.create(device, shaders, format);
+        auto created = creation.create(device, shaders, format, {});
         if (!created) {
             return fail(created.Error());
         }
@@ -697,6 +853,90 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
 
     pipelines.glassFieldDummy = created.Value();
     return Result<void>::Success();
+}
+
+bool UiLaneRenderer::PrepareStencilPipelines(graphics::Device& device,
+                                             Pipelines& pipelines) noexcept {
+    if (pipelines.stencilBuilt || pipelines.stencilFailed) {
+        return pipelines.stencilBuilt;
+    }
+
+    const auto fail = [&](const char* what, ErrorCode error) noexcept {
+        pipelines.RetireStencil(device);
+        pipelines.stencilFailed = true;
+        Log::Error(
+            LogUiLane,
+            "UI stencil clip pipelines for the {Format} target could not be created ({What}: "
+            "{Error}); commands clipped by rotated clips are skipped until the UI shaders "
+            "are reloaded",
+            graphics::PixelFormatName(pipelines.format), what, ErrorCodeName(error));
+        return false;
+    };
+    using Create = Result<graphics::PipelineHandle> (*)(graphics::Device&, render::ShaderSet&,
+                                                        graphics::PixelFormat,
+                                                        const UiPipelineStencil&) noexcept;
+    // DrawKind 순서다.
+    const Create creators[DrawKindCount] = {
+        &DrawBatchRenderer::CreateSolidPipeline,     &DrawBatchRenderer::CreateImagePipeline,
+        &DrawBatchRenderer::CreateMaskPipeline,      &DrawBatchRenderer::CreateRetainedPipeline,
+        &DrawBatchRenderer::CreateAlphaMaskPipeline, &DrawBatchRenderer::CreateRoundedBoxPipeline,
+        &DrawBatchRenderer::CreateLinePipeline,      &DrawBatchRenderer::CreateBlurPipeline,
+        &DrawBatchRenderer::CreateGlassPipeline};
+    const UiStencilMode modes[StencilVariantCount] = {UiStencilMode::Ignore, UiStencilMode::Equal};
+    for (usize mode = 0; mode < StencilVariantCount; ++mode) {
+        for (usize kind = 0; kind < DrawKindCount; ++kind) {
+            auto created =
+                creators[kind](device, *shaders_, pipelines.format, {modes[mode], depthFormat_});
+            if (!created) {
+                return fail("draw variant", created.Error());
+            }
+
+            pipelines.stencilDraws[mode][kind] = created.Value();
+        }
+    }
+
+    auto first = DrawBatchRenderer::CreateSolidPipeline(device, *shaders_, pipelines.format,
+                                                        {UiStencilMode::WriteFirst, depthFormat_});
+    if (!first) {
+        return fail("first zone write", first.Error());
+    }
+
+    pipelines.zoneFirst = first.Value();
+    auto next = DrawBatchRenderer::CreateSolidPipeline(device, *shaders_, pipelines.format,
+                                                       {UiStencilMode::WriteNext, depthFormat_});
+    if (!next) {
+        return fail("zone write", next.Error());
+    }
+
+    pipelines.zoneNext = next.Value();
+
+    // 창 묶음만 zone 프레임 복사 pipeline을 가진다(45.7절 SH-F4b 3항).
+    if (&pipelines == pipelines_.Get()) {
+        auto copy =
+            DrawBatchRenderer::CreatePresentCopyPipeline(device, *shaders_, pipelines.format);
+        if (!copy) {
+            return fail("present copy", copy.Error());
+        }
+
+        pipelines.presentCopy = copy.Value();
+        auto restore = DrawBatchRenderer::CreatePresentCopyPipeline(
+            device, *shaders_, pipelines.format, {UiStencilMode::Ignore, depthFormat_});
+        if (!restore) {
+            return fail("backbuffer restore copy", restore.Error());
+        }
+
+        pipelines.presentCopyStencil = restore.Value();
+        auto slot = UiPixelTextureSlot(*shaders_, render::CopyTexturePixelType,
+                                       render::CopyTextureSourceName);
+        if (!slot) {
+            return fail("present copy source slot", slot.Error());
+        }
+
+        pipelines.presentSourceSlot = slot.Value();
+    }
+
+    pipelines.stencilBuilt = true;
+    return true;
 }
 
 void UiLaneRenderer::Close(graphics::Device& device) noexcept {
@@ -969,6 +1209,17 @@ UiLaneRenderer::PrepareBackdrop(graphics::Device& device, uint32 width, uint32 h
     }
 
     if (victim == MaxBackdropTextures) {
+        // 흐림 대상과 회전 clip 창 복원이 같은 칸을 쓴다. 그 pass(창 프레임이면 창 전체)가 그려지지
+        // 않으므로 원인을 한 번 남긴다.
+        if (!backdropCapacityReported_) {
+            backdropCapacityReported_ = true;
+            Log::Error(LogUiLane,
+                       "All {Count} UI backdrop textures are in use by differently sized targets "
+                       "in this graph; the {Width}x{Height} pass that needs one is not drawn. "
+                       "Later failures are not logged",
+                       MaxBackdropTextures, width, height);
+        }
+
         return Result<graphics::TextureHandle>::Failure(ErrorCode::CapacityExceeded);
     }
 
@@ -1038,8 +1289,49 @@ Result<void> UiLaneRenderer::AddBatchPass(
         }
     }
 
+    // 회전 clip(zone) 명령이 있으면 stencil pass로 그린다(45.7절 SH-F4b). 장면 대상은 stencil
+    // 경로가 없어 경계 상자 scissor로만 자른다. 깊이·stencil 형식이나 변형 파이프라인이 없으면 zone
+    // 명령을 그리지 않는다(셋 다 Error 한 번 — 조용히 clip 없이 그리지 않는다).
+    usize zonedCommands = 0;
+    for (const DrawCommand& command : batch.commands) {
+        zonedCommands += command.clipZoneCount != 0 ? 1 : 0;
+    }
+
+    Pipelines& pipelines = PipelinesFor(format);
+    bool stencil = false;
+    bool skipZones = false;
+    if (draws && zonedCommands != 0) {
+        if (!target.stencil) {
+            if (!sceneZonesReported_) {
+                Log::Error(LogUiLane,
+                           "A UI scene batch has {Count} commands clipped by rotated clips; scene "
+                           "batches have no stencil path, so they are clipped to the clip bounds "
+                           "only",
+                           zonedCommands);
+                sceneZonesReported_ = true;
+            }
+        } else if (depthFormat_ == graphics::PixelFormat::Unknown) {
+            skipZones = true;
+            if (!stencilUnavailableReported_) {
+                Log::Error(LogUiLane,
+                           "UI commands clipped by rotated clips are skipped: this device has no "
+                           "D24UnormS8Uint or D32FloatS8Uint depth-stencil format");
+                stencilUnavailableReported_ = true;
+            }
+        } else {
+            stencil = PrepareStencilPipelines(device, pipelines);
+            skipZones = !stencil;
+        }
+    }
+
+    if (skipZones) {
+        stats_.clipZoneCommandsSkipped += zonedCommands;
+    }
+
     // 머티리얼 명령의 묶기 값(파이프라인·상수·장치 텍스처)을 기록 전에 푼다(41.11절 8항).
-    auto resolvedMaterials = ResolveMaterials(graph, device, batch, targetKind, format);
+    auto resolvedMaterials =
+        ResolveMaterials(graph, device, batch, targetKind, format,
+                         stencil ? depthFormat_ : graphics::PixelFormat::Unknown);
     if (!resolvedMaterials) {
         return Result<void>::Failure(resolvedMaterials.Error());
     }
@@ -1193,21 +1485,225 @@ Result<void> UiLaneRenderer::AddBatchPass(
         backdropTexture = prepared.Value();
     }
 
-    const Pipelines& pipelines = PipelinesFor(format);
+    // zone 쓰기 계획을 정한다(45.7절 SH-F4 — UE와 같다). 명령의 zone 목록이 직전 zone 명령과
+    // 다르면 쓴다: 첫 zone Replace(base + 1), 나머지 IncrementSaturate, 그 뒤 명령은 Equal(base +
+    // zone 수). base는 목록마다 zone 수만큼 오르고 255를 넘기면 그 명령에서 구간을 나눠 stencil
+    // Clear로 0부터 다시 센다(restarts).
+    Span<ZoneStep> zoneSteps;
+    Span<usize> restarts;
+    usize restartCount = 0;
+    // 쓴 zone 목록 수다. 기록이 모두 성공한 뒤에만 통계에 더한다.
+    uint32 zoneLists = 0;
+    render::GraphBuffer zoneVertices{};
+    render::GraphBuffer zoneIndices{};
+    render::GraphTexture depthTexture{};
+    if (stencil) {
+        auto steps = graph.Arena().TryNewArray<ZoneStep>(batch.commands.Size());
+        auto points = graph.Arena().TryNewArray<usize>(batch.commands.Size());
+        if (!steps || !points) {
+            return Result<void>::Failure(!steps ? steps.Error() : points.Error());
+        }
+
+        zoneSteps = steps.Value();
+        restarts = points.Value();
+        uint32 nextBase = 0;
+        uint32 reference = 0;
+        uint32 zoneTotal = 0;
+        uint32 lastFirst = 0;
+        uint32 lastCount = 0;
+        for (usize index = 0; index < batch.commands.Size(); ++index) {
+            const DrawCommand& command = batch.commands[index];
+            ZoneStep& step = zoneSteps[index];
+            step = {};
+            if (command.clipZoneCount == 0) {
+                continue;
+            }
+
+            // zone 범위는 batch 배열 안이다(DrawBatch가 보장 — 어긋난 packet은 계약 위반).
+            if (static_cast<usize>(command.clipZoneFirst) + command.clipZoneCount >
+                    batch.clipZones.Size() ||
+                command.clipZoneCount > MaxStencilValue) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (lastCount == 0 || command.clipZoneFirst != lastFirst ||
+                command.clipZoneCount != lastCount) {
+                if (nextBase + command.clipZoneCount > MaxStencilValue) {
+                    restarts[restartCount++] = index;
+                    nextBase = 0;
+                }
+
+                step.write = true;
+                step.base = nextBase;
+                step.firstIndex = zoneTotal * ZoneIndexCount;
+                step.zoneCount = command.clipZoneCount;
+                reference = nextBase + command.clipZoneCount;
+                nextBase = reference;
+                zoneTotal += command.clipZoneCount;
+                lastFirst = command.clipZoneFirst;
+                lastCount = command.clipZoneCount;
+                ++zoneLists;
+            }
+
+            step.reference = reference;
+        }
+
+        // zone 사각형 정점(대상 화소 좌표 — UiSolid 화면 변환)과 index다.
+        auto quadVertices =
+            graph.Arena().TryNewArray<DrawVertex>(static_cast<usize>(zoneTotal) * ZoneVertexCount);
+        auto quadIndices =
+            graph.Arena().TryNewArray<uint32>(static_cast<usize>(zoneTotal) * ZoneIndexCount);
+        if (!quadVertices || !quadIndices) {
+            return Result<void>::Failure(!quadVertices ? quadVertices.Error()
+                                                       : quadIndices.Error());
+        }
+
+        uint32 quad = 0;
+        for (usize index = 0; index < batch.commands.Size(); ++index) {
+            const ZoneStep& step = zoneSteps[index];
+            for (uint32 zone = 0; step.write && zone < step.zoneCount; ++zone, ++quad) {
+                const ClipZone& corners =
+                    batch.clipZones[batch.commands[index].clipZoneFirst + zone];
+                const Vec2 positions[ZoneVertexCount] = {corners.topLeft, corners.topRight,
+                                                         corners.bottomLeft, corners.bottomRight};
+                const uint32 vertex = quad * ZoneVertexCount;
+                for (uint32 corner = 0; corner < ZoneVertexCount; ++corner) {
+                    quadVertices.Value()[vertex + corner] = {
+                        positions[corner], {0.0f, 0.0f}, LinearColor{1.0f, 1.0f, 1.0f, 1.0f}};
+                }
+
+                const uint32 order[ZoneIndexCount] = {0, 1, 2, 2, 1, 3};
+                for (uint32 corner = 0; corner < ZoneIndexCount; ++corner) {
+                    quadIndices.Value()[quad * ZoneIndexCount + corner] = vertex + order[corner];
+                }
+            }
+        }
+
+        graphics::BufferDesc desc;
+        desc.usage = graphics::BufferUsage::Vertex;
+        desc.size = quadVertices.Value().ByteCount();
+        auto vertexBuffer = graph.CreateBuffer(desc, "UiClipZoneVertices");
+        desc.usage = graphics::BufferUsage::Index;
+        desc.size = quadIndices.Value().ByteCount();
+        auto indexBuffer = graph.CreateBuffer(desc, "UiClipZoneIndices");
+        if (!vertexBuffer || !indexBuffer) {
+            return Result<void>::Failure(!vertexBuffer ? vertexBuffer.Error()
+                                                       : indexBuffer.Error());
+        }
+
+        zoneVertices = vertexBuffer.Value();
+        zoneIndices = indexBuffer.Value();
+        if (auto uploaded = graph.UploadBuffer(zoneVertices, VertexBytes(quadVertices.Value()));
+            !uploaded) {
+            return uploaded;
+        }
+
+        if (auto uploaded = graph.UploadBuffer(
+                zoneIndices, AsBytes(Span<const uint32>(quadIndices.Value().Data(),
+                                                        quadIndices.Value().Size())));
+            !uploaded) {
+            return uploaded;
+        }
+
+        // 모든 구간 pass가 같은 깊이·stencil 텍스처를 붙인다(6항).
+        graphics::TextureDesc depthDesc;
+        depthDesc.width = width;
+        depthDesc.height = height;
+        depthDesc.format = depthFormat_;
+        depthDesc.usage = graphics::TextureUsage::DepthStencil;
+        auto depth = graph.CreateTexture(depthDesc, "UiClipStencil");
+        if (!depth) {
+            return Result<void>::Failure(depth.Error());
+        }
+
+        depthTexture = depth.Value();
+    }
+
+    // 창 zone 프레임은 창 형식 그래프 텍스처에 그린 뒤 스왑 체인으로 옮긴다(스왑 체인 pass에는 깊이
+    // attachment를 붙일 수 없다 — 45.7절 SH-F4b 4항). Load면 먼저 백버퍼를 배경 칸(그래프 밖
+    // 텍스처)에 복사하고 첫 구간이 맨 앞에서 그것을 그린다.
+    const bool transient = stencil && !target.swapChain.IsNull();
+    render::GraphTexture colorTarget = target.texture;
+    render::GraphLoadAction firstLoad = target.load;
+    graphics::TextureHandle restoreSource{};
+    if (transient) {
+        graphics::TextureDesc desc;
+        desc.width = width;
+        desc.height = height;
+        desc.format = format;
+        desc.usage = graphics::TextureUsage::RenderTarget;
+        desc.sampler = BlurSampler();
+        auto made = graph.CreateTexture(desc, "UiWindowStencilTarget");
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        colorTarget = made.Value();
+        if (target.load == render::GraphLoadAction::Load) {
+            auto prepared = PrepareBackdrop(device, width, height, format);
+            if (!prepared) {
+                return Result<void>::Failure(prepared.Error());
+            }
+
+            restoreSource = prepared.Value();
+            firstLoad = render::GraphLoadAction::DontCare;
+            render::GraphPassAccesses accesses(graph);
+            accesses.SwapChainTarget(target.swapChain, render::GraphLoadAction::Load, target.clear);
+            if (accesses.Error() != ErrorCode::None) {
+                return Result<void>::Failure(accesses.Error());
+            }
+
+            ++stats_.passesRecorded;
+            auto added = graph.AddPass(
+                UiWindowRestoreName, render::GraphPassKind::Raster,
+                render::GraphPassFlags::HasSideEffects, accesses,
+                [restoreSource, width, height,
+                 copyFailures = &backdropCopyFailures_](render::GraphPassContext& pass) noexcept {
+                    // 실패하면 중간 텍스처 첫 구간이 옛 배경 칸 내용을 그린다. 처음만 Error다.
+                    if (auto copied = pass.Commands().CopyPassTarget(restoreSource);
+                        !copied && copyFailures->FetchAdd<platform::MemoryOrder::Relaxed>(1) == 0) {
+                        Log::Error(LogUiLane,
+                                   "The {Width}x{Height} window backbuffer could not be copied "
+                                   "for a UI frame with rotated clips ({Error}); the frame shows "
+                                   "stale content under the UI. Later failures are only counted",
+                                   width, height, ErrorCodeName(copied.Error()));
+                    }
+                });
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+    }
+
     const ScreenTransform transform{2.0f / static_cast<float>(width),
                                     -2.0f / static_cast<float>(height), -1.0f, 1.0f};
     const Vec4 screen{transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY};
     const UiMaterialTime materialTime = materialTime_;
 
     // 구간 [begin, end) pass 하나를 넣는다. composite가 있으면 첫 명령(흐림)을 사슬 결과로
-    // 합성하고, copyAtEnd면 pass 끝에 대상을 배경 텍스처로 복사한다(다음 사슬의 입력).
+    // 합성하고, copyAtEnd면 pass 끝에 대상을 배경 텍스처로 복사한다(다음 사슬의 입력). stencil
+    // pass면 stencilClear가 stencil을 0으로 지우고(아니면 앞 구간 값을 Load), restore면 맨 앞에서
+    // 백버퍼 사본(restoreSource)을 그린다(창 zone 프레임의 첫 구간).
     const auto addSegment = [&](usize begin, usize end, render::GraphLoadAction load,
-                                bool copyAtEnd, const BlurSplit* split) noexcept -> Result<void> {
+                                bool copyAtEnd, const BlurSplit* split, bool stencilClear,
+                                bool restore) noexcept -> Result<void> {
         render::GraphPassAccesses accesses(graph);
-        if (!target.swapChain.IsNull()) {
+        if (!target.swapChain.IsNull() && !transient) {
             accesses.SwapChainTarget(target.swapChain, load, target.clear);
         } else {
-            accesses.RenderTarget(target.texture, load, target.clear);
+            accesses.RenderTarget(colorTarget, load, target.clear);
+        }
+
+        if (stencil) {
+            render::GraphDepthTarget depth;
+            depth.texture = depthTexture;
+            depth.depthLoad = render::GraphLoadAction::DontCare;
+            depth.stencilLoad =
+                stencilClear ? render::GraphLoadAction::Clear : render::GraphLoadAction::Load;
+            depth.clearStencil = 0;
+            accesses.DepthTarget(depth)
+                .Buffer(zoneVertices, graphics::ResourceAccess::VertexOrIndex)
+                .Buffer(zoneIndices, graphics::ResourceAccess::VertexOrIndex);
         }
 
         declareReads(accesses);
@@ -1233,6 +1729,7 @@ Result<void> UiLaneRenderer::AddBatchPass(
             name, render::GraphPassKind::Raster, render::GraphPassFlags::HasSideEffects, accesses,
             [batch, vertices, indices, resolved, materials, backdropTexture, transform, screen,
              materialTime, width, height, size, draws, begin, end, copyAtEnd, blur, &pipelines,
+             stencil, skipZones, zoneSteps, zoneVertices, zoneIndices, restore, restoreSource,
              copyFailures = &backdropCopyFailures_](render::GraphPassContext& pass) noexcept {
                 if (!draws) {
                     return;
@@ -1240,12 +1737,58 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
                 graphics::CommandContext& commands = pass.Commands();
                 commands.SetViewport({0, 0, size.x, size.y, 0, 1});
-                commands.SetPipeline(pipelines.solid);
+                // stencil pass는 깊이 형식이 pass와 같은 변형으로 그린다(Vulkan·Metal 규칙).
+                const graphics::PipelineHandle initial = pipelines.Draw(
+                    DrawKind::Solid, stencil ? UiStencilMode::Ignore : UiStencilMode::None);
+                commands.SetPipeline(initial);
                 (void)commands.SetDrawConstants(graphics::DrawConstantBytes(transform));
                 const graphics::VertexBufferBinding binding[] = {{pass.Buffer(vertices), 0}};
                 commands.SetVertexBuffers(0, binding);
                 commands.SetIndexBuffer(pass.Buffer(indices), graphics::IndexFormat::UInt32);
-                graphics::PipelineHandle current = pipelines.solid;
+                graphics::PipelineHandle current = initial;
+                // 이 pass에서 마지막으로 준 stencil 기준 값이다(pass마다 다시 준다).
+                uint32 appliedReference = NoStencilReference;
+                const graphics::ScissorRect full{0, 0, width, height};
+                if (restore) {
+                    // 창 zone 프레임의 첫 구간: 앞 pass가 그린 백버퍼 사본을 중간 텍스처에 옮긴다
+                    // (blend 끔). 사본은 뒤 흐림 복사가 다시 쓰므로 바로 내린다.
+                    commands.SetScissor(full);
+                    commands.SetPipeline(pipelines.presentCopyStencil);
+                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.presentSourceSlot,
+                                        restoreSource);
+                    render::DrawFullscreenTriangle(commands);
+                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.presentSourceSlot,
+                                        {});
+                    current = pipelines.presentCopyStencil;
+                }
+
+                // 명령의 zone 목록을 stencil에 쓴다(계획대로 — 그 명령을 건너뛰어도 쓴다). zone
+                // 사각형은 대상 전체 scissor로 그리고 주 버퍼로 되돌린다.
+                const auto writeZones = [&](const ZoneStep& step) noexcept {
+                    commands.SetScissor(full);
+                    const graphics::VertexBufferBinding zoneBinding[] = {
+                        {pass.Buffer(zoneVertices), 0}};
+                    commands.SetVertexBuffers(0, zoneBinding);
+                    commands.SetIndexBuffer(pass.Buffer(zoneIndices),
+                                            graphics::IndexFormat::UInt32);
+                    commands.SetPipeline(pipelines.zoneFirst);
+                    (void)commands.SetDrawConstants(graphics::DrawConstantBytes(transform));
+                    commands.SetStencilReference(step.base + 1);
+                    commands.DrawIndexed(ZoneIndexCount, 1, step.firstIndex);
+                    current = pipelines.zoneFirst;
+                    if (step.zoneCount > 1) {
+                        // 겹친 zone마다 1씩 오른다(한 사각형의 두 삼각형은 겹치지 않는다).
+                        commands.SetPipeline(pipelines.zoneNext);
+                        (void)commands.SetDrawConstants(graphics::DrawConstantBytes(transform));
+                        commands.DrawIndexed(ZoneIndexCount * (step.zoneCount - 1), 1,
+                                             step.firstIndex + ZoneIndexCount);
+                        current = pipelines.zoneNext;
+                    }
+
+                    appliedReference = step.base + 1;
+                    commands.SetVertexBuffers(0, binding);
+                    commands.SetIndexBuffer(pass.Buffer(indices), graphics::IndexFormat::UInt32);
+                };
                 // 공유 샘플러 묶기에 실패해 그리지 못한 머티리얼 명령 수다(pass 끝에 한 번 로그).
                 uint32 materialBindFailures = 0;
                 // 모르는 읽기 방식(계약 위반 — pipeline 없음)이라 그리지 않은 명령 수다.
@@ -1273,6 +1816,20 @@ Result<void> UiLaneRenderer::AddBatchPass(
                 };
                 for (usize index = begin; index < end; ++index) {
                     const DrawCommand& command = batch.commands[index];
+                    const bool zoned = command.clipZoneCount != 0;
+                    if (stencil && zoneSteps[index].write) {
+                        writeZones(zoneSteps[index]);
+                    }
+
+                    // stencil 형식·파이프라인이 없으면 회전 clip 명령을 그리지 않는다(경계 상자로
+                    // 그리지 않는다 — 원인은 기록 전에 Error로 남겼다).
+                    if (zoned && skipZones) {
+                        continue;
+                    }
+
+                    const UiStencilMode stencilMode = !stencil ? UiStencilMode::None
+                                                      : zoned  ? UiStencilMode::Equal
+                                                               : UiStencilMode::Ignore;
                     // 흐림·유리는 구간 첫 명령의 합성만 그린다(18.9절 1). 그 밖의 흐림·유리(빈
                     // 영역·준비 안 된 post buffer)는 나누지 않은 명령이라 그리지 않는다.
                     if (IsSplitOperation(command.operation) && (index != begin || !blur.valid)) {
@@ -1313,6 +1870,13 @@ Result<void> UiLaneRenderer::AddBatchPass(
                     commands.SetScissor({static_cast<uint32>(left), static_cast<uint32>(top),
                                          static_cast<uint32>(right - left),
                                          static_cast<uint32>(bottom - top)});
+                    // zone 명령은 모든 zone이 겹친 화소(base + zone 수)만 그린다.
+                    if (stencilMode == UiStencilMode::Equal &&
+                        appliedReference != zoneSteps[index].reference) {
+                        commands.SetStencilReference(zoneSteps[index].reference);
+                        appliedReference = zoneSteps[index].reference;
+                    }
+
                     if (drawsMaterial) {
                         if (current != material->pipeline) {
                             commands.SetPipeline(material->pipeline);
@@ -1341,13 +1905,14 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
                     const bool backdrop = IsBackdropOperation(command.operation);
                     const bool glass = command.operation == PaintOperation::Glass;
-                    const graphics::PipelineHandle next =
-                        glass                ? pipelines.glass
-                        : backdrop           ? pipelines.blur
-                        : command.roundedBox ? pipelines.rounded
-                        : command.line       ? pipelines.line
-                        : textured           ? pipelines.ForSampling(batch.textures[index].sampling)
-                                             : pipelines.solid;
+                    const DrawKind kind = glass                ? DrawKind::Glass
+                                          : backdrop           ? DrawKind::Blur
+                                          : command.roundedBox ? DrawKind::Rounded
+                                          : command.line       ? DrawKind::Line
+                                          : textured
+                                              ? KindForSampling(batch.textures[index].sampling)
+                                              : DrawKind::Solid;
+                    const graphics::PipelineHandle next = pipelines.Draw(kind, stencilMode);
                     // 모르는 읽기 방식(계약 위반)은 pipeline이 없어 그리지 않고 끝에 Error로 센다.
                     if (next.IsNull()) {
                         ++unknownSamplings;
@@ -1477,6 +2042,43 @@ Result<void> UiLaneRenderer::AddBatchPass(
         return Result<void>::Success();
     };
 
+    // 범위 [from, to)를 stencil 재시작 지점(restarts)에서 더 나눠 구간 pass로 넣는다. 재시작 구간은
+    // 색 Load·stencil Clear이고 합성·끝 복사는 범위의 첫·끝 구간에만 둔다. 첫 구간(명령 0)도
+    // stencil Clear다(45.7절 SH-F4b 6항).
+    usize restartIndex = 0;
+    bool restorePending = !restoreSource.IsNull();
+    const auto addRange = [&](usize from, usize to, render::GraphLoadAction load, bool copyAtEnd,
+                              const BlurSplit* split) noexcept -> Result<void> {
+        usize begin = from;
+        bool clear = from == 0;
+        const BlurSplit* composite = split;
+        for (;;) {
+            while (restartIndex < restartCount && restarts[restartIndex] <= begin) {
+                clear = clear || restarts[restartIndex] == begin;
+                ++restartIndex;
+            }
+
+            const bool cut = restartIndex < restartCount && restarts[restartIndex] < to;
+            const usize stop = cut ? restarts[restartIndex] : to;
+            if (auto added = addSegment(begin, stop, load, cut ? false : copyAtEnd, composite,
+                                        clear, restorePending);
+                !added) {
+                return added;
+            }
+
+            restorePending = false;
+            if (!cut) {
+                return Result<void>::Success();
+            }
+
+            begin = stop;
+            load = render::GraphLoadAction::Load;
+            composite = nullptr;
+            clear = true;
+            ++restartIndex;
+        }
+    };
+
     // 구간 pass와 사슬 pass를 선언 순서대로 넣는다(그래프는 선언 순서로 실행 — 결정 R5). 첫 구간만
     // 호출자의 load·clear를 쓰고, 나머지 구간은 앞 구간이 그린 대상에 이어 그린다.
     const BlurChainPipelines chain{pipelines.blurResample, pipelines.blurUpsample,
@@ -1485,9 +2087,9 @@ Result<void> UiLaneRenderer::AddBatchPass(
     const BlurSplit* previous = nullptr;
     for (usize index = 0; index < splitCount; ++index) {
         BlurSplit& split = splits[index];
-        if (auto added = addSegment(begin, split.command,
-                                    index == 0 ? target.load : render::GraphLoadAction::Load, true,
-                                    previous);
+        if (auto added =
+                addRange(begin, split.command,
+                         index == 0 ? firstLoad : render::GraphLoadAction::Load, true, previous);
             !added) {
             return added;
         }
@@ -1507,9 +2109,49 @@ Result<void> UiLaneRenderer::AddBatchPass(
         previous = &split;
     }
 
-    return addSegment(begin, batch.commands.Size(),
-                      splitCount == 0 ? target.load : render::GraphLoadAction::Load, false,
-                      previous);
+    if (auto added =
+            addRange(begin, batch.commands.Size(),
+                     splitCount == 0 ? firstLoad : render::GraphLoadAction::Load, false, previous);
+        !added) {
+        return added;
+    }
+
+    if (!transient) {
+        stats_.clipZoneLists += zoneLists;
+        return Result<void>::Success();
+    }
+
+    // 중간 텍스처를 스왑 체인에 옮긴다(blend 끔 — 전체를 덮으므로 백버퍼는 DontCare).
+    render::GraphPassAccesses accesses(graph);
+    accesses.SwapChainTarget(target.swapChain, render::GraphLoadAction::DontCare, target.clear)
+        .Texture(colorTarget, graphics::ResourceAccess::SrvGraphics);
+    if (accesses.Error() != ErrorCode::None) {
+        return Result<void>::Failure(accesses.Error());
+    }
+
+    ++stats_.passesRecorded;
+    auto added = graph.AddPass(
+        UiWindowPresentName, render::GraphPassKind::Raster, render::GraphPassFlags::HasSideEffects,
+        accesses,
+        [colorTarget, width, height, size, &pipelines](render::GraphPassContext& pass) noexcept {
+            graphics::CommandContext& commands = pass.Commands();
+            commands.SetViewport({0, 0, size.x, size.y, 0, 1});
+            commands.SetScissor({0, 0, width, height});
+            commands.SetPipeline(pipelines.presentCopy);
+            commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.presentSourceSlot,
+                                pass.Texture(colorTarget));
+            render::DrawFullscreenTriangle(commands);
+            // 중간 텍스처는 transient라 다음 그래프가 같은 메모리를 대상으로 붙일 수 있다. 읽기
+            // 묶음을 남기지 않는다(D3D11 SRV·RTV 겹침).
+            commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.presentSourceSlot, {});
+        });
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    ++stats_.windowStencilFrames;
+    stats_.clipZoneLists += zoneLists;
+    return Result<void>::Success();
 }
 
 Result<void>
@@ -1722,7 +2364,8 @@ Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    const BatchTarget target{scene.Target(), {}, scene.TargetLoad(), ToClear(scene.Clear())};
+    // 장면 대상은 stencil 경로가 없다(회전 clip은 경계 상자로만 — Error 한 번, 45.7절 SH-F4b 7항).
+    const BatchTarget target{scene.Target(), {}, scene.TargetLoad(), ToClear(scene.Clear()), false};
     // 장면 대상은 premultiplied 합성 표면이 아니라 창 식이다(41.11절 b3b 5항).
     auto added = AddBatchPass(scene.Graph(), scene.Lane(), batch, scene.Width(), scene.Height(),
                               UiMaterialTargetKind::Window, SurfaceTargetFormat, target, {}, {},
