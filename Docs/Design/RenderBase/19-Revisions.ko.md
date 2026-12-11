@@ -72,6 +72,7 @@
   - 11.1절: 빈 light grid의 셀 좌표 clamp, 검은 cube array 알파 0(UE와 같은 반사 합성 의미). 11.2절: MSAA resolve 범위(깊이 늘, velocity는 temporal 때, 색은 결정 R17), 스텐실 0, UE 줄 인용 정정.
   - 2절 용어(`SharedResourceStruct`·`DrawResourceStruct`·`GraphScope`), GX1 기능 이름 "VS layer 출력".
 - 개정 72(2026-11-29): 6.1절 "갱신"에 업로드 복사와 앞 제출의 순서(WAR·WAW — Vulkan barrier, D3D12 연이은 `ExecuteCommandLists`, D3D11·GL 드라이버, async compute는 보장 밖)를 적었다(Renderer 22.7절 GPU Scene 변환 갱신의 근거, RS0a2 설계 리뷰).
+- 개정 80(2026-12-11): 9.6절 — 선언하지 않은 그래프 자원 멤버를 `GraphPassContext::SetParameters`가 거부(Error + InvalidArgument, 장치 대체 자원을 조용히 묶지 않음).
 - 개정 79(2026-12-11): 9.13절 2항 — 텍스처 slot 비우기 `CommandContext::ClearTexture(stage, slot)`. 기록 시작 때 상태로 비우고 `NullTextureBindings`를 세지 않는다. UI 머티리얼 그리기가 그린 뒤 텍스처 slot을 남기지 않게 하려는 것이다(UiToolkit 41.17절 리뷰, 렌더 세션 합의 — 구현은 UI 세션).
 - 개정 78(2026-12-10): 4.4절 GX2 B부·7.5절 — 쓰기 view 기준 slice(`TextureViewBaseSlice`). texture view가 없는 OpenGL ES가 층 일부(둘 이상) 쓰기 view를 그 level 모든 층 layered로 묶고 셰이더가 기준 slice를 더한다(Renderer RS-T21, RS8c2).
 - 개정 77(2026-12-10): 8절 RG1 읽기 합치기 — 복사 읽기(`CopySource`)는 셰이더 읽기와 pass 사이에서 합치지 않는다(Vulkan 셰이더 읽기 descriptor layout이 합친 상태의 `GENERAL`과 달라 `SetTexture` 암묵 전이가 상태를 좁혔고, D3D12는 `CopyTexture` 원본 암묵 전이가 합친 상태를 좁혀 검증 오류였다). pass 안에서는 Copy pass만 `CopySource`를 선언해 합친 상태가 생기지 않으므로 장치 계약은 그대로다(단위 시험 `RenderGraph_CopyReadsDoNotMergeWithShaderReads`). Renderer RS8b3 장면 E MSAA self-test가 TAA history(compute 읽기 뒤 복사)를 복사하다 Vulkan 추적 전이 오류로 찾았다.

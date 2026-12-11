@@ -11,6 +11,7 @@
 #include <Core/Math/Shapes.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Navigation/NavGeometry.h>
+#include <Navigation/NavInvokerSettings.h>
 #include <Navigation/NavTileBuildContext.h>
 #include <Navigation/NavTileCoord.h>
 #include <Navigation/NavigationAllocator.h>
@@ -40,7 +41,7 @@ struct NavPendingTile {
 struct NavPendingTiles {
     NavPendingTiles() noexcept
         : queue(NavigationAllocator()), queued(NavigationAllocator()),
-          building(NavigationAllocator()) {
+          building(NavigationAllocator()), active(NavigationAllocator()) {
     }
 
     // 대기를 비운다(짓는 중 집합·문맥은 그대로).
@@ -53,6 +54,8 @@ struct NavPendingTiles {
     Array<NavPendingTile> queue;
     HashSet<uint64> queued;
     HashSet<uint64> building;
+    // 활성 tile 좌표 열쇠다(4.10절 NV4c — 활성 tile 모드에서만 쓴다, UE ActiveTileSet).
+    HashSet<uint64> active;
     uint64 nextSequence = 0;
     // 새 좌표가 들어와 이번 Tick에 정렬한다.
     bool needsSort = false;
@@ -65,6 +68,18 @@ inline uint64 PendingTileKey(NavTileCoord coord) noexcept {
            static_cast<uint64>(static_cast<uint32>(coord.y));
 }
 
+// tile 좌표 열쇠를 좌표로 되돌린다.
+inline NavTileCoord PendingTileCoord(uint64 key) noexcept {
+    return NavTileCoord{static_cast<int32>(static_cast<uint32>(key >> 32)),
+                        static_cast<int32>(static_cast<uint32>(key))};
+}
+
+// invoker 하나의 마지막 갱신 값이다(4.10절 NV4c — 위치·입력 값).
+struct NavInvokerSample {
+    Vec3d location{};
+    NavInvokerSettings settings;
+};
+
 // 고정 형상 요소 하나의 삼각형 범위다(frozenGeometry.indices의 [firstIndex, indexEnd)).
 struct NavFrozenRange {
     usize firstIndex = 0;
@@ -76,7 +91,7 @@ struct NavDynamicState {
     NavDynamicState() noexcept
         : dirtyAreas(NavigationAllocator()), pending(NavigationAllocator()),
           frozenRanges(NavigationAllocator()), jobs(NavigationAllocator()),
-          seeds(NavigationAllocator()) {
+          seeds(NavigationAllocator()), invokerSamples(NavigationAllocator()) {
     }
 
     // 실행 중 따라가는 요소다(Dynamic은 None이 아닌 모든 종류, DynamicModifiersOnly는 형상 밖).
@@ -98,6 +113,12 @@ struct NavDynamicState {
     Array<UniquePtr<NavTileJob>> jobs;
     // 대기 tile 정렬 seed다(SetNavigationSeedLocations — 비면 경계 합 중심).
     Array<Vec3d> seeds;
+    // 마지막 갱신의 invoker 위치다(정렬 seed·활성 tile — 4.10절 NV4c).
+    Array<NavInvokerSample> invokerSamples;
+    // World 시간(Tick deltaSeconds 합)과 다음 invoker 갱신 시각이다(첫 갱신은 0 — UE
+    // NextInvokersUpdateTime).
+    double worldTime = 0.0;
+    double nextInvokerUpdate = 0.0;
     // 내기를 시작하는 agent다(Tick마다 돈다 — 한 agent의 독점 방지).
     usize nextAgent = 0;
     // Submit 역압력(CapacityExceeded)이 짓는 중 job 없이 이어진 Tick 수와 그 Warning을 남겼는지다.

@@ -80,6 +80,8 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 20. 장애물 Convex 원소 modifier는 원소 center·rotation을 점에 적용한다(물리 body·삼각형 경로와 같다). UE `CreateAreaModifiers`는 `VertexData`에 컴포넌트 transform만 쓴다(`NavigationModifier.cpp:1003–1015`).
 21. 경계 volume 바뀜이 고정한 원점 범위·높이 범위·tile pool을 넘으면 지연 뒤 navmesh 전체를 다시 짓는다(ND12 — Recast 높이 범위가 navmesh에 하나다). UE는 원점 offset 고정·tile pool 설정으로 언제나 `NavigationBounds` dirty tile만 더하거나 지운다. dirty 처리는 Tick마다 묶는다(UE 60 Hz).
 22. World는 등록·해제·값 바뀜을 모든 Primitive에 알리고 navigation system이 관여를 본다(NV4a1 — 관여 → 아님 전이를 받는 쪽이 본다). UE는 `bCanEverAffectNavigation`이 거짓이거나 관여가 아니면 `OnComponentRegistered`를 부르지 않고 해제는 `bCanEverAffectNavigation`일 때만 보낸다(`PrimitiveComponent.cpp:670–688`·`738–752`). 등록·해제마다 가상 호출과 종류 판정(volume 상자 확인·profile 해석)이 더해진다(`Static`이면 판정 없이 돌아간다).
+23. invoker(NV4c): `INavigationInvokerInterface`·`Priority`(실험)·`InvokersMaximumDistanceFromSeed`·`InvokerTilePriorityBump*`가 없다. 반경 오류는 clamp 대신 거부다. 경계 tile 범위 밖 좌표는 활성 집합에 넣지 않고, 활성 집합에서 빠진 좌표의 짓는 중 결과는 버린다(UE는 빈 tile을 짓고, 지운 뒤 끝난 결과가 다시 붙는다 — TODO 6076). 활성 모드가 아니어도 invoker를 갱신해 그 위치를 대기 정렬 seed로 쓴다(UE는 활성 모드에서만 갱신하고 seed는 player pawn뿐이다). 활성 모드 전체 빌드·경계 바뀜 뒤에는 다음 Tick에 바로 갱신한다(UE 원점은 경계와 무관한 고정 값이라 활성 좌표가 그대로 맞다). World Partition 갈래(`bIsWorldPartitioned`)는 없다. agent는 32개까지다(UE `FNavAgentSelector`는 최상위 bit가 초기화 표지라 31개).
+24. Editor World는 `generateOnlyAroundInvokers`와 상관없이 전체를 짓는다. UE는 편집기에서도 활성 집합만 지어 invoker가 없으면 빈 navmesh다.
 
 ### 4.5 시험(NV1)
 
@@ -308,6 +310,72 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 리뷰 반영(개정 29): 시험 접점은 낼 때 job에 담아 몸체가 그것을 쓴다(끄기는 다음 `Submit`부터 — 리뷰 L3). 첫 빌드 뒤 직접 부른 `Rebuild`가 실패하면(수집·색인 채우기) 어느 단계든 Warning 뒤 다음 Tick 전체 다시 짓기다(버린 대기·job과 색인 채우기가 비운 dirty 영역을 잃지 않는다 — 리뷰 L6·재확인 L2, Tick 경로는 이미 다시 시도한다). GC 합류 거절(표식이 끝난 뒤 시작한 참여자) 경로는 시간 창이라 시험하지 않는다(재확인 L1 — 추론으로 확인).
 - 구현 반영: 시험 접점은 공개 헤더 `NavTileJobTestHooks.h`(`SetTileJobHooksForTesting`·`TileJobHooksForTesting`)다 — 시험 실행 파일이 모듈 비공개 헤더를 보지 못한다(`NavMeshTileBytes.h`와 같은 시험용 공개 함수). 설정 1 미만은 다른 설정 칸처럼 층 거부다. 상한이 찬 agent는 형상 없는 좌표도 그 Tick에 보지 않는다(다음 Tick).
 
+**NV4c invoker 입력·활성 tile**
+
+- 범위: subsystem의 invoker 입력 접점과 활성 tile 생성이다(UE `UNavigationSystemV1::RegisterInvoker`·`UpdateInvokers`, `ARecastNavMesh::UpdateActiveTiles`, 생성기 `IsInActiveSet`·`RemoveTiles`·`ReAddTiles`). 컴포넌트 `NavigationInvokerComponent`는 CM16이고 이 접점을 부른다(1장).
+  - UE `INavigationInvokerInterface`(객체 대신 interface 위치), 실험 기능 `Priority`(`SortByPriority`), `InvokersMaximumDistanceFromSeed`, `InvokerTilePriorityBump*`는 없다(차이 23).
+- 입력 값 `NavInvokerSettings`(Navigation 공개, 한 파일 — UE `FNavigationInvoker`):
+  - `generationRadius`(cm, 기본 `NavInvokerDefaultGenerationRadius` 3000)
+  - `removalRadius`(cm, 기본 `NavInvokerDefaultRemovalRadius` 5000)
+  - `supportedAgents`(uint32 bit 마스크 — bit i는 설정 agent i, 기본 `NavInvokerAllAgents` 모든 bit — UE `FNavAgentSelector` 기본과 같다)
+  - 반경 상한은 `NavInvokerMaxRadius`(6 400 000 cm — UE 컴포넌트 `ClampMax`)다.
+  - 설정 agent 수 상한은 `NavMaxSupportedAgents`(32 — 마스크 bit 수)이고 `NavigationSettings::Validate`가 넘으면 거부한다(차이 23).
+- 등록(subsystem 공개, 게임 스레드):
+  - `Result<void> RegisterNavigationInvoker(ObjectHandle actor, const NavInvokerSettings& settings)`: 같은 actor를 다시 부르면 값을 바꾼다(UE `FindOrAdd`). 다음 갱신부터 쓴다.
+    - 오류: null handle, 비유한·음수·상한 초과 반경은 `InvalidArgument`(Warning — UE는 clamp로 고친다, 차이 23). 할당 실패는 `OutOfMemory`.
+    - `removalRadius`가 `generationRadius`보다 작으면 `generationRadius`로 올린다(UE `Clamp(TileRemovalRadius, TileGenerationRadius, BIG_NUMBER)` 규칙 — 계약에 적힌 정규화다. Verbose 로그를 남기고 공개 주석에 예를 둔다 — 리뷰 L3).
+    - 활성 tile 모드가 아니면 subsystem마다 처음 한 번 로그를 남기고 "invoker는 대기 정렬 seed로만 쓴다"(차이 23)는 뜻을 밝힌다. 이유별 문구다: 설정 꺼짐·`Static`은 Warning(UE도 경고한다), Editor World는 의도한 차이 24라 Info다.
+  - `void UnregisterNavigationInvoker(ObjectHandle actor)`: 없으면 아무것도 하지 않는다. 다음 갱신이 그 invoker 없이 활성 집합을 다시 센다(UE와 같다 — 바로 지우지 않는다).
+  - 진단: `InvokerCount()`, `IsTileActive(agent, coord)`, `ActiveTileCount(agent)`.
+  - 수명: `Initialize`·`OnWorldEndPlay`·`Deinitialize`가 등록을 비운다(UE 컴포넌트는 EndPlay의 `Deactivate`로 푼다). 활성 집합도 같이 비운다.
+- 활성 tile 모드(UE `IsUsingActiveTilesGeneration`):
+  - 조건은 설정 `generateOnlyAroundInvokers`(bool, 기본 거짓 — UE `bGenerateNavigationOnlyAroundNavigationInvokers`)가 참이고, 갱신 방식이 `Static`이 아니며(UE `SupportsRuntimeGeneration`), Game·Tryout World인 것이다.
+  - 설정이 참인데 `Static`이면 `Initialize`에 Warning 한 번 뒤 전체 빌드다(설정을 조용히 버리지 않는다).
+  - Editor World는 제한 없이 전체를 짓는다(차이 24 — UE는 편집기에서도 활성 집합만 지어 invoker가 없으면 빈 navmesh다. Rocks는 배치 중 navmesh를 본다).
+- 갱신(UE `UpdateInvokers` — 활성 모드가 아니어도 seed를 위해 한다, 차이 23):
+  - 설정 `activeTilesUpdateInterval`(초, 기본 1, 0 이상 유한 — 0이면 Tick마다, UE `ActiveTilesUpdateInterval`). World 시간(Tick `deltaSeconds` 합 — 일시정지·시간 배율을 따른다, UE `GetTimeSeconds`)이 다음 갱신 시각 이상이면 한다. 첫 갱신은 첫 빌드 뒤 첫 Tick이다(UE `NextInvokersUpdateTime` 0).
+  - Tick 순서: 지연·전체 다시 짓기 → invoker 갱신 → 거두기 → `QueueDirtyTiles` → 정렬 → 내기·동기 다시 짓기 → 색인 유지보수.
+  - invoker 위치는 actor root component의 `WorldLocation()`이다(UE actor 위치). actor가 없거나(파괴 요청·회수) root가 없으면 등록에서 뺀다(UE `GetLocation` 거짓 → `RemoveCurrent`, 로그 없음).
+  - 정렬 seed는 `SetNavigationSeedLocations` 목록에 마지막 갱신의 invoker 위치(그 agent bit가 있는 것)를 더한 것이다. seed가 바뀌어도 다시 정렬하지 않는다(NV4b와 같다 — 다음 새 좌표 때).
+- 활성 집합(활성 모드, agent마다 `HashSet<uint64>` 좌표 — UE `ActiveTileSet`, `UpdateActiveTiles`):
+  - 그 agent bit가 있는 invoker마다 tile 폭 w로 생성 범위(tile 중심과 invoker의 XY 거리 제곱 < (w·√2/2 + generationRadius)²)와 유지 범위(< (w·√2/2 + removalRadius)²)를 센다(엄격한 `<`).
+  - 살피는 좌표는 UE 식 그대로다(`RecastNavMesh.cpp:4683–4686`): rel = (원점.x − invoker.x, 원점.y − invoker.y), tx는 Floor((rel.x − removalRadius)/w)부터 Ceil((rel.x + removalRadius)/w)까지, ty도 같다. tile 중심은 rel 공간에서 (t·w + w/2)다. Rocks tile 축(world X = 원점.x − (tx + 0.5)·w)이 rel과 같은 방향이라 그대로 옮겨진다(리뷰 M3).
+  - 그 범위는 먼저 경계 tile 외접 범위(문맥의 새 공개 `NavTileBuildContext::BoundsTileRange()` — 비면 집합 없음)와 교집합한 뒤 돈다. 반경 상한이어도 비용이 경계 tile 수로 묶이고 좌표 계산이 int를 넘지 않는다(리뷰 M4 — 계산은 double로 하고 교집합 뒤 int로 바꾼다).
+  - 새 집합 = 생성 범위 ∪ (이전 집합 ∩ 유지 범위). 빠진 좌표 = 이전 − 유지 범위. 더한 좌표 = 생성 범위 − 이전 집합(UE와 같다 — 생성·지움 반경 사이는 그대로 둔다).
+  - 경계 tile 범위 밖 좌표는 집합에 넣지 않는다(차이 23 — UE는 넣고 빈 tile을 짓는다). 판정은 문맥의 `NavTileBuildContext::IsBoundsTile(coord)`(새 공개 — `BuildTile`이 빈 tile을 내는 판정과 같다)다.
+  - 빠진 좌표는 대기에서 빼고, 그 자리 tile을 빈 tile 묶음 commit으로 지운다(UE `RemoveTiles` — 판 + 1, 없는 tile만이면 그대로, `TileRebuildCount`에 센다).
+  - 짓는 중 job의 좌표가 빠지면 거둘 때 활성 집합에 없는 결과를 버린다(차이 23 — UE는 TODO 6076으로 다시 붙는다).
+  - 더한 좌표는 대기에 넣는다(정렬 — UE `ReAddTiles`).
+  - navmesh가 없으면(경계 없음) 집합을 비운다.
+- 활성 모드의 다른 경로:
+  - 전체 빌드(`Rebuild`): 빈 형상으로 navmesh(문맥·tile pool — tile 없음)만 짓는다. 색인·고정 형상은 그대로 채운다. 활성 집합은 비우고 다음 갱신 시각을 지금으로 당긴다 — 다음 Tick 갱신이 이전 집합 없이 생성 범위만 대기에 넣는다(리뷰 M1 — 지연 전체 다시 짓기는 원점을 새로 정해 옛 좌표가 다른 땅을 가리킨다).
+  - dirty 영역 좌표는 활성 집합에 있는 것만 대기에 넣는다(UE `IsInActiveSet`).
+  - 경계 바뀜 좌표(`BoundsChangedTiles`)는 바꾸기 전 활성 집합으로 거른 뒤 상한 `NavMaxBoundsTileRebuilds`를 센다(리뷰 L5 — invoker와 먼 경계 변경은 전체 다시 짓기로 가지 않는다). 거른 좌표는 모두 대기에 넣는다 — 새 경계 밖 좌표는 `BuildTile`이 빈 tile을 내 지운다(리뷰 M2).
+  - 경계를 바꾸면(`ApplyBoundsChange`) 다음 갱신 시각을 지금으로 당긴다. 다음 Tick 갱신이 새 경계 밖 좌표를 집합에서 빼고(그 tile은 이미 지웠거나 지우는 중 — 빈 tile commit은 바뀐 것이 없으면 판을 올리지 않는다), 넓어진 경계의 생성 범위 좌표를 더한다(리뷰 L6).
+- 시험:
+  - 등록 규칙: 반경 오류, 지움 반경 올림, 같은 actor 다시 등록, 해제, 활성 모드 아님 Warning 한 번, Static 설정 Warning.
+  - 활성 모드: BeginPlay 뒤 navmesh에 tile이 없다. 첫 갱신 Tick 뒤 끝까지 돌리면 활성 좌표 tile만 있고, 전체 빌드에서 활성 밖 tile을 지운 것과 byte가 같다.
+  - invoker를 옮기면 갱신 주기가 지나야 바뀐다(간격 0.5초·deltaSeconds 1/16 — 2의 거듭제곱 분수라 누적이 정확하다: 7 Tick 뒤 그대로, 8 Tick 뒤 바뀜). 생성 반경에 새로 든 tile은 짓고, 지움 반경 밖 tile은 지우고, 그 사이 tile은 둔다.
+  - 정확한 집합: tile 경계에 걸친 invoker 위치에서 기대 집합을 UE 식으로 만들어 `IsTileActive`·`ActiveTileCount`로 단언한다.
+  - 간격 0은 Tick마다 갱신한다.
+  - 해제·actor 파괴 뒤 갱신에서 모든 tile이 지워진다.
+  - agent 마스크: agent 둘 중 하나만 지원하는 invoker는 그 agent만 짓는다.
+  - 활성 밖 dirty는 짓지 않는다.
+  - 짓는 중 좌표가 빠지면 결과를 버린다: gate로 job을 쥔 채 invoker를 옮기고 간격 0으로 Tick → gate 열고 `WaitForTileJobs` → Tick → 그 좌표 tile 없음.
+  - 원점이 바뀌는 경계 이동(지연 전체 다시 짓기) 뒤 끝까지 돌리면 invoker 주변 tile만 있고, 전체 빌드에서 활성 밖을 지운 것과 byte가 같다(M1).
+  - invoker가 덮던 가운데 경계를 합 상자 안에서 옮긴 뒤 끝까지 돌리면 같은 비교가 맞다(M2). 경계를 넓히면 다음 Tick에 새 경계 좌표를 짓는다(L6).
+  - `DynamicModifiersOnly` 활성 모드는 고정 형상으로 짓는다(전체 빌드 비교).
+  - 설정에 없는 agent bit만 가진 invoker는 아무 tile도 만들지 않는다.
+  - 활성 모드 아님: invoker 위치가 seed다(동기 경로 순서). Editor World는 전체다.
+  - 설정 Validate(`activeTilesUpdateInterval` 음수·비유한 거부, agent 33개 거부).
+- 구현 반영(개정 32):
+  - 지움 반경 올림 로그는 Debug다(Rocks 로그에 Verbose 단계가 없다 — UE Verbose 대응).
+  - `RegisterNavigationInvoker`는 Initialize 전·Deinitialize 뒤 `NotReady`다. 진단 `UsesActiveTiles()`를 더했다.
+  - 문맥 공개 함수는 `TileWidth()`·`Origin()`·`IsBoundsTile(coord)`·`BoundsTileRange(NavTileRange&)`(새 공개 값 `NavTileRange`)다. 빌드와 같은 판정을 쓰도록 경계 tile 계산(`NavBoundsTiles`·`TilesOf`·`InBoundsTiles`)을 비공개 헤더 `NavBoundsTiles.h`로 옮겼다.
+  - 위치가 비유한인 invoker는 그 갱신에서 건너뛴다(등록은 둔다). 빠진 좌표의 빈 tile은 빈 형상 `BuildTile`로 만든다.
+  - 빠진·더한 좌표는 (y, x) 순으로 다룬다(대기 도착 차례가 결정적이다).
+  - 경계를 바꾼 Tick은 갱신 뒤라, 넓어진 경계 좌표는 그다음 Tick 갱신이 더한다.
+
 ### 4.11 개정 이력
 
 - 개정 1(2026-12-10): 처음 설계 — 범위·모듈·좌표(1장), 생성 설정과 tile 빌드(2장), 질의(3장), 단계 NV1–NV8·NV1 세부·결정 ND1–ND6(4장). 리뷰어 1명 교차 검증 반영(끝점 밖 부분 경로 Detour 수정, 빌드 경로 하나 ND6, 감김·거울·범위 축 규칙, 시작점 밖 `Error`·같은 점·한 poly 끝점, 경로 버퍼 `truncated`, 점을 품는 poly 찾기, 임의 점은 원 밖일 수 있음, 값 범위 정정, 시험 보강).
@@ -335,6 +403,9 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 23(2026-12-11): NV4a3b 구현 반영 — EndPlay 정리 중 통지 버림·`OnWorldEndPlay`가 실행 중 갱신을 멈춤, 큰 영역 Warning은 통지마다, 시험 목록.
 - 개정 24(2026-12-11): NV4a3b 리뷰 반영 — 경계 영역 대신 `BoundsChangedTiles`(소속·바뀐 거르기 상자 겹침, 남은 상자가 덮는 tile 제외)·좌표 수 상한 `NavMaxBoundsTileRebuilds`(32) 넘으면 지연 전체 다시 짓기, 모든 agent 검사 뒤 원자 적용, 수집 Warning은 (대상, 종류)별·전체 빌드마다 비움, 큰 영역 Warning 빈도 제한 없음 결정, 경계를 모두 지운 지연 동안의 질의.
 - 개정 25(2026-12-11): NV4a3b 재확인 반영 — `BoundsChangedTiles` 덮음 예외를 이전·새 경계 모두 덮음으로 넓힘(경계 하나를 옮기거나 키워도 둘레 띠만), navmesh 없는 agent는 지연 전체 다시 짓기로 문구 정정.
+- 개정 30(2026-12-11): NV4c 상세 — invoker 입력 접점(`NavInvokerSettings`·`RegisterNavigationInvoker`), 활성 tile 모드 조건(Static·Editor 제외), 갱신 주기·순서, 활성 집합 생성·유지 범위(UE `UpdateActiveTiles`), 경계 밖 좌표 제외, 빠진 좌표 지움·짓는 중 결과 버림, 활성 모드 전체 빌드, invoker seed, 차이 23·24, 시험.
+- 개정 31(2026-12-11): NV4c 교차검증 반영 — 활성 모드 전체 빌드는 집합을 비우고 바로 갱신(M1 — 원점이 바뀜), 경계 바뀜 좌표는 바꾸기 전 집합으로 거른 뒤 상한을 셈·경계 바뀜 뒤 바로 갱신(M2·L5·L6), 살피는 범위는 UE 식(M3)·경계 tile 외접 범위와 교집합(M4), invoker seed·갱신·WP 차이 23에(L1), 활성 모드 아님 로그 이유별(L2), 지움 반경 올림 Verbose(L3), agent 상한 32(L4), 시험 보강(L7).
+- 개정 32(2026-12-11): NV4c 구현 반영 — Debug 로그, `NotReady`·`UsesActiveTiles`, 문맥 `TileWidth`·`Origin`·`IsBoundsTile`·`BoundsTileRange`와 비공개 `NavBoundsTiles.h`, 비유한 위치 건너뜀, 좌표 순 처리, 경계 바뀜 다음 Tick 더함.
 - 개정 29(2026-12-11): NV4b 리뷰 반영 — GC 병렬 표식 참여자 합류·회수(GC 설계 개정 17)로 tile job이 STW를 늘리지 않음(M1), gate 기다리기 전 job 단언(L1), 실행 중 버림 시험 문구(L2), 시험 접점은 job에 담음(L3), 경계에서 빠진 좌표는 job(L4), 굶음은 이어진 Tick(L5), 버린 뒤 직접 `Rebuild` 실패는 다음 Tick 다시 짓기(L6).
 - 개정 28(2026-12-11): NV4b 구현 반영 — 시험 접점 공개 헤더 `NavTileJobTestHooks.h`(`beforeBuild`·`failSubmit`), `maxSimultaneousTileJobs` 1 미만은 층 거부, 상한이 찬 agent는 형상 없는 좌표도 다음 Tick, 시험 목록(막힌 worker 동안 파괴 금지).
 - 개정 27(2026-12-11): NV4b 교차검증 반영 — 동기 경로도 짓는 중 좌표를 건너뜀(M1), 공유 scheduler라 모든 agent 짓는 중 합 상한 min(worker 수, 설정)·시작 agent 돌림(M2), 경계 바뀜 한 Tick 옛 tile 수렴(L1), 실행 중 시험 접점(L2), 다 지음 = 대기 + 짓는 중(L3), `Submit` 굶음 Warning(L4), 문맥 캐시·사본 OOM(L5), seed 없음은 경계 합 중심·seed 비움(L6), 형상 없는 좌표는 job 없이(L7).
