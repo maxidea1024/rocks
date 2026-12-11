@@ -227,9 +227,12 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
         return result;
     }
 
-    const bool structValue = field.element.kind == ValueKind::Struct;
+    // struct·InstancedStruct 원소·값은 aggregate다(넣기는 기본·빈 값 — 값을 주지 않는다, 리플렉션
+    // B9j).
+    const bool structValue =
+        field.element.kind == ValueKind::Struct || field.element.kind == ValueKind::InstancedStruct;
     if (op == ContainerOp::Duplicate && structValue) {
-        // struct 원소를 깊게 복사하는 경로 연산은 29장 ST6b3b4다.
+        // struct·InstancedStruct 원소를 깊게 복사하는 경로 연산은 29장 ST6b3b4다.
         Reject(result, CommandIssue::NotEditable, NoTargetIndex, ErrorCode::Unsupported);
         return result;
     }

@@ -268,6 +268,7 @@ private:
     uint32 component_ = NoSymbol;
     uint32 widgetController_ = NoSymbol;
     uint32 worldService_ = NoSymbol;
+    uint32 world_ = NoSymbol; // 문맥 이름 `World`의 schema 타입(`World.Service<T>()` 검사)
     uint32 voidType_ = NoType;
     // 부록 B 자리표시($N·$S·$I·$F·$V 순)와 문맥 이름 Time의 타입 심볼이다.
     static constexpr usize PlaceholderCount = 5;

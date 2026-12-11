@@ -11,7 +11,6 @@
 28:38-28:50 String string
 32:17-32:44 Call Rocks.SphereCollider
 32:40-32:43 FloatLiteral float32
-35:16-35:40 Call Test:Main.Spawner
 35:16-35:21 Identifier Rocks.World
 40:12-40:21 Binary int
 40:12-40:17 Identifier int

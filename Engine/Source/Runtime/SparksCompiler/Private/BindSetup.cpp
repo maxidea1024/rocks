@@ -141,13 +141,16 @@ Result<void> NameBinder::Run() noexcept {
         }
     }
 
+    // manifest `services`는 타입 검사 앞에 본다: 검사가 단 service 표지를 `World.Service<T>()`의 T
+    // 검사(S0411)와 bytecode 클래스 표지가 쓴다(ScriptRuntime 15장 19.3절).
+    CheckServices();
+
     // 타입 검사(LC2c). 이름 해석의 결과와 이름 공간을 그대로 쓴다.
     if (error_ == ErrorCode::None && c.lastStage_ >= CompilationStage::Types) {
         TypeChecker checker(*this);
         checker.Run();
     }
 
-    CheckServices();
     if (error_ != ErrorCode::None) {
         return Result<void>::Failure(error_);
     }
@@ -471,6 +474,7 @@ void NameBinder::DeclareEngine() noexcept {
     component_ = FindName(engine, "Component");
     widgetController_ = FindName(engine, "WidgetController");
     worldService_ = FindName(engine, "WorldService");
+    world_ = FindName(engine, "World");
 }
 
 void NameBinder::ReportSchema(uint32 schema, SourceSpan span, StringView message) noexcept {

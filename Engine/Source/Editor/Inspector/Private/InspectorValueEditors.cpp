@@ -9,22 +9,33 @@ namespace rocks::editor {
 
 namespace {
 
-// 기본 공장 표다(값 종류 → 공장 — 29장 STD112). 참조·컨테이너·Optional은 ST6b3이다.
+// 기본 공장 표다(값 종류 → 공장 — 29장 STD112). Optional 칸은 원본이 짓고(안쪽 칸만 이 표),
+// 참조는 ST6b3d다.
 struct DefaultEditor {
     ValueKind kind;
     InspectorValueFactory factory;
 };
 
 constexpr DefaultEditor DefaultEditors[] = {
-    {ValueKind::Bool, &MakeBoolValue},        {ValueKind::Int8, &MakeNumericValue},
-    {ValueKind::Int16, &MakeNumericValue},    {ValueKind::Int32, &MakeNumericValue},
-    {ValueKind::Int64, &MakeNumericValue},    {ValueKind::UInt8, &MakeNumericValue},
-    {ValueKind::UInt16, &MakeNumericValue},   {ValueKind::UInt32, &MakeNumericValue},
-    {ValueKind::UInt64, &MakeNumericValue},   {ValueKind::Float32, &MakeNumericValue},
-    {ValueKind::Float64, &MakeNumericValue},  {ValueKind::Utf8String, &MakeTextBoxValue},
-    {ValueKind::Name, &MakeTextBoxValue},     {ValueKind::Enum, &MakeEnumValue},
-    {ValueKind::Text, &MakeReadOnlyValue},    {ValueKind::Guid, &MakeReadOnlyValue},
-    {ValueKind::AssetId, &MakeReadOnlyValue}, {ValueKind::Digest256, &MakeReadOnlyValue},
+    {ValueKind::Bool, &MakeBoolValue},
+    {ValueKind::Int8, &MakeNumericValue},
+    {ValueKind::Int16, &MakeNumericValue},
+    {ValueKind::Int32, &MakeNumericValue},
+    {ValueKind::Int64, &MakeNumericValue},
+    {ValueKind::UInt8, &MakeNumericValue},
+    {ValueKind::UInt16, &MakeNumericValue},
+    {ValueKind::UInt32, &MakeNumericValue},
+    {ValueKind::UInt64, &MakeNumericValue},
+    {ValueKind::Float32, &MakeNumericValue},
+    {ValueKind::Float64, &MakeNumericValue},
+    {ValueKind::Utf8String, &MakeTextBoxValue},
+    {ValueKind::Name, &MakeTextBoxValue},
+    {ValueKind::Enum, &MakeEnumValue},
+    {ValueKind::Text, &MakeReadOnlyValue},
+    {ValueKind::Guid, &MakeReadOnlyValue},
+    {ValueKind::AssetId, &MakeReadOnlyValue},
+    {ValueKind::Digest256, &MakeReadOnlyValue},
+    {ValueKind::InstancedStruct, &MakeInstancedStructValue},
 };
 
 // 기본 struct 공장 표다(Core 값 타입 미러 TypeId → 공장 — 29장 ST6b3a 세부 4). Transform은 머리

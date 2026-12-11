@@ -299,6 +299,8 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
         BytecodeClass stored;
         stored.name = AddString(entry.name);
         stored.id = symbol < c_.symbolIds_.Size() ? c_.symbolIds_[symbol] : BytecodeStableId{};
+        // manifest `services`의 class다(형식 17 — ScriptRuntime 15장 19.3절 f2-D1).
+        stored.flags = (entry.flags & SymbolFlags::Service) != 0 ? BytecodeClassService : 0;
         if (entry.base != NoSymbol) {
             const Symbol& base = c_.symbols_[entry.base];
             // 기반 TypeId(형식 9 — ScriptRuntime 10절): 엔진 기반은 schema 타입 id, Sparks 기반은
