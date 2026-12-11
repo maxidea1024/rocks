@@ -986,8 +986,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ClassRefTarget::counts",
+      "id": "ab06894f15e84ae78a68db5eb7d685e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ClassRefTarget::kind",
       "id": "06d02528a2eb40e0a0cb36b6208c45fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ClassRefTarget::kindSet",
+      "id": "ff5574713c9c432ca408318fab76e7f5",
       "aliases": [],
       "retired": false
     },

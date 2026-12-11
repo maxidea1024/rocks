@@ -20,6 +20,10 @@ constexpr double SupplyByteScale = 255.0;
 // 투명 결과 허용이다: 4/255 + 기대 값의 3%(bilinear 가중 정밀도·half 저장 — 28.7절).
 constexpr double SupplyResultAbsoluteTolerance = 4.0 / 255.0;
 constexpr double SupplyResultRelativeTolerance = 0.03;
+// probe 결과 허용이다: 0.003 + 0.5%(Unlit·opacity 1 — 블렌드가 정확하고 깊이는 point 표본, half
+// 저장만 남는다 — 28.7절 개정 226).
+constexpr double SupplyProbeAbsoluteTolerance = 0.003;
+constexpr double SupplyProbeRelativeTolerance = 0.005;
 // bilinear 네 texel의 부호화 값 퍼짐이 이보다 크면 경계로 보고 대조하지 않는다.
 constexpr double SupplyBilinearSpreadLimit = 0.25;
 // DepthFade opacity가 이 범위 밖(0·1에 붙음)이면 비공허 수에 넣지 않는다.
@@ -27,12 +31,76 @@ constexpr double SupplyFadeOpenLow = 0.02;
 constexpr double SupplyFadeOpenHigh = 0.98;
 // DepthFade 하한(UE UE_DELTA — LowerScene DepthFadeMinimumDistance와 같다)이다.
 constexpr double SupplyFadeMinimumDistance = 0.00001;
+// 불투명 면과 투명 plane의 깊이 차가 이보다 작으면 가림이 모호하다(cm — 래스터 깊이 정밀도).
+constexpr double SupplyOcclusionMargin = 0.5;
+// 정점 probe 네 정점이 읽은 깊이의 허용 퍼짐이다(cm — 평평한 벽이어야 보간 기대가 상수다).
+constexpr double SupplyVertexProbeDepthSpread = 0.01;
+// viewport uv point 표본의 texel 안 위치가 이 범위 밖이면 경계 모호다.
+constexpr double SupplyPointFractionLow = 0.1;
+constexpr double SupplyPointFractionHigh = 0.9;
 // 비공허 최소 픽셀 수다(28.7절).
 constexpr rocks::uint32 SupplyMinimumPixels = 64;
 // 어긋난 픽셀 가운데 출력하는 수다(진단 — 나머지는 수만 센다).
 constexpr rocks::uint32 SupplyMaxPrinted = 4;
 // view 가장자리에서 빼는 픽셀 수다.
 constexpr rocks::int32 SupplyViewEdge = 1;
+// SceneTextureLookup id다(UE ESceneTextureId — MaterialSchema SceneTextureId).
+constexpr rocks::uint32 SupplySceneDepthId = 1;
+constexpr rocks::uint32 SupplyAmbientOcclusionId = 24;
+constexpr rocks::uint32 SupplySeparateTranslucencyId = 9;
+constexpr rocks::uint32 SupplyCustomDepthId = 13;
+// custom depth가 없을 때의 device Z다(UE DepthDummy — Shared/SceneSupplyLayout.h와 같다).
+constexpr float SupplyCustomDepthDummyDeviceZ = 0.0f;
+
+// 틀린 조회 판이다(28.7절 개정 226). 판마다 결과를 허용 오차보다 크게 바꾼 픽셀을 센다.
+enum SupplyAlternative : rocks::uint32 {
+    FadeTexelXPlus,
+    FadeTexelXMinus,
+    FadeTexelYPlus,
+    FadeTexelYMinus,
+    FadeFlipY,
+    FadeNoViewOrigin,
+    FadeNoPreExposure,
+    TintFlipOffsetY,
+    TintFlipOffsetX,
+    TintNoPreExposure,
+    ProbeTexelXPlus,
+    ProbeTexelXMinus,
+    ProbeTexelYPlus,
+    ProbeTexelYMinus,
+    ProbeFlipY,
+    ProbePairFlipY,
+    ProbePairNoViewOrigin,
+    SupplyAlternativeCount
+};
+
+constexpr const char* SupplyAlternativeNames[SupplyAlternativeCount] = {
+    "depth fade x+1",
+    "depth fade x-1",
+    "depth fade y+1",
+    "depth fade y-1",
+    "depth fade y flip",
+    "depth fade no view origin",
+    "depth fade no pre-exposure",
+    "scene color offset -y",
+    "scene color offset -x",
+    "scene color no pre-exposure",
+    "probe x+1",
+    "probe x-1",
+    "probe y+1",
+    "probe y-1",
+    "probe y flip",
+    "probe pair y flip",
+    "probe pair no view origin"};
+
+struct SupplyTotals {
+    rocks::uint32 alternatives[SupplyAlternativeCount] = {};
+    rocks::uint32 fadeOpen = 0;
+    rocks::uint32 tintOffsetMatters = 0;
+    rocks::uint32 tintNonZero = 0;
+    rocks::uint32 probePixels = 0;
+    rocks::uint32 vertexProbePixels = 0;
+};
 
 rocks::render::SceneSupplyView SupplyViewOf(const SceneSupplyViewReadback& view) noexcept {
     rocks::render::SceneSupplyView supply;
@@ -60,6 +128,18 @@ bool InsideViewRect(const SceneSupplyViewReadback& view, rocks::int32 x, rocks::
     return x >= view.viewRectMin.x + margin && y >= view.viewRectMin.y + margin &&
            x < view.viewRectMin.x + view.renderSize.x - margin &&
            y < view.viewRectMin.y + view.renderSize.y - margin;
+}
+
+// 버퍼 texel의 view 깊이(cm)다. 버퍼 밖 좌표는 가장자리로 자른다(틀린 조회 판이 버퍼 밖을 가리킬
+// 때).
+double SupplySceneDepth(const SceneSupplyViewReadback& view, rocks::int32 x,
+                        rocks::int32 y) noexcept {
+    const rocks::int32 cx = rocks::math::Clamp(x, 0, view.bufferSize.x - 1);
+    const rocks::int32 cy = rocks::math::Clamp(y, 0, view.bufferSize.y - 1);
+    const rocks::Vec4 invDeviceZ(view.invDeviceZToWorldZ[0], view.invDeviceZToWorldZ[1],
+                                 view.invDeviceZToWorldZ[2], view.invDeviceZToWorldZ[3]);
+    return rocks::render::ConvertFromDeviceZ(MsaaSceneFloat(view.depth, SupplyTexel(view, cx, cy)),
+                                             invDeviceZ);
 }
 
 // 복사본의 bilinear clamp 표본(부호화 값)이다. spread는 네 texel rgb 퍼짐의 최댓값, outside는
@@ -120,16 +200,147 @@ bool SupplyWithin(double actual, double expected) noexcept {
                SupplyResultRelativeTolerance * rocks::math::Abs(expected);
 }
 
-// 대조 view 하나다.
+bool SupplyProbeWithin(double actual, double expected) noexcept {
+    return rocks::math::Abs(actual - expected) <=
+           SupplyProbeAbsoluteTolerance + SupplyProbeRelativeTolerance * rocks::math::Abs(expected);
+}
+
+// 세 채널이 모두 허용 안인가다(probe면 probe 허용).
+bool SupplySame(const double (&actual)[3], const double (&expected)[3], bool probe) noexcept {
+    for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+        const bool within = probe ? SupplyProbeWithin(actual[channel], expected[channel])
+                                  : SupplyWithin(actual[channel], expected[channel]);
+        if (!within) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+double SupplySaturate(double value) noexcept {
+    return rocks::math::Clamp(value, 0.0, 1.0);
+}
+
+// view 안 y 뒤집기 texel 행이다.
+rocks::int32 SupplyFlipY(const SceneSupplyViewReadback& view, rocks::int32 y) noexcept {
+    return view.viewRectMin.y + (view.renderSize.y - 1 - (y - view.viewRectMin.y));
+}
+
+// viewport uv의 point 표본 texel이다(BufferUvFromViewportUv·SceneTextureUvFromViewportUv — 같은
+// 식). withOrigin이 거짓이면 viewRectMin 누락 판이다. 경계 모호(texel 안 위치가 가장자리)면
+// ambiguous다.
+rocks::IntVec2 SupplyViewportTexel(const SceneSupplyViewReadback& view, rocks::Vec2d viewportUv,
+                                   bool withOrigin, bool& ambiguous) noexcept {
+    rocks::render::SceneSupplyView supply = SupplyViewOf(view);
+    if (!withOrigin) {
+        supply.viewRectMin = rocks::Vec2d(0.0, 0.0);
+    }
+
+    const rocks::Vec2d buffer = rocks::render::SceneClampToBufferBilinear(
+        rocks::render::SceneViewportUvToBufferUv(viewportUv, supply), supply);
+    const double px = buffer.x * view.bufferSize.x;
+    const double py = buffer.y * view.bufferSize.y;
+    const double fx = px - rocks::math::Floor(px);
+    const double fy = py - rocks::math::Floor(py);
+    ambiguous = fx < SupplyPointFractionLow || fx > SupplyPointFractionHigh ||
+                fy < SupplyPointFractionLow || fy > SupplyPointFractionHigh;
+    return rocks::render::ScenePointTexel(buffer, view.bufferSize);
+}
+
+// probe G 값(preExposure 전)이다.
+double SupplyProbePair(const SceneSupplyViewReadback& view, bool flipY, bool withOrigin,
+                       bool& ambiguous) noexcept {
+    const auto at = [&](const double (&uv)[2]) noexcept {
+        bool edge = false;
+        const rocks::IntVec2 texel = SupplyViewportTexel(
+            view, rocks::Vec2d(uv[0], flipY ? 1.0 - uv[1] : uv[1]), withOrigin, edge);
+        ambiguous = ambiguous || edge;
+        return rocks::render::SceneTextureLookupValue(SupplySceneDepthId,
+                                                      SupplySceneDepth(view, texel.x, texel.y), 0.0)
+            .x;
+    };
+    ambiguous = false;
+    const double pair = at(SceneSupplyProbeViewportA) + at(SceneSupplyProbeViewportB);
+    return SupplySaturate((pair - SceneSupplyProbePairLow) / SceneSupplyProbePairWidth);
+}
+
+// probe R 값(preExposure 전)이다: 깊이 texel의 SceneDepth × AO id 값이다.
+double SupplyProbeRed(const SceneSupplyViewReadback& view, rocks::int32 x, rocks::int32 y,
+                      double customDepth) noexcept {
+    const double depth = SupplySceneDepth(view, x, y);
+    const double occlusion =
+        rocks::render::SceneTextureLookupValue(SupplyAmbientOcclusionId, depth, customDepth).x;
+    const double scene =
+        rocks::render::SceneTextureLookupValue(SupplySceneDepthId, depth, customDepth).x;
+    return SupplySaturate((scene * occlusion - SceneSupplyProbeDepthLow) /
+                          SceneSupplyProbeDepthWidth);
+}
+
+// DepthFade 결과다(장면 깊이 sceneDepth, plane 픽셀 깊이 pixelDepth, emissive 배율 exposure).
+void SupplyFadeColor(double sceneDepth, double pixelDepth, double exposure,
+                     const rocks::LinearColor& before, double (&out)[3],
+                     double* opacityOut = nullptr) noexcept {
+    const double opacity =
+        SupplySaturate((sceneDepth - pixelDepth) /
+                       rocks::math::Max(SceneSupplyFadeDistance, SupplyFadeMinimumDistance));
+    const double beforeRgb[3] = {before.r, before.g, before.b};
+    for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+        out[channel] = SceneSupplyDepthFadeEmissive[channel] * exposure * opacity +
+                       beforeRgb[channel] * (1.0 - opacity);
+    }
+
+    if (opacityOut != nullptr) {
+        *opacityOut = opacity;
+    }
+}
+
+// SceneColorTint 결과다. 표본이 view 사각형 밖이거나 bilinear 경계면 거짓이다.
+bool SupplyTintColor(const SceneSupplyViewReadback& view, rocks::int32 x, rocks::int32 y,
+                     const rocks::Vec2d& offset, double oneOverPreExposure,
+                     double (&out)[3]) noexcept {
+    const rocks::Vec2d uv = rocks::render::SceneScreenUvFromOffsetFraction(
+        SupplyPixelClip(view, x, y), offset, SupplyViewOf(view));
+    double spread = 0.0;
+    bool outside = false;
+    const rocks::Vec4d sampled = SupplyBilinearCopy(view, uv, spread, outside);
+    if (outside || spread > SupplyBilinearSpreadLimit) {
+        return false;
+    }
+
+    const rocks::Vec4d decoded = rocks::render::DecodeSceneColorCopy(sampled, oneOverPreExposure);
+    const double decodedRgb[3] = {decoded.x, decoded.y, decoded.z};
+    for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+        out[channel] = decodedRgb[channel] * SceneSupplyTint[channel] * view.preExposure;
+    }
+
+    return true;
+}
+
+// 틀린 판의 결과가 기대와 허용 오차보다 크게 다르면 센다.
+void SupplyCountAlternative(SupplyTotals& totals, SupplyAlternative alternative,
+                            const double (&wrong)[3], const double (&expected)[3],
+                            bool probe) noexcept {
+    if (!SupplySame(wrong, expected, probe)) {
+        ++totals.alternatives[alternative];
+    }
+}
+
+// view 하나다.
 void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint32 index,
-                          const SceneSupplyViewReadback& view, SceneSupplyCheck check) noexcept {
-    const char* const names[SceneSupplyCheckedViewCount] = {"forward", "deferred", "offset rect"};
+                          const SceneSupplyViewReadback& view, SupplyTotals& totals,
+                          SceneSupplyCheck check) noexcept {
+    const char* const names[SceneSupplyViewCount] = {"forward", "deferred", "offset forward",
+                                                     "offset deferred", "away"};
     const char* name = names[index];
+    const bool away = index == SceneSupplyAwayView;
+    const bool offsetView =
+        index == SceneSupplyOffsetForwardView || index == SceneSupplyOffsetDeferredView;
     const rocks::usize pixels =
         static_cast<rocks::usize>(view.bufferSize.x) * static_cast<rocks::usize>(view.bufferSize.y);
     const bool sized = view.present && view.baseline.Size() == pixels * 4 * sizeof(rocks::uint16) &&
                        view.result.Size() == pixels * 4 * sizeof(rocks::uint16) &&
-                       view.copy.Size() == pixels * 4 &&
+                       (!view.copyWithPlanes || view.copy.Size() == pixels * 4) &&
                        view.depth.Size() == pixels * sizeof(float) &&
                        view.planes.Size() == pixels && view.pixelDepth.Size() == pixels;
     check(sized, "the scene supply view reads back its colors, copy, depth and references");
@@ -142,68 +353,120 @@ void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint3
           "the scene supply view pre-exposure is not 1 (the decode divides by it)");
     check(!view.copyWithoutPlanes,
           "the scene supply view has no scene color copy before the scene reading planes");
-    check(view.copyWithPlanes,
-          "the scene supply view copies the scene color when it draws a scene reading material");
-    const rocks::render::SceneSupplyView supply = SupplyViewOf(view);
+    if (away) {
+        // 정점 문맥 Scene만 있는 view는 색 복사가 없고 검정 복사를 묶는다(28.7절).
+        check(!view.copyWithPlanes,
+              "a view whose translucency reads the scene only in the vertex stage has no scene "
+              "color copy");
+    } else {
+        check(view.copyWithPlanes,
+              "the scene supply view copies the scene color when it draws a scene reading "
+              "material");
+    }
+
     const double oneOverPreExposure = 1.0 / view.preExposure;
     const rocks::Vec4 invDeviceZ(view.invDeviceZToWorldZ[0], view.invDeviceZToWorldZ[1],
                                  view.invDeviceZToWorldZ[2], view.invDeviceZToWorldZ[3]);
+    const double customDepth =
+        rocks::render::ConvertFromDeviceZ(SupplyCustomDepthDummyDeviceZ, invDeviceZ);
 
     // 색 복사(view 사각형 안 모든 픽셀): 판 없는 프레임 장면 색의 부호화와 byte ±1이다.
-    rocks::uint32 copyChecked = 0;
-    rocks::uint32 copyFailed = 0;
-    rocks::uint32 copyNonZero = 0;
-    for (rocks::int32 y = view.viewRectMin.y; y < view.viewRectMin.y + view.renderSize.y; ++y) {
-        for (rocks::int32 x = view.viewRectMin.x; x < view.viewRectMin.x + view.renderSize.x; ++x) {
-            const rocks::usize texel = SupplyTexel(view, x, y);
-            const rocks::LinearColor scene = MsaaSceneColor(view.baseline, texel);
-            const rocks::Vec4d encoded = rocks::render::EncodeSceneColorCopy(
-                rocks::Vec4d(scene.r, scene.g, scene.b, scene.a));
-            const double expected[4] = {encoded.x, encoded.y, encoded.z, encoded.w};
-            const rocks::uint8* stored = view.copy.Data() + texel * 4;
-            bool same = true;
-            for (rocks::uint32 channel = 0; channel < 4; ++channel) {
-                const rocks::int32 byte = static_cast<rocks::int32>(
-                    rocks::math::Floor(expected[channel] * SupplyByteScale + 0.5));
-                same =
-                    same && rocks::math::Abs(byte - static_cast<rocks::int32>(stored[channel])) <=
-                                SupplyCopyByteTolerance;
-            }
-
-            ++copyChecked;
-            copyNonZero += stored[0] != 0 || stored[1] != 0 || stored[2] != 0 ? 1u : 0u;
-            if (!same) {
-                if (copyFailed < SupplyMaxPrinted) {
-                    printf("    %s scene supply %ux %s copy (%d, %d): stored (%u, %u, %u, %u), "
-                           "scene (%.4f, %.4f, %.4f, %.4f) encodes (%.4f, %.4f, %.4f, %.4f)\n",
-                           label, samples, name, x, y, stored[0], stored[1], stored[2], stored[3],
-                           scene.r, scene.g, scene.b, scene.a, expected[0] * SupplyByteScale,
-                           expected[1] * SupplyByteScale, expected[2] * SupplyByteScale,
-                           expected[3] * SupplyByteScale);
+    if (view.copyWithPlanes) {
+        rocks::uint32 copyChecked = 0;
+        rocks::uint32 copyFailed = 0;
+        rocks::uint32 copyNonZero = 0;
+        for (rocks::int32 y = view.viewRectMin.y; y < view.viewRectMin.y + view.renderSize.y; ++y) {
+            for (rocks::int32 x = view.viewRectMin.x; x < view.viewRectMin.x + view.renderSize.x;
+                 ++x) {
+                const rocks::usize texel = SupplyTexel(view, x, y);
+                const rocks::LinearColor scene = MsaaSceneColor(view.baseline, texel);
+                const rocks::Vec4d encoded = rocks::render::EncodeSceneColorCopy(
+                    rocks::Vec4d(scene.r, scene.g, scene.b, scene.a));
+                const double expected[4] = {encoded.x, encoded.y, encoded.z, encoded.w};
+                const rocks::uint8* stored = view.copy.Data() + texel * 4;
+                bool same = true;
+                for (rocks::uint32 channel = 0; channel < 4; ++channel) {
+                    const rocks::int32 byte = static_cast<rocks::int32>(
+                        rocks::math::Floor(expected[channel] * SupplyByteScale + 0.5));
+                    same = same &&
+                           rocks::math::Abs(byte - static_cast<rocks::int32>(stored[channel])) <=
+                               SupplyCopyByteTolerance;
                 }
 
-                ++copyFailed;
+                ++copyChecked;
+                copyNonZero += stored[0] != 0 || stored[1] != 0 || stored[2] != 0 ? 1u : 0u;
+                if (!same) {
+                    if (copyFailed < SupplyMaxPrinted) {
+                        printf("    %s scene supply %ux %s copy (%d, %d): stored (%u, %u, %u, "
+                               "%u), scene (%.4f, %.4f, %.4f, %.4f) encodes (%.4f, %.4f, %.4f, "
+                               "%.4f)\n",
+                               label, samples, name, x, y, stored[0], stored[1], stored[2],
+                               stored[3], scene.r, scene.g, scene.b, scene.a,
+                               expected[0] * SupplyByteScale, expected[1] * SupplyByteScale,
+                               expected[2] * SupplyByteScale, expected[3] * SupplyByteScale);
+                    }
+
+                    ++copyFailed;
+                }
             }
         }
+
+        printf("    %s scene supply %ux %s copy: %u pixels, %u differ, %u non-zero\n", label,
+               samples, name, copyChecked, copyFailed, copyNonZero);
+        check(copyFailed == 0,
+              "the scene color copy is the encoded scene color before translucency (byte +-1)");
+        check(copyNonZero >= SupplyMinimumPixels, "the scene color copy is not empty");
     }
 
-    printf("    %s scene supply %ux %s copy: %u pixels, %u differ, %u non-zero\n", label, samples,
-           name, copyChecked, copyFailed, copyNonZero);
-    check(copyFailed == 0,
-          "the scene color copy is the encoded scene color before translucency (byte +-1)");
-    check(copyNonZero >= SupplyMinimumPixels, "the scene color copy is not empty");
+    // probe G는 view마다 하나다(viewport uv 두 point 표본).
+    bool pairAmbiguous = false;
+    const double pair = SupplyProbePair(view, false, true, pairAmbiguous);
+    bool flipAmbiguous = false;
+    const double pairFlipped = SupplyProbePair(view, true, true, flipAmbiguous);
+    bool originAmbiguous = false;
+    const double pairNoOrigin = SupplyProbePair(view, false, false, originAmbiguous);
+    check(!pairAmbiguous, "the probe viewport uv points sample texel centers");
+    const double probeBlue =
+        SupplySaturate(
+            rocks::render::SceneTextureLookupValue(SupplyCustomDepthId, 0.0, customDepth).x *
+            SceneSupplyProbeCustomDepthScale) *
+            SceneSupplyProbeCustomDepthWeight +
+        view.renderSize.x * SceneSupplyProbeSizeScale;
+    const double probeOpacity =
+        rocks::render::SceneTextureLookupValue(SupplySeparateTranslucencyId, 0.0, customDepth).x;
+    check(probeOpacity == 1.0, "the probe opacity (SeparateTranslucency) is 1");
 
-    // 투명 결과다.
-    rocks::uint32 tintChecked = 0;
-    rocks::uint32 tintFailed = 0;
-    rocks::uint32 tintOffsetMatters = 0;
-    rocks::uint32 tintNonZero = 0;
-    rocks::uint32 fadeChecked = 0;
-    rocks::uint32 fadeFailed = 0;
-    rocks::uint32 fadeOpen = 0;
+    // 정점 probe 기대다: 네 정점이 읽은 깊이가 같아야(평평한 벽) 보간 결과가 상수다.
+    double vertexProbe = 0.0;
+    if (view.vertexProbeProjected) {
+        double low = 1e300;
+        double high = -1e300;
+        for (const rocks::IntVec2& corner : view.vertexProbeTexels) {
+            const double depth = SupplySceneDepth(view, corner.x, corner.y);
+            low = rocks::math::Min(low, depth);
+            high = rocks::math::Max(high, depth);
+        }
+
+        check(high - low <= SupplyVertexProbeDepthSpread,
+              "the vertex probe corners read one wall depth");
+        vertexProbe = SupplySaturate((low - SceneSupplyVertexProbeDepthLow) /
+                                     SceneSupplyVertexProbeDepthWidth) *
+                      view.preExposure;
+        printf("    %s scene supply %ux %s vertex probe: corner depth %.3f..%.3f cm, expected "
+               "%.4f\n",
+               label, samples, name, low, high, vertexProbe);
+    }
+
+    check(view.vertexProbeProjected == away,
+          "only the away view sees the vertex probe in front of its camera");
+
+    rocks::uint32 checked[5] = {};
+    rocks::uint32 failed[5] = {};
     rocks::uint32 ambiguous = 0;
+    rocks::uint32 occluded = 0;
     double fadeLow = 1e300;
     double fadeHigh = -1e300;
+    const char* const planeNames[5] = {"", "depth fade", "scene color", "probe", "vertex probe"};
     for (rocks::int32 y = view.viewRectMin.y; y < view.viewRectMin.y + view.renderSize.y; ++y) {
         for (rocks::int32 x = view.viewRectMin.x; x < view.viewRectMin.x + view.renderSize.x; ++x) {
             const rocks::usize texel = SupplyTexel(view, x, y);
@@ -219,23 +482,31 @@ void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint3
 
             const rocks::LinearColor actual = MsaaSceneColor(view.result, texel);
             const double actualRgb[3] = {actual.r, actual.g, actual.b};
+            const rocks::LinearColor before = MsaaSceneColor(view.baseline, texel);
+            const double sceneDepth = SupplySceneDepth(view, x, y);
+            const double pixelDepth = view.pixelDepth[texel];
             double expected[3] = {};
-            if (plane == SceneSupplyColorTintPlane) {
-                const rocks::Vec2d uv = rocks::render::SceneScreenUvFromOffsetFraction(
-                    SupplyPixelClip(view, x, y),
-                    rocks::Vec2d(SceneSupplyOffsetFraction[0], SceneSupplyOffsetFraction[1]),
-                    supply);
-                double spread = 0.0;
-                bool outside = false;
-                const rocks::Vec4d sampled = SupplyBilinearCopy(view, uv, spread, outside);
-                if (outside || spread > SupplyBilinearSpreadLimit) {
+            bool probe = false;
+            if (rocks::math::Abs(sceneDepth - pixelDepth) < SupplyOcclusionMargin) {
+                ++ambiguous;
+                continue;
+            }
+
+            if (sceneDepth < pixelDepth) {
+                // 불투명 면이 plane보다 앞이라 깊이 시험이 그리지 않는다(틀린 조회도 결과를 바꾸지
+                // 못하므로 판을 세지 않는다).
+                expected[0] = before.r;
+                expected[1] = before.g;
+                expected[2] = before.b;
+                ++occluded;
+            } else if (plane == SceneSupplyColorTintPlane) {
+                const rocks::Vec2d offset(SceneSupplyOffsetFraction[0],
+                                          SceneSupplyOffsetFraction[1]);
+                if (!SupplyTintColor(view, x, y, offset, oneOverPreExposure, expected)) {
                     ++ambiguous;
                     continue;
                 }
 
-                const rocks::Vec4d decoded =
-                    rocks::render::DecodeSceneColorCopy(sampled, oneOverPreExposure);
-                const double decodedRgb[3] = {decoded.x, decoded.y, decoded.z};
                 // offset 없이 제 픽셀을 읽었을 때 값(offset이 결과를 바꿨는지 — 비공허)이다.
                 const rocks::Vec4d own = rocks::render::DecodeSceneColorCopy(
                     SupplyCopyTexel(view, x, y), oneOverPreExposure);
@@ -243,8 +514,6 @@ void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint3
                 bool offsetMatters = false;
                 bool nonZero = false;
                 for (rocks::uint32 channel = 0; channel < 3; ++channel) {
-                    expected[channel] =
-                        decodedRgb[channel] * SceneSupplyTint[channel] * view.preExposure;
                     const double withoutOffset =
                         ownRgb[channel] * SceneSupplyTint[channel] * view.preExposure;
                     offsetMatters =
@@ -252,92 +521,200 @@ void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint3
                     nonZero = nonZero || expected[channel] > SupplyResultAbsoluteTolerance;
                 }
 
-                ++tintChecked;
-                tintOffsetMatters += offsetMatters ? 1u : 0u;
-                tintNonZero += nonZero ? 1u : 0u;
-            } else {
-                const double sceneDepth = rocks::render::ConvertFromDeviceZ(
-                    MsaaSceneFloat(view.depth, texel), invDeviceZ);
-                const double difference = sceneDepth - view.pixelDepth[texel];
-                const double opacity =
-                    rocks::math::Clamp(difference / rocks::math::Max(SceneSupplyFadeDistance,
-                                                                     SupplyFadeMinimumDistance),
-                                       0.0, 1.0);
-                const rocks::LinearColor before = MsaaSceneColor(view.baseline, texel);
-                const double beforeRgb[3] = {before.r, before.g, before.b};
-                for (rocks::uint32 channel = 0; channel < 3; ++channel) {
-                    expected[channel] =
-                        SceneSupplyDepthFadeEmissive[channel] * view.preExposure * opacity +
-                        beforeRgb[channel] * (1.0 - opacity);
+                totals.tintOffsetMatters += offsetMatters ? 1u : 0u;
+                totals.tintNonZero += nonZero ? 1u : 0u;
+                double wrong[3] = {};
+                if (SupplyTintColor(view, x, y, rocks::Vec2d(offset.x, -offset.y),
+                                    oneOverPreExposure, wrong)) {
+                    SupplyCountAlternative(totals, TintFlipOffsetY, wrong, expected, false);
                 }
 
-                ++fadeChecked;
-                fadeOpen += opacity > SupplyFadeOpenLow && opacity < SupplyFadeOpenHigh ? 1u : 0u;
-                fadeLow = rocks::math::Min(fadeLow, difference);
-                fadeHigh = rocks::math::Max(fadeHigh, difference);
-            }
+                if (SupplyTintColor(view, x, y, rocks::Vec2d(-offset.x, offset.y),
+                                    oneOverPreExposure, wrong)) {
+                    SupplyCountAlternative(totals, TintFlipOffsetX, wrong, expected, false);
+                }
 
-            bool same = true;
-            for (rocks::uint32 channel = 0; channel < 3; ++channel) {
-                same = same && SupplyWithin(actualRgb[channel], expected[channel]);
-            }
+                if (SupplyTintColor(view, x, y, offset, 1.0, wrong)) {
+                    SupplyCountAlternative(totals, TintNoPreExposure, wrong, expected, false);
+                }
+            } else if (plane == SceneSupplyDepthFadePlane) {
+                double opacity = 0.0;
+                SupplyFadeColor(sceneDepth, pixelDepth, view.preExposure, before, expected,
+                                &opacity);
+                totals.fadeOpen +=
+                    opacity > SupplyFadeOpenLow && opacity < SupplyFadeOpenHigh ? 1u : 0u;
+                fadeLow = rocks::math::Min(fadeLow, sceneDepth - pixelDepth);
+                fadeHigh = rocks::math::Max(fadeHigh, sceneDepth - pixelDepth);
+                const struct {
+                    SupplyAlternative alternative;
+                    rocks::int32 x;
+                    rocks::int32 y;
+                } texels[] = {{FadeTexelXPlus, x + 1, y},
+                              {FadeTexelXMinus, x - 1, y},
+                              {FadeTexelYPlus, x, y + 1},
+                              {FadeTexelYMinus, x, y - 1},
+                              {FadeFlipY, x, SupplyFlipY(view, y)}};
+                double wrong[3] = {};
+                for (const auto& shifted : texels) {
+                    SupplyFadeColor(SupplySceneDepth(view, shifted.x, shifted.y), pixelDepth,
+                                    view.preExposure, before, wrong);
+                    SupplyCountAlternative(totals, shifted.alternative, wrong, expected, false);
+                }
 
-            if (same) {
+                if (offsetView) {
+                    SupplyFadeColor(
+                        SupplySceneDepth(view, x - view.viewRectMin.x, y - view.viewRectMin.y),
+                        pixelDepth, view.preExposure, before, wrong);
+                    SupplyCountAlternative(totals, FadeNoViewOrigin, wrong, expected, false);
+                }
+
+                SupplyFadeColor(sceneDepth, pixelDepth, 1.0, before, wrong);
+                SupplyCountAlternative(totals, FadeNoPreExposure, wrong, expected, false);
+            } else if (plane == SceneSupplyProbePlane) {
+                probe = true;
+                ++totals.probePixels;
+                const double values[3] = {SupplyProbeRed(view, x, y, customDepth), pair, probeBlue};
+                for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+                    expected[channel] = values[channel] * view.preExposure;
+                }
+
+                const struct {
+                    SupplyAlternative alternative;
+                    rocks::int32 x;
+                    rocks::int32 y;
+                } texels[] = {{ProbeTexelXPlus, x + 1, y},
+                              {ProbeTexelXMinus, x - 1, y},
+                              {ProbeTexelYPlus, x, y + 1},
+                              {ProbeTexelYMinus, x, y - 1},
+                              {ProbeFlipY, x, SupplyFlipY(view, y)}};
+                for (const auto& shifted : texels) {
+                    const double wrong[3] = {
+                        SupplyProbeRed(view, shifted.x, shifted.y, customDepth) * view.preExposure,
+                        expected[1], expected[2]};
+                    SupplyCountAlternative(totals, shifted.alternative, wrong, expected, true);
+                }
+
+                const double flipped[3] = {expected[0], pairFlipped * view.preExposure,
+                                           expected[2]};
+                SupplyCountAlternative(totals, ProbePairFlipY, flipped, expected, true);
+                if (offsetView) {
+                    const double noOrigin[3] = {expected[0], pairNoOrigin * view.preExposure,
+                                                expected[2]};
+                    SupplyCountAlternative(totals, ProbePairNoViewOrigin, noOrigin, expected, true);
+                }
+            } else if (plane == SceneSupplyVertexProbePlane && view.vertexProbeProjected) {
+                probe = true;
+                ++totals.vertexProbePixels;
+                expected[0] = vertexProbe;
+                expected[1] = vertexProbe;
+                expected[2] = vertexProbe;
+            } else {
+                ++ambiguous;
                 continue;
             }
 
-            rocks::uint32& failed = plane == SceneSupplyColorTintPlane ? tintFailed : fadeFailed;
-            if (failed < SupplyMaxPrinted) {
-                printf("    %s scene supply %ux %s %s (%d, %d): (%.4f, %.4f, %.4f), expected "
-                       "(%.4f, %.4f, %.4f)\n",
-                       label, samples, name,
-                       plane == SceneSupplyColorTintPlane ? "scene color" : "depth fade", x, y,
-                       actualRgb[0], actualRgb[1], actualRgb[2], expected[0], expected[1],
-                       expected[2]);
+            ++checked[plane];
+            if (SupplySame(actualRgb, expected, probe)) {
+                continue;
             }
 
-            ++failed;
+            if (failed[plane] < SupplyMaxPrinted) {
+                printf("    %s scene supply %ux %s %s (%d, %d): (%.4f, %.4f, %.4f), expected "
+                       "(%.4f, %.4f, %.4f), scene depth %.3f, plane depth %.3f\n",
+                       label, samples, name, planeNames[plane], x, y, actualRgb[0], actualRgb[1],
+                       actualRgb[2], expected[0], expected[1], expected[2], sceneDepth, pixelDepth);
+            }
+
+            ++failed[plane];
         }
     }
 
-    printf("    %s scene supply %ux %s: scene color %u pixels (%u differ, %u offset matters, %u "
-           "non-zero), depth fade %u pixels (%u differ, %u open, depth difference %.2f..%.2f "
-           "cm), %u ambiguous\n",
-           label, samples, name, tintChecked, tintFailed, tintOffsetMatters, tintNonZero,
-           fadeChecked, fadeFailed, fadeOpen, fadeChecked > 0 ? fadeLow : 0.0,
-           fadeChecked > 0 ? fadeHigh : 0.0, ambiguous);
-    check(tintFailed == 0,
+    printf("    %s scene supply %ux %s: scene color %u (%u differ), depth fade %u (%u differ, "
+           "depth difference %.2f..%.2f cm), probe %u (%u differ, pair %.4f), vertex probe %u "
+           "(%u differ), %u occluded, %u ambiguous\n",
+           label, samples, name, checked[SceneSupplyColorTintPlane],
+           failed[SceneSupplyColorTintPlane], checked[SceneSupplyDepthFadePlane],
+           failed[SceneSupplyDepthFadePlane],
+           checked[SceneSupplyDepthFadePlane] > 0 ? fadeLow : 0.0,
+           checked[SceneSupplyDepthFadePlane] > 0 ? fadeHigh : 0.0, checked[SceneSupplyProbePlane],
+           failed[SceneSupplyProbePlane], pair, checked[SceneSupplyVertexProbePlane],
+           failed[SceneSupplyVertexProbePlane], occluded, ambiguous);
+    check(failed[SceneSupplyColorTintPlane] == 0,
           "the SceneColor material reads the decoded copy at the offset fraction uv");
-    check(fadeFailed == 0, "the DepthFade material fades by the scene depth minus the pixel depth");
-    check(tintOffsetMatters >= SupplyMinimumPixels && tintNonZero >= SupplyMinimumPixels,
-          "the SceneColor plane covers pixels whose offset read changes the result");
-    check(fadeOpen >= SupplyMinimumPixels, "the DepthFade plane covers pixels with a partial fade");
+    check(failed[SceneSupplyDepthFadePlane] == 0,
+          "the DepthFade material fades by the scene depth minus the pixel depth");
+    check(failed[SceneSupplyProbePlane] == 0,
+          "the probe material reads SceneTexture ids, view size and viewport uv scene depth");
+    check(failed[SceneSupplyVertexProbePlane] == 0,
+          "the vertex probe reads the scene depth in the vertex stage");
+    if (away) {
+        check(checked[SceneSupplyVertexProbePlane] >= SupplyMinimumPixels,
+              "the vertex probe covers pixels in the away view");
+    } else {
+        check(checked[SceneSupplyColorTintPlane] >= SupplyMinimumPixels &&
+                  checked[SceneSupplyDepthFadePlane] >= SupplyMinimumPixels &&
+                  checked[SceneSupplyProbePlane] >= SupplyMinimumPixels,
+              "the scene supply view covers the scene color, depth fade and probe planes");
+    }
 }
 
 } // namespace
 
 void CheckSceneSupplyScene(const char* label, const SceneSupplyReadback& run,
                            SceneSupplyCheck check) noexcept {
-    check(run.awayPresent, "the scene supply away view renders");
-    check(run.awayPresent && !run.awayCopy,
-          "a view without scene reading translucency has no scene color copy");
-    for (rocks::uint32 index = 0; index < SceneSupplyCheckedViewCount; ++index) {
-        CheckSceneSupplyView(label, run.requestedSamples, index, run.views[index], check);
+    SupplyTotals totals;
+    for (rocks::uint32 index = 0; index < SceneSupplyViewCount; ++index) {
+        CheckSceneSupplyView(label, run.requestedSamples, index, run.views[index], totals, check);
     }
 
-    // MSAA 실행은 Forward+ 두 view가 표본 수를 받아야 복사 PS MSAA 판을 덮는다(장치가 낮추면
-    // 사유를 출력한다 — RunMsaaScene과 같다).
+    // 비공허(대조 view 합)다.
+    printf("    %s scene supply %ux: depth fade %u open, scene color %u offset matters (%u "
+           "non-zero), probe %u, vertex probe %u\n",
+           label, run.requestedSamples, totals.fadeOpen, totals.tintOffsetMatters,
+           totals.tintNonZero, totals.probePixels, totals.vertexProbePixels);
+    check(totals.fadeOpen >= SupplyMinimumPixels,
+          "the DepthFade plane covers pixels with a partial fade");
+    check(totals.tintOffsetMatters >= SupplyMinimumPixels &&
+              totals.tintNonZero >= SupplyMinimumPixels,
+          "the SceneColor plane covers pixels whose offset read changes the result");
+    bool alternativesSeen = true;
+    for (rocks::uint32 alternative = 0; alternative < SupplyAlternativeCount; ++alternative) {
+        printf("    %s scene supply %ux wrong lookup %s: %u pixels differ\n", label,
+               run.requestedSamples, SupplyAlternativeNames[alternative],
+               totals.alternatives[alternative]);
+        alternativesSeen =
+            alternativesSeen && totals.alternatives[alternative] >= SupplyMinimumPixels;
+    }
+
+    check(alternativesSeen, "every wrong scene lookup changes at least 64 checked pixels");
+
+    // MSAA 실행은 Forward+ view가 표본 수를 받아야 복사 PS MSAA 판을 덮는다(장치가 낮추면 사유를
+    // 출력한다 — RunMsaaScene과 같다). Deferred view는 1표본이다.
     if (run.requestedSamples > 1) {
-        const SceneSupplyViewReadback& forward = run.views[SceneSupplyForwardView];
-        const SceneSupplyViewReadback& offset = run.views[SceneSupplyOffsetView];
-        printf("    %s scene supply %ux: device takes %u, forward views take %u and %u samples, "
-               "deferred %u\n",
-               label, run.requestedSamples, run.deviceSamples, forward.sampleCount,
-               offset.sampleCount, run.views[SceneSupplyDeferredView].sampleCount);
-        check(forward.sampleCount == run.deviceSamples && offset.sampleCount == run.deviceSamples,
-              "the scene supply forward views take the device sample count");
-        check(run.views[SceneSupplyDeferredView].sampleCount == 1,
-              "the scene supply deferred view is single sampled");
+        const rocks::uint32 forwardViews[] = {SceneSupplyForwardView, SceneSupplyOffsetForwardView,
+                                              SceneSupplyAwayView};
+        const rocks::uint32 deferredViews[] = {SceneSupplyDeferredView,
+                                               SceneSupplyOffsetDeferredView};
+        bool forwardTake = true;
+        for (const rocks::uint32 index : forwardViews) {
+            forwardTake = forwardTake && run.views[index].sampleCount == run.deviceSamples;
+        }
+
+        bool deferredSingle = true;
+        for (const rocks::uint32 index : deferredViews) {
+            deferredSingle = deferredSingle && run.views[index].sampleCount == 1;
+        }
+
+        printf("    %s scene supply %ux: device takes %u, forward views take %u, %u and %u "
+               "samples, deferred %u and %u\n",
+               label, run.requestedSamples, run.deviceSamples,
+               run.views[SceneSupplyForwardView].sampleCount,
+               run.views[SceneSupplyOffsetForwardView].sampleCount,
+               run.views[SceneSupplyAwayView].sampleCount,
+               run.views[SceneSupplyDeferredView].sampleCount,
+               run.views[SceneSupplyOffsetDeferredView].sampleCount);
+        check(forwardTake, "the scene supply forward views take the device sample count");
+        check(deferredSingle, "the scene supply deferred views are single sampled");
     }
 }
 

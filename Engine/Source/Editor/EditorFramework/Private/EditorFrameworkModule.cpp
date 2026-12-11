@@ -528,9 +528,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             shellRestore->Tick();
 
             if (shellAutosave != nullptr) {
+                // 바쁨은 모달 창·진행 창·열린 메뉴다(32장 STD142). 열린 메뉴는 창 트리를 돌므로
+                // 마감이 된 프레임에만 묻는다(개정 7 — UE AnyMenusVisible).
+                const DateTime now = DateTime::UtcNow();
                 const bool busy = shellWindows->ActiveModalWindow() != nullptr ||
-                                  shellProgress->OpenedWindow() != nullptr;
-                shellAutosave->Tick(DateTime::UtcNow(), busy);
+                                  shellProgress->OpenedWindow() != nullptr ||
+                                  (shellAutosave->IsDue(now) && shellWindows->AnyMenusOpen());
+                shellAutosave->Tick(now, busy);
             }
         }));
     ROCKS_ON_SCOPE_EXIT {

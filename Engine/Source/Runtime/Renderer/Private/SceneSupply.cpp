@@ -16,6 +16,9 @@ static_assert(SceneTextureIdSeparateTranslucency ==
 static_assert(SceneTextureIdCustomDepth ==
                   static_cast<uint32>(material::SceneTextureId::CustomDepth),
               "shader custom depth id matches the material schema");
+static_assert(SceneTextureIdAmbientOcclusion ==
+                  static_cast<uint32>(material::SceneTextureId::AmbientOcclusion),
+              "shader ambient occlusion id matches the material schema");
 static_assert(SceneTextureIdCustomStencil ==
                   static_cast<uint32>(material::SceneTextureId::CustomStencil),
               "shader custom stencil id matches the material schema");
@@ -119,7 +122,8 @@ Vec4d SceneTextureLookupValue(uint32 sceneTextureId, double sceneDepth,
         return Vec4d(customDepth, customDepth, customDepth, customDepth);
     }
 
-    if (sceneTextureId == SceneTextureIdSeparateTranslucency) {
+    if (sceneTextureId == SceneTextureIdSeparateTranslucency ||
+        sceneTextureId == SceneTextureIdAmbientOcclusion) {
         return Vec4d(1.0, 1.0, 1.0, 1.0);
     }
 
