@@ -429,6 +429,8 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
         return ExpandFail<Out>(failure_, ErrorCode::OutOfMemory, Asset());
     }
 
+    parts.layeredBase = input_.layeredBase;
+
     return FinishPrefabArchetype(allocator_, types_, Move(parts), table.View(), failure_);
 }
 
@@ -1603,6 +1605,7 @@ Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
     root.asset = baseAsset;
     root.resolvedRevision = base->ResolvedRevision();
     root.base = baseAsset;
+    root.layeredBase = base;
     PrefabOverrideSet& skeleton = root.overrides;
     usize layerCount = 0;
     for (usize index = 0; index < set.added.Size(); ++index) {
@@ -1642,7 +1645,7 @@ Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
             !skeleton.added.TryPushBack(Move(copy)) ||
             !root.layered.TryPushBack(
                 PrefabLayeredNested{set.addresses[set.archetypeNodes + index].node,
-                                    node.prefab.asset, node.transform})) {
+                                    node.prefab.asset, node.transform, layer})) {
             return ExpandFail<Archetype>(failure, ErrorCode::OutOfMemory, baseAsset);
         }
 

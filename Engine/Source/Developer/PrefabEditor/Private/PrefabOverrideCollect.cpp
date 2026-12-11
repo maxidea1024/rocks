@@ -289,6 +289,17 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
         return checked;
     }
 
+    // 빼는 객체는 수집하지 않는 객체다 — 그것을 가리키는 참조는 null과 진단(15.29.20절).
+    for (const ObjectHandle removed : input_.removed) {
+        if (removed.IsNull()) {
+            continue;
+        }
+
+        if (auto kept = excluded_.Add(removed); !kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+    }
+
     for (usize node = 0; node < table_.Size(); ++node) {
         // 원형 값의 SoftEntityId는 펼친 본문 frame(주소 Entity)이다(15.27절).
         if (alive_[node] == 0 && expected_[node].IsNativeA(NativeTypeKey<Actor>()) &&
