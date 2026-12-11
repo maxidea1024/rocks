@@ -1599,6 +1599,27 @@ bool ContactConstraintManager::GetAppliedContactImpulse(const BodyID &inBody1ID,
 	return found;
 }
 
+bool ContactConstraintManager::GetAppliedManifoldImpulse(const SubShapeIDPair &inKey, QuatArg inRotationOfBody2, Vec3 &outImpulseOnBody2, uint &outNumContactPoints) const
+{
+	// Rocks modification: one manifold of the GetAppliedContactImpulse sum, looked up by its own key in the read cache
+	outImpulseOnBody2 = Vec3::sZero();
+	outNumContactPoints = 0;
+	const ManifoldCache &read_cache = mCache[mCacheWriteIdx ^ 1];
+	const MKeyValue *kv = read_cache.Find(inKey, inKey.GetHash());
+	if (kv == nullptr)
+		return false;
+
+	// The cached normal points along the direction that moves body 2 of the key out of the collision, so the impulse acts on body 2 along it
+	const CachedManifold &manifold = kv->GetValue();
+	float lambda = 0.0f;
+	for (uint16 i = 0; i < manifold.mNumContactPoints; ++i)
+		lambda += manifold.mContactPoints[i].mNonPenetrationLambda;
+	const Vec3 world_normal = inRotationOfBody2 * Vec3::sLoadFloat3Unsafe(manifold.mContactNormal);
+	outImpulseOnBody2 = lambda * world_normal.NormalizedOr(Vec3::sZero());
+	outNumContactPoints = manifold.mNumContactPoints;
+	return true;
+}
+
 template <EMotionType Type1, EMotionType Type2>
 void ContactConstraintManager::sGetVelocities(const MotionProperties *inMotionProperties1, const MotionProperties *inMotionProperties2, Vec3 &outLinearVelocity1, Vec3 &outAngularVelocity1, Vec3 &outLinearVelocity2, Vec3 &outAngularVelocity2)
 {

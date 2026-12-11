@@ -76,6 +76,15 @@ Result<void> World::CheckPlacementLevel(ObjectHandle level) const noexcept {
     return Result<void>::Success();
 }
 
+Result<uint32> World::GetUnkeptLevelPlacements(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<uint32>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<uint32>::Success(record->unkeptPlacements);
+}
+
 Result<void> World::SetLevelPlacements(ObjectHandle level,
                                        Array<InstancedStruct<>>&& placements) noexcept {
     if (placementHookDepth_ != 0) {
@@ -211,6 +220,11 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
     }
 
     if (types.IsEmpty()) {
+        // 펼칠 원소가 없다 — 보관 못 한 표지도 없다(마지막 펼치기의 결과로 덮는다).
+        if (LevelRecord* record = FindLevelRecord(level); record != nullptr) {
+            record->unkeptPlacements = 0;
+        }
+
         return Result<uint32>::Success(0);
     }
 

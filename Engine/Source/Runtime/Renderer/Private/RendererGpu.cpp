@@ -11,6 +11,7 @@
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <Platform/Atomics.h>
+#include <RenderBase/BuiltinResources.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderBase/ShaderSet.h>
@@ -351,6 +352,16 @@ uint32 RoundUpToPowerOfTwo(uint32 value) noexcept {
     return result;
 }
 
+// 빌린 장치 자원 handle의 retire sink다(21.13절 — 내장 팩 텍스처는 팩 주인이 retire한다).
+class BorrowedResourceSink final : public RenderRetireSink {
+public:
+    void OnRenderRetire(RenderHandle, RenderResourceKind, SlotHandle,
+                        graphics::GpuFencePoint) noexcept override {
+    }
+};
+
+BorrowedResourceSink borrowedResourceSink;
+
 } // namespace
 
 IntVec2 HzbSizeFor(IntVec2 renderSize) noexcept {
@@ -587,6 +598,46 @@ Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
                                                  const RendererGpuMaterialHooks& hooks) noexcept {
     if (shaders_ == nullptr || project_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 머티리얼 noise LUT 시스템 텍스처(21.13절)를 내장 팩 텍스처에 잇는다. 팩이 없으면 머티리얼을
+    // 그리지 않는다(조용한 대체 없음).
+    if (systemTextures_.perlinNoiseGradient.IsNull() || systemTextures_.perlinNoise3D.IsNull()) {
+        const BuiltinResources* builtin = desc_.builtinResources;
+        if (builtin == nullptr || !builtin->IsReady()) {
+            Log::Error(LogRenderer,
+                       "Renderer material context needs the builtin resource pack for the noise "
+                       "system textures: {Reason}",
+                       builtin == nullptr ? "no pack" : "pack not ready");
+            return Result<void>::Failure(builtin == nullptr ? ErrorCode::InvalidArgument
+                                                            : ErrorCode::NotReady);
+        }
+
+        const BuiltinTexture sources[] = {BuiltinTexture::PerlinGradient2D,
+                                          BuiltinTexture::PerlinGradient3D};
+        const char* names[] = {"PerlinGradient2D", "PerlinGradient3D"};
+        RenderHandle* targets[] = {&systemTextures_.perlinNoiseGradient,
+                                   &systemTextures_.perlinNoise3D};
+        for (usize index = 0; index < 2; ++index) {
+            if (!targets[index]->IsNull()) {
+                continue;
+            }
+
+            const graphics::TextureHandle texture = builtin->Texture(sources[index]);
+            auto reserved = handles.Reserve(RenderResourceKind::Texture);
+            if (texture.IsNull() || !reserved) {
+                Log::Error(LogRenderer, "Renderer could not bind the noise system texture {Name}",
+                           names[index]);
+                return Result<void>::Failure(!reserved ? reserved.Error() : ErrorCode::NotFound);
+            }
+
+            if (auto bound = handles.BindTexture(reserved.Value(), texture, &borrowedResourceSink);
+                !bound) {
+                return bound;
+            }
+
+            *targets[index] = reserved.Value();
+        }
     }
 
     contextHandles_ = &handles;
@@ -1075,6 +1126,22 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     if (contextInstalled_) {
         renderer_->SetMaterialContext(nullptr);
         contextInstalled_ = false;
+    }
+
+    // noise 시스템 텍스처 handle은 주인이 retire한다(빌린 팩 텍스처 — sink가 장치 자원을 놓지
+    // 않는다).
+    for (RenderHandle* handle :
+         {&systemTextures_.perlinNoiseGradient, &systemTextures_.perlinNoise3D}) {
+        if (handle->IsNull()) {
+            continue;
+        }
+
+        if (auto pushed = retired.TryPushBack(*handle); !pushed) {
+            Log::Error(LogRenderer, "Renderer noise system texture handle could not be handed "
+                                    "back for retire");
+        }
+
+        *handle = RenderHandle{};
     }
 
     contextHandles_ = nullptr;
@@ -2526,6 +2593,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
+    // 머티리얼 noise LUT 시스템 텍스처(21.13절)다. 모든 메시 pass 파라미터(decal 포함)가 이
+    // 구조체를 복사한다. 문맥 전이면 머티리얼을 그리지 않으므로 비워 둔다.
+    if (!systemTextures_.perlinNoiseGradient.IsNull()) {
+        auto gradient = ImportTextureOnce(device, handles, graph, importedTextures,
+                                          systemTextures_.perlinNoiseGradient);
+        auto volume = ImportTextureOnce(device, handles, graph, importedTextures,
+                                        systemTextures_.perlinNoise3D);
+        if (!gradient || !volume) {
+            return Result<void>::Failure(!gradient ? gradient.Error() : volume.Error());
+        }
+
+        parameters->systemTextures.perlinNoiseGradient.texture = gradient.Value();
+        parameters->systemTextures.perlinNoise3D.texture = volume.Value();
+    }
     // 머티리얼 pass는 Project 집합이 있을 때만이다. 없으면 depth prepass가 깊이의 유일한 생산자라
     // 늘 그린다(23.5절).
     const bool materials = project_ != nullptr;

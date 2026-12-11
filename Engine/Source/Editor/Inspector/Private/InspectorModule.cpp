@@ -1,3 +1,4 @@
+#include "InspectorActorLayout.h"
 #include "InspectorLog.h"
 #include "InspectorPanel.h"
 
@@ -7,6 +8,7 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorShellApi/EditorShell.h>
 #include <Inspector/InspectorClassLayout.h>
+#include <Inspector/InspectorModuleApi.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -38,9 +40,10 @@ bool CheckInspectorPanel(ui::Element& content, const PanelSelfCheckContext& cont
     return panel->SelfCheck(context);
 }
 
-// Inspector 모듈 객체다(29장 STD107·STD112): 값 칸 등록부(기본 공장)를 갖고 셸 Inspector 패널을
+// Inspector 모듈 객체다(29장 STD107·STD112): 값 칸 등록부(기본 공장)·클래스 배치 등록부(Actor 기본
+// 배치 — ST6d 세부 3)를 갖고 InspectorModuleApi로 내놓으며 셸 Inspector 패널을
 // 등록한다. 내릴 때 패널을 먼저 닫고(토큰) 등록부를 비운다.
-class InspectorModule final : public ModuleImplementation {
+class InspectorModule final : public InspectorModuleApi {
 public:
     InspectorModule() noexcept
         : editors_(allocator_), layouts_(allocator_), viewState_(allocator_) {
@@ -54,11 +57,17 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        if (auto registered = RegisterDefaultValueEditors(editors_); !registered) {
+        auto registered = RegisterDefaultValueEditors(editors_);
+        if (registered) {
+            registered = RegisterDefaultClassLayouts(layouts_);
+        }
+
+        if (!registered) {
             Log::Error(LogInspector,
-                       "The Inspector value editors could not be registered ({Error})",
+                       "The Inspector value editors and layouts could not be registered ({Error})",
                        ErrorCodeName(registered.Error()));
             (void)editors_.UnregisterOwner(InspectorDefaultEditorsOwner);
+            (void)layouts_.UnregisterOwner(InspectorDefaultLayoutsOwner);
             return registered;
         }
 
@@ -77,6 +86,7 @@ public:
             Log::Error(LogInspector, "The Inspector panel could not be registered ({Error})",
                        ErrorCodeName(token.Error()));
             (void)editors_.UnregisterOwner(InspectorDefaultEditorsOwner);
+            (void)layouts_.UnregisterOwner(InspectorDefaultLayoutsOwner);
             return Result<void>::Failure(token.Error());
         }
 
@@ -88,6 +98,15 @@ public:
         // 패널(값 칸 sync 위임 — 이 모듈 코드)을 먼저 닫는다.
         token_.Reset();
         (void)editors_.UnregisterOwner(InspectorDefaultEditorsOwner);
+        (void)layouts_.UnregisterOwner(InspectorDefaultLayoutsOwner);
+    }
+
+    InspectorClassLayouts& ClassLayouts() noexcept override {
+        return layouts_;
+    }
+
+    InspectorValueEditors& ValueEditors() noexcept override {
+        return editors_;
     }
 
 private:
@@ -120,7 +139,7 @@ private:
 
     SystemAllocator allocator_;
     InspectorValueEditors editors_;
-    // 클래스 배치 등록부다(29장 ST6d 세부 2 — 기본 배치는 ST6d2 Actor 배치).
+    // 클래스 배치 등록부다(29장 ST6d 세부 2·3 — 기본 배치는 Actor Transform).
     InspectorClassLayouts layouts_;
     // Inspector 패널 보기의 설정·펼침 기억이다(패널을 닫았다 열어도 같다 — 29장 ST6c1 세부 8).
     InspectorViewState viewState_;

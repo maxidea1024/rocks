@@ -4,6 +4,7 @@
 #include "GalleryWindow.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
@@ -66,10 +67,11 @@ Guid CommandId(MenuCommand command) noexcept {
     return {GalleryMenuDomain, static_cast<uint64>(command)};
 }
 
+// 명령 정의 문구는 Loc이다(Docs/Design/Localization 9.2c절 — 메뉴·단축키 표가 창의 언어를 따른다).
 struct CommandSpec {
     MenuCommand command;
-    StringView label;
-    StringView description;
+    TextLiteral label;
+    TextLiteral description;
     KeyChord chord;
 };
 
@@ -106,46 +108,61 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
     // 명령 정의(UE UI_COMMAND — 라벨·설명·기본 단축키)다.
     const CommandSpec specs[] = {
         {MenuCommand::New,
-         "New Level",
-         "Creates a new level",
+         Loc("UiDemo.Menu.NewLevel", "New Level"),
+         Loc("UiDemo.Menu.NewLevelToolTip", "Creates a new level"),
          {.key = input::Key::N, .control = true}},
         {MenuCommand::Open,
-         "Open Level...",
-         "Opens a level",
+         Loc("UiDemo.Menu.OpenLevel", "Open Level..."),
+         Loc("UiDemo.Menu.OpenLevelToolTip", "Opens a level"),
          {.key = input::Key::O, .control = true}},
         {MenuCommand::Save,
-         "Save Current Level",
-         "Saves the current level",
+         Loc("UiDemo.Menu.SaveLevel", "Save Current Level"),
+         Loc("UiDemo.Menu.SaveLevelToolTip", "Saves the current level"),
          {.key = input::Key::S, .control = true}},
         {MenuCommand::SaveAll,
-         "Save All",
-         "Saves all unsaved levels and assets",
+         Loc("UiDemo.Menu.SaveAll", "Save All"),
+         Loc("UiDemo.Menu.SaveAllToolTip", "Saves all unsaved levels and assets"),
          {.key = input::Key::S, .shift = true, .control = true}},
-        {MenuCommand::Exit, "Exit", "Closes the gallery", {}},
+        {MenuCommand::Exit,
+         Loc("UiDemo.Menu.Exit", "Exit"),
+         Loc("UiDemo.Menu.ExitToolTip", "Closes the gallery"),
+         {}},
         {MenuCommand::Undo,
-         "Undo",
-         "Undoes the last action",
+         Loc("UiDemo.Menu.Undo", "Undo"),
+         Loc("UiDemo.Menu.UndoToolTip", "Undoes the last action"),
          {.key = input::Key::Z, .control = true}},
         {MenuCommand::Redo,
-         "Redo",
-         "Redoes the last undone action",
+         Loc("UiDemo.Menu.Redo", "Redo"),
+         Loc("UiDemo.Menu.RedoToolTip", "Redoes the last undone action"),
          {.key = input::Key::Y, .control = true}},
-        {MenuCommand::Cut, "Cut", "Cuts the selection", {.key = input::Key::X, .control = true}},
+        {MenuCommand::Cut,
+         Loc("UiDemo.Menu.Cut", "Cut"),
+         Loc("UiDemo.Menu.CutToolTip", "Cuts the selection"),
+         {.key = input::Key::X, .control = true}},
         {MenuCommand::Copy,
-         "Copy",
-         "Copies the selection",
+         Loc("UiDemo.Menu.Copy", "Copy"),
+         Loc("UiDemo.Menu.CopyToolTip", "Copies the selection"),
          {.key = input::Key::C, .control = true}},
         {MenuCommand::Paste,
-         "Paste",
-         "Pastes the clipboard",
+         Loc("UiDemo.Menu.Paste", "Paste"),
+         Loc("UiDemo.Menu.PasteToolTip", "Pastes the clipboard"),
          {.key = input::Key::V, .control = true}},
-        {MenuCommand::Preferences, "Editor Preferences...", "Opens the editor preferences", {}},
+        {MenuCommand::Preferences,
+         Loc("UiDemo.Menu.Preferences", "Editor Preferences..."),
+         Loc("UiDemo.Menu.PreferencesToolTip", "Opens the editor preferences"),
+         {}},
         {MenuCommand::Fullscreen,
-         "Enable Fullscreen",
-         "Expands the window across the entire monitor",
+         Loc("UiDemo.Menu.Fullscreen", "Enable Fullscreen"),
+         Loc("UiDemo.Menu.FullscreenToolTip", "Expands the window across the entire monitor"),
          {.key = input::Key::F11, .shift = true}},
-        {MenuCommand::Documentation, "Documentation", "Opens the documentation (offline)", {}},
-        {MenuCommand::About, "About Rocks UI Gallery", "Shows information about the gallery", {}}};
+        {MenuCommand::Documentation,
+         Loc("UiDemo.Menu.Documentation", "Documentation"),
+         Loc("UiDemo.Menu.DocumentationToolTip", "Opens the documentation (offline)"),
+         {}},
+        {MenuCommand::About,
+         Loc("UiDemo.Menu.About", "About Rocks UI Gallery"),
+         Loc("UiDemo.Menu.AboutToolTip", "Shows information about the gallery"),
+         {}}};
     for (const CommandSpec& spec : specs) {
         auto added = definitions.Add(CommandId(spec.command), spec.label, spec.description,
                                      {.primary = spec.chord, .secondary = {}});
@@ -171,11 +188,11 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
             break;
         case MenuCommand::Documentation:
             // 비활성 항목 견본이다(문서가 없는 오프라인 데모).
-            action.execute = LogCommand(spec.label);
+            action.execute = LogCommand(spec.label.Source());
             action.canExecute = Delegate<bool()>::CreateLambda([]() noexcept { return false; });
             break;
         default:
-            action.execute = LogCommand(spec.label);
+            action.execute = LogCommand(spec.label.Source());
             break;
         }
 

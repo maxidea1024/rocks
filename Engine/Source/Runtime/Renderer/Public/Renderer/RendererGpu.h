@@ -61,12 +61,14 @@ class Device;
 
 namespace rocks::render {
 
+class BuiltinResources;
 class Renderer;
 struct RenderViewResult;
 class RenderGraph;
 class RenderHandleTable;
 struct ImportedTexture;
 struct MeshPassParameters;
+struct SystemTextureResources;
 class SharedConstantBindings;
 class ShaderSet;
 
@@ -284,6 +286,10 @@ struct RendererGpuDesc {
     // shaderSettings에서 준다). DeferredLightingPixel 퍼뮤테이션을 이 값으로 고르고, 다른 값으로
     // 컴파일된 ClearCoat 머티리얼은 그리지 않는다(ClearCoatBottomNormalMismatch).
     bool clearCoatBottomNormal = false;
+    // 내장 자원 팩이다(RenderBase 11.4·11.5절 — 렌더러보다 오래 산다). 머티리얼 noise LUT 시스템
+    // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
+    // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).
+    const BuiltinResources* builtinResources = nullptr;
 };
 
 // 판정 문맥의 텍스처 크기 hook이다(MaterialTextureExtent — 머티리얼 상수 TextureSize 입력). handle
@@ -404,6 +410,16 @@ public:
         graphics::PixelFormat format = graphics::PixelFormat::Unknown;
     };
     SubsurfaceAtlasHandles LatestSubsurfaceProfileAtlas(RenderSceneId scene) const noexcept;
+
+    // 메시 pass에 묶는 noise 시스템 텍스처 handle이다(21.13절 — InstallMaterialContext가 내장 팩
+    // 텍스처에 잇는다, 시험 확인용). 문맥 전이면 null이다.
+    struct SystemTextureHandles {
+        RenderHandle perlinNoiseGradient;
+        RenderHandle perlinNoise3D;
+    };
+    SystemTextureHandles SystemTextures() const noexcept {
+        return systemTextures_;
+    }
 
     // 이번 AddScenePasses 전에 담겨 있던 view의 직전 프레임 HZB다(RS4가 이번 그래프에서 import해
     // 읽는다 — 이번 그래프 기록 동안만 유효하다, 주인이 그래프 실행 뒤 retired로 회수한다). 직전
@@ -937,6 +953,9 @@ private:
     bool materialAllocationReported_ = false;
     // 공용 기본 stream(21.5절)과 그 정점 수다.
     RenderHandle defaultStream_;
+    // 내장 팩 noise 텍스처에 이은 handle이다(21.13절 — 수명은 팩 주인, retire는 아무것도 하지 않는
+    // sink로 간다).
+    SystemTextureHandles systemTextures_;
     uint32 defaultStreamVertices_ = 0;
     HzbPipeline hzb_;
     // light grid CS 파이프라인(첫 AddScenePasses가 만든다 — 24.4절 RS1c2)이다.

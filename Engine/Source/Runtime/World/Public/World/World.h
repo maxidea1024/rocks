@@ -1283,6 +1283,12 @@ public:
     // Destroyed.
     Result<void> CheckPlacementLevel(ObjectHandle level) const noexcept;
 
+    // level의 마지막 SpawnLevelPlacements에서 sync가 묶인 타입의 hook이 통째로 실패해(오류·잘못된
+    // 실패 수·hook 중 Level이 사라짐) 보관을 장담할 수 없는 원소 수다. 0이 아니면 Save 목적
+    // SyncLevelPlacements가 거부된다 — 편집기 열기는 이 수로 레벨을 읽기 전용으로 둔다(Docs/Design/
+    // Prefab 16.6a절). SetLevelPlacements가 0으로 되돌린다. 오류: 모르는 Level StaleHandle.
+    Result<uint32> GetUnkeptLevelPlacements(ObjectHandle level) const noexcept;
+
     // 배치 원소 타입 elementType(struct TypeId)의 hook을 묶는다. 원소 타입마다 하나다.
     //
     // 사용 예(Prefab 배치 서비스):

@@ -677,18 +677,27 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     // 타입은 World가 원소를 그대로 둔다(Prefab 16.6a절 — UE도 깨진 참조 Actor를 둔 채 저장한다).
     // 다만 고아 참조 행이 함께 있으면 그 행이 펼치지 못한 배치의 노드를 가리켰을 수 있어(저장하면
     // null로 남는다) 읽기 전용이다 — 고아가 다른 까닭일 수도 있는 보수적 근사다.
+    // sync가 묶인 hook이 통째로 실패한 원소가 있으면 저장 sync가 거부되므로 처음부터 읽기 전용이다
+    // (편집한 뒤 저장에서야 막히지 않게).
     const bool orphanedByFailedPlacement =
         result.failedPlacements != 0 && result.orphanedReferences != 0;
+    auto unkept = world.GetUnkeptLevelPlacements(result.level);
+    if (!unkept) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, unkept.Error(), asset);
+    }
+
+    result.unkeptPlacements = unkept.Value();
     result.readOnly = stage.Value()->ReadOnly() || result.skippedObjects != 0 ||
                       result.droppedEntries != 0 || result.failedActors != 0 ||
-                      orphanedByFailedPlacement;
+                      result.unkeptPlacements != 0 || orphanedByFailedPlacement;
     if (result.readOnly) {
         Log::Warning(LogLevelEditing,
                      "Level {Level} opened read-only ({Skipped} objects skipped, {Dropped} entries "
                      "dropped, {Failed} actors failed, {FailedPlacements} placements failed with "
-                     "{Orphaned} orphaned references); saving would lose data",
+                     "{Orphaned} orphaned references, {Unkept} placements not kept); saving would "
+                     "lose data",
                      asset.value, result.skippedObjects, result.droppedEntries, result.failedActors,
-                     result.failedPlacements, result.orphanedReferences);
+                     result.failedPlacements, result.orphanedReferences, result.unkeptPlacements);
         if (auto marked = set.MarkReadOnly(asset); !marked) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, marked.Error(), asset);
         }

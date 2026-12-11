@@ -361,11 +361,24 @@ struct alignas(16) InstanceListConstants {
     shader::ShaderUint4 draws;
 };
 
+// 시스템 텍스처 공유 자원 구조체다(Renderer 21.13절 — 머티리얼 noise LUT, UE View
+// PerlinNoiseGradientTexture·PerlinNoise3DTexture). 메시 pass 파라미터가 멤버 이름 systemTextures로
+// 포함하면 HLSL 이름은 systemTextures_perlinNoiseGradient·systemTextures_perlinNoise3D(짝 샘플러
+// …Sampler — 값은 텍스처 desc 기본: 2D point·wrap, 3D bilinear·wrap)다. 내용은 RenderBase 11.5절
+// 내장 팩 텍스처다.
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) SystemTextureResources {
+    GraphTextureParameter<shader::ShaderTexture2D<>> perlinNoiseGradient;
+    GraphTextureParameter<shader::ShaderTexture3D<>> perlinNoise3D;
+};
+
 // 메시 pass 파라미터 구조체다: 장면 자원을 표준 이름으로 포함한다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {
     SceneResources sceneResources;
     ForwardLightResources forwardLight;
+    // 머티리얼 noise LUT 시스템 텍스처(21.13절 — 모든 메시 pass가 넣는다)다.
+    SystemTextureResources systemTextures;
     // 장면 깊이(reversed-Z — 굴절 누적 pass만 묶는다, Renderer 28.4절 RS5c)다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지

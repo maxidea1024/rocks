@@ -9,6 +9,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <string.h>
 
 namespace rocks {
@@ -32,6 +33,14 @@ bool ExcessIsBetter(float excess, float best) noexcept {
 } // namespace
 
 Result<void> NavigationSettings::Validate(const NavigationSettings& settings) noexcept {
+    if (!math::IsFinite(settings.dirtyAreaWarningSizeThreshold) ||
+        settings.dirtyAreaWarningSizeThreshold < 0.0) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation settings rejected: dirtyAreaWarningSizeThreshold must be finite "
+                     "and not negative (0 turns the warning off)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const usize count = settings.supportedAgents.Size();
     for (usize i = 0; i < count; ++i) {
         const NavAgentConfig& config = settings.supportedAgents[i];

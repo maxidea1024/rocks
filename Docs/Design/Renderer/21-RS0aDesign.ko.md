@@ -255,3 +255,10 @@ RenderBase 11.5절이 만든 noise 시스템 텍스처 둘(`BuiltinTexture::Perl
   - EngineTests: `MeshPassParameters` 생성 layout에 두 텍스처와 짝 샘플러가 있다.
   - Sandbox self-test: 팩 없는 `Open`이 실패한다(음성). 장면 하나를 그린 뒤 두 handle이 Ready이고 팩 텍스처와 같은 장치 텍스처를 가리킨다.
   - 셰이더 쪽 값 대조(LUT noise 머티리얼 렌더)는 머티리얼 세션이 LUT를 번역한 뒤 그 시험에 둔다.
+
+**구현 기록(개정 197).**
+
+- `SystemTextureResources`·`MeshPassParameters::systemTextures`(RendererShaderParameters.h), `MaterialPassSupply.rsh` 이름 넷(`MaterialPassPerlinNoiseGradientTexture`·`…Sampler`·`MaterialPassPerlinNoise3DTexture`·`…Sampler`).
+- `RendererGpuDesc::builtinResources`. `InstallMaterialContext`가 handle 둘을 예약해 팩 텍스처에 잇는다(retire sink는 아무것도 하지 않는다 — 수명은 팩 주인). `Close`가 handle을 retired로 돌려준다. `SystemTextures()`가 handle을 낸다(시험). `AddScenePasses`가 공용 메시 pass 파라미터에 import한다(모든 메시 pass·decal이 이 구조체를 복사한다).
+- 팩을 넘기는 곳: Sandbox `ScreenRenderer`(엔진 렌더 자원의 팩), 머티리얼 장면 self-test 다섯 렌더러(`LoadedContent::builtins`).
+- 결과: EngineTests `RendererShaders_MeshPassSystemTextures` 통과, renderer self-test FAIL 0(장치마다 handle이 팩 텍스처를 가리킴, 팩 없는 문맥 설치는 `InvalidArgument` — 음성 Error 로그는 의도), `--engine` 실행 오류 없음.

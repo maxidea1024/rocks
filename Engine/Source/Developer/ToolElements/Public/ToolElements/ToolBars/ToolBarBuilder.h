@@ -22,8 +22,9 @@ namespace rocks::ui {
 // 사용 예:
 //   ToolBarBuilder bar(allocator, shaper, commands, ToolBarKind::Normal);
 //   bar.AddCommand(SaveId, MenuCheckKind::None, icons::Save);
-//   bar.AddToggle("Play", icons::Play, isPlaying, onPlayChanged, "Start or stop");
-//   bar.AddComboButton("Options", icons::Settings, fillOptions, "Toolbar options");
+//   bar.AddToggle(Loc("Level.Play", "Play"), icons::Play, isPlaying, onPlayChanged,
+//                 Loc("Level.PlayToolTip", "Start or stop"));
+//   bar.AddComboButton(Loc("Level.Options", "Options"), icons::Settings, fillOptions);
 //   bar.AddSeparator();
 //   auto toolbar = bar.MakeToolBar();
 class ROCKS_TOOLELEMENTS_API ToolBarBuilder final {
@@ -32,24 +33,27 @@ public:
                    SharedPtr<const CommandList> commands, ToolBarKind kind,
                    Optional<ToolBarStyle> style = {}) noexcept;
 
+    // 글자·툴팁 문구는 블록이 복제해 쥐고 칸·넘침 메뉴가 묶는다(언어 전환을 따른다 — Docs/Design/
+    // Localization 9.2c절 LZ2c1a). 빈 문구는 Text::IsEmpty로 본다.
+    //
     // 명령 버튼이다. 체크 질의가 묶인 명령(IsCheckable)은 토글로 보인다(check가 None이면 Check).
     // 라벨은 labelOverride가 있으면 그것, 아니면 명령 이름이다. 툴팁은 명령 설명 + 단축키다. 명령
     // 목록이 없거나 id가 정의에 없으면 빌더 상태가 NotFound다.
     void AddCommand(Guid id, MenuCheckKind check = MenuCheckKind::None, VectorImageKey icon = {},
-                    StringView labelOverride = {}) noexcept;
+                    const Text& labelOverride = {}) noexcept;
     // 동작 버튼이다(action의 execute·canExecute·isChecked·check를 쓴다 — check가 None이 아니면
-    // 토글).
-    void AddButton(StringView label, VectorImageKey icon, MenuAction action,
-                   StringView toolTip = {}) noexcept;
+    // 토글). toolTip이 비면 action의 툴팁 문구를 쓴다.
+    void AddButton(const Text& label, VectorImageKey icon, MenuAction action,
+                   const Text& toolTip = {}) noexcept;
     // 토글이다. isChecked가 상태를 정하고 누르면 onChanged(새 값)를 부른다.
-    void AddToggle(StringView label, VectorImageKey icon, Delegate<bool()> isChecked,
-                   Delegate<void(bool)> onChanged, StringView toolTip = {}) noexcept;
+    void AddToggle(const Text& label, VectorImageKey icon, Delegate<bool()> isChecked,
+                   Delegate<void(bool)> onChanged, const Text& toolTip = {}) noexcept;
     // 콤보 버튼이다(누르면 fill로 메뉴를 짓는다).
-    void AddComboButton(StringView label, VectorImageKey icon, MenuFill fill,
-                        StringView toolTip = {}) noexcept;
+    void AddComboButton(const Text& label, VectorImageKey icon, MenuFill fill,
+                        const Text& toolTip = {}) noexcept;
     // 위젯 칸이다(factory는 툴바용·넘침 메뉴용으로 부른다). noIndent면 blockPadding, 아니면
     // indentedBlockPadding이다(UE AddWidget bNoIndent).
-    void AddWidget(StringView label, ToolBarWidgetFactory factory, bool noIndent = false) noexcept;
+    void AddWidget(const Text& label, ToolBarWidgetFactory factory, bool noIndent = false) noexcept;
     void AddSeparator() noexcept;
     // 묶음을 시작한다(UE BeginSection — name은 확장 지점 이름, 지금은 쓰지 않는다).
     void BeginSection(StringView name = {}, bool separator = true) noexcept;
@@ -60,8 +64,8 @@ public:
 
 private:
     // 새 블록을 만든다(실패하면 상태에 남기고 null).
-    SharedPtr<ToolBarBlock> NewBlock(ToolBarBlockKind kind, StringView label, VectorImageKey icon,
-                                     StringView toolTip) noexcept;
+    SharedPtr<ToolBarBlock> NewBlock(ToolBarBlockKind kind, const Text& label, VectorImageKey icon,
+                                     const Text& toolTip) noexcept;
     void Push(SharedPtr<ToolBarBlock> block, bool noIndent = false) noexcept;
 
     Allocator& allocator_;

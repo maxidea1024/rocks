@@ -9,7 +9,7 @@
 namespace rocks::ui {
 
 bool ResolveToolBarLabelVisibility(Optional<bool> override, const ToolBarStyle& style,
-                                   StringView label) noexcept {
+                                   const Text& label) noexcept {
     if (label.IsEmpty()) {
         return false;
     }
@@ -22,8 +22,7 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,
                                               const ToolBarStyle& style,
                                               const ToolBarContentArgs& args) noexcept {
     const bool showLabel = args.showLabel && !args.label.IsEmpty();
-    auto label =
-        MakePlainLabel(allocator, shaper, Text::FromValue(args.label), style.label.font.size);
+    auto label = MakePlainLabel(allocator, shaper, BlankIfEmpty(args.label), style.label.font.size);
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }

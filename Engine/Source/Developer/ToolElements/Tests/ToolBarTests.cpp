@@ -1,3 +1,5 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <ToolElements/ToolBars/ToolBarButton.h>
@@ -15,6 +17,7 @@
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Tests/BasicsBench.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
 
 // 툴바 시험이다(Docs/Design/UiToolkit 32.4절 — UE FToolBarBuilder·SToolBarButtonBlock): 블록 구성과
 // 구분선 규칙, 명령 버튼 실행·활성·툴팁 단축키, 토글 묶음, 넘침 메뉴, ↑·↓ 블록 이동, 접근성.
@@ -26,6 +29,36 @@ namespace {
 constexpr Guid SaveId{0x5442, 1};
 constexpr Guid GridId{0x5442, 2};
 constexpr Guid UndoId{0x5442, 3};
+// 번역되는 명령(원문 Build, 독일어 Erstellen — Ctrl+B)이다.
+constexpr Guid BuildId{0x5442, 4};
+constexpr TextId BuildLabelId{0x4C5A324331415442ULL, 1};
+constexpr TextId BuildToolTipId{0x4C5A324331415442ULL, 2};
+constexpr uint64 BuildTextRevision = 1;
+constexpr char BuildLabelSource[] = "Build";
+constexpr char BuildLabelGerman[] = "Erstellen";
+constexpr char BuildToolTipSource[] = "Build the lighting";
+constexpr char BuildToolTipGerman[] = "Beleuchtung erstellen";
+
+// 버튼 툴팁 문구(설명 + 단축키)를 그 버튼의 언어로 푼 글자다.
+bool ShownToolBarToolTip(const ToolBarButton& button, String& out) noexcept {
+    auto text = button.BuildToolTipText();
+    return text && button.ResolveDisplayText(text.Value(), out);
+}
+
+// element 아래(자신 포함) 첫 TextLabel이다(없으면 null).
+TextLabel* FindToolBarLabel(Element& element) noexcept {
+    if (TextLabel* label = ElementCast<TextLabel>(&element)) {
+        return label;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (TextLabel* found = FindToolBarLabel(*element.ChildAt(i))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
 
 // 명령 셋(저장 Ctrl+S, 격자 체크, 되돌리기)과 툴바를 둔 시험대다.
 struct ToolBarFixture {
@@ -42,8 +75,10 @@ struct ToolBarFixture {
     bool MakeCommands() noexcept {
         bench.shaper = MakeShaper(bench.allocator);
         const KeyChord ctrlS{.key = input::Key::S, .control = true};
-        if (!bench.shaper || !set.Add(SaveId, "Save", "Save the level", {ctrlS, {}}) ||
-            !set.Add(GridId, "Grid", "Toggle the grid") || !set.Add(UndoId, "Undo", "Undo")) {
+        if (!bench.shaper ||
+            !set.Add(SaveId, Invariant("Save"), Invariant("Save the level"), {ctrlS, {}}) ||
+            !set.Add(GridId, Invariant("Grid"), Invariant("Toggle the grid")) ||
+            !set.Add(UndoId, Invariant("Undo"), Invariant("Undo"))) {
             return false;
         }
 
@@ -157,11 +192,10 @@ TEST(ToolElements_ToolBarCommandButtonsFollowCommandState) {
 
     // 툴팁은 설명 + 첫 유효 chord이고, 바인딩이 바뀌면 따라온다.
     String tip(fixture.bench.allocator);
-    REQUIRE(save->BuildToolTipText(tip));
+    REQUIRE(ShownToolBarToolTip(*save, tip));
     CHECK(tip.View() == "Save the level (Ctrl+S)");
     REQUIRE(fixture.bindings.Override(*fixture.set.Find(SaveId), {{}, {.key = input::Key::F5}}));
-    tip.Clear();
-    REQUIRE(save->BuildToolTipText(tip));
+    REQUIRE(ShownToolBarToolTip(*save, tip));
     CHECK(tip.View() == "Save the level (F5)");
 
     // 체크 명령은 토글이다 — 단축키 등으로 상태가 바뀌어도 모양이 따라온다.
@@ -184,13 +218,13 @@ TEST(ToolElements_ToolBarToggleReportsNewValue) {
     int changes = 0;
     ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
                            ToolBarKind::Slim);
-    builder.AddToggle("Play", icons::Plus,
+    builder.AddToggle(Invariant("Play"), icons::Plus,
                       Delegate<bool()>::CreateLambda([&playing]() noexcept { return playing; }),
                       Delegate<void(bool)>::CreateLambda([&playing, &changes](bool value) noexcept {
                           playing = value;
                           ++changes;
                       }),
-                      "Start or stop");
+                      Invariant("Start or stop"));
     auto made = builder.MakeToolBar();
     REQUIRE(made);
     fixture.toolbar = made.Value();
@@ -201,7 +235,7 @@ TEST(ToolElements_ToolBarToggleReportsNewValue) {
     REQUIRE(fixture.bench.Frame());
     CHECK(changes == 1 && playing && play->IsChecked());
     String tip(fixture.bench.allocator);
-    REQUIRE(play->BuildToolTipText(tip));
+    REQUIRE(ShownToolBarToolTip(*play, tip));
     CHECK(tip.View() == "Start or stop");
 }
 
@@ -216,7 +250,7 @@ TEST(ToolElements_ToolBarOverflowMenuHoldsClippedBlocks) {
     builder.AddSeparator();
     builder.AddCommand(GridId, MenuCheckKind::None, icons::Search);
     builder.AddComboButton(
-        "Options", icons::Ellipsis,
+        Invariant("Options"), icons::Ellipsis,
         MenuFill::CreateLambda([](MenuBuilder&) noexcept { return Result<void>::Success(); }));
     auto made = builder.MakeToolBar();
     REQUIRE(made);
@@ -323,7 +357,7 @@ TEST(ToolElements_ToolBarWidgetLabelGapAndSearchInput) {
         ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
                                kind);
         builder.AddWidget(
-            "Find",
+            Invariant("Find"),
             ToolBarWidgetFactory::CreateLambda(
                 [&fixture, &search](Allocator& allocator) noexcept -> Result<SharedPtr<Element>> {
                     auto made = SharedPtr<SearchBox>::TryMake(allocator, allocator,
@@ -383,15 +417,19 @@ TEST(ToolElements_ToolBarOverflowMenuMapsBlockKinds) {
     builder.AddCommand(UndoId, MenuCheckKind::None, icons::Recent);
     builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
     builder.AddToggle(
-        "Play", icons::Search,
+        Invariant("Play"), icons::Search,
         Delegate<bool()>::CreateLambda([&playing]() noexcept { return playing; }),
         Delegate<void(bool)>::CreateLambda([&playing](bool value) noexcept { playing = value; }));
-    builder.AddComboButton("Options", icons::Ellipsis,
+    builder.AddComboButton(Invariant("Options"), icons::Ellipsis,
                            MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
                                menu.AddEntry(Text::FromValue("Inner"), {});
                                return Result<void>::Success();
                            }));
-    builder.AddWidget("Search",
+    // 이름 없는 콤보는 빈 글자 하위 메뉴가 된다(메뉴 전체가 실패하지 않는다).
+    builder.AddComboButton({}, icons::Plus, MenuFill::CreateLambda([](MenuBuilder&) noexcept {
+                               return Result<void>::Success();
+                           }));
+    builder.AddWidget(Invariant("Search"),
                       ToolBarWidgetFactory::CreateLambda(
                           [&widgets](Allocator& allocator) noexcept -> Result<SharedPtr<Element>> {
                               ++widgets;
@@ -417,16 +455,18 @@ TEST(ToolElements_ToolBarOverflowMenuMapsBlockKinds) {
     auto* panel = StaticElementCast<MenuPanel>(overflow->MenuContent());
     REQUIRE(panel);
     // 명령 → 명령 항목, 토글 → 체크 항목, 콤보 → 하위 메뉴, 위젯 → 위젯 항목(factory 두 번째 호출).
-    REQUIRE(panel->ChildCount() == 4);
+    REQUIRE(panel->ChildCount() == 5);
     auto* save = panel->FindRow(panel->ChildAt(0));
     auto* play = panel->FindRow(panel->ChildAt(1));
     auto* options = panel->FindRow(panel->ChildAt(2));
-    REQUIRE(save && play && options);
+    auto* nameless = panel->FindRow(panel->ChildAt(3));
+    REQUIRE(save && play && options && nameless);
     CHECK(save->LabelText() == "Save" && !save->HasSubMenu());
     CHECK(save->GetAccessibleRole() == AccessibleRole::MenuItem);
     CHECK(play->LabelText() == "Play" && play->GetAccessibleState().checked);
     CHECK(options->HasSubMenu());
-    CHECK(panel->FindRow(panel->ChildAt(3)) == nullptr);
+    CHECK(nameless->HasSubMenu() && nameless->LabelText().IsEmpty());
+    CHECK(panel->FindRow(panel->ChildAt(4)) == nullptr);
     CHECK(widgets == 2);
 }
 
@@ -437,12 +477,12 @@ TEST(ToolElements_ToolBarClosesClippedMenus) {
                            ToolBarKind::Slim);
     builder.SetLabelVisibility(false);
     builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
-    builder.AddComboButton("Options", icons::Ellipsis,
+    builder.AddComboButton(Invariant("Options"), icons::Ellipsis,
                            MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
                                menu.AddEntry(Text::FromValue("Inner"), {});
                                return Result<void>::Success();
                            }),
-                           "Toolbar options");
+                           Invariant("Toolbar options"));
     auto made = builder.MakeToolBar();
     auto box = SharedPtr<SizeBox>::TryMake(fixture.bench.allocator, fixture.bench.allocator);
     REQUIRE(made && box);
@@ -540,26 +580,77 @@ TEST(ToolElements_ToolBarToggleUsesCheckedForeground) {
     // 툴팁이 없는 비명령 버튼은 툴팁을 만들지 않는다(UE와 같다).
     ToolBarBuilder plain(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
                          ToolBarKind::Slim);
-    plain.AddButton("Plain", icons::Plus,
+    plain.AddButton(Invariant("Plain"), icons::Plus,
                     {.execute = Delegate<void()>::CreateLambda([]() noexcept {})});
     auto plainMade = plain.MakeToolBar();
     REQUIRE(plainMade);
     CHECK(!plainMade.Value()->BlockElement(0)->HasToolTip());
 
-    // 동작의 툴팁 문구는 블록 툴팁이 된다(블록이 Text를 쥐기 전까지 원문 문맥으로 푼 글자).
+    // 동작의 툴팁 문구는 블록 툴팁이 된다(블록이 같은 Text를 복제해 쥔다).
     ToolBarBuilder described(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
                              ToolBarKind::Slim);
-    described.AddButton("Run", icons::Plus,
+    const Text runToolTip = Text::FromValue("Runs the preview");
+    described.AddButton(Invariant("Run"), icons::Plus,
                         {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
-                         .toolTip = Text::FromValue("Runs the preview")});
+                         .toolTip = runToolTip.Clone()});
     auto describedMade = described.MakeToolBar();
     REQUIRE(describedMade);
     REQUIRE(fixture.bench.Make(describedMade.Value()));
     auto* run = ElementCast<ToolBarButton>(describedMade.Value()->BlockElement(0));
     REQUIRE(run);
     String tip(fixture.bench.allocator);
-    REQUIRE(run->BuildToolTipText(tip));
+    REQUIRE(ShownToolBarToolTip(*run, tip));
     CHECK(tip.View() == "Runs the preview");
+    REQUIRE(describedMade.Value()->BlockAt(0));
+    CHECK(describedMade.Value()->BlockAt(0)->toolTip.IsIdentical(runToolTip));
+}
+
+// 툴바 칸 글자와 툴팁(설명 + 단축키)은 명령의 Text를 묶는다(Docs/Design/Localization 9.2c절
+// LZ2c1a): 언어가 바뀌면 툴바를 다시 짓지 않아도 새 언어로 풀린다.
+TEST(ToolElements_ToolBarTextFollowsTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    ToolBarFixture fixture;
+    fixture.bench.app.SetTextContextProvider(&provider);
+    REQUIRE(fixture.MakeCommands());
+    REQUIRE(fixture.set.Add(
+        BuildId, MakeTestLocalizedText(BuildLabelId, BuildTextRevision, BuildLabelSource),
+        MakeTestLocalizedText(BuildToolTipId, BuildTextRevision, BuildToolTipSource),
+        {{.key = input::Key::B, .control = true}, {}}));
+    // 묶지 않은 명령의 칸은 접힌다(접힌 칸은 측정되지 않아 다시 보일 때 푼다) — 실행을 묶는다.
+    REQUIRE(fixture.commands->Map(BuildId,
+                                  {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    ToolBarBuilder builder(fixture.bench.allocator, fixture.bench.shaper, fixture.commands,
+                           ToolBarKind::Slim);
+    // Slim 기본은 글자를 접으므로 전환을 바로 보려고 글자를 켠다.
+    builder.SetLabelVisibility(true);
+    builder.AddCommand(BuildId, MenuCheckKind::None, icons::Plus);
+    auto made = builder.MakeToolBar();
+    REQUIRE(made);
+    fixture.toolbar = made.Value();
+    REQUIRE(fixture.bench.Make(fixture.toolbar));
+    // 첫 배치가 활성 스타일로 블록을 다시 지을 수 있으니 한 프레임 뒤의 칸을 잡는다.
+    REQUIRE(fixture.bench.Frame());
+    ToolBarButton* build = fixture.Button(0);
+    REQUIRE(build);
+    CHECK(build->GetVisibility() == Visibility::Visible);
+    TextLabel* label = FindToolBarLabel(*build);
+    REQUIRE(label && label->IsTextBound());
+    CHECK(label->GetText() == StringView(BuildLabelSource));
+    String tip(fixture.bench.allocator);
+    REQUIRE(ShownToolBarToolTip(*build, tip));
+    CHECK(tip.View() == "Build the lighting (Ctrl+B)");
+
+    const CatalogEntry entries[] = {{BuildLabelId, BuildTextRevision, BuildLabelGerman},
+                                    {BuildToolTipId, BuildTextRevision, BuildToolTipGerman}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    REQUIRE(fixture.bench.Frame());
+    // 툴바를 다시 짓지 않고 같은 칸이 새 언어로 풀린다.
+    REQUIRE(fixture.Button(0) == build);
+    CHECK(label->GetText() == StringView(BuildLabelGerman));
+    REQUIRE(ShownToolBarToolTip(*build, tip));
+    CHECK(tip.View() == "Beleuchtung erstellen (Ctrl+B)");
 }
 
 // 툴바는 명시 스타일이 없으면 활성 "ToolBar"·"SlimToolBar"를 따른다(Docs/Design/UiToolkit 42.7절
@@ -585,14 +676,14 @@ TEST(ToolElements_ToolBarFollowsRegisteredStyle) {
             fixture.bench.app.UpdatePaintCache(Geometry::Root({600.0f, 200.0f}, {}), 1));
     };
     ToolBarBuilder builder(allocator, fixture.bench.shaper, fixture.commands, ToolBarKind::Normal);
-    builder.AddComboButton("Options", icons::Ellipsis,
+    builder.AddComboButton(Invariant("Options"), icons::Ellipsis,
                            MenuFill::CreateLambda([](MenuBuilder& menu) noexcept {
                                menu.AddEntry(Text::FromValue("Inner"), {});
                                return Result<void>::Success();
                            }));
     builder.AddCommand(SaveId, MenuCheckKind::None, icons::Plus);
     builder.AddSeparator();
-    builder.AddWidget("Search",
+    builder.AddWidget(Invariant("Search"),
                       ToolBarWidgetFactory::CreateLambda(
                           [&widgets](Allocator& owner) noexcept -> Result<SharedPtr<Element>> {
                               ++widgets;

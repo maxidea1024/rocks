@@ -14,6 +14,8 @@
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Platform/File.h>
 #include <RenderBase/UtilityShaderTypes.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
@@ -1235,6 +1237,37 @@ TEST(RendererShaders_DecalTypes) {
     REQUIRE(vertex != nullptr);
     CHECK(vertex->stage == shader::ShaderStageVertex && vertex->flags == 0 &&
           vertex->renderPaths == 0);
+}
+
+// 메시 pass 파라미터가 머티리얼 noise LUT 시스템 텍스처 둘과 짝 샘플러를 낸다(Renderer 21.13절 —
+// MaterialPassSupply.rsh가 이 HLSL 이름을 쓴다).
+TEST(RendererShaders_MeshPassSystemTextures) {
+    const shader::ShaderParameterLayout& layout =
+        shader::ShaderParameterLayoutOf<render::MeshPassParameters>();
+    struct Expected {
+        const char* name;
+        const char* sampler;
+        shader::ShaderResourceShape shape;
+    };
+    const Expected expected[] = {
+        {"systemTextures_perlinNoiseGradient", "systemTextures_perlinNoiseGradientSampler",
+         shader::ShaderResourceShape::Texture2D},
+        {"systemTextures_perlinNoise3D", "systemTextures_perlinNoise3DSampler",
+         shader::ShaderResourceShape::Texture3D}};
+    for (const Expected& entry : expected) {
+        const shader::ShaderParameterResource* found = nullptr;
+        for (const shader::ShaderParameterResource& resource : layout.resources) {
+            if (resource.name == StringView(entry.name)) {
+                found = &resource;
+            }
+        }
+
+        CHECK(found != nullptr);
+        if (found != nullptr) {
+            CHECK(found->samplerName == StringView(entry.sampler));
+            CHECK(found->shape == entry.shape);
+        }
+    }
 }
 
 } // namespace renderer_shader_types_tests_file

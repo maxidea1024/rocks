@@ -12,7 +12,7 @@ InspectorLayoutBuilder::InspectorLayoutBuilder(Allocator& allocator, const TypeL
                                                ObjectRegistry& registry,
                                                const ObjectAccessContext& access) noexcept
     : allocator_(allocator), base_(base), targets_(targets), registry_(registry), access_(access),
-      edits_(allocator) {
+      edits_(allocator), sections_(allocator) {
 }
 
 Result<void> InspectorLayoutBuilder::EditCategory(StringView name,
@@ -78,10 +78,63 @@ bool InspectorLayoutBuilder::IsFieldHidden(StringView toolName) const noexcept {
     return false;
 }
 
-void InspectorLayoutBuilder::Rollback(usize mark) noexcept {
-    if (mark < edits_.Size()) {
-        // 범위 안 삭제라 실패하지 않는다.
-        (void)edits_.TryRemoveAt(mark, edits_.Size() - mark);
+Result<void>
+InspectorLayoutBuilder::AddObjectSection(const InspectorObjectSection& section) noexcept {
+    if (section.category.IsEmpty() || section.field.IsEmpty() || section.objects.IsEmpty() ||
+        section.rows.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const InspectorSectionRow& row : section.rows) {
+        if (row.member.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (sections_.Size() >= InspectorMaxObjectSections ||
+        section.rows.Size() > InspectorMaxSectionRows ||
+        section.objects.Size() > InspectorMaxTargets) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    Section recorded{.category = String(allocator_),
+                     .objects = Array<ObjectHandle>(allocator_),
+                     .field = String(allocator_),
+                     .rows = Array<SectionRow>(allocator_)};
+    if (auto named = recorded.category.TryAssign(section.category); !named) {
+        return named;
+    }
+
+    if (auto named = recorded.field.TryAssign(section.field); !named) {
+        return named;
+    }
+
+    if (auto copied = recorded.objects.TryAppend(section.objects); !copied) {
+        return copied;
+    }
+
+    for (const InspectorSectionRow& row : section.rows) {
+        SectionRow copy{.member = String(allocator_), .name = row.name};
+        if (auto named = copy.member.TryAssign(row.member); !named) {
+            return named;
+        }
+
+        if (auto pushed = recorded.rows.TryPushBack(Move(copy)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return sections_.TryPushBack(Move(recorded));
+}
+
+void InspectorLayoutBuilder::Rollback(Marker mark) noexcept {
+    // 범위 안 삭제라 실패하지 않는다.
+    if (mark.edits < edits_.Size()) {
+        (void)edits_.TryRemoveAt(mark.edits, edits_.Size() - mark.edits);
+    }
+
+    if (mark.sections < sections_.Size()) {
+        (void)sections_.TryRemoveAt(mark.sections, sections_.Size() - mark.sections);
     }
 }
 
@@ -156,7 +209,7 @@ Result<void> InspectorClassLayouts::Apply(InspectorLayoutBuilder& layout,
                 continue;
             }
 
-            const usize mark = layout.Mark();
+            const InspectorLayoutBuilder::Marker mark = layout.Mark();
             if (auto applied = entry.function(layout); !applied) {
                 layout.Rollback(mark);
                 Log::Warning(LogInspector,

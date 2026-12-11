@@ -99,6 +99,37 @@ bool AuthorLatePrefab(PlacementScene& scene) noexcept {
         .IsOk();
 }
 
+// armed인 동안 모든 할당을 실패시키는 allocator다(보관 사본 할당 실패를 결정적으로 만든다).
+class ArmedFailingAllocator final : public Allocator {
+public:
+    explicit ArmedFailingAllocator(Allocator& inner) noexcept : inner_(inner) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        if (armed) {
+            return Result<void*>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return inner_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return inner_.Deallocate(address);
+    }
+
+    bool armed = false;
+
+private:
+    Allocator& inner_;
+};
+
+// 원형 공급이 불리면 allocator를 armed로 두고 NotFound를 돌려준다(spawn 실패 뒤 보관 사본 할당이
+// 실패한다).
+Result<PrefabPlacementSource> ArmAndMiss(AssetId, AssetDiagnostic*, void* user) noexcept {
+    static_cast<ArmedFailingAllocator*>(user)->armed = true;
+    return Result<PrefabPlacementSource>::Failure(ErrorCode::NotFound);
+}
+
 } // namespace
 
 // 없는 prefab 배치 둘만 있는 레벨: 열면 실패 2·보관 2이고 읽기 전용이 아니다. 저장하면 sync가 보관
@@ -272,6 +303,47 @@ TEST(PrefabPlacement_FailedSpawnOrderDeterministic) {
     REQUIRE(scene.Body(twice));
     CHECK(SameBytes(once, twice));
     CHECK(side.placements->FailedCount(side.level) == 1);
+}
+
+// 펼치지 못한 배치의 보관 사본을 만들지 못하면 spawn hook이 오류를 돌려준다: World가 그 Level에
+// 보관 못 한 표지를 두어 열기가 읽기 전용이고 Save sync는 DependencyFailed다(저장이 그 배치를
+// 조용히 지우지 않는다). 보관 수는 0이다.
+TEST(PrefabPlacement_FailedSpawnUnkeptRefusesSave) {
+    PlacementScene scene("prefab-placement-failed-unkept");
+    REQUIRE(scene.ready);
+    const Guid instances[] = {SecondInstance};
+    const uint64 assets[] = {MissingPrefabId};
+    const Transform at[] = {At(0.0, SecondY, 0.0)};
+    REQUIRE(WritePlacements(scene, 52, instances, assets, at));
+
+    ArmedFailingAllocator failing(scene.env.allocator);
+    EditorSide side(scene);
+    REQUIRE(side.Start(53));
+    // 서비스를 armed 공급·실패 allocator로 다시 만든다(sync 몫이 먼저 풀린다).
+    side.sync.Reset();
+    side.placements.Reset();
+    PrefabPlacementArchetypes archetypes;
+    archetypes.resolve = &ArmAndMiss;
+    archetypes.user = &failing;
+    auto bound = PrefabLevelPlacements::Create(failing, *side.prefabs, archetypes);
+    REQUIRE(bound);
+    side.placements = Move(bound.Value());
+    auto synced = PrefabPlacementSync::Create(scene.env.allocator, *side.placements);
+    REQUIRE(synced);
+    side.sync = Move(synced.Value());
+
+    auto opened = side.Open();
+    failing.armed = false;
+    REQUIRE(opened);
+    CHECK(opened.Value().failedPlacements == 1 && opened.Value().unkeptPlacements == 1);
+    CHECK(opened.Value().readOnly);
+    CHECK(side.placements->FailedCount(side.level) == 0);
+    CHECK(side.world->SyncLevelPlacements(side.level, LevelPlacementSyncPurpose::Save).Error() ==
+          ErrorCode::DependencyFailed);
+    Array<PlacementRow> rows(scene.env.allocator);
+    REQUIRE(ReadRows(*side.world, side.level, rows));
+    REQUIRE(rows.Size() == 1);
+    CHECK(rows[0].instance == SecondInstance);
 }
 
 // 빈 instanceGuid 둘과 같은 instanceGuid 둘(서로 다른 없는 prefab)은 모두 따로 보관된다 — 같은
