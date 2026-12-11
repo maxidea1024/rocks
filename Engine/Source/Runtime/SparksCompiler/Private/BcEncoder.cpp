@@ -2167,6 +2167,20 @@ void BytecodeEncoder::EncodeNew(const IrInstruction& i) noexcept {
         }
 
         ToWindow(rest.View(), span);
+        // 인자가 있으면 VM이 결과를 결과 bank 창 0번에 받아 A로 옮긴다(SparksVm 6.2절) — 창이 결과
+        // slot을 담아야 한다(인자가 모두 다른 bank여도).
+        if (!rest.IsEmpty()) {
+            const uint32 resultBank = BankOf(i.a);
+            const uint32 resultSlots = f.registers[TupleFirst(i.a)].slots;
+            if (registers_[resultBank] + resultSlots > MaxBankRegisters) {
+                TooLarge();
+                return;
+            }
+
+            window_[resultBank] =
+                resultSlots > window_[resultBank] ? resultSlots : window_[resultBank];
+        }
+
         Word(EncodeABC(Opcode::NewLit, Phys(i.a), 0, 0), span);
         Word(EncodeAx(Opcode::Extra, (literal & MaxBx) | (static_cast<uint32>(rest.Size()) << 16) |
                                          (BankOf(i.a) << 22)),

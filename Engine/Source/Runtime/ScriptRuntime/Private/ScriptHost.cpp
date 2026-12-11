@@ -366,7 +366,8 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
       structMembers_(allocator), images_(allocator), imageSlots_(allocator),
       imageChildren_(allocator), imageStrings_(allocator), imageBoxes_(allocator),
       eventBindings_(allocator), hostEvents_(allocator), literalProviders_(allocator),
-      languageFunctions_(allocator) {
+      languageFunctions_(allocator), locPatterns_(allocator), locKeys_(allocator),
+      locLiterals_(allocator) {
 }
 
 void ScriptHost::BindRegistry(ObjectRegistry* registry,

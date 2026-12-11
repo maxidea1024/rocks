@@ -21,7 +21,10 @@ enum class VmBufferKind : uint8 {
     Set,
     Struct,
     Result,
-    TagSet
+    TagSet,
+    // host 값 하나(불투명 64비트 — 엔진 Text, ScriptRuntime 23.2절 b-D5)를 담는다. VM은 내용을
+    // 모르고, 0 참조로 풀릴 때 VmExecution::SetHostValueRelease의 hook에 넘긴다.
+    Text
 };
 
 // 단일 버퍼의 원소 수·byte 상한이다(SparksVm 2.2절).
@@ -104,6 +107,12 @@ inline Span<const uint64> VmTagSetTags(const VmBuffer* buffer) noexcept {
     return buffer == nullptr ? Span<const uint64>()
                              : Span<const uint64>(reinterpret_cast<const uint64*>(buffer->Bytes()),
                                                   buffer->count);
+}
+
+// Text 버퍼의 host 값이다(null이면 0 — 빈 Text, ScriptRuntime 23.2절 b-D5). 전제: buffer가 null이
+// 아니면 kind가 Text다 — 호출자가 확인한다.
+inline uint64 VmTextValue(const VmBuffer* buffer) noexcept {
+    return buffer == nullptr ? 0 : reinterpret_cast<const uint64*>(buffer->Bytes())[0];
 }
 
 // 문자열 버퍼의 내용이다(null이면 빈 view). 버퍼가 살아 있는 동안 유효하다.

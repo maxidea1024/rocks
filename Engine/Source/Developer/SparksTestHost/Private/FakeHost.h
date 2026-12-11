@@ -17,7 +17,7 @@ namespace rocks::sparks::conformance::detail {
 // 묶음 하나(VmHostBinding::id = 번호)다.
 struct FakeBinding {
     explicit FakeBinding(Allocator& allocator) noexcept
-        : name(allocator), descriptor(allocator), resultType(allocator) {
+        : name(allocator), descriptor(allocator), resultType(allocator), arguments(allocator) {
     }
 
     BytecodeRefKind kind = BytecodeRefKind::NativeFunction;
@@ -30,6 +30,7 @@ struct FakeBinding {
     uint8 bank = 0;
     uint8 slots = 0;
     uint64 literal = 0; // 리터럴 값(이름 표 번호 + 1)
+    String arguments;   // `Loc` 리터럴의 이름 지정 인자 표(`이름=bank 글자 쓰임;…`)
     // Type·VirtualFunction·StructField(LC5d2): schema 타입(엔진) — 없으면 Sparks 타입이다.
     const BindingSchema* schema = nullptr;
     const SchemaType* schemaType = nullptr;
@@ -50,6 +51,12 @@ struct FakeObject {
     bool alive = true;
     bool held = false; // 멈추지 않은 유지 자원(held 타입 native 결과·로드 요청 — G1 장부)
     Array<FakeFieldValue> fields;
+};
+
+// 가짜 Text 값 하나다(ScriptRuntime 23.2절 b-D5 — host 값은 표 번호 + 1). 해제 hook이 live를 끈다.
+struct FakeText {
+    String text;
+    bool live = true;
 };
 
 class FakeHost final : public VmHost {
@@ -89,6 +96,14 @@ public:
     VmFaultKind CallNative(VmHostCall& call) noexcept override;
     VmFaultKind MakeLiteral(VmHostCall& call) noexcept override;
 
+    // Text 버퍼의 host 값 해제 hook이다(context는 FakeHost — VmExecution::SetHostValueRelease).
+    // 없는 값·이미 놓은 값은 ReleaseAnomalies에 센다.
+    static void ReleaseTextValue(void* context, uint64 value) noexcept;
+    // 아직 놓지 않은 가짜 Text 수다(사례 끝에 0이어야 한다).
+    uint32 LiveTexts() const noexcept;
+    // 살아 있는 가짜 Text value의 글자다. 없으면 false.
+    bool TextOf(uint64 value, StringView& out) const noexcept;
+
     // `.run`의 객체 인자 `#number`(타입 type)의 handle이다(없으면 만든다 — 번호는 처음 쓴 순서와
     // 무관하게 그 번호다). 실패(번호 0·할당)는 0.
     uint64 ObjectArgument(uint32 number, StringView type) noexcept;
@@ -124,6 +139,9 @@ private:
     // 타입 이름 type의 기반 타입 이름이다(없으면 빈 글자 — 첫 기반만).
     StringView BaseOf(StringView type) const noexcept;
     uint64 NewObject(StringView type) noexcept;
+    // `Loc` 리터럴(결과 Text)을 만든다: 원문의 `{이름}`을 인자 값으로 바꾼 가짜 Text다(plural 같은
+    // 서식은 바꾸지 않는다 — 해석은 엔진 현지화의 몫, 가짜는 값 전달만 보인다).
+    VmFaultKind MakeText(VmHostCall& call, const FakeBinding& binding) noexcept;
     // schema에서 type이 held 타입인지다(끝의 `?`는 뗀다).
     bool IsHeldType(StringView type) const noexcept;
     struct FakeLoad {
@@ -145,6 +163,7 @@ private:
     Array<FakeBinding> bindings_;
     Array<FakeObject> objects_; // 번호 n은 n − 1번
     Array<String> names_;       // 리터럴 이름 표
+    Array<FakeText> texts_;     // 가짜 Text(host 값 n은 n − 1번)
     Array<String> trace_;
     bool outOfMemory_ = false;
     Span<const VmLinkedModule* const> modules_;

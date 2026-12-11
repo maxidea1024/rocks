@@ -17,8 +17,14 @@ namespace rocks::ui::test {
 //   ...
 //   CHECK(warnings.UiWarnings() == 0);
 struct WarningCapture {
-    WarningCapture() noexcept : logs(logAllocator, Config()), installed(logs) {
-        started = logs.Start().IsOk() && logs.AddSink(sink).IsOk();
+    // 설치하기 전에 시작한다: 설치가 알리는 기록(설치 전에 버린 기록 수)이 시작 전 시스템에서
+    // 버려지지 않고 sink에 닿는다.
+    WarningCapture() noexcept
+        : logs(logAllocator, Config()), started(StartLogs(logs, sink)), installed(logs) {
+    }
+
+    static bool StartLogs(LogSystem& system, RuntimeLogSink& output) noexcept {
+        return system.Start().IsOk() && system.AddSink(output).IsOk();
     }
 
     static LogSystemConfig Config() noexcept {
@@ -28,7 +34,8 @@ struct WarningCapture {
         return config;
     }
 
-    // UI 범주(UiWidget·UiFramework)의 Warning 이상 기록 수다.
+    // UI 범주(UiWidget·UiFramework와 그 하위 범주, 예: UiWidget.ShadowBox)의 Warning 이상 기록
+    // 수다.
     uint32 UiWarnings() noexcept {
         (void)logs.Pump();
         return sink.ui;
@@ -40,6 +47,13 @@ struct WarningCapture {
         return sink.other;
     }
 
+    // category가 root 자신이거나 "root." 아래 하위 범주인가.
+    static bool IsUiCategory(StringView category, StringView root) noexcept {
+        return category.StartsWith(root, StringComparison::CaseSensitive) &&
+               (category.ByteCount() == root.ByteCount() ||
+                category.Data()[root.ByteCount()] == '.');
+    }
+
     class Sink final : public RuntimeLogSink {
     public:
         Result<void> Write(const LogEvent& event) noexcept override {
@@ -47,7 +61,8 @@ struct WarningCapture {
                 return Result<void>::Success();
             }
 
-            if (event.category == "UiWidget" || event.category == "UiFramework") {
+            if (IsUiCategory(event.category, "UiWidget") ||
+                IsUiCategory(event.category, "UiFramework")) {
                 ++ui;
             } else {
                 ++other;
@@ -63,8 +78,8 @@ struct WarningCapture {
     Sink sink;
     SystemAllocator logAllocator;
     LogSystem logs;
-    LogInstallScope installed;
     bool started = false;
+    LogInstallScope installed;
 };
 
 } // namespace rocks::ui::test
