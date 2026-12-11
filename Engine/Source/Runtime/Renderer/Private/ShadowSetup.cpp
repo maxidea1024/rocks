@@ -505,6 +505,13 @@ void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& lig
         return;
     }
 
+    // local view의 칸 7 x는 1 / 안쪽 해상도다(point 투과 표본 반경 — UE InvShadowmapResolution,
+    // Renderer 32.7절). cascade는 단 분할 칸이다.
+    if (!cascade) {
+        out[7] = shader::ShaderFloat4{
+            static_cast<float>(1.0 / math::Max(setup.innerResolution, 1u)), 0.0f, 0.0f, 0.0f};
+    }
+
     const Mat4d matrix = TranslatedWorldToShadowClip(setup, cameraLocation);
     for (int row = 0; row < 4; ++row) {
         out[row] = shader::ShaderFloat4{

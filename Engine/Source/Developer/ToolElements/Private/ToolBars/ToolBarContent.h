@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/SharedPtr.h>
+#include <Localization/Text.h>
 #include <ToolElements/ToolBars/ToolBarKind.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/ToolBarStyle.h>
@@ -17,7 +18,8 @@ class TextShaper;
 struct ToolBarContentArgs {
     ToolBarKind kind = ToolBarKind::Normal;
     VectorImageKey icon{};
-    StringView label{};
+    // 칸 글자다(묶인 레이블 — 비면 접는다).
+    Text label{};
     bool showLabel = true;
     // 아이콘 크기 덮어쓰기다(넘침 버튼 펼침 아이콘 16 — 비우면 스타일 iconSize).
     Optional<float> iconSize{};
@@ -31,6 +33,6 @@ Result<SharedPtr<Element>> MakeToolBarContent(Allocator& allocator,
 // 글자 보이기 규칙이다(UE 178–191·254–276행): 덮어쓰기가 있으면 그것, 스타일 showLabels가 거짓이면
 // 숨김, 그 밖에는 보임. 빈 글자는 늘 숨김.
 bool ResolveToolBarLabelVisibility(Optional<bool> override, const ToolBarStyle& style,
-                                   StringView label) noexcept;
+                                   const Text& label) noexcept;
 
 } // namespace rocks::ui

@@ -28,6 +28,8 @@ namespace {
 
 // 값 쓰기 Transaction 제목 앞말이다(UE FPropertyValueImpl "Edit {0}" — 29장 STD110).
 constexpr StringView InspectorEditTitlePrefix = "Edit ";
+// 객체 구획 행 쓰기 범위 이름 앞이다(UE FComponentTransformDetails "Set Location").
+constexpr StringView InspectorSetTitlePrefix = "Set ";
 
 // 벡터 모양 struct의 성분 수다(0이면 벡터가 아니다 — UE FMathStructCustomization 125 × 성분 수).
 uint32 VectorComponentCount(TypeId type) noexcept {
@@ -50,19 +52,25 @@ uint32 VectorComponentCount(TypeId type) noexcept {
     return 0;
 }
 
-// 행 값 칸 폭이다(UiToolkit 35.16절 — UE 값 위젯 종류의 GetDesiredWidth). 비면 격자 기본(배열 머리
-// 170, 그 밖 125 — UE 사용자 정의 행 기본)이다. hasEditor는 그 값 형식의 공장이 있는지다(공장 없는
-// struct는 값 없는 머리 — UE SPropertyEditor struct 0·130).
+// 행 값 칸 폭이다(UiToolkit 35.16·35.17절 — UE 값 위젯 종류의 GetDesiredWidth). 비면 격자 기본(배열
+// 머리 170, 그 밖 125 — UE 사용자 정의 행 기본)이다. hasEditor는 그 값 형식의 공장이 있는지다(공장
+// 없는 struct는 값 없는 머리 — UE SPropertyEditor struct 0·130).
 Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
                                                   bool hasEditor) noexcept {
     switch (node.kind) {
     case InspectorNodeKind::Key:
         return ui::PropertyGridTextValueWidth;
     case InspectorNodeKind::Instanced:
-        return ui::PropertyGridStructPickerValueWidth;
+        return ui::PropertyGridInstancedStructValueWidth;
+    case InspectorNodeKind::Optional:
+        // 빈(또는 대상마다 다른) Optional은 UE SPropertyEditorOptional의 170이다(35.17절 3).
+        if (node.shape.state != InspectorShapeState::Same || !node.shape.set) {
+            return ui::PropertyGridContainerValueWidth;
+        }
+
+        break;
     case InspectorNodeKind::Value:
     case InspectorNodeKind::Struct:
-    case InspectorNodeKind::Optional:
         break;
     default:
         return {};
@@ -86,9 +94,10 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
     case ValueKind::Utf8String:
     case ValueKind::Name:
     case ValueKind::Text:
-    case ValueKind::Guid:
     case ValueKind::Digest256:
         return ui::PropertyGridTextValueWidth;
+    case ValueKind::Guid:
+        return ui::PropertyGridGuidValueWidth;
     case ValueKind::Enum:
         return ui::PropertyGridComboValueWidth;
     case ValueKind::ClassReference:
@@ -99,7 +108,7 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
     case ValueKind::SoftObjectReference:
         return ui::PropertyGridAssetValueWidth;
     case ValueKind::InstancedStruct:
-        return ui::PropertyGridStructPickerValueWidth;
+        return ui::PropertyGridInstancedStructValueWidth;
     case ValueKind::Struct:
         break;
     default:
@@ -116,8 +125,18 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
     }
 
     // 사용자 struct 공장은 격자 기본 폭이다(공장이 폭을 고르는 것은 후속 — 35.16절).
-    return hasEditor ? Optional<ui::PropertyGridValueWidth>{}
-                     : Optional<ui::PropertyGridValueWidth>{ui::PropertyGridStructHeaderValueWidth};
+    if (hasEditor) {
+        return {};
+    }
+
+    // 배열·Map 원소인 struct는 UE SPropertyEditorArrayItem 130·500이다(35.17절 2 — Set 원소는 키
+    // 편집기라 머리 폭).
+    const bool setElement = node.field != nullptr && node.field->value.kind == ValueKind::Set;
+    if (node.element != InspectorNoElement && !setElement) {
+        return ui::PropertyGridArrayItemValueWidth;
+    }
+
+    return ui::PropertyGridStructHeaderValueWidth;
 }
 
 // 비어 있는 값 칸이다(struct 머리 — UE 구조체 머리 행은 값 칸이 비고 자식 행이 값이다).
@@ -155,9 +174,9 @@ ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexce
 } // namespace
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
-    : allocator_(allocator), warnedKinds_(allocator), targets_(allocator), table_(allocator),
-      warnedReads_(allocator), cells_(allocator), showChecks_(allocator), showSteps_(allocator),
-      showKeys_(allocator) {
+    : allocator_(allocator), warnedKinds_(allocator), targets_(allocator), groups_(allocator),
+      table_(allocator), warnedReads_(allocator), cells_(allocator), showChecks_(allocator),
+      showSteps_(allocator), showKeys_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
@@ -177,10 +196,13 @@ void InspectorSource::ClearTargets() noexcept {
     table_.Clear();
     targets_.Clear();
     base_.Reset();
+    // 표 마디가 묶음 스키마를 가리키므로 표 다음에 비운다.
+    groups_.Clear();
     document_ = nullptr;
     commands_ = nullptr;
     readRevision_ = 0;
     warnedReads_.Clear();
+    warnedDefaults_ = ErrorCode::None;
     cells_.Clear();
     showChecks_.Clear();
     showSteps_.Clear();
@@ -198,7 +220,25 @@ bool InspectorSource::HasMissingTargets() const noexcept {
         }
     }
 
+    // 구획 객체가 지워졌어도 다시 짓는다(DropMissingTargets → SetTargets가 배치를 다시 부른다).
+    for (const TargetGroup& group : groups_) {
+        for (const ObjectHandle object : group.objects) {
+            if (!document_->Contains(object)) {
+                return true;
+            }
+        }
+    }
+
     return false;
+}
+
+Span<const ObjectHandle> InspectorSource::TargetsOf(uint32 group) const noexcept {
+    return group == 0 || group > groups_.Size() ? targets_.View()
+                                                : groups_[group - 1].objects.View();
+}
+
+TypeId InspectorSource::GroupType(uint32 group) const noexcept {
+    return group == 0 || group > groups_.Size() ? BaseType() : groups_[group - 1].type.Id();
 }
 
 Result<void> InspectorSource::DropMissingTargets() noexcept {
@@ -235,6 +275,29 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
             allocator_, types, table_,
             InspectorQueries{
                 .count = &CountElements, .shape = &QueryShape, .shown = &QueryShown, .user = this});
+        // 클래스 배치(29장 ST6d 세부 2)를 짓기 전에 부른다. 배치 기록은 짓기 동안만 산다. 객체
+        // 구획은 묶음으로 확인한다(세부 3).
+        InspectorLayoutBuilder layout(allocator_, base_, targets_.View(), Registry(), Access());
+        Array<InspectorBuildSection> sections(allocator_);
+        Array<InspectorBuildSectionRow> sectionRows(allocator_);
+        if (layouts_ != nullptr) {
+            auto applied = layouts_->Apply(layout, types);
+            if (applied) {
+                applied = ResolveSections(layout, sections, sectionRows);
+            }
+
+            if (!applied) {
+                Log::Warning(LogInspector,
+                             "The Inspector could not apply the layouts of {Type} ({Error})",
+                             base_.Name(), ErrorCodeName(applied.Error()));
+                ClearTargets();
+                return applied;
+            }
+
+            builder.SetLayout(&layout);
+            builder.SetSections(sections.View());
+        }
+
         if (auto built = builder.Build(base_); !built) {
             Log::Warning(LogInspector, "The Inspector could not build the rows of {Type} ({Error})",
                          base_.Name(), ErrorCodeName(built.Error()));
@@ -246,6 +309,8 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
             Log::Warning(LogInspector, "The Inspector shows only the first {Count} rows of {Type}",
                          InspectorMaxNodes, base_.Name());
         }
+
+        MarkResettable();
     }
 
     ReadValues();
@@ -297,8 +362,7 @@ Result<void> InspectorSource::AcceptTargets(const InspectorTargets& targets) noe
             return pushed;
         }
 
-        // 기준 타입은 가장 깊은 공통 조상이다(UE SetBestBaseClass — 대상이 기준의 파생이 아니면
-        // 기준을 부모로 올린다).
+        // 기준 타입은 가장 깊은 공통 조상이다(UE SetBestBaseClass).
         if (!base_.IsValid()) {
             if (commonBase) {
                 base_ = Move(type.Value());
@@ -307,22 +371,12 @@ Result<void> InspectorSource::AcceptTargets(const InspectorTargets& targets) noe
             continue;
         }
 
-        while (!type.Value().IsA(base_.Id())) {
-            const TypeId parent = base_.Schema().baseType;
-            if (parent == TypeId{}) {
-                // 리플렉션 공통 조상이 없다(Object 직접 파생끼리) — 보일 필드가 없다.
-                base_.Reset();
-                commonBase = false;
-                break;
-            }
-
-            auto lease = registry.Types().Acquire(parent);
-            if (!lease) {
-                return Result<void>::Failure(lease.Error());
-            }
-
-            base_ = Move(lease.Value());
+        auto widened = WidenBase(base_, type.Value());
+        if (!widened) {
+            return Result<void>::Failure(widened.Error());
         }
+
+        commonBase = widened.Value();
     }
 
     if (limited) {
@@ -331,6 +385,27 @@ Result<void> InspectorSource::AcceptTargets(const InspectorTargets& targets) noe
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> InspectorSource::WidenBase(TypeLease& base, const TypeLease& type) const noexcept {
+    // type이 base의 파생이 아니면 base를 부모로 올린다(UE SetBestBaseClass).
+    while (!type.IsA(base.Id())) {
+        const TypeId parent = base.Schema().baseType;
+        if (parent == TypeId{}) {
+            // 리플렉션 공통 조상이 없다(Object 직접 파생끼리) — 보일 필드가 없다.
+            base.Reset();
+            return Result<bool>::Success(false);
+        }
+
+        auto lease = Registry().Types().Acquire(parent);
+        if (!lease) {
+            return Result<bool>::Failure(lease.Error());
+        }
+
+        base = Move(lease.Value());
+    }
+
+    return Result<bool>::Success(true);
 }
 
 void InspectorSource::ReadValues() noexcept {
@@ -380,6 +455,9 @@ void InspectorSource::ReadValues() noexcept {
     if (firstFailed != nullptr && !structureChanged_) {
         WarnReadFailure(*firstFailed, firstError, failed);
     }
+
+    // 기본값 다름이다(29장 ST6c2 세부 4).
+    ReadDefaults();
 }
 
 Result<InspectorValueState> InspectorSource::ReadNode(const InspectorNode& node,
@@ -390,9 +468,10 @@ Result<InspectorValueState> InspectorSource::ReadNode(const InspectorNode& node,
     FieldValue first(out.GetAllocator());
     FieldValue current(out.GetAllocator());
     InspectorValueState state = InspectorValueState::Single;
-    for (usize index = 0; index < targets_.Size(); ++index) {
+    const Span<const ObjectHandle> targets = TargetsOf(node);
+    for (usize index = 0; index < targets.Size(); ++index) {
         FieldValue& into = index == 0 ? first : current;
-        if (auto read = PathRead(registry, access, targets_[index], path, into); !read) {
+        if (auto read = PathRead(registry, access, targets[index], path, into); !read) {
             return Result<InspectorValueState>::Failure(read.Error());
         }
 
@@ -503,6 +582,16 @@ CommandHeader InspectorSource::Header(uint64 expectedRevision, uint64 transactio
 }
 
 Result<void> InspectorSource::EditTitle(const InspectorNode& node, String& out) const noexcept {
+    // 구획 행(과 그 성분 행)은 "Set {이름}"이다(UE "Set Location" — 29장 ST6d 세부 3).
+    auto section = SectionTitle(node, InspectorSetTitlePrefix, out);
+    if (!section) {
+        return Result<void>::Failure(section.Error());
+    }
+
+    if (section.Value()) {
+        return Result<void>::Success();
+    }
+
     if (auto assigned = out.TryAssign(InspectorEditTitlePrefix); !assigned) {
         return assigned;
     }
@@ -569,7 +658,7 @@ Result<CommandResult> InspectorSource::WriteField(uint64 key, const FieldValue& 
     }
 
     const CommandResult result =
-        commands_->SetProperty(Header(readRevision_, 0), targets_.View(),
+        commands_->SetProperty(Header(readRevision_, 0), TargetsOf(*node.Value()),
                                table_.PathOf(*node.Value()), value, nullptr, title.View());
     AfterCommand(*node.Value(), result, "edit");
     return Result<CommandResult>::Success(result);
@@ -590,8 +679,9 @@ Result<CommandResult> InspectorSource::BeginDrag(uint64 key) noexcept {
         return Result<CommandResult>::Failure(titled.Error());
     }
 
-    const CommandResult result = commands_->BeginInteractive(
-        Header(readRevision_, 0), targets_.View(), table_.PathOf(*node.Value()), title.View());
+    const CommandResult result =
+        commands_->BeginInteractive(Header(readRevision_, 0), TargetsOf(*node.Value()),
+                                    table_.PathOf(*node.Value()), title.View());
     if (result.IsSuccess()) {
         dragKey_ = key;
         dragTransaction_ = result.transactionId;
@@ -744,8 +834,8 @@ InspectorSource::WriteMembers(uint64 key, Span<const InspectorMemberValue> value
     uint64 revision = begun.revision;
     for (usize index = 0; index < members.Size(); ++index) {
         const CommandResult written = commands_->SetProperty(
-            Header(revision, transaction), targets_.View(), table_.PathOf(*members[index]),
-            *changed[index], nullptr, title.View());
+            Header(revision, transaction), TargetsOf(*members[index]),
+            table_.PathOf(*members[index]), *changed[index], nullptr, title.View());
         if (!written.IsSuccess()) {
             CancelMembers(*parent, transaction);
             AfterCommand(*members[index], written, "edit");
@@ -877,6 +967,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     out.toolTip = node->toolTip;
     out.valueText = node->valueText.View();
     out.undetermined = node->undetermined;
+    out.differsFromDefault = node->differs;
     // 편집 조건(29장 ST6c1 세부 4): 토글 행은 체크 상자가 자기 조건이고 행 활성은 부모 꺼짐만 본다
     // (꺼진 토글도 누를 수 있다 — 격자가 이름·값을 흐린다).
     const bool parentOff =

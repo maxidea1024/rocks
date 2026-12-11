@@ -66,15 +66,16 @@ ValueType InspectorSource::TypeOf(uint64 key) const noexcept {
     return node != nullptr ? node->value : ValueType{};
 }
 
-Result<void> InspectorSource::ReadElements(PropertyPath path, bool keyed, InspectorElements& out,
-                                           bool& same) const noexcept {
+Result<void> InspectorSource::ReadElements(uint32 group, PropertyPath path, bool keyed,
+                                           InspectorElements& out, bool& same) const noexcept {
     same = true;
     out.count = 0;
     out.wires.Clear();
     ObjectRegistry& registry = Registry();
     Array<FieldValue> keys(allocator_);
-    for (usize index = 0; index < targets_.Size(); ++index) {
-        auto read = PathCount(registry, Access(), targets_[index], path);
+    const Span<const ObjectHandle> targets = TargetsOf(group);
+    for (usize index = 0; index < targets.Size(); ++index) {
+        auto read = PathCount(registry, Access(), targets[index], path);
         if (!read) {
             return Result<void>::Failure(read.Error());
         }
@@ -91,7 +92,7 @@ Result<void> InspectorSource::ReadElements(PropertyPath path, bool keyed, Inspec
             continue;
         }
 
-        if (auto listed = PathReadKeys(registry, Access(), targets_[index], path, keys); !listed) {
+        if (auto listed = PathReadKeys(registry, Access(), targets[index], path, keys); !listed) {
             return listed;
         }
 
@@ -116,11 +117,11 @@ Result<void> InspectorSource::ReadElements(PropertyPath path, bool keyed, Inspec
     return Result<void>::Success();
 }
 
-bool InspectorSource::CountElements(void* user, PropertyPath path, bool keyed,
+bool InspectorSource::CountElements(void* user, uint32 group, PropertyPath path, bool keyed,
                                     InspectorElements& out) noexcept {
     const auto& source = *static_cast<const InspectorSource*>(user);
     bool same = true;
-    return source.ReadElements(path, keyed, out, same) && same;
+    return source.ReadElements(group, path, keyed, out, same) && same;
 }
 
 void InspectorSource::ReadContainer(InspectorNode& node) noexcept {
@@ -135,7 +136,7 @@ void InspectorSource::ReadContainer(InspectorNode& node) noexcept {
     const bool keyed = kind == ValueKind::Set || kind == ValueKind::Map;
     InspectorElements elements(allocator_);
     bool same = true;
-    auto read = ReadElements(table_.PathOf(node), keyed, elements, same);
+    auto read = ReadElements(node.group, table_.PathOf(node), keyed, elements, same);
     node.unreadable = !read;
     node.undetermined = read && !same;
     const bool known = read && same;
@@ -210,8 +211,8 @@ Result<CommandResult> InspectorSource::EditContainer(uint64 key, ContainerOp op)
     }
 
     // 명령은 표를 다시 짓지 않으므로(ReadValues는 바뀜만 표시한다) node는 이 호출 동안 유효하다.
-    const CommandResult result = commands_->EditContainer(Header(readRevision_, 0), targets_.View(),
-                                                          table_.PathOf(*node), op);
+    const CommandResult result = commands_->EditContainer(
+        Header(readRevision_, 0), TargetsOf(*node), table_.PathOf(*node), op);
     AfterCommand(*node, result, ContainerAction(op));
     return Result<CommandResult>::Success(result);
 }

@@ -1,13 +1,15 @@
 #pragma once
 
 #include <Core/Optional.h>
+#include <Localization/Loc.h>
 #include <UiCore/Styles/ComboButtonStyle.h>
 
 namespace rocks::ui {
 
 // 툴바 넘침 버튼 툴팁이다(UE SClippingHorizontalBox "Click to expand toolbar" — Docs/Design/
 // UiToolkit 32.2절).
-inline constexpr const char* ToolBarWrapButtonToolTip = "Click to expand toolbar";
+inline constexpr TextLiteral ToolBarWrapButtonToolTip =
+    Loc("UiCore.ToolBarWrapButton.ToolTip", "Click to expand toolbar");
 
 // 툴바 넘침 버튼 스타일이다(UE FWrapButtonStyle — ToolBarStyle.h 12–63행, 기본값 ToolBarStyle.cpp
 // 8–14행). 잘린 블록이 있을 때 툴바 끝에 보이는 콤보 버튼이고, 누르면 잘린 블록을 메뉴로 연다.

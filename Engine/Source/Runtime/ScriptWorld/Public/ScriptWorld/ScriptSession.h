@@ -6,10 +6,20 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/TypeKey.h>
 #include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptWorld/ActorPhysicsEvents.h>
 
 namespace rocks {
 
 class World;
+
+// World를 끝낼 때 session을 어떻게 하는지다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.1절 g1-D4 —
+// SL 9.1절 종료 경로). CloseSession은 VM session을 닫고 클래스 등록을 풀고 runtime을 소멸한다
+// (Tryout Stop·process 종료). Travel은 runtime·VM session·모듈·클래스 등록을 남기고 다음
+// BindWorld가 그 World의 Registry에 다시 묶는다.
+enum class ScriptWorldEnd : uint8 {
+    CloseSession,
+    Travel
+};
 
 // 소유 계층(게임·Tryout session)의 Sparks 묶음이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절
 // EI3b1c): 더한 bytecode 모듈 목록과, World 하나에 묶였을 때 그 World Registry의 ScriptRuntime을
@@ -66,7 +76,20 @@ public:
     // 실패(모두 원인 로그 — 상태는 그대로라 다시 부를 수 있다): 묶인 World가 아님 InvalidArgument,
     // World가 Destroyed가 아님(Shutdown 전·중간 실패 — Registry가 열려 있다) WrongContext, 등록
     // 해제 Busy.
-    Result<void> EndWorld(World& world) noexcept;
+    //
+    // end가 Travel이면(g1-D4) runtime의 ReleaseWorld로 묶음만 풀고(남은 instance는 같은 Error 로그)
+    // World 콜백을 푼다. runtime·모듈·클래스 등록·VM session은 남고 다음 BindWorld가 다시 묶는다.
+    //   (void)old.Shutdown();
+    //   (void)session.EndWorld(old, ScriptWorldEnd::Travel);
+    //   old.Reset();                                       // 새 World desc의 창이 같은 session
+    //   (void)next->Initialize();                          // 서비스가 BindWorld(다시 묶음)
+    Result<void> EndWorld(World& world, ScriptWorldEnd end = ScriptWorldEnd::CloseSession) noexcept;
+
+    // 묶이지 않은 session을 닫는다(g1-D4 — travel 뒤 끝나는 게임 session, process 종료): VM session
+    // 닫기 → 클래스 해제 → runtime 소멸. runtime이 없으면 할 일이 없다. 실패(원인 로그 — 상태는
+    // 그대로라 다시 부를 수 있다): 묶인 World가 있음 InvalidArgument, 수명 진입 안 WrongContext,
+    // 등록 해제 Busy.
+    Result<void> Close() noexcept;
 
     // 묶인 runtime이다(묶이지 않았으면 nullptr).
     ScriptRuntime* Runtime() noexcept {
@@ -81,6 +104,12 @@ public:
     // 더한 모듈 수다.
     usize ModuleCount() const noexcept {
         return modules_.Size();
+    }
+
+    // hook 종류에 대응하는 엔진 Actor 물리 이벤트의 host 정의 번호다(15-EI3f 19.14절 f3e-D5 —
+    // BindWorld가 정의한다, ScriptRuntime::EmitHostEvent에 넘긴다). 묶이지 않았으면 의미가 없다.
+    uint32 ActorPhysicsEvent(ScriptPhysicsHook hook) const noexcept {
+        return actorEvents_[static_cast<uint32>(hook)];
     }
 
     // BindWorld가 runtime에 두는 World 관찰자다(user는 묶인 World). ScriptWorldSubsystem이 관찰자를
@@ -103,11 +132,22 @@ private:
     static ObjectHandle QueryOwningActor(void* user, ObjectHandle object) noexcept;
     // runtime에 module을 링크하고 클래스를 등록한다.
     Result<void> Register(const sparks::BytecodeModule& module, StringBuilderBase& reason) noexcept;
+    // travel 뒤 남은 runtime을 world에 다시 묶고 아직 등록하지 않은 모듈을 등록한다(g1-D4·D5).
+    Result<void> Rebind(World& world, StringBuilderBase& reason) noexcept;
+    // runtime의 World 콜백(진입 경계·파괴 대기·수명 묶음·Start·Tick 관찰자)을 world로 두거나 푼다.
+    void SetWorldCallbacks(World* world) noexcept;
 
     Allocator* allocator_;
     Array<const sparks::BytecodeModule*> modules_;
+    // Actor 물리 이벤트 넷을 runtime에 정의한다(모듈 등록 전 — f3e-D5).
+    Result<void> DefineActorEvents() noexcept;
+
     UniquePtr<ScriptRuntime> runtime_;
     World* world_ = nullptr;
+    // runtime에 등록한 모듈 수다(modules_ 앞부분 — g1-D5: 묶이지 않은 동안 더한 모듈은 다음
+    // BindWorld가 등록한다).
+    usize registered_ = 0;
+    uint32 actorEvents_[actor_physics_events::Count] = {};
 };
 
 } // namespace rocks

@@ -76,13 +76,19 @@ struct LevelOpenResult {
     uint32 skippedObjects = 0;
     uint32 droppedEntries = 0;
     uint32 failedActors = 0;
-    // 펼치지 못한 배치 기록 원소 수다(LevelAdoption::failedPlacements — Prefab 14.7절).
+    // 펼치지 못한 배치 기록 원소 수다(LevelAdoption::failedPlacements — Prefab 14.7절). 혼자서는
+    // 읽기 전용 판정에 들지 않는다(저장이 원소를 그대로 둔다 — Prefab 16.6a절, Warning 로그).
     uint32 failedPlacements = 0;
     // 되살리지 못해 null로 둔 펼친 노드 참조 행 수다(LevelAdoption::orphanedReferences — Prefab
-    // 14.8절). 읽기 전용 판정에 들지 않는다(대상이 없어진 참조는 null이 된다).
+    // 14.8절). 혼자서는 읽기 전용 판정에 들지 않는다(대상이 없어진 참조는 null이 된다).
     uint32 orphanedReferences = 0;
-    // 패키지를 읽기 전용으로 두었는지다(새 스키마이거나 skippedObjects·droppedEntries·failedActors·
-    // failedPlacements 가운데 하나가 0이 아님 — orphanedReferences는 들지 않는다).
+    // sync가 묶인 배치 hook이 통째로 실패해 보관을 장담할 수 없는 원소 수다(World::
+    // GetUnkeptLevelPlacements — Prefab 16.6a절). 0이 아니면 저장 sync가 거부되므로 읽기 전용이다.
+    uint32 unkeptPlacements = 0;
+    // 패키지를 읽기 전용으로 두었는지다: 새 스키마이거나
+    // skippedObjects·droppedEntries·failedActors· unkeptPlacements 가운데 하나가 0이 아니거나,
+    // failedPlacements와 orphanedReferences가 함께 0이 아니다(고아가 펼치지 못한 배치의 노드를
+    // 가리켰을 수 있다 — Prefab 16.6a절).
     bool readOnly = false;
 };
 

@@ -125,8 +125,6 @@ private:
     void RetryOnNextTick(const char* when, ErrorCode error) noexcept;
     // 실행 중 갱신이 실패했을 때(색인·대기·commit) Warning 뒤 다음 Tick 전체 다시 짓기를 건다.
     void RequestFullRebuild(const char* reason, ErrorCode error) noexcept;
-    // 색인을 비우고 components(handle 순)로 다시 채운다(표지도 다시 맞춘다). 영역·대기를 비운다.
-    Result<void> FillIndex(Span<const ObjectHandle> components) noexcept;
     // 쌓인 dirty 영역을 agent마다 대기 tile로 바꾼다.
     void QueueDirtyTiles() noexcept;
     // agent마다 대기 tile을 앞에서 몇 개 다시 지어 commit한다.
@@ -144,11 +142,13 @@ private:
     uint64 tileRebuildCount_ = 0;
     NavRuntimeGeneration runtimeGeneration_ = NavRuntimeGeneration::Static;
     bool skipHeightCheck_ = false;
-    // Static에서 바뀜을 버린 것을 알렸다(처음 한 번 Info).
-    bool staticNoticeLogged_ = false;
+    // Static·DynamicModifiersOnly가 따라가지 않는 바뀜을 버린 것을 알렸다(처음 한 번 Info).
+    bool ignoredChangeLogged_ = false;
     bool built_ = false;
     // 다음 Tick에 전체를 다시 짓는다(빌드 실패 재시도·경계 바뀜·갱신 실패).
     bool fullRebuildRequested_ = false;
+    // 메모리 부족 재시도 중이다(Warning은 재시도에 들어갈 때 한 번).
+    bool buildRetrying_ = false;
     bool warnedUnknownName_ = false;
     bool warnedUnknownSize_ = false;
 };

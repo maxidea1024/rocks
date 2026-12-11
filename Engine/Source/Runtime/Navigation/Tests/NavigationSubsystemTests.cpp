@@ -10,6 +10,7 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -311,12 +312,14 @@ public:
     uint32 mismatches = 0;
 };
 
-// Static이 바뀜을 버린 Info 수다.
-class StaticNoticeCounter final : public RuntimeLogSink {
+// 따라가지 않는 바뀜을 버린 Info 수다(needle은 갱신 방식 문구).
+class IgnoredChangeCounter final : public RuntimeLogSink {
 public:
+    explicit IgnoredChangeCounter(const char* needle) noexcept : needle_(needle) {
+    }
+
     Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.level == LogLevel::Info &&
-            Contains(event.message, "runtimeGeneration is Static")) {
+        if (event.level == LogLevel::Info && Contains(event.message, needle_)) {
             ++notices;
         }
 
@@ -324,6 +327,9 @@ public:
     }
 
     uint32 notices = 0;
+
+private:
+    const char* needle_;
 };
 
 struct AgentNames {
@@ -799,7 +805,7 @@ bool SetWalkerBlock(World& world, ObjectHandle box, CollisionResponse response) 
 TEST(NavSubsystem_StaticIgnoresChanges) {
     // 기본 Static(2.5절): Game World는 BeginPlay에 한 번 짓고 바뀜을 따라가지 않는다. 빌드 뒤 버린
     // 바뀜은 처음 한 번 Info다.
-    StaticNoticeCounter counter;
+    IgnoredChangeCounter counter("runtimeGeneration is Static");
     SystemAllocator logAllocator;
     LogSystemConfig logConfig;
     logConfig.mode = LogMode::Manual;
@@ -1033,6 +1039,15 @@ TEST(NavSubsystem_ObstacleMoveRebuildsOnTick) {
 
 TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
     // DynamicModifiersOnly(2.5절): 형상 바뀜은 짓지 않고 장애물·modifier volume 바뀜만 짓는다.
+    // 버린 형상 바뀜은 처음 한 번 Info다(NV4a3a 재확인 L2).
+    IgnoredChangeCounter counter("runtimeGeneration is DynamicModifiersOnly");
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
     SubsystemFixture fixture{StringView(ModifiersOnlyLayer)};
     REQUIRE(fixture.registered);
     REQUIRE(fixture.synced);
@@ -1056,6 +1071,8 @@ TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
     CHECK(navigation->PendingTileCount() == 0u);
     CHECK(!IsTracked(world, bridge));
     CHECK(!Crosses(*navigation));
+    (void)logs.Pump();
+    CHECK(counter.notices == 1u);
     TileRebuilds rebuilds;
     REQUIRE(world.With<BoxComponent>(
         box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(true); }));
@@ -1072,6 +1089,103 @@ TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
     CHECK(rebuilds.Advanced(*navigation));
     CHECK(navigation->BuildCount() == 1u);
     CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) != static_cast<int>(NavAreaObstacle));
+
+    // 형상은 전체 빌드 때 것으로 고정된다(4.10절 NV4a3a 리뷰 M2 — UE game-static navmesh): 장애물을
+    // 다리 위로 옮겨 다리 tile을 다시 지어도 넓힌 다리는 들어오지 않는다.
+    REQUIRE(world.With<BoxComponent>(
+        box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(true); }));
+    REQUIRE(MoveBox(world, box, Vec3d(0.0, 0.0, 50.0)));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(rebuilds.Advanced(*navigation));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(!Crosses(*navigation));
+    CHECK(
+        !navigation->AgentNavMesh(0).ProjectPoint(Vec3d(-120.0, 90.0, 0.0), Vec3d(5.0, 5.0, 50.0)));
+    (void)logs.Pump();
+    CHECK(counter.notices == 1u);
+}
+
+TEST(NavSubsystem_RotatedMoveMatchesFull) {
+    // 색인 상자는 navigation 입력(충돌 형상) 범위이고, 이동은 그 컴포넌트 공간 상자를 새
+    // transform으로 옮긴다(다시 모으지 않는다 — 4.10절 NV4a3a 리뷰 M1). 긴 벽을 돌리며 옮겨도 옛·새
+    // 자리가 닿는 tile을 모두 다시 지어 전체 빌드와 같다.
+    const Vec3d longHalf(2000.0, 150.0, 50.0);
+    constexpr double TurnYaw = 30.0;
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(
+        !fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ))
+             .IsNull());
+    const ObjectHandle wall = fixture.AddBox(Vec3d(0.0, -1000.0, 50.0), longHalf);
+    REQUIRE(!wall.IsNull());
+    REQUIRE(world.SpawnActor<NavMeshBoundsVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), WideVolumeScale))));
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    auto turned = world.With<BoxComponent>(wall, [&](BoxComponent& value) noexcept {
+        return value
+            .SetRelativeTransform(Transform(Rotator<double>(0.0, TurnYaw, 0.0).ToQuaternion(),
+                                            Vec3d(0.0, 1000.0, 50.0), Vec3d::One()))
+            .IsOk();
+    });
+    REQUIRE(turned);
+    REQUIRE(turned.Value());
+    uint64 ticks = 0;
+    do {
+        REQUIRE(world.Tick(1.0 / 60.0));
+        ++ticks;
+    } while (navigation->PendingTileCount() > 0u && ticks < 64u);
+
+    CHECK(navigation->PendingTileCount() == 0u);
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(MatchesFullBuild(world, *navigation));
+}
+
+TEST(NavSubsystem_RedirtyKeepsPendingTiles) {
+    // 대기 중인 tile이 다시 바뀌면 자리를 지키고 한 번만 남는다. 이미 다시 지은 tile만 뒤에 다시
+    // 선다(4.10절 NV4a3a 리뷰 L3).
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle floor =
+        fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ));
+    REQUIRE(!floor.IsNull());
+    REQUIRE(world.SpawnActor<NavMeshBoundsVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), WideVolumeScale))));
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    auto resize = [&](double half) noexcept {
+        return world.With<BoxComponent>(floor, [&](BoxComponent& box) noexcept {
+            return box.SetBoxExtent(Vec3d(half, half, SlabHalfZ)).IsOk();
+        });
+    };
+
+    REQUIRE(resize(WideFloorHalf * 0.5));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    const usize total =
+        static_cast<usize>(navigation->TileRebuildCount()) + navigation->PendingTileCount();
+    REQUIRE(total > 2u * MaxTileRebuildsPerTick);
+
+    // 되돌리면 같은 tile 집합이 바뀐다: 대기 중 것은 그대로, 지은 8개만 다시 선다.
+    REQUIRE(resize(WideFloorHalf));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->TileRebuildCount() == 2u * MaxTileRebuildsPerTick);
+    CHECK(navigation->PendingTileCount() == total - MaxTileRebuildsPerTick);
+    uint64 ticks = 0;
+    while (navigation->PendingTileCount() > 0u && ticks < total) {
+        REQUIRE(world.Tick(1.0 / 60.0));
+        ++ticks;
+    }
+
+    CHECK(navigation->PendingTileCount() == 0u);
+    CHECK(MatchesFullBuild(world, *navigation));
 }
 
 TEST(NavSubsystem_TileRebuildsPerTickLimit) {

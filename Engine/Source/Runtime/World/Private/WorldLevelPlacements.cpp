@@ -76,13 +76,31 @@ Result<void> World::CheckPlacementLevel(ObjectHandle level) const noexcept {
     return Result<void>::Success();
 }
 
+Result<uint32> World::GetUnkeptLevelPlacements(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<uint32>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<uint32>::Success(record->unkeptPlacements);
+}
+
 Result<void> World::SetLevelPlacements(ObjectHandle level,
                                        Array<InstancedStruct<>>&& placements) noexcept {
     if (placementHookDepth_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    return AssignLevelPlacements(level, Move(placements));
+    if (auto assigned = AssignLevelPlacements(level, Move(placements)); !assigned) {
+        return assigned;
+    }
+
+    // 호출자가 기록을 통째로 정했다 — 보관 못 한 표지는 더 뜻이 없다.
+    if (LevelRecord* record = FindLevelRecord(level); record != nullptr) {
+        record->unkeptPlacements = 0;
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> World::AssignLevelPlacements(ObjectHandle level,
@@ -202,6 +220,11 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
     }
 
     if (types.IsEmpty()) {
+        // 펼칠 원소가 없다 — 보관 못 한 표지도 없다(마지막 펼치기의 결과로 덮는다).
+        if (LevelRecord* record = FindLevelRecord(level); record != nullptr) {
+            record->unkeptPlacements = 0;
+        }
+
         return Result<uint32>::Success(0);
     }
 
@@ -213,6 +236,9 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
 
     LogContextScope context("World", Name());
     usize failed = 0;
+    // sync가 묶인 타입의 hook이 통째로 실패한 원소 수다(LevelPlacementHooks::sync 계약 — 어느
+    // 원소를 보관했는지 알 수 없어 Save 목적 sync를 거부한다).
+    usize unkept = 0;
     {
         // 표는 hook 동안 바뀌지 않는다(Bind·Unbind가 Busy).
         level_placements::HookDepthScope depth(placementHookDepth_);
@@ -236,6 +262,7 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
                              "{Count} placements of type {Type} are not expanded ({Error})",
                              level.slot, elements.Size(), entry.type, alive.Error());
                 failed += elements.Size();
+                unkept += entry.hooks.sync != nullptr ? elements.Size() : 0;
                 continue;
             }
 
@@ -246,6 +273,7 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
                            "({Count} placements): {Error}",
                            level.slot, entry.type, elements.Size(), spawned.Error());
                 failed += elements.Size();
+                unkept += entry.hooks.sync != nullptr ? elements.Size() : 0;
                 continue;
             }
 
@@ -255,11 +283,17 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
                            "{Count} placements; counting all as failed",
                            entry.type, spawned.Value(), elements.Size());
                 failed += elements.Size();
+                unkept += entry.hooks.sync != nullptr ? elements.Size() : 0;
                 continue;
             }
 
             failed += spawned.Value();
         }
+    }
+
+    // 마지막 펼치기의 결과로 덮는다(Level이 hook 동안 사라졌으면 기록도 없다).
+    if (LevelRecord* record = FindLevelRecord(level); record != nullptr) {
+        record->unkeptPlacements = static_cast<uint32>(unkept);
     }
 
     // 묶인 hook이 없는 타입(빈 원소 포함)은 타입마다 경고 하나로 알리고 실패로 센다.
@@ -312,6 +346,19 @@ Result<void> World::SyncLevelPlacements(ObjectHandle level,
 
     if (!anySync) {
         return Result<void>::Success();
+    }
+
+    // sync가 묶인 hook이 통째로 실패한 Level은 어느 원소가 보관됐는지 몰라 저장하지 않는다.
+    if (purpose == LevelPlacementSyncPurpose::Save) {
+        const LevelRecord* record = FindLevelRecord(level);
+        if (record != nullptr && record->unkeptPlacements != 0) {
+            LogContextScope context("World", Name());
+            Log::Error(LogWorld,
+                       "Level slot {Level} has {Count} placements whose spawn hook failed as a "
+                       "whole; refusing to sync them for save",
+                       level.slot, record->unkeptPlacements);
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
     }
 
     // 결과 타입 순서(TypeId 순): 지금 원소의 타입과 sync가 묶인 타입.

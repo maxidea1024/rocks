@@ -399,6 +399,43 @@ TEST(ScriptSession_EngineEventConnectionsAndDelivery) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// World 끝의 엔진 객체 상태 버리기(16장 20.1절 g1-D2 — travel): 연결은 통지와 함께 지우고 inbox의
+// 문자열 항목도 놓으며 붙은 instance는 0이다. session은 열려 있어 다시 붙이면 연결·전달이 된다.
+TEST(ScriptSession_ReleaseWorldStateKeepsSession) {
+    SystemAllocator allocator;
+    {
+        Scene scene(allocator);
+        REQUIRE(scene.Build(allocator));
+        auto a = scene.Spawn(WatcherA);
+        REQUIRE(a);
+        auto b = scene.Spawn(WatcherB);
+        REQUIRE(b);
+        CHECK(scene.host.connects == 6);
+        REQUIRE(scene.PostLabel("left"));
+        REQUIRE(scene.Post(ScoredKey, 3));
+        CHECK(scene.session.InboxCount() == 2);
+
+        REQUIRE(scene.session.ReleaseWorldState());
+        CHECK(scene.session.AttachedCount() == 0);
+        CHECK(scene.session.InboxCount() == 0);
+        CHECK(scene.host.disconnects == 6);
+        CHECK(scene.host.connects == scene.host.disconnects);
+        CHECK(!scene.session.HasListeners(Publisher));
+
+        // 다시 붙이면 연결 통지가 다시 오고 발행이 전달된다.
+        auto again = scene.Spawn(WatcherA);
+        REQUIRE(again);
+        CHECK(scene.host.connects == 9);
+        REQUIRE(scene.Post(ScoredKey, 5));
+        REQUIRE(scene.session.OpenPhase());
+        CHECK(scene.Scalar(again.Value(), "Total") == 5);
+        REQUIRE(scene.session.CloseSession());
+        CHECK(scene.host.connects == scene.host.disconnects);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 통지의 할당 실패는 Enable(연결)의 실패이고 연결도 통지 짝도 남지 않는다.
 TEST(ScriptSession_EngineEventConnectFailure) {
     SystemAllocator allocator;

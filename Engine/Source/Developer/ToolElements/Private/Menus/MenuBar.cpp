@@ -13,6 +13,13 @@ constexpr uint64 MenuAcceleratorDomain = 0x4D454E5542415221ull;
 constexpr uint64 FocusMenuBarIndex = 0;
 // 넘침 버튼 글자다(UE 툴바 넘침 표시처럼 오른쪽 겹화살괄호 — 번역하지 않는 기호).
 constexpr TextLiteral OverflowLabel = Invariant("\xC2\xBB");
+// 막대 가속키 명령의 이름·설명이다(단축키 표에 보인다).
+constexpr TextLiteral FocusMenuBarLabel =
+    Loc("ToolElements.MenuBar.FocusMenuBar", "Focus Menu Bar");
+constexpr TextLiteral FocusMenuBarDescription =
+    Loc("ToolElements.MenuBar.FocusMenuBarToolTip", "Moves keyboard focus to the menu bar");
+constexpr TextLiteral OpenMenuDescription =
+    Loc("ToolElements.MenuBar.OpenMenuToolTip", "Opens this menu");
 
 } // namespace
 
@@ -492,9 +499,8 @@ Result<void> MenuBar::RegisterAccelerators() noexcept {
 
     // F10은 막대 초점을 켜고 끈다(Windows 메뉴 막대 규칙).
     const Guid focusId{MenuAcceleratorDomain, FocusMenuBarIndex};
-    auto added =
-        acceleratorSet_.Add(focusId, "Focus Menu Bar", "Moves keyboard focus to the menu bar",
-                            {.primary = {.key = input::Key::F10}, .secondary = {}});
+    auto added = acceleratorSet_.Add(focusId, FocusMenuBarLabel, FocusMenuBarDescription,
+                                     {.primary = {.key = input::Key::F10}, .secondary = {}});
     if (added) {
         added = list.Value()->Map(focusId, {.execute = Delegate<void()>::CreateLambda(
                                                 [this]() noexcept { ToggleMenuMode(); })});
@@ -516,7 +522,7 @@ Result<void> MenuBar::RegisterAccelerators() noexcept {
 
         const Guid id{MenuAcceleratorDomain, i + 1};
         added =
-            acceleratorSet_.Add(id, label, "Opens this menu",
+            acceleratorSet_.Add(id, labels_[i], OpenMenuDescription,
                                 {.primary = {.key = key.Value(), .alt = true}, .secondary = {}});
         if (added) {
             added = list.Value()->Map(id, {.execute = Delegate<void()>::CreateLambda(

@@ -1123,6 +1123,189 @@ TEST(ObjectRecord_TransientEventAndExcludedFields) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 객체 노드 기준 시험이 부품 count를 읽고 쓴다.
+int32 PartCount(OwnerFixture& fixture, ObjectHandle part) noexcept {
+    auto view = fixture.registry.Resolve<SubobjectPart>(fixture.registry.OwnerAccess(), part);
+    return view ? view.Value().Get().Value()->count : -1;
+}
+
+bool SetPartCount(OwnerFixture& fixture, ObjectHandle part, int32 count) noexcept {
+    auto view =
+        fixture.registry.ResolveForWrite<SubobjectPart>(fixture.registry.OwnerAccess(), part);
+    if (!view) {
+        return false;
+    }
+
+    view.Value().Get().Value()->count = count;
+    return true;
+}
+
+bool HasChanged(Span<const PropertyPathBuffer> changed, Guid field) noexcept {
+    for (const PropertyPathBuffer& path : changed) {
+        if (path.count == 1 && path.steps[0].fieldId == field) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 객체 노드 기준(Docs/Design/RocksStrata 29장 ST6c2 세부 2): 선언 subobject는 소유 클래스 표의 그
+// 항목 레코드, 실행 중 만든 부품·소유 객체는 구체 클래스 레코드다.
+TEST(ObjectBaseline_DeclaredSubobjectUsesOwnerEntry) {
+    SystemAllocator allocator;
+    {
+        OwnerFixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        REQUIRE(fixture.MakeOwner());
+        const ObjectAccessContext access = fixture.registry.OwnerAccess();
+        const ObjectHandle body = fixture.declared[0];
+        String name(allocator);
+        REQUIRE(fixture.registry.GetName(access, body, name));
+        REQUIRE(name.View() == "body");
+
+        auto owner = fixture.types.Acquire(TypeIdOf<SubobjectOwner>());
+        auto part = fixture.types.Acquire(TypeIdOf<SubobjectPart>());
+        REQUIRE(owner && part);
+        auto entries = AcquireSubobjectDefaults(owner.Value(), allocator);
+        REQUIRE(entries);
+
+        auto declared = AcquireObjectBaseline(fixture.registry, access, body,
+                                              ClassDefaultsConfiguration::Editor, allocator);
+        REQUIRE(declared);
+        CHECK(declared.Value().baseline.present);
+        CHECK(declared.Value().baseline.record.Data() ==
+              entries.Value()[0].Record(ClassDefaultsConfiguration::Editor).Data());
+
+        auto partDefaults = AcquireClassDefaults(part.Value(), allocator);
+        REQUIRE(partDefaults);
+        auto extra = AcquireObjectBaseline(fixture.registry, access, fixture.extra,
+                                           ClassDefaultsConfiguration::Editor, allocator);
+        REQUIRE(extra);
+        CHECK(extra.Value().baseline.present);
+        CHECK(extra.Value().baseline.record.Data() ==
+              partDefaults.Value()->Record(ClassDefaultsConfiguration::Editor).Data());
+
+        auto ownerDefaults = AcquireClassDefaults(owner.Value(), allocator);
+        REQUIRE(ownerDefaults);
+        auto self = AcquireObjectBaseline(fixture.registry, access, fixture.owner.Handle(),
+                                          ClassDefaultsConfiguration::Editor, allocator);
+        REQUIRE(self);
+        CHECK(self.Value().baseline.record.Data() ==
+              ownerDefaults.Value()->Record(ClassDefaultsConfiguration::Editor).Data());
+
+        auto stale = AcquireObjectBaseline(fixture.registry, access, ObjectHandle{},
+                                           ClassDefaultsConfiguration::Editor, allocator);
+        CHECK(!stale);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 노드 기준 다름: 선언 body의 count 1(소유 클래스 덮기)은 노드 기준으로 같고 클래스 기준으로는
+// 다르다. 바꾸면 노드 기준으로도 다르다. ChangedFieldsTouch는 덮음·아래 멤버·다른 필드를 가른다.
+TEST(ObjectBaseline_ChangedFieldsAndTouch) {
+    SystemAllocator allocator;
+    {
+        OwnerFixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        REQUIRE(fixture.MakeOwner());
+        const ObjectAccessContext access = fixture.registry.OwnerAccess();
+        const ObjectHandle body = fixture.declared[0];
+        const Guid count = SchemaField(TypeOf<SubobjectPart>(), "count").id;
+        REQUIRE(PartCount(fixture, body) == 1);
+
+        auto baseline = AcquireObjectBaseline(fixture.registry, access, body,
+                                              ClassDefaultsConfiguration::Editor, allocator);
+        REQUIRE(baseline);
+        Array<PropertyPathBuffer> changed(allocator);
+        REQUIRE(FindChangedFields(fixture.registry, access, body, baseline.Value().baseline,
+                                  allocator, changed));
+        CHECK(!HasChanged(changed.View(), count));
+        REQUIRE(FindChangedFields(fixture.registry, access, body, allocator, changed));
+        CHECK(HasChanged(changed.View(), count));
+
+        REQUIRE(SetPartCount(fixture, body, 5));
+        REQUIRE(FindChangedFields(fixture.registry, access, body, baseline.Value().baseline,
+                                  allocator, changed));
+        CHECK(HasChanged(changed.View(), count));
+
+        const NodeBaseline absent{};
+        auto unsupported =
+            FindChangedFields(fixture.registry, access, body, absent, allocator, changed);
+        REQUIRE(!unsupported);
+        CHECK(unsupported.Error() == ErrorCode::Unsupported);
+    }
+
+    const Guid first{0x544f554348000001ull, 1};
+    const Guid member{0x544f554348000002ull, 2};
+    const Guid other{0x544f554348000003ull, 3};
+    PropertyPathBuffer whole;
+    whole.steps[0] = PathStep{first};
+    whole.count = 1;
+    PropertyPathBuffer leaf;
+    leaf.steps[0] = PathStep{first};
+    leaf.steps[1] = PathStep{member};
+    leaf.count = 2;
+    const PropertyPathBuffer covers[] = {whole};
+    const PropertyPathBuffer below[] = {leaf};
+    const PathStep top[] = {{first}};
+    const PathStep nested[] = {{first}, {member}};
+    const PathStep element[] = {{first, 2, PathSelector::Index}, {member}};
+    const PathStep elsewhere[] = {{other}};
+    CHECK(ChangedFieldsTouch(covers, PropertyPath{top}));
+    CHECK(ChangedFieldsTouch(covers, PropertyPath{nested}));
+    CHECK(ChangedFieldsTouch(covers, PropertyPath{element}));
+    CHECK(ChangedFieldsTouch(below, PropertyPath{top}));
+    CHECK(!ChangedFieldsTouch(covers, PropertyPath{elsewhere}));
+    CHECK(!ChangedFieldsTouch(covers, PropertyPath{}));
+    CHECK(!ChangedFieldsTouch({}, PropertyPath{top}));
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+// 노드 기준 되돌리기 편집: body는 소유 클래스 덮기 값(1), 실행 중 만든 부품은 클래스 값(0)으로
+// 되돌리고 이미 기준과 같은 plain은 쓰지 않는다. 선택자 있는 단계·빈 대상은 InvalidArgument다.
+TEST(ObjectBaseline_EditRevertToNodeBaseline) {
+    SystemAllocator allocator;
+    {
+        OwnerFixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        REQUIRE(fixture.MakeOwner());
+        const ObjectAccessContext access = fixture.registry.OwnerAccess();
+        const ObjectHandle body = fixture.declared[0];
+        const ObjectHandle plain = fixture.declared[2];
+        const Guid count = SchemaField(TypeOf<SubobjectPart>(), "count").id;
+        REQUIRE(SetPartCount(fixture, body, 5));
+        REQUIRE(SetPartCount(fixture, fixture.extra, 7));
+        REQUIRE(PartCount(fixture, plain) == 0);
+
+        const ObjectHandle targets[] = {body, fixture.extra, plain};
+        const PathStep steps[] = {{count}};
+        auto reverted = EditRevertToNodeBaseline(fixture.registry, access, targets,
+                                                 PropertyPath{steps}, allocator, EditOrigin::User);
+        REQUIRE(reverted);
+        CHECK(reverted.Value().written == 2);
+        CHECK(reverted.Value().unchanged == 1);
+        CHECK(PartCount(fixture, body) == 1);
+        CHECK(PartCount(fixture, fixture.extra) == 0);
+        CHECK(PartCount(fixture, plain) == 0);
+
+        const PathStep indexed[] = {{count, 1, PathSelector::Index}};
+        auto selector = EditRevertToNodeBaseline(
+            fixture.registry, access, targets, PropertyPath{indexed}, allocator, EditOrigin::User);
+        REQUIRE(!selector);
+        CHECK(selector.Error() == ErrorCode::InvalidArgument);
+        auto empty = EditRevertToNodeBaseline(fixture.registry, access, {}, PropertyPath{steps},
+                                              allocator, EditOrigin::User);
+        REQUIRE(!empty);
+        CHECK(empty.Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+#endif
+
 } // namespace object_record_tests_file
 
 #undef Must

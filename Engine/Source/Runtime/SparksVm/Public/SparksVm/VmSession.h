@@ -551,6 +551,12 @@ public:
     // session을 닫는다(SL 9.1절): admission 차단 → 모든 instance Detach → 큐·Changed 자리 폐기 →
     // 연결·대기 표 해제. 뒤에는 실행 문맥 ledger가 0이다. 실행 중이면 InvalidArgument.
     Result<void> CloseSession() noexcept;
+    // World가 끝날 때 session을 연 채로 엔진 객체 상태를 버린다(ScriptRuntime 16장 20.1절 g1-D2 —
+    // travel): 모든 instance를 hook 없이 떼고(정지 실행 취소·유지 자원·연결 — 통지 짝 포함) 큐·
+    // inbox·쓰기 기록·연결·대기·청취 색인·요청·파괴 요청·상태 변화·조각 대기·전달 기록을 버린다.
+    // 모듈·revision·난수·프레임 수·시계·fault 진단 표는 남기고, 다시 붙일 수 있다. 실행 중이면
+    // InvalidArgument.
+    Result<void> ReleaseWorldState() noexcept;
     // 남은(다음 단계로 넘긴) 요청 수다.
     uint32 PendingRequests() const noexcept {
         return static_cast<uint32>(requests_.Size());

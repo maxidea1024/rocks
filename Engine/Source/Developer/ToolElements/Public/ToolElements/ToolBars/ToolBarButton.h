@@ -47,8 +47,9 @@ public:
     bool IsToggle() const noexcept;
     // 토글 체크 상태다(마지막 속성 갱신 값 — 토글이 아니면 false).
     bool IsChecked() const noexcept;
-    // 툴팁 글자를 만든다(블록 툴팁 + 명령이면 " (단축키)").
-    Result<void> BuildToolTipText(String& out) const noexcept;
+    // 툴팁 문구를 만든다(블록 툴팁, 명령에 단축키가 있으면 "설명 (단축키)" 서식 — 그 창의 언어로
+    // 묶거나 푼다). 오류: 블록이 없으면 NotReady, 할당 실패는 OutOfMemory.
+    Result<Text> BuildToolTipText() const noexcept;
 
     AccessibleState GetAccessibleState() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;

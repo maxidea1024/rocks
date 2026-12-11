@@ -20,10 +20,11 @@ constexpr TextLiteral NoLevelText = Loc("Inspector.NoLevel", "No level is open")
 
 InspectorPanel::InspectorPanel(Allocator& allocator, EditorLevelSession& session,
                                SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
-                               const InspectorValueEditors& editors, InspectorAssetContext assets,
+                               const InspectorValueEditors& editors,
+                               const InspectorClassLayouts& layouts, InspectorAssetContext assets,
                                InspectorViewState& state) noexcept
     : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
-      platform_(platform), editors_(editors), assets_(assets), state_(state) {
+      platform_(platform), editors_(editors), layouts_(layouts), assets_(assets), state_(state) {
 }
 
 InspectorPanel::~InspectorPanel() noexcept {
@@ -47,7 +48,7 @@ Result<void> InspectorPanel::Initialize() noexcept {
     }
 
     view_ = view.Value();
-    auto built = view_->Initialize({.editors = &editors_, .state = &state_});
+    auto built = view_->Initialize({.editors = &editors_, .state = &state_, .layouts = &layouts_});
     view_->SetAssetContext(assets_);
     if (built) {
         built = TryAddChild(view_);

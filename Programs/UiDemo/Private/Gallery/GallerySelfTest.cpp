@@ -1118,8 +1118,11 @@ int VerifyEditorParts(Allocator& allocator, Application& app, DockManager& area,
     }
 
     data.canSave = true;
+    // 툴팁 문구는 Text다(설명 + 단축키 서식 — 그 창의 언어로 푼다).
     String tip(allocator);
-    if (!paint() || !save->IsEnabled() || !save->BuildToolTipText(tip) ||
+    auto tipText = save->BuildToolTipText();
+    if (!paint() || !save->IsEnabled() || !tipText ||
+        !save->ResolveDisplayText(tipText.Value(), tip) ||
         tip.View() != "Save the current level (Ctrl+S)") {
         return ToolBarCommandFailed;
     }

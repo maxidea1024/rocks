@@ -18,7 +18,8 @@
 // PF5e1): 저장(SaveLevel·SaveLevelCopy)이 안전 지점 뒤에 배치 sync hook을 부르고(실패하면 저장
 // 실패), 배치 원소(배열 원소 InstancedStruct) 안 Soft 값은 레벨의 Hard 의존이다.
 // 열기(AdoptLevelBody) 는 편입 뒤 spawn hook에 원소를 넘기고, 펼치지 못한 배치(hook 없음·hook
-// 오류)가 있으면 패키지를 읽기 전용으로 둔다(편입은 성공). 레벨 복제는 배치 원소 타입의 다시
+// 오류)는 실패 수로 세되 패키지를 읽기 전용으로 두지 않는다(편입은 성공 — 저장이 원소를 그대로
+// 둔다, Prefab 16.6a절). 레벨 복제는 배치 원소 타입의 다시
 // 매기기 hook(RegisterLevelPlacementRemap — Prefab 14.9절)이 있어야 한다.
 
 namespace rocks::level_placement_editing_tests_file {
@@ -258,7 +259,8 @@ TEST(LevelPlacementEditing_SaveSyncsAndOpenExpands) {
     }
 
     {
-        // spawn hook 오류: 편입은 성공하고 배치 전부가 실패 수 — 읽기 전용.
+        // spawn hook 오류: 편입은 성공하고 배치 전부가 실패 수 — 읽기 전용은 아니다. sync 없는
+        // 타입이라 저장이 원소를 그대로 둔다.
         EditorPackageSet other(env.allocator, config);
         REQUIRE(other.Initialize());
         UniquePtr<World> world = MakeEditorWorld(env, 3);
@@ -268,22 +270,60 @@ TEST(LevelPlacementEditing_SaveSyncsAndOpenExpands) {
         REQUIRE(Bind(*world, state, false));
         auto main = OpenLevel(env.allocator, other, *world, FixedId(MainId));
         REQUIRE(main);
-        CHECK(main.Value().failedPlacements == 1 && main.Value().readOnly);
+        CHECK(main.Value().failedPlacements == 1 && !main.Value().readOnly);
         const EditorPackageInfo* info = other.Find(FixedId(MainId));
         REQUIRE(info != nullptr);
-        CHECK(info->readOnly);
+        CHECK(!info->readOnly);
+        REQUIRE(world->SyncLevelPlacements(main.Value().level, LevelPlacementSyncPurpose::Save));
+        CHECK(FirstValue(*world, main.Value().level) == SyncedValue);
         REQUIRE(world->Shutdown());
     }
 
     {
-        // hook이 없는 World: 배치를 펼치지 않고 읽기 전용(저장이 그 배치를 지우지 않게).
+        // sync가 묶인 타입의 spawn hook 오류: hook이 어느 원소를 보관했는지 몰라 World가 저장
+        // sync를 거부한다(DependencyFailed — hook sync를 부르지 않는다). Tryout 목적은 받는다.
+        // SetLevelPlacements로 기록을 통째로 정하면 풀린다.
+        EditorPackageSet other(env.allocator, config);
+        REQUIRE(other.Initialize());
+        UniquePtr<World> world = MakeEditorWorld(env, 5);
+        REQUIRE(world.Get() != nullptr);
+        PlacementHooks state(env);
+        state.spawnError = ErrorCode::OutOfMemory;
+        REQUIRE(Bind(*world, state, true));
+        auto main = OpenLevel(env.allocator, other, *world, FixedId(MainId));
+        REQUIRE(main);
+        const ObjectHandle level = main.Value().level;
+        // 저장이 거부될 것이므로 열 때부터 읽기 전용이다.
+        CHECK(main.Value().failedPlacements == 1 && main.Value().unkeptPlacements == 1 &&
+              main.Value().readOnly);
+        CHECK(world->GetUnkeptLevelPlacements(level).Value() == 1);
+        CHECK(world->SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save).Error() ==
+              ErrorCode::DependencyFailed);
+        // 레벨 저장은 읽기 전용 패키지라 거부된다(sync까지 가지 않는다).
+        CHECK(!SaveLevel(env.allocator, other, lock, *world, level, FixedId(MainId)));
+        CHECK(state.syncCalls == 0);
+        REQUIRE(world->SyncLevelPlacements(level, LevelPlacementSyncPurpose::Tryout));
+        CHECK(state.syncCalls == 1);
+
+        REQUIRE(world->SetLevelPlacements(level, Array<InstancedStruct<>>(env.allocator)));
+        CHECK(world->GetUnkeptLevelPlacements(level).Value() == 0);
+        REQUIRE(world->SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save));
+        CHECK(state.syncCalls == 2);
+        CHECK(FirstValue(*world, level) == SyncedValue);
+        REQUIRE(world->Shutdown());
+    }
+
+    {
+        // hook이 없는 World: 배치를 펼치지 않고 실패 수로 센다 — 읽기 전용은 아니고 sync가 원소를
+        // 그대로 둔다(저장이 그 배치를 지우지 않는다).
         EditorPackageSet other(env.allocator, config);
         REQUIRE(other.Initialize());
         UniquePtr<World> world = MakeEditorWorld(env, 4);
         REQUIRE(world.Get() != nullptr);
         auto main = OpenLevel(env.allocator, other, *world, FixedId(MainId));
         REQUIRE(main);
-        CHECK(main.Value().failedPlacements == 1 && main.Value().readOnly);
+        CHECK(main.Value().failedPlacements == 1 && !main.Value().readOnly);
+        REQUIRE(world->SyncLevelPlacements(main.Value().level, LevelPlacementSyncPurpose::Save));
         CHECK(FirstValue(*world, main.Value().level) == SyncedValue);
         REQUIRE(world->Shutdown());
     }

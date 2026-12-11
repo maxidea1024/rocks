@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Object/ObjectRegistry.h>
+#include <ObjectSerialization/ObjectRecord.h>
 
 // 클래스 기본값 되돌리기 편집이다(Docs/Design/ChangeNotification.ko.md CN-D29 — CN3c): 타입마다
 // 계획 한 번(사전 단계) → EditObjects(값이 같은 객체 제외 → CanEdit → Before → ApplyRevert →
@@ -44,6 +45,20 @@ EditWrite RevertWrite(void* user, ObjectHandle object, uint32 objectIndex) noexc
     // 연산마다 원자다 — 적용한 연산이 있으면 일부 쓰였다.
     return EditWrite{applied == 0 ? EditWriteState::NotWritten : EditWriteState::Partial,
                      applied != 0, reverted.Error()};
+}
+
+// 노드 기준 되돌리기의 문맥이다(계획은 객체마다 하나 — planOf[i] = i, 다름은 사전 단계 결과).
+struct NodeRevertEdit {
+    RevertEdit& edit;
+    Span<const bool> differs;
+};
+
+bool NodeRevertDiffers(void* user, ObjectHandle, uint32 objectIndex) noexcept {
+    return static_cast<const NodeRevertEdit*>(user)->differs[objectIndex];
+}
+
+EditWrite NodeRevertWrite(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    return RevertWrite(&static_cast<NodeRevertEdit*>(user)->edit, object, objectIndex);
 }
 
 } // namespace
@@ -101,6 +116,92 @@ Result<EditOutcome> EditRevertToClassDefault(ObjectRegistry& registry,
         {path.View(), EditChangeKind::Committed | EditChangeKind::ResetToDefault}};
     return EditObjects(registry, access, {objects, items, origin}, &RevertWrite, &edit,
                        &RevertDiffers);
+}
+
+Result<EditOutcome> EditRevertToNodeBaseline(ObjectRegistry& registry,
+                                             const ObjectAccessContext& access,
+                                             Span<const ObjectHandle> objects, PropertyPath path,
+                                             Allocator& scratch, EditOrigin origin) noexcept {
+    using Out = Result<EditOutcome>;
+    if (objects.IsEmpty() || path.steps.IsEmpty() || path.steps.Size() > MaxPropertyPathSteps) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 기준 레코드의 단위는 필드 ID 사슬로 찾는다(선택자 있는 단계는 저장 차이 단위가 아니다).
+    Guid chain[MaxPropertyPathSteps];
+    for (usize index = 0; index < path.steps.Size(); ++index) {
+        if (path.steps[index].selector != PathSelector::None) {
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        chain[index] = path.steps[index].fieldId;
+    }
+
+    // 사전 단계: 객체마다 기준·다름·계획(기준이 객체마다 다르다 — 선언 subobject). 다르지 않은
+    // 객체는 빈 계획이고 다름 콜백이 거짓이다.
+    RevertEdit edit(registry, access, scratch);
+    if (auto sized = edit.planOf.TryResize(objects.Size()); !sized) {
+        return Out::Failure(sized.Error());
+    }
+
+    Array<bool> differs(scratch);
+    if (auto sized = differs.TryResize(objects.Size()); !sized) {
+        return Out::Failure(sized.Error());
+    }
+
+    Array<PropertyPathBuffer> changed(scratch);
+    for (usize index = 0; index < objects.Size(); ++index) {
+        auto baseline = AcquireObjectBaseline(registry, access, objects[index],
+                                              ClassDefaultsConfiguration::Editor, scratch);
+        if (!baseline) {
+            return Out::Failure(baseline.Error());
+        }
+
+        const NodeBaseline& record = baseline.Value().baseline;
+        if (auto found =
+                FindChangedFields(registry, access, objects[index], record, scratch, changed);
+            !found) {
+            return Out::Failure(found.Error());
+        }
+
+        RevertPlan plan(scratch);
+        differs[index] = ChangedFieldsTouch(changed.View(), path);
+        if (differs[index]) {
+            RecordUnit unit;
+            bool present = false;
+            if (auto read =
+                    FindRecordUnit(scratch, record.record,
+                                   Span<const Guid>(chain, path.steps.Size()), unit, present);
+                !read) {
+                return Out::Failure(read.Error());
+            }
+
+            if (!present) {
+                return Out::Failure(ErrorCode::NotFound);
+            }
+
+            const RevertBaseline value{.wire = unit.wireType,
+                                       .payload = unit.payload,
+                                       .resolve = nullptr,
+                                       .user = nullptr};
+            if (auto planned =
+                    PlanRevertTo(registry, access, objects[index], path, value, scratch, plan);
+                !planned) {
+                return Out::Failure(planned.Error());
+            }
+        }
+
+        if (auto pushed = edit.plans.TryPushBack(Move(plan)); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+
+        edit.planOf[index] = static_cast<uint32>(index);
+    }
+
+    NodeRevertEdit node{.edit = edit, .differs = differs.View()};
+    const EditItem items[] = {{path, EditChangeKind::Committed | EditChangeKind::ResetToDefault}};
+    return EditObjects(registry, access, {objects, items, origin}, &NodeRevertWrite, &node,
+                       &NodeRevertDiffers);
 }
 
 } // namespace rocks

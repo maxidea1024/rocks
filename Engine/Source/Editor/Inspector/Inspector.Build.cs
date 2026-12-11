@@ -23,5 +23,5 @@ public sealed class Inspector : EngineModuleRules
     // mirrors (vector, rotator, quaternion and color editors are registered by type id). PlatformWindow: the value editor
     // clipboard. World: the panel self-test spawns an actor in its level.
     protected override string[] PrivateDependencies =>
-        ["ModuleLoader", "EditorFramework", "EditorShellApi", "CoreTypeBindings", "PlatformWindow", "World"];
+        ["ModuleLoader", "EditorFramework", "EditorShellApi", "CoreTypeBindings", "PlatformWindow", "World", "ObjectSerialization", "ReflectionText"];
 }
