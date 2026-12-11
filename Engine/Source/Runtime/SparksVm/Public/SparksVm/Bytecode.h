@@ -241,7 +241,14 @@ struct BytecodeClass {
     // 기반의 TypeId다(형식 9 — ScriptRuntime 10절): 엔진 기반은 binding schema 타입 id, Sparks
     // 기반은 그 클래스의 TypeId(발급 대기면 0). 기반이 없으면 0이다.
     BytecodeStableId baseId{};
+    // 클래스 표지다(형식 17 — BytecodeClassService 등, ScriptRuntime 15장 19.3절 f2-D1).
+    uint32 flags = 0;
 };
+
+// CLASS 클래스 표지 비트다(형식 17). 패키지 manifest `services`가 가리킨 `WorldService` 파생
+// 클래스다 — host가 World마다 instance 하나를 만든다(ScriptRuntime 15장 19.3절).
+inline constexpr uint32 BytecodeClassService = 1;
+inline constexpr uint32 BytecodeClassFlagsMask = BytecodeClassService;
 
 // `@tick` Phase 값이다(형식 14 — 엔진 OnTick 단계와 같은 셋, `on Tick`만).
 enum class BytecodeTickPhase : uint8 {

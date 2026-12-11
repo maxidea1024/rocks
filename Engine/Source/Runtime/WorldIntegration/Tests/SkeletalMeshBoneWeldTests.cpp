@@ -2,10 +2,15 @@
 // 뼈 socket에 WeldTo하면 그 뼈 body에 합쳐짐(질량·ray hit — 뼈 이름 None), 풀기, 떨어지는 뼈를
 // 따라감, 자식 직접 이동의 다시 합치기, weldToKinematicParent면 kinematic 뼈에 합치고 mesh 이동을
 // 따라감, skeletal 물리 상태 파괴·컴포넌트 파괴의 풀기(다시 만든 래그돌은 합치지 않음), 손자 weld
-// 옮기기, 운동 전환에도 weld 유지, weld 자식 body API를 뼈 body로(PH9e8b).
+// 옮기기, 운동 전환에도 weld 유지, weld 자식 body API를 뼈 body로(PH9e8b), 물리 handle·constraint
+// 컴포넌트가 weld 자식을 고르면 뼈 body(PH9e9 — 9.9.8절).
 #include "RagdollTestSupport.h"
 
 #include <World/Physics/HitResult.h>
+#include <World/Physics/PhysicsConstraintComponent.generated.h>
+#include <World/Physics/PhysicsConstraintComponent.h>
+#include <World/Physics/PhysicsHandleComponent.generated.h>
+#include <World/Physics/PhysicsHandleComponent.h>
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -38,9 +43,15 @@ constexpr double FallDistance = 1.0;
 // 전달 시험의 arm 속도(cm/s)와 감쇠 값이다.
 constexpr double Speed = 50.0;
 constexpr float Damping = 0.5f;
-// 시뮬레이션 body가 잠드는 프레임 수와 전달 시험의 질량 scale이다.
+// 시뮬레이션 body가 잠드는 프레임 수와 전달 시험의 질량 scale이다. 잠듦은 Jolt 판정(문턱 아래
+// 속도로 기본 mTimeBeforeSleep 0.5초 = 60 Hz 30프레임)이라 여유를 둔 값이다.
 constexpr int SleepFrames = 45;
 constexpr float BoxMassScale = 2.0f;
+// handle이 끄는 프레임 수·허용 거리(cm)와 constraint가 붙잡는 프레임 수·허용 거리(cm)다.
+constexpr int PullFrames = 90;
+constexpr double PullTolerance = 3.0;
+constexpr int HoldFrames = 30;
+constexpr double HoldTolerance = 1.0;
 // 뼈 x 자리(cm)다(root 0 → arm → hand).
 constexpr double ArmX = BoneSpacing;
 constexpr double HandX = BoneSpacing * 2.0;
@@ -541,6 +552,56 @@ TEST(SkeletalPhysics_BoneWeldReleasedWithPhysicsState) {
     HitResult hit;
     REQUIRE(TraceDown(rig, ArmX, 0.0, hit));
     CHECK(hit.component == box);
+}
+
+// 9.9.8절: 물리 handle·constraint 컴포넌트가 arm에 weld된 상자를 고르면(뼈 이름 None) 그 weld
+// body, 곧 arm body를 잡고 묶는다(UE GetBodyInstance — WeldParent). handle로 상자를 끌어 올리면
+// arm이 따라 올라가고, 놓은 뒤 arm 원점을 월드에 묶으면 중력 아래에서도 arm이 머문다.
+TEST(SkeletalPhysics_BoneWeldHelpersTargetBoneBody) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnLoose(rig, true);
+    REQUIRE(!mesh.IsNull());
+    const ObjectHandle box = WeldBox(rig, mesh, ArmX, "arm");
+    REQUIRE(!box.IsNull());
+    REQUIRE(Welded(rig, box));
+    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
+    ObjectHandle owner;
+    rig.Inspect(mesh,
+                [&](SkeletalMeshComponent& component) noexcept { owner = component.GetOwner(); });
+    REQUIRE(!owner.IsNull());
+    World& world = *rig.fixture.world;
+
+    auto handle = world.AddComponent<PhysicsHandleComponent>(owner);
+    REQUIRE(handle);
+    const Vec3d armStart = rig.Read(arm).location;
+    const Vec3d boxStart = BoxLocation(rig, box);
+    const Vec3d lift(0.0, 0.0, Lift);
+    CHECK(world.With<PhysicsHandleComponent>(
+        handle.Value(), [&](PhysicsHandleComponent& value) noexcept {
+            value.SetInterpolateTarget(false);
+            CHECK(value.GrabComponentAtLocation(box, Name(), boxStart));
+            CHECK(value.GetGrabbedComponent() == box);
+            CHECK(value.SetTargetLocation(boxStart + lift));
+        }));
+    rig.Frames(PullFrames);
+    CHECK((rig.Read(arm).location - (armStart + lift)).Length() < PullTolerance);
+    CHECK((BoxLocation(rig, box) - (boxStart + lift)).Length() < PullTolerance);
+    CHECK(Welded(rig, box));
+    CHECK(world.With<PhysicsHandleComponent>(
+        handle.Value(), [](PhysicsHandleComponent& value) noexcept { value.ReleaseComponent(); }));
+
+    auto constraint = world.AddComponent<PhysicsConstraintComponent>(owner);
+    REQUIRE(constraint);
+    const Vec3d armHeld = rig.Read(arm).location;
+    CHECK(world.With<PhysicsConstraintComponent>(
+        constraint.Value(), [&](PhysicsConstraintComponent& value) noexcept {
+            CHECK(value.SetWorldLocationAndRotation(armHeld, value.WorldQuaternion()));
+            value.SetConstrainedComponents(box, Name(), {}, Name());
+            CHECK(!value.ConstraintHandle().IsNull());
+        }));
+    rig.Frames(HoldFrames);
+    CHECK((rig.Read(arm).location - armHeld).Length() < HoldTolerance);
 }
 
 } // namespace rocks::test::skeletal_mesh_bone_weld_tests_file

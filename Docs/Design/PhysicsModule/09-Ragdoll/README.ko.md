@@ -22,3 +22,4 @@
 | 9.7 단계 | [09.07-Stages.ko.md](09.07-Stages.ko.md) |
 | 9.8 UE와 다른 점·미룬 것 | [09.08-UeDifferences.ko.md](09.08-UeDifferences.ko.md) |
 | 9.9 미룬 항목 하기(PH9e2–) | [09.09-DeferredItems.ko.md](09.09-DeferredItems.ko.md) |
+| 9.9 미룬 항목 하기(9.9.5절부터) | [09.09a-DeferredItemsLater.ko.md](09.09a-DeferredItemsLater.ko.md) |

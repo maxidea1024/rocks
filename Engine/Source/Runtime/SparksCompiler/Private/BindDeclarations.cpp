@@ -1607,6 +1607,8 @@ void NameBinder::CheckServices() noexcept {
                     if (!EngineChainHas(at, worldService_)) {
                         message.AppendFormat("Service '{}': class '{}' is not a WorldService.",
                                              text, className);
+                    } else {
+                        c.symbols_[symbol].flags |= SymbolFlags::Service;
                     }
                 }
             }

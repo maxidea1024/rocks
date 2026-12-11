@@ -40,6 +40,26 @@ Result<CommandResult> FieldHandle::SetOptional(bool set) const noexcept {
     return source_ != nullptr ? source_->SetOptional(key_, set) : NoSource();
 }
 
+Result<CommandResult> FieldHandle::SetInstancedType(TypeId type) const noexcept {
+    return source_ != nullptr ? source_->SetInstancedType(key_, type) : NoSource();
+}
+
+Result<void> FieldHandle::StructChoices(Array<InspectorTypeChoice>& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->StructChoices(key_, out);
+}
+
+Result<void> FieldHandle::ClassChoices(Array<InspectorTypeChoice>& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ClassChoices(key_, out);
+}
+
 bool FieldHandle::IsEditable() const noexcept {
     return source_ != nullptr && source_->CanWrite(key_);
 }

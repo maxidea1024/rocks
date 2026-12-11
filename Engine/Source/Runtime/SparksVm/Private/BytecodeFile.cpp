@@ -27,7 +27,7 @@ constexpr usize RefBytes = 13 + 64; // 종류·이름·보조·인자 + id·owne
 constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount + 1 + 16 + 4;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
 constexpr usize TypeEntryFieldBytes = TypeFieldBytes + 4 + 16 + 4 + 16 + 16;
-constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16;
+constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16 + 4;
 // 형식 14: `@tick` 표지·phase·interval·priority.
 constexpr usize HookBytes = 1 + 4 + 1 + 1 + 8 + 4;
 constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
@@ -232,6 +232,7 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU64LE(entry.id.low);
             writer.WriteU64LE(entry.baseId.high);
             writer.WriteU64LE(entry.baseId.low);
+            writer.WriteU32LE(entry.flags);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.classFields.Size()));
@@ -627,6 +628,7 @@ private:
             entry.id.low = reader.ReadU64LE();
             entry.baseId.high = reader.ReadU64LE();
             entry.baseId.low = reader.ReadU64LE();
+            entry.flags = reader.ReadU32LE();
         }
 
         if (!Count(reader, ClassFieldBytes, count) || !Resize(out_.classFields, count)) {
@@ -1048,7 +1050,8 @@ public:
                 // 기반이 없는 클래스는 기반 TypeId도 없다(형식 9).
                 (entry.baseClass != NoBytecodeIndex || entry.baseName != NoBytecodeIndex ||
                  entry.baseId.IsZero());
-            if (entry.name >= strings || !ranges || !base) {
+            if (entry.name >= strings || !ranges || !base ||
+                (entry.flags & ~BytecodeClassFlagsMask) != 0) {
                 return Reject(BytecodeLoadError::BadTable);
             }
 

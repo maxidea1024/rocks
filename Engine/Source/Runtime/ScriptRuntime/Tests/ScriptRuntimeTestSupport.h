@@ -22,16 +22,21 @@ namespace rocks::test::script_runtime {
 // 경로가 되므로 한 runtime에 둘을 더하려면 다르게 준다.
 class Compiled {
 public:
+    // 기본 패키지 manifest(`Game/SparksPackage.json5`)다.
+    static constexpr StringView DefaultPackage = R"({ name: "Game", sparks: 1, profile: "full" })";
+
     explicit Compiled(Allocator& allocator) noexcept
         : allocator_(&allocator), sources_(allocator), diagnostics_(allocator),
           compilation_(allocator, sources_) {
     }
 
     // manifest가 있으면 패키지의 안정 ID manifest(`Game/Game.rocksids.json` — 클래스 TypeId·필드
-    // FieldId, 이름 키는 `Game/<파일 경로에서 .spark를 뺀 것>.<클래스>[.<필드>]`)로 둔다.
+    // FieldId, 이름 키는 `Game/<파일 경로에서 .spark를 뺀 것>.<클래스>[.<필드>]`)로 둔다. package는
+    // 패키지 manifest 글자다(`services` 등 — 예: `services: ["Main.Score"]`).
     const sparks::BytecodeModule* Build(StringView schema, StringView program,
                                         StringView file = "Main.spark",
-                                        StringView manifest = StringView()) noexcept {
+                                        StringView manifest = StringView(),
+                                        StringView package = DefaultPackage) noexcept {
         if (!schema.IsEmpty()) {
             auto bindings = sources_.TryAdd("Schema/Fixture.sparkbind.json", schema, diagnostics_);
             if (!bindings || !compilation_.AddBindingSchema(bindings.Value())) {
@@ -41,15 +46,13 @@ public:
 
         StringBuilder<64> path(*allocator_);
         path.Append("Game/").Append(file);
-        auto package =
-            sources_.TryAdd("Game/SparksPackage.json5",
-                            R"({ name: "Game", sparks: 1, profile: "full" })", diagnostics_);
+        auto packageSource = sources_.TryAdd("Game/SparksPackage.json5", package, diagnostics_);
         auto main = sources_.TryAdd(path.View(), program, diagnostics_);
-        if (path.HasFailed() || !package || !main) {
+        if (path.HasFailed() || !packageSource || !main) {
             return nullptr;
         }
 
-        auto added = compilation_.AddPackage(package.Value());
+        auto added = compilation_.AddPackage(packageSource.Value());
         if (!added || !compilation_.AddModule(added.Value(), main.Value(), file)) {
             return nullptr;
         }

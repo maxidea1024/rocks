@@ -45,24 +45,25 @@ public:
         return area;
     }
 
-    void SetArea(Name value) noexcept {
-        area = value;
-    }
+    // 바뀌면 volume 상자의 DataChanged를 알린다(UE ANavModifierVolume::SetAreaClass →
+    // UpdateActorData — Navigation 2.5절).
+    void SetArea(Name value) noexcept;
 
     // 바꿀 area 이름이다(비면 바꾸기 없음 — 칠하기).
     Name AreaToReplace() const noexcept {
         return areaToReplace;
     }
 
-    void SetAreaToReplace(Name value) noexcept {
-        areaToReplace = value;
-    }
+    void SetAreaToReplace(Name value) noexcept;
 
     // 선언 root의 기본값을 정한다(Docs/Design/Prefab 10.2절 — SpawnActor·로드 instancing이 부른다).
     // 오류: 상자 값 설정 실패(할당 실패 — 그 오류).
     static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
 
 protected:
+    // volume 상자에 DataChanged를 알린다(World 장부 밖이거나 상자가 없으면 아무것도 하지 않는다).
+    void NotifyVolumeChanged() noexcept;
+
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<BoxComponent> volumeComponent;
     ROCKS_PROPERTY(Edit, Category = "Navigation",
                    Help = "Navigation area painted inside the volume; empty is Null (a hole).")

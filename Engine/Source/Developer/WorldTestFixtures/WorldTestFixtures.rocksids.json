@@ -199,6 +199,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeProbeComponent::anyKind",
+      "id": "8ae8630ff0c544bc963a2b039b2b1408",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeProbeComponent::baseOnly",
+      "id": "189e22cfb7e647149b7d4ea6d95b3858",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeProbeComponent::kind",
+      "id": "91ff7dda9c16475888aa9118fec72f84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandShapeProbeComponent::maybeCount",
       "id": "95d3fb73ff95453281e78f510889ecf1",
       "aliases": [],
@@ -1211,6 +1232,34 @@
       "kind": "type",
       "name": "rocks::world_fixture::CommandShapeDerived",
       "id": "eb8853a6aa3a4d8b9b8513b5948669ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandShapeKind",
+      "id": "12f667334aed4615bce688e265cbc440",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandShapeKindHidden",
+      "id": "cdaf35e4ebd840818fea7333286204a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandShapeKindOld",
+      "id": "898fd681720945b4bb5b71ff725ec75d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandShapeKindPlain",
+      "id": "6a808e5215f344aba62d79e74e30e443",
       "aliases": [],
       "retired": false
     },

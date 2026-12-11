@@ -31,6 +31,10 @@ using InspectorShapeFunction = void (*)(void* user, PropertyPath path, ValueKind
                                         bool structInner, InspectorShape& out,
                                         TypeLease& lease) noexcept;
 
+// 타입 표시 이름이다(편집 블록 DisplayName, 없으면 도구 이름의 기본 표시 이름 — EditorMetadata
+// 1.4절). 범주 없는 필드의 범주·Map 키 ClassRef·InstancedStruct 후보 이름이 쓴다.
+Result<void> TypeDisplayName(const TypeSchema& schema, String& out) noexcept;
+
 // 짓는 쪽이 원본에 묻는 질의다(원소 수·키와 모양 — 없으면 원소 행·모양 자식을 만들지 않는다).
 struct InspectorQueries {
     InspectorCountFunction count = nullptr;
@@ -50,7 +54,8 @@ struct InspectorQueries {
 // 마디이고(배열은 번호 이름, Map은 키 글자 이름, Set은 번호 이름의 Key 마디 — struct 원소·값은
 // 멤버가 자식), 원소 수·키는 queries가 답한다(ST6b3b2·ST6b3b3). Optional 필드는 Optional 마디이고
 // 모든 대상이 set이면 안쪽 값 struct 멤버가 자식이다(모양은 queries가 답한다 — ST6b3c2).
-// InstancedStruct는 ST6b3c3이 더한다 — 지금은 마디를 만들지 않는다. 고급(Advanced)은 범주에 놓이는
+// InstancedStruct 값(필드·배열 원소·Map 값)은 Instanced 마디이고 모든 대상이 같은 형으로 차 있으면
+// 담긴 struct 멤버가 자식이다(표가 그 lease를 쥔다 — ST6b3c3). 고급(Advanced)은 범주에 놓이는
 // 필드만 본다(struct 멤버 행의 고급은 후속 — 29.7절).
 class InspectorBuilder {
 public:
@@ -102,6 +107,9 @@ private:
     Result<void> FillFieldNode(uint32 index, const FieldSchema& field, const Frame& frame,
                                bool topLevel) noexcept;
     Result<void> AddMembers(StructView view, uint32 parent, Frame& frame) noexcept;
+    // Instanced 마디 index의 모양을 묻고, 모든 대상이 같은 형으로 차 있으면 담긴 struct 멤버를
+    // 짓는다.
+    Result<void> AddInstanced(uint32 index, Frame& frame) noexcept;
     // Optional 마디 index의 모양을 묻고, 모든 대상이 set이고 안쪽이 값 struct면 멤버를 짓는다.
     Result<void> AddOptional(const FieldSchema& field, StructView innerStruct, uint32 index,
                              Frame& frame) noexcept;

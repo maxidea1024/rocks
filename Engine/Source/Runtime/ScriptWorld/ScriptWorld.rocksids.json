@@ -9,6 +9,13 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::ScriptWorldContext::services",
+      "id": "32f59b39ba6e46898151651426594b92",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ScriptWorldContext",
       "id": "6cae19ba54e14d3f99e3b082ed5e3389",
@@ -19,6 +26,13 @@
       "kind": "type",
       "name": "rocks::ScriptableComponent",
       "id": "73b8cba9c01d4762819f554ee1e687a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldService",
+      "id": "334e9eb2557f40fdaee8c39b78cbbbbb",
       "aliases": [],
       "retired": false
     }

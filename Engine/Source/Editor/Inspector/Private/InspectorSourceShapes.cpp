@@ -9,21 +9,53 @@
 #include <Object/PropertyPath.h>
 
 // Optional·InstancedStruct 행의 원본 몫이다(Docs/Design/RocksStrata 29장 ST6b3c 세부 3·4 — 모양
-// 질의· 다시 읽기·SetOptional).
+// 질의·다시 읽기·SetOptional·SetInstancedType).
 namespace rocks::editor {
 
 void InspectorSource::ReadShape(PropertyPath path, ValueKind kind, bool structInner,
                                 InspectorShape& out, TypeLease& lease,
                                 ErrorCode& error) const noexcept {
-    (void)lease;
     ObjectRegistry& registry = Registry();
     const ObjectAccessContext& access = Access();
     out = InspectorShape{.state = InspectorShapeState::Same};
+    lease = TypeLease{};
     error = ErrorCode::None;
+    const auto unreadable = [&](ErrorCode failed) noexcept {
+        out = InspectorShape{.state = InspectorShapeState::Unreadable};
+        lease = TypeLease{};
+        error = failed;
+    };
+
+    if (kind == ValueKind::InstancedStruct) {
+        // 담긴 형이 모두 같으면 Same(set은 차 있음, type은 그 형 — 첫 대상 lease를 준다).
+        for (usize index = 0; index < targets_.Size(); ++index) {
+            auto read = PathReadInstancedType(registry, access, targets_[index], path);
+            if (!read) {
+                unreadable(read.Error());
+                return;
+            }
+
+            const TypeId type = read.Value().IsValid() ? read.Value().Id() : TypeId{};
+            if (index == 0) {
+                out.set = type != TypeId{};
+                out.type = type;
+                lease = Move(read.Value());
+            } else if (type != out.type) {
+                out.state = InspectorShapeState::Different;
+            }
+        }
+
+        if (out.state == InspectorShapeState::Different) {
+            out.set = false;
+            out.type = TypeId{};
+            lease = TypeLease{};
+        }
+
+        return;
+    }
+
     if (kind != ValueKind::Optional) {
-        // InstancedStruct 모양은 ST6b3c3이다.
-        out.state = InspectorShapeState::Unreadable;
-        error = ErrorCode::Unsupported;
+        unreadable(ErrorCode::Unsupported);
         return;
     }
 
@@ -34,16 +66,14 @@ void InspectorSource::ReadShape(PropertyPath path, ValueKind kind, bool structIn
         if (structInner) {
             auto read = PathIsOptionalSet(registry, access, targets_[index], path);
             if (!read) {
-                out.state = InspectorShapeState::Unreadable;
-                error = read.Error();
+                unreadable(read.Error());
                 return;
             }
 
             set = read.Value();
         } else {
             if (auto read = PathRead(registry, access, targets_[index], path, value); !read) {
-                out.state = InspectorShapeState::Unreadable;
-                error = read.Error();
+                unreadable(read.Error());
                 return;
             }
 
@@ -73,15 +103,17 @@ void InspectorSource::ReadShapeNode(InspectorNode& node) noexcept {
     InspectorShape shape;
     TypeLease lease;
     ErrorCode error = ErrorCode::None;
-    ReadShape(table_.PathOf(node), ValueKind::Optional, node.value.kind == ValueKind::Struct, shape,
-              lease, error);
-    // 모양이 지을 때와 다르면(set·unset이 바뀜 — 자식·값 행이 바뀐다) 다시 짓는다(STD113).
+    const bool instanced = node.kind == InspectorNodeKind::Instanced;
+    ReadShape(table_.PathOf(node), instanced ? ValueKind::InstancedStruct : ValueKind::Optional,
+              !instanced && node.value.kind == ValueKind::Struct, shape, lease, error);
+    // 모양이 지을 때와 다르면(set·unset·담긴 형이 바뀜 — 자식·값 행이 바뀐다) 다시 짓는다(STD113).
     if (shape.state != node.shape.state || shape.set != node.shape.set ||
         shape.type != node.shape.type) {
         structureChanged_ = true;
     }
 
-    // 값 행이 아닌 Optional의 다름은 칸이 보인다("Multiple States") — 값 행은 값 읽기가 고친다.
+    // 값 행이 아닌 모양 다름은 칸이 보인다("Multiple States"·고름 없는 형 콤보) — 값 행은 값
+    // 읽기가 고친다.
     node.unreadable = shape.state == InspectorShapeState::Unreadable;
     node.undetermined = false;
     if (node.unreadable && !structureChanged_) {
@@ -95,40 +127,71 @@ Result<InspectorShape> InspectorSource::ShapeOf(uint64 key) const noexcept {
         return Result<InspectorShape>::Failure(ErrorCode::NotFound);
     }
 
-    if (node->kind != InspectorNodeKind::Optional) {
+    if (node->kind != InspectorNodeKind::Optional && node->kind != InspectorNodeKind::Instanced) {
         return Result<InspectorShape>::Failure(ErrorCode::Unsupported);
     }
 
     return Result<InspectorShape>::Success(node->shape);
 }
 
-Result<CommandResult> InspectorSource::SetOptional(uint64 key, bool set) noexcept {
+Result<InspectorNode*> InspectorSource::ShapeCommandNode(uint64 key,
+                                                         InspectorNodeKind kind) noexcept {
     InspectorNode* node = table_.Find(key);
     if (node == nullptr) {
-        return Result<CommandResult>::Failure(ErrorCode::NotFound);
+        return Result<InspectorNode*>::Failure(ErrorCode::NotFound);
     }
 
-    if (node->kind != InspectorNodeKind::Optional) {
-        return Result<CommandResult>::Failure(ErrorCode::Unsupported);
+    if (node->kind != kind) {
+        return Result<InspectorNode*>::Failure(ErrorCode::Unsupported);
     }
 
     if (commands_ == nullptr || node->readOnly || node->unreadable) {
-        return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
+        return Result<InspectorNode*>::Failure(ErrorCode::PermissionDenied);
     }
 
     if (dragKey_ != 0) {
-        return Result<CommandResult>::Failure(ErrorCode::Busy);
+        return Result<InspectorNode*>::Failure(ErrorCode::Busy);
     }
 
+    return Result<InspectorNode*>::Success(node);
+}
+
+Result<CommandResult> InspectorSource::SetOptional(uint64 key, bool set) noexcept {
+    auto found = ShapeCommandNode(key, InspectorNodeKind::Optional);
+    if (!found) {
+        return Result<CommandResult>::Failure(found.Error());
+    }
+
+    InspectorNode& node = *found.Value();
     // 모두 이미 unset이면 지우기는 할 일이 없다(빈 undo가 쌓이지 않게).
-    if (!set && node->shape.state == InspectorShapeState::Same && !node->shape.set) {
+    if (!set && node.shape.state == InspectorShapeState::Same && !node.shape.set) {
         return Result<CommandResult>::Success(
             CommandResult{.status = CommandStatus::Success, .revision = readRevision_});
     }
 
-    const CommandResult result = commands_->SetOptional(Header(readRevision_, 0), targets_.View(),
-                                                        table_.PathOf(*node), set);
-    AfterCommand(*node, result, set ? "set" : "clear");
+    const CommandResult result =
+        commands_->SetOptional(Header(readRevision_, 0), targets_.View(), table_.PathOf(node), set);
+    AfterCommand(node, result, set ? "set" : "clear");
+    return Result<CommandResult>::Success(result);
+}
+
+Result<CommandResult> InspectorSource::SetInstancedType(uint64 key, TypeId type) noexcept {
+    auto found = ShapeCommandNode(key, InspectorNodeKind::Instanced);
+    if (!found) {
+        return Result<CommandResult>::Failure(found.Error());
+    }
+
+    InspectorNode& node = *found.Value();
+    // 모두 이미 비어 있으면 비우기는 할 일이 없다(같은 형 다시 고르기는 기본 값으로 다시 만든다 —
+    // UE InitializeAs와 같다).
+    if (type == TypeId{} && node.shape.state == InspectorShapeState::Same && !node.shape.set) {
+        return Result<CommandResult>::Success(
+            CommandResult{.status = CommandStatus::Success, .revision = readRevision_});
+    }
+
+    const CommandResult result = commands_->SetInstancedType(
+        Header(readRevision_, 0), targets_.View(), table_.PathOf(node), type);
+    AfterCommand(node, result, type == TypeId{} ? "clear" : "change the struct type of");
     return Result<CommandResult>::Success(result);
 }
 

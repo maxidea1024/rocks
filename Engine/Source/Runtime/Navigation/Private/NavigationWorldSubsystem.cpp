@@ -15,6 +15,7 @@
 #include <Navigation/NavigationSettings.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
+#include <World/Primitives/PrimitiveComponent.h>
 #include <string.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::NavigationWorldSubsystem)
@@ -344,8 +345,30 @@ Result<NavLocation> NavigationWorldSubsystem::RandomReachablePointInRadius(
     return Selected(agent).RandomReachablePointInRadius(origin, radius, random, filter);
 }
 
-void NavigationWorldSubsystem::OnNavigationGeometryChanged(PrimitiveComponent&) noexcept {
-    dirty_ = true;
+void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& primitive,
+                                                          NavElementChange change) noexcept {
+    // NV4a1: 관여 Primitive를 표지로 따라가고 바뀌면 다음 Tick에 모든 agent를 다시
+    // 짓는다(색인·dirty 영역·tile 다시 짓기는 NV4a3 — 2.5절). DataChanged는 volume 상자(관여
+    // 아님)도 덮도록 늘 짓는다.
+    switch (change) {
+    case NavElementChange::Registered: {
+        const bool relevant = primitive.IsNavigationRelevant();
+        primitive.SetNavigationTracked(relevant);
+        dirty_ = dirty_ || relevant;
+        break;
+    }
+    case NavElementChange::Unregistered:
+        dirty_ = dirty_ || primitive.IsNavigationTracked();
+        primitive.SetNavigationTracked(false);
+        break;
+    case NavElementChange::Moved:
+        dirty_ = true;
+        break;
+    case NavElementChange::DataChanged:
+        primitive.SetNavigationTracked(primitive.IsNavigationRelevant());
+        dirty_ = true;
+        break;
+    }
 }
 
 } // namespace rocks
