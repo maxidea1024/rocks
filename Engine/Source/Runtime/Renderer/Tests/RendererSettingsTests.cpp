@@ -1,9 +1,11 @@
+#include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
+#include <stdio.h>
 
 // 렌더러 설정 시험이다(Docs/Design/Renderer 22.9.2절, 결정 RA4): render.gpu_scene.max_instances의
 // 기본값 262,144와 장치 typed buffer 원소 수 ÷ 11과의 작은 값, render.depth_prepass(23.5절 개정
@@ -224,6 +226,70 @@ TEST(RendererSettings_TranslucencyStandardSeparatedRegisteredAndDefaultsOff) {
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     CHECK(!render::TranslucencyStandardSeparatedSetting());
+}
+
+// 텍스처 품질 묶음(33.2절): 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼치고, 기본 등급 3의
+// 시작 값은 8이다(UE TextureQuality). 직접 준 값이 묶음보다 강하고, 범위 밖 값은 받지 않는다.
+TEST(RendererSettings_TextureQualityGroupSetsMaxAnisotropy) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::MaxAnisotropySetting() == 8);
+    }
+
+    const uint32 expected[render::TextureQualityLevels] = {1, 2, 4, 8, 8};
+    for (int32 level = 0; level < render::TextureQualityLevels; ++level) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        char value[8];
+        snprintf(value, sizeof(value), "%d", static_cast<int>(level));
+        REQUIRE(
+            context.AddAssignment(config::ConfigLayer::Session, "test", "quality.texture", value));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::MaxAnisotropySetting() == expected[level]);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(
+            context.AddAssignment(config::ConfigLayer::Session, "test", "quality.texture", "0"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "render.max_anisotropy",
+                                      "16"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::MaxAnisotropySetting() == 16);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.max_anisotropy",
+                                 "17"));
+    CHECK(
+        !context.AddAssignment(config::ConfigLayer::Session, "test", "render.max_anisotropy", "0"));
+}
+
+// 머티리얼 공유 샘플러(33.2절): World 그룹 필터 AnisotropicPoint, 장치 기본 이방성(0), 주소는 준
+// 값이다. 이 desc는 장치 검사를 지난다.
+TEST(RendererSettings_MaterialSharedSamplerUsesWorldGroupFilter) {
+    for (const graphics::AddressMode address :
+         {graphics::AddressMode::Wrap, graphics::AddressMode::Clamp}) {
+        const graphics::SamplerDesc desc = render::MaterialSharedSamplerDesc(address);
+        CHECK(desc.filter == graphics::Filter::AnisotropicPoint);
+        CHECK(desc.maxAnisotropy == 0);
+        CHECK(graphics::UsesDefaultMaxAnisotropy(desc));
+        CHECK(desc.addressU == address && desc.addressV == address && desc.addressW == address);
+        CHECK(!desc.comparison);
+        CHECK(graphics::IsValidSamplerDesc(desc));
+        CHECK(graphics::ResolveSamplerDesc(desc, 8).maxAnisotropy == 8);
+    }
 }
 
 } // namespace renderer_settings_tests_file

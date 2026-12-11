@@ -442,6 +442,11 @@ TEST(RenderBase_ParameterBatchAppliesValidatedValues) {
     CHECK(Recorded(device, Op::SetSampler,
                    RecordingDevice::ResourceValue(
                        pixel, 0, 1u + static_cast<uint32>(graphics::Filter::AnisotropicLinear))));
+    CHECK(device.SamplerDescAt(pixel, 0) == anisotropic);
+    // 기록 중에는 장치 기본 이방성을 바꾸지 못한다(Busy, 값은 그대로).
+    const uint32 before = device.DefaultMaxAnisotropy();
+    CHECK(device.SetDefaultMaxAnisotropy(before == 8 ? 2 : 8).Error() == ErrorCode::Busy);
+    CHECK(device.DefaultMaxAnisotropy() == before);
     REQUIRE(device.EndFrame());
 
     // 기록 밖 Apply는 장치의 SetSampler 거부를 그대로 돌려준다(앞 자리는 이미 묶였을 수 있다).

@@ -31,6 +31,20 @@ class dtPathCorridor
 	dtPolyRef* m_path;
 	int m_npath;
 	int m_maxPath;
+
+	// ROCKS: Unreal Engine early reach memory (Docs/Design/Navigation 7.6, NV7a3b).
+	float m_prevMovePoint[3];
+	float m_nextExpectedCorner[3];
+	float m_nextExpectedCorner2[3];
+	float m_moveSegAngle;
+	bool m_hasPrevMovePoint;
+	bool m_hasNextExpectedCorner;
+	bool m_hasNextExpectedCorner2;
+	bool m_isInSkipRange;
+	bool m_enableEarlyReach;
+
+	// ROCKS: forgets the early reach memory (the test stays on or off).
+	void clearEarlyReach();
 	
 public:
 	dtPathCorridor();
@@ -54,17 +68,25 @@ public:
 	///  @param[in]		maxCorners		The maximum number of corners the buffers can hold.
 	///  @param[in]		navquery		The query object used to build the corridor.
 	///  @param[in]		filter			The filter to apply to the operation.
+	///  @param[in]		pathOffsetDistance	ROCKS: Each corner but the last moves this far along its portal, at most
+	///  								0.75 of the portal length (Unreal Engine). [Limit: >= 0]
+	///  @param[in]		earlyReachDistance	ROCKS: Distance to the first corner within which the early reach test skips to
+	///  								the remembered corner at the next call (Unreal Engine).
+	///  @param[in]		allowEarlyReach		ROCKS: Whether the early reach test may skip now (Unreal Engine: no boundary
+	///  								segments).
 	/// @return The number of corners returned in the corner buffers. [0 <= value <= @p maxCorners]
 	int findCorners(float* cornerVerts, unsigned char* cornerFlags,
 					dtPolyRef* cornerPolys, const int maxCorners,
-					dtNavMeshQuery* navquery, const dtQueryFilter* filter);
+					dtNavMeshQuery* navquery, const dtQueryFilter* filter,
+					const float pathOffsetDistance, const float earlyReachDistance, const bool allowEarlyReach);
 	
 	/// Attempts to optimize the path if the specified point is visible from the current position.
 	///  @param[in]		next					The point to search toward. [(x, y, z])
 	///  @param[in]		pathOptimizationRange	The maximum range to search. [Limit: > 0]
 	///  @param[in]		navquery				The query object used to build the corridor.
 	///  @param[in]		filter					The filter to apply to the operation.			
-	void optimizePathVisibility(const float* next, const float pathOptimizationRange,
+	/// @return ROCKS: True if the corridor was shortened or @p next is within 0.01 (Unreal Engine).
+	bool optimizePathVisibility(const float* next, const float pathOptimizationRange,
 								dtNavMeshQuery* navquery, const dtQueryFilter* filter);
 	
 	/// Attempts to optimize the path using a local area search. (Partial replanning.) 
@@ -76,6 +98,17 @@ public:
 	bool moveOverOffmeshConnection(dtPolyRef offMeshConRef, dtPolyRef* refs,
 								   float* startPos, float* endPos,
 								   dtNavMeshQuery* navquery);
+
+	/// ROCKS: Finds the end points of the off-mesh connection in the corridor without changing the corridor
+	/// (Unreal Engine: the crowd keeps started connections).
+	/// @return False if the connection is not in the corridor or has no end points.
+	bool canMoveOverOffmeshConnection(dtPolyRef offMeshConRef, dtPolyRef* refs,
+									  float* startPos, float* endPos,
+									  dtNavMeshQuery* navquery) const;
+
+	/// ROCKS: Removes the corridor up to and including the off-mesh connection (Unreal Engine). A connection that
+	/// is not in the corridor or is its last polygon leaves the corridor as it is.
+	void pruneOffmeshConnection(dtPolyRef offMeshConRef);
 
 	bool fixPathStart(dtPolyRef safeRef, const float* safePos);
 
@@ -133,6 +166,19 @@ public:
 	/// The number of polygons in the current corridor path.
 	/// @return The number of polygons in the current corridor path.
 	inline int getPathCount() const { return m_npath; }
+
+	/// ROCKS: Turns the early reach test on or off (Unreal Engine; off after construction). #reset and
+	/// #setCorridor forget what it remembered but keep the setting.
+	inline void setEarlyReachTest(const bool enable) { m_enableEarlyReach = enable; }
+	inline bool getEarlyReachTest() const { return m_enableEarlyReach; }
+
+	/// ROCKS: The early reach state (Unreal Engine): the dot2D of the first two path segments and the remembered
+	/// corners.
+	inline float getSegmentAngle() const { return m_moveSegAngle; }
+	inline const float* getNextFixedCorner() const { return m_nextExpectedCorner; }
+	inline const float* getNextFixedCorner2() const { return m_nextExpectedCorner2; }
+	inline bool hasNextFixedCorner() const { return m_hasNextExpectedCorner; }
+	inline bool hasNextFixedCorner2() const { return m_hasNextExpectedCorner2; }
 
 private:
 	// Explicitly disabled copy constructor and copy assignment operator.

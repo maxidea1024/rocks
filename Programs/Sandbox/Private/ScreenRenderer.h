@@ -132,6 +132,8 @@ struct ScreenPacket {
     // subsurface profile atlas 표본 채널이다(Renderer 32.6.10절 — 게임 lane이 설정을 읽어 싣는다).
     render::SubsurfaceSamplingChannel subsurfaceSamplingChannel =
         render::SubsurfaceSamplingChannel::MaxMeanFreePath;
+    // 장치 기본 이방성이다(Renderer 33.2절 — 게임 lane이 render.max_anisotropy를 읽어 싣는다).
+    uint32 maxAnisotropy = graphics::DefaultDeviceMaxAnisotropy;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8UnormSrgb RenderTarget,
