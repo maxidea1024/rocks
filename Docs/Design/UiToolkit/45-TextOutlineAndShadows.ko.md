@@ -1,8 +1,8 @@
 ## 45. 글자 외곽선과 범용 그림자(TX-OL·SH)
 
-- 상태: 개정 3(2026-12-11 — 45.6절 SH-SHAPE 상세 설계와 그 교차검증 반영: 내용을 대신하지 않는 표면, 마스크·흐린 결과 두 표면, layout 배율·해상도 상한, 이동만 한 프레임은 다시 캡처 안 함. 개정 2 — 교차검증 반영: UE 사실 정정, 외곽선 소유는 레이블 하나, 여백 올림·miter, 그리기 단계를 구간 전체에 걸쳐, 여백 공용 함수, 리치 텍스트 run 외곽선 거부, 그림자 원래 반경·CSS spread 반경, 조각 그리기 그림자 없음). 개정 1(2026-12-11 — 설계).
+- 상태: 개정 4(2026-12-11 — 45.7절 보관 표면 후속 SH-F1–F4). 개정 3(2026-12-11 — 45.6절 SH-SHAPE 상세 설계와 그 교차검증 반영: 내용을 대신하지 않는 표면, 마스크·흐린 결과 두 표면, layout 배율·해상도 상한, 이동만 한 프레임은 다시 캡처 안 함. 개정 2 — 교차검증 반영: UE 사실 정정, 외곽선 소유는 레이블 하나, 여백 올림·miter, 그리기 단계를 구간 전체에 걸쳐, 여백 공용 함수, 리치 텍스트 run 외곽선 거부, 그림자 원래 반경·CSS spread 반경, 조각 그리기 그림자 없음). 개정 1(2026-12-11 — 설계).
 - 요청: 사용자 2026-12-11 — "글자에 드랍쉐도우, 아웃라인 적용 가능 여부", "전체 ui 요소에 범용적으로 드랍쉐도우 적용 가능 여부" 확인 뒤 "스펙부터 쓰고 순서대로 진행해".
-- 순서: TX-OL 글자 외곽선 → SH-BOX 상자 그림자 → SH-SHAPE 모양 그림자(45.6절) → SH-W 위젯. 단계마다 리뷰어 하나.
+- 순서: TX-OL 글자 외곽선 → SH-BOX 상자 그림자 → SH-SHAPE 모양 그림자(45.6절) → SH-W 위젯. 단계마다 리뷰어 하나. 이어서 45.7절 SH-F1 → SH-F2 → SH-F3 → SH-F4.
 
 ### 45.1 확인한 사실
 
@@ -203,6 +203,10 @@
 | SH-BOX | 45.3절 상자 그림자 | 완료(2026-12-11) — 리뷰 반영 아래 기록 |
 | SH-SHAPE | 45.6절 모양 그림자 | 끝(2026-12-11, 설계 개정 3·리뷰 반영) |
 | SH-W | 45.6절 12항 `ShadowBoxWidget`(UiWidget) | 끝(2026-12-11, 리뷰 반영) |
+| SH-F1 | 45.7절 OffscreenLayer 배율·물려받은 상태·테마 | 구현 중 |
+| SH-F2 | 45.7절 표면 좌표 기록(회전 clip·소수 이동) | 대기 |
+| SH-F3 | 45.7절 보관 형식 pipeline 묶음 | 대기 |
+| SH-F4 | 45.7절 창 수준 회전 clip | 대기(SH-F3 뒤 상세 설계) |
 
 TX-OL 구현 기록(2026-12-11):
 - UiCore
@@ -387,10 +391,85 @@ SH-BOX 리뷰 반영(2026-12-11, 리뷰어 하나 — 높음·중간 없음, 낮
 12. **Widget 층(SH-W)**: UMG 대응이 없으므로 `ShadowBoxWidget`(UiWidget, 자식 하나 패널)을 Rocks 위젯으로 둔다.
     - 속성: shadow 값(offset·blur·spread·color), cornerRadius, shape. 새 `ROCKS_PROPERTY`는 `ids add --field`로 등록한다.
     - `ApplyProperties`가 요소에 넣는다. 손으로 고친 애셋 값은 요소 상태와 상관없이 같은 규칙으로 읽는다(리뷰 반영 — 새 요소와 살아 있는 요소의 결과가 같게): 모르는 모양 값은 Box, Content의 spread는 0이다. 그래도 요소가 거부하는 값(무효 그림자·반경)은 요소의 이전 값이다. 잘못된 상태로 들어갈 때마다 Warning을 한 번 남긴다(값이 바로잡히면 다시 알릴 수 있다). 그림자 색은 지정 색만 받는다(TextLayoutWidget 외곽선과 같다 — 위젯은 값 색을 보관). 순서: Content로 갈 때는 그림자를 먼저, Box로 갈 때는 모양을 먼저 넣는다(spread 제약). shape는 uint8로 보관한다(inspector 범위 표시는 노출 때 후속).
-13. **후속(이 단계 밖, 보관 표면 공통)**
+13. **후속(이 단계 밖, 보관 표면 공통 — 45.7절 SH-F1–F3)**
     - `OffscreenLayer`도 `SurfaceScale`로 DPI 배율을 반영한다. 지금은 배율 2 창에서 보관 내용이 반 해상도다. 가상 함수는 이 단계에서 두므로 레이어가 배율만 돌려주면 된다.
     - `OffscreenLayer` 내용 기록에 물려받은 전경색·비활성을 넘긴다(4항과 같은 문제).
     - 보관 표면 안 회전 자르기 지원(9항).
     - `OffscreenLayer` 내용 기록에도 테마·벡터 brush resolver를 넘긴다(ShadowBox는 이 단계에서 넘긴다 — 4항).
     - 마스크를 요소 기준 상대 변환으로 기록한다(소수 위치 이동 때 글리프 맞춤으로 다시 캡처하지 않게 — 4항).
     - BGRA 창 백엔드용 보관 형식 pipeline 묶음(5항).
+
+### 45.7 보관 표면 후속(SH-F) — 45.6절 13항
+
+사용자 2026-12-11 "순서대로"로 13항 여섯 항목을 세 단계로 묶는다. 순서는 SH-F1 → SH-F2 → SH-F3이고, 창 수준 회전 clip(SH-F4)이 그 뒤다. 단계마다 리뷰어 하나.
+
+#### 확인한 사실
+
+- `OffscreenLayer::RecordContent`는 자식 전용 `CacheRoot`를 테마·resolver·물려받은 상태 없이 갱신한다. 그 뒤 창 좌표 기록에 요소 render 변환의 역을 곱해 붙인다(`OffscreenLayer.cpp` 327행). `SurfaceScale`은 기본 1이다.
+  - 그래서 배율 2 창에서 보관 내용이 반 해상도로 기록되어 번진다.
+  - 테마 색 자식은 기본 테마로, SVG 아이콘은 resolver가 없어 빠진다.
+  - 비활성 레이어 안의 자식이 옅어지지 않는다.
+- `OffscreenLayer::OnPaint`는 표면이 있을 때 자식을 그리지 않는다(`PaintChildren`이 비어 있다). `PaintSubtree`는 `OnPaint` 전에 목록의 전경색·비활성을 레이어 자신의 값으로 바꾼다. 그래서 `OnPaint`가 보는 값이 곧 자식이 물려받을 값이다(ShadowBox와 같다).
+- `PaintList::PushClip`은 창 축에 평행하지 않은 render 변환을 Unsupported로 거부한다(`PaintList.cpp` 633행). 회전한 요소 안의 자르는 자식은 창에서도 그리기가 실패한다. 보관 표면은 창 좌표로 기록한 뒤 옮기므로 같은 거부를 받는다.
+- 글리프 화소 맞춤은 `geometry.render`로 창 화소에 맞춘다(`PaintList.cpp` 119–157행). 보관 표면이 창 좌표로 기록하면 표면 화소가 아니라 창 화소에 맞춰진다. 그래서 요소가 소수 위치로 옮기면 기록이 달라진다(45.6절 4항).
+- 창 형식: 지금 모든 호출자가 `RGBA8UnormSrgb`를 넘긴다(`StandaloneUiLaneProcessor.cpp` 31행). Vulkan 스왑체인도 RGBA sRGB 중간 이미지에 그린 뒤 blit한다(`VulkanSwapChain.cpp` 58–92행). 그러나 `UiLaneRenderer::Open`은 아무 형식이나 받는다. 보관·흐림 pass는 창 형식 pipeline으로 `SurfaceTargetFormat`(RGBA8 sRGB) 타깃에 그린다.
+
+#### SH-F1 OffscreenLayer를 ShadowBox 규칙에 맞춤(13항 1·2·4)
+
+1. **배율 공용화**
+   - `WidgetSurface.h`에 `SurfaceScaleSteps`(16)·`MaxSurfacePixels`(4096)와 `QuantizedSurfaceScale(const AffineTransform2D& layout)`을 둔다. layout 변환 x축 길이를 1/16 단위로 맞추고 최소 1/16이다.
+   - `ShadowBox`의 `ShadowMaskScaleSteps`·`MaxShadowMaskPixels`·`AxisScale`은 이것으로 바꾼다(이름 정리, 하위호환 없음). `ShadowMaskSigmaPixels`는 ShadowBox 전용으로 남는다.
+   - `OffscreenLayer::SurfaceScale`은 `QuantizedSurfaceScale`이다. 긴 변이 `MaxSurfacePixels`를 넘으면 배율을 낮춘다.
+2. **기록**: `RecordContent`는 표면 변환 = 배율 × (요소 render 역)으로 기록을 옮긴다. clip 변환도 같은 변환을 쓴다.
+3. **그리기**: 타깃이 ceil(크기 × 배율) 화소라 끝 열·행이 덜 찬다. `OnPaint`는 표면 상자와 effect 머티리얼 상자 모두 uvEnd = (크기 × 배율) / 타깃 화소로 그린다(ShadowBox 7항과 같다).
+4. **물려받은 상태와 테마·resolver·프레임 시각**(ShadowBox 4항과 같은 규칙)
+   - `OnPaint`가 전경색·비활성·테마(포인터·revision)를 mutable로 기록한다.
+   - `RecordContent`가 그 테마를 캐시에 넘기고(바뀔 때만), 출력 목록의 resolver·프레임 시각을 넘기고, 전경색·비활성을 `Update`에 넘긴다.
+   - 첫 캡처는 기본 테마·흰 전경색이다. 값이 바뀌면 다음 프레임에 다시 캡처한다(한 프레임 늦다 — 4항과 같다).
+   - 표면이 있으면 `OnPaint`는 자식을 그리지 않으므로, 상태는 레이어 `OnPaint`가 본 값뿐이다.
+5. **다시 캡처**: `NeedsCapture` = 요청 ∨ 위상 ∨ 캡처 열쇠(크기·배율·전경색·비활성·테마·테마 revision)가 마지막 캡처와 다름. 마지막 캡처 열쇠는 `RecordContent`가 성공한 뒤에만 바꾼다. 위상(phaseCount > 1)으로 캡처를 건너뛰는 레이어도 상태가 바뀌면 다시 캡처한다.
+6. **시험**
+   - UiFramework(`OffscreenLayerTests` 새 파일)
+     - layout 배율 1.25·2에서 `SurfaceScale`이 1/16 단위이고, `RecordContent` 기록이 그 배율로 커진다.
+     - 긴 변 상한.
+     - uvEnd(소수 크기).
+     - 테마 색 자식이 `OnPaint`가 본 테마로 기록된다.
+     - 벡터 brush resolver가 기록에 넘어간다.
+     - 비활성 전환은 위상과 상관없이 다시 캡처하고, 기록 알파가 옅다.
+   - UiDemo self-test(`SurfaceSelfTest`): 배율 2 대상에서 1 단위 폭 막대를 보관 표면으로 그린다. 창 화소 2열이 꽉 차야 한다(반 해상도면 번진다).
+
+#### SH-F2 표면 좌표 기록(13항 3·5)
+
+1. **기록 공간**
+   - `PaintList::SetRecordSpace(const AffineTransform2D&)`를 더한다(기본 항등). 목록에 들어오는 모든 `Geometry`(공개 진입점 전부와 `PushClip`)에 이 변환을 먼저 곱한다.
+   - 그래서 clip 축 정렬 판정, 글리프 화소 맞춤, 벡터 raster 크기가 기록 공간 화소로 계산된다.
+   - 내부 진입점(공개 함수가 다른 공개 함수를 부르는 경로)은 두 번 곱하지 않게 공간 적용 뒤의 내부 함수를 쓴다.
+2. **캐시**
+   - `CacheRoot::SetRecordSpace`는 목록들에 넘긴다. 값이 바뀌면 전체를 다시 기록한다(옛 항목은 옛 공간 기록이다).
+   - Element 지역 캐시는 바깥 목록의 공간을 물려받는다(테마·resolver와 같은 규칙).
+3. **보관 표면**
+   - `OffscreenLayer`·`ShadowBox`는 기록 공간 = 배율 × (−사각형 최소 이동) × (요소 render 역)으로 자식을 기록하고 그대로 붙인다. 역변환 루프와 회전 clip 거부(45.6절 9항)는 지운다.
+   - 회전한 보관 요소 안의 자르는 자식은 표면에서 축 정렬이라 그대로 기록된다.
+   - 글리프는 표면 화소에 맞춰진다. 그래서 요소가 소수 위치로 옮겨도 기록이 같아 다시 캡처하지 않는다. 비교 허용 오차(45.6절 4항)는 실수 오차용으로 남는다.
+4. **남는 한계**: 표면이 아직 없는 첫 프레임 등 창에 직접 그리는 회전한 자르는 자식은 여전히 Unsupported다. UE는 축 정렬이 아닌 clip을 stencil clipping zone으로 그린다. 창 수준 회전 clip은 SH-F4로 따로 둔다.
+5. **시험**
+   - UiCore
+     - 기록 공간 곱이 모든 진입점에 한 번만 들어간다(상자·글리프·brush·선·삼각형·유리·그림자·clip).
+     - 공간 안에서 회전이 상쇄된 clip이 성공한다.
+     - 글리프 맞춤이 공간 화소 기준이다.
+     - 공간이 바뀌면 캐시가 다시 기록한다.
+     - 지역 캐시가 공간을 물려받는다.
+   - UiFramework
+     - 회전한 `OffscreenLayer`·`ShadowBox`(Content) 안의 자르는 자식이 기록된다(Warning 없음).
+     - 소수 위치 이동은 글자 자식이 있어도 다시 캡처하지 않는다.
+
+#### SH-F3 보관 형식 pipeline 묶음(13항 6)
+
+1. 창 형식이 `SurfaceTargetFormat`과 다르면 `UiLaneRenderer`가 보관 형식 pipeline 묶음을 하나 더 만든다. 보관·흐림 pass는 그 묶음을 쓰고, 같으면 창 묶음을 그대로 쓴다(지금과 같다).
+2. 셰이더 다시 만들기·`Retire`·장치 손실 경로가 두 묶음을 함께 다룬다.
+3. 시험(UiRender): BGRA 창 형식으로 열면 보관·흐림 pass pipeline이 보관 형식이고, 창 pass는 창 형식이다. 같은 형식이면 묶음이 하나다.
+
+#### SH-F4 창 수준 회전 clip(뒤로 미룸)
+
+- UE처럼 축 정렬이 아닌 clip을 stencil clipping zone으로 그린다(UE 5.8 확인은 상세 설계 때).
+- 보관 표면 밖의 회전한 자르는 자식(첫 프레임 포함)을 지원한다. 상세 설계는 SH-F3 뒤에 한다.
