@@ -8,6 +8,7 @@
 #include <Localization/Loc.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <UiCore/Element.h>
 
 namespace rocks::editor {
 
@@ -41,8 +42,8 @@ StringView LastComponent(StringView path) noexcept {
 AssetBrowserImportDialog::AssetBrowserImportDialog(Allocator& allocator,
                                                    const AssetImporterTable* importers,
                                                    TypeRegistry* types,
-                                                   const TextContextSnapshot& texts) noexcept
-    : allocator_(allocator), importers_(importers), types_(types), texts_(texts),
+                                                   const ui::Element& textOwner) noexcept
+    : allocator_(allocator), importers_(importers), types_(types), textOwner_(textOwner),
       target_(allocator), lastDirectory_(allocator), allName_(allocator), allExtensions_(allocator),
       groups_(allocator), filters_(allocator) {
 }
@@ -75,15 +76,15 @@ void AssetBrowserImportDialog::Cancel() noexcept {
 }
 
 Result<void> AssetBrowserImportDialog::ResolveInto(const Text& text, String& out) const noexcept {
-    // 풀지 못하면 원문 패턴이다(원인은 Warning — 조용히 넘기지 않는다).
-    auto shown = ResolveText(text, texts_);
-    if (!shown) {
-        Log::Warning(LogAssetBrowser, "An import dialog text could not be resolved ({Error})",
-                     ErrorCodeName(shown.Error()));
-        return out.TryAssign(text.SourcePattern());
+    // 보기가 붙은 창의 언어로 푼다. 풀지 못하면 ResolveDisplayText가 Error를 남기고 원문 패턴을
+    // 담는다(그대로 연다). 할당 실패와 무효 Text(out을 채우지 않음)는 오류다.
+    if (auto shown = textOwner_.ResolveDisplayText(text, out);
+        !shown &&
+        (shown.Error() == ErrorCode::OutOfMemory || shown.Error() == ErrorCode::InvalidArgument)) {
+        return shown;
     }
 
-    return out.TryAssign(shown.Value().value.View());
+    return Result<void>::Success();
 }
 
 Result<void> AssetBrowserImportDialog::NameGroup(TypeGroup& group,

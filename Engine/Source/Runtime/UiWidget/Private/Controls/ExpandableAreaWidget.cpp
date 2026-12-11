@@ -124,7 +124,7 @@ Result<void> ExpandableAreaWidget::AttachChild(ObjectRegistry& objects, ObjectHa
     return target ? target->TryAddChild(child) : Result<void>::Failure(ErrorCode::NotReady);
 }
 
-void ExpandableAreaWidget::ApplyProperties(Element& element) noexcept {
+void ExpandableAreaWidget::ApplyProperties(Element& element, PropertyApplyReport&) noexcept {
     StaticElementCast<ExpandableArea>(element).SetExpanded(expanded_, false);
 }
 
@@ -139,7 +139,7 @@ void ExpandableAreaWidget::SetExpanded(bool expanded) noexcept {
 
     expanded_ = expanded;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     // 프로그램 변경은 필드 통지만 한다(UE UExpandableArea::SetIsExpanded — 21.5a절).

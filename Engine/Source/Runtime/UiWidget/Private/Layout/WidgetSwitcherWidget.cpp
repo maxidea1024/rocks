@@ -30,7 +30,7 @@ Result<void> WidgetSwitcherWidget::SetActiveIndex(uint32 index) noexcept {
 
     activeIndex_ = index;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     changed_.Broadcast(activeIndex_);
@@ -45,9 +45,10 @@ uint32 WidgetSwitcherWidget::ActiveIndex() const noexcept {
     return activeIndex_;
 }
 
-void WidgetSwitcherWidget::ApplyProperties(Element& element) noexcept {
+void WidgetSwitcherWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     if (activeIndex_ < element.ChildCount()) {
-        (void)StaticElementCast<Switcher>(element).SetActiveIndex(activeIndex_);
+        report.Check("activeIndex",
+                     StaticElementCast<Switcher>(element).SetActiveIndex(activeIndex_));
     }
 }
 

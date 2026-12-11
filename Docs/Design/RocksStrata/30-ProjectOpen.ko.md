@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 15(2026-12-11 — ST7a–ST7e 구현, 템플릿 World 타입은 30.7절 후속).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 16(2026-12-12 — ST7a–ST7e 구현, 템플릿 World 타입은 30.7절 후속, 최근 프로젝트 시각은 지역 시각).
 
 ### 30.1 확인한 사실
 
@@ -248,7 +248,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - 구현 확인(개정 13) — 착수 확인과 달라진 점이다.
      - `RecentProjects::Load`는 파일이 아니라 폴더를 받는다(파일 이름은 저장소가 정한다). 기술자 이름은 `RecentProjects::NameOf`(마지막 '/' 뒤, `.rocksproject` 뺌) 하나로 패널·메뉴가 같이 쓴다.
      - 저장 물음은 `ShellLevels::ConfirmDiscard`(공개로 돌림)를 그대로 쓰고, 고른 뒤 `ConfirmExit`로 나가기 확인을 세운다. 따로 `ConfirmSwitch`를 두지 않았다.
-     - 마지막 연 때는 UTC로 `yyyy-mm-dd hh:mm UTC`다. 지역 시각 변환 API가 아직 없다(Core `DateTime`은 UTC만). 지역 시각 표시는 시간대 API가 생길 때 바꾼다.
+     - 마지막 연 때는 지역 시각 `yyyy-mm-dd hh:mm`이다(`DateTime::TryToLocal` — 그 시각의 DST 포함, 셸 공용 표기 `AppendShellLocalMinute`). 변환이 실패하면 UTC 값에 " UTC"를 붙여 보인다(Warning — 조용히 바꾸지 않는다).
      - 엔진 전용 시작 판정은 "사람 실행이고 프로젝트 폴더가 비었음"이다. 저장 배치가 패널을 이미 열었으면 그대로 둔다. 최근 목록에 넣은 뒤 열린 패널을 다시 묶어 "(open)"과 시각이 바로 보인다.
      - 패널은 기본 배치에 없다. Window 메뉴로 열고, 열린 채 닫으면 배치 저장이 다음 실행에도 연다.
      - 실패 알림 글은 넷이다: 기술자 없음, 다시 띄우기 실패, 다시 띄우기 꺼짐(실행 파일 경로 없음 — self-test·시험), 파일 대화상자 실패.
@@ -389,3 +389,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 13 | 2026-12-11 | ST7c 구현 확인과 완료 확인을 반영했다. `Load`는 폴더를 받고 기술자 이름은 `NameOf` 하나로 쓴다. 저장 물음은 `ConfirmDiscard`·`ConfirmExit`를 쓴다. 마지막 연 때는 지역 시각 API가 없어 UTC로 보인다. 엔진 전용 사람 실행이 패널을 열고, 최근 목록에 넣은 뒤 열린 패널을 다시 묶는다. self-test는 항목 둘과 메뉴 자리(`Outline`)를 본다. 완료 확인 통과 |
 | 14 | 2026-12-11 | ST7e 착수 확인을 반영했다. Strata에 설정 문맥이 없어 본문이 `HostSettings`를 만든다(사람 실행 Standard, 사람 없는 실행 Sealed, 실패는 종료 코드 14 — ST7e1). 템플릿 게임 타입을 Component(`GameHealthComponent`)로 바꾸고, `--self-test-type`으로 Inspector가 메모리 장면에서 게임 타입 행과 레벨 직렬화 왕복을 본다(ST7e2) |
 | 15 | 2026-12-11 | ST7e 구현 확인과 완료 확인을 반영했다. 설정 부트 실패는 호스트 코드 26이다. SDK Game 변형에 World가 없어 템플릿 Component는 되돌리고 30.7절 후속으로 옮겼다. 게임 타입 검사는 레벨 세션 Registry(`EditorLevelSession::Types()`)로 메모리 World를 만들고 그 타입이 선언한 필드 행과 레벨 본문 왕복을 본다. 프로젝트 인자 self-test는 Projects 검사를 건너뛴다. 완료 확인 통과(EdGame 프로젝트 층·`GameHealthComponent` 행) |
+| 16 | 2026-12-12 | Projects 패널의 마지막 연 때를 지역 시각으로 바꿨다(Core `DateTime::TryToLocal` 새로 — 변환 실패는 UTC 표기와 Warning). |

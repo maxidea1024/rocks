@@ -5,6 +5,7 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <UiCore/Element.h>
+#include <UiWidget/Core/PropertyApplyReport.h>
 #include <UiWidget/Core/WidgetAccessibleBehavior.h>
 #include <UiWidget/Core/WidgetClipping.h>
 #include <UiWidget/Core/WidgetMouseCursor.h>
@@ -117,10 +118,18 @@ protected:
     // Element에 가시성을 넣는다. Element를 만들 때(ApplyProperties보다 먼저)와 SetVisibility가
     // 부른다. 기본은 저장 값이다. 실행 환경에 따라 가시성을 고르는 위젯(장치별 표시)이 재정의한다.
     virtual void ApplyVisibility(Element& element) noexcept;
-    virtual void ApplyProperties(Element& element) noexcept;
+    // 하위 클래스 필드를 Element에 넣는다. Element setter가 거부한 값과 규칙대로 다르게 읽은 값은
+    // report에 적는다(Docs/Design/UiToolkit 46.7절). 기반 클래스 것을 부를 때 같은 report를 넘긴다.
+    virtual void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept;
+    // 실행 중 값이 바뀌었을 때 살아 있는 Element에 하위 클래스 필드를 다시 넣는다. 실패가 있으면
+    // 위젯마다 Warning 한 번이다(다시 무장은 깨끗한 Element 만들기 때 — 46.7절 4항).
+    void ReapplyProperties(Element& element) noexcept;
     virtual void OnRebuilt() noexcept;
 
 private:
+    // 적용 보고를 끝낸다: 실패가 있으면 Warning 한 번이다. complete(기반 값까지 본 Element
+    // 만들기)가 깨끗하면 다시 무장한다.
+    void FinishApply(const PropertyApplyReport& report, bool complete) noexcept;
     Result<ObjectHandle> PresentationTree(ObjectRegistry& objects) const noexcept;
     WidgetNavigationRule* NavigationEntry(FocusDirection direction) noexcept;
     Result<void> ApplySemantics(ObjectRegistry& objects, Element& element) noexcept;
@@ -191,6 +200,8 @@ private:
     float renderOpacity_ = 1;
     ROCKS_NATIVE() WeakPtr<Element> cached_;
     ROCKS_NATIVE() bool rebuilding_ = false;
+    // 적용 실패를 알렸는지다(위젯마다 한 번, 깨끗하게 적용되면 다시 무장).
+    ROCKS_NATIVE() bool applyWarned_ = false;
 };
 
 ROCKS_UIWIDGET_API Result<void> RegisterWidgetTypes(ModuleRegistration& registration) noexcept;

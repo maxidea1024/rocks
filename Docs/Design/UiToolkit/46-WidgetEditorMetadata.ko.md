@@ -1,6 +1,6 @@
 ## 46. Widget 편집 메타 이관(CU1f-UI)
 
-- 상태: 개정 8(2026-12-11 — WM5 구현 기록 46.6절, BackgroundBlur 반경 토글 분리). 개정 7(2026-12-11 — WM4 구현 기록 46.6절, TextLayout `clipText`를 기반 `clipping`으로 합침). 개정 6(2026-12-11 — WM3 범위에 SizeBox 재정의 토글 분리, WM3 구현 기록 46.6절). 개정 5(2026-12-11 — WM2 구현 기록 46.6절: Widget·UserWidget·slot 기반·Controls 지정자, Text 필드 `MultiLine` 허용, 리뷰 반영: ComboBox 기반 두 필드, CheckBox Help, ExpandableArea 머리 표지 노출 안 함). 개정 4(2026-12-11 — WM1 리뷰 반영: 글 상자·제목 줄 영역 자르기 Inherit, UserWidget·HardwareVisibility SelfHitTestInvisible, ApplyVisibility hook, Visible로 바뀌는 글·스로버·PostBufferUpdate 기록). 개정 3(2026-12-11 — WM1 구현 기록 46.6절, 이름 바뀐 필드 목록 정정, ScrollBox 배치 토글, DynamicEntryBox 자르기). 개정 2(2026-12-11 — 교차검증 반영: 적용 순서 기반 먼저, 기본값은 UE 생성자 값과 예외 표, 터치 방식 enum 따로, 방향·공간 bool도 enum, 가로·세로 정렬 enum 둘, 바이너리·쿠킹 재생성). 개정 1(2026-12-11 — 설계)
+- 상태: 개정 10(2026-12-12 — WM6 구현·리뷰 반영: 다시 무장은 Element 만들기 때만, 필드 이름 규칙, corrected 표기, 시험 대상 OffscreenLayer). 개정 9(2026-12-11 — WM6 설계 46.7절: 직접 쓴 값의 적용 실패 보고). 개정 8(2026-12-11 — WM5 구현 기록 46.6절, BackgroundBlur 반경 토글 분리). 개정 7(2026-12-11 — WM4 구현 기록 46.6절, TextLayout `clipText`를 기반 `clipping`으로 합침). 개정 6(2026-12-11 — WM3 범위에 SizeBox 재정의 토글 분리, WM3 구현 기록 46.6절). 개정 5(2026-12-11 — WM2 구현 기록 46.6절: Widget·UserWidget·slot 기반·Controls 지정자, Text 필드 `MultiLine` 허용, 리뷰 반영: ComboBox 기반 두 필드, CheckBox Help, ExpandableArea 머리 표지 노출 안 함). 개정 4(2026-12-11 — WM1 리뷰 반영: 글 상자·제목 줄 영역 자르기 Inherit, UserWidget·HardwareVisibility SelfHitTestInvisible, ApplyVisibility hook, Visible로 바뀌는 글·스로버·PostBufferUpdate 기록). 개정 3(2026-12-11 — WM1 구현 기록 46.6절, 이름 바뀐 필드 목록 정정, ScrollBox 배치 토글, DynamicEntryBox 자르기). 개정 2(2026-12-11 — 교차검증 반영: 적용 순서 기반 먼저, 기본값은 UE 생성자 값과 예외 표, 터치 방식 enum 따로, 방향·공간 bool도 enum, 가로·세로 정렬 enum 둘, 바이너리·쿠킹 재생성). 개정 1(2026-12-11 — 설계)
 - 관련: [편집 메타](../EditorMetadata/README.ko.md) 4.5절 이관(CU1f), [5장 이관 기록](../EditorMetadata/05-Migration/README.ko.md), 7.3절 (a) 노출·편집 위치, 21.5a절 Widget 층 형식.
 
 UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인다. 이 세 모듈은 UI 세션 몫이다(2026-12-07 CU1f 분담). 근거 표(필드마다 UE 5.8 `UPROPERTY` 파일·행)는 EditorMetadata 5.34절부터 적는다. 필드 주석에는 근거를 적지 않는다(4.5절 원칙).
@@ -129,6 +129,7 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 | WM3 | Layout 패널·slot(5.35절). SizeBox `widthOverride`·`heightOverride`의 -1 표지(재정의 없음)를 UE처럼 토글(`overrideWidth`·`overrideHeight`, `InlineToggle`)과 값으로 나눈다(공개 setter·Clear API는 그대로) | 같음, SizeBox 토글 시험 |
 | WM4 | Lists·Scrolling·Numeric·Text(5.36절) | 같음 |
 | WM5 | Effects·Viewport·Window·Animation·WidgetAsset, UiScreens, UiWorld(5.37절) | 같음, Strata self-test |
+| WM6 | 46.7절 적용 실패 보고(46.5절 3항 앞부분) | UiWidget·UiScreens·UiWorld 시험, 보고 시험(46.7절 7항), UiDemo self-test |
 
 단계마다 리뷰어 하나를 이어 쓴다. 한 단계가 끝날 때마다 engine-runtime에 병합·push한다.
 
@@ -136,7 +137,7 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 
 - Widget setter를 `ROCKS_SETTER` + `Apply`로 바꾼다. 그러면 Inspector 편집이 열린다. WidgetAsset Designer(Strata) 때 한다.
 - Widget 스타일(`ButtonStyle` 등) 노출은 UWS 테마 작업 몫이다.
-- setter를 거치지 않는 값(직접 편집 필드·에셋 값)은 `ApplyProperties`가 Element setter 실패를 `(void)`로 넘긴다(예: SizeBox 최소가 최대보다 큼). setter 생성 때 같은 검사를 거치게 하고, 그 전까지 남은 실패는 원인을 로그로 남긴다(WM3 리뷰 L4).
+- setter를 거치지 않는 값(직접 편집 필드·에셋 값)은 `ApplyProperties`가 Element setter 실패를 `(void)`로 넘긴다(예: SizeBox 최소가 최대보다 큼). setter 생성 때 같은 검사를 거치게 하고, 그 전까지 남은 실패는 원인을 로그로 남긴다(WM3 리뷰 L4 — 로그는 WM6, 46.7절).
 - `WidgetClipping`의 UE 나머지 값(교차 없는 자르기·항상·필요 시)은 Element 기능이 생기면 더한다.
 - (WM4에서 정함) `TextLayoutWidget.clipText`는 지우고 기반 `clipping` 하나로 합쳤다(UE `UTextBlock`과 같다 — 46.6절 WM4).
 
@@ -149,6 +150,7 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 | WM3 | 끝(2026-12-11, 리뷰 반영) |
 | WM4 | 끝(2026-12-11, 리뷰 반영) |
 | WM5 | 끝(2026-12-11, 리뷰 반영) — CU1f-UI 끝 |
+| WM6 | 끝(2026-12-12, 리뷰 반영) |
 
 **WM1(2026-12-11)**
 
@@ -221,3 +223,49 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 5. 시험 `UiWidget_BackgroundBlurRadiusToggleSurvivesRebuild`: 자동 기본, 경계 0·255와 고정 값이 칠하기에 들어감, 범위 밖·-1은 값·토글을 그대로 두고 거부, 다시 만든 Element가 토글을 따름, 자동으로 되돌려도 값이 남고(`BlurRadius()`) 꺼진 토글에 값이 남은 채 다시 만들어도 자동, `SetBlurRadius(BlurRadius())`로 다시 켬.
 6. 리뷰 반영: ShadowBox `shadowSpread`에 Box 조건(Content는 spread를 거부한다)과 `shape` 맨 앞 선언, BackgroundBlur 읽기 함수 `BlurRadius`·`IsBlurRadiusOverridden`과 잘못된 에셋 값 Warning 한 번(조용한 대체 없앰), WorldWidgetComponent `playerId` 화면 공간 조건, GlassSurface 모양 우선순위 Help, WindowTitleBarArea UE DisplayName, 5.37절 "Rocks에 없는 UE 필드" 목록, EditorMetadata 2.10절 요구 둘(HardwareVisibility `hiddenMode` enum 거름, Screen `actionDomain` 선택 목록).
 7. 검증: EngineTests 빌드(메타 컴파일), UiWidget·UiScreens·UiWorld 통과, Strata 빌드와 `RocksStrata --self-test` 통과.
+
+**WM6(2026-12-12)**
+
+1. 구현: 46.7절대로 했다.
+   - `PropertyApplyReport`를 추가했다.
+   - `ApplyProperties(Element&, PropertyApplyReport&)` 서명으로 바꿨다(위젯 29종).
+   - `ReapplyProperties`·`FinishApply`를 두었다(범주 `UiWidget.Apply`, 객체 slot 표시).
+   - ShadowBox·BackgroundBlur·GlassSurface·ListViewBase·TileView의 따로 있던 경고를 보고 항목으로 합쳤다.
+2. 리뷰 반영:
+   - M1: 다시 무장은 Element 만들기 때만 한다.
+   - M2: TileView `tileWidth`를 보고에 넣었다.
+   - 필드 이름 규칙(`/` 묶음, native 멤버 이름), corrected 표기, 항목 단위 생략, 남은 `(void)` 근거 주석.
+   - 범위 밖 기록: Build·CreatePanel 단계에서 값을 넣는 위젯.
+3. 시험 `PropertyApplyReportTests.cpp`: 보고 자료구조, OffscreenLayer 경로 쓰기(한 번 알림·무장·다시 무장 순서), BackgroundBlur 토글·값 경로 쓰기(WM5 리뷰 L1).
+4. 검증: UiWidget 91·UiScreens 11·UiWorld 10 시험 통과, UiDemo self-test 통과(엔진·갤러리 재쿠킹 뒤, `UiWidget.Apply` 경고 0).
+
+### 46.7 WM6 — 직접 쓴 값의 적용 실패 보고
+
+setter를 거치지 않은 값(Details 직접 편집, 손으로 고친 에셋, 경로 쓰기)은 `ApplyProperties`가 Element setter에 넣는다. 지금은 실패를 `(void)`로 버려 값이 조용히 무시된다(예: SizeBox 최소가 최대보다 큼, 음수 반경). 위젯 29종의 `ApplyProperties`와 `Widget::TakeElement`의 기반 값(불투명도·변환)이 해당된다. 일부 위젯(ShadowBox·BackgroundBlur·GlassSurface)은 따로 "한 번 Warning"을 두었다. 이것을 공용 보고 하나로 합친다. UE는 UMG `SynchronizeProperties`가 Slate setter에 그대로 넘기고 검사하지 않는다. Rocks는 Element setter가 값을 거부하므로 거부를 알린다(조용한 대체 금지).
+
+1. **`PropertyApplyReport`**(`UiWidget/Core/PropertyApplyReport.h`, 새 헤더):
+   - `Check(StringView field, const Result<void>& result)`: 실패면 (필드 이름, 오류)를 적는다. 필드 이름은 도구 이름이다. 여러 필드로 만든 값은 `"pieceSize/pieceTint"`처럼 `/`로 잇고, 도구 필드가 없는 native 값은 `_` 없는 멤버 이름을 쓴다.
+   - `Corrected(StringView field)`: 값을 규칙대로 다르게 읽은 경우다. 예: ShadowBox Content의 spread를 0으로, GlassSurface가 둘 다 찬 모양에서 에셋을 쓰는 경우. 오류는 `InvalidArgument`로 적는다.
+   - 적는 칸은 `MaxApplyReportEntries`(8)개다. 넘친 수는 따로 센다. 필드 이름은 문자열 리터럴이라 수명 문제가 없다.
+   - `IsClean()`·`Entries()`·`OverflowCount()`가 있다.
+2. **가상 함수 서명:** `virtual void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept`. 파생은 기반 함수를 부를 때 같은 보고를 넘긴다(ListView → ListViewBase, TileView → ListView).
+3. **부르는 곳:** Widget의 protected 비가상 `ReapplyProperties(Element&)`가 보고를 만들고 `ApplyProperties`를 부른 뒤 `FinishApply`로 끝낸다. 실행 중 setter가 `ApplyProperties(*live)`를 부르던 곳은 모두 이것을 부른다. `TakeElement`는 기반 값(`renderOpacity`·`renderTransform`)도 같은 보고에 적는다.
+4. **경고:**
+   - 위젯마다 한 번 남긴다(`ROCKS_NATIVE() bool applyWarned_`). 다시 무장은 기반 값까지 본 Element 만들기(`TakeElement`)가 깨끗할 때만 한다. 하위 클래스 값만 보는 `ReapplyProperties`가 무장하면, 남은 기반 값 실패(예: 범위 밖 `renderOpacity`)를 다음 만들기에서 또 알리기 때문이다(리뷰 M1). 그래서 바로잡은 값이 다시 잘못되면 다음 만들기 때 알린다.
+   - 범주는 `UiWidget.Apply`다.
+   - 메시지(영어) 예: `"ShadowBoxWidget (object slot 12) could not apply its stored values: shadowSpread (corrected), cornerRadius (InvalidArgument); rejected values keep the element's previous or default value, corrected values are read by the widget's rule"`.
+   - 거부 항목은 오류 이름을, `Corrected` 항목은 "corrected"를 붙인다. 넘침은 "and more fields"로, 512 byte 버퍼에 들어가지 않는 항목부터는 "..."로 생략한다.
+   - 타입 이름은 스키마 도구 이름이고, 못 얻으면 "Unknown"으로 쓰고 경고는 그대로 남긴다. 같은 타입이 많은 화면에서 찾을 수 있게 객체 slot을 붙인다. 값 자체는 싣지 않는다(필드마다 형식이 달라 고정 형식 로그 한 줄에 담기 어렵다).
+5. **합치기:** ShadowBox `invalidWarned_`, BackgroundBlur `invalidWarned_`(WM5), GlassSurface 모양 충돌 경고를 지우고 보고 항목으로 바꾼다. 위젯별 로그 범주는 남은 다른 용도가 없으면 지운다.
+6. **범위 밖:**
+   - setter 경로: 이미 `Result`를 돌려준다.
+   - slot `AttachChild`·`UpdateAlignedSlot`: 이미 `Result`를 전파한다.
+   - 실패할 수 없는 호출(예: 자동 반경 상수, Clear 함수)의 `(void)`는 그대로 두고 근거 주석을 단다.
+   - 객체 참조 정리(`SetReference`·`RemoveReference`)의 `(void)`도 이 장 밖이다.
+   - `ApplyProperties`가 아니라 `BuildElement`·`CreatePanel`에서 값을 넣는 위젯(ScrollBox `initialOffset`, ScrollBar, RadialSlider, Text·Numeric 계열)은 직접 쓴 값이 잘못되면 Element 만들기 자체가 실패한다(`Result` 전파 — 조용하지는 않지만 "이전 값 유지"와 다른 동작이다). 이런 위젯은 setter를 `ROCKS_SETTER`로 바꿀 때(46.5절 1항) 같은 규칙으로 맞춘다.
+7. **시험:**
+   - `PropertyApplyReport` 단위: 상한 넘침, `Corrected`.
+   - OffscreenLayer: 경로 쓰기로 `phase` ≥ `phaseCount`를 넣는다(경로 쓰기는 Vec2 멤버를 쓰지 못해 SizeBox 최소·최대 대신 이것을 쓴다). 처음 만들 때 Warning 1, 다시 만들어도 1, 바로잡으면 무장, 다시 잘못되면 2.
+   - 다시 무장 순서(리뷰 M1): 바로잡은 뒤 깨끗한 setter 다시 적용(`SetEffectTint`)은 무장하지 않는다. 그래서 다시 잘못된 값을 setter로 다시 넣어도 더 알리지 않고, 깨끗한 Element 만들기 뒤에만 다시 알린다. 기반 값(`renderOpacity`·`renderTransform`)은 ReadOnly라 경로 쓰기로 넣을 수 없어 시험하지 않는다. 로그 문구는 범주 수로만 센다.
+   - BackgroundBlur: 경로 쓰기로 `overrideBlurRadius` true + `blurRadius` 300을 넣는다. Element는 이전 커널을 쓰고 Warning이 1이다. 이 시험은 WM5 리뷰 L1의 리플렉션 경로도 덮는다(토글 true·값 9 → 9, 토글 false·값 9 → 자동).
+   - ShadowBox·GlassSurface 기존 경고 시험은 그대로 통과한다(UI 하위 범주로 센다).

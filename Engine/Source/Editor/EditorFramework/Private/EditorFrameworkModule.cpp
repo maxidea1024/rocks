@@ -4,6 +4,7 @@
 #include "Projects/RecentProjects.h"
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ShellAssets.h"
+#include "Shell/AutosaveRestoreWindow.h"
 #include "Shell/ShellAutosave.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
@@ -236,9 +237,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                  EditorCommands& commands, const ShellCommandSets& shellCommands,
                  EditorNotifications& notifications) noexcept {
     Allocator& allocator = *args.allocator;
-    // 셸 문맥이다(패널 내용 함수의 PanelContext::texts·독 영역 spawner 이름 — 화면 문구는 레이블이
-    // 그 창의 언어로 푼다, Docs/Design/Localization 9.2c절). 언어 설정은 현지화 LZ3 TextService.
-    const TextContextSnapshot textContext = TextContextSnapshot::Source();
     auto styles = MakeShellStyles(allocator);
     if (!styles) {
         Log::Error(LogEditorFramework, "The shell styles could not be registered ({Error})",
@@ -377,8 +375,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 에셋 브라우저 연결이다(29장 ST6b3d 세부 5). 패널 내용(Asset Browser 보기)이 걸고 떼므로
     // 등록부보다 먼저 만들어 나중에 부순다. 패널 열기는 등록부를 가리키므로 등록부보다 먼저 푼다.
     ShellAssetBrowsing assetBrowsing(allocator);
-    PanelRegistry panels(allocator, *content.Value().area, textContext,
-                         MakeLabelFactory(allocator, labelShaper),
+    PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),
                                        .assetEvents = &assets.Events(),
@@ -448,6 +445,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
     }
 
+    // 시작 때 자동 저장 복구 창이다(32장 STD144 — 지난 세션 항목이 있으면 첫 프레임 뒤 연다).
+    // 프레임 갱신이 가리키므로 창 집합보다 먼저 만들고, 창 집합이 부서지기 전에 뗀다.
+    AutosaveRestoreWindow restoreWindow(allocator, shaper.Value(), autosave.Get(), &levels);
+
     // 게임 모듈을 붙이지 못한 프로젝트의 다시 빌드 창이다(30장 30.4절 7 ST7d3 — 사람이 보는
     // 실행만, 사람 없는 실행은 호스트가 이미 끝냈다). 창 단추가 가리키므로 창 집합보다 먼저 만들어
     // 나중에 부순다.
@@ -512,13 +513,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 않는다). 모달 창·진행 창이 열린 프레임은 바쁨이다.
     ProjectRebuildWindow* shellRebuild = rebuildWindow.Get();
     ShellAutosave* shellAutosave = autosave.Get();
+    AutosaveRestoreWindow* shellRestore = &restoreWindow;
     ui::UiWindowSet* shellWindows = &windows;
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda(
-        [shellProgress, shellRebuild, shellAutosave, shellWindows]() noexcept {
+        [shellProgress, shellRebuild, shellAutosave, shellRestore, shellWindows]() noexcept {
             shellProgress->SyncWindow();
             if (shellRebuild != nullptr) {
                 shellRebuild->Tick();
             }
+
+            shellRestore->Tick();
 
             if (shellAutosave != nullptr) {
                 const bool busy = shellWindows->ActiveModalWindow() != nullptr ||
@@ -638,6 +642,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
     projectSwitch.AttachWindow(*primary.Value());
+    restoreWindow.Attach(*content.Value().root);
+    ROCKS_ON_SCOPE_EXIT {
+        restoreWindow.Detach();
+    };
     // 주 창 입력은 자동 저장의 조작이다(32장 세부 4 — 소비하지 않는다). 주 창 Application이 자동
     // 저장보다 먼저 부서진다.
     if (shellAutosave != nullptr) {
@@ -737,7 +745,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
                                 levels, commands, shortcuts, notifications, fileNotices, progress,
-                                elementTree, recent, projectSwitch, args.settings,
+                                elementTree, recent, projectSwitch, args.settings, autosave.Get(),
                                 args.selfTestType, scratchProject, shaper.Value());
     }
 

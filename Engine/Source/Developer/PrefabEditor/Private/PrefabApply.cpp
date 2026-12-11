@@ -7,10 +7,12 @@
 #include <PrefabEditor/PrefabApply.h>
 #include <PrefabEditor/PrefabApplyLayers.h>
 #include <World/World.h>
+#include "PrefabApplyIntermediate.h"
 #include "PrefabInstanceRespawn.h"
 
-// Apply to source 마무리다(Docs/Design/Prefab/19-Pf7c2Apply.ko.md 16.29.12절 PF7c2c): 입력 검사 →
-// 열린 편집기 거부 → 다시 모아 대조 → 고르기·나누기 → 적용 World 열기·저장·닫기 → 원 World 전파 →
+// Apply to source 마무리다(Docs/Design/Prefab/19-Pf7c2Apply.ko.md 16.29.12절 PF7c2c,
+// 20-Pf7c3Inner.ko.md 16.29.13절 저장·전파·표지): 입력 검사 → 다시 모아 대조 → 고르기·나누기 →
+// 사이 층 미리 빼기 → 열린 편집기 거부 → 안쪽부터 적용 World 열기·저장·닫기 → 원 World 전파 한 번 →
 // 명시 표지 정리.
 namespace rocks {
 
@@ -75,11 +77,37 @@ Result<ContentHash> FinishSetHash(NamePool& names, const PrefabOverrideSet& set)
     return Result<ContentHash>::Success(hasher.Finish());
 }
 
-// 다시 모은 fresh가 plan과 같은지다(정체 칸과 집합 해시 — 16.29.2절 R2).
+// 두 plan의 목표 표와 기준 목표가 같은지다(asset·revision·접두·부모·걸음·variant — 16.29.13절
+// 저장·전파·표지 1).
+bool FinishSameTargets(const PrefabApplyPlan& plan, const PrefabApplyPlan& fresh) noexcept {
+    if (fresh.target != plan.target || fresh.targets.Size() != plan.targets.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < plan.targets.Size(); ++index) {
+        const PrefabApplyTarget& a = plan.targets[index];
+        const PrefabApplyTarget& b = fresh.targets[index];
+        if (a.asset != b.asset || a.revision != b.revision || a.parent != b.parent ||
+            a.step != b.step || a.variant != b.variant || a.prefix.Size() != b.prefix.Size()) {
+            return false;
+        }
+
+        for (usize at = 0; at < a.prefix.Size(); ++at) {
+            if (a.prefix[at] != b.prefix[at]) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 다시 모은 fresh가 plan과 같은지다(정체 칸·목표 표와 집합 해시 — 16.29.2절 R2).
 Result<bool> FinishSamePlan(NamePool& names, const PrefabApplyPlan& plan,
                             const PrefabApplyPlan& fresh) noexcept {
     if (fresh.instanceGuid != plan.instanceGuid || fresh.asset != plan.asset ||
-        fresh.resolvedRevision != plan.resolvedRevision || fresh.variant != plan.variant) {
+        fresh.resolvedRevision != plan.resolvedRevision || fresh.variant != plan.variant ||
+        !FinishSameTargets(plan, fresh)) {
         return Result<bool>::Success(false);
     }
 
@@ -253,6 +281,208 @@ void FinishClearMarks(const PrefabOverrideSet& set, Span<const PrefabOverrideEnt
     }
 }
 
+// set 항목 ref의 주소 번호다(교차 참조는 0).
+uint32 FinishEntryAddress(const PrefabOverrideSet& set, PrefabOverrideEntryRef ref) noexcept {
+    switch (ref.kind) {
+    case PrefabOverrideEntryKind::Value:
+        return set.values[ref.entry].address;
+    case PrefabOverrideEntryKind::Key:
+        return set.keys[ref.entry].address;
+    case PrefabOverrideEntryKind::Added:
+        return set.archetypeNodes + ref.entry + 1;
+    case PrefabOverrideEntryKind::Removed:
+        return set.removed[ref.entry];
+    case PrefabOverrideEntryKind::CrossReference:
+        break;
+    }
+
+    return 0;
+}
+
+// 목표 plan 항목 ref와 P plan 항목 moved가 같은 노드를 가리키는지다: 원형 칸은 P 주소 경로가 목표
+// 접두 + 목표 주소 경로이고, 추가 칸은 같은 NodeGuid(빈 경로)다.
+bool FinishSameOrigin(const PrefabApplyPlan& plan, const PrefabApplyPlan& base,
+                      PrefabOverrideEntryRef ref, PrefabOverrideEntryRef moved) noexcept {
+    const PrefabNodeAddress* from = FinishAddressOf(plan.set, FinishEntryAddress(plan.set, ref));
+    const PrefabNodeAddress* to = FinishAddressOf(base.set, FinishEntryAddress(base.set, moved));
+    if (from == nullptr || to == nullptr || from->node != to->node) {
+        return false;
+    }
+
+    const Span<const Guid> prefix = plan.targets[plan.target].prefix.View();
+    const bool added = FinishEntryAddress(plan.set, ref) > plan.set.archetypeNodes;
+    const Span<const Guid> tail = from->instancePath.View();
+    const Span<const Guid> full = to->instancePath.View();
+    if (added) {
+        return tail.IsEmpty() && full.IsEmpty();
+    }
+
+    if (full.Size() != prefix.Size() + tail.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < full.Size(); ++index) {
+        const Guid& expected = index < prefix.Size() ? prefix[index] : tail[index - prefix.Size()];
+        if (full[index] != expected) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 목표 기준 plan의 항목 closed를 origins로 P 기준 plan 항목 번호로 옮긴다(16.29.13절 저장·전파·표지
+// 7 — 표지 열쇠는 P plan 주소다). base는 같은 준비 입력의 P 기준 plan이다.
+Result<void> FinishOriginRefs(const PrefabApplyPlan& plan, const PrefabApplyPlan& base,
+                              Span<const PrefabOverrideEntryRef> closed,
+                              Array<PrefabOverrideEntryRef>& out) noexcept {
+    out.Clear();
+    for (const PrefabOverrideEntryRef& ref : closed) {
+        const Array<uint32>* origins = nullptr;
+        usize limit = 0;
+        switch (ref.kind) {
+        case PrefabOverrideEntryKind::Value:
+            origins = &plan.valueOrigins;
+            limit = base.set.values.Size();
+            break;
+
+        case PrefabOverrideEntryKind::Key:
+            origins = &plan.keyOrigins;
+            limit = base.set.keys.Size();
+            break;
+
+        case PrefabOverrideEntryKind::Added:
+            origins = &plan.addedOrigins;
+            limit = base.set.added.Size();
+            break;
+
+        case PrefabOverrideEntryKind::Removed:
+            origins = &plan.removedOrigins;
+            limit = base.set.removed.Size();
+            break;
+
+        case PrefabOverrideEntryKind::CrossReference:
+            break;
+        }
+
+        if (origins == nullptr) {
+            continue;
+        }
+
+        if (ref.entry >= origins->Size() || (*origins)[ref.entry] >= limit) {
+            Log::Error(LogPrefabApplyFinish,
+                       "Prefab {Prefab} apply plan origins do not match the plan of the prefab "
+                       "{Root}",
+                       plan.targets[plan.target].asset.value, plan.asset.value);
+            out.Clear();
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        PrefabOverrideEntryRef moved = ref;
+        moved.entry = (*origins)[ref.entry];
+        // P plan은 같은 준비 입력으로 다시 만든 것이라 목표 plan 안 P plan과 같아야 한다(결정성
+        // 계약 — 어기면 엉뚱한 표지를 지운다).
+        if (!FinishSameOrigin(plan, base, ref, moved)) {
+            Log::Error(LogPrefabApplyFinish,
+                       "Prefab {Prefab} apply plan entry does not address the same node in the "
+                       "plan of the prefab {Root}",
+                       plan.targets[plan.target].asset.value, plan.asset.value);
+            out.Clear();
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto pushed = out.TryPushBack(moved); !pushed) {
+            out.Clear();
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 저장 하나를 한다(16.29.12절 5–8): 저장 전 revision, 적용 World에 layers로 열기, Settle 뒤
+// SavePrefab, 세션 닫기. 결과는 save에 담는다(error는 열기·저장 오류). 열기가 성공했으면 닫기
+// 오류를 돌려준다.
+Result<void> FinishSaveOne(Allocator& allocator, const PrefabApplyInput& input, AssetId asset,
+                           const PrefabApplyLayers& layers, Array<PrefabOverrideIssue>& issues,
+                           PrefabApplySave& save, AssetDiagnostic* failure) noexcept {
+    PrefabWorld& scratchPrefabs = input.scratch->Prefabs();
+    World& scratchWorld = scratchPrefabs.GetWorld();
+    save.asset = asset;
+
+    // 저장 전 revision(undo 재료).
+    auto previous = FinishPreviousRevision(*input.set, asset, failure);
+    if (!previous) {
+        save.error = previous.Error();
+        return Result<void>::Success();
+    }
+
+    save.previousRevision = previous.Value();
+
+    // 적용 World에 apply 입력으로 연다(실패하면 열기가 spawn한 것을 파괴 요청한다).
+    PrefabEditSession session(allocator);
+    {
+        PrefabEditOpenInput open;
+        open.set = input.set;
+        open.placements = input.scratch;
+        open.asset = asset;
+        open.level = input.scratchLevel;
+        open.issues = &issues;
+        open.apply = &layers;
+        if (auto opened = OpenPrefabAssetForEditing(open, session, failure); !opened) {
+            if (auto settled = scratchWorld.Settle(); !settled) {
+                Log::Error(LogPrefabApplyFinish,
+                           "Prefab {Prefab} apply could not settle its scratch world after a "
+                           "failed open: {Error}",
+                           asset.value, ErrorCodeName(settled.Error()));
+            }
+
+            save.error = opened.Error();
+            return Result<void>::Success();
+        }
+    }
+
+    // 저장(안전 지점에서).
+    if (auto settled = scratchWorld.Settle(); !settled) {
+        Log::Error(LogPrefabApplyFinish,
+                   "Prefab {Prefab} apply could not settle its scratch world before saving: "
+                   "{Error}",
+                   asset.value, ErrorCodeName(settled.Error()));
+        save.error = settled.Error();
+    } else {
+        auto saved = SavePrefab(allocator, *input.set, *input.lock, scratchWorld,
+                                session.SaveInput(scratchPrefabs), asset, failure);
+        if (saved) {
+            save.saved = true;
+            save.written = true;
+            save.save = saved.Value();
+        } else {
+            save.error = saved.Error();
+            // 칸 쓰기 뒤 디스크 저장 실패는 메모리 prefab이 새 값이다(SavePrefab 규칙) — 편집기
+            // 공급이 그 prefab을 보므로 원 World도 따라가야 한다.
+            auto after = FinishPreviousRevision(*input.set, asset, nullptr);
+            save.written = after && after.Value() != save.previousRevision;
+            if (!after) {
+                Log::Error(LogPrefabApplyFinish,
+                           "Prefab {Prefab} apply could not read the prefab back after a failed "
+                           "save ({Error}); whether the prefab changed in memory is unknown, so "
+                           "its instances are not rebased",
+                           asset.value, ErrorCodeName(after.Error()));
+            }
+
+            if (save.written) {
+                Log::Error(LogPrefabApplyFinish,
+                           "Prefab {Prefab} was changed in memory but could not be saved to disk: "
+                           "{Error}; rebasing its instances to the changed prefab",
+                           asset.value, ErrorCodeName(save.error));
+            }
+        }
+    }
+
+    // 세션 닫기(저장 결과와 상관없이).
+    return FinishCloseSession(scratchPrefabs, session, asset);
+}
+
 } // namespace
 
 Result<void> ApplyPrefabInstance(Allocator& allocator, const PrefabApplyInput& input,
@@ -263,8 +493,7 @@ Result<void> ApplyPrefabInstance(Allocator& allocator, const PrefabApplyInput& i
 
     out.saved = false;
     out.written = false;
-    out.save = PrefabSaveResult{};
-    out.previousRevision = ContentHash{};
+    out.saves.Clear();
     out.issues.Clear();
     out.rebased.Clear();
     out.current = input.instance;
@@ -346,18 +575,25 @@ Result<void> ApplyPrefabInstance(Allocator& allocator, const PrefabApplyInput& i
         return FinishFail(failure, ErrorCode::InvalidArgument, asset);
     }
 
-    // 2. 열린 편집기 거부(16.29.1절 F6 — 사용자가 뒤에 저장하면 올린 변경을 덮는다).
-    if (FinishEditorOpen(input, asset)) {
+    // 목표 T다(목표 기준 plan이면 목표 표의 그 원소 — 범위는 다시 모은 plan 대조가 본다).
+    const PrefabApplyPlan& given = *input.plan;
+    const AssetId target = given.target == 0                     ? asset
+                           : given.target < given.targets.Size() ? given.targets[given.target].asset
+                                                                 : AssetId{};
+
+    // 2. 열린 편집기 거부(16.29.1절 F6 — 사용자가 뒤에 저장하면 올린 변경을 덮는다). T는 여기서,
+    // 바뀌는 사이 층은 미리 빼기 뒤에 본다.
+    if (!target.IsNull() && FinishEditorOpen(input, target)) {
         Log::Error(LogPrefabApplyFinish,
                    "Prefab {Prefab} cannot be applied to while its editor is open; close or save "
                    "the open editor of the prefab first",
-                   asset.value);
-        return FinishFail(failure, ErrorCode::Unsupported, asset);
+                   target.value);
+        return FinishFail(failure, ErrorCode::Unsupported, target);
     }
 
-    // 3. 다시 모아 대조(16.29.2절 R2 — 진단은 plan을 만들 때 이미 냈다). 그 뒤 단계는 다시 모은
-    // plan을 쓴다(분류·옮긴 항목 표는 추적 항목 상태에서 나와 S가 같아도 갈릴 수 있다). 호출자
-    // plan은 대조와 selection 번호의 뜻에만 쓴다.
+    // 3. 다시 모아 대조(16.29.2절 R2 — 진단은 plan을 만들 때 이미 냈다). 목표 표·기준 목표도
+    // 같아야 한다(16.29.13절). 그 뒤 단계는 다시 모은 plan을 쓴다(분류·옮긴 항목 표는 추적 항목
+    // 상태에서 나와 S가 같아도 갈릴 수 있다). 호출자 plan은 대조와 selection 번호의 뜻에만 쓴다.
     PrefabApplyPlan plan(allocator);
     {
         Array<PrefabOverrideIssue> freshIssues(allocator);
@@ -367,7 +603,7 @@ Result<void> ApplyPrefabInstance(Allocator& allocator, const PrefabApplyInput& i
             return FinishFail(failure, planned.Error(), asset);
         }
 
-        auto same = FinishSamePlan(*names, *input.plan, plan);
+        auto same = FinishSamePlan(*names, given, plan);
         if (!same) {
             return FinishFail(failure, same.Error(), asset);
         }
@@ -376,12 +612,12 @@ Result<void> ApplyPrefabInstance(Allocator& allocator, const PrefabApplyInput& i
             Log::Error(LogPrefabApplyFinish,
                        "Prefab {Prefab} instance {Instance} changed after its apply plan was "
                        "made; plan again",
-                       asset.value, input.plan->instanceGuid);
+                       asset.value, given.instanceGuid);
             return FinishFail(failure, ErrorCode::InvalidArgument, asset);
         }
     }
 
-    // 4. 고르기 닫기·층 나누기.
+    // 4. 고르기 닫기·층 나누기(목표 기준 plan이면 T 평범한 원형으로 — Split이 revision을 대조한다).
     Array<PrefabOverrideEntryRef> closed(allocator);
     if (auto closedOk = ClosePrefabApplySelection(plan, input.selection, closed, &out.issues);
         !closedOk) {
@@ -395,94 +631,140 @@ Result<void> ApplyPrefabInstance(Allocator& allocator, const PrefabApplyInput& i
         return Result<void>::Success();
     }
 
-    const PrefabInstanceRecord* record = sourcePrefabs.FindInstance(input.instance);
-    if (record == nullptr || record->archetype.Get() == nullptr) {
-        return FinishFail(failure, ErrorCode::StaleHandle, asset);
+    SharedPtr<const PrefabArchetype> archetype;
+    if (plan.target == 0) {
+        const PrefabInstanceRecord* record = sourcePrefabs.FindInstance(input.instance);
+        if (record == nullptr || record->archetype.Get() == nullptr) {
+            return FinishFail(failure, ErrorCode::StaleHandle, asset);
+        }
+
+        archetype = record->archetype;
+    } else {
+        const PrefabPlacementArchetypes& archetypes = input.source->Archetypes();
+        auto resolved = archetypes.resolve(target, failure, archetypes.user);
+        if (!resolved) {
+            Log::Error(LogPrefabApplyFinish,
+                       "Prefab {Prefab} apply could not get the archetype of its target: {Error}",
+                       target.value, ErrorCodeName(resolved.Error()));
+            return FinishFail(failure, resolved.Error(), target);
+        }
+
+        archetype = resolved.Value().archetype;
+        if (archetype.Get() == nullptr || archetype->Asset() != target) {
+            Log::Error(LogPrefabApplyFinish,
+                       "Prefab {Prefab} apply was supplied no archetype or another asset's "
+                       "archetype for its target",
+                       target.value);
+            return FinishFail(failure, ErrorCode::InvalidArgument, target);
+        }
     }
 
     PrefabApplyLayers layers(allocator);
-    if (auto split = SplitPrefabApplyLayers(sourceWorld.Objects().Types(), *record->archetype, plan,
+    if (auto split = SplitPrefabApplyLayers(sourceWorld.Objects().Types(), *archetype, plan,
                                             closed.View(), layers, &out.issues);
         !split) {
         return FinishFail(failure, split.Error(), asset);
     }
 
-    // 5. 저장 전 revision(undo 재료).
-    auto previous = FinishPreviousRevision(*input.set, asset, failure);
-    if (!previous) {
-        return FinishFail(failure, previous.Error(), asset);
+    // 5. 사이 층 미리 빼기(16.29.13절 — 모두 첫 저장 전에 끝낸다).
+    Array<prefab_editor_detail::PrefabApplyIntermediate> intermediates(allocator);
+    if (auto prepared = prefab_editor_detail::PreparePrefabApplyIntermediates(
+            allocator, *input.scratch, *input.set, plan, closed.View(), intermediates, &out.issues,
+            failure);
+        !prepared) {
+        return FinishFail(failure, prepared.Error(), asset);
     }
 
-    out.previousRevision = previous.Value();
-
-    // 6. 적용 World에 apply 입력으로 연다(실패하면 열기가 spawn한 것을 파괴 요청한다).
-    PrefabEditSession session(allocator);
-    {
-        PrefabEditOpenInput open;
-        open.set = input.set;
-        open.placements = input.scratch;
-        open.asset = asset;
-        open.level = input.scratchLevel;
-        open.issues = &out.issues;
-        open.apply = &layers;
-        if (auto opened = OpenPrefabAssetForEditing(open, session, failure); !opened) {
-            if (auto settled = scratchWorld.Settle(); !settled) {
-                Log::Error(LogPrefabApplyFinish,
-                           "Prefab {Prefab} apply could not settle its scratch world after a "
-                           "failed open: {Error}",
-                           asset.value, ErrorCodeName(settled.Error()));
-            }
-
-            return FinishFail(failure, opened.Error(), asset);
+    // 6. 바뀌는 사이 층의 열린 편집기 거부.
+    for (const prefab_editor_detail::PrefabApplyIntermediate& intermediate : intermediates) {
+        if (FinishEditorOpen(input, intermediate.asset)) {
+            Log::Error(LogPrefabApplyFinish,
+                       "Prefab {Prefab} cannot be applied to while its editor is open; close or "
+                       "save the open editor of the prefab first (it holds overrides of the "
+                       "applied target {Target})",
+                       intermediate.asset.value, target.value);
+            return FinishFail(failure, ErrorCode::Unsupported, intermediate.asset);
         }
     }
 
-    // 7. 저장(안전 지점에서).
+    // 7. 표지 열쇠(P plan 항목 — 저장 전에 I 상태로 정한다).
+    PrefabApplyPlan rootPlan(allocator);
+    Array<PrefabOverrideEntryRef> rootClosed(allocator);
+    const PrefabApplyPlan* markPlan = &plan;
+    Span<const PrefabOverrideEntryRef> markClosed = closed.View();
+    if (input.explicitOverrides != nullptr && plan.target != 0) {
+        PrefabApplyPlanInput rootInput = *input.prepare;
+        rootInput.target = 0;
+        Array<PrefabOverrideIssue> rootIssues(allocator);
+        if (auto planned = PlanPrefabApply(sourcePrefabs, input.instance, rootInput, rootPlan,
+                                           &rootIssues, failure);
+            !planned) {
+            return FinishFail(failure, planned.Error(), asset);
+        }
+
+        if (auto moved = FinishOriginRefs(plan, rootPlan, closed.View(), rootClosed); !moved) {
+            return FinishFail(failure, moved.Error(), asset);
+        }
+
+        markPlan = &rootPlan;
+        markClosed = rootClosed.View();
+    }
+
+    // 8. 안쪽부터 저장한다(T → … → P — 첫 실패에서 멈춘다).
+    const usize planned = intermediates.Size() + 1;
+    if (!out.saves.TryReserve(planned)) {
+        return FinishFail(failure, ErrorCode::OutOfMemory, asset);
+    }
+
     ErrorCode saveError = ErrorCode::None;
-    if (auto settled = scratchWorld.Settle(); !settled) {
-        Log::Error(LogPrefabApplyFinish,
-                   "Prefab {Prefab} apply could not settle its scratch world before saving: "
-                   "{Error}",
-                   asset.value, ErrorCodeName(settled.Error()));
-        saveError = settled.Error();
-    } else {
-        auto saved = SavePrefab(allocator, *input.set, *input.lock, scratchWorld,
-                                session.SaveInput(scratchPrefabs), asset, failure);
-        if (saved) {
-            out.saved = true;
-            out.written = true;
-            out.save = saved.Value();
-        } else {
-            saveError = saved.Error();
-            // 칸 쓰기 뒤 디스크 저장 실패는 메모리 P가 새 값이다(SavePrefab 규칙) — 편집기 공급이
-            // 그 P를 보므로 원 World도 따라가야 한다.
-            auto after = FinishPreviousRevision(*input.set, asset, nullptr);
-            out.written = after && after.Value() != out.previousRevision;
-            if (!after) {
-                Log::Error(LogPrefabApplyFinish,
-                           "Prefab {Prefab} apply could not read the prefab back after a failed "
-                           "save ({Error}); whether the prefab changed in memory is unknown, so "
-                           "its instances are not rebased",
-                           asset.value, ErrorCodeName(after.Error()));
-            }
+    ErrorCode closeError = ErrorCode::None;
+    for (usize index = 0; index < planned; ++index) {
+        const bool inner = index == 0;
+        const AssetId saving = inner ? target : intermediates[index - 1].asset;
+        const PrefabApplyLayers& saveLayers = inner ? layers : intermediates[index - 1].layers;
+        PrefabApplySave save;
+        auto closedSession =
+            FinishSaveOne(allocator, input, saving, saveLayers, out.issues, save, failure);
+        const bool stop = save.error != ErrorCode::None || !closedSession;
+        if (saveError == ErrorCode::None) {
+            saveError = save.error;
+        }
+
+        if (!closedSession && closeError == ErrorCode::None) {
+            closeError = closedSession.Error();
+        }
+
+        if (auto pushed = out.saves.TryPushBack(save); !pushed) {
+            return FinishFail(failure, ErrorCode::OutOfMemory, saving);
+        }
+
+        if (stop) {
+            break;
         }
     }
 
-    // 8. 세션 닫기(저장 결과와 상관없이).
-    auto sessionClosed = FinishCloseSession(scratchPrefabs, session, asset);
+    bool allWritten = out.saves.Size() == planned;
+    out.saved = allWritten;
+    for (const PrefabApplySave& save : out.saves) {
+        out.written = out.written || save.written;
+        out.saved = out.saved && save.saved;
+        allWritten = allWritten && save.written;
+    }
+
     if (!out.written) {
-        return FinishFail(failure, saveError, asset);
+        // 메모리를 바꾸지 않고 멈췄으면 늘 열기·저장 오류가 있다(닫기는 열기가 성공했을 때만).
+        if (saveError == ErrorCode::None) {
+            Log::Error(LogPrefabApplyFinish,
+                       "Prefab {Prefab} apply stopped without a save error or a changed prefab",
+                       out.saves.Last().asset.value);
+            return FinishFail(failure, ErrorCode::InvalidArgument, out.saves.Last().asset);
+        }
+
+        return FinishFail(failure, saveError, out.saves.Last().asset);
     }
 
-    if (saveError != ErrorCode::None) {
-        Log::Error(LogPrefabApplyFinish,
-                   "Prefab {Prefab} was changed in memory but could not be saved to disk: {Error}; "
-                   "rebasing its instances to the changed prefab",
-                   asset.value, ErrorCodeName(saveError));
-    }
-
-    // 9. 원 World 전파(P는 이미 바뀌었다 — 닫기 실패여도 한다).
-    // 저장 오류를 돌려줄 때는 그 진단을 남긴다(전파는 failure를 들어올 때 비운다).
+    // 9. 원 World 전파 한 번(메모리가 바뀐 prefab이 있다 — 닫기 실패여도 한다). 저장 오류를
+    // 돌려줄 때는 그 진단을 남긴다(전파는 failure를 들어올 때 비운다).
     AssetDiagnostic rebaseFailure;
     auto rebased = RebasePrefabWorldInstances(
         *input.source, input.sync, input.sessions, input.sessionInputs, input.rebase, out.rebased,
@@ -506,21 +788,22 @@ Result<void> ApplyPrefabInstance(Allocator& allocator, const PrefabApplyInput& i
         return FinishFail(failure, ErrorCode::InvalidArgument, asset);
     }
 
-    // 10. 명시 표지(I가 새 원형으로 갱신됐을 때만 — 16.28.8절 6).
-    if (own != nullptr && own->rebased && input.explicitOverrides != nullptr) {
-        FinishClearMarks(plan.set, closed.View(), *input.explicitOverrides);
+    // 10. 명시 표지(모든 저장이 메모리를 바꿨고 I가 새 원형으로 갱신됐을 때만 — 16.28.8절 6,
+    // 16.29.13절 7. 부분 성공이면 남은 사이 층이 값을 가려 I 값이 override로 남는다).
+    if (allWritten && own != nullptr && own->rebased && input.explicitOverrides != nullptr) {
+        FinishClearMarks(markPlan->set, markClosed, *input.explicitOverrides);
     }
 
     if (saveError != ErrorCode::None) {
-        return FinishFail(failure, saveError, asset);
+        return FinishFail(failure, saveError, out.saves.Last().asset);
     }
 
     if (!rebased) {
         return FinishFail(failure, rebased.Error(), asset);
     }
 
-    if (!sessionClosed) {
-        return FinishFail(failure, sessionClosed.Error(), asset);
+    if (closeError != ErrorCode::None) {
+        return FinishFail(failure, closeError, out.saves.Last().asset);
     }
 
     return Result<void>::Success();

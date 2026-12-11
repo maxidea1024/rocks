@@ -68,11 +68,11 @@ struct PanelServices {
 //   (void)panels.Open("Log");
 class ROCKS_EDITORFRAMEWORK_API PanelRegistry {
 public:
-    // area는 패널을 여는 주 독 영역이다(이 객체보다 오래 산다). context는 셸 문맥이다(사본을 쥔다
-    // — 패널 내용 함수의 PanelContext::texts, 독 영역 spawner 이름 풀기 — LZ2d에서 정리).
-    // makeLabel은 탭 머리 레이블을 묶는다. services는 패널 내용 함수에 넘길 셸 재료다.
-    PanelRegistry(Allocator& allocator, ui::DockManager& area, const TextContextSnapshot& context,
-                  PanelLabelFactory&& makeLabel, PanelServices services = {}) noexcept;
+    // area는 패널을 여는 주 독 영역이다(이 객체보다 오래 산다 — spawner 표시 이름은 등록한 Text를
+    // 그대로 넘긴다). makeLabel은 탭 머리 레이블을 묶는다. services는 패널 내용 함수에 넘길 셸
+    // 재료다.
+    PanelRegistry(Allocator& allocator, ui::DockManager& area, PanelLabelFactory&& makeLabel,
+                  PanelServices services = {}) noexcept;
 
     PanelRegistry(const PanelRegistry&) = delete;
     PanelRegistry& operator=(const PanelRegistry&) = delete;
@@ -138,7 +138,6 @@ private:
 
     Allocator& allocator_;
     ui::DockManager& area_;
-    TextContextSnapshot context_;
     PanelLabelFactory makeLabel_;
     PanelServices services_;
     Array<UniquePtr<Entry>> entries_;

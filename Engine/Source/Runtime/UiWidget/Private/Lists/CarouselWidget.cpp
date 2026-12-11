@@ -176,6 +176,7 @@ Result<void> CarouselWidget::RemoveChild(ObjectRegistry& objects, ObjectHandle p
 Result<SharedPtr<Element>> CarouselWidget::CreatePanel(Allocator& allocator) noexcept {
     auto panel = MakeWidgetElement<Carousel>(allocator);
     if (panel) {
+        // 자식이 없는 새 패널이라 캐시 모드 전환이 실패하지 않는다.
         (void)StaticElementCast<Carousel>(*panel.Value()).SetCacheChildren(cacheChildren_);
     }
 

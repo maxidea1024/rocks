@@ -67,7 +67,8 @@ internal static partial class MetaTests
         });
 
         // generic 함수와 ScriptNonNull(B14 개정 10): 첫 ClassRef<Base>는 typeParameters가 되어 parameters에서 빠지고, 제약 대상 객체 참조 반환은
-        // T?(ScriptNonNull이면 T), 다른 반환은 그대로다. ScriptNonNull은 일반 객체 참조 반환의 ?도 뗀다.
+        // T?(ScriptNonNull이면 T), 다른 반환은 그대로다. ScriptNonNull은 일반 객체 참조 반환의 ?도 뗀다. 둘째 자리부터의 ClassRef는 값
+        // 매개변수 `Class<Base>?`다(B4 개정 12 — ScriptRuntime 23장 27.9절 g4c1-D2).
         suite.Add("Meta.SparksBindingGenericFunctions", async () =>
         {
             using Probe probe = new(options, actualEnvironment, generator, compiler);
@@ -75,7 +76,8 @@ internal static partial class MetaTests
                 "ROCKS_FUNCTION(ScriptCallable, Pure, ScriptNonNull) rocks::WeakObjectRef<Thing> Service(rocks::ClassRef<Thing> type) const noexcept;\n" +
                 "ROCKS_FUNCTION(ScriptCallable) rocks::WeakObjectRef<Thing> Find(rocks::ClassRef<Thing> type, rocks::int32 depth) const noexcept;\n" +
                 "ROCKS_FUNCTION(ScriptCallable) rocks::int32 Count(rocks::ClassRef<Thing> type) const noexcept;\n" +
-                "ROCKS_FUNCTION(ScriptCallable, ScriptNonNull) rocks::WeakObjectRef<Thing> Owner() const noexcept;"));
+                "ROCKS_FUNCTION(ScriptCallable, ScriptNonNull) rocks::WeakObjectRef<Thing> Owner() const noexcept;\n" +
+                "ROCKS_FUNCTION(ScriptCallable) rocks::WeakObjectRef<Thing> Swap(rocks::ClassRef<Thing> type, rocks::ClassRef<Thing> fallback) const noexcept;"));
             using (JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(probe.BindingSchema)))
             {
                 JsonElement[] functions = [.. BindingType(schema, "Thing").GetProperty("functions").EnumerateArray()];
@@ -87,7 +89,8 @@ internal static partial class MetaTests
                     "name=\"Service\"," + Generic + ",returns=\"T\",pure=true",
                     "name=\"Find\"," + Generic + ",parameters=[{\"name\":\"depth\",\"type\":\"int32\"}],returns=\"T?\"",
                     "name=\"Count\"," + Generic + ",returns=\"int32\"",
-                    "name=\"Owner\",returns=\"Thing\""
+                    "name=\"Owner\",returns=\"Thing\"",
+                    "name=\"Swap\"," + Generic + ",parameters=[{\"name\":\"fallback\",\"type\":\"Class<Thing>?\"}],returns=\"T?\""
                 ];
                 Verify.That(shapes.SequenceEqual(expected.Select(Compact)), "generic functions:\n" + string.Join("\n", shapes));
             }
