@@ -31,6 +31,7 @@
 #include <Renderer/SceneSupply.h>
 #include <Renderer/SkyLight.h>
 #include <Renderer/SubsurfaceSeparable.h>
+#include <Renderer/TranslucencyComposition.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -53,6 +54,12 @@ TraceScopeName HzbPassName("Renderer.Hzb");
 TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
+TraceScopeName TranslucentAfterDofPassName("Renderer.TranslucentAfterDOF");
+TraceScopeName TranslucentAfterDofModulatePassName("Renderer.TranslucentAfterDOFModulate");
+TraceScopeName TranslucentAfterMotionBlurPassName("Renderer.TranslucentAfterMotionBlur");
+// 분리 반투명 버퍼 clear 값이다(28.4.1·28.4.2절 — 색 α는 배경 가시도, 투과는 흰색).
+constexpr graphics::ClearColor SeparatedTranslucencyColorClear{0.0f, 0.0f, 0.0f, 1.0f};
+constexpr graphics::ClearColor SeparatedTranslucencyTransmittanceClear{1.0f, 1.0f, 1.0f, 1.0f};
 TraceScopeName DistortionPassName("Renderer.DistortionAccumulate");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
@@ -574,6 +581,13 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // 분리 반투명 합성(28.4.2절 RS5c3)이다.
+    TranslucencyComposeShaders translucencyCompose;
+    if (auto opened = OpenTranslucencyCompose(*allocator_, shaders, slots, translucencyCompose);
+        !opened) {
+        return opened;
+    }
+
     // MSAA resolve(31.9절 RS8b2): 요청이 2 이상이면 연다. 열리지 않으면(옛 쿠킹 — 원인은
     // OpenMsaaResolve가 Error로 남긴다) 표본 수 판정이 1과 Warning이다.
     MsaaResolveShaders msaaResolve;
@@ -597,6 +611,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
     sceneColorCopy_ = Move(sceneColorCopy);
+    translucencyCompose_ = Move(translucencyCompose);
     deferredLighting_ = Move(deferred);
     deferredLightingOpen_ = deferredOpen;
     ambientOcclusion_ = Move(ambientOcclusion);
@@ -1243,6 +1258,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
     sceneColorCopy_ = SceneColorCopyShaders{};
+    translucencyCompose_ = TranslucencyComposeShaders{};
     shaders_ = nullptr;
     project_ = nullptr;
 }
@@ -1615,7 +1631,9 @@ void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept
                               ? "sky atmosphere sample rate"
                           : distortion_.pixel.For(selected) == nullptr ? "distortion sample rate"
                           : sceneColorCopy_.pixel.For(selected) == nullptr ? "scene color copy MSAA"
-                                                                           : nullptr;
+                          : translucencyCompose_.pixel.For(selected) == nullptr
+                              ? "translucency composition sample rate"
+                              : nullptr;
     if (missing != nullptr) {
         Log::Warning(LogRenderer,
                      "Renderer MSAA {Samples}x falls back to 1 sample: the {Shader} shaders are "
@@ -2895,10 +2913,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 실패는 메시마다 한 번 로그한다).
     // gbuffer면 base pass를 GBuffer 셰이더·색 타깃 넷으로 그린다(25.4절 RS2b). gbufferD면 다섯째
     // 타깃 GBuffer D가 붙는다(32.3절 RS9a1 — D를 쓰는 PS만 그 타깃 쓰기 mask가 켜진다). 머티리얼
-    // depth에서 gbuffer는 Deferred view라는 뜻이다(거부된 머티리얼을 뺀다).
+    // depth에서 gbuffer는 Deferred view라는 뜻이다(거부된 머티리얼을 뺀다). withoutDepth면 투명
+    // pass를 depth target 없이 깊이 시험을 끄고 그린다(28.4.2절 RS5c3 AfterMotionBlur — UE).
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
-            bool gbuffer = false, bool gbufferD = false) noexcept -> Result<Span<const DrawBatch>> {
+            bool gbuffer = false, bool gbufferD = false,
+            bool withoutDepth = false) noexcept -> Result<Span<const DrawBatch>> {
         auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
         if (!draws) {
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
@@ -3041,7 +3061,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.colorFormats[0] = RendererSceneColorFormat;
                 request.state.blend[0] = TranslucentBlendFor(
                     table != nullptr ? table->traits.blendMode : BlendMode::Translucent);
-                request.state.depthStencil = DepthRead();
+                request.state.depthStencil =
+                    withoutDepth ? graphics::DepthStencilState{} : DepthRead();
             } else if (pass == MeshPass::Distortion) {
                 // 굴절 누적(28.4절): offset 가산(One·One, 색·alpha), 깊이 대상 없음(셰이더가 장면
                 // 깊이와 비교해 버린다).
@@ -3063,10 +3084,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.depthStencil = DepthReadWrite();
             }
 
-            request.state.depthFormat = pass == MeshPass::ShadowMaterial ? RendererShadowAtlasFormat
-                                        : pass == MeshPass::Distortion
-                                            ? graphics::PixelFormat::Unknown
-                                            : sceneDepthFormat_;
+            request.state.depthFormat =
+                pass == MeshPass::ShadowMaterial ? RendererShadowAtlasFormat
+                : pass == MeshPass::Distortion || (pass == MeshPass::Translucent && withoutDepth)
+                    ? graphics::PixelFormat::Unknown
+                    : sceneDepthFormat_;
             request.state.sampleCount = pass == MeshPass::ShadowMaterial ? 1u : viewSamples;
             request.state.raster = RasterFor(batch.cull);
             request.state.drawConstantBytes = sizeof(MeshDrawConstants);
@@ -5185,31 +5207,67 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Success();
         };
 
-        // 굴절이 있는 1표본 view는 일반 반투명을 분리 버퍼에 그린다(28.4.1절 RS5c2 — UE
+        // 분리 반투명 묶음(28.4.2절 RS5c3 — UE r.SeparateTranslucency): 허용이면 투명 batch(뒤 →
+        // 앞)를 머티리얼 translucencyPass로 순서를 지키며 Standard·AfterDOF·AfterMotionBlur로
+        // 나눈다. capture face view는 허용하지 않는다(UE ShowFlags.PostProcessing). 표에 없는
+        // 머티리얼은 Standard에 둔다(그리기 기록이 건너뛴다).
+        const bool separateAllowed =
+            view.view.translucencySeparate && !view.skyLightCapture && !view.reflectionCapture;
+        Array<InstanceBatch> standardBatches(*allocator_);
+        Array<InstanceBatch> afterDofBatches(*allocator_);
+        Array<InstanceBatch> afterDofModulateBatches(*allocator_);
+        Array<InstanceBatch> afterMotionBlurBatches(*allocator_);
+        if (translucentDraws) {
+            for (const InstanceBatch& batch : view.translucentBatches.View()) {
+                const RenderMaterial* table = renderer_->Materials().Find(batch.material);
+                const TranslucencyBucket bucket =
+                    table == nullptr
+                        ? TranslucencyBucket::Standard
+                        : TranslucencyBucketOf(table->traits.translucencyPass, separateAllowed);
+                Array<InstanceBatch>& target =
+                    bucket == TranslucencyBucket::AfterDepthOfField ? afterDofBatches
+                    : bucket == TranslucencyBucket::AfterMotionBlur ? afterMotionBlurBatches
+                                                                    : standardBatches;
+                if (auto pushed = target.TryPushBack(batch); !pushed) {
+                    return Result<void>::Failure(pushed.Error());
+                }
+
+                if (bucket == TranslucencyBucket::AfterDepthOfField &&
+                    table->traits.blendMode == BlendMode::Modulate) {
+                    if (auto pushed = afterDofModulateBatches.TryPushBack(batch); !pushed) {
+                        return Result<void>::Failure(pushed.Error());
+                    }
+                }
+            }
+        }
+
+        // 굴절이 있는 1표본 view는 Standard 반투명을 분리 버퍼에 그린다(28.4.1절 RS5c2 — UE
         // r.Translucency.StandardSeparated): 분리 색(clear (0, 0, 0, 1) — α는 배경 가시도)과,
         // Modulate batch가 있으면 Modulate 투과(clear 흰색 — 둘째 pass, 없으면 흰 1×1). 굴절 적용
         // 합성판이 휜 장면색 위에 합성하므로 반투명 표면은 휘지 않는다.
         const bool distortionDraws = drawMaterials && !view.distortionBatches.IsEmpty();
         const bool separatedTranslucency =
-            translucentDraws &&
+            !standardBatches.IsEmpty() &&
             StandardTranslucencySeparated(view.view.translucencyStandardSeparated, distortionDraws,
                                           viewSamples);
+        // 분리 버퍼 desc다(장면 크기, view 표본 수 — RGBA16Float).
+        graphics::TextureDesc separatedDesc;
+        separatedDesc.width = depthDesc.width;
+        separatedDesc.height = depthDesc.height;
+        separatedDesc.format = RendererSceneColorFormat;
+        separatedDesc.usage = graphics::TextureUsage::RenderTarget;
+        separatedDesc.sampleCount = viewSamples;
         GraphTexture separatedColor{};
         GraphTexture separatedTransmittance{};
         Array<InstanceBatch> modulateBatches(*allocator_);
         if (separatedTranslucency) {
-            graphics::TextureDesc separatedDesc;
-            separatedDesc.width = depthDesc.width;
-            separatedDesc.height = depthDesc.height;
-            separatedDesc.format = RendererSceneColorFormat;
-            separatedDesc.usage = graphics::TextureUsage::RenderTarget;
             auto color = graph.CreateTexture(separatedDesc, "TranslucencySeparateColor");
             if (!color) {
                 return Result<void>::Failure(color.Error());
             }
 
             separatedColor = color.Value();
-            for (const InstanceBatch& batch : view.translucentBatches.View()) {
+            for (const InstanceBatch& batch : standardBatches.View()) {
                 const RenderMaterial* table = renderer_->Materials().Find(batch.material);
                 if (table != nullptr && table->traits.blendMode == BlendMode::Modulate) {
                     if (auto pushed = modulateBatches.TryPushBack(batch); !pushed) {
@@ -5234,12 +5292,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 투명(28.3절 RS5b — 안개 뒤, 두 경로, 뒤 → 앞 직접 draw)이다. 분리면 대상이 분리 색이고,
         // Modulate batch는 같은 블렌드로 투과에 한 번 더 그린다(UE
         // TPT_TranslucencyStandardModulate).
-        const auto addTranslucentPass = [&](TraceScopeName& passName,
-                                            Span<const InstanceBatch> batches,
-                                            const GraphColorTarget& translucentColor,
-                                            const char* passLabel) noexcept -> Result<void> {
+        const auto addTranslucentPass =
+            [&](TraceScopeName& passName, Span<const InstanceBatch> batches,
+                const GraphColorTarget& translucentColor, const char* passLabel,
+                bool depthTest = true) noexcept -> Result<void> {
             GraphPassAccesses translucentAccesses(graph);
-            auto drawsOf = recordMaterialDraws(MeshPass::Translucent, batches, translucentAccesses);
+            auto drawsOf = recordMaterialDraws(MeshPass::Translucent, batches, translucentAccesses,
+                                               false, false, !depthTest);
             MeshPassParameters* translucentParameters =
                 graph.AllocateParameters<MeshPassParameters>();
             auto translucentFailures = graph.Arena().TryNew<PassFailures>();
@@ -5263,13 +5322,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
             translucentParameters->skyDistantLightLut.texture = skyDistantLight;
-            GraphDepthTarget translucentDepth;
-            translucentDepth.texture = depthAttachment;
-            translucentDepth.depthLoad = GraphLoadAction::Load;
-            translucentDepth.stencilLoad = GraphLoadAction::Load;
-            translucentDepth.readOnly = true;
+            // AfterMotionBlur는 depth target을 묶지 않는다(28.4.2절 — 깊이 시험 없음).
+            if (depthTest) {
+                GraphDepthTarget translucentDepth;
+                translucentDepth.texture = depthAttachment;
+                translucentDepth.depthLoad = GraphLoadAction::Load;
+                translucentDepth.stencilLoad = GraphLoadAction::Load;
+                translucentDepth.readOnly = true;
+                translucentAccesses.DepthTarget(translucentDepth);
+            }
+
             translucentAccesses.ColorTarget(translucentColor)
-                .DepthTarget(translucentDepth)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics)
@@ -5315,18 +5378,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             return Result<void>::Success();
         };
-        if (translucentDraws) {
+        if (!standardBatches.IsEmpty()) {
             GraphColorTarget translucentColor;
             if (separatedTranslucency) {
                 translucentColor.texture = separatedColor;
                 translucentColor.load = GraphLoadAction::Clear;
-                translucentColor.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+                translucentColor.clear = SeparatedTranslucencyColorClear;
             } else {
                 translucentColor.texture = output.sceneColor;
                 translucentColor.load = GraphLoadAction::Load;
             }
 
-            if (auto added = addTranslucentPass(TranslucentPassName, view.translucentBatches.View(),
+            if (auto added = addTranslucentPass(TranslucentPassName, standardBatches.View(),
                                                 translucentColor, "translucent pass");
                 !added) {
                 return added;
@@ -5336,7 +5399,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 GraphColorTarget transmittanceTarget;
                 transmittanceTarget.texture = separatedTransmittance;
                 transmittanceTarget.load = GraphLoadAction::Clear;
-                transmittanceTarget.clear = graphics::ClearColor{1.0f, 1.0f, 1.0f, 1.0f};
+                transmittanceTarget.clear = SeparatedTranslucencyTransmittanceClear;
                 if (auto added =
                         addTranslucentPass(TranslucentModulatePassName, modulateBatches.View(),
                                            transmittanceTarget, "translucent modulate pass");
@@ -5344,6 +5407,75 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return added;
                 }
             }
+        }
+
+        // AfterDOF 분리 반투명(28.4.2절 RS5c3 — UE TPT_TranslucencyAfterDOF·AfterDOFModulate):
+        // 분리 색(clear (0, 0, 0, 1))과 Modulate batch가 있으면 투과(clear 흰색)에 그린다.
+        GraphTexture afterDofColor{};
+        GraphTexture afterDofTransmittance{};
+        if (!afterDofBatches.IsEmpty()) {
+            auto color = graph.CreateTexture(separatedDesc, "TranslucencyAfterDOFColor");
+            if (!color) {
+                return Result<void>::Failure(color.Error());
+            }
+
+            afterDofColor = color.Value();
+            GraphColorTarget colorTarget;
+            colorTarget.texture = afterDofColor;
+            colorTarget.load = GraphLoadAction::Clear;
+            colorTarget.clear = SeparatedTranslucencyColorClear;
+            if (auto added = addTranslucentPass(TranslucentAfterDofPassName, afterDofBatches.View(),
+                                                colorTarget, "translucent after DOF pass");
+                !added) {
+                return added;
+            }
+
+            if (!afterDofModulateBatches.IsEmpty()) {
+                auto modulate = graph.CreateTexture(separatedDesc, "TranslucencyAfterDOFModulate");
+                if (!modulate) {
+                    return Result<void>::Failure(modulate.Error());
+                }
+
+                afterDofTransmittance = modulate.Value();
+                GraphColorTarget transmittanceTarget;
+                transmittanceTarget.texture = afterDofTransmittance;
+                transmittanceTarget.load = GraphLoadAction::Clear;
+                transmittanceTarget.clear = SeparatedTranslucencyTransmittanceClear;
+                if (auto added = addTranslucentPass(
+                        TranslucentAfterDofModulatePassName, afterDofModulateBatches.View(),
+                        transmittanceTarget, "translucent after DOF modulate pass");
+                    !added) {
+                    return added;
+                }
+            }
+
+            output.translucencyAfterDofColor = afterDofColor;
+            output.translucencyAfterDofModulate = afterDofTransmittance;
+        }
+
+        // AfterMotionBlur 분리 반투명(UE TPT_TranslucencyAfterMotionBlur): depth target 없이 깊이
+        // 시험을 끄고 그린다(UE "No depth test on post-motionblur translucency"). modulate pass는
+        // 없다(UE와 같다).
+        GraphTexture afterMotionBlurColor{};
+        if (!afterMotionBlurBatches.IsEmpty()) {
+            auto color = graph.CreateTexture(separatedDesc, "TranslucencyAfterMotionBlurColor");
+            if (!color) {
+                return Result<void>::Failure(color.Error());
+            }
+
+            afterMotionBlurColor = color.Value();
+            GraphColorTarget colorTarget;
+            colorTarget.texture = afterMotionBlurColor;
+            colorTarget.load = GraphLoadAction::Clear;
+            colorTarget.clear = SeparatedTranslucencyColorClear;
+            if (auto added = addTranslucentPass(TranslucentAfterMotionBlurPassName,
+                                                afterMotionBlurBatches.View(), colorTarget,
+                                                "translucent after motion blur pass", false);
+                !added) {
+                return added;
+            }
+
+            output.translucencyAfterMotionBlurColor = afterMotionBlurColor;
         }
 
         // 굴절(28.4절 RS5c — 투명 뒤, 두 경로): 누적 pass가 offset을 모으고 적용 pass가
@@ -5439,6 +5571,74 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // 분리 반투명 합성(28.4.2절 RS5c3 — UE DOF 자리 ComposeToNewSceneColor): 굴절 뒤, MSAA
+        // resolve 앞에서 새 장면 색에 합성한다(MSAA view는 표본별). 투과가 없으면 흰 대체를 묶는다
+        // (1표본은 화면 AO 흰 1×1, MSAA는 view 표본 수의 흰 1×1).
+        GraphTexture composeWhite{};
+        const auto composeWhiteOf = [&]() noexcept -> Result<GraphTexture> {
+            if (composeWhite.IsNull()) {
+                if (viewSamples == 1) {
+                    composeWhite = aoWhite;
+                } else {
+                    auto white = CreateTranslucencyWhiteTexture(graph, viewSamples);
+                    if (!white) {
+                        return white;
+                    }
+
+                    composeWhite = white.Value();
+                }
+            }
+
+            return Result<GraphTexture>::Success(composeWhite);
+        };
+        const auto composeSeparated = [&](GraphTexture color,
+                                          GraphTexture transmittance) noexcept -> Result<void> {
+            if (transmittance.IsNull()) {
+                auto white = composeWhiteOf();
+                if (!white) {
+                    return Result<void>::Failure(white.Error());
+                }
+
+                transmittance = white.Value();
+            }
+
+            TranslucencyComposeInputs compose;
+            compose.sceneColor = output.sceneColor;
+            compose.translucentColor = color;
+            compose.translucentTransmittance = transmittance;
+            compose.sampleCount = viewSamples;
+            compose.bufferSize =
+                IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height));
+            compose.viewRectMin = view.view.viewRectMin;
+            compose.renderSize = view.view.renderSize;
+            auto composed =
+                AddTranslucencyComposePass(graph, cache, *shaders_, translucencyCompose_, compose);
+            if (!composed) {
+                return Result<void>::Failure(composed.Error());
+            }
+
+            output.sceneColor = composed.Value();
+            return Result<void>::Success();
+        };
+        if (!afterDofColor.IsNull() && !output.sceneColor.IsNull()) {
+            if (auto composed = composeSeparated(afterDofColor, afterDofTransmittance); !composed) {
+                return composed;
+            }
+        }
+
+        // AfterMotionBlur는 1표본 TAA view면 후처리 사슬이 TAA 뒤에 합성하고, 아니면 여기서 한 번
+        // 더 합성한다(TAA가 없으면 UE도 그 사이에 단이 없다 — MSAA TAA view는 UE와 다름).
+        const bool afterMotionBlurInPost =
+            !afterMotionBlurColor.IsNull() &&
+            AfterMotionBlurComposedInPost(viewSamples, view.view.post.antiAliasing);
+        if (!afterMotionBlurColor.IsNull() && !afterMotionBlurInPost &&
+            !output.sceneColor.IsNull()) {
+            output.sceneColorBeforeAfterMotionBlur = output.sceneColor;
+            if (auto composed = composeSeparated(afterMotionBlurColor, GraphTexture{}); !composed) {
+                return composed;
+            }
+        }
+
         // MSAA view: 색 resolve(31.3절 13 — 휘도 가중, 한 번)다. 뒤(후처리)는 1표본 장면 색을
         // 읽는다.
         if (viewSamples > 1 && !output.sceneColor.IsNull()) {
@@ -5530,6 +5730,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             post.outputRectMin = view.view.outputRectMin;
             post.outputSize = view.view.outputSize;
             post.frameIndex = view.view.frameIndex;
+            // TAA 뒤 AfterMotionBlur 합성(28.4.2절 RS5c3)이다.
+            if (afterMotionBlurInPost) {
+                post.afterMotionBlurTranslucency = afterMotionBlurColor;
+            }
+
             for (const ExposureEntry& entry : buffers.previousExposure) {
                 if (entry.view == view.view.id) {
                     auto previous = graph.ImportTexture(entry.handle, "PostExposurePrevious");
@@ -5642,6 +5847,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             output.postTemporalHistory = chain.Value().temporalHistory;
+            output.postTranslucencyComposed = chain.Value().translucencyComposed;
             output.postHistogram = chain.Value().histogram;
             output.postHistogramRows = chain.Value().histogramRows;
             output.postExposure = chain.Value().exposure;
