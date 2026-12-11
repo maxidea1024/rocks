@@ -1,6 +1,7 @@
 #include "ToolBarContent.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarButton.h>
 #include <ToolElements/ToolBars/ToolBarSeparator.h>
@@ -20,7 +21,7 @@ constexpr LogCategory LogToolBar{"ToolElements.ToolBar"};
 // 스타일을 다시 지을 때 초점을 옮겨 줄 사용자다(ClippingRow 정리와 같은 사용자 0).
 constexpr uint32 ToolBarFocusUser = 0;
 // 넘침 버튼 접근 이름이다(Docs/Design/UiToolkit 32.4절).
-constexpr StringView OverflowAccessibleName = "More";
+constexpr TextLiteral OverflowAccessibleName = Loc("ToolElements.ToolBar.More", "More");
 
 // 종류의 등록 이름과 기본 스타일이다(UE FToolBarBuilder "ToolBar"·FSlimHorizontalToolBarBuilder
 // "SlimToolBar").

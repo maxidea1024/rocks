@@ -271,8 +271,7 @@ Result<void> TransformRowValue::BuildLock() noexcept {
     }
 
     if (built) {
-        built = SetTextToolTip(*lock.Value(), allocator_, shaper_,
-                               Text::FromValue(TransformLockToolTip));
+        built = SetTextToolTip(*lock.Value(), allocator_, shaper_, TransformLockToolTip);
     }
 
     if (!built) {
