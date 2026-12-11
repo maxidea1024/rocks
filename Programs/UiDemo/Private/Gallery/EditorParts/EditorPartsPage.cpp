@@ -418,6 +418,15 @@ Result<EditorPartsPage> BuildEditorPartsPage(GalleryContext& context) noexcept {
                         ? table.Value()->Initialize(NormalFontSize, page.data->bindings, sets,
                                                     BindingTableSampleNameWidth)
                         : Result<void>::Failure(ErrorCode::OutOfMemory);
+        // 묶음은 접힌 채 시작한다(UE AddGroup) — 견본은 File·Edit을 펴고 View는 접힌 채 둬 두
+        // 모양을 함께 보인다(34.7절 "행 모양").
+        const TextLiteral openBundles[] = {FileBundle, EditBundle};
+        for (const TextLiteral& bundle : openBundles) {
+            if (made) {
+                made = table.Value()->SetBundleExpanded(CommandCategory, bundle, true);
+            }
+        }
+
         if (made) {
             made = box.Value()->SetWidthOverride(BindingTableSampleSize.x);
         }

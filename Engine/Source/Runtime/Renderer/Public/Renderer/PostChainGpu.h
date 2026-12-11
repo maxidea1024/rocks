@@ -79,6 +79,10 @@ struct PostChainShaders {
     uint32 bloomAdditiveSlot = 0;
     uint32 fxaaInputSlot = 0;
     uint32 upscaleInputSlot = 0;
+    // TAA 뒤 AfterMotionBlur 합성 CS(28.4.2절 RS5c3)와 읽기 slot이다.
+    graphics::PipelineHandle translucencyCompose;
+    uint32 translucencyComposeSceneSlot = 0;
+    uint32 translucencyComposeColorSlot = 0;
     bool ready = false;
 };
 
@@ -130,6 +134,10 @@ struct PostChainInputs {
     bool clearOutput = true;
     graphics::ClearColor clear{0.0f, 0.0f, 0.0f, 1.0f};
     PostTemporalInputs temporal;
+    // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
+    // null이면 없음이다. TAA view만 받는다(TAA 뒤 새 텍스처에 합성 — history는 그대로). TAA가 아닌
+    // view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다).
+    GraphTexture afterMotionBlurTranslucency{};
 };
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
@@ -151,6 +159,9 @@ struct PostChainOutputs {
     // export한다.
     GraphTexture temporalHistory;
     IntVec2 temporalHistorySize;
+    // TAA 뒤 AfterMotionBlur 합성 결과(temporalHistory와 같은 크기 — 28.4.2절 RS5c3)다. 합성이
+    // 없으면 null이다.
+    GraphTexture translucencyComposed;
 };
 
 // 엔진 집합에서 사슬 셰이더를 열고 compute 파이프라인을 만든다. 실패: 타입이 없음(엔진 셰이더

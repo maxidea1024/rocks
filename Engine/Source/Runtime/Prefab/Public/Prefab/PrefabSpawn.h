@@ -318,8 +318,25 @@ public:
     // 바꾸기의 오류, lease 사본·할당 실패 — 실패하면 아무것도 바뀌지 않고 state는 그대로다.
     Result<PrefabInstanceId> UnsplitInstance(PrefabSplitState& state) noexcept;
 
+    // UnsplitInstance의 검사만 한다(아무것도 바꾸지 않는다 — 16.33.10절). 편집기 되돌리기가 앞
+    // 단계(J 루트 앵커 되쓰기)를 하기 전에 불러, UnsplitInstance가 할당·World 바꾸기 오류 말고는
+    // 실패하지 않게 한다. 소유 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   if (auto checked = prefabs.CheckUnsplitInstance(state.split); !checked) { return checked; }
+    //
+    // 오류: UnsplitInstance의 검사 오류와 같다(null original·J 항목이 없거나 낡음·J 살아 있는
+    // Actor가 나눌 때와 다름·본문 Actor 어긋남 InvalidArgument(Error 로그), 같은 열쇠의 항목이
+    // 있음 AlreadyExists, 할당 실패).
+    Result<void> CheckUnsplitInstance(const PrefabSplitState& state) const noexcept;
+
 private:
     friend struct PrefabSpawnAccess;
+
+    // UnsplitInstance 검사 본체다. partUsages가 있으면 J마다 원형 사용 자리를 넣고(용량은 호출자가
+    // 잡는다), retagCount가 있으면 J Actor 수 합을 넣는다.
+    Result<void> CheckUnsplit(const PrefabSplitState& state, Array<uint32>* partUsages,
+                              usize* retagCount) const noexcept;
 
     // 원형 하나의 장부 항목이다. live가 0이 되면 지운다(lease 반납).
     struct Usage {

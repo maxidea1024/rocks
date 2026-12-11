@@ -1133,8 +1133,8 @@ Result<void> UnpackLayerBuilder::Stack(Layer& layer, AssetId step, const PrefabO
         } else if (code == AssetDiagnosticCode::PrefabOverrideNeedsReview) {
             Log::Error(LogPrefabUnpackLayers,
                        "Prefab {Prefab} instance {Instance} unpack: its overrides of nested layer "
-                       "{Layer} cannot be stacked on the chain (type versions differ); save the "
-                       "level first",
+                       "{Layer} cannot be stacked on the chain (type versions differ); re-save "
+                       "the chain prefabs or save the level first",
                        asset_.value, record_.instanceGuid, layer.node);
         }
 

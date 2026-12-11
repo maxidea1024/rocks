@@ -159,6 +159,18 @@ inline constexpr char PostBloomName[] = "Bloom";
 ROCKS_SHADER_TYPE_NAME(PostFxaaPixelType, "PostFxaaPixel");
 ROCKS_SHADER_TYPE_NAME(PostUpscalePixelType, "PostUpscalePixel");
 inline constexpr char PostLdrColorName[] = "LdrColor";
+// TAA 뒤 AfterMotionBlur 합성 CS(28.4.2절 RS5c3 — PostTranslucencyComposeConstants, 읽기
+// SceneColorInput·TranslucencyColor, 쓰기 slot 0 ComposeTarget RGBA16Float)다.
+ROCKS_SHADER_TYPE_NAME(PostTranslucencyComposeComputeType, "PostTranslucencyComposeCompute");
+inline constexpr char PostComposeSceneColorName[] = "SceneColorInput";
+inline constexpr char PostComposeTranslucencyName[] = "TranslucencyColor";
+inline constexpr char PostComposeTargetName[] = "ComposeTarget";
+// 분리 반투명 합성 PS(28.4.2절 RS5c3, 원문 /Engine/Private/Translucency/TranslucencyCompose.rsf —
+// 엔진 타입, 두 렌더 경로)다. VS는 FullscreenTriangleVertex, 파라미터는 TranslucencyCompose, 출력은
+// 새 장면 색이다. MSAA 판 TranslucencyComposeMsaaPixel은 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}, 요구
+// 기능 sampleRateShading(표본별), Forward+만, 파라미터 TranslucencyComposeMsaa다.
+ROCKS_SHADER_TYPE_NAME(TranslucencyComposePixelType, "TranslucencyComposePixel");
+ROCKS_SHADER_TYPE_NAME(TranslucencyComposeMsaaPixelType, "TranslucencyComposeMsaaPixel");
 // TAA MainUpsampling CS(29.9절 RS6d1 — PostTemporalAAConstants, 읽기 SceneColor·SceneDepth·
 // SceneVelocity·History·Exposure, 쓰기 slot 0 TemporalTarget RGBA16Float)와 group 한 변(UE
 // GTemporalAATileSize 8)이다.
@@ -172,6 +184,8 @@ inline constexpr char PostHistoryName[] = "History";
 inline constexpr uint32 PostTemporalAAGroupSide = 8;
 // bloom CS group 한 변이다.
 inline constexpr uint32 BloomGroupSide = 8;
+// TAA 뒤 AfterMotionBlur 합성 CS group 한 변이다(PostTranslucencyCompose.rsf numthreads).
+inline constexpr uint32 PostTranslucencyComposeGroupSide = 8;
 // histogram CS group(UE THREADGROUP_SIZEX·Y 8×4)과 thread마다 texel(LOOP_SIZEX·Y 8×8)이다. group
 // 하나가 64×32 texel을 맡는다.
 inline constexpr uint32 PostHistogramGroupSizeX = 8;

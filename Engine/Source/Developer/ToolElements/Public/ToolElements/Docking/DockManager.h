@@ -256,8 +256,12 @@ private:
     void CollapseEmpty(SlotHandle stack) noexcept;
     // 닫는 탭의 자리를 기억한다(DetachTab 전 — stack은 그 탭의 묶음).
     void RememberPlace(usize index, SlotHandle stack) noexcept;
-    // 같은 닫힌 자리를 가진 열린 탭의 묶음이다(없으면 null).
+    // 같은 닫힌 자리를 가진 열린 탭 중 지금도 그 자리에 있는 탭의 묶음이다(없으면 null — 33.19절
+    // 개정 12).
     SlotHandle FindPlaceSibling(usize index) const noexcept;
+    // 열린 탭 tab의 묶음이 지금 기준 탭 옆 그 side 자리에 있는지다(부모 분할 방향·가지 순서, 다른
+    // 가지 안의 기준 탭 묶음).
+    bool IsAtPlace(const Tab& tab) const noexcept;
     Result<void> ArrangeNode(SlotHandle node, Vec2 origin, Vec2 size) noexcept;
     Vec2 MeasureNode(SlotHandle node) const noexcept;
     // 탭 줄 높이다. 모든 탭 머리(DockTabHeader — 탭 여백 포함)의 원하는 높이 중 가장 큰 값을 탭

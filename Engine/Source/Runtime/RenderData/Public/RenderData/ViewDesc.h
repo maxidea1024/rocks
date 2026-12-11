@@ -114,6 +114,11 @@ struct ViewDesc {
     // (Docs/Design/Renderer 28.4.1절 RS5c2 — UE r.Translucency.StandardSeparated, UE처럼 기본 끔).
     // 호스트가 설정 render.translucency.standard_separated를 준다.
     bool translucencyStandardSeparated = false;
+    // AfterDOF·AfterMotionBlur 머티리얼 반투명을 분리 버퍼에 그려 굴절 뒤(AfterDOF)·TAA
+    // 뒤(AfterMotionBlur)에 합성하는지다(Docs/Design/Renderer 28.4.2절 RS5c3 — UE
+    // r.SeparateTranslucency, 기본 켬). 거짓이면 모든 반투명을 한 묶음으로 장면색에 그린다(28.4.1절
+    // 분리도 하지 않는다). 호스트가 설정 render.translucency.separate를 준다.
+    bool translucencySeparate = true;
 };
 
 } // namespace rocks::render

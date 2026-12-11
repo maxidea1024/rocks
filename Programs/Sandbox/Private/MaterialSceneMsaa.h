@@ -13,7 +13,8 @@
 #include <Renderer/RendererGpu.h>
 
 // 머티리얼 장면 self-test의 MSAA 몫이다(Docs/Design/Renderer 31.7절 RS8b (a)–(g), 31.9절 RS8b3).
-// 장면 E를 렌더러 표본 수 1과 4로 그린 두 실행의 마지막 프레임을 읽어 대조한다.
+// 장면 E를 렌더러 표본 수 1과 4로 그린 두 실행의 마지막 프레임을 읽어 대조한다. 대기 프레임에
+// AfterDOF 투명 plane 넷과 AfterMotionBlur plane 하나(28.4.2절 RS5c3)를 더한다.
 // - (a) MSAA 실행: resolve된 깊이·velocity·색이 unpack한 표본의 CPU 참조(Renderer/MsaaResolve.h)와
 //   같다(깊이·velocity bit, 색 상대 1e-3).
 // - (b)·(c)·(d) 표본 view z 비로 가린 가장자리 픽셀 수, 내부 픽셀의 1표본 대조, 가장자리의 AA 차이.
@@ -24,7 +25,10 @@ namespace sandbox {
 struct MsaaSceneReadback {
     explicit MsaaSceneReadback(rocks::Allocator& allocator) noexcept
         : color(allocator), depth(allocator), velocity(allocator), colorSamples(allocator),
-          depthSamples(allocator), velocitySamples(allocator), temporalHistory(allocator) {
+          depthSamples(allocator), velocitySamples(allocator), temporalHistory(allocator),
+          afterDofColor(allocator), afterMotionBlurColor(allocator),
+          beforeAfterMotionBlur(allocator), temporalAfterMotionBlurColor(allocator),
+          temporalComposed(allocator), afterMotionBlurPlaneDepth(allocator) {
     }
 
     bool present = false;
@@ -57,6 +61,19 @@ struct MsaaSceneReadback {
     // TAA view의 새 history 사본(TemporalAAHistoryFormat — RGBA16Float, temporalSize)이다.
     rocks::Array<rocks::uint8> temporalHistory;
     rocks::IntVec2 temporalSize;
+    // 분리 반투명(28.4.2절 RS5c3 — 1표본 실행만 읽는다, MSAA 실행은 비어 있다, 모두 RGBA16Float
+    // view 크기): Forward+ view의 AfterDOF 분리 색·AfterMotionBlur 분리 색·AfterMotionBlur 합성 앞
+    // 장면 색, TAA view의 AfterMotionBlur 분리 색·TAA 뒤 합성 결과다.
+    rocks::Array<rocks::uint8> afterDofColor;
+    rocks::Array<rocks::uint8> afterMotionBlurColor;
+    rocks::Array<rocks::uint8> beforeAfterMotionBlur;
+    rocks::Array<rocks::uint8> temporalAfterMotionBlurColor;
+    rocks::Array<rocks::uint8> temporalComposed;
+    // AfterMotionBlur plane의 CPU 기하다: 픽셀 중심 광선이 plane에 맞은 곳의 장치 깊이(reversed-Z,
+    // 맞지 않으면 0 — 불투명 가림과 무관하다)다.
+    rocks::Array<float> afterMotionBlurPlaneDepth;
+    // export 프레임 그래프의 TAA 뒤 AfterMotionBlur 합성 pass 수(1표본 TAA view만 — 1)다.
+    rocks::uint32 postComposePasses = 0;
     // 조명만·안개·대기 프레임의 평균 시간(ms — 그래프 실행부터 WaitIdle까지)이다.
     double litFrameMs = 0.0;
     double skyFogFrameMs = 0.0;
@@ -74,8 +91,9 @@ float MsaaSceneFloat(const rocks::Array<rocks::uint8>& bytes, rocks::usize index
 rocks::LinearColor MsaaSceneColor(const rocks::Array<rocks::uint8>& bytes,
                                   rocks::usize texel) noexcept;
 
-// export 자리 수: 1표본 색·깊이·velocity, unpack 색·깊이·velocity, TAA history 사본이다.
-inline constexpr rocks::uint32 MsaaSceneExportCount = 7;
+// export 자리 수: 1표본 색·깊이·velocity, unpack 색·깊이·velocity, TAA history 사본, 분리 반투명
+// 다섯(1표본 실행만 — MsaaSceneReadback 순)이다.
+inline constexpr rocks::uint32 MsaaSceneExportCount = 12;
 
 // 실행 view 순서다(Forward+ 대조·Deferred·Forward+ TAA).
 inline constexpr rocks::uint32 MsaaSceneForwardView = 0;

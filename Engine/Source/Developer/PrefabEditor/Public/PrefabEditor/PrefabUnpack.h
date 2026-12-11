@@ -74,8 +74,23 @@ struct PrefabUnpackReanchor {
     // 옛 앵커와 frame이다(되돌릴 때 되쓴다).
     Transform previous;
     ComponentAnchorFrame previousFrame;
-    // 건 앵커다(T_J — 되돌릴 때 지금 앵커가 이 값이어야 한다).
+    // 건 앵커와 frame이다(T_J와 그 노드 경로 frame — 되돌릴 때 지금 앵커가 이 값이어야 하고,
+    // 되돌리기가 중간에 실패하면 이 값으로 다시 건다).
     Transform anchor;
+    ComponentAnchorFrame frame;
+};
+
+// 한 층 풀기가 남긴 인스턴스 J 하나의 되돌리기 확인 값이다(16.33.10절). 되돌리기는 key로 J의 지금
+// id를 찾고(J id는 J 자신의 풀기·되돌리기로 바뀐다), 원형·revision·overrides가 나눌 때와 같아야
+// 한다(전파 in-place 갱신·J 수집이 바꾼 상태를 원래 인스턴스로 되붙이지 않는다).
+struct PrefabUnpackRemainingCheck {
+    // J 추적 열쇠다(PrefabInstanceKey).
+    Guid key;
+    ContentHash resolvedRevision{};
+    // 나눌 때의 J 원형이다(쥐고 있어 포인터 비교가 다른 원형과 섞이지 않는다).
+    SharedPtr<const PrefabArchetype> archetype;
+    // 나눌 때 J overrides의 HashPrefabOverrideSet이다.
+    ContentHash overrides{};
 };
 
 // 풀기의 undo 상태다(RestorePrefabUnpack이 소비한다). 떼어 낸 추적 항목(원형·override 기록·노드
@@ -85,7 +100,7 @@ struct PrefabUnpackReanchor {
 struct PrefabUnpackState {
     explicit PrefabUnpackState(Allocator& allocator) noexcept
         : origins(allocator), anchors(allocator), subtree(allocator), split(allocator),
-          reanchored(allocator) {
+          reanchored(allocator), remainingChecks(allocator) {
     }
 
     PrefabDetachedInstance detached;
@@ -98,6 +113,8 @@ struct PrefabUnpackState {
     // detached는 빈다 — 16.33.8절 B9).
     PrefabSplitState split;
     Array<PrefabUnpackReanchor> reanchored;
+    // split.parts 순서의 J 확인 값이다.
+    Array<PrefabUnpackRemainingCheck> remainingChecks;
 };
 
 // 풀기 결과다.
@@ -190,24 +207,38 @@ struct PrefabUnpackRestoreResult {
 // 전파(RebasePrefabInstance)를 이어 부른다 — 풀어 둔 동안 원형이 저장됐으면 그 전파가 건너뛴
 // 인스턴스를 새 원형으로 맞춘다(키가 같으면 바꾸지 않는다). 성공하면 state는 빈다(redo는
 // UnpackPrefabInstance를 다시 부른다). 되돌릴 때의 상태가 풀었을 때와 같아야 한다(undo 순서가 뒤
-// 편집을 먼저 되돌린다): 출처를 바꾼 객체가 모두 살아 있고 Default이며, 구운 Component에 앵커가
-// 없고 relative가 구운 값·부착 부모가 풀 때와 같으며, 인스턴스 Actor가 Level 영속 목록의 끝에 같은
-// 순서로 있고, 각 부분 트리의 살아 있는 handle이 풀 때와 같다. out은 들어올 때 비운다. failure는
-// 들어올 때 비운다.
+// 편집을 먼저 되돌린다): 출처를 바꾼 객체가 모두 살아 있고 바꾼 출처 그대로이며, 구운 Component에
+// 앵커가 없고 relative가 구운 값·부착 부모가 풀 때와 같으며, 본문 Actor가 Level 영속 목록의 끝에
+// 같은 순서로 있고, 각 부분 트리의 살아 있는 handle이 풀 때와 같다. out은 들어올 때 비운다.
+// failure는 들어올 때 비운다.
+//
+// 한 층 풀기 상태(state.split.original이 있음 — Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md
+// 16.33.10절)면 더해: 남은 인스턴스 J마다 열쇠로 지금 id를 찾고(J id가 바뀌어도 된다 — 확인이 다
+// 끝난 뒤 state.split.parts를 그 id로 고친다) 원형·resolvedRevision·overrides 해시가 나눌 때와
+// 같아야 하고, 다시 건 J 루트 앵커·frame이 그대로여야 하며, PrefabWorld::CheckUnsplitInstance가
+// 통과해야 한다(J Actor가 나눌 때와 같음 — 아무것도 바꾸기 전에 본다). J 확인은 본문 확인보다
+// 먼저다. 적용은 J 루트 앵커를 옛 값으로 되쓰기 → PrefabWorld::UnsplitInstance(새 id) → 출처 → 본문
+// 앵커 되쓰기 순서다. J 원형이 바뀌었으면(전파 제자리 갱신 — 원형 저장 뒤) 거부한다: 편집기는 그
+// undo 기록을 버리고 사용자에게 알린다(16.33.10절).
 //
 // 사용 예(undo):
 //   PrefabUnpackRestoreResult restored(allocator);
 //   if (RestorePrefabUnpack(*sync, sessions, state, restored)) { id = restored.rebase.current; }
 //
 // 오류: 빈 state InvalidArgument, 편집 World·Editor 구성 아님 Unsupported(Error 로그), Settle 오류,
-// 상태 어긋남 InvalidArgument(Error 로그), AttachInstance의 오류(같은 열쇠 AlreadyExists·파괴 대기
-// Level Destroyed 등), 할당 실패 — 실패하면 아무것도 바뀌지 않고 state는 그대로다. 앵커 되쓰기
-// 오류(변경 통지 관찰자의 계약 위반)는 항목을 다시 떼고 출처를 Default로 돌리고 되쓴 앵커를 다시
-// 구운 뒤 그 오류를 돌려준다(state는 다시 뗀 항목을 담는다). 다시 떼기마저 실패하면 Error 로그 뒤
-// 인스턴스는 추적된 채(출처는 되돌렸고 앵커는 실패한 칸 앞까지 되썼다) out.restored가 그 id이고
-// state는 빈다. 전파 오류는 out.rebase.error다(되돌리기는 끝났다 — Warning 로그, 전파의 되돌림·잃음
-// 규칙은 RebasePrefabInstance와 같다). 전파가 노드를 다시 spawn하면 풀기 전 undo 기록이 가리키던
-// handle은 낡는다(일반 전파와 같다).
+// 상태 어긋남 InvalidArgument(Error 로그), AttachInstance·UnsplitInstance의 오류(같은 열쇠
+// AlreadyExists·파괴 대기 Level Destroyed·J Actor가 나눌 때와 다름 InvalidArgument 등), 할당 실패
+// — 실패하면 아무것도 바뀌지 않고 state는 그대로다(J 루트 앵커 되쓰기나 UnsplitInstance의
+// 할당·World 바꾸기가 실패하면 되쓴 앵커를 건 값으로 되돌린 뒤다 — 그 되돌림마저 실패하면 Error
+// 로그). 떼기 상태의 본문
+// 앵커 되쓰기 오류(변경 통지 관찰자의 계약 위반)는 항목을 다시 떼고 출처를 Default로 돌리고 되쓴
+// 앵커를 다시 구운 뒤 그 오류를 돌려준다(state는 다시 뗀 항목을 담는다). 다시 떼기마저 실패하면
+// Error 로그 뒤 인스턴스는 추적된 채(출처는 되돌렸고 앵커는 실패한 칸 앞까지 되썼다) out.restored가
+// 그 id이고 state는 빈다. 한 층 풀기 상태의 본문 앵커 되쓰기 오류는 다시 나누지 않는다: Error 로그
+// 뒤 나머지 칸을 되쓰고 추적된 채 out.restored가 그 id이며 state는 비고 첫 오류를 돌려준다. 전파
+// 오류는 out.rebase.error다(되돌리기는 끝났다 — Warning 로그, 전파의 되돌림·잃음 규칙은
+// RebasePrefabInstance와 같다). 전파가 노드를 다시 spawn하면 풀기 전 undo 기록이 가리키던 handle은
+// 낡는다(일반 전파와 같다).
 ROCKS_PREFABEDITOR_API Result<void>
 RestorePrefabUnpack(PrefabPlacementSync& sync, Span<PrefabEditSession* const> sessions,
                     PrefabUnpackState& state, PrefabUnpackRestoreResult& out,

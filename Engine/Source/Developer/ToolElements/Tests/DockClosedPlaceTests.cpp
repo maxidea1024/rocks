@@ -156,3 +156,39 @@ TEST(ToolElements_DockClosedPlaceIsForgottenOnTransfer) {
     CHECK(!area.IsOpen("Log"));
     CHECK(!area.CanRestoreTab("Log"));
 }
+
+// 같은 자리를 선언한 열린 탭이라도 옮겨졌으면 따라가지 않는다(33.19절 개정 12 — UE는 닫힌 탭이
+// 원래 묶음에 남는다). 자리 안에서 더 나뉜 묶음은 그대로 그 자리다.
+TEST(ToolElements_DockClosedPlaceIgnoresAMovedSibling) {
+    SystemAllocator allocator;
+    DockManager area(allocator);
+    constexpr StringView ids[] = {"Viewport", "Outliner", "Log", "Assets", "Sequencer"};
+    RegisterClosedPlaceTabs(allocator, area, ids);
+    constexpr StringView placed[] = {"Log", "Assets", "Sequencer"};
+    for (StringView id : placed) {
+        REQUIRE(area.SetClosedPlace(id, "Viewport", DockSide::Bottom, 0.35f));
+    }
+
+    REQUIRE(area.OpenTab("Viewport"));
+    REQUIRE(area.OpenTab("Outliner"));
+    REQUIRE(area.Dock("Outliner", "Viewport", DockSide::Right));
+    // Log는 뷰포트 아래에 열리고, 사용자가 Outliner 묶음으로 옮긴다.
+    REQUIRE(area.OpenTab("Log"));
+    REQUIRE(area.Dock("Log", "Outliner", DockSide::Center));
+    CHECK(area.IsActive("Log"));
+    CHECK(!area.CanRestoreTab("Outliner"));
+
+    // Assets는 Log를 따라가지 않고 원래 자리(뷰포트 아래 새 묶음)에 열린다.
+    REQUIRE(area.CanRestoreTab("Assets"));
+    REQUIRE(area.OpenTab("Assets"));
+    CHECK(area.IsActive("Assets"));
+    CHECK(area.IsActive("Log"));
+    CHECK(area.IsActive("Viewport"));
+
+    // Assets 묶음 오른쪽에 다른 탭이 붙어 자리 안이 더 나뉘어도 Assets는 그 자리다 — Sequencer는
+    // Assets 묶음에 합류한다.
+    REQUIRE(area.Dock("Outliner", "Assets", DockSide::Right));
+    REQUIRE(area.OpenTab("Sequencer"));
+    CHECK(area.IsActive("Sequencer"));
+    CHECK(!area.IsActive("Assets"));
+}
