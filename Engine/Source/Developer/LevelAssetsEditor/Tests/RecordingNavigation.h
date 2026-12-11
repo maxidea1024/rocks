@@ -1,0 +1,74 @@
+#pragma once
+
+// 레벨 navigation 데이터 저장·로드 시험의 navigation 접점 대역이다(Docs/Design/Navigation 5.6절):
+// ExportLevelData는 정해 둔 결과와 byte를 돌려주고, OnLevelAdopting은 받은 byte를 기록한다. 질의는
+// 쓰지 않는다(NotFound·빈 결과).
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <World/Navigation/NavigationSystem.h>
+
+namespace rocks::level_navigation_test {
+
+class RecordingNavigation final : public NavigationSystem {
+public:
+    RecordingNavigation() noexcept : exportBytes(allocator), adopted(allocator) {
+    }
+
+    NavPathResult FindPath(const NavPathQuery&, const NavAgentProperties&) noexcept override {
+        return NavPathResult(allocator);
+    }
+
+    Result<NavLocation> ProjectPoint(const Vec3d&, const Optional<Vec3d>&,
+                                     const NavAgentProperties&,
+                                     const NavQueryFilter*) noexcept override {
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    NavRaycastResult Raycast(const Vec3d&, const Vec3d&, const NavAgentProperties&,
+                             const NavQueryFilter*) noexcept override {
+        return {};
+    }
+
+    Result<NavLocation> RandomReachablePointInRadius(const Vec3d&, double, RandomStream&,
+                                                     const NavAgentProperties&,
+                                                     const NavQueryFilter*) noexcept override {
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    void OnNavigationElementChanged(PrimitiveComponent&, NavElementChange) noexcept override {
+    }
+
+    void OnLevelAdopting(ObjectHandle, Span<const uint8> data) noexcept override {
+        ++adoptions;
+        adopted.Clear();
+        (void)adopted.TryAppend(data);
+    }
+
+    // exportError가 None이 아니면 그 오류, 아니면 exportBytes와 exportPending을 돌려준다.
+    Result<uint32> ExportLevelData(ObjectHandle, Array<uint8>& out) noexcept override {
+        ++exports;
+        out.Clear();
+        if (exportError != ErrorCode::None) {
+            return Result<uint32>::Failure(exportError);
+        }
+
+        if (!out.TryAppend(exportBytes.View())) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<uint32>::Success(exportPending);
+    }
+
+    SystemAllocator allocator;
+    Array<uint8> exportBytes;
+    ErrorCode exportError = ErrorCode::None;
+    uint32 exportPending = 0;
+    uint32 exports = 0;
+    // 마지막 편입이 받은 byte와 편입 수다.
+    Array<uint8> adopted;
+    uint32 adoptions = 0;
+};
+
+} // namespace rocks::level_navigation_test

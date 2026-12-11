@@ -74,6 +74,12 @@ public:
     ROCKS_PROPERTY(ReadOnly) uint32 objectCount = 0;
     // Level actors의 Actor 수다(본문과 다르면 CorruptPackage).
     ROCKS_PROPERTY(ReadOnly) uint32 actorCount = 0;
+    // 레벨 navigation 데이터(Navigation 형식 byte — LevelAssets는 해석하지 않는다,
+    // Navigation 5.6절). 배치·codec은 body와 같은 규칙이다. 비면 저장한 데이터가 없다.
+    ROCKS_PROPERTY(ReadOnly) BulkDataRef navigationData;
+    // navigationData byte의 codec과 푼 byte 수다(None이면 0 — DecodeWorldBodyBytes).
+    ROCKS_PROPERTY(ReadOnly) WorldBodyCodec navigationCodec = WorldBodyCodec::None;
+    ROCKS_PROPERTY(ReadOnly) uint64 navigationRawBytes = 0;
 };
 
 } // namespace rocks

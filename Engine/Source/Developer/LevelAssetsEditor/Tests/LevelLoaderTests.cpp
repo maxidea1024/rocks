@@ -1,5 +1,6 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+#include "RecordingNavigation.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
@@ -17,6 +18,7 @@
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+#include <string.h>
 
 // 레벨 런타임 로더 시험이다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.3절 LP5b): 편집 World
 // 레벨을 에디터 패키지로 저장하고 레벨 쿠킹 처리기로 쿠킹한 byte를 AssetManager(gate IO)에 올린 뒤
@@ -42,6 +44,8 @@ struct LevelFields {
     const LevelBodyEncodeResult* encoded = nullptr;
     // assetReferences에 둘 Hard 대상이다(null이면 비운다).
     ObjectHandle reference{};
+    // navigationData bulk다(비면 데이터 없음).
+    BulkDataRef navigation{};
 };
 
 Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -68,6 +72,9 @@ Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& ac
 
     level.objectCount = fields.encoded->description.objectCount;
     level.actorCount = fields.encoded->actorCount;
+    level.navigationData = fields.navigation;
+    level.navigationCodec = WorldBodyCodec::None;
+    level.navigationRawBytes = 0;
     if (auto cleared = registry.ClearReferences(access, asset, level.assetReferences); !cleared) {
         return cleared;
     }
@@ -97,6 +104,8 @@ struct CookSetup {
     bool withPlacement = false;
     // 쿠킹이 실패하면 그 진단을 담는다(null이면 담지 않는다).
     AssetDiagnostic* cookFailure = nullptr;
+    // 비지 않으면 에디터 패키지 navigationData byte다(Navigation 5.6절 — 쿠킹이 옮긴다).
+    Span<const uint8> navigation{};
 };
 
 constexpr int32 PlacementValue = 17;
@@ -245,6 +254,20 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
 
     auto staged = set.StageBulk(FixedId(LevelId), Move(editor.bytes));
     LevelFields fields{staged ? staged.Value() : BulkDataRef{}, &editor, base};
+    if (!setup.navigation.IsEmpty()) {
+        Array<uint8> navigation(env.allocator);
+        if (!navigation.TryAppend(setup.navigation)) {
+            return false;
+        }
+
+        auto navigationRef = set.StageBulk(FixedId(LevelId), Move(navigation));
+        if (!navigationRef) {
+            return false;
+        }
+
+        fields.navigation = navigationRef.Value();
+    }
+
     if (!staged || !set.WriteSaveFields(FixedId(LevelId), &WriteFields, &fields) ||
         !set.Save(FixedId(LevelId), lock, EditorSaveOptions{})) {
         return false;
@@ -425,7 +448,8 @@ struct LevelLoadScene {
 
         world = Move(made.Value());
         loader = world->GetSubsystem<LevelLoader>();
-        return loader != nullptr && loader->BindManager(*rig.manager);
+        return loader != nullptr && world->SetNavigationSystem(&navigation).IsOk() &&
+               loader->BindManager(*rig.manager);
     }
 
     Result<LevelLoadTicket> Request(LoadRecord& record, Guid instance = {}) noexcept {
@@ -455,9 +479,15 @@ struct LevelLoadScene {
     WorkerScheduler scheduler;
     bool schedulerStarted = false;
     WorldSubsystemType subsystems[1];
+    // 편입이 넘긴 navigation byte를 기록한다(World보다 오래 산다).
+    level_navigation_test::RecordingNavigation navigation;
     UniquePtr<World> world;
     LevelLoader* loader = nullptr;
 };
+
+bool SameBytes(Span<const uint8> a, Span<const uint8> b) noexcept {
+    return a.Size() == b.Size() && (a.IsEmpty() || memcmp(a.Data(), b.Data(), a.Size()) == 0);
+}
 
 bool RegisterTypes(AssetEnv& env) noexcept {
     return env.Ready() && RegisterWorldTypes(env.modules).IsOk() &&
@@ -923,6 +953,49 @@ TEST(LevelLoader_PlacementsSurviveCookAndCountFailures) {
         REQUIRE(scene.world->UnbindLevelPlacementHooks(
             GeneratedType<world_fixture::SavePlacement>::Id()));
     }
+}
+
+// 레벨 navigation 데이터(Docs/Design/Navigation 5.6절): 쿠킹이 byte를 본문 규칙대로 옮기고(sidecar
+// Zstd·패키지 안), 로더가 본문과 함께 읽어 편입에 넘긴다. 데이터가 없는 레벨은 빈 byte로 편입한다.
+TEST(LevelLoader_PassesNavigationData) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    // 압축이 줄일 수 있게 되풀이 byte다.
+    uint8 bytes[512];
+    for (usize index = 0; index < sizeof(bytes); ++index) {
+        bytes[index] = static_cast<uint8>(index % 7u);
+    }
+
+    struct Profile {
+        CookBulkCodec codec;
+        bool sidecar;
+    };
+    const Profile profiles[] = {
+        {CookBulkCodec::Zstd, true}, {CookBulkCodec::None, true}, {CookBulkCodec::Zstd, false}};
+    for (const Profile& profile : profiles) {
+        LoadRecord record;
+        LevelLoadScene scene(env);
+        CookSetup setup{profile.codec, profile.sidecar};
+        setup.navigation = Span<const uint8>(bytes);
+        REQUIRE(scene.Start(setup));
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        REQUIRE(scene.Run());
+        REQUIRE(record.calls == 1);
+        REQUIRE(record.error == ErrorCode::None);
+        CHECK(scene.navigation.adoptions == 1u);
+        CHECK(SameBytes(scene.navigation.adopted.View(), Span<const uint8>(bytes)));
+    }
+
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(CookSetup{CookBulkCodec::Zstd, true}));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    REQUIRE(record.error == ErrorCode::None);
+    CHECK(scene.navigation.adoptions == 1u);
+    CHECK(scene.navigation.adopted.IsEmpty());
 }
 
 } // namespace level_loader_tests_file

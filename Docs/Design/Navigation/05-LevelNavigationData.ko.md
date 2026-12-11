@@ -193,7 +193,8 @@ World는 형식을 모르고 byte만 넘긴다.
   - `LevelLoader`가 본문과 함께 `navigationData`를 읽어 `LevelAdoptOptions::navigationData`로 넘긴다. 읽기는 sidecar 비동기 읽기이고, 푸는 함수는 `DecodeWorldBodyBytes`와 같은 것이다.
   - 손상되었으면 navigation 데이터만 버리고(Warning) 레벨 편입은 계속한다. navmesh가 없다고 레벨 자체를 막지 않는다.
 - 레벨을 `UnloadLevel`·`DestroyLevel`로 내리면 World가 `OnLevelRemoving`을 부른다(5.4절).
-- 단계: NV5b1은 필드·저장(내보내기·옮기기·사본 저장)·로더다. NV5b2는 쿠킹 옮기기와 지문 Warning이다(LevelAssetsEditor → Navigation 의존).
+- 단계: NV5b1은 필드·저장(내보내기·옮기기·사본 저장)·쿠킹 옮기기·로더다(로더 시험이 쿠킹한 레벨을 쓰므로 쿠킹 옮기기를 함께 한다). NV5b2는 쿠킹 지문 Warning이다(LevelAssetsEditor → Navigation 의존).
+- 쿠킹 옮기기(NV5b1): 에디터 byte를 읽어 풀고, 본문과 같은 조건(sidecar 출력이 있고 프로필 bulk codec이 Zstd)이면 Zstd로 압축해 sidecar 배치로 더한다. 읽기·풀기·압축·더하기 실패는 Warning을 내고 데이터 없이 쿠킹한다.
 - 로더 읽기(NV5b1): 본문 읽기와 같은 방식(sidecar는 `OpenStreamedBulk` 비동기 읽기, 패키지 안은 `BulkBytes`)으로 함께 읽고 본문 읽기와 함께 기다린다. 읽기·풀기(`DecodeWorldBodyBytes`, 상한 `MaxLevelBodyBytes`) 실패는 Warning을 내고 데이터 없이 편입한다.
 
 ## 5.7 미상주 tile 결과(NV5c)
@@ -215,7 +216,7 @@ World는 형식을 모르고 byte만 넘긴다.
 | NV5a0 | ND23 — 실패한 전체 빌드가 둔 navmesh의 tile 다시 넣기 | NV4c |
 | NV5a1 | `NavLevelData` 쓰기·열기·검사·지문, NavMesh 수준 붙이기(데이터만 있는 navmesh·재배치·tile 떼기·자리 키우기·경계) — World 없음 | NV5a0 |
 | NV5a2 | World 접점(5.4절), subsystem 붙이기·떼기·쌓기·자리 키우기 정책·시작 빌드·`Rebuild` 거부(5.5절) | NV5a1 |
-| NV5b | NV5b1: `LevelAsset` 필드, `SaveLevel`·`SaveLevelCopy` 내보내기·옮기기, `LevelLoader` 읽기·넘기기. NV5b2: 쿠킹 옮기기·지문 Warning | NV5a2, 레벨 패키지 LP3–LP5 |
+| NV5b | NV5b1: `LevelAsset` 필드, `SaveLevel`·`SaveLevelCopy` 내보내기·옮기기, 쿠킹 옮기기, `LevelLoader` 읽기·넘기기. NV5b2: 쿠킹 지문 Warning | NV5a2, 레벨 패키지 LP3–LP5 |
 | NV5c | 미상주 집합·`needsStreaming`(5.7절) | NV5a |
 | NV5d | `DynamicModifiersOnly` 레벨 데이터. 데이터 tile을 다시 지어야 할 때 그 tile의 형상을 그때 World에서 모아 고정한다(형상 고정 시점이 "처음 다시 지을 때"다 — 차이 26). 계획은 데이터의 높이 범위를 쓴다. 등록 통지 억제(5.4절)도 이 단계다 | NV5a |
 
@@ -326,3 +327,10 @@ World는 형식을 모르고 byte만 넘긴다.
   - `ExportLevelData`(`Result<uint32>` — 대기 중·짓는 중 좌표 수)와 `CollectLevelNavBounds(World&, level, boxes)`를 더했다. tile 좌표 순서는 `NavBoundsTiles.h`의 `TileCoordBefore` 하나다.
   - 시험: 형상 빌드 뒤 패키지 레벨 Warning(코드 레벨 무경고), 원점이 X·Y·Z 모두 다른 두 레벨 재배치(경로·투영 높이·첫 레벨 뗀 뒤), 저장 왕복(짓기 전 `NotReady`, 같은 tile byte, 영역 없음 표지, 두 번 붙이기 무시).
   - 남긴 것: 퇴화 변 좌표 같음(색인 다름)은 보지 않는다(밖 접근 아님). 자리 상한을 넘을 때 덜어내는 수는 바꾸는 좌표를 빼지 않는다(뒤 commit 실패가 받는다).
+- NV5b1(개정 41):
+  - `LevelAsset::navigationData`·`navigationCodec`·`navigationRawBytes`(stable id 등록). 에디터 저장은 codec None(패키지가 Zstd로 담는다).
+  - 저장(`LevelEditing.cpp` `StageLevelNavigation`): navigation system이 없거나 `NotReady`·`Unsupported`면 Info, 다른 오류·stage 실패면 Warning을 내고 필드를 그대로 둔다(옛 bulk를 옮긴다). 대기 tile이 있으면 저장은 Warning, 사본 저장은 Info다. 사본 저장은 필드를 되돌리고 navigation bulk도 저장소에서 뗀다.
+  - 쿠킹(`LevelCook.cpp`): 위 쿠킹 옮기기. 쿠킹 값 맞바꾸기(`ExchangeLevelValues`)가 navigation 필드도 바꾸고 되돌린다.
+  - 로더(`LevelLoader.cpp`): 본문 읽기 전에 navigation 읽기를 건다(sidecar는 비동기 읽기, 패키지 안은 `BulkBytes`). `Reading` 단계는 본문(sidecar면)과 navigation 읽기를 함께 기다린다. 패키지 안 본문이어도 navigation 읽기가 걸려 있으면 `Reading`으로 간다. 취소·종료·`Quiet`가 두 읽기를 모두 본다. 풀기는 `StartBody` 앞이고 `FinishAdopt`가 `LevelAdoptOptions::navigationData`로 넘긴 뒤 버퍼를 비운다.
+  - 시험: `LevelEditing_SavesNavigationData`(새 byte·`NotReady`·OutOfMemory·system 없음은 옛 byte·사본 저장 되돌림과 사본 byte), `LevelLoader_PassesNavigationData`(sidecar Zstd·sidecar None·패키지 안 Zstd 프로필에서 편입이 같은 byte를 받음, 데이터 없는 레벨은 빈 byte). 시험 대역은 `LevelAssetsEditor/Tests/RecordingNavigation.h`다.
+  - 남긴 것: 손상 navigation sidecar·풀기 실패의 Warning 경로 시험(본문 손상 시험과 같은 gate IO로 NV5b2에서 더한다).
