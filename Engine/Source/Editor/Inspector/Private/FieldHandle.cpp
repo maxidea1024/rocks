@@ -166,6 +166,25 @@ bool FieldHandle::IsDragging() const noexcept {
     return source_ != nullptr && source_->DragKey() == key_ && key_ != 0;
 }
 
+Result<CommandResult> FieldHandle::SetRotationAxis(InspectorRotationAxis axis,
+                                                   double degrees) const noexcept {
+    return source_ != nullptr ? source_->SetRotationAxis(key_, axis, degrees) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::BeginRotationDrag() const noexcept {
+    return source_ != nullptr ? source_->BeginRotationDrag(key_) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::UpdateRotationDrag(InspectorRotationAxis axis,
+                                                      double degrees) const noexcept {
+    return source_ != nullptr ? source_->StepRotationDrag(key_, axis, degrees, false) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::CommitRotationDrag(InspectorRotationAxis axis,
+                                                      double degrees) const noexcept {
+    return source_ != nullptr ? source_->StepRotationDrag(key_, axis, degrees, true) : NoSource();
+}
+
 FieldHandle FieldHandle::Child(StringView member) const noexcept {
     if (source_ == nullptr) {
         return FieldHandle{};

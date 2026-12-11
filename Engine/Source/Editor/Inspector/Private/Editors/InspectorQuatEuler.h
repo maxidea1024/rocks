@@ -16,11 +16,4 @@ inline constexpr StringView InspectorQuatMembers[InspectorQuatMemberCount] = {"x
 Result<Optional<Rotator<double>>> ReadInspectorQuatEuler(const FieldHandle& handle,
                                                          Allocator& allocator) noexcept;
 
-// rotator를 새 quaternion 네 멤버로 쓴다(SetMembers — Transaction 하나). kind는 멤버 값
-// 종류(Quat Float32·Quatd Float64)다. 지금 보이는 Euler와 같으면 명령 없이 성공이다(왕복 오차로 빈
-// undo를 남기지 않는다). 오류: 변환 오류(NumberToField), SetMembers 오류.
-Result<CommandResult> SubmitInspectorQuatEuler(const FieldHandle& handle, ValueKind kind,
-                                               const Rotator<double>& rotator,
-                                               Allocator& allocator) noexcept;
-
 } // namespace rocks::editor

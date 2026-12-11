@@ -174,9 +174,9 @@ ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexce
 } // namespace
 
 InspectorSource::InspectorSource(Allocator& allocator) noexcept
-    : allocator_(allocator), warnedKinds_(allocator), targets_(allocator), groups_(allocator),
-      table_(allocator), warnedReads_(allocator), cells_(allocator), showChecks_(allocator),
-      showSteps_(allocator), showKeys_(allocator) {
+    : allocator_(allocator), rotationStarts_(allocator), warnedKinds_(allocator),
+      targets_(allocator), groups_(allocator), table_(allocator), warnedReads_(allocator),
+      cells_(allocator), showChecks_(allocator), showSteps_(allocator), showKeys_(allocator) {
 }
 
 InspectorSource::~InspectorSource() {
@@ -694,7 +694,7 @@ Result<CommandResult> InspectorSource::BeginDrag(uint64 key) noexcept {
 
 Result<CommandResult> InspectorSource::StepDrag(uint64 key, const FieldValue& value,
                                                 bool commit) noexcept {
-    if (key == 0 || dragKey_ != key) {
+    if (key == 0 || dragKey_ != key || rotationDrag_) {
         return Result<CommandResult>::Failure(ErrorCode::WrongContext);
     }
 
@@ -729,11 +729,32 @@ Result<CommandResult> InspectorSource::CancelDrag(uint64 key) noexcept {
         return Result<CommandResult>::Failure(ErrorCode::WrongContext);
     }
 
+    // 회전 끌기는 연 Transaction을 취소한다(29장 ST6d2b — 시작 값으로 돌아간다).
+    const CommandHeader header = Header(AnyRevision, dragTransaction_);
     const CommandResult result =
-        commands_->CancelInteractive(Header(AnyRevision, dragTransaction_));
+        rotationDrag_ ? commands_->CancelTransaction(header) : commands_->CancelInteractive(header);
     if (result.IsSuccess()) {
-        dragKey_ = 0;
-        dragTransaction_ = 0;
+        ClearRotationDrag();
+        ReadValues();
+    } else if (rotationDrag_) {
+        // 취소할 수 없는 범위(다른 쪽 Transaction 안에 중첩)는 닫는다 — 쓴 회전은 그 Transaction에
+        // 남는다(CancelMembers와 같다).
+        Log::Warning(LogInspector,
+                     "The Inspector could not cancel the rotation drag ({Status}, {Issue}, "
+                     "{Error}); the written rotations stay in the open transaction",
+                     CommandStatusName(result.status), CommandIssueName(result.issue),
+                     ErrorCodeName(result.error));
+        const CommandResult ended =
+            commands_->EndTransaction(Header(AnyRevision, dragTransaction_));
+        if (!ended.IsSuccess()) {
+            Log::Warning(LogInspector,
+                         "The Inspector could not close the rotation drag ({Status}, {Issue}, "
+                         "{Error})",
+                         CommandStatusName(ended.status), CommandIssueName(ended.issue),
+                         ErrorCodeName(ended.error));
+        }
+
+        ClearRotationDrag();
         ReadValues();
     } else if (InspectorNode* node = table_.Find(key); node != nullptr) {
         AfterCommand(*node, result, "cancel dragging");
@@ -884,8 +905,9 @@ void InspectorSource::AbandonDrag() noexcept {
         return;
     }
 
+    const CommandHeader header = Header(AnyRevision, dragTransaction_);
     const CommandResult result =
-        commands_->CancelInteractive(Header(AnyRevision, dragTransaction_));
+        rotationDrag_ ? commands_->CancelTransaction(header) : commands_->CancelInteractive(header);
     if (result.IsSuccess()) {
         Log::Warning(LogInspector, "The Inspector canceled an unfinished drag");
     } else {
@@ -894,10 +916,22 @@ void InspectorSource::AbandonDrag() noexcept {
                      "{Issue}, {Error})",
                      CommandStatusName(result.status), CommandIssueName(result.issue),
                      ErrorCodeName(result.error));
+        // 회전 끌기 범위는 취소할 수 없으면 닫는다(열린 범위를 남기지 않는다 — CancelMembers와
+        // 같다).
+        if (rotationDrag_) {
+            const CommandResult ended =
+                commands_->EndTransaction(Header(AnyRevision, dragTransaction_));
+            if (!ended.IsSuccess()) {
+                Log::Warning(LogInspector,
+                             "The Inspector could not close the unfinished rotation drag "
+                             "({Status}, {Issue}, {Error})",
+                             CommandStatusName(ended.status), CommandIssueName(ended.issue),
+                             ErrorCodeName(ended.error));
+            }
+        }
     }
 
-    dragKey_ = 0;
-    dragTransaction_ = 0;
+    ClearRotationDrag();
 }
 
 uint32 InspectorSource::RootCount() const noexcept {
