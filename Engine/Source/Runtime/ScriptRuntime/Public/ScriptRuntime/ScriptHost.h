@@ -149,9 +149,20 @@ public:
     Result<void> WriteStructDefaults(const PathTarget& target, usize layout,
                                      const sparks::VmBuffer& value) noexcept;
 
+    // 묶인 Registry다(묶였을 때만 부른다 — Bound).
     ObjectRegistry& Registry() const noexcept {
         return *registry_;
     }
+
+    // Registry에 묶였는지다(16장 20.1절 g1-D3 — travel 사이에는 묶이지 않는다).
+    bool Bound() const noexcept {
+        return registry_ != nullptr;
+    }
+
+    // host를 registry(null이면 묶지 않음)에 묶는다(16장 g1-D3 — ScriptRuntime::ReleaseWorld·
+    // BindRegistry가 부른다). 문맥 객체를 비운다. 묶이지 않은 동안 ToVm은 null이 아닌 handle에
+    // WrongContext, FromVm은 null handle이다. 같은 TypeRegistry인지는 부르는 쪽이 본다.
+    void BindRegistry(ObjectRegistry* registry, const ObjectAccessContext& access) noexcept;
 
     const ObjectAccessContext& Access() const noexcept {
         return access_;

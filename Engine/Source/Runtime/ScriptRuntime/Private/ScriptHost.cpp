@@ -339,12 +339,21 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
       eventBindings_(allocator), hostEvents_(allocator) {
 }
 
+void ScriptHost::BindRegistry(ObjectRegistry* registry,
+                              const ObjectAccessContext& access) noexcept {
+    registry_ = registry;
+    access_ = access;
+    for (ObjectHandle& context : contexts_) {
+        context = ObjectHandle{};
+    }
+}
+
 Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
     if (handle.IsNull()) {
         return Result<uint64>::Success(0);
     }
 
-    if (!registry_->OwnsHandle(handle)) {
+    if (registry_ == nullptr || !registry_->OwnsHandle(handle)) {
         return Result<uint64>::Failure(ErrorCode::WrongContext);
     }
 
@@ -352,7 +361,7 @@ Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
 }
 
 ObjectHandle ScriptHost::FromVm(uint64 value) const noexcept {
-    if (value == 0) {
+    if (value == 0 || registry_ == nullptr) {
         return ObjectHandle{};
     }
 
