@@ -156,6 +156,59 @@ ClassifyClassDefaults(const TypeLease& lease, Allocator& scratch) noexcept;
 FindChangedFields(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
                   Allocator& scratch, Array<PropertyPathBuffer>& out) noexcept;
 
+// 살아 있는 객체 하나의 노드 기준이다(AcquireObjectBaseline). baseline.record는 이 값(lease)이 사는
+// 동안 유효하다. 이동만 된다.
+struct ObjectBaseline {
+    // 객체 구체 클래스 lease다.
+    TypeLease node;
+    // 선언 subobject면 소유(Outer) 클래스 lease, 아니면 빈 lease다.
+    TypeLease owner;
+    NodeBaseline baseline;
+};
+
+// 살아 있는 객체 하나의 노드 기준을 그래프 밖에서 고른다(Docs/Design/RocksStrata 29장 ST6c2 세부 2
+// — 그래프 저장 노드 기준 Prefab 10.6절과 같은 규칙): 생성 출처가 ClassSubobject이고 Outer 타입에
+// 선언 subobject 표가 있으면 이름 = 소유 필드 도구 이름인 항목의 subobject 기본값 레코드, 그
+// 밖(이름이 맞지 않음 포함)은 구체 클래스 레코드다(AcquireNodeBaseline). 레코드 없는 타입은
+// baseline.present 거짓이다. Inspector "다름"·되돌리기가 저장 차이와 같은 기준을 쓴다.
+//
+// 사용 예:
+//   auto baseline = AcquireObjectBaseline(registry, access, component,
+//                                         ClassDefaultsConfiguration::Editor, allocator);
+//   if (baseline && baseline.Value().baseline.present) { /* baseline.Value().baseline.record */ }
+//
+// 오류: AcquireType·GetOrigin·GetOuter·GetName의 오류, AcquireNodeBaseline의 오류, 할당 실패.
+[[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<ObjectBaseline>
+AcquireObjectBaseline(ObjectRegistry& registry, const ObjectAccessContext& access,
+                      ObjectHandle object, ClassDefaultsConfiguration configuration,
+                      Allocator& scratch) noexcept;
+
+// object 값이 baseline(그 객체의 노드 기준 — AcquireObjectBaseline, editor 구성)과 다른 위치를
+// out에 모은다. 판정·위치·오류는 위 FindChangedFields(클래스 기본값 기준)와 같고,
+// baseline.present가 거짓이면 Unsupported다(위 함수는 이 함수에 클래스 editor 레코드를 넘긴다).
+//
+// 사용 예:
+//   auto baseline = AcquireObjectBaseline(registry, access, part,
+//   ClassDefaultsConfiguration::Editor,
+//                                         allocator);
+//   Array<PropertyPathBuffer> changed(allocator);
+//   auto found = FindChangedFields(registry, access, part, baseline.Value().baseline, allocator,
+//                                  changed);
+[[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<void>
+FindChangedFields(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
+                  const NodeBaseline& baseline, Allocator& scratch,
+                  Array<PropertyPathBuffer>& out) noexcept;
+
+// FindChangedFields의 바뀐 위치 중 하나가 path에 닿는지다: 바뀐 위치가 path의 앞부분이거나(그
+// 위치가 path를 덮는다 — 컨테이너·Atomic struct의 원소·멤버) path가 바뀐 위치의 앞부분이다(path
+// 아래 멤버가 바뀌었다). 단계는 필드 ID로만 맞춘다(선택자는 보지 않는다 — 바뀐 위치는 필드
+// 단계뿐이다). 빈 path는 거짓이다.
+//
+// 사용 예:
+//   const bool differs = ChangedFieldsTouch(changed.View(), PropertyPath{steps});
+ROCKS_OBJECTSERIALIZATION_API bool ChangedFieldsTouch(Span<const PropertyPathBuffer> changed,
+                                                      PropertyPath path) noexcept;
+
 // ForEachClassDefaults가 구체 클래스마다 부르는 함수다. 성공이면 defaults(호출 동안만 유효)가 있고
 // diagnostic.reason이 None, 실패면 defaults가 null이고 diagnostic에 이유가 있다. 실패를 돌려주면
 // 순회를 그 오류로 멈춘다.
@@ -393,6 +446,28 @@ EditRevertToClassDefault(ObjectRegistry& registry, const ObjectAccessContext& ac
                          Span<const ObjectHandle> objects, const PropertyPathBuffer& path,
                          Allocator& scratch, EditOrigin origin,
                          ClassDefaultsDiagnostic* diagnostic = nullptr) noexcept;
+
+// 다중 선택 객체의 path를 객체마다 노드 기준(AcquireObjectBaseline — 선언 subobject는 소유 클래스의
+// subobject 기본값) 값으로 되돌리는 편집이다(Docs/Design/RocksStrata 29장 ST6c2 세부 2 — Inspector
+// "Reset to Default", UE FPropertyHandleBase::ResetToDefault). path는 선택자 없는 필드 단계(최상위
+// 필드·struct 멤버)다. 사전 단계로 객체마다 기준을 얻고 FindChangedFields + ChangedFieldsTouch로
+// 다름을 정한 뒤, 다른 객체만 기준 레코드의 path 단위(FindRecordUnit)로 PlanRevertTo를 계획한다
+// (resolver 없음 — 기준의 참조는 null이어야 한다). 실패하면 hook·관찰자 없이 그 오류다.
+// EditObjects(항목 하나 — path, Committed | ResetToDefault, origin)의 다름 콜백은 사전 단계 결과,
+// 쓰기는 그 객체 계획의 재생이다(일부 연산만 적용이면 Partial). 다른 객체가 없으면 아무것도 쓰지
+// 않는다(EditObjects 결과의 unchanged). scratch는 기준·계획에 쓴다(호출 동안).
+//
+// 사용 예(선택한 컴포넌트들의 limit를 기준으로):
+//   auto reverted = EditRevertToNodeBaseline(registry, access, selected, limitPath, allocator,
+//                                            EditOrigin::User);
+//
+// 오류: 빈 objects·빈 path·선택자 있는 단계 InvalidArgument, 레코드 없는 타입 Unsupported, 기준에
+// path 단위가 없음 NotFound, AcquireObjectBaseline·FindChangedFields·FindRecordUnit·PlanRevertTo의
+// 오류, 할당 실패, 그 밖은 EditObjects와 같다.
+[[nodiscard]] ROCKS_OBJECTSERIALIZATION_API Result<EditOutcome>
+EditRevertToNodeBaseline(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         Span<const ObjectHandle> objects, PropertyPath path, Allocator& scratch,
+                         EditOrigin origin) noexcept;
 
 #endif
 

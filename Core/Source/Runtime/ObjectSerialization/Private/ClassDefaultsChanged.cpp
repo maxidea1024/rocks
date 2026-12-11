@@ -1,6 +1,8 @@
 #include "GraphSaveInternal.h"
 
+#include <Core/Text/String.h>
 #include <Object/ClassRef.h>
+#include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <Serialization/Record.h>
@@ -214,6 +216,60 @@ Result<void> CompareChangedRecords(Allocator& allocator, const TypeSchema& schem
     return Result<void>::Success();
 }
 
+// object(lease 타입)를 판정 Record로 인코딩해 baseline Record와 비교한다(두 FindChangedFields의
+// 본체). out은 비어 있어야 한다.
+Result<void> FindChangedAgainst(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                ObjectHandle object, const TypeLease& lease,
+                                Span<const uint8> baseline, Allocator& scratch,
+                                Array<PropertyPathBuffer>& out) noexcept {
+    auto budget = Budget::Create(scratch, ObjectGraphLimits{});
+    if (!budget) {
+        return Result<void>::Failure(budget.Error());
+    }
+
+    const TypeSchema& schema = lease.Schema();
+    if (auto counted = budget.Value().AddFields(schema.fields.Size()); !counted) {
+        return counted;
+    }
+
+    const RecordLimits limits = budget.Value().Record();
+    // encode 동안 owner를 고정한다(그래프 저장과 같은 계약 — owner 밖 버퍼 보호).
+    auto pin = registry.PinForEncode(access, object);
+    if (!pin) {
+        return Result<void>::Failure(pin.Error());
+    }
+
+    ChangedEncodeContext context(scratch, registry, access, budget.Value(), schema.id);
+    RecordBuilder record(scratch, schema.id, schema.version, limits);
+    ChangedFieldSink sink(lease);
+    usize payloadBytes = 0;
+    if (auto encoded =
+            EncodeObjectFields(scratch, &registry, access, object, budget.Value(),
+                               limits.archive.maxTotalBytes, context, record, sink, payloadBytes);
+        !encoded) {
+        return encoded;
+    }
+
+    auto built = record.Build();
+    if (!built) {
+        return Result<void>::Failure(built.Error());
+    }
+
+    PathStep steps[MaxPropertyPathSteps];
+    auto compared = CompareChangedRecords(scratch, schema, StructView{}, &lease,
+                                          built.Value().View(), baseline, steps, 0, out);
+    if (!compared) {
+        out.Clear();
+    }
+
+    return compared;
+}
+
+// 선택자 없는 단계 둘이 같은 필드인지다(ChangedFieldsTouch — 필드 ID만 본다).
+bool SameStepField(const PathStep& left, const PathStep& right) noexcept {
+    return left.fieldId == right.fieldId;
+}
+
 } // namespace
 
 Result<void> FindChangedFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -241,48 +297,100 @@ Result<void> FindChangedFields(ObjectRegistry& registry, const ObjectAccessConte
                                          : ErrorCode::InvalidArgument);
     }
 
-    auto budget = Budget::Create(scratch, ObjectGraphLimits{});
-    if (!budget) {
-        return Result<void>::Failure(budget.Error());
+    return FindChangedAgainst(registry, access, object, lease.Value(),
+                              status.Value().defaults->Record(ClassDefaultsConfiguration::Editor),
+                              scratch, out);
+}
+
+Result<void> FindChangedFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               ObjectHandle object, const NodeBaseline& baseline,
+                               Allocator& scratch, Array<PropertyPathBuffer>& out) noexcept {
+    out.Clear();
+    if (!baseline.present) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    const TypeSchema& schema = lease.Value().Schema();
-    if (auto counted = budget.Value().AddFields(schema.fields.Size()); !counted) {
-        return counted;
+    auto lease = registry.AcquireType(access, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
     }
 
-    const RecordLimits limits = budget.Value().Record();
-    // encode 동안 owner를 고정한다(그래프 저장과 같은 계약 — owner 밖 버퍼 보호).
-    auto pin = registry.PinForEncode(access, object);
-    if (!pin) {
-        return Result<void>::Failure(pin.Error());
+    return FindChangedAgainst(registry, access, object, lease.Value(), baseline.record, scratch,
+                              out);
+}
+
+Result<ObjectBaseline> AcquireObjectBaseline(ObjectRegistry& registry,
+                                             const ObjectAccessContext& access, ObjectHandle object,
+                                             ClassDefaultsConfiguration configuration,
+                                             Allocator& scratch) noexcept {
+    using Out = Result<ObjectBaseline>;
+    auto node = registry.AcquireType(access, object);
+    if (!node) {
+        return Out::Failure(node.Error());
     }
 
-    ChangedEncodeContext context(scratch, registry, access, budget.Value(), schema.id);
-    RecordBuilder record(scratch, schema.id, schema.version, limits);
-    ChangedFieldSink sink(lease.Value());
-    usize payloadBytes = 0;
-    if (auto encoded =
-            EncodeObjectFields(scratch, &registry, access, object, budget.Value(),
-                               limits.archive.maxTotalBytes, context, record, sink, payloadBytes);
-        !encoded) {
-        return encoded;
+    ObjectBaseline out;
+    out.node = Move(node.Value());
+    auto origin = registry.GetOrigin(access, object);
+    if (!origin) {
+        return Out::Failure(origin.Error());
     }
 
-    auto built = record.Build();
-    if (!built) {
-        return Result<void>::Failure(built.Error());
+    Guid entry{};
+    if (origin.Value() == ObjectOrigin::ClassSubobject) {
+        auto outer = registry.GetOuter(access, object);
+        if (!outer) {
+            return Out::Failure(outer.Error());
+        }
+
+        if (!outer.Value().IsNull()) {
+            auto owner = registry.AcquireType(access, outer.Value());
+            if (!owner) {
+                return Out::Failure(owner.Error());
+            }
+
+            if (owner.Value().Schema().subobjects.Size() != 0) {
+                String name(scratch);
+                if (auto named = registry.GetName(access, object, name); !named) {
+                    return Out::Failure(named.Error());
+                }
+
+                entry = graph_detail::FindSubobjectEntry(owner.Value().Schema(), name.View());
+                if (entry != Guid{}) {
+                    out.owner = Move(owner.Value());
+                }
+            }
+        }
     }
 
-    PathStep steps[MaxPropertyPathSteps];
-    auto compared = CompareChangedRecords(
-        scratch, schema, StructView{}, &lease.Value(), built.Value().View(),
-        status.Value().defaults->Record(ClassDefaultsConfiguration::Editor), steps, 0, out);
-    if (!compared) {
-        out.Clear();
+    auto baseline = AcquireNodeBaseline(out.node, entry != Guid{} ? &out.owner : nullptr, entry,
+                                        configuration, scratch);
+    if (!baseline) {
+        return Out::Failure(baseline.Error());
     }
 
-    return compared;
+    out.baseline = baseline.Value();
+    return Out::Success(Move(out));
+}
+
+bool ChangedFieldsTouch(Span<const PropertyPathBuffer> changed, PropertyPath path) noexcept {
+    if (path.steps.IsEmpty()) {
+        return false;
+    }
+
+    for (const PropertyPathBuffer& entry : changed) {
+        const usize shared = entry.count < path.steps.Size() ? entry.count : path.steps.Size();
+        bool same = shared != 0;
+        for (usize index = 0; same && index < shared; ++index) {
+            same = SameStepField(entry.steps[index], path.steps[index]);
+        }
+
+        if (same) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks

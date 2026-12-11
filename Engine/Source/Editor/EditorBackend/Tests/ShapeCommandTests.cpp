@@ -487,6 +487,69 @@ TEST(ShapeCommands_Rejections) {
     CHECK(fixture.History().UndoCount() == records);
 }
 
+// 기본값 되돌리기(18.6절 명령 표, 29장 ST6c2 세부 3): 기준과 다른 대상만 노드 기준 값으로 쓰고
+// Transaction 하나("Reset to Default")다. undo가 앞 값으로 돌린다. 모두 기준과 같으면 기록이 없다.
+// InstancedStruct 필드는 빈 값으로 돌아간다. 선택자 있는 경로는 TypeMismatch(Unsupported)이고,
+// 계획할 수 없는 위치(InstancedStruct 원소 배열 — PlanRevertTo Unsupported)는 쓰기 전 Failed라
+// 기록이 없다.
+TEST(ResetToDefault_TargetsUndoAndRejections) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.MakeProbe();
+    const ObjectHandle second = fixture.MakeProbe();
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    const ObjectHandle both[] = {first, second};
+    const ShapeSnapshot empty = fixture.Snapshot(second);
+
+    REQUIRE(fixture.ToggleOptional(first, "maybeCount", true).IsSuccess());
+    REQUIRE(fixture.SetCount(first, 4));
+    const ShapeSnapshot four = fixture.Snapshot(first);
+    PropertyPathBuffer count;
+    REQUIRE(fixture.Path(first, "maybeCount", count));
+    auto reset = fixture.commands.ResetToDefault(fixture.Header(), both, count.View());
+    CHECK(reset.IsSuccess());
+    CHECK(reset.outcome.written == 1 && reset.outcome.unchanged == 1);
+    CHECK(fixture.History().NextUndoTitle() == StringView("Reset to Default"));
+    CHECK(fixture.Snapshot(first) == empty);
+    CHECK(fixture.Snapshot(second) == empty);
+
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(fixture.Snapshot(first) == four);
+    REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
+    const usize records = fixture.History().UndoCount();
+    auto same = fixture.commands.ResetToDefault(fixture.Header(), both, count.View());
+    CHECK(same.IsSuccess() && same.outcome.unchanged == 2);
+    CHECK(fixture.History().UndoCount() == records);
+
+    REQUIRE(fixture.Retype(first, "payload", TypeIdOf<CommandShapeSettings>()).IsSuccess());
+    CHECK(fixture.Snapshot(first).payload == TypeIdOf<CommandShapeSettings>());
+    PropertyPathBuffer payload;
+    REQUIRE(fixture.Path(first, "payload", payload));
+    const ObjectHandle one[] = {first};
+    CHECK(fixture.commands.ResetToDefault(fixture.Header(), one, payload.View(), "Clear Payload")
+              .IsSuccess());
+    CHECK(fixture.History().NextUndoTitle() == StringView("Clear Payload"));
+    CHECK(fixture.Snapshot(first).payload == TypeId{});
+
+    PropertyPathBuffer payloads;
+    REQUIRE(fixture.Path(first, "payloads", payloads));
+    const PathStep element[] = {{payloads.steps[0].fieldId, 0, PathSelector::Index}};
+    const usize before = fixture.History().UndoCount();
+    CHECK(
+        RejectedWith(fixture.commands.ResetToDefault(fixture.Header(), one, PropertyPath{element}),
+                     CommandIssue::TypeMismatch, ErrorCode::Unsupported));
+    REQUIRE(fixture.commands
+                .EditContainer(fixture.Header(), one, payloads.View(), editor::ContainerOp::Add)
+                .IsSuccess());
+    const usize added = fixture.History().UndoCount();
+    CHECK(added == before + 1);
+    auto container = fixture.commands.ResetToDefault(fixture.Header(), one, payloads.View());
+    CHECK(container.status == CommandStatus::Failed);
+    CHECK(container.error == ErrorCode::Unsupported);
+    CHECK(fixture.History().UndoCount() == added);
+    CHECK(fixture.Snapshot(first).payloadCount == 1);
+}
+
 } // namespace shape_command_tests_file
 
 #endif
