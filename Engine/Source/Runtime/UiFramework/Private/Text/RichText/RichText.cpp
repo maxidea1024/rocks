@@ -1,9 +1,9 @@
 #include <UiFramework/Text/RichText/RichText.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/RichTextMarkup.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Popups/MenuAnchor.h>
-#include <UiFramework/Text/RichText/RichTextMarkup.h>
 
 #include "RichTextLinkTarget.h"
 #include "RichTextObjectText.h"
