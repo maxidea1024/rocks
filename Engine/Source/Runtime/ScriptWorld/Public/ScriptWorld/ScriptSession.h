@@ -21,6 +21,26 @@ enum class ScriptWorldEnd : uint8 {
     Travel
 };
 
+class ScriptSession;
+
+// ScriptSession이 runtime을 만들 때 공급자를 넣는 확장이다(Docs/Design/ScriptRuntime/
+// 20-EI5c.ko.md 24.5절 c2-D3 — 입력·CVar 등 시스템 bridge가 리터럴 공급자·host 언어 함수·host 값
+// 종류를 등록한다). install은 runtime 생성 직후·모듈 등록 전에 불리고, 실패하면 reason(영어 한
+// 줄)과 함께 오류를 돌려준다(그 BindWorld가 실패한다). name·context는 session보다 오래 산다.
+//
+// 사용 예:
+//   ScriptSessionExtension input{"ScriptInput", &bridge, &ScriptInputBridge::Install};
+//   (void)session.AddExtension(input);           // BindWorld 전에
+using ScriptSessionInstall = Result<void> (*)(void* context, ScriptSession& session,
+                                              ScriptRuntime& runtime,
+                                              StringBuilderBase& reason) noexcept;
+
+struct ScriptSessionExtension {
+    StringView name;
+    void* context = nullptr;
+    ScriptSessionInstall install = nullptr;
+};
+
 // 소유 계층(게임·Tryout session)의 Sparks 묶음이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절
 // EI3b1c): 더한 bytecode 모듈 목록과, World 하나에 묶였을 때 그 World Registry의 ScriptRuntime을
 // 가진다. World 서비스(ScriptWorldSubsystem)가 바깥 계층 창의 키
@@ -60,6 +80,19 @@ public:
     // 한 줄 — ScriptRuntime::AddModule·RegisterClasses), 할당 실패 OutOfMemory.
     Result<void> AddModule(const sparks::BytecodeModule& module,
                            StringBuilderBase& reason) noexcept;
+
+    // 확장 상한이다.
+    static constexpr usize MaxSessionExtensions = 8;
+
+    // runtime 확장을 더한다(c2-D3). BindWorld가 runtime을 새로 만들 때 넣은 순서로 install한다
+    // (travel의 다시 묶기는 install하지 않는다 — runtime이 등록을 지닌다). 실패(모두 원인 Error
+    // 로그): runtime이 이미 있으면 WrongContext(공급자는 모듈 링크 전이어야 한다), 이름이 비거나
+    // install이 null이면 InvalidArgument, 같은 이름은 AlreadyExists, 상한은 CapacityExceeded.
+    Result<void> AddExtension(const ScriptSessionExtension& extension) noexcept;
+
+    usize ExtensionCount() const noexcept {
+        return extensionCount_;
+    }
 
     // world의 Registry로 runtime을 만들고 목록의 모듈을 등록한 뒤 Start 완료 관찰자를
     // World::CompleteExternalStart에 잇는다(World 서비스 Initialize가 부른다). 실패하면 만든 것을
@@ -151,6 +184,8 @@ private:
     // BindWorld가 등록한다).
     usize registered_ = 0;
     uint32 actorEvents_[actor_physics_events::Count] = {};
+    ScriptSessionExtension extensions_[MaxSessionExtensions] = {};
+    usize extensionCount_ = 0;
 };
 
 } // namespace rocks

@@ -793,7 +793,49 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
                          "Navmesh bounds of agent {Agent} could not shrink after level {Level} "
                          "was removed ({Error})",
                          part.agent, asset, ErrorCodeName(bounded.Error()));
+            continue;
         }
+
+        DropTilesLeftOutside(part);
+    }
+}
+
+void NavigationWorldSubsystem::DropTilesLeftOutside(
+    const navigation::NavLevelAgentPart& part) noexcept {
+    // 저장 때 빈 좌표를 다시 지어 생긴 tile은 쌓기 밖이다(5.5절 NV5d 재확인 M-A). 뗀 레벨 상자
+    // 안에서 쌓기에도 줄어든 경계에도 없는 좌표의 tile은 지우고 미상주로 둔다.
+    NavMesh& navMesh = navMeshes_[part.agent];
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return;
+    }
+
+    const navigation::NavAgentLevelState& agentState = levelData_->agents[part.agent];
+    const double width = static_cast<double>(state->plan.tileWidth);
+    usize failed = 0;
+    for (const Box<double>& box : part.boxes) {
+        const navigation::NavBoundsTiles range = navigation::TilesOf(box, state->origin, width);
+        for (double y = range.firstY; y <= range.lastY; y += 1.0) {
+            for (double x = range.firstX; x <= range.lastX; x += 1.0) {
+                const NavTileCoord coord{static_cast<int32>(x), static_cast<int32>(y)};
+                const uint64 key = navigation::TileKeyOf(coord);
+                if (!HasTileAt(navMesh, coord) || agentState.stacks.Find(key) != nullptr ||
+                    navigation::InBoundsTiles(state->bounds.View(), state->origin, width, coord)) {
+                    continue;
+                }
+
+                if (!NavMeshBuilder::RemoveTile(navMesh, coord) || !state->unloadedTiles.Add(key)) {
+                    ++failed;
+                }
+            }
+        }
+    }
+
+    if (failed != 0) {
+        Log::Warning(navigation::LogNavigation,
+                     "{Count} rebuilt navmesh tiles of agent {Agent} outside the remaining level "
+                     "bounds could not be removed or recorded as unloaded",
+                     failed, part.agent);
     }
 }
 

@@ -34,7 +34,7 @@ const char* LiteralStage(StringView kind) noexcept {
     }
 
     if (kind == "InputAction") {
-        return "EI5c";
+        return "registered by the ScriptInput bridge";
     }
 
     if (kind == "CVarRef") {
@@ -51,7 +51,7 @@ const char* LanguageStage(StringView name) noexcept {
     }
 
     if (name.StartsWith("InputAction.")) {
-        return "EI5c";
+        return "registered by the ScriptInput bridge";
     }
 
     if (name.StartsWith("CVars.") || name.StartsWith("CVarRef.") || name.StartsWith("Settings.")) {
@@ -140,6 +140,29 @@ Result<void> ScriptHost::AddLanguageFunction(const ScriptLanguageFunction& funct
     entry.bind = function.bind;
     entry.call = function.call;
     return languageFunctions_.TryPushBack(Move(entry));
+}
+
+Result<void> ScriptHost::AddHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
+                                          void* context) noexcept {
+    const auto refuse = [&](ErrorCode error, const char* why) noexcept {
+        Log::Error(LogScriptHostLiterals, "Sparks host value kind {Kind} was not added: {Reason}",
+                   static_cast<uint32>(kind), why);
+        return Result<void>::Failure(error);
+    };
+
+    if (kind == ScriptHostValueKind::None || kind >= ScriptHostValueKind::Count ||
+        query == nullptr) {
+        return refuse(ErrorCode::InvalidArgument, "the kind is out of range or the query is null");
+    }
+
+    HostValueKindEntry& entry = hostValueKinds_[static_cast<usize>(kind)];
+    if (entry.query != nullptr) {
+        return refuse(ErrorCode::AlreadyExists, "a query for this kind already exists");
+    }
+
+    entry.query = query;
+    entry.context = context;
+    return Result<void>::Success();
 }
 
 Result<sparks::VmHostBinding> ScriptHost::BindLiteral(const sparks::VmBindRequest& request,
