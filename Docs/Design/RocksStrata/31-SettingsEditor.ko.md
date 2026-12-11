@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 4(2026-12-11 — ST5g1·ST5g2 구현, ST5g3 설계 보강, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 5(2026-12-11 — ST5g1·ST5g2·ST5g3a 구현, ST5g3 설계 보강, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
 
 ### 31.1 확인한 사실
 
@@ -87,6 +87,7 @@ Engine/Source/Editor/SettingsEditor/          (새 Editor 모듈 — UE Develope
     SettingsView               왼쪽 범주 트리 + 절 머리 + Inspector 보기
     SettingsPanels             패널 둘 등록·Edit 메뉴 항목·self-check
 Core: Config  ConfigContext::GetSettingsTypes·ClearPath, SettingsTypeInfo::schema, ConfigContext::ProjectDirectory, UserConfigDirectory export
+      ObjectRuntime  TypeDisplayName·TypeHelpText(EditorDisplayText 공용화), InstancedStruct::Data
       Core/Text Json5Edit
 Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 hook
         EditorFramework  PanelContext settings·modules, 프레임 Sync, hot reload 켜기
@@ -143,6 +144,14 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
    - 쓰기는 기록부 통지 Finalized·UndoApplied·RedoApplied·Canceled(내용이 바뀐 것만)에서 한다. 문서에 열린 끌기가 있으면 하지 않는다(끌기 확정이 Finalized로 다시 온다).
    - Editor Preferences 대상 필드 판정은 `SettingsTypeInfo::schema`의 UserConfig 비트다. 재시작 표시는 RestartRequired 비트다.
    - 프로젝트 폴더는 `ConfigContext::ProjectDirectory()`(비면 프로젝트 없음)다. 사용자 층 폴더는 `UserConfigDirectory`다(Unsupported면 사용자 층 없음 — 읽기 전용).
+   - 대리 값 사본은 `InstancedStruct::Data()`(값 주소 — ReflectionExtensions 11절 추가)에 `RuntimeStructOps::copy`로 넣는다. 복사할 수 없는 struct(copy가 null)의 절은 읽기 전용이고 Warning을 남긴다.
+10. **갱신 시점(ST5g3b).** 기록부는 통지 발행 중 `Reset`이 Busy다. 그래서 일을 둘로 나눈다.
+    - 쓰기는 기록부 통지 콜백 안에서 바로 한다(층 입력·Sync·저장은 기록부 연산이 아니다).
+    - 기록 비우기·화면 갱신은 세션 `Flush()`가 한다. 패널이 프레임마다 부르고(ST5g4), 시험은 직접 부른다. 쓰기 실패 뒤 되돌린 대리 값과 바깥 변경으로 다시 읽은 값은 `Flush`가 기록을 비우고 `NoteUnrecorded`로 문서 revision을 올려 Inspector가 다시 읽게 한다.
+    - 바깥 변경(`OnSynced`, 자기 쓰기 Sync가 아님)은 다시 읽기 대기로 둔다. 기록부가 한가하고 끌기가 없으면 그 자리에서 `Flush`한다. 자기 쓰기 Sync에 함께 들어온 다른 섹션 변경도 대기로 둔다.
+    - 다시 읽기 대기 중에 온 확정 통지는 쓰지 않는다(바깥 값이 이긴다 — 끌기 중 파일이 바뀌면 끌기 값을 버리고 Warning을 남긴다).
+    - 사용자 층 저장 실패는 Sync한 메모리 값을 두고 Error로 알린다(다음 저장이 다시 쓴다). 층 입력 거부·프로젝트 파일 쓰기 실패는 대리 값을 config 값으로 되돌린다.
+    - 프로젝트 층 쓰기 순서: 파일 원문 읽기(없으면 빈 객체) → `Json5SetMember` → `ReplaceLayerText`(검사·큐) → 임시 파일 쓰기와 원자 교체 → `Sync`. 파일 교체가 실패하면 옛 원문으로 `ReplaceLayerText`(원문이 없었으면 `Unset`)해 큐를 되돌린다.
 
 ### 31.5 시험
 
@@ -176,7 +185,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 |---|---|---|
 | ST5g1 | Core: `GetSettingsTypes`·`ClearPath`·`Json5Edit` — 끝(6e39f194d·ST5g1b, 2026-12-11) | Foundation(`Config_ClearPath*` 5·`Config_GetSettingsTypesInRegistrationOrder`·`Config_UserClearPathRevealsProjectAndSaves`)·CoreFoundation(`Json5Edit_*` 4) |
 | ST5g2 | Inspector: InstancedStruct FlattenStruct·MetaCompiler 검사, 원본 다름·되돌리기 hook — 끝(2026-12-11) | EditorTests(`InspectorInstanced_FlattenRows`·`InspectorDefaults_Provider`)·meta(`Meta.EditorFlattenStructAcceptsStructs`) |
-| ST5g3a | Core 보강(`SettingsTypeInfo::schema`·`ProjectDirectory`·`UserConfigDirectory` export), SettingsEditor 모듈 뼈대(빌드·Strata·EditorTests 등록), `SettingsSectionDesc`·카탈로그, 시험 설정 struct | EditorTests(카탈로그), Foundation(`Config_GetSettingsTypes*`) |
+| ST5g3a | Core 보강(`SettingsTypeInfo::schema`·`ProjectDirectory`·`UserConfigDirectory` export), SettingsEditor 모듈 뼈대(빌드·Strata·EditorTests 등록), `SettingsSectionDesc`·카탈로그, 시험 설정 struct — 끝(75f58b9d6·d6b2b0b0c) | EditorTests(카탈로그), Foundation(`Config_GetSettingsTypes*`) |
 | ST5g3b | 대리 객체·설정 문서·형식 등록부·층별 쓰기·되돌리기 hook·바깥 변경·세션 | EditorTests(31.5 설정 문서 항목) |
 | ST5g3c | `PanelContext` settings·modules, 셸 프레임 Sync, Strata hot reload | EditorTests(셸 Sync), Strata 빌드 |
 | ST5g4 | 패널 둘·Edit 메뉴·절 머리·재시작 알림, `InspectorUserSettings`를 Editor 설정으로(STD137), self-test·캡처 | self-test, snapshot |
@@ -189,3 +198,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 2 | 2026-12-11 | ST5g1 구현 기록: Config `ClearPath`(대체 입력은 큐 항목이 소유하고 Sync 끝에 입력 목록으로 옮김, 다시 쓸 수 없는 입력은 Error 진단 뒤 그대로)·`GetSettingsTypes`, Core `Json5SetMember`·`Json5RemoveMember`(작은 span 스캐너, 결과 다시 읽기 검사) |
 | 3 | 2026-12-11 | ST5g2 구현 기록: InstancedStruct FlattenStruct(같은 형으로 찬 경우만 행, 지을 때 모양 기록 `InspectorFlatShape`로 바깥 형 바뀜 감지), `InspectorDefaultsProvider`(`Differs`·`Reset`, `InspectorViewArgs::defaults`), MetaCompiler RMC3408 범위 확장 |
 | 4 | 2026-12-11 | ST5g3 조사: 형식 등록부 사실(부분 기록 decode가 Registry 등록부를 쓴다), STD138(설정 전용 형식 등록부·config Name pool)·STD139(PanelContext settings·modules, 설정 세션), Core 빈 곳 보강 목록, 세부 9, ST5g3을 a·b·c로 나눔 |
+| 5 | 2026-12-11 | ST5g3a 구현 기록(SettingsTypeInfo::schema·ProjectDirectory·UserConfigDirectory export, TypeDisplayName 공용화, 모듈 뼈대·카탈로그), ST5g3b 세부 10(쓰기 시점·Flush·바깥 변경·실패 처리), InstancedStruct::Data |
