@@ -300,7 +300,9 @@ Result<void> PrefabCarry::Prepare(PrefabOverrideSet& out) noexcept {
             continue;
         }
 
-        if (needed[index] == 0) {
+        // 빼는 층 안 주소는 넣지 않는다(0 — 사용자가 지운 대상, 16.18절). 넣으면 경로 머리가
+        // 더는 없는 NestedInstance라 집합 검증이 실패한다.
+        if (needed[index] == 0 || UnderRemovedLayer(old.addresses[index])) {
             continue;
         }
 
@@ -350,6 +352,20 @@ Result<uint32> PrefabCarry::FindArchetypeNode(const PrefabNodeAddress& address) 
 
     return found.Error() == ErrorCode::NotFound ? Result<uint32>::Success(0)
                                                 : Result<uint32>::Failure(found.Error());
+}
+
+bool PrefabCarry::UnderRemovedLayer(const PrefabNodeAddress& address) const noexcept {
+    if (address.instancePath.IsEmpty()) {
+        return false;
+    }
+
+    for (const Guid& layer : carried_.removedLayers) {
+        if (address.instancePath[0] == layer) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 uint32 PrefabCarry::MapNumber(uint32 old) const noexcept {
