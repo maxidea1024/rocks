@@ -1,6 +1,6 @@
 # 계층 태그 사전(TagDictionary)
 
-기준일: 2026-12-11 · 개정 2 · 상태: TD1 구현(11절), TD2–TD4 설계
+기준일: 2026-12-11 · 개정 3 · 상태: TD1·TD2a 구현(11절), TD2b–TD4 설계
 
 게임 규칙용 계층 태그다(UE GameplayTags 대응). `Character.Enemy.Boss`가 `Character.Enemy`와 `Character`의 하위 태그인지 조회하고, 태그 집합으로 상태·분류를 판정한다. [엔진 구현 계획](EngineImplementationPlan.ko.md) 20.1절(`TagId`·`TagSet`·`TagQuery`, 표시 이름과 안정 TagGuid 분리)과 [엔진 런타임](EngineRuntime/31-Tags.ko.md) 31장("계층 사전은 따로")이 남긴 항목이고, Sparks `Tag`·`TagSet`([SparksLanguage](SparksLanguage/03-Grammar/03.05-ValidatedLiterals.ko.md) 3.5절 — ScriptRuntime 17장 EI5a)의 엔진 쪽이다.
 
@@ -20,11 +20,12 @@ UE 근거(UE 5.8.4 release, commit f45729c0b6f0, 경로 약어 `GT/` = `Engine/S
 | 단계 | 내용 | 시험 |
 |---|---|---|
 | TD1 | 모듈 `Tags`: 원천(JSON5 글자·C++ 선언) → 사전 빌드, `TagId`·`TagIdSet`, 조회·부모 판정·redirect | 이름 규칙·계층·id 유도·충돌·redirect·결정적 번호·집합 연산 양성·음성 |
-| TD2 | 저장 값 `Tag`·`TagSet`(리플렉션 struct)과 변환, Engine 소유(`Engine::Tags()`)·World 빌려주기·설정 폴더 읽기 | 그래프 왕복, 모르는 id 경고, Engine 수명 |
+| TD2a | 저장 값 `Tag`·`TagSet`(리플렉션 struct)과 변환(Tags 모듈 안) | 변환·모르는 id·이름 바꿈 뒤 옛 id·스키마 모양·할당 실패 |
+| TD2b | Engine 소유(`Engine::Tags()`)·World 빌려주기·설정 폴더 읽기 | 그래프 왕복(World 시험 fixture의 TagSet 필드), Engine 수명·빌드 오류 초기화 실패 |
 | TD3 | `TagQuery`(UE `FGameplayTagQuery` 대응 — 식 트리) | 식마다 양성·음성 |
 | TD4 | 편집기·도구(고르기·사전 편집·restricted·분류), 사전 내보내기, 네트워크 색인 | 각 단계 |
 
-EI5a(Sparks `Tag`·`TagSet`)는 TD1·TD2 뒤에 한다. TD3은 SL에 질의 API가 없으므로 EI5a와 무관하다.
+EI5a(Sparks `Tag`·`TagSet`)는 TD1·TD2 뒤에 한다. 그래프 왕복 시험은 TagSet 필드를 가진 리플렉션 클래스가 있어야 하므로 World가 Tags에 기대는 TD2b에서 World 시험 fixture로 한다. TD3은 SL에 질의 API가 없으므로 EI5a와 무관하다.
 
 ## 3. 이름·id(TD1)
 
@@ -66,9 +67,9 @@ EI5a(Sparks `Tag`·`TagSet`)는 TD1·TD2 뒤에 한다. TD3은 SL에 질의 API�
 
 ## 6. 저장 값(TD2)
 
-- `Tag`(ROCKS_STRUCT, 필드 `id: Guid` 하나 — 빈 Guid는 없음)와 `TagSet`(ROCKS_STRUCT, 필드 `tags: Array<Tag>`)이다. 리플렉션 struct라 그래프·패키지 저장·복사·편집이 기존 경로 그대로다(Rocks 리플렉션에는 사용자 정의 직렬화가 없다 — 실행 번호를 저장하지 않는 까닭).
-- 변환: `Resolve(const TagDictionary&, const Tag&) → TagId`(모르는 id는 0 — 호출자가 경고), `ToTagIdSet(dictionary, TagSet, allocator)`(모르는 id는 건너뛰고 수를 돌려준다 — 데이터는 지우지 않는다: UE도 5.5부터 읽기 때 모르는 태그를 지우지 않는다 `ClearInvalidTags` deprecated), 반대 `FromTagId`·`FromTagIdSet`.
-- 게임 코드는 실행 값(`TagId`·`TagIdSet`)으로 판정하고 저장 값은 적재·저장 경계에서만 바꾼다. 필드에서 바로 판정하는 도우미(`Has(dictionary, tagSet, tag)`)는 id 조회가 원소마다 들어 느리다는 주석과 함께 둔다(편집기·도구용).
+- `Tag`(ROCKS_STRUCT(Atomic), 필드 `id: Guid` 하나 — 빈 Guid는 없음)와 `TagSet`(ROCKS_STRUCT, 필드 `tags: Array<Tag>`)이다(`Tags/Tag.h`, 안정 ID `Tags.rocksids.json`). 리플렉션 struct라 그래프·패키지 저장·복사·편집이 기존 경로 그대로다(Rocks 리플렉션에는 사용자 정의 직렬화가 없다 — 실행 번호를 저장하지 않는 까닭).
+- 변환(`Tags/TagValues.h`): `Resolve(const TagDictionary&, const Tag&) → TagId`(모르는 id는 0 — 호출자가 경고), `TryToTagIdSet(dictionary, const TagSet&, TagIdSet& out) → Result<uint32>`(out을 비우고 채운다, 모르는 id는 건너뛰고 수를 돌려준다 — 데이터는 지우지 않는다: UE도 5.5부터 읽기 때 모르는 태그를 지우지 않는다 `ClearInvalidTags` deprecated), 반대 `FromTagId`·`TryFromTagIdSet(set, TagSet& out)`(번호 순).
+- 게임 코드는 실행 값(`TagId`·`TagIdSet`)으로 판정하고 저장 값은 적재·저장 경계에서만 바꾼다. 필드에서 바로 판정하는 도우미(`HasTag(dictionary, tagSet, tag)` — 부모 포함)는 id 조회가 원소마다 들어 느리다는 주석과 함께 둔다(편집기·도구용).
 
 ## 7. Engine 소유(TD2)
 
@@ -96,6 +97,7 @@ UE `FGameplayTagQuery`와 같은 식 트리(`AnyTagsMatch`·`AllTagsMatch`·`NoT
 ## 10. 개정 기록
 
 - 개정 1(2026-12-11): 첫 설계(TD1–TD4, UE 5.8 GameplayTags 대조).
+- 개정 3(2026-12-11): TD2를 TD2a(저장 값·변환)·TD2b(Engine·World)로 나누고 TD2a 구현(11.2절).
 - 개정 2(2026-12-11): TD1 구현(11절). 같은 이름 선언의 id 합치기 규칙(적은 id 우선), redirect 옛 이름이 태그면 오류, API 이름(`Try*`·`BindNativeTags`·`ROCKS_DECLARE_TAG(api, variable)`)을 확정했다.
 
 ## 11. 구현 기록
@@ -107,3 +109,8 @@ UE `FGameplayTagQuery`와 같은 식 트리(`AnyTagsMatch`·`AllTagsMatch`·`NoT
 - 내용 해시: `"rocks.tagdictionary.1\0"` 뒤에 node 수, node마다 이름(길이 앞붙임)·id·명시 여부, redirect 수, redirect마다 옛 이름·대상 번호를 ContentHasher에 넣는다.
 - C++ 선언 목록: process 전역 이중 연결 목록(함수 안 정적 객체 + mutex). 결합 상태에서 새로 등록되면 오류 로그(0 유지), 결합 때 사전에 없으면 오류 로그와 그 수를 돌려준다.
 - 시험(`Tags/Tests`, 13개): `Tags_NameRules`(허용 글자·빈 마디·길이 256/257·깊이 16/17), `Tags_DerivedGuidGolden`(유도 id golden 둘), `Tags_BuildHierarchyAndNumbering`(번호 순·자동 부모·Matches 양성·음성 — `CharacterX`·`Character0` 접두 함정, comment, Describe), `Tags_ExplicitIdsMergeAcrossSources`(36·32자 id, id 없는 선언·C++ 선언 합치기, 빈 원천), `Tags_SourceErrorsAreCollected`(오류 14개 한 번에·위치, JSON 문법·모양 오류, C++ 이름 오류), `Tags_ConflictsFailTheBuild`(id 충돌 둘·자동 부모 유도 id 충돌·대소문자), `Tags_Redirects`(사슬·합치기·대상 없음·순환·옛 이름이 태그·다른 대상), `Tags_DeterministicAcrossSourceOrder`(원천 순서와 무관한 번호·id·해시, 내용이 바뀌면 해시가 바뀜), `Tags_BuildAllocationFailures`(할당 실패 위치마다 OutOfMemory·out 불변), `Tags_SetAddHasRemove`·`Tags_SetAnyAll`·`Tags_SetAllocationFailureLeavesSetUnchanged`(집합), `Tags_NativeTagsBind`(등록·결합·늦은 등록·없는 선언 수·해제).
+
+### 11.2 TD2a(저장 값)
+
+- `Tags/Tag.h`(`Tag` Atomic·`TagSet`, 필드 Category `Tag`·`Tags` — 엔진 모듈 노출 필드 규칙 RMC3403), `Tags/TagValues.h`·`TagValues.cpp`(변환 다섯). Build: Public에 ObjectRuntime을 더했다.
+- 시험(`TagValuesTests.cpp`, 4개): `Tags_ValuesResolveAndConvert`(모르는 id·빈 값 수, 중복 합침, 저장 값 보존, HasTag, 번호 순 쓰기), `Tags_ValuesSurviveRenameWithOldId`(옛 이름의 유도 id를 새 항목에 적으면 저장 값이 새 이름 태그로 풀린다), `Tags_ValuesAllocationFailure`, `Tags_ReflectionSchemaShape`(필드 하나씩·Atomic·모듈 등록).

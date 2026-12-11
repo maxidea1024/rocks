@@ -157,13 +157,15 @@ TEST(Tags_SetAllocationFailureLeavesSetUnchanged) {
     SystemAllocator system;
     SetFixture fixture(system);
     bool succeeded = false;
+    uint32 failures = 0;
     for (uint64 attempt = 1; attempt < 64 && !succeeded; ++attempt) {
         test::NFailAllocator failing(system);
         TagIdSet set(fixture.dictionary, failing);
         REQUIRE(set.TryAdd(fixture.f));
-        failing.FailOnAttempt(attempt + failing.Attempts());
+        failing.FailOnAttempt(attempt);
         const auto added = set.TryAdd(fixture.abc);
         if (!added) {
+            ++failures;
             CHECK(added.Error() == ErrorCode::OutOfMemory);
             const TagId unchanged[] = {fixture.f};
             CHECK(SameTags(set.Tags(), Span<const TagId>(unchanged)));
@@ -176,6 +178,7 @@ TEST(Tags_SetAllocationFailureLeavesSetUnchanged) {
     }
 
     CHECK(succeeded);
+    CHECK(failures >= 1);
 }
 
 } // namespace tag_id_set_tests_file

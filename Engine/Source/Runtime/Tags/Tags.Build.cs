@@ -11,7 +11,8 @@ public sealed class Tags : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["Core"];
+    // ObjectRuntime: the persisted Tag/TagSet reflection structs (Tags.rocksids.json).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime"];
 
     // ContentHashing derives stable tag ids and the dictionary content hash; not seen by the public headers.
     protected override string[] PrivateDependencies => ["ContentHashing"];
