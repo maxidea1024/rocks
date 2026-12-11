@@ -372,7 +372,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 행 정보 `ReferenceViewerRow`: 마디 종류, 에셋 id, 색인 항목(없으면 null), 이음 종류 bit, More 남은 수.
    - 오류: 할당 실패는 그 오류이고 모델은 비운다(반쯤 만든 트리를 보이지 않는다).
 4. **ST8d6b — 패널과 열기**:
-   - 패널 `ReferenceViewerPanel`(id "ReferenceViewer", 표시 이름 "Reference Viewer", AssetBrowser 모듈 등록, 처음엔 닫힘 — 열면 독 영역 기본 자리)이다.
+   - 패널 `ReferenceViewerPanel`(id "ReferenceViewer", 표시 이름 "Reference Viewer", AssetBrowser 모듈 등록, 처음엔 닫힘 — UE 기본 배치에 자리가 없어 열면 새 창 1000×600, 20.12절 STD167)이다.
      - 윗줄: 뿌리 이름(여럿이면 "{Count} assets"), 오른쪽에 "Filters" 메뉴 콤보(`ui::ComboButton` — 체크 항목 "Show Hard References"·"Show Soft References"·"Show Editor Only References"·"Show Build References"·"Show Import Owner References").
      - 본문: 왼쪽 "Referencers"·오른쪽 "Dependencies" 머리글 + `ui::TreeView`, 가운데 나눔(UE 그래프의 왼쪽 참조자·오른쪽 의존 배치와 같은 방향).
      - 행: [아이콘(종류 등록부 아이콘·색) | 이름 | 이음 종류 글("Hard"·"Soft"·"Editor Only"·"Build"·"Import Owner" — 여럿이면 ", ")]. Missing 행은 경고색 "Missing: {Id}", More 행은 흐린 "{Count} more"다. 뿌리 행은 종류 글 없음.

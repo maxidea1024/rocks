@@ -1,6 +1,6 @@
 ## 33. 창 호스트(UiWindowHost — 19장 후속)
 
-- 상태: 개정 10(2026-12-10 — 소멸 중인 창은 창 목록에 없음 33.18절 3, Rocks Strata ST5f6). 개정 9(2026-12-10 — 창 목록 33.18절, Rocks Strata ST5f5). 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
+- 상태: 개정 11(2026-12-12 — 독 영역 닫힌 자리·새 창 열기 33.19절, Rocks Strata 20.12절 L4). 개정 10(2026-12-10 — 소멸 중인 창은 창 목록에 없음 33.18절 3, Rocks Strata ST5f6). 개정 9(2026-12-10 — 창 목록 33.18절, Rocks Strata ST5f5). 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
 - 목표: `ui::Application`을 PlatformWindow 창에 붙이는 일(입력 전달, 텍스트 입력·커서·화면 색·링크·클립보드 서비스, 창 영역 지도, DPI, 여러 창 프레임 루프, UI 렌더 제출)을 한 모듈로 모은다. 지금 이 일은 UiDemo 데모 코드(`Demo*`·`DockWindows`)에만 있다(19장 "서비스 구현은 창 호스트가 한다 — UiDemo `DemoTextInput`"). Strata·Rocks Lens·게임(채팅 입력·IME)이 같은 것을 쓰므로 복사하지 않고 모듈로 뺀다.
 - 범위 밖: 게임 viewport 쪽 화면 layer(UiWorld), Widget 층 화면 스택(UiScreens), 장면 렌더(Strata EditorViewport — RocksStrata ST9b), 접근성 브리지(Element `AccessibleNode`·`AccessibleState` → OS UIA·NSAccessibility — PW8, 창 호스트 후속 단계), 창을 넘는 일반 끌어 놓기(33.5절 확장 지점).
 
@@ -179,3 +179,21 @@ Rocks Strata Element Tree(RocksStrata 28장 STD105 — ST5f5)가 셸 창 하나�
 1. **`Result<void> UiWindowSet::CollectWindows(Array<UiWindow*>& out)`**: out을 비우고 집합의 창을 넣는다 — 주 창 먼저, 나머지는 집합 slot 순서(떠 있는 독 창·모달 창 포함, 닫기를 기다리는 창도 빠지기 전까지 든다). 포인터는 다음 창 빼기(Step의 미룬 Remove·`Remove`)까지만 유효하다 — 더 오래 쥐려면 다음에 다시 모은 목록과 주소로만 비교한다. 오류: 할당 실패(out은 그때까지 넣은 창). UE `FSlateApplication::GetTopLevelWindows`.
 2. **시험**: 모달 시험(가짜 창)에서 주 창과 모달 창이 주 창 먼저 들고, 모달을 닫은 Step 뒤에는 주 창만 남는다.
 3. **소멸 중인 창은 목록에 없다(개정 10, ST5f6).** 창 빼기(`RemoveAt` — `Remove`·미룬 Remove·집합 소멸)는 창을 slot에서 먼저 꺼내(slot 비움) 그 뒤에 부순다. 그래서 창 소멸 중(그 창 내용 Element 소멸자 — 예: Element Tree 본체가 강조를 지울 때) `CollectWindows`·`Primary`는 그 창을 내지 않는다(전에는 slot 안에서 부숴 소멸 중인 창이 목록에 들었다). 시험: 모달 창 내용 Element 소멸자가 `CollectWindows`를 불러 그 모달이 없고 주 창만 있음을 본다(모달을 닫은 Step).
+
+### 33.19 닫힌 자리와 새 창 열기(개정 11)
+
+Rocks Strata 20.12절(STD167–STD169)의 UE `FTabManager::InvokeTab` 규칙(열린 탭 앞으로 → 닫힌 자리 되살림 → 새 창)을 독 영역과 독 창 제어가 받친다.
+
+1. **`DockManager` 닫힌 자리**(UE `ETabState::ClosedTab`): 탭마다 자리 하나(기준 탭 id·side·몫)를 기억한다.
+   - `CloseTab`이 기록한다: 같은 묶음에 남은 탭이 있으면 그 묶음의 선택 탭과 Center. 묶음이 비면 형제 가지의 첫 묶음 선택 탭과, 부모 분할 방향·순서로 정한 side(가로 분할 첫째 Left·둘째 Right, 세로 Top·Bottom)와 몫(첫째면 부모 비율, 둘째면 1 − 비율, 0.05–0.95로 자름). 루트 혼자였으면 앞 기억을 둔다.
+   - `Result<void> SetClosedPlace(StringView id, StringView relativeTo, DockSide side, float share)`: 기본 배치 선언이다(기준 탭은 아직 등록되지 않아도 된다). 오류: 모르는 id NotFound, 빈 relativeTo·자기 자신·side 범위 밖·몫이 0.05–0.95 밖 InvalidArgument.
+   - `bool CanRestoreTab(StringView id) const`: 닫힌 탭에 자리가 있고, 같은 자리(기준·side)를 가진 다른 탭이 열려 있거나 기준 탭이 열려 있으면 참이다.
+   - `OpenTab`: 닫힌 탭이면 (1) 같은 자리를 가진 열린 탭의 묶음에 Center로, (2) 아니면 기준 탭 묶음 옆 side(몫)에, (3) 둘 다 없으면 예전처럼 첫 묶음에 연다.
+   - `TransferTabTo`(다른 영역으로 옮김)는 그 탭의 자리를 지운다(다른 트리의 자리라 뜻이 없다). 배치 저장·복원은 자리를 싣지 않는다.
+2. **`DockWindowController` 창 일**(UE 새 창 `GetAreaForTabId`·`DrawAttention` 대신 앞으로):
+   - `Result<void> OpenTabInNewWindow(UiWindow& owner, StringView id, Vec2 size)`: owner 창 영역에 등록된 닫힌 탭을 새 떠 있는 창에 연다. size는 독 영역 내용의 논리 크기다(창은 테두리·제목 막대만큼 크다 — `FloatTab`과 같은 셈). 창은 owner 창 가운데 점이 놓인 모니터 작업 영역(`WorkAreaAt`) 가운데에 뜨고, 작업 영역보다 크면 그 축을 줄인다. 오류: owner가 붙지 않음·탭 모름 NotFound, 이미 열림 AlreadyExists, 크기가 0 이하·유한하지 않음 InvalidArgument, 창 만들기 오류.
+   - 떠 있는 창(`FloatTab`·`OpenTabInNewWindow`)은 집합 주 창을 OS owner로 둔다(UE Nomad 탭 창은 루트 창 native child — 주 창 위에 있고 작업 표시줄 단추가 없다). 주 창이 없으면 owner 없이 연다.
+   - `Result<bool> RevealTab(StringView id)`: 붙은 영역 중 그 탭이 열린 곳에서 탭을 앞으로 하고 그 창을 앞으로(`ShowAndActivate`) 낸다. 열린 곳이 없으면 거짓이다.
+   - `bool IsTabOpen(StringView id) const`, `Result<bool> CloseTab(StringView id)`: 붙은 영역 어디든 열린 탭을 보고 닫는다(닫을 것이 없으면 거짓 — 창이 비면 다음 Step에 닫힌다).
+   - `Run` 끝(`OnWindowClosing(closeRequested = false)`)에도 떠 있는 창 탭을 닫은 뒤 주 창 영역으로 돌린다(전에는 열린 채 첫 묶음에 붙었다 — 종료 저장 배치에 떠 있던 패널이 주 창에 붙어 들어갔다).
+3. **시험**: EngineTests `ToolElements_DockClosedPlace*`(Rocks Strata 20.12절 6).
