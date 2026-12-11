@@ -566,14 +566,19 @@ private:
         uint32 cubes = 0;
         bool created = false;
         bool copyPending = false;
+        // 새 배열의 복사하지 않는 slot(옛 cube 수부터 끝까지 — 키운 여유 포함)을 아직 지우지
+        // 않았는가다. 셰이딩은 배열 전체를 읽으므로 이번 프레임에 찍지 않는 slot도 만들어져 있어야
+        // 한다.
+        bool clearPending = false;
         // 이번 그래프의 pass가 새 배열에 썼는가(쓴 배열만 export한다)다.
         bool written = false;
     };
     Result<void> PrepareReflectionCaptureArray(RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers,
                                                ReflectionArrayFrame& out) noexcept;
-    // 배열을 키웠으면 옛 층을 새 배열로 한 번 복사한다(30.3절 RS7b2 — 이번 프레임 첫 capture 쓰기
-    // 전에).
+    // 배열을 키웠으면 옛 층을 새 배열로 한 번 복사하고, 새 배열의 나머지 slot을 검고 투명하게(0)
+    // 지운다(30.3절 RS7b2 — 이번 프레임 첫 capture 쓰기 전에. 키운 여유 slot은 찍을 capture가
+    // 없어도 셰이딩이 배열 전체를 읽는다).
     Result<void> CopyReflectionCaptureArray(RenderGraph& graph, PipelineCache& cache,
                                             const SharedConstantBindings& bindings,
                                             ReflectionArrayFrame& array) noexcept;
