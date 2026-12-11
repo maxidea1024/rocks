@@ -158,7 +158,8 @@ public:
                                               uint32 tilePoolSize) noexcept;
 
     // data 원점을 navMesh 원점으로 옮길 수 있는지 본다(5.5절 재배치): tile 폭이 같고, X·Y 차이가
-    // tile 폭의 정수배, Z 차이가 cell 높이의 정수배다. 실패(로그 없음 — 부른 쪽이 레벨을 밝혀
+    // tile 폭의 정수배, Z 차이가 cell 높이의 정수배이고, 각 축 차이가 원점 거리 한도(2^22 cm)의 두
+    // 배 안이다(그 밖이면 옮긴 tile이 어차피 한도를 넘는다). 실패(로그 없음 — 부른 쪽이 레벨을 밝혀
     // 알린다): NotReady(빈 navmesh), InvalidArgument.
     static Result<void> CheckLevelOrigin(const NavMesh& navMesh,
                                          const NavLevelAgent& data) noexcept;
@@ -166,7 +167,8 @@ public:
     // data.tiles[index]를 navMesh 원점으로 옮긴 tile 사본으로 만든다(5.5절 — Recast 이동량
     // (on.x − od.x, od.z − on.z, on.y − od.y), tile 좌표 이동량 X·Y 차이 / tile 폭. header
     // 경계·정점· detail 정점·off-mesh 끝점을 옮기고 BV tree는 그대로). 결과는 navMesh의 빌드 번호를
-    // 쥐어 CommitTiles로 붙는다. 실패(로그 없음): NotReady, InvalidArgument(CheckLevelOrigin 실패,
+    // 쥐어 CommitTiles로 붙는다. 데이터 높이 범위는 원점 기준이라, 붙이는 쪽은 od.z − on.z를 더해
+    // SetLevelBounds에 넘긴다. 실패(로그 없음): NotReady, InvalidArgument(CheckLevelOrigin 실패,
     // 옮긴 tile이 원점의 float 정밀도 한도 밖, 범위 밖 index), OutOfMemory.
     static Result<NavTileData> LevelTile(const NavMesh& navMesh, const NavLevelAgent& data,
                                          usize index) noexcept;
@@ -182,10 +184,12 @@ public:
     // 한도 넘음), OutOfMemory.
     static Result<void> ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSize) noexcept;
 
-    // 데이터만 있는 navmesh의 경계와 높이 범위(원점 기준 cm)를 바꾼다(5.5절 — 붙은 레벨 상자의 합).
-    // 경계는 비어도 된다. 실패(navMesh는 그대로): NotReady, InvalidArgument(빈·비유한 상자,
-    // 비유한·뒤집힌 높이 — Warning), CapacityExceeded(상자가 원점의 float 정밀도 한도 밖, 높이
-    // 범위가 span 한도를 넘음 — 로그 없음), OutOfMemory.
+    // 데이터만 있는 navmesh의 경계와 높이 범위(원점 기준 cm)를 바꾼다(5.5절 — 붙은 레벨 상자의 합,
+    // 재배치한 데이터의 높이는 od.z − on.z만큼 옮긴 값). 경계는 비어도 된다. 빌드 계획이 바뀌지만
+    // 빌드 번호는 그대로이므로, tile 빌드 문맥(CaptureTileContext)을 쥔 쪽은 다시 잡는다.
+    // 실패(navMesh는 그대로): NotReady, InvalidArgument(빈·비유한 상자, 비유한·뒤집힌 높이 —
+    // Warning), CapacityExceeded(상자가 원점의 float 정밀도 한도 밖, 높이 범위가 span 한도를 넘음 —
+    // 로그 없음), OutOfMemory.
     static Result<void> SetLevelBounds(NavMesh& navMesh, Span<const Box<double>> bounds,
                                        float minHeight, float maxHeight) noexcept;
 };

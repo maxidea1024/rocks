@@ -62,7 +62,7 @@ byte는 little endian이다. 쓰고 여는 함수는 Navigation 공개 헤더 `N
 | — origin | double × 3 | 데이터를 만든 navmesh의 원점(cm, World 축) |
 | — tileWidth | float | tile 폭(cm). 지문이 같으면 같으므로 손상 검사에 쓴다 |
 | — minHeight·maxHeight | float × 2 | 만든 navmesh 빌드 계획의 높이 범위(원점 기준). 데이터만 있는 navmesh의 계획과 NV5d 다시 짓기가 쓴다 |
-| — boxCount | uint32 | ≤ `NavMaxBoundsVolumes` |
+| — boxCount | uint32 | ≤ `NavMaxLevelBoxes`(65536). 같은 상자는 쓰기가 하나로 줄인다 |
 | — box마다 | double × 6 | 그 레벨 경계 volume의 상자(min·max, World cm). tile 고르기(ND16)와 데이터만 있는 navmesh의 경계가 쓴다 |
 | — tileCount | uint32 | ≤ `NavMaxTiles` |
 | — tile마다 | | x·y·layer(int32 × 3), byteCount(uint32 ≤ `NavMaxTileBytes`), Detour tile 데이터. link 영역과 `firstLink`는 0으로 둔다(`AppendTileBytes`와 같은 정규형) |
@@ -71,47 +71,46 @@ byte는 little endian이다. 쓰고 여는 함수는 Navigation 공개 헤더 `N
 - **읽기 검사**: 크기 계산은 모두 uint64로 한다. 다음 가운데 하나라도 틀리면 `CorruptData`다. Detour `addTile`에 넘기기 전에 모두 본다. upstream `addTile`은 magic·판·자리 중복만 보고, 질의는 내부 색인을 검사 없이 따라가기 때문이다.
   - 형식 전체:
     - 길이 넘침과 남는 byte.
-    - 정렬 어긋남, 같은 좌표가 둘.
-    - 비유한 double·float, 음수가 아닌 tile 폭, min > max인 상자.
+    - 정렬 어긋남, 같은 좌표·같은 상자·같은 agent 이름이 둘.
+    - 비유한 double·float, 양수가 아닌 tile 폭, min > max인 상자.
   - tile header:
     - magic·판이 맞는지, x·y·layer가 칸의 값과 같은지.
     - count 칸이 모두 0 이상인지.
+    - `polyCount`·`maxLinkCount`가 1 이상인지(`addTile`은 `links[maxLinkCount − 1]`에 쓴다 — upstream `dtCreateNavMeshData`는 빈 tile을 만들지 않는다), `polyCount ≤ 2^DT_POLY_BITS`인지.
+    - `offMeshConCount == 0`인지. Rocks 빌드는 off-mesh 연결을 만들지 않는다. 또 Detour가 붙은 이웃에 맞춰 off-mesh 정점을 고치므로 내보낸 byte가 결정적이지 않다. NavLink 단계에서 다시 정한다.
     - header로 다시 계산한 data 크기가 byteCount와 같은지.
-    - bmin·bmax·`bvQuantFactor`가 유한하고 bmin ≤ bmax인지.
-    - `offMeshBase + offMeshConCount == polyCount`인지.
-    - `detailMeshCount == offMeshBase`인지(off-mesh poly는 detail이 없다).
+    - bmin·bmax가 유한하고 bmin ≤ bmax인지. `bvQuantFactor`가 유한한 양수이고 축마다 (bmax − bmin) × `bvQuantFactor` ≤ 65535인지(질의가 unsigned short로 바꾼다).
+    - `offMeshBase == polyCount`, `detailMeshCount == offMeshBase`인지.
     - `bvNodeCount`가 0이거나 `offMeshBase × 2` 이하인지.
   - 다각형:
-    - `vertCount`가 3–`DT_VERTS_PER_POLYGON`(off-mesh poly는 2)인지.
-    - 정점 색인이 < `vertCount`(header)인지.
-    - 종류가 off-mesh 구간과 맞는지.
+    - 종류가 지면이고 `vertCount`가 3–`DT_VERTS_PER_POLYGON`인지.
+    - 정점 색인이 < `vertCount`(header)인지, 이웃한 두 정점이 같지 않은지(퇴화 변은 바깥 변 portal 계산이 0으로 나눈다).
     - `neis` 값이 다음 셋 가운데 하나인지:
       - 0
-      - 내부 이웃이면 1–`polyCount`
+      - 내부 이웃이면 1–`offMeshBase`(지면 다각형)
       - `DT_EXT_LINK`면 방향 0–7 또는 `0xff`
-  - 정점: 정점·detail 정점·off-mesh 끝점 float가 유한한지.
+  - 정점: 정점·detail 정점 float가 유한한지.
   - detail:
     - `vertBase + vertCount ≤ detailVertCount`, `triBase + triCount ≤ detailTriCount`인지.
     - 삼각형 색인이 (poly vertCount + detail vertCount) 미만인지.
   - BV 노드:
     - leaf의 poly 색인이 < `offMeshBase`인지.
-    - escape 색인(음수 i)이 노드 끝을 넘지 않고 0이 아닌지.
-  - off-mesh connection:
-    - poly 색인이 off-mesh 구간 안인지.
-    - 반경이 유한하고 0 이상인지.
+    - escape 색인(음수 i)이 노드 끝을 넘지 않는지.
+  - agent: tileCount ≤ `NavMaxTiles`.
 - **상한**: 한 레벨의 데이터는 `NavMaxLevelDataBytes`(1 GiB — `MaxLevelBodyBytes`와 같은 값) 안이어야 한다. 넘으면 쓰기는 `CapacityExceeded`, 읽기는 `CorruptData`다.
 
-공개 함수(Navigation):
+공개 함수(Navigation — 5.11절 NV5a1):
 
 ```cpp
-// navmesh에서 boxes(레벨 경계 volume 상자)의 빌드 tile 범위에 드는 tile을 agent 하나의 항목으로 out에 더한다.
-Result<void> AppendLevelNavigationAgent(const NavMesh& navMesh, StringView agentName,
-                                         Span<const Box<double>> boxes, NavLevelDataWriter& out) noexcept;
+// navmesh에서 boxes(레벨 경계 volume 상자)의 빌드 tile 범위에 드는 tile을 agent 하나의 항목으로 더한다.
+Result<void> NavLevelDataWriter::AddAgent(const NavMesh& navMesh, StringView agentName,
+                                          Span<const Box<double>> boxes, NamePool* names) noexcept;
+Result<Array<uint8>> NavLevelDataWriter::Finish() noexcept;
 // byte를 검사하고 agent별 보기로 연다(복사하지 않는다 — byte가 살아 있는 동안만 쓴다).
-Result<NavLevelDataView> OpenLevelNavigationData(Span<const uint8> bytes) noexcept;
-// 빌드 지문(ND17).
-ContentHash NavBuildFingerprint(const NavAgentSettings&, const NavMeshGenerationSettings&,
-                                const NavAreaTable&) noexcept;
+static Result<NavLevelData> NavLevelData::Open(Span<const uint8> bytes) noexcept;
+// 빌드 지문(ND17 — names 필수).
+Result<ContentHash> NavBuildFingerprint(const NavAgentSettings&, const NavMeshGenerationSettings&,
+                                        const NavAreaTable&, NamePool* names) noexcept;
 ```
 
 ## 5.4 World 접점
@@ -288,3 +287,12 @@ World는 형식을 모르고 byte만 넘긴다.
     - 손상: 작은 데이터의 모든 byte 변이에서 연 데이터는 붙이고 질의해도 안전하다. 판 셋은 `Unsupported`, 짧은·남는 byte, 다각형 정점 색인, 음수 count.
     - 재배치: 세 축 모두 원점이 달라도 경로가 0.5 cm 안이고, 정수배가 아니면 거부한다.
     - tile 떼기와 되돌리기, 자리 키우기(빌드 번호 그대로·판 + 1).
+- NV5a1 리뷰 반영(개정 38):
+  - 읽기 검사를 넓혔다(5.3절): 빈 tile(`polyCount`·`maxLinkCount` 0), `polyCount` 상한, off-mesh 연결 거부, `bvQuantFactor` 양수·양자화 범위, 퇴화 변, 안쪽 이웃은 지면 다각형만, tileCount 상한, 같은 agent 이름.
+  - 쓰기는 같은 상자를 하나로 줄인다(복제한 경계 volume — 읽기는 엄격한 증가 순서). 원점 한도 밖 상자는 `CapacityExceeded`(Warning)다.
+  - 지문은 이름 pool이 필수이고(없으면 `InvalidArgument` — area 이름 바꿈을 놓친다), 빌드 고정 값(다각형 정점 수, detail 표본 간격·오차, 변 길이, 가장자리 여유, span 높이 상한)도 담는다. 고정 값은 비공개 `NavBuildLimits.h`에 모아 빌드와 지문이 같이 쓴다.
+  - `CheckLevelOrigin`은 축마다 원점 차이가 2 × 2²² cm를 넘으면 거부한다. `LevelTile`은 tile 번호를 int64로 옮긴 뒤 한도를 본다(int 넘침 없음, 로그 없음).
+  - `SetLevelBounds`는 빌드 계획을 바꾸고 빌드 번호는 그대로다. tile 빌드 문맥을 쥔 쪽은 다시 잡는다. 재배치한 데이터의 높이는 붙이는 쪽이 od.z − on.z만큼 옮긴다.
+  - 시험: 전 byte 변이가 함께 맞추지 못하는 칸을 골라 바꾼다(link 영역 없는 tile, `bvQuantFactor` 0·1e30, 방향 8 바깥 변, 다각형 수 + 1 이웃, 퇴화 변, detail 삼각형 색인, BV escape·leaf). 같은 상자 둘 왕복, 이름 pool 없는 지문, 아주 먼 원점도 본다.
+  - 할당 실패 주입(`ResizeTilePool` 중간·`TakeTile` 사본)은 두지 않았다. Detour 할당은 프로세스 힙 hook(`RecastRuntime`)이라 실패를 주입할 장치가 없다. 두 함수는 사본을 끝까지 만든 뒤에만 바꿔 끼운다(코드로 확인).
+  - 정점이 header 범위 안인지는 보지 않는다(밖 접근이 아니라 질의 품질 문제다).

@@ -619,7 +619,7 @@ internal static class ActionGraph
             // Android APK 실행 파일은 NativeActivity가 싣는 공유 라이브러리다(Docs/Design/AndroidPlatform.ko.md 3절).
             string executablePath = module.AndroidPackage is not null
                 ? Path.Combine(output, "bin", AndroidPackage.LibraryFileName(module.Name))
-                : Path.Combine(output, "bin", module.Name + (windows ? ".exe" : ""));
+                : Path.Combine(output, "bin", (module.ExecutableName ?? module.Name) + (windows ? ".exe" : ""));
             string finalPath = archive ? Path.Combine(output, "lib", module.Name + (windows ? ".lib" : ".a"))
                 : sharedLibrary ? Path.Combine(LinkTypes.SharedLibraryDirectory(output, module, request.Toolchain.Platform), sharedFile)
                 : executablePath;

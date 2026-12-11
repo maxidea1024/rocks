@@ -2,6 +2,7 @@
 #include <Navigation/NavLevelData.h>
 
 #include "NavBoundsTiles.h"
+#include "NavBuildLimits.h"
 #include "NavMeshState.h"
 #include "NavigationLog.h"
 
@@ -24,14 +25,14 @@ namespace {
 constexpr uint8 LevelDataMagic[4] = {'R', 'N', 'L', 'D'};
 // agent 이름 byte 상한이다(설정 이름은 짧다 — 손상 길이를 일찍 거른다).
 constexpr uint32 NavMaxAgentNameBytes = 1024;
-// off-mesh 다각형의 꼭짓점 수다(Detour 끝점 둘).
-constexpr int OffMeshPolyVerts = 2;
 // 바깥 변 neis의 방향 칸이다(DT_EXT_LINK 아래 byte).
 constexpr unsigned short ExtLinkDirectionMask = 0xff;
 // Detour 이웃 tile 방향 수다(0–7).
 constexpr unsigned short ExtLinkDirections = 8;
 // detail 삼각형 한 개의 byte 수다(꼭짓점 색인 셋 + flag).
 constexpr usize DetailTriBytes = 4;
+// BV 양자화 좌표 상한이다(Detour BV 노드는 unsigned short — queryPolygonsInTile이 변환한다).
+constexpr double BvQuantizedMax = 65535.0;
 
 // Detour 배치 표지(5.3절 layoutKey): 판단에 쓰는 크기·상수를 FNV-1a 32로 섞는다.
 constexpr uint32 MixLayout(uint32 hash, uint32 value) noexcept {
@@ -242,8 +243,8 @@ TileLayout LayoutOf(const dtMeshHeader& header) noexcept {
     return layout;
 }
 
-// 다각형 하나의 변 neis 값을 본다(5.3절).
-bool ValidNeighbour(unsigned short nei, int polyCount) noexcept {
+// 다각형 하나의 변 neis 값을 본다(5.3절 — 안쪽 이웃은 지면 다각형 번호 + 1).
+bool ValidNeighbour(unsigned short nei, int groundPolyCount) noexcept {
     if (nei == 0) {
         return true;
     }
@@ -253,7 +254,7 @@ bool ValidNeighbour(unsigned short nei, int polyCount) noexcept {
         return direction < ExtLinkDirections || direction == ExtLinkDirectionMask;
     }
 
-    return nei <= polyCount;
+    return nei <= groundPolyCount;
 }
 
 // Detour tile 데이터 하나를 검사한다(5.3절 — addTile·질의가 따라갈 색인을 모두 본다).
@@ -276,21 +277,35 @@ bool ValidTile(Span<const uint8> bytes, NavTileCoord coord) noexcept {
         return false;
     }
 
-    if (!FiniteFloats(header.bmin, 3) || !FiniteFloats(header.bmax, 3) ||
-        !Finite(header.bvQuantFactor) || !Finite(header.walkableHeight) ||
-        !Finite(header.walkableRadius) || !Finite(header.walkableClimb)) {
+    // 다각형·link가 하나 이상이다(addTile은 links[maxLinkCount − 1]에 쓴다 — upstream
+    // dtCreateNavMeshData는 빈 tile을 만들지 않는다). poly 번호가 poly ref bit에 든다. off-mesh
+    // 연결은 아직 만들지 않으므로 받지 않는다(이웃에 따라 정점이 바뀌어 내보낸 byte가 결정적이지
+    // 않다).
+    if (header.polyCount < 1 || header.maxLinkCount < 1 ||
+        static_cast<uint64>(header.polyCount) > (uint64{1} << DT_POLY_BITS) ||
+        header.offMeshConCount != 0) {
         return false;
     }
 
+    if (!FiniteFloats(header.bmin, 3) || !FiniteFloats(header.bmax, 3) ||
+        !Finite(header.bvQuantFactor) || header.bvQuantFactor <= 0.0f ||
+        !Finite(header.walkableHeight) || !Finite(header.walkableRadius) ||
+        !Finite(header.walkableClimb)) {
+        return false;
+    }
+
+    // BV 양자화 좌표가 unsigned short에 든다(질의의 float → 정수 변환).
     for (int axis = 0; axis < 3; ++axis) {
-        if (header.bmin[axis] > header.bmax[axis]) {
+        if (header.bmin[axis] > header.bmax[axis] ||
+            (static_cast<double>(header.bmax[axis]) - static_cast<double>(header.bmin[axis])) *
+                    static_cast<double>(header.bvQuantFactor) >
+                BvQuantizedMax) {
             return false;
         }
     }
 
-    // off-mesh 다각형은 끝에 모이고 detail이 없다. BV 노드는 지면 다각형 × 2개까지다.
-    if (static_cast<int64>(header.offMeshBase) + header.offMeshConCount != header.polyCount ||
-        header.detailMeshCount != header.offMeshBase ||
+    // 지면 다각형마다 detail이 있다. BV 노드는 지면 다각형 × 2개까지다.
+    if (header.offMeshBase != header.polyCount || header.detailMeshCount != header.offMeshBase ||
         static_cast<int64>(header.bvNodeCount) > static_cast<int64>(header.offMeshBase) * 2) {
         return false;
     }
@@ -316,23 +331,18 @@ bool ValidTile(Span<const uint8> bytes, NavTileCoord coord) noexcept {
     for (int i = 0; i < header.polyCount; ++i) {
         const dtPoly poly =
             ReadAt<dtPoly>(data, layout.polys + static_cast<uint64>(i) * sizeof(dtPoly));
-        const bool offMesh = i >= header.offMeshBase;
-        const unsigned char type = poly.getType();
-        if (offMesh ? (type != DT_POLYTYPE_OFFMESH_CONNECTION || poly.vertCount != OffMeshPolyVerts)
-                    : (type != DT_POLYTYPE_GROUND || poly.vertCount < 3 ||
-                       poly.vertCount > DT_VERTS_PER_POLYGON)) {
+        if (poly.getType() != DT_POLYTYPE_GROUND || poly.vertCount < 3 ||
+            poly.vertCount > DT_VERTS_PER_POLYGON) {
             return false;
         }
 
+        // 퇴화 변(같은 정점 둘)은 바깥 변 portal 계산이 0으로 나눈다.
         for (int j = 0; j < poly.vertCount; ++j) {
-            if (poly.verts[j] >= header.vertCount ||
-                !ValidNeighbour(poly.neis[j], header.polyCount)) {
+            const unsigned short next = poly.verts[(j + 1) % poly.vertCount];
+            if (poly.verts[j] >= header.vertCount || poly.verts[j] == next ||
+                !ValidNeighbour(poly.neis[j], header.offMeshBase)) {
                 return false;
             }
-        }
-
-        if (offMesh) {
-            continue;
         }
 
         const dtPolyDetail detail = ReadAt<dtPolyDetail>(
@@ -366,15 +376,6 @@ bool ValidTile(Span<const uint8> bytes, NavTileCoord coord) noexcept {
         }
     }
 
-    for (int i = 0; i < header.offMeshConCount; ++i) {
-        const dtOffMeshConnection connection = ReadAt<dtOffMeshConnection>(
-            data, layout.offMeshCons + static_cast<uint64>(i) * sizeof(dtOffMeshConnection));
-        if (connection.poly < header.offMeshBase || connection.poly >= header.polyCount ||
-            !FiniteFloats(connection.pos, 6) || !Finite(connection.rad) || connection.rad < 0.0f) {
-            return false;
-        }
-    }
-
     return true;
 }
 
@@ -388,6 +389,10 @@ bool BoxBefore(const Box<double>& a, const Box<double>& b) noexcept {
     }
 
     return false;
+}
+
+bool SameLevelBox(const Box<double>& a, const Box<double>& b) noexcept {
+    return !BoxBefore(a, b) && !BoxBefore(b, a);
 }
 
 bool CoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
@@ -453,7 +458,7 @@ ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
     }
 
     uint32 tileCount = 0;
-    if (!reader.U32(tileCount)) {
+    if (!reader.U32(tileCount) || tileCount > navigation::NavMaxTiles) {
         return ErrorCode::CorruptData;
     }
 
@@ -561,6 +566,13 @@ Result<NavLevelData> NavLevelData::Open(Span<const uint8> bytes) noexcept {
         if (const ErrorCode error = ReadAgent(reader, data.agents_[i]); error != ErrorCode::None) {
             return Result<NavLevelData>::Failure(error);
         }
+
+        // 붙이기는 agent를 이름으로 찾으므로 같은 이름 둘은 손상이다.
+        for (uint32 j = 0; j < i; ++j) {
+            if (data.agents_[j].name == data.agents_[i].name) {
+                return Corrupt();
+            }
+        }
     }
 
     if (!reader.AtEnd()) {
@@ -614,10 +626,28 @@ Result<void> NavLevelDataWriter::AddAgent(const NavMesh& navMesh, StringView age
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 같은 상자(복제한 경계 volume)는 하나만 쓴다(읽기는 엄격한 증가 순서를 요구한다).
     algo::Sort(sorted.View(), &BoxBefore);
+    usize distinct = 0;
+    for (usize i = 0; i < sorted.Size(); ++i) {
+        if (distinct == 0 || !SameLevelBox(sorted[distinct - 1], sorted[i])) {
+            sorted[distinct++] = sorted[i];
+        }
+    }
+
+    (void)sorted.TryResize(distinct);
     const double tileWidth = static_cast<double>(state->plan.tileWidth);
+    const double border = navigation::TileBorder(state->plan);
     for (const Box<double>& box : sorted) {
         const navigation::NavBoundsTiles range = navigation::TilesOf(box, state->origin, tileWidth);
+        if (!navigation::TileRangeInLimits(range, tileWidth, border)) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navigation level data rejected: a level bounds box reaches farther than "
+                         "{Limit} cm from the navmesh origin",
+                         navigation::NavMaxRecastCoordinate);
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
         for (double ty = range.firstY; ty <= range.lastY; ty += 1.0) {
             for (double tx = range.firstX; tx <= range.lastX; tx += 1.0) {
                 const int x = static_cast<int>(tx);
@@ -689,10 +719,24 @@ Result<Array<uint8>> NavLevelDataWriter::Finish() noexcept {
 Result<ContentHash> NavBuildFingerprint(const NavAgentSettings& agent,
                                         const NavMeshGenerationSettings& generation,
                                         const NavAreaTable& areas, NamePool* names) noexcept {
-    // 지문 입력은 고정 길이 값과 길이 붙은 이름 글자다(같은 설정이면 같은 byte).
+    // area 이름 글자가 지문에 들어가므로 이름 pool이 있어야 한다(없으면 이름 바꿈을 놓친다).
+    if (names == nullptr) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation build fingerprint needs a name pool to read the area names");
+        return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 지문 입력은 고정 길이 값과 길이 붙은 이름 글자다(같은 설정이면 같은 byte). 빌드 고정 값도
+    // 넣는다(바뀌면 NavTileBuildVersion을 올리지 않아도 무효가 된다).
     Array<uint8> input(NavigationAllocator());
     ByteWriter writer(input);
-    bool written = writer.U32(NavTileBuildVersion) && writer.F32(agent.radius) &&
+    bool written = writer.U32(NavTileBuildVersion) &&
+                   writer.U32(static_cast<uint32>(navigation::NavMaxVertsPerPoly)) &&
+                   writer.F32(navigation::NavDetailSampleDistance) &&
+                   writer.F32(navigation::NavDetailSampleMaxError) &&
+                   writer.F32(navigation::NavMaxEdgeLengthWorld) &&
+                   writer.U32(static_cast<uint32>(navigation::NavBorderPadding)) &&
+                   writer.F64(navigation::NavMaxSpanHeight) && writer.F32(agent.radius) &&
                    writer.F32(agent.height) && writer.F32(agent.maxStepHeight) &&
                    writer.F32(agent.maxSlope) && writer.F32(generation.tileSize) &&
                    writer.F32(generation.cellSize) && writer.F32(generation.cellHeight) &&
@@ -708,7 +752,7 @@ Result<ContentHash> NavBuildFingerprint(const NavAgentSettings& agent,
         StringView text;
         Result<NameLease> lease = Result<NameLease>::Failure(ErrorCode::NotFound);
         const Name name = areas.Definition(area).name;
-        if (names != nullptr && !name.IsNone()) {
+        if (!name.IsNone()) {
             lease = names->Acquire(name);
             if (!lease) {
                 return Result<ContentHash>::Failure(lease.Error());
