@@ -71,6 +71,26 @@ bool HasMenuEntry(Allocator& allocator, MenuRegistry& menus, StringView menu, St
     return false;
 }
 
+// menu의 마지막 묶음이 section이고 머리글이 있는지다(셸이 Configuration을 Last로 선언한다 — 이
+// 모듈이 셸보다 먼저 항목을 더해도 셸의 자리·머리글이 선다, 25.5절 1).
+bool LastSectionHasHeading(Allocator& allocator, MenuRegistry& menus, StringView menu,
+                           StringView section) noexcept {
+    Array<MenuOutlineItem> outline(allocator);
+    if (!menus.Outline(menu, outline)) {
+        return false;
+    }
+
+    const MenuOutlineItem* last = nullptr;
+    for (const MenuOutlineItem& item : outline) {
+        if (item.kind == MenuOutlineKind::Section) {
+            last = &item;
+        }
+    }
+
+    return last != nullptr && last->name == section && last->heading != nullptr &&
+           !last->heading->IsEmpty();
+}
+
 // 실패한 검사를 Error로 남기는 기록이다.
 struct SelfCheckLog {
     bool passed = true;
@@ -92,6 +112,9 @@ bool SettingsPanel::SelfCheck(const PanelSelfCheckContext& context, MenuRegistry
     log.Expect(
         HasMenuEntry(allocator_, menus, ShellEditMenuName, ShellEditConfigurationSection, panelId_),
         "the Edit menu Configuration section has the settings panel entry");
+    log.Expect(
+        LastSectionHasHeading(allocator_, menus, ShellEditMenuName, ShellEditConfigurationSection),
+        "the Edit menu Configuration section is last and has its heading");
     log.Expect(HasMenuEntry(allocator_, menus, ShellToolBarSettingsMenuName,
                             ShellToolBarSettingsMenuSection, panelId_),
                "the main tool bar Settings menu has the settings panel entry");

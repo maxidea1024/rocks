@@ -249,8 +249,17 @@ Result<void> ScriptHost::HostValueToId(ScriptHostValueKind kind, uint64 value, S
 }
 
 Result<uint64> ScriptHost::HostValueOfId(ScriptHostValueKind kind, const Guid& id,
-                                         StringView member) const noexcept {
+                                         StringView member, TypeId target,
+                                         bool required) const noexcept {
     if (id == Guid{}) {
+        // `T?`가 아닌 자리의 VM 값은 null이 아니다(25장 29.7절 a2-D5).
+        if (required) {
+            Log::Error(LogScriptHostLiterals,
+                       "Engine value for {Member} is empty, but the Sparks value is not optional",
+                       member);
+            return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+        }
+
         return Result<uint64>::Success(0);
     }
 
@@ -264,10 +273,10 @@ Result<uint64> ScriptHost::HostValueOfId(ScriptHostValueKind kind, const Guid& i
     }
 
     uint64 index = 0;
-    if (!entry.ops.fromId(entry.context, id, index)) {
+    if (!entry.ops.fromId(entry.context, id, target, index)) {
         Log::Error(LogScriptHostLiterals,
-                   "Engine id {Id} for {Member} is not known to host value kind {Kind} (not in "
-                   "its dictionary)",
+                   "Engine id {Id} for {Member} was not taken by host value kind {Kind} (not in "
+                   "its dictionary, or refused by its bridge)",
                    id, member, static_cast<uint32>(kind));
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }

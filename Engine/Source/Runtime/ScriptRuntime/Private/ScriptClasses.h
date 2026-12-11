@@ -67,11 +67,17 @@ struct ScriptFieldRecord {
     ScriptHost::BoxedMember hostBox;
     // 태그 필드 종류다(ScriptTagField — 0은 아님, 18장 22.5절 a2-D5).
     uint8 tagField = 0;
-    // 엔진 칸이 Guid인 host 값 필드의 종류다(InputAction — 23장 27.13절 g5-D1, 아니면 None).
+    // host 값 필드의 종류다(InputAction은 Guid 칸 — 23장 27.13절 g5-D1, Asset은 소프트 참조 칸 —
+    // 25장 29.7절 a2-D2, 아니면 None).
     ScriptHostValueKind hostValue = ScriptHostValueKind::None;
-    // 원소(Map 값 포함)·키 Guid 칸의 host 값 종류다(23장 27.15절 g5b-D2 — InputAction 원소·키).
+    // 원소(Map 값 포함)·키 칸의 host 값 종류다(23장 27.15절 g5b-D2 — InputAction 원소·키, Asset
+    // 원소·Map 값).
     ScriptHostValueKind elementHostValue = ScriptHostValueKind::None;
     ScriptHostValueKind keyHostValue = ScriptHostValueKind::None;
+    // host 값 자리가 `T?`가 아니라 없음을 받지 않는지다(a2-D5 — 필드·원소·키).
+    bool hostValueRequired = false;
+    bool elementHostValueRequired = false;
+    bool keyHostValueRequired = false;
 };
 
 // Sparks 태그 필드의 종류다(18장 22.5절 a2-D5): `Tag`(Scalar 1 — 이름 번호, 없음이 없다),

@@ -96,7 +96,8 @@ private:
     };
 
     void Release(uint64 handle) noexcept;
-    // 관찰자마다 call(listener)을 부른다(사본으로 돈다 — 알림 안에서 떼도 된다).
+    // 관찰자마다 call(listener)을 부른다(할당하지 않는다 — 알림 안에서 뗀 칸은 비워 두고 바깥
+    // 알림이 끝난 뒤 지운다, 알림 안에서 붙인 관찰자는 이번 알림을 받지 않는다).
     template <class Call>
     void NotifyListeners(const Call& call) noexcept;
     void NotifySetsChanged() noexcept;
@@ -109,6 +110,8 @@ private:
     String directory_;
     DelegateHandle changedHandle_{};
     uint64 nextHandle_ = 1;
+    // 진행 중인 관찰자 알림 깊이다(0이 아니면 RemoveListener가 칸을 비우기만 한다).
+    usize notifyDepth_ = 0;
     bool fileEnabled_ = false;
     // 읽지 못한 파일을 덮어쓰지 않는다(STD87).
     bool writeBlocked_ = false;

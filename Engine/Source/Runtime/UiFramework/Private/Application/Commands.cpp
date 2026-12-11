@@ -251,7 +251,21 @@ Result<void> BindingManager::Register(const CommandSet& set) noexcept {
         }
     }
 
-    return sets_.TryPushBack(&set);
+    auto pushed = sets_.TryPushBack(&set);
+    if (!pushed) {
+        return pushed;
+    }
+
+    // 먼저 읽힌 항목 가운데 이 셋의 기본과 같은 것은 지운다(DiffersFromDefault = 항목 유무).
+    for (usize i = entries_.Size(); i > 0; --i) {
+        const CommandInfo* known = set.Find(entries_[i - 1].id);
+        if (known && SameChords(entries_[i - 1].chords, known->defaults) &&
+            !entries_.TryRemoveAt(i - 1)) {
+            Log::Warning(LogCommands, "A key binding equal to its default could not be removed");
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void BindingManager::Unregister(const CommandSet& set) noexcept {
@@ -610,10 +624,11 @@ Result<void> BindingManager::Deserialize(StringView text) noexcept {
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
+        // 등록되지 않은 명령의 항목도 쥔다(UE LoadFromCurrentJsonConfig — 나중에 셋이 등록되면
+        // 적용되고, 저장 때 함께 써서 꺼진 모듈의 덮어쓰기가 파일에서 사라지지 않는다).
         if (!sets_.IsEmpty() && !FindRegistered(id.Value())) {
-            Log::Warning(LogCommands, "Key binding for unknown command {Command} was skipped",
-                         command.GetString());
-            continue;
+            Log::Info(LogCommands, "Key binding for unregistered command {Command} is kept",
+                      command.GetString());
         }
 
         usize index = 0;
@@ -690,6 +705,10 @@ bool CommandList::Unmap(Guid id) noexcept {
     }
 
     return false;
+}
+
+bool CommandList::IsMapped(Guid id) const noexcept {
+    return Action(id) != nullptr;
 }
 
 bool CommandList::Execute(Guid id) const noexcept {

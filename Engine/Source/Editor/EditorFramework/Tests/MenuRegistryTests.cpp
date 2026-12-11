@@ -1,5 +1,7 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -368,6 +370,157 @@ TEST(MenuRegistry_CollectBarMenus) {
           items[2].menu == "Test.Bar.Help");
     Array<editor::MenuBarItem> missing(bench.allocator);
     CHECK(MenuErrorOf(registry.CollectBarMenus("Test.None", missing)) == ErrorCode::NotFound);
+}
+
+namespace {
+
+// 묶음 name의 머리글 원문이다(없으면 빈 값).
+StringView HeadingOf(Bench& bench, StringView menu, StringView section) noexcept {
+    Array<MenuOutlineItem> items(bench.allocator);
+    if (!bench.registry.Outline(menu, items)) {
+        return {};
+    }
+
+    for (const MenuOutlineItem& item : items) {
+        if (item.kind == MenuOutlineKind::Section && item.name == section && item.heading) {
+            return item.heading->SourcePattern();
+        }
+    }
+
+    return {};
+}
+
+// 알림 안에서 자기를 떼는 관찰자다.
+struct SelfRemovingMenuListener final : MenuRegistryListener {
+    uint32 calls = 0;
+
+    void OnMenusChanged(MenuRegistry& registry, uint64) noexcept override {
+        ++calls;
+        registry.RemoveListener(*this);
+    }
+};
+
+// 경고를 센다(EditorFramework 범주).
+class MenuWarningSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning && event.category == "EditorFramework") {
+            ++warnings;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+};
+
+} // namespace
+
+// 이미 있는 묶음에 AddSection(UE UToolMenu::AddSection): 기능 모듈 AddEntry가 Default 자리로 먼저
+// 만든 묶음도 셸의 머리글·Last 자리를 받고 소유가 셸로 넘어간다 — 모듈을 놓아도 머리글이 남고,
+// 다시 올려도 같은 자리다(Edit 메뉴 Configuration 순서, 25.5절 1).
+TEST(MenuRegistry_DeclaredSectionOverridesImplicit) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    REQUIRE(registry.RegisterMenu(bench.shell, TestMenu));
+    REQUIRE(registry.AddEntry(bench.module, TestMenu, "Configuration", Action("Settings")));
+    REQUIRE(registry.AddEntry(bench.shell, TestMenu, "History", Action("Undo")));
+    MenuSectionDesc configuration = Section("Configuration", MenuInsertPosition::Last);
+    configuration.heading = Text::FromValue("Configuration");
+    REQUIRE(registry.AddSection(bench.shell, TestMenu, configuration));
+    CHECK(bench.OutlineIs(TestMenu, {"[History]", "Undo", "[Configuration]", "Settings"}));
+    CHECK(HeadingOf(bench, TestMenu, "Configuration") == "Configuration");
+
+    // 다른 머리글로 다시 AddSection하면 덮어쓰고, Default 자리는 앞 자리를 지우지 않는다.
+    MenuSectionDesc renamed = Section("Configuration");
+    renamed.heading = Text::FromValue("Setup");
+    REQUIRE(registry.AddSection(bench.module, TestMenu, renamed));
+    CHECK(HeadingOf(bench, TestMenu, "Configuration") == "Setup");
+    CHECK(bench.OutlineIs(TestMenu, {"[History]", "Undo", "[Configuration]", "Settings"}));
+
+    // 모듈을 놓아도 셸 묶음이라 남고(빈 묶음), 다시 올린 항목은 같은 자리에 든다.
+    bench.module.Reset();
+    CHECK(bench.OutlineIs(TestMenu, {"[History]", "Undo", "[Configuration]"}));
+    auto reloaded = registry.CreateOwner("Reloaded");
+    REQUIRE(reloaded);
+    REQUIRE(registry.AddEntry(reloaded.Value(), TestMenu, "Configuration", Action("Settings")));
+    CHECK(bench.OutlineIs(TestMenu, {"[History]", "Undo", "[Configuration]", "Settings"}));
+    CHECK(HeadingOf(bench, TestMenu, "Configuration") == "Setup");
+    reloaded.Value().Reset();
+}
+
+// 묶음 소유자가 먼저 놓이면 주인 없는 묶음이 되고, 남은 항목 소유자가 놓이면 지워진다(빈 묶음이
+// 남지 않는다).
+TEST(MenuRegistry_OrphanSectionRemovedWhenEmpty) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    REQUIRE(registry.RegisterMenu(bench.shell, TestMenu));
+    REQUIRE(registry.AddEntry(bench.shell, TestMenu, "Keep", Action("Anchor")));
+    auto declarer = registry.CreateOwner("Declarer");
+    REQUIRE(declarer);
+    REQUIRE(registry.AddSection(declarer.Value(), TestMenu, Section("Shared")));
+    REQUIRE(registry.AddEntry(bench.module, TestMenu, "Shared", Action("Item")));
+    declarer.Value().Reset();
+    CHECK(bench.OutlineIs(TestMenu, {"[Keep]", "Anchor", "[Shared]", "Item"}));
+    bench.module.Reset();
+    CHECK(bench.OutlineIs(TestMenu, {"[Keep]", "Anchor"}));
+}
+
+// 부모 사슬에서 같은 이름 항목은 자식이 대신한다(UE AssembleMenuSection): Default 자리면 부모 자리
+// 그대로, 자리를 정했으면 부모 것을 빼고 새 자리에 놓는다. 없는 부모는 Warning 뒤 사슬을 끊는다.
+TEST(MenuRegistry_ChildEntriesOverrideParentAndMissingParentWarns) {
+    SystemAllocator allocator;
+    MenuWarningSink sink;
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Trace;
+    LogSystem logs(allocator, config);
+    REQUIRE(logs.AddSink(sink));
+    REQUIRE(logs.Start());
+    {
+        LogInstallScope installed(logs);
+        Bench bench;
+        REQUIRE(bench.Start());
+        MenuRegistry& registry = bench.registry;
+        REQUIRE(registry.RegisterMenu(bench.shell, "Test.Base"));
+        REQUIRE(registry.AddEntry(bench.shell, "Test.Base", "S", Action("A")));
+        REQUIRE(registry.AddEntry(bench.shell, "Test.Base", "S", Action("B")));
+        REQUIRE(registry.AddEntry(bench.shell, "Test.Base", "S", Action("C")));
+        REQUIRE(registry.RegisterMenu(bench.module, "Test.Child", {.parent = "Test.Base"}));
+        MenuEntryDesc replacement = Action("B");
+        replacement.label = Text::FromValue("Child B");
+        REQUIRE(registry.AddEntry(bench.module, "Test.Child", "S", Move(replacement)));
+        REQUIRE(registry.AddEntry(bench.module, "Test.Child", "S",
+                                  Action("A", MenuInsertPosition::Last)));
+        CHECK(bench.OutlineIs("Test.Child", {"[S]", "B", "C", "A"}));
+        CHECK(bench.OutlineIs("Test.Base", {"[S]", "A", "B", "C"}));
+
+        REQUIRE(registry.RegisterMenu(bench.module, "Test.Orphan", {.parent = "Test.Missing"}));
+        REQUIRE(registry.AddEntry(bench.module, "Test.Orphan", "S", Action("Own")));
+        (void)logs.Pump();
+        const uint32 before = sink.warnings;
+        CHECK(bench.OutlineIs("Test.Orphan", {"[S]", "Own"}));
+        (void)logs.Pump();
+        CHECK(sink.warnings == before + 1);
+    }
+}
+
+// 알림 안에서 관찰자가 자기를 떼도 다음 관찰자는 이번 알림을 받는다.
+TEST(MenuRegistry_ListenerRemovalDuringNotificationSkipsNone) {
+    Bench bench;
+    REQUIRE(bench.Start());
+    MenuRegistry& registry = bench.registry;
+    SelfRemovingMenuListener first;
+    CountingListener second;
+    REQUIRE(registry.AddListener(first));
+    REQUIRE(registry.AddListener(second));
+    REQUIRE(registry.RegisterMenu(bench.shell, TestMenu));
+    CHECK(first.calls == 1 && second.calls == 1);
+    REQUIRE(registry.AddSection(bench.shell, TestMenu, Section("T")));
+    CHECK(first.calls == 1 && second.calls == 2);
+    registry.RemoveListener(second);
 }
 
 } // namespace menu_registry_tests_file

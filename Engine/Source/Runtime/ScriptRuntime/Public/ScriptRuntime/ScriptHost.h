@@ -133,9 +133,13 @@ constexpr uint64 ScriptHostValueIndexOf(uint64 value) noexcept {
 using ScriptHostValueQuery = bool (*)(void* context, uint64 index) noexcept;
 
 // host 값 종류의 선택 연산이다(모두 null이면 없음 — 25장 29.5절 a1-D4).
-// - toId·fromId: 엔진 id 변환(23장 27.13절 g5-D2 — 스크립트 필드의 엔진 칸이 Guid인 종류, 지금은
-//   InputAction). toId는 VM 번호 → 엔진 id(모르는 번호면 거짓), fromId는 엔진 id → VM 번호(모르는
-//   id면 거짓)다. 둘 다 부작용 없는 조회이고 둘이 함께 있어야 한다.
+// - toId·fromId: 엔진 id 변환(23장 27.13절 g5-D2 — 스크립트 필드의 엔진 칸이 id인 종류:
+// InputAction은
+//   Guid 칸, Asset은 소프트 참조 칸 — 25장 29.7절 a2-D2). toId는 VM 번호 → 엔진 id(모르는 번호면
+//   거짓)이고 부작용이 없다. fromId는 엔진 id → VM 번호(받지 못하면 거짓 — 종류가 원인을 로그로
+//   남긴다)이고, target은 그 자리의 대상 타입이다(Asset은 대표 에셋 타입을 대조한다, 대상이 없는
+//   자리는 빈 TypeId). fromId는 그 id의 VM 값을 만들 수 있다(Asset은 상주 에셋의 에셋 표 칸 —
+//   a2-D4). 둘이 함께 있어야 한다.
 // - release: 유지 자원 host 값의 해제다(VmHost::ReleaseHeld 계약 — 사용자 코드·할당·실패 없음,
 //   이미 놓은 번호도 받는다).
 // - watchLoad: 로드 요청 host 값의 조회다(VmHost::WatchLoad 계약 — 조회만, take면 결과를 꺼낸다).
@@ -150,7 +154,7 @@ using ScriptHostValueQuery = bool (*)(void* context, uint64 index) noexcept;
 //                                       bridge, ops);
 struct ScriptHostValueOps {
     bool (*toId)(void* context, uint64 index, Guid& out) noexcept = nullptr;
-    bool (*fromId)(void* context, const Guid& id, uint64& index) noexcept = nullptr;
+    bool (*fromId)(void* context, const Guid& id, TypeId target, uint64& index) noexcept = nullptr;
     void (*release)(void* context, uint64 index) noexcept = nullptr;
     sparks::VmHost::LoadState (*watchLoad)(void* context, uint64 index, bool take, uint64& value,
                                            uint64& error) noexcept = nullptr;
@@ -522,10 +526,12 @@ public:
     Result<void> HostValueToId(ScriptHostValueKind kind, uint64 value, StringView member,
                                Guid& out) const noexcept;
 
-    // 엔진 id의 VM host 값이다(빈 Guid는 0 — 없음). 실패(원인 Error 로그): 종류에 id 변환이
-    // 없으면 WrongContext, 그 종류가 모르는 id면 InvalidArgument.
-    Result<uint64> HostValueOfId(ScriptHostValueKind kind, const Guid& id,
-                                 StringView member) const noexcept;
+    // 엔진 id의 VM host 값이다(빈 Guid는 0 — 없음). target은 자리의 대상 타입(fromId에 그대로 —
+    // 대상이 없으면 빈 TypeId), required는 `T?`가 아닌 자리라 없음을 받지 않는지다(25장 29.7절
+    // a2-D5). 실패(원인 Error 로그): 필수 자리의 빈 Guid InvalidArgument, 종류에 id 변환이 없으면
+    // WrongContext, 그 종류가 받지 못한 id면 InvalidArgument.
+    Result<uint64> HostValueOfId(ScriptHostValueKind kind, const Guid& id, StringView member,
+                                 TypeId target = TypeId{}, bool required = false) const noexcept;
 
     // 내장 Tag 리터럴·`Tag.Find`·`TagSet.*`가 쓰는 태그 사전이다(22절 a-D5·a-D6 — null이면 없음,
     // 이 host보다 오래 산다). 바꾸는 규칙은 ScriptRuntime::SetTagDictionary가 지킨다.
@@ -794,9 +800,12 @@ public:
         // Sparks struct의 `Tag` 멤버(Scalar 1 — 이름 번호, 없음이 없다 — 18장 22.5절 a2-D5)다.
         // 엔진 struct의 tags::Tag 멤버는 `?<n>`(Scalar 2)이라 거짓이다.
         bool plainTag = false;
-        // Guid 멤버(Ref 1 — Sparks struct의 `InputAction`·`InputAction?`)의 host 값 종류다(23장
-        // 27.15절 g5b-D2). 엔진 struct 멤버는 None이다(Guid 멤버를 노출하지 않는다).
+        // host 값 멤버(Ref 1 — Sparks struct의 `InputAction`·`InputAction?`(Guid 칸), 에셋 `T`·
+        // `T?`(소프트 참조 칸 — 25장 29.7절 a2-D2))의 host 값 종류다(23장 27.15절 g5b-D2). 엔진
+        // struct 멤버는 None이다(Guid 멤버를 노출하지 않는다).
         ScriptHostValueKind hostValue = ScriptHostValueKind::None;
+        // host 값 멤버가 `T?`가 아니라 없음을 받지 않는지다(a2-D5).
+        bool hostValueRequired = false;
     };
 
     // Sparks struct type(런타임 struct — 12절 EI2f8e3d)의 host 배치를 TYPE 배치로 더하고 번호를

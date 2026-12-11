@@ -21,6 +21,8 @@ struct MenuOutlineItem {
     StringView name{};
     MenuEntryKind entry = MenuEntryKind::Action;
     StringView subMenu{};
+    // 묶음 머리글이다(Section만 — 등록부가 쥔 값, 비어 있을 수 있다. name과 같은 수명).
+    const Text* heading = nullptr;
 };
 
 } // namespace rocks::editor

@@ -39,6 +39,9 @@ inline constexpr uint32 ScriptAssetCollectInterval = 60;
 // - 상주: 에셋 값을 session이 쥔 동안(필드·지역·정지 실행·대기) 에셋 표 칸이 lease를 쥔다. 표시
 //   회수(Collect — 프레임 끝 ScriptAssetCollectInterval번마다)가 더 쥐지 않은 칸의 lease를 놓는다.
 // - 요청 handle을 놓으면(블록 끝·취소) 진행 중 요청의 관심도 놓는다.
+// - 에셋 타입 Sparks 필드·원소·멤버(`T?`·`Array<T>` 등)의 엔진 칸은 대상 T의 소프트 참조다(25장
+//   29.7절 a2-D2). 엔진 읽기는 그 에셋 id이고, 엔진 쓰기는 이미 상주한 에셋만 받는다(로드를
+//   시작하지 않는다 — 없는·상주가 아닌·타입이 다른 에셋은 Warning 뒤 거부, a2-D4).
 //
 // 사용 예:
 //   ScriptAssetBridge assets(&assetManager);
@@ -130,6 +133,9 @@ private:
 
     // host 값 종류 연산(ScriptHostValueQuery·ScriptHostValueOps)이다.
     static bool IsLiveAsset(void* context, uint64 index) noexcept;
+    // Asset 종류의 엔진 id 변환이다(a2-D3·D4 — fromId는 상주 에셋의 칸을 만들 수 있다).
+    static bool AssetIdOf(void* context, uint64 index, Guid& out) noexcept;
+    static bool AssetOfId(void* context, const Guid& id, TypeId target, uint64& index) noexcept;
     static bool IsLiveRequest(void* context, uint64 index) noexcept;
     static bool ClaimsAssetType(void* context, TypeId type) noexcept;
     static void ReleaseRequest(void* context, uint64 index) noexcept;
@@ -153,6 +159,8 @@ private:
     RequestSlot* FindRequest(uint64 index) noexcept;
     // type이 `rocks::Asset` 파생 등록 클래스인지다.
     bool IsAssetType(TypeId type) const noexcept;
+    // lease의 대표 에셋이 target의 파생인지다(빈 target은 참).
+    bool IsAssetOf(const AssetLease& lease, TypeId target) const noexcept;
     // 요청을 내고 요청 표 칸 번호를 준다. 할당 실패는 OutOfMemory다(엔진 요청 실패는 끝난
     // 요청이다).
     Result<uint64> StartRequest(const AssetId& id, TypeId expected) noexcept;
