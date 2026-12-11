@@ -59,6 +59,11 @@ public:
     void BeginSection(StringView name = {}, bool separator = true) noexcept;
     // 글자 보이기 덮어쓰기다(비우면 스타일 showLabels).
     void SetLabelVisibility(Optional<bool> visible) noexcept;
+    // 생성자에 준 명령 목록이다(없으면 null). AddCommand는 이 목록에서 찾으므로, 메뉴 등록부처럼
+    // 명령 항목을 넣기 전에 정의가 있는지 미리 볼 때 쓴다(없는 id는 빌더 상태를 NotFound로 둔다).
+    const CommandList* Commands() const noexcept {
+        return commands_.Get();
+    }
 
     Result<SharedPtr<ToolBar>> MakeToolBar() noexcept;
 

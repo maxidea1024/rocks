@@ -49,13 +49,32 @@ detail::MenuSectionRecord* FindMenuSection(detail::MenuRecord& menu, StringView 
     return nullptr;
 }
 
-// 묶음을 찾거나 owner 몫으로 만든다(자리·머리글은 desc — 이미 있으면 비어 있던 머리글만 채운다).
+// 묶음을 찾거나 owner 몫으로 만든다. declared(AddSection·AddDynamicSection)면 이미 있는 묶음에도
+// UE UToolMenu::AddSection처럼 머리글(비지 않았으면)과 자리(Default가 아니면)를 덮어쓰고,
+// AddEntry가 암묵으로 만든 묶음이면 소유를 넘겨받는다(기능 모듈이 셸보다 먼저 항목을 더해도 셸의
+// 머리글·자리가 서고, 그 모듈을 다시 올려도 머리글이 남는다 — 25.5절 1).
 Result<detail::MenuSectionRecord*> FindOrAddMenuSection(Allocator& allocator,
                                                         detail::MenuRecord& menu, uint64 owner,
-                                                        const MenuSectionDesc& desc) noexcept {
+                                                        const MenuSectionDesc& desc,
+                                                        bool declared) noexcept {
     if (detail::MenuSectionRecord* found = FindMenuSection(menu, desc.name)) {
-        if (found->heading.IsEmpty() && !desc.heading.IsEmpty()) {
+        if (!declared) {
+            return Result<detail::MenuSectionRecord*>::Success(found);
+        }
+
+        if (desc.insert.position != MenuInsertPosition::Default) {
+            if (auto stored = StoreMenuInsert(found->insert, desc.insert); !stored) {
+                return Result<detail::MenuSectionRecord*>::Failure(stored.Error());
+            }
+        }
+
+        if (!desc.heading.IsEmpty()) {
             found->heading = desc.heading.Clone();
+        }
+
+        if (!found->declared || found->owner == 0) {
+            found->owner = owner;
+            found->declared = true;
         }
 
         return Result<detail::MenuSectionRecord*>::Success(found);
@@ -68,6 +87,7 @@ Result<detail::MenuSectionRecord*> FindOrAddMenuSection(Allocator& allocator,
 
     detail::MenuSectionRecord& section = *made.Value();
     section.owner = owner;
+    section.declared = declared;
     section.heading = desc.heading.Clone();
     if (auto named = section.name.TryAssign(desc.name); !named) {
         return Result<detail::MenuSectionRecord*>::Failure(named.Error());
@@ -156,6 +176,11 @@ Result<MenuOwnerToken> MenuRegistry::CreateOwner(StringView name, ModuleLease le
 
     if (auto named = made.Value()->name.TryAssign(name); !named) {
         return Result<MenuOwnerToken>::Failure(named.Error());
+    }
+
+    // 채우는 중 놓일 때 미룰 칸을 미리 잡는다(미루기가 실패해 채우기가 쥔 기록을 지우지 않게).
+    if (auto reserved = pendingReleases_.TryReserve(owners_.Size() + 1); !reserved) {
+        return Result<MenuOwnerToken>::Failure(reserved.Error());
     }
 
     const uint64 handle = nextOwner_++;
@@ -275,7 +300,7 @@ Result<void> MenuRegistry::AddSection(const MenuOwnerToken& owner, StringView me
         return Result<void>::Failure(record.Error());
     }
 
-    auto section = FindOrAddMenuSection(allocator_, *record.Value(), owner.handle_, desc);
+    auto section = FindOrAddMenuSection(allocator_, *record.Value(), owner.handle_, desc, true);
     if (!section) {
         return Result<void>::Failure(section.Error());
     }
@@ -307,7 +332,7 @@ Result<void> MenuRegistry::AddDynamicSection(const MenuOwnerToken& owner, String
         return Result<void>::Failure(record.Error());
     }
 
-    auto section = FindOrAddMenuSection(allocator_, *record.Value(), owner.handle_, desc);
+    auto section = FindOrAddMenuSection(allocator_, *record.Value(), owner.handle_, desc, true);
     if (!section) {
         return Result<void>::Failure(section.Error());
     }
@@ -360,7 +385,7 @@ Result<void> MenuRegistry::AddEntry(const MenuOwnerToken& owner, StringView menu
     }
 
     auto target = FindOrAddMenuSection(allocator_, *record.Value(), owner.handle_,
-                                       MenuSectionDesc{.name = section});
+                                       MenuSectionDesc{.name = section}, false);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
@@ -406,16 +431,38 @@ Result<void> MenuRegistry::AddListener(MenuRegistryListener& listener) noexcept 
 
 void MenuRegistry::RemoveListener(MenuRegistryListener& listener) noexcept {
     const usize index = listeners_.Find(&listener);
-    if (index != IndexNone) {
-        (void)listeners_.TryRemoveAt(index);
+    if (index == IndexNone) {
+        return;
     }
+
+    if (notifyDepth_ > 0) {
+        listeners_[index] = nullptr;
+        return;
+    }
+
+    (void)listeners_.TryRemoveAt(index);
 }
 
 void MenuRegistry::Changed() noexcept {
     ++revision_;
-    // 알림 안에서 관찰자가 빠질 수 있다 — 번호로 돌고 매번 크기를 본다.
-    for (usize index = 0; index < listeners_.Size(); ++index) {
-        listeners_[index]->OnMenusChanged(*this, revision_);
+    // 알림 안에서 관찰자가 빠지면 칸만 비우고(다음 관찰자가 당겨져 건너뛰지 않게) 바깥 알림 끝에
+    // 지운다. 알림 안에서 붙인 관찰자는 이번 알림의 끝 번호 뒤라 다음 알림부터 받는다.
+    const usize count = listeners_.Size();
+    const uint64 revision = revision_;
+    ++notifyDepth_;
+    for (usize index = 0; index < count; ++index) {
+        if (MenuRegistryListener* listener = listeners_[index]) {
+            listener->OnMenusChanged(*this, revision);
+        }
+    }
+
+    --notifyDepth_;
+    if (notifyDepth_ == 0) {
+        for (usize index = listeners_.Size(); index > 0; --index) {
+            if (listeners_[index - 1] == nullptr) {
+                (void)listeners_.TryRemoveAt(index - 1);
+            }
+        }
     }
 }
 
@@ -425,10 +472,11 @@ void MenuRegistry::Release(uint64 handle) noexcept {
             return;
         }
 
-        // 미루지 못하면 채우기가 쥔 기록(SharedPtr 항목)은 살아 있으므로 지금 뺀다.
-        Log::Warning(LogEditorFramework,
-                     "A menu owner released while a menu is being filled could not be deferred; "
-                     "it is removed now");
+        // CreateOwner가 칸을 잡아 두므로 여기 오면 계약 위반이다. 지금 빼면 채우기가 쥔 묶음
+        // 기록이 사라지므로 크게 알린다.
+        Log::Error(LogEditorFramework,
+                   "A menu owner released while a menu is being filled could not be deferred; it "
+                   "is removed now");
     }
 
     ReleaseNow(handle);
@@ -450,7 +498,13 @@ void MenuRegistry::ReleaseNow(uint64 handle) noexcept {
                 section.fillOwner = 0;
             }
 
-            if (section.owner == handle && section.entries.IsEmpty() && section.fillOwner == 0) {
+            // 묶음 소유자가 놓이면 주인 없는 묶음이 된다. 주인 없는 묶음은 남의 항목·채우기가
+            // 다 빠지면 지운다(소유자가 먼저 놓이고 남이 나중에 놓여도 빈 묶음이 남지 않는다).
+            if (section.owner == handle) {
+                section.owner = 0;
+            }
+
+            if (section.owner == 0 && section.entries.IsEmpty() && section.fillOwner == 0) {
                 (void)menu.sections.TryRemoveAt(sectionIndex);
             }
         }
