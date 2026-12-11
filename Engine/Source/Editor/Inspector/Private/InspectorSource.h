@@ -134,8 +134,10 @@ public:
     Result<CommandResult> CancelDrag(uint64 key) noexcept;
     // struct 행 key의 자식 중 필드 도구 이름이 member인 행의 키다(없으면 0 — ST6b3a 세부 2).
     uint64 MemberKey(uint64 key, StringView member) const noexcept;
-    Result<CommandResult> WriteMembers(uint64 key,
-                                       Span<const InspectorMemberValue> values) noexcept;
+    // title이 비면 행 제목("Edit {Name}" — 구획 행 "Set {이름}")이다(붙여넣기는 "Paste ..." —
+    // ST6d2c1).
+    Result<CommandResult> WriteMembers(uint64 key, Span<const InspectorMemberValue> values,
+                                       StringView title = {}) noexcept;
     // quaternion 행 회전 편집이다(29장 ST6d2b — 규칙은 FieldHandle::SetRotationAxis 주석).
     Result<CommandResult> SetRotationAxis(uint64 key, InspectorRotationAxis axis,
                                           double degrees) noexcept;
@@ -289,6 +291,21 @@ private:
     void ReadDefaults() noexcept;
     // 복사·붙여넣기를 받는 단일 값 행이다(세부 7 — 아니면 null).
     const InspectorNode* CopyNode(uint64 key) const noexcept;
+    // 붙여넣기 범위 이름이다(구획 행 "Paste {이름}", 아니면 "Paste Property").
+    Result<void> PasteTitle(const InspectorNode& node, String& out) const noexcept;
+    // 읽지 못한 붙여넣기 글자를 알린다(앞부분과 이유).
+    void WarnPasteText(const InspectorNode& node, StringView text,
+                       StringView reason) const noexcept;
+    // 복사·붙여넣기를 받는 struct 행이다(29장 ST6d2c1 — 벡터 모양·quaternion struct, 아니면 null).
+    const InspectorNode* StructCopyNode(uint64 key) const noexcept;
+    // struct 행의 모든 멤버가 읽혔고 대상마다 같은지다.
+    bool StructMembersSettled(const InspectorNode& row) const noexcept;
+    // struct 행의 모든 멤버를 쓸 수 있는지다.
+    bool StructPastable(const InspectorNode& row) const noexcept;
+    // struct 행의 복사 글자("(X=1,Y=2,Z=3)"·"(Pitch=..,Yaw=..,Roll=..)")를 out에 쓴다.
+    Result<void> StructCopyText(const InspectorNode& row, String& out) const noexcept;
+    // struct 행에 글자를 붙여넣는다(읽지 못하면 Warning — 쓰기는 멤버 Transaction 하나).
+    void PasteStruct(const InspectorNode& row, StringView text) noexcept;
     // 단일 값 행 node의 텍스트 형식이다(enum은 lease가 지킨다).
     Result<void> ScalarTypeOf(const InspectorNode& node, TypeLease& lease,
                               reflection_text::TextScalarType& out) const noexcept;

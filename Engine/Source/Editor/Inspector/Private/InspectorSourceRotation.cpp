@@ -2,11 +2,9 @@
 
 #include "Editors/ValueEditorSupport.h"
 #include "InspectorLog.h"
+#include "InspectorStructShapes.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <Core/Math/Quaternion.h>
-#include <CoreTypeBindings/CoreValueTypes.generated.h>
-#include <CoreTypeBindings/CoreValueTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Object/PropertyPath.h>
@@ -40,10 +38,6 @@ bool IsRotationAxis(InspectorRotationAxis axis) noexcept {
            axis == InspectorRotationAxis::Yaw;
 }
 
-bool IsQuaternionType(TypeId type) noexcept {
-    return type == GeneratedType<Quat>::Id() || type == GeneratedType<Quatd>::Id();
-}
-
 } // namespace
 
 Result<InspectorSource::RotationRow> InspectorSource::RotationNode(uint64 key) noexcept {
@@ -52,7 +46,7 @@ Result<InspectorSource::RotationRow> InspectorSource::RotationNode(uint64 key) n
         return Result<RotationRow>::Failure(ErrorCode::NotFound);
     }
 
-    if (!HasMemberNodes(*row) || !IsQuaternionType(row->value.type)) {
+    if (!HasMemberNodes(*row) || !IsInspectorQuaternionType(row->value.type)) {
         return Result<RotationRow>::Failure(ErrorCode::Unsupported);
     }
 

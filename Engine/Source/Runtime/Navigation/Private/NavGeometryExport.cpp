@@ -50,15 +50,17 @@ constexpr uint32 BoxTriangles[NavExportBoxTriangles][3] = {
     {2, 6, 4}, {2, 4, 0}, {1, 0, 4}, {1, 4, 5}, {7, 6, 2}, {7, 2, 3}};
 
 // 수집 Warning의 대상이다(4.10절 NV4a3b). handle이 비면 대상 없음(공개 원소 도우미), warnings가
-// 있으면 대상마다 처음 한 번만 남긴다.
+// 있으면 대상·종류마다 처음 한 번만 남긴다.
 struct NavWarnTarget {
     ObjectHandle handle;
     NavCollectWarnings* warnings = nullptr;
 };
 
-// 수집 Warning을 남긴다(what — "geometry element"·"area modifier").
-void WarnCollect(const NavWarnTarget& target, const char* what, const char* reason,
+// 수집 Warning을 남긴다.
+void WarnCollect(const NavWarnTarget& target, NavCollectWarningKind kind, const char* reason,
                  ErrorCode error) noexcept {
+    const char* what =
+        kind == NavCollectWarningKind::Geometry ? "geometry element" : "area modifier";
     const StringView whatView(what, strlen(what));
     const StringView reasonView(reason, strlen(reason));
     if (target.handle.IsNull()) {
@@ -74,14 +76,15 @@ void WarnCollect(const NavWarnTarget& target, const char* what, const char* reas
         return;
     }
 
-    if (!target.warnings->MarkWarned(target.handle)) {
+    if (!target.warnings->MarkWarned(target.handle, kind)) {
         return;
     }
 
     Log::Warning(navigation::LogNavigation,
                  "Navigation {What} of component #{Slot} skipped: {Reason} ({Error}); later "
-                 "navigation collection warnings for this component are not reported",
-                 whatView, target.handle.slot, reasonView, ErrorCodeName(error));
+                 "{Kind} warnings for this component are not reported until the next full "
+                 "navmesh build",
+                 whatView, target.handle.slot, reasonView, ErrorCodeName(error), whatView);
 }
 
 // 원소를 월드로 옮기며 out 뒤에 더한다. 실패하면 부르기 전 크기로 되돌린다.
@@ -108,8 +111,8 @@ public:
     Result<void> Reserve(usize vertices, usize triangles) noexcept {
         const usize limit = static_cast<usize>(NumericLimits<uint32>::Max());
         if (out_.vertices.Size() > limit || vertices > limit - out_.vertices.Size()) {
-            WarnCollect(target_, "geometry element", "the geometry does not fit 32-bit indices",
-                        ErrorCode::InvalidArgument);
+            WarnCollect(target_, NavCollectWarningKind::Geometry,
+                        "the geometry does not fit 32-bit indices", ErrorCode::InvalidArgument);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -181,7 +184,7 @@ bool FiniteSize(double value) noexcept {
 }
 
 Result<void> RejectElement(const NavWarnTarget& target, const char* reason) noexcept {
-    WarnCollect(target, "geometry element", reason, ErrorCode::InvalidArgument);
+    WarnCollect(target, NavCollectWarningKind::Geometry, reason, ErrorCode::InvalidArgument);
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
@@ -355,7 +358,7 @@ Transform ElementTransform(const BodyShapeElement& element, const Quatd& rotatio
 
 Result<void> SkipModifier(const NavWarnTarget& target, const char* reason,
                           ErrorCode error) noexcept {
-    WarnCollect(target, "area modifier", reason, error);
+    WarnCollect(target, NavCollectWarningKind::Modifier, reason, error);
     return Result<void>::Failure(error);
 }
 
@@ -416,8 +419,8 @@ Result<void> AppendTriangles(const BodyShapeElement& element, const Transform& t
     }
 
     if (written && !writer.WrittenFinite()) {
-        WarnCollect(target, "geometry element", "the component transform gives non-finite points",
-                    ErrorCode::InvalidArgument);
+        WarnCollect(target, NavCollectWarningKind::Geometry,
+                    "the component transform gives non-finite points", ErrorCode::InvalidArgument);
         written = Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
