@@ -86,6 +86,18 @@ constinit CVar<float> SubsurfaceSubpixelThresholdVar =
               "and its tile passes through without scattering (UE r.SSS.Subpixel.Threshold).")
         .Range(MinSubsurfaceSubpixelThreshold, MaxSubsurfaceSubpixelThreshold);
 
+constinit CVar<int32> SubsurfaceSampleSetVar =
+    cvar::Var("render.subsurface.sample_set", static_cast<int32>(DefaultSubsurfaceSampleSet))
+        .Help("Separable subsurface scattering kernel: 0 uses 6 samples per side, 1 uses 9, 2 "
+              "uses 13 (UE r.SSS.SampleSet).")
+        .Range(0, static_cast<int32>(MaxSubsurfaceSampleSet));
+
+constinit CVar<int32> SubsurfaceFilterVar =
+    cvar::Var("render.subsurface.filter", 1)
+        .Help("Separable subsurface scattering input filter: 1 bilinear, 0 point (UE "
+              "r.SSS.Filter).")
+        .Range(0, 1);
+
 constinit CVar<int32> SubsurfaceSamplingChannelVar =
     cvar::Var("render.subsurface.profile.sampling_channel",
               static_cast<int32>(SubsurfaceSamplingChannel::MaxMeanFreePath))
@@ -136,6 +148,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
         renderer_settings_detail::SubsurfaceHalfResVar,
         renderer_settings_detail::SubsurfaceSubpixelThresholdVar,
+        renderer_settings_detail::SubsurfaceSampleSetVar,
+        renderer_settings_detail::SubsurfaceFilterVar,
         renderer_settings_detail::SubsurfaceSamplingChannelVar,
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
@@ -201,6 +215,14 @@ bool SubsurfaceHalfResSetting() noexcept {
 
 float SubsurfaceSubpixelThresholdSetting() noexcept {
     return renderer_settings_detail::SubsurfaceSubpixelThresholdVar.Get();
+}
+
+uint32 SubsurfaceSampleSetSetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::SubsurfaceSampleSetVar.Get());
+}
+
+bool SubsurfaceBilinearFilterSetting() noexcept {
+    return renderer_settings_detail::SubsurfaceFilterVar.Get() != 0;
 }
 
 uint32 GpuSceneMaxInstancesSetting() noexcept {
