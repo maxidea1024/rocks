@@ -381,6 +381,11 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
   - 위치가 비유한인 invoker는 invoker마다 처음 한 번 Warning이다(다시 등록하면 다시 알린다 — L3).
   - 미룸: `ScanInvoker`가 좌표마다 모든 경계의 tile 범위를 다시 센다(L4). 성능만의 문제라 측정 뒤 경계별 범위 캐시를 정한다.
   - 시험 보강(L1·L5): 원점이 바뀌는 전체 다시 짓기, Build 실패 뒤 이전 navmesh 유지, 짓는 중 빠졌다 다시 드는 좌표.
+- 재확인 반영(개정 34):
+  - Build 실패 시험은 집합이 생성 범위보다 큰 상태(생성·지움 반경 사이 tile)에서 집합 유지·다시 지은 수·옛 tile 지움을 본다(M1 — 옛 동작이면 실패).
+  - 다시 넣기 할당 실패 Warning은 재시도 중 되풀이하지 않는다(L2).
+  - 일부 agent만 새 navmesh인 경우는 시험하지 않는다(L1 — 추론 확인: 둔 agent는 옛 문맥·집합, 바꾼 agent는 새 문맥으로 다시 셈). 그 상태의 경계 바뀜은 모든 agent 검사라 둔 agent가 고정 범위에 걸리면 매번 전체 다시 짓기다(맞지만 비싸다).
+  - 활성 모드가 아닐 때 Build가 실패해 이전 navmesh를 두면, 그 빌드가 비운 대기·dirty 영역은 다음 바뀜이나 성공한 전체 빌드까지 옛 tile로 남는다(NV4a3a부터의 동작 — L3). 고칠지는 NV5 전에 정한다.
 
 ### 4.11 개정 이력
 
@@ -409,11 +414,12 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 23(2026-12-11): NV4a3b 구현 반영 — EndPlay 정리 중 통지 버림·`OnWorldEndPlay`가 실행 중 갱신을 멈춤, 큰 영역 Warning은 통지마다, 시험 목록.
 - 개정 24(2026-12-11): NV4a3b 리뷰 반영 — 경계 영역 대신 `BoundsChangedTiles`(소속·바뀐 거르기 상자 겹침, 남은 상자가 덮는 tile 제외)·좌표 수 상한 `NavMaxBoundsTileRebuilds`(32) 넘으면 지연 전체 다시 짓기, 모든 agent 검사 뒤 원자 적용, 수집 Warning은 (대상, 종류)별·전체 빌드마다 비움, 큰 영역 Warning 빈도 제한 없음 결정, 경계를 모두 지운 지연 동안의 질의.
 - 개정 25(2026-12-11): NV4a3b 재확인 반영 — `BoundsChangedTiles` 덮음 예외를 이전·새 경계 모두 덮음으로 넓힘(경계 하나를 옮기거나 키워도 둘레 띠만), navmesh 없는 agent는 지연 전체 다시 짓기로 문구 정정.
+- 개정 26(2026-12-11): NV4b 상세 — `NavTileBuildContext`·`CaptureTileContext`·문맥 판 `BuildTile`, job 수명, Tick 순서(거두기를 내기 앞에), 세대 검사·버림, agent별 동시 job 상한·`maxSimultaneousTileJobs`, `Submit` 역압력, seed 정렬(`SetNavigationSeedLocations`, 없으면 원점), 진단·`WaitForTileJobs`, 결정적 시험.
+- 개정 27(2026-12-11): NV4b 교차검증 반영 — 동기 경로도 짓는 중 좌표를 건너뜀(M1), 공유 scheduler라 모든 agent 짓는 중 합 상한 min(worker 수, 설정)·시작 agent 돌림(M2), 경계 바뀜 한 Tick 옛 tile 수렴(L1), 실행 중 시험 접점(L2), 다 지음 = 대기 + 짓는 중(L3), `Submit` 굶음 Warning(L4), 문맥 캐시·사본 OOM(L5), seed 없음은 경계 합 중심·seed 비움(L6), 형상 없는 좌표는 job 없이(L7).
+- 개정 28(2026-12-11): NV4b 구현 반영 — 시험 접점 공개 헤더 `NavTileJobTestHooks.h`(`beforeBuild`·`failSubmit`), `maxSimultaneousTileJobs` 1 미만은 층 거부, 상한이 찬 agent는 형상 없는 좌표도 다음 Tick, 시험 목록(막힌 worker 동안 파괴 금지).
+- 개정 29(2026-12-11): NV4b 리뷰 반영 — GC 병렬 표식 참여자 합류·회수(GC 설계 개정 17)로 tile job이 STW를 늘리지 않음(M1), gate 기다리기 전 job 단언(L1), 실행 중 버림 시험 문구(L2), 시험 접점은 job에 담음(L3), 경계에서 빠진 좌표는 job(L4), 굶음은 이어진 Tick(L5), 버린 뒤 직접 `Rebuild` 실패는 다음 Tick 다시 짓기(L6).
 - 개정 30(2026-12-11): NV4c 상세 — invoker 입력 접점(`NavInvokerSettings`·`RegisterNavigationInvoker`), 활성 tile 모드 조건(Static·Editor 제외), 갱신 주기·순서, 활성 집합 생성·유지 범위(UE `UpdateActiveTiles`), 경계 밖 좌표 제외, 빠진 좌표 지움·짓는 중 결과 버림, 활성 모드 전체 빌드, invoker seed, 차이 23·24, 시험.
 - 개정 31(2026-12-11): NV4c 교차검증 반영 — 활성 모드 전체 빌드는 집합을 비우고 바로 갱신(M1 — 원점이 바뀜), 경계 바뀜 좌표는 바꾸기 전 집합으로 거른 뒤 상한을 셈·경계 바뀜 뒤 바로 갱신(M2·L5·L6), 살피는 범위는 UE 식(M3)·경계 tile 외접 범위와 교집합(M4), invoker seed·갱신·WP 차이 23에(L1), 활성 모드 아님 로그 이유별(L2), 지움 반경 올림 Verbose(L3), agent 상한 32(L4), 시험 보강(L7).
 - 개정 32(2026-12-11): NV4c 구현 반영 — Debug 로그, `NotReady`·`UsesActiveTiles`, 문맥 `TileWidth`·`Origin`·`IsBoundsTile`·`BoundsTileRange`와 비공개 `NavBoundsTiles.h`, 비유한 위치 건너뜀, 좌표 순 처리, 경계 바뀜 다음 Tick 더함.
 - 개정 33(2026-12-11): NV4c 리뷰 반영 — 이전 navmesh를 둔 agent는 활성 집합 유지·다시 짓기(M1), 등록은 살아 있는 Actor만(L2), 비유한 위치 Warning(L3), 경계 범위 캐시 미룸(L4), 시험 보강(L1·L5).
-- 개정 29(2026-12-11): NV4b 리뷰 반영 — GC 병렬 표식 참여자 합류·회수(GC 설계 개정 17)로 tile job이 STW를 늘리지 않음(M1), gate 기다리기 전 job 단언(L1), 실행 중 버림 시험 문구(L2), 시험 접점은 job에 담음(L3), 경계에서 빠진 좌표는 job(L4), 굶음은 이어진 Tick(L5), 버린 뒤 직접 `Rebuild` 실패는 다음 Tick 다시 짓기(L6).
-- 개정 28(2026-12-11): NV4b 구현 반영 — 시험 접점 공개 헤더 `NavTileJobTestHooks.h`(`beforeBuild`·`failSubmit`), `maxSimultaneousTileJobs` 1 미만은 층 거부, 상한이 찬 agent는 형상 없는 좌표도 다음 Tick, 시험 목록(막힌 worker 동안 파괴 금지).
-- 개정 27(2026-12-11): NV4b 교차검증 반영 — 동기 경로도 짓는 중 좌표를 건너뜀(M1), 공유 scheduler라 모든 agent 짓는 중 합 상한 min(worker 수, 설정)·시작 agent 돌림(M2), 경계 바뀜 한 Tick 옛 tile 수렴(L1), 실행 중 시험 접점(L2), 다 지음 = 대기 + 짓는 중(L3), `Submit` 굶음 Warning(L4), 문맥 캐시·사본 OOM(L5), seed 없음은 경계 합 중심·seed 비움(L6), 형상 없는 좌표는 job 없이(L7).
-- 개정 26(2026-12-11): NV4b 상세 — `NavTileBuildContext`·`CaptureTileContext`·문맥 판 `BuildTile`, job 수명, Tick 순서(거두기를 내기 앞에), 세대 검사·버림, agent별 동시 job 상한·`maxSimultaneousTileJobs`, `Submit` 역압력, seed 정렬(`SetNavigationSeedLocations`, 없으면 원점), 진단·`WaitForTileJobs`, 결정적 시험.
+- 개정 34(2026-12-11): NV4c 재확인 반영 — Build 실패 시험 판별력(M1), 다시 넣기 Warning 한 번(L2), 일부 agent·전체 모드 빈칸 기록(L1·L3), 개정 이력 순서(L4).

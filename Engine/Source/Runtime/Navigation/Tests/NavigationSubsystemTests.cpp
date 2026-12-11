@@ -3039,9 +3039,11 @@ TEST(NavInvoker_SeedsPendingTilesWhenInactive) {
 }
 
 TEST(NavInvoker_FailedBuildKeepsActiveTiles) {
-    // 전체 빌드가 실패해 이전 navmesh를 두면 활성 집합도 그대로이고(재리뷰 M1) 그 좌표를 다시
-    // 짓는다: 한도 밖 경계를 더하면 지연 뒤 Build가 입력 오류로 이전 navmesh를 둔다. invoker를
-    // 옮기면 옛 tile을 지우고 새 생성 범위를 지어 활성 tile만 남는다.
+    // 전체 빌드가 실패해 이전 navmesh를 두면 활성 집합도 그대로이고 그 좌표를 모두 다시
+    // 짓는다(재리뷰 M1): invoker를 옮겨 집합이 생성 범위보다 크게(생성·지움 반경 사이 tile 포함) 한
+    // 뒤 한도 밖 경계를 더하면 지연 뒤 Build가 입력 오류로 이전 navmesh를 둔다. 집합은 그대로이고
+    // 다시 지은 수는 활성 수다. 그 뒤 invoker를 멀리 옮기면 옛 tile을 모두 지운다(집합을 잃었으면
+    // 남는다).
     SubsystemFixture fixture{StringView(InvokerLayer)};
     REQUIRE(fixture.registered);
     REQUIRE(fixture.synced);
@@ -3052,19 +3054,28 @@ TEST(NavInvoker_FailedBuildKeepsActiveTiles) {
     NavigationWorldSubsystem* navigation = fixture.Navigation();
     REQUIRE(navigation != nullptr);
     REQUIRE(FinishPending(world, *navigation));
+    REQUIRE(MoveInvoker(world, scene.invoker, InvokerMoved));
+    REQUIRE(FinishPending(world, *navigation));
+    REQUIRE(ActiveSetIs(*navigation, 0, &MovedSet));
     const usize active = navigation->ActiveTileCount(0);
-    REQUIRE(active > 0u);
+    REQUIRE(active >
+            CountBoundsTiles(*navigation, 0,
+                             [](const NavTileBuildContext& context, NavTileCoord coord) noexcept {
+                                 return Generates(context, coord, InvokerMoved);
+                             }));
+    const uint64 before = navigation->TileRebuildCount();
 
     REQUIRE(!SpawnBounds(world, Vec3d(FarBoundsX, 0.0, 0.0), CornerBoundsScale).IsNull());
     REQUIRE(TickTimes(world, BoundsDelayTicks + 2));
     CHECK(navigation->BuildCount() == 2u);
-    CHECK(navigation->ActiveTileCount(0) == active);
+    CHECK(ActiveSetIs(*navigation, 0, &MovedSet));
     REQUIRE(FinishPending(world, *navigation));
+    CHECK(navigation->TileRebuildCount() - before == active);
     CHECK(navigation->AgentNavMesh(0).TileCount() == active);
 
-    REQUIRE(MoveInvoker(world, scene.invoker, InvokerMoved));
+    REQUIRE(MoveInvoker(world, scene.invoker, InvokerFarCorner));
     REQUIRE(FinishPending(world, *navigation));
-    CHECK(ActiveSetIs(*navigation, 0, &MovedSet));
+    CHECK(navigation->ActiveTileCount(0) > 0u);
     CHECK(navigation->AgentNavMesh(0).TileCount() == navigation->ActiveTileCount(0));
 }
 
