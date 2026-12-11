@@ -94,6 +94,132 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavCrowdSamplingPattern::angles",
+      "id": "f493d923171c41f1b25ce1e771d44b9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSamplingPattern::radii",
+      "id": "23340aad36ef4ace820b7c936b016577",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::allowPathReplan",
+      "id": "c1864e8091774996ada6070499be149d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::avoidanceConfigs",
+      "id": "261f12ad8d0545fe81d9572475e8ef1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::earlyReachTestOptimization",
+      "id": "51d98f5e48a647f5ac95f70f47637a7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::enabled",
+      "id": "597af8adf1ab4e458b957458fa8a65e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::maxAgentRadius",
+      "id": "0a27a5455aee45e3802f717ff917dd31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::maxAgents",
+      "id": "e60472bd07454231b40e4666745b5366",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::maxAvoidedAgents",
+      "id": "19ea54101cba46eab8b3ec5693aebe1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::maxAvoidedWalls",
+      "id": "399ced4ce62e4765b9179df50b4caeee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::navmeshCheckInterval",
+      "id": "9158d114caef40ecb2b192351902823f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::pathOffsetRadiusMultiplier",
+      "id": "91335f4ef6a546f496ff56f261a10122",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::pathOptimizationInterval",
+      "id": "daa91f1e7ce5423c8ca58ee617222fb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::pruneStartedOffmeshConnections",
+      "id": "e201efd5f25948ae87dc6a1b070ea24c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::resolveCollisions",
+      "id": "6a4cc910c8f34897a01ee1f3b914ae49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::samplingPatterns",
+      "id": "e31c0c2f075f4a3093828d9e3805f0d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::separationDirClamp",
+      "id": "81433f4ec94a4d9d94a8b4392e75cacd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavCrowdSettings::singleAreaVisibilityOptimization",
+      "id": "fc9ba1fc6bc5437eacf9931d3fae5437",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavLink::area",
       "id": "e9220e2ecbaf4372a6a4b481f59143eb",
       "aliases": [],
@@ -255,6 +381,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationSettings::crowd",
+      "id": "66fe8b2e5a304be9a81b176a91206455",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::dirtyAreaWarningSizeThreshold",
       "id": "5b6d7c9ec27d41b5841370e86c04d76f",
       "aliases": [],
@@ -334,6 +467,20 @@
       "kind": "type",
       "name": "rocks::NavAreaDefinition",
       "id": "6f657282a8cf4d41a20e181362f5cb6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavCrowdSamplingPattern",
+      "id": "687f43357260455896f0941f4abd9873",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavCrowdSettings",
+      "id": "3c9633f8c53243b89244dbe07ac88e0d",
       "aliases": [],
       "retired": false
     },

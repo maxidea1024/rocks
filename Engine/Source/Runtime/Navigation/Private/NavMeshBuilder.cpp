@@ -1203,9 +1203,17 @@ uint64 NextBuildSerial() noexcept {
     return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&serial, 1) + 1;
 }
 
-// Detour navmesh(tile 자리 poolSize)만 잡는다. state의 계획 tile 폭이 채워져 있어야 한다.
+// Detour navmesh 판이다(프로세스 안 증가 값 — 0은 쓰지 않는다, 7.6절 NV7b1).
+uint64 NextDetourMeshSerial() noexcept {
+    static uint64 serial = 0;
+    return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&serial, 1) + 1;
+}
+
+// Detour navmesh(tile 자리 poolSize)만 잡고 새 판을 준다. state의 계획 tile 폭이 채워져 있어야
+// 한다.
 Result<void> InitDetourMesh(NavMesh::State& state, uint64 poolSize) noexcept {
     state.mesh = dtAllocNavMesh();
+    state.detourMeshSerial = NextDetourMeshSerial();
     if (state.mesh == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -2208,6 +2216,7 @@ Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSiz
     // 소멸자가 옛 Detour navmesh를 푼다(fresh에 옛것을 넘긴다).
     dtNavMesh* const oldMesh = state->mesh;
     state->mesh = fresh.mesh;
+    state->detourMeshSerial = fresh.detourMeshSerial;
     fresh.mesh = oldMesh;
     state->tilePoolSize = tilePoolSize;
     ++state->version;

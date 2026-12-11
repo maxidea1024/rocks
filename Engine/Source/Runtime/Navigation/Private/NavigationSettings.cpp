@@ -82,6 +82,10 @@ Result<void> NavigationSettings::Validate(const NavigationSettings& settings) no
         }
     }
 
+    if (Result<void> crowd = NavCrowdSettings::Validate(settings.crowd); !crowd) {
+        return crowd;
+    }
+
     return NavAreaTable::ValidateProject(settings.areas.View());
 }
 

@@ -87,7 +87,8 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Navigation/Tests/NavCrowdPatchTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavCrowdAvoidanceTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavCrowdPathTests.cpp",
-        "Engine/Source/Runtime/Navigation/Tests/NavCrowdBoundaryTests.cpp"
+        "Engine/Source/Runtime/Navigation/Tests/NavCrowdBoundaryTests.cpp",
+        "Engine/Source/Runtime/Navigation/Tests/NavCrowdQueryTests.cpp"
     ];
 
     // Unity build (Docs/Design/UnityBuildPch.ko.md section 9.3). Test sources keep their file-local helpers and TEST bodies in a namespace
