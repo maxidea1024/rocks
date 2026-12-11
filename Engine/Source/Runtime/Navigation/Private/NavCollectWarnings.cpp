@@ -5,20 +5,30 @@
 
 namespace rocks {
 
-NavCollectWarnings::NavCollectWarnings() noexcept : warned_(NavigationAllocator()) {
+NavCollectWarnings::NavCollectWarnings() noexcept
+    : warnedGeometry_(NavigationAllocator()), warnedModifier_(NavigationAllocator()) {
 }
 
-bool NavCollectWarnings::MarkWarned(ObjectHandle target) noexcept {
-    Result<InsertOutcome> added = warned_.Add(target);
+bool NavCollectWarnings::MarkWarned(ObjectHandle target, NavCollectWarningKind kind) noexcept {
+    Result<InsertOutcome> added = SetOf(kind).Add(target);
     return !added || added.Value() == InsertOutcome::Inserted;
 }
 
-bool NavCollectWarnings::HasWarned(ObjectHandle target) const noexcept {
-    return warned_.Contains(target);
+bool NavCollectWarnings::HasWarned(ObjectHandle target, NavCollectWarningKind kind) const noexcept {
+    return SetOf(kind).Contains(target);
 }
 
 void NavCollectWarnings::Clear() noexcept {
-    warned_.Clear();
+    warnedGeometry_.Clear();
+    warnedModifier_.Clear();
+}
+
+HashSet<ObjectHandle>& NavCollectWarnings::SetOf(NavCollectWarningKind kind) noexcept {
+    return kind == NavCollectWarningKind::Geometry ? warnedGeometry_ : warnedModifier_;
+}
+
+const HashSet<ObjectHandle>& NavCollectWarnings::SetOf(NavCollectWarningKind kind) const noexcept {
+    return kind == NavCollectWarningKind::Geometry ? warnedGeometry_ : warnedModifier_;
 }
 
 } // namespace rocks

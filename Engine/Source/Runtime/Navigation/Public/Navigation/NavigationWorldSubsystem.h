@@ -8,6 +8,7 @@
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavCollectWarnings.h>
 #include <Navigation/NavMesh.h>
+#include <Navigation/NavTileCoord.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 
@@ -132,11 +133,14 @@ private:
     void RetryOnNextTick(const char* when, ErrorCode error) noexcept;
     // 실행 중 갱신이 실패했을 때(색인·대기·commit) Warning 뒤 다음 Tick 전체 다시 짓기를 건다.
     void RequestFullRebuild(const char* reason, ErrorCode error) noexcept;
-    // 쌓인 dirty 영역을 agent마다 대기 tile로 바꾼다(경계가 바뀌었으면 먼저 경계를 바꾼다).
+    // 쌓인 dirty 영역을 agent마다 대기 tile로 바꾼다(경계가 바뀌었으면 먼저 경계를 바꾸고 바뀐
+    // tile을 더한다).
     void QueueDirtyTiles() noexcept;
-    // 경계를 다시 모아 navmesh마다 바꾼다(4.10절 NV4a3b). 모두 바꿨으면 참이다. 고정 범위를
-    // 넘으면 지연 전체 다시 짓기를 예약하고 거짓이다(할당 실패는 다음 Tick 전체 다시 짓기).
-    bool ApplyBoundsChange() noexcept;
+    // 경계를 다시 모아 모든 navmesh를 검사한 뒤 한꺼번에 바꾼다(4.10절 NV4a3b). 모두 바꿨으면
+    // 참이고 tiles에 agent 차례로 다시 지을 좌표, tileEnds[i]에 agent i 좌표의 끝을 더한다. 고정
+    // 범위를 넘거나 좌표가 NavMaxBoundsTileRebuilds보다 많으면 지연 전체 다시 짓기를 예약하고
+    // 거짓이다(할당 실패는 다음 Tick 전체 다시 짓기). 거짓이면 tiles·tileEnds는 비어 있다.
+    bool ApplyBoundsChange(Array<NavTileCoord>& tiles, Array<usize>& tileEnds) noexcept;
     // 지연 전체 다시 짓기를 (다시) 센다(처음 예약할 때 Info).
     void ScheduleBoundsRebuild(const char* reason) noexcept;
     // 큰 dirty 영역 Warning이다(설정 문턱 — Game·Tryout World).

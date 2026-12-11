@@ -212,16 +212,47 @@ Result<void> InspectorSource::ScalarTypeOf(const InspectorNode& node, TypeLease&
     return Result<void>::Success();
 }
 
+Result<void> InspectorSource::PasteTitle(const InspectorNode& node, String& out) const noexcept {
+    // 구획 행은 "Paste {이름}"이다(UE "Paste Location" — 29장 ST6d 세부 3).
+    auto section = SectionTitle(node, InspectorPasteTitlePrefix, out);
+    if (!section) {
+        return Result<void>::Failure(section.Error());
+    }
+
+    return section.Value() ? Result<void>::Success() : out.TryAssign(InspectorPasteTitle);
+}
+
+void InspectorSource::WarnPasteText(const InspectorNode& node, StringView text,
+                                    StringView reason) const noexcept {
+    Log::Warning(LogInspector, "The Inspector could not paste \"{Text}\" into {Field} ({Reason})",
+                 text.LeftBytesAtCodePoint(InspectorPasteEchoBytes), node.persistId.View(), reason);
+}
+
 bool InspectorSource::CanCopy(uint64 key) const noexcept {
+    if (platform_.writeClipboardText == nullptr) {
+        return false;
+    }
+
+    // struct 행은 모든 멤버가 같은 값일 때만이다(29장 ST6d2c1).
+    if (const InspectorNode* row = StructCopyNode(key); row != nullptr) {
+        return StructMembersSettled(*row);
+    }
+
     const InspectorNode* node = CopyNode(key);
     // 섞인 값·읽기 실패는 복사하지 않는다(UE는 값 글자 읽기가 Success일 때만 — 세부 1).
-    return node != nullptr && !node->undetermined && !node->unreadable &&
-           platform_.writeClipboardText != nullptr;
+    return node != nullptr && !node->undetermined && !node->unreadable;
 }
 
 bool InspectorSource::CanPaste(uint64 key) const noexcept {
-    const InspectorNode* node = CopyNode(key);
-    return node != nullptr && CanWrite(key) && platform_.readClipboardText != nullptr;
+    if (platform_.readClipboardText == nullptr) {
+        return false;
+    }
+
+    if (const InspectorNode* row = StructCopyNode(key); row != nullptr) {
+        return StructPastable(*row);
+    }
+
+    return CopyNode(key) != nullptr && CanWrite(key);
 }
 
 void InspectorSource::OnCopy(uint64 key) noexcept {
@@ -230,20 +261,30 @@ void InspectorSource::OnCopy(uint64 key) noexcept {
         return;
     }
 
-    const InspectorNode& node = *CopyNode(key);
-    FieldValue value(allocator_);
-    auto read = ReadNode(node, value);
-    TypeLease lease;
-    reflection_text::TextScalarType type;
-    Result<void> written =
-        read ? ScalarTypeOf(node, lease, type) : Result<void>::Failure(read.Error());
-    reflection_text::TextCodecOptions options;
-    options.names = Registry().Names();
-    reflection_text::TextDiagnostics diagnostics(allocator_);
-    reflection_text::TextCodecContext context(Registry().Types(), options, diagnostics, allocator_);
     StringBuilder<InspectorCopyInlineBytes> text(allocator_);
-    if (written) {
-        written = reflection_text::FormatTextScalar(context, type, value, text);
+    const InspectorNode* row = StructCopyNode(key);
+    const InspectorNode& node = row != nullptr ? *row : *CopyNode(key);
+    Result<void> written = Result<void>::Success();
+    if (row != nullptr) {
+        String structText(allocator_);
+        written = StructCopyText(*row, structText);
+        if (written) {
+            written = text.TryAppend(structText.View());
+        }
+    } else {
+        FieldValue value(allocator_);
+        auto read = ReadNode(node, value);
+        TypeLease lease;
+        reflection_text::TextScalarType type;
+        written = read ? ScalarTypeOf(node, lease, type) : Result<void>::Failure(read.Error());
+        reflection_text::TextCodecOptions options;
+        options.names = Registry().Names();
+        reflection_text::TextDiagnostics diagnostics(allocator_);
+        reflection_text::TextCodecContext context(Registry().Types(), options, diagnostics,
+                                                  allocator_);
+        if (written) {
+            written = reflection_text::FormatTextScalar(context, type, value, text);
+        }
     }
 
     if (written) {
@@ -262,7 +303,6 @@ void InspectorSource::OnPaste(uint64 key) noexcept {
         return;
     }
 
-    const InspectorNode& node = *CopyNode(key);
     String clipboard(allocator_);
     if (auto read = platform_.readClipboardText(clipboard); !read) {
         Log::Warning(LogInspector, "The Inspector could not read the clipboard ({Error})",
@@ -271,6 +311,12 @@ void InspectorSource::OnPaste(uint64 key) noexcept {
     }
 
     const StringView text = clipboard.View().TrimAscii();
+    if (const InspectorNode* row = StructCopyNode(key); row != nullptr) {
+        PasteStruct(*row, text);
+        return;
+    }
+
+    const InspectorNode& node = *CopyNode(key);
     TypeLease lease;
     reflection_text::TextScalarType type;
     if (auto typed = ScalarTypeOf(node, lease, type); !typed) {
@@ -288,13 +334,10 @@ void InspectorSource::OnPaste(uint64 key) noexcept {
                                                    reflection_text::TextSource::Assignment(0),
                                                    node.persistId.View(), value);
     if (!parsed || !parsed.Value()) {
-        const StringView reason =
-            parsed && diagnostics.Count() != 0
-                ? reflection_text::TextDiagnosticCodeName(diagnostics.Get(0).code)
-                : ErrorCodeName(parsed ? ErrorCode::InvalidArgument : parsed.Error());
-        Log::Warning(
-            LogInspector, "The Inspector could not paste \"{Text}\" into {Field} ({Reason})",
-            text.LeftBytesAtCodePoint(InspectorPasteEchoBytes), node.persistId.View(), reason);
+        WarnPasteText(node, text,
+                      parsed && diagnostics.Count() != 0
+                          ? reflection_text::TextDiagnosticCodeName(diagnostics.Get(0).code)
+                          : ErrorCodeName(parsed ? ErrorCode::InvalidArgument : parsed.Error()));
         return;
     }
 
@@ -304,16 +347,8 @@ void InspectorSource::OnPaste(uint64 key) noexcept {
         return;
     }
 
-    // 구획 행은 "Paste {이름}"이다(UE "Paste Location").
     String title(allocator_);
-    auto section = SectionTitle(node, InspectorPasteTitlePrefix, title);
-    Result<void> titled =
-        section ? Result<void>::Success() : Result<void>::Failure(section.Error());
-    if (section && !section.Value()) {
-        titled = title.TryAssign(InspectorPasteTitle);
-    }
-
-    if (!titled) {
+    if (auto titled = PasteTitle(node, title); !titled) {
         Log::Warning(LogInspector, "The Inspector could not paste into {Field} ({Error})",
                      node.persistId.View(), ErrorCodeName(titled.Error()));
         return;
