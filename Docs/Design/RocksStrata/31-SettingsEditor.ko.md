@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 16(2026-12-11 — ST5g1–ST5g4c 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 17(2026-12-11 — ST5g1–ST5g4c 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
 
 ### 31.1 확인한 사실
 
@@ -206,6 +206,13 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
       - 가려진 쓰기: 알림 "{Field} is overridden by {Layer} ({Source})"(보고서가 첫 가린 필드·층·출처를 싣는다).
       - 재시작: 쓰기 전후 `GetPendingRestarts` 수가 늘면 알림 "Restart required to apply new settings"에 단추 Restart Now·Restart Later(UE와 같다)를 단다. Restart Now는 `ShellExtensions::RequestRestart()`다. 셸은 바뀐 레벨을 묻고(`ConfirmDiscard`) 같은 인자로 다시 띄운 뒤 닫는다(프로젝트 바꾸기와 같은 길 — 실행 경로가 없으면 Unsupported와 Fail 알림). 절 머리 단추 줄에도 대기 수 "{Count} changes need a restart"와 Restart Now 링크를 보인다.
       - 비교 기준(구현 중 고침): 쓰기는 대리 값을 "그 절에 마지막으로 쓴 대리 값"(compact JSON 사본 — `SettingsSession` 절 형식별 기준)과 견준다. 처음과 다시 읽은 뒤(`Flush`)는 config 값이다. config 값과 견주면 더 강한 층에 가려진 멤버·재시작 대기 멤버는 config 값이 바뀌지 않아 다른 필드를 쓸 때마다 다시 쓰이고 가려짐 알림이 되풀이된다.
+15. **self-test(ST5g4d).** 셸 확장 검사로 설정 패널 둘을 열어 본다.
+    - 셸: `ShellExtensions::RunSelfChecks`는 열지 않는 확장 중 selfCheck가 있는 것을, 처음 닫혀 있는지 본 뒤 등록부 `Open`(메뉴 항목 `OpenPanel`과 같은 길)으로 열어 앞으로 하고 selfCheck를 부른 다음 탭을 닫는다(`DockManager::CloseTab` — 뒤 검사는 기본 배치를 본다). selfCheck가 없는 확장(Inspector 2–4)은 지금처럼 닫혀 있는지만 본다.
+    - 설정 모듈이 패널 둘에 selfCheck를 단다(`SettingsPanel::SelfCheck` — 파일 `SettingsPanelSelfTest.cpp`). 메뉴 등록부는 모듈이 쥔 셸 `Menus()`를 넘긴다.
+      - 공통: 세션을 쥐었고 보기가 있다. Edit › Configuration 묶음에 그 패널 항목(이름 = 패널 ID)이 있다(`MenuRegistry::Outline`).
+      - Project Settings: 카탈로그의 Engine.Physics 절을 고른다(`Select`). 행 `defaultGravityZ` 값이 세션 `ExportConfigValue`(그 절 config 값의 Edit 용도 JSON)의 값과 같다. 캡처 `ProjectSettings.ppm`.
+      - Editor Preferences: Editor.Inspector 절을 고르고 캡처 `EditorPreferences.ppm`. self-test 프로젝트면 `preserveScaleRatio` 행을 뒤집어 쓰고(사용자 층 — 사용자 폴더의 self-test 프로젝트 이름 아래라 사용자 프로젝트와 섞이지 않는다) config 값이 바뀌고 저장 줄 파일이 있는지 본 뒤, `ApplyReset`으로 지워 config 값이 처음 값으로 돌아오는지 본다. 사용자 프로젝트에서는 쓰지 않는다(STD58).
+    - 세션 공개: `ExportConfigValue(type, JsonDocument&)` — 연 절(대리 객체가 있는 절)의 지금 config 값이다. 오류: 시작 전 NotReady, 열지 않은 절·config 값 없음 NotFound, 내보내기 오류.
 
 ### 31.5 시험
 
@@ -218,7 +225,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
   - 설정 문서: 필드 쓰기가 config 값·사용자 파일에 반영, undo가 되돌려 파일 반영, 끌기 중 쓰지 않음, 프로젝트 층 파일 주석 보존, 되돌리기가 층에서 지움, 가려진 쓰기 Warning, 바깥 변경이 편집 기록을 비움, 재시작 대기 알림, 프로젝트 없음 읽기 전용.
   - Inspector: InstancedStruct FlattenStruct 행, 원본 hook 다름·되돌리기.
 - self-test(scratch 프로젝트에서만 — STD58):
-  - Edit 메뉴 두 항목이 패널을 연다.
+  - Edit 메뉴에 두 항목이 있고, 셸이 같은 길(`Open`)로 패널을 연다(세부 15).
   - Project Settings 트리에 Physics 절이 있고 행 값이 config 값과 같다.
   - Editor Preferences의 Inspector 절 배율 잠금을 바꾸면 사용자 파일에 쓰인다.
   - 캡처 `ProjectSettings.ppm`·`EditorPreferences.ppm`을 직접 본다.
@@ -250,7 +257,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | ST5g4c1 | 세부 14 c1: Inspector `InspectorEditGate`·격자 `toolTipNote`, 세션 hook(UserConfig 아닌 멤버 읽기 전용 "Not a user setting", 가린 층 note) — 끝(76747fd46) | EditorTests(`InspectorEditGate_*` 2·`SettingsSession_*` EditState 검사) |
 | ST5g4c2 | 세부 14 c2: 절 머리 저장 줄·Show in Explorer(`platform::RevealInFileManager`), Reset to Defaults 확인 대화상자 — 끝(66506c6b4) | EditorTests(`SettingsView_HeaderShowsSaveLine`)·Foundation(`RevealInFileManager_*` 2) |
 | ST5g4c3 | 세부 14 c3: 세션 `OnWritten`·`SettingsNotices`(쓰기·저장 실패·가려진 쓰기 알림), 재시작 알림·`ShellExtensions::RequestRestart`·절 머리 대기 수, 마지막 쓴 값 기준 비교 — 끝(929579256) | EditorTests(`SettingsSession_NoticesShadowAndRestart`), Strata self-test |
-| ST5g4d | self-test 검사(31.5)와 캡처 `ProjectSettings.ppm`·`EditorPreferences.ppm` 직접 확인 | self-test, snapshot |
+| ST5g4d | 세부 15: 셸이 열지 않는 확장의 selfCheck를 열어 부름, 설정 패널 selfCheck(메뉴 항목·Physics 행 값·Inspector 절 쓰기와 Reset), 캡처 `ProjectSettings.ppm`·`EditorPreferences.ppm` 직접 확인 | Strata self-test |
 
 ### 31.8 개정 이력
 
@@ -272,3 +279,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 14 | 2026-12-11 | ST5g4b 구현 기록: 트리 행·출처(`SettingsTreeRow`·`SettingsTreeSource` — 범주 뿌리 key에 표지 bit), 범주 행을 고르면 첫 절, 형식 없는 절·열기 실패는 보기 안내 글, 패널 획득 실패는 패널 자리 글, 시험 `SettingsView_*` 3(Editor 첫 절·Project 범주와 고르기·프로젝트 없으면 읽기 전용) |
 | 15 | 2026-12-11 | 세부 14(ST5g4c를 c1 행 hook·c2 절 머리·c3 알림·재시작으로 나눔 — `InspectorEditGate`, `RevealInFileManager`, Reset 묻기·적용 분리, `SettingsNotices`, `RequestRestart`) |
 | 16 | 2026-12-11 | ST5g4c 구현 기록: c1 hook은 값 읽기 때 대상마다 부르고 행 툴팁에 note(`PropertyGridItem::toolTipNote`), c2 `RevealInFileManager`는 Windows만(Posix Unsupported), c3 알림 서비스는 모듈 Startup이 host에 줌(`SetShellServices`), 쓰기 비교 기준을 마지막 쓴 대리 값으로(가린·재시작 대기 멤버 되풀이 쓰기 막음), Config `ConfigLayerName` export, 재시작 대기 멤버 다시 읽기 한계(31.6) |
+| 17 | 2026-12-11 | 세부 15(ST5g4d self-test — 셸이 열지 않는 확장의 selfCheck를 열어 부르고 닫음, 설정 패널 selfCheck, 세션 `ExportConfigValue`) |
