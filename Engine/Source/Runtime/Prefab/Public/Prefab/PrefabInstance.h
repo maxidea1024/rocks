@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <Prefab/PrefabOverride.h>
+#include <Prefab/PrefabOverrideIssue.h>
 
 // 추적 프리팹 인스턴스 장부다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.5절 PF5c). tracked
 // spawn은 인스턴스마다 항목 하나(PrefabInstanceRecord)를 PrefabWorld에 남겨 "이 Actor가 어느
@@ -51,7 +52,8 @@ struct PrefabSpawnedNode {
 // Actor가 World 레코드에서 지워지면 사라진다.
 struct PrefabInstanceRecord {
     explicit PrefabInstanceRecord(Allocator& allocator) noexcept
-        : overrides(allocator), nodes(allocator), added(allocator), actors(allocator) {
+        : overrides(allocator), nodes(allocator), added(allocator), actors(allocator),
+          unapplied(allocator) {
     }
 
     PrefabInstanceRecord(const PrefabInstanceRecord&) = delete;
@@ -82,6 +84,11 @@ struct PrefabInstanceRecord {
     Array<PrefabSpawnedNode> added;
     // 인스턴스의 Actor다(실효 루트 — PrefabSpawnResult::actors와 같다).
     Array<ObjectHandle> actors;
+    // spawn이 적용하지 못한 overrides 항목이다(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.6절 —
+    // 진단 PrefabOverrideOrphaned·PrefabOverrideTypeMismatch·PrefabOverrideNeedsReview·
+    // PrefabAddedNodeParentMissing을 받은 항목, (kind, entry) 순·중복 없음). 수집이 이 항목을 옛
+    // 주소 그대로 다음 집합에 옮긴다(PF7a1b). 비어 있으면 모든 항목을 적용했다.
+    Array<PrefabOverrideEntryRef> unapplied;
     // 아직 World 레코드에 있는 Actor 수다(0이 되면 항목이 사라진다).
     uint32 liveActors = 0;
 };

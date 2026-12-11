@@ -478,28 +478,28 @@ struct OverrideScene {
     }
 
     // set으로 spawn한다(nodes는 원형 노드 수 — 비면 받지 않는다).
-    Result<PrefabSpawnResult> Spawn(const SharedPtr<const PrefabArchetype>& archetype,
-                                    const PrefabOverrideSet* set,
-                                    Array<PrefabOverrideIssue>* issues,
-                                    Span<ObjectHandle> nodes = {},
-                                    AssetDiagnostic* failure = nullptr) noexcept {
+    Result<PrefabSpawnResult>
+    Spawn(const SharedPtr<const PrefabArchetype>& archetype, const PrefabOverrideSet* set,
+          Array<PrefabOverrideIssue>* issues, Span<ObjectHandle> nodes = {},
+          AssetDiagnostic* failure = nullptr, bool tracked = false) noexcept {
         SpawnPrefabParams params;
         params.level = target->PersistentLevel();
         params.overrides = set;
         params.issues = issues;
+        params.tracked = tracked;
         return SpawnPrefabArchetype(*prefabs, archetype, params, nodes, nullptr, failure);
     }
 
     // set으로 spawn하고 추가 노드 대응을 받는다.
-    Result<PrefabSpawnResult> SpawnAdded(const SharedPtr<const PrefabArchetype>& archetype,
-                                         const PrefabOverrideSet* set,
-                                         Array<PrefabOverrideIssue>* issues,
-                                         Array<PrefabSpawnedNode>& added,
-                                         AssetDiagnostic* failure = nullptr) noexcept {
+    Result<PrefabSpawnResult>
+    SpawnAdded(const SharedPtr<const PrefabArchetype>& archetype, const PrefabOverrideSet* set,
+               Array<PrefabOverrideIssue>* issues, Array<PrefabSpawnedNode>& added,
+               AssetDiagnostic* failure = nullptr, bool tracked = false) noexcept {
         SpawnPrefabParams params;
         params.level = target->PersistentLevel();
         params.overrides = set;
         params.issues = issues;
+        params.tracked = tracked;
         return SpawnPrefabArchetype(*prefabs, archetype, params, {}, &added, failure);
     }
 
@@ -1840,6 +1840,212 @@ TEST(PrefabOverride_AddedNodeNameConflictAndMissingParent) {
 
     // 추가 루트는 남은 원형 루트 뒤에 있다(모르는 타입 노드는 루트가 아니다).
     CHECK(spawned.Value().actors.Size() == 2);
+}
+
+// 진단 목록에서 적용하지 못한 항목 표를 만든다(Docs/Design/Prefab 16.6절 — 고아·형식 불일치·검토·
+// 부모 없는 추가 코드, (kind, entry) 순·중복 없음).
+Array<PrefabOverrideEntryRef> UnappliedOf(Allocator& allocator,
+                                          Span<const PrefabOverrideIssue> issues) noexcept {
+    Array<PrefabOverrideEntryRef> out(allocator);
+    for (const PrefabOverrideIssue& issue : issues) {
+        if (issue.code != AssetDiagnosticCode::PrefabOverrideOrphaned &&
+            issue.code != AssetDiagnosticCode::PrefabOverrideTypeMismatch &&
+            issue.code != AssetDiagnosticCode::PrefabOverrideNeedsReview &&
+            issue.code != AssetDiagnosticCode::PrefabAddedNodeParentMissing) {
+            continue;
+        }
+
+        const PrefabOverrideEntryRef ref{issue.kind, issue.entry};
+        usize at = 0;
+        while (at < out.Size() && out[at] < ref) {
+            ++at;
+        }
+
+        if (at == out.Size() || !(out[at] == ref)) {
+            CHECK(out.TryInsert(ref, at));
+        }
+    }
+
+    return out;
+}
+
+bool SameEntries(Span<const PrefabOverrideEntryRef> left,
+                 Span<const PrefabOverrideEntryRef> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!(left[index] == right[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool HoldsEntry(Span<const PrefabOverrideEntryRef> entries, PrefabOverrideEntryKind kind,
+                uint32 entry) noexcept {
+    for (const PrefabOverrideEntryRef& ref : entries) {
+        if (ref == PrefabOverrideEntryRef{kind, entry}) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 추적 spawn은 적용하지 못한 항목을 추적 항목 unapplied에 남긴다(Docs/Design/Prefab/
+// 15-Pf7Propagation.ko.md 16.6절 PF7a1a): 고아 값·key(사라진 필드·사라진 노드), 형식 불일치 값,
+// 검토 값·key, 부모 없는 추가 노드(자손 포함)·모르는 타입 추가 노드·모르는 선언 subobject 추가
+// 노드가 (kind, entry) 순·중복 없이 들고, 사라진 노드를 가리킨 참조 값(PrefabReferenceToRemovedNode
+// — 적용함)·이름 겹침 추가 노드(접미로 적용함)·원형 노드 삭제는 들지 않는다. 진단 수신 목록이 없는
+// spawn도 같은 표를 남기고, 추적하지 않는 spawn은 항목이 없다.
+TEST(PrefabRebase_UnappliedRecorded) {
+    OverrideScene scene(54);
+    REQUIRE(scene.Ready());
+    using Kind = PrefabOverrideEntryKind;
+    using Code = AssetDiagnosticCode;
+    {
+        const ObjectHandle actor = scene.Author<PrefabOverrideActor>();
+        const ObjectHandle stale = scene.Author<PrefabCacheActor>();
+        const ObjectHandle roots[] = {actor, stale};
+        auto archetype = scene.Make(roots);
+        REQUIRE(archetype);
+        OverrideBuilder builder(scene.allocator);
+        const Guid extra[] = {VanishedNode};
+        REQUIRE(builder.Begin(*archetype, extra));
+        const uint32 address = builder.NumberOf(scene.NodeOf(actor));
+        const uint32 staleAddress = builder.NumberOf(scene.NodeOf(stale));
+        const uint32 vanished = builder.NumberOf(VanishedNode);
+        const Guid valuePath[] = {FieldOf<PrefabOverrideActor>("value")};
+        const Guid limitPath[] = {FieldOf<PrefabOverrideActor>("limit")};
+        const Guid partnerPath[] = {FieldOf<PrefabOverrideActor>("partner")};
+        const Guid keptPath[] = {FieldOf<PrefabCacheActor>("kept")};
+        const Guid missingPath[] = {VanishedField};
+        const Guid tagsPath[] = {FieldOf<PrefabOverrideActor>("markers")};
+        const Guid missingKeyPath[] = {VanishedKeyField};
+        Array<uint8> value(scene.allocator);
+        Array<uint8> reference(scene.allocator);
+        Array<uint8> narrow(scene.allocator);
+        REQUIRE(PutI64(value, OverrideValue));
+        REQUIRE(PutU32(reference, vanished));
+        REQUIRE(PutU32(narrow, 7));
+        REQUIRE(builder.Value(address, valuePath, I64Wire, value.View()));
+        REQUIRE(builder.Value(address, partnerPath, U32Wire, reference.View()));
+        REQUIRE(builder.Value(address, missingPath, I64Wire, value.View()));
+        REQUIRE(builder.Value(address, limitPath, U32Wire, narrow.View()));
+        REQUIRE(builder.Value(staleAddress, keptPath, I64Wire, value.View()));
+        REQUIRE(builder.Value(vanished, valuePath, I64Wire, value.View()));
+        REQUIRE(builder.Key(vanished, tagsPath, 1, false));
+        REQUIRE(builder.Key(address, missingKeyPath, 1, false));
+        REQUIRE(builder.Key(staleAddress, missingKeyPath, 1, false));
+        REQUIRE(builder.Version(VersionOf<PrefabOverrideActor>()));
+        REQUIRE(builder.Version(VersionOf<PrefabCacheActor>(1)));
+        builder.Sort();
+        const PrefabOverrideSet& set = builder.set;
+        Array<PrefabOverrideIssue> issues(scene.allocator);
+        auto spawned = scene.Spawn(archetype, &set, &issues, {}, nullptr, true);
+        REQUIRE(spawned);
+        const PrefabInstanceRecord* record = scene.prefabs->FindInstance(spawned.Value().instance);
+        REQUIRE(record != nullptr);
+        const Array<PrefabOverrideEntryRef> expected = UnappliedOf(scene.allocator, issues.View());
+        // 값 넷(고아 둘·형식 불일치·검토)·key 셋(고아 둘·검토)이다.
+        constexpr usize Unapplied = 7;
+        CHECK(expected.Size() == Unapplied);
+        CHECK(SameEntries(record->unapplied.View(), expected.View()));
+        const auto valueAt = [&](uint32 owner, Guid field) noexcept {
+            return static_cast<uint32>(ValueIndex(set, owner, field));
+        };
+        const auto keyAt = [&](uint32 owner, Guid field) noexcept {
+            return static_cast<uint32>(KeyIndex(set, owner, field));
+        };
+        const Span<const PrefabOverrideEntryRef> table = record->unapplied.View();
+        CHECK(HoldsEntry(table, Kind::Value, valueAt(address, VanishedField)));
+        CHECK(HoldsEntry(table, Kind::Value, valueAt(address, limitPath[0])));
+        CHECK(HoldsEntry(table, Kind::Value, valueAt(staleAddress, keptPath[0])));
+        CHECK(HoldsEntry(table, Kind::Value, valueAt(vanished, valuePath[0])));
+        CHECK(HoldsEntry(table, Kind::Key, keyAt(vanished, tagsPath[0])));
+        CHECK(HoldsEntry(table, Kind::Key, keyAt(address, VanishedKeyField)));
+        CHECK(HoldsEntry(table, Kind::Key, keyAt(staleAddress, VanishedKeyField)));
+        // 참조 진단 항목(적용함)과 적용한 값은 들지 않는다.
+        CHECK(HasIssue(issues.View(), Code::PrefabReferenceToRemovedNode, Kind::Value,
+                       valueAt(address, partnerPath[0])));
+        CHECK(!HoldsEntry(table, Kind::Value, valueAt(address, partnerPath[0])));
+        CHECK(!HoldsEntry(table, Kind::Value, valueAt(address, valuePath[0])));
+        for (usize index = 1; index < table.Size(); ++index) {
+            CHECK(table[index - 1] < table[index]);
+        }
+
+        // 진단 수신 목록이 없어도 같은 표다.
+        auto silent = scene.Spawn(archetype, &set, nullptr, {}, nullptr, true);
+        REQUIRE(silent);
+        const PrefabInstanceRecord* quiet = scene.prefabs->FindInstance(silent.Value().instance);
+        REQUIRE(quiet != nullptr);
+        CHECK(SameEntries(quiet->unapplied.View(), expected.View()));
+
+        // 추적하지 않는 spawn은 항목이 없다.
+        auto plain = scene.Spawn(archetype, &set, nullptr);
+        REQUIRE(plain);
+        CHECK(!plain.Value().instance.IsValid());
+
+        // override 없는 추적 spawn은 표가 빈다.
+        auto bare = scene.Spawn(archetype, nullptr, nullptr, {}, nullptr, true);
+        REQUIRE(bare);
+        const PrefabInstanceRecord* empty = scene.prefabs->FindInstance(bare.Value().instance);
+        REQUIRE(empty != nullptr);
+        CHECK(empty->unapplied.IsEmpty());
+    }
+
+    // 추가 노드: 부모가 지워진 노드와 그 자손, 모르는 타입 노드와 그 자손, 모르는 선언 subobject
+    // 노드가 들고, 이름 겹침 노드와 원형 노드 삭제는 들지 않는다.
+    {
+        const ObjectHandle kept = scene.Author<SubobjectActor>();
+        const ObjectHandle removed = scene.Author<SubobjectActor>();
+        const ObjectHandle roots[] = {kept, removed};
+        auto archetype = scene.Make(roots);
+        REQUIRE(archetype);
+        OverrideBuilder builder(scene.allocator);
+        REQUIRE(builder.Begin(*archetype));
+        const uint32 keptAddress = builder.NumberOf(scene.NodeOf(kept));
+        const uint32 removedAddress = builder.NumberOf(scene.NodeOf(removed));
+        REQUIRE(builder.set.removed.TryPushBack(removedAddress));
+        const Guid logicType = GeneratedType<SubobjectLogicComponent>::Id();
+        using AddedKind = PrefabAddedNodeKind;
+        uint64 next = 40;
+        auto add = [&](AddedKind kind, uint32 parent, Guid type, StringView name,
+                       Guid subobject = {}) noexcept {
+            return builder.Add(kind, parent, type, name.IsEmpty() ? Name{} : scene.Intern(name),
+                               Guid{0x504f5641, ++next}, subobject);
+        };
+        const uint32 declaredName = add(AddedKind::Object, keptAddress, logicType, "logic");
+        const uint32 lost = add(AddedKind::Object, removedAddress, logicType, "Lost");
+        const uint32 deeper = add(AddedKind::Object, lost, logicType, "Deeper");
+        const uint32 ghost = add(AddedKind::Object, keptAddress, UnknownAddedType, "Ghost");
+        const uint32 underGhost = add(AddedKind::Object, ghost, logicType, "Haunt");
+        const uint32 owner = add(AddedKind::Object, 0, GeneratedType<SubobjectActor>::Id(), {});
+        const uint32 missing =
+            add(AddedKind::DeclaredSubobject, owner, Guid{}, {}, UnknownSubobject);
+        REQUIRE(declaredName != 0 && lost != 0 && deeper != 0 && ghost != 0 && underGhost != 0 &&
+                owner != 0 && missing != 0);
+        Array<PrefabOverrideIssue> issues(scene.allocator);
+        Array<PrefabSpawnedNode> added(scene.allocator);
+        auto spawned = scene.SpawnAdded(archetype, &builder.set, &issues, added, nullptr, true);
+        REQUIRE(spawned);
+        const PrefabInstanceRecord* record = scene.prefabs->FindInstance(spawned.Value().instance);
+        REQUIRE(record != nullptr);
+        const uint32 base = builder.set.archetypeNodes + 1;
+        const PrefabOverrideEntryRef expected[] = {{Kind::Added, lost - base},
+                                                   {Kind::Added, deeper - base},
+                                                   {Kind::Added, ghost - base},
+                                                   {Kind::Added, underGhost - base},
+                                                   {Kind::Added, missing - base}};
+        CHECK(SameEntries(record->unapplied.View(), Span<const PrefabOverrideEntryRef>(expected)));
+        CHECK(HasIssue(issues.View(), Code::PrefabNodeNameConflict, Kind::Added,
+                       declaredName - base));
+        CHECK(!HoldsEntry(record->unapplied.View(), Kind::Added, declaredName - base));
+        CHECK(!HoldsEntry(record->unapplied.View(), Kind::Removed, 0));
+    }
 }
 
 // 추가 노드 NodeGuid가 (주소 표에 없는) 원형 노드 NodeGuid와 같으면 주소가 어느 노드인지
