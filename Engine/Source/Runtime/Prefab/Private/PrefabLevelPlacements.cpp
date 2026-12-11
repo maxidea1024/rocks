@@ -55,6 +55,11 @@ Result<void> CopyPlacement(World& world, ObjectHandle level, uint32 index,
 
         out.baseRevision = value->baseRevision;
         out.transform = value->transform;
+        out.entityFrame.Clear();
+        if (!out.entityFrame.TryAppend(value->entityFrame.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         return CopyPrefabOverrideSet(value->overrides, out.overrides);
     });
 }
@@ -342,6 +347,10 @@ Result<void> PrefabLevelPlacements::KeepPlacement(ObjectHandle level,
     copy.instanceGuid = placement.instanceGuid;
     copy.baseRevision = placement.baseRevision;
     copy.transform = placement.transform;
+    if (!copy.entityFrame.TryAppend(placement.entityFrame.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     if (auto assigned = copy.prefab.TryAssign(placement.prefab.asset, StringView()); !assigned) {
         return assigned;
     }
@@ -540,6 +549,7 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     params.level = level;
     params.transform = placement.transform;
     params.instanceGuid = placement.instanceGuid;
+    params.entityFrame = placement.entityFrame.View();
     params.tracked = true;
     params.overrides =
         prefab_level_placements::IsEmptySet(placement.overrides) ? nullptr : &placement.overrides;
@@ -578,6 +588,21 @@ Result<PrefabPlacementResolved> ResolvePrefabPlacement(PrefabLevelPlacements& pl
 
     if (placement.instanceGuid == Guid{} || placement.prefab.IsNull()) {
         return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 저장된 파생 틀이 정규형이 아니면 손상이다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md
+    // 16.33.2절 O2).
+    if (!IsCanonicalPrefabEntityFrame(placement.instanceGuid, placement.entityFrame.View())) {
+        Log::Error(prefab_level_placements::LogPrefabPlacement,
+                   "Prefab {Prefab} placement {Instance} has a corrupt entity frame",
+                   placement.prefab.asset.value, placement.instanceGuid);
+        if (failure != nullptr) {
+            failure->code = AssetDiagnosticCode::CorruptPackage;
+            failure->error = ErrorCode::CorruptData;
+            failure->asset = placement.prefab.asset;
+        }
+
+        return Out::Failure(ErrorCode::CorruptData);
     }
 
     const PrefabPlacementArchetypes& archetypes = placements.Archetypes();

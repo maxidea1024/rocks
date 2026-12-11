@@ -30,6 +30,9 @@ constexpr uint8 NoBase = 0;
 constexpr uint8 HasBase = 1;
 // contentRevision 별칭 칸 표지다(별칭이 있을 때만 쓴다).
 constexpr uint8 AliasSection = 1;
+// contentRevision 중첩 배치 틀 칸 표지다(틀 있는 중첩 배치가 있을 때만 쓴다 — Docs/Design/Prefab/
+// 24-Pf7e3OneLevel.ko.md 16.33.2절 O2).
+constexpr uint8 EntityFrameSection = 2;
 
 void UpdateByte(ContentHasher& hasher, uint8 value) noexcept {
     hasher.Update(Span<const uint8>(&value, 1));
@@ -218,6 +221,27 @@ Result<ContentHash> ComputeContentRevision(NamePool* names, Span<const uint8> bo
             UpdateGuids(hasher, alias.from.instancePath.View());
             UpdateGuid(hasher, alias.from.node);
             UpdateGuid(hasher, alias.to);
+        }
+    }
+
+    // 틀 칸은 틀 있는 중첩 배치가 있을 때만 (원소 번호, 틀) 목록으로 더한다(중첩 원소 인코딩을
+    // 바꾸지 않아 틀 없는 prefab의 해시는 그대로다).
+    uint32 framed = 0;
+    for (const PrefabPlacement& nested : composition.nested) {
+        framed += nested.entityFrame.IsEmpty() ? 0 : 1;
+    }
+
+    if (framed != 0) {
+        UpdateByte(hasher, EntityFrameSection);
+        UpdateLittle<sizeof(uint32)>(hasher, framed);
+        for (usize index = 0; index < composition.nested.Size(); ++index) {
+            const PrefabPlacement& nested = composition.nested[index];
+            if (nested.entityFrame.IsEmpty()) {
+                continue;
+            }
+
+            UpdateLittle<sizeof(uint32)>(hasher, static_cast<uint32>(index));
+            UpdateGuids(hasher, nested.entityFrame.View());
         }
     }
 

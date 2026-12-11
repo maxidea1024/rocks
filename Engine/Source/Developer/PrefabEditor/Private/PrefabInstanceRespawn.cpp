@@ -269,6 +269,7 @@ Result<PrefabInstanceId> SpawnState(PrefabWorld& prefabs,
     params.level = level;
     params.transform = placement.transform;
     params.instanceGuid = placement.instanceGuid;
+    params.entityFrame = placement.entityFrame.View();
     params.tracked = true;
     params.overrides =
         IsEmptyPrefabOverrideSet(placement.overrides) ? nullptr : &placement.overrides;
@@ -384,6 +385,11 @@ Result<void> CopyPrefabEditPlacement(const PrefabPlacement& source, PrefabPlacem
     out.instanceGuid = source.instanceGuid;
     out.baseRevision = source.baseRevision;
     out.transform = source.transform;
+    out.entityFrame.Clear();
+    if (!out.entityFrame.TryAppend(source.entityFrame.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     if (auto assigned = out.prefab.TryAssign(source.prefab.asset, StringView()); !assigned) {
         return assigned;
     }

@@ -84,4 +84,23 @@ inline bool SameIndex(const AssetIndex& left, const AssetIndex& right) noexcept 
     return true;
 }
 
+// 폴더 표(7.1절 25 A2j)가 같은지다. 서비스 쓰기(이동·삭제·복제·임포트)가 만들거나 지운
+// 디렉터리는 감시 갱신이 맞추므로 SameIndex에 넣지 않는다 — 색인 갱신·감시 시험만 함께 본다.
+inline bool SameFolders(const AssetIndex& left, const AssetIndex& right) noexcept {
+    if (left.FolderCount() != right.FolderCount()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.FolderCount(); ++index) {
+        const AssetIndexFolder& a = left.FolderAt(index);
+        const AssetIndexFolder& b = right.FolderAt(index);
+        if (a.mount != b.mount || a.path.View() != b.path.View() || a.key.View() != b.key.View() ||
+            a.relative.View() != b.relative.View()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace rocks::asset_database_test

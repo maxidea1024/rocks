@@ -605,10 +605,47 @@ Result<void> AddAddedSubobjectTargets(World& world, const TypeSchema& schema, Ob
     return Result<void>::Success();
 }
 
+// 중첩 배치마다 펼친 Entity 경로 길이(틀 길이 — 비면 1 — + 그 원형의 가장 긴 Entity 경로)가
+// MaxPrefabEntityPathDepth 이하인지 본다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O3).
+// entries는 placements와 같은 순서다. 오류: 넘음 InvalidArgument·PrefabDepthExceeded(Error 로그).
+Result<void> CheckNestedEntityDepth(const PrefabWorld& prefabs, Span<const NestedEntry> entries,
+                                    Span<const PrefabPlacement> placements, AssetId asset,
+                                    AssetDiagnostic* failure) noexcept {
+    for (usize index = 0; index < placements.Size(); ++index) {
+        const PrefabInstanceRecord* record = prefabs.FindInstance(entries[index].id);
+        if (record == nullptr) {
+            platform::Fatal("Prefab save: nested instance record went away while saving");
+        }
+
+        usize inner = 0;
+        for (const PrefabArchetypePath& row : record->archetype->Paths()) {
+            const usize length = row.entityPath.IsEmpty() ? row.path.Size() : row.entityPath.Size();
+            inner = length > inner ? length : inner;
+        }
+
+        const PrefabPlacement& placement = placements[index];
+        const usize frame = placement.entityFrame.IsEmpty() ? 1 : placement.entityFrame.Size();
+        if (frame + inner > MaxPrefabEntityPathDepth) {
+            Log::Error(LogPrefabEditing,
+                       "Prefab {Prefab} nested instance {Instance} would expand to an entity path "
+                       "of {Length} instance ids, more than the entity path limit {Limit}",
+                       asset.value, placement.instanceGuid, frame + inner,
+                       MaxPrefabEntityPathDepth);
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::PrefabDepthExceeded,
+                                        ErrorCode::InvalidArgument, asset);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 수집 번호 대응으로 중첩 대상 표를 만든다(15.29.3절 4): handle → 번호 a → 수집 집합
 // addresses[a - 1] → 표 주소 [N] + instancePath·node. Actor면 entityGuid 필드 값을 Entity 집합에
-// 넣는다(spawn 다시 매기기 규칙의 값과 같아야 한다 — 다르면 계약 위반).
-Result<void> BuildNestedTargets(Allocator& allocator, World& world,
+// 넣는다(spawn 다시 매기기 규칙의 값과 같아야 한다 — 다르면 계약 위반). entries는 placements와
+// 같은 순서의 추적 항목이다(원형 노드 Entity는 원형 Entity 경로를 따른다 — Docs/Design/Prefab/
+// 24-Pf7e3OneLevel.ko.md 16.33.3절).
+Result<void> BuildNestedTargets(Allocator& allocator, World& world, const PrefabWorld& prefabs,
+                                Span<const NestedEntry> entries,
                                 Span<const PrefabPlacement> placements,
                                 Span<const NestedNumber> numbers, AssetId asset,
                                 PrefabNestedTargets& targets, AssetDiagnostic* failure) noexcept {
@@ -672,10 +709,25 @@ Result<void> BuildNestedTargets(Allocator& allocator, World& world,
         // 다시 열면 그 Actor가 갖는 Entity다. 원형 노드는 spawn이 이미 이 값을 주었다(다르면 spawn
         // 다시 매기기 계약 위반). 세션에서 새로 더한 추가 Actor는 아직 지금 entityGuid라 그 값을
         // 가리키는 본문 SoftEntityId는 표 밖으로 거부된다(본문 값을 바꾸지 않는다 — 15.29.9절).
-        const Guid expected = DerivePrefabEntityId(
-            placement.instanceGuid,
-            DerivePrefabAddressEntity(address.instancePath.View(), address.node));
         const uint32 archetypeNodes = placement.overrides.archetypeNodes;
+        Guid local = address.node;
+        if (entry.number <= archetypeNodes) {
+            // 수집 주소는 원형에서 온다(찾지 못하면 계약 위반).
+            const PrefabInstanceRecord* record = prefabs.FindInstance(entries[entry.instance].id);
+            if (record == nullptr) {
+                platform::Fatal("Prefab save: nested instance record went away while saving");
+            }
+
+            auto node = record->archetype->FindNode(address);
+            if (!node) {
+                platform::Fatal("Prefab save: nested collect address is not in its archetype");
+            }
+
+            local = record->archetype->NodeEntity(node.Value());
+        }
+
+        const Guid expected =
+            PrefabInstanceEntity(placement.instanceGuid, placement.entityFrame.View(), local);
         if (!(entity == expected) && entry.number <= archetypeNodes) {
             Log::Error(LogPrefabEditing,
                        "Prefab {Prefab} nested instance {Instance} actor has entity {Entity}, "
@@ -1108,6 +1160,14 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return Result<Out>::Failure(captured.Error());
     }
 
+    // Entity 경로 한도(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O3 — 만드는 쪽이
+    // 거부한다): 중첩 배치 틀(없으면 [N]) ++ 그 원형의 가장 긴 Entity 경로.
+    if (auto checked = CheckNestedEntityDepth(*input.prefabs, entries.View(), placements.View(),
+                                              asset, failure);
+        !checked) {
+        return Result<Out>::Failure(checked.Error());
+    }
+
     // shear 검사(15.29.3절 3).
     if (auto sheared = CheckNestedShear(world, placements.View(), numbers.View(), asset, failure);
         !sheared) {
@@ -1116,8 +1176,8 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
 
     // 중첩 대상 표(15.29.3절 4 — 본문 → 중첩 참조 행과 본문 SoftEntityId 허용 집합).
     PrefabNestedTargets targets(allocator);
-    if (auto built = BuildNestedTargets(allocator, world, placements.View(), numbers.View(), asset,
-                                        targets, failure);
+    if (auto built = BuildNestedTargets(allocator, world, *input.prefabs, entries.View(),
+                                        placements.View(), numbers.View(), asset, targets, failure);
         !built) {
         return Result<Out>::Failure(built.Error());
     }

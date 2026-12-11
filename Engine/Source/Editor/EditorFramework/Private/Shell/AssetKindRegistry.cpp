@@ -171,6 +171,20 @@ const AssetOpener* AssetKindRegistry::OpenerFor(TypeId type) const noexcept {
     return fallback_.IsBound() ? &fallback_ : nullptr;
 }
 
+bool AssetKindRegistry::CanCreate(TypeId type) const noexcept {
+    const AssetKindDesc* kind = FindExact(type);
+    return kind != nullptr && kind->create.IsBound();
+}
+
+Result<AssetId> AssetKindRegistry::Create(const AssetCreateArgs& args) noexcept {
+    const AssetKindDesc* kind = FindExact(args.type);
+    if (kind == nullptr || !kind->create.IsBound()) {
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    return kind->create.Execute(args);
+}
+
 bool AssetKindRegistry::CanOpen(TypeId type) const noexcept {
     return OpenerFor(type) != nullptr;
 }

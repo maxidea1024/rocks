@@ -20,7 +20,8 @@ class TextShaper;
 //
 // 사용 예:
 //   auto add = SharedPtr<ActionButton>::TryMake(allocator, allocator, shaper);
-//   (void)add.Value()->Initialize({.kind = ActionButtonKind::Positive, .text = "Add",
+//   (void)add.Value()->Initialize({.kind = ActionButtonKind::Positive,
+//                                  .text = Loc("MyTool.Add", "Add"),
 //                                  .makeMenu = MenuFactory::CreateLambda(...)});
 class ROCKS_TOOLELEMENTS_API ActionButton final : public MenuAnchor {
     ROCKS_UI_ELEMENT(ActionButton, MenuAnchor)
@@ -28,7 +29,8 @@ class ROCKS_TOOLELEMENTS_API ActionButton final : public MenuAnchor {
 public:
     struct Args {
         ActionButtonKind kind = ActionButtonKind::Default;
-        StringView text{};
+        // 보일 글자다(Text::IsEmpty면 글자 칸을 접는다 — 언어가 바뀌면 다시 푼다).
+        Text text{};
         // 종류 기본 아이콘 대신이다(비우면 종류 기본 — Default·Primary·Simple은 없음).
         Optional<VectorImageKey> icon{};
         Delegate<void()> onClicked{};
@@ -44,7 +46,7 @@ public:
     // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 글꼴 크기가 음수·비유한이거나, onClicked와
     // makeMenu가 둘 다 없으면 InvalidArgument(원인 경고 로그)다.
     Result<void> Initialize(Args&& args) noexcept;
-    Result<void> SetText(StringView text) noexcept;
+    Result<void> SetText(const Text& text) noexcept;
     StringView GetText() const noexcept;
     ActionButtonKind Kind() const noexcept;
     // 누름 콜백이 없어 메뉴를 여는 콤보 버튼인지다.

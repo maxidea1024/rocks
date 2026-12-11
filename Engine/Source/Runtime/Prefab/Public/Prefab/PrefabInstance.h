@@ -52,8 +52,8 @@ struct PrefabSpawnedNode {
 // Actor가 World 레코드에서 지워지면 사라진다.
 struct PrefabInstanceRecord {
     explicit PrefabInstanceRecord(Allocator& allocator) noexcept
-        : overrides(allocator), nodes(allocator), added(allocator), actors(allocator),
-          unapplied(allocator) {
+        : entityFrame(allocator), overrides(allocator), nodes(allocator), added(allocator),
+          actors(allocator), unapplied(allocator) {
     }
 
     PrefabInstanceRecord(const PrefabInstanceRecord&) = delete;
@@ -61,6 +61,10 @@ struct PrefabInstanceRecord {
 
     // 인스턴스 Guid다(레벨 지역 값 — 파생 Entity ID의 입력, 배치 기록이 저장하는 값).
     Guid instanceGuid;
+    // 파생 틀이다(SpawnPrefabParams::entityFrame의 사본 — 비면 [instanceGuid], 배치 기록이
+    // 저장하는 값, Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2). 노드 Entity는
+    // PrefabInstanceEntity(instanceGuid, entityFrame, e)다.
+    Array<Guid> entityFrame;
     // World 안 열쇠다(PrefabInstanceKey(Level의 레벨 인스턴스 Guid, instanceGuid) — PrefabWorld
     // 안에서 하나, FindInstanceByGuid의 값).
     Guid key;

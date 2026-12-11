@@ -43,7 +43,7 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
     if (!args.onClicked && !args.makeMenu) {
         Log::Warning(LogActionButton,
                      "The action button '{Text}' has neither a click callback nor a menu",
-                     args.text);
+                     args.text.SourcePattern());
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -53,15 +53,15 @@ Result<void> ActionButton::Initialize(Args&& args) noexcept {
     const Optional<VectorImageKey> icon = args.icon ? args.icon : style.icon;
     fontSizeFromArgs_ = args.fontSize > 0;
     fontSize_ = fontSizeFromArgs_ ? args.fontSize : style.text.font.size;
-    Text text = Text::FromValue(args.text);
+    Text text = BlankIfEmpty(args.text);
     auto label = MakePlainLabel(allocator_, shaper_, text, fontSize_);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     if (!label || !row) {
         return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
     }
 
-    label.Value()->SetVisibility(args.text.IsEmpty() ? Visibility::Collapsed
-                                                     : Visibility::HitTestInvisible);
+    label.Value()->SetVisibility(text.IsEmpty() ? Visibility::Collapsed
+                                                : Visibility::HitTestInvisible);
     // 아이콘이 없으면 0×16 빈칸으로 높이를 지킨다(UE MakeButtonContent의 SSpacer).
     SharedPtr<Element> lead;
     SharedPtr<Frame> iconFrame;
@@ -183,12 +183,12 @@ Vec4 ActionButton::ContentPadding() const noexcept {
     return padding_;
 }
 
-Result<void> ActionButton::SetText(StringView text) noexcept {
+Result<void> ActionButton::SetText(const Text& text) noexcept {
     if (!label_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    Text next = Text::FromValue(text);
+    Text next = BlankIfEmpty(text);
     auto shaped = BindPlainLabel(*label_, shaper_, next, fontSize_);
     if (!shaped) {
         return shaped;

@@ -6,6 +6,7 @@
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabModule.h>
+#include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabRevision.h>
 #include <Prefab/PrefabSpawn.h>
 #include <Serialization/Record.h>
@@ -629,6 +630,11 @@ TEST(PrefabAsset_ContentRevisionCoversComposition) {
                   [&] { (void)row.target.instancePath.TryPopBack(); }));
     CHECK(changes([&] { nested.crossReferences = {}; },
                   [&] { nested.crossReferences = Span<const PrefabCrossReference>(&row, 1); }));
+    // 파생 틀은 틀 있는 배치가 있을 때만 칸을 더한다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md
+    // 16.33.2절 O2): 틀을 넣으면 바뀌고 비우면 위 golden 그대로다.
+    CHECK(changes([&] { (void)placement.entityFrame.TryPushBack(InnerNested); },
+                  [&] { placement.entityFrame.Clear(); }));
+    CHECK(HashOf(names, bodyView, nodeView, nested) == nestedHash);
     // -0.0과 0.0은 같은 값이다.
     placement.transform.translation.y = 0.0;
     CHECK(HashOf(names, bodyView, nodeView, nested) == nestedHash);
@@ -706,6 +712,19 @@ TEST(PrefabAsset_NestedMaxElementsMatchesLimit) {
     }
 
     CHECK(matched == 3);
+}
+
+// 배치 파생 틀의 MaxElements(리터럴)는 Entity 경로 한도와 같다.
+TEST(PrefabPlacement_EntityFrameMaxElementsMatchesLimit) {
+    usize matched = 0;
+    for (const FieldSchema& field : GeneratedType<PrefabPlacement>::Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == "entityFrame") {
+            CHECK(field.maxElements == MaxPrefabEntityPathDepth);
+            ++matched;
+        }
+    }
+
+    CHECK(matched == 1);
 }
 
 } // namespace prefab_composition_tests_file

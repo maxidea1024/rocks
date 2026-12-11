@@ -289,8 +289,50 @@ Result<uint32> AssetBrowserModel::FindOrAddType(const TypeId& id, TypeRegistry* 
     return Result<uint32>::Success(index);
 }
 
-Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 folder,
-                                        uint32 type) noexcept {
+uint32 AssetBrowserModel::FindTypeIndex(const TypeId& id) const noexcept {
+    const uint32* found = typeIndex_.Find(id);
+    return found != nullptr ? *found : AssetBrowserNoType;
+}
+
+Result<uint64> AssetBrowserModel::AddPendingItem(uint32 folder, StringView name,
+                                                 uint32 type) noexcept {
+    if (folder >= folders_.Size() || type >= types_.Size()) {
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    String path(allocator_);
+    Result<void> built = path.TryAssign(folders_[folder]->path.View());
+    if (built) {
+        built = path.TryAppend("/");
+    }
+
+    if (built) {
+        built = path.TryAppend(name);
+    }
+
+    if (!built) {
+        return Result<uint64>::Failure(built.Error());
+    }
+
+    auto parsed = ParseLogicalPath(allocator_, path.View());
+    if (!parsed) {
+        return Result<uint64>::Failure(parsed.Error());
+    }
+
+    const StringView key = parsed.Value().Key();
+    if (FindFolderByKey(key) != AssetBrowserNoFolder || FindItemByKey(key) != AssetBrowserNoItem) {
+        return Result<uint64>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (auto added = AddItem(path.View(), key, folder, type, true); !added) {
+        return Result<uint64>::Failure(added.Error());
+    }
+
+    return Result<uint64>::Success(items_[items_.Size() - 1]->viewKey);
+}
+
+Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 folder, uint32 type,
+                                        bool pending) noexcept {
     auto made = UniquePtr<AssetBrowserItem>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -309,6 +351,7 @@ Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 
     item.nameOffset = NameOffset(item.path.View());
     item.folder = folder;
     item.type = type;
+    item.pending = pending;
     item.viewKey = UniqueViewKey(HashStringBytes(key) ^ AssetViewKeySalt);
     const auto index = static_cast<uint32>(items_.Size());
     if (auto pushed = items_.TryPushBack(Move(made.Value())); !pushed) {
@@ -331,7 +374,11 @@ Result<void> AssetBrowserModel::AddItem(StringView path, StringView key, uint32 
         }
     }
 
-    ++types_[type]->count;
+    // 임시 항목은 색인에 없다 — 형식 칸 수(Filters 목록 조건)에 넣지 않는다.
+    if (!pending) {
+        ++types_[type]->count;
+    }
+
     return Result<void>::Success();
 }
 
@@ -452,6 +499,44 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistr
             !added) {
             Clear();
             return Result<void>::Failure(added.Error());
+        }
+    }
+
+    // 색인 폴더다(빈 폴더 포함 — Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.12절 4). 비교 키
+    // 순이라 부모가 자식보다 먼저 온다. 패키지 경로에서 나온 폴더와 같은 키는 하나다.
+    Array<const AssetIndexFolder*> indexFolders(allocator_);
+    for (const AssetMount mount : BrowserMountOrder) {
+        if (!layout.HasMount(mount)) {
+            continue;
+        }
+
+        indexFolders.Clear();
+        if (auto listed = session.Service().Index().Folders(mount, indexFolders); !listed) {
+            Clear();
+            return listed;
+        }
+
+        for (const AssetIndexFolder* folder : indexFolders) {
+            const StringView key = folder->key.View();
+            usize slash = key.ByteCount();
+            while (slash > 0 && key.Data()[slash - 1] != '/') {
+                --slash;
+            }
+
+            const uint32 parent =
+                slash > 0 ? FindFolderByKey(key.SliceBytes(0, slash - 1)) : AssetBrowserNoFolder;
+            if (parent == AssetBrowserNoFolder) {
+                Log::Error(LogAssetBrowser,
+                           "Indexed folder '{Path}' has no parent folder in the Asset Browser; it "
+                           "is not shown",
+                           folder->path.View());
+                continue;
+            }
+
+            if (auto added = FindOrAddFolder(folder->path.View(), key, parent, mount); !added) {
+                Clear();
+                return Result<void>::Failure(added.Error());
+            }
         }
     }
 

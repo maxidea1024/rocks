@@ -28,6 +28,8 @@ using AssetBrowserLabelResolver = Delegate<Result<void>(const Text&, String&)>;
 
 // 모델을 만든 적 없음을 뜻하는 revision이다(AssetBrowserModel::Revision).
 inline constexpr uint64 AssetBrowserNoRevision = ~uint64{0};
+// 형식 칸 번호가 없음을 뜻한다(AssetBrowserModel::FindTypeIndex).
+inline constexpr uint32 AssetBrowserNoType = ~uint32{0};
 
 // Asset Browser 화면 모델이다(Docs/Design/RocksStrata 22.5절): 세션 색인에서 만든 폴더 표(마운트
 // 뿌리와 에셋이 있는 논리 디렉터리)와 에셋 표(모든 색인 항목), 형식 칸 캐시다. 자산 보기 목록은
@@ -45,8 +47,9 @@ public:
     AssetBrowserModel(const AssetBrowserModel&) = delete;
     AssetBrowserModel& operator=(const AssetBrowserModel&) = delete;
 
-    // 세션 색인에서 폴더 표·에셋 표를 다시 만든다. 폴더는 배치의 마운트 뿌리와 에셋이 있는 논리
-    // 디렉터리다(빈 폴더는 보이지 않는다 — 22.8절 한계). types는 형식 이름을 푸는 등록부다(null이면
+    // 세션 색인에서 폴더 표·에셋 표를 다시 만든다. 폴더는 배치의 마운트 뿌리, 에셋이 있는 논리
+    // 디렉터리와 색인 폴더 목록(빈 폴더 포함 — 33.12절 4)이다. 임시 항목(AddPendingItem)은
+    // 지운다. types는 형식 이름을 푸는 등록부다(null이면
     // 모든 형식이 Unknown — 시험·형식 없는 셸, 형식 칸 캐시는 Rebuild 사이에도 남는다). kinds는
     // 형식 표시 이름·아이콘·범주를 주는 종류 등록부다(33장 STD146 — null이면 도구 이름과 일반
     // 아이콘). types가 있으면 등록된 모든 종류의 형식 칸도 만든다(색인에 없어도 Filters 메뉴에
@@ -120,6 +123,14 @@ public:
         return *types_[type];
     }
 
+    // 타입 id의 형식 칸 번호다(아직 칸이 없으면 AssetBrowserNoType).
+    uint32 FindTypeIndex(const TypeId& id) const noexcept;
+    // 이름 짓기 중인 새 에셋 임시 항목을 folder 안에 더하고 목록 부품 키를 돌려준다(33.12절 5 —
+    // UE OnBeginCreateAsset의 임시 항목). 경로는 folder 경로 + "/" + name이다. 다음 Rebuild가
+    // 지운다. 오류: 모르는 폴더·형식 칸 InvalidArgument, 경로 규칙 위반(ParseLogicalPath의 오류),
+    // 같은 비교 키의 폴더·에셋이 있음 AlreadyExists, 할당 실패.
+    Result<uint64> AddPendingItem(uint32 folder, StringView name, uint32 type) noexcept;
+
     // folder가 ancestor이거나 그 아래인지다(ancestor가 AssetBrowserNoFolder — All — 면 늘 참).
     bool IsBelow(uint32 folder, uint32 ancestor) const noexcept;
 
@@ -137,7 +148,8 @@ private:
     // key 폴더를 찾거나 만든다(parent의 자식으로).
     Result<uint32> FindOrAddFolder(StringView path, StringView key, uint32 parent,
                                    AssetMount mount) noexcept;
-    Result<void> AddItem(StringView path, StringView key, uint32 folder, uint32 type) noexcept;
+    Result<void> AddItem(StringView path, StringView key, uint32 folder, uint32 type,
+                         bool pending = false) noexcept;
     // 타입 id의 형식 칸 번호다(처음이면 types로 풀고 kinds에서 종류를 찾아 만든다 — 못 풀면
     // Unknown과 Warning 한 번).
     Result<uint32> FindOrAddType(const TypeId& id, TypeRegistry* types,

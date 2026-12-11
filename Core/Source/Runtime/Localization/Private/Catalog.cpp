@@ -1,5 +1,6 @@
 #include "LocalizationInternal.h"
 #include <Base/Checked.h>
+#include <Core/Algorithms.h>
 
 namespace rocks::detail {
 
@@ -75,7 +76,7 @@ uint64 CatalogSnapshot::Revision() const noexcept {
 }
 
 usize CatalogSnapshot::EntryCount() const noexcept {
-    return data_ ? data_->entries.Size() : 0;
+    return data_ ? data_->ids.Size() : 0;
 }
 
 Result<CatalogSnapshot> CatalogSnapshot::Clone() const noexcept {
@@ -93,8 +94,8 @@ Result<CatalogSnapshot> CatalogSnapshot::Create(StringView culture, uint64 revis
                                                 Span<const CatalogEntry> entries,
                                                 CatalogLimits limits) noexcept {
     Allocator& allocator = detail::CurrentTextAllocator();
-    if (culture.IsEmpty() || revision == 0 || limits.maxEntries > 4096 ||
-        limits.maxTotalBytes > 16 * 1024 * 1024) {
+    if (culture.IsEmpty() || revision == 0 || limits.maxEntries > MaxCatalogEntries ||
+        limits.maxTotalBytes > MaxCatalogBytes) {
         return Result<CatalogSnapshot>::Failure(ErrorCode::InvalidArgument);
     }
     if (entries.Size() > limits.maxEntries || culture.ByteCount() > limits.maxTotalBytes) {
@@ -109,22 +110,47 @@ Result<CatalogSnapshot> CatalogSnapshot::Create(StringView culture, uint64 revis
         if (entries[index].id == TextId{} || entries[index].sourceRevision == 0) {
             return Result<CatalogSnapshot>::Failure(ErrorCode::InvalidArgument);
         }
+
         if (!TryAdd(bytes, entries[index].translation.ByteCount(), bytes)) {
             return Result<CatalogSnapshot>::Failure(ErrorCode::Overflow);
         }
+
         if (bytes > limits.maxTotalBytes) {
             return Result<CatalogSnapshot>::Failure(ErrorCode::CapacityExceeded);
         }
+
         auto valid = entries[index].translation.ValidateUtf8();
         if (!valid) {
             return Result<CatalogSnapshot>::Failure(valid.Error());
         }
-        for (usize prior = 0; prior < index; ++prior) {
-            if (entries[prior].id == entries[index].id) {
-                return Result<CatalogSnapshot>::Failure(ErrorCode::AlreadyExists);
-            }
+    }
+
+    // 입력 색인을 TextId 순으로 정렬하고 이웃끼리 비교해 중복을 찾는다(O(n log n), 7.6절).
+    // 항목 수는 MaxCatalogEntries 이하라 uint32 색인이면 된다.
+    static_assert(MaxCatalogEntries <= NumericLimits<uint32>::Max());
+    Array<uint32> order(allocator);
+    auto orderReserved = order.TryReserve(entries.Size());
+    if (!orderReserved) {
+        return Result<CatalogSnapshot>::Failure(orderReserved.Error());
+    }
+
+    for (usize index = 0; index < entries.Size(); ++index) {
+        auto pushed = order.TryPushBack(static_cast<uint32>(index));
+        if (!pushed) {
+            return Result<CatalogSnapshot>::Failure(pushed.Error());
         }
     }
+
+    algo::Sort(order.View(), [entries](uint32 left, uint32 right) noexcept {
+        return GuidLess(entries[left].id, entries[right].id);
+    });
+
+    for (usize index = 1; index < order.Size(); ++index) {
+        if (entries[order[index - 1]].id == entries[order[index]].id) {
+            return Result<CatalogSnapshot>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
     auto memory = allocator.Allocate(sizeof(detail::CatalogData), alignof(detail::CatalogData));
     if (!memory) {
         return Result<CatalogSnapshot>::Failure(memory.Error());
@@ -139,22 +165,45 @@ Result<CatalogSnapshot> CatalogSnapshot::Create(StringView culture, uint64 revis
     if (!copied) {
         return Result<CatalogSnapshot>::Failure(copied.Error());
     }
-    auto reserved = owned.data_->entries.TryReserve(entries.Size());
-    if (!reserved) {
-        return Result<CatalogSnapshot>::Failure(reserved.Error());
+
+    detail::CatalogData& data = *owned.data_;
+    const usize translationBytes = bytes - culture.ByteCount();
+    auto idsReserved = data.ids.TryReserve(entries.Size());
+    if (!idsReserved) {
+        return Result<CatalogSnapshot>::Failure(idsReserved.Error());
     }
-    for (usize index = 0; index < entries.Size(); ++index) {
-        auto added = owned.data_->entries.TryEmplaceBack(allocator);
-        if (!added) {
-            return Result<CatalogSnapshot>::Failure(added.Error());
+
+    auto slotsReserved = data.slots.TryReserve(entries.Size());
+    if (!slotsReserved) {
+        return Result<CatalogSnapshot>::Failure(slotsReserved.Error());
+    }
+
+    auto bytesReserved = data.translations.TryReserve(translationBytes);
+    if (!bytesReserved) {
+        return Result<CatalogSnapshot>::Failure(bytesReserved.Error());
+    }
+
+    for (usize index = 0; index < order.Size(); ++index) {
+        const CatalogEntry& entry = entries[order[index]];
+        const detail::CatalogSlot slot{entry.sourceRevision,
+                                       static_cast<uint32>(data.translations.ByteCount()),
+                                       static_cast<uint32>(entry.translation.ByteCount())};
+        auto idAdded = data.ids.TryPushBack(entry.id);
+        if (!idAdded) {
+            return Result<CatalogSnapshot>::Failure(idAdded.Error());
         }
-        added.Value()->id = entries[index].id;
-        added.Value()->sourceRevision = entries[index].sourceRevision;
-        auto translated = added.Value()->translation.TryAssign(entries[index].translation);
-        if (!translated) {
-            return Result<CatalogSnapshot>::Failure(translated.Error());
+
+        auto slotAdded = data.slots.TryPushBack(slot);
+        if (!slotAdded) {
+            return Result<CatalogSnapshot>::Failure(slotAdded.Error());
+        }
+
+        auto appended = data.translations.TryAppend(entry.translation);
+        if (!appended) {
+            return Result<CatalogSnapshot>::Failure(appended.Error());
         }
     }
+
     return Result<CatalogSnapshot>::Success(Move(owned));
 }
 

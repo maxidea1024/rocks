@@ -23,6 +23,7 @@ class TypeRegistry;
 
 namespace rocks::ui {
 
+class ActionButton;
 class Breadcrumb;
 class Button;
 class CommandList;
@@ -152,11 +153,18 @@ public:
     // 에셋 하나를 그 타입의 여는 쪽으로 연다(두 번 누르기 — 24.5절 세부 9). 여는 쪽이 없으면 Info
     // "No editor is registered for '<타입>'"이고, 여는 쪽의 실패는 여는 쪽이 알린다(Info로 남긴다).
     void OpenAsset(uint32 item) noexcept;
-    // key(폴더 카드 — 0이면 지금 폴더) 안에 빈 레벨을 만들고 고른 뒤 이름 편집을 시작한다("New
-    // Level" — 24장 STD68). 켜짐은 임포트와 같다(CanImportInto). 켜지지 않았으면 아무것도 하지
+    // 새 에셋(33.12절 5 — UE OnBeginCreateAsset): 지금 폴더에 type 종류의 임시 항목("New<도구
+    // 이름>", 차 있으면 뒤에 번호)을 넣고 고른 뒤 이름 편집을 연다. 확정(Enter)이면 종류의 만드는
+    // 함수를 부르고 만든 에셋을 고르며, Esc·초점 잃음이면 버린다. 켜짐은 New Folder와 같고(`/Game`
+    // 아래) 이미 이름 짓는 중이면 꺼진다. 켜지지 않았거나 만드는 함수가 없으면 아무것도 하지
     // 않는다.
-    bool CanCreateLevelAt(uint64 key) const noexcept;
-    void CreateLevelAt(uint64 key, uint32 user) noexcept;
+    bool CanCreateAssets() const noexcept;
+    void BeginCreateAsset(TypeId type, uint32 user) noexcept;
+    // key(폴더 카드 — 0이면 지금 폴더) 안에 빈 폴더("NewFolder", 차 있으면 NewFolder1…)를 만들고
+    // 고른 뒤 이름 편집을 시작한다("New Folder" — 33.12절 4). 켜짐은 임포트와 같다(CanImportInto
+    // — `/Game` 아래). 켜지지 않았으면 아무것도 하지 않는다.
+    bool CanCreateFolderAt(uint64 key) const noexcept;
+    void CreateFolderAt(uint64 key, uint32 user) noexcept;
 
     // 부품을 만들고 알림을 구독한 뒤 첫 모델을 만들어 처음 폴더(프로젝트 /Game, 엔진 전용
     // /Engine)로 간다. 오류: 할당 실패, 빈 shaper InvalidArgument, 두 번 부르면 AlreadyExists(모델
@@ -293,6 +301,11 @@ private:
     // 범위 목록 바인딩의 표시 단축키다(목록이 없으면 빈 chord — STD89).
     ui::KeyChord ShortcutOf(Guid id) const noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
+    // 등록 메뉴 name을 이 본체를 문맥 객체로 채운 메뉴 판이다(owner는 메뉴를 여는 anchor).
+    Result<SharedPtr<ui::Element>> MakeRegisteredMenu(StringView name,
+                                                      ui::MenuAnchor& owner) noexcept;
+    // Add 단추 메뉴다(33.12절 4 — `AssetBrowser.AddNewContextMenu`, 지금 폴더 대상).
+    Result<SharedPtr<ui::Element>> MakeAddMenu() noexcept;
     Result<void> OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept;
     AssetBrowserAssetRow* AssetRowFor(uint64 key) const noexcept;
     // 창 좌표 아래 항목 키다(없으면 0).
@@ -337,12 +350,39 @@ private:
     bool CheckImport() noexcept;
     // self-test New Level 검사다(24.5절 세부 9 — self-test 프로젝트의 /Game을 바꾼다): 켜짐,
     // 만들기· 이름 편집 표지, 레벨 형식 여는 쪽, undo.
-    bool CheckNewLevel() noexcept;
+    // self-test 새 에셋 검사다(33.12절 6 — self-test 프로젝트의 /Game을 바꾼다): 켜짐, 임시
+    // 항목·이름 편집, Esc 버림, Enter 만듦·고름, undo.
+    bool CheckNewAsset() noexcept;
+    // key가 이름 짓는 중인 새 에셋 임시 항목인지다.
+    bool IsPendingCreate(uint64 key) const noexcept;
+    // 임시 항목을 끝낸다(create면 name으로 만들고, 아니면 버린다 — 어느 쪽이든 모델을 다시 만든다).
+    void FinishCreateAsset(StringView name, bool create) noexcept;
+    void ClearCreate() noexcept;
+    // 모델을 다시 만든 뒤 임시 항목을 다시 넣는다(못 넣으면 Warning 뒤 버린다).
+    void RestorePendingCreate() noexcept;
+    // 다시 만든 뒤 임시 항목의 이름 편집이 끊겼으면 다시 연다(보기에 없으면 버린다).
+    void KeepCreateEditing() noexcept;
+    // Add 메뉴의 새 에셋 항목이다(basic이면 Basic 범주 종류, 아니면 범주 하위 메뉴).
+    void FillNewAssetEntries(ui::MenuBuilder& menu, bool basic) noexcept;
+    // 모델을 다시 만들고 보기를 맞춘다(Rebuild 본체 — 임시 항목은 Rebuild가 이어 붙인다).
+    void RebuildView() noexcept;
+    // self-test Add 메뉴·New Folder 검사다(33.12절 6 — self-test 프로젝트의 /Game을 바꾼다): 메뉴
+    // 묶음, 켜짐, 만들기·고르기·이름 편집, 이름 확정, Add 메뉴 캡처.
+    bool CheckNewFolder(const PanelSelfCheckContext& context) noexcept;
+    // 배치 끝 대기 동작(보이기·이름 편집)이 끝날 때까지 배치한다(self-test — 배치되지 않았으면
+    // 정한 크기로, 많아야 AssetBrowserRevealMaxArranges + 1번).
+    void ArrangePendingForSelfTest() noexcept;
+    // key의 폴더(0이면 지금 폴더) 논리 경로다(All·모르는 키면 빈 값).
+    StringView FolderPathAt(uint64 key) const noexcept;
+    // Add 단추 툴팁을 지금 폴더로 맞춘다(쓸 수 있으면 "Create new content in …", 아니면 "Cannot
+    // write to path …" — UE GetAddNewToolTipText).
+    void UpdateAddToolTip() noexcept;
     // 종류 등록부 검사다(33장 33.5절 — 형식 칸·Filters 범주 메뉴, 캡처).
     bool CheckKinds(const PanelSelfCheckContext& context) noexcept;
 
     Result<void> BuildToolbar() noexcept;
     Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
+    Result<SharedPtr<ui::ActionButton>> MakeAddButton() noexcept;
     // 지금 폴더가 임포트 대상이면 그 논리 경로, 아니면 빈 값이다.
     StringView ImportFolderPath() const noexcept;
     // folderPath(논리 경로)로 지금 임포트를 시작할 수 있는지다(`/Game` 아래, 세션 CanImport,
@@ -412,6 +452,7 @@ private:
     SharedPtr<AssetBrowserAssetSource> tileSource_;
     SharedPtr<AssetBrowserAssetSource> listSource_;
     SharedPtr<ui::VerticalStack> stack_;
+    SharedPtr<ui::ActionButton> add_;
     SharedPtr<ui::Button> import_;
     SharedPtr<ui::Button> back_;
     SharedPtr<ui::Button> forward_;
@@ -450,6 +491,15 @@ private:
     // 한다, 키 0이면 없음). arranging_은 본체 Arrange 안인지다.
     uint64 commitKey_ = 0;
     String commitName_;
+    // 배치 중 새 에셋 임시 항목의 이름 편집이 끊겼는지다(배치 끝에서 다시 연다).
+    bool reopenCreate_ = false;
+    // 이름 짓는 중인 새 에셋이다(키 0이면 없음 — 33.12절 5). 폴더는 비교 키, 이름은 임시 항목의
+    // 처음 이름이다(모델을 다시 만들면 다시 넣는다).
+    TypeId createType_{};
+    uint64 createKey_ = 0;
+    uint32 createUser_ = 0;
+    String createFolderKey_;
+    String createName_;
     bool arranging_ = false;
     // 지금 폴더 비교 키다(빈 값은 All — 22.5절 ST8a4 3).
     String currentKey_;

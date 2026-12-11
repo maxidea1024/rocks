@@ -149,6 +149,20 @@ struct AssetIndexDiagnostic {
 class AssetIndex;
 class AssetIndexCache;
 
+// 색인 폴더 하나다(7.1절 25 A2j — UE AssetRegistry 경로 캐시). Content 아래 디렉터리(패키지 없는
+// 것 포함, 마운트 뿌리 제외)다. path는 논리 경로("/Game/Dir/Sub"), key는 비교 키("game/dir/sub"),
+// relative는 Content 상대 이름(열거 byte 그대로 — 감시 갱신 대조)이다.
+struct AssetIndexFolder {
+    explicit AssetIndexFolder(Allocator& allocator) noexcept
+        : path(allocator), key(allocator), relative(allocator) {
+    }
+
+    AssetMount mount = AssetMount::Game;
+    String path;
+    String key;
+    String relative;
+};
+
 // 이름 바꾸기 하나다(RefreshPaths — 7.1절 17 A2e2). from(Content 상대 — 패키지 파일 또는
 // 디렉터리)의 지금 내용을 to 이름으로 색인한다(OS 이동 전에 준비하고 이동 뒤에 확정한다).
 struct AssetIndexMove {
@@ -205,7 +219,8 @@ public:
     explicit AssetIndexRefresh(Allocator& allocator) noexcept
         : added_(allocator), fileDiagnostics_(allocator), neighbors_(allocator),
           entryOrder_(allocator), flags_(allocator), byId_(allocator), byOwner_(allocator),
-          diagnosticOrder_(allocator), entries_(allocator), diagnostics_(allocator) {
+          diagnosticOrder_(allocator), entries_(allocator), diagnostics_(allocator),
+          foundFolders_(allocator), folders_(allocator) {
     }
 
     AssetIndexRefresh(const AssetIndexRefresh&) = delete;
@@ -235,6 +250,11 @@ private:
     // 자리를 잡아 둔 결과 배열이다(확정은 할당 없이 옮긴다).
     Array<AssetIndexEntry> entries_;
     Array<AssetIndexDiagnostic> diagnostics_;
+    // 검색이 찾은 폴더와 확정할 폴더 표(비교 키 순)다. hasFolders_가 거짓이면 확정이 폴더 표를
+    // 그대로 둔다(한 파일 Refresh).
+    Array<AssetIndexFolder> foundFolders_;
+    Array<AssetIndexFolder> folders_;
+    bool hasFolders_ = false;
     uint64 revision_ = 0;
     bool ready_ = false;
 };
@@ -320,8 +340,8 @@ public:
 
     // 게시 세대다(Docs/Design/RocksStrata 22장 STD45 — 화면이 "바뀌었으면 다시 모으기"에 쓴다).
     // 0은 아직 게시가 없음이고, 항목·진단을 바꾸는 확정(Rebuild·RebuildMount·Refresh·RefreshPaths·
-    // CommitRefresh·MarkRootLost)마다, 그리고 Rebuild가 색인을 비울 때(실패해 빈 채 남아도) 오른다.
-    // 실패한 준비는 올리지 않는다. 같은지 비교에만 쓴다.
+    // CommitRefresh·MarkRootLost)마다, AddFolder마다, 그리고 Rebuild가 색인을 비울 때(실패해 빈 채
+    // 남아도) 오른다. 실패한 준비는 올리지 않는다. 같은지 비교에만 쓴다.
     //
     // 사용 예:
     //   if (index.Revision() != seen) { seen = index.Revision(); Rebuild list; }
@@ -336,6 +356,15 @@ public:
 
     const AssetIndexEntry& At(usize index) const noexcept {
         return entries_[index];
+    }
+
+    // 모든 마운트의 폴더 수와 index번째 폴더다(마운트 → 비교 키 순 — 7.1절 25).
+    usize FolderCount() const noexcept {
+        return folders_.Size();
+    }
+
+    const AssetIndexFolder& FolderAt(usize index) const noexcept {
+        return folders_[index];
     }
 
     // 마지막 Rebuild의 진단(파일 이름 → 코드 순)이다.
@@ -368,6 +397,22 @@ public:
     // 늘 재귀다). 오류: directory가 마운트도 논리 경로도 아니면 InvalidArgument, 할당 실패.
     Result<void> ListUnder(StringView directory, bool recursive,
                            Array<const AssetIndexEntry*>& out) const noexcept;
+
+    // mount의 폴더를 비교 키 순으로 out에 붙인다(7.1절 25 A2j — 빈 폴더 포함, 마운트 뿌리 제외).
+    // 포인터는 다음 게시·AddFolder까지만 쓴다. 오류: 할당 실패.
+    //
+    // 사용 예:
+    //   Array<const AssetIndexFolder*> folders(allocator);
+    //   if (index.Folders(AssetMount::Game, folders)) { for (auto* f : folders) { f->path; } }
+    Result<void> Folders(AssetMount mount, Array<const AssetIndexFolder*>& out) const noexcept;
+
+    // 논리 경로 폴더 path("/Game/Props/New")를 디스크에 만들고(없는 부모 포함) 그것과 조상을
+    // 기록한다(7.1절 25 — UE AddPath). Revision이 오른다. 오류: 경로 규칙 위반·마운트뿐·배치에
+    // 없는 마운트 InvalidArgument, 그 이름(같은 비교 키)의 폴더 기록이나 디스크 디렉터리·파일이
+    // 이미 있음 AlreadyExists, 디렉터리 만들기 실패는 그 파일 오류(이미 만든 부모는 남고 기록하지
+    // 않는다 — 감시 갱신이 맞춘다), 할당 실패. 준비한 게시(PrepareRefresh*)와 그 확정 사이에
+    // 부르지 않는다.
+    Result<void> AddFolder(platform::FileSystem& files, StringView path) noexcept;
 
     // 대표 타입이 type인 항목을 붙인다. types가 있으면 등록된 타입의 파생도 포함한다(등록되지 않은
     // 타입은 정확 일치만 — 7.1절 11). 오류: type이 0이면 InvalidArgument, 할당 실패, TypeRegistry
@@ -462,14 +507,30 @@ private:
     // (Rebuild·RefreshPaths 공용). Content 자신의 열거 실패만 오류다.
     // renameTo가 비지 않으면 start 아래 이름을 renameTo 아래 이름으로 색인한다(내용은 지금 이름에서
     // 읽는다 — 이동 전 준비, 캐시는 쓰지 않는다).
+    // 걷는 디렉터리(start 자신이 디렉터리면 그것도, Content 자신은 빼고)를 folders에 더한다(7.1절
+    // 25 — 이름 규칙을 어긴 것은 빼고, 이름 바꾸기면 바꾼 이름이다).
     Result<void> ScanTree(platform::FileSystem& files, const PackageReadOptions& editor,
                           const AssetIndexCache* cache, AssetMount mount, StringView start,
                           StringView renameTo, Array<AssetIndexEntry>& found,
-                          Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
+                          Array<AssetIndexDiagnostic>& diagnostics,
+                          Array<AssetIndexFolder>& folders) const noexcept;
     Result<void> ScanTreeIn(platform::FileSystem& files, const PackageReadOptions& editor,
                             const AssetIndexCache* cache, AssetMount mount, StringView start,
                             StringView renameTo, Array<AssetIndexEntry>& found,
-                            Array<AssetIndexDiagnostic>& diagnostics) const noexcept;
+                            Array<AssetIndexDiagnostic>& diagnostics,
+                            Array<AssetIndexFolder>& folders) const noexcept;
+    // Content 상대 디렉터리 이름 relative를 폴더로 folders에 더한다(이름 규칙 위반은 더하지
+    // 않는다). 오류: 할당 실패.
+    Result<void> RecordFolder(AssetMount mount, StringView relative,
+                              Array<AssetIndexFolder>& folders) const noexcept;
+    // 파일 이름 fileName("A/B/Name.rasset")의 조상 디렉터리("A", "A/B")를 폴더로 더한다.
+    Result<void> RecordAncestorFolders(AssetMount mount, StringView fileName,
+                                       Array<AssetIndexFolder>& folders) const noexcept;
+    // 남길 폴더(kept)와 찾은 폴더(found)를 복사해 확정할 폴더 표를 준비한다(마운트 → 비교 키 순,
+    // 같은 키는 앞의 것 하나). 오류: 할당 실패.
+    Result<void> PlanFolders(Span<const AssetIndexFolder* const> kept,
+                             Span<const AssetIndexFolder> found,
+                             AssetIndexRefresh& plan) const noexcept;
     // 후보를 읽어(캐시 재사용 또는 부분 읽기 — scheduler가 있으면 병렬) 후보 순서대로 더한다.
     Result<void> ReadCandidates(platform::FileSystem& files, const PackageReadOptions& editor,
                                 const AssetIndexCache* cache, AssetMount mount,
@@ -501,6 +562,8 @@ private:
     // 참조 기록 항목 index를 owner → 경로 순으로 둔 표다(FindByOwner 이진 검색).
     Array<usize> byOwner_;
     Array<AssetIndexDiagnostic> diagnostics_;
+    // 폴더 표다(마운트 → 비교 키 순 — 7.1절 25).
+    Array<AssetIndexFolder> folders_;
     // 게시마다 오르는 세대다(AssetIndexRefresh 대조).
     uint64 revision_ = 0;
 };

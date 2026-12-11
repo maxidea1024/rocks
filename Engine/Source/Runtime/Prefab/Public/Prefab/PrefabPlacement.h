@@ -26,7 +26,9 @@ inline constexpr uint32 MaxPrefabPlacementsPerLevel = MaxLevelPlacements;
 //
 // 필드:
 // - instanceGuid: 레벨 지역 인스턴스 Guid다(펼친 Actor의 레벨 지역 Entity ID =
-//   DerivePrefabEntityId(instanceGuid, NodeGuid) — 레벨 인스턴스 안이면 World가 한 번 더 유도한다).
+//   PrefabInstanceEntity(instanceGuid, entityFrame, 노드 Entity) — 틀이 비면
+//   DerivePrefabEntityId(instanceGuid, 노드 Entity), 레벨 인스턴스 안이면 World가 한 번 더
+//   유도한다).
 // - prefab: 원형 프리팹 에셋이다(Required가 아니다 — 지운 prefab이 레벨 저장 전체를 막지 않게,
 //   대상 없음은 의존 분류 경고·로드 때 배치 실패). 본문 Soft 값이라 레벨의 Hard 의존이 된다.
 // - baseRevision: 저장 때 인스턴스의 해석 키(PrefabInstanceRecord::resolvedRevision — Editor 구성
@@ -34,6 +36,11 @@ inline constexpr uint32 MaxPrefabPlacementsPerLevel = MaxLevelPlacements;
 //   spawn은 비교하지 않는다(구성이 키에 들어 늘 다르다 — 쿠킹 레벨의 갱신 판정은 PF8).
 // - transform: 인스턴스 원점(Level 루트 기준 — 1차 배치는 부착 부모가 없다)이다.
 // - overrides: 수집한 override 집합이다(PrefabOverrideSet 한도 — PrefabLimits.h).
+// - entityFrame: 파생 틀이다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2). 비면
+//   [instanceGuid]이고, 노드 Entity = DerivePrefabAddressEntity(틀, e)다(PrefabInstanceEntity).
+//   한 층 풀기가 남긴 인스턴스만 채운다(바깥 인스턴스 Guid부터 — 풀기 전 Entity를 그대로 낸다).
+//   prefab 안 중첩 배치면 그 prefab 안 상대 사슬이다. 원소 0·MaxPrefabEntityPathDepth 초과·
+//   [instanceGuid] 한 원소(정규형은 빈 배열)는 CorruptData·CorruptPackage다.
 //
 // 크기: 배치 기록 전체가 Level 레코드 하나라 레벨 값 한도(LevelBody MaxLevelValueBytes 64MB)를
 // 함께 쓴다 — override 없는 배치는 약 100byte라 한도는 override payload가 큰 레벨에서 먼저 닿는다.
@@ -42,7 +49,7 @@ struct PrefabPlacement {
     ROCKS_GENERATED_BODY()
 
     explicit PrefabPlacement(Allocator& allocator) noexcept
-        : prefab(allocator), overrides(allocator) {
+        : prefab(allocator), overrides(allocator), entityFrame(allocator) {
     }
 
     ROCKS_PROPERTY() Guid instanceGuid;
@@ -50,6 +57,17 @@ struct PrefabPlacement {
     ROCKS_PROPERTY() ContentHash baseRevision;
     ROCKS_PROPERTY() Transform transform;
     ROCKS_PROPERTY() PrefabOverrideSet overrides;
+    ROCKS_PROPERTY(MaxElements = 64) Array<Guid> entityFrame;
 };
+
+// frame이 instanceGuid 배치의 정규 파생 틀인지다(빈 배열 또는 원소 0 없음·길이
+// MaxPrefabEntityPathDepth 이하·[instanceGuid] 한 원소가 아님 — 16.33.2절 O2). 배치 검증이 쓴다.
+//
+// 사용 예:
+//   if (!IsCanonicalPrefabEntityFrame(placement.instanceGuid, placement.entityFrame.View())) {
+//       /* CorruptData·CorruptPackage */
+//   }
+ROCKS_PREFAB_API bool IsCanonicalPrefabEntityFrame(const Guid& instanceGuid,
+                                                   Span<const Guid> frame) noexcept;
 
 } // namespace rocks

@@ -354,4 +354,102 @@ TEST(PrefabPlacementRemap_DeriveCoversNodesAndMissingPrefab) {
     }
 }
 
+namespace {
+
+constexpr Guid FrameFirst{0x0f00000000000000ull, 1};
+constexpr Guid FrameSecond{0x0f00000000000000ull, 2};
+constexpr Guid NestedFrame{0x0f00000000000000ull, 3};
+constexpr Guid NestedNode{0x0f00000000000000ull, 4};
+constexpr Guid NestedPrefabId{0x0a55e70000000000ull, 2};
+
+// 배치 prefab(PrefabAssetId)만 찾고 다른 prefab은 열려 있지 않다(NotFound).
+Result<ObjectHandle> FindRootOnly(void* user, AssetId asset) noexcept {
+    if (asset.value != PrefabAssetId) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<ObjectHandle>::Success(static_cast<const FindUser*>(user)->object);
+}
+
+bool HasRemap(Span<const EntityRemap> out, Guid from, Guid to) noexcept {
+    for (const EntityRemap& entry : out) {
+        if (entry.from == from && entry.to == to) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+// 틀 있는 배치(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O4): derive의 옛 Entity는 옛
+// 틀로(AddressEntity([F1, F2], e)), 새 Entity는 새 instanceGuid로 계산한다. prefab 안 중첩 배치의
+// 틀(NestedFrame)은 그 아래 주소의 Entity 접두가 된다. apply는 instanceGuid를 바꾸고 틀을 비운다.
+TEST(PrefabPlacementRemap_FramedPlacementClearsFrame) {
+    RemapScene scene;
+    REQUIRE(scene.registered);
+    Allocator& allocator = scene.allocator;
+    const EntityRemapPlacementHook& hook = PrefabPlacementRemapHook();
+    {
+        ObjectRegistry registry(allocator, scene.types, RemapContext);
+        const ObjectAccessContext access = registry.OwnerAccess();
+        {
+            auto prefab = registry.NewObject<PrefabAsset>(access, GeneratedType<PrefabAsset>::Id());
+            REQUIRE(prefab);
+            {
+                auto borrowed =
+                    registry.ResolveForWrite<PrefabAsset>(access, prefab.Value().Handle());
+                REQUIRE(borrowed);
+                auto value = borrowed.Value().Get();
+                REQUIRE(value);
+                PrefabNodeInfo info;
+                info.node = NodeA;
+                REQUIRE(value.Value()->nodeInfo.TryPushBack(info));
+                PrefabPlacement nested(allocator);
+                nested.instanceGuid = NestedNode;
+                nested.prefab.asset = AssetId{NestedPrefabId};
+                REQUIRE(nested.entityFrame.TryPushBack(NestedFrame));
+                PrefabNodeAddress address(allocator);
+                address.node = NodeB;
+                REQUIRE(nested.overrides.addresses.TryPushBack(Move(address)));
+                REQUIRE(value.Value()->nested.TryPushBack(Move(nested)));
+            }
+
+            InstancedStruct<> element;
+            REQUIRE(element.Emplace<PrefabPlacement>(scene.types, allocator));
+            PrefabPlacement& placement = *element.Get<PrefabPlacement>();
+            placement.instanceGuid = OldInstance;
+            placement.prefab.asset = AssetId{PrefabAssetId};
+            const Guid frame[] = {FrameFirst, FrameSecond};
+            REQUIRE(placement.entityFrame.TryAppend(Span<const Guid>(frame, 2)));
+
+            FindUser user{prefab.Value().Handle()};
+            EntityRemapAssets assets;
+            assets.registry = &registry;
+            assets.access = &access;
+            assets.find = &FindRootOnly;
+            assets.user = &user;
+            Array<EntityRemap> out(allocator);
+            REQUIRE(hook.derive(&assets, element, FreshInstance, out));
+            CHECK(HasRemap(out.View(), DerivePrefabAddressEntity(Span<const Guid>(frame, 2), NodeA),
+                           DerivePrefabEntityId(FreshInstance, NodeA)));
+            const Guid nestedLocal = DerivePrefabEntityId(NestedFrame, NodeB);
+            CHECK(
+                HasRemap(out.View(),
+                         PrefabInstanceEntity(OldInstance, Span<const Guid>(frame, 2), nestedLocal),
+                         DerivePrefabEntityId(FreshInstance, nestedLocal)));
+            // 틀 없는 옛 식(Derive(Old, e))은 쓰지 않는다.
+            CHECK(!HasRemap(out.View(), DerivePrefabEntityId(OldInstance, NodeA),
+                            DerivePrefabEntityId(FreshInstance, NodeA)));
+
+            REQUIRE(hook.apply(allocator, element, FreshInstance, out.View()));
+            CHECK(placement.instanceGuid == FreshInstance);
+            CHECK(placement.entityFrame.IsEmpty());
+        }
+
+        CHECK(registry.Shutdown(access));
+    }
+}
+
 } // namespace rocks::prefab_placement_remap_tests_file

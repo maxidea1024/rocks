@@ -1,10 +1,12 @@
 #include "AssetBrowserActions.h"
 
+#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
 #include "../Model/AssetBrowserModel.h"
 
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Text/CommonText.h>
@@ -40,8 +42,8 @@ StringView ActionName(AssetBrowserActionKind action) noexcept {
         return "import";
     case AssetBrowserActionKind::Reimport:
         return "reimport";
-    case AssetBrowserActionKind::CreateLevel:
-        return "create a level";
+    case AssetBrowserActionKind::CreateFolder:
+        return "create a folder";
     }
 
     return "change";
@@ -329,39 +331,56 @@ Result<void> AssetBrowserActions::Duplicate(Span<const StringView> paths,
     return Result<void>::Success();
 }
 
-Result<void> AssetBrowserActions::CreateLevel(StringView folder, DoneCallback&& onDone) noexcept {
-    if (auto begun = Begin(AssetBrowserActionKind::CreateLevel, rocks::Move(onDone)); !begun) {
+Result<void> AssetBrowserActions::CreateFolder(StringView folder, DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::CreateFolder, rocks::Move(onDone)); !begun) {
         return begun;
     }
 
-    // 폴더 + 기본 이름이다(차 있으면 세션이 복제 이름 규칙으로 첫 빈 경로를 고른다).
-    String path(allocator_);
-    auto built = path.TryAppend(folder);
-    if (built) {
-        built = path.TryAppend("/");
-    }
-
-    if (built) {
-        built = path.TryAppend(AssetBrowserNewLevelName);
-    }
-
-    if (!built) {
-        Fail(built.Error(), folder);
+    // 쓸 수 있는 곳은 임포트·New Level과 같은 `/Game` 아래다(33.12절 4 — 뿌리 포함).
+    if (!IsAssetBrowserGamePath(folder)) {
+        Fail(ErrorCode::InvalidArgument, folder);
         return Result<void>::Success();
     }
 
-    if (auto created = session_.CreateLevel(path.View(), report_); !created) {
-        Fail(created.Error(), path.View());
+    // 폴더 + 기본 이름이다. 같은 이름의 폴더·파일이 있으면(AlreadyExists) 복제 이름 규칙의 다음
+    // 후보로 다시 한다(UE도 빈 이름을 찾아 만든다).
+    DuplicateNameSequence names(AssetBrowserNewFolderName);
+    String name(allocator_);
+    String path(allocator_);
+    Result<void> added = Result<void>::Failure(ErrorCode::AlreadyExists);
+    for (uint32 attempt = 0;
+         attempt < MaxDuplicateNameAttempts && !added && added.Error() == ErrorCode::AlreadyExists;
+         ++attempt) {
+        added = names.Next(name);
+        if (added) {
+            path.Clear();
+            added = path.TryAppend(folder);
+        }
+
+        if (added) {
+            added = path.TryAppend("/");
+        }
+
+        if (added) {
+            added = path.TryAppend(name.View());
+        }
+
+        if (added) {
+            added = session_.AddFolder(path.View());
+        }
+    }
+
+    if (!added) {
+        Fail(added.Error(), path.IsEmpty() ? folder : path.View());
         return Result<void>::Success();
     }
 
     result_.changed = true;
-    if (!AddSelect(report_.path.View())) {
-        Log::Warning(LogAssetBrowser, "The new level '{Path}' could not be selected",
-                     report_.path.View());
+    if (!AddSelect(path.View())) {
+        Log::Warning(LogAssetBrowser, "The new folder '{Path}' could not be selected", path.View());
     }
 
-    // 만든 레벨은 고르고 이름 편집을 시작한다(복제와 같다 — UE "New Level" 뒤 이름 짓기).
+    // 만든 폴더는 고르고 이름 편집을 시작한다(UE New Folder 뒤 이름 짓기).
     result_.renameFirst = result_.select.Size() == 1;
     Finish();
     return Result<void>::Success();

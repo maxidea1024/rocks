@@ -44,6 +44,9 @@ struct PrefabCollectCarried {
 struct PrefabCollectInput {
     // 인스턴스 Guid다(spawn 결과 instanceGuid — 파생 Entity ID를 NodeGuid로 되돌린다).
     Guid instanceGuid;
+    // 인스턴스 파생 틀이다(추적 항목 entityFrame — 비면 [instanceGuid], Docs/Design/Prefab/
+    // 24-Pf7e3OneLevel.ko.md 16.33.2절 O2). World Entity를 인스턴스 지역 Entity로 되돌릴 때 쓴다.
+    Span<const Guid> entityFrame{};
     // 원형 노드 순서의 인스턴스 handle이다(spawn의 nodes 출력 — 길이 = 원형 노드 수). null·죽은
     // handle·World 파괴 요청(정리 전) 노드와 지운 노드의 Outer 자손은 지운 노드다.
     Span<const ObjectHandle> nodes{};
@@ -141,6 +144,7 @@ struct PrefabCollectInput {
 // 사용 예(편집기 — spawn한 인스턴스를 고친 뒤):
 //   PrefabCollectInput input;
 //   input.instanceGuid = spawned.instanceGuid;
+//   input.entityFrame = record->entityFrame.View();   // 추적 항목 틀(빠뜨리면 InvalidArgument)
 //   input.nodes = nodes;
 //   PrefabOverrideSet set(allocator);
 //   AssetDiagnostic failure;
@@ -150,24 +154,24 @@ struct PrefabCollectInput {
 //       return collected;
 //   }
 //
-// 오류(failure 진단): 원형이 Editor 구성이 아니거나 nodes 길이가 원형 노드 수와 다름
-// InvalidArgument, 층 원형에 spawned 없음·spawned NestedInstance 목록이 층 표와 다름·평범한 원형에
-// NestedInstance 있는 spawned·spawned 층 표에 없는 absorbedNested InvalidArgument(Error 로그),
-// carried 항목이 값·key·추가가 아니거나
-// 그 목록 범위 밖이거나 set 없이 항목이 있음 InvalidArgument(Error 로그), 같은 handle이 두 노드
-// 자리에 옴·원형 Outer 아래에 있지 않은 노드(옮긴 노드 — PF5) InvalidArgument, 추가 노드 모양
-// 위반(Outer가 표 밖인 Actor 아닌 객체·노드 아래 Actor — 옮긴 노드, 부모 있는 노드의 빈 이름, 소유
-// 타입 표에 없는 선언 subobject, 추가 선언 subobject 아래 선언 subobject)·added의 handle
-// 중복·addedRoots의 null·원형 노드(지운 것 포함)·Actor 아닌 객체·NodeGuid 0 InvalidArgument, 이
-// 인스턴스 표에 없는 PrefabNode 출처 객체(다른 인스턴스의 노드)가 대응 항목·추가 루트이거나 노드
-// 아래에 있음 InvalidArgument(Docs/Design/Prefab 14.4절 — Runtime 출처 객체는 저장 불가 클래스처럼
-// 부분 트리째 모으지 않는다), NodeGuid 겹침 InvalidArgument·PrefabDuplicateNodeGuid, 다른
-// Registry의 added·addedRoots WrongContext, 살아 있는 노드가 다른 Registry의 handle WrongContext,
-// 노드 타입이 원형 노드 타입과 다름 InvalidArgument, 선언 subobject 노드 삭제·실효 루트 0개
-// InvalidArgument·PrefabRemoveNotAllowed, 주소 표 밖의 살아 있는 대상을 가리키는 참조
-// InvalidArgument·PrefabExternalReference, 원형 rootComponent 번호 범위 밖 CorruptData, 원형 본문
-// 읽기·기준 Record·인코딩 오류(그대로), 집합 검증 실패 (ValidatePrefabOverrideSet — 한도
-// CapacityExceeded·PrefabOverrideLimit), 할당 실패 OutOfMemory.
+// 오류(failure 진단): 원형이 Editor 구성이 아니거나 nodes 길이가 원형 노드 수와 다름·살아 있는 원형
+// Actor의 entityGuid가 instanceGuid·entityFrame으로 계산한 값과 다름 InvalidArgument, 층 원형에
+// spawned 없음·spawned NestedInstance 목록이 층 표와 다름·평범한 원형에 NestedInstance 있는
+// spawned·spawned 층 표에 없는 absorbedNested InvalidArgument(Error 로그), carried 항목이
+// 값·key·추가가 아니거나 그 목록 범위 밖이거나 set 없이 항목이 있음 InvalidArgument(Error 로그),
+// 같은 handle이 두 노드 자리에 옴·원형 Outer 아래에 있지 않은 노드(옮긴 노드 — PF5)
+// InvalidArgument, 추가 노드 모양 위반(Outer가 표 밖인 Actor 아닌 객체·노드 아래 Actor — 옮긴 노드,
+// 부모 있는 노드의 빈 이름, 소유 타입 표에 없는 선언 subobject, 추가 선언 subobject 아래 선언
+// subobject)·added의 handle 중복·addedRoots의 null·원형 노드(지운 것 포함)·Actor 아닌 객체·NodeGuid
+// 0 InvalidArgument, 이 인스턴스 표에 없는 PrefabNode 출처 객체(다른 인스턴스의 노드)가 대응
+// 항목·추가 루트이거나 노드 아래에 있음 InvalidArgument(Docs/Design/Prefab 14.4절 — Runtime 출처
+// 객체는 저장 불가 클래스처럼 부분 트리째 모으지 않는다), NodeGuid 겹침
+// InvalidArgument·PrefabDuplicateNodeGuid, 다른 Registry의 added·addedRoots WrongContext, 살아 있는
+// 노드가 다른 Registry의 handle WrongContext, 노드 타입이 원형 노드 타입과 다름 InvalidArgument,
+// 선언 subobject 노드 삭제·실효 루트 0개 InvalidArgument·PrefabRemoveNotAllowed, 주소 표 밖의 살아
+// 있는 대상을 가리키는 참조 InvalidArgument·PrefabExternalReference, 원형 rootComponent 번호 범위
+// 밖 CorruptData, 원형 본문 읽기·기준 Record·인코딩 오류(그대로), 집합 검증 실패
+// (ValidatePrefabOverrideSet — 한도 CapacityExceeded·PrefabOverrideLimit), 할당 실패 OutOfMemory.
 ROCKS_PREFABEDITOR_API Result<void>
 CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype& archetype,
                        const PrefabCollectInput& input, PrefabOverrideSet& out,

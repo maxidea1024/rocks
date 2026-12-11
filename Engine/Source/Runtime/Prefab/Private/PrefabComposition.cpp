@@ -182,7 +182,9 @@ Result<void> ValidatePrefabComposition(Allocator& allocator, const PrefabComposi
             return fail(CompositionFailure::DuplicateNode);
         }
 
-        if (nested.prefab.asset.IsNull() || !nested.transform.IsValid()) {
+        // 파생 틀은 정규형이어야 한다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2).
+        if (nested.prefab.asset.IsNull() || !nested.transform.IsValid() ||
+            !IsCanonicalPrefabEntityFrame(nested.instanceGuid, nested.entityFrame.View())) {
             return fail(CompositionFailure::Malformed);
         }
 

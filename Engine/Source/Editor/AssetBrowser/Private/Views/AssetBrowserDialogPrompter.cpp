@@ -77,8 +77,8 @@ constexpr TextLiteral RedoActionText = Loc("AssetBrowser.Action.Redo", "redo");
 constexpr TextLiteral MoveActionText = Loc("AssetBrowser.Action.Move", "move");
 constexpr TextLiteral ImportActionText = Loc("AssetBrowser.Action.Import", "import");
 constexpr TextLiteral ReimportActionText = Loc("AssetBrowser.Action.Reimport", "reimport");
-constexpr TextLiteral CreateLevelActionText =
-    Loc("AssetBrowser.Action.CreateLevel", "create a level at");
+constexpr TextLiteral CreateFolderActionText =
+    Loc("AssetBrowser.Action.CreateFolder", "create a folder at");
 constexpr TextLiteral ConflictTitleText =
     Loc("AssetBrowser.ImportConflict.Title", "Asset Already Exists");
 constexpr TextLiteral ConflictMessageText =
@@ -144,8 +144,8 @@ Text ActionText(AssetBrowserActionKind action) noexcept {
         return ImportActionText;
     case AssetBrowserActionKind::Reimport:
         return ReimportActionText;
-    case AssetBrowserActionKind::CreateLevel:
-        return CreateLevelActionText;
+    case AssetBrowserActionKind::CreateFolder:
+        return CreateFolderActionText;
     }
 
     return MoveActionText;

@@ -182,7 +182,18 @@ Result<LogicalPath> ProjectLayout::TryMakeLogicalPath(AssetMount mount, StringVi
         return Result<LogicalPath>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const StringView stem(contentRelative.Data(), contentRelative.ByteCount() - extension);
+    return TryMakeFolderPath(
+        mount, StringView(contentRelative.Data(), contentRelative.ByteCount() - extension),
+        failure);
+}
+
+Result<LogicalPath> ProjectLayout::TryMakeFolderPath(AssetMount mount, StringView contentRelative,
+                                                     LogicalPathFailure* failure) const noexcept {
+    if (failure != nullptr) {
+        *failure = LogicalPathFailure{};
+    }
+
+    const StringView stem = contentRelative;
     StringBuilder<LayoutScratchBytes> text(*allocator_);
     const StringView pieces[] = {AssetMountName(mount), "/", stem};
     if (auto appended = asset_database_detail::AppendAll(text, pieces); !appended) {
