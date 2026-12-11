@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -63,3 +63,44 @@
 
 - 쿠킹 장면은 AssetTestFixtures(`ScriptSoftAssets.h` 등)를 넓혀 쓴다. 로드 순서·완료 시점은 시험이 Pump·IO gate로 정한다(시간·경쟁에 기대지 않는다).
 - 하위 단계마다 양성·음성과 누수 0(VM ledger·에셋 표 칸·lease·ticket)을 본다. 할당 실패 전수는 host 경로마다 둔다.
+
+### 29.5 EI4a 상세(개정 192)
+
+- **나눔(a-D1):**
+
+  | 조각 | 내용 |
+  |---|---|
+  | EI4a1 | 에셋 값·요청 handle(host 값 종류 둘), 표시 회수(VM 방문 진입), `Soft.Load`의 host 구현(기대 타입 검사·완료·관심 반환·오류 대응), 모듈 `ScriptAssets` |
+  | EI4a2 | 에셋 타입 Sparks 필드·컨테이너 원소·struct 멤버(`T?`·`Array<T>` 등 — 엔진 칸 `SoftObjectReference`), 엔진 함수 인자·반환의 에셋 값 |
+  | EI4a3 | `Assets.LoadAll`·`LoadRequest.Progress`(VM 결과 자리 Buf), instance당 진행 중 로드 상한(SL 2.6절 32 — admission 지연), `Assets.Find`·`Soft<T>`의 런타임 `Asset(...)`(경로 조회) |
+
+- **a1-D2 `Soft.Load`는 host 언어 함수다:** 기대 타입(EI4-D5)을 host에 넘기는 길로, 컴파일러가 `X.Load()` 호출에 수신자 `Soft<T>`의 `T`를 타입 인자로 싣는다(참조 이름 `Soft.Load<T>` — `Assets.LoadAll<T>`와 같은 모양). host는 `ScriptLanguageBind`의 `typeArgument`로 `T`의 TypeId를 받는다.
+  - VM: `Soft.Load`를 VM 함수 표에서 빼고 `VmLibrary::Deferred`에 넣는다. `VmHost::StartLoad`와 `VmLibrary::StartLoad`를 지운다. `WatchLoad`·`CompleteLoad`·`LoadRequest.IsDone`·`AWAIT`의 요청 대기는 그대로다.
+  - 가짜 host(SparksTestHost): 언어 함수 `Soft.Load` 호출이 지금의 `StartLoad`와 같은 요청 객체와 기록(`  host load <lo>:<hi> -> #n`)을 만든다(`.run` golden은 바뀌지 않는다).
+  - 대안(`StartLoad`에 타입 인자를 더하기)은 VM이 타입 참조를 따로 묶어야 하고, 같은 일을 하는 host 언어 함수 경로가 이미 있다.
+- **a1-D3 host 값 종류 `Asset`·`LoadRequest`:** 번호는 `세대 << 24 | 칸`(칸 < 2^24, 세대는 24비트이고 0을 건너뛴다)이다. 칸 수·세대 폭은 이름 있는 상수다. 같은 AssetId는 에셋 표 칸 하나다(a-D3 — 같은 에셋의 값은 같은 bit).
+- **a1-D4 host 값 종류 연산을 넓힌다:** `ScriptHostValueIds`를 `ScriptHostValueOps`로 바꾸고 연산을 더한다(하위 호환 없음).
+  - `toId`·`fromId`(지금 그대로 — 엔진 Guid 칸).
+  - `release(context, index)`: 유지 자원 host 값의 해제다(`VmHost::ReleaseHeld` 계약 — 사용자 코드 없음·할당 없음·실패 없음, 이미 놓은 번호도 받는다).
+  - `watchLoad(context, index, take, value, error)`: 로드 요청 조회다(`VmHost::WatchLoad` 계약).
+  - `claimsType(context, TypeId)`: 그 대상 타입의 값을 이 종류가 맡는지다(a1-D8 — `Asset` 종류는 `rocks::Asset` 파생).
+  - `ScriptHost::ReleaseHeld`·`WatchLoad`는 handle의 host 값 종류로 연산을 고른다. host 값이 아니거나 연산이 없으면 지금처럼 무동작·`NotRequest`다.
+- **a1-D5 VM 방문 진입:** `VmSession::VisitRefValues(visitor)`는 session이 쥔 모든 Ref 값을 방문한다(실행 중이면 `WrongContext` — 실행 조각의 레지스터는 방문하지 않으므로 실행 밖에서만 완전하다).
+  - 방문 대상: instance 필드, 정지 실행 frame의 Ref 레지스터, 대기 항목이 쥔 값(`AWAIT.OWN`), 발행 큐·native 수신함의 인자, 보관한 반환 값, reload staging·은퇴 instance의 값.
+  - 버퍼 안: 컨테이너의 Ref bank key·값, struct의 Ref 구역, Result의 Ref 값, 자식 버퍼(재귀). Text 버퍼의 host 값은 Ref가 아니라 방문하지 않는다.
+  - 같은 값이 여러 번 올 수 있고 0은 건너뛴다. 방문 함수는 VM을 부르지 않는다.
+- **a1-D6 runtime 관찰자:** `ScriptRuntimeObserver{context, frameEnd, closed}`를 `ScriptRuntime::AddObserver`로 더한다(모듈 전 — 다른 등록과 같다).
+  - `frameEnd`: `ScriptWorldSubsystem`의 프레임 끝 단계(`EngineStage::ScriptFrameEnd`)가 `ScriptRuntime::NotifyFrameEnd()`로 부른다(스크립트 단계 밖).
+  - `closed`: `ScriptRuntime::CloseSession`이 VM session을 닫은 뒤 부른다(VM이 쥔 값이 없다).
+- **a1-D7 `ScriptAssets` 모듈:** `ScriptAssetBridge(AssetManager*)`와 session 확장(ScriptInput과 같은 모양 — `Extension()`·`Install`). install은 host 값 종류 둘, 언어 함수 `Soft.Load`, 관찰자를 등록한다.
+  - bind: 서술자가 `zs2>x`이고 타입 인자가 `rocks::Asset` 파생 등록 타입이어야 한다(아니면 거부 — 영어 사유). AssetManager가 없으면 `WrongContext`다.
+  - call: 요청 표 칸을 만들고 `RequestAsset(expectedType = T)` + `OnReady(Game)`을 건 뒤 요청 handle을 돌려준다. `RequestAsset`이 실패하면 이미 끝난 요청이다(`NotFound`는 `NotFound`, 나머지는 `LoadFailed` — SL 7.4절). 요청 표 칸 할당 실패는 `call.Fail(OutOfMemory)`다.
+  - 완료(callback — Pump 안, VM 실행 밖): 성공이면 에셋 표 칸(같은 AssetId면 그 칸, 새 lease는 놓는다)의 값을 결과로 둔다. 실패면 오류 코드(`NotFound`·그 밖 `LoadFailed`)를 두고 에셋 id·엔진 오류를 Warning으로 남긴다(조용한 대체 금지). 그 뒤 `VmSession::CompleteLoad`를 부른다(기다리는 대기가 없으면 VM이 할 일이 없다 — 다음 `WatchLoad`가 결과를 본다).
+  - `release`(요청): ticket을 놓고(진행 중이면 관심 반환 — 같은 에셋의 다른 요청은 그대로) 칸을 비운다. 결과 에셋 칸은 표시 회수가 놓는다.
+  - 표시 회수 `Collect()`: 표시(VM 방문 + 살아 있는 요청의 결과) → 표시 없는 에셋 칸의 lease를 놓고 세대를 올린다. `frameEnd`가 `ScriptAssetCollectInterval`(60 프레임)마다 부르고, `closed`는 모든 칸과 요청을 놓는다. 공개 `Collect()`는 시험·메모리 압박용이다. 조회 `AssetCount()`·`RequestCount()`.
+  - 수명: AssetManager와 bridge는 session보다 오래 산다. 게임 스레드 전용이다.
+- **a1-D8 에셋 타입 Sparks 필드는 EI4a2까지 거부한다:** Sparks 클래스 필드·컨테이너 원소·struct 멤버의 대상 타입을 어떤 host 값 종류가 맡으면(`claimsType`) 등록은 Unsupported이고 문구에 EI4a2를 싣는다. 지금 그런 필드는 약한 객체 참조로 등록되어, 에셋 값을 담으면 엔진 쪽 읽기가 틀린다.
+- **EI4a1 시험:**
+  - 컴파일러: `X.Load()`의 IR·bytecode 덤프에 타입 인자(`Soft.Load<T>`), `Soft<T>?` 수신자.
+  - VM: `VisitRefValues` — 필드·정지 frame·대기·발행 큐·버퍼 안(Array·Map key·값·struct·Result·중첩)의 값을 모두 방문, 실행 중 `WrongContext`.
+  - `ScriptAssets`(쿠킹 장면 — AssetTestFixtures): 로드 성공(`try await X.Load()` → 값 `==`·같은 에셋 두 번 로드의 같은 값), 없는 에셋 `NotFound`, 타입이 다른 에셋 `LoadFailed`와 Warning, 결과를 꺼내기 전 요청 해제(블록 끝·취소)의 ticket 반환, 표시 회수(지역이 끝나면 다음 `Collect`에서 칸·lease 해제, 필드·배열·정지 frame에 남으면 유지), `closed`의 전부 해제, bind 거부(서술자·타입 인자·AssetManager 없음), 에셋 타입 필드 등록 거부, 할당 실패 전수.

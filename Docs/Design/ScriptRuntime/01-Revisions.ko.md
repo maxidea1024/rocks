@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 192(2026-12-12): EI4a 상세(25장 29.5절 — a1·a2·a3 나눔, `Soft.Load`는 host 언어 함수(타입 인자 `T`), host 값 종류 `Asset`·`LoadRequest`와 `ScriptHostValueOps`, `VmSession::VisitRefValues`, runtime 관찰자, 모듈 `ScriptAssets`, 에셋 타입 Sparks 필드는 EI4a2까지 거부).
 - 개정 191(2026-12-12): EI4 계획(25장 29절 — 하위 단계 EI4a 로드·EI4b 생성·EI4c 하드 참조, EI4d 데이터 에셋·EI4e 스트리밍은 엔진 선행 대기. 에셋 값은 host 값 `Asset`, 상주 유지는 표시 회수, 로드 결과 타입은 로드 때 검사).
 - 개정 190(2026-12-12): EI5h3 구현(24장 28.9절 — 컴파일러 `NameAt`·`LiteralCallKind`·`LiteralRedirectOf` 공개·`@cvar` 표를 `Compilation`으로, 언어 서버 `LspLiterals.cpp` 리터럴 자동완성·태그 redirect 수정). EI5h 끝.
 - 개정 189(2026-12-12): EI5h3 상세(24장 28.8절 — 리터럴 인자 자동완성 자리·후보·`textEdit`·trigger `"`, 태그 redirect 수정, 컴파일러 공개 질의 `NameAt`·`LiteralCallKind`·`LiteralRedirectOf`·`ScriptCVarAt`).
