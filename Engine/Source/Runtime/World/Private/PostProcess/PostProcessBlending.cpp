@@ -110,4 +110,62 @@ void OverridePostProcessSettings(PostProcessSettings& d, const PostProcessSettin
                       s.motionBlurPerObjectSize, w);
 }
 
+void MergePostProcessOverrides(PostProcessSettings& d, const PostProcessSettings& s) noexcept {
+    d.overrideTemperatureType = d.overrideTemperatureType || s.overrideTemperatureType;
+    d.overrideWhiteTemp = d.overrideWhiteTemp || s.overrideWhiteTemp;
+    d.overrideWhiteTint = d.overrideWhiteTint || s.overrideWhiteTint;
+    d.overrideColorSaturation = d.overrideColorSaturation || s.overrideColorSaturation;
+    d.overrideColorContrast = d.overrideColorContrast || s.overrideColorContrast;
+    d.overrideColorGamma = d.overrideColorGamma || s.overrideColorGamma;
+    d.overrideColorGain = d.overrideColorGain || s.overrideColorGain;
+    d.overrideColorOffset = d.overrideColorOffset || s.overrideColorOffset;
+    d.overrideTonemappingMethod = d.overrideTonemappingMethod || s.overrideTonemappingMethod;
+    d.overrideFilmSlope = d.overrideFilmSlope || s.overrideFilmSlope;
+    d.overrideFilmToe = d.overrideFilmToe || s.overrideFilmToe;
+    d.overrideFilmShoulder = d.overrideFilmShoulder || s.overrideFilmShoulder;
+    d.overrideFilmBlackClip = d.overrideFilmBlackClip || s.overrideFilmBlackClip;
+    d.overrideFilmWhiteClip = d.overrideFilmWhiteClip || s.overrideFilmWhiteClip;
+    d.overrideSceneFringeIntensity =
+        d.overrideSceneFringeIntensity || s.overrideSceneFringeIntensity;
+    d.overrideBloomMethod = d.overrideBloomMethod || s.overrideBloomMethod;
+    d.overrideBloomIntensity = d.overrideBloomIntensity || s.overrideBloomIntensity;
+    d.overrideBloomThreshold = d.overrideBloomThreshold || s.overrideBloomThreshold;
+    d.overrideBloomSizeScale = d.overrideBloomSizeScale || s.overrideBloomSizeScale;
+    d.overrideAutoExposureMethod = d.overrideAutoExposureMethod || s.overrideAutoExposureMethod;
+    d.overrideAutoExposureBias = d.overrideAutoExposureBias || s.overrideAutoExposureBias;
+    d.overrideAutoExposureMinBrightness =
+        d.overrideAutoExposureMinBrightness || s.overrideAutoExposureMinBrightness;
+    d.overrideAutoExposureMaxBrightness =
+        d.overrideAutoExposureMaxBrightness || s.overrideAutoExposureMaxBrightness;
+    d.overrideAutoExposureSpeedUp = d.overrideAutoExposureSpeedUp || s.overrideAutoExposureSpeedUp;
+    d.overrideAutoExposureSpeedDown =
+        d.overrideAutoExposureSpeedDown || s.overrideAutoExposureSpeedDown;
+    d.overrideAutoExposureLowPercent =
+        d.overrideAutoExposureLowPercent || s.overrideAutoExposureLowPercent;
+    d.overrideAutoExposureHighPercent =
+        d.overrideAutoExposureHighPercent || s.overrideAutoExposureHighPercent;
+    d.overrideAutoExposureApplyPhysicalCameraExposure =
+        d.overrideAutoExposureApplyPhysicalCameraExposure ||
+        s.overrideAutoExposureApplyPhysicalCameraExposure;
+    d.overrideCameraShutterSpeed = d.overrideCameraShutterSpeed || s.overrideCameraShutterSpeed;
+    d.overrideCameraIso = d.overrideCameraIso || s.overrideCameraIso;
+    d.overrideLensFlareIntensity = d.overrideLensFlareIntensity || s.overrideLensFlareIntensity;
+    d.overrideVignetteIntensity = d.overrideVignetteIntensity || s.overrideVignetteIntensity;
+    d.overrideFilmGrainIntensity = d.overrideFilmGrainIntensity || s.overrideFilmGrainIntensity;
+    d.overrideAmbientOcclusionIntensity =
+        d.overrideAmbientOcclusionIntensity || s.overrideAmbientOcclusionIntensity;
+    d.overrideAmbientOcclusionRadius =
+        d.overrideAmbientOcclusionRadius || s.overrideAmbientOcclusionRadius;
+    d.overrideDepthOfFieldFocalDistance =
+        d.overrideDepthOfFieldFocalDistance || s.overrideDepthOfFieldFocalDistance;
+    d.overrideDepthOfFieldFstop = d.overrideDepthOfFieldFstop || s.overrideDepthOfFieldFstop;
+    d.overrideDepthOfFieldSensorWidth =
+        d.overrideDepthOfFieldSensorWidth || s.overrideDepthOfFieldSensorWidth;
+    d.overrideMotionBlurAmount = d.overrideMotionBlurAmount || s.overrideMotionBlurAmount;
+    d.overrideMotionBlurMax = d.overrideMotionBlurMax || s.overrideMotionBlurMax;
+    d.overrideMotionBlurTargetFps = d.overrideMotionBlurTargetFps || s.overrideMotionBlurTargetFps;
+    d.overrideMotionBlurPerObjectSize =
+        d.overrideMotionBlurPerObjectSize || s.overrideMotionBlurPerObjectSize;
+}
+
 } // namespace rocks

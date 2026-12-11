@@ -596,7 +596,8 @@ bool InspectorBuilder::Shown(const FieldSchema& field, const Frame& frame) const
 Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const TypeSchema& owner,
                                             StructView fieldStruct, Frame frame,
                                             StringView category, Array<Entry>& entries) noexcept {
-    const bool flatten = field.value.kind == ValueKind::Struct &&
+    const bool instanced = field.value.kind == ValueKind::InstancedStruct;
+    const bool flatten = (field.value.kind == ValueKind::Struct || instanced) &&
                          HasFlag(field.editor->flags, FieldEditFlags::FlattenStruct);
     if (!flatten) {
         if (CategoryHidden(category)) {
@@ -617,13 +618,57 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
 
     // FlattenStruct(UE ShowOnlyInnerProperties): 멤버를 범주 자리로 올린다. 멤버는 자기 범주에,
     // 범주가 없거나 struct 표시 이름이면 바깥 필드 범주에 보인다(EditorMetadata 2.2절).
-    if (fieldStruct.IsEmpty() || frame.depth >= MaxPropertyPathSteps) {
+    if ((!instanced && fieldStruct.IsEmpty()) || frame.depth >= MaxPropertyPathSteps) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     frame.steps[frame.depth] = PathStep{.fieldId = field.id};
     frame.tools[frame.depth] = ViewOf(EffectiveToolName(field));
     ++frame.depth;
+    if (instanced) {
+        // InstancedStruct(RocksStrata 31장 STD129 — 설정 화면 대리 객체): 모든 대상이 같은 형으로
+        // 차 있으면 담긴 struct의 멤버를 올린다(멤버 경로는 그 struct 필드 단계 — AddInstanced와
+        // 같다). 비었거나 대상마다 다르면 행이 없다. 표가 lease를 쥐어 멤버 스키마를 지키고, 지을
+        // 때 모양을 기록해 다시 읽기가 형 바뀜을 본다(자기 마디가 없다).
+        InspectorShape shape;
+        TypeLease lease;
+        if (queries_.shape != nullptr) {
+            const PropertyPath path{Span<const PathStep>(frame.steps, frame.depth),
+                                    Span<const PathKey>(frame.keys, frame.keyCount)};
+            queries_.shape(queries_.user, frame.group, path, ValueKind::InstancedStruct, false,
+                           shape, lease);
+        }
+
+        InspectorFlatShape flat{.group = frame.group,
+                                .pathStart = static_cast<uint32>(table_.steps.Size()),
+                                .pathCount = frame.depth,
+                                .keyStart = static_cast<uint32>(table_.keys.Size()),
+                                .keyCount = frame.keyCount,
+                                .shape = shape};
+        if (auto stored = table_.steps.TryAppend(Span<const PathStep>(frame.steps, frame.depth));
+            !stored) {
+            return stored;
+        }
+
+        if (auto stored = table_.keys.TryAppend(Span<const PathKey>(frame.keys, frame.keyCount));
+            !stored) {
+            return stored;
+        }
+
+        if (auto kept = table_.flatShapes.TryPushBack(flat); !kept) {
+            return kept;
+        }
+
+        if (shape.state != InspectorShapeState::Same || !shape.set || !lease.IsValid()) {
+            return Result<void>::Success();
+        }
+
+        fieldStruct = lease.Struct();
+        if (auto kept = table_.leases.TryPushBack(Move(lease)); !kept) {
+            return kept;
+        }
+    }
+
     frame.displayOnly = frame.displayOnly || field.editor->exposure == EditExposure::DisplayOnly;
     frame.flagReadOnly = frame.flagReadOnly || HasFlag(field.flags, FieldFlags::ReadOnly);
     String structName(allocator_);

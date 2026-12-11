@@ -272,6 +272,45 @@ GetResult<T> ReadDynamic(const config::ConfigSnapshot& snapshot, Index index,
     }
 }
 
+// 동적 변수의 범위 값을 snapshot에서 읽는다(CVar 14.5절 — `CVar::Get(scope)`의 동적 판). 범위
+// 사슬(자식 → 부모)에서 처음 만난 범위 값, 없으면 ReadDynamic(Global 유효값)이다. Global 범위면
+// ReadDynamic과 같다. 범위 칸의 값 종류가 T와 다르면 fallback이다. 그 밖 규칙(스레드·String 수명)은
+// ReadDynamic과 같다.
+//
+// 사용 예:
+//   const double speed = cvar::ReadDynamicScoped<double>(*snapshot, index, world.CVarScope(), 0.0);
+template <class T>
+GetResult<T> ReadDynamicScoped(const config::ConfigSnapshot& snapshot, Index index,
+                               CVarScopeId scope, GetResult<T> fallback) noexcept {
+    if (!index.IsValid()) {
+        return fallback;
+    }
+
+    if (!scope.IsGlobal()) {
+        const config::CVarText* text = nullptr;
+        if (const config::CVarSlot* slot =
+                snapshot.FindScopedSlot(scope.value, index.value, text)) {
+            return detail::IsReadableKind<T>(slot->kind) ? detail::ReadSlot<T>(text, *slot)
+                                                         : fallback;
+        }
+    }
+
+    return ReadDynamic<T>(snapshot, index, fallback);
+}
+
+// 범위 scope의 값이 before와 after 사이에 바뀌었을 수 있는지다(CVar 14.5절 — 개정 20).
+// `OnSynced`의 번호 목록은 Global 유효값만이라 범위 값을 따르는 쪽(Sparks `on CVars.Changed()`)이
+// 쓴다. scope의 사슬(자기 → 조상)에서 노드가 두 snapshot에 다른 노드 객체이거나 한쪽에만 있으면
+// true다. 범위 표는 바뀌지 않은 노드를 공유하므로 값이 그대로인 범위는 false이고, 같은 값을 다시 쓴
+// 범위는 true일 수 있다(보수적). Global 범위·두 snapshot 모두에 없는 범위는 false다. 어느
+// 스레드에서나 부른다(snapshot은 불변이다).
+//
+// 사용 예:
+//   if (cvar::ScopeValuesDiffer(*previous, *current, world.CVarScope())) { ... 다시 읽는다 ... }
+ROCKS_CONFIG_API bool ScopeValuesDiffer(const config::ConfigSnapshot& before,
+                                        const config::ConfigSnapshot& after,
+                                        CVarScopeId scope) noexcept;
+
 template <class T>
 class VarBuilder;
 

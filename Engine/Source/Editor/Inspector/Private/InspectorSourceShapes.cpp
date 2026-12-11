@@ -123,6 +123,22 @@ void InspectorSource::ReadShapeNode(InspectorNode& node) noexcept {
     }
 }
 
+void InspectorSource::ReadFlatShapes() noexcept {
+    for (const InspectorFlatShape& flat : table_.flatShapes) {
+        InspectorShape shape;
+        TypeLease lease;
+        ErrorCode error = ErrorCode::None;
+        ReadShape(flat.group, table_.PathOf(flat), ValueKind::InstancedStruct, false, shape, lease,
+                  error);
+        // 읽기 실패도 지을 때와 다르면 다시 짓는다(다시 지은 표는 멤버 행이 없다).
+        if (shape.state != flat.shape.state || shape.set != flat.shape.set ||
+            shape.type != flat.shape.type) {
+            structureChanged_ = true;
+            return;
+        }
+    }
+}
+
 Result<InspectorShape> InspectorSource::ShapeOf(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
     if (node == nullptr) {

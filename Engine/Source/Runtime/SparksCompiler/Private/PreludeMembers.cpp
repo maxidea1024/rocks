@@ -183,6 +183,7 @@ constexpr PreludeMember Members[] = {
     {"TagSet", "Add", F::Method, "(tag: Tag)"},
     {"TagSet", "Remove", F::Method, "(tag: Tag)"},
 
+    {"InputAction", "Find", F::Static, "(name: string): InputAction?"},
     {"InputAction", "Value", F::Property, "vec3"},
     {"InputAction", "Started", F::Event, ""},
     {"InputAction", "Triggered", F::Event, ""},
@@ -192,6 +193,7 @@ constexpr PreludeMember Members[] = {
 
     {"Text", "Find", F::Static, "(key: string): Text?"},
     {"CVars", "Find", F::Function, "<T>(name: string): CVarRef<T>?"},
+    {"CVars", "Changed", F::Event, ""},
     {"CVarRef", "Value", F::Property, "T"},
     {"Settings", "Get", F::Function, "<T>(): T"},
     {"Class", "Create", F::Method, "(): T"},
@@ -201,6 +203,16 @@ constexpr PreludeMember Members[] = {
 
 Span<const PreludeMember> PreludeMembers() noexcept {
     return Span<const PreludeMember>(Members, sizeof(Members) / sizeof(Members[0]));
+}
+
+bool PreludeOwnerHasEvents(StringView owner) noexcept {
+    for (const PreludeMember& member : PreludeMembers()) {
+        if (member.owner == owner && member.form == PreludeMemberForm::Event) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks::sparks::detail

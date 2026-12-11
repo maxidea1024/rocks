@@ -52,6 +52,10 @@ struct PreludeMember {
 
 Span<const PreludeMember> PreludeMembers() noexcept;
 
+// owner(prelude 값·타입 이름)에 이벤트 멤버가 있는지다. 이벤트가 있는 prelude 값은 handler 원천이다
+// (`on CVars.Changed()` — ScriptRuntime 21장 25.6절 d3-D1).
+bool PreludeOwnerHasEvents(StringView owner) noexcept;
+
 // 벡터 공통 멤버의 주인 표시다.
 inline constexpr StringView VectorFamilyOwner = "$V";
 

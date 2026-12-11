@@ -2,6 +2,7 @@
 
 #include "CompilationChecker.h"
 #include "LanguageNames.h"
+#include "PreludeMembers.h"
 #include "TypeChecker.h"
 
 // 이벤트·hook 선언 규칙이다(Docs/Design/SparksLanguage 3.12절): hook 이름·인자(S0803–S0805),
@@ -56,6 +57,13 @@ bool TypeChecker::ContainsAwait(uint32 module, uint32 node) noexcept {
     }
 
     return false;
+}
+
+bool TypeChecker::IsPreludeEventSource(uint32 module, uint32 segment) const noexcept {
+    const Compilation& c = compilation_;
+    const uint32 symbol = segment == NoNode ? NoSymbol : c.NodeSymbol(module, segment);
+    return symbol != NoSymbol && c.symbols_[symbol].kind == SymbolKind::PreludeValue &&
+           PreludeOwnerHasEvents(c.symbols_[symbol].name);
 }
 
 bool TypeChecker::HasChanged(uint32 field) const noexcept {
@@ -493,6 +501,24 @@ void TypeChecker::CheckPathHandler(const CheckContext& context, uint32 handler) 
 
             event = FindEvent(context.module, TypeOfSymbol(EngineSymbol("World")), name, &hidden,
                               &other, false);
+        } else if (entry.kind == SymbolKind::PreludeValue && PreludeOwnerHasEvents(entry.name)) {
+            // prelude 값의 언어 이벤트다(`on CVars.Changed()` — 21-EI5d 25.6절 d3-D1). `Changed`
+            // 예약은 필드·상수 원천의 규칙이라 여기서는 이벤트 멤버를 찾는다.
+            if (count != 2) {
+                StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+                message.AppendFormat("Write 'on {}.Event()'.", entry.name);
+                if (binder_.Succeeded(message)) {
+                    unknownSource(segments[1], message.View(),
+                                  "An event path names a source and one event.");
+                }
+
+                return;
+            }
+
+            const uint32 member = binder_.FindName(SpaceKey(NameSpaceKind::Members, symbol), name);
+            if (member != NoSymbol && c.symbols_[member].kind == SymbolKind::LanguageEvent) {
+                event = member;
+            }
         } else if (entry.kind == SymbolKind::EngineField && entry.name == "Widget" &&
                    binder_.EngineChainHas(entry.owner, widgetController)) {
             if (count != 3) {

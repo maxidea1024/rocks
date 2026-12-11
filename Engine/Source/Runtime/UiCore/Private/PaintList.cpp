@@ -56,7 +56,8 @@ void ReportGlyphOutlineFailure(ErrorCode error) noexcept {
 } // namespace
 
 PaintList::PaintList(Allocator& allocator) noexcept
-    : boxes_(allocator), clips_(allocator), points_(allocator), glass_(allocator) {
+    : boxes_(allocator), clips_(allocator), zones_(allocator), points_(allocator),
+      glass_(allocator) {
 }
 
 namespace {
@@ -81,6 +82,54 @@ AffineTransform2D ApplySpace(const AffineTransform2D& space,
     result.m10 = clean(composed.m10, math::Max(math::Max(m10, m11), m00));
     result.m11 = clean(composed.m11, math::Max(math::Max(m10, m11), m01));
     return result;
+}
+
+// transform으로 옮긴 사각형 (0, 0)–size의 네 꼭짓점이다.
+ClipZone TransformedZone(const AffineTransform2D& transform, Vec2 size) noexcept {
+    return {transform.Apply({0, 0}), transform.Apply({size.x, 0}), transform.Apply({0, size.y}),
+            transform.Apply(size)};
+}
+
+// 축 정렬 사각형의 zone이다.
+ClipZone RectZone(const Box2<float>& rect) noexcept {
+    return {rect.min, {rect.max.x, rect.min.y}, {rect.min.x, rect.max.y}, rect.max};
+}
+
+bool IsFiniteZone(const ClipZone& zone) noexcept {
+    return zone.topLeft.IsFinite() && zone.topRight.IsFinite() && zone.bottomLeft.IsFinite() &&
+           zone.bottomRight.IsFinite();
+}
+
+// 두 변이 축에 평행한지다(UE FSlateClippingZone::InitializeFromArbitraryPoints — 왼쪽 변과 아래
+// 변, 또는 그 90도 회전 쌍을 ClipAxisTolerancePixels로 본다).
+bool IsAxisAlignedZone(const ClipZone& zone) noexcept {
+    const auto near = [](float left, float right) noexcept {
+        return math::Abs(left - right) <= ClipAxisTolerancePixels;
+    };
+    if (near(zone.topLeft.x, zone.bottomLeft.x)) {
+        return near(zone.bottomLeft.y, zone.bottomRight.y);
+    }
+
+    if (near(zone.topLeft.y, zone.bottomLeft.y)) {
+        return near(zone.bottomLeft.x, zone.bottomRight.x);
+    }
+
+    return false;
+}
+
+// 축 정렬 zone의 사각형이다(UE처럼 왼쪽 위·오른쪽 아래 꼭짓점으로 정한다).
+Box2<float> AlignedZoneRect(const ClipZone& zone) noexcept {
+    return {ComponentMin(zone.topLeft, zone.bottomRight),
+            ComponentMax(zone.topLeft, zone.bottomRight)};
+}
+
+// 경계 두 개의 교집합이다(비면 min > max).
+Box2<float> IntersectBounds(const Box2<float>& left, const Box2<float>& right) noexcept {
+    return {ComponentMax(left.min, right.min), ComponentMin(left.max, right.max)};
+}
+
+bool IsEmptyBounds(const Box2<float>& bounds) noexcept {
+    return bounds.min.x >= bounds.max.x || bounds.min.y >= bounds.max.y;
 }
 
 } // namespace
@@ -116,19 +165,28 @@ Result<void> PaintList::TryAddBox(const PaintBox& box) noexcept {
     PaintBox spaced = box;
     (void)Spaced(box.geometry, spaced.geometry);
     if (box.hasClip && !box.emptyClip) {
-        // 직접 준 clip(창 좌표 사각형)도 공간으로 옮긴다. 공간이 축 정렬이 아니면 사각형으로
-        // 옮길 수 없다(PushClip과 같다).
+        // 직접 준 clip(창 좌표 사각형)도 공간으로 옮긴다. 공간이 축 정렬이 아니면 옮긴 사각형은
+        // zone이다(45.7절 SH-F4 1항 — PushClip과 같은 판정).
         const AffineTransform2D space = SpacedTransform({});
-        const bool axisAligned =
-            (space.m01 == 0 && space.m10 == 0) || (space.m00 == 0 && space.m11 == 0);
-        if (!axisAligned) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
+        const Vec2 origin = space.Apply(box.clip.min);
+        const ClipZone zone = TransformedZone(
+            {space.m00, space.m01, space.m10, space.m11, origin.x, origin.y}, box.clip.Size());
+        if (!IsFiniteZone(zone)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        const Vec2 a = space.Apply(box.clip.min);
-        const Vec2 b = space.Apply(box.clip.max);
-        spaced.clip = {{math::Min(a.x, b.x), math::Min(a.y, b.y)},
-                       {math::Max(a.x, b.x), math::Max(a.y, b.y)}};
+        if (!IsAxisAlignedZone(zone)) {
+            // 넓이 0인 직접 clip은 빈 clip이다(RecordClip과 같다).
+            const Vec2 clipSize = box.clip.Size();
+            if (clipSize.x == 0 || clipSize.y == 0) {
+                spaced.emptyClip = true;
+                return RecordBox(spaced);
+            }
+
+            return RecordBox(spaced, &zone);
+        }
+
+        spaced.clip = AlignedZoneRect(zone);
     }
 
     return RecordBox(spaced);
@@ -205,8 +263,10 @@ Result<void> PaintList::PushClip(const Geometry& geometry) noexcept {
     return RecordClip(Spaced(geometry, spaced));
 }
 
-Result<void> PaintList::RecordBox(const PaintBox& box) noexcept {
+Result<void> PaintList::RecordBox(const PaintBox& box, const ClipZone* directZone) noexcept {
     PaintBox clipped = box;
+    clipped.clipZoneFirst = 0;
+    clipped.clipZoneCount = 0;
     if (box.operation == PaintOperation::Draw) {
         const float opacity =
             disabled_ && !disabledExempt_ ? opacity_ * DisabledEffectOpacity : opacity_;
@@ -215,13 +275,40 @@ Result<void> PaintList::RecordBox(const PaintBox& box) noexcept {
         clipped.endColor.a *= opacity;
     }
 
-    if (!clips_.IsEmpty()) {
+    // 실패하면 이번에 더한 zone을 되돌린다(목록을 그대로 둔다).
+    const usize zoneMark = zones_.Size();
+    const bool hasCurrent = !clips_.IsEmpty();
+    const ClipState current = hasCurrent ? clips_[clips_.Size() - 1] : ClipState{};
+    if (directZone) {
+        // 축 정렬이 아닌 직접 clip은 지금 clip 상태 아래에 zone 하나를 더한 상태다(45.7절 SH-F4
+        // 1항).
+        auto made = MakeZoneState(hasCurrent ? &current : nullptr, *directZone);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        const ClipState& state = made.Value();
         clipped.hasClip = true;
-        clipped.emptyClip = clips_[clips_.Size() - 1].empty;
-        clipped.clip = clips_[clips_.Size() - 1].bounds;
+        clipped.emptyClip = state.empty;
+        clipped.clip = state.bounds;
+        clipped.clipZoneFirst = state.zoneFirst;
+        clipped.clipZoneCount = state.zoneCount;
+    } else if (hasCurrent) {
+        // 사각형 직접 clip은 지금 clip과 교차한다(zone 목록은 그대로 — scissor가 사각형을 맡는다).
+        clipped.clip = box.hasClip ? IntersectBounds(box.clip, current.bounds) : current.bounds;
+        clipped.emptyClip =
+            (box.hasClip && box.emptyClip) || current.empty || IsEmptyBounds(clipped.clip);
+        clipped.hasClip = true;
+        clipped.clipZoneFirst = current.zoneFirst;
+        clipped.clipZoneCount = current.zoneCount;
     }
 
-    return boxes_.TryPushBack(clipped);
+    auto pushed = boxes_.TryPushBack(clipped);
+    if (!pushed) {
+        (void)zones_.TryResize(zoneMark);
+    }
+
+    return pushed;
 }
 
 Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
@@ -777,38 +864,147 @@ Result<void> PaintList::RecordBrushRegion(const Geometry& geometry, const Brush&
 }
 
 Result<void> PaintList::RecordClip(const Geometry& geometry) noexcept {
-    const AffineTransform2D& transform = geometry.render;
-    const bool axisAligned =
-        (transform.m01 == 0 && transform.m10 == 0) || (transform.m00 == 0 && transform.m11 == 0);
-    if (!axisAligned) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
     if (!geometry.size.IsFinite() || geometry.size.x < 0 || geometry.size.y < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const Vec2 a = transform.Apply({0, 0});
-    const Vec2 b = transform.Apply(geometry.size);
-    if (!a.IsFinite() || !b.IsFinite()) {
+    const ClipZone zone = TransformedZone(geometry.render, geometry.size);
+    if (!IsFiniteZone(zone)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const bool hasParent = !clips_.IsEmpty();
+    const ClipState parent = hasParent ? clips_[clips_.Size() - 1] : ClipState{};
+    const usize zoneMark = zones_.Size();
     ClipState state;
-    state.bounds.min = Vec2(math::Min(a.x, b.x), math::Min(a.y, b.y));
-    state.bounds.max = Vec2(math::Max(a.x, b.x), math::Max(a.y, b.y));
-    if (!clips_.IsEmpty()) {
-        const ClipState& parent = clips_[clips_.Size() - 1];
-        state.bounds.min.x = math::Max(state.bounds.min.x, parent.bounds.min.x);
-        state.bounds.min.y = math::Max(state.bounds.min.y, parent.bounds.min.y);
-        state.bounds.max.x = math::Min(state.bounds.max.x, parent.bounds.max.x);
-        state.bounds.max.y = math::Min(state.bounds.max.y, parent.bounds.max.y);
-        state.empty = parent.empty;
+    if (IsAxisAlignedZone(zone)) {
+        // 축 정렬 clip은 부모와 교차한 scissor 사각형이다. 부모가 zone 목록이면 목록은 그대로
+        // 물려받는다(45.7절 SH-F4 1항 — UE는 사각형도 zone으로 붙이지만 scissor가 같은 영역을
+        // 자르므로 stencil 쓰기를 늘리지 않는다).
+        state.bounds = AlignedZoneRect(zone);
+        if (hasParent) {
+            state.bounds = IntersectBounds(state.bounds, parent.bounds);
+            state.empty = parent.empty;
+            state.zoneFirst = parent.zoneFirst;
+            state.zoneCount = parent.zoneCount;
+        }
+
+        state.empty = state.empty || IsEmptyBounds(state.bounds);
+    } else {
+        auto made = MakeZoneState(hasParent ? &parent : nullptr, zone);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        state = made.Value();
     }
 
-    state.empty = state.empty || state.bounds.min.x >= state.bounds.max.x ||
-                  state.bounds.min.y >= state.bounds.max.y;
-    return clips_.TryPushBack(state);
+    // 넓이 0인 clip은 회전해도 경계 상자가 0이 아닐 수 있다. 아무것도 통과시키지 않으므로 빈
+    // clip이다.
+    if (geometry.size.x == 0 || geometry.size.y == 0) {
+        state.empty = true;
+    }
+
+    auto pushed = clips_.TryPushBack(state);
+    if (!pushed) {
+        (void)zones_.TryResize(zoneMark);
+    }
+
+    return pushed;
+}
+
+Result<void> PaintList::AppendZoneList(uint32 ownFirst, uint32 ownCount, Span<const ClipZone> extra,
+                                       uint32& first, uint32& count) noexcept {
+    if (ownFirst > zones_.Size() || ownCount > zones_.Size() - ownFirst) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize total = static_cast<usize>(ownCount) + extra.Size();
+    if (total > MaxClipZones || zones_.Size() > NumericLimits<uint32>::Max() - total) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    // 앞 목록이 풀 끝에 있으면(중첩 PushClip의 흔한 경우) 그 뒤에 이어 붙이면 된다.
+    const bool atEnd = ownCount == 0 || static_cast<usize>(ownFirst) + ownCount == zones_.Size();
+    const usize start = atEnd && ownCount != 0 ? ownFirst : zones_.Size();
+    auto reserved = zones_.TryEnsureCapacity(zones_.Size() + (atEnd ? extra.Size() : total));
+    if (!reserved) {
+        return reserved;
+    }
+
+    if (!atEnd) {
+        for (uint32 index = 0; index < ownCount; ++index) {
+            const ClipZone copied = zones_[ownFirst + index];
+            (void)zones_.TryPushBack(copied);
+        }
+    }
+
+    for (const ClipZone& zone : extra) {
+        (void)zones_.TryPushBack(zone);
+    }
+
+    first = static_cast<uint32>(start);
+    count = static_cast<uint32>(total);
+    return Result<void>::Success();
+}
+
+Result<PaintList::ClipState> PaintList::MakeZoneState(const ClipState* parent,
+                                                      const ClipZone& zone) noexcept {
+    // UE CreateClippingState: 부모가 없으면 [zone], scissor면 [부모 사각형, zone], zone 목록이면
+    // [부모 목록..., zone]이다.
+    ClipZone extra[2];
+    usize extraCount = 0;
+    uint32 ownFirst = 0;
+    uint32 ownCount = 0;
+    if (parent && parent->zoneCount != 0) {
+        ownFirst = parent->zoneFirst;
+        ownCount = parent->zoneCount;
+    } else if (parent) {
+        extra[extraCount++] = RectZone(parent->bounds);
+    }
+
+    extra[extraCount++] = zone;
+    ClipState state;
+    auto appended = AppendZoneList(ownFirst, ownCount, Span<const ClipZone>(extra, extraCount),
+                                   state.zoneFirst, state.zoneCount);
+    if (!appended) {
+        return Result<ClipState>::Failure(appended.Error());
+    }
+
+    state.bounds = zone.Bounds();
+    if (parent) {
+        state.bounds = IntersectBounds(state.bounds, parent->bounds);
+        state.empty = parent->empty;
+    }
+
+    state.empty = state.empty || IsEmptyBounds(state.bounds);
+    return Result<ClipState>::Success(state);
+}
+
+Result<void> PaintList::PushRecordedClip(const ClipState& state,
+                                         Span<const ClipZone> zones) noexcept {
+    ClipState pushed = state;
+    const usize zoneMark = zones_.Size();
+    if (!zones.IsEmpty()) {
+        auto appended = AppendZoneList(0, 0, zones, pushed.zoneFirst, pushed.zoneCount);
+        if (!appended) {
+            return appended;
+        }
+    } else {
+        pushed.zoneFirst = 0;
+        pushed.zoneCount = 0;
+    }
+
+    auto added = clips_.TryPushBack(pushed);
+    if (!added) {
+        (void)zones_.TryResize(zoneMark);
+    }
+
+    return added;
+}
+
+Span<const ClipZone> PaintList::ClipZones() const noexcept {
+    return zones_.View();
 }
 
 void PaintList::PopClip() noexcept {
@@ -879,7 +1075,7 @@ Span<const GlassPaint> PaintList::Glass() const noexcept {
 }
 
 PaintRecordPools PaintList::Pools() const noexcept {
-    return {points_.View(), glass_.View()};
+    return {points_.View(), glass_.View(), zones_.View()};
 }
 
 namespace {
@@ -1128,15 +1324,44 @@ Result<void> PaintList::RecordTriangles(const Geometry& geometry, Span<const Vec
 }
 
 Result<void> PaintList::AppendBoxesWithPools(Span<const PaintBox> boxes,
-                                             const PaintRecordPools& pools,
-                                             float glassOpacity) noexcept {
+                                             const PaintRecordPools& pools, float glassOpacity,
+                                             bool zonesInPlace) noexcept {
     const Span<const PaintPoint> points = pools.points;
     auto reserved = boxes_.TryEnsureCapacity(boxes_.Size() + boxes.Size());
     if (!reserved) {
         return reserved;
     }
 
+    // 같은 zone 목록을 가리키는 연속 기록은 옮긴 목록 하나를 함께 쓴다(같은 clip 아래 형제).
+    bool haveLastZones = false;
+    uint32 lastSourceFirst = 0;
+    uint32 lastSourceCount = 0;
+    uint32 lastFirst = 0;
     for (PaintBox box : boxes) {
+        if (box.clipZoneCount != 0 && !zonesInPlace) {
+            if (box.clipZoneFirst > pools.clipZones.Size() ||
+                box.clipZoneCount > pools.clipZones.Size() - box.clipZoneFirst) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (!haveLastZones || lastSourceFirst != box.clipZoneFirst ||
+                lastSourceCount != box.clipZoneCount) {
+                uint32 count = 0;
+                auto copied = AppendZoneList(
+                    0, 0, pools.clipZones.Slice(box.clipZoneFirst, box.clipZoneCount), lastFirst,
+                    count);
+                if (!copied) {
+                    return copied;
+                }
+
+                haveLastZones = true;
+                lastSourceFirst = box.clipZoneFirst;
+                lastSourceCount = box.clipZoneCount;
+            }
+
+            box.clipZoneFirst = lastFirst;
+        }
+
         if (box.kind != PaintBoxKind::Box) {
             if (box.pointOffset > points.Size() ||
                 box.pointCount > points.Size() - box.pointOffset) {
@@ -1182,12 +1407,60 @@ void PaintList::Clear() noexcept {
     disabledExempt_ = false;
     boxes_.Clear();
     clips_.Clear();
+    zones_.Clear();
     points_.Clear();
     glass_.Clear();
 }
 
+PaintList::RecordMark PaintList::Mark() const noexcept {
+    return {boxes_.Size(), points_.Size(), glass_.Size(), zones_.Size()};
+}
+
+void PaintList::Rewind(const RecordMark& mark) noexcept {
+    // 줄이기만 하므로 할당하지 않는다.
+    (void)boxes_.TryResize(mark.boxes);
+    (void)points_.TryResize(mark.points);
+    (void)glass_.TryResize(mark.glass);
+    (void)zones_.TryResize(mark.zones);
+}
+
+namespace {
+
+// span이 owned 배열의 원소를 가리키는지다(빈 span은 아니다).
+template <typename T, typename Owned>
+bool PointsInto(Span<const T> span, Span<Owned> owned) noexcept {
+    if (span.IsEmpty() || owned.IsEmpty()) {
+        return false;
+    }
+
+    const auto begin = reinterpret_cast<uptr>(span.Data());
+    const auto end = begin + span.Size() * sizeof(T);
+    const auto ownedBegin = reinterpret_cast<uptr>(owned.Data());
+    const auto ownedEnd = ownedBegin + owned.Size() * sizeof(T);
+    return begin < ownedEnd && ownedBegin < end;
+}
+
+} // namespace
+
 Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes,
                                           const PaintRecordPools& pools) noexcept {
+    // 자기 배열을 넘기면 붙이는 동안 재할당이 그 span을 해제할 수 있다.
+    if (PointsInto(boxes, boxes_.View()) || PointsInto(pools.points, points_.View()) ||
+        PointsInto(pools.glass, glass_.View()) || PointsInto(pools.clipZones, zones_.View())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const RecordMark mark = Mark();
+    auto appended = AppendRecorded(boxes, pools);
+    if (!appended) {
+        Rewind(mark);
+    }
+
+    return appended;
+}
+
+Result<void> PaintList::AppendRecorded(Span<const PaintBox> boxes,
+                                       const PaintRecordPools& pools) noexcept {
     if (clips_.IsEmpty() && opacity_ == 1) {
         return AppendBoxesWithPools(boxes, pools, 1.0f);
     }
@@ -1201,6 +1474,14 @@ Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes,
         return reserved;
     }
 
+    const bool hasCurrent = !clips_.IsEmpty();
+    const ClipState current = hasCurrent ? clips_[clips_.Size() - 1] : ClipState{};
+    // 같은 zone 목록을 가리키는 연속 기록은 합친 목록 하나를 함께 쓴다.
+    bool haveLastZones = false;
+    uint32 lastSourceFirst = 0;
+    uint32 lastSourceCount = 0;
+    uint32 lastFirst = 0;
+    uint32 lastCount = 0;
     for (PaintBox box : boxes) {
         if (box.operation == PaintOperation::Draw) {
             box.color.a *= opacity_;
@@ -1208,29 +1489,43 @@ Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes,
             box.endColor.a *= opacity_;
         }
 
-        if (clips_.IsEmpty()) {
-            auto appended = AppendBoxesWithPools({&box, 1}, pools, opacity_);
-            if (!appended) {
-                return appended;
+        // zone 목록은 [지금 clip 목록..., 기록의 목록...]이다(45.7절 SH-F4 1항). 지금 clip이
+        // scissor면 그 사각형은 아래 경계 교차가 맡는다.
+        if (box.clipZoneCount != 0) {
+            if (box.clipZoneFirst > pools.clipZones.Size() ||
+                box.clipZoneCount > pools.clipZones.Size() - box.clipZoneFirst) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            continue;
+            if (!haveLastZones || lastSourceFirst != box.clipZoneFirst ||
+                lastSourceCount != box.clipZoneCount) {
+                auto joined =
+                    AppendZoneList(current.zoneFirst, current.zoneCount,
+                                   pools.clipZones.Slice(box.clipZoneFirst, box.clipZoneCount),
+                                   lastFirst, lastCount);
+                if (!joined) {
+                    return joined;
+                }
+
+                haveLastZones = true;
+                lastSourceFirst = box.clipZoneFirst;
+                lastSourceCount = box.clipZoneCount;
+            }
+
+            box.clipZoneFirst = lastFirst;
+            box.clipZoneCount = lastCount;
+        } else if (hasCurrent) {
+            box.clipZoneFirst = current.zoneFirst;
+            box.clipZoneCount = current.zoneCount;
         }
 
-        const auto& clip = clips_[clips_.Size() - 1];
-        if (box.hasClip) {
-            box.clip.min.x = math::Max(box.clip.min.x, clip.bounds.min.x);
-            box.clip.min.y = math::Max(box.clip.min.y, clip.bounds.min.y);
-            box.clip.max.x = math::Min(box.clip.max.x, clip.bounds.max.x);
-            box.clip.max.y = math::Min(box.clip.max.y, clip.bounds.max.y);
-        } else {
-            box.clip = clip.bounds;
+        if (hasCurrent) {
+            box.clip = box.hasClip ? IntersectBounds(box.clip, current.bounds) : current.bounds;
+            box.hasClip = true;
+            box.emptyClip = box.emptyClip || current.empty || IsEmptyBounds(box.clip);
         }
 
-        box.hasClip = true;
-        box.emptyClip = box.emptyClip || clip.empty || box.clip.min.x >= box.clip.max.x ||
-                        box.clip.min.y >= box.clip.max.y;
-        auto appended = AppendBoxesWithPools({&box, 1}, pools, opacity_);
+        auto appended = AppendBoxesWithPools({&box, 1}, pools, opacity_, true);
         if (!appended) {
             return appended;
         }

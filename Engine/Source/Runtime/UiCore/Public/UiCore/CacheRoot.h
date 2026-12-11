@@ -58,6 +58,8 @@ private:
         usize count;
         int32 layer;
         int32 highest;
+        // 기록 때의 clip 상태다. zone 범위(zoneFirst·zoneCount)는 목록 풀이 아니라 항목 zone
+        // 배열(entries_면 entryZones_, next_면 nextZones_)을 가리킨다.
         PaintList::ClipState clip;
         float opacity;
         float nextOpacity;
@@ -90,6 +92,8 @@ private:
 
     PaintList list_, scratch_;
     Array<Entry> entries_, next_;
+    // 항목 clip 상태의 zone 값이다(Entry::clip — Publish 때 entries_와 함께 바꿔치기한다).
+    Array<ClipZone> entryZones_, nextZones_;
     Array<usize> volatileEntries_, changed_;
     Array<usize> visited_;
     Array<PaintRange> ranges_;

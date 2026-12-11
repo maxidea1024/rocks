@@ -3,6 +3,13 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 160(2026-12-11): EI5d3a 구현(21장 25.7절 — Config `cvar::ScopeValuesDiffer`, 컴파일러 `on CVars.Changed()` prelude 이벤트·`await` 거부).
+- 개정 159(2026-12-11): EI5d3 상세(21장 25.6절 — `on CVars.Changed()` 언어 규칙·bytecode, Config `ScopeValuesDiffer`, World 범위 바뀜 판정·구독자 전달).
+- 개정 158(2026-12-11): EI5d2 구현(21장 25.5절 — 내장 CVar 지원 리터럴·`CVarRef.Value`·`CVars.Find`, d-D9 링크 중 설정 World·`==` 없음·노출 거부).
+- 개정 157(2026-12-11): EI5d1 구현(21장 25.4절 — `ConfigContext::FindVariable`·`cvar::ReadDynamicScoped`).
+- 개정 156(2026-12-11): EI5d 설계(21장 25절 — 엔진 선행 CVar 이름 조회·범위 동적 읽기, host 값 `CVarRef`, ScriptWorld 내장, 타입 대응, 리터럴·`Value`·`CVars.Find`, Changed·`@cvar`는 d3·d4).
+- 개정 155(2026-12-11): EI5c4a 구현(20장 24.12절 — `InputAction.Find` 컴파일러 prelude·VM host 목록·ScriptInput 언어 함수).
+- 개정 154(2026-12-11): EI5c4 상세(20장 24.11절 — 런타임 조회 `InputAction.Find`(SL 3.5·3.8절 고침), 문맥 `Input`·입력 context 유지 자원은 EI4 뒤 c4b).
 - 개정 153(2026-12-11): EI5c3b 구현(20장 24.10절 — ScriptInput phase 이벤트 다섯, (구독자, 발행자, phase) 묶음 표, 스크립트 입력 컴포넌트, 모듈 소유 할당자).
 - 개정 152(2026-12-11): EI5c3a 구현(20장 24.9절 — 연결 통지의 구독자, `VmSession::PostNativeTo`, 언어 이벤트 공급자).
 - 개정 151(2026-12-11): EI5c3 상세(20장 24.8절 — 연결 통지의 구독자, `PostNativeTo`, 언어 이벤트 공급자, ScriptInput phase 이벤트, 하위 단계 c3a·c3b).

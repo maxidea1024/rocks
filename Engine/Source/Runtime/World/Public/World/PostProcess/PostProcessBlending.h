@@ -17,4 +17,14 @@ ROCKS_WORLD_API void OverridePostProcessSettings(PostProcessSettings& destinatio
                                                  const PostProcessSettings& source,
                                                  float weight) noexcept;
 
+// source의 override 표지를 destination에 OR한다(값은 바꾸지 않는다). 혼합 결과가 "어느 볼륨이
+// 건드린 필드"인지 남겨, 호스트 값 위에 그 필드만 옮기는 view 연결이 쓴다(Docs/Design/
+// EngineRuntime 28.4절 표지 합 — UE에 없는 Rocks 단계).
+//
+// 사용 예:
+//   OverridePostProcessSettings(result, volume.Settings(), weight);
+//   MergePostProcessOverrides(result, volume.Settings());
+ROCKS_WORLD_API void MergePostProcessOverrides(PostProcessSettings& destination,
+                                               const PostProcessSettings& source) noexcept;
+
 } // namespace rocks

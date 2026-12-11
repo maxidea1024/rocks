@@ -15,6 +15,7 @@
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
+#include <SparksVm/VmBuffer.h>
 #include <SparksVm/VmHost.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
@@ -22,7 +23,8 @@
 #include "ScriptInputAllocator.h"
 #include "ScriptInputLog.h"
 
-// Sparks 입력 bridge 구현이다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절 c2-D5·24.8절 c3-D4).
+// Sparks 입력 bridge 구현이다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절 c2-D5·24.8절 c3-D4·
+// 24.11절 c4-D2).
 namespace rocks {
 
 namespace {
@@ -32,6 +34,10 @@ constexpr StringView ActionValueName = "InputAction.Value";
 // `InputAction.Value`의 서술자다(SparksVm 6a절 — 수신자 `x` Ref 1, 결과 `v3` Scalar 3).
 constexpr StringView ActionValueDescriptor = "x>v3";
 constexpr usize ActionValueScalars = 3;
+constexpr StringView ActionFindName = "InputAction.Find";
+// `InputAction.Find(s): InputAction?`의 서술자다(인자 string Buf 1, 결과 `?<x>` Ref 1 — null은
+// 없음).
+constexpr StringView ActionFindDescriptor = "s>?<x>";
 constexpr StringView NoActionDictionaryReason =
     "no action name dictionary is given to the script input bridge";
 // phase 언어 이벤트의 서술자다(수신자 `x` Ref 1, 인자·결과 없음 — c3-D4).
@@ -129,6 +135,42 @@ Result<uint64> BindActionValue(void* context, StringView name, StringView descri
     }
 
     return Result<uint64>::Success(0);
+}
+
+Result<uint64> BindActionFind(void* context, StringView name, StringView descriptor,
+                              StringBuilderBase& reason) noexcept {
+    if (name != ActionFindName) {
+        reason.Append("the script input bridge has no host function with this name");
+        return Result<uint64>::Failure(ErrorCode::NotFound);
+    }
+
+    if (descriptor != ActionFindDescriptor) {
+        reason.AppendFormat("descriptor '{}' does not match the host signature '{}'", descriptor,
+                            ActionFindDescriptor);
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (BridgeOf(context).Actions() == nullptr) {
+        reason.Append(NoActionDictionaryReason);
+        return Result<uint64>::Failure(ErrorCode::WrongContext);
+    }
+
+    return Result<uint64>::Success(0);
+}
+
+// `InputAction.Find(s)` — 사전에 있으면 리터럴과 같은 host 값, 없거나 빈 문자열이면 null(fault가
+// 아니다, c4-D2).
+sparks::VmFaultKind CallActionFind(void* context, uint64, sparks::VmHostCall& call) noexcept {
+    const input::ActionNameDictionary* actions = BridgeOf(context).Actions();
+    if (actions == nullptr || call.Buffers().Size() < 1 || call.Refs().Size() < 1) {
+        return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다 — 계약 위반
+    }
+
+    const input::ActionNameIndex index = actions->Find(sparks::VmStringOf(call.Buffers()[0]));
+    call.Refs()[0] = index == input::NoActionName
+                         ? 0
+                         : MakeScriptHostValue(ScriptHostValueKind::InputAction, index);
+    return sparks::VmFaultKind::None;
 }
 
 sparks::VmFaultKind CallActionValue(void* context, uint64, sparks::VmHostCall& call) noexcept {
@@ -314,6 +356,13 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
                                        &CallActionValue};
     if (auto registered = runtime.RegisterLanguageFunction(value); !registered) {
         reason.AppendFormat("the host function '{}' could not be registered ({})", ActionValueName,
+                            ErrorCodeName(registered.Error()));
+        return registered;
+    }
+
+    const ScriptLanguageFunction find{ActionFindName, &bridge, &BindActionFind, &CallActionFind};
+    if (auto registered = runtime.RegisterLanguageFunction(find); !registered) {
+        reason.AppendFormat("the host function '{}' could not be registered ({})", ActionFindName,
                             ErrorCodeName(registered.Error()));
         return registered;
     }

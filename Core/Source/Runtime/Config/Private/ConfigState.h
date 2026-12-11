@@ -89,7 +89,7 @@ struct ConfigEntry {
 // ?`·명령 — CVar 15절).
 struct QueuedChange {
     explicit QueuedChange(Allocator& allocator) noexcept
-        : tag(allocator), path(allocator), line(allocator) {
+        : tag(allocator), path(allocator), line(allocator), replacements(allocator) {
     }
 
     UniquePtr<ConfigEntry> entry;
@@ -107,6 +107,15 @@ struct QueuedChange {
     // 범위 쓰기가 큐에서 놓인 자리의 Global 치트 허용 상태다(DrainQueue가 큐 순서로 적는다 — 적용
     // 때 범위 치트 판정의 바탕, 13.1절).
     bool globalCheats = true;
+    // ClearPath(층, target)이면 참이다(entry 없음 — RocksStrata 31장 STD132). clearConsole이면
+    // path가 콘솔 이름이고, 아니면 clearSection 섹션 안 필드 경로(점으로 이은 이름)다.
+    bool clearPath = false;
+    bool clearConsole = false;
+    usize clearSection = 0;
+    // clearPath 적용이 만든 대체 입력이다(값을 뺀 branch 파일 입력 — 원래 입력의 순번을 잇는다).
+    // 적용할 때마다 다시 만들고(드레인과 Sync가 따로 적용한다), Sync 끝에서 소유권이 입력 목록으로
+    // 옮겨 간다.
+    Array<UniquePtr<ConfigEntry>> replacements;
 };
 
 // 문맥의 쓰기 통로다(10.1절 — 다른 스레드가 문맥에 들어오는 길은 이것 하나다). 문맥과 그 문맥이
@@ -815,8 +824,15 @@ Result<bool> CheckEntryPermission(ConfigState& state, const ConfigEntry& entry, 
                                   ConsoleSink* sink) noexcept;
 
 // 큐 항목 하나를 적용 입력 목록(plan)에 반영한다(빼기·바꾸기 뒤 더하기 — Sync 1단계와 드레인의 치트
-// 추적이 같이 쓴다). 오류: 할당 실패.
-Result<void> ApplyQueuedChange(Array<ConfigEntry*>& plan, const QueuedChange& change) noexcept;
+// 추적이 같이 쓴다). ClearPath 항목은 대체 입력을 change.replacements에 다시 만든다. 오류: 할당
+// 실패.
+Result<void> ApplyQueuedChange(ConfigState& state, Array<ConfigEntry*>& plan,
+                               QueuedChange& change) noexcept;
+
+// ClearPath 항목 하나를 plan에 반영한다(ConfigClearPath.cpp — ApplyQueuedChange가 부른다).
+// 오류: 할당 실패, JSON 쓰기 실패.
+Result<void> ApplyClearPath(ConfigState& state, Array<ConfigEntry*>& plan,
+                            QueuedChange& change) noexcept;
 
 // 입력이 `cheat.enabled` 값을 바꿀 수 있는지다(그 이름의 대입·`Settings` 멤버, 빼기).
 bool ChangeTouchesCheats(const QueuedChange& change) noexcept;

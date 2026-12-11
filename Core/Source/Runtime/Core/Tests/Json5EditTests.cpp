@@ -1,0 +1,179 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/Json5Edit.h>
+#include <TestSupport/Test.h>
+#include <stdio.h>
+
+using namespace rocks;
+namespace json5_edit_tests_file {
+
+// JSON5 부분 고치기 시험이다(Docs/Design/RocksStrata/31-SettingsEditor.ko.md STD133): 값 바꾸기·
+// 넣기·빼기가 주석·공백·순서·표기를 그대로 두는지, 중첩 경로·빈 객체·쉼표 모양·CRLF, 같은 값,
+// 없는 멤버, 잘못된 입력.
+namespace {
+
+bool Same(StringView actual, StringView expected) noexcept {
+    if (actual == expected) {
+        return true;
+    }
+
+    printf("actual:\n[%.*s]\nexpected:\n[%.*s]\n", static_cast<int>(actual.ByteCount()),
+           actual.Data(), static_cast<int>(expected.ByteCount()), expected.Data());
+    return false;
+}
+
+bool SetIs(StringView text, Span<const StringView> path, StringView value, StringView expected,
+           Json5EditOptions options = {}) noexcept {
+    SystemAllocator allocator;
+    String out(allocator);
+    auto changed = Json5SetMember(text, path, value, out, options);
+    return changed && changed.Value() && Same(out.View(), expected);
+}
+
+bool RemoveIs(StringView text, Span<const StringView> path, StringView expected,
+              Json5EditOptions options = {}) noexcept {
+    SystemAllocator allocator;
+    String out(allocator);
+    auto changed = Json5RemoveMember(text, path, out, options);
+    return changed && changed.Value() && Same(out.View(), expected);
+}
+
+constexpr StringView SettingsText = "// Render settings\n"
+                                    "{\n"
+                                    "  RenderGraph: {\n"
+                                    "    maxPasses: 0x08, // passes\n"
+                                    "    'workers': 4,\n"
+                                    "  },\n"
+                                    "  /* keep */ Other: { a: [1, 2,], },\n"
+                                    "}\n";
+
+} // namespace
+
+// 있는 값은 그 값 글자만 바뀐다(주석·따옴표·후행 쉼표·다른 수 표기는 그대로).
+TEST(Json5Edit_SetReplacesValueOnly) {
+    const StringView path[] = {"RenderGraph", "maxPasses"};
+    CHECK(SetIs(SettingsText, path, "32",
+                "// Render settings\n"
+                "{\n"
+                "  RenderGraph: {\n"
+                "    maxPasses: 32, // passes\n"
+                "    'workers': 4,\n"
+                "  },\n"
+                "  /* keep */ Other: { a: [1, 2,], },\n"
+                "}\n"));
+    // 따옴표 키, 대소문자 무시 선택.
+    const StringView quoted[] = {"renderGRAPH", "WORKERS"};
+    Json5EditOptions ignoreCase;
+    ignoreCase.keys = StringComparison::IgnoreAsciiCase;
+    CHECK(SetIs(SettingsText, quoted, "[\"a\"]",
+                "// Render settings\n"
+                "{\n"
+                "  RenderGraph: {\n"
+                "    maxPasses: 0x08, // passes\n"
+                "    'workers': [\n"
+                "      \"a\"\n"
+                "    ],\n"
+                "  },\n"
+                "  /* keep */ Other: { a: [1, 2,], },\n"
+                "}\n",
+                ignoreCase));
+}
+
+// 없는 멤버는 객체 끝에 넣는다: 후행 쉼표가 있으면 새 멤버도 쉼표를 갖고, 없으면 앞 멤버에
+// 쉼표를 단다. 줄 끝 주석 뒤에 넣는다. 중간 객체가 없으면 만든다.
+TEST(Json5Edit_SetInsertsMembers) {
+    const StringView newField[] = {"RenderGraph", "lodBias"};
+    CHECK(SetIs(SettingsText, newField, "1.5",
+                "// Render settings\n"
+                "{\n"
+                "  RenderGraph: {\n"
+                "    maxPasses: 0x08, // passes\n"
+                "    'workers': 4,\n"
+                "    \"lodBias\": 1.5,\n"
+                "  },\n"
+                "  /* keep */ Other: { a: [1, 2,], },\n"
+                "}\n"));
+
+    const StringView newSection[] = {"Physics", "gravity", "z"};
+    CHECK(SetIs("{\n  a: 1 // one\n}\n", newSection, "-980",
+                "{\n"
+                "  a: 1, // one\n"
+                "  \"Physics\": {\n"
+                "    \"gravity\": {\n"
+                "      \"z\": -980\n"
+                "    }\n"
+                "  }\n"
+                "}\n"));
+
+    // 한 줄 객체와 빈 객체.
+    const StringView inlineField[] = {"Other", "b"};
+    CHECK(SetIs("{ Other: { a: 1 } }", inlineField, "true", "{ Other: { a: 1, \"b\": true } }"));
+    const StringView first[] = {"Render", "x"};
+    CHECK(SetIs("{\n}\n", first, "1", "{\n  \"Render\": {\n    \"x\": 1\n  }\n}\n"));
+    // 공백뿐인 원문은 새 파일이다.
+    CHECK(SetIs("  \n", first, "1", "{\n  \"Render\": {\n    \"x\": 1\n  }\n}\n"));
+    // CRLF 원문은 CRLF로 넣는다.
+    CHECK(SetIs("{\r\n  a: 1\r\n}\r\n", first, "1",
+                "{\r\n  a: 1,\r\n  \"Render\": {\r\n    \"x\": 1\r\n  }\r\n}\r\n"));
+}
+
+// 같은 값 글자면 바뀌지 않고, 잘못된 입력은 InvalidArgument다.
+TEST(Json5Edit_SetUnchangedAndErrors) {
+    SystemAllocator allocator;
+    String out(allocator);
+    const StringView path[] = {"RenderGraph", "workers"};
+    auto same = Json5SetMember(SettingsText, path, "4", out, {});
+    REQUIRE(same);
+    CHECK(!same.Value() && out.View() == SettingsText);
+
+    const StringView through[] = {"RenderGraph", "workers", "x"};
+    CHECK(!Json5SetMember(SettingsText, through, "1", out, {}));
+    CHECK(!Json5SetMember(SettingsText, path, "{bad", out, {}));
+    CHECK(!Json5SetMember("[1]", path, "1", out, {}));
+    CHECK(!Json5SetMember("{ a: ", path, "1", out, {}));
+    CHECK(!Json5SetMember("// only a comment\n", path, "1", out, {}));
+    CHECK(!Json5SetMember(SettingsText, Span<const StringView>(), "1", out, {}));
+}
+
+// 빼기: 멤버 줄을 줄째(줄 끝 주석 포함) 빼고, 마지막 멤버면 앞 쉼표를 뺀다. 비게 된 조상
+// 객체도 뺀다. 없는 멤버는 무동작이다.
+TEST(Json5Edit_RemoveMembers) {
+    const StringView maxPasses[] = {"RenderGraph", "maxPasses"};
+    CHECK(RemoveIs(SettingsText, maxPasses,
+                   "// Render settings\n"
+                   "{\n"
+                   "  RenderGraph: {\n"
+                   "    'workers': 4,\n"
+                   "  },\n"
+                   "  /* keep */ Other: { a: [1, 2,], },\n"
+                   "}\n"));
+
+    const StringView only[] = {"Other", "a"};
+    CHECK(RemoveIs(SettingsText, only,
+                   "// Render settings\n"
+                   "{\n"
+                   "  RenderGraph: {\n"
+                   "    maxPasses: 0x08, // passes\n"
+                   "    'workers': 4,\n"
+                   "  },\n"
+                   "  /* keep */ \n"
+                   "}\n"));
+
+    const StringView last[] = {"b"};
+    CHECK(RemoveIs("{\n  a: 1,\n  b: 2\n}\n", last, "{\n  a: 1\n}\n"));
+    CHECK(RemoveIs("{ a: 1, b: 2 }", last, "{ a: 1  }"));
+    const StringView nested[] = {"R", "G", "x"};
+    CHECK(RemoveIs("{\n  R: { G: { x: 1 } },\n  S: 2,\n}\n", nested, "{\n  S: 2,\n}\n"));
+
+    SystemAllocator allocator;
+    String out(allocator);
+    const StringView missing[] = {"RenderGraph", "nothing"};
+    auto none = Json5RemoveMember(SettingsText, missing, out, {});
+    REQUIRE(none);
+    CHECK(!none.Value() && out.View() == SettingsText);
+    const StringView throughValue[] = {"RenderGraph", "workers", "x"};
+    auto through = Json5RemoveMember(SettingsText, throughValue, out, {});
+    CHECK(through && !through.Value());
+    CHECK(!Json5RemoveMember("{ a: ", missing, out, {}));
+}
+
+} // namespace json5_edit_tests_file
