@@ -294,4 +294,36 @@ RewriteUnitReferences(Allocator& scratch, TypeRegistry& types, const TypeLease& 
                       Span<const Guid> path, ReferenceUnitSlot slot, uint32 wireType,
                       Span<uint8> payload, ReferenceNumberMap map, void* user) noexcept;
 
+// ScanWireNumbers가 찾은 0이 아닌 U32 자리 값 하나를 받는 콜백이다. 실패를 돌려주면 걷기가 그
+// 오류로 끝난다.
+using WireNumberVisit = Result<void> (*)(uint32 value, void* user) noexcept;
+
+// ScanWireNumbers의 결과다.
+struct WireNumberScan {
+    // visit에 넘긴 자리 수(0이 아닌 U32 값)다.
+    usize numbers = 0;
+    // 걸을 수 없는 자리 수다: Bytes 블록(수동 codec 값일 수 있다), 모르는 wire tag, 원소·Map 값
+    // 자리로 자를 수 없는 wire. 그 안에 참조 번호가 있었을 수 있다.
+    usize opaque = 0;
+};
+
+// 스키마 없이 wireType 값 하나(필드 값 배치 — Record wire면 Record 하나 전체)의 0이 아닌 U32
+// 자리를 모두 찾아 visit에 넘긴다. 참조 wire는 U32뿐이라 U32가 없으면 참조 번호도 없다(정수 U32도
+// 함께 센다 — 가를 수 없다). 내려가는 곳: Record 필드, RecordList 항목, Optional 내부, Map 값(키는
+// 참조가 될 수 없어 보지 않는다), ValueArray 원소, InstancedStruct 내용. Set 원소는 키라 보지
+// 않는다. 프리팹 수집이 스키마로 풀 수 없는 옮긴 override payload(사라진 필드·형식 불일치·등록 해제
+// 타입)를 byte 그대로 옮겨도 되는지 판정할 때
+// 쓴다(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.17절).
+//
+// 사용 예:
+//   auto scanned = ScanWireNumbers(allocator, value.wireType, value.payload.View(), &Visit,
+//   &state); if (scanned && scanned.Value().opaque == 0 && state.renumbered == 0) { /* byte 그대로
+//   */ }
+//
+// 오류: visit null InvalidArgument, Record·컨테이너 손상 CorruptData, 중첩 깊이가 MaxStructDepth를
+// 넘음 CapacityExceeded, visit의 오류, 할당 실패.
+ROCKS_OBJECTSERIALIZATION_API Result<WireNumberScan>
+ScanWireNumbers(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
+                WireNumberVisit visit, void* user) noexcept;
+
 } // namespace rocks

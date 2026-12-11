@@ -41,8 +41,10 @@ struct PrefabOverrideEntryRef {
     }
 };
 
-// PrefabOverrideIssue::entry의 "항목이 아니라 원형 본문 값" 표지다(13.6.2절 — 삭제 노드를 가리키던
-// 본문 참조·SoftEntityId 값을 null로 쓴 진단, kind는 Removed).
+// PrefabOverrideIssue::entry의 "결과 집합의 항목 위치가 아님" 표지다. 쓰는 곳은 둘이다: spawn이
+// 삭제 노드를 가리키던 원형 본문 참조·SoftEntityId 값을 null로 쓴 진단(13.6.2절 — kind는 Removed),
+// 수집이 옮긴 항목을 버리거나 그 참조를 null로 쓴 진단(Docs/Design/Prefab/15-Pf7Propagation.ko.md
+// 16.15절 — kind는 그 항목의 Value·Key, 버린 추가 항목은 Added). kind를 Removed로 가정하지 않는다.
 inline constexpr uint32 PrefabOverrideBodyEntry = NumericLimits<uint32>::Max();
 
 // PrefabOverrideIssue::path의 "원형에 없는 주소" 값이다(고아 — 집합 주소가 원형에 없어 경로 번호가
