@@ -63,6 +63,18 @@ bool ShellAssetBrowsing::CanMakeAssetPicker() const noexcept {
            pickerArgs_.allocator != nullptr && pickerArgs_.assets != nullptr && pickerArgs_.shaper;
 }
 
+bool ShellAssetBrowsing::CanShowReferences() const noexcept {
+    return extensions_ != nullptr && extensions_->HasReferenceViewer();
+}
+
+Result<void> ShellAssetBrowsing::ShowReferences(Span<const AssetId> assets) noexcept {
+    if (extensions_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return extensions_->ShowReferences(assets);
+}
+
 Result<SharedPtr<ui::Element>>
 ShellAssetBrowsing::MakeAssetPicker(AssetPickerConfig&& config) noexcept {
     if (!CanMakeAssetPicker()) {
