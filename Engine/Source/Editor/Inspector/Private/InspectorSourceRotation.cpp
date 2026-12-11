@@ -168,13 +168,6 @@ Result<CommandResult> InspectorSource::WriteRotations(const RotationRow& row, ui
     return Result<CommandResult>::Success(last);
 }
 
-void InspectorSource::ClearRotationDrag() noexcept {
-    dragKey_ = 0;
-    dragTransaction_ = 0;
-    rotationDrag_ = false;
-    rotationStarts_.Clear();
-}
-
 Result<CommandResult> InspectorSource::SetRotationAxis(uint64 key, InspectorRotationAxis axis,
                                                        double degrees) noexcept {
     if (!IsRotationAxis(axis)) {
@@ -271,13 +264,13 @@ Result<CommandResult> InspectorSource::BeginRotationDrag(uint64 key) noexcept {
 
     dragKey_ = key;
     dragTransaction_ = begun.transactionId;
-    rotationDrag_ = true;
+    dragKind_ = DragKind::Rotation;
     return Result<CommandResult>::Success(begun);
 }
 
 Result<CommandResult> InspectorSource::StepRotationDrag(uint64 key, InspectorRotationAxis axis,
                                                         double degrees, bool commit) noexcept {
-    if (key == 0 || dragKey_ != key || !rotationDrag_) {
+    if (key == 0 || dragKey_ != key || dragKind_ != DragKind::Rotation) {
         return Result<CommandResult>::Failure(ErrorCode::WrongContext);
     }
 
@@ -337,7 +330,7 @@ Result<CommandResult> InspectorSource::StepRotationDrag(uint64 key, InspectorRot
         return Result<CommandResult>::Success(ended);
     }
 
-    ClearRotationDrag();
+    ClearDrag();
     ReadValues();
     return Result<CommandResult>::Success(ended);
 }

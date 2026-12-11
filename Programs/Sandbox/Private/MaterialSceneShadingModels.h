@@ -90,11 +90,13 @@ inline constexpr rocks::uint32 TransmissionTargetDeferred = 1;
 inline constexpr rocks::uint32 TransmissionTargetScatterLit = 2;
 inline constexpr rocks::uint32 TransmissionTargetScatterFinal = 3;
 inline constexpr rocks::uint32 TransmissionTargetCount = 4;
-// 투과 대조 경우다(32.6.19절 directional, 32.7절 spot·point).
+// 투과 대조 경우다(32.6.19절 directional, 32.7절 spot·point, 32.7.6절 point 퇴화 축 — 판 아래
+// point).
 inline constexpr rocks::uint32 TransmissionCaseDirectional = 0;
 inline constexpr rocks::uint32 TransmissionCaseSpot = 1;
 inline constexpr rocks::uint32 TransmissionCasePoint = 2;
-inline constexpr rocks::uint32 TransmissionCaseCount = 3;
+inline constexpr rocks::uint32 TransmissionCasePointAxis = 3;
+inline constexpr rocks::uint32 TransmissionCaseCount = 4;
 
 // 장면 I의 등록 profile 수(A·B)다.
 inline constexpr rocks::uint32 SubsurfaceProfileSceneProfiles = 2;
@@ -164,6 +166,7 @@ struct ShadingModelSceneReadback {
           skyCube(allocator), skyIrradiance(allocator), subsurfaceAtlas(allocator),
           directScatterLit(allocator), directScatterFinal(allocator), indirectScatterLit(allocator),
           indirectScatterFinal(allocator), transmissionCases{SubsurfaceTransmissionCase(allocator),
+                                                             SubsurfaceTransmissionCase(allocator),
                                                              SubsurfaceTransmissionCase(allocator),
                                                              SubsurfaceTransmissionCase(allocator)},
           transmissionOff{

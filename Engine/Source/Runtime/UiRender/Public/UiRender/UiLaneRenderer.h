@@ -29,6 +29,7 @@ struct UiMaterialReport;
 
 namespace rocks::render {
 
+class BuiltinResources;
 class EngineRenderResources;
 class ShaderSet;
 
@@ -46,6 +47,8 @@ struct UiMaterialDiagnostics {
     // 블렌드, 대상 종류, 형식)이다.
     usize pipelines = 0;
     usize failedPipelines = 0;
+    // noise 시스템 텍스처 slot이 있는(LUT Noise를 쓰는) 파이프라인 수다(41.17절 — 실패 제외).
+    usize noisePipelines = 0;
     // 로그를 남긴 id 수다(모르는 id Warning·tint Error·장치 텍스처 풀기 실패 Error — id마다 한 번).
     usize unknownReports = 0;
     usize tintReports = 0;
@@ -104,13 +107,21 @@ public:
     // 사이 파괴되지 않는다). project는 UI 머티리얼 묶음이 든 Project 셰이더 집합이다(없으면 null —
     // 머티리얼 명령은 tint 단색, Warning 한 줄, 41.11절 6항). 있으면 Close까지 lease를 잡는다.
     // 머티리얼 판정 문맥은 첫 AddPasses가 설치한다(렌더 handle 표가 필요하다 — 41.11절 b3b 1항).
+    // builtins는 LUT Noise 머티리얼이 읽는 noise 시스템 텍스처의 원천인 내장 자원 팩이다(41.17절 —
+    // 이 렌더러가 닫힐 때까지 산다). null이거나 준비 전이면 그런 머티리얼만 tint로 그리고 Error를
+    // 한 번 남긴다.
     // 실패: 셰이더 집합(project 포함)이 Ready가 아니거나 Retire되었으면 NotReady, UI 셰이더가
     // 없으면 NotFound, 장치 오류는 그 오류.
+    //
+    // 사용 예(자기 그래프에 UI를 더하는 처리기):
+    //   ui.Open(device, *resources.Shaders(), format, resources.ProjectShaders(),
+    //           &resources.Builtins());
     Result<void> Open(graphics::Device& device, render::ShaderSet& shaders,
-                      graphics::PixelFormat format, render::ShaderSet* project = nullptr) noexcept;
-    // resources의 지금 집합과 Project 집합(ProjectShaders — 없으면 null)으로 연다.
-    // 프레임마다(Render 맨 앞) resources.ApplyShaderUpdates를 불러 감시 재컴파일의 셰이더 교체를
-    // 받고, 바뀌면 UI 파이프라인을 새 집합으로 다시 만든다(ShaderSystem 16.3절 SSD76 —
+                      graphics::PixelFormat format, render::ShaderSet* project = nullptr,
+                      const render::BuiltinResources* builtins = nullptr) noexcept;
+    // resources의 지금 집합, Project 집합(ProjectShaders — 없으면 null), 내장 팩(Builtins)으로
+    // 연다. 프레임마다(Render 맨 앞) resources.ApplyShaderUpdates를 불러 감시 재컴파일의 셰이더
+    // 교체를 받고, 바뀌면 UI 파이프라인을 새 집합으로 다시 만든다(ShaderSystem 16.3절 SSD76 —
     // Docs/Design/UiToolkit 18.4절). 다시 만들지 못하면 옛 파이프라인으로 계속 그리고 그 집합은
     // 다음 교체까지 다시 시도하지 않는다. resources는 이 객체가 닫힐 때까지 산다. 교체를 스스로
     // 받는 처리기(자기 그래프에 AddPasses로 UI를 더하는 경우)는 ShaderSet 판 Open과 ReloadShaders를
@@ -281,6 +292,8 @@ private:
                         UiMaterialChoice choice) noexcept;
     // 장치 텍스처를 풀지 못한 Draw 행의 Error를 id마다 한 번 남긴다.
     void ReportUnresolvedTexture(UiMaterialId id, ErrorCode error) noexcept;
+    // noise 시스템 텍스처가 없어 tint로 그린 Error를 빠진 동안 한 번 남긴다(41.17절 6항).
+    void ReportNoiseUnavailable(UiMaterialId id, const char* reason) noexcept;
     detail::UiMaterialReport* FindMaterialReport(UiMaterialId id) noexcept;
     // 머티리얼 파이프라인을 모두 Retire한다(셰이더 교체·Close).
     void RetireMaterialPipelines(graphics::Device& device) noexcept;
@@ -298,6 +311,8 @@ private:
     render::EngineRenderResources* resources_ = nullptr;
     // UI 머티리얼 묶음의 Project 셰이더 집합이다(lease를 잡고 있다 — 없으면 null).
     render::ShaderSet* project_ = nullptr;
+    // noise 시스템 텍스처를 꺼내는 내장 자원 팩이다(41.17절 — 없으면 null).
+    const render::BuiltinResources* builtins_ = nullptr;
     // 머티리얼 텍스처 상태·장치 handle을 푸는 렌더 handle 표다(첫 AddPasses가 정한다).
     render::RenderHandleTable* handles_ = nullptr;
     UniquePtr<detail::UiMaterialGpuCache> materialGpu_;

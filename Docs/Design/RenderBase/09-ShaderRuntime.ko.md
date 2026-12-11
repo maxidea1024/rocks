@@ -284,6 +284,14 @@
    - VS 텍스처를 받는다(지금까지는 거부). VS는 `SampleLevel`·`Load`만 쓴다(셰이더 쪽 규칙).
    - 버린 대안: (가) 이름 표를 `textures[n]`으로 늘리기 — 9.11절 3항과 같은 이유다(바인딩 지도가 이미 단계별 위치를 내고, UE도 지도 번호로 묶는다). (나) 단계 안 텍스처 순번(0부터)을 slot으로 — backend 위치와 다른 번호 공간을 하나 더 두고, 파이프라인마다 순번 → 위치 대응이 달라 `SetPipeline`을 넘는 묶음 유지가 뜻을 잃는다.
 2. **null·미묶음.** null·stale handle, ReadWrite view, SRV가 없는 텍스처는 그 slot에 1×1 흰 텍스처를 묶고 `NullTextureBindings`를 센다(지금과 같다). 묶지 않은 slot도 흰 텍스처를 읽는다(세지 않는다 — 지금과 같다). 렌더 쪽 경로는 자원 묶음 검증(6항)이 미묶음·null을 먼저 막으므로 계수가 0이다(11.4절 4항).
+   - **비우기(개정 79).** `CommandContext::ClearTexture(stage, slot)`는 그 slot을 기록 시작 때 상태로 비운다. 그 뒤 그리기는 그 slot을 묶지 않은 slot으로 보고 흰 텍스처를 읽으며, `NullTextureBindings`는 세지 않는다. 범위 밖 stage·slot은 무시한다.
+     - 쓰임: 그리기 하나가 묶은 텍스처를 그 뒤 그리기에 남기지 않을 때 쓴다. 예를 들어 UI 머티리얼 그리기(UiToolkit 41.17절)는 그린 뒤 머티리얼·noise 텍스처 slot을 비운다. 샘플러의 `SetSampler(stage, slot, nullptr)`와 짝이다.
+     - `SetTexture(null)`은 비우기가 아니다. 대체 묶음이고 계수를 센다.
+     - backend: 모두 단계별 묶음 표의 칸을 비운다(D3D11·D3D12·Metal·GLES는 그리기 때 파이프라인 slot 표대로 걸고, Vulkan은 descriptor를 다시 쓴다). RenderGraph 기록 목록은 Op로 기록해 재생하고, 기록 장치는 호출을 남긴다.
+     - 시험:
+       - EngineTests 기록 장치 호출 기록
+       - RenderGraph 기록 목록 재생
+       - Sandbox `--self-test`: 같은 기록 안에서 텍스처를 묶고 그린 뒤 비우고 다시 그리면 흰 값을 읽고, `NullTextureBindings` 변화가 0이어야 한다.
 3. **샘플러 값(결정 R12).**
    - 자기 샘플러 slot(`XSampler`): `SetSampler`로 준 값이 있으면 그것, 없으면 그리기 때 같은 단계 텍스처 `X` slot에 묶인 텍스처의 desc 샘플러다(지금 규칙).
    - 공유 샘플러 slot(`SharedWrapSampler`·`SharedClampSampler`, 셰이더 시스템 7.2절 9항): 준 값만 쓴다. 없으면 그리기를 무시하고 `IgnoredDraws`를 올린다(상수 버퍼·버퍼 view와 같은 규칙).

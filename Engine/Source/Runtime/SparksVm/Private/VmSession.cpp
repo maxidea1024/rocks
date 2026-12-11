@@ -470,6 +470,8 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                 if (busy != NoBytecodeIndex) {
                     if (reentry == BytecodeReentry::SkipWhileBusy) {
                         ++skippedWhileBusy_;
+                        TraceSkip(instance, VmTraceSkip::BusyHandler, chainModules[at - 1],
+                                  bytecode.hooks[hook].function);
                         continue;
                     }
 
@@ -662,6 +664,7 @@ Result<VmCallResult> VmSession::Call(uint32 instance, const VmLinkedModule& modu
         execution_.ReleaseReturned();
         execution_.returned_.Clear();
         ++skippedExecutions_;
+        TraceSkip(instance, VmTraceSkip::ExecutionsFull, &module, function);
         VmCallResult skipped;
         skipped.skipped = true;
         return Result<VmCallResult>::Success(skipped);
@@ -1314,7 +1317,42 @@ VmSession::InstanceState VmSession::StateOf(uint32 instance) const noexcept {
                                              : InstanceState::Normal;
 }
 
+void VmSession::TraceSegmentBegin(const VmLinkedModule& module, uint32 function) noexcept {
+    if (trace_.segmentBegin == nullptr) {
+        return;
+    }
+
+    openTrace_ = trace_;
+    traceOpen_ = true;
+    trace_.segmentBegin(trace_.context, CurrentViewer(), module, function);
+}
+
+void VmSession::TraceSegmentEnd(const Result<VmCallResult>& result) noexcept {
+    if (!traceOpen_) {
+        return;
+    }
+
+    traceOpen_ = false;
+    if (openTrace_.segmentEnd != nullptr) {
+        openTrace_.segmentEnd(openTrace_.context, result ? &result.Value() : nullptr);
+    }
+}
+
+void VmSession::TraceSkip(uint32 instance, VmTraceSkip reason, const VmLinkedModule* module,
+                          uint32 function) noexcept {
+    if (trace_.skipped != nullptr) {
+        trace_.skipped(trace_.context,
+                       instance < instances_.Size() ? instances_[instance].handle : 0, reason,
+                       module, function);
+    }
+}
+
 void VmSession::RecordFault(const VmFault& fault, uint32 instance) noexcept {
+    if (trace_.fault != nullptr) {
+        trace_.fault(trace_.context, instance < instances_.Size() ? instances_[instance].handle : 0,
+                     fault);
+    }
+
     const uint64 generation = fault.module != nullptr ? fault.module->generation_ : 0;
     for (FaultRecord& record : faults_) {
         if (record.module == fault.module && record.generation == generation &&
@@ -1364,6 +1402,7 @@ void VmSession::Isolate(uint32 instance) noexcept {
     }
 
     entry.isolated = true;
+    TraceSkip(instance, VmTraceSkip::Isolated, nullptr, NoBytecodeIndex);
     entry.enabled = false;
     NoteStateChange(instance);
     CancelExecutions(instance, true);

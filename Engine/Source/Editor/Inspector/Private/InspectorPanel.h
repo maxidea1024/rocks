@@ -4,6 +4,7 @@
 #include <EditorBackend/Selection/SelectionListener.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorUserSettings.h>
 #include <Inspector/InspectorViewState.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
@@ -36,7 +37,8 @@ public:
     InspectorPanel(Allocator& allocator, EditorLevelSession& session,
                    SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
                    const InspectorValueEditors& editors, const InspectorClassLayouts& layouts,
-                   InspectorAssetContext assets, InspectorViewState& state) noexcept;
+                   InspectorAssetContext assets, InspectorViewState& state,
+                   InspectorUserSettings& settings) noexcept;
     ~InspectorPanel() noexcept override;
 
     // 보기를 만들고 세션·선택을 구독한 뒤 지금 상태를 보인다. 한 번만 부른다(AlreadyExists).
@@ -62,6 +64,8 @@ private:
     void WatchSelection() noexcept;
     void Follow() noexcept;
     bool CheckLevelFlow(const PanelSelfCheckContext& context) noexcept;
+    // 잠금 흐름이다(열린 레벨에서 보기가 Actor 하나를 보일 때 — 29장 ST6d3a).
+    bool CheckLock() noexcept;
 
     Allocator& allocator_;
     EditorLevelSession& session_;
@@ -73,6 +77,8 @@ private:
     InspectorAssetContext assets_{};
     // 보기 설정·펼침 기억이다(모듈이 쥔다 — 29장 ST6c1 세부 8).
     InspectorViewState& state_;
+    // 사용자 설정이다(모듈이 쥔다 — 29장 ST6d2c2 배율 잠금).
+    InspectorUserSettings& settings_;
     SharedPtr<InspectorView> view_;
     EditDocument* document_ = nullptr;
     uint64 requestId_ = 0;

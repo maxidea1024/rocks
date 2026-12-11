@@ -246,6 +246,68 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 게임 끝(구현 때 더함): World EndPlay가 Actor를 정리하는 동안(`WorldState::EndingPlay` — `OnWorldEndPlay` 전)의 통지는 버리고, `OnWorldEndPlay`는 색인을 끄고 영역·대기·경계 예약을 버린다(끝난 World의 navmesh는 질의만 — 정리 중 해제가 영역·큰 영역 Warning·Static Info를 내지 않게).
 - 구현 반영: 큰 영역 Warning은 통지마다라 상자 하나를 놓으면 등록·크기·위치 통지가 각각 남긴다(UE도 `AddArea`마다). dirty 영역의 넓힌 tile 범위는 `GrownTileRange`, 거르기 상자 만들기는 `AppendFilterBox`(처음 빌드·경계 바꾸기 공용)다.
 
+**NV4b worker tile job·세대 검사·버림·seed 순서·동시 job 상한**
+
+- 범위: World에 scheduler(`World::GcScheduler()` — World 공용 worker, 전체 빌드도 같은 것을 쓴다)가 있으면 대기 tile을 worker job으로 짓는다. 없으면 NV4a3a 동기 경로(Tick당 8개) 그대로다. 둘 다 아래 seed 순서를 쓴다.
+- 문맥 사본(`NavTileBuildContext` — Navigation 공개, 한 파일): `NavMeshBuilder::CaptureTileContext(navMesh)` → `Result<NavTileBuildContext>`. 빌드 문맥(Recast 설정·tile 폭·높이 범위·거르기 상자·원점·agent·생성 설정·area 표·경계 목록·빌드 번호)의 변하지 않는 사본을 공유 소유(`SharedPtr<const ...>`)로 쥔다. 복사는 참조 계수만 올린다. 실패: NotReady(빈 navmesh), OutOfMemory.
+  - `NavMeshBuilder::BuildTile(context, coord, geometry)`는 어느 스레드에서나 부를 수 있다(문맥은 바뀌지 않고 geometry는 부른 쪽 소유 — navmesh를 읽지 않는다). 오류는 navmesh 판 `BuildTile`과 같다(빈 문맥은 NotReady). 결과의 빌드 번호는 문맥의 것이다.
+  - navmesh 판 `BuildTile(navMesh, ...)`는 그대로 둔다(소유 스레드, 사본 없이 같은 내부 함수).
+- 문맥 캐시(교차검증 L5): agent마다 잡은 사본을 쥐고 전체 빌드(`Rebuild`)·경계 바꾸기(`ApplyBoundsChange` 성공) 때 버린다(그 사이 문맥은 바뀌지 않는다). `CaptureTileContext`의 `OutOfMemory`는 그 agent의 그 Tick 내기를 멈추고 다음 Tick에 다시 한다(NV4a3a 재시도와 같은 Warning).
+- job(`navigation::NavTileJob` — 비공개): agent 번호, 좌표, 문맥(캐시 공유), 형상(게임 스레드가 내기 전에 `TileInputBounds` → 색인 질의 → `CollectNavElements`로 모은 것 — UE 기본 `bDoFullyAsyncNavDataGathering` 거짓과 같다), 결과 `Result<NavTileData>`, task handle을 쥔다. job 몸체는 `BuildTile(context, coord, geometry)`만 하고 결과를 job에 쓴다. subsystem이 job을 `UniquePtr`로 쥐고, task가 끝나기(terminal) 전에는 풀지 않는다.
+- Tick 순서:
+  1. 지연 전체 다시 짓기 셈, 전체 다시 짓기(먼저 job을 버린다 — 아래).
+  2. 거두기: 끝난 job을 낸 차례로 본다.
+  3. `QueueDirtyTiles`, 새 좌표가 들어간 agent 대기열 정렬.
+  4. 내기(scheduler) 또는 동기 다시 짓기.
+  5. 색인 유지보수.
+  - UE는 낸 뒤 같은 Tick에 거두지만 Rocks는 거두기를 앞에 둔다. 같은 Tick에 끝나는지는 worker 속도에 달려 결과가 비결정적이기 때문이다. 끝난 job은 다음 Tick에 commit된다(한 Tick 늦음).
+- 거두기: agent마다 끝난 job 결과를 한 묶음으로 `CommitTiles`한다(판 + 1).
+  - 세대 검사: 결과 빌드 번호가 지금 navmesh 번호와 다르면 버린다(전체 다시 짓기 뒤 — 보통은 버림이 먼저 지운다). `CommitTiles`도 다른 번호를 거부한다.
+  - `OutOfMemory`: 그 좌표가 대기에 없으면 다시 넣는다(NV4a3a 재시도와 같은 Warning).
+  - 입력 오류: Warning 뒤 버린다(그 tile은 이전 것).
+  - task가 body 없이 끝남(scheduler `Cancel` 정지 등 — `Cancelled`·`Failed`): Warning 뒤 좌표를 대기에 다시 넣는다.
+  - commit 실패는 NV4a3a와 같다(Warning 뒤 다음 Tick 전체 다시 짓기).
+- 내기: agent마다 대기열 앞에서부터 꺼낸다. 짓는 중인 좌표(agent마다 집합)는 건너뛰고 대기에 남긴다(끝나면 다음 Tick에 낸다 — UE `RunningDirtyTiles`). 동기 경로도 같다(교차검증 M1 — 짓는 중 좌표를 동기로 지으면 늦게 끝난 job이 새 결과를 옛 결과로 덮는다).
+  - 상한(교차검증 M2): 모든 agent의 짓는 중 job 합이 min(max(worker 수, 1), 설정 `maxSimultaneousTileJobs`) 이하다. UE는 navmesh마다 worker 수 × 2이고 GThreadPool에 내지만, Rocks scheduler는 GC 표식·레벨 검증과 같은 것이고 우선순위 없는 선형 대기열이다. 그래서 대기열에 쌓아 두지 않고 Tick마다 빈 칸만큼만 낸다. 비면 GC `ParallelFor` helper가 늦어도 job 하나 길이 뒤에 시작한다(호출 스레드가 helper를 회수해 혼자 하므로 교착은 없다). agent는 Tick마다 시작 agent를 하나씩 돌려 차례로 채운다(한 agent의 독점 방지).
+  - 형상이 없는 좌표(경계 tile 밖이거나 모은 형상에 삼각형이 없음 — UE `HasDataToBuild` 거짓, 교차검증 L7)는 job 없이 그 자리에서 짓고(빈 tile — 바로 끝난다) 그 agent의 내기 끝에 한 묶음으로 commit한다. 칸을 쓰지 않는다.
+  - 형상 모으기의 `OutOfMemory`는 동기 경로와 같다(그 좌표부터 남기고 다음 Tick, Warning).
+  - `Submit`이 `CapacityExceeded`이면(scheduler 동시 작업 한도 — 다른 사용자와 공유) 그 Tick 내기를 멈추고 좌표는 대기에 남긴다(정상 역압력). 짓는 중 job이 하나도 없는데 `NavSubmitStallWarningTicks`(60) Tick 이어지면 Warning 한 번이고, 다시 내면 Info 한 번이다(교차검증 L4 — 굶음이 보이게).
+  - 다른 `Submit` 실패(정지 중 등)는 Warning 한 번(이어지는 동안 되풀이 않음) 뒤 그 Tick은 동기 경로다.
+- 버림(UE `DiscardCurrentBuildingTasks`): 전체 다시 짓기·`OnWorldEndPlay`·`Deinitialize`에서 한다.
+  - 모든 agent 대기를 비운다.
+  - 짓는 중 job은 시작 전이면 회수하고(`TryRevoke`), 아니면 끝나기를 기다린 뒤 결과를 버린다(기다림은 job 하나 길이 — UE `EnsureCompletion`).
+  - 버린 job은 판·`TileRebuildCount`를 바꾸지 않는다.
+- seed 순서(UE `SortPendingBuildTiles`):
+  - `SetNavigationSeedLocations(Span<const Vec3d>)`(subsystem 공개, 사본 — 빈 목록은 seed 없음)가 seed다. UE는 player pawn 위치이고, Rocks에서는 게임 코드가 준다. NV4c invoker 위치도 seed가 된다. `Initialize`·`OnWorldEndPlay`가 비운다.
+  - seed가 없으면 지금 경계 합 상자 중심(문맥의 경계 목록 — UE `TotalNavBounds` 중심, 교차검증 L6)이다.
+  - 새 좌표가 대기에 들어간 Tick에 그 agent 대기열 전체를 정렬한다. 키는 tile 중심 XY(`TileInputBounds` 중심)와 가장 가까운 seed의 거리 제곱이다. 오름차순이고, 같으면 들어온 차례다(대기 항목마다 도착 번호). UE 정렬은 안정이 아니다 — 차이.
+  - seed만 바뀌면 다시 정렬하지 않는다(UE와 같다 — 다음 새 좌표 때).
+- 설정: `NavigationSettings::maxSimultaneousTileJobs`(int32, 기본 1024 — UE `MaxSimultaneousTileGenerationJobsCount`). 1 미만이면 Validate Warning 뒤 기본값이다.
+- 경계 바뀜과 짓는 중 job(교차검증 L1): 이전 경계 사본으로 지은 job이 `UpdateBounds` 뒤에 끝나면 빌드 번호가 같아 commit된다(새 경계 밖이 된 tile이 한 Tick 다시 생긴다). 그 좌표는 `BoundsChangedTiles`가 대기에 넣었고 짓는 중이라 남았다가 다음에 다시 지어지므로 수렴한다. 고르지 않은 좌표는 byte가 같다. UE도 같다(`RemoveTiles`가 짓는 중 결과를 막지 않는다 — TODO 6076).
+- 진단·도구:
+  - `RunningTileJobCount()`: 모든 agent의 짓는 중 job 합.
+  - `IsTilePending(agent, coord)`: 대기 중인지(짓는 중은 아님). `IsTileBuilding(agent, coord)`: 짓는 중인지.
+  - `WaitForTileJobs()`: 짓는 중 job이 모두 끝나기를 기다린다. 거두지는 않고 다음 Tick이 거둔다. 게임 스레드에서 부르고, 시험·도구용이다.
+  - `PendingTileCount()`(대기만)·`TileRebuildCount()`는 그대로다. 다 지었는지는 대기 + 짓는 중 = 0이다(UE `HasDirtyTiles`도 짓는 중을 센다 — 교차검증 L3). 시험 도우미는 `WaitForTileJobs` → Tick을 그때까지 되풀이한다.
+- 시험(시간·경쟁 운 없이 — 막는 task로 worker를 붙잡아 job을 시작 전에 두거나, 비공개 시험 접점 `navigation::SetTileJobGateForTesting`(job 몸체 시작에서 부르는 함수 — 시험이 Running을 확인할 때까지 막는다, 교차검증 L2)으로 job을 실행 중에 두고, 풀고 `WaitForTileJobs` 뒤 Tick):
+  - 빌더:
+    - 문맥 사본으로 worker에서 지은 tile = navmesh 판 `BuildTile` byte.
+    - 사본을 잡은 뒤 전체 다시 지은 navmesh에는 그 tile commit이 거부된다.
+    - 사본은 잡은 뒤 `UpdateBounds`를 해도 이전 경계를 쥔다.
+    - 빈 navmesh는 NotReady다.
+  - subsystem(worker 1개):
+    - 넓은 바뀜은 agent마다 상한(2)만큼 내고 나머지는 대기한다. 되풀이하면 `MatchesFullBuild`다.
+    - 짓는 중 좌표가 다시 바뀌면 내지 않고 대기에 남았다가 끝난 뒤 다시 짓는다(결과 = 전체 빌드).
+    - 짓는 중 `Rebuild`는 결과를 버린다(판·다시 지은 수 그대로, 대기 비움) — 시작 전(회수)·실행 중(기다림) 둘 다.
+    - 짓는 중 게임 끝·`Deinitialize`는 기다려 버린다(실행 중 gate).
+    - `maxSimultaneousTileJobs` 1이면 하나만 낸다.
+    - 두 agent는 합 상한을 나눠 쓰고 Tick마다 시작 agent가 돈다.
+    - 짓는 중 좌표를 다시 바꾼 뒤 동기 경로로 넘어가도(`Submit` 실패 주입 — 시험 접점) 끝까지 돌리면 `MatchesFullBuild`다(M1).
+    - 짓는 중 경계를 빼도 끝까지 돌리면 `MatchesFullBuild`다(L1).
+    - 형상 없는 좌표는 job 없이 빈 tile이다.
+    - seed 순서(동기 경로): seed에 가까운 8개가 먼저다. seed가 없으면 원점에 가까운 것이 먼저다.
+    - Validate.
+
 ### 4.11 개정 이력
 
 - 개정 1(2026-12-10): 처음 설계 — 범위·모듈·좌표(1장), 생성 설정과 tile 빌드(2장), 질의(3장), 단계 NV1–NV8·NV1 세부·결정 ND1–ND6(4장). 리뷰어 1명 교차 검증 반영(끝점 밖 부분 경로 Detour 수정, 빌드 경로 하나 ND6, 감김·거울·범위 축 규칙, 시작점 밖 `Error`·같은 점·한 poly 끝점, 경로 버퍼 `truncated`, 점을 품는 poly 찾기, 임의 점은 원 밖일 수 있음, 값 범위 정정, 시험 보강).
@@ -273,3 +335,5 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 23(2026-12-11): NV4a3b 구현 반영 — EndPlay 정리 중 통지 버림·`OnWorldEndPlay`가 실행 중 갱신을 멈춤, 큰 영역 Warning은 통지마다, 시험 목록.
 - 개정 24(2026-12-11): NV4a3b 리뷰 반영 — 경계 영역 대신 `BoundsChangedTiles`(소속·바뀐 거르기 상자 겹침, 남은 상자가 덮는 tile 제외)·좌표 수 상한 `NavMaxBoundsTileRebuilds`(32) 넘으면 지연 전체 다시 짓기, 모든 agent 검사 뒤 원자 적용, 수집 Warning은 (대상, 종류)별·전체 빌드마다 비움, 큰 영역 Warning 빈도 제한 없음 결정, 경계를 모두 지운 지연 동안의 질의.
 - 개정 25(2026-12-11): NV4a3b 재확인 반영 — `BoundsChangedTiles` 덮음 예외를 이전·새 경계 모두 덮음으로 넓힘(경계 하나를 옮기거나 키워도 둘레 띠만), navmesh 없는 agent는 지연 전체 다시 짓기로 문구 정정.
+- 개정 27(2026-12-11): NV4b 교차검증 반영 — 동기 경로도 짓는 중 좌표를 건너뜀(M1), 공유 scheduler라 모든 agent 짓는 중 합 상한 min(worker 수, 설정)·시작 agent 돌림(M2), 경계 바뀜 한 Tick 옛 tile 수렴(L1), 실행 중 시험 접점(L2), 다 지음 = 대기 + 짓는 중(L3), `Submit` 굶음 Warning(L4), 문맥 캐시·사본 OOM(L5), seed 없음은 경계 합 중심·seed 비움(L6), 형상 없는 좌표는 job 없이(L7).
+- 개정 26(2026-12-11): NV4b 상세 — `NavTileBuildContext`·`CaptureTileContext`·문맥 판 `BuildTile`, job 수명, Tick 순서(거두기를 내기 앞에), 세대 검사·버림, agent별 동시 job 상한·`maxSimultaneousTileJobs`, `Submit` 역압력, seed 정렬(`SetNavigationSeedLocations`, 없으면 원점), 진단·`WaitForTileJobs`, 결정적 시험.

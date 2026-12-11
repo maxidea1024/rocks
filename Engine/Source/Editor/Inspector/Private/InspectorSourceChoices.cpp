@@ -400,6 +400,38 @@ Result<ObjectHandle> InspectorSource::SelectedObject(uint64 key) const noexcept 
     return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> InspectorSource::TargetName(String& out) const noexcept {
+    out.Clear();
+    if (targets_.Size() != 1 || !base_.IsValid()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    // Actor면 label이다(Outliner 행과 같다 — 레벨 문서의 Actor만).
+    WorldDocument* document = document_->AsWorldDocument();
+    if (document != nullptr && base_.IsA(ObjectTypeIdOf<Actor>())) {
+        auto borrowed = document->GetWorld().Resolve<Actor>(targets_[0]);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto resolved = borrowed.Value().Get();
+        if (!resolved) {
+            return Result<void>::Failure(resolved.Error());
+        }
+
+        if (auto named = out.TryAssign(resolved.Value()->Label()); !named) {
+            return named;
+        }
+    }
+
+    // 빈 label·Actor가 아닌 대상은 형식 표시 이름이다.
+    if (out.IsEmpty()) {
+        return TypeDisplayName(base_.Schema(), out);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<CommandResult> InspectorSource::SelectReferenced(uint64 key) noexcept {
     auto found = ReferenceNode(key);
     if (!found) {

@@ -3144,7 +3144,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                          static_cast<float>(setup.axisZ.y),
                                          static_cast<float>(setup.axisZ.z),
                                          setup.kind == ShadowViewKind::Cascade ? 1.0f : 0.0f};
-            constants.shadowDepthBias = {setup.depthBias, setup.slopeBias, setup.maxSlopeBias,
+            // point 면은 저장 깊이에 bias를 넣지 않는다(UE — 투영 때 수신 쪽, 32.7.6절).
+            const bool pointFace = setup.kind == ShadowViewKind::PointFace;
+            constants.shadowDepthBias = {pointFace ? 0.0f : setup.depthBias,
+                                         pointFace ? 0.0f : setup.slopeBias, setup.maxSlopeBias,
                                          0.0f};
             constants.shadowLinearDepth = {
                 static_cast<float>(setup.nearZ),

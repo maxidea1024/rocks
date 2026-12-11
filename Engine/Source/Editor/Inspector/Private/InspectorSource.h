@@ -9,6 +9,7 @@
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorTargets.h>
+#include <Inspector/InspectorUserSettings.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorViewState.h>
 #include <Object/ObjectRegistry.h>
@@ -23,6 +24,9 @@ struct InspectorElements;
 
 // quaternion 행의 멤버 수다(x·y·z·w — 29장 ST6d2b 회전 편집).
 inline constexpr uint32 InspectorRotationMemberCount = 4;
+
+// 비율 행의 멤버 수다(x·y·z — 29장 ST6d2c2 배율 잠금).
+inline constexpr uint32 InspectorRatioMemberCount = 3;
 
 // 리플렉션 격자 원본이다(Docs/Design/RocksStrata 29장 STD108·STD118 — UE SDetailsView의 원본 몫과
 // IPropertyRowGenerator). 대상(InspectorTargets)을 받아 기준 타입(대상 타입들의 가장 깊은 공통
@@ -119,6 +123,9 @@ public:
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;
+    // 대상 하나의 이름 줄 글이다(29장 ST6d3a — Outliner 행과 같은 규칙: Actor면 label, 비었거나
+    // Actor가 아니면 형식 표시 이름). 대상이 하나가 아니면 WrongContext, 그 밖은 Actor 읽기 오류.
+    Result<void> TargetName(String& out) const noexcept;
     Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
     Result<AssetId> SelectedAsset(uint64 key) const noexcept;
     Result<void> BrowseToAsset(uint64 key) const noexcept;
@@ -185,6 +192,10 @@ public:
     // 등록부 없음 NotReady, 없는 키 NotFound, 범주·묶음 행 Unsupported, 공장 오류.
     Result<SharedPtr<ui::Element>> MakeValueElement(const ui::PropertyGridItem& item,
                                                     Allocator& allocator) noexcept override;
+    // 비율 행의 이름 뒤 배율 잠금 버튼이다(29장 ST6d2c2 — 같은 행의 배율 칸이 만든 버튼, 설정이
+    // 없거나 다른 행이면 빈 값).
+    Result<SharedPtr<ui::Element>> MakeNameExtension(const ui::PropertyGridItem& item,
+                                                     Allocator& allocator) noexcept override;
     // 배열 머리 단추·원소 메뉴다(29장 ST6b3b 세부 3 — EditContainer 뒤 원소 수가 바뀌었으면 바로
     // 다시 짓는다, 격자가 hook 뒤 Refresh한다). 실패는 Warning이다.
     void OnArrayAdd(uint64 key) noexcept override;
@@ -224,6 +235,16 @@ public:
     // 원본보다 오래 살아야 한다.
     void SetClassLayouts(const InspectorClassLayouts* layouts) noexcept {
         layouts_ = layouts;
+    }
+
+    // 사용자 설정이다(29장 ST6d2c2 — 배율 잠금, null이면 잠금 버튼·비율 맞춤 없음). 원본보다 오래
+    // 살아야 한다.
+    void SetUserSettings(InspectorUserSettings* settings) noexcept {
+        settings_ = settings;
+    }
+
+    InspectorUserSettings* UserSettings() const noexcept {
+        return settings_;
     }
 
 private:
@@ -394,8 +415,46 @@ private:
                                          Span<const Rotator<double>> starts,
                                          InspectorRotationAxis axis, double degrees,
                                          StringView title, bool skipSame, uint32& written) noexcept;
-    // 회전 끌기를 끝낸다(상태를 지운다).
-    void ClearRotationDrag() noexcept;
+    // 끌기를 끝낸다(종류·시작 값 상태를 지운다).
+    void ClearDrag() noexcept;
+    // 끌기가 BeginTransaction 범위인지다(회전·비율 끌기 — 취소는 CancelTransaction).
+    bool TransactionDrag() const noexcept;
+
+    // 비율 행과 그 멤버 마디(x·y·z 순), 쓰는 멤버 번호다(29장 ST6d2c2).
+    struct RatioRow {
+        InspectorNode* row = nullptr;
+        InspectorNode* members[InspectorRatioMemberCount] = {};
+        uint32 axis = 0;
+    };
+
+    // 잠금이 켜져 있고 member가 비율 행의 멤버인지다(비율 쓰기로 간다).
+    bool KeepsRatio(const InspectorNode& member) const noexcept;
+    // member의 비율 행이다(오류: 멤버가 x·y·z 숫자 값 행이 아니면 Unsupported, 쓰기 오류는
+    // WritableNode와 같다).
+    Result<RatioRow> RatioNode(const InspectorNode& member) noexcept;
+    // 행 대상마다 지금 x·y·z를 out에 이어 둔다(대상 순서 — 대상마다 InspectorRatioMemberCount개).
+    // 오류는 멤버 읽기 오류, 숫자가 아니면 TypeMismatch다.
+    Result<void> ReadRatios(const RatioRow& row, Array<double>& out) const noexcept;
+    // 열린 Transaction transaction 안에서 대상마다 축을 value로, 다른 멤버를 시작 값 × value /
+    // 시작 축으로 쓴다(시작 축 절댓값이 TransformScaleRatioEpsilon 이하면 다른 멤버는 시작 값 —
+    // skipSame이면 이미 그 축 값인 대상은 건너뛴다). 첫 Success가 아닌 결과에서 멈춘다.
+    Result<CommandResult> WriteRatios(const RatioRow& row, uint64 transaction,
+                                      Span<const double> starts, double value, StringView title,
+                                      bool skipSame) noexcept;
+    // 잠금 확정 쓰기다(WriteField — Transaction 하나, 제목은 행 제목 "Set Scale").
+    Result<CommandResult> WriteRatio(InspectorNode& member, const FieldValue& value) noexcept;
+    // 잠금 끌기 시작·단계다(BeginDrag·StepDrag — 모든 대상이 시작 축 값으로 끝나면 기록 없이
+    // 취소).
+    Result<CommandResult> BeginRatioDrag(uint64 key, InspectorNode& member) noexcept;
+    Result<CommandResult> StepRatioDrag(uint64 key, const FieldValue& value, bool commit) noexcept;
+
+    // 끌기 종류다(값 — 명령 끌기 BeginInteractive, 회전·비율 — 멤버를 대상마다 쓰는
+    // BeginTransaction 범위).
+    enum class DragKind : uint8 {
+        Value,
+        Rotation,
+        Ratio,
+    };
 
     // 다시 보일 값 칸이다(격자가 쥔다 — 약한 참조).
     struct LiveCell {
@@ -414,10 +473,12 @@ private:
     // 진행 중인 끌기의 행 키와 명령 끌기 번호다(없으면 0).
     uint64 dragKey_ = 0;
     uint64 dragTransaction_ = 0;
-    // 진행 중인 끌기가 회전 끌기인지와(그때 dragTransaction_은 BeginTransaction 번호) 대상마다
-    // 시작 Euler다(29장 ST6d2b).
-    bool rotationDrag_ = false;
+    // 진행 중인 끌기의 종류다(회전·비율이면 dragTransaction_은 BeginTransaction 번호). 회전 끌기는
+    // 대상마다 시작 Euler(29장 ST6d2b), 비율 끌기는 대상마다 시작 x·y·z다(ST6d2c2).
+    DragKind dragKind_ = DragKind::Value;
     Array<Rotator<double>> rotationStarts_;
+    Array<double> ratioStarts_;
+    InspectorUserSettings* settings_ = nullptr;
     const InspectorValueEditors* editors_ = nullptr;
     const InspectorClassLayouts* layouts_ = nullptr;
     InspectorUiContext ui_{};
