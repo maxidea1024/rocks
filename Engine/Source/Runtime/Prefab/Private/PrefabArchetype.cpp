@@ -465,6 +465,7 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     }
 
     archetype.asset_ = asset;
+    archetype.variantBase_ = parts.variantBase;
     archetype.resolvedRevision_ = parts.resolvedRevision;
     archetype.configuration_ = parts.configuration;
     archetype.judged_ = Move(parts.judged);
@@ -488,7 +489,7 @@ Result<bool> SamePrefabArchetypeShape(Allocator& allocator, const PrefabArchetyp
                                       const PrefabArchetype& b) noexcept {
     const Span<const PrefabNodeInfo> leftInfo = a.NodeInfo();
     const Span<const PrefabNodeInfo> rightInfo = b.NodeInfo();
-    if (leftInfo.Size() != rightInfo.Size()) {
+    if (leftInfo.Size() != rightInfo.Size() || a.VariantBase() != b.VariantBase()) {
         return Result<bool>::Success(false);
     }
 

@@ -13,6 +13,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -38,9 +39,9 @@ constexpr TextLiteral DeleteWarningText =
     Loc("AssetBrowser.Delete.Warning",
         "Aliases to these assets are removed, so references through old paths stay broken even "
         "after an undo. Unsaved edits cannot be restored.");
-constexpr TextLiteral DeleteButtonText = Loc("AssetBrowser.Delete.Delete", "Delete");
+constexpr TextLiteral DeleteButtonText = ui::CommonText::Delete;
 constexpr TextLiteral ForceDeleteButtonText = Loc("AssetBrowser.Delete.Force", "Force Delete");
-constexpr TextLiteral CancelButtonText = Loc("AssetBrowser.Delete.Cancel", "Cancel");
+constexpr TextLiteral CancelButtonText = ui::CommonText::Cancel;
 constexpr TextLiteral DiscardTitleText = Loc("AssetBrowser.Discard.Title", "Unsaved Changes");
 constexpr TextLiteral DiscardMessageText =
     Loc("AssetBrowser.Discard.Message",
@@ -123,7 +124,7 @@ constexpr TextLiteral FailedDiagnosticReasonText =
 constexpr TextLiteral LeftInTrashReasonText =
     Loc("AssetBrowser.ImportFailures.LeftInTrash",
         "the import failed and the replaced asset stays in the trash at {Trash}");
-constexpr TextLiteral OkButtonText = Loc("AssetBrowser.ImportFailures.Ok", "OK");
+constexpr TextLiteral OkButtonText = ui::CommonText::Ok;
 
 Text ActionText(AssetBrowserActionKind action) noexcept {
     switch (action) {

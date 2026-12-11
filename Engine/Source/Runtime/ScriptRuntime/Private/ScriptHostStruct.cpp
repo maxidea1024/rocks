@@ -106,6 +106,7 @@ bool MemberShape(const ValueType& value, uint8& bank, uint8& slots) noexcept {
     case ValueKind::Float32:
     case ValueKind::Float64:
     case ValueKind::Enum:
+    case ValueKind::ClassReference: // 클래스 이름 번호(23장 27.7절 g4a-D1)
         bank = StructScalarBank;
         slots = 1;
         return true;

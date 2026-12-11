@@ -14,9 +14,9 @@ inline constexpr int32 CustomDialogClosed = -1;
 //
 // 사용 예:
 //   CustomDialogButton buttons[] = {
-//       {.text = Loc("Asset.Save", "Save"), .role = CustomDialogButtonRole::Confirm,
+//       {.text = ui::CommonText::Save, .role = CustomDialogButtonRole::Confirm,
 //        .primary = true},
-//       {.text = Loc("Asset.Cancel", "Cancel"), .role = CustomDialogButtonRole::Cancel}};
+//       {.text = ui::CommonText::Cancel, .role = CustomDialogButtonRole::Cancel}};
 struct CustomDialogButton {
     Text text{};
     // 비면 툴팁이 없다.

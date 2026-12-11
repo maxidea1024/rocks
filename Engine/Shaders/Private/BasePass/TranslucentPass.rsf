@@ -5,9 +5,11 @@
 // slot Fog, 안개 없는 view는 방향성 w −1인 0 상수 = 투과율 1). 대기가 있으면 안개를 카메라 AP 위에 얹는다(28.5절 RS5d3 — UE
 // GetAerialPerspectiveLuminanceTransmittanceWithFogOver, 공유 slot SkyAtmosphere와 MeshPass AP 볼륨). 출력·블렌드는
 // UE 식(BasePassPixelShader.usf:2319–2331, TranslucentRendering.cpp GetTranslucentBlendState)이다.
+// scene 공급(28.7절 RS5f — UE SceneColorCopy·SceneTextures)은 장면 깊이와 부호화 장면 색 복사본을 읽는다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
+#define MATERIAL_SUPPLY_SCENE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Private/Fog/HeightFog.rsh"

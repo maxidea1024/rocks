@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Localization/Loc.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::ui {
 class Button;
@@ -23,7 +24,7 @@ namespace rocks::editor {
 
 // 진행 작업 Cancel 단추 글자다(상태 표시줄 펼침 목록·진행 창 — Docs/Design/RocksStrata 28장
 // STD100·STD102).
-inline constexpr TextLiteral ProgressCancelText = Loc("Shell.Progress.Cancel", "Cancel");
+inline constexpr TextLiteral ProgressCancelText = ui::CommonText::Cancel;
 
 // 진행 창 모양이다(Docs/Design/RocksStrata 28장 STD102 — UE SSlowTaskWidget, StrataStyle
 // Strata.ProgressWindow.* 값).

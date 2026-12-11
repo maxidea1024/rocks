@@ -217,11 +217,20 @@ usize ApplySplitter::NestedOfHead(const Guid& head) const noexcept {
 }
 
 Result<void> ApplySplitter::CheckInput() noexcept {
-    if (!(archetype_.Asset() == plan_.asset) ||
-        !(archetype_.ResolvedRevision() == plan_.resolvedRevision)) {
+    // 목표 기준 plan은 목표 원형과 대조한다(16.29.13절 — 주소 체계가 그 원형이다).
+    if (plan_.target != 0 && plan_.target >= plan_.targets.Size()) {
+        Log::Error(LogPrefabApplyLayers,
+                   "Prefab apply split got plan target {Target} outside its targets", plan_.target);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const AssetId asset = plan_.target != 0 ? plan_.targets[plan_.target].asset : plan_.asset;
+    const ContentHash revision =
+        plan_.target != 0 ? plan_.targets[plan_.target].revision : plan_.resolvedRevision;
+    if (!(archetype_.Asset() == asset) || !(archetype_.ResolvedRevision() == revision)) {
         Log::Error(LogPrefabApplyLayers,
                    "Prefab apply split got archetype {Asset} that did not make the plan of {Plan}",
-                   archetype_.Asset().value, plan_.asset.value);
+                   archetype_.Asset().value, asset.value);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

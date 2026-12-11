@@ -1,4 +1,5 @@
 #include <AssetRuntime/Package.generated.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <Prefab/PrefabArchetype.h>
@@ -126,6 +127,10 @@ Result<void> CheckApplyOpenShape(const PrefabApplyLayers& apply, const PrefabArc
         return Result<void>::Success();
     }
 
+    if (apply.layers[0].replaced) {
+        return contract("the body layer of a non-variant is given a pre-subtracted set");
+    }
+
     for (usize index = 1; index < apply.layers.Size(); ++index) {
         const PrefabApplyLayer& layer = apply.layers[index];
         if (layer.head == Guid{} ||
@@ -145,9 +150,58 @@ Result<void> CheckApplyOpenShape(const PrefabApplyLayers& apply, const PrefabArc
         if (layer.nestedAdded != 0 && (saved || layer.prefab.IsNull())) {
             return contract("a new nested placement reuses a saved nested guid or has no prefab");
         }
+
+        if (layer.nestedAdded != 0 && layer.replaced) {
+            return contract("a new nested placement is given a pre-subtracted set");
+        }
     }
 
     return Result<void>::Success();
+}
+
+// 미리 뺀 층이면 저장물 집합 saved가 미리 뺄 때의 집합과 같은지 본다(16.29.13절 — 다르면 미리 뺀
+// 뒤 저장물이 바뀌었다). 미리 빼지 않은 층은 그대로 성공이다.
+Result<void> CheckApplyReplacedBase(NamePool* names, const PrefabApplyLayer& layer,
+                                    const PrefabOverrideSet& saved, AssetId asset) noexcept {
+    if (!layer.replaced) {
+        return Result<void>::Success();
+    }
+
+    if (names == nullptr) {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} apply open needs a name pool to compare a pre-subtracted layer",
+                   asset.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ContentHasher hasher;
+    if (auto hashed = HashPrefabOverrideSet(hasher, *names, saved); !hashed) {
+        return hashed;
+    }
+
+    if (hasher.Finish() != layer.baseHash) {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} changed after its apply layer was pre-subtracted; plan the "
+                   "apply again",
+                   asset.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+// 층 하나의 열기 집합 R을 out에 만든다(16.29.13절): 미리 뺀 층이면 O 대신 O'이고, 층 집합이 비면
+// 병합 없이 그 집합이다.
+Result<void> MakeApplyLayerSet(Allocator& allocator, TypeRegistry& types,
+                               const PrefabArchetype& archetype, const PrefabOverrideSet& saved,
+                               const PrefabApplyLayer& layer, PrefabOverrideSet& out,
+                               Array<PrefabOverrideIssue>* issues) noexcept {
+    const PrefabOverrideSet& base = layer.replaced ? layer.base : saved;
+    if (IsEmptyPrefabOverrideSet(layer.set)) {
+        return CopyPrefabOverrideSet(base, out);
+    }
+
+    return MergePrefabOverrideSets(allocator, types, archetype, base, layer.set, out, issues);
 }
 
 // set의 NestedInstance 추가 항목을 주소와 함께 out 끝에 붙인다(variant 층 원형 재료 — out은 원형
@@ -457,8 +511,16 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
     Allocator& allocator = prefabs.GetAllocator();
     PrefabOverrideSet merged(allocator);
     if (input.apply != nullptr) {
+        const PrefabApplyLayer& body = input.apply->layers[0];
+        if (auto same = CheckApplyReplacedBase(prefabs.GetWorld().Objects().Names(), body,
+                                               copied.overrides, asset);
+            !same) {
+            return OpenFail(failure, same.Error(), asset);
+        }
+
+        const PrefabOverrideSet& saved = body.replaced ? body.base : copied.overrides;
         PrefabOverrideSet nestedOnly(allocator);
-        if (auto collected = AppendApplyNestedInstances(copied.overrides, nestedOnly); !collected) {
+        if (auto collected = AppendApplyNestedInstances(saved, nestedOnly); !collected) {
             return OpenFail(failure, collected.Error(), asset);
         }
 
@@ -482,9 +544,8 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
             layer = Move(made.Value());
         }
 
-        if (auto mergedOk = MergePrefabOverrideSets(
-                allocator, prefabs.GetWorld().Objects().Types(), *layer, copied.overrides,
-                input.apply->layers[0].set, merged, input.issues);
+        if (auto mergedOk = MakeApplyLayerSet(allocator, prefabs.GetWorld().Objects().Types(),
+                                              *layer, copied.overrides, body, merged, input.issues);
             !mergedOk) {
             return OpenFail(failure, mergedOk.Error(), asset);
         }
@@ -579,6 +640,25 @@ Result<void> PrefabEditOpenAccess::PrepareApplyNested(const PrefabEditOpenInput&
         for (PrefabPlacement& nested : copied.nested) {
             if (nested.instanceGuid == layer.head) {
                 saved = &nested;
+            }
+        }
+
+        if (auto same = CheckApplyReplacedBase(prefabs.GetWorld().Objects().Names(), layer,
+                                               saved->overrides, asset);
+            !same) {
+            return OpenFail(failure, same.Error(), asset);
+        }
+
+        // 미리 뺀 층은 O 대신 O'이다 — 층 원형도 O'로 푼다(O'이 뺀 추가 중첩이 원형에 남지 않게).
+        if (layer.replaced) {
+            PrefabOverrideSet replaced(allocator);
+            if (auto copiedBase = CopyPrefabOverrideSet(layer.base, replaced); !copiedBase) {
+                return OpenFail(failure, copiedBase.Error(), asset);
+            }
+
+            saved->overrides = Move(replaced);
+            if (IsEmptyPrefabOverrideSet(layer.set)) {
+                continue;
             }
         }
 

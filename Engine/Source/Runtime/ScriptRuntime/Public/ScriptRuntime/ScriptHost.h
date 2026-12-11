@@ -530,6 +530,24 @@ public:
     Result<void> GuidsOfTagSet(const sparks::VmBuffer* buffer, StringView member,
                                Array<Guid>& out) noexcept;
 
+    // ---- 클래스 이름 번호(Docs/Design/ScriptRuntime/23-EI5g.ko.md 27.7절 g4a-D1·D2) ----
+    // 엔진 → VM `Class<T>`(count 1 — [번호])·`Class<T>?`(count 2 — [있음, 번호]): 클래스 type의
+    // slot들이다. null은 모든 slot 0이다. 처음 보는 클래스면 표에 더한다(같은 클래스는 늘 같은 번호
+    // — 표는 runtime 수명 동안 늘기만 한다). 표가 가득 차면(2^32 - 1개) 원인 로그 뒤
+    // CapacityExceeded, 할당 실패는 OutOfMemory다.
+    //   uint64 slots[2];
+    //   host.ClassSlotsOf(TypeIdOf<Enemy>(), 1, slots); // slots[0] = Enemy의 번호
+    Result<void> ClassSlotsOf(TypeId type, uint32 count, uint64* slots) noexcept;
+    // VM → 엔진: slot들(ClassSlotsOf와 같은 count)의 클래스 TypeId다(번호 0은 null). 표 밖 번호나
+    // VM이 만들 수 없는 Optional 표지([1, 0] 등)면 member 이름으로 원인 로그를 남기고 거짓이다(계약
+    // 위반).
+    bool ClassOfSlots(const uint64* slots, uint32 count, StringView member,
+                      TypeId& out) const noexcept;
+    // 클래스 이름 표의 클래스 수다(시험).
+    usize ClassNameCount() const noexcept {
+        return classNames_.Size();
+    }
+
     // 정의한 host 이벤트 수다.
     usize HostEventCount() const noexcept {
         return hostEvents_.Size();
@@ -640,7 +658,8 @@ public:
     bool IsA(uint64 handle, uint64 type) noexcept override;
     sparks::VmFaultKind InitializeStruct(sparks::VmHostCall& call) noexcept override;
     bool AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept override;
-    // Tag 범위 번호(22절 a-D1)는 사전 이름, 그 밖·사전에 없는 번호는 거짓이다.
+    // Tag 범위 번호(22절 a-D1)는 사전 이름, 클래스 이름 번호(23장 g4a-D5)는 그 클래스의 도구
+    // 이름이다. 그 밖·표와 사전에 없는 번호는 거짓이다.
     bool AppendName(uint64 value, StringBuilderBase& out) noexcept override;
     void OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32 classIndex,
                         uint32 field) noexcept override;
@@ -1306,6 +1325,11 @@ private:
     Array<LocPattern> locPatterns_;
     HashMap<String, uint32> locKeys_;
     Array<LocLiteral> locLiterals_;
+    // 클래스 이름 표(23장 27.7절 g4a-D1): 번호 - 1 → TypeId, TypeId → 번호 - 1이다.
+    Array<TypeId> classNames_;
+    HashMap<TypeId, uint32> classNumbers_;
+    // 클래스 이름 번호의 도구 이름을 붙인다(AppendName — 표 밖이면 거짓).
+    bool AppendClassName(uint64 value, StringBuilderBase& out) noexcept;
 };
 
 } // namespace rocks

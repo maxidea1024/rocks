@@ -1,6 +1,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -65,8 +66,8 @@ constexpr TextLiteral PickerSrgbPreviewText =
     Loc("ToolElements.ColorPicker.SrgbPreview", "sRGB Preview");
 constexpr TextLiteral PickerHexSrgbText = Loc("ToolElements.ColorPicker.HexSrgb", "Hex sRGB");
 constexpr TextLiteral PickerHexLinearText = Loc("ToolElements.ColorPicker.HexLinear", "Hex Linear");
-constexpr TextLiteral PickerOkText = Loc("ToolElements.ColorPicker.OK", "OK");
-constexpr TextLiteral PickerCancelText = Loc("ToolElements.ColorPicker.Cancel", "Cancel");
+constexpr TextLiteral PickerOkText = ui::CommonText::Ok;
+constexpr TextLiteral PickerCancelText = ui::CommonText::Cancel;
 
 usize Index(ColorPickerChannel channel) noexcept {
     return static_cast<usize>(channel);

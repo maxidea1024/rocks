@@ -14,6 +14,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/SoftEntityId.generated.h>
 #include <World/World.h>
+#include "PrefabApplyPlanInternal.h"
 
 // Apply 준비 분류와 고르기 닫힘이다(Docs/Design/Prefab/18-Pf7c1Plan.ko.md 16.29.10절).
 namespace rocks {
@@ -62,6 +63,16 @@ void ClearApplyPlan(PrefabApplyPlan& plan) noexcept {
     plan.paths.Clear();
     plan.links.Clear();
     plan.skippedStates.Clear();
+    plan.targets.Clear();
+    plan.target = 0;
+    plan.valueTargets.Clear();
+    plan.keyTargets.Clear();
+    plan.addedTargets.Clear();
+    plan.removedTargets.Clear();
+    plan.valueOrigins.Clear();
+    plan.keyOrigins.Clear();
+    plan.addedOrigins.Clear();
+    plan.removedOrigins.Clear();
     plan.variant = false;
     plan.instanceGuid = Guid{};
     plan.asset = AssetId{};
@@ -101,10 +112,11 @@ PrefabApplyClass Pick(const EntryFlags& flags) noexcept {
 class ApplyPlanner {
 public:
     ApplyPlanner(Allocator& allocator, World& world, const PrefabArchetype& archetype,
-                 PrefabApplyPlan& plan, const HashMap<ObjectHandle, uint32>& numbers) noexcept
+                 PrefabApplyPlan& plan, const HashMap<ObjectHandle, uint32>& numbers,
+                 Array<prefab_editor_detail::PrefabApplyReference>* references) noexcept
         : allocator_(allocator), registry_(world.Objects()), access_(world.Access()),
           archetype_(archetype), plan_(plan), set_(plan.set), numbers_(numbers),
-          handles_(allocator), entities_(allocator), topRoots_(allocator) {
+          references_(references), handles_(allocator), entities_(allocator), topRoots_(allocator) {
         softEntityField_ = ApplyPlanFieldId(GeneratedType<SoftEntityId>::Schema().fields, "entity");
         relativeTransformField_ =
             ApplyPlanFieldId(GeneratedType<SceneComponent>::Schema().fields, "relativeTransform");
@@ -128,6 +140,8 @@ private:
     static Result<void> OnSlot(const ReferenceSlotInfo& slot, void* user) noexcept;
     static Result<Guid> OnSoftEntity(Guid value, void* user) noexcept;
     Result<void> NoteSoftEntity(const Guid& value) noexcept;
+    // 걷는 항목이 가리킨 주소를 references_에 붙인다(null이면 하지 않는다).
+    Result<void> NoteReference(uint32 address) noexcept;
 
     Allocator& allocator_;
     ObjectRegistry& registry_;
@@ -136,6 +150,7 @@ private:
     PrefabApplyPlan& plan_;
     PrefabOverrideSet& set_;
     const HashMap<ObjectHandle, uint32>& numbers_;
+    Array<prefab_editor_detail::PrefabApplyReference>* references_;
     // 주소 번호 - 1 → 살아 있는 handle이다(원형에 없거나 지운 주소는 null).
     Array<ObjectHandle> handles_;
     // S 주소 Entity → 주소 번호다(DerivePrefabAddressEntity — 수집이 정규화한 SoftEntityId 값).
@@ -303,6 +318,17 @@ Result<void> ApplyPlanner::FinishLinks() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> ApplyPlanner::NoteReference(uint32 address) noexcept {
+    if (references_ == nullptr || address == 0) {
+        return Result<void>::Success();
+    }
+
+    prefab_editor_detail::PrefabApplyReference reference;
+    reference.from = from_;
+    reference.address = address;
+    return references_->TryPushBack(reference);
+}
+
 Result<void> ApplyPlanner::OnSlot(const ReferenceSlotInfo& slot, void* user) noexcept {
     auto& self = *static_cast<ApplyPlanner*>(user);
     const PrefabOverrideSet& set = self.set_;
@@ -312,6 +338,10 @@ Result<void> ApplyPlanner::OnSlot(const ReferenceSlotInfo& slot, void* user) noe
                    "Prefab apply plan: reference number {Number} is outside the address table",
                    slot.number);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto noted = self.NoteReference(slot.number); !noted) {
+        return noted;
     }
 
     if (slot.number > set.archetypeNodes) {
@@ -363,6 +393,10 @@ Result<void> ApplyPlanner::NoteSoftEntity(const Guid& value) noexcept {
     if (number == nullptr) {
         flags_.external = true;
         return Result<void>::Success();
+    }
+
+    if (auto noted = NoteReference(*number); !noted) {
+        return noted;
     }
 
     if (*number > set_.archetypeNodes) {
@@ -610,6 +644,181 @@ PrefabOverrideIssue SkippedIssue(const PrefabApplyPlan& plan, PrefabOverrideEntr
     return issue;
 }
 
+// 길이 count인 항등 출처 표를 out에 둔다.
+Result<void> FillIdentityOrigins(Array<uint32>& out, usize count) noexcept {
+    if (!out.TryResize(count)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        out[index] = static_cast<uint32>(index);
+    }
+
+    return Result<void>::Success();
+}
+
+// 길이 count이고 모두 0번 목표인 닿는 목표 표를 out에 둔다.
+Result<void> FillRootTargets(Array<uint32>& out, usize count) noexcept {
+    if (!out.TryResize(count)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32& target : out) {
+        target = 0;
+    }
+
+    return Result<void>::Success();
+}
+
+// 공급 없는 plan의 목표 표다(P 하나 — 모든 항목이 0번 목표).
+Result<void> FillRootOnlyTargets(const PrefabInstanceRecord& record,
+                                 PrefabApplyPlan& out) noexcept {
+    PrefabApplyTarget root(out.targets.GetAllocator());
+    root.asset = record.asset;
+    root.revision = record.resolvedRevision;
+    root.variant = out.variant;
+    if (auto pushed = out.targets.TryPushBack(Move(root)); !pushed) {
+        return pushed;
+    }
+
+    const PrefabOverrideSet& set = out.set;
+    if (auto ok = FillRootTargets(out.valueTargets, set.values.Size()); !ok) {
+        return ok;
+    }
+
+    if (auto ok = FillRootTargets(out.keyTargets, set.keys.Size()); !ok) {
+        return ok;
+    }
+
+    if (auto ok = FillRootTargets(out.addedTargets, set.added.Size()); !ok) {
+        return ok;
+    }
+
+    return FillRootTargets(out.removedTargets, set.removed.Size());
+}
+
+// 모은 out을 분류하고 목표 표를 채운다(target이 0이 아니면 목표 기준 plan으로 바꾼다 — 16.29.13절).
+Result<void> FinishApplyPlan(PrefabWorld& prefabs, const PrefabInstanceRecord& record,
+                             const PrefabApplyPlanInput& input,
+                             const HashMap<ObjectHandle, uint32>& numbers,
+                             Span<const uint32> topRoots, PrefabApplyPlan& out,
+                             Array<PrefabOverrideIssue>* issues,
+                             AssetDiagnostic* failure) noexcept {
+    Allocator& allocator = prefabs.GetAllocator();
+    World& world = prefabs.GetWorld();
+    if (input.archetypes == nullptr && input.target != 0) {
+        Log::Error(LogPrefabApplyPlan,
+                   "Prefab {Prefab} apply plan for target {Target} needs an archetype supply",
+                   record.asset.value, input.target);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 목표 기준이면 낡은 I를 먼저 거부한다(목표 표는 지금 공급, S는 I 추적 원형 — 섞이면 안 된다).
+    if (input.target != 0) {
+        auto changed = prefab_editor_detail::PrefabInstanceArchetypeChanged(*input.archetypes,
+                                                                            record, failure);
+        if (!changed) {
+            return Result<void>::Failure(changed.Error());
+        }
+
+        if (changed.Value()) {
+            Log::Error(LogPrefabApplyPlan,
+                       "Prefab {Prefab} instance {Instance} uses an outdated archetype; rebase it "
+                       "before applying to an inner prefab",
+                       record.asset.value, record.instanceGuid);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    Array<prefab_editor_detail::PrefabApplyReference> references(allocator);
+    {
+        ObjectAccessScope scope(world.Access());
+        if (auto ran = prefab_editor_detail::ClassifyPrefabApplyPlan(
+                allocator, world, *record.archetype, out, numbers, topRoots, &references);
+            !ran) {
+            return ran;
+        }
+    }
+
+    const PrefabOverrideSet& set = out.set;
+    if (auto ok = FillIdentityOrigins(out.valueOrigins, set.values.Size()); !ok) {
+        return ok;
+    }
+
+    if (auto ok = FillIdentityOrigins(out.keyOrigins, set.keys.Size()); !ok) {
+        return ok;
+    }
+
+    if (auto ok = FillIdentityOrigins(out.addedOrigins, set.added.Size()); !ok) {
+        return ok;
+    }
+
+    if (auto ok = FillIdentityOrigins(out.removedOrigins, set.removed.Size()); !ok) {
+        return ok;
+    }
+
+    if (input.archetypes == nullptr) {
+        return FillRootOnlyTargets(record, out);
+    }
+
+    if (auto built = prefab_editor_detail::BuildPrefabApplyTargets(
+            allocator, *input.archetypes, *record.archetype, out, references.View());
+        !built) {
+        return built;
+    }
+
+    if (input.target == 0) {
+        return Result<void>::Success();
+    }
+
+    if (input.target >= out.targets.Size()) {
+        Log::Error(LogPrefabApplyPlan,
+                   "Prefab {Prefab} apply plan target {Target} is outside its {Count} targets",
+                   record.asset.value, input.target, out.targets.Size());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const PrefabApplyTarget& chosen = out.targets[input.target];
+    auto source = input.archetypes->resolve(chosen.asset, failure, input.archetypes->user);
+    if (!source) {
+        Log::Error(LogPrefabApplyPlan,
+                   "Prefab {Prefab} apply plan could not resolve its target prefab {Target}: "
+                   "{Error}",
+                   record.asset.value, chosen.asset.value, ErrorCodeName(source.Error()));
+        return Result<void>::Failure(source.Error());
+    }
+
+    const PrefabArchetype* target = source.Value().archetype.Get();
+    if (target == nullptr || target->Asset() != chosen.asset ||
+        target->ResolvedRevision() != chosen.revision) {
+        Log::Error(LogPrefabApplyPlan,
+                   "Prefab {Prefab} apply plan target prefab {Target} changed while planning",
+                   record.asset.value, chosen.asset.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    PrefabApplyPlan retargeted(allocator);
+    prefab_editor_detail::PrefabApplyRetargetInput retarget;
+    retarget.base = &out;
+    retarget.references = references.View();
+    retarget.instance = record.archetype.Get();
+    retarget.target = target;
+    retarget.targetIndex = input.target;
+    retarget.numbers = &numbers;
+    retarget.topRoots = topRoots;
+    {
+        ObjectAccessScope scope(world.Access());
+        if (auto made = prefab_editor_detail::RetargetPrefabApplyPlan(allocator, world, retarget,
+                                                                      retargeted, issues);
+            !made) {
+            return made;
+        }
+    }
+
+    out = Move(retargeted);
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> PlanPrefabApply(PrefabWorld& prefabs, PrefabInstanceId instance,
@@ -676,13 +885,11 @@ Result<void> PlanPrefabApply(PrefabWorld& prefabs, PrefabInstanceId instance,
         }
     }
 
-    World& world = prefabs.GetWorld();
-    ObjectAccessScope scope(world.Access());
-    ApplyPlanner planner(allocator, world, *record->archetype, out, numbers);
-    if (auto ran = planner.Run(topRoots.View()); !ran) {
-        Log::Error(LogPrefabApplyPlan, "Prefab apply plan failed: {Error}", ran.Error());
+    if (auto planned = FinishApplyPlan(prefabs, *record, input, numbers, topRoots.View(), out,
+                                       issues, failure);
+        !planned) {
         ClearApplyPlan(out);
-        return ran;
+        return planned;
     }
 
     return Result<void>::Success();
@@ -960,6 +1167,170 @@ Result<void> ClosePrefabApplySelection(const PrefabApplyPlan& plan,
         }
     }
 
+    return Result<void>::Success();
+}
+
+namespace prefab_editor_detail {
+
+Result<void> ClassifyPrefabApplyPlan(Allocator& allocator, World& world,
+                                     const PrefabArchetype& archetype, PrefabApplyPlan& plan,
+                                     const HashMap<ObjectHandle, uint32>& numbers,
+                                     Span<const uint32> topRoots,
+                                     Array<PrefabApplyReference>* references) noexcept {
+    ApplyPlanner planner(allocator, world, archetype, plan, numbers, references);
+    if (auto ran = planner.Run(topRoots); !ran) {
+        Log::Error(LogPrefabApplyPlan, "Prefab apply plan failed: {Error}", ran.Error());
+        return ran;
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace prefab_editor_detail
+
+namespace {
+
+// 두 목표 표가 같은지다(목표 plan은 P plan 표를 그대로 지닌다).
+bool SameApplyTargets(Span<const PrefabApplyTarget> left,
+                      Span<const PrefabApplyTarget> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        const PrefabApplyTarget& a = left[index];
+        const PrefabApplyTarget& b = right[index];
+        if (a.asset != b.asset || !(a.revision == b.revision) || a.parent != b.parent ||
+            a.step != b.step || a.variant != b.variant || a.prefix.Size() != b.prefix.Size()) {
+            return false;
+        }
+
+        for (usize step = 0; step < a.prefix.Size(); ++step) {
+            if (!(a.prefix[step] == b.prefix[step])) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// origins가 그 종류 항목 수와 길이가 같고, P plan 번호가 오름차순(겹침 없음)·base 표 안인지다.
+bool ApplyOriginsValid(Span<const uint32> origins, usize entries, usize baseEntries) noexcept {
+    if (origins.Size() != entries) {
+        return false;
+    }
+
+    for (usize index = 0; index < origins.Size(); ++index) {
+        if (origins[index] >= baseEntries || (index != 0 && origins[index - 1] >= origins[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 오름차순 origins에서 entry의 위치다(없으면 origins 수).
+usize FindApplyOrigin(Span<const uint32> origins, uint32 entry) noexcept {
+    usize low = 0;
+    usize high = origins.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (origins[middle] < entry) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < origins.Size() && origins[low] == entry ? low : origins.Size();
+}
+
+} // namespace
+
+Result<void> TranslatePrefabApplySelection(const PrefabApplyPlan& base,
+                                           const PrefabApplyPlan& target,
+                                           Span<const PrefabOverrideEntryRef> fromBase,
+                                           Array<PrefabOverrideEntryRef>& out,
+                                           Array<PrefabOverrideIssue>* issues) noexcept {
+    out.Clear();
+    const PrefabOverrideSet& set = target.set;
+    // base는 P plan, target은 같은 P plan에서 나온 목표 plan이어야 한다(origins는 P 번호다).
+    if (base.target != 0 || target.target == 0 || target.target >= target.targets.Size() ||
+        target.instanceGuid != base.instanceGuid || target.asset != base.asset ||
+        !SameApplyTargets(base.targets.View(), target.targets.View()) ||
+        !ApplyOriginsValid(target.valueOrigins.View(), set.values.Size(), base.set.values.Size()) ||
+        !ApplyOriginsValid(target.keyOrigins.View(), set.keys.Size(), base.set.keys.Size()) ||
+        !ApplyOriginsValid(target.addedOrigins.View(), set.added.Size(), base.set.added.Size()) ||
+        !ApplyOriginsValid(target.removedOrigins.View(), set.removed.Size(),
+                           base.set.removed.Size())) {
+        Log::Error(LogPrefabApplyPlan,
+                   "Prefab {Prefab} apply selection translation needs a root plan and a target "
+                   "plan made from it",
+                   base.asset.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const PrefabOverrideEntryRef& ref : fromBase) {
+        Span<const uint32> origins;
+        usize count = 0;
+        switch (ref.kind) {
+        case PrefabOverrideEntryKind::Value:
+            origins = target.valueOrigins.View();
+            count = base.set.values.Size();
+            break;
+        case PrefabOverrideEntryKind::Key:
+            origins = target.keyOrigins.View();
+            count = base.set.keys.Size();
+            break;
+        case PrefabOverrideEntryKind::Added:
+            origins = target.addedOrigins.View();
+            count = base.set.added.Size();
+            break;
+        case PrefabOverrideEntryKind::Removed:
+            origins = target.removedOrigins.View();
+            count = base.set.removed.Size();
+            break;
+        case PrefabOverrideEntryKind::CrossReference:
+            break;
+        }
+
+        if (ref.entry >= count) {
+            Log::Error(LogPrefabApplyPlan,
+                       "Prefab {Prefab} apply selection translation got entry {Entry} outside its "
+                       "kind table",
+                       base.asset.value, ref.entry);
+            out.Clear();
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const usize found = FindApplyOrigin(origins, ref.entry);
+        if (found == origins.Size()) {
+            if (issues != nullptr) {
+                if (auto pushed = issues->TryPushBack(SkippedIssue(base, ref)); !pushed) {
+                    out.Clear();
+                    return pushed;
+                }
+            }
+
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack({ref.kind, static_cast<uint32>(found)}); !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    out.Sort();
+    usize kept = 0;
+    for (usize index = 0; index < out.Size(); ++index) {
+        if (kept == 0 || !(out[kept - 1] == out[index])) {
+            out[kept++] = out[index];
+        }
+    }
+
+    (void)out.TryResize(kept);
     return Result<void>::Success();
 }
 

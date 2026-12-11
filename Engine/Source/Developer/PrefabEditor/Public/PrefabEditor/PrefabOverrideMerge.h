@@ -55,4 +55,39 @@ MergePrefabOverrideSets(Allocator& allocator, TypeRegistry& types, const PrefabA
                         const PrefabOverrideSet& base, const PrefabOverrideSet& apply,
                         PrefabOverrideSet& out, Array<PrefabOverrideIssue>* issues) noexcept;
 
+// 사이 층 빼기다(Docs/Design/Prefab/20-Pf7c3Inner.ko.md 16.29.13절 — Apply 안쪽 목표): 층이 가진
+// 집합 O(base)에서 빼기 집합 D(erase)가 덮는 단위를 버린 집합을 out에 쓴다. 안쪽 목표가 올린 값을
+// 바깥 층이 계속 덮지 않게 한다. out은 들어올 때 비우고 out의 allocator로 채운다.
+//
+// 인자:
+// - layer·types: MergePrefabOverrideSets와 같다(O가 얹히는 저장 전 층 원형 — D 삭제의 Outer 자손
+//   판정에 쓴다).
+// - erase: D다. 원형 칸 주소(O 원형 칸·O 추가 노드·layer 노드 가운데 하나)와 값 경로·key·삭제만
+//   본다. payload는 보지 않는다. 추가 칸이 없어야 한다.
+// - issues: 실패 진단을 하나 붙일 곳이다(null 가능 — kind·entry는 D 항목).
+//
+// 규칙: D 값 경로와 같거나 그 아래인 O 값을 버리고, D 값 경로가 O key 경로의 접두(같음 포함)면 O
+// key를 버린다. D key는 같은 (경로, keyKind, key)의 O key를 버린다. D 삭제는 병합 삭제 규칙대로 그
+// 노드와 Outer 자손을 주소로 둔 O 항목·O 추가 노드와 그 자손을 버리고, R removed에는 더하지 않는다.
+// 지운 노드·O에 없는 주소의 D 항목은 뺄 것이 없다.
+//
+// 사용 예(Apply 미리 빼기 — 첫 저장 전):
+//   PrefabOverrideSet erased(allocator);
+//   if (auto ok = SubtractPrefabOverrideSet(allocator, types, *oldLayer, nested.overrides, erase,
+//                                           erased, &issues);
+//       !ok) {
+//       return ok;
+//   }
+//
+// 오류: out이 base·erase와 같은 객체 InvalidArgument(out 그대로), O 검증 실패(그 진단), D 모양
+// 위반 InvalidArgument와 PrefabOverridePathInvalid, D 원형 칸 주소가 세 경우 어디에도 없음
+// InvalidArgument와 PrefabOverridePathInvalid, O 값이 D 값의 진조상·D key 필드에 O 통째 값
+// InvalidArgument와 PrefabOverrideNeedsReview, O 참조 번호를 믿고 다시 쓸 수 없음 InvalidArgument와
+// PrefabOverrideNeedsReview, 타입 등록 오류, 할당 실패. 모든 실패는 Error 로그를 남긴다. 실패하면
+// out은 빈 집합이다.
+ROCKS_PREFABEDITOR_API Result<void>
+SubtractPrefabOverrideSet(Allocator& allocator, TypeRegistry& types, const PrefabArchetype& layer,
+                          const PrefabOverrideSet& base, const PrefabOverrideSet& erase,
+                          PrefabOverrideSet& out, Array<PrefabOverrideIssue>* issues) noexcept;
+
 } // namespace rocks

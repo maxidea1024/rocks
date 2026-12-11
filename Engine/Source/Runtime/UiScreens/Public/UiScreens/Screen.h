@@ -18,11 +18,14 @@ ROCKS_STRUCT()
 struct ScreenInputConfig {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() ScreenInputMode mode = ScreenInputMode::Menu;
-    ROCKS_PROPERTY() bool showCursor = true;
-    ROCKS_PROPERTY() bool captureMouse = false;
-    ROCKS_PROPERTY() bool ignoreMove = true;
-    ROCKS_PROPERTY() bool ignoreLook = true;
+    ROCKS_PROPERTY(Edit, Category = "Input", DisplayName = "Input Mode")
+    ScreenInputMode mode = ScreenInputMode::Menu;
+    ROCKS_PROPERTY(Edit, Category = "Input") bool showCursor = true;
+    ROCKS_PROPERTY(Edit, Category = "Input") bool captureMouse = false;
+    ROCKS_PROPERTY(Edit, Category = "Input", DisplayName = "Ignore Move Input")
+    bool ignoreMove = true;
+    ROCKS_PROPERTY(Edit, Category = "Input", DisplayName = "Ignore Look Input")
+    bool ignoreLook = true;
 
     bool operator==(const ScreenInputConfig&) const noexcept = default;
 };
@@ -61,11 +64,21 @@ private:
         SharedPtr<Delegate<bool()>> callback;
     };
     ROCKS_NATIVE() Array<Binding> bindings_;
-    ROCKS_PROPERTY(Name = "inputConfig") ScreenInputConfig config_;
-    ROCKS_PROPERTY(Name = "actionDomain") Guid domain_ {};
-    ROCKS_PROPERTY(Name = "modal") bool modal_ = false;
-    ROCKS_PROPERTY(Name = "restoreFocus") bool restoreFocus_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "focusTarget") ObjectRef<Widget> focusTarget_;
+    ROCKS_PROPERTY(Name = "inputConfig", Edit, Category = "Input", DisplayName = "Input Config")
+    ScreenInputConfig config_;
+    ROCKS_PROPERTY(Name = "actionDomain", Edit, Category = "Input",
+                   Help = "Input action domain of the screen; empty uses the default.")
+    Guid domain_{};
+    ROCKS_PROPERTY(Name = "modal", Edit, Category = "Activation", DisplayName = "Is Modal")
+    bool modal_ = false;
+    ROCKS_PROPERTY(Name = "restoreFocus", Edit, Category = "Activation",
+                   DisplayName = "Auto Restore Focus")
+    bool restoreFocus_ = true;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "focusTarget", Edit, Category = "Activation",
+        DisplayName = "Desired Focus Target",
+        Help = "Widget that takes focus when the screen activates; empty focuses the screen.")
+    ObjectRef<Widget> focusTarget_;
     ROCKS_NATIVE() ScreenContainer* container_ = nullptr;
     ROCKS_NATIVE() bool active_ = false;
 };

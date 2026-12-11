@@ -11,6 +11,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -21,8 +22,8 @@ namespace {
 constexpr LogCategory LogTransformInput{"ToolElements.TransformInput"};
 // 행 기본값이다(UE ComponentTransformDetails — archetype이 없으면 위치·회전 0, 배율 1).
 constexpr double TransformDefaultValues[TransformRowCount] = {0.0, 0.0, 1.0};
-constexpr TextLiteral CopyLabel = Loc("ToolElements.TransformInput.Copy", "Copy");
-constexpr TextLiteral PasteLabel = Loc("ToolElements.TransformInput.Paste", "Paste");
+constexpr TextLiteral CopyLabel = ui::CommonText::Copy;
+constexpr TextLiteral PasteLabel = ui::CommonText::Paste;
 
 } // namespace
 
