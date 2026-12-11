@@ -17,8 +17,10 @@ PaintGlyph MakeGlyph(Vec2 position) noexcept {
 // (1s, −8s)이고 텍스처 id 번호가 배율의 16배다.
 class ScaledGlyphs final : public GlyphResolver {
 public:
-    Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale) noexcept override {
+    Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale,
+                                  const PaintGlyphOutline& outline) noexcept override {
         lastScale = scale;
+        lastOutline = outline;
         ++calls;
         if (source.glyphIndex == 0) {
             return Result<ResolvedGlyph>::Success({});
@@ -37,6 +39,7 @@ public:
     }
 
     float lastScale = 0;
+    PaintGlyphOutline lastOutline{};
     int32 calls = 0;
     bool failing = false;
 };
@@ -146,6 +149,111 @@ TEST(UiCore_GlyphRunStretchesWhenRerasterFails) {
     REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
     CHECK((list.Boxes()[0].resource == SlotHandle{3, 1}));
     CHECK((list.Boxes()[0].geometry.size == Vec2{6, 10}));
+}
+
+// 외곽선 run은 배율 1에서도 외곽선으로 resolve하고(셰이핑 때 만든 외곽선 글리프가 없다), 펜
+// 위치에 래스터 bearing을 더해 놓는다(Docs/Design/UiToolkit 45.2절 6항).
+TEST(UiCore_GlyphOutlineRunResolvesAtEveryScale) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    ScaledGlyphs resolver;
+    const PaintGlyphOutline outline{2, true, false};
+    const PaintGlyph glyph = MakeSourceGlyph(resolver, {3, 12});
+    REQUIRE(list.TryAddGlyphOutlineRun(Geometry::Root({100, 20}, {}), {&glyph, 1}, outline,
+                                       {1, 0, 0, 1}, 0));
+    REQUIRE(list.Boxes().Size() == 1);
+    CHECK(resolver.lastScale == 1 && resolver.lastOutline == outline);
+    CHECK((list.Boxes()[0].resource == SlotHandle{16, 1}));
+    CHECK((list.Boxes()[0].geometry.layout.Apply({}) == Vec2{3 + 1, 12 - 8}));
+    CHECK((list.Boxes()[0].color == LinearColor{1, 0, 0, 1}));
+
+    // 두 배 창은 배율 2 외곽선 글리프다(창 화소 크기 → 로컬 단위).
+    PaintList scaled(allocator);
+    REQUIRE(scaled.TryAddGlyphOutlineRun(Geometry::Root({100, 20}, {2, 0, 0, 2, 0, 0}), {&glyph, 1},
+                                         outline, {1, 0, 0, 1}, 0));
+    CHECK(resolver.lastScale == 2);
+    CHECK((scaled.Boxes()[0].resource == SlotHandle{32, 1}));
+    CHECK((scaled.Boxes()[0].geometry.size == Vec2{6, 10}));
+}
+
+// 원본이 없거나 외곽선이 없는(빈 래스터) 글리프는 Skip이면 건너뛰고 Fill이면 채움 글리프를 그
+// 색의 실루엣으로 그린다. 공백(채움 크기 0)은 어느 쪽도 그리지 않고 resolve도 하지 않는다.
+TEST(UiCore_GlyphOutlineRunSkipsOrFillsMissingOutlines) {
+    SystemAllocator allocator;
+    ScaledGlyphs resolver;
+    const Geometry label = Geometry::Root({100, 20}, {});
+    PaintGlyph blank = MakeSourceGlyph(resolver, {20, 12});
+    blank.size = {};
+    const PaintGlyph glyphs[] = {MakeGlyph({1, 2}), MakeSourceGlyph(resolver, {8, 12}, 0), blank};
+    PaintList skipped(allocator);
+    REQUIRE(skipped.TryAddGlyphOutlineRun(label, glyphs, {1}, {0, 0, 0, 1}, 0));
+    CHECK(skipped.Boxes().IsEmpty());
+    CHECK(resolver.calls == 1);
+
+    PaintList filled(allocator);
+    const LinearColor shadow{0, 0, 1, 0.5f};
+    REQUIRE(filled.TryAddGlyphOutlineRun(label, glyphs, {1}, shadow, 0, GlyphOutlineMissing::Fill));
+    REQUIRE(filled.Boxes().Size() == 2);
+    for (const PaintBox& box : filled.Boxes()) {
+        CHECK((box.resource == SlotHandle{3, 1}) && box.color == shadow);
+    }
+}
+
+// 두께 0·투명 색은 아무것도 하지 않는다. 값이 그릴 수 없으면 InvalidArgument다. resolve 실패는
+// 그 글리프만 건너뛰고 프로세스 누계로 센다(그리기는 성공 — 누계 차이로 본다).
+TEST(UiCore_GlyphOutlineRunCountsFailuresAndRejectsBadValues) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    ScaledGlyphs resolver;
+    const Geometry label = Geometry::Root({100, 20}, {});
+    const PaintGlyph glyphs[] = {MakeSourceGlyph(resolver, {3, 12}),
+                                 MakeSourceGlyph(resolver, {9, 12})};
+    REQUIRE(list.TryAddGlyphOutlineRun(label, glyphs, {0}, {0, 0, 0, 1}, 0));
+    REQUIRE(list.TryAddGlyphOutlineRun(label, glyphs, {1}, {0, 0, 0, 0}, 0));
+    CHECK(resolver.calls == 0 && list.Boxes().IsEmpty());
+
+    CHECK(list.TryAddGlyphOutlineRun(label, glyphs, {-1}, {0, 0, 0, 1}, 0).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(list.TryAddGlyphOutlineRun(label, glyphs, {1}, {0, 0, 0, 1}, 0,
+                                     static_cast<GlyphOutlineMissing>(7))
+              .Error() == ErrorCode::InvalidArgument);
+
+    resolver.failing = true;
+    const uint64 before = PaintList::GlyphOutlineFailures();
+    REQUIRE(list.TryAddGlyphOutlineRun(label, glyphs, {1}, {0, 0, 0, 1}, 0));
+    CHECK(list.Boxes().IsEmpty());
+    CHECK(PaintList::GlyphOutlineFailures() - before == 2);
+
+    // 외곽선 그림자(Fill)는 실패해도 채움 실루엣으로 그려 그림자가 빠지지 않는다.
+    PaintList filled(allocator);
+    REQUIRE(filled.TryAddGlyphOutlineRun(label, glyphs, {1}, {0, 0, 0, 1}, 0,
+                                         GlyphOutlineMissing::Fill));
+    REQUIRE(filled.Boxes().Size() == 2);
+    CHECK((filled.Boxes()[0].resource == SlotHandle{3, 1}));
+    CHECK(PaintList::GlyphOutlineFailures() - before == 4);
+}
+
+// 1/16 단위로 맞춘 배율이 1인 변환(0.98·1.03 — 버튼 눌림 확대처럼)은 채움과 외곽선 모두 배율 1
+// 래스터를 늘려 그린다. 두 run의 규칙이 같아야 외곽선 고리가 채움과 맞는다(45.2절 6항).
+TEST(UiCore_GlyphOutlineRunMatchesFillNearUnitScale) {
+    SystemAllocator allocator;
+    ScaledGlyphs resolver;
+    const PaintGlyph glyph = MakeSourceGlyph(resolver, {3, 12});
+    const PaintGlyphOutline outline{2, false, false};
+    constexpr float NearUnitScales[] = {0.98f, 1.03f};
+    for (const float scale : NearUnitScales) {
+        const Geometry label = Geometry::Root({100, 20}, {scale, 0, 0, scale, 0.3f, 0.6f});
+        PaintList fill(allocator);
+        REQUIRE(fill.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+        PaintList ring(allocator);
+        REQUIRE(ring.TryAddGlyphOutlineRun(label, {&glyph, 1}, outline, {0, 0, 0, 1}, 0));
+        REQUIRE(fill.Boxes().Size() == 1 && ring.Boxes().Size() == 1);
+        CHECK(resolver.lastScale == 1);
+        // 가짜 외곽선 래스터는 채움과 같은 크기·bearing이라 두 상자가 같은 자리·크기다.
+        CHECK((ring.Boxes()[0].geometry.size == fill.Boxes()[0].geometry.size));
+        CHECK((ring.Boxes()[0].geometry.render.tx == fill.Boxes()[0].geometry.render.tx));
+        CHECK((ring.Boxes()[0].geometry.render.ty == fill.Boxes()[0].geometry.render.ty));
+    }
 }
 
 } // namespace rocks::ui

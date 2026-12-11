@@ -23,8 +23,8 @@ internal static class DescriptorTests
         {
             ProjectDescriptor template = DescriptorReader.ReadProject(
                 Path.Combine(repository, "Templates", "Game", "Foundation", "FoundationTemplate.rocksproject"));
-            Check(template.Modules.Count == 1 && template.Modules[0].Name == "FoundationTemplate",
-                "template project must declare the FoundationTemplate module");
+            Check(template.Modules.Select(module => module.Name).SequenceEqual(["FoundationTemplate", "FoundationTemplateLaunch"]),
+                "template project must declare the FoundationTemplate game module and the FoundationTemplateLaunch executable module");
         }
     }
 
@@ -452,6 +452,15 @@ internal static class DescriptorTests
         DescriptorModuleSet client = Set(new(TargetType.Client));
         Check(Names(client.Apply(rules, ["GameClient"])).SequenceEqual(["Game", "GameClient", "Common"]), "a Client target includes ClientOnly modules");
         ExpectFailure(() => client.Apply(rules, ["GameServer"]), "a Client target used a ServerOnly module", "ServerOnly modules are not built in Client targets");
+        // 엔진 타깃의 AllowEnginePluginsEnabledByDefault(BuildTargets 3.9절 개정 42): 기본값이면 enabledByDefault 플러그인을 켜고, false면 적은
+        // 플러그인만 켠다(UE bAllowEnginePluginsEnabledByDefault — 설치 SDK 타깃 Engine).
+        DescriptorModuleSet Engine(bool allowDefaults, IReadOnlyList<PluginReference> references) => DescriptorModuleSet.Resolve(
+            DescriptorOwner.ForEngine("Engine", references, root) with { AllowEnginePluginsEnabledByDefault = allowDefaults }, available,
+            NativePlatform.Windows, NativeConfiguration.Development, new(TargetType.Game));
+        Check(Engine(true, []).EnabledPlugins.Select(plugin => plugin.Name).SequenceEqual(["Common"]), "an engine Game target enables default plugins");
+        Check(Engine(false, []).EnabledPlugins.Count == 0, "an engine target without engine plugin defaults enables none");
+        Check(Engine(false, [new("Common", true)]).EnabledPlugins.Select(plugin => plugin.Name).SequenceEqual(["Common"]),
+            "an engine target without engine plugin defaults still enables listed plugins");
         // Editor 모듈은 Editor 타깃과 CompileWithEditor Program에만 든다.
         Check(Names(Set(new(TargetType.Program, CompileWithEditor: true)).Apply(rules, ["GameEditor"])).Contains("GameEditor"),
             "a CompileWithEditor Program includes Editor modules");

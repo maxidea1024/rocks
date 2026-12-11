@@ -5,6 +5,7 @@
 #include <Core/Math/Rect.h>
 #include <Core/Math/Vector4.h>
 #include <UiCore/Rendering/UiMaterial.h>
+#include <UiCore/Styles/BoxShadow.h>
 #include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
@@ -59,6 +60,9 @@ struct ROCKS_UICORE_API Brush {
     BrushOutline outline{};
     VectorImageKey vectorImage{};
     UiMaterialId material = NoUiMaterial;
+    // 상자 그림자다(Docs/Design/UiToolkit 45.3절 5항 — 기본 투명 = 없음). PaintList::TryAddBrush가
+    // brush 앞에 그린다. 둥근 상자는 그 반경, 다른 모드는 각진 사각형 모양이다.
+    PaintBoxShadow shadow{};
     bool IsValid() const noexcept;
 
     // 고정 반경 둥근 상자다(UE FSlateRoundedBoxBrush(fill, radius, outline, width)).

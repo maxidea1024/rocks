@@ -31,9 +31,18 @@ public sealed record SdkModule(string Name, string[] Includes, string[] Defines,
 // 인자를 null로 채우므로 칸을 int?로 두고 Verify가 null·범위·0.0을 직접 검사한다.
 public sealed record SdkEngineVersion(int? Major, int? Minor, int? Patch);
 
+// 구성 하나의 Editor 변형이다(Docs/Design/RocksStrata 30.4절 1 — STD122). Editor 타깃(Modular, Editor 매크로 조합)의 빌드 출력을
+// Configurations/<구성>/Editor/ 아래에 빌드 출력 모양(bin·lib·Plugins·Metadata)으로 싣는다. Executable·ModuleManifest는 실행 파일과 실행 파일
+// manifest의 SDK 상대 경로다. BuildId·EngineVersion·ToolchainFingerprint는 실행 파일 manifest의 머리 값이고, MaxOrder는 실행 파일·플러그인
+// manifest 행 order의 최대값이다(게임 Editor 타깃의 프로젝트 manifest가 그다음 번호부터 매긴다 — 30.4절 3). Modules는 게임 Editor 빌드가 링크할
+// 모듈 선언이다(include는 한 벌 Editor/Headers/, 라이브러리는 Windows import 라이브러리·macOS 공유 라이브러리).
+public sealed record SdkEditorVariant(string Target, string Executable, string ModuleManifest, string BuildId, string EngineVersion,
+    string ToolchainFingerprint, int MaxOrder, SdkModule[] Modules);
+
 // 설치 SDK의 구성 하나다(Docs/Design/ProjectFiles.ko.md 10.3절). Modules는 그 구성의 모듈 선언(라이브러리·descriptor는 그 구성 디렉터리 아래,
-// include는 한 벌 Headers/), Files는 그 구성에만 있는 파일(Configurations/<구성>/ 아래)의 SDK 상대 경로다.
-public sealed record SdkConfiguration(SdkModule[] Modules, string[] Files);
+// include는 한 벌 Headers/), Files는 그 구성에만 있는 파일(Configurations/<구성>/ 아래 — Editor 변형 파일 포함)의 SDK 상대 경로다. Editor는 그
+// 구성의 Editor 변형이다(없으면 null — sdk --variants에 Editor가 없었다).
+public sealed record SdkConfiguration(SdkModule[] Modules, string[] Files, SdkEditorVariant? Editor);
 
 // Configurations는 구성 이름 → 구성이다. Files는 manifest를 뺀 SDK 전체 파일의 내용 해시다.
 public sealed record SdkManifest(int Version, SdkEngineVersion? EngineVersion, Dictionary<string, SdkConfiguration> Configurations, string Platform,
@@ -69,7 +78,9 @@ public static class InstalledSdk
     // 버전 불일치로 거부한다).
     // 15: SdkModule에 Type 추가(Docs/Design/BuildTargets 3.3절 BS2b — 이전 SDK는 모듈 type이 없어 게임 빌드가 Developer 모듈의 Release
     // 도달 같은 type 검사를 할 수 없으므로 버전 불일치로 거부한다).
-    internal const int ManifestVersion = 15;
+    // 16: SdkConfiguration에 Editor 변형 추가(Docs/Design/RocksStrata 30.4절 1 — 이전 SDK는 구성 칸 모양이 달라 엄격한 읽기가 실패하므로
+    // 버전 불일치로 알린다).
+    internal const int ManifestVersion = 16;
 
     /// <summary>
     /// SDK 타깃에서 도달하는 모듈만 고른다. 규칙 로더는 모든 모듈 규칙을 읽으므로 타깃이 쓰지 않는(빌드되지 않은)
@@ -83,6 +94,18 @@ public static class InstalledSdk
         return modules.Where(module => reached.Contains(module.Name)).ToArray();
     }
 
+    // SDK가 나를 수 있는 모듈인가다. 외부 prebuilt 라이브러리와 원시 link 인자는 ABI·배포 규칙이 정해지지 않아 거부한다. 원시 compile 인자는
+    // 그 모듈 자기 번역 단위에만 쓰이고(소비 모듈에 전파되지 않는다 — 저장소 빌드와 같다) SDK는 이미 컴파일한 라이브러리를 나르므로 받는다
+    // (서드파티 기술자 compileArguments — Sodium). 플랫폼 시스템 라이브러리·framework는 구조화된 선언이라 SDK manifest로 전달한다.
+    private static void RequirePackageable(NativeModuleInput module)
+    {
+        if (module.PrebuiltLibraries.Count != 0 || module.AdditionalLinkArguments.Count != 0)
+        {
+            throw new NotSupportedException($"SDK module '{module.Name}' declares external libraries or custom link flags. Add an explicit SDK " +
+                "packaging/ABI rule before exporting this module.");
+        }
+    }
+
     /// <summary>
     /// 빌드한 구성 하나의 SDK 배치를 stage 디렉터리에 만든다(헤더·라이브러리·메타데이터·라이선스·도구·스크립트). 구성 사이 합치기와 manifest는
     /// <see cref="SdkAssembly"/>가 한다. 돌려주는 모듈 선언의 경로는 stage 기준이다.
@@ -93,13 +116,7 @@ public static class InstalledSdk
         var packaged = new List<SdkModule>();
         foreach (var module in modules.Where(module => module.Kind == NativeModuleKind.StaticLibrary))
         {
-            // 원시 compile·link 인자와 외부 prebuilt 라이브러리는 ABI·배포 규칙이 정해지지 않아 거부한다.
-            // 플랫폼 시스템 라이브러리·framework는 구조화된 선언이라 SDK manifest로 전달한다.
-            if (module.PrebuiltLibraries.Count != 0 || module.AdditionalLinkArguments.Count != 0 || module.AdditionalCompileArguments.Count != 0)
-            {
-                throw new NotSupportedException($"SDK module '{module.Name}' declares external libraries/custom compile or link flags. Add an explicit SDK packaging/ABI rule before exporting this module.");
-            }
-
+            RequirePackageable(module);
             var includes = new List<string>();
             foreach (var directory in module.PublicIncludeDirectories)
             {
@@ -182,6 +199,231 @@ public static class InstalledSdk
         // 템플릿 디렉터리(Template.json이 있는 곳)의 빌드·IDE 산출물(out/·Saved/·점 디렉터리·최상위 *.slnx)은 싣지 않는다(11.6절).
         CopyTree(Path.Combine(root, "Templates"), Path.Combine(stage, "Templates"), TemplateOutput);
         return [.. packaged];
+    }
+
+    /// <summary>Editor 변형의 구성 디렉터리 이름이다(<c>Configurations/&lt;구성&gt;/Editor/</c>·한 벌 헤더 <c>Editor/Headers/</c>).</summary>
+    internal const string EditorDirectory = "Editor";
+
+    // Editor 변형이 빌드 출력에서 그대로 옮기는 디렉터리다(실행 파일 manifest의 ../Plugins/… 경로가 SDK 안에서도 통하게 출력 모양을 지킨다).
+    // lib은 Windows import 라이브러리·서드파티 정적 라이브러리다(macOS 출력에는 없을 수 있다).
+    internal static readonly string[] EditorOutputDirectories = ["bin", "lib", "Plugins"];
+
+    // SDK 뿌리 Engine/ 아래로 싣는 엔진 데이터 디렉터리다(Strata가 실행 파일 위쪽에서 Engine/Config를 찾는다 — FindEngineDirectory).
+    private static readonly string[] EngineDataDirectories = ["Config", "Content", "Shaders"];
+
+    // 실행 중 자료 폴더가 놓여야 하는 엔진 폴더의 저장소 상대 접두다(SDK 루트의 Engine이 엔진 폴더다).
+    private const string EngineDirectoryPrefix = "Engine/";
+
+    // 엔진 플러그인에서 싣는 데이터 디렉터리다(기술자 .rocksplugin은 따로 싣는다).
+    private static readonly string[] PluginDataDirectories = ["Config", "Content", "Shaders"];
+
+    /// <summary>
+    /// Editor 타깃(Modular, Editor 매크로 조합)의 빌드 출력 하나를 Editor 변형 배치로 stage에 만든다(Docs/Design/RocksStrata 30.4절 1). 출력의
+    /// bin·lib·Plugins와 동반 실행 파일(선행 타깃 — ShaderCompileWorker)은 <c>Editor/</c> 아래로, 모듈 공개 헤더는 <c>Editor/Headers/</c>로,
+    /// descriptor·명세는 <c>Editor/Metadata/</c>로, 엔진 데이터와 엔진 플러그인 기술자·데이터는 <c>Engine/</c>로 간다. 구성 디렉터리로 옮기는
+    /// 일은 <see cref="SdkAssembly"/>가 한다. 돌려주는 변형의 경로는 stage 기준이다.
+    /// </summary>
+    internal static SdkEditorVariant StageEditorVariant(string root, string stage, string target, string output,
+        IReadOnlyList<string> companionBinaries, IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<MetadataModule> metadata,
+        NativeBuildResult build, NativePlatform platform, NativeConfiguration configuration)
+    {
+        foreach (string directory in EditorOutputDirectories)
+        {
+            string source = Path.Combine(output, directory);
+            if (Directory.Exists(source))
+            {
+                CopyTree(source, Path.Combine(stage, EditorDirectory, directory));
+            }
+        }
+
+        string binaries = Path.Combine(stage, EditorDirectory, "bin");
+        foreach (string companion in companionBinaries)
+        {
+            string destination = Path.Combine(binaries, Path.GetFileName(companion));
+            if (File.Exists(destination))
+            {
+                throw new InvalidOperationException($"Editor variant: the companion file {Path.GetFileName(companion)} has the same name as a file " +
+                    $"of the {target} build output.");
+            }
+
+            File.Copy(companion, destination);
+        }
+
+        string manifestName = ModuleManifests.FileName(target, platform, configuration);
+        string manifestPath = Path.Combine(output, "bin", manifestName);
+        if (!File.Exists(manifestPath))
+        {
+            throw new InvalidOperationException($"Editor variant: target {target} wrote no module manifest {manifestName}; the Editor variant " +
+                "needs a Modular target.");
+        }
+
+        (string buildId, string engineVersion, string fingerprint, int maxOrder, string executable) = ReadEditorManifest(manifestPath, output, target);
+        var packaged = new List<SdkModule>();
+        foreach (var module in modules.Where(module => module.Kind == NativeModuleKind.StaticLibrary))
+        {
+            RequirePackageable(module);
+            var includes = new List<string>();
+            foreach (var directory in module.PublicIncludeDirectories)
+            {
+                var relative = $"{EditorDirectory}/Headers/{module.Name}/{includes.Count}";
+                CopyTree(directory, Path.Combine(stage, relative), entry => File.Exists(entry) && SourceExtensions.Contains(Path.GetExtension(entry)));
+                includes.Add(relative);
+            }
+
+            // 모듈 출력(Windows import 라이브러리·서드파티 정적 라이브러리, macOS 공유 라이브러리)은 위에서 옮긴 출력 디렉터리 안이어야 한다.
+            var libraries = new List<string>();
+            if (build.ModuleOutputs.TryGetValue(module.Name, out var library))
+            {
+                string relative = Path.GetRelativePath(output, library).Replace('\\', '/');
+                if (!EditorOutputDirectories.Any(directory => relative.StartsWith(directory + "/", StringComparison.Ordinal)))
+                {
+                    throw new InvalidOperationException($"Editor variant: module {module.Name} output {library} is outside the bin, lib and Plugins " +
+                        "folders of the build output.");
+                }
+
+                libraries.Add($"{EditorDirectory}/{relative}");
+            }
+            else if (module.Sources.Count != 0 || module.ReflectionSources.Count != 0)
+            {
+                throw new InvalidOperationException($"Module {module.Name} was not built for the Editor variant target {target}.");
+            }
+
+            string? descriptor = null;
+            string? identityManifest = null;
+            if (metadata.FirstOrDefault(item => item.Name == module.Name) is MetadataModule reflected)
+            {
+                if (!File.Exists(reflected.Descriptor))
+                {
+                    throw new InvalidOperationException($"Module {module.Name} has no generated metadata descriptor: {reflected.Descriptor}");
+                }
+
+                descriptor = $"{EditorDirectory}/Metadata/{module.Name}/{module.Name}.rocksmeta.json";
+                identityManifest = $"{EditorDirectory}/Metadata/{module.Name}/{module.Name}.rocksids.json";
+                Directory.CreateDirectory(Path.Combine(stage, EditorDirectory, "Metadata", module.Name));
+                File.Copy(reflected.Descriptor, Path.Combine(stage, descriptor));
+                File.Copy(reflected.Manifest, Path.Combine(stage, identityManifest));
+            }
+
+            packaged.Add(new(module.Name, includes.ToArray(), [.. module.PublicDefines, .. module.ConsumerDefines],
+                module.PublicDependencies.ToArray(), module.PrivateDependencies.ToArray(), libraries.ToArray(),
+                module.SystemLibraries.ToArray(),
+                module.Frameworks.ToArray(), descriptor, identityManifest, module.ProvidesBuildInfo, module.ProvidesModuleTable,
+                module.ThirdParty, module.SharedPchHeader, module.DynamicModules.ToArray(), module.LoadingPhase.ToString(),
+                module.ProvidesLaunch, module.HasGlobalState, module.Type.ToString()));
+        }
+
+        StageEngineData(root, stage);
+        string[] runtimeLibraries = StageRuntimeDependencies(root, stage, modules);
+        // Editor 모듈(서드파티 포함)과 폴더째 나른 자료 라이브러리의 라이선스 원문이다. Game 변형과 같은 원문은 같은 경로·내용이라 합칠 때
+        // 한 벌이 된다(SdkAssembly.Merge).
+        ThirdPartyManifest.CopySdkLicenses(root, stage, packaged.Select(module => module.Name).ToArray(), runtimeLibraries);
+        return new SdkEditorVariant(target, $"{EditorDirectory}/{executable}", $"{EditorDirectory}/bin/{manifestName}", buildId, engineVersion,
+            fingerprint, maxOrder, [.. packaged]);
+    }
+
+    // 실행 파일 manifest의 머리 값과 실행 파일·플러그인 manifest 행 order의 최대값, 호스트 행의 실행 파일(출력 기준 상대 경로)을 읽는다.
+    private static (string BuildId, string EngineVersion, string Fingerprint, int MaxOrder, string Executable) ReadEditorManifest(string manifestPath,
+        string output, string target)
+    {
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(manifestPath));
+        JsonElement manifest = document.RootElement;
+        string Text(JsonElement element, string name) =>
+            element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text
+                ? text
+                : throw new InvalidDataException($"Editor variant: module manifest {manifestPath} has no {name}.");
+
+        int maxOrder = MaxOrder(manifest, manifestPath);
+        string? host = null;
+        foreach (JsonElement row in manifest.GetProperty("modules").EnumerateArray())
+        {
+            if (row.TryGetProperty("host", out JsonElement isHost) && isHost.ValueKind == JsonValueKind.True)
+            {
+                host = Text(row, "file");
+            }
+        }
+
+        string binaries = Path.GetDirectoryName(manifestPath)!;
+        foreach (JsonElement plugin in manifest.GetProperty("plugins").EnumerateArray())
+        {
+            string pluginManifest = Path.GetFullPath(Path.Combine(binaries, Text(plugin, "manifest")));
+            using JsonDocument pluginDocument = JsonDocument.Parse(File.ReadAllText(pluginManifest));
+            maxOrder = Math.Max(maxOrder, MaxOrder(pluginDocument.RootElement, pluginManifest));
+        }
+
+        // 호스트 행의 file은 호스트 모듈 라이브러리다. 실행 파일은 bin의 타깃 이름 실행 파일이다(진입 스텁 — 부트 모듈만 import한다).
+        if (host is null)
+        {
+            throw new InvalidDataException($"Editor variant: module manifest {manifestPath} has no host module row.");
+        }
+
+        string executable = OperatingSystem.IsWindows() ? target + ".exe" : target;
+        if (!File.Exists(Path.Combine(output, "bin", executable)))
+        {
+            throw new InvalidDataException($"Editor variant: the executable {executable} is not next to {manifestPath}.");
+        }
+
+        return (Text(manifest, "buildId"), Text(manifest, "engineVersion"), Text(manifest, "toolchainFingerprint"), maxOrder, "bin/" + executable);
+    }
+
+    private static int MaxOrder(JsonElement manifest, string path)
+    {
+        int max = -1;
+        foreach (JsonElement row in manifest.GetProperty("modules").EnumerateArray())
+        {
+            max = Math.Max(max, row.TryGetProperty("order", out JsonElement order) && order.TryGetInt32(out int value) ? value
+                : throw new InvalidDataException($"Editor variant: a row of module manifest {path} has no order."));
+        }
+
+        return max;
+    }
+
+    // 엔진 데이터(Engine/Config·Content·Shaders)와 엔진 플러그인의 기술자·데이터를 stage의 Engine/ 아래로 싣는다(한 벌 — 구성 사이 같아야 한다).
+    // 빌드한 모듈이 선언한 실행 중 자료 폴더(NativeModuleInput.RuntimeDependencies)를 SDK의 같은 저장소 상대 경로로 복사하고, 그 가운데
+    // 외부 라이브러리 폴더(ThirdParty.json이 있는 폴더)의 이름을 돌려준다(라이선스 원문 복사). 엔진 코드는 엔진 폴더 기준으로 읽으므로
+    // 폴더는 Engine/ 아래여야 하고 있어야 한다.
+    private static string[] StageRuntimeDependencies(string root, string stage, IReadOnlyList<NativeModuleInput> modules)
+    {
+        var libraries = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (string directory in modules.SelectMany(module => module.RuntimeDependencies).Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal))
+        {
+            string source = Path.Combine(root, directory);
+            if (!directory.StartsWith(EngineDirectoryPrefix, StringComparison.Ordinal) || !Directory.Exists(source))
+            {
+                string owners = string.Join(", ", modules.Where(module => module.RuntimeDependencies.Contains(directory)).Select(module => module.Name));
+                throw new InvalidOperationException($"Editor variant: runtime dependency {directory} of {owners} must be an existing folder under " +
+                    "Engine/ (engine code reads it relative to the engine directory).");
+            }
+
+            CopyTree(source, Path.Combine(stage, directory));
+            if (File.Exists(Path.Combine(source, ThirdPartyManifest.FileName)))
+            {
+                libraries.Add(Path.GetFileName(source));
+            }
+        }
+
+        return [.. libraries];
+    }
+
+    private static void StageEngineData(string root, string stage)
+    {
+        foreach (string directory in EngineDataDirectories)
+        {
+            CopyTree(Path.Combine(root, "Engine", directory), Path.Combine(stage, "Engine", directory));
+        }
+
+        string plugins = Path.Combine(root, "Engine", "Plugins");
+        foreach (string descriptor in Directory.EnumerateFiles(plugins, "*.rocksplugin", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            string folder = Path.GetDirectoryName(descriptor)!;
+            string relative = Path.GetRelativePath(root, folder);
+            Directory.CreateDirectory(Path.Combine(stage, relative));
+            File.Copy(descriptor, Path.Combine(stage, relative, Path.GetFileName(descriptor)));
+            foreach (string data in PluginDataDirectories.Select(name => Path.Combine(folder, name)).Where(Directory.Exists))
+            {
+                CopyTree(data, Path.Combine(stage, relative, Path.GetFileName(data)));
+            }
+        }
     }
 
     // SDK가 싣는 Visual Studio 진입 스크립트다(Build/ 아래 같은 이름).
@@ -416,7 +658,7 @@ public static class InstalledSdk
         // SDK 내용은 빌드마다 한 번만 해시한다. 끝 검사는 그때 기록한 (크기, 수정 시각)과 파일 목록을 다시 본다(Docs/Design/ProjectFiles.ko.md 10.3절).
         var verified = VerifyStamped(sdk, configuration, toolchain);
         var manifest = verified.Manifest;
-        SdkModule[] sdkModules = manifest.Configurations[configuration.ToString()].Modules;
+        SdkConfiguration sdkConfiguration = manifest.Configurations[configuration.ToString()];
         Directory.CreateDirectory(output);
         Directory.CreateDirectory(Path.Combine(output, "Generated"));
         var initialProject = GameInputSnapshot.Capture(project, output, sdk, []);
@@ -445,7 +687,7 @@ public static class InstalledSdk
                 "(Docs/Design/BuildTargets section 3.11).");
         }
 
-        GameLayout layout = GamePlanning.Layout(rules, projectDescriptor, availablePlugins, context, toolchain, configuration, sdk, sdkModules,
+        GameLayout layout = GamePlanning.Layout(rules, projectDescriptor, availablePlugins, context, toolchain, configuration, sdk, sdkConfiguration,
             createDirectories: true);
         string[] targets = layout.Targets;
         var plan = layout.Metadata;
@@ -475,12 +717,12 @@ public static class InstalledSdk
         if (options.TryGetValue(SingleFileCommand.Option, out string? files))
         {
             return await SingleFileCommand.RunAsync(GamePlanning.Request(toolchain, configuration, project, output, plan.Modules, targets, sdk, engineVersion,
-                BuildCommand.Jobs(options), rules.Target.Kind), files, project, cancellationToken, SingleFileCommand.GameTargets(project, sdk, rulesPath, rules.Target.Name,
-                projectDescriptor, availablePlugins, toolchain, configuration, sdkModules, engineVersion));
+                BuildCommand.Jobs(options), rules.Target.Kind, layout.Editor), files, project, cancellationToken, SingleFileCommand.GameTargets(project, sdk, rulesPath, rules.Target.Name,
+                projectDescriptor, availablePlugins, toolchain, configuration, sdkConfiguration, engineVersion));
         }
 
         var result = await new NativeBuildEngine().BuildAsync(GamePlanning.Request(toolchain, configuration, project, output, plan.Modules, targets, sdk,
-            engineVersion, BuildCommand.Jobs(options), rules.Target.Kind) with
+            engineVersion, BuildCommand.Jobs(options), rules.Target.Kind, layout.Editor) with
         {
             Unity = BuildCommand.Switch(options, BuildCommand.UnityOption),
             Pch = BuildCommand.Switch(options, BuildCommand.PchOption),
@@ -646,6 +888,32 @@ public static class InstalledSdk
             }
         }
 
+        VerifyModules(sdk, modules, configurationFiles);
+        // Editor 변형(Docs/Design/RocksStrata 30.4절 1): 실행 파일·실행 파일 manifest·모듈 선언이 그 구성의 검증된 파일이어야 한다.
+        if (selected.Editor is SdkEditorVariant editor)
+        {
+            if (string.IsNullOrEmpty(editor.Target) || string.IsNullOrEmpty(editor.BuildId) || string.IsNullOrEmpty(editor.EngineVersion) ||
+                string.IsNullOrEmpty(editor.ToolchainFingerprint) || editor.MaxOrder < 0 || editor.Modules is null || editor.Modules.Length == 0 ||
+                editor.Executable is null || editor.ModuleManifest is null || !configurationFiles.Contains(editor.Executable) ||
+                !configurationFiles.Contains(editor.ModuleManifest))
+            {
+                throw new InvalidDataException($"SDK {configuration} Editor variant has incomplete or unverified declarations.");
+            }
+
+            if (editor.Modules.Select(module => module.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != editor.Modules.Length)
+            {
+                throw new InvalidDataException($"SDK {configuration} Editor variant contains duplicate module names.");
+            }
+
+            VerifyModules(sdk, editor.Modules, configurationFiles);
+        }
+
+        return new VerifiedSdk(manifest, stamp);
+    }
+
+    // 모듈 선언 하나 묶음을 검사한다(선언 칸, 단계·type 이름, include 디렉터리, 같은 묶음 안의 의존, 라이브러리·메타데이터가 구성의 검증된 파일).
+    private static void VerifyModules(string sdk, SdkModule[] modules, HashSet<string> configurationFiles)
+    {
         foreach (var module in modules)
         {
             if (module.Includes is null || module.Libraries is null || module.PublicDependencies is null ||
@@ -698,8 +966,6 @@ public static class InstalledSdk
                 throw new InvalidDataException($"SDK module '{module.Name}' has incomplete or unverified reflection metadata.");
             }
         }
-
-        return new VerifiedSdk(manifest, stamp);
     }
 
     // manifest를 뺀 SDK 파일의 상대 경로 전체다. 링크(symlink·junction)는 거부한다. OneDrive 자리 표시자·중복 제거 파일처럼 링크가 아닌 reparse

@@ -2330,8 +2330,12 @@ const Vec3d InvokerFarCorner(2500.0, 2500.0, 0.0);
 const Vec3d StraddlingInvoker(100.0, 50.0, 0.0);
 // 경계를 모두 덮는 반경(cm)이다.
 constexpr double CoveringRadius = 3000.0;
-// 경계 높이 범위를 넘게 올리는 거리(cm — 바닥은 여전히 경계 안)다.
+// 경계 높이 범위를 넘게 올리는 거리(cm — 바닥은 여전히 경계 안)와 원점을 옮기는 XY 거리다.
 constexpr double BoundsRaise = 250.0;
+constexpr double BoundsShiftX = 1500.0;
+// float 정밀도 한도(2^22 cm) 밖의 경계 위치다(합 상자 중심 원점에서도 한도 밖 — Build가 입력
+// 오류다).
+constexpr double FarBoundsX = 20000000.0;
 
 NavInvokerSettings InvokerRadii(double generation, double removal,
                                 uint32 agents = NavInvokerAllAgents) noexcept {
@@ -2570,6 +2574,11 @@ TEST(NavInvoker_RegistrationRules) {
         REQUIRE(!second.IsNull());
         CHECK(navigation->RegisterNavigationInvoker(ObjectHandle{}, NavInvokerSettings{}).Error() ==
               ErrorCode::InvalidArgument);
+        auto component =
+            world.With<Actor>(first, [](Actor& owner) noexcept { return owner.RootComponent(); });
+        REQUIRE(component);
+        CHECK(navigation->RegisterNavigationInvoker(component.Value(), NavInvokerSettings{})
+                  .Error() == ErrorCode::InvalidArgument);
         for (const double bad : badRadii) {
             CHECK(navigation->RegisterNavigationInvoker(first, InvokerRadii(bad, InvokerRemoval))
                       .Error() == ErrorCode::InvalidArgument);
@@ -2636,7 +2645,7 @@ TEST(NavInvoker_RegistrationRules) {
     }
 
     (void)logs.Pump();
-    CHECK(rejected.warnings == 1u + 2u * sizeof(badRadii) / sizeof(badRadii[0]));
+    CHECK(rejected.warnings == 2u + 2u * sizeof(badRadii) / sizeof(badRadii[0]));
     CHECK(off.warnings == 1u);
     CHECK(staticSetting.warnings == 1u);
     CHECK(staticRegister.warnings == 1u);
@@ -2886,8 +2895,8 @@ TEST(NavInvoker_DroppedBuildingTileDiscarded) {
 
 TEST(NavInvoker_FullRebuildRecountsActiveTiles) {
     // 활성 모드 전체 빌드는 활성 집합을 비우고 다음 Tick에 바로 다시 센다(4.10절 NV4c 리뷰 M1):
-    // 경계 높이 범위를 넘게 올리면 지연 뒤 전체 다시 짓기이고, 끝까지 돌리면 invoker 주변 tile만
-    // 있다.
+    // 경계를 높이 범위 밖으로 올리며 XY로 옮기면 지연 뒤 전체 다시 짓기이고 원점이 바뀐다. 끝까지
+    // 돌리면 새 원점 기준 invoker 주변 tile만 있다.
     SubsystemFixture fixture{StringView(InvokerLayer)};
     REQUIRE(fixture.registered);
     REQUIRE(fixture.synced);
@@ -2901,9 +2910,17 @@ TEST(NavInvoker_FullRebuildRecountsActiveTiles) {
     const ObjectHandle box = BoundsBoxOf(world, scene.volume);
     REQUIRE(!box.IsNull());
 
-    REQUIRE(MoveVolumeBox(world, box, Vec3d(0.0, 0.0, BoundsRaise)));
+    Result<NavTileBuildContext> before =
+        NavMeshBuilder::CaptureTileContext(navigation->AgentNavMesh(0));
+    REQUIRE(before);
+
+    REQUIRE(MoveVolumeBox(world, box, Vec3d(BoundsShiftX, 0.0, BoundsRaise)));
     REQUIRE(TickTimes(world, BoundsDelayTicks + 2));
     CHECK(navigation->BuildCount() == 2u);
+    Result<NavTileBuildContext> after =
+        NavMeshBuilder::CaptureTileContext(navigation->AgentNavMesh(0));
+    REQUIRE(after);
+    CHECK(after.Value().Origin().x != before.Value().Origin().x);
     REQUIRE(FinishPending(world, *navigation));
     CHECK(ActiveSetIs(*navigation, 0,
                       [](const NavTileBuildContext& context, NavTileCoord coord) noexcept {
@@ -3019,6 +3036,123 @@ TEST(NavInvoker_SeedsPendingTilesWhenInactive) {
     CHECK(farthestBuilt <= nearestPending);
     REQUIRE(FinishPending(world, *navigation));
     CHECK(MatchesFullBuild(world, *navigation));
+}
+
+TEST(NavInvoker_FailedBuildKeepsActiveTiles) {
+    // 전체 빌드가 실패해 이전 navmesh를 두면 활성 집합도 그대로이고 그 좌표를 모두 다시
+    // 짓는다(재리뷰 M1): invoker를 옮겨 집합이 생성 범위보다 크게(생성·지움 반경 사이 tile 포함) 한
+    // 뒤 한도 밖 경계를 더하면 지연 뒤 Build가 입력 오류로 이전 navmesh를 둔다. 집합은 그대로이고
+    // 다시 지은 수는 활성 수다. 그 뒤 invoker를 멀리 옮기면 옛 tile을 모두 지운다(집합을 잃었으면
+    // 남는다).
+    SubsystemFixture fixture{StringView(InvokerLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    const InvokerScene scene =
+        BeginWithInvoker(fixture, InvokerStart, InvokerRadii(InvokerGeneration, InvokerRemoval));
+    REQUIRE(!scene.invoker.IsNull());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(FinishPending(world, *navigation));
+    REQUIRE(MoveInvoker(world, scene.invoker, InvokerMoved));
+    REQUIRE(FinishPending(world, *navigation));
+    REQUIRE(ActiveSetIs(*navigation, 0, &MovedSet));
+    const usize active = navigation->ActiveTileCount(0);
+    REQUIRE(active >
+            CountBoundsTiles(*navigation, 0,
+                             [](const NavTileBuildContext& context, NavTileCoord coord) noexcept {
+                                 return Generates(context, coord, InvokerMoved);
+                             }));
+    const uint64 before = navigation->TileRebuildCount();
+
+    REQUIRE(!SpawnBounds(world, Vec3d(FarBoundsX, 0.0, 0.0), CornerBoundsScale).IsNull());
+    REQUIRE(TickTimes(world, BoundsDelayTicks + 2));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(ActiveSetIs(*navigation, 0, &MovedSet));
+    REQUIRE(FinishPending(world, *navigation));
+    CHECK(navigation->TileRebuildCount() - before == active);
+    CHECK(navigation->AgentNavMesh(0).TileCount() == active);
+
+    REQUIRE(MoveInvoker(world, scene.invoker, InvokerFarCorner));
+    REQUIRE(FinishPending(world, *navigation));
+    CHECK(navigation->ActiveTileCount(0) > 0u);
+    CHECK(navigation->AgentNavMesh(0).TileCount() == navigation->ActiveTileCount(0));
+}
+
+TEST(NavInvoker_ReenteredBuildingTileConverges) {
+    // 간격 0에서 짓는 중 좌표가 빠졌다가 다음 Tick에 다시 들면 거둘 때 활성이라 commit하고 대기의
+    // 것을 다시 지어 수렴한다(재리뷰 L5).
+    TileWorkers workers(1);
+    REQUIRE(workers.started);
+    TestGate gate;
+    TileJobHooksScope hooks(gate);
+    SubsystemFixture fixture(StringView(InvokerLayer), WorldKind::Game, nullptr,
+                             &workers.scheduler);
+    GateOpener opener(gate);
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    const InvokerScene scene =
+        BeginWithInvoker(fixture, InvokerStart, InvokerRadii(InvokerGeneration, InvokerRemoval));
+    REQUIRE(!scene.invoker.IsNull());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(world.Tick(TickSeconds));
+    REQUIRE(navigation->RunningTileJobCount() == 1u);
+    REQUIRE(gate.WaitEntered());
+    NavTileCoord building{};
+    REQUIRE(FindBuildingTile(*navigation, building));
+
+    REQUIRE(MoveInvoker(world, scene.invoker, InvokerFarCorner));
+    REQUIRE(world.Tick(TickSeconds));
+    CHECK(!navigation->IsTileActive(0, building));
+    REQUIRE(MoveInvoker(world, scene.invoker, InvokerStart));
+    REQUIRE(world.Tick(TickSeconds));
+    CHECK(navigation->IsTileActive(0, building));
+    CHECK(navigation->IsTileBuilding(0, building));
+    CHECK(navigation->IsTilePending(0, building));
+    gate.Open();
+    REQUIRE(FinishTileJobs(world, *navigation));
+    CHECK(MatchesActiveBuild(world, *navigation));
+}
+
+TEST(NavDynamic_FailedBuildRequeuesKeptTiles) {
+    // 활성 모드가 아닐 때 전체 빌드가 실패해 이전 navmesh를 두면 그 navmesh 경계의 tile을 모두 다시
+    // 짓는다(5.2절 ND23 — 빌드가 비운 대기·dirty 영역을 지금 형상으로 담는다). 옛 동작이면 다시
+    // 지은 수가 0이다.
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(
+        !fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ))
+             .IsNull());
+    REQUIRE(world.SpawnActor<NavMeshBoundsVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), WideVolumeScale))));
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentNavMesh(0).IsValid());
+    const uint64 serial = navigation->AgentNavMesh(0).BuildSerial();
+    const usize boundsTiles = CountBoundsTiles(
+        *navigation, 0, [](const NavTileBuildContext&, NavTileCoord) noexcept { return true; });
+    REQUIRE(boundsTiles > 0u);
+
+    REQUIRE(!SpawnBounds(world, Vec3d(FarBoundsX, 0.0, 0.0), CornerBoundsScale).IsNull());
+    uint64 before = navigation->TileRebuildCount();
+    for (usize ticks = 0;
+         navigation->BuildCount() < 2u && ticks < static_cast<usize>(BoundsDelayTicks) + 4u;
+         ++ticks) {
+        before = navigation->TileRebuildCount();
+        REQUIRE(world.Tick(TickSeconds));
+    }
+
+    REQUIRE(navigation->BuildCount() == 2u);
+    CHECK(navigation->AgentNavMesh(0).BuildSerial() == serial);
+    REQUIRE(FinishPending(world, *navigation));
+    CHECK(navigation->TileRebuildCount() - before == boundsTiles);
+    CHECK(navigation->AgentNavMesh(0).BuildSerial() == serial);
 }
 
 } // namespace rocks::test::navigation_subsystem_tests_file

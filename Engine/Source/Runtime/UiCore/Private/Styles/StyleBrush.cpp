@@ -80,6 +80,7 @@ Brush StyleBrush::Resolve(const ThemeColors& theme,
     brush.margin = margin;
     brush.tint.a *= opacity;
     brush.outline = {cornerRadii, outlineColor.Resolve(theme, context), outlineWidth, rounding};
+    brush.shadow = shadow.Resolve(theme, context);
     return brush;
 }
 

@@ -98,6 +98,20 @@ public:
     // 이미 더했으면 WrongContext(원인 로그), 그 밖은 ScriptHost::DefineHostEvent와 같다.
     Result<uint32> DefineHostEvent(const ScriptHostEventDesc& desc) noexcept;
 
+    // 리터럴 공급자·host 언어 함수를 더한다(18장 22절 a-D4 — 시스템 bridge가 `Loc`·`Action`·
+    // `CVar` 등을 잇는다, 내장 Tag는 이미 있다). 링크가 표를 보므로 모듈을 더하기 전에 부른다.
+    // 실패: 모듈을 이미 더했으면 WrongContext(원인 로그), 그 밖은 ScriptHost::AddLiteralProvider·
+    // AddLanguageFunction과 같다(같은 이름 AlreadyExists 등).
+    Result<void> RegisterLiteralProvider(const ScriptLiteralProvider& provider) noexcept;
+    Result<void> RegisterLanguageFunction(const ScriptLanguageFunction& function) noexcept;
+
+    // Tag 리터럴·`Tag.Find`·`TagSet.*`의 태그 사전을 둔다(22절 a-D6 — null이면 없음, 사전은 이
+    // runtime보다 오래 산다). 모듈을 더하기 전에는 바꿀 수 있고, 뒤에는 같은 사전만 받는다(링크된
+    // 리터럴 번호가 그 사전의 것이다 — 다르면 WrongContext, 원인 로그). ScriptSession이 World의
+    // 사전으로 부른다(BindWorld·travel).
+    //   runtime.SetTagDictionary(world.Tags());
+    Result<void> SetTagDictionary(const tags::TagDictionary* dictionary) noexcept;
+
     // module(이 runtime보다 오래 산다)을 이 host로 링크하고, 그 모듈의 다른 모듈 참조를 그 모듈과
     // 지금까지 더한 모듈 안에서 풀고(앞선 모듈의 import는 바꾸지 않는다 — 나중 모듈을 import하는
     // 앞선 모듈은 지원하지 않는다), session 모듈 목록에 더한다. 결과는 링크한 모듈이다(runtime 수명

@@ -14,4 +14,12 @@ public sealed class ToolFontSet : EngineModuleRules
     protected override string[] PublicDependencies => ["TextLayout"];
 
     protected override string[] PrivateDependencies => ["HostConfig"];
+
+    // The library folders of the files Private/ToolFontSet.cpp reads through ReadEngineFile (each folder carries its ThirdParty.json and license).
+    protected override string[] RuntimeDependencies =>
+    [
+        "Engine/Source/ThirdParty/IcuData", "Engine/Source/ThirdParty/TestFontRoboto", "Engine/Source/ThirdParty/TestFontDroidSansMono",
+        "Engine/Source/ThirdParty/TestFontNanumGothic", "Engine/Source/ThirdParty/TestFontNotoNaskhArabic",
+        "Engine/Source/ThirdParty/TestFontDroidSansFallback", "Engine/Source/ThirdParty/TestFontGenerated"
+    ];
 }

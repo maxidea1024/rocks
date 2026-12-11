@@ -8,6 +8,7 @@
 #include "OutputLog/OutputLogView.h"
 #include "ProjectSettings/ProjectSettingsView.h"
 #include "RichText/GalleryRichTextSamples.h"
+#include "TextOutlineSelfTest.h"
 #include "WebImages/WebImagesStateSelfTest.h"
 
 #include <UiScreens/ScreenTabListWidget.generated.h>
@@ -194,7 +195,8 @@ enum Failure : int {
     UiMaterialRowsFailed = 293,
     AssetBrushRowsFailed = 294,
     WebImagesStateFailed = 295,
-    DensityFailed = 296
+    DensityFailed = 296,
+    TextOutlineFailed = 297
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -3241,6 +3243,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery, const SharedPtr<
     if (!VerifyWebImagesState(gallery.Context())) {
         Log::Error(LogGallerySelfTest, "Web images state verification failed");
         return WebImagesStateFailed;
+    }
+
+    if (!VerifyTextOutline(gallery.Context())) {
+        Log::Error(LogGallerySelfTest, "Text outline verification failed");
+        return TextOutlineFailed;
     }
 
     // 아래 행 시험이 맨 위 행을 누르므로 표를 다시 올린다.

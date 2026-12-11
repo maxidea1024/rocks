@@ -1,6 +1,7 @@
 #include <ScriptRuntime/ScriptHost.h>
 
 #include "ScriptMath.h"
+#include "ScriptTagValues.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -34,7 +35,9 @@ enum class ElementKind : uint8 {
     Weak,
     StrongRef,
     String,
-    Struct
+    Struct,
+    // 엔진 Tag 원소(`n` — Scalar 1, 없음이 없다 — 18장 22.5절 EI5a2b).
+    Tag
 };
 
 ElementKind ElementKindOf(const ValueType& type) noexcept {
@@ -61,6 +64,16 @@ ElementKind ElementKindOf(const ValueType& type) noexcept {
     case ValueKind::Utf8String:
         return ElementKind::String;
     case ValueKind::Struct:
+        // TagSet 원소는 중첩 컨테이너라 대응이 없다(묶기가 거부한다).
+        switch (script_tags::TagValueOf(type)) {
+        case script_tags::TagValueKind::Tag:
+            return ElementKind::Tag;
+        case script_tags::TagValueKind::TagSet:
+            return ElementKind::None;
+        default:
+            break;
+        }
+
         return script_math::FindMathMirror(type.type) != nullptr ? ElementKind::Math
                                                                  : ElementKind::Struct;
     default:
@@ -72,6 +85,7 @@ ElementKind ElementKindOf(const ValueType& type) noexcept {
 void ElementShape(const ValueType& type, uint8& bank, uint8& slots) noexcept {
     switch (ElementKindOf(type)) {
     case ElementKind::Scalar:
+    case ElementKind::Tag:
         bank = ContainerScalarBank;
         slots = 1;
         return;
@@ -159,6 +173,10 @@ Result<void> ScriptHost::ReadElement(sparks::VmExecution& execution, const PathT
 
         slots[0] = BufferBits(made.Value());
         return Result<void>::Success();
+    }
+
+    if (kind == ElementKind::Tag) {
+        return ReadTagElement(target, path, slots[0]);
     }
 
     if (kind == ElementKind::Math) {
@@ -273,6 +291,10 @@ Result<void> ScriptHost::WriteElement(const PathTarget& target, PropertyPath pat
         }
 
         return WriteStructMembers(target, steps, path.steps.Size(), layout, *BufferOf(slots[0]));
+    }
+
+    if (kind == ElementKind::Tag) {
+        return WriteTagElement(target, path, slots[0]);
     }
 
     if (kind == ElementKind::Math) {
@@ -616,8 +638,10 @@ Result<void> ScriptHost::FillContainer(const PathTarget& box, const Binding& bin
             const PathStep step{binding.member, index, PathSelector::Index};
             const PropertyPath path{Span<const PathStep>(&step, 1)};
             const ElementKind kind = ElementKindOf(binding.element);
-            if (kind == ElementKind::Struct || kind == ElementKind::Math) {
-                // aggregate 원소는 기본 원소를 넣은 뒤 멤버를 쓴다(숨은·ReadOnly 멤버는 기본값).
+            if (kind == ElementKind::Struct || kind == ElementKind::Math ||
+                kind == ElementKind::Tag) {
+                // aggregate 원소는 기본 원소를 넣은 뒤 멤버를 쓴다(숨은·ReadOnly 멤버는 기본값,
+                // Tag는 저장 id 멤버).
                 if (auto inserted = PathInsertElement(*registry_, access_, box, path, nullptr);
                     !inserted) {
                     return inserted;
@@ -661,7 +685,8 @@ Result<void> ScriptHost::FillContainer(const PathTarget& box, const Binding& bin
         const PropertyPath keyed{Span<const PathStep>(&step, 1), Span<const PathKey>(&pathKey, 1)};
         // Set 원소와 aggregate 값(수학 미러)의 Map 항목은 키를 넣는다. 단일 값 Map 항목은 경로
         // 쓰기가 넣기·교체를 함께 한다(PropertyPath.h — Sparks `m[k] = v`).
-        const bool aggregateValue = map && ElementKindOf(binding.element) == ElementKind::Math;
+        const bool aggregateValue = map && (ElementKindOf(binding.element) == ElementKind::Math ||
+                                            ElementKindOf(binding.element) == ElementKind::Tag);
         if (!map || aggregateValue) {
             if (auto inserted = PathInsertKey(*registry_, access_, box, keyed); !inserted) {
                 return Result<void>::Failure(inserted.Error());

@@ -35,7 +35,8 @@ struct PrefabCollectCarried {
     // 이번 수집에서 빼는 추가 중첩 층의 NodeGuid G다(Docs/Design/Prefab 16.18절 — 세션의 층 빼기).
     // 경로 머리가 G인 옛 원형 주소는 원형 부분 끝에 넣지 않고 사용자가 지운 대상으로 본다: 그
     // 주소의 값·key와 그 아래 추가 노드는 Warning 뒤 버리고, payload 참조는 null과
-    // PrefabReferenceToRemovedNode 진단이다.
+    // PrefabReferenceToRemovedNode 진단이다. 옮긴 추가 노드 가운데 G 자신(NestedInstance)도
+    // 버린다(남기면 다음 집합의 층 목록이 spawn 원형과 어긋난다).
     Span<const Guid> removedLayers{};
 };
 
@@ -62,6 +63,10 @@ struct PrefabCollectInput {
     // out.addresses[번호 - 1])를 담는다. 실패하면 빈다. 추가 노드 번호는 spawn added 순번과 다를
     // 수 있다(죽은 추가 노드 건너뜀·추가 Actor 아래 새 객체·addedRoots).
     HashMap<ObjectHandle, uint32>* numbers = nullptr;
+    // 선택 출력: 경로 frame과 다른 앵커 frame을 가진 앵커 root 수다(null 가능 — 수집이 그 root의
+    // relative를 기록하되 다시 spawn하면 자리가 바뀐다고 Warning을 내는 경우, Docs/Design/Prefab/
+    // 16-Pf7bInPlace.ko.md 16.24.2절 C4). 들어올 때 0으로 두고 수집이 성공하면 센 값을 담는다.
+    uint32* frameMismatches = nullptr;
     // spawn에 준 집합이다(null 가능 — 추적 항목 overrides, Docs/Design/Prefab 15.29.15절). 원형이
     // 층 원형(LayeredNested() 비지 않음)이면 있어야 하고 그 NestedInstance 목록이 층 표와 같아야
     // 한다. 수집은 그 NestedInstance 추가 노드를 spawned의 상대 순서로 다른 추가 노드보다 앞에

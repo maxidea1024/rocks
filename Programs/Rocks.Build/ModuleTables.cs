@@ -355,6 +355,49 @@ public static class ModuleTables
         return rows;
     }
 
+    /// <summary>
+    /// Modular 확장 빌드의 manifest 행이다(Docs/Design/RocksStrata 30.4절 4). 대상마다 <see cref="Rows"/>와 같은 순서(의존 우선 후위 순서, 그
+    /// 뒤 동적 모듈 쪽, 대상이 마지막)로 진입점 모듈을 모으되 미리 빌드한 공유 라이브러리 모듈(<see cref="NativeModuleInput.PrebuiltShared"/>
+    /// — 호스트 manifest에 이미 행이 있다)은 뺀다. 행의 의존은 SDK 모듈 이름을 그대로 싣는다(로더가 합친 표에서 찾는다). 어느 대상에서도
+    /// 링크 의존으로 닿지 않는 행은 요청 시 적재다. 호스트 행은 없다.
+    /// </summary>
+    internal static IReadOnlyList<ModuleRow> ExtensionRows(IReadOnlyList<string> targets, IReadOnlyDictionary<string, NativeModuleInput> modules,
+        HashSet<string> entries)
+    {
+        var order = new List<NativeModuleInput>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var linked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string target in targets)
+        {
+            linked.Add(target);
+            linked.UnionWith(LinkClosure.Of(target, modules, withDynamic: false));
+            foreach (string name in LinkClosure.Of(target, modules, withDynamic: true).Append(target))
+            {
+                if (modules.TryGetValue(name, out NativeModuleInput? module) && entries.Contains(module.Name) && !module.PrebuiltShared &&
+                    seen.Add(module.Name))
+                {
+                    order.Add(module);
+                }
+            }
+        }
+
+        var rows = new List<ModuleRow>();
+        foreach (NativeModuleInput module in order)
+        {
+            if (!IsIdentifier(module.Name))
+            {
+                throw new ArgumentException($"Module {module.Name}: a module with a module entry point (ROCKS_IMPLEMENT_MODULE) must have a C " +
+                    "identifier name (letters, digits and '_', not starting with a digit).");
+            }
+
+            List<string> direct = EntryDependencies(module, modules, entries);
+            ValidatePhaseOrder(module, modules, direct);
+            rows.Add(new(module.Name, direct, RowPhase(module), !linked.Contains(module.Name), false));
+        }
+
+        return rows;
+    }
+
     // 직접 의존 가운데 진입점 모듈이다. 면제 모듈(header-only·서드파티·Core 아래)은 그 의존을 따라가 진입점 모듈로 바꾼다.
     private static List<string> EntryDependencies(NativeModuleInput module, IReadOnlyDictionary<string, NativeModuleInput> modules,
         HashSet<string> entries)

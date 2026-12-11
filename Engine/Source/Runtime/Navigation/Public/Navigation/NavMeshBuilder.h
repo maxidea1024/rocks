@@ -6,6 +6,7 @@
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavGeometry.h>
+#include <Navigation/NavLevelData.h>
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <Navigation/NavTileBuildContext.h>
@@ -137,6 +138,64 @@ public:
     // 실패(out은 그대로): UpdateBounds와 같다(같은 bounds면 두 함수의 들어맞음 결과가 같다).
     static Result<void> BoundsChangedTiles(const NavMesh& navMesh, Span<const Box<double>> bounds,
                                            Array<NavTileCoord>& out) noexcept;
+
+    // 레벨 데이터 agent 항목으로 tile 없는 navmesh를 만든다(Docs/Design/Navigation 5.5절 NV5 —
+    // 데이터만 있는 navmesh): 원점은 data의 원점, 빌드 계획은 설정의 Recast 설정과 data의 높이
+    // 범위, 경계는 data 상자다. tile은 LevelTile·CommitTiles로 붙인다.
+    //
+    // 사용 예:
+    //   Result<NavMesh> navMesh = NavMeshBuilder::CreateForLevelData(agentData, agent, generation,
+    //                                                                areas, tilePoolSize);
+    //   Result<NavTileData> tile = NavMeshBuilder::LevelTile(navMesh.Value(), agentData, 0);
+    //
+    // 실패: InvalidArgument(설정 범위 밖, tile 자리 0이거나 Detour 한도 넘음, data tile 폭이 설정과
+    // 다름 — Warning), CapacityExceeded(data 상자·높이가 원점의 float 정밀도·span 한도 밖 — 로그
+    // 없음), OutOfMemory.
+    static Result<NavMesh> CreateForLevelData(const NavLevelAgent& data,
+                                              const NavAgentSettings& agent,
+                                              const NavMeshGenerationSettings& generation,
+                                              const NavAreaTable& areas,
+                                              uint32 tilePoolSize) noexcept;
+
+    // data 원점을 navMesh 원점으로 옮길 수 있는지 본다(5.5절 재배치): tile 폭이 같고, X·Y 차이가
+    // tile 폭의 정수배, Z 차이가 cell 높이의 정수배이고, 각 축 차이가 원점 거리 한도(2^22 cm)의 두
+    // 배 안이다(그 밖이면 옮긴 tile이 어차피 한도를 넘는다). 실패(로그 없음 — 부른 쪽이 레벨을 밝혀
+    // 알린다): NotReady(빈 navmesh), InvalidArgument.
+    static Result<void> CheckLevelOrigin(const NavMesh& navMesh,
+                                         const NavLevelAgent& data) noexcept;
+
+    // data.tiles[index]를 navMesh 원점으로 옮긴 tile 사본으로 만든다(5.5절 — Recast 이동량
+    // (on.x − od.x, od.z − on.z, on.y − od.y), tile 좌표 이동량 X·Y 차이 / tile 폭. header
+    // 경계·정점· detail 정점·off-mesh 끝점을 옮기고 BV tree는 그대로). 결과는 navMesh의 빌드 번호를
+    // 쥐어 CommitTiles로 붙는다. 데이터 높이 범위는 원점 기준이라, 붙이는 쪽은 od.z − on.z를 더해
+    // SetLevelBounds에 넘긴다. 실패(로그 없음): NotReady, InvalidArgument(CheckLevelOrigin 실패,
+    // 옮긴 tile이 원점의 float 정밀도 한도 밖, 범위 밖 index), OutOfMemory.
+    static Result<NavTileData> LevelTile(const NavMesh& navMesh, const NavLevelAgent& data,
+                                         usize index) noexcept;
+
+    // 좌표의 tile을 navMesh에서 떼어 그 byte 사본을 돌려준다(5.5절 쌓기 — 없으면 빈 tile). 떼면
+    // 판이 1 오른다. 결과는 navMesh 빌드 번호를 쥐어 CommitTiles로 되돌릴 수 있다. 실패:
+    // NotReady, OutOfMemory(navMesh는 그대로).
+    static Result<NavTileData> TakeTile(NavMesh& navMesh, NavTileCoord coord) noexcept;
+
+    // 좌표의 tile을 navMesh에서 지운다(5.5절 떼기 — 사본을 뜨지 않아 할당이 없다, 없으면 그대로).
+    // 지우면 판이 1 오른다. 실패: NotReady, InvalidArgument(Detour가 지우지 못함 — Warning).
+    static Result<void> RemoveTile(NavMesh& navMesh, NavTileCoord coord) noexcept;
+
+    // tile 자리를 tilePoolSize로 바꾼다(5.5절 자리 키우기 — 새 Detour navmesh에 tile 사본을 모두
+    // 붙인 뒤 바꿔 끼운다, 실패하면 navMesh는 그대로). 원점·계획·경계·빌드 번호는 그대로이고 poly
+    // ref가 바뀌므로 판이 1 오른다. 실패: NotReady, InvalidArgument(지금 tile 수보다 작음, Detour
+    // 한도 넘음), OutOfMemory.
+    static Result<void> ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSize) noexcept;
+
+    // 데이터만 있는 navmesh의 경계와 높이 범위(원점 기준 cm)를 바꾼다(5.5절 — 붙은 레벨 상자의 합,
+    // 재배치한 데이터의 높이는 od.z − on.z만큼 옮긴 값). 경계는 비어도 된다. 빌드 계획이 바뀌지만
+    // 빌드 번호는 그대로이므로, tile 빌드 문맥(CaptureTileContext)을 쥔 쪽은 다시 잡는다.
+    // 실패(navMesh는 그대로): NotReady, InvalidArgument(빈·비유한 상자, 비유한·뒤집힌 높이 —
+    // Warning), CapacityExceeded(상자가 원점의 float 정밀도 한도 밖, 높이 범위가 span 한도를 넘음 —
+    // 로그 없음), OutOfMemory.
+    static Result<void> SetLevelBounds(NavMesh& navMesh, Span<const Box<double>> bounds,
+                                       float minHeight, float maxHeight) noexcept;
 };
 
 } // namespace rocks

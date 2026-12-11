@@ -323,6 +323,9 @@ struct PassRecord {
     uint32 scope = GraphIndexNone;
     // 자원 할당·장치 view 생성을 마쳤다(병렬 기록은 재생 전에 모두 마친다).
     bool prepared = false;
+    // SetParameters가 선언 없는 그래프 자원을 거부했다고 이미 로그했다(pass마다 한 번 — 메시
+    // pass는 draw 묶음마다 부른다).
+    bool undeclaredParameterLogged = false;
     // 병렬 기록의 기록 목록이다(직렬이면 null, 실행 때 기록 함수 대신 재생한다).
     GraphCommandList* recorded = nullptr;
     // 이 pass가 새 장치 기록을 연다(Raster pass, 또는 앞 Raster pass의 attachment에 접근해 그

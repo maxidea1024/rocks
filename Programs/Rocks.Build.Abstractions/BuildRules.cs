@@ -68,6 +68,16 @@ public abstract class TargetRules
     public virtual IReadOnlyList<Descriptors.PluginReference> Plugins => [];
 
     /// <summary>
+    /// 엔진 플러그인의 enabledByDefault를 따르는가다(Docs/Design/BuildTargets 3.9절 개정 42, UE TargetRules.bAllowEnginePluginsEnabledByDefault).
+    /// false면 <see cref="Plugins"/>에 적은 엔진 플러그인(과 그 의존)만 켠다. 설치 SDK·공개 헤더 검사 타깃처럼 엔진 플러그인을 싣지 않는
+    /// 타깃이 끈다. 사용 예:
+    /// <code>
+    /// public override bool AllowEnginePluginsEnabledByDefault =&gt; false;
+    /// </code>
+    /// </summary>
+    public virtual bool AllowEnginePluginsEnabledByDefault => true;
+
+    /// <summary>
     /// 링크 방식이다(Docs/Design/BuildTargets 3.8절 BD17, UE TargetRules.LinkType). Monolithic은 모든 모듈을 실행 파일 하나에 링크하고,
     /// Modular는 모듈마다 공유 라이브러리를 만든다. Editor 타깃은 Modular가 기본이고(UE와 같다) 나머지 종류는 Monolithic이 기본이다.
     /// Android와 Asan·Coverage·Release 구성은 Modular를 거부한다.

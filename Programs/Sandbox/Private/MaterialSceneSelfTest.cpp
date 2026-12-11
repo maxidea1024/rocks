@@ -154,44 +154,47 @@ constexpr bool IsClearCoatNormalMaterial(uint32 index) noexcept {
     return index == static_cast<uint32>(TestMaterial::ClearCoatBottomNormal) ||
            index == static_cast<uint32>(TestMaterial::ClearCoatNoBottomNormal);
 }
-constexpr const char* MaterialPaths[TestMaterialCount] = {
-    "/Game/Materials/M_UnlitConstant",
-    "/Game/Materials/M_UnlitTexture",
-    "/Game/Materials/M_Masked",
-    "/Game/Materials/M_TwoSided",
-    "/Game/Materials/M_Wpo",
-    "/Game/Materials/M_Pdo",
-    "/Game/Materials/M_SharedSampler",
-    "/Game/Materials/M_SharedSamplerClamp",
-    "/Game/Materials/M_LitConstant",
-    "/Game/Materials/M_Translucent",
-    "/Game/Materials/M_Additive",
-    "/Game/Materials/M_Modulate",
-    "/Game/Materials/M_AlphaComposite",
-    "/Game/Materials/M_Refraction2D",
-    "/Game/Materials/M_RefractionIor",
-    "/Game/Materials/M_LitOccluded",
-    "/Game/Materials/M_DecalBaseColor",
-    "/Game/Materials/M_DecalNormalRoughness",
-    "/Game/Materials/M_DecalEmissive",
-    "/Game/Materials/M_DecalOcclusion",
-    "/Game/Materials/M_MaskedCoverage",
-    "/Game/Materials/M_ClearCoat",
-    "/Game/Materials/M_Subsurface",
-    "/Game/Materials/M_TwoSidedFoliage",
-    "/Game/Materials/M_Cloth",
-    "/Game/Materials/M_ProfileSkinDefault",
-    "/Game/Materials/M_ProfileSkinCustom",
-    "/Game/Materials/M_ProfileNone",
-    "/Game/Materials/M_ProfileBelowThreshold",
-    "/Game/Materials/M_ProfileTranslucent",
-    "/Game/Materials/M_ProfileTransmission",
-    "/Game/Materials/M_ClearCoatBottomNormal",
-    "/Game/Materials/M_ClearCoatNoBottomNormal",
-    "/Game/Materials/M_NoiseLut"};
+
+// 칸 수는 아래 static_assert가 강제한다(병합 때 한 칸이 빠지면 컴파일이 실패한다).
+constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
+                                         "/Game/Materials/M_UnlitTexture",
+                                         "/Game/Materials/M_Masked",
+                                         "/Game/Materials/M_TwoSided",
+                                         "/Game/Materials/M_Wpo",
+                                         "/Game/Materials/M_Pdo",
+                                         "/Game/Materials/M_SharedSampler",
+                                         "/Game/Materials/M_SharedSamplerClamp",
+                                         "/Game/Materials/M_LitConstant",
+                                         "/Game/Materials/M_Translucent",
+                                         "/Game/Materials/M_Additive",
+                                         "/Game/Materials/M_Modulate",
+                                         "/Game/Materials/M_AlphaComposite",
+                                         "/Game/Materials/M_Refraction2D",
+                                         "/Game/Materials/M_RefractionIor",
+                                         "/Game/Materials/M_LitOccluded",
+                                         "/Game/Materials/M_DecalBaseColor",
+                                         "/Game/Materials/M_DecalNormalRoughness",
+                                         "/Game/Materials/M_DecalEmissive",
+                                         "/Game/Materials/M_DecalOcclusion",
+                                         "/Game/Materials/M_MaskedCoverage",
+                                         "/Game/Materials/M_ClearCoat",
+                                         "/Game/Materials/M_Subsurface",
+                                         "/Game/Materials/M_TwoSidedFoliage",
+                                         "/Game/Materials/M_Cloth",
+                                         "/Game/Materials/M_ProfileSkinDefault",
+                                         "/Game/Materials/M_ProfileSkinCustom",
+                                         "/Game/Materials/M_ProfileNone",
+                                         "/Game/Materials/M_ProfileBelowThreshold",
+                                         "/Game/Materials/M_ProfileTranslucent",
+                                         "/Game/Materials/M_ProfileTransmission",
+                                         "/Game/Materials/M_ClearCoatBottomNormal",
+                                         "/Game/Materials/M_ClearCoatNoBottomNormal",
+                                         "/Game/Materials/M_NoiseLut"};
+static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
+              "MaterialPaths has one path per test material");
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
-constexpr float ConstantEmissive[TestMaterialCount][3] = {
+constexpr float ConstantEmissive[][3] = {
     {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f}, {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
     {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
@@ -201,6 +204,8 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
+              "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -3473,8 +3478,8 @@ void ReferenceNoiseUv(const render::RenderView& view, Array<double>& out) noexce
                 IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
                               inverse.TransformVector(direction), false, frontSign, t, u, v);
             const usize pixel = static_cast<usize>(y) * width + x;
-            out[pixel * 2] = hit ? u : NoiseSceneMissUv;
-            out[pixel * 2 + 1] = hit ? v : NoiseSceneMissUv;
+            out[pixel * NoiseSceneUvComponents] = hit ? u : NoiseSceneMissUv;
+            out[pixel * NoiseSceneUvComponents + 1] = hit ? v : NoiseSceneMissUv;
         }
     }
 }
@@ -3489,7 +3494,7 @@ void RunNoiseScene(graphics::Device& device, Allocator& allocator,
                    Array<render::RenderHandle>& removals, NoiseSceneReadback& out) noexcept {
     out.size = IntVec2(SceneSize, SceneSize);
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
-    if (!out.uv.TryResize(pixels * 2)) {
+    if (!out.uv.TryResize(pixels * NoiseSceneUvComponents)) {
         Check(false, "the noise LUT scene allocates its reference UVs");
         return;
     }
@@ -3533,16 +3538,20 @@ void RunNoiseScene(graphics::Device& device, Allocator& allocator,
                                                   render::BuiltinTexture::PerlinGradient3D};
         const Span<const uint8> tables[] = {render::PerlinGradient2DTexels(),
                                             render::PerlinGradient3DTexels()};
+        static_assert(sizeof(sources) / sizeof(sources[0]) == sizeof(tables) / sizeof(tables[0]),
+                      "one table per builtin noise texture");
         bool same = content.builtins != nullptr;
-        for (usize index = 0; same && index < 2; ++index) {
+        for (usize index = 0; same && index < sizeof(sources) / sizeof(sources[0]); ++index) {
             Array<uint8> bytes(allocator);
-            same = bytes.TryResize(tables[index].Size()) &&
-                   device.ReadTexture(content.builtins->Texture(sources[index]), 0, 0, bytes.View())
-                       .IsOk() &&
-                   memcmp(bytes.Data(), tables[index].Data(), tables[index].Size()) == 0;
+            const bool read =
+                bytes.TryResize(tables[index].Size()) &&
+                device.ReadTexture(content.builtins->Texture(sources[index]), 0, 0, bytes.View())
+                    .IsOk();
+            same = read && memcmp(bytes.Data(), tables[index].Data(), tables[index].Size()) == 0;
             if (!same) {
-                printf("    noise LUT scene: builtin noise texture %u differs from its table\n",
-                       static_cast<unsigned>(index));
+                printf("    noise LUT scene: builtin noise texture %u %s\n",
+                       static_cast<unsigned>(index),
+                       read ? "differs from its table" : "could not be read back");
             }
         }
 
@@ -3786,9 +3795,12 @@ constexpr uint64 ShadingModelStepsFrame = FirstFrame + 16;
 // 장면 I만: cascade 전환 투과 프레임(32.7.8절 RS9b2c3b1 — directional 단 둘)이다.
 constexpr uint64 ShadingModelCascadeSetupFrame = FirstFrame + 17;
 constexpr uint64 ShadingModelCascadeFrame = FirstFrame + 18;
+// 장면 I만: point 면 경계 투과 프레임(32.7.9절 RS9b2c3b2)이다.
+constexpr uint64 ShadingModelPointEdgeSetupFrame = FirstFrame + 19;
+constexpr uint64 ShadingModelPointEdgeFrame = FirstFrame + 20;
 // 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
 // 재합성 자리, 픽셀은 대조하지 않는다).
-constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 19;
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 21;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
@@ -4240,7 +4252,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderLightUpdate>(&transmissionLightOff, 1);
         } else if (frame == ShadingModelSpotSetupFrame || frame == ShadingModelPointSetupFrame ||
                    frame == ShadingModelPointAxisSetupFrame ||
-                   frame == ShadingModelStepsSetupFrame || frame == ShadingModelCascadeSetupFrame) {
+                   frame == ShadingModelStepsSetupFrame || frame == ShadingModelCascadeSetupFrame ||
+                   frame == ShadingModelPointEdgeSetupFrame) {
             // 앞 경우의 광원을 빼고 이 경우의 광원을 더하고 판을 그 배치로 옮긴다(32.7절). 두께
             // 계단 경우는 판 B도 더한다(32.7.7절).
             const uint32 next =
@@ -4248,7 +4261,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 : frame == ShadingModelPointSetupFrame     ? TransmissionCasePoint
                 : frame == ShadingModelPointAxisSetupFrame ? TransmissionCasePointAxis
                 : frame == ShadingModelStepsSetupFrame     ? TransmissionCaseSteps
-                                                           : TransmissionCaseCascadeBlend;
+                : frame == ShadingModelCascadeSetupFrame   ? TransmissionCaseCascadeBlend
+                                                           : TransmissionCasePointEdge;
             // 판 B는 두께 계단 경우에만 있다(그 설정 프레임에 더하고 다음 경우 설정 프레임에 뺀다).
             if (next == TransmissionCaseSteps) {
                 packet.changes.adds = Span<const render::RenderInstanceAdd>(&plateBAdd, 1);
@@ -4288,6 +4302,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             : frame == ShadingModelPointAxisFrame  ? TransmissionCasePointAxis
             : frame == ShadingModelStepsFrame      ? TransmissionCaseSteps
             : frame == ShadingModelCascadeFrame    ? TransmissionCaseCascadeBlend
+            : frame == ShadingModelPointEdgeFrame  ? TransmissionCasePointEdge
                                                    : TransmissionCaseCount;
         const bool transmissionFrame =
             transmissionCase != TransmissionCaseCount || frame == ShadingModelTransmissionOffFrame;
@@ -8036,6 +8051,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (meshes && testContent) {
                 CheckShadingModelReferenceGolden(&Check);
                 CheckSubsurfaceShrunkPositionGolden(&Check);
+                CheckPointCrossFaceGolden(&Check);
                 ShadingModelSceneReadback shadingRun(allocator);
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),

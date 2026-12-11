@@ -26,8 +26,24 @@
 #include <UiCore/Styles/MarkdownStyle.h>
 #include <UiCore/Styles/ToolTipStyle.h>
 #include <UiCore/Styles/WindowStyle.h>
+#include <UiCore/Styles/BoxShadow.h>
 
 namespace rocks::ui {
+
+// 그림자 높이 단계다(Docs/Design/UiToolkit 45.3절 7항 — 지정 검정에 알파만 다르다). 에디터 부품의
+// 기본 겉모습은 평평하게 둔다(UE 5.8 에디터와 같다). 쓰는 곳은 게임 UI 스타일과 갤러리 견본이다.
+inline constexpr BoxShadow ShadowElevationLow{
+    .offset = {0, 1},
+    .blur = 3,
+    .color = {ColorSource::Specified, ThemeSlot::White, LinearColor{0, 0, 0, 0.30f}}};
+inline constexpr BoxShadow ShadowElevationMedium{
+    .offset = {0, 4},
+    .blur = 12,
+    .color = {ColorSource::Specified, ThemeSlot::White, LinearColor{0, 0, 0, 0.35f}}};
+inline constexpr BoxShadow ShadowElevationHigh{
+    .offset = {0, 8},
+    .blur = 24,
+    .color = {ColorSource::Specified, ThemeSlot::White, LinearColor{0, 0, 0, 0.40f}}};
 
 // 부품이 활성 앱 스타일에서 찾는 등록 이름이다(UE 키 — 등록은 AddCoreStyles).
 inline constexpr StringView ToolTipStyleName = "ToolTip";

@@ -376,7 +376,7 @@ void PushPrefabEditIssue(Array<PrefabOverrideIssue>& issues, AssetDiagnosticCode
     if (!issues.TryPushBack(issue)) {
         // 진단 칸을 늘리지 못하면 로그로 남긴다(편집 결과는 그대로다).
         Log::Warning(LogPrefabRespawn,
-                     "Prefab nested edit could not record a diagnostic for node {Node}", node);
+                     "Prefab instance respawn could not record a diagnostic for node {Node}", node);
     }
 }
 
@@ -439,6 +439,7 @@ Result<void> PreparePrefabRespawn(PrefabLevelPlacements& placements, PrefabInsta
 
     PrefabPlacementCaptureInput captured = capture;
     captured.numbers = &out.numbers;
+    captured.frameMismatches = &out.frameMismatches;
     if (auto made = CapturePrefabPlacement(prefabs, instance, captured, out.current.placement,
                                            &out.captureIssues, failure);
         !made) {
@@ -457,6 +458,41 @@ Result<void> WalkPrefabRespawnRows(World& world, PrefabWorld& prefabs, ObjectHan
         (void)PrefabEditFail(failure, error, asset);
         return Result<void>::Failure(error);
     };
+
+    // 여러 인스턴스 훑기의 전제다(부르는 쪽 계약 — 전파는 나누는 대상을 미리 뺀다): 모두 level
+    // 안이고, 주소 번호가 있는 handle을 두 인스턴스가 나누지 않는다(같은 Actor를 두 fill이 준 경우
+    // — 처음 slot이 이기면 두 S가 그 Actor를 각자 추가 노드로 기록한다).
+    HashSet<ObjectHandle> numbered(prefabs.GetAllocator());
+    for (usize index = 0; index < instances.Size(); ++index) {
+        const PrefabRespawnPrepared& prepared = *instances[index];
+        if (prepared.record == nullptr || prepared.record->level != level) {
+            Log::Error(LogPrefabRespawn,
+                       "Prefab {Prefab} respawn walk got an instance outside the walked level",
+                       asset.value);
+            return fail(ErrorCode::InvalidArgument);
+        }
+
+        bool shared = false;
+        ErrorCode error = ErrorCode::None;
+        prepared.numbers.ForEach([&](const ObjectHandle& handle, const uint32&) noexcept {
+            if (numbered.Contains(handle)) {
+                shared = true;
+            } else if (auto added = numbered.Add(handle); !added) {
+                error = added.Error();
+            }
+        });
+        if (error != ErrorCode::None) {
+            return fail(error);
+        }
+
+        if (shared) {
+            Log::Error(LogPrefabRespawn,
+                       "Prefab {Prefab} instance {Instance} shares an object with another instance "
+                       "respawned in the same walk; the same actor was given to two instances",
+                       asset.value, prepared.record->instanceGuid);
+            return fail(ErrorCode::InvalidArgument);
+        }
+    }
 
     Allocator& allocator = prefabs.GetAllocator();
     Array<ObjectHandle> body(allocator);
@@ -515,6 +551,12 @@ RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& 
     World& world = *prepared.world;
     PrefabWorld& prefabs = *prepared.prefabs;
     Allocator& allocator = prefabs.GetAllocator();
+    // 같은 Level의 앞 인스턴스 다시 spawn이 장부를 옮겼을 수 있다(16.20절).
+    prepared.record = prefabs.FindInstance(prepared.id);
+    if (prepared.record == nullptr) {
+        return PrefabEditFail(failure, ErrorCode::StaleHandle, asset);
+    }
+
     const PrefabInstanceRecord& record = *prepared.record;
     const PrefabInstanceId old = prepared.id;
     const ObjectHandle level = record.level;
@@ -610,7 +652,7 @@ RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& 
 
     auto lose = [&](ErrorCode error) noexcept {
         Log::Error(LogPrefabRespawn,
-                   "Prefab {Prefab} edit instance {Instance} was lost while respawning: {Error}",
+                   "Prefab {Prefab} instance {Instance} was lost while respawning: {Error}",
                    asset.value, instanceGuid, ErrorCodeName(error));
         update(PrefabInstanceId{});
         return PrefabEditFail(failure, error, asset);
@@ -622,7 +664,7 @@ RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& 
 
     if (destroyError != ErrorCode::None) {
         Log::Error(LogPrefabRespawn,
-                   "Prefab {Prefab} edit instance {Instance} could not destroy all of its actors; "
+                   "Prefab {Prefab} instance {Instance} could not destroy all of its actors; "
                    "some of them may remain in the world",
                    asset.value, instanceGuid);
         return lose(destroyError);
@@ -651,7 +693,7 @@ RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& 
                                    level, prepared.variant, &spawnIssues, &restoreFailure);
         if (!restored) {
             Log::Error(LogPrefabRespawn,
-                       "Prefab {Prefab} edit instance {Instance} could not be restored after a "
+                       "Prefab {Prefab} instance {Instance} could not be restored after a "
                        "failed respawn: {Error}",
                        asset.value, instanceGuid, ErrorCodeName(restored.Error()));
             return lose(spawnError);

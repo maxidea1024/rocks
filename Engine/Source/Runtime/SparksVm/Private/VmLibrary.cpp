@@ -371,10 +371,10 @@ VmLibraryFunction VmLibrary::Find(StringView name, StringView descriptor) noexce
 }
 
 bool VmLanguageMutates(StringView name) noexcept {
-    constexpr StringView Names[] = {"Array.Add",   "Array.Insert",  "Array.RemoveAt",
-                                    "Array.Clear", "Array.Reverse", "Array.Remove",
-                                    "Array.Sort",  "Map.Remove",    "Map.Clear",
-                                    "Set.Add",     "Set.Remove",    "Set.Clear"};
+    constexpr StringView Names[] = {
+        "Array.Add",    "Array.Insert", "Array.RemoveAt", "Array.Clear",  "Array.Reverse",
+        "Array.Remove", "Array.Sort",   "Map.Remove",     "Map.Clear",    "Set.Add",
+        "Set.Remove",   "Set.Clear",    "TagSet.Add",     "TagSet.Remove"};
     for (const StringView entry : Names) {
         if (entry == name) {
             return true;
@@ -385,7 +385,8 @@ bool VmLanguageMutates(StringView name) noexcept {
 }
 
 bool VmLibrary::Deferred(StringView name) noexcept {
-    // 대기(LC6)와 host가 필요한 부록 B 항목(SparksVm 1절 LC5c 표).
+    // host가 필요한 부록 B 항목(SparksVm 1절 LC5c 표 — 링크가 host에 묶는다, ScriptRuntime 22절
+    // a-D3).
     // 정확한 이름이다(접두어로 받으면 오타 이름이 로드를 통과한다 — LC5d1 리뷰). 타입 인자
     // (`CVars.Find<int>`)는 떼고 본다.
     constexpr StringView Names[] = {
@@ -521,9 +522,10 @@ const char* VmLogLevelName(VmLogLevel level) noexcept {
 
 VmFaultKind VmExecution::CallLanguage(uint32 ref, const Banks& window, uint64 budget,
                                       ErrorCode& error) noexcept {
-    // 묶음은 링크가 만들었다(SparksVm 6.1절 — 언어 함수 참조마다 하나). 묶음이 없는 참조는
-    // 대기·host 언어 함수다(LC6 — V5).
-    if (link_->languageIndex_[ref] == NoBytecodeIndex) {
+    // 묶음은 링크가 만들었다(SparksVm 6.1절 — 언어 함수 참조마다 하나). 묶음이 없는 참조는 host가
+    // 없어 묶지 않은 host 언어 함수다(V5). host가 묶은 것은 dispatch가 CallHost로 보낸다.
+    if (link_->languageIndex_[ref] == NoBytecodeIndex ||
+        link_->languageIndex_[ref] == VmLinkedModule::HostLanguageIndex) {
         return VmFaultKind::ContractViolation;
     }
 

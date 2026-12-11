@@ -26,9 +26,11 @@ enum class VmFaultKind : uint8;
 // host 묶기 요청 하나다(참조 표 항목 하나 — 6.1절).
 struct VmBindRequest {
     BytecodeRefKind kind = BytecodeRefKind::NativeFunction;
-    uint32 ref = 0;            // 참조 번호(진단용)
-    StringView name;           // 표시 이름(`AudioSystem.StartLoop`·`World`·`Tag`)
-    StringView descriptor;     // NativeFunction·Field의 피연산자 서술자(6a절 문법, 없으면 빈 글자)
+    uint32 ref = 0;  // 참조 번호(진단용)
+    StringView name; // 표시 이름(`AudioSystem.StartLoop`·`World`·`Tag`)
+    // NativeFunction·Field·LanguageFunction(host 언어 함수 — ScriptRuntime 22절 a-D3)의 피연산자
+    // 서술자(6a절 문법, 없으면 빈 글자)
+    StringView descriptor;
     StringView literal;        // Literal의 글자(`"Game.Door"`의 내용)
     StringView namedArguments; // Literal의 이름 지정 인자 표(`이름=bank글자;…`, 없으면 빈 글자)
     StringView typeArgument;   // 타입 인자를 단 호출의 첫 타입 인자 이름(`Find<Hp>` → `Hp`)
@@ -213,7 +215,9 @@ public:
     virtual VmFaultKind GetField(VmHostCall& call, uint64 object) noexcept = 0;
     // 살아 있는 object의 필드를 창의 값으로 바꾼다(Buf를 보관하면 Retain).
     virtual VmFaultKind SetField(VmHostCall& call, uint64 object) noexcept = 0;
-    // native 함수를 부른다.
+    // native 함수(CALLN)와 host 언어 함수(LanguageFunction 묶음의 CALLL — `Tag.Find`·`TagSet.Has`
+    // 등, ScriptRuntime 22절 a-D3)를 부른다. 창은 CALLN과 같고, 값을 바꾸는 언어 메서드는 바뀐
+    // 수신자를 그 bank 창 0번에 둔다(6a절).
     virtual VmFaultKind CallNative(VmHostCall& call) noexcept = 0;
     // 리터럴 값을 결과 bank 창 0번에 만든다(이름 지정 인자는 창에 있다) 부작용 없는 결정적
     // 생성이어야 한다(Registry·session 상태를 바꾸지 않고 같은 입력에 같은 값 — 초기값 캡처가 이
@@ -355,8 +359,12 @@ private:
     const BytecodeModule* module_ = nullptr;
     VmHost* host_ = nullptr;
     Array<VmHostBinding> hosts_;
-    // 언어 함수 묶음(참조 번호 → languages_의 묶음 번호, 언어 함수가 아니면 NoBytecodeIndex). 묶음
-    // 모양은 VM 안의 것이라 단어 배열로 둔다.
+    // host가 묶은 언어 함수의 languageIndex_ 표지다(묶음은 hosts_ — ScriptRuntime 22절 a-D3).
+    static constexpr uint32 HostLanguageIndex = NoBytecodeIndex - 1;
+
+    // 언어 함수 묶음(참조 번호 → languages_의 묶음 번호, 언어 함수가 아니거나 묶지 않은 host 언어
+    // 함수면 NoBytecodeIndex, host가 묶었으면 HostLanguageIndex). 묶음 모양은 VM 안의 것이라 단어
+    // 배열로 둔다.
     Array<uint32> languageIndex_;
     Array<uint64> languages_;
     Array<Import> imports_;

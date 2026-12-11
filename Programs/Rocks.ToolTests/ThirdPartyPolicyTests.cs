@@ -358,6 +358,13 @@ internal static class ThirdPartyPolicyTests
             NoFailures(PolicyChecks.ThirdParty(fixture.Root));
             Verify.Equal(0, ThirdPartyManifest.CopySdkLicenses(fixture.Root, fixture.FilePath("sdk-test-data"), ["Core"]).Count,
                 "test-only data license was copied");
+            // 실행 중 자료로 폴더째 나르는 data 라이브러리(모듈 RuntimeDependencies)는 embeddedIn이 없어도 복사한다(이름은 대소문자 구분).
+            copied = ThirdPartyManifest.CopySdkLicenses(fixture.Root, fixture.FilePath("sdk-runtime-data"), [], ["FakeData"]);
+            Verify.That(copied.SequenceEqual(["Licenses/FakeData/license.txt"]), "runtime data license: " + string.Join(", ", copied));
+            Verify.Equal(0, ThirdPartyManifest.CopySdkLicenses(fixture.Root, fixture.FilePath("sdk-runtime-case"), [], ["fakedata"]).Count,
+                "runtime data library names are case-sensitive");
+            Verify.Equal(0, ThirdPartyManifest.CopySdkLicenses(fixture.Root, fixture.FilePath("sdk-runtime-code"), [], ["Fake"]).Count,
+                "a code library is shipped by its module, not by a runtime data name");
         });
         suite.Add("Policy.LanguageArgumentControls", () =>
         {

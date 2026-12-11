@@ -28,6 +28,9 @@ struct PrefabPlacementCaptureInput {
     // 선택 출력: 주소 번호 대응이다(null 가능 — PrefabCollectInput::numbers와 같다, 들어올 때
     // 비우고 실패하면 빈다).
     HashMap<ObjectHandle, uint32>* numbers = nullptr;
+    // 선택 출력: 앵커 frame 불일치 root 수다(null 가능 — PrefabCollectInput::frameMismatches와
+    // 같다).
+    uint32* frameMismatches = nullptr;
 };
 
 // 추적 인스턴스 instance를 배치 기록 out으로 만든다(sync의 한 인스턴스 몫, 편집 undo의 삭제 전
@@ -50,7 +53,10 @@ CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId instance,
                        AssetDiagnostic* failure = nullptr) noexcept;
 
 // 편집 세션 입력 콜백이다. sync가 인스턴스마다 부른다(input은 guids가 기본 대응표인 채로 들어온다).
-// 오류를 돌려주면 그 오류로 sync(저장)가 실패한다.
+// 오류를 돌려주면 그 오류로 sync(저장)가 실패한다. 준 addedRoots Span은 그 인스턴스를 Capture할
+// 때까지만 산다고 본다(전파 RebasePrefabWorldInstances는 fill 직후 복사한다). addedRoots는
+// 인스턴스마다 겹치지 않아야 한다(같은 Actor를 두 인스턴스에 주면 전파가 그 둘을 InvalidArgument로
+// 거부한다).
 struct PrefabPlacementInputs {
     Result<void> (*fill)(PrefabInstanceId instance, const PrefabInstanceRecord& record,
                          PrefabPlacementCaptureInput& input, void* user) noexcept = nullptr;

@@ -139,6 +139,11 @@ public:
         return numbers_;
     }
 
+    // 경로 frame과 다른 앵커 frame을 가진 앵커 root 수다(Run 뒤 — 수집 입력 frameMismatches로).
+    usize FrameMismatches() const noexcept {
+        return frameMismatches_;
+    }
+
 private:
     Result<void> CheckNodes(AssetDiagnosticCode& code) noexcept;
     Result<void> CollectRemoved(AssetDiagnosticCode& code) noexcept;
@@ -2160,6 +2165,10 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
         input.numbers->Clear();
     }
 
+    if (input.frameMismatches != nullptr) {
+        *input.frameMismatches = 0;
+    }
+
     auto fail = [&](ErrorCode error, AssetDiagnosticCode code) noexcept {
         ClearSet(out);
         if (input.numbers != nullptr) {
@@ -2230,6 +2239,10 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
 
         if (input.numbers != nullptr) {
             *input.numbers = Move(collector.Numbers());
+        }
+
+        if (input.frameMismatches != nullptr) {
+            *input.frameMismatches = static_cast<uint32>(collector.FrameMismatches());
         }
     }
 

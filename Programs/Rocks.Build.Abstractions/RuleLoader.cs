@@ -173,6 +173,8 @@ public static class RuleLoader
 
         public override IReadOnlyList<Descriptors.PluginReference> Plugins => inner.Plugins;
 
+        public override bool AllowEnginePluginsEnabledByDefault => inner.AllowEnginePluginsEnabledByDefault;
+
         public override NativeLinkType LinkType => inner.LinkType;
 
         public override LogLevel? LogCompiledMinimum => inner.LogCompiledMinimum;

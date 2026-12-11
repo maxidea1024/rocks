@@ -288,4 +288,20 @@ ROCKS_PREFAB_API Result<void> CopyPrefabArchetypeInput(const Package& package,
                                                        PrefabArchetypeInput& out,
                                                        AssetDiagnostic* failure = nullptr) noexcept;
 
+// a와 b가 같은 노드 모양인지다(Docs/Design/Prefab/16-Pf7bInPlace.ko.md 16.24.2절 C1·C2 — 제자리
+// 갱신 판정과 추적 항목 원형 바꾸기가 쓴다): 노드 수, 노드마다 NodeInfo(NodeGuid·종류·
+// SubobjectGuid)·본문 NodeTable(타입·Outer·종류·SubobjectGuid)·경로 번호, 본문 타입
+// 표(TypeId·스키마 버전), 경로 표(경로·transform)가 모두 같으면 참이다. 같으면 한 원형 노드 순서의
+// handle 표가 다른 원형에도 그대로 맞는다. 값(노드 Record 내용)은 보지 않는다. 어느 스레드에서나
+// 부른다. allocator는 NodeTable 읽기 임시 메모리다.
+//
+// 사용 예:
+//   auto same = SamePrefabArchetypeShape(allocator, *record->archetype, *next);
+//   if (same && same.Value()) { /* 제자리 갱신 후보 */ }
+//
+// 오류: 본문 NodeTable 읽기 오류(CorruptData 등), 할당 실패.
+ROCKS_PREFAB_API Result<bool> SamePrefabArchetypeShape(Allocator& allocator,
+                                                       const PrefabArchetype& a,
+                                                       const PrefabArchetype& b) noexcept;
+
 } // namespace rocks

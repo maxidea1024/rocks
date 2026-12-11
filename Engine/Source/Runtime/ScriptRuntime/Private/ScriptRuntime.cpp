@@ -165,6 +165,46 @@ Result<uint32> ScriptRuntime::DefineHostEvent(const ScriptHostEventDesc& desc) n
     return host_.DefineHostEvent(desc);
 }
 
+Result<void>
+ScriptRuntime::RegisterLiteralProvider(const ScriptLiteralProvider& provider) noexcept {
+    // 링크가 표를 본다(22절 a-D4 — DefineHostEvent와 같은 시점 규칙).
+    if (!modules_.IsEmpty()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks literal provider '{Kind}' must be registered before any module is added",
+                   provider.kind);
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return host_.AddLiteralProvider(provider);
+}
+
+Result<void>
+ScriptRuntime::RegisterLanguageFunction(const ScriptLanguageFunction& function) noexcept {
+    if (!modules_.IsEmpty()) {
+        Log::Error(
+            LogScriptRuntime,
+            "Sparks host language function '{Function}' must be registered before any module "
+            "is added",
+            function.name);
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return host_.AddLanguageFunction(function);
+}
+
+Result<void> ScriptRuntime::SetTagDictionary(const tags::TagDictionary* dictionary) noexcept {
+    // 링크된 Tag 리터럴 번호는 묶을 때의 사전 것이다(22절 a-D6).
+    if (!modules_.IsEmpty() && dictionary != host_.TagDictionary()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks runtime cannot switch to another tag dictionary after modules are added "
+                   "(linked tag values belong to the first dictionary)");
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    host_.SetTagDictionary(dictionary);
+    return Result<void>::Success();
+}
+
 Result<const sparks::VmLinkedModule*> ScriptRuntime::AddModule(const sparks::BytecodeModule& module,
                                                                StringBuilderBase& reason) noexcept {
     using Out = Result<const sparks::VmLinkedModule*>;
@@ -332,6 +372,9 @@ Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& recor
     }
 
     if (!differs) {
+        // 판정 실패(기반 타입에 클래스 기본값 레코드가 없음 등)도 사유를 남긴다(조용한 거부 금지).
+        reason.AppendFormat("Sparks class '{}': the class defaults check could not run ({})",
+                            record.name.View(), ErrorCodeName(differs.Error()));
         return Result<void>::Failure(differs.Error());
     }
 

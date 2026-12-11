@@ -56,6 +56,8 @@ struct PrefabRespawnPrepared {
     HashMap<ObjectHandle, uint32> numbers;
     // S Capture 진단이다(호출자 칸에는 끝에서만 붙인다 — 15.29.22절 R1).
     Array<PrefabOverrideIssue> captureIssues;
+    // S Capture의 앵커 frame 불일치 root 수다(제자리 갱신 C4 — 16.24.2절).
+    uint32 frameMismatches = 0;
 };
 
 // 준비다: 편집 World·Editor 구성 검사 → Settle → 추적 항목 → S Capture(numbers·진단 — capture의
@@ -101,8 +103,9 @@ struct PrefabRespawnRows {
 // — 15.29.22절 M1)을 그래프 저장으로 한 번 훑어(byte는 버림) instances(같은 Level의 준비 결과)의
 // 객체를 가리키는 자리를 out에 모은다. 다시 쓸 수 없는 자리(World 부착 구조·Map·Set 단계)와 수집이
 // 뺀 인스턴스 객체(번호가 없지만 Outer 사슬에 인스턴스 Actor)는 Warning만 낸다. excluded는 함께
-// 파괴될 Actor(addedRoots 합)다. asset은 로그·진단 주체다. 오류(failure): 목록·할당 실패, 그래프
-// 저장 오류(Error 로그 — 첫 진단).
+// 파괴될 Actor(addedRoots 합)다. asset은 로그·진단 주체다. 오류(failure): level 밖 인스턴스·두
+// 인스턴스가 번호 handle을 나눔 InvalidArgument(Error 로그), 목록·할당 실패, 그래프 저장 오류(Error
+// 로그 — 첫 진단).
 Result<void> WalkPrefabRespawnRows(World& world, PrefabWorld& prefabs, ObjectHandle level,
                                    Span<PrefabRespawnPrepared* const> instances,
                                    Span<const ObjectHandle> excluded, AssetId asset,
@@ -129,7 +132,17 @@ struct PrefabRespawnInput {
     void* user = nullptr;
 };
 
-// 준비한 인스턴스 하나를 next 원형·placement 기록으로 다시 spawn한다(15.29.20절 4–8): before 사본 →
+// id가 session의 Variant()·Nested() 원소인지다(variant는 Variant()인지 — PrefabNestedEdit.cpp, 세션
+// friend 몫).
+bool PrefabSessionContains(const PrefabEditSession& session, PrefabInstanceId id,
+                           bool& variant) noexcept;
+
+// input의 세션 갱신 콜백(replace·forget·user)을 session으로 채운다(PrefabNestedEdit.cpp).
+void PrefabSessionRespawnHooks(PrefabEditSession& session, PrefabRespawnInput& input) noexcept;
+
+// 준비한 인스턴스 하나를 next 원형·placement 기록으로 다시 spawn한다(15.29.20절 4–8): 추적 항목을
+// id로 다시 찾고(앞 인스턴스의 다시 spawn이 장부를 옮길 수 있다 — 16.20절, 없으면 StaleHandle) →
+// before 사본 →
 // 인스턴스 Actor·addedRoots 파괴 → Settle → spawn(실패면 S로 되돌림) → rows 가운데 slot 행을 살아
 // 있는 인스턴스로 다시 잇기 → R4 Warning → 갱신 콜백 → 진단 붙이기. nextIssues는 다음 원형 spawn이
 // 성공했을 때만, 되돌리면 S Capture 진단을 붙인다. 오류(failure): before 사본·할당 실패(상태 불변),

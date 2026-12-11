@@ -53,6 +53,11 @@ public static class ModuleManifests
             modules.TryAdd(module.Name, module);
         }
 
+        if (request.ModularBase is { } modularBase)
+        {
+            return WriteExtension(request, modules, modularBase);
+        }
+
         if (!modules.Values.Any(module => module.ProvidesModuleTable))
         {
             return null;
@@ -85,12 +90,31 @@ public static class ModuleManifests
             ModulePlugin plugin = group.Key;
             string folder = LinkTypes.SharedLibraryDirectory(request.OutputDirectory, modules[group.First().Row.Name], platform);
             // 플러그인 manifest를 먼저 쓴다 — 실행 파일 manifest가 새 플러그인 manifest를 가리킨 뒤에야 바뀐다.
-            AtomicFile.WriteIfChanged(Path.Combine(folder, fileName), Serialize(header, [.. group], folder, [], target, platform, request.Configuration));
+            AtomicFile.WriteIfChanged(Path.Combine(folder, fileName), Serialize(header, [.. group], folder, [], target, platform, request.Configuration,
+                null));
             plugins.Add((plugin.Name, "../Plugins/" + plugin.Directory + "/Binaries/" + LinkTypes.PlatformDirectory(platform) + "/" + fileName));
         }
 
         AtomicFile.WriteIfChanged(path, Serialize(header, [.. rows.Where(value => modules[value.Row.Name].Plugin is null)], bin, plugins, target,
-            platform, request.Configuration));
+            platform, request.Configuration, null));
+        return path;
+    }
+
+    // Modular 확장 빌드의 manifest다(Docs/Design/RocksStrata 30.4절 3·4): 경로는 <출력>/bin/<TargetName manifest 이름>, 머리는 바탕 값
+    // 그대로(buildId를 다시 만들지 않는다), 행은 FirstOrder부터 매기고 호스트 행이 없으며 최상위 targetPlugins를 이름 순서로 싣는다. 입력
+    // 검사가 TargetName·대상·바탕 값 모양을 확인했다.
+    private static string WriteExtension(NativeBuildRequest request, IReadOnlyDictionary<string, NativeModuleInput> modules, ModularBase modularBase)
+    {
+        HashSet<string> entries = ModuleTables.EntryModules(modules);
+        IReadOnlyList<ModuleRow> rows = ModuleTables.ExtensionRows(request.Targets, modules, entries);
+        string target = request.TargetName!;
+        NativePlatform platform = request.Toolchain.Platform;
+        string bin = Path.Combine(request.OutputDirectory, "bin");
+        string path = Path.Combine(bin, FileName(target, platform, request.Configuration));
+        var header = new Header(modularBase.BuildId, modularBase.EngineVersion, modularBase.ToolchainFingerprint);
+        ModularTargetPlugin[] targetPlugins = [.. modularBase.TargetPlugins.OrderBy(plugin => plugin.Name, StringComparer.Ordinal)];
+        AtomicFile.WriteIfChanged(path, Serialize(header, [.. rows.Select((row, index) => (row, modularBase.FirstOrder + index))], bin, [], target,
+            platform, request.Configuration, targetPlugins));
         return path;
     }
 
@@ -102,9 +126,11 @@ public static class ModuleManifests
     private static string Fingerprint(NativeBuildRequest request) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ToolchainFingerprint.CanonicalText(request.Toolchain))));
 
-    // manifest 하나의 내용이다. folder는 행 파일(공유 라이브러리)이 있는 폴더(크기를 읽는다), plugins는 실행 파일 manifest의 플러그인 목록이다.
+    // manifest 하나의 내용이다. folder는 행 파일(공유 라이브러리)이 있는 폴더(크기를 읽는다), plugins는 실행 파일 manifest의 플러그인 목록,
+    // targetPlugins는 확장 manifest의 타깃 플러그인 참조다(null이면 키를 쓰지 않는다 — 실행 파일·플러그인 manifest).
     private static byte[] Serialize(Header header, IReadOnlyList<(ModuleRow Row, int Order)> rows, string folder,
-        IReadOnlyList<(string Name, string Manifest)> plugins, string target, NativePlatform platform, NativeConfiguration configuration)
+        IReadOnlyList<(string Name, string Manifest)> plugins, string target, NativePlatform platform, NativeConfiguration configuration,
+        IReadOnlyList<ModularTargetPlugin>? targetPlugins)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
@@ -124,6 +150,20 @@ public static class ModuleManifests
             }
 
             writer.WriteEndArray();
+            if (targetPlugins is not null)
+            {
+                writer.WriteStartArray("targetPlugins");
+                foreach (ModularTargetPlugin plugin in targetPlugins)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("name", plugin.Name);
+                    writer.WriteBoolean("enabled", plugin.Enabled);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteStartArray("modules");
             foreach ((ModuleRow row, int order) in rows)
             {

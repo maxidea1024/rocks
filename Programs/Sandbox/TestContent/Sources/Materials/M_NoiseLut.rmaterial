@@ -1,4 +1,4 @@
-// MaterialSystem 6.13 (MS2f3) noise LUT self-test material: Unlit, opaque, one-sided, emissive = (SimplexTex, GradientTex, GradientTex3D) Noise at position (24u, 24v, 5.25), levels 1, no turbulence, output 0.3..0.7.
+// MaterialSystem 6.13 (MS2f3) noise LUT self-test material: Unlit, opaque, one-sided, emissive = (SimplexTex, GradientTex, GradientTex3D) Noise at position (24u, 24v, 5.5), no turbulence, output 0.3..0.7; SimplexTex levels 2, GradientTex repeat size 8, others levels 1.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -45,7 +45,7 @@
             "properties": {
               "type": "ConstantProperties",
               "value": {
-                "r": 5.25
+                "r": 5.5
               }
             }
           },
@@ -63,7 +63,7 @@
               "value": {
                 "noiseFunction": "SimplexTex",
                 "turbulence": false,
-                "levels": 1,
+                "levels": 2,
                 "outputMin": 0.3,
                 "outputMax": 0.7
               }
@@ -79,6 +79,7 @@
                 "noiseFunction": "GradientTex",
                 "turbulence": false,
                 "levels": 1,
+                "repeatSize": 8,
                 "outputMin": 0.3,
                 "outputMax": 0.7
               }
