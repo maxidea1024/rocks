@@ -179,7 +179,10 @@ World는 형식을 모르고 byte만 넘긴다.
     - Unregistered는 억제하지 않는다. 뗀 좌표는 아래 "살아 있는 좌표"가 거르고, 남는 tile은 다시 지어 그 modifier를 뺀다.
     - 편입 창 밖의 실행 중 생성·파괴·이동·값 바뀜은 지금처럼 쌓는다.
   - 경계 volume: ModifiersOnly는 경계 바뀜을 받지 않는다(4.10절 — 데이터 모드도 같다). 개정 46의 데이터 모드 Info는 닿지 않는 갈래라 뺐다(개정 47).
-  - 살아 있는 좌표: 데이터 모드(그 agent에 처음 붙인 뒤)에서는 쌓기에 있거나 navmesh 경계(base와 붙은 레벨 상자의 합) 안의 좌표만 다시 짓는다(개정 48 — 저장 때 빈 tile이라 쌓기에 없는 레벨 경계 좌표도 다시 짓는다). 대기 좌표가 살아 있지 않으면(떼어 경계 밖) 짓지 않고 뺀다. 다시 지어 tile이 생긴 좌표는 미상주 집합에서 뺀다.
+  - 살아 있는 좌표: 데이터 모드(그 agent에 처음 붙인 뒤)에서는 쌓기에 있거나 navmesh 경계(base와 붙은 레벨 상자의 합) 안의 좌표만 다시 짓는다(개정 48 — 저장 때 빈 tile이라 쌓기에 없는 레벨 경계 좌표도 다시 짓는다). 대기 좌표가 살아 있지 않으면(떼어 경계 밖) 짓지 않고 뺀다. 다시 지어 tile이 생긴 좌표는 미상주 집합에서 뺀다. 이렇게 생긴 tile은 쌓기 밖이므로, 레벨을 떼면 그 레벨 상자 안에서 쌓기에도 줄어든 경계에도 없는 좌표의 tile을 지우고 미상주로 둔다(개정 49 — 유령 tile 방지).
+  - 데이터 없는 레벨 형상: 첫 고정 때 로드돼 있으면 들어가고(영구 레벨처럼 저장 때 함께 있던 형상을 빼지 않는다), 고정 뒤 편입하면 더하지 않는다(개정 49 — 순서에 따른 차이로 기록).
+  - 공개 `Rebuild()`는 레벨 데이터가 붙어 있을 때만 거부한다. 데이터 World에서 모든 레벨을 뗀 뒤 부르면 형상 전체 빌드로 바뀐다(의도 — 명시 호출).
+  - 자리 상한(`NavMaxTiles`)을 넘는 새 좌표는 그 묶음의 새 좌표를 모두 버린다(상한까지 일부 넣기는 하지 않는다 — 상한은 비정상 규모다).
   - 붙이기 세대: agent마다 붙이기·떼기 때 올리는 수를 둔다. job은 낼 때 그 수를 담고, 거둘 때 다르면 결과를 버리고 좌표가 살아 있으면 다시 대기에 넣는다(낸 뒤 붙은 데이터 tile을 옛 형상 결과로 덮지 않게, 뗀 좌표에 commit하지 않게). agent 단위라 무관한 좌표 job도 다시 짓는다(드문 일 — 좁히기는 측정 뒤).
   - 떼기로 아래 항목을 되돌린 좌표는 대기에 넣는다(저장 당시 tile이라 그 뒤 modifier 바뀜이 없다 — 고정 형상과 지금 modifier로 다시 짓는다).
   - tile commit 자리: 데이터 모드에서는 commit 전에 새 좌표(지금 tile이 없고 다각형이 있음) 수로 자리를 보고 모자라면 키운다(5.5절과 같은 두 배, 상한 `NavMaxTiles`). 상한이면 새 좌표 tile만 Warning과 함께 버리고 나머지는 commit한다(전체 다시 짓기 요청을 하지 않는다 — 같은 원인으로 되풀이하지 않게).
@@ -404,4 +407,5 @@ World는 형식을 모르고 byte만 넘긴다.
   - M-2: 살아 있는 좌표는 navmesh 경계(`NavMesh::State::bounds`) 안이다. 다시 지어 생긴 tile 좌표는 미상주에서 뺀다(N-4).
   - L-1: 고정 뒤 편입 형상은 데이터가 붙은 레벨만 더한다. L-2: 전체 다시 짓기 대체는 데이터 모드 agent가 있으면이다(`AnyAgentCaptured`).
   - N: 상한이면 새 좌표만 버림·빈 결과는 자리를 세지 않음(N-3), 다시 고정 뒤 compaction(N-1), 삼각형 없는 형상 Debug(N-2), 편입 기록 실패 Warning 문구(N-5).
+  - 재확인 반영(개정 49): M-A 떼기 때 쌓기 밖 tile 지우기(`DropTilesLeftOutside`), `BuildsEmptySavedTiles`가 자리 키우기(처음 자리 = 데이터 tile 수)와 떼기 뒤 tile 0·미상주를 본다. N-a·N-c·N-d는 5.5절에 규칙으로 적었다.
   - 시험: `NavLevelAttach_ModifiersOnlyAdoptionWindowCloses`(데이터 없는 레벨 형상 미고정 포함), `NavLevelAttach_ModifiersOnlyBuildsEmptySavedTiles`(저장 때 구멍 덮인 좌표가 장애물 바뀜으로 생김·자리 키우기), `NavLevelAttach_ModifiersOnlyRequeuesBaseTiles`(형상 빌드 뒤 붙임 — base 항목 되돌림 다시 짓기), `NavLevelAttach_ModifiersOnlyRebuildsAfterAttachDuringJob`(짓는 중 붙이기 — 붙이지 않은 같은 장면보다 job 하나 더). `AdoptionNotices`의 판별력 없는 대기 단언은 뺐다. probe(창 닫기·데이터 레벨 조건·경계 판정·되돌림 넣기·세대 검사를 끔)로 실패를 확인했다.

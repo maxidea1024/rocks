@@ -1263,10 +1263,11 @@ namespace {
 const Vec3d SmallExtent(5.0, 5.0, 50.0);
 // 왼쪽 바닥 가운데다(cm).
 const Vec3d LeftFloor(-FloorCenterX, 0.0, 0.0);
-// tile 여럿을 통째로 덮는 구멍 배율이다(기본 반 크기 100 → 반 1200).
-const Vec3d WideHoleScale(12.0, 12.0, 3.0);
-// 작은 장애물 반 크기(cm)다.
-const Vec3d MarkerHalf(50.0, 50.0, 50.0);
+// 넓은 바닥 가장자리만 남기고 덮는 구멍 배율이다(기본 반 크기 100 → 반 3300 — 안쪽 tile은
+// 저장 때 비어 데이터 tile이 가장자리뿐이다).
+const Vec3d WideHoleScale(33.0, 33.0, 3.0);
+// 그 안쪽을 덮는 장애물 반 크기(cm)다(바뀌면 안쪽 좌표를 모두 다시 짓는다).
+const Vec3d InnerMarkerHalf(3000.0, 3000.0, 50.0);
 
 bool ProjectsSmall(NavigationWorldSubsystem& navigation, const Vec3d& point) noexcept {
     return navigation.AgentNavMesh(0).ProjectPoint(point, SmallExtent).IsOk();
@@ -1338,7 +1339,7 @@ TEST(NavLevelAttach_ModifiersOnlyBuildsEmptySavedTiles) {
     // 저장 때 구멍이 덮어 tile이 없던 레벨 경계 좌표도 다시 짓는다(5.5절 NV5d 리뷰 M-2). 새 tile은
     // 데이터 tile 수만큼 잡은 자리를 키운다.
     const Array<uint8> holed = LevelData(WideBox, [](AttachFixture& f) noexcept {
-        return f.AddWideFloor() && !f.AddHole(FarPoint, {}, WideHoleScale).IsNull();
+        return f.AddWideFloor() && !f.AddHole(Vec3d::Zero(), {}, WideHoleScale).IsNull();
     });
     REQUIRE(!holed.IsEmpty());
     AttachFixture fixture{StringView(ModifiersOnlyLayer)};
@@ -1350,24 +1351,39 @@ TEST(NavLevelAttach_ModifiersOnlyBuildsEmptySavedTiles) {
     NavigationWorldSubsystem& navigation = fixture.Navigation();
     const NavMesh& navMesh = navigation.AgentNavMesh(0);
     const uint32 tilesBefore = navMesh.TileCount();
+    const uint32 poolBefore = navMesh.TilePoolSize();
     CHECK(!ProjectsSmall(navigation, FarPoint));
 
-    // 실행 World에는 그 구멍이 없다: 구멍 자리의 장애물 바뀜이 빈 좌표를 다시 짓는다.
+    // 실행 World에는 그 구멍이 없다: 안쪽 장애물 바뀜이 빈 좌표를 다시 짓는다.
     auto actor = fixture.world->SpawnActor<Actor>();
     REQUIRE(actor);
     auto marker = fixture.world->AddComponent<BoxComponent>(actor.Value());
     REQUIRE(marker);
     auto placed = fixture.world->With<BoxComponent>(marker.Value(), [](BoxComponent& box) noexcept {
-        return box.SetRelativeLocation(FarPoint + Vec3d(0.0, 0.0, MarkerHalf.z)).IsOk() &&
-               box.SetBoxExtent(MarkerHalf).IsOk();
+        return box.SetRelativeLocation(Vec3d(0.0, 0.0, InnerMarkerHalf.z)).IsOk() &&
+               box.SetBoxExtent(InnerMarkerHalf).IsOk();
     });
     REQUIRE(placed && placed.Value());
     REQUIRE(fixture.world->With<BoxComponent>(
         marker.Value(), [](BoxComponent& box) noexcept { box.SetDynamicObstacle(true); }));
+    // 동기 짓기는 Tick마다 몇 tile이므로 대기가 빌 때까지 돈다.
     REQUIRE(fixture.Tick());
+    for (int i = 0; i < MaxSettleTicks && navigation.PendingTileCount() > 0; ++i) {
+        REQUIRE(fixture.Tick());
+    }
+
+    CHECK(navigation.PendingTileCount() == 0u);
+    // 새 tile이 데이터 자리(데이터 tile 수 × 여유)를 넘으므로 자리를 키웠다.
+    CHECK(navMesh.TileCount() > poolBefore);
     CHECK(navMesh.TileCount() > tilesBefore);
-    CHECK(navMesh.TilePoolSize() >= navMesh.TileCount());
     CHECK(ProjectsSmall(navigation, FarPoint));
+
+    // 그 레벨을 떼면 다시 지어 생긴 tile(쌓기 밖)도 없어지고 미상주다(재확인 M-A).
+    const NavTileCoord far = TileAt(navMesh, FarPoint, DefaultTileWidth);
+    REQUIRE(fixture.world->DestroyLevel(level));
+    CHECK(navigation.AgentNavMesh(0).TileCount() == 0u);
+    CHECK(!ProjectsSmall(navigation, FarPoint));
+    CHECK(navigation.IsTileUnloaded(0, far));
 }
 
 TEST(NavLevelAttach_ModifiersOnlyRequeuesBaseTiles) {

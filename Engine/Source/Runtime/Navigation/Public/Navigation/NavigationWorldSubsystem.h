@@ -307,6 +307,9 @@ private:
     void ResetLevelAgents(uint64 replaced, bool all) noexcept;
     // 레벨 데이터가 하나라도 붙어 있는지다.
     bool LevelDataAttached() const noexcept;
+    // 뗀 part 상자 안에서 쌓기 밖·남은 경계 밖 좌표의 tile(저장 때 빈 좌표를 다시 지은 것)을
+    // 지우고 미상주로 둔다(5.5절 NV5d).
+    void DropTilesLeftOutside(const navigation::NavLevelAgentPart& part) noexcept;
     // agent가 데이터 모드(그 agent에 레벨 데이터를 처음 붙인 뒤)인지다.
     bool DataModeCaptured(usize agent) const noexcept;
     // 어느 agent든 데이터 모드인지다(전체 다시 짓기 대체 — 5.5절 NV5d).
