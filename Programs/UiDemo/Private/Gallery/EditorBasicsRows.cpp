@@ -114,16 +114,16 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
     {
         struct ActionSample {
             ActionButtonKind kind;
-            StringView text;
+            Text text;
             Optional<VectorImageKey> icon;
         };
         const ActionSample kinds[ActionButtonSampleCount] = {
-            {ActionButtonKind::Default, "Cancel", {}},
-            {ActionButtonKind::Primary, "Save", {}},
-            {ActionButtonKind::Positive, "Add", {}},
-            {ActionButtonKind::NegativeWarning, "Revert", {}},
-            {ActionButtonKind::NegativeError, "Delete", {}},
-            {ActionButtonKind::Simple, {}, icons::Search}};
+            {ActionButtonKind::Default, Loc("Gallery.EditorBasics.Cancel", "Cancel"), {}},
+            {ActionButtonKind::Primary, Loc("Gallery.EditorBasics.Save", "Save"), {}},
+            {ActionButtonKind::Positive, Loc("Gallery.EditorBasics.Add", "Add"), {}},
+            {ActionButtonKind::NegativeWarning, Loc("Gallery.EditorBasics.Revert", "Revert"), {}},
+            {ActionButtonKind::NegativeError, Loc("Gallery.EditorBasics.Delete", "Delete"), {}},
+            {ActionButtonKind::Simple, Text(), icons::Search}};
         SharedPtr<Element> parts[ActionButtonSampleCount];
         for (usize i = 0; i < ActionButtonSampleCount && status.Ok(); ++i) {
             auto button = SharedPtr<ActionButton>::TryMake(allocator, allocator, text);
@@ -132,7 +132,7 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
             }
 
             ActionButton::Args args{
-                .kind = kinds[i].kind, .text = kinds[i].text, .icon = kinds[i].icon};
+                .kind = kinds[i].kind, .text = kinds[i].text.Clone(), .icon = kinds[i].icon};
             if (kinds[i].kind == ActionButtonKind::Positive) {
                 GalleryContext* shared = &context;
                 args.makeMenu = MenuAnchor::MenuFactory::CreateLambda(
