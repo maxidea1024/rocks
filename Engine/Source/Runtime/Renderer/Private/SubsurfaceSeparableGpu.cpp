@@ -225,9 +225,9 @@ AddSubsurfaceSeparablePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet
         accesses.RenderTarget(outputs.setup, GraphLoadAction::Clear, {0, 0, 0, 0})
             .RenderTarget(outputs.subpassOne, GraphLoadAction::Clear, {0, 0, 0, 0})
             .RenderTarget(outputs.subpassTwo, GraphLoadAction::Clear, {0, 0, 0, 0});
-        auto cleared = graph.AddPass(SubsurfaceClearPassName, GraphPassKind::Raster,
-                                     GraphPassFlags::HasSideEffects, accesses,
-                                     [](GraphPassContext&) noexcept {});
+        auto cleared =
+            graph.AddPass(SubsurfaceClearPassName, GraphPassKind::Raster, GraphPassFlags::None,
+                          accesses, [](GraphPassContext&) noexcept {});
         if (!cleared) {
             return Result<SubsurfaceSeparableOutputs>::Failure(cleared.Error());
         }
@@ -337,13 +337,11 @@ AddSubsurfaceSeparablePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet
         }
 
         accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
-        // 재합성이 SubpassTwo를 읽기 전(RS9b3c)에는 시험·진단만 결과를 읽는다 — 지우지 않게 side
-        // effect로 둔다.
-        auto added =
-            graph.AddPass(*step.name, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
-                          accesses, [record](GraphPassContext& pass) noexcept {
-                              ExecuteSubsurfaceSeparable(pass, record);
-                          });
+        // 재합성(32.8.5절 RS9b3c)이 SubpassTwo를 읽어 사슬을 남긴다(side effect 아님).
+        auto added = graph.AddPass(*step.name, GraphPassKind::Compute, GraphPassFlags::None,
+                                   accesses, [record](GraphPassContext& pass) noexcept {
+                                       ExecuteSubsurfaceSeparable(pass, record);
+                                   });
         if (!added) {
             return Result<SubsurfaceSeparableOutputs>::Failure(added.Error());
         }

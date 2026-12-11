@@ -1,0 +1,9 @@
+class Clocked : Actor {
+    var Seconds: float = 0.0;
+    var Frames: int = 0;
+
+    on Tick() {
+        Seconds = Time.Delta + Time.FixedDelta + Time.UiDelta + Time.GameSeconds;
+        Frames = Time.Frame;
+    }
+}

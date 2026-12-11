@@ -19,6 +19,10 @@ public sealed class SettingsEditor : EngineModuleRules
     protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime"];
 
     // ModuleLoader: the module entry. Config: the settings struct list, layer writes and sources. EditorBackend: the proxy edit document,
-    // its history and commands. Inspector: the defaults hook. ReflectionText: proxy and config value export for comparison.
-    protected override string[] PrivateDependencies => ["ModuleLoader", "Config", "EditorBackend", "Inspector", "ReflectionText"];
+    // its history and commands. Inspector: the defaults hook and the property view. ReflectionText: proxy and config value export for comparison.
+    // EditorFramework and EditorShellApi: the panels, Edit menu entries and panel context. UiFramework, UiCore and Localization: the category tree,
+    // labels and panel text. PlatformWindow: the Inspector clipboard.
+    protected override string[] PrivateDependencies =>
+        ["ModuleLoader", "Config", "EditorBackend", "Inspector", "ReflectionText", "EditorFramework", "EditorShellApi", "UiFramework", "UiCore",
+         "Localization", "PlatformWindow"];
 }
