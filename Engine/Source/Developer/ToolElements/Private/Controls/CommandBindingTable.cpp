@@ -1,10 +1,11 @@
 #include <ToolElements/Controls/CommandBindingTable.h>
 
+#include "../PropertyGrid/PropertyGridRowIndent.h"
 #include "CommandBindingRow.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
-#include <UiCore/Styles/CoreIcons.h>
+#include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
@@ -13,6 +14,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Scrolling/ScrollView.h>
@@ -30,8 +32,10 @@ constexpr StringView TokenContext = "context:";
 constexpr StringView TokenUnbound = "unbound";
 constexpr TextLiteral OkLabel = ui::CommonText::Ok;
 constexpr TextLiteral CancelLabel = ui::CommonText::Cancel;
-// 범주 머리 화살표 크기다(모양 값 — 여백·간격은 테마 키 "CommandBindingTable.*").
-constexpr Vec2 BindingArrowSize{16.0f, 16.0f};
+// 행 깊이다(34.7절 "행 모양" — UE Details: 범주 0, 범주 바로 아래 1, 그룹 안 2).
+constexpr uint32 CategoryDepth = 0;
+constexpr uint32 CategoryChildDepth = 1;
+constexpr uint32 BundleChildDepth = 2;
 
 // 앞뒤 따옴표를 떼고 정확 일치 여부를 돌려준다.
 StringView Unquote(StringView value, bool& exact) noexcept {
@@ -167,7 +171,8 @@ Result<SharedPtr<Button>> MakeTextButton(Allocator& allocator, const SharedPtr<T
 CommandBindingTable::CommandBindingTable(Allocator& allocator, SharedPtr<TextShaper> shaper,
                                          Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      commands_(allocator), rows_(allocator), collapsed_(allocator), query_(allocator) {
+      commands_(allocator), rows_(allocator), collapsed_(allocator), expandedBundles_(allocator),
+      searchCollapsedBundles_(allocator), query_(allocator) {
 }
 
 CommandBindingTable::~CommandBindingTable() noexcept {
@@ -257,7 +262,7 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
          .delayChanges = false,
          .onTextChanged =
              Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
-                 if (auto stored = query_.TryAssign(text); !stored) {
+                 if (auto stored = StoreQuery(text); !stored) {
                      Log::Warning(LogBindingTable, "The shortcut search text could not be stored");
                      return;
                  }
@@ -334,7 +339,10 @@ CommandBindingTable::ResolveSpacing(const UiHostServices* host) const noexcept {
             .header = margin(CommandBindingTableHeaderPaddingMetric),
             .chordGap = margin(CommandBindingTableChordGapMetric),
             .bundleIndent = length(CommandBindingTableBundleIndentMetric),
-            .topGap = length(CommandBindingTableTopGapMetric)};
+            .topGap = length(CommandBindingTableTopGapMetric),
+            .expanderPadding = length(PropertyGridExpanderPaddingMetric),
+            .namePadding = length(PropertyGridNamePaddingMetric),
+            .categoryNamePadding = length(PropertyGridCategoryNamePaddingMetric)};
 }
 
 void CommandBindingTable::ApplyStyles(const UiHostServices& host) noexcept {
@@ -360,9 +368,9 @@ void CommandBindingTable::ApplyStyles(const UiHostServices& host) noexcept {
 
     // 행 값이 바뀌면 행을 다시 지어 새 값으로 만든다(측정 중에 자식을 바꾸지 않게 다음 프레임에 —
     // Application 트리에 없어 미룰 수 없으면 ScheduleRebuild가 바로 짓는다).
-    const bool rowsChanged = next.row != spacing_.row || next.header != spacing_.header ||
-                             next.chordGap != spacing_.chordGap ||
-                             next.bundleIndent != spacing_.bundleIndent;
+    Spacing rows = next;
+    rows.topGap = spacing_.topGap;
+    const bool rowsChanged = !(rows == spacing_);
     if (applied && rowsChanged) {
         // 다음 프레임의 재구성이 새 값을 읽는다.
         const Spacing previous = spacing_;
@@ -475,6 +483,32 @@ bool CommandBindingTable::IsCollapsed(const Text& category) const noexcept {
     return false;
 }
 
+bool CommandBindingTable::IsBundleExpanded(const Text& category,
+                                           const Text& bundle) const noexcept {
+    const bool searching = !query_.IsEmpty();
+    for (const BundleKey& key :
+         searching ? searchCollapsedBundles_.View() : expandedBundles_.View()) {
+        if (SameGroup(key.category, category) && SameGroup(key.bundle, bundle)) {
+            return !searching;
+        }
+    }
+
+    return searching;
+}
+
+Result<void> CommandBindingTable::StoreQuery(StringView text) noexcept {
+    if (text == query_.View()) {
+        return Result<void>::Success();
+    }
+
+    if (auto stored = query_.TryAssign(text); !stored) {
+        return stored;
+    }
+
+    searchCollapsedBundles_.Clear();
+    return Result<void>::Success();
+}
+
 bool CommandBindingTable::Matches(const CommandRef& command,
                                   const CommandInfo& info) const noexcept {
     const CommandChords chords = bindings_->Chords(info);
@@ -552,18 +586,28 @@ Result<void> CommandBindingTable::Rebuild() noexcept {
         }
 
         // 묶음 없는 명령은 묶음 사이에 섞인다(UE FChordSort) — 그 뒤 같은 묶음이 다시 오면 머리를
-        // 다시 둔다.
+        // 다시 둔다. 접힌 묶음은 머리만 둔다.
+        uint32 depth = CategoryChildDepth;
         if (info->bundle.IsEmpty()) {
             bundle = nullptr;
-        } else if (!bundle || !SameGroup(*bundle, info->bundle)) {
-            bundle = &info->bundle;
-            auto added = AddBundleRow(info->bundle);
-            if (!added) {
-                return added;
+        } else {
+            const bool expanded = IsBundleExpanded(info->category, info->bundle);
+            if (!bundle || !SameGroup(*bundle, info->bundle)) {
+                bundle = &info->bundle;
+                auto added = AddBundleRow(info->category, info->bundle, expanded);
+                if (!added) {
+                    return added;
+                }
             }
+
+            if (!expanded) {
+                continue;
+            }
+
+            depth = BundleChildDepth;
         }
 
-        auto added = AddCommandRow(*command.set, *info);
+        auto added = AddCommandRow(*command.set, *info, depth);
         if (!added) {
             return added;
         }
@@ -601,73 +645,118 @@ Result<void> CommandBindingTable::ScheduleRebuild() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> CommandBindingTable::AddCategoryRow(const Text& category) noexcept {
-    // 범주 머리: 펼침 화살표 + 굵은 이름(UE 단축키 편집기 범주 행) — 누르면 접고 편다.
-    auto arrow = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    const Text shown = category.IsEmpty() ? Text(DefaultCategoryText) : category.Clone();
-    auto label = MakePlainLabel(allocator_, shaper_, shown, fontSize_);
-    auto content = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
-    auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
-    if (!arrow || !label || !content || !button) {
+Result<void> CommandBindingTable::AddLead(HorizontalStack& line, uint32 depth, bool arrow,
+                                          bool expanded) noexcept {
+    // [깊이 띠][펼침 칸] — 디테일 격자 행 앞과 같다(PropertyGridPropertyRow::AddLead). 화살표
+    // 그림은 ExpanderArrow이고 누름은 머리 행 단추가 받는다(트리 밖이라 화살표는 누름을 받지
+    // 않는다).
+    auto indent = SharedPtr<PropertyGridRowIndent>::TryMake(allocator_, allocator_);
+    auto expander = SharedPtr<ExpanderArrow>::TryMake(allocator_, allocator_);
+    if (!indent || !expander) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    arrow.Value()->SetDesiredSize(BindingArrowSize);
-    arrow.Value()->SetVisibility(Visibility::HitTestInvisible);
-    label.Value()->SetVisibility(Visibility::HitTestInvisible);
-    auto built = arrow.Value()->SetStyleBrush(StyleBrush::SvgForeground(
-        IsCollapsed(category) ? icons::CaretRight : icons::CaretDown, BindingArrowSize));
-    StackPanel::SlotArgs slots[2] = {{.align = StackAlignment::Center, .content = arrow.Value()},
-                                     {.align = StackAlignment::Center, .content = label.Value()}};
+    indent.Value()->SetDepth(depth);
+    auto built = indent.Value()->SetLevelWidth(spacing_.bundleIndent);
     if (built) {
-        built = content.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, 2)});
-    }
-
-    if (built) {
-        built = button.Value()->Construct(
-            {.content = content.Value(),
-             .style = NoBorderButtonStyle(),
-             .horizontalAlignment = StackAlignment::Start,
-             .onClicked = Delegate<void()>::CreateLambda([this,
-                                                          name = category.Clone()]() noexcept {
-                 // 머리 행은 Rebuild로 바뀌므로 다음 프레임에 반영한다(누른 버튼을 지금 지우지
-                 // 않는다).
-                 if (auto set = SetCategoryExpanded(name, IsCollapsed(name)); !set) {
-                     Log::Warning(LogBindingTable, "Toggling the shortcut category failed: {Error}",
-                                  ErrorCodeName(set.Error()));
-                 }
-             })});
-    }
-
-    if (built) {
-        built = button.Value()->SetSlotPlacement({.padding = spacing_.header});
+        built = expander.Value()->SetIndentAmount(0.0f);
     }
 
     if (!built) {
         return built;
     }
 
-    return list_->TryAddSlot(button.Value(), {.alignment = StackAlignment::Fill});
-}
-
-Result<void> CommandBindingTable::AddBundleRow(const Text& bundle) noexcept {
-    auto label = MakePlainLabel(allocator_, shaper_, bundle, fontSize_);
-    if (!label) {
-        return Result<void>::Failure(label.Error());
+    expander.Value()->SetVisibility(Visibility::HitTestInvisible);
+    expander.Value()->Bind({.hasChildren = arrow, .expanded = expanded});
+    built = line.TryAddSlot(indent.Value(), {});
+    if (built) {
+        built = line.TryAddSlot(expander.Value(), {.minSize = PropertyGridExpanderWidth,
+                                                   .before = spacing_.expanderPadding,
+                                                   .alignment = StackAlignment::Center});
     }
 
-    label.Value()->SetColor(ColorRef::FromTheme(ThemeSlot::ForegroundHover));
-    auto placed = label.Value()->SetSlotPlacement(
-        {.padding = {spacing_.bundleIndent, spacing_.row.y, 0, spacing_.row.w}});
-    if (!placed) {
-        return placed;
-    }
-
-    return list_->TryAddSlot(label.Value(), {.alignment = StackAlignment::Start});
+    return built;
 }
 
-Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
-                                                const CommandInfo& info) noexcept {
+Result<void> CommandBindingTable::AddHeaderRow(CommandBindingRowKind kind, const Text& shown,
+                                               uint32 depth, bool expanded,
+                                               Delegate<void()>&& onClicked) noexcept {
+    // 범주는 굵은 ForegroundHeader 이름(UE 범주 글꼴), 묶음은 보통 글자다(UE 그룹 머리 STextBlock).
+    const bool category = kind == CommandBindingRowKind::Category;
+    auto label = category
+                     ? MakeStyledLabel(allocator_, shaper_, shown,
+                                       FontStyle{.typeface = Typeface::Bold, .size = fontSize_})
+                     : MakePlainLabel(allocator_, shaper_, shown, fontSize_);
+    auto line = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+    auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
+    auto row = SharedPtr<CommandBindingRow>::TryMake(allocator_, allocator_);
+    if (!label || !line || !button || !row) {
+        return Result<void>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
+    }
+
+    label.Value()->SetVisibility(Visibility::HitTestInvisible);
+    if (category) {
+        label.Value()->SetColor(ColorRef::FromTheme(ThemeSlot::ForegroundHeader));
+    }
+
+    auto built = AddLead(*line.Value(), depth, true, expanded);
+    if (built) {
+        built = line.Value()->TryAddSlot(
+            label.Value(),
+            {.before = category ? spacing_.categoryNamePadding : spacing_.namePadding,
+             .alignment = StackAlignment::Center});
+    }
+
+    if (built) {
+        built = button.Value()->Construct({.content = line.Value(),
+                                           .style = NoBorderButtonStyle(),
+                                           .horizontalAlignment = StackAlignment::Start,
+                                           .verticalAlignment = StackAlignment::Center,
+                                           .onClicked = Move(onClicked)});
+    }
+
+    if (built) {
+        built = row.Value()->Initialize(kind, depth, shown, button.Value(),
+                                        category ? spacing_.header : spacing_.row);
+    }
+
+    if (!built) {
+        return built;
+    }
+
+    return list_->TryAddSlot(row.Value(), {.alignment = StackAlignment::Fill});
+}
+
+Result<void> CommandBindingTable::AddCategoryRow(const Text& category) noexcept {
+    // 누르면 접고 편다(머리 행은 Rebuild로 바뀌므로 다음 프레임에 — 누른 단추를 지금 지우지
+    // 않는다).
+    const Text shown = category.IsEmpty() ? Text(DefaultCategoryText) : category.Clone();
+    return AddHeaderRow(
+        CommandBindingRowKind::Category, shown, CategoryDepth, !IsCollapsed(category),
+        Delegate<void()>::CreateLambda([this, name = category.Clone()]() noexcept {
+            if (auto set = SetCategoryExpanded(name, IsCollapsed(name)); !set) {
+                Log::Warning(LogBindingTable, "Toggling the shortcut category failed: {Error}",
+                             ErrorCodeName(set.Error()));
+            }
+        }));
+}
+
+Result<void> CommandBindingTable::AddBundleRow(const Text& category, const Text& bundle,
+                                               bool expanded) noexcept {
+    return AddHeaderRow(CommandBindingRowKind::Bundle, bundle, CategoryChildDepth, expanded,
+                        Delegate<void()>::CreateLambda(
+                            [this, group = category.Clone(), name = bundle.Clone()]() noexcept {
+                                const bool expand = !IsBundleExpanded(group, name);
+                                if (auto set = SetBundleExpanded(group, name, expand); !set) {
+                                    Log::Warning(LogBindingTable,
+                                                 "Toggling the shortcut group failed: {Error}",
+                                                 ErrorCodeName(set.Error()));
+                                }
+                            }));
+}
+
+Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set, const CommandInfo& info,
+                                                uint32 depth) noexcept {
     auto name = MakePlainLabel(allocator_, shaper_, info.label, fontSize_);
     auto nameBox = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto primary = SharedPtr<ChordEditBox>::TryMake(allocator_, allocator_, shaper_);
@@ -696,9 +785,13 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
         built = SetTextToolTip(*name.Value(), allocator_, shaper_, tip);
     }
 
+    // 깊이 띠만큼 이름 칸을 줄여 chord 열을 모든 행에서 같은 x에 둔다(UE 이름 열 경계).
+    const float indentWidth =
+        depth > CategoryChildDepth ? spacing_.bundleIndent * static_cast<float>(depth - 1) : 0.0f;
     if (built) {
         built = nameBox.Value()->SetSizeRange(
-            {nameMinWidth_, 0.0f}, {NumericLimits<float>::Max(), NumericLimits<float>::Max()});
+            {math::Max(0.0f, nameMinWidth_ - indentWidth), 0.0f},
+            {NumericLimits<float>::Max(), NumericLimits<float>::Max()});
     }
 
     if (built) {
@@ -739,22 +832,27 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
     const Guid id = info.id;
     reset.Value()->SetOnReset(Delegate<void()>::CreateLambda(
         [bindings, id]() noexcept { (void)bindings->RestoreDefault(id); }));
-    StackPanel::SlotArgs slots[4] = {
-        {.align = StackAlignment::Center, .content = nameBox.Value()},
-        {.align = StackAlignment::Center, .content = primary.Value()},
-        {.align = StackAlignment::Center, .content = secondary.Value()},
-        {.align = StackAlignment::Center, .content = reset.Value()}};
-    built = line.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, 4)});
+    // [깊이 띠][빈 펼침 칸][이름][주][보조][되돌리기] — 이름은 범주·묶음 이름 아래로 들여 쓰인다.
+    built = AddLead(*line.Value(), depth, false, false);
     if (built) {
-        built = row.Value()->Initialize(info.label, line.Value());
+        built = line.Value()->TryAddSlot(
+            nameBox.Value(), {.before = spacing_.namePadding, .alignment = StackAlignment::Center});
+    }
+
+    const SharedPtr<Element> cells[] = {primary.Value(), secondary.Value(), reset.Value()};
+    for (const SharedPtr<Element>& cell : cells) {
+        if (built) {
+            built = line.Value()->TryAddSlot(cell, {.alignment = StackAlignment::Center});
+        }
     }
 
     if (built) {
-        built = row.Value()->SetSlotPlacement({.padding = spacing_.row});
+        built = row.Value()->Initialize(CommandBindingRowKind::Command, depth, info.label,
+                                        line.Value(), spacing_.row);
     }
 
     if (built) {
-        built = list_->TryAddSlot(row.Value(), {.alignment = StackAlignment::Start});
+        built = list_->TryAddSlot(row.Value(), {.alignment = StackAlignment::Fill});
     }
 
     if (!built) {
@@ -782,7 +880,7 @@ Result<void> CommandBindingTable::SetSearchText(StringView text) noexcept {
 
     auto set = search_->SetText(text);
     if (set) {
-        set = query_.TryAssign(text);
+        set = StoreQuery(text);
     }
 
     if (!set) {
@@ -814,6 +912,38 @@ Result<void> CommandBindingTable::SetCategoryExpanded(const Text& category,
     }
 
     if (auto stored = collapsed_.TryPushBack(category.Clone()); !stored) {
+        return stored;
+    }
+
+    return ScheduleRebuild();
+}
+
+Result<void> CommandBindingTable::SetBundleExpanded(const Text& category, const Text& bundle,
+                                                    bool expanded) noexcept {
+    if (!list_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 검색 중이면 접은 것을, 아니면 편 것을 적는다(목록에 있음 = 기본과 다름).
+    const bool searching = !query_.IsEmpty();
+    Array<BundleKey>& marked = searching ? searchCollapsedBundles_ : expandedBundles_;
+    const bool mark = searching ? !expanded : expanded;
+    for (usize i = 0; i < marked.Size(); ++i) {
+        if (SameGroup(marked[i].category, category) && SameGroup(marked[i].bundle, bundle)) {
+            if (mark) {
+                return Result<void>::Success();
+            }
+
+            (void)marked.TryRemoveAt(i);
+            return ScheduleRebuild();
+        }
+    }
+
+    if (!mark) {
+        return Result<void>::Success();
+    }
+
+    if (auto stored = marked.TryPushBack({category.Clone(), bundle.Clone()}); !stored) {
         return stored;
     }
 

@@ -50,23 +50,39 @@ uint32 PropertyGridRowIndent::Depth() const noexcept {
     return depth_;
 }
 
+Result<void> PropertyGridRowIndent::SetLevelWidth(float width) noexcept {
+    if (!math::IsFinite(width) || width < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (levelWidth_ != width) {
+        levelWidth_ = width;
+        InvalidateLayout();
+    }
+
+    return Result<void>::Success();
+}
+
+float PropertyGridRowIndent::LevelWidth() const noexcept {
+    return levelWidth_;
+}
+
 Vec2 PropertyGridRowIndent::ComputeDesiredSize(float) const noexcept {
-    return {depth_ > 1 ? PropertyGridIndentWidth * static_cast<float>(depth_ - 1) : 0.0f, 0.0f};
+    return {depth_ > 1 ? levelWidth_ * static_cast<float>(depth_ - 1) : 0.0f, 0.0f};
 }
 
 Result<void> PropertyGridRowIndent::OnPaint(PaintList& list, int32 layer) const noexcept {
     const Geometry& geometry = GetGeometry();
     const LinearColor panel = list.Theme().Get(ThemeSlot::Panel);
     for (uint32 level = 1; level < depth_; ++level) {
-        const float x = PropertyGridIndentWidth * static_cast<float>(level - 1);
-        auto band = list.TryAddBox({geometry.MakeChild({PropertyGridIndentWidth, geometry.size.y},
-                                                       {1, 0, 0, 1, x, 0}, {}, {}),
-                                    PropertyGridDepthColor(panel, level), layer});
+        const float x = levelWidth_ * static_cast<float>(level - 1);
+        auto band = list.TryAddBox(
+            {geometry.MakeChild({levelWidth_, geometry.size.y}, {1, 0, 0, 1, x, 0}, {}, {}),
+             PropertyGridDepthColor(panel, level), layer});
         if (band) {
-            band = list.TryAddBox(
-                {geometry.MakeChild({PropertyGridIndentWidth, PropertyGridIndentShadow},
-                                    {1, 0, 0, 1, x, 0}, {}, {}),
-                 IndentShadowColor, layer});
+            band = list.TryAddBox({geometry.MakeChild({levelWidth_, PropertyGridIndentShadow},
+                                                      {1, 0, 0, 1, x, 0}, {}, {}),
+                                   IndentShadowColor, layer});
         }
 
         if (!band) {

@@ -272,8 +272,9 @@ inline constexpr MetricKey<Vec4> MessageDialogContentAreaPaddingMetric{
 // - ChordEditBox: 칸 바탕 반경 4·여백 (4, 2, 2, 2)(입력 상자 모양 — UE는 SEditableTextBox 안에
 //   그린다), 지우기 단추 칸 (2, 0, 2, 0)(UE SChordEditBox.cpp 84–97행), 충돌 팝업 판 (8, 6, 8, 6)·
 //   문구와 단추 줄 사이·체크와 글자 사이 간격 4(Rocks 견본 값 — 자식 사이에만).
-// - CommandBindingTable: 행 (4, 1, 4, 1)·범주 머리 (4, 4, 4, 2)·묶음 들여쓰기 12·위 줄
-//   간격 4(디테일 행 높이에 맞춘 Rocks 견본 값), chord 칸 사이 (1, 0, 9, 0)(UE
+// - CommandBindingTable: 묶음 머리·명령 행 안 여백 (0, 1, 4, 1)·범주 띠 안 여백 (0, 1, 4, 1)
+//   (왼쪽은 PropertyGrid 펼침 칸 여백이 맡는다 — UiToolkit 34.7절 개정 6), 깊이 띠 한 단계 폭
+//   16(UE SDetailRowIndent), 위 줄 간격 4(Rocks 견본 값), chord 칸 사이 (1, 0, 9, 0)(UE
 //   InputBindingEditorModule 402–449행), 확인 팝업 판 (8, 6, 8, 6)·문구와 단추 줄 사이·단추
 //   사이 간격 6(자식 사이에만).
 inline constexpr float ChordPopupPanelPaddingY = 6.0f;
@@ -287,7 +288,7 @@ inline constexpr MetricKey<float> ChordEditBoxConflictGapMetric{
     [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
 inline constexpr MetricKey<float> CommandBindingTableBundleIndentMetric{
     "CommandBindingTable.BundleIndent", 41, MetricOwner::EditorStyle,
-    [](const StyleMetrics& m) noexcept { return m.spacing.large; }};
+    [](const StyleMetrics& m) noexcept { return m.spacing.xLarge; }};
 inline constexpr MetricKey<float> CommandBindingTableTopGapMetric{
     "CommandBindingTable.TopGap", 42, MetricOwner::EditorStyle,
     [](const StyleMetrics& m) noexcept { return m.spacing.small; }};
@@ -311,12 +312,12 @@ inline constexpr MetricKey<Vec4> ChordEditBoxConflictPaddingMetric{
 inline constexpr MetricKey<Vec4> CommandBindingTableRowPaddingMetric{
     "CommandBindingTable.RowPadding", 19, MetricOwner::EditorStyle,
     [](const StyleMetrics& m) noexcept {
-        return Vec4{m.spacing.small, m.spacing.hairline, m.spacing.small, m.spacing.hairline};
+        return Vec4{0.0f, m.spacing.hairline, m.spacing.small, m.spacing.hairline};
     }};
 inline constexpr MetricKey<Vec4> CommandBindingTableHeaderPaddingMetric{
     "CommandBindingTable.HeaderPadding", 20, MetricOwner::EditorStyle,
     [](const StyleMetrics& m) noexcept {
-        return Vec4{m.spacing.small, m.spacing.small, m.spacing.small, m.spacing.xxSmall};
+        return Vec4{0.0f, m.spacing.hairline, m.spacing.small, m.spacing.hairline};
     }};
 inline constexpr MetricKey<Vec4> CommandBindingTableChordGapMetric{
     "CommandBindingTable.ChordGap", 21, MetricOwner::EditorStyle,
