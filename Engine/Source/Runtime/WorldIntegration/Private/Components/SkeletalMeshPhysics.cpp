@@ -129,6 +129,9 @@ void SkeletalMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
             scene->ClearDeferredKinematicUpdate(Handle());
         }
 
+        // 뼈 body에 weld된 자손을 body를 지우기 전에 푼다(UE DestroyPhysicsStateInternal의
+        // UnWeldChildren → TermArticulated — 9.9.7절 PH9e8a). 풀린 자손은 자기 body를 만든다.
+        UnWeldFromThis();
         DestroyArticulated();
     }
 

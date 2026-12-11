@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 93(2026-12-11): PH9e8 설계·PH9e8a 완료(9.9.7절 — 뼈 body weld: `WeldTargetWorldTransform`(뼈 body 장면 자세·생성 scale), skeletal 상태 파괴 전 `UnWeldFromThis`, `WeldToBoneBodyUnsupported` 삭제, 9.8절 weld 루트 행을 API 전달 행으로).
 - 개정 92(2026-12-11): PH9e7 리뷰 반영(9.9.6절 — 부모 이동 지연은 Tick 안 물리 루프 끝 전만(`World::FramePhysicsPending`), Tick 밖은 UE처럼 바로 갱신, 시험 보강, 9.8절 행 갱신).
 - 개정 91(2026-12-11): PH9e7 설계·완료(9.9.6절 — 지연 kinematic 갱신: 장면 표시·합치기, World가 Physics 단계 진입·고정 스텝마다 반영, 뼈 body는 늘 순간이동, 물리 루프 뒤 부모 이동은 바로 갱신, 9.8절 차이 둘).
 - 개정 90(2026-12-11): PH9e6b 리뷰 반영(9.9.5절 — 끈 body 거르기는 UE처럼 컴포넌트 sweep만, overlap은 모든 body, body 하나 sweep 경로도 거름, 시험 보강).

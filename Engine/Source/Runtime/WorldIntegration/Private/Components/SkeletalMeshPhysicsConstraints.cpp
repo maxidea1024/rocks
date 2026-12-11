@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Object/ObjectRefs.h>
 #include <World/Physics/BodyForce.h>
+#include <World/Physics/BodyKinematics.h>
 #include <World/Physics/PhysicsScene.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -433,6 +434,24 @@ bool SkeletalMeshComponent::StopsWeldRootSearch(StringView socket, PhysicsBodyHa
     boneBody = bodies_[static_cast<usize>(body)];
     boneSimulating = IsBodySimulating(body);
     return true;
+}
+
+Transform SkeletalMeshComponent::WeldTargetWorldTransform(PhysicsBodyHandle body) const noexcept {
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    for (usize index = 0; index < bodies_.Size() && scene != nullptr; ++index) {
+        if (body.IsNull() || bodies_[index] != body) {
+            continue;
+        }
+
+        auto read = scene->ReadKinematics(body);
+        if (!read) {
+            break;
+        }
+
+        return Transform(read.Value().rotation, read.Value().location, bodyScales_[index]);
+    }
+
+    return PrimitiveComponent::WeldTargetWorldTransform(body);
 }
 
 } // namespace rocks

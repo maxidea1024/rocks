@@ -1290,6 +1290,21 @@ protected:
         return false;
     }
 
+    // weld 상대 transform을 잴 루트 body의 월드 transform이다(UE FBodyInstance::Weld의
+    // GetUnrealWorldTransform + Scale3D — PhysicsModule 9.9.7절 PH9e8a). body는 이 컴포넌트에서
+    // 찾은 weld body(StopsWeldRootSearch의 boneBody 또는 자기 body)다. 기본은 컴포넌트
+    // transform(BodyWorldTransform)이다. 뼈마다 body를 가진 파생(SkeletalMeshComponent)은 그 뼈
+    // body의 장면 자세와 생성 scale을 돌려준다.
+    virtual Transform WeldTargetWorldTransform(PhysicsBodyHandle body) const noexcept {
+        (void)body;
+        return BodyWorldTransform();
+    }
+
+    // 내 body(뼈마다 body를 가진 파생이면 그 뼈 body들)에 weld된 자손을 모두 푼다(상태 파괴 — body
+    // 없는 중간 컴포넌트를 거친 자손 포함). 풀린 자손은 자기 body를 다시 만든다. skeletal은 래그돌
+    // body를 지우기 전에 부른다(UE UnWeldChildren → TermArticulated — 9.9.7절).
+    void UnWeldFromThis() noexcept;
+
     // 이 컴포넌트가 부모 쪽 루트 body에 weld해도 되는지다(PhysicsModule 9.9.1절 PH9e2b2).
     // WeldToImplementation(자동 weld·WeldTo·부착 weld가 모두 지난다)이 weld 조건(시뮬레이션·충돌
     // 켬)을 확인한 뒤 루트를 찾기 전에 부른다. 거짓이면 weld하지 않고 자기 body로 남는다(거부
@@ -1371,8 +1386,6 @@ private:
     void ApplyWeldOnChildren() noexcept;
     // weld됐거나 autoWeld인 자식을 따라 내려가며 targets 끝에 더한다(UE GetWeldedBodies(…, true)).
     void CollectWeldTargets(Array<ObjectHandle>& targets) noexcept;
-    // 내 body에 weld된 자손을 모두 푼다(상태 파괴 — body 없는 중간 컴포넌트를 거친 자손 포함).
-    void UnWeldFromThis() noexcept;
     // 자기 body를 다시 만들어도 되는지다(등록·물리 상태 있음, 파괴 대기·World 정리 아님).
     bool CanRecreateBody() const noexcept;
     // weld가 아니고 body가 없으면 자기 body를 만든다(실패는 Warning WeldFailed).

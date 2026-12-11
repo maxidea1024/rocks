@@ -2,12 +2,10 @@
 // 찾기(물리 상태 없이도), 지금 각 읽기, 각 한계(Locked·Limited·Free 값과 효과, 잘못된 각,
 // 시뮬레이션 자식 무게 1), 끊기(자식·자손 body 시뮬레이션, 아래 drive 끔·Slerp 그대로, 충격량,
 // 두 번째 무동작, 이벤트 없음), 프로필(이름·None·없는 이름·defaultIfNotFound, ForAll), 물리 끊김
-// 이벤트 번호, weld 루트(skeletal을 지나치지 않음, 뼈 body면 Warning).
+// 이벤트 번호, weld 루트(skeletal을 지나치지 않음, 시뮬레이션 뼈 body면 합침 — 9.9.7절).
 #include "RagdollTestSupport.h"
 
 #include <Collision/ConstraintValidation.h>
-#include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/ShapeComponent.generated.h>
@@ -164,21 +162,6 @@ double SpinTwist(Ragdoll& rig, ObjectHandle mesh, PhysicsBodyHandle arm) noexcep
     });
     return math::Abs(static_cast<double>(twist));
 }
-
-// weld 경고(WeldToBoneBodyUnsupported) 수다.
-class WeldWarnings final : public RuntimeLogSink {
-public:
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (StringView(event.message)
-                .Contains("(WeldToBoneBodyUnsupported)", StringComparison::CaseSensitive)) {
-            ++boneBody;
-        }
-
-        return Result<void>::Success();
-    }
-
-    uint32 boneBody = 0;
-};
 
 bool ConfigureWeldBox(BoxComponent& box) noexcept {
     return box.SetBoxExtent(Vec3d(WeldBoxHalf, WeldBoxHalf, WeldBoxHalf)).IsOk() &&
@@ -570,17 +553,9 @@ TEST(SkeletalPhysics_ConstraintBrokenEventReentry) {
 
 // weld 루트 찾기는 skeletal에서 멈춘다(UE GetRootWelded): skeletal 아래 autoWeld 상자는 그 위의
 // 시뮬레이션 루트에 합쳐지지 않는다. 물리 상태가 없으면 경고 없이 자기 body로 남는다.
-// 시뮬레이션하지 않는 뼈 body(루트 None·hand)면 UE처럼 합치지 않고 자식 시뮬레이션을 끈다(경고
-// 없음). 시뮬레이션하는 뼈 body(arm)면 UE는 합치지만 Rocks는 Warning 뒤 자기 body로 남는다.
+// 시뮬레이션하지 않는 뼈 body(루트 None·hand)면 UE처럼 합치지 않고 자식 시뮬레이션을 끈다.
+// 시뮬레이션하는 뼈 body(arm)면 UE처럼 그 뼈 body에 합친다(9.9.7절 PH9e8a).
 TEST(SkeletalPhysics_WeldStopsAtSkeletalMesh) {
-    WeldWarnings warnings;
-    SystemAllocator logAllocator;
-    LogSystemConfig logConfig;
-    logConfig.mode = LogMode::Manual;
-    logConfig.globalMinimum = LogLevel::Debug;
-    LogSystem logs(logAllocator, logConfig);
-    REQUIRE(logs.Start() && logs.AddSink(warnings));
-    LogInstallScope installed(logs);
     Ragdoll rig;
     REQUIRE(rig.ready);
     World& world = *rig.fixture.world;
@@ -613,9 +588,7 @@ TEST(SkeletalPhysics_WeldStopsAtSkeletalMesh) {
             leaf, [&](BoxComponent& box) noexcept { value = box.IsWelded(); }));
         return value;
     };
-    (void)logs.Pump();
     CHECK(!welded());
-    CHECK(warnings.boneBody == 0u);
 
     REQUIRE(rig.ApplyMesh(mesh, rig.MakePhysics()));
     const auto weldSimulating = [&](StringView socket) noexcept {
@@ -625,19 +598,23 @@ TEST(SkeletalPhysics_WeldStopsAtSkeletalMesh) {
             box.WeldTo(mesh, socket);
             simulating = box.IsSimulatingPhysics();
         }));
-        (void)logs.Pump();
         return simulating;
     };
-    (void)logs.Pump();
     CHECK(!weldSimulating(StringView()));
     CHECK(!welded());
     CHECK(!weldSimulating("hand"));
     CHECK(!welded());
-    CHECK(warnings.boneBody == 0u);
 
-    CHECK(weldSimulating("arm"));
-    CHECK(!welded());
-    CHECK(warnings.boneBody > 0u);
+    (void)weldSimulating("arm");
+    CHECK(welded());
+    PhysicsBodyHandle arm;
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        arm = component.PhysicsBodies()[static_cast<usize>(ArmBody)];
+    });
+    CHECK(world.With<BoxComponent>(leaf, [&](BoxComponent& box) noexcept {
+        CHECK(box.WeldRoot() == mesh);
+        CHECK(box.PhysicsBody() == arm);
+    }));
 }
 
 } // namespace rocks::test::skeletal_mesh_physics_constraint_tests_file
