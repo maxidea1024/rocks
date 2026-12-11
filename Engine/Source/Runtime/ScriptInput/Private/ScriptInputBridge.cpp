@@ -411,11 +411,11 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
         }
     }
 
-    ScriptHostValueIds ids;
-    ids.toId = &ActionIdOf;
-    ids.fromId = &ActionOfId;
+    ScriptHostValueOps ops;
+    ops.toId = &ActionIdOf;
+    ops.fromId = &ActionOfId;
     if (auto registered = runtime.RegisterHostValueKind(ScriptHostValueKind::InputAction,
-                                                        &IsKnownAction, &bridge, ids);
+                                                        &IsKnownAction, &bridge, ops);
         !registered) {
         reason.AppendFormat("the input action host value kind could not be registered ({})",
                             ErrorCodeName(registered.Error()));

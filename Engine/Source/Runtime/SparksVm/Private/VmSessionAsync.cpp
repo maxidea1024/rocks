@@ -13,7 +13,8 @@ constexpr uint8 VmGameClock = 0;
 // handle의 번호(아래 32비트)와 세대(그 위 31비트 — 표지 비트 아래)다.
 constexpr uint32 VmWaitIndexBits = 32;
 constexpr uint64 VmWaitIndexMask = (uint64(1) << VmWaitIndexBits) - 1;
-constexpr uint32 VmWaitGenerationMask = (uint32(1) << 31) - 1;
+// 세대는 30비트다(bit 32–61 — 위 두 bit는 표지, Vm.h VmWaitTagMask).
+constexpr uint32 VmWaitGenerationMask = (uint32(1) << 30) - 1;
 
 uint64 VmWaitHandle(uint32 index, uint32 generation) noexcept {
     return VmWaitTag | (uint64(generation & VmWaitGenerationMask) << VmWaitIndexBits) | index;
@@ -40,12 +41,12 @@ uint32 VmSession::WaitCount() const noexcept {
 }
 
 bool VmSession::DecodeWait(uint64 handle, uint32& index) const noexcept {
-    if ((handle & VmWaitTag) == 0) {
+    if (!IsVmWaitHandle(handle)) {
         return false;
     }
 
     const uint64 at = handle & VmWaitIndexMask;
-    const uint32 generation = static_cast<uint32>((handle & ~VmWaitTag) >> VmWaitIndexBits);
+    const uint32 generation = static_cast<uint32>((handle & ~VmWaitTagMask) >> VmWaitIndexBits);
     if (at >= waits_.Size() || !waits_[at].used ||
         (waits_[at].generation & VmWaitGenerationMask) != generation) {
         return false;
@@ -208,7 +209,7 @@ uint64 VmSession::NewWait(WaitKind kind, uint8 clock, double seconds, Span<const
         }
 
         // 표지 없는 인자는 지역에 담은 로드 요청이다(SL 6.1절 SD41): 요청 대기로 바꾼다.
-        if ((child & VmWaitTag) == 0) {
+        if (!IsVmWaitHandle(child)) {
             child = NewLoadWait(child, false, false, error);
             if (child == 0) {
                 for (uint32 at = waits_[index].firstChild; at != NoBytecodeIndex;) {

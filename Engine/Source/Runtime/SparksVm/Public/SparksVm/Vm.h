@@ -73,8 +73,16 @@ enum class VmOutcome : uint8 {
     Suspended // AWAIT — 실행이 session에 정지했다(SparksRuntime 2.4절 — wait·suspension)
 };
 
-// 대기 handle의 표지 비트다(SparksRuntime 2.4절 — host 객체 handle은 이 비트를 쓰지 않는다).
-inline constexpr uint64 VmWaitTag = uint64(1) << 63;
+// 대기 handle의 표지다(SparksRuntime 2.4절): 위 두 bit가 01이다(bit 62만 선다). host 객체 handle은
+// 두 bit를 쓰지 않고, bit 63이 선 값은 host 값 공간이다(ScriptRuntime host 값 — 로드 요청 등,
+// ScriptRuntime 25장 29.5절 a1-D9). VM은 IsVmWaitHandle로만 가른다.
+inline constexpr uint64 VmWaitTag = uint64(1) << 62;
+inline constexpr uint64 VmWaitTagMask = uint64(3) << 62;
+
+// value가 session 대기 handle인지다(아니면 host 값 — 객체 handle·host 값·로드 요청).
+constexpr bool IsVmWaitHandle(uint64 value) noexcept {
+    return (value & VmWaitTagMask) == VmWaitTag;
+}
 
 // fault의 자리다. address는 함수 안 명령 주소, location은 그 명령의 원문 위치(디버그 정보가 없으면
 // 0:0)다.

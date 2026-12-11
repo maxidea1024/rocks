@@ -34,7 +34,8 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
       classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
       eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
       eventBuffers_(allocator), dirty_(allocator), flushing_(allocator), notifying_(allocator),
-      starts_(allocator), startsDone_(allocator), session_(allocator, &host_) {
+      starts_(allocator), startsDone_(allocator), listeners_(allocator),
+      session_(allocator, &host_) {
     // VM Text 버퍼의 host 값(엔진 Text)을 놓는 hook(23.2절 b-D5 — host_가 session_보다 오래 산다).
     static_cast<void>(session_.Execution().SetHostValueHooks(&ScriptHost::ReleaseTextValue,
                                                              &ScriptHost::SameTextValue, &host_));
@@ -58,6 +59,8 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
 }
 
 ScriptRuntime::~ScriptRuntime() noexcept {
+    // 닫지 않고 소멸해도 bridge는 이 runtime을 다시 가리키지 않게 한 번 알린다(a1-D6).
+    NotifyClosed();
     // 종료 순서(SR-D2): 스크립트 클래스 객체를 먼저 회수해 release가 instance를 떼고, 등록한 타입을
     // 해제해야 한다. 남은 instance는 엔진 객체 쪽 attach 표지가, 남은 등록은 타입 함수표가 해제된
     // 문맥을 가리킨다.
@@ -183,7 +186,7 @@ ScriptRuntime::RegisterLiteralProvider(const ScriptLiteralProvider& provider) no
 
 Result<void> ScriptRuntime::RegisterHostValueKind(ScriptHostValueKind kind,
                                                   ScriptHostValueQuery query, void* context,
-                                                  ScriptHostValueIds ids) noexcept {
+                                                  ScriptHostValueOps ops) noexcept {
     if (!modules_.IsEmpty()) {
         Log::Error(LogScriptRuntime,
                    "Sparks host value kind {Kind} must be registered before any module is added",
@@ -191,7 +194,7 @@ Result<void> ScriptRuntime::RegisterHostValueKind(ScriptHostValueKind kind,
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    return host_.AddHostValueKind(kind, query, context, ids);
+    return host_.AddHostValueKind(kind, query, context, ops);
 }
 
 Result<void>
@@ -217,6 +220,51 @@ Result<void> ScriptRuntime::RegisterLanguageEvent(const ScriptLanguageEvent& eve
     }
 
     return host_.AddLanguageEvent(event);
+}
+
+Result<void> ScriptRuntime::AddListener(const ScriptRuntimeListener& listener) noexcept {
+    if (!modules_.IsEmpty()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks runtime listener must be added before any module is added");
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (listener.frameEnd == nullptr && listener.closed == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return listeners_.TryPushBack(listener);
+}
+
+void ScriptRuntime::NotifyFrameEnd() noexcept {
+    if (listenersClosed_) {
+        return;
+    }
+
+    if (InEntry()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks runtime frame end was notified inside a lifecycle entry; it is ignored");
+        return;
+    }
+
+    for (const ScriptRuntimeListener& listener : listeners_) {
+        if (listener.frameEnd != nullptr) {
+            listener.frameEnd(listener.context, *this);
+        }
+    }
+}
+
+void ScriptRuntime::NotifyClosed() noexcept {
+    if (listenersClosed_) {
+        return;
+    }
+
+    listenersClosed_ = true;
+    for (const ScriptRuntimeListener& listener : listeners_) {
+        if (listener.closed != nullptr) {
+            listener.closed(listener.context, *this);
+        }
+    }
 }
 
 Result<void> ScriptRuntime::SetTagDictionary(const tags::TagDictionary* dictionary) noexcept {

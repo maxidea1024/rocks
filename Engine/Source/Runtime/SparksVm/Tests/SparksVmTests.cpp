@@ -301,6 +301,17 @@ TEST(SparksVm_AwaitOutsideSession) {
                  VmFaultKind::ContractViolation));
 }
 
+// 대기 handle은 위 두 bit가 01인 값뿐이다: host 값 공간(bit 63 — ScriptRuntime 로드 요청 등)과 객체
+// handle은 대기가 아니다(ScriptRuntime 25장 29.5절 a1-D9).
+TEST(SparksVm_WaitHandleSpace) {
+    CHECK(IsVmWaitHandle(VmWaitTag | 1));
+    CHECK(!IsVmWaitHandle(1));
+    CHECK(!IsVmWaitHandle((uint64(1) << 63) | 1));
+    CHECK(!IsVmWaitHandle(VmWaitTagMask | 1));
+    // 가장 큰 객체 handle(칸 < 2^29 — ObjectRegistryOptions::ClusterSlotLimit)도 대기가 아니다.
+    CHECK(!IsVmWaitHandle((uint64((1u << 29) - 1) << 32) | 0xffffffffu));
+}
+
 TEST(SparksVm_CallerErrors) {
     SystemAllocator allocator;
     Assembler assembler(allocator);

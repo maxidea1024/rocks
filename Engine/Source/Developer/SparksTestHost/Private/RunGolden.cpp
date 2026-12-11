@@ -1808,7 +1808,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             line == "budget" || line.StartsWith("budget ") || line.StartsWith("limits ") ||
             line.StartsWith("load ") || line.StartsWith("apply ") || line == "endframe" ||
             line.StartsWith("endframe ") || line == "close" || line.StartsWith("close ") ||
-            line.StartsWith("reload ")) {
+            line.StartsWith("reload ") || line == "refs" || line.StartsWith("refs ")) {
             usize arrowAt = line.ByteCount();
             for (usize index = 0; index + RunArrow.ByteCount() <= line.ByteCount(); ++index) {
                 if (StringView(line.Data() + index, RunArrow.ByteCount()) == RunArrow) {
@@ -1867,6 +1867,52 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
 
                 actual.AppendFormat("ok ({} queued)", session.QueuedCount());
                 delivered = true;
+            } else if (verb == "refs") {
+                // session이 쥔 Ref 값(VmSession::VisitRefValues — ScriptRuntime 29.5절 a1-D5):
+                // 서로 다른 값을 오름차순으로 `#n` 표기한다(없으면 none).
+                actual.Append(directive).Append(RunArrow);
+                Array<uint64> seen(allocator);
+                bool full = false;
+                struct RefsSink {
+                    Array<uint64>* seen;
+                    bool* full;
+                };
+
+                RefsSink sink{&seen, &full};
+                auto visited = session.VisitRefValues(
+                    [](void* context, uint64 value) noexcept {
+                        RefsSink& into = *static_cast<RefsSink*>(context);
+                        for (const uint64 known : *into.seen) {
+                            if (known == value) {
+                                return;
+                            }
+                        }
+
+                        *into.full = *into.full || !into.seen->TryPushBack(value);
+                    },
+                    &sink);
+                if (!visited) {
+                    return Result<void>::Failure(visited.Error());
+                }
+
+                if (full) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                // 삽입 정렬(값 수가 적다).
+                for (usize index = 1; index < seen.Size(); ++index) {
+                    for (usize at = index; at > 0 && seen[at - 1] > seen[at]; --at) {
+                        const uint64 swapped = seen[at - 1];
+                        seen[at - 1] = seen[at];
+                        seen[at] = swapped;
+                    }
+                }
+
+                actual.Append(seen.IsEmpty() ? "none" : "");
+                for (usize index = 0; index < seen.Size(); ++index) {
+                    actual.Append(index == 0 ? "" : " ");
+                    host.FormatHandle(actual, seen[index]);
+                }
             } else if (verb == "apply" || verb == "endframe" || verb == "close") {
                 // 지연 적용·프레임 끝 정리·session 종료(SparksRuntime 2.6절 — LC6d2). 돌린 수명
                 // hook은 `  hook #n <종류> -> 결과` 줄이다.
