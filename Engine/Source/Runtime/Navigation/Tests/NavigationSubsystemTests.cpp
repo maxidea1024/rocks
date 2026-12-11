@@ -16,6 +16,8 @@
 #include <Core/Text/NamePool.h>
 #include <Navigation/NavAgentConfig.generated.h>
 #include <Navigation/NavAreaDefinition.generated.h>
+#include <Navigation/NavGeometryExport.h>
+#include <Navigation/NavMeshTileBytes.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavModifierVolume.generated.h>
@@ -24,6 +26,8 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Physics/PhysicsSettings.generated.h>
+#include <Physics/PhysicsSettings.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -43,20 +47,24 @@ using nav_test_geometry::PathQuery;
 
 namespace {
 
-constexpr double FloorHalfX = 450.0;        // cm(양쪽 바닥 반 길이)
-constexpr double FloorHalfY = 500.0;        // cm
-constexpr double FloorCenterX = 600.0;      // cm(바닥 사이 틈 300)
-constexpr double SlabHalfZ = 10.0;          // cm(윗면 z = 0)
-constexpr double BridgeHalfX = 200.0;       // cm
-constexpr double NarrowBridge = 5.0;        // cm(반 폭 — 어떤 agent도 못 지난다)
-constexpr double WideBridge = 150.0;        // cm(반 폭 — 기본 agent가 지난다)
-constexpr double MiddleBridge = 100.0;      // cm(반 폭 — 작은 agent만 지난다)
-constexpr double SunkenBridgeDepth = 400.0; // cm(다리를 bounds 아래로 내리는 깊이)
-constexpr double BoundsLiftHeight = 1000.0; // cm(경계 volume을 바닥 위로 올리는 높이)
-constexpr double PathEndX = 800.0;          // cm
-const Vec3d VolumeScale(15.0, 10.0, 3.0);   // 기본 반 크기 100 → 1500 × 1000 × 300
-const Vec3d ObstacleHalf(60.0, 60.0, 50.0); // cm(왼쪽 바닥 위 장애물)
-const Vec3d RoadVolumeScale(2.5, 2.0, 0.5); // 다리와 바닥 끝을 덮는 500 × 400 × 100
+constexpr double FloorHalfX = 450.0;          // cm(양쪽 바닥 반 길이)
+constexpr double FloorHalfY = 500.0;          // cm
+constexpr double FloorCenterX = 600.0;        // cm(바닥 사이 틈 300)
+constexpr double SlabHalfZ = 10.0;            // cm(윗면 z = 0)
+constexpr double BridgeHalfX = 200.0;         // cm
+constexpr double NarrowBridge = 5.0;          // cm(반 폭 — 어떤 agent도 못 지난다)
+constexpr double WideBridge = 150.0;          // cm(반 폭 — 기본 agent가 지난다)
+constexpr double MiddleBridge = 100.0;        // cm(반 폭 — 작은 agent만 지난다)
+constexpr double SunkenBridgeDepth = 400.0;   // cm(다리를 bounds 아래로 내리는 깊이)
+constexpr double BoundsLiftHeight = 1000.0;   // cm(경계 volume을 바닥 위로 올리는 높이)
+constexpr double PathEndX = 800.0;            // cm
+const Vec3d VolumeScale(15.0, 10.0, 3.0);     // 기본 반 크기 100 → 1500 × 1000 × 300
+const Vec3d ObstacleHalf(60.0, 60.0, 50.0);   // cm(왼쪽 바닥 위 장애물)
+const Vec3d RoadVolumeScale(2.5, 2.0, 0.5);   // 다리와 바닥 끝을 덮는 500 × 400 × 100
+constexpr double WideFloorHalf = 3000.0;      // cm(넓은 바닥 반 크기 — tile 여럿)
+const Vec3d WideVolumeScale(35.0, 35.0, 3.0); // 넓은 바닥을 덮는 7000 × 7000 × 600
+// subsystem이 agent마다 Tick당 다시 짓는 tile 수다(NavMaxSyncTileRebuildsPerTick).
+constexpr usize MaxTileRebuildsPerTick = 8;
 
 // 작은·큰 agent 둘의 설정이다(이름 Small·Large).
 constexpr const char* TwoAgentsLayer = R"({
@@ -216,6 +224,46 @@ struct SubsystemFixture {
     UniquePtr<World> world;
 };
 
+// agent 0 navmesh의 tile byte가 같은 World를 지금 전체로 지은 것과 같은지다(4.10절 NV4a3a 완료
+// 조건 — 증분 tile = 전체 빌드 tile). 경계가 없으면 둘 다 비어야 한다.
+bool MatchesFullBuild(World& world, NavigationWorldSubsystem& subsystem) noexcept {
+    Array<Box<double>> bounds(DataAllocator());
+    NavGeometry geometry;
+    if (!CollectNavBounds(world, bounds) ||
+        !CollectNavGeometry(world, PhysicsSettings{}, subsystem.Areas(), geometry)) {
+        return false;
+    }
+
+    NavMesh& current = subsystem.AgentNavMesh(0);
+    if (bounds.IsEmpty()) {
+        return !current.IsValid();
+    }
+
+    const NavAgentConfig& agent = subsystem.AgentConfig(0);
+    Result<NavMesh> full = NavMeshBuilder::Build(geometry, bounds.View(), agent.agent,
+                                                 agent.generation, subsystem.Areas());
+    Array<uint8> expected(DataAllocator());
+    Array<uint8> actual(DataAllocator());
+    if (!full || !navigation::AppendTileBytes(full.Value(), expected) ||
+        !navigation::AppendTileBytes(current, actual) || expected.Size() != actual.Size()) {
+        return false;
+    }
+
+    return memcmp(expected.Data(), actual.Data(), expected.Size()) == 0;
+}
+
+// 지난 확인 뒤 tile을 다시 지었는지다(TileRebuildCount가 늘었는지).
+struct TileRebuilds {
+    bool Advanced(const NavigationWorldSubsystem& navigation) noexcept {
+        const uint64 now = navigation.TileRebuildCount();
+        const bool advanced = now > last;
+        last = now;
+        return advanced;
+    }
+
+    uint64 last = 0;
+};
+
 // 왼쪽 바닥에서 오른쪽 바닥까지의 경로가 다리를 건너 끝까지 가는지다.
 bool Crosses(NavigationSystem& navigation, const NavAgentProperties& agent = {}) noexcept {
     const NavPathResult path =
@@ -362,13 +410,16 @@ TEST(NavSubsystem_EditorWorldBuildsOnRequest) {
     CHECK(navigation->BuildCount() == 1u);
     CHECK(Crosses(*navigation));
 
-    // 한 번 지은 뒤에는 통지가 다음 Tick 재빌드를 부른다.
+    // 한 번 지은 뒤에는(색인을 채운 뒤) 통지가 다음 Tick에 바뀐 tile을 다시 짓는다(Editor World는
+    // 늘 Dynamic — 4.10절 NV4a3a).
     REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& box) noexcept {
         return box.SetBoxExtent(Vec3d(BridgeHalfX, NarrowBridge, SlabHalfZ)).IsOk();
     }));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 2u);
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(navigation->TileRebuildCount() > 0u);
     CHECK(!Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
 }
 
 TEST(NavSubsystem_PreviewWorldHasNone) {
@@ -398,14 +449,21 @@ TEST(NavSubsystem_GeometryChangeRebuildsOnTick) {
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(navigation->BuildCount() == 1u);
 
-    // 다리를 넓히면 통지가 오고 다음 Tick에 다시 짓는다(그 전에는 옛 navmesh).
+    // 다리를 넓히면 통지가 오고 다음 Tick에 바뀐 tile만 다시 짓는다(그 전에는 옛 navmesh — 판도
+    // 그대로).
+    const uint64 version = navigation->AgentNavMesh(0).Version();
     REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& box) noexcept {
         return box.SetBoxExtent(Vec3d(BridgeHalfX, WideBridge, SlabHalfZ)).IsOk();
     }));
     CHECK(!Crosses(*navigation));
+    CHECK(navigation->AgentNavMesh(0).Version() == version);
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 2u);
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(navigation->TileRebuildCount() > 0u);
+    CHECK(navigation->PendingTileCount() == 0u);
+    CHECK(navigation->AgentNavMesh(0).Version() == version + 1u);
     CHECK(Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
 }
 
 TEST(NavSubsystem_TwoAgentsBuildDifferently) {
@@ -774,8 +832,10 @@ TEST(NavSubsystem_StaticIgnoresChanges) {
 }
 
 TEST(NavSubsystem_ElementChangesRebuildOnTick) {
-    // NV4a1(2.5절, Dynamic): 관여 Primitive는 등록 때 표지가 켜지고, 등록·이동·풀기·값 바뀜이 다음
-    // Tick에 다시 짓는다. 관여 → 아님 전이도 짓고 표지를 끈다(그 뒤 이동은 짓지 않는다).
+    // NV4a1·NV4a3a(2.5절, Dynamic): 관여 Primitive는 색인 채우기 때 표지가 켜지고,
+    // 등록·이동·풀기·값 바뀜이 다음 Tick에 바뀐 tile을 다시 짓는다(전체 빌드는 BeginPlay 한 번 —
+    // 단계마다 전체 빌드와 같은 tile byte). 관여 → 아님 전이도 짓고 표지를 끈다(그 뒤 이동은 짓지
+    // 않는다).
     SubsystemFixture fixture{StringView(DynamicLayer)};
     REQUIRE(fixture.registered);
     REQUIRE(fixture.synced);
@@ -790,6 +850,7 @@ TEST(NavSubsystem_ElementChangesRebuildOnTick) {
     CHECK(navigation->RuntimeGeneration() == NavRuntimeGeneration::Dynamic);
     CHECK(navigation->BuildCount() == 1u);
     CHECK(IsTracked(world, bridge));
+    TileRebuilds rebuilds;
 
     // 넓은 다리를 새로 놓으면 다음 Tick에 건널 수 있다.
     const Vec3d bridgeAt(0.0, 0.0, -SlabHalfZ);
@@ -797,49 +858,57 @@ TEST(NavSubsystem_ElementChangesRebuildOnTick) {
     REQUIRE(!wide.IsNull());
     CHECK(!Crosses(*navigation));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 2u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
 
     // 옮기면(bounds 아래로) 다음 Tick에 다시 짓고, 되돌리면 다시 건넌다.
     const Vec3d sunkenAt(0.0, 0.0, -SlabHalfZ - SunkenBridgeDepth);
     REQUIRE(MoveBox(world, wide, sunkenAt));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 3u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(!Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
     REQUIRE(MoveBox(world, wide, bridgeAt));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 4u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
 
     // 관여 → 아님(Pawn·Vehicle Overlap)은 짓고 표지를 끈다. 그 뒤 이동은 짓지 않는다.
     REQUIRE(SetWalkerBlock(world, wide, CollisionResponse::Overlap));
     CHECK(!IsTracked(world, wide));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 5u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(!Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
     REQUIRE(MoveBox(world, wide, sunkenAt));
     REQUIRE(MoveBox(world, wide, bridgeAt));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 5u);
+    CHECK(!rebuilds.Advanced(*navigation));
 
-    // 다시 관여면 짓는다(한 Tick의 바뀜 여럿은 한 번).
+    // 다시 관여면 짓는다(한 Tick의 바뀜 여럿은 tile마다 한 번).
     REQUIRE(SetWalkerBlock(world, wide, CollisionResponse::Block));
     CHECK(IsTracked(world, wide));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 6u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
 
     // 파괴는 그 프레임 끝에 등록을 풀고(Unregistered) 다음 Tick에 짓는다.
     REQUIRE(world.DestroyComponent(wide));
     REQUIRE(world.Tick(1.0 / 60.0));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 7u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(!Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
+    CHECK(navigation->BuildCount() == 1u);
 }
 
 TEST(NavSubsystem_VolumeChangesRebuildOnTick) {
     // volume 상자(충돌 없음 — 관여 아님)도 따라간다(2.5절): 실행 중 modifier volume 놓기·area
-    // 바꾸기· 옮기기·지우기와 경계 volume 옮기기가 다음 Tick에 다시 짓는다.
+    // 바꾸기·옮기기·지우기는 다음 Tick에 바뀐 tile을 다시 짓고(전체 빌드와 같은 byte), 경계 volume
+    // 옮기기는 다음 Tick 전체 다시 짓기다(4.10절 NV4a3a — tile 처리는 NV4a3b).
     SubsystemFixture fixture{StringView(DynamicLayer)};
     REQUIRE(fixture.registered);
     REQUIRE(fixture.synced);
@@ -880,9 +949,11 @@ TEST(NavSubsystem_VolumeChangesRebuildOnTick) {
                 [](NavModifierVolume& volume) noexcept { return volume.VolumeComponentHandle(); })
             .Value();
     CHECK(IsTracked(world, volumeBox));
+    TileRebuilds rebuilds;
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 2u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(AreaUnder(*navigation, bridgeTop) == static_cast<int>(NavAreaObstacle));
+    CHECK(MatchesFullBuild(world, *navigation));
 
     // 같은 값은 바뀜이 아니다. 빈 area(Null — 구멍)로 바꾸면 건널 수 없다.
     REQUIRE(
@@ -891,18 +962,20 @@ TEST(NavSubsystem_VolumeChangesRebuildOnTick) {
             volume.SetAreaToReplace(Name());
         }));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 2u);
+    CHECK(!rebuilds.Advanced(*navigation));
     REQUIRE(world.With<NavModifierVolume>(
         modifier.Value(), [&](NavModifierVolume& volume) noexcept { volume.SetArea(Name()); }));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 3u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(!Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
 
     // volume을 옮기면(다리 밖 높이로) 다시 건넌다.
     REQUIRE(MoveVolumeBox(world, volumeBox, Vec3d(0.0, 0.0, SunkenBridgeDepth)));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 4u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
     REQUIRE(MoveVolumeBox(world, volumeBox, Vec3d(0.0, 0.0, -SlabHalfZ)));
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(!Crosses(*navigation));
@@ -911,18 +984,22 @@ TEST(NavSubsystem_VolumeChangesRebuildOnTick) {
     REQUIRE(world.DestroyActor(modifier.Value()));
     REQUIRE(world.Tick(1.0 / 60.0));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 6u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
+    CHECK(navigation->BuildCount() == 1u);
 
-    // 경계 volume을 바닥 위로 옮기면 navmesh가 비고, 되돌리면 다시 짓는다.
+    // 경계 volume을 바닥 위로 옮기면 다음 Tick 전체 다시 짓기로 navmesh가 비고, 되돌리면 다시
+    // 짓는다.
     REQUIRE(MoveVolumeBox(world, boundsBox, Vec3d(0.0, 0.0, BoundsLiftHeight)));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 7u);
+    CHECK(navigation->BuildCount() == 2u);
     CHECK(!Crosses(*navigation));
     REQUIRE(MoveVolumeBox(world, boundsBox, Vec3d::Zero()));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 8u);
+    CHECK(navigation->BuildCount() == 3u);
     CHECK(Crosses(*navigation));
+    CHECK(MatchesFullBuild(world, *navigation));
 }
 
 TEST(NavSubsystem_ObstacleMoveRebuildsOnTick) {
@@ -947,9 +1024,11 @@ TEST(NavSubsystem_ObstacleMoveRebuildsOnTick) {
     CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) == static_cast<int>(NavAreaObstacle));
     REQUIRE(MoveBox(world, box, right));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 2u);
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(navigation->TileRebuildCount() > 0u);
     CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) == static_cast<int>(NavAreaDefault));
     CHECK(AreaUnder(*navigation, {PathEndX, 0.0, 0.0}) == static_cast<int>(NavAreaObstacle));
+    CHECK(MatchesFullBuild(world, *navigation));
 }
 
 TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
@@ -973,12 +1052,16 @@ TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
     }));
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(navigation->BuildCount() == 1u);
+    CHECK(navigation->TileRebuildCount() == 0u);
+    CHECK(navigation->PendingTileCount() == 0u);
     CHECK(!IsTracked(world, bridge));
+    CHECK(!Crosses(*navigation));
+    TileRebuilds rebuilds;
     REQUIRE(world.With<BoxComponent>(
         box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(true); }));
     CHECK(IsTracked(world, box));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 2u);
+    CHECK(rebuilds.Advanced(*navigation));
     CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) == static_cast<int>(NavAreaObstacle));
 
     // 장애물을 끄면(형상이 된다 — 따라가지 않는 종류) 칠한 자리가 없어진다.
@@ -986,8 +1069,80 @@ TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
         box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(false); }));
     CHECK(!IsTracked(world, box));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 3u);
+    CHECK(rebuilds.Advanced(*navigation));
+    CHECK(navigation->BuildCount() == 1u);
     CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) != static_cast<int>(NavAreaObstacle));
+}
+
+TEST(NavSubsystem_TileRebuildsPerTickLimit) {
+    // 넓은 바뀜은 agent마다 Tick당 8 tile씩 다시 짓고(navmesh가 바뀐 묶음마다 판 + 1 — 없던 자리의
+    // 빈 tile만이면 그대로) 대기가 빌 때까지 이어간다 (4.10절 NV4a3a). 끝나면 전체 빌드와 같은 tile
+    // byte다.
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle floor =
+        fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ));
+    REQUIRE(!floor.IsNull());
+    REQUIRE(world.SpawnActor<NavMeshBoundsVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), WideVolumeScale))));
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentNavMesh(0).IsValid());
+
+    // 바닥을 줄이면 옛 상자(바닥 전체)가 덮는 tile을 모두 다시 짓는다.
+    REQUIRE(world.With<BoxComponent>(floor, [](BoxComponent& box) noexcept {
+        return box.SetBoxExtent(Vec3d(WideFloorHalf * 0.5, WideFloorHalf * 0.5, SlabHalfZ)).IsOk();
+    }));
+    const uint64 version = navigation->AgentNavMesh(0).Version();
+    REQUIRE(world.Tick(1.0 / 60.0));
+    const usize total =
+        static_cast<usize>(navigation->TileRebuildCount()) + navigation->PendingTileCount();
+    REQUIRE(total > 2u * MaxTileRebuildsPerTick);
+    CHECK(navigation->TileRebuildCount() == MaxTileRebuildsPerTick);
+    CHECK(navigation->AgentNavMesh(0).Version() <= version + 1u);
+    uint64 ticks = 1;
+    while (navigation->PendingTileCount() > 0u && ticks < total) {
+        REQUIRE(world.Tick(1.0 / 60.0));
+        ++ticks;
+    }
+
+    CHECK(navigation->PendingTileCount() == 0u);
+    CHECK(navigation->TileRebuildCount() == total);
+    CHECK(ticks == (total + MaxTileRebuildsPerTick - 1u) / MaxTileRebuildsPerTick);
+    CHECK(navigation->AgentNavMesh(0).Version() > version);
+    CHECK(navigation->AgentNavMesh(0).Version() <= version + ticks);
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(MatchesFullBuild(world, *navigation));
+}
+
+TEST(NavSubsystem_EditorDropsChangesBeforeFirstBuild) {
+    // Editor World는 첫 Rebuild 전 통지를 버린다(색인 채우기가 덮는다 — 4.10절 NV4a3a).
+    SubsystemFixture fixture({}, WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    const ObjectHandle bridge = fixture.AddFloors(NarrowBridge);
+    REQUIRE(!bridge.IsNull());
+    REQUIRE(fixture.AddVolume());
+    CHECK(!IsTracked(world, bridge));
+    REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& box) noexcept {
+        return box.SetBoxExtent(Vec3d(BridgeHalfX, WideBridge, SlabHalfZ)).IsOk();
+    }));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->PendingTileCount() == 0u);
+    CHECK(navigation->TileRebuildCount() == 0u);
+    REQUIRE(navigation->Rebuild());
+    CHECK(IsTracked(world, bridge));
+    CHECK(Crosses(*navigation));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->TileRebuildCount() == 0u);
+    CHECK(MatchesFullBuild(world, *navigation));
 }
 
 } // namespace rocks::test::navigation_subsystem_tests_file
