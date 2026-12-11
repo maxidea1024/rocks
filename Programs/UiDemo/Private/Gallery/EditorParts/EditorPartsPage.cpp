@@ -6,6 +6,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -32,10 +33,10 @@ constexpr VectorImageKey OptionsIcon = VectorImageKey::FromPath("Common/Settings
 constexpr float SearchSlotWidth = 160.0f;
 
 // 명령 표 범주·묶음이다(34.7절 — 범주 머리·묶음 머리 행 견본).
-constexpr StringView CommandCategory = "Level Editor";
-constexpr StringView FileBundle = "File";
-constexpr StringView EditBundle = "Edit";
-constexpr StringView ViewBundle = "View";
+constexpr TextLiteral CommandCategory = Loc("UiDemo.EditorParts.LevelEditor", "Level Editor");
+constexpr TextLiteral FileBundle = Loc("UiDemo.EditorParts.FileBundle", "File");
+constexpr TextLiteral EditBundle = Loc("UiDemo.EditorParts.EditBundle", "Edit");
+constexpr TextLiteral ViewBundle = Loc("UiDemo.EditorParts.ViewBundle", "View");
 // 색 속성 견본 색이다(디테일 행 색 막대).
 constexpr LinearColor ColorPropertySample{0.2f, 0.55f, 0.9f, 1.0f};
 
@@ -73,21 +74,28 @@ Result<void> DefineCommands(EditorPartsData& data, Allocator& allocator) noexcep
     const KeyChord ctrlZ{.key = input::Key::Z, .control = true};
     const KeyChord ctrlY{.key = input::Key::Y, .control = true};
     const KeyChord ctrlG{.key = input::Key::G, .control = true};
-    auto added = data.definitions.Add(EditorPartsSaveId, "Save", "Save the current level",
-                                      {ctrlS, {}}, CommandCategory, FileBundle);
+    auto added =
+        data.definitions.Add(EditorPartsSaveId, Loc("UiDemo.EditorParts.Save", "Save"),
+                             Loc("UiDemo.EditorParts.SaveToolTip", "Save the current level"),
+                             {ctrlS, {}}, CommandCategory, FileBundle);
     if (added) {
-        added = data.definitions.Add(EditorPartsUndoId, "Undo", "Undo the last action", {ctrlZ, {}},
-                                     CommandCategory, EditBundle);
+        added = data.definitions.Add(EditorPartsUndoId, Loc("UiDemo.EditorParts.Undo", "Undo"),
+                                     Loc("UiDemo.EditorParts.UndoToolTip", "Undo the last action"),
+                                     {ctrlZ, {}}, CommandCategory, EditBundle);
     }
 
     if (added) {
-        added = data.definitions.Add(EditorPartsRedoId, "Redo", "Redo the last undone action",
-                                     {ctrlY, {}}, CommandCategory, EditBundle);
+        added = data.definitions.Add(
+            EditorPartsRedoId, Loc("UiDemo.EditorParts.Redo", "Redo"),
+            Loc("UiDemo.EditorParts.RedoToolTip", "Redo the last undone action"), {ctrlY, {}},
+            CommandCategory, EditBundle);
     }
 
     if (added) {
-        added = data.definitions.Add(EditorPartsGridId, "Grid", "Toggle the snapping grid",
-                                     {ctrlG, {}}, CommandCategory, ViewBundle);
+        added =
+            data.definitions.Add(EditorPartsGridId, Loc("UiDemo.EditorParts.Grid", "Grid"),
+                                 Loc("UiDemo.EditorParts.GridToolTip", "Toggle the snapping grid"),
+                                 {ctrlG, {}}, CommandCategory, ViewBundle);
     }
 
     if (added) {
@@ -178,23 +186,25 @@ Result<SharedPtr<ToolBar>> MakeSampleToolBar(EditorPartsData& data, Allocator& a
     builder.AddCommand(EditorPartsRedoId, MenuCheckKind::None, RedoIcon);
     builder.BeginSection("View");
     builder.AddCommand(EditorPartsGridId, MenuCheckKind::None, GridIcon);
-    builder.AddToggle("Play", PlayIcon,
+    builder.AddToggle(Loc("UiDemo.EditorParts.Play", "Play"), PlayIcon,
                       Delegate<bool()>::CreateLambda([state]() noexcept { return state->playing; }),
                       Delegate<void(bool)>::CreateLambda(
                           [state](bool value) noexcept { state->playing = value; }),
-                      "Start or stop the preview");
-    builder.AddComboButton("Options", OptionsIcon,
+                      Loc("UiDemo.EditorParts.PlayToolTip", "Start or stop the preview"));
+    builder.AddComboButton(Loc("UiDemo.EditorParts.Options", "Options"), OptionsIcon,
                            MenuFill::CreateLambda([state](MenuBuilder& menu) noexcept {
-                               menu.AddEntry(Text::FromValue("Reset Layout"),
+                               menu.AddEntry(Loc("UiDemo.EditorParts.ResetLayout", "Reset Layout"),
                                              {.execute = Delegate<void()>::CreateLambda(
                                                   [state]() noexcept { ++state->options; })});
-                               menu.AddEntry(Text::FromValue("Show Labels"), {});
+                               menu.AddEntry(Loc("UiDemo.EditorParts.ShowLabels", "Show Labels"),
+                                             {});
                                return Result<void>::Success();
                            }),
-                           "Toolbar options");
+                           Loc("UiDemo.EditorParts.OptionsToolTip", "Toolbar options"));
     builder.AddSeparator();
     builder.AddWidget(
-        "Search", ToolBarWidgetFactory::CreateLambda([shaper](Allocator& widgetAllocator) noexcept {
+        Loc("UiDemo.EditorParts.Search", "Search"),
+        ToolBarWidgetFactory::CreateLambda([shaper](Allocator& widgetAllocator) noexcept {
             return MakeSearchSlot(widgetAllocator, shaper);
         }),
         true);

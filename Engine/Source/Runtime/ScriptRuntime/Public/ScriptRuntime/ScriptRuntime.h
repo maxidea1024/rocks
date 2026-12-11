@@ -4,6 +4,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ScriptRuntime/ScriptHost.h>
+#include <ScriptRuntime/ScriptTypeShare.h>
 #include <SparksVm/VmSession.h>
 
 namespace rocks {
@@ -64,8 +65,12 @@ enum class ScriptPhysicsHook : uint8 {
 
 class ROCKS_SCRIPTRUNTIME_API ScriptRuntime final {
 public:
-    ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
-                  const ObjectAccessContext& access) noexcept;
+    // share는 등록을 함께 쓰는 공유 객체다(16장 20.3절 g2-D1 — runtime보다 오래 살아야 한다).
+    // null이면 runtime이 자기 전용 공유 객체를 쥔다(공유하지 않는다). 공유 객체의 TypeRegistry가
+    // registry의 것과 다르거나 registry에 이미 다른 runtime이 묶였거나 자리가 없으면 Fatal이다(계약
+    // 위반 — ScriptSession이 앞에서 거른다).
+    ScriptRuntime(Allocator& allocator, ObjectRegistry& registry, const ObjectAccessContext& access,
+                  ScriptTypeShare* share = nullptr) noexcept;
     // 붙은 instance나 등록한 클래스가 남아 있으면 Fatal(종료 순서 위반)이고, 아니면 session을 닫고
     // 모듈을 놓는다.
     ~ScriptRuntime() noexcept;
@@ -79,6 +84,11 @@ public:
 
     sparks::VmSession& Session() noexcept {
         return session_;
+    }
+
+    // 등록을 함께 쓰는 공유 객체다(생성 인자 또는 자기 전용 — 16장 20.3절).
+    ScriptTypeShare& TypeShare() noexcept {
+        return *share_;
     }
 
     // host 정의 이벤트를 더한다(15장 19.14절 f3e-D1 — ScriptHost::DefineHostEvent). 링크가 정의를
@@ -411,6 +421,12 @@ private:
     Allocator* allocator_;
     // 만든 Registry의 TypeRegistry다(BindRegistry가 같은지 본다 — 클래스 등록이 여기 있다).
     TypeRegistry* types_ = nullptr;
+    // 자기 전용 공유 객체(생성 인자가 null일 때 쓴다)와 쓰는 공유 객체·그 안의 자리, 공유 클래스
+    // 번호마다 이 runtime의 기록(없으면 null — 16장 20.3절 g2-D3)이다.
+    ScriptTypeShare ownShare_;
+    ScriptTypeShare* share_ = nullptr;
+    uint16 shareSlot_ = NoScriptTypeShareSlot;
+    Array<detail::ScriptClassRecord*> shared_;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
     Array<UniquePtr<detail::ScriptClassRecord>> classes_;

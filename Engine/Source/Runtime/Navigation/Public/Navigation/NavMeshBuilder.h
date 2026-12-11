@@ -58,9 +58,10 @@ public:
 
     // navMesh의 빌드 문맥으로 tile 하나를 geometry에서 짓는다(4.10절 NV4a2 — 처음 빌드와 같은 tile
     // 함수라 같은 입력이면 같은 tile 데이터다). geometry는 tile 범위(가장자리 포함)와 겹치는
-    // 입력이면 되고 더 있어도 된다. 경계 밖 좌표는 빈 tile이다. navMesh는 읽기만 한다(질의
-    // context도 건드리지 않는다). 실패: NotReady(빈 navmesh), InvalidArgument(좌표가 원점에서 float
-    // 정밀도 한도 밖, 비유한 꼭짓점 등 Build와 같은 입력 오류 — Warning), OutOfMemory.
+    // 입력이면 되고 더 있어도 된다. 경계 tile 범위 밖 좌표는 빈 tile이다(처음 빌드가 짓지 않는
+    // 좌표 — 4.10절 NV4a3b). navMesh는 읽기만 한다(질의 context도 건드리지 않는다). 실패:
+    // NotReady(빈 navmesh), InvalidArgument(좌표가 원점에서 float 정밀도 한도 밖, 비유한 꼭짓점 등
+    // Build와 같은 입력 오류 — Warning), OutOfMemory.
     //
     // 스레드: navMesh를 소유한 스레드 전용이다(빌드 문맥을 navMesh에서 직접 읽는다 — worker에서
     // 지을 문맥 사본은 NV4b가 더한다).
@@ -94,6 +95,30 @@ public:
     // 실패: NotReady(빈 navmesh), OutOfMemory.
     static Result<void> AppendBoundsTiles(const NavMesh& navMesh,
                                           Array<NavTileCoord>& out) noexcept;
+
+    // navMesh의 빌드 경계를 bounds로 바꾼다(4.10절 NV4a3b — 경계 volume 바뀜의 tile 처리). 경계
+    // 목록과 거르기 상자만 바꾸고 원점·높이 범위·Recast 설정·tile 자리·빌드 번호·판은 그대로다.
+    // 바꾼 뒤 AppendBoundsAreaTiles로 고른 tile을 다시 지으면 새 경계가 반영된다.
+    //
+    // 사용 예(경계 volume이 움직인 뒤):
+    //   if (auto updated = NavMeshBuilder::UpdateBounds(navMesh, bounds.View()); !updated) {
+    //       // CapacityExceeded면 전체 다시 짓기
+    //   }
+    //
+    // 실패(navMesh는 그대로): NotReady(빈 navmesh), CapacityExceeded(경계 없음, 상자 tile 범위가
+    // 고정 원점의 float 정밀도 한도 밖, 상자 높이가 고정 높이 범위 밖, 경계 tile 수가 tile 자리를
+    // 넘음 — 로그 없음, 전체 다시 짓기로 맞춘다), InvalidArgument(빈·유효하지 않은 상자 — Warning),
+    // OutOfMemory.
+    static Result<void> UpdateBounds(NavMesh& navMesh, Span<const Box<double>> bounds) noexcept;
+
+    // 경계 영역 area(월드 cm — 경계 volume의 이전·새 상자)가 바꿀 수 있는 tile 좌표를 (y, x)
+    // 순서로 out 뒤에 더한다(4.10절 NV4a3b — UE MarkDirtyTiles의 NavigationBounds 영역). XY 여유는
+    // AppendDirtyTiles와 같고, 높이 거르기와 경계 tile 범위 자르기는 하지 않는다(빠진 경계의 tile을
+    // 지우려고 — 그 좌표의 BuildTile은 빈 tile이다). 실패: NotReady(빈 navmesh),
+    // InvalidArgument(유효하지 않은 상자, 좌표가 원점에서 float 정밀도 한도 밖 — Warning),
+    // OutOfMemory(out은 그대로).
+    static Result<void> AppendBoundsAreaTiles(const NavMesh& navMesh, const Box<double>& area,
+                                              Array<NavTileCoord>& out) noexcept;
 };
 
 } // namespace rocks

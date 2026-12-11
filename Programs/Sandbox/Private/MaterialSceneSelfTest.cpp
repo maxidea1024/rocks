@@ -1042,6 +1042,9 @@ struct LoadedContent {
     // 프로젝트 쿠킹 매니페스트의 ClearCoat 아래 법선 설정이다(Renderer 32.4절 RS9a2 — 렌더러
     // RendererGpuDesc에 그대로 넘긴다).
     bool clearCoatBottomNormal = false;
+    // 내장 자원 팩(엔진 렌더 자원 — 렌더러 GPU desc의 noise 시스템 텍스처 출처,
+    // Renderer 21.13절)이다.
+    const render::BuiltinResources* builtins = nullptr;
 };
 
 material::MaterialTextureExtent TextureExtentOf(void* user,
@@ -1833,6 +1836,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = depthPrepass;
     gpuDesc.dbufferDecals = out.dbufferDecals;
@@ -3043,6 +3047,7 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
@@ -3284,6 +3289,7 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = true;
     gpuDesc.msaaSampleCount = samples;
@@ -3746,12 +3752,41 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     // 월드가 없는 화면은 설정을 읽지 않으므로 표본 채널을 직접 준다(32.6.12절 — 장면 I atlas 기준).
     renderer.SetSubsurfaceSamplingChannel(SubsurfaceProfileSceneChannel);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
     Check(opened, "the scene G renderer opens with its material context");
+    // 머티리얼 noise 시스템 텍스처(Renderer 21.13절): 문맥이 팩 텍스처에 이은 handle을 갖고, 팩이
+    // 없는 렌더러는 문맥 설치가 실패한다(음성 — 장면 G 실행에서 한 번).
+    if (opened) {
+        const render::RendererGpu::SystemTextureHandles system = gpu.SystemTextures();
+        auto gradient = handles.Texture(system.perlinNoiseGradient);
+        auto volume = handles.Texture(system.perlinNoise3D);
+        Check(content.builtins != nullptr && gradient && volume &&
+                  gradient.Value() ==
+                      content.builtins->Texture(render::BuiltinTexture::PerlinGradient2D) &&
+                  volume.Value() ==
+                      content.builtins->Texture(render::BuiltinTexture::PerlinGradient3D),
+              "the material context binds the builtin noise system textures");
+    }
+
+    if (opened && out.kind == ShadingModelSceneKind::ShadingModels) {
+        render::Renderer bareRenderer(allocator, desc);
+        render::RendererGpu bare(allocator, bareRenderer, render::RendererGpuDesc{});
+        const bool bareOpened = bare.Open(engineShaders, &projectShaders, slots).IsOk();
+        auto installed = bareOpened ? bare.InstallMaterialContext(handles)
+                                    : Result<void>::Failure(ErrorCode::NotReady);
+        Check(bareOpened && !installed && installed.Error() == ErrorCode::InvalidArgument,
+              "a renderer without the builtin resource pack refuses the material context");
+        Array<render::RenderHandle> bareClosed(allocator);
+        bare.Close(device, bareClosed);
+        for (const render::RenderHandle handle : bareClosed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -4349,6 +4384,7 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
     desc.gpuSceneCapacity = 64;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = false;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -7450,6 +7486,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
         if (assets != nullptr) {
             AssetManager& manager = assets->Manager();
             LoadedContent content(allocator);
+            content.builtins = &resources.Builtins();
             Array<AssetLease> leases(allocator);
             const auto load = [&](AssetId id, TypeId type) noexcept -> const AssetLease* {
                 AssetRequest request;

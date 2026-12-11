@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -74,9 +75,9 @@ TEST(UiFramework_MakeCommandActionQueriesCommandListLive) {
     constexpr Guid toggleId{1, 1};
     constexpr Guid plainId{1, 2};
     constexpr Guid unmappedId{1, 3};
-    REQUIRE(set.Add(toggleId, "Toggle", ""));
-    REQUIRE(set.Add(plainId, "Plain", ""));
-    REQUIRE(set.Add(unmappedId, "Unmapped", ""));
+    REQUIRE(set.Add(toggleId, Invariant("Toggle"), {}));
+    REQUIRE(set.Add(plainId, Invariant("Plain"), {}));
+    REQUIRE(set.Add(unmappedId, Invariant("Unmapped"), {}));
     CommandList commands(allocator, set, bindings);
     bool checked = false;
     bool enabled = true;

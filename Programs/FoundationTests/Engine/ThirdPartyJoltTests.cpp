@@ -436,6 +436,8 @@ void CheckAppliedImpulseFollowsMomentum(bool box, JPH::TempAllocator& temp, JPH:
 // Rocks 수정 GetAppliedContactImpulse(Jolt manifest modifications)가 solver가 실제로 쓴 충격량을
 // 돌려준다(물리 모듈 6.4절, PMU2, 어댑터 경계 10.6절). 구(접촉점 1)와 상자(면 접촉 4점)에서
 // 모든 스텝이 운동량 변화와 같고, collision step이 둘이면 마지막 collision step 값이다.
+// GetAppliedManifoldImpulse는 하위 형상 쌍 manifold 하나의 같은 값이다(물리 모듈 5.4.1절 PH10
+// 리뷰).
 TEST(ThirdParty_JoltReportsAppliedContactImpulse) {
     InstallHooks();
     REQUIRE(JPH::VerifyJoltVersionID());
@@ -458,6 +460,23 @@ TEST(ThirdParty_JoltReportsAppliedContactImpulse) {
         const float halfStep = StepSeconds / static_cast<float>(TwoCollisionSteps);
         CHECK(Near(impulse.GetY(), mass * GravityMetersPerSecondSquared * halfStep,
                    ImpulseTolerance));
+
+        // 구·바닥은 하위 형상이 없어 manifold 하나가 쌍 합과 같다. key는 contact listener 순서다
+        // (ContactConstraintManager::AddContactConstraint가 BodyID가 작은 쪽 — 먼저 만든 바닥 — 을
+        // body 1로 둔다). 값은 key body 2(구)가 받은 쪽이라 쌍 값과 같다. 거꾸로 된 key는 캐시에
+        // 없다.
+        JPH::Vec3 manifold = JPH::Vec3::sZero();
+        JPH::uint manifoldPoints = 0;
+        const JPH::SubShapeIDPair key(scene.floor, JPH::SubShapeID(), scene.sphere,
+                                      JPH::SubShapeID());
+        CHECK(scene.system.GetAppliedManifoldImpulse(key, manifold, manifoldPoints));
+        CHECK(manifoldPoints == points);
+        CHECK(Near(manifold.GetY(), impulse.GetY(), ImpulseTolerance));
+        const JPH::SubShapeIDPair reversed(scene.sphere, JPH::SubShapeID(), scene.floor,
+                                           JPH::SubShapeID());
+        CHECK(!scene.system.GetAppliedManifoldImpulse(reversed, manifold, manifoldPoints));
+        CHECK(manifoldPoints == 0);
+        CHECK(manifold == JPH::Vec3::sZero());
     }
 
     JPH::UnregisterTypes();

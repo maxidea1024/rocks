@@ -465,6 +465,14 @@ private:
         float depth = 0.0f;
         bool probe = false;
         JPH::Vec3 estimatedImpulse = JPH::Vec3::sZero();
+        // 이 하위 형상 쌍이 받은 충격량이다(body 2 기준 — step 뒤 EmitContactPair가 채운다,
+        // probe면 0). 0이 아니거나 probe인 통지만 hit·접촉 쌍 시작이 된다(UE 형상 쌍마다
+        // 거름 — EventDefaults.cpp:173, 5.4.1절).
+        JPH::Vec3 impulse = JPH::Vec3::sZero();
+
+        bool Pushes() const noexcept {
+            return probe || impulse != JPH::Vec3::sZero();
+        }
     };
 
     // 접촉 listener다(6.4절·7.1.12절). probe 접촉의 반작용을 끄고, 알림 표지가 있는 body가 낀
@@ -810,9 +818,9 @@ private:
     // step 직후 이번 step의 접촉을 정렬·합쳐 hit 목록에 더한다(7.1.12절).
     void CollectContactHits() noexcept;
 
-    // 같은 body 쌍의 접촉 묶음 하나를 hit로 바꾼다(알림 표지가 있는 쪽마다 하나). 접촉 쌍
-    // 장부(5.4.1절)에 줄 컴포넌트 쌍도 모은다.
-    void EmitContactPair(Span<const ContactNotice> group) noexcept;
+    // 같은 body 쌍의 접촉 묶음 하나를 hit로 바꾼다(알림 표지가 있는 쪽마다 하나). 통지마다
+    // 하위 형상 쌍 충격량을 채우고, 접촉 쌍 장부(5.4.1절)에 줄 컴포넌트 쌍도 모은다.
+    void EmitContactPair(Span<ContactNotice> group) noexcept;
 
     // 받는 쪽(receiverIsFirst면 body 1) 기준으로 통지 하나의 hit 값을 채운다(7.1.12절 규칙 —
     // impulse는 body 2가 받은 쌍 충격량, probe면 0).
@@ -855,8 +863,12 @@ private:
     bool ContactPairEnded(const ContactPairEntry& entry) const noexcept;
     // 부분이 그 컴포넌트로 남아 있고 접촉에 끼는지다(충돌 켬 physics·probe, body 물리 켬).
     bool PartStillTouches(const BodySlot& slot, uint32 part, ObjectHandle component) const noexcept;
-    // 쌍의 끝을 시작을 받은 쪽마다 쌓는다.
-    void PushContactEnded(const ContactPairEntry& entry) noexcept;
+    // 쌍의 끝을 고른 쪽(endA·endB)마다 쌓는다.
+    void PushContactEnded(const ContactPairEntry& entry, bool endA, bool endB) noexcept;
+    // 장부 칸 한 쪽의 마지막 접촉 부분이 그 컴포넌트로 남아 있고 알림 표지를 껐는지다(5.4.1절
+    // 알림 표지 바꾸기 — 부분이 없으면 거짓, 끝 조건이 따로 본다).
+    bool PartTurnedOffNotify(PhysicsBodyHandle body, uint32 part,
+                             ObjectHandle component) const noexcept;
 
     // hit 문턱이 있으면 step 직전 활성 Dynamic body의 선속도를 칸에 찍는다(7.1.12절).
     void RecordStepStartVelocities() noexcept;

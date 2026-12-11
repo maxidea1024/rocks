@@ -189,9 +189,9 @@ const CommandInfo* CommandSet::Find(Guid id) const noexcept {
     return nullptr;
 }
 
-Result<void> CommandSet::Add(Guid id, StringView label, StringView description,
-                             CommandChords defaults, StringView category,
-                             StringView bundle) noexcept {
+Result<void> CommandSet::Add(Guid id, const Text& label, const Text& description,
+                             CommandChords defaults, const Text& category,
+                             const Text& bundle) noexcept {
     if (id == Guid{} || label.IsEmpty() || !Valid(defaults)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -200,26 +200,9 @@ Result<void> CommandSet::Add(Guid id, StringView label, StringView description,
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    auto& alloc = commands_.GetAllocator();
-    CommandInfo command{id, String(alloc), String(alloc), defaults, String(alloc), String(alloc)};
-    auto stored = command.label.TryAssign(label);
-    if (stored) {
-        stored = command.description.TryAssign(description);
-    }
-
-    if (stored) {
-        stored = command.category.TryAssign(category);
-    }
-
-    if (stored) {
-        stored = command.bundle.TryAssign(bundle);
-    }
-
-    if (!stored) {
-        return stored;
-    }
-
-    return commands_.TryPushBack(Move(command));
+    // 복제는 할당하지 않는다(같은 노드를 공유한다).
+    return commands_.TryPushBack(CommandInfo{id, label.Clone(), description.Clone(), defaults,
+                                             category.Clone(), bundle.Clone()});
 }
 
 Span<const CommandInfo> CommandSet::Commands() const noexcept {
@@ -794,8 +777,8 @@ bool CommandList::ProcessExact(KeyChord chord, bool repeat, bool& bound) const n
             const CommandInfo* other = commands_.Find(entry.id);
             Log::Warning(LogCommands,
                          "Shortcut is bound to both '{First}' and '{Other}'; running the first",
-                         first ? first->label.View() : StringView{},
-                         other ? other->label.View() : StringView{});
+                         first ? first->label.SourcePattern() : StringView{},
+                         other ? other->label.SourcePattern() : StringView{});
             break;
         }
     }

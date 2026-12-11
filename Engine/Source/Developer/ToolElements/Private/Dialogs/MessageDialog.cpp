@@ -216,7 +216,7 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
 
     if (built) {
         built = SetTextToolTip(*copy.Value(), allocator_, shaper_,
-                               Loc("ToolElements.Dialog.CopyMessageTooltip",
+                               Loc("ToolElements.Dialog.CopyMessageToolTip",
                                    "Copy the text in this message to the clipboard (CTRL+C)"));
     }
 
@@ -240,7 +240,7 @@ Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type
     if (built) {
         built = SetTextToolTip(
             *check.Value(), allocator_, shaper_,
-            Loc("ToolElements.Dialog.ApplyToAllTooltip",
+            Loc("ToolElements.Dialog.ApplyToAllToolTip",
                 "Make your choice of Yes or No apply to all remaining items in the current "
                 "operation"));
     }

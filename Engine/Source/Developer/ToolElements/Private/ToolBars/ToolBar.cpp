@@ -116,8 +116,7 @@ Result<void> ToolBar::Initialize(InitArgs&& args) noexcept {
 Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBlock>& block,
                                                      BlockCell& cell) noexcept {
     using ElementResult = Result<SharedPtr<Element>>;
-    const bool showLabel =
-        ResolveToolBarLabelVisibility(labelVisibility_, style_, block->label.View());
+    const bool showLabel = ResolveToolBarLabelVisibility(labelVisibility_, style_, block->label);
     switch (block->kind) {
     case ToolBarBlockKind::Button:
     case ToolBarBlockKind::Toggle: {
@@ -179,8 +178,7 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
         // (UE SWidgetBlock 214–222행 — 32.2절).
         SharedPtr<Element> element = widget.Value();
         if (!block->label.IsEmpty()) {
-            auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(block->label.View()),
-                                        style_.label.font.size);
+            auto label = MakePlainLabel(allocator_, shaper_, block->label, style_.label.font.size);
             auto padded = SharedPtr<Frame>::TryMake(allocator_, allocator_);
             auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
             if (!label || !padded || !row) {
@@ -227,7 +225,7 @@ Result<SharedPtr<Element>> ToolBar::MakeBlockElement(const SharedPtr<ToolBarBloc
 }
 
 Result<void> ToolBar::MakeOverflowButton() noexcept {
-    auto block = SharedPtr<ToolBarBlock>::TryMake(allocator_, allocator_);
+    auto block = SharedPtr<ToolBarBlock>::TryMake(allocator_);
     auto combo = SharedPtr<ToolBarComboButton>::TryMake(allocator_, allocator_, shaper_);
     if (!block || !combo) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -236,10 +234,7 @@ Result<void> ToolBar::MakeOverflowButton() noexcept {
     ToolBarBlock& data = *block.Value();
     data.kind = ToolBarBlockKind::ComboButton;
     data.icon = style_.wrapButton.expandBrush.vectorImage;
-    auto filled = data.toolTip.TryAssign(ToolBarWrapButtonToolTip);
-    if (!filled) {
-        return filled;
-    }
+    data.toolTip = ToolBarWrapButtonToolTip;
 
     auto fill = SharedPtr<MenuFill>::TryMake(
         allocator_, MenuFill::CreateLambda(
@@ -381,7 +376,7 @@ Result<void> ToolBar::RestyleWidgetCell(usize index) noexcept {
     cell.label->SetColor(style_.label.color);
     done = cell.labelFrame->SetPadding(style_.widgetLabelPadding);
     if (done) {
-        done = BindPlainLabel(*cell.label, shaper_, Text::FromValue(blocks_[index]->label.View()),
+        done = BindPlainLabel(*cell.label, shaper_, BlankIfEmpty(blocks_[index]->label),
                               style_.label.font.size);
     }
 
@@ -521,7 +516,8 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
             menu.AddSeparator();
             break;
         case ToolBarBlockKind::ComboButton:
-            menu.AddSubMenu(Text::FromValue(block->label.View()),
+            // 이름 없는 콤보도 빈 글자 행으로 넣는다(무효 Text는 메뉴 레이블을 묶지 못한다).
+            menu.AddSubMenu(BlankIfEmpty(block->label),
                             MenuFill::CreateLambda([fill = block->fill](MenuBuilder& sub) noexcept {
                                 return fill && fill->IsBound() ? fill->Execute(sub)
                                                                : Result<void>::Success();
@@ -566,8 +562,8 @@ Result<void> ToolBar::FillOverflowMenu(MenuBuilder& menu) const noexcept {
                 .check =
                     block->kind == ToolBarBlockKind::Toggle ? MenuCheckKind::Check : block->check,
                 .icon = block->icon,
-                .toolTip = Text::FromValue(block->toolTip.View())};
-            menu.AddEntry(Text::FromValue(block->label.View()), Move(action));
+                .toolTip = block->toolTip.Clone()};
+            menu.AddEntry(block->label, Move(action));
             break;
         }
         }

@@ -1,0 +1,109 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Result.h>
+#include <Meta/TypeSchema.h>
+
+// TypeRegistry 하나 위의 Sparks runtime들이 클래스 등록을 함께 쓰는 공유 객체다
+// (Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.3절 g2-D1).
+namespace rocks {
+
+class ObjectRegistry;
+class ScriptRuntime;
+class TypeRegistry;
+
+namespace detail {
+struct ScriptClassOps;
+struct ScriptEventOps;
+} // namespace detail
+
+// 공유 객체 하나에 둘 수 있는 runtime 수다(편집 World·Tryout World·미리보기 World — 고정 표라
+// runtime 생성이 할당하지 않는다).
+inline constexpr uint32 MaxScriptTypeShareRuntimes = 64;
+
+// runtime 자리 번호가 없음을 나타낸다.
+inline constexpr uint16 NoScriptTypeShareSlot = 0xffff;
+
+// 공유 클래스 번호가 없음을 나타낸다.
+inline constexpr uint32 NoScriptSharedClass = ~uint32{0};
+
+// TypeRegistry 하나에 등록한 Sparks 클래스를 그 위의 runtime 여럿이 함께 쓰게 한다(g2-D1).
+//
+// 목적: 편집 World·Tryout World처럼 TypeRegistry를 공유하는 World마다 runtime(VM session)이
+// 따로 있을 때, 등록한 클래스의 함수표(attach·필드·이벤트)가 객체의 Registry를 묶은 runtime을
+// 찾게 한다(g2-D3 dispatch).
+//
+// 쓰는 법: TypeRegistry 단위 스크립트 문맥을 쥐는 바깥 층이 하나 만들고, 그 TypeRegistry 위에
+// 만드는 `ScriptRuntime`(또는 `ScriptSession`)에 넘긴다.
+//
+//   ScriptTypeShare share(allocator, types);
+//   ScriptSession editor(allocator, &share);
+//   ScriptSession tryout(allocator, &share);
+//
+// 수명: 넘긴 모든 runtime보다 오래 살아야 한다. 소멸 때 runtime이나 공유 클래스가 남았으면
+// Fatal이다(함수표가 해제된 기록을 가리키게 된다). 생성 스레드 전용이다(TypeRegistry 등록과 같다).
+class ROCKS_SCRIPTRUNTIME_API ScriptTypeShare final {
+public:
+    ScriptTypeShare(Allocator& allocator, TypeRegistry& types) noexcept;
+    ~ScriptTypeShare() noexcept;
+
+    ScriptTypeShare(const ScriptTypeShare&) = delete;
+    ScriptTypeShare& operator=(const ScriptTypeShare&) = delete;
+
+    // 공유하는 TypeRegistry다.
+    TypeRegistry& Types() const noexcept {
+        return *types_;
+    }
+
+    // 자리에 든 runtime 수다.
+    uint32 RuntimeCount() const noexcept {
+        return runtimes_;
+    }
+
+    // 등록되어 있는 공유 클래스 수다.
+    usize ClassCount() const noexcept {
+        return liveClasses_;
+    }
+
+    // registry에 묶인 runtime이다(없으면 null — registry가 null이어도 null).
+    ScriptRuntime* RuntimeFor(const ObjectRegistry* registry) const noexcept;
+
+    // handle domain(ObjectRegistry::HandleDomain)의 Registry에 묶인 runtime이다(없으면 null).
+    ScriptRuntime* RuntimeForDomain(uint64 domain) const noexcept;
+
+private:
+    friend class ScriptRuntime;
+    friend struct detail::ScriptClassOps;
+    friend struct detail::ScriptEventOps;
+
+    struct Slot {
+        ScriptRuntime* runtime = nullptr;
+        const ObjectRegistry* registry = nullptr;
+        uint64 domain = 0;
+    };
+
+    // runtime을 빈 자리에 넣는다. 자리가 없으면 Fatal이다(원인 로그).
+    uint16 Enter(ScriptRuntime& runtime) noexcept;
+    // 자리를 비운다(묶인 Registry도 지운다).
+    void Leave(uint16 slot) noexcept;
+    // 자리의 묶인 Registry를 바꾼다(null이면 묶이지 않음).
+    void Bind(uint16 slot, const ObjectRegistry* registry) noexcept;
+    ScriptRuntime* RuntimeAt(uint16 slot) const noexcept {
+        return slot < MaxScriptTypeShareRuntimes ? slots_[slot].runtime : nullptr;
+    }
+
+    // 공유 클래스 번호를 잡는다(빈 번호를 다시 쓴다). 실패는 할당 실패다.
+    Result<uint32> AddClass(TypeId type) noexcept;
+    // 공유 클래스 번호를 놓는다.
+    void RemoveClass(uint32 shared) noexcept;
+
+    Allocator* allocator_;
+    TypeRegistry* types_;
+    Slot slots_[MaxScriptTypeShareRuntimes] = {};
+    uint32 runtimes_ = 0;
+    // 공유 클래스 번호마다 TypeId다(빈 번호는 TypeId{}).
+    Array<TypeId> classes_;
+    usize liveClasses_ = 0;
+};
+
+} // namespace rocks

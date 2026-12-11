@@ -67,6 +67,8 @@ struct PreparedSlot {
     uint32 at = 0;
     uint8 bank = 0;
     uint8 count = 1;
+    // 준비한 runtime의 공유 객체 자리다(commit·discard dispatch — 16장 20.3절 g2-D3).
+    uint16 provider = NoScriptTypeShareSlot;
     void* owned = nullptr;
     uint64 values[InlineSlots] = {};
 };
@@ -262,6 +264,83 @@ struct ScriptClassOps {
         Span<sparks::VmBuffer*> buffers;
     };
 
+    // ---- 공유 등록 dispatch(16장 20.3절 g2-D3) ----
+
+    // runtime의 공유 클래스 번호 기록이다(runtime이 null이거나 그 클래스가 없으면 null).
+    static ScriptClassRecord* SharedRecordIn(const ScriptRuntime* runtime, uint32 shared) noexcept {
+        return runtime != nullptr && shared < runtime->shared_.Size() ? runtime->shared_[shared]
+                                                                      : nullptr;
+    }
+
+    // 공유 클래스를 가진 첫 자리의 기록이다(기본값 읽기 — 캡처는 어느 runtime 것이든 같다).
+    static ScriptClassRecord* AnySharedRecord(const ScriptTypeShare& share,
+                                              uint32 shared) noexcept {
+        for (uint32 slot = 0; slot < MaxScriptTypeShareRuntimes; ++slot) {
+            if (ScriptClassRecord* found =
+                    SharedRecordIn(share.RuntimeAt(static_cast<uint16>(slot)), shared)) {
+                return found;
+            }
+        }
+
+        return nullptr;
+    }
+
+    static void NoRuntimeFor(const ScriptClassRecord& context) noexcept {
+        Log::Error(LogScriptClass,
+                   "Sparks class {Class} has no runtime bound to the object's registry (no "
+                   "session for that World, or its session did not load the class)",
+                   context.toolName.View());
+    }
+
+    // registry를 묶은 runtime의 같은 클래스 기록이다. defaults(null handle — 클래스 기본값
+    // 읽기)면 그 runtime이 클래스를 갖지 않을 때 클래스를 가진 첫 자리의 기록이다. 없으면 원인
+    // 로그 뒤 null이다.
+    static ScriptClassRecord* ClassForRegistry(const ScriptClassRecord& context,
+                                               const ObjectRegistry* registry,
+                                               bool defaults) noexcept {
+        const ScriptTypeShare& share = *context.share;
+        ScriptClassRecord* found = SharedRecordIn(share.RuntimeFor(registry), context.shared);
+        if (found == nullptr && defaults) {
+            found = AnySharedRecord(share, context.shared);
+        }
+
+        if (found == nullptr) {
+            NoRuntimeFor(context);
+        }
+
+        return found;
+    }
+
+    // handle의 Registry(domain)를 묶은 runtime의 같은 클래스 기록이다(없으면 null — 로그는
+    // 호출자가 정한다: release·수명 통로는 travel 뒤 옛 World 객체에서 정상으로 없다).
+    static ScriptClassRecord* ClassForHandle(const ScriptClassRecord& context,
+                                             ObjectHandle handle) noexcept {
+        return SharedRecordIn(context.share->RuntimeForDomain(handle.registry), context.shared);
+    }
+
+    // 객체 밖 필드 연산의 대상 runtime 필드 기록이다(없으면 원인 로그 뒤 null).
+    static const ScriptFieldRecord* FieldFor(const RuntimeExternalFieldOps& self,
+                                             const ExternalFieldTarget& target) noexcept {
+        const ScriptFieldRecord& context = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptClassRecord* record =
+            ClassForRegistry(*context.owner, target.registry, target.handle.IsNull());
+        return record == nullptr ? nullptr : record->scriptFields[context.index].Get();
+    }
+
+    // 준비한 runtime(준비 저장소의 자리)의 필드 기록이다. 준비와 commit·discard 사이에 runtime은
+    // 떠나지 않는다(같은 게시 구간).
+    static const ScriptFieldRecord& PreparedField(const RuntimeExternalFieldOps& self,
+                                                  const PreparedSlot& slot) noexcept {
+        const ScriptFieldRecord& context = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptClassRecord* record =
+            SharedRecordIn(context.owner->share->RuntimeAt(slot.provider), context.owner->shared);
+        if (record == nullptr) {
+            platform::Fatal("Prepared Sparks field store outlived its runtime");
+        }
+
+        return *record->scriptFields[context.index];
+    }
+
     static Result<Storage> StorageOf(const ScriptFieldRecord& field,
                                      const ExternalFieldTarget& target) noexcept {
         ScriptClassRecord& record = *field.owner;
@@ -366,7 +445,12 @@ struct ScriptClassOps {
     template <class T>
     static Result<void> Load(const RuntimeExternalFieldOps& self, const ExternalFieldTarget& target,
                              void* box) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         auto storage = StorageOf(field, target);
         if (!storage) {
             return Result<void>::Failure(storage.Error());
@@ -403,7 +487,9 @@ struct ScriptClassOps {
     static Result<void> FinishPrepare(const RuntimeExternalFieldOps& self,
                                       const ScriptFieldRecord& field, const PreparedSlot& slot,
                                       PreparedExternalStore& prepared) noexcept {
-        WritePrepared(prepared, slot);
+        PreparedSlot stored = slot;
+        stored.provider = field.runtime->shareSlot_;
+        WritePrepared(prepared, stored);
         auto noted = field.runtime->session_.NoteExternalWrite(
             slot.instance, sparks::VmEventKey{field.keyPath, field.keyName}, slot.bank, slot.at,
             slot.count);
@@ -423,7 +509,12 @@ struct ScriptClassOps {
     static Result<void> Prepare(const RuntimeExternalFieldOps& self,
                                 const ExternalFieldTarget& target, void* box,
                                 PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         if (target.handle.IsNull()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
         }
@@ -510,8 +601,8 @@ struct ScriptClassOps {
 
     static void Commit(const RuntimeExternalFieldOps& self,
                        PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
         PreparedSlot slot = ReadPrepared(prepared);
+        const ScriptFieldRecord& field = PreparedField(self, slot);
         sparks::VmSession& session = field.runtime->session_;
         // 준비 뒤 instance가 사라지거나 번호가 바뀌지 않는다(같은 객체의 묶음 게시 구간 — 회수되지
         // 않고 VM이 돌지 않는다). 교환만 한다.
@@ -539,8 +630,8 @@ struct ScriptClassOps {
 
     static void Discard(const RuntimeExternalFieldOps& self,
                         PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
         PreparedSlot slot = ReadPrepared(prepared);
+        const ScriptFieldRecord& field = PreparedField(self, slot);
         if (slot.owned == nullptr) {
             return; // 인라인 준비는 거둘 것이 없다
         }
@@ -560,7 +651,12 @@ struct ScriptClassOps {
 
     static Result<void> LoadMath(const RuntimeExternalFieldOps& self,
                                  const ExternalFieldTarget& target, void* box) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         auto storage = StorageOf(field, target);
         if (!storage) {
             return Result<void>::Failure(storage.Error());
@@ -589,7 +685,12 @@ struct ScriptClassOps {
     static Result<void> PrepareMath(const RuntimeExternalFieldOps& self,
                                     const ExternalFieldTarget& target, void* box,
                                     PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         if (target.handle.IsNull()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
         }
@@ -693,7 +794,12 @@ struct ScriptClassOps {
     // VM struct 버퍼 → 상자. 버퍼가 null이면(NeedsInit attach의 `$init` 전) 상자의 기본 값이다.
     static Result<void> LoadStruct(const RuntimeExternalFieldOps& self,
                                    const ExternalFieldTarget& target, void* box) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         auto storage = StorageOf(field, target);
         if (!storage) {
             return Result<void>::Failure(storage.Error());
@@ -725,7 +831,12 @@ struct ScriptClassOps {
     static Result<void> PrepareStruct(const RuntimeExternalFieldOps& self,
                                       const ExternalFieldTarget& target, void* box,
                                       PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         if (target.handle.IsNull()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
         }
@@ -923,7 +1034,12 @@ struct ScriptClassOps {
     template <class C, class T>
     static Result<void> LoadArray(const RuntimeExternalFieldOps& self,
                                   const ExternalFieldTarget& target, void* box) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         auto storage = StorageOf(field, target);
         if (!storage) {
             return Result<void>::Failure(storage.Error());
@@ -1057,7 +1173,12 @@ struct ScriptClassOps {
     static Result<void> PrepareArray(const RuntimeExternalFieldOps& self,
                                      const ExternalFieldTarget& target, void* box,
                                      PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         if (target.handle.IsNull()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
         }
@@ -1175,7 +1296,12 @@ struct ScriptClassOps {
 
     static Result<void> LoadErasedArray(const RuntimeExternalFieldOps& self,
                                         const ExternalFieldTarget& target, void* box) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         auto storage = StorageOf(field, target);
         if (!storage) {
             return Result<void>::Failure(storage.Error());
@@ -1270,7 +1396,12 @@ struct ScriptClassOps {
     static Result<void> PrepareErasedArray(const RuntimeExternalFieldOps& self,
                                            const ExternalFieldTarget& target, void* box,
                                            PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         if (target.handle.IsNull()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
         }
@@ -1580,7 +1711,12 @@ struct ScriptClassOps {
 
     static Result<void> LoadErasedMap(const RuntimeExternalFieldOps& self,
                                       const ExternalFieldTarget& target, void* box) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         auto storage = StorageOf(field, target);
         if (!storage) {
             return Result<void>::Failure(storage.Error());
@@ -1691,7 +1827,12 @@ struct ScriptClassOps {
     static Result<void> PrepareErasedMap(const RuntimeExternalFieldOps& self,
                                          const ExternalFieldTarget& target, void* box,
                                          PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         if (target.handle.IsNull()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
         }
@@ -1944,7 +2085,12 @@ struct ScriptClassOps {
 
     static Result<void> LoadOptionalStruct(const RuntimeExternalFieldOps& self,
                                            const ExternalFieldTarget& target, void* box) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         auto storage = StorageOf(field, target);
         if (!storage) {
             return Result<void>::Failure(storage.Error());
@@ -1961,7 +2107,12 @@ struct ScriptClassOps {
     static Result<void> PrepareOptionalStruct(const RuntimeExternalFieldOps& self,
                                               const ExternalFieldTarget& target, void* box,
                                               PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         if (target.handle.IsNull()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
         }
@@ -2032,7 +2183,12 @@ struct ScriptClassOps {
     // VM case 번호([case] 또는 [있음, case]) → 상자 FieldValue{Enum, id, enumerator 값}.
     static Result<void> LoadEnum(const RuntimeExternalFieldOps& self,
                                  const ExternalFieldTarget& target, void* box) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         auto storage = StorageOf(field, target);
         if (!storage) {
             return Result<void>::Failure(storage.Error());
@@ -2085,7 +2241,12 @@ struct ScriptClassOps {
     static Result<void> PrepareEnum(const RuntimeExternalFieldOps& self,
                                     const ExternalFieldTarget& target, void* box,
                                     PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         if (target.handle.IsNull()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
         }
@@ -2154,7 +2315,12 @@ struct ScriptClassOps {
     template <class U, bool Math>
     static Result<void> LoadOptional(const RuntimeExternalFieldOps& self,
                                      const ExternalFieldTarget& target, void* box) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         auto storage = StorageOf(field, target);
         if (!storage) {
             return Result<void>::Failure(storage.Error());
@@ -2224,7 +2390,12 @@ struct ScriptClassOps {
     static Result<void> PrepareOptional(const RuntimeExternalFieldOps& self,
                                         const ExternalFieldTarget& target, void* box,
                                         PreparedExternalStore& prepared) noexcept {
-        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
         if (target.handle.IsNull()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
         }
@@ -2853,8 +3024,15 @@ struct ScriptClassOps {
     // 재생하고, 소유 객체 VM instance의 그 필드 Ref 자리에 subobject handle을 둔다(VM 필드는
     // 약한 handle — 원본은 엔진 칸). 쓰기 거부는 원인 로그 뒤 그 오류로 생성 실패다.
     static Result<void> SubobjectDefaults(SubobjectDefaultsContext& context) noexcept {
-        const ScriptClassRecord& record = *static_cast<const ScriptClassRecord*>(
+        const ScriptClassRecord& declared = *static_cast<const ScriptClassRecord*>(
             context.DeclaringType().Ops().externalInstance.context);
+        const ScriptClassRecord* resolved = ClassForHandle(declared, context.Owner().Handle());
+        if (resolved == nullptr) {
+            NoRuntimeFor(declared);
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptClassRecord& record = *resolved;
         ScriptRuntime& runtime = *record.runtime;
         ConstructionContext* transaction = context.Transaction();
         if (transaction == nullptr) {
@@ -2938,8 +3116,14 @@ struct ScriptClassOps {
 
     static Result<void> Attach(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
                                Object&) noexcept {
-        ScriptClassRecord& record =
-            *static_cast<ScriptClassRecord*>(const_cast<void*>(self.context));
+        const ScriptClassRecord& context = *static_cast<const ScriptClassRecord*>(self.context);
+        ScriptClassRecord* resolved = ClassForHandle(context, handle);
+        if (resolved == nullptr) {
+            NoRuntimeFor(context);
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        ScriptClassRecord& record = *resolved;
         ScriptRuntime& runtime = *record.runtime;
         auto encoded = runtime.host_.ToVm(handle);
         if (!encoded) {
@@ -2990,9 +3174,14 @@ struct ScriptClassOps {
     }
 
     static void Release(const RuntimeExternalInstanceOps& self, ObjectHandle handle) noexcept {
-        ScriptClassRecord& record =
-            *static_cast<ScriptClassRecord*>(const_cast<void*>(self.context));
-        ScriptRuntime& runtime = *record.runtime;
+        const ScriptClassRecord& context = *static_cast<const ScriptClassRecord*>(self.context);
+        // 묶인 runtime이 없으면(travel 뒤 옛 World 객체) 뗄 instance도 없다.
+        ScriptClassRecord* record = ClassForHandle(context, handle);
+        if (record == nullptr) {
+            return;
+        }
+
+        ScriptRuntime& runtime = *record->runtime;
         auto encoded = runtime.host_.ToVm(handle);
         if (!encoded) {
             return;
@@ -3007,9 +3196,13 @@ struct ScriptClassOps {
     static Result<ExternalLifecycleOutcome> Lifecycle(const RuntimeExternalInstanceOps& self,
                                                       ObjectHandle handle,
                                                       const ExternalLifecycleCall& call) noexcept {
-        ScriptClassRecord& record =
-            *static_cast<ScriptClassRecord*>(const_cast<void*>(self.context));
-        return record.runtime->RunLifecycle(handle, call);
+        const ScriptClassRecord& context = *static_cast<const ScriptClassRecord*>(self.context);
+        ScriptClassRecord* record = ClassForHandle(context, handle);
+        if (record == nullptr) {
+            return Result<ExternalLifecycleOutcome>::Failure(ErrorCode::WrongContext);
+        }
+
+        return record->runtime->RunLifecycle(handle, call);
     }
 
     // 클래스 Tick 기본값이다(14절 EI3b1d): hook 종류(Tick·FixedTick·LateTick)마다 기반 사슬부터
@@ -4872,6 +5065,7 @@ struct ScriptClassOps {
 
             ScriptFieldRecord& script = *fieldMade.Value();
             script.owner = &record;
+            script.index = static_cast<uint32>(record.scriptFields.Size());
             script.runtime = &runtime;
             script.ownerName = record.name.View();
             script.id = GuidOf(field.id);
@@ -5058,8 +5252,15 @@ struct ScriptClassOps {
         }
 
         ops.externalInstance.tickDefaults = record.tickDefaults;
+        // 공유 클래스 번호(16장 20.3절 g2-D3)와 이 runtime의 번호 표 자리를 등록 앞에서 잡는다.
+        if (auto shared = ReserveShared(runtime, record); !shared) {
+            runtime.session_.ReleaseInitialValues(record.initial);
+            return shared;
+        }
+
         auto registered = types.Register(schema, Move(ops));
         if (!registered) {
+            runtime.share_->RemoveClass(record.shared);
             runtime.session_.ReleaseInitialValues(record.initial);
             reason.AppendFormat("Sparks class '{}': the type registry refused it ({})", className,
                                 ErrorCodeName(registered.Error()));
@@ -5070,8 +5271,35 @@ struct ScriptClassOps {
         record.registered = true;
         if (auto pushed = runtime.classes_.TryPushBack(Move(made.Value())); !pushed) {
             static_cast<void>(types.Unregister(record.token));
+            runtime.share_->RemoveClass(record.shared);
             runtime.session_.ReleaseInitialValues(record.initial);
             return pushed;
+        }
+
+        runtime.shared_[record.shared] = &record;
+        return Result<void>::Success();
+    }
+
+    // 클래스 기록의 공유 클래스 번호를 잡고 runtime 번호 표를 그 번호까지 늘린다(16장 20.3절
+    // g2-D3). 실패는 할당 실패다(잡은 번호는 놓는다).
+    static Result<void> ReserveShared(ScriptRuntime& runtime, ScriptClassRecord& record) noexcept {
+        auto shared = runtime.share_->AddClass(record.id);
+        if (!shared) {
+            return Result<void>::Failure(shared.Error());
+        }
+
+        record.share = runtime.share_;
+        record.shared = shared.Value();
+        const usize had = runtime.shared_.Size();
+        if (had <= record.shared) {
+            if (auto grown = runtime.shared_.TryResize(usize(record.shared) + 1); !grown) {
+                runtime.share_->RemoveClass(record.shared);
+                return grown;
+            }
+
+            for (usize at = had; at < runtime.shared_.Size(); ++at) {
+                runtime.shared_[at] = nullptr;
+            }
         }
 
         return Result<void>::Success();
@@ -5181,6 +5409,9 @@ void ScriptRuntime::RollbackClasses(usize first) noexcept {
         if (auto removed = types.Unregister(record.token); !removed) {
             platform::Fatal("Rollback of a just-registered Sparks class failed");
         }
+
+        shared_[record.shared] = nullptr;
+        share_->RemoveClass(record.shared);
         session_.ReleaseInitialValues(record.initial);
         static_cast<void>(classes_.TryRemoveAt(classes_.Size() - 1));
     }
@@ -5230,6 +5461,8 @@ Result<void> ScriptRuntime::UnregisterClasses() noexcept {
             return removed;
         }
 
+        shared_[record.shared] = nullptr;
+        share_->RemoveClass(record.shared);
         session_.ReleaseInitialValues(record.initial);
         static_cast<void>(classes_.TryRemoveAt(classes_.Size() - 1));
     }
