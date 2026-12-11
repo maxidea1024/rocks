@@ -15,12 +15,12 @@
 #include <Renderer/FullscreenPixelShader.h>
 
 // sky atmosphere의 그래프 쪽이다(Docs/Design/Renderer 28.5절 RS5d2). 장면마다 transmittance·다중
-// 산란 LUT를, view마다 sky view LUT·AP 볼륨을 compute로 만들고(모두 RGBA16Float), 하늘 pass(엔진
-// 셰이더 FullscreenTriangleVertex·SkyAtmospherePixel)가 SceneColor에 dst = L + dst × T로 섞는다(UE
-// 블렌드 One·SrcAlpha, RGB만). RendererGpu가 장면에 대기가 있는 view마다 불투명 조명 뒤·안개 앞에
-// 넣는다.
+// 산란·먼 하늘빛(28.8절 RS5g — 1×1, 안개 하늘 ambient) LUT를, view마다 sky view LUT·AP 볼륨을
+// compute로 만들고(모두 RGBA16Float), 하늘 pass(엔진 셰이더
+// FullscreenTriangleVertex·SkyAtmospherePixel)가 SceneColor에 dst = L + dst × T로 섞는다(UE 블렌드
+// One·SrcAlpha, RGB만). RendererGpu가 장면에 대기가 있는 view마다 불투명 조명 뒤·안개 앞에 넣는다.
 //
-// 사용 예(엔진 집합을 열 때 한 번, 장면마다 LUT 둘, view마다 LUT 둘과 pass 하나):
+// 사용 예(엔진 집합을 열 때 한 번, 장면마다 LUT 셋, view마다 LUT 둘과 pass 하나):
 //   render::SkyAtmosphereShaders shaders;
 //   render::OpenSkyAtmosphere(allocator, engineSet, slots, shaders);
 //   auto scene = render::AddSkyAtmosphereSceneLutPasses(graph, cache, engineSet, shaders,
@@ -34,15 +34,16 @@ enum class SkyAtmosphereLut : uint8 {
     Transmittance = 0,
     MultiScattering = 1,
     SkyView = 2,
-    AerialPerspective = 3
+    AerialPerspective = 3,
+    DistantSkyLight = 4
 };
 
-inline constexpr uint32 SkyAtmosphereLutCount = 4;
+inline constexpr uint32 SkyAtmosphereLutCount = 5;
 
 // 열린 sky atmosphere 셰이더다.
 struct SkyAtmosphereShaders {
-    uint32 lutEntries[SkyAtmosphereLutCount] = {NoShaderSetEntry, NoShaderSetEntry,
-                                                NoShaderSetEntry, NoShaderSetEntry};
+    uint32 lutEntries[SkyAtmosphereLutCount] = {
+        NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
     SharedConstantSlotMap lutSlotMaps[SkyAtmosphereLutCount];
     UniquePtr<ShaderResourceMap> lutResourceMaps[SkyAtmosphereLutCount];
     uint32 vertexEntry = NoShaderSetEntry;
@@ -50,10 +51,14 @@ struct SkyAtmosphereShaders {
     SampledFullscreenPixelShaders pass;
 };
 
-// 장면 LUT 둘이다(대기가 있는 장면마다 프레임에 한 번).
+// 장면 LUT 셋이다(대기가 있는 장면마다 프레임에 한 번). 먼 하늘빛 LUT는 1×1 RGBA16Float이고
+// rgb가 높이 6 km의 균일 위상 하늘 휘도 평균(노출 전 — UE DistantSkyLightLutBuffer)이다. 안개
+// (HeightFog.rsh)·투명 pass·sky light capture 안개가 같은 그래프의 이 텍스처를 읽으므로 그 pass들은
+// 모두 LUT pass 뒤에 온다(UE는 장면이 가진 buffer라 앞 프레임 값을 읽을 수 있다 — 28.8절).
 struct SkyAtmosphereSceneLuts {
     GraphTexture transmittance;
     GraphTexture multiScattering;
+    GraphTexture distantSkyLight;
 };
 
 // view LUT 둘이다(sky view 2D, AP 볼륨 3D).
@@ -79,15 +84,16 @@ struct SkyAtmospherePassInputs {
 
 // 엔진 집합에서 sky atmosphere 셰이더를 연다(파이프라인 binding 이름은 쓰기 대상 하나 — LUT CS는
 // lutTarget 또는 volumeTarget, 하늘 pass 표본별 판은 장치에 표본 빈도 shading이 있을 때만 —
-// FullscreenPixelShader.h). 실패: LUT CS 넷·SkyAtmospherePixel·SkyAtmosphereMsaaPixel·
+// FullscreenPixelShader.h). 실패: LUT CS 다섯·SkyAtmospherePixel·SkyAtmosphereMsaaPixel·
 // FullscreenTriangleVertex가 없음(엔진 셰이더 쿠킹이 오래됨) NotFound, 공유 상수·자원 지도를 만들
 // 수 없음 — 모두 Log Error와 그 오류다.
 ROCKS_RENDERER_API Result<void> OpenSkyAtmosphere(Allocator& allocator, ShaderSet& shaders,
                                                   const SharedConstantSlotTable& slots,
                                                   SkyAtmosphereShaders& out) noexcept;
 
-// 장면 LUT 둘(transmittance → 다중 산란)을 compute pass로 넣는다. bindings는 View·SkyAtmosphere가
-// 묶인 묶음(장면 첫 view 것 — LUT는 대기 값만 읽는다)이다. 실패: 그래프 arena·파이프라인 오류.
+// 장면 LUT 셋(transmittance → 다중 산란 → 먼 하늘빛)을 compute pass로 넣는다. bindings는
+// View·SkyAtmosphere가 묶인 묶음(장면 첫 view 것 — LUT는 대기 값만 읽는다)이다. 실패: 그래프
+// arena·파이프라인 오류.
 ROCKS_RENDERER_API Result<SkyAtmosphereSceneLuts>
 AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                const SkyAtmosphereShaders& opened,
@@ -105,6 +111,13 @@ AddSkyAtmosphereViewLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderSe
 // compute pass가 쓰기 상태로 연다). 셰이더는 SkyAtmosphere 상수가 0이면 읽지 않는다(UE 검은 볼륨
 // dummy 자리). 실패: 그래프 텍스처·arena 오류.
 ROCKS_RENDERER_API Result<GraphTexture> AddSkyAtmosphereEmptyVolume(RenderGraph& graph) noexcept;
+
+// 대기가 없을 때 LUT 자리에 묶는 1×1 검은 2D 텍스처(RGBA16Float, 0 upload — Sampled)를 만든다
+// (28.8절 RS5g — UE GBlackTexture·검은 DistantSkyLightLutBuffer 자리). 안개는 먼 하늘빛 LUT 값에
+// 0 배율을 곱하므로 내용이 실제 0이어야 한다(정해지지 않은 값의 NaN이 0 × NaN으로 번지지 않게).
+// name은 그래프 자원 이름(정적 문자열)이다. 실패: 그래프 텍스처·upload 오류.
+ROCKS_RENDERER_API Result<GraphTexture> CreateSkyAtmosphereBlackLut(RenderGraph& graph,
+                                                                    const char* name) noexcept;
 
 // view 하나의 하늘 pass를 넣는다(SceneColor Load·섞기, view 사각형 viewport·scissor). 실패: 그
 // 표본 수의 셰이더가 열리지 않음(표본 빈도 shading 없음·1·2·4 밖) Unsupported — Log Error, 그래프

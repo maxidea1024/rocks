@@ -26,6 +26,8 @@ class UiWindowSet;
 
 namespace rocks::editor {
 
+class ShellAssetBrowsing;
+
 // 창 제목의 제품 이름이다(번역하지 않는다 — 레벨이 열리면 " - <이름>"이 붙는다).
 inline constexpr StringView ShellProductTitle = "Rocks Strata";
 
@@ -96,6 +98,23 @@ public:
     // 되돌리기 Create 단계 하나). 실패는 오류 대화상자를 띄우고 그 오류다.
     Result<AssetId> CreateLevel(const AssetCreateArgs& args) noexcept;
 
+    // 에셋 선택기 재료를 건다(Open Level 대화상자 — null이면 명령이 꺼진다). browsing은 창 집합보다
+    // 오래 산다.
+    void SetAssetBrowsing(ShellAssetBrowsing* browsing) noexcept {
+        browsing_ = browsing;
+    }
+
+    // File › Open Level...이다(33.13절 4 — UE FEditorFileUtils::LoadMap의 Open Level 대화상자):
+    // LevelAsset 한 개 고르기 대화상자를 열고, 고르면 OpenLevel이다(dirty면 저장 물음 그대로).
+    // 오류: 이미 열림 AlreadyExists, 선택기·창 없음 NotReady, 대화상자 오류.
+    Result<void> OpenLevelDialog() noexcept;
+    bool CanOpenLevelDialog() const noexcept;
+
+    // Open Level 대화상자가 열려 있는지다(self-test).
+    bool IsChoosingLevel() const noexcept {
+        return choosingLevel_;
+    }
+
     // 열린 레벨을 저장한다(Save Current Level). 실패는 오류 대화상자를 띄우고 거짓이다.
     bool SaveLevel() noexcept;
     void Undo() noexcept;
@@ -159,6 +178,7 @@ private:
     ui::UiWindowSet* windows_ = nullptr;
     ui::UiWindow* primary_ = nullptr;
     SharedPtr<ui::Element> anchor_;
+    ShellAssetBrowsing* browsing_ = nullptr;
     SharedPtr<ui::CustomDialog> prompt_;
     SharedPtr<ui::MessageDialog> message_;
     Continuation pending_;
@@ -169,6 +189,7 @@ private:
     bool titleDirty_ = false;
     // 저장 물음에서 나가기를 확인했다(Save 성공·Don't Save).
     bool exitConfirmed_ = false;
+    bool choosingLevel_ = false;
     uint64 requestId_ = 0;
 };
 

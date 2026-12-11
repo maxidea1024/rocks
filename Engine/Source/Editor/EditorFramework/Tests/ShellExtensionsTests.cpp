@@ -1,4 +1,5 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 
 #include <Core/Memory/SystemAllocator.h>
@@ -606,6 +607,73 @@ TEST(ShellExtensions_AssetDetailsFactory) {
     auto gone = extensions.MakeAssetDetails(args);
     CHECK(!gone && gone.Error() == ErrorCode::NotFound);
     extensions.SetAssetDetailsListener(nullptr);
+}
+
+// 에셋 선택기 공장(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.13절 4): 없으면 MakeAssetPicker
+// NotFound, 빈 공장 InvalidArgument, 하나만(AlreadyExists). 공장은 config를 받고 빈 element는
+// InvalidArgument다. 토큰을 놓으면 빠진다. 셸 연결(ShellAssetBrowsing)은 재료가 모자라면 만들지
+// 않는다(NotFound).
+TEST(ShellExtensions_AssetPickerFactory) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    uint32 made = 0;
+    bool empty = false;
+    editor::AssetPickerSelectionMode seen = editor::AssetPickerSelectionMode::Multi;
+    Allocator* memory = &allocator;
+    const auto makeExtension = [memory, &made, &empty, &seen]() noexcept {
+        return editor::AssetPickerExtension{
+            .make = editor::AssetPickerFactory::CreateLambda(
+                [memory, &made, &empty, &seen](const editor::AssetPickerArgs&,
+                                               editor::AssetPickerConfig&& config) noexcept {
+                    ++made;
+                    seen = config.selection;
+                    if (empty) {
+                        return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>());
+                    }
+
+                    auto frame = SharedPtr<ui::Frame>::TryMake(*memory, *memory);
+                    if (!frame) {
+                        return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+                    }
+
+                    return Result<SharedPtr<ui::Element>>::Success(
+                        SharedPtr<ui::Element>(frame.Value()));
+                }),
+            .lease = {}};
+    };
+
+    CHECK(!extensions.HasAssetPicker());
+    auto missing = extensions.MakeAssetPicker({}, {});
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+    auto unbound = extensions.RegisterAssetPicker({});
+    CHECK(!unbound && unbound.Error() == ErrorCode::InvalidArgument);
+
+    auto token = extensions.RegisterAssetPicker(makeExtension());
+    REQUIRE(token);
+    CHECK(extensions.HasAssetPicker());
+    auto second = extensions.RegisterAssetPicker(makeExtension());
+    CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
+
+    auto picker =
+        extensions.MakeAssetPicker({}, {.selection = editor::AssetPickerSelectionMode::Single});
+    REQUIRE(picker);
+    CHECK(picker.Value() && made == 1 && seen == editor::AssetPickerSelectionMode::Single);
+    empty = true;
+    auto blank = extensions.MakeAssetPicker({}, {});
+    CHECK(!blank && blank.Error() == ErrorCode::InvalidArgument && made == 2);
+
+    // 셸 연결: 재료(세션·셰이퍼)가 없으면 공장이 있어도 만들지 않는다.
+    editor::ShellAssetBrowsing browsing(allocator);
+    CHECK(!browsing.CanMakeAssetPicker());
+    auto unset = browsing.MakeAssetPicker({});
+    CHECK(!unset && unset.Error() == ErrorCode::NotFound);
+    browsing.SetPickerSource(&extensions, {.allocator = &allocator});
+    CHECK(!browsing.CanMakeAssetPicker() && made == 2);
+
+    token.Value().Reset();
+    CHECK(!extensions.HasAssetPicker());
+    auto gone = extensions.MakeAssetPicker({}, {});
+    CHECK(!gone && gone.Error() == ErrorCode::NotFound);
 }
 
 // 서랍 연결이다(Docs/Design/RocksStrata 20.10절 STD163): drawer.id가 있는 확장은 Attach가 서랍

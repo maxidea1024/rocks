@@ -295,6 +295,32 @@ const RenderLightDesc* RenderLightTable::AtmosphereLight(uint32 index) const noe
     return &descs_[atmosphereRows_[index]];
 }
 
+const RenderLightDesc* RenderLightTable::FirstDirectionalLight() const noexcept {
+    // view directional 목록의 첫 광원과 같은 순서다(우선순위 높은 순, 같으면 행 순 —
+    // GatherViewLights).
+    const RenderLightDesc* first = nullptr;
+    for (uint32 row = 0; row < alive_.Size(); ++row) {
+        const RenderLightDesc& desc = descs_[row];
+        if (!alive_[row] || desc.kind != RenderLightKind::Directional) {
+            continue;
+        }
+
+        if (first == nullptr || desc.forwardShadingPriority > first->forwardShadingPriority) {
+            first = &desc;
+        }
+    }
+
+    return first;
+}
+
+Vec3d RenderLightTable::AtmosphereLightIlluminanceOnGround(uint32 index) const noexcept {
+    if (index >= RenderAtmosphereLightCount || atmosphereRows_[index] == NoAtmosphereLightRow) {
+        return Vec3d();
+    }
+
+    return LightingColor(atmosphereRows_[index]);
+}
+
 Vec3d RenderLightTable::LightingColor(uint32 row) const noexcept {
     const Vec3d& color = descs_[row].color;
     if (!atmosphere_.present) {

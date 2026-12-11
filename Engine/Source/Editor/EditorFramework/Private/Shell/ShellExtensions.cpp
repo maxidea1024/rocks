@@ -358,7 +358,44 @@ ShellExtensions::MakeAssetDetails(const AssetDetailsArgs& args) noexcept {
     return made;
 }
 
+Result<ShellExtensionToken>
+ShellExtensions::RegisterAssetPicker(AssetPickerExtension&& extension) noexcept {
+    if (!extension.make.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (pickerHandle_ != 0) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    picker_ = Move(extension);
+    pickerHandle_ = nextHandle_++;
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, pickerHandle_));
+}
+
+Result<SharedPtr<ui::Element>>
+ShellExtensions::MakeAssetPicker(AssetPickerArgs args, AssetPickerConfig&& config) noexcept {
+    if (!picker_.make.IsBound()) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    args.lease = picker_.lease;
+    auto made = picker_.make.Execute(args, Move(config));
+    if (made && !made.Value()) {
+        Log::Error(LogEditorFramework, "The asset picker factory returned no element");
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return made;
+}
+
 void ShellExtensions::Release(uint64 handle) noexcept {
+    if (handle != 0 && handle == pickerHandle_) {
+        picker_ = {};
+        pickerHandle_ = 0;
+        return;
+    }
+
     if (handle != 0 && handle == detailsHandle_) {
         // 창이 이 공장의 내용을 먼저 놓는다(내용은 lease 사본으로 코드를 보존한다).
         if (detailsListener_ != nullptr) {

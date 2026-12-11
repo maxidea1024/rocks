@@ -536,8 +536,7 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
     record.depthStencilTexture = info.kind == PixelFormatKind::DepthStencil;
     record.samplerDesc = desc.sampler;
     gl_.GenTextures(1, &record.texture);
-    gl_.ActiveTexture(GL_TEXTURE0 + UploadTextureUnit);
-    gl_.BindTexture(record.target, record.texture);
+    BindUnitTexture(UploadTextureUnit, record.target, record.texture);
     // 2D·cube는 TexStorage2D(cube는 6면을 한 번에), 2D 배열·cube 배열·3D는 TexStorage3D다(cube
     // 배열의 깊이는 layer 수 = cube × 6, ES 3.2 8.18절).
     const auto levels = static_cast<GLsizei>(desc.mipLevels);
@@ -1346,8 +1345,7 @@ bool GlesDevice::CreateBackBuffer(SwapChainRecord& record, uint32 width, uint32 
     const GlesTextureFormat* format = FindTextureFormat(PixelFormat::RGBA8UnormSrgb, features_);
     GLuint texture = 0;
     gl_.GenTextures(1, &texture);
-    gl_.ActiveTexture(GL_TEXTURE0 + UploadTextureUnit);
-    gl_.BindTexture(GL_TEXTURE_2D, texture);
+    BindUnitTexture(UploadTextureUnit, GL_TEXTURE_2D, texture);
     gl_.TexStorage2D(GL_TEXTURE_2D, 1, format->internalFormat, static_cast<GLsizei>(width),
                      static_cast<GLsizei>(height));
     const GLuint framebuffer = CreateColorFramebuffer(texture);
@@ -1430,8 +1428,7 @@ void GlesDevice::ApplySamplerAnisotropy(GLuint sampler, uint32 maxAnisotropy) no
 
 Result<void> GlesDevice::UploadMip(const TextureRecord& record, uint32 level,
                                    const uint8* pixels) noexcept {
-    gl_.ActiveTexture(GL_TEXTURE0 + UploadTextureUnit);
-    gl_.BindTexture(record.target, record.texture);
+    BindUnitTexture(UploadTextureUnit, record.target, record.texture);
     gl_.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
     // cube는 면마다 TEXTURE_CUBE_MAP_POSITIVE_X + 면 대상으로 올린다(면 순서는 Rocks·UE·D3D와
     // 같다). 다른 차원은 대상 하나에 그 mip의 모든 layer·깊이 면을 한 번에 올린다.

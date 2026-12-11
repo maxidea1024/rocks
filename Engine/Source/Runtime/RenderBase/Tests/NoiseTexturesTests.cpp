@@ -1,4 +1,5 @@
 #include <Core/Hash/Sha256.h>
+#include <RenderBase/LcgFractionStream.h>
 #include <RenderBase/NoiseTextures.h>
 #include <TestSupport/Test.h>
 
@@ -95,6 +96,31 @@ TEST(RenderBase_NoiseTexturesMatchUeData) {
 
     CHECK(borders);
     CHECK(dots);
+}
+
+// LcgFractionStream은 UE FRandomStream과 같은 수열을 낸다(seed·mutate 식 Seed × 196314165 +
+// 907633515, 분수 (Seed >> 9) × 2^-23 — 기대값은 따로 계산한 수). 상수식으로도 같다.
+TEST(RenderBase_LcgFractionStreamMatchesUe) {
+    LcgFractionStream stream(0xDE4DC0DEu);
+    CHECK(stream.NextFraction() == 0.7221493721008301f);
+    CHECK(stream.NextFraction() == 0.3354811668395996f);
+    LcgFractionStream zero(0u);
+    CHECK(zero.NextFraction() == static_cast<float>(907633515u >> 9) / 8388608.0f);
+    CHECK(zero.State() == 907633515u);
+    constexpr float folded = [] {
+        LcgFractionStream constant(0xDE4DC0DEu);
+        return constant.NextFraction();
+    }();
+    static_assert(folded == 0.7221493721008301f);
+    // 분수는 [0, 1)이다.
+    LcgFractionStream range(1u);
+    bool inside = true;
+    for (uint32 index = 0; index < 4096; ++index) {
+        const float value = range.NextFraction();
+        inside = inside && value >= 0.0f && value < 1.0f;
+    }
+
+    CHECK(inside);
 }
 
 TEST(RenderBase_NoiseTextureDescs) {

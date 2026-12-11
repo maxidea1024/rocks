@@ -6,14 +6,14 @@
 
 namespace rocks::editor {
 
-class AssetBrowserView;
+class AssetBrowserRowHost;
 
 // 자산 보기의 행 원본이다(Docs/Design/RocksStrata 22.5절 ST8a4 1 — 견본 BrowserAssetSource, 행
 // 재사용). 항목은 본체가 모은 지금 목록(AssetBrowserView::Shown — 목록 부품 키)이고, 행은 보기
 // 방식(타일·목록)의 AssetBrowserAssetRow다.
 class AssetBrowserAssetSource final : public ui::TableRowSource {
 public:
-    AssetBrowserAssetSource(AssetBrowserView& view, AssetBrowserViewMode mode) noexcept;
+    AssetBrowserAssetSource(AssetBrowserRowHost& view, AssetBrowserViewMode mode) noexcept;
 
     uint32 RootCount() const noexcept override;
     uint64 RootKey(uint32 index) const noexcept override;
@@ -22,7 +22,7 @@ public:
     void SetRowSelected(ui::Element& row, ui::TableItem item, bool selected) noexcept override;
 
 private:
-    AssetBrowserView& view_;
+    AssetBrowserRowHost& view_;
     AssetBrowserViewMode mode_;
 };
 

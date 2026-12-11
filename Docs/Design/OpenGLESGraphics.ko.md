@@ -148,6 +148,7 @@ Engine/Source/Runtime/OpenGLGraphics/
 
 - 장치 셰이더(`CreateShader`)는 ESSL·값 1·값 2의 CPU 사본이다. 파이프라인 생성이 단계마다 `glCreateShader`·`glCompileShader`로 컴파일한 뒤 `glCreateProgram`·`glAttachShader`·`glLinkProgram`으로 link하고(separate shader object 없음) GL shader 객체는 link 뒤 지운다. 컴파일·링크 실패는 `DependencyFailed`이고 info log가 `LastError`다.
 - 정점 입력은 값 1의 입력 마스크·attribute 타입으로 대조한다(RenderBase 10.4절, `MatchShaderVertexInputs`).
+- 텍스처는 `GlesDevice::BindUnitTexture`로만 묶는다. 유닛마다 마지막으로 묶은 target을 기억하고, 다른 target에 남은 텍스처를 먼저 푼다. 한 유닛에 target이 다른 텍스처가 둘 이상 남으면 NVIDIA ES profile이 그 유닛을 읽는 그리기를 `GL_INVALID_OPERATION`("program texture usage")으로 버린다. 예: 깊이 readback이 유닛 0 `GL_TEXTURE_2D`에 남긴 텍스처와 다음 pass의 `sampler3D`(Renderer 28.8.1절). 192번 이상 유닛은 기억하지 않고 다른 target을 모두 푼다.
 - 루트 상수 uniform 위치는 link 때 값 2 복사 표로 한 번 찾는다. 텍스처 유닛·image 유닛·storage binding은 값 1 위치이고 쿠킹 ESSL의 `layout(binding = …)`과 같다.
 
 ### 5.6 스레드(GX10·GX11)

@@ -5,16 +5,20 @@
 #include <RenderData/RenderLightDesc.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
-// height fog의 view 상수 계산과 CPU 참조 평가다(Docs/Design/Renderer 28.2절 RS5a). 상수는 UE
-// InitFogConstants(FogRendering.cpp:371–445)와 같은 값이고, 평가는 UE GetExponentialHeightFog
-// (HeightFogCommon.ush:228–420 — 시작 거리·두 층·방향성 inscattering 켬, inscattering cubemap·sky
-// atmosphere 영향·볼륨 안개 끔)와 같은 식이다. GPU 셰이더 /Engine/Private/Fog/HeightFog.rsh가 같은
-// 상수로 같은 식을 돌리고 self-test가 둘을 비교한다.
+// height fog의 view 상수 계산과 CPU 참조 평가다(Docs/Design/Renderer 28.2절 RS5a·28.8절 RS5g).
+// 상수는 UE InitFogConstants(FogRendering.cpp:371–445)와 SetupSkyAtmosphere view
+// 값(SceneRendering.cpp:1622· 1633)이고, 평가는 UE
+// GetExponentialHeightFog(HeightFogCommon.ush:228–420 — 시작 거리·두 층·방향성 inscattering 켬, sky
+// atmosphere 영향 켬(PROJECT_SUPPORT_SKY_ATMOSPHERE_AFFECTS_HEIGHFOG 1 — 하늘 ambient·대기 광원
+// 둘), inscattering cubemap·볼륨 안개 끔)와 같은 식이다. GPU 셰이더
+// /Engine/Private/Fog/HeightFog.rsh가 같은 상수로 같은 식을 돌리고 self-test가 둘을 비교한다.
 //
 // 사용 예(view마다 한 번, 픽셀 하나 참조):
-//   const HeightFogConstants constants = render::ComputeHeightFogConstants(fog, cameraZ, sun);
-//   const render::HeightFogSample sample =
-//       render::EvaluateHeightFog(constants, cameraToReceiver);  // dst = rgb + dst × a
+//   render::HeightFogAtmosphereInputs atmosphere;  // 대기가 없으면 기본값
+//   const HeightFogConstants constants =
+//       render::ComputeHeightFogConstants(fog, cameraZ, sun, atmosphere);
+//   const render::HeightFogSample sample = render::EvaluateHeightFog(
+//       constants, cameraToReceiver, distantSkyLight);  // dst = rgb + dst × a
 namespace rocks::render {
 
 // 깊이가 원평면(하늘 — reversed-Z 0)인 픽셀의 안개 거리(cm)다(UE UE_OLD_WORLD_MAX — 28.2절).
@@ -32,6 +36,24 @@ inline constexpr float HeightFogNoDirectionalInscattering = -1.0f;
 // 안개 없는 상수의 방향성 exponent 칸 값이다(UE SetupDummyExponentialHeightFogUniformParameters
 // DirectionalInscatteringColor.W −1).
 inline constexpr float HeightFogNoDirectionalExponent = -1.0f;
+
+// 균일 위상 함수 1/(4π)다(UE UniformPhaseFunction — 대기 영향 켬이면 대기 유무와 관계없이 방향성
+// lobe에 곱한다, 28.8절).
+inline constexpr double HeightFogUniformPhase = 1.0 / (4.0 * 3.14159265358979323846);
+
+// 안개가 받는 sky atmosphere 몫이다(28.8절 RS5g — UE View.SkyAtmosphereHeightFogContribution·
+// AtmosphereLightIlluminanceOnGroundPostTransmittance·AtmosphereLightDirection). 대기가 없으면
+// 기본값(기여 0, 광원 없음 — UE도 대기가 없으면 기여 0·광원 1의 a 0)이다.
+struct HeightFogAtmosphereInputs {
+    // 대기 heightFogContribution(대기가 없으면 0)이다.
+    double heightFogContribution = 0.0;
+    // 대기 광원 0·1이 있는가, 지면 transmittance 뒤 조도(RenderLightTable::LightingColor와 같은
+    // 값), 광원 쪽 world 단위 벡터다. 광원 0의 lobe 방향은 안개 sun 방향(UE는
+    // AtmosphereLightDirection[0] — Rocks는 방향 override가 없어 같다)이다.
+    bool lightPresent[RenderAtmosphereLightCount] = {};
+    Vec3d lightIlluminanceOnGround[RenderAtmosphereLightCount];
+    Vec3d lightDirection[RenderAtmosphereLightCount] = {Vec3d(0.0, 0.0, 1.0), Vec3d(0.0, 0.0, 1.0)};
+};
 
 // 안개 한 점의 결과다: 섞기는 dst = color + dst × transmittance다(UE 블렌드 One·SrcAlpha).
 struct HeightFogSample {
@@ -52,15 +74,19 @@ constexpr HeightFogConstants NoHeightFogConstants() noexcept {
 }
 
 // view 하나의 안개 상수를 만든다. fog.present가 거짓이면 NoHeightFogConstants()다.
-// cameraZ는 카메라 world Z(cm), sun은 방향성 inscattering 광원(장면 첫 directional — 없으면
-// nullptr, UE AtmosphereLights[0] 또는 SimpleDirectionalLight)이다. 직교 높이 보정
+// cameraZ는 카메라 world Z(cm), sun은 방향성 inscattering 광원(UE AtmosphereLights[0] 또는
+// SimpleDirectionalLight — 없으면 nullptr)이다. atmosphere는 대기 몫(하늘 ambient 배율 =
+// fog 배율 × 기여, 광원 몫 = 기여 × 지면 뒤 조도)이다. 직교 높이 보정
 // (r.OrthoFogHeightAdjustment)은 하지 않는다(후속).
 ROCKS_RENDERER_API HeightFogConstants ComputeHeightFogConstants(
-    const RenderHeightFogDesc& fog, double cameraZ, const RenderLightDesc* sun) noexcept;
+    const RenderHeightFogDesc& fog, double cameraZ, const RenderLightDesc* sun,
+    const HeightFogAtmosphereInputs& atmosphere) noexcept;
 
 // 카메라 → 수신점 벡터(cm, world 축 — translated 위치와 같다)의 안개를 평가한다. 상수는
-// ComputeHeightFogConstants 결과다(카메라 Z는 상수 fogDistances.z).
+// ComputeHeightFogConstants 결과다(카메라 Z는 상수 fogDistances.z). distantSkyLight는 먼 하늘빛
+// LUT 값(ComputeSkyDistantLight — 대기가 없으면 0)이다.
 ROCKS_RENDERER_API HeightFogSample EvaluateHeightFog(const HeightFogConstants& constants,
-                                                     const Vec3d& cameraToReceiver) noexcept;
+                                                     const Vec3d& cameraToReceiver,
+                                                     const Vec3d& distantSkyLight) noexcept;
 
 } // namespace rocks::render

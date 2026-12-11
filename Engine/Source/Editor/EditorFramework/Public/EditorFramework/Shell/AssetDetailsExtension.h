@@ -22,13 +22,15 @@ class TextShaper;
 namespace rocks::editor {
 
 class EditCommands;
+class AssetKindRegistry;
 class EditDocument;
 class EditorAssetSession;
 class ShellAssetBrowsing;
 
 // 일반 에셋 창 내용을 만들 재료다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.10절 3).
 // document는 그 에셋의 편집 문서, commands는 값 쓰기가 가는 편집 명령, object는 보일 대표 에셋
-// 객체다. assets·browsing은 에셋 참조 칸(후보·Use Selected)이 쓴다(없으면 null). 모두 내용의
+// 객체다. assets·browsing·kinds는 에셋 참조 칸(후보·Use Selected·메뉴 Edit)이 쓴다(없으면 null).
+// 모두 내용의
 // release까지 산다. shaper는 창 글자 셰이퍼다.
 struct AssetDetailsArgs {
     Allocator* allocator = nullptr;
@@ -37,6 +39,7 @@ struct AssetDetailsArgs {
     ObjectHandle object{};
     EditorAssetSession* assets = nullptr;
     ShellAssetBrowsing* browsing = nullptr;
+    AssetKindRegistry* kinds = nullptr;
     SharedPtr<ui::TextShaper> shaper{};
 };
 

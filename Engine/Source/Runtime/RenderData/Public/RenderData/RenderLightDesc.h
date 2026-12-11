@@ -124,6 +124,9 @@ struct RenderHeightFogDesc {
     // DirectionalInscatteringLuminance — 광원 휘도를 곱하기 전)이다.
     Vec3d inscatteringColor;
     Vec3d directionalInscatteringColor;
+    // 대기 하늘 ambient 색 배율이다(UE SkyAtmosphereAmbientContributionColorScale —
+    // Renderer 28.8절: 안개 색 += 배율 × 대기 heightFogContribution × 먼 하늘빛).
+    Vec3d skyAtmosphereAmbientContributionColorScale{1.0, 1.0, 1.0};
     float directionalInscatteringExponent = 4.0f;
     float directionalInscatteringStartDistance = 10000.0f;
     float maxOpacity = 1.0f;
@@ -167,6 +170,8 @@ struct RenderSkyAtmosphereDesc {
     Vec3d skyLuminanceFactor{1.0, 1.0, 1.0};
     Vec3d skyAndAerialPerspectiveLuminanceFactor{1.0, 1.0, 1.0};
     float aerialPerspectiveViewDistanceScale = 1.0f;
+    // 대기가 height fog에 더하는 빛의 배율(≥ 0)이다(UE HeightFogContribution — Renderer 28.8절).
+    float heightFogContribution = 1.0f;
     // AP 시작 깊이(km, ≥ 0)다.
     float aerialPerspectiveStartDepthKm = 0.1f;
     float traceSampleCountScale = 1.0f;

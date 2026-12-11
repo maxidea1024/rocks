@@ -160,4 +160,66 @@ Result<void> World::MoveActorsToList(Span<const ObjectHandle> actors, ActorAdopt
     return Result<void>::Success();
 }
 
+Result<void> World::RetagActorLedgers(Span<const ActorLedgerRetag> retags) noexcept {
+    if (Kind() != WorldKind::Editor) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!CanMutate()) {
+        return Result<void>::Failure(state_ == WorldState::Created ? ErrorCode::InvalidArgument
+                                                                   : ErrorCode::ShuttingDown);
+    }
+
+    if (hookDepth_ != 0 || inTick_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (retags.IsEmpty() || ledgerRelease_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // --- 검사(바꾸지 않고 할당하지 않는다) ---
+    // 중복은 레코드 표지로 찾는다. 앞 marked개는 표지를 세웠으니 실패하면 내리고 돌아간다.
+    size_t marked = 0;
+    const auto clearMarks = [&]() noexcept {
+        for (size_t index = 0; index < marked; ++index) {
+            FindActorRecord(retags[index].actor)->retagMark = false;
+        }
+    };
+
+    for (const ActorLedgerRetag& retag : retags) {
+        ErrorCode rejected = ErrorCode::None;
+        ActorRecord* record = FindActorRecord(retag.actor);
+        if (retag.ledgerEntry == 0) {
+            rejected = ErrorCode::InvalidArgument;
+        } else if (record == nullptr) {
+            rejected = ErrorCode::StaleHandle;
+        } else if (record->state == ActorState::PendingDestroy) {
+            rejected = ErrorCode::Destroyed;
+        } else if (!record->spawnedList || record->ledgerEntry == 0 || record->retagMark) {
+            // 실행 중 생성 목록에서 이미 장부 칸을 가진 Actor만 바꾼다(장부 밖 Actor를 장부에
+            // 넣지 않는다 — 그 길은 MoveActorsToList다). 표지가 서 있으면 중복이다.
+            rejected = ErrorCode::InvalidArgument;
+        }
+
+        if (rejected != ErrorCode::None) {
+            clearMarks();
+            return Result<void>::Failure(rejected);
+        }
+
+        record->retagMark = true;
+        ++marked;
+    }
+
+    // --- 바꾸기(실패하지 않는다) ---
+    for (const ActorLedgerRetag& retag : retags) {
+        ActorRecord& record = *FindActorRecord(retag.actor);
+        record.ledgerEntry = retag.ledgerEntry;
+        record.ledgerInstance = retag.ledgerInstance;
+        record.retagMark = false;
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks

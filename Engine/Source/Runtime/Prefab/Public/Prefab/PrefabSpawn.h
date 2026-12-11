@@ -112,6 +112,31 @@ struct PrefabDetachedInstance {
     AssetLease lease;
 };
 
+// 한 층 풀기가 남기는 추적 항목 하나다(PrefabWorld::SplitInstance 입력 — Docs/Design/Prefab/
+// 24-Pf7e3OneLevel.ko.md 16.33.2절 O5). record는 다 채운 J 항목이다(key·instanceGuid·
+// entityFrame·asset·archetype·overrides·nodes·added·transform — actors는 나누는 인스턴스의 살아
+// 있는 Actor 가운데 J 몫, liveActors는 그 수). lease는 J 원형 사용 자리에 줄 lease다(게임 형태 —
+// 무효면 lease 없는 자리). 이동 전용이다.
+struct PrefabSplitPart {
+    UniquePtr<PrefabInstanceRecord> record;
+    AssetLease lease;
+};
+
+// SplitInstance의 되돌리기 상태다(UnsplitInstance 입력 — 이동 전용). original은 뗀 원래 항목과
+// 그 원형 사용 자리 lease 사본(actors = 나눌 때 살아 있던 Actor 전부, liveActors는 그 수)이고,
+// bodyActors는 영속 목록으로 옮긴 Actor(그 순서), parts는 만든 J 항목 id다(입력 순서).
+// original은 UnsplitInstance로만 되돌린다(AttachInstance에 넘기면 J Actor까지 다시 붙어 장부가
+// 깨진다).
+struct PrefabSplitState {
+    explicit PrefabSplitState(Allocator& allocator) noexcept
+        : bodyActors(allocator), parts(allocator) {
+    }
+
+    PrefabDetachedInstance original;
+    Array<ObjectHandle> bodyActors;
+    Array<PrefabInstanceId> parts;
+};
+
 // PrefabWorld를 만드는 인자다.
 struct PrefabWorldDesc {
     // 대상 World다(Initialize 뒤 — PrefabWorld보다 오래 산다).
@@ -257,6 +282,41 @@ public:
     // 있음 AlreadyExists, MoveActorsToList의 오류, lease 사본·할당 실패 — 실패하면 아무것도 바뀌지
     // 않고 detached는 그대로다.
     Result<PrefabInstanceId> AttachInstance(PrefabDetachedInstance& detached) noexcept;
+
+    // id 추적 항목(I)을 나눈다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O5 — 편집기 한
+    // 층 풀기, 원자 연산 하나): bodyActors는 영속 목록으로 옮기고(World::MoveActorsToList(Placed) —
+    // 장부 칸 0, 본문이 된다), parts마다 J 항목을 넣고 그 Actor의 장부 칸을 J 원형 사용 자리·J 항목
+    // 자리로 바꾼다(World::RetagActorLedgers — 목록·순서는 그대로). 원형 사용 계수는 I 원형에서
+    // 살아 있는 Actor 수만큼 내리고 J 원형마다 J Actor 수만큼 올린다. I 항목은 표에서 빠져 결과
+    // original에 담긴다(id는 낡는다 — 자리가 lease를 쥐면 사본을 뜬다). 모든 검사와 할당을 먼저
+    // 하고 World 바꾸기가 실패하면 앞 바꾸기를 되돌리므로 실패하면 아무것도 바뀌지 않는다(되돌리기
+    // 실패는 계약 위반 Fatal). 성공하면 parts의 record는 빈다. 소유 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   auto split = prefabs.SplitInstance(id, bodyActors.View(), parts.View());
+    //   if (!split) { return split.Error(); }
+    //   state.split = Move(split.Value());   // undo: UnsplitInstance(state.split)
+    //
+    // 오류: 무효·낡은 id StaleHandle, 사용 자리 없음·살아 있는 Actor 없음·bodyActors와 parts
+    // Actor가 살아 있는 Actor를 겹침 없이 다 나누지 않음·null record·빈 actors·liveActors가 actors
+    // 수와 다름·빈 key·null 원형·빈 asset·parts 사이 key 겹침 InvalidArgument(Error 로그 — 계약
+    // 위반), 표에 같은 key AlreadyExists, World 바꾸기(RetagActorLedgers·MoveActorsToList)의 오류,
+    // lease 사본·할당 실패.
+    Result<PrefabSplitState> SplitInstance(PrefabInstanceId id, Span<const ObjectHandle> bodyActors,
+                                           Span<PrefabSplitPart> parts) noexcept;
+
+    // SplitInstance의 역연산이다(같은 원자성): J 항목마다 살아 있는 Actor가 나눌 때와 같은지 본
+    // 뒤 J Actor의 장부 칸을 원래 항목으로 되돌리고 bodyActors를 실행 중 생성 목록에 되돌린다
+    // (MoveActorsToList(Spawned)). J 항목은 표에서 빠지고 원래 항목이 새 id로 들어간다. 성공하면
+    // state는 빈다. 소유 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   auto restored = prefabs.UnsplitInstance(state.split);
+    //
+    // 오류: null original·J 항목이 없거나 낡음·J 살아 있는 Actor가 나눌 때와 다름·Actor 수가 원래
+    // 항목과 다름 InvalidArgument(Error 로그), 같은 열쇠의 항목이 있음 AlreadyExists, World
+    // 바꾸기의 오류, lease 사본·할당 실패 — 실패하면 아무것도 바뀌지 않고 state는 그대로다.
+    Result<PrefabInstanceId> UnsplitInstance(PrefabSplitState& state) noexcept;
 
 private:
     friend struct PrefabSpawnAccess;

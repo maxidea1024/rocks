@@ -9,8 +9,8 @@ struct TextMemoryStats {
     // 기본 문구 allocator(BinnedAllocator)의 할당 통계다. intern 노드·표와 보통 노드·catalog·해석
     // 결과 String을 모두 포함한다.
     AllocationStats allocator;
-    // 기본 문구 allocator에 살아 있는 보통 객체(intern 아닌 Text 노드·catalog·해석 문맥) 수다. 누수 확인의
-    // 대상이다(시험 override allocator의 객체는 세지 않는다).
+    // 기본 문구 allocator에 살아 있는 보통 객체(intern 아닌 Text 노드·catalog·해석 문맥) 수다. 누수
+    // 확인의 대상이다(시험 override allocator의 객체는 세지 않는다).
     uint64 liveObjects = 0;
     // intern 노드 수다(서로 다른 코드 문구 리터럴 수 — 프로세스 끝까지 산다).
     uint64 internedNodes = 0;
@@ -22,6 +22,16 @@ struct TextMemoryStats {
 
 // 지금 통계다. 할당하지 않는다.
 ROCKS_LOCALIZATION_API TextMemoryStats GetTextMemoryStats() noexcept;
+
+// 문구 allocator다(Docs/Design/Localization 4.8절): 기본은 프로세스 수명의 thread-safe
+// allocator이고, 이 스레드에 ScopedTextAllocatorOverride가 있으면 그 allocator다. Localization
+// 위 모듈(TextCatalog)이 문구 데이터와 임시 버퍼를 둘 때 쓴다 — 그래서 공개 API에 allocator
+// 인자가 없다(LD15). 기본 allocator는 할당 실패를 Fatal로 바꾸므로 실패가 돌아오는 것은 override
+// 아래뿐이다. 반환 참조는 그 override 범위가 끝날 때까지(기본은 프로세스 끝까지) 유효하다.
+//
+// 사용 예:
+//   Array<String> paths(TextAllocator());
+ROCKS_LOCALIZATION_API Allocator& TextAllocator() noexcept;
 
 // 보통 객체가 남았는지 보고한다. 남았으면 그 수와 함께 Error 로그를 남기고 false다. Text를 쥘 수
 // 있는 것이 모두 사라진 지점에서 부른다(지금은 시험 실행기가 모든 시험 뒤에 부르고 남으면 실패로

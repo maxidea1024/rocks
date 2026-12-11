@@ -6,6 +6,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -83,6 +84,46 @@ TEST(UiFramework_ComboBoxSizesFromContentPaddingAndArrow) {
     ComboBoxStyle bad = DefaultComboBoxStyle();
     bad.menuRowPadding.x = -1;
     CHECK(combo.SetComboStyle(bad).Error() == ErrorCode::InvalidArgument);
+}
+
+// 메뉴 콤보 버튼(UE SComboButton — Docs/Design/RocksStrata 33.13절 5): ComboBox와 같은 모양·크기
+// 규칙이고(ComboBox가 이것을 상속한다), 누르면 makeMenu 내용을 연다. 접근성은 콤보·펼침 상태다.
+TEST(UiFramework_ComboButtonOpensItsMenuWithComboLook) {
+    SystemAllocator allocator;
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    auto button = SharedPtr<ComboButton>::TryMake(allocator, allocator);
+    auto content = MakeSized(allocator, OptionSize);
+    REQUIRE(root && canvas && button && content);
+    uint32 made = 0;
+    REQUIRE(button.Value()->Construct(
+        {.content = content.Value(),
+         .makeMenu = MenuAnchor::MenuFactory::CreateLambda([&allocator, &made]() noexcept {
+             ++made;
+             return MakeSized(allocator, {80, 40});
+         })}));
+    CHECK(button.Value()->GetStyle() == DefaultComboBoxStyle().comboButton.button);
+    REQUIRE(button.Value()->Prepass(1));
+    const Vec4 padding = button.Value()->GetStyle().normalPadding;
+    CHECK(button.Value()->GetDesiredSize().x == OptionSize.x + padding.x + padding.z + 20);
+    CHECK(button.Value()->GetDesiredSize().y == 20 + padding.y + padding.w);
+    CHECK(button.Value()->GetAccessibleRole() == AccessibleRole::ComboBox);
+    CHECK(button.Value()->GetAccessibleState().expanded == Optional<bool>(false));
+
+    REQUIRE(root.Value()->TryAddChild(canvas.Value()));
+    REQUIRE(
+        canvas.Value()->TryAddSlot(button.Value(), {.offset = {10, 10, 120, 24}, .alignment = {}}));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    const Geometry area = Geometry::Root({400, 400}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(button.Value()->Open());
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(made == 1 && button.Value()->MenuContent() != nullptr);
+    CHECK(button.Value()->GetAccessibleState().expanded == Optional<bool>(true));
+    button.Value()->Close();
+    CHECK(!button.Value()->IsOpen());
+    app.Shutdown();
 }
 
 TEST(UiFramework_ComboBoxMenuUsesBorderAndRowStyles) {

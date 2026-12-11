@@ -2,6 +2,7 @@
 
 #include "../Model/AssetBrowserModel.h"
 #include "AssetBrowserFileDialogPurpose.h"
+#include "AssetBrowserRowHost.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -90,7 +91,9 @@ struct AssetBrowserMenuState {
 //
 // 수명: session·events·types는 이 본체보다 오래 산다(셸이 독 영역·등록부·창 집합보다 먼저 만든다
 // — PanelContext). 소멸자가 구독을 푼다. UI 스레드 전용이다.
-class AssetBrowserView final : public ui::Element, public AssetBrowsingProvider {
+class AssetBrowserView final : public ui::Element,
+                               public AssetBrowsingProvider,
+                               public AssetBrowserRowHost {
     ROCKS_UI_ELEMENT(AssetBrowserView, ui::Element)
 
 public:
@@ -176,25 +179,25 @@ public:
     // scratchProject면 /Game 임포트 검사도 한다(23장 23.5절 세부 6 — 아니면 Info로 건너뜀).
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
-    const AssetBrowserModel& Model() const noexcept {
+    const AssetBrowserModel& Model() const noexcept override {
         return model_;
     }
 
     ui::TreeView* FolderTree() const noexcept;
     // 지금 보이는 자산 보기(타일이면 TileView, 목록이면 ListView)다.
-    ui::ListView* AssetView() const noexcept;
-    ui::HeaderRow* Header() const noexcept;
-    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
+    ui::ListView* AssetView() const noexcept override;
+    ui::HeaderRow* Header() const noexcept override;
+    const SharedPtr<ui::TextShaper>& Shaper() const noexcept override {
         return shaper_;
     }
 
     // 행이 임시 레이블(열 폭 재기)에 쓰는 allocator다.
-    Allocator& RowAllocator() const noexcept {
+    Allocator& RowAllocator() const noexcept override {
         return allocator_;
     }
 
     // 폴더 카드 형식 글자를 지금 문맥으로 푼 것이다(열 폭 재기).
-    StringView FolderTypeName() const noexcept {
+    StringView FolderTypeName() const noexcept override {
         return folderTypeName_.View();
     }
 
@@ -202,16 +205,16 @@ public:
     // 밖은 폴더 이름 값 — 22.5절 ST8a4 7). 폴더 행이 묶는다.
     Text FolderText(uint32 folder) const noexcept;
     // FolderText를 지금 문맥으로 푼 글자다(경로 막대·폴더 카드·열 폭 재기 — 글자를 받는 부품).
-    StringView FolderLabel(uint32 folder) const noexcept;
+    StringView FolderLabel(uint32 folder) const noexcept override;
 
     // 형식 칸의 표시 문구다(종류 표시 이름, 종류가 없으면 도구 이름 값, 풀지 못한 형식은 현지화
     // "Unknown" — 33장 STD148). TypeLabel은 지금 문맥으로 푼 글자다(열 폭 재기).
-    Text TypeText(const AssetBrowserType& type) const noexcept;
-    StringView TypeLabel(const AssetBrowserType& type) const noexcept;
+    Text TypeText(const AssetBrowserType& type) const noexcept override;
+    StringView TypeLabel(const AssetBrowserType& type) const noexcept override;
 
     // 지금 폴더 번호다(가상 뿌리 All이면 AssetBrowserNoFolder).
     uint32 CurrentFolder() const noexcept;
-    Span<const uint64> Shown() const noexcept {
+    Span<const uint64> Shown() const noexcept override {
         return shown_.View();
     }
 
@@ -248,8 +251,8 @@ public:
     void UndoChange() noexcept;
     void RedoChange() noexcept;
     // 이름 편집 검사·확정이다(행 InlineEditableText가 부른다 — key는 그 행의 목록 부품 키).
-    bool ValidateName(uint64 key, StringView name, Text& error) const noexcept;
-    void CommitRename(uint64 key, StringView name, ui::TextCommitReason reason) noexcept;
+    bool ValidateName(uint64 key, StringView name, Text& error) const noexcept override;
+    void CommitRename(uint64 key, StringView name, ui::TextCommitReason reason) noexcept override;
     // 지금 고른 것에 대한 항목 문맥 메뉴 켜짐이다.
     AssetBrowserMenuState MenuState() const noexcept;
 
@@ -266,12 +269,12 @@ public:
     // Reject(All·자기 자신·자기 아래·지금 부모·다른 마운트, 동작 진행 중), 아니면 Accept다. 판정을
     // 끌기 장식에도 보인다. OS 파일 끌기는 그 폴더로의 임포트 판정이다(23.5절 세부 5 — 에셋 위면
     // Unhandled로 자산 판에 넘기고, 폴더면 자산 판 강조를 지운 뒤 DragFilesOver).
-    ui::DragOverReply DragOverFolder(uint64 key, const ui::DragEvent& event) noexcept;
+    ui::DragOverReply DragOverFolder(uint64 key, const ui::DragEvent& event) noexcept override;
     // 끌기가 놓을 곳 행을 나갔다(장식 판정·바닥줄 놓기 문구를 지운다 — 다음 OnDragOver가 다시
     // 정한다).
-    void LeaveFolder(const ui::DragEvent& event) noexcept;
+    void LeaveFolder(const ui::DragEvent& event) noexcept override;
     // key 폴더에 놓는다(판정이 Accept면 MoveTo·Import를 시작하고 참). 처리하지 않으면 거짓이다.
-    bool DropOnFolder(uint64 key, const ui::DragEvent& event) noexcept;
+    bool DropOnFolder(uint64 key, const ui::DragEvent& event) noexcept override;
     // 자산 판(빈 자리·에셋 카드에서 올라온 것)의 놓을 곳이다(23.5절 세부 5): OS 파일 끌기만 지금
     // 폴더로의 임포트로 판정·처리하고, 다른 끌기는 Unhandled·거짓이다.
     ui::DragOverReply DragOverArea(const ui::DragEvent& event) noexcept;

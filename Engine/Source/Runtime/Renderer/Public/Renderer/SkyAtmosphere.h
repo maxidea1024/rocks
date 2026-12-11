@@ -71,6 +71,18 @@ inline constexpr double SkyGroundTransmittanceHeightKm = 0.5;
 inline constexpr double SkyGroundTransmittanceSampleCount = 15.0;
 // AP 근거리 fade 폭의 역수(1/km — UE NearFadeOutRangeInvDepthKm, 1 cm)다.
 inline constexpr double SkyAerialPerspectiveNearFadeInvKm = 1.0 / 0.00001;
+// 먼 하늘빛 LUT(28.8절 RS5g — UE RenderDistantSkyLightLutCS): 관측 높이(km — UE
+// r.SkyAtmosphere.DistantSkyLightLUT.Altitude 6), ray 표본 수(UE SampleCountIni 10), 표본 방향 한
+// 변(group 8×8)·수, 방향 seed(UE FUniformSphereSamplesBuffer FRandomStream 0xDE4DC0DE)다.
+inline constexpr double SkyDistantLightSampleAltitudeKm = 6.0;
+inline constexpr double SkyDistantLightSampleCount = 10.0;
+inline constexpr uint32 SkyDistantLightGroupSide = 8;
+inline constexpr uint32 SkyDistantLightDirectionCount =
+    SkyDistantLightGroupSide * SkyDistantLightGroupSide;
+inline constexpr uint32 SkyDistantLightSeed = 0xDE4DC0DEu;
+
+// 대기 광원 조도 상수 w의 "광원 있음" 값이다(28.9절 RS5g2 — 셰이더가 w > 0이면 광원 1을 적분한다).
+inline constexpr double SkyAtmosphereLightPresent = 1.0;
 
 // 대기 광원 하나의 셰이더 값이다(28.5절 — UE View.AtmosphereLight*).
 struct SkyAtmosphereLight {
@@ -125,6 +137,12 @@ struct SkyAtmosphereLuts {
     Array<float> skyView;
     Array<float> aerialPerspective;
 };
+
+// 먼 하늘빛 LUT 표본 방향이다(28.8절 RS5g — UE FUniformSphereSamplesBuffer::Init: i 바깥·j 안
+// 차례마다 분수 둘 u0 = (i + f)/8, u1 = (j + f)/8, a = 1 − 2u0, φ = 2πu1, (√(1 − a²)cosφ,
+// √(1 − a²)sinφ, a)를 칸 j·8 + i에 둔다). index는 칸 번호(0..63 — 셰이더 스레드 y·8 + x)다.
+// 범위 밖이면 +Z다.
+ROCKS_RENDERER_API Vec3d ComputeSkyDistantLightDirection(uint32 index) noexcept;
 
 // 하늘 pass 한 픽셀의 결과다: 섞기는 dst = luminance + dst × transmittance다(UE 블렌드
 // One·SrcAlpha).
@@ -184,18 +202,27 @@ ROCKS_RENDERER_API Result<void> BuildSkyTransmittanceLut(const RenderSkyAtmosphe
 ROCKS_RENDERER_API Result<void>
 BuildSkyMultiScatteringLut(const RenderSkyAtmosphereDesc& atmosphere,
                            Span<const float> transmittance, Array<float>& out) noexcept;
-// sky view LUT다(luts의 transmittance·multiScattering을 읽는다).
-ROCKS_RENDERER_API Result<void> BuildSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere,
-                                                const SkyAtmosphereViewData& view,
-                                                const SkyAtmosphereLight& light,
-                                                const SkyAtmosphereLuts& luts,
-                                                Array<float>& out) noexcept;
-// 카메라 AP 볼륨이다. clipToTranslatedWorld는 view 행렬(화면 방향 — 직교 투영은 후속)이다.
+// sky view LUT다(luts의 transmittance·multiScattering을 읽는다). lights는 대기 광원 둘이다(광원 1은
+// 있을 때만 산란한다 — 28.9절 RS5g2, 이 함수들 모두 같다).
 ROCKS_RENDERER_API Result<void>
-BuildSkyAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
-                                const SkyAtmosphereViewData& view, const SkyAtmosphereLight& light,
-                                const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts,
-                                Array<float>& out) noexcept;
+BuildSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+                const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+                const SkyAtmosphereLuts& luts, Array<float>& out) noexcept;
+// 카메라 AP 볼륨이다. clipToTranslatedWorld는 view 행렬(화면 방향 — 직교 투영은 후속)이다.
+ROCKS_RENDERER_API Result<void> BuildSkyAerialPerspectiveVolume(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+    const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts, Array<float>& out) noexcept;
+
+// 먼 하늘빛 LUT 값(1×1의 rgb — 노출 전)이다(28.8절 RS5g): (0, 0, 바닥 + 6 km)에서 방향 64개의
+// 단일 산란 휘도(균일 위상, 지면 끔, 표본 10, 다중 산란 LUT 포함 — UE
+// MULTISCATTERING_APPROX_SAMPLING_ENABLED 1) × skyLuminanceFactor의 평균이다. 광원 조도는 우주
+// 조도 × skyAndAerialPerspectiveLuminanceFactor다(광원이 없으면 0). luts의 transmittance·
+// multiScattering을 읽는다(GPU LUT readback이면 GPU와 같은 입력이다).
+ROCKS_RENDERER_API Vec3d
+ComputeSkyDistantLight(const RenderSkyAtmosphereDesc& atmosphere,
+                       const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+                       const SkyAtmosphereLuts& luts) noexcept;
 
 // LUT bilinear·trilinear 표본이다(clamp, 텍셀 중심 (i + 0.5)/크기 — 셰이더 Load 넷·여덟과 같은 식).
 ROCKS_RENDERER_API Vec4d SampleSkyLut2D(Span<const float> lut, uint32 width, uint32 height,
