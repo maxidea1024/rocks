@@ -6,6 +6,7 @@
 #include <Base/Guid.h>
 #include <Core/Optional.h>
 #include <LevelEditor/LevelEditorIds.h>
+#include <Localization/Loc.h>
 
 // Outliner 문맥 메뉴의 등록부 검사다(Docs/Design/RocksStrata 25장 25.6절 — 셸 self-test 때, 레벨
 // 없이도 한다): 묶음 순서가 STD82와 같고 메뉴가 만들어진다. 등록부 위젯 채우기도 본다 — 채우는 중
@@ -22,6 +23,8 @@ constexpr StringView MenuProbeSection = "SelfTestProbe";
 constexpr StringView MenuProbeBusySection = "SelfTestBusy";
 constexpr StringView MenuProbeOtherSection = "SelfTestOther";
 constexpr StringView MenuProbeReleasedEntry = "SelfTestReleased";
+// 시험 항목 레이블이다(번역하지 않는 시험 문구).
+constexpr TextLiteral MenuProbeReleasedLabel = Invariant("SelfTestReleased");
 constexpr StringView MenuProbeCommandEntry = "SelfTestCommand";
 // 어느 명령 목록에도 없는 명령 id다(문맥에 명령 목록이 없는 경우를 본다).
 constexpr Guid MenuProbeMissingCommand{0x4F55544C4D454E55ull, 1};
@@ -117,7 +120,7 @@ bool OutlinerView::CheckContextMenu() noexcept {
         other.Value(), OutlinerContextMenuName, MenuProbeOtherSection,
         {.kind = MenuEntryKind::Action,
          .name = MenuProbeReleasedEntry,
-         .label = Text::FromValue(MenuProbeReleasedEntry),
+         .label = MenuProbeReleasedLabel,
          .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}});
     if (added) {
         OutlinerMenuProbe* seen = &probe;

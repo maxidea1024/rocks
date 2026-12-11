@@ -22,6 +22,7 @@
 #include "DetourNavMeshQuery.h"
 #include "DetourCommon.h"
 #include "DetourAssert.h"
+#include "DetourObstacleAvoidance.h" // ROCKS: CrowdBoundaryFlags
 
 
 dtLocalBoundary::dtLocalBoundary() :
@@ -42,7 +43,7 @@ void dtLocalBoundary::reset()
 	m_nsegs = 0;
 }
 
-void dtLocalBoundary::addSegment(const float dist, const float* s)
+void dtLocalBoundary::addSegment(const float dist, const float* s, const int flags)
 {
 	// Insert neighbour based on the distance.
 	Segment* seg = 0;
@@ -75,13 +76,40 @@ void dtLocalBoundary::addSegment(const float dist, const float* s)
 	}
 	
 	seg->d = dist;
+	seg->flags = flags; // ROCKS: Unreal Engine
 	memcpy(seg->s, s, sizeof(float)*6);
 	
 	if (m_nsegs < MAX_LOCAL_SEGS)
 		m_nsegs++;
 }
 
+// ROCKS: Unreal Engine segment rules (LocalBoundaryHelpers).
+static const float DT_BOUNDARY_MAX_HEIGHT_DIFF = 50.0f;
+static const float DT_BOUNDARY_IGNORE_RANGE_FRACTION = 0.25f;
+
+static bool dtBoundaryOutsideHeightLimit(const float* pos, const float* p, const float* q, const float tseg)
+{
+	const float closestPtHeight = p[1] + (q[1] - p[1]) * tseg;
+	return dtMathFabsf(closestPtHeight - pos[1]) > DT_BOUNDARY_MAX_HEIGHT_DIFF;
+}
+
+static int dtBoundarySegmentFlags(const float* endPos, const float* p, const float* q, const float range)
+{
+	float tseg = 0.0f;
+	const float distEndSqr = dtDistancePtSegSqr2D(endPos, p, q, tseg);
+	return distEndSqr < dtSqr(range * DT_BOUNDARY_IGNORE_RANGE_FRACTION) ? DT_CROWD_BOUNDARY_IGNORE : 0;
+}
+
+// A zero vector stays zero (Unreal Engine dtVnormalize makes NaN, which breaks the segment order).
+static void dtBoundaryNormalize(float* v)
+{
+	const float lenSqr = dtVlenSqr(v);
+	if (lenSqr > 0.0f)
+		dtVscale(v, v, 1.0f / dtMathSqrtf(lenSqr));
+}
+
 void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collisionQueryRange,
+							 const bool ignoreAtEnd, const float* endPos, const float* moveDir,
 							 dtNavMeshQuery* navquery, const dtQueryFilter* filter)
 {
 	static const int MAX_SEGS_PER_POLY = DT_VERTS_PER_POLYGON*3;
@@ -100,6 +128,10 @@ void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collis
 	navquery->findLocalNeighbourhood(ref, pos, collisionQueryRange,
 									 filter, m_polys, 0, &m_npolys, MAX_LOCAL_POLYS);
 	
+	float dir[3];
+	dtVcopy(dir, moveDir);
+	dtBoundaryNormalize(dir);
+
 	// Secondly, store all polygon edges.
 	m_nsegs = 0;
 	float segs[MAX_SEGS_PER_POLY*6];
@@ -111,11 +143,23 @@ void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collis
 		{
 			const float* s = &segs[k*6];
 			// Skip too distant segments.
-			float tseg;
+			float tseg = 0.0f;
 			const float distSqr = dtDistancePtSegSqr2D(pos, s, s+3, tseg);
 			if (distSqr > dtSqr(collisionQueryRange))
 				continue;
-			addSegment(distSqr, s);
+
+			// ROCKS: Unreal Engine: too far above or below, ignored near the path end, walls ahead first.
+			if (dtBoundaryOutsideHeightLimit(pos, s, s + 3, tseg))
+				continue;
+
+			const int segFlags = ignoreAtEnd ? dtBoundarySegmentFlags(endPos, s, s + 3, collisionQueryRange) : 0;
+			float closestPt[3];
+			float dirToSeg[3];
+			dtVlerp(closestPt, s, s + 3, tseg);
+			dtVsub(dirToSeg, closestPt, pos);
+			dtBoundaryNormalize(dirToSeg);
+			const float dseg = dtVdot2D(dirToSeg, dir);
+			addSegment(distSqr * ((1.0f - dseg) * 0.5f), s, segFlags);
 		}
 	}
 }

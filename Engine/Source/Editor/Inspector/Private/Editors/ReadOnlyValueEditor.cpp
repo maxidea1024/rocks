@@ -40,7 +40,7 @@ Result<Text> ReadShown(const InspectorValueArgs& args) noexcept {
 
     FieldValue value(args.allocator);
     if (auto read = args.handle.Read(value); !read) {
-        return Result<Text>::Success(Text::FromValue(""));
+        return Result<Text>::Success(Text::FromValue(StringView()));
     }
 
     if (args.handle.Type().kind == ValueKind::Text) {

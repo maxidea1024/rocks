@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <UiCore/Styles/ToolTipStyle.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -29,9 +30,11 @@ bool IsValidPadding(Vec4 padding) noexcept {
 // 스핀 칸의 슬라이더 범위 기본값이다(UE SNumericEntryBox MinSliderValue 0·MaxSliderValue 100).
 constexpr double EntrySliderMinimum = 0.0;
 constexpr double EntrySliderMaximum = 100.0;
-// 툴팁의 범위 구분과 정확한 값 앞말이다.
+// 툴팁의 범위 구분(기호)과 정확한 값 문구다.
 constexpr StringView RangeSeparator = " \xE2\x80\x93 ";
-constexpr StringView ExactValuePrefix = "Exact value: ";
+constexpr TextLiteral ExactValueText =
+    Loc("UiFramework.NumericEntry.ExactValue", "Exact value: {Value}",
+        {.note = "Tooltip of a number box that shows a rounded value; Value is the exact number."});
 
 // 요소에 여백을 둔 칸 하나를 놓는다.
 Result<void> Place(Element& child, const Geometry& parent, float x, float y, float width,
@@ -603,9 +606,16 @@ Result<SharedPtr<Element>> NumericEntryBox::BuildToolTip() noexcept {
     }
 
     if (written && nearly) {
-        written = line.TryAppend(ExactValuePrefix);
+        StringBuilder<> exact(allocator_);
+        String shown(allocator_);
+        written = exact.TryAppendFormat("{:e}", value_.Value());
         if (written) {
-            written = line.TryAppendFormat("{:e}", value_.Value());
+            written = ResolveShownText(
+                ExactValueText.Format({{"Value", Text::FromValue(exact.View())}}), shown);
+        }
+
+        if (written) {
+            written = line.TryAppend(shown.View());
         }
     } else if (written) {
         written = line.TryAppend(value.View());

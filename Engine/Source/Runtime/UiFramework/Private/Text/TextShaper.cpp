@@ -1,5 +1,7 @@
 #include <UiFramework/Text/TextShaper.h>
 
+#include <Localization/Loc.h>
+
 namespace rocks::ui {
 
 namespace {
@@ -81,7 +83,7 @@ Result<SharedPtr<TextLabel>> TextShaper::ShapeEllipsis(Allocator& allocator,
         return marker;
     }
 
-    Text text = Text::FromValue("…");
+    Text text = Invariant("…");
 
     auto shaped = Shape(*marker.Value(), text, fontSize);
     if (!shaped) {
@@ -102,7 +104,7 @@ Result<float> TextShaper::MeasureLineHeight(Allocator& allocator, float fontSize
         return Result<float>::Failure(probe.Error());
     }
 
-    Text text = Text::FromValue(" ");
+    Text text = Invariant(" ");
 
     auto shaped = Shape(*probe.Value(), text, fontSize);
     if (!shaped) {

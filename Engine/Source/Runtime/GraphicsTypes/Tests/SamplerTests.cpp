@@ -57,6 +57,10 @@ TEST(Sampler_ValidationCoversAddressWAndComparison) {
     CHECK(!IsValidSamplerDesc(desc));
     desc.maxAnisotropy = 16;
     CHECK(IsValidSamplerDesc(desc));
+    // 0은 장치 기본 이방성이다(Renderer 33장).
+    desc.maxAnisotropy = 0;
+    CHECK(IsValidSamplerDesc(desc));
+    desc.maxAnisotropy = 16;
     // 비교 함수만 다른 두 샘플러는 다르다(장치 샘플러 캐시 키).
     SamplerDesc other = desc;
     other.compare = CompareFunction::Less;
@@ -128,4 +132,35 @@ TEST(ChannelSwizzle_IdentityValidationAndComposition) {
     }
     CHECK(ParseSwizzleSource(Text("X")).Error() == ErrorCode::InvalidArgument);
 }
+
+TEST(Sampler_ResolveSubstitutesDefaultAnisotropy) {
+    SamplerDesc aniso;
+    aniso.filter = Filter::AnisotropicPoint;
+    aniso.maxAnisotropy = 0;
+    CHECK(UsesDefaultMaxAnisotropy(aniso));
+    CHECK(ResolveSamplerDesc(aniso, 8).maxAnisotropy == 8);
+    CHECK(ResolveSamplerDesc(aniso, 0).maxAnisotropy == 1);
+    CHECK(ResolveSamplerDesc(aniso, 40).maxAnisotropy == 16);
+    CHECK(ResolveSamplerDesc(aniso, 8).filter == Filter::AnisotropicPoint);
+    // 명시 값은 그대로다.
+    aniso.filter = Filter::AnisotropicLinear;
+    aniso.maxAnisotropy = 6;
+    CHECK(!UsesDefaultMaxAnisotropy(aniso));
+    CHECK(ResolveSamplerDesc(aniso, 8).maxAnisotropy == 6);
+    // 이방성이 아닌 필터는 0이든 아니든 1이다(같은 backend 객체).
+    SamplerDesc linear;
+    linear.filter = Filter::Trilinear;
+    linear.maxAnisotropy = 0;
+    CHECK(!UsesDefaultMaxAnisotropy(linear));
+    CHECK(ResolveSamplerDesc(linear, 8).maxAnisotropy == 1);
+    linear.maxAnisotropy = 12;
+    CHECK(ResolveSamplerDesc(linear, 8) == ResolveSamplerDesc(SamplerDesc{}, 8));
+    // 장치 기본값은 1–16과 장치 한도로 잘린다.
+    CHECK(ClampDeviceMaxAnisotropy(8, 16) == 8);
+    CHECK(ClampDeviceMaxAnisotropy(8, 1) == 1);
+    CHECK(ClampDeviceMaxAnisotropy(0, 16) == 1);
+    CHECK(ClampDeviceMaxAnisotropy(40, 16) == 16);
+    CHECK(ClampDeviceMaxAnisotropy(40, 0) == 1);
+}
+
 } // namespace sampler_tests_file

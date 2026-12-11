@@ -203,7 +203,7 @@ index cebe26b..5298310 100644
  			// Add or update the node.
  			neighbourNode->pidx = foundShortCut ? bestNode->pidx : m_nodePool->getNodeIdx(bestNode);
 diff --git a/DetourCrowd/Include/DetourCrowd.h b/DetourCrowd/Include/DetourCrowd.h
-index 854546f..a2d7a02 100644
+index 854546f..9401d71 100644
 --- a/DetourCrowd/Include/DetourCrowd.h
 +++ b/DetourCrowd/Include/DetourCrowd.h
 @@ -66,7 +66,8 @@ enum CrowdAgentState
@@ -216,7 +216,7 @@ index 854546f..a2d7a02 100644
  };
  
  /// Configuration parameters for a crowd agent.
-@@ -94,6 +95,7 @@ struct dtCrowdAgentParams
+@@ -94,10 +95,21 @@ struct dtCrowdAgentParams
  	unsigned char obstacleAvoidanceType;	
  
  	/// The index of the query filter used by this agent.
@@ -224,7 +224,21 @@ index 854546f..a2d7a02 100644
  	unsigned char queryFilterType;
  
  	/// User defined data attached to the agent.
-@@ -203,6 +205,7 @@ struct dtCrowdAgentDebugInfo
+ 	void* userData;
++
++	/// ROCKS: Multiplier of the avoidance sampling range (Unreal Engine). [Limit: > 0]
++	float avoidanceQueryMultiplier;
++
++	/// ROCKS: Avoidance group flags of the agent (Unreal Engine).
++	unsigned int avoidanceGroup;
++	/// ROCKS: The agent avoids neighbours whose group matches this mask (Unreal Engine).
++	unsigned int groupsToAvoid;
++	/// ROCKS: The agent does not avoid neighbours whose group matches this mask; it wins over #groupsToAvoid.
++	unsigned int groupsToIgnore;
+ };
+ 
+ enum MoveRequestState
+@@ -203,6 +215,7 @@ struct dtCrowdAgentDebugInfo
  class dtCrowd
  {
  	int m_maxAgents;
@@ -232,7 +246,7 @@ index 854546f..a2d7a02 100644
  	dtCrowdAgent* m_agents;
  	dtCrowdAgent** m_activeAgents;
  	dtCrowdAgentAnimation* m_agentAnims;
-@@ -219,7 +222,13 @@ class dtCrowd
+@@ -219,7 +232,13 @@ class dtCrowd
  	
  	float m_agentPlacementHalfExtents[3];
  
@@ -247,7 +261,7 @@ index 854546f..a2d7a02 100644
  
  	float m_maxAgentRadius;
  
-@@ -233,6 +242,12 @@ class dtCrowd
+@@ -233,6 +252,12 @@ class dtCrowd
  
  	inline int getAgentIndex(const dtCrowdAgent* agent) const  { return (int)(agent - m_agents); }
  
@@ -260,7 +274,33 @@ index 854546f..a2d7a02 100644
  	bool requestMoveTargetReplan(const int idx, dtPolyRef ref, const float* pos);
  
  	void purge();
-@@ -276,8 +291,51 @@ public:
+@@ -251,7 +276,24 @@ public:
+ 	/// Sets the shared avoidance configuration for the specified index.
+ 	///  @param[in]		idx		The index. [Limits: 0 <= value < #DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS]
+ 	///  @param[in]		params	The new configuration.
+-	void setObstacleAvoidanceParams(const int idx, const dtObstacleAvoidanceParams* params);
++	/// @return ROCKS: False if the index or the custom pattern index is out of range.
++	bool setObstacleAvoidanceParams(const int idx, const dtObstacleAvoidanceParams* params);
++
++	/// ROCKS: Recreates the avoidance query and resets the avoidance configurations to the defaults (Unreal Engine).
++	/// On failure the previous query and configurations stay.
++	/// #init calls it with 6 neighbours, 8 walls and 1 custom pattern.
++	///  @param[in]		maxNeighbors		The maximum number of avoided neighbours. [Limit: >= 0]
++	///  @param[in]		maxWalls			The maximum number of avoided wall segments. [Limit: >= 0]
++	///  @param[in]		maxCustomPatterns	The number of custom sampling pattern slots. [Limit: >= 1]
++	/// @return True if the initialization succeeded.
++	bool initAvoidance(const int maxNeighbors, const int maxWalls, const int maxCustomPatterns);
++
++	/// ROCKS: Stores a custom sampling pattern (Unreal Engine).
++	/// @return False if the slot or the sample count is out of range.
++	bool setObstacleAvoidancePattern(const int idx, const float* angles, const float* radii, const int nsamples);
++
++	/// ROCKS: Copies a custom sampling pattern out (Unreal Engine). False if the slot is out of range.
++	bool getObstacleAvoidancePattern(const int idx, float* angles, float* radii, int* nsamples) const;
+ 
+ 	/// Gets the shared avoidance configuration for the specified index.
+ 	///  @param[in]		idx		The index of the configuration to retreive. 
+@@ -276,13 +318,59 @@ public:
  	/// Adds a new agent to the crowd.
  	///  @param[in]		pos		The requested position of the agent. [(x, y, z)]
  	///  @param[in]		params	The configutation of the agent.
@@ -270,7 +310,8 @@ index 854546f..a2d7a02 100644
 +	///  agent or changing its filter cancels its queued search).
 +	///  @param[in]		heuristicScale	ROCKS: the search heuristic scale of the filter. [Limit: > 0]
 +	/// @return The index of the agent in the agent pool. Or -1 if the agent could not be added (ROCKS: also when
-+	/// the filter is null, the scale is not positive or no filter slot is free).
++	/// the filter is null, the scale is not positive, no filter slot is free, the avoidance range multiplier is not
++	/// positive or the avoidance configuration index is out of range).
 +	int addAgent(const float* pos, const dtCrowdAgentParams* params, const dtQueryFilter* filter, const float heuristicScale);
 +
 +	/// ROCKS: Moves the agent to the slot holding the same filter (the same pointer and scale), or to the first slot no
@@ -314,7 +355,15 @@ index 854546f..a2d7a02 100644
  
  	/// Updates the specified agent's configuration.
  	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
-@@ -315,15 +373,27 @@ public:
+ 	///  @param[in]		params	The new agent configuration.
+-	void updateAgentParameters(const int idx, const dtCrowdAgentParams* params);
++	/// @return ROCKS: False if the index is out of range, the avoidance range multiplier is not positive or the
++	/// avoidance configuration index is out of range.
++	bool updateAgentParameters(const int idx, const dtCrowdAgentParams* params);
+ 
+ 	/// Removes the agent from the crowd.
+ 	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
+@@ -315,15 +403,27 @@ public:
  	/// Updates the steering and positions of all agents.
  	///  @param[in]		dt		The time, in seconds, to update the simulation. [Limit: > 0]
  	///  @param[out]	debug	A debug object to load with debug information. [Opt]
@@ -347,6 +396,186 @@ index 854546f..a2d7a02 100644
  
  	/// Gets the search halfExtents [(x, y, z)] used by the crowd for query operations. 
  	/// @return The search halfExtents used by the crowd. [(x, y, z)]
+diff --git a/DetourCrowd/Include/DetourLocalBoundary.h b/DetourCrowd/Include/DetourLocalBoundary.h
+index 56b5cb2..835a4b3 100644
+--- a/DetourCrowd/Include/DetourLocalBoundary.h
++++ b/DetourCrowd/Include/DetourLocalBoundary.h
+@@ -31,6 +31,7 @@ class dtLocalBoundary
+ 	{
+ 		float s[6];	///< Segment start/end
+ 		float d;	///< Distance for pruning.
++		int flags;	///< ROCKS: #CrowdBoundaryFlags (Unreal Engine).
+ 	};
+ 	
+ 	float m_center[3];
+@@ -40,7 +41,7 @@ class dtLocalBoundary
+ 	dtPolyRef m_polys[MAX_LOCAL_POLYS];
+ 	int m_npolys;
+ 
+-	void addSegment(const float dist, const float* s);
++	void addSegment(const float dist, const float* s, const int flags);
+ 	
+ public:
+ 	dtLocalBoundary();
+@@ -48,7 +49,12 @@ public:
+ 	
+ 	void reset();
+ 	
++	/// ROCKS: Unreal Engine segments: a segment whose closest point is more than 50 cm above or below @p pos is left out,
++	/// with @p ignoreAtEnd a segment within a quarter of the range of @p endPos gets #DT_CROWD_BOUNDARY_IGNORE, and the
++	/// segments are ordered by distance^2 * (1 - dot2D(direction to the segment, @p moveDir)) * 0.5 so walls ahead come
++	/// first (Docs/Design/Navigation 7.6).
+ 	void update(dtPolyRef ref, const float* pos, const float collisionQueryRange,
++				const bool ignoreAtEnd, const float* endPos, const float* moveDir,
+ 				dtNavMeshQuery* navquery, const dtQueryFilter* filter);
+ 	
+ 	bool isValid(dtNavMeshQuery* navquery, const dtQueryFilter* filter);
+@@ -56,6 +62,7 @@ public:
+ 	inline const float* getCenter() const { return m_center; }
+ 	inline int getSegmentCount() const { return m_nsegs; }
+ 	inline const float* getSegment(int i) const { return m_segs[i].s; }
++	inline int getSegmentFlags(int i) const { return m_segs[i].flags; } ///< ROCKS: #CrowdBoundaryFlags
+ 
+ private:
+ 	// Explicitly disabled copy constructor and copy assignment operator.
+diff --git a/DetourCrowd/Include/DetourObstacleAvoidance.h b/DetourCrowd/Include/DetourObstacleAvoidance.h
+index cc46347..8af16c4 100644
+--- a/DetourCrowd/Include/DetourObstacleAvoidance.h
++++ b/DetourCrowd/Include/DetourObstacleAvoidance.h
+@@ -19,6 +19,13 @@
+ #ifndef DETOUROBSTACLEAVOIDANCE_H
+ #define DETOUROBSTACLEAVOIDANCE_H
+ 
++/// ROCKS: Flags of a boundary segment (Unreal Engine; dtLocalBoundary sets them and the avoidance query reads
++/// them, Docs/Design/Navigation 7.6).
++enum CrowdBoundaryFlags
++{
++	DT_CROWD_BOUNDARY_IGNORE = 1 << 0,    ///< A hit later than 0.1 s counts as no hit (a wall near the path end).
++};
++
+ struct dtObstacleCircle
+ {
+ 	float p[3];				///< Position of the obstacle
+@@ -32,6 +39,7 @@ struct dtObstacleSegment
+ {
+ 	float p[3], q[3];		///< End points of the obstacle segment
+ 	bool touch;
++	bool canIgnore;		///< ROCKS: the segment has #DT_CROWD_BOUNDARY_IGNORE (Unreal Engine).
+ };
+ 
+ 
+@@ -79,6 +87,8 @@ void dtFreeObstacleAvoidanceDebugData(dtObstacleAvoidanceDebugData* ptr);
+ 
+ static const int DT_MAX_PATTERN_DIVS = 32;	///< Max numver of adaptive divs.
+ static const int DT_MAX_PATTERN_RINGS = 4;	///< Max number of adaptive rings.
++static const int DT_MAX_CUSTOM_SAMPLES = 16;	///< ROCKS: max number of samples in a custom pattern (Unreal Engine).
++static const unsigned char DT_ADAPTIVE_SAMPLING_PATTERN = 0xff;	///< ROCKS: #dtObstacleAvoidanceParams::patternIdx of adaptive sampling.
+ 
+ struct dtObstacleAvoidanceParams
+ {
+@@ -88,36 +98,73 @@ struct dtObstacleAvoidanceParams
+ 	float weightSide;
+ 	float weightToi;
+ 	float horizTime;
+-	unsigned char gridSize;	///< grid
++	// ROCKS: Unreal Engine parameters; grid sampling is gone (Docs/Design/Navigation 7.6).
++	float sideBiasThreshold;    ///< Side selection dead zone of a circle obstacle (default 0.01).
++	float weightRightBias;      ///< Weight preferring passing on the right (default 0).
++	unsigned char patternIdx;   ///< Custom pattern index, or #DT_ADAPTIVE_SAMPLING_PATTERN.
+ 	unsigned char adaptiveDivs;	///< adaptive
+ 	unsigned char adaptiveRings;	///< adaptive
+ 	unsigned char adaptiveDepth;	///< adaptive
+ };
+ 
++/// ROCKS: A custom sampling pattern (Unreal Engine): sample angles from the desired velocity direction and radii.
++struct dtObstacleAvoidancePattern
++{
++	float angles[DT_MAX_CUSTOM_SAMPLES];    ///< Sample angle from the desired velocity direction (radians).
++	float radii[DT_MAX_CUSTOM_SAMPLES];     ///< Sample radius (0...1).
++	int nsamples;                           ///< Number of samples.
++};
++
+ class dtObstacleAvoidanceQuery
+ {
+ public:
+ 	dtObstacleAvoidanceQuery();
+ 	~dtObstacleAvoidanceQuery();
+ 	
+-	bool init(const int maxCircles, const int maxSegments);
++	/// ROCKS: @p maxCustomPatterns custom pattern slots (Unreal Engine). [Limit: >= 0]
++	bool init(const int maxCircles, const int maxSegments, const int maxCustomPatterns);
+ 	
+ 	void reset();
+ 
+ 	void addCircle(const float* pos, const float rad,
+ 				   const float* vel, const float* dvel);
+ 				   
+-	void addSegment(const float* p, const float* q);
++	/// ROCKS: @p flags are #CrowdBoundaryFlags (Unreal Engine).
++	void addSegment(const float* p, const float* q, const int flags = 0);
++
++	/// ROCKS: Stores a custom pattern (Unreal Engine). False if the slot or the sample count is out of range.
++	///  @param[in]		nsamples	The sample count. [Limits: 0 <= value <= #DT_MAX_CUSTOM_SAMPLES]
++	bool setCustomSamplingPattern(const int idx, const float* angles, const float* radii, const int nsamples);
++
++	/// ROCKS: Copies a custom pattern out (Unreal Engine). False if the slot is out of range.
++	bool getCustomSamplingPattern(const int idx, float* angles, float* radii, int* nsamples) const;
+ 
+-	int sampleVelocityGrid(const float* pos, const float rad, const float vmax,
+-						   const float* vel, const float* dvel, float* nvel,
+-						   const dtObstacleAvoidanceParams* params,
+-						   dtObstacleAvoidanceDebugData* debug = 0);
++	/// ROCKS: Samples the custom pattern #dtObstacleAvoidanceParams::patternIdx around the desired velocity scaled by
++	/// the range multiplier @p vmult (Unreal Engine). An out of range pattern is a contract violation: no avoidance.
++	int sampleVelocityCustom(const float* pos, const float rad, const float vmax, const float vmult,
++							 const float* vel, const float* dvel, float* nvel,
++							 const dtObstacleAvoidanceParams* params,
++							 dtObstacleAvoidanceDebugData* debug = 0);
+ 
+-	int sampleVelocityAdaptive(const float* pos, const float rad, const float vmax,
++	/// ROCKS: @p vmult is the range multiplier (Unreal Engine).
++	int sampleVelocityAdaptive(const float* pos, const float rad, const float vmax, const float vmult,
+ 							   const float* vel, const float* dvel, float* nvel,
+-							   const dtObstacleAvoidanceParams* params, 
++							   const dtObstacleAvoidanceParams* params,
+ 							   dtObstacleAvoidanceDebugData* debug = 0);
++
++	/// ROCKS: Adaptive or custom sampling by #dtObstacleAvoidanceParams::patternIdx (Unreal Engine).
++	inline int sampleVelocity(const float* pos, const float rad, const float vmax, const float vmult,
++							  const float* vel, const float* dvel, float* nvel,
++							  const dtObstacleAvoidanceParams* params,
++							  dtObstacleAvoidanceDebugData* debug = 0)
++	{
++		return params->patternIdx == DT_ADAPTIVE_SAMPLING_PATTERN ?
++			sampleVelocityAdaptive(pos, rad, vmax, vmult, vel, dvel, nvel, params, debug) :
++			sampleVelocityCustom(pos, rad, vmax, vmult, vel, dvel, nvel, params, debug);
++	}
++
++	/// ROCKS: The number of custom pattern slots.
++	inline int getCustomPatternCount() const { return m_maxPatterns; }
+ 	
+ 	inline int getObstacleCircleCount() const { return m_ncircles; }
+ 	const dtObstacleCircle* getObstacleCircle(const int i) { return &m_circles[i]; }
+@@ -135,8 +182,7 @@ private:
+ 	float processSample(const float* vcand, const float cs,
+ 						const float* pos, const float rad,
+ 						const float* vel, const float* dvel,
+-						const float minPenalty,
+-						dtObstacleAvoidanceDebugData* debug);
++						dtObstacleAvoidanceDebugData* debug); // ROCKS: no early out (Unreal Engine)
+ 
+ 	dtObstacleAvoidanceParams m_params;
+ 	float m_invHorizTime;
+@@ -150,6 +196,9 @@ private:
+ 	int m_maxSegments;
+ 	dtObstacleSegment* m_segments;
+ 	int m_nsegments;
++
++	int m_maxPatterns; ///< ROCKS: custom pattern slots
++	dtObstacleAvoidancePattern* m_customPatterns;
+ };
+ 
+ dtObstacleAvoidanceQuery* dtAllocObstacleAvoidanceQuery();
 diff --git a/DetourCrowd/Include/DetourPathCorridor.h b/DetourCrowd/Include/DetourPathCorridor.h
 index f5ee8df..d667684 100644
 --- a/DetourCrowd/Include/DetourPathCorridor.h
@@ -397,10 +626,35 @@ index 310721e..ab6e0f0 100644
  
  private:
 diff --git a/DetourCrowd/Source/DetourCrowd.cpp b/DetourCrowd/Source/DetourCrowd.cpp
-index d7cdae0..2f39793 100644
+index d7cdae0..f9bd6af 100644
 --- a/DetourCrowd/Source/DetourCrowd.cpp
 +++ b/DetourCrowd/Source/DetourCrowd.cpp
-@@ -330,6 +330,7 @@ Notes:
+@@ -55,6 +55,13 @@ inline float tween(const float t, const float t0, const float t1)
+ 	return dtClamp((t-t0) / (t1-t0), 0.0f, 1.0f);
+ }
+ 
++// ROCKS: agent parameters the crowd divides by or indexes with (Unreal Engine does not check them).
++static bool agentParamsValid(const dtCrowdAgentParams* params)
++{
++	return params && params->avoidanceQueryMultiplier > 0.0f &&
++		params->obstacleAvoidanceType < DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS;
++}
++
+ static void integrate(dtCrowdAgent* ag, const float dt)
+ {
+ 	// Fake dynamic constraint.
+@@ -201,6 +208,10 @@ static int getNeighbours(const float* pos, const float height, const float range
+ 		const dtCrowdAgent* ag = agents[ids[i]];
+ 		
+ 		if (ag == skip) continue;
++
++		// ROCKS: only neighbours the agent groups let it avoid (Unreal Engine; ignoring wins).
++		if ((skip->params.groupsToIgnore & ag->params.avoidanceGroup) || !(skip->params.groupsToAvoid & ag->params.avoidanceGroup))
++			continue;
+ 		
+ 		// Check for overlap.
+ 		float diff[3];
+@@ -330,6 +341,7 @@ Notes:
  
  dtCrowd::dtCrowd() :
  	m_maxAgents(0),
@@ -408,7 +662,7 @@ index d7cdae0..2f39793 100644
  	m_agents(0),
  	m_activeAgents(0),
  	m_agentAnims(0),
-@@ -337,10 +338,17 @@ dtCrowd::dtCrowd() :
+@@ -337,10 +349,17 @@ dtCrowd::dtCrowd() :
  	m_grid(0),
  	m_pathResult(0),
  	m_maxPathResult(0),
@@ -426,7 +680,7 @@ index d7cdae0..2f39793 100644
  }
  
  dtCrowd::~dtCrowd()
-@@ -384,6 +392,13 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
+@@ -384,6 +403,13 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
  	
  	m_maxAgents = maxAgents;
  	m_maxAgentRadius = maxAgentRadius;
@@ -440,14 +694,129 @@ index d7cdae0..2f39793 100644
  
  	// Larger than agent radius because it is also used for agent recovery.
  	dtVset(m_agentPlacementHalfExtents, m_maxAgentRadius*2.0f, m_maxAgentRadius*1.5f, m_maxAgentRadius*2.0f);
-@@ -502,13 +517,75 @@ void dtCrowd::updateAgentParameters(const int idx, const dtCrowdAgentParams* par
+@@ -394,28 +420,12 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
+ 	if (!m_grid->init(m_maxAgents*4, maxAgentRadius*3))
+ 		return false;
+ 	
+-	m_obstacleQuery = dtAllocObstacleAvoidanceQuery();
+-	if (!m_obstacleQuery)
++	// ROCKS: the avoidance query has its own init (Unreal Engine); these are the upstream sizes.
++	static const int DEFAULT_AVOIDED_NEIGHBOURS = 6;
++	static const int DEFAULT_AVOIDED_WALLS = 8;
++	static const int DEFAULT_CUSTOM_PATTERNS = 1;
++	if (!initAvoidance(DEFAULT_AVOIDED_NEIGHBOURS, DEFAULT_AVOIDED_WALLS, DEFAULT_CUSTOM_PATTERNS))
+ 		return false;
+-	if (!m_obstacleQuery->init(6, 8))
+-		return false;
+-
+-	// Init obstacle query params.
+-	memset(m_obstacleQueryParams, 0, sizeof(m_obstacleQueryParams));
+-	for (int i = 0; i < DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS; ++i)
+-	{
+-		dtObstacleAvoidanceParams* params = &m_obstacleQueryParams[i];
+-		params->velBias = 0.4f;
+-		params->weightDesVel = 2.0f;
+-		params->weightCurVel = 0.75f;
+-		params->weightSide = 0.75f;
+-		params->weightToi = 2.5f;
+-		params->horizTime = 2.5f;
+-		params->gridSize = 33;
+-		params->adaptiveDivs = 7;
+-		params->adaptiveRings = 2;
+-		params->adaptiveDepth = 5;
+-	}
+ 	
+ 	// Allocate temp buffer for merging paths.
+ 	m_maxPathResult = 256;
+@@ -461,10 +471,68 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
+ 	return true;
+ }
+ 
+-void dtCrowd::setObstacleAvoidanceParams(const int idx, const dtObstacleAvoidanceParams* params)
++// ROCKS: Unreal Engine initAvoidance. The new query replaces the previous one only when it is ready, so a failure
++// keeps the crowd as it was (Unreal Engine leaks the previous query).
++bool dtCrowd::initAvoidance(const int maxNeighbors, const int maxWalls, const int maxCustomPatterns)
  {
- 	if (idx < 0 || idx >= m_maxAgents)
- 		return;
+-	if (idx >= 0 && idx < DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS)
+-		memcpy(&m_obstacleQueryParams[idx], params, sizeof(dtObstacleAvoidanceParams));
++	if (maxNeighbors < 0 || maxWalls < 0 || maxCustomPatterns < 1)
++		return false;
++
++	dtObstacleAvoidanceQuery* query = dtAllocObstacleAvoidanceQuery();
++	if (!query)
++		return false;
++	if (!query->init(maxNeighbors, maxWalls, maxCustomPatterns))
++	{
++		dtFreeObstacleAvoidanceQuery(query);
++		return false;
++	}
++
++	dtFreeObstacleAvoidanceQuery(m_obstacleQuery);
++	m_obstacleQuery = query;
++
++	// Init obstacle query params (Unreal Engine defaults).
++	memset(m_obstacleQueryParams, 0, sizeof(m_obstacleQueryParams));
++	for (int i = 0; i < DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS; ++i)
++	{
++		dtObstacleAvoidanceParams* params = &m_obstacleQueryParams[i];
++		params->velBias = 0.4f;
++		params->weightDesVel = 2.0f;
++		params->weightCurVel = 0.75f;
++		params->weightSide = 0.75f;
++		params->weightToi = 2.5f;
++		params->horizTime = 2.5f;
++		params->sideBiasThreshold = 0.01f;
++		params->weightRightBias = 0.0f;
++		params->patternIdx = DT_ADAPTIVE_SAMPLING_PATTERN;
++		params->adaptiveDivs = 7;
++		params->adaptiveRings = 2;
++		params->adaptiveDepth = 5;
++	}
++
++	return true;
++}
++
++bool dtCrowd::setObstacleAvoidanceParams(const int idx, const dtObstacleAvoidanceParams* params)
++{
++	if (idx < 0 || idx >= DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS || !params || !m_obstacleQuery)
++		return false;
++	// ROCKS: a custom pattern index must name a slot.
++	if (params->patternIdx != DT_ADAPTIVE_SAMPLING_PATTERN && params->patternIdx >= m_obstacleQuery->getCustomPatternCount())
++		return false;
++
++	memcpy(&m_obstacleQueryParams[idx], params, sizeof(dtObstacleAvoidanceParams));
++	return true;
++}
++
++// ROCKS: Unreal Engine custom sampling patterns.
++bool dtCrowd::setObstacleAvoidancePattern(const int idx, const float* angles, const float* radii, const int nsamples)
++{
++	return m_obstacleQuery && m_obstacleQuery->setCustomSamplingPattern(idx, angles, radii, nsamples);
++}
++
++bool dtCrowd::getObstacleAvoidancePattern(const int idx, float* angles, float* radii, int* nsamples) const
++{
++	return m_obstacleQuery && m_obstacleQuery->getCustomSamplingPattern(idx, angles, radii, nsamples);
+ }
+ 
+ const dtObstacleAvoidanceParams* dtCrowd::getObstacleAvoidanceParams(const int idx) const
+@@ -498,17 +566,81 @@ dtCrowdAgent* dtCrowd::getEditableAgent(const int idx)
+ 	return &m_agents[idx];
+ }
+ 
+-void dtCrowd::updateAgentParameters(const int idx, const dtCrowdAgentParams* params)
++bool dtCrowd::updateAgentParameters(const int idx, const dtCrowdAgentParams* params)
+ {
+-	if (idx < 0 || idx >= m_maxAgents)
+-		return;
++	// ROCKS: invalid parameters are rejected (agentParamsValid).
++	if (idx < 0 || idx >= m_maxAgents || !agentParamsValid(params))
++		return false;
 +	// ROCKS: the filter slot belongs to the crowd (updateAgentFilter); the copy keeps it.
 +	const unsigned char queryFilterType = m_agents[idx].params.queryFilterType;
  	memcpy(&m_agents[idx].params, params, sizeof(dtCrowdAgentParams));
 +	m_agents[idx].params.queryFilterType = queryFilterType;
++	return true;
 +}
 +
 +// ROCKS: the agent filter slot (Unreal Engine updateAgentFilter).
@@ -517,15 +886,20 @@ index d7cdae0..2f39793 100644
  {
  	// Find empty slot.
  	int idx = -1;
-@@ -525,13 +602,17 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
+@@ -525,13 +657,21 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
  	
  	dtCrowdAgent* ag = &m_agents[idx];		
  
+-	updateAgentParameters(idx, params);
++	// ROCKS: invalid parameters are not added (agentParamsValid).
++	if (!agentParamsValid(params))
++		return -1;
++
 +	// ROCKS: the agent takes a filter slot first and is not added without one (Unreal Engine).
 +	if (!updateAgentFilter(idx, filter, heuristicScale))
 +		return -1;
 +
- 	updateAgentParameters(idx, params);
++	(void)updateAgentParameters(idx, params);
  	
  	// Find nearest position on navmesh and place the agent there.
  	float nearest[3];
@@ -536,7 +910,15 @@ index d7cdae0..2f39793 100644
  	if (dtStatusFailed(status))
  	{
  		dtVcopy(nearest, pos);
-@@ -573,10 +654,82 @@ void dtCrowd::removeAgent(const int idx)
+@@ -545,6 +685,7 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
+ 	ag->topologyOptTime = 0;
+ 	ag->targetReplanTime = 0;
+ 	ag->nneis = 0;
++	ag->ncorners = 0; // ROCKS: the boundary update reads the corners (Unreal Engine)
+ 	
+ 	dtVset(ag->dvel, 0,0,0);
+ 	dtVset(ag->nvel, 0,0,0);
+@@ -573,10 +714,82 @@ void dtCrowd::removeAgent(const int idx)
  {
  	if (idx >= 0 && idx < m_maxAgents)
  	{
@@ -619,7 +1001,7 @@ index d7cdae0..2f39793 100644
  bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float* pos)
  {
  	if (idx < 0 || idx >= m_maxAgents)
-@@ -587,7 +740,7 @@ bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float*
+@@ -587,7 +800,7 @@ bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float*
  	// Initialize request.
  	ag->targetRef = ref;
  	dtVcopy(ag->targetPos, pos);
@@ -628,7 +1010,7 @@ index d7cdae0..2f39793 100644
  	ag->targetReplan = true;
  	if (ag->targetRef)
  		ag->targetState = DT_CROWDAGENT_TARGET_REQUESTING;
-@@ -616,7 +769,7 @@ bool dtCrowd::requestMoveTarget(const int idx, dtPolyRef ref, const float* pos)
+@@ -616,7 +829,7 @@ bool dtCrowd::requestMoveTarget(const int idx, dtPolyRef ref, const float* pos)
  	// Initialize request.
  	ag->targetRef = ref;
  	dtVcopy(ag->targetPos, pos);
@@ -637,7 +1019,7 @@ index d7cdae0..2f39793 100644
  	ag->targetReplan = false;
  	if (ag->targetRef)
  		ag->targetState = DT_CROWDAGENT_TARGET_REQUESTING;
-@@ -636,7 +789,7 @@ bool dtCrowd::requestMoveVelocity(const int idx, const float* vel)
+@@ -636,7 +849,7 @@ bool dtCrowd::requestMoveVelocity(const int idx, const float* vel)
  	// Initialize request.
  	ag->targetRef = 0;
  	dtVcopy(ag->targetPos, vel);
@@ -646,7 +1028,7 @@ index d7cdae0..2f39793 100644
  	ag->targetReplan = false;
  	ag->targetState = DT_CROWDAGENT_TARGET_VELOCITY;
  	
-@@ -654,7 +807,7 @@ bool dtCrowd::resetMoveTarget(const int idx)
+@@ -654,7 +867,7 @@ bool dtCrowd::resetMoveTarget(const int idx)
  	ag->targetRef = 0;
  	dtVset(ag->targetPos, 0,0,0);
  	dtVset(ag->dvel, 0,0,0);
@@ -655,7 +1037,7 @@ index d7cdae0..2f39793 100644
  	ag->targetReplan = false;
  	ag->targetState = DT_CROWDAGENT_TARGET_NONE;
  	
-@@ -673,6 +826,13 @@ int dtCrowd::getActiveAgents(dtCrowdAgent** agents, const int maxAgents)
+@@ -673,6 +886,13 @@ int dtCrowd::getActiveAgents(dtCrowdAgent** agents, const int maxAgents)
  	return n;
  }
  
@@ -669,7 +1051,7 @@ index d7cdae0..2f39793 100644
  
  void dtCrowd::updateMoveRequest(const float /*dt*/)
  {
-@@ -704,7 +864,9 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
+@@ -704,7 +924,9 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
  
  			// Quick search towards the goal.
  			static const int MAX_ITER = 20;
@@ -680,7 +1062,7 @@ index d7cdae0..2f39793 100644
  			m_navquery->updateSlicedFindPath(MAX_ITER, 0);
  			dtStatus status = 0;
  			if (ag->targetReplan) // && npath > 10)
-@@ -772,7 +934,8 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
+@@ -772,7 +994,8 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
  	{
  		dtCrowdAgent* ag = queue[i];
  		ag->targetPathqRef = m_pathq.request(ag->corridor.getLastPoly(), ag->targetRef,
@@ -690,7 +1072,7 @@ index d7cdae0..2f39793 100644
  		if (ag->targetPathqRef != DT_PATHQ_INVALID)
  			ag->targetState = DT_CROWDAGENT_TARGET_WAITING_FOR_PATH;
  	}
-@@ -931,7 +1094,7 @@ void dtCrowd::updateTopologyOptimization(dtCrowdAgent** agents, const int nagent
+@@ -931,7 +1154,7 @@ void dtCrowd::updateTopologyOptimization(dtCrowdAgent** agents, const int nagent
  	for (int i = 0; i < nqueue; ++i)
  	{
  		dtCrowdAgent* ag = queue[i];
@@ -699,7 +1081,7 @@ index d7cdae0..2f39793 100644
  		ag->topologyOptTime = 0;
  	}
  
-@@ -945,27 +1108,53 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -945,27 +1168,53 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  	for (int i = 0; i < nagents; ++i)
  	{
  		dtCrowdAgent* ag = agents[i];
@@ -757,7 +1139,7 @@ index d7cdae0..2f39793 100644
  			dtVcopy(agentPos, nearest);
  
  			if (!agentRef)
-@@ -975,6 +1164,8 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -975,6 +1224,8 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  				ag->partial = false;
  				ag->boundary.reset();
  				ag->state = DT_CROWDAGENT_STATE_INVALID;
@@ -766,7 +1148,7 @@ index d7cdae0..2f39793 100644
  				continue;
  			}
  
-@@ -988,20 +1179,16 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -988,20 +1239,16 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  			replan = true;
  		}
  
@@ -789,7 +1171,7 @@ index d7cdae0..2f39793 100644
  				dtVcopy(ag->targetPos, nearest);
  				replan = true;
  			}
-@@ -1015,7 +1202,7 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -1015,7 +1262,7 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  		}
  
  		// If nearby corridor is not valid, replan.
@@ -798,7 +1180,7 @@ index d7cdae0..2f39793 100644
  		{
  			// Fix current path.
  //			ag->corridor.trimInvalidPath(agentRef, agentPos, m_navquery, &m_filter);
-@@ -1045,36 +1232,51 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -1045,36 +1292,51 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  	
  void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  {
@@ -863,16 +1245,25 @@ index d7cdae0..2f39793 100644
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
  
-@@ -1082,23 +1284,29 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1082,23 +1344,38 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		// if it has become invalid.
  		const float updateThr = ag->params.collisionQueryRange*0.25f;
  		if (dtVdist2DSqr(ag->npos, ag->boundary.getCenter()) > dtSqr(updateThr) ||
 -			!ag->boundary.isValid(m_navquery, &m_filters[ag->params.queryFilterType]))
 +			!ag->boundary.isValid(m_navquery, agentFilter(ag)))
  		{
++			// ROCKS: Unreal Engine segment flags near the path end and ordering by the move direction.
++			const bool ignoreAtEnd = ag->ncorners > 0 &&
++				(ag->cornerFlags[ag->ncorners - 1] & (DT_STRAIGHTPATH_OFFMESH_CONNECTION | DT_STRAIGHTPATH_END)) != 0;
++			const float* endPos = ag->ncorners > 0 ? &ag->cornerVerts[(ag->ncorners - 1) * 3] : ag->npos;
++			float moveDir[3];
++			if (ag->ncorners > 0)
++				dtVsub(moveDir, &ag->cornerVerts[0], ag->npos);
++			else
++				dtVcopy(moveDir, ag->vel);
  			ag->boundary.update(ag->corridor.getFirstPoly(), ag->npos, ag->params.collisionQueryRange,
 -								m_navquery, &m_filters[ag->params.queryFilterType]);
-+								m_navquery, agentFilter(ag));
++								ignoreAtEnd, endPos, moveDir, m_navquery, agentFilter(ag));
  		}
  		// Query neighbour agents
  		ag->nneis = getNeighbours(ag->npos, ag->params.height, ag->params.collisionQueryRange,
@@ -900,7 +1291,7 @@ index d7cdae0..2f39793 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1107,17 +1315,17 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1107,17 +1384,17 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		
  		// Find corners for steering
  		ag->ncorners = ag->corridor.findCorners(ag->cornerVerts, ag->cornerFlags, ag->cornerPolys,
@@ -921,7 +1312,7 @@ index d7cdae0..2f39793 100644
  			{
  				dtVcopy(debug->optStart, ag->corridor.getPos());
  				dtVcopy(debug->optEnd, target);
-@@ -1126,7 +1334,7 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1126,7 +1403,7 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		else
  		{
  			// Copy data for debug purposes.
@@ -930,7 +1321,7 @@ index d7cdae0..2f39793 100644
  			{
  				dtVset(debug->optStart, 0,0,0);
  				dtVset(debug->optEnd, 0,0,0);
-@@ -1135,9 +1343,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1135,9 +1412,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  	}
  	
  	// Trigger off-mesh connections (depends on corners).
@@ -942,7 +1333,7 @@ index d7cdae0..2f39793 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1174,11 +1382,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1174,11 +1451,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			}
  		}
  	}
@@ -961,7 +1352,7 @@ index d7cdae0..2f39793 100644
  
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1253,11 +1465,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1253,11 +1534,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		// Set the desired velocity.
  		dtVcopy(ag->dvel, dvel);
  	}
@@ -984,7 +1375,12 @@ index d7cdae0..2f39793 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1283,7 +1503,7 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1279,29 +1568,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+ 				const float* s = ag->boundary.getSegment(j);
+ 				if (dtTriArea2D(ag->npos, s, s+3) < 0.0f)
+ 					continue;
+-				m_obstacleQuery->addSegment(s, s+3);
++				m_obstacleQuery->addSegment(s, s+3, ag->boundary.getSegmentFlags(j)); // ROCKS: segment flags
  			}
  
  			dtObstacleAvoidanceDebugData* vod = 0;
@@ -993,7 +1389,29 @@ index d7cdae0..2f39793 100644
  				vod = debug->vod;
  			
  			// Sample new safe velocity.
-@@ -1310,11 +1530,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+-			bool adaptive = true;
+-			int ns = 0;
+-
++			// ROCKS: adaptive or custom sampling with the range multiplier (Unreal Engine).
+ 			const dtObstacleAvoidanceParams* params = &m_obstacleQueryParams[ag->params.obstacleAvoidanceType];
+-				
+-			if (adaptive)
+-			{
+-				ns = m_obstacleQuery->sampleVelocityAdaptive(ag->npos, ag->params.radius, ag->desiredSpeed,
+-															 ag->vel, ag->dvel, ag->nvel, params, vod);
+-			}
+-			else
+-			{
+-				ns = m_obstacleQuery->sampleVelocityGrid(ag->npos, ag->params.radius, ag->desiredSpeed,
+-														 ag->vel, ag->dvel, ag->nvel, params, vod);
+-			}
++			const int ns = m_obstacleQuery->sampleVelocity(ag->npos, ag->params.radius, ag->desiredSpeed,
++														   ag->params.avoidanceQueryMultiplier,
++														   ag->vel, ag->dvel, ag->nvel, params, vod);
+ 			m_velocitySampleCount += ns;
+ 		}
+ 		else
+@@ -1310,11 +1589,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			dtVcopy(ag->nvel, ag->dvel);
  		}
  	}
@@ -1011,7 +1429,7 @@ index d7cdae0..2f39793 100644
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
  		integrate(ag, dt);
-@@ -1325,9 +1549,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1325,9 +1608,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  	
  	for (int iter = 0; iter < 4; ++iter)
  	{
@@ -1023,7 +1441,7 @@ index d7cdae0..2f39793 100644
  			const int idx0 = getAgentIndex(ag);
  			
  			if (ag->state != DT_CROWDAGENT_STATE_WALKING)
-@@ -1377,24 +1601,28 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1377,24 +1660,28 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			}
  		}
  		
@@ -1058,7 +1476,7 @@ index d7cdae0..2f39793 100644
  		// Get valid constrained position back.
  		dtVcopy(ag->npos, ag->corridor.getPos());
  
-@@ -1406,11 +1634,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1406,11 +1693,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		}
  
  	}
@@ -1077,7 +1495,7 @@ index d7cdae0..2f39793 100644
  		const int idx = (int)(ag - m_agents);
  		dtCrowdAgentAnimation* anim = &m_agentAnims[idx];
  		if (!anim->active)
-@@ -1445,5 +1677,56 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1445,5 +1736,56 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		dtVset(ag->vel, 0,0,0);
  		dtVset(ag->dvel, 0,0,0);
  	}
@@ -1134,6 +1552,638 @@ index d7cdae0..2f39793 100644
 +void dtCrowd::setAgentCheckInterval(const float t)
 +{
 +	m_agentStateCheckInterval = t;
+ }
+diff --git a/DetourCrowd/Source/DetourLocalBoundary.cpp b/DetourCrowd/Source/DetourLocalBoundary.cpp
+index 79d4322..c41c814 100644
+--- a/DetourCrowd/Source/DetourLocalBoundary.cpp
++++ b/DetourCrowd/Source/DetourLocalBoundary.cpp
+@@ -22,6 +22,7 @@
+ #include "DetourNavMeshQuery.h"
+ #include "DetourCommon.h"
+ #include "DetourAssert.h"
++#include "DetourObstacleAvoidance.h" // ROCKS: CrowdBoundaryFlags
+ 
+ 
+ dtLocalBoundary::dtLocalBoundary() :
+@@ -42,7 +43,7 @@ void dtLocalBoundary::reset()
+ 	m_nsegs = 0;
+ }
+ 
+-void dtLocalBoundary::addSegment(const float dist, const float* s)
++void dtLocalBoundary::addSegment(const float dist, const float* s, const int flags)
+ {
+ 	// Insert neighbour based on the distance.
+ 	Segment* seg = 0;
+@@ -75,13 +76,40 @@ void dtLocalBoundary::addSegment(const float dist, const float* s)
+ 	}
+ 	
+ 	seg->d = dist;
++	seg->flags = flags; // ROCKS: Unreal Engine
+ 	memcpy(seg->s, s, sizeof(float)*6);
+ 	
+ 	if (m_nsegs < MAX_LOCAL_SEGS)
+ 		m_nsegs++;
+ }
+ 
++// ROCKS: Unreal Engine segment rules (LocalBoundaryHelpers).
++static const float DT_BOUNDARY_MAX_HEIGHT_DIFF = 50.0f;
++static const float DT_BOUNDARY_IGNORE_RANGE_FRACTION = 0.25f;
++
++static bool dtBoundaryOutsideHeightLimit(const float* pos, const float* p, const float* q, const float tseg)
++{
++	const float closestPtHeight = p[1] + (q[1] - p[1]) * tseg;
++	return dtMathFabsf(closestPtHeight - pos[1]) > DT_BOUNDARY_MAX_HEIGHT_DIFF;
++}
++
++static int dtBoundarySegmentFlags(const float* endPos, const float* p, const float* q, const float range)
++{
++	float tseg = 0.0f;
++	const float distEndSqr = dtDistancePtSegSqr2D(endPos, p, q, tseg);
++	return distEndSqr < dtSqr(range * DT_BOUNDARY_IGNORE_RANGE_FRACTION) ? DT_CROWD_BOUNDARY_IGNORE : 0;
++}
++
++// A zero vector stays zero (Unreal Engine dtVnormalize makes NaN, which breaks the segment order).
++static void dtBoundaryNormalize(float* v)
++{
++	const float lenSqr = dtVlenSqr(v);
++	if (lenSqr > 0.0f)
++		dtVscale(v, v, 1.0f / dtMathSqrtf(lenSqr));
++}
++
+ void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collisionQueryRange,
++							 const bool ignoreAtEnd, const float* endPos, const float* moveDir,
+ 							 dtNavMeshQuery* navquery, const dtQueryFilter* filter)
+ {
+ 	static const int MAX_SEGS_PER_POLY = DT_VERTS_PER_POLYGON*3;
+@@ -100,6 +128,10 @@ void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collis
+ 	navquery->findLocalNeighbourhood(ref, pos, collisionQueryRange,
+ 									 filter, m_polys, 0, &m_npolys, MAX_LOCAL_POLYS);
+ 	
++	float dir[3];
++	dtVcopy(dir, moveDir);
++	dtBoundaryNormalize(dir);
++
+ 	// Secondly, store all polygon edges.
+ 	m_nsegs = 0;
+ 	float segs[MAX_SEGS_PER_POLY*6];
+@@ -111,11 +143,23 @@ void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collis
+ 		{
+ 			const float* s = &segs[k*6];
+ 			// Skip too distant segments.
+-			float tseg;
++			float tseg = 0.0f;
+ 			const float distSqr = dtDistancePtSegSqr2D(pos, s, s+3, tseg);
+ 			if (distSqr > dtSqr(collisionQueryRange))
+ 				continue;
+-			addSegment(distSqr, s);
++
++			// ROCKS: Unreal Engine: too far above or below, ignored near the path end, walls ahead first.
++			if (dtBoundaryOutsideHeightLimit(pos, s, s + 3, tseg))
++				continue;
++
++			const int segFlags = ignoreAtEnd ? dtBoundarySegmentFlags(endPos, s, s + 3, collisionQueryRange) : 0;
++			float closestPt[3];
++			float dirToSeg[3];
++			dtVlerp(closestPt, s, s + 3, tseg);
++			dtVsub(dirToSeg, closestPt, pos);
++			dtBoundaryNormalize(dirToSeg);
++			const float dseg = dtVdot2D(dirToSeg, dir);
++			addSegment(distSqr * ((1.0f - dseg) * 0.5f), s, segFlags);
+ 		}
+ 	}
+ }
+diff --git a/DetourCrowd/Source/DetourObstacleAvoidance.cpp b/DetourCrowd/Source/DetourObstacleAvoidance.cpp
+index 94f7df6..9458a85 100644
+--- a/DetourCrowd/Source/DetourObstacleAvoidance.cpp
++++ b/DetourCrowd/Source/DetourObstacleAvoidance.cpp
+@@ -25,7 +25,7 @@
+ #include <float.h>
+ #include <new>
+ 
+-static const float DT_PI = 3.14159265f;
++static const float DT_PI = 3.14159265358979323846f; // ROCKS: Unreal Engine precision
+ 
+ static int sweepCircleCircle(const float* c0, const float r0, const float* v,
+ 							 const float* c1, const float r1,
+@@ -215,7 +215,9 @@ dtObstacleAvoidanceQuery::dtObstacleAvoidanceQuery() :
+ 	m_ncircles(0),
+ 	m_maxSegments(0),
+ 	m_segments(0),
+-	m_nsegments(0)
++	m_nsegments(0),
++	m_maxPatterns(0),
++	m_customPatterns(0)
+ {
+ }
+ 
+@@ -223,9 +225,10 @@ dtObstacleAvoidanceQuery::~dtObstacleAvoidanceQuery()
+ {
+ 	dtFree(m_circles);
+ 	dtFree(m_segments);
++	dtFree(m_customPatterns);
+ }
+ 
+-bool dtObstacleAvoidanceQuery::init(const int maxCircles, const int maxSegments)
++bool dtObstacleAvoidanceQuery::init(const int maxCircles, const int maxSegments, const int maxCustomPatterns)
+ {
+ 	m_maxCircles = maxCircles;
+ 	m_ncircles = 0;
+@@ -240,7 +243,19 @@ bool dtObstacleAvoidanceQuery::init(const int maxCircles, const int maxSegments)
+ 	if (!m_segments)
+ 		return false;
+ 	memset(m_segments, 0, sizeof(dtObstacleSegment)*m_maxSegments);
+-	
++
++	// ROCKS: custom pattern slots (Unreal Engine).
++	if (maxCustomPatterns < 0)
++		return false;
++	m_maxPatterns = maxCustomPatterns;
++	if (m_maxPatterns > 0)
++	{
++		m_customPatterns = (dtObstacleAvoidancePattern*)dtAlloc(sizeof(dtObstacleAvoidancePattern)*m_maxPatterns, DT_ALLOC_PERM);
++		if (!m_customPatterns)
++			return false;
++		memset(m_customPatterns, 0, sizeof(dtObstacleAvoidancePattern)*m_maxPatterns);
++	}
++
+ 	return true;
+ }
+ 
+@@ -263,7 +278,7 @@ void dtObstacleAvoidanceQuery::addCircle(const float* pos, const float rad,
+ 	dtVcopy(cir->dvel, dvel);
+ }
+ 
+-void dtObstacleAvoidanceQuery::addSegment(const float* p, const float* q)
++void dtObstacleAvoidanceQuery::addSegment(const float* p, const float* q, const int flags)
+ {
+ 	if (m_nsegments >= m_maxSegments)
+ 		return;
+@@ -271,6 +286,7 @@ void dtObstacleAvoidanceQuery::addSegment(const float* p, const float* q)
+ 	dtObstacleSegment* seg = &m_segments[m_nsegments++];
+ 	dtVcopy(seg->p, p);
+ 	dtVcopy(seg->q, q);
++	seg->canIgnore = (flags & DT_CROWD_BOUNDARY_IGNORE) != 0; // ROCKS: Unreal Engine
+ }
+ 
+ void dtObstacleAvoidanceQuery::prepare(const float* pos, const float* dvel)
+@@ -291,7 +307,7 @@ void dtObstacleAvoidanceQuery::prepare(const float* pos, const float* dvel)
+ 		dtVsub(dv, cir->dvel, dvel);
+ 		
+ 		const float a = dtTriArea2D(orig, cir->dp,dv);
+-		if (a < 0.01f)
++		if (a < m_params.sideBiasThreshold) // ROCKS: configurable (Unreal Engine; was 0.01)
+ 		{
+ 			cir->np[0] = -cir->dp[2];
+ 			cir->np[2] = cir->dp[0];
+@@ -315,76 +331,66 @@ void dtObstacleAvoidanceQuery::prepare(const float* pos, const float* dvel)
+ }
+ 
+ 
+-/* Calculate the collision penalty for a given velocity vector
+- * 
+- * @param vcand sampled velocity
+- * @param dvel desired velocity
+- * @param minPenalty threshold penalty for early out
+- */
++// ROCKS: the Unreal Engine sample penalty: no early out, the right side bias, segments marked to ignore and samples
++// rejected (-1) when they hit a wall within 0.1 s (Docs/Design/Navigation 7.6).
+ float dtObstacleAvoidanceQuery::processSample(const float* vcand, const float cs,
+ 											  const float* pos, const float rad,
+ 											  const float* vel, const float* dvel,
+-											  const float minPenalty,
+ 											  dtObstacleAvoidanceDebugData* debug)
+ {
+-	// penalty for straying away from the desired and current velocities
+-	const float vpen = m_params.weightDesVel * (dtVdist2D(vcand, dvel) * m_invVmax);
+-	const float vcpen = m_params.weightCurVel * (dtVdist2D(vcand, vel) * m_invVmax);
+-
+-	// find the threshold hit time to bail out based on the early out penalty
+-	// (see how the penalty is calculated below to understnad)
+-	float minPen = minPenalty - vpen - vcpen;
+-	float tThresold = (m_params.weightToi / minPen - 0.1f) * m_params.horizTime;
+-	if (tThresold - m_params.horizTime > -FLT_EPSILON)
+-		return minPenalty; // already too much
+-
+ 	// Find min time of impact and exit amongst all obstacles.
+ 	float tmin = m_params.horizTime;
+ 	float side = 0;
++	float rightBias = 0;
+ 	int nside = 0;
+-	
++
+ 	for (int i = 0; i < m_ncircles; ++i)
+ 	{
+ 		const dtObstacleCircle* cir = &m_circles[i];
+-			
++
+ 		// RVO
+ 		float vab[3];
+ 		dtVscale(vab, vcand, 2);
+ 		dtVsub(vab, vab, vel);
+ 		dtVsub(vab, vab, cir->vel);
+-		
++
+ 		// Side
+ 		side += dtClamp(dtMin(dtVdot2D(cir->dp,vab)*0.5f+0.5f, dtVdot2D(cir->np,vab)*2), 0.0f, 1.0f);
+ 		nside++;
+-		
++
++		// Passing on the left costs more: a fixed right normal (-dp.z, dp.x), so both agents of a head-on pair
++		// pass on their own right.
++		if (m_params.weightRightBias > 0.0f)
++		{
++			const float rightDot = -cir->dp[2] * vab[0] + cir->dp[0] * vab[2];
++			rightBias += dtClamp(rightDot * 0.5f + 0.5f, 0.0f, 1.0f);
++		}
++
+ 		float htmin = 0, htmax = 0;
+ 		if (!sweepCircleCircle(pos,rad, vab, cir->p,cir->rad, htmin, htmax))
+ 			continue;
+-		
++
+ 		// Handle overlapping obstacles.
+ 		if (htmin < 0.0f && htmax > 0.0f)
+ 		{
+ 			// Avoid more when overlapped.
+ 			htmin = -htmin * 0.5f;
+ 		}
+-		
++
+ 		if (htmin >= 0.0f)
+ 		{
+ 			// The closest obstacle is somewhere ahead of us, keep track of nearest obstacle.
+ 			if (htmin < tmin)
+-			{
+ 				tmin = htmin;
+-				if (tmin < tThresold)
+-					return minPenalty;
+-			}
+ 		}
+ 	}
+ 
++	static const float TOO_CLOSE_TO_SEGMENT_TIME = 0.1f;
+ 	for (int i = 0; i < m_nsegments; ++i)
+ 	{
+ 		const dtObstacleSegment* seg = &m_segments[i];
+ 		float htmin = 0;
+-		
++
+ 		if (seg->touch)
+ 		{
+ 			// Special case when the agent is very close to the segment.
+@@ -402,122 +408,164 @@ float dtObstacleAvoidanceQuery::processSample(const float* vcand, const float cs
+ 		{
+ 			if (!isectRaySeg(pos, vcand, seg->p, seg->q, htmin))
+ 				continue;
++
++			// A wall near the path end only counts when it is about to be hit.
++			if (seg->canIgnore && htmin > TOO_CLOSE_TO_SEGMENT_TIME)
++				htmin = 1.0f;
+ 		}
+-		
++
++		// A sample hitting a wall this soon is not taken.
++		if (htmin < TOO_CLOSE_TO_SEGMENT_TIME)
++			return -1.0f;
++
+ 		// Avoid less when facing walls.
+ 		htmin *= 2.0f;
+-		
++
+ 		// The closest obstacle is somewhere ahead of us, keep track of nearest obstacle.
+ 		if (htmin < tmin)
+-		{
+ 			tmin = htmin;
+-			if (tmin < tThresold)
+-				return minPenalty;
+-		}
+ 	}
+-	
++
+ 	// Normalize side bias, to prevent it dominating too much.
+ 	if (nside)
++	{
+ 		side /= nside;
+-	
++		rightBias /= nside;
++	}
++
++	const float vpen = m_params.weightDesVel * (dtVdist2D(vcand, dvel) * m_invVmax);
++	const float vcpen = m_params.weightCurVel * (dtVdist2D(vcand, vel) * m_invVmax);
+ 	const float spen = m_params.weightSide * side;
+ 	const float tpen = m_params.weightToi * (1.0f/(0.1f+tmin*m_invHorizTime));
+-	
+-	const float penalty = vpen + vcpen + spen + tpen;
+-	
++	const float rpen = m_params.weightRightBias * rightBias;
++
++	const float penalty = vpen + vcpen + spen + tpen + rpen;
++
+ 	// Store different penalties for debug viewing
+ 	if (debug)
+ 		debug->addSample(vcand, cs, penalty, vpen, vcpen, spen, tpen);
+-	
++
+ 	return penalty;
+ }
+ 
+-int dtObstacleAvoidanceQuery::sampleVelocityGrid(const float* pos, const float rad, const float vmax,
+-												 const float* vel, const float* dvel, float* nvel,
+-												 const dtObstacleAvoidanceParams* params,
+-												 dtObstacleAvoidanceDebugData* debug)
++// ROCKS: custom sampling patterns (Unreal Engine).
++bool dtObstacleAvoidanceQuery::setCustomSamplingPattern(const int idx, const float* angles, const float* radii, const int nsamples)
+ {
+-	prepare(pos, dvel);
+-	
++	if (idx < 0 || idx >= m_maxPatterns || nsamples < 0 || nsamples > DT_MAX_CUSTOM_SAMPLES)
++		return false;
++	if (nsamples > 0 && (!angles || !radii))
++		return false;
++
++	dtObstacleAvoidancePattern& pattern = m_customPatterns[idx];
++	if (nsamples > 0)
++	{
++		memcpy(pattern.angles, angles, sizeof(float) * nsamples);
++		memcpy(pattern.radii, radii, sizeof(float) * nsamples);
++	}
++
++	pattern.nsamples = nsamples;
++	return true;
++}
++
++bool dtObstacleAvoidanceQuery::getCustomSamplingPattern(const int idx, float* angles, float* radii, int* nsamples) const
++{
++	if (idx < 0 || idx >= m_maxPatterns)
++		return false;
++
++	const dtObstacleAvoidancePattern& pattern = m_customPatterns[idx];
++	memcpy(angles, pattern.angles, sizeof(float) * pattern.nsamples);
++	memcpy(radii, pattern.radii, sizeof(float) * pattern.nsamples);
++	*nsamples = pattern.nsamples;
++	return true;
++}
++
++// ROCKS: samples a custom pattern scaled by the range multiplier (Unreal Engine sampleVelocityCustom).
++int dtObstacleAvoidanceQuery::sampleVelocityCustom(const float* pos, const float rad, const float vmax, const float vmult,
++												   const float* vel, const float* dvel, float* nvel,
++												   const dtObstacleAvoidanceParams* params,
++												   dtObstacleAvoidanceDebugData* debug)
++{
++	if (debug)
++		debug->reset();
++
++	// A pattern index the crowd accepted is always in range (dtCrowd::setObstacleAvoidanceParams).
++	dtAssert(params->patternIdx < m_maxPatterns);
++	if (params->patternIdx >= m_maxPatterns)
++	{
++		dtVcopy(nvel, dvel);
++		return 0;
++	}
++
+ 	memcpy(&m_params, params, sizeof(dtObstacleAvoidanceParams));
++	prepare(pos, dvel);
++
+ 	m_invHorizTime = 1.0f / m_params.horizTime;
+ 	m_vmax = vmax;
+ 	m_invVmax = vmax > 0 ? 1.0f / vmax : FLT_MAX;
+-	
++
+ 	dtVset(nvel, 0,0,0);
+-	
+-	if (debug)
+-		debug->reset();
+ 
+-	const float cvx = dvel[0] * m_params.velBias;
+-	const float cvz = dvel[2] * m_params.velBias;
+-	const float cs = vmax * 2 * (1 - m_params.velBias) / (float)(m_params.gridSize-1);
+-	const float half = (m_params.gridSize-1)*cs*0.5f;
+-		
++	const dtObstacleAvoidancePattern& pattern = m_customPatterns[m_params.patternIdx];
++	const float dang = dtMathAtan2f(dvel[2], dvel[0]);
++
++	float pat[DT_MAX_CUSTOM_SAMPLES * 2];
++	for (int i = 0; i < pattern.nsamples; ++i)
++	{
++		const float a = dang + pattern.angles[i];
++		pat[i * 2 + 0] = cosf(a) * pattern.radii[i];
++		pat[i * 2 + 1] = sinf(a) * pattern.radii[i];
++	}
++
+ 	float minPenalty = FLT_MAX;
+-	int ns = 0;
+-		
+-	for (int y = 0; y < m_params.gridSize; ++y)
++	const float cr = vmax * vmult * (1.0f - m_params.velBias);
++	float res[3];
++	bool found = false;
++	dtVset(res, dvel[0] * m_params.velBias, 0, dvel[2] * m_params.velBias);
++
++	for (int i = 0; i < pattern.nsamples; ++i)
+ 	{
+-		for (int x = 0; x < m_params.gridSize; ++x)
++		float vcand[3];
++		vcand[0] = res[0] + pat[i * 2 + 0] * cr;
++		vcand[1] = 0;
++		vcand[2] = res[2] + pat[i * 2 + 1] * cr;
++
++		if (dtSqr(vcand[0]) + dtSqr(vcand[2]) > dtSqr((vmax * vmult) + 0.001f)) continue;
++
++		static const float CUSTOM_SAMPLE_SIZE = 20.0f;
++		const float penalty = processSample(vcand, CUSTOM_SAMPLE_SIZE, pos, rad, vel, dvel, debug);
++		if (penalty < minPenalty && penalty >= 0.0f)
+ 		{
+-			float vcand[3];
+-			vcand[0] = cvx + x*cs - half;
+-			vcand[1] = 0;
+-			vcand[2] = cvz + y*cs - half;
+-			
+-			if (dtSqr(vcand[0])+dtSqr(vcand[2]) > dtSqr(vmax+cs/2)) continue;
+-			
+-			const float penalty = processSample(vcand, cs, pos,rad,vel,dvel, minPenalty, debug);
+-			ns++;
+-			if (penalty < minPenalty)
+-			{
+-				minPenalty = penalty;
+-				dtVcopy(nvel, vcand);
+-			}
++			minPenalty = penalty;
++			found = true;
++			dtVcopy(nvel, vcand);
+ 		}
+ 	}
+-	
+-	return ns;
+-}
+ 
++	// Without a sample the desired velocity stays.
++	if (!found)
++		dtVcopy(nvel, dvel);
++	else
++		dtVscale(nvel, nvel, 1.0f / vmult);
+ 
+-// vector normalization that ignores the y-component.
+-inline void dtNormalize2D(float* v)
+-{
+-	float d = dtMathSqrtf(v[0] * v[0] + v[2] * v[2]);
+-	if (d==0)
+-		return;
+-	d = 1.0f / d;
+-	v[0] *= d;
+-	v[2] *= d;
++	return pattern.nsamples;
+ }
+ 
+-// vector normalization that ignores the y-component.
+-inline void dtRorate2D(float* dest, const float* v, float ang)
+-{
+-	float c = cosf(ang);
+-	float s = sinf(ang);
+-	dest[0] = v[0]*c - v[2]*s;
+-	dest[2] = v[0]*s + v[2]*c;
+-	dest[1] = v[1];
+-}
+-
+-
+-int dtObstacleAvoidanceQuery::sampleVelocityAdaptive(const float* pos, const float rad, const float vmax,
++// ROCKS: the Unreal Engine adaptive pattern (rings counter-clockwise from the desired direction, odd rings turned by
++// half a division) and the range multiplier.
++int dtObstacleAvoidanceQuery::sampleVelocityAdaptive(const float* pos, const float rad, const float vmax, const float vmult,
+ 													 const float* vel, const float* dvel, float* nvel,
+ 													 const dtObstacleAvoidanceParams* params,
+ 													 dtObstacleAvoidanceDebugData* debug)
+ {
+-	prepare(pos, dvel);
+-	
+ 	memcpy(&m_params, params, sizeof(dtObstacleAvoidanceParams));
++	prepare(pos, dvel);
++
+ 	m_invHorizTime = 1.0f / m_params.horizTime;
+-	m_vmax = vmax;
+-	m_invVmax = vmax > 0 ? 1.0f / vmax : FLT_MAX;
+-	
++	m_vmax = vmax * vmult;
++	m_invVmax = m_vmax > 0 ? 1.0f / m_vmax : FLT_MAX;
++
+ 	dtVset(nvel, 0,0,0);
+-	
++
+ 	if (debug)
+ 		debug->reset();
+ 
+@@ -528,92 +576,68 @@ int dtObstacleAvoidanceQuery::sampleVelocityAdaptive(const float* pos, const flo
+ 	const int ndivs = (int)m_params.adaptiveDivs;
+ 	const int nrings= (int)m_params.adaptiveRings;
+ 	const int depth = (int)m_params.adaptiveDepth;
+-	
++
+ 	const int nd = dtClamp(ndivs, 1, DT_MAX_PATTERN_DIVS);
+ 	const int nr = dtClamp(nrings, 1, DT_MAX_PATTERN_RINGS);
+ 	const float da = (1.0f/nd) * DT_PI*2;
+-	const float ca = cosf(da);
+-	const float sa = sinf(da);
+-
+-	// desired direction
+-	float ddir[6];
+-	dtVcopy(ddir, dvel);
+-	dtNormalize2D(ddir);
+-	dtRorate2D (ddir+3, ddir, da*0.5f); // rotated by da/2
++	const float dang = dtMathAtan2f(dvel[2], dvel[0]);
+ 
+ 	// Always add sample at zero
+ 	pat[npat*2+0] = 0;
+ 	pat[npat*2+1] = 0;
+ 	npat++;
+-	
++
+ 	for (int j = 0; j < nr; ++j)
+ 	{
+ 		const float r = (float)(nr-j)/(float)nr;
+-		pat[npat*2+0] = ddir[(j%2)*3] * r;
+-		pat[npat*2+1] = ddir[(j%2)*3+2] * r;
+-		float* last1 = pat + npat*2;
+-		float* last2 = last1;
+-		npat++;
+-
+-		for (int i = 1; i < nd-1; i+=2)
++		float a = dang + (float)(j&1)*0.5f*da;
++		for (int i = 0; i < nd; ++i)
+ 		{
+-			// get next point on the "right" (rotate CW)
+-			pat[npat*2+0] = last1[0]*ca + last1[1]*sa;
+-			pat[npat*2+1] = -last1[0]*sa + last1[1]*ca;
+-			// get next point on the "left" (rotate CCW)
+-			pat[npat*2+2] = last2[0]*ca - last2[1]*sa;
+-			pat[npat*2+3] = last2[0]*sa + last2[1]*ca;
+-
+-			last1 = pat + npat*2;
+-			last2 = last1 + 2;
+-			npat += 2;
+-		}
+-
+-		if ((nd&1) == 0)
+-		{
+-			pat[npat*2+2] = last2[0]*ca - last2[1]*sa;
+-			pat[npat*2+3] = last2[0]*sa + last2[1]*ca;
++			pat[npat*2+0] = cosf(a)*r;
++			pat[npat*2+1] = sinf(a)*r;
+ 			npat++;
++			a += da;
+ 		}
+ 	}
+ 
+-
+ 	// Start sampling.
+-	float cr = vmax * (1.0f - m_params.velBias);
++	float cr = vmax * vmult * (1.0f - m_params.velBias);
+ 	float res[3];
+ 	dtVset(res, dvel[0] * m_params.velBias, 0, dvel[2] * m_params.velBias);
+ 	int ns = 0;
+ 
++	const float invVmult = 1.0f / vmult;
+ 	for (int k = 0; k < depth; ++k)
+ 	{
+ 		float minPenalty = FLT_MAX;
+ 		float bvel[3];
+ 		dtVset(bvel, 0,0,0);
+-		
++
+ 		for (int i = 0; i < npat; ++i)
+ 		{
+ 			float vcand[3];
+ 			vcand[0] = res[0] + pat[i*2+0]*cr;
+ 			vcand[1] = 0;
+ 			vcand[2] = res[2] + pat[i*2+1]*cr;
+-			
+-			if (dtSqr(vcand[0])+dtSqr(vcand[2]) > dtSqr(vmax+0.001f)) continue;
+-			
+-			const float penalty = processSample(vcand,cr/10, pos,rad,vel,dvel, minPenalty, debug);
++
++			if (dtSqr(vcand[0])+dtSqr(vcand[2]) > dtSqr((vmax * vmult)+0.001f)) continue;
++
++			const float penalty = processSample(vcand,cr/10, pos,rad,vel,dvel, debug);
+ 			ns++;
+-			if (penalty < minPenalty)
++			if (penalty < minPenalty && penalty >= 0.0f)
+ 			{
+ 				minPenalty = penalty;
+ 				dtVcopy(bvel, vcand);
+ 			}
+ 		}
+ 
+-		dtVcopy(res, bvel);
++		// Unreal Engine divides by the multiplier at every depth.
++		dtVscale(res, bvel, invVmult);
+ 
+ 		cr *= 0.5f;
+-	}	
+-	
++	}
++
+ 	dtVcopy(nvel, res);
+-	
++
+ 	return ns;
  }
 diff --git a/DetourCrowd/Source/DetourPathCorridor.cpp b/DetourCrowd/Source/DetourPathCorridor.cpp
 index e54d463..e2ece69 100644

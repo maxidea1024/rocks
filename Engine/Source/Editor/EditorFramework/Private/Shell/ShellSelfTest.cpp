@@ -78,6 +78,8 @@ constexpr StringView PrefabAssetToolName = "PrefabAsset";
 constexpr StringView MenuSelfTestOwner = "ShellSelfTest";
 constexpr StringView MenuSelfTestSection = "SelfTestSection";
 constexpr StringView MenuSelfTestEntry = "SelfTest";
+// 시험 항목 레이블이다(번역하지 않는 시험 문구).
+constexpr TextLiteral MenuSelfTestLabel = Invariant("SelfTest");
 constexpr StringView MenuSelfTestMenuName = "Shell.MainMenu.SelfTest";
 // Keyboard Shortcuts 패널 캡처 파일이다(26.6절 — 사람·도구가 본다).
 constexpr StringView KeyboardShortcutsFileName = "KeyboardShortcuts.ppm";
@@ -123,7 +125,7 @@ constexpr Guid ShortcutsSelfTestCommand{ShortcutsSelfTestDomain, 1};
 constexpr TextLiteral ShortcutsSelfTestLabel = Invariant("Self-Test Command");
 constexpr TextLiteral ShortcutsSelfTestCategory = Invariant("Self Test");
 // 셸 알림 검사의 시험 알림 글이다(27.6절).
-constexpr StringView NotificationSelfTestText = "Shell self-test notification";
+constexpr TextLiteral NotificationSelfTestText = Invariant("Shell self-test notification");
 // Save Current Level 주 칸을 덮어쓸 chord다(셸 셋 기본과 겹치지 않는 Ctrl+Alt+S).
 constexpr ui::KeyChord ShortcutsOverrideChord{.key = input::Key::S, .control = true, .alt = true};
 
@@ -359,7 +361,7 @@ void CheckMenuRegistry(ui::UiWindowSet& windows, ShellMenuBar& menuBar, MenuRegi
             owner.Value(), ShellFileMenuName, MenuSelfTestSection,
             {.kind = MenuEntryKind::Action,
              .name = MenuSelfTestEntry,
-             .label = Text::FromValue(MenuSelfTestEntry),
+             .label = MenuSelfTestLabel,
              .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}});
     }
 
@@ -413,7 +415,7 @@ void CheckMenuRegistry(ui::UiWindowSet& windows, ShellMenuBar& menuBar, MenuRegi
         topAdded = menus.AddEntry(topOwner.Value(), ShellMainMenuName, {},
                                   {.kind = MenuEntryKind::SubMenu,
                                    .name = MenuSelfTestEntry,
-                                   .label = Text::FromValue(MenuSelfTestEntry),
+                                   .label = MenuSelfTestLabel,
                                    .subMenu = MenuSelfTestMenuName});
     }
 
@@ -729,7 +731,7 @@ void CheckNotifications(Allocator& allocator, const ShellContent& content, Panel
            "the main window has the shell notification list");
     const usize before = content.notifications->Count();
     ui::NotificationInfo info(allocator);
-    info.text = Text::FromValue(NotificationSelfTestText);
+    info.text = NotificationSelfTestText;
     info.fireAndForget = false;
     const bool linked = notifications.AddShowLogLink(info) && info.onHyperlink.IsBound();
     auto item = notifications.Add(Move(info));
@@ -777,7 +779,7 @@ void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
                    const auto& expect) noexcept {
     ui::NotificationList& list = *content.notifications;
     const usize before = list.Count();
-    const Text title = Text::FromValue("Self-test background task");
+    const Text title = Invariant("Self-test background task");
     auto task = ProgressHub::Get().Begin({.title = &title,
                                           .parent = NoProgressTask,
                                           .presentation = ProgressPresentation::Background,
@@ -794,7 +796,7 @@ void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     expect(progress.Pull() && progress.Model().TrackedCount() != 0,
            "the shell progress consumer sees a live task");
     expect(!content.progress->IsShown(), "a new background task is not shown before the delay");
-    const Text detail = Text::FromValue("Self-test failure");
+    const Text detail = Invariant("Self-test failure");
     expect(task.Value().Finish(ProgressOutcome::Failed, detail).IsOk(),
            "the self-test task finishes as failed");
     (void)progress.Pull();
@@ -809,7 +811,7 @@ void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
     StatusBarProgressSummary summary;
     summary.visible = true;
     summary.fraction = 0.5f;
-    summary.message = Text::FromValue("Cooking packages");
+    summary.message = Invariant("Cooking packages");
     summary.moreCount = 2;
     progress.ApplyStatusBar(summary);
     expect(content.progress->IsShown() && !content.progress->IsMarquee() &&
@@ -842,7 +844,7 @@ void CheckProgressList(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        const auto& expect) noexcept {
     ui::NotificationList& list = *content.notifications;
     const usize before = list.Count();
-    const Text title = Text::FromValue("Self-test cancellable task");
+    const Text title = Invariant("Self-test cancellable task");
     auto task = ProgressHub::Get().Begin({.title = &title,
                                           .parent = NoProgressTask,
                                           .presentation = ProgressPresentation::Background,
@@ -857,13 +859,13 @@ void CheckProgressList(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     }
 
     const ProgressTaskId id = task.Value().Id();
-    const Text message = Text::FromValue("Reading files");
+    const Text message = Invariant("Reading files");
     expect(task.Value().SetMessage(message).IsOk(), "the cancellable task message is set");
     (void)progress.Pull();
     StatusBarProgressSummary summary;
     summary.visible = true;
     summary.marquee = true;
-    summary.message = Text::FromValue("Self-test cancellable task");
+    summary.message = Invariant("Self-test cancellable task");
     progress.ApplyStatusBar(summary);
     (void)DrawShellFrames(windows);
     expect(content.progress->OpenList().IsOk(), "the status bar progress list opens");
@@ -918,7 +920,7 @@ void CheckProgressWindow(Allocator& allocator, ui::UiWindowSet& windows,
                          const auto& expect) noexcept {
     ui::NotificationList& list = *content.notifications;
     const usize before = list.Count();
-    const Text title = Text::FromValue("Self-test blocking task");
+    const Text title = Invariant("Self-test blocking task");
     auto task = ProgressHub::Get().Begin({.title = &title,
                                           .parent = NoProgressTask,
                                           .presentation = ProgressPresentation::Blocking,
@@ -932,8 +934,8 @@ void CheckProgressWindow(Allocator& allocator, ui::UiWindowSet& windows,
         return;
     }
 
-    const Text message = Text::FromValue("Saving packages");
-    const Text childTitle = Text::FromValue("Writing Main.level");
+    const Text message = Invariant("Saving packages");
+    const Text childTitle = Invariant("Writing Main.level");
     auto child = ProgressHub::Get().Begin({.title = &childTitle,
                                            .parent = task.Value().Id(),
                                            .presentation = ProgressPresentation::Blocking,
@@ -1351,7 +1353,7 @@ void CheckProjects(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow&
 // 끝나면 펌프가 창을 닫는다.
 void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& expect) noexcept {
     expect(progress.IsUiPumpAttached(), "the shell is the progress UI pump");
-    const Text title = Text::FromValue("Self-test UI thread task");
+    const Text title = Invariant("Self-test UI thread task");
     auto task = ProgressHub::Get().Begin({.title = &title,
                                           .parent = NoProgressTask,
                                           .presentation = ProgressPresentation::Blocking,
