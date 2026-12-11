@@ -548,6 +548,9 @@ TEST(UiWindowHost_ModalWindowBlocksOwnerInputAndStacks) {
     // 콜백 없는 모달의 X는 바로 닫는다. 마지막 모달이 닫히면 owner가 앞으로 오고 초점이 돌아오며
     // 다시 입력을 받는다.
     const int primaryActivations = bench.primaryFake->activations;
+    // 첫 모달의 가짜 창은 닫힌 창이 집합에서 빠질 때 해제된다 — 그 뒤에는 읽지 않도록 지금 값을
+    // 남긴다.
+    const bool firstPushed = firstFake.pushed;
     firstFake.closeRequested = true;
     REQUIRE(bench.Step());
     REQUIRE(bench.Step());
@@ -558,7 +561,9 @@ TEST(UiWindowHost_ModalWindowBlocksOwnerInputAndStacks) {
     CHECK(!bench.primaryFake->regions.inputBlocked);
     REQUIRE(bench.primaryFake->Click(10, 10));
     REQUIRE(bench.Step());
-    CHECK(bench.primaryContent.clicks == 2 && bench.primaryFake->pushed && firstFake.pushed);
+    CHECK(bench.primaryContent.clicks == 2);
+    CHECK(bench.primaryFake->pushed);
+    CHECK(firstPushed);
 }
 
 // 막힌 창이 다시 그려지지 않아도(그리기 요청 없음) 막힘 표지는 바로 게시된다 — OS 영역 질의는
