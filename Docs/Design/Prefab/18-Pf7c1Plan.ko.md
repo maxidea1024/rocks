@@ -105,7 +105,7 @@
 - 층 표지는 `plan.layers`다(16.29.10절). variant면 층은 하나다.
 - 비variant에서 본문 층 NestedInstance 추가 항목(`parent` 0)은 본문 집합에 넣지 않는다. 그 NodeGuid를 `head`로 둔 층이 되고 `nestedAdded`가 그 항목을 가리킨다(16.28.6절 새 중첩 배치). transform·prefab은 PF7c2가 그 항목에서 읽는다.
 - NestedInstance 추가 항목은 늘 `parent` 0이라(집합 검증) 본문 층이다. 중첩 층에 추가 중첩이 생기는 경우는 없다.
-- variant면 NestedInstance 항목은 V 집합의 추가 항목으로 남는다. V에 이미 있는 G를 S가 다시 담는 경우(층 원형 수집은 G를 늘 낸다 — 15.29.15절)의 병합 처리는 PF7c2가 정한다.
+- variant면 NestedInstance 항목은 V 집합의 추가 항목으로 남는다. V에 이미 있는 G를 S가 다시 담는 경우(층 원형 수집은 G를 늘 낸다 — 15.29.15절)는 생기지 않는다(16.29.12절).
 
 **주소 표**(층마다):
 

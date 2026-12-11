@@ -579,6 +579,18 @@ public:
     // 다른 스레드 WrongThread.
     Result<ConsoleSettingId> FindConsoleSetting(StringView name) const noexcept;
 
+    // 이름의 CVar 번호다(CVar 14.5절 — CVar 핸들·묶음·동적 변수). 실행 중 이름으로 읽는 쪽(Sparks
+    // `CVar("…")`)이 이 번호로 `cvar::ReadDynamic`·`ReadDynamicScoped`를 부른다. 번호는 프로세스
+    // 전체라 다른 문맥의 snapshot에도 같은 뜻이다.
+    //
+    // 사용 예:
+    //   auto speed = config.FindVariable("game.door.speed");
+    //   if (speed) { value = cvar::ReadDynamic<float>(*config.Acquire(), speed.Value(), 1.f); }
+    //
+    // 오류: 콘솔 명령·설정 struct 필드의 이름·없는 이름·출시 규칙에서 숨긴 변수는 NotFound, 다른
+    // 스레드 WrongThread.
+    Result<cvar::Index> FindVariable(StringView name) const noexcept;
+
     // 콘솔 설정의 현재 값이다(마지막 Sync 결과 — 다음 Sync까지 바뀌지 않는다). kind는 그 종류의
     // ConsoleValueKind이고 Enum은 signedInteger·type이다. 전제: 유효한 핸들, 소유 스레드 — 아니면
     // Fatal.
