@@ -28,10 +28,16 @@ protected:
 
 private:
     Result<void> Shape(TextLabel& label, const Text& text, float size) const noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "text", Notify) Text text_;
-    ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify) float fontSize_ = 16;
-    ROCKS_PROPERTY(Name = "tint") LinearColor tint_ { 1, 1, 1, 1 };
-    ROCKS_PROPERTY(ReadOnly, Name = "ellipsis", Notify) bool ellipsis_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "text", Notify, Edit, Category = "Content", MultiLine)
+    Text text_;
+    ROCKS_PROPERTY(ReadOnly, Name = "fontSize", Notify, Edit, Category = "Appearance", Min = 0,
+                   ExclusiveMin)
+    float fontSize_ = 16;
+    ROCKS_PROPERTY(Name = "tint", Edit, Category = "Appearance", DisplayName = "Color And Opacity")
+    LinearColor tint_{1, 1, 1, 1};
+    ROCKS_PROPERTY(ReadOnly, Name = "ellipsis", Notify, Edit, Category = "Clipping", Advanced,
+                   Help = "Ends text that does not fit with an ellipsis instead of cutting it off.")
+    bool ellipsis_ = false;
     ROCKS_NATIVE() Allocator& allocator_;
     ROCKS_NATIVE() SharedPtr<TextShaper> shaper_;
 };

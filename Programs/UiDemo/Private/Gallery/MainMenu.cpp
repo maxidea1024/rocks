@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <UiCore/StyleRegistry.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 
@@ -128,11 +129,11 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
          Loc("UiDemo.Menu.ExitToolTip", "Closes the gallery"),
          {}},
         {MenuCommand::Undo,
-         Loc("UiDemo.Menu.Undo", "Undo"),
+         ui::CommonText::Undo,
          Loc("UiDemo.Menu.UndoToolTip", "Undoes the last action"),
          {.key = input::Key::Z, .control = true}},
         {MenuCommand::Redo,
-         Loc("UiDemo.Menu.Redo", "Redo"),
+         ui::CommonText::Redo,
          Loc("UiDemo.Menu.RedoToolTip", "Redoes the last undone action"),
          {.key = input::Key::Y, .control = true}},
         {MenuCommand::Cut,
@@ -140,11 +141,11 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
          Loc("UiDemo.Menu.CutToolTip", "Cuts the selection"),
          {.key = input::Key::X, .control = true}},
         {MenuCommand::Copy,
-         Loc("UiDemo.Menu.Copy", "Copy"),
+         ui::CommonText::Copy,
          Loc("UiDemo.Menu.CopyToolTip", "Copies the selection"),
          {.key = input::Key::C, .control = true}},
         {MenuCommand::Paste,
-         Loc("UiDemo.Menu.Paste", "Paste"),
+         ui::CommonText::Paste,
          Loc("UiDemo.Menu.PasteToolTip", "Pastes the clipboard"),
          {.key = input::Key::V, .control = true}},
         {MenuCommand::Preferences,

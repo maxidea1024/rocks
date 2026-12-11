@@ -15,6 +15,7 @@
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -75,18 +76,18 @@ Result<void> DefineCommands(EditorPartsData& data, Allocator& allocator) noexcep
     const KeyChord ctrlY{.key = input::Key::Y, .control = true};
     const KeyChord ctrlG{.key = input::Key::G, .control = true};
     auto added =
-        data.definitions.Add(EditorPartsSaveId, Loc("UiDemo.EditorParts.Save", "Save"),
+        data.definitions.Add(EditorPartsSaveId, ui::CommonText::Save,
                              Loc("UiDemo.EditorParts.SaveToolTip", "Save the current level"),
                              {ctrlS, {}}, CommandCategory, FileBundle);
     if (added) {
-        added = data.definitions.Add(EditorPartsUndoId, Loc("UiDemo.EditorParts.Undo", "Undo"),
+        added = data.definitions.Add(EditorPartsUndoId, ui::CommonText::Undo,
                                      Loc("UiDemo.EditorParts.UndoToolTip", "Undo the last action"),
                                      {ctrlZ, {}}, CommandCategory, EditBundle);
     }
 
     if (added) {
         added = data.definitions.Add(
-            EditorPartsRedoId, Loc("UiDemo.EditorParts.Redo", "Redo"),
+            EditorPartsRedoId, ui::CommonText::Redo,
             Loc("UiDemo.EditorParts.RedoToolTip", "Redo the last undone action"), {ctrlY, {}},
             CommandCategory, EditBundle);
     }

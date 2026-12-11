@@ -123,7 +123,8 @@ public:
 
     // 셸 self-test: 확장 패널마다 기본 배치 자리(Center면 relativeTo와 같은 탭 묶음)에 있는지 보고,
     // 앞으로 해(내용을 만든다) 그 selfCheck를 부른다. 열지 않는 확장(openOnRegister 거짓)은
-    // 등록부에 있고 닫혀 있는지만 본다. 붙지 않았거나 패널이 열리지 않았거나(열지 않는 확장은
+    // 등록부에 있고 닫혀 있는지 보고, selfCheck가 있으면 등록부 Open(메뉴 항목과 같은 길)으로 열어
+    // 부른 뒤 탭을 닫는다. 붙지 않았거나 패널이 열리지 않았거나(열지 않는 확장은
     // 열렸거나) 자리가 다르면 Error와 거짓이다. 모두 통과하면 참이다. context는 selfCheck에
     // 넘긴다(panels가 비었으면 붙은 등록부를 채운다).
     bool RunSelfChecks(ui::DockManager& area, const PanelSelfCheckContext& context) noexcept;
@@ -176,6 +177,9 @@ private:
     PageEntry* FindPage(StringView id) noexcept;
     // entry를 panels_에 올리고 기본 배치 자리에 연다.
     Result<void> Publish(Entry& entry) noexcept;
+    // 닫혀 있는 entry 패널을 열어 앞으로 하고 selfCheck를 부른 뒤 탭을 닫는다(self-test).
+    bool CheckClosedExtension(ui::DockManager& area, const Entry& entry,
+                              const PanelSelfCheckContext& context) noexcept;
     void NotifyGallery() noexcept;
 
     Allocator& allocator_;

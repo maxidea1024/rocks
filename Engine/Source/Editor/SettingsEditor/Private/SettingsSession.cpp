@@ -243,6 +243,20 @@ Result<ObjectHandle> SettingsSession::Open(TypeId type) noexcept {
     return opened;
 }
 
+Result<void> SettingsSession::ExportConfigValue(TypeId type, JsonDocument& out) noexcept {
+    if (!IsStarted()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const SettingsDocument::Proxy* proxy = document_->FindType(type);
+    const void* value = config_.FindSettings(type);
+    if (proxy == nullptr || value == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return SettingsExportValue(*objects_, *proxy, config_.Names(), value, out);
+}
+
 void SettingsSession::OnTransactionEvent(const TransactionEvent& event) noexcept {
     switch (event.kind) {
     case TransactionEventKind::Finalized:

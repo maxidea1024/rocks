@@ -9,6 +9,7 @@
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -65,17 +66,17 @@ bool HasApplyToAll(AppMessageType type) noexcept {
 Text ButtonText(AppReturnType value) noexcept {
     switch (value) {
     case AppReturnType::No:
-        return Loc("ToolElements.Dialog.No", "No");
+        return ui::CommonText::No;
     case AppReturnType::Yes:
-        return Loc("ToolElements.Dialog.Yes", "Yes");
+        return ui::CommonText::Yes;
     case AppReturnType::YesAll:
         return Loc("ToolElements.Dialog.YesAll", "Yes All");
     case AppReturnType::NoAll:
         return Loc("ToolElements.Dialog.NoAll", "No All");
     case AppReturnType::Cancel:
-        return Loc("ToolElements.Dialog.Cancel", "Cancel");
+        return ui::CommonText::Cancel;
     case AppReturnType::Ok:
-        return Loc("ToolElements.Dialog.Ok", "OK");
+        return ui::CommonText::Ok;
     case AppReturnType::Retry:
         return Loc("ToolElements.Dialog.Retry", "Retry");
     case AppReturnType::Continue:

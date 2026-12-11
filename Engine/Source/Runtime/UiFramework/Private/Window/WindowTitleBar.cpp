@@ -5,6 +5,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Window/WindowTitleBar.h>
 
 namespace rocks::ui {
@@ -19,7 +20,7 @@ constexpr usize ButtonCount = 3;
 constexpr TextLiteral MinimizeToolTip = Loc("UiFramework.WindowTitleBar.Minimize", "Minimize");
 constexpr TextLiteral MaximizeToolTip = Loc("UiFramework.WindowTitleBar.Maximize", "Maximize");
 constexpr TextLiteral RestoreToolTip = Loc("UiFramework.WindowTitleBar.Restore", "Restore Down");
-constexpr TextLiteral CloseToolTip = Loc("UiFramework.WindowTitleBar.Close", "Close");
+constexpr TextLiteral CloseToolTip = ui::CommonText::Close;
 constexpr TextLiteral ExitFullscreenToolTip =
     Loc("UiFramework.WindowTitleBar.ExitFullscreen", "Exit Fullscreen");
 constexpr WindowButtonRole ButtonOrder[ButtonCount] = {

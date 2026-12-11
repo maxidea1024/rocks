@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Localization/Loc.h>
+#include <UiFramework/Text/CommonText.h>
 
 // Asset Browser 조작 흐름이다(Docs/Design/RocksStrata 22.5절 ST8a5b 1·2·3·4·5).
 namespace rocks::editor {
@@ -46,14 +47,16 @@ StringView ActionName(AssetBrowserActionKind action) noexcept {
     return "change";
 }
 
-constexpr TextLiteral UndoText = Loc("AssetBrowser.Undo", "Undo");
-constexpr TextLiteral RedoText = Loc("AssetBrowser.Redo", "Redo");
+constexpr TextLiteral UndoText = ui::CommonText::Undo;
+constexpr TextLiteral RedoText = ui::CommonText::Redo;
 constexpr TextLiteral UndoOneText = Loc("AssetBrowser.Undo.One", "Undo {Operation} ''{Name}''");
 constexpr TextLiteral RedoOneText = Loc("AssetBrowser.Redo.One", "Redo {Operation} ''{Name}''");
 constexpr TextLiteral UndoManyText =
     Loc("AssetBrowser.Undo.Many", "Undo {Operation} {Count, plural, one {# Item} other {# Items}}");
 constexpr TextLiteral RedoManyText =
     Loc("AssetBrowser.Redo.Many", "Redo {Operation} {Count, plural, one {# Item} other {# Items}}");
+// 작업 이름은 "Undo {Operation}" 서식의 인자라(언어에 따라 명사형) 메뉴 동사인 공용 문구와
+// 따로 둔다.
 constexpr TextLiteral RenameOperationText = Loc("AssetBrowser.Operation.Rename", "Rename");
 constexpr TextLiteral MoveOperationText = Loc("AssetBrowser.Operation.Move", "Move");
 constexpr TextLiteral DuplicateOperationText = Loc("AssetBrowser.Operation.Duplicate", "Duplicate");

@@ -41,10 +41,19 @@ protected:
     Result<SharedPtr<Element>> CreatePanel(Allocator& allocator) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "spacingPattern") Array<Vec2> spacingPattern_;
-    ROCKS_PROPERTY(ReadOnly, Name = "radialSettings") RadialBoxSettings radialSettings_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "boxType") DynamicBoxType boxType_ = DynamicBoxType::Vertical;
-    ROCKS_PROPERTY(ReadOnly, Name = "entrySpacing") Vec2 entrySpacing_ {};
+    ROCKS_PROPERTY(ReadOnly, Name = "spacingPattern", Edit, Category = "Entry Layout",
+                   EnableIf = "boxType == DynamicBoxType::Overlay")
+    Array<Vec2> spacingPattern_;
+    ROCKS_PROPERTY(ReadOnly, Name = "radialSettings", Edit, Category = "Entry Layout",
+                   DisplayName = "Radial Box Settings",
+                   EnableIf = "boxType == DynamicBoxType::Radial")
+    RadialBoxSettings radialSettings_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "boxType", Edit, Category = "Dynamic Entry Box",
+                   DisplayName = "Entry Box Type")
+    DynamicBoxType boxType_ = DynamicBoxType::Vertical;
+    ROCKS_PROPERTY(ReadOnly, Name = "entrySpacing", Edit, Category = "Entry Layout",
+                   EnableIf = "boxType != DynamicBoxType::Radial")
+    Vec2 entrySpacing_{};
 };
 
 } // namespace rocks::ui

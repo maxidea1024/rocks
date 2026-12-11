@@ -13,10 +13,12 @@ inline constexpr TextLiteral Apply = Loc("Common.Apply", "Apply");
 inline constexpr TextLiteral Close = Loc("Common.Close", "Close");
 inline constexpr TextLiteral Yes = Loc("Common.Yes", "Yes");
 inline constexpr TextLiteral No = Loc("Common.No", "No");
+inline constexpr TextLiteral Save = Loc("Common.Save", "Save");
+// 편집 동작 이름: Undo·Redo·Copy·Paste·Delete·Duplicate·Rename
 }
 ```
 
-- 처음 목록은 LZ2에서 ToolElements·UiFramework의 중복 원문으로 정한다.
+- 처음 목록은 LZ2d2에서 중복 원문 grep으로 정했다(9.2d절 LZ2d2 행 — 대화상자 단추와 편집 동작 이름). 서식이 붙는 문구와 문맥마다 번역이 갈릴 수 있는 머리 글자는 넣지 않는다.
 - 서로 다른 키가 같은 원문이고 그 원문이 `CommonText`에 있으면 `text-check`가 공용 상수를 쓰라고 경고한다.
 
 ### 6.2 리플렉션 메타데이터

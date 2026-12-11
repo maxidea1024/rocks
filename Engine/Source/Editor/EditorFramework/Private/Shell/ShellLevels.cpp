@@ -16,6 +16,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
@@ -32,16 +33,16 @@ constexpr int32 PromptDiscardButton = 1;
 constexpr StringView TitleSeparator = " - ";
 constexpr StringView TitleDirtyMark = "*";
 
-constexpr TextLiteral UndoText = Loc("Levels.Menu.Undo", "Undo");
+constexpr TextLiteral UndoText = ui::CommonText::Undo;
 constexpr TextLiteral UndoTitleText = Loc("Levels.Menu.UndoTitle", "Undo {Title}");
-constexpr TextLiteral RedoText = Loc("Levels.Menu.Redo", "Redo");
+constexpr TextLiteral RedoText = ui::CommonText::Redo;
 constexpr TextLiteral RedoTitleText = Loc("Levels.Menu.RedoTitle", "Redo {Title}");
 constexpr TextLiteral PromptTitleText = Loc("Levels.Prompt.Title", "Save Changes");
 constexpr TextLiteral PromptMessageText =
     Loc("Levels.Prompt.Message", "Save changes to ''{Name}''?");
-constexpr TextLiteral PromptSaveText = Loc("Levels.Prompt.Save", "Save");
+constexpr TextLiteral PromptSaveText = ui::CommonText::Save;
 constexpr TextLiteral PromptDiscardText = Loc("Levels.Prompt.Discard", "Don''t Save");
-constexpr TextLiteral PromptCancelText = Loc("Levels.Prompt.Cancel", "Cancel");
+constexpr TextLiteral PromptCancelText = ui::CommonText::Cancel;
 constexpr TextLiteral ErrorTitleText = Loc("Levels.Error.Title", "Level");
 constexpr TextLiteral OpenFailedText =
     Loc("Levels.Error.Open", "The level could not be opened ({Error}, {Diagnostic}).");
