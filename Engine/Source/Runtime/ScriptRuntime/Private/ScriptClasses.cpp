@@ -3596,7 +3596,7 @@ struct ScriptClassOps {
     static Result<void> RegisterEnums(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
                                       StringBuilderBase& reason) noexcept {
         const sparks::BytecodeModule& bytecode = linked.Module();
-        TypeRegistry& types = runtime.host_.Registry().Types();
+        TypeRegistry& types = *runtime.types_;
         for (const sparks::BytecodeType& type : bytecode.types) {
             if (type.kind != sparks::BytecodeTypeKind::Enum ||
                 (type.flags & sparks::BytecodeTypeDeclared) == 0 || type.id.IsZero()) {
@@ -3717,7 +3717,7 @@ struct ScriptClassOps {
         constexpr uint8 Registered = 1;
         constexpr uint8 Skipped = 2;
         const sparks::BytecodeModule& bytecode = linked.Module();
-        TypeRegistry& types = runtime.host_.Registry().Types();
+        TypeRegistry& types = *runtime.types_;
         Allocator& allocator = *runtime.allocator_;
         Array<uint8> states(allocator);
         if (auto sized = states.TryResize(bytecode.types.Size()); !sized) {
@@ -3998,7 +3998,7 @@ struct ScriptClassOps {
         const sparks::BytecodeModule& bytecode = linked.Module();
         const sparks::BytecodeType& type = bytecode.types[typeIndex];
         const StringView name = bytecode.String(type.name);
-        TypeRegistry& types = runtime.host_.Registry().Types();
+        TypeRegistry& types = *runtime.types_;
         Allocator& allocator = *runtime.allocator_;
         // 계약 위반은 owner(reason — 모듈 실패), 멤버 형식 거부는 classify(why — 건너뜀 사유)다.
         FieldTypes owner{runtime.host_, types, bytecode,     TypeId{}, reason,
@@ -4393,7 +4393,7 @@ struct ScriptClassOps {
                                    "its default value function returned no struct");
         }
 
-        TypeRegistry& types = runtime.host_.Registry().Types();
+        TypeRegistry& types = *runtime.types_;
         Allocator& allocator = *runtime.allocator_;
         auto lease = types.AcquireValueType(record.id, TypeKind::Struct);
         if (!lease) {
@@ -4454,7 +4454,7 @@ struct ScriptClassOps {
             return refuse(ErrorCode::InvalidArgument, "has no base TypeId");
         }
 
-        TypeRegistry& types = runtime.host_.Registry().Types();
+        TypeRegistry& types = *runtime.types_;
         auto base = types.Acquire(GuidOf(entry.baseId));
         if (!base) {
             return refuse(base.Error() == ErrorCode::NotFound ? ErrorCode::NotFound
@@ -5142,7 +5142,7 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
 }
 
 void ScriptRuntime::RollbackEnums(usize first) noexcept {
-    TypeRegistry& types = host_.Registry().Types();
+    TypeRegistry& types = *types_;
     while (enums_.Size() > first) {
         // 방금 등록했고 이 호출의 클래스는 이미 되돌렸다 — 해제 실패는 계약 위반이다.
         if (auto removed = types.Unregister(enums_[enums_.Size() - 1]->token); !removed) {
@@ -5154,7 +5154,7 @@ void ScriptRuntime::RollbackEnums(usize first) noexcept {
 }
 
 void ScriptRuntime::RollbackStructs(usize first) noexcept {
-    TypeRegistry& types = host_.Registry().Types();
+    TypeRegistry& types = *types_;
     while (structs_.Size() > first) {
         detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
         // 기본값 그림의 분리 상자와 자기 상자 멤버(XF10c)가 struct lease를 쥔다 — 먼저 놓는다(12절
@@ -5173,7 +5173,7 @@ void ScriptRuntime::RollbackStructs(usize first) noexcept {
 }
 
 void ScriptRuntime::RollbackClasses(usize first) noexcept {
-    TypeRegistry& types = host_.Registry().Types();
+    TypeRegistry& types = *types_;
     while (classes_.Size() > first) {
         detail::ScriptClassRecord& record = *classes_[classes_.Size() - 1];
         // 방금 등록한 타입이라 객체가 없다(탐침은 회수했다) — 해제가 실패하면 함수표가 해제될
@@ -5223,7 +5223,7 @@ Result<void> ScriptRuntime::ServiceClasses(Array<ScriptServiceClass>& out) const
 }
 
 Result<void> ScriptRuntime::UnregisterClasses() noexcept {
-    TypeRegistry& types = host_.Registry().Types();
+    TypeRegistry& types = *types_;
     while (!classes_.IsEmpty()) {
         detail::ScriptClassRecord& record = *classes_[classes_.Size() - 1];
         if (auto removed = types.Unregister(record.token); !removed) {

@@ -67,6 +67,10 @@ constexpr double PairSpeedRelativeTolerance = 0.01;
 // 위치 build에서 실제로 났다).
 constexpr double BreakingThresholdRatio = 0.5;
 constexpr double HoldingThresholdRatio = 3.0;
+// 그 몰림의 상한이다: 견디는 쪽 힘은 스텝마다 하중의 두 배(반올림·적분 여유 5%)를 넘지 않는다
+// (3배 문턱이 다른 회귀를 가리지 않게 — PH10 리뷰 반영).
+constexpr double CatchUpForceRatio = 2.0;
+constexpr double CatchUpForceTolerance = 0.05;
 
 // 선형 Limited 축 mask(bit 0 = X)와 나머지 선형 축 운동으로 한계를 만든다.
 ConstraintLimits LinearLimits(uint32 limitedAxes, ConstraintMotion others, double limit) noexcept {
@@ -214,9 +218,11 @@ TEST(Physics_ConstraintRadialLimitBreaks) {
     const double ratios[] = {BreakingThresholdRatio, HoldingThresholdRatio};
     const Vec3d direction = Vec3d(1.0, -1.0, 1.0).NormalizedOr(Vec3d::Zero());
     PhysicsConstraintHandle constraints[2];
+    double loads[2] = {};
     for (int index = 0; index < 2; ++index) {
         const PhysicsBodyHandle body = world.Sphere(index);
         const double load = world.Read(body).mass * PushAcceleration;
+        loads[index] = load;
         PhysicsConstraintDesc desc;
         desc.child = body;
         // 처음부터 한계 위에 둔다(달려와 부딪히는 충격은 하중의 열 배가 넘는다).
@@ -230,9 +236,15 @@ TEST(Physics_ConstraintRadialLimitBreaks) {
         world.Force(body, direction * load);
     }
 
-    world.Steps(SettleSteps);
+    double holdingPeak = 0.0;
+    for (int step = 0; step < SettleSteps; ++step) {
+        world.Steps(1);
+        holdingPeak = math::Max(holdingPeak, world.State(constraints[1]).linearForce.Length());
+    }
+
     CHECK(world.State(constraints[0]).broken);
     CHECK(!world.State(constraints[1]).broken);
+    CHECK(holdingPeak <= loads[1] * CatchUpForceRatio * (1.0 + CatchUpForceTolerance));
 }
 
 // 감쇠만 있는 선형 soft 한계(강성 0)는 Free로 내리지 않고(8.1절 강등은 둘 다 0일 때만) 한계 밖에서

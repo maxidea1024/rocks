@@ -143,6 +143,14 @@ float2 MaterialPassPixelPositionOf(MaterialInputs c) {
 // 파란 잡음 시스템 텍스처가 생기기 전에는 UE 기본값 0이다(21.6.1절).
 #define MaterialPassScalarBlueNoise(c) (0.0)
 
+// 머티리얼 noise LUT 시스템 텍스처다(21.13절 — UE View.PerlinNoiseGradientTexture·PerlinNoise3DTexture와
+// 그 짝 샘플러, 내용은 RenderBase 11.5절). 2D는 point·wrap, 3D는 bilinear·wrap 샘플러다. 메시 pass
+// 파라미터(GpuSceneRead.rsh가 include하는 MeshPassParameters.rsh)의 systemTextures 멤버다.
+#define MaterialPassPerlinNoiseGradientTexture systemTextures_perlinNoiseGradient
+#define MaterialPassPerlinNoiseGradientTextureSampler systemTextures_perlinNoiseGradientSampler
+#define MaterialPassPerlinNoise3DTexture systemTextures_perlinNoise3D
+#define MaterialPassPerlinNoise3DTextureSampler systemTextures_perlinNoise3DSampler
+
 // pass 정체: RS0 pass는 모두 일반 view pass다.
 #define MaterialPassLightBakePass(c) (false)
 #define MaterialPassVirtualizedGeometryPass(c) (false)

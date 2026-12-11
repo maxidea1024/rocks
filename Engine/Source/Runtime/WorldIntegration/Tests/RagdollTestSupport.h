@@ -7,6 +7,9 @@
 
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/ShapeComponent.generated.h>
 #include <World/Physics/BodyKinematics.h>
 #include <World/Physics/PhysicsScene.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
@@ -241,5 +244,33 @@ struct Ragdoll {
     SoftObjectRef<PhysicsAsset> none;
     bool ready = false;
 };
+
+// 래그돌 아래 넓은 Static 바닥 상자다(윗면 높이 top, cm). 시험 World의 profile 표가 비어 있어 충돌
+// 값을 직접 넣는다(모든 채널 Block, WorldStatic). 실패면 빈 handle이다.
+inline ObjectHandle SpawnStaticFloor(Ragdoll& rig, double top, double halfWidth,
+                                     double halfHeight) noexcept {
+    auto actor = rig.fixture.world->SpawnActor<EmptyActor>(SpawnParams{});
+    if (!actor) {
+        return {};
+    }
+
+    auto added = rig.fixture.world->AddComponent<BoxComponent>(actor.Value());
+    if (!added) {
+        return {};
+    }
+
+    auto configured =
+        rig.fixture.world->With<BoxComponent>(added.Value(), [&](BoxComponent& box) noexcept {
+            const bool placed =
+                box.SetBoxExtent(Vec3d(halfWidth, halfWidth, halfHeight)).IsOk() &&
+                box.SetRelativeLocation(Vec3d(0.0, 0.0, top - halfHeight)).IsOk() &&
+                box.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics).IsOk() &&
+                box.SetCollisionObjectType(CollisionChannel::WorldStatic).IsOk() &&
+                box.SetCollisionResponseToAllChannels(CollisionResponse::Block).IsOk();
+            box.SetMobility(ComponentMobility::Static);
+            return placed;
+        });
+    return configured && configured.Value() ? added.Value() : ObjectHandle{};
+}
 
 } // namespace rocks::test::ragdoll_test_support

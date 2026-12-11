@@ -6,7 +6,6 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Localization/TextContext.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -64,20 +63,6 @@ const ui::CommandList* FindEntryCommands(StringView menu, const detail::MenuEntr
                  "have; the entry is skipped",
                  menu, entry.name.View(), entry.command);
     return nullptr;
-}
-
-// 툴바 글자다(ToolBarBuilder가 StringView를 받는다 — 원문 문맥으로 푼다, 25.5절 5).
-Result<String> ResolveToolBarText(Allocator& allocator, const Text& text) noexcept {
-    if (text.IsEmpty()) {
-        return Result<String>::Success(String(allocator));
-    }
-
-    auto resolved = ResolveText(text, TextContextSnapshot::Source());
-    if (!resolved) {
-        return Result<String>::Failure(resolved.Error());
-    }
-
-    return Result<String>::Success(Move(resolved.Value().value));
 }
 
 } // namespace
@@ -285,20 +270,10 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
                 continue;
             }
 
-            auto label = ResolveToolBarText(allocator_, entry->label);
-            auto toolTip = ResolveToolBarText(allocator_, entry->action.toolTip);
-            if (!label || !toolTip) {
-                Log::Warning(LogEditorFramework,
-                             "Menu '{Menu}' entry '{Name}' text could not be resolved ({Error}); "
-                             "the entry is skipped",
-                             menu, entry->name.View(),
-                             ErrorCodeName(label ? toolTip.Error() : label.Error()));
-                continue;
-            }
-
+            // 툴바는 Text를 묶어 언어가 바뀌면 다시 푼다(25.5절 5).
             if (entry->kind == MenuEntryKind::Action) {
-                builder.AddButton(label.Value().View(), entry->action.icon, ForwardAction(entry),
-                                  toolTip.Value().View());
+                builder.AddButton(entry->label, entry->action.icon, ForwardAction(entry),
+                                  entry->action.toolTip);
                 continue;
             }
 
@@ -317,8 +292,8 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
                 return Result<void>::Failure(fill.Error());
             }
 
-            builder.AddComboButton(label.Value().View(), entry->action.icon, Move(fill.Value()),
-                                   toolTip.Value().View());
+            builder.AddComboButton(entry->label, entry->action.icon, Move(fill.Value()),
+                                   entry->action.toolTip);
         }
     }
 

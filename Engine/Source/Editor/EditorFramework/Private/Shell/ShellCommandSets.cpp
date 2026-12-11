@@ -2,13 +2,17 @@
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 
+#include <Localization/Loc.h>
+
 namespace rocks::editor {
 
 namespace {
 
 // 단축키 표 범주다(UE 문맥 표시 이름 — "Common Commands"·"Main Frame").
-constexpr StringView GenericCommandCategory = "Common Commands";
-constexpr StringView MainFrameCommandCategory = "Main Frame";
+constexpr TextLiteral GenericCommandCategory =
+    Loc("Shell.Commands.CommonCategory", "Common Commands");
+constexpr TextLiteral MainFrameCommandCategory =
+    Loc("Shell.Commands.MainFrameCategory", "Main Frame");
 
 } // namespace
 
@@ -25,45 +29,53 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
     // GenericCommands.cpp 22–30행·MainFrameActions와 같다.
     Result<void> added = Result<void>::Success();
     if (!defined_) {
-        added = generic_.Add(GenericUndoCommand, "Undo", "Undoes the last action",
+        added = generic_.Add(GenericUndoCommand, Loc("Shell.Commands.Undo", "Undo"),
+                             Loc("Shell.Commands.UndoToolTip", "Undoes the last action"),
                              {.primary = {.key = input::Key::Z, .control = true}, .secondary = {}},
                              GenericCommandCategory);
         if (added) {
             added =
-                generic_.Add(GenericRedoCommand, "Redo", "Redoes the last undone action",
+                generic_.Add(GenericRedoCommand, Loc("Shell.Commands.Redo", "Redo"),
+                             Loc("Shell.Commands.RedoToolTip", "Redoes the last undone action"),
                              {.primary = {.key = input::Key::Y, .control = true},
                               .secondary = {.key = input::Key::Z, .shift = true, .control = true}},
                              GenericCommandCategory);
         }
 
         if (added) {
-            added = generic_.Add(GenericRenameCommand, "Rename", "Renames the current selection",
-                                 {.primary = {.key = input::Key::F2}, .secondary = {}},
-                                 GenericCommandCategory);
-        }
-
-        if (added) {
-            added = generic_.Add(GenericDeleteCommand, "Delete", "Deletes the current selection",
-                                 {.primary = {.key = input::Key::Delete}, .secondary = {}},
-                                 GenericCommandCategory);
+            added = generic_.Add(
+                GenericRenameCommand, Loc("Shell.Commands.Rename", "Rename"),
+                Loc("Shell.Commands.RenameToolTip", "Renames the current selection"),
+                {.primary = {.key = input::Key::F2}, .secondary = {}}, GenericCommandCategory);
         }
 
         if (added) {
             added = generic_.Add(
-                GenericDuplicateCommand, "Duplicate", "Duplicates the current selection",
+                GenericDeleteCommand, Loc("Shell.Commands.Delete", "Delete"),
+                Loc("Shell.Commands.DeleteToolTip", "Deletes the current selection"),
+                {.primary = {.key = input::Key::Delete}, .secondary = {}}, GenericCommandCategory);
+        }
+
+        if (added) {
+            added = generic_.Add(
+                GenericDuplicateCommand, Loc("Shell.Commands.Duplicate", "Duplicate"),
+                Loc("Shell.Commands.DuplicateToolTip", "Duplicates the current selection"),
                 {.primary = {.key = input::Key::D, .control = true}, .secondary = {}},
                 GenericCommandCategory);
         }
 
         if (added) {
             added = mainFrame_.Add(
-                MainFrameSaveLevelCommand, "Save Current Level", "Saves the open level",
+                MainFrameSaveLevelCommand, Loc("Shell.Commands.SaveLevel", "Save Current Level"),
+                Loc("Shell.Commands.SaveLevelToolTip", "Saves the open level"),
                 {.primary = SaveLevelChord, .secondary = {}}, MainFrameCommandCategory);
         }
 
         if (added) {
             added = mainFrame_.Add(
-                MainFrameOpenElementTreeCommand, "Open Element Tree", "Opens the Element Tree",
+                MainFrameOpenElementTreeCommand,
+                Loc("Shell.Commands.OpenElementTree", "Open Element Tree"),
+                Loc("Shell.Commands.OpenElementTreeToolTip", "Opens the Element Tree"),
                 {.primary = OpenElementTreeChord, .secondary = {}}, MainFrameCommandCategory);
         }
 
