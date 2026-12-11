@@ -443,3 +443,13 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
     3. `AssetService::Restore(lock, trashFile, target, result, failure)` — 휴지통 파일의 패키지 id를 색인 판정으로 읽고, 경로(색인·별칭·저장하지 않은 새 패키지·missing 패키지 파일 이름 — `EditorPackageSet::FindPathOwner` 공개·그 아래 선택, `Move` 대상 검사도 같다·디스크)와 id(색인·집합)가 비어 있을 때 Content 파일로 옮겨 색인을 갱신한다(색인 갱신은 옮기기 전에 휴지통 파일로 준비 — 저장의 임시 파일 색인과 같다). 별칭은 되살리지 않는다. `/Engine`은 엔진 쓰기 잠금 아래에서 한다.
     4. `AssetTypeSession`(옛 AssetCommandlets `AssetCommandTypes`)과 `AssetTypeModules`를 AssetDatabase로 옮긴다(에디터 셸과 명령이 같은 타입 세션을 쓴다 — AssetDatabase가 ModuleLoader에 공개 의존). 제품 타입 hook 묶음 `RegisterProductTypeHooks`는 Programs/Commandlet에서 Developer 모듈 `ProductAssetHooks`로 옮긴다. ST8a2: `AssetTypeModules`에 `LevelAssets`·`Prefab`을 더한다(다른 모듈의 의존 폐포에 없어 명령 타입 세션에 레벨·프리팹 타입이 없었다 — `class-defaults-dump`로 확인, hook은 걸려도 레벨·프리팹 패키지 열기·복제가 모르는 타입으로 실패했다).
     - 시험: EngineTests `AssetIndex_Revision`, `AssetDelete_ToTrashAndRestore`(휴지통 옮기기·새 패키지·자리 점유, 되살리기 점유 거부 — 디스크·별칭·색인 경로·새 패키지 경로와 id·색인 id, 없는 휴지통 파일·경로 규칙·없는 마운트·잠금, 다른 경로로 되살리기·별칭 그대로 지워짐), 기존 명령 시험.
+25. **A2j — 폴더 목록**(2026-12-12, 설계 — [Rocks Strata 33장](../RocksStrata/33-AssetKinds.ko.md) 33.12절 STD153, 권장안으로 확정. Strata 세션이 구현하고 에셋 세션에 알린다 — ST8d4a). UE `IAssetRegistry::AddPath`·경로 캐시 대응이다. 빈 폴더도 Asset Browser에 보이게 한다.
+    1. `AssetIndexFolder { AssetMount mount; LogicalPath path; }`(경로 "/Game/Dir/Sub", 키는 `path.Key()`). 마운트 뿌리(Content 자신)는 기록하지 않는다.
+    2. **기록**: 검색(`Rebuild`·`RebuildMount`·`RefreshPaths`의 하위 트리·이동)이 걷는 디렉터리마다 기록한다. 이름은 `ProjectLayout::TryMakeFolderPath(mount, contentRelative, failure)`로 바꾼다. 이 함수는 `TryMakeLogicalPath`와 같은 규칙이고 확장자만 없다. 규칙을 어긴 디렉터리는 기록하지 않는다(진단도 없다 — 그 안 패키지가 InvalidPath로 진단된다). 링크·열거 실패 디렉터리도 기록하지 않는다.
+    3. **갱신**: `RefreshPaths`는 하위 트리·이동 원본과 대상·지울 이름 자신과 그 아래 폴더를 빼고 검색이 찾은 것을 더한다. 한 파일 `Refresh`는 폴더를 바꾸지 않는다(새 패키지의 부모 폴더는 패키지 경로가 알린다). `MarkRootLost`는 그 마운트 폴더를 비운다. `Rebuild`는 처음부터 다시 모은다. 폴더 표도 게시 준비(`AssetIndexRefresh`)가 할당해 두고 확정은 옮기기만 한다(7.1절 15 원칙).
+    4. `Folders(AssetMount mount, Array<const AssetIndexFolder*>& out)`는 그 마운트 폴더를 비교 키 순으로 더한다. 포인터는 다음 게시까지만 쓴다. 오류는 할당 실패다.
+    5. `AddFolder(platform::FileSystem& files, StringView path)`는 논리 경로 폴더를 디스크에 만들고(없는 부모 포함) 그것과 조상을 기록한다. Revision이 오른다.
+       - 오류: 경로 규칙 위반·마운트뿐·배치에 없는 마운트는 InvalidArgument다.
+       - 그 이름에 디렉터리·파일이 이미 있으면 AlreadyExists다(대소문자만 다른 이름도 — 비교 키).
+       - 디렉터리 만들기 실패는 그 파일 오류다(이미 만든 부모는 남고 기록하지 않는다 — 감시 갱신이 맞춘다).
+    6. 시험(EngineTests): `AssetIndex_FoldersRecordEmptyDirectories`(빈 폴더·중첩·잘못된 이름·링크 빠짐, 두 마운트), `AssetIndex_FoldersFollowRefreshPaths`(하위 트리 새 폴더·지운 폴더, 이동 원본·대상, 지울 이름, RebuildMount는 다른 마운트 그대로, MarkRootLost), `AssetIndex_AddFolder`(디스크·조상 기록·Revision, 오류 셋).
