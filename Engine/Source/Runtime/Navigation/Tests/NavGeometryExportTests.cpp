@@ -670,4 +670,46 @@ TEST(NavExport_TurnedModifierVolume) {
     }
 }
 
+TEST(NavExport_CollectsInHandleOrder) {
+    // 요소는 Actor 차례가 아니라 컴포넌트 handle 순서로 나온다(4.10절 NV4a2): 먼저 만든 Actor에
+    // 나중 붙인 상자보다 뒤 Actor에 먼저 붙인 상자가 먼저다.
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto first = world.SpawnActor<NavExportActor>();
+    auto second = world.SpawnActor<NavExportActor>();
+    REQUIRE(first);
+    REQUIRE(second);
+    auto early = world.AddComponent<BoxComponent>(second.Value());
+    auto late = world.AddComponent<BoxComponent>(first.Value());
+    REQUIRE(early);
+    REQUIRE(late);
+    REQUIRE(ObjectHandleLess(early.Value(), late.Value()));
+    const Vec3d earlyAt(-400.0, 0.0, 0.0);
+    const Vec3d lateAt(400.0, 0.0, 0.0);
+    auto place = [&](ObjectHandle box, const Vec3d& at) noexcept {
+        auto placed = world.With<BoxComponent>(box, [&](BoxComponent& value) noexcept {
+            return value.SetBoxExtent(BoxHalf).IsOk() && value.SetRelativeLocation(at).IsOk();
+        });
+        return placed && placed.Value();
+    };
+    REQUIRE(place(early.Value(), earlyAt));
+    REQUIRE(place(late.Value(), lateAt));
+
+    const PhysicsSettings physics;
+    NavGeometry geometry;
+    REQUIRE(CollectNavGeometry(world, physics, NavAreaTable(), geometry));
+    REQUIRE(geometry.TriangleCount() == NavExportBoxTriangles * 2);
+    CHECK(OutwardFrom(geometry, 0, NavExportBoxTriangles, earlyAt));
+    CHECK(OutwardFrom(geometry, NavExportBoxTriangles, NavExportBoxTriangles, lateAt));
+
+    // 부른 쪽이 정한 순서를 따른다(색인 질의 — 거꾸로 주면 거꾸로).
+    const ObjectHandle reversed[] = {late.Value(), early.Value()};
+    NavGeometry ordered;
+    REQUIRE(CollectNavElements(world, physics, NavAreaTable(), reversed, ordered));
+    REQUIRE(ordered.TriangleCount() == NavExportBoxTriangles * 2);
+    CHECK(OutwardFrom(ordered, 0, NavExportBoxTriangles, lateAt));
+}
+
 } // namespace rocks::test::nav_geometry_export_tests_file

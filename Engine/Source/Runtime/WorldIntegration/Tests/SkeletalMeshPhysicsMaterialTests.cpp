@@ -1,5 +1,6 @@
-// 뼈 body 재질 순서 시험이다(Docs/Design/PhysicsModule 9.9.12절 PH9e13a): 컴포넌트 override →
-// physics asset body 재질 → 슬롯 0 머티리얼 물리 재질 → 기본(UE GetSimplePhysicalMaterial). 등록 중
+// 뼈 body 재질 순서 시험이다(Docs/Design/PhysicsModule 9.9.12절 PH9e13a·b): body override →
+// 컴포넌트 override → physics asset body 재질 → 슬롯 0 머티리얼 물리 재질 → 기본(UE
+// GetSimplePhysicalMaterial). 등록 중
 // 슬롯 0 물리 재질이 바뀌면 슬롯 0을 따르는 뼈 body가 모두 새 접촉 값이고 질량은 그대로다. 로더
 // 경로(메시 슬롯 읽기·override 머티리얼 대기)는 SkeletalMeshPhysicsLoadTests가 본다.
 #include "SkeletalMeshPerPolyTestSupport.h"
@@ -12,6 +13,7 @@ using ragdoll_test_support::HandBody;
 using ragdoll_test_support::Ragdoll;
 using ragdoll_test_support::RootBody;
 using skeletal_mesh_per_poly_test_support::SpawnPerPoly;
+using skinned_mesh_component_tests_file::ErrorOf;
 
 namespace {
 
@@ -22,6 +24,7 @@ constexpr AssetId BodyAsset{Guid{0x534b4d4154000000ull, 2}};
 constexpr AssetId OverrideAsset{Guid{0x534b4d4154000000ull, 3}};
 constexpr AssetId SlotMaterialAsset{Guid{0x534b4d4154000000ull, 4}};
 constexpr AssetId SlotOverrideAsset{Guid{0x534b4d4154000000ull, 5}};
+constexpr AssetId BodyOverrideAsset{Guid{0x534b4d4154000000ull, 6}};
 // 새 슬롯 물리 재질 밀도(g/cm³ — 기본의 10배, 접촉 값만 넣으면 질량이 그대로다)다.
 constexpr double DenseDensity = 10.0;
 // 뼈 위에서 아래로 쏘는 trace 높이(cm)다.
@@ -43,15 +46,21 @@ AssetId BoneMaterial(Ragdoll& rig, int32 item) noexcept {
 }
 
 // root body에만 body 재질을 둔 physics asset 사본과 슬롯 0 재질로 래그돌 컴포넌트를 만든다.
-// setup은 메시를 넣기 전에 부른다.
+// armOverride면 arm body에 body override BodyOverrideAsset을 둔다. setup은 메시를 넣기 전에
+// 부른다.
 template <class Setup>
-ObjectHandle SpawnWithMaterials(Ragdoll& rig, Setup&& setup) noexcept {
+ObjectHandle SpawnWithMaterials(Ragdoll& rig, Setup&& setup, bool armOverride = false) noexcept {
     SharedPtr<PhysicsAssetShared> physics = rig.MakeMutablePhysics();
     if (!physics) {
         return {};
     }
 
     physics->bodies[static_cast<usize>(RootBody)].material.source = BodyAsset;
+    if (armOverride &&
+        !physics->bodies[static_cast<usize>(ArmBody)].settings.physMaterialOverride.TryAssign(
+            BodyOverrideAsset, {})) {
+        return {};
+    }
     BodyMaterial slots[1];
     slots[0].source = SlotAsset;
     return SpawnPerPoly(rig, false, false, SharedPtr<const PhysicsAssetShared>(Move(physics)),
@@ -140,6 +149,42 @@ TEST(SkeletalPhysics_MaterialSlotChangeKeepsMass) {
         CHECK(component.ApplyOverrideMaterialPhysics(0, SlotMaterialAsset, nullptr));
     });
     CHECK(BoneMaterial(rig, ArmBody) == OverrideAsset);
+    CHECK(BoneMaterial(rig, RootBody) == OverrideAsset);
+}
+
+// body override가 맨 앞이다(UE BodyInstance PhysMaterialOverride — 9.9.12절 PH9e13b). 이 rig에는
+// 로더가 없어 요청은 곧바로 실패하고(그 override 없이 만든다) 값은 늦게 받은 값으로 넣는다: 물리
+// 상태가 있으면 그 body만 새 재질이고, 컴포넌트 override가 와도 그 body는 body override다. 다른
+// 에셋·범위 밖 index는 거부한다.
+TEST(SkeletalPhysics_MaterialBodyOverrideFirst) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnWithMaterials(rig, [](SkeletalMeshComponent&) noexcept {}, true);
+    REQUIRE(!mesh.IsNull());
+    CHECK(BoneMaterial(rig, ArmBody) == SlotAsset);
+
+    BodyMaterial own;
+    own.source = BodyOverrideAsset;
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(!component.IsBodyOverrideLoadPending());
+        CHECK(ErrorOf(component.ApplyBodyOverrideMaterial(1, BodyOverrideAsset, &own)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(component.ApplyBodyOverrideMaterial(0, OverrideAsset, &own)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(component.ApplyBodyOverrideMaterial(0, BodyOverrideAsset, &own));
+    });
+    CHECK(BoneMaterial(rig, ArmBody) == BodyOverrideAsset);
+    CHECK(BoneMaterial(rig, HandBody) == SlotAsset);
+    CHECK(BoneMaterial(rig, RootBody) == BodyAsset);
+
+    BodyMaterial overridden;
+    overridden.source = OverrideAsset;
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetPhysMaterialOverride(PhysicalRef(rig.fixture.allocator, OverrideAsset)));
+        CHECK(component.ApplyOverrideBodyMaterial(OverrideAsset, &overridden));
+    });
+    CHECK(BoneMaterial(rig, ArmBody) == BodyOverrideAsset);
+    CHECK(BoneMaterial(rig, HandBody) == OverrideAsset);
     CHECK(BoneMaterial(rig, RootBody) == OverrideAsset);
 }
 

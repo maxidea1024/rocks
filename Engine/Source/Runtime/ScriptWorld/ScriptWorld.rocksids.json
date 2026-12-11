@@ -16,6 +16,13 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::ScriptWorldContext::Service",
+      "id": "0052ac9659cf45b4a94585f4f82c0f46",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ScriptWorldContext",
       "id": "6cae19ba54e14d3f99e3b082ed5e3389",

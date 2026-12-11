@@ -3,6 +3,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <EditorBackend/Selection/SelectionListener.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <Inspector/InspectorAssetContext.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -15,7 +16,6 @@ class TextShaper;
 namespace rocks::editor {
 
 class EditDocument;
-class EditorAssetSession;
 class EditorLevelSession;
 class InspectorValueEditors;
 class InspectorView;
@@ -33,7 +33,7 @@ class InspectorPanel final : public ui::Element,
 public:
     InspectorPanel(Allocator& allocator, EditorLevelSession& session,
                    SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
-                   const InspectorValueEditors& editors, EditorAssetSession* assets) noexcept;
+                   const InspectorValueEditors& editors, InspectorAssetContext assets) noexcept;
     ~InspectorPanel() noexcept override;
 
     // 보기를 만들고 세션·선택을 구독한 뒤 지금 상태를 보인다. 한 번만 부른다(AlreadyExists).
@@ -65,7 +65,7 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     ui::Platform platform_;
     const InspectorValueEditors& editors_;
-    EditorAssetSession* assets_ = nullptr;
+    InspectorAssetContext assets_{};
     SharedPtr<InspectorView> view_;
     EditDocument* document_ = nullptr;
     uint64 requestId_ = 0;

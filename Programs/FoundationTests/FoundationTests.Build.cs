@@ -180,8 +180,9 @@ public abstract class TestsModule : ModuleRules
         // Input asset tests (InputActions IA6a) cook input asset packages with the asset test scene support; the function binding tests
         // (IA7) bind to the reflected handlers of InputActionsTestFixtures.
         ["InputActions"] = ["AssetTestFixtures", "InputActionsTestFixtures", "ContentHashing"],
-        // The Inspector row tests show the world fixture components in an editor world document (Docs/Design/RocksStrata section 29.5).
-        ["Inspector"] = ["WorldTestFixtures"],
+        // The Inspector row tests show the world fixture components in an editor world document (Docs/Design/RocksStrata section 29.5); the asset reference
+        // tests pick editable fixture assets from an editor asset session (section 29.8, ST6b3d detail 5).
+        ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves"],
         // MemoryFileSystem.h(AssetDatabase Tests — header only): the profile tests read layered JSON from memory.
         ["TargetProfiles"] = ["AssetDatabase"],
         ["Texture"] = ["ObjectSerialization"],

@@ -63,7 +63,7 @@ public:
 
     // Primitive가 바뀌었다(2.5절 NV4 — NavElementChange). Registered·Unregistered·DataChanged는
     // 등록된 모든 Primitive가 보내고 Moved는 navigationTracked가 참인 것만 보낸다. 받는 쪽이 관여를
-    // 다시 보고 PrimitiveComponent::SetNavigationTracked로 표지를 켜고 끈다. 안에서 World
+    // 다시 보고 PrimitiveComponent::SetNavigationTrackTag로 표지를 정한다. 안에서 World
     // 구조(등록· 파괴)를 바꾸지 않는다.
     virtual void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                             NavElementChange change) noexcept = 0;

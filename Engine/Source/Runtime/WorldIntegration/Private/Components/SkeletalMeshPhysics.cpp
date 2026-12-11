@@ -89,13 +89,15 @@ bool SkeletalMeshComponent::WantsSystemState(SystemStateKind kind) const noexcep
 
     // UE ShouldCreatePhysicsState·InitArticulated 조건(9.5절 1): 장면, physics asset·메시 사본,
     // follower 아님(follower에는 body가 없다), override 재질 대기 아님, override 머티리얼 물리
-    // 재질 대기 아님(9.9.12절 — 정적 메시와 같다), 충돌 켬. per-poly 모드는 physics asset과 원천
-    // 유무를 보지 않는다(9.9.1절 PH9e2b2 — 원천이 없으면 만들기가 Warning 뒤 body 없이 둔다). 충돌
-    // 켬은 alwaysCreatePhysicsState면 NoCollision도 받는다(9.9.10절).
+    // 재질 대기 아님(9.9.12절 — 정적 메시와 같다), body override 물리 재질 대기 아님(PH9e13b), 충돌
+    // 켬. per-poly 모드는 physics asset과 원천 유무를 보지 않는다(9.9.1절 PH9e2b2 — 원천이 없으면
+    // 만들기가 Warning 뒤 body 없이 둔다). 충돌 켬은 alwaysCreatePhysicsState면 NoCollision도
+    // 받는다(9.9.10절).
     const bool needsPhysicsAsset = !EnablesPerPolyCollision();
     if (!HasWorld() || GetWorld().GetPhysicsScene() == nullptr ||
         (needsPhysicsAsset && GetPhysicsAsset() == nullptr) || LoadedSkinnedMesh() == nullptr ||
-        !LeaderPoseComponent().IsNull() || IsWaitingForBodyMaterial() || AreMaterialsSettling()) {
+        !LeaderPoseComponent().IsNull() || IsWaitingForBodyMaterial() || AreMaterialsSettling() ||
+        IsBodyOverrideLoadPending()) {
         return false;
     }
 
@@ -260,7 +262,7 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             desc.collision = BodyCollision(resolved.Value(), body.collisionResponse);
             desc.settings = &settings;
             desc.startAwake = settings.startAwake || ownerPlaying;
-            sceneMaterial = ArticulatedBodyMaterial(body);
+            sceneMaterial = ArticulatedBodyMaterial(body, index);
             desc.material = sceneMaterial;
             desc.bodyIndex = static_cast<int32>(index);
             desc.boneName = body.boneName;
@@ -534,8 +536,12 @@ void SkeletalMeshComponent::PushBodyCollision() noexcept {
     }
 }
 
-BodyMaterial
-SkeletalMeshComponent::ArticulatedBodyMaterial(const PhysicsAssetBodyShared& body) const noexcept {
+BodyMaterial SkeletalMeshComponent::ArticulatedBodyMaterial(const PhysicsAssetBodyShared& body,
+                                                            usize index) const noexcept {
+    if (const BodyMaterial* own = BodyOverrideMaterial(index)) {
+        return *own;
+    }
+
     if (HasOverrideBodyMaterial()) {
         return GetBodyMaterial();
     }
@@ -558,7 +564,7 @@ void SkeletalMeshComponent::OnBodyMaterialRefreshed() noexcept {
          body < bodies_.Size() && body < asset->bodies.Size() && body < bodySceneMaterials_.Size();
          ++body) {
         if (!bodies_[body].IsNull()) {
-            const BodyMaterial material = ArticulatedBodyMaterial(asset->bodies[body]);
+            const BodyMaterial material = ArticulatedBodyMaterial(asset->bodies[body], body);
             scene->SetBodyMaterial(bodies_[body], Handle(), material);
             bodySceneMaterials_[body] = material;
         }
@@ -581,7 +587,7 @@ void SkeletalMeshComponent::OnBodyContactMaterialRefreshed() noexcept {
             continue;
         }
 
-        BodyMaterial contact = ArticulatedBodyMaterial(asset->bodies[body]);
+        BodyMaterial contact = ArticulatedBodyMaterial(asset->bodies[body], body);
         contact.density = bodySceneMaterials_[body].density;
         contact.raiseMassToPower = bodySceneMaterials_[body].raiseMassToPower;
         if (contact == bodySceneMaterials_[body]) {

@@ -1588,6 +1588,11 @@ Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
         return contract("the base is not a plain editor archetype");
     }
 
+    // 집합 검증(ValidatePrefabOverrideSet) 전에도 부르므로 추가 노드 주소 색인 범위를 먼저 본다.
+    if (set.addresses.Size() < static_cast<usize>(set.archetypeNodes) + set.added.Size()) {
+        return contract("the overrides' address table is shorter than its added nodes");
+    }
+
     // 뿌리 입력: 기준 표지(asset·키)를 지니고 뼈대 집합(NestedInstance 추가 노드만)을 담는다.
     auto rootInput = UniquePtr<PrefabArchetypeInput>::TryMake(allocator, allocator);
     if (!rootInput) {

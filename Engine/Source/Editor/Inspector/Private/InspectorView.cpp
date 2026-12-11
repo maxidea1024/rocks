@@ -66,6 +66,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     }
 
     source_ = Move(source.Value());
+    source_->SetAssetContext(assets_);
     source_->SetValueEditors(args.editors, InspectorUiContext{.shaper = shaper_,
                                                               .platform = platform_,
                                                               .fontSize = InspectorValueFontSize});
@@ -217,6 +218,13 @@ void InspectorView::RunFrameWork() noexcept {
     // 타이머 콜백 안에서 토큰을 놓아도 된다(다음 프레임부터 멈춘다).
     if (!rereadPending_) {
         frameTimer_.Reset();
+    }
+}
+
+void InspectorView::SetAssetContext(InspectorAssetContext context) noexcept {
+    assets_ = context;
+    if (source_) {
+        source_->SetAssetContext(context);
     }
 }
 

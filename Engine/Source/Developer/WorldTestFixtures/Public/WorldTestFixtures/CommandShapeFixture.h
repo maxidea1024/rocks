@@ -4,9 +4,11 @@
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Optional.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/ClassRef.h>
 #include <Object/InstancedStruct.h>
 #include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
 #include <World/Actor.h>
 #include <World/Component.h>
 
@@ -69,14 +71,16 @@ struct CommandShapeKindOld final : CommandShapeKind {
 // Optional(정수·값 0 없는 enum), 값 struct Optional, 제한 없는·Base 제한 InstancedStruct, 그 배열
 // 원소·Map 값, DisplayOnly Optional(편집 거부). 형 고르기 후보(ST6b3d1): ClassRef 보통·
 // AllowAbstract·NoClear, ExcludedTypes를 단 InstancedStruct. 객체 참조(ST6b3d2): Actor 참조,
-// Component 약한 참조(NoClear), 이 Component 형을 뺀 약한 참조.
+// Component 약한 참조(NoClear), 이 Component 형을 뺀 약한 참조. 에셋 참조(ST6b3d3): AssetId, Soft
+// 참조(NoClear), 이 fixture 클래스 형 Soft 참조(맞는 에셋 없음), AllowedTypes를 단 AssetId.
 ROCKS_CLASS()
 class CommandShapeProbeComponent final : public Component {
     ROCKS_GENERATED_BODY()
 
 public:
     explicit CommandShapeProbeComponent(Allocator& allocator) noexcept
-        : Component(allocator), payloads(allocator), rows(allocator) {
+        : Component(allocator), payloads(allocator), rows(allocator), anyAsset(allocator),
+          kindAsset(allocator) {
     }
 
     ROCKS_PROPERTY(Edit, Category = "Shapes") Optional<int32> maybeCount;
@@ -98,6 +102,12 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Links",
                    ExcludedTypes = "rocks::world_fixture::CommandShapeProbeComponent")
     WeakObjectRef<Component> otherPart;
+    ROCKS_PROPERTY(Edit, Category = "Assets") AssetId icon {};
+    ROCKS_PROPERTY(Edit, Category = "Assets", NoClear) SoftObjectRef<> anyAsset;
+    ROCKS_PROPERTY(Edit, Category = "Assets") SoftObjectRef<CommandShapeKind> kindAsset;
+    ROCKS_PROPERTY(Edit, Category = "Assets",
+                   AllowedTypes = "rocks::world_fixture::CommandShapeKindPlain")
+    AssetId plainOnly{};
 };
 
 } // namespace rocks::world_fixture

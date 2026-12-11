@@ -4,12 +4,16 @@ using System.Text.RegularExpressions;
 namespace Rocks.MetaCompiler;
 
 // Sparks binding schema의 함수(`functions` — Docs/Design/SparksBinding.ko.md EI1b B11–B16)다. ROCKS_FUNCTION(ScriptCallable)만 싣고, 이름은
-// ScriptName 또는 도구 이름(Result 함수의 `TryX` → `X`), 매개변수·반환 표기는 필드와 같은 B4 표의 최상위 열이다.
+// ScriptName 또는 도구 이름(Result 함수의 `TryX` → `X`), 매개변수·반환 표기는 필드와 같은 B4 표의 최상위 열이다. 첫 매개변수가 ClassRef<Base>면
+// generic 함수(`typeParameters` — B14 개정 10)다.
 internal static partial class SparksBinding
 {
     private const string FunctionRemedy = "remove ScriptCallable from the function";
 
     private const string TryPrefix = "Try";
+
+    // generic 함수(B14 개정 10)의 타입 매개변수 이름이다(하나뿐이다).
+    private const string TypeParameterName = "T";
 
     // perSecond 매개변수가 될 수 있는 Sparks 형식이다(B11 — 이동·회전 속도).
     private static readonly HashSet<string> PerSecondTypes = new(StringComparer.Ordinal) { "float32", "float64", "vec2", "vec3", "vec4", "Rotator" };
@@ -50,7 +54,8 @@ internal static partial class SparksBinding
                 "Expose the function under another name with ScriptName = \"...\" (for example RequestDestroy for Destroy).").At(function.Site);
         }
 
-        foreach (FieldModel parameter in function.Parameters)
+        bool generic = Constraint(schema, function, symbol) is not null;
+        foreach (FieldModel parameter in ScriptParameters(function, generic))
         {
             if (!LowerCamel.IsMatch(parameter.Name))
             {
@@ -69,7 +74,7 @@ internal static partial class SparksBinding
 
         foreach (string perSecond in function.Spec.ScriptPerSecond)
         {
-            FieldModel parameter = function.Parameters.FirstOrDefault(parameter => parameter.Name == perSecond) ?? throw new MetadataException(
+            FieldModel parameter = ScriptParameters(function, generic).FirstOrDefault(parameter => parameter.Name == perSecond) ?? throw new MetadataException(
                 $"{symbol}: ScriptPerSecond names '{perSecond}', which is not a parameter", "RMC2603", "List parameter names of the function.").At(function.Site);
             string type = Notation(schema, parameter, symbol, topLevel: true, FunctionRemedy);
             if (!PerSecondTypes.Contains(type))
@@ -108,15 +113,54 @@ internal static partial class SparksBinding
     public static bool StartsWithTry(string name) =>
         name.Length > TryPrefix.Length && name.StartsWith(TryPrefix, StringComparison.Ordinal) && char.IsAsciiLetterUpper(name[TryPrefix.Length]);
 
-    // 반환 표기다(B14): void면 null, Result<void>면 "Result<void>", 값 T, Result<T>는 "Result<T>"(T가 nullable 표기면 RMC2601).
+    // generic 함수(B14 개정 10)면 첫 매개변수 ClassRef<Base>의 Base 이름(타입 매개변수 제약), 아니면 null이다. Base는 노출 object 타입이어야
+    // 한다(RMC2601 — ClassRef<rocks::Object>는 호출 frame 검사가 먼저 RMC2704로 거부한다).
+    private static string? Constraint(SchemaModel schema, FunctionModel function, string symbol)
+    {
+        if (function.Parameters.Count == 0 || function.Parameters[0].Kind != "ClassReference")
+        {
+            return null;
+        }
+
+        ClassModel target = schema.Find(function.Parameters[0].Reference!);
+        if (!target.ScriptType || Kind(schema, target) != "object")
+        {
+            throw new MetadataException($"{symbol}: the type argument constraint {target.Name} is not a Sparks object type", "RMC2601",
+                $"A generic Sparks function takes ClassRef<Base> of a ScriptType object class first; add ScriptType to {target.Name}, or {FunctionRemedy}.")
+                .At(function.Site);
+        }
+
+        return TypeName(target);
+    }
+
+    // schema에 싣는 매개변수다(generic이면 첫 ClassRef를 뺀다 — host가 타입 인자로 채운다).
+    private static IEnumerable<FieldModel> ScriptParameters(FunctionModel function, bool generic) =>
+        generic ? function.Parameters.Skip(1) : function.Parameters;
+
+    // 반환 표기다(B14): void면 null, Result<void>면 "Result<void>", 값 T, Result<T>는 "Result<T>"(T가 nullable 표기면 RMC2601). generic 함수의 제약
+    // 대상 객체 참조 반환은 `T?`, ScriptNonNull이면 객체 참조 반환의 `?`를 뗀다(개정 10).
     private static string? Returns(SchemaModel schema, FunctionModel function, string symbol)
     {
+        bool reference = function.Result is FieldModel { Kind: "ObjectReference" or "WeakObjectReference" };
+        if (function.Spec.ScriptNonNull && (!reference || function.ReturnsResult))
+        {
+            throw new MetadataException($"{symbol}: ScriptNonNull needs an object reference result without Result", "RMC2603",
+                "ScriptNonNull shows a WeakObjectRef<T> result as T instead of T?; remove it from functions with other results.").At(function.Site);
+        }
+
         if (function.Result is not FieldModel result)
         {
             return function.ReturnsResult ? "Result<void>" : null;
         }
 
-        string type = Notation(schema, result, $"{symbol}: the return type", topLevel: true, FunctionRemedy);
+        string type = Constraint(schema, function, symbol) is not null && reference && result.Reference == function.Parameters[0].Reference
+            ? TypeParameterName + "?"
+            : Notation(schema, result, $"{symbol}: the return type", topLevel: true, FunctionRemedy);
+        if (function.Spec.ScriptNonNull)
+        {
+            type = type[..^1];
+        }
+
         if (!function.ReturnsResult)
         {
             return type;
@@ -152,10 +196,22 @@ internal static partial class SparksBinding
                 json.WriteBoolean("static", true);
             }
 
-            if (function.Parameters.Count != 0)
+            string? constraint = Constraint(schema, function, symbol);
+            if (constraint is not null)
+            {
+                json.WriteStartArray("typeParameters");
+                json.WriteStartObject();
+                json.WriteString("name", TypeParameterName);
+                json.WriteString("constraint", constraint);
+                json.WriteEndObject();
+                json.WriteEndArray();
+            }
+
+            List<FieldModel> parameters = [.. ScriptParameters(function, constraint is not null)];
+            if (parameters.Count != 0)
             {
                 json.WriteStartArray("parameters");
-                foreach (FieldModel parameter in function.Parameters)
+                foreach (FieldModel parameter in parameters)
                 {
                     json.WriteStartObject();
                     json.WriteString("name", parameter.Name);

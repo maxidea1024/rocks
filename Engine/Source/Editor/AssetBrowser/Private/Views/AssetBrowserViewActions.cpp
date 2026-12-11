@@ -402,6 +402,8 @@ void AssetBrowserView::ShowInFolder(uint64 key) noexcept {
         RefreshAssets(false);
     }
 
+    // 찾아간 항목만 고른다(UE SyncToItems — 같은 폴더에 남은 이전 선택을 지운다).
+    view->ClearSelection();
     if (auto selected = view->SetItemSelection(key, true); !selected) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not select item {Key} ({Error})",
                      key, ErrorCodeName(selected.Error()));

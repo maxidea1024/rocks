@@ -236,6 +236,8 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
         StartSingleNode();
     }
 
+    // physics asset body override를 요청한다(9.9.12절 PH9e13b — 물리 상태 만들기 전).
+    SyncBodyOverrides();
     return Result<void>::Success();
 }
 
@@ -248,6 +250,7 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
         StopSingleNode(!tearingDown);
     }
 
+    ReleaseBodyOverrides();
     SkinnedMeshComponent::OnUnregister();
 }
 
@@ -257,6 +260,8 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     // 9.9.1절 PH9e2b2). 새 메시의 원천 없음은 다시 알린다(이유가 다를 수 있다).
     UpdateBodyMaterialValue();
     perPolyUnavailableReported_ = false;
+    // 메시 physics asset이 바뀌었을 수 있다(body override 요청 — 9.9.12절 PH9e13b).
+    SyncBodyOverrides();
 }
 
 void SkeletalMeshComponent::OnClipReady(const ComponentAssetReady& ready) noexcept {

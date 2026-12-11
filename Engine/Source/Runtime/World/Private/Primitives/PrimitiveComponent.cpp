@@ -1134,7 +1134,7 @@ void PrimitiveComponent::SendNavigationElementChange(NavElementChange change) no
         return;
     }
 
-    if (change == NavElementChange::Moved && !navigationTracked_) {
+    if (change == NavElementChange::Moved && navigationTrackTag_ == 0) {
         return;
     }
 
@@ -1851,7 +1851,7 @@ void PrimitiveComponent::OnTransformUpdated() noexcept {
     // 따라가는 Primitive만 알린다(UE SceneComponent PropagateTransformUpdate의 bNavigationRelevant
     // && bRegistered 거르기 — SceneComponent.cpp:1037-1041, 움직이는 비관여 Primitive는 bool 읽기
     // 하나). weld·body 없음과 관계없이 월드 transform이 바뀌었다.
-    if (navigationTracked_) {
+    if (navigationTrackTag_ != 0) {
         SendNavigationElementChange(NavElementChange::Moved);
     }
 
@@ -1909,7 +1909,7 @@ void PrimitiveComponent::OnUnregister() noexcept {
     // UE UPrimitiveComponent::OnUnregister → OnComponentUnregistered(PrimitiveComponent.cpp:
     // 740-749). 받는 쪽이 표지를 끄지 않았어도 등록이 풀리면 끈다.
     SendNavigationElementChange(NavElementChange::Unregistered);
-    navigationTracked_ = false;
+    navigationTrackTag_ = 0;
     ReleaseOverrideMaterial();
     hasOverrideMaterial_ = false;
     overrideMaterial_ = BodyMaterial{};

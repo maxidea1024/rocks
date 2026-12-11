@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/Shapes.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavigationAllocator.h>
 
+#include "NavBuildPlan.h"
 #include "NavDetourFilter.h"
 
 #include <DetourNavMesh.h>
@@ -19,8 +21,9 @@ static_assert(sizeof(dtPolyRef) == sizeof(NavPolyRef), "DT_POLYREF64 must reach 
 // 않는다), straight path 점은 통로 + 2개.
 struct NavMesh::State {
     State() noexcept
-        : corridor(NavigationAllocator()), straightPoints(NavigationAllocator()),
-          straightFlags(NavigationAllocator()), straightRefs(NavigationAllocator()) {
+        : bounds(NavigationAllocator()), corridor(NavigationAllocator()),
+          straightPoints(NavigationAllocator()), straightFlags(NavigationAllocator()),
+          straightRefs(NavigationAllocator()) {
     }
 
     ~State() {
@@ -50,6 +53,12 @@ struct NavMesh::State {
     NavAgentSettings agent;
     NavMeshGenerationSettings generation;
     NavAreaTable areas;
+    // 빌드 문맥이다(4.10절 NV4a2 — tile 다시 짓기가 처음 빌드와 같은 값으로 짓는다).
+    navigation::NavBuildPlan plan;
+    Array<Box<double>> bounds;
+    // navmesh 빌드 번호다(프로세스 안 증가 값 — NavTileData가 지은 navmesh를 가린다).
+    uint64 buildSerial = 0;
+    uint32 tilePoolSize = 0;
     uint32 tileCount = 0;
     uint64 version = 0;
 
@@ -62,6 +71,10 @@ struct NavMesh::State {
 // NavMesh 내부 상태 접근이다(모듈 안·시험 전용).
 struct NavMeshInternal {
     static const NavMesh::State* StateOf(const NavMesh& navMesh) noexcept {
+        return navMesh.state_.Get();
+    }
+
+    static NavMesh::State* MutableStateOf(NavMesh& navMesh) noexcept {
         return navMesh.state_.Get();
     }
 };

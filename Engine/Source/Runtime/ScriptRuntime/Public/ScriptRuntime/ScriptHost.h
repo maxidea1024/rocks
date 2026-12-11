@@ -448,6 +448,10 @@ private:
         TypeLease functionOwner;
         const FunctionSchema* function = nullptr;
         const RuntimeFunctionOps* functionOps = nullptr;
+        // NativeFunction: generic 함수의 타입 인자 TypeId(첫 ClassRef 인자 — 0이면 generic 아님)와
+        // 결과 null 금지 표지(서술자 결과가 `x` — ScriptNonNull)다(19.7절 f2c-D3·D4).
+        TypeId typeArgument{};
+        bool nonNull = false;
         // Field: 값이 수학 미러면 그 표 항목이다(12절 EI2f4 — 잎 경로로 읽고 쓴다).
         const script_math::MathMirror* mirror = nullptr;
         // Field: 값이 엔진 struct면 그 host 배치 번호다(12절 EI2f5c — 아니면 Max). Optional 필드는

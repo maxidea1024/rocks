@@ -6,6 +6,7 @@
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneShadingModels.h"
+#include "MaterialSceneTransmission.h"
 
 #include "CookedSelfTestShaders.h"
 #include "SandboxGame.h"
@@ -3475,6 +3476,16 @@ const SceneInstance SubsurfaceProfileCubes[SubsurfaceProfileCubeCount] = {
     {Shape::Cube, TestMaterial::ProfileTranslucent,
      Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
            SubsurfaceTranslucentHighlightRotation, Vec3d(650.0, 0.0, 0.0))}};
+// 장면 I 투과 프레임의 얇은 profile 판(32.6.19절 RS9b2c1 — 큐브 다섯 뒤 instance)이다.
+const SceneInstance SubsurfaceTransmissionPlateInstance{
+    Shape::Cube, TestMaterial::ProfileSkinDefault,
+    Place(Vec3d(SubsurfaceTransmissionPlateScale[0], SubsurfaceTransmissionPlateScale[1],
+                SubsurfaceTransmissionPlateScale[2]),
+          Rotator<double>(0.0, 0.0, 0.0),
+          Vec3d(SubsurfaceTransmissionPlatePosition[0], SubsurfaceTransmissionPlatePosition[1],
+                SubsurfaceTransmissionPlatePosition[2]))};
+static_assert(SubsurfaceTransmissionInstanceCount <= ShadingModelInstanceCount,
+              "the transmission plate fits the scene G instance table");
 
 // 장면 G 광원이다: directional은 큐브 뒤 위에서 와(광원 쪽 (1, 0.35, 0.45)) 카메라가 보는 면이 뒷면
 // 투과를 받고, 역제곱 point는 카메라 쪽 위에서 정면을 비춘다. shadows면 둘 다 그림자를 만든다.
@@ -3511,9 +3522,14 @@ constexpr uint64 ShadingModelShadowFrame = FirstFrame + 2;
 constexpr uint64 ShadingModelShadowedFrame = FirstFrame + 3;
 constexpr uint64 ShadingModelSkyFrame = FirstFrame + 4;
 constexpr uint64 ShadingModelIndirectFrame = FirstFrame + 5;
+// 장면 I만: 투과 프레임(32.6.19절 RS9b2c1)이다 — sky light를 끄고 얇은 profile 판과 투과
+// directional을 더하고, 다음 프레임에 읽고, 그다음 프레임에 같은 광원의 투과를 끄고 읽는다.
+constexpr uint64 ShadingModelTransmissionSetupFrame = FirstFrame + 6;
+constexpr uint64 ShadingModelTransmissionFrame = FirstFrame + 7;
+constexpr uint64 ShadingModelTransmissionOffFrame = FirstFrame + 8;
 // 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
 // 재합성 자리, 픽셀은 대조하지 않는다).
-constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 6;
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 9;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
@@ -3529,7 +3545,12 @@ void ReferenceShadingModelPixels(const render::RenderView& view,
                                  Array<ShadingModelPixel>& out) noexcept {
     const double frontSign = FrontSign();
     const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
-    Mat4d inverses[ShadingModelCubeCount];
+    Mat4d inverses[ShadingModelInstanceCount];
+    if (instances.Size() > ShadingModelInstanceCount) {
+        Check(false, "scene G CPU geometry instances fit the instance table");
+        return;
+    }
+
     for (usize index = 0; index < instances.Size(); ++index) {
         inverses[index] = (instances[index].localToWorld * toCameraRelative).TryInverse().Value();
     }
@@ -3761,6 +3782,34 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             render::RenderLightUpdate{lightIds[index], ShadingModelLight(index, true)};
     }
 
+    // 장면 I 투과 프레임(32.6.19절 RS9b2c1)의 판 instance(큐브 뒤 번호)와 투과 directional(앞
+    // 광원들 뒤 번호 — sky 프레임이 앞 광원을 뺐다)이다.
+    const uint32 plateIndex = static_cast<uint32>(cubes.Size());
+    render::RenderInstanceAdd plateAdd;
+    render::RenderMaterialId plateSection =
+        MaterialIdOf(SubsurfaceTransmissionPlateInstance.material);
+    if (profileScene) {
+        plateAdd.id = render::RenderInstanceId{SlotHandle{plateIndex, 1}};
+        plateAdd.desc.mesh = meshAdd.id;
+        plateAdd.desc.localToWorld = SubsurfaceTransmissionPlateInstance.localToWorld;
+        plateAdd.desc.actorWorldPosition =
+            SubsurfaceTransmissionPlateInstance.localToWorld.GetTranslation();
+        plateAdd.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        plateAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&plateSection, 1);
+        out.transmissionLight = SubsurfaceTransmissionLight(true);
+        for (uint32 index = 0; index < cubes.Size(); ++index) {
+            out.transmissionInstances[index] = cubes[index].localToWorld;
+        }
+
+        out.transmissionInstances[SubsurfaceTransmissionPlate] =
+            SubsurfaceTransmissionPlateInstance.localToWorld;
+    }
+
+    const render::RenderLightId transmissionLightId{SlotHandle{ShadingModelLightCount, 1}};
+    const render::RenderLightAdd transmissionLightAdd{transmissionLightId, out.transmissionLight};
+    const render::RenderLightUpdate transmissionLightOff{transmissionLightId,
+                                                         SubsurfaceTransmissionLight(false)};
+
     render::RenderSkyLightDesc sky = SceneESkyLight();
     out.skyColor = sky.color;
     render::ViewDesc views[ShadingModelViewCount];
@@ -3785,6 +3834,53 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     }
 
     const render::RenderSceneId sceneId{5, 5, 0};
+    // sky capture(30.2절 — 간접광 대조의 SH·cube)와 EnvBRDF 표 형식(장면 E와 같은 UE 규칙)을
+    // 읽는다.
+    bool skyCaptureRead = false;
+    const auto readSkyCapture = [&]() noexcept {
+        skyCaptureRead = true;
+        const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(sceneId);
+        out.skyCubeSize = skyHandles.size;
+        out.preintegratedGfFormat =
+            graphics::HasPixelFormatCaps(
+                device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm),
+                graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Filterable)
+                ? graphics::PixelFormat::RG16Unorm
+                : graphics::PixelFormat::RG8Unorm;
+        auto skyCube = handles.Texture(skyHandles.cube);
+        auto skyIrradiance = handles.Texture(skyHandles.irradiance);
+        bool skyRead = out.present && skyCube && skyIrradiance && skyHandles.size != 0;
+        usize skyCubeBytes = 0;
+        for (uint32 mip = 0; skyRead && mip < render::SkyLightCubeMipCount(skyHandles.size);
+             ++mip) {
+            skyCubeBytes += usize{render::CubeFaceCount} * (skyHandles.size >> mip) *
+                            (skyHandles.size >> mip) * 4 * sizeof(uint16);
+        }
+
+        skyRead =
+            skyRead && out.skyCube.TryResize(skyCubeBytes) &&
+            out.skyIrradiance.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float));
+        usize skyOffset = 0;
+        for (uint32 mip = 0; skyRead && mip < render::SkyLightCubeMipCount(skyHandles.size);
+             ++mip) {
+            const usize bytes = usize{render::CubeFaceCount} * (skyHandles.size >> mip) *
+                                (skyHandles.size >> mip) * 4 * sizeof(uint16);
+            skyRead = device
+                          .ReadTexture(skyCube.Value(), mip, 0,
+                                       Span<uint8>(out.skyCube.Data() + skyOffset, bytes))
+                          .IsOk();
+            skyOffset += bytes;
+        }
+
+        skyRead = skyRead &&
+                  device.ReadTexture(skyIrradiance.Value(), 0, 0, out.skyIrradiance.View()).IsOk();
+        Check(!out.present || skyRead, "scene G sky light capture reads back");
+        if (!skyRead) {
+            out.skyCube.Clear();
+            out.skyIrradiance.Clear();
+        }
+    };
+
     out.present = true;
     for (uint64 frame = FirstFrame; frame <= lastFrame; ++frame) {
         if (!shadowFrames &&
@@ -3810,6 +3906,14 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightRemoves = lightIds;
             packet.changes.skyLightChanged = true;
             packet.changes.skyLight = sky;
+        } else if (frame == ShadingModelTransmissionSetupFrame) {
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = render::RenderSkyLightDesc{};
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&plateAdd, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&transmissionLightAdd, 1);
+        } else if (frame == ShadingModelTransmissionOffFrame) {
+            packet.changes.lightUpdates =
+                Span<const render::RenderLightUpdate>(&transmissionLightOff, 1);
         } else if (frame == ShadingModelPassOrderFrame) {
             packet.changes.fogChanged = true;
             packet.changes.fog = SceneEFog();
@@ -3825,9 +3929,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle exported[ShadingModelExportCount] = {};
+        const bool transmissionFrame =
+            frame == ShadingModelTransmissionFrame || frame == ShadingModelTransmissionOffFrame;
         const bool exportFrame = frame == ShadingModelDirectFrame ||
                                  frame == ShadingModelShadowedFrame ||
-                                 frame == ShadingModelIndirectFrame;
+                                 frame == ShadingModelIndirectFrame || transmissionFrame;
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -3884,6 +3990,51 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                             out.directionalShadowPlaced ||
                             (setup.placed && setup.kind == render::ShadowViewKind::Cascade);
                     }
+                } else if (transmissionFrame) {
+                    // 투과 켬 프레임(32.6.19절): 판까지 넣은 CPU 기하, 셰이더가 읽는 광원
+                    // 데이터(산란 끔·켬 Deferred view), 그림자 view 설정을 복사한다.
+                    if (frame == ShadingModelTransmissionFrame) {
+                        SceneInstance instances[SubsurfaceTransmissionInstanceCount];
+                        for (uint32 index = 0; index < cubes.Size(); ++index) {
+                            instances[index] = cubes[index];
+                        }
+
+                        instances[SubsurfaceTransmissionPlate] =
+                            SubsurfaceTransmissionPlateInstance;
+                        out.transmissionView = renderer.Views()[ShadingModelDeferredView].view;
+                        out.transmissionViewIndex[SubsurfaceTransmissionScatterOff] =
+                            SubsurfaceScatterOffView;
+                        out.transmissionViewIndex[SubsurfaceTransmissionScatterOn] =
+                            ShadingModelDeferredView;
+                        bool copied = out.transmissionPixels.TryResize(pixels).IsOk();
+                        if (copied) {
+                            ReferenceShadingModelPixels(
+                                out.transmissionView,
+                                Span<const SceneInstance>(instances,
+                                                          SubsurfaceTransmissionInstanceCount),
+                                out.transmissionLight.direction, out.transmissionPixels);
+                        }
+
+                        for (uint32 view = 0; copied && view < SubsurfaceTransmissionDeferredViews;
+                             ++view) {
+                            const auto& data = renderer.Views()[out.transmissionViewIndex[view]]
+                                                   .lightGrid.forwardLightData;
+                            copied = out.transmissionLightData[view].TryResize(data.Size()).IsOk();
+                            for (usize index = 0; copied && index < data.Size(); ++index) {
+                                out.transmissionLightData[view][index] = data[index];
+                            }
+                        }
+
+                        const auto& shadowViews = renderer.Shadows().views;
+                        copied =
+                            copied && out.transmissionShadowViews.TryResize(shadowViews.Size());
+                        for (usize index = 0; copied && index < shadowViews.Size(); ++index) {
+                            out.transmissionShadowViews[index] = shadowViews[index];
+                        }
+
+                        Check(copied, "scene I transmission CPU data copies");
+                        ok = ok && copied;
+                    }
                 } else {
                     textures[ShadingModelExportGBufferA] = deferredOutput->gbufferA;
                     textures[ShadingModelExportGBufferB] = deferredOutput->gbufferB;
@@ -3936,6 +4087,20 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                     colorBytes, out.shadowedForward) &&
                        ReadExported(device, handles, exported[ShadingModelExportDeferred],
                                     colorBytes, out.shadowedDeferred);
+            } else if (transmissionFrame) {
+                Array<uint8>* targets = frame == ShadingModelTransmissionFrame
+                                            ? out.transmissionOn
+                                            : out.transmissionOff;
+                read = ReadExported(device, handles, exported[ShadingModelExportForward],
+                                    colorBytes, targets[TransmissionTargetForward]) &&
+                       ReadExported(device, handles, exported[ShadingModelExportDeferred],
+                                    colorBytes, targets[TransmissionTargetDeferred]) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterLit],
+                                    colorBytes, targets[TransmissionTargetScatterLit]) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterFinal],
+                                    colorBytes, targets[TransmissionTargetScatterFinal]);
+                out.transmissionPresent =
+                    read && (frame == ShadingModelTransmissionFrame || out.transmissionPresent);
             } else {
                 read = ReadExported(device, handles, exported[ShadingModelExportForward],
                                     colorBytes, out.indirectForward) &&
@@ -3971,45 +4136,15 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             out.present = false;
             break;
         }
+
+        // 장면 I 투과 프레임은 sky light를 끄므로 sky capture는 간접광 프레임 직후에 읽는다.
+        if (frame == ShadingModelIndirectFrame) {
+            readSkyCapture();
+        }
     }
 
-    // sky capture(30.2절 — 간접광 대조의 SH·cube)와 EnvBRDF 표 형식(장면 E와 같은 UE 규칙)이다.
-    const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(sceneId);
-    out.skyCubeSize = skyHandles.size;
-    out.preintegratedGfFormat =
-        graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm),
-                                     graphics::PixelFormatCaps::Sampled |
-                                         graphics::PixelFormatCaps::Filterable)
-            ? graphics::PixelFormat::RG16Unorm
-            : graphics::PixelFormat::RG8Unorm;
-    auto skyCube = handles.Texture(skyHandles.cube);
-    auto skyIrradiance = handles.Texture(skyHandles.irradiance);
-    bool skyRead = out.present && skyCube && skyIrradiance && skyHandles.size != 0;
-    usize skyCubeBytes = 0;
-    for (uint32 mip = 0; skyRead && mip < render::SkyLightCubeMipCount(skyHandles.size); ++mip) {
-        skyCubeBytes += usize{render::CubeFaceCount} * (skyHandles.size >> mip) *
-                        (skyHandles.size >> mip) * 4 * sizeof(uint16);
-    }
-
-    skyRead = skyRead && out.skyCube.TryResize(skyCubeBytes) &&
-              out.skyIrradiance.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float));
-    usize skyOffset = 0;
-    for (uint32 mip = 0; skyRead && mip < render::SkyLightCubeMipCount(skyHandles.size); ++mip) {
-        const usize bytes = usize{render::CubeFaceCount} * (skyHandles.size >> mip) *
-                            (skyHandles.size >> mip) * 4 * sizeof(uint16);
-        skyRead = device
-                      .ReadTexture(skyCube.Value(), mip, 0,
-                                   Span<uint8>(out.skyCube.Data() + skyOffset, bytes))
-                      .IsOk();
-        skyOffset += bytes;
-    }
-
-    skyRead =
-        skyRead && device.ReadTexture(skyIrradiance.Value(), 0, 0, out.skyIrradiance.View()).IsOk();
-    Check(!out.present || skyRead, "scene G sky light capture reads back");
-    if (!skyRead) {
-        out.skyCube.Clear();
-        out.skyIrradiance.Clear();
+    if (!skyCaptureRead) {
+        readSkyCapture();
     }
 
     // 장면 I: 렌더러 profile 표 상태(A·B 행, 행 수)와 atlas readback이다(32.6.12절 — 기대값은 행
@@ -7532,6 +7667,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     false, false, removals, profileRun);
                 CheckSubsurfaceProfileScene(name, profileRun, &Check);
                 CheckShadingModelIndirect(name, profileRun, allocator);
+                CheckSubsurfaceTransmission(name, profileRun, &Check);
             }
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절

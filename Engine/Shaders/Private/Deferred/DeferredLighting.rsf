@@ -8,7 +8,8 @@
 //   3. 위치를 픽셀 중심·view 사각형·깊이에서 clipToTranslatedWorld로 되돌리고(UE SvPositionToTranslatedWorld
 //      — 분할 화면 offset 포함), V는 카메라 쪽 단위 벡터(직교면 −view 전방)다.
 //   4. Forward+와 같은 직접광 함수(EvaluateDirectLighting — directional 전부 + light grid 셀의 local, 그림자 없는
-//      광원은 화면 AO를 곱한다 — UE SurfaceShadow 시작값)다.
+//      광원은 화면 AO를 곱한다 — UE SurfaceShadow 시작값)다. SubsurfaceProfile 픽셀은 투과 광원의 투과를 더한다
+//      (DIRECT_LIGHTING_TRANSMISSION — 32.6.19절).
 //   5. sky light(Lighting/SkyLighting.rsh DeferredSkyLighting — UE movable 경로)를 더한다.
 //   6. 산란 켬 view(View subsurfaceViewFlags SubsurfaceViewScattering — 32.6.13절 RS9b2b)의 SubsurfaceProfile 픽셀은
 //      F0를 실제 base color로 만든 뒤 base color 1(확산 색 1 − metallic)로 조명하고, 알파에 확산 몫의 휘도(직접광 +
@@ -25,6 +26,8 @@
 #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
 // UE Deferred 수신자 bias(26.7절 — Forward+는 쓰지 않는다).
 #define DIRECT_LIGHTING_RECEIVER_BIAS 1
+// UE USE_TRANSMISSION — profile 픽셀의 투과 광원 투과(32.6.19절 — Forward+는 UE FORWARD_SHADING처럼 쓰지 않는다).
+#define DIRECT_LIGHTING_TRANSMISSION 1
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #define SKY_LIGHTING_CUBE forwardLight_skyLightCube
 #define SKY_LIGHTING_CUBE_SAMPLER forwardLight_skyLightCubeSampler
