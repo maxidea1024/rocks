@@ -78,9 +78,17 @@ internal static class Program
                     failures.AddRange(PolicyChecks.PchHeaderIncludes(root, rulesAssembly));
                     // Windows SDK 헤더는 Windows 플랫폼의 모든 모듈에서 감싸서 include한다(같은 문서 6.1절 "매크로를 남기는 헤더").
                     failures.AddRange(PolicyChecks.WindowsMacroLeaks(root, rulesAssembly));
+                    // 현지화 정책 LP1–LP3(Docs/Design/Localization 3.5절). LP2는 경고라 종료 코드에 넣지 않고 출력한다.
+                    LocalizationPolicyResult localization = PolicyChecks.LocalizationPolicy(root);
+                    failures.AddRange(localization.Failures);
                     foreach (string notice in release.Notices)
                     {
                         Console.WriteLine("note: " + notice);
+                    }
+
+                    foreach (CheckFailure warning in localization.Warnings)
+                    {
+                        Console.WriteLine("warning: " + warning);
                     }
 
                     if (options.Optional("compile-commands") is string database)
