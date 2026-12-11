@@ -37,6 +37,10 @@ inline constexpr uint32 MaxPrefabCrossReferences = 65536;
 // 한 prefab의 주소 별칭 수 상한이다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 —
 // PrefabAsset::aliases MaxElements와 같다). 넘으면 CorruptData·CorruptPackage다.
 inline constexpr uint32 MaxPrefabNodeAliases = 65536;
+// 한 prefab의 접두 별칭 수 상한이다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.12절 —
+// PrefabAsset::pathAliases MaxElements와 같고, 별칭 to가 중첩 배치라 중첩 배치 한도와 같다). 넘으면
+// CorruptData·CorruptPackage다.
+inline constexpr uint32 MaxPrefabPathAliases = 4096;
 // 파생 틀·Entity 경로 길이 상한이다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O3 —
 // PrefabPlacement::entityFrame MaxElements와 같다). 한 층 풀기는 주소를 얕게 하지만 Entity 경로는
 // 그대로 두므로 주소 깊이(MaxPrefabNestingDepth)보다 넉넉하다. 만드는 쪽(풀기·저장)이 넘는 것을

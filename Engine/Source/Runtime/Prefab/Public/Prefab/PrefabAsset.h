@@ -84,6 +84,26 @@ struct PrefabNodeAlias {
     ROCKS_PROPERTY() Guid to;
 };
 
+// 접두 별칭 하나다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.12절 — 편집 세션이 중첩
+// 인스턴스 N을 한 층 풀어 그 직속 층 M이 이 prefab의 새 중첩 배치 M'이 됐다). 원형 찾기
+// (PrefabArchetype::FindNode)는 정상 주소·노드 별칭으로 찾지 못한 주소의 경로 앞부분이 from이면
+// 그 부분을 [to]로 바꿔 다시 찾는다 — 다른 곳에 저장된 옛 주소 ([N, M] ++ p, X)가 ([M'] ++ p, X)로
+// 이어진다.
+//
+// 필드:
+// - from: 옛 경로 접두다(길이 2..MaxPrefabNestingDepth, 원소에 빈 Guid 없음).
+// - to: 이 prefab 중첩 배치(nested)의 instanceGuid다.
+ROCKS_STRUCT()
+struct PrefabPathAlias {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabPathAlias(Allocator& allocator) noexcept : from(allocator) {
+    }
+
+    ROCKS_PROPERTY(MaxElements = 16) Array<Guid> from;
+    ROCKS_PROPERTY() Guid to;
+};
+
 // 프리팹 패키지의 대표 에셋이다. 사용 예(해석 — PF2d):
 //   auto input = CopyPrefabArchetypeInput(package, asset, id, &diagnostic);
 //   // body byte와 nodeInfo·bodyTypes·bodySubobjects로 해석된 원형을 만든다
@@ -99,7 +119,7 @@ public:
           editorAssetReferences(allocator),
 #endif
           softReferences(allocator), base(allocator), overrides(allocator), nested(allocator),
-          crossReferences(allocator), aliases(allocator) {
+          crossReferences(allocator), aliases(allocator), pathAliases(allocator) {
     }
 
     // 원형 본문 — graph v2 byte(NodeTable 있음, BaseOuter 없음, 외부 참조 0). 패키지 안 bulk다
@@ -139,6 +159,10 @@ public:
     // 구성 칸이 아니다(본문 노드를 가리킨다 — variant·본문 없는 prefab은 빈다). MaxElements는
     // MaxPrefabNodeAliases와 같다.
     ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<PrefabNodeAlias> aliases;
+    // 접두 별칭이다(from 경로 사전 순 정렬·같은 from 하나 — 24-Pf7e3OneLevel 16.33.12·16.33.13절).
+    // to는 nested의 instanceGuid이거나, 그 중첩을 뒤에 풀어 남은 노드 별칭·다른 접두 별칭 from의
+    // 머리다(variant는 빈다). MaxElements는 MaxPrefabPathAliases와 같다.
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<PrefabPathAlias> pathAliases;
 };
 
 // asset의 variant·중첩 모양 규칙을 본다(15.3절 — 로드 뒤 해석과 저장 전). 본문 byte·nodeInfo 대조

@@ -1,6 +1,6 @@
-#include <UiFramework/Text/RichText/RichTextMarkup.h>
+#include <Localization/RichTextMarkup.h>
 
-namespace rocks::ui {
+namespace rocks {
 
 namespace {
 
@@ -89,8 +89,8 @@ Result<void> AppendMarkupUnescaped(String& out, StringView text) noexcept {
 }
 
 // input[at]의 '<'에서 시작하는 태그를 읽는다. 태그가 아니면 거짓이다.
-bool ReadTag(StringView input, usize at, MarkupToken& token, Array<MarkupRawAttribute>& attributes,
-             bool& outOfMemory) noexcept {
+bool ReadMarkupTag(StringView input, usize at, MarkupToken& token,
+                   Array<MarkupRawAttribute>& attributes, bool& outOfMemory) noexcept {
     const char* bytes = input.Data();
     const usize size = input.ByteCount();
     usize i = at + 1;
@@ -217,7 +217,7 @@ Result<void> RichTextMarkup::Parse(StringView markup) noexcept {
 
         MarkupToken tag;
         bool outOfMemory = false;
-        if (!ReadTag(markup, i, tag, rawAttributes, outOfMemory)) {
+        if (!ReadMarkupTag(markup, i, tag, rawAttributes, outOfMemory)) {
             if (outOfMemory) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
@@ -386,4 +386,4 @@ Optional<StringView> RichTextMarkup::FindAttribute(const Tag& tag, StringView na
     return {};
 }
 
-} // namespace rocks::ui
+} // namespace rocks
