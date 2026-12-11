@@ -64,6 +64,7 @@
 - 개정 188(2026-12-11): RS9b2b2 구현 — 32.6.16절. 산란 켬(view 표지 bit 1, Deferred 해독 base color 1, 조명 pass 알파 = 산란 휘도), view shading model mask, Bypass 재합성 pass·`sceneColorBeforeSubsurface`, `RenderGraph::PassCount`·`PassName`, CPU 확산·반사 분리·재합성 기준, 장면 I(산란 끔 view·pass 순서 프레임)·장면 G(재합성 없음·알파 0) 시험, 반투명 profile 큐브는 RS9b2b3으로 나눔.
 - 개정 189(2026-12-11): RS9b2b3 구현 — 32.6.17절. 반투명 profile 큐브(`M_ProfileTranslucent`, 하이라이트 회전, 세 view·lobe 차 대조), 안개 없는 view 상수 정정(`NoHeightFogConstants` — UE 더미, 모든 칸 0이 셰이더 `pow(0, 0)` NaN을 내 안개 없는 view의 lit 반투명이 NaN이던 결함), 28.3절 문장 정정.
 - 개정 190(2026-12-11): RS9b2b 리뷰 반영 — 32.6.18절. 안개 상수 멤버 기본값을 더미로(constexpr `NoHeightFogConstants`), line integral Taylor 갈래 분모 1, `render.subsurface.scale` 상한 해제(UE [0, N] — 32.6.13절 정정), 반투명 lobe 차 상대 허용, pass 순서 재합성 < 대기 < 안개.
+- 개정 207(2026-12-11): FXC 측정과 대책 — 32.7.9절. D3D11 직접광 라이브러리 빌드 418 s → 4.4 s(PCF·그림자 view·광원 호출 자리를 하나로, 표본 반복 [loop]), 매 실행 nugget 미스 29–32개 기록.
 - 개정 206(2026-12-11): RS9b2c3b1·noise 선언 리뷰 반영 — 32.7.8절. cascade 판 5° 기울임과 색 수준 섞기 단언(111 px), SetParameters 거부 로그 pass마다 한 번.
 - 개정 205(2026-12-11): RS9b2c3b2 상세 — 32.7.9절. point cross-face CPU golden(UE 거울 cube, 면 번호 같음, 표본 방향·면·중심 면 수신 깊이), 면 경계가 판을 지나는 GPU 경우(경우 7), FXC 측정 방법.
 - 개정 204(2026-12-11): 21.13절 정정 — noise 시스템 텍스처를 메시 pass·decal pass 접근에 선언(구현은 파라미터만 채워 장치가 대체 텍스처를 묶었다), 선언 없는 그래프 자원은 SetParameters가 거부.

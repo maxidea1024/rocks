@@ -15,6 +15,11 @@ internal static partial class MetaTests
         "#include <Core/Optional.h>\n#include <Core/Guid.h>\n" +
         "namespace rocks {\nROCKS_CLASS()\nclass Asset : public Object {};\n}\nnamespace probe {\n";
 
+    // 태그 저장 값 struct의 최소 선언이다(Tags 모듈 Tag.h와 같은 이름·모양 — probe는 Core만 include한다).
+    private const string TagPreamble = "}\nnamespace rocks::tags {\nROCKS_STRUCT(Atomic)\nstruct Tag {\nROCKS_PROPERTY() rocks::Guid id {};\n};\n" +
+        "ROCKS_STRUCT()\nstruct TagSet {\nexplicit TagSet(rocks::Allocator& a) noexcept : tags(a) {}\nROCKS_PROPERTY() rocks::Array<Tag> tags;\n};\n}\n" +
+        "namespace probe {\n";
+
     // 노출 클래스 Thing(확장 가능) 하나와 members를 둔 원본이다.
     private static string BindingThing(string members, string extra = "") =>
         BindingPreamble + "ROCKS_CLASS()\nstruct Plain : public rocks::Object {};\nROCKS_ENUM()\nenum class Secret : rocks::uint8 { A };\n" + extra +
@@ -207,6 +212,38 @@ internal static partial class MetaTests
                 "ROCKS_STRUCT(Binds = \"rocks::Vector3<double>\", ScriptType)\nstruct Vec3d {\nROCKS_PROPERTY() double x = 0;\nROCKS_PROPERTY() double y = 0;\nROCKS_PROPERTY() double z = 0;\n};\n}\n",
                 "RMC2607", "mirror");
         });
+
+        // 태그 저장 값(rocks::tags::Tag·TagSet)은 ScriptType 없이 언어 타입 `Tag?`·`Tag`·`TagSet`으로 보인다(B4 태그 행 — ScriptRuntime 18장
+        // 22.5절 a2-D1). 노출할 수 없는 조합은 RMC2601이다(태그 Set 원소·Map 키는 리플렉션이 먼저 막는다 — RMC2305).
+        suite.Add("Meta.SparksBindingTags", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(BindingThing(
+                "explicit Thing(rocks::Allocator& a) noexcept : traits(a), markers(a), byName(a) {}\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::tags::Tag marker;\n" +
+                "ROCKS_PROPERTY(ScriptWritable) rocks::tags::TagSet traits;\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::Array<rocks::tags::Tag> markers;\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::OrderedMap<rocks::String, rocks::tags::Tag> byName;\n" +
+                "ROCKS_FUNCTION(ScriptCallable) rocks::tags::Tag Pick(const rocks::tags::TagSet& from) noexcept;", TagPreamble));
+            using JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(probe.BindingSchema));
+            Verify.That(BindingFields(BindingType(schema, "Thing")).SequenceEqual([("Marker", "Tag?", ""), ("Traits", "TagSet", "readWrite"),
+                ("Markers", "Array<Tag>", ""), ("ByName", "Map<string, Tag>", "")]), "tags map to the language types");
+            Verify.That(schema.RootElement.GetProperty("types").EnumerateArray().All(type => type.GetProperty("name").GetString() == "Thing"),
+                "the tag structs themselves are not Sparks types");
+            JsonElement pick = BindingType(schema, "Thing").GetProperty("functions").EnumerateArray().Single();
+            Verify.Equal("Tag?", pick.GetProperty("returns").GetString(), "a Tag result is Tag?");
+            Verify.Equal("TagSet", pick.GetProperty("parameters")[0].GetProperty("type").GetString(), "a TagSet parameter is TagSet");
+        });
+        AddRejectGroup(context, "Meta.SparksBindingRejectsTagCombinations", [
+            BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::Optional<rocks::tags::Tag> maybe;", TagPreamble),
+            BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::Optional<rocks::tags::TagSet> maybe;", TagPreamble),
+            BindingThing("explicit Thing(rocks::Allocator& a) noexcept : sets(a) {}\nROCKS_PROPERTY(ScriptReadOnly) rocks::Array<rocks::tags::TagSet> sets;",
+                TagPreamble),
+            BindingThing("explicit Thing(rocks::Allocator& a) noexcept : sets(a) {}\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::OrderedMap<rocks::int32, rocks::tags::TagSet> sets;", TagPreamble),
+            BindingThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::tags::TagSet> TryAct() noexcept;", TagPreamble),
+            BindingThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::tags::Tag> TryAct() noexcept;", TagPreamble)],
+            "RMC2601", "cannot be shown to Sparks");
 
         // RMC2601: Sparks에 대응 타입이 없는 필드(Name·ClassRef·Guid 계열·중첩 Optional은 리플렉션에 없다)다.
         AddRejectGroup(context, "Meta.SparksBindingRejectsUnsupportedFieldTypes", [
