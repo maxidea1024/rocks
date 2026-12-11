@@ -1,10 +1,12 @@
 #pragma once
 
+#include "InspectorPreferencesUse.h"
+
 #include <Core/Memory/SharedPtr.h>
 #include <EditorBackend/Selection/SelectionListener.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <Inspector/InspectorAssetContext.h>
-#include <Inspector/InspectorUserSettings.h>
+#include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorViewState.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
@@ -40,11 +42,17 @@ public:
                    SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
                    const InspectorValueEditors& editors, const InspectorClassLayouts& layouts,
                    InspectorAssetContext assets, StringView viewId, InspectorViewState& state,
-                   InspectorUserSettings& settings) noexcept;
+                   InspectorPreferences& preferences) noexcept;
     ~InspectorPanel() noexcept override;
 
     // 보기를 만들고 세션·선택을 구독한 뒤 지금 상태를 보인다. 한 번만 부른다(AlreadyExists).
     Result<void> Initialize() noexcept;
+
+    // 사용자 설정을 셸 설정 문맥에 붙인다(31장 세부 12 — 이 내용이 부서질 때 놓는다). settings가
+    // null이면 설정의 자기 값을 쓴다. Initialize 앞에 부른다.
+    void AttachSettings(config::ConfigContext* settings) noexcept {
+        preferencesUse_.Attach(preferences_, settings);
+    }
 
     InspectorView* View() const noexcept {
         return view_.Get();
@@ -86,7 +94,8 @@ private:
     // 보기 설정·펼침 기억이다(모듈이 탭마다 쥔다 — 29장 ST6c1 세부 8).
     InspectorViewState& state_;
     // 사용자 설정이다(모듈이 쥔다 — 29장 ST6d2c2 배율 잠금).
-    InspectorUserSettings& settings_;
+    InspectorPreferences& preferences_;
+    InspectorPreferencesUse preferencesUse_;
     SharedPtr<InspectorView> view_;
     EditDocument* document_ = nullptr;
     uint64 requestId_ = 0;

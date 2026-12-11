@@ -8,7 +8,7 @@
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorDefaultsProvider.h>
 #include <Inspector/InspectorTargets.h>
-#include <Inspector/InspectorUserSettings.h>
+#include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorViewState.h>
 #include <Localization/Text.h>
@@ -35,7 +35,7 @@ inline constexpr StringView InspectorDefaultViewId = "Inspector";
 // InspectorView::Initialize 인자다. editors는 보기보다 오래 산다(모듈 등록부). viewId는 보기보다
 // 오래 사는 글자다(상수). state는 보기 설정·펼침 기억이다(29장 ST6c1 세부 8 — null이면 기억 없이
 // 격자 기본, 있으면 보기보다 오래 산다). layouts는 클래스 배치 등록부다(29장 ST6d 세부 2 — null이면
-// 배치 없음, 있으면 보기보다 오래 산다). settings는 사용자 설정이다(29장 ST6d2c2 — null이면 배율
+// 배치 없음, 있으면 보기보다 오래 산다). preferences는 사용자 설정이다(29장 ST6d2c2 — null이면 배율
 // 잠금 버튼이 없고 비율 맞춤도 없다, 있으면 보기보다 오래 산다). lockable이면 격자 위에 이름
 // 줄(선택 이름·잠금 단추 — 29장 ST6d3a, UE bLockable)을 둔다. defaults는 다름·되돌리기 hook이다
 // (31장 STD132 — null이면 클래스 기본값·노드 기준, 있으면 보기보다 오래 산다).
@@ -44,7 +44,7 @@ struct InspectorViewArgs {
     StringView viewId = InspectorDefaultViewId;
     InspectorViewState* state = nullptr;
     const InspectorClassLayouts* layouts = nullptr;
-    InspectorUserSettings* settings = nullptr;
+    InspectorPreferences* preferences = nullptr;
     bool lockable = false;
     InspectorDefaultsProvider* defaults = nullptr;
 };
