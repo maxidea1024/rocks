@@ -1,4 +1,5 @@
 #include "PrefabArchetypeFinish.h"
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabArchetype.h>
@@ -50,9 +51,10 @@ Result<T> ArchetypeForward(AssetDiagnostic* failure, ErrorCode error, AssetId as
 
 PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
     : body_(allocator), nodeInfo_(allocator), bodyTypes_(allocator), bodySubobjects_(allocator),
-      nodePaths_(allocator), nodeEntities_(allocator), paths_(allocator), nodeIndex_(allocator),
-      aliases_(allocator), aliasIndex_(allocator), aliasNext_(allocator), roots_(allocator),
-      issues_(allocator), layered_(allocator), types_(allocator), judged_(allocator) {
+      nodePaths_(allocator), nodeEntities_(allocator), nodeKeys_(allocator), paths_(allocator),
+      nodeIndex_(allocator), aliases_(allocator), aliasIndex_(allocator), aliasNext_(allocator),
+      roots_(allocator), issues_(allocator), layered_(allocator), types_(allocator),
+      judged_(allocator) {
 }
 
 Guid PrefabArchetype::NodeEntity(uint32 node) const noexcept {
@@ -61,6 +63,42 @@ Guid PrefabArchetype::NodeEntity(uint32 node) const noexcept {
     }
 
     return nodeEntities_[node];
+}
+
+Guid PrefabArchetype::NodeKey(uint32 node) const noexcept {
+    if (node >= nodeKeys_.Size()) {
+        platform::Fatal("PrefabArchetype::NodeKey node out of range");
+    }
+
+    return nodeKeys_[node];
+}
+
+Guid PrefabArchetype::AddressEntity(Span<const Guid> path, const Guid& node) const noexcept {
+    if (auto found = FindNode(path, node); found) {
+        return nodeEntities_[found.Value()];
+    }
+
+    if (!framed_) {
+        return DerivePrefabAddressEntity(path, node);
+    }
+
+    // 가장 긴 접두부터 경로 행을 찾는다(빈 경로 0번 행은 늘 있다 — 고아 계산만 쓰는 느린 길).
+    for (usize length = path.Size(); length > 0; --length) {
+        const Span<const Guid> head = path.Slice(0, length);
+        for (const PrefabArchetypePath& row : paths_) {
+            if (!SamePrefabInstancePath(row.path.View(), head)) {
+                continue;
+            }
+
+            const Span<const Guid> entityHead =
+                row.entityPath.IsEmpty() ? row.path.View() : row.entityPath.View();
+            const Guid rest =
+                DerivePrefabAddressEntity(path.Slice(length, path.Size() - length), node);
+            return DerivePrefabAddressEntity(entityHead, rest);
+        }
+    }
+
+    return DerivePrefabAddressEntity(path, node);
 }
 
 uint32 PrefabArchetype::RootAnchorPath(uint32 root) const noexcept {
@@ -408,6 +446,16 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
             return contract("a path and its transforms differ in length");
         }
 
+        if (row.entityPath.Size() > MaxPrefabEntityPathDepth) {
+            return contract("an entity path is longer than MaxPrefabEntityPathDepth");
+        }
+
+        for (const Guid& step : row.entityPath) {
+            if (step == Guid{}) {
+                return contract("an entity path holds an empty instance id");
+            }
+        }
+
         if (row.path.Size() > MaxPrefabNestingDepth) {
             return contract("a path is longer than MaxPrefabNestingDepth");
         }
@@ -463,7 +511,22 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
 
     PrefabArchetype& archetype = *made.Value();
     if (!archetype.types_.TryReserve(parts.bodyTypes.Size()) ||
-        !archetype.nodeIndex_.Reserve(count) || !archetype.nodeEntities_.TryReserve(count)) {
+        !archetype.nodeIndex_.Reserve(count) || !archetype.nodeEntities_.TryReserve(count) ||
+        !archetype.nodeKeys_.TryReserve(count)) {
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                  asset);
+    }
+
+    // Entity 경로가 있는 원형은 Entity 유일성을 따로 본다(16.33.2절 O3 — 틀이 겹치는 손상).
+    bool framed = false;
+    for (const PrefabArchetypePath& row : parts.paths) {
+        framed = framed || !row.entityPath.IsEmpty();
+    }
+
+    archetype.framed_ = framed;
+
+    HashSet<Guid> entities(allocator);
+    if (framed && !entities.Reserve(count)) {
         return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
                                   asset);
     }
@@ -480,10 +543,32 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     }
 
     for (usize index = 0; index < count; ++index) {
-        const Guid entity = DerivePrefabAddressEntity(
-            parts.paths[parts.nodePaths[index]].path.View(), parts.nodeInfo[index].node);
+        const PrefabArchetypePath& row = parts.paths[parts.nodePaths[index]];
+        const Guid key = DerivePrefabAddressEntity(row.path.View(), parts.nodeInfo[index].node);
+        const Guid entity =
+            row.entityPath.IsEmpty()
+                ? key
+                : DerivePrefabAddressEntity(row.entityPath.View(), parts.nodeInfo[index].node);
         (void)archetype.nodeEntities_.TryPushBack(entity);
-        auto inserted = archetype.nodeIndex_.Insert(entity, static_cast<uint32>(index));
+        (void)archetype.nodeKeys_.TryPushBack(key);
+        if (framed) {
+            auto added = entities.Add(entity);
+            if (!added) {
+                return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, added.Error(), asset);
+            }
+
+            if (added.Value() == InsertOutcome::AlreadyPresent) {
+                Log::Error(LogPrefabArchetype,
+                           "Prefab {Prefab} archetype has two nodes with the same entity (node "
+                           "{NodeHigh}:{NodeLow}); the nested entity frames overlap",
+                           asset.value, parts.nodeInfo[index].node.high,
+                           parts.nodeInfo[index].node.low);
+                return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabDuplicateNodeGuid,
+                                          ErrorCode::InvalidArgument, asset);
+            }
+        }
+
+        auto inserted = archetype.nodeIndex_.Insert(key, static_cast<uint32>(index));
         if (!inserted) {
             return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, inserted.Error(), asset);
         }
@@ -663,6 +748,12 @@ Result<bool> SamePrefabArchetypeShape(Allocator& allocator, const PrefabArchetyp
             if (!(left.path[step] == right.path[step])) {
                 return Result<bool>::Success(false);
             }
+        }
+
+        // Entity 경로가 다르면 노드 Entity가 다르다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md
+        // 16.33.2절 O3).
+        if (!SamePrefabInstancePath(left.entityPath.View(), right.entityPath.View())) {
+            return Result<bool>::Success(false);
         }
 
         // 성분 그대로 비교한다(같은 원형 데이터면 같은 byte — 회전 q·-q도 다르게 본다).

@@ -159,6 +159,8 @@ public:
 private:
     Result<void> CheckNodes(AssetDiagnosticCode& code) noexcept;
     Result<void> CollectRemoved(AssetDiagnosticCode& code) noexcept;
+    // 입력 틀이 살아 있는 Actor 노드의 entityGuid와 맞는지 본다.
+    Result<void> CheckEntityFrame() noexcept;
     Result<void> BuildTables() noexcept;
     // spawned의 NestedInstance 추가 노드를 그 상대 순서로 추가 노드 맨 앞에 그대로 낸다(층 원형 —
     // Docs/Design/Prefab 15.29.15절, 객체가 없어 handle은 null·lease는 빈다).
@@ -369,6 +371,10 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
 
     if (auto removed = CollectRemoved(code); !removed) {
         return removed;
+    }
+
+    if (auto framed = CheckEntityFrame(); !framed) {
+        return framed;
     }
 
     if (auto built = BuildTables(); !built) {
@@ -601,6 +607,44 @@ Result<void> Collector::CheckRooted(AssetDiagnosticCode& code) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> Collector::CheckEntityFrame() noexcept {
+    // 살아 있는 첫 원형 Actor 노드의 entityGuid가 입력 틀로 계산한 값과 같아야 한다(호출자가 틀을
+    // 빠뜨리면 정규화가 조용히 어긋난다 — Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2).
+    for (usize node = 0; node < table_.Size(); ++node) {
+        if (alive_[node] == 0 || !expected_[node].IsNativeA(NativeTypeKey<Actor>())) {
+            continue;
+        }
+
+        auto borrowed = registry_.Resolve<Actor>(access_, input_.nodes[node]);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        const Guid expected =
+            PrefabInstanceEntity(input_.instanceGuid, input_.entityFrame,
+                                 archetype_.NodeEntity(static_cast<uint32>(node)));
+        const Guid actual = value.Value()->GetEntityGuid();
+        if (actual != expected) {
+            Log::Error(LogPrefabCollect,
+                       "Prefab collect instance {InstanceHigh}:{InstanceLow} actor node {Node} has "
+                       "entity {Actual}, not {Expected} derived from the given entity frame "
+                       "(length {Length}); pass the tracked record's entityFrame",
+                       input_.instanceGuid.high, input_.instanceGuid.low, node, actual, expected,
+                       input_.entityFrame.Size());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Result<void>::Success();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Collector::BuildTables() noexcept {
     const Span<const PrefabNodeInfo> info = archetype_.NodeInfo();
     // 경로 머리(가장 바깥 중첩 인스턴스 Guid)도 추가 노드 NodeGuid와 겹치면 주소가 모호하다
@@ -619,8 +663,8 @@ Result<void> Collector::BuildTables() noexcept {
         // 경로면 NodeGuid).
         if (actor) {
             const Guid entity = archetype_.NodeEntity(static_cast<uint32>(node));
-            auto added =
-                entities_.InsertOrAssign(DerivePrefabEntityId(input_.instanceGuid, entity), entity);
+            auto added = entities_.InsertOrAssign(
+                PrefabInstanceEntity(input_.instanceGuid, input_.entityFrame, entity), entity);
             if (!added) {
                 return Result<void>::Failure(added.Error());
             }
@@ -1338,7 +1382,8 @@ Result<void> Collector::AddNode(ObjectHandle handle, Guid node,
         // 빈 entityGuid는 넣지 않는다(빈 SoftEntityId가 이 Actor를 가리키게 된다).
         const Guid entity = value.Value()->GetEntityGuid();
         if ((!(entity == Guid{}) && !entities_.InsertOrAssign(entity, node)) ||
-            !entities_.InsertOrAssign(DerivePrefabEntityId(input_.instanceGuid, node), node)) {
+            !entities_.InsertOrAssign(
+                PrefabInstanceEntity(input_.instanceGuid, input_.entityFrame, node), node)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }

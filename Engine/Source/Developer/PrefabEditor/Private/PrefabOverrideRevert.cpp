@@ -56,8 +56,8 @@ Result<void> RunRevert(Allocator& allocator, World& world, const PrefabArchetype
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    prefab_editor_detail::PrefabRevertPlanner planner(allocator, world, archetype,
-                                                      input.instanceGuid, input.nodes);
+    prefab_editor_detail::PrefabRevertPlanner planner(
+        allocator, world, archetype, input.instanceGuid, input.entityFrame, input.nodes);
     if (auto begun = planner.Begin(); !begun) {
         return begun;
     }

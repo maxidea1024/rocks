@@ -86,7 +86,8 @@ public:
                 const PrefabArchetype& after, const PrefabOverrideSet& current,
                 const PrefabInstanceRecord& record, AssetId asset) noexcept
         : allocator_(allocator), before_(before), current_(current), record_(record), asset_(asset),
-          planner_(allocator, world, after, record.instanceGuid, record.nodes.View()),
+          planner_(allocator, world, after, record.instanceGuid, record.entityFrame.View(),
+                   record.nodes.View()),
           beforeTable_(allocator), beforeIndex_(allocator), afterIndex_(allocator),
           baseIndex_(allocator), diffKeys_(allocator), units_(allocator) {
         entityGuidField_ = InPlaceFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
@@ -558,7 +559,7 @@ Result<void> RestoreWritten(Allocator& allocator, World& world, const PrefabArch
     using prefab_editor_detail::PrefabRevertRejection;
 
     prefab_editor_detail::PrefabRevertPlanner undo(allocator, world, before, record.instanceGuid,
-                                                   record.nodes.View());
+                                                   record.entityFrame.View(), record.nodes.View());
     if (auto begun = undo.Begin(); !begun) {
         return begun;
     }

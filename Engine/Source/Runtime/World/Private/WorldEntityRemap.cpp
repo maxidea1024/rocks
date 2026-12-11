@@ -689,6 +689,10 @@ Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const Ob
 
     for (usize index = 0; index < issued.Size(); ++index) {
         if (index != 0 && issued[index - 1].from == issued[index].from) {
+            Log::Error(LogEntityRemap,
+                       "Entity remap table maps entity {High}:{Low} twice; two remapped actors or "
+                       "derived entries share that id",
+                       issued[index].from.high, issued[index].from.low);
             issued.Clear();
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -701,6 +705,10 @@ Result<void> RemapImpl(const RemapSite& site, TypeRegistry& types, Span<const Ob
     algo::Sort(targets.View(), &RemapGuidLess);
     for (usize index = 1; index < targets.Size(); ++index) {
         if (targets[index - 1] == targets[index]) {
+            Log::Error(LogEntityRemap,
+                       "Entity remap table gives new entity {High}:{Low} to two entities; the "
+                       "remapped actors would share that id",
+                       targets[index].high, targets[index].low);
             issued.Clear();
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }

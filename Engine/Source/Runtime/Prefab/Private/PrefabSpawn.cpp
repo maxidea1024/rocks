@@ -10,6 +10,7 @@
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabPlacement.h>
 #include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabSpawn.h>
 #include <World/Actor.generated.h>
@@ -71,6 +72,8 @@ void ClearFailure(AssetDiagnostic* failure) noexcept {
 // 지운 값마다 본문 진단을 남긴다.
 struct InstanceRemap {
     Guid instance;
+    // 파생 틀이다(비면 [instance] — Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2).
+    Span<const Guid> frame;
     prefab_override_apply::OverrideApply* apply = nullptr;
     const PrefabArchetype* archetype = nullptr;
     Span<const ObjectHandle> nodes;
@@ -94,8 +97,8 @@ bool PrefabPathsHoldTransforms(const PrefabArchetype& archetype) noexcept {
 
 // RemapEntities의 새 값 콜백이다.
 Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
-    return Result<Guid>::Success(
-        DerivePrefabEntityId(static_cast<const InstanceRemap*>(user)->instance, old));
+    const auto& remap = *static_cast<const InstanceRemap*>(user);
+    return Result<Guid>::Success(PrefabInstanceEntity(remap.instance, remap.frame, old));
 }
 
 // 편집 놓기의 RemapEntities 새 값 콜백이다(값이 이미 원형 Entity라 그대로 둔다 — 지우기 대응만
@@ -350,6 +353,31 @@ Guid DerivePrefabAddressEntity(Span<const Guid> path, const Guid& node) noexcept
     return entity;
 }
 
+Guid PrefabInstanceEntity(const Guid& instanceGuid, Span<const Guid> frame,
+                          const Guid& entity) noexcept {
+    return frame.IsEmpty() ? DerivePrefabEntityId(instanceGuid, entity)
+                           : DerivePrefabAddressEntity(frame, entity);
+}
+
+bool IsCanonicalPrefabEntityFrame(const Guid& instanceGuid, Span<const Guid> frame) noexcept {
+    if (frame.IsEmpty()) {
+        return true;
+    }
+
+    if (frame.Size() > MaxPrefabEntityPathDepth ||
+        (frame.Size() == 1 && frame[0] == instanceGuid)) {
+        return false;
+    }
+
+    for (const Guid& element : frame) {
+        if (element == Guid{}) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 Result<ComponentAnchorFrame> MakePrefabPathAnchorFrame(const PrefabArchetype& archetype,
                                                        uint32 path) noexcept {
     const Span<const PrefabArchetypePath> paths = archetype.Paths();
@@ -405,6 +433,19 @@ struct PrefabSpawnAccess {
     // 인자 하나를 본다(묶음 전체를 먼저 본다 — 아무것도 바꾸지 않는다).
     static Result<void> CheckParams(const SpawnPrefabParams& params) noexcept {
         if (!params.transform.IsValid()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 파생 틀은 지정한 instanceGuid의 정규 틀이어야 한다(16.33.2절 O2 — 발급할 Guid로는 틀을
+        // 만들 수 없다).
+        if (!params.entityFrame.IsEmpty() &&
+            (params.instanceGuid == Guid{} ||
+             !IsCanonicalPrefabEntityFrame(params.instanceGuid, params.entityFrame))) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab instance {Instance} spawn got an entity frame that is not canonical "
+                       "(zero instance id, zero element, longer than {Max}, or only the instance "
+                       "id)",
+                       params.instanceGuid, MaxPrefabEntityPathDepth);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -601,7 +642,9 @@ struct PrefabSpawnAccess {
             for (usize k = 0; k < rootsOf(instance).Size(); ++k) {
                 const Guid node = rootGuidOf(instance, k);
                 (void)entityIds.TryPushBack(
-                    placed ? node : DerivePrefabEntityId(results[instance].instanceGuid, node));
+                    placed ? node
+                           : PrefabInstanceEntity(results[instance].instanceGuid,
+                                                  params[instance].entityFrame, node));
             }
 
             auto owner = world.GetLevelInstanceGuid(
@@ -626,7 +669,7 @@ struct PrefabSpawnAccess {
                 } else {
                     Log::Error(LogPrefabSpawn,
                                "Prefab {Prefab} instance was already spawned in this world with "
-                               "the same instance guid",
+                               "the same instance guid or an overlapping entity frame",
                                asset.value);
                 }
 
@@ -882,6 +925,7 @@ struct PrefabSpawnAccess {
             {
                 InstanceRemap remap;
                 remap.instance = results[instance].instanceGuid;
+                remap.frame = params[instance].entityFrame;
                 remap.nodes =
                     apply != nullptr ? apply->EffectiveNodes() : stages[instance]->Nodes();
                 remap.apply = apply;
@@ -1110,8 +1154,9 @@ struct PrefabSpawnAccess {
             }
         }
 
-        if (!record.nodes.TryAppend(nodes) || !record.actors.TryAppend(actors) ||
-            !record.unapplied.TryAppend(unapplied) || !record.added.TryReserve(added.Size())) {
+        if (!record.entityFrame.TryAppend(param.entityFrame) || !record.nodes.TryAppend(nodes) ||
+            !record.actors.TryAppend(actors) || !record.unapplied.TryAppend(unapplied) ||
+            !record.added.TryReserve(added.Size())) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 

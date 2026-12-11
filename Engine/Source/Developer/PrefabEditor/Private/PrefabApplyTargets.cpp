@@ -1066,17 +1066,23 @@ Result<void> ApplyRetargeter::RemapEntities() noexcept {
         return Result<void>::Success();
     }
 
-    // 원형 노드 값 AddressEntity(p + rel, X) → AddressEntity(rel, X)다(추가 노드 값 X는 그대로).
+    // 원형 노드 값은 인스턴스 원형의 Entity → 대상 원형의 Entity다(틀이 없으면 AddressEntity(p +
+    // rel, X) → AddressEntity(rel, X) — 추가 노드 값 X는 그대로).
     Array<EntityRemap> table(allocator_);
     for (usize index = 0; index < set_.archetypeNodes; ++index) {
         if (map_[index] == 0) {
             continue;
         }
 
+        // 값은 인스턴스 지역 Entity다: 두 원형이 주소를 Entity로 계산한다(찾은 노드는 그
+        // NodeEntity, 옮긴 고아는 가장 긴 접두 경로 행의 Entity 경로 — Docs/Design/Prefab/
+        // 24-Pf7e3OneLevel.ko.md 16.33.3절).
         const PrefabNodeAddress& source = set_.addresses[index];
         const PrefabNodeAddress& target = out_.set.addresses[map_[index] - 1];
-        const EntityRemap remap{DerivePrefabAddressEntity(source.instancePath.View(), source.node),
-                                DerivePrefabAddressEntity(target.instancePath.View(), target.node)};
+        const Guid from = input_.instance->AddressEntity(source.instancePath.View(), source.node);
+        const Guid to = input_.target->AddressEntity(target.instancePath.View(), target.node);
+
+        const EntityRemap remap{from, to};
         if (auto pushed = table.TryPushBack(remap); !pushed) {
             return pushed;
         }

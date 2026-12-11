@@ -47,11 +47,12 @@ Guid RevertFieldId(Span<const FieldSchema> fields, StringView name) noexcept {
 
 PrefabRevertPlanner::PrefabRevertPlanner(Allocator& allocator, World& world,
                                          const PrefabArchetype& archetype, const Guid& instanceGuid,
+                                         Span<const Guid> entityFrame,
                                          Span<const ObjectHandle> nodes) noexcept
     : allocator_(allocator), world_(world), registry_(world.Objects()), access_(world.Access()),
-      archetype_(archetype), instanceGuid_(instanceGuid), nodes_(nodes), table_(allocator),
-      expected_(allocator), alive_(allocator), plans_(allocator), planNodes_(allocator),
-      nodeIndex_(allocator), topRootNode_(NoTopRootNode) {
+      archetype_(archetype), instanceGuid_(instanceGuid), entityFrame_(entityFrame), nodes_(nodes),
+      table_(allocator), expected_(allocator), alive_(allocator), plans_(allocator),
+      planNodes_(allocator), nodeIndex_(allocator), topRootNode_(NoTopRootNode) {
     entityGuidField_ = RevertFieldId(GeneratedType<Actor>::Schema().fields, "entityGuid");
     rootComponentField_ = RevertFieldId(GeneratedType<Actor>::Schema().fields, "rootComponent");
     relativeTransformField_ =
@@ -75,7 +76,46 @@ Result<void> PrefabRevertPlanner::Begin() noexcept {
 
     // 노드 타입·생존은 수집과 같은 판정이다(지운 노드의 자손·같은 프레임 파괴 요청도 지운 노드,
     // 타입이 다르거나 옮긴 노드는 InvalidArgument).
-    return JudgePrefabNodes(world_, access_, table_.View(), nodes_, expected_, alive_);
+    if (auto judged = JudgePrefabNodes(world_, access_, table_.View(), nodes_, expected_, alive_);
+        !judged) {
+        return judged;
+    }
+
+    // 살아 있는 첫 원형 Actor 노드의 entityGuid가 틀로 계산한 값과 같아야 한다(호출자가 틀을
+    // 빠뜨리면 되돌린 SoftEntityId가 조용히 어긋난다 — Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md
+    // 16.33.2절 O2).
+    for (usize node = 0; node < nodes_.Size(); ++node) {
+        if (alive_[node] == 0 || !expected_[node].IsNativeA(NativeTypeKey<Actor>())) {
+            continue;
+        }
+
+        auto borrowed = registry_.Resolve<Actor>(access_, nodes_[node]);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        const Guid expected = PrefabInstanceEntity(
+            instanceGuid_, entityFrame_, archetype_.NodeEntity(static_cast<uint32>(node)));
+        const Guid actual = value.Value()->GetEntityGuid();
+        if (actual != expected) {
+            Log::Error(LogPrefabRevertPlan,
+                       "Prefab revert instance {InstanceHigh}:{InstanceLow} actor node {Node} has "
+                       "entity {Actual}, not {Expected} derived from the given entity frame "
+                       "(length {Length}); pass the tracked record's entityFrame",
+                       instanceGuid_.high, instanceGuid_.low, node, actual, expected,
+                       entityFrame_.Size());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        break;
+    }
+
+    return Result<void>::Success();
 }
 
 Result<NodeBaseline> PrefabRevertPlanner::Baseline(usize node) noexcept {
@@ -226,9 +266,10 @@ Result<void> PrefabRevertPlanner::RemapEntities(RevertPlan& plan) noexcept {
             continue;
         }
 
-        operation.value.guid = alive_[*index] != 0
-                                   ? DerivePrefabEntityId(instanceGuid_, operation.value.guid)
-                                   : Guid{};
+        operation.value.guid =
+            alive_[*index] != 0
+                ? PrefabInstanceEntity(instanceGuid_, entityFrame_, operation.value.guid)
+                : Guid{};
     }
 
     return Result<void>::Success();

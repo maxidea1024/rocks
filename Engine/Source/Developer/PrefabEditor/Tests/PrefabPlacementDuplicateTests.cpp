@@ -243,4 +243,55 @@ TEST(PrefabPlacement_DuplicateReissuesInstanceAndDerivedIds) {
     CHECK(EntityOf(*side.world, originalA.save) != EntityOf(*side.world, pairA.save));
 }
 
+// 파생 틀 있는 인스턴스의 수집 왕복(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2): 펼친
+// SaveActor가 자기 Entity(틀로 계산한 값)를 SoftEntityId로 가리키면 저장 수집이 인스턴스 지역
+// 값으로 되돌리고, 다시 열면 같은 World 값(틀로 다시 계산)으로 펼친다.
+TEST(PrefabPlacement_FramedSelfReferenceRoundTrip) {
+    PlacementScene scene("prefab-placement-framed-self");
+    REQUIRE(scene.ready);
+    {
+        auto level = scene.author->GetActorLevel(scene.authored);
+        REQUIRE(level);
+        SpawnParams params;
+        params.level = level.Value();
+        auto save = scene.author->SpawnActor<SaveActor>(params);
+        REQUIRE(save);
+        const ObjectHandle roots[] = {scene.authored, save.Value()};
+        REQUIRE(SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.author,
+                           MakePrefabBodySaveInput(roots), FixedId(PrefabId)));
+    }
+
+    constexpr Guid FrameHead{0x4652534546480000ull, 1};
+    constexpr Guid FrameTail{0x4652534546540000ull, 2};
+    const Guid frame[] = {FrameHead, FrameTail};
+    Guid selfEntity;
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(31));
+        REQUIRE(side.Open());
+        PrefabPlacement placement(scene.env.allocator);
+        REQUIRE(side.Placement(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0), placement));
+        REQUIRE(placement.entityFrame.TryAppend(Span<const Guid>(frame, 2)));
+        auto placed = SpawnPrefabPlacement(*side.placements, side.level, placement);
+        REQUIRE(placed);
+        const ExpandedPair pair = PairOf(side, placed.Value());
+        REQUIRE(!pair.save.IsNull());
+        selfEntity = EntityOf(*side.world, pair.save);
+        CHECK(selfEntity != DerivePrefabEntityId(FirstInstance, Guid{}));
+        REQUIRE(SetTarget(*side.world, pair.save, selfEntity));
+        REQUIRE(side.Save());
+    }
+
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(32));
+        REQUIRE(side.Open());
+        const PrefabInstanceId placed = side.prefabs->FindInstanceByGuid(FirstInstance);
+        const ExpandedPair pair = PairOf(side, placed);
+        REQUIRE(!pair.save.IsNull());
+        CHECK(EntityOf(*side.world, pair.save) == selfEntity);
+        CHECK(TargetOf(*side.world, pair.save) == selfEntity);
+    }
+}
+
 } // namespace rocks::prefab_placement_duplicate_tests_file

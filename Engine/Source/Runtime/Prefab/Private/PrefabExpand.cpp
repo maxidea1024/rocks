@@ -78,7 +78,8 @@ uint32 ExpandNestedInstanceCount(const PrefabOverrideSet& set) noexcept {
 // 펼칠 층 하나다(본문 층, 묶음의 주 층 또는 추가 중첩 층 — 15.16·15.22절).
 struct ExpandLayer {
     explicit ExpandLayer(Allocator& allocator) noexcept
-        : prefix(allocator), prefixTransforms(allocator), paths(allocator) {
+        : prefix(allocator), entityPrefix(allocator), prefixTransforms(allocator),
+          paths(allocator) {
     }
 
     const PrefabArchetype* archetype = nullptr;
@@ -87,6 +88,9 @@ struct ExpandLayer {
     Guid attach;
     // 층 접두 경로(바깥부터)와 원소마다 그 중첩 노드 transform이다.
     Array<Guid> prefix;
+    // 층 Entity 접두다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O3 — 중첩 배치 틀을
+    // 이은 값). 비면 prefix와 같다(ExpandEntityPrefix).
+    Array<Guid> entityPrefix;
     Array<Transform> prefixTransforms;
     // 층 원형 경로 번호 → 펼친 경로 번호다.
     Array<uint32> paths;
@@ -115,6 +119,16 @@ struct ExpandBundle {
     Array<uint32> issueNodes;
 };
 
+// 층의 Entity 접두다(틀이 없으면 주소 접두 그대로).
+Span<const Guid> ExpandEntityPrefix(const ExpandLayer& layer) noexcept {
+    return layer.entityPrefix.IsEmpty() ? layer.prefix.View() : layer.entityPrefix.View();
+}
+
+// 경로 행의 Entity 경로다(비면 주소 경로 그대로 — 16.33.2절 O3).
+Span<const Guid> ExpandRowEntityPath(const PrefabArchetypePath& row) noexcept {
+    return row.entityPath.IsEmpty() ? row.path.View() : row.entityPath.View();
+}
+
 // plan의 실효 노드 node(원형 노드 — archetypeCount 미만)가 속한 묶음 안 층 번호다.
 uint32 ExpandLocalLayer(const prefab_override_apply::OverridePlan& plan, usize node) noexcept {
     uint32 local = 0;
@@ -131,9 +145,11 @@ struct ExpandBundleRemap {
     const ExpandLayer* layers = nullptr;
 };
 
+// 묶음 지역 값을 묶음 주 층의 Entity 접두(중첩 배치 틀 — 없으면 [N])로 감싼다.
 Result<Guid> ExpandIssueUnderAttach(void* user, Guid old) noexcept {
     const auto& remap = *static_cast<const ExpandBundleRemap*>(user);
-    return Result<Guid>::Success(DerivePrefabEntityId(remap.bundle->attach, old));
+    const ExpandLayer& main = remap.layers[remap.bundle->firstLayer];
+    return Result<Guid>::Success(DerivePrefabAddressEntity(ExpandEntityPrefix(main), old));
 }
 
 // 만들지 않은 실효 노드(삭제·만들지 않은 추가 노드)의 층 Entity → 빈 Guid다(그 SoftEntityId 값을
@@ -231,8 +247,8 @@ public:
         : allocator_(allocator), types_(types), configuration_(configuration), names_(names),
           input_(input), lookup_(lookup), lookupUser_(lookupUser), failure_(failure),
           layers_(allocator), bundles_(allocator), paths_(allocator), nodes_(allocator),
-          info_(allocator), nodePaths_(allocator), entities_(allocator), roots_(allocator),
-          finalCleared_(allocator),
+          info_(allocator), nodePaths_(allocator), entities_(allocator), keys_(allocator),
+          roots_(allocator), finalCleared_(allocator),
           rows_(allocator, configuration != ClassDefaultsConfiguration::Editor, input.asset,
                 failure, &PrefabExpander::OnRowIssue, this),
           rowIssues_(allocator), issues_(allocator), aliases_(allocator) {
@@ -258,8 +274,9 @@ private:
 
     Result<void> Contract(const char* what) const noexcept;
     Result<void> BuildLayers() noexcept;
+    // entityFrame은 중첩 배치 틀이다(PrefabPlacement::entityFrame — 기준 묶음은 빈다).
     Result<void> AddBundle(const PrefabOverrideSet& set, AssetId prefab, Guid attach,
-                           const Transform* transform) noexcept;
+                           const Transform* transform, Span<const Guid> entityFrame) noexcept;
     Result<void> BuildPaths() noexcept;
     // 층 원형 별칭을 층 접두로 올린 펼친 별칭 표다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md
     // 16.32.6절).
@@ -280,6 +297,8 @@ private:
     Result<void> RemapAddedLayers(ConstructionContext& transaction) noexcept;
     Result<void> RemapBundles(ConstructionContext& transaction) noexcept;
     Result<void> CollectOutput() noexcept;
+    // 펼친 노드 Entity가 겹치지 않는지 본다(틀이 있을 때만 — 16.33.2절 O3).
+    Result<void> CheckOutputEntities() const noexcept;
     Result<void> CollectBundleOutput(const ExpandBundle& bundle) noexcept;
     Result<void> PushOutput(ObjectHandle handle, const PrefabNodeInfo& info, uint32 path) noexcept;
     Result<void> RunFinalCheck(ConstructionContext& transaction) noexcept;
@@ -314,6 +333,9 @@ private:
     Array<PrefabNodeInfo> info_;
     Array<uint32> nodePaths_;
     Array<Guid> entities_;
+    // 펼친 노드의 주소 열쇠다(AddressEntity(주소 경로, NodeGuid) — 교차 행 대상 표, 틀이 없으면
+    // entities_와 같다).
+    Array<Guid> keys_;
     Array<ObjectHandle> roots_;
     // 끝 검사가 값을 지운 펼친 노드 표지다(nodes_ 길이).
     Array<uint8> finalCleared_;
@@ -458,7 +480,8 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
 }
 
 Result<void> PrefabExpander::AddBundle(const PrefabOverrideSet& set, AssetId prefab, Guid attach,
-                                       const Transform* transform) noexcept {
+                                       const Transform* transform,
+                                       Span<const Guid> entityFrame) noexcept {
     const PrefabArchetype* archetype = lookup_(lookupUser_, prefab);
     if (archetype == nullptr) {
         return Contract("a base or nested prefab has no resolved archetype");
@@ -468,7 +491,8 @@ Result<void> PrefabExpander::AddBundle(const PrefabOverrideSet& set, AssetId pre
     layer.archetype = archetype;
     layer.bundle = static_cast<uint32>(bundles_.Size());
     if (transform != nullptr &&
-        (!layer.prefix.TryPushBack(attach) || !layer.prefixTransforms.TryPushBack(*transform))) {
+        (!layer.prefix.TryPushBack(attach) || !layer.prefixTransforms.TryPushBack(*transform) ||
+         !layer.entityPrefix.TryAppend(entityFrame))) {
         return Fail(ErrorCode::OutOfMemory);
     }
 
@@ -501,6 +525,13 @@ Result<void> PrefabExpander::AddBundle(const PrefabOverrideSet& set, AssetId pre
         inner.bundle = bundleIndex;
         inner.attach = set.addresses[set.archetypeNodes + index].node;
         const ExpandLayer& main = layers_[bundle.firstLayer];
+        // 추가 중첩 층은 틀이 없다(주 층 Entity 접두 + [G] — 주 층에 틀이 있을 때만 따로 둔다).
+        if (!main.entityPrefix.IsEmpty() &&
+            (!inner.entityPrefix.TryAppend(main.entityPrefix.View()) ||
+             !inner.entityPrefix.TryPushBack(inner.attach))) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+
         if (!inner.prefix.TryAppend(main.prefix.View()) ||
             !inner.prefix.TryPushBack(inner.attach) ||
             !inner.prefixTransforms.TryAppend(main.prefixTransforms.View()) ||
@@ -552,7 +583,7 @@ Result<void> PrefabExpander::BuildLayers() noexcept {
 
     // 기준이 있으면 묶음 하나다(주 층 = 기준 펼침, 접두 없음 — 다시 매기지 않는다).
     if (!input_.base.IsNull()) {
-        return AddBundle(input_.overrides, input_.base, Guid{}, nullptr);
+        return AddBundle(input_.overrides, input_.base, Guid{}, nullptr, {});
     }
 
     // 본문 층(본문만 담은 입력의 평범한 해석 — 캐시하지 않는다).
@@ -584,7 +615,7 @@ Result<void> PrefabExpander::BuildLayers() noexcept {
 
     for (const PrefabPlacement& nested : input_.nested) {
         if (auto added = AddBundle(nested.overrides, nested.prefab.asset, nested.instanceGuid,
-                                   &nested.transform);
+                                   &nested.transform, nested.entityFrame.View());
             !added) {
             return added;
         }
@@ -623,8 +654,31 @@ Result<void> PrefabExpander::BuildPaths() noexcept {
             if (!full.path.TryAppend(layer.prefix.View()) ||
                 !full.path.TryAppend(row.path.View()) ||
                 !full.transforms.TryAppend(layer.prefixTransforms.View()) ||
-                !full.transforms.TryAppend(row.transforms.View()) ||
-                !paths_.TryPushBack(Move(full))) {
+                !full.transforms.TryAppend(row.transforms.View())) {
+                return Fail(ErrorCode::OutOfMemory);
+            }
+
+            // Entity 경로는 틀이 어딘가 있을 때만 따로 둔다(16.33.2절 O3 — 층 Entity 접두 ++ 층
+            // 원형 행의 Entity 경로). 한 층 풀기가 주소를 얕게 해도 Entity 경로는 그대로라 별도
+            // 한도로 본다.
+            if (!layer.entityPrefix.IsEmpty() || !row.entityPath.IsEmpty()) {
+                const Span<const Guid> head = ExpandEntityPrefix(layer);
+                const Span<const Guid> tail = ExpandRowEntityPath(row);
+                if (head.Size() + tail.Size() > MaxPrefabEntityPathDepth) {
+                    Log::Error(LogPrefabExpand,
+                               "Prefab {Prefab} expands to an entity path of {Length} instance "
+                               "ids, more than the entity path limit {Limit}",
+                               Asset().value, head.Size() + tail.Size(), MaxPrefabEntityPathDepth);
+                    return Fail(ErrorCode::CapacityExceeded,
+                                AssetDiagnosticCode::PrefabDepthExceeded);
+                }
+
+                if (!full.entityPath.TryAppend(head) || !full.entityPath.TryAppend(tail)) {
+                    return Fail(ErrorCode::OutOfMemory);
+                }
+            }
+
+            if (!paths_.TryPushBack(Move(full))) {
                 return Fail(ErrorCode::OutOfMemory);
             }
 
@@ -884,7 +938,7 @@ Result<void> PrefabExpander::CheckFrameCollision(ConstructionContext& transactio
         const PrefabArchetype& archetype = *layer.archetype;
         for (uint32 node = 0; node < archetype.NodeCount(); ++node) {
             const Guid entity =
-                DerivePrefabAddressEntity(layer.prefix.View(), archetype.NodeEntity(node));
+                DerivePrefabAddressEntity(ExpandEntityPrefix(layer), archetype.NodeEntity(node));
             uint32* existing = outer.Find(entity);
             if (existing != nullptr) {
                 *existing = *existing == index ? *existing : ExpandNoBundle;
@@ -1067,8 +1121,10 @@ Result<void> PrefabExpander::RemapBundles(ConstructionContext& transaction) noex
 
 Result<void> PrefabExpander::PushOutput(ObjectHandle handle, const PrefabNodeInfo& info,
                                         uint32 path) noexcept {
+    const PrefabArchetypePath& row = paths_[path];
     if (!nodes_.TryPushBack(handle) || !info_.TryPushBack(info) || !nodePaths_.TryPushBack(path) ||
-        !entities_.TryPushBack(DerivePrefabAddressEntity(paths_[path].path.View(), info.node))) {
+        !entities_.TryPushBack(DerivePrefabAddressEntity(ExpandRowEntityPath(row), info.node)) ||
+        !keys_.TryPushBack(DerivePrefabAddressEntity(row.path.View(), info.node))) {
         return Fail(ErrorCode::OutOfMemory);
     }
 
@@ -1105,6 +1161,41 @@ Result<void> PrefabExpander::CollectOutput() noexcept {
             if (!roots_.TryPushBack(layer.staged[root])) {
                 return Fail(ErrorCode::OutOfMemory);
             }
+        }
+    }
+
+    return CheckOutputEntities();
+}
+
+Result<void> PrefabExpander::CheckOutputEntities() const noexcept {
+    // 틀이 없으면 Entity가 주소 열쇠와 같아 원형 해석의 주소 겹침 검사가 맡는다.
+    bool framed = false;
+    for (const PrefabArchetypePath& row : paths_) {
+        framed = framed || !row.entityPath.IsEmpty();
+    }
+
+    if (!framed) {
+        return Result<void>::Success();
+    }
+
+    HashSet<Guid> seen(allocator_);
+    if (!seen.Reserve(entities_.Size())) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < entities_.Size(); ++index) {
+        auto added = seen.Add(entities_[index]);
+        if (!added) {
+            return Fail(added.Error());
+        }
+
+        // 두 중첩 배치의 틀이 겹치면 다른 주소의 노드가 같은 Entity를 받는다(16.33.2절 O3).
+        if (added.Value() == InsertOutcome::AlreadyPresent) {
+            Log::Error(LogPrefabExpand,
+                       "Prefab {Prefab} expands two nodes to the same entity (node {NodeHigh}:"
+                       "{NodeLow}); the entity frames of its nested placements overlap",
+                       Asset().value, info_[index].node.high, info_[index].node.low);
+            return Fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::PrefabDuplicateNodeGuid);
         }
     }
 
@@ -1291,18 +1382,20 @@ Result<void> PrefabExpander::WriteCrossReferences(ObjectRegistry& registry,
         return Result<void>::Success();
     }
 
-    // 펼친 노드 표다(주소 Entity → 펼친 노드 번호 — 추가 노드·추가 중첩 층 노드도 담는다).
+    // 펼친 노드 표다(주소 열쇠 → 펼친 노드 번호 — 추가 노드·추가 중첩 층 노드도 담는다. 행 대상은
+    // 주소라 Entity가 아니라 주소 열쇠로 찾는다, Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md
+    // 16.33.2절 O3).
     HashMap<Guid, uint32> addressed(allocator_);
-    if (!addressed.Reserve(entities_.Size())) {
+    if (!addressed.Reserve(keys_.Size())) {
         return Fail(ErrorCode::OutOfMemory);
     }
 
-    for (usize node = 0; node < entities_.Size(); ++node) {
-        if (addressed.Find(entities_[node]) != nullptr) {
+    for (usize node = 0; node < keys_.Size(); ++node) {
+        if (addressed.Find(keys_[node]) != nullptr) {
             return Contract("two expanded nodes share an address entity");
         }
 
-        if (!addressed.Insert(entities_[node], static_cast<uint32>(node))) {
+        if (!addressed.Insert(keys_[node], static_cast<uint32>(node))) {
             return Fail(ErrorCode::OutOfMemory);
         }
     }

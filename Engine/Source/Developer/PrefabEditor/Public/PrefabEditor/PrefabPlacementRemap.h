@@ -5,8 +5,10 @@
 
 // 레벨 복제의 프리팹 배치 다시 매기기 hook이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절).
 // 레벨 복제 hook(LevelAssetsEditor DuplicateLevel)이 Level 본문의 PrefabPlacement 원소마다 부른다:
-// 배치 instanceGuid를 새 값으로 바꾸고, 펼친 노드 파생 ID(DerivePrefabEntityId(instanceGuid,
-// NodeGuid))의 옛 → 새 대응을 더하고, override payload(wire byte — 리플렉션 훑기가 보지 못한다)
+// 배치 instanceGuid를 새 값으로 바꾸고 파생 틀을 비우며, 펼친 노드 파생 ID의 옛
+// (PrefabInstanceEntity(instanceGuid, entityFrame, e)) → 새(DerivePrefabEntityId(새 값, e)) 대응을
+// 더하고(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O4), override payload(wire byte —
+// 리플렉션 훑기가 보지 못한다)
 // 안의 SoftEntityId 값을 대응표로 고친다. 편집기 기능이라 Developer 모듈이다.
 //
 // 사용 예(제품 hook 묶음 — RegisterPrefabAssetHooks 다음):
