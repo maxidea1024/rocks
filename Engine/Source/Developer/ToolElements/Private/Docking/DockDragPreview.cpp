@@ -4,31 +4,21 @@ namespace rocks::ui {
 
 namespace {
 
-// 원래 위젯의 배치와 부모를 그대로 두고 그리기 명령만 미리보기 좌표로 옮긴다.
+// 원래 위젯의 배치와 부모를 그대로 두고 그리기 명령만 미리보기 좌표로 옮긴다. 옮김은 기록
+// 공간(출력 목록의 공간 x 평행 이동)으로 한다: 상자·clip·stencil zone이 함께 옮겨지고 글리프는
+// 미리보기 화소에 맞춰진다(Docs/Design/UiToolkit 45.7절 SH-F2·SH-F4). 출력이 보관 표면 공간이어도
+// 같은 공간 기록이 된다(TryAppendRecorded는 공간을 곱하지 않는다).
 Result<void> PaintPreviewPart(const Element& element, Vec2 offset, PaintList& scratch,
                               PaintList& output) noexcept {
     scratch.Clear();
+    scratch.SetRecordSpace(output.RecordSpace().Compose({1, 0, 0, 1, offset.x, offset.y}));
     auto painted = element.Paint(scratch, 1);
     if (!painted) {
         return painted;
     }
 
-    for (auto box : scratch.Boxes()) {
-        box.geometry.render.tx += offset.x;
-        box.geometry.render.ty += offset.y;
-        if (box.hasClip) {
-            box.clip.min += offset;
-            box.clip.max += offset;
-        }
-
-        // 선·삼각형 기록은 scratch 점 풀을 가리키므로 점과 함께 옮긴다.
-        auto added = output.TryAppendRecorded({&box, 1}, scratch.Pools());
-        if (!added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
+    // 선·삼각형·유리·zone 기록은 scratch 풀을 가리키므로 풀과 함께 옮긴다.
+    return output.TryAppendRecorded(scratch.Boxes(), scratch.Pools());
 }
 
 } // namespace

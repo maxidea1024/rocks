@@ -529,7 +529,9 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
             handler.firstPath = static_cast<uint32>(out_.handlerPaths.Size());
             bool resolved = true;
             for (usize at = 0; at + 1 < names.Size() && resolved; ++at) {
-                if (tree.Node(names[at]).kind == SyntaxKind::This) {
+                // `this`와 prelude 값 원천(`CVars` — 21-EI5d 25.6절 d3-D2)은 마디가 없다.
+                if (tree.Node(names[at]).kind == SyntaxKind::This ||
+                    checker_.IsPreludeEventSource(module_, names[at])) {
                     continue;
                 }
 
@@ -555,8 +557,10 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
 
             const uint32 event =
                 names.IsEmpty() ? NoSymbol : c_.NodeSymbol(module_, names[names.Size() - 1]);
-            const bool changed = !names.IsEmpty() &&
-                                 checker_.TokenText(module_, names[names.Size() - 1]) == "Changed";
+            const bool changed =
+                !names.IsEmpty() &&
+                checker_.TokenText(module_, names[names.Size() - 1]) == "Changed" &&
+                !checker_.IsPreludeEventSource(module_, names[0]);
             if (!resolved) {
                 static_cast<void>(out_.handlerPaths.TryResize(handler.firstPath));
                 handler.pathCount = 0;

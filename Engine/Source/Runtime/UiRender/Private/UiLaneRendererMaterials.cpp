@@ -227,7 +227,8 @@ void UiLaneRenderer::PrepareMaterialFrame(render::RenderLaneContext& context) no
 Result<Span<const detail::UiMaterialBinding*>>
 UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& device,
                                  const UiFrameBatch& batch, UiMaterialTargetKind targetKind,
-                                 graphics::PixelFormat format) noexcept {
+                                 graphics::PixelFormat format,
+                                 graphics::PixelFormat depthFormat) noexcept {
     using ResultType = Result<Span<const detail::UiMaterialBinding*>>;
     bool any = false;
     for (const DrawCommand& command : batch.commands) {
@@ -238,10 +239,11 @@ UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& d
         return ResultType::Success({});
     }
 
-    // 같은 batch의 같은 (id, 모양)은 한 번 푼다.
+    // 같은 batch의 같은 (id, 모양, stencil 모드)는 한 번 푼다.
     struct Resolved {
         UiMaterialId id;
         bool roundedBox;
+        UiStencilMode stencil;
         const detail::UiMaterialBinding* binding;
     };
 
@@ -260,23 +262,34 @@ UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& d
             continue;
         }
 
+        // stencil pass의 zone 명령은 Equal, 나머지는 Ignore 변형이다(45.7절 SH-F4b).
+        const UiStencilMode stencil = depthFormat == graphics::PixelFormat::Unknown
+                                          ? UiStencilMode::None
+                                      : command.clipZoneCount != 0 ? UiStencilMode::Equal
+                                                                   : UiStencilMode::Ignore;
         const detail::UiMaterialBinding* binding = nullptr;
         for (usize seen = 0; seen < distinctCount; ++seen) {
             const Resolved& entry = distinct.Value()[seen];
-            if (entry.id == command.material && entry.roundedBox == command.roundedBox) {
+            if (entry.id == command.material && entry.roundedBox == command.roundedBox &&
+                entry.stencil == stencil) {
                 binding = entry.binding;
                 break;
             }
         }
 
         if (binding == nullptr) {
-            auto made = ResolveMaterial(graph, device, command, targetKind, format);
+            const UiPipelineStencil pipelineStencil{stencil, stencil == UiStencilMode::None
+                                                                 ? graphics::PixelFormat::Unknown
+                                                                 : depthFormat};
+            auto made =
+                ResolveMaterial(graph, device, command, targetKind, format, pipelineStencil);
             if (!made) {
                 return ResultType::Failure(made.Error());
             }
 
             binding = made.Value();
-            distinct.Value()[distinctCount++] = {command.material, command.roundedBox, binding};
+            distinct.Value()[distinctCount++] = {command.material, command.roundedBox, stencil,
+                                                 binding};
         }
 
         bindings.Value()[index] = binding;
@@ -308,7 +321,8 @@ UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& d
 Result<const detail::UiMaterialBinding*>
 UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& device,
                                 const DrawCommand& command, UiMaterialTargetKind targetKind,
-                                graphics::PixelFormat format) noexcept {
+                                graphics::PixelFormat format,
+                                const UiPipelineStencil& stencil) noexcept {
     using ResultType = Result<const detail::UiMaterialBinding*>;
     auto made = graph.Arena().TryNew<detail::UiMaterialBinding>();
     if (!made) {
@@ -330,7 +344,7 @@ UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& de
     detail::UiMaterialGpuState* state = PrepareMaterialState(device, id, row);
     detail::UiMaterialPipeline* pipeline =
         state != nullptr
-            ? PrepareMaterialPipeline(device, row, command.roundedBox, targetKind, format)
+            ? PrepareMaterialPipeline(device, row, command.roundedBox, targetKind, format, stencil)
             : nullptr;
     if (state == nullptr || pipeline == nullptr) {
         // 원인은 만들기 쪽이 그 revision·키마다 한 번 Error로 남겼다.
@@ -520,11 +534,17 @@ UiLaneRenderer::PrepareMaterialState(graphics::Device& device, UiMaterialId id,
 detail::UiMaterialPipeline*
 UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMaterialRow& row,
                                         bool roundedBox, UiMaterialTargetKind targetKind,
-                                        graphics::PixelFormat format) noexcept {
+                                        graphics::PixelFormat format,
+                                        const UiPipelineStencil& stencil) noexcept {
     detail::UiMaterialGpuCache& cache = *materialGpu_;
-    const detail::UiMaterialPipelineKey key{
-        row.bundleId, roundedBox ? UiMaterialShape::RoundedBox : UiMaterialShape::Default,
-        row.state.blendMode, targetKind, format};
+    const detail::UiMaterialPipelineKey key{row.bundleId,
+                                            roundedBox ? UiMaterialShape::RoundedBox
+                                                       : UiMaterialShape::Default,
+                                            row.state.blendMode,
+                                            targetKind,
+                                            format,
+                                            stencil.mode,
+                                            stencil.depthFormat};
     for (detail::UiMaterialPipeline& entry : cache.pipelines) {
         if (entry.key == key) {
             return entry.failed ? nullptr : &entry;
@@ -626,6 +646,7 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
     desc.drawConstantBytes = UiMaterialConstantBytes;
     desc.colorFormats[0] = key.format;
     desc.blend[0] = UiMaterialBlend(key.blend, key.target);
+    DrawBatchRenderer::ApplyStencil({key.stencil, key.depthFormat}, desc);
     desc.vertexShader = vs.Value();
     desc.pixelShader = ps.Value();
     auto created = device.CreatePipeline(desc);

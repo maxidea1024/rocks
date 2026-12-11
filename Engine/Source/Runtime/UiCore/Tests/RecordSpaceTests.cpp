@@ -165,8 +165,8 @@ TEST(UiCore_RecordSpaceAppliesOncePerEntry) {
     CHECK(spaced.RecordSpace() == ScaledSpace);
 }
 
-// 회전한 요소의 역을 공간으로 주면 그 요소의 clip은 공간에서 축 정렬이라 기록된다(창 좌표로는
-// Unsupported). 상쇄한 회전의 실수 오차는 0으로 맞춘다.
+// 회전한 요소의 역을 공간으로 주면 그 요소의 clip은 공간에서 축 정렬 사각형이다(창 좌표로는
+// stencil zone — 45.7절 SH-F4). 상쇄한 회전의 실수 오차는 0으로 맞춘다.
 TEST(UiCore_RecordSpaceCancelsRotatedClips) {
     SystemAllocator allocator;
     constexpr float Cosine = 0.8660254f;
@@ -174,9 +174,9 @@ TEST(UiCore_RecordSpaceCancelsRotatedClips) {
     constexpr float BoundsTolerance = 1e-4f;
     const Geometry rotated = Geometry::Root({30, 12}, {Cosine, Sine, -Sine, Cosine, 40, 8});
     PaintList window(allocator);
-    auto refused = window.PushClip(rotated);
-    REQUIRE(!refused);
-    CHECK(refused.Error() == ErrorCode::Unsupported);
+    REQUIRE(window.PushClip(rotated));
+    REQUIRE(window.TryAddBox({rotated, {1, 1, 1, 1}, 0}));
+    CHECK(window.Boxes()[0].clipZoneCount == 1);
 
     AffineTransform2D inverse;
     REQUIRE(rotated.render.TryInverse(inverse));
@@ -186,7 +186,7 @@ TEST(UiCore_RecordSpaceCancelsRotatedClips) {
     REQUIRE(surface.TryAddBox({rotated, {1, 1, 1, 1}, 0}));
     const PaintBox& box = surface.Boxes()[0];
     CHECK(box.geometry.render.m01 == 0 && box.geometry.render.m10 == 0);
-    CHECK(box.hasClip && !box.emptyClip);
+    CHECK(box.hasClip && !box.emptyClip && box.clipZoneCount == 0);
     CHECK(math::Abs(box.clip.min.x) < BoundsTolerance &&
           math::Abs(box.clip.min.y) < BoundsTolerance);
     CHECK(math::Abs(box.clip.max.x - 30) < BoundsTolerance);
@@ -214,8 +214,8 @@ TEST(UiCore_RecordSpaceSnapsGlyphsInSpacePixels) {
 }
 
 // 작은 성분 정리는 상쇄한 회전 오차만 지운다: 진짜로 조금 회전한 자식(0.01 rad)은 배율 1.25
-// 공간에서도 회전이 남아 clip이 Unsupported이고, 아주 납작한 배율의 작은 대각 성분은 0이 되지
-// 않는다. SpacedTransform은 기록과 같은 값이다.
+// 공간에서도 회전이 남아 clip이 stencil zone이고(45.7절 SH-F4), 아주 납작한 배율의 작은 대각
+// 성분은 0이 되지 않는다. SpacedTransform은 기록과 같은 값이다.
 TEST(UiCore_RecordSpaceKeepsRealRotationAndFlatScale) {
     SystemAllocator allocator;
     constexpr AffineTransform2D Scale125{1.25f, 0, 0, 1.25f, 0, 0};
@@ -224,10 +224,10 @@ TEST(UiCore_RecordSpaceKeepsRealRotationAndFlatScale) {
         {30, 12}, {math::Cos(angle), math::Sin(angle), -math::Sin(angle), math::Cos(angle), 7, 3});
     PaintList list(allocator);
     list.SetRecordSpace(Scale125);
-    auto refused = list.PushClip(tilted);
-    REQUIRE(!refused);
-    CHECK(refused.Error() == ErrorCode::Unsupported);
+    REQUIRE(list.PushClip(tilted));
     REQUIRE(list.TryAddBox({tilted, {1, 1, 1, 1}, 0}));
+    CHECK(list.Boxes()[0].clipZoneCount == 1);
+    list.PopClip();
     const AffineTransform2D& kept = list.Boxes()[0].geometry.render;
     CHECK(kept.m01 != 0 && kept.m10 != 0);
     CHECK(kept == list.SpacedTransform(tilted.render));
@@ -237,7 +237,8 @@ TEST(UiCore_RecordSpaceKeepsRealRotationAndFlatScale) {
     CHECK(list.Boxes()[1].geometry.render.m11 > 0);
 }
 
-// 공개 TryAddBox에 직접 준 clip(창 좌표)도 공간으로 옮긴다. 공간이 회전이면 Unsupported다.
+// 공개 TryAddBox에 직접 준 clip(창 좌표)도 공간으로 옮긴다. 공간이 회전이면 zone 하나다(45.7절
+// SH-F4).
 TEST(UiCore_RecordSpaceMovesDirectBoxClips) {
     SystemAllocator allocator;
     PaintBox box{Geometry::Root({8, 8}, {1, 0, 0, 1, 3, 4}), {1, 1, 1, 1}, 0};
@@ -250,9 +251,8 @@ TEST(UiCore_RecordSpaceMovesDirectBoxClips) {
     CHECK((clip.min == Vec2{7, 7}) && (clip.max == Vec2{27, 27}));
 
     list.SetRecordSpace({0.8660254f, 0.5f, -0.5f, 0.8660254f, 0, 0});
-    auto refused = list.TryAddBox(box);
-    REQUIRE(!refused);
-    CHECK(refused.Error() == ErrorCode::Unsupported);
+    REQUIRE(list.TryAddBox(box));
+    CHECK(list.Boxes()[1].hasClip && list.Boxes()[1].clipZoneCount == 1);
 }
 
 // TryAppendRecorded는 공간을 곱하지 않는다(같은 공간 기록이라는 계약).

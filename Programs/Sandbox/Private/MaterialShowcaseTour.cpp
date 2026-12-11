@@ -18,7 +18,13 @@ constexpr double FirstRowEnterSeconds = 6.0;
 constexpr double RowEnterSeconds = 4.0;
 // 마지막 줄 끝에서 전경으로 돌아오는 시간이다(갤러리를 가로지르는 가장 긴 구간 — smootherstep
 // 최고 속도가 showcase_tour::MaxSpeed 아래다).
-constexpr double ReturnSeconds = 12.0;
+constexpr double ReturnSeconds = 20.0;
+// 도입(20.14절): 터널 출구로 나아감, 전경으로 올라감, 전경 머묾의 시간이다. 머묾은 되풀이의 전경
+// 머묾과 이어져 전경이 모두 6초 보인다(노출이 가라앉는다).
+constexpr double IntroDollySeconds = 12.0;
+constexpr double IntroCraneSeconds = 5.0;
+constexpr double IntroHoldSeconds = 3.0;
+constexpr rocks::uint32 IntroSegmentCount = 3;
 
 // 구간 하나: 시작·끝 자세와 길이다.
 struct TourSegment {
@@ -52,6 +58,26 @@ MaterialShowcaseTourPose RowPose(rocks::uint32 row, bool first) noexcept {
             rocks::Rotator<double>(pitch, 0.0, 0.0), showcase_tour::RowFieldOfView};
 }
 
+// 터널 안 시작 자세(atExit = false)와 출구 자세(atExit = true)다(정면 +X, 수평).
+MaterialShowcaseTourPose TunnelPose(bool atExit) noexcept {
+    const double x = atExit ? showcase_layout::TunnelExitX
+                            : showcase_layout::TunnelExitX - showcase_tour::IntroStartDepth;
+    return {rocks::Vec3d(x, 0.0, showcase_tour::IntroHeight), rocks::Rotator<double>(),
+            showcase_tour::IntroFieldOfView};
+}
+
+TourSegment IntroSegmentAt(rocks::uint32 index) noexcept {
+    if (index == 0) {
+        return {TunnelPose(false), TunnelPose(true), IntroDollySeconds};
+    }
+
+    if (index == 1) {
+        return {TunnelPose(true), OverviewPose(), IntroCraneSeconds};
+    }
+
+    return {OverviewPose(), OverviewPose(), IntroHoldSeconds};
+}
+
 TourSegment SegmentAt(rocks::uint32 index) noexcept {
     if (index == 0) {
         return {OverviewPose(), OverviewPose(), OverviewHoldSeconds};
@@ -82,6 +108,19 @@ double Lerp(double from, double to, double alpha) noexcept {
     return from + (to - from) * alpha;
 }
 
+// 구간 안 local초의 자세다(smootherstep — 위치·회전·시야).
+MaterialShowcaseTourPose PoseOnSegment(const TourSegment& segment, double local) noexcept {
+    const double alpha = Smootherstep(rocks::math::Clamp(local / segment.seconds, 0.0, 1.0));
+    MaterialShowcaseTourPose pose;
+    pose.location = segment.from.location + (segment.to.location - segment.from.location) * alpha;
+    pose.rotation =
+        rocks::Rotator<double>(Lerp(segment.from.rotation.pitch, segment.to.rotation.pitch, alpha),
+                               Lerp(segment.from.rotation.yaw, segment.to.rotation.yaw, alpha),
+                               Lerp(segment.from.rotation.roll, segment.to.rotation.roll, alpha));
+    pose.fieldOfView = Lerp(segment.from.fieldOfView, segment.to.fieldOfView, alpha);
+    return pose;
+}
+
 } // namespace
 
 double MaterialShowcaseTourSeconds() noexcept {
@@ -102,16 +141,26 @@ MaterialShowcaseTourPose MaterialShowcaseTourPoseAt(double seconds) noexcept {
             continue;
         }
 
-        const double alpha = Smootherstep(rocks::math::Clamp(local / segment.seconds, 0.0, 1.0));
-        MaterialShowcaseTourPose pose;
-        pose.location =
-            segment.from.location + (segment.to.location - segment.from.location) * alpha;
-        pose.rotation = rocks::Rotator<double>(
-            Lerp(segment.from.rotation.pitch, segment.to.rotation.pitch, alpha),
-            Lerp(segment.from.rotation.yaw, segment.to.rotation.yaw, alpha),
-            Lerp(segment.from.rotation.roll, segment.to.rotation.roll, alpha));
-        pose.fieldOfView = Lerp(segment.from.fieldOfView, segment.to.fieldOfView, alpha);
-        return pose;
+        return PoseOnSegment(segment, local);
+    }
+
+    return OverviewPose();
+}
+
+double MaterialShowcaseTourIntroSeconds() noexcept {
+    return IntroDollySeconds + IntroCraneSeconds + IntroHoldSeconds;
+}
+
+MaterialShowcaseTourPose MaterialShowcaseTourIntroPoseAt(double seconds) noexcept {
+    double local = seconds >= 0.0 && seconds <= rocks::NumericLimits<double>::Max() ? seconds : 0.0;
+    for (rocks::uint32 index = 0; index < IntroSegmentCount; ++index) {
+        const TourSegment segment = IntroSegmentAt(index);
+        if (local > segment.seconds && index + 1 < IntroSegmentCount) {
+            local -= segment.seconds;
+            continue;
+        }
+
+        return PoseOnSegment(segment, local);
     }
 
     return OverviewPose();

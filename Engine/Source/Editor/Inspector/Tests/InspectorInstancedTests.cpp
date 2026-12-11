@@ -9,7 +9,8 @@
 // 있음·형·대상마다 다름), 담긴 struct 멤버 자식(필드·배열 원소·Map 값), handle SetInstancedType →
 // StructureChanged → Rebuild와 제목("Set Struct" — 같은 형 다시 고르기는 기본 값으로), 모두 빈
 // 비우기(기록 없음), Base 제한 거부, struct 후보(담을 수 있음·Base 파생·표시 이름 순), 다른 쪽
-// 편집의 형 바뀜, 형 콤보 칸(고름·고르기의 쓰기·다름은 고름 없음).
+// 편집의 형 바뀜, 형 콤보 칸(고름·고르기의 쓰기·다름은 고름 없음), FlattenStruct InstancedStruct
+// 멤버의 범주 자리 행과 바깥 형 바뀜(31장 ST5g2).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -36,6 +37,8 @@ constexpr StringView PayloadRow = "CommandShapeProbeComponent/Shapes/payload";
 constexpr StringView RestrictedRow = "CommandShapeProbeComponent/Shapes/restricted";
 constexpr StringView PayloadsRow = "CommandShapeProbeComponent/Shapes/payloads";
 constexpr StringView RowsRow = "CommandShapeProbeComponent/Shapes/rows";
+constexpr StringView FlatCategory = "CommandShapeProbeComponent/Flat";
+constexpr StringView FlatPowerRow = "CommandShapeProbeComponent/Flat/flat/power";
 // fixture struct 기본 값이다(CommandShapeBase::power·CommandShapeDerived::range).
 constexpr int32 DefaultPower = 3;
 constexpr float DefaultRange = 2.0f;
@@ -332,6 +335,81 @@ TEST(InspectorInstanced_ValueCell) {
     combo = ui::ElementCast<ui::TextComboBox>(cell.Get());
     REQUIRE(combo != nullptr);
     CHECK(combo->SelectedIndex() == -1);
+}
+
+// FlattenStruct InstancedStruct(31장 STD129 — 설정 화면 대리 객체): 비었으면 행도 범주도 없고,
+// 차면 담긴 멤버가 바깥 마디 없이 범주 자리에 선다(경로는 InstancedStruct 행 자식과 같다 — 멤버
+// 쓰기가 같은 명령이다). 바깥 쪽 형 바뀜은 다시 읽기가 구조 바뀜으로 보고, 대상마다 형이 다르면
+// 행이 없다.
+TEST(InspectorInstanced_FlattenRows) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<CommandShapeProbeComponent>();
+    const ObjectHandle other = fixture.MakeProbe<CommandShapeProbeComponent>();
+    REQUIRE(!probe.IsNull() && !other.IsNull());
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    CHECK(source.FindKey(FlatCategory) == 0);
+    CHECK(source.FindKey(FlatPowerRow) == 0);
+
+    const auto setFlat = [&](ObjectHandle target, bool fill) noexcept {
+        auto changed = fixture.world->With<CommandShapeProbeComponent>(
+            target, [&](CommandShapeProbeComponent& value) noexcept -> Result<void> {
+                if (!fill) {
+                    value.flat.Reset();
+                    return Result<void>::Success();
+                }
+
+                return value.flat.Emplace<CommandShapeDerived>(fixture.types, fixture.allocator);
+            });
+        CHECK(changed.IsOk());
+    };
+
+    setFlat(probe, true);
+    source.ReadValues();
+    REQUIRE(source.StructureChanged());
+    REQUIRE(source.Rebuild().IsOk());
+    const uint64 category = source.FindKey(FlatCategory);
+    REQUIRE(category != 0);
+    REQUIRE(source.ChildCount(category) == 2u);
+    const uint64 range = source.ChildKey(category, 0);
+    const uint64 power = source.ChildKey(category, 1);
+    CHECK(Describe(source, power).persistId == FlatPowerRow);
+    CHECK(Describe(source, range).persistId ==
+          StringView("CommandShapeProbeComponent/Flat/flat/range"));
+    CHECK(source.FindKey("CommandShapeProbeComponent/Flat/flat") == 0);
+    FieldValue read(fixture.allocator);
+    REQUIRE(source.Handle(power).Read(read).IsOk());
+    CHECK(read.signedInteger == DefaultPower);
+
+    // 값만 바뀌면 구조는 그대로다. 멤버 쓰기는 보통 명령이다.
+    FieldValue far(fixture.allocator);
+    far.kind = ValueKind::Float32;
+    far.float32 = 5.0f;
+    REQUIRE(source.Handle(range).Set(far).IsOk());
+    CHECK(fixture.History().NextUndoTitle() == StringView("Edit Range"));
+    source.ReadValues();
+    CHECK(!source.StructureChanged());
+    CHECK(source.Handle(range).Read(read).IsOk() && read.float32 == 5.0f);
+
+    // 대상마다 형이 다르면(하나는 빔) 행이 없다.
+    const ObjectHandle both[] = {probe, other};
+    REQUIRE(source.SetTargets(fixture.Targets(both)).IsOk());
+    CHECK(source.FindKey(FlatPowerRow) == 0);
+    setFlat(other, true);
+    source.ReadValues();
+    REQUIRE(source.StructureChanged());
+    REQUIRE(source.Rebuild().IsOk());
+    CHECK(source.FindKey(FlatPowerRow) != 0);
+
+    // 비우면 다시 짓기에서 행이 사라진다.
+    setFlat(probe, false);
+    source.ReadValues();
+    REQUIRE(source.StructureChanged());
+    REQUIRE(source.Rebuild().IsOk());
+    CHECK(source.FindKey(FlatPowerRow) == 0);
+    CHECK(source.FindKey(FlatCategory) == 0);
 }
 
 } // namespace inspector_instanced_tests_file

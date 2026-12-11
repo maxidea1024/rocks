@@ -21,7 +21,8 @@ class ActionNameDictionary;
 
 // Sparks 입력 bridge다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절 c2-D5): ScriptSession 하나의
 // 확장으로 runtime에 `InputAction` 리터럴 공급자(`Action("Jump")`), host 언어 함수
-// `InputAction.Value`, host 값 종류 `InputAction`을 넣는다. 리터럴은 액션 이름 사전
+// `InputAction.Value`·`InputAction.Find`(24.11절 c4-D2 — 사전에 없으면 null), host 값 종류
+// `InputAction`을 넣는다. 리터럴은 액션 이름 사전
 // (InputActions 8.1절 — 보통 `GameInstance::ActionNames()`)의 번호를 host 값으로 만들고, `Value`는
 // 부른 스크립트 instance의 플레이어(그 instance가 PlayerController 자신이거나 그 Component, 또는
 // PlayerController가 조종하는 Pawn이거나 그 Component) 액션 평가 값이다. 플레이어가 없거나 World가
@@ -66,9 +67,9 @@ public:
         return bindings_.Size();
     }
 
-    // 확장 install이다(ScriptSessionInstall): 리터럴 공급자·언어 함수·언어 이벤트 다섯·host 값
-    // 종류를 runtime에 등록한다. 다른 session이면 InvalidArgument, 등록 실패는 그 오류이고 reason에
-    // 영어 한 줄 사유를 남긴다.
+    // 확장 install이다(ScriptSessionInstall): 리터럴 공급자·언어 함수 둘·언어 이벤트 다섯·host
+    // 값 종류를 runtime에 등록한다. 다른 session이면 InvalidArgument, 등록 실패는 그 오류이고
+    // reason에 영어 한 줄 사유를 남긴다.
     static Result<void> Install(void* context, ScriptSession& session, ScriptRuntime& runtime,
                                 StringBuilderBase& reason) noexcept;
 

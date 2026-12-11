@@ -4,8 +4,8 @@ namespace rocks::ui {
 
 CacheRoot::CacheRoot(Allocator& allocator) noexcept
     : list_(allocator), scratch_(allocator), entries_(allocator), next_(allocator),
-      volatileEntries_(allocator), changed_(allocator), visited_(allocator), ranges_(allocator),
-      assembled_(allocator) {
+      entryZones_(allocator), nextZones_(allocator), volatileEntries_(allocator),
+      changed_(allocator), visited_(allocator), ranges_(allocator), assembled_(allocator) {
 }
 
 void CacheRoot::Reset() noexcept {
@@ -13,6 +13,8 @@ void CacheRoot::Reset() noexcept {
     verticesOnly_ = false;
     entries_.Clear();
     next_.Clear();
+    entryZones_.Clear();
+    nextZones_.Clear();
     list_.Clear();
     scratch_.Clear();
     volatileEntries_.Clear();
@@ -163,6 +165,21 @@ Result<void> CacheRoot::Record(const Element& element, int32 layer, bool overlay
     entry.clipped = !scratch_.clips_.IsEmpty();
     if (entry.clipped) {
         entry.clip = scratch_.clips_[scratch_.clips_.Size() - 1];
+        // zone 목록은 값을 복사해 둔다(45.7절 SH-F4 1항 — 목록 풀은 Publish·재조립마다 바뀐다).
+        if (entry.clip.zoneCount != 0) {
+            const usize first = nextZones_.Size();
+            if (first > NumericLimits<uint32>::Max() - entry.clip.zoneCount) {
+                return Result<void>::Failure(ErrorCode::Overflow);
+            }
+
+            auto copied = nextZones_.TryAppend(
+                scratch_.zones_.View().Slice(entry.clip.zoneFirst, entry.clip.zoneCount));
+            if (!copied) {
+                return copied;
+            }
+
+            entry.clip.zoneFirst = static_cast<uint32>(first);
+        }
     }
 
     entry.first = scratch_.Boxes().Size();
@@ -193,6 +210,7 @@ Result<void> CacheRoot::Rebuild(const Element& root, int32 layer) noexcept {
     scratch_.foreground_ = rootForeground_;
     scratch_.disabled_ = rootDisabled_;
     next_.Clear();
+    nextZones_.Clear();
     const uint64 plan = root.planRevision_;
     const uint64 paint = root.subtreePaintRevision_;
     const uint64 volatility = root.volatilityRevision_;
@@ -278,12 +296,14 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
 
     scratch_.Clear();
     next_.Clear();
+    nextZones_.Clear();
     bool movedRanges = false;
     usize previousCount = 0;
     for (usize i : dirty) {
         const Entry& entry = entries_[i];
         if (entry.clipped) {
-            auto pushed = scratch_.clips_.TryPushBack(entry.clip);
+            auto pushed = scratch_.PushRecordedClip(
+                entry.clip, entryZones_.View().Slice(entry.clip.zoneFirst, entry.clip.zoneCount));
             if (!pushed) {
                 return pushed;
             }
@@ -313,11 +333,13 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
         }
 
         movedRanges |= next_[next_.Size() - 1].count != entry.count;
-        // 선·삼각형·유리 기록은 풀을 가리켜 제자리 덮어쓰기(정점만 갱신)를 할 수 없다 — 다시
-        // 조립한다(Docs/Design/UiToolkit 30.2절·43.5절 2, topology를 다시 만든다).
+        // 선·삼각형·유리·stencil clip 기록은 풀을 가리켜 제자리 덮어쓰기(정점만 갱신)를 할 수
+        // 없다 — 다시 조립한다(Docs/Design/UiToolkit 30.2절·43.5절 2·45.7절 SH-F4 1항, topology를
+        // 다시 만든다). 그래서 zone 각도만 바뀐 변경도 새 배치가 된다.
         const auto hasPoints = [](Span<const PaintBox> boxes) noexcept {
             for (const PaintBox& box : boxes) {
-                if (box.kind != PaintBoxKind::Box || box.operation == PaintOperation::Glass) {
+                if (box.kind != PaintBoxKind::Box || box.operation == PaintOperation::Glass ||
+                    box.clipZoneCount != 0) {
                     return true;
                 }
             }
@@ -450,6 +472,9 @@ void CacheRoot::Publish() noexcept {
     auto previousEntries = Move(entries_);
     entries_ = Move(next_);
     next_ = Move(previousEntries);
+    auto previousZones = Move(entryZones_);
+    entryZones_ = Move(nextZones_);
+    nextZones_ = Move(previousZones);
     ++revision_;
 }
 

@@ -1,0 +1,9 @@
+# CVar events (ScriptRuntime 21-EI5d 25.6 d3-D1): 'on CVars.Changed()' is the language event of the prelude value CVars, not a
+# field change, so its handlers may wait; a field 'Changed' handler still may not. No parameters, one event per path, prelude values
+# without events are not sources, and 'await CVars.Changed' has no publisher value.
+error S0810 25:22
+error S0808 28:14
+error S0807 31:14
+error S0807 34:8
+error S0602 38:9
+error S0807 42:15

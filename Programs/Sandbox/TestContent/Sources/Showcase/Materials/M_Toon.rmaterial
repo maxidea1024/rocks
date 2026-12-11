@@ -1,0 +1,520 @@
+// Material showcase (MaterialSystem 20.4): Toon: three flat N.L bands from a fixed light and a Fresnel outline.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "46bba7af-5299-591c-934d-4a2a6820fc86",
+    "graphs": [
+      {
+        "id": "46bba7af-5299-591c-934d-4a2a6820fc86",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "4eb56c52-c80d-55b5-860f-cdce560a47ec",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "bc55e620-76fb-579f-831f-371b0f8159a5",
+            "type": "Material.VertexNormal",
+            "typeVersion": 1
+          },
+          {
+            "id": "4eeed0d4-473f-5df5-afeb-2235ce835538",
+            "type": "Material.DotProduct",
+            "typeVersion": 1
+          },
+          {
+            "id": "1ed382b6-9133-5014-ab99-d988a0e351ec",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": -0.5997301821134201,
+                  "g": -0.34984260623282837,
+                  "b": 0.7196762185361041,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "d035344f-fda5-588d-89ca-a40c85f25eb3",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "32c18f1b-5218-53e5-a07f-0b369568ac49",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "49923365-e6d8-5a29-980b-1bb45bbf2b9e",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "c9135ddf-cd5d-5087-9135-fd240437148a",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "6025c7a6-873b-5544-9899-c4ba787d049a",
+            "type": "Material.Saturate",
+            "typeVersion": 1
+          },
+          {
+            "id": "6a781680-90ee-5efd-97c1-22bc64c2d8f9",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "86db5b9f-3be2-50b5-8ca0-28f4448ce7e1",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 3.0
+              }
+            }
+          },
+          {
+            "id": "ff1c19dd-67a5-553b-85a1-01155cf72d44",
+            "type": "Material.Floor",
+            "typeVersion": 1
+          },
+          {
+            "id": "8e459e8b-45c7-53c4-8213-c091649ef88f",
+            "type": "Material.Divide",
+            "typeVersion": 1
+          },
+          {
+            "id": "ec04580a-857c-5e44-8b3f-d11f06c13779",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 2.0
+              }
+            }
+          },
+          {
+            "id": "1bf8d017-411e-5b48-8f44-af8d98aa91a2",
+            "type": "Material.Saturate",
+            "typeVersion": 1
+          },
+          {
+            "id": "f09ec1bf-66f8-56e4-8041-00e6c320e5a3",
+            "type": "Material.LinearInterpolate",
+            "typeVersion": 1
+          },
+          {
+            "id": "66f1a099-84c6-59b5-b071-29045a81e747",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.18,
+                  "g": 0.1,
+                  "b": 0.38,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "4f287595-22be-5c46-b115-17b54501dc5a",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 1.0,
+                  "g": 0.55,
+                  "b": 0.3,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "99a635c5-6a5b-55bb-8649-c6a6027ea7bf",
+            "type": "Material.Fresnel",
+            "typeVersion": 1
+          },
+          {
+            "id": "32ff418f-362f-575f-bbbb-d69b46ab890d",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 3.0
+              }
+            }
+          },
+          {
+            "id": "0c087529-63fe-54bb-8390-f262a9ba5423",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "2884f6b4-e89d-50ec-9958-a77afa0bb76f",
+            "type": "Material.SmoothStep",
+            "typeVersion": 1
+          },
+          {
+            "id": "266b0d83-edb0-54db-b9bb-4ad0f589cbcb",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.55
+              }
+            }
+          },
+          {
+            "id": "df48e019-5f25-54f6-a3e3-748bef5d5c9f",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          },
+          {
+            "id": "fadc9bb4-d5bc-579b-a876-8a80b9240a0e",
+            "type": "Material.LinearInterpolate",
+            "typeVersion": 1
+          },
+          {
+            "id": "8b02c734-526c-562a-85c5-e2958f4e04cf",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.02,
+                  "g": 0.02,
+                  "b": 0.03,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "a4663fec-1014-5237-856c-521ad2630d34",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "bc55e620-76fb-579f-831f-371b0f8159a5",
+              "Result"
+            ],
+            "to": [
+              "4eeed0d4-473f-5df5-afeb-2235ce835538",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "1ed382b6-9133-5014-ab99-d988a0e351ec",
+              "Result"
+            ],
+            "to": [
+              "4eeed0d4-473f-5df5-afeb-2235ce835538",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "4eeed0d4-473f-5df5-afeb-2235ce835538",
+              "Result"
+            ],
+            "to": [
+              "d035344f-fda5-588d-89ca-a40c85f25eb3",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "32c18f1b-5218-53e5-a07f-0b369568ac49",
+              "Result"
+            ],
+            "to": [
+              "d035344f-fda5-588d-89ca-a40c85f25eb3",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d035344f-fda5-588d-89ca-a40c85f25eb3",
+              "Result"
+            ],
+            "to": [
+              "49923365-e6d8-5a29-980b-1bb45bbf2b9e",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "c9135ddf-cd5d-5087-9135-fd240437148a",
+              "Result"
+            ],
+            "to": [
+              "49923365-e6d8-5a29-980b-1bb45bbf2b9e",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "49923365-e6d8-5a29-980b-1bb45bbf2b9e",
+              "Result"
+            ],
+            "to": [
+              "6025c7a6-873b-5544-9899-c4ba787d049a",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "6025c7a6-873b-5544-9899-c4ba787d049a",
+              "Result"
+            ],
+            "to": [
+              "6a781680-90ee-5efd-97c1-22bc64c2d8f9",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "86db5b9f-3be2-50b5-8ca0-28f4448ce7e1",
+              "Result"
+            ],
+            "to": [
+              "6a781680-90ee-5efd-97c1-22bc64c2d8f9",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "6a781680-90ee-5efd-97c1-22bc64c2d8f9",
+              "Result"
+            ],
+            "to": [
+              "ff1c19dd-67a5-553b-85a1-01155cf72d44",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "ff1c19dd-67a5-553b-85a1-01155cf72d44",
+              "Result"
+            ],
+            "to": [
+              "8e459e8b-45c7-53c4-8213-c091649ef88f",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "ec04580a-857c-5e44-8b3f-d11f06c13779",
+              "Result"
+            ],
+            "to": [
+              "8e459e8b-45c7-53c4-8213-c091649ef88f",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "8e459e8b-45c7-53c4-8213-c091649ef88f",
+              "Result"
+            ],
+            "to": [
+              "1bf8d017-411e-5b48-8f44-af8d98aa91a2",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "66f1a099-84c6-59b5-b071-29045a81e747",
+              "Result"
+            ],
+            "to": [
+              "f09ec1bf-66f8-56e4-8041-00e6c320e5a3",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "4f287595-22be-5c46-b115-17b54501dc5a",
+              "Result"
+            ],
+            "to": [
+              "f09ec1bf-66f8-56e4-8041-00e6c320e5a3",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "1bf8d017-411e-5b48-8f44-af8d98aa91a2",
+              "Result"
+            ],
+            "to": [
+              "f09ec1bf-66f8-56e4-8041-00e6c320e5a3",
+              "Alpha"
+            ]
+          },
+          {
+            "from": [
+              "32ff418f-362f-575f-bbbb-d69b46ab890d",
+              "Result"
+            ],
+            "to": [
+              "99a635c5-6a5b-55bb-8649-c6a6027ea7bf",
+              "ExponentIn"
+            ]
+          },
+          {
+            "from": [
+              "0c087529-63fe-54bb-8390-f262a9ba5423",
+              "Result"
+            ],
+            "to": [
+              "99a635c5-6a5b-55bb-8649-c6a6027ea7bf",
+              "BaseReflectFractionIn"
+            ]
+          },
+          {
+            "from": [
+              "266b0d83-edb0-54db-b9bb-4ad0f589cbcb",
+              "Result"
+            ],
+            "to": [
+              "2884f6b4-e89d-50ec-9958-a77afa0bb76f",
+              "Min"
+            ]
+          },
+          {
+            "from": [
+              "df48e019-5f25-54f6-a3e3-748bef5d5c9f",
+              "Result"
+            ],
+            "to": [
+              "2884f6b4-e89d-50ec-9958-a77afa0bb76f",
+              "Max"
+            ]
+          },
+          {
+            "from": [
+              "99a635c5-6a5b-55bb-8649-c6a6027ea7bf",
+              "Result"
+            ],
+            "to": [
+              "2884f6b4-e89d-50ec-9958-a77afa0bb76f",
+              "Value"
+            ]
+          },
+          {
+            "from": [
+              "f09ec1bf-66f8-56e4-8041-00e6c320e5a3",
+              "Result"
+            ],
+            "to": [
+              "fadc9bb4-d5bc-579b-a876-8a80b9240a0e",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "8b02c734-526c-562a-85c5-e2958f4e04cf",
+              "Result"
+            ],
+            "to": [
+              "fadc9bb4-d5bc-579b-a876-8a80b9240a0e",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "2884f6b4-e89d-50ec-9958-a77afa0bb76f",
+              "Result"
+            ],
+            "to": [
+              "fadc9bb4-d5bc-579b-a876-8a80b9240a0e",
+              "Alpha"
+            ]
+          },
+          {
+            "from": [
+              "fadc9bb4-d5bc-579b-a876-8a80b9240a0e",
+              "Result"
+            ],
+            "to": [
+              "a4663fec-1014-5237-856c-521ad2630d34",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "a4663fec-1014-5237-856c-521ad2630d34",
+              "Result"
+            ],
+            "to": [
+              "4eb56c52-c80d-55b5-860f-cdce560a47ec",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

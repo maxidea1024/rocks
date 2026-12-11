@@ -180,6 +180,8 @@ Result<uint32> BlendPostProcessVolumes(World& world, Allocator& scratch, const V
                 const float weight = PostProcessVolumeWeight(entry.properties, encompass);
                 if (weight > 0.0f) {
                     OverridePostProcessSettings(settings, volume.Settings(), weight);
+                    // 표지 합(28.4절): view 연결이 볼륨이 건드린 필드만 옮긴다.
+                    MergePostProcessOverrides(settings, volume.Settings());
                     ++applied;
                 }
             });

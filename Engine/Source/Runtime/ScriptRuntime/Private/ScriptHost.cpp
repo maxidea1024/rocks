@@ -2659,10 +2659,20 @@ bool ScriptHost::IsInputActionClassField(const sparks::BytecodeModule& bytecode,
     return type == "InputAction" || type == "InputAction?";
 }
 
+bool ScriptHost::IsCVarRefClassField(const sparks::BytecodeModule& bytecode,
+                                     const sparks::BytecodeTypeField& field) noexcept {
+    if (field.bank != static_cast<uint8>(sparks::BytecodeBank::Ref) || field.slots != 1 ||
+        field.type == sparks::NoBytecodeIndex) {
+        return false;
+    }
+
+    return bytecode.String(field.type).StartsWith("CVarRef<");
+}
+
 bool ScriptHost::IsVmOnlyClassField(const sparks::BytecodeModule& bytecode,
                                     const sparks::BytecodeTypeField& field) noexcept {
     return (field.flags & sparks::BytecodeFieldHeld) != 0 ||
-           IsInputActionClassField(bytecode, field);
+           IsInputActionClassField(bytecode, field) || IsCVarRefClassField(bytecode, field);
 }
 
 void ScriptHost::OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32,

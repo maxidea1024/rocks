@@ -471,7 +471,7 @@ internal static partial class SchemaValidator
         (string Flag, Func<bool> Allowed, string Where)[] flagRules =
         [
             ("MultiLine", StringTarget, "string fields"),
-            ("FlattenStruct", () => field.Kind == "Struct", "struct fields"),
+            ("FlattenStruct", () => field.Kind == "Struct" || field.IsInstancedStruct, "struct and instanced struct fields"),
             ("NoAlpha", ColorTarget, "LinearColor and Color fields"),
             ("FixedSize", () => field.IsArray || field.IsMap || field.IsSet, "arrays, maps and sets"),
             ("FixedOrder", () => field.IsArray, "arrays"),

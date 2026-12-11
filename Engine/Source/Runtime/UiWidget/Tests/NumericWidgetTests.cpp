@@ -181,7 +181,8 @@ TEST(UiWidget_NumericEntryBoxWidgetCommitsValuesAndUndeterminedText) {
     REQUIRE(borrowed);
     NumericEntryBoxWidget& widget = *borrowed.Value().Get().Value();
     REQUIRE(widget.SetValue(Optional<float>{}));
-    REQUIRE(widget.SetLabel("Speed"));
+    REQUIRE(widget.SetLabel(Text::FromValue("Speed")));
+    CHECK(widget.SetUndeterminedText(Text()).Error() == ErrorCode::InvalidArgument);
     auto live = widget.TakeElement(bench.objects);
     REQUIRE(live);
     auto& entry = StaticElementCast<NumericEntryBox>(*live.Value());

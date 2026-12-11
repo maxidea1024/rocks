@@ -1,5 +1,4 @@
-#include "../../RenderBase/Tests/RecordingDevice.h"
-#include "../../RenderBase/Tests/RegistryShaderSet.h"
+#include "UiRenderTestBench.h"
 
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -53,25 +52,6 @@ struct LaneScene {
 void RecordLaneScene(UiScenePassContext&, LaneScene&) noexcept {
 }
 
-struct LaneBench {
-    SystemAllocator allocator;
-    RecordingDevice device{allocator};
-    render::RenderLane lane{allocator, device};
-    UiLaneRenderer laneRenderer{allocator};
-
-    bool Start() noexcept {
-        render::RenderLaneConfig config;
-        config.mode = render::RenderLaneMode::Inline;
-        config.hangTimeoutMs = 0;
-        return lane.Start(config).IsOk();
-    }
-
-    bool Settle() noexcept {
-        auto marker = lane.PostMarker();
-        return marker && lane.WaitMarker(marker.Value());
-    }
-};
-
 Result<void> BuildBoxes(DrawBatch& batch, Allocator& allocator, UiTextureId texture,
                         uint32 count) noexcept {
     PaintList list(allocator);
@@ -98,7 +78,7 @@ ROCKS_LANE_TRANSFERABLE(rocks::ui::LaneScene);
 namespace rocks::ui {
 
 TEST(UiRender_InitialUploadTracksGraphicsFence) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -148,7 +128,7 @@ TEST(UiRender_InitialUploadTracksGraphicsFence) {
 }
 
 TEST(UiRender_InitialUploadDropsReadyOnDeviceLoss) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -177,7 +157,7 @@ TEST(UiRender_InitialUploadDropsReadyOnDeviceLoss) {
 // 추적 텍스처 여럿은 제출 하나로 묶이고(텍스처마다 제출하지 않는다 — RenderBase 5.6절 개정 74),
 // 그 제출이 끝나면 모두 완료다. 묶음 제출 뒤에 만든 텍스처는 다음 질의가 다시 게시한다.
 TEST(UiRender_InitialUploadsShareOneSubmit) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -237,7 +217,7 @@ TEST(UiRender_InitialUploadsShareOneSubmit) {
 // 묶음 제출 전에 놓은 추적 텍스처는 Retire보다 먼저 업로드가 제출된다(리뷰 — 장치 Retire의 마지막
 // 사용은 그때까지 제출한 fence다).
 TEST(UiRender_ReleaseSubmitsTrackedUploadsFirst) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -255,7 +235,7 @@ TEST(UiRender_ReleaseSubmitsTrackedUploadsFirst) {
 }
 
 TEST(UiRender_LaneRendererCopiesDrawBufferIndependently) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -309,7 +289,7 @@ TEST(UiRender_LaneRendererCopiesDrawBufferIndependently) {
 }
 
 TEST(UiRender_LaneRendererMovesScenePacketsOnce) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     laneScenesDestroyed = 0;
     {
@@ -367,7 +347,7 @@ TEST(UiRender_LaneRendererMovesScenePacketsOnce) {
 // 흐림 pass(Docs/Design/UiToolkit 45.6절 5항)는 원본·σ를 렌더 handle로 옮기고 장면·보관 pass로
 // 바뀌지 않는다. 알파 마스크 타깃은 그 읽기 방식으로 명령 텍스처에 간다.
 TEST(UiRender_LaneRendererCopiesBlurPasses) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -407,7 +387,7 @@ TEST(UiRender_LaneRendererCopiesBlurPasses) {
 }
 
 TEST(UiRender_LaneRendererValidatesTargetsAndTextures) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -465,7 +445,7 @@ TEST(UiRender_LaneRendererValidatesTargetsAndTextures) {
 }
 
 TEST(UiRender_LaneRendererRejectsMismatchedAndMissingResources) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -508,7 +488,7 @@ TEST(UiRender_LaneRendererRejectsMismatchedAndMissingResources) {
 // 있음(handle·크기)·해제로 바뀌며, 렌더 타깃 크기 변경·텍스처 해제가 칸 갱신을 다시 낸다. 판정
 // 문맥은 b3b가 정하므로 행은 Wait(NoContext)다.
 TEST(UiRender_LaneRendererForwardsMaterials) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -581,7 +561,7 @@ TEST(UiRender_LaneRendererForwardsMaterials) {
 // 바로 InvalidArgument, 보류 중 해제된 텍스처는 Missing으로 가고, Release는 보류를 버린다. 첫
 // CreateMaterial이 렌더러 생존 표지를 만든다(6항).
 TEST(UiRender_LaneRendererCoalescesMaterialUpdates) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -667,7 +647,7 @@ TEST(UiRender_LaneRendererCoalescesMaterialUpdates) {
 // 칸을 비운 머티리얼은 Missing이 아니라 None이고, 비우지 않은 머티리얼은 Missing이다. 관계없는
 // 머티리얼의 보류는 남아 다음 프레임 다시 그리기를 요청한다(41.12절 4항).
 TEST(UiRender_LaneRendererReleaseSendsPendingMaterialUpdatesFirst) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
@@ -710,7 +690,7 @@ TEST(UiRender_LaneRendererReleaseSendsPendingMaterialUpdatesFirst) {
 // 게시가 실패한 갱신은 보류로 남아 다시 시도하지만 다시 그리기를 요청하지 않는다(41.12절 4항 —
 // 실패가 이어져도 매 프레임 그리지 않는다). 새 갱신은 다시 요청하고, Release는 재시도도 버린다.
 TEST(UiRender_LaneRendererMaterialRetryDoesNotRepaint) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
     auto created = renderer.CreateMaterial(UiMaterialDesc{});
@@ -739,7 +719,7 @@ TEST(UiRender_LaneRendererMaterialRetryDoesNotRepaint) {
 // LaneUiRenderer를 부수면 렌더 lane 표가 비어 같은 laneRenderer에 다시 만들 수 있다, lane을 멈춘 뒤
 // 등록은 실패하고 게임 lane 기록이 남지 않는다.
 TEST(UiRender_LaneRendererMaterialLifetime) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     UiMaterialDesc desc;
     {
@@ -788,7 +768,7 @@ TEST(UiRender_LaneRendererMaterialLifetime) {
 // handle을 읽고, 해제·소멸은 id만 치워 handle을 Retire하지 않는다. 쓸 수 없는 handle과 External
 // 형식의 다른 입구는 거부한다.
 TEST(UiRender_LaneRendererRegistersExternalTextures) {
-    LaneBench bench;
+    testing::LaneBench bench;
     REQUIRE(bench.Start());
     {
         LaneUiRenderer owner(bench.allocator, bench.lane, bench.laneRenderer);
@@ -915,91 +895,38 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
     CHECK(bench.lane.Handles().Count() == 0);
 }
 
-namespace {
-
-// UI 렌더러 고정 파이프라인 수다(UiLaneRenderer::Pipelines — 묶음 하나).
-constexpr uint64 UiFixedPipelineCount = 11;
-constexpr graphics::PixelFormat BgraWindow = graphics::PixelFormat::BGRA8UnormSrgb;
-constexpr graphics::PixelFormat SurfaceFormat = graphics::PixelFormat::RGBA8UnormSrgb;
-// 바인딩 layout 상수 버퍼 크기다(유리 모양 배열 자리 — 기록 장치는 내용을 보지 않는다).
-constexpr uint32 FakeConstantBufferBytes = 16;
-
-// UI 픽셀 셰이더가 이름으로 찾는 slot을 모두 선언한다. 같은 slot 규칙(UiTexture 하나, 사슬 입력
-// 하나)을 만족하도록 모든 픽셀 단계에 같은 표를 준다.
-bool FillUiLayout(const shader::ShaderTypeDesc& type,
-                  shader::ShaderBindingLayout& layout) noexcept {
-    if (type.stage != shader::ShaderStagePixel) {
-        return true;
-    }
-
-    shader::ShaderBindingResource shapes;
-    shapes.kind = shader::ShaderResourceKind::ConstantBuffer;
-    shapes.slot = 0;
-    shapes.name = UiGlassShapesName;
-    shapes.constantBufferBytes = FakeConstantBufferBytes;
-    if (!layout.resources.TryPushBack(shapes)) {
-        return false;
-    }
-
-    const char* const textures[] = {UiTextureName, UiBackdropName, UiBlurResultName,
-                                    UiBlurSourceName, UiGlassFieldName};
-    for (uint16 slot = 0; slot < sizeof(textures) / sizeof(textures[0]); ++slot) {
-        shader::ShaderBindingResource texture;
-        texture.kind = shader::ShaderResourceKind::SampledTexture;
-        texture.slot = slot;
-        texture.name = textures[slot];
-        texture.shape = shader::ShaderResourceShape::Texture2D;
-        texture.component = shader::ShaderComponentType::Float;
-        if (!layout.resources.TryPushBack(texture)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-struct UiShaderRegistry {
-    explicit UiShaderRegistry(Allocator& allocator) noexcept : registry(allocator) {
-        ready = registry.Register(render::EngineShaderTypes()) &&
-                registry.Register(UiShaderTypes()) && registry.Freeze();
-    }
-
-    shader::ShaderTypeRegistry registry;
-    bool ready = false;
-};
-
-} // namespace
-
 // 보관 형식 묶음(Docs/Design/UiToolkit 45.7절 SH-F3): 창 형식이 보관 표면 형식(RGBA8UnormSrgb)과
 // 다르면 고정 파이프라인 묶음을 하나 더 만들고, 같으면 하나다. 셰이더 교체는 두 묶음을 다 바꾸고
 // 닫기는 둘 다 Retire한다.
 TEST(UiRender_LaneRendererBuildsASurfaceSetForOtherWindowFormats) {
     SystemAllocator allocator;
     RecordingDevice device(allocator);
-    UiShaderRegistry types(allocator);
+    testing::UiShaderRegistry types(allocator);
     REQUIRE(types.ready);
-    render::testing::RegistryShaderSet shaders(allocator, device, types.registry, &FillUiLayout);
+    render::testing::RegistryShaderSet shaders(allocator, device, types.registry,
+                                               &testing::FillUiLayout);
     REQUIRE(shaders.ready);
 
     UiLaneRenderer bgra(allocator);
-    REQUIRE(bgra.Open(device, shaders.set, BgraWindow));
-    CHECK(device.PipelineCreateCalls() == 2 * UiFixedPipelineCount);
-    CHECK(device.LivePipelines() == 2 * UiFixedPipelineCount);
+    REQUIRE(bgra.Open(device, shaders.set, testing::BgraWindow));
+    CHECK(device.PipelineCreateCalls() == 2 * testing::UiFixedPipelineCount);
+    CHECK(device.LivePipelines() == 2 * testing::UiFixedPipelineCount);
 
     // 교체는 두 묶음을 새로 만들고 옛 두 묶음을 모두 Retire한다.
-    render::testing::RegistryShaderSet swapped(allocator, device, types.registry, &FillUiLayout);
+    render::testing::RegistryShaderSet swapped(allocator, device, types.registry,
+                                               &testing::FillUiLayout);
     REQUIRE(swapped.ready);
     REQUIRE(bgra.ReloadShaders(device, swapped.set));
-    CHECK(device.PipelineCreateCalls() == 4 * UiFixedPipelineCount);
-    CHECK(device.LivePipelines() == 2 * UiFixedPipelineCount);
+    CHECK(device.PipelineCreateCalls() == 4 * testing::UiFixedPipelineCount);
+    CHECK(device.LivePipelines() == 2 * testing::UiFixedPipelineCount);
     bgra.Close(device);
     CHECK(device.LivePipelines() == 0);
 
     const uint64 before = device.PipelineCreateCalls();
     UiLaneRenderer rgba(allocator);
-    REQUIRE(rgba.Open(device, shaders.set, SurfaceFormat));
-    CHECK(device.PipelineCreateCalls() == before + UiFixedPipelineCount);
-    CHECK(device.LivePipelines() == UiFixedPipelineCount);
+    REQUIRE(rgba.Open(device, shaders.set, testing::SurfaceFormat));
+    CHECK(device.PipelineCreateCalls() == before + testing::UiFixedPipelineCount);
+    CHECK(device.LivePipelines() == testing::UiFixedPipelineCount);
     rgba.Close(device);
     CHECK(device.LivePipelines() == 0);
 }
@@ -1008,14 +935,14 @@ TEST(UiRender_LaneRendererBuildsASurfaceSetForOtherWindowFormats) {
 // 파이프라인으로, 창(스왑 체인) 대상 pass만 창 형식 파이프라인으로 그린다. 유리가 쓰는 배경 복사
 // 텍스처도 그 pass 대상 형식이다(45.7절 SH-F3).
 TEST(UiRender_LaneRendererDrawsSurfacesWithTheSurfaceFormatSet) {
-    LaneBench bench;
-    UiShaderRegistry types(bench.allocator);
+    testing::LaneBench bench;
+    testing::UiShaderRegistry types(bench.allocator);
     REQUIRE(types.ready);
     render::testing::RegistryShaderSet shaders(bench.allocator, bench.device, types.registry,
-                                               &FillUiLayout);
+                                               &testing::FillUiLayout);
     REQUIRE(shaders.ready);
     REQUIRE(bench.Start());
-    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, BgraWindow));
+    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, testing::BgraWindow));
     {
         LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
         // 기록 장치는 OS 창을 보지 않는다(null이 아니기만 하면 된다).
@@ -1062,13 +989,13 @@ TEST(UiRender_LaneRendererDrawsSurfacesWithTheSurfaceFormatSet) {
         // pass(보관 형식)다 — 형식이 바뀌는 곳은 정확히 두 번이다.
         const Span<const graphics::PixelFormat> bound = bench.device.BoundPipelineFormats();
         REQUIRE(bound.Size() >= 3);
-        CHECK(bound[0] == SurfaceFormat);
-        CHECK(bound[bound.Size() - 1] == SurfaceFormat);
+        CHECK(bound[0] == testing::SurfaceFormat);
+        CHECK(bound[bound.Size() - 1] == testing::SurfaceFormat);
         usize changes = 0;
         usize windowBinds = 0;
         for (usize index = 0; index < bound.Size(); ++index) {
-            CHECK((bound[index] == BgraWindow || bound[index] == SurfaceFormat));
-            windowBinds += bound[index] == BgraWindow ? 1 : 0;
+            CHECK((bound[index] == testing::BgraWindow || bound[index] == testing::SurfaceFormat));
+            windowBinds += bound[index] == testing::BgraWindow ? 1 : 0;
             changes += index != 0 && bound[index] != bound[index - 1] ? 1 : 0;
         }
 
@@ -1078,8 +1005,8 @@ TEST(UiRender_LaneRendererDrawsSurfacesWithTheSurfaceFormatSet) {
         // 배경 복사 대상 텍스처는 보관 pass에서 보관 형식, 창 pass에서 창 형식이다.
         const Span<const graphics::PixelFormat> copies = bench.device.CopyPassTargetFormats();
         REQUIRE(copies.Size() == 2);
-        CHECK(copies[0] == SurfaceFormat);
-        CHECK(copies[1] == BgraWindow);
+        CHECK(copies[0] == testing::SurfaceFormat);
+        CHECK(copies[1] == testing::BgraWindow);
 
         renderer.ReleaseTexture(mask.Value());
         renderer.ReleaseTexture(blurred.Value());

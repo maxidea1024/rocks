@@ -1547,7 +1547,7 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
             }
 
             where.AppendFormat("'on {}()'", name);
-        } else if (name == "Changed") {
+        } else if (name == "Changed" && !IsPreludeEventSource(body.module, tree.Child(path, 0))) {
             forbidden = Await;
             where.Append("A 'Changed' handler");
         }

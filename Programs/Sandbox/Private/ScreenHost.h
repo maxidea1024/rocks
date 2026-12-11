@@ -349,6 +349,8 @@ private:
 
     // 장면 view 공급(이번 프레임 카메라 — RenderSceneViewSource)이다.
     static bool SceneViewOf(void* user, World& world, render::ViewDesc& out) noexcept;
+    // 카메라 위치의 후처리 볼륨 혼합 결과를 view 후처리에 싣는다(SceneViewOf가 부른다).
+    void ApplyPostProcessVolumes(World& world, render::ViewDesc& out) noexcept;
 
     Allocator& allocator_;
     TextureRenderCache* cache_ = nullptr;
@@ -361,6 +363,12 @@ private:
     bool scenesWarned_ = false;
     // render.screen_percentage가 범위 밖이라 100%로 그렸다고 알렸다(값이 바뀌면 다시 알린다).
     float screenPercentageWarned_ = 0.0f;
+    // 후처리 볼륨 혼합 실패(오류 코드 — 없으면 None)와 렌더러에 대응이 없어 옮기지 못한
+    // override 수·첫 이름이다. 값이 바뀔 때만 다시 알린다(Docs/Design/EngineRuntime 28.4.1절).
+    ErrorCode postVolumeError_ = ErrorCode::None;
+    uint32 postVolumeCount_ = 0;
+    uint32 postVolumeUnsupported_ = 0;
+    const char* postVolumeUnsupportedName_ = nullptr;
     render::RenderHandle pending_;
     render::RenderHandle capture_;
     Array<InspectorEntry> inspectors_;

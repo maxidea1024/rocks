@@ -7,8 +7,8 @@
 // CVar CVR3 범위 계층 시험이다(Docs/Design/CVarSystem.ko.md 8·10.1·13.1절): 범위 사슬과 재연결,
 // snapshot의 범위 표(게시 시점·이전 snapshot), 범위 쓰기·지우기의 검사·ScopeNotAllowed·치트
 // 판정(Global AND 범위 — 받을 때·큐 순서), String·Name 범위 값, 다른 스레드의 범위 읽기·쓰기와 게임
-// lane의 범위 파괴 겹침, 콘솔 표시, ScopedOverride의 묶음 판. 순서는 Join·gate로 정한다(sleep
-// 없음).
+// lane의 범위 파괴 겹침, 콘솔 표시, ScopedOverride의 묶음 판, Sparks 읽기 API(14.5절 —
+// FindVariable·ReadDynamicScoped). 순서는 Join·gate로 정한다(sleep 없음).
 using namespace rocks;
 namespace c_var_scope_tests_file {
 
@@ -34,6 +34,13 @@ constinit CVar<Name> ScopeMap = cvar::Var<Name>("game.scope.map", "Lobby").Help(
 
 constinit CVar<bool> ScopeLocked =
     cvar::Var("render.scope.locked", false).Help("Read-only on the console").ConsoleReadOnly();
+
+Result<void> ScopeNoOp(cvar::CommandContext&) noexcept {
+    return Result<void>::Success();
+}
+
+constinit ConsoleCommand ScopeCommand =
+    cvar::Command<&ScopeNoOp>("render.scope.command").Help("Does nothing");
 
 constinit CVarGroup ScopeQuality = cvar::Group("quality.scope.level", 1)
                                        .Help("Scoped quality")
@@ -487,4 +494,167 @@ TEST(CVar_ScopedOverrideOfGroup) {
     REQUIRE(context.Sync());
     CHECK(ScopeQuality.Get() == 1 && ScopeMember.Get() == 20);
 }
+
+namespace {
+
+struct ForeignFind {
+    const ConfigContext* context = nullptr;
+    ErrorCode found = ErrorCode::None;
+};
+
+void FindFromOtherThread(void* argument) noexcept {
+    auto& call = *static_cast<ForeignFind*>(argument);
+    auto found = call.context->FindVariable("render.scope.distance");
+    call.found = found ? ErrorCode::None : found.Error();
+}
+
+} // namespace
+
+// Sparks 읽기 API(14.5절): FindVariable은 핸들·묶음·동적 변수의 번호이고 명령·설정 struct 필드·
+// 없는 이름은 NotFound, 다른 스레드는 WrongThread다. ReadDynamicScoped는 범위 사슬의 첫 범위 값,
+// 없으면 Global 값, 종류가 다르면 fallback이다.
+TEST(CVar_ScopeDynamicReadAndFind) {
+    ConfigFixture fixture(DevelopmentRules());
+    ConfigContext& context = fixture.Context();
+    ScopeCleanup cleanup(context);
+    REQUIRE(RegisterScopeHandles(context));
+    REQUIRE(context.Register(ScopeCommand));
+    DynamicVarDefinition dynamic;
+    dynamic.name = "game.scope.dynamic";
+    dynamic.help = "dynamic test";
+    dynamic.type = ConsoleValueType::Double;
+    dynamic.defaultValue = "1.5";
+    auto registered = context.RegisterDynamic(dynamic);
+    REQUIRE(registered);
+
+    auto distance = context.FindVariable("render.scope.distance");
+    REQUIRE(distance);
+    CHECK(distance.Value() == ScopeDistance.Index());
+    auto quality = context.FindVariable("quality.scope.level");
+    REQUIRE(quality);
+    CHECK(quality.Value() == ScopeQuality.Index());
+    auto found = context.FindVariable("game.scope.dynamic");
+    REQUIRE(found);
+    CHECK(found.Value() == registered.Value());
+    CHECK(context.FindVariable("render.scope.command").Error() == ErrorCode::NotFound);
+    CHECK(context.FindVariable("render.graph.immediate").Error() == ErrorCode::NotFound);
+    CHECK(context.FindVariable("render.scope.missing").Error() == ErrorCode::NotFound);
+    ForeignFind call;
+    call.context = &context;
+    platform::Thread thread;
+    REQUIRE(thread.Start(&FindFromOtherThread, &call) == platform::ThreadStatus::Success);
+    REQUIRE(thread.Join() == platform::ThreadStatus::Success);
+    CHECK(call.found == ErrorCode::WrongThread);
+
+    auto world = context.CreateScope();
+    cleanup.Track(world);
+    REQUIRE(world);
+    auto player = context.CreateScope(world.Value());
+    cleanup.Track(player);
+    REQUIRE(player);
+    REQUIRE(ScopeDistance.Set(300));
+    REQUIRE(ScopeDistance.Set(400, {.scope = world.Value()}));
+    REQUIRE(ScopeTitle.Set("scoped", {.scope = player.Value()}));
+    REQUIRE(context.Sync());
+
+    SharedPtr<const ConfigSnapshot> snapshot = context.Acquire();
+    const cvar::Index index = distance.Value();
+    CHECK(cvar::ReadDynamicScoped<int32>(*snapshot, index, cvar::CVarScopeId{}, 0) == 300);
+    CHECK(cvar::ReadDynamicScoped<int32>(*snapshot, index, world.Value(), 0) == 400);
+    // 자기 값이 없는 player는 부모(World) 값이다. 모르는 범위는 Global 값이다.
+    CHECK(cvar::ReadDynamicScoped<int32>(*snapshot, index, player.Value(), 0) == 400);
+    CHECK(cvar::ReadDynamicScoped<int32>(*snapshot, index, cvar::CVarScopeId{~uint64{0}}, 0) ==
+          300);
+    // 종류가 다르면 fallback이다(범위 값이 있어도).
+    CHECK(cvar::ReadDynamicScoped<bool>(*snapshot, index, world.Value(), true));
+    CHECK(cvar::ReadDynamicScoped<int32>(*snapshot, cvar::Index{}, world.Value(), 7) == 7);
+    const cvar::Index title = ScopeTitle.Index();
+    CHECK(cvar::ReadDynamicScoped<String>(*snapshot, title, player.Value(), "x") == "scoped");
+    CHECK(cvar::ReadDynamicScoped<String>(*snapshot, title, world.Value(), "x") == "plain");
+    CHECK(cvar::ReadDynamicScoped<double>(*snapshot, found.Value(), player.Value(), 0.0) == 1.5);
+}
+
+// 출시 규칙에서 숨긴 변수(치트 — 개발 빌드의 출시 규칙은 등록하되 숨긴다)는 FindVariable도
+// NotFound다(콘솔 이름 조회와 같은 판정). 출시 빌드는 Cheat 동적 변수를 등록하지 않는다.
+TEST(CVar_FindVariableHidesUnderReleaseRules) {
+    ConfigContextOptions options;
+    options.releaseRules = true;
+    ConfigFixture fixture(options);
+    ConfigContext& context = fixture.Context();
+    DynamicVarDefinition cheat;
+    cheat.name = "render.scope.debug_view";
+    cheat.help = "hidden cheat";
+    cheat.type = ConsoleValueType::Bool;
+    cheat.defaultValue = "false";
+    cheat.flags = static_cast<uint32>(cvar::VarFlags::Cheat);
+    auto registered = context.RegisterDynamic(cheat);
+    if constexpr (IsReleaseBuild) {
+        CHECK(!registered && registered.Error() == ErrorCode::Unsupported);
+    } else {
+        REQUIRE(registered);
+    }
+
+    REQUIRE(context.Register(ScopeDistance));
+    REQUIRE(context.Sync());
+    CHECK(context.FindVariable("render.scope.debug_view").Error() == ErrorCode::NotFound);
+    CHECK(context.FindVariable("render.scope.distance").IsOk());
+}
+// 범위 바뀜 비교(14.5절 — 개정 20·21): 범위 상태가 그대로인 Sync는 false, 범위 값이 바뀐 범위와 그
+// 자식은 true, 다른 범위만 바뀐 범위는 false, 값 없는 범위의 생성은 false, 값 있는 범위의 파괴는
+// true, Global은 false다.
+TEST(CVar_ScopeValuesDiffer) {
+    ConfigFixture fixture(DevelopmentRules());
+    ConfigContext& context = fixture.Context();
+    ScopeCleanup cleanup(context);
+    REQUIRE(RegisterScopeHandles(context));
+    const SharedPtr<const ConfigSnapshot> empty = context.Acquire();
+    auto world = context.CreateScope();
+    cleanup.Track(world);
+    REQUIRE(world);
+    auto player = context.CreateScope(world.Value());
+    cleanup.Track(player);
+    REQUIRE(player);
+    auto other = context.CreateScope();
+    cleanup.Track(other);
+    REQUIRE(other);
+    REQUIRE(context.Sync());
+    const SharedPtr<const ConfigSnapshot> created = context.Acquire();
+    CHECK(!cvar::ScopeValuesDiffer(*empty, *created, world.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*empty, *created, player.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*empty, *created, cvar::CVarScopeId{}));
+    CHECK(!cvar::ScopeValuesDiffer(*created, *created, world.Value()));
+
+    // Global 쓰기만 있는 Sync는 범위 표를 공유한다.
+    REQUIRE(ScopeDistance.Set(300));
+    REQUIRE(context.Sync());
+    const SharedPtr<const ConfigSnapshot> global = context.Acquire();
+    CHECK(!cvar::ScopeValuesDiffer(*created, *global, world.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*created, *global, player.Value()));
+
+    // World 범위 값: World와 그 자식은 바뀜, 다른 범위는 그대로다.
+    REQUIRE(ScopeDistance.Set(400, {.scope = world.Value()}));
+    REQUIRE(context.Sync());
+    const SharedPtr<const ConfigSnapshot> scoped = context.Acquire();
+    CHECK(cvar::ScopeValuesDiffer(*global, *scoped, world.Value()));
+    CHECK(cvar::ScopeValuesDiffer(*global, *scoped, player.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*global, *scoped, other.Value()));
+    CHECK(cvar::ScopeValuesDiffer(*empty, *scoped, world.Value()));
+
+    // 자식 범위 값은 부모를 바꾸지 않는다.
+    REQUIRE(ScopeDistance.Set(500, {.scope = player.Value()}));
+    REQUIRE(context.Sync());
+    const SharedPtr<const ConfigSnapshot> child = context.Acquire();
+    CHECK(!cvar::ScopeValuesDiffer(*scoped, *child, world.Value()));
+    CHECK(cvar::ScopeValuesDiffer(*scoped, *child, player.Value()));
+
+    // 파괴한 범위는 바뀜이고, 조부모에 다시 붙은 자식도 바뀜이다.
+    REQUIRE(context.DestroyScope(world.Value()));
+    REQUIRE(context.Sync());
+    const SharedPtr<const ConfigSnapshot> destroyed = context.Acquire();
+    CHECK(cvar::ScopeValuesDiffer(*child, *destroyed, world.Value()));
+    CHECK(cvar::ScopeValuesDiffer(*child, *destroyed, player.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*child, *destroyed, other.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*empty, *empty, world.Value()));
+}
+
 } // namespace c_var_scope_tests_file

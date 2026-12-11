@@ -43,6 +43,12 @@ public:
     AccessibleState GetAccessibleState() const noexcept override;
     Text DefaultAccessibleText() const noexcept override;
 
+protected:
+    // 언어가 바뀌면(또는 처음 측정되면) 묶인 이름 레이블(배열 원소의 "Index")을 먼저 다시 풀고
+    // 검색 강조를 다시 건다 — 강조 구간은 보이는 글자의 byte 위치라 다시 셰이핑되면 사라진다.
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
+
+public:
     // 시험 접근자다.
     Splitter* Columns() const noexcept;
     ResetToDefaultButton* ResetButton() const noexcept;
@@ -67,9 +73,12 @@ private:
     Result<void> AddArrayButtons(PropertyGrid& grid, const PropertyGridItem& item,
                                  HorizontalStack& stack) noexcept;
     Result<SharedPtr<Button>> MakeIconButton(PropertyGrid& grid, VectorImageKey icon,
-                                             StringView toolTip) noexcept;
+                                             const Text& toolTip) noexcept;
     Result<SharedPtr<Element>> MakeElementMenu(PropertyGrid& grid,
                                                PropertyGridContainerKind container) noexcept;
+    // 검색 강조를 이름 레이블에 건다(강조할 행일 때만). 묶인 이름이면 host의 문맥으로 먼저 푼다
+    // (host가 없으면 붙은 뒤 ApplyTextContext가 다시 건다).
+    Result<void> ApplyNameHighlight(const UiHostServices* host) noexcept;
     Result<SharedPtr<Splitter>> MakeColumns(PropertyGrid& grid, const SharedPtr<Element>& name,
                                             const SharedPtr<Element>& value,
                                             const SharedPtr<Element>& right) noexcept;
@@ -90,6 +99,8 @@ private:
     String accessibleName_;
     bool expanded_ = false;
     bool hasChildren_ = false;
+    // 이름 레이블에 검색 강조를 거는 행이다(검색이 맞은 행 — 묶을 때 정한다).
+    bool highlightName_ = false;
 };
 
 } // namespace rocks::ui

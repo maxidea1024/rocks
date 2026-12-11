@@ -207,6 +207,9 @@ private:
     // package가 dependency에 (전이로) 의존하는지다.
     bool DependsOn(uint32 package, uint32 dependency) noexcept;
     bool HasChanged(uint32 field) const noexcept;
+    // handler 경로 마디 segment가 이벤트 멤버가 있는 prelude 값(`CVars`)인지다. 그 원천의
+    // `Changed`는 필드 바뀜이 아니라 언어 이벤트다(21-EI5d 25.6절 d3-D1).
+    bool IsPreludeEventSource(uint32 module, uint32 segment) const noexcept;
     bool ContainsAwait(uint32 module, uint32 node) noexcept;
     uint32 EngineSymbol(StringView name) const noexcept;
 

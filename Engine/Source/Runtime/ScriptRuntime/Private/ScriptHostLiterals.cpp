@@ -38,7 +38,7 @@ const char* LiteralStage(StringView kind) noexcept {
     }
 
     if (kind == "CVarRef") {
-        return "EI5d";
+        return "registered by the script session of ScriptWorld";
     }
 
     return "EI5g"; // Soft·하드 참조 에셋·Row·Class
@@ -54,7 +54,11 @@ const char* LanguageStage(StringView name) noexcept {
         return "registered by the ScriptInput bridge";
     }
 
-    if (name.StartsWith("CVars.") || name.StartsWith("CVarRef.") || name.StartsWith("Settings.")) {
+    if (name.StartsWith("CVars.") || name.StartsWith("CVarRef.")) {
+        return "registered by the script session of ScriptWorld";
+    }
+
+    if (name.StartsWith("Settings.")) {
         return "EI5d";
     }
 
@@ -310,7 +314,7 @@ Result<sparks::VmHostBinding> ScriptHost::BindLanguageEvent(const sparks::VmBind
     }
 
     if (provider == languageEvents_.Size()) {
-        if (request.name.StartsWith("InputAction.")) {
+        if (request.name.StartsWith("InputAction.") || request.name.StartsWith("CVars.")) {
             reason.AppendFormat("'{}': no language event provider for '{}' ({})", request.name,
                                 request.name, LanguageStage(request.name));
             return Out::Failure(ErrorCode::Unsupported);

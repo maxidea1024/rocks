@@ -166,6 +166,21 @@ ExpressionValue TypeChecker::MemberOfValue(const CheckContext& context, uint32 n
             return result;
         }
 
+        if (compilation_.symbols_[member].kind == SymbolKind::LanguageEvent) {
+            // `CVars.Changed`는 handler로만 받는다(21-EI5d 25.6절 d3-D1 — 기다릴 발행자 값이 없다).
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            message.AppendFormat("'{}.{}' has no publisher value to wait on.", entry.name, name);
+            StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+            fix.AppendFormat("Handle it with 'on {}.{}()'.", entry.name, name);
+            if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
+                Report(context, DiagnosticCode::UnknownEventSource, node, message.View(),
+                       "A language event of a prelude value is received only by a handler.",
+                       fix.View());
+            }
+
+            return result;
+        }
+
         binder_.SetNodeSymbol(context.module, node, member);
         return finish(ValueOfSymbol(context, member, NoType, false));
     }

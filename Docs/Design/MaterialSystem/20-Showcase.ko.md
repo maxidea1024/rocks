@@ -25,13 +25,13 @@ Sandbox --engine --window --showcase materials
 ## 20.3 배치
 
 - 좌표·단위는 UE와 같다(cm, Z 위, 카메라 +X 방향). 수치는 `MaterialShowcase.cpp`의 이름 있는 상수다. 줄·칸 수와 전시물 표는 생성 스크립트가 만드는 `MaterialShowcaseExhibits.h`에서 온다(20.5절).
-- 전시대는 계단식 단 위 6줄 × 8개다(첫 판 4줄 × 6개를 사용자 요청 "훨씬 더 다양하게"로 넓힘 — 2026-12-11). 줄은 카메라에서 멀어지는 +X로 300 cm 간격(첫 줄 X 300), 줄마다 단이 120 cm씩 올라간다(뒷줄 이름표가 앞줄 구체에 가리지 않게). 칸은 Y로 170 cm 간격이다(구체 지름 100 cm, 이름표 폭 120 cm). 단은 `SM_Cube`(한 변 100 cm)를 늘린 것이고 바닥과 같은 머티리얼을 입힌다.
+- 전시대는 계단식 단 위 12줄 × 8개다(첫 판 4줄 × 6개를 사용자 요청 "훨씬 더 다양하게"로 6줄, 다시 12줄로 넓힘 — 2026-12-11, 20.13절). 줄은 카메라에서 멀어지는 +X로 300 cm 간격(첫 줄 X 300), 줄마다 단이 60 cm씩 올라간다(뒷줄 이름표가 앞줄 구체에 가리지 않게 — 6줄 때는 120 cm였고, 12줄이 전경 화면에 들도록 낮췄다). 칸은 Y로 170 cm 간격이다(구체 지름 100 cm, 이름표 폭 120 cm). 단은 `SM_Cube`(한 변 100 cm)를 늘린 것이고 바닥과 같은 머티리얼을 입힌다.
 - 전시대 하나는 받침대(`SM_ShowcasePedestal`, 높이 30 cm, `MI_Pedestal`) 위 구체(`SM_ShowcaseSphere`, 반지름 50 cm — UV 이음매를 카메라 반대쪽으로 돌린다)와, 받침대 앞 80 cm에 위로 35° 젖힌 이름표 판(`SM_ShowcasePlaque`, 120 × 30 × 2 cm)이다.
 - 바닥은 `SM_Plane`(한 변 100 cm)을 1 km로 늘린 것이고, `M_ShowcaseFloor`(월드 XY 100 cm 격자 선과 어두운 바둑 명암)를 입힌다. 격자는 생성 텍스처 `T_ShowcaseFloor`(1024², 한 장이 2 × 2칸, RGB 명암·선 색, A 선 mask — roughness 선 0.4·칸 0.7)를 월드 XY ÷ 200 cm로 샘플한다. 처음에는 수식 격자(frac·smoothstep)였는데, 먼 곳에서 4 cm 선이 화소보다 가늘어져 자글거렸다(밉맵이 없음 — 사용자 발견 2026-12-11). 텍스처는 밉맵이 먼 곳을 평균 색으로 줄인다(UE 바닥 격자 머티리얼과 같은 방식).
 - 조명: 하늘 환경(height fog·sky atmosphere·real-time capture sky light — 기본 맵과 같은 도우미), directional 해 하나(Movable — 동적 그림자, 액터 기본 pitch −46°에 yaw 35°), 반사 capture.
-- 반사 capture는 줄마다 하나(6개)이고, 줄 앞 트인 공간(구체 줄에서 카메라 쪽으로 150 cm, 단 위 160 cm — 구체 꼭대기보다 30 cm 위, Y 0)에 둔다. 처음에는 줄 가운데 구체 중심 높이였는데, 그 자리는 가운데 두 구체(Rubber·Gold) 표면에서 35 cm라 capture 큐브의 ±Y를 두 구체가 크게 덮어, 금속 구(Chrome 등)가 옆 방향에 검은 Rubber를 비췄다(사용자 발견 2026-12-11). 새 자리에서 가장 가까운 구체 중심(가운데 두 칸, Y ±85)은 √(150² + 80² + 85²) ≈ 190 cm(시야각 반폭 약 15°)다.
+- 반사 capture는 줄마다 하나(12개 — 렌더러 상한 341)이고, 줄 앞 트인 공간(구체 줄에서 카메라 쪽으로 150 cm, 단 위 160 cm — 구체 꼭대기보다 30 cm 위, Y 0)에 둔다. 처음에는 줄 가운데 구체 중심 높이였는데, 그 자리는 가운데 두 구체(Rubber·Gold) 표면에서 35 cm라 capture 큐브의 ±Y를 두 구체가 크게 덮어, 금속 구(Chrome 등)가 옆 방향에 검은 Rubber를 비췄다(사용자 발견 2026-12-11). 새 자리에서 가장 가까운 구체 중심(가운데 두 칸, Y ±85)은 √(150² + 80² + 85²) ≈ 190 cm(시야각 반폭 약 15°)다.
   - **주의(근사의 한계 — UE와 같음, 고치지 않음).** 반사 capture는 한 점에서 찍은 큐브맵이고, 조회 때 주변이 영향 반경(기본 3000 cm) 구면에 붙어 있다고 보고 방향을 보정한다(UE `GetLookupVectorForSphereCapture` — `ReflectionCaptures.rsh`). 그래서 금속 구에 비친 이웃 구체는 크기·자리가 실제와 다르고, capture 가까이 있는 물체일수록 크게 번진다. 이웃이 정확히 비치려면 화면 공간 반사나 레이 트레이싱 반사가 필요하다(렌더 몫). 전시 배치는 capture를 물체에서 떼어 트인 공간에 두는 UE 배치 원칙만 지킨다. 첫 판은 capture가 넷 이상이면 렌더러 capture 배열 확장이 그래프 오류를 내 두 줄마다 하나였다. 렌더 세션이 고쳤고(engine-runtime c21fe0501) 병합 뒤 줄마다 하나로 되돌렸다(SC6).
-- 카메라 시작점은 (−560, 0, 600) cm, pitch −20°다. 여섯 줄과 앞 두 줄 이름표가 한 화면에 들어온다(뒷줄 이름표는 다가가서 읽는다).
+- 카메라 시작점은 (−560, 0, 900) cm, pitch −25°다. 열두 줄이 한 화면에 들어온다(먼 줄 구체는 지름 15–20 pixel이라 전경은 전체 모양을 보여 주고, 전시물과 이름표는 자동 투어(20.12절)나 다가가서 본다).
 
 ## 20.4 전시물
 
@@ -91,7 +91,7 @@ Sandbox --engine --window --showcase materials
 - 줄 1은 부모 `M_ShowcaseStandard`(파라미터 BaseColor·Metallic·Roughness·Specular)의 인스턴스다. 받침대도 같은 부모의 인스턴스 `MI_Pedestal`(어두운 유전체)이다.
 - 이름표는 `M_ShowcaseLabel`의 인스턴스 `MI_Label_<이름>`(전시물 머티리얼 이름에서 `M_`·`MI_`를 뗀 것)이다. 부모는 이름표 atlas(`T_ShowcaseLabels`)의 칸 (`LabelColumn`, `LabelRow`)을 읽는다. atlas는 채널마다 mask 하나다: R 제목 글자, G 그림자, B 부제 글자. 그림자는 두 글자 mask를 합쳐 (6, 7) pixel 옮기고 5 pixel Gaussian으로 흐린 것이다. 머티리얼은 어두운 판 → 검정 그림자 → 부제 색 → 제목 색 순으로 덮고 글자에 약한 emissive를 더한다(DefaultLit). 칸마다 두 줄 글자(전시물 이름, "보여 주는 것" 요약)이고 글꼴은 저장소의 Roboto(Apache 2.0)다.
 - 글자 그림자를 UI 텍스트 그림자 기능으로 넣지 않은 까닭: 그 기능은 화면 UI(Slate식 위젯) 글자에 쓰이고, 이름표는 월드 안 메시 판의 텍스처다. 그래서 그림자를 atlas에 구워 넣는다.
-- 이름표 글자가 칸 폭(양옆 여백과 그림자 옮김을 뺀 922 pixel)을 넘으면 생성 스크립트가 실패한다(옆 칸으로 번지지 않게).
+- 이름표 글자가 칸 폭(양옆 여백과 그림자 옮김을 뺀 691 pixel — 768 − 2 × 36 − 5)을 넘으면 생성 스크립트가 실패한다(옆 칸으로 번지지 않게).
 - 처음 설계의 `M_Frosted`(거친 굴절)는 블러 없는 지금 반투명에서 Glass와 구별되지 않아 `M_Smoke`로, `M_CheckerNormal`(기존 시험 텍스처)은 생성 텍스처를 쓰는 `M_Tiles`로 바꿨다.
 - 렌더러가 아직 그리지 않는 기능은 전시하지 않는다: Hair·Eye(RS9b·RS9c), SingleLayerWater·ThinTranslucent, Substrate 여러 closure, scene depth·color를 읽는 노드(20.11절). 그 기능이 생기면 전시물을 더한다.
 
@@ -99,7 +99,7 @@ Sandbox --engine --window --showcase materials
 
 - 생성 스크립트: `Programs/Sandbox/TestContent/Sources/Showcase/make_showcase.py`(Python 3, 이미지에 Pillow). 출력은 같은 폴더와 맵 코드의 표 헤더다. 고친 뒤 `make_showcase.py` → `import_showcase.sh` → TestContent 쿠킹 → Sandbox 빌드 순으로 돌린다.
   - 메시: `SM_ShowcaseSphere.glb`(UV 구, 경도 96 × 위도 48), `SM_ShowcasePedestal.glb`(받침 원판 + 목 + 윗 접시 회전체, 단면 구간마다 법선을 따로 둬 모서리가 또렷함, 축 위 끝은 부채꼴), `SM_ShowcasePlaque.glb`(판 상자, 앞면만 글자 칸 UV). 모두 POSITION·NORMAL·TEXCOORD_0이고 탄젠트는 임포터가 계산한다(TANGENT 없음 → 다시 계산). glTF 단위는 m·Y 위이고 임포터가 cm·Z 위로 바꾼다. glTF 머티리얼을 두지 않아도 임포터는 기본 슬롯 머티리얼(`<메시>_Material_0`)을 만든다(맵이 슬롯 0을 덮으므로 쓰이지 않는다).
-  - 이름표 atlas: `T_ShowcaseLabels.png`(4096², 4열 × 16행, 칸 1024 × 256 — 판과 같은 4:1, 48칸 사용). 선형(`--srgb=false`)·BC7(`--compressionSettings=BC7` — 채널 셋이 서로 독립인 mask라 BC1의 채널 간 오차를 피함), 샘플러 LinearColor.
+  - 이름표 atlas: `T_ShowcaseLabels.png`(3840 × 4032 — 5열 × 21행, 칸 768 × 192 — 판과 같은 4:1, 96칸 사용 — 20.13절). 선형(`--srgb=false`)·BC7(`--compressionSettings=BC7` — 채널 셋이 서로 독립인 mask라 BC1의 채널 간 오차를 피함), 샘플러 LinearColor.
   - 바닥 텍스처: `T_ShowcaseFloor.png`(20.3절 — 화소마다 축별 8표본 평균으로 선 덮임을 구해 밉 0 가장자리 계단이 없다), 기본 import(sRGB, 밉맵).
   - 타일 텍스처: `T_ShowcaseTiles.png`(albedo)·`T_ShowcaseTilesN.png`(normal map — UE식 DirectX 녹색, `--compressionSettings=Normalmap`)·`T_ShowcaseTilesH.png`(높이 — `Grayscale`, 선형, 샘플러 LinearGrayscale), 512², 4 × 4 타일.
   - 환경 cube: `TC_ShowcaseStudio_{px,nx,py,ny,pz,nz}.png`(면 256²) → `--cube=px:…,nx:…`로 한 에셋. 면 texel의 방향은 D3D·Vulkan cube 면 규칙(+X 면 (1, −t, −s) 등)이고, 그 방향을 셰이더가 cube를 읽는 월드 벡터(Z 위) 그대로로 보고 색을 정한다: 하늘 기울기, 따뜻한 지평선, 어두운 바닥, 사각 softbox 둘, 작은 해.
@@ -115,7 +115,7 @@ Sandbox --engine --window --showcase materials
 ## 20.6 확인
 
 - **화면.** `--capture`로 찍은 화면을 직접 본다(사람 확인 대신 — 자체 확인 규칙). 전시물마다 의도한 모습인지 본다.
-- **자동 검사.** `Sandbox --showcase-self-test`(엔진 호스트 시험 `--self-test`에도 들어 있다)가 D3D12 창 엔진을 `--showcase materials --frames 120 --ignore-input --fixed-frame-delta --capture`로 자식 실행한다(`--ignore-input` — 창에 들어온 실제 키보드·마우스 입력을 pawn에 넘기지 않아 카메라가 시작점에 머문다. `--fixed-frame-delta` — 창 모드도 프레임마다 1/60초로 세어 120프레임 시점의 게임 시간·자동 노출이 기계 속도와 상관없이 같다). (가) 종료 코드 0이고 capture가 있으며, (나) 쇼케이스 로그 줄(`Material showcase: 6 rows of 8 exhibits`)이 있고 `[Error]` 줄이 없으며(찾지 못한 에셋·렌더 실패), (다) 다섯 전시물 자리(구체 아래쪽 17 × 17 pixel 평균)의 색이 머티리얼대로인지 본다: 빨강·파랑 인스턴스(R ≥ 2G, B ≥ 1.5R — 같은 부모의 override가 그려짐), 금(R ≥ 1.4B), car paint(R ≥ 2G), leaf(G ≥ 1.3B, G ≥ 150). 엔진 기본 머티리얼은 회색이라 이 비율을 넘지 못한다. Time으로 변하는 전시물은 판정에 쓰지 않는다(시점이 프레임 시간에 달림). 종료 코드는 통과 0, 실패 1, TestContent 쿠킹이 없거나 이 플랫폼이 자식 프로세스를 띄우지 못하면 NOT RUN과 2다. 통과 문구는 "probed exhibits show their material colors"로 표본 수를 밝힌다(줄 1·2만 표본 — 줄 3–6 표본은 후속).
+- **자동 검사.** `Sandbox --showcase-self-test`(엔진 호스트 시험 `--self-test`에도 들어 있다)가 D3D12 창 엔진을 `--showcase materials --frames 120 --ignore-input --fixed-frame-delta --capture`로 자식 실행한다(`--ignore-input` — 창에 들어온 실제 키보드·마우스 입력을 pawn에 넘기지 않아 카메라가 시작점에 머문다. `--fixed-frame-delta` — 창 모드도 프레임마다 1/60초로 세어 120프레임 시점의 게임 시간·자동 노출이 기계 속도와 상관없이 같다). (가) 종료 코드 0이고 capture가 있으며, (나) 쇼케이스 로그 줄(`Material showcase: 12 rows of 8 exhibits`)이 있고 `[Error]` 줄이 없으며(찾지 못한 에셋·렌더 실패), (다) 열 전시물 자리(구체 중심 20–25 cm 아래, 7 × 7 pixel 평균 — 먼 줄 구체가 지름 15–20 pixel이라 그 안에 든다)의 색이 머티리얼대로인지 본다: 빨강·파랑 인스턴스(R ≥ 1.7G, B ≥ 1.3R — 같은 부모의 override가 그려짐), 금(R ≥ 1.6B), car paint(R ≥ 2G), leaf(G ≥ 1.2B, G ≥ 150), 그리고 줄 7–10·12에서 하나씩 Hammered Copper(R ≥ 1.4B), Leather(R ≥ 1.4B), Leaf Veins(G ≥ 1.45B), Blueprint(B ≥ 1.5R), Scales(B ≥ 1.4R)(줄 11은 여덟 전시물이 모두 Time으로 변해 표본이 없다). 문턱은 잰 값의 약 80%다. 엔진 기본 머티리얼은 회색이라 이 비율을 넘지 못한다. Time으로 변하는 전시물은 판정에 쓰지 않는다(시점이 프레임 시간에 달림). 종료 코드는 통과 0, 실패 1, TestContent 쿠킹이 없거나 이 플랫폼이 자식 프로세스를 띄우지 못하면 NOT RUN과 2다. 통과 문구는 "probed exhibits show their material colors"로 표본 수를 밝힌다(줄 3–6은 투명·Time 전시물이 많아 표본이 없다).
 - 처음 설계의 "엔진 기본 머티리얼로 그림 경고 없음"은 렌더러에 그런 경고가 없어 색 판정으로 바꿨다.
 
 ## 20.7 단계
@@ -134,7 +134,9 @@ Sandbox --engine --window --showcase materials
 | SC9 | 머티리얼 체계 기능 홀(레이어 스택·함수·파라미터 컬렉션·static switch·Dynamic instance·데칼) | 착수 때 절을 더한다 | 계획 |
 | SC10 | 조명 환경(실내 방·밤·턴테이블) | 착수 때 절을 더한다 | 계획 |
 | SC11 | 텍스처 전시(압축 포맷·mip/anisotropic — cube·배열·볼륨은 SC6b 갤러리 줄 6) | 착수 때 절을 더한다 | 계획 |
-| SC12 | 자동 투어(20.12절) — 사용자 요청(2026-12-11, "카메라 워크로 루프를 돌며 살펴보게")으로 SC7보다 앞당김 | 경로 검사 통과, 투어 화면 자체 확인 | 진행 |
+| SC12 | 자동 투어(20.12절) — 사용자 요청(2026-12-11, "카메라 워크로 루프를 돌며 살펴보게")으로 SC7보다 앞당김 | 경로 검사 통과, 투어 화면 자체 확인 | 끝 |
+| SC13 | 갤러리 12줄(20.13절) — 사용자 요청(2026-12-11, "훨씬 더 다양한 머티리얼")으로 SC7보다 앞당김 | 91 머티리얼 쿠킹 성공, 96 전시물 화면 자체 확인, 시험 통과 | 끝 |
+| SC14 | 터널 도입(20.14절) — 사용자 요청(2026-12-11, "어두운 터널을 지나 노출이 밝아지며") | 도입 경로 검사·터널 노출 화면 검사 통과, 노출 변화 capture 자체 확인 | 끝(후처리 볼륨 view 연결은 EngineRuntime 28.4.1절) |
 
 - 지평선 바로 위 검은 띠(바닥을 10 km로 넓혀도 그대로)는 하늘·안개 렌더 쪽 현상이라 이 장 범위 밖이다.
 - engine-runtime 병합 뒤 화면 노출이 전보다 밝다(자동 노출 — 쇼케이스에는 노출을 고정할 post process 볼륨 액터가 아직 없다). 그래서 바닥·이름표 판을 어둡게 잡았다.
@@ -180,6 +182,8 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 
 - **반투명 패스의 scene depth·color 공급(렌더).** 머티리얼 문맥의 `MaterialContextSceneDepthAt`·`SceneColorAt`·`SceneTexture*`는 `MATERIAL_SUPPLY_SCENE`이 정의된 패스에서만 실제 값이고, 지금 그 공급을 정의하는 base·translucency 패스가 없어 0이다(`Engine/Shaders/Private/Material/MaterialContext.rsh`). 그래서 DepthFade는 늘 opacity 0을 내고(연기에 넣었더니 사라짐), SceneColor·SceneDepth·SceneTexture 노드도 월드 머티리얼에서 0이다. 렌더러가 반투명 패스에 scene depth·color를 주면 `M_Smoke`에 DepthFade(25 cm)를 되돌리고 SceneColor 전시물(예: 굴절 없이 뒤 장면을 비틀어 읽는 유리)을 더한다. 렌더 세션에 알린다.
 - **view 시간 공급(고침 — 개정 103).** 월드 렌더 view의 `time`·`realTime`·`deltaTime`을 아무도 채우지 않아 머티리얼 Time·Panner·Rotator가 0에 멈춰 있었다(쇼케이스 Lava·Hologram·Wobble·Scanner·Swirl 등이 정지 — 사용자 발견). `RenderSceneConnection::BuildFrame`이 view 공급 함수를 부르기 전에 월드 시계로 채운다(Renderer 23장 RS0b 송신, UE `UWorld::GetTime()`). `deltaTime`은 시간 배율을 곱한 delta이고 pause에도 흐른다(UE `DeltaTimeSeconds` — LevelTick.cpp, pause는 `TimeSeconds`만 멈춘다). 같은 값이 자동 노출 적응 시간이기도 해서(그전에는 0이라 첫 프레임 목표에 머묾) 월드 화면 노출이 이제 시간에 따라 적응한다(UE와 같음). 그래서 월드 화면 자식 실행(`CheckWorldScreen`)도 `--fixed-frame-delta`로 돌린다(노출 적응이 기계 속도에 달리지 않는다).
+- **굴절이 반투명 자신까지 휨(렌더 — 접수 2026-12-11).** 굴절 구체(Glass·Water·Crystal·Ice·Honey) 안에 구체 자신의 색·하이라이트가 작게 엇나간 상("알")으로 한 번 더 보인다(사용자 발견 — Ice·Honey·Crystal이 "망가진 것처럼"). RS5c 적용 pass가 방금 그린 반투명을 포함한 SceneColor 전체를 왜곡하기 때문이다. UE 5.8은 distortion이 있으면 일반 반투명을 분리 버퍼에 그리고 장면색만 왜곡한 뒤 합성한다(`DeferredShadingRenderer.cpp:4011–4026` — "non self distortion"). 렌더 세션이 그 구조로 고치기로 했고, 고친 뒤 굴절 줄을 다시 capture로 본다. 쇼케이스 머티리얼은 그대로 둔다.
+- **2 × 1 UV 무늬의 정면 이음매(고침).** Swirl·Portal·Custom HLSL(Mandelbrot)은 `frac(uv × (2, 1))`로 구 둘레에 무늬 두 칸을 놓는데, 구 UV 이음매를 카메라 반대쪽으로 돌려 두어 정면(u 0.5)이 두 칸의 경계였다 — 무늬가 정면에서 반으로 갈라져 보였다(사용자 발견, 리뷰 지적). 생성 스크립트가 U를 반 칸(`FRONT_TILE_SHIFT`) 밀어 한 칸의 가운데를 정면에 둔다. 더 잘게 나눈 무늬(24 × 12 등)와 이어지는 타일 텍스처는 칸 경계가 보이지 않아 그대로다.
 - **Custom HLSL 문맥 인자 이름(머티리얼).** Custom 함수의 첫 인자가 `c`라(06-IR AdvancedNodes — UE `Parameters` 자리) 사용자 코드가 지역 변수 `c`를 선언하면 "redefinition of 'c'"로 컴파일이 실패한다. 한 글자 이름은 셰이더 코드에서 흔하므로 UE처럼 `Parameters`(또는 충돌하기 어려운 이름)로 바꾸는 것을 MPQ 항목으로 검토한다. 그때까지 쇼케이스 코드는 `c`를 쓰지 않는다.
 
 ## 20.12 자동 투어(SC12)
@@ -188,10 +192,47 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 
 - **실행.** `Sandbox --engine --window --showcase materials --showcase-tour`로 투어로 시작한다. **T** 키가 투어 ↔ 자유 이동을 바꾼다(`--showcase-tour` 없이 시작해도 T로 켠다). 투어 액터는 pause 중에도 tick해(`tickWhenPaused` — UE `bTickEvenWhenPaused`) T를 받고, 투어 시간은 pause 동안 멈춘다.
 - **구조(UE 방식).** 투어 카메라는 `CameraComponent`를 root로 가진 액터(`MaterialShowcaseTourCamera` — UE `ACameraActor` 역할. UE는 `SceneComponent` root에 `CameraComponent`를 붙이고, 여기서는 카메라 하나라 root가 곧 카메라다)이고, 켜면 첫 로컬 PlayerController의 view target을 이 액터로 바꾼다(UE `SetViewTargetWithBlend` — 1초 EaseInOut). 끄면 pawn을 투어 카메라의 지금 자세(위치·control rotation)로 옮기고 view target을 pawn으로 바로 되돌린다(자유 이동이 그 자리에서 이어진다 — 화면 튐 없음). view target 바꾸기·pawn 옮기기가 실패하면 Error 로그를 남긴다(조용히 넘어가지 않는다 — 카메라 이동 실패는 이어지는 동안 한 번). 투어 시간은 게임 시간으로 가고(pause면 멈춤), 다시 켜면 멈춘 시점부터 이어 간다.
-- **경로.** 핵심 자세(위치, pitch·yaw, 수평 시야)를 구간마다 smootherstep(6t⁵ − 15t⁴ + 10t³)으로 잇는다(구간 끝에서 속도 0 — 출발·정지가 부드럽다). 시야는 전경 90°(시작 카메라와 같음 — 갤러리 전체)에서 줄 앞 55°로 좁혀진다(가까이서 넓은 시야면 화면 가장자리 구체가 달걀처럼 늘어남 — 첫 판 자체 확인에서 찾음). 전경 → 줄 0 → … → 줄 5 → 전경 순이고 끝이 처음과 같아 끊김 없이 돈다.
-  - 전경: 카메라 시작점(20.3절 — (−560, 0, 600) cm, pitch −20°)에서 3초 머문다.
-  - 줄 r: 줄 앞 420 cm(X = 줄 X − 420), 구체 중심 위 180 cm(Z = 단 높이 + 80 + 180)에서 구체 중심을 내려다보는 pitch(−atan(180 ÷ 420) ≈ −23°)와 시야 55°로(전시물 약 2.5개가 한 화면), 첫 칸 Y + 85에서 마지막 칸 Y − 85까지(반 칸 안쪽 — 끝 칸이 화면 가장자리가 아니라 가운데 쪽에 보인다) 20초에 걸쳐 옆으로 지나간다(전시물 하나에 약 3초). 짝수 줄은 −Y → +Y(왼 → 오), 홀수 줄은 반대(뱀 모양 — 줄 사이 이동이 짧다). 전경에서 첫 줄 시작 자세로 6초, 앞 줄 끝에서 다음 줄 시작 자세로 4초에 걸쳐 올라간다(카메라가 다음 줄 단 높이 + 260 cm이고 앞줄 구체 꼭대기는 다음 줄 단 + 10 cm다. 줄 앞 420 cm는 앞줄(300 cm 앞)보다 더 앞이지만 화면 아래 끝 광선(pitch −23° − 반 수직 시야 16°)이 앞줄 구체 위를 지나 앞줄이 화면을 가리지 않는다).
-  - 끝: 줄 5 끝에서 전경으로 12초에 돌아온다(갤러리를 가로지르는 가장 긴 구간 — smootherstep 최고 속도는 평균의 1.875배라 모든 구간을 초당 400 cm 아래로 맞춘다).
-  - 한 바퀴 = 3 + 6 + 5 × 4 + 6 × 20 + 12 = 161초다. 시간 수치는 `MaterialShowcaseTour.cpp`의 이름 있는 상수, 자세·한계 수치(줄 앞 거리·높이·안쪽 거리·시야·최고 속도·여유)는 경로 시험과 같이 쓰는 `MaterialShowcaseTour.h`의 `showcase_tour` 상수이고, 배치 수치(줄 X·단 높이·칸 Y)는 맵과 같은 `MaterialShowcaseLayout.h`에서 온다.
-- **파일.** `MaterialShowcaseLayout.h`(배치 상수·줄 X·단 높이·칸 Y — 맵과 투어가 같이 쓴다), `MaterialShowcaseTour.{h,cpp}`(경로 함수 `MaterialShowcaseTourPose(초)`와 한 바퀴 길이), `MaterialShowcaseTourCamera.{h,cpp}`(액터). 맵은 갤러리마다 투어 카메라 하나를 늘 스폰하고(T로 켤 수 있게), `--showcase-tour`면 시작부터 켠 상태로 스폰한다.
+- **경로.** 핵심 자세(위치, pitch·yaw, 수평 시야)를 구간마다 smootherstep(6t⁵ − 15t⁴ + 10t³)으로 잇는다(구간 끝에서 속도 0 — 출발·정지가 부드럽다). 시야는 전경 90°(시작 카메라와 같음 — 갤러리 전체)에서 줄 앞 55°로 좁혀진다(가까이서 넓은 시야면 화면 가장자리 구체가 달걀처럼 늘어남 — 첫 판 자체 확인에서 찾음). 전경 → 줄 0 → … → 마지막 줄(줄 11) → 전경 순이고 끝이 처음과 같아 끊김 없이 돈다.
+  - 전경: 카메라 시작점(20.3절 — (−560, 0, 900) cm, pitch −25°)에서 3초 머문다.
+  - 줄 r: 줄 앞 420 cm(X = 줄 X − 420), 구체 중심 위 180 cm(Z = 단 높이 + 80 + 180)에서 구체 중심을 내려다보는 pitch(−atan(180 ÷ 420) ≈ −23°)와 시야 55°로(전시물 약 2.5개가 한 화면), 첫 칸 Y + 85에서 마지막 칸 Y − 85까지(반 칸 안쪽 — 끝 칸이 화면 가장자리가 아니라 가운데 쪽에 보인다) 20초에 걸쳐 옆으로 지나간다(전시물 하나에 약 3초). 짝수 줄은 −Y → +Y(왼 → 오), 홀수 줄은 반대(뱀 모양 — 줄 사이 이동이 짧다). 전경에서 첫 줄 시작 자세로 6초, 앞 줄 끝에서 다음 줄 시작 자세로 4초에 걸쳐 올라간다(카메라가 다음 줄 단 높이 + 260 cm이고 앞줄 구체 꼭대기는 앞줄 단 + 130 cm = 다음 줄 단 + 70 cm다. 줄 앞 420 cm는 앞줄(300 cm 앞)보다 더 앞이지만 화면 아래 끝 광선(pitch −23° − 반 수직 시야 16°)이 앞줄 구체 위를 지나 앞줄이 화면을 가리지 않는다).
+  - 끝: 마지막 줄 끝에서 전경으로 20초에 돌아온다(갤러리를 가로지르는 가장 긴 구간 — 12줄이면 약 3775 cm. smootherstep 최고 속도는 평균의 1.875배라 초당 354 cm이고, 모든 구간을 초당 400 cm 아래로 맞춘다).
+  - 한 바퀴 = 3 + 6 + 11 × 4 + 12 × 20 + 20 = 313초다. 시간 수치는 `MaterialShowcaseTour.cpp`의 이름 있는 상수, 자세·한계 수치(줄 앞 거리·높이·안쪽 거리·시야·최고 속도·여유)는 경로 시험과 같이 쓰는 `MaterialShowcaseTour.h`의 `showcase_tour` 상수이고, 배치 수치(줄 X·단 높이·칸 Y)는 맵과 같은 `MaterialShowcaseLayout.h`에서 온다.
+- **파일.** `MaterialShowcaseLayout.h`(배치 상수·줄 X·단 높이·칸 Y — 맵과 투어가 같이 쓴다), `MaterialShowcaseTour.{h,cpp}`(경로 함수 `MaterialShowcaseTourPoseAt(초)`와 한 바퀴 길이 `MaterialShowcaseTourSeconds()`, 도입 경로 — 20.14절), `MaterialShowcaseTourCamera.{h,cpp}`(액터). 맵은 갤러리마다 투어 카메라 하나를 늘 스폰하고(T로 켤 수 있게), `--showcase-tour`면 시작부터 켠 상태로 스폰한다.
 - **시험.** `--showcase-self-test`에 경로 검사를 더한다(프로세스 안 — 시간 의존 없음): (가) 0초와 한 바퀴 시점 자세가 같다(위치·회전·시야 — 되풀이 이음매), (나) 0.05초 간격 표본의 이웃 거리가 상한(`showcase_tour::MaxSpeed` 초당 400 cm × 0.05) 이하다(순간 이동 없음), (다) 모든 표본 위치가 어떤 구체 중심에서도 구체 반지름 + 여유(`SphereClearance` 80 cm)보다 멀다(전시물을 뚫지 않음), (라) 줄마다 그 줄의 모든 칸 Y가 줄 지나감 자세(줄 앞 거리·높이가 1 cm 안) 표본의 Y에서 안쪽 거리 + 10 cm 안에 든다(모든 전시물이 화면 가운데 쪽에 지나감 — 들어감·돌아옴 구간이 칸 Y를 스쳐도 세지 않는다). 투어 화면은 `--showcase-tour --frames N --capture`로 찍어 자체 확인한다.
+
+## 20.13 갤러리 12줄(SC13)
+
+사용자 요청(2026-12-11, "어차피 이렇게 보여줄 거라면 훨씬 더 다양한 머티리얼을" — "디자이너가 보고 아 다양하구나, 써야지 하는 느낌")으로 갤러리를 6줄에서 12줄(96 전시물)로 넓힌다. 자동 투어(20.12절)가 줄마다 전시물 앞을 지나므로 줄 수가 늘어도 다 보인다. 전경은 전체 모양을 보여 주는 화면이 된다.
+
+- **새 줄 여섯.** 엔진이 지금 그리는 기능만 쓴다. 표면 모델은 DefaultLit·Unlit·Subsurface·SubsurfaceProfile·ClearCoat·Cloth·TwoSidedFoliage이고, 반투명·Masked·굴절·WPO·Time·노드 전반을 함께 쓴다. 렌더러에 아직 셰이딩이 없는 Hair·Eye·PreintegratedSkin·ThinTranslucent는 넣지 않는다(그리게 되면 전시 줄을 더한다 — 다른 모델로 바꿔 끼우지 않는다).
+
+| 줄(새 번호) | 주제 | 전시물 8개(머티리얼 — 쓰는 기능) |
+|---|---|---|
+| 7 | 금속 마감 | Brushed Steel(한 축으로 늘인 noise 결 — roughness·albedo), Hammered Copper(Voronoi VectorNoise 거리로 움푹한 곳은 어둡고 거칠게, 둘레는 밝고 매끈하게 — 법선은 바꾸지 않음), Rusted Iron(noise mask로 금속 ↔ 녹 — metallic·roughness 섞기), Patina Bronze(녹청 noise mask로 금속 ↔ 비금속 섞기), Anodized Titanium(Fresnel 각도 따라 산화막 색), Gold Leaf(금박 조각 mask — ClearCoat), Damascus Steel(noise로 휜 줄무늬), Galvanized(Cellnoise 결정 칸마다 roughness·밝기) |
+| 8 | 자연·유기 | Moss Stone(VertexNormal 위쪽 mask로 이끼), Sand(잔물결 법선 + 고운 noise), Snow(Subsurface + 발광 반짝임), Ice(굴절 IOR 1.31 + 안쪽 금), Honey(굴절 IOR 1.5, 호박색), Leather(Voronoi 알갱이 — ClearCoat 약하게), Bark(세로로 늘인 turbulence noise 골), Terracotta(거친 진흙 — specular 0.3) |
+| 9 | 직물·부드러운 표면 | Denim(Cloth, 능직 사선), Silk(Cloth, 색 있는 sheen), Knit Wool(Cloth, 뜨개 무늬), Tartan(Cloth, 겹친 띠), Felt(Cloth, 부드러운 fuzz), Leaf Veins(TwoSidedFoliage, 잎맥 — 양면), Peach(Subsurface + Fresnel 솜털), Onyx(Subsurface 줄무늬 돌) |
+| 10 | 스타일·NPR | Toon(Unlit, 고정 광원 방향 N·L 3단 + 윤곽), Gooch(Unlit, 차가움 ↔ 따뜻함 N·L), Hatching(Unlit, Step 빗금), Halftone(Unlit, N·L 따라 점 크기), Rim Light(DefaultLit + Fresnel 발광), Matcap(Unlit, ReflectionVector → 기울기 색), Posterize(Floor 6단 색 띠), Blueprint(Unlit 격자 + Fresnel 윤곽) |
+| 11 | 효과·애니메이션 | Force Field(Additive, Voronoi + Fresnel + Time), Fire(Additive, 위로 흐르는 turbulence + Time), Plasma(Unlit, Sine 간섭), Portal(Arctangent2 소용돌이 + Rotator), Caustics(움직이는 Voronoi 빛 무늬), Electric(noise 0 근처 가는 번개 선 + 깜빡임), CRT Screen(주사선 + RGB 삼원색 칸), Pulse Rings(퍼지는 발광 고리 Time) |
+| 12 | 절차 패턴 | Bricks(엇갈린 줄 + Cellnoise 색조), Hex Tiles(Fmod·Step 육각 칸), Truchet(칸마다 무작위 사분원), Polka Dots(Frac·Distance), Chevron(Abs 지그재그 띠), Terrazzo(Voronoi 조각 + Cellnoise), Scales(엇갈린 줄 비늘 + Fresnel 색), Circuit Board(무작위 배선 + 흐르는 빛) |
+
+- 설계 때 표에서 바뀐 것: Herringbone은 Scales로 바꿨다(마루 엇갈림은 Bricks와 겹쳐 보임). Force Field는 육각 Panner 대신 Voronoi + Time, Fire는 Masked 대신 Additive다(가장자리가 부드럽다). Hex Tiles는 이웃 칸이 Cellnoise 칸을 함께 쓰지 않도록 칸 중심 × 2 + 0.25를 칸 id로 쓴다.
+- **배치.** 단 높이를 줄마다 120 cm에서 60 cm로 낮췄다(12줄 × 120 = 1440 cm면 전경 화면 위로 넘친다). 줄 간격(300 cm)·칸 간격(170 cm)은 그대로다. 전경 카메라는 (−560, 0, 900) cm, pitch −25°다(capture로 정함 — 앞줄 구체가 화면 아래 약 80%, 마지막 줄이 약 13% 높이). 투어의 줄 앞 자세는 단 높이를 따라가므로 그대로 쓴다(앞줄 구체 꼭대기가 이 줄 단 + 70 cm로, 카메라(이 줄 단 + 260 cm)보다 190 cm 아래다). 마지막 줄에서 전경으로 돌아오는 시간은 12초에서 20초로 늘렸다(20.12절).
+- **이름표 atlas.** 칸을 1024 × 256에서 768 × 192로 줄였다(5 × 21 = 105칸 ≥ 96 — 그림은 3840 × 4032, 판 UV는 칸 수·크기로 계산한다). 글자 크기(제목 78 · 부제 38 px)·여백(36 px)·그림자(5 px 밀림, 4 px 흐림)도 0.75배다. 부제 Y는 120 px다(글자·그림자 아래 끝이 칸 192 중 178까지라, 먼 줄 이름표의 mip 3에서도 다음 칸과 섞이지 않는다 — 리뷰 지적으로 126에서 올림). 판 메시(120 × 30 cm)와 판 위 글자 비율은 그대로다.
+- **반사 capture.** 줄마다 하나(12개)다. 렌더러 상한(`DefaultMaxReflectionCaptures` 341) 안이라 그대로 썼다.
+- **생성 스크립트.** 새 머티리얼마다 builder 함수 하나다. `Graph`에 `step(y, x)`(Material.Step — HLSL step처럼 x ≥ y면 1), `fmod(a, b)`, `atan2(y, x)`(Material.Arctangent2) 도우미를 더했고, NPR 줄은 고정 광원 방향(카메라 쪽 왼쪽 위 — normalize(−0.6, −0.35, 0.72))의 N·L 도우미 `npr_lambert`를, 무작위 칸 색은 Cellnoise VectorNoise 도우미 `cell_random`을 같이 쓴다. 머티리얼은 터널(20.14절) 포함 92개, 인스턴스(이름표 포함)는 105개다.
+- **시험.** `--showcase-self-test` 로그 줄은 `Material showcase: 12 rows of 8 exhibits`이고, 색 표본을 줄 7–12에서 하나씩 더했다(20.6절). 투어 경로 시험은 줄 수를 배치 헤더에서 받아 96 전시물을 센다.
+- **확인.** 전경과 줄 7–12 투어 화면을 `--fixed-frame-delta` capture로 직접 봤다(의도한 모습인지, 이름표가 읽히는지).
+
+## 20.14 터널 도입(SC14)
+
+사용자 요청(2026-12-11, "긴 어두운 터널을 지나온 다음 노출 처리(밝아지면서) 나오게")이다. 투어가 어두운 터널 안에서 시작해 입구를 빠져나오며 갤러리가 드러나고, 자동 노출이 밝은 장면에 천천히 적응한다(눈부심 → 가라앉음). view 시간 공급(20.11절)으로 노출 적응이 실제로 움직이게 되어 가능해졌다.
+
+- **노출(엔진 기본, UE와 같음).** Histogram 자동 노출, EV100 −10..20, 적응 속도 밝아짐 3·어두워짐 1 EV/s, 평균에서 뺄 어두운·밝은 쪽 10%·90%(`PostSettings` 기본 — UE AutoExposureSpeedUp·SpeedDown·LowPercent·HighPercent). 노출 설정은 바꾸지 않는다.
+- **터널.** `SM_Cube` 상자 다섯으로 짓는다(생성 메시 대신 — 콘텐츠가 늘지 않고 상자마다 크기만 다르다): 바닥 판(두께 2 cm — 지면 바닥과 겹쳐 깜빡이지 않게 위에 얹음), 양 벽(두께 40 cm), 천장, 안쪽 끝 막음. 출구만 열려 있다. 안쪽 폭 500 cm, 높이 400 cm, 길이 2400 cm이고, 축은 +X다. 출구는 카메라 시작점 뒤 200 cm(X = −760)이고 안쪽 끝은 X = −3160이다. 수치는 `MaterialShowcaseLayout.h`의 `Tunnel*` 상수다. 바닥(1 km 평면, 중심 X 300)이 터널 밑까지 덮는다.
+- **머티리얼 `M_ShowcaseTunnel`.** 월드 위치로 그린 어두운 콘크리트(albedo 약 0.035에 noise 얼룩, DefaultLit, roughness 0.9, specular 0.2)에 300 cm마다 이음 줄이 있고, 천장(정점 법선 z ≤ −0.5) 가운데(|Y| < 30 cm)에 300 cm마다 길이 30 cm의 발광 띠(따뜻한 흰색 (4, 3.2, 2.2))가 있다. 띠는 빛을 내지 않는 발광 머티리얼이다(터널 리듬과 노출 단서).
+- **도입 경로(처음 한 번).** `--showcase-tour`로 시작할 때만 한 번 돈다(`MaterialShowcaseTourIntroSeconds()` 20초, `MaterialShowcaseTourIntroPoseAt(초)`). (가) 터널 안(출구에서 2200 cm 안, 높이 200 cm, 정면 +X, 시야 70°)에서 출구까지 12초에 나아간다(최고 속도 초당 344 cm). (나) 출구에서 전경 자세로 5초에 걸쳐 올라가며 시야가 90°로 넓어진다(크레인 숏). (다) 전경에서 3초 머문다. 이어 되풀이 투어(20.12절)의 0초 — 전경 3초 머묾 — 로 넘어가므로 전경이 6초 보인다. 투어 카메라(`MaterialShowcaseTourCamera`)는 도입 시간과 되풀이 시간을 따로 세고, 도입이 끝나면 남은 시간을 되풀이로 넘기며 Info 로그(`Material showcase tour intro done; the loop starts`)를 남긴다. 도입 중 T로 끄면 도입이 그 자리에서 멈추고, 다시 켜면 도입을 이어 간다(되풀이로 건너뛰면 1초 view blend가 터널 안에서 전경까지 직선으로 가며 천장을 뚫는다 — 리뷰 지적). on·off 로그는 구간(`tunnel intro`·`loop`)과 그 구간의 시간을 적는다. 도입이 끝나면 다시 돌지 않는다.
+- **시험.** `--showcase-self-test`의 도입 검사(프로세스 안): (가) 도입 끝 자세 = 되풀이 0초 자세(위치·회전·시야 — 이음매), (나) 시작점이 터널 안(안쪽 끝과 출구 사이), (다) 0.05초 표본의 이웃 거리 ≤ 20 cm(초당 400 cm), (라) X가 출구 안쪽인 표본이 벽(250 − |Y|)·바닥(Z − 2)·천장(400 − Z)·안쪽 끝 막음(X − 안쪽 끝 X)에서 100 cm 이상(`TunnelClearance` — 안쪽 끝을 넘으면 음수라 실패). 지금 값은 최대 17.2 cm, 최소 198 cm다. 출구 뒤 크레인 구간은 터널 밖이라 재지 않는다(출구 위 천장 앞 모서리에서 약 55 cm 앞을 지나 올라간다 — 화면에서 모서리가 위로 빠르게 지나간다).
+- **주의(sky light 가림 없음 — UE와 같음, 고치지 않음).** 터널 안은 하늘 환경광(sky light)을 밖과 똑같이 받는다(벽이 푸르스름한 까닭). UE도 DFAO·Lumen 같은 sky 가림이 없으면 같다. 그래서 터널의 어두움은 낮은 albedo와 노출 볼륨으로 만든다.
+- **볼륨 전 화면(원인).** 고정 시간 capture(2·6·10·13·20초)로 봤다. 2초에는 터널이 어둡고 천장 띠와 먼 출구가 보인다. 자동 노출이 터널 안에서 끝까지 열려 6초에는 벽이 중간 회색으로 보이고 출구가 하얗게 날아간다. 그 뒤 출구가 화면을 채워 갈수록 노출이 따라 내려가, 밖으로 나올 때(13초)는 이미 정상 밝기라 "어두운 터널 → 눈부심 → 가라앉음"이 약하다(사용자 확인 2026-12-11 — "터널 자체가 안 어둡다 보니 극적인 효과가 덜함"). 이것은 UE 기본 자동 노출도 같고, UE에서는 터널을 덮는 후처리 볼륨에 노출 범위(AutoExposureMinBrightness·MaxBrightness)를 걸어 안에서 노출이 열리지 않게 한다. 후처리 볼륨 혼합(`BlendPostProcessVolumes`)은 있었지만 그 결과를 장면 view에 싣는 연결이 없어, 그 연결을 이 단계에서 구현했다(EngineRuntime 28.4.1절 — 사용자 지시 "렌더 기다리지 말고 직접", 렌더 세션에 알림).
+- **터널 노출 볼륨.** 맵이 터널 안쪽(폭 500 × 높이 400 × 길이 2400 cm)을 덮는 `BoxComponent`(root)에 `PostProcessComponent`(경계 있음, blend radius 100 cm — UE 기본)를 붙인 Actor를 스폰한다. 볼륨은 노출 범위의 최소·최대를 같은 값(`TunnelExposureEv100`)으로 덮어 터널 안 노출을 고정한다(최소 = 최대면 적응 없이 바로 그 값 — UE `bValidRange` 거짓). 값은 capture로 정한 EV100 −2다: 바깥에 적응한 노출이 약 EV 1이라 EV 1이면 출구가 평범하고(밝아지는 변화가 없다), EV −3이면 벽이 밝아 터널 느낌이 없다. EV −2는 벽이 어둡고(RGB 평균 약 32) 출구 너머가 날아간다(약 243). 나온 뒤 약 3초에 걸쳐 바깥 노출로 가라앉는다. 출구를 나서면 blend radius 안에서 범위가 기본(−10..20)으로 풀리고, 고정 노출에서 시작해 밝아짐 속도 3 EV/s(SpeedUp — 목표 휘도가 오르는 쪽이라 화면은 어두워지지만 쓰는 속도는 SpeedUp이다)로 밖에 적응한다 — 출구 직후 밝게 날아갔다가 가라앉는다. 전경 카메라(X −560)는 출구(X −760)에서 200 cm라 볼륨 밖이다.
+- **시험(화면).** `--showcase-self-test`에 터널 노출 검사를 더한다: `--showcase materials --showcase-tour --frames N --fixed-frame-delta --capture`로 (가) 터널 안(6초) 벽 자리 평균이 어둡고, (나) 출구를 나선 직후(13초) 바닥 자리 평균이 전경 머묾 끝(20초)보다 밝다(날아갔다가 가라앉음). 자리는 화면 비율로 왼쪽 벽(0.08, 0.5)·출구 너머 하늘(0.5, 0.33)·아래 가운데 바닥(0.5, 0.9)의 49 × 49 pixel RGB 평균이다. 문턱: 벽 ≤ 64(잰 값 32 — 볼륨이 없으면 약 120으로 열린다), 하늘 ≥ 200(243), 13초 바닥 ≥ 20초 바닥 × 1.1(205·166 — 1.24). 자식 실행은 세 번이고 `[Error]` 줄이 없어야 한다. 쿠킹이 없거나 자식 프로세스를 띄울 수 없으면 NOT RUN이다.
